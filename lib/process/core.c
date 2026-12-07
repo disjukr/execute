@@ -56,7 +56,7 @@ EXPORT("jitVersions") uint64_t *jit_versions(void) { return active->jit_versions
 static uint8_t *ram;
 static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
-enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_SYSCALL_COUNT };
+enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
@@ -363,6 +363,51 @@ EXPORT("process_call") unsigned process_call(unsigned op, unsigned handle, unsig
     return status;
 }
 
+static uint32_t native_create_event(uintptr_t output, uint32_t access, uintptr_t attributes,
+                                    uint32_t type, uint8_t initial)
+{
+    if (!guest_can_access(output,8,WRITE)) return 0xc0000005;
+    if (type > 1) return 0xc000000d;
+    unsigned flags=(type==0 ? 1u : 0u) | (initial ? 2u : 0u);
+    if (attributes) {
+        struct { uint64_t size,root,name,flags,security,qos; } a;
+        if (!guest_can_access(attributes,sizeof(a),READ)) return 0xc0000005;
+        guest_read(&a,attributes,sizeof(a));
+        if ((uint32_t)a.size!=sizeof(a)) return 0xc000000d;
+        if (a.root || a.name || a.security || a.qos || ((uint32_t)a.flags & ~2u)) return 0xc00000bb;
+        if (a.flags & 2) flags|=4;
+    }
+    unsigned values[4]={0};
+    unsigned status=process_request(RPC_EVENT_CREATE,access,flags,NULL,NULL,values);
+    uint64_t handle=values[0];
+    if (!status) guest_write(output,&handle,sizeof(handle));
+    return status;
+}
+
+static uint32_t native_change_event(uint64_t handle, uintptr_t previous, int set)
+{
+    if (handle>UINT32_MAX) return 0xc0000008;
+    if (previous && !guest_can_access(previous,4,WRITE)) return 0xc0000005;
+    return process_call(RPC_EVENT_CHANGE,handle,set,0,0,previous);
+}
+
+static uint32_t native_wait_single(uint64_t handle, uint8_t alertable, uintptr_t timeout)
+{
+    if (handle>UINT32_MAX) return 0xc0000008;
+    if (alertable) return 0xc00000bb;
+    unsigned milliseconds=UINT32_MAX;
+    if (timeout) {
+        int64_t ticks;
+        if (!guest_can_access(timeout,sizeof(ticks),READ)) return 0xc0000005;
+        guest_read(&ticks,timeout,sizeof(ticks));
+        if (ticks>0) return 0xc00000bb;
+        uint64_t value=0-(uint64_t)ticks;
+        value=value/10000 + !!(value%10000);
+        if (value>=UINT32_MAX) return 0xc00000bb;
+        milliseconds=value;
+    }
+    return process_call(RPC_OBJECT_WAIT,handle,milliseconds,0,0,0);
+}
 WINE_IMPORT("RtlEnterCriticalSection") unsigned enter_cs(uintptr_t);
 WINE_IMPORT("RtlLeaveCriticalSection") unsigned leave_cs(uintptr_t);
 WINE_IMPORT("CreateThread") uintptr_t create_thread(uint64_t,uint64_t,uint64_t,uint64_t,unsigned,uint64_t);
@@ -621,6 +666,26 @@ static int step(int single_slice) {
             if (regs.rip == native_syscall_pc[NATIVE_QUERY_VALUE_KEY]) { query_registry_value(); return 0; }
             if (regs.rip == native_syscall_pc[NATIVE_CLOSE] && is_registry_handle(regs.gpr[10])) {
                 regs.gpr[0]=close_native_registry_key(regs.gpr[10] & GUEST_REGISTRY_ID_MASK);
+                return 0;
+            }
+            if (regs.rip == native_syscall_pc[NATIVE_CREATE_EVENT]) {
+                regs.gpr[0]=native_create_event(regs.gpr[10],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
+                return 0;
+            }
+            if (regs.rip == native_syscall_pc[NATIVE_SET_EVENT] ||
+                regs.rip == native_syscall_pc[NATIVE_RESET_EVENT] ||
+                regs.rip == native_syscall_pc[NATIVE_CLEAR_EVENT]) {
+                regs.gpr[0]=native_change_event(regs.gpr[10],
+                    regs.rip == native_syscall_pc[NATIVE_CLEAR_EVENT] ? 0 : regs.gpr[2],
+                    regs.rip == native_syscall_pc[NATIVE_SET_EVENT]);
+                return 0;
+            }
+            if (regs.rip == native_syscall_pc[NATIVE_WAIT_SINGLE]) {
+                regs.gpr[0]=native_wait_single(regs.gpr[10],regs.gpr[2],regs.gpr[8]);
+                return 0;
+            }
+            if (regs.rip == native_syscall_pc[NATIVE_CLOSE] && regs.gpr[10]<=UINT32_MAX) {
+                regs.gpr[0]=process_call(RPC_EVENT_CLOSE,regs.gpr[10],0,0,0,0);
                 return 0;
             }
         }

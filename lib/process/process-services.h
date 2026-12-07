@@ -13,7 +13,10 @@ enum process_service {
     RPC_THREAD_START = 9,
     RPC_THREAD_EXIT = 10,
     RPC_THREAD_EXIT_CODE = 11,
-    RPC_THREAD_IS_LAST = 14
+    RPC_THREAD_IS_LAST = 14,
+    RPC_EVENT_CREATE = 15,
+    RPC_EVENT_CHANGE = 16,
+    RPC_EVENT_CLOSE = 17
 };
 
 enum window_service {

@@ -14,6 +14,7 @@
 #include "winuser.h"
 #include "user.h"
 #include "ntuser.h"
+#include "winternl.h"
 
 #define EXPORT(n) __attribute__((export_name(n)))
 #define QUERY PROCESS_QUERY_LIMITED_INFORMATION
@@ -210,6 +211,36 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         struct terminate_process_reply reply = {0};
         req_terminate_process(&(struct terminate_process_request){.handle=handle,.exit_code=timeout}, &reply);
         result[0] = reply.exit_code;
+        break;
+    }
+    case RPC_EVENT_CREATE: {
+        /* In-process unnamed objects only. Allocating a fresh event cannot
+         * access objects belonging to another process or the native host. */
+        if (timeout & ~7u) return STATUS_INVALID_PARAMETER;
+        struct event_init_data data = { .manual_reset=!!(timeout&1), .initial_state=!!(timeout&2) };
+        struct object *event = alloc_object(&event_ops);
+        if (!event) return get_error();
+        result[0]=0;
+        if (event_init(event,&data))
+            result[0]=alloc_handle_no_access_check(p,event,handle,timeout&4 ? OBJ_INHERIT : 0);
+        release_object(event);
+        return get_error();
+    }
+    case RPC_EVENT_CHANGE: {
+        if (timeout > 1) return STATUS_INVALID_PARAMETER;
+        struct event *event=get_event_obj(p,handle,EVENT_MODIFY_STATE);
+        if (!event) return get_error();
+        result[0]=((struct event_sync *)event->sync)->signaled;
+        if (timeout) set_event(event);
+        else reset_event(event);
+        release_object(event);
+        break;
+    }
+    case RPC_EVENT_CLOSE: {
+        struct event *event=get_event_obj(p,handle,0);
+        if (!event) return get_error();
+        release_object(event);
+        req_close_handle(&(struct close_handle_request){.handle=handle},NULL);
         break;
     }
     case RPC_OBJECT_CLOSE:

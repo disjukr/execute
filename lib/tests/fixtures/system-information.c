@@ -67,6 +67,28 @@ __declspec(dllexport) __attribute__((naked)) unsigned NtProtectVirtualMemory(
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345682,%eax\n\tsyscall\n\tret");
 }
+__declspec(dllexport) __attribute__((naked)) unsigned NtCreateEvent(
+    void **handle,unsigned access,const void *attrs,unsigned type,unsigned char initial)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345686,%eax\n\tsyscall\n\tret");
+}
+__declspec(dllexport) __attribute__((naked)) unsigned NtSetEvent(void *handle,unsigned *previous)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345687,%eax\n\tsyscall\n\tret");
+}
+__declspec(dllexport) __attribute__((naked)) unsigned NtResetEvent(void *handle,unsigned *previous)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345688,%eax\n\tsyscall\n\tret");
+}
+__declspec(dllexport) __attribute__((naked)) unsigned NtClearEvent(void *handle)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345689,%eax\n\tsyscall\n\tret");
+}
+__declspec(dllexport) __attribute__((naked)) unsigned NtWaitForSingleObject(
+    void *handle,unsigned char alertable,const int64_t *timeout)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x1234568a,%eax\n\tsyscall\n\tret");
+}
 __declspec(dllexport) __attribute__((naked)) unsigned NtSetInformationProcess(
     void *process,unsigned kind,const void *data,unsigned size)
 {
@@ -111,6 +133,12 @@ __declspec(dllimport) unsigned NtOpenKey(void **key,unsigned access,const void *
 __declspec(dllimport) unsigned NtQueryValueKey(void *key,const void *name,unsigned kind,
     void *buffer,unsigned capacity,unsigned *length);
 __declspec(dllimport) unsigned NtClose(void *key);
+__declspec(dllimport) unsigned NtCreateEvent(
+    void **handle,unsigned access,const void *attrs,unsigned type,unsigned char initial);
+__declspec(dllimport) unsigned NtSetEvent(void *handle,unsigned *previous);
+__declspec(dllimport) unsigned NtResetEvent(void *handle,unsigned *previous);
+__declspec(dllimport) unsigned NtClearEvent(void *handle);
+__declspec(dllimport) unsigned NtWaitForSingleObject(void *handle,unsigned char alertable,const int64_t *timeout);
 __declspec(dllimport) unsigned NtSetInformationProcess(
     void *process,unsigned kind,const void *data,unsigned size);
 __declspec(dllimport) unsigned NtQueryVirtualMemory(
@@ -290,6 +318,28 @@ unsigned start(void)
     if (NtSetInformationProcess(current,63,&fault_info,sizeof(fault_info))!=0xc0000003 ||
         fault_info!=0x12345 || NtSetInformationProcess(0,63,&fault_info,8)!=0xc0000008)
         return 57;
+    void *event=0, *automatic=0, *readonly=0;
+    int64_t zero=0;
+    unsigned before=2;
+    struct { uint64_t size,root,name,flags,security,qos; } event_attributes={48,0,0,2,0,0};
+    if (NtCreateEvent(&event,0x1f0003,&event_attributes,0,0) || !event ||
+        NtWaitForSingleObject(event,0,&zero)!=0x102 ||
+        NtSetEvent(event,&before) || before ||
+        NtWaitForSingleObject(event,0,&zero) || NtWaitForSingleObject(event,0,&zero) ||
+        NtResetEvent(event,&before) || before!=1 ||
+        NtWaitForSingleObject(event,0,&zero)!=0x102 ||
+        NtSetEvent(event,0) || NtClearEvent(event) ||
+        NtWaitForSingleObject(event,0,&zero)!=0x102 || NtClose(event)) return 58;
+    if (NtCreateEvent(&automatic,0x00100002,0,1,1) ||
+        NtWaitForSingleObject(automatic,0,&zero) ||
+        NtWaitForSingleObject(automatic,0,&zero)!=0x102 ||
+        NtClose(automatic) || NtClose(automatic)!=0xc0000008) return 59;
+    if (NtCreateEvent(&readonly,0x00100000,0,1,1) ||
+        NtSetEvent(readonly,0)!=0xc0000022 || NtClose(readonly) ||
+        NtCreateEvent((void *)0x7ffe0000,0x1f0003,0,0,0)!=0xc0000005 ||
+        NtCreateEvent(&event,0x1f0003,0,2,0)!=0xc000000d) return 60;
+    event_attributes.name=1;
+    if (NtCreateEvent(&event,0x1f0003,&event_attributes,0,0)!=0xc00000bb) return 61;
     return 42;
 }
 #endif
