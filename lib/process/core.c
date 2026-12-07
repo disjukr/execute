@@ -32,6 +32,7 @@ struct guest_thread {
     uint64_t icount, tsc_offset;
     unsigned wine_polls;
     uint64_t jit_versions[4096];
+    unsigned unsupported_csr;
 };
 static struct guest_thread main_thread;
 
@@ -959,9 +960,12 @@ static int step(int single_slice) {
     case NT_QUERY_SYSTEM:
         regs.gpr[0]=query_guest_system_information(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
         break;
-    case CSR_CONNECT_BASE:
-        regs.gpr[0]=connect_guest_base_server(current_peb(),regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
+    case CSR_CONNECT_BASE: {
+        unsigned server=(unsigned)regs.gpr[2];
+        regs.gpr[0]=connect_guest_base_server(current_peb(),server,regs.gpr[8],regs.gpr[9],stack_argument(40));
+        if (server==3 && regs.gpr[0]==0xc00000bb) active->unsupported_csr=server;
         break;
+    }
     case NT_FREE:
         regs.gpr[0]=nt_memory_call(VM_FREE,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],0,0);
         break;
@@ -1131,10 +1135,14 @@ EXPORT("enter_delay_hook") uint64_t enter_delay_hook(uint64_t pc, uint64_t arg, 
 }
 
 __attribute__((import_module("browser"),import_name("dllAttachFailed")))
-extern void dll_attach_failed(uint64_t pc, unsigned error);
+extern void dll_attach_failed(uint64_t pc, unsigned error, unsigned unsupported_csr);
 
 EXPORT("enter_dll") int enter_dll(uint64_t pc, uint64_t image, unsigned reason, uint64_t reserved) {
+    unsigned previous_csr=active->unsupported_csr;
+    active->unsupported_csr=0;
     int success = (uint32_t)enter_guest_callback(pc,image,reason,reserved,0)!=0;
-    if (!success && reason == 1) dll_attach_failed(pc,last_error());
+    unsigned unsupported_csr=active->unsupported_csr;
+    active->unsupported_csr=previous_csr;
+    if (!success && reason == 1) dll_attach_failed(pc,last_error(),unsupported_csr);
     return success;
 }
