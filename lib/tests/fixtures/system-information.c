@@ -17,10 +17,16 @@ __declspec(dllexport) unsigned CsrClientConnectToServer(
 {
     return 0xc0000002;
 }
+__declspec(dllexport) __attribute__((naked)) unsigned NtInitializeNlsFiles(
+    void **address, unsigned *lcid, uint64_t *unused)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345679,%eax\n\tsyscall\n\tret");
+}
 __declspec(dllexport) void *RtlAllocateHeap(void *heap, unsigned flags, uintptr_t size) { return 0; }
 __declspec(dllexport) unsigned char RtlFreeHeap(void *heap, unsigned flags, void *base) { return 0; }
 __declspec(dllexport) uintptr_t RtlSizeHeap(void *heap, unsigned flags, void *base) { return (uintptr_t)-1; }
 #else
+__declspec(dllimport) unsigned NtInitializeNlsFiles(void **address, unsigned *lcid, uint64_t *unused);
 __declspec(dllimport) void *RtlAllocateHeap(void *heap, unsigned flags, uintptr_t size);
 __declspec(dllimport) unsigned char RtlFreeHeap(void *heap, unsigned flags, void *base);
 __declspec(dllimport) uintptr_t RtlSizeHeap(void *heap, unsigned flags, void *base);
@@ -72,6 +78,13 @@ unsigned start(void)
     unsigned char *memory = RtlAllocateHeap(heap,8,16);
     if (!memory || memory[0] || memory[15] || RtlSizeHeap(heap,0,memory)!=16 ||
         !RtlFreeHeap(heap,0,memory)) return 15;
+    void *locale = 0, *again = 0;
+    unsigned lcid = 0;
+    uint64_t unchanged = 77;
+    if (NtInitializeNlsFiles(&locale,&lcid,&unchanged) ||
+        !locale || *(const uint32_t *)locale!=32 || lcid!=0x0409 || unchanged!=77) return 16;
+    if (NtInitializeNlsFiles(&again,&lcid,0) || again!=locale) return 17;
+    if (NtInitializeNlsFiles((void **)0x7ffe0000,&lcid,0)!=0xc0000005) return 18;
     return 42;
 }
 #endif

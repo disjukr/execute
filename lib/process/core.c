@@ -56,11 +56,39 @@ EXPORT("jitVersions") uint64_t *jit_versions(void) { return active->jit_versions
 static uint8_t *ram;
 static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
-static uint64_t query_process_pc;
+enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_SYSCALL_COUNT };
+static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
+static uintptr_t locale_view;
+__attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
 static uint32_t process_cookie;
 
-EXPORT("setQueryProcessSyscallPC") void set_query_process_syscall_pc(uint64_t pc) {
-    if (!query_process_pc) query_process_pc = pc;
+EXPORT("bindNativeSyscallPC") void bind_native_syscall_pc(unsigned kind, uint64_t pc) {
+    if (kind < NATIVE_SYSCALL_COUNT && !native_syscall_pc[kind]) native_syscall_pc[kind] = pc;
+}
+
+static void init_nls_files(void) {
+    uint64_t address = regs.gpr[10], locale = regs.gpr[2];
+    uint32_t lcid = 0x0409; /* the guest default locale, not the host's */
+    if (!guest_can_access(address,sizeof(locale_view),WRITE) || !guest_can_access(locale,sizeof(lcid),WRITE)) {
+        regs.gpr[0] = 0xc0000005; /* STATUS_ACCESS_VIOLATION */
+        return;
+    }
+    uintptr_t view = __atomic_load_n(&locale_view,__ATOMIC_ACQUIRE);
+    if (!view) {
+        uintptr_t candidate = load_locale_nls();
+        if (candidate) {
+            if (__atomic_compare_exchange_n(&locale_view,&view,candidate,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
+                view = candidate;
+            else discard_guest_nls_view(candidate);
+        } else view = __atomic_load_n(&locale_view,__ATOMIC_ACQUIRE);
+    }
+    if (!view) {
+        regs.gpr[0] = 0xc0000034; /* STATUS_OBJECT_NAME_NOT_FOUND */
+        return;
+    }
+    guest_write(address,&view,sizeof(view));
+    guest_write(locale,&lcid,sizeof(lcid));
+    regs.gpr[0] = 0;
 }
 
 static void query_process_information(void) {
@@ -410,9 +438,15 @@ static int step(int single_slice) {
         struct kw_event detail = cpu->ev;
         __atomic_store_n(&entry->busy,0,__ATOMIC_RELEASE);
         if (event == KW_EV_FAULT) guest_fault(detail.addr,1u << detail.access);
-        if (event == KW_EV_SYSCALL && query_process_pc && regs.rip == query_process_pc) {
-            query_process_information();
-            return 0;
+        if (event == KW_EV_SYSCALL && regs.rip) {
+            if (regs.rip == native_syscall_pc[NATIVE_QUERY_PROCESS]) {
+                query_process_information();
+                return 0;
+            }
+            if (regs.rip == native_syscall_pc[NATIVE_INIT_NLS]) {
+                init_nls_files();
+                return 0;
+            }
         }
         if (event != KW_EV_BUDGET) break;
         yield_cpu();

@@ -208,6 +208,35 @@ uint32_t connect_guest_base_server(uintptr_t peb, unsigned server, uintptr_t inp
     return STATUS_SUCCESS;
 }
 
+__attribute__((export_name("mapLocaleNls"))) uintptr_t map_locale_nls(unsigned bytes)
+{
+    struct file_view *view;
+    if (!bytes) return 0;
+    size_t size = ((size_t)bytes + PAGE - 1) & ~(size_t)(PAGE - 1);
+    begin_mapping();
+    uintptr_t address = 0;
+    if (!map_view(&view,NULL,size,0,SEC_FILE | VPROT_READ,0,0,granularity_mask)) {
+        if (vm_prepare_contiguous((uintptr_t)view->base,size)) {
+            address = (uintptr_t)view->base;
+            for (size_t i=0;i<size;i+=PAGE) map_page(address+i,READ);
+        } else delete_view(view);
+    }
+    end_mapping();
+    return address;
+}
+
+void discard_guest_nls_view(uintptr_t address)
+{
+    begin_mapping();
+    struct file_view *view = find_view((void *)address,PAGE);
+    if (view && (uintptr_t)view->base == address) {
+        vm_clear(address,view->size);
+        invalidate_pages(address,address+view->size);
+        delete_view(view);
+    }
+    end_mapping();
+}
+
 uint32_t wine_vm_call(unsigned op, uintptr_t process, uintptr_t *addr, size_t *size,
                       uintptr_t zero_bits, unsigned flags, unsigned prot, unsigned *old)
 {
