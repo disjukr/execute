@@ -68,6 +68,11 @@ __declspec(dllexport) __attribute__((naked)) unsigned NtProtectVirtualMemory(
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345682,%eax\n\tsyscall\n\tret");
 }
+__declspec(dllexport) __attribute__((naked)) unsigned NtQueryInformationThread(
+    void *handle,unsigned kind,void *buffer,unsigned size,unsigned *returned)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x1234568f,%eax\n\tsyscall\n\tret");
+}
 __declspec(dllexport) __attribute__((naked)) unsigned NtDuplicateObject(
     void *source_process,void *handle,void *target_process,void **out,
     unsigned access,unsigned attributes,unsigned flags)
@@ -156,6 +161,8 @@ __declspec(dllimport) unsigned NtOpenKey(void **key,unsigned access,const void *
 __declspec(dllimport) unsigned NtQueryValueKey(void *key,const void *name,unsigned kind,
     void *buffer,unsigned capacity,unsigned *length);
 __declspec(dllimport) unsigned NtClose(void *key);
+__declspec(dllimport) unsigned NtQueryInformationThread(
+    void *handle,unsigned kind,void *buffer,unsigned size,unsigned *returned);
 __declspec(dllimport) unsigned NtDuplicateObject(
     void *source_process,void *handle,void *target_process,void **out,
     unsigned access,unsigned attributes,unsigned flags);
@@ -405,6 +412,16 @@ unsigned start(void)
         NtDuplicateObject(current,(void *)1,current,&duplicated,0x00100000,0,0)!=0xc00000bb ||
         NtDuplicateObject(current,current,current,&duplicated,0x80000000,0,0)!=0xc0000022)
         return 66;
+    struct { unsigned status, pad; uintptr_t teb,pid,tid,mask; int priority,base_priority; } thread_info;
+    unsigned thread_size=0;
+    if (NtQueryInformationThread((void *)-2,0,&thread_info,sizeof(thread_info),&thread_size) ||
+        thread_size!=48 || thread_info.teb!=teb || !thread_info.mask ||
+        thread_info.status!=0x103 || thread_info.pad || thread_info.priority!=8 ||
+        thread_info.base_priority!=8) return 67;
+    if (NtQueryInformationThread(current,0,&thread_info,48,0)!=0xc0000008 ||
+        NtQueryInformationThread((void *)-2,1,&thread_info,48,0)!=0xc0000003 ||
+        NtQueryInformationThread((void *)-2,0,&thread_info,48,(void *)0x7ffe0000)!=0xc0000005)
+        return 68;
     return 42;
 }
 #endif

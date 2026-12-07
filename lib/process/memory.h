@@ -52,6 +52,9 @@ uint32_t unmap_guest_section(uint64_t process, uintptr_t address);
 uint32_t close_guest_section(uint64_t handle);
 void discard_guest_nls_view(uintptr_t address);
 void set_guest_nls_peb(uintptr_t peb, uintptr_t ansi, uintptr_t oem, uintptr_t cases);
+uint32_t query_guest_thread_information(uint64_t handle, unsigned kind, uintptr_t buffer,
+                                       unsigned size, uintptr_t returned, uintptr_t teb,
+                                       unsigned pid, unsigned tid);
 uint32_t query_guest_system_information(unsigned kind, uintptr_t buffer, unsigned size, uintptr_t length);
 uint32_t connect_guest_base_server(uintptr_t peb, unsigned server, uintptr_t input, unsigned size, uintptr_t server_flag);
 

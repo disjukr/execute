@@ -142,6 +142,30 @@ uint32_t query_guest_system_information(unsigned kind, uintptr_t buffer, unsigne
     return STATUS_SUCCESS;
 }
 
+uint32_t query_guest_thread_information(uint64_t handle, unsigned kind, uintptr_t buffer,
+                                       unsigned size, uintptr_t returned, uintptr_t teb,
+                                       unsigned pid, unsigned tid)
+{
+    if (handle!=UINT64_MAX-1) return STATUS_INVALID_HANDLE;
+    if (kind!=ThreadBasicInformation) return STATUS_INVALID_INFO_CLASS;
+    if (returned && !guest_can_access(returned,4,WRITE)) return STATUS_ACCESS_VIOLATION;
+    const ULONG length=min(size,sizeof(THREAD_BASIC_INFORMATION));
+    if (buffer && length && !guest_can_access(buffer,length,WRITE)) return STATUS_ACCESS_VIOLATION;
+    const KUSER_SHARED_DATA *shared=vm_host(EXECUTE_SHARED_USER_DATA);
+    const unsigned processors=shared->ActiveProcessorCount;
+    THREAD_BASIC_INFORMATION info={0};
+    C_ASSERT(sizeof(info)==48);
+    info.ExitStatus=STATUS_PENDING; /* The querying thread is running. */
+    info.TebBaseAddress=(void *)teb;
+    info.ClientId.UniqueProcess=ULongToHandle(pid);
+    info.ClientId.UniqueThread=ULongToHandle(tid);
+    info.AffinityMask=processors>=64 ? ~(ULONG_PTR)0 : ((ULONG_PTR)1<<processors)-1;
+    /* The browser scheduler has a single normal-priority guest class. */
+    info.Priority=info.BasePriority=8;
+    if (buffer && length) guest_write(buffer,&info,length);
+    if (returned) guest_write(returned,&length,4);
+    return STATUS_SUCCESS;
+}
 /* AMD64 base server data consumed by native Windows kernelbase at process
  * attach. The guest base server does not contact the host or supply host
  * pointers. Only the static directory information is implemented. */
