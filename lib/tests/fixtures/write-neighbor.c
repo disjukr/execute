@@ -1,5 +1,16 @@
 #include <windows.h>
 
+static void save_command_line(void)
+{
+    const WCHAR *cmd = GetCommandLineW();
+    DWORD len = 0, written;
+    while (cmd[len]) ++len;
+    HANDLE file = CreateFileW(L"command-line.dat", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE) return;
+    WriteFile(file, cmd, len * sizeof(*cmd), &written, NULL);
+    CloseHandle(file);
+}
+
 static const char *update(void)
 {
     HANDLE f = CreateFileW(L"save.dat", GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_ALWAYS, 0, NULL);
@@ -35,6 +46,7 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 }
 void start(void)
 {
+    save_command_line();
     const char *title = update();
     WNDCLASSA cls = {.lpfnWndProc=procedure,.lpszClassName="Writer"};
     RegisterClassA(&cls);

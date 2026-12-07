@@ -112,16 +112,18 @@ EXPORT("guest_console_write") int guest_console_write(uintptr_t va, unsigned len
 }
 
 WINE_IMPORT("start_process") int start_process(uintptr_t image, uintptr_t stack, size_t size,
-                                              uintptr_t path, uintptr_t command, unsigned pid, unsigned tid, unsigned processors);
+                                              uintptr_t path, uintptr_t command, uintptr_t cwd, unsigned pid, unsigned tid, unsigned processors);
 WINE_IMPORT("RtlGetCurrentPeb") uintptr_t current_peb(void);
 WINE_IMPORT("GetCommandLineW") uintptr_t command_line(void);
 WINE_IMPORT("process_heap_handle") uintptr_t process_heap_handle(void);
 #define PATH_OFFSET (48*1024)
 #define CMD_OFFSET (PATH_OFFSET + PAGE)
+#define CWD_OFFSET (CMD_OFFSET + PAGE)
 unsigned worker_tid(void) { return active->tid; }
 EXPORT("NtCurrentTeb") uintptr_t guest_teb(void) { return active->teb; }
 EXPORT("imageNameVA") uintptr_t image_name_va(void) { return EXECUTE_STARTUP_BASE+PATH_OFFSET; }
 EXPORT("imageName") void *image_name(void) { return ram+PATH_OFFSET; }
+EXPORT("cwdBuffer") void *cwd_buffer(void) { return ram+CWD_OFFSET; }
 EXPORT("commandBuffer") void *command_buffer(void) {
 
     // Separate Wine's static data from its downward-growing guest-addressed stack.
@@ -142,7 +144,7 @@ EXPORT("begin") int begin(unsigned processors) {
     active->teb = EXECUTE_STARTUP_BASE;
     prepare_wine(EXECUTE_STARTUP_BASE+65536, gates);
     regs.gs_base = guest_teb();
-    return start_process(base,active->stack_top,PAGE,EXECUTE_STARTUP_BASE+PATH_OFFSET,EXECUTE_STARTUP_BASE+CMD_OFFSET,active->pid,active->tid,processors);
+    return start_process(base,active->stack_top,PAGE,EXECUTE_STARTUP_BASE+PATH_OFFSET,EXECUTE_STARTUP_BASE+CMD_OFFSET,EXECUTE_STARTUP_BASE+CWD_OFFSET,active->pid,active->tid,processors);
 }
 EXPORT("enter") void enter(uint64_t pc, uint64_t instance, unsigned dll) {
     regs.rip = pc;

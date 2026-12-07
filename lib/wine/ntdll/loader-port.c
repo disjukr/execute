@@ -78,7 +78,7 @@ void init_guest_thread(TEB *teb, PEB *peb, void *bottom, void *top, unsigned pid
     teb->ClientId.UniqueThread = ULongToHandle(tid);
 }
 
-BOOL start_process(HMODULE image, void *stack_top, SIZE_T stack_size, WCHAR *path, WCHAR *command, unsigned pid, unsigned tid, unsigned processors)
+BOOL start_process(HMODULE image, void *stack_top, SIZE_T stack_size, WCHAR *path, WCHAR *command, WCHAR *directory, unsigned pid, unsigned tid, unsigned processors)
 {
     TEB *teb = NtCurrentTeb();
     PEB *peb = (PEB *)(teb + 1);
@@ -92,9 +92,13 @@ BOOL start_process(HMODULE image, void *stack_top, SIZE_T stack_size, WCHAR *pat
     UNICODE_STRING name, cmd, cwd;
     RtlInitUnicodeString(&name, path);
     RtlInitUnicodeString(&cmd, command);
-    cwd = name;
-    while (cwd.Length && cwd.Buffer[cwd.Length / sizeof(WCHAR)-1] != '\\') cwd.Length -= sizeof(WCHAR);
-    cwd.MaximumLength = cwd.Length;
+    if (*directory) RtlInitUnicodeString(&cwd, directory);
+    else {
+        cwd = name;
+        while (cwd.Length && cwd.Buffer[cwd.Length / sizeof(WCHAR)-1] != '\\') cwd.Length -= sizeof(WCHAR);
+        cwd.MaximumLength = cwd.Length;
+    }
+    if (cwd.Length >= MAX_PATH * sizeof(WCHAR)) return FALSE;
     WCHAR env[] = L"SystemRoot=C:\\windows\0";
     if (RtlCreateProcessParametersEx(&peb->ProcessParameters, &name, NULL, &cwd, &cmd, env,
             NULL, NULL, NULL, NULL, PROCESS_PARAMS_FLAG_NORMALIZED)) return FALSE;

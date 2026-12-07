@@ -5,9 +5,14 @@ import "../browser/style.css";
 
 const params = new URLSearchParams(location.search);
 const bits = params.has("32") ? 32 : 64;
-const autoRun = params.get("auto");
+const autoMode = params.get("auto");
 const directory = `D:\\Apps\\Writer ${bits}\\`;
 const path = directory + "writer.exe";
+const configured = {
+  path,
+  args: ["", "two words", 'a"b', "a b\\", "한글"],
+  cwd: "E:/guest/work folder",
+};
 const response = await fetch(`./Writer ${bits}.exe`);
 if (!response.ok) throw Error("Missing writer fixture");
 const exe = await response.blob();
@@ -24,36 +29,43 @@ const fileSystem = {
   async writeFile(path: string, bytes: Uint8Array) {
     await new Promise((resolve) => setTimeout(resolve, 10));
     storage.writeFile(path, bytes);
-    saved.value = JSON.stringify({ path, bytes: Array.from(bytes) });
+    if (path.toLowerCase().endsWith("\\command-line.dat")) {
+      saved.dataset.commandLine = new TextDecoder("utf-16le").decode(bytes);
+    } else {
+      saved.value = JSON.stringify({ path, bytes: Array.from(bytes) });
+    }
   },
 };
 function App() {
-  const [shortcut, setShortcut] = createSignal(
-    autoRun === "late" ? [] : [{ path, label: "writer.exe" }],
+  const [shortcuts, setShortcuts] = createSignal(
+    autoMode ? [] : [{ path, label: "writer.exe" }],
+  );
+  const [autoRun, setAutoRun] = createSignal(
+    autoMode === "object" ? configured
+      : autoMode === "string" ? path.toLowerCase().replaceAll("\\", "/")
+      : undefined,
   );
   return (
     <>
-      {autoRun && (
+      {autoMode && (
         <button
           id="update-shortcut"
-          data-auto={autoRun}
-          onClick={() => setShortcut((items) => [{
-            path,
-            label: items[0]?.label === "Updated label"
-              ? "Renamed again"
-              : "Updated label",
-          }])}
+          data-auto={autoMode}
+          onClick={() => setShortcuts([{ ...configured, label: "Configured Writer" }])}
         >
           Update shortcuts
+        </button>
+      )}
+      {autoMode === "late" && (
+        <button id="start-auto-run" onClick={() => setAutoRun(configured)}>
+          Set AutoRun
         </button>
       )}
       <ExecuteDesktop
         assetsURL="../assets/"
         fileSystem={fileSystem}
-        shortcuts={shortcut()}
-        autoRun={
-          autoRun ? path.toLowerCase().replaceAll("\\", "/") : undefined
-        }
+        shortcuts={shortcuts()}
+        autoRun={autoRun()}
       />
     </>
   );
