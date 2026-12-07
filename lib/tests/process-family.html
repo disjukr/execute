@@ -6,7 +6,7 @@ const status = document.querySelector('#status');
 try {
   const baseURL = new URL('../assets/', location.href);
   const sharedCode = location.search === '?shared-code';
-  const name = sharedCode || location.search === '?threads' ? 'threads.exe' : 'family.exe';
+  const name = location.search === '?tls' ? 'static-tls.exe' : sharedCode || location.search === '?threads' ? 'threads.exe' : 'family.exe';
   const [module, file] = await Promise.all([
     WebAssembly.compileStreaming(fetch(new URL('process.wasm',baseURL))),
     fetch(name).then(r => r.arrayBuffer()).then(b => new Uint8Array(b))
@@ -14,6 +14,7 @@ try {
   const directory = "D:\\Programs\\Family\\";
   const path = directory + name;
   const files = {[path]:file};
+  if (name === 'static-tls.exe') files['static-tls.dll'] = new Uint8Array(await (await fetch('static-tls.dll')).arrayBuffer());
   if (name === 'threads.exe') files['support.dll'] = new Uint8Array(await (await fetch('support.dll')).arrayBuffer());
   const code = await runProcessGroup(module, files,
     path, chunk => document.querySelector('#stdout').append(new TextDecoder().decode(chunk)), {

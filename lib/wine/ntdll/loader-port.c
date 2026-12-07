@@ -33,10 +33,23 @@ static NTSTATUS mapped_dll(const WCHAR *name, WINE_MODREF **out)
     return fixup_imports(*out, NULL);
 }
 
-static BOOL mapped_tls_slot(LDR_DATA_TABLE_ENTRY *entry)
+static NTSTATUS mapped_tls_slot(LDR_DATA_TABLE_ENTRY *entry)
 {
-    /* The image mapper rejects TLS directories before registration. */
-    return FALSE;
+    const IMAGE_TLS_DIRECTORY *dir;
+    ULONG size;
+    dir = RtlImageDirectoryEntryToData( entry->DllBase, TRUE, IMAGE_DIRECTORY_ENTRY_TLS, &size );
+    if (!dir || (dir->StartAddressOfRawData == dir->EndAddressOfRawData &&
+                 !dir->SizeOfZeroFill && !dir->AddressOfCallBacks)) return STATUS_SUCCESS;
+    if (!alloc_tls_slot( entry )) return STATUS_NO_MEMORY;
+    entry->TlsIndex = -1;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS start_guest_tls(void)
+{
+    NTSTATUS status = alloc_thread_tls();
+    if (!status) InsertTailList( &tls_threads, &NtCurrentTeb()->TlsLinks );
+    return status;
 }
 
 static NTSTATUS mapped_activation_context(LDR_DATA_TABLE_ENTRY *entry)
@@ -55,7 +68,11 @@ NTSTATUS bind_image(WINE_MODREF *exe)
 NTSTATUS attach_dependencies(WINE_MODREF *exe)
 {
     RtlEnterCriticalSection(&loader_section);
-    NTSTATUS status = walk_node_dependencies(exe->ldr.DdagNode, NtCurrentTeb()->Peb, process_attach);
+    NTSTATUS status = start_guest_tls();
+    if (!status)
+        status = walk_node_dependencies(exe->ldr.DdagNode, NtCurrentTeb()->Peb, process_attach);
+    if (!status && exe->ldr.TlsIndex == -1)
+        call_tls_callbacks( exe->ldr.DllBase, DLL_PROCESS_ATTACH );
     RtlLeaveCriticalSection(&loader_section);
     return status;
 }
@@ -89,6 +106,9 @@ BOOL start_process(HMODULE image, void *stack_top, SIZE_T stack_size, WCHAR *pat
     unsigned int i;
 #include "wine-peb.inc"
     if (!peb->ProcessHeap) return FALSE;
+    InitializeListHead( &tls_threads );
+    tls_dirs = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, tls_module_count * sizeof(*tls_dirs) );
+    if (!tls_dirs) return FALSE;
     UNICODE_STRING name, cmd, cwd;
     RtlInitUnicodeString(&name, path);
     RtlInitUnicodeString(&cmd, command);
@@ -109,9 +129,17 @@ BOOL start_process(HMODULE image, void *stack_top, SIZE_T stack_size, WCHAR *pat
 }
 HANDLE process_heap_handle(void) { return GetProcessHeap(); }
 
-void attach_guest_thread(void)
+NTSTATUS attach_guest_thread(void)
 {
     RtlEnterCriticalSection(&loader_section);
-    thread_attach();
+    WINE_MODREF *exe = get_modref( NtCurrentTeb()->Peb->ImageBaseAddress );
+    NTSTATUS status = start_guest_tls();
+    if (!status)
+    {
+        thread_attach();
+        if (exe && exe->ldr.TlsIndex == -1)
+            call_tls_callbacks( exe->ldr.DllBase, DLL_THREAD_ATTACH );
+    }
     RtlLeaveCriticalSection(&loader_section);
+    return status;
 }
