@@ -85,6 +85,13 @@ static void query_process_information(void) {
 EXPORT("system_information_gate") uintptr_t system_information_gate(void) {
     return gates + 2 + 2 * NT_QUERY_SYSTEM;
 }
+EXPORT("csr_connect_gate") uintptr_t csr_connect_gate(void) {
+    return gates + 2 + 2 * CSR_CONNECT_BASE;
+}
+EXPORT("heap_service_gate") uintptr_t heap_service_gate(unsigned op) {
+    static const unsigned gate[] = { HEAP_ALLOC, HEAP_FREE, HEAP_SIZE };
+    return op < sizeof(gate)/sizeof(gate[0]) ? gates + 2 + 2 * gate[op] : 0;
+}
 
 __attribute__((import_module("browser"), import_name("consoleWrite")))
 void console_write(const uint8_t *bytes, uint32_t length);
@@ -489,6 +496,9 @@ static int step(int single_slice) {
         break;
     case NT_QUERY_SYSTEM:
         regs.gpr[0]=query_guest_system_information(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
+        break;
+    case CSR_CONNECT_BASE:
+        regs.gpr[0]=connect_guest_base_server(current_peb(),regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
         break;
     case NT_FREE:
         regs.gpr[0]=nt_memory_call(VM_FREE,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],0,0);

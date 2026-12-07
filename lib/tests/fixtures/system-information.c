@@ -12,7 +12,25 @@ __declspec(dllexport) __attribute__((naked)) unsigned NtQueryInformationProcess(
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345678,%eax\n\tsyscall\n\tret");
 }
+__declspec(dllexport) unsigned CsrClientConnectToServer(
+    const void *directory, unsigned id, void *input, unsigned length, unsigned char *is_server)
+{
+    return 0xc0000002;
+}
+__declspec(dllexport) void *RtlAllocateHeap(void *heap, unsigned flags, uintptr_t size) { return 0; }
+__declspec(dllexport) unsigned char RtlFreeHeap(void *heap, unsigned flags, void *base) { return 0; }
+__declspec(dllexport) uintptr_t RtlSizeHeap(void *heap, unsigned flags, void *base) { return (uintptr_t)-1; }
 #else
+__declspec(dllimport) void *RtlAllocateHeap(void *heap, unsigned flags, uintptr_t size);
+__declspec(dllimport) unsigned char RtlFreeHeap(void *heap, unsigned flags, void *base);
+__declspec(dllimport) uintptr_t RtlSizeHeap(void *heap, unsigned flags, void *base);
+__declspec(dllimport) unsigned CsrClientConnectToServer(
+    const void *directory, unsigned id, void *input, unsigned length, unsigned char *is_server);
+static inline uintptr_t peb_address(void) {
+    uintptr_t peb;
+    __asm__("movq %%gs:0x60,%0" : "=r"(peb));
+    return peb;
+}
 __declspec(dllimport) unsigned NtQueryInformationProcess(
     void *process, unsigned kind, void *buffer, unsigned size, unsigned *length);
 __declspec(dllimport) unsigned ZwQuerySystemInformation(unsigned kind, void *buffer, unsigned size, unsigned *length);
@@ -36,6 +54,24 @@ unsigned start(void)
         required != 4) return 7;
     if (NtQueryInformationProcess(current,36,(void *)0x7ffe0000,4,0) != 0xc0000005) return 8;
     if (NtQueryInformationProcess(current,255,&cookie,4,0) != 0xc0000003) return 9;
+    uintptr_t input = 0;
+    unsigned length = 8;
+    unsigned char server = 1;
+    if (CsrClientConnectToServer(0,1,&input,length,&server) || server) return 10;
+    const uintptr_t *table = *(const uintptr_t * const *)(peb_address()+0x98);
+    if (!table || !table[1]) return 11;
+    uintptr_t view = *(const uintptr_t *)(peb_address()+0x88);
+    uintptr_t origin = *(const uintptr_t *)(peb_address()+0x380);
+    const uintptr_t base = view + table[1] - origin;
+    const uintptr_t windows = view + *(const uintptr_t *)(base+8) - origin;
+    if (*(const uint16_t *)windows != 'C' || *(const uintptr_t *)(base+0x9e8) != table[1]) return 12;
+    if (CsrClientConnectToServer(0,2,&input,length,&server) != 0xc00000bb) return 13;
+    length = 4;
+    if (CsrClientConnectToServer(0,1,&input,length,&server) != 0xc0000004) return 14;
+    void *heap = *(void **)(peb_address()+0x30);
+    unsigned char *memory = RtlAllocateHeap(heap,8,16);
+    if (!memory || memory[0] || memory[15] || RtlSizeHeap(heap,0,memory)!=16 ||
+        !RtlFreeHeap(heap,0,memory)) return 15;
     return 42;
 }
 #endif

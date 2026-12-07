@@ -14,6 +14,8 @@ WINE_MODREF *register_image(HMODULE base, const WCHAR *path)
 }
 
 extern ULONG_PTR system_information_gate(void);
+extern ULONG_PTR csr_connect_gate(void);
+extern ULONG_PTR heap_service_gate(unsigned);
 
 /* Follow the PE export, not a build-specific Windows syscall number.
  * Bind the direct Nt export and its same-RVA aliases, including by ordinal. */
@@ -21,10 +23,21 @@ static FARPROC guest_system_export(const struct import_context *context, DWORD o
 {
     WINE_MODREF *module = get_modref(context->module);
     if (!module || wcsnicmp(module->ldr.BaseDllName.Buffer, L"ntdll.dll", 10)) return proc;
-    int query = find_name_in_exports(context->module, context->exports, "NtQuerySystemInformation");
     const DWORD *functions = get_rva(context->module, context->exports->AddressOfFunctions);
+    int query = find_name_in_exports(context->module, context->exports, "NtQuerySystemInformation");
     if (query >= 0 && (DWORD)query < context->exports->NumberOfFunctions &&
         functions[query] == functions[ordinal]) return (FARPROC)system_information_gate();
+    int csr = find_name_in_exports(context->module, context->exports, "CsrClientConnectToServer");
+    if (csr >= 0 && (DWORD)csr < context->exports->NumberOfFunctions &&
+        functions[csr] == functions[ordinal]) return (FARPROC)csr_connect_gate();
+    /* These operate on the Wine heap installed in the guest PEB. Windows'
+     * native allocator cannot interpret that heap's bookkeeping. */
+    static const char * const heap[] = {"RtlAllocateHeap","RtlFreeHeap","RtlSizeHeap"};
+    for (unsigned i=0;i<ARRAY_SIZE(heap);++i) {
+        int entry = find_name_in_exports(context->module, context->exports, heap[i]);
+        if (entry >= 0 && (DWORD)entry < context->exports->NumberOfFunctions &&
+            functions[entry] == functions[ordinal]) return (FARPROC)heap_service_gate(i);
+    }
     return proc;
 }
 

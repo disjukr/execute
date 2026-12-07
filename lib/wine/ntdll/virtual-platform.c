@@ -141,6 +141,73 @@ uint32_t query_guest_system_information(unsigned kind, uintptr_t buffer, unsigne
     return STATUS_SUCCESS;
 }
 
+/* AMD64 base server data consumed by native Windows kernelbase at process
+ * attach. The guest base server does not contact the host or supply host
+ * pointers. Only the static directory information is implemented. */
+struct guest_base_server {
+    UNICODE_STRING windows, system, objects;
+    unsigned char reserved[0x9e8 - 3 * sizeof(UNICODE_STRING)];
+    uintptr_t self;
+};
+C_ASSERT(offsetof(struct guest_base_server,self) == 0x9e8);
+
+struct guest_base_section {
+    uintptr_t servers[4];
+    struct guest_base_server base;
+    WCHAR windows[sizeof(L"C:\\Windows") / sizeof(WCHAR)];
+    WCHAR system[sizeof(L"C:\\Windows\\System32") / sizeof(WCHAR)];
+    WCHAR objects[sizeof(L"\\BaseNamedObjects") / sizeof(WCHAR)];
+};
+C_ASSERT(sizeof(struct guest_base_section) <= PAGE);
+static uintptr_t base_section;
+
+uint32_t connect_guest_base_server(uintptr_t peb, unsigned server, uintptr_t input, unsigned size, uintptr_t server_flag)
+{
+    if (server != 1) return STATUS_NOT_SUPPORTED;
+    if (server_flag && !guest_can_access(server_flag,1,WRITE)) return STATUS_ACCESS_VIOLATION;
+    /* Kernelbase provides its console callback. No console-server messaging
+     * or callback execution is supported by this static-data handshake. */
+    if (size != sizeof(uintptr_t)) return STATUS_INFO_LENGTH_MISMATCH;
+    if (!guest_can_access(input,size,READ)) return STATUS_ACCESS_VIOLATION;
+    begin_mapping();
+    NTSTATUS status = STATUS_SUCCESS;
+    if (!base_section) {
+        struct file_view *view;
+        status = map_view(&view,NULL,PAGE,0,SEC_FILE | VPROT_READ,0,0,granularity_mask);
+        if (!status && !vm_prepare_contiguous((uintptr_t)view->base,PAGE)) {
+            delete_view(view);
+            status = STATUS_NO_MEMORY;
+        }
+        if (!status) {
+            base_section = (uintptr_t)view->base;
+            map_page(base_section,READ);
+            struct guest_base_section *data = vm_host(base_section);
+            data->servers[1] = data->base.self = base_section + offsetof(struct guest_base_section,base);
+#define BASE_STRING(member,value) do { \
+    static const WCHAR s[] = value; \
+    __builtin_memcpy(data->member,s,sizeof(s)); \
+    data->base.member.Length = sizeof(s)-sizeof(WCHAR); \
+    data->base.member.MaximumLength = sizeof(s); \
+    data->base.member.Buffer = (WCHAR *)(base_section+offsetof(struct guest_base_section,member)); \
+} while (0)
+            BASE_STRING(windows,L"C:\\Windows");
+            BASE_STRING(system,L"C:\\Windows\\System32");
+            BASE_STRING(objects,L"\\BaseNamedObjects");
+#undef BASE_STRING
+        }
+    }
+    end_mapping();
+    if (status) return status;
+    guest_write(peb+offsetof(PEB,ReadOnlySharedMemoryBase),&base_section,sizeof(base_section));
+    guest_write(peb+offsetof(PEB,ReadOnlyStaticServerData),&base_section,sizeof(base_section));
+    guest_write(peb+offsetof(PEB,CsrServerReadOnlySharedMemoryBase),&base_section,sizeof(base_section));
+    if (server_flag) {
+        const BOOLEAN is_server = FALSE;
+        guest_write(server_flag,&is_server,sizeof(is_server));
+    }
+    return STATUS_SUCCESS;
+}
+
 uint32_t wine_vm_call(unsigned op, uintptr_t process, uintptr_t *addr, size_t *size,
                       uintptr_t zero_bits, unsigned flags, unsigned prot, unsigned *old)
 {
