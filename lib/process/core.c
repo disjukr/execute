@@ -56,7 +56,7 @@ EXPORT("jitVersions") uint64_t *jit_versions(void) { return active->jit_versions
 static uint8_t *ram;
 static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
-enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_SYSCALL_COUNT };
+enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_CREATE_MUTANT, NATIVE_RELEASE_MUTANT, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
@@ -363,6 +363,30 @@ EXPORT("process_call") unsigned process_call(unsigned op, unsigned handle, unsig
     return status;
 }
 
+__attribute__((import_module("browser"),import_name("createNativeMutant")))
+extern unsigned request_native_mutant(unsigned root,unsigned access,unsigned flags,unsigned owned,
+                                      uintptr_t name,unsigned chars,unsigned *values);
+
+static uint32_t native_create_mutant(uintptr_t output,unsigned access,uintptr_t attributes,uint8_t owned)
+{
+    if (!guest_can_access(output,8,WRITE)) return 0xc0000005;
+    struct native_unicode_arg name={0};
+    unsigned root=0, flags=0;
+    if (attributes) {
+        struct { uint32_t length,pad; uint64_t root, object; uint32_t flags,pad2; uint64_t security,qos; } a;
+        if (!guest_can_access(attributes,sizeof(a),READ)) return 0xc0000005;
+        guest_read(&a,attributes,sizeof(a));
+        if (a.length!=sizeof(a) || a.root>UINT32_MAX || a.security || a.qos || (a.flags&~0xc2u))
+            return 0xc00000bb;
+        if (a.object && !read_native_unicode(a.object,&name)) return 0xc0000005;
+        root=a.root; flags=a.flags;
+    }
+    unsigned values[4]={0};
+    unsigned status=request_native_mutant(root,access,flags,!!owned,name.address,name.length/2,values);
+    uint64_t handle=values[0];
+    if ((int32_t)status>=0) guest_write(output,&handle,8);
+    return status;
+}
 static uint32_t native_open_base_directory(uintptr_t output, unsigned access, uintptr_t attributes)
 {
     struct { uint32_t length,pad; uint64_t root, object; uint32_t flags,pad2; uint64_t security,qos; } a;
@@ -739,6 +763,17 @@ static int step(int single_slice) {
                     uint64_t handle=values[0];
                     if (!regs.gpr[0]) guest_write(output,&handle,8);
                 }
+                return 0;
+            }
+            if (regs.rip == native_syscall_pc[NATIVE_CREATE_MUTANT]) {
+                regs.gpr[0]=native_create_mutant(regs.gpr[10],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
+                return 0;
+            }
+            if (regs.rip == native_syscall_pc[NATIVE_RELEASE_MUTANT]) {
+                uintptr_t previous=regs.gpr[2];
+                if (regs.gpr[10]>UINT32_MAX) regs.gpr[0]=0xc0000008;
+                else if (previous && !guest_can_access(previous,4,WRITE)) regs.gpr[0]=0xc0000005;
+                else regs.gpr[0]=process_call(RPC_RELEASE_MUTANT,regs.gpr[10],0,0,0,previous);
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_OPEN_DIRECTORY]) {

@@ -63,7 +63,9 @@ static struct timeout_user *shutdown_timeout;
 static void gui_thread_cleanup(struct thread *);
 #define cleanup_thread(t) gui_thread_cleanup(t)
 #define kill_console_processes(t,c) ((void)0)
-#define abandon_mutexes(t) ((void)0)
+void abandon_mutexes(struct thread *);
+static void destroy_guest_mutant(struct object *);
+#define abandon_inproc_mutexes(t) ((void)0)
 #define send_thread_signal(t,s) ((void)0)
 #define close_process_desktop(p) ((void)0)
 #define cancel_terminating_process_asyncs(p) ((void)0)
@@ -193,6 +195,97 @@ EXPORT("liveThread") int live_thread(unsigned pid, unsigned tid)
     struct thread *thread = get_ptid_entry(tid);
     return thread && thread->obj.ops == &thread_ops && thread->process->id == pid && thread->state == RUNNING;
 }
+/* Named mutexes live in the guest server only. Directory names are weak
+ * references: keeping a name does not keep the object past its last handle. */
+struct guest_mutant_name {
+    struct guest_mutant_name *next;
+    struct object *mutex;
+    unsigned chars;
+    WCHAR value[];
+};
+static struct guest_mutant_name *guest_mutant_names;
+static WCHAR guest_mutant_buffer[32767];
+EXPORT("mutantNameBuffer") WCHAR *mutant_name_buffer(void) { return guest_mutant_buffer; }
+
+static void destroy_guest_mutant(struct object *object)
+{
+    struct guest_mutant_name **slot=&guest_mutant_names;
+    while (*slot && (*slot)->mutex!=object) slot=&(*slot)->next;
+    if (*slot) {
+        struct guest_mutant_name *named=*slot;
+        *slot=named->next;
+        free(named);
+    }
+    mutex_destroy(object);
+}
+
+static int mutant_name_equal(const WCHAR *a,const WCHAR *b,unsigned chars,int insensitive)
+{
+    for (unsigned i=0;i<chars;++i) {
+        unsigned left=a[i],right=b[i];
+        if (insensitive) {
+            if (left>='A' && left<='Z') left+='a'-'A';
+            if (right>='A' && right<='Z') right+='a'-'A';
+        }
+        if (left!=right) return 0;
+    }
+    return 1;
+}
+EXPORT("createMutant") unsigned create_mutant(unsigned tid, unsigned root, unsigned access,
+                                            unsigned attrs, unsigned owned, unsigned chars)
+{
+    current=get_ptid_entry(tid);
+    if (!current || attrs&~0xc2u || chars>sizeof(guest_mutant_buffer)/sizeof(WCHAR))
+        return STATUS_INVALID_PARAMETER;
+    if (access & ~MUTANT_ALL_ACCESS) return STATUS_ACCESS_DENIED;
+    clear_error();
+    WCHAR *name=guest_mutant_buffer;
+    struct guest_mutant_name *entry=NULL;
+    struct object *mutex=NULL;
+    if (chars) {
+        struct object *directory=get_handle_obj(current->process,root,DIRECTORY_CREATE_OBJECT,&base_directory_ops);
+        if (!directory) return get_error();
+        release_object(directory);
+        static const WCHAR local[]={'L','o','c','a','l','\\'};
+        if (chars>=6 && mutant_name_equal(name,local,6,attrs&0x40)) {name+=6; chars-=6;}
+        if (!chars) return STATUS_OBJECT_NAME_INVALID;
+        for (unsigned i=0;i<chars;++i)
+            if (!name[i] || name[i]=='\\' || name[i]=='/') return STATUS_OBJECT_NAME_INVALID;
+        for (entry=guest_mutant_names; entry; entry=entry->next) {
+            if (entry->chars!=chars) continue;
+            /* The loader uses exact case unless OBJ_CASE_INSENSITIVE is requested. */
+            if (mutant_name_equal(entry->value,name,chars,attrs&0x40)) {
+                if (!(attrs&0x80)) return STATUS_OBJECT_NAME_COLLISION;
+                result[0]=alloc_handle_no_access_check(current->process,entry->mutex,access,attrs&2);
+                return result[0] ? STATUS_OBJECT_NAME_EXISTS : get_error();
+            }
+        }
+        entry=malloc(sizeof(*entry)+chars*sizeof(WCHAR));
+        if (!entry) return STATUS_NO_MEMORY;
+        entry->chars=chars;
+        memcpy(entry->value,name,chars*sizeof(WCHAR));
+    } else if (root) return STATUS_INVALID_PARAMETER;
+    mutex=alloc_object(&mutex_ops);
+    result[0]=0;
+    if (mutex) {
+        /* Add the name only once a valid handle was allocated. */
+        struct mutex_init_data data={.owned=0};
+        if (mutex_init(mutex,&data))
+            result[0]=alloc_handle_no_access_check(current->process,mutex,access,attrs&2);
+        if (result[0]) {
+            if (owned) do_grab((struct mutex_sync *)((struct mutex *)mutex)->sync,current);
+            if (entry) {
+                entry->mutex=mutex;
+                entry->next=guest_mutant_names;
+                guest_mutant_names=entry;
+                entry=NULL;
+            }
+        }
+        release_object(mutex);
+    }
+    free(entry);
+    return get_error();
+}
 EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigned timeout)
 {
     current = get_ptid_entry(tid);
@@ -250,6 +343,15 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         release_object(event);
         break;
     }
+    case RPC_RELEASE_MUTANT: {
+        struct mutex *mutex=(struct mutex *)get_handle_obj(p,handle,SYNCHRONIZE,&mutex_ops);
+        if (!mutex) return get_error();
+        struct mutex_sync *sync=(struct mutex_sync *)mutex->sync;
+        result[0]=sync->count;
+        do_release(sync,current,1);
+        release_object(mutex);
+        break;
+    }
     case RPC_OPEN_BASE_DIRECTORY:
         if ((handle & ~DIRECTORY_ALL_ACCESS) || timeout) return STATUS_ACCESS_DENIED;
         if (!base_directory && !(base_directory=alloc_object(&base_directory_ops))) return get_error();
@@ -264,7 +366,7 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
     case RPC_NATIVE_OBJECT_CLOSE: {
         struct object *obj=get_handle_obj(p,handle,0,NULL);
         if (!obj) return get_error();
-        int accepted=obj->ops==&event_ops || obj->ops==&process_ops || obj->ops==&base_directory_ops;
+        int accepted=obj->ops==&event_ops || obj->ops==&process_ops || obj->ops==&base_directory_ops || obj->ops==&mutex_ops;
         release_object(obj);
         if (!accepted) return STATUS_INVALID_HANDLE;
         req_close_handle(&(struct close_handle_request){.handle=handle},NULL);

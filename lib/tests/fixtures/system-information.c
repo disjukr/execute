@@ -50,6 +50,15 @@ __declspec(dllexport) __attribute__((naked)) unsigned NtOpenProcessToken(
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x1234567d,%eax\n\tsyscall\n\tret");
 }
+__declspec(dllexport) __attribute__((naked)) unsigned NtCreateMutant(
+    void **mutant,unsigned access,const void *attr,unsigned char owned)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345694,%eax\n\tsyscall\n\tret");
+}
+__declspec(dllexport) __attribute__((naked)) unsigned NtReleaseMutant(void *mutant,int *previous)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345695,%eax\n\tsyscall\n\tret");
+}
 __declspec(dllexport) __attribute__((naked)) unsigned NtOpenDirectoryObject(
     void **directory, unsigned access, const void *attr)
 {
@@ -177,6 +186,8 @@ __declspec(dllimport) unsigned NtQueryInformationToken(
 __declspec(dllimport) unsigned NtQueryWnfStateData(
     const void *state,const void *type,const void *scope,unsigned *stamp,void *out,unsigned *size);
 __declspec(dllimport) unsigned NtOpenProcessToken(void *process,unsigned access,void **token);
+__declspec(dllimport) unsigned NtCreateMutant(void **mutant,unsigned access,const void *attr,unsigned char owned);
+__declspec(dllimport) unsigned NtReleaseMutant(void *mutant,int *previous);
 __declspec(dllimport) unsigned NtOpenDirectoryObject(void **directory,unsigned access,const void *attr);
 __declspec(dllimport) unsigned NtOpenKeyEx(void **key,unsigned access,const void *attr,unsigned options);
 __declspec(dllimport) unsigned NtOpenKey(void **key,unsigned access,const void *attr);
@@ -485,6 +496,21 @@ unsigned start(void)
         NtOpenDirectoryObject(&directory,0x80000000,&object)!=0xc0000022) return 74;
     name=(struct string_arg){sizeof(security)-2,sizeof(security),security};
     if (NtOpenDirectoryObject(&directory,15,&object)!=0xc0000034) return 75;
+    name=(struct string_arg){sizeof(base_directory)-2,sizeof(base_directory),base_directory};
+    if (NtOpenDirectoryObject(&directory,15,&object)) return 76;
+    static const uint16_t lock_name[]=L"Local\\ExecuteGuestMutex";
+    name=(struct string_arg){sizeof(lock_name)-2,sizeof(lock_name),lock_name};
+    object.root=directory; object.attrs=0x80;
+    void *mutex=0,*second_mutex=0;
+    int mutex_count=0;
+    if (NtCreateMutant(&mutex,0x1f0001,&object,1) || !mutex ||
+        NtCreateMutant(&second_mutex,0x1f0001,&object,0)!=0x40000000 || !second_mutex ||
+        NtWaitForSingleObject(second_mutex,0,&zero) ||
+        NtReleaseMutant(mutex,&mutex_count) || mutex_count!=2 ||
+        NtReleaseMutant(second_mutex,&mutex_count) || mutex_count!=1 ||
+        NtReleaseMutant(second_mutex,0)!=0xc0000046 ||
+        NtClose(mutex) || NtClose(second_mutex)) return 77;
+    if (NtCreateMutant(&mutex,0x1f0001,&object,0) || NtClose(mutex) || NtClose(directory)) return 78;
     return 42;
 }
 #endif
