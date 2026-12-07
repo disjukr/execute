@@ -62,6 +62,11 @@ __declspec(dllexport) __attribute__((naked)) unsigned NtQueryPerformanceCounter(
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345681,%eax\n\tsyscall\n\tret");
 }
+__declspec(dllexport) __attribute__((naked)) unsigned NtProtectVirtualMemory(
+    void *process, void **base, uintptr_t *size, unsigned protection, unsigned *previous)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345682,%eax\n\tsyscall\n\tret");
+}
 __declspec(dllexport) __attribute__((naked)) unsigned NtClose(void *key)
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345680,%eax\n\tsyscall\n\tret");
@@ -91,6 +96,8 @@ __declspec(dllimport) unsigned NtOpenKey(void **key,unsigned access,const void *
 __declspec(dllimport) unsigned NtQueryValueKey(void *key,const void *name,unsigned kind,
     void *buffer,unsigned capacity,unsigned *length);
 __declspec(dllimport) unsigned NtClose(void *key);
+__declspec(dllimport) unsigned NtProtectVirtualMemory(
+    void *process, void **base, uintptr_t *size, unsigned protection, unsigned *previous);
 __declspec(dllimport) unsigned NtQueryPerformanceCounter(uint64_t *counter,uint64_t *frequency);
 __declspec(dllimport) void *RtlAllocateHeap(void *heap, unsigned flags, uintptr_t size);
 __declspec(dllimport) unsigned char RtlFreeHeap(void *heap, unsigned flags, void *base);
@@ -236,6 +243,13 @@ unsigned start(void)
         RtlFlsGetValue(second_slot,&value_ptr) || value_ptr!=(void *)11) return 50;
     if (RtlFlsFree(first) || fls_seen!=34 || RtlFlsFree(first)!=0xc000000d ||
         RtlFlsFree(second_slot) || fls_seen!=34) return 51;
+    void *protect_base=(void *)0x7ffe0000;
+    uintptr_t protect_size=4096;
+    unsigned previous=0;
+    if (NtProtectVirtualMemory(current,&protect_base,&protect_size,4,&previous)!=0xc0000045 ||
+        protect_base!=(void *)0x7ffe0000 || protect_size!=4096 || previous) return 52;
+    if (NtProtectVirtualMemory(current,&protect_base,&protect_size,2,(void *)0x7ffe0000)!=0xc0000005)
+        return 53;
     return 42;
 }
 #endif
