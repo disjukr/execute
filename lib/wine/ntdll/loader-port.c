@@ -250,6 +250,9 @@ void init_guest_thread(TEB *teb, PEB *peb, void *bottom, void *top, unsigned pid
     teb->Tib.Self = &teb->Tib;
     teb->Tib.StackBase = top;
     teb->Tib.StackLimit = bottom;
+    // Same empty per-thread stack shape as Wine's native TEB initialization.
+    teb->ActivationContextStackPointer = &teb->ActivationContextStack;
+    InitializeListHead(&teb->ActivationContextStack.FrameListCache);
     teb->ClientId.UniqueProcess = ULongToHandle(pid);
     teb->ClientId.UniqueThread = ULongToHandle(tid);
 }

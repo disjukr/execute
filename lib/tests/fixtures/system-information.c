@@ -172,6 +172,11 @@ unsigned start(void)
     if (NtOpenKey(&key,0x2,&object)!=0xc0000022) return 33;
     name=(struct string_arg){sizeof(security)-2,sizeof(security),security};
     if (NtOpenKey(&key,0x20019,&object)!=0xc00000bb) return 34;
+    uintptr_t teb;
+    __asm__("movq %%gs:0x30,%0" : "=r"(teb));
+    const uintptr_t *actctx = *(const uintptr_t * const *)(teb + 0x2c8);
+    if ((uintptr_t)actctx != teb + 0x290 || actctx[0] ||
+        actctx[1] != (uintptr_t)&actctx[1] || actctx[2] != (uintptr_t)&actctx[1]) return 35;
     return 42;
 }
 #endif
