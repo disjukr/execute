@@ -286,6 +286,29 @@ EXPORT("createMutant") unsigned create_mutant(unsigned tid, unsigned root, unsig
     free(entry);
     return get_error();
 }
+EXPORT("openSemaphore") unsigned open_guest_semaphore(unsigned tid,unsigned root,
+                                                      unsigned access,unsigned attrs,unsigned chars)
+{
+    current=get_ptid_entry(tid);
+    if (!current || !chars || chars>sizeof(guest_mutant_buffer)/sizeof(WCHAR) || (attrs&~0x42u))
+        return STATUS_INVALID_PARAMETER;
+    if (access&~SEMAPHORE_ALL_ACCESS) return STATUS_ACCESS_DENIED;
+    clear_error();
+    struct object *directory=get_handle_obj(current->process,root,DIRECTORY_TRAVERSE,&base_directory_ops);
+    if (!directory) return get_error();
+    release_object(directory);
+    const WCHAR *name=guest_mutant_buffer;
+    static const WCHAR local[]={'L','o','c','a','l','\\'};
+    if (chars>=6 && mutant_name_equal(name,local,6,attrs&0x40)) {name+=6; chars-=6;}
+    if (!chars) return STATUS_OBJECT_NAME_INVALID;
+    for (unsigned i=0;i<chars;++i)
+        if (!name[i] || name[i]=='\\' || name[i]=='/') return STATUS_OBJECT_NAME_INVALID;
+    for (struct guest_mutant_name *entry=guest_mutant_names;entry;entry=entry->next)
+        if (entry->chars==chars && mutant_name_equal(entry->value,name,chars,attrs&0x40))
+            return STATUS_OBJECT_TYPE_MISMATCH;
+    /* There is no guest semaphore with this name, and no host lookup. */
+    return STATUS_OBJECT_NAME_NOT_FOUND;
+}
 EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigned timeout)
 {
     current = get_ptid_entry(tid);

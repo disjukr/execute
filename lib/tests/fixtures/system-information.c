@@ -50,6 +50,11 @@ __declspec(dllexport) __attribute__((naked)) unsigned NtOpenProcessToken(
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x1234567d,%eax\n\tsyscall\n\tret");
 }
+__declspec(dllexport) __attribute__((naked)) unsigned NtOpenSemaphore(
+    void **semaphore,unsigned access,const void *attr)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345696,%eax\n\tsyscall\n\tret");
+}
 __declspec(dllexport) __attribute__((naked)) unsigned NtCreateMutant(
     void **mutant,unsigned access,const void *attr,unsigned char owned)
 {
@@ -186,6 +191,7 @@ __declspec(dllimport) unsigned NtQueryInformationToken(
 __declspec(dllimport) unsigned NtQueryWnfStateData(
     const void *state,const void *type,const void *scope,unsigned *stamp,void *out,unsigned *size);
 __declspec(dllimport) unsigned NtOpenProcessToken(void *process,unsigned access,void **token);
+__declspec(dllimport) unsigned NtOpenSemaphore(void **semaphore,unsigned access,const void *attr);
 __declspec(dllimport) unsigned NtCreateMutant(void **mutant,unsigned access,const void *attr,unsigned char owned);
 __declspec(dllimport) unsigned NtReleaseMutant(void *mutant,int *previous);
 __declspec(dllimport) unsigned NtOpenDirectoryObject(void **directory,unsigned access,const void *attr);
@@ -510,7 +516,13 @@ unsigned start(void)
         NtReleaseMutant(second_mutex,&mutex_count) || mutex_count!=1 ||
         NtReleaseMutant(second_mutex,0)!=0xc0000046 ||
         NtClose(mutex) || NtClose(second_mutex)) return 77;
-    if (NtCreateMutant(&mutex,0x1f0001,&object,0) || NtClose(mutex) || NtClose(directory)) return 78;
+    void *semaphore=(void *)123;
+    if (NtCreateMutant(&mutex,0x1f0001,&object,0)) return 78;
+    object.attrs=0;
+    if (NtOpenSemaphore(&semaphore,0x1f0003,&object)!=0xc0000024 ||
+        semaphore!=(void *)123 || NtClose(mutex) ||
+        NtOpenSemaphore(&semaphore,0x1f0003,&object)!=0xc0000034 ||
+        semaphore!=(void *)123 || NtClose(directory)) return 79;
     return 42;
 }
 #endif
