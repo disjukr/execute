@@ -108,3 +108,14 @@ directory, the guest system DLL directory (`System32` or `SysWOW64`), and
 then the working directory. This is a browser subset of Windows DLL search;
 it does not add `PATH` lookup, Windows search-policy APIs/flags, MSIX
 registration, or package identity/activation APIs.
+
+### API set namespace
+
+The optional `apiSetSchema: Uint8Array` prop supplies the raw v6 `.apiset`
+namespace from `apisetschema.dll` (not the full PE file). AMD64 processes use its
+contract-to-DLL mappings in place of the built-in Wine table, including for
+delay imports, forwarders and `LoadLibrary`. New child processes inherit the
+same override; 32-bit guest behavior is unchanged. Omit the prop to keep the
+Wine default. Invalid or unsupported data fails the launch; the namespace
+must be at most 1 MiB. The schema does not provide DLL binaries, which still
+come from the guest file system, or add package activation or WinRT support.

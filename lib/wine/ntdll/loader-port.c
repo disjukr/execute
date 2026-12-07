@@ -226,7 +226,7 @@ void init_guest_thread(TEB *teb, PEB *peb, void *bottom, void *top, unsigned pid
     teb->ClientId.UniqueThread = ULongToHandle(tid);
 }
 
-BOOL start_process(HMODULE image, void *stack_top, SIZE_T stack_size, WCHAR *path, WCHAR *command, WCHAR *directory, unsigned pid, unsigned tid, unsigned processors)
+BOOL start_process(HMODULE image, void *stack_top, SIZE_T stack_size, WCHAR *path, WCHAR *command, WCHAR *directory, unsigned pid, unsigned tid, unsigned processors, void *api_set_schema)
 {
     TEB *teb = NtCurrentTeb();
     PEB *peb = (PEB *)(teb + 1);
@@ -236,7 +236,7 @@ BOOL start_process(HMODULE image, void *stack_top, SIZE_T stack_size, WCHAR *pat
     peb->ImageBaseAddress = image;
     unsigned int i;
 #include "wine-peb.inc"
-    peb->ApiSetMap = (void *)guest_api_set_schema;
+    peb->ApiSetMap = api_set_schema ? api_set_schema : (void *)guest_api_set_schema;
     if (!peb->ProcessHeap) return FALSE;
     InitializeListHead( &tls_threads );
     tls_dirs = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, tls_module_count * sizeof(*tls_dirs) );

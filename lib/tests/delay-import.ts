@@ -5,7 +5,9 @@ import { memoryFileSystem } from "../browser/file-system";
 const query = new URLSearchParams(location.search);
 const search = query.get("search");
 const apiSet = query.get("apiSet");
-const executable = apiSet ? `api-set-${apiSet}.exe` : search ? "dll-search.exe" : query.has("dll") ? "delay-host.exe"
+const schemaMode = query.get("schema");
+const apiOverride = schemaMode ? "override-" : "";
+const executable = apiSet ? `api-set-${apiOverride}${apiSet}.exe` : search ? "dll-search.exe" : query.has("dll") ? "delay-host.exe"
   : query.has("crt") ? "delay-import-crt.exe" : "delay-import.exe";
 const path = "C:\\apps\\" + executable;
 const mode = query.has("skip") ? "n" : query.has("hook") ? "h" : "";
@@ -22,11 +24,25 @@ if (!apiSet && !mode) {
 const lookedUp: string[] = [];
 const requested: DllSearchRequest[] = [];
 let dllSearch: ExecuteDllSearch | undefined;
+let apiSetSchema: Uint8Array | undefined;
 if (apiSet) {
   files.writeFile("C:\\apps\\api-set-forward.dll",
-    await fetch("./api-set-forward.dll").then(r => r.blob()));
+    await fetch(schemaMode ? "./schema-forwarder-fixture.dll" : "./api-set-forward.dll").then(r => r.blob()));
   files.writeFile("C:\\package\\combase.dll",
     await fetch("./combase-fixture.dll").then(r => r.blob()));
+  if (schemaMode) {
+    const defaultDll = await fetch("./combase-fixture.dll").then(r => r.blob());
+    for (const name of ["schema-default.dll", "ext-ms-execute-empty-l1-1-0.dll", "ext-ms-onecore-appchromeapi-l1-1-0.dll"])
+      files.writeFile("C:\\package\\" + name, defaultDll);
+    for (const name of ["schema-importer.dll", "schema-forward.dll"])
+      files.writeFile("C:\\package\\" + name, await fetch("./" + name).then(r => r.blob()));
+    if (apiSet === "child") {
+      const name = "api-set-override-eager.exe";
+      files.writeFile("C:\\apps\\" + name, await fetch("./" + name).then(r => r.blob()));
+    }
+    apiSetSchema = new Uint8Array(await fetch("./api-set-override.bin").then(r => r.arrayBuffer()));
+    if (schemaMode === "invalid") new DataView(apiSetSchema.buffer).setUint32(20, 1, true);
+  }
   dllSearch = {
     packageCandidates(request) {
       requested.push(request);
@@ -73,6 +89,7 @@ try {
     assetsURL: "../assets/",
     fileSystem,
     dllSearch,
+    apiSetSchema,
     signal: new AbortController().signal,
     onShellEvent() {},
     onOutput(chunk) { output += decoder.decode(chunk, { stream: true }); },
