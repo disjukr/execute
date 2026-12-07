@@ -61,6 +61,8 @@ void set_guest_nls_peb(uintptr_t peb, uintptr_t ansi, uintptr_t oem, uintptr_t c
 uint32_t query_guest_thread_information(uint64_t handle, unsigned kind, uintptr_t buffer,
                                        unsigned size, uintptr_t returned, uintptr_t teb,
                                        unsigned pid, unsigned tid);
+uint32_t query_guest_system_information_ex(unsigned kind,uintptr_t input,unsigned input_size,
+                                           uintptr_t output,unsigned size,uintptr_t length);
 uint32_t query_guest_system_information(unsigned kind, uintptr_t buffer, unsigned size, uintptr_t length);
 uint32_t connect_guest_base_server(uintptr_t peb, unsigned server, uintptr_t input, unsigned size, uintptr_t server_flag);
 

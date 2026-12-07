@@ -8,6 +8,11 @@ __declspec(dllexport) unsigned NtQuerySystemInformation(unsigned kind, void *buf
 }
 /* This is never executed natively. It verifies the emulator recognizes the
  * exported entry by its code and PC, not its Windows service number. */
+__declspec(dllexport) __attribute__((naked)) unsigned NtQuerySystemInformationEx(
+    unsigned kind,const void *input,unsigned input_size,void *output,unsigned size,unsigned *length)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x1234569a,%eax\n\tsyscall\n\tret");
+}
 __declspec(dllexport) __attribute__((naked)) unsigned NtQueryInformationProcess(
     void *process, unsigned kind, void *buffer, unsigned size, unsigned *length)
 {
@@ -276,6 +281,8 @@ static inline uintptr_t peb_address(void) {
     __asm__("movq %%gs:0x60,%0" : "=r"(peb));
     return peb;
 }
+__declspec(dllimport) unsigned NtQuerySystemInformationEx(
+    unsigned kind,const void *input,unsigned input_size,void *output,unsigned size,unsigned *length);
 __declspec(dllimport) unsigned NtQueryInformationProcess(
     void *process, unsigned kind, void *buffer, unsigned size, unsigned *length);
 __declspec(dllimport) unsigned ZwQuerySystemInformation(unsigned kind, void *buffer, unsigned size, unsigned *length);
@@ -573,6 +580,17 @@ unsigned start(void)
         !GetModuleHandleA(0) || GetModuleHandleA(0)!=GetModuleHandleW(0) ||
         GetModuleHandleA("this-module-was-never-loaded.dll") || GetLastError()!=126 ||
         !GetProcAddress(module,"RtlReAllocateHeap") || GetProcAddress(module,"NotAnExport")) return 87;
+    uint16_t processor_group=0;
+    unsigned processor_bytes=0;
+    struct { uint64_t mask; unsigned type,padding; uint64_t data[2]; } topology[3];
+    if (NtQuerySystemInformationEx(73,&processor_group,2,0,0,&processor_bytes)!=0xc0000004 ||
+        processor_bytes!=sizeof(topology) ||
+        NtQuerySystemInformationEx(73,&processor_group,2,topology,sizeof(topology),&processor_bytes) ||
+        topology[0].mask!=1 || topology[0].type!=0 || topology[1].mask!=1 || topology[1].type!=1 ||
+        topology[2].mask!=1 || topology[2].type!=3) return 88;
+    processor_group=1;
+    if (NtQuerySystemInformationEx(73,&processor_group,2,topology,sizeof(topology),0)!=0xc000000d)
+        return 89;
     return 42;
 }
 #endif

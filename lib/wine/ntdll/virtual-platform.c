@@ -112,8 +112,49 @@ int map_shared_user_data(unsigned processors)
 
 /* Only the guest's own basic topology and address-space geometry.
  * Native DLLs must never forward this service to the real kernel. */
+static uint32_t query_guest_processor_topology(uintptr_t buffer,unsigned size,uintptr_t returned)
+{
+    const KUSER_SHARED_DATA *shared=vm_host(EXECUTE_SHARED_USER_DATA);
+    const unsigned processors=min(shared->ActiveProcessorCount,64);
+    const ULONG needed=(processors+2)*sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION);
+    C_ASSERT(sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION)==32);
+    if (returned && !guest_can_access(returned,4,WRITE)) return STATUS_ACCESS_VIOLATION;
+    if (size<needed) {
+        if (returned) guest_write(returned,&needed,4);
+        return STATUS_INFO_LENGTH_MISMATCH;
+    }
+    if (!guest_can_access(buffer,needed,WRITE)) return STATUS_ACCESS_VIOLATION;
+    /* Treat each guest vCPU as a core. Report one guest package and NUMA node
+     * without inferring the host's cache, socket or SMT layout. */
+    SYSTEM_LOGICAL_PROCESSOR_INFORMATION entry={0};
+    entry.Relationship=RelationProcessorCore;
+    for (unsigned i=0;i<processors;++i) {
+        entry.ProcessorMask=(ULONG_PTR)1<<i;
+        guest_write(buffer+i*sizeof(entry),&entry,sizeof(entry));
+    }
+    entry.ProcessorMask=processors>=64 ? ~(ULONG_PTR)0 : ((ULONG_PTR)1<<processors)-1;
+    entry.Relationship=RelationNumaNode;
+    guest_write(buffer+processors*sizeof(entry),&entry,sizeof(entry));
+    entry.Relationship=RelationProcessorPackage;
+    guest_write(buffer+(processors+1)*sizeof(entry),&entry,sizeof(entry));
+    if (returned) guest_write(returned,&needed,4);
+    return STATUS_SUCCESS;
+}
+
+uint32_t query_guest_system_information_ex(unsigned kind,uintptr_t input,unsigned input_size,
+                                           uintptr_t output,unsigned size,uintptr_t length)
+{
+    if (kind!=SystemLogicalProcessorInformation) return STATUS_INVALID_INFO_CLASS;
+    if (input_size!=2) return STATUS_INFO_LENGTH_MISMATCH;
+    USHORT group;
+    if (!guest_can_access(input,2,READ)) return STATUS_ACCESS_VIOLATION;
+    guest_read(&group,input,2);
+    if (group!=0) return STATUS_INVALID_PARAMETER;
+    return query_guest_processor_topology(output,size,length);
+}
 uint32_t query_guest_system_information(unsigned kind, uintptr_t buffer, unsigned size, uintptr_t length)
 {
+    if (kind==SystemLogicalProcessorInformation) return query_guest_processor_topology(buffer,size,length);
     if (kind != SystemBasicInformation) return STATUS_INVALID_INFO_CLASS;
     const ULONG needed = sizeof(SYSTEM_BASIC_INFORMATION);
     if (length && !guest_can_access(length, sizeof(needed), WRITE)) return STATUS_ACCESS_VIOLATION;
