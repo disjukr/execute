@@ -12,7 +12,8 @@ export interface ExecuteDllSearch {
   /**
    * Return absolute guest Windows paths in package search order. Execute reads the
    * first existing candidate through the file system, then uses its default
-   * search order on a miss. Explicit paths and built-in modules bypass this hook.
+   * search order on a miss. This runs before fallback to bundled DLLs; explicit
+   * paths bypass the hook.
    * This affects DLL resolution only, not ordinary file opens.
    */
   packageCandidates?(

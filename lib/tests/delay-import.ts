@@ -4,12 +4,16 @@ import { memoryFileSystem } from "../browser/file-system";
 
 const query = new URLSearchParams(location.search);
 const search = query.get("search");
+const bundled = query.get("bundled");
 const apiSet = query.get("apiSet");
 const schemaMode = query.get("schema");
 const apiOverride = schemaMode ? "override-" : "";
-const executable = apiSet ? `api-set-${apiOverride}${apiSet}.exe` : search ? "dll-search.exe" : query.has("dll") ? "delay-host.exe"
+const executable = bundled ? "dll-precedence.exe"
+  : apiSet ? `api-set-${apiOverride}${apiSet}.exe`
+  : search ? "dll-search.exe"
+  : query.has("dll") ? "delay-host.exe"
   : query.has("crt") ? "delay-import-crt.exe" : "delay-import.exe";
-const path = "C:\\apps\\" + executable;
+const path = (bundled === "root" ? "C:\\" : "C:\\apps\\") + executable;
 const mode = query.has("skip") ? "n" : query.has("hook") ? "h" : "";
 const files = memoryFileSystem();
 files.writeFile(path, await fetch("./" + executable).then(response => response.blob()));
@@ -17,10 +21,16 @@ if (query.has("dll") || search) {
   const name = "delay-parent.dll";
   files.writeFile("C:\\apps\\" + name, await fetch("./" + name).then(response => response.blob()));
 }
-if (!apiSet && !mode) {
+if (!apiSet && !mode && !bundled) {
   const name = "delay-target.dll";
   files.writeFile("C:\\apps\\" + name, await fetch("./" + name).then(response => response.blob()));
 }
+const systemKernelbase = "C:\\windows\\system32\\kernelbase.dll";
+if (bundled === "override" || bundled === "root") {
+  files.writeFile(bundled === "root" ? "C:\\kernelbase.dll" : systemKernelbase,
+    await fetch("./combase-fixture.dll").then(response => response.blob()));
+}
+if (bundled === "invalid") files.writeFile(systemKernelbase, new Uint8Array([1, 2, 3]));
 const lookedUp: string[] = [];
 const requested: DllSearchRequest[] = [];
 let dllSearch: ExecuteDllSearch | undefined;
@@ -75,7 +85,9 @@ if (search) {
 let reads = 0;
 const fileSystem = {
   readFile(path: string) {
-    if (search || apiSet) lookedUp.push(path.toLowerCase());
+    if (search || apiSet || bundled) lookedUp.push(path.toLowerCase());
+    if (bundled === "error" && path.toLowerCase() === systemKernelbase.toLowerCase())
+      throw new Error("fixture read denied");
     if (path.toLowerCase().endsWith("\\delay-target.dll")) ++reads;
     return files.readFile(path);
   },
@@ -94,7 +106,7 @@ try {
     onShellEvent() {},
     onOutput(chunk) { output += decoder.decode(chunk, { stream: true }); },
   });
-  result.value = JSON.stringify(search || apiSet ? { code, output, requested, lookedUp } : { code, reads, output });
+  result.value = JSON.stringify(search || apiSet || bundled ? { code, output, requested, lookedUp } : { code, reads, output });
 } catch (error) {
   result.value = String(error);
 }
