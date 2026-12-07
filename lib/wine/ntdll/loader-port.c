@@ -31,7 +31,7 @@ static FARPROC guest_system_export(const struct import_context *context, DWORD o
     const DWORD *functions = get_rva(context->module, context->exports->AddressOfFunctions);
     if (!wcsnicmp(module->ldr.BaseDllName.Buffer,L"kernelbase.dll",15) ||
         !wcsnicmp(module->ldr.BaseDllName.Buffer,L"kernel32.dll",13)) {
-        static const char * const query[]={"GetModuleFileNameW","GetModuleHandleA","GetModuleHandleW","GetProcAddress"};
+        static const char * const query[]={"GetModuleFileNameW","GetModuleHandleA","GetModuleHandleW","GetProcAddress","ResolveDelayLoadedAPI"};
         for (unsigned i=0;i<ARRAY_SIZE(query);++i) {
             int index=find_name_in_exports(context->module,context->exports,query[i]);
             if (index>=0 && (DWORD)index<context->exports->NumberOfFunctions &&
@@ -40,6 +40,9 @@ static FARPROC guest_system_export(const struct import_context *context, DWORD o
         return proc;
     }
     if (wcsnicmp(module->ldr.BaseDllName.Buffer,L"ntdll.dll",10)) return proc;
+    int delay=find_name_in_exports(context->module,context->exports,"LdrResolveDelayLoadedAPI");
+    if (delay>=0 && (DWORD)delay<context->exports->NumberOfFunctions &&
+        functions[delay]==functions[ordinal]) return (FARPROC)module_query_gate(4);
     int query = find_name_in_exports(context->module, context->exports, "NtQuerySystemInformation");
     if (query >= 0 && (DWORD)query < context->exports->NumberOfFunctions &&
         functions[query] == functions[ordinal]) return (FARPROC)system_information_gate();

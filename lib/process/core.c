@@ -226,7 +226,7 @@ EXPORT("ldr_proc_gate") uintptr_t ldr_proc_gate(unsigned extended) {
 }
 EXPORT("module_query_gate") uintptr_t module_query_gate(unsigned kind)
 {
-    static const unsigned gates_for_query[]={MODULE_FILENAME_W,MODULE_HANDLE_A,MODULE_HANDLE_W,GET_PROC_ADDRESS};
+    static const unsigned gates_for_query[]={MODULE_FILENAME_W,MODULE_HANDLE_A,MODULE_HANDLE_W,GET_PROC_ADDRESS,RESOLVE_DELAY};
     return kind<sizeof(gates_for_query)/sizeof(gates_for_query[0])
         ? gates + 2 + gates_for_query[kind] * 2 : 0;
 }
