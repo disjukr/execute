@@ -16,6 +16,7 @@ WINE_MODREF *register_image(HMODULE base, const WCHAR *path)
 extern ULONG_PTR system_information_gate(void);
 extern ULONG_PTR csr_connect_gate(void);
 extern ULONG_PTR heap_service_gate(unsigned);
+extern ULONG_PTR module_filename_gate(void);
 extern ULONG_PTR dll_handle_gate(void);
 extern ULONG_PTR ldr_proc_gate(unsigned);
 extern ULONG_PTR ldr_load_gate(void);
@@ -26,8 +27,16 @@ extern ULONG_PTR fls_service_gate(unsigned);
 static FARPROC guest_system_export(const struct import_context *context, DWORD ordinal, FARPROC proc)
 {
     WINE_MODREF *module = get_modref(context->module);
-    if (!module || wcsnicmp(module->ldr.BaseDllName.Buffer, L"ntdll.dll", 10)) return proc;
+    if (!module) return proc;
     const DWORD *functions = get_rva(context->module, context->exports->AddressOfFunctions);
+    if (!wcsnicmp(module->ldr.BaseDllName.Buffer,L"kernelbase.dll",15) ||
+        !wcsnicmp(module->ldr.BaseDllName.Buffer,L"kernel32.dll",13)) {
+        int index=find_name_in_exports(context->module,context->exports,"GetModuleFileNameW");
+        if (index>=0 && (DWORD)index<context->exports->NumberOfFunctions &&
+            functions[index]==functions[ordinal]) return (FARPROC)module_filename_gate();
+        return proc;
+    }
+    if (wcsnicmp(module->ldr.BaseDllName.Buffer,L"ntdll.dll",10)) return proc;
     int query = find_name_in_exports(context->module, context->exports, "NtQuerySystemInformation");
     if (query >= 0 && (DWORD)query < context->exports->NumberOfFunctions &&
         functions[query] == functions[ordinal]) return (FARPROC)system_information_gate();
@@ -346,6 +355,20 @@ FARPROC mapped_get_proc_address(HMODULE handle, const char *name)
     return proc;
 }
 
+/* Return the exact guest module name registered by the PE loader. The
+ * caller validates the guest output span before calling into Wine. */
+DWORD mapped_module_filename(HMODULE module,WCHAR *buffer,DWORD chars)
+{
+    if (!chars) { RtlSetLastWin32Error(ERROR_INSUFFICIENT_BUFFER); return 0; }
+    UNICODE_STRING name={0,chars*sizeof(WCHAR),buffer};
+    NTSTATUS status=LdrGetDllFullName(module,&name);
+    RtlSetLastWin32Error(RtlNtStatusToDosErrorNoTeb(status));
+    if (status==STATUS_BUFFER_TOO_SMALL) {
+        buffer[chars-1]=0;
+        return chars;
+    }
+    return status==STATUS_SUCCESS ? name.Length/sizeof(WCHAR) : 0;
+}
 /* Query a registered PE image using the guest loader's own address index.
  * A loaded guest image has no host-derived code signing assertion. */
 NTSTATUS mapped_query_image(const void *address, MEMORY_IMAGE_INFORMATION *output)

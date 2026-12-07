@@ -224,6 +224,10 @@ EXPORT("ldr_load_gate") uintptr_t ldr_load_gate(void) {
 EXPORT("ldr_proc_gate") uintptr_t ldr_proc_gate(unsigned extended) {
     return gates + 2 + 2 * (extended ? LDR_PROC_EX : LDR_PROC);
 }
+EXPORT("module_filename_gate") uintptr_t module_filename_gate(void)
+{
+    return gates + 2 + MODULE_FILENAME_W * 2;
+}
 EXPORT("heap_service_gate") uintptr_t heap_service_gate(unsigned op) {
     static const unsigned gate[] = { HEAP_ALLOC, HEAP_FREE, HEAP_SIZE, HEAP_REALLOC };
     return op < sizeof(gate)/sizeof(gate[0]) ? gates + 2 + 2 * gate[op] : 0;
@@ -624,6 +628,8 @@ extern uintptr_t resolve_delay(uintptr_t base, uintptr_t desc, uintptr_t dllhook
 WINE_IMPORT("mapped_load_library_a") extern uintptr_t load_library_a(uintptr_t name);
 WINE_IMPORT("mapped_load_library_w") extern uintptr_t load_library_w(uintptr_t name);
 WINE_IMPORT("mapped_get_proc_address") extern uintptr_t get_proc_address(uintptr_t module, uintptr_t name);
+WINE_IMPORT("mapped_module_filename") extern unsigned mapped_module_filename(uintptr_t module, uintptr_t buffer, unsigned chars);
+WINE_IMPORT("RtlSetLastWin32Error") extern void set_last_error(unsigned);
 WINE_IMPORT("mapped_find_module") extern uintptr_t find_module(uintptr_t name, unsigned chars);
 WINE_IMPORT("RtlFlsAlloc") extern unsigned fls_alloc(uintptr_t callback, uintptr_t out);
 WINE_IMPORT("RtlFlsFree") extern unsigned fls_free(unsigned index);
@@ -896,6 +902,15 @@ static int step(int single_slice) {
     case LAST_ERROR: regs.gpr[0] = last_error(); break;
     case CPUTS: regs.gpr[0] = (uint32_t)wine_cputs(str); break;
     case STRCHR: regs.gpr[0] = (uintptr_t)wine_strchr(str, (int)regs.gpr[2]); break;
+    case MODULE_FILENAME_W: {
+        unsigned chars=(uint32_t)regs.gpr[8];
+        if (chars>32767) chars=32767;
+        if (chars && !guest_can_access(regs.gpr[2],(size_t)chars*2,WRITE)) {
+            set_last_error(998); /* ERROR_NOACCESS */
+            regs.gpr[0]=0;
+        } else regs.gpr[0]=mapped_module_filename(regs.gpr[1],regs.gpr[2],chars);
+        break;
+    }
     case GET_PEB: regs.gpr[0] = current_peb(); break;
     case GET_CMDLINE: regs.gpr[0] = command_line(); break;
     case NT_ALLOC:

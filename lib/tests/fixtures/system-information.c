@@ -203,6 +203,8 @@ __declspec(dllimport) unsigned NtQueryWnfStateData(
 __declspec(dllimport) unsigned NtOpenProcessToken(void *process,unsigned access,void **token);
 __declspec(dllimport) unsigned NtCreateSemaphore(void **semaphore,unsigned access,const void *attr,int initial,int max);
 __declspec(dllimport) unsigned NtReleaseSemaphore(void *semaphore,int count,int *previous);
+__declspec(dllimport) unsigned GetModuleFileNameW(void *module,uint16_t *buffer,unsigned size);
+__declspec(dllimport) unsigned GetLastError(void);
 __declspec(dllimport) unsigned NtOpenSemaphore(void **semaphore,unsigned access,const void *attr);
 __declspec(dllimport) unsigned NtCreateMutant(void **mutant,unsigned access,const void *attr,unsigned char owned);
 __declspec(dllimport) unsigned NtReleaseMutant(void *mutant,int *previous);
@@ -546,6 +548,15 @@ unsigned start(void)
         NtWaitForSingleObject(semaphore,0,&zero) || NtWaitForSingleObject(second_semaphore,0,&zero) ||
         NtWaitForSingleObject(second_semaphore,0,&zero)!=0x102 ||
         NtClose(second_semaphore) || NtClose(semaphore) || NtClose(directory)) return 80;
+    static const uint16_t expected_exe[]=L"D:\\Apps\\Fixture.exe";
+    static const uint16_t expected_ntdll[]=L"C:\\Windows\\System32\\ntdll.dll";
+    uint16_t full[260];
+    if (GetModuleFileNameW(0,full,260)!=sizeof(expected_exe)/2-1) return 81;
+    for (unsigned i=0;i<sizeof(expected_exe)/2;i++) if (full[i]!=expected_exe[i]) return 82;
+    if (GetModuleFileNameW(module,full,260)!=sizeof(expected_ntdll)/2-1) return 83;
+    for (unsigned i=0;i<sizeof(expected_ntdll)/2;i++) if (full[i]!=expected_ntdll[i]) return 84;
+    if (GetModuleFileNameW(module,full,4)!=4 || full[0]!='C' || full[3] ||
+        GetLastError()!=122 || GetModuleFileNameW((void *)1,full,260) || GetLastError()!=126) return 85;
     return 42;
 }
 #endif
