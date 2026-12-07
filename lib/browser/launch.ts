@@ -1,3 +1,4 @@
+import { prepareApiSetSchema } from "./api-set-schema.js";
 import type { ExecuteDllSearch } from "./dll-search";
 import { prepareLaunch, type LaunchSpec } from "./launch-spec";
 import { guestFiles } from "./guest-files";
@@ -67,6 +68,7 @@ interface LaunchOptions {
   fileSystem: ExecuteFileSystem;
   registry?: ExecuteRegistry;
   dllSearch?: ExecuteDllSearch;
+  apiSetSchema?: Uint8Array;
   signal: AbortSignal;
   onShellEvent: (event: ShellEvent, send: SendCommand) => void;
   onOutput?: (chunk: Uint8Array) => void;
@@ -84,6 +86,7 @@ export async function runExecutable(
     fileSystem,
     registry,
     dllSearch,
+    apiSetSchema,
     signal,
     onShellEvent,
     onOutput = () => {},
@@ -94,6 +97,8 @@ export async function runExecutable(
       "Execute requires a cross-origin isolated page (COOP: same-origin and COEP: require-corp).",
     );
   }
+  // Keep the launch input stable even if reading the executable is asynchronous.
+  const schema = apiSetSchema === undefined ? undefined : prepareApiSetSchema(apiSetSchema);
   const { path, cwd, commandLine } = prepareLaunch(spec);
   const base = new URL(assetsURL, document.baseURI);
   if (!base.pathname.endsWith("/")) base.pathname += "/";
@@ -159,6 +164,7 @@ export async function runExecutable(
       onShellEvent,
       guestFiles: guestFiles(fileSystem),
       dllSearch,
+      apiSetSchema: schema,
       guestRegistry: registry ? guestRegistry(registry, signal) : undefined,
       readFile: (path: string) => readBytes(fileSystem, path),
     },

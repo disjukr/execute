@@ -112,7 +112,8 @@ EXPORT("guest_console_write") int guest_console_write(uintptr_t va, unsigned len
 }
 
 WINE_IMPORT("start_process") int start_process(uintptr_t image, uintptr_t stack, size_t size,
-                                              uintptr_t path, uintptr_t command, uintptr_t cwd, unsigned pid, unsigned tid, unsigned processors);
+                                              uintptr_t path, uintptr_t command, uintptr_t cwd, unsigned pid, unsigned tid, unsigned processors,
+                                              uintptr_t api_set_schema);
 WINE_IMPORT("RtlGetCurrentPeb") uintptr_t current_peb(void);
 WINE_IMPORT("GetCommandLineW") uintptr_t command_line(void);
 WINE_IMPORT("process_heap_handle") uintptr_t process_heap_handle(void);
@@ -140,11 +141,21 @@ EXPORT("commandBuffer") void *command_buffer(void) {
     }
     return ram+CMD_OFFSET;
 }
-EXPORT("begin") int begin(unsigned processors) {
+EXPORT("mapApiSetSchema") uintptr_t map_api_set_schema(unsigned bytes) {
+    if (bytes < 28 || bytes > 1024 * 1024) return 0;
+    size_t size = (bytes + PAGE - 1) & ~(size_t)(PAGE - 1);
+    uintptr_t va = reserve_startup(0, size);
+    if (!va || !vm_prepare_contiguous(va, size)) return 0;
+    // Only the host startup code copies the snapshot through the Wasm view;
+    // the guest receives a non-executable, read-only mapping.
+    for (size_t offset = 0; offset < size; offset += PAGE) map_page(va+offset, READ);
+    return va;
+}
+EXPORT("begin") int begin(unsigned processors, uintptr_t api_set_schema) {
     active->teb = EXECUTE_STARTUP_BASE;
     prepare_wine(EXECUTE_STARTUP_BASE+EXECUTE_WINE_DATA_OFFSET, gates);
     regs.gs_base = guest_teb();
-    return start_process(base,active->stack_top,PAGE,EXECUTE_STARTUP_BASE+PATH_OFFSET,EXECUTE_STARTUP_BASE+CMD_OFFSET,EXECUTE_STARTUP_BASE+CWD_OFFSET,active->pid,active->tid,processors);
+    return start_process(base,active->stack_top,PAGE,EXECUTE_STARTUP_BASE+PATH_OFFSET,EXECUTE_STARTUP_BASE+CMD_OFFSET,EXECUTE_STARTUP_BASE+CWD_OFFSET,active->pid,active->tid,processors,api_set_schema);
 }
 EXPORT("enter") void enter(uint64_t pc, uint64_t instance, unsigned dll) {
     regs.rip = pc;

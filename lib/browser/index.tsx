@@ -59,6 +59,8 @@ export interface ExecuteDesktopProps {
   registry?: ExecuteRegistry;
   /** Optional ordered package candidates for the guest's named DLL loads. */
   dllSearch?: ExecuteDllSearch;
+  /** Optional raw v6 .apiset namespace for AMD64 launches; replaces Wine's table. */
+  apiSetSchema?: Uint8Array;
   shortcuts: readonly DesktopShortcut[];
   /** Launch once per desktop mount without looking up a shortcut. */
   autoRun?: LaunchSpec | string;
@@ -861,6 +863,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       fileSystem: props.fileSystem,
       registry: props.registry,
       dllSearch: props.dllSearch,
+      apiSetSchema: props.apiSetSchema,
       display: area,
       onOutput: props.onOutput,
       signal: controller.signal,
