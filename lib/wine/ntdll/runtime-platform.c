@@ -41,11 +41,9 @@ NTSTATUS WINAPI NtTerminateProcess(HANDLE process, LONG status)
     end_process(code);
 }
 
-void WINAPI RtlProcessFlsData(void *slots, ULONG flags)
-{
-    /* This profile has no FLS allocator or x64 FLS callback bridge. */
-    if (slots) __builtin_trap();
-}
+#include <assert.h>
+extern void enter_fls_callback(ULONG_PTR callback, ULONG_PTR value);
+#include "wine-fls.inc"
 
 /* No activation contexts are created in this profile. */
 void WINAPI RtlFreeThreadActivationContextStack(void) {}

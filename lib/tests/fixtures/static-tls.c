@@ -68,9 +68,19 @@ int DllMain(void *image, DWORD reason, void *reserved)
 #else
 __declspec(dllimport) DWORD tls_value(void);
 __declspec(dllimport) DWORD tls_counts(void);
+__declspec(dllimport) DWORD RtlFlsAlloc(void (*fn)(void *), DWORD *slot);
+__declspec(dllimport) DWORD RtlFlsFree(DWORD slot);
+__declspec(dllimport) DWORD RtlFlsGetValue(DWORD slot, void **out);
+__declspec(dllimport) DWORD RtlFlsSetValue(DWORD slot, void *data);
+static DWORD fls_slot;
+static volatile DWORD fls_callback_value;
+static void fls_callback(void *data) { fls_callback_value = (DWORD)(SIZE_T)data; }
 static DWORD worker(void *arg)
 {
     if (invalid || value != INITIAL + 10 || tls_value() != 27 || uninitialized) return 7;
+    void *seen = (void *)1;
+    if (RtlFlsSetValue(fls_slot,0) || RtlFlsGetValue(fls_slot,&seen) || seen ||
+        RtlFlsSetValue(fls_slot,(void *)99)) return 8;
     _cputs("Child thread TLS is fresh\n");
     return 42;
 }
@@ -81,12 +91,16 @@ void start(void)
     if (GetCommandLineW()[0] != '!')
     {
         DWORD code;
+        void *seen = 0;
+        if (RtlFlsAlloc(fls_callback,&fls_slot) || RtlFlsSetValue(fls_slot,(void *)77)) ExitProcess(3);
         value = 99;
         HANDLE thread = CreateThread(0, 0, worker, 0, 0, 0);
         if (!thread || WaitForSingleObject(thread, 5000) || !GetExitCodeThread(thread, &code) ||
             code != 42 || !CloseHandle(thread) || invalid || value != 99 || tls_value() != 18 ||
             attached != 2 || detached != 1 || tls_counts() != 0x20001)
             ExitProcess(2);
+        if (fls_callback_value != 99 || RtlFlsGetValue(fls_slot,&seen) || seen != (void *)77 ||
+            RtlFlsFree(fls_slot) || fls_callback_value != 77) ExitProcess(4);
     }
     _cputs("TLS verified\n");
     ExitProcess(42);

@@ -70,6 +70,10 @@ __declspec(dllexport) void *RtlAllocateHeap(void *heap, unsigned flags, uintptr_
 __declspec(dllexport) unsigned char RtlFreeHeap(void *heap, unsigned flags, void *base) { return 0; }
 __declspec(dllexport) unsigned LdrGetDllHandle(const void *path,unsigned flags,const void *name,void **base) { return 0xc0000002; }
 __declspec(dllexport) unsigned LdrLoadDll(const void *path,const unsigned *flags,const void *name,void **base) { return 0xc0000002; }
+__declspec(dllexport) unsigned RtlFlsAlloc(void (*fn)(void *),unsigned *out) { return 0xc0000002; }
+__declspec(dllexport) unsigned RtlFlsFree(unsigned i) { return 0xc0000002; }
+__declspec(dllexport) unsigned RtlFlsGetValue(unsigned i,void **p) { return 0xc0000002; }
+__declspec(dllexport) unsigned RtlFlsSetValue(unsigned i,void *p) { return 0xc0000002; }
 __declspec(dllexport) unsigned LdrGetProcedureAddressForCaller(void *module,const void *name,unsigned ordinal,
     void **proc,unsigned flags,const void *caller) { return 0xc0000002; }
 __declspec(dllexport) uintptr_t RtlSizeHeap(void *heap, unsigned flags, void *base) { return (uintptr_t)-1; }
@@ -92,6 +96,12 @@ __declspec(dllimport) void *RtlAllocateHeap(void *heap, unsigned flags, uintptr_
 __declspec(dllimport) unsigned char RtlFreeHeap(void *heap, unsigned flags, void *base);
 __declspec(dllimport) unsigned LdrGetDllHandle(const void *path,unsigned flags,const void *name,void **base);
 __declspec(dllimport) unsigned LdrLoadDll(const void *path,const unsigned *flags,const void *name,void **base);
+__declspec(dllimport) unsigned RtlFlsAlloc(void (*fn)(void *),unsigned *out);
+__declspec(dllimport) unsigned RtlFlsFree(unsigned i);
+__declspec(dllimport) unsigned RtlFlsGetValue(unsigned i,void **p);
+__declspec(dllimport) unsigned RtlFlsSetValue(unsigned i,void *p);
+static volatile unsigned fls_seen;
+static void fls_callback(void *p) { fls_seen+=(unsigned)(uintptr_t)p; }
 __declspec(dllimport) unsigned LdrGetProcedureAddressForCaller(void *module,const void *name,unsigned ordinal,
     void **proc,unsigned flags,const void *caller);
 __declspec(dllimport) uintptr_t RtlSizeHeap(void *heap, unsigned flags, void *base);
@@ -215,6 +225,17 @@ unsigned start(void)
     if (LdrLoadDll((void *)0x801,0,&name,&restricted) || !restricted ||
         *(const uint16_t *)restricted!=0x5a4d) return 46;
     if (LdrLoadDll((void *)0x401,0,&name,&restricted)!=0xc00000bb) return 47;
+    unsigned first=0,second_slot=0;
+    void *value_ptr=(void *)1;
+    if (RtlFlsAlloc(fls_callback,&first) || !first || RtlFlsAlloc(0,&second_slot) ||
+        !second_slot || first==second_slot || RtlFlsGetValue(first,&value_ptr) || value_ptr) return 48;
+    if (RtlFlsAlloc(fls_callback,(void *)0x7ffe0000)!=0xc0000005 ||
+        RtlFlsGetValue(first,(void *)0x7ffe0000)!=0xc0000005) return 49;
+    if (RtlFlsSetValue(first,(void *)34) || RtlFlsSetValue(second_slot,(void *)11) ||
+        RtlFlsGetValue(first,&value_ptr) || value_ptr!=(void *)34 ||
+        RtlFlsGetValue(second_slot,&value_ptr) || value_ptr!=(void *)11) return 50;
+    if (RtlFlsFree(first) || fls_seen!=34 || RtlFlsFree(first)!=0xc000000d ||
+        RtlFlsFree(second_slot) || fls_seen!=34) return 51;
     return 42;
 }
 #endif

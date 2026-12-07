@@ -19,6 +19,7 @@ extern ULONG_PTR heap_service_gate(unsigned);
 extern ULONG_PTR dll_handle_gate(void);
 extern ULONG_PTR ldr_proc_gate(unsigned);
 extern ULONG_PTR ldr_load_gate(void);
+extern ULONG_PTR fls_service_gate(unsigned);
 
 /* Follow the PE export, not a build-specific Windows syscall number.
  * Bind the direct Nt export and its same-RVA aliases, including by ordinal. */
@@ -39,6 +40,12 @@ static FARPROC guest_system_export(const struct import_context *context, DWORD o
     int load = find_name_in_exports(context->module, context->exports, "LdrLoadDll");
     if (load >= 0 && (DWORD)load < context->exports->NumberOfFunctions &&
         functions[load] == functions[ordinal]) return (FARPROC)ldr_load_gate();
+    static const char * const fls[] = {"RtlFlsAlloc", "RtlFlsFree", "RtlFlsGetValue", "RtlFlsSetValue"};
+    for (unsigned i=0;i<ARRAY_SIZE(fls);++i) {
+        int entry = find_name_in_exports(context->module, context->exports, fls[i]);
+        if (entry >= 0 && (DWORD)entry < context->exports->NumberOfFunctions &&
+            functions[entry] == functions[ordinal]) return (FARPROC)fls_service_gate(i);
+    }
     static const char * const procedures[] = {
         "LdrGetProcedureAddress", "LdrGetProcedureAddressEx", "LdrGetProcedureAddressForCaller"
     };

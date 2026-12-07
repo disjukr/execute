@@ -214,6 +214,10 @@ EXPORT("csr_connect_gate") uintptr_t csr_connect_gate(void) {
 EXPORT("dll_handle_gate") uintptr_t dll_handle_gate(void) {
     return gates + 2 + 2 * GET_DLL_HANDLE;
 }
+EXPORT("fls_service_gate") uintptr_t fls_service_gate(unsigned op) {
+    static const unsigned gate[] = { FLS_ALLOC, FLS_FREE, FLS_GET, FLS_SET };
+    return op < sizeof(gate)/sizeof(gate[0]) ? gates + 2 + 2 * gate[op] : 0;
+}
 EXPORT("ldr_load_gate") uintptr_t ldr_load_gate(void) {
     return gates + 2 + 2 * LDR_LOAD_DLL;
 }
@@ -526,6 +530,10 @@ WINE_IMPORT("mapped_load_library_a") extern uintptr_t load_library_a(uintptr_t n
 WINE_IMPORT("mapped_load_library_w") extern uintptr_t load_library_w(uintptr_t name);
 WINE_IMPORT("mapped_get_proc_address") extern uintptr_t get_proc_address(uintptr_t module, uintptr_t name);
 WINE_IMPORT("mapped_find_module") extern uintptr_t find_module(uintptr_t name, unsigned chars);
+WINE_IMPORT("RtlFlsAlloc") extern unsigned fls_alloc(uintptr_t callback, uintptr_t out);
+WINE_IMPORT("RtlFlsFree") extern unsigned fls_free(unsigned index);
+WINE_IMPORT("RtlFlsGetValue") extern unsigned fls_get(unsigned index, uintptr_t out);
+WINE_IMPORT("RtlFlsSetValue") extern unsigned fls_set(unsigned index, uintptr_t value);
 WINE_IMPORT("mapped_load_counted") extern unsigned ldr_load(uintptr_t name, unsigned chars, uintptr_t output, int system_only);
 WINE_IMPORT("mapped_find_procedure") extern unsigned find_procedure(uintptr_t module, uintptr_t name, unsigned length, unsigned ordinal, uintptr_t address);
 static int step(int single_slice) {
@@ -708,6 +716,17 @@ static int step(int single_slice) {
     case LOAD_LIBRARY_A: regs.gpr[0]=load_library_a(regs.gpr[1]); break;
     case LOAD_LIBRARY_W: regs.gpr[0]=load_library_w(regs.gpr[1]); break;
     case GET_PROC_ADDRESS: regs.gpr[0]=get_proc_address(regs.gpr[1],regs.gpr[2]); break;
+    case FLS_ALLOC:
+        regs.gpr[0] = guest_can_access(regs.gpr[2],4,WRITE) &&
+            (!regs.gpr[1] || guest_can_access(regs.gpr[1],1,EXEC))
+            ? fls_alloc(regs.gpr[1],regs.gpr[2]) : 0xc0000005;
+        break;
+    case FLS_FREE: regs.gpr[0] = fls_free(regs.gpr[1]); break;
+    case FLS_GET:
+        regs.gpr[0] = guest_can_access(regs.gpr[2],8,WRITE)
+            ? fls_get(regs.gpr[1],regs.gpr[2]) : 0xc0000005;
+        break;
+    case FLS_SET: regs.gpr[0] = fls_set(regs.gpr[1],regs.gpr[2]); break;
     case LDR_LOAD_DLL: {
         struct native_unicode_arg name;
         uint32_t characteristics=0;
@@ -819,6 +838,9 @@ EXPORT("initializeNativeNls") int initialize_native_nls(uintptr_t init,uintptr_t
     return heap_free(heap,0,tables);
 }
 
+EXPORT("enter_fls_callback") void enter_fls_callback(uint64_t pc, uint64_t value) {
+    (void)enter_guest_callback(pc,value,0,0,0);
+}
 EXPORT("enter_delay_hook") uint64_t enter_delay_hook(uint64_t pc, uint64_t arg, uint64_t data) {
     return enter_guest_callback(pc,arg,data,0,0);
 }
