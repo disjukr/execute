@@ -56,7 +56,7 @@ EXPORT("jitVersions") uint64_t *jit_versions(void) { return active->jit_versions
 static uint8_t *ram;
 static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
-enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_SYSCALL_COUNT };
+enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
@@ -468,6 +468,23 @@ static int step(int single_slice) {
             }
             if (regs.rip == native_syscall_pc[NATIVE_NLS_SECTION]) {
                 get_nls_section();
+                return 0;
+            }
+            if (regs.rip == native_syscall_pc[NATIVE_QUERY_TOKEN]) {
+                /* The browser guest has no Windows token provider. Let the
+                 * native caller take its error path; never claim a privilege,
+                 * AppContainer status, or host token identity. */
+                regs.gpr[0] = regs.gpr[10] == (uint64_t)-4 ? 0xc00000bb : 0xc0000008;
+                return 0;
+            }
+            if (regs.rip == native_syscall_pc[NATIVE_QUERY_WNF]) {
+                /* This guest has no Windows notification facility. Return
+                 * the failure without claiming or changing any host state. */
+                regs.gpr[0] = 0xc00000bb;
+                return 0;
+            }
+            if (regs.rip == native_syscall_pc[NATIVE_OPEN_PROCESS_TOKEN]) {
+                regs.gpr[0] = regs.gpr[10] == UINT64_MAX ? 0xc00000bb : 0xc0000008;
                 return 0;
             }
         }

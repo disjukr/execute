@@ -34,6 +34,21 @@ __declspec(dllexport) __attribute__((naked)) unsigned NtGetNlsSectionPtr(
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x1234567a,%eax\n\tsyscall\n\tret");
 }
+__declspec(dllexport) __attribute__((naked)) unsigned NtQueryInformationToken(
+    void *token,unsigned kind,void *out,unsigned size,unsigned *used)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x1234567b,%eax\n\tsyscall\n\tret");
+}
+__declspec(dllexport) __attribute__((naked)) unsigned NtQueryWnfStateData(
+    const void *state,const void *type,const void *scope,unsigned *stamp,void *out,unsigned *size)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x1234567c,%eax\n\tsyscall\n\tret");
+}
+__declspec(dllexport) __attribute__((naked)) unsigned NtOpenProcessToken(
+    void *process,unsigned access,void **token)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x1234567d,%eax\n\tsyscall\n\tret");
+}
 __declspec(dllexport) void *RtlAllocateHeap(void *heap, unsigned flags, uintptr_t size) { return 0; }
 __declspec(dllexport) unsigned char RtlFreeHeap(void *heap, unsigned flags, void *base) { return 0; }
 __declspec(dllexport) uintptr_t RtlSizeHeap(void *heap, unsigned flags, void *base) { return (uintptr_t)-1; }
@@ -42,6 +57,11 @@ __declspec(dllimport) unsigned NtInitializeNlsFiles(void **address, unsigned *lc
 __declspec(dllimport) unsigned ProbeAnsiCodePage(void);
 __declspec(dllimport) unsigned NtGetNlsSectionPtr(
     unsigned type,unsigned codepage,void *reserved,void **address,uintptr_t *size);
+__declspec(dllimport) unsigned NtQueryInformationToken(
+    void *token,unsigned kind,void *out,unsigned size,unsigned *used);
+__declspec(dllimport) unsigned NtQueryWnfStateData(
+    const void *state,const void *type,const void *scope,unsigned *stamp,void *out,unsigned *size);
+__declspec(dllimport) unsigned NtOpenProcessToken(void *process,unsigned access,void **token);
 __declspec(dllimport) void *RtlAllocateHeap(void *heap, unsigned flags, uintptr_t size);
 __declspec(dllimport) unsigned char RtlFreeHeap(void *heap, unsigned flags, void *base);
 __declspec(dllimport) uintptr_t RtlSizeHeap(void *heap, unsigned flags, void *base);
@@ -107,6 +127,16 @@ unsigned start(void)
         ((const uint16_t *)section)[1]!=1252 || section_size!=4096) return 20;
     if (NtGetNlsSectionPtr(11,0,0,&section,&section_size)!=0xc0000034) return 21;
     if (NtGetNlsSectionPtr(11,1252,0,(void **)0x7ffe0000,&section_size)!=0xc0000005) return 22;
+    unsigned token_info=0x12345678, used=99;
+    if (NtQueryInformationToken((void *)-4,29,&token_info,4,&used)!=0xc00000bb ||
+        token_info!=0x12345678 || used!=99) return 23;
+    if (NtQueryInformationToken((void *)1,29,&token_info,4,&used)!=0xc0000008) return 24;
+    unsigned stamp=12, state_size=sizeof(token_info);
+    if (NtQueryWnfStateData(0,0,0,&stamp,&token_info,&state_size)!=0xc00000bb ||
+        stamp!=12 || token_info!=0x12345678 || state_size!=sizeof(token_info)) return 25;
+    void *token=(void *)0x5678;
+    if (NtOpenProcessToken(current,8,&token)!=0xc00000bb || token!=(void *)0x5678) return 26;
+    if (NtOpenProcessToken((void *)1,8,&token)!=0xc0000008) return 27;
     return 42;
 }
 #endif
