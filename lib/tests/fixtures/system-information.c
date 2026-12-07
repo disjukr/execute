@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include <stdint.h>
 #ifdef BUILD_NATIVE_NTDLL
 __declspec(dllexport) unsigned NtQuerySystemInformation(unsigned kind, void *buffer, unsigned size, unsigned *length)
@@ -67,6 +68,22 @@ __declspec(dllexport) __attribute__((naked)) unsigned NtProtectVirtualMemory(
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345682,%eax\n\tsyscall\n\tret");
 }
+__declspec(dllexport) __attribute__((naked)) unsigned NtCreateSection(
+    void **result,unsigned access,const void *attributes,const uint64_t *maximum,
+    unsigned protection,unsigned flags,void *file)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x1234568b,%eax\n\tsyscall\n\tret");
+}
+__declspec(dllexport) __attribute__((naked)) unsigned NtMapViewOfSection(
+    void *section,void *process,void **address,uintptr_t zero_bits,size_t commit,const size_t *offset,
+    size_t *size,unsigned inherit,unsigned flags,unsigned protection)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x1234568c,%eax\n\tsyscall\n\tret");
+}
+__declspec(dllexport) __attribute__((naked)) unsigned NtUnmapViewOfSection(void *process,void *address)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x1234568d,%eax\n\tsyscall\n\tret");
+}
 __declspec(dllexport) __attribute__((naked)) unsigned NtCreateEvent(
     void **handle,unsigned access,const void *attrs,unsigned type,unsigned char initial)
 {
@@ -133,6 +150,13 @@ __declspec(dllimport) unsigned NtOpenKey(void **key,unsigned access,const void *
 __declspec(dllimport) unsigned NtQueryValueKey(void *key,const void *name,unsigned kind,
     void *buffer,unsigned capacity,unsigned *length);
 __declspec(dllimport) unsigned NtClose(void *key);
+__declspec(dllimport) unsigned NtCreateSection(
+    void **result,unsigned access,const void *attributes,const uint64_t *maximum,
+    unsigned protection,unsigned flags,void *file);
+__declspec(dllimport) unsigned NtMapViewOfSection(
+    void *section,void *process,void **address,uintptr_t zero_bits,size_t commit,const size_t *offset,
+    size_t *size,unsigned inherit,unsigned flags,unsigned protection);
+__declspec(dllimport) unsigned NtUnmapViewOfSection(void *process,void *address);
 __declspec(dllimport) unsigned NtCreateEvent(
     void **handle,unsigned access,const void *attrs,unsigned type,unsigned char initial);
 __declspec(dllimport) unsigned NtSetEvent(void *handle,unsigned *previous);
@@ -340,6 +364,30 @@ unsigned start(void)
         NtCreateEvent(&event,0x1f0003,0,2,0)!=0xc000000d) return 60;
     event_attributes.name=1;
     if (NtCreateEvent(&event,0x1f0003,&event_attributes,0,0)!=0xc00000bb) return 61;
+    void *shared_section=0,*write_view=0,*read_view=0;
+    uint64_t shared_section_size=1648;
+    size_t write_size=0, read_size=0;
+    event_attributes.name=0;
+    if (NtCreateSection(&shared_section,0xf0007,&event_attributes,&shared_section_size,4,0x08000000,0) ||
+        NtMapViewOfSection(shared_section,current,&write_view,0,0,0,&write_size,2,0,4) ||
+        NtMapViewOfSection(shared_section,current,&read_view,0,0,0,&read_size,2,0,2) ||
+        !write_view || !read_view || write_view==read_view ||
+        write_size!=4096 || read_size!=4096 || *(volatile uint64_t *)read_view) return 62;
+    *(volatile uint64_t *)write_view=0x12345678;
+    if (*(volatile uint64_t *)read_view!=0x12345678 ||
+        NtProtectVirtualMemory(current,&read_view,&read_size,4,&previous)!=0xc0000045 ||
+        NtMapViewOfSection(shared_section,0,&read_view,0,0,0,&read_size,2,0,2)!=0xc0000008 ||
+        NtClose(shared_section) || NtClose(shared_section)!=0xc0000008) return 63;
+    void *closed_view=0;
+    size_t closed_size=0;
+    if (NtMapViewOfSection(shared_section,current,&closed_view,0,0,0,&closed_size,2,0,4)!=0xc0000008 ||
+        NtUnmapViewOfSection(current,write_view) || *(volatile uint64_t *)read_view!=0x12345678 ||
+        NtUnmapViewOfSection(current,(char *)read_view+8) ||
+        NtUnmapViewOfSection(current,read_view)!=0xc0000019) return 64;
+    if (NtCreateSection(&shared_section,4,0,&shared_section_size,2,0x08000000,0) ||
+        NtMapViewOfSection(shared_section,current,&closed_view,0,0,0,&closed_size,2,0,4)!=0xc0000022 ||
+        NtClose(shared_section) || NtCreateSection(&shared_section,4,0,&shared_section_size,2,0x08000000,(void *)1)!=0xc00000bb)
+        return 65;
     return 42;
 }
 #endif

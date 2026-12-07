@@ -13,6 +13,7 @@ void *vm_frames(size_t bytes);
 int vm_prepare_contiguous(uintptr_t va, size_t size);
 int vm_prepare(uintptr_t va, size_t size);
 uint8_t *vm_protections(uintptr_t slab);
+int vm_attach_frames(uintptr_t va, void *frames, size_t size);
 void vm_install(uintptr_t va, unsigned prot, unsigned rights);
 void vm_clear(uintptr_t va, size_t size);
 void guest_read(void *out, uintptr_t va, size_t size);
@@ -40,6 +41,15 @@ WINE_IMPORT("RtlFreeHeap") int heap_free(uintptr_t handle, unsigned flags, uintp
 void *guest_span(uintptr_t address, uintptr_t offset, size_t size, unsigned access);
 void *vm_host(uintptr_t va);
 int guest_can_access(uintptr_t va, size_t size, unsigned rights);
+#define GUEST_SECTION_TAG UINT64_C(0x40000000)
+#define GUEST_SECTION_MASK UINT64_C(0x1fffffff)
+uint32_t create_guest_section(uintptr_t output, uint32_t access, uintptr_t attributes,
+                              uintptr_t maximum, uint32_t protect, uint32_t flags, uint64_t file);
+uint32_t map_guest_section(uint64_t section, uint64_t process, uintptr_t address, uint64_t zero_bits,
+                           uint64_t commit, uintptr_t offset, uintptr_t size, uint32_t inherit,
+                           uint32_t flags, uint32_t protect);
+uint32_t unmap_guest_section(uint64_t process, uintptr_t address);
+uint32_t close_guest_section(uint64_t handle);
 void discard_guest_nls_view(uintptr_t address);
 void set_guest_nls_peb(uintptr_t peb, uintptr_t ansi, uintptr_t oem, uintptr_t cases);
 uint32_t query_guest_system_information(unsigned kind, uintptr_t buffer, unsigned size, uintptr_t length);

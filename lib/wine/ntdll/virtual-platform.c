@@ -209,6 +209,178 @@ uint32_t connect_guest_base_server(uintptr_t peb, unsigned server, uintptr_t inp
     return STATUS_SUCCESS;
 }
 
+/* Anonymous committed sections are process-local. Their frames live until
+ * both the creating handle and every mapped view have been released. */
+struct guest_section {
+    struct guest_section *next;
+    uint64_t handle;
+    void *frames;
+    size_t size, refs;
+    unsigned access, protection;
+};
+struct guest_section_view {
+    struct guest_section_view *next;
+    struct guest_section *section;
+    struct file_view *view;
+};
+static struct guest_section *guest_sections;
+static struct guest_section_view *guest_section_views;
+static uint64_t section_serial;
+
+static void release_guest_section(struct guest_section *section)
+{
+    if (--section->refs) return;
+    vm_release_frames(section->frames,section->size);
+    vm_release_frames(section,PAGE);
+}
+
+uint32_t create_guest_section(uintptr_t output, uint32_t access, uintptr_t attributes,
+                              uintptr_t maximum, uint32_t protect, uint32_t flags, uint64_t file)
+{
+    if (file || flags != SEC_COMMIT || (protect != PAGE_READONLY && protect != PAGE_READWRITE))
+        return STATUS_NOT_SUPPORTED;
+    if (access & ~SECTION_ALL_ACCESS) return STATUS_ACCESS_DENIED;
+    if (!guest_can_access(output,8,WRITE) || !guest_can_access(maximum,8,READ)) return STATUS_ACCESS_VIOLATION;
+    if (attributes) {
+        OBJECT_ATTRIBUTES attr;
+        if (!guest_can_access(attributes,sizeof(attr),READ)) return STATUS_ACCESS_VIOLATION;
+        guest_read(&attr,attributes,sizeof(attr));
+        if (attr.Length!=sizeof(attr)) return STATUS_INVALID_PARAMETER;
+        if (attr.RootDirectory || attr.ObjectName || attr.SecurityDescriptor || attr.SecurityQualityOfService ||
+            (attr.Attributes & ~OBJ_INHERIT)) return STATUS_NOT_SUPPORTED;
+    }
+    uint64_t length;
+    guest_read(&length,maximum,8);
+    if (!length || length>=VA_LIMIT) return STATUS_INVALID_PARAMETER;
+    size_t size=ROUND_SIZE(0,length,page_mask);
+    begin_mapping();
+    if (!guest_can_access(output,8,WRITE)) {
+        end_mapping();
+        return STATUS_ACCESS_VIOLATION;
+    }
+    struct guest_section *section=section_serial < GUEST_SECTION_MASK ? vm_frames(PAGE) : NULL;
+    void *frames=section ? vm_frames(size) : NULL;
+    if (!frames) {
+        if (section) vm_release_frames(section,PAGE);
+        end_mapping();
+        return STATUS_NO_MEMORY;
+    }
+    uint64_t handle=GUEST_SECTION_TAG | ++section_serial;
+    *section=(struct guest_section){guest_sections,handle,frames,size,1,access,protect};
+    guest_sections=section;
+    guest_write(output,&handle,sizeof(handle));
+    end_mapping();
+    return STATUS_SUCCESS;
+}
+
+uint32_t map_guest_section(uint64_t handle, uint64_t process, uintptr_t address, uint64_t zero_bits,
+                           uint64_t commit, uintptr_t offset_arg, uintptr_t size_arg, uint32_t inherit,
+                           uint32_t flags, uint32_t protect)
+{
+    if (process != UINT64_MAX) return STATUS_INVALID_HANDLE;
+    if (zero_bits || (flags & ~MEM_TOP_DOWN) || (inherit!=ViewUnmap && inherit!=ViewShare) ||
+        (protect!=PAGE_READONLY && protect!=PAGE_READWRITE)) return STATUS_NOT_SUPPORTED;
+    begin_mapping();
+    NTSTATUS status=STATUS_SUCCESS;
+    if (!guest_can_access(address,8,READ|WRITE) || !guest_can_access(size_arg,8,READ|WRITE) ||
+        (offset_arg && !guest_can_access(offset_arg,8,READ|WRITE))) {
+        status=STATUS_ACCESS_VIOLATION;
+        goto done;
+    }
+    uintptr_t base;
+    size_t size, offset=0;
+    guest_read(&base,address,8);
+    guest_read(&size,size_arg,8);
+    if (offset_arg) guest_read(&offset,offset_arg,8);
+    struct guest_section *section=guest_sections;
+    while (section && section->handle!=handle) section=section->next;
+    if (!section) {
+        status=STATUS_INVALID_HANDLE;
+        goto done;
+    }
+    unsigned required=protect==PAGE_READWRITE ? SECTION_MAP_WRITE : SECTION_MAP_READ;
+    if (!(section->access & required) || (protect==PAGE_READWRITE && section->protection!=PAGE_READWRITE)) {
+        status=STATUS_ACCESS_DENIED;
+        goto done;
+    }
+    if ((base&granularity_mask) || (offset&granularity_mask)) {
+        status=STATUS_MAPPED_ALIGNMENT;
+        goto done;
+    }
+    if (offset>=section->size || size>section->size-offset) {
+        status=STATUS_INVALID_VIEW_SIZE;
+        goto done;
+    }
+    size=size ? ROUND_SIZE(0,size,page_mask) : section->size-offset;
+    if (commit>size) {
+        status=STATUS_INVALID_PARAMETER;
+        goto done;
+    }
+    struct guest_section_view *link=vm_frames(PAGE);
+    if (!link) {
+        status=STATUS_NO_MEMORY;
+        goto done;
+    }
+    struct file_view *view;
+    unsigned prot=VPROT_READ | (protect==PAGE_READWRITE ? VPROT_WRITE : 0);
+    status=map_view(&view,(void *)base,size,flags,SEC_COMMIT|prot,0,0,granularity_mask);
+    if (status) {
+        vm_release_frames(link,PAGE);
+        goto done;
+    }
+    base=(uintptr_t)view->base;
+    if (!vm_attach_frames(base,(char *)section->frames+offset,size)) {
+        delete_view(view);
+        vm_release_frames(link,PAGE);
+        status=STATUS_NO_MEMORY;
+        goto done;
+    }
+    set_page_vprot(view->base,size,prot|VPROT_COMMITTED);
+    ++section->refs;
+    *link=(struct guest_section_view){guest_section_views,section,view};
+    guest_section_views=link;
+    guest_write(address,&base,8);
+    guest_write(size_arg,&size,8);
+done:
+    end_mapping();
+    return status;
+}
+
+uint32_t unmap_guest_section(uint64_t process, uintptr_t address)
+{
+    if (process!=UINT64_MAX) return STATUS_INVALID_HANDLE;
+    begin_mapping();
+    struct guest_section_view **slot=&guest_section_views;
+    for (; *slot; slot=&(*slot)->next) {
+        struct file_view *view=(*slot)->view;
+        uintptr_t base=(uintptr_t)view->base;
+        if (address>=base && address-base<view->size) break;
+    }
+    struct guest_section_view *link=*slot;
+    if (link) {
+        *slot=link->next;
+        set_page_vprot(link->view->base,link->view->size,0);
+        delete_view(link->view);
+        release_guest_section(link->section);
+        vm_release_frames(link,PAGE);
+    }
+    end_mapping();
+    return link ? STATUS_SUCCESS : STATUS_NOT_MAPPED_VIEW;
+}
+
+uint32_t close_guest_section(uint64_t handle)
+{
+    begin_mapping();
+    struct guest_section **slot=&guest_sections;
+    while (*slot && (*slot)->handle!=handle) slot=&(*slot)->next;
+    struct guest_section *section=*slot;
+    if (section) {
+        *slot=section->next;
+        release_guest_section(section);
+    }
+    end_mapping();
+    return section ? STATUS_SUCCESS : STATUS_INVALID_HANDLE;
+}
 __attribute__((export_name("mapLocaleNls"))) uintptr_t map_locale_nls(unsigned bytes)
 {
     struct file_view *view;

@@ -69,7 +69,8 @@ void *vm_frames(size_t bytes) {
 }
 
 static _Alignas(PAGE) uint64_t root[512];
-struct leaf { uint64_t entries[512]; uint8_t protection[512]; };
+struct leaf { uint64_t entries[512]; uint8_t protection[512], borrowed[512]; };
+_Static_assert(sizeof(struct leaf) <= 2*PAGE, "page-table leaf storage");
 uintptr_t vm_root(void) { return (uintptr_t)root; }
 static void *physical(uint64_t entry) { return (void *)((entry >> 10) << 12); }
 static uint64_t encode(void *ptr) { return ((uintptr_t)ptr >> 12) << 10; }
@@ -150,6 +151,30 @@ failed:
 }
 int vm_prepare(uintptr_t va,size_t size) { return prepare_frames(va,size,0); }
 int vm_prepare_contiguous(uintptr_t va,size_t size) { return prepare_frames(va,size,1); }
+/* Area already belongs to the caller's locked view. The section owns these
+ * frames; clearing a borrowed PTE must not release their backing. */
+int vm_attach_frames(uintptr_t va, void *frames, size_t size)
+{
+    if (!size || va>=VA_LIMIT || size>VA_LIMIT-va || va%PAGE || size%PAGE) return 0;
+    uintptr_t end=va+size;
+    for (uintptr_t pos=va; pos<end;) {
+        if (!lookup(pos,1)) {
+            clear_table(root,39,va,end,1);
+            return 0;
+        }
+        uintptr_t next=((pos>>21)+1)<<21;
+        pos=next<end ? next : end;
+    }
+    for (size_t off=0; off<size; off+=PAGE) {
+        uintptr_t pos=va+off;
+        struct leaf *leaf=lookup(pos,0);
+        unsigned i=(pos>>12)&511;
+        if (leaf->entries[i]) __builtin_trap();
+        leaf->entries[i]=encode((char *)frames+off);
+        leaf->borrowed[i]=1;
+    }
+    return 1;
+}
 void vm_install(uintptr_t va, unsigned prot, unsigned rights) {
     struct leaf *leaf=lookup(va,0);
     unsigned idx=(va>>12)&511;
@@ -166,8 +191,10 @@ static void clear_table(uint64_t *table,unsigned shift,uintptr_t pos,uintptr_t e
         if (table[idx]) {
             void *child=physical(table[idx]);
             if (shift==12 && (!pending_only || !((struct leaf *)table)->protection[idx])) {
-                ((struct leaf *)table)->protection[idx]=0;
-                vm_release_frames(child,PAGE);
+                struct leaf *leaf=(struct leaf *)table;
+                leaf->protection[idx]=0;
+                if (!leaf->borrowed[idx]) vm_release_frames(child,PAGE);
+                leaf->borrowed[idx]=0;
                 table[idx]=0;
             } else if (shift>12) {
                 clear_table(child,shift-9,pos,next,pending_only);
