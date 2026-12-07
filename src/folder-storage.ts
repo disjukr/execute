@@ -54,9 +54,11 @@ async function actualName(directory: FileSystemDirectoryHandle, name: string) {
   for await (const candidate of directory.keys()) {
     if (candidate.toLowerCase() === key) return candidate;
   }
-  return name;
+  return undefined;
 }
 
+function fileHandle(directory: FileSystemDirectoryHandle, path: string, create: true): Promise<FileSystemFileHandle>;
+function fileHandle(directory: FileSystemDirectoryHandle, path: string, create: false): Promise<FileSystemFileHandle | undefined>;
 async function fileHandle(directory: FileSystemDirectoryHandle, path: string, create: boolean) {
   const parts = partsOf(path);
   const name = parts.pop()!;
@@ -65,20 +67,28 @@ async function fileHandle(directory: FileSystemDirectoryHandle, path: string, cr
       directory = await directory.getDirectoryHandle(part);
     } catch (error) {
       if (!missing(error)) throw error;
-      directory = await directory.getDirectoryHandle(await actualName(directory, part));
+      directory = await directory.getDirectoryHandle((await actualName(directory, part)) ?? part);
     }
   }
   try {
     return await directory.getFileHandle(name);
   } catch (error) {
-    if (!missing(error)) throw error;
-    return directory.getFileHandle(await actualName(directory, name), { create });
+    if (missing(error)) {
+      return directory.getFileHandle((await actualName(directory, name)) ?? name, { create });
+    }
+    if (!create && error instanceof TypeError && (await actualName(directory, name)) === undefined) {
+      // Chromium can reject a DLL name before checking that it exists.
+      // A confirmed miss should let the loader continue to its bundled DLL.
+      // If the entry exists, preserve the browser error rather than bypassing it.
+      return undefined;
+    }
+    throw error;
   }
 }
 
 export async function readFolderFile(directory: FileSystemDirectoryHandle, path: string) {
   try {
-    return await (await fileHandle(directory, path, false)).getFile();
+    return await (await fileHandle(directory, path, false))?.getFile();
   } catch (error) {
     if (error instanceof DOMException && error.name === "NotFoundError") return undefined;
     throw error;
