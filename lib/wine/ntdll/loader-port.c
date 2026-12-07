@@ -16,6 +16,7 @@ WINE_MODREF *register_image(HMODULE base, const WCHAR *path)
 extern ULONG_PTR system_information_gate(void);
 extern ULONG_PTR csr_connect_gate(void);
 extern ULONG_PTR heap_service_gate(unsigned);
+extern ULONG_PTR dll_handle_gate(void);
 
 /* Follow the PE export, not a build-specific Windows syscall number.
  * Bind the direct Nt export and its same-RVA aliases, including by ordinal. */
@@ -30,6 +31,9 @@ static FARPROC guest_system_export(const struct import_context *context, DWORD o
     int csr = find_name_in_exports(context->module, context->exports, "CsrClientConnectToServer");
     if (csr >= 0 && (DWORD)csr < context->exports->NumberOfFunctions &&
         functions[csr] == functions[ordinal]) return (FARPROC)csr_connect_gate();
+    int handle = find_name_in_exports(context->module, context->exports, "LdrGetDllHandle");
+    if (handle >= 0 && (DWORD)handle < context->exports->NumberOfFunctions &&
+        functions[handle] == functions[ordinal]) return (FARPROC)dll_handle_gate();
     /* These operate on the Wine heap installed in the guest PEB. Windows'
      * native allocator cannot interpret that heap's bookkeeping. */
     static const char * const heap[] = {"RtlAllocateHeap","RtlFreeHeap","RtlSizeHeap"};
@@ -90,7 +94,7 @@ static NTSTATUS mapped_activation_context(LDR_DATA_TABLE_ENTRY *entry)
 /* The Wine delay resolver and the linked CRT /DELAYLOAD helper share
  * Execute's dynamic load path. Keep Wine's module registration, export
  * resolution, dependency-graph walk and attach ordering. */
-static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODULE *handle)
+static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODULE *handle, BOOL find_only)
 {
     WCHAR wide[MAX_PATH + 4] = L"\\??\\";
     WCHAR *normalized = wide + 4;
@@ -144,6 +148,12 @@ static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODU
         RtlInitUnicodeString(&nt_name, wide);
         wm = find_fullname_module(&nt_name);
     }
+    if (find_only)
+    {
+        if (wm) *handle = wm->ldr.DllBase;
+        RtlLeaveCriticalSection(&loader_section);
+        return wm ? STATUS_SUCCESS : STATUS_DLL_NOT_FOUND;
+    }
     NTSTATUS status = STATUS_SUCCESS;
     if (wm) {
         if (wm->ldr.LoadCount != -1) ++wm->ldr.LoadCount;
@@ -185,13 +195,13 @@ static NTSTATUS mapped_load_ascii(const char *name, WINE_MODREF *importer, HMODU
     }
     if (!n || name[n]) return STATUS_DLL_NOT_FOUND;
     wide[n] = 0;
-    return mapped_load_wide(wide, importer, handle);
+    return mapped_load_wide(wide, importer, handle, FALSE);
 }
 
 HMODULE mapped_load_library_w(const WCHAR *name)
 {
     HMODULE handle = NULL;
-    NTSTATUS status = name ? mapped_load_wide(name, NULL, &handle) : STATUS_INVALID_PARAMETER;
+    NTSTATUS status = name ? mapped_load_wide(name, NULL, &handle, FALSE) : STATUS_INVALID_PARAMETER;
     if (status) RtlSetLastWin32Error(RtlNtStatusToDosErrorNoTeb(status));
     return handle;
 }
@@ -202,6 +212,19 @@ HMODULE mapped_load_library_a(const char *name)
     NTSTATUS status = name ? mapped_load_ascii(name, NULL, &handle) : STATUS_INVALID_PARAMETER;
     if (status) RtlSetLastWin32Error(RtlNtStatusToDosErrorNoTeb(status));
     return handle;
+}
+
+HMODULE mapped_find_module(const WCHAR *name, unsigned count)
+{
+    WCHAR wide[MAX_PATH];
+    if (!count || count >= ARRAY_SIZE(wide)) return NULL;
+    for (unsigned i=0;i<count;++i)
+    {
+        if (!(wide[i] = name[i])) return NULL;
+    }
+    wide[count] = 0;
+    HMODULE handle = NULL;
+    return mapped_load_wide(wide, NULL, &handle, TRUE) ? NULL : handle;
 }
 
 FARPROC mapped_get_proc_address(HMODULE handle, const char *name)

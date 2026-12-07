@@ -197,6 +197,9 @@ EXPORT("system_information_gate") uintptr_t system_information_gate(void) {
 EXPORT("csr_connect_gate") uintptr_t csr_connect_gate(void) {
     return gates + 2 + 2 * CSR_CONNECT_BASE;
 }
+EXPORT("dll_handle_gate") uintptr_t dll_handle_gate(void) {
+    return gates + 2 + 2 * GET_DLL_HANDLE;
+}
 EXPORT("heap_service_gate") uintptr_t heap_service_gate(unsigned op) {
     static const unsigned gate[] = { HEAP_ALLOC, HEAP_FREE, HEAP_SIZE };
     return op < sizeof(gate)/sizeof(gate[0]) ? gates + 2 + 2 * gate[op] : 0;
@@ -502,6 +505,7 @@ extern uintptr_t resolve_delay(uintptr_t base, uintptr_t desc, uintptr_t dllhook
 WINE_IMPORT("mapped_load_library_a") extern uintptr_t load_library_a(uintptr_t name);
 WINE_IMPORT("mapped_load_library_w") extern uintptr_t load_library_w(uintptr_t name);
 WINE_IMPORT("mapped_get_proc_address") extern uintptr_t get_proc_address(uintptr_t module, uintptr_t name);
+WINE_IMPORT("mapped_find_module") extern uintptr_t find_module(uintptr_t name, unsigned chars);
 static int step(int single_slice) {
     mapping_checkpoint();
     unsigned event;
@@ -680,6 +684,20 @@ static int step(int single_slice) {
     case LOAD_LIBRARY_A: regs.gpr[0]=load_library_a(regs.gpr[1]); break;
     case LOAD_LIBRARY_W: regs.gpr[0]=load_library_w(regs.gpr[1]); break;
     case GET_PROC_ADDRESS: regs.gpr[0]=get_proc_address(regs.gpr[1],regs.gpr[2]); break;
+    case GET_DLL_HANDLE: {
+        struct native_unicode_arg name;
+        uint64_t output = regs.gpr[9];
+        if (!read_native_unicode(regs.gpr[8],&name) || !guest_can_access(output,8,WRITE)) {
+            regs.gpr[0]=0xc0000005;
+            break;
+        }
+        // The mapped module list, rather than a native ntdll hash table,
+        // owns module identity in Execute. Lookups neither load nor pin.
+        uintptr_t handle = find_module(name.address,name.length/2);
+        if (handle) guest_write(output,&handle,sizeof(handle));
+        regs.gpr[0] = handle ? 0 : 0xc0000135;
+        break;
+    }
     case RESOLVE_DELAY:
         regs.gpr[0] = resolve_delay(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
                                     stack_argument(40),stack_argument(48));

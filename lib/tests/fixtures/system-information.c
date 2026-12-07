@@ -64,6 +64,7 @@ __declspec(dllexport) __attribute__((naked)) unsigned NtClose(void *key)
 }
 __declspec(dllexport) void *RtlAllocateHeap(void *heap, unsigned flags, uintptr_t size) { return 0; }
 __declspec(dllexport) unsigned char RtlFreeHeap(void *heap, unsigned flags, void *base) { return 0; }
+__declspec(dllexport) unsigned LdrGetDllHandle(const void *path,unsigned flags,const void *name,void **base) { return 0xc0000002; }
 __declspec(dllexport) uintptr_t RtlSizeHeap(void *heap, unsigned flags, void *base) { return (uintptr_t)-1; }
 #else
 __declspec(dllimport) unsigned NtInitializeNlsFiles(void **address, unsigned *lcid, uint64_t *unused);
@@ -81,6 +82,7 @@ __declspec(dllimport) unsigned NtQueryValueKey(void *key,const void *name,unsign
 __declspec(dllimport) unsigned NtClose(void *key);
 __declspec(dllimport) void *RtlAllocateHeap(void *heap, unsigned flags, uintptr_t size);
 __declspec(dllimport) unsigned char RtlFreeHeap(void *heap, unsigned flags, void *base);
+__declspec(dllimport) unsigned LdrGetDllHandle(const void *path,unsigned flags,const void *name,void **base);
 __declspec(dllimport) uintptr_t RtlSizeHeap(void *heap, unsigned flags, void *base);
 __declspec(dllimport) unsigned CsrClientConnectToServer(
     const void *directory, unsigned id, void *input, unsigned length, unsigned char *is_server);
@@ -177,6 +179,13 @@ unsigned start(void)
     const uintptr_t *actctx = *(const uintptr_t * const *)(teb + 0x2c8);
     if ((uintptr_t)actctx != teb + 0x290 || actctx[0] ||
         actctx[1] != (uintptr_t)&actctx[1] || actctx[2] != (uintptr_t)&actctx[1]) return 35;
+    static const uint16_t dll[] = {'N','t','D','l','l'};
+    name=(struct string_arg){sizeof(dll),sizeof(dll),dll};
+    void *module=0;
+    if (LdrGetDllHandle(0,0,&name,&module) || !module || *(uint16_t *)module!=0x5a4d) return 36;
+    name=(struct string_arg){sizeof(value)-2,sizeof(value),value};
+    if (LdrGetDllHandle(0,0,&name,&module)!=0xc0000135) return 37;
+    if (LdrGetDllHandle(0,0,&name,(void **)0x7ffe0000)!=0xc0000005) return 38;
     return 42;
 }
 #endif
