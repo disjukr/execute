@@ -1,5 +1,6 @@
 /* Compiled after Wine loader.c, with all memory operands in guest VA space. */
 #include "wine-command.inc"
+#include "wine-api-set.inc"
 
 WINE_MODREF *register_image(HMODULE base, const WCHAR *path)
 {
@@ -88,6 +89,23 @@ static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODU
     }
     if (!n) return STATUS_DLL_NOT_FOUND;
     normalized[n] = 0;
+
+    if (!explicit)
+    {
+        const API_SET_NAMESPACE *map = NtCurrentTeb()->Peb->ApiSetMap;
+        const API_SET_NAMESPACE_ENTRY *entry;
+        UNICODE_STRING target;
+        if (!get_apiset_entry( map, normalized, n, &entry ))
+        {
+            NTSTATUS status = get_apiset_target( map, entry,
+                importer ? importer->ldr.BaseDllName.Buffer : NULL, &target );
+            if (status) return status;
+            if (target.Length >= MAX_PATH * sizeof(WCHAR)) return STATUS_DLL_NOT_FOUND;
+            n = target.Length / sizeof(WCHAR);
+            memcpy( normalized, target.Buffer, target.Length );
+            normalized[n] = 0;
+        }
+    }
 
     RtlEnterCriticalSection(&loader_section);
     WINE_MODREF *wm = NULL;
@@ -218,6 +236,7 @@ BOOL start_process(HMODULE image, void *stack_top, SIZE_T stack_size, WCHAR *pat
     peb->ImageBaseAddress = image;
     unsigned int i;
 #include "wine-peb.inc"
+    peb->ApiSetMap = (void *)guest_api_set_schema;
     if (!peb->ProcessHeap) return FALSE;
     InitializeListHead( &tls_threads );
     tls_dirs = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, tls_module_count * sizeof(*tls_dirs) );
