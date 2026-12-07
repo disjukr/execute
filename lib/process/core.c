@@ -336,6 +336,11 @@ __attribute__((import_module("browser"),import_name("registryQuery")))
 extern unsigned registry_query(unsigned key,uint64_t name,uint64_t reserved,uint64_t type,uint64_t bytes,uint64_t size);
 __attribute__((import_module("browser"),import_name("registryClose")))
 extern unsigned registry_close(unsigned key);
+WINE_IMPORT("LdrResolveDelayLoadedAPI")
+extern uintptr_t resolve_delay(uintptr_t base, uintptr_t desc, uintptr_t dllhook,
+                               uintptr_t syshook, uintptr_t addr, unsigned flags);
+WINE_IMPORT("mapped_load_library_a") extern uintptr_t load_library_a(uintptr_t name);
+WINE_IMPORT("mapped_get_proc_address") extern uintptr_t get_proc_address(uintptr_t module, uintptr_t name);
 static int step(int single_slice) {
     mapping_checkpoint();
     unsigned event;
@@ -468,6 +473,12 @@ static int step(int single_slice) {
     case HEAP_ALLOC: regs.gpr[0]=heap_alloc(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case HEAP_FREE: regs.gpr[0]=heap_free(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case HEAP_SIZE: regs.gpr[0]=heap_size(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
+    case LOAD_LIBRARY_A: regs.gpr[0]=load_library_a(regs.gpr[1]); break;
+    case GET_PROC_ADDRESS: regs.gpr[0]=get_proc_address(regs.gpr[1],regs.gpr[2]); break;
+    case RESOLVE_DELAY:
+        regs.gpr[0] = resolve_delay(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+                                    stack_argument(40),stack_argument(48));
+        break;
     case DOS_ERROR: regs.gpr[0]=wine_error(regs.gpr[1]); break;
     case EXIT_PROCESS: exit_process((uint32_t)regs.gpr[1]);
     }
@@ -477,18 +488,32 @@ EXPORT("step") int worker_step(void) { return step(1); }
 EXPORT("exitCode") uint32_t get_exit_code(void) { return active->return_value; }
 EXPORT("pc") uint64_t get_pc(void) { return regs.rip; }
 
-EXPORT("enter_dll") int enter_dll(uint64_t pc, uint64_t image, unsigned reason, uint64_t reserved) {
+static uint64_t enter_guest_callback(uint64_t pc, uint64_t arg1, uint64_t arg2, uint64_t arg3) {
     struct kw_x64_regs saved = regs;
+    uint32_t prior_return = active->return_value;
     regs.rip = pc;
     regs.gpr[4] = ((saved.gpr[4]-32) & ~(uint64_t)15) - 40;
     guest_write(regs.gpr[4],&gates,8);
-    regs.gpr[1] = image;
-    regs.gpr[2]=reason;
-    regs.gpr[8]=reserved;
+    regs.gpr[1] = arg1;
+    regs.gpr[2] = arg2;
+    regs.gpr[8] = arg3;
     for (unsigned i=0;i<1000;++i) {
         int result=step(0);
-        if (result==2) { regs = saved; return active->return_value!=0; }
+        if (result==2) {
+            uint64_t value=regs.gpr[0];
+            regs=saved;
+            active->return_value=prior_return;
+            return value;
+        }
         if (result) __builtin_trap();
     }
     __builtin_trap();
+}
+
+EXPORT("enter_delay_hook") uint64_t enter_delay_hook(uint64_t pc, uint64_t arg, uint64_t data) {
+    return enter_guest_callback(pc,arg,data,0);
+}
+
+EXPORT("enter_dll") int enter_dll(uint64_t pc, uint64_t image, unsigned reason, uint64_t reserved) {
+    return (uint32_t)enter_guest_callback(pc,image,reason,reserved)!=0;
 }
