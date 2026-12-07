@@ -50,6 +50,11 @@ __declspec(dllexport) __attribute__((naked)) unsigned NtOpenProcessToken(
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x1234567d,%eax\n\tsyscall\n\tret");
 }
+__declspec(dllexport) __attribute__((naked)) unsigned NtOpenDirectoryObject(
+    void **directory, unsigned access, const void *attr)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345693,%eax\n\tsyscall\n\tret");
+}
 __declspec(dllexport) __attribute__((naked)) unsigned NtOpenKeyEx(void **key,unsigned access,const void *attr,unsigned options)
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345692,%eax\n\tsyscall\n\tret");
@@ -172,6 +177,7 @@ __declspec(dllimport) unsigned NtQueryInformationToken(
 __declspec(dllimport) unsigned NtQueryWnfStateData(
     const void *state,const void *type,const void *scope,unsigned *stamp,void *out,unsigned *size);
 __declspec(dllimport) unsigned NtOpenProcessToken(void *process,unsigned access,void **token);
+__declspec(dllimport) unsigned NtOpenDirectoryObject(void **directory,unsigned access,const void *attr);
 __declspec(dllimport) unsigned NtOpenKeyEx(void **key,unsigned access,const void *attr,unsigned options);
 __declspec(dllimport) unsigned NtOpenKey(void **key,unsigned access,const void *attr);
 __declspec(dllimport) unsigned NtQueryValueKey(void *key,const void *name,unsigned kind,
@@ -289,14 +295,23 @@ unsigned start(void)
     if (NtGetNlsSectionPtr(11,0,0,&section,&section_size)!=0xc0000034) return 21;
     if (NtGetNlsSectionPtr(11,1252,0,(void **)0x7ffe0000,&section_size)!=0xc0000005) return 22;
     unsigned token_info=0x12345678, used=99;
-    if (NtQueryInformationToken((void *)-4,29,&token_info,4,&used)!=0xc00000bb ||
+    if (NtQueryInformationToken((void *)-4,3,&token_info,4,&used)!=0xc00000bb ||
         token_info!=0x12345678 || used!=99) return 23;
     if (NtQueryInformationToken((void *)1,29,&token_info,4,&used)!=0xc0000008) return 24;
     unsigned stamp=12, state_size=sizeof(token_info);
     if (NtQueryWnfStateData(0,0,0,&stamp,&token_info,&state_size)!=0xc00000bb ||
         stamp!=12 || token_info!=0x12345678 || state_size!=sizeof(token_info)) return 25;
+    uint64_t bno[3]={4,5,6};
     void *token=(void *)0x5678;
-    if (NtOpenProcessToken(current,8,&token)!=0xc00000bb || token!=(void *)0x5678) return 26;
+    if (NtOpenProcessToken(current,8,&token) || !token || token==(void *)0x5678 ||
+        NtQueryInformationToken(token,12,0,0,&used)!=0xc0000023 || used!=4 ||
+        NtQueryInformationToken(token,29,&token_info,4,&used) || token_info || used!=4 ||
+        NtQueryInformationToken(token,42,&token_info,4,0) || token_info ||
+        NtQueryInformationToken(token,44,bno,sizeof(bno),&used) || used!=16 || bno[0] || bno[1] || bno[2]!=6 ||
+        NtQueryInformationToken(token,3,&token_info,4,&used)!=0xc00000bb ||
+        NtClose(token) || NtClose(token)!=0xc0000008 ||
+        NtQueryInformationToken(token,12,&token_info,4,&used)!=0xc0000008 ||
+        NtOpenProcessToken(current,0x28,&token)!=0xc0000022) return 26;
     if (NtOpenProcessToken((void *)1,8,&token)!=0xc0000008) return 27;
     static const uint16_t path[]=L"\\Registry\\Machine\\Software\\ExecuteProbe";
     static const uint16_t security[]=L"\\Registry\\Machine\\Security";
@@ -461,6 +476,15 @@ unsigned start(void)
         NtOpenKeyEx(&key,0x20019,&object,8)!=0xc00000bb) return 72;
     name=(struct string_arg){sizeof(security)-2,sizeof(security),security};
     if (NtOpenKeyEx(&key,0x20019,&object,0)!=0xc00000bb) return 73;
+    static const uint16_t base_directory[]=L"\\basenamedobjects";
+    name=(struct string_arg){sizeof(base_directory)-2,sizeof(base_directory),base_directory};
+    void *directory=0;
+    if (NtOpenDirectoryObject(&directory,15,&object) || !directory ||
+        NtSetEvent(directory,0)!=0xc0000024 || NtClose(directory) ||
+        NtClose(directory)!=0xc0000008 ||
+        NtOpenDirectoryObject(&directory,0x80000000,&object)!=0xc0000022) return 74;
+    name=(struct string_arg){sizeof(security)-2,sizeof(security),security};
+    if (NtOpenDirectoryObject(&directory,15,&object)!=0xc0000034) return 75;
     return 42;
 }
 #endif

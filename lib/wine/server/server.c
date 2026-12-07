@@ -15,12 +15,26 @@
 #include "user.h"
 #include "ntuser.h"
 #include "winternl.h"
+#include "ddk/wdm.h"
 
 #define EXPORT(n) __attribute__((export_name(n)))
 #define QUERY PROCESS_QUERY_LIMITED_INFORMATION
 #define THREAD_QUERY THREAD_QUERY_LIMITED_INFORMATION
 #define RESUME THREAD_SUSPEND_RESUME
 static const struct object_ops process_ops, thread_ops, startup_info_ops, event_sync_ops;
+/* One object directory in this Execute server/desktop. This only refers to
+ * guest named objects and cannot be resolved by the host's object manager. */
+static const WCHAR base_directory_type_name[] = {'D','i','r','e','c','t','o','r','y'};
+static struct type_descr base_directory_type = {
+    {base_directory_type_name,sizeof(base_directory_type_name)}, DIRECTORY_ALL_ACCESS,
+    {STANDARD_RIGHTS_READ|DIRECTORY_QUERY|DIRECTORY_TRAVERSE,
+     STANDARD_RIGHTS_WRITE|DIRECTORY_CREATE_OBJECT|DIRECTORY_CREATE_SUBDIRECTORY,
+     STANDARD_RIGHTS_EXECUTE|DIRECTORY_QUERY|DIRECTORY_TRAVERSE,DIRECTORY_ALL_ACCESS}
+};
+static const struct object_ops base_directory_ops = {
+    .size=sizeof(struct object), .type=&base_directory_type
+};
+static struct object *base_directory;
 static struct list process_list = LIST_INIT(process_list), thread_list = LIST_INIT(thread_list);
 static struct list object_list = LIST_INIT(object_list);
 struct type_descr no_type;
@@ -236,6 +250,11 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         release_object(event);
         break;
     }
+    case RPC_OPEN_BASE_DIRECTORY:
+        if ((handle & ~DIRECTORY_ALL_ACCESS) || timeout) return STATUS_ACCESS_DENIED;
+        if (!base_directory && !(base_directory=alloc_object(&base_directory_ops))) return get_error();
+        result[0]=alloc_handle_no_access_check(p,base_directory,handle,0);
+        return get_error();
     case RPC_DUP_PROCESS_SELF:
         /* This object is the requesting guest process itself, not the
          * browser, daemon or any native Windows process. */
@@ -245,7 +264,7 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
     case RPC_NATIVE_OBJECT_CLOSE: {
         struct object *obj=get_handle_obj(p,handle,0,NULL);
         if (!obj) return get_error();
-        int accepted=obj->ops==&event_ops || obj->ops==&process_ops;
+        int accepted=obj->ops==&event_ops || obj->ops==&process_ops || obj->ops==&base_directory_ops;
         release_object(obj);
         if (!accepted) return STATUS_INVALID_HANDLE;
         req_close_handle(&(struct close_handle_request){.handle=handle},NULL);

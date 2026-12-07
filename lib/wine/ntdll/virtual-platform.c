@@ -233,6 +233,79 @@ uint32_t connect_guest_base_server(uintptr_t peb, unsigned server, uintptr_t inp
     return STATUS_SUCCESS;
 }
 
+/* Query-only handles for this guest's default desktop identity. This profile
+ * has one isolated guest session, no AppContainer or token-private directory
+ * within that session, and does not expose credentials, SIDs or privileges. */
+struct guest_query_token {
+    struct guest_query_token *next;
+    uint64_t handle;
+};
+static struct guest_query_token *guest_query_tokens;
+static uint64_t token_serial;
+
+uint32_t open_guest_query_token(uint64_t process, unsigned access, uintptr_t output)
+{
+    if (process!=UINT64_MAX) return STATUS_INVALID_HANDLE;
+    if (access != TOKEN_QUERY) return STATUS_ACCESS_DENIED;
+    begin_mapping();
+    NTSTATUS status=STATUS_ACCESS_VIOLATION;
+    if (guest_can_access(output,8,WRITE)) {
+        status=STATUS_NO_MEMORY;
+        struct guest_query_token *token=token_serial<GUEST_TOKEN_MASK ? vm_frames(PAGE) : NULL;
+        if (token) {
+            uint64_t handle=GUEST_TOKEN_TAG|++token_serial;
+            *token=(struct guest_query_token){guest_query_tokens,handle};
+            guest_query_tokens=token;
+            guest_write(output,&handle,8);
+            status=STATUS_SUCCESS;
+        }
+    }
+    end_mapping();
+    return status;
+}
+
+uint32_t query_guest_token(uint64_t handle, unsigned kind, uintptr_t output, unsigned capacity, uintptr_t returned)
+{
+    begin_mapping();
+    struct guest_query_token *token=guest_query_tokens;
+    while (token && token->handle!=handle) token=token->next;
+    NTSTATUS status=handle==(uint64_t)-4 ? STATUS_NOT_SUPPORTED : STATUS_INVALID_HANDLE;
+    if (token) {
+        status=STATUS_NOT_SUPPORTED;
+        if (kind==TokenSessionId || kind==TokenIsAppContainer || kind==TokenPrivateNameSpace ||
+            kind==TokenBnoIsolation) {
+            const ULONG needed=kind==TokenBnoIsolation ? 16 : 4;
+            /* No nested BNO isolation inside this isolated guest server. */
+            const uint64_t metadata[2]={0,0};
+            status=STATUS_ACCESS_VIOLATION;
+            if ((!returned || guest_can_access(returned,4,WRITE)) &&
+                (capacity<needed || guest_can_access(output,needed,WRITE))) {
+                if (returned) guest_write(returned,&needed,4);
+                status=STATUS_BUFFER_TOO_SMALL;
+                if (capacity>=needed) {
+                    guest_write(output,metadata,needed);
+                    status=STATUS_SUCCESS;
+                }
+            }
+        }
+    }
+    end_mapping();
+    return status;
+}
+
+uint32_t close_guest_query_token(uint64_t handle)
+{
+    begin_mapping();
+    struct guest_query_token **slot=&guest_query_tokens;
+    while (*slot && (*slot)->handle!=handle) slot=&(*slot)->next;
+    struct guest_query_token *token=*slot;
+    if (token) {
+        *slot=token->next;
+        vm_release_frames(token,PAGE);
+    }
+    end_mapping();
+    return token ? STATUS_SUCCESS : STATUS_INVALID_HANDLE;
+}
 /* Anonymous committed sections are process-local. Their frames live until
  * both the creating handle and every mapped view have been released. */
 struct guest_section {

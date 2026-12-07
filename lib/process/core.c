@@ -56,7 +56,7 @@ EXPORT("jitVersions") uint64_t *jit_versions(void) { return active->jit_versions
 static uint8_t *ram;
 static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
-enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_SYSCALL_COUNT };
+enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
@@ -363,6 +363,32 @@ EXPORT("process_call") unsigned process_call(unsigned op, unsigned handle, unsig
     return status;
 }
 
+static uint32_t native_open_base_directory(uintptr_t output, unsigned access, uintptr_t attributes)
+{
+    struct { uint32_t length,pad; uint64_t root, object; uint32_t flags,pad2; uint64_t security,qos; } a;
+    struct native_unicode_arg name;
+    if (!guest_can_access(output,8,WRITE) || !guest_can_access(attributes,sizeof(a),READ)) return 0xc0000005;
+    guest_read(&a,attributes,sizeof(a));
+    if (a.length!=sizeof(a) || a.root || a.security || a.qos || (a.flags&~0x40u)) return 0xc00000bb;
+    if (!read_native_unicode(a.object,&name)) return 0xc0000005;
+    static const char directory[]="\\BaseNamedObjects";
+    if (name.length!=2*(sizeof(directory)-1)) return 0xc0000034;
+    uint16_t text[sizeof(directory)-1];
+    guest_read(text,name.address,sizeof(text));
+    for (unsigned i=0;i<sizeof(directory)-1;++i) {
+        unsigned left=text[i],right=(unsigned char)directory[i];
+        if (a.flags&0x40) {
+            if (left>='A' && left<='Z') left+='a'-'A';
+            if (right>='A' && right<='Z') right+='a'-'A';
+        }
+        if (left!=right) return 0xc0000034;
+    }
+    unsigned values[4]={0};
+    unsigned status=process_request(RPC_OPEN_BASE_DIRECTORY,access,0,NULL,NULL,values);
+    uint64_t handle=values[0];
+    if (!status) guest_write(output,&handle,8);
+    return status;
+}
 static uint32_t native_create_event(uintptr_t output, uint32_t access, uintptr_t attributes,
                                     uint32_t type, uint8_t initial)
 {
@@ -613,10 +639,7 @@ static int step(int single_slice) {
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_QUERY_TOKEN]) {
-                /* The browser guest has no Windows token provider. Let the
-                 * native caller take its error path; never claim a privilege,
-                 * AppContainer status, or host token identity. */
-                regs.gpr[0] = regs.gpr[10] == (uint64_t)-4 ? 0xc00000bb : 0xc0000008;
+                regs.gpr[0]=query_guest_token(regs.gpr[10],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_TRACE_EVENT]) {
@@ -633,7 +656,7 @@ static int step(int single_slice) {
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_OPEN_PROCESS_TOKEN]) {
-                regs.gpr[0] = regs.gpr[10] == UINT64_MAX ? 0xc00000bb : 0xc0000008;
+                regs.gpr[0]=open_guest_query_token(regs.gpr[10],regs.gpr[2],regs.gpr[8]);
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_QUERY_LICENSE]) {
@@ -718,6 +741,10 @@ static int step(int single_slice) {
                 }
                 return 0;
             }
+            if (regs.rip == native_syscall_pc[NATIVE_OPEN_DIRECTORY]) {
+                regs.gpr[0]=native_open_base_directory(regs.gpr[10],regs.gpr[2],regs.gpr[8]);
+                return 0;
+            }
             if (regs.rip == native_syscall_pc[NATIVE_CREATE_SECTION]) {
                 regs.gpr[0]=create_guest_section(regs.gpr[10],regs.gpr[2],regs.gpr[8],regs.gpr[9],
                                                  stack_argument(40),stack_argument(48),stack_argument(56));
@@ -736,6 +763,11 @@ static int step(int single_slice) {
             if (regs.rip == native_syscall_pc[NATIVE_CLOSE] &&
                 (regs.gpr[10] & ~GUEST_SECTION_MASK) == GUEST_SECTION_TAG) {
                 regs.gpr[0]=close_guest_section(regs.gpr[10]);
+                return 0;
+            }
+            if (regs.rip == native_syscall_pc[NATIVE_CLOSE] &&
+                (regs.gpr[10] & ~GUEST_TOKEN_MASK) == GUEST_TOKEN_TAG) {
+                regs.gpr[0]=close_guest_query_token(regs.gpr[10]);
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_CLOSE] && regs.gpr[10]<=UINT32_MAX) {

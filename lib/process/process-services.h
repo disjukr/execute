@@ -17,7 +17,8 @@ enum process_service {
     RPC_EVENT_CREATE = 15,
     RPC_EVENT_CHANGE = 16,
     RPC_NATIVE_OBJECT_CLOSE = 17,
-    RPC_DUP_PROCESS_SELF = 18
+    RPC_DUP_PROCESS_SELF = 18,
+    RPC_OPEN_BASE_DIRECTORY = 19
 };
 
 enum window_service {
