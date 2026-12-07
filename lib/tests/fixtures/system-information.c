@@ -50,6 +50,16 @@ __declspec(dllexport) __attribute__((naked)) unsigned NtOpenProcessToken(
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x1234567d,%eax\n\tsyscall\n\tret");
 }
+__declspec(dllexport) __attribute__((naked)) unsigned NtCreateSemaphore(
+    void **semaphore,unsigned access,const void *attr,int initial,int max)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345697,%eax\n\tsyscall\n\tret");
+}
+__declspec(dllexport) __attribute__((naked)) unsigned NtReleaseSemaphore(
+    void *semaphore,int count,int *previous)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345698,%eax\n\tsyscall\n\tret");
+}
 __declspec(dllexport) __attribute__((naked)) unsigned NtOpenSemaphore(
     void **semaphore,unsigned access,const void *attr)
 {
@@ -191,6 +201,8 @@ __declspec(dllimport) unsigned NtQueryInformationToken(
 __declspec(dllimport) unsigned NtQueryWnfStateData(
     const void *state,const void *type,const void *scope,unsigned *stamp,void *out,unsigned *size);
 __declspec(dllimport) unsigned NtOpenProcessToken(void *process,unsigned access,void **token);
+__declspec(dllimport) unsigned NtCreateSemaphore(void **semaphore,unsigned access,const void *attr,int initial,int max);
+__declspec(dllimport) unsigned NtReleaseSemaphore(void *semaphore,int count,int *previous);
 __declspec(dllimport) unsigned NtOpenSemaphore(void **semaphore,unsigned access,const void *attr);
 __declspec(dllimport) unsigned NtCreateMutant(void **mutant,unsigned access,const void *attr,unsigned char owned);
 __declspec(dllimport) unsigned NtReleaseMutant(void *mutant,int *previous);
@@ -522,7 +534,18 @@ unsigned start(void)
     if (NtOpenSemaphore(&semaphore,0x1f0003,&object)!=0xc0000024 ||
         semaphore!=(void *)123 || NtClose(mutex) ||
         NtOpenSemaphore(&semaphore,0x1f0003,&object)!=0xc0000034 ||
-        semaphore!=(void *)123 || NtClose(directory)) return 79;
+        semaphore!=(void *)123) return 79;
+    void *second_semaphore=0;
+    int sem_count=-1;
+    if (NtCreateSemaphore(&semaphore,0x1f0003,&object,1,2) ||
+        NtOpenSemaphore(&second_semaphore,0x1f0003,&object) ||
+        NtWaitForSingleObject(second_semaphore,0,&zero) ||
+        NtWaitForSingleObject(semaphore,0,&zero)!=0x102 ||
+        NtReleaseSemaphore(semaphore,2,&sem_count) || sem_count!=0 ||
+        NtReleaseSemaphore(semaphore,1,&sem_count)!=0xc0000047 ||
+        NtWaitForSingleObject(semaphore,0,&zero) || NtWaitForSingleObject(second_semaphore,0,&zero) ||
+        NtWaitForSingleObject(second_semaphore,0,&zero)!=0x102 ||
+        NtClose(second_semaphore) || NtClose(semaphore) || NtClose(directory)) return 80;
     return 42;
 }
 #endif

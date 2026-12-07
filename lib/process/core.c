@@ -56,7 +56,7 @@ EXPORT("jitVersions") uint64_t *jit_versions(void) { return active->jit_versions
 static uint8_t *ram;
 static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
-enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_CREATE_MUTANT, NATIVE_RELEASE_MUTANT, NATIVE_OPEN_SEMAPHORE, NATIVE_SYSCALL_COUNT };
+enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_CREATE_MUTANT, NATIVE_RELEASE_MUTANT, NATIVE_OPEN_SEMAPHORE, NATIVE_CREATE_SEMAPHORE, NATIVE_RELEASE_SEMAPHORE, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
@@ -364,10 +364,10 @@ EXPORT("process_call") unsigned process_call(unsigned op, unsigned handle, unsig
 }
 
 __attribute__((import_module("browser"),import_name("nativeSyncObject")))
-extern unsigned request_native_sync(unsigned kind,unsigned root,unsigned access,unsigned flags,unsigned owned,
+extern unsigned request_native_sync(unsigned kind,unsigned root,unsigned access,unsigned flags,unsigned initial,unsigned max,
                                       uintptr_t name,unsigned chars,unsigned *values);
 
-static uint32_t native_sync_object(unsigned kind,uintptr_t output,unsigned access,uintptr_t attributes,uint8_t owned)
+static uint32_t native_sync_object(unsigned kind,uintptr_t output,unsigned access,uintptr_t attributes,unsigned initial,unsigned max)
 {
     if (!guest_can_access(output,8,WRITE)) return 0xc0000005;
     struct native_unicode_arg name={0};
@@ -382,7 +382,7 @@ static uint32_t native_sync_object(unsigned kind,uintptr_t output,unsigned acces
         root=a.root; flags=a.flags;
     }
     unsigned values[4]={0};
-    unsigned status=request_native_sync(kind,root,access,flags,!!owned,name.address,name.length/2,values);
+    unsigned status=request_native_sync(kind,root,access,flags,initial,max,name.address,name.length/2,values);
     uint64_t handle=values[0];
     if ((int32_t)status>=0) guest_write(output,&handle,8);
     return status;
@@ -766,11 +766,22 @@ static int step(int single_slice) {
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_CREATE_MUTANT]) {
-                regs.gpr[0]=native_sync_object(0,regs.gpr[10],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
+                regs.gpr[0]=native_sync_object(0,regs.gpr[10],regs.gpr[2],regs.gpr[8],!!(uint8_t)regs.gpr[9],0);
+                return 0;
+            }
+            if (regs.rip == native_syscall_pc[NATIVE_CREATE_SEMAPHORE]) {
+                regs.gpr[0]=native_sync_object(2,regs.gpr[10],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
+                return 0;
+            }
+            if (regs.rip == native_syscall_pc[NATIVE_RELEASE_SEMAPHORE]) {
+                uintptr_t previous=regs.gpr[8];
+                if (regs.gpr[10]>UINT32_MAX) regs.gpr[0]=0xc0000008;
+                else if (previous && !guest_can_access(previous,4,WRITE)) regs.gpr[0]=0xc0000005;
+                else regs.gpr[0]=process_call(RPC_RELEASE_SEMAPHORE,regs.gpr[10],regs.gpr[2],0,0,previous);
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_OPEN_SEMAPHORE]) {
-                regs.gpr[0]=native_sync_object(1,regs.gpr[10],regs.gpr[2],regs.gpr[8],0);
+                regs.gpr[0]=native_sync_object(1,regs.gpr[10],regs.gpr[2],regs.gpr[8],0,0);
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_RELEASE_MUTANT]) {

@@ -65,6 +65,7 @@ static void gui_thread_cleanup(struct thread *);
 #define kill_console_processes(t,c) ((void)0)
 void abandon_mutexes(struct thread *);
 static void destroy_guest_mutant(struct object *);
+static void destroy_guest_semaphore(struct object *);
 #define abandon_inproc_mutexes(t) ((void)0)
 #define send_thread_signal(t,s) ((void)0)
 #define close_process_desktop(p) ((void)0)
@@ -197,28 +198,38 @@ EXPORT("liveThread") int live_thread(unsigned pid, unsigned tid)
 }
 /* Named mutexes live in the guest server only. Directory names are weak
  * references: keeping a name does not keep the object past its last handle. */
-struct guest_mutant_name {
-    struct guest_mutant_name *next;
-    struct object *mutex;
+struct guest_sync_name {
+    struct guest_sync_name *next;
+    struct object *object;
     unsigned chars;
     WCHAR value[];
 };
-static struct guest_mutant_name *guest_mutant_names;
+static struct guest_sync_name *guest_sync_names;
 static WCHAR guest_mutant_buffer[32767];
 EXPORT("mutantNameBuffer") WCHAR *mutant_name_buffer(void) { return guest_mutant_buffer; }
 
-static void destroy_guest_mutant(struct object *object)
+static void forget_guest_sync_name(struct object *object)
 {
-    struct guest_mutant_name **slot=&guest_mutant_names;
-    while (*slot && (*slot)->mutex!=object) slot=&(*slot)->next;
+    struct guest_sync_name **slot=&guest_sync_names;
+    while (*slot && (*slot)->object!=object) slot=&(*slot)->next;
     if (*slot) {
-        struct guest_mutant_name *named=*slot;
+        struct guest_sync_name *named=*slot;
         *slot=named->next;
         free(named);
     }
+}
+
+static void destroy_guest_mutant(struct object *object)
+{
+    forget_guest_sync_name(object);
     mutex_destroy(object);
 }
 
+static void destroy_guest_semaphore(struct object *object)
+{
+    forget_guest_sync_name(object);
+    semaphore_destroy(object);
+}
 static int mutant_name_equal(const WCHAR *a,const WCHAR *b,unsigned chars,int insensitive)
 {
     for (unsigned i=0;i<chars;++i) {
@@ -231,16 +242,17 @@ static int mutant_name_equal(const WCHAR *a,const WCHAR *b,unsigned chars,int in
     }
     return 1;
 }
-EXPORT("createMutant") unsigned create_mutant(unsigned tid, unsigned root, unsigned access,
-                                            unsigned attrs, unsigned owned, unsigned chars)
+static unsigned create_guest_sync(unsigned tid, unsigned root, unsigned access, unsigned attrs,
+                                  unsigned initial, unsigned max, unsigned chars,
+                                  const struct object_ops *ops)
 {
     current=get_ptid_entry(tid);
     if (!current || attrs&~0xc2u || chars>sizeof(guest_mutant_buffer)/sizeof(WCHAR))
         return STATUS_INVALID_PARAMETER;
-    if (access & ~MUTANT_ALL_ACCESS) return STATUS_ACCESS_DENIED;
+    if (access & ~ops->type->valid_access) return STATUS_ACCESS_DENIED;
     clear_error();
     WCHAR *name=guest_mutant_buffer;
-    struct guest_mutant_name *entry=NULL;
+    struct guest_sync_name *entry=NULL;
     struct object *mutex=NULL;
     if (chars) {
         struct object *directory=get_handle_obj(current->process,root,DIRECTORY_CREATE_OBJECT,&base_directory_ops);
@@ -251,12 +263,13 @@ EXPORT("createMutant") unsigned create_mutant(unsigned tid, unsigned root, unsig
         if (!chars) return STATUS_OBJECT_NAME_INVALID;
         for (unsigned i=0;i<chars;++i)
             if (!name[i] || name[i]=='\\' || name[i]=='/') return STATUS_OBJECT_NAME_INVALID;
-        for (entry=guest_mutant_names; entry; entry=entry->next) {
+        for (entry=guest_sync_names; entry; entry=entry->next) {
             if (entry->chars!=chars) continue;
             /* The loader uses exact case unless OBJ_CASE_INSENSITIVE is requested. */
             if (mutant_name_equal(entry->value,name,chars,attrs&0x40)) {
                 if (!(attrs&0x80)) return STATUS_OBJECT_NAME_COLLISION;
-                result[0]=alloc_handle_no_access_check(current->process,entry->mutex,access,attrs&2);
+                if (entry->object->ops!=ops) return STATUS_OBJECT_TYPE_MISMATCH;
+                result[0]=alloc_handle_no_access_check(current->process,entry->object,access,attrs&2);
                 return result[0] ? STATUS_OBJECT_NAME_EXISTS : get_error();
             }
         }
@@ -265,19 +278,20 @@ EXPORT("createMutant") unsigned create_mutant(unsigned tid, unsigned root, unsig
         entry->chars=chars;
         memcpy(entry->value,name,chars*sizeof(WCHAR));
     } else if (root) return STATUS_INVALID_PARAMETER;
-    mutex=alloc_object(&mutex_ops);
+    mutex=alloc_object(ops);
     result[0]=0;
     if (mutex) {
         /* Add the name only once a valid handle was allocated. */
-        struct mutex_init_data data={.owned=0};
-        if (mutex_init(mutex,&data))
+        const struct mutex_init_data m={.owned=0};
+        const struct semaphore_init_data sem={.initial=initial,.max=max};
+        if (ops->init(mutex,ops==&mutex_ops?(const void *)&m:&sem))
             result[0]=alloc_handle_no_access_check(current->process,mutex,access,attrs&2);
         if (result[0]) {
-            if (owned) do_grab((struct mutex_sync *)((struct mutex *)mutex)->sync,current);
+            if (ops==&mutex_ops && initial) do_grab((struct mutex_sync *)((struct mutex *)mutex)->sync,current);
             if (entry) {
-                entry->mutex=mutex;
-                entry->next=guest_mutant_names;
-                guest_mutant_names=entry;
+                entry->object=mutex;
+                entry->next=guest_sync_names;
+                guest_sync_names=entry;
                 entry=NULL;
             }
         }
@@ -285,6 +299,18 @@ EXPORT("createMutant") unsigned create_mutant(unsigned tid, unsigned root, unsig
     }
     free(entry);
     return get_error();
+}
+EXPORT("createMutant") unsigned create_mutant(unsigned tid,unsigned root,unsigned access,
+                                            unsigned attrs,unsigned owned,unsigned chars)
+{
+    return create_guest_sync(tid,root,access,attrs,!!owned,0,chars,&mutex_ops);
+}
+
+EXPORT("createSemaphore") unsigned create_guest_semaphore(unsigned tid,unsigned root,unsigned access,
+                                                         unsigned attrs,unsigned initial,unsigned max,unsigned chars)
+{
+    if (!max || max>INT_MAX || initial>max) return STATUS_INVALID_PARAMETER;
+    return create_guest_sync(tid,root,access,attrs,initial,max,chars,&semaphore_ops);
 }
 EXPORT("openSemaphore") unsigned open_guest_semaphore(unsigned tid,unsigned root,
                                                       unsigned access,unsigned attrs,unsigned chars)
@@ -303,10 +329,12 @@ EXPORT("openSemaphore") unsigned open_guest_semaphore(unsigned tid,unsigned root
     if (!chars) return STATUS_OBJECT_NAME_INVALID;
     for (unsigned i=0;i<chars;++i)
         if (!name[i] || name[i]=='\\' || name[i]=='/') return STATUS_OBJECT_NAME_INVALID;
-    for (struct guest_mutant_name *entry=guest_mutant_names;entry;entry=entry->next)
-        if (entry->chars==chars && mutant_name_equal(entry->value,name,chars,attrs&0x40))
-            return STATUS_OBJECT_TYPE_MISMATCH;
-    /* There is no guest semaphore with this name, and no host lookup. */
+    for (struct guest_sync_name *entry=guest_sync_names;entry;entry=entry->next) {
+        if (entry->chars!=chars || !mutant_name_equal(entry->value,name,chars,attrs&0x40)) continue;
+        if (entry->object->ops!=&semaphore_ops) return STATUS_OBJECT_TYPE_MISMATCH;
+        result[0]=alloc_handle_no_access_check(current->process,entry->object,access,attrs&2);
+        return get_error();
+    }
     return STATUS_OBJECT_NAME_NOT_FOUND;
 }
 EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigned timeout)
@@ -366,6 +394,14 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         release_object(event);
         break;
     }
+    case RPC_RELEASE_SEMAPHORE: {
+        if (!timeout || timeout>INT_MAX) return STATUS_INVALID_PARAMETER;
+        struct semaphore *sem=(struct semaphore *)get_handle_obj(p,handle,SEMAPHORE_MODIFY_STATE,&semaphore_ops);
+        if (!sem) return get_error();
+        release_semaphore((struct semaphore_sync *)sem->sync,timeout,&result[0]);
+        release_object(sem);
+        break;
+    }
     case RPC_RELEASE_MUTANT: {
         struct mutex *mutex=(struct mutex *)get_handle_obj(p,handle,SYNCHRONIZE,&mutex_ops);
         if (!mutex) return get_error();
@@ -389,7 +425,7 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
     case RPC_NATIVE_OBJECT_CLOSE: {
         struct object *obj=get_handle_obj(p,handle,0,NULL);
         if (!obj) return get_error();
-        int accepted=obj->ops==&event_ops || obj->ops==&process_ops || obj->ops==&base_directory_ops || obj->ops==&mutex_ops;
+        int accepted=obj->ops==&event_ops || obj->ops==&process_ops || obj->ops==&base_directory_ops || obj->ops==&mutex_ops || obj->ops==&semaphore_ops;
         release_object(obj);
         if (!accepted) return STATUS_INVALID_HANDLE;
         req_close_handle(&(struct close_handle_request){.handle=handle},NULL);

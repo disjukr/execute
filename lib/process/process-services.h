@@ -19,7 +19,8 @@ enum process_service {
     RPC_NATIVE_OBJECT_CLOSE = 17,
     RPC_DUP_PROCESS_SELF = 18,
     RPC_OPEN_BASE_DIRECTORY = 19,
-    RPC_RELEASE_MUTANT = 20
+    RPC_RELEASE_MUTANT = 20,
+    RPC_RELEASE_SEMAPHORE = 21
 };
 
 enum window_service {
