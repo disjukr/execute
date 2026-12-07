@@ -17,6 +17,7 @@ extern ULONG_PTR system_information_gate(void);
 extern ULONG_PTR csr_connect_gate(void);
 extern ULONG_PTR heap_service_gate(unsigned);
 extern ULONG_PTR dll_handle_gate(void);
+extern ULONG_PTR ldr_proc_gate(unsigned);
 
 /* Follow the PE export, not a build-specific Windows syscall number.
  * Bind the direct Nt export and its same-RVA aliases, including by ordinal. */
@@ -34,6 +35,14 @@ static FARPROC guest_system_export(const struct import_context *context, DWORD o
     int handle = find_name_in_exports(context->module, context->exports, "LdrGetDllHandle");
     if (handle >= 0 && (DWORD)handle < context->exports->NumberOfFunctions &&
         functions[handle] == functions[ordinal]) return (FARPROC)dll_handle_gate();
+    static const char * const procedures[] = {
+        "LdrGetProcedureAddress", "LdrGetProcedureAddressEx", "LdrGetProcedureAddressForCaller"
+    };
+    for (unsigned i=0;i<ARRAY_SIZE(procedures);++i) {
+        int entry = find_name_in_exports(context->module, context->exports, procedures[i]);
+        if (entry >= 0 && (DWORD)entry < context->exports->NumberOfFunctions &&
+            functions[entry] == functions[ordinal]) return (FARPROC)ldr_proc_gate(i != 0);
+    }
     /* These operate on the Wine heap installed in the guest PEB. Windows'
      * native allocator cannot interpret that heap's bookkeeping. */
     static const char * const heap[] = {"RtlAllocateHeap","RtlFreeHeap","RtlSizeHeap"};
@@ -225,6 +234,34 @@ HMODULE mapped_find_module(const WCHAR *name, unsigned count)
     wide[count] = 0;
     HMODULE handle = NULL;
     return mapped_load_wide(wide, NULL, &handle, TRUE) ? NULL : handle;
+}
+
+NTSTATUS mapped_find_procedure(HMODULE module, const char *name, unsigned count, ULONG ordinal, PVOID *address)
+{
+    PVOID proc = NULL;
+    if (!count)
+    {
+        NTSTATUS status = LdrGetProcedureAddress(module, NULL, ordinal, &proc);
+        if (!status) *address = proc;
+        return status;
+    }
+    if (count >= 0xffffu) return STATUS_INVALID_PARAMETER;
+    char *text = RtlAllocateHeap(GetProcessHeap(),0,count+1);
+    if (!text) return STATUS_NO_MEMORY;
+    for (unsigned i=0;i<count;++i)
+    {
+        if (!(text[i] = name[i]))
+        {
+            RtlFreeHeap(GetProcessHeap(),0,text);
+            return STATUS_INVALID_PARAMETER;
+        }
+    }
+    text[count] = 0;
+    ANSI_STRING symbol = {count,count+1,text};
+    NTSTATUS status = LdrGetProcedureAddress(module, &symbol, 0, &proc);
+    RtlFreeHeap(GetProcessHeap(),0,text);
+    if (!status) *address = proc;
+    return status;
 }
 
 FARPROC mapped_get_proc_address(HMODULE handle, const char *name)

@@ -200,6 +200,9 @@ EXPORT("csr_connect_gate") uintptr_t csr_connect_gate(void) {
 EXPORT("dll_handle_gate") uintptr_t dll_handle_gate(void) {
     return gates + 2 + 2 * GET_DLL_HANDLE;
 }
+EXPORT("ldr_proc_gate") uintptr_t ldr_proc_gate(unsigned extended) {
+    return gates + 2 + 2 * (extended ? LDR_PROC_EX : LDR_PROC);
+}
 EXPORT("heap_service_gate") uintptr_t heap_service_gate(unsigned op) {
     static const unsigned gate[] = { HEAP_ALLOC, HEAP_FREE, HEAP_SIZE };
     return op < sizeof(gate)/sizeof(gate[0]) ? gates + 2 + 2 * gate[op] : 0;
@@ -506,6 +509,7 @@ WINE_IMPORT("mapped_load_library_a") extern uintptr_t load_library_a(uintptr_t n
 WINE_IMPORT("mapped_load_library_w") extern uintptr_t load_library_w(uintptr_t name);
 WINE_IMPORT("mapped_get_proc_address") extern uintptr_t get_proc_address(uintptr_t module, uintptr_t name);
 WINE_IMPORT("mapped_find_module") extern uintptr_t find_module(uintptr_t name, unsigned chars);
+WINE_IMPORT("mapped_find_procedure") extern unsigned find_procedure(uintptr_t module, uintptr_t name, unsigned length, unsigned ordinal, uintptr_t address);
 static int step(int single_slice) {
     mapping_checkpoint();
     unsigned event;
@@ -573,7 +577,8 @@ static int step(int single_slice) {
     }
     if (slot < 2 || slot % 2 || slot > 2*IMPORT_COUNT) return -KW_EV_BREAKPOINT;
     const char *str = (const char *)(uintptr_t)regs.gpr[1];
-    switch ((slot-2)/2) {
+    unsigned service = (slot-2)/2;
+    switch (service) {
     case DISPLAY_CLASS: regs.gpr[0]=register_class(regs.gpr[1],regs.gpr[2]); break;
     case INIT_WOW_TEB:
         regs.tls_base[0] = regs.gpr[1];
@@ -696,6 +701,34 @@ static int step(int single_slice) {
         uintptr_t handle = find_module(name.address,name.length/2);
         if (handle) guest_write(output,&handle,sizeof(handle));
         regs.gpr[0] = handle ? 0 : 0xc0000135;
+        break;
+    }
+    case LDR_PROC:
+    case LDR_PROC_EX:
+    case LDR_PROC_CALLER: {
+        uint64_t output = regs.gpr[9];
+        struct native_unicode_arg name = {0};
+        if (service != LDR_PROC && (uint32_t)stack_argument(40)) {
+            regs.gpr[0]=0xc00000bb; /* Extended native flags are not implemented. */
+            break;
+        }
+        if ((regs.gpr[2] && !guest_can_access(regs.gpr[2],sizeof(name),READ)) ||
+            !guest_can_access(output,8,WRITE)) {
+            regs.gpr[0]=0xc0000005;
+            break;
+        }
+        if (regs.gpr[2]) {
+            guest_read(&name,regs.gpr[2],sizeof(name)); /* ANSI_STRING shares the header layout. */
+            if (!name.length || name.length > name.capacity) {
+                regs.gpr[0]=0xc000000d;
+                break;
+            }
+            if (!guest_can_access(name.address,name.length,READ)) {
+                regs.gpr[0]=0xc0000005;
+                break;
+            }
+        }
+        regs.gpr[0]=find_procedure(regs.gpr[1],name.address,name.length,regs.gpr[8],output);
         break;
     }
     case RESOLVE_DELAY:
