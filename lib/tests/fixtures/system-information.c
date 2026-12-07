@@ -67,6 +67,11 @@ __declspec(dllexport) __attribute__((naked)) unsigned NtProtectVirtualMemory(
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345682,%eax\n\tsyscall\n\tret");
 }
+__declspec(dllexport) __attribute__((naked)) unsigned NtSetInformationProcess(
+    void *process,unsigned kind,const void *data,unsigned size)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345685,%eax\n\tsyscall\n\tret");
+}
 __declspec(dllexport) __attribute__((naked)) unsigned NtQueryVirtualMemory(
     void *process,const void *address,unsigned kind,void *data,uintptr_t size,uintptr_t *returned)
 {
@@ -106,6 +111,8 @@ __declspec(dllimport) unsigned NtOpenKey(void **key,unsigned access,const void *
 __declspec(dllimport) unsigned NtQueryValueKey(void *key,const void *name,unsigned kind,
     void *buffer,unsigned capacity,unsigned *length);
 __declspec(dllimport) unsigned NtClose(void *key);
+__declspec(dllimport) unsigned NtSetInformationProcess(
+    void *process,unsigned kind,const void *data,unsigned size);
 __declspec(dllimport) unsigned NtQueryVirtualMemory(
     void *process,const void *address,unsigned kind,void *data,uintptr_t size,uintptr_t *returned);
 __declspec(dllimport) unsigned NtQueryLicenseValue(
@@ -279,6 +286,10 @@ unsigned start(void)
         NtQueryVirtualMemory(current,(void *)0x100,6,&image,sizeof(image),0)!=0xc0000141 ||
         NtQueryVirtualMemory(0,&start,6,&image,sizeof(image),0)!=0xc0000008 ||
         NtQueryVirtualMemory(current,&start,0,&image,sizeof(image),0)!=0xc0000003) return 56;
+    uint64_t fault_info=0x12345;
+    if (NtSetInformationProcess(current,63,&fault_info,sizeof(fault_info))!=0xc0000003 ||
+        fault_info!=0x12345 || NtSetInformationProcess(0,63,&fault_info,8)!=0xc0000008)
+        return 57;
     return 42;
 }
 #endif

@@ -56,7 +56,7 @@ EXPORT("jitVersions") uint64_t *jit_versions(void) { return active->jit_versions
 static uint8_t *ram;
 static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
-enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SYSCALL_COUNT };
+enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
@@ -592,6 +592,13 @@ static int step(int single_slice) {
             }
             if (regs.rip == native_syscall_pc[NATIVE_OPEN_KEY]) { open_registry_key(); return 0; }
             if (regs.rip == native_syscall_pc[NATIVE_QUERY_PERF_COUNTER]) { query_performance_counter(); return 0; }
+            if (regs.rip == native_syscall_pc[NATIVE_SET_PROCESS]) {
+                /* The guest does not register with the host's fault reporting.
+                 * As for other unsupported settings, reject the information class
+                 * rather than claiming that process settings were changed. */
+                regs.gpr[0]=regs.gpr[10]==UINT64_MAX ? 0xc0000003 : 0xc0000008;
+                return 0;
+            }
             if (regs.rip == native_syscall_pc[NATIVE_QUERY_VIRTUAL_MEMORY]) {
                 uintptr_t output=regs.gpr[9], result_size=stack_argument(48);
                 uint64_t size=24; /* AMD64 MEMORY_IMAGE_INFORMATION */
