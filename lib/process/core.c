@@ -56,10 +56,12 @@ EXPORT("jitVersions") uint64_t *jit_versions(void) { return active->jit_versions
 static uint8_t *ram;
 static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
-enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_SYSCALL_COUNT };
+enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
+__attribute__((import_module("browser"),import_name("loadCodePageNls")))
+extern uintptr_t load_codepage_nls(unsigned codepage,uint32_t *mapped_size);
 static uint32_t process_cookie;
 
 EXPORT("bindNativeSyscallPC") void bind_native_syscall_pc(unsigned kind, uint64_t pc) {
@@ -89,6 +91,23 @@ static void init_nls_files(void) {
     guest_write(address,&view,sizeof(view));
     guest_write(locale,&lcid,sizeof(lcid));
     regs.gpr[0] = 0;
+}
+
+static void get_nls_section(void) {
+    const unsigned type=regs.gpr[10], codepage=regs.gpr[2];
+    uintptr_t address=regs.gpr[9], size=stack_argument(40);
+    if (type!=11) { regs.gpr[0]=0xc00000ef; return; } /* STATUS_INVALID_PARAMETER_1 */
+    if (!guest_can_access(address,sizeof(uintptr_t),WRITE) || !guest_can_access(size,sizeof(size),WRITE)) {
+        regs.gpr[0]=0xc0000005;
+        return;
+    }
+    uint32_t mapped_size=0;
+    const uintptr_t view = codepage ? load_codepage_nls(codepage,&mapped_size) : 0;
+    if (!view) { regs.gpr[0]=0xc0000034; return; }
+    uintptr_t length = (uintptr_t)mapped_size;
+    guest_write(address,&view,sizeof(view));
+    guest_write(size,&length,sizeof(length));
+    regs.gpr[0]=0;
 }
 
 static void query_process_information(void) {
@@ -447,6 +466,10 @@ static int step(int single_slice) {
                 init_nls_files();
                 return 0;
             }
+            if (regs.rip == native_syscall_pc[NATIVE_NLS_SECTION]) {
+                get_nls_section();
+                return 0;
+            }
         }
         if (event != KW_EV_BUDGET) break;
         yield_cpu();
@@ -588,7 +611,7 @@ EXPORT("pc") uint64_t get_pc(void) { return regs.rip; }
 __attribute__((import_module("browser"),import_name("callbackFault"),noreturn))
 extern void callback_fault(int event, uint64_t callback, uint64_t pc);
 
-static uint64_t enter_guest_callback(uint64_t pc, uint64_t arg1, uint64_t arg2, uint64_t arg3) {
+static uint64_t enter_guest_callback(uint64_t pc, uint64_t arg1, uint64_t arg2, uint64_t arg3, uint64_t arg4) {
     struct kw_x64_regs saved = regs;
     uint32_t prior_return = active->return_value;
     regs.rip = pc;
@@ -597,6 +620,7 @@ static uint64_t enter_guest_callback(uint64_t pc, uint64_t arg1, uint64_t arg2, 
     regs.gpr[1] = arg1;
     regs.gpr[2] = arg2;
     regs.gpr[8] = arg3;
+    regs.gpr[9] = arg4;
     for (unsigned i=0;i<1000;++i) {
         int result=step(0);
         if (result==2) {
@@ -610,15 +634,26 @@ static uint64_t enter_guest_callback(uint64_t pc, uint64_t arg1, uint64_t arg2, 
     callback_fault(0,pc,regs.rip);
 }
 
+EXPORT("initializeNativeNls") int initialize_native_nls(uintptr_t init,uintptr_t reset,
+        uintptr_t ansi,uintptr_t oem,uintptr_t cases) {
+    uintptr_t heap=process_heap_handle();
+    uintptr_t tables=heap_alloc(heap,8,256);
+    if (!tables) return 0;
+    set_guest_nls_peb(current_peb(), ansi, oem, cases);
+    enter_guest_callback(init,ansi,oem,cases,tables);
+    enter_guest_callback(reset,tables,0,0,0);
+    return heap_free(heap,0,tables);
+}
+
 EXPORT("enter_delay_hook") uint64_t enter_delay_hook(uint64_t pc, uint64_t arg, uint64_t data) {
-    return enter_guest_callback(pc,arg,data,0);
+    return enter_guest_callback(pc,arg,data,0,0);
 }
 
 __attribute__((import_module("browser"),import_name("dllAttachFailed")))
 extern void dll_attach_failed(uint64_t pc, unsigned error);
 
 EXPORT("enter_dll") int enter_dll(uint64_t pc, uint64_t image, unsigned reason, uint64_t reserved) {
-    int success = (uint32_t)enter_guest_callback(pc,image,reason,reserved)!=0;
+    int success = (uint32_t)enter_guest_callback(pc,image,reason,reserved,0)!=0;
     if (!success && reason == 1) dll_attach_failed(pc,last_error());
     return success;
 }

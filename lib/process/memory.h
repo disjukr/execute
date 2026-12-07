@@ -41,6 +41,7 @@ void *guest_span(uintptr_t address, uintptr_t offset, size_t size, unsigned acce
 void *vm_host(uintptr_t va);
 int guest_can_access(uintptr_t va, size_t size, unsigned rights);
 void discard_guest_nls_view(uintptr_t address);
+void set_guest_nls_peb(uintptr_t peb, uintptr_t ansi, uintptr_t oem, uintptr_t cases);
 uint32_t query_guest_system_information(unsigned kind, uintptr_t buffer, unsigned size, uintptr_t length);
 uint32_t connect_guest_base_server(uintptr_t peb, unsigned server, uintptr_t input, unsigned size, uintptr_t server_flag);
 

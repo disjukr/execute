@@ -225,6 +225,14 @@ __attribute__((export_name("mapLocaleNls"))) uintptr_t map_locale_nls(unsigned b
     return address;
 }
 
+void set_guest_nls_peb(uintptr_t peb, uintptr_t ansi, uintptr_t oem, uintptr_t cases)
+{
+    C_ASSERT(sizeof(NLSTABLEINFO) <= 256);
+    guest_write(peb+offsetof(PEB,AnsiCodePageData),&ansi,sizeof(ansi));
+    guest_write(peb+offsetof(PEB,OemCodePageData),&oem,sizeof(oem));
+    guest_write(peb+offsetof(PEB,UnicodeCaseTableData),&cases,sizeof(cases));
+}
+
 void discard_guest_nls_view(uintptr_t address)
 {
     begin_mapping();
