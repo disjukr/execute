@@ -9,6 +9,7 @@ int DllMain(void *instance, unsigned reason, void *reserved) {
     if (reason == 1) {
         if (!instance || !reserved || !*GetCommandLineW() || relocated != &attached) return 0;
         if (*GetCommandLineW() == '@') ExitProcess(17);
+        if (*GetCommandLineW() == '>') __asm__ volatile("int3");
         *relocated = 42;
     }
     if (reason == 2) ++thread_attaches;

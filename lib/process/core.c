@@ -503,6 +503,9 @@ EXPORT("step") int worker_step(void) { return step(1); }
 EXPORT("exitCode") uint32_t get_exit_code(void) { return active->return_value; }
 EXPORT("pc") uint64_t get_pc(void) { return regs.rip; }
 
+__attribute__((import_module("browser"),import_name("callbackFault"),noreturn))
+extern void callback_fault(int event, uint64_t callback, uint64_t pc);
+
 static uint64_t enter_guest_callback(uint64_t pc, uint64_t arg1, uint64_t arg2, uint64_t arg3) {
     struct kw_x64_regs saved = regs;
     uint32_t prior_return = active->return_value;
@@ -520,9 +523,9 @@ static uint64_t enter_guest_callback(uint64_t pc, uint64_t arg1, uint64_t arg2, 
             active->return_value=prior_return;
             return value;
         }
-        if (result) __builtin_trap();
+        if (result) callback_fault(-result,pc,regs.rip);
     }
-    __builtin_trap();
+    callback_fault(0,pc,regs.rip);
 }
 
 EXPORT("enter_delay_hook") uint64_t enter_delay_hook(uint64_t pc, uint64_t arg, uint64_t data) {
