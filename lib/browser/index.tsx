@@ -24,6 +24,8 @@ import { readBytes, type ExecuteFileSystem } from "./file-system.js";
 import { windowsPath } from "./windows-path";
 import type { LaunchSpec } from "./launch-spec";
 import type { ExecuteNetwork } from "./network";
+import type { ExecuteRegistry } from "./registry";
+export type { ExecuteRegistry, RegistryHive, RegistryKey, RegistryValue } from "./registry";
 export {
   memoryFileSystem,
   type ExecuteFileSystem,
@@ -51,6 +53,8 @@ export interface ExecuteDesktopProps {
   muted?: boolean;
   locale?: ExecuteLocale;
   fileSystem: ExecuteFileSystem;
+  /** Optional read-only registry for supported x64 guest calls. */
+  registry?: ExecuteRegistry;
   shortcuts: readonly DesktopShortcut[];
   /** Launch once per desktop mount without looking up a shortcut. */
   autoRun?: LaunchSpec | string;
@@ -851,6 +855,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       isMuted: () => !!props.muted,
       locale: props.locale,
       fileSystem: props.fileSystem,
+      registry: props.registry,
       display: area,
       onOutput: props.onOutput,
       signal: controller.signal,

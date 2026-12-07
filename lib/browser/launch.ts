@@ -1,5 +1,6 @@
 import { prepareLaunch, type LaunchSpec } from "./launch-spec";
 import { guestFiles } from "./guest-files";
+import { guestRegistry, type ExecuteRegistry } from "./registry";
 import { readBytes, type ExecuteFileSystem } from "./file-system";
 import { isI386 } from "./pe.js";
 import { runProcessGroup } from "./process-group.js";
@@ -63,6 +64,7 @@ interface LaunchOptions {
   audioState?: EventTarget;
   isMuted?: () => boolean;
   fileSystem: ExecuteFileSystem;
+  registry?: ExecuteRegistry;
   signal: AbortSignal;
   onShellEvent: (event: ShellEvent, send: SendCommand) => void;
   onOutput?: (chunk: Uint8Array) => void;
@@ -78,6 +80,7 @@ export async function runExecutable(
     audioState,
     isMuted,
     fileSystem,
+    registry,
     signal,
     onShellEvent,
     onOutput = () => {},
@@ -152,6 +155,7 @@ export async function runExecutable(
       signal,
       onShellEvent,
       guestFiles: guestFiles(fileSystem),
+      guestRegistry: registry ? guestRegistry(registry, signal) : undefined,
       readFile: (path: string) => readBytes(fileSystem, path),
     },
   );
