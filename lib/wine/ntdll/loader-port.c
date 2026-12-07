@@ -346,6 +346,24 @@ FARPROC mapped_get_proc_address(HMODULE handle, const char *name)
     return proc;
 }
 
+/* Query a registered PE image using the guest loader's own address index.
+ * A loaded guest image has no host-derived code signing assertion. */
+NTSTATUS mapped_query_image(const void *address, MEMORY_IMAGE_INFORMATION *output)
+{
+    LDR_DATA_TABLE_ENTRY *mod;
+    C_ASSERT(sizeof(MEMORY_IMAGE_INFORMATION) == 24);
+    RtlEnterCriticalSection(&loader_section);
+    NTSTATUS status = LdrFindEntryForAddress(address, &mod);
+    if (!status)
+    {
+        memset(output, 0, sizeof(*output));
+        output->ImageBase = mod->DllBase;
+        output->SizeOfImage = mod->SizeOfImage;
+    }
+    RtlLeaveCriticalSection(&loader_section);
+    return status ? STATUS_INVALID_ADDRESS : STATUS_SUCCESS;
+}
+
 NTSTATUS bind_image(WINE_MODREF *exe)
 {
     RtlEnterCriticalSection(&loader_section);

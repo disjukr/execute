@@ -67,6 +67,11 @@ __declspec(dllexport) __attribute__((naked)) unsigned NtProtectVirtualMemory(
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345682,%eax\n\tsyscall\n\tret");
 }
+__declspec(dllexport) __attribute__((naked)) unsigned NtQueryVirtualMemory(
+    void *process,const void *address,unsigned kind,void *data,uintptr_t size,uintptr_t *returned)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345684,%eax\n\tsyscall\n\tret");
+}
 __declspec(dllexport) __attribute__((naked)) unsigned NtQueryLicenseValue(
     const void *name,unsigned *type,void *data,unsigned size,unsigned *returned)
 {
@@ -101,6 +106,8 @@ __declspec(dllimport) unsigned NtOpenKey(void **key,unsigned access,const void *
 __declspec(dllimport) unsigned NtQueryValueKey(void *key,const void *name,unsigned kind,
     void *buffer,unsigned capacity,unsigned *length);
 __declspec(dllimport) unsigned NtClose(void *key);
+__declspec(dllimport) unsigned NtQueryVirtualMemory(
+    void *process,const void *address,unsigned kind,void *data,uintptr_t size,uintptr_t *returned);
 __declspec(dllimport) unsigned NtQueryLicenseValue(
     const void *name,unsigned *type,void *data,unsigned size,unsigned *returned);
 __declspec(dllimport) unsigned NtProtectVirtualMemory(
@@ -262,6 +269,16 @@ unsigned start(void)
     unsigned policy_type=99, policy_value=100, policy_size=101;
     if (NtQueryLicenseValue(&name,&policy_type,&policy_value,4,&policy_size)!=0xc00000bb ||
         policy_type!=99 || policy_value!=100 || policy_size!=101) return 54;
+    struct { uintptr_t base, size; unsigned flags, padding; } image={0};
+    uintptr_t image_bytes=0, code=(uintptr_t)&start;
+    if (NtQueryVirtualMemory(current,&start,6,&image,sizeof(image),&image_bytes) ||
+        image_bytes!=24 || !image.base || image.base>code || code-image.base>=image.size ||
+        image.flags || image.padding) return 55;
+    if (NtQueryVirtualMemory(current,&start,6,&image,23,&image_bytes)!=0xc0000004 ||
+        NtQueryVirtualMemory(current,&start,6,&image,sizeof(image),(void *)0x7ffe0000)!=0xc0000005 ||
+        NtQueryVirtualMemory(current,(void *)0x100,6,&image,sizeof(image),0)!=0xc0000141 ||
+        NtQueryVirtualMemory(0,&start,6,&image,sizeof(image),0)!=0xc0000008 ||
+        NtQueryVirtualMemory(current,&start,0,&image,sizeof(image),0)!=0xc0000003) return 56;
     return 42;
 }
 #endif

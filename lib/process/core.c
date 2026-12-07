@@ -56,7 +56,7 @@ EXPORT("jitVersions") uint64_t *jit_versions(void) { return active->jit_versions
 static uint8_t *ram;
 static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
-enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_SYSCALL_COUNT };
+enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
@@ -535,6 +535,7 @@ WINE_IMPORT("RtlFlsFree") extern unsigned fls_free(unsigned index);
 WINE_IMPORT("RtlFlsGetValue") extern unsigned fls_get(unsigned index, uintptr_t out);
 WINE_IMPORT("RtlFlsSetValue") extern unsigned fls_set(unsigned index, uintptr_t value);
 WINE_IMPORT("mapped_load_counted") extern unsigned ldr_load(uintptr_t name, unsigned chars, uintptr_t output, int system_only);
+WINE_IMPORT("mapped_query_image") extern unsigned query_mapped_image(uintptr_t address, uintptr_t output);
 WINE_IMPORT("mapped_find_procedure") extern unsigned find_procedure(uintptr_t module, uintptr_t name, unsigned length, unsigned ordinal, uintptr_t address);
 static int step(int single_slice) {
     mapping_checkpoint();
@@ -591,6 +592,20 @@ static int step(int single_slice) {
             }
             if (regs.rip == native_syscall_pc[NATIVE_OPEN_KEY]) { open_registry_key(); return 0; }
             if (regs.rip == native_syscall_pc[NATIVE_QUERY_PERF_COUNTER]) { query_performance_counter(); return 0; }
+            if (regs.rip == native_syscall_pc[NATIVE_QUERY_VIRTUAL_MEMORY]) {
+                uintptr_t output=regs.gpr[9], result_size=stack_argument(48);
+                uint64_t size=24; /* AMD64 MEMORY_IMAGE_INFORMATION */
+                if (regs.gpr[10]!=UINT64_MAX) regs.gpr[0]=0xc0000008;
+                else if ((uint32_t)regs.gpr[8]!=6) regs.gpr[0]=0xc0000003;
+                else if (stack_argument(40)<size) regs.gpr[0]=0xc0000004;
+                else if (!guest_can_access(output,size,WRITE) ||
+                         (result_size && !guest_can_access(result_size,8,WRITE))) regs.gpr[0]=0xc0000005;
+                else {
+                    regs.gpr[0]=query_mapped_image(regs.gpr[2],output);
+                    if (!regs.gpr[0] && result_size) guest_write(result_size,&size,sizeof(size));
+                }
+                return 0;
+            }
             if (regs.rip == native_syscall_pc[NATIVE_VIRTUAL_PROTECT]) {
                 regs.gpr[0]=nt_memory_call(VM_PROTECT,regs.gpr[10],regs.gpr[2],regs.gpr[8],regs.gpr[9],
                                            stack_argument(40),0);
