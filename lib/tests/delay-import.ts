@@ -1,6 +1,7 @@
 import { runExecutable } from "../browser/launch";
 import type { DllSearchRequest, ExecuteDllSearch } from "../browser/dll-search";
 import { memoryFileSystem } from "../browser/file-system";
+import { readFolderFile } from "../../src/folder-storage";
 
 const query = new URLSearchParams(location.search);
 const search = query.get("search");
@@ -82,10 +83,28 @@ if (search) {
     };
   }
 }
+let linkedLookups = 0;
+const linkedDirectory = {
+  async getFileHandle(name: string) {
+    if (name.toLowerCase() === "kernel32.dll") {
+      linkedLookups++;
+      throw new TypeError("Name is not allowed.");
+    }
+    const file = files.readFile("C:\\apps\\" + name);
+    if (file instanceof Blob) return { async getFile() { return file; } };
+    throw new DOMException("File not found.", "NotFoundError");
+  },
+  async *keys() {
+    yield executable;
+    if (bundled === "linked-blocked") yield "KERNEL32.DLL";
+  },
+} as unknown as FileSystemDirectoryHandle;
 let reads = 0;
 const fileSystem = {
   readFile(path: string) {
     if (search || apiSet || bundled) lookedUp.push(path.toLowerCase());
+    if (bundled?.startsWith("linked") && path.toLowerCase().startsWith("c:\\apps\\"))
+      return readFolderFile(linkedDirectory, path.slice("C:\\apps\\".length));
     if (bundled === "error" && path.toLowerCase() === systemKernelbase.toLowerCase())
       throw new Error("fixture read denied");
     if (path.toLowerCase().endsWith("\\delay-target.dll")) ++reads;
@@ -106,7 +125,7 @@ try {
     onShellEvent() {},
     onOutput(chunk) { output += decoder.decode(chunk, { stream: true }); },
   });
-  result.value = JSON.stringify(search || apiSet || bundled ? { code, output, requested, lookedUp } : { code, reads, output });
+  result.value = JSON.stringify(search || apiSet || bundled ? { code, output, requested, lookedUp, linkedLookups } : { code, reads, output });
 } catch (error) {
   result.value = String(error);
 }
