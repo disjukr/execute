@@ -5,7 +5,7 @@ import "../browser/style.css";
 
 const params = new URLSearchParams(location.search);
 const bits = params.has("32") ? 32 : 64;
-const autoLaunch = params.get("auto");
+const autoRun = params.get("auto");
 const directory = `D:\\Apps\\Writer ${bits}\\`;
 const path = directory + "writer.exe";
 const response = await fetch(`./Writer ${bits}.exe`);
@@ -29,14 +29,14 @@ const fileSystem = {
 };
 function App() {
   const [shortcut, setShortcut] = createSignal(
-    autoLaunch === "late" ? [] : [{ path, label: "writer.exe" }],
+    autoRun === "late" ? [] : [{ path, label: "writer.exe" }],
   );
   return (
     <>
-      {autoLaunch && (
+      {autoRun && (
         <button
           id="update-shortcut"
-          data-auto={autoLaunch}
+          data-auto={autoRun}
           onClick={() => setShortcut((items) => [{
             path,
             label: items[0]?.label === "Updated label"
@@ -51,8 +51,8 @@ function App() {
         assetsURL="../assets/"
         fileSystem={fileSystem}
         shortcuts={shortcut()}
-        autoLaunch={
-          autoLaunch ? path.toLowerCase().replaceAll("\\", "/") : undefined
+        autoRun={
+          autoRun ? path.toLowerCase().replaceAll("\\", "/") : undefined
         }
       />
     </>
