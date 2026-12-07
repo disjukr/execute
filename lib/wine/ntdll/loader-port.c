@@ -25,10 +25,10 @@ static ULONG_PTR missing_import(const char *dll, const char *name)
 
 static NTSTATUS mapped_dll(const WCHAR *name, WINE_MODREF **out)
 {
-    extern WINE_MODREF *map_library(const WCHAR *);
+    extern WINE_MODREF *map_library(const WCHAR *, BOOL);
     *out = find_basename_module(name);
     if (!*out) {
-        if (!(*out = map_library(name))) return STATUS_DLL_NOT_FOUND;
+        if (!(*out = map_library(name, FALSE))) return STATUS_DLL_NOT_FOUND;
     } else if ((*out)->ldr.LoadCount != -1) ++(*out)->ldr.LoadCount;
     return fixup_imports(*out, NULL);
 }
@@ -55,6 +55,73 @@ static NTSTATUS start_guest_tls(void)
 static NTSTATUS mapped_activation_context(LDR_DATA_TABLE_ENTRY *entry)
 {
     return STATUS_NOT_SUPPORTED;
+}
+
+/* The Wine delay resolver and the linked CRT /DELAYLOAD helper share
+ * Execute's dynamic load path. Keep Wine's module registration, export
+ * resolution, dependency-graph walk and attach ordering. */
+static NTSTATUS mapped_load_ascii(const char *name, HMODULE *handle)
+{
+    extern WINE_MODREF *map_library(const WCHAR *, BOOL);
+    WCHAR wide[MAX_PATH];
+    size_t n = 0;
+    while (n + 1 < ARRAY_SIZE(wide) && name[n]) {
+        wide[n] = (unsigned char)name[n];
+        ++n;
+    }
+    if (!n || name[n]) return STATUS_DLL_NOT_FOUND;
+    wide[n] = 0;
+
+    RtlEnterCriticalSection(&loader_section);
+    WINE_MODREF *wm = find_basename_module(wide);
+    NTSTATUS status = STATUS_SUCCESS;
+    if (wm) {
+        if (wm->ldr.LoadCount != -1) ++wm->ldr.LoadCount;
+    } else if (!(wm = map_library(wide, TRUE))) {
+        status = STATUS_DLL_NOT_FOUND;
+    }
+    if (!status && wm->ldr.DdagNode->State == LdrModulesSnapError)
+        status = STATUS_PROCEDURE_NOT_FOUND;
+    if (!status && wm->ldr.DdagNode->State == LdrModulesInitError)
+        status = STATUS_DLL_INIT_FAILED;
+    if (!status) {
+        /* The bootstrap import hook diagnoses missing exports after fixup.
+         * Don't let a failed late module become callable through a partial IAT. */
+        const char *prior_library = failed_library, *prior_symbol = failed_symbol;
+        failed_library = failed_symbol = NULL;
+        status = fixup_imports(wm, NULL);
+        if (!status && failed_library) status = STATUS_PROCEDURE_NOT_FOUND;
+        failed_library = prior_library;
+        failed_symbol = prior_symbol;
+        if (status) wm->ldr.DdagNode->State = LdrModulesSnapError;
+    }
+    if (!status) {
+        status = process_attach(wm->ldr.DdagNode, NULL);
+        if (status) wm->ldr.DdagNode->State = LdrModulesInitError;
+    }
+    if (!status) *handle = wm->ldr.DllBase;
+    RtlLeaveCriticalSection(&loader_section);
+    return status;
+}
+
+HMODULE mapped_load_library_a(const char *name)
+{
+    HMODULE handle = NULL;
+    NTSTATUS status = name ? mapped_load_ascii(name, &handle) : STATUS_INVALID_PARAMETER;
+    if (status) RtlSetLastWin32Error(RtlNtStatusToDosErrorNoTeb(status));
+    return handle;
+}
+
+FARPROC mapped_get_proc_address(HMODULE handle, const char *name)
+{
+    ANSI_STRING symbol;
+    BOOL by_name = (ULONG_PTR)name > 0xffff;
+    if (by_name) RtlInitAnsiString(&symbol, name);
+    void *proc = NULL;
+    NTSTATUS status = LdrGetProcedureAddress(handle, by_name ? &symbol : NULL,
+                                            by_name ? 0 : (ULONG_PTR)name, &proc);
+    if (status) RtlSetLastWin32Error(RtlNtStatusToDosErrorNoTeb(status));
+    return proc;
 }
 
 NTSTATUS bind_image(WINE_MODREF *exe)
