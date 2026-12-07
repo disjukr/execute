@@ -23,6 +23,8 @@ import type { JSX } from "@solidjs/web";
 import { readBytes, type ExecuteFileSystem } from "./file-system.js";
 import { windowsPath } from "./windows-path";
 import type { LaunchSpec } from "./launch-spec";
+import type { ExecuteDllSearch } from "./dll-search";
+export type { DllSearchRequest, ExecuteDllSearch } from "./dll-search";
 import type { ExecuteNetwork } from "./network";
 import type { ExecuteRegistry } from "./registry";
 export type { ExecuteRegistry, RegistryHive, RegistryKey, RegistryValue } from "./registry";
@@ -55,6 +57,8 @@ export interface ExecuteDesktopProps {
   fileSystem: ExecuteFileSystem;
   /** Optional read-only registry for supported x64 guest calls. */
   registry?: ExecuteRegistry;
+  /** Optional ordered package candidates for the guest's named DLL loads. */
+  dllSearch?: ExecuteDllSearch;
   shortcuts: readonly DesktopShortcut[];
   /** Launch once per desktop mount without looking up a shortcut. */
   autoRun?: LaunchSpec | string;
@@ -856,6 +860,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       locale: props.locale,
       fileSystem: props.fileSystem,
       registry: props.registry,
+      dllSearch: props.dllSearch,
       display: area,
       onOutput: props.onOutput,
       signal: controller.signal,

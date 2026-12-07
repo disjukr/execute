@@ -1,3 +1,4 @@
+import type { ExecuteDllSearch } from "./dll-search";
 import { prepareLaunch, type LaunchSpec } from "./launch-spec";
 import { guestFiles } from "./guest-files";
 import { guestRegistry, type ExecuteRegistry } from "./registry";
@@ -65,6 +66,7 @@ interface LaunchOptions {
   isMuted?: () => boolean;
   fileSystem: ExecuteFileSystem;
   registry?: ExecuteRegistry;
+  dllSearch?: ExecuteDllSearch;
   signal: AbortSignal;
   onShellEvent: (event: ShellEvent, send: SendCommand) => void;
   onOutput?: (chunk: Uint8Array) => void;
@@ -81,6 +83,7 @@ export async function runExecutable(
     isMuted,
     fileSystem,
     registry,
+    dllSearch,
     signal,
     onShellEvent,
     onOutput = () => {},
@@ -155,6 +158,7 @@ export async function runExecutable(
       signal,
       onShellEvent,
       guestFiles: guestFiles(fileSystem),
+      dllSearch,
       guestRegistry: registry ? guestRegistry(registry, signal) : undefined,
       readFile: (path: string) => readBytes(fileSystem, path),
     },

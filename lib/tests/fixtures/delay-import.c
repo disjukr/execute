@@ -4,12 +4,39 @@
 int _cputs(const char *);
 int DllMain(void *module, unsigned reason, void *reserved)
 {
+#ifdef PACKAGE_COPY
+    if (reason == 1) _cputs("package target attached\n");
+#else
     if (reason == 1) _cputs("delay target attached\n");
+#endif
     return 1;
 }
 
 int delay_by_name(int n) { return n + 40; }
 int delay_by_ordinal(int n) { return n + 70; }
+#elif defined(BUILD_DLL_SEARCH)
+typedef unsigned long DWORD;
+__declspec(dllimport) int parent_delay(void);
+__declspec(dllimport) void ExitProcess(unsigned);
+__declspec(dllimport) int _cputs(const char *);
+__declspec(dllimport) void *LoadLibraryW(const unsigned short *);
+__declspec(dllimport) void *CreateFileW(const unsigned short *, DWORD, DWORD, void *, DWORD, DWORD, void *);
+__declspec(dllimport) int ReadFile(void *, void *, DWORD, DWORD *, void *);
+__declspec(dllimport) int CloseHandle(void *);
+void start(void)
+{
+    char byte = 0;
+    DWORD count = 0;
+    void *file = CreateFileW(L"neighbor.dat", 0x80000000, 3, 0, 3, 0, 0);
+    if (file == (void *)-1 || !ReadFile(file, &byte, 1, &count, 0)) ExitProcess(1);
+    CloseHandle(file);
+    if (count != 1 || byte != 'C') ExitProcess(2);
+    _cputs("data read used cwd\n");
+    if (parent_delay() != 42) ExitProcess(3);
+    if (!LoadLibraryW(L"dynamic-target")) ExitProcess(4);
+    if (!LoadLibraryW(L"C:\\explicit\\dynamic-target.dll")) ExitProcess(5);
+    ExitProcess(0);
+}
 #elif defined(BUILD_DELAY_HOST)
 __declspec(dllimport) int parent_delay(void);
 __declspec(dllimport) void ExitProcess(unsigned);
