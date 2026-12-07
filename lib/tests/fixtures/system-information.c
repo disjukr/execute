@@ -68,6 +68,12 @@ __declspec(dllexport) __attribute__((naked)) unsigned NtProtectVirtualMemory(
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345682,%eax\n\tsyscall\n\tret");
 }
+__declspec(dllexport) __attribute__((naked)) unsigned NtDuplicateObject(
+    void *source_process,void *handle,void *target_process,void **out,
+    unsigned access,unsigned attributes,unsigned flags)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x1234568e,%eax\n\tsyscall\n\tret");
+}
 __declspec(dllexport) __attribute__((naked)) unsigned NtCreateSection(
     void **result,unsigned access,const void *attributes,const uint64_t *maximum,
     unsigned protection,unsigned flags,void *file)
@@ -150,6 +156,9 @@ __declspec(dllimport) unsigned NtOpenKey(void **key,unsigned access,const void *
 __declspec(dllimport) unsigned NtQueryValueKey(void *key,const void *name,unsigned kind,
     void *buffer,unsigned capacity,unsigned *length);
 __declspec(dllimport) unsigned NtClose(void *key);
+__declspec(dllimport) unsigned NtDuplicateObject(
+    void *source_process,void *handle,void *target_process,void **out,
+    unsigned access,unsigned attributes,unsigned flags);
 __declspec(dllimport) unsigned NtCreateSection(
     void **result,unsigned access,const void *attributes,const uint64_t *maximum,
     unsigned protection,unsigned flags,void *file);
@@ -388,6 +397,14 @@ unsigned start(void)
         NtMapViewOfSection(shared_section,current,&closed_view,0,0,0,&closed_size,2,0,4)!=0xc0000022 ||
         NtClose(shared_section) || NtCreateSection(&shared_section,4,0,&shared_section_size,2,0x08000000,(void *)1)!=0xc00000bb)
         return 65;
+    void *duplicated=0;
+    if (NtDuplicateObject(current,current,current,&duplicated,0x00100000,2,0) ||
+        !duplicated || duplicated==current || NtWaitForSingleObject(duplicated,0,&zero)!=0x102 ||
+        NtClose(duplicated) || NtClose(duplicated)!=0xc0000008 ||
+        NtDuplicateObject(current,current,0,&duplicated,0x00100000,0,0)!=0xc0000008 ||
+        NtDuplicateObject(current,(void *)1,current,&duplicated,0x00100000,0,0)!=0xc00000bb ||
+        NtDuplicateObject(current,current,current,&duplicated,0x80000000,0,0)!=0xc0000022)
+        return 66;
     return 42;
 }
 #endif

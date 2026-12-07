@@ -236,10 +236,18 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         release_object(event);
         break;
     }
-    case RPC_EVENT_CLOSE: {
-        struct event *event=get_event_obj(p,handle,0);
-        if (!event) return get_error();
-        release_object(event);
+    case RPC_DUP_PROCESS_SELF:
+        /* This object is the requesting guest process itself, not the
+         * browser, daemon or any native Windows process. */
+        if ((handle & ~PROCESS_ALL_ACCESS) || (timeout & ~OBJ_INHERIT)) return STATUS_ACCESS_DENIED;
+        result[0]=alloc_handle_no_access_check(p,p,handle,timeout);
+        return get_error();
+    case RPC_NATIVE_OBJECT_CLOSE: {
+        struct object *obj=get_handle_obj(p,handle,0,NULL);
+        if (!obj) return get_error();
+        int accepted=obj->ops==&event_ops || obj->ops==&process_ops;
+        release_object(obj);
+        if (!accepted) return STATUS_INVALID_HANDLE;
         req_close_handle(&(struct close_handle_request){.handle=handle},NULL);
         break;
     }

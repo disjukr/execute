@@ -56,7 +56,7 @@ EXPORT("jitVersions") uint64_t *jit_versions(void) { return active->jit_versions
 static uint8_t *ram;
 static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
-enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_SYSCALL_COUNT };
+enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
@@ -684,6 +684,23 @@ static int step(int single_slice) {
                 regs.gpr[0]=native_wait_single(regs.gpr[10],regs.gpr[2],regs.gpr[8]);
                 return 0;
             }
+            if (regs.rip == native_syscall_pc[NATIVE_DUP_OBJECT]) {
+                uintptr_t output=regs.gpr[9];
+                if (regs.gpr[10]!=UINT64_MAX || regs.gpr[8]!=UINT64_MAX)
+                    regs.gpr[0]=0xc0000008;
+                else if (regs.gpr[2]!=UINT64_MAX || (uint32_t)stack_argument(56))
+                    regs.gpr[0]=0xc00000bb;
+                else if (!guest_can_access(output,8,WRITE))
+                    regs.gpr[0]=0xc0000005;
+                else {
+                    unsigned values[4]={0};
+                    regs.gpr[0]=process_request(RPC_DUP_PROCESS_SELF,stack_argument(40),
+                                               stack_argument(48),NULL,NULL,values);
+                    uint64_t handle=values[0];
+                    if (!regs.gpr[0]) guest_write(output,&handle,8);
+                }
+                return 0;
+            }
             if (regs.rip == native_syscall_pc[NATIVE_CREATE_SECTION]) {
                 regs.gpr[0]=create_guest_section(regs.gpr[10],regs.gpr[2],regs.gpr[8],regs.gpr[9],
                                                  stack_argument(40),stack_argument(48),stack_argument(56));
@@ -705,7 +722,7 @@ static int step(int single_slice) {
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_CLOSE] && regs.gpr[10]<=UINT32_MAX) {
-                regs.gpr[0]=process_call(RPC_EVENT_CLOSE,regs.gpr[10],0,0,0,0);
+                regs.gpr[0]=process_call(RPC_NATIVE_OBJECT_CLOSE,regs.gpr[10],0,0,0,0);
                 return 0;
             }
         }
