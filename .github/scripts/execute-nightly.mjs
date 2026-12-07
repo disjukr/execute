@@ -104,6 +104,30 @@ export function isHeadBuild(packument, run, version, expectedIntegrity) {
     sameBuild(entry, run);
 }
 
+// npm can accept a publish while its version and dist-tag are still processing.
+export async function waitForNightly(read, run, version, expectedIntegrity, {
+  timeoutMs = 5 * 60_000, pause = sleep, now = () => performance.now(),
+} = {}) {
+  const deadline = now() + timeoutMs;
+  for (let attempt = 0; ; attempt++) {
+    const packument = await read();
+    const plan = planNightly(packument, run);
+    if (isHeadBuild(packument, run, version, expectedIntegrity) &&
+        plan.action === "notify" && plan.version === version) return plan;
+
+    const next = packument["dist-tags"].next;
+    const latest = packument["dist-tags"].latest;
+    if (compare(latest, version) >= 0 || (next && compare(next, version) > 0)) {
+      return { action: "skip", reason: "A newer npm release superseded this build" };
+    }
+    const remaining = deadline - now();
+    if (remaining <= 0) {
+      throw new Error(`Cannot confirm that npm next points to ${version} for this exact build`);
+    }
+    await pause(Math.min(remaining, 2_000 * 2 ** Math.min(attempt, 3)));
+  }
+}
+
 async function readRegistry() {
   const response = await fetch(`${registry}/@disjukr%2Fexecute`, {
     headers: { "cache-control": "no-cache" },
@@ -177,22 +201,11 @@ async function run(mode) {
     return;
   }
   if (mode === "verify") {
-    for (let i = 0; i < 8; i++) {
-      const packument = await readRegistry();
-      const plan = planNightly(packument, env);
-      if (isHeadBuild(packument, env, version, process.env.EXPECTED_INTEGRITY) &&
-          plan.action === "notify" && plan.version === version) {
-        if (mainInputsMatch(env.sha)) output("notify", "true");
-        else console.log("This build was superseded on main before notification");
-        return;
-      }
-      if (plan.action === "skip") {
-        console.log(plan.reason);
-        return;
-      }
-      await sleep(2_000);
-    }
-    throw new Error(`Cannot confirm that npm next points to ${version} for this exact build`);
+    const result = await waitForNightly(readRegistry, env, version, process.env.EXPECTED_INTEGRITY);
+    if (result.action === "skip") console.log(result.reason);
+    else if (mainInputsMatch(env.sha)) output("notify", "true");
+    else console.log("This build was superseded on main before notification");
+    return;
   }
   throw new Error(`Unexpected nightly command: ${mode}`);
 }
