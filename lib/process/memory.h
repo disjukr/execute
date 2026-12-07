@@ -22,6 +22,7 @@ enum { VM_ALLOC, VM_FREE, VM_PROTECT };
 uintptr_t reserve_startup(uintptr_t va, size_t bytes);
 void map_page(uintptr_t va, unsigned rights);
 void wine_vm_init(uintptr_t start);
+int map_shared_user_data(unsigned processors);
 uint32_t wine_vm_call(unsigned op, uintptr_t process, uintptr_t *addr, size_t *size,
                       uintptr_t zero_bits, unsigned flags, unsigned prot, unsigned *old);
 uintptr_t vm_root(void);

@@ -1,6 +1,7 @@
 /* Wine VM runs on the core side: addresses in a view are guest addresses,
  * while the view tree and NT syscall arguments are private Wasm objects. */
 #include "ntstatus.h"
+#include "ddk/wdm.h"
 #include "wine/rbtree.h"
 #include "../../process/memory.h"
 #include "wine-virtual.inc"
@@ -80,9 +81,39 @@ void map_page(uintptr_t va, unsigned rights)
     set_page_vprot(addr,PAGE,rights | VPROT_COMMITTED);
 }
 
+/* Windows and Wine expose this per-process page at a fixed guest address.
+ * It is seeded from guest properties, never copied from the remote host. */
+int map_shared_user_data(unsigned processors)
+{
+    struct file_view *view;
+    uintptr_t address = EXECUTE_SHARED_USER_DATA;
+    C_ASSERT(sizeof(KUSER_SHARED_DATA) <= PAGE);
+    C_ASSERT(offsetof(KUSER_SHARED_DATA, UserModeGlobalLogger) == 0x380);
+    if (map_view(&view, (void *)address, PAGE, 0, SEC_FILE | VPROT_READ, 0, 0, 0) ||
+        !vm_prepare_contiguous(address, PAGE)) return FALSE;
+    map_page(address, READ);
+    /* The host-side mapping initializes the backing page; guest permissions
+     * stay read-only, including through NtProtectVirtualMemory's section checks. */
+    KUSER_SHARED_DATA *data = vm_host(address);
+    static const WCHAR system_root[] = L"C:\\Windows";
+    __builtin_memcpy(data->NtSystemRoot, system_root, sizeof(system_root));
+    data->ImageNumberLow = IMAGE_FILE_MACHINE_I386;
+    data->ImageNumberHigh = IMAGE_FILE_MACHINE_AMD64;
+    data->NativeProcessorArchitecture = PROCESSOR_ARCHITECTURE_AMD64;
+    data->ActiveProcessorCount = processors;
+    data->ActiveGroupCount = 1;
+    data->UnparkedProcessorCount = processors;
+    data->NXSupportPolicy = NX_SUPPORT_POLICY_OPTIN;
+    /* Zero means no ETW logger or direct high-resolution timer. This is
+     * deliberately not a claim to provide the host's clocks or CPU features. */
+    return TRUE;
+}
+
 uint32_t wine_vm_call(unsigned op, uintptr_t process, uintptr_t *addr, size_t *size,
                       uintptr_t zero_bits, unsigned flags, unsigned prot, unsigned *old)
 {
+    if (op == VM_PROTECT && (*addr & ~(uintptr_t)(PAGE - 1)) == EXECUTE_SHARED_USER_DATA &&
+        prot != PAGE_READONLY) return STATUS_INVALID_PAGE_PROTECTION;
     /* Features requiring additional page-fault or host facilities are unavailable here. */
     if ((op != VM_FREE && (prot & PAGE_GUARD)) ||
         (op == VM_ALLOC && (flags & (MEM_WRITE_WATCH | MEM_PHYSICAL)))) return STATUS_NOT_SUPPORTED;

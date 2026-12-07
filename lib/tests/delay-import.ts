@@ -7,10 +7,12 @@ const query = new URLSearchParams(location.search);
 const search = query.get("search");
 const bundled = query.get("bundled");
 const stack = query.get("stack");
+const shared = query.get("shared");
 const apiSet = query.get("apiSet");
 const schemaMode = query.get("schema");
 const apiOverride = schemaMode ? "override-" : "";
 const executable = stack ? (stack === "guard" ? "main-stack-guard.exe" : "main-stack.exe")
+  : shared ? (shared === "write" ? "shared-user-data-write.exe" : "shared-user-data.exe")
   : bundled ? "dll-precedence.exe"
   : apiSet ? `api-set-${apiOverride}${apiSet}.exe`
   : search ? "dll-search.exe"
@@ -24,7 +26,7 @@ if (query.has("dll") || search) {
   const name = "delay-parent.dll";
   files.writeFile("C:\\apps\\" + name, await fetch("./" + name).then(response => response.blob()));
 }
-if (!apiSet && !mode && !bundled && !stack) {
+if (!apiSet && !mode && !bundled && !stack && !shared) {
   const name = "delay-target.dll";
   files.writeFile("C:\\apps\\" + name, await fetch("./" + name).then(response => response.blob()));
 }

@@ -153,6 +153,7 @@ EXPORT("mapApiSetSchema") uintptr_t map_api_set_schema(unsigned bytes) {
     return va;
 }
 EXPORT("begin") int begin(unsigned processors, uintptr_t api_set_schema) {
+    if (!map_shared_user_data(processors)) return 0;
     active->teb = EXECUTE_STARTUP_BASE;
     prepare_wine(EXECUTE_STARTUP_BASE+EXECUTE_WINE_DATA_OFFSET, gates);
     regs.gs_base = guest_teb();
