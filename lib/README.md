@@ -60,6 +60,25 @@ Cross-Origin-Embedder-Policy: require-corp
 
 Numeric IPv6 addresses may include a backend-supported zone suffix (for example, `fe80::1%3`). A TCP connection exposes readable and writable byte streams. Closing the writer sends FIN but does not stop the reader; reader EOF does not close the writer. Closing the connection or aborting its signal closes both. UDP preserves datagram boundaries and returns the sender's address on receive. UDP backends can expose `maxPayload` in bytes and must reject oversize sends; successful sends do not confirm delivery. No listening, privileged binding, or Unix-domain sockets are part of this interface.
 
+### Registry provider
+
+`ExecuteDesktop` accepts an optional `registry: ExecuteRegistry` for reading
+explicitly supplied registry data. The provider's `hasKey` and `readValue`
+may be async; accesses receive an abort signal, a named hive, a relative key
+path, and the 32-bit or 64-bit view. Return raw Windows value bytes alongside
+the native `REG_*` type code. An empty value name selects a key's default value.
+
+Supplying the provider enables a narrow synthetic advapi32.dll for AMD64 guests.
+It implements only the Unicode
+`advapi32.dll` exports `RegOpenKeyExW`, `RegQueryValueExW`, and `RegCloseKey`.
+It is read-only, bounds value payloads to 64 KiB, and does not implement writes,
+enumeration, ANSI APIs, WOW64 guests, or NT registry syscalls. It does not read the
+host registry unless the embedding application explicitly supplies a provider
+that does so. Other advapi32 exports are unavailable in this opt-in AMD64 bridge.
+Omitting the provider leaves DLL loading unchanged; the provider is ignored by
+32-bit guest registry calls. A registry provider alone does not supply Windows
+package activation or WinRT.
+
 ## License
 
 Original Execute code is MIT-licensed. The distributed `process.wasm` is GPL-3.0-only and `process-server.wasm` is LGPL-2.1-or-later. The package includes component notices and license texts in `dist/licenses/`.
