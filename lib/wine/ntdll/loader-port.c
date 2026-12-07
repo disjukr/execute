@@ -56,7 +56,7 @@ static FARPROC guest_system_export(const struct import_context *context, DWORD o
     }
     /* These operate on the Wine heap installed in the guest PEB. Windows'
      * native allocator cannot interpret that heap's bookkeeping. */
-    static const char * const heap[] = {"RtlAllocateHeap","RtlFreeHeap","RtlSizeHeap"};
+    static const char * const heap[] = {"RtlAllocateHeap","RtlFreeHeap","RtlSizeHeap","RtlReAllocateHeap"};
     for (unsigned i=0;i<ARRAY_SIZE(heap);++i) {
         int entry = find_name_in_exports(context->module, context->exports, heap[i]);
         if (entry >= 0 && (DWORD)entry < context->exports->NumberOfFunctions &&

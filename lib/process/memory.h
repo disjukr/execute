@@ -37,6 +37,7 @@ uint32_t nt_memory_call(unsigned op, uint64_t process, uint64_t addr_ptr, uint64
 WINE_IMPORT("prepareWine") void prepare_wine(uintptr_t scratch, uintptr_t stack_top);
 WINE_IMPORT("RtlSizeHeap") uintptr_t heap_size(uintptr_t handle, unsigned flags, uintptr_t ptr);
 WINE_IMPORT("RtlAllocateHeap") uintptr_t heap_alloc(uintptr_t handle, unsigned flags, uintptr_t size);
+WINE_IMPORT("RtlReAllocateHeap") uintptr_t heap_realloc(uintptr_t handle, unsigned flags, uintptr_t ptr, uintptr_t size);
 WINE_IMPORT("RtlFreeHeap") int heap_free(uintptr_t handle, unsigned flags, uintptr_t ptr);
 void *guest_span(uintptr_t address, uintptr_t offset, size_t size, unsigned access);
 void *vm_host(uintptr_t va);

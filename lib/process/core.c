@@ -225,7 +225,7 @@ EXPORT("ldr_proc_gate") uintptr_t ldr_proc_gate(unsigned extended) {
     return gates + 2 + 2 * (extended ? LDR_PROC_EX : LDR_PROC);
 }
 EXPORT("heap_service_gate") uintptr_t heap_service_gate(unsigned op) {
-    static const unsigned gate[] = { HEAP_ALLOC, HEAP_FREE, HEAP_SIZE };
+    static const unsigned gate[] = { HEAP_ALLOC, HEAP_FREE, HEAP_SIZE, HEAP_REALLOC };
     return op < sizeof(gate)/sizeof(gate[0]) ? gates + 2 + 2 * gate[op] : 0;
 }
 
@@ -858,6 +858,7 @@ static int step(int single_slice) {
     case DISPLAY_AUDIO: regs.gpr[0]=display_audio(regs.gpr[1],regs.gpr[2]); break;
     case GET_HEAP: regs.gpr[0]=process_heap_handle(); break;
     case HEAP_ALLOC: regs.gpr[0]=heap_alloc(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
+    case HEAP_REALLOC: regs.gpr[0]=heap_realloc(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]); break;
     case HEAP_FREE: regs.gpr[0]=heap_free(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case HEAP_SIZE: regs.gpr[0]=heap_size(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case LOAD_LIBRARY_A: regs.gpr[0]=load_library_a(regs.gpr[1]); break;
