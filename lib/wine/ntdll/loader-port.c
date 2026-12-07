@@ -23,12 +23,13 @@ static ULONG_PTR missing_import(const char *dll, const char *name)
     return 0;
 }
 
-static NTSTATUS mapped_dll(const WCHAR *name, WINE_MODREF **out)
+extern WINE_MODREF *map_library(const WCHAR *, BOOL, const WCHAR *);
+
+static NTSTATUS mapped_dll(const WCHAR *name, WINE_MODREF *importer, WINE_MODREF **out)
 {
-    extern WINE_MODREF *map_library(const WCHAR *, BOOL);
     *out = find_basename_module(name);
     if (!*out) {
-        if (!(*out = map_library(name, FALSE))) return STATUS_DLL_NOT_FOUND;
+        if (!(*out = map_library(name, FALSE, importer ? importer->ldr.FullDllName.Buffer : NULL))) return STATUS_DLL_NOT_FOUND;
     } else if ((*out)->ldr.LoadCount != -1) ++(*out)->ldr.LoadCount;
     return fixup_imports(*out, NULL);
 }
@@ -60,24 +61,47 @@ static NTSTATUS mapped_activation_context(LDR_DATA_TABLE_ENTRY *entry)
 /* The Wine delay resolver and the linked CRT /DELAYLOAD helper share
  * Execute's dynamic load path. Keep Wine's module registration, export
  * resolution, dependency-graph walk and attach ordering. */
-static NTSTATUS mapped_load_ascii(const char *name, HMODULE *handle)
+static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODULE *handle)
 {
-    extern WINE_MODREF *map_library(const WCHAR *, BOOL);
-    WCHAR wide[MAX_PATH];
+    WCHAR wide[MAX_PATH + 4] = L"\\??\\";
+    WCHAR *normalized = wide + 4;
     size_t n = 0;
-    while (n + 1 < ARRAY_SIZE(wide) && name[n]) {
-        wide[n] = (unsigned char)name[n];
-        ++n;
+    BOOL has_extension = FALSE, explicit = FALSE;
+    while (n + 1 < MAX_PATH && name[n])
+    {
+        WCHAR c = name[n];
+        if (c == '/' || c == '\\' || c == ':')
+        {
+            has_extension = FALSE;
+            explicit = TRUE;
+        }
+        else if (c == '.') has_extension = TRUE;
+        normalized[n++] = c == '/' ? '\\' : c;
     }
     if (!n || name[n]) return STATUS_DLL_NOT_FOUND;
-    wide[n] = 0;
+    if (normalized[n - 1] == '.') --n;
+    else if (!has_extension)
+    {
+        if (n + 4 >= MAX_PATH) return STATUS_DLL_NOT_FOUND;
+        memcpy(normalized + n, L".dll", 4 * sizeof(WCHAR));
+        n += 4;
+    }
+    if (!n) return STATUS_DLL_NOT_FOUND;
+    normalized[n] = 0;
 
     RtlEnterCriticalSection(&loader_section);
-    WINE_MODREF *wm = find_basename_module(wide);
+    WINE_MODREF *wm = NULL;
+    if (!explicit) wm = find_basename_module(normalized);
+    else if (n >= 3 && normalized[1] == ':' && normalized[2] == '\\')
+    {
+        UNICODE_STRING nt_name;
+        RtlInitUnicodeString(&nt_name, wide);
+        wm = find_fullname_module(&nt_name);
+    }
     NTSTATUS status = STATUS_SUCCESS;
     if (wm) {
         if (wm->ldr.LoadCount != -1) ++wm->ldr.LoadCount;
-    } else if (!(wm = map_library(wide, TRUE))) {
+    } else if (!(wm = map_library(normalized, TRUE, importer ? importer->ldr.FullDllName.Buffer : NULL))) {
         status = STATUS_DLL_NOT_FOUND;
     }
     if (!status && wm->ldr.DdagNode->State == LdrModulesSnapError)
@@ -104,10 +128,32 @@ static NTSTATUS mapped_load_ascii(const char *name, HMODULE *handle)
     return status;
 }
 
+static NTSTATUS mapped_load_ascii(const char *name, WINE_MODREF *importer, HMODULE *handle)
+{
+    WCHAR wide[MAX_PATH];
+    size_t n = 0;
+    while (n + 1 < ARRAY_SIZE(wide) && name[n])
+    {
+        wide[n] = (unsigned char)name[n];
+        ++n;
+    }
+    if (!n || name[n]) return STATUS_DLL_NOT_FOUND;
+    wide[n] = 0;
+    return mapped_load_wide(wide, importer, handle);
+}
+
+HMODULE mapped_load_library_w(const WCHAR *name)
+{
+    HMODULE handle = NULL;
+    NTSTATUS status = name ? mapped_load_wide(name, NULL, &handle) : STATUS_INVALID_PARAMETER;
+    if (status) RtlSetLastWin32Error(RtlNtStatusToDosErrorNoTeb(status));
+    return handle;
+}
+
 HMODULE mapped_load_library_a(const char *name)
 {
     HMODULE handle = NULL;
-    NTSTATUS status = name ? mapped_load_ascii(name, &handle) : STATUS_INVALID_PARAMETER;
+    NTSTATUS status = name ? mapped_load_ascii(name, NULL, &handle) : STATUS_INVALID_PARAMETER;
     if (status) RtlSetLastWin32Error(RtlNtStatusToDosErrorNoTeb(status));
     return handle;
 }

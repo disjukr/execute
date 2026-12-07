@@ -82,3 +82,29 @@ package activation or WinRT.
 ## License
 
 Original Execute code is MIT-licensed. The distributed `process.wasm` is GPL-3.0-only and `process-server.wasm` is LGPL-2.1-or-later. The package includes component notices and license texts in `dist/licenses/`.
+
+
+### Package DLL search
+
+Pass optional `dllSearch.packageCandidates` to `Execute` when your embedding
+application knows the package graph for a guest app:
+
+```ts
+const dllSearch = {
+  packageCandidates({ name }: { name: string }) {
+    return packageRoots.map((root) => root + "\\" + name);
+  },
+};
+```
+
+Return absolute guest paths in precedence order, or an empty array to use only
+the default search. Execute loads the first file it finds via `fileSystem`;
+there is no need to send DLL bytes through the hook or modify the guest working
+directory. The hook is optional and may be async. It is only used for DLL name
+lookups, not explicit paths, built-in modules, or ordinary file I/O.
+
+In the absence of a matching package candidate, Execute checks the executable
+directory, the guest system DLL directory (`System32` or `SysWOW64`), and
+then the working directory. This is a browser subset of Windows DLL search;
+it does not add `PATH` lookup, Windows search-policy APIs/flags, MSIX
+registration, or package identity/activation APIs.

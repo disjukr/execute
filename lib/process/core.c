@@ -340,6 +340,7 @@ WINE_IMPORT("LdrResolveDelayLoadedAPI")
 extern uintptr_t resolve_delay(uintptr_t base, uintptr_t desc, uintptr_t dllhook,
                                uintptr_t syshook, uintptr_t addr, unsigned flags);
 WINE_IMPORT("mapped_load_library_a") extern uintptr_t load_library_a(uintptr_t name);
+WINE_IMPORT("mapped_load_library_w") extern uintptr_t load_library_w(uintptr_t name);
 WINE_IMPORT("mapped_get_proc_address") extern uintptr_t get_proc_address(uintptr_t module, uintptr_t name);
 static int step(int single_slice) {
     mapping_checkpoint();
@@ -474,6 +475,7 @@ static int step(int single_slice) {
     case HEAP_FREE: regs.gpr[0]=heap_free(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case HEAP_SIZE: regs.gpr[0]=heap_size(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case LOAD_LIBRARY_A: regs.gpr[0]=load_library_a(regs.gpr[1]); break;
+    case LOAD_LIBRARY_W: regs.gpr[0]=load_library_w(regs.gpr[1]); break;
     case GET_PROC_ADDRESS: regs.gpr[0]=get_proc_address(regs.gpr[1],regs.gpr[2]); break;
     case RESOLVE_DELAY:
         regs.gpr[0] = resolve_delay(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
