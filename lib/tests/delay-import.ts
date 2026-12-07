@@ -6,10 +6,12 @@ import { readFolderFile } from "../../src/folder-storage";
 const query = new URLSearchParams(location.search);
 const search = query.get("search");
 const bundled = query.get("bundled");
+const stack = query.get("stack");
 const apiSet = query.get("apiSet");
 const schemaMode = query.get("schema");
 const apiOverride = schemaMode ? "override-" : "";
-const executable = bundled ? "dll-precedence.exe"
+const executable = stack ? (stack === "guard" ? "main-stack-guard.exe" : "main-stack.exe")
+  : bundled ? "dll-precedence.exe"
   : apiSet ? `api-set-${apiOverride}${apiSet}.exe`
   : search ? "dll-search.exe"
   : query.has("dll") ? "delay-host.exe"
@@ -22,7 +24,7 @@ if (query.has("dll") || search) {
   const name = "delay-parent.dll";
   files.writeFile("C:\\apps\\" + name, await fetch("./" + name).then(response => response.blob()));
 }
-if (!apiSet && !mode && !bundled) {
+if (!apiSet && !mode && !bundled && !stack) {
   const name = "delay-target.dll";
   files.writeFile("C:\\apps\\" + name, await fetch("./" + name).then(response => response.blob()));
 }
