@@ -68,6 +68,11 @@ __declspec(dllexport) __attribute__((naked)) unsigned NtProtectVirtualMemory(
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345682,%eax\n\tsyscall\n\tret");
 }
+__declspec(dllexport) __attribute__((naked)) unsigned NtQueryWnfStateNameInformation(
+    const void *name,unsigned kind,const void *scope,void *buffer,unsigned size)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345690,%eax\n\tsyscall\n\tret");
+}
 __declspec(dllexport) __attribute__((naked)) unsigned NtQueryInformationThread(
     void *handle,unsigned kind,void *buffer,unsigned size,unsigned *returned)
 {
@@ -161,6 +166,8 @@ __declspec(dllimport) unsigned NtOpenKey(void **key,unsigned access,const void *
 __declspec(dllimport) unsigned NtQueryValueKey(void *key,const void *name,unsigned kind,
     void *buffer,unsigned capacity,unsigned *length);
 __declspec(dllimport) unsigned NtClose(void *key);
+__declspec(dllimport) unsigned NtQueryWnfStateNameInformation(
+    const void *name,unsigned kind,const void *scope,void *buffer,unsigned size);
 __declspec(dllimport) unsigned NtQueryInformationThread(
     void *handle,unsigned kind,void *buffer,unsigned size,unsigned *returned);
 __declspec(dllimport) unsigned NtDuplicateObject(
@@ -422,6 +429,10 @@ unsigned start(void)
         NtQueryInformationThread((void *)-2,1,&thread_info,48,0)!=0xc0000003 ||
         NtQueryInformationThread((void *)-2,0,&thread_info,48,(void *)0x7ffe0000)!=0xc0000005)
         return 68;
+    uint64_t wnf_name=0;
+    unsigned wnf_exists=17;
+    if (NtQueryWnfStateNameInformation(&wnf_name,0,0,&wnf_exists,4)!=0xc00000bb || wnf_exists!=17)
+        return 69;
     return 42;
 }
 #endif
