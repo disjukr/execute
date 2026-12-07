@@ -67,6 +67,11 @@ __declspec(dllexport) __attribute__((naked)) unsigned NtProtectVirtualMemory(
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345682,%eax\n\tsyscall\n\tret");
 }
+__declspec(dllexport) __attribute__((naked)) unsigned NtQueryLicenseValue(
+    const void *name,unsigned *type,void *data,unsigned size,unsigned *returned)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345683,%eax\n\tsyscall\n\tret");
+}
 __declspec(dllexport) __attribute__((naked)) unsigned NtClose(void *key)
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345680,%eax\n\tsyscall\n\tret");
@@ -96,6 +101,8 @@ __declspec(dllimport) unsigned NtOpenKey(void **key,unsigned access,const void *
 __declspec(dllimport) unsigned NtQueryValueKey(void *key,const void *name,unsigned kind,
     void *buffer,unsigned capacity,unsigned *length);
 __declspec(dllimport) unsigned NtClose(void *key);
+__declspec(dllimport) unsigned NtQueryLicenseValue(
+    const void *name,unsigned *type,void *data,unsigned size,unsigned *returned);
 __declspec(dllimport) unsigned NtProtectVirtualMemory(
     void *process, void **base, uintptr_t *size, unsigned protection, unsigned *previous);
 __declspec(dllimport) unsigned NtQueryPerformanceCounter(uint64_t *counter,uint64_t *frequency);
@@ -250,6 +257,11 @@ unsigned start(void)
         protect_base!=(void *)0x7ffe0000 || protect_size!=4096 || previous) return 52;
     if (NtProtectVirtualMemory(current,&protect_base,&protect_size,2,(void *)0x7ffe0000)!=0xc0000005)
         return 53;
+    static const uint16_t policy[]=L"Example-FeaturePolicy";
+    name=(struct string_arg){sizeof(policy)-2,sizeof(policy),policy};
+    unsigned policy_type=99, policy_value=100, policy_size=101;
+    if (NtQueryLicenseValue(&name,&policy_type,&policy_value,4,&policy_size)!=0xc00000bb ||
+        policy_type!=99 || policy_value!=100 || policy_size!=101) return 54;
     return 42;
 }
 #endif
