@@ -46,6 +46,13 @@ static struct display_menu_item *find_item(HMENU m,UINT id,UINT flags)
     }
     return NULL;
 }
+UINT WINAPI GetMenuItemID(HMENU menu, INT position)
+{
+    if (position < 0) return (UINT)-1;
+    const struct display_menu_item *item=find_item(menu,(UINT)position,MF_BYPOSITION);
+    return item && !item->submenu ? item->id : (UINT)-1;
+}
+
 DWORD WINAPI CheckMenuItem(HMENU m,UINT id,UINT flags) {
     struct display_menu_item *i=find_item(m,id,flags);if(!i)return -1;
     UINT old=i->flags&MF_CHECKED;

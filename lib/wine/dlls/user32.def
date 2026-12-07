@@ -28,4 +28,7 @@ LoadIconW
 GetCursorPos
 AppendMenuA
 CheckMenuItem
+GetMenuItemID
+UnionRect
+OffsetRect
 EnableMenuItem
