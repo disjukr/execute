@@ -55,6 +55,33 @@ uint64_t shared_jit_enter(unsigned slot,uint64_t generation,uint64_t regs_ptr,
 EXPORT("jitVersions") uint64_t *jit_versions(void) { return active->jit_versions; }
 static uint8_t *ram;
 static uint64_t base, gates;
+static uint64_t stack_argument(unsigned offset);
+static uint64_t query_process_pc;
+static uint32_t process_cookie;
+
+EXPORT("setQueryProcessSyscallPC") void set_query_process_syscall_pc(uint64_t pc) {
+    if (!query_process_pc) query_process_pc = pc;
+}
+
+static void query_process_information(void) {
+    uint32_t status = 0xc0000003; /* STATUS_INVALID_INFO_CLASS */
+    if (regs.gpr[10] != UINT64_MAX) status = 0xc0000008; /* STATUS_INVALID_HANDLE */
+    else if ((uint32_t)regs.gpr[2] == 36) { /* ProcessCookie */
+        uint64_t buffer = regs.gpr[8], length = stack_argument(40);
+        uint32_t size = sizeof(process_cookie);
+        if (length && !guest_can_access(length,sizeof(size),WRITE)) status = 0xc0000005;
+        else if ((uint32_t)regs.gpr[9] != size) {
+            if (length) guest_write(length,&size,sizeof(size));
+            status = 0xc0000004; /* STATUS_INFO_LENGTH_MISMATCH */
+        } else if (!guest_can_access(buffer,size,WRITE)) status = 0xc0000005;
+        else {
+            guest_write(buffer,&process_cookie,size);
+            if (length) guest_write(length,&size,sizeof(size));
+            status = 0;
+        }
+    }
+    regs.gpr[0] = status;
+}
 EXPORT("system_information_gate") uintptr_t system_information_gate(void) {
     return gates + 2 + 2 * NT_QUERY_SYSTEM;
 }
@@ -155,7 +182,8 @@ EXPORT("mapApiSetSchema") uintptr_t map_api_set_schema(unsigned bytes) {
     for (size_t offset = 0; offset < size; offset += PAGE) map_page(va+offset, READ);
     return va;
 }
-EXPORT("begin") int begin(unsigned processors, uintptr_t api_set_schema) {
+EXPORT("begin") int begin(unsigned processors, uintptr_t api_set_schema, uint32_t cookie) {
+    process_cookie = cookie;
     if (!map_shared_user_data(processors)) return 0;
     active->teb = EXECUTE_STARTUP_BASE;
     prepare_wine(EXECUTE_STARTUP_BASE+EXECUTE_WINE_DATA_OFFSET, gates);
@@ -375,6 +403,10 @@ static int step(int single_slice) {
         struct kw_event detail = cpu->ev;
         __atomic_store_n(&entry->busy,0,__ATOMIC_RELEASE);
         if (event == KW_EV_FAULT) guest_fault(detail.addr,1u << detail.access);
+        if (event == KW_EV_SYSCALL && query_process_pc && regs.rip == query_process_pc) {
+            query_process_information();
+            return 0;
+        }
         if (event != KW_EV_BUDGET) break;
         yield_cpu();
         if (single_slice) return 0;
@@ -538,6 +570,11 @@ EXPORT("enter_delay_hook") uint64_t enter_delay_hook(uint64_t pc, uint64_t arg, 
     return enter_guest_callback(pc,arg,data,0);
 }
 
+__attribute__((import_module("browser"),import_name("dllAttachFailed")))
+extern void dll_attach_failed(uint64_t pc, unsigned error);
+
 EXPORT("enter_dll") int enter_dll(uint64_t pc, uint64_t image, unsigned reason, uint64_t reserved) {
-    return (uint32_t)enter_guest_callback(pc,image,reason,reserved)!=0;
+    int success = (uint32_t)enter_guest_callback(pc,image,reason,reserved)!=0;
+    if (!success && reason == 1) dll_attach_failed(pc,last_error());
+    return success;
 }
