@@ -58,7 +58,7 @@ Cross-Origin-Embedder-Policy: require-corp
 
 `ExecuteDesktop` accepts an optional `network: ExecuteNetwork` prop. It is not called yet: the current Wine port does not implement Winsock networking. A future adapter can resolve host names, dial outbound TCP and open ephemeral UDP sockets through a host-provided transport.
 
-A TCP connection exposes readable and writable byte streams. Closing the writer sends FIN but does not stop the reader; reader EOF does not close the writer. Closing the connection or aborting its signal closes both. UDP preserves datagram boundaries and returns the sender's address on receive. UDP backends can expose `maxPayload` in bytes and must reject oversize sends; successful sends do not confirm delivery. No listening, privileged binding, or Unix-domain sockets are part of this interface.
+Numeric IPv6 addresses may include a backend-supported zone suffix (for example, `fe80::1%3`). A TCP connection exposes readable and writable byte streams. Closing the writer sends FIN but does not stop the reader; reader EOF does not close the writer. Closing the connection or aborting its signal closes both. UDP preserves datagram boundaries and returns the sender's address on receive. UDP backends can expose `maxPayload` in bytes and must reject oversize sends; successful sends do not confirm delivery. No listening, privileged binding, or Unix-domain sockets are part of this interface.
 
 ## License
 

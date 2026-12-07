@@ -1,7 +1,7 @@
 export type NetworkFamily = 4 | 6;
 
-/** A numeric IPv4 or IPv6 address, not a DNS name. */
 export interface NetworkEndpoint {
+  /** A numeric IP, not a DNS name. IPv6 may carry a numeric zone suffix when supported. */
   ip: string;
   port: number;
 }
