@@ -77,7 +77,7 @@ int DllMain(void *module, unsigned reason, void *reserved)
     return 1;
 }
 __declspec(dllexport) int parent_delay(void) { return delay_by_name(2); }
-#else
+#elif !defined(BUILD_DELAY_HELPER)
 void start(void)
 {
     unsigned test = mode();
