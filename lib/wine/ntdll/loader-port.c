@@ -17,6 +17,7 @@ extern ULONG_PTR system_information_gate(void);
 extern ULONG_PTR csr_connect_gate(void);
 extern ULONG_PTR heap_service_gate(unsigned);
 extern ULONG_PTR module_query_gate(unsigned);
+extern ULONG_PTR dynamic_tls_gate(unsigned);
 extern ULONG_PTR dll_handle_gate(void);
 extern ULONG_PTR ldr_proc_gate(unsigned);
 extern ULONG_PTR ldr_load_gate(void);
@@ -31,6 +32,12 @@ static FARPROC guest_system_export(const struct import_context *context, DWORD o
     const DWORD *functions = get_rva(context->module, context->exports->AddressOfFunctions);
     if (!wcsnicmp(module->ldr.BaseDllName.Buffer,L"kernelbase.dll",15) ||
         !wcsnicmp(module->ldr.BaseDllName.Buffer,L"kernel32.dll",13)) {
+        static const char * const tls[]={"TlsAlloc","TlsFree","TlsGetValue","TlsSetValue"};
+        for (unsigned i=0;i<ARRAY_SIZE(tls);++i) {
+            int index=find_name_in_exports(context->module,context->exports,tls[i]);
+            if (index>=0 && (DWORD)index<context->exports->NumberOfFunctions &&
+                functions[index]==functions[ordinal]) return (FARPROC)dynamic_tls_gate(i);
+        }
         static const char * const query[]={"GetModuleFileNameW","GetModuleHandleA","GetModuleHandleW","GetProcAddress","ResolveDelayLoadedAPI"};
         for (unsigned i=0;i<ARRAY_SIZE(query);++i) {
             int index=find_name_in_exports(context->module,context->exports,query[i]);
@@ -40,6 +47,12 @@ static FARPROC guest_system_export(const struct import_context *context, DWORD o
         return proc;
     }
     if (wcsnicmp(module->ldr.BaseDllName.Buffer,L"ntdll.dll",10)) return proc;
+    static const char * const rtl_tls[]={"RtlTlsAlloc","RtlTlsFree","RtlTlsSetValue"};
+    for (unsigned i=0;i<ARRAY_SIZE(rtl_tls);++i) {
+        int index=find_name_in_exports(context->module,context->exports,rtl_tls[i]);
+        if (index>=0 && (DWORD)index<context->exports->NumberOfFunctions &&
+            functions[index]==functions[ordinal]) return (FARPROC)dynamic_tls_gate(i+4);
+    }
     int delay=find_name_in_exports(context->module,context->exports,"LdrResolveDelayLoadedAPI");
     if (delay>=0 && (DWORD)delay<context->exports->NumberOfFunctions &&
         functions[delay]==functions[ordinal]) return (FARPROC)module_query_gate(4);
@@ -361,6 +374,103 @@ FARPROC mapped_get_proc_address(HMODULE handle, const char *name)
     return proc;
 }
 
+/* Win32 dynamic TLS slots are separate from PE image TLS. Use the standard
+ * guest PEB bitmaps and TEB slots, and the loader lock which already protects
+ * the list of live guest TEBs and their teardown. */
+static RTL_BITMAP guest_tls_bitmap,guest_tls_expansion_bitmap;
+
+static RTL_BITMAP *dynamic_tls_bitmap(PEB *peb,unsigned *index)
+{
+    if (*index<TLS_MINIMUM_AVAILABLE) return peb->TlsBitmap;
+    *index-=TLS_MINIMUM_AVAILABLE;
+    return peb->TlsExpansionBitmap;
+}
+
+static void **dynamic_tls_slot(TEB *teb,unsigned index,BOOL allocate)
+{
+    if (index<TLS_MINIMUM_AVAILABLE) return &teb->TlsSlots[index];
+    index-=TLS_MINIMUM_AVAILABLE;
+    if (!teb->TlsExpansionSlots && allocate)
+        teb->TlsExpansionSlots=RtlAllocateHeap(GetProcessHeap(),HEAP_ZERO_MEMORY,
+                                         teb->Peb->TlsExpansionBitmap->SizeOfBitMap*sizeof(void *));
+    return teb->TlsExpansionSlots ? &teb->TlsExpansionSlots[index] : NULL;
+}
+
+static BOOL dynamic_tls_allocated(PEB *peb,unsigned index)
+{
+    RTL_BITMAP *map=dynamic_tls_bitmap(peb,&index);
+    return index<map->SizeOfBitMap && (map->Buffer[index/32] & (1u<<(index%32)));
+}
+
+ULONG mapped_tls_alloc(void)
+{
+    TEB *teb=NtCurrentTeb();
+    unsigned index=1,limit=TLS_MINIMUM_AVAILABLE+teb->Peb->TlsExpansionBitmap->SizeOfBitMap;
+    RtlEnterCriticalSection(&loader_section);
+    for (;index<limit && dynamic_tls_allocated(teb->Peb,index);++index) {}
+    if (index<limit) {
+        void **slot=dynamic_tls_slot(teb,index,TRUE);
+        if (slot) {
+            unsigned bit=index;
+            RTL_BITMAP *map=dynamic_tls_bitmap(teb->Peb,&bit);
+            map->Buffer[bit/32]|=1u<<(bit%32);
+            *slot=NULL;
+        } else index=limit;
+    }
+    RtlLeaveCriticalSection(&loader_section);
+    if (index==limit) {RtlSetLastWin32Error(ERROR_NOT_ENOUGH_MEMORY);return ~0u;}
+    return index;
+}
+
+NTSTATUS mapped_tls_free(unsigned index)
+{
+    TEB *teb=NtCurrentTeb();
+    NTSTATUS status=STATUS_INVALID_PARAMETER;
+    RtlEnterCriticalSection(&loader_section);
+    if (index && dynamic_tls_allocated(teb->Peb,index)) {
+        unsigned bit=index;
+        RTL_BITMAP *map=dynamic_tls_bitmap(teb->Peb,&bit);
+        map->Buffer[bit/32]&=~(1u<<(bit%32));
+        for (LIST_ENTRY *e=tls_threads.Flink;e!=&tls_threads;e=e->Flink) {
+            void **slot=dynamic_tls_slot(CONTAINING_RECORD(e,TEB,TlsLinks),index,FALSE);
+            if (slot) *slot=NULL;
+        }
+        status=STATUS_SUCCESS;
+    }
+    RtlLeaveCriticalSection(&loader_section);
+    if (status) RtlSetLastWin32Error(ERROR_INVALID_PARAMETER);
+    return status;
+}
+
+void *mapped_tls_get(unsigned index)
+{
+    TEB *teb=NtCurrentTeb();
+    void *value=NULL;
+    RtlEnterCriticalSection(&loader_section);
+    BOOL valid=index && dynamic_tls_allocated(teb->Peb,index);
+    if (valid) {
+        void **slot=dynamic_tls_slot(teb,index,FALSE);
+        if (slot) value=*slot;
+    }
+    RtlLeaveCriticalSection(&loader_section);
+    RtlSetLastWin32Error(valid ? ERROR_SUCCESS : ERROR_INVALID_PARAMETER);
+    return value;
+}
+
+NTSTATUS mapped_tls_set(unsigned index,void *value)
+{
+    TEB *teb=NtCurrentTeb();
+    NTSTATUS status=STATUS_INVALID_PARAMETER;
+    RtlEnterCriticalSection(&loader_section);
+    if (index && dynamic_tls_allocated(teb->Peb,index)) {
+        void **slot=dynamic_tls_slot(teb,index,TRUE);
+        if (slot) {*slot=value;status=STATUS_SUCCESS;}
+        else status=STATUS_NO_MEMORY;
+    }
+    RtlLeaveCriticalSection(&loader_section);
+    if (status) RtlSetLastWin32Error(RtlNtStatusToDosErrorNoTeb(status));
+    return status;
+}
 /* These lookups must agree with the PE loader's module registry. Do not
  * load or pin modules, and do not read native ntdll's loader globals. */
 HMODULE mapped_module_handle_w(const WCHAR *name)
@@ -469,6 +579,11 @@ BOOL start_process(HMODULE image, void *stack_top, SIZE_T stack_size, WCHAR *pat
 #include "wine-peb.inc"
     peb->ApiSetMap = api_set_schema ? api_set_schema : (void *)guest_api_set_schema;
     if (!peb->ProcessHeap) return FALSE;
+    RtlInitializeBitMap(&guest_tls_bitmap,peb->TlsBitmapBits,sizeof(peb->TlsBitmapBits)*8);
+    RtlInitializeBitMap(&guest_tls_expansion_bitmap,peb->TlsExpansionBitmapBits,sizeof(peb->TlsExpansionBitmapBits)*8);
+    peb->TlsBitmap=&guest_tls_bitmap;
+    peb->TlsExpansionBitmap=&guest_tls_expansion_bitmap;
+    peb->TlsBitmapBits[0]|=1;
     InitializeListHead( &tls_threads );
     tls_dirs = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, tls_module_count * sizeof(*tls_dirs) );
     if (!tls_dirs) return FALSE;

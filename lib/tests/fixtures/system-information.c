@@ -189,6 +189,9 @@ __declspec(dllexport) __attribute__((naked)) unsigned NtClose(void *key)
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345680,%eax\n\tsyscall\n\tret");
 }
+__declspec(dllexport) unsigned RtlTlsAlloc(unsigned *index) { return 0xc0000002; }
+__declspec(dllexport) unsigned RtlTlsFree(unsigned index) { return 0xc0000002; }
+__declspec(dllexport) unsigned RtlTlsSetValue(unsigned index,void *value) { return 0xc0000002; }
 __declspec(dllexport) void *RtlAllocateHeap(void *heap, unsigned flags, uintptr_t size) { return 0; }
 __declspec(dllexport) void *RtlReAllocateHeap(void *heap, unsigned flags, void *base, uintptr_t size) { return 0; }
 __declspec(dllexport) unsigned char RtlFreeHeap(void *heap, unsigned flags, void *base) { return 0; }
@@ -260,6 +263,13 @@ __declspec(dllimport) unsigned NtQueryLicenseValue(
 __declspec(dllimport) unsigned NtProtectVirtualMemory(
     void *process, void **base, uintptr_t *size, unsigned protection, unsigned *previous);
 __declspec(dllimport) unsigned NtQueryPerformanceCounter(uint64_t *counter,uint64_t *frequency);
+__declspec(dllimport) unsigned RtlTlsAlloc(unsigned *index);
+__declspec(dllimport) unsigned RtlTlsFree(unsigned index);
+__declspec(dllimport) unsigned RtlTlsSetValue(unsigned index,void *value);
+__declspec(dllimport) unsigned TlsAlloc(void);
+__declspec(dllimport) int TlsFree(unsigned index);
+__declspec(dllimport) void *TlsGetValue(unsigned index);
+__declspec(dllimport) int TlsSetValue(unsigned index,void *value);
 __declspec(dllimport) void *RtlAllocateHeap(void *heap, unsigned flags, uintptr_t size);
 __declspec(dllimport) void *RtlReAllocateHeap(void *heap, unsigned flags, void *base, uintptr_t size);
 __declspec(dllimport) unsigned char RtlFreeHeap(void *heap, unsigned flags, void *base);
@@ -591,6 +601,19 @@ unsigned start(void)
     processor_group=1;
     if (NtQuerySystemInformationEx(73,&processor_group,2,topology,sizeof(topology),0)!=0xc000000d)
         return 89;
+    unsigned dynamic[66],native_slot=0;
+    if (RtlTlsAlloc((void *)0x7ffe0000)!=0xc0000005 || RtlTlsAlloc(&native_slot) || !native_slot ||
+        RtlTlsSetValue(native_slot,(void *)17) || TlsGetValue(native_slot)!=(void *)17 || GetLastError() ||
+        RtlTlsFree(native_slot) || RtlTlsFree(native_slot)!=0xc000000d) return 90;
+    for (unsigned i=0;i<66;i++) {
+        dynamic[i]=TlsAlloc();
+        if (dynamic[i]==~0u || TlsGetValue(dynamic[i]) || !TlsSetValue(dynamic[i],(void *)(uintptr_t)(i+1)))
+            return 91;
+    }
+    if (dynamic[65]<64 || TlsGetValue(dynamic[65])!=(void *)66 || !TlsFree(dynamic[65])) return 92;
+    unsigned reused=TlsAlloc();
+    if (reused!=dynamic[65] || TlsGetValue(reused)) return 93;
+    for (unsigned i=0;i<66;i++) if (!TlsFree(dynamic[i])) return 94;
     return 42;
 }
 #endif

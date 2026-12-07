@@ -224,6 +224,11 @@ EXPORT("ldr_load_gate") uintptr_t ldr_load_gate(void) {
 EXPORT("ldr_proc_gate") uintptr_t ldr_proc_gate(unsigned extended) {
     return gates + 2 + 2 * (extended ? LDR_PROC_EX : LDR_PROC);
 }
+EXPORT("dynamic_tls_gate") uintptr_t dynamic_tls_gate(unsigned kind)
+{
+    static const unsigned svc[]={TLS_ALLOC,TLS_FREE,TLS_GET,TLS_SET,NT_TLS_ALLOC,NT_TLS_FREE,NT_TLS_SET};
+    return kind<sizeof(svc)/sizeof(svc[0]) ? gates+2+svc[kind]*2 : 0;
+}
 EXPORT("module_query_gate") uintptr_t module_query_gate(unsigned kind)
 {
     static const unsigned gates_for_query[]={MODULE_FILENAME_W,MODULE_HANDLE_A,MODULE_HANDLE_W,GET_PROC_ADDRESS,RESOLVE_DELAY};
@@ -630,6 +635,10 @@ extern uintptr_t resolve_delay(uintptr_t base, uintptr_t desc, uintptr_t dllhook
 WINE_IMPORT("mapped_load_library_a") extern uintptr_t load_library_a(uintptr_t name);
 WINE_IMPORT("mapped_load_library_w") extern uintptr_t load_library_w(uintptr_t name);
 WINE_IMPORT("mapped_get_proc_address") extern uintptr_t get_proc_address(uintptr_t module, uintptr_t name);
+WINE_IMPORT("mapped_tls_alloc") extern unsigned mapped_tls_alloc(void);
+WINE_IMPORT("mapped_tls_free") extern unsigned mapped_tls_free(unsigned index);
+WINE_IMPORT("mapped_tls_get") extern uintptr_t mapped_tls_get(unsigned index);
+WINE_IMPORT("mapped_tls_set") extern unsigned mapped_tls_set(unsigned index,uintptr_t value);
 WINE_IMPORT("mapped_module_handle_a") extern uintptr_t mapped_module_handle_a(uintptr_t name);
 WINE_IMPORT("mapped_module_handle_w") extern uintptr_t mapped_module_handle_w(uintptr_t name);
 WINE_IMPORT("mapped_module_filename") extern unsigned mapped_module_filename(uintptr_t module, uintptr_t buffer, unsigned chars);
@@ -912,6 +921,20 @@ static int step(int single_slice) {
     case LAST_ERROR: regs.gpr[0] = last_error(); break;
     case CPUTS: regs.gpr[0] = (uint32_t)wine_cputs(str); break;
     case STRCHR: regs.gpr[0] = (uintptr_t)wine_strchr(str, (int)regs.gpr[2]); break;
+    case TLS_ALLOC: regs.gpr[0]=mapped_tls_alloc(); break;
+    case TLS_FREE: regs.gpr[0]=!mapped_tls_free(regs.gpr[1]); break;
+    case TLS_GET: regs.gpr[0]=mapped_tls_get(regs.gpr[1]); break;
+    case TLS_SET: regs.gpr[0]=!mapped_tls_set(regs.gpr[1],regs.gpr[2]); break;
+    case NT_TLS_ALLOC: {
+        uintptr_t out=regs.gpr[1];
+        if (!guest_can_access(out,4,WRITE)) {regs.gpr[0]=0xc0000005; break;}
+        unsigned index=mapped_tls_alloc();
+        regs.gpr[0]=index==UINT32_MAX ? 0xc0000017 : 0;
+        if (!regs.gpr[0]) guest_write(out,&index,4);
+        break;
+    }
+    case NT_TLS_FREE: regs.gpr[0]=mapped_tls_free(regs.gpr[1]); break;
+    case NT_TLS_SET: regs.gpr[0]=mapped_tls_set(regs.gpr[1],regs.gpr[2]); break;
     case MODULE_HANDLE_A: regs.gpr[0]=mapped_module_handle_a(regs.gpr[1]); break;
     case MODULE_HANDLE_W: regs.gpr[0]=mapped_module_handle_w(regs.gpr[1]); break;
     case MODULE_FILENAME_W: {
