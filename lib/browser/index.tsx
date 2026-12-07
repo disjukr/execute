@@ -5,6 +5,7 @@ import {
   For,
   onCleanup,
   onSettled,
+  untrack,
 } from "solid-js";
 import {
   runExecutable,
@@ -40,6 +41,8 @@ export interface ExecuteDesktopProps {
   locale?: ExecuteLocale;
   fileSystem: ExecuteFileSystem;
   shortcuts: readonly DesktopShortcut[];
+  /** Launch this shortcut once when it becomes available on this desktop. */
+  autoRun?: string;
   onShortcutRename?: (path: string, label: string) => void;
   onShortcutRemove?: (path: string) => void;
   taskbarStart?: JSX.Element;
@@ -353,15 +356,17 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
     };
   }
   let previousFS: ExecuteFileSystem | undefined;
+  let didAutoRun = false;
   createEffect(
     () => ({
       fs: props.fileSystem,
+      autoRun: props.autoRun,
       items: props.shortcuts.map(({ path, label }) => ({
         path: windowsPath(path),
         label,
       })),
     }),
-    ({ fs, items }) => {
+    ({ fs, autoRun, items }) => {
       const previous = new Map(
         (previousFS === fs ? icons() : []).map((icon) => [
           icon.path.toLowerCase(),
@@ -382,6 +387,13 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       setIcons([...next.values()]);
       if (selected() && next.get(selected()!.path.toLowerCase()) !== selected())
         select(null);
+      if (!didAutoRun && autoRun !== undefined) {
+        const icon = next.get(windowsPath(autoRun).toLowerCase());
+        if (icon) {
+          didAutoRun = true;
+          untrack(() => launch(icon));
+        }
+      }
     },
   );
   function taskButton(w: DesktopWindow) {
