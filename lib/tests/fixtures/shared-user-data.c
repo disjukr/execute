@@ -11,6 +11,8 @@ void start(void)
     if (*(const volatile uint16_t *)(shared + 0x26a) != 9 ||
         *(const volatile uint32_t *)(shared + 0x3c0) == 0 ||
         *(const volatile uint16_t *)(shared + 0x30) != 'C') ExitProcess(2);
+    /* Native ntdll uses this field as the divisor for its spin budget. */
+    if (*(const volatile uint16_t *)(shared + 0x2d6) != 10) ExitProcess(4);
     void *page = (void *)shared;
     uint64_t size = 4096;
     unsigned old;

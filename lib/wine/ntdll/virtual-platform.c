@@ -89,6 +89,7 @@ int map_shared_user_data(unsigned processors)
     uintptr_t address = EXECUTE_SHARED_USER_DATA;
     C_ASSERT(sizeof(KUSER_SHARED_DATA) <= PAGE);
     C_ASSERT(offsetof(KUSER_SHARED_DATA, UserModeGlobalLogger) == 0x380);
+    C_ASSERT(offsetof(KUSER_SHARED_DATA, CyclesPerYield) == 0x2d6);
     if (map_view(&view, (void *)address, PAGE, 0, SEC_FILE | VPROT_READ, 0, 0, 0) ||
         !vm_prepare_contiguous(address, PAGE)) return FALSE;
     map_page(address, READ);
@@ -103,6 +104,8 @@ int map_shared_user_data(unsigned processors)
     data->ActiveProcessorCount = processors;
     data->ActiveGroupCount = 1;
     data->UnparkedProcessorCount = processors;
+    /* kwemu models PAUSE as one instruction and RDTSC advances 10 ticks per instruction. */
+    data->CyclesPerYield = 10;
     data->NXSupportPolicy = NX_SUPPORT_POLICY_OPTIN;
     data->QpcFrequency = EXECUTE_QPC_FREQUENCY;
     /* The shared page advertises the guest's counter frequency, but leaves
