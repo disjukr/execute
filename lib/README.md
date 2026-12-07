@@ -27,11 +27,25 @@ Use the reactive `muted` prop to control sound. The `locale` prop selects the AN
 
 Supply a reactive shortcut list to update the desktop. Implement `onShortcutRename(path, label)` and `onShortcutRemove(path)` to enable those actions. Removing a shortcut leaves its file and any running process intact.
 
-Pass `autoRun={path}` to launch a shortcut automatically. The path is matched case-insensitively against the shortcut list. If the shortcut has not been supplied yet, the desktop waits for it. Automatic launch runs once per mounted desktop, leaving manual launches available. Omit the prop to keep the desktop manual-only.
+An executable launch can specify arguments and a working directory:
+
+```tsx
+const launch = {
+  path: "C:\\Apps\\Example\\app.exe",
+  args: ["--read-only", "D:\\My Documents\\notes.txt"],
+  cwd: "D:\\My Documents",
+};
+
+<ExecuteDesktop fileSystem={fs} shortcuts={[]} autoRun={launch} />
+```
+
+The first defined `autoRun` value launches once per mounted desktop, even with no shortcuts. If the executable is not ready, leave `autoRun` undefined until it is available in the file system. A string is shorthand for `{ path }`; it does not look up a shortcut or use its options. Set the same launch fields on a shortcut to use them when opening its icon manually.
+
+Pass arguments separately, without the executable name or shell quoting. Execute builds the guest Windows command line and rejects embedded NULs and command lines longer than 2,047 UTF-16 code units. Both `path` and `cwd` refer to the guest file system, not the browser host.
 
 A custom file system implements `readFile(path)` and returns a `Blob`, `Uint8Array`, or `undefined` for a missing file. Implement `writeFile(path, contents)` to allow creation and modification. It receives the complete replacement contents as a `Uint8Array`. Both methods can be asynchronous. Resolve a write once later reads will see the new contents, or reject it to report failure to the EXE.
 
-Paths are absolute Windows drive paths. Implement case-insensitive lookup. The EXE starts in its containing directory and can use synchronous `CreateFileA/W`, `ReadFile`, `WriteFile`, and `CloseHandle`. Reuse the same `memoryFileSystem()` instance to retain changes between launches. To retain changes after a page reload, provide a persistent adapter. Windows file sharing checks apply to launches sharing the same adapter in this page.
+Paths are absolute Windows drive paths. Implement case-insensitive lookup. The EXE starts in its containing directory unless `cwd` is supplied, and can use synchronous `CreateFileA/W`, `ReadFile`, `WriteFile`, and `CloseHandle`. Reuse the same `memoryFileSystem()` instance to retain changes between launches. To retain changes after a page reload, provide a persistent adapter. Windows file sharing checks apply to launches sharing the same adapter in this page.
 
 Serve the runtime assets from the same origin (`./execute-runtime/` by default) with the Wasm MIME type `application/wasm`. The browser requires WebAssembly memory64 and shared memory. Serve the page and Workers with these headers:
 
@@ -39,6 +53,12 @@ Serve the runtime assets from the same origin (`./execute-runtime/` by default) 
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
+
+## Network adapter (interface only)
+
+`ExecuteDesktop` accepts an optional `network: ExecuteNetwork` prop. It is not called yet: the current Wine port does not implement Winsock networking. A future adapter can resolve host names, dial outbound TCP and open ephemeral UDP sockets through a host-provided transport.
+
+Numeric IPv6 addresses may include a backend-supported zone suffix (for example, `fe80::1%3`). A TCP connection exposes readable and writable byte streams. Closing the writer sends FIN but does not stop the reader; reader EOF does not close the writer. Closing the connection or aborting its signal closes both. UDP preserves datagram boundaries and returns the sender's address on receive. UDP backends can expose `maxPayload` in bytes and must reject oversize sends; successful sends do not confirm delivery. No listening, privileged binding, or Unix-domain sockets are part of this interface.
 
 ## License
 

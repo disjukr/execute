@@ -1,3 +1,4 @@
+import { prepareLaunch, type LaunchSpec } from "./launch-spec";
 import { guestFiles } from "./guest-files";
 import { readBytes, type ExecuteFileSystem } from "./file-system";
 import { isI386 } from "./pe.js";
@@ -62,7 +63,6 @@ interface LaunchOptions {
   audioState?: EventTarget;
   isMuted?: () => boolean;
   fileSystem: ExecuteFileSystem;
-  commandLine?: string;
   signal: AbortSignal;
   onShellEvent: (event: ShellEvent, send: SendCommand) => void;
   onOutput?: (chunk: Uint8Array) => void;
@@ -70,7 +70,7 @@ interface LaunchOptions {
 
 /** Run a Windows executable in an isolated browser process group. */
 export async function runExecutable(
-  path: string,
+  spec: LaunchSpec,
   {
     display,
     assetsURL = "./execute-runtime/",
@@ -78,7 +78,6 @@ export async function runExecutable(
     audioState,
     isMuted,
     fileSystem,
-    commandLine,
     signal,
     onShellEvent,
     onOutput = () => {},
@@ -89,9 +88,12 @@ export async function runExecutable(
       "Execute requires a cross-origin isolated page (COOP: same-origin and COEP: require-corp).",
     );
   }
+  const { path, cwd, commandLine } = prepareLaunch(spec);
   const base = new URL(assetsURL, document.baseURI);
   if (!base.pathname.endsWith("/")) base.pathname += "/";
+  signal.throwIfAborted();
   const image = await readBytes(fileSystem, path);
+  signal.throwIfAborted();
   if (!image) throw Error("Executable not found: " + path);
   const libraries = [
     "kernelbase.dll",
@@ -115,7 +117,7 @@ export async function runExecutable(
   }
   async function fetchAsset(name: string) {
     const asset = name === "kernelbase.dll" && locale !== "ja_JP" ? "kernelbase-" + locales[locale][0] + ".dll" : name;
-    const response = await fetch(new URL(asset, base));
+    const response = await fetch(new URL(asset, base), { signal });
     if (!response.ok)
       throw Error(
         "Could not load " + response.url + " (HTTP " + response.status + ")",
@@ -133,6 +135,7 @@ export async function runExecutable(
       ]),
     ),
   ]);
+  signal.throwIfAborted();
   return runProcessGroup(
     module,
     { ...Object.fromEntries(dlls), [path]: image },
@@ -145,6 +148,7 @@ export async function runExecutable(
       audioState,
       isMuted,
       commandLine,
+      cwd,
       signal,
       onShellEvent,
       guestFiles: guestFiles(fileSystem),

@@ -22,6 +22,8 @@ import type { JSX } from "@solidjs/web";
 
 import { readBytes, type ExecuteFileSystem } from "./file-system.js";
 import { windowsPath } from "./windows-path";
+import type { LaunchSpec } from "./launch-spec";
+import type { ExecuteNetwork } from "./network";
 export {
   memoryFileSystem,
   type ExecuteFileSystem,
@@ -30,8 +32,17 @@ export {
 
 export type { ExecuteLocale } from "./launch";
 
-export interface DesktopShortcut {
-  path: string;
+export type { LaunchSpec } from "./launch-spec";
+export type {
+  ExecuteNetwork,
+  NetworkEndpoint,
+  NetworkFamily,
+  TcpConnection,
+  UdpDatagram,
+  UdpSocket,
+} from "./network";
+
+export interface DesktopShortcut extends LaunchSpec {
   label?: string;
 }
 export interface ExecuteDesktopProps {
@@ -41,8 +52,10 @@ export interface ExecuteDesktopProps {
   locale?: ExecuteLocale;
   fileSystem: ExecuteFileSystem;
   shortcuts: readonly DesktopShortcut[];
-  /** Launch this shortcut once when it becomes available on this desktop. */
-  autoRun?: string;
+  /** Launch once per desktop mount without looking up a shortcut. */
+  autoRun?: LaunchSpec | string;
+  /** Reserved for future Winsock support. Not used by the current runtime. */
+  network?: ExecuteNetwork;
   onShortcutRename?: (path: string, label: string) => void;
   onShortcutRemove?: (path: string) => void;
   taskbarStart?: JSX.Element;
@@ -52,10 +65,13 @@ export interface ExecuteDesktopProps {
 }
 
 type Point = { x: number; y: number };
-type Shortcut = {
-  path: string;
+type AppIcon = {
   src?: string;
   name: () => string;
+};
+type Shortcut = AppIcon & {
+  path: string;
+  spec: LaunchSpec;
   rename: (name: string) => void;
   pos: [number, number];
   element?: HTMLDivElement;
@@ -75,14 +91,14 @@ type Task = {
   group: number;
   pid: number;
   name: string;
-  icon: Shortcut;
+  icon: AppIcon;
 };
 type ButtonEvent = MouseEvent & { currentTarget: HTMLButtonElement };
 type TrayIcon = {
   group: number;
   key: string;
   tip: string;
-  icon: Shortcut;
+  icon: AppIcon;
   src?: string;
   invoke: (event: ButtonEvent, context: boolean) => void;
 };
@@ -91,6 +107,10 @@ type MenuState = Point & {
   done?: (id: number) => void;
   owner?: { group: number; tid: number };
 };
+
+function appName(path: string) {
+  return path.split(/[\\/]/).at(-1) ?? path;
+}
 
 function createAppIcon(src?: string): HTMLSpanElement {
   const icon = document.createElement("span");
@@ -326,10 +346,11 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
   }
   function makeShortcut(
     fs: ExecuteFileSystem,
-    path: string,
+    spec: LaunchSpec,
     label: string,
     index: number,
   ): Shortcut {
+    const { path } = spec;
     const [name, rename] = createSignal(label);
     const [src, setSrc] = createSignal<string>();
     // A data URL follows the shortcut's lifetime, including any running task.
@@ -347,6 +368,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       .catch((error) => (props.onError ?? console.error)(error));
     return {
       path,
+      spec,
       name,
       rename,
       get src() {
@@ -356,17 +378,17 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
     };
   }
   let previousFS: ExecuteFileSystem | undefined;
-  let didAutoRun = false;
   createEffect(
     () => ({
       fs: props.fileSystem,
-      autoRun: props.autoRun,
-      items: props.shortcuts.map(({ path, label }) => ({
+      items: props.shortcuts.map(({ path, label, args, cwd }) => ({
         path: windowsPath(path),
         label,
+        args,
+        cwd,
       })),
     }),
-    ({ fs, autoRun, items }) => {
+    ({ fs, items }) => {
       const previous = new Map(
         (previousFS === fs ? icons() : []).map((icon) => [
           icon.path.toLowerCase(),
@@ -374,12 +396,12 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
         ]),
       );
       const next = new Map<string, Shortcut>();
-      for (const { path, label } of items) {
-        const key = path.toLowerCase();
+      for (const { label, ...spec } of items) {
+        const key = spec.path.toLowerCase();
         if (next.has(key)) continue;
-        const name = label ?? path.slice(path.lastIndexOf("\\") + 1);
-        const icon =
-          previous.get(key) ?? makeShortcut(fs, path, name, next.size);
+        const name = label ?? appName(spec.path);
+        const icon = previous.get(key) ?? makeShortcut(fs, spec, name, next.size);
+        icon.spec = spec;
         icon.rename(name);
         next.set(key, icon);
       }
@@ -387,13 +409,16 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       setIcons([...next.values()]);
       if (selected() && next.get(selected()!.path.toLowerCase()) !== selected())
         select(null);
-      if (!didAutoRun && autoRun !== undefined) {
-        const icon = next.get(windowsPath(autoRun).toLowerCase());
-        if (icon) {
-          didAutoRun = true;
-          untrack(() => launch(icon));
-        }
-      }
+    },
+  );
+  let didAutoRun = false;
+  createEffect(
+    () => props.autoRun,
+    (autoRun) => {
+      if (didAutoRun || autoRun === undefined) return;
+      didAutoRun = true;
+      const spec = typeof autoRun === "string" ? { path: autoRun } : autoRun;
+      untrack(() => launch(spec));
     },
   );
   function taskButton(w: DesktopWindow) {
@@ -557,7 +582,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
     e.stopPropagation();
     select(icon);
     openMenu(e.clientX, e.clientY, [
-      { text: "Open", run: () => launch(icon) },
+      { text: "Open", run: () => launch(icon.spec, icon) },
       ...(props.onShortcutRename
         ? [{ text: "Rename", run: () => rename(icon) }]
         : []),
@@ -571,7 +596,10 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       .sort((a, b) => a.name().localeCompare(b.name()))
       .forEach((icon, i) => icon.element && position(icon.element, ...tile(i)));
   }
-  function launch(icon: Shortcut) {
+  function launch(
+    spec: LaunchSpec,
+    icon: AppIcon = { name: () => appName(spec.path) },
+  ) {
     const controller = new AbortController(),
       group = ++serial;
     groups.add(controller);
@@ -817,7 +845,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       )
         dismiss();
     }
-    void runExecutable(icon.path, {
+    void runExecutable(spec, {
       assetsURL: props.assetsURL,
       audioState,
       isMuted: () => !!props.muted,
@@ -929,11 +957,11 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
                   y = el.offsetTop;
                 drag(el, e, (dx, dy) => position(el, x + dx, y + dy));
               }}
-              onDblClick={() => launch(icon)}
+              onDblClick={() => launch(icon.spec, icon)}
               onContextMenu={(e) => iconMenu(e, icon)}
               onKeyDown={(e) => {
                 if (e.target.tagName === "INPUT") return;
-                if (e.key === "Enter") launch(icon);
+                if (e.key === "Enter") launch(icon.spec, icon);
                 if (e.key === "Delete") removeIcon(icon);
                 if (e.key === "F2") rename(icon);
               }}
