@@ -128,7 +128,7 @@ EXPORT("commandBuffer") void *command_buffer(void) {
 
     // Separate Wine's static data from its downward-growing guest-addressed stack.
     for (unsigned p=0; p<EXECUTE_GATE_OFFSET; p+=PAGE)
-        if (p != 65536+32768) map_page(EXECUTE_STARTUP_BASE + p, READ|WRITE);
+        if (p != EXECUTE_WINE_DATA_GUARD) map_page(EXECUTE_STARTUP_BASE + p, READ|WRITE);
     map_page(EXECUTE_STARTUP_BASE + EXECUTE_GATE_OFFSET,READ|EXEC);
     map_page(EXECUTE_STARTUP_BASE + STARTUP_SIZE-PAGE,READ|WRITE);
     *(uint64_t *)&ram[STARTUP_SIZE-40] = gates;
@@ -142,7 +142,7 @@ EXPORT("commandBuffer") void *command_buffer(void) {
 }
 EXPORT("begin") int begin(unsigned processors) {
     active->teb = EXECUTE_STARTUP_BASE;
-    prepare_wine(EXECUTE_STARTUP_BASE+65536, gates);
+    prepare_wine(EXECUTE_STARTUP_BASE+EXECUTE_WINE_DATA_OFFSET, gates);
     regs.gs_base = guest_teb();
     return start_process(base,active->stack_top,PAGE,EXECUTE_STARTUP_BASE+PATH_OFFSET,EXECUTE_STARTUP_BASE+CMD_OFFSET,EXECUTE_STARTUP_BASE+CWD_OFFSET,active->pid,active->tid,processors);
 }

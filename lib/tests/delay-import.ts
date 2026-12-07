@@ -4,7 +4,8 @@ import { memoryFileSystem } from "../browser/file-system";
 
 const query = new URLSearchParams(location.search);
 const search = query.get("search");
-const executable = search ? "dll-search.exe" : query.has("dll") ? "delay-host.exe"
+const apiSet = query.get("apiSet");
+const executable = apiSet ? `api-set-${apiSet}.exe` : search ? "dll-search.exe" : query.has("dll") ? "delay-host.exe"
   : query.has("crt") ? "delay-import-crt.exe" : "delay-import.exe";
 const path = "C:\\apps\\" + executable;
 const mode = query.has("skip") ? "n" : query.has("hook") ? "h" : "";
@@ -14,13 +15,25 @@ if (query.has("dll") || search) {
   const name = "delay-parent.dll";
   files.writeFile("C:\\apps\\" + name, await fetch("./" + name).then(response => response.blob()));
 }
-if (!mode) {
+if (!apiSet && !mode) {
   const name = "delay-target.dll";
   files.writeFile("C:\\apps\\" + name, await fetch("./" + name).then(response => response.blob()));
 }
 const lookedUp: string[] = [];
 const requested: DllSearchRequest[] = [];
 let dllSearch: ExecuteDllSearch | undefined;
+if (apiSet) {
+  files.writeFile("C:\\apps\\api-set-forward.dll",
+    await fetch("./api-set-forward.dll").then(r => r.blob()));
+  files.writeFile("C:\\package\\combase.dll",
+    await fetch("./combase-fixture.dll").then(r => r.blob()));
+  dllSearch = {
+    packageCandidates(request) {
+      requested.push(request);
+      return ["C:\\package\\" + request.name];
+    },
+  };
+}
 if (search) {
   const parent = await fetch("./delay-parent.dll").then(r => r.blob());
   const regular = await fetch("./delay-target.dll").then(r => r.blob());
@@ -46,7 +59,7 @@ if (search) {
 let reads = 0;
 const fileSystem = {
   readFile(path: string) {
-    if (search) lookedUp.push(path.toLowerCase());
+    if (search || apiSet) lookedUp.push(path.toLowerCase());
     if (path.toLowerCase().endsWith("\\delay-target.dll")) ++reads;
     return files.readFile(path);
   },
@@ -64,7 +77,7 @@ try {
     onShellEvent() {},
     onOutput(chunk) { output += decoder.decode(chunk, { stream: true }); },
   });
-  result.value = JSON.stringify(search ? { code, output, requested, lookedUp } : { code, reads, output });
+  result.value = JSON.stringify(search || apiSet ? { code, output, requested, lookedUp } : { code, reads, output });
 } catch (error) {
   result.value = String(error);
 }
