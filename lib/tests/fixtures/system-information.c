@@ -50,6 +50,10 @@ __declspec(dllexport) __attribute__((naked)) unsigned NtOpenProcessToken(
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x1234567d,%eax\n\tsyscall\n\tret");
 }
+__declspec(dllexport) __attribute__((naked)) unsigned NtOpenKeyEx(void **key,unsigned access,const void *attr,unsigned options)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345692,%eax\n\tsyscall\n\tret");
+}
 __declspec(dllexport) __attribute__((naked)) unsigned NtOpenKey(void **key,unsigned access,const void *attr)
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x1234567e,%eax\n\tsyscall\n\tret");
@@ -168,6 +172,7 @@ __declspec(dllimport) unsigned NtQueryInformationToken(
 __declspec(dllimport) unsigned NtQueryWnfStateData(
     const void *state,const void *type,const void *scope,unsigned *stamp,void *out,unsigned *size);
 __declspec(dllimport) unsigned NtOpenProcessToken(void *process,unsigned access,void **token);
+__declspec(dllimport) unsigned NtOpenKeyEx(void **key,unsigned access,const void *attr,unsigned options);
 __declspec(dllimport) unsigned NtOpenKey(void **key,unsigned access,const void *attr);
 __declspec(dllimport) unsigned NtQueryValueKey(void *key,const void *name,unsigned kind,
     void *buffer,unsigned capacity,unsigned *length);
@@ -448,6 +453,14 @@ unsigned start(void)
         return 69;
     if (NtTraceEvent((void *)1,0,4,&wnf_exists)!=0xc00000bb || wnf_exists!=17)
         return 70;
+    name=(struct string_arg){sizeof(path)-2,sizeof(path),path};
+    object.name=&name;
+    key=0;
+    if (NtOpenKeyEx(&key,0x20019,&object,0) || !key || NtClose(key) ||
+        NtOpenKeyEx(&key,2,&object,0)!=0xc0000022 ||
+        NtOpenKeyEx(&key,0x20019,&object,8)!=0xc00000bb) return 72;
+    name=(struct string_arg){sizeof(security)-2,sizeof(security),security};
+    if (NtOpenKeyEx(&key,0x20019,&object,0)!=0xc00000bb) return 73;
     return 42;
 }
 #endif
