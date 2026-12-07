@@ -208,6 +208,9 @@ __declspec(dllimport) unsigned NtQueryWnfStateData(
 __declspec(dllimport) unsigned NtOpenProcessToken(void *process,unsigned access,void **token);
 __declspec(dllimport) unsigned NtCreateSemaphore(void **semaphore,unsigned access,const void *attr,int initial,int max);
 __declspec(dllimport) unsigned NtReleaseSemaphore(void *semaphore,int count,int *previous);
+__declspec(dllimport) void *GetModuleHandleA(const char *name);
+__declspec(dllimport) void *GetModuleHandleW(const uint16_t *name);
+__declspec(dllimport) void *GetProcAddress(void *module,const char *name);
 __declspec(dllimport) unsigned GetModuleFileNameW(void *module,uint16_t *buffer,unsigned size);
 __declspec(dllimport) unsigned GetLastError(void);
 __declspec(dllimport) unsigned NtOpenSemaphore(void **semaphore,unsigned access,const void *attr);
@@ -566,6 +569,10 @@ unsigned start(void)
     for (unsigned i=0;i<sizeof(expected_ntdll)/2;i++) if (full[i]!=expected_ntdll[i]) return 84;
     if (GetModuleFileNameW(module,full,4)!=4 || full[0]!='C' || full[3] ||
         GetLastError()!=122 || GetModuleFileNameW((void *)1,full,260) || GetLastError()!=126) return 85;
+    if (GetModuleHandleA("NTDLL.DLL")!=module || GetModuleHandleW(L"ntdll.dll")!=module ||
+        !GetModuleHandleA(0) || GetModuleHandleA(0)!=GetModuleHandleW(0) ||
+        GetModuleHandleA("this-module-was-never-loaded.dll") || GetLastError()!=126 ||
+        !GetProcAddress(module,"RtlReAllocateHeap") || GetProcAddress(module,"NotAnExport")) return 87;
     return 42;
 }
 #endif

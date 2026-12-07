@@ -224,9 +224,11 @@ EXPORT("ldr_load_gate") uintptr_t ldr_load_gate(void) {
 EXPORT("ldr_proc_gate") uintptr_t ldr_proc_gate(unsigned extended) {
     return gates + 2 + 2 * (extended ? LDR_PROC_EX : LDR_PROC);
 }
-EXPORT("module_filename_gate") uintptr_t module_filename_gate(void)
+EXPORT("module_query_gate") uintptr_t module_query_gate(unsigned kind)
 {
-    return gates + 2 + MODULE_FILENAME_W * 2;
+    static const unsigned gates_for_query[]={MODULE_FILENAME_W,MODULE_HANDLE_A,MODULE_HANDLE_W,GET_PROC_ADDRESS};
+    return kind<sizeof(gates_for_query)/sizeof(gates_for_query[0])
+        ? gates + 2 + gates_for_query[kind] * 2 : 0;
 }
 EXPORT("heap_service_gate") uintptr_t heap_service_gate(unsigned op) {
     static const unsigned gate[] = { HEAP_ALLOC, HEAP_FREE, HEAP_SIZE, HEAP_REALLOC };
@@ -628,6 +630,8 @@ extern uintptr_t resolve_delay(uintptr_t base, uintptr_t desc, uintptr_t dllhook
 WINE_IMPORT("mapped_load_library_a") extern uintptr_t load_library_a(uintptr_t name);
 WINE_IMPORT("mapped_load_library_w") extern uintptr_t load_library_w(uintptr_t name);
 WINE_IMPORT("mapped_get_proc_address") extern uintptr_t get_proc_address(uintptr_t module, uintptr_t name);
+WINE_IMPORT("mapped_module_handle_a") extern uintptr_t mapped_module_handle_a(uintptr_t name);
+WINE_IMPORT("mapped_module_handle_w") extern uintptr_t mapped_module_handle_w(uintptr_t name);
 WINE_IMPORT("mapped_module_filename") extern unsigned mapped_module_filename(uintptr_t module, uintptr_t buffer, unsigned chars);
 WINE_IMPORT("RtlSetLastWin32Error") extern void set_last_error(unsigned);
 WINE_IMPORT("mapped_find_module") extern uintptr_t find_module(uintptr_t name, unsigned chars);
@@ -903,6 +907,8 @@ static int step(int single_slice) {
     case LAST_ERROR: regs.gpr[0] = last_error(); break;
     case CPUTS: regs.gpr[0] = (uint32_t)wine_cputs(str); break;
     case STRCHR: regs.gpr[0] = (uintptr_t)wine_strchr(str, (int)regs.gpr[2]); break;
+    case MODULE_HANDLE_A: regs.gpr[0]=mapped_module_handle_a(regs.gpr[1]); break;
+    case MODULE_HANDLE_W: regs.gpr[0]=mapped_module_handle_w(regs.gpr[1]); break;
     case MODULE_FILENAME_W: {
         unsigned chars=(uint32_t)regs.gpr[8];
         if (chars>32767) chars=32767;

@@ -16,7 +16,7 @@ WINE_MODREF *register_image(HMODULE base, const WCHAR *path)
 extern ULONG_PTR system_information_gate(void);
 extern ULONG_PTR csr_connect_gate(void);
 extern ULONG_PTR heap_service_gate(unsigned);
-extern ULONG_PTR module_filename_gate(void);
+extern ULONG_PTR module_query_gate(unsigned);
 extern ULONG_PTR dll_handle_gate(void);
 extern ULONG_PTR ldr_proc_gate(unsigned);
 extern ULONG_PTR ldr_load_gate(void);
@@ -31,9 +31,12 @@ static FARPROC guest_system_export(const struct import_context *context, DWORD o
     const DWORD *functions = get_rva(context->module, context->exports->AddressOfFunctions);
     if (!wcsnicmp(module->ldr.BaseDllName.Buffer,L"kernelbase.dll",15) ||
         !wcsnicmp(module->ldr.BaseDllName.Buffer,L"kernel32.dll",13)) {
-        int index=find_name_in_exports(context->module,context->exports,"GetModuleFileNameW");
-        if (index>=0 && (DWORD)index<context->exports->NumberOfFunctions &&
-            functions[index]==functions[ordinal]) return (FARPROC)module_filename_gate();
+        static const char * const query[]={"GetModuleFileNameW","GetModuleHandleA","GetModuleHandleW","GetProcAddress"};
+        for (unsigned i=0;i<ARRAY_SIZE(query);++i) {
+            int index=find_name_in_exports(context->module,context->exports,query[i]);
+            if (index>=0 && (DWORD)index<context->exports->NumberOfFunctions &&
+                functions[index]==functions[ordinal]) return (FARPROC)module_query_gate(i);
+        }
         return proc;
     }
     if (wcsnicmp(module->ldr.BaseDllName.Buffer,L"ntdll.dll",10)) return proc;
@@ -355,6 +358,29 @@ FARPROC mapped_get_proc_address(HMODULE handle, const char *name)
     return proc;
 }
 
+/* These lookups must agree with the PE loader's module registry. Do not
+ * load or pin modules, and do not read native ntdll's loader globals. */
+HMODULE mapped_module_handle_w(const WCHAR *name)
+{
+    if (!name) return NtCurrentTeb()->Peb->ImageBaseAddress;
+    HMODULE handle=NULL;
+    NTSTATUS status=mapped_load_wide(name,NULL,&handle,TRUE,FALSE);
+    if (status) RtlSetLastWin32Error(RtlNtStatusToDosErrorNoTeb(status));
+    return handle;
+}
+
+HMODULE mapped_module_handle_a(const char *name)
+{
+    if (!name) return mapped_module_handle_w(NULL);
+    UNICODE_STRING wide;
+    if (!RtlCreateUnicodeStringFromAsciiz(&wide,name)) {
+        RtlSetLastWin32Error(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    HMODULE handle=mapped_module_handle_w(wide.Buffer);
+    RtlFreeUnicodeString(&wide);
+    return handle;
+}
 /* Return the exact guest module name registered by the PE loader. The
  * caller validates the guest output span before calling into Wine. */
 DWORD mapped_module_filename(HMODULE module,WCHAR *buffer,DWORD chars)
