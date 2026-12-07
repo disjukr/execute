@@ -58,6 +58,10 @@ __declspec(dllexport) __attribute__((naked)) unsigned NtQueryValueKey(
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x1234567f,%eax\n\tsyscall\n\tret");
 }
+__declspec(dllexport) __attribute__((naked)) unsigned NtQueryPerformanceCounter(uint64_t *counter,uint64_t *frequency)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345681,%eax\n\tsyscall\n\tret");
+}
 __declspec(dllexport) __attribute__((naked)) unsigned NtClose(void *key)
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345680,%eax\n\tsyscall\n\tret");
@@ -65,6 +69,7 @@ __declspec(dllexport) __attribute__((naked)) unsigned NtClose(void *key)
 __declspec(dllexport) void *RtlAllocateHeap(void *heap, unsigned flags, uintptr_t size) { return 0; }
 __declspec(dllexport) unsigned char RtlFreeHeap(void *heap, unsigned flags, void *base) { return 0; }
 __declspec(dllexport) unsigned LdrGetDllHandle(const void *path,unsigned flags,const void *name,void **base) { return 0xc0000002; }
+__declspec(dllexport) unsigned LdrLoadDll(const void *path,const unsigned *flags,const void *name,void **base) { return 0xc0000002; }
 __declspec(dllexport) unsigned LdrGetProcedureAddressForCaller(void *module,const void *name,unsigned ordinal,
     void **proc,unsigned flags,const void *caller) { return 0xc0000002; }
 __declspec(dllexport) uintptr_t RtlSizeHeap(void *heap, unsigned flags, void *base) { return (uintptr_t)-1; }
@@ -82,9 +87,11 @@ __declspec(dllimport) unsigned NtOpenKey(void **key,unsigned access,const void *
 __declspec(dllimport) unsigned NtQueryValueKey(void *key,const void *name,unsigned kind,
     void *buffer,unsigned capacity,unsigned *length);
 __declspec(dllimport) unsigned NtClose(void *key);
+__declspec(dllimport) unsigned NtQueryPerformanceCounter(uint64_t *counter,uint64_t *frequency);
 __declspec(dllimport) void *RtlAllocateHeap(void *heap, unsigned flags, uintptr_t size);
 __declspec(dllimport) unsigned char RtlFreeHeap(void *heap, unsigned flags, void *base);
 __declspec(dllimport) unsigned LdrGetDllHandle(const void *path,unsigned flags,const void *name,void **base);
+__declspec(dllimport) unsigned LdrLoadDll(const void *path,const unsigned *flags,const void *name,void **base);
 __declspec(dllimport) unsigned LdrGetProcedureAddressForCaller(void *module,const void *name,unsigned ordinal,
     void **proc,unsigned flags,const void *caller);
 __declspec(dllimport) uintptr_t RtlSizeHeap(void *heap, unsigned flags, void *base);
@@ -197,6 +204,17 @@ unsigned start(void)
         !proc || ((unsigned(*)(void))proc)()!=1252) return 39;
     if (LdrGetProcedureAddressForCaller(module,&proc_name,0,&proc,0x80,start)!=0xc00000bb) return 40;
     if (LdrGetProcedureAddressForCaller(module,&proc_name,0,(void **)0x7ffe0000,0,start)!=0xc0000005) return 41;
+    uint64_t counter=0,frequency=0,next=0;
+    if (NtQueryPerformanceCounter(&counter,&frequency) || !counter || frequency!=1000000 ||
+        *(const uint64_t *)0x7ffe0300!=frequency || *(const unsigned char *)0x7ffe03c6) return 43;
+    if (NtQueryPerformanceCounter(&next,0) || next<counter) return 44;
+    if (NtQueryPerformanceCounter(&counter,(void *)0x7ffe0000)!=0xc0000005) return 45;
+    static const uint16_t probe[]=L"systemprobe";
+    name=(struct string_arg){sizeof(probe)-2,sizeof(probe),probe};
+    void *restricted=0;
+    if (LdrLoadDll((void *)0x801,0,&name,&restricted) || !restricted ||
+        *(const uint16_t *)restricted!=0x5a4d) return 46;
+    if (LdrLoadDll((void *)0x401,0,&name,&restricted)!=0xc00000bb) return 47;
     return 42;
 }
 #endif

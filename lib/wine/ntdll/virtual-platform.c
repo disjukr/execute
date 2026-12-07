@@ -104,8 +104,9 @@ int map_shared_user_data(unsigned processors)
     data->ActiveGroupCount = 1;
     data->UnparkedProcessorCount = processors;
     data->NXSupportPolicy = NX_SUPPORT_POLICY_OPTIN;
-    /* Zero means no ETW logger or direct high-resolution timer. This is
-     * deliberately not a claim to provide the host's clocks or CPU features. */
+    data->QpcFrequency = EXECUTE_QPC_FREQUENCY;
+    /* The shared page advertises the guest's counter frequency, but leaves
+     * the direct timer path and ETW logger disabled. */
     return TRUE;
 }
 

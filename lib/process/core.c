@@ -56,7 +56,7 @@ EXPORT("jitVersions") uint64_t *jit_versions(void) { return active->jit_versions
 static uint8_t *ram;
 static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
-enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_SYSCALL_COUNT };
+enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
@@ -172,6 +172,20 @@ static void query_registry_value(void) {
     regs.gpr[0]=status;
 }
 
+__attribute__((import_module("browser"),import_name("performanceCounter"))) extern uint64_t performance_counter(void);
+
+static void query_performance_counter(void) {
+    uint64_t counter=regs.gpr[10],frequency=regs.gpr[2];
+    if (!guest_can_access(counter,8,WRITE) || (frequency && !guest_can_access(frequency,8,WRITE))) {
+        regs.gpr[0]=0xc0000005;
+        return;
+    }
+    uint64_t value=performance_counter(), hz=EXECUTE_QPC_FREQUENCY;
+    guest_write(counter,&value,sizeof(value));
+    if (frequency) guest_write(frequency,&hz,sizeof(hz));
+    regs.gpr[0]=0;
+}
+
 static void query_process_information(void) {
     uint32_t status = 0xc0000003; /* STATUS_INVALID_INFO_CLASS */
     if (regs.gpr[10] != UINT64_MAX) status = 0xc0000008; /* STATUS_INVALID_HANDLE */
@@ -199,6 +213,9 @@ EXPORT("csr_connect_gate") uintptr_t csr_connect_gate(void) {
 }
 EXPORT("dll_handle_gate") uintptr_t dll_handle_gate(void) {
     return gates + 2 + 2 * GET_DLL_HANDLE;
+}
+EXPORT("ldr_load_gate") uintptr_t ldr_load_gate(void) {
+    return gates + 2 + 2 * LDR_LOAD_DLL;
 }
 EXPORT("ldr_proc_gate") uintptr_t ldr_proc_gate(unsigned extended) {
     return gates + 2 + 2 * (extended ? LDR_PROC_EX : LDR_PROC);
@@ -509,6 +526,7 @@ WINE_IMPORT("mapped_load_library_a") extern uintptr_t load_library_a(uintptr_t n
 WINE_IMPORT("mapped_load_library_w") extern uintptr_t load_library_w(uintptr_t name);
 WINE_IMPORT("mapped_get_proc_address") extern uintptr_t get_proc_address(uintptr_t module, uintptr_t name);
 WINE_IMPORT("mapped_find_module") extern uintptr_t find_module(uintptr_t name, unsigned chars);
+WINE_IMPORT("mapped_load_counted") extern unsigned ldr_load(uintptr_t name, unsigned chars, uintptr_t output, int system_only);
 WINE_IMPORT("mapped_find_procedure") extern unsigned find_procedure(uintptr_t module, uintptr_t name, unsigned length, unsigned ordinal, uintptr_t address);
 static int step(int single_slice) {
     mapping_checkpoint();
@@ -558,6 +576,7 @@ static int step(int single_slice) {
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_OPEN_KEY]) { open_registry_key(); return 0; }
+            if (regs.rip == native_syscall_pc[NATIVE_QUERY_PERF_COUNTER]) { query_performance_counter(); return 0; }
             if (regs.rip == native_syscall_pc[NATIVE_QUERY_VALUE_KEY]) { query_registry_value(); return 0; }
             if (regs.rip == native_syscall_pc[NATIVE_CLOSE] && is_registry_handle(regs.gpr[10])) {
                 regs.gpr[0]=close_native_registry_key(regs.gpr[10] & GUEST_REGISTRY_ID_MASK);
@@ -689,6 +708,25 @@ static int step(int single_slice) {
     case LOAD_LIBRARY_A: regs.gpr[0]=load_library_a(regs.gpr[1]); break;
     case LOAD_LIBRARY_W: regs.gpr[0]=load_library_w(regs.gpr[1]); break;
     case GET_PROC_ADDRESS: regs.gpr[0]=get_proc_address(regs.gpr[1],regs.gpr[2]); break;
+    case LDR_LOAD_DLL: {
+        struct native_unicode_arg name;
+        uint32_t characteristics=0;
+        uint64_t path=regs.gpr[1], flags=regs.gpr[2], output=regs.gpr[9];
+        if (!read_native_unicode(regs.gpr[8],&name) || !guest_can_access(output,8,WRITE) ||
+            (flags && !guest_can_access(flags,sizeof(characteristics),READ))) {
+            regs.gpr[0]=0xc0000005;
+            break;
+        }
+        if (flags) guest_read(&characteristics,flags,sizeof(characteristics));
+        /* This signature also accepts an encoded LoadLibraryEx search mask
+         * in place of a path. Don't widen an unsupported restricted lookup. */
+        if (characteristics || (path > 1 && path != 0x801)) {
+            regs.gpr[0]=0xc00000bb;
+            break;
+        }
+        regs.gpr[0]=ldr_load(name.address,name.length/2,output,path==0x801);
+        break;
+    }
     case GET_DLL_HANDLE: {
         struct native_unicode_arg name;
         uint64_t output = regs.gpr[9];
