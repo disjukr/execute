@@ -55,6 +55,9 @@ uint64_t shared_jit_enter(unsigned slot,uint64_t generation,uint64_t regs_ptr,
 EXPORT("jitVersions") uint64_t *jit_versions(void) { return active->jit_versions; }
 static uint8_t *ram;
 static uint64_t base, gates;
+EXPORT("system_information_gate") uintptr_t system_information_gate(void) {
+    return gates + 2 + 2 * NT_QUERY_SYSTEM;
+}
 
 __attribute__((import_module("browser"), import_name("consoleWrite")))
 void console_write(const uint8_t *bytes, uint32_t length);
@@ -451,6 +454,9 @@ static int step(int single_slice) {
     case NT_PROTECT:
         regs.gpr[0]=nt_memory_call(VM_PROTECT,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
                                    stack_argument(40),0);
+        break;
+    case NT_QUERY_SYSTEM:
+        regs.gpr[0]=query_guest_system_information(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
         break;
     case NT_FREE:
         regs.gpr[0]=nt_memory_call(VM_FREE,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],0,0);

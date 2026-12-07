@@ -13,6 +13,21 @@ WINE_MODREF *register_image(HMODULE base, const WCHAR *path)
     return alloc_module(base, &nt_name, FALSE);
 }
 
+extern ULONG_PTR system_information_gate(void);
+
+/* Follow the PE export, not a build-specific Windows syscall number.
+ * Bind the direct Nt export and its same-RVA aliases, including by ordinal. */
+static FARPROC guest_system_export(const struct import_context *context, DWORD ordinal, FARPROC proc)
+{
+    WINE_MODREF *module = get_modref(context->module);
+    if (!module || wcsnicmp(module->ldr.BaseDllName.Buffer, L"ntdll.dll", 10)) return proc;
+    int query = find_name_in_exports(context->module, context->exports, "NtQuerySystemInformation");
+    const DWORD *functions = get_rva(context->module, context->exports->AddressOfFunctions);
+    if (query >= 0 && (DWORD)query < context->exports->NumberOfFunctions &&
+        functions[query] == functions[ordinal]) return (FARPROC)system_information_gate();
+    return proc;
+}
+
 static const char *failed_library, *failed_symbol;
 const char *missing_dll(void) { return failed_library; }
 const char *missing_symbol(void) { return failed_symbol; }

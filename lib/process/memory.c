@@ -220,6 +220,9 @@ uint32_t nt_memory_call(unsigned op, uint64_t process, uint64_t ap, uint64_t a3,
     return status;
 }
 
+int guest_can_access(uintptr_t va,size_t size,unsigned rights) {
+    return has_access(va,size,rights);
+}
 static void validate(uintptr_t va,size_t size,unsigned access) {
     if (size && !has_access(va,size,access)) guest_fault(va,access);
 }

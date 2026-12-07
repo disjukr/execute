@@ -109,6 +109,38 @@ int map_shared_user_data(unsigned processors)
     return TRUE;
 }
 
+/* Only the guest's own basic topology and address-space geometry.
+ * Native DLLs must never forward this service to the real kernel. */
+uint32_t query_guest_system_information(unsigned kind, uintptr_t buffer, unsigned size, uintptr_t length)
+{
+    if (kind != SystemBasicInformation) return STATUS_INVALID_INFO_CLASS;
+    const ULONG needed = sizeof(SYSTEM_BASIC_INFORMATION);
+    if (length && !guest_can_access(length, sizeof(needed), WRITE)) return STATUS_ACCESS_VIOLATION;
+    if (size != needed)
+    {
+        if (length) guest_write(length, &needed, sizeof(needed));
+        return STATUS_INFO_LENGTH_MISMATCH;
+    }
+    if (!guest_can_access(buffer, needed, WRITE)) return STATUS_ACCESS_VIOLATION;
+    const KUSER_SHARED_DATA *shared = vm_host(EXECUTE_SHARED_USER_DATA);
+    const unsigned processors = shared->ActiveProcessorCount;
+    const ULONG pages = __builtin_wasm_memory_size(0) * (65536 / PAGE);
+    SYSTEM_BASIC_INFORMATION basic = {0};
+    C_ASSERT(sizeof(SYSTEM_BASIC_INFORMATION) == 64);
+    basic.PageSize = PAGE;
+    basic.MmLowestPhysicalPage = 1;
+    basic.MmHighestPhysicalPage = pages;
+    basic.MmNumberOfPhysicalPages = pages - 1;
+    basic.AllocationGranularity = granularity_mask + 1;
+    basic.LowestUserAddress = address_space_start;
+    basic.HighestUserAddress = (char *)host_addr_space_limit - 1;
+    basic.NumberOfProcessors = processors;
+    basic.ActiveProcessorsAffinityMask = processors >= 64 ? ~(ULONG_PTR)0 : ((ULONG_PTR)1 << processors) - 1;
+    guest_write(buffer, &basic, needed);
+    if (length) guest_write(length, &needed, sizeof(needed));
+    return STATUS_SUCCESS;
+}
+
 uint32_t wine_vm_call(unsigned op, uintptr_t process, uintptr_t *addr, size_t *size,
                       uintptr_t zero_bits, unsigned flags, unsigned prot, unsigned *old)
 {
