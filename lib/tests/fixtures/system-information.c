@@ -49,6 +49,19 @@ __declspec(dllexport) __attribute__((naked)) unsigned NtOpenProcessToken(
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x1234567d,%eax\n\tsyscall\n\tret");
 }
+__declspec(dllexport) __attribute__((naked)) unsigned NtOpenKey(void **key,unsigned access,const void *attr)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x1234567e,%eax\n\tsyscall\n\tret");
+}
+__declspec(dllexport) __attribute__((naked)) unsigned NtQueryValueKey(
+    void *key,const void *name,unsigned kind,void *buffer,unsigned capacity,unsigned *length)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x1234567f,%eax\n\tsyscall\n\tret");
+}
+__declspec(dllexport) __attribute__((naked)) unsigned NtClose(void *key)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345680,%eax\n\tsyscall\n\tret");
+}
 __declspec(dllexport) void *RtlAllocateHeap(void *heap, unsigned flags, uintptr_t size) { return 0; }
 __declspec(dllexport) unsigned char RtlFreeHeap(void *heap, unsigned flags, void *base) { return 0; }
 __declspec(dllexport) uintptr_t RtlSizeHeap(void *heap, unsigned flags, void *base) { return (uintptr_t)-1; }
@@ -62,6 +75,10 @@ __declspec(dllimport) unsigned NtQueryInformationToken(
 __declspec(dllimport) unsigned NtQueryWnfStateData(
     const void *state,const void *type,const void *scope,unsigned *stamp,void *out,unsigned *size);
 __declspec(dllimport) unsigned NtOpenProcessToken(void *process,unsigned access,void **token);
+__declspec(dllimport) unsigned NtOpenKey(void **key,unsigned access,const void *attr);
+__declspec(dllimport) unsigned NtQueryValueKey(void *key,const void *name,unsigned kind,
+    void *buffer,unsigned capacity,unsigned *length);
+__declspec(dllimport) unsigned NtClose(void *key);
 __declspec(dllimport) void *RtlAllocateHeap(void *heap, unsigned flags, uintptr_t size);
 __declspec(dllimport) unsigned char RtlFreeHeap(void *heap, unsigned flags, void *base);
 __declspec(dllimport) uintptr_t RtlSizeHeap(void *heap, unsigned flags, void *base);
@@ -137,6 +154,24 @@ unsigned start(void)
     void *token=(void *)0x5678;
     if (NtOpenProcessToken(current,8,&token)!=0xc00000bb || token!=(void *)0x5678) return 26;
     if (NtOpenProcessToken((void *)1,8,&token)!=0xc0000008) return 27;
+    static const uint16_t path[]=L"\\Registry\\Machine\\Software\\ExecuteProbe";
+    static const uint16_t security[]=L"\\Registry\\Machine\\Security";
+    static const uint16_t value[]=L"Sample";
+    struct string_arg { uint16_t length, max; const uint16_t *value; };
+    struct string_arg name={sizeof(path)-2,sizeof(path),path}, val={sizeof(value)-2,sizeof(value),value};
+    struct {unsigned length; void *root; struct string_arg *name; unsigned attrs; void *sec,*qos;}
+        object={48,0,&name,0x40,0,0};
+    void *key=0;
+    if (NtOpenKey(&key,0x20019,&object) || !key) return 28;
+    unsigned data[4]={0}, written=0;
+    if (NtQueryValueKey(key,&val,2,0,0,&written)!=0xc0000023 || written!=16) return 29;
+    if (NtQueryValueKey(key,&val,2,data,sizeof(data),&written) ||
+        written!=16 || data[1]!=4 || data[2]!=4 || data[3]!=0x87654321) return 30;
+    if (NtClose(key)) return 31;
+    if (NtQueryValueKey(key,&val,2,data,sizeof(data),&written)!=0xc0000008) return 32;
+    if (NtOpenKey(&key,0x2,&object)!=0xc0000022) return 33;
+    name=(struct string_arg){sizeof(security)-2,sizeof(security),security};
+    if (NtOpenKey(&key,0x20019,&object)!=0xc00000bb) return 34;
     return 42;
 }
 #endif

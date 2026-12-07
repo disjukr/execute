@@ -56,7 +56,7 @@ EXPORT("jitVersions") uint64_t *jit_versions(void) { return active->jit_versions
 static uint8_t *ram;
 static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
-enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_SYSCALL_COUNT };
+enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
@@ -108,6 +108,68 @@ static void get_nls_section(void) {
     guest_write(address,&view,sizeof(view));
     guest_write(size,&length,sizeof(length));
     regs.gpr[0]=0;
+}
+
+#define GUEST_REGISTRY_HANDLE UINT64_C(0x60000000)
+#define GUEST_REGISTRY_ID_MASK UINT64_C(0x1fffffff)
+static int is_registry_handle(uint64_t handle) {
+    return (handle & ~GUEST_REGISTRY_ID_MASK) == GUEST_REGISTRY_HANDLE &&
+        (handle & GUEST_REGISTRY_ID_MASK) != 0;
+}
+struct native_unicode_arg { uint16_t length, capacity; uint32_t padding; uint64_t address; };
+static int read_native_unicode(uint64_t address, struct native_unicode_arg *out) {
+    if (!guest_can_access(address,sizeof(*out),READ)) return 0;
+    guest_read(out,address,sizeof(*out));
+    if ((out->length & 1) || out->length > out->capacity) return 0;
+    return !out->length || guest_can_access(out->address,out->length,READ);
+}
+__attribute__((import_module("browser"),import_name("openNativeRegistryKey")))
+extern unsigned open_native_registry_key(unsigned root,uint64_t path,unsigned chars,unsigned access,unsigned *handle);
+__attribute__((import_module("browser"),import_name("readNativeRegistryValue")))
+extern unsigned read_native_registry_value(unsigned handle,uint64_t name,unsigned chars,
+        unsigned info_class,uint64_t buffer,unsigned capacity,unsigned *required);
+__attribute__((import_module("browser"),import_name("closeNativeRegistryKey")))
+extern unsigned close_native_registry_key(unsigned handle);
+
+static void open_registry_key(void) {
+    struct { uint32_t length, pad; uint64_t root, object; uint32_t attributes, pad2; uint64_t security, quality; } attr;
+    struct native_unicode_arg key;
+    uint64_t output=regs.gpr[10], attributes=regs.gpr[8];
+    if (!guest_can_access(output,8,WRITE) || !guest_can_access(attributes,sizeof(attr),READ)) {
+        regs.gpr[0]=0xc0000005; return;
+    }
+    guest_read(&attr,attributes,sizeof(attr));
+    if (attr.length!=sizeof(attr) || (attr.attributes & ~0x40u) || attr.security || attr.quality) {
+        regs.gpr[0]=0xc000000d; return;
+    }
+    if (attr.root && !is_registry_handle(attr.root)) { regs.gpr[0]=0xc0000008; return; }
+    if (!read_native_unicode(attr.object,&key)) { regs.gpr[0]=0xc0000005; return; }
+    unsigned handle=0;
+    uint32_t status=open_native_registry_key(attr.root & GUEST_REGISTRY_ID_MASK,
+        key.address,key.length/2,regs.gpr[2],&handle);
+    if (!status) {
+        if (!handle || handle>GUEST_REGISTRY_ID_MASK) status=0xc0000008;
+        else {
+            uint64_t tagged = GUEST_REGISTRY_HANDLE | handle;
+            guest_write(output,&tagged,sizeof(tagged));
+        }
+    }
+    regs.gpr[0]=status;
+}
+
+static void query_registry_value(void) {
+    uint64_t handle=regs.gpr[10], buffer=regs.gpr[9];
+    if (!is_registry_handle(handle)) { regs.gpr[0]=0xc0000008; return; }
+    struct native_unicode_arg key;
+    uint64_t length=stack_argument(48);
+    unsigned size=stack_argument(40), required=0, kind=regs.gpr[8];
+    if (kind!=2) { regs.gpr[0]=0xc0000003; return; } /* KeyValuePartialInformation */
+    if (!guest_can_access(length,4,WRITE) || (size && !guest_can_access(buffer,size,WRITE)) ||
+        !read_native_unicode(regs.gpr[2],&key)) { regs.gpr[0]=0xc0000005; return; }
+    unsigned status=read_native_registry_value(handle & GUEST_REGISTRY_ID_MASK,key.address,key.length/2,
+        kind,buffer,size,&required);
+    if (!status || status==0xc0000023) guest_write(length,&required,sizeof(required));
+    regs.gpr[0]=status;
 }
 
 static void query_process_information(void) {
@@ -485,6 +547,12 @@ static int step(int single_slice) {
             }
             if (regs.rip == native_syscall_pc[NATIVE_OPEN_PROCESS_TOKEN]) {
                 regs.gpr[0] = regs.gpr[10] == UINT64_MAX ? 0xc00000bb : 0xc0000008;
+                return 0;
+            }
+            if (regs.rip == native_syscall_pc[NATIVE_OPEN_KEY]) { open_registry_key(); return 0; }
+            if (regs.rip == native_syscall_pc[NATIVE_QUERY_VALUE_KEY]) { query_registry_value(); return 0; }
+            if (regs.rip == native_syscall_pc[NATIVE_CLOSE] && is_registry_handle(regs.gpr[10])) {
+                regs.gpr[0]=close_native_registry_key(regs.gpr[10] & GUEST_REGISTRY_ID_MASK);
                 return 0;
             }
         }
