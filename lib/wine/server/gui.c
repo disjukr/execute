@@ -405,6 +405,45 @@ EXPORT("openVisibleChildFixture") unsigned open_visible_child_fixture(unsigned t
     return w->handle;
 }
 
+/* Scoped to canvas-backed owned undecorated child chains. As in the
+ * existing compact child path, rectangles are parent-client relative;
+ * the client, visible raster and surface rectangles are child local. */
+static struct window *child_position_target(unsigned tid,unsigned hwnd)
+{
+    current=get_ptid_entry(tid);
+    struct window *target=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (!current || !display_desktop || !target || target->handle!=hwnd ||
+        !(target->shared->info.style.ws&WS_CHILD) || !target->parent ||
+        target->parent==display_desktop->top_window || modal_input_blocked(target)) return NULL;
+    struct window *w=target;
+    for (unsigned depth=0; w && w!=display_desktop->top_window && depth<10; ++depth,w=w->parent) {
+        if (w->desktop!=display_desktop || w->thread!=current || w->in_destroy || w->shared->ansi ||
+            !w->has_surface_geometry || !w->frame_recorded || w->frame_left || w->frame_top ||
+            w->frame_right || w->frame_bottom || w->shared->info.style.ex ||
+            (w->shared->info.style.ws&(WS_VISIBLE|WS_DISABLED|WS_MINIMIZE|WS_BORDER))!=WS_VISIBLE)
+            return NULL;
+    }
+    return w==display_desktop->top_window ? target : NULL;
+}
+
+EXPORT("childPositionFixture") unsigned child_position_fixture(unsigned tid,unsigned hwnd,unsigned action,
+                                                           int x,int y,unsigned width,unsigned height)
+{
+    struct window *w=child_position_target(tid,hwnd);
+    if (!w || action>CHILD_POSITION_COMMIT) return 0;
+    if (action!=CHILD_POSITION_QUERY && (x<-32768 || x>32767 || y<-32768 || y>32767 ||
+                                        !width || !height || width>4096 || height>4096)) return 0;
+    if (action==CHILD_POSITION_COMMIT) {
+        w->window_rect=(struct rectangle){x,y,x+(int)width,y+(int)height};
+        w->client_rect=w->surface_rect=w->visible_rect=(struct rectangle){0,0,width,height};
+    }
+    result[0]=w->window_rect.left;
+    result[1]=w->window_rect.top;
+    result[2]=w->client_rect.right;
+    result[3]=w->client_rect.bottom;
+    return 1;
+}
+
 static struct window *updown_fixture_child(unsigned hwnd,atom_t atom,struct thread *owner)
 {
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
@@ -1183,6 +1222,23 @@ EXPORT("upDownFixtureClick") int updown_fixture_click(unsigned tid,unsigned hwnd
     /* The genuine full DOM click has already happened. Queue paired native
      * button events before the guest may run its possibly destructive down
      * callback; no browser or guest pointer capture is fabricated. */
+    if (!pointer_input(tid,hwnd,dx,dy,1) || !pointer_input(tid,hwnd,ux,uy,0)) return 0;
+    result[0]=up_x;
+    result[1]=up_y;
+    return 1;
+}
+
+/* The DOM reports a trusted paired click only on the opt-in attested
+ * Edit canvas. Recompute live ancestor clip and cursor coordinates, never
+ * use stale captured dimensions or dispatch arbitrary caller messages. */
+EXPORT("childPositionFixtureClick") int child_position_fixture_click(unsigned tid,unsigned hwnd,atom_t edit_atom,
+                                                                    int dx,int dy,int ux,int uy)
+{
+    struct window *w=child_position_target(tid,hwnd);
+    int down_x,down_y,up_x,up_y;
+    if (!w || !edit_atom || w->atom!=edit_atom ||
+        !updown_fixture_click_position(w,dx,dy,&down_x,&down_y) ||
+        !updown_fixture_click_position(w,ux,uy,&up_x,&up_y)) return 0;
     if (!pointer_input(tid,hwnd,dx,dy,1) || !pointer_input(tid,hwnd,ux,uy,0)) return 0;
     result[0]=up_x;
     result[1]=up_y;

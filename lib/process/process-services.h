@@ -113,7 +113,13 @@ enum window_service {
     GUI_OPEN_VISIBLE_CHILD_FIXTURE = 89,
     GUI_UPDOWN_FIXTURE_SEND = 90,
     GUI_OWNER_MODAL_FIXTURE = 91,
-    GUI_EDIT_PACKET_FIXTURE = 92
+    GUI_EDIT_PACKET_FIXTURE = 92,
+    GUI_CHILD_POSITION_FIXTURE = 93
+};
+enum child_position_fixture_action {
+    CHILD_POSITION_QUERY = 0,
+    CHILD_POSITION_VALIDATE = 1,
+    CHILD_POSITION_COMMIT = 2
 };
 enum updown_fixture_send_kind {
     UPDOWN_FIXTURE_SEND_SCALAR = 0,

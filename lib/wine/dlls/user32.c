@@ -515,6 +515,9 @@ static WNDPROC window_procedure(HWND hwnd)
 #ifdef EXECUTE_USER32_EDIT_FIXTURE
 #include "user32-edit-fixture.h"
 #endif
+#ifdef EXECUTE_USER32_CHILD_POSITION_FIXTURE
+#include "user32-child-position-fixture.h"
+#endif
 static void focus_window(HWND hwnd,WNDPROC proc)
 {
     unsigned reply[4];
@@ -949,6 +952,12 @@ LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #endif
 #ifndef _WIN64
     if(msg==WM_WINDOWPOSCHANGED){handle_window_pos_changed(hwnd,(const WINDOWPOS *)l);return 0;}
+#endif
+#ifdef EXECUTE_USER32_CHILD_POSITION_FIXTURE
+    if (msg==WM_WINDOWPOSCHANGED && l) {
+        child_position_default_changed(hwnd,(const WINDOWPOS *)l);
+        return 0;
+    }
 #endif
     if (msg==WM_MOUSEACTIVATE) return MA_ACTIVATE;
     if (msg==WM_CLOSE) { DestroyWindow(hwnd); return 0; }
