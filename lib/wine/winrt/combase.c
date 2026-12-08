@@ -1,0 +1,167 @@
+/* Registration-free guest WinRT path adapted from pinned Wine roapi.c and
+ * ntdll/actctx.c. The standard Execute runtime does not ship this capsule.
+ * SPDX-License-Identifier: LGPL-2.1-or-later */
+#define COBJMACROS
+#include <windows.h>
+#include <winternl.h>
+#include <winstring.h>
+#include <roapi.h>
+#include <activation.h>
+#include <stdint.h>
+#include <stddef.h>
+
+static void *string_alloc(SIZE_T len) { return HeapAlloc(GetProcessHeap(),0,len); }
+static void string_free(void *p) { HeapFree(GetProcessHeap(),0,p); }
+static void *string_copy(void *dst,const void *src,SIZE_T bytes)
+{
+    for (SIZE_T i=0;i<bytes;++i) ((BYTE *)dst)[i]=((const BYTE *)src)[i];
+    return dst;
+}
+#define TRACE(...) ((void)0)
+#define malloc string_alloc
+#define free string_free
+#define memcpy string_copy
+#include "wine-winstring.inc"
+#undef memcpy
+#undef free
+#undef malloc
+#undef TRACE
+
+NTSYSAPI LONG NTAPI RtlFindActivationContextSectionString(ULONG,const GUID *,ULONG,
+                                                        const UNICODE_STRING *,ACTCTX_SECTION_KEYED_DATA *);
+NTSYSAPI void NTAPI RtlReleaseActivationContext(void *);
+
+struct activatable_class_data { ULONG size, unk, module_len, module_offset, threading_model; };
+C_ASSERT(sizeof(struct activatable_class_data)==20);
+C_ASSERT(ACTIVATION_CONTEXT_SECTION_WINRT_ACTIVATABLE_CLASSES==12);
+
+/* Per-thread nesting and mode, separate from broader COM apartment state.
+ * One slot shared across guest threads, freed with the process. */
+static volatile LONG apartment_slot=-1;
+
+HRESULT WINAPI RoInitialize(RO_INIT_TYPE mode)
+{
+    if (mode!=RO_INIT_SINGLETHREADED && mode!=RO_INIT_MULTITHREADED) return E_INVALIDARG;
+    LONG slot=InterlockedCompareExchange(&apartment_slot,-1,-1);
+    if (slot==-1) {
+        DWORD candidate=TlsAlloc();
+        if (candidate==TLS_OUT_OF_INDEXES) return E_OUTOFMEMORY;
+        slot=InterlockedCompareExchange(&apartment_slot,(LONG)candidate,-1);
+        if (slot==-1) slot=(LONG)candidate;
+        else TlsFree(candidate);
+    }
+    uintptr_t state=(uintptr_t)TlsGetValue(slot);
+    if (state && (state&1)!=(unsigned)mode) return RPC_E_CHANGED_MODE;
+    if (state>UINTPTR_MAX-2) return E_OUTOFMEMORY;
+    return TlsSetValue(slot,(void *)(state ? state+2 : 2+(unsigned)mode)) ? (state ? S_FALSE : S_OK) : E_OUTOFMEMORY;
+}
+
+void WINAPI RoUninitialize(void)
+{
+    LONG slot=InterlockedCompareExchange(&apartment_slot,-1,-1);
+    if (slot==-1) return;
+    uintptr_t state=(uintptr_t)TlsGetValue(slot);
+    if (state) TlsSetValue(slot,(void *)(state>=4 ? state-2 : 0));
+}
+
+static HRESULT resolve_class(HSTRING classid, uintptr_t apartment, WCHAR path[MAX_PATH])
+{
+    ACTCTX_SECTION_KEYED_DATA data={.cbSize=sizeof(data)};
+    UINT32 chars;
+    LPCWSTR str=WindowsGetStringRawBuffer(classid,&chars);
+    if (!chars || chars>=32767) return REGDB_E_CLASSNOTREG;
+    for (UINT32 i=0;i<chars;++i) if (!str[i]) return E_INVALIDARG;
+    UNICODE_STRING name={(USHORT)(chars*sizeof(WCHAR)),(USHORT)(chars*sizeof(WCHAR)),(WCHAR *)str};
+    LONG status=RtlFindActivationContextSectionString(FIND_ACTCTX_SECTION_KEY_RETURN_HACTCTX,NULL,
+                          ACTIVATION_CONTEXT_SECTION_WINRT_ACTIVATABLE_CLASSES,&name,&data);
+    if ((ULONG)status==0xc0150008 || (ULONG)status==0xc0150001) return REGDB_E_CLASSNOTREG;
+    if ((ULONG)status==0xc0000017) return E_OUTOFMEMORY;
+    if (status) return E_FAIL;
+    HRESULT hr=E_FAIL;
+    const struct activatable_class_data *record=data.lpData;
+    uintptr_t b=(uintptr_t)data.lpSectionBase,p=(uintptr_t)record;
+    if (!data.hActCtx || !b || !p || data.ulDataFormatVersion!=1 || p<b ||
+        p-b>data.ulSectionTotalLength || sizeof(*record)>data.ulSectionTotalLength-(p-b) ||
+        (p-b)%_Alignof(struct activatable_class_data) || data.ulLength<sizeof(*record)) goto done;
+    if (record->size!=sizeof(*record) || record->threading_model>2 || !record->module_len ||
+        record->module_len%sizeof(WCHAR) || record->module_offset%sizeof(WCHAR) ||
+        record->module_offset>data.ulSectionTotalLength ||
+        (uint64_t)record->module_len+sizeof(WCHAR)>data.ulSectionTotalLength-record->module_offset ||
+        record->module_len>=MAX_PATH*sizeof(WCHAR)) goto done;
+    /* Wine section values: both=0, STA=1, MTA=2. No cross-mode marshaling. */
+    if (record->threading_model && record->threading_model!=1+(apartment&1)) {
+        hr=E_NOTIMPL;
+        goto done;
+    }
+    unsigned len=record->module_len/sizeof(WCHAR);
+    const WCHAR *module=(const WCHAR *)(b+record->module_offset);
+    if (module[len] || len<5) goto done;
+    /* Explicit relative DLL basename only, not a Windows device/path or another package. */
+    for (unsigned i=0;i<len;++i) {
+        WCHAR c=module[i];
+        if (!c || c<32 || c==L'/' || c==L'\\' || c==L':' || c==L'<' ||
+            c==L'>' || c==L'|' || c==L'?' || c==L'*' || c==L'"') goto done;
+        path[i]=c;
+    }
+    if (path[len-4]!=L'.' || (path[len-3]|32)!=L'd' || (path[len-2]|32)!=L'l' || (path[len-1]|32)!=L'l') goto done;
+    path[len]=0;
+    hr=S_OK;
+done:
+    if (data.hActCtx) RtlReleaseActivationContext(data.hActCtx);
+    return hr;
+}
+
+HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
+{
+    if (out) *out=NULL;
+    if (!iid || !out) return E_INVALIDARG;
+    LONG slot=InterlockedCompareExchange(&apartment_slot,-1,-1);
+    uintptr_t apartment=slot<0 ? 0 : (uintptr_t)TlsGetValue(slot);
+    if (!apartment) return CO_E_NOTINITIALIZED;
+    WCHAR library[MAX_PATH];
+    HRESULT hr=resolve_class(classid,apartment,library);
+    if (FAILED(hr)) return hr;
+    /* Guest modules are process-owned. The returned COM pointer remains valid
+     * after actctx deactivation; image unloading is not implemented here. */
+    /* For this capsule, the opted-in root manifest and its server share the
+     * EXE directory. Absolute loading avoids cwd/package/System32 fallbacks.
+     * Dependency-assembly-relative paths belong to a later package resolver. */
+    WCHAR fullpath[MAX_PATH];
+    DWORD length=GetModuleFileNameW(NULL,fullpath,MAX_PATH);
+    if (length<3 || length>=MAX_PATH || fullpath[1]!=L':' || fullpath[2]!=L'\\')
+        return E_NOTIMPL;
+    while (length && fullpath[length-1]!=L'\\') --length;
+    unsigned i=0;
+    do {
+        if (length+i>=MAX_PATH) return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+        fullpath[length+i]=library[i];
+    } while (library[i++]);
+    HMODULE module=LoadLibraryW(fullpath);
+    if (!module) return HRESULT_FROM_WIN32(GetLastError());
+    PFNGETACTIVATIONFACTORY get=(PFNGETACTIVATIONFACTORY)GetProcAddress(module,"DllGetActivationFactory");
+    if (!get) return E_FAIL;
+    IActivationFactory *factory=NULL;
+    hr=get(classid,&factory);
+    if (FAILED(hr)) return hr;
+    if (!factory) return E_UNEXPECTED;
+    hr=IActivationFactory_QueryInterface(factory,iid,out);
+    IActivationFactory_Release(factory);
+    if (FAILED(hr)) *out=NULL;
+    return hr;
+}
+
+HRESULT WINAPI RoActivateInstance(HSTRING classid,IInspectable **out)
+{
+    static const IID iid={0x00000035,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+    if (!out) return E_POINTER;
+    *out=NULL;
+    IActivationFactory *factory=NULL;
+    HRESULT hr=RoGetActivationFactory(classid,&iid,(void **) &factory);
+    if (SUCCEEDED(hr)) {
+        hr=IActivationFactory_ActivateInstance(factory,out);
+        IActivationFactory_Release(factory);
+        if (FAILED(hr)) *out=NULL;
+        else if (!*out) return E_UNEXPECTED;
+    }
+    return hr;
+}

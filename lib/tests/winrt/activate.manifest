@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity name="Execute.WinRT.ActivationFixture" version="1.0.0.0" type="win32" processorArchitecture="amd64"/>
+  <file name="execute-winrt-fixture.dll">
+    <activatableClass xmlns="urn:schemas-microsoft-com:winrt.v1" name="Execute.Fixture.Counter" threadingModel="both"/>
+    <activatableClass xmlns="urn:schemas-microsoft-com:winrt.v1" name="Execute.Fixture.StaOnly" threadingModel="sta"/>
+    <activatableClass xmlns="urn:schemas-microsoft-com:winrt.v1" name="Execute.Fixture.MtaOnly" threadingModel="mta"/>
+    <activatableClass xmlns="urn:schemas-microsoft-com:winrt.v1" name="Execute.Fixture.ServerRejects" threadingModel="both"/>
+  </file>
+  <file name="execute-winrt-no-factory.dll">
+    <activatableClass xmlns="urn:schemas-microsoft-com:winrt.v1" name="Execute.Fixture.NoFactory" threadingModel="both"/>
+  </file>
+  <file name="execute-winrt-missing.dll">
+    <activatableClass xmlns="urn:schemas-microsoft-com:winrt.v1" name="Execute.Fixture.MissingImage" threadingModel="both"/>
+  </file>
+</assembly>
