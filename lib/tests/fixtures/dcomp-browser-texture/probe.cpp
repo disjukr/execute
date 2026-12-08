@@ -199,7 +199,7 @@ static void test_wire_scope(bool disabled)
     static_assert(sizeof(request)==32);
     auto call=[](request data){ return GuiRequest(nullptr,0xffff0101,2,&data); };
     if (disabled) {
-        require(call({16,1,0,0,0,20,1})==0xc00000bb,305);
+        require(call({16,1,0,0,0,28,1})==0xc00000bb,305);
         require(call({15,0,0,0,0,12,1})==0xc00000bb,243);
         require(call({13,0,1,1,0,4,1})==0xc00000bb,232);
         require(call({14,0,0,1,0,4,1})==0xc00000bb,233);
@@ -213,11 +213,11 @@ static void test_wire_scope(bool disabled)
     const UINT token=call({9,0,2,2,0,0,0});
     require(token && token<=0x7fffffff,162);
     require(call({10,token,0,0,0,16,1})==0xc0000005,163);
-    require(call({16,token,0,0,0,20,1})==0xc0000005,306);
+    require(call({16,token,0,0,0,28,1})==0xc0000005,306);
     require(call({16,token,0,0,0,16,1})==0xc000000d,307);
     require(call({4,token,0,0,0,0,0})==0,164);
     require(call({10,token,0,0,0,16,1})==0xc0000008,165);
-    require(call({16,token,0,0,0,20,1})==0xc0000008,308);
+    require(call({16,token,0,0,0,28,1})==0xc0000008,308);
 }
 #endif
 
@@ -613,7 +613,7 @@ static void upload(IDXGISurface *update,UINT bgra)
 #endif
 }
 
-static void stage(UINT bgra,bool triangle=false)
+static void stage(UINT bgra,bool triangle=false,UINT count=6,UINT first=1)
 {
 #ifdef EXECUTE_TEST_D3D11_COM
     ID3D11Texture2D *texture=nullptr;
@@ -632,11 +632,20 @@ static void stage(UINT bgra,bool triangle=false)
     const FLOAT color[4]={(FLOAT)((bgra>>16)&255)/255,(FLOAT)((bgra>>8)&255)/255,(FLOAT)(bgra&255)/255,1};
     context->ClearRenderTargetView(view,color);
 #ifdef EXECUTE_TEST_D3D11_DRAW
+    ID3D11Buffer *vertices=nullptr;
     if (triangle) {
-        const UINT stride=16,offset=0;
-        ID3D11Buffer *vertex=nullptr;
-        require(vertex_resource->QueryInterface(__uuidof(ID3D11Buffer),(void **)&vertex)==S_OK,300);
-        context->IASetVertexBuffers(0,1,&vertex,&stride,&offset);
+        // Offset skips one float4; StartVertexLocation skips another. Both
+        // poison vertices would alter the asymmetric four-pixel proof if used.
+        const FLOAT points[8][4]={
+            {0.98f,0.98f,0,1}, {0.98f,0.98f,0,1},
+            {-0.95f,0.05f,0,1}, {-0.05f,0.05f,0,1}, {-0.5f,0.95f,0,1},
+            {0.05f,-0.95f,0,1}, {0.95f,-0.95f,0,1}, {0.5f,-0.05f,0,1},
+        };
+        const D3D11_BUFFER_DESC desc={sizeof(points),D3D11_USAGE_IMMUTABLE,D3D11_BIND_VERTEX_BUFFER,0,0,0};
+        const D3D11_SUBRESOURCE_DATA initial={points,0,0};
+        require(owner->CreateBuffer(&desc,&initial,&vertices)==S_OK,300);
+        const UINT stride=16,offset=16;
+        context->IASetVertexBuffers(0,1,&vertices,&stride,&offset);
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context->IASetInputLayout(shader_layout);
         context->VSSetShader(shader_a,nullptr,0);
@@ -645,14 +654,16 @@ static void stage(UINT bgra,bool triangle=false)
         const D3D11_VIEWPORT viewport={0,0,2,2,0,1};
         context->RSSetViewports(1,&viewport);
         context->Draw(0,0); // empty draw: does not submit or touch the producer
-        context->Draw(3,0);
+        context->Draw(count,first);
         context->ClearState();
-        require(vertex->Release()==1,301);
     }
 #endif
     require(surface->EndDraw()==S_OK && surface->EndDraw()==(HRESULT)0x88980802,85);
     const FLOAT yellow[4]={1,1,0,1};
     context->ClearRenderTargetView(view,yellow);
+#ifdef EXECUTE_TEST_D3D11_DRAW
+    if (vertices) require(vertices->Release()==0,301);
+#endif
     view->Release();
 #else
     BYTE rows[17];
@@ -720,6 +731,8 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #endif
 #ifdef EXECUTE_TEST_D3D11_DRAW
         case 'G': stage(0xffff0000,true); _cputs("triangle staged\n"); return 0;
+        case 'P': stage(0xffff0000,true,6,0xffffffffu); return 0;
+        case 'Z': stage(0xffff0000,true,0xffffffffu,1); return 0;
         case 'H': require(scene->Commit()==S_OK,302); _cputs("triangle commit\n"); return 0;
         case 'M': {
             ID3D11DeviceContext *ctx;

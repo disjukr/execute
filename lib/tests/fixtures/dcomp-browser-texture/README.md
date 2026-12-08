@@ -114,11 +114,12 @@ triangle is submitted by native SDK Draw in this test.
 ### Actual SDK Draw through WebGPU
 
 `--draw-fixture /path/to/stages-bounded.wasm` combines the two binding
-fixtures. Its AMD64 PE invokes SDK `Draw(3,0)` with a previously initialized
-BGRA8 attachment, full-target viewport, immutable slot-zero float4 positions,
+fixtures. Its AMD64 PE invokes SDK `Draw(6,1)` with a previously initialized
+BGRA8 attachment, full-target viewport, immutable slot-zero float4 positions with
+a 16-byte binding offset,
 triangle-list topology, and pinned Wine DXBC shaders compiled by the optional
 Iridia Worker. The WebGPU pass loads the existing red attachment, replaces
-only the triangle's two covered pixels with [0,64,128,255], and stores the
+only the two triangle interiors' covered pixels with [0,64,128,255], and stores the
 attachment. DComp freezes that producer, stages a subsequent yellow clear
 on the original resource, then presents the frozen pixels only on Commit.
 A second same-device texture stays cyan. The browser also deterministically
@@ -128,7 +129,10 @@ ordinary guest wire requests never read unadmitted pointers; loss prevents a
 new draw, leaving the prior Commit visible. The renderer Worker does not
 perform CPU readback.
 
-This is a private, single non-indexed triangle path: no culling, custom
+This is a private, non-indexed triangle-list path: each draw is a positive multiple of
+three vertices within the immutable buffer. The byte binding offset and the
+start vertex address separate skip vertices; overflow is refused before GPU
+submission. There is no culling, custom
 rasterizer, depth/stencil, blending, resource-bindings or public D3D11 feature
 level. The separately built Iridia Wasm is not included or shipped. Headless
 SwiftShader shows correctness of WebGPU submission, not physical-GPU speed.

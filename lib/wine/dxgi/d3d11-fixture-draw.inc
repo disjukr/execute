@@ -1,5 +1,5 @@
 /*
- * Opt-in only: one real non-indexed triangle, pinned SDK state and simple
+ * Opt-in only: real non-indexed triangles, pinned SDK state and simple
  * viewport. No production D3D11 device/feature-level claims.
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
@@ -29,7 +29,7 @@ static void WINAPI d3d_context_RSSetViewports(ID3D11DeviceContext *iface,UINT co
 static void WINAPI d3d_context_Draw(ID3D11DeviceContext *iface,UINT count,UINT first)
 {
     if (!count) return;
-    if (count!=3 || first) d3d_fixture_unsupported();
+    if (count%3) d3d_fixture_unsupported();
     struct fixture_context *context=d3d_context_impl(iface);
     if (FAILED(d3d_device_GetDeviceRemovedReason(&context->device->d3d_iface))) return;
     wined3d_mutex_lock();
@@ -39,8 +39,10 @@ static void WINAPI d3d_context_Draw(ID3D11DeviceContext *iface,UINT count,UINT f
         *layout=context->bound_shaders[BIND_LAYOUT];
     struct browser_surface *surface=view ? view->surface : NULL;
     const UINT offset=context->vertex_offset;
+    const UINT available=vertex && offset<=vertex->desc.ByteWidth ?
+        (vertex->desc.ByteWidth-offset)/16u : 0;
     if (!vertex || !view || !vs || !ps || !layout || context->vertex_stride!=16 ||
-            offset>vertex->desc.ByteWidth || vertex->desc.ByteWidth-offset<48 ||
+            (offset&3u) || first>available || count>available-first ||
             context->topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST ||
             context->viewport_width!=surface->desc.Width || context->viewport_height!=surface->desc.Height)
     {
@@ -52,8 +54,8 @@ static void WINAPI d3d_context_Draw(ID3D11DeviceContext *iface,UINT count,UINT f
     shader_retain_locked(vs);
     shader_retain_locked(ps);
     shader_retain_locked(layout);
-    const UINT tokens[]={vs->resource,ps->resource,layout->resource,vertex->resource,offset};
-    _Static_assert(sizeof(tokens)==20,"triangle fixture tokens");
+    const UINT tokens[]={vs->resource,ps->resource,layout->resource,vertex->resource,offset,first,count};
+    _Static_assert(sizeof(tokens)==28,"triangle fixture tokens");
     wined3d_mutex_unlock();
     UINT status=0xc000000d;
     if (!InterlockedCompareExchange(&surface->busy,2,0))

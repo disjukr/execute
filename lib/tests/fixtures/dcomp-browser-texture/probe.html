@@ -35,7 +35,7 @@ const bindings=options.has("bindings");
 const draw=options.has("draw");
 const baseRenderer="/graphics/snapshot-worker.js"+(vertex ? "?rtv&vertex" : rtv ? "?rtv" : "");
 const rendererPath=baseRenderer+(shader ? "&stages" : "")+(draw ? "&draw" : "");
-window.state={log:"",pending:true,commands:[],mode};
+window.state={log:"",pending:true,commands:[],drawRanges:[],mode};
 window.drawPixels=()=>{
   const ctx=display.querySelector("canvas")?.getContext("2d");
   return ctx ? [[4,3],[5,3],[4,4],[5,4]].map(([x,y])=>[...ctx.getImageData(x,y,1,1).data]) : null;
@@ -61,7 +61,7 @@ try {
   const stageFixture=stageSetup ? await stageSetup.startSdkStageFixture(worker,shaderWasm) : null;
   const client=await connectGraphicsRenderer(worker);
   const device=await client.createDevice({backend:"webgpu"});
-  if (draw!==!!device.drawFixtureTriangle) throw Error("Unexpected availability of fixture Draw");
+  if (draw!==!!device.drawFixtureTriangles) throw Error("Unexpected availability of fixture Draw");
   const registry=createDxgiSnapshotRegistry(device);
   let replacement;
   window.createReplacement=async()=>{
@@ -200,11 +200,17 @@ try {
         let replacement,barrier;
         try {
           if (!same(await pixel(untouched,serial))) throw Error("Guest Draw touched a separate control texture");
-          if (await rejection(device.drawFixtureTriangle(old,heldVertex,4,vs,ps,layout))!=="invalid-input" ||
-              await rejection(device.drawFixtureTriangle(old,{...heldVertex,type:"texture2d"},0,vs,ps,layout))!=="invalid-resource")
-            throw Error("Triangle accepted a malformed slot type or exhausted vertex range");
+          // A full 3-vertex buffer cannot start at 1, accept two primitives,
+          // or wrap 32-bit count/start into an admitted shorter range.
+          for (const [offset,first,count] of [[4,0,3],[1,0,3],[0,1,3],[0,0,6],
+              [0,0,4],[0,0xffffffff,3],[0,0,0xffffffff],[0,0x100000000,3], [0,-1,3]]) {
+            if (await rejection(device.drawFixtureTriangles(old,heldVertex,offset,first,count,vs,ps,layout))!=="invalid-input")
+              throw Error("Triangle accepted an invalid vertex range");
+          }
+          if (await rejection(device.drawFixtureTriangles(old,{...heldVertex,type:"texture2d"},0,0,3,vs,ps,layout))!=="invalid-resource")
+            throw Error("Triangle accepted a malformed slot type");
           barrier=await armDraw();
-          const drawStatus=rejection(device.drawFixtureTriangle(old,heldVertex,0,vs,ps,layout));
+          const drawStatus=rejection(device.drawFixtureTriangles(old,heldVertex,0,0,3,vs,ps,layout));
           if (await Promise.race([barrier.compiled,drawStatus])!=="compiled")
             throw Error("Expected an in-flight compiled pipeline");
           await device.destroyTexture(old);
@@ -229,7 +235,7 @@ try {
         const buffer=await device.createImmutableVertexBuffer(new Uint8Array(48));
         const barrier=await armDraw();
         try {
-          const status=rejection(device.drawFixtureTriangle(target,buffer,0,vs,ps,layout));
+          const status=rejection(device.drawFixtureTriangles(target,buffer,0,0,3,vs,ps,layout));
           if (await Promise.race([barrier.compiled,status])!=="compiled")
             throw Error("Expected a compiled pipeline before destroying its device");
           await window.forceLoss();
@@ -276,13 +282,19 @@ try {
   try {
     const transfer=bindDxgiTestDevice(device,{snapshots:registry,shaderService,...(vertex ? {
       didCreateVertexBuffer(handle) {
-        if (heldVertex) throw Error("Unexpected second guest buffer allocation");
-        heldVertex=handle;
+        if (heldVertex && !draw) throw Error("Unexpected second guest buffer allocation");
+        // Keep the separate original 48-byte vertex probe and stale-target
+        // reference; the guest's additional triangle-list buffer is private.
+        heldVertex ??= handle;
       },
     } : {})});
     const exit=await runProcessGroup(module,files,exe,chunk=>{window.state.log+=new TextDecoder().decode(chunk);},{
       ...baseOptions,commandLine:mode==="feature" ? "!" : mode==="pitch" ? "~" : mode==="resource" ? "%" : mode==="dxgi-only" ? "&" : mode==="invalid-clear" ? ":" : mode==="wire-scope" ? "^" : mode==="draw-invalid" ? ">" : "+",testGraphicsTransfer:request=>{
         window.state.commands.push(request.command);
+        if (request.command===16 && request.bytes?.byteLength===28) {
+          const words=new DataView(request.bytes.buffer,request.bytes.byteOffset,28);
+          window.state.drawRanges.push([16,20,24].map(index=>words.getUint32(index,true)));
+        }
         return transfer(request);
       },
       testGraphicsSnapshots:registry,
