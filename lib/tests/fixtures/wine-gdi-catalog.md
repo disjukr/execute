@@ -1,7 +1,7 @@
 # Full Wine GDI catalog transaction fixture
 
 Build with `node lib/build.js OUTPUT --with-tests --with-wine-gdi-catalog-fixture`.
-Run `CHROME=... EXECUTE_PINNED_GDI_DLL_DIRS=... node lib/tests/full-wine-gdi-memory.mjs OUTPUT`
+Run `CHROME=... EXECUTE_PINNED_GDI_DLL_DIRS=... node lib/tests/full-wine-gdi-memory.mjs OUTPUT --require-catalog`
 with the same pinned Wine AMD64 DLLs used by the normal focused GDI fixture.
 The dedicated build flag requires `--with-tests`; normal builds do not export
 the private Wasm host hooks. The focused test serves temporary, instrumented
