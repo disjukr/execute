@@ -307,14 +307,21 @@ static BOOL shell_pidl_component(const BYTE *item, WCHAR path[MAX_PATH], UINT *l
     return TRUE;
 }
 
+static BOOL shell_pidl_my_computer(const BYTE *item)
+{
+    static const BYTE id[] = {0xe0,0x4f,0xd0,0x20,0xea,0x3a,0x69,0x10,0xa2,0xd8,0x08,0x00,0x2b,0x30,0x30,0x9d};
+    if (pidl_word(item)!=20 || item[2]!=0x1f) return FALSE;
+    for (UINT i=0;i<sizeof(id);++i)
+        if (item[4+i]!=id[i]) return FALSE;
+    return TRUE;
+}
+
 static BOOL shell_pidl_path(PCIDLIST_ABSOLUTE pidl, WCHAR path[MAX_PATH], BOOL *folder)
 {
-    static const BYTE my_computer[] = {0xe0,0x4f,0xd0,0x20,0xea,0x3a,0x69,0x10,0xa2,0xd8,0x08,0x00,0x2b,0x30,0x30,0x9d};
     const BYTE *item = (const BYTE *)pidl;
     WORD count = pidl_word(item);
     if (count == 20 && item[2] == 0x1f) {
-        for (UINT i = 0; i < sizeof(my_computer); ++i)
-            if (item[4+i] != my_computer[i]) return FALSE;
+        if (!shell_pidl_my_computer(item)) return FALSE;
         item += count;
         count = pidl_word(item);
     }
@@ -512,6 +519,7 @@ DWORD WINAPI SHRestricted(RESTRICTIONS restriction)
 #include "shell-known-folders.h"
 #include "shell-execute.h"
 #include "shell-items.h"
+#include "shell-pidl-equal.h"
 #include "shell-csidl.h"
 #include "shell-current-directory.h"
 

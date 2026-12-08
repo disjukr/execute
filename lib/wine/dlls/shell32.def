@@ -11,6 +11,7 @@ ILFindLastID @16
 ILRemoveLastID @17
 ILClone @18
 ILCloneFirst @19
+ILIsEqual @21
 ILCombine @25
 ILGetSize @152
 ILGetNext @153
