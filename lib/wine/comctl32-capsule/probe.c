@@ -22,12 +22,20 @@ static void paint_pair(HWND hwnd,HIMAGELIST small,HIMAGELIST large,COLORREF back
     HBRUSH brush=CreateSolidBrush(background);
     CHECK(dc && brush && info.rcPaint.right==75 && info.rcPaint.bottom==50 &&
           FillRect(dc,&info.rcPaint,brush) && DeleteObject(brush),61);
-    CHECK(ImageList_Draw(small,0,dc,-12,2,ILD_NORMAL) &&
-          ImageList_Draw(large,1,dc,64,35,ILD_NORMAL),62);
+    /* Both original destination rectangles must fit the admitted window
+     * surface. An actual disjoint application clip leaves only the two
+     * reference pixels; out-of-device calls stay unsupported. */
+    HRGN clip=CreateRectRgn(13,2,14,3), other=CreateRectRgn(47,20,48,21);
+    CHECK(clip && other && CombineRgn(clip,clip,other,RGN_OR)==COMPLEXREGION &&
+          SelectClipRgn(dc,clip)==COMPLEXREGION,65);
+    CHECK(ImageList_Draw(small,0,dc,0,2,ILD_NORMAL) &&
+          ImageList_Draw(large,1,dc,43,18,ILD_NORMAL),62);
     CHECK(!ImageList_Draw(small,0,dc,50,10,ILD_TRANSPARENT) &&
-          !ImageList_Draw(large,2,dc,50,10,ILD_NORMAL) &&
-           ImageList_Draw(large,0,dc,75,40,ILD_NORMAL),63);
-    CHECK(EndPaint(hwnd,&info),64);
+          !ImageList_Draw(large,2,dc,0,16,ILD_NORMAL) &&
+          !ImageList_Draw(large,0,dc,75,40,ILD_NORMAL) &&
+           ImageList_Draw(large,0,dc,0,16,ILD_NORMAL),63);
+    CHECK(SelectClipRgn(dc,NULL) && DeleteObject(clip) && DeleteObject(other) &&
+          EndPaint(hwnd,&info),64);
     _cputs(marker);
 }
 #endif
