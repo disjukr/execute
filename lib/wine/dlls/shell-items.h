@@ -117,6 +117,23 @@ static HRESULT shell_item_resolve_path(LPCWSTR input, WCHAR path[MAX_PATH], BOOL
     return shell_item_stat(path,folder);
 }
 
+/* Resolve a known parent plus a relative filesystem name without a shell
+ * namespace, current-directory lookup or path traversal. The caller still
+ * verifies the resulting entry through the guest filesystem, if needed. */
+static BOOL shell_item_join_path(LPCWSTR root,LPCWSTR suffix,WCHAR path[MAX_PATH])
+{
+    if (!suffix || !*suffix || *suffix==L'\\' || *suffix==L'/') return FALSE;
+    UINT length=shell_path_length(root);
+    if (length<3 || length>=MAX_PATH-1) return FALSE;
+    WCHAR full[MAX_PATH];
+    for (UINT i=0;i<length;++i) full[i]=root[i];
+    if (full[length-1]!=L'\\') full[length++]=L'\\';
+    while (length<MAX_PATH && *suffix) full[length++]=*suffix++;
+    if (length>=MAX_PATH) return FALSE;
+    full[length]=0;
+    return shell_exec_path(full,path,FALSE);
+}
+
 static SFGAOF shell_item_attributes(BOOL folder)
 {
     return SFGAO_FILESYSTEM | (folder ? (SFGAO_FOLDER | SFGAO_FILESYSANCESTOR) : 0);
@@ -417,4 +434,30 @@ HRESULT WINAPI SHCreateItemFromParsingName(PCWSTR path, IBindCtx *context, REFII
     HRESULT status=shell_item_resolve_path(path,name,&folder);
     if (FAILED(status)) return status;
     return shell_item_make(name,folder,id,output);
+}
+
+/* Filesystem-only form of Wine's known-folder/relative-item composition.
+ * The flags are resolved by the existing guest-known-folder authority;
+ * no namespace shell or native host COM is involved. */
+HRESULT WINAPI SHCreateItemInKnownFolder(REFKNOWNFOLDERID folder_id, DWORD flags,
+                                        PCWSTR filename, REFIID id, void **output)
+{
+    if (!output) return E_INVALIDARG;
+    *output=NULL;
+    if (!folder_id || !id || (filename && !*filename)) return E_INVALIDARG;
+
+    PWSTR root=NULL;
+    HRESULT status=SHGetKnownFolderPath(folder_id,flags,NULL,&root);
+    if (FAILED(status)) return status;
+
+    WCHAR path[MAX_PATH];
+    BOOL valid=filename ? shell_item_join_path(root,filename,path) : shell_exec_path(root,path,FALSE);
+    shell_item_task_free(root);
+    if (!valid) return E_INVALIDARG;
+    if (filename) return SHCreateItemFromParsingName(path,NULL,id,output);
+
+    /* The known-folder path provider has verified a directory unless the
+     * caller explicitly requested DONT_VERIFY. Do not stat it again. */
+    if (path[0]>=L'a' && path[0]<=L'z') path[0]-=L'a'-L'A';
+    return shell_item_make(path,TRUE,id,output);
 }

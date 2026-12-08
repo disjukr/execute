@@ -5,7 +5,9 @@ import { runExecutable } from "../browser/launch";
 const mode = new URLSearchParams(location.search).get("mode") ?? "1";
 const drive = mode === "drive-type" || mode === "drive-type-unavailable";
 const extensionSettings = mode === "extension-settings" || mode === "extension-settings-unavailable";
-const filename = drive ? "shell-drive-type.exe" : extensionSettings ? "shell-settings.exe" : "shell-known-folders.exe";
+const folderItem = mode === "known-folder-item" || mode === "known-folder-item-unavailable";
+const filename = drive ? "shell-drive-type.exe" : extensionSettings ? "shell-settings.exe" :
+  folderItem ? "shell-known-folder-item.exe" : "shell-known-folders.exe";
 const path = "C:\\" + filename;
 const result = document.querySelector<HTMLElement>("#result")!;
 const verified: string[] = [];
@@ -64,6 +66,17 @@ if (mode === "1" || mode === "6") files.stat = async path => {
   if (path === "E:\\Docs") return { kind: "file" };
   if (["C:\\windows", profile + "\\Cache", "D:\\PackageData\\测试\\LocalState"].includes(path)) return { kind: "directory" };
 };
+if (mode === "known-folder-item") files.stat = async path => {
+  verified.push(path);
+  switch (path) {
+    case "E:\\Docs":
+    case "E:\\Docs\\Nested\\資料": return { kind: "directory" };
+    case "E:\\Docs\\日本語.txt": return { kind: "file" };
+    case "E:\\Docs\\Gone.txt": return undefined;
+    case "E:\\Docs\\Denied.txt": throw Error("Permission denied");
+    default: throw Error("Unexpected known-folder item path");
+  }
+};
 if (mode === "drive-type") files.stat = async (path, fields) => {
   if (!fields?.driveType || !/^[A-Z]:\\$/.test(path)) throw Error("Unexpected metadata request");
   verified.push(path);
@@ -91,12 +104,13 @@ const packageData = packageMode ? {
 } : undefined;
 try {
   const args = extensionSettings ? [mode === "extension-settings" ? "1" : "0"] :
-    [drive ? (mode === "drive-type" ? "1" : "0") : mode];
+    folderItem ? [mode === "known-folder-item" ? "1" : "0"] :
+      [drive ? (mode === "drive-type" ? "1" : "0") : mode];
   const pending = runExecutable({path, args, packageData}, {
     assetsURL: "../assets/", display: document.querySelector<HTMLElement>("#desktop")!,
     signal: new AbortController().signal, fileSystem: files, registry:
       extensionSettings ? (mode === "extension-settings" ? settings : undefined) :
-      mode === "0" || drive ? undefined : registry,
+      mode === "0" || mode === "known-folder-item-unavailable" || drive ? undefined : registry,
     onShellEvent() {},
   });
   if (packageData) packageData.localFolder = "C:\\ChangedAfterLaunch";

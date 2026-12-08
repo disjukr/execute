@@ -80,16 +80,7 @@ static IPersistFolder2Vtbl shell_folder_persist_vtbl={
 
 static BOOL shell_folder_join(IShellFolder *iface,LPCWSTR suffix,WCHAR path[MAX_PATH])
 {
-    if (!suffix || !*suffix || *suffix==L'\\' || *suffix==L'/') return FALSE;
-    LPCWSTR root=shell_folder_object(iface)->path;
-    UINT len=shell_path_length(root);
-    WCHAR full[MAX_PATH];
-    for (UINT i=0;i<len;++i) full[i]=root[i];
-    if (full[len-1]!=L'\\') full[len++]=L'\\';
-    while (len<MAX_PATH && *suffix) full[len++]=*suffix++;
-    if (len>=MAX_PATH) return FALSE;
-    full[len]=0;
-    return shell_exec_path(full,path,FALSE);
+    return shell_item_join_path(shell_folder_object(iface)->path,suffix,path);
 }
 static HRESULT shell_folder_child_path(IShellFolder *iface,PCUIDLIST_RELATIVE child,WCHAR path[MAX_PATH])
 {
