@@ -353,12 +353,13 @@ EXPORT("openWindow") unsigned open_window(unsigned tid,unsigned width,unsigned h
 /* Explicit diagnostic child: same owner for all client ancestors, no
  * decorations, DPI mixing, popup ownership, or sibling restacking. */
 EXPORT("openVisibleChildFixture") unsigned open_visible_child_fixture(unsigned tid,user_handle_t parent,
-    unsigned width,unsigned height,unsigned length,atom_t atom,unsigned style,uint64_t id,int x,int y)
+    unsigned width,unsigned height,unsigned length,atom_t atom,unsigned style,uint64_t id,int x,int y,atom_t updown_atom)
 {
     current=get_ptid_entry(tid);
     struct window *p=get_user_object(parent,NTUSER_OBJ_WINDOW);
     if (!current || !p || p->handle!=parent || !(style&WS_CHILD) ||
-        (style&~(WS_CHILD|WS_VISIBLE)) || !width || !height || width>4096 || height>4096 ||
+        (style&~(WS_CHILD|WS_VISIBLE|(updown_atom?0x40:0))) ||
+        (!!(style&0x40)!=!!updown_atom) || !width || !height || width>4096 || height>4096 ||
         length>MAX_ATOM_LEN || x<-32768 || x>32767 || y<-32768 || y>32767)
         return 0;
     unsigned depth=0;
@@ -381,7 +382,7 @@ EXPORT("openVisibleChildFixture") unsigned open_visible_child_fixture(unsigned t
     current->req.request_header.request_size=0;
     struct window *w=get_user_object(reply.handle,NTUSER_OBJ_WINDOW);
     if (!w) return 0;
-    if (w->parent!=p || w->thread!=current || w->shared->ansi) {
+    if (w->parent!=p || w->thread!=current || w->shared->ansi || (updown_atom && w->atom!=updown_atom)) {
         release_display_window(w);
         return 0;
     }

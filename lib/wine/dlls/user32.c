@@ -518,8 +518,11 @@ static void focus_window(HWND hwnd,WNDPROC proc)
  * or parent z-order controls. hMenu is the control ID, never an HMENU. */
 static HWND create_visible_child_fixture(CREATESTRUCTW *cs,LPCWSTR name,BOOL unicode)
 {
-    if (!unicode || !cs->hwndParent || cs->dwExStyle ||
-        ((DWORD)cs->style&~(WS_CHILD|WS_VISIBLE))) {
+    DWORD allowed=WS_CHILD|WS_VISIBLE;
+#ifdef EXECUTE_USER32_UPDOWN_FIXTURE
+    allowed|=0x40; /* The server independently checks attested class atom. */
+#endif
+    if (!unicode || !cs->hwndParent || cs->dwExStyle || ((DWORD)cs->style&~allowed)) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return NULL;
     }
