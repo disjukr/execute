@@ -45,7 +45,7 @@ function HostTest() {
     if (!response.ok) throw Error(`Windows host ${operation.split("?")[0]}: ${await response.text()}`);
     return response;
   }
-  async function start() {
+  async function start(executableInput = path()) {
     if (busy()) return;
     setBusy(true);
     setError("");
@@ -53,7 +53,7 @@ function HostTest() {
       const argv: unknown = JSON.parse(args());
       if (!Array.isArray(argv) || !argv.every((item) => typeof item === "string"))
         throw Error("Arguments must be a JSON array of strings");
-      const response = await post("launch", JSON.stringify({ exe: path() }));
+      const response = await post("launch", JSON.stringify({ exe: executableInput }));
       const { path: executable, cwd, packagePaths } = await response!.json() as HostLaunch;
       setLaunch(undefined);
       setOutput("");
@@ -100,7 +100,7 @@ function HostTest() {
       registryWritable = config.registryWritable;
       setPath(config.exe ?? "");
       setReady(true);
-      if (config.exe) await start();
+      if (config.exe) await start(config.exe);
     })().catch((problem) => setError(errorMessage(problem)));
   });
   return <>
