@@ -108,3 +108,17 @@ RTL_GATE_RETURN(uintptr_t, RtlIpv6AddressToStringA, (uintptr_t, uintptr_t), (reg
 RTL_GATE_RETURN(uintptr_t, RtlIpv6AddressToStringW, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
 RTL_GATE_RETURN(uint32_t, RtlIpv6AddressToStringExA, (uintptr_t, uint32_t, uint16_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40)))
 RTL_GATE_RETURN(uint32_t, RtlIpv6AddressToStringExW, (uintptr_t, uint32_t, uint16_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40)))
+
+/* Guest SID data routines, with no native token, identity or access checks. */
+RTL_GATE_RETURN(uint32_t, RtlAllocateAndInitializeSid, (uintptr_t, uint8_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40), stack_argument(48), stack_argument(56), stack_argument(64), stack_argument(72), stack_argument(80), stack_argument(88)))
+RTL_GATE_RETURN(uint32_t, RtlFreeSid, (uintptr_t), (regs.gpr[1]))
+RTL_GATE_RETURN(uint32_t, RtlLengthRequiredSid, (uint32_t), (regs.gpr[1]))
+RTL_GATE_RETURN(uint32_t, RtlLengthSid, (uintptr_t), (regs.gpr[1]))
+RTL_GATE_RETURN(uint32_t, RtlInitializeSid, (uintptr_t, uintptr_t, uint8_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_RETURN(uintptr_t, RtlSubAuthoritySid, (uintptr_t, uint32_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_RETURN(uintptr_t, RtlIdentifierAuthoritySid, (uintptr_t), (regs.gpr[1]))
+RTL_GATE_RETURN(uintptr_t, RtlSubAuthorityCountSid, (uintptr_t), (regs.gpr[1]))
+RTL_GATE_RETURN(uint32_t, RtlCopySid, (uint32_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_RETURN(uint8_t, RtlValidSid, (uintptr_t), (regs.gpr[1]))
+RTL_GATE_RETURN(uint32_t, RtlEqualSid, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_RETURN(uint32_t, RtlEqualPrefixSid, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
