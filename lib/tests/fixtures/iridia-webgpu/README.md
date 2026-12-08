@@ -96,18 +96,45 @@ or nightly toolchain is shipped by this change.
 
 ## Standalone shader modules and checked input layout
 
-Use a separate local artifact for individual vertex/pixel stage reflection:
+Use a separate local artifact for individual vertex/pixel stage reflection.
+After a temporary-directory reset, rebuild with these paths on Linux x86-64
+and an existing Rustup installation (its `cargo` proxy must support
+`+1.99.0`):
 
 ```sh
-node lib/tests/fixtures/iridia-webgpu/build.mjs /tmp/iridia-source /tmp/iridia-stages.wasm --stages
+fixture=/tmp/execute-iridia-tooling
+mkdir -p "$fixture/source"
+git -C "$fixture/source" init
+git -C "$fixture/source" fetch --depth=1 https://github.com/Kalmarv/iridia.git d4a25e28c36092a8c4a665ae656584399d30fee2
+git -C "$fixture/source" checkout --detach FETCH_HEAD
+export RUSTUP_HOME="$fixture/rustup" CARGO_HOME="$fixture/cargo"
+rustup toolchain install 1.99.0 --profile minimal --target wasm32-unknown-unknown
+node lib/tests/fixtures/iridia-webgpu/build.mjs "$fixture/source" "$fixture/stages-bounded.wasm" --stages
 EXECUTE_WEBGPU_SOFTWARE=1 CHROME=/path/to/chromium \
-  node lib/tests/fixtures/iridia-webgpu/check.mjs /tmp/iridia-stages.wasm vendor/wine/dlls/d3d11/tests/d3d11.c --stages
+  node lib/tests/fixtures/iridia-webgpu/check.mjs "$fixture/stages-bounded.wasm" vendor/wine/dlls/d3d11/tests/d3d11.c --stages
 ```
+
+The pinned Rust build embeds some absolute source and crate-cache paths in
+panic locations even after stripping. In particular, changing
+`$fixture/source` or `CARGO_HOME` can change the SHA-256 without changing the
+code or memory cap. Reproduce from the paths above rather than replacing
+the trusted digest. The output path is not embedded; choose a fresh output
+file when rebuilding. Once the locked dependencies have been fetched,
+`EXECUTE_CARGO_OFFLINE=1` can be set for additional builds.
 
 This optional artifact was 1,054,861 bytes, SHA-256
 `76fd5151bb407c71e3f9b503e049c4110641f90b39b655c9d31bff9112f6e1f9`,
 with a 32 MiB linear-memory ceiling. It has the same pinned sources,
 standalone lockfile, and non-distribution policy as the pair experiment.
+The standalone stage builder overrides Cargo's inherited compiler flag
+sources for its build subprocess. See [Cargo's flag precedence][cargo flags].
+Global `RUSTFLAGS` and
+`CARGO_ENCODED_RUSTFLAGS` otherwise beat target config and can silently erase
+the Wasm link memory limit. The builder now checks the exact declared
+`0x200`-page maximum and pinned digest before producing an output file.
+Normal Execute does not invoke the standalone builder and does not require
+Rust. Run the policy tests without Rust:
+`node --test lib/tests/fixtures/iridia-webgpu/stage-artifact.test.mjs`.
 The test admits at most 64 KiB per stage and bounds the returned text
 and metadata. Only the digest-verified compiler Worker may send a
 translation directly to the renderer. The page's separate control port
@@ -132,3 +159,5 @@ and rejects shader use after actual GPU loss and GPU replacement. It
 does not add guest shader objects, public Create* methods, a Draw path,
 signature-only DXBC input, or a feature-level claim. These are pipeline
 validation assertions, not pixel or native Windows conformance tests.
+
+[cargo flags]: https://doc.rust-lang.org/cargo/reference/config.html#buildrustflags
