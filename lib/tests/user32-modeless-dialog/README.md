@@ -4,7 +4,7 @@ This diagnostic builds a separate `user32-modeless-dialog-fixture.dll`.
 The exact guest-local PE and attested internal window class authorize
 the existing browser-created child HWND and Wine's real 30 bytes of
 `DLGWINDOWEXTRA`. `DWLP_MSGRESULT` and `DWLP_USER` use their actual
-offsets, with LONG's limited 4-byte update preserving the high word.
+offsets, with LONG's limited 4-byte update preserving the upper DWORD.
 `DWLP_DLGPROC` is a validated executable guest callback, installed only
 once by the private constructor; arbitrary replacement is not exposed.
 

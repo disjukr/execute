@@ -141,8 +141,10 @@ static LRESULT CALLBACK parent_window(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 static DWORD WINAPI wrong_thread(LPVOID param)
 {
     SetLastError(0);
-    CHECK(!GetWindowLongPtrW(param,DWLP_USER) && GetLastError()==ERROR_ACCESS_DENIED,40);
-    CHECK(!SetWindowLongPtrW(param,DWLP_MSGRESULT,0x1177) && GetLastError()==ERROR_ACCESS_DENIED,41);
+    /* The opt-in mailbox is intentionally never installed on a sibling
+     * worker; its normal API fails without reading/writing the HWND. */
+    CHECK(!GetWindowLongPtrW(param,DWLP_USER) && GetLastError()==ERROR_CALL_NOT_IMPLEMENTED,40);
+    CHECK(!SetWindowLongPtrW(param,DWLP_MSGRESULT,0x1177) && GetLastError()==ERROR_CALL_NOT_IMPLEMENTED,41);
     CHECK(!ExecuteCreateOwnedDialogFixture(root,L"Foreign thread",0,0,20,20,page,COOKIE_A) &&
           GetLastError()==ERROR_ACCESS_DENIED,43);
     return 42;
@@ -165,6 +167,11 @@ void start(void)
     }
     send_notify=(send_notify_fn)GetProcAddress(GetModuleHandleW(L"user32.dll"),"SendMessageW");
     CHECK(first && send_notify && GetFocus()==root && IsWindowEnabled(root) && IsWindowVisible(first),4);
+    const HMODULE provider=GetModuleHandleW(L"user32.dll");
+    CHECK(provider && !GetProcAddress(provider,"RegisterClassExW") && !GetProcAddress(provider,"CreateDialogIndirectParamW") &&
+      !GetProcAddress(provider,"DefDlgProcW"),44);
+    SetLastError(0);
+    CHECK(!send_notify(first,WM_APP,0,0) && GetLastError()==ERROR_NOT_SUPPORTED,45);
     second=ExecuteCreateOwnedDialogFixture(root,L"Dialog B",105,22,90,38,page,COOKIE_B);
     CHECK(second && init_count==2 && GetWindowLongPtrW(first,DWLP_USER)==COOKIE_A &&
           GetWindowLongPtrW(second,DWLP_USER)==COOKIE_B,5);
