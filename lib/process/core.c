@@ -1742,12 +1742,12 @@ static int step(int single_slice) {
             }
             if (wine_gdi_memory.table && regs.rip == wine_win32u_pc[WINE_GDI_CREATE_COMPATIBLE_DC] &&
                 (uint32_t)regs.gpr[0] == WINE_GDI_CREATE_COMPATIBLE_DC_SERVICE) {
-                regs.gpr[0]=wine_gdi_create_dc(regs.gpr[10]);
+                regs.gpr[0]=wine_gdi_memory_owned() ? wine_gdi_create_dc(regs.gpr[10]) : 0;
                 return 0;
             }
             if (wine_gdi_memory.table && regs.rip == wine_win32u_pc[WINE_GDI_DELETE_OBJECT_APP] &&
                 (uint32_t)regs.gpr[0] == WINE_GDI_DELETE_OBJECT_APP_SERVICE) {
-                regs.gpr[0]=wine_gdi_delete_object(regs.gpr[10]);
+                regs.gpr[0]=wine_gdi_memory_owned() ? wine_gdi_delete_object(regs.gpr[10]) : 0;
                 return 0;
             }
             if (wine_gdi_memory.table && regs.rip == wine_win32u_pc[WINE_GDI_CREATE_DIB_SECTION] &&
@@ -1755,7 +1755,7 @@ static int step(int single_slice) {
                 regs.gpr[0]=0;
                 const uint64_t rsp=regs.gpr[4];
                 uint64_t args[5];
-                if (rsp<VA_LIMIT && guest_can_access(rsp+0x28,sizeof(args),READ)) {
+                if (wine_gdi_memory_owned() && rsp<VA_LIMIT && guest_can_access(rsp+0x28,sizeof(args),READ)) {
                     guest_read(args,rsp+0x28,sizeof(args));
                     regs.gpr[0]=wine_gdi_create_dib(regs.gpr[10],regs.gpr[2],regs.gpr[8],regs.gpr[9],args);
                 }
@@ -1763,13 +1763,13 @@ static int step(int single_slice) {
             }
             if (wine_gdi_memory.table && regs.rip == wine_win32u_pc[WINE_GDI_SELECT_BITMAP] &&
                 (uint32_t)regs.gpr[0] == WINE_GDI_SELECT_BITMAP_SERVICE) {
-                regs.gpr[0]=wine_gdi_select_bitmap(regs.gpr[10],regs.gpr[2]);
+                regs.gpr[0]=wine_gdi_memory_owned() ? wine_gdi_select_bitmap(regs.gpr[10],regs.gpr[2]) : 0;
                 return 0;
             }
             if (wine_gdi_memory.table && regs.rip == wine_win32u_pc[WINE_GDI_GET_DC_DWORD] &&
                 (uint32_t)regs.gpr[0] == WINE_GDI_GET_DC_DWORD_SERVICE &&
                 (uint32_t)regs.gpr[2] == EXECUTE_WINE_GDI_BACKING_SCALE_SELECTOR) {
-                regs.gpr[0]=wine_gdi_get_backing_scale(regs.gpr[10],regs.gpr[8]);
+                regs.gpr[0]=wine_gdi_memory_owned() ? wine_gdi_get_backing_scale(regs.gpr[10],regs.gpr[8]) : 0;
                 return 0;
             }
             if ((regs.rip == wine_win32u_pc[WINE_GET_PROP] && (uint32_t)regs.gpr[0]==WINE_GET_PROP_SERVICE) ||

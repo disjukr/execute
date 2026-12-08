@@ -45,7 +45,7 @@ _Static_assert(sizeof(struct wine_gdi_bitmap_info)==40, "Wine BITMAPINFOHEADER A
 static struct {
     uintptr_t peb, table, attrs;
     _GDI_HANDLE_ENTRY *table_backing;
-    uint32_t pid, first, stock;
+    uint32_t pid, tid, first, stock;
     unsigned locked, seed_width, seed_height, seed_physical_width, seed_physical_height;
     size_t pixel_bytes;
     struct wine_gdi_memory_object objects[WINE_GDI_OBJECT_LIMIT];
@@ -84,6 +84,7 @@ EXPORT("prepareWineGdiMemory") int prepare_wine_gdi_memory(unsigned namespace_id
     }
     wine_gdi_memory.peb=peb;
     wine_gdi_memory.pid=active->pid;
+    wine_gdi_memory.tid=active->tid;
     wine_gdi_memory.seed_width=logical_width;
     wine_gdi_memory.seed_height=logical_height;
     wine_gdi_memory.seed_physical_width=physical_width;
@@ -106,9 +107,17 @@ EXPORT("prepareWineGdiMemory") int prepare_wine_gdi_memory(unsigned namespace_id
     return 1;
 }
 
+/* Compare first, before any provider lock or guest pointer/mapping access.
+ * A non-owner Worker must not spin with a mapping reader lease. */
+static int wine_gdi_memory_owned(void)
+{
+    return wine_gdi_memory.table && wine_gdi_memory.pid==active->pid &&
+           wine_gdi_memory.tid==active->tid;
+}
+
 EXPORT("closeWineGdiMemory") void close_wine_gdi_memory(void)
 {
-    if (!wine_gdi_memory.table) return;
+    if (!wine_gdi_memory_owned()) return;
     const uintptr_t peb=wine_gdi_memory.peb,table=wine_gdi_memory.table,attrs=wine_gdi_memory.attrs;
     if (guest_can_access(peb+WINE_GDI_PEB_TABLE_OFFSET,8,WRITE)) {
         const uintptr_t zero=0;

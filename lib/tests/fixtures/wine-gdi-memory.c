@@ -15,6 +15,64 @@ __declspec(dllimport) HBITMAP WINAPI CreateDPIScaledDIBSection(HDC,const BITMAPI
 
 #define CHECK(test, code) do { if (!(test)) return (code); } while (0)
 
+#ifdef EXECUTE_PROCESS_WORKER_TEST
+__declspec(dllimport) HDC WINAPI NtGdiCreateCompatibleDC(HDC);
+__declspec(dllimport) BOOL WINAPI NtGdiGetDCDword(HDC,UINT,DWORD *);
+static volatile LONG start_probe;
+static DWORD WINAPI denied_thread(void *arg)
+{
+    HDC owner_dc=arg;
+    CHECK(GetObjectType(owner_dc)==OBJ_MEMDC,60); /* Same guest PEB/table, but distinct TID. */
+    for (int i=0;i<100000 && start_probe!=2;++i) {
+        DWORD result=0x11223344;
+        void *bits=(void *)(ULONG_PTR)0x1234;
+        CHECK(!NtGdiCreateCompatibleDC(NULL) && !NtGdiDeleteObjectApp(owner_dc) &&
+              !NtGdiSelectBitmap(owner_dc,NULL) &&
+              !NtGdiCreateDIBSection(owner_dc,NULL,0,NULL,DIB_RGB_COLORS,0,0,0,&bits) &&
+              bits==(void *)(ULONG_PTR)0x1234 &&
+              !NtGdiGetDCDword(owner_dc,0x45584401u,&result) && result==0x11223344,61);
+        if (!i) _InterlockedExchange(&start_probe,1);
+    }
+    CHECK(start_probe==2,61);
+    return 42;
+}
+
+static int test_worker(HDC dc)
+{
+    HANDLE thread=CreateThread(NULL,0,denied_thread,dc,0,NULL);
+    CHECK(thread,62);
+    for (int i=0;i<80 && !start_probe;++i)
+        CHECK(WaitForSingleObject(thread,50)==WAIT_TIMEOUT,62);
+    CHECK(start_probe==1,62);
+    BITMAPINFO info={.bmiHeader={.biSize=sizeof(BITMAPINFOHEADER),.biWidth=32,
+        .biHeight=32,.biPlanes=1,.biBitCount=32,.biCompression=BI_RGB}};
+    /* Repeated VM writer transitions overlap a real sibling's allowed reads
+       and denied operations; do not hold a reader lease waiting for its reply. */
+    for (int i=0;i<16;++i) {
+        void *pixels=NULL;
+        HBITMAP h=CreateDPIScaledDIBSection(dc,&info,DIB_RGB_COLORS,&pixels,NULL,0,0);
+        CHECK(h && pixels && NtGdiDeleteObjectApp(h),63);
+    }
+    _InterlockedExchange(&start_probe,2);
+    DWORD code=0;
+    CHECK(WaitForSingleObject(thread,5000)==WAIT_OBJECT_0 &&
+        GetExitCodeThread(thread,&code) && CloseHandle(thread) && start_probe,64);
+    CHECK(code==42 && GetDCDpiScaleValue(dc)==1 && DeleteDC(dc),65);
+
+    /* A new process within the same broker gets no table or association. */
+    WCHAR args[]=L"gdi-worker.exe |p";
+    STARTUPINFOW startup={.cb=sizeof(startup)};
+    PROCESS_INFORMATION child;
+    CHECK(CreateProcessW(L"C:\\ExecuteWineGui\\gdi-worker.exe",args,
+        NULL,NULL,FALSE,0,NULL,NULL,&startup,&child),66);
+    CHECK(WaitForSingleObject(child.hProcess,10000)==WAIT_OBJECT_0 &&
+        GetExitCodeProcess(child.hProcess,&code) && CloseHandle(child.hThread) &&
+        CloseHandle(child.hProcess),67);
+    CHECK(code==42,68);
+    return 42;
+}
+#endif
+
 static int test_dpi(HDC dc,HGDIOBJ stock,const unsigned char *entries,int scale)
 {
     /* Exact pinned Wine memory DC_ATTR vis_rect, at offset 72. */
@@ -64,6 +122,9 @@ int start(void)
     const WCHAR *cmd=peb->ProcessParameters->CommandLine.Buffer;
     while (*cmd && *cmd!='|') ++cmd;
     const WCHAR mode=*cmd=='|' ? cmd[1] : 0;
+#ifdef EXECUTE_PROCESS_WORKER_TEST
+    if (mode=='p') return *(void *const *)((const char *)peb+0xf8) ? 69 : 42;
+#endif
     HDC foreign=NULL;
     HBITMAP foreign_bitmap=NULL;
     if (mode=='x') {
@@ -77,6 +138,9 @@ int start(void)
     HDC dc=CreateCompatibleDC(NULL);
     CHECK(dc,1);
     if (mode=='e') return (DWORD)(ULONG_PTR)dc;
+#ifdef EXECUTE_PROCESS_WORKER_TEST
+    if (mode=='w') return test_worker(dc);
+#endif
     CHECK(GetObjectType(dc)==OBJ_MEMDC && GetMapMode(dc)==MM_TEXT,2);
     HGDIOBJ stock=GetStockObject(20); /* pinned Wine DEFAULT_BITMAP */
     CHECK(stock && GetObjectType(stock)==OBJ_BITMAP && LOWORD(stock)==52,3);
