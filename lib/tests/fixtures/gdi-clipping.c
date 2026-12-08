@@ -284,6 +284,54 @@ static void verify_source_rops(UINT bpp)
     require(SelectObject(src,stockA)==bmpA && SelectObject(dst,stockB)==bmpB &&
             DeleteObject(bmpA) && DeleteObject(bmpB) && DeleteDC(src) && DeleteDC(dst),82);
 }
+static void verify_pattern_brushes(void)
+{
+    HDC dst=CreateCompatibleDC(NULL), src=CreateCompatibleDC(NULL);
+    BYTE *tile=NULL,*output=NULL;
+    HBITMAP pattern=create_copy_bitmap(src,3,2,8,0,(void **)&tile);
+    HBITMAP bmp=create_copy_bitmap(dst,6,-3,8,0,(void **)&output);
+    HGDIOBJ stock=SelectObject(dst,bmp);
+    require(src && dst && pattern && tile && bmp && output && stock,90);
+    RGBQUAD swapped[2]={{0x90,0x40,2,0},{0x90,0x40,1,0}};
+    require(SetDIBColorTable(dst,1,2,swapped)==2,90);
+    tile[4]=1; tile[5]=2; tile[6]=1; /* top logical row of the bottom-up tile */
+    tile[0]=2; tile[1]=1; tile[2]=2;
+    HBRUSH brush=CreatePatternBrush(pattern);
+    require(brush && !CreatePatternBrush((HBITMAP)brush) &&
+            !CreatePatternBrush((HBITMAP)stock),91);
+    tile[4]=tile[0]=0;
+    require(DeleteObject(pattern),92); /* the brush must still use its snapshot */
+
+    POINT origin={7,7};
+    require(GetBrushOrgEx(dst,&origin) && origin.x==0 && origin.y==0 &&
+            SetBrushOrgEx(dst,1,-1,&origin) && origin.x==0 && origin.y==0 &&
+            GetBrushOrgEx(dst,&origin) && origin.x==1 && origin.y==-1 &&
+            GetBrushOrgEx(src,&origin) && origin.x==0 && origin.y==0 &&
+            !SetBrushOrgEx(NULL,0,0,NULL) && !GetBrushOrgEx(dst,NULL),93);
+    HGDIOBJ old=SelectObject(dst,brush);
+    require(old && DeleteObject(brush),94); /* selected pattern survives deferred delete */
+    for (int i=0;i<24;i++) output[i]=0x99;
+    require(IntersectClipRect(dst,1,0,6,3)==SIMPLEREGION &&
+            ExcludeClipRect(dst,3,1,4,2)==COMPLEXREGION &&
+            PatBlt(dst,-3,-2,9,5,PATCOPY),95);
+    for (int y=0;y<3;y++) for (int x=0;x<8;x++) {
+        unsigned want=(x==0 || x>=6 || (x==3 && y==1)) ? 0x99 :
+            ((((y+1)%2)^((x-1)%3==1)) ? 1 : 2); /* destination palette swaps 1/2 */
+        require(output[y*8+x]==want,96);
+    }
+
+    /* PATINVERT/PATCOPY via the source-independent BitBlt path use device
+     * phase, including extreme signed origins and separated clip pieces. */
+    require(SelectClipRgn(dst,NULL)==SIMPLEREGION &&
+            SetBrushOrgEx(dst,2147483647,(-2147483647-1),&origin) &&
+            origin.x==1 && origin.y==-1 &&
+            BitBlt(dst,0,0,1,1,NULL,0,0,PATINVERT) && output[0]==(0x99^2),97);
+    HRGN rect=CreateRectRgn(0,0,1,1);
+    require(rect && PaintRgn(dst,rect) && output[0]==2,98);
+    require(SelectObject(dst,old)==brush && !DeleteObject(brush) &&
+            DeleteObject(rect) && SelectObject(dst,stock)==bmp &&
+            DeleteObject(bmp) && DeleteDC(dst) && DeleteDC(src),99);
+}
 void start(void)
 {
     RECT box;
@@ -355,6 +403,7 @@ void start(void)
     verify_copy_formats(dst);
     verify_source_rops(8);
     verify_source_rops(32);
+    verify_pattern_brushes();
     require(SelectObject(src,prev)==bitmap && DeleteObject(bitmap) && DeleteDC(src) &&
             SelectObject(dst,original)==brush && DeleteObject(brush) && DeleteObject(copy),18);
     DisplayFreeDC(dst);

@@ -32,6 +32,29 @@ static void draw_masked_icon(HDC dst,HDC source,DWORD *bottom_up,int x)
     a[1]=b[0]=0;
     if (!BitBlt(dst,x,2,2,2,source,0,0,SRCPAINT)) ExitProcess(10);
 }
+static void draw_bitmap_brush(HDC dst)
+{
+    BITMAPINFO info={.bmiHeader={
+        .biSize=sizeof(BITMAPINFOHEADER),.biWidth=2,.biHeight=-2,
+        .biPlanes=1,.biBitCount=32,.biCompression=BI_RGB,
+    }};
+    void *bits=NULL;
+    HBITMAP bitmap=CreateDIBSection(dst,&info,DIB_RGB_COLORS,&bits,NULL,0);
+    if (!bitmap || !bits) ExitProcess(11);
+    DWORD *tile=bits;
+    tile[0]=0xff123456; tile[1]=0xff789abc;
+    tile[2]=0xffff5500; tile[3]=0xff00aaee;
+    HBRUSH brush=CreatePatternBrush(bitmap);
+    if (!brush || !DeleteObject(bitmap)) ExitProcess(12);
+    HGDIOBJ old=SelectObject(dst,brush);
+    if (!old || !SetBrushOrgEx(dst,35,7,NULL) ||
+        IntersectClipRect(dst,35,6,40,10)!=SIMPLEREGION ||
+        ExcludeClipRect(dst,36,7,37,8)!=COMPLEXREGION ||
+        !PatBlt(dst,34,6,7,4,PATCOPY) ||
+        !PatBlt(dst,38,7,1,1,PATINVERT) ||
+        SelectClipRgn(dst,NULL)!=SIMPLEREGION ||
+        SelectObject(dst,old)!=brush || !DeleteObject(brush)) ExitProcess(13);
+}
 static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (message == WM_CLOSE) ExitProcess(42);
@@ -39,6 +62,7 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     PAINTSTRUCT paint;
     HDC dc=BeginPaint(hwnd,&paint);
     draw_regions(dc);
+    draw_bitmap_brush(dc);
 
     /* Draw the same pattern into a bottom-up selected DIB before presenting it. */
     BITMAPINFO info={.bmiHeader={
@@ -52,6 +76,7 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     HGDIOBJ stock=SelectObject(memory,bitmap);
     if (!stock) ExitProcess(7);
     draw_regions(memory);
+    draw_bitmap_brush(memory);
     if (!BitBlt(dc,80,0,80,64,memory,0,0,SRCCOPY)) ExitProcess(8);
     draw_masked_icon(dc,memory,bits,30);
     draw_masked_icon(dc,memory,bits,110);

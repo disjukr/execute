@@ -1,6 +1,9 @@
 LIBRARY gdi32.dll
 EXPORTS
 CreateSolidBrush
+CreatePatternBrush
+GetBrushOrgEx
+SetBrushOrgEx
 SelectObject
 PatBlt
 DisplayDC

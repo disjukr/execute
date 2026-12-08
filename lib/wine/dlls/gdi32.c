@@ -36,20 +36,16 @@ struct gdi_dc_funcs {
     HBRUSH (*pSelectBrush)(PHYSDEV,HBRUSH,const struct brush_pattern *);
     BOOL (*pCreateDC)(PHYSDEV *,void *,void *,void *);
 };
-static HBRUSH select_solid(PHYSDEV dev,HBRUSH brush,const struct brush_pattern *pattern)
+static HBRUSH select_brush(PHYSDEV dev,HBRUSH brush,const struct brush_pattern *pattern)
 {
-    return pattern ? NULL : brush;
+    return brush;
 }
 static BOOL attach_display(PHYSDEV *dev,void *a,void *b,void *c) { return TRUE; }
-static const struct gdi_dc_funcs null_driver={.pSelectBrush=select_solid};
+static const struct gdi_dc_funcs null_driver={.pSelectBrush=select_brush};
 static const struct gdi_dc_funcs font_driver={.pCreateDC=attach_display};
 #define GET_DC_PHYSDEV(dc,fn) ((dc)->physDev)
-static BOOL store_brush_pattern(const LOGBRUSH *brush,struct brush_pattern *pattern)
-{
-    *pattern=(struct brush_pattern){0};
-    return brush->lbStyle==BS_SOLID;
-}
-#define free_brush_pattern(pattern) ((void)0)
+static BOOL store_brush_pattern(const LOGBRUSH *,struct brush_pattern *);
+static void free_brush_pattern(struct brush_pattern *pattern) { free(pattern->info); }
 static HBRUSH white_brush;
 HGDIOBJ WINAPI GetStockObject(int index) { return index==WHITE_BRUSH ? white_brush : NULL; }
 
@@ -230,8 +226,8 @@ static BOOL NtGdiDeleteObjectApp(HGDIOBJ handle)
     pthread_mutex_lock(&gdi_lock);
     GDI_HANDLE_ENTRY *entry = handle_entry(handle);
     BOOL deleted;
-    if (entry && (entry->ExtType << NTGDI_HANDLE_TYPE_SHIFT)==NTGDI_OBJ_BITMAP &&
-        entry_obj(entry)->selcount) {
+    UINT type=entry ? entry->ExtType << NTGDI_HANDLE_TYPE_SHIFT : 0;
+    if ((type==NTGDI_OBJ_BITMAP || type==NTGDI_OBJ_BRUSH) && entry_obj(entry)->selcount) {
         /* Wine defers removal until the DC releases its selection. */
         entry_obj(entry)->deleted=TRUE;
         deleted=TRUE;
@@ -239,7 +235,10 @@ static BOOL NtGdiDeleteObjectApp(HGDIOBJ handle)
     else {
         void *object = free_gdi_handle(handle);
         deleted = object != NULL;
-        if (object) free(object);
+        if (object) {
+            if (type==NTGDI_OBJ_BRUSH) free_brush_pattern(&((BRUSHOBJ *)object)->pattern);
+            free(object);
+        }
     }
     pthread_mutex_unlock(&gdi_lock);
     return deleted;
@@ -347,6 +346,60 @@ static BYTE *bitmap_scanline(struct dib_bitmap *b,int y)
 {
     return b->bits+(b->height<0 ? y : b->height-1-y)*b->stride;
 }
+/* As in Wine's copy_bitmap(), a pattern owns its source pixels and palette:
+ * editing or deleting the original HBITMAP must not affect the brush. */
+static BOOL store_brush_pattern(const LOGBRUSH *brush,struct brush_pattern *pattern)
+{
+    *pattern=(struct brush_pattern){0};
+    if (brush->lbStyle==BS_SOLID) return TRUE;
+    if (brush->lbStyle!=BS_PATTERN) return FALSE;
+
+    HBITMAP handle=(HBITMAP)brush->lbHatch;
+    struct dib_bitmap *bitmap=GDI_GetObjPtr(handle,NTGDI_OBJ_BITMAP);
+    if (!bitmap) return FALSE;
+    if (bitmap->bpp==8 || bitmap->bpp==32) {
+        unsigned colors=bitmap->bpp==8 ? 256 : 0;
+        SIZE_T size=(SIZE_T)bitmap->stride*bitmap_height(bitmap);
+        BITMAPINFO *info=malloc(sizeof(BITMAPINFOHEADER)+colors*sizeof(RGBQUAD)+size);
+        if (info) {
+            info->bmiHeader=(BITMAPINFOHEADER){
+                .biSize=sizeof(BITMAPINFOHEADER), .biWidth=bitmap->width,
+                .biHeight=bitmap->height, .biPlanes=1, .biBitCount=bitmap->bpp,
+                .biCompression=BI_RGB, .biSizeImage=size, .biClrUsed=colors,
+            };
+            region_memcpy(info->bmiColors,bitmap->colors,colors*sizeof(RGBQUAD));
+            pattern->info=info;
+            pattern->bits.ptr=(BYTE *)info+sizeof(BITMAPINFOHEADER)+colors*sizeof(RGBQUAD);
+            region_memcpy(pattern->bits.ptr,bitmap->bits,size);
+            pattern->usage=DIB_RGB_COLORS;
+        }
+    }
+    GDI_ReleaseObj(handle);
+    return pattern->info!=NULL;
+}
+HBRUSH WINAPI CreatePatternBrush(HBITMAP bitmap)
+{
+    LOGBRUSH brush={BS_PATTERN,0,(ULONG_PTR)bitmap};
+    return create_brush(&brush);
+}
+BOOL WINAPI GetBrushOrgEx(HDC hdc,POINT *origin)
+{
+    if (!origin) return FALSE;
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    *origin=dc->attr->brush_org;
+    release_dc_ptr(dc);
+    return TRUE;
+}
+BOOL WINAPI SetBrushOrgEx(HDC hdc,int x,int y,POINT *previous)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    if (previous) *previous=dc->attr->brush_org;
+    dc->attr->brush_org=(POINT){x,y};
+    release_dc_ptr(dc);
+    return TRUE;
+}
 typedef struct {
     dib_info dib;
     HBITMAP bitmap;
@@ -382,35 +435,111 @@ static void release_paint_target(const paint_target *target)
 {
     if (target->bitmap) GDI_ReleaseObj(target->bitmap);
 }
-static BOOL paint_brush_pixel(const paint_target *target,HBRUSH handle,DWORD *pixel)
-{
-    BRUSHOBJ *brush=GDI_GetObjPtr(handle,NTGDI_OBJ_BRUSH);
-    if (!brush) return FALSE;
-    BOOL solid=brush->logbrush.lbStyle==BS_SOLID;
-    COLORREF color=brush->logbrush.lbColor;
-    GDI_ReleaseObj(handle);
-    if (!solid) return FALSE;
-
-    if (!target->bitmap) *pixel=0xff000000u|color;
-    else if (color>>16 == 0x10ff) {
-        /* The existing Wine GetPixelColor contract for DIBINDEX. */
-        *pixel=(target->dib.bit_count==8 && LOWORD(color)<256) ? LOWORD(color) : 0;
-    } else {
-        if (color & (1<<24)) return FALSE; /* No logical palette object in this port. */
-        *pixel=target->dib.bit_count==8
-            ? colorref_to_pixel_colortable(&target->dib,color)
-            : colorref_to_pixel_888(&target->dib,color);
-    }
-    return TRUE;
-}
 static void paint_target_rect(const paint_target *target,const RECT *rect,DWORD and,DWORD xor)
 {
     if (target->dib.bit_count==8) solid_rects_8(&target->dib,1,rect,and,xor);
     else solid_rects_32(&target->dib,1,rect,and,xor);
 }
+
+typedef struct {
+    HBRUSH handle;
+    dib_info dib;
+    POINT origin;
+    int width,height;
+    DWORD solid;
+    DWORD indexed[256];
+} raster_brush;
+
+static DWORD paint_color(const paint_target *target,COLORREF color)
+{
+    if (!target->bitmap) return 0xff000000u|color;
+    return target->dib.bit_count==8
+        ? colorref_to_pixel_colortable(&target->dib,color)
+        : colorref_to_pixel_888(&target->dib,color);
+}
+static BOOL copy_same_palette(const RGBQUAD *,const RGBQUAD *);
+static BOOL prepare_brush(const paint_target *target,HBRUSH handle,POINT origin,raster_brush *paint)
+{
+    BRUSHOBJ *brush=GDI_GetObjPtr(handle,NTGDI_OBJ_BRUSH);
+    if (!brush) return FALSE;
+    paint->handle=NULL;
+    paint->width=0;
+    BOOL ok=TRUE;
+    if (brush->logbrush.lbStyle==BS_PATTERN && brush->pattern.info) {
+        const BITMAPINFO *info=brush->pattern.info;
+        const BITMAPINFOHEADER *header=&info->bmiHeader;
+        paint->width=header->biWidth;
+        paint->height=header->biHeight<0 ? -header->biHeight : header->biHeight;
+        int stride=((paint->width*(header->biBitCount/8)+3)&~3);
+        paint->dib=(dib_info){
+            .bits.ptr=(BYTE *)brush->pattern.bits.ptr+(header->biHeight<0 ? 0 : (paint->height-1)*stride),
+            .stride=header->biHeight<0 ? stride : -stride, .bit_count=header->biBitCount,
+        };
+        paint->origin=origin;
+        paint->handle=handle; /* Keep the immutable bitmap snapshot alive. */
+        if (header->biBitCount==8) {
+            BOOL same=target->dib.bit_count==8 &&
+                copy_same_palette(target->dib.color_table,info->bmiColors);
+            for (unsigned i=0;i<256;i++) {
+                RGBQUAD c=info->bmiColors[i];
+                paint->indexed[i]=same ? i : paint_color(target,RGB(c.rgbRed,c.rgbGreen,c.rgbBlue));
+            }
+        }
+        return TRUE;
+    }
+    COLORREF color=brush->logbrush.lbColor;
+    if (brush->logbrush.lbStyle!=BS_SOLID) ok=FALSE;
+    else if (target->bitmap && color>>16==0x10ff) {
+        /* DIBINDEX, in the same cases as Wine GetPixelColor. */
+        paint->solid=target->dib.bit_count==8 && LOWORD(color)<256 ? LOWORD(color) : 0;
+    } else if (target->bitmap && (color & (1<<24))) ok=FALSE; /* No logical palette object. */
+    else paint->solid=paint_color(target,color);
+    GDI_ReleaseObj(handle);
+    return ok;
+}
+
+/* Wine's dibdrv tiles in device coordinates, not relative to the bounds of
+ * each clipped rectangle. Widen subtraction so extreme brush origins work. */
+static int pattern_offset(int position,int origin,int dimension)
+{
+    int offset=((INT64)position-origin)%dimension;
+    return offset<0 ? offset+dimension : offset;
+}
+static void paint_brush_rect(const paint_target *target,const RECT *rect,const raster_brush *brush,BOOL invert)
+{
+    if (!brush->width) {
+        paint_target_rect(target,rect,invert ? (target->bitmap ? 0xffffffffu : 0x00ffffffu) : 0,brush->solid);
+        return;
+    }
+
+    int start=pattern_offset(rect->left,brush->origin.x,brush->width);
+    int row=pattern_offset(rect->top,brush->origin.y,brush->height);
+    for (int y=rect->top;y<rect->bottom;y++) {
+        const BYTE *src=(const BYTE *)brush->dib.bits.ptr+(INT_PTR)row*brush->dib.stride;
+        BYTE *dst=(BYTE *)target->dib.bits.ptr+(INT_PTR)y*target->dib.stride;
+        int col=start;
+        for (int x=rect->left;x<rect->right;x++) {
+            DWORD pixel;
+            if (brush->dib.bit_count==8) pixel=brush->indexed[src[col]];
+            else {
+                DWORD bgrx=((const DWORD *)src)[col];
+                pixel=target->bitmap && target->dib.bit_count==32 ? bgrx
+                    : paint_color(target,RGB(bgrx>>16,bgrx>>8,bgrx));
+            }
+            if (target->dib.bit_count==8) dst[x]=invert ? dst[x]^pixel : pixel;
+            else {
+                DWORD *word=&((DWORD *)dst)[x];
+                *word=invert ? (*word & (target->bitmap ? 0xffffffffu : 0x00ffffffu))^pixel : pixel;
+            }
+            if (++col==brush->width) col=0;
+        }
+        if (++row==brush->height) row=0;
+    }
+}
 BOOL WINAPI PatBlt(HDC hdc,int x,int y,int w,int h,DWORD rop)
 {
-    if (w<=0 || h<=0 || (rop!=PATCOPY && rop!=BLACKNESS && rop!=WHITENESS && rop!=DSTINVERT))
+    BOOL use_brush=rop==PATCOPY || rop==PATINVERT;
+    if (w<=0 || h<=0 || (!use_brush && rop!=BLACKNESS && rop!=WHITENESS && rop!=DSTINVERT))
         return FALSE;
     DC *dc=get_dc_ptr(hdc);
     if (!dc) return FALSE;
@@ -421,7 +550,9 @@ BOOL WINAPI PatBlt(HDC hdc,int x,int y,int w,int h,DWORD rop)
         if (rop==BLACKNESS && !target.bitmap) xor=0xff000000u;
         if (rop==WHITENESS || rop==DSTINVERT) xor=0xffffffffu;
         if (rop==DSTINVERT) and=target.bitmap ? 0xffffffffu : 0x00ffffffu;
-        if (rop!=PATCOPY || paint_brush_pixel(&target,dc->hBrush,&xor)) {
+        raster_brush brush;
+        brush.handle=NULL;
+        if (!use_brush || prepare_brush(&target,dc->hBrush,dc->attr->brush_org,&brush)) {
             RECT bounds={max(0,x),max(0,y),min((INT64)dc->device_rect.right,(INT64)x+w),
                          min((INT64)dc->device_rect.bottom,(INT64)y+h)};
             HRGN handle=dc->hClipRgn;
@@ -429,8 +560,11 @@ BOOL WINAPI PatBlt(HDC hdc,int x,int y,int w,int h,DWORD rop)
             ok=!handle || clip;
             unsigned next=0;
             RECT piece;
-            while (ok && next_clip_rect(clip,&next,&bounds,&piece))
-                paint_target_rect(&target,&piece,and,xor);
+            while (ok && next_clip_rect(clip,&next,&bounds,&piece)) {
+                if (use_brush) paint_brush_rect(&target,&piece,&brush,rop==PATINVERT);
+                else paint_target_rect(&target,&piece,and,xor);
+            }
+            if (brush.handle) GDI_ReleaseObj(brush.handle);
             if (clip) GDI_ReleaseObj(handle);
         }
         release_paint_target(&target);
@@ -452,13 +586,17 @@ static BOOL paint_region(DC *dc, HRGN handle, HBRUSH brush_handle, BOOL invert)
         /* Win32 R2_NOT inverts storage bits. Window output has opaque alpha. */
         and=target.bitmap ? 0xffffffffu : 0x00ffffffu;
         xor=0xffffffffu;
-    } else if (!paint_brush_pixel(&target,brush_handle,&xor)) {
+    }
+    raster_brush brush;
+    brush.handle=NULL;
+    if (!invert && !prepare_brush(&target,brush_handle,dc->attr->brush_org,&brush)) {
         release_paint_target(&target);
         return FALSE;
     }
 
     WINEREGION *region=GDI_GetObjPtr(handle,NTGDI_OBJ_REGION);
     if (!region) {
+        if (brush.handle) GDI_ReleaseObj(brush.handle);
         release_paint_target(&target);
         return FALSE;
     }
@@ -477,12 +615,15 @@ static BOOL paint_region(DC *dc, HRGN handle, HBRUSH brush_handle, BOOL invert)
         const WINEREGION *visible=have_clipped ? &clipped : region;
         for (unsigned i=0;i<visible->numRects;i++) {
             RECT piece;
-            if (intersect_rect(&piece,&visible->rects[i],&dc->device_rect))
-                paint_target_rect(&target,&piece,and,xor);
+            if (intersect_rect(&piece,&visible->rects[i],&dc->device_rect)) {
+                if (invert) paint_target_rect(&target,&piece,and,xor);
+                else paint_brush_rect(&target,&piece,&brush,FALSE);
+            }
         }
     }
     if (have_clipped) destroy_region(&clipped);
     GDI_ReleaseObj(handle);
+    if (brush.handle) GDI_ReleaseObj(brush.handle);
     release_paint_target(&target);
     return ok;
 }
@@ -798,7 +939,7 @@ done:
 BOOL WINAPI StretchBlt(HDC dst,int x,int y,int w,int h,HDC src,int sx,int sy,int sw,int sh,DWORD rop)
 {
     rop &= ~NOMIRRORBITMAP; /* Compact DCs are always left-to-right. */
-    if (rop==PATCOPY || rop==BLACKNESS || rop==WHITENESS || rop==DSTINVERT)
+    if (rop==PATCOPY || rop==PATINVERT || rop==BLACKNESS || rop==WHITENESS || rop==DSTINVERT)
         return PatBlt(dst,x,y,w,h,rop);
     unsigned opcode=(rop>>16)&255, table=opcode&15;
     if ((rop&0xff000000u) || (opcode>>4)!=table || (table&3)==(table>>2) ||
