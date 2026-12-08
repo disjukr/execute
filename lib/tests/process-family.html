@@ -22,6 +22,7 @@ try {
     : location.search === '?win32u-input' ? 'win32u-input-browser.exe'
     : location.search === '?shell-drag-accept' ? 'shell-drag-accept.exe'
     : location.search === '?shell-change-notify' ? 'shell-change-notify.exe'
+    : location.search === '?shell-watch-notify-no-provider' ? 'shell-watch-notify.exe'
     : location.search === '?window-geometry' ? 'window-geometry-compact.exe'
     : location.search === '?clipboard-formats' ? 'clipboard-formats-compact.exe'
     : sharedCode || location.search === '?threads' ? 'threads.exe' : 'family.exe';
@@ -36,7 +37,7 @@ try {
   if (name === 'comdlg32-common-thread.exe')
     files['comdlg32.dll'] = new Uint8Array(await (await fetch('comdlg32-common-fixture.dll')).arrayBuffer());
   const dragFixture = name === 'shell-drag-accept.exe';
-  const shellChangeFixture = name === 'shell-change-notify.exe';
+  const shellChangeFixture = name === 'shell-change-notify.exe' || name === 'shell-watch-notify.exe';
   const siblingFixture = location.search === '?control-siblings';
   const wineInputFixture = name === 'win32u-input-browser.exe';
   const browserFixture = wineInputFixture || dragFixture || shellChangeFixture || siblingFixture || ['dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe', 'clipboard-formats-compact.exe'].includes(name);
@@ -102,7 +103,7 @@ try {
       async readFile(path) {
         if (path === directory + 'broken.exe') return new Uint8Array(64);
       },
-      commandLine:sharedCode ? "&" : name==='clipboard-formats-compact.exe' ? "!" :
+      commandLine:name==='shell-watch-notify.exe' ? "0" : sharedCode ? "&" : name==='clipboard-formats-compact.exe' ? "!" :
         location.search==='?keyboard-state' ? "*" : siblingFixture ? "S" : location.search==='?window-enumeration' ? "E" :
         location.search==='?dialog-tabs' ? "B" :
         location.search==='?window-state' ? "Y" : undefined});
