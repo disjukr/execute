@@ -50,6 +50,8 @@ UnionRect
 OffsetRect
 EnableMenuItem
 ; AMD64 only
+CharUpperW
+CharUpperBuffW
 IsWindow
 GetWindowThreadProcessId
 GetDesktopWindow

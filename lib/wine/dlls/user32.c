@@ -247,6 +247,7 @@ static HWND WIN_GetFullHandle(HWND hwnd)
     return (HWND)WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_FULL_HANDLE);
 }
 #include "wine-user32-amd64.inc"
+#include "user32-default-case.h"
 INT WINAPI GetDlgCtrlID(HWND hwnd) { return (INT)GetWindowLongPtrW(hwnd,GWLP_ID); }
 LONG BuildGuestHwndSiblings(HWND first,ULONG capacity,HWND *buffer,ULONG *size);
 LONG BuildGuestHwndList(HWND first,ULONG capacity,HWND *buffer,ULONG *size,unsigned mode);

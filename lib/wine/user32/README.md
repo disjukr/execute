@@ -221,3 +221,20 @@ queue state only. It does not diagnose or stall the browser or host.
 The guarded Win32u dependency accepts only its Unicode selector and
 `NtUserQueryWindow(WindowIsHung)`, not unrelated queries. Window
 placement and restore rectangles are not implemented by this slice.
+
+`CharNextW` is extracted unchanged from Wine `kernelbase/string.c` and
+advances by a UTF-16 code unit, not by a Unicode scalar or grapheme, on
+both guest architectures. Compact AMD64 `CharUpperW` and
+`CharUpperBuffW` use the original Wine wrappers and casing helpers from
+`kernelbase/string.c` and `kernelbase/locale.c`. Their only locale
+operation is the private plain-uppercase, user-default case. No
+general `LCMapStringW` export or linguistic casing is provided.
+
+The build extracts just the first uppercase table (7,126 bytes) from
+the pinned Wine `nls/sortdefault.nls` rather than reusing the different
+ordinal `l_intl.nls` table. The generator verifies the exact source hash
+and both levels of the BMP/supplementary table indices; the generated
+include is not checked in. The build ships the existing
+`dist/licenses/Wine-LGPL` and Wine notice for this upstream data/code.
+The extraction fixture reads the original Wine data separately,
+including its default choices for final sigma and sharp S.
