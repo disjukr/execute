@@ -1,0 +1,115 @@
+<!doctype html><meta charset="utf-8"><title>Execute font session oracle</title>
+<output id="status">Running</output>
+<script type="module">
+import {runProcessGroup} from '/process-group.js';
+const state=document.getElementById('status');
+const baseURL=new URL('/assets/',location.href);
+const path=name=>'C:\\FontJob\\'+name;
+const read=async url=>{
+  const response=await fetch(url);
+  if (!response.ok) throw Error('Missing fixture asset '+url);
+  return new Uint8Array(await response.arrayBuffer());
+};
+const check=(condition,message)=>{if (!condition) throw Error(message);};
+
+async function fixture(mode,inputs,module,files) {
+  const controller=new AbortController();
+  const {signal}=controller;
+  let arrived=0,pending=0,stageRequests=0,catalogRequests=0,proved=0,rejected=0;
+  let generation='pending',stagedBytes,verifiedInput;
+  let allowProducer,allowReadiness;
+  const bothWaiting=new Promise(resolve=>allowProducer=resolve);
+  const terminal=new Promise(resolve=>allowReadiness=resolve);
+  const cancel=()=>{
+    generation='cancelled';
+    allowProducer();
+    allowReadiness();
+  };
+  signal.addEventListener('abort',cancel,{once:true});
+  const readFile=async name=>{
+    switch(name.toLowerCase()) {
+      case path('FixtureWait').toLowerCase(): {
+        arrived++;
+        pending++;
+        if (arrived===2) allowProducer();
+        await terminal;
+        pending--;
+        if (generation==='cancelled') return;
+        return new Uint8Array([generation==='ready' ? 82 : generation==='absent' ? 65 : 70]);
+      }
+      case path('AuthorizedStage.ttf').toLowerCase(): {
+        stageRequests++;
+        await bothWaiting;
+        if (mode==='cancel') { controller.abort(); return; }
+        stagedBytes=inputs ? inputs.slice() : undefined;
+        return stagedBytes?.slice();
+      }
+      case path('Published.ttf').toLowerCase():
+        catalogRequests++;
+        return generation==='ready' ? verifiedInput.slice() : undefined;
+      case path('producer-consumable').toLowerCase(): return guestAck('producer-consumable');
+      case path('producer-failed').toLowerCase(): return guestAck('producer-failed');
+      case path('consumer-consumable').toLowerCase(): return guestAck('consumer-consumable');
+      case path('consumer-no-font').toLowerCase(): return guestAck('consumer-no-font');
+      default: return undefined;
+    }
+  };
+  function guestAck(line) {
+    if (line==='producer-consumable' || line==='producer-failed') {
+      check(generation==='pending' && arrived===2 && pending===2 && !catalogRequests,
+        mode+' opened the latch before both guest waiters and actual validation');
+      if (line==='producer-consumable') {
+        check(mode==='success' && stagedBytes,mode+' unexpected proof');
+        verifiedInput=stagedBytes;
+        generation='ready';
+      } else {
+        check(mode==='bad' || mode==='absent',mode+' validation failed');
+        generation=stagedBytes ? 'failed' : 'absent';
+      }
+      allowReadiness();
+    } else if (line==='consumer-consumable') {
+      check(generation==='ready',mode+' leaked ready'); proved++;
+    } else {
+      check(generation==='failed' || generation==='absent',mode+' wrong rejection'); rejected++;
+    }
+    return new Uint8Array(0);
+  }
+  const display=document.createElement('main');
+  document.body.append(display);
+  try {
+    const result=await runProcessGroup(module,files,path('controller.exe'),()=>{},{
+      display,baseURL,signal,readFile,commandLine:mode==='success' ? 'S' : 'F'
+    });
+    check(result===42,mode+' controller exit '+result);
+    check(mode!=='cancel' && arrived===2 && !pending && stageRequests===1 && catalogRequests===2,
+      mode+' did not drain actual consumer open/read requests');
+    if (mode==='success') check(generation==='ready' && proved===2 && rejected===0,'real catalog not consumed');
+    else check(generation===(mode==='bad' ? 'failed' : 'absent') && proved===0 && rejected===2,
+               mode+' affected a consumer catalog');
+    return generation;
+  } catch (err) {
+    if (mode!=='cancel' || err.name!=='AbortError') throw err;
+    check(generation==='cancelled' && arrived===2 && !pending && stageRequests===1 &&
+      !verifiedInput && !catalogRequests && !proved && !rejected,'cancel did not abandon both real live waiters');
+    return generation;
+  } finally {
+    signal.removeEventListener('abort',cancel);
+    display.remove();
+  }
+}
+try {
+  const [module,ttf,gdi,controller,producer,consumer]=await Promise.all([
+    WebAssembly.compileStreaming(fetch(new URL('process.wasm',baseURL))),
+    read('/tests/execute-metrics.ttf'),read(new URL('gdi32.dll',baseURL)),
+    read('/oracle/controller.exe'),read('/oracle/producer.exe'),read('/oracle/consumer.exe')
+  ]);
+  const files={'gdi32.dll':gdi,[path('controller.exe')]:controller,
+    [path('producer.exe')]:producer,[path('consumer.exe')]:consumer};
+  // Same virtual paths, different concurrent sessions. A validated catalog
+  // must not cross into the malformed or absent sessions.
+  const result=await Promise.all([fixture('success',ttf,module,files),
+    fixture('bad',ttf.slice(0,15),module,files),fixture('absent',undefined,module,files),
+    fixture('cancel',ttf,module,files)]);
+  state.textContent=JSON.stringify(result);
+} catch (error) {state.textContent=String(error);}
+</script>
