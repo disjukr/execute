@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <windows.h>
 #include <shellapi.h>
-#include <shobjidl.h>
+#include <shlobj.h>
 #include "../../process/process-services.h"
 
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
@@ -107,6 +107,85 @@ HRESULT WINAPI SHGetIDListFromObject(IUnknown *object, PIDLIST_ABSOLUTE *result)
 static WORD pidl_word(const BYTE *data)
 {
     return data[0] | ((WORD)data[1] << 8);
+}
+
+/* Wine shell32/pidl.c: these operations depend only on SHITEMID lengths,
+ * not on the namespace-specific payload, and the terminator is a WORD.
+ * Guest PIDLs can contain unaligned items. Reject invalid short item
+ * headers before stepping or mutating; the caller owns the full buffer. */
+static const BYTE *scan_pidl(const BYTE *start, SIZE_T *size)
+{
+    const BYTE *item = start, *last = start;
+    if (!start) return NULL;
+
+    WORD count;
+    while ((count = pidl_word(item))) {
+        if (count < sizeof(WORD) || (UINT_PTR)item > (UINT_PTR)-1 - count - sizeof(WORD))
+            return NULL;
+        last = item;
+        item += count;
+    }
+    if (size) *size = item - start + sizeof(WORD);
+    return last;
+}
+
+PUITEMID_CHILD WINAPI ILFindLastID(PCUIDLIST_RELATIVE pidl)
+{
+    return (PUITEMID_CHILD)scan_pidl((const BYTE *)pidl, NULL);
+}
+
+BOOL WINAPI ILRemoveLastID(PUIDLIST_RELATIVE pidl)
+{
+    BYTE *last = (BYTE *)scan_pidl((const BYTE *)pidl, NULL);
+    if (!last || !pidl_word(last)) return FALSE;
+    last[0] = last[1] = 0;
+    return TRUE;
+}
+
+/* Wine uses the COM task allocator for shell memory. Use the loaded guest
+ * COM allocator when available; the standalone port otherwise uses the
+ * same process heap as Wine's default IMalloc without an allocator spy. */
+typedef void *(WINAPI *task_alloc_fn)(SIZE_T);
+typedef void (WINAPI *task_free_fn)(void *);
+
+static void shell_allocator(task_alloc_fn *alloc, task_free_fn *release)
+{
+    *alloc = NULL;
+    *release = NULL;
+#ifdef _WIN64
+    DWORD error = GetLastError();
+    HMODULE combase = GetModuleHandleW(L"combase.dll");
+    if (combase) {
+        *alloc = (task_alloc_fn)GetProcAddress(combase, "CoTaskMemAlloc");
+        *release = (task_free_fn)GetProcAddress(combase, "CoTaskMemFree");
+    }
+    SetLastError(error);
+#endif
+}
+
+PIDLIST_RELATIVE WINAPI ILClone(PCUIDLIST_RELATIVE pidl)
+{
+    SIZE_T size;
+    if (!scan_pidl((const BYTE *)pidl, &size)) return NULL;
+    task_alloc_fn alloc;
+    task_free_fn release;
+    shell_allocator(&alloc, &release);
+    BYTE *copy = alloc && release ? alloc(size) : HeapAlloc(GetProcessHeap(), 0, size);
+    if (copy) {
+        const BYTE *data = (const BYTE *)pidl;
+        for (SIZE_T i = 0; i < size; ++i) copy[i] = data[i];
+    }
+    return (PIDLIST_RELATIVE)copy;
+}
+
+void WINAPI ILFree(PIDLIST_RELATIVE pidl)
+{
+    if (!pidl) return;
+    task_alloc_fn alloc;
+    task_free_fn release;
+    shell_allocator(&alloc, &release);
+    if (alloc && release) release(pidl);
+    else HeapFree(GetProcessHeap(), 0, pidl);
 }
 
 /* Parse the filesystem layout defined by Wine shell32/pidl.h:

@@ -1,7 +1,13 @@
 LIBRARY shell32.dll
 EXPORTS
-CommandLineToArgvW
-Shell_NotifyIconA
-Shell_NotifyIconW
-SHGetFileInfoW
-SHGetIDListFromObject
+; Names without a stable ordinal use a private range so the linker does not
+; assign them to an unimplemented legacy Shell32 ordinal (such as #156).
+CommandLineToArgvW @2048
+Shell_NotifyIconA @2051
+Shell_NotifyIconW @2052
+SHGetFileInfoW @2049
+SHGetIDListFromObject @2050
+ILFindLastID @16
+ILRemoveLastID @17
+ILClone @18
+ILFree @155
