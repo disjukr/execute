@@ -681,6 +681,26 @@ WINE_IMPORT("RtlUnicodeToMultiByteN")
 extern unsigned rtl_wide_to_mb(uintptr_t, unsigned, uintptr_t, uintptr_t, unsigned);
 WINE_IMPORT("RtlUnicodeToMultiByteSize")
 extern unsigned rtl_wide_to_mb_size(uintptr_t, uintptr_t, unsigned);
+WINE_IMPORT("RtlInitAnsiString")
+extern void rtl_init_ansi(uintptr_t, uintptr_t);
+WINE_IMPORT("RtlInitAnsiStringEx")
+extern unsigned rtl_init_ansi_ex(uintptr_t, uintptr_t);
+WINE_IMPORT("RtlInitUnicodeString")
+extern void rtl_init_unicode(uintptr_t, uintptr_t);
+WINE_IMPORT("RtlInitUnicodeStringEx")
+extern unsigned rtl_init_unicode_ex(uintptr_t, uintptr_t);
+WINE_IMPORT("RtlFreeAnsiString")
+extern void rtl_free_ansi(uintptr_t);
+WINE_IMPORT("RtlFreeUnicodeString")
+extern void rtl_free_unicode(uintptr_t);
+WINE_IMPORT("RtlAnsiStringToUnicodeString")
+extern unsigned rtl_ansi_to_unicode(uintptr_t, uintptr_t, unsigned);
+WINE_IMPORT("RtlUnicodeStringToAnsiString")
+extern unsigned rtl_unicode_to_ansi(uintptr_t, uintptr_t, unsigned);
+WINE_IMPORT("RtlCreateUnicodeString")
+extern unsigned rtl_create_unicode(uintptr_t, uintptr_t);
+WINE_IMPORT("RtlCreateUnicodeStringFromAsciiz")
+extern unsigned rtl_create_unicode_ascii(uintptr_t, uintptr_t);
 WINE_IMPORT("guest_vsnprintf")
 extern int guest_vsnprintf(uintptr_t, size_t, uintptr_t, uintptr_t);
 WINE_IMPORT("guest_vsnwprintf")
@@ -1007,6 +1027,16 @@ static int step(int single_slice) {
         regs.gpr[0]=(uint32_t)guest_vsnwprintf(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
         break;
     case GET_PEB: regs.gpr[0] = current_peb(); break;
+    case RTL_INIT_ANSI: rtl_init_ansi(regs.gpr[1],regs.gpr[2]); break;
+    case RTL_INIT_ANSI_EX: regs.gpr[0]=rtl_init_ansi_ex(regs.gpr[1],regs.gpr[2]); break;
+    case RTL_INIT_UNICODE: rtl_init_unicode(regs.gpr[1],regs.gpr[2]); break;
+    case RTL_INIT_UNICODE_EX: regs.gpr[0]=rtl_init_unicode_ex(regs.gpr[1],regs.gpr[2]); break;
+    case RTL_FREE_ANSI: rtl_free_ansi(regs.gpr[1]); break;
+    case RTL_FREE_UNICODE: rtl_free_unicode(regs.gpr[1]); break;
+    case RTL_ANSI_TO_UNICODE: regs.gpr[0]=rtl_ansi_to_unicode(regs.gpr[1],regs.gpr[2],(uint8_t)regs.gpr[8]); break;
+    case RTL_UNICODE_TO_ANSI: regs.gpr[0]=rtl_unicode_to_ansi(regs.gpr[1],regs.gpr[2],(uint8_t)regs.gpr[8]); break;
+    case RTL_CREATE_UNICODE: regs.gpr[0]=rtl_create_unicode(regs.gpr[1],regs.gpr[2]); break;
+    case RTL_CREATE_UNICODE_ASCII: regs.gpr[0]=rtl_create_unicode_ascii(regs.gpr[1],regs.gpr[2]); break;
     case GET_CMDLINE: regs.gpr[0] = command_line(); break;
     case NT_ALLOC:
         regs.gpr[0]=nt_memory_call(VM_ALLOC,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
