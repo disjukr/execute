@@ -65,10 +65,8 @@ static BOOL after_load(void *own_pc)
 static DWORD WINAPI Worker(void *unused)
 {
     if (GetCurrentThreadId()==root_tid || !before_load()) return 21;
-    _cputs("worker:unopened-module-misses\n");
     InterlockedExchange(&checked_before_load,1);
     if (!await(&loaded) || !after_load((void *)Worker)) return 22;
-    _cputs("worker:same-image-name-and-address\n");
     return 27;
 }
 
@@ -81,6 +79,9 @@ void Start(void)
     _cputs("main:unopened-module-misses\n");
     HANDLE worker=CreateThread(NULL,0,Worker,NULL,0,NULL);
     if (!worker || !await(&checked_before_load)) ExitProcess(11);
+    /* Emit after observing the actual worker result. Independent browser
+       message queues need not preserve order across different Workers. */
+    _cputs("worker:unopened-module-misses\n");
 
     /* This is the only operation in the fixture that requests a load. */
     expected_dll=LoadLibraryW(full_path);
@@ -93,5 +94,6 @@ void Start(void)
     if (WaitForSingleObject(worker,6000)!=WAIT_OBJECT_0 ||
         !GetExitCodeThread(worker,&code) || code!=27 || !CloseHandle(worker))
         ExitProcess(14);
+    _cputs("worker:same-image-name-and-address\n");
     ExitProcess(42);
 }
