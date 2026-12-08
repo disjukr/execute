@@ -120,9 +120,6 @@ NTSTATUS WINAPI NtCreateThreadEx(HANDLE *handle, ACCESS_MASK access, OBJECT_ATTR
     }
     return STATUS_SUCCESS;
 }
-NTSTATUS WINAPI RtlGetActiveActivationContext(struct _ACTIVATION_CONTEXT **ctx) { *ctx = NULL; return 0; }
-NTSTATUS WINAPI RtlActivateActivationContextEx(ULONG flags,TEB *teb,struct _ACTIVATION_CONTEXT *ctx,ULONG_PTR *cookie)
-{ return STATUS_NOT_SUPPORTED; }
 static NTSTATUS query_thread(HANDLE h, THREADINFOCLASS cls, void *out, ULONG size, ULONG *returned)
 {
     if (cls == ThreadAmILastThread && h == NtCurrentThread() && size == sizeof(ULONG))

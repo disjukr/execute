@@ -21,14 +21,10 @@ extern unsigned process_call(unsigned,unsigned,unsigned,const WCHAR *,const WCHA
 NTSTATUS WINAPI NtReleaseSemaphore(HANDLE sem,LONG count,ULONG *previous) { return STATUS_NOT_SUPPORTED; }
 void WINAPI RtlRaiseStatus(NTSTATUS status) { __builtin_trap(); }
 
-/* No activation contexts are registered in this process profile. */
-NTSTATUS WINAPI RtlActivateActivationContext(DWORD f, struct _ACTIVATION_CONTEXT *h, ULONG_PTR *cookie) { __builtin_trap(); }
-void WINAPI RtlDeactivateActivationContext(ULONG f, ULONG_PTR cookie) { __builtin_trap(); }
 NTSTATUS WINAPI NtSetInformationProcess(HANDLE h, PROCESSINFOCLASS c, void *p, ULONG n) {
     return STATUS_NOT_IMPLEMENTED;
 }
 NTSTATUS WINAPI NtUnmapViewOfSection(HANDLE process, void *addr) { return STATUS_NOT_IMPLEMENTED; }
-void WINAPI RtlReleaseActivationContext(struct _ACTIVATION_CONTEXT *ctx) { __builtin_trap(); }
 
 /* Wine coordinates peer termination before the Workers exit. */
 extern void end_process(DWORD status) __attribute__((noreturn));
@@ -44,6 +40,3 @@ NTSTATUS WINAPI NtTerminateProcess(HANDLE process, LONG status)
 #include <assert.h>
 extern void enter_fls_callback(ULONG_PTR callback, ULONG_PTR value);
 #include "wine-fls.inc"
-
-/* No activation contexts are created in this profile. */
-void WINAPI RtlFreeThreadActivationContextStack(void) {}

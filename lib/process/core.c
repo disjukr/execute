@@ -673,6 +673,12 @@ WINE_IMPORT("RtlFlsSetValue") extern unsigned fls_set(unsigned index, uintptr_t 
 WINE_IMPORT("mapped_load_counted") extern unsigned ldr_load(uintptr_t name, unsigned chars, uintptr_t output, int system_only);
 WINE_IMPORT("mapped_query_image") extern unsigned query_mapped_image(uintptr_t address, uintptr_t output);
 WINE_IMPORT("mapped_find_procedure") extern unsigned find_procedure(uintptr_t module, uintptr_t name, unsigned length, unsigned ordinal, uintptr_t address);
+WINE_IMPORT("RtlFindActivationContextSectionString") extern unsigned actctx_find_string(unsigned,uintptr_t,unsigned,uintptr_t,uintptr_t);
+WINE_IMPORT("RtlCreateActivationContext") extern unsigned actctx_create(uintptr_t,uintptr_t);
+WINE_IMPORT("RtlGetActiveActivationContext") extern unsigned actctx_get_active(uintptr_t);
+WINE_IMPORT("RtlActivateActivationContext") extern unsigned actctx_activate(unsigned,uintptr_t,uintptr_t);
+WINE_IMPORT("RtlDeactivateActivationContext") extern void actctx_deactivate(unsigned,uintptr_t);
+WINE_IMPORT("RtlReleaseActivationContext") extern void actctx_release(uintptr_t);
 WINE_IMPORT("RtlImageNtHeader")
 extern uintptr_t rtl_image_header(uintptr_t);
 WINE_IMPORT("RtlImageDirectoryEntryToData")
@@ -1037,6 +1043,12 @@ static int step(int single_slice) {
         regs.gpr[0]=(uint32_t)guest_vsnwprintf(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
         break;
     case GET_PEB: regs.gpr[0] = current_peb(); break;
+    case ACTCTX_FIND_STRING: regs.gpr[0]=actctx_find_string(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40)); break;
+    case ACTCTX_CREATE: regs.gpr[0]=actctx_create(regs.gpr[1],regs.gpr[2]); break;
+    case ACTCTX_GET_ACTIVE: regs.gpr[0]=actctx_get_active(regs.gpr[1]); break;
+    case ACTCTX_ACTIVATE: regs.gpr[0]=actctx_activate(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
+    case ACTCTX_DEACTIVATE: actctx_deactivate(regs.gpr[1],regs.gpr[2]); break;
+    case ACTCTX_RELEASE: actctx_release(regs.gpr[1]); break;
     case RTL_IMAGE_HEADER: regs.gpr[0]=rtl_image_header(regs.gpr[1]); break;
     case RTL_IMAGE_DIRECTORY: regs.gpr[0]=rtl_image_directory(regs.gpr[1],(uint32_t)regs.gpr[2],(uint16_t)regs.gpr[8],regs.gpr[9]); break;
     case RTL_IMAGE_SECTION: regs.gpr[0]=rtl_image_section(regs.gpr[1],regs.gpr[2],(uint32_t)regs.gpr[8]); break;

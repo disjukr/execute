@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity name="Execute.ActivationFixture" version="12.34.56.78" type="win32"/>
+  <file name="attached.dll">
+    <windowClass versioned="yes">Execute.ActivationClass</windowClass>
+  </file>
+</assembly>

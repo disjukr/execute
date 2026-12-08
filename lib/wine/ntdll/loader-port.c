@@ -171,10 +171,6 @@ static NTSTATUS start_guest_tls(void)
     return status;
 }
 
-static NTSTATUS mapped_activation_context(LDR_DATA_TABLE_ENTRY *entry)
-{
-    return STATUS_NOT_SUPPORTED;
-}
 
 /* The Wine delay resolver and the linked CRT /DELAYLOAD helper share
  * Execute's dynamic load path. Keep Wine's module registration, export
@@ -529,6 +525,7 @@ NTSTATUS mapped_query_image(const void *address, MEMORY_IMAGE_INFORMATION *outpu
 NTSTATUS bind_image(WINE_MODREF *exe)
 {
     RtlEnterCriticalSection(&loader_section);
+    actctx_init();
     NTSTATUS status = fixup_imports(exe, NULL);
     RtlLeaveCriticalSection(&loader_section);
     return failed_library ? STATUS_PROCEDURE_NOT_FOUND : status;
