@@ -1,0 +1,19 @@
+LIBRARY comctl32.dll
+EXPORTS
+execute_DSA_Create @320 NONAME
+execute_DSA_GetItem @322 NONAME
+execute_DSA_GetItemPtr @323 NONAME
+execute_DSA_InsertItem @324 NONAME
+execute_DSA_DeleteItem @326 NONAME
+execute_DPA_Create @328 NONAME
+execute_DPA_Destroy @329 NONAME
+execute_DPA_Clone @331 NONAME
+execute_DPA_GetPtr @332 NONAME
+execute_DPA_InsertPtr @334 NONAME
+execute_DPA_SetPtr @335 NONAME
+execute_DPA_DeletePtr @336 NONAME
+execute_DPA_Sort @338 NONAME
+execute_DPA_Search @339 NONAME
+execute_DPA_EnumCallback @385 NONAME
+execute_DPA_DestroyCallback @386 NONAME
+execute_DSA_DestroyCallback @388 NONAME
