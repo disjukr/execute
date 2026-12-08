@@ -261,7 +261,8 @@
   box-sizing: border-box;
   border: 1px solid var(--dwm-border, #969faa);
   border-radius: var(--dwm-corners, 9px);
-  background: #f5f7fa;
+  --dwm-client-backplate: #f5f7fa;
+  background: var(--dwm-client-backplate);
   color: #17263a;
   box-shadow: 0 8px 32px #0e244547;
   font:
@@ -327,6 +328,20 @@
   border-radius: 0 0 var(--canvas-corner) var(--canvas-corner);
   touch-action: none;
   outline: none;
+}
+/* Extended glass is a CSS backplate behind the transparent guest client
+ * raster. It changes neither pixel coordinates nor opaque guest paint. */
+.execute-window[data-dwm-extension] > canvas {
+  background-color: color-mix(in srgb, var(--dwm-caption, #d7e6f9) 65%, transparent);
+  backdrop-filter: blur(12px);
+}
+.execute-window[data-dwm-extension="margins"] > canvas {
+  background-image: linear-gradient(var(--dwm-client-backplate), var(--dwm-client-backplate));
+  background-repeat: no-repeat;
+  background-position: var(--dwm-extension-left) var(--dwm-extension-top);
+  background-size:
+    max(0px, calc(100% - var(--dwm-extension-left) - var(--dwm-extension-right)))
+    max(0px, calc(100% - var(--dwm-extension-top) - var(--dwm-extension-bottom)));
 }
 .execute-window nav {
   display: flex;
@@ -599,9 +614,15 @@
   outline: none;
 }
 .execute-window:not([data-active]) {
-  background: #f1f2f4;
+  --dwm-client-backplate: #f1f2f4;
   border-color: var(--dwm-border, #b6bec6);
   box-shadow: 0 3px 12px #0e24451c;
+}
+.execute-window[data-dwm-extension] {
+  background: transparent;
+}
+.execute-window[data-dwm-extension="sheet"] {
+  border-color: transparent;
 }
 .execute-window:not([data-active]) .execute-caption {
   color: var(--dwm-text, #69737d);

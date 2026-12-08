@@ -53,6 +53,14 @@ HRESULT WINAPI DwmSetWindowAttribute(HWND hwnd, DWORD attr, LPCVOID value, DWORD
     return GuiRequest(hwnd, op, data, reply) ? S_OK : E_HANDLE;
 }
 
+/* Wine currently stubs this call. Send all four signed pixel margins to
+ * the browser compositor; no Windows host handle or native glass is used. */
+HRESULT WINAPI DwmExtendFrameIntoClientArea(HWND hwnd, const MARGINS *margins)
+{
+    if (!margins) return E_INVALIDARG;
+    return GuiRequest(hwnd, GUI_DWM_EXTEND_FRAME, 0, (unsigned *)margins) ? S_OK : E_INVALIDARG;
+}
+
 /* The browser compositor does not consume Win32 non-client messages. */
 BOOL WINAPI DwmDefWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, LRESULT *result)
 {

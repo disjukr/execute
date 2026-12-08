@@ -74,6 +74,7 @@ enum window_service {
     GUI_READ_WINDOW_STYLE = 45,
     GUI_PREPARE_WINDOW_EXSTYLE = 46,
     GUI_WRITE_WINDOW_EXSTYLE = 47,
+    GUI_DWM_EXTEND_FRAME = 50,
     GUI_SHELL_REVEAL = 55
 };
 enum {

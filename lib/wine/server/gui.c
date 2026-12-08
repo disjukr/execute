@@ -234,7 +234,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     }
     /* Frame changes target a real, top-level surface owned by this guest
      * process. The compositor applies them to the existing window element. */
-    if (op>=GUI_DWM_CAPTION_COLOR && op<=GUI_DWM_CORNER_PREFERENCE)
+    if ((op>=GUI_DWM_CAPTION_COLOR && op<=GUI_DWM_CORNER_PREFERENCE) || op==GUI_DWM_EXTEND_FRAME)
         return current && w && w->thread && w->thread->process==current->process &&
                w->desktop==display_desktop && !(w->shared->info.style.ws & WS_CHILD);
     if (!current || !w || w->thread!=current) return 0;

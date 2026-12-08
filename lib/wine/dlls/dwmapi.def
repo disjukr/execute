@@ -4,3 +4,4 @@ DwmIsCompositionEnabled
 DwmGetWindowAttribute
 DwmSetWindowAttribute
 DwmDefWindowProc
+DwmExtendFrameIntoClientArea

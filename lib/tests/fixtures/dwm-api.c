@@ -1,6 +1,12 @@
 #include <windows.h>
 #include <dwmapi.h>
 
+static HRESULT extend(HWND hwnd, int left, int right, int top, int bottom)
+{
+    const MARGINS margins = {left, right, top, bottom};
+    return DwmExtendFrameIntoClientArea(hwnd, &margins);
+}
+
 static HRESULT set(HWND hwnd, DWORD attribute, DWORD value)
 {
     return DwmSetWindowAttribute(hwnd, attribute, &value, sizeof(value));
@@ -9,7 +15,13 @@ static HRESULT set(HWND hwnd, DWORD attribute, DWORD value)
 #ifdef DWM_BROWSER
 static LRESULT CALLBACK frame_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
 {
+    static unsigned stage;
     if (message == WM_LBUTTONUP) {
+        if (++stage == 1) {
+            if (extend(hwnd, -1, 0, 0, 0) != S_OK) ExitProcess(14);
+            return 0;
+        }
+        if (extend(hwnd, 0, 0, 0, 0) != S_OK) ExitProcess(15);
         if (set(hwnd, DWMWA_CAPTION_COLOR, DWMWA_COLOR_DEFAULT) != S_OK ||
             set(hwnd, DWMWA_TEXT_COLOR, DWMWA_COLOR_DEFAULT) != S_OK ||
             set(hwnd, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE) != S_OK ||
@@ -36,7 +48,8 @@ void start(void)
         set(target, DWMWA_CAPTION_COLOR, RGB(18, 52, 86)) != S_OK ||
         set(target, DWMWA_TEXT_COLOR, RGB(254, 220, 186)) != S_OK ||
         set(target, DWMWA_BORDER_COLOR, RGB(49, 66, 83)) != S_OK ||
-        set(target, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND) != S_OK) ExitProcess(12);
+        set(target, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND) != S_OK ||
+        extend(target, 20, 6, 34, 12) != S_OK) ExitProcess(12);
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) DispatchMessageW(&msg);
     ExitProcess(13);
@@ -70,6 +83,11 @@ void start(void)
         set(live, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE) != S_OK ||
         set(live, DWMWA_WINDOW_CORNER_PREFERENCE, arg) != S_OK ||
         set(invalid, DWMWA_CAPTION_COLOR, 0) != E_HANDLE) ExitProcess(8);
+    if (extend(live, 100000, 2, 3, 4) != S_OK ||
+        extend(live, 0, -1, 0, 0) != S_OK ||
+        extend(live, 0, 0, 0, 0) != S_OK ||
+        extend(invalid, 1, 1, 1, 1) != E_INVALIDARG ||
+        DwmExtendFrameIntoClientArea(live, NULL) != E_INVALIDARG) ExitProcess(9);
     ExitProcess(42);
 }
 #endif
