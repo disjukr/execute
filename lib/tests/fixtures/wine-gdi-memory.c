@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <intrin.h>
 #include <winternl.h>
+#include <limits.h>
 
 __declspec(dllimport) LONG WINAPI NtProtectVirtualMemory(HANDLE,void **,SIZE_T *,ULONG,ULONG *);
 __declspec(dllimport) BOOL WINAPI NtGdiDeleteObjectApp(HGDIOBJ);
@@ -8,7 +9,54 @@ __declspec(dllimport) HGDIOBJ WINAPI NtGdiSelectBitmap(HDC,HGDIOBJ);
 __declspec(dllimport) HBITMAP WINAPI NtGdiCreateDIBSection(HDC,HANDLE,DWORD,const BITMAPINFO *,
                                                           UINT,UINT,ULONG,ULONG_PTR,void **);
 
+__declspec(dllimport) INT WINAPI GetDCDpiScaleValue(HDC);
+__declspec(dllimport) HBITMAP WINAPI CreateDPIScaledDIBSection(HDC,const BITMAPINFO *,UINT,
+                                                              void **,HANDLE,DWORD,DWORD);
+
 #define CHECK(test, code) do { if (!(test)) return (code); } while (0)
+
+static int test_dpi(HDC dc,HGDIOBJ stock,const unsigned char *entries,int scale)
+{
+    /* Exact pinned Wine memory DC_ATTR vis_rect, at offset 72. */
+    CHECK(entries,43);
+    const unsigned char *attr=*(const unsigned char *const *)(entries+24*LOWORD(dc)+16);
+    CHECK(attr,43);
+    const LONG *view=(const LONG *)(attr+72);
+    const LONG dx=scale==2 ? 4 : 1;
+    CHECK(view[2]==dx && view[3]==dx,43);
+    CHECK(GetDCDpiScaleValue(dc)==scale && GetDCDpiScaleValue(NULL)==1 &&
+          !GetDCDpiScaleValue((HDC)(ULONG_PTR)0x1234) && !GetDCDpiScaleValue((HDC)stock),44);
+    BITMAPINFO info={.bmiHeader={.biSize=sizeof(BITMAPINFOHEADER),.biWidth=32,
+        .biHeight=-32,.biPlanes=1,.biBitCount=32,.biCompression=BI_RGB}};
+    for (int i=0;i<2;++i) {
+        void *bits=NULL;
+        HBITMAP scaled=CreateDPIScaledDIBSection(dc,&info,DIB_RGB_COLORS,&bits,NULL,0,i);
+        CHECK(scaled && bits && GetObjectType(scaled)==OBJ_BITMAP,45);
+        const LONG edge=32*scale, last=edge*edge-1;
+        DWORD *pixels=bits;
+        CHECK(!pixels[0] && !pixels[last],46);
+        pixels[0]=0x11223344;
+        pixels[last]=0xffeeaabb;
+        HGDIOBJ previous=SelectObject(dc,scaled);
+        CHECK(previous && GetObjectType(previous)==OBJ_BITMAP &&
+              ((previous==stock)==(scale==1)),47);
+        CHECK(view[2]==edge && view[3]==edge && pixels[0]==0x11223344 &&
+              pixels[last]==0xffeeaabb,48);
+        CHECK(SelectObject(dc,previous)==scaled && GetDCDpiScaleValue(dc)==scale &&
+              view[2]==dx && view[3]==dx && NtGdiDeleteObjectApp(scaled),49);
+        info.bmiHeader.biHeight=32;
+    }
+    void *invalid=(void *)(ULONG_PTR)1;
+    CHECK(!CreateDPIScaledDIBSection((HDC)(ULONG_PTR)0x1234,&info,DIB_RGB_COLORS,
+                                    &invalid,NULL,0,0) && !invalid,50);
+    if (scale==2) {
+        info.bmiHeader.biWidth=LONG_MAX;
+        CHECK(!CreateDPIScaledDIBSection(dc,&info,DIB_RGB_COLORS,&invalid,NULL,0,0) &&
+              !invalid && __readgsdword(0x68)==ERROR_ARITHMETIC_OVERFLOW,51);
+    }
+    CHECK(DeleteDC(dc) && !GetDCDpiScaleValue(dc),52);
+    return 42;
+}
 
 int start(void)
 {
@@ -33,6 +81,7 @@ int start(void)
     HGDIOBJ stock=GetStockObject(20); /* pinned Wine DEFAULT_BITMAP */
     CHECK(stock && GetObjectType(stock)==OBJ_BITMAP && LOWORD(stock)==52,3);
     const unsigned char *entries=*(void *const *)((const char *)peb+0xf8);
+    if (mode=='s' || mode=='d') return test_dpi(dc,stock,entries,mode=='s' ? 2 : 1);
     void *table=(void *)entries;
     SIZE_T size=4096;
     ULONG old=0;
