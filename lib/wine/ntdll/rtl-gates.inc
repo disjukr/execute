@@ -98,3 +98,13 @@ RTL_GATE_RETURN(uint32_t, RtlIpv6StringToAddressA, (uintptr_t, uintptr_t, uintpt
 RTL_GATE_RETURN(uint32_t, RtlIpv6StringToAddressW, (uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
 RTL_GATE_RETURN(uint32_t, RtlIpv6StringToAddressExA, (uintptr_t, uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
 RTL_GATE_RETURN(uint32_t, RtlIpv6StringToAddressExW, (uintptr_t, uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
+
+/* Address-to-text formatting only; pointers return the terminating NUL. */
+RTL_GATE_RETURN(uintptr_t, RtlIpv4AddressToStringA, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_RETURN(uintptr_t, RtlIpv4AddressToStringW, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_RETURN(uint32_t, RtlIpv4AddressToStringExA, (uintptr_t, uint16_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
+RTL_GATE_RETURN(uint32_t, RtlIpv4AddressToStringExW, (uintptr_t, uint16_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
+RTL_GATE_RETURN(uintptr_t, RtlIpv6AddressToStringA, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_RETURN(uintptr_t, RtlIpv6AddressToStringW, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_RETURN(uint32_t, RtlIpv6AddressToStringExA, (uintptr_t, uint32_t, uint16_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40)))
+RTL_GATE_RETURN(uint32_t, RtlIpv6AddressToStringExW, (uintptr_t, uint32_t, uint16_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40)))
