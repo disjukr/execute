@@ -363,6 +363,19 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
             w->desktop!=display_desktop || (w->shared->info.style.ws & WS_CHILD)) return 0;
         return op==GUI_DCOMP_TARGET || (w->shared->info.style.ex & WS_EX_LAYERED);
     }
+    if (op==GUI_DWM_GET_CHROME) {
+        if (!current || !w || !w->thread || w->desktop!=display_desktop) return 0;
+        if (arg==DWM_CHROME_VISIBLE_BORDER) {
+            /* Child controls share their top-level client's frame metric.
+             * They do not have separate browser surfaces to query. */
+            while (w->shared->info.style.ws & WS_CHILD) {
+                w=w->parent;
+                if (!w || !w->thread) return 0;
+            }
+        } else if (arg!=DWM_CHROME_CAPTION_BUTTONS || (w->shared->info.style.ws & WS_CHILD)) return 0;
+        result[0]=w->handle;
+        return 1;
+    }
     if (op==GUI_DWM_FRAME_BOUNDS) {
         if (!current || !w || !w->thread || w->desktop!=display_desktop ||
             (w->shared->info.style.ws & WS_CHILD)) return 0;

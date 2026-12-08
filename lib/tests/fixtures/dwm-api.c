@@ -13,6 +13,29 @@ static HRESULT set(HWND hwnd, DWORD attribute, DWORD value)
 }
 
 #ifdef DWM_BROWSER
+__declspec(dllimport) int __cdecl _cputs(const char *);
+static HWND captionless, hidden;
+
+static void report_frame(HWND hwnd, char tag)
+{
+    RECT r;
+    UINT border;
+    if (DwmGetWindowAttribute(hwnd, DWMWA_CAPTION_BUTTON_BOUNDS, &r, sizeof(r)) != S_OK ||
+        DwmGetWindowAttribute(hwnd, DWMWA_VISIBLE_FRAME_BORDER_THICKNESS, &border, sizeof(border)) != S_OK)
+        ExitProcess(19);
+    const DWORD values[] = {(DWORD)r.left, (DWORD)r.top, (DWORD)r.right, (DWORD)r.bottom, border};
+    char line[48];
+    line[0] = tag;
+    line[1] = ' ';
+    for (int i = 0; i < 5; ++i) {
+        for (int j = 0; j < 8; ++j)
+            line[2 + i*9 + j] = "0123456789abcdef"[(values[i] >> (28 - 4*j)) & 15];
+        line[10 + i*9] = i == 4 ? '\n' : ' ';
+    }
+    line[47] = 0;
+    _cputs(line);
+}
+
 static LRESULT CALLBACK frame_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
 {
     static unsigned stage;
@@ -37,6 +60,14 @@ static LRESULT CALLBACK frame_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp
             if (set(hwnd, DWMWA_CAPTION_COLOR, RGB(24, 70, 100)) != S_OK ||
                 set(hwnd, DWMWA_TEXT_COLOR, RGB(250, 230, 210)) != S_OK) ExitProcess(17);
             return 0;
+        case 'J':
+            report_frame(hwnd, 'w');
+            report_frame(captionless, 'p');
+            report_frame(hidden, 'h');
+            return 0;
+        case 'B':
+            if (set(hwnd, DWMWA_BORDER_COLOR, RGB(49, 66, 83)) != S_OK) ExitProcess(20);
+            return 0;
         case 'L':
             if (set(hwnd, DWMWA_CAPTION_COLOR, DWMWA_COLOR_DEFAULT) != S_OK ||
                 set(hwnd, DWMWA_TEXT_COLOR, DWMWA_COLOR_DEFAULT) != S_OK ||
@@ -60,7 +91,11 @@ void start(void)
     HWND target = CreateWindowExW(0, cls.lpszClassName, L"Styled window",
                                   WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                                   20, 40, 240, 160, NULL, NULL, NULL, NULL);
-    if (!control || !target ||
+    captionless = CreateWindowExW(0, cls.lpszClassName, L"Captionless popup",
+                                  WS_POPUP | WS_VISIBLE, 360, 300, 80, 50, NULL, NULL, NULL, NULL);
+    hidden = CreateWindowExW(0, cls.lpszClassName, L"Hidden overlapped",
+                              WS_OVERLAPPEDWINDOW, 480, 300, 240, 160, NULL, NULL, NULL, NULL);
+    if (!control || !target || !captionless || !hidden ||
         set(target, DWMWA_CAPTION_COLOR, RGB(18, 52, 86)) != S_OK ||
         set(target, DWMWA_TEXT_COLOR, RGB(254, 220, 186)) != S_OK ||
         set(target, DWMWA_BORDER_COLOR, RGB(49, 66, 83)) != S_OK ||
@@ -128,6 +163,18 @@ void start(void)
         DwmGetWindowAttribute(live, DWMWA_CAPTION_COLOR, &setting, sizeof(setting)) != E_INVALIDARG ||
         DwmGetWindowAttribute(live, DWMWA_TEXT_COLOR, &setting, sizeof(setting)) != E_INVALIDARG ||
         setting != 0x12345678) ExitProcess(13);
+    if (DwmGetWindowAttribute(invalid, DWMWA_CAPTION_BUTTON_BOUNDS, &rect, sizeof(rect)-1) !=
+        HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) ||
+        DwmGetWindowAttribute(live, DWMWA_CAPTION_BUTTON_BOUNDS, &rect, sizeof(rect)) != S_OK ||
+        rect.left != 159 || rect.top != 1 || rect.right != 241 || rect.bottom != 35 ||
+        DwmGetWindowAttribute(live, DWMWA_VISIBLE_FRAME_BORDER_THICKNESS, &setting, sizeof(setting)) != S_OK ||
+        setting != 3) ExitProcess(14);
+    setting = 0x12345678;
+    if (DwmGetWindowAttribute(live, DWMWA_VISIBLE_FRAME_BORDER_THICKNESS, &setting, sizeof(setting)-1) != E_INVALIDARG ||
+        DwmGetWindowAttribute(invalid, DWMWA_VISIBLE_FRAME_BORDER_THICKNESS, &setting, sizeof(setting)) != E_HANDLE ||
+        setting != 0x12345678 ||
+        DwmGetWindowAttribute(invalid, DWMWA_CAPTION_BUTTON_BOUNDS, &rect, sizeof(rect)) != E_HANDLE ||
+        rect.left != 159) ExitProcess(15);
     ExitProcess(42);
 }
 #endif

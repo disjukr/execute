@@ -20,6 +20,17 @@ HRESULT WINAPI DwmIsCompositionEnabled(BOOL *enabled)
 HRESULT WINAPI DwmGetWindowAttribute(HWND hwnd, DWORD attr, PVOID value, DWORD size)
 {
     unsigned geometry[4];
+    if (attr == DWMWA_CAPTION_BUTTON_BOUNDS || attr == DWMWA_VISIBLE_FRAME_BORDER_THICKNESS) {
+        BOOL buttons = attr == DWMWA_CAPTION_BUTTON_BOUNDS;
+        if (buttons && size < sizeof(RECT)) return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+        if (!value || (!buttons && size != sizeof(UINT))) return E_INVALIDARG;
+        if (!GuiRequest(hwnd, GUI_DWM_GET_CHROME, buttons ? DWM_CHROME_CAPTION_BUTTONS : DWM_CHROME_VISIBLE_BORDER,
+                        geometry)) return E_HANDLE;
+        if (buttons)
+            *(RECT *)value = (RECT){(LONG)geometry[0], (LONG)geometry[1], (LONG)geometry[2], (LONG)geometry[3]};
+        else *(UINT *)value = geometry[0];
+        return S_OK;
+    }
     if (attr == DWMWA_USE_IMMERSIVE_DARK_MODE || attr == DWMWA_WINDOW_CORNER_PREFERENCE) {
         if (!value || size != sizeof(DWORD)) return E_INVALIDARG;
         unsigned op = attr == DWMWA_USE_IMMERSIVE_DARK_MODE ? GUI_DWM_DARK_MODE : GUI_DWM_CORNER_PREFERENCE;

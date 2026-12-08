@@ -79,6 +79,7 @@ enum window_service {
     GUI_DWM_EXTEND_FRAME = 50,
     GUI_DWM_DARK_MODE = 51,
     GUI_DWM_GET_SETTING = 52,
+    GUI_DWM_GET_CHROME = 53,
     GUI_SHELL_REVEAL = 55,
     GUI_SHELL_FOLDER_REGISTRY = 56,
     GUI_SHELL_STAT = 57,
@@ -109,6 +110,10 @@ enum window_relation {
     WINDOW_QUERY_PARENT = 16,
     WINDOW_QUERY_VISIBLE = 17,
     WINDOW_QUERY_ENABLED = 18
+};
+enum dwm_chrome_query {
+    DWM_CHROME_CAPTION_BUTTONS = 0,
+    DWM_CHROME_VISIBLE_BORDER = 1
 };
 enum {
     DCOMP_MAX_RECORDS = 16384,
