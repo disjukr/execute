@@ -14,6 +14,7 @@ static const WCHAR type[]=L"COMCTL Capsule Cohabitation";
 static unsigned follows,added,released;
 #ifdef COMCTL_COMPACT_ALPHA
 __declspec(dllimport) INT _cputs(const char *);
+static HIMAGELIST paint_small,paint_large;
 static void paint_pair(HWND hwnd,HIMAGELIST small,HIMAGELIST large,COLORREF background,const char *marker)
 {
     PAINTSTRUCT info;
@@ -52,6 +53,13 @@ static unsigned caught,delivered;
 static LRESULT CALLBACK original(HWND hwnd,UINT m,WPARAM w,LPARAM l)
 {
     if (m==WM_APP) {++follows;return 23;}
+#ifdef COMCTL_COMPACT_ALPHA
+    if (m==WM_APP+1 && w<=1 && !l) {
+        const COLORREF background=w ? RGB(255,255,255) : RGB(0,0,0);
+        paint_pair(hwnd,paint_small,paint_large,background,w?"frame-compact-white":"frame-compact-black");
+        return 39;
+    }
+#endif
 #ifdef COMCTL_NOTIFY
     if (m==WM_NOTIFY) {
         CHECK(++delivered==1 && caught==1 && l==(LPARAM)&payload && !w &&
@@ -67,6 +75,9 @@ static LRESULT CALLBACK subclass(HWND hwnd,UINT m,WPARAM w,LPARAM l,UINT_PTR id,
 {
     CHECK(id==3 && data==(DWORD_PTR)0xfacedead12345678ull,20);
     if (m==WM_APP) return DefSubclassProc(hwnd,m,w,l)+7;
+#ifdef COMCTL_COMPACT_ALPHA
+    if (m==WM_APP+1) return DefSubclassProc(hwnd,m,w,l)+7;
+#endif
 #ifdef COMCTL_NOTIFY
     if (m==WM_NOTIFY) {
         CHECK(++caught==1 && l==(LPARAM)&payload && payload.value==value,25);
@@ -144,13 +155,16 @@ void start(void)
           caught==1 && delivered==1 && payload.value==value+3 && DestroyWindow(sender),23);
 #endif
     const MSG msg={.hwnd=hwnd,.message=WM_APP};
-    CHECK(DispatchMessageW(&msg)==30 && follows==1 && RemoveWindowSubclass(hwnd,subclass,3) &&
-          DispatchMessageW(&msg)==23 && follows==2,12);
+    CHECK(DispatchMessageW(&msg)==30 && follows==1,12);
 #ifdef COMCTL_COMPACT_ALPHA
-    paint_pair(hwnd,small,large,RGB(0,0,0),"frame-compact-black");
-    paint_pair(hwnd,small,large,RGB(255,255,255),"frame-compact-white");
+    paint_small=small; paint_large=large;
+    MSG repaint={.hwnd=hwnd,.message=WM_APP+1};
+    CHECK(DispatchMessageW(&repaint)==46,66);
+    repaint.wParam=1;
+    CHECK(DispatchMessageW(&repaint)==46,67);
 #endif
-    CHECK(DestroyWindow(hwnd),17);
+    CHECK(RemoveWindowSubclass(hwnd,subclass,3) &&
+          DispatchMessageW(&msg)==23 && follows==2 && DestroyWindow(hwnd),17);
 
     const HDC dc=CreateCompatibleDC(NULL);
     const BITMAPINFO info={.bmiHeader={.biSize=sizeof(BITMAPINFOHEADER),.biWidth=1,.biHeight=-1,
