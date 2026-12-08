@@ -755,13 +755,19 @@ static int step(int single_slice) {
         if (event == KW_EV_SYSCALL && regs.rip) {
             // Wine's own NtUserCallHwnd export, not an arbitrary raw syscall.
             if (regs.rip == wine_user_call_hwnd_pc &&
-                (uint32_t)regs.gpr[0] == WINE_NTUSER_CALL_HWND_SERVICE &&
-                (uint32_t)regs.gpr[2] == WINE_NTUSER_IS_WINDOW_SELECTOR) {
+                (uint32_t)regs.gpr[0] == WINE_NTUSER_CALL_HWND_SERVICE) {
+                const uint32_t selector = regs.gpr[2];
                 uint64_t hwnd = regs.gpr[10];
-                unsigned present = hwnd && gui_request((uint32_t)hwnd,GUI_IS_WINDOW,0,0);
-                if (hwnd && !present) set_last_error(1400); /* ERROR_INVALID_WINDOW_HANDLE */
-                regs.gpr[0] = present;
-                return 0;
+                if (selector == WINE_NTUSER_IS_WINDOW_SELECTOR) {
+                    unsigned present = hwnd && gui_request((uint32_t)hwnd,GUI_IS_WINDOW,0,0);
+                    if (hwnd && !present) set_last_error(1400); /* ERROR_INVALID_WINDOW_HANDLE */
+                    regs.gpr[0] = present;
+                    return 0;
+                }
+                if (selector == EXECUTE_IS_WINDOW_IN_DESTROY_SELECTOR) {
+                    regs.gpr[0] = hwnd && gui_request((uint32_t)hwnd,GUI_IS_WINDOW_IN_DESTROY,0,0);
+                    return 0;
+                }
             }
             if (regs.rip == native_syscall_pc[NATIVE_QUERY_SYSTEM_EX]) {
                 regs.gpr[0]=query_guest_system_information_ex(regs.gpr[10],regs.gpr[2],regs.gpr[8],

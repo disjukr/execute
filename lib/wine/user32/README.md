@@ -45,11 +45,22 @@ before building the full USER32. It adds the Windows-only query against
 Wine's own live-window check; it does not introduce privileged bands.
 Keep an unpatched upstream build for parity comparisons.
 
-The AMD64 Win32u runtime bridge currently handles Wine's
-`NtUserCallHwnd(hwnd, NtUserCallHwnd_IsWindow)` selector only. It recognizes
-the pinned Wine PE export and syscall stub and checks the guest server's
-window registry, including stale handles. This does not enable arbitrary
-Windows syscall numbers or the other `NtUserCallHwnd` selectors.
+The AMD64 Win32u runtime bridge recognizes the pinned Wine PE export and
+syscall stub for Wine's `NtUserCallHwnd(hwnd, NtUserCallHwnd_IsWindow)`
+and the read-only Execute-specific selector used by `is-window-in-destroy.patch`.
+All other selectors and arbitrary Windows syscall numbers remain unsupported.
+Apply the patch alongside `get-window-band.patch` when reproducing installed
+Notepad's imports against the full Wine PE; it adds the USER32 query for the
+`api-ms-win-rtcore-ntuser-private-l1-1-0` contract.
+
+The compact USER32 marks the guest server's live window before delivering
+`WM_DESTROY` and keeps it marked and valid through `WM_NCDESTROY`. Release
+invalidates the handle and removes its state. The query neither infers state
+from message numbers nor exchanges handles with the host OS. Wine's full
+`NtUserDestroyWindow` lifecycle is not dispatched yet; when ported,
+`send_destroy_message` and `destroy_window` must use the same window state
+(including real recursive child destruction). The patch does not change
+unmodified Wine's native Unix backend.
 
 To run the dispatch regression against the actual built Wine PE in addition
 to the self-contained fixture (build the corresponding Wine NTDLL for the

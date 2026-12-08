@@ -41,5 +41,12 @@ void start(void)
     if (NtUserCallHwnd((HWND)(UINT_PTR)foreign,selector) != TRUE || GetLastError() != 123) ExitProcess(6);
     if (NtUserCallHwnd((HWND)(UINT_PTR)destroyed,selector) || GetLastError() != ERROR_INVALID_WINDOW_HANDLE)
         ExitProcess(3);
+    SetLastError(123);
+    const unsigned in_destroy = EXECUTE_IS_WINDOW_IN_DESTROY_SELECTOR;
+    if (NtUserCallHwnd(NULL,in_destroy) ||
+        NtUserCallHwnd((HWND)(UINT_PTR)live,in_destroy) ||
+        NtUserCallHwnd((HWND)(UINT_PTR)foreign,in_destroy) != TRUE ||
+        NtUserCallHwnd((HWND)(UINT_PTR)destroyed,in_destroy) || GetLastError() != 123)
+        ExitProcess(8);
     ExitProcess(42);
 }

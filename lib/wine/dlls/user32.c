@@ -33,6 +33,11 @@ BOOL WINAPI GetWindowBand(HWND hwnd,DWORD *band)
     return TRUE;
 }
 
+BOOL WINAPI IsWindowInDestroy(HWND hwnd)
+{
+    return hwnd && GuiRequest(hwnd,GUI_IS_WINDOW_IN_DESTROY,0,NULL);
+}
+
 int WINAPI GetSystemMetrics(int index)
 {
     switch (index) {
@@ -337,7 +342,8 @@ BOOL WINAPI DestroyWindow(HWND hwnd)
 {
     HDC dc=DisplayWindowDC(hwnd);
     WNDPROC proc=window_procedure(hwnd);
-    if (!dc || !proc) return FALSE;
+    if (!dc || !proc || !GuiRequest(hwnd,GUI_BEGIN_WINDOW_DESTROY,0,NULL)) return FALSE;
+    /* Keep the HWND valid and marked throughout both destruction callbacks. */
     HMENU menu=DisplayFreeDC(dc);
     proc(hwnd,WM_DESTROY,0,0);
     proc(hwnd,WM_NCDESTROY,0,0);

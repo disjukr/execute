@@ -1,0 +1,31 @@
+diff --git a/dlls/user32/user32.spec b/dlls/user32/user32.spec
+index 241b400..8ac744f 100644
+--- a/dlls/user32/user32.spec
++++ b/dlls/user32/user32.spec
+@@ -804,7 +804,7 @@
+ @ stdcall IsWindow(long)
+ @ stdcall IsWindowArranged(long)
+ @ stdcall IsWindowEnabled(long)
+-# @ stub IsWindowInDestroy
++@ stdcall IsWindowInDestroy(long)
+ @ stdcall IsWindowRedirectedForPrint(long)
+ @ stdcall IsWindowUnicode(long)
+ @ stdcall IsWindowVisible(long)
+diff --git a/dlls/user32/win.c b/dlls/user32/win.c
+index bcf88ee..a2d2e19 100644
+--- a/dlls/user32/win.c
++++ b/dlls/user32/win.c
+@@ -1221,6 +1221,13 @@ BOOL WINAPI IsWindowVisible( HWND hwnd )
+ }
+
+
++/* This selector belongs to Execute's PE-only guest. It is not a native
++ * Windows syscall or a selector provided by upstream Wine. */
++BOOL WINAPI IsWindowInDestroy( HWND hwnd )
++{
++    return (BOOL)NtUserCallHwnd( hwnd, 0x45584501 );
++}
++
+ /***********************************************************************
+  *		IsWindowArranged (USER32.@)
+  */

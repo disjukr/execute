@@ -5,6 +5,7 @@ CreateWindowExW
 GetFocus
 GetSystemMetrics
 GetWindowBand
+IsWindowInDestroy
 GetMessageW
 DispatchMessageW
 DispatchMessageA
