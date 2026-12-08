@@ -563,3 +563,30 @@ HRESULT WINAPI SHGetKnownFolderIDList(REFKNOWNFOLDERID folder_id, DWORD flags,
     *output=shell_item_path_pidl_ex(path,TRUE,TRUE);
     return *output ? S_OK : E_OUTOFMEMORY;
 }
+
+/* Follow Wine shellpath.c's known-folder PIDL -> Shell item composition,
+ * preserving the verified compact provider's exact filesystem ancestry.
+ * Keep DONT_VERIFY as a lookup of configured identity, not existence. */
+HRESULT WINAPI SHGetKnownFolderItem(REFKNOWNFOLDERID folder_id, KNOWN_FOLDER_FLAG flags,
+                                     HANDLE token, REFIID id, void **output)
+{
+    if (!output) return E_INVALIDARG;
+    *output=NULL;
+    if (!folder_id || !id) return E_INVALIDARG;
+    if (!shell_item_supports_iid(id)) return E_NOINTERFACE;
+
+    PIDLIST_ABSOLUTE pidl=NULL;
+    HRESULT status=SHGetKnownFolderIDList(folder_id,(DWORD)flags,token,&pidl);
+    if (FAILED(status)) return status;
+    WCHAR path[MAX_PATH];
+    BOOL directory;
+    if (!shell_pidl_path(pidl,path,&directory) || !shell_absolute_path(path) || !directory) {
+        /* A virtual identity cannot be substituted with a physical folder.
+         * The existing compact item provider is filesystem-only. */
+        status=E_NOTIMPL;
+    } else {
+        status=shell_item_make_with_absolute_id(path,TRUE,pidl,id,output);
+    }
+    shell_item_task_free(pidl);
+    return status;
+}

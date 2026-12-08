@@ -149,7 +149,9 @@ const pidlRegistry: ExecuteRegistry = {
   },
 };
 if (mode === "known-folder-pidl") files.stat = async path => {
+  const denied=path===publicFolder && verified.includes(path);
   verified.push(path);
+  if (denied) throw Error("Permission denied");
   if (path==="C:\\windows" || path===publicFolder) return {kind:"directory"};
   throw Error("Unexpected folder PIDL path");
 };
