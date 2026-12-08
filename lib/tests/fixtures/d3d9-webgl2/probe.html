@@ -21,10 +21,11 @@ window.sample=(fx,fy,sibling=false)=>{
 const mode=new URL(location.href).searchParams.get("index32");
 const stripMode=new URL(location.href).searchParams.get("strip");
 const scissorMode=new URL(location.href).searchParams.get("scissor");
-const scissorEnabled=scissorMode==="on";
+const viewportMode=new URL(location.href).searchParams.get("viewport"), viewportEnabled=viewportMode==="on";
+const scissorEnabled=viewportEnabled || scissorMode==="on";
 const stripEnabled=scissorEnabled || stripMode==="on" || stripMode==="wide", wideEnabled=mode==="on" || stripMode==="wide";
-const shortMode=mode || stripMode || scissorMode;
-const pixelInfo=window.info={phase:"loading",trace:[],serials:[],mode,stripMode,scissorMode};
+const shortMode=mode || stripMode || scissorMode || viewportMode;
+const pixelInfo=window.info={phase:"loading",trace:[],serials:[],mode,stripMode,scissorMode,viewportMode};
 const vertexBuffers=new Map(), indexBuffers=new Map();
 const replyStatus={ "invalid-input":0xc000000d,"invalid-resource":0xc0000008,"device-lost":0xc0000008,
   unsupported:0xc00000bb };
@@ -119,9 +120,9 @@ window.verifyRetainedBackend=async()=>{
     firstClient.close(); secondClient.close();
   }
 };
-window.verifyScissorIsolation=async()=>{
+window.verifyScissorIsolation=async(verifyViewport=false)=>{
   const shape={width:11,height:7,format:"rgba8unorm"};
-  const retained=new Worker("/legacy-renderer.js?scissor=1",{type:"module"});
+  const retained=new Worker("/legacy-renderer.js?"+(verifyViewport ? "viewport=1" : "scissor=1"),{type:"module"});
   const local=await connectGraphicsRenderer(retained);
   try {
     const renderer=await local.createDevice({backend:"webgl2",canvas:new OffscreenCanvas(11,7)});
@@ -132,9 +133,16 @@ window.verifyScissorIsolation=async()=>{
       throw Error("Scissor renderer accepted "+code);
     };
     await renderer.legacy9Clear(scissored,0x00ff0000);
-    await renderer.legacy9Scissor(scissored,rect);
-    await bad(()=>renderer.legacy9Scissor(scissored,{...rect,top:-0x80000001}),"invalid-input");
-    await bad(()=>renderer.legacy9Scissor(scissored,{...rect,enabled:1}),"invalid-input");
+    const viewport={x:2,y:1,width:6,height:4};
+    if (verifyViewport) {
+      await renderer.legacy9Viewport(scissored,viewport);
+      await bad(()=>renderer.legacy9Viewport(scissored,{...viewport,width:10}),"invalid-input");
+      await bad(()=>renderer.legacy9Viewport(scissored,{...viewport,y:NaN}),"invalid-input");
+    } else {
+      await renderer.legacy9Scissor(scissored,rect);
+      await bad(()=>renderer.legacy9Scissor(scissored,{...rect,top:-0x80000001}),"invalid-input");
+      await bad(()=>renderer.legacy9Scissor(scissored,{...rect,enabled:1}),"invalid-input");
+    }
     await renderer.legacy9Clear(scissored,0x000000ff);
     const clear=await renderer.legacy9Clear(other,0x00ffff00);
     const blit=await renderer.copyTexture2D(scissored,copy,{x:0,y:0,width:11,height:7},{x:0,y:0});
@@ -148,11 +156,12 @@ window.verifyScissorIsolation=async()=>{
     }
     const result={other:await samples(other,clear),copy:await samples(copy,blit)};
     await renderer.destroyTexture(scissored);
-    await bad(()=>renderer.legacy9Scissor(scissored,rect),"invalid-resource");
+    if (verifyViewport) await bad(()=>renderer.legacy9Viewport(scissored,viewport),"invalid-resource");
+    else await bad(()=>renderer.legacy9Scissor(scissored,rect),"invalid-resource");
     return result;
   } finally { local.close(); }
 };
-async function transfer({legacy9,command,resource,width,height,color,bytes,publishLegacy9,commitLegacy9Reset,vertexToken,indexToken,range,scissor,commitLegacy9BufferUpload}) {
+async function transfer({legacy9,command,resource,width,height,color,bytes,publishLegacy9,commitLegacy9Reset,vertexToken,indexToken,range,scissor,viewport,commitLegacy9BufferUpload}) {
   if (legacy9!==true) throw Error("Unexpected fixture family");
   pixelInfo.trace.push(command);
   try {
@@ -162,13 +171,14 @@ async function transfer({legacy9,command,resource,width,height,color,bytes,publi
       if (wideEnabled) workerURL.searchParams.set("index32","1");
       if (stripEnabled) workerURL.searchParams.set("strip","1");
       if (scissorEnabled) workerURL.searchParams.set("scissor","1");
+      if (viewportEnabled) workerURL.searchParams.set("viewport","1");
       worker=new Worker(workerURL,{type:"module"});
       client=await connectGraphicsRenderer(worker);
       device=await client.createDevice({backend:"webgl2",canvas:new OffscreenCanvas(width,height)});
       if (device.backend!=="webgl2" || device.presentTextureFormat!=="rgba8unorm" || !device.legacy9Draw)
         throw Error("D3D9 renderer capability not attested");
       if (!!device.createImmutableIndexBuffer32!==wideEnabled || !!device.legacy9DrawIndexedStrip!==stripEnabled ||
-          !!device.legacy9Scissor!==scissorEnabled)
+          !!device.legacy9Scissor!==scissorEnabled || !!device.legacy9Viewport!==viewportEnabled)
         throw Error("Incorrect opt-in index capability");
       device.lost.then(()=>{lost=true;});
       target=await device.createTexture2D({width,height,format:"rgba8unorm"});
@@ -214,13 +224,14 @@ async function transfer({legacy9,command,resource,width,height,color,bytes,publi
         await device.destroyTexture(prior);
         for (const buffer of retiredVertices) await device.destroyVertexBuffer(buffer);
         for (const buffer of retiredIndices) await device.destroyIndexBuffer(buffer);
-        await pause(scissorMode ? "scissor-reset-committed" : stripMode ? "strip-reset-committed" : mode ? "index32-reset-committed" :
+        await pause(viewportMode ? "viewport-reset-committed" : scissorMode ? "scissor-reset-committed" : stripMode ? "strip-reset-committed" : mode ? "index32-reset-committed" :
           ["reset-committed","vertex-reset-committed","index-reset-committed"][resets-2]);
         return token;
       } finally {
         if (!accepted && !lost) await device.destroyTexture(prepared);
       }
     }
+    if (command===17 && !width) return device.legacy9Viewport ? 0 : 0xc00000bb;
     if (command===16 && !width) return device.legacy9Scissor ? 0 : 0xc00000bb;
     if (command===15 && !width) return device.legacy9DrawIndexedStrip ? 0 : 0xc00000bb;
     if (command===14 && !width) return device.createImmutableIndexBuffer32 ? 0 : 0xc00000bb;
@@ -244,7 +255,10 @@ async function transfer({legacy9,command,resource,width,height,color,bytes,publi
       return id;
     }
     let serial;
-    if (command===16) {
+    if (command===17) {
+      if (!device.legacy9Viewport || bytes!==undefined) return 0xc00000bb;
+      serial=await device.legacy9Viewport(target,viewport);
+    } else if (command===16) {
       if (!device.legacy9Scissor || bytes!==undefined) return 0xc00000bb;
       serial=await device.legacy9Scissor(target,scissor);
     } else if (command===2) serial=await device.legacy9Clear(target,color);
@@ -270,7 +284,9 @@ async function transfer({legacy9,command,resource,width,height,color,bytes,publi
         pixelInfo.frames??=[];
         pixelInfo.frames.push([bitmap.width,bitmap.height]);
       } finally { bitmap.close(); }
-      await pause((scissorMode ? (scissorEnabled ?
+      await pause((viewportMode ? (viewportEnabled ?
+        ["viewport-list","viewport-clear-strip","viewport-after-reset"] : ["viewport-unavailable"]) :
+        scissorMode ? (scissorEnabled ?
         ["scissor-list","scissor-strip","scissor-clear","scissor-after-reset"] : ["scissor-unavailable"]) :
         stripMode ? ["strip-first"] : mode ? ["index32-first","index32-second"] :
         ["blue","triangle","old-after-reset","new-after-reset","vertex-reuse","vertex-update","index-first","index-replaced"])[frame++]);
@@ -305,11 +321,12 @@ try {
   });
   if (pixelInfo.unassociated!==42) throw Error("Another test provider acquired D3D9 without opting in");
   pixelInfo.exit=await runProcessGroup(module,files,exe,()=>{},{
-    baseURL,display,commandLine:scissorEnabled ? "c" : scissorMode ? "d" : stripMode==="wide" ? "S" : stripMode==="on" ? "s" : stripMode ? "t" :
+    baseURL,display,commandLine:viewportEnabled ? "v" : viewportMode ? "V" : scissorEnabled ? "c" : scissorMode ? "d" : stripMode==="wide" ? "S" : stripMode==="on" ? "s" : stripMode ? "t" :
       mode==="on" ? "w" : mode ? "?" : "+",testD3D9Fixture:true,
     testD3D9Index32Fixture:wideEnabled || mode==="nocap",
     testD3D9IndexStripFixture:stripEnabled || stripMode==="nocap",
     testD3D9ScissorFixture:scissorEnabled || scissorMode==="nocap",
+    testD3D9ViewportFixture:viewportEnabled || viewportMode==="nocap",
     onShellEvent(event,send) {
       if (event.kind!=="surfaceOpen") return;
       windows.set(event.title,{...event,send});

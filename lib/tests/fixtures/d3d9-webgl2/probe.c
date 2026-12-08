@@ -257,6 +257,101 @@ static void scissor_probe(IDirect3DDevice9 *dev,HWND hwnd,HWND sibling,D3DPRESEN
     require(IDirect3DDevice9_Release(dev)==0,375);
     ExitProcess(42);
 }
+static BOOL viewport_matches(const D3DVIEWPORT9 *a,const D3DVIEWPORT9 *b)
+{
+    return a->X==b->X && a->Y==b->Y && a->Width==b->Width && a->Height==b->Height &&
+        a->MinZ==b->MinZ && a->MaxZ==b->MaxZ;
+}
+static void viewport_probe(IDirect3DDevice9 *dev,HWND hwnd,HWND sibling,D3DPRESENT_PARAMETERS pp,BOOL enabled)
+{
+    const D3DVIEWPORT9 full={0,0,11,7,0,1}, clip={4,1,4,4,0,1}, reset={0,0,19,13,0,1};
+    struct request { UINT command,resource,width,height,color,bytes; UINT64 address; };
+    const struct request protect={17,1,16,0,0,16,1};
+    D3DVIEWPORT9 result={1,2,3,4,0,1};
+    if (!enabled) {
+        require(IDirect3DDevice9_GetViewport(dev,&result)==D3DERR_NOTAVAILABLE && result.X==1,380);
+        require(IDirect3DDevice9_SetViewport(dev,&clip)==D3DERR_NOTAVAILABLE,381);
+        require(GuiRequest(hwnd,0xffff0101u,3,&protect)==0xc00000bb,382);
+        require(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0x000000ff,1,0)==S_OK &&
+                IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)==S_OK,383);
+        require(IDirect3DDevice9_Release(dev)==0,384);
+        ExitProcess(42);
+    }
+    require(IDirect3DDevice9_SetViewport(dev,NULL)==D3DERR_INVALIDCALL &&
+            IDirect3DDevice9_GetViewport(dev,NULL)==D3DERR_INVALIDCALL,385);
+    require(IDirect3DDevice9_GetViewport(dev,&result)==S_OK && viewport_matches(&result,&full),386);
+    const D3DVIEWPORT9 zero={4,1,0,4,0,1}, unrepresentable={UINT_MAX,0,1,7,0,1},
+        outside={4,1,8,4,0,1}, depth={4,1,4,4,0.25f,0.75f};
+    require(IDirect3DDevice9_SetViewport(dev,&zero)==D3DERR_INVALIDCALL &&
+            IDirect3DDevice9_SetViewport(dev,&unrepresentable)==D3DERR_INVALIDCALL &&
+            IDirect3DDevice9_SetViewport(dev,&outside)==D3DERR_INVALIDCALL &&
+            IDirect3DDevice9_SetViewport(dev,&depth)==D3DERR_NOTAVAILABLE,387);
+    require(GuiRequest(sibling,0xffff0101u,3,&protect)==0xc0000008,388);
+    require(GuiRequest(hwnd,0xffff0101u,3,&protect)==0xc0000005,389);
+    const UINT out_of_bounds[]={UINT_MAX-1u,1,8,4};
+    const struct request invalid={17,1,16,0,0,16,(UINT64)(UINT_PTR)out_of_bounds};
+    require(GuiRequest(hwnd,0xffff0101u,3,&invalid)==0xc000000d,390);
+    require(IDirect3DDevice9_GetViewport(dev,&result)==S_OK && viewport_matches(&result,&full),391);
+    const DWORD fvf=D3DFVF_XYZRHW|D3DFVF_DIFFUSE;
+    IDirect3DVertexBuffer9 *vertices=NULL;
+    IDirect3DIndexBuffer9 *indices=NULL;
+    void *data=NULL;
+    struct vertex { float x,y,z,rhw; D3DCOLOR color; };
+    const struct vertex shape[]={
+        {0,0,0,1,0x0018e1ec},{10,0,0,1,0x0018e1ec},{0,6,0,1,0x0018e1ec},{10,6,0,1,0x0018e1ec},
+    };
+    require(IDirect3DDevice9_CreateVertexBuffer(dev,sizeof(shape),D3DUSAGE_WRITEONLY,fvf,D3DPOOL_DEFAULT,&vertices,NULL)==S_OK &&
+            IDirect3DVertexBuffer9_Lock(vertices,0,0,&data,0)==S_OK,392);
+    for (UINT i=0;i<4;++i) ((struct vertex *)data)[i]=shape[i];
+    require(IDirect3DVertexBuffer9_Unlock(vertices)==S_OK &&
+            IDirect3DDevice9_SetStreamSource(dev,0,vertices,0,20)==S_OK,393);
+    require(IDirect3DDevice9_CreateIndexBuffer(dev,8,D3DUSAGE_WRITEONLY,D3DFMT_INDEX16,D3DPOOL_DEFAULT,&indices,NULL)==S_OK &&
+            IDirect3DIndexBuffer9_Lock(indices,0,0,&data,0)==S_OK,394);
+    for (WORD i=0;i<4;++i) ((WORD *)data)[i]=i;
+    require(IDirect3DIndexBuffer9_Unlock(indices)==S_OK && IDirect3DDevice9_SetIndices(dev,indices)==S_OK,395);
+    require(IDirect3DDevice9_SetFVF(dev,fvf)==S_OK && IDirect3DDevice9_SetRenderState(dev,D3DRS_CULLMODE,D3DCULL_NONE)==S_OK,396);
+    require(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0x00ff0000,1,0)==S_OK &&
+            IDirect3DDevice9_SetViewport(dev,&clip)==S_OK &&
+            IDirect3DDevice9_GetViewport(dev,&result)==S_OK && viewport_matches(&result,&clip),397);
+    require(IDirect3DDevice9_BeginScene(dev)==S_OK &&
+            IDirect3DDevice9_DrawIndexedPrimitive(dev,D3DPT_TRIANGLELIST,0,0,3,0,1)==S_OK &&
+            IDirect3DDevice9_EndScene(dev)==S_OK && IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)==S_OK,398);
+
+    const RECT blue_rect={6,0,10,3}, strip_rect={4,3,6,7};
+    require(IDirect3DDevice9_SetViewport(dev,&full)==S_OK &&
+            IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0x00ff0000,1,0)==S_OK &&
+            IDirect3DDevice9_SetViewport(dev,&clip)==S_OK,399);
+    require(IDirect3DDevice9_SetScissorRect(dev,&blue_rect)==S_OK &&
+            IDirect3DDevice9_SetRenderState(dev,D3DRS_SCISSORTESTENABLE,TRUE)==S_OK &&
+            IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0x000000ff,1,0)==S_OK &&
+            IDirect3DDevice9_SetScissorRect(dev,&strip_rect)==S_OK,400);
+    require(IDirect3DDevice9_BeginScene(dev)==S_OK &&
+            IDirect3DDevice9_DrawIndexedPrimitive(dev,D3DPT_TRIANGLESTRIP,0,0,4,0,2)==S_OK &&
+            IDirect3DDevice9_EndScene(dev)==S_OK && IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)==S_OK,401);
+    // Browser dispatches genuine WM_SIZE (not a device Reset). Existing
+    // backbuffer dimensions and current viewport are retained until Reset.
+    MSG msg;
+    while (!resized) {
+        require(GetMessageW(&msg,NULL,0,0)>0,402);
+        DispatchMessageW(&msg);
+    }
+    RECT client;
+    require(GetClientRect(hwnd,&client) && client.right==19 && client.bottom==13 &&
+            IDirect3DDevice9_GetViewport(dev,&result)==S_OK && viewport_matches(&result,&clip),403);
+    require(IDirect3DDevice9_SetViewport(dev,&reset)==D3DERR_INVALIDCALL &&
+            IDirect3DDevice9_Reset(dev,&pp)==D3DERR_INVALIDCALL &&
+            IDirect3DDevice9_GetViewport(dev,&result)==S_OK && viewport_matches(&result,&clip),404);
+    require(IDirect3DVertexBuffer9_Release(vertices)==0 && IDirect3DIndexBuffer9_Release(indices)==0,405);
+    pp.BackBufferWidth=pp.BackBufferHeight=0;
+    require(IDirect3DDevice9_Reset(dev,&pp)==S_OK && pp.BackBufferWidth==19 && pp.BackBufferHeight==13 &&
+            IDirect3DDevice9_GetViewport(dev,&result)==S_OK && viewport_matches(&result,&reset),406);
+    require(GuiRequest(hwnd,0xffff0101u,3,&protect)==0xc0000008,407);
+    require(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0x0018e1ec,1,0)==S_OK &&
+            IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)==S_OK,408);
+    require(IDirect3DDevice9_SetViewport(dev,&clip)==D3DERR_DEVICELOST &&
+            IDirect3DDevice9_Release(dev)==0,409);
+    ExitProcess(42);
+}
 void start(void)
 {
     if (GetCommandLineW()[0]=='#') {
@@ -286,6 +381,7 @@ void start(void)
     require(IDirect3D9_Release(d3d)==1,59);
     if (GetCommandLineW()[0]=='w') wide_probe(dev,hwnd,sibling,pp);
     const WCHAR mode=GetCommandLineW()[0];
+    if (mode=='v' || mode=='V') viewport_probe(dev,hwnd,sibling,pp,mode=='v');
     if (mode=='c' || mode=='d') scissor_probe(dev,hwnd,sibling,pp,mode=='c');
     if (mode=='s' || mode=='S' || mode=='t') strip_probe(dev,hwnd,sibling,pp,mode);
     if (GetCommandLineW()[0]=='?') {

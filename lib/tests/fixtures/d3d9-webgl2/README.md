@@ -187,3 +187,34 @@ pointer/target and disabled/no-capability cases, rollback on rejected Reset,
 and a larger successfully Reset backbuffer painted without scissor. A
 second real renderer checks same-context target isolation, copy, and typed
 and retired-identity failures. No CPU readback is part of presentation.
+
+### Opt-in viewport state
+
+Run `check.mjs BUILD --viewport`, `--viewport-disabled`, and
+`--viewport-no-capability`. SDK `SetViewport` and `GetViewport` use the
+exact `D3DVIEWPORT9` ABI. This color-only XYZRHW profile accepts only
+positive, target-contained integer rectangles and the default depth range
+[0, 1]. Other depth ranges return NOTAVAILABLE, not success without a
+depth path. The viewport defaults to the whole backbuffer, survives an
+HWND resize unchanged, and is reset to the dimensions of the newly
+committed backbuffer. A rejected Reset preserves the current state.
+
+Private v3 opcode 17 separately queries the owning renderer with zero
+width or commits a protected, exact 16-byte LE unsigned {x,y,width,height}
+state. The server attests the live HWND/backbuffer before copying guest
+bytes, rejects out-of-bounds/zero/overflow rectangles, and forwards only
+normalized values. The Worker validates them for the real texture again.
+WebGL uses the scoped viewport with a matching inverse XYZRHW mapping
+(pinned Wine `wined3d/glsl_shader.c`), so pretransformed vertices stay
+at their original target pixels instead of moving or scaling. Clear obeys
+the intersection with an enabled scissor (pinned Wine D3D9
+`tests/visual.c`); Present, generic copy and other texture targets are
+not clipped by stored viewport. No public feature or new default route.
+
+The AMD64 fixture draws true indexed triangles and a strip on the real
+HWND. Off-center sample sites distinguish clipping from an incorrectly
+rescaled/translated triangle and distinguish viewport+scissor intersection
+from either clip alone. It also exercises real WM_SIZE followed by
+rejected and successful Reset, loss retaining the committed window
+frame, invalid owner/guest span, and same-context isolation across
+several textures. No CPU readback is part of rendering or presentation.
