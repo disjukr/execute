@@ -1,0 +1,3 @@
+LIBRARY comctl32.dll
+EXPORTS
+execute_Str_SetPtrW @236 NONAME
