@@ -31,6 +31,7 @@
     "test": "node build.js ../build/windows-tests --with-tests && node tests/check.mjs ../build/windows-tests",
     "prepack": "node build.js dist",
     "test:desktop": "node tests/desktop.mjs",
+    "test:directory-watch": "node --test tests/directory-watches.mjs && node tests/directory-watch-browser.mjs",
     "check": "tsc --noEmit -p tsconfig.json"
   },
   "devDependencies": {

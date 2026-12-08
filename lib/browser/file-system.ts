@@ -19,6 +19,17 @@ export interface ExecuteFileStat {
   driveType?: "removable" | "fixed" | "network" | "optical" | "ramdisk";
 }
 
+/** A provider may emit rescan instead of an incomplete or ambiguous delta. */
+export type ExecuteDirectoryWatchEvent =
+  | { kind: "rescan" }
+  | { kind: "added" | "removed" | "changed"; path: string; entryKind?: "file" | "directory" }
+  | { kind: "renamed"; from: string; to: string; entryKind?: "file" | "directory" };
+
+export interface ExecuteDirectoryWatchOptions {
+  signal: AbortSignal;
+  recursive?: true;
+}
+
 export interface ExecuteFileSystem {
   /** Inspect an absolute guest Windows path. Return undefined if absent.
    * With driveType, the requested path is a drive root; omit the field when
@@ -30,6 +41,13 @@ export interface ExecuteFileSystem {
   ): FileContents | undefined | Promise<FileContents | undefined>;
   /** Replace the entire file. Resolve after the new contents are available to readers. */
   writeFile?(path: string, contents: Uint8Array): void | Promise<void>;
+  /** Watch a guest directory. Resolve only once the watch and its initial
+   * baseline are installed; reject rather than advertising a partial recursive
+   * watch. Paths in events are absolute guest Windows paths. Only report
+   * renamed when both endpoints are known from the provider. Stop on abort
+   * or iterator return. */
+  watchDirectory?(absolutePath: string, options: ExecuteDirectoryWatchOptions):
+    Promise<AsyncIterable<ExecuteDirectoryWatchEvent>>;
   /** Reveal the existing items in this workspace's file pane. Return true only
    * after actually opening the folder and selecting the requested items.
    * Never launch a native host file manager to fulfill this request. */

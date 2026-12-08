@@ -33,6 +33,8 @@ export type { ExecuteRegistry, RegistryHive, RegistryKey, RegistryValue } from "
 export {
   memoryFileSystem,
   type ExecuteFileSystem,
+  type ExecuteDirectoryWatchEvent,
+  type ExecuteDirectoryWatchOptions,
   type ExecuteFileReveal,
   type ExecuteFileStat,
   type FileContents,
