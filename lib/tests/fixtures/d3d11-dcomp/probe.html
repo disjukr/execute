@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Execute public D3D11 DComp texture contract</title>
+<link rel="stylesheet" href="./style.css">
+<main class="execute-workarea" id="workarea" style="height:400px"></main>
+<pre id="stdout"></pre><output id="status">Running</output>
+<script type="module">
+import {runProcessGroup} from "./process-group.js";
+const status = document.querySelector("#status");
+const baseURL = new URL("./assets/",location.href);
+const executable = "C:\\d3d11-dcomp-probe.exe";
+async function read(url, optional=false) {
+  const response = await fetch(url);
+  if (optional && response.status === 404) return;
+  if (!response.ok) throw new Error("Missing " + url);
+  return new Uint8Array(await response.arrayBuffer());
+}
+try {
+  const [module, bytes, ...deps] = await Promise.all([
+    WebAssembly.compileStreaming(fetch(new URL("process.wasm",baseURL))),
+    read("./d3d11-dcomp-probe.exe"),
+    ...["kernelbase.dll","user32.dll","gdi32.dll","dwmapi.dll","dcomp.dll","d3d11.dll","dxgi.dll","wined3d.dll"].map(async name => [
+      name, await read(new URL(name,baseURL),["d3d11.dll","dxgi.dll","wined3d.dll"].includes(name)),
+    ]),
+  ]);
+  const code = await runProcessGroup(module,{[executable]:bytes,...Object.fromEntries(deps.filter(([,value])=>value))},
+    executable, chunk => document.querySelector("#stdout").append(new TextDecoder().decode(chunk)),
+    {baseURL,display:document.querySelector("#workarea")});
+  status.textContent = "Exit code " + code;
+} catch (error) {
+  status.textContent = String(error);
+}
+</script>
