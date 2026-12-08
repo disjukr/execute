@@ -60,7 +60,7 @@ static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
 enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_CREATE_MUTANT, NATIVE_RELEASE_MUTANT, NATIVE_OPEN_SEMAPHORE, NATIVE_CREATE_SEMAPHORE, NATIVE_RELEASE_SEMAPHORE, NATIVE_UPDATE_WNF, NATIVE_QUERY_SYSTEM_EX, NATIVE_SET_VALUE_KEY, NATIVE_QUERY_OBJECT, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
-enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_REGISTER_WINDOW_MESSAGE, WINE_GET_CLIPBOARD_FORMAT_NAME, WINE_GET_PROCESS_DPI_CONTEXT, WINE_GET_CLASS_NAME, WINE_GET_FOREGROUND_WINDOW, WINE_GET_THREAD_STATE, WINE_GET_WINDOW_TEXT, WINE_MESSAGE_CALL, WINE_WIN32U_COUNT };
+enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_REGISTER_WINDOW_MESSAGE, WINE_GET_CLIPBOARD_FORMAT_NAME, WINE_GET_PROCESS_DPI_CONTEXT, WINE_GET_CLASS_NAME, WINE_GET_FOREGROUND_WINDOW, WINE_GET_THREAD_STATE, WINE_GET_WINDOW_TEXT, WINE_MESSAGE_CALL, WINE_GET_WINDOW_ANCESTOR, WINE_WIN32U_COUNT };
 static uint64_t wine_win32u_pc[WINE_WIN32U_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
@@ -1257,6 +1257,11 @@ static int step(int single_slice) {
                     regs.gpr[0] = present;
                     return 0;
                 }
+                if (selector==WINE_GET_LAST_ACTIVE_POPUP_SELECTOR) {
+                    const uint32_t popup=window_query(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_LAST_ACTIVE_POPUP);
+                    regs.gpr[0]=popup ? popup : hwnd;
+                    return 0;
+                }
                 if (selector==WINE_GET_WINDOW_TEXT_LENGTH_SELECTOR) {
                     regs.gpr[0]=read_window_caption(hwnd,0,0);
                     return 0;
@@ -1370,6 +1375,13 @@ static int step(int single_slice) {
                 (uint32_t)regs.gpr[0]==WINE_GET_WINDOW_TEXT_SERVICE) {
                 const int32_t count=regs.gpr[8];
                 regs.gpr[0]=count>0 ? read_window_caption(regs.gpr[10],regs.gpr[2],count) : 0;
+                return 0;
+            }
+            if (regs.rip == wine_win32u_pc[WINE_GET_WINDOW_ANCESTOR] &&
+                (uint32_t)regs.gpr[0]==WINE_GET_WINDOW_ANCESTOR_SERVICE) {
+                const unsigned type=regs.gpr[2];
+                regs.gpr[0]=type>=1 && type<=3 ? window_query(regs.gpr[10],GUI_QUERY_WINDOW_RELATION,
+                    WINDOW_QUERY_ANCESTOR_PARENT+type-1) : 0;
                 return 0;
             }
             if (regs.rip == wine_win32u_pc[WINE_MESSAGE_CALL] &&

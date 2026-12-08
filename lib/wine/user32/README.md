@@ -152,3 +152,10 @@ thread’s HWNDs. It does not intercept unrelated messages or support
 generic send/notify/callback dispatch or accessibility name-change
 notifications. Compact USER32 handles its own ANSI/Wide message
 marshalling independently.
+
+Compact and pinned Wine window ancestry distinguishes physical parent,
+root by parent, and root by Wine's parent-or-owner chain. The guest desktop
+has its own typed USER handle but no owning application thread or surface.
+GetLastActivePopup reads Wine's activation history, with a stale child or
+popup falling back to the still-live owner; it does not pick based on
+Z-order, window primary status, or browser focus alone.

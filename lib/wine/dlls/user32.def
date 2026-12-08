@@ -53,6 +53,8 @@ IsWindow
 GetWindowThreadProcessId
 GetWindow
 GetParent
+GetAncestor
+GetLastActivePopup
 IsWindowVisible
 IsWindowEnabled
 GetWindowRect

@@ -8,6 +8,10 @@ __declspec(dllimport) INT WINAPI NtUserGetClassName(HWND,BOOL,void *);
 __declspec(dllimport) HWND WINAPI NtUserGetForegroundWindow(void);
 __declspec(dllimport) ULONG_PTR WINAPI NtUserGetThreadState(UINT);
 __declspec(dllimport) INT WINAPI NtUserInternalGetWindowText(HWND,WCHAR *,INT);
+__declspec(dllimport) HWND WINAPI NtUserGetAncestor(HWND,UINT);
+#define ANCESTOR NtUserGetAncestor
+#define VALID(h) ((BOOL)NtUserCallHwnd(h,WINE_NTUSER_IS_WINDOW_SELECTOR))
+#define LAST_ACTIVE(h) ((HWND)NtUserCallHwnd(h,WINE_GET_LAST_ACTIVE_POPUP_SELECTOR))
 __declspec(dllimport) LRESULT WINAPI NtUserMessageCall(HWND,UINT,WPARAM,LPARAM,void *,DWORD,BOOL);
 static LRESULT default_caption(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
@@ -38,6 +42,9 @@ static INT class_name(HWND hwnd,WCHAR *buffer,UINT count)
 __declspec(dllimport) INT WINAPI InternalGetWindowText(HWND,WCHAR *,INT);
 #define INTERNAL_TITLE InternalGetWindowText
 #define TITLE_LENGTH GetWindowTextLengthW
+#define ANCESTOR GetAncestor
+#define VALID IsWindow
+#define LAST_ACTIVE GetLastActivePopup
 #define ACTIVE GetActiveWindow
 #define FOCUS GetFocus
 #define FOREGROUND GetForegroundWindow
@@ -114,7 +121,8 @@ static void with_server_windows(WCHAR *cmd)
 {
     HWND owner=handle(&cmd), popup=handle(&cmd), disabled=handle(&cmd), hidden=handle(&cmd);
     HWND child=handle(&cmd), sibling=handle(&cmd), hidden_child=handle(&cmd);
-    HWND foreign=handle(&cmd), stale=handle(&cmd);
+    HWND foreign=handle(&cmd), stale=handle(&cmd), nested=handle(&cmd), popup_child=handle(&cmd);
+    HWND foreign_owner=handle(&cmd);
     DWORD own_pid=hex(&cmd), own_tid=hex(&cmd), foreign_pid=hex(&cmd), foreign_tid=hex(&cmd), pid;
     SetLastError(123);
     if (THREAD(owner,&pid)!=own_tid || pid!=own_pid || GetLastError()!=123) ExitProcess(2);
@@ -125,6 +133,19 @@ static void with_server_windows(WCHAR *cmd)
     if (THREAD(owner,(DWORD *)(UINT_PTR)0x123) || GetLastError()!=ERROR_NOACCESS) ExitProcess(5);
     if (PARENT(child)!=owner || PARENT(sibling)!=owner || PARENT(popup)!=owner ||
         PARENT(owner) || WINDOW(popup,GW_OWNER)!=owner || WINDOW(child,GW_OWNER)) ExitProcess(6);
+    HWND desktop=ANCESTOR(owner,GA_PARENT);
+    if (!desktop || !VALID(desktop) || desktop==owner || desktop==popup ||
+        ANCESTOR(popup,GA_PARENT)!=desktop || ANCESTOR(foreign,GA_PARENT)!=desktop ||
+        ANCESTOR(desktop,GA_PARENT) || ANCESTOR(desktop,GA_ROOT)!=desktop ||
+        ANCESTOR(desktop,GA_ROOTOWNER) || ANCESTOR(popup,GA_ROOT)!=popup ||
+        ANCESTOR(popup,GA_ROOTOWNER)!=owner) ExitProcess(60);
+    if (ANCESTOR(nested,GA_PARENT)!=child || ANCESTOR(nested,GA_ROOT)!=owner ||
+        ANCESTOR(popup_child,GA_PARENT)!=popup || ANCESTOR(popup_child,GA_ROOT)!=popup ||
+        ANCESTOR(popup_child,GA_ROOTOWNER)!=owner || ANCESTOR(foreign,GA_ROOTOWNER)!=foreign_owner)
+        ExitProcess(61);
+    if (LAST_ACTIVE(owner)!=owner || LAST_ACTIVE(foreign_owner)!=foreign || LAST_ACTIVE(foreign)!=foreign ||
+        LAST_ACTIVE(stale)!=stale || GetLastError()!=ERROR_INVALID_WINDOW_HANDLE ||
+        ANCESTOR(stale,GA_PARENT) || GetLastError()!=ERROR_INVALID_WINDOW_HANDLE) ExitProcess(62);
     if (!VISIBLE(owner) || !VISIBLE(child) || !VISIBLE(disabled) ||
         VISIBLE(hidden) || VISIBLE(hidden_child) || VISIBLE(stale)) ExitProcess(7);
     if (ENABLED(disabled) || !ENABLED(popup) || !ENABLED(hidden) || ENABLED(stale)) ExitProcess(8);
@@ -309,6 +330,10 @@ void start(void)
     if (!owner || !popup || !hidden || PARENT(owner) || PARENT(popup)!=owner ||
         WINDOW(hidden,GW_OWNER)!=owner || WINDOW(owner,GW_ENABLEDPOPUP)!=popup ||
         !VISIBLE(owner) || !VISIBLE(popup) || VISIBLE(hidden) || ENABLED(hidden)) ExitProcess(14);
+    HWND desktop=ANCESTOR(owner,GA_PARENT);
+    if (!desktop || !VALID(desktop) || desktop!=ANCESTOR(popup,GA_PARENT) ||
+        ANCESTOR(owner,GA_ROOT)!=owner || ANCESTOR(popup,GA_ROOT)!=popup ||
+        ANCESTOR(popup,GA_ROOTOWNER)!=owner || LAST_ACTIVE(owner)!=owner) ExitProcess(63);
     check_dpi(owner);
     if (ACTIVE()!=owner || FOCUS()!=owner || FOREGROUND()!=owner) ExitProcess(33);
     check_class(owner,L"WindowIdentityFixture",21);

@@ -68,6 +68,16 @@ HWND WINAPI GetParent(HWND hwnd)
 {
     return (HWND)WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_PARENT);
 }
+HWND WINAPI GetAncestor(HWND hwnd,UINT type)
+{
+    if (type<GA_PARENT || type>GA_ROOTOWNER) return NULL;
+    return (HWND)WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_ANCESTOR_PARENT+type-GA_PARENT);
+}
+HWND WINAPI GetLastActivePopup(HWND hwnd)
+{
+    HWND popup=(HWND)WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_LAST_ACTIVE_POPUP);
+    return popup ? popup : hwnd;
+}
 BOOL WINAPI IsWindowVisible(HWND hwnd)
 {
     return WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_VISIBLE);

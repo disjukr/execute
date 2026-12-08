@@ -98,7 +98,19 @@ static int start_display(void)
         release_object(desktop);
         return 0;
     }
-    desktop->top_window->shared->info.style.ws=WS_VISIBLE;
+    /* A top-level window’s GA_PARENT is a real guest desktop HWND. Allocate
+     * it from the same generation-checked Wine USER registry. It is not a
+     * movable surface, and has no owning application thread. */
+    struct window *root=desktop->top_window;
+    root->handle=alloc_user_handle(root,root->shared,NTUSER_OBJ_WINDOW);
+    if (!root->handle) {
+        release_object(root);
+        free_shared_object(desktop->shared);
+        release_object(desktop);
+        return 0;
+    }
+    root->last_active=root->handle;
+    root->shared->info.style.ws=WS_VISIBLE;
     list_init(&desktop->hotkeys);
     desktop->shared->cursor.clip=(struct rectangle){-32768,-32768,32768,32768};
     desktop->top_window->parent=NULL;
@@ -286,15 +298,48 @@ static user_handle_t window_owner_handle(const struct window *win)
     return get_user_object(win->owner,NTUSER_OBJ_WINDOW) ? win->owner : 0;
 }
 
+static struct window *parent_or_owner(const struct window *win)
+{
+    const unsigned style=win->shared->info.style.ws;
+    if (style&WS_POPUP) return get_user_object(window_owner_handle(win),NTUSER_OBJ_WINDOW);
+    if ((style&WS_CHILD) && win->parent!=display_desktop->top_window) return win->parent;
+    return NULL;
+}
+
 static unsigned query_window_relation(struct window *win,unsigned relation)
 {
     struct window *related=NULL;
     const unsigned style=win->shared->info.style.ws;
     switch (relation) {
     case WINDOW_QUERY_PARENT:
-        if (style & WS_POPUP) return window_owner_handle(win);
-        if ((style & WS_CHILD) && win->parent!=display_desktop->top_window) related=win->parent;
+        related=parent_or_owner(win);
         break;
+    case WINDOW_QUERY_ANCESTOR_PARENT:
+        related=win->parent; /* physical parent, not the popup owner */
+        break;
+    case WINDOW_QUERY_ANCESTOR_ROOT:
+        while (win->parent && win->parent!=display_desktop->top_window) win=win->parent;
+        related=win;
+        break;
+    case WINDOW_QUERY_ANCESTOR_ROOT_OWNER: {
+        if (win==display_desktop->top_window) return 0;
+        /* Follow Wine GetParent’s parent-or-owner chain. Detect cycles
+         * across the two edge kinds even though each is managed separately. */
+        struct window *fast=win;
+        while ((related=parent_or_owner(win))) {
+            win=related;
+            if (fast) fast=parent_or_owner(fast);
+            if (fast) fast=parent_or_owner(fast);
+            if (fast==win) {
+                result[0]=87;
+                return 0;
+            }
+        }
+        related=win;
+        break;
+    }
+    case WINDOW_QUERY_LAST_ACTIVE_POPUP:
+        return get_user_object(win->last_active,NTUSER_OBJ_WINDOW) ? win->last_active : win->handle;
     case WINDOW_QUERY_VISIBLE:
         return window_chain_visible(win);
     case WINDOW_QUERY_ENABLED:
@@ -442,7 +487,10 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     if (op==GUI_QUERY_WINDOW_THREAD || op==GUI_QUERY_WINDOW_RELATION) {
         result[0]=op==GUI_QUERY_WINDOW_RELATION && arg<=GW_CHILD ? 6 : 1400;
         result[1]=result[2]=result[3]=0;
-        if (!current || !w || !w->thread || w->desktop!=display_desktop) return 1;
+        const BOOL desktop_ancestor=op==GUI_QUERY_WINDOW_RELATION &&
+            arg>=WINDOW_QUERY_ANCESTOR_PARENT && arg<=WINDOW_QUERY_LAST_ACTIVE_POPUP &&
+            display_desktop && w==display_desktop->top_window;
+        if (!current || !w || (!w->thread && !desktop_ancestor) || w->desktop!=display_desktop) return 1;
         result[0]=0;
         if (op==GUI_QUERY_WINDOW_THREAD) {
             result[1]=w->thread->id;
@@ -480,8 +528,9 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         return 1;
     }
     if (op==GUI_IS_WINDOW || op==GUI_GET_WINDOW_BAND || op==GUI_IS_WINDOW_IN_DESTROY) {
-        if (!current || !w || !w->thread || w->desktop!=display_desktop) return 0;
-        if (op==GUI_IS_WINDOW) return 1;
+        if (!current || !w || w->desktop!=display_desktop) return 0;
+        if (op==GUI_IS_WINDOW) return w->thread || (display_desktop && w==display_desktop->top_window);
+        if (!w->thread) return 0;
         if (op==GUI_IS_WINDOW_IN_DESTROY) return w->in_destroy;
         /* This desktop creates ordinary windows only. WS_EX_TOPMOST changes
          * z-order within ZBID_DESKTOP, not the window's band. */
