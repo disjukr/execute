@@ -34,6 +34,32 @@ static void verify_item(IShellItem *item,LPCWSTR path,UINT code)
     IShellItem_Release(item);
 }
 
+static ULONG refs=1, confirmed;
+static HRESULT WINAPI event_query(IFileDialogEvents *s,REFIID id,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    return E_NOINTERFACE; /* The fixture publishes only its direct event interface. */
+}
+static ULONG WINAPI event_add(IFileDialogEvents *s) { return ++refs; }
+static ULONG WINAPI event_release(IFileDialogEvents *s) { return --refs; }
+static HRESULT WINAPI event_ok(IFileDialogEvents *s,IFileDialog *d)
+{
+    IShellItem *selected=NULL;
+    if (IFileDialog_GetResult(d,&selected)!=S_OK || !selected) ExitProcess(13);
+    verify_item(selected,L"C:\\Workspace\\Projects\\日本어.txt",14);
+    return ++confirmed==1 ? S_FALSE : S_OK;
+}
+static HRESULT WINAPI event_changing(IFileDialogEvents *s,IFileDialog *d,IShellItem *i) { return E_NOTIMPL; }
+static HRESULT WINAPI event_change(IFileDialogEvents *s,IFileDialog *d) { return E_NOTIMPL; }
+static HRESULT WINAPI event_share(IFileDialogEvents *s,IFileDialog *d,IShellItem *i,FDE_SHAREVIOLATION_RESPONSE *r)
+{ return E_NOTIMPL; }
+static HRESULT WINAPI event_overwrite(IFileDialogEvents *s,IFileDialog *d,IShellItem *i,FDE_OVERWRITE_RESPONSE *r)
+{ return E_NOTIMPL; }
+static IFileDialogEventsVtbl event_vtable={event_query,event_add,event_release,event_ok,event_changing,
+    event_change,event_change,event_share,event_change,event_overwrite};
+static IFileDialogEvents event_client={&event_vtable};
+
 void start(void)
 {
     IFileOpenDialog *open=create(&b_clsopen,&b_open,1);
@@ -45,11 +71,14 @@ void start(void)
         IFileOpenDialog_SetFileTypes(open,ARRAYSIZE(filter),filter)!=S_OK ||
         IFileOpenDialog_SetOptions(open,FOS_FORCEFILESYSTEM|FOS_FILEMUSTEXIST|FOS_STRICTFILETYPES)!=S_OK)
         ExitProcess(3);
-    if (IFileOpenDialog_Show(open,NULL)!=S_OK ||
+    DWORD cookie=0;
+    if (IFileOpenDialog_Advise(open,&event_client,&cookie)!=S_OK || !cookie || refs!=2) ExitProcess(15);
+    if (IFileOpenDialog_Show(open,NULL)!=S_OK || confirmed!=2 ||
         IFileOpenDialog_GetResult(open,&result)!=S_OK || !result) ExitProcess(4);
     verify_item(result,L"C:\\Workspace\\Projects\\日本어.txt",5);
     if (IFileOpenDialog_Show(open,NULL)!=HRESULT_FROM_WIN32(ERROR_CANCELLED) ||
         IFileOpenDialog_GetResult(open,&result)!=E_UNEXPECTED || result) ExitProcess(6);
+    if (IFileOpenDialog_Unadvise(open,cookie)!=S_OK || refs!=1 || confirmed!=2) ExitProcess(16);
     IFileOpenDialog_Release(open);
 
     IFileSaveDialog *save=create(&b_clssave,&b_save,7);

@@ -1,8 +1,17 @@
+/* Guest STA event subscriptions; their lifetime does not cross the picker gate. */
+struct dialog_event {
+    struct dialog_event *next;
+    IFileDialogEvents *sink;
+    DWORD cookie;
+};
 struct file_dialog {
     IFileDialog iface;
     LONG refs;
     DWORD mode, options, filter_count, filter_index;
-    BOOL showing;
+    BOOL showing, notifying, close_requested;
+    HRESULT close_status;
+    DWORD next_cookie;
+    struct dialog_event *events;
     IShellItem *result;
     COMDLG_FILTERSPEC *filters;
     WCHAR folder[MAX_PATH], start_folder[MAX_PATH], filename[MAX_PATH], extension[MAX_PATH];
@@ -32,6 +41,12 @@ static ULONG WINAPI dlg_drop(IFileDialog *iface)
     ULONG refs=InterlockedDecrement(&d->refs);
     if (!refs) {
         if (d->result) IShellItem_Release(d->result);
+        while (d->events) {
+            struct dialog_event *event=d->events;
+            d->events=event->next;
+            IFileDialogEvents_Release(event->sink);
+            HeapFree(GetProcessHeap(),0,event);
+        }
         release_filters(d->filters,d->filter_count);
         HeapFree(GetProcessHeap(),0,d);
     }
@@ -105,11 +120,55 @@ static HRESULT WINAPI dlg_get_index(IFileDialog *iface,UINT *index)
 }
 static HRESULT WINAPI dlg_advise(IFileDialog *iface,IFileDialogEvents *sink,DWORD *cookie)
 {
-    if (!cookie) return E_POINTER;
-    *cookie=0;
-    return E_NOTIMPL; /* No guest event delivery from an independent picker yet. */
+    if (cookie) *cookie=0;
+    if (!sink || !cookie) return E_INVALIDARG;
+    struct file_dialog *d=as_dialog(iface);
+    if (d->next_cookie==MAXDWORD) return E_OUTOFMEMORY;
+    struct dialog_event *event=HeapAlloc(GetProcessHeap(),0,sizeof(*event));
+    if (!event) return E_OUTOFMEMORY;
+    event->next=NULL;
+    event->cookie=++d->next_cookie;
+    event->sink=sink;
+    IFileDialogEvents_AddRef(sink);
+    struct dialog_event **tail=&d->events;
+    while (*tail) tail=&(*tail)->next;
+    *tail=event;
+    *cookie=event->cookie;
+    return S_OK;
 }
-static HRESULT WINAPI dlg_unadvise(IFileDialog *iface,DWORD cookie) { return E_NOTIMPL; }
+static HRESULT WINAPI dlg_unadvise(IFileDialog *iface,DWORD cookie)
+{
+    struct dialog_event **link=&as_dialog(iface)->events;
+    while (*link && (*link)->cookie!=cookie) link=&(*link)->next;
+    if (!*link) return E_INVALIDARG;
+    struct dialog_event *event=*link;
+    *link=event->next;
+    IFileDialogEvents_Release(event->sink);
+    HeapFree(GetProcessHeap(),0,event);
+    return S_OK;
+}
+
+static HRESULT notify_file_ok(struct file_dialog *d)
+{
+    const DWORD last=d->next_cookie;
+    DWORD sent=0;
+    d->notifying=TRUE;
+    HRESULT result=S_OK;
+    while (!d->close_requested) {
+        struct dialog_event *event=d->events;
+        while (event && event->cookie<=sent) event=event->next;
+        if (!event || event->cookie>last) break;
+        /* Callback may unregister itself/others or register a new sink. */
+        sent=event->cookie;
+        IFileDialogEvents *sink=event->sink;
+        IFileDialogEvents_AddRef(sink);
+        HRESULT status=IFileDialogEvents_OnFileOk(sink,&d->iface);
+        IFileDialogEvents_Release(sink);
+        if (status!=S_OK && status!=E_NOTIMPL) { result=status; break; }
+    }
+    d->notifying=FALSE;
+    return result;
+}
 
 static HRESULT WINAPI dlg_set_options(IFileDialog *iface,FILEOPENDIALOGOPTIONS options)
 {
@@ -200,7 +259,12 @@ static HRESULT WINAPI dlg_extension(IFileDialog *iface,LPCWSTR text)
 }
 static HRESULT WINAPI dlg_close(IFileDialog *iface,HRESULT status)
 {
-    return as_dialog(iface)->showing ? E_NOTIMPL : E_UNEXPECTED;
+    struct file_dialog *d=as_dialog(iface);
+    if (!d->showing) return E_UNEXPECTED;
+    if (!d->notifying) return E_NOTIMPL; /* Cannot abort a broker wait from here. */
+    d->close_requested=TRUE;
+    d->close_status=status;
+    return S_OK;
 }
 static HRESULT WINAPI dlg_guid(IFileDialog *iface,REFGUID id) { return E_NOTIMPL; }
 static HRESULT WINAPI dlg_clear(IFileDialog *iface) { return E_NOTIMPL; }
@@ -267,23 +331,45 @@ static HRESULT WINAPI dlg_show(IFileDialog *iface,HWND owner)
     if (d->showing) return E_UNEXPECTED;
     if (d->result) { IShellItem_Release(d->result);d->result=NULL; }
 
-    WCHAR selected[MAX_PATH], path[MAX_PATH];
-    selected[0]=0;
-    struct execute_file_picker_exchange exchange={
-        d->options,d->filter_count,d->filter_index,ARRAYSIZE(selected),
-        optional_text(*d->folder ? d->folder : d->start_folder),
-        optional_text(d->filename),optional_text(d->title),optional_text(d->extension),
-        optional_text(d->ok),optional_text(d->filename_label),d->filters,selected,0,
-    };
+    WCHAR selected[MAX_PATH], path[MAX_PATH], retry_folder[MAX_PATH];
+    LPCWSTR start=optional_text(*d->folder ? d->folder : d->start_folder);
+    LPCWSTR filename=optional_text(d->filename);
+    dlg_add(iface); /* Keep the dialog alive through reentrant guest events. */
     d->showing=TRUE;
-    HRESULT status=(HRESULT)GuiRequest(owner,EXECUTE_GUI_FILE_DIALOG_PICK,d->mode,(unsigned *)&exchange);
+    d->close_requested=FALSE;
+    HRESULT status;
+    for (;;) {
+        selected[0]=0;
+        struct execute_file_picker_exchange exchange={
+            d->options,d->filter_count,d->filter_index,ARRAYSIZE(selected),start,filename,
+            optional_text(d->title),optional_text(d->extension),optional_text(d->ok),
+            optional_text(d->filename_label),d->filters,selected,0,
+        };
+        status=(HRESULT)GuiRequest(owner,EXECUTE_GUI_FILE_DIALOG_PICK,d->mode,(unsigned *)&exchange);
+        if (FAILED(status)) break;
+        if (status!=S_OK || !canonical_path(selected,path)) {
+            status=HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+            break;
+        }
+        BOOL folder;
+        status=check_selection(d,path,exchange.result_flags,&folder);
+        if (status!=S_OK) { if (SUCCEEDED(status)) status=E_FAIL; break; }
+        status=make_item(path,folder,&d->result);
+        if (status!=S_OK) break;
+        status=notify_file_ok(d);
+        if (d->close_requested) { status=d->close_status; break; }
+        if (status==S_OK) break;
+        /* Callback veto: no committed result. The broker reopens, requiring
+         * another actual user choice rather than auto-accepting/retrying. */
+        IShellItem_Release(d->result);
+        d->result=NULL;
+        if (parent_path(path,retry_folder)) start=retry_folder;
+        filename=leaf_name(path);
+    }
+    if (status!=S_OK && d->result) { IShellItem_Release(d->result);d->result=NULL; }
     d->showing=FALSE;
-    if (FAILED(status)) return status;
-    if (status!=S_OK || !canonical_path(selected,path)) return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
-    BOOL folder;
-    status=check_selection(d,path,exchange.result_flags,&folder);
-    if (status!=S_OK) return FAILED(status) ? status : E_FAIL;
-    return make_item(path,folder,&d->result);
+    dlg_drop(iface);
+    return status;
 }
 
 static HRESULT WINAPI open_results(IFileOpenDialog *iface,IShellItemArray **out)
