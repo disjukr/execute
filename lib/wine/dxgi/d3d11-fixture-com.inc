@@ -132,6 +132,47 @@ static void WINAPI d3d_context_UpdateSubresource(ID3D11DeviceContext *iface,ID3D
 }
 #ifdef EXECUTE_D3D11_RTV_FIXTURE
 #include "d3d11-fixture-rtv.inc"
+
+/* Only the two distinct live, single-subresource BGRA8 render targets
+ * issued by this fixture. Invalid void calls do not change either resource.
+ * Look up issued COM pointers without dereferencing foreign interfaces. */
+static void WINAPI d3d_context_CopyResource(ID3D11DeviceContext *iface,
+        ID3D11Resource *destination,ID3D11Resource *source)
+{
+    if (!source || !destination || destination==source) return;
+    struct browser_device *device=d3d_context_impl(iface)->device;
+    struct browser_surface *src=NULL,*dst=NULL;
+    wined3d_mutex_lock();
+    if (device==live_browser_device)
+        for (struct browser_surface *s=device->surfaces;s;s=s->next)
+        {
+            if (!s->refs || s->texture_iface.lpVtbl!=&d3d_texture_vtbl ||
+                s->texture_desc.BindFlags!=D3D11_BIND_RENDER_TARGET) continue;
+            if (source==(ID3D11Resource *)&s->texture_iface) src=s;
+            if (destination==(ID3D11Resource *)&s->texture_iface) dst=s;
+        }
+    if (!src || !dst || src->desc.Width!=dst->desc.Width || src->desc.Height!=dst->desc.Height)
+    {
+        wined3d_mutex_unlock();
+        return;
+    }
+    IDXGISurface_AddRef(&src->iface);
+    IDXGISurface_AddRef(&dst->iface);
+    wined3d_mutex_unlock();
+    if (!InterlockedCompareExchange(&src->busy,2,0))
+    {
+        if (!InterlockedCompareExchange(&dst->busy,2,0))
+        {
+            if (src->uploaded && !gfx_call((struct gfx_request){.command=GFX_COPY_RESOURCE,
+                    .resource=dst->resource,.width=src->resource}))
+                dst->uploaded=TRUE;
+            InterlockedExchange(&dst->busy,0);
+        }
+        InterlockedExchange(&src->busy,0);
+    }
+    IDXGISurface_Release(&dst->iface);
+    IDXGISurface_Release(&src->iface);
+}
 #endif
 #ifdef EXECUTE_D3D11_VERTEX_FIXTURE
 #include "d3d11-fixture-buffer.inc"

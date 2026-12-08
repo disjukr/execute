@@ -350,3 +350,29 @@ shader and resource ownership/generation after async pipeline compilation
 and stores the real rendering submission as the target's DComp producer.
 It does not enable public D3D11, change the default renderer, or ship
 shader compiler binaries.
+
+### Private D3D11 full-resource copy
+
+The opt-in RTV aggregate implements the SDK
+`ID3D11DeviceContext::CopyResource` method for two distinct same-device
+DEFAULT render targets of identical size in its single-subresource BGRA8
+UNORM profile. This is not general D3D11 copy support. The source must have
+a submitted producer. Null, self, foreign, busy, unused, mismatched or
+lost resources leave the destination and its last published producer
+unchanged. The context takes live references to both objects while it
+submits, without invoking methods on any foreign object. The guest waits
+for submission, not for GPU completion.
+
+The existing diagnostic operation's **v2** command 17 passes only two
+broker-issued render-target IDs (destination in the resource field, source
+in the width field; all remaining fields zero). The private **v3** command
+17 remains D3D9 viewport. The broker and owning renderer separately validate
+resource admission. The queued Worker uses WebGPU `copyTextureToTexture`;
+it submits no CPU pixel reads and only publishes a successful destination
+producer. DComp's existing EndDraw/Commit path retains that copied frame
+after the source is released. Public/default device creation is unchanged.
+
+```sh
+EXECUTE_WEBGPU_SOFTWARE=1 ZIG=/path/to/zig CHROME=/path/to/chromium \
+  node lib/tests/fixtures/dcomp-browser-texture/check.mjs path/to/matching-runtime-build --copy-fixture
+```

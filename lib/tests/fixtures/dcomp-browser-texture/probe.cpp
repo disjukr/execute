@@ -696,6 +696,53 @@ static void stage(UINT bgra,bool triangle=false,UINT count=6,UINT first=1)
 #endif
 }
 
+#ifdef EXECUTE_TEST_D3D11_RTV
+static ID3D11Texture2D *copy_src,*copy_dst;
+
+static void stage_copy()
+{
+    auto desc=target_desc();
+    POINT origin;
+    require(surface->BeginDraw(nullptr,__uuidof(ID3D11Texture2D),(void **)&copy_dst,&origin)==S_OK,310);
+    require(d3d->CreateTexture2D(&desc,nullptr,&copy_src)==S_OK,311);
+    ID3D11DeviceContext *context;
+    d3d->GetImmediateContext(&context);
+    // Distinct corners and an odd pitch make a transposition or clear visible.
+    const BYTE rows[17]={0,0,255,255, 0,255,0,255, 0xa5, 255,0,0,255, 0,255,255,255};
+    context->UpdateSubresource(copy_src,0,nullptr,rows,9,0);
+    const struct {UINT command,destination,source,height,pitch,bytes; UINT64 address;} malformed[]={
+        {17,0x7fffffff,1,0,0,0,0}, {17,1,1,0,0,0,0},
+        {17,1,2,0,0,0,0xffffffffffffffffull}, {17,1,2,1,0,0,0},
+    };
+    require(GuiRequest(nullptr,0xffff0101,2,&malformed[0])==0xc0000008,312);
+    for (UINT i=1;i<4;++i)
+        require(GuiRequest(nullptr,0xffff0101,2,&malformed[i])==0xc000000d,313);
+    context->CopyResource(copy_dst,copy_src);
+    // Valid void calls only submit once, and invalid ones never replace that
+    // producer. A live nontexture/foreign COM input must not be dereferenced.
+    ID3D11Texture2D *wrong,*unwritten;
+    desc.Width=1;
+    require(d3d->CreateTexture2D(&desc,nullptr,&wrong)==S_OK,314);
+    desc.Width=2;
+    require(d3d->CreateTexture2D(&desc,nullptr,&unwritten)==S_OK,315);
+    Impostor foreign;
+    context->CopyResource(copy_dst,wrong);
+    context->CopyResource(copy_dst,unwritten);
+    context->CopyResource(copy_dst,copy_dst);
+    context->CopyResource(copy_dst,nullptr);
+    context->CopyResource(copy_dst,reinterpret_cast<ID3D11Resource *>(&foreign));
+    require(wrong->Release()==0 && unwritten->Release()==0 && copy_src->Release()==0,316);
+    copy_src=nullptr;
+    require(surface->EndDraw()==S_OK,317);
+
+    // Distinct live textures make loss a meaningful rejection rather than
+    // short-circuiting it in the guest's shape/type checks.
+    require(d3d->CreateTexture2D(&desc,nullptr,&copy_src)==S_OK,318);
+    context->UpdateSubresource(copy_src,0,nullptr,rows,9,0);
+    context->Release();
+}
+#endif
+
 static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
     if(msg==WM_PAINT)
@@ -744,6 +791,22 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
             return 0;
         }
 #endif
+#ifdef EXECUTE_TEST_D3D11_RTV
+        case 'R': stage_copy(); _cputs("copy staged\n"); return 0;
+        case 'S': require(surface->Release()==1,322); surface=nullptr;
+                  require(scene->Commit()==S_OK,319); _cputs("copy committed\n"); return 0;
+        case 'E': {
+            ID3D11DeviceContext *context;
+            d3d->GetImmediateContext(&context);
+            require(d3d->GetDeviceRemovedReason()==DXGI_ERROR_DEVICE_REMOVED,320);
+            context->CopyResource(copy_dst,copy_src);
+            copy_src->Release(); copy_src=nullptr;
+            copy_dst->Release(); copy_dst=nullptr;
+            context->Release();
+            _cputs("lost copy ignored\n");
+            return 0;
+        }
+#endif
         case 'A': stage(0xffff0000); _cputs("red staged\n"); return 0;
         case 'B': require(scene->Commit()==S_OK,86); _cputs("red commit\n"); return 0;
         case 'C': stage(0xff00ff00); _cputs("green staged\n"); return 0;
@@ -773,7 +836,11 @@ extern "C" void start(void)
     const WCHAR mode=GetCommandLineW()[0];
     const bool plain=mode==L'#';
 #ifdef EXECUTE_TEST_D3D11_RTV
-    if (plain) test_wire_scope(true);
+    if (plain) {
+        test_wire_scope(true);
+        const UINT copy[8]={17,1,2};
+        require(GuiRequest(nullptr,0xffff0101,2,copy)==0xc00000bb,321);
+    }
 #endif
     require(ExecuteDxgiSetAdapter(123,456,1)==S_OK,60);
     IDXGIFactory1 *factory;
