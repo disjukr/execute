@@ -43,7 +43,7 @@ static LRESULT CALLBACK modeless_dialog_wndproc(HWND hwnd,UINT msg,WPARAM wp,LPA
     const INT_PTR accepted=((DLGPROC)(UINT_PTR)candidate)(hwnd,msg,wp,lp);
     /* Wine returns these directly rather than from DWLP_MSGRESULT. */
     if (msg==WM_INITDIALOG || (msg>=WM_CTLCOLORMSGBOX && msg<=WM_CTLCOLORSTATIC) ||
-        msg==WM_CTLCOLOR || msg==WM_COMPAREITEM || msg==WM_VKEYTOITEM ||
+        msg==0x0019 /* legacy WM_CTLCOLOR in Wine windowsx.h */ || msg==WM_COMPAREITEM || msg==WM_VKEYTOITEM ||
         msg==WM_CHARTOITEM || msg==WM_QUERYDRAGICON) return accepted;
 
     if (!IsWindow(hwnd)) return 0;
