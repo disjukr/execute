@@ -152,6 +152,10 @@ HRESULT create_software_texture_device(IDXGIDevice **out)
     return S_OK;
 }
 
+BOOL is_software_texture_device(const IDXGIDevice *device)
+{
+    return device && device->lpVtbl==&device_vtable;
+}
 HRESULT create_software_texture(IDXGIDevice *device, UINT width, UINT height, IDXGISurface **out)
 {
     if (!out) return E_POINTER;

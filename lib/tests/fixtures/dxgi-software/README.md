@@ -13,10 +13,31 @@ rectangle updates, mapping, and a copy that survives subsequent updates.
 Rejected dimensions, bindings and interface requests are not treated as
 success. This single-threaded test provider is not bundled or registered.
 
-This is a texture-storage proof, not a WARP or D3D11 device. It does not provide
-a public D3D11 feature level, render targets, shaders, or a swap chain. It
-does not alter DirectComposition or draw pixels in a browser yet. The intended
-boundary is a same-device renderable DXGI resource, with a copied region
-acquired at EndDraw and published atomically with the visual transaction
-on Commit. Browser composition must continue to show the prior pixels until
-then, and a retained update texture must not mutate a published frame.
+## Browser composition proof
+
+With a runtime built using `--with-tests` and Chromium on the path (or set
+`CHROME`), run:
+
+```sh
+node lib/tests/fixtures/dxgi-software/check-browser.mjs path/to/runtime-build
+```
+
+This builds a separate test-only DComp DLL. Its software provider is not
+bundled or registered in ordinary builds; the production factory still
+rejects non-NULL renderers. It is not a WARP or D3D11 device and does not expose
+a feature level, shader pipeline, swapchain or Direct2D drawing context.
+
+The guest PE gets an actual same-device DXGI texture from BeginDraw and
+fills its bytes with the explicit fixture uploader. Chromium asserts real
+canvas pixels: no update until EndDraw **and** Commit, correct blending of
+premultiplied BGRA, a dirty rectangle that moves atomically with its visual
+while preserving surrounding pixels, and detached content disappearing only
+at commit. It checks that a late write to a retained update texture cannot
+alter the frozen snapshot and that COM identity and references survive
+release of the caller's renderer and surface references.
+
+To keep this fixture independent of a future graphics backend, it copies a
+complete fixed-size image in the existing composition transaction. The
+fixture DComp surfaces are bounded to 128×128. A general backend should
+add retained texture identities and copy only dirty tiles rather than
+retransmitting the full image on every visual commit.

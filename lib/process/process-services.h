@@ -180,6 +180,9 @@ enum {
     DCOMP_CLIP_RADIUS_BR = 22,
     DCOMP_CLIP_RADIUS_BL = 23,
     DCOMP_BEGIN_BORDER = 24,
-    DCOMP_END_BORDER = 25
+    DCOMP_END_BORDER = 25,
+    /* Test-provider raster: width, float height, float alpha flag, then padded BGRA. */
+    DCOMP_SOURCE_RASTER = 26,
+    DCOMP_RASTER_MAX_EDGE = 128
 };
 #endif

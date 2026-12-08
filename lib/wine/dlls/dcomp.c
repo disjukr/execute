@@ -3,6 +3,11 @@
  * pinned Wine dcomp.idl (the C vtable, with its reversed overload slots).
  * No native Windows DComp channel or DXGI device is fabricated here.
  */
+#ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
+#define COBJMACROS
+#include "../../tests/fixtures/dxgi-software/texture.h"
+#include <dxgi1_2.h>
+#endif
 #include <windows.h>
 #include "../../process/process-services.h"
 
@@ -16,6 +21,9 @@ typedef struct device device;
 typedef struct target target;
 typedef struct visual visual;
 typedef struct source source;
+#ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
+typedef struct software_surface software_surface;
+#endif
 typedef struct gaussian gaussian;
 typedef struct effect_group effect_group;
 enum {OPACITY_LAYER=0, OPACITY_MULTIPLY=1, OPACITY_INHERIT=2}; /* compact wire enum */
@@ -30,6 +38,10 @@ struct device {
     ULONG refs;
     ULONGLONG commit_generation;
     target *targets;
+#ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
+    IDXGIDevice *renderer;
+    software_surface *drawing;
+#endif
 };
 struct target {
     vtbl vt;
@@ -52,6 +64,9 @@ struct visual {
     target *root_of;
     visual *parent, *children, *next, *prev;
     source *content;
+#ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
+    software_surface *raster;
+#endif
     gaussian *blur;
     effect_group *effect;
     unsigned opacity_mode;
@@ -135,7 +150,12 @@ static ULONG retain(device *d) { return ++d->refs; }
 static ULONG drop(device *d)
 {
     ULONG refs=--d->refs;
-    if (!refs) dispose(d);
+    if (!refs) {
+#ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
+        if (d->renderer) IDXGIDevice_Release(d->renderer);
+#endif
+        dispose(d);
+    }
     return refs;
 }
 static ULONG WINAPI device_addref(device_iface *iface) { return retain(iface->owner); }
@@ -253,6 +273,9 @@ static HRESULT WINAPI transform_query(transform *m, REFIID iid, void **out)
     *out=m;
     return S_OK;
 }
+#ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
+#include "dcomp-software-test.inc"
+#endif
 static ULONG WINAPI visual_addref(visual *v) { return ++v->refs; }
 static HRESULT WINAPI visual_clear(visual *);
 static ULONG WINAPI visual_release(visual *v)
@@ -261,6 +284,9 @@ static ULONG WINAPI visual_release(visual *v)
     if (!refs) {
         visual_clear(v);
         if (v->content) source_release(v->content);
+#ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
+        if (v->raster) raster_release(v->raster);
+#endif
         if (v->blur) gaussian_release(v->blur);
         if (v->effect) effect_group_release(v->effect);
         if (v->clip) clip_release(v->clip);
@@ -569,7 +595,19 @@ static HRESULT WINAPI gaussian_border(gaussian *effect, unsigned mode)
 }
 static HRESULT WINAPI visual_set_content(visual *v, source *s)
 {
+#ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
+    software_surface *raster=s && s->vt==raster_vt ? (software_surface *)s : NULL;
+    if (raster) {
+        if (raster->dev!=v->dev) return E_INVALIDARG;
+        s=NULL;
+    }
+#endif
     if (s && (s->vt!=source_vt || s->dev!=v->dev)) return E_INVALIDARG;
+#ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
+    if (raster) raster_retain(raster);
+    if (v->raster) raster_release(v->raster);
+    v->raster=raster;
+#endif
     if (s) source_addref(s);
     if (v->content) source_release(v->content);
     v->content=s;
@@ -775,6 +813,9 @@ static HRESULT WINAPI commit(device_iface *iface)
                 if (!nonoverlapping_corners(v->clip)) return E_NOTIMPL;
                 if ((count+=4)>DCOMP_MAX_RECORDS) return E_OUTOFMEMORY;
             }
+#ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
+            if ((count+=raster_records(v->raster))>DCOMP_MAX_RECORDS) return E_OUTOFMEMORY;
+#endif
             if ((has_linear_transform(v) && (count+=4)>DCOMP_MAX_RECORDS) ||
                 (!has_linear_transform(v) && has_translation(v) && (count+=2)>DCOMP_MAX_RECORDS) ||
                 ((v->clip || v->static_clip) && (count+=3)>DCOMP_MAX_RECORDS) ||
@@ -826,6 +867,9 @@ static HRESULT WINAPI commit(device_iface *iface)
                 layers[index++]=(struct layer){(UINT_PTR)v->retained_share,0,0,DCOMP_SOURCE_SHARE};
             if (v->content)
                 layers[index++]=(struct layer){(UINT_PTR)v->content->hwnd,0,0,DCOMP_SOURCE_HWND};
+#ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
+            index+=write_raster_records(v->raster,layers+index);
+#endif
             if (v->children) { v=v->children; continue; }
             while (v) {
                 if (v->blur && v->blur->sigma>0)
@@ -927,9 +971,14 @@ static HRESULT WINAPI from_shared_visual(device_iface *iface, HANDLE handle, REF
 #define TRANSFORMS create_translation,no_object,no_object,no_object,create_matrix,create_transform_group, \
     no_object,no_object,no_object,no_object,no_group,create_effect_group,create_rectangle_clip,no_object
 #define DEVICE_PREFIX device_query,device_addref,device_release,commit,not_implemented,not_implemented
-#define DEVICE2_PREFIX DEVICE_PREFIX,create_visual,no_factory,no_surface,no_surface,TRANSFORMS
+#ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
+#define CREATE_SURFACE create_raster_surface
+#else
+#define CREATE_SURFACE no_surface
+#endif
+#define DEVICE2_PREFIX DEVICE_PREFIX,create_visual,no_factory,CREATE_SURFACE,no_surface,TRANSFORMS
 static const void *const device1_vt[] = {
-    DEVICE_PREFIX,create_target,create_visual,no_surface,no_surface,no_handle_surface,create_source,
+    DEVICE_PREFIX,create_target,create_visual,CREATE_SURFACE,no_surface,no_handle_surface,create_source,
     TRANSFORMS,device_valid
 };
 static const void *const device2_vt[] = {DEVICE2_PREFIX};
@@ -988,11 +1037,25 @@ static HRESULT make_device(IUnknown *renderer, REFIID iid, void **out, BOOL vers
 {
     if (!out) return E_POINTER;
     *out=NULL;
+#ifndef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
     if (renderer) return E_NOTIMPL; /* Requires real DXGI/D2D interop. */
+#endif
     if (!same_iid(iid,&unknown_iid) && !same_iid(iid,&device_iid) &&
         !same_iid(iid,&device2_iid) && !same_iid(iid,&desktop_iid) && !same_iid(iid,&partner_iid)) return E_NOINTERFACE;
     device *d=allocate(sizeof(*d));
     if (!d) return E_OUTOFMEMORY;
+#ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
+    if (renderer) {
+        IDXGIDevice *dxgi=NULL;
+        HRESULT hr=IUnknown_QueryInterface(renderer,&IID_IDXGIDevice,(void **)&dxgi);
+        if (FAILED(hr) || !is_software_texture_device(dxgi)) {
+            if (dxgi) IDXGIDevice_Release(dxgi);
+            dispose(d);
+            return E_NOTIMPL;
+        }
+        d->renderer=dxgi;
+    }
+#endif
     d->v1=(device_iface){device1_vt,d};
     d->v2=(device_iface){device2_vt,d};
     if (version3) d->v3=(device_iface){device3_vt,d};
