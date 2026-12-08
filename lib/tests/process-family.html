@@ -16,6 +16,7 @@ try {
     : location.search === '?kernel32-fls' ? 'kernel32-fls.exe'
     : location.search === '?gdi-region' ? 'gdi-region-window.exe'
     : location.search === '?gdi-font' ? 'gdi-logical-font.exe'
+    : location.search === '?gdi-font-metrics' ? 'gdi-font-metrics.exe'
     : location.search === '?comdlg32-common' ? 'comdlg32-common-thread.exe'
     : location.search === '?x87' ? 'x87-thread-startup.exe'
     : location.search === '?dwm' ? 'dwm-browser.exe'
@@ -76,8 +77,10 @@ try {
     win32u.set(new TextEncoder().encode('Wine builtin DLL\0'),0x40);
     files['win32u.dll']=win32u;
   }
-  if (browserFixture || name === 'gdi-logical-font.exe') {
-    const dlls = name === 'gdi-logical-font.exe' ? ['gdi32.dll'] : ['kernelbase.dll', 'user32.dll', 'gdi32.dll', 'dwmapi.dll', 'dcomp.dll'];
+  const fontMetricsFixture = name === 'gdi-font-metrics.exe';
+  const fontFixture = fontMetricsFixture || name === 'gdi-logical-font.exe';
+  if (browserFixture || fontFixture) {
+    const dlls = fontFixture ? ['gdi32.dll'] : ['kernelbase.dll', 'user32.dll', 'gdi32.dll', 'dwmapi.dll', 'dcomp.dll'];
     if (dragFixture || shellChangeFixture) dlls.push('shell32.dll');
     await Promise.all(dlls.map(async name => {
       files[name] = new Uint8Array(await (await fetch(new URL(name, baseURL))).arrayBuffer());
@@ -172,6 +175,7 @@ try {
       destroyed=watches.length===3 && watches.every(stream=>stream.ready);
     }
   };
+  if (fontMetricsFixture) window.fontFileRequests=[];
   const code = await runProcessGroup(module, files,
     path, output, {
       directoryWatchHost:watchHost,
@@ -183,6 +187,10 @@ try {
       } } : {}),
       ...(pidlFixture ? { statFile(path) { pidlStats.push(path); } } : {}),
       async readFile(path) {
+        if (fontMetricsFixture && path.toLowerCase()==='c:\\fixture\\executemetrics.ttf') {
+          window.fontFileRequests.push(path);
+          return new Uint8Array(await (await fetch('execute-metrics.ttf')).arrayBuffer());
+        }
         if (path === directory + 'broken.exe') return new Uint8Array(64);
       },
       commandLine:name==='shell-watch-notify.exe' ? (watches ? "1" : "0") : sharedCode ? "&" : name==='clipboard-formats-compact.exe' ? "!" :

@@ -23,6 +23,9 @@ GetDIBits
 SetDIBColorTable
 GetStockObject
 CreateFontIndirectW
+AddFontMemResourceEx
+RemoveFontMemResourceEx
+GetTextMetricsW
 GetDeviceCaps
 GetDCDpiScaleValue
 GetMapMode

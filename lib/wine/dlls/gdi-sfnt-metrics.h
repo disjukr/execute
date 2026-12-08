@@ -1,0 +1,179 @@
+/* Compact GDI provider for an explicitly registered, unhinted TrueType face.
+ * The non-VDMX metric calculations are adapted from Wine win32u/freetype.c
+ * (calc_ppem_for_height and freetype_set_outline_text_metrics). This provider
+ * never interprets outlines or font bytecode, discovers any host files, or
+ * invents font substitution. Include after GDI handle and DC helpers. */
+#define SFNT_TAG(a,b,c,d) ((DWORD)(a)<<24 | (DWORD)(b)<<16 | (DWORD)(c)<<8 | (DWORD)(d))
+struct sfnt_view { const BYTE *bytes; DWORD size; };
+
+struct gdi_face_design {
+    WCHAR family[LF_FACESIZE];
+    UINT em, ascent, descent, weight;
+    INT line_gap, horizontal_height, average_width, maximum_width;
+    WCHAR first, last;
+    BYTE charsets, pitch_and_family;
+    BOOL italic;
+};
+
+static UINT sfnt_u16(const BYTE *p) { return ((UINT)p[0]<<8)|p[1]; }
+static INT sfnt_i16(const BYTE *p) { return (SHORT)sfnt_u16(p); }
+static DWORD sfnt_u32(const BYTE *p) { return ((DWORD)sfnt_u16(p)<<16)|sfnt_u16(p+2); }
+static struct sfnt_view sfnt_table(struct sfnt_view font,UINT count,DWORD tag)
+{
+    struct sfnt_view result={0};
+    DWORD directory_size=12+16*count;
+    for (UINT i=0;i<count;i++) {
+        const BYTE *row=font.bytes+12+16*i;
+        if (sfnt_u32(row)!=tag) continue;
+        DWORD offset=sfnt_u32(row+8),length=sfnt_u32(row+12);
+        if (result.bytes || offset<directory_size || offset>font.size || length>font.size-offset)
+            return (struct sfnt_view){0};
+        result=(struct sfnt_view){font.bytes+offset,length};
+    }
+    return result;
+}
+
+static BOOL sfnt_family(struct sfnt_view name, WCHAR family[LF_FACESIZE])
+{
+    if (name.size<6 || sfnt_u16(name.bytes)>1) return FALSE;
+    UINT count=sfnt_u16(name.bytes+2),storage=sfnt_u16(name.bytes+4),rank=0;
+    if (6+12*count>storage || storage>name.size) return FALSE;
+    UINT strings=name.size-storage;
+    for (UINT i=0;i<count;i++) {
+        const BYTE *row=name.bytes+6+12*i;
+        UINT id=sfnt_u16(row+6),platform=sfnt_u16(row),encoding=sfnt_u16(row+2);
+        if ((id!=1 && id!=16) || (platform!=0 && (platform!=3 || (encoding!=1 && encoding!=10))))
+            continue;
+        UINT bytes=sfnt_u16(row+8),offset=sfnt_u16(row+10);
+        if (offset>strings || bytes>strings-offset) return FALSE;
+        UINT score=(id==16 ? 4 : 1) + (platform==3 && sfnt_u16(row+4)==0x409 ? 2 : 0);
+        if (!bytes || (bytes&1) || bytes>=2*LF_FACESIZE || score<=rank) continue;
+        WCHAR candidate[LF_FACESIZE]={0};
+        UINT j;
+        for (j=0;j<bytes/2;j++) {
+            candidate[j]=sfnt_u16(name.bytes+storage+offset+2*j);
+            if (!candidate[j]) break;
+        }
+        if (j!=bytes/2) continue;
+        region_memcpy(family,candidate,sizeof(candidate));
+        rank=score;
+    }
+    return rank!=0;
+}
+
+/* Only plain single-face TrueType outline metrics, not variable, VDMX,
+ * bitmap strike, CFF, collections or symbol fonts. A malformed required
+ * table fails the load before publication. No glyph claims are inferred. */
+static BOOL sfnt_read_face(struct sfnt_view font,struct gdi_face_design *face)
+{
+    if (font.size<12 || sfnt_u32(font.bytes)!=0x00010000) return FALSE;
+    UINT count=sfnt_u16(font.bytes+4);
+    if (!count || count>(font.size-12)/16) return FALSE;
+    /* Validate every record's extent, even records this provider ignores. */
+    for (UINT i=0;i<count;i++) {
+        const BYTE *row=font.bytes+12+16*i;
+        DWORD offset=sfnt_u32(row+8),length=sfnt_u32(row+12);
+        if (offset<12+16*count || offset>font.size || length>font.size-offset) return FALSE;
+        DWORD tag=sfnt_u32(row);
+        if (tag==SFNT_TAG('f','v','a','r') || tag==SFNT_TAG('V','D','M','X') ||
+            tag==SFNT_TAG('E','B','L','C') || tag==SFNT_TAG('C','B','L','C') ||
+            tag==SFNT_TAG('s','b','i','x')) return FALSE;
+    }
+#define TABLE(a,b,c,d) sfnt_table(font,count,SFNT_TAG(a,b,c,d))
+    struct sfnt_view head=TABLE('h','e','a','d'),hhea=TABLE('h','h','e','a'),
+                     os2=TABLE('O','S','/','2'),post=TABLE('p','o','s','t'),
+                     cmap=TABLE('c','m','a','p'),glyf=TABLE('g','l','y','f'),
+                     maxp=TABLE('m','a','x','p'),loca=TABLE('l','o','c','a'),
+                     hmtx=TABLE('h','m','t','x');
+    if (head.size<54 || hhea.size<36 || os2.size<86 || post.size<32 ||
+        cmap.size<4 || !glyf.size || maxp.size<6 ||
+        sfnt_u32(head.bytes+12)!=0x5f0f3cf5 || !sfnt_u16(os2.bytes) ||
+        sfnt_u16(os2.bytes)==0xffff || !sfnt_family(TABLE('n','a','m','e'),face->family))
+        return FALSE;
+#undef TABLE
+    UINT glyphs=sfnt_u16(maxp.bytes+4),horizontal=sfnt_u16(hhea.bytes+34);
+    INT location_format=sfnt_i16(head.bytes+50);
+    if (!glyphs || !horizontal || horizontal>glyphs ||
+        (location_format!=0 && location_format!=1) ||
+        loca.size<(glyphs+1)*(location_format ? 4u : 2u) ||
+        hmtx.size<4*horizontal+2*(glyphs-horizontal)) return FALSE;
+
+    face->em=sfnt_u16(head.bytes+18);
+    INT hhea_ascent=sfnt_i16(hhea.bytes+4),hhea_descent=sfnt_i16(hhea.bytes+6);
+    face->horizontal_height=hhea_ascent-hhea_descent;
+    face->line_gap=sfnt_i16(hhea.bytes+8);
+    face->ascent=sfnt_u16(os2.bytes+74);
+    INT descent=sfnt_i16(os2.bytes+76); /* Wine handles incorrectly signed WinDescent. */
+    face->descent=descent<0 ? -descent : descent;
+    if (!face->ascent && !face->descent) {
+        if (hhea_ascent<=0 || hhea_descent>0) return FALSE;
+        face->ascent=hhea_ascent;
+        face->descent=-hhea_descent;
+    }
+    face->weight=sfnt_u16(os2.bytes+4);
+    face->italic=(sfnt_u16(head.bytes+44)&2)!=0;
+    face->average_width=sfnt_i16(os2.bytes+2);
+    face->maximum_width=sfnt_i16(head.bytes+40)-sfnt_i16(head.bytes+36);
+    face->first=sfnt_u16(os2.bytes+64);
+    face->last=sfnt_u16(os2.bytes+66);
+    DWORD cp=sfnt_u32(os2.bytes+78);
+    face->charsets=(cp&1 ? 1 : 0) | (cp&(1u<<19) ? 2 : 0);
+    if (face->em<16 || face->em>16384 || !face->ascent || face->horizontal_height<=0 ||
+        !face->weight || face->weight>1000 || face->average_width<=0 || face->maximum_width<=0 ||
+        face->first>face->last || (cp&(1u<<31)) || !face->charsets) return FALSE;
+
+    UINT serif=os2.bytes[33],proportion=os2.bytes[35];
+    BOOL fixed=sfnt_u32(post.bytes+12)!=0 || proportion==9;
+    face->pitch_and_family=TMPF_VECTOR|TMPF_TRUETYPE|(fixed ? 0 : TMPF_FIXED_PITCH);
+    if (os2.bytes[32]==3) face->pitch_and_family|=FF_SCRIPT;
+    else if (os2.bytes[32]==4) face->pitch_and_family|=FF_DECORATIVE;
+    else if (fixed) face->pitch_and_family|=FF_MODERN;
+    else if (serif>=2 && serif<=10) face->pitch_and_family|=FF_ROMAN;
+    else if (serif>=11 && serif<=15) face->pitch_and_family|=FF_SWISS;
+    return TRUE;
+}
+
+static INT scale_face_int(INT value,UINT num,UINT den)
+{
+    LONGLONG magnitude=value<0 ? -(LONGLONG)value : value;
+    INT scaled=(INT)((magnitude*num+den/2)/den);
+    return value<0 ? -scaled : scaled;
+}
+
+static BOOL sfnt_text_metrics(const struct gdi_face_design *face,const LOGFONTW *request,
+                              BYTE charset,TEXTMETRICW *result)
+{
+    INT height=request->lfHeight ? request->lfHeight : 16;
+    UINT total=face->ascent+face->descent;
+    if (height < -65535 || height > 65535) return FALSE;
+    INT ppem=height<0 ? -height : scale_face_int(height,face->em,total);
+    if (height>0 && ppem>1 && scale_face_int(total,ppem,face->em)>height) --ppem;
+    if (ppem<=0 || ppem>65535) return FALSE;
+    UINT em_scale=scale_face_int(ppem,65536,face->em);
+#define SCALE(units) scale_face_int((units),em_scale,65536)
+    TEXTMETRICW tm={0};
+    tm.tmAscent=SCALE((INT)face->ascent);
+    tm.tmDescent=SCALE((INT)face->descent);
+    tm.tmHeight=tm.tmAscent+tm.tmDescent;
+    tm.tmInternalLeading=SCALE((INT)total-(INT)face->em);
+    INT ext=SCALE(face->line_gap-((INT)total-face->horizontal_height));
+    tm.tmExternalLeading=max(0,ext);
+    INT average=SCALE(face->average_width);
+    tm.tmAveCharWidth=max(1,average);
+    tm.tmMaxCharWidth=SCALE(face->maximum_width);
+#undef SCALE
+    tm.tmWeight=face->weight;
+    tm.tmDigitizedAspectX=tm.tmDigitizedAspectY=96; /* Compact MM_TEXT DC. */
+    tm.tmFirstChar=face->first;
+    tm.tmLastChar=face->last;
+    tm.tmBreakChar=face->first<=1 ? face->first+2 : (face->first>0xff ? 0x20 : face->first);
+    tm.tmDefaultChar=tm.tmBreakChar-1;
+    tm.tmItalic=face->italic ? 255 : 0;
+    tm.tmUnderlined=request->lfUnderline ? 255 : 0;
+    tm.tmStruckOut=request->lfStrikeOut ? 255 : 0;
+    tm.tmPitchAndFamily=face->pitch_and_family;
+    tm.tmCharSet=charset;
+    region_memcpy(result,&tm,sizeof(tm));
+    return TRUE;
+}
+#undef SFNT_TAG
