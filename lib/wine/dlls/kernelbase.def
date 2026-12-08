@@ -87,3 +87,4 @@ ReadFile=kernel32.ReadFile @82
 WriteFile=kernel32.WriteFile @83
 CreateFileW=kernel32.CreateFileW @84
 GetStdHandle @85
+SetEnvironmentVariableW @86

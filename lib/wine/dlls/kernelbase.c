@@ -68,6 +68,13 @@ static BOOL set_ntstatus(NTSTATUS status)
     if (status) resource_error(RtlNtStatusToDosErrorNoTeb(status));
     return !status;
 }
+BOOL WINAPI ExecuteGuestSetEnvironmentVariableW(LPCWSTR,LPCWSTR);
+BOOL WINAPI SetEnvironmentVariableW(LPCWSTR name,LPCWSTR value)
+{
+    /* Pinned Wine handles validation, both TEB error slots, and updates
+     * the guest-owned PEB environment under its real process lock. */
+    return ExecuteGuestSetEnvironmentVariableW(name,value);
+}
 NTSTATUS WINAPI ExecuteGuestInitializeCriticalSectionEx(CRITICAL_SECTION *,DWORD,DWORD);
 BOOL WINAPI InitializeCriticalSectionEx(CRITICAL_SECTION *section,DWORD spin,DWORD flags)
 {

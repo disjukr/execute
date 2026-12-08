@@ -786,6 +786,7 @@ WINE_IMPORT("LdrResolveDelayLoadedAPI")
 extern uintptr_t resolve_delay(uintptr_t base, uintptr_t desc, uintptr_t dllhook,
                                uintptr_t syshook, uintptr_t addr, unsigned flags);
 WINE_IMPORT("GetEnvironmentVariableW") unsigned get_environment_variable_w(uintptr_t,uintptr_t,unsigned);
+WINE_IMPORT("SetEnvironmentVariableW") int set_environment_variable_w(uintptr_t,uintptr_t);
 WINE_IMPORT("ExpandEnvironmentStringsW") unsigned expand_environment_strings_w(uintptr_t,uintptr_t,unsigned);
 WINE_IMPORT("GetEnvironmentStringsW") uintptr_t get_environment_strings_w(void);
 WINE_IMPORT("FreeEnvironmentStringsW") int free_environment_strings_w(uintptr_t);
@@ -2415,6 +2416,9 @@ static int step(int single_slice) {
     case LAST_ERROR: regs.gpr[0] = last_error(); break;
     case GET_ENVIRONMENT_VARIABLE_W:
         regs.gpr[0]=get_environment_variable_w(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
+        break;
+    case GUEST_SET_ENVIRONMENT_W:
+        regs.gpr[0]=set_environment_variable_w(regs.gpr[1],regs.gpr[2]);
         break;
     case EXPAND_ENVIRONMENT_STRINGS_W:
         regs.gpr[0]=expand_environment_strings_w(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
