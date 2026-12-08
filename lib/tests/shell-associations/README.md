@@ -1,0 +1,64 @@
+# Scoped guest Shell32 ordinal 778 probe
+
+This is an explicit AMD64 interoperability capsule, not a replacement for the
+default Shell32. The ordinary Execute build, DLL selection, Windows registry,
+and Notepad/COMDLG32 have not been changed. The capsule exports only ordinal 778
+and imports the guest `PSGetPropertyDescriptionListFromString`; it is paired
+explicitly with a built guest Propsys supporting `IPropertyKeyStore`.
+
+## Verified native seam
+
+On the inspected Windows 11 10.0.26100.9949, Shell32 ordinal 778 forwards to
+`Windows.Storage.dll!AssocGetPropListForExt` (named export #91). Its AMD64
+call site and callee agree on `HRESULT (PCWSTR, REFPROPERTYKEY, REFIID, void **)`.
+The callee clears the output, validates the complete key, creates an
+association object initialized with `ASSOCF_INIT_DEFAULTTOSTAR`, queries its
+internal string interface, and passes the selected text and requested IID to
+Propsys. PreviewDetails uses property key
+`{c9944a21-a406-48fe-8225-aec7e24c211b}, 8`, registry value
+`PreviewDetails`, then secondary value `Details` on lookup failure. This
+internal string interface is distinct from both public `IQueryAssociations`
+and the result interface.
+
+The installed COMDLG32 caller requests
+`IPropertyKeyStore {75bd59aa-f23b-4963-aba4-0b355752a91b}`. Its helper reads
+the returned source via `GetKeyCount` and `GetKeyAt`, builds a separate store
+(Propsys ordinal 408), and queries individual property descriptions, so a
+public `IPropertyDescriptionList` pointer is not an interchangeable substitute.
+The fixture verifies real typed reads and cross-interface COM identity/lifetime,
+not COMDLG's separate aggregation or metadata display.
+
+Official references: [Microsoft Windows SDK ABI bindings](https://raw.githubusercontent.com/microsoft/windows-rs/master/crates/libs/windows/src/Windows/Win32/UI/Shell/mod.rs#L33722),
+[association arrays](https://learn.microsoft.com/en-us/windows/win32/shell/fa-associationarray),
+[registered property lists](https://learn.microsoft.com/en-us/windows/win32/properties/building-property-handlers-property-lists).
+
+## Supported guest subset
+
+Opens only explicitly provided guest HKCR classes using KEY_QUERY_VALUE. An
+ordinary extension uses its registered default ProgID, then
+`SystemFileAssociations\.extension`, then `*`; an explicit ProgID uses
+that class then `*`. It checks all those classes for `PreviewDetails`
+before considering `Details`, and passes the selected terminated REG_SZ
+unchanged to Propsys. Missing values fall through; denial, malformed data, and
+a failure from the selected parser do not. This intentionally does not claim
+native HRESULT parity for absent/denied/malformed associations or implement
+the internal association object, modern UserChoice activation, perceived
+types, other selector keys, registry merging, expansion, property handlers,
+or native profile defaults. It never invokes a handler or writes registry data.
+
+## Reproduction
+
+With a standard Execute runtime build, the Zig executable on PATH, and a
+separately built guest Propsys capsule with IPropertyKeyStore:
+
+```sh
+node lib/wine/shell-associations/build.js /tmp/shell-associations
+node lib/tests/shell-associations/check.mjs RUNTIME /tmp/shell-associations PROPSYS_DLL
+CHROME=/path/to/chromium node lib/tests/shell-associations/check-browser.mjs RUNTIME /tmp/shell-associations PROPSYS_DLL
+```
+
+The Node test verifies the ordinary Shell32 still fails its ordinal binding and
+the explicit variant works through real AMD64 guest ABI. The Chromium test
+uses the actual browser process group and guest registry provider with a
+fixture map. Neither test executes the installed Windows DLLs or reads the
+Windows registry.
