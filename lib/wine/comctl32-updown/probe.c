@@ -9,6 +9,18 @@ __declspec(dllimport) INT _cputs(const char *);
 #define HORIZONTAL (WS_CHILD|WS_VISIBLE|UDS_HORZ)
 
 static HWND child,root;
+#ifdef COMCTL_UPDOWN_COMPOSED
+extern BOOL WINAPI Shell_GetImageLists(HIMAGELIST *,HIMAGELIST *);
+extern BOOL WINAPI ExecuteTestRetireShellImageLists(void);
+static HIMAGELIST large,small;
+static unsigned parent_subclass_notifications;
+static LRESULT CALLBACK subclass_parent(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR id,DWORD_PTR ref)
+{
+    CHECK(id==11 && ref==0x489203567b2a25ull,54);
+    if (msg==WM_NOTIFY) ++parent_subclass_notifications;
+    return DefSubclassProc(hwnd,msg,w,l);
+}
+#endif
 static unsigned notified,scrolled;
 static LRESULT CALLBACK parent_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
@@ -51,6 +63,18 @@ void start(void)
     const HMODULE ctl=GetModuleHandleW(L"comctl32.dll");
     CHECK(ctl && GetProcAddress(ctl,(const char *)16) &&
           GetProcAddress(ctl,(const char *)16)==GetProcAddress(ctl,"CreateUpDownControl"),29);
+#ifdef COMCTL_UPDOWN_COMPOSED
+    CHECK(!GetProcAddress(ctl,(const char *)341),58);
+    const HMODULE shell=GetModuleHandleW(L"shell32.dll");
+    CHECK(shell && GetProcAddress(shell,(const char *)71) &&
+          GetProcAddress(shell,(const char *)71)==GetProcAddress(shell,"Shell_GetImageLists"),59);
+    INT x,y;
+    CHECK(Shell_GetImageLists(&large,&small) && large && small && large!=small &&
+          ImageList_GetIconSize(large,&x,&y) && x==32 && y==32 &&
+          ImageList_GetIconSize(small,&x,&y) && x==16 && y==16 &&
+          ImageList_GetImageCount(large)==2 && ImageList_GetImageCount(small)==2 &&
+          !ImageList_Destroy(small) && !ImageList_Destroy(large),60);
+#endif
     INITCOMMONCONTROLSEX icc={sizeof(icc)-4,ICC_UPDOWN_CLASS};
     CHECK(!InitCommonControlsEx(&icc) && GetLastError()==ERROR_INVALID_PARAMETER,30);
     icc.dwSize=sizeof(icc);
@@ -90,6 +114,9 @@ void start(void)
           (SHORT)LOWORD(SendMessageW(child,UDM_GETPOS,0,0))==-5 &&
           SendMessageW(child,UDM_SETRANGE,0,MAKELONG(4,-2))==0 &&
           SendMessageW(child,UDM_SETPOS,0,MAKELONG(0,0))==-2,46);
+#ifdef COMCTL_UPDOWN_COMPOSED
+    CHECK(SetWindowSubclass(root,subclass_parent,11,0x489203567b2a25ull),55);
+#endif
     CHECK(InvalidateRect(child,NULL,FALSE),47);
     BOOL seen_paint=FALSE;
     MSG message;
@@ -101,6 +128,10 @@ void start(void)
             _cputs("updown-ready");
         }
     }
+#ifdef COMCTL_UPDOWN_COMPOSED
+    CHECK(parent_subclass_notifications==3 && RemoveWindowSubclass(root,subclass_parent,11) &&
+          ExecuteTestRetireShellImageLists() && !ImageList_GetImageCount(small) && !ImageList_GetImageCount(large),57);
+#endif
     CHECK(!result && seen_paint && notified==3 && scrolled==3 &&
           DestroyWindow(root) && !IsWindow(child) && !SendMessageW(child,UDM_GETPOS,0,0),48);
     _cputs("updown-closed");
