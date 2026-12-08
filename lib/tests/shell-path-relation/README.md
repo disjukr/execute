@@ -42,6 +42,6 @@ CSIDLs can reach the read-only guest registry/stat. Positive CREATE on
 a present folder, negative CREATE on a missing folder, denied verify,
 and explicit DONT_VERIFY are distinct. The prior ordinary Shell DLL
 fails eager resolution. The new ordinary DLL preserves existing export
-names, ordinals and forwarders, with only the new unnamed #850 and one
-extra import in its existing NTDLL descriptor. No installed application
+names, ordinals and forwarders, with only the new unnamed #850. It reuses
+the existing NTDLL IAT entry without adding any import. No installed application
 or native DLL is invoked.
