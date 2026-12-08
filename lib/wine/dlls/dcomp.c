@@ -18,7 +18,7 @@ typedef struct visual visual;
 typedef struct source source;
 typedef struct gaussian gaussian;
 typedef struct rectangle_clip rectangle_clip;
-typedef struct matrix_transform matrix_transform;
+typedef struct transform transform;
 struct affine { float v[6]; };
 static const struct affine identity_affine={{1,0,0,1,0,0}};
 struct clip_rect { float left,top,right,bottom; };
@@ -26,6 +26,7 @@ typedef struct device_iface { vtbl vt; device *owner; } device_iface;
 struct device {
     device_iface v1, v2, v3, desktop;
     ULONG refs;
+    ULONGLONG commit_generation;
     target *targets;
 };
 struct target {
@@ -44,7 +45,7 @@ struct visual {
     device *dev;
     float x, y;
     struct affine matrix;
-    matrix_transform *transform;
+    transform *transform;
     BOOL matrix_set;
     target *root_of;
     visual *parent, *children, *next, *prev;
@@ -73,13 +74,18 @@ struct rectangle_clip {
     device *dev;
     struct clip_rect bounds;
 };
-struct matrix_transform {
+/* Groups are immutable ordered lists of older same-device transforms. */
+struct transform {
     vtbl vt;
     ULONG refs;
     device *dev;
     struct affine matrix;
+    ULONGLONG evaluated;
+    BOOL valid;
+    unsigned depth, count;
+    transform *children[];
 };
-static const void *const matrix_vt[], *const device1_vt[], *const device2_vt[], *const device3_vt[], *const desktop_vt[],
+static const void *const matrix_vt[], *const translation_vt[], *const transform_group_vt[], *const device1_vt[], *const device2_vt[], *const device3_vt[], *const desktop_vt[],
     *const target_vt[], *const visual_vt[], *const source_vt[], *const gaussian_vt[], *const rectangle_clip_vt[];
 static target *bound_targets; /* Checked across all devices in this process. */
 
@@ -91,6 +97,7 @@ static const IID effect_iid = {0xec81b08f,0xbfcb,0x4e8d,{0xb1,0x93,0xa9,0x15,0x5
 static const IID filter_iid = {0x30c421d5,0x8cb2,0x4e9f,{0xb1,0x33,0x37,0xbe,0x27,0x0d,0x4a,0xc2}};
 static const IID transform3d_iid = {0x71185722,0x246b,0x41f2,{0xaa,0xd1,0x04,0x43,0xf7,0xf4,0xbf,0xc2}};
 static const IID transform_iid = {0xfd55faa7,0x37e0,0x4c20,{0x95,0xd2,0x9b,0xe4,0x5b,0xc3,0x3f,0x55}};
+static const IID translation_iid = {0x06791122,0xc6f0,0x417d,{0x83,0x23,0x26,0x9e,0x98,0x7f,0x59,0x54}};
 static const IID matrix_iid = {0x16cdff07,0xc503,0x419c,{0x83,0xf2,0x09,0x65,0xc7,0xaf,0x1f,0xa6}};
 static const IID clip_iid = {0x64ac3703,0x9d3f,0x45ec,{0xa1,0x09,0x7c,0xac,0x0e,0x7a,0x13,0xa7}};
 static const IID rectangle_clip_iid = {0x9842ad7d,0xd9cf,0x4908,{0xae,0xd7,0x48,0xb5,0x1d,0xa5,0xe7,0xc2}};
@@ -189,21 +196,27 @@ static HRESULT WINAPI clip_query(rectangle_clip *clip, REFIID iid, void **out)
     *out=clip;
     return S_OK;
 }
-static ULONG WINAPI matrix_addref(matrix_transform *m) { return ++m->refs; }
-static ULONG WINAPI matrix_release(matrix_transform *m)
+static ULONG WINAPI transform_addref(transform *m) { return ++m->refs; }
+static ULONG WINAPI transform_release(transform *m)
 {
     ULONG refs=--m->refs;
-    if (!refs) { drop(m->dev); dispose(m); }
+    if (!refs) {
+        for (unsigned i=0;i<m->count;++i) transform_release(m->children[i]);
+        drop(m->dev);
+        dispose(m);
+    }
     return refs;
 }
-static HRESULT WINAPI matrix_query(matrix_transform *m, REFIID iid, void **out)
+static HRESULT WINAPI transform_query(transform *m, REFIID iid, void **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
     if (!same_iid(iid,&unknown_iid) && !same_iid(iid,&effect_iid) &&
-        !same_iid(iid,&transform3d_iid) && !same_iid(iid,&transform_iid) && !same_iid(iid,&matrix_iid))
+        !same_iid(iid,&transform3d_iid) && !same_iid(iid,&transform_iid) &&
+        !(m->vt==matrix_vt && same_iid(iid,&matrix_iid)) &&
+        !(m->vt==translation_vt && same_iid(iid,&translation_iid)))
         return E_NOINTERFACE;
-    matrix_addref(m);
+    transform_addref(m);
     *out=m;
     return S_OK;
 }
@@ -217,7 +230,7 @@ static ULONG WINAPI visual_release(visual *v)
         if (v->content) source_release(v->content);
         if (v->blur) gaussian_release(v->blur);
         if (v->clip) clip_release(v->clip);
-        if (v->transform) matrix_release(v->transform);
+        if (v->transform) transform_release(v->transform);
         if (v->retained_share) CloseHandle(v->retained_share);
         drop(v->dev);
         dispose(v);
@@ -257,34 +270,88 @@ static BOOL valid_matrix(const struct affine *matrix)
     for (unsigned i=0;i<6;++i) if (!finite_float(matrix->v[i])) return FALSE;
     return TRUE;
 }
-static HRESULT WINAPI create_matrix(device_iface *iface, matrix_transform **out)
+static HRESULT create_transform(device_iface *iface, vtbl table, transform **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
-    matrix_transform *m=allocate(sizeof(*m));
+    transform *m=allocate(sizeof(*m));
     if (!m) return E_OUTOFMEMORY;
-    *m=(matrix_transform){matrix_vt,1,iface->owner,identity_affine};
+    m->vt=table;
+    m->refs=1;
+    m->dev=iface->owner;
+    m->matrix=identity_affine;
     retain(m->dev);
     *out=m;
     return S_OK;
 }
-static HRESULT WINAPI matrix_set(matrix_transform *m, const struct affine *matrix)
+static HRESULT WINAPI create_matrix(device_iface *iface, transform **out)
+{
+    return create_transform(iface,matrix_vt,out);
+}
+static HRESULT WINAPI create_translation(device_iface *iface, transform **out)
+{
+    return create_transform(iface,translation_vt,out);
+}
+static BOOL owned_transform(const device *dev, const transform *m)
+{
+    return m && (m->vt==matrix_vt || m->vt==translation_vt || m->vt==transform_group_vt) && m->dev==dev;
+}
+static HRESULT set_translation(transform *m, unsigned component, float value)
+{
+    if (!finite_float(value)) return E_INVALIDARG;
+    m->matrix.v[component]=value;
+    return S_OK;
+}
+static HRESULT WINAPI transform_x(transform *m, float x) { return set_translation(m,4,x); }
+static HRESULT WINAPI transform_y(transform *m, float y) { return set_translation(m,5,y); }
+static HRESULT WINAPI create_transform_group(device_iface *iface, transform *const *members,
+                                             unsigned count, transform **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!members || !count) return E_INVALIDARG;
+    if (count>DCOMP_MAX_RECORDS) return E_OUTOFMEMORY;
+    unsigned depth=0;
+    device *d=iface->owner;
+    for (unsigned i=0;i<count;++i) {
+        const transform *m=members[i];
+        if (!owned_transform(d,m)) return E_INVALIDARG;
+        if (depth<=m->depth) depth=m->depth+1;
+    }
+    /* Reconstruction and last-release only recurse over this bounded DAG. */
+    if (depth>64) return E_OUTOFMEMORY;
+    transform *group=allocate(sizeof(*group)+sizeof(*group->children)*count);
+    if (!group) return E_OUTOFMEMORY;
+    group->vt=transform_group_vt;
+    group->refs=1;
+    group->dev=d;
+    group->depth=depth;
+    group->count=count;
+    retain(d);
+    for (unsigned i=0;i<count;++i) {
+        group->children[i]=members[i];
+        transform_addref(members[i]);
+    }
+    *out=group;
+    return S_OK;
+}
+static HRESULT WINAPI matrix_set(transform *m, const struct affine *matrix)
 {
     if (!valid_matrix(matrix)) return E_INVALIDARG;
     m->matrix=*matrix;
     return S_OK;
 }
-static HRESULT WINAPI matrix_set_element(matrix_transform *m, unsigned row, unsigned column, float value)
+static HRESULT WINAPI matrix_set_element(transform *m, unsigned row, unsigned column, float value)
 {
     if (row>=3 || column>=2 || !finite_float(value)) return E_INVALIDARG;
     m->matrix.v[row*2+column]=value;
     return S_OK;
 }
-static HRESULT WINAPI visual_transform(visual *v, matrix_transform *m)
+static HRESULT WINAPI visual_transform(visual *v, transform *m)
 {
-    if (m && (m->vt!=matrix_vt || m->dev!=v->dev)) return E_INVALIDARG;
-    if (m) matrix_addref(m);
-    if (v->transform) matrix_release(v->transform);
+    if (m && !owned_transform(v->dev,m)) return E_INVALIDARG;
+    if (m) transform_addref(m);
+    if (v->transform) transform_release(v->transform);
     v->transform=m;
     v->matrix_set=FALSE;
     return S_OK;
@@ -293,7 +360,7 @@ static HRESULT WINAPI visual_matrix(visual *v, const struct affine *matrix)
 {
     if (!valid_matrix(matrix)) return E_INVALIDARG;
     v->matrix=*matrix;
-    if (v->transform) matrix_release(v->transform);
+    if (v->transform) transform_release(v->transform);
     v->transform=NULL;
     v->matrix_set=TRUE;
     return S_OK;
@@ -526,6 +593,32 @@ static visual *next_visual(visual *v)
     while (v && !v->next) v=v->parent;
     return v ? v->next : NULL;
 }
+/* D2D uses row vectors: a followed by b multiplies a * b. */
+static struct affine follow_affine(struct affine a, struct affine b)
+{
+    const float *x=a.v,*y=b.v;
+    return (struct affine){{
+        (double)x[0]*y[0]+(double)x[1]*y[2], (double)x[0]*y[1]+(double)x[1]*y[3],
+        (double)x[2]*y[0]+(double)x[3]*y[2], (double)x[2]*y[1]+(double)x[3]*y[3],
+        (double)x[4]*y[0]+(double)x[5]*y[2]+y[4], (double)x[4]*y[1]+(double)x[5]*y[3]+y[5]
+    }};
+}
+static BOOL evaluate_transform(transform *m, ULONGLONG generation)
+{
+    if (m->vt!=transform_group_vt) return TRUE;
+    if (m->evaluated==generation) return m->valid;
+    m->evaluated=generation;
+    m->valid=FALSE;
+    struct affine matrix=identity_affine;
+    for (unsigned i=0;i<m->count;++i) {
+        transform *child=m->children[i];
+        if (!evaluate_transform(child,generation)) return FALSE;
+        matrix=follow_affine(matrix,child->matrix);
+        if (!valid_matrix(&matrix)) return FALSE;
+    }
+    m->matrix=matrix;
+    return m->valid=TRUE;
+}
 static const struct affine *visual_affine(const visual *v)
 {
     return v->transform ? &v->transform->matrix : v->matrix_set ? &v->matrix : &identity_affine;
@@ -542,17 +635,20 @@ static BOOL has_translation(const visual *v)
 }
 static HRESULT WINAPI commit(device_iface *iface)
 {
-    const device *d=iface->owner;
+    device *d=iface->owner;
+    const ULONGLONG generation=++d->commit_generation;
     unsigned count=0, index=0;
     for (target *t=d->targets;t;t=t->next) {
         if (++count>DCOMP_MAX_RECORDS) return E_OUTOFMEMORY;
-        for (visual *v=t->root;v;v=next_visual(v))
+        for (visual *v=t->root;v;v=next_visual(v)) {
+            if (v->transform && !evaluate_transform(v->transform,generation)) return E_INVALIDARG;
             if ((has_linear_transform(v) && (count+=4)>DCOMP_MAX_RECORDS) ||
                 (!has_linear_transform(v) && has_translation(v) && (count+=2)>DCOMP_MAX_RECORDS) ||
                 ((v->clip || v->static_clip) && (count+=3)>DCOMP_MAX_RECORDS) ||
                 (v->retained_share && ++count>DCOMP_MAX_RECORDS) ||
                 (v->content && ++count>DCOMP_MAX_RECORDS) ||
                 (v->blur && v->blur->sigma>0 && (count+=2)>DCOMP_MAX_RECORDS)) return E_OUTOFMEMORY;
+        }
     }
     if (!count) return S_OK;
     struct layer *layers=allocate(sizeof(*layers)*count);
@@ -676,7 +772,7 @@ static HRESULT WINAPI from_shared_visual(device_iface *iface, HANDLE handle, REF
     return S_OK;
 }
 
-#define TRANSFORMS no_object,no_object,no_object,no_object,create_matrix,no_group, \
+#define TRANSFORMS create_translation,no_object,no_object,no_object,create_matrix,create_transform_group, \
     no_object,no_object,no_object,no_object,no_group,no_object,create_rectangle_clip,no_object
 #define DEVICE_PREFIX device_query,device_addref,device_release,commit,not_implemented,not_implemented
 #define DEVICE2_PREFIX DEVICE_PREFIX,create_visual,no_factory,no_surface,no_surface,TRANSFORMS
@@ -707,8 +803,15 @@ static const void *const visual_vt[] = {
     not_implemented,not_implemented /* Visual2: opacity mode, backface visibility */
 };
 static const void *const matrix_vt[] = {
-    matrix_query,matrix_addref,matrix_release,
+    transform_query,transform_addref,transform_release,
     matrix_set,not_implemented,matrix_set_element /* animated element, constant element */
+};
+static const void *const translation_vt[] = {
+    transform_query,transform_addref,transform_release,
+    not_implemented,transform_x,not_implemented,transform_y
+};
+static const void *const transform_group_vt[] = {
+    transform_query,transform_addref,transform_release
 };
 static const void *const rectangle_clip_vt[] = {
     clip_query,clip_addref,clip_release,

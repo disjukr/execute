@@ -26,6 +26,9 @@ static IDCompositionTarget *affine_target;
 static IDCompositionVisual2 *affine_parent,*affine_child;
 static IDCompositionMatrixTransform *affine_object;
 static void prepare_affine();
+static IDCompositionTranslateTransform *group_translate;
+static IDCompositionMatrixTransform *group_scale;
+static void prepare_transform_group();
 
 static void require(bool check, unsigned error) { if (!check) ExitProcess(error); }
 extern "C" __declspec(dllimport) int _cputs(const char *);
@@ -46,6 +49,13 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
     if (message==WM_KEYDOWN && hwnd==target_hwnd) {
         switch (w) {
         case 'A':
+            if (group_translate) {
+                const union {UINT32 bits;float value;} nan={0x7fc00000};
+                require(SUCCEEDED(group_translate->SetOffsetX(6.0f)) &&
+                    group_translate->SetOffsetX(nan.value)==E_INVALIDARG,150);
+                _cputs("group-mutation-staged\n");
+                return 0;
+            }
             require(SUCCEEDED(upper->SetOffsetX(7)),10);
             require(SUCCEEDED(root->SetOffsetY(9)),11);
             require(SUCCEEDED(root->AddVisual(lower,TRUE,nullptr)),12);
@@ -56,10 +66,24 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             _cputs("staged\n");
             return 0;
         case 'B':
+            if (group_translate) {
+                require(SUCCEEDED(device->Commit()),151);
+                _cputs("group-mutation-committed\n");
+                return 0;
+            }
             require(SUCCEEDED(device->Commit()),17);
             _cputs("committed\n");
             return 0;
         case 'C':
+            if (group_translate) {
+                IDCompositionTransform *reversed=nullptr;
+                IDCompositionTransform *members[]={group_scale,group_translate};
+                require(SUCCEEDED(device->CreateTransformGroup(members,2,&reversed)) &&
+                    SUCCEEDED(affine_child->SetTransform(reversed)) && reversed->Release()==1,152);
+                require(SUCCEEDED(device->Commit()),153);
+                _cputs("group-reversed\n");
+                return 0;
+            }
             green=TRUE;
             InvalidateRect(upper_hwnd,nullptr,FALSE);
             require(SUCCEEDED(upper->SetOffsetX(10)),18);
@@ -234,9 +258,15 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             _cputs("affine-scaled\n");
             return 0;
         }
+        case '0':
+            prepare_transform_group();
+            require(SUCCEEDED(device->Commit()),154);
+            _cputs("group-committed\n");
+            return 0;
         case 'Q':
             require(affine_target->Release()==0 && affine_parent->Release()==0 &&
                 affine_child->Release()==0,118);
+            if (group_translate) require(group_translate->Release()==0 && group_scale->Release()==0,155);
             lower->Release();
             upper->Release();
             root->Release();
@@ -483,6 +513,45 @@ static void prepare_affine()
         SUCCEEDED(affine_parent->AddVisual(affine_child,TRUE,nullptr)) &&
         SUCCEEDED(affine_target->SetRoot(affine_parent)),124);
     content->Release();
+}
+
+static void prepare_transform_group()
+{
+    IDCompositionDevice *legacy=nullptr;
+    require(SUCCEEDED(device->QueryInterface(__uuidof(IDCompositionDevice),reinterpret_cast<void **>(&legacy))),156);
+    require(SUCCEEDED(legacy->CreateTranslateTransform(&group_translate)) &&
+        SUCCEEDED(device->CreateMatrixTransform(&group_scale)),157);
+    const D2D_MATRIX_3X2_F scale={2,0,0,1,0,0};
+    require(SUCCEEDED(group_translate->SetOffsetX(3.0f)) && SUCCEEDED(group_translate->SetOffsetY(1.0f)) &&
+        SUCCEEDED(group_scale->SetMatrix(scale)),158);
+    IDCompositionTransform *group=nullptr;
+    IDCompositionTransform *members[]={group_translate,group_scale};
+    require(SUCCEEDED(legacy->CreateTransformGroup(members,2,&group)),159);
+    const IID matrix_iid={0x16cdff07,0xc503,0x419c,{0x83,0xf2,0x09,0x65,0xc7,0xaf,0x1f,0xa6}};
+    void *wrong=reinterpret_cast<void *>(1);
+    require(group->QueryInterface(matrix_iid,&wrong)==E_NOINTERFACE && !wrong,160);
+    const IID base_transform={0xfd55faa7,0x37e0,0x4c20,{0x95,0xd2,0x9b,0xe4,0x5b,0xc3,0x3f,0x55}};
+    IUnknown *identity=nullptr;
+    require(SUCCEEDED(group->QueryInterface(base_transform,reinterpret_cast<void **>(&identity))) &&
+        identity==group && identity->Release()==1,161);
+    IDCompositionTransform *invalid=reinterpret_cast<IDCompositionTransform *>(1);
+    require(device->CreateTransformGroup(nullptr,2,&invalid)==E_INVALIDARG && !invalid,162);
+    members[0]=nullptr;
+    require(device->CreateTransformGroup(members,2,&invalid)==E_INVALIDARG && !invalid,163);
+    IDCompositionDesktopDevice *foreign=nullptr;
+    IDCompositionMatrixTransform *foreign_transform=nullptr;
+    require(SUCCEEDED(DCompositionCreateDevice2(nullptr,__uuidof(IDCompositionDesktopDevice),
+       reinterpret_cast<void **>(&foreign))) && SUCCEEDED(foreign->CreateMatrixTransform(&foreign_transform)),164);
+    members[0]=foreign_transform;
+    require(device->CreateTransformGroup(members,2,&invalid)==E_INVALIDARG && !invalid &&
+        foreign_transform->Release()==0 && foreign->Release()==0,165);
+    IDCompositionTransform *nested=nullptr;
+    members[0]=group;
+    members[1]=group_translate;
+    require(SUCCEEDED(device->CreateTransformGroup(members,2,&nested)) &&
+        SUCCEEDED(affine_child->SetTransform(nested)) && nested->Release()==1,166);
+    require(group->Release()==1,167);
+    legacy->Release();
 }
 
 extern "C" void start(void)
