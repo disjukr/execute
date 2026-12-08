@@ -12,6 +12,12 @@ static IDCompositionTarget *producer_target, *consumer_target;
 static IDCompositionVisual2 *producer_root;
 static IDCompositionVisual *consumer_visual;
 static void prepare_shared_scene();
+static IDCompositionDesktopDevice *blur_device;
+static IDCompositionDevice3 *blur_factory;
+static IDCompositionTarget *blur_target;
+static IDCompositionVisual2 *blur_root;
+static IDCompositionGaussianBlurEffect *blur;
+static void prepare_blur();
 
 static void require(bool check, unsigned error) { if (!check) ExitProcess(error); }
 extern "C" __declspec(dllimport) int _cputs(const char *);
@@ -98,6 +104,28 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
         case 'L':
             require(consumer_target->Release()==0 && consumer_visual->Release()==0,62);
             _cputs("share-consumer-released\n");
+            return 0;
+        case 'M':
+            prepare_blur();
+            _cputs("blur-staged\n");
+            return 0;
+        case 'N':
+            require(SUCCEEDED(blur_device->Commit()),79);
+            _cputs("blur-committed\n");
+            return 0;
+        case 'O':
+            require(SUCCEEDED(blur->SetStandardDeviation(0.0f)),80);
+            _cputs("blur-zero-staged\n");
+            return 0;
+        case 'P':
+            require(SUCCEEDED(blur_device->Commit()),81);
+            _cputs("blur-zero-committed\n");
+            return 0;
+        case 'R':
+            require(blur_target->Release()==0 && blur_root->Release()==0 && blur->Release()==0,82);
+            blur_factory->Release();
+            require(blur_device->Release()==0,83);
+            _cputs("blur-released\n");
             return 0;
         case 'Q':
             lower->Release();
@@ -244,6 +272,40 @@ static void prepare_shared_scene()
         SUCCEEDED(device->CreateTargetForHwnd(target_hwnd,FALSE,&consumer_target)) &&
         SUCCEEDED(consumer_target->SetRoot(consumer_visual)),78);
 }
+static void prepare_blur()
+{
+    const auto &desktop=__uuidof(IDCompositionDesktopDevice);
+    const auto &device3=__uuidof(IDCompositionDevice3);
+    void *out=reinterpret_cast<void *>(1);
+    require(DCompositionCreateDevice3(nullptr,device3,&out)==E_NOINTERFACE && !out,84);
+    require(DCompositionCreateDevice3(reinterpret_cast<IUnknown *>(1),desktop,&out)==E_NOTIMPL && !out,85);
+    require(SUCCEEDED(DCompositionCreateDevice3(nullptr,desktop,reinterpret_cast<void **>(&blur_device))),86);
+    require(SUCCEEDED(blur_device->QueryInterface(device3,reinterpret_cast<void **>(&blur_factory))),87);
+    require(SUCCEEDED(blur_factory->CreateGaussianBlurEffect(&blur)),88);
+    require(blur_factory->CreateSurface(24,18,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_ALPHA_MODE_IGNORE,
+        reinterpret_cast<IDCompositionSurface **>(&out))==E_INVALIDARG && !out,89);
+    const union {UINT32 bits;float value;} nan={0x7fc00000};
+    require(blur->SetStandardDeviation(nan.value)==E_INVALIDARG && blur->SetStandardDeviation(-1.0f)==E_NOTIMPL,90);
+    require(blur->SetBorderMode(D2D1_BORDER_MODE_HARD)==E_NOTIMPL &&
+        SUCCEEDED(blur->SetBorderMode(D2D1_BORDER_MODE_SOFT)) &&
+        SUCCEEDED(blur->SetStandardDeviation(2.0f)),91);
+    require(SUCCEEDED(blur_device->CreateTargetForHwnd(target_hwnd,FALSE,&blur_target)) &&
+        SUCCEEDED(blur_device->CreateVisual(&blur_root)) &&
+        SUCCEEDED(blur_root->SetEffect(blur)) &&
+        SUCCEEDED(blur_target->SetRoot(blur_root)),92);
+    IUnknown *content=nullptr;
+    require(SUCCEEDED(blur_device->CreateSurfaceFromHwnd(lower_hwnd,&content)),93);
+    const float positions[]={-24,8,32};
+    for (auto x : positions) {
+        IDCompositionVisual2 *leaf=nullptr;
+        require(SUCCEEDED(blur_device->CreateVisual(&leaf)) &&
+            SUCCEEDED(leaf->SetContent(content)) && SUCCEEDED(leaf->SetOffsetX(x)) &&
+            SUCCEEDED(leaf->SetOffsetY(-3.0f)) && SUCCEEDED(blur_root->AddVisual(leaf,TRUE,nullptr)),94);
+        leaf->Release();
+    }
+    content->Release();
+}
+
 extern "C" void start(void)
 {
     check_shared_handle();

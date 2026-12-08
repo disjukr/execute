@@ -16,9 +16,10 @@ typedef struct device device;
 typedef struct target target;
 typedef struct visual visual;
 typedef struct source source;
+typedef struct gaussian gaussian;
 typedef struct device_iface { vtbl vt; device *owner; } device_iface;
 struct device {
-    device_iface v1, v2, desktop;
+    device_iface v1, v2, v3, desktop;
     ULONG refs;
     target *targets;
 };
@@ -41,6 +42,7 @@ struct visual {
     target *root_of;
     visual *parent, *children, *next, *prev;
     source *content;
+    gaussian *blur;
     HANDLE retained_share;
 };
 struct source {
@@ -49,12 +51,23 @@ struct source {
     device *dev;
     HWND hwnd;
 };
-static const void *const device1_vt[], *const device2_vt[], *const desktop_vt[], *const target_vt[], *const visual_vt[], *const source_vt[];
+struct gaussian {
+    vtbl vt;
+    ULONG refs;
+    device *dev;
+    float sigma;
+};
+static const void *const device1_vt[], *const device2_vt[], *const device3_vt[], *const desktop_vt[],
+    *const target_vt[], *const visual_vt[], *const source_vt[], *const gaussian_vt[];
 static target *bound_targets; /* Checked across all devices in this process. */
 
 static const IID unknown_iid = {0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 static const IID device_iid = {0xc37ea93a,0xe7aa,0x450d,{0xb1,0x6f,0x97,0x46,0xcb,4,7,0xf3}};
 static const IID device2_iid = {0x75f6468d,0x1b8e,0x447c,{0x9b,0xc6,0x75,0xfe,0xa8,0xb5,0xb2,0x5}};
+static const IID device3_iid = {0x0987cb06,0xf916,0x48bf,{0x8d,0x35,0xce,0x76,0x41,0x78,0x1b,0xd9}};
+static const IID effect_iid = {0xec81b08f,0xbfcb,0x4e8d,{0xb1,0x93,0xa9,0x15,0x58,0x79,0x99,0xe8}};
+static const IID filter_iid = {0x30c421d5,0x8cb2,0x4e9f,{0xb1,0x33,0x37,0xbe,0x27,0x0d,0x4a,0xc2}};
+static const IID gaussian_iid = {0x45d4d0b7,0x1bd4,0x454e,{0x88,0x94,0x2b,0xfa,0x68,0x44,0x30,0x33}};
 static const IID desktop_iid = {0x5f4633fe,0x1e08,0x4cb8,{0x8c,0x75,0xce,0x24,0x33,0x3f,0x56,2}};
 /* Wine staging b70caa17 patches 0024/0026 (native differential ABI). */
 static const IID partner_iid = {0xd14b6158,0xc3fa,0x4bce,{0x9c,0x1f,0xb6,0x1d,0x86,0x65,0xea,0xb0}};
@@ -87,6 +100,7 @@ static HRESULT WINAPI device_query(device_iface *iface, REFIID iid, void **out)
     *out=NULL;
     if (same_iid(iid,&unknown_iid) || same_iid(iid,&device_iid)) *out=&d->v1;
     else if (same_iid(iid,&device2_iid)) *out=&d->v2;
+    else if (d->v3.vt && same_iid(iid,&device3_iid)) *out=&d->v3;
     else if (same_iid(iid,&desktop_iid) || same_iid(iid,&partner_iid)) *out=&d->desktop;
     else return E_NOINTERFACE;
     retain(d);
@@ -108,6 +122,26 @@ static HRESULT WINAPI source_query(source *s, REFIID iid, void **out)
     *out=s;
     return S_OK;
 }
+static ULONG WINAPI gaussian_addref(gaussian *effect) { return ++effect->refs; }
+static ULONG WINAPI gaussian_release(gaussian *effect)
+{
+    ULONG refs=--effect->refs;
+    if (!refs) {
+        drop(effect->dev);
+        dispose(effect);
+    }
+    return refs;
+}
+static HRESULT WINAPI gaussian_query(gaussian *effect, REFIID iid, void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!same_iid(iid,&unknown_iid) && !same_iid(iid,&effect_iid) &&
+        !same_iid(iid,&filter_iid) && !same_iid(iid,&gaussian_iid)) return E_NOINTERFACE;
+    gaussian_addref(effect);
+    *out=effect;
+    return S_OK;
+}
 static ULONG WINAPI visual_addref(visual *v) { return ++v->refs; }
 static HRESULT WINAPI visual_clear(visual *);
 static ULONG WINAPI visual_release(visual *v)
@@ -116,6 +150,7 @@ static ULONG WINAPI visual_release(visual *v)
     if (!refs) {
         visual_clear(v);
         if (v->content) source_release(v->content);
+        if (v->blur) gaussian_release(v->blur);
         if (v->retained_share) CloseHandle(v->retained_share);
         drop(v->dev);
         dispose(v);
@@ -148,6 +183,39 @@ static HRESULT WINAPI visual_y(visual *v, float y)
     if (!finite_float(y)) return E_INVALIDARG;
     v->y=y;
     return S_OK;
+}
+static HRESULT WINAPI visual_set_effect(visual *v, gaussian *effect)
+{
+    if (effect && (effect->vt!=gaussian_vt || effect->dev!=v->dev)) return E_INVALIDARG;
+    if (effect) gaussian_addref(effect);
+    if (v->blur) gaussian_release(v->blur);
+    v->blur=effect;
+    return S_OK;
+}
+static HRESULT WINAPI create_gaussian(device_iface *iface, gaussian **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    gaussian *effect=allocate(sizeof(*effect));
+    if (!effect) return E_OUTOFMEMORY;
+    *effect=(gaussian){gaussian_vt,1,iface->owner,3.0f};
+    retain(effect->dev);
+    *out=effect;
+    return S_OK;
+}
+static HRESULT WINAPI gaussian_sigma(gaussian *effect, float amount)
+{
+    if (!finite_float(amount)) return E_INVALIDARG;
+    /* Native accepts negative values, but the raster behavior for them has
+     * not been verified. Support the documented nonnegative D2D range. */
+    if (amount<0.0f || amount>250.0f) return E_NOTIMPL;
+    effect->sigma=amount;
+    return S_OK;
+}
+static HRESULT WINAPI gaussian_border(gaussian *effect, unsigned mode)
+{
+    if (!mode) return S_OK; /* D2D1_BORDER_MODE_SOFT */
+    return mode==1 ? E_NOTIMPL : E_INVALIDARG;
 }
 static HRESULT WINAPI visual_set_content(visual *v, source *s)
 {
@@ -305,16 +373,20 @@ static HRESULT WINAPI commit(device_iface *iface)
         if (++count>DCOMP_MAX_RECORDS) return E_OUTOFMEMORY;
         for (visual *v=t->root;v;v=next_visual(v))
             if ((v->retained_share && ++count>DCOMP_MAX_RECORDS) ||
-                (v->content && ++count>DCOMP_MAX_RECORDS)) return E_OUTOFMEMORY;
+                (v->content && ++count>DCOMP_MAX_RECORDS) ||
+                (v->blur && v->blur->sigma>0 && (count+=2)>DCOMP_MAX_RECORDS)) return E_OUTOFMEMORY;
     }
     if (!count) return S_OK;
     struct layer *layers=allocate(sizeof(*layers)*count);
     if (!layers) return E_OUTOFMEMORY;
     for (target *t=d->targets;t;t=t->next) {
         layers[index++]=target_record(t);
-        for (visual *v=t->root;v;v=next_visual(v)) {
+        visual *v=t->root;
+        while (v) {
             v->commit_x=v->x+(v->parent ? v->parent->commit_x : 0);
             v->commit_y=v->y+(v->parent ? v->parent->commit_y : 0);
+            if (v->blur && v->blur->sigma>0)
+                layers[index++]=(struct layer){0,v->blur->sigma,0,DCOMP_BEGIN_BLUR};
             if (v->retained_share || v->content) {
                 const float x=v->commit_x, y=v->commit_y;
                 if (!finite_float(x) || !finite_float(y)) { dispose(layers); return E_INVALIDARG; }
@@ -322,6 +394,13 @@ static HRESULT WINAPI commit(device_iface *iface)
                     layers[index++]=(struct layer){(UINT_PTR)v->retained_share,x,y,DCOMP_SOURCE_SHARE};
                 if (v->content)
                     layers[index++]=(struct layer){(UINT_PTR)v->content->hwnd,x,y,DCOMP_SOURCE_HWND};
+            }
+            if (v->children) { v=v->children; continue; }
+            while (v) {
+                if (v->blur && v->blur->sigma>0)
+                    layers[index++]=(struct layer){0,0,0,DCOMP_END_BLUR};
+                if (v->next) { v=v->next; break; }
+                v=v->parent;
             }
         }
     }
@@ -413,6 +492,11 @@ static const void *const device1_vt[] = {
     TRANSFORMS,device_valid
 };
 static const void *const device2_vt[] = {DEVICE2_PREFIX};
+static const void *const device3_vt[] = {
+    DEVICE2_PREFIX,create_gaussian,
+    no_object,no_object,no_object,no_object,no_object,no_object,
+    no_object,no_object,no_object,no_object,no_object,no_object
+};
 static const void *const desktop_vt[] = {
     DEVICE2_PREFIX,create_target,no_handle_surface,create_source,
     no_shared_resource,no_resource_handle,from_shared_visual
@@ -423,13 +507,18 @@ static const void *const visual_vt[] = {
     visual_query,visual_addref,visual_release,
     not_implemented,visual_x,not_implemented,visual_y, /* animated offset, constant offset */
     not_implemented,not_implemented, /* transform object and matrix */
-    not_implemented,not_implemented,not_implemented,not_implemented, /* parent, effect, interpolation, border */
+    not_implemented,visual_set_effect,not_implemented,not_implemented, /* parent, effect, interpolation, border */
     not_implemented,not_implemented, /* clip object and rectangle */
     visual_set_content,visual_insert,visual_remove,visual_clear,
     not_implemented, /* composite mode */
     not_implemented,not_implemented /* Visual2: opacity mode, backface visibility */
 };
-static HRESULT make_device(IUnknown *renderer, REFIID iid, void **out)
+static const void *const gaussian_vt[] = {
+    gaussian_query,gaussian_addref,gaussian_release,
+    not_implemented, /* explicit filter inputs */
+    not_implemented,gaussian_sigma,gaussian_border
+};
+static HRESULT make_device(IUnknown *renderer, REFIID iid, void **out, BOOL version3)
 {
     if (!out) return E_POINTER;
     *out=NULL;
@@ -440,6 +529,7 @@ static HRESULT make_device(IUnknown *renderer, REFIID iid, void **out)
     if (!d) return E_OUTOFMEMORY;
     d->v1=(device_iface){device1_vt,d};
     d->v2=(device_iface){device2_vt,d};
+    if (version3) d->v3=(device_iface){device3_vt,d};
     d->desktop=(device_iface){desktop_vt,d};
     d->refs=1;
     HRESULT hr=device_query(&d->v1,iid,out);
@@ -448,15 +538,20 @@ static HRESULT make_device(IUnknown *renderer, REFIID iid, void **out)
 }
 HRESULT WINAPI DCompositionCreateDevice(IUnknown *renderer, REFIID iid, void **out)
 {
-    return make_device(renderer,iid,out);
+    return make_device(renderer,iid,out,FALSE);
 }
 HRESULT WINAPI DCompositionCreateDevice2(IUnknown *renderer, REFIID iid, void **out)
 {
-    return make_device(renderer,iid,out);
+    return make_device(renderer,iid,out,FALSE);
 }
 HRESULT WINAPI DCompositionCreateDevice3(IUnknown *renderer, REFIID iid, void **out)
 {
-    return make_device(renderer,iid,out);
+    if (!out) return E_POINTER;
+    *out=NULL;
+    /* Native accepts the legacy Device and Desktop factory selectors;
+     * consumers obtain the effects interface by QueryInterface. */
+    if (!same_iid(iid,&device_iid) && !same_iid(iid,&desktop_iid)) return E_NOINTERFACE;
+    return make_device(renderer,iid,out,TRUE);
 }
 
 /* Windows exposes this as ordinal 1040, not as a named export. Wine staging
