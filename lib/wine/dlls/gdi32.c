@@ -1081,6 +1081,87 @@ INT WINAPI GetObjectA(HGDIOBJ handle,int bytes,void *out)
     /* BITMAP and DIBSECTION contain no strings. */
     return GetObjectW(handle,bytes,out);
 }
+/* Bounded GetDIBits port of the matching/extents subset of Wine's
+ * NtGdiGetDIBitsInternal. No implicit scaling, quantization or RLE. */
+INT WINAPI GetDIBits(HDC hdc,HBITMAP handle,UINT first,UINT lines,void *bits,BITMAPINFO *info,UINT usage)
+{
+    if (!info || info->bmiHeader.biSize!=sizeof(BITMAPINFOHEADER) || usage!=DIB_RGB_COLORS) return 0;
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) { RtlSetLastWin32Error(ERROR_INVALID_PARAMETER); return 0; }
+    struct dib_bitmap *bmp=GDI_GetObjPtr(handle,NTGDI_OBJ_BITMAP);
+    INT result=0;
+    if (bmp && bmp->bpp) {
+        BITMAPINFOHEADER *header=&info->bmiHeader;
+        int src_height=bitmap_height(bmp);
+        int requested=header->biHeight;
+        if (requested==INT_MIN) goto done;
+        UINT height=requested<0 ? -requested : requested;
+        BOOL transfer=bits && lines && first<height;
+        if (!transfer && !header->biBitCount) {
+            /* Wine's depth-zero inquiry writes only the header and reports
+             * 32-bit BITFIELDS without touching a caller's color table. */
+            *header=(BITMAPINFOHEADER){
+                .biSize=sizeof(*header),.biWidth=bmp->width,.biHeight=src_height,.biPlanes=1,
+                .biBitCount=bmp->bpp,.biCompression=bmp->bpp==32 ? BI_BITFIELDS : BI_RGB,
+                .biSizeImage=bmp->stride*src_height,
+            };
+            result=src_height;
+            goto done;
+        }
+        int width=header->biWidth;
+        unsigned depth=header->biBitCount;
+        BOOL fields=header->biCompression==BI_BITFIELDS;
+        if (width<=0 || width>bmp->width || !height || height>src_height ||
+            (header->biCompression!=BI_RGB && !(fields && depth==32)) ||
+            (lines && header->biPlanes!=1) || (depth!=24 && depth!=32 && !(depth==8 && bmp->bpp==8)))
+            goto done;
+        unsigned pixel_bytes=depth/8, row_bytes=width*pixel_bytes, stride=(row_bytes+3)&~3u;
+        if (transfer) {
+            UINT count=min(lines,height-first);
+            UINT_PTR output=(UINT_PTR)bits, backing=(UINT_PTR)bmp->bits;
+            if (output<=backing ? backing-output<(SIZE_T)count*stride
+                                : output-backing<(SIZE_T)src_height*bmp->stride)
+                goto done; /* Partial self-export would overwrite source rows. */
+
+            /* startscan counts from the requested bottom in both
+             * orientations. The sign only changes how scans are packed. */
+            int y=requested<0 ? height-first-count : height-first-1;
+            int dy=requested<0 ? 1 : -1;
+            BYTE *row=bits;
+            for (UINT i=0;i<count;i++,row+=stride,y+=dy) {
+                const BYTE *source=bitmap_scanline(bmp,y);
+                if (depth==bmp->bpp) {
+                    region_memcpy(row,source,row_bytes);
+                } else {
+                    for (int x=0;x<width;x++) {
+                        BYTE *pixel=row+x*pixel_bytes;
+                        if (bmp->bpp==8) {
+                            const RGBQUAD *c=&bmp->colors[source[x]];
+                            pixel[0]=c->rgbBlue;
+                            pixel[1]=c->rgbGreen;
+                            pixel[2]=c->rgbRed;
+                            if (depth==32) pixel[3]=0;
+                        } else region_memcpy(pixel,source+x*4,3);
+                    }
+                }
+                gdi_memset(row+row_bytes,0,stride-row_bytes);
+            }
+            result=count;
+        } else result=1;
+        if (depth==8)
+            region_memcpy(info->bmiColors,bmp->colors,bmp->colors_used*sizeof(RGBQUAD));
+        else if (fields) {
+            const DWORD masks[]={0x00ff0000u,0x0000ff00u,0x000000ffu};
+            region_memcpy(info->bmiColors,masks,sizeof(masks));
+        }
+        header->biClrUsed=0;
+        header->biSizeImage=stride*height;
+    }
+done:
+    if (bmp) GDI_ReleaseObj(handle);
+    release_dc_ptr(dc);
+    return result;
+}
 HDC WINAPI CreateCompatibleDC(HDC parent)
 {
     if (parent) {

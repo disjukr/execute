@@ -19,6 +19,7 @@ DeleteDC
 CreateDIBSection
 DeleteObject
 GetDIBColorTable
+GetDIBits
 SetDIBColorTable
 GetStockObject
 GetDeviceCaps

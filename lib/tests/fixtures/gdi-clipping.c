@@ -841,6 +841,74 @@ static void verify_partial_mapped_blits(void)
             DeleteObject(in) && DeleteObject(out) && DeleteObject(clip) &&
             DeleteDC(src) && DeleteDC(dst),189);
 }
+static void verify_dib_readback(void)
+{
+    HDC display=DisplayDC((HWND)2,8,8,NULL),dc=CreateCompatibleDC(display);
+    HBITMAP ddb=CreateCompatibleBitmap(display,3,4);
+    HGDIOBJ stock=SelectObject(dc,ddb);
+    struct { BITMAPINFOHEADER header; RGBQUAD table[256]; } info;
+    info.header=(BITMAPINFOHEADER){.biSize=sizeof(info.header)};
+    info.table[0]=(RGBQUAD){0x7e,0x7e,0x7e,0x7e};
+    info.table[3]=(RGBQUAD){0,0,0,0};
+    require(display && dc && ddb && stock &&
+            GetDIBits(display,ddb,0,0,NULL,(BITMAPINFO *)&info,DIB_RGB_COLORS)==4 &&
+            info.header.biWidth==3 && info.header.biHeight==4 && info.header.biPlanes==1 &&
+            info.header.biCompression==BI_BITFIELDS && info.header.biBitCount==32 &&
+            info.header.biSizeImage==48 && info.table[0].rgbRed==0x7e,190);
+
+    for (int y=0;y<4;y++) for (int x=0;x<3;x++)
+        require(SetPixelV(dc,x,y,RGB(40+10*x,61+7*y,100+10*y+x)),191);
+    DWORD data[12];
+    for (int i=0;i<12;i++) data[i]=0xaaaaaaaa;
+    require(GetDIBits(display,ddb,1,2,data,(BITMAPINFO *)&info,DIB_RGB_COLORS)==2 &&
+            info.header.biHeight==4 && info.header.biSizeImage==48,192);
+    for (int i=0;i<6;i++) {
+        int x=i%3,y=2-i/3;
+        DWORD want=((40+10*x)<<16)|((61+7*y)<<8)|(100+10*y+x);
+        require(data[i]==want,193);
+    }
+    const BYTE *masks=(BYTE *)info.table;
+    require(masks[0]==0 && masks[1]==0 && masks[2]==0xff &&
+            masks[4]==0 && masks[5]==0xff && masks[8]==0xff && masks[12]==0 &&
+            data[6]==0xaaaaaaaa && data[11]==0xaaaaaaaa,194);
+    info.header.biHeight=-4;
+    info.header.biCompression=BI_RGB;
+    require(GetDIBits(display,ddb,1,2,data,(BITMAPINFO *)&info,DIB_RGB_COLORS)==2 &&
+            info.header.biHeight==-4 && info.header.biSizeImage==48 &&
+            data[0]==0x0028446e && data[3]==0x00284b78 &&
+            GetDIBits(display,ddb,4,3,data,(BITMAPINFO *)&info,DIB_RGB_COLORS)==1 &&
+            data[6]==0xaaaaaaaa,195);
+
+    void *bits=NULL;
+    HBITMAP indexed=create_copy_bitmap(dc,3,-4,8,0,&bits);
+    require(indexed && bits && SelectObject(dc,indexed)==ddb && DeleteObject(ddb),196);
+    BYTE *input=bits,*raw=(BYTE *)data;
+    for (int y=0;y<4;y++) {
+        for (int x=0;x<3;x++) input[y*4+x]=x+4*y;
+        input[y*4+3]=0x7f;
+    }
+    RGBQUAD vivid={0x11,0xab,0xde,0};
+    require(SetDIBColorTable(dc,6,1,&vivid)==1,197);
+    info.header=(BITMAPINFOHEADER){
+        .biSize=sizeof(info.header),.biWidth=3,.biHeight=-3,.biPlanes=1,.biBitCount=8,.biCompression=BI_RGB,
+    };
+    for (int i=0;i<12;i++) data[i]=0xaaaaaaaa;
+    require(GetDIBits(display,indexed,0,3,raw,(BITMAPINFO *)&info,DIB_RGB_COLORS)==3 &&
+            info.header.biSizeImage==12 && info.header.biClrUsed==0 &&
+            info.table[6].rgbRed==0xde && info.table[6].rgbGreen==0xab && info.table[6].rgbBlue==0x11 &&
+            raw[4]==4 && raw[5]==5 && raw[6]==6 && !raw[7] && raw[8]==8 && !raw[11] && raw[12]==0xaa &&
+            !GetDIBits(display,indexed,0,2,bits,(BITMAPINFO *)&info,DIB_RGB_COLORS) && input[3]==0x7f,198);
+    info.header.biBitCount=24;
+    info.header.biHeight=-4;
+    require(GetDIBits(display,indexed,1,2,raw,(BITMAPINFO *)&info,DIB_RGB_COLORS)==2 &&
+            info.header.biSizeImage==48 && raw[6]==0x11 && raw[7]==0xab && raw[8]==0xde &&
+            !raw[9] && !raw[10] && !raw[11] && raw[12]==0x90 && raw[14]==8 &&
+            raw[24]==0xaa && !GetDIBits(NULL,indexed,0,0,NULL,(BITMAPINFO *)&info,DIB_RGB_COLORS),199);
+    info.header.biWidth=4;
+    require(!GetDIBits(display,indexed,0,2,raw,(BITMAPINFO *)&info,DIB_RGB_COLORS) &&
+            SelectObject(dc,stock)==indexed && DeleteObject(indexed) && DeleteDC(dc),200);
+    DisplayFreeDC(display);
+}
 void start(void)
 {
     RECT box;
@@ -927,6 +995,7 @@ void start(void)
     verify_scan_deletion(8);
     verify_scan_deletion(32);
     verify_partial_mapped_blits();
+    verify_dib_readback();
     require(SelectObject(src,prev)==bitmap && DeleteObject(bitmap) && DeleteDC(src) &&
             SelectObject(dst,original)==brush && DeleteObject(brush) && DeleteObject(copy),18);
     DisplayFreeDC(dst);

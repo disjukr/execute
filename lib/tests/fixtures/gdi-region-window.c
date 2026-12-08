@@ -220,6 +220,27 @@ static void draw_partial_blit(HDC dst)
         SetMapMode(dst,MM_TEXT)!=MM_ANISOTROPIC || !SetViewportOrgEx(dst,0,0,NULL) ||
         SelectObject(source,stock)!=bitmap || !DeleteObject(bitmap) || !DeleteDC(source)) ExitProcess(24);
 }
+static void draw_readback(HDC dst)
+{
+    HDC source=CreateCompatibleDC(dst), target=CreateCompatibleDC(dst);
+    HBITMAP original=CreateCompatibleBitmap(dst,2,2);
+    HGDIOBJ stock_src=SelectObject(source,original);
+    BITMAPINFO info={.bmiHeader={
+        .biSize=sizeof(BITMAPINFOHEADER),.biWidth=2,.biHeight=-2,
+        .biPlanes=1,.biBitCount=32,.biCompression=BI_RGB,
+    }};
+    void *pixels=NULL;
+    HBITMAP readback=CreateDIBSection(target,&info,DIB_RGB_COLORS,&pixels,NULL,0);
+    HGDIOBJ stock_dst=SelectObject(target,readback);
+    if (!source || !target || !original || !readback || !pixels || !stock_src || !stock_dst ||
+        !SetPixelV(source,0,0,RGB(216,59,73)) || !SetPixelV(source,1,0,RGB(85,187,37)) ||
+        !SetPixelV(source,0,1,RGB(59,83,219)) || !SetPixelV(source,1,1,RGB(217,175,51)) ||
+        GetDIBits(dst,original,0,2,pixels,&info,DIB_RGB_COLORS)!=2 ||
+        !BitBlt(dst,72,30,2,2,target,0,0,SRCCOPY) ||
+        SelectObject(source,stock_src)!=original || SelectObject(target,stock_dst)!=readback ||
+        !DeleteObject(original) || !DeleteObject(readback) || !DeleteDC(source) || !DeleteDC(target))
+        ExitProcess(25);
+}
 static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (message == WM_CLOSE) ExitProcess(42);
@@ -237,6 +258,7 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     draw_mapped_bitmap(dc);
     draw_shrunk_bitmap(dc);
     draw_partial_blit(dc);
+    draw_readback(dc);
 
     /* Draw the same pattern into a bottom-up selected DIB before presenting it. */
     BITMAPINFO info={.bmiHeader={
@@ -260,6 +282,7 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     draw_mapped_bitmap(memory);
     draw_shrunk_bitmap(memory);
     draw_partial_blit(memory);
+    draw_readback(memory);
     if (!BitBlt(dc,80,0,80,64,memory,0,0,SRCCOPY)) ExitProcess(8);
     draw_masked_icon(dc,memory,bits,30);
     draw_masked_icon(dc,memory,bits,110);
