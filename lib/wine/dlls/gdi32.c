@@ -1008,7 +1008,8 @@ static int cosmetic_octant(INT64 dx,INT64 dy)
     if (dx<0) return -dx>-dy ? 5 : 6;
     return dx>-dy ? 8 : 7;
 }
-static void stroke_cosmetic_line(DC *dc,const paint_target *target,POINT start,POINT end,DWORD pen)
+static void stroke_cosmetic_line(DC *dc,const paint_target *target,const WINEREGION *clip,
+                                 copy_rop mode,POINT start,POINT end,DWORD pen)
 {
     INT64 dx=(INT64)end.x-start.x, dy=(INT64)end.y-start.y;
     UINT64 ax=dx<0 ? -dx : dx, ay=dy<0 ? -dy : dy;
@@ -1030,10 +1031,6 @@ static void stroke_cosmetic_line(DC *dc,const paint_target *target,POINT start,P
     unsigned octant=1u<<(cosmetic_octant(dx,dy)-1);
     unsigned bias=!!(octant&0xb4);
     UINT64 phase=(major-1+bias)/2;
-    copy_rop mode=copy_rop_masks(dc->attr->rop_mode-1);
-    HRGN handle=dc->hClipRgn;
-    WINEREGION *clip=handle ? GDI_GetObjPtr(handle,NTGDI_OBJ_REGION) : NULL;
-    if (handle && !clip) return;
     for (INT64 k=first;k<limit;k++) {
         INT64 displacement=((UINT64)k*minor+phase)/major;
         int along=(INT64)mx+sx*k, across=(INT64)my+sy*displacement;
@@ -1049,29 +1046,71 @@ static void stroke_cosmetic_line(DC *dc,const paint_target *target,POINT start,P
         if (target->dib.bit_count==8) row[x]=value;
         else ((DWORD *)row)[x]=target->bitmap ? value : value|0xff000000u;
     }
-    if (clip) GDI_ReleaseObj(handle);
 }
-BOOL WINAPI LineTo(HDC hdc,int x,int y)
+
+/* Match Wine's cosmetic pen_lines: each segment includes its initial point
+ * and excludes its end. Disconnected polylines never bridge groups. Hold the
+ * same clip, pen and bitmap realization for the entire call. */
+static BOOL stroke_paths(HDC hdc,const POINT *points,const DWORD *counts,DWORD groups,BOOL from_position)
 {
+    if (!points || !counts || !groups) return FALSE;
+    DWORD total=0;
+    for (DWORD i=0;i<groups;i++) {
+        if (counts[i]<(from_position ? 1u : 2u) || counts[i]>INT_MAX-total) return FALSE;
+        total+=counts[i];
+    }
     DC *dc=get_dc_ptr(hdc);
     if (!dc) return FALSE;
     BOOL ok=FALSE;
-    POINT end={x,y};
     struct cosmetic_pen *pen=GDI_GetObjPtr(dc->hPen,NTGDI_OBJ_PEN);
     if (pen) {
         paint_target target;
         if (pen->invisible || dc->attr->rop_mode==R2_NOP) ok=TRUE;
         else if (get_paint_target(dc,&target)) {
             DWORD pixel;
-            if ((ok=resolve_paint_color(&target,pen->color,&pixel)))
-                stroke_cosmetic_line(dc,&target,dc->attr->cur_pos,end,pixel);
+            HRGN handle=dc->hClipRgn;
+            WINEREGION *clip=handle ? GDI_GetObjPtr(handle,NTGDI_OBJ_REGION) : NULL;
+            ok=(!handle || clip) && resolve_paint_color(&target,pen->color,&pixel);
+            if (ok) {
+                copy_rop mode=copy_rop_masks(dc->attr->rop_mode-1);
+                const POINT *group=points;
+                for (DWORD i=0;i<groups;i++) {
+                    POINT previous=from_position ? dc->attr->cur_pos : group[0];
+                    for (DWORD j=from_position ? 0 : 1;j<counts[i];j++) {
+                        stroke_cosmetic_line(dc,&target,clip,mode,previous,group[j],pixel);
+                        previous=group[j];
+                    }
+                    group+=counts[i];
+                }
+            }
+            if (clip) GDI_ReleaseObj(handle);
             release_paint_target(&target);
         }
         GDI_ReleaseObj(dc->hPen);
     }
-    if (ok) dc->attr->cur_pos=end;
+    if (ok && from_position) dc->attr->cur_pos=points[total-1];
     release_dc_ptr(dc);
     return ok;
+}
+BOOL WINAPI LineTo(HDC hdc,int x,int y)
+{
+    const POINT end={x,y};
+    const DWORD count=1;
+    return stroke_paths(hdc,&end,&count,1,TRUE);
+}
+BOOL WINAPI Polyline(HDC hdc,const POINT *points,int count)
+{
+    if (count<2) return FALSE;
+    const DWORD n=count;
+    return stroke_paths(hdc,points,&n,1,FALSE);
+}
+BOOL WINAPI PolylineTo(HDC hdc,const POINT *points,DWORD count)
+{
+    return stroke_paths(hdc,points,&count,1,TRUE);
+}
+BOOL WINAPI PolyPolyline(HDC hdc,const POINT *points,const DWORD *counts,DWORD groups)
+{
+    return stroke_paths(hdc,points,counts,groups,FALSE);
 }
 
 /* The compact MM_TEXT raster path through Wine's

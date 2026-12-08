@@ -28,6 +28,9 @@ CreatePen
 GetCurrentPositionEx
 MoveToEx
 LineTo
+Polyline
+PolylineTo
+PolyPolyline
 StretchBlt
 BitBlt
 DisplayMenu

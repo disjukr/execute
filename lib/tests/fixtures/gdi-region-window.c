@@ -89,6 +89,24 @@ static void draw_stroke(HDC dst)
         SetROP2(dst,R2_COPYPEN)!=R2_XORPEN || SelectClipRgn(dst,NULL)!=SIMPLEREGION ||
         SelectObject(dst,old)!=pen || !DeleteObject(pen)) ExitProcess(15);
 }
+static void draw_polylines(HDC dst)
+{
+    HPEN pen=CreatePen(PS_SOLID,1,RGB(0x91,0x82,0x73));
+    HPEN old=SelectObject(dst,pen);
+    const POINT line[]={{63,20},{66,20},{66,23}};
+    const POINT next[]={{70,22},{70,24}};
+    POINT cursor;
+    if (!pen || old!=GetStockObject(BLACK_PEN) ||
+        IntersectClipRect(dst,62,19,71,25)!=SIMPLEREGION ||
+        ExcludeClipRect(dst,66,21,67,22)!=COMPLEXREGION ||
+        SetROP2(dst,R2_XORPEN)!=R2_COPYPEN ||
+        !MoveToEx(dst,68,22,NULL) || !Polyline(dst,line,3) ||
+        !GetCurrentPositionEx(dst,&cursor) || cursor.x!=68 || cursor.y!=22 ||
+        !PolylineTo(dst,next,2) ||
+        !GetCurrentPositionEx(dst,&cursor) || cursor.x!=70 || cursor.y!=24 ||
+        SetROP2(dst,R2_COPYPEN)!=R2_XORPEN || SelectClipRgn(dst,NULL)!=SIMPLEREGION ||
+        SelectObject(dst,old)!=pen || !DeleteObject(pen)) ExitProcess(16);
+}
 static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (message == WM_CLOSE) ExitProcess(42);
@@ -99,6 +117,7 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     draw_bitmap_brush(dc);
     draw_pixels(dc);
     draw_stroke(dc);
+    draw_polylines(dc);
 
     /* Draw the same pattern into a bottom-up selected DIB before presenting it. */
     BITMAPINFO info={.bmiHeader={
@@ -115,6 +134,7 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     draw_bitmap_brush(memory);
     draw_pixels(memory);
     draw_stroke(memory);
+    draw_polylines(memory);
     if (!BitBlt(dc,80,0,80,64,memory,0,0,SRCCOPY)) ExitProcess(8);
     draw_masked_icon(dc,memory,bits,30);
     draw_masked_icon(dc,memory,bits,110);

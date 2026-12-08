@@ -483,6 +483,49 @@ static void verify_strokes(UINT bpp)
             SelectObject(dc,default_pen)==silent && !DeleteObject(silent),131);
     require(SelectObject(dc,old)==bitmap && DeleteObject(bitmap) && DeleteDC(dc),132);
 }
+static void verify_polylines(UINT bpp)
+{
+    HDC dc=CreateCompatibleDC(NULL);
+    void *storage=NULL;
+    HBITMAP bmp=create_copy_bitmap(dc,8,8,bpp,0,&storage);
+    HGDIOBJ stock=SelectObject(dc,bmp);
+    COLORREF color=bpp==8 ? dib_index(23) : RGB(0x17,0x26,0x35);
+    HPEN pen=CreatePen(PS_SOLID,1,color), old=SelectObject(dc,pen);
+    POINT pos;
+    const POINT shape[]={{1,1},{4,1},{4,4}};
+    require(dc && bmp && storage && stock && pen && old && MoveToEx(dc,1,7,NULL) &&
+            SetROP2(dc,R2_XORPEN)==R2_COPYPEN &&
+            IntersectClipRect(dc,0,0,8,8)==SIMPLEREGION &&
+            ExcludeClipRect(dc,4,2,5,3)==COMPLEXREGION &&
+            Polyline(dc,shape,3) && GetCurrentPositionEx(dc,&pos) &&
+            pos.x==1 && pos.y==7,133);
+    const POINT continuation[]={{3,7},{3,5},{3,5},{6,5}};
+    require(PolylineTo(dc,continuation,4) && GetCurrentPositionEx(dc,&pos) &&
+            pos.x==6 && pos.y==5,134);
+    const POINT groups[]={{0,0},{3,0},{7,3},{7,6}};
+    const DWORD counts[]={2,2}, bad_counts[]={2,1}, overflow[]={2147483647u,2};
+    require(PolyPolyline(dc,groups,counts,2) && GetCurrentPositionEx(dc,&pos) &&
+            pos.x==6 && pos.y==5,135);
+    /* Malformed later groups must not paint the already validated prefix. */
+    require(!PolyPolyline(dc,groups,bad_counts,2) && !PolyPolyline(dc,groups,overflow,2) &&
+            !Polyline(dc,NULL,2) && !Polyline(dc,shape,1) && !Polyline(dc,shape,-1) &&
+            !PolylineTo(dc,continuation,0) && !PolylineTo(dc,NULL,1) &&
+            GetCurrentPositionEx(dc,&pos) && pos.x==6 && pos.y==5,136);
+    COLORREF ink=bpp==8 ? RGB(23,0x40,0x90) : color;
+    COLORREF base=bpp==8 ? RGB(0,0x40,0x90) : RGB(0,0,0);
+    for (int y=0;y<8;y++) for (int x=0;x<8;x++) {
+        BOOL drawn=(y==1 && x>=1 && x<=4) || (x==4 && y==3) ||
+            (y==7 && x>=1 && x<=3) || (y==6 && x==3) || (y==5 && x>=3 && x<=5) ||
+            (y==0 && x<3) || (x==7 && y>=3 && y<6);
+        require(GetPixel(dc,x,y)==(drawn ? ink : base),137);
+    }
+    const POINT silent[]={{0,7}};
+    require(SelectObject(dc,GetStockObject(NULL_PEN))==pen &&
+            PolylineTo(dc,silent,1) && GetCurrentPositionEx(dc,&pos) &&
+            pos.x==0 && pos.y==7 && GetPixel(dc,6,5)==base &&
+            SelectObject(dc,old)==GetStockObject(NULL_PEN) && DeleteObject(pen) &&
+            SelectObject(dc,stock)==bmp && DeleteObject(bmp) && DeleteDC(dc),138);
+}
 void start(void)
 {
     RECT box;
@@ -560,6 +603,8 @@ void start(void)
     verify_pixels();
     verify_strokes(8);
     verify_strokes(32);
+    verify_polylines(8);
+    verify_polylines(32);
     require(SelectObject(src,prev)==bitmap && DeleteObject(bitmap) && DeleteDC(src) &&
             SelectObject(dst,original)==brush && DeleteObject(brush) && DeleteObject(copy),18);
     DisplayFreeDC(dst);
