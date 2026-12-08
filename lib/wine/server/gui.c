@@ -319,11 +319,11 @@ EXPORT("windowProperty") unsigned window_property(unsigned tid,user_handle_t hwn
 }
 
 EXPORT("classNameBuffer") WCHAR *class_name_buffer(void) { return class_request.name; }
-EXPORT("registerClass") unsigned register_class(unsigned tid,unsigned length,client_ptr_t proc,unsigned ansi)
+EXPORT("registerClass") unsigned register_class(unsigned tid,unsigned length,client_ptr_t proc,unsigned ansi,unsigned extra)
 {
     current=get_ptid_entry(tid);
-    if (!current || !proc || !length || length>MAX_ATOM_LEN) return 0;
-    class_request.info=(struct class_info){.wndproc=proc};
+    if (!current || !proc || !length || length>MAX_ATOM_LEN || (extra && (ansi || extra!=MODELESS_DIALOG_EXTRA))) return 0;
+    class_request.info=(struct class_info){.wndproc=proc,.win_extra=extra};
     struct create_class_reply reply={0};
     current->req_data=&class_request;
     current->req.request_header.request_size=sizeof(class_request.info)+length*sizeof(WCHAR);
@@ -365,13 +365,16 @@ EXPORT("openWindow") unsigned open_window(unsigned tid,unsigned width,unsigned h
 /* Explicit diagnostic child: same owner for all client ancestors, no
  * decorations, DPI mixing, popup ownership, or sibling restacking. */
 EXPORT("openVisibleChildFixture") unsigned open_visible_child_fixture(unsigned tid,user_handle_t parent,
-    unsigned width,unsigned height,unsigned length,atom_t atom,unsigned style,uint64_t id,int x,int y,atom_t updown_atom)
+    unsigned width,unsigned height,unsigned length,atom_t atom,unsigned style,uint64_t id,int x,int y,
+    atom_t updown_atom,atom_t modeless_atom)
 {
     current=get_ptid_entry(tid);
     struct window *p=get_user_object(parent,NTUSER_OBJ_WINDOW);
     if (!current || !p || p->handle!=parent || !(style&WS_CHILD) ||
         (style&~(WS_CHILD|WS_VISIBLE|(updown_atom?0x40:0))) ||
-        (!!(style&0x40)!=!!updown_atom) || !width || !height || width>4096 || height>4096 ||
+        (!!(style&0x40)!=!!updown_atom) || (modeless_atom && (modeless_atom!=atom || updown_atom ||
+                                                          modal_input_blocked(p) || (p->shared->info.style.ws&WS_DISABLED))) ||
+        !width || !height || width>4096 || height>4096 ||
         length>MAX_ATOM_LEN || x<-32768 || x>32767 || y<-32768 || y>32767)
         return 0;
     unsigned depth=0;
@@ -394,7 +397,8 @@ EXPORT("openVisibleChildFixture") unsigned open_visible_child_fixture(unsigned t
     current->req.request_header.request_size=0;
     struct window *w=get_user_object(reply.handle,NTUSER_OBJ_WINDOW);
     if (!w) return 0;
-    if (w->parent!=p || w->thread!=current || w->shared->ansi || (updown_atom && w->atom!=updown_atom)) {
+    if (w->parent!=p || w->thread!=current || w->shared->ansi || (updown_atom && w->atom!=updown_atom) ||
+        (modeless_atom && (w->atom!=modeless_atom || w->shared->extra_size!=MODELESS_DIALOG_EXTRA))) {
         release_display_window(w);
         return 0;
     }
@@ -442,6 +446,46 @@ EXPORT("childPositionFixture") unsigned child_position_fixture(unsigned tid,unsi
     result[2]=w->client_rect.right;
     result[3]=w->client_rect.bottom;
     return 1;
+}
+
+/* The class registered actual Win32 window-extra allocation. Guest
+ * result/user values live in Wine's HWND shared object, not a parallel
+ * global. Unaligned unrelated offsets and partial DLGPROC writes are
+ * outside the diagnostic. No server dereference of a guest code/data VA. */
+EXPORT("modelessDialogExtra") unsigned modeless_dialog_extra(unsigned tid,unsigned hwnd,unsigned atom,
+                                                          unsigned action,unsigned offset,unsigned size,uint64_t value)
+{
+    current=get_ptid_entry(tid);
+    result[0]=result[1]=0;
+    struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (!current || !display_desktop || !w || w->handle!=hwnd || !w->thread || w->desktop!=display_desktop)
+        return ERROR_INVALID_WINDOW_HANDLE;
+    if (w->thread!=current) return ERROR_ACCESS_DENIED;
+    if (!atom || w->atom!=atom || w->shared->ansi || w->shared->extra_size!=MODELESS_DIALOG_EXTRA ||
+        !w->parent || w->parent==display_desktop->top_window || w->parent->thread!=current ||
+        !(w->shared->info.style.ws&WS_CHILD))
+        return ERROR_INVALID_INDEX;
+    if ((size!=4 && size!=8) || (offset!=MODELESS_DIALOG_RESULT && offset!=MODELESS_DIALOG_PROC &&
+                                 offset!=MODELESS_DIALOG_USER))
+        return ERROR_INVALID_INDEX;
+    if (action==MODELESS_DIALOG_INSTALL || action==MODELESS_DIALOG_CALLBACK) {
+        if (offset!=MODELESS_DIALOG_PROC || size!=8) return ERROR_INVALID_PARAMETER;
+    } else if (action!=MODELESS_DIALOG_READ && action!=MODELESS_DIALOG_WRITE) return ERROR_INVALID_PARAMETER;
+    if (action==MODELESS_DIALOG_WRITE && offset==MODELESS_DIALOG_PROC) return ERROR_NOT_SUPPORTED;
+
+    uint64_t old=0;
+    memcpy(&old,(const char *)w->shared->extra+offset,size);
+    if (action==MODELESS_DIALOG_INSTALL) {
+        if (w->in_destroy || old || !value || value>=(UINT64_C(1)<<47)) return ERROR_INVALID_PARAMETER;
+    } else if (action==MODELESS_DIALOG_CALLBACK && !old) return ERROR_INVALID_FUNCTION;
+    if (action==MODELESS_DIALOG_WRITE || action==MODELESS_DIALOG_INSTALL) {
+        SHARED_WRITE_BEGIN(w->shared,window_shm_t) {
+            memcpy((char *)shared->extra+offset,&value,size);
+        } SHARED_WRITE_END;
+    }
+    result[0]=(uint32_t)old;
+    result[1]=(uint32_t)(old>>32);
+    return 0;
 }
 
 static struct window *updown_fixture_child(unsigned hwnd,atom_t atom,struct thread *owner)

@@ -249,11 +249,23 @@ int WINAPI GetClipboardFormatNameA(UINT format,LPSTR out,int capacity)
 }
 
 ULONG_PTR WindowStyleLong(HWND hwnd,INT offset,ULONG_PTR value,UINT action);
+#ifdef EXECUTE_USER32_MODELESS_DIALOG_FIXTURE
+static LONG_PTR dialog_fixture_window_long(HWND,UINT,LONG_PTR,UINT,UINT);
+#endif
 LONG WINAPI GetWindowLongA(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
-LONG WINAPI GetWindowLongW(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
+LONG WINAPI GetWindowLongW(HWND hwnd,INT offset)
+{
+#ifdef EXECUTE_USER32_MODELESS_DIALOG_FIXTURE
+    if (offset>=0) return (LONG)dialog_fixture_window_long(hwnd,offset,0,sizeof(LONG),MODELESS_DIALOG_READ);
+#endif
+    return WindowStyleLong(hwnd,offset,0,FALSE);
+}
 LONG_PTR WINAPI GetWindowLongPtrA(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
 LONG_PTR WINAPI GetWindowLongPtrW(HWND hwnd,INT offset)
 {
+#ifdef EXECUTE_USER32_MODELESS_DIALOG_FIXTURE
+    if (offset>=0) return dialog_fixture_window_long(hwnd,offset,0,sizeof(LONG_PTR),MODELESS_DIALOG_READ);
+#endif
     return WindowStyleLong(hwnd,offset,0,offset==GWLP_WNDPROC ? WINDOW_LONG_READ_PROC_W : WINDOW_LONG_READ);
 }
 BOOL WINAPI IsChild(HWND parent,HWND child)
@@ -341,10 +353,19 @@ HWND WINAPI GetDlgItem(HWND parent,INT id)
     return item;
 }
 LONG WINAPI SetWindowLongA(HWND hwnd,INT offset,LONG value) { return WindowStyleLong(hwnd,offset,value,TRUE); }
-LONG WINAPI SetWindowLongW(HWND hwnd,INT offset,LONG value) { return WindowStyleLong(hwnd,offset,value,TRUE); }
+LONG WINAPI SetWindowLongW(HWND hwnd,INT offset,LONG value)
+{
+#ifdef EXECUTE_USER32_MODELESS_DIALOG_FIXTURE
+    if (offset>=0) return (LONG)dialog_fixture_window_long(hwnd,offset,value,sizeof(LONG),MODELESS_DIALOG_WRITE);
+#endif
+    return WindowStyleLong(hwnd,offset,value,TRUE);
+}
 LONG_PTR WINAPI SetWindowLongPtrA(HWND hwnd,INT offset,LONG_PTR value) { return WindowStyleLong(hwnd,offset,value,TRUE); }
 LONG_PTR WINAPI SetWindowLongPtrW(HWND hwnd,INT offset,LONG_PTR value)
 {
+#ifdef EXECUTE_USER32_MODELESS_DIALOG_FIXTURE
+    if (offset>=0) return dialog_fixture_window_long(hwnd,offset,value,sizeof(LONG_PTR),MODELESS_DIALOG_WRITE);
+#endif
     return WindowStyleLong(hwnd,offset,value,offset==GWLP_WNDPROC ? WINDOW_LONG_SWAP_PROC_W : WINDOW_LONG_WRITE);
 }
 #ifdef EXECUTE_USER32_UPDOWN_FIXTURE
@@ -517,6 +538,9 @@ static WNDPROC window_procedure(HWND hwnd)
 #endif
 #ifdef EXECUTE_USER32_CHILD_POSITION_FIXTURE
 #include "user32-child-position-fixture.h"
+#endif
+#ifdef EXECUTE_USER32_MODELESS_DIALOG_FIXTURE
+#include "user32-modeless-dialog-fixture.h"
 #endif
 static void focus_window(HWND hwnd,WNDPROC proc)
 {
