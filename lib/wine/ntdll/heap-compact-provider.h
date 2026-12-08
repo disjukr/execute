@@ -1,13 +1,52 @@
-/* Compile in the pinned guest Wine heap source, after heap_walk. */
+/* Compiled with the pinned Wine standard heap allocator. Read only its
+ * actual subheaps; busy large allocations aren't potential free space. */
 #include "heap-compact-protocol.h"
+
+static NTSTATUS execute_standard_committed_extents(const struct heap *heap, SIZE_T *largest)
+{
+    const SUBHEAP *subheap;
+    ULONG steps = 0;
+    SIZE_T maximum = 0;
+
+    LIST_FOR_EACH_ENTRY( subheap, &heap->subheap_list, SUBHEAP, entry )
+    {
+        const struct block *block;
+        const ULONG_PTR committed = (ULONG_PTR)subheap_commit_end( subheap );
+        const ULONG_PTR base = (ULONG_PTR)subheap_base( subheap );
+        const SIZE_T reservation = subheap_size( subheap );
+        if (!check_subheap( subheap, heap ) || committed < base || committed - base > reservation)
+            return STATUS_HEAP_CORRUPTION;
+
+        for (block = first_block( subheap ); block; block = next_block( subheap, block ))
+        {
+            ULONG_PTR address = (ULONG_PTR)block;
+            SIZE_T size, available, overhead;
+            if (++steps > 1024 * 1024) return STATUS_INSUFFICIENT_RESOURCES;
+            if (address < base || address >= committed ||
+                committed - address < sizeof(*block)) return STATUS_HEAP_CORRUPTION;
+            size = block_get_size( block );
+            if (size < sizeof(*block) || size > reservation - (address - base))
+                return STATUS_HEAP_CORRUPTION;
+            if (!(block_get_flags( block ) & BLOCK_FLAG_FREE)) continue;
+            /* Wine reports free payload, excluding its trailing uncommitted
+             * range/metadata guard. Saturate *before* subtracting overhead:
+             * a real short committed tail can start inside that guard. */
+            available = committed - address;
+            if (available <= 4 * BLOCK_ALIGN) continue;
+            available = min( size, available - 4 * BLOCK_ALIGN );
+            overhead = block_get_overhead( block );
+            if (available > overhead) maximum = max( maximum, available - overhead );
+        }
+    }
+    *largest = maximum;
+    return STATUS_SUCCESS;
+}
 
 static NTSTATUS execute_standard_heap_largest( HANDLE handle, ULONG flags, SIZE_T *largest )
 {
     struct heap *parent = process_heap, *heap = NULL;
-    struct rtl_heap_entry walk = {0};
     const struct list *entry;
     SIZE_T maximum = 0;
-    ULONG steps = 0;
     BOOL target_locked = FALSE;
     NTSTATUS status = STATUS_INVALID_HANDLE;
 
@@ -51,18 +90,7 @@ static NTSTATUS execute_standard_heap_largest( HANDLE handle, ULONG flags, SIZE_
         (heap->flags & (HEAP_DISABLE_COALESCE_ON_FREE | HEAP_FREE_CHECKING_ENABLED | HEAP_PAGE_ALLOCS)))
         goto leave;
 
-    /* Wine's standard free path already coalesces. Its walk describes each
-     * usable free block separately from reserve, busy data and headers. */
-    while (!(status = heap_walk( heap, &walk )))
-    {
-        if (++steps > 1024 * 1024)
-        {
-            status = STATUS_INSUFFICIENT_RESOURCES;
-            goto leave;
-        }
-        if (!walk.wFlags && walk.cbData > maximum) maximum = walk.cbData;
-    }
-    if (status != STATUS_NO_MORE_ENTRIES) goto leave;
+    if ((status = execute_standard_committed_extents( heap, &maximum ))) goto leave;
     if (ReadAcquire( &heap->compat_info ) != HEAP_STD)
     {
         status = STATUS_NOT_SUPPORTED;

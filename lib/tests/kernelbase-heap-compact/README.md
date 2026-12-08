@@ -42,7 +42,10 @@ node "$D/compare-ordinals.mjs" /path/to/stock /path/to/ordinary
 ```
 
 The isolated test-only variant contributes no DLL exports, and the ordinary
-runtime does not offer its destructor selector:
+runtime does not offer its destructor selector. The valid registered-handle
+test leaves Wine's metadata unlink and release untouched. In this optional
+test build only, the unreachable invalid-handle+native-debugger print path
+traps rather than reaching Wine's unsupported hosted debugger machinery:
 
 ```sh
 node --import "./$D/destroy-fixture.mjs" lib/build.js /tmp/execute-heap-destroy-test

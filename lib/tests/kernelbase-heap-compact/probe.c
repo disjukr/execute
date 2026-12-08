@@ -161,6 +161,12 @@ void start(void)
     /* The walk reserves a final guard/free header (not an allocation
      * guarantee). Find the actual largest allocatable tail within a
      * bounded metadata allowance, then confirm no remaining free block. */
+    /* Saturating the final metadata guard is critical: requesting the
+     * initial reported extent used to leave a tiny free tail interpreted
+     * as an enormous unsigned extent by the ordinary Wine walk. */
+    BYTE *short_tail = HeapAlloc(zero, 0, scratch);
+    if (!short_tail || compact(zero, 0, ERROR_SUCCESS, STATUS_OBJECT_NAME_NOT_FOUND, &ok) || !ok ||
+        !HeapFree(zero, 0, short_tail)) ExitProcess(27);
     BYTE *nearly_all = NULL;
     for (SIZE_T extra = 128; !nearly_all && extra; extra -= 8)
         nearly_all = HeapAlloc(zero, 0, scratch + extra);
