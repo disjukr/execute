@@ -90,6 +90,11 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             _cputs("committed\n");
             return 0;
         case 'C':
+            if (rounded_clip) {
+                require(SUCCEEDED(device->Commit()),199);
+                _cputs("soft-rounded-committed\n");
+                return 0;
+            }
             if (group_translate) {
                 IDCompositionTransform *reversed=nullptr;
                 IDCompositionTransform *members[]={group_scale,group_translate};
@@ -106,6 +111,12 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             _cputs("repaint\n");
             return 0;
         case 'D':
+            if (rounded_clip) {
+                require(SUCCEEDED(opacity_upper_visual->SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD)) &&
+                    SUCCEEDED(device->Commit()),200);
+                _cputs("hard-rounded-child\n");
+                return 0;
+            }
             if (group_translate) {
                 require(affine_target->Release()==0 && affine_parent->Release()==0 &&
                     affine_child->Release()==0,118);
@@ -120,6 +131,14 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             _cputs("destroyed\n");
             return 0;
         case 'E': {
+            if (rounded_clip) {
+                const D2D_MATRIX_3X2_F fraction={1,0,0,1,0.75f,0};
+                require(SUCCEEDED(opacity_upper_visual->SetClip(static_cast<IDCompositionClip *>(nullptr))) &&
+                    SUCCEEDED(opacity_upper_visual->SetBorderMode(DCOMPOSITION_BORDER_MODE_INHERIT)) &&
+                    SUCCEEDED(opacity_upper_visual->SetTransform(fraction)) && SUCCEEDED(device->Commit()),201);
+                _cputs("soft-bitmap-fraction\n");
+                return 0;
+            }
             if (opacity_target) {
                 require(SUCCEEDED(device->Commit()),170);
                 _cputs("opacity-layer-committed\n");
@@ -133,6 +152,12 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             return 0;
         }
         case 'F':
+            if (rounded_clip) {
+                require(SUCCEEDED(opacity_root->SetBorderMode(DCOMPOSITION_BORDER_MODE_INHERIT)) &&
+                    SUCCEEDED(device->Commit()),202);
+                _cputs("hard-bitmap-default\n");
+                return 0;
+            }
             if (opacity_target) {
                 require(SUCCEEDED(opacity_root->SetOpacityMode(DCOMPOSITION_OPACITY_MODE_MULTIPLY)) &&
                     opacity_root->SetOpacityMode(static_cast<DCOMPOSITION_OPACITY_MODE>(27))==E_INVALIDARG,171);
@@ -335,6 +360,14 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             _cputs("clip-removed\n");
             return 0;
         case 'Z': {
+            if (rounded_clip) {
+                require(SUCCEEDED(opacity_upper_visual->SetTransform(static_cast<IDCompositionTransform *>(nullptr))) &&
+                    SUCCEEDED(device->Commit()),203);
+                require(SUCCEEDED(opacity_root->SetBorderMode(DCOMPOSITION_BORDER_MODE_SOFT)) &&
+                    opacity_root->SetBorderMode(static_cast<DCOMPOSITION_BORDER_MODE>(27))==E_INVALIDARG,204);
+                _cputs("soft-rounded-staged\n");
+                return 0;
+            }
             const D2D_RECT_F empty={3,0,3,10};
             require(SUCCEEDED(clip_leaf->SetClip(empty)) && SUCCEEDED(device->Commit()),101);
             _cputs("clip-empty\n");
