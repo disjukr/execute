@@ -24,18 +24,11 @@ struct dialog {
     BOOL painted, closed, failed, cancel;
     WCHAR title[33], body[79];
 };
-static CRITICAL_SECTION lock;
+static volatile LONG active_thread;
 static ATOM atom;
 static struct dialog *active;
-/* The only active window is deliberately restricted to the owner thread. The
- * critical section also serializes registration and reentrant competitors. */
-BOOL WINAPI DllMain(HINSTANCE dll,DWORD reason,void *reserved)
-{
-    (void)dll; (void)reserved;
-    if(reason==DLL_PROCESS_ATTACH) InitializeCriticalSection(&lock);
-    return TRUE;
-}
-
+/* Only the owning thread may read the stack context. The atomic claim also
+ * serializes registration and denies reentrant or foreign modal attempts. */
 static BOOL copy_text(WCHAR *out,UINT max,const WCHAR *text)
 {
     if((ULONG_PTR)text<=0xffff) return FALSE;
@@ -65,8 +58,15 @@ static BOOL prepare(struct dialog *d)
     DWORD count=0;
     d->font_resource=AddFontMemResourceEx((BYTE *)warning_font,sizeof(warning_font),NULL,&count);
     if(!d->font_resource || count!=1) { _cputs("font-add-red"); return FALSE; }
-    d->font=CreateFontW(-15,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
-        OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,NONANTIALIASED_QUALITY,DEFAULT_PITCH,L"Tahoma");
+    LOGFONTW lf;
+    __stosb((BYTE *)&lf,0,sizeof(lf));
+    lf.lfHeight=-15;
+    lf.lfWeight=FW_NORMAL;
+    lf.lfCharSet=DEFAULT_CHARSET;
+    lf.lfQuality=NONANTIALIASED_QUALITY;
+    static const WCHAR family[]=L"Tahoma";
+    for(UINT i=0;i<sizeof(family)/sizeof(family[0]);i++) lf.lfFaceName[i]=family[i];
+    d->font=CreateFontIndirectW(&lf);
     if(!d->font) { _cputs("font-create-red"); return FALSE; }
     BITMAPINFO info;
     __stosb((BYTE *)&info,0,sizeof(info));
@@ -138,8 +138,10 @@ static int button_at(const struct dialog *d,LPARAM lp)
 }
 static LRESULT CALLBACK warning_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
+    if((DWORD)_InterlockedCompareExchange(&active_thread,0,0)!=GetCurrentThreadId())
+        return DefWindowProcW(hwnd,msg,wp,lp);
     struct dialog *d=active;
-    if(!d || GetCurrentThreadId()!=d->thread) return DefWindowProcW(hwnd,msg,wp,lp);
+    if(!d) return DefWindowProcW(hwnd,msg,wp,lp);
     if(msg==WM_NCCREATE) {
         const CREATESTRUCTW *cs=(const CREATESTRUCTW *)lp;
         if(d->hwnd || !cs || cs->lpCreateParams!=d || cs->hwndParent!=d->owner) return FALSE;
@@ -190,11 +192,10 @@ HRESULT WINAPI ExecuteWarningDialogFixture(const TASKDIALOGCONFIG *config,int *r
     d.owner=config->hwndParent;
     d.cancel=!!(config->dwFlags&TDF_ALLOW_DIALOG_CANCELLATION);
     d.thread=GetCurrentThreadId();
-    if(!TryEnterCriticalSection(&lock)) return HRESULT_FROM_WIN32(ERROR_BUSY);
+    if(_InterlockedCompareExchange(&active_thread,(LONG)d.thread,0)!=0) return HRESULT_FROM_WIN32(ERROR_BUSY);
     HRESULT hr=E_FAIL;
     BOOL quit=FALSE;
     WPARAM quit_code=0;
-    if(active) { hr=HRESULT_FROM_WIN32(ERROR_BUSY); goto leave; }
     RECT r;
     if(!GetWindowRect(d.owner,&r) || r.left>INT_MAX-WIDTH-22 || r.top>INT_MAX-HEIGHT-28) {
         hr=E_INVALIDARG; goto leave;
@@ -230,7 +231,7 @@ done:
     cleanup(&d);
     if(active==&d) active=NULL;
 leave:
-    LeaveCriticalSection(&lock);
+    _InterlockedExchange(&active_thread,0);
     if(quit) PostQuitMessage((int)quit_code);
     if(hr==S_OK) *result=d.button;
     return hr;
