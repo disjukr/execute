@@ -26,3 +26,26 @@ void WINAPI GetSystemTime(SYSTEMTIME *output)
         .wHour=fields.hour,.wMinute=fields.minute,.wSecond=fields.second,.wMilliseconds=fields.milliseconds,
     };
 }
+
+/* Follow pinned Wine kernelbase/file.c for the Win32 conversion and error.
+ * Apply the documented unsigned SYSTEMTIME year range before narrowing to
+ * Wine's signed TIME_FIELDS, whose arithmetic assumes a bounded year. */
+__declspec(dllimport) BOOLEAN WINAPI RtlTimeFieldsToTime(guest_time_fields *, LARGE_INTEGER *);
+
+BOOL WINAPI SystemTimeToFileTime(const SYSTEMTIME *system,FILETIME *output)
+{
+    LARGE_INTEGER value;
+    if (system->wYear >= 1601 && system->wYear <= 30827) {
+        guest_time_fields fields={
+            .year=system->wYear, .month=system->wMonth, .day=system->wDay,
+            .hour=system->wHour, .minute=system->wMinute, .second=system->wSecond,
+            .milliseconds=system->wMilliseconds,
+        };
+        if (RtlTimeFieldsToTime(&fields,&value)) {
+            *output=(FILETIME){value.LowPart,(DWORD)value.HighPart};
+            return TRUE;
+        }
+    }
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return FALSE;
+}
