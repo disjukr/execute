@@ -1,0 +1,95 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include <windows.h>
+#include <stdint.h>
+#include <stddef.h>
+
+__declspec(dllimport) int __cdecl _cputs(const char *);
+void WINAPI call_with_language(DWORD,DWORD,DWORD,const ULONG_PTR *);
+enum { code=0xe0427a69u };
+static WCHAR mode;
+static DWORD origin;
+static ULONG_PTR ordinary_data;
+static volatile unsigned invoked;
+static const ULONG_PTR a0=0x9abc156789887766ULL,a1=0x4876543210012345ULL;
+#define REQUIRE(expr,code) do {if (!(expr)) ExitProcess(code);} while (0)
+
+void *memset(void *dest,int value,size_t size)
+{
+    for (size_t i=0;i<size;++i) ((BYTE *)dest)[i]=(BYTE)value;
+    return dest;
+}
+void *memcpy(void *dest,const void *src,size_t size)
+{
+    for (size_t i=0;i<size;++i) ((BYTE *)dest)[i]=((const BYTE *)src)[i];
+    return dest;
+}
+
+static ULONG_PTR swap_filter(ULONG_PTR filter)
+{
+    return (ULONG_PTR)SetUnhandledExceptionFilter((LPTOP_LEVEL_EXCEPTION_FILTER)filter);
+}
+
+__declspec(noinline) static void issue_normal(void)
+{
+    const DWORD input_code=mode==L'H'?EXCEPTION_ACCESS_VIOLATION:code;
+    const DWORD flags=mode==L'C'?EXCEPTION_NONCONTINUABLE:0;
+    const ULONG_PTR args[]={a0,a1};
+    if (mode==L'K') call_with_language(input_code,flags,2,args);
+    else RaiseException(input_code,flags,2,args);
+    REQUIRE(InterlockedIncrement((volatile LONG *)&invoked)==0,196); /* Never returned. */
+}
+
+static LONG WINAPI filter(EXCEPTION_POINTERS *p)
+{
+    REQUIRE(++invoked==1 && GetCurrentThreadId()==origin && p && p->ExceptionRecord &&
+            p->ContextRecord,197);
+    const EXCEPTION_RECORD *r=p->ExceptionRecord;
+    const CONTEXT *c=p->ContextRecord;
+    REQUIRE(r->ExceptionCode==code && !r->ExceptionRecord && r->NumberParameters==2 &&
+            r->ExceptionInformation[0]==a0 && r->ExceptionInformation[1]==a1 &&
+            r->ExceptionFlags==(mode==L'C'),198);
+    DWORD64 image=0;
+    PRUNTIME_FUNCTION func=RtlLookupFunctionEntry(c->Rip,&image,NULL);
+    REQUIRE(c->Rip==(uintptr_t)r->ExceptionAddress && c->Rcx==(uintptr_t)r && !(c->Rsp&15) &&
+            func && image==(uintptr_t)GetModuleHandleW(L"kernelbase.dll") &&
+            *(const BYTE *)c->Rip==0x90,199);
+    _cputs("GUEST FILTER\n");
+    if (mode==L'N') issue_normal();
+    if (mode==L'I') return 7;
+    if (mode==L'A' || mode==L'T') return EXCEPTION_EXECUTE_HANDLER;
+    if (mode==L'C' || mode==L'E') return EXCEPTION_CONTINUE_EXECUTION;
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static LONG WINAPI alternate_filter(EXCEPTION_POINTERS *p)
+{
+    (void)p;
+    ExitProcess(200);
+}
+static DWORD WINAPI worker(void *arg)
+{
+    REQUIRE(arg==(void *)0x1234 && GetCurrentThreadId()!=origin,201);
+    REQUIRE(swap_filter((uintptr_t)alternate_filter)==(uintptr_t)filter,202);
+    if (mode==L'W') issue_normal();
+    return 42;
+}
+unsigned start(void)
+{
+    mode=GetCommandLineW()[0];
+    origin=GetCurrentThreadId();
+    HMODULE kernel=GetModuleHandleW(L"kernel32.dll"), base=GetModuleHandleW(L"kernelbase.dll");
+    REQUIRE(kernel && base && GetProcAddress(kernel,"SetUnhandledExceptionFilter")==
+            (FARPROC)SetUnhandledExceptionFilter && GetProcAddress(base,"SetUnhandledExceptionFilter")==
+            (FARPROC)SetUnhandledExceptionFilter && GetProcAddress(kernel,"RaiseException")==
+            (FARPROC)RaiseException && GetProcAddress(base,"RaiseException")==
+            (FARPROC)RaiseException,207);
+    ULONG_PTR selected=mode==L'Z'?0:(mode==L'V'?(ULONG_PTR)&ordinary_data:(ULONG_PTR)filter);
+    REQUIRE(swap_filter(selected)==0,203);
+    if (mode==L'T' || mode==L'W') {
+        HANDLE child=CreateThread(NULL,0,worker,(void *)0x1234,0,NULL);
+        REQUIRE(child && WaitForSingleObject(child,5000)==WAIT_OBJECT_0 && CloseHandle(child),204);
+        REQUIRE(mode==L'T' && swap_filter((uintptr_t)filter)==(uintptr_t)alternate_filter,205);
+    }
+    issue_normal();
+    return 206;
+}
