@@ -1592,6 +1592,22 @@ static INT64 blit_sample(int pixel,int origin,int length,BOOL reverse,
     return src_origin+(src_reverse ? src_length-1-index : index);
 }
 
+static BOOL clip_matching_blit_spans(RECT *dst,RECT *src,const blit_span *d,const blit_span *s)
+{
+    /* Pinned Wine intersect_vis_rectangles, matching signed extents:
+     * translate the visible source into destination space, intersect,
+     * then translate the same pixels back without changing the sample origin. */
+    INT64 dx=(INT64)d->x-s->x, dy=(INT64)d->y-s->y;
+    INT64 left=max(dst->left,(INT64)src->left+dx);
+    INT64 right=min(dst->right,(INT64)src->right+dx);
+    INT64 top=max(dst->top,(INT64)src->top+dy);
+    INT64 bottom=min(dst->bottom,(INT64)src->bottom+dy);
+    if (left>=right || top>=bottom) return FALSE;
+    *dst=(RECT){left,top,right,bottom};
+    *src=(RECT){left-dx,top-dy,right-dx,bottom-dy};
+    return TRUE;
+}
+
 /* Compact screen/DIB raster path through Wine's
  * NtGdiStretchBlt and DIB driver. The source DC's app clip is not a paint
  * mask. Use a stable copy of the sampled source area for aliased transfers,
@@ -1616,11 +1632,18 @@ static BOOL copy_dib(DC *dst,DC *src,const paint_target *target,const paint_targ
      * old sampler for mapped aggregation or a newly selectable mode. */
     if ((scaled && mode==HALFTONE) ||
         (shrinking && mode!=COLORONCOLOR && (mapped || mode!=BLACKONWHITE))) return FALSE;
-    /* Clipping an incomplete source before resampling changes the Wine
-     * driver's sample groups. Keep that more involved case explicit. */
-    if (wine_samples && (src_area.left!=sx || src_area.top!=sy ||
-                        src_area.right!=(INT64)sx+sw || src_area.bottom!=(INT64)sy+sh))
-        return FALSE;
+    if (wine_samples) {
+        BOOL partial=src_area.left!=sx || src_area.top!=sy ||
+            src_area.right!=(INT64)sx+sw || src_area.bottom!=(INT64)sy+sh;
+        BOOL matching=!scaled && d->reverse_x==s->reverse_x && d->reverse_y==s->reverse_y;
+        if (matching) {
+            if (!clip_matching_blit_spans(&dst_area,&src_area,d,s)) return TRUE;
+        } else if (partial) {
+            /* Wine's stretch branch has extra clipping and origin rules,
+             * notably when a partially present source actually flips. */
+            return FALSE;
+        }
+    }
     HRGN clip_handle=dst->hClipRgn;
     WINEREGION *clip=clip_handle ? GDI_GetObjPtr(clip_handle,NTGDI_OBJ_REGION) : NULL;
     if (clip_handle && !clip) return FALSE;

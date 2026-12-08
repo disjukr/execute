@@ -784,6 +784,63 @@ static void verify_scan_deletion(UINT bpp)
             SelectObject(src,stock_src)==in && SelectObject(dst,stock_dst)==out &&
             DeleteObject(in) && DeleteObject(out) && DeleteDC(src) && DeleteDC(dst),179);
 }
+static void verify_partial_mapped_blits(void)
+{
+    HDC src=CreateCompatibleDC(NULL),dst=CreateCompatibleDC(NULL);
+    void *source=NULL,*target=NULL;
+    HBITMAP in=create_copy_bitmap(src,8,8,32,0,&source);
+    HBITMAP out=create_copy_bitmap(dst,8,-8,32,0,&target);
+    HGDIOBJ stock_src=SelectObject(src,in),stock_dst=SelectObject(dst,out);
+    DWORD *a=source,*b=target, untouched=0x00061728;
+    HRGN clip=CreateRectRgn(4,4,5,5);
+    require(src && dst && in && out && a && b && stock_src && stock_dst && clip,180);
+    for (int y=0;y<8;y++) for (int x=0;x<8;x++) {
+        a[(7-y)*8+x]=copy_pattern(x,y,32);
+        b[y*8+x]=untouched;
+    }
+
+    /* Differently scaled logical extents map to the same signed 6x3
+     * device spans. A source column lies before zero; do not stretch
+     * the remaining columns or move the destination start. */
+    require(SetMapMode(src,MM_ANISOTROPIC)==MM_TEXT && SetWindowExtEx(src,2,2,NULL) &&
+            SetViewportExtEx(src,4,2,NULL) && SetViewportOrgEx(src,-1,1,NULL) &&
+            SetMapMode(dst,MM_ANISOTROPIC)==MM_TEXT &&
+            SetViewportExtEx(dst,3,1,NULL) && SetViewportOrgEx(dst,1,3,NULL) &&
+            ExtSelectClipRgn(dst,clip,RGN_DIFF)==COMPLEXREGION &&
+            StretchBlt(dst,0,0,2,3,src,0,0,3,3,SRCCOPY),181);
+    for (int y=0;y<8;y++) for (int x=0;x<8;x++) {
+        DWORD want=inside(x,y,2,3,7,6) && !(x==4 && y==4) ? copy_pattern(x-2,y-2,32) : untouched;
+        require(b[y*8+x]==want,182);
+    }
+
+    /* Both axes run backwards on both DCs: this is translation of the
+     * common pixels, not opposite-sign mirroring or edge repetition. */
+    for (int i=0;i<64;i++) b[i]=untouched;
+    require(SelectClipRgn(dst,NULL)==SIMPLEREGION &&
+            SetViewportExtEx(src,-4,-2,NULL) && SetViewportOrgEx(src,9,8,NULL) &&
+            SetViewportExtEx(dst,-3,-1,NULL) && SetViewportOrgEx(dst,7,6,NULL) &&
+            StretchBlt(dst,0,0,2,3,src,0,0,3,3,SRCCOPY),183);
+    for (int y=0;y<8;y++) for (int x=0;x<8;x++) {
+        DWORD want=inside(x,y,2,4,6,6) ? copy_pattern(x+2,y+2,32) : untouched;
+        require(b[y*8+x]==want,184);
+    }
+    require(SetViewportExtEx(dst,3,-1,NULL) && SetViewportOrgEx(dst,1,6,NULL) &&
+            !StretchBlt(dst,0,0,2,3,src,0,0,3,3,SRCCOPY) &&
+            !StretchBlt(dst,0,0,2,3,src,0,0,2,3,SRCCOPY) &&
+            SetViewportOrgEx(src,20,20,NULL) &&
+            StretchBlt(dst,0,0,2,3,src,0,0,3,3,SRCCOPY) && b[6*8+1]==untouched,185);
+
+    /* Partial source and true aliasing: clips leave source x=0..3
+     * and destination x=2..5, which must sample the old pixels. */
+    require(SetViewportExtEx(dst,-1,1,NULL) && SetViewportOrgEx(dst,7,0,NULL),186);
+    for (int x=0;x<8;x++) b[8+x]=copy_pattern(x,1,32);
+    require(BitBlt(dst,2,1,5,1,dst,4,1,SRCCOPY),187);
+    for (int x=0;x<8;x++)
+        require(b[8+x]==copy_pattern(x>=2 && x<=5 ? x-2 : x,1,32),188);
+    require(SelectObject(src,stock_src)==in && SelectObject(dst,stock_dst)==out &&
+            DeleteObject(in) && DeleteObject(out) && DeleteObject(clip) &&
+            DeleteDC(src) && DeleteDC(dst),189);
+}
 void start(void)
 {
     RECT box;
@@ -869,6 +926,7 @@ void start(void)
     verify_mapped_blits();
     verify_scan_deletion(8);
     verify_scan_deletion(32);
+    verify_partial_mapped_blits();
     require(SelectObject(src,prev)==bitmap && DeleteObject(bitmap) && DeleteDC(src) &&
             SelectObject(dst,original)==brush && DeleteObject(brush) && DeleteObject(copy),18);
     DisplayFreeDC(dst);
