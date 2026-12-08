@@ -164,6 +164,10 @@ static void clear_bound_io(struct fixture_context *context)
     context->vertex_stride=0;
     context->vertex_offset=0;
     context->topology=D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+#ifdef EXECUTE_D3D11_DRAW_FIXTURE
+    context->viewport_width=0;
+    context->viewport_height=0;
+#endif
     BOOL destroy_vertex=FALSE,destroy_view=FALSE;
     if (vertex)
     {

@@ -339,3 +339,13 @@ hold internal pins. Each view pins its resource until retired, and restores its
 external surface reference when returned to a caller after its last external
 reference dropped. This leaves no device/context/resource ownership cycle.
 The opt-in does not implement Draw, output depth or public D3D11 creation.
+
+The optional `d3d11DrawFixture` combines the private I/O and shader binding
+fixtures. It accepts only SDK `Draw(3,0)` with the fixture's complete
+triangle-list, shader and single-target state. Operation 16 of the existing
+opt-in graphics bridge carries four typed tokens and an aligned buffer offset
+after target admission; no guest address is forwarded. The fixture rechecks
+shader and resource ownership/generation after async pipeline compilation
+and stores the real rendering submission as the target's DComp producer.
+It does not enable public D3D11, change the default renderer, or ship
+shader compiler binaries.

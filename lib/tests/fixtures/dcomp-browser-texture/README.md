@@ -110,3 +110,25 @@ teardown. The existing fixed-shader browser vertex probe separately confirms
 the original GPU buffer still contains its initial pixels while bound. The
 existing clear/EndDraw/Commit path is a separate DComp pixel regression; no
 triangle is submitted by native SDK Draw in this test.
+
+### Actual SDK Draw through WebGPU
+
+`--draw-fixture /path/to/stages-bounded.wasm` combines the two binding
+fixtures. Its AMD64 PE invokes SDK `Draw(3,0)` with a previously initialized
+BGRA8 attachment, full-target viewport, immutable slot-zero float4 positions,
+triangle-list topology, and pinned Wine DXBC shaders compiled by the optional
+Iridia Worker. The WebGPU pass loads the existing red attachment, replaces
+only the triangle's two covered pixels with [0,64,128,255], and stores the
+attachment. DComp freezes that producer, stages a subsequent yellow clear
+on the original resource, then presents the frozen pixels only on Commit.
+A second same-device texture stays cyan. The browser also deterministically
+recycles the destination generation after real pipeline creation, before
+submission; the stale Draw cannot touch either live texture. Invalid or
+ordinary guest wire requests never read unadmitted pointers; loss prevents a
+new draw, leaving the prior Commit visible. The renderer Worker does not
+perform CPU readback.
+
+This is a private, single non-indexed triangle path: no culling, custom
+rasterizer, depth/stencil, blending, resource-bindings or public D3D11 feature
+level. The separately built Iridia Wasm is not included or shipped. Headless
+SwiftShader shows correctness of WebGPU submission, not physical-GPU speed.

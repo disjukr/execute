@@ -145,6 +145,9 @@ static void WINAPI d3d_context_UpdateSubresource(ID3D11DeviceContext *iface,ID3D
 #ifdef EXECUTE_D3D11_IO_FIXTURE
 #include "d3d11-fixture-io.inc"
 #endif
+#ifdef EXECUTE_D3D11_DRAW_FIXTURE
+#include "d3d11-fixture-draw.inc"
+#endif
 #if defined(EXECUTE_D3D11_BINDING_FIXTURE) || defined(EXECUTE_D3D11_IO_FIXTURE)
 static void WINAPI d3d_context_ClearState(ID3D11DeviceContext *iface)
 {

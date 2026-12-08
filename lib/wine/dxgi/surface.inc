@@ -8,7 +8,7 @@
 unsigned GuiRequest(HWND owner,unsigned op,unsigned version,const void *request);
 enum gfx_cmd { GFX_OPEN=1,GFX_ALLOCATE,GFX_UPLOAD,GFX_DESTROY,GFX_PRESENT,GFX_CLOSE,GFX_FREEZE,GFX_DROP_SNAPSHOT,
     GFX_ALLOCATE_TARGET,GFX_CLEAR_TARGET,GFX_DEVICE_STATUS,GFX_ALLOCATE_VERTEX_BUFFER,
-    GFX_CREATE_SHADER,GFX_CREATE_LAYOUT,GFX_VALIDATE_BOUND_SHADERS };
+    GFX_CREATE_SHADER,GFX_CREATE_LAYOUT,GFX_VALIDATE_BOUND_SHADERS,GFX_DRAW_TRIANGLE };
 struct gfx_request { UINT command,resource,width,height,pitch,bytes; UINT64 address; };
 _Static_assert(sizeof(struct gfx_request)==32 && offsetof(struct gfx_request,address)==24,"test graphics v2");
 static unsigned gfx_call(struct gfx_request req)
@@ -51,6 +51,9 @@ struct fixture_context {
     struct fixture_target *bound_target;
     UINT vertex_stride,vertex_offset;
     D3D11_PRIMITIVE_TOPOLOGY topology;
+#ifdef EXECUTE_D3D11_DRAW_FIXTURE
+    UINT viewport_width,viewport_height;
+#endif
 #endif
 };
 #ifdef EXECUTE_D3D11_BINDING_FIXTURE

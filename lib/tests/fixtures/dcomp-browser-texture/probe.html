@@ -32,9 +32,14 @@ const rtv=options.has("rtv");
 const vertex=options.has("vertex");
 const shader=options.has("shader");
 const bindings=options.has("bindings");
+const draw=options.has("draw");
 const baseRenderer="/graphics/snapshot-worker.js"+(vertex ? "?rtv&vertex" : rtv ? "?rtv" : "");
-const rendererPath=baseRenderer+(shader ? "&stages" : "");
+const rendererPath=baseRenderer+(shader ? "&stages" : "")+(draw ? "&draw" : "");
 window.state={log:"",pending:true,commands:[],mode};
+window.drawPixels=()=>{
+  const ctx=display.querySelector("canvas")?.getContext("2d");
+  return ctx ? [[4,3],[5,3],[4,4],[5,4]].map(([x,y])=>[...ctx.getImageData(x,y,1,1).data]) : null;
+};
 window.checkState=()=>{
   const canvas=display.querySelector("canvas");
   const ctx=canvas?.getContext("2d");
@@ -56,6 +61,7 @@ try {
   const stageFixture=stageSetup ? await stageSetup.startSdkStageFixture(worker,shaderWasm) : null;
   const client=await connectGraphicsRenderer(worker);
   const device=await client.createDevice({backend:"webgpu"});
+  if (draw!==!!device.drawFixtureTriangle) throw Error("Unexpected availability of fixture Draw");
   const registry=createDxgiSnapshotRegistry(device);
   let replacement;
   window.createReplacement=async()=>{
@@ -159,6 +165,79 @@ try {
         return proof.validated===true && proof.owner===device.device;
       }} : {}),
     };
+    if (draw) {
+      const shape={width:2,height:2,format:"bgra8unorm",renderTarget:true};
+      const cyan=[0,1,1,1];
+      let untouched,serial;
+      const pixel=async (handle,producer)=>{
+        const snap=await device.snapshotTexture2D(handle,producer);
+        try {
+          const ctx=new OffscreenCanvas(2,2).getContext("2d");
+          ctx.drawImage(snap.bitmap,0,0);
+          return Array.from(ctx.getImageData(0,0,1,1).data);
+        } finally { close.call(snap.bitmap); }
+      };
+      const same=([r,g,b,a])=>r===0 && g===255 && b===255 && a===255;
+      async function armDraw() {
+        const channel=new MessageChannel(), port=channel.port1;
+        const next=()=>new Promise(resolve=>{port.onmessage=event=>resolve(event.data);});
+        const armed=next();
+        worker.postMessage({fixture:"pause-triangle",port:channel.port2},[channel.port2]);
+        if (await armed!=="armed") { port.close(); throw Error("Race gate did not arm"); }
+        return {compiled:next(), resume(){
+          port.postMessage("resume");
+          port.close();
+        }};
+      }
+      window.prepareDrawControl=async()=>{
+        untouched=await device.createTexture2D(shape);
+        serial=await device.clearTexture2D(untouched,cyan);
+        return same(await pixel(untouched,serial));
+      };
+      window.verifyDrawRaceAndUntouched=async()=>{
+        const [vs]=stages.vertex,[ps]=stages.pixel,[layout]=stages.layout;
+        const old=await device.createTexture2D(shape);
+        let replacement,barrier;
+        try {
+          if (!same(await pixel(untouched,serial))) throw Error("Guest Draw touched a separate control texture");
+          if (await rejection(device.drawFixtureTriangle(old,heldVertex,4,vs,ps,layout))!=="invalid-input" ||
+              await rejection(device.drawFixtureTriangle(old,{...heldVertex,type:"texture2d"},0,vs,ps,layout))!=="invalid-resource")
+            throw Error("Triangle accepted a malformed slot type or exhausted vertex range");
+          barrier=await armDraw();
+          const drawStatus=rejection(device.drawFixtureTriangle(old,heldVertex,0,vs,ps,layout));
+          if (await Promise.race([barrier.compiled,drawStatus])!=="compiled")
+            throw Error("Expected an in-flight compiled pipeline");
+          await device.destroyTexture(old);
+          replacement=await device.createTexture2D(shape);
+          const replacementSerial=await device.clearTexture2D(replacement,cyan);
+          if (old.slot!==replacement.slot || old.generation===replacement.generation)
+            throw Error("Target generation did not recycle");
+          barrier.resume();
+          barrier=undefined;
+          if (await drawStatus!=="invalid-resource") throw Error("In-flight draw accepted stale target");
+          return same(await pixel(untouched,serial)) && same(await pixel(replacement,replacementSerial));
+        } finally {
+          barrier?.resume();
+          if (replacement) await device.destroyTexture(replacement);
+          else await device.destroyTexture(old).catch(()=>{});
+          await device.destroyTexture(untouched);
+        }
+      };
+      window.verifyDrawLossRace=async()=>{
+        const [,vs]=stages.vertex,[ps]=stages.pixel,[layout]=stages.layout;
+        const target=await device.createTexture2D(shape);
+        const buffer=await device.createImmutableVertexBuffer(new Uint8Array(48));
+        const barrier=await armDraw();
+        try {
+          const status=rejection(device.drawFixtureTriangle(target,buffer,0,vs,ps,layout));
+          if (await Promise.race([barrier.compiled,status])!=="compiled")
+            throw Error("Expected a compiled pipeline before destroying its device");
+          await window.forceLoss();
+          if (await status!=="device-lost") throw Error("Retired GPU left an outstanding draw");
+          return true;
+        } finally { barrier.resume(); }
+      };
+    }
     window.verifyGuestShaders=async()=>{
       const [a,b]=stages.vertex,[pixel]=stages.pixel,[layout]=stages.layout;
       if (!a || !b || !pixel || !layout || (await stageFixture.counts(device.device)).count!==4)
@@ -202,7 +281,7 @@ try {
       },
     } : {})});
     const exit=await runProcessGroup(module,files,exe,chunk=>{window.state.log+=new TextDecoder().decode(chunk);},{
-      ...baseOptions,commandLine:mode==="feature" ? "!" : mode==="pitch" ? "~" : mode==="resource" ? "%" : mode==="dxgi-only" ? "&" : mode==="invalid-clear" ? ":" : mode==="wire-scope" ? "^" : "+",testGraphicsTransfer:request=>{
+      ...baseOptions,commandLine:mode==="feature" ? "!" : mode==="pitch" ? "~" : mode==="resource" ? "%" : mode==="dxgi-only" ? "&" : mode==="invalid-clear" ? ":" : mode==="wire-scope" ? "^" : mode==="draw-invalid" ? ">" : "+",testGraphicsTransfer:request=>{
         window.state.commands.push(request.command);
         return transfer(request);
       },

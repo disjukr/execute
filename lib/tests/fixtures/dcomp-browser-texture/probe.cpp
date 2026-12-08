@@ -199,6 +199,7 @@ static void test_wire_scope(bool disabled)
     static_assert(sizeof(request)==32);
     auto call=[](request data){ return GuiRequest(nullptr,0xffff0101,2,&data); };
     if (disabled) {
+        require(call({16,1,0,0,0,20,1})==0xc00000bb,305);
         require(call({15,0,0,0,0,12,1})==0xc00000bb,243);
         require(call({13,0,1,1,0,4,1})==0xc00000bb,232);
         require(call({14,0,0,1,0,4,1})==0xc00000bb,233);
@@ -212,8 +213,11 @@ static void test_wire_scope(bool disabled)
     const UINT token=call({9,0,2,2,0,0,0});
     require(token && token<=0x7fffffff,162);
     require(call({10,token,0,0,0,16,1})==0xc0000005,163);
+    require(call({16,token,0,0,0,20,1})==0xc0000005,306);
+    require(call({16,token,0,0,0,16,1})==0xc000000d,307);
     require(call({4,token,0,0,0,0,0})==0,164);
     require(call({10,token,0,0,0,16,1})==0xc0000008,165);
+    require(call({16,token,0,0,0,20,1})==0xc0000008,308);
 }
 #endif
 
@@ -609,7 +613,7 @@ static void upload(IDXGISurface *update,UINT bgra)
 #endif
 }
 
-static void stage(UINT bgra)
+static void stage(UINT bgra,bool triangle=false)
 {
 #ifdef EXECUTE_TEST_D3D11_COM
     ID3D11Texture2D *texture=nullptr;
@@ -627,6 +631,25 @@ static void stage(UINT bgra)
     texture->Release();
     const FLOAT color[4]={(FLOAT)((bgra>>16)&255)/255,(FLOAT)((bgra>>8)&255)/255,(FLOAT)(bgra&255)/255,1};
     context->ClearRenderTargetView(view,color);
+#ifdef EXECUTE_TEST_D3D11_DRAW
+    if (triangle) {
+        const UINT stride=16,offset=0;
+        ID3D11Buffer *vertex=nullptr;
+        require(vertex_resource->QueryInterface(__uuidof(ID3D11Buffer),(void **)&vertex)==S_OK,300);
+        context->IASetVertexBuffers(0,1,&vertex,&stride,&offset);
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context->IASetInputLayout(shader_layout);
+        context->VSSetShader(shader_a,nullptr,0);
+        context->PSSetShader(shader_ps,nullptr,0);
+        context->OMSetRenderTargets(1,&view,nullptr);
+        const D3D11_VIEWPORT viewport={0,0,2,2,0,1};
+        context->RSSetViewports(1,&viewport);
+        context->Draw(0,0); // empty draw: does not submit or touch the producer
+        context->Draw(3,0);
+        context->ClearState();
+        require(vertex->Release()==1,301);
+    }
+#endif
     require(surface->EndDraw()==S_OK && surface->EndDraw()==(HRESULT)0x88980802,85);
     const FLOAT yellow[4]={1,1,0,1};
     context->ClearRenderTargetView(view,yellow);
@@ -695,6 +718,19 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
         case 'W': clear_shader_bindings(); _cputs("cleared native bindings\n"); return 0;
         case 'Y': test_lost_bindings(); _cputs("lost native bindings unchanged\n"); return 0;
 #endif
+#ifdef EXECUTE_TEST_D3D11_DRAW
+        case 'G': stage(0xffff0000,true); _cputs("triangle staged\n"); return 0;
+        case 'H': require(scene->Commit()==S_OK,302); _cputs("triangle commit\n"); return 0;
+        case 'M': {
+            ID3D11DeviceContext *ctx;
+            d3d->GetImmediateContext(&ctx);
+            ctx->Draw(3,0);
+            require(d3d->GetDeviceRemovedReason()==DXGI_ERROR_DEVICE_REMOVED,303);
+            ctx->Release();
+            _cputs("lost draw ignored\n");
+            return 0;
+        }
+#endif
         case 'A': stage(0xffff0000); _cputs("red staged\n"); return 0;
         case 'B': require(scene->Commit()==S_OK,86); _cputs("red commit\n"); return 0;
         case 'C': stage(0xff00ff00); _cputs("green staged\n"); return 0;
@@ -756,6 +792,14 @@ extern "C" void start(void)
     adapter->Release();
 #ifdef EXECUTE_TEST_D3D11_TEXTURE
 #ifdef EXECUTE_TEST_D3D11_COM
+#ifdef EXECUTE_TEST_D3D11_DRAW
+    if (mode==L'>') {
+        ID3D11DeviceContext *ctx;
+        d3d->GetImmediateContext(&ctx);
+        ctx->Draw(3,0); // no viewport, no vertex/shader/attachment binds
+        ExitProcess(304);
+    }
+#endif
     if (mode==L'!') { (void)d3d->GetFeatureLevel(); ExitProcess(140); }
     if (mode==L'~') {
         D3D11_TEXTURE2D_DESC desc=typed_desc();
