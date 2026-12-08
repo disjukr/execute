@@ -1,0 +1,26 @@
+<!doctype html><meta charset="utf-8"><title>Ordinary guest DLL attach result</title>
+<output></output>
+<script type="module">
+import {runProcessGroup} from "/process-group.js";
+const out=document.querySelector("output"), folder="C:\\Fixture\\";
+async function get(name) {
+  const res=await fetch("/"+name);
+  if (!res.ok) throw Error(name+": "+res.status);
+  return new Uint8Array(await res.arrayBuffer());
+}
+try {
+  const module=await WebAssembly.compileStreaming(fetch("/assets/process.wasm"));
+  const observations=[], exe="attach-fixture.exe", image=await get(exe);
+  for (const [mode,dll] of [["C","attach-control.dll"],["R","attach-reject.dll"]]) {
+    const decoder=new TextDecoder();
+    let output="";
+    const files={ [folder+exe]:image,[folder+dll]:await get(dll) };
+    const code=await runProcessGroup(module,files,folder+exe,bytes=>{
+      output+=decoder.decode(bytes,{stream:true});
+    },{baseURL:new URL("/assets/",location.href),commandLine:mode});
+    output+=decoder.decode();
+    observations.push({mode,code,lines:output.trim().split("\n")});
+  }
+  out.textContent=JSON.stringify({observations});
+} catch(e) { out.textContent=JSON.stringify({error:String(e)}); }
+</script>
