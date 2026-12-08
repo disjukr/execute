@@ -73,6 +73,11 @@ static BOOL single_not_open(IShellFolder *folder,PCUITEMID_CHILD child)
     if (folder_visual(folder,child,&icon)!=S_OK || !icon) return FALSE;
     WCHAR path[MAX_PATH];
     INT index=99;
+#ifdef TEST_STOCK_CACHE
+    if (!stock_failure(4,E_ACCESSDENIED,0) || !stock_failure(5,E_ACCESSDENIED,0) ||
+        !stock_failure(1,E_INVALIDARG,0) ||
+        ExecuteTestGetPinnedStockFolderIndex(4,NULL)!=E_POINTER) return 31;
+#endif
     UINT policy=0;
     BOOL result=icon_methods(icon)->GetIconLocation(icon,0,path,MAX_PATH,&index,&policy)==S_OK &&
         same_path(path,good) && index==0 && policy==GIL_DONTCACHE &&
@@ -216,9 +221,31 @@ static BOOL exercise_async(HWND hwnd,LPCWSTR window_class)
 }
 #endif
 
+#ifdef TEST_STOCK_CACHE
+HRESULT WINAPI ExecuteTestGetPinnedStockFolderIndex(UINT,INT *);
+static BOOL stock_failure(UINT id,HRESULT expected,INT count)
+{
+    INT value=1234;
+    return ExecuteTestGetPinnedStockFolderIndex(id,&value)==expected && value==-1 &&
+        (!small || (ImageList_GetImageCount(small)==count && ImageList_GetImageCount(large)==count));
+}
+static BOOL stock_frame(HWND hwnd,UINT id,INT index,INT count,const char *marker)
+{
+    INT value=-1;
+    return ExecuteTestGetPinnedStockFolderIndex(id,&value)==S_OK && value==index &&
+        ImageList_GetImageCount(small)==count && ImageList_GetImageCount(large)==count &&
+        paint(hwnd,index,TRUE,marker);
+}
+#endif
+
 int start(void)
 {
     INT index=99;
+#ifdef TEST_STOCK_CACHE
+    if (!stock_failure(4,E_ACCESSDENIED,0) || !stock_failure(5,E_ACCESSDENIED,0) ||
+        !stock_failure(1,E_INVALIDARG,0) ||
+        ExecuteTestGetPinnedStockFolderIndex(4,NULL)!=E_POINTER) return 31;
+#endif
     if (ExecuteTestAppendPeImageListIcon(good,0,&index)!=E_ACCESSDENIED || index!=-1 ||
         ExecuteTestAppendPeImageListIcon(good,0,NULL)!=E_POINTER) return 10;
     const HMODULE shell=GetModuleHandleW(L"shell32.dll");
@@ -232,6 +259,9 @@ int start(void)
 
     if (GetModuleHandleW(L"comctl32.dll") &&
         !GetProcAddress(GetModuleHandleW(L"comctl32.dll"),"ExecuteBeginOwnedImageListAppend")) {
+#ifdef TEST_STOCK_CACHE
+        if (!stock_failure(4,E_NOTIMPL,2) || !stock_failure(5,E_NOTIMPL,2)) return 32;
+#endif
         if (ExecuteTestAppendPeImageListIcon(good,0,&index)!=E_NOTIMPL || index!=-1 ||
             ImageList_GetImageCount(small)!=2 || ImageList_GetImageCount(large)!=2 ||
             !ExecuteTestRetireShellImageLists() || IImageList_Release(held))
@@ -251,6 +281,13 @@ int start(void)
         ExecuteTestAppendPeImageListIcon(bad,0,&index)!=HRESULT_FROM_WIN32(ERROR_BAD_FORMAT) || index!=-1 ||
         ImageList_GetImageCount(small)!=2 || ImageList_GetImageCount(large)!=2 ||
         !paint(hwnd,2,FALSE,"pe-rejected")) return 17;
+
+#ifdef TEST_STOCK_CACHE
+    if (!stock_failure(3,E_INVALIDARG,2) || !stock_failure(6,E_INVALIDARG,2) ||
+        !stock_frame(hwnd,5,2,3,"stock-open") || !stock_frame(hwnd,5,2,3,"stock-open-hit") ||
+        !stock_frame(hwnd,4,3,4,"stock-closed") || !stock_frame(hwnd,4,3,4,"stock-closed-hit") ||
+        !stock_frame(hwnd,5,2,4,"stock-open-second-hit")) return 33;
+#endif
 
 #ifdef TEST_VISUAL_STATES
     IExtractIconW *icon=(void *)1,*again=NULL;
@@ -288,17 +325,28 @@ int start(void)
     const INT count=4;
 #endif
 #else
+#ifdef TEST_STOCK_CACHE
+    if (ExecuteTestAppendPeImageListIcon(good,0,&index)!=S_OK || index!=4 ||
+        !paint(hwnd,4,TRUE,"pe-committed") || !stock_frame(hwnd,4,3,5,"stock-still-cached")) return 34;
+    const INT count=5;
+#else
     if (ExecuteTestAppendPeImageListIcon(good,0,&index)!=S_OK || index!=2) return 18;
     if (!paint(hwnd,2,TRUE,"pe-committed")) return 22;
     const INT count=3;
+#endif
 #endif
     HIMAGELIST same_large=NULL,same_small=NULL;
     if (!Shell_GetImageLists(&same_large,&same_small) || same_large!=large || same_small!=small ||
         ImageList_GetImageCount(small)!=count || ImageList_GetImageCount(large)!=count ||
         ImageList_Destroy(small) || ImageList_Destroy(large))
         return 19;
-    if (!ExecuteTestRetireShellImageLists() ||
-        ExecuteTestAppendPeImageListIcon(good,0,&index)!=E_ACCESSDENIED || index!=-1 ||
+    if (!ExecuteTestRetireShellImageLists()) return 20;
+#ifdef TEST_STOCK_CACHE
+    INT out=99;
+    if (ExecuteTestGetPinnedStockFolderIndex(4,&out)!=E_ACCESSDENIED || out!=-1 ||
+        ExecuteTestGetPinnedStockFolderIndex(5,&out)!=E_ACCESSDENIED || out!=-1) return 35;
+#endif
+    if (ExecuteTestAppendPeImageListIcon(good,0,&index)!=E_ACCESSDENIED || index!=-1 ||
         ImageList_GetImageCount(large) || ImageList_GetImageCount(small)!=count || IImageList_Release(held) ||
         ImageList_GetImageCount(small) || !DestroyWindow(hwnd)) return 20;
     return 42;

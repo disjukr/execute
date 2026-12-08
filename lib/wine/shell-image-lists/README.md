@@ -48,3 +48,31 @@ post-retirement revival. This is not a full Shell icon cache or COMCTL
 implementation. In particular the small COMCTL does not cover the native
 common dialog's eager imports or Notepad's #410/#413. Do not install or
 use its trap-only test peers for a live Notepad run.
+
+## Pinned generic Folder cache diagnostic
+
+Build the augmented Shell with `--image-lists --pe-icon-append
+--stock-folder-cache` and use `shell-pe-icon/check-live-pair.mjs` with
+`--stock-folder-cache` and the matched paired-append COMCTL and alpha GDI
+peers. For an otherwise equivalent COMCTL built without paired append,
+use `--stock-folder-cache-no-append`; the request must fail with no growth.
+
+The private test lookup accepts only the compiled Wine resource IDs
+`IDI_SHELL_FOLDER` (4) and `IDI_SHELL_FOLDER_OPEN` (5). The build checks
+the symbols, resource bindings and both pinned byte hashes. It decodes
+both 16/32 tiles from one immutable embedded ICO before COMCTL appends
+them at one real shared index. The two resource IDs are distinct
+cache keys for these bytes, not fixed list indices. A successful hit
+returns the same shared index without growing either list, even after
+an unrelated icon is added. Only the initial guest thread can query the
+cache for its live owned pair. Retiring that pair invalidates both cache
+entries; a fresh guest process starts with neither. Hits don't consult
+a host file, registry, Recent list, or mutable provider generation.
+
+The AMD64 Chromium fixture checks two fresh launches, repeated hits and
+counts, both actual sizes against an independent full-raster oracle,
+borrowed ownership, retirement, and invalid/unsupported requests. This
+is separate from the authored Recent extractor's `GIL_DONTCACHE` policy;
+it provides no namespace resolver, `SHMapPIDLToSystemImageListIndex` or
+`SHMapIDListToSystemImageListIndexAsync` export, native Windows art, or
+default behavior.
