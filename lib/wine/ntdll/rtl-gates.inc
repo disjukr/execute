@@ -83,3 +83,8 @@ RTL_GATE_VOID(RtlFillMemoryUlong, (uintptr_t, uint32_t, uint32_t), (regs.gpr[1],
 /* Counted UTF-16 GUID parsing and guest-heap string formatting. */
 RTL_GATE_RETURN(uint32_t, RtlGUIDFromString, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
 RTL_GATE_RETURN(uint32_t, RtlStringFromGUID, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+
+/* LZNT1. Format and byte counts use Wine's USHORT and ULONG ABI. */
+RTL_GATE_RETURN(uint32_t, RtlGetCompressionWorkSpaceSize, (uint16_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_RETURN(uint32_t, RtlDecompressBuffer, (uint16_t, uintptr_t, uint32_t, uintptr_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40), stack_argument(48)))
+RTL_GATE_RETURN(uint32_t, RtlDecompressFragment, (uint16_t, uintptr_t, uint32_t, uintptr_t, uint32_t, uint32_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40), stack_argument(48), stack_argument(56), stack_argument(64)))
