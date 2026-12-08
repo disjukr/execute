@@ -8,6 +8,7 @@
 #define EXPORT(n) __attribute__((export_name(n)))
 #include "memory.h"
 #include "static-unwind.h"
+#include "software-terminal.h"
 #include "cwd-layout.h"
 #include "services.h"
 #include "builtin-images.h"
@@ -32,6 +33,8 @@ struct guest_thread {
     struct kw_x64_regs context;
     uint64_t teb, stack_top, stack_limit, seh_root_entry;
     uint32_t pid, tid, return_value;
+    uint32_t software_dispatching;
+    uint64_t software_entry_pc, software_map_version;
     uint64_t icount, tsc_offset;
     unsigned wine_polls;
     uint64_t jit_versions[4096];
@@ -1668,8 +1671,18 @@ static unsigned build_guest_hwnd_list(uint32_t first,unsigned count,uint64_t out
     }
     return status;
 }
+enum { EXECUTE_SOFTWARE_STALE_ENTRY = -4096 };
+
 static int step(int single_slice) {
     mapping_checkpoint();
+    if (active->software_entry_pc) {
+        const uint64_t pc=active->software_entry_pc;
+        active->software_entry_pc=0;
+        /* The upcoming first instruction holds the ordinary worker map read
+         * lease. Do not follow a recycled guest VA after the proof lock ends. */
+        if (active->software_map_version!=mapping_version || regs.rip!=pc ||
+            !guest_can_access(pc,1,EXEC)) return EXECUTE_SOFTWARE_STALE_ENTRY;
+    }
     unsigned event;
     for (;;) {
         struct execution_cpu *entry = acquire_cpu();
@@ -2644,6 +2657,140 @@ static uint64_t enter_guest_callback(uint64_t pc, uint64_t arg1, uint64_t arg2, 
         if (result) callback_fault(-result,pc,regs.rip);
     }
     callback_fault(0,pc,regs.rip);
+}
+
+WINE_IMPORT("execute_seh_filter_owned_v1")
+extern int execute_seh_filter_owned_v1(uintptr_t);
+
+static uint64_t guest_software_top_filter;
+
+/* This private exchange matches the pointer-cell semantics of the Win32
+ * setter, including NULL and return-previous. Registration is process-owned
+ * across Workers, not tied to a browser callback thread. Not a PE export. */
+EXPORT("executeExchangeGuestSoftwareFilterV1")
+uint64_t execute_exchange_guest_software_filter(uint64_t filter)
+{
+    return __atomic_exchange_n(&guest_software_top_filter,filter,__ATOMIC_ACQ_REL);
+}
+
+static int software_stack_contains(const struct guest_thread *thread,uintptr_t va,size_t size)
+{
+    return va>=thread->stack_limit && va<thread->stack_top &&
+           size<=thread->stack_top-va;
+}
+
+/* Only normal return is supported. A filter cannot resume an exception
+ * through this bounded call. Existing CLR/GUI/FLS callbacks are untouched. */
+static uint32_t invoke_guest_software_filter(uint64_t filter,uintptr_t packet,
+    uintptr_t callback_rsp,uint64_t proof_version,uint32_t exception_code,unsigned flags)
+{
+    struct guest_thread *thread=active;
+    const struct kw_x64_regs saved=regs;
+    const uint32_t previous=thread->return_value;
+    uint32_t status=0xc00000bb;
+    thread->software_entry_pc=filter;
+    thread->software_map_version=proof_version;
+    regs.rip=filter;
+    regs.gpr[4]=callback_rsp;
+    regs.gpr[1]=packet;
+    for (unsigned i=0;i<256;++i) {
+        const int action=step(1);
+        if (action==2) {
+            switch ((int32_t)regs.gpr[0]) {
+            case 0: /* EXCEPTION_CONTINUE_SEARCH, already at the entered root */
+            case 1: /* EXCEPTION_EXECUTE_HANDLER, normal terminal disposition */
+                status=exception_code;
+                break;
+            case -1: /* EXCEPTION_CONTINUE_EXECUTION */
+                status=(flags&1) ? 0xc0000025 : 0xc00000bb;
+                break;
+            default: status=0xc0000026; /* STATUS_INVALID_DISPOSITION */
+            }
+            break;
+        }
+        if (action) break;
+    }
+    thread->software_entry_pc=0;
+    regs=saved;
+    thread->return_value=previous;
+    return status;
+}
+
+/* Internal software Raise terminal decision. The pinned real Raise frontend
+ * supplies the original first-chance pair via fixture-only ingress presently.
+ * No synthesized hardware faults, raised native exceptions, guest resumption,
+ * unsupported handler suppression, or public DLL export is implied here. */
+EXPORT("executeGuestSoftwareTerminalV1")
+uint32_t execute_guest_software_terminal(uintptr_t record_va,uintptr_t context_va,
+                                        unsigned first_chance)
+{
+    enum { context_size=0x4d0 };
+    struct guest_thread *thread=active;
+    const uintptr_t live=regs.gpr[4];
+    if (!thread || !thread->seh_root_entry || thread->software_dispatching || first_chance!=1)
+        return 0xc00000bb;
+    if ((record_va&7) || (context_va&15) || record_va<live || context_va<live ||
+        !software_stack_contains(thread,record_va,sizeof(struct execute_exception_record64)) ||
+        !software_stack_contains(thread,context_va,context_size) ||
+        (record_va<=context_va ? context_va-record_va<sizeof(struct execute_exception_record64)
+                               : record_va-context_va<context_size) ||
+        live<thread->stack_limit+256) return 0xc000000d;
+    const uintptr_t scratch=(live-96)&~(uintptr_t)15;
+    const uintptr_t callback_rsp=scratch-72;
+    struct execute_exception_record64 record;
+    struct execute_exception_origin64 origin;
+    uintptr_t filter=0;
+    uint64_t proof_version=0;
+    uint32_t status=0xc0000005;
+    struct execute_static_search_result_v1 search;
+    thread->software_dispatching=1;
+    begin_mapping();
+    if (!guest_can_access(record_va,sizeof(record),READ) ||
+        !guest_can_access(context_va,context_size,READ) ||
+        !guest_can_access(scratch,sizeof(search),READ|WRITE) ||
+        !guest_can_access(callback_rsp,40,WRITE)) goto unlock;
+    guest_read(&record,record_va,sizeof(record));
+    guest_read(&origin,context_va,sizeof(origin));
+    if (record.chained || record.argument_count>15 || (record.flags&~1u) ||
+        (origin.flags&0x100003)!=0x100003 || origin.rcx!=record_va ||
+        origin.rip!=record.address || !origin.rip || origin.rsp<=live ||
+        !software_stack_contains(thread,origin.rsp,8)) {
+        status=0xc000000d;
+        goto unlock;
+    }
+    /* First slice: customer-defined software exceptions. System exception
+     * codes, real hardware faults, handler search/resume are not relabeled. */
+    if ((record.code&0x30000000u)!=0x20000000u) {
+        status=0xc00000bb;
+        goto unlock;
+    }
+    status=execute_seh_search_static_v1(context_va,scratch,thread->stack_limit,
+             thread->stack_top,thread->seh_root_entry,thread->stack_top-40,gates);
+    if (status) goto unlock;
+    guest_read(&search,scratch,sizeof(search));
+    if (search.action!=EXECUTE_STATIC_SEARCH_EXHAUSTED) {
+        status=0xc00000bb; /* An unhandled candidate isn't an exhausted stack. */
+        goto unlock;
+    }
+    filter=__atomic_load_n(&guest_software_top_filter,__ATOMIC_ACQUIRE);
+    status=record.code;
+    if (filter) {
+        if (!execute_seh_filter_owned_v1(filter)) {
+            status=0xc000000d;
+            filter=0;
+            goto unlock;
+        }
+        const struct execute_exception_pointers64 pointers={record_va,context_va};
+        guest_write(scratch,&pointers,sizeof(pointers));
+        guest_write(callback_rsp,&gates,8);
+        proof_version=mapping_version;
+    }
+unlock:
+    end_mapping();
+    if (filter) status=invoke_guest_software_filter(filter,scratch,callback_rsp,proof_version,
+                                                     record.code,record.flags);
+    thread->software_dispatching=0;
+    return status;
 }
 
 EXPORT("initializeNativeNls") int initialize_native_nls(uintptr_t init,uintptr_t reset,

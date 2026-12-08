@@ -293,3 +293,17 @@ NTSTATUS execute_seh_search_static_v1(const CONTEXT *context,
         *result=(struct execute_static_search_result_v1){action,frames,frame};
     return status ? status : action ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
 }
+
+/* Called inside the caller's map-exclusive region. The loader lock is never
+ * waited on and is released before possibly entering guest code. */
+BOOL execute_seh_filter_owned_v1(ULONG_PTR pc)
+{
+    LDR_DATA_TABLE_ENTRY *module;
+    struct seh_image image;
+    if (!RtlTryEnterCriticalSection(&loader_section)) return FALSE;
+    BOOL owned=!LdrFindEntryForAddress((const void *)pc,&module) &&
+               !seh_image_view(module,&image) && pc>=image.base && pc-image.base<image.size &&
+               seh_section(&image,pc-image.base,1,TRUE);
+    RtlLeaveCriticalSection(&loader_section);
+    return owned;
+}
