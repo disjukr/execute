@@ -350,6 +350,48 @@ EXPORT("openWindow") unsigned open_window(unsigned tid,unsigned width,unsigned h
     link_window(w,WINPTR_TOP);
     return w->handle;
 }
+/* Explicit diagnostic child: same owner for all client ancestors, no
+ * decorations, DPI mixing, popup ownership, or sibling restacking. */
+EXPORT("openVisibleChildFixture") unsigned open_visible_child_fixture(unsigned tid,user_handle_t parent,
+    unsigned width,unsigned height,unsigned length,atom_t atom,unsigned style,uint64_t id,int x,int y)
+{
+    current=get_ptid_entry(tid);
+    struct window *p=get_user_object(parent,NTUSER_OBJ_WINDOW);
+    if (!current || !p || p->handle!=parent || !(style&WS_CHILD) ||
+        (style&~(WS_CHILD|WS_VISIBLE)) || !width || !height || width>4096 || height>4096 ||
+        length>MAX_ATOM_LEN || x<-32768 || x>32767 || y<-32768 || y>32767)
+        return 0;
+    unsigned depth=0;
+    for (struct window *w=p; w!=display_desktop->top_window; w=w->parent) {
+        if (!w || ++depth>8 || w->thread!=current || w->in_destroy || !w->has_surface_geometry ||
+            !w->frame_recorded || w->shared->ansi ||
+            w->frame_left || w->frame_top || w->frame_right || w->frame_bottom) return 0;
+    }
+    struct {struct window_info info; WCHAR name[MAX_ATOM_LEN];} data={0};
+    data.info.style=(struct window_style){.ws=style};
+    data.info.id=id;
+    memcpy(data.name,class_request.name,length*sizeof(WCHAR));
+    current->req_data=&data;
+    current->req.request_header.request_size=sizeof(data.info)+length*sizeof(WCHAR);
+    struct create_window_reply reply={0};
+    clear_error();
+    req_create_window(&(struct create_window_request){.atom=atom,.parent=parent,
+        .dpi_context=GUEST_DPI_UNAWARE_CONTEXT,.dpi=GUEST_DESKTOP_DPI,.scale={1,1}},&reply);
+    current->req_data=NULL;
+    current->req.request_header.request_size=0;
+    struct window *w=get_user_object(reply.handle,NTUSER_OBJ_WINDOW);
+    if (!w) return 0;
+    if (w->parent!=p || w->thread!=current || w->shared->ansi) {
+        release_display_window(w);
+        return 0;
+    }
+    w->client_rect=w->surface_rect=w->visible_rect=(struct rectangle){0,0,width,height};
+    w->window_rect=(struct rectangle){x,y,x+(int)width,y+(int)height};
+    w->has_surface_geometry=true;
+    link_window(w,WINPTR_TOP);
+    return w->handle;
+}
+
 EXPORT("postWindowMessage") int display_post(unsigned tid,unsigned hwnd,unsigned msg,unsigned wp,unsigned lp)
 {
     current=get_ptid_entry(tid);
@@ -724,18 +766,29 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         result[0]=result[1]=result[2]=result[3]=0;
         if (!current || !w || !w->thread || w->desktop!=display_desktop ||
             !w->frame_recorded) return 0;
+        const struct rectangle own=w->window_rect;
+        int64_t dx=0,dy=0;
+        unsigned depth=0;
+        for (struct window *p=w->parent; p && p!=display_desktop->top_window; p=p->parent) {
+            if (++depth>8 || !p->frame_recorded) return 0;
+            dx+=(int64_t)p->window_rect.left+p->frame_left;
+            dy+=(int64_t)p->window_rect.top+p->frame_top;
+        }
+        if (own.left+dx<INT_MIN || own.left+dx>INT_MAX || own.right+dx<INT_MIN || own.right+dx>INT_MAX ||
+            own.top+dy<INT_MIN || own.top+dy>INT_MAX || own.bottom+dy<INT_MIN || own.bottom+dy>INT_MAX)
+            return 0;
         switch (arg) {
         case WINDOW_GEOMETRY_RECT:
-            result[0]=w->window_rect.left; result[1]=w->window_rect.top;
-            result[2]=w->window_rect.right; result[3]=w->window_rect.bottom;
+            result[0]=own.left+dx; result[1]=own.top+dy;
+            result[2]=own.right+dx; result[3]=own.bottom+dy;
             return 1;
         case WINDOW_GEOMETRY_CLIENT_RECT:
             result[2]=w->client_rect.right-w->client_rect.left;
             result[3]=w->client_rect.bottom-w->client_rect.top;
             return 1;
         case WINDOW_GEOMETRY_CLIENT_ORIGIN:
-            result[0]=w->window_rect.left+w->frame_left;
-            result[1]=w->window_rect.top+w->frame_top;
+            result[0]=own.left+dx+w->frame_left;
+            result[1]=own.top+dy+w->frame_top;
             result[2]=!!(w->shared->info.style.ex & WS_EX_LAYOUTRTL);
             return 1;
         }

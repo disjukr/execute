@@ -109,7 +109,8 @@ enum window_service {
     GUI_DWM_CLOAK = 84,
     GUI_SHELL_WATCH = 86,
     GUI_WINDOW_PROPERTY = 87,
-    GUI_WINDOW_PROCEDURE = 88
+    GUI_WINDOW_PROCEDURE = 88,
+    GUI_OPEN_VISIBLE_CHILD_FIXTURE = 89
 };
 enum window_procedure_action {
     WINDOW_PROCEDURE_GET = 0,

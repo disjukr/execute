@@ -513,9 +513,53 @@ static void focus_window(HWND hwnd,WNDPROC proc)
         if (GetFocus()==hwnd) proc(hwnd,WM_SETFOCUS,(WPARAM)previous,0);
     }
 }
+#ifdef EXECUTE_USER32_VISIBLE_CHILD_FIXTURE
+/* Explicit first child profile: Unicode, owned, no nonclient decoration
+ * or parent z-order controls. hMenu is the control ID, never an HMENU. */
+static HWND create_visible_child_fixture(CREATESTRUCTW *cs,LPCWSTR name,BOOL unicode)
+{
+    if (!unicode || !cs->hwndParent || cs->dwExStyle ||
+        ((DWORD)cs->style&~(WS_CHILD|WS_VISIBLE))) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    struct {
+        UINT_PTR title,class_name,id;
+        INT x,y,width,height;
+        DWORD style,ex;
+    } payload={(UINT_PTR)cs->lpszName,(UINT_PTR)name,(UINT_PTR)cs->hMenu,
+        cs->x,cs->y,cs->cx,cs->cy,cs->style,cs->dwExStyle};
+    _Static_assert(sizeof(payload)==48,"AMD64 child surface fixture wire");
+    const HWND hwnd=(HWND)(UINT_PTR)GuiRequest(cs->hwndParent,GUI_OPEN_VISIBLE_CHILD_FIXTURE,0,(unsigned *)&payload);
+    if (!hwnd) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
+    if (!GuiRequest(hwnd,GUI_RECORD_WINDOW_FRAME,0,NULL)) goto failure;
+    const HDC dc=DisplayDC(hwnd,cs->cx,cs->cy,NULL);
+    const WNDPROC proc=window_procedure(hwnd);
+    if (!dc || !proc) goto failure;
+    const LRESULT created=proc(hwnd,WM_NCCREATE,0,(LPARAM)cs);
+    if (!IsWindow(hwnd)) return NULL;
+    if (!created || proc(hwnd,WM_CREATE,0,(LPARAM)cs)==-1) {
+        if (IsWindow(hwnd)) {
+            const WNDPROC last=window_procedure(hwnd);
+            if (last) last(hwnd,WM_NCDESTROY,0,0);
+        }
+        goto failure;
+    }
+    if (GuiRequest(hwnd,GUI_INVALIDATE,0,NULL)) return hwnd;
+failure:
+    if (DisplayWindowDC(hwnd)) DisplayFreeDC(DisplayWindowDC(hwnd));
+    GuiRequest(hwnd,GUI_RELEASE_WINDOW,0,NULL);
+    return NULL;
+}
+#endif
+
 static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL unicode)
 {
     BOOL message_only=cs->hwndParent==HWND_MESSAGE;
+#ifdef EXECUTE_USER32_VISIBLE_CHILD_FIXTURE
+    if ((cs->style & WS_CHILD) && !message_only)
+        return create_visible_child_fixture(cs,name,unicode);
+#endif
     if ((cs->style & WS_CHILD) && cs->hwndParent && !message_only) return NULL;
     LPCWSTR title=cs->lpszName;
     WCHAR *converted=NULL;
@@ -914,7 +958,18 @@ BOOL WINAPI DestroyWindow(HWND hwnd)
     /* Keep the HWND valid and marked throughout both destruction callbacks. */
     HMENU menu=DisplayFreeDC(dc);
     proc(hwnd,WM_DESTROY,0,0);
+#ifdef EXECUTE_USER32_VISIBLE_CHILD_FIXTURE
+    /* The checked backend will not add children to a window in destruction.
+     * Each real child runs its own notifications before parent's NCDESTROY. */
+    HWND child;
+    while ((child=GetWindow(hwnd,GW_CHILD))) {
+        if (!DestroyWindow(child)) return FALSE;
+    }
+    proc=window_procedure(hwnd);
+    if (proc) proc(hwnd,WM_NCDESTROY,0,0);
+#else
     proc(hwnd,WM_NCDESTROY,0,0);
+#endif
     if (menu) DestroyMenu(menu);
     return GuiRequest(hwnd,GUI_RELEASE_WINDOW,0,NULL);
 }
