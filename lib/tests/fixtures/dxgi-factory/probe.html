@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Execute opt-in DXGI Factory1</title>
+<main id="display" style="width:300px;height:150px"></main>
+<script type="module">
+import {runProcessGroup} from "/process-group.js";
+import {connectGraphicsRenderer} from "/graphics/renderer-client.js";
+window.run=(async()=>{
+  const baseURL=new URL("/assets/",location.href);
+  const get=async url=>{
+    const r=await fetch(url);
+    if(!r.ok) throw Error("Missing "+url);
+    return new Uint8Array(await r.arrayBuffer());
+  };
+  const [module,exe,dxgi,kernelbase]=await Promise.all([
+    WebAssembly.compileStreaming(fetch(new URL("process.wasm",baseURL))),
+    get("/dxgi-factory.exe"),get("/dxgi.dll"),get(new URL("kernelbase.dll",baseURL)),
+  ]);
+  const client=await connectGraphicsRenderer(new Worker("/graphics/renderer-worker.js",{type:"module"}));
+  try {
+    const device=await client.createDevice({backend:"webgpu"});
+    const kind=device.adapterKind;
+    if (!["software","unspecified"].includes(kind) || device.adapterInfo)
+      throw Error("Unexpected host identity exposure");
+    const [low,high]=crypto.getRandomValues(new Uint32Array(2));
+    const commandLine=[low||1,high,kind==="software" ? 2 : 1].map(x=>x.toString(16).padStart(8,"0")).join("");
+    const executable="C:\\dxgi-factory.exe";
+    const exit=await runProcessGroup(module,{[executable]:exe,"dxgi.dll":dxgi,"kernelbase.dll":kernelbase},
+      executable,()=>{},{baseURL,display:document.querySelector("#display"),commandLine});
+    await device.dispose();
+    return {exit,kind};
+  } finally { client.close(); }
+})();
+</script>
