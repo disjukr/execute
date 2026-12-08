@@ -5,11 +5,12 @@ import {
 } from "@disjukr/execute";
 import "@disjukr/execute/style.css";
 import "../src/style.css";
+import { wineGuiDllPath, wineGuiNameFromPath } from "./windows-host-wine.ts";
 
 const endpoint = "/__execute_windows_host/";
 const tokenKey = "execute.localWindowsHostToken";
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
-type HostConfig = { exe?: string; writable: boolean; registryWritable: boolean };
+type HostConfig = { exe?: string; writable: boolean; registryWritable: boolean; wineGui: boolean };
 type HostLaunch = LaunchSpec & { packagePaths: string[] };
 
 function HostTest() {
@@ -33,6 +34,7 @@ function HostTest() {
   const token = sessionStorage.getItem(tokenKey);
   let writable = false;
   let registryWritable = false;
+  let wineGui = false;
   let apiSetSchema: Uint8Array;
   let processScope: AbortController | undefined;
   onCleanup(() => processScope?.abort());
@@ -62,10 +64,18 @@ function HostTest() {
       processScope = scope;
       const fileSystem: ExecuteFileSystem = {
         async readFile(path) {
+          const dll = wineGui && wineGuiNameFromPath(path);
+          if (dll) {
+            const response = (await post("wine-gui?" + new URLSearchParams({ name: dll }), undefined, scope.signal))!;
+            const digest = response.headers.get("X-Execute-Wine-DLL-SHA256");
+            console.info("[execute-wine-gui]", path, digest);
+            return response.blob();
+          }
           return (await post("read?" + new URLSearchParams({ path }), undefined, scope.signal, true))?.blob();
         },
       };
       if (writable) fileSystem.writeFile = async (path, bytes) => {
+        if (wineGui && wineGuiNameFromPath(path)) throw Error("The Wine GUI overlay is read-only");
         await post("write?" + new URLSearchParams({ path }), new Uint8Array(bytes), scope.signal);
       };
       const registry: ExecuteRegistry = {
@@ -85,7 +95,10 @@ function HostTest() {
       };
       const dllSearch: ExecuteDllSearch = {
         packageCandidates: ({ name, executablePath }) => executablePath.toLowerCase() === executable.toLowerCase()
-          ? packagePaths.map((directory) => directory.replace(/\\+$/, "") + "\\" + name) : [],
+          ? [
+            ...(wineGui && wineGuiDllPath(name) ? [wineGuiDllPath(name)!] : []),
+            ...packagePaths.map((directory) => directory.replace(/\\+$/, "") + "\\" + name),
+          ] : [],
       };
       setLaunch({ spec: { path: executable, cwd, args: argv }, fileSystem, registry, dllSearch, apiSetSchema });
     } catch (problem) { setError(errorMessage(problem)); }
@@ -98,6 +111,7 @@ function HostTest() {
       apiSetSchema = new Uint8Array(await (await post("apiset"))!.arrayBuffer());
       writable = config.writable;
       registryWritable = config.registryWritable;
+      wineGui = config.wineGui;
       setPath(config.exe ?? "");
       setReady(true);
       if (config.exe) await start(config.exe);
@@ -122,7 +136,7 @@ function HostTest() {
         const decoder = new TextDecoder();
         return <ExecuteDesktop
           fileSystem={run.fileSystem} registry={run.registry} dllSearch={run.dllSearch}
-          apiSetSchema={run.apiSetSchema} autoRun={run.spec} shortcuts={[]}
+          assetsURL="/execute-runtime/" apiSetSchema={run.apiSetSchema} autoRun={run.spec} shortcuts={[]}
           onError={(problem) => setError(errorMessage(problem))}
           onOutput={(bytes) => setOutput((previous) => (previous + decoder.decode(bytes, { stream: true })).slice(-8192))}
         />;

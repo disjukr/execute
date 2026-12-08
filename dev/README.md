@@ -43,3 +43,10 @@ containing data you do not want the test app to modify.
 Keep this server on loopback. Do not proxy it, expose it to a LAN, or share
 its session URL. It runs with your Windows account's access without elevation.
 The endpoint is absent from production and normal dev mode.
+
+For an isolated Wine GUI loader comparison, set
+`EXECUTE_WINDOWS_WINE_GUI_DIR` to a local folder containing the matching
+`user32.dll`, `gdi32.dll`, and `win32u.dll` PE builds. The dev page offers the
+three read-only DLLs before the ordinary package candidates and logs their
+hashes when read. Start a fresh browser run, and record the runtime Wasm
+hash separately. This is an opt-in diagnostic, not full Wine GUI support.

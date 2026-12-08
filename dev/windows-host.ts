@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { readFile, realpath, rename, stat, unlink } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -7,6 +7,7 @@ import { join, win32 } from "node:path";
 import { createInterface } from "node:readline";
 import { pipeline } from "node:stream/promises";
 import type { Plugin } from "vite";
+import { wineGuiDllName, wineGuiDlls } from "./windows-host-wine.ts";
 
 const endpoint = "/__execute_windows_host";
 const hives = new Map([
@@ -157,6 +158,16 @@ export function windowsHostPlugin(): Plugin {
       if (registryRoot !== undefined &&
           (!/^Software\\.+/i.test(keyText(registryRoot)) || !registryPathInRoot(registryRoot, registryRoot)))
         throw Error("EXECUTE_WINDOWS_REGISTRY_WRITE_ROOT must be a subkey of HKEY_CURRENT_USER\\Software");
+      const wineGui = new Map<string, { bytes: Buffer; sha256: string }>();
+      if (process.env.EXECUTE_WINDOWS_WINE_GUI_DIR) {
+        const directory = drivePath(process.env.EXECUTE_WINDOWS_WINE_GUI_DIR);
+        for (const name of wineGuiDlls) {
+          const bytes = await readFile(win32.join(directory, name));
+          if (bytes.length < 64 || bytes.toString("ascii", 0, 2) !== "MZ")
+            throw Error("Expected a Wine PE image: " + name);
+          wineGui.set(name, { bytes, sha256: createHash("sha256").update(bytes).digest("hex") });
+        }
+      }
       const script = await readFile(join(server.config.root, "dev", "windows-host.ps1"), "utf8");
       const helper = windowsHelper(script, systemRoot);
       const apiSet = extractApiSet(await readFile(win32.join(systemRoot, "System32", "apisetschema.dll")));
@@ -195,6 +206,15 @@ export function windowsHostPlugin(): Plugin {
           res.end();
           return;
         }
+        if (operation === "wine-gui") {
+          const name = wineGuiDllName(url.searchParams.get("name") ?? "");
+          const dll = name && wineGui.get(name);
+          if (!dll) throw new HttpError(404, "No override for this Wine GUI image");
+          res.setHeader("Content-Type", "application/octet-stream");
+          res.setHeader("X-Execute-Wine-DLL-SHA256", dll.sha256);
+          res.end(dll.bytes);
+          return;
+        }
         if (operation === "apiset") {
           res.setHeader("Content-Type", "application/octet-stream");
           res.end(apiSet);
@@ -202,7 +222,7 @@ export function windowsHostPlugin(): Plugin {
         }
         let data: unknown;
         if (operation === "config") {
-          data = { exe: process.env.EXECUTE_WINDOWS_EXE, writable: !!writeRoot, registryWritable: !!registryRoot };
+          data = { exe: process.env.EXECUTE_WINDOWS_EXE, writable: !!writeRoot, registryWritable: !!registryRoot, wineGui: wineGui.size > 0 };
         } else if (operation === "launch") {
           const { exe } = await json(req);
           const path = drivePath(exe);
