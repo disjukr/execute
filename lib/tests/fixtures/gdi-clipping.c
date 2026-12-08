@@ -909,6 +909,45 @@ static void verify_dib_readback(void)
             SelectObject(dc,stock)==indexed && DeleteObject(indexed) && DeleteDC(dc),200);
     DisplayFreeDC(display);
 }
+static void verify_background_mode(void)
+{
+    HDC dst=DisplayDC((HWND)(UINT_PTR)45,8,8,NULL);
+    HDC memory=CreateCompatibleDC(NULL);
+    HBRUSH hatch=CreateHatchBrush(HS_HORIZONTAL,RGB(140,60,20));
+    HBRUSH base=CreateSolidBrush(RGB(5,20,80));
+    require(dst && memory && hatch && base,220);
+    require(GetLayout(dst)==0 && GetLayout(memory)==0 && GetBkMode(dst)==OPAQUE &&
+            GetBkMode(memory)==OPAQUE,221);
+    HGDIOBJ previous=SelectObject(dst,base);
+    require(previous && PatBlt(dst,0,0,8,8,PATCOPY) &&
+            SelectObject(dst,hatch)==base && SetBrushOrgEx(dst,0,1,NULL),222);
+    require(SetBkMode(dst,TRANSPARENT)==OPAQUE && GetBkMode(dst)==TRANSPARENT &&
+            GetBkMode(memory)==OPAQUE,223);
+    SetLastError(0);
+    require(!SetBkMode(dst,3) && GetLastError()==ERROR_INVALID_PARAMETER && GetBkMode(dst)==TRANSPARENT,224);
+    require(PatBlt(dst,0,0,8,8,PATCOPY),225);
+    const DWORD *pixels=DisplayBits(dst);
+    for (int y=0;y<8;y++) for (int x=0;x<8;x++)
+        require(pixels[y*8+x]==(y==4 ? 0xff143c8cu : 0xff501405u),226);
+    require(SetBkMode(dst,OPAQUE)==TRANSPARENT && PatBlt(dst,0,0,8,8,PATCOPY),227);
+    for (int y=0;y<8;y++) for (int x=0;x<8;x++)
+        require(pixels[y*8+x]==(y==4 ? 0xff143c8cu : 0xffffffffu),228);
+    require(SetMapMode(memory,MM_ANISOTROPIC)==MM_TEXT && SetViewportExtEx(memory,-2,1,NULL) &&
+            GetLayout(memory)==0,229); /* Mapping reflection is not layout. */
+    SetLastError(0);
+    require(GetLayout((HDC)hatch)==GDI_ERROR && GetLastError()==ERROR_INVALID_HANDLE,230);
+    SetLastError(0);
+    require(GetBkMode(NULL)==0 && GetLastError()==ERROR_INVALID_HANDLE &&
+            !CreateHatchBrush(7,RGB(0,0,0)),233);
+    require(SelectObject(dst,previous)==hatch && DeleteObject(hatch) && DeleteObject(base) &&
+            DeleteDC(memory),231);
+    DisplayFreeDC(dst);
+    require(GetLayout(dst)==GDI_ERROR,232);
+    SetLastError(0);
+    require(SetBkMode(dst,TRANSPARENT)==0 && GetLastError()==ERROR_INVALID_HANDLE &&
+            GetBkMode(dst)==0,234);
+}
+
 void start(void)
 {
     RECT box;
@@ -996,6 +1035,7 @@ void start(void)
     verify_scan_deletion(32);
     verify_partial_mapped_blits();
     verify_dib_readback();
+    verify_background_mode();
     require(SelectObject(src,prev)==bitmap && DeleteObject(bitmap) && DeleteDC(src) &&
             SelectObject(dst,original)==brush && DeleteObject(brush) && DeleteObject(copy),18);
     DisplayFreeDC(dst);

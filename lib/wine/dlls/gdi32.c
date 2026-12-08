@@ -256,6 +256,36 @@ INT WINAPI GetMapMode(HDC hdc)
     release_dc_ptr(dc);
     return mode;
 }
+/* Same DC state and mode validation as Wine gdi32/dc.c. */
+INT WINAPI SetBkMode(HDC hdc,int mode)
+{
+    if (mode!=TRANSPARENT && mode!=OPAQUE) {
+        RtlSetLastWin32Error(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) { RtlSetLastWin32Error(ERROR_INVALID_HANDLE); return 0; }
+    INT previous=dc->attr->background_mode;
+    dc->attr->background_mode=mode;
+    release_dc_ptr(dc);
+    return previous;
+}
+INT WINAPI GetBkMode(HDC hdc)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) { RtlSetLastWin32Error(ERROR_INVALID_HANDLE); return 0; }
+    INT mode=dc->attr->background_mode;
+    release_dc_ptr(dc);
+    return mode;
+}
+DWORD WINAPI GetLayout(HDC hdc)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) { RtlSetLastWin32Error(ERROR_INVALID_HANDLE); return GDI_ERROR; }
+    DWORD flags=dc->attr->layout;
+    release_dc_ptr(dc);
+    return flags;
+}
 INT WINAPI SetMapMode(HDC hdc,int mode)
 {
     if (mode<MM_TEXT || mode>MM_ANISOTROPIC) return 0;
@@ -596,6 +626,7 @@ static BOOL store_brush_pattern(const LOGBRUSH *brush,struct brush_pattern *patt
 {
     *pattern=(struct brush_pattern){0};
     if (brush->lbStyle==BS_SOLID || brush->lbStyle==BS_HOLLOW) return TRUE;
+    if (brush->lbStyle==BS_HATCHED) return brush->lbHatch<=HS_DIAGCROSS;
     if (brush->lbStyle!=BS_PATTERN) return FALSE;
 
     HBITMAP handle=(HBITMAP)brush->lbHatch;
@@ -624,6 +655,12 @@ static BOOL store_brush_pattern(const LOGBRUSH *brush,struct brush_pattern *patt
 static HBRUSH create_hollow_brush(void)
 {
     const LOGBRUSH brush={BS_HOLLOW,0,0};
+    return create_brush(&brush);
+}
+HBRUSH WINAPI CreateHatchBrush(int style,COLORREF color)
+{
+    if (style<HS_HORIZONTAL || style>HS_DIAGCROSS) return NULL;
+    const LOGBRUSH brush={BS_HATCHED,color,(ULONG_PTR)style};
     return create_brush(&brush);
 }
 HBRUSH WINAPI CreatePatternBrush(HBITMAP bitmap)
@@ -695,8 +732,9 @@ typedef struct {
     dib_info dib;
     POINT origin;
     int width,height;
-    BOOL hollow;
-    DWORD solid;
+    BOOL hollow,hatch_transparent;
+    const BYTE *hatch;
+    DWORD solid,background;
     DWORD indexed[256];
 } raster_brush;
 
@@ -718,13 +756,33 @@ static BOOL resolve_paint_color(const paint_target *target,COLORREF color,DWORD 
     return TRUE;
 }
 static BOOL copy_same_palette(const RGBQUAD *,const RGBQUAD *);
-static BOOL prepare_brush(const paint_target *target,HBRUSH handle,POINT origin,raster_brush *paint)
+/* Eight-pixel device-anchored hatch masks from Wine win32u/dibdrv/objects.c. */
+static const BYTE hatch_rows[6][8]={
+    {0x00,0x00,0x00,0xff,0x00,0x00,0x00,0x00},
+    {0x08,0x08,0x08,0x08,0x08,0x08,0x08,0x08},
+    {0x80,0x40,0x20,0x10,0x08,0x04,0x02,0x01},
+    {0x01,0x02,0x04,0x08,0x10,0x20,0x40,0x80},
+    {0x08,0x08,0x08,0xff,0x08,0x08,0x08,0x08},
+    {0x81,0x42,0x24,0x18,0x18,0x24,0x42,0x81},
+};
+static BOOL prepare_brush(const paint_target *target,HBRUSH handle,const DC *dc,raster_brush *paint)
 {
     BRUSHOBJ *brush=GDI_GetObjPtr(handle,NTGDI_OBJ_BRUSH);
     if (!brush) return FALSE;
     paint->handle=NULL;
     paint->width=0;
+    paint->hatch=NULL;
     paint->hollow=brush->logbrush.lbStyle==BS_HOLLOW;
+    if (brush->logbrush.lbStyle==BS_HATCHED) {
+        paint->hatch=hatch_rows[brush->logbrush.lbHatch];
+        paint->hatch_transparent=dc->attr->background_mode==TRANSPARENT;
+        paint->width=paint->height=8;
+        paint->origin=dc->attr->brush_org;
+        BOOL ok=resolve_paint_color(target,brush->logbrush.lbColor,&paint->solid) &&
+            (paint->hatch_transparent || resolve_paint_color(target,dc->attr->background_color,&paint->background));
+        GDI_ReleaseObj(handle);
+        return ok;
+    }
     if (brush->logbrush.lbStyle==BS_PATTERN && brush->pattern.info) {
         const BITMAPINFO *info=brush->pattern.info;
         const BITMAPINFOHEADER *header=&info->bmiHeader;
@@ -735,7 +793,7 @@ static BOOL prepare_brush(const paint_target *target,HBRUSH handle,POINT origin,
             .bits.ptr=(BYTE *)brush->pattern.bits.ptr+(header->biHeight<0 ? 0 : (paint->height-1)*stride),
             .stride=header->biHeight<0 ? stride : -stride, .bit_count=header->biBitCount,
         };
-        paint->origin=origin;
+        paint->origin=dc->attr->brush_org;
         paint->handle=handle; /* Keep the immutable bitmap snapshot alive. */
         if (header->biBitCount==8) {
             BOOL same=target->dib.bit_count==8 &&
@@ -790,16 +848,20 @@ static void paint_brush_rect(const paint_target *target,const RECT *rect,const r
     int start=pattern_offset(rect->left,brush->origin.x,brush->width);
     int row=pattern_offset(rect->top,brush->origin.y,brush->height);
     for (int y=rect->top;y<rect->bottom;y++) {
-        const BYTE *src=(const BYTE *)brush->dib.bits.ptr+(INT_PTR)row*brush->dib.stride;
+        const BYTE *src=brush->hatch ? NULL :
+            (const BYTE *)brush->dib.bits.ptr+(INT_PTR)row*brush->dib.stride;
         BYTE *dst=(BYTE *)target->dib.bits.ptr+(INT_PTR)y*target->dib.stride;
         int col=start;
         for (int x=rect->left;x<rect->right;x++) {
-            DWORD pixel=bitmap_brush_pixel(target,brush,src,col),and,xor;
-            brush_rop_masks(target,rop,pixel,&and,&xor);
-            if (target->dib.bit_count==8) dst[x]=(dst[x]&and)^xor;
-            else {
-                DWORD *word=&((DWORD *)dst)[x];
-                *word=(*word&and)^xor;
+            if (!brush->hatch || (brush->hatch[row]&(0x80u>>col)) || !brush->hatch_transparent) {
+                DWORD pixel=brush->hatch ? ((brush->hatch[row]&(0x80u>>col)) ? brush->solid : brush->background) :
+                    bitmap_brush_pixel(target,brush,src,col),and,xor;
+                brush_rop_masks(target,rop,pixel,&and,&xor);
+                if (target->dib.bit_count==8) dst[x]=(dst[x]&and)^xor;
+                else {
+                    DWORD *word=&((DWORD *)dst)[x];
+                    *word=(*word&and)^xor;
+                }
             }
             if (++col==brush->width) col=0;
         }
@@ -834,7 +896,7 @@ BOOL WINAPI PatBlt(HDC hdc,int x,int y,int w,int h,DWORD rop)
         if (rop==DSTINVERT) and=target.bitmap ? 0xffffffffu : 0x00ffffffu;
         raster_brush brush;
         brush.handle=NULL;
-        if (!use_brush || prepare_brush(&target,dc->hBrush,dc->attr->brush_org,&brush)) {
+        if (!use_brush || prepare_brush(&target,dc->hBrush,dc,&brush)) {
             HRGN handle=dc->hClipRgn;
             WINEREGION *clip=handle ? GDI_GetObjPtr(handle,NTGDI_OBJ_REGION) : NULL;
             ok=!handle || clip;
@@ -870,7 +932,7 @@ static BOOL paint_region(DC *dc, HRGN handle, HBRUSH brush_handle, BOOL invert)
     }
     raster_brush brush;
     brush.handle=NULL;
-    if (!invert && !prepare_brush(&target,brush_handle,dc->attr->brush_org,&brush)) {
+    if (!invert && !prepare_brush(&target,brush_handle,dc,&brush)) {
         release_paint_target(&target);
         return FALSE;
     }
@@ -1565,7 +1627,7 @@ BOOL WINAPI Rectangle(HDC hdc,int left,int top,int right,int bottom)
         DWORD outline;
         raster_brush brush;
         ok=(!handle || clip) && (pen->invisible || resolve_paint_color(&target,pen->color,&outline)) &&
-            prepare_brush(&target,dc->hBrush,dc->attr->brush_org,&brush);
+            prepare_brush(&target,dc->hBrush,dc,&brush);
         if (ok) {
             box.right--;
             box.bottom--;
@@ -1785,9 +1847,11 @@ static BOOL copy_dib(DC *dst,DC *src,const paint_target *target,const paint_targ
                     continue;
                 }
                 const BYTE *tile_row=NULL;
+                int hatch=0;
                 if (brush && brush->width) {
                     int ty=pattern_offset(j,brush->origin.y,brush->height);
-                    tile_row=(const BYTE *)brush->dib.bits.ptr+(INT_PTR)ty*brush->dib.stride;
+                    if (brush->hatch) hatch=brush->hatch[ty];
+                    else tile_row=(const BYTE *)brush->dib.bits.ptr+(INT_PTR)ty*brush->dib.stride;
                 }
                 for (int i=piece.left;i<piece.right;i++) {
                     INT64 col=blit_sample(i,x,w,d->reverse_x,sx,sw,s->reverse_x,wine_samples,TRUE);
@@ -1806,8 +1870,12 @@ static BOOL copy_dib(DC *dst,DC *src,const paint_target *target,const paint_targ
                         DWORD previous=dst_bytes==1 ? out[i] : ((DWORD *)out)[i];
                         DWORD result=apply_copy_rop(low,pixel,previous);
                         if (brush) {
-                            DWORD pattern=tile_row ? bitmap_brush_pixel(target,brush,tile_row,
-                                pattern_offset(i,brush->origin.x,brush->width)) : brush->solid;
+                            DWORD pattern=brush->solid;
+                            if (brush->width) {
+                                int col=pattern_offset(i,brush->origin.x,brush->width);
+                                if (brush->hatch) pattern=(hatch&(0x80u>>col)) ? brush->solid : brush->background;
+                                else pattern=bitmap_brush_pixel(target,brush,tile_row,col);
+                            }
                             DWORD with_pattern=apply_copy_rop(high,pixel,previous);
                             result^=(result^with_pattern)&pattern;
                         }
@@ -1849,9 +1917,10 @@ BOOL WINAPI StretchBlt(HDC dst,int x,int y,int w,int h,HDC src,int sx,int sy,int
         else if (get_paint_target(dst_dc,&target)) {
             if (get_paint_target(src_dc,&source)) {
                 raster_brush brush;
-                if (!use_brush || prepare_brush(&target,dst_dc->hBrush,dst_dc->attr->brush_org,&brush)) {
-                    /* No color realization for a hollow source in compact ROP3. */
-                    if (!use_brush || !brush.hollow)
+                if (!use_brush || prepare_brush(&target,dst_dc->hBrush,dst_dc,&brush)) {
+                    /* No exact transparent-hatch ternary decomposition yet.
+                     * Opaque hatch ROP3 and transparent PatBlt/fills are real. */
+                    if (!use_brush || (!brush.hollow && (!brush.hatch || !brush.hatch_transparent)))
                         ok=copy_dib(dst_dc,src_dc,&target,&source,&d,&s,mapped,opcode,use_brush ? &brush : NULL);
                     if (use_brush && brush.handle) GDI_ReleaseObj(brush.handle);
                 }

@@ -25,6 +25,10 @@ GetStockObject
 GetDeviceCaps
 GetMapMode
 SetMapMode
+SetBkMode
+GetBkMode
+GetLayout
+CreateHatchBrush
 GetWindowExtEx
 SetWindowExtEx
 GetViewportExtEx

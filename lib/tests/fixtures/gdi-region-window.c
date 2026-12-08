@@ -241,6 +241,17 @@ static void draw_readback(HDC dst)
         !DeleteObject(original) || !DeleteObject(readback) || !DeleteDC(source) || !DeleteDC(target))
         ExitProcess(25);
 }
+static void draw_background_modes(HDC dc)
+{
+    HBRUSH hatch=CreateHatchBrush(HS_HORIZONTAL,RGB(140,60,20));
+    HGDIOBJ previous=SelectObject(dc,hatch);
+    POINT origin;
+    if (!hatch || !previous || GetLayout(dc)!=0 || GetBkMode(dc)!=OPAQUE ||
+        !SetBrushOrgEx(dc,0,0,&origin) ||
+        SetBkMode(dc,TRANSPARENT)!=OPAQUE || !PatBlt(dc,0,40,6,4,PATCOPY) ||
+        SetBkMode(dc,OPAQUE)!=TRANSPARENT || !PatBlt(dc,27,40,7,4,PATCOPY) ||
+        !SetBrushOrgEx(dc,origin.x,origin.y,NULL) || SelectObject(dc,previous)!=hatch || !DeleteObject(hatch)) ExitProcess(26);
+}
 static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (message == WM_CLOSE) ExitProcess(42);
@@ -259,6 +270,7 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     draw_shrunk_bitmap(dc);
     draw_partial_blit(dc);
     draw_readback(dc);
+    draw_background_modes(dc);
 
     /* Draw the same pattern into a bottom-up selected DIB before presenting it. */
     BITMAPINFO info={.bmiHeader={
@@ -283,6 +295,7 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     draw_shrunk_bitmap(memory);
     draw_partial_blit(memory);
     draw_readback(memory);
+    draw_background_modes(memory);
     if (!BitBlt(dc,80,0,80,64,memory,0,0,SRCCOPY)) ExitProcess(8);
     draw_masked_icon(dc,memory,bits,30);
     draw_masked_icon(dc,memory,bits,110);
