@@ -817,6 +817,7 @@ static LRESULT dlg_item_text_message(HWND dialog,INT id,UINT message,WPARAM wpar
 #include "wine-user32-dialog-text.inc"
 #undef SendDlgItemMessageW
 #include "user32-draw-text.h"
+#include "user32-accelerators.h"
 #endif
 LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {

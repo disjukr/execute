@@ -76,6 +76,9 @@ GetDlgItem
 GetDlgItemTextW
 SetDlgItemTextW
 DrawTextExW
+CreateAcceleratorTableW
+CopyAcceleratorTableW
+DestroyAcceleratorTable
 GetNextDlgTabItem
 IsChild
 EnumWindows
