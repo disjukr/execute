@@ -60,3 +60,9 @@ RTL_GATE_RETURN(uint32_t, RtlIntegerToChar, (uint32_t, uint32_t, uint32_t, uintp
 RTL_GATE_RETURN(uint32_t, RtlIntegerToUnicodeString, (uint32_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
 RTL_GATE_RETURN(uint32_t, RtlLargeIntegerToChar, (uintptr_t, uint32_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
 RTL_GATE_RETURN(uint32_t, RtlInt64ToUnicodeString, (uint64_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+
+/* Wine's ordinal, one-WCHAR-to-one-WCHAR casing (not linguistic casing). */
+RTL_GATE_RETURN(uint16_t, RtlUpcaseUnicodeChar, (uint16_t), (regs.gpr[1]))
+RTL_GATE_RETURN(uint16_t, RtlDowncaseUnicodeChar, (uint16_t), (regs.gpr[1]))
+RTL_GATE_RETURN(uint32_t, RtlUpcaseUnicodeString, (uintptr_t, uintptr_t, uint8_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_RETURN(uint32_t, RtlDowncaseUnicodeString, (uintptr_t, uintptr_t, uint8_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
