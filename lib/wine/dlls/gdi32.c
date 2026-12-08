@@ -106,13 +106,15 @@ static void *gdi_memset(void *dst,int value,SIZE_T size)
     __stosb(dst,value,size);
     return dst;
 }
+struct memory_font_resource;
 typedef struct browser_device {
     struct gdi_physdev dev;
     dib_info dib;
     HBITMAP bitmap;
     INT dpi_scale;
     TEXTMETRICW selected_metrics;
-    BOOL has_selected_metrics;
+    struct memory_font_resource *selected_face;
+    UINT selected_scale;
     HWND hwnd;
     HMENU menu;
     DWORD tid;
@@ -184,7 +186,9 @@ __declspec(dllimport) LONG WINAPI RtlCompareUnicodeStrings(LPCWCH,SIZE_T,LPCWCH,
 struct memory_font_resource {
     struct memory_font_resource *next;
     HANDLE token;
+    SIZE_T references;
     struct gdi_face_design face;
+    BYTE bytes[];
 };
 static struct memory_font_resource *registered_fonts;
 static DWORD next_memory_font;
@@ -195,9 +199,14 @@ HANDLE WINAPI AddFontMemResourceEx(PVOID bytes,DWORD size,PVOID reserved,DWORD *
         RtlSetLastWin32Error(ERROR_INVALID_PARAMETER);
         return NULL;
     }
-    struct memory_font_resource *font=malloc(sizeof(*font));
+    SIZE_T allocation=sizeof(struct memory_font_resource)+(SIZE_T)size;
+    if (allocation<sizeof(struct memory_font_resource)) return NULL;
+    struct memory_font_resource *font=malloc(allocation);
     if (!font) return NULL;
-    if (!sfnt_read_face((struct sfnt_view){bytes,size},&font->face)) {
+    /* Preserve a real selected face even after the caller reuses its
+     * input bytes or unregisters it; only outstanding DCs retain it. */
+    region_memcpy(font->bytes,bytes,size);
+    if (!sfnt_read_face((struct sfnt_view){font->bytes,size},&font->face)) {
         free(font);
         return NULL;
     }
@@ -209,12 +218,24 @@ HANDLE WINAPI AddFontMemResourceEx(PVOID bytes,DWORD size,PVOID reserved,DWORD *
     }
     /* Opaque process-local cookie, never passed to CloseHandle. */
     font->token=(HANDLE)(ULONG_PTR)(0x4d46000000000000ull | ++next_memory_font);
+    pthread_mutex_unlock(&gdi_lock);
     *count=1;
+    pthread_mutex_lock(&gdi_lock);
+    font->references=1;
     font->next=registered_fonts;
     registered_fonts=font;
     HANDLE token=font->token;
     pthread_mutex_unlock(&gdi_lock);
     return token;
+}
+
+static void release_gdi_face(struct memory_font_resource *face)
+{
+    if (!face) return;
+    pthread_mutex_lock(&gdi_lock);
+    BOOL destroy=!--face->references;
+    pthread_mutex_unlock(&gdi_lock);
+    if (destroy) free(face);
 }
 
 BOOL WINAPI RemoveFontMemResourceEx(HANDLE token)
@@ -226,7 +247,7 @@ BOOL WINAPI RemoveFontMemResourceEx(HANDLE token)
     if (removed) *cursor=removed->next;
     pthread_mutex_unlock(&gdi_lock);
     if (!removed) return FALSE;
-    free(removed);
+    release_gdi_face(removed);
     return TRUE;
 }
 
@@ -237,26 +258,31 @@ static UINT face_name_length(const WCHAR name[LF_FACESIZE])
     return n;
 }
 
-static BOOL realize_gdi_face(const LOGFONTW *request,TEXTMETRICW *metrics)
+/* Called while holding the GDI registry/selection lock. */
+static struct memory_font_resource *realize_gdi_face(const LOGFONTW *request,
+                                                     TEXTMETRICW *metrics,UINT *scale)
 {
     /* Until a full font driver exists, exact name/style only; an unknown
      * request remains a logical HFONT but must not emit invented metrics. */
     UINT length=face_name_length(request->lfFaceName);
     if (!length || length==LF_FACESIZE || request->lfEscapement || request->lfOrientation ||
-        request->lfWidth) return FALSE;
+        request->lfWidth) return NULL;
     UINT weight=request->lfWeight ? request->lfWeight : FW_NORMAL;
-    for (const struct memory_font_resource *res=registered_fonts;res;res=res->next) {
+    for (struct memory_font_resource *res=registered_fonts;res;res=res->next) {
         const struct gdi_face_design *face=&res->face;
         if (weight!=face->weight || (request->lfItalic!=0)!=face->italic ||
             RtlCompareUnicodeStrings(request->lfFaceName,length,face->family,
                                      face_name_length(face->family),TRUE)) continue;
         BYTE charset=request->lfCharSet;
         if (charset==DEFAULT_CHARSET) charset=(face->charsets&1) ? ANSI_CHARSET : HANGEUL_CHARSET;
-        if ((charset==ANSI_CHARSET && (face->charsets&1)) ||
-            (charset==HANGEUL_CHARSET && (face->charsets&2)))
-            return sfnt_text_metrics(face,request,charset,metrics);
+        if (((charset==ANSI_CHARSET && (face->charsets&1)) ||
+             (charset==HANGEUL_CHARSET && (face->charsets&2))) &&
+            sfnt_text_metrics(face,request,charset,metrics,scale)) {
+            res->references++;
+            return res;
+        }
     }
-    return FALSE;
+    return NULL;
 }
 
 BOOL WINAPI GetTextMetricsW(HDC hdc,TEXTMETRICW *metrics)
@@ -265,9 +291,27 @@ BOOL WINAPI GetTextMetricsW(HDC hdc,TEXTMETRICW *metrics)
     DC *dc=get_dc_ptr(hdc);
     if (!dc) return FALSE;
     browser_device *device=(browser_device *)dc->physDev;
-    BOOL result=dc->physDev!=&dc->nulldrv && device->has_selected_metrics &&
+    BOOL result=dc->physDev!=&dc->nulldrv && device->selected_face &&
                 dc->attr->map_mode==MM_TEXT;
     if (result) region_memcpy(metrics,&device->selected_metrics,sizeof(*metrics));
+    release_dc_ptr(dc);
+    return result;
+}
+
+BOOL WINAPI GetTextExtentPoint32W(HDC hdc,const WCHAR *text,INT count,SIZE *output)
+{
+    if (!output || count<0 || (count && !text) ||
+        (SIZE_T)count>(~(ULONG_PTR)0-(ULONG_PTR)text)/sizeof(*text)) return FALSE;
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    const browser_device *device=(const browser_device *)dc->physDev;
+    SIZE size={0};
+    BOOL result=!count;
+    if (count && dc->physDev!=&dc->nulldrv && device->selected_face && dc->attr->map_mode==MM_TEXT) {
+        size.cy=device->selected_metrics.tmHeight;
+        result=sfnt_text_advance(&device->selected_face->face,device->selected_scale,text,count,&size.cx);
+    }
+    if (result) *output=size;
     release_dc_ptr(dc);
     return result;
 }
@@ -667,6 +711,7 @@ static void free_dc_ptr(DC *dc)
     if (dc->physDev!=&dc->nulldrv) {
         browser_device *device=(browser_device *)dc->physDev;
         if (device->bitmap) GDI_dec_ref_count(device->bitmap);
+        release_gdi_face(device->selected_face);
         free(device->dib.bits.ptr);
         free(device);
     }
@@ -1472,7 +1517,10 @@ HGDIOBJ WINAPI SelectObject(HDC h,HGDIOBJ obj)
             dc->hFont=GDI_inc_ref_count(obj);
             if (dc->physDev!=&dc->nulldrv) {
                 browser_device *device=(browser_device *)dc->physDev;
-                device->has_selected_metrics=realize_gdi_face(&font->logfont,&device->selected_metrics);
+                struct memory_font_resource *prior=device->selected_face;
+                device->selected_face=realize_gdi_face(&font->logfont,&device->selected_metrics,
+                                                      &device->selected_scale);
+                release_gdi_face(prior);
             }
             GDI_dec_ref_count(previous);
             release_dc_ptr(dc);

@@ -13,6 +13,8 @@ struct gdi_face_design {
     WCHAR first, last;
     BYTE charsets, pitch_and_family;
     BOOL italic;
+    UINT glyph_count, full_metrics;
+    struct sfnt_view char_map, advances;
 };
 
 static UINT sfnt_u16(const BYTE *p) { return ((UINT)p[0]<<8)|p[1]; }
@@ -61,6 +63,106 @@ static BOOL sfnt_family(struct sfnt_view name, WCHAR family[LF_FACESIZE])
     return rank!=0;
 }
 
+/* Only Unicode cmaps 4 (segmented BMP) and 12 (Unicode groups). Validate
+ * declared offsets/counts before a selected DC can consume the table. */
+static BOOL sfnt_check_cmap4(struct sfnt_view map)
+{
+    if (map.size<16) return FALSE;
+    UINT count2=sfnt_u16(map.bytes+6);
+    if (!count2 || (count2&1)) return FALSE;
+    UINT n=count2/2,arrays=16+8*n;
+    if (arrays>map.size || sfnt_u16(map.bytes+14+2*n)) return FALSE;
+    UINT previous=0;
+    for (UINT i=0;i<n;i++) {
+        UINT end=sfnt_u16(map.bytes+14+2*i);
+        UINT start=sfnt_u16(map.bytes+16+2*n+2*i);
+        UINT entry=16+6*n+2*i,offset=sfnt_u16(map.bytes+entry);
+        if (start>end || (i && start<=previous)) return FALSE;
+        if (offset) {
+            UINT base=entry+offset;
+            if ((offset&1) || base<arrays || base>map.size ||
+                2*(end-start+1)>map.size-base) return FALSE;
+        }
+        previous=end;
+    }
+    return previous==0xffff;
+}
+
+static BOOL sfnt_check_cmap12(struct sfnt_view map,UINT glyphs)
+{
+    if (map.size<16 || sfnt_u16(map.bytes+2)) return FALSE;
+    DWORD groups=sfnt_u32(map.bytes+12),previous=0;
+    if (!groups || groups>(map.size-16)/12) return FALSE;
+    for (DWORD i=0;i<groups;i++) {
+        const BYTE *row=map.bytes+16+12*i;
+        DWORD lo=sfnt_u32(row),hi=sfnt_u32(row+4),first=sfnt_u32(row+8);
+        if (lo>hi || hi>0x10ffff || (i && lo<=previous) ||
+            first>=glyphs || hi-lo>=glyphs-first) return FALSE;
+        previous=hi;
+    }
+    return TRUE;
+}
+
+static BOOL sfnt_select_cmap(struct sfnt_view table,UINT glyphs,struct sfnt_view *result)
+{
+    *result=(struct sfnt_view){0};
+    if (table.size<4 || sfnt_u16(table.bytes)!=0) return FALSE;
+    UINT n=sfnt_u16(table.bytes+2),rank=0;
+    if (n>(table.size-4)/8) return FALSE;
+    for (UINT i=0;i<n;i++) {
+        const BYTE *row=table.bytes+4+8*i;
+        UINT platform=sfnt_u16(row),encoding=sfnt_u16(row+2);
+        if (platform!=0 && (platform!=3 || (encoding!=1 && encoding!=10))) continue;
+        DWORD offset=sfnt_u32(row+4);
+        if (offset<4+8*n || offset>table.size || table.size-offset<2) return FALSE;
+        const BYTE *data=table.bytes+offset;
+        UINT format=sfnt_u16(data),available=table.size-offset;
+        if (format!=4 && format!=12) continue;
+        if (available<(format==4 ? 4 : 8)) return FALSE;
+        DWORD bytes=format==4 ? sfnt_u16(data+2) : sfnt_u32(data+4);
+        if (bytes>available) return FALSE;
+        struct sfnt_view map={data,bytes};
+        if (format==4 ? !sfnt_check_cmap4(map) : !sfnt_check_cmap12(map,glyphs))
+            return FALSE;
+        UINT score=(format==12 ? 3 : 1)+(platform==3);
+        if (score>rank) { *result=map; rank=score; }
+    }
+    /* A metrics-only font may have no cmap we can measure. */
+    return TRUE;
+}
+
+static UINT sfnt_glyph_index(const struct gdi_face_design *face,DWORD scalar)
+{
+    const BYTE *map=face->char_map.bytes;
+    if (!map) return 0;
+    if (sfnt_u16(map)==12) {
+        DWORD lo=0,hi=sfnt_u32(map+12);
+        while (lo<hi) {
+            DWORD mid=lo+(hi-lo)/2;
+            const BYTE *row=map+16+12*mid;
+            DWORD first=sfnt_u32(row),last=sfnt_u32(row+4);
+            if (scalar<first) hi=mid;
+            else if (scalar>last) lo=mid+1;
+            else return sfnt_u32(row+8)+scalar-first;
+        }
+        return 0;
+    }
+    if (scalar>0xffff) return 0;
+    UINT n=sfnt_u16(map+6)/2,lo=0,hi=n;
+    while (lo<hi) {
+        UINT mid=lo+(hi-lo)/2;
+        if (scalar>sfnt_u16(map+14+2*mid)) lo=mid+1;
+        else hi=mid;
+    }
+    if (lo==n) return 0;
+    UINT first=sfnt_u16(map+16+2*n+2*lo),delta=sfnt_u16(map+16+4*n+2*lo);
+    UINT entry=16+6*n+2*lo,offset=sfnt_u16(map+entry);
+    if (scalar<first) return 0;
+    if (!offset) return (WORD)(scalar+delta);
+    UINT glyph=sfnt_u16(map+entry+offset+2*(scalar-first));
+    return glyph ? (WORD)(glyph+delta) : 0;
+}
+
 /* Only plain single-face TrueType outline metrics, not variable, VDMX,
  * bitmap strike, CFF, collections or symbol fonts. A malformed required
  * table fails the load before publication. No glyph claims are inferred. */
@@ -96,7 +198,11 @@ static BOOL sfnt_read_face(struct sfnt_view font,struct gdi_face_design *face)
     if (!glyphs || !horizontal || horizontal>glyphs ||
         (location_format!=0 && location_format!=1) ||
         loca.size<(glyphs+1)*(location_format ? 4u : 2u) ||
-        hmtx.size<4*horizontal+2*(glyphs-horizontal)) return FALSE;
+        hmtx.size<4*horizontal+2*(glyphs-horizontal) ||
+        !sfnt_select_cmap(cmap,glyphs,&face->char_map)) return FALSE;
+    face->glyph_count=glyphs;
+    face->full_metrics=horizontal;
+    face->advances=hmtx;
 
     face->em=sfnt_u16(head.bytes+18);
     INT hhea_ascent=sfnt_i16(hhea.bytes+4),hhea_descent=sfnt_i16(hhea.bytes+6);
@@ -140,17 +246,24 @@ static INT scale_face_int(INT value,UINT num,UINT den)
     return value<0 ? -scaled : scaled;
 }
 
-static BOOL sfnt_text_metrics(const struct gdi_face_design *face,const LOGFONTW *request,
-                              BYTE charset,TEXTMETRICW *result)
+static BOOL sfnt_em_scale(const struct gdi_face_design *face,INT request_height,UINT *result)
 {
-    INT height=request->lfHeight ? request->lfHeight : 16;
+    INT height=request_height ? request_height : 16;
     UINT total=face->ascent+face->descent;
     if (height < -65535 || height > 65535) return FALSE;
     INT ppem=height<0 ? -height : scale_face_int(height,face->em,total);
     if (height>0 && ppem>1 && scale_face_int(total,ppem,face->em)>height) --ppem;
     if (ppem<=0 || ppem>65535) return FALSE;
-    UINT em_scale=scale_face_int(ppem,65536,face->em);
-#define SCALE(units) scale_face_int((units),em_scale,65536)
+    *result=scale_face_int(ppem,65536,face->em);
+    return TRUE;
+}
+
+static BOOL sfnt_text_metrics(const struct gdi_face_design *face,const LOGFONTW *request,
+                              BYTE charset,TEXTMETRICW *result,UINT *scale)
+{
+    UINT total=face->ascent+face->descent;
+    if (!sfnt_em_scale(face,request->lfHeight,scale)) return FALSE;
+#define SCALE(units) scale_face_int((units),*scale,65536)
     TEXTMETRICW tm={0};
     tm.tmAscent=SCALE((INT)face->ascent);
     tm.tmDescent=SCALE((INT)face->descent);
@@ -174,6 +287,30 @@ static BOOL sfnt_text_metrics(const struct gdi_face_design *face,const LOGFONTW 
     tm.tmPitchAndFamily=face->pitch_and_family;
     tm.tmCharSet=charset;
     region_memcpy(result,&tm,sizeof(tm));
+    return TRUE;
+}
+/* GDI measures rounded advances per mapped glyph. Missing glyphs are
+ * deliberately unsupported here until a guest fallback driver exists. */
+static BOOL sfnt_text_advance(const struct gdi_face_design *face,UINT scale,
+                              const WCHAR *text,INT count,LONG *result)
+{
+    INT width=0;
+    for (INT i=0;i<count;i++) {
+        DWORD scalar=text[i];
+        if (scalar>=0xd800 && scalar<=0xdbff) {
+            if (i+1>=count) return FALSE;
+            DWORD low=text[++i];
+            if (low<0xdc00 || low>0xdfff) return FALSE;
+            scalar=0x10000+((scalar-0xd800)<<10)+(low-0xdc00);
+        } else if (scalar>=0xdc00 && scalar<=0xdfff) return FALSE;
+        UINT glyph=sfnt_glyph_index(face,scalar);
+        if (!glyph || glyph>=face->glyph_count) return FALSE;
+        UINT index=min(glyph,face->full_metrics-1);
+        INT advance=scale_face_int(sfnt_u16(face->advances.bytes+4*index),scale,65536);
+        if (advance>INT_MAX-width) return FALSE;
+        width+=advance;
+    }
+    *result=width;
     return TRUE;
 }
 #undef SFNT_TAG

@@ -3,10 +3,10 @@ from pathlib import Path
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 
-glyphs = [".notdef", "space", "A", "i", "han", "geul"]
+glyphs = [".notdef", "space", "A", "i", "han", "geul", "supplementary"]
 face = FontBuilder(1000, isTTF=True)
 face.setupGlyphOrder(glyphs)
-face.setupCharacterMap({32: "space", 65: "A", 105: "i", 0xD55C: "han", 0xAE00: "geul"})
+face.setupCharacterMap({32: "space", 65: "A", 66: "geul", 67: "i", 105: "i", 0xD55C: "han", 0xAE00: "geul", 0x1F600: "supplementary"})
 # Purpose-built geometric shapes, not extracted from any installed font.
 boxes = {
     ".notdef": [(20, 0, 340, 650)],
@@ -14,6 +14,7 @@ boxes = {
     "A": [(20, 0, 100, 720), (420, 0, 500, 720), (100, 360, 420, 440)],
     "i": [(20, 0, 120, 530), (20, 620, 120, 720)],
     "han": [(20, 510, 350, 680), (420, 330, 490, 730), (20, 0, 490, 70)],
+    "supplementary": [(20, 0, 400, 620)],
     "geul": [(20, 550, 550, 730), (20, 420, 550, 490), (20, 0, 550, 270)],
 }
 outlines = {}
@@ -27,7 +28,7 @@ for name, rectangles in boxes.items():
     outlines[name] = pen.glyph()
 face.setupGlyf(outlines)
 face.setupHorizontalMetrics(dict(zip(glyphs, [(400, 20), (250, 0), (540, 20),
-                                              (180, 20), (600, 20), (650, 20)])))
+                                              (180, 20), (600, 20), (650, 20), (440, 20)])))
 face.setupHorizontalHeader(ascent=800, descent=-200, lineGap=150)
 face.setupNameTable({"familyName": "테스트 Sans", "styleName": "Regular",
                      "uniqueFontIdentifier": "Execute Korean Metrics 1.0",

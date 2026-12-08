@@ -46,21 +46,70 @@ void start(void)
 
     HANDLE font=AddFontMemResourceEx(font_bytes,bytes,NULL,&count);
     if (!font || count!=1 || RemoveFontMemResourceEx((HANDLE)first)) ExitProcess(6);
+    /* The authored fixture carries matching format 4 and format 12 cmaps.
+     * Temporarily disable the supported 12 record so a separate DC tests
+     * the BMP-only parser, including U+0042's glyph-array lookup. */
+    BYTE *cmap=NULL;
+    for (UINT i=0;i<tables;i++) {
+        BYTE *row=font_bytes+12+i*16;
+        if (row[0]=='c' && row[1]=='m' && row[2]=='a' && row[3]=='p') {
+            DWORD location=((DWORD)row[8]<<24)|((DWORD)row[9]<<16)|((DWORD)row[10]<<8)|row[11];
+            if (location<=bytes-4) cmap=font_bytes+location;
+        }
+    }
+    if (!cmap) ExitProcess(20);
+    UINT slots=((UINT)cmap[2]<<8)|cmap[3],changed=0;
+    for (UINT i=0;i<slots;i++) {
+        BYTE *record=cmap+4+i*8;
+        if (record[0]==0 && record[1]==3 && record[2]==0 && record[3]==10) {
+            record[1]=1; /* A non-Unicode platform, not parsed as UCS4. */
+            changed++;
+        }
+    }
+    HANDLE bmp=AddFontMemResourceEx(font_bytes,bytes,NULL,&count);
+    HDC bmp_dc=CreateCompatibleDC(NULL);
+    SIZE bmp_size={0};
+    const WCHAR bmp_missing[]={0xd83d,0xde00};
+    if (changed!=1 || !bmp || !bmp_dc || SelectObject(bmp_dc,first)!=system ||
+        !GetTextExtentPoint32W(bmp_dc,L"A한",2,&bmp_size) || bmp_size.cx!=23 || bmp_size.cy!=23 ||
+        !GetTextExtentPoint32W(bmp_dc,L"AB",2,&bmp_size) || bmp_size.cx!=24 ||
+        GetTextExtentPoint32W(bmp_dc,bmp_missing,2,&bmp_size) ||
+        !RemoveFontMemResourceEx(bmp) || !DeleteDC(bmp_dc)) ExitProcess(21);
     /* Registration captures metrics before the caller frees/reuses backing bytes. */
     for (UINT i=0;i<bytes;i++) font_bytes[i]=0;
     if (SelectObject(one,first)!=first ||
         !GetTextMetricsW(one,&tm) || tm.tmHeight!=23 || tm.tmAscent!=18 || tm.tmDescent!=5 ||
         tm.tmInternalLeading!=3 || tm.tmExternalLeading || tm.tmAveCharWidth!=9 ||
         tm.tmMaxCharWidth!=11 || tm.tmWeight!=400 || tm.tmDigitizedAspectX!=96 ||
-        tm.tmDigitizedAspectY!=96 || tm.tmFirstChar!=32 || tm.tmLastChar!=0xd55c ||
+        tm.tmDigitizedAspectY!=96 || tm.tmFirstChar!=32 || tm.tmLastChar!=0xffff ||
         tm.tmDefaultChar!=31 || tm.tmBreakChar!=32 || tm.tmCharSet!=HANGEUL_CHARSET ||
         tm.tmPitchAndFamily!=(FF_SWISS|TMPF_TRUETYPE|TMPF_VECTOR|TMPF_FIXED_PITCH) ||
         tm.tmItalic || tm.tmUnderlined!=255 || tm.tmStruckOut) ExitProcess(7);
+
+    const WCHAR mixed[]=L"Ai 한글";
+    const WCHAR supplementary[]={0xd83d,0xde00};
+    const WCHAR split[]={0xd83d,L'A'};
+    SIZE extent={-1,-1};
+    if (!GetTextExtentPoint32W(one,mixed,5,&extent) || extent.cx!=45 || extent.cy!=23 ||
+        !GetTextExtentPoint32W(one,mixed,2,&extent) || extent.cx!=15 || extent.cy!=23 ||
+        !GetTextExtentPoint32W(one,supplementary,2,&extent) || extent.cx!=9 || extent.cy!=23)
+        ExitProcess(16);
+    if (GetTextExtentPoint32W(one,L"AZ",2,&extent) ||
+        GetTextExtentPoint32W(one,supplementary,1,&extent) ||
+        GetTextExtentPoint32W(one,supplementary+1,1,&extent) ||
+        GetTextExtentPoint32W(one,split,2,&extent) || GetTextExtentPoint32W(one,mixed,-1,&extent) ||
+        GetTextExtentPoint32W(one,NULL,1,&extent) || GetTextExtentPoint32W(NULL,mixed,5,&extent) ||
+        GetTextExtentPoint32W(one,mixed,5,NULL) || extent.cx!=9 || extent.cy!=23)
+        ExitProcess(17);
+    if (!GetTextExtentPoint32W(one,NULL,0,&extent) || extent.cx || extent.cy)
+        ExitProcess(18);
 
     if (SelectObject(two,second)!=system || !GetTextMetricsW(two,&tm) ||
         tm.tmHeight!=46 || tm.tmAscent!=36 || tm.tmDescent!=10 || tm.tmInternalLeading!=6 ||
         tm.tmAveCharWidth!=17 || tm.tmMaxCharWidth!=21 || tm.tmCharSet!=ANSI_CHARSET ||
         tm.tmUnderlined || tm.tmStruckOut!=255) ExitProcess(8);
+    if (!GetTextExtentPoint32W(two,mixed,5,&extent) || extent.cx!=89 || extent.cy!=46)
+        ExitProcess(19);
     /* 19 / 1.15 rounds to 17 ppem, then down to 16 to avoid exceeding
      * the requested positive cell height. */
     if (SelectObject(two,small)!=second || !GetTextMetricsW(two,&tm) ||
@@ -75,7 +124,9 @@ void start(void)
     /* Unregistering does not erase a live DC's immutable realized snapshot. */
     if (!RemoveFontMemResourceEx(font) || RemoveFontMemResourceEx(font) ||
         !GetTextMetricsW(one,&tm) || tm.tmHeight!=23 ||
-        SelectObject(two,first)!=missing || GetTextMetricsW(two,&tm)) ExitProcess(11);
+        !GetTextExtentPoint32W(one,mixed,5,&extent) || extent.cx!=45 || extent.cy!=23 ||
+        SelectObject(two,first)!=missing || GetTextMetricsW(two,&tm) ||
+        GetTextExtentPoint32W(two,mixed,5,&extent)) ExitProcess(11);
     if (!DeleteDC(one) || !DeleteDC(two) || !DeleteObject(first) ||
         !DeleteObject(second) || !DeleteObject(small) || !DeleteObject(missing)) ExitProcess(12);
     ExitProcess(42);
