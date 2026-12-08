@@ -15,3 +15,8 @@ MultiByteToWideChar
 WideCharToMultiByte
 LocalAlloc
 LocalFree
+GlobalAlloc
+GlobalFree
+GlobalLock
+GlobalUnlock
+GlobalSize

@@ -120,22 +120,145 @@ int WINAPI WideCharToMultiByte(UINT cp,DWORD flags,LPCWCH src,int len,LPSTR dst,
     return cp_wcstombs(&info,dst,capacity,src,len);
 }
 
-/* Fixed HLOCAL values are ordinary guest process-heap pointers. Do not treat
- * unsupported moveable handles as pointers (their representation differs). */
-HLOCAL WINAPI LocalAlloc(UINT flags, SIZE_T size)
+/* Adapt Wine kernelbase/memory.c and kernel32/heap.c's shared heap and
+ * lock-count semantics to the browser kernel. Movable handles are opaque
+ * guest tokens, never payload pointers. Validate both kinds against live
+ * allocations before accessing memory; there is no host global heap. */
+struct global_block
 {
-    if (flags & ~LMEM_ZEROINIT) {
+    struct global_block *next;
+    HGLOBAL handle;
+    void *bytes;
+    SIZE_T size;
+    BYTE locks;
+    BOOL movable;
+};
+
+static struct global_block *global_blocks;
+static RTL_CRITICAL_SECTION global_memory_cs = { .LockCount = -1 };
+
+/* Caller holds global_memory_cs. */
+static struct global_block **global_slot(HGLOBAL handle)
+{
+    struct global_block **slot = &global_blocks;
+    while (*slot && (*slot)->handle != handle) slot = &(*slot)->next;
+    return slot;
+}
+
+static HGLOBAL global_alloc(UINT flags, SIZE_T size, UINT allowed)
+{
+    if (flags & ~allowed) {
         resource_error(ERROR_INVALID_PARAMETER);
         return NULL;
     }
-    HLOCAL handle = HeapAlloc(GetProcessHeap(), flags & LMEM_ZEROINIT ? HEAP_ZERO_MEMORY : 0,
-                              size ? size : 1);
-    if (!handle) resource_error(ERROR_NOT_ENOUGH_MEMORY);
+    HANDLE heap = GetProcessHeap();
+    struct global_block *entry = HeapAlloc(heap, 0, sizeof(*entry));
+    if (!entry) goto failed;
+
+    entry->movable = !!(flags & GMEM_MOVEABLE);
+    entry->bytes = NULL;
+    entry->size = size;
+    entry->locks = 0;
+    if (!entry->movable || size) {
+        entry->bytes = HeapAlloc(heap, flags & GMEM_ZEROINIT ? HEAP_ZERO_MEMORY : 0, size ? size : 1);
+        if (!entry->bytes) {
+            HeapFree(heap, 0, entry);
+            goto failed;
+        }
+    }
+    entry->handle = entry->movable ? (HGLOBAL)&entry->handle : entry->bytes;
+    HGLOBAL handle = entry->handle;
+    EnterCriticalSection(&global_memory_cs);
+    entry->next = global_blocks;
+    global_blocks = entry;
+    LeaveCriticalSection(&global_memory_cs);
     return handle;
+
+failed:
+    resource_error(ERROR_NOT_ENOUGH_MEMORY);
+    return NULL;
 }
+
+HLOCAL WINAPI LocalAlloc(UINT flags, SIZE_T size)
+{
+    return global_alloc(flags, size, LMEM_MOVEABLE | LMEM_ZEROINIT | LMEM_DISCARDABLE);
+}
+
+HGLOBAL WINAPI GlobalAlloc(UINT flags, SIZE_T size)
+{
+    if (!(flags & GMEM_MOVEABLE) && !size) size = 1;
+    return global_alloc(flags, size, GMEM_MOVEABLE | GMEM_ZEROINIT | GMEM_DISCARDABLE | GMEM_DDESHARE);
+}
+
 HLOCAL WINAPI LocalFree(HLOCAL handle)
 {
-    if (!handle || HeapFree(GetProcessHeap(), 0, handle)) return NULL;
-    resource_error(ERROR_INVALID_HANDLE);
-    return handle;
+    if (!handle) return NULL;
+    EnterCriticalSection(&global_memory_cs);
+    struct global_block **slot = global_slot(handle), *entry = *slot;
+    if (entry) *slot = entry->next;
+    LeaveCriticalSection(&global_memory_cs);
+    HANDLE heap = GetProcessHeap();
+    if (!entry) {
+        /* Wine accepts fixed allocations produced by the process heap,
+         * but never give the heap an arbitrary, unvalidated address. */
+        if (HeapValidate(heap, 0, handle) && HeapFree(heap, 0, handle)) return NULL;
+        resource_error(ERROR_INVALID_HANDLE);
+        return handle;
+    }
+
+    if (entry->bytes) HeapFree(heap, 0, entry->bytes);
+    HeapFree(heap, 0, entry);
+    return NULL;
+}
+
+HGLOBAL WINAPI GlobalFree(HGLOBAL handle) { return LocalFree(handle); }
+
+LPVOID WINAPI GlobalLock(HGLOBAL handle)
+{
+    DWORD error = ERROR_SUCCESS;
+    void *result = NULL;
+    if (!handle) return NULL;
+    EnterCriticalSection(&global_memory_cs);
+    struct global_block *entry = *global_slot(handle);
+    if (!entry) error = ERROR_INVALID_HANDLE;
+    else if (!(result = entry->bytes)) error = ERROR_DISCARDED;
+    else if (entry->movable && entry->locks != 255) ++entry->locks;
+    LeaveCriticalSection(&global_memory_cs);
+    if (error == ERROR_INVALID_HANDLE && HeapValidate(GetProcessHeap(), 0, handle)) return handle;
+    if (error) resource_error(error);
+    return result;
+}
+
+BOOL WINAPI GlobalUnlock(HGLOBAL handle)
+{
+    DWORD error = ERROR_SUCCESS;
+    BOOL result = FALSE;
+    EnterCriticalSection(&global_memory_cs);
+    struct global_block *entry = *global_slot(handle);
+    if (!entry) error = ERROR_INVALID_HANDLE;
+    else if (!entry->movable) result = TRUE;
+    else if (!entry->locks) error = ERROR_NOT_LOCKED;
+    else result = !!--entry->locks;
+    LeaveCriticalSection(&global_memory_cs);
+    if (error == ERROR_INVALID_HANDLE && handle && HeapValidate(GetProcessHeap(), 0, handle)) return TRUE;
+    if (!result) resource_error(error);
+    return result;
+}
+
+SIZE_T WINAPI GlobalSize(HGLOBAL handle)
+{
+    EnterCriticalSection(&global_memory_cs);
+    struct global_block *entry = *global_slot(handle);
+    SIZE_T size = entry ? entry->size : 0;
+    BOOL invalid = !entry;
+    LeaveCriticalSection(&global_memory_cs);
+    if (invalid) {
+        HANDLE heap = GetProcessHeap();
+        if (handle && HeapValidate(heap, 0, handle)) {
+            SIZE_T fixed_size = HeapSize(heap, 0, handle);
+            if (fixed_size != (SIZE_T)-1) return fixed_size;
+        }
+        resource_error(ERROR_INVALID_HANDLE);
+    }
+    return size;
 }

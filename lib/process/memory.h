@@ -35,6 +35,7 @@ uint32_t nt_memory_call(unsigned op, uint64_t process, uint64_t addr_ptr, uint64
                         uint64_t arg4, uint64_t arg5, uint64_t arg6);
 #define WINE_IMPORT(name) __attribute__((import_module("wine"), import_name(name)))
 WINE_IMPORT("prepareWine") void prepare_wine(uintptr_t scratch, uintptr_t stack_top);
+WINE_IMPORT("RtlValidateHeap") int heap_validate(uintptr_t handle, unsigned flags, uintptr_t ptr);
 WINE_IMPORT("RtlSizeHeap") uintptr_t heap_size(uintptr_t handle, unsigned flags, uintptr_t ptr);
 WINE_IMPORT("RtlAllocateHeap") uintptr_t heap_alloc(uintptr_t handle, unsigned flags, uintptr_t size);
 WINE_IMPORT("RtlReAllocateHeap") uintptr_t heap_realloc(uintptr_t handle, unsigned flags, uintptr_t ptr, uintptr_t size);

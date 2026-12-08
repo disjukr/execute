@@ -1161,6 +1161,10 @@ static int step(int single_slice) {
     case HEAP_ALLOC: regs.gpr[0]=heap_alloc(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case HEAP_REALLOC: regs.gpr[0]=heap_realloc(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]); break;
     case HEAP_FREE: regs.gpr[0]=heap_free(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
+    case HEAP_VALIDATE:
+        regs.gpr[0]=guest_can_access(regs.gpr[1],sizeof(uintptr_t),READ) &&
+            heap_validate(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
+        break;
     case HEAP_SIZE: regs.gpr[0]=heap_size(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case LOAD_LIBRARY_A: regs.gpr[0]=load_library_a(regs.gpr[1]); break;
     case LOAD_LIBRARY_W: regs.gpr[0]=load_library_w(regs.gpr[1]); break;

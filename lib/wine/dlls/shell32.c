@@ -1,6 +1,7 @@
 #define _SHELL32_
 #define COBJMACROS
 #include <stddef.h>
+#include <limits.h>
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -333,3 +334,96 @@ DWORD_PTR WINAPI SHGetFileInfoW(LPCWSTR path, DWORD attributes, SHFILEINFOW *inf
     for (UINT i = 0; i <= length; ++i) info->szDisplayName[i] = path[i];
     return 1;
 }
+
+#ifdef _WIN64
+/* Wine shell32/shellole.c's HDROP APIs operate on movable global memory,
+ * not host file names or handles. Bound every walk by GlobalSize so a
+ * malformed DROPFILES cannot turn the terminator search into an overread. */
+void WINAPI DragFinish(HDROP drop)
+{
+    GlobalFree((HGLOBAL)drop);
+}
+
+static UINT drag_query_file(HDROP drop, UINT index, void *buffer, UINT capacity, BOOL wide)
+{
+    HGLOBAL block = (HGLOBAL)drop;
+    SIZE_T size = GlobalSize(block);
+    if (size < sizeof(DROPFILES)) return 0;
+
+    const DROPFILES *header = GlobalLock(block);
+    if (!header) return 0;
+    SIZE_T width = header->fWide ? sizeof(WCHAR) : 1, offset = header->pFiles;
+    UINT count = 0, result = 0;
+    SIZE_T found = 0, length = 0;
+    if (offset < sizeof(*header) || offset % width || offset >= size) goto done;
+
+    const BYTE *data = (const BYTE *)header;
+    for (;;) {
+        if (size - offset < width) goto done;
+        if (!(width == 1 ? data[offset] : pidl_word(data + offset))) break;
+        SIZE_T start = offset;
+        do {
+            offset += width;
+            if (size - offset < width) goto done;
+        } while (width == 1 ? data[offset] : pidl_word(data + offset));
+        if (count == index) {
+            found = start;
+            length = (offset - start) / width;
+        }
+        if (count == UINT_MAX) goto done;
+        ++count;
+        offset += width;
+    }
+    if (index == UINT_MAX) {
+        result = count;
+        goto done;
+    }
+    if (!found || length > INT_MAX) goto done;
+
+    const BYTE *name = data + found;
+    void *temporary = NULL;
+    if ((width != 1) != wide) {
+        int source_len = (int)length;
+        int need = wide ? MultiByteToWideChar(CP_ACP, 0, (LPCSTR)name, source_len, NULL, 0)
+                        : WideCharToMultiByte(CP_ACP, 0, (LPCWCH)name, source_len, NULL, 0, NULL, NULL);
+        if (need <= 0) goto done;
+        length = need;
+        if (buffer && capacity > 1) {
+            temporary = HeapAlloc(GetProcessHeap(), 0, (SIZE_T)need * (wide ? sizeof(WCHAR) : 1));
+            if (!temporary) goto done;
+            int converted = wide
+                ? MultiByteToWideChar(CP_ACP, 0, (LPCSTR)name, source_len, temporary, need)
+                : WideCharToMultiByte(CP_ACP, 0, (LPCWCH)name, source_len, temporary, need, NULL, NULL);
+            if (converted != need) {
+                HeapFree(GetProcessHeap(), 0, temporary);
+                goto done;
+            }
+            name = temporary;
+        }
+    }
+
+    result = (UINT)length;
+    if (buffer && capacity) {
+        SIZE_T unit = wide ? sizeof(WCHAR) : 1;
+        if (result >= capacity) result = capacity - 1;
+        SIZE_T bytes = (SIZE_T)result * unit;
+        for (SIZE_T i = 0; i < bytes; ++i) ((BYTE *)buffer)[i] = name[i];
+        for (SIZE_T i = 0; i < unit; ++i) ((BYTE *)buffer)[bytes + i] = 0;
+    }
+    if (temporary) HeapFree(GetProcessHeap(), 0, temporary);
+
+done:
+    GlobalUnlock(block);
+    return result;
+}
+
+UINT WINAPI DragQueryFileW(HDROP drop, UINT index, LPWSTR path, UINT capacity)
+{
+    return drag_query_file(drop, index, path, capacity, TRUE);
+}
+
+UINT WINAPI DragQueryFileA(HDROP drop, UINT index, LPSTR path, UINT capacity)
+{
+    return drag_query_file(drop, index, path, capacity, FALSE);
+}
+#endif

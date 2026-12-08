@@ -11,3 +11,6 @@ ILFindLastID @16
 ILRemoveLastID @17
 ILClone @18
 ILFree @155
+DragFinish @2053
+DragQueryFileA @2054
+DragQueryFileW @2055
