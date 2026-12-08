@@ -363,6 +363,7 @@ struct guest_section_view {
     struct guest_section_view *next;
     struct guest_section *section;
     struct file_view *view;
+    BOOL dib_owned;
 };
 static struct guest_section *guest_sections;
 static struct guest_section_view *guest_section_views;
@@ -373,6 +374,39 @@ static void release_guest_section(struct guest_section *section)
     if (--section->refs) return;
     vm_release_frames(section->frames,section->size);
     vm_release_frames(section,PAGE);
+}
+
+/* Caller owns the mapping writer lease and checked rights/offset/size. */
+static NTSTATUS attach_section_view(struct guest_section *section, uintptr_t *base,
+                                    size_t offset, size_t size, ULONG flags,
+                                    unsigned prot, BOOL dib_owned)
+{
+    struct guest_section_view *link=vm_frames(PAGE);
+    if (!link) return STATUS_NO_MEMORY;
+    struct file_view *view;
+    NTSTATUS status=map_view(&view,(void *)*base,size,flags,SEC_COMMIT|prot,0,0,granularity_mask);
+    if (!status) {
+        uintptr_t address=(uintptr_t)view->base;
+        if (vm_attach_frames(address,(char *)section->frames+offset,size)) {
+            set_page_vprot(view->base,size,prot|VPROT_COMMITTED);
+            ++section->refs;
+            *link=(struct guest_section_view){guest_section_views,section,view,dib_owned};
+            guest_section_views=link;
+            *base=address;
+            return STATUS_SUCCESS;
+        }
+        delete_view(view);
+        status=STATUS_NO_MEMORY;
+    }
+    vm_release_frames(link,PAGE);
+    return status;
+}
+
+static struct guest_section *find_guest_section(uint64_t handle)
+{
+    struct guest_section *section=guest_sections;
+    while (section && section->handle!=handle) section=section->next;
+    return section;
 }
 
 uint32_t create_guest_section(uintptr_t output, uint32_t access, uintptr_t attributes,
@@ -433,8 +467,7 @@ uint32_t map_guest_section(uint64_t handle, uint64_t process, uintptr_t address,
     guest_read(&base,address,8);
     guest_read(&size,size_arg,8);
     if (offset_arg) guest_read(&offset,offset_arg,8);
-    struct guest_section *section=guest_sections;
-    while (section && section->handle!=handle) section=section->next;
+    struct guest_section *section=find_guest_section(handle);
     if (!section) {
         status=STATUS_INVALID_HANDLE;
         goto done;
@@ -457,56 +490,75 @@ uint32_t map_guest_section(uint64_t handle, uint64_t process, uintptr_t address,
         status=STATUS_INVALID_PARAMETER;
         goto done;
     }
-    struct guest_section_view *link=vm_frames(PAGE);
-    if (!link) {
-        status=STATUS_NO_MEMORY;
-        goto done;
-    }
-    struct file_view *view;
     unsigned prot=VPROT_READ | (protect==PAGE_READWRITE ? VPROT_WRITE : 0);
-    status=map_view(&view,(void *)base,size,flags,SEC_COMMIT|prot,0,0,granularity_mask);
-    if (status) {
-        vm_release_frames(link,PAGE);
-        goto done;
+    status=attach_section_view(section,&base,offset,size,flags,prot,FALSE);
+    if (!status) {
+        guest_write(address,&base,8);
+        guest_write(size_arg,&size,8);
     }
-    base=(uintptr_t)view->base;
-    if (!vm_attach_frames(base,(char *)section->frames+offset,size)) {
-        delete_view(view);
-        vm_release_frames(link,PAGE);
-        status=STATUS_NO_MEMORY;
-        goto done;
-    }
-    set_page_vprot(view->base,size,prot|VPROT_COMMITTED);
-    ++section->refs;
-    *link=(struct guest_section_view){guest_section_views,section,view};
-    guest_section_views=link;
-    guest_write(address,&base,8);
-    guest_write(size_arg,&size,8);
 done:
     end_mapping();
     return status;
+}
+
+/* The caller of CreateDIBSection owns the handle, not the DIB's view.
+ * An ordinary NT unmap cannot destroy a view that a selected bitmap uses. */
+static BOOL detach_section_view(uintptr_t address, BOOL dib_owned)
+{
+    struct guest_section_view **slot=&guest_section_views;
+    for (; *slot; slot=&(*slot)->next) {
+        struct guest_section_view *view=*slot;
+        uintptr_t base=(uintptr_t)view->view->base;
+        if (view->dib_owned==dib_owned && (dib_owned ? address==base :
+            address>=base && address-base<view->view->size)) break;
+    }
+    struct guest_section_view *link=*slot;
+    if (!link) return FALSE;
+    *slot=link->next;
+    set_page_vprot(link->view->base,link->view->size,0);
+    delete_view(link->view);
+    release_guest_section(link->section);
+    vm_release_frames(link,PAGE);
+    return TRUE;
 }
 
 uint32_t unmap_guest_section(uint64_t process, uintptr_t address)
 {
     if (process!=UINT64_MAX) return STATUS_INVALID_HANDLE;
     begin_mapping();
-    struct guest_section_view **slot=&guest_section_views;
-    for (; *slot; slot=&(*slot)->next) {
-        struct file_view *view=(*slot)->view;
-        uintptr_t base=(uintptr_t)view->base;
-        if (address>=base && address-base<view->size) break;
-    }
-    struct guest_section_view *link=*slot;
-    if (link) {
-        *slot=link->next;
-        set_page_vprot(link->view->base,link->view->size,0);
-        delete_view(link->view);
-        release_guest_section(link->section);
-        vm_release_frames(link,PAGE);
-    }
+    BOOL removed=detach_section_view(address,FALSE);
     end_mapping();
-    return link ? STATUS_SUCCESS : STATUS_NOT_MAPPED_VIEW;
+    return removed ? STATUS_SUCCESS : STATUS_NOT_MAPPED_VIEW;
+}
+
+/* Full Wine GDI calls only with validated pixel geometry and an owned DC.
+ * This is a process-local reference to writable NT section frames, never a
+ * transfer of a section HANDLE or VA across process memory. */
+size_t map_guest_dib_section_view(uint64_t handle, size_t offset, size_t bytes,
+                                  size_t budget, uintptr_t *base, uintptr_t *bits)
+{
+    if (!bytes || (offset&3)) return 0;
+    begin_mapping();
+    size_t mapped=0;
+    struct guest_section *section=find_guest_section(handle);
+    if (!section || !(section->access&SECTION_MAP_WRITE) || section->protection!=PAGE_READWRITE ||
+        offset>=section->size || bytes>section->size-offset) goto done;
+    size_t aligned=offset&~(size_t)granularity_mask, delta=offset-aligned;
+    size_t size=ROUND_SIZE(0,bytes+delta,page_mask);
+    if (size>budget || attach_section_view(section,base,aligned,size,0,VPROT_READ|VPROT_WRITE,TRUE))
+        goto done;
+    *bits=*base+delta;
+    mapped=size;
+done:
+    end_mapping();
+    return mapped;
+}
+
+void unmap_guest_dib_section_view(uintptr_t base)
+{
+    begin_mapping();
+    detach_section_view(base,TRUE);
+    end_mapping();
 }
 
 uint32_t close_guest_section(uint64_t handle)

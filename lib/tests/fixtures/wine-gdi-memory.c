@@ -3,6 +3,12 @@
 #include <winternl.h>
 #include <limits.h>
 
+__declspec(dllimport) LONG WINAPI NtCreateSection(HANDLE *,ACCESS_MASK,OBJECT_ATTRIBUTES *,
+                                                  LARGE_INTEGER *,ULONG,ULONG,HANDLE);
+__declspec(dllimport) LONG WINAPI NtMapViewOfSection(HANDLE,HANDLE,void **,ULONG_PTR,SIZE_T,
+    LARGE_INTEGER *,SIZE_T *,ULONG,ULONG,ULONG);
+__declspec(dllimport) LONG WINAPI NtUnmapViewOfSection(HANDLE,void *);
+
 __declspec(dllimport) LONG WINAPI NtProtectVirtualMemory(HANDLE,void **,SIZE_T *,ULONG,ULONG *);
 __declspec(dllimport) BOOL WINAPI NtGdiDeleteObjectApp(HGDIOBJ);
 __declspec(dllimport) HGDIOBJ WINAPI NtGdiSelectBitmap(HDC,HGDIOBJ);
@@ -116,6 +122,80 @@ static int test_dpi(HDC dc,HGDIOBJ stock,const unsigned char *entries,int scale)
     return 42;
 }
 
+static int test_section(HDC dc,HGDIOBJ stock,WCHAR mode,const WCHAR *cmd,
+                        const unsigned char *entries)
+{
+    const HANDLE self=(HANDLE)(LONG_PTR)-1;
+    LARGE_INTEGER maximum={.QuadPart=0x12000};
+    const DWORD offset=0x10ffc;
+    BITMAPINFO info={.bmiHeader={.biSize=sizeof(BITMAPINFOHEADER),.biWidth=3,.biHeight=-2,
+        .biPlanes=1,.biBitCount=32,.biCompression=BI_RGB}};
+    void *bits=(void *)(ULONG_PTR)1;
+    if (mode=='r') {
+        ULONG_PTR value=0;
+        for (cmd+=2; *cmd>='0' && *cmd<='9'; ++cmd) value=value*10+*cmd-'0';
+        CHECK(value && !*cmd && !CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,
+             (HANDLE)value,offset) && !bits,73);
+        CHECK(DeleteDC(dc),74);
+        return 42;
+    }
+    HANDLE section=NULL, denied=NULL;
+    CHECK(!NtCreateSection(&section,SECTION_MAP_READ|SECTION_MAP_WRITE,NULL,
+                           &maximum,PAGE_READWRITE,SEC_COMMIT,NULL),75);
+    if (mode=='k') return (DWORD)(ULONG_PTR)section;
+    CHECK(!NtCreateSection(&denied,SECTION_MAP_READ,NULL,&maximum,PAGE_READWRITE,SEC_COMMIT,NULL) &&
+          !CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,denied,offset) && !bits &&
+          !NtClose(denied),76);
+    CHECK(!NtCreateSection(&denied,SECTION_MAP_READ|SECTION_MAP_WRITE,NULL,&maximum,
+                          PAGE_READONLY,SEC_COMMIT,NULL) &&
+          !CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,denied,offset) && !bits &&
+          !NtClose(denied),77);
+    CHECK(!CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,section,offset+2) && !bits &&
+          !CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,section,0x11ffc) && !bits,78);
+
+    void *other=NULL;
+    SIZE_T length=0;
+    CHECK(!NtMapViewOfSection(section,self,&other,0,0,NULL,&length,2,0,PAGE_READWRITE) &&
+          other && length==0x12000,79);
+    DWORD *alias=(DWORD *)((BYTE *)other+offset);
+    alias[-1]=0x01ab2345;
+    alias[0]=0x10203040;
+    alias[5]=0xaabbccdd;
+    alias[6]=0x55c0ffee;
+    HBITMAP h=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,section,offset);
+    CHECK(h && GetObjectType(h)==OBJ_BITMAP && bits && bits!=alias,80);
+    DWORD *pixels=bits;
+    CHECK(pixels[0]==0x10203040 && pixels[5]==0xaabbccdd,81);
+    pixels[0]=0x12345678;
+    alias[5]=0x87654321;
+    CHECK(alias[0]==0x12345678 && pixels[5]==0x87654321 &&
+          alias[-1]==0x01ab2345 && alias[6]==0x55c0ffee,82);
+    CHECK(NtGdiDeleteObjectApp(h) && !NtGdiDeleteObjectApp(h) &&
+          alias[0]==0x12345678 && alias[5]==0x87654321,83);
+
+    /* Deleting a DIB does not close the caller's section handle. */
+    h=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,section,offset);
+    CHECK(h && bits && SelectObject(dc,h)==stock,84);
+    pixels=bits;
+    CHECK(!NtClose(section) && NtClose(section)==(LONG)0xc0000008 &&
+          !CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,section,offset) && !bits &&
+          pixels[0]==0x12345678,85);
+    CHECK(NtUnmapViewOfSection(self,pixels)==(LONG)0xc0000019 &&
+          NtGdiDeleteObjectApp(h) && entries[24*LOWORD(h)+14],86);
+    pixels[5]=0xcdabcdefu;
+    CHECK(alias[5]==0xcdabcdefu &&
+          SelectObject(dc,stock)==h && !NtGdiDeleteObjectApp(h) && !entries[24*LOWORD(h)+14],87);
+    void *released=pixels;
+    SIZE_T changed=4096;
+    ULONG previous;
+    CHECK(NtProtectVirtualMemory(self,&released,&changed,PAGE_READWRITE,&previous)<0 &&
+          alias[5]==0xcdabcdefu && !NtUnmapViewOfSection(self,other) &&
+          NtUnmapViewOfSection(self,other)==(LONG)0xc0000019,88);
+    h=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,NULL,offset+2);
+    CHECK(h && bits && NtGdiDeleteObjectApp(h) && DeleteDC(dc),89); /* Anonymous ignores offset. */
+    return 42;
+}
+
 int start(void)
 {
     PPEB peb=(PPEB)(ULONG_PTR)__readgsqword(0x60);
@@ -145,6 +225,7 @@ int start(void)
     HGDIOBJ stock=GetStockObject(20); /* pinned Wine DEFAULT_BITMAP */
     CHECK(stock && GetObjectType(stock)==OBJ_BITMAP && LOWORD(stock)==52,3);
     const unsigned char *entries=*(void *const *)((const char *)peb+0xf8);
+    if (mode=='m' || mode=='k' || mode=='r') return test_section(dc,stock,mode,cmd,entries);
     if (mode=='s' || mode=='d') return test_dpi(dc,stock,entries,mode=='s' ? 2 : 1);
     void *table=(void *)entries;
     SIZE_T size=4096;
@@ -193,7 +274,7 @@ int start(void)
           !invalid,30); /* Explicitly not the native DPI-scaled contract. */
     invalid=(void *)(ULONG_PTR)1;
     CHECK(!CreateDIBSection(dc,&info,DIB_RGB_COLORS,&invalid,(HANDLE)(ULONG_PTR)1,0) &&
-          !invalid,31); /* Shared section mappings are intentionally out of scope. */
+          !invalid,31); /* A raw handle is not a valid local section. */
     info.bmiHeader.biHeight=0;
     invalid=(void *)(ULONG_PTR)1;
     CHECK(!CreateDIBSection(dc,&info,DIB_RGB_COLORS,&invalid,NULL,0) && !invalid,32);

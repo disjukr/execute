@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "win32u-gdi-abi.h"
 
-/* Fixture-only memory DC and anonymous DIB provider. The protected PEB table is a projection
+/* Opt-in memory DC and process-local DIB provider. The protected PEB table is a projection
  * for Wine GDI32's client checks, not the source of object identity or
  * lifetime. No compact GDI32 handles or native Windows objects enter here. */
 #define WINE_GDI_OBJECT_LIMIT 256u
@@ -19,8 +19,9 @@ _Static_assert(WINE_GDI_DYNAMIC_FIRST + WINE_GDI_MAX_NAMESPACE * WINE_GDI_OBJECT
 uintptr_t map_guest_gdi_view(size_t size, unsigned writable);
 
 struct wine_gdi_dib {
-    uintptr_t pixels;
+    uintptr_t pixels, view_base;
     size_t mapped;
+    uint64_t section;
     int32_t width,height;
     uint32_t stride,owner;
     unsigned deleted;
@@ -115,6 +116,12 @@ static int wine_gdi_memory_owned(void)
            wine_gdi_memory.tid==active->tid;
 }
 
+static void wine_gdi_release_view(const struct wine_gdi_dib *dib)
+{
+    if (dib->section) unmap_guest_dib_section_view(dib->view_base);
+    else discard_guest_nls_view(dib->view_base);
+}
+
 EXPORT("closeWineGdiMemory") void close_wine_gdi_memory(void)
 {
     if (!wine_gdi_memory_owned()) return;
@@ -126,7 +133,7 @@ EXPORT("closeWineGdiMemory") void close_wine_gdi_memory(void)
     for (unsigned i=0;i<WINE_GDI_OBJECT_LIMIT;++i) {
         struct wine_gdi_memory_object *obj=&wine_gdi_memory.objects[i];
         if ((obj->handle & 0x7f0000u)==NTGDI_OBJ_BITMAP)
-            discard_guest_nls_view(obj->state.dib.pixels);
+            wine_gdi_release_view(&obj->state.dib);
     }
     __builtin_memset(&wine_gdi_memory,0,sizeof(wine_gdi_memory));
     discard_guest_nls_view(table);
@@ -182,7 +189,7 @@ static void wine_gdi_hide(struct wine_gdi_memory_object *obj)
 static void wine_gdi_free_dib(struct wine_gdi_memory_object *obj)
 {
     wine_gdi_hide(obj);
-    discard_guest_nls_view(obj->state.dib.pixels);
+    wine_gdi_release_view(&obj->state.dib);
     wine_gdi_memory.pixel_bytes-=obj->state.dib.mapped;
     obj->state.dib=(struct wine_gdi_dib){0};
 }
@@ -195,16 +202,27 @@ static void wine_gdi_release_bitmap(uint32_t handle)
 }
 
 static uint32_t wine_gdi_create_bitmap_locked(int32_t width,int32_t height,
-                                              uint32_t stride,size_t mapped,uintptr_t *bits)
+                                              uint32_t stride,size_t bytes,uint64_t section,
+                                              uint32_t offset,uintptr_t *bits)
 {
-    if (mapped>WINE_GDI_DIB_BUDGET-wine_gdi_memory.pixel_bytes) return 0;
+    const size_t budget=WINE_GDI_DIB_BUDGET-wine_gdi_memory.pixel_bytes;
     const unsigned slot=wine_gdi_free_slot();
     if (slot==WINE_GDI_OBJECT_LIMIT) return 0;
-    uintptr_t pixels=map_guest_gdi_view(mapped,1);
-    if (!pixels) return 0;
+    uintptr_t base=0,pixels=0;
+    size_t mapped;
+    if (section) {
+        mapped=map_guest_dib_section_view(section,offset,bytes,budget,&base,&pixels);
+        if (!mapped) return 0;
+    } else {
+        mapped=WINE_GDI_ROUND_PAGES(bytes);
+        if (mapped>budget) return 0;
+        base=pixels=map_guest_gdi_view(mapped,1);
+        if (!pixels) return 0;
+    }
     const uint32_t handle=wine_gdi_alloc_handle(slot,NTGDI_OBJ_BITMAP);
     wine_gdi_memory.objects[slot].state.dib=(struct wine_gdi_dib){
-        .pixels=pixels,.mapped=mapped,.width=width,.height=height,.stride=stride,
+        .pixels=pixels,.view_base=base,.mapped=mapped,.section=section,
+        .width=width,.height=height,.stride=stride,
     };
     wine_gdi_memory.pixel_bytes+=mapped;
     wine_gdi_publish(handle,0);
@@ -228,7 +246,7 @@ static uint32_t wine_gdi_create_dc(uint64_t related)
     if (!related && wine_gdi_memory.seed_width) {
         width=wine_gdi_memory.seed_physical_width;
         height=wine_gdi_memory.seed_physical_height;
-        const uint32_t seed=wine_gdi_create_bitmap_locked(width,height,width*4,PAGE,NULL);
+        const uint32_t seed=wine_gdi_create_bitmap_locked(width,height,width*4,width*height*4,0,0,NULL);
         if (!seed) {
             obj->handle=0;
             handle=0;
@@ -266,10 +284,9 @@ static uint32_t wine_gdi_create_dib(uint64_t dc,uint64_t section,uint32_t offset
         if (!guest_can_access(bits,8,WRITE)) return 0;
         guest_write(bits,&zero,8);
     }
-    /* usage, header_size, flags, color_space. First milestone covers only
-     * Wine's ordinary anonymous DIB call, not a Windows DPI-scaled flag. */
-    if (section || offset || (uint32_t)args[0] || (uint32_t)args[1] ||
-        (uint32_t)args[2] || args[3]) return 0;
+    /* The original Wine caller, not the Windows private DPI/session contract.
+     * Like ordinary CreateDIBSection, offset is ignored without a section. */
+    if ((uint32_t)args[0] || (uint32_t)args[1] || (uint32_t)args[2] || args[3]) return 0;
     struct wine_gdi_bitmap_info info;
     if (!guest_can_access(bmi,sizeof(info),READ)) return 0;
     guest_read(&info,bmi,sizeof(info));
@@ -279,12 +296,11 @@ static uint32_t wine_gdi_create_dib(uint64_t dc,uint64_t section,uint32_t offset
     const uint64_t rows=info.height<0 ? -(int64_t)info.height : info.height;
     const uint64_t bytes=stride*rows;
     if (bytes>WINE_GDI_DIB_BUDGET) return 0;
-    const size_t mapped=WINE_GDI_ROUND_PAGES(bytes);
     uint32_t handle=0;
     wine_gdi_lock();
     if (wine_gdi_memory.pid!=active->pid || (dc && !wine_gdi_dc(dc))) goto done;
     uintptr_t pixels=0;
-    handle=wine_gdi_create_bitmap_locked(info.width,info.height,(uint32_t)stride,mapped,&pixels);
+    handle=wine_gdi_create_bitmap_locked(info.width,info.height,(uint32_t)stride,(size_t)bytes,section,offset,&pixels);
     if (handle && bits) guest_write(bits,&pixels,8);
 done:
     wine_gdi_unlock();
