@@ -174,3 +174,10 @@ RTL_GATE_VOID(RtlSetExtendedFeaturesMask, (uintptr_t, uint64_t), (regs.gpr[1], r
 RTL_GATE_RETURN(uint64_t, RtlGetExtendedFeaturesMask, (uintptr_t), (regs.gpr[1]))
 RTL_GATE_RETURN(uint32_t, RtlCopyContext, (uintptr_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
 RTL_GATE_RETURN(uint32_t, RtlCopyExtendedContext, (uintptr_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+
+/* Enumerate, inspect and lock the allocator's real guest heaps. */
+RTL_GATE_RETURN(uint32_t, RtlGetProcessHeaps, (uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_RETURN(uint8_t, RtlLockHeap, (uintptr_t), (regs.gpr[1]))
+RTL_GATE_RETURN(uint8_t, RtlUnlockHeap, (uintptr_t), (regs.gpr[1]))
+RTL_GATE_RETURN(uint32_t, RtlWalkHeap, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_RETURN(uint32_t, RtlQueryHeapInformation, (uintptr_t, uint32_t, uintptr_t, size_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40)))
