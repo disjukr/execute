@@ -72,6 +72,79 @@ static void hstring_self_test(void)
     check(WindowsPreallocateStringBuffer(2,&p,&b)==S_OK && WindowsDeleteStringBuffer(b)==S_OK,41);
 }
 
+static void check_string_units(HSTRING value,const WCHAR *expected,UINT32 len,UINT code)
+{
+    UINT32 actual;
+    const WCHAR *data=WindowsGetStringRawBuffer(value,&actual);
+    check(actual==len,code);
+    for (UINT32 i=0;i<len;++i) check(data[i]==expected[i],code);
+    check(!data[len],code);
+}
+
+static void hstring_text_ops(void)
+{
+    static const WCHAR input[]={L'x',0,0xd83d,0xde00,0x00e9,L'y',L'x',0};
+    static const WCHAR suffix[]={L'A',0,L'B',0};
+    static const WCHAR concat[]={L'x',0,0xd83d,0xde00,0x00e9,L'y',L'x',L'A',0,L'B'};
+    static const WCHAR trim[]={L'x',L'y',0,0};
+    static const WCHAR before[]={L'A',0,L'Y',0},after[]={L'A',0,L'Z',0};
+    static const WCHAR composed[]={0x00e9,0},decomposed[]={L'e',0x0301,0};
+    static const WCHAR private_use[]={0xe000,0};
+    HSTRING_HEADER input_header, trim_header;
+    HSTRING left=NULL,right=NULL,trimset=NULL,joined=NULL,cut=NULL,found=NULL;
+    check(WindowsCreateStringReference(input,7,&input_header,&left)==S_OK &&
+          WindowsCreateString(suffix,3,&right)==S_OK,120);
+    check(WindowsConcatString(left,right,&joined)==S_OK,121);
+    check_string_units(joined,concat,10,122);
+    check(WindowsDeleteString(right)==S_OK && WindowsDeleteString(left)==S_OK,123);
+    check(WindowsSubstring(joined,7,&cut)==S_OK,124);
+    check_string_units(cut,suffix,3,125);
+    check(WindowsDeleteString(cut)==S_OK,126);
+    check(WindowsSubstringWithSpecifiedLength(joined,2,2,&cut)==S_OK,127);
+    check_string_units(cut,input+2,2,128);
+    check(WindowsDeleteString(cut)==S_OK,129);
+    check(WindowsSubstringWithSpecifiedLength(joined,3,1,&cut)==S_OK,130);
+    check_string_units(cut,input+3,1,131); /* UTF-16 units, not scalar positions */
+    check(WindowsDeleteString(cut)==S_OK,132);
+    check(WindowsSubstring(joined,10,&cut)==S_OK && !cut,133);
+    check(WindowsSubstring(joined,11,&cut)==E_BOUNDS &&
+          WindowsSubstringWithSpecifiedLength(joined,3,UINT32_MAX,&cut)==E_BOUNDS &&
+          WindowsSubstringWithSpecifiedLength(joined,0,1,NULL)==E_INVALIDARG,134);
+
+    check(WindowsCreateStringReference(trim,3,&trim_header,&trimset)==S_OK,135);
+    check(WindowsSubstringWithSpecifiedLength(joined,0,7,&left)==S_OK,136);
+    check(WindowsTrimStringStart(left,trimset,&cut)==S_OK,137);
+    check_string_units(cut,input+2,5,138); /* trim set includes embedded NUL */
+    check(WindowsTrimStringEnd(cut,trimset,&found)==S_OK,139);
+    check_string_units(found,input+2,3,140);
+    check(WindowsDeleteString(cut)==S_OK && WindowsDeleteString(found)==S_OK &&
+          WindowsDeleteString(left)==S_OK,141);
+    check(WindowsTrimStringEnd(trimset,trimset,&found)==S_OK && !found &&
+          WindowsTrimStringStart(trimset,trimset,&found)==S_OK && !found &&
+          WindowsTrimStringEnd(NULL,NULL,&found)==E_INVALIDARG,142);
+
+    INT32 order;
+    check(WindowsCreateString(before,3,&left)==S_OK && WindowsCreateString(after,3,&right)==S_OK,143);
+    check(WindowsCompareStringOrdinal(left,right,&order)==S_OK && order==-1 &&
+          WindowsCompareStringOrdinal(right,left,&order)==S_OK && order==1,144);
+    check(WindowsCompareStringOrdinal(left,left,&order)==S_OK && order==0 &&
+          WindowsCompareStringOrdinal(left,NULL,&order)==S_OK && order==1 &&
+          WindowsCompareStringOrdinal(left,left,NULL)==E_INVALIDARG,145);
+    WindowsDeleteString(left);
+    WindowsDeleteString(right);
+    check(WindowsCreateString(composed,1,&left)==S_OK && WindowsCreateString(decomposed,2,&right)==S_OK,146);
+    check(WindowsCompareStringOrdinal(left,right,&order)==S_OK && order==1,147); /* no normalization */
+    WindowsDeleteString(left);
+    WindowsDeleteString(right);
+    check(WindowsSubstringWithSpecifiedLength(joined,2,2,&left)==S_OK &&
+          WindowsCreateString(private_use,1,&right)==S_OK,148);
+    check(WindowsCompareStringOrdinal(left,right,&order)==S_OK && order==-1,149); /* raw surrogate order */
+    check(WindowsConcatString(NULL,left,&found)==S_OK && found==left &&
+          WindowsDeleteString(left)==S_OK,150);
+    check_string_units(found,input+2,2,151); /* independent lifetime after the other ref's release */
+    check(WindowsDeleteString(found)==S_OK && WindowsDeleteString(right)==S_OK &&
+          WindowsDeleteString(joined)==S_OK && WindowsDeleteString(trimset)==S_OK,152);
+}
 /* The IAT alloc/free names are OLE32 forwards; realloc is from the COM
    API-set contract. Direct COMBASE entry points share actual guest blocks. */
 static void test_task_memory(void)
@@ -125,6 +198,7 @@ void start(void)
     check(RoInitialize(RO_INIT_SINGLETHREADED)==S_FALSE,4);
     check(RoInitialize(RO_INIT_MULTITHREADED)==RPC_E_CHANGED_MODE,5);
     hstring_self_test();
+    hstring_text_ops();
     result(class_name,REGDB_E_CLASSNOTREG,6);
     check(!GetModuleHandleW(dll_name),7);
     const WCHAR *cmd=GetCommandLineW();

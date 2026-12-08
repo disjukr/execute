@@ -126,3 +126,14 @@ The AMD64 regression allocates and frees across OLE32, COMBASE and the COM
 API-set, checks alignment and distinct zero-size allocations, preserves bytes
 over grow/shrink and failed realloc, and verifies that realloc-to-zero
 actually frees the block.
+
+## HSTRING text operations
+
+The same opt-in COMBASE also exposes pinned Wine's ordinal compare,
+concatenate, two substring forms, and leading/trailing trim operations.
+Comparison uses the guest KernelBase ordinal implementation. Strings are
+counted UTF-16: embedded NULs and surrogate code units are retained, no
+Unicode normalization is performed, and trimming uses a set of code units,
+not a literal substring. New combined lengths are checked before allocation.
+XAML's string API-set import row has these functions, but resolving that row
+is not evidence that XAML initializes or renders.

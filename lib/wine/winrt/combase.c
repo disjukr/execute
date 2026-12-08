@@ -9,6 +9,7 @@
 #include <roapi.h>
 #include <activation.h>
 #include <stdint.h>
+#include <limits.h>
 #include <stddef.h>
 
 static void *string_alloc(SIZE_T len) { return HeapAlloc(GetProcessHeap(),0,len); }
@@ -18,11 +19,18 @@ static void *string_copy(void *dst,const void *src,SIZE_T bytes)
     for (SIZE_T i=0;i<bytes;++i) ((BYTE *)dst)[i]=((const BYTE *)src)[i];
     return dst;
 }
+static const WCHAR *string_find_unit(const WCHAR *text,WCHAR ch,SIZE_T count)
+{
+    for (SIZE_T i=0;i<count;++i) if (text[i]==ch) return text+i;
+    return NULL;
+}
 #define TRACE(...) ((void)0)
 #define malloc string_alloc
 #define free string_free
 #define memcpy string_copy
+#define wmemchr string_find_unit
 #include "wine-winstring.inc"
+#undef wmemchr
 #undef memcpy
 #undef free
 #undef malloc
