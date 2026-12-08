@@ -13,8 +13,14 @@
 _Static_assert(PROPSHEETPAGEW_V1_SIZE==72 && PROPSHEETPAGEW_V2_SIZE==88,
                "this capsule uses the AMD64 property-page ABI");
 
+#ifdef EXECUTE_PAGE_SHEET_ADMISSION_FIXTURE
+struct sheet_reservation;
+#endif
 struct owned_page {
     struct owned_page *next;
+#ifdef EXECUTE_PAGE_SHEET_ADMISSION_FIXTURE
+    struct sheet_reservation *reservation;
+#endif
     HPROPSHEETPAGE token;
     WCHAR *strings[5];
     _Alignas(PROPSHEETPAGEW) BYTE desc[];
@@ -113,20 +119,36 @@ fail:
     return NULL;
 }
 
-BOOL WINAPI execute_DestroyPropertySheetPage(HPROPSHEETPAGE token)
+static struct owned_page **find_page(HPROPSHEETPAGE token)
 {
-    if (!token) return FALSE;
-    EnterCriticalSection(&page_lock);
     struct owned_page **slot=&pages;
     while (*slot && (*slot)->token!=token) slot=&(*slot)->next;
-    struct owned_page *page=*slot;
-    if (page) *slot=page->next;
-    LeaveCriticalSection(&page_lock);
-    if (!page) return FALSE;
+    return slot;
+}
 
+static void release_page(struct owned_page *page)
+{
     PROPSHEETPAGEW *desc=desc_of(page);
     if ((desc->dwFlags&PSP_USECALLBACK) && desc->pfnCallback)
         desc->pfnCallback(NULL,PSPCB_RELEASE,desc);
     free_page(GetProcessHeap(),page);
+}
+
+BOOL WINAPI execute_DestroyPropertySheetPage(HPROPSHEETPAGE token)
+{
+    if (!token) return FALSE;
+    EnterCriticalSection(&page_lock);
+    struct owned_page **slot=find_page(token),*page=*slot;
+#ifdef EXECUTE_PAGE_SHEET_ADMISSION_FIXTURE
+    if (page && page->reservation) page=NULL;
+#endif
+    if (page) *slot=page->next;
+    LeaveCriticalSection(&page_lock);
+    if (!page) return FALSE;
+    release_page(page);
     return TRUE;
 }
+
+#ifdef EXECUTE_PAGE_SHEET_ADMISSION_FIXTURE
+#include "../comctl32-sheet-admission/admission-impl.h"
+#endif
