@@ -45,6 +45,9 @@ struct wine_gdi_font_resource {
     uint64_t token;
     size_t mapped;
     unsigned refs,byte_size;
+#ifdef EXECUTE_TEST_WINE_GDI_CATALOG
+    unsigned fixture_catalog;
+#endif
     struct gdi_face_design face;
     BYTE bytes[];
 };
@@ -69,6 +72,14 @@ static void wine_gdi_reap_fonts(void)
 
 static void wine_gdi_dispose_fonts(void)
 {
+#ifdef EXECUTE_TEST_WINE_GDI_CATALOG
+    begin_mapping();
+    for (unsigned i=0;i<2;++i) {
+        struct wine_gdi_font_resource *pending=wine_gdi_memory.catalog_pending[i];
+        if (pending) vm_release_frames(pending,pending->mapped);
+    }
+    end_mapping();
+#endif
     struct wine_gdi_font_resource *face=wine_gdi_memory.fonts;
     if (!face) return;
     begin_mapping();
@@ -112,6 +123,9 @@ static uint64_t wine_gdi_add_mem_font(uintptr_t input,uint32_t size,uintptr_t co
     face->mapped=mapped;
     face->byte_size=size;
     face->token=token;
+#ifdef EXECUTE_TEST_WINE_GDI_CATALOG
+    face->fixture_catalog=0;
+#endif
     face->refs=1;
     face->next=wine_gdi_memory.fonts;
     wine_gdi_memory.fonts=face;
@@ -171,6 +185,10 @@ static int wine_gdi_font_name_equal(const WCHAR *a,const WCHAR *b)
     return 0; /* neither name was terminated */
 }
 
+#ifdef EXECUTE_TEST_WINE_GDI_CATALOG
+#include "wine-gdi-catalog-fixture.h"
+#endif
+
 static struct wine_gdi_font_resource *wine_gdi_resolve_font(const LOGFONTW *request,TEXTMETRICW *metrics)
 {
     if (!request->lfFaceName[0] || request->lfWidth || request->lfEscapement ||
@@ -178,7 +196,11 @@ static struct wine_gdi_font_resource *wine_gdi_resolve_font(const LOGFONTW *requ
     const UINT weight=request->lfWeight ? request->lfWeight : 400;
     for (struct wine_gdi_font_resource *res=wine_gdi_memory.fonts;res;res=res->next) {
         const struct gdi_face_design *face=&res->face;
-        if (!res->token || face->weight!=weight || face->italic!=(request->lfItalic!=0) ||
+        if (!(res->token
+#ifdef EXECUTE_TEST_WINE_GDI_CATALOG
+              || res->fixture_catalog
+#endif
+              ) || face->weight!=weight || face->italic!=(request->lfItalic!=0) ||
             !wine_gdi_font_name_equal(request->lfFaceName,face->family)) continue;
         BYTE charset=request->lfCharSet;
         if (charset==FONT_CHARSET_DEFAULT) charset=(face->charsets&1) ? FONT_CHARSET_ANSI : FONT_CHARSET_HANGUL;

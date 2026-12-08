@@ -73,6 +73,11 @@ static struct {
     unsigned locked, seed_width, seed_height, seed_physical_width, seed_physical_height;
     size_t pixel_bytes,font_bytes;
     struct wine_gdi_font_resource *fonts;
+#ifdef EXECUTE_TEST_WINE_GDI_CATALOG
+    struct wine_gdi_font_resource *catalog_pending[2];
+    uint32_t catalog_generation;
+    unsigned catalog_state;
+#endif
     struct wine_gdi_memory_object objects[WINE_GDI_OBJECT_LIMIT];
     struct { unsigned width,height,bpp; uint32_t pixels; } stock_bitmap;
 } wine_gdi_memory;
