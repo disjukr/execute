@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8"><title>Guest KernelBase HeapWalk</title>
+<output id="result">Running</output>
+<script src="../assets/process-services.js"></script>
+<script src="../assets/pe.js"></script>
+<script src="../assets/api-set-schema.js"></script>
+<script src="../assets/run.js"></script>
+<script>
+(async () => {
+  const result = document.querySelector("#result");
+  const read = async path => new Uint8Array(await (await fetch(path)).arrayBuffer());
+  try {
+    const [module, kernelbase] = await Promise.all([
+      WebAssembly.compileStreaming(fetch("../assets/process.wasm")),
+      read("../assets/kernelbase.dll"),
+    ]);
+    const exits = [];
+    for (const name of ["kernelbase-heap-walk", "api-set-heap-walk"]) {
+      exits.push(runExecutable(module, await read(name + ".exe"), () => {}, {
+        libraries: {"kernelbase.dll": kernelbase},
+      }));
+    }
+    result.textContent = exits.join(",");
+  } catch (error) { result.textContent = String(error); }
+})();
+</script>

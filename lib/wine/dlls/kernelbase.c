@@ -71,12 +71,17 @@ static BOOL set_ntstatus(NTSTATUS status)
  * Avoid changing other compact KernelBase NTSTATUS adapters. */
 __declspec(dllimport) NTSTATUS WINAPI RtlQueryHeapInformation(HANDLE, HEAP_INFORMATION_CLASS, void *, SIZE_T, SIZE_T *);
 __declspec(dllimport) void WINAPI RtlSetLastWin32ErrorAndNtStatusFromNtStatus(NTSTATUS);
-BOOL WINAPI HeapQueryInformation(HANDLE heap, HEAP_INFORMATION_CLASS type, void *out, SIZE_T bytes, SIZE_T *written)
+static BOOL set_heap_ntstatus(NTSTATUS status)
 {
-    NTSTATUS status = RtlQueryHeapInformation(heap, type, out, bytes, written);
     if (status) RtlSetLastWin32ErrorAndNtStatusFromNtStatus(status);
     return !status;
 }
+BOOL WINAPI HeapQueryInformation(HANDLE heap, HEAP_INFORMATION_CLASS type, void *out, SIZE_T bytes, SIZE_T *written)
+{
+    return set_heap_ntstatus(RtlQueryHeapInformation(heap, type, out, bytes, written));
+}
+__declspec(dllimport) NTSTATUS WINAPI RtlWalkHeap(HANDLE, void *);
+#include "wine-heap-walk.inc"
 #include "wine-functions.inc"
 
 UINT WINAPI GetACP(void) { return ANSI_CP; }

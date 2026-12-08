@@ -16,6 +16,7 @@ GetACP
 MultiByteToWideChar
 WideCharToMultiByte
 HeapQueryInformation
+HeapWalk
 LocalAlloc
 LocalFree
 GlobalAlloc
