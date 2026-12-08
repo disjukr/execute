@@ -520,6 +520,7 @@ DWORD WINAPI SHRestricted(RESTRICTIONS restriction)
 #include "shell-execute.h"
 #include "shell-items.h"
 #include "shell-pidl-equal.h"
+#include "shell-fs-folder.h"
 #include "shell-csidl.h"
 #include "shell-current-directory.h"
 
