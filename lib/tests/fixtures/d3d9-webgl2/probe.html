@@ -73,8 +73,26 @@ window.verifyRetainedBackend=async()=>{
     await a.destroyVertexBuffer(bad);
     await a.legacy9Clear(target,0x00ff0000);
     await a.legacy9DrawVertexBuffer(target,handle,8,1);
-    const serial=await a.legacy9DrawVertexBuffer(target,handle,8,1);
+    await a.legacy9DrawVertexBuffer(target,handle,8,1);
+    const elementBytes=new Uint8Array(14), elements=new DataView(elementBytes.buffer);
+    [0xffff,0,2,1,1,3,2].forEach((index,i)=>elements.setUint16(i*2,index,true));
+    const index=await a.createImmutableIndexBuffer(elementBytes);
+    elementBytes.fill(0);
+    const positive={offset:8,base:1,min:0,count:3,start:1};
+    const negative={offset:28,base:-1,min:1,count:3,start:4};
+    await invalid(()=>a.legacy9DrawIndexed(target,handle,index,{...positive,start:0}),"invalid-input");
+    await invalid(()=>a.legacy9DrawIndexed(target,handle,index,{...positive,start:0xffffffff}),"invalid-input");
+    await invalid(()=>a.legacy9DrawIndexed(target,handle,index,{...negative,offset:0}),"invalid-input");
+    await invalid(()=>a.legacy9DrawIndexed(target,handle,index,{...negative,base:-0x80000000}),"invalid-input");
+    await invalid(()=>a.legacy9DrawIndexed(target,index,handle,positive),"invalid-resource");
+    await invalid(()=>a.legacy9DrawIndexed(target,handle,other,positive),"invalid-resource");
+    await invalid(()=>b.legacy9DrawIndexed(other,handle,index,positive),"invalid-resource");
+    await a.legacy9Clear(target,0x00ff0000);
+    await a.legacy9DrawIndexed(target,handle,index,positive);
+    const serial=await a.legacy9DrawIndexed(target,handle,index,negative);
     const {bitmap}=await a.snapshotTexture2D(target,serial);
+    await a.destroyIndexBuffer(index);
+    await invalid(()=>a.legacy9DrawIndexed(target,handle,index,positive),"invalid-resource");
     const ctx=new OffscreenCanvas(11,7).getContext("2d");
     try { ctx.drawImage(bitmap,0,0); } finally { bitmap.close(); }
     await a.destroyVertexBuffer(handle);
@@ -83,6 +101,7 @@ window.verifyRetainedBackend=async()=>{
     await control("lose-webgl",firstWorker);
     await a.lost;
     await invalid(()=>a.legacy9DrawVertexBuffer(target,handle,8,1),"device-lost");
+    await invalid(()=>a.legacy9DrawIndexed(target,handle,index,positive),"device-lost");
     await b.legacy9Clear(other,0);
     return {counts,pixels:[[1,1],[9,6]].map(([x,y])=>Array.from(ctx.getImageData(x,y,1,1).data))};
   } finally {
