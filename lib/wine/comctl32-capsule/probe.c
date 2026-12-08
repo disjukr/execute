@@ -12,6 +12,25 @@ static const WCHAR type[]=L"COMCTL Capsule Cohabitation";
 #define CHECK(test,code) do { if (!(test)) ExitProcess(code); } while (0)
 
 static unsigned follows,added,released;
+#ifdef COMCTL_COMPACT_ALPHA
+__declspec(dllimport) INT _cputs(const char *);
+static void paint_pair(HWND hwnd,HIMAGELIST small,HIMAGELIST large,COLORREF background,const char *marker)
+{
+    PAINTSTRUCT info;
+    CHECK(InvalidateRect(hwnd,NULL,FALSE),60);
+    HDC dc=BeginPaint(hwnd,&info);
+    HBRUSH brush=CreateSolidBrush(background);
+    CHECK(dc && brush && info.rcPaint.right==75 && info.rcPaint.bottom==50 &&
+          FillRect(dc,&info.rcPaint,brush) && DeleteObject(brush),61);
+    CHECK(ImageList_Draw(small,0,dc,-12,2,ILD_NORMAL) &&
+          ImageList_Draw(large,1,dc,64,35,ILD_NORMAL),62);
+    CHECK(!ImageList_Draw(small,0,dc,50,10,ILD_TRANSPARENT) &&
+          !ImageList_Draw(large,2,dc,50,10,ILD_NORMAL) &&
+           ImageList_Draw(large,0,dc,75,40,ILD_NORMAL),63);
+    CHECK(EndPaint(hwnd,&info),64);
+    _cputs(marker);
+}
+#endif
 #ifdef COMCTL_NOTIFY
 extern LRESULT WINAPI execute_SendNotify(HWND,HWND,UINT,NMHDR *);
 struct notice { NMHDR header; UINT64 value; };
@@ -118,7 +137,12 @@ void start(void)
 #endif
     const MSG msg={.hwnd=hwnd,.message=WM_APP};
     CHECK(DispatchMessageW(&msg)==30 && follows==1 && RemoveWindowSubclass(hwnd,subclass,3) &&
-          DispatchMessageW(&msg)==23 && follows==2 && DestroyWindow(hwnd),12);
+          DispatchMessageW(&msg)==23 && follows==2,12);
+#ifdef COMCTL_COMPACT_ALPHA
+    paint_pair(hwnd,small,large,RGB(0,0,0),"frame-compact-black");
+    paint_pair(hwnd,small,large,RGB(255,255,255),"frame-compact-white");
+#endif
+    CHECK(DestroyWindow(hwnd),17);
 
     const HDC dc=CreateCompatibleDC(NULL);
     const BITMAPINFO info={.bmiHeader={.biSize=sizeof(BITMAPINFOHEADER),.biWidth=1,.biHeight=-1,
@@ -127,8 +151,8 @@ void start(void)
     HBITMAP target=CreateDIBSection(dc,&info,DIB_RGB_COLORS,(void **)&pixels,NULL,0);
     CHECK(dc && target && SelectObject(dc,target) && pixels,13);
     *pixels=0xff887766;
-    /* This one compact GDI plane carries real pair pixels but does not
-     * expose GdiAlphaBlend: do not masquerade an opaque copy as alpha draw. */
+    /* Ordinary compact GDI has no AlphaBlend. Even the scoped alpha
+     * provider does not support this selected memory DIB as a destination. */
     CHECK(!ImageList_Draw(small,0,dc,0,0,ILD_NORMAL) && *pixels==0xff887766 &&
           DeleteDC(dc) && DeleteObject(target),14);
 
