@@ -137,6 +137,71 @@ HRGN WINAPI CreatePolygonRgn(const POINT *points, INT count, INT mode)
     return CreatePolyPolygonRgn(points, &count, 1, mode);
 }
 
+/* These DCs are MM_TEXT, left-to-right software surfaces. There is no
+ * separate driver-side clip cache: each raster operation reads hClipRgn. */
+static BOOL clip_rect_empty(const RECT *r)
+{
+    return r->left>=r->right || r->top>=r->bottom;
+}
+static void offset_dc_rect(RECT *r, int x, int y)
+{
+    r->left+=x; r->right+=x; r->top+=y; r->bottom+=y;
+}
+static HRGN get_dc_region(DC *dc) { return dc->hClipRgn; }
+#define FIXME(...)
+#define update_dc(dc) ((void)0)
+#define update_dc_clipping(dc) ((void)0)
+#define lp_to_dp(dc,points,count) ((void)0)
+#define dp_to_lp(dc,points,count) ((void)0)
+#define IsRectEmpty clip_rect_empty
+#define OffsetRect offset_dc_rect
+#define NtGdiGetDeviceCaps GetDeviceCaps
+#define NtGdiExtSelectClipRgn wine_ext_select_clip_rgn
+#include "wine-clipping.inc"
+#undef NtGdiExtSelectClipRgn
+#undef NtGdiGetDeviceCaps
+#undef OffsetRect
+#undef IsRectEmpty
+#undef dp_to_lp
+#undef lp_to_dp
+#undef update_dc_clipping
+#undef update_dc
+#undef FIXME
+
+INT WINAPI NtGdiExtSelectClipRgn(HDC hdc, HRGN region, INT mode)
+{
+    if (mode<RGN_AND || mode>RGN_COPY) return ERROR;
+    if (region) {
+        if (!GDI_GetObjPtr(region,NTGDI_OBJ_REGION)) return ERROR;
+        GDI_ReleaseObj(region);
+    }
+    return wine_ext_select_clip_rgn(hdc,region,mode);
+}
+INT WINAPI SelectClipRgn(HDC hdc, HRGN region)
+{
+    return NtGdiExtSelectClipRgn(hdc,region,RGN_COPY);
+}
+INT WINAPI GetClipRgn(HDC hdc, HRGN region)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return -1;
+    INT result=!dc->hClipRgn ? 0 : NtGdiCombineRgn(region,dc->hClipRgn,0,RGN_COPY) ? 1 : -1;
+    release_dc_ptr(dc);
+    return result;
+}
+BOOL WINAPI RectVisible(HDC hdc, const RECT *rect)
+{
+    if (!rect) return FALSE;
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    RECT visible=*rect;
+    order_rect(&visible);
+    BOOL result=intersect_rect(&visible,&visible,&dc->device_rect);
+    if (result && dc->hClipRgn) result=NtGdiRectInRegion(dc->hClipRgn,&visible);
+    release_dc_ptr(dc);
+    return result;
+}
+
 static BOOL NtGdiDeleteObjectApp(HGDIOBJ handle)
 {
     pthread_mutex_lock(&gdi_lock);
@@ -153,6 +218,7 @@ static BOOL NtGdiDeleteObjectApp(HGDIOBJ handle)
 }
 static void free_dc_ptr(DC *dc)
 {
+    if (dc->hClipRgn) NtGdiDeleteObjectApp(dc->hClipRgn);
     GDI_dec_ref_count(dc->hBrush);
     if (dc->physDev!=&dc->nulldrv) {
         free(((browser_device *)dc->physDev)->dib.bits.ptr);
@@ -172,7 +238,7 @@ HDC DisplayDC(HWND hwnd,int width,int height,HMENU menu)
     if (!dc) return NULL;
     browser_device *device=calloc(1,sizeof(*device));
     if (!device) { free_dc_ptr(dc); return NULL; }
-    dc->device_rect=(RECT){0,0,width,height};
+    dc->attr->vis_rect=dc->device_rect=(RECT){0,0,width,height};
     device->dev=(struct gdi_physdev){&null_driver,dc->physDev,dc->hSelf};
     dc->physDev=&device->dev;
     device->dib.stride=width*4;
@@ -200,7 +266,7 @@ BOOL DisplayResizeDC(HDC hdc,int width,int height)
         free(dev->dib.bits.ptr);
         dev->dib.bits.ptr=pixels;
         dev->dib.stride=width*4;
-        dc->device_rect=(RECT){0,0,width,height};
+        dc->attr->vis_rect=dc->device_rect=(RECT){0,0,width,height};
     }
     release_dc_ptr(dc);
     return pixels!=NULL;
@@ -227,6 +293,22 @@ void *DisplayBits(HDC hdc)
     return bits;
 }
 
+/* The caller owns the DC, and holds the region object while walking
+ * Wine's ordered, disjoint rectangles. Null region = no application clip.
+ * A real empty clip instead visits no rectangles. */
+static BOOL next_clip_rect(const WINEREGION *clip, unsigned *index, const RECT *bounds, RECT *piece)
+{
+    if (!clip) {
+        if ((*index)++ || clip_rect_empty(bounds)) return FALSE;
+        *piece=*bounds;
+        return TRUE;
+    }
+    while (*index<clip->numRects) {
+        if (intersect_rect(piece,bounds,&clip->rects[(*index)++])) return TRUE;
+    }
+    return FALSE;
+}
+
 BOOL WINAPI PatBlt(HDC hdc,int x,int y,int w,int h,DWORD rop)
 {
     if (rop!=PATCOPY || w<=0 || h<=0) return FALSE;
@@ -238,8 +320,13 @@ BOOL WINAPI PatBlt(HDC hdc,int x,int y,int w,int h,DWORD rop)
     if (brush) {
         DWORD color=brush->logbrush.lbColor;
         GDI_ReleaseObj(dc->hBrush);
-        if (r.right>r.left && r.bottom>r.top)
-            solid_rects_32(&((browser_device *)dc->physDev)->dib,1,&r,0,0xff000000u|color);
+        HRGN handle=dc->hClipRgn;
+        WINEREGION *clip=handle ? GDI_GetObjPtr(handle,NTGDI_OBJ_REGION) : NULL;
+        unsigned next=0;
+        RECT piece;
+        while ((!handle || clip) && next_clip_rect(clip,&next,&r,&piece))
+            solid_rects_32(&((browser_device *)dc->physDev)->dib,1,&piece,0,0xff000000u|color);
+        if (clip) GDI_ReleaseObj(handle);
     }
     release_dc_ptr(dc);
     return brush!=NULL;
@@ -334,21 +421,31 @@ BOOL WINAPI StretchBlt(HDC dst,int x,int y,int w,int h,HDC src,int sx,int sy,int
         if(dev->hwnd) {
             DWORD lut[256];
             for(UINT i=0;i<256;i++) lut[i]=0xff000000|RGB(b->colors[i].rgbRed,b->colors[i].rgbGreen,b->colors[i].rgbBlue);
-            if (x>=0 && y>=0 && sx>=0 && sy>=0 && sw<=16384 && sh<=16384 &&
+            if (!dc->hClipRgn && x>=0 && y>=0 && sx>=0 && sy>=0 && sw<=16384 && sh<=16384 &&
                 (INT64)x+w<=dc->device_rect.right && (INT64)y+h<=dc->device_rect.bottom &&
                 (INT64)sx+sw<=b->width && (INT64)sy+sh<=(b->height<0?-b->height:b->height)) {
                 int row=b->height<0?sy:b->height-1-sy;
                 struct indexed_copy copy={(BYTE *)dev->dib.bits.ptr+y*dev->dib.stride+x*4,
                     b->bits+row*b->stride+sx,lut,w,h,dev->dib.stride,b->height<0?(int)b->stride:-(int)b->stride,sw,sh};
                 DisplayIndexed(&copy);
-            } else for(int j=max(0,y);j<min((INT64)y+h,dc->device_rect.bottom);j++) {
-                int row=sy+(INT64)(j-y)*sh/h;
-                if(row<0 || row>=(b->height<0?-b->height:b->height))continue;
-                BYTE *in=b->bits+(b->height<0?row:b->height-1-row)*b->stride;
-                DWORD *out=(DWORD *)((BYTE *)dev->dib.bits.ptr+j*dev->dib.stride);
-                for(int i=max(0,x);i<min((INT64)x+w,dc->device_rect.right);i++) {
-                    int col=sx+(INT64)(i-x)*sw/w;if((unsigned)col<(unsigned)b->width)out[i]=lut[in[col]];
-                }
+            } else {
+                RECT bounds={max(0,x),max(0,y),min((INT64)x+w,dc->device_rect.right),
+                             min((INT64)y+h,dc->device_rect.bottom)}, piece;
+                HRGN handle=dc->hClipRgn;
+                WINEREGION *clip=handle ? GDI_GetObjPtr(handle,NTGDI_OBJ_REGION) : NULL;
+                unsigned next=0;
+                while ((!handle || clip) && next_clip_rect(clip,&next,&bounds,&piece))
+                    for (int j=piece.top;j<piece.bottom;j++) {
+                        INT64 row=sy+((INT64)j-y)*sh/h;
+                        if (row<0 || row>=(b->height<0?-b->height:b->height)) continue;
+                        BYTE *in=b->bits+(b->height<0?row:b->height-1-row)*b->stride;
+                        DWORD *out=(DWORD *)((BYTE *)dev->dib.bits.ptr+j*dev->dib.stride);
+                        for (int i=piece.left;i<piece.right;i++) {
+                            INT64 col=sx+((INT64)i-x)*sw/w;
+                            if (col>=0 && col<b->width) out[i]=lut[in[col]];
+                        }
+                    }
+                if (clip) GDI_ReleaseObj(handle);
             }
             ok=TRUE;
         }
