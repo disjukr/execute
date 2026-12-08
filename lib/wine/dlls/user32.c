@@ -582,7 +582,7 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
             edit_fixture_atom=register_window_class(edit_fixture_class_name,edit_fixture_proc,NULL,NULL,FALSE);
             if (!edit_fixture_atom) return NULL;
         }
-        return create_visible_child_fixture(cs,MAKEINTATOM(edit_fixture_atom),TRUE);
+        return create_visible_child_fixture(cs,(LPCWSTR)(UINT_PTR)edit_fixture_atom,TRUE);
     }
 #endif
 #ifdef EXECUTE_USER32_VISIBLE_CHILD_FIXTURE

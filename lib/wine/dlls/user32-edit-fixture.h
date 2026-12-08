@@ -69,6 +69,12 @@ static BOOL edit_fixture_notify(HWND hwnd,UINT code)
     return proc && edit_fixture_find(hwnd) && !IsWindowInDestroy(hwnd);
 }
 
+static BOOL edit_fixture_font(HFONT font)
+{
+    LOGFONTW info;
+    return font && GetObjectW(font,sizeof(info),&info)==sizeof(info);
+}
+
 static LRESULT edit_fixture_paint(HWND hwnd,const struct edit_fixture_state *state)
 {
     PAINTSTRUCT paint;
@@ -82,7 +88,7 @@ static LRESULT edit_fixture_paint(HWND hwnd,const struct edit_fixture_state *sta
     const RECT text={whole.left+1,whole.top+1,whole.right-1,whole.bottom-1};
     if (text.left<text.right && text.top<text.bottom && back) FillRect(dc,&text,back);
     if (back) DeleteObject(back);
-    if (state->font && state->length && text.left<text.right-3 && text.top<text.bottom-2) {
+    if (edit_fixture_font(state->font) && state->length && text.left<text.right-3 && text.top<text.bottom-2) {
         const HGDIOBJ old=SelectObject(dc,state->font);
         if (old && old!=HGDI_ERROR) {
             const INT mode=SetBkMode(dc,TRANSPARENT);
@@ -154,6 +160,7 @@ static LRESULT CALLBACK edit_fixture_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
     case WM_GETFONT:
         return (LRESULT)state->font;
     case WM_SETFONT:
+        if (w && !edit_fixture_font((HFONT)w)) return 0;
         state->font=(HFONT)w;
         if (LOWORD(l)) InvalidateRect(hwnd,NULL,FALSE);
         return 0;
@@ -165,7 +172,7 @@ static LRESULT CALLBACK edit_fixture_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
     case WM_PAINT:
         return edit_fixture_paint(hwnd,state);
     case WM_KEYDOWN:
-        if (GetFocus()==hwnd) {
+        if (GetFocus()==hwnd && !((GetKeyState(VK_MENU)|GetKeyState(VK_CONTROL)|GetKeyState(VK_SHIFT))&0x8000)) {
             UINT left=state->caret,right=left;
             if (left) {
                 left--;
