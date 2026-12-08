@@ -153,3 +153,26 @@ the 38/39-unit capacity boundary and untouched caller buffers on failure,
 checks mixed-case parse and malformed literals, and checks that a CLSID string
 is released by the real task heap. This does not implement COM class
 registration or activation of a CLSID.
+
+## Separate explicit apartment lifetime fixture
+
+`combase-apartment-fixture.dll` is a separate laboratory DLL, not the
+registration-free or package COMBASE capsule. Only an explicitly claimed
+guest thread can participate. The DLL shares that thread's actual TLS
+nesting state across `CoInitializeEx`/`CoUninitialize` and
+`RoInitialize`/`RoUninitialize`. The first and sole STA reports
+`APTTYPE_MAINSTA`; an explicitly initialized MTA reports `APTTYPE_MTA`.
+Before init and after the final matching uninit, the owner reports
+`APTTYPE_CURRENT`/`APTTYPEQUALIFIER_NONE` with `CO_E_NOTINITIALIZED`.
+Reinitializing in the same mode adds a real nesting count and reports
+`S_FALSE`; an incompatible mode does not add a count.
+
+The lease lasts for this fixture process. Another guest thread cannot claim
+it, initialize COM, query a fabricated apartment type, or unwind the owner's
+state. The lab has no cross-participant COM, implicit MTA, context cookies or
+objects, TLS detach hook, nor class activation exports. Its tiny OLE32 and
+COMBASE forwarding images are test-only dependencies for verifying exact
+OLE32 and COM API-set import names. The ordinary and packaged COMBASE DLLs
+do not expose these COM apartment entry points. Moving toward normal Wine
+semantics requires real guest thread teardown and shared apartment lifetime,
+including implicit MTA references kept by WinRT activation.

@@ -51,7 +51,7 @@ C_ASSERT(ACTIVATION_CONTEXT_SECTION_WINRT_ACTIVATABLE_CLASSES==12);
  * One slot shared across guest threads, freed with the process. */
 static volatile LONG apartment_slot=-1;
 
-HRESULT WINAPI RoInitialize(RO_INIT_TYPE mode)
+static HRESULT enter_explicit_apartment(RO_INIT_TYPE mode)
 {
     if (mode!=RO_INIT_SINGLETHREADED && mode!=RO_INIT_MULTITHREADED) return E_INVALIDARG;
     LONG slot=InterlockedCompareExchange(&apartment_slot,-1,-1);
@@ -68,12 +68,38 @@ HRESULT WINAPI RoInitialize(RO_INIT_TYPE mode)
     return TlsSetValue(slot,(void *)(state ? state+2 : 2+(unsigned)mode)) ? (state ? S_FALSE : S_OK) : E_OUTOFMEMORY;
 }
 
-void WINAPI RoUninitialize(void)
+static void leave_explicit_apartment(void)
 {
     LONG slot=InterlockedCompareExchange(&apartment_slot,-1,-1);
     if (slot==-1) return;
     uintptr_t state=(uintptr_t)TlsGetValue(slot);
     if (state) TlsSetValue(slot,(void *)(state>=4 ? state-2 : 0));
+}
+
+static uintptr_t explicit_apartment_state(void)
+{
+    LONG slot=InterlockedCompareExchange(&apartment_slot,-1,-1);
+    return slot<0 ? 0 : (uintptr_t)TlsGetValue(slot);
+}
+
+#ifdef EXECUTE_WINRT_APARTMENT_FIXTURE
+#include "apartment-fixture.h"
+#endif
+
+HRESULT WINAPI RoInitialize(RO_INIT_TYPE mode)
+{
+#ifdef EXECUTE_WINRT_APARTMENT_FIXTURE
+    if (!apartment_fixture_is_owner()) return E_NOTIMPL;
+#endif
+    return enter_explicit_apartment(mode);
+}
+
+void WINAPI RoUninitialize(void)
+{
+#ifdef EXECUTE_WINRT_APARTMENT_FIXTURE
+    if (!apartment_fixture_is_owner()) return;
+#endif
+    leave_explicit_apartment();
 }
 
 static HRESULT resolve_class(HSTRING classid, uintptr_t apartment, WCHAR path[MAX_PATH])
@@ -131,8 +157,7 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
 {
     if (out) *out=NULL;
     if (!iid || !out) return E_INVALIDARG;
-    LONG slot=InterlockedCompareExchange(&apartment_slot,-1,-1);
-    uintptr_t apartment=slot<0 ? 0 : (uintptr_t)TlsGetValue(slot);
+    uintptr_t apartment=explicit_apartment_state();
     if (!apartment) return CO_E_NOTINITIALIZED;
     const WCHAR *resolved;
     WCHAR library[MAX_PATH],fullpath[MAX_PATH];
