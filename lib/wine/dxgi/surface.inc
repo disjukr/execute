@@ -1,0 +1,241 @@
+/*
+ * Opt-in browser-backed IDXGIDevice / IDXGISurface staging.
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ *
+ * Included by the isolated Wine DXGI port, not the default runtime. This
+ * supports no ID3D11 device, feature level, renderer draw calls, or swapchain.
+ */
+unsigned GuiRequest(HWND owner,unsigned op,unsigned version,const void *request);
+enum gfx_cmd { GFX_OPEN=1,GFX_ALLOCATE,GFX_UPLOAD,GFX_DESTROY,GFX_PRESENT,GFX_CLOSE };
+struct gfx_request { UINT command,resource,width,height,pitch,bytes; UINT64 address; };
+_Static_assert(sizeof(struct gfx_request)==32 && offsetof(struct gfx_request,address)==24,"test graphics v2");
+static unsigned gfx_call(struct gfx_request req)
+{
+    return GuiRequest(NULL,0xffff0101,2,&req);
+}
+static HRESULT bridge_status(UINT status)
+{
+    if (!status) return S_OK;
+    switch (status)
+    {
+        case 0xc00000bb: return DXGI_ERROR_UNSUPPORTED;
+        case 0xc000000d: return DXGI_ERROR_INVALID_CALL;
+        case 0xc0000008: return DXGI_ERROR_DEVICE_REMOVED;
+        case 0xc0000017: return E_OUTOFMEMORY;
+        default: return E_FAIL;
+    }
+}
+
+struct browser_device {
+    IDXGIDevice iface;
+    LONG refs;
+    IDXGIAdapter1 *adapter;
+    struct wined3d_private_store private_store;
+};
+struct browser_surface {
+    IDXGISurface iface;
+    LONG refs;
+    struct browser_device *device;
+    struct wined3d_private_store private_store;
+    DXGI_SURFACE_DESC desc;
+    UINT resource,pitch,span;
+    BYTE *staging;
+    LONG busy;
+    BOOL uploaded;
+};
+static struct browser_device *device_impl(IDXGIDevice *iface)
+{
+    return CONTAINING_RECORD(iface,struct browser_device,iface);
+}
+static struct browser_surface *surface_impl(IDXGISurface *iface)
+{
+    return CONTAINING_RECORD(iface,struct browser_surface,iface);
+}
+
+#define PRIVATE_DATA_METHODS(prefix,iface_type) \
+static HRESULT WINAPI prefix##_set(iface_type *iface,REFGUID guid,UINT size,const void *data) \
+{ return guid ? dxgi_set_private_data(&prefix##_impl(iface)->private_store,guid,size,data) : E_INVALIDARG; } \
+static HRESULT WINAPI prefix##_set_interface(iface_type *iface,REFGUID guid,const IUnknown *object) \
+{ return guid ? dxgi_set_private_data_interface(&prefix##_impl(iface)->private_store,guid,object) : E_INVALIDARG; } \
+static HRESULT WINAPI prefix##_get(iface_type *iface,REFGUID guid,UINT *size,void *data) \
+{ return guid ? dxgi_get_private_data(&prefix##_impl(iface)->private_store,guid,size,data) : E_INVALIDARG; }
+PRIVATE_DATA_METHODS(device,IDXGIDevice)
+PRIVATE_DATA_METHODS(surface,IDXGISurface)
+#undef PRIVATE_DATA_METHODS
+
+static ULONG WINAPI device_addref(IDXGIDevice *iface) { return InterlockedIncrement(&device_impl(iface)->refs); }
+static ULONG WINAPI device_release(IDXGIDevice *iface)
+{
+    struct browser_device *device=device_impl(iface);
+    ULONG refs=InterlockedDecrement(&device->refs);
+    if (!refs)
+    {
+        gfx_call((struct gfx_request){.command=GFX_CLOSE});
+        wined3d_private_store_cleanup(&device->private_store);
+        IDXGIAdapter1_Release(device->adapter);
+        heap_free(device);
+    }
+    return refs;
+}
+static HRESULT WINAPI device_query(IDXGIDevice *iface,REFIID iid,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!IsEqualGUID(iid,&IID_IUnknown) && !IsEqualGUID(iid,&IID_IDXGIObject) && !IsEqualGUID(iid,&IID_IDXGIDevice))
+        return E_NOINTERFACE;
+    IDXGIDevice_AddRef(iface);
+    *out=iface;
+    return S_OK;
+}
+static HRESULT WINAPI device_parent(IDXGIDevice *iface,REFIID iid,void **out)
+{
+    return IDXGIAdapter1_QueryInterface(device_impl(iface)->adapter,iid,out);
+}
+static HRESULT WINAPI device_adapter(IDXGIDevice *iface,IDXGIAdapter **out)
+{
+    return device_parent(iface,&IID_IDXGIAdapter,(void **)out);
+}
+static HRESULT WINAPI device_residency(IDXGIDevice *iface,IUnknown *const *resources,DXGI_RESIDENCY *residency,UINT count)
+{
+    return DXGI_ERROR_UNSUPPORTED;
+}
+static HRESULT WINAPI device_set_priority(IDXGIDevice *iface,INT priority) { return DXGI_ERROR_UNSUPPORTED; }
+static HRESULT WINAPI device_get_priority(IDXGIDevice *iface,INT *priority) { return DXGI_ERROR_UNSUPPORTED; }
+
+static ULONG WINAPI surface_addref(IDXGISurface *iface) { return InterlockedIncrement(&surface_impl(iface)->refs); }
+static ULONG WINAPI surface_release(IDXGISurface *iface)
+{
+    struct browser_surface *surface=surface_impl(iface);
+    ULONG refs=InterlockedDecrement(&surface->refs);
+    if (!refs)
+    {
+        gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=surface->resource});
+        wined3d_private_store_cleanup(&surface->private_store);
+        IDXGIDevice_Release(&surface->device->iface);
+        heap_free(surface->staging);
+        heap_free(surface);
+    }
+    return refs;
+}
+static HRESULT WINAPI surface_query(IDXGISurface *iface,REFIID iid,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!IsEqualGUID(iid,&IID_IUnknown) && !IsEqualGUID(iid,&IID_IDXGIObject) &&
+        !IsEqualGUID(iid,&IID_IDXGIDeviceSubObject) && !IsEqualGUID(iid,&IID_IDXGISurface)) return E_NOINTERFACE;
+    IDXGISurface_AddRef(iface);
+    *out=iface;
+    return S_OK;
+}
+static HRESULT WINAPI surface_device(IDXGISurface *iface,REFIID iid,void **out)
+{
+    return IDXGIDevice_QueryInterface(&surface_impl(iface)->device->iface,iid,out);
+}
+static HRESULT WINAPI surface_desc(IDXGISurface *iface,DXGI_SURFACE_DESC *out)
+{
+    if (!out) return E_INVALIDARG;
+    *out=surface_impl(iface)->desc;
+    return S_OK;
+}
+static HRESULT WINAPI surface_map(IDXGISurface *iface,DXGI_MAPPED_RECT *out,UINT flags)
+{
+    if (!out) return E_INVALIDARG;
+    *out=(DXGI_MAPPED_RECT){0};
+    if (flags!=DXGI_MAP_WRITE && flags!=(DXGI_MAP_WRITE|DXGI_MAP_DISCARD)) return DXGI_ERROR_UNSUPPORTED;
+    struct browser_surface *surface=surface_impl(iface);
+    if (InterlockedCompareExchange(&surface->busy,1,0)) return DXGI_ERROR_INVALID_CALL;
+    if (flags&DXGI_MAP_DISCARD) memset(surface->staging,0,surface->pitch*surface->desc.Height);
+    *out=(DXGI_MAPPED_RECT){(INT)surface->pitch,surface->staging};
+    return S_OK;
+}
+static HRESULT WINAPI surface_unmap(IDXGISurface *iface)
+{
+    struct browser_surface *surface=surface_impl(iface);
+    if (InterlockedCompareExchange(&surface->busy,2,1)!=1) return DXGI_ERROR_INVALID_CALL;
+    const UINT status=gfx_call((struct gfx_request){GFX_UPLOAD,surface->resource,surface->desc.Width,
+        surface->desc.Height,surface->pitch,surface->span,(UINT64)(UINT_PTR)surface->staging});
+    if (!status) surface->uploaded=TRUE;
+    InterlockedExchange(&surface->busy,0);
+    return bridge_status(status);
+}
+static const IDXGISurfaceVtbl surface_vtbl={
+    surface_query,surface_addref,surface_release,surface_set,surface_set_interface,surface_get,
+    surface_device,surface_device,surface_desc,surface_map,surface_unmap,
+};
+
+static HRESULT WINAPI device_surface(IDXGIDevice *iface,const DXGI_SURFACE_DESC *desc,UINT count,
+        DXGI_USAGE usage,const DXGI_SHARED_RESOURCE *shared,IDXGISurface **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!desc || !count || !desc->Width || !desc->Height) return E_INVALIDARG;
+    if (count!=1 || shared || desc->Format!=DXGI_FORMAT_B8G8R8A8_UNORM || desc->SampleDesc.Count!=1 ||
+        desc->SampleDesc.Quality || usage!=DXGI_CPU_ACCESS_DYNAMIC || desc->Width>128 || desc->Height>128)
+        return DXGI_ERROR_UNSUPPORTED;
+    struct browser_surface *surface=heap_alloc(sizeof(*surface));
+    if (!surface) return E_OUTOFMEMORY;
+    memset(surface,0,sizeof(*surface));
+    surface->pitch=(desc->Width*4+63)&~63u;
+    surface->span=(desc->Height-1)*surface->pitch+desc->Width*4;
+    if (!(surface->staging=heap_alloc(surface->pitch*desc->Height)))
+    {
+        heap_free(surface);
+        return E_OUTOFMEMORY;
+    }
+    const UINT resource=gfx_call((struct gfx_request){.command=GFX_ALLOCATE,.width=desc->Width,.height=desc->Height});
+    if (!resource || resource>0x7fffffffu)
+    {
+        heap_free(surface->staging);
+        heap_free(surface);
+        return resource ? bridge_status(resource) : E_FAIL;
+    }
+    memset(surface->staging,0,surface->pitch*desc->Height);
+    surface->iface.lpVtbl=&surface_vtbl;
+    surface->refs=1;
+    surface->device=device_impl(iface);
+    surface->desc=*desc;
+    surface->resource=resource;
+    wined3d_private_store_init(&surface->private_store);
+    IDXGIDevice_AddRef(iface);
+    *out=&surface->iface;
+    return S_OK;
+}
+
+static const IDXGIDeviceVtbl device_vtbl={
+    device_query,device_addref,device_release,device_set,device_set_interface,device_get,device_parent,
+    device_adapter,device_surface,device_residency,device_set_priority,device_get_priority,
+};
+
+/* Private browser device attach. HWND presentation/D3D11 creation are not
+ * inferred from DXGI adapter enumeration alone. */
+HRESULT WINAPI ExecuteDxgiCreateDevice(IDXGIAdapter1 *adapter,IDXGIDevice **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!adapter || adapter->lpVtbl!=&adapter_vtbl) return E_INVALIDARG;
+    if (!IDXGIFactory1_IsCurrent(&impl_from_IDXGIAdapter1(adapter)->factory->IDXGIFactory1_iface))
+        return DXGI_ERROR_DEVICE_REMOVED;
+    struct browser_device *device=heap_alloc(sizeof(*device));
+    if (!device) return E_OUTOFMEMORY;
+    const UINT status=gfx_call((struct gfx_request){.command=GFX_OPEN});
+    if (status) { heap_free(device); return bridge_status(status); }
+    device->iface.lpVtbl=&device_vtbl;
+    device->refs=1;
+    device->adapter=adapter;
+    wined3d_private_store_init(&device->private_store);
+    IDXGIAdapter1_AddRef(adapter);
+    *out=&device->iface;
+    return S_OK;
+}
+
+HRESULT WINAPI ExecuteDxgiPresentSurface(IDXGISurface *iface)
+{
+    if (!iface || iface->lpVtbl!=&surface_vtbl) return E_INVALIDARG;
+    struct browser_surface *surface=surface_impl(iface);
+    if (InterlockedCompareExchange(&surface->busy,3,0)) return DXGI_ERROR_INVALID_CALL;
+    const HRESULT hr=surface->uploaded ?
+        bridge_status(gfx_call((struct gfx_request){.command=GFX_PRESENT,.resource=surface->resource})) :
+        DXGI_ERROR_INVALID_CALL;
+    InterlockedExchange(&surface->busy,0);
+    return hr;
+}

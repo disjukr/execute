@@ -51,3 +51,35 @@ software classification. `EXECUTE_WINE_SOURCE` may select the same locally
 initialized Wine submodule used for the runtime. The fixture builds and
 loads the separate AMD64 DXGI PE and verifies COM behavior in Execute,
 rather than treating JavaScript object identity or export names as proof.
+
+## Browser-backed Device and Surface
+
+The separate `browserSurface` build option adds an explicit private attach
+function for the registered browser adapter. It returns public
+`IDXGIDevice` / `IDXGISurface` interfaces for a bounded, one-sample BGRA8
+dynamic CPU-write surface. The surface keeps its real device alive, its device
+keeps the real adapter alive, and public `GetDevice` / `GetAdapter` return
+those same owning COM objects. The mapped staging allocation is padded;
+`Unmap` uploads only the bounded, read-validated span through the opted-in
+worker. Unsupported map modes, output, render/shader bindings, memory
+residency, threading priority, share handles and swapchains give explicit
+errors. This opt-in build does not add `d3d11.dll`.
+
+The private presentation hook passes the same texture identity and its
+producer/completion serial to the browser renderer. A consumer can lease that
+identity past guest COM release; final lease release retires the resource.
+The lease guarantees lifetime and ordering, not immutable pixels if a live
+guest writes to the texture again. A DComp implementation must separately
+publish a stable snapshot at EndDraw/Commit. The fixture presents directly to
+the renderer canvas; it does not claim that DComp consumes these textures yet.
+
+```sh
+ZIG=/path/to/zig CHROME=/path/to/chromium \
+  node lib/tests/fixtures/dxgi-browser-surface/check.mjs path/to/matching-runtime-build
+```
+
+The test builds a distinct opt-in DXGI DLL and AMD64 guest, verifies that the
+same DLL cannot attach a renderer under an ordinary guest launch, then checks
+the real browser canvas with the public DXGI objects, including the retained
+worker texture after their release. The supplied runtime must match the
+current private gate table. Set `EXECUTE_WEBGPU_SOFTWARE=1` for SwiftShader.

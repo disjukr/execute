@@ -275,3 +275,7 @@ static HRESULT dxgi_factory_create(REFIID iid,void **out,BOOL extended)
     IDXGIFactory1_Release(&factory->IDXGIFactory1_iface);
     return hr;
 }
+
+#ifdef EXECUTE_DXGI_BROWSER_SURFACE
+#include "surface.inc"
+#endif
