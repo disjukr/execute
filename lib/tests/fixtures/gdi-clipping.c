@@ -132,6 +132,96 @@ static void verify_memory_dib(HDC window, unsigned bpp, BOOL top_down)
             DeleteObject(fill) && DeleteObject(shape) && DeleteObject(aux) &&
             DeleteDC(memory) && DeleteDC(second),46);
 }
+static HBITMAP create_copy_bitmap(HDC dc,int width,int height,UINT bpp,int palette_shift,void **bits)
+{
+    struct { BITMAPINFOHEADER header; RGBQUAD palette[256]; } info;
+    info.header=(BITMAPINFOHEADER){.biSize=sizeof(info.header),.biWidth=width,.biHeight=height,
+        .biPlanes=1,.biBitCount=bpp,.biCompression=BI_RGB};
+    if (bpp==8)
+        for (int i=0;i<256;i++) info.palette[i]=(RGBQUAD){0x90,0x40,(BYTE)(i+palette_shift),0};
+    return CreateDIBSection(dc,(BITMAPINFO *)&info,DIB_RGB_COLORS,bits,NULL,0);
+}
+static DWORD copy_pattern(int x,int y,UINT bpp)
+{
+    DWORD index=1+x+9*y;
+    return bpp==8 ? index : 0x80000000u|0x010101u*index;
+}
+static void verify_overlap(UINT bpp,BOOL top_down)
+{
+    HDC dc=CreateCompatibleDC(NULL);
+    void *pixels=NULL;
+    HBITMAP bitmap=create_copy_bitmap(dc,6,top_down ? -5 : 5,bpp,0,&pixels);
+    HGDIOBJ stock=SelectObject(dc,bitmap);
+    require(dc && bitmap && pixels && stock,48);
+    unsigned stride=bpp==8 ? 8 : 24;
+    for (int pass=0;pass<3;pass++) {
+        require(SelectClipRgn(dc,NULL)==SIMPLEREGION,49);
+        for (int y=0;y<5;y++) {
+            BYTE *row=(BYTE *)pixels+(top_down ? y : 4-y)*stride;
+            for (int x=0;x<6;x++) {
+                DWORD pixel=copy_pattern(x,y,bpp);
+                if (bpp==8) row[x]=(BYTE)pixel;
+                else ((DWORD *)row)[x]=pixel;
+            }
+            if (bpp==8) row[6]=row[7]=0xa5;
+        }
+        if (!pass)
+            require(IntersectClipRect(dc,1,1,6,5)==SIMPLEREGION &&
+                    ExcludeClipRect(dc,3,2,4,3)==COMPLEXREGION &&
+                    BitBlt(dc,1,1,5,4,dc,0,0,SRCCOPY),50);
+        else if (pass==1)
+            require(StretchBlt(dc,0,0,6,4,dc,2,1,3,4,SRCCOPY),51);
+        else
+            require(BitBlt(dc,0,0,3,3,dc,-1,-1,SRCCOPY),52);
+        for (int y=0;y<5;y++) {
+            BYTE *row=(BYTE *)pixels+(top_down ? y : 4-y)*stride;
+            for (int x=0;x<6;x++) {
+                DWORD pixel=copy_pattern(x,y,bpp);
+                if (!pass && x>=1 && y>=1 && !(x==3 && y==2)) pixel=copy_pattern(x-1,y-1,bpp);
+                if (pass==1 && y<4) pixel=copy_pattern(2+x/2,1+y,bpp);
+                if (pass==2 && x>=1 && x<3 && y>=1 && y<3) pixel=copy_pattern(x-1,y-1,bpp);
+                require((bpp==8 ? row[x] : ((DWORD *)row)[x])==pixel,53+pass);
+            }
+            if (bpp==8) require(row[6]==0xa5 && row[7]==0xa5,56);
+        }
+    }
+    require(SelectObject(dc,stock)==bitmap && DeleteObject(bitmap) && DeleteDC(dc),57);
+}
+
+static void verify_copy_formats(HDC window)
+{
+    HDC index0=CreateCompatibleDC(NULL), index1=CreateCompatibleDC(NULL), rgb=CreateCompatibleDC(NULL);
+    BYTE *a=NULL,*b=NULL;
+    DWORD *c=NULL;
+    HBITMAP bmpA=create_copy_bitmap(index0,2,-2,8,0,(void **)&a);
+    HBITMAP bmpB=create_copy_bitmap(index1,2,2,8,10,(void **)&b);
+    HBITMAP bmpC=create_copy_bitmap(rgb,2,-2,32,0,(void **)&c);
+    HGDIOBJ stockA=SelectObject(index0,bmpA), stockB=SelectObject(index1,bmpB), stockC=SelectObject(rgb,bmpC);
+    require(index0 && index1 && rgb && bmpA && bmpB && bmpC && a && b && c && stockA && stockB && stockC,58);
+    a[0]=10; a[1]=20; a[4]=30; a[5]=40;
+    RECT box;
+    require(IntersectClipRect(index0,0,0,0,0)!=ERROR &&
+            GetClipBox(index0,&box)==NULLREGION &&
+            BitBlt(index1,0,0,2,2,index0,0,0,SRCCOPY) &&
+            b[4]==0 && b[5]==10 && b[0]==20 && b[1]==30,59);
+    require(BitBlt(rgb,0,0,2,2,index1,0,0,SRCCOPY) &&
+            c[0]==0x000a4090u && c[1]==0x00144090u && c[2]==0x001e4090u && c[3]==0x00284090u,60);
+    c[0]=0x87634090u;
+    require(SelectClipRgn(index0,NULL)==SIMPLEREGION &&
+            BitBlt(index0,0,0,2,2,rgb,0,0,SRCCOPY) && a[0]==99 && a[1]==20 && a[4]==30 && a[5]==40,61);
+    require(DisplayResizeDC(window,8,8) && BitBlt(window,0,0,2,2,index0,0,0,SRCCOPY),62);
+    DWORD *display=DisplayBits(window);
+    require(display[0]==0xff904063u && display[8]==0xff90401eu &&
+            BitBlt(rgb,0,0,2,2,window,0,0,SRCCOPY) && c[0]==0x00634090u && c[2]==0x001e4090u &&
+            !BitBlt(rgb,0,0,2,2,index1,0,0,SRCINVERT) && c[0]==0x00634090u,63);
+    HBRUSH brush=CreateSolidBrush(RGB(0x12,0x63,0x97));
+    HGDIOBJ prev=SelectObject(rgb,brush);
+    require(brush && prev && BitBlt(rgb,0,0,1,1,NULL,0,0,PATCOPY) && c[0]==0x00126397u &&
+            c[1]==0x00144090u && SelectObject(rgb,prev)==brush && DeleteObject(brush),64);
+    require(SelectObject(index0,stockA)==bmpA && SelectObject(index1,stockB)==bmpB &&
+            SelectObject(rgb,stockC)==bmpC && DeleteObject(bmpA) && DeleteObject(bmpB) &&
+            DeleteObject(bmpC) && DeleteDC(index0) && DeleteDC(index1) && DeleteDC(rgb),65);
+}
 void start(void)
 {
     RECT box;
@@ -196,6 +286,11 @@ void start(void)
     verify_memory_dib(dst,8,TRUE);
     verify_memory_dib(dst,32,FALSE);
     verify_memory_dib(dst,32,TRUE);
+    verify_overlap(8,FALSE);
+    verify_overlap(8,TRUE);
+    verify_overlap(32,FALSE);
+    verify_overlap(32,TRUE);
+    verify_copy_formats(dst);
     require(SelectObject(src,prev)==bitmap && DeleteObject(bitmap) && DeleteDC(src) &&
             SelectObject(dst,original)==brush && DeleteObject(brush) && DeleteObject(copy),18);
     DisplayFreeDC(dst);

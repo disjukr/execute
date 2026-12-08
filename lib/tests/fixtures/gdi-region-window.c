@@ -40,7 +40,7 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     HGDIOBJ stock=SelectObject(memory,bitmap);
     if (!stock) ExitProcess(7);
     draw_regions(memory);
-    if (!StretchBlt(dc,80,0,80,64,memory,0,0,80,64,SRCCOPY) ||
+    if (!BitBlt(dc,80,0,80,64,memory,0,0,SRCCOPY) ||
         SelectObject(memory,stock)!=bitmap || !DeleteObject(bitmap) ||
         !DeleteDC(memory) || !EndPaint(hwnd,&paint)) ExitProcess(8);
     return 0;

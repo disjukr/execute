@@ -639,53 +639,154 @@ int WINAPI GetDeviceCaps(HDC h,int index) {
 }
 struct indexed_copy { void *dst;const void *src;const DWORD *palette;int w,h,dst_stride,src_stride,sw,sh; };
 void DisplayIndexed(const struct indexed_copy *);
-BOOL WINAPI StretchBlt(HDC dst,int x,int y,int w,int h,HDC src,int sx,int sy,int sw,int sh,DWORD rop)
+enum copy_format { COPY_INDEX8, COPY_BGRX, COPY_WINDOW_RGBA };
+static enum copy_format copy_format(const paint_target *target)
 {
-    if(rop!=SRCCOPY || w<=0 || h<=0 || sw<=0 || sh<=0) return FALSE;
-    HBITMAP obj=selected(src);
-    struct dib_bitmap *b=GDI_GetObjPtr(obj,NTGDI_OBJ_BITMAP);
-    if(!b) return FALSE;
-    DC *dc=get_dc_ptr(dst);BOOL ok=FALSE;
-    if(dc) {
-        browser_device *dev=(void *)dc->physDev;
-        if(dev->hwnd) {
-            DWORD lut[256];
-            if (b->bpp!=32)
-                for (UINT i=0;i<256;i++)
-                    lut[i]=0xff000000u|RGB(b->colors[i].rgbRed,b->colors[i].rgbGreen,b->colors[i].rgbBlue);
-            if (b->bpp!=32 && !dc->hClipRgn && x>=0 && y>=0 && sx>=0 && sy>=0 && sw<=16384 && sh<=16384 &&
-                (INT64)x+w<=dc->device_rect.right && (INT64)y+h<=dc->device_rect.bottom &&
-                (INT64)sx+sw<=b->width && (INT64)sy+sh<=bitmap_height(b)) {
-                struct indexed_copy copy={(BYTE *)dev->dib.bits.ptr+y*dev->dib.stride+x*4,
-                    bitmap_scanline(b,sy)+sx,lut,w,h,dev->dib.stride,b->height<0 ? (int)b->stride : -(int)b->stride,sw,sh};
-                DisplayIndexed(&copy);
-            } else {
-                RECT bounds={max(0,x),max(0,y),min((INT64)x+w,dc->device_rect.right),
-                             min((INT64)y+h,dc->device_rect.bottom)}, piece;
-                HRGN handle=dc->hClipRgn;
-                WINEREGION *clip=handle ? GDI_GetObjPtr(handle,NTGDI_OBJ_REGION) : NULL;
-                unsigned next=0;
-                while ((!handle || clip) && next_clip_rect(clip,&next,&bounds,&piece))
-                    for (int j=piece.top;j<piece.bottom;j++) {
-                        INT64 row=sy+((INT64)j-y)*sh/h;
-                        if (row<0 || row>=bitmap_height(b)) continue;
-                        BYTE *in=bitmap_scanline(b,row);
-                        DWORD *out=(DWORD *)((BYTE *)dev->dib.bits.ptr+j*dev->dib.stride);
-                        for (int i=piece.left;i<piece.right;i++) {
-                            INT64 col=sx+((INT64)i-x)*sw/w;
-                            if (col>=0 && col<b->width)
-                                out[i]=b->bpp==32
-                                    ? 0xff000000u|colorref_to_pixel_888(NULL,((DWORD *)in)[col])
-                                    : lut[in[col]];
+    if (!target->bitmap) return COPY_WINDOW_RGBA;
+    return target->dib.bit_count==8 ? COPY_INDEX8 : COPY_BGRX;
+}
+static BOOL copy_same_palette(const RGBQUAD *a,const RGBQUAD *b)
+{
+    if (a==b) return TRUE;
+    for (int i=0;i<256;i++)
+        if (a[i].rgbRed!=b[i].rgbRed || a[i].rgbGreen!=b[i].rgbGreen || a[i].rgbBlue!=b[i].rgbBlue)
+            return FALSE;
+    return TRUE;
+}
+static DWORD copy_rgb_to_target(COLORREF color,enum copy_format format,const dib_info *dib)
+{
+    switch (format) {
+    case COPY_INDEX8: return colorref_to_pixel_colortable(dib,color);
+    case COPY_BGRX: return colorref_to_pixel_888(dib,color);
+    default: return color|0xff000000u;
+    }
+}
+static RECT copy_visible_rect(const RECT *limit,int x,int y,int width,int height)
+{
+    return (RECT){max(limit->left,x),max(limit->top,y),
+                  min(limit->right,(INT64)x+width),min(limit->bottom,(INT64)y+height)};
+}
+static BYTE *copy_scanline(const dib_info *dib,int y)
+{
+    return (BYTE *)dib->bits.ptr+(INT_PTR)y*dib->stride;
+}
+
+/* Equivalent to the compact MM_TEXT/SRCCOPY subset of Wine's
+ * NtGdiStretchBlt and DIB driver. The source DC's app clip is not a paint
+ * mask. Use a stable copy of the sampled source area for aliased transfers,
+ * including stretched copies and clips split into disjoint rectangles. */
+static BOOL copy_dib(DC *dst,DC *src,const paint_target *target,const paint_target *source,
+                     int x,int y,int w,int h,int sx,int sy,int sw,int sh)
+{
+    RECT dst_area=copy_visible_rect(&dst->device_rect,x,y,w,h);
+    RECT src_area=copy_visible_rect(&src->device_rect,sx,sy,sw,sh);
+    if (clip_rect_empty(&dst_area) || clip_rect_empty(&src_area)) return TRUE;
+    HRGN clip_handle=dst->hClipRgn;
+    WINEREGION *clip=clip_handle ? GDI_GetObjPtr(clip_handle,NTGDI_OBJ_REGION) : NULL;
+    if (clip_handle && !clip) return FALSE;
+
+    enum copy_format src_format=copy_format(source), dst_format=copy_format(target);
+    BOOL raw=src_format==dst_format &&
+             (src_format!=COPY_INDEX8 || copy_same_palette(source->dib.color_table,target->dib.color_table));
+    int src_bytes=src_format==COPY_INDEX8 ? 1 : 4;
+    int dst_bytes=dst_format==COPY_INDEX8 ? 1 : 4;
+    dib_info samples=source->dib;
+    BYTE *snapshot=NULL;
+    int origin_x=0, origin_y=0;
+    RECT overlap;
+    BOOL ok=FALSE;
+    if (source->dib.bits.ptr==target->dib.bits.ptr &&
+        intersect_rect(&overlap,&src_area,&dst_area) && (!clip || clip->numRects)) {
+        SIZE_T row_bytes=(SIZE_T)(src_area.right-src_area.left)*src_bytes;
+        snapshot=malloc(row_bytes*(src_area.bottom-src_area.top));
+        if (!snapshot) goto done;
+        for (int row=src_area.top;row<src_area.bottom;row++)
+            __movsb(snapshot+(SIZE_T)(row-src_area.top)*row_bytes,
+                    copy_scanline(&samples,row)+src_area.left*src_bytes,row_bytes);
+        samples.bits.ptr=snapshot;
+        samples.stride=(int)row_bytes;
+        origin_x=src_area.left;
+        origin_y=src_area.top;
+    }
+
+    DWORD lut[256];
+    if (src_format==COPY_INDEX8 && !raw)
+        for (int i=0;i<256;i++) {
+            const RGBQUAD *q=&samples.color_table[i];
+            lut[i]=copy_rgb_to_target(RGB(q->rgbRed,q->rgbGreen,q->rgbBlue),dst_format,&target->dib);
+        }
+    /* Keep the specialized indexed window fast path for fully visible draws. */
+    if (src_format==COPY_INDEX8 && dst_format==COPY_WINDOW_RGBA && !clip &&
+        dst_area.left==x && dst_area.top==y && dst_area.right==(INT64)x+w && dst_area.bottom==(INT64)y+h &&
+        src_area.left==sx && src_area.top==sy && src_area.right==(INT64)sx+sw && src_area.bottom==(INT64)sy+sh) {
+        struct indexed_copy copy={copy_scanline(&target->dib,y)+4*x,
+            copy_scanline(&samples,sy)+sx,lut,w,h,target->dib.stride,samples.stride,sw,sh};
+        DisplayIndexed(&copy);
+    } else {
+        unsigned index=0;
+        RECT piece;
+        while (next_clip_rect(clip,&index,&dst_area,&piece))
+            for (int j=piece.top;j<piece.bottom;j++) {
+                INT64 row=sy+((INT64)j-y)*sh/h;
+                if (row<src_area.top || row>=src_area.bottom) continue;
+                BYTE *in=copy_scanline(&samples,(int)row-origin_y);
+                BYTE *out=copy_scanline(&target->dib,j);
+
+                if (raw && w==sw) {
+                    INT64 l=max(piece.left,(INT64)x+src_area.left-sx);
+                    INT64 r=min(piece.right,(INT64)x+src_area.right-sx);
+                    if (l<r) __movsb(out+(int)l*dst_bytes,
+                                     in+(int)(sx+l-x-origin_x)*src_bytes,(SIZE_T)(r-l)*dst_bytes);
+                    continue;
+                }
+                for (int i=piece.left;i<piece.right;i++) {
+                    INT64 col=sx+((INT64)i-x)*sw/w;
+                    if (col<src_area.left || col>=src_area.right) continue;
+                    int sample=(int)col-origin_x;
+                    DWORD pixel=src_bytes==1 ? in[sample] : ((DWORD *)in)[sample];
+                    if (!raw) {
+                        if (src_format==COPY_INDEX8) pixel=lut[pixel];
+                        else {
+                            COLORREF color=src_format==COPY_WINDOW_RGBA ? pixel&0xffffffu
+                                : colorref_to_pixel_888(&samples,pixel);
+                            pixel=copy_rgb_to_target(color,dst_format,&target->dib);
                         }
                     }
-                if (clip) GDI_ReleaseObj(handle);
+                    if (dst_bytes==1) out[i]=(BYTE)pixel;
+                    else ((DWORD *)out)[i]=pixel;
+                }
             }
-            ok=TRUE;
-        }
-        release_dc_ptr(dc);
     }
-    GDI_ReleaseObj(obj);return ok;
+    ok=TRUE;
+done:
+    if (snapshot) free(snapshot);
+    if (clip) GDI_ReleaseObj(clip_handle);
+    return ok;
+}
+BOOL WINAPI StretchBlt(HDC dst,int x,int y,int w,int h,HDC src,int sx,int sy,int sw,int sh,DWORD rop)
+{
+    rop &= ~NOMIRRORBITMAP; /* Compact DCs are always left-to-right. */
+    if (rop==PATCOPY) return PatBlt(dst,x,y,w,h,rop);
+    if (rop!=SRCCOPY || w<=0 || h<=0 || sw<=0 || sh<=0) return FALSE;
+    DC *dst_dc=get_dc_ptr(dst);
+    if (!dst_dc) return FALSE;
+    DC *src_dc=get_dc_ptr(src);
+    BOOL ok=FALSE;
+    paint_target target,source;
+    if (src_dc && get_paint_target(dst_dc,&target)) {
+        if (get_paint_target(src_dc,&source)) {
+            ok=copy_dib(dst_dc,src_dc,&target,&source,x,y,w,h,sx,sy,sw,sh);
+            release_paint_target(&source);
+        }
+        release_paint_target(&target);
+    }
+    if (src_dc) release_dc_ptr(src_dc);
+    release_dc_ptr(dst_dc);
+    return ok;
+}
+BOOL WINAPI BitBlt(HDC dst,int x,int y,int w,int h,HDC src,int sx,int sy,DWORD rop)
+{
+    return StretchBlt(dst,x,y,w,h,src,sx,sy,w,h,rop);
 }
 HMENU DisplayMenu(HDC h) {
     DC *dc=get_dc_ptr(h); if(!dc)return NULL;
