@@ -97,6 +97,50 @@ from a higher-priority fixture-backed system path over the ordinary loader
 transport. Neither test executes the installed Windows DLLs or reads the
 Windows registry.
 
+## Explicit three-provider composition
+
+The existing diagnostic builder accepts both options together; it emits one
+Shell32 PE with #778, named #317, #903, #71 and the fixture-only retire
+export. The ordinary/default Shell stays unchanged. The PE contract tests
+compare all other named and ordinal exports and all declared imports
+against their ordinary or association-only sibling. COMCTL and Propsys
+are resolved only where their individual contracts require.
+
+```sh
+node lib/wine/shell-associations/build.js /tmp/shell-combined --storage-recent --image-lists
+node lib/wine/shell-associations/build.js /tmp/shell-associations
+node lib/wine/property-system/build.js /tmp/guest-propsys
+node lib/wine/comctl32-capsule/build.mjs /tmp/guest-comctl.dll --alpha-draw
+node lib/tests/shell-associations/check.mjs RUNTIME /tmp/shell-combined /tmp/guest-propsys/propsys.dll --combined
+CHROME=/path/to/chromium node lib/tests/shell-associations/check-browser.mjs RUNTIME /tmp/shell-combined /tmp/guest-propsys/propsys.dll /tmp/guest-comctl.dll GDI_ALPHA_PE
+node lib/tests/shell-associations/check-storage-recent.mjs RUNTIME /tmp/shell-associations /tmp/shell-combined --image-lists
+CHROME=/path/to/chromium node lib/tests/shell-associations/check-browser.mjs RUNTIME /tmp/shell-combined --storage-recent
+CHROME=/path/to/chromium node lib/wine/comctl32-capsule/check.mjs RUNTIME /tmp/guest-comctl.dll /tmp/shell-combined/shell32.dll --compact-alpha GDI_ALPHA_PE
+```
+
+Here `RUNTIME` is a matching guest test build and `GDI_ALPHA_PE` is its
+`assets/gdi32-compact-alpha-fixture.dll`, built with
+`--with-tests --with-compact-gdi-alpha-fixture`. Never supply installed or
+tripwire DLLs. The ownership probe retains the same genuine 32/16px
+borrowed pair and an explicit IImageList reference during both #778
+association-to-Propsys consumer routes in Chromium. It verifies checked
+dimensions/counts, no premature Propsys loading, borrowed destruction
+denial, live identity through the consumer sequence, and correct final
+retirement/refcount. The separate COMCTL probe draws the pair through
+ordinary ImageList_Draw into actual compact HWNDs and checks exact pixels
+of the same combined Shell PE. The #903 test runs independently against
+that same Shell with its existing opt-in sink and confirms that disabled,
+denied, child and canceled activity do not enter guest recent history.
+
+This only composes those known providers; it does not install a default
+DLL or boot native Notepad. The audited native COMDLG eager Shell imports
+still require #2000, #921, #787, #761, #77, #850 and #95; in particular the
+scalar warning precursor does not implement the #2000 native dialog and
+link policy, and #71 does not provide #77's whole icon cache behavior.
+The specific compact alpha COMCTL used here still lacks #16, #341,
+PropertySheetW, CreateToolbarEx and InitCommonControlsEx. The six-property
+Propsys subset is not proof of native metadata or every delayed import.
+
 ## Scoped date defaults: named native ordinal 317
 
 The opt-in build also exposes `SHAddDefaultPropertiesByExt(PCWSTR,IPropertyStore*)`

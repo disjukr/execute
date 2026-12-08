@@ -3,6 +3,8 @@
 #include <windows.h>
 #include <propsys.h>
 #include <shellapi.h>
+#include <commctrl.h>
+#include <commoncontrols.h>
 #include "../../wine/property-system/key-store-abi.h"
 
 __declspec(dllimport) HRESULT WINAPI AssocGetPropListForExt(LPCWSTR,REFPROPERTYKEY,REFIID,void **);
@@ -123,6 +125,54 @@ static void verify_consumer(void)
         sink->lpVtbl->Release(sink)) ExitProcess(40);
 }
 
+/* Hold a real borrowed Shell #71 pair and an independently acquired COM
+ * reference while the other capsule's association APIs run in this process.
+ * Resolve against the exact mapped peers, never a second COMCTL module. */
+static const IID image_list_id={0x46eb5926,0x582e,0x4017,{0x9f,0xdf,0xe8,0x99,0x8d,0xaa,0x09,0x50}};
+typedef BOOL (WINAPI *get_lists)(HIMAGELIST *,HIMAGELIST *);
+typedef INT (WINAPI *list_count)(HIMAGELIST);
+typedef BOOL (WINAPI *destroy_list)(HIMAGELIST);
+typedef BOOL (WINAPI *retire_lists)(void);
+struct pair_fixture {
+    get_lists lists;
+    list_count count;
+    destroy_list destroy;
+    retire_lists retire;
+    HIMAGELIST large,small;
+    IImageList *held;
+};
+static void hold_pair(struct pair_fixture *pair)
+{
+    typedef HRESULT (WINAPI *query_list)(HIMAGELIST,REFIID,void **);
+    typedef BOOL (WINAPI *list_size)(HIMAGELIST,INT *,INT *);
+    HMODULE shell=GetModuleHandleW(L"shell32.dll"),comctl=LoadLibraryW(L"comctl32.dll");
+    if (!shell || !comctl || comctl!=GetModuleHandleW(L"comctl32.dll")) ExitProcess(41);
+    pair->lists=(get_lists)GetProcAddress(shell,MAKEINTRESOURCEA(71));
+    pair->count=(list_count)GetProcAddress(comctl,"ImageList_GetImageCount");
+    pair->destroy=(destroy_list)GetProcAddress(comctl,"ImageList_Destroy");
+    pair->retire=(retire_lists)GetProcAddress(shell,"ExecuteTestRetireShellImageLists");
+    list_size size=(list_size)GetProcAddress(comctl,"ImageList_GetIconSize");
+    query_list query=(query_list)GetProcAddress(comctl,"HIMAGELIST_QueryInterface");
+    if (!pair->lists || (FARPROC)pair->lists!=GetProcAddress(shell,"Shell_GetImageLists") ||
+        !pair->count || !pair->destroy || !pair->retire || !size || !query) ExitProcess(43);
+    INT x,y;
+    if (!pair->lists(&pair->large,&pair->small) || !pair->large || !pair->small ||
+        pair->large==pair->small || pair->count(pair->large)!=2 || pair->count(pair->small)!=2 ||
+        !size(pair->large,&x,&y) || x!=32 || y!=32 || !size(pair->small,&x,&y) || x!=16 || y!=16 ||
+        pair->destroy(pair->large) || pair->destroy(pair->small) ||
+        query(pair->small,&image_list_id,(void **)&pair->held)!=S_OK ||
+        (HIMAGELIST)pair->held!=pair->small) ExitProcess(44);
+}
+static void release_pair(struct pair_fixture *pair)
+{
+    HIMAGELIST large=NULL,small=NULL;
+    if (!pair->lists(&large,&small) || large!=pair->large || small!=pair->small ||
+        !pair->retire() || pair->retire() || pair->count(large) || pair->count(small)!=2 ||
+        pair->lists(&pair->large,&pair->small) || pair->large || pair->small ||
+        pair->destroy(small) || IImageList_Release(pair->held) || pair->count(small))
+        ExitProcess(45);
+}
+
 void start(void)
 {
     LPCWSTR end=GetCommandLineW();
@@ -151,6 +201,11 @@ void start(void)
         if (!failure(L".missing",&preview,HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE))) ExitProcess(12);
         ExitProcess(42);
     }
+    struct pair_fixture pair;
+    if (mode==L'4') {
+        hold_pair(&pair);
+        if (GetModuleHandleW(L"propsys.dll")) ExitProcess(46);
+    }
     static const PROPERTYKEY *const three[]={&title,&size,&title};
     static const PROPERTYKEY *const size_only[]={&size};
     static const PROPERTYKEY *const title_only[]={&title};
@@ -165,5 +220,6 @@ void start(void)
     if (!failure(L".corrupt",&preview,HRESULT_FROM_WIN32(ERROR_INVALID_DATA))) ExitProcess(26);
     if (!failure(L".badprog",&preview,HRESULT_FROM_WIN32(ERROR_INVALID_DATA))) ExitProcess(27);
     if (!failure(L"Fixture.Parser",&preview,TYPE_E_ELEMENTNOTFOUND)) ExitProcess(28);
+    if (mode==L'4') release_pair(&pair);
     ExitProcess(42);
 }

@@ -14,12 +14,18 @@ try {
     WebAssembly.compileStreaming(fetch(new URL("process.wasm",baseURL))),
     bytes("/fixture/shell-association.exe"),bytes("/fixture/shell32.dll"),bytes("/assets/kernelbase.dll"),bytes("/fixture/propsys.dll"),
   ]);
+  const ownership=location.search==="?ownership";
+  const peers=ownership ? {
+    "comctl32.dll":await bytes("/fixture/comctl32.dll"),
+    "gdi32.dll":await bytes("/fixture/gdi32.dll"),
+    "user32.dll":await bytes("/assets/user32.dll"),
+  } : {};
   for (const hostFirst of [false,true]) {
     const log=[],fs=[],delivered=[];
     const exit=await runProcessGroup(module,{
-      [exe]:file,"shell32.dll":shell,"kernelbase.dll":kernelbase,"propsys.dll":hostFirst ? shell : propsys,
+      [exe]:file,"shell32.dll":shell,"kernelbase.dll":kernelbase,"propsys.dll":hostFirst ? shell : propsys, ...peers,
     },exe,()=>{},{
-      baseURL,commandLine:"shell-association.exe 1",
+      baseURL,commandLine:"shell-association.exe "+(ownership ? 4 : 1),
       guestRegistry:guestRegistry(scopedRegistry(log),new AbortController().signal),
       statFile(path) { fs.push(["stat",path]); },
       readFile(path) {
