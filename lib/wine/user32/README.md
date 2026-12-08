@@ -44,3 +44,20 @@ For the optional installed-Notepad comparison, apply
 before building the full USER32. It adds the Windows-only query against
 Wine's own live-window check; it does not introduce privileged bands.
 Keep an unpatched upstream build for parity comparisons.
+
+The AMD64 Win32u runtime bridge currently handles Wine's
+`NtUserCallHwnd(hwnd, NtUserCallHwnd_IsWindow)` selector only. It recognizes
+the pinned Wine PE export and syscall stub and checks the guest server's
+window registry, including stale handles. This does not enable arbitrary
+Windows syscall numbers or the other `NtUserCallHwnd` selectors.
+
+To run the dispatch regression against the actual built Wine PE in addition
+to the self-contained fixture (build the corresponding Wine NTDLL for the
+probe's additional imports):
+
+```sh
+make -C build/upstream-user32 dlls/ntdll/x86_64-windows/ntdll.dll
+EXECUTE_PINNED_WIN32U_PE=build/upstream-user32/dlls/win32u/x86_64-windows/win32u.dll \
+EXECUTE_PINNED_NTDLL_PE=build/upstream-user32/dlls/ntdll/x86_64-windows/ntdll.dll \
+  node lib/tests/check.mjs build/windows-tests
+```

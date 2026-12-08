@@ -168,8 +168,9 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         return 1;
     }
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
-    if (op==GUI_GET_WINDOW_BAND) {
+    if (op==GUI_IS_WINDOW || op==GUI_GET_WINDOW_BAND) {
         if (!current || !w || !w->thread || w->desktop!=display_desktop) return 0;
+        if (op==GUI_IS_WINDOW) return 1;
         /* This desktop creates ordinary windows only. WS_EX_TOPMOST changes
          * z-order within ZBID_DESKTOP, not the window's band. */
         result[0]=1; /* ZBID_DESKTOP */

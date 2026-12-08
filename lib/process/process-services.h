@@ -62,6 +62,7 @@ enum window_service {
     GUI_DWM_TEXT_COLOR = 35,
     GUI_DWM_BORDER_COLOR = 36,
     GUI_DWM_CORNER_PREFERENCE = 37,
-    GUI_GET_WINDOW_BAND = 38
+    GUI_GET_WINDOW_BAND = 38,
+    GUI_IS_WINDOW = 39
 };
 #endif
