@@ -2,6 +2,7 @@
 #define DECLSPEC_HOTPATCH
 #define COLOR_MAX COLOR_MENUBAR
 #include <windows.h>
+#include <limits.h>
 #include "../../process/process-services.h"
 #include "menu-port.h"
 
@@ -11,6 +12,9 @@ unsigned SurfaceOpen(LPCWSTR,int,int,LPCWSTR,HMENU,DWORD,DWORD,HWND,int,int);
 unsigned SurfaceOpen(LPCWSTR,int,int,LPCWSTR,HMENU,DWORD,DWORD,HWND,int,int);
 #endif
 unsigned RegisterDisplayClass(LPCWSTR,WNDPROC);
+#ifdef _WIN64
+unsigned RegisterDisplayClassAnsi(LPCWSTR,WNDPROC);
+#endif
 unsigned GuiRequest(HWND hwnd,unsigned op,unsigned arg,unsigned *reply);
 void SurfacePresent(HWND,void *,SIZE_T);
 __declspec(dllimport) HDC DisplayDC(HWND,int,int,HMENU);
@@ -258,9 +262,13 @@ BOOL WINAPI EnableMenuItem(HMENU m,UINT id,UINT flags) {
     return old;
 }
 
-static ATOM register_window_class(LPCWSTR name,WNDPROC proc,HICON small,HICON large)
+static ATOM register_window_class(LPCWSTR name,WNDPROC proc,HICON small,HICON large,BOOL ansi)
 {
+#ifdef _WIN64
+    ATOM atom=ansi ? RegisterDisplayClassAnsi(name,proc) : RegisterDisplayClass(name,proc);
+#else
     ATOM atom=RegisterDisplayClass(name,proc);
+#endif
     if (atom && (small || large)) {
         UINT64 a=(UINT_PTR)small,b=(UINT_PTR)large;
         unsigned fields[]={(unsigned)a,(unsigned)(a>>32),(unsigned)b,(unsigned)(b>>32)};
@@ -271,14 +279,14 @@ static ATOM register_window_class(LPCWSTR name,WNDPROC proc,HICON small,HICON la
 ATOM WINAPI RegisterClassExW(const WNDCLASSEXW *wc)
 {
     if (!wc || wc->cbSize!=sizeof(*wc) || !wc->lpfnWndProc || wc->cbClsExtra || wc->cbWndExtra) return 0;
-    return register_window_class(wc->lpszClassName,wc->lpfnWndProc,wc->hIconSm,wc->hIcon);
+    return register_window_class(wc->lpszClassName,wc->lpfnWndProc,wc->hIconSm,wc->hIcon,FALSE);
 }
 ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
 {
     WCHAR name[256];
     if (!wc || wc->cbSize!=sizeof(*wc) || !wc->lpfnWndProc || wc->cbClsExtra || wc->cbWndExtra ||
         !MultiByteToWideChar(CP_ACP,0,wc->lpszClassName,-1,name,ARRAY_SIZE(name))) return 0;
-    return register_window_class(name,wc->lpfnWndProc,wc->hIconSm,wc->hIcon);
+    return register_window_class(name,wc->lpfnWndProc,wc->hIconSm,wc->hIcon,TRUE);
 }
 static HICON resource_icon(HINSTANCE module,HRSRC group)
 {
@@ -485,8 +493,186 @@ LRESULT WINAPI DispatchMessageW(const MSG *msg)
 }
 static void handle_window_pos_changed(HWND,const WINDOWPOS *);
 #endif
+#ifdef _WIN64
+INT ReadWindowCaption(HWND,LPWSTR,INT);
+BOOL WriteWindowCaption(HWND,LPCWSTR);
+
+static BOOL is_caption_message(UINT msg)
+{
+    return msg==WM_GETTEXT || msg==WM_GETTEXTLENGTH || msg==WM_SETTEXT;
+}
+static WCHAR *caption_to_wide(LPCSTR text)
+{
+    INT size=MultiByteToWideChar(CP_ACP,0,text,-1,NULL,0);
+    if (size<=0 || size>GUEST_WINDOW_CAPTION_MAX+1) return NULL;
+    WCHAR *wide=HeapAlloc(GetProcessHeap(),0,size*sizeof(WCHAR));
+    if (wide && MultiByteToWideChar(CP_ACP,0,text,-1,wide,size)) return wide;
+    HeapFree(GetProcessHeap(),0,wide);
+    return NULL;
+}
+static char *caption_to_ansi(LPCWSTR text)
+{
+    INT size=WideCharToMultiByte(CP_ACP,0,text,-1,NULL,0,NULL,NULL);
+    if (size<=0) return NULL;
+    char *ansi=HeapAlloc(GetProcessHeap(),0,size);
+    if (ansi && WideCharToMultiByte(CP_ACP,0,text,-1,ansi,size,NULL,NULL)) return ansi;
+    HeapFree(GetProcessHeap(),0,ansi);
+    return NULL;
+}
+
+/* Only the calling GUI thread can directly call its own WndProc.
+ * Foreign processes return their caption without sending WM_GETTEXT; no
+ * synchronous cross-thread message transport exists in the compact desktop. */
+static BOOL caption_target(HWND hwnd,WNDPROC *proc,BOOL *ansi,BOOL writing)
+{
+    DWORD pid=0,tid=GetWindowThreadProcessId(hwnd,&pid);
+    if (!tid) return FALSE;
+    *proc=NULL;
+    *ansi=FALSE;
+    if (pid!=GetCurrentProcessId()) {
+        if (writing) SetLastError(ERROR_ACCESS_DENIED);
+        return !writing;
+    }
+    if (tid!=GetCurrentThreadId()) {
+        SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+        return FALSE;
+    }
+    unsigned address[4];
+    if (!GuiRequest(hwnd,GUI_GET_WNDPROC,0,address)) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    *proc=(WNDPROC)(UINT_PTR)(((UINT64)address[1]<<32)|address[0]);
+    *ansi=!!address[2];
+    return *proc!=NULL;
+}
+static INT copy_caption(HWND hwnd,WNDPROC proc,BOOL source_ansi,BOOL output_ansi,void *out,INT cap)
+{
+    if (out && cap<=0) return 0;
+    const INT maximum=source_ansi ? 4*GUEST_WINDOW_CAPTION_MAX : GUEST_WINDOW_CAPTION_MAX;
+    if (source_ansi==output_ansi) {
+        if (!out) {
+            LRESULT size=proc ? proc(hwnd,WM_GETTEXTLENGTH,0,0) : ReadWindowCaption(hwnd,NULL,0);
+            return size<0 ? 0 : size>maximum ? maximum : size;
+        }
+        if (cap>maximum+1) cap=maximum+1;
+        if (proc) return proc(hwnd,WM_GETTEXT,cap,(LPARAM)out);
+        return ReadWindowCaption(hwnd,out,cap);
+    }
+    LRESULT size=proc ? proc(hwnd,WM_GETTEXTLENGTH,0,0) : ReadWindowCaption(hwnd,NULL,0);
+    if (size<=0) return 0;
+    if (size>maximum) size=maximum;
+    const INT unit=source_ansi ? 1 : sizeof(WCHAR);
+    const INT capacity=(INT)size+1;
+    void *buffer=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,unit*capacity);
+    if (!buffer) return 0;
+    LRESULT read=proc ? proc(hwnd,WM_GETTEXT,capacity,(LPARAM)buffer)
+                      : ReadWindowCaption(hwnd,buffer,capacity);
+    INT count=0;
+    if (read>0 && read<capacity && output_ansi) {
+        /* Use the same guest ACP for sizing and copying. The standalone
+         * NTDLL fallback can be UTF-8 while KernelBase uses the guest ACP. */
+        count=WideCharToMultiByte(CP_ACP,0,buffer,read,NULL,0,NULL,NULL);
+        if (out) {
+            INT prefix=read;
+            if (count>=cap) {
+                INT lo=0,hi=read;
+                while (lo<hi) {
+                    INT mid=(lo+hi+1)/2;
+                    if (WideCharToMultiByte(CP_ACP,0,buffer,mid,NULL,0,NULL,NULL)<cap) lo=mid;
+                    else hi=mid-1;
+                }
+                prefix=lo;
+                WCHAR *wide=buffer;
+                if (prefix>0 && prefix<read && wide[prefix-1]>=0xd800 && wide[prefix-1]<=0xdbff &&
+                    wide[prefix]>=0xdc00 && wide[prefix]<=0xdfff) --prefix;
+            }
+            count=prefix ? WideCharToMultiByte(CP_ACP,0,buffer,prefix,out,cap-1,NULL,NULL) : 0;
+            ((char *)out)[count]=0;
+        }
+    } else if (read>0 && read<capacity) {
+        count=MultiByteToWideChar(CP_ACP,0,buffer,read,NULL,0);
+        if (out && count<cap) {
+            if (count) count=MultiByteToWideChar(CP_ACP,0,buffer,read,out,cap-1);
+            ((WCHAR *)out)[count]=0;
+        } else if (out) {
+            WCHAR *wide=HeapAlloc(GetProcessHeap(),0,count*sizeof(WCHAR));
+            if (!wide) count=0;
+            else {
+                count=MultiByteToWideChar(CP_ACP,0,buffer,read,wide,count);
+                if (count>=cap) count=cap-1;
+                for (INT i=0;i<count;i++) ((WCHAR *)out)[i]=wide[i];
+                HeapFree(GetProcessHeap(),0,wide);
+            }
+            ((WCHAR *)out)[count]=0;
+        }
+    }
+    HeapFree(GetProcessHeap(),0,buffer);
+    return count;
+}
+static LRESULT default_caption(HWND hwnd,UINT msg,WPARAM w,LPARAM l,BOOL ansi)
+{
+    if (msg==WM_SETTEXT) {
+        if (!ansi || !l) return WriteWindowCaption(hwnd,(LPCWSTR)l);
+        WCHAR *wide=caption_to_wide((LPCSTR)l);
+        if (!wide) return FALSE;
+        BOOL changed=WriteWindowCaption(hwnd,wide);
+        HeapFree(GetProcessHeap(),0,wide);
+        return changed;
+    }
+    if (msg==WM_GETTEXT) {
+        if (!l || !w) return 0;
+        if (ansi) *(char *)l=0;
+        else *(WCHAR *)l=0;
+        return copy_caption(hwnd,NULL,FALSE,ansi,(void *)l,w>INT_MAX ? INT_MAX : w);
+    }
+    return copy_caption(hwnd,NULL,FALSE,ansi,NULL,0);
+}
+static INT get_window_text(HWND hwnd,void *out,INT cap,BOOL ansi)
+{
+    if (!out || cap<=0) return 0;
+    if (ansi) *(char *)out=0;
+    else *(WCHAR *)out=0;
+    WNDPROC proc;
+    BOOL source_ansi;
+    if (!caption_target(hwnd,&proc,&source_ansi,FALSE)) return 0;
+    return copy_caption(hwnd,proc,source_ansi,ansi,out,cap);
+}
+static INT get_window_text_length(HWND hwnd,BOOL ansi)
+{
+    WNDPROC proc;
+    BOOL source_ansi;
+    if (!caption_target(hwnd,&proc,&source_ansi,FALSE)) return 0;
+    return copy_caption(hwnd,proc,source_ansi,ansi,NULL,0);
+}
+static BOOL set_window_text(HWND hwnd,const void *text,BOOL ansi)
+{
+    WNDPROC proc;
+    BOOL target_ansi;
+    if (!caption_target(hwnd,&proc,&target_ansi,TRUE)) return FALSE;
+    if (!text || ansi==target_ansi) return !!proc(hwnd,WM_SETTEXT,0,(LPARAM)text);
+    void *converted=target_ansi ? (void *)caption_to_ansi(text) : (void *)caption_to_wide(text);
+    if (!converted) return FALSE;
+    const BOOL written=!!proc(hwnd,WM_SETTEXT,0,(LPARAM)converted);
+    HeapFree(GetProcessHeap(),0,converted);
+    return written;
+}
+INT WINAPI GetWindowTextW(HWND hwnd,LPWSTR text,INT capacity) { return get_window_text(hwnd,text,capacity,FALSE); }
+INT WINAPI GetWindowTextA(HWND hwnd,LPSTR text,INT capacity) { return get_window_text(hwnd,text,capacity,TRUE); }
+INT WINAPI GetWindowTextLengthW(HWND hwnd) { return get_window_text_length(hwnd,FALSE); }
+INT WINAPI GetWindowTextLengthA(HWND hwnd) { return get_window_text_length(hwnd,TRUE); }
+BOOL WINAPI SetWindowTextW(HWND hwnd,LPCWSTR text) { return set_window_text(hwnd,text,FALSE); }
+BOOL WINAPI SetWindowTextA(HWND hwnd,LPCSTR text) { return set_window_text(hwnd,text,TRUE); }
+INT WINAPI InternalGetWindowText(HWND hwnd,LPWSTR text,INT capacity)
+{
+    return capacity>0 ? ReadWindowCaption(hwnd,text,capacity) : 0;
+}
+#endif
 LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
+#ifdef _WIN64
+    if (is_caption_message(msg)) return default_caption(hwnd,msg,w,l,FALSE);
+#endif
 #ifndef _WIN64
     if(msg==WM_WINDOWPOSCHANGED){handle_window_pos_changed(hwnd,(const WINDOWPOS *)l);return 0;}
 #endif
@@ -529,7 +715,13 @@ BOOL WINAPI DestroyWindow(HWND hwnd)
     return GuiRequest(hwnd,GUI_RELEASE_WINDOW,0,NULL);
 }
 
-LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l) { return DefWindowProcW(hwnd,msg,w,l); }
+LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
+{
+#ifdef _WIN64
+    if (is_caption_message(msg)) return default_caption(hwnd,msg,w,l,TRUE);
+#endif
+    return DefWindowProcW(hwnd,msg,w,l);
+}
 
 #ifndef _WIN64
 #include "../wow64/window-api.h"

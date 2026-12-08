@@ -60,7 +60,7 @@ static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
 enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_CREATE_MUTANT, NATIVE_RELEASE_MUTANT, NATIVE_OPEN_SEMAPHORE, NATIVE_CREATE_SEMAPHORE, NATIVE_RELEASE_SEMAPHORE, NATIVE_UPDATE_WNF, NATIVE_QUERY_SYSTEM_EX, NATIVE_SET_VALUE_KEY, NATIVE_QUERY_OBJECT, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
-enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_REGISTER_WINDOW_MESSAGE, WINE_GET_CLIPBOARD_FORMAT_NAME, WINE_GET_PROCESS_DPI_CONTEXT, WINE_GET_CLASS_NAME, WINE_GET_FOREGROUND_WINDOW, WINE_GET_THREAD_STATE, WINE_WIN32U_COUNT };
+enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_REGISTER_WINDOW_MESSAGE, WINE_GET_CLIPBOARD_FORMAT_NAME, WINE_GET_PROCESS_DPI_CONTEXT, WINE_GET_CLASS_NAME, WINE_GET_FOREGROUND_WINDOW, WINE_GET_THREAD_STATE, WINE_GET_WINDOW_TEXT, WINE_WIN32U_COUNT };
 static uint64_t wine_win32u_pc[WINE_WIN32U_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
@@ -697,7 +697,7 @@ static struct execution_cpu *acquire_cpu(void) {
 extern unsigned execute_x64_run(struct kw_cpu *, struct kw_x64_regs *, uint64_t *tsc_offset);
 
 __attribute__((import_module("browser"), import_name("surfaceOpen"))) int surface_open(uint64_t title,int w,int h,uint64_t cls,uint64_t menu,int width,unsigned style,unsigned ex,unsigned owner,int x,int y);
-__attribute__((import_module("browser"), import_name("registerClass"))) unsigned register_class(uint64_t name,uint64_t proc);
+__attribute__((import_module("browser"), import_name("registerClass"))) unsigned register_class(uint64_t name,uint64_t proc,unsigned ansi);
 __attribute__((import_module("browser"), import_name("guiRequest"))) unsigned gui_request(unsigned hwnd,unsigned op,unsigned arg,uint64_t reply);
 __attribute__((import_module("browser"), import_name("compositionCommit"))) unsigned composition_commit(uint64_t records,unsigned count);
 __attribute__((import_module("browser"), import_name("surfacePresent"))) void surface_present(unsigned hwnd,uint64_t pixels,uint64_t size);
@@ -1155,6 +1155,55 @@ static unsigned get_class_name_native(uint32_t hwnd,uint32_t real,uint64_t param
     return get_class_name(hwnd,name.buffer,name.maximum/2);
 }
 
+static unsigned read_window_caption(uint32_t hwnd,uint64_t output,int32_t capacity)
+{
+    if (capacity<0) return 0;
+    if (!capacity) {
+        const uint64_t scratch=(regs.gpr[4]-16)&~UINT64_C(15);
+        uint32_t words[4];
+        if (!guest_can_access(scratch,sizeof(words),WRITE|READ)) return 0;
+        if (!gui_request(hwnd,GUI_READ_WINDOW_CAPTION,0,scratch)) {
+            set_last_error(1400);
+            return 0;
+        }
+        guest_read(words,scratch,sizeof(words));
+        return words[0];
+    }
+    if (capacity>GUEST_WINDOW_CAPTION_MAX+1) capacity=GUEST_WINDOW_CAPTION_MAX+1;
+    if (!guest_can_access(output,2*capacity,WRITE)) {
+        set_last_error(998);
+        return 0;
+    }
+    unsigned result=gui_request(hwnd,GUI_READ_WINDOW_CAPTION,capacity,output);
+    if (result==0xc0000008) set_last_error(1400);
+    else if (result>GUEST_WINDOW_CAPTION_MAX) wine_set_error_status(result);
+    else return result;
+    return 0;
+}
+static unsigned write_window_caption(uint32_t hwnd,uint64_t input)
+{
+    unsigned count=0;
+    if (input) {
+        for (;count<=GUEST_WINDOW_CAPTION_MAX;count++) {
+            uint16_t chr;
+            uint64_t at=input+count*2;
+            if (at<input || !guest_can_access(at,2,READ)) {
+                set_last_error(998);
+                return 0;
+            }
+            guest_read(&chr,at,2);
+            if (!chr) break;
+        }
+        if (count>GUEST_WINDOW_CAPTION_MAX) {
+            set_last_error(87);
+            return 0;
+        }
+    }
+    const unsigned result=gui_request(hwnd,GUI_WRITE_WINDOW_CAPTION,count,input);
+    if (result==0xc0000008) set_last_error(1400);
+    else if (result) wine_set_error_status(result);
+    return !result;
+}
 static int step(int single_slice) {
     mapping_checkpoint();
     unsigned event;
@@ -1182,6 +1231,10 @@ static int step(int single_slice) {
                     unsigned present = hwnd && gui_request((uint32_t)hwnd,GUI_IS_WINDOW,0,0);
                     if (hwnd && !present) set_last_error(1400); /* ERROR_INVALID_WINDOW_HANDLE */
                     regs.gpr[0] = present;
+                    return 0;
+                }
+                if (selector==WINE_GET_WINDOW_TEXT_LENGTH_SELECTOR) {
+                    regs.gpr[0]=read_window_caption(hwnd,0,0);
                     return 0;
                 }
                 if (selector==WINE_GET_DPI_FOR_WINDOW_SELECTOR || selector==WINE_GET_WINDOW_DPI_CONTEXT_SELECTOR) {
@@ -1288,6 +1341,12 @@ static int step(int single_slice) {
                                           WINDOW_INPUT_FOCUS : WINDOW_INPUT_ACTIVE);
                     return 0;
                 }
+            }
+            if (regs.rip == wine_win32u_pc[WINE_GET_WINDOW_TEXT] &&
+                (uint32_t)regs.gpr[0]==WINE_GET_WINDOW_TEXT_SERVICE) {
+                const int32_t count=regs.gpr[8];
+                regs.gpr[0]=count>0 ? read_window_caption(regs.gpr[10],regs.gpr[2],count) : 0;
+                return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_QUERY_SYSTEM_EX]) {
                 regs.gpr[0]=query_guest_system_information_ex(regs.gpr[10],regs.gpr[2],regs.gpr[8],
@@ -1478,7 +1537,8 @@ static int step(int single_slice) {
     const char *str = (const char *)(uintptr_t)regs.gpr[1];
     unsigned service = (slot-2)/2;
     switch (service) {
-    case DISPLAY_CLASS: regs.gpr[0]=register_class(regs.gpr[1],regs.gpr[2]); break;
+    case DISPLAY_CLASS:
+    case DISPLAY_CLASS_ANSI: regs.gpr[0]=register_class(regs.gpr[1],regs.gpr[2],service==DISPLAY_CLASS_ANSI); break;
     case INIT_WOW_TEB:
         regs.tls_base[0] = regs.gpr[1];
         regs.tls_limit[0] = 0xfffff;
@@ -1494,6 +1554,8 @@ static int step(int single_slice) {
     case REGISTER_USER_ATOM: regs.gpr[0]=register_clipboard_format(regs.gpr[1]); break;
     case GET_USER_FORMAT_NAME: regs.gpr[0]=get_clipboard_format_name(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case READ_DPI: regs.gpr[0]=read_dpi(regs.gpr[1],regs.gpr[2]); break;
+    case READ_WINDOW_CAPTION: regs.gpr[0]=read_window_caption(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
+    case WRITE_WINDOW_CAPTION: regs.gpr[0]=write_window_caption(regs.gpr[1],regs.gpr[2]); break;
     case GET_USER_CLASS_NAME: regs.gpr[0]=get_class_name(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case COMPOSITION_COMMIT: regs.gpr[0]=composition_commit(regs.gpr[1],regs.gpr[2]); break;
     case SURFACE_PRESENT: surface_present(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;

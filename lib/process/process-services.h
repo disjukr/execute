@@ -100,6 +100,8 @@ enum window_service {
     GUI_DWM_EXCLUDED_FROM_PEEK = 74,
     GUI_QUERY_INPUT_WINDOW = 75,
     GUI_DWM_COMPOSITION_TIMING = 76,
+    GUI_READ_WINDOW_CAPTION = 77,
+    GUI_WRITE_WINDOW_CAPTION = 78,
     GUI_SHELL_RESTRICTED = 80
 };
 enum window_input_query {
@@ -108,7 +110,8 @@ enum window_input_query {
     WINDOW_INPUT_FOREGROUND = 2
 };
 enum {
-    GUEST_USER_ATOM_NAME_MAX = 255
+    GUEST_USER_ATOM_NAME_MAX = 255,
+    GUEST_WINDOW_CAPTION_MAX = 32767
 };
 /* A fixed 96-DPI guest frame, not the browser's CSS decorations. */
 enum {

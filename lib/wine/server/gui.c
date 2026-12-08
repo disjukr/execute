@@ -40,6 +40,7 @@ static void dispose_window(struct object *obj)
 {
     struct window *w=(struct window *)obj;
     if (w->update_region) free_region(w->update_region);
+    free(w->text);
     free_shared_object(w->shared);
 }
 static void release_display_window(struct window *w)
@@ -179,8 +180,44 @@ EXPORT("getWindowClassName") unsigned get_window_class_name(unsigned tid,user_ha
 /* Fixed request staging is safe on the single server worker. No guest address
  * is dereferenced on the server. Only the client receives its wndproc back. */
 static struct { struct class_info info; WCHAR name[MAX_ATOM_LEN]; } class_request;
+static WCHAR caption_buffer[GUEST_WINDOW_CAPTION_MAX+1];
+EXPORT("windowCaptionBuffer") WCHAR *window_caption_buffer(void) { return caption_buffer; }
+
+EXPORT("getWindowCaption") unsigned get_window_caption(unsigned tid,user_handle_t hwnd,unsigned capacity)
+{
+    current=get_ptid_entry(tid);
+    struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (!current || !w || !w->thread || w->desktop!=display_desktop) return STATUS_INVALID_HANDLE;
+    if (capacity>GUEST_WINDOW_CAPTION_MAX+1) return STATUS_INVALID_PARAMETER;
+    const unsigned length=w->text_len/sizeof(WCHAR);
+    const unsigned copied=capacity ? min(length,capacity-1) : 0;
+    if (capacity) {
+        if (copied) memcpy(caption_buffer,w->text,copied*sizeof(WCHAR));
+        caption_buffer[copied]=0;
+    }
+    result[0]=capacity ? copied : length;
+    return STATUS_SUCCESS;
+}
+
+EXPORT("setWindowCaption") unsigned set_window_caption(unsigned tid,user_handle_t hwnd,unsigned length)
+{
+    current=get_ptid_entry(tid);
+    struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (!current || !w || !w->thread || w->desktop!=display_desktop) return STATUS_INVALID_HANDLE;
+    if (w->thread!=current) return STATUS_ACCESS_DENIED;
+    if (length>GUEST_WINDOW_CAPTION_MAX) return STATUS_INVALID_PARAMETER;
+    void *saved_data=current->req_data;
+    const unsigned saved_size=current->req.request_header.request_size;
+    current->req_data=caption_buffer;
+    current->req.request_header.request_size=length*sizeof(WCHAR);
+    clear_error();
+    req_set_window_text(&(struct set_window_text_request){.handle=hwnd},NULL);
+    current->req_data=saved_data;
+    current->req.request_header.request_size=saved_size;
+    return get_error();
+}
 EXPORT("classNameBuffer") WCHAR *class_name_buffer(void) { return class_request.name; }
-EXPORT("registerClass") unsigned register_class(unsigned tid,unsigned length,client_ptr_t proc)
+EXPORT("registerClass") unsigned register_class(unsigned tid,unsigned length,client_ptr_t proc,unsigned ansi)
 {
     current=get_ptid_entry(tid);
     if (!current || !proc || !length || length>MAX_ATOM_LEN) return 0;
@@ -189,7 +226,7 @@ EXPORT("registerClass") unsigned register_class(unsigned tid,unsigned length,cli
     current->req_data=&class_request;
     current->req.request_header.request_size=sizeof(class_request.info)+length*sizeof(WCHAR);
     clear_error();
-    req_create_class(&(struct create_class_request){0},&reply);
+    req_create_class(&(struct create_class_request){.ansi=!!ansi},&reply);
     current->req_data=NULL;
     current->req.request_header.request_size=0;
     return reply.atom;
@@ -368,6 +405,10 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         return 1;
     }
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (op==GUI_READ_WINDOW_CAPTION) {
+        result[0]=result[1]=result[2]=result[3]=0;
+        return arg==0 && !get_window_caption(tid,hwnd,0);
+    }
     if (op==GUI_QUERY_WINDOW_DPI) {
         result[0]=result[1]=result[2]=result[3]=0;
         if (!current || !w || !w->thread || w->desktop!=display_desktop) return 0;
@@ -589,6 +630,8 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     case GUI_GET_WNDPROC:
         result[0]=(unsigned)w->shared->info.wndproc;
         result[1]=(unsigned)(w->shared->info.wndproc>>32);
+        result[2]=w->shared->ansi;
+        result[3]=0;
         return 1;
     case GUI_ACTIVATE:
     case GUI_HOST_ACTIVATE:

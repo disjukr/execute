@@ -40,6 +40,17 @@ try {
     }));
   }
   if (name === 'threads.exe') files['support.dll'] = new Uint8Array(await (await fetch('support.dll')).arrayBuffer());
+  if (name === 'window-identity-compact.exe') {
+    window.captionChanges = [];
+    const setAttribute = HTMLCanvasElement.prototype.setAttribute;
+    HTMLCanvasElement.prototype.setAttribute = function(name, value) {
+      if (name === 'aria-label') {
+        const title = this.closest('.execute-window')?.querySelector('.execute-title');
+        if (title) window.captionChanges.push([title.textContent, String(value)]);
+      }
+      return setAttribute.call(this, name, value);
+    };
+  }
   if (name === 'dwm-browser.exe') {
     const animate = Element.prototype.animate;
     window.dwmMotions = [];

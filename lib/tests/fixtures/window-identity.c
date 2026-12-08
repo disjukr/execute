@@ -7,6 +7,9 @@ __declspec(dllimport) ULONG WINAPI NtUserGetProcessDpiAwarenessContext(HANDLE);
 __declspec(dllimport) INT WINAPI NtUserGetClassName(HWND,BOOL,void *);
 __declspec(dllimport) HWND WINAPI NtUserGetForegroundWindow(void);
 __declspec(dllimport) ULONG_PTR WINAPI NtUserGetThreadState(UINT);
+__declspec(dllimport) INT WINAPI NtUserInternalGetWindowText(HWND,WCHAR *,INT);
+#define INTERNAL_TITLE NtUserInternalGetWindowText
+#define TITLE_LENGTH(h) ((INT)NtUserCallHwnd(h,WINE_GET_WINDOW_TEXT_LENGTH_SELECTOR))
 #define ACTIVE() ((HWND)NtUserGetThreadState(WINE_THREAD_STATE_ACTIVE_WINDOW))
 #define FOCUS() ((HWND)NtUserGetThreadState(WINE_THREAD_STATE_FOCUS_WINDOW))
 #define FOREGROUND NtUserGetForegroundWindow
@@ -27,6 +30,9 @@ static INT class_name(HWND hwnd,WCHAR *buffer,UINT count)
 #define VISIBLE(h) ((BOOL)NtUserCallHwnd(h,WINE_IS_WINDOW_VISIBLE_SELECTOR))
 #define ENABLED(h) ((BOOL)NtUserCallHwnd(h,WINE_IS_WINDOW_ENABLED_SELECTOR))
 #else
+__declspec(dllimport) INT WINAPI InternalGetWindowText(HWND,WCHAR *,INT);
+#define INTERNAL_TITLE InternalGetWindowText
+#define TITLE_LENGTH GetWindowTextLengthW
 #define ACTIVE GetActiveWindow
 #define FOCUS GetFocus
 #define FOREGROUND GetForegroundWindow
@@ -133,6 +139,18 @@ static void with_server_windows(WCHAR *cmd)
     check_class(owner,L"QueryWindow",11);
     check_class(child,L"QueryWindow",11);
     check_class(foreign,L"qUERYwINDOW",11);
+    WCHAR text[30]={0};
+    if (INTERNAL_TITLE(foreign,text,30)!=11 || !same_name(text,L"Foreign \x00e9 \x4e2d") ||
+        TITLE_LENGTH(foreign)!=11)
+        ExitProcess(34);
+    text[5]='!';
+    if (INTERNAL_TITLE(foreign,text,5)!=4 || !same_name(text,L"Fore") || text[5]!='!')
+        ExitProcess(35);
+#ifndef TEST_WINE_WIN32U
+    if (GetWindowTextW(foreign,text,30)!=11 || !same_name(text,L"Foreign \x00e9 \x4e2d") ||
+        SetWindowTextW(foreign,L"Rejected") || GetLastError()!=ERROR_ACCESS_DENIED ||
+        INTERNAL_TITLE(foreign,text,30)!=11 || !same_name(text,L"Foreign \x00e9 \x4e2d")) ExitProcess(36);
+#endif
     WCHAR class_out[16]={L'!',L'!'};
     if (CLASS_NAME(stale,class_out,16) || GetLastError()!=ERROR_INVALID_WINDOW_HANDLE ||
         class_out[0]!=L'!' || CLASS_NAME(owner,class_out,1) ||
@@ -151,6 +169,50 @@ static void with_server_windows(WCHAR *cmd)
         WINDOW_CONTEXT(NULL) || GetLastError()!=ERROR_INVALID_WINDOW_HANDLE)
         ExitProcess(20);
 }
+#ifndef TEST_WINE_WIN32U
+static BOOL filter_caption;
+static unsigned sets;
+static LRESULT CALLBACK ansi_wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
+{
+    return DefWindowProcA(hwnd,msg,w,l);
+}
+static void check_message_caption(HWND hwnd)
+{
+    const WCHAR updated[]=L"Changed \x00e9";
+    WCHAR out[32]={0};
+    char narrow[32]={0}, encoded[32]={0};
+    const INT encoded_count=WideCharToMultiByte(CP_ACP,0,updated,9,encoded,32,NULL,NULL);
+    if (encoded_count<=0) ExitProcess(38);
+    if (GetWindowTextW(hwnd,out,32)!=21 || !same_name(out,L"WindowIdentityFixture")) ExitProcess(37);
+    if (!SetWindowTextW(hwnd,updated)) ExitProcess(48);
+    if (sets!=1) ExitProcess(49);
+    if (GetWindowTextW(hwnd,out,32)!=9 || !same_name(out,updated)) ExitProcess(50);
+    if (GetWindowTextLengthW(hwnd)!=9) ExitProcess(51);
+    if (GetWindowTextLengthA(hwnd)!=encoded_count) ExitProcess(52);
+    if (GetWindowTextA(hwnd,narrow,32)!=encoded_count || narrow[encoded_count]) ExitProcess(53);
+    for (INT i=0;i<encoded_count;i++) if (narrow[i]!=encoded[i]) ExitProcess(54);
+    narrow[5]='!';
+    if (GetWindowTextA(hwnd,narrow,5)!=4 || narrow[0]!='C' || narrow[3]!='n' || narrow[4] || narrow[5]!='!')
+        ExitProcess(39);
+    filter_caption=TRUE;
+    if (GetWindowTextW(hwnd,out,32)!=1 || out[0]!='X' || out[1] ||
+        GetWindowTextLengthW(hwnd)!=1 || GetWindowTextA(hwnd,narrow,32)!=1 || narrow[0]!='X' || narrow[1] ||
+        INTERNAL_TITLE(hwnd,out,32)!=9 || !same_name(out,updated)) ExitProcess(40);
+    if (SetWindowTextA(hwnd,"refuse") || sets!=1 || INTERNAL_TITLE(hwnd,out,32)!=9) ExitProcess(41);
+    filter_caption=FALSE;
+    if (!SetWindowTextA(hwnd,"TitleA") || GetWindowTextW(hwnd,out,32)!=6 || !same_name(out,L"TitleA"))
+        ExitProcess(43);
+    if (!SetWindowTextW(hwnd,NULL) || GetWindowTextLengthW(hwnd) ||
+        GetWindowTextW(hwnd,out,32) || out[0]) ExitProcess(44);
+    WNDCLASSA cls={.lpszClassName="AnsiCaptionClass",.lpfnWndProc=ansi_wndproc};
+    if (!RegisterClassA(&cls)) ExitProcess(45);
+    HWND win=CreateWindowExW(0,L"AnsiCaptionClass",L"Ansi caption",WS_POPUP,0,0,32,32,NULL,NULL,NULL,NULL);
+    if (!win || GetWindowTextW(win,out,32)!=12 || !same_name(out,L"Ansi caption") ||
+        !SetWindowTextW(win,L"Field") || GetWindowTextA(win,narrow,32)!=5 || narrow[4]!='d' ||
+        GetWindowTextLengthA(win)!=5 || GetWindowTextLengthW(win)!=5) ExitProcess(46);
+    if (!DestroyWindow(win)) ExitProcess(47);
+}
+#endif
 static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
     if (msg==WM_NCCREATE) {
@@ -158,7 +220,23 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
         if (THREAD(hwnd,&pid)!=GetCurrentThreadId() || pid!=GetCurrentProcessId()) ExitProcess(11);
         return TRUE;
     }
+#ifndef TEST_WINE_WIN32U
+    if (msg==WM_SETTEXT) {
+        if (l && same_name((const WCHAR *)l,L"refuse")) return FALSE;
+        sets++;
+    }
+    if (filter_caption) {
+        if (msg==WM_GETTEXTLENGTH) return 1;
+        if (msg==WM_GETTEXT && w>=2) {
+            WCHAR *text=(WCHAR *)l;
+            text[0]='X'; text[1]=0;
+            return 1;
+        }
+    }
+    return DefWindowProcW(hwnd,msg,w,l);
+#else
     return 0;
+#endif
 }
 void start(void)
 {
@@ -207,6 +285,9 @@ void start(void)
     check_dpi(owner);
     if (ACTIVE()!=owner || FOCUS()!=owner || FOREGROUND()!=owner) ExitProcess(33);
     check_class(owner,L"WindowIdentityFixture",21);
+#ifndef TEST_WINE_WIN32U
+    check_message_caption(owner);
+#endif
     if (!DestroyWindow(popup) || WINDOW(owner,GW_ENABLEDPOPUP)) ExitProcess(15);
     DWORD pid=456;
     if (THREAD(popup,&pid) || pid!=456 || GetLastError()!=ERROR_INVALID_WINDOW_HANDLE) ExitProcess(16);

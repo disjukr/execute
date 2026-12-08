@@ -136,3 +136,13 @@ Wine foreground and focus/active thread-state services read actual Wine guest
 input state. Foreground is the desktop's foreground input queue, not the
 calling thread's active or focused HWND; no host window state is queried.
 Other `NtUserGetThreadState` selectors and input setters are not added here.
+
+Compact AMD64 caption APIs retain UTF-16 text on the real guest Wine window
+object. Same-thread Get/SetWindowText dispatch the text messages through the
+guest WndProc; its registered A/W encoding determines how the call is
+marshalled. Foreign-process getters read the retained caption rather than
+sending messages to the foreign WndProc. Writes are confined to the owning
+GUI thread, and same-process cross-thread message delivery is not yet
+available. Wine's pinned InternalGetWindowText and GetWindowTextLength
+selectors read this same retained guest caption without callbacks. Only the
+browser-rendered guest caption is updated; the host OS/title is not touched.
