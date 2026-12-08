@@ -3,10 +3,10 @@
 #include <initguid.h>
 #include <propsys.h>
 #include <propkey.h>
+#include "../../wine/property-system/key-store-abi.h"
 
 static const IID unknown_id={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
-/* Undocumented interface observed at native COMDLG32 Shell32 ordinal #778. */
-static const IID private_iid={0x75bd59aa,0xf23b,0x4963,{0xab,0xa4,0x0b,0x35,0x57,0x52,0xa9,0x1b}};
+static const IID unrelated_iid={0x0c9abe01,1,2,{3,4,5,6,7,8,9,10}};
 static WCHAR large[1088];
 
 static BOOL equal(const void *a,const void *b,SIZE_T size)
@@ -44,9 +44,22 @@ void start(void)
         IPropertyDescriptionList_GetCount(list,NULL)!=E_POINTER ||
         IPropertyDescriptionList_QueryInterface(list,&unknown_id,&other)!=S_OK || other!=list ||
         IPropertyDescriptionList_Release((IPropertyDescriptionList *)other)!=1) ExitProcess(2);
+    ExecutePropertyKeyStore *store=NULL;
     other=(void *)1;
-    if (IPropertyDescriptionList_QueryInterface(list,&private_iid,&other)!=E_NOINTERFACE || other ||
-        IPropertyDescriptionList_QueryInterface(list,&private_iid,NULL)!=E_POINTER) ExitProcess(3);
+    if (IPropertyDescriptionList_QueryInterface(list,&execute_key_store_iid,(void **)&store)!=S_OK ||
+        !store || (void *)store==(void *)list ||
+        IPropertyDescriptionList_QueryInterface(list,&execute_key_store_iid,NULL)!=E_POINTER) ExitProcess(3);
+    if (store->lpVtbl->QueryInterface(store,&unknown_id,&other)!=S_OK ||
+        other!=(void *)list || IUnknown_Release((IUnknown *)other)!=2) ExitProcess(47);
+    if (store->lpVtbl->QueryInterface(store,&IID_IPropertyDescriptionList,&other)!=S_OK ||
+        other!=(void *)list || IPropertyDescriptionList_Release((IPropertyDescriptionList *)other)!=2)
+        ExitProcess(48);
+    if (store->lpVtbl->QueryInterface(store,&execute_key_store_iid,&other)!=S_OK || other!=(void *)store ||
+        store->lpVtbl->Release((ExecutePropertyKeyStore *)other)!=2) ExitProcess(49);
+    other=(void *)1;
+    if (store->lpVtbl->QueryInterface(store,&unrelated_iid,&other)!=E_NOINTERFACE || other ||
+        store->lpVtbl->QueryInterface(store,&unknown_id,NULL)!=E_POINTER ||
+        store->lpVtbl->AddRef(store)!=3 || store->lpVtbl->Release(store)!=2) ExitProcess(50);
     other=(void *)1;
     if (IPropertyDescriptionList_GetAt(list,7,&IID_IPropertyDescription,&other)!=E_INVALIDARG || other)
         ExitProcess(4);
@@ -63,8 +76,21 @@ void start(void)
           PDVF_SHOWINSECONDARYLIST|PDVF_RIGHTALIGN,
         PDVF_SHOWINPRIMARYLIST|PDVF_SHOWINSECONDARYLIST|PDVF_HIDELABEL|PDVF_FILLAREA,
         PDVF_SHOWINSECONDARYLIST|PDVF_CENTERALIGN,PDVF_DEFAULT,PDVF_DEFAULT,PDVF_DEFAULT};
+    INT key_count=0;
+    if (store->lpVtbl->GetKeyCount(store,&key_count)!=S_OK || key_count!=(INT)count ||
+        store->lpVtbl->GetKeyCount(store,NULL)!=E_POINTER) ExitProcess(51);
+    PROPERTYKEY unused_key=PKEY_Title;
+    if (store->lpVtbl->GetKeyAt(store,-1,&unused_key)!=E_INVALIDARG ||
+        store->lpVtbl->GetKeyAt(store,key_count,&unused_key)!=E_INVALIDARG ||
+        !equal(&unused_key,&PKEY_Title,sizeof(unused_key)) ||
+        store->lpVtbl->GetKeyAt(store,0,NULL)!=E_POINTER) ExitProcess(52);
+    if (store->lpVtbl->AppendKey(store,&PKEY_Title)!=E_NOTIMPL ||
+        store->lpVtbl->DeleteKey(store,0)!=E_NOTIMPL ||
+        store->lpVtbl->IsKeyInStore(store,&PKEY_Title)!=E_NOTIMPL ||
+        store->lpVtbl->RemoveKey(store,&PKEY_Title)!=E_NOTIMPL) ExitProcess(53);
     for (UINT i=0;i<count;++i) {
         PROPERTYKEY key;
+        if (store->lpVtbl->GetKeyAt(store,i,&key)!=S_OK || !equal(&key,keys[i],sizeof(key))) ExitProcess(54);
         VARTYPE type;
         PROPDESC_VIEW_FLAGS view;
         if (IPropertyDescriptionList_GetAt(list,i,&IID_IPropertyDescription,(void **)&desc)!=S_OK ||
@@ -76,7 +102,10 @@ void start(void)
     if (IPropertyDescriptionList_GetAt(list,1,&unknown_id,&other)!=S_OK ||
         IUnknown_QueryInterface((IUnknown *)other,&IID_IPropertyDescription,(void **)&desc)!=S_OK ||
         other!=desc || IUnknown_Release((IUnknown *)other)!=1 ||
-        IPropertyDescriptionList_Release(list)!=0) ExitProcess(17);
+        IPropertyDescriptionList_Release(list)!=1) ExitProcess(17);
+    if (store->lpVtbl->GetKeyCount(store,&key_count)!=S_OK || key_count!=7 ||
+        store->lpVtbl->GetKeyAt(store,1,&unused_key)!=S_OK || !equal(&unused_key,&PKEY_Size,sizeof(unused_key)) ||
+        store->lpVtbl->Release(store)!=0) ExitProcess(55);
     PROPERTYKEY held;
     WCHAR *name=(WCHAR *)1;
     if (IPropertyDescription_GetPropertyKey(desc,&held)!=S_OK || !equal(&held,&PKEY_Size,sizeof(held)) ||
@@ -107,7 +136,7 @@ void start(void)
         &IID_IPropertyDescriptionList,NULL)!=E_INVALIDARG) ExitProcess(25);
     rejects(NULL,&IID_IPropertyDescriptionList,E_INVALIDARG,26);
     rejects(L"prop:System.Title",NULL,E_INVALIDARG,27);
-    rejects(L"prop:System.Title",&private_iid,E_NOINTERFACE,28);
+    rejects(L"prop:System.Title",&unrelated_iid,E_NOINTERFACE,28);
     rejects(L"prop:System.Title",&IID_IPropertyDescription,E_NOINTERFACE,29);
     rejects(L"System.Title",&IID_IPropertyDescriptionList,E_INVALIDARG,30);
     rejects(L"prop:",&IID_IPropertyDescriptionList,E_INVALIDARG,31);
@@ -130,5 +159,14 @@ void start(void)
     rejects(large,&IID_IPropertyDescriptionList,HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW),43);
     if (PSGetPropertyDescriptionListFromString(L"pRoP:System.Size",&unknown_id,&other)!=S_OK ||
         IUnknown_Release((IUnknown *)other)!=0) ExitProcess(44);
+    if (PSGetPropertyDescriptionListFromString(L"prop:System.Title;System.Title;System.Size",
+        &execute_key_store_iid,(void **)&store)!=S_OK || !store ||
+        store->lpVtbl->GetKeyCount(store,&key_count)!=S_OK || key_count!=3 ||
+        store->lpVtbl->GetKeyAt(store,1,&unused_key)!=S_OK || !equal(&unused_key,&PKEY_Title,sizeof(unused_key)))
+        ExitProcess(56);
+    if (store->lpVtbl->QueryInterface(store,&IID_IPropertyDescriptionList,(void **)&list)!=S_OK ||
+        store->lpVtbl->Release(store)!=1 ||
+        IPropertyDescriptionList_GetCount(list,&count)!=S_OK || count!=3 ||
+        IPropertyDescriptionList_Release(list)!=0) ExitProcess(57);
     ExitProcess(42);
 }

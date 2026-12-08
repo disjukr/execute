@@ -8,6 +8,7 @@
 #include <initguid.h>
 #include <propsys.h>
 #include <propkey.h>
+#include "key-store-abi.h"
 
 static const IID unknown_id={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 
@@ -32,6 +33,7 @@ struct property_entry {
 };
 struct description_list {
     IPropertyDescriptionList iface;
+    ExecutePropertyKeyStore key_store;
     LONG refs;
     UINT count;
     struct property_entry entries[];
@@ -50,30 +52,82 @@ static BOOL equal_iid(REFIID a,REFIID b)
     return TRUE;
 }
 
-static HRESULT WINAPI list_query(IPropertyDescriptionList *iface,REFIID iid,void **out)
+static ULONG list_retain(struct description_list *obj)
+{
+    return InterlockedIncrement(&obj->refs);
+}
+
+static ULONG list_release(struct description_list *obj)
+{
+    ULONG refs=InterlockedDecrement(&obj->refs);
+    if (!refs) HeapFree(GetProcessHeap(),0,obj);
+    return refs;
+}
+
+static HRESULT list_query_interface(struct description_list *obj,REFIID iid,void **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
-    if (!equal_iid(iid,&IID_IPropertyDescriptionList) && !equal_iid(iid,&unknown_id))
-        return E_NOINTERFACE;
-    IPropertyDescriptionList_AddRef(iface);
-    *out=iface;
+    if (equal_iid(iid,&IID_IPropertyDescriptionList) || equal_iid(iid,&unknown_id))
+        *out=&obj->iface; /* Canonical IUnknown regardless of the source interface. */
+    else if (equal_iid(iid,&execute_key_store_iid))
+        *out=&obj->key_store;
+    else return E_NOINTERFACE;
+    list_retain(obj);
     return S_OK;
 }
+
+static HRESULT WINAPI list_query(IPropertyDescriptionList *iface,REFIID iid,void **out)
+{ return list_query_interface((struct description_list *)iface,iid,out); }
 static ULONG WINAPI list_add(IPropertyDescriptionList *iface)
-{ return InterlockedIncrement(&((struct description_list *)iface)->refs); }
+{ return list_retain((struct description_list *)iface); }
 static ULONG WINAPI list_drop(IPropertyDescriptionList *iface)
-{
-    ULONG refs=InterlockedDecrement(&((struct description_list *)iface)->refs);
-    if (!refs) HeapFree(GetProcessHeap(),0,iface);
-    return refs;
-}
+{ return list_release((struct description_list *)iface); }
 static HRESULT WINAPI list_count(IPropertyDescriptionList *iface,UINT *out)
 {
     if (!out) return E_POINTER;
     *out=((struct description_list *)iface)->count;
     return S_OK;
 }
+
+static struct description_list *list_from_key_store(ExecutePropertyKeyStore *iface)
+{ return CONTAINING_RECORD(iface,struct description_list,key_store); }
+static HRESULT WINAPI key_store_query(ExecutePropertyKeyStore *iface,REFIID iid,void **out)
+{ return list_query_interface(list_from_key_store(iface),iid,out); }
+static ULONG WINAPI key_store_add(ExecutePropertyKeyStore *iface)
+{ return list_retain(list_from_key_store(iface)); }
+static ULONG WINAPI key_store_drop(ExecutePropertyKeyStore *iface)
+{ return list_release(list_from_key_store(iface)); }
+static HRESULT WINAPI key_store_count(ExecutePropertyKeyStore *iface,INT *out)
+{
+    if (!out) return E_POINTER;
+    *out=(INT)list_from_key_store(iface)->count;
+    return S_OK;
+}
+static HRESULT WINAPI key_store_at(ExecutePropertyKeyStore *iface,INT index,PROPERTYKEY *out)
+{
+    if (!out) return E_POINTER;
+    struct description_list *list=list_from_key_store(iface);
+    if (index<0 || (UINT)index>=list->count) return E_INVALIDARG;
+    *out=*list->entries[index].property->key;
+    return S_OK;
+}
+/* Only the ordered read/copy behavior is implemented. The SDK projection
+ * establishes the additional slots but not mutation/duplicate or
+ * membership HRESULT semantics on a parsed property list. */
+static HRESULT WINAPI key_store_append(ExecutePropertyKeyStore *iface,const PROPERTYKEY *key)
+{ return E_NOTIMPL; }
+static HRESULT WINAPI key_store_delete(ExecutePropertyKeyStore *iface,INT index)
+{ return E_NOTIMPL; }
+static HRESULT WINAPI key_store_contains(ExecutePropertyKeyStore *iface,const PROPERTYKEY *key)
+{ return E_NOTIMPL; }
+static HRESULT WINAPI key_store_remove(ExecutePropertyKeyStore *iface,const PROPERTYKEY *key)
+{ return E_NOTIMPL; }
+
+static const ExecutePropertyKeyStoreVtbl key_store_vtbl={
+    key_store_query,key_store_add,key_store_drop,key_store_count,key_store_at,
+    key_store_append,key_store_delete,key_store_contains,key_store_remove
+};
 
 static HRESULT WINAPI description_query(IPropertyDescription *iface,REFIID iid,void **out)
 {
@@ -264,8 +318,8 @@ HRESULT WINAPI PSGetPropertyDescriptionListFromString(LPCWSTR text,REFIID iid,vo
     if (!out) return E_INVALIDARG;
     *out=NULL;
     if (!text || !iid) return E_INVALIDARG;
-    if (!equal_iid(iid,&IID_IPropertyDescriptionList) && !equal_iid(iid,&unknown_id))
-        return E_NOINTERFACE;
+    if (!equal_iid(iid,&IID_IPropertyDescriptionList) && !equal_iid(iid,&unknown_id) &&
+        !equal_iid(iid,&execute_key_store_iid)) return E_NOINTERFACE;
     if ((text[0]!=L'p' && text[0]!=L'P') || (text[1]!=L'r' && text[1]!=L'R') ||
         (text[2]!=L'o' && text[2]!=L'O') || (text[3]!=L'p' && text[3]!=L'P') ||
         text[4]!=L':' || !text[5]) return E_INVALIDARG;
@@ -281,9 +335,10 @@ HRESULT WINAPI PSGetPropertyDescriptionListFromString(LPCWSTR text,REFIID iid,vo
         offsetof(struct description_list,entries)+(SIZE_T)count*sizeof(list->entries[0]));
     if (!list) return E_OUTOFMEMORY;
     list->iface.lpVtbl=&list_vtbl;
+    list->key_store.lpVtbl=&key_store_vtbl;
     list->refs=1;
     list->count=count;
     for (UINT i=0;i<count;++i) list->entries[i]=entries[i];
-    *out=&list->iface;
+    *out=equal_iid(iid,&execute_key_store_iid) ? (void *)&list->key_store : (void *)&list->iface;
     return S_OK;
 }

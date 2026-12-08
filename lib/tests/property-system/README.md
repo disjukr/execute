@@ -24,15 +24,27 @@ directives are explicitly unsupported, rather than silently discarded. This
 capsule accepts up to 64 descriptions and 64 UTF-16 code units per canonical
 name. Unsupported canonical names fail the whole call.
 
-COM list and description objects implement their public type and IUnknown,
-with typed, reference-counted GetAt results. A description provides property
-key, canonical name, VARTYPE and view flags. Localized labels, property
-values, handlers, extra description interfaces, class activation and private
-interfaces are not implemented. The private IID requested by native
-COMDLG32 through Shell32 ordinal 778 is **not** treated as the public list
-IID. This is only a prerequisite, not a fix for that native loading path.
+The list supports both public IPropertyDescriptionList
+(1f9fc1d0-c39b-4b26-817f-011967d3440e) and SDK IPropertyKeyStore
+(75bd59aa-f23b-4963-aba4-0b355752a91b) without treating them as the same
+vtable. The two interfaces share a reference count and canonical IUnknown.
+IPropertyDescriptionList GetAt returns a retained typed description;
+IPropertyKeyStore GetKeyAt instead copies a PROPERTYKEY to caller storage.
+Count/index reads preserve order and repeated entries. A null destination
+is E_POINTER; out-of-range key indexes are E_INVALIDARG and do not change
+the destination. IPropertyKeyStore mutation and membership slots explicitly
+return E_NOTIMPL in this read-only capsule; their behavior on the native
+parsed-list object is not claimed.
+
+A description provides property key, canonical name, VARTYPE and view flags.
+Canonical string results still need the caller's loaded guest COM task
+allocator. Localized labels, property values, handlers, extra description
+interfaces and class activation are not implemented. The native COMDLG32
+consumer of Shell32 ordinal 778 has been seen to use count and index reads on
+the returned IPropertyKeyStore, but this capsule does not export the ordinal,
+resolve file associations or prove the full dialog route.
 
 References: [property-list grammar](https://learn.microsoft.com/en-us/windows/win32/api/propsys/nf-propsys-ipropertysystem-getpropertydescriptionlistfromstring),
 [public collection contract](https://learn.microsoft.com/en-us/windows/win32/api/propsys/nf-propsys-ipropertydescriptionlist-getat),
-and the pinned Wine SDK propkey/propsys
-declarations. No native Windows property function was invoked in these tests.
+[SDK IPropertyKeyStore projection](https://microsoft.github.io/windows-docs-rs/doc/windows/Win32/UI/Shell/struct.IPropertyKeyStore.html),
+and the pinned Wine SDK propkey/propsys declarations. No native Windows property function was invoked in these tests.
