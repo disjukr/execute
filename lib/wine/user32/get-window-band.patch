@@ -17,8 +17,8 @@ index bcf88ee..bb6a74c 100644
 +++ b/dlls/user32/win.c
 @@ -1185,6 +1185,23 @@ BOOL WINAPI IsWindow( HWND hwnd )
  }
- 
- 
+
+
 +/* Execute's ordinary guest windows occupy ZBID_DESKTOP. */
 +BOOL WINAPI GetWindowBand( HWND hwnd, DWORD *band )
 +{
