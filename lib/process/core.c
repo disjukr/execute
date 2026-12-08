@@ -60,7 +60,7 @@ static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
 enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_CREATE_MUTANT, NATIVE_RELEASE_MUTANT, NATIVE_OPEN_SEMAPHORE, NATIVE_CREATE_SEMAPHORE, NATIVE_RELEASE_SEMAPHORE, NATIVE_UPDATE_WNF, NATIVE_QUERY_SYSTEM_EX, NATIVE_SET_VALUE_KEY, NATIVE_QUERY_OBJECT, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
-enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_WIN32U_COUNT };
+enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_REGISTER_WINDOW_MESSAGE, WINE_GET_CLIPBOARD_FORMAT_NAME, WINE_WIN32U_COUNT };
 static uint64_t wine_win32u_pc[WINE_WIN32U_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
@@ -977,6 +977,109 @@ static uint32_t window_geometry(uint32_t hwnd,unsigned operation,uint64_t param,
     return 1;
 }
 
+static unsigned register_user_atom(uint64_t addr,unsigned chars)
+{
+    uint16_t name[GUEST_USER_ATOM_NAME_MAX];
+    if (!chars || chars>GUEST_USER_ATOM_NAME_MAX) {
+        set_last_error(87); /* ERROR_INVALID_PARAMETER */
+        return 0;
+    }
+    if (!guest_can_access(addr,chars*2,READ)) {
+        set_last_error(998); /* ERROR_NOACCESS */
+        return 0;
+    }
+    guest_read(name,addr,chars*2);
+    for (unsigned i=0;i<chars;++i) {
+        if (!name[i]) {
+            set_last_error(87);
+            return 0;
+        }
+    }
+
+    /* Wine recognizes #decimal integral atoms without consuming a slot. */
+    if (name[0]=='#' && chars>1) {
+        unsigned i=1, value=0;
+        while (i<chars && name[i]>='0' && name[i]<='9') {
+            if (value<0xc000) value=value*10+name[i]-'0';
+            ++i;
+        }
+        if (i==chars) {
+            if (value && value<0xc000) return value;
+            set_last_error(87);
+            return 0;
+        }
+    }
+    unsigned result=gui_request(0,GUI_REGISTER_USER_ATOM,chars,addr);
+    if (result>0xffff) {
+        wine_set_error_status(result);
+        return 0;
+    }
+    return result;
+}
+
+static unsigned register_clipboard_format(uint64_t addr)
+{
+    if (!addr) {
+        set_last_error(87);
+        return 0;
+    }
+    for (unsigned chars=0;chars<=GUEST_USER_ATOM_NAME_MAX;++chars) {
+        uint16_t ch;
+        uint64_t p=addr+2*chars;
+        if (p<addr || !guest_can_access(p,2,READ)) {
+            set_last_error(998);
+            return 0;
+        }
+        guest_read(&ch,p,sizeof(ch));
+        if (!ch) return register_user_atom(addr,chars);
+    }
+    set_last_error(87);
+    return 0;
+}
+
+static unsigned register_window_message(uint64_t param)
+{
+    struct { uint16_t length,maximum; uint32_t padding; uint64_t buffer; } name;
+    if (!param || !guest_can_access(param,sizeof(name),READ)) {
+        set_last_error(param ? 998 : 87);
+        return 0;
+    }
+    guest_read(&name,param,sizeof(name));
+    if ((name.length&1) || name.length>name.maximum) {
+        set_last_error(87);
+        return 0;
+    }
+    if (name.buffer<0x10000) {
+        if (name.buffer && name.buffer<0xc000) return name.buffer;
+        set_last_error(87);
+        return 0;
+    }
+    return register_user_atom(name.buffer,name.length/2);
+}
+
+static unsigned get_clipboard_format_name(uint32_t format,uint64_t out,int32_t capacity)
+{
+    if (format<0xc000 || format>0xffff) {
+        set_last_error(87);
+        return 0;
+    }
+    if (capacity<=0) {
+        set_last_error(122); /* ERROR_INSUFFICIENT_BUFFER */
+        return 0;
+    }
+    if (capacity>GUEST_USER_ATOM_NAME_MAX+1) capacity=GUEST_USER_ATOM_NAME_MAX+1;
+    if (!guest_can_access(out,2*capacity,WRITE)) {
+        set_last_error(998);
+        return 0;
+    }
+    unsigned result=gui_request(format,GUI_GET_USER_ATOM_NAME,capacity,out);
+    if (result>GUEST_USER_ATOM_NAME_MAX) {
+        wine_set_error_status(result);
+        return 0;
+    }
+    return result;
+}
+
 static int step(int single_slice) {
     mapping_checkpoint();
     unsigned event;
@@ -1071,6 +1174,16 @@ static int step(int single_slice) {
                  (regs.rip == wine_win32u_pc[WINE_SET_WINDOW_LONG_PTR] &&
                   (uint32_t)regs.gpr[0] == WINE_NTUSER_SET_WINDOW_LONG_PTR_SERVICE))) {
                 regs.gpr[0]=window_style_long(regs.gpr[10],-20,regs.gpr[8],1);
+                return 0;
+            }
+            if (regs.rip == wine_win32u_pc[WINE_REGISTER_WINDOW_MESSAGE] &&
+                (uint32_t)regs.gpr[0]==WINE_REGISTER_WINDOW_MESSAGE_SERVICE) {
+                regs.gpr[0]=register_window_message(regs.gpr[10]);
+                return 0;
+            }
+            if (regs.rip == wine_win32u_pc[WINE_GET_CLIPBOARD_FORMAT_NAME] &&
+                (uint32_t)regs.gpr[0]==WINE_GET_CLIPBOARD_FORMAT_NAME_SERVICE) {
+                regs.gpr[0]=get_clipboard_format_name(regs.gpr[10],regs.gpr[2],regs.gpr[8]);
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_QUERY_SYSTEM_EX]) {
@@ -1275,6 +1388,8 @@ static int step(int single_slice) {
     case WINDOW_STYLE_LONG: regs.gpr[0]=window_style_long(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]); break;
     case WINDOW_QUERY: regs.gpr[0]=window_query(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case WINDOW_GEOMETRY: regs.gpr[0]=window_geometry(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]); break;
+    case REGISTER_USER_ATOM: regs.gpr[0]=register_clipboard_format(regs.gpr[1]); break;
+    case GET_USER_FORMAT_NAME: regs.gpr[0]=get_clipboard_format_name(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case COMPOSITION_COMMIT: regs.gpr[0]=composition_commit(regs.gpr[1],regs.gpr[2]); break;
     case SURFACE_PRESENT: surface_present(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case ENTER_CS: regs.gpr[0] = enter_cs(regs.gpr[1]); break;

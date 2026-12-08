@@ -17,6 +17,7 @@ try {
     : location.search === '?window-identity' ? 'window-identity-compact.exe'
     : location.search === '?shell-drag-accept' ? 'shell-drag-accept.exe'
     : location.search === '?window-geometry' ? 'window-geometry-compact.exe'
+    : location.search === '?clipboard-formats' ? 'clipboard-formats-compact.exe'
     : sharedCode || location.search === '?threads' ? 'threads.exe' : 'family.exe';
   const [module, file] = await Promise.all([
     WebAssembly.compileStreaming(fetch(new URL('process.wasm',baseURL))),
@@ -27,7 +28,7 @@ try {
   const files = {[path]:file};
   if (name.startsWith('static-tls')) files['static-tls.dll'] = new Uint8Array(await (await fetch('static-tls.dll')).arrayBuffer());
   const dragFixture = name === 'shell-drag-accept.exe';
-  const browserFixture = dragFixture || ['dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe'].includes(name);
+  const browserFixture = dragFixture || ['dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe', 'clipboard-formats-compact.exe'].includes(name);
   if (browserFixture) {
     const dlls = ['kernelbase.dll', 'user32.dll', 'gdi32.dll', 'dwmapi.dll', 'dcomp.dll'];
     if (dragFixture) dlls.push('shell32.dll');
@@ -44,7 +45,7 @@ try {
       async readFile(path) {
         if (path === directory + 'broken.exe') return new Uint8Array(64);
       },
-      commandLine:sharedCode ? "&" : undefined});
+      commandLine:sharedCode ? "&" : name==='clipboard-formats-compact.exe' ? "!" : undefined});
   status.textContent = 'Exit code ' + code;
 } catch (e) { status.textContent = String(e); }
 </script>

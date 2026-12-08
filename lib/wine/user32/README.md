@@ -97,6 +97,14 @@ centering, maximize placement and other CSS positions are presentation
 only; they do not become guest coordinates. This does not dispatch
 full Wine's window creation or DPI-awareness APIs.
 
+Registered clipboard format names are session-scoped USER atoms, sharing
+Wine's case-insensitive table with window message registration. Compact
+`RegisterClipboardFormatW/A` and `GetClipboardFormatNameW/A` use the same
+state as the pinned Wine `NtUserRegisterWindowMessage` and
+`NtUserGetClipboardFormatName` stubs. Name queries count UTF-16 characters
+for W and codepage bytes for A. Format registration does not open a
+clipboard or transfer data to the browser or OS clipboard.
+
 To run the dispatch regression against the actual built Wine PE in addition
 to the self-contained fixture (build the corresponding Wine NTDLL for the
 probe's additional imports):

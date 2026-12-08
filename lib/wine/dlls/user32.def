@@ -58,6 +58,10 @@ GetClientRect
 MapWindowPoints
 ClientToScreen
 ScreenToClient
+RegisterClipboardFormatW
+RegisterClipboardFormatA
+GetClipboardFormatNameW
+GetClipboardFormatNameA
 GetWindowLongA
 GetWindowLongW
 GetWindowLongPtrA

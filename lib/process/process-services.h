@@ -88,7 +88,12 @@ enum window_service {
     GUI_DCOMP_OPEN_SHARE_GRAPH = 60,
     GUI_DCOMP_GET_SHARE_KEY = 61,
     GUI_READ_WINDOW_GEOMETRY = 62,
-    GUI_RECORD_WINDOW_FRAME = 63
+    GUI_RECORD_WINDOW_FRAME = 63,
+    GUI_REGISTER_USER_ATOM = 64,
+    GUI_GET_USER_ATOM_NAME = 68
+};
+enum {
+    GUEST_USER_ATOM_NAME_MAX = 255
 };
 /* A fixed 96-DPI guest frame, not the browser's CSS decorations. */
 enum {

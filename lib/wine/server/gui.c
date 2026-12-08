@@ -107,6 +107,54 @@ static int start_display(void)
     display_desktop=desktop;
     return 1;
 }
+/* Registered clipboard formats use Wine's shared USER atom namespace.
+ * Retain one reference per name until the guest desktop session ends, not
+ * one per call or process. Class registration can use the same atom. */
+_Static_assert(GUEST_USER_ATOM_NAME_MAX==MAX_ATOM_LEN,"Wine USER atom name length");
+static WCHAR user_atom_name[MAX_ATOM_LEN+1];
+static unsigned char retained_user_atoms[ARRAY_SIZE(atoms.atoms)/8];
+EXPORT("userAtomNameBuffer") WCHAR *user_atom_name_buffer(void) { return user_atom_name; }
+EXPORT("registerUserAtom") unsigned register_user_atom(unsigned tid,unsigned chars)
+{
+    current=get_ptid_entry(tid);
+    result[0]=0;
+    if (!current || !chars || chars>MAX_ATOM_LEN) return STATUS_INVALID_PARAMETER;
+    for (unsigned i=0;i<chars;i++) if (!user_atom_name[i]) return STATUS_INVALID_PARAMETER;
+    struct unicode_str str={user_atom_name,chars*sizeof(WCHAR)};
+    clear_error();
+    atom_t atom=find_atom(&atoms,str);
+    if (atom<MIN_STR_ATOM && atom) return STATUS_INVALID_PARAMETER; /* integer handled by client */
+    if (!atom) {
+        clear_error();
+        atom=add_atom(&atoms,str);
+        if (!atom) return get_error();
+        const unsigned slot=atom-MIN_STR_ATOM;
+        retained_user_atoms[slot/8] |= 1u<<(slot%8);
+    } else {
+        const unsigned slot=atom-MIN_STR_ATOM;
+        if (!(retained_user_atoms[slot/8] & (1u<<(slot%8)))) {
+            if (!grab_atom(&atoms,atom)) return get_error();
+            retained_user_atoms[slot/8] |= 1u<<(slot%8);
+        }
+    }
+    result[0]=atom;
+    return 0;
+}
+EXPORT("getUserAtomName") unsigned get_user_atom_name(unsigned tid,unsigned atom)
+{
+    current=get_ptid_entry(tid);
+    result[0]=0;
+    if (!current || atom<MIN_STR_ATOM || atom>0xffff) return STATUS_INVALID_PARAMETER;
+    clear_error();
+    struct atom_entry *entry=get_atom_entry(&atoms,atom);
+    if (!entry) return get_error();
+    unsigned chars=entry->len/sizeof(WCHAR);
+    memcpy(user_atom_name,entry->str,entry->len);
+    user_atom_name[chars]=0;
+    result[0]=chars;
+    return 0;
+}
+
 /* Fixed request staging is safe on the single server worker. No guest address
  * is dereferenced on the server. Only the client receives its wndproc back. */
 static struct { struct class_info info; WCHAR name[MAX_ATOM_LEN]; } class_request;

@@ -97,6 +97,53 @@ BOOL WINAPI ScreenToClient(HWND hwnd,POINT *pt)
     return WindowGeometry(hwnd,WINDOW_GEOMETRY_SCREEN_TO_CLIENT,pt,96);
 }
 
+UINT RegisterUserAtom(LPCWSTR name);
+int GetUserFormatName(UINT format,WCHAR *out,int capacity);
+
+UINT WINAPI RegisterClipboardFormatW(LPCWSTR name)
+{
+    return RegisterUserAtom(name);
+}
+UINT WINAPI RegisterClipboardFormatA(LPCSTR name)
+{
+    WCHAR wide[GUEST_USER_ATOM_NAME_MAX+1];
+    if (!name) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (!MultiByteToWideChar(CP_ACP,0,name,-1,wide,ARRAY_SIZE(wide))) {
+        if (GetLastError()==ERROR_INSUFFICIENT_BUFFER) SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    return RegisterUserAtom(wide);
+}
+int WINAPI GetClipboardFormatNameW(UINT format,LPWSTR out,int capacity)
+{
+    return GetUserFormatName(format,out,capacity);
+}
+int WINAPI GetClipboardFormatNameA(UINT format,LPSTR out,int capacity)
+{
+    WCHAR wide[GUEST_USER_ATOM_NAME_MAX+1];
+    char ansi[4*(GUEST_USER_ATOM_NAME_MAX+1)];
+    if (format<0xc000 || format>0xffff) return 0;
+    if (capacity<=0 || !out) {
+        SetLastError(capacity<=0 ? ERROR_MORE_DATA : ERROR_NOACCESS);
+        return 0;
+    }
+    int chars=GetUserFormatName(format,wide,ARRAY_SIZE(wide));
+    if (!chars) return 0;
+    int bytes=WideCharToMultiByte(CP_ACP,0,wide,chars,ansi,ARRAY_SIZE(ansi),NULL,NULL);
+    if (!bytes) return 0;
+    int copied=bytes<capacity ? bytes : capacity-1;
+    for (int i=0;i<copied;i++) out[i]=ansi[i];
+    out[copied]=0;
+    if (bytes>=capacity) {
+        SetLastError(ERROR_MORE_DATA);
+        return 0;
+    }
+    return bytes;
+}
+
 ULONG_PTR WindowStyleLong(HWND hwnd,INT offset,ULONG_PTR value,BOOL write);
 LONG WINAPI GetWindowLongA(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
 LONG WINAPI GetWindowLongW(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
