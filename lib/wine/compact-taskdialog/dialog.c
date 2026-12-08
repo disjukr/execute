@@ -1,0 +1,237 @@
+/* Authored private guest fixture; not a native TaskDialog implementation.
+ * Layout is a documented fixed-size fixture approximation of pinned Wine
+ * dlls/comctl32_v6/taskdialog.c. Warning icon exact source pinned by check.mjs. */
+#define WIN32_LEAN_AND_MEAN
+#define _WIN32_WINNT 0x0600
+#include <windows.h>
+#include <commctrl.h>
+#include <intrin.h>
+#include <limits.h>
+#include "warning-data.inc"
+
+BOOL WINAPI ExecuteEnterOwnerModalFixture(HWND);
+int __cdecl _cputs(const char *);
+enum { WIDTH=360, HEIGHT=120, PANEL=RGB(248,248,248) };
+struct dialog {
+    HWND owner, hwnd;
+    HFONT font;
+    HANDLE font_resource;
+    HBITMAP icon;
+    HDC icon_dc;
+    HGDIOBJ icon_previous;
+    DWORD thread;
+    int button, held;
+    BOOL painted, closed, failed, cancel;
+    WCHAR title[33], body[79];
+};
+static CRITICAL_SECTION lock;
+static ATOM atom;
+static struct dialog *active;
+/* The only active window is deliberately restricted to the owner thread. The
+ * critical section also serializes registration and reentrant competitors. */
+BOOL WINAPI DllMain(HINSTANCE dll,DWORD reason,void *reserved)
+{
+    (void)dll; (void)reserved;
+    if(reason==DLL_PROCESS_ATTACH) InitializeCriticalSection(&lock);
+    return TRUE;
+}
+
+static BOOL copy_text(WCHAR *out,UINT max,const WCHAR *text)
+{
+    if((ULONG_PTR)text<=0xffff) return FALSE;
+    for(UINT i=0;i<=max;i++) {
+        WCHAR ch=text[i];
+        if(!ch) { out[i]=0; return i!=0; }
+        /* The measured one-line fixture accepts a bounded Latin-1 range,
+           intentionally narrower than actual Unicode task dialogs. */
+        if(i==max || ch<0x20 || ch==0x7f || (ch>=0x80 && ch<0xa0) || ch>0xff)
+            return FALSE;
+        out[i]=ch;
+    }
+    return FALSE;
+}
+static int count_text(const WCHAR *text)
+{
+    int n=0;
+    while(text[n]) ++n;
+    return n;
+}
+static DWORD le32(const BYTE *p)
+{
+    return p[0]|(DWORD)p[1]<<8|(DWORD)p[2]<<16|(DWORD)p[3]<<24;
+}
+static BOOL prepare(struct dialog *d)
+{
+    DWORD count=0;
+    d->font_resource=AddFontMemResourceEx((BYTE *)warning_font,sizeof(warning_font),NULL,&count);
+    if(!d->font_resource || count!=1) { _cputs("font-add-red"); return FALSE; }
+    d->font=CreateFontW(-15,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,NONANTIALIASED_QUALITY,DEFAULT_PITCH,L"Tahoma");
+    if(!d->font) { _cputs("font-create-red"); return FALSE; }
+    BITMAPINFO info;
+    __stosb((BYTE *)&info,0,sizeof(info));
+    info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth=32;
+    info.bmiHeader.biHeight=-32;
+    info.bmiHeader.biPlanes=1;
+    info.bmiHeader.biBitCount=32;
+    DWORD *bits=NULL;
+    d->icon_dc=CreateCompatibleDC(NULL);
+    if(!d->icon_dc) { _cputs("icon-dc-red"); return FALSE; }
+    d->icon=CreateDIBSection(d->icon_dc,&info,DIB_RGB_COLORS,(void **)&bits,NULL,0);
+    if(!d->icon || !bits) { _cputs("icon-dib-red"); return FALSE; }
+    d->icon_previous=SelectObject(d->icon_dc,d->icon);
+    if(!d->icon_previous || d->icon_previous==HGDI_ERROR) { _cputs("icon-select-red"); return FALSE; }
+    for(UINT y=0;y<32;y++) for(UINT x=0;x<32;x++) {
+        DWORD raw=le32(warning_bgra+((31-y)*32+x)*4), a=raw>>24;
+        DWORD color=0xff000000;
+        for(UINT channel=0;channel<24;channel+=8)
+            color|=(((raw>>channel&255)*a+248*(255-a)+127)/255)<<channel;
+        bits[y*32+x]=color;
+    }
+    return TRUE;
+}
+static void cleanup(struct dialog *d)
+{
+    if(d->icon_previous && d->icon_previous!=HGDI_ERROR) SelectObject(d->icon_dc,d->icon_previous);
+    if(d->icon) DeleteObject(d->icon);
+    if(d->icon_dc) DeleteDC(d->icon_dc);
+    if(d->font) DeleteObject(d->font);
+    if(d->font_resource) RemoveFontMemResourceEx(d->font_resource);
+}
+static BOOL paint_rect(HDC dc,int l,int t,int r,int b,COLORREF color)
+{
+    RECT rect={l,t,r,b};
+    HBRUSH brush=CreateSolidBrush(color);
+    if(!brush) return FALSE;
+    BOOL ok=FillRect(dc,&rect,brush)!=0;
+    DeleteObject(brush);
+    return ok;
+}
+static BOOL paint(struct dialog *d)
+{
+    PAINTSTRUCT ps;
+    HDC dc=BeginPaint(d->hwnd,&ps);
+    if(!dc) { _cputs("paint-no-dc"); return FALSE; }
+    HGDIOBJ old=SelectObject(dc,d->font);
+    if(!old || old==HGDI_ERROR) _cputs("paint-font-select-red");
+    BOOL ok=old && old!=HGDI_ERROR &&
+        paint_rect(dc,0,0,WIDTH,HEIGHT,PANEL) &&
+        paint_rect(dc,0,80,WIDTH,120,RGB(232,237,242)) &&
+        paint_rect(dc,277,87,352,112,RGB(42,87,142)) &&
+        paint_rect(dc,278,88,351,111,RGB(228,239,255)) &&
+        (!d->cancel || paint_rect(dc,329,4,355,29,RGB(229,235,242))) &&
+        BitBlt(dc,13,35,32,32,d->icon_dc,0,0,SRCCOPY) &&
+        TextOutW(dc,13,11,d->title,count_text(d->title)) &&
+        TextOutW(dc,54,42,d->body,count_text(d->body)) &&
+        TextOutW(dc,303,90,L"OK",2) &&
+        (!d->cancel || TextOutW(dc,337,7,L"X",1));
+    if(old && old!=HGDI_ERROR) SelectObject(dc,old);
+    return EndPaint(d->hwnd,&ps) && ok;
+}
+static int button_at(const struct dialog *d,LPARAM lp)
+{
+    int x=(short)LOWORD(lp), y=(short)HIWORD(lp);
+    if(x>=277 && x<352 && y>=87 && y<112) return IDOK;
+    if(d->cancel && x>=329 && x<355 && y>=4 && y<29) return IDCANCEL;
+    return 0;
+}
+static LRESULT CALLBACK warning_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
+{
+    struct dialog *d=active;
+    if(!d || GetCurrentThreadId()!=d->thread) return DefWindowProcW(hwnd,msg,wp,lp);
+    if(msg==WM_NCCREATE) {
+        const CREATESTRUCTW *cs=(const CREATESTRUCTW *)lp;
+        if(d->hwnd || !cs || cs->lpCreateParams!=d || cs->hwndParent!=d->owner) return FALSE;
+        d->hwnd=hwnd;
+        return TRUE;
+    }
+    if(d->hwnd!=hwnd) return DefWindowProcW(hwnd,msg,wp,lp);
+    switch(msg) {
+    case WM_PAINT:
+        if(!paint(d)) { _cputs("paint-red"); d->failed=TRUE; }
+        else if(!d->painted) { d->painted=TRUE; _cputs("warning-painted"); }
+        return 0;
+    case WM_LBUTTONDOWN:
+        if(d->painted) d->held=button_at(d,lp);
+        return 0;
+    case WM_LBUTTONUP: {
+        const int b=button_at(d,lp);
+        if(d->painted && b && b==d->held) { d->button=b; d->closed=TRUE; }
+        d->held=0;
+        return 0;
+    }
+    case WM_CLOSE:
+        if(d->painted && d->cancel) { d->button=IDCANCEL; d->closed=TRUE; }
+        return 0;
+    case WM_NCDESTROY:
+        d->hwnd=NULL;
+        if(!d->closed) d->failed=TRUE;
+        break;
+    }
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+
+HRESULT WINAPI ExecuteWarningDialogFixture(const TASKDIALOGCONFIG *config,int *result)
+{
+    if(!config || !result || config->cbSize!=sizeof(*config) || !config->hwndParent) return E_INVALIDARG;
+    if(config->hInstance || config->dwFlags&~TDF_ALLOW_DIALOG_CANCELLATION ||
+       config->dwCommonButtons!=TDCBF_OK_BUTTON || config->pszMainIcon!=TD_WARNING_ICON ||
+       config->pszMainInstruction || config->pButtons || config->cButtons ||
+       (config->nDefaultButton && config->nDefaultButton!=IDOK) ||
+       config->cRadioButtons || config->pRadioButtons || config->nDefaultRadioButton ||
+       config->pszVerificationText || config->pszExpandedInformation || config->pszExpandedControlText ||
+       config->pszCollapsedControlText || config->pszFooterIcon || config->pszFooter || config->pfCallback ||
+       config->lpCallbackData || config->cxWidth) return E_NOTIMPL;
+    struct dialog d;
+    __stosb((BYTE *)&d,0,sizeof(d));
+    if(!copy_text(d.title,32,config->pszWindowTitle) || !copy_text(d.body,78,config->pszContent))
+        return E_NOTIMPL;
+    d.owner=config->hwndParent;
+    d.cancel=!!(config->dwFlags&TDF_ALLOW_DIALOG_CANCELLATION);
+    d.thread=GetCurrentThreadId();
+    if(!TryEnterCriticalSection(&lock)) return HRESULT_FROM_WIN32(ERROR_BUSY);
+    HRESULT hr=E_FAIL;
+    BOOL quit=FALSE;
+    WPARAM quit_code=0;
+    if(active) { hr=HRESULT_FROM_WIN32(ERROR_BUSY); goto leave; }
+    RECT r;
+    if(!GetWindowRect(d.owner,&r) || r.left>INT_MAX-WIDTH-22 || r.top>INT_MAX-HEIGHT-28) {
+        hr=E_INVALIDARG; goto leave;
+    }
+    active=&d;
+    static const WCHAR class_name[]=L"Execute Authored Warning Fixture";
+    if(!atom) {
+        WNDCLASSW wc={.lpfnWndProc=warning_proc,.lpszClassName=class_name};
+        atom=RegisterClassW(&wc);
+        if(!atom) { _cputs("class-red"); goto done; }
+    }
+    if(!prepare(&d)) goto done;
+    _cputs("warning-prepared");
+    HWND popup=CreateWindowExW(0,class_name,d.title,WS_POPUP,r.left+22,r.top+28,
+        WIDTH,HEIGHT,d.owner,NULL,NULL,&d);
+    if(!popup || d.hwnd!=popup) { _cputs("popup-red"); goto done; }
+    _cputs("warning-popup");
+    if(!ExecuteEnterOwnerModalFixture(popup)) {
+        _cputs("owner-enter-red"); hr=HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED); goto done;
+    }
+    _cputs("warning-entered");
+    if(!InvalidateRect(popup,NULL,FALSE)) { _cputs("invalidate-red"); goto done; }
+    while(!d.closed && !d.failed) {
+        MSG message;
+        int have=GetMessageW(&message,NULL,0,0);
+        if(have<0) break;
+        if(!have) { quit=TRUE; quit_code=message.wParam; hr=E_ABORT; break; }
+        DispatchMessageW(&message);
+    }
+    if(d.painted && d.closed && !d.failed) hr=S_OK;
+done:
+    if(d.hwnd && !DestroyWindow(d.hwnd)) { _cputs("destroy-red"); hr=E_FAIL; }
+    cleanup(&d);
+    if(active==&d) active=NULL;
+leave:
+    LeaveCriticalSection(&lock);
+    if(quit) PostQuitMessage((int)quit_code);
+    if(hr==S_OK) *result=d.button;
+    return hr;
+}
