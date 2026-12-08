@@ -1,70 +1,72 @@
 LIBRARY kernelbase.dll
 EXPORTS
-GetEnvironmentVariableW=kernel32.GetEnvironmentVariableW
-ExpandEnvironmentStringsW=kernel32.ExpandEnvironmentStringsW
-GetEnvironmentStringsW=kernel32.GetEnvironmentStringsW
-FreeEnvironmentStringsW=kernel32.FreeEnvironmentStringsW
-FindResourceA
-FindResourceW
-LoadResource
-LockResource
-SizeofResource
-FreeResource
-GetLastError
-SetLastError
-GetACP
-MultiByteToWideChar
-WideCharToMultiByte
-GetProcessHeap=kernel32.GetProcessHeap
-HeapAlloc=ntdll.RtlAllocateHeap
-HeapFree=ntdll.RtlFreeHeap
-HeapQueryInformation
-HeapReAlloc=ntdll.RtlReAllocateHeap
-HeapSize=ntdll.RtlSizeHeap
-HeapValidate=kernel32.HeapValidate
-HeapWalk
-LocalAlloc
-LocalFree
-GlobalAlloc
-GlobalFree
-GlobalLock
-GlobalUnlock
-GlobalSize
-GetCurrentDirectoryW
-GetModuleFileNameW=kernel32.GetModuleFileNameW
-GetModuleHandleW=kernel32.GetModuleHandleW
-GetProcAddress=kernel32.GetProcAddress
-GetErrorMode
-SetErrorMode
-GetSystemTime
-GetSystemTimeAsFileTime
-CompareStringOrdinal
-FindStringOrdinal
-GetStringTypeW
-PathAllocCanonicalize
-PathAllocCombine
-PathCchAddBackslash
-PathCchAddBackslashEx
-PathCchAddExtension
-PathCchAppend
-PathCchAppendEx
-PathCchCanonicalize
-PathCchCanonicalizeEx
-PathCchCombine
-PathCchCombineEx
-PathCchIsRoot
-PathCchRemoveBackslash
-PathCchRemoveExtension
-PathCchRemoveFileSpec
-PathCchSkipRoot
-PathCchStripPrefix
-PathCchStripToRoot
-PathFindExtensionW
-PathFindFileNameW
-PathFindNextComponentW
-PathGetDriveNumberW
-PathIsFileSpecW
-PathIsRelativeW
-PathIsUNCEx
-PathIsUNCServerW
-PathIsUNCW
+; Preserve the published guest export slots. New exports are append-only.
+GetEnvironmentVariableW=kernel32.GetEnvironmentVariableW @11
+ExpandEnvironmentStringsW=kernel32.ExpandEnvironmentStringsW @2
+GetEnvironmentStringsW=kernel32.GetEnvironmentStringsW @10
+FreeEnvironmentStringsW=kernel32.FreeEnvironmentStringsW @6
+FindResourceA @3
+FindResourceW @4
+LoadResource @24
+LockResource @27
+SizeofResource @58
+FreeResource @7
+GetLastError @13
+SetLastError @57
+GetACP @8
+MultiByteToWideChar @28
+WideCharToMultiByte @59
+HeapQueryInformation @22
+HeapWalk @23
+LocalAlloc @25
+LocalFree @26
+GlobalAlloc @17
+GlobalFree @18
+GlobalLock @19
+GlobalUnlock @21
+GlobalSize @20
+GetCurrentDirectoryW @9
+GetErrorMode @12
+SetErrorMode @56
+GetSystemTime @15
+GetSystemTimeAsFileTime @16
+CompareStringOrdinal @1
+FindStringOrdinal @5
+GetStringTypeW @14
+PathAllocCanonicalize @29
+PathAllocCombine @30
+PathCchAddBackslash @31
+PathCchAddBackslashEx @32
+PathCchAddExtension @33
+PathCchAppend @34
+PathCchAppendEx @35
+PathCchCanonicalize @36
+PathCchCanonicalizeEx @37
+PathCchCombine @38
+PathCchCombineEx @39
+PathCchIsRoot @40
+PathCchRemoveBackslash @41
+PathCchRemoveExtension @42
+PathCchRemoveFileSpec @43
+PathCchSkipRoot @44
+PathCchStripPrefix @45
+PathCchStripToRoot @46
+PathFindExtensionW @47
+PathFindFileNameW @48
+PathFindNextComponentW @49
+PathGetDriveNumberW @50
+PathIsFileSpecW @51
+PathIsRelativeW @52
+PathIsUNCEx @53
+PathIsUNCServerW @54
+PathIsUNCW @55
+; Heap and module-lookup additions after the published 1–59 prefix.
+GetModuleFileNameW=kernel32.GetModuleFileNameW @60
+GetModuleHandleW=kernel32.GetModuleHandleW @61
+GetProcAddress=kernel32.GetProcAddress @62
+GetProcessHeap=kernel32.GetProcessHeap @63
+HeapAlloc=ntdll.RtlAllocateHeap @64
+HeapFree=ntdll.RtlFreeHeap @65
+HeapReAlloc=ntdll.RtlReAllocateHeap @66
+HeapSize=ntdll.RtlSizeHeap @67
+HeapValidate=kernel32.HeapValidate @68

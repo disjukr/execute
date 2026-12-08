@@ -1,0 +1,70 @@
+# Stable compact KernelBase guest ABI; legacy 1–59 from public 60f981a.
+# ordinal name [forwarder]; the new 60–68 entries are appended.
+1 CompareStringOrdinal
+2 ExpandEnvironmentStringsW kernel32.ExpandEnvironmentStringsW
+3 FindResourceA
+4 FindResourceW
+5 FindStringOrdinal
+6 FreeEnvironmentStringsW kernel32.FreeEnvironmentStringsW
+7 FreeResource
+8 GetACP
+9 GetCurrentDirectoryW
+10 GetEnvironmentStringsW kernel32.GetEnvironmentStringsW
+11 GetEnvironmentVariableW kernel32.GetEnvironmentVariableW
+12 GetErrorMode
+13 GetLastError
+14 GetStringTypeW
+15 GetSystemTime
+16 GetSystemTimeAsFileTime
+17 GlobalAlloc
+18 GlobalFree
+19 GlobalLock
+20 GlobalSize
+21 GlobalUnlock
+22 HeapQueryInformation
+23 HeapWalk
+24 LoadResource
+25 LocalAlloc
+26 LocalFree
+27 LockResource
+28 MultiByteToWideChar
+29 PathAllocCanonicalize
+30 PathAllocCombine
+31 PathCchAddBackslash
+32 PathCchAddBackslashEx
+33 PathCchAddExtension
+34 PathCchAppend
+35 PathCchAppendEx
+36 PathCchCanonicalize
+37 PathCchCanonicalizeEx
+38 PathCchCombine
+39 PathCchCombineEx
+40 PathCchIsRoot
+41 PathCchRemoveBackslash
+42 PathCchRemoveExtension
+43 PathCchRemoveFileSpec
+44 PathCchSkipRoot
+45 PathCchStripPrefix
+46 PathCchStripToRoot
+47 PathFindExtensionW
+48 PathFindFileNameW
+49 PathFindNextComponentW
+50 PathGetDriveNumberW
+51 PathIsFileSpecW
+52 PathIsRelativeW
+53 PathIsUNCEx
+54 PathIsUNCServerW
+55 PathIsUNCW
+56 SetErrorMode
+57 SetLastError
+58 SizeofResource
+59 WideCharToMultiByte
+60 GetModuleFileNameW kernel32.GetModuleFileNameW
+61 GetModuleHandleW kernel32.GetModuleHandleW
+62 GetProcAddress kernel32.GetProcAddress
+63 GetProcessHeap kernel32.GetProcessHeap
+64 HeapAlloc ntdll.RtlAllocateHeap
+65 HeapFree ntdll.RtlFreeHeap
+66 HeapReAlloc ntdll.RtlReAllocateHeap
+67 HeapSize ntdll.RtlSizeHeap
+68 HeapValidate kernel32.HeapValidate
