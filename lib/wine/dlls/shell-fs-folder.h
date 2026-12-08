@@ -2,9 +2,13 @@
  * to the desktop namespace, which Execute does not have. Bind a real
  * filesystem parent without pretending to author a desktop/shell view. */
 static const IID shell_ishellfolder={0x000214e6,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+static const IID shell_ipersistfolder={0x000214ea,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+static const IID shell_ipersistfolder2={0x1ac3d9f0,0x175c,0x11d1,{0x95,0xbe,0x00,0x60,0x97,0x97,0xea,0x4f}};
+static const CLSID shell_fs_folder_class={0xf3364ba0,0x65b9,0x11ce,{0xa9,0xba,0x00,0xaa,0x00,0x4a,0xe8,0x37}};
 
 struct shell_fs_folder {
     IShellFolder iface;
+    IPersistFolder2 persist;
     LONG refs;
     WCHAR path[MAX_PATH];
 };
@@ -13,9 +17,15 @@ static struct shell_fs_folder *shell_folder_object(IShellFolder *iface)
 {
     return CONTAINING_RECORD(iface,struct shell_fs_folder,iface);
 }
+static BOOL shell_folder_persist_iid(REFIID id)
+{
+    return shell_is_equal_id(id,&shell_ipersist) || shell_is_equal_id(id,&shell_ipersistfolder) ||
+           shell_is_equal_id(id,&shell_ipersistfolder2);
+}
 static BOOL shell_folder_iid(REFIID id)
 {
-    return id && (shell_is_equal_id(id,&shell_iunknown) || shell_is_equal_id(id,&shell_ishellfolder));
+    return id && (shell_is_equal_id(id,&shell_iunknown) || shell_is_equal_id(id,&shell_ishellfolder) ||
+                  shell_folder_persist_iid(id));
 }
 static ULONG WINAPI shell_folder_add(IShellFolder *iface)
 {
@@ -34,10 +44,39 @@ static HRESULT WINAPI shell_folder_query(IShellFolder *iface,REFIID id,void **ou
     *out=NULL;
     if (!id) return E_INVALIDARG;
     if (!shell_folder_iid(id)) return E_NOINTERFACE;
-    *out=iface;
+    *out=shell_folder_persist_iid(id) ? (void *)&shell_folder_object(iface)->persist : (void *)iface;
     shell_folder_add(iface);
     return S_OK;
 }
+
+static IShellFolder *shell_folder_from_persist(IPersistFolder2 *iface)
+{
+    return &CONTAINING_RECORD(iface,struct shell_fs_folder,persist)->iface;
+}
+static HRESULT WINAPI shell_folder_persist_query(IPersistFolder2 *iface,REFIID id,void **out)
+{ return shell_folder_query(shell_folder_from_persist(iface),id,out); }
+static ULONG WINAPI shell_folder_persist_add(IPersistFolder2 *iface)
+{ return shell_folder_add(shell_folder_from_persist(iface)); }
+static ULONG WINAPI shell_folder_persist_drop(IPersistFolder2 *iface)
+{ return shell_folder_drop(shell_folder_from_persist(iface)); }
+static HRESULT WINAPI shell_folder_persist_class(IPersistFolder2 *iface,CLSID *out)
+{
+    if (!out) return E_POINTER;
+    *out=shell_fs_folder_class;
+    return S_OK;
+}
+static HRESULT WINAPI shell_folder_persist_init(IPersistFolder2 *iface,PCIDLIST_ABSOLUTE pidl)
+{ return E_NOTIMPL; } /* A folder bound by the Shell has a fixed filesystem identity. */
+static HRESULT WINAPI shell_folder_persist_current(IPersistFolder2 *iface,PIDLIST_ABSOLUTE *out)
+{
+    if (!out) return E_POINTER;
+    *out=shell_item_path_pidl(shell_folder_object(shell_folder_from_persist(iface))->path,TRUE);
+    return *out ? S_OK : E_OUTOFMEMORY;
+}
+static IPersistFolder2Vtbl shell_folder_persist_vtbl={
+    shell_folder_persist_query,shell_folder_persist_add,shell_folder_persist_drop,
+    shell_folder_persist_class,shell_folder_persist_init,shell_folder_persist_current,
+};
 
 static BOOL shell_folder_join(IShellFolder *iface,LPCWSTR suffix,WCHAR path[MAX_PATH])
 {
@@ -187,11 +226,13 @@ static HRESULT shell_folder_make(LPCWSTR path,REFIID id,void **out)
     struct shell_fs_folder *obj=HeapAlloc(GetProcessHeap(),0,sizeof(*obj));
     if (!obj) return E_OUTOFMEMORY;
     obj->iface.lpVtbl=&shell_fs_folder_vtbl;
+    obj->persist.lpVtbl=&shell_folder_persist_vtbl;
     obj->refs=1;
     UINT len=shell_path_length(path);
     for (UINT i=0;i<=len;++i) obj->path[i]=path[i];
-    *out=&obj->iface;
-    return S_OK;
+    status=shell_folder_query(&obj->iface,id,out);
+    shell_folder_drop(&obj->iface);
+    return status;
 }
 
 HRESULT WINAPI SHBindToParent(PCIDLIST_ABSOLUTE pidl,REFIID id,void **out,PCUITEMID_CHILD *last)

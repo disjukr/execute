@@ -214,6 +214,74 @@ HRESULT WINAPI SHCreateShellItemArrayFromIDLists(UINT count,PCIDLIST_ABSOLUTE_AR
     return S_OK;
 }
 
+/* Pinned Wine builds this form from a parent PIDL plus relative children,
+ * or obtains the parent from the IShellFolder's IPersistFolder2. Only the
+ * guest filesystem namespace is available. */
+HRESULT WINAPI SHCreateShellItemArray(PCIDLIST_ABSOLUTE parent,IShellFolder *folder,UINT count,
+                                      PCUITEMID_CHILD_ARRAY children,IShellItemArray **output)
+{
+    if (!output) return E_POINTER;
+    *output=NULL;
+    if (!parent && !folder) return E_POINTER;
+    if (!children) return E_INVALIDARG;
+    if (!count) return E_FAIL;
+
+    PIDLIST_ABSOLUTE owned_parent=NULL;
+    struct shell_item_array *array=NULL;
+    HRESULT status=S_OK;
+    if (!parent) {
+        IPersistFolder2 *persist=NULL;
+        if (FAILED(IShellFolder_QueryInterface(folder,&shell_ipersistfolder2,(void **)&persist))) return E_NOINTERFACE;
+        status=IPersistFolder2_GetCurFolder(persist,&owned_parent);
+        IPersistFolder2_Release(persist);
+        if (FAILED(status) || !owned_parent) {
+            status=E_NOINTERFACE;
+            goto done;
+        }
+        parent=owned_parent;
+    }
+
+    WCHAR path[MAX_PATH];
+    enum pidl_identity kind=shell_pidl_identity((const BYTE *)parent,path);
+    if (kind==PIDL_DRIVE_PATH) {
+        BOOL directory;
+        status=shell_item_stat(path,&directory);
+        if (FAILED(status)) goto done;
+        if (!directory) {status=HRESULT_FROM_WIN32(ERROR_DIRECTORY);goto done;}
+    } else if (kind!=PIDL_DESKTOP) {
+        status=HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+        goto done;
+    }
+
+    array=shell_array_allocate(count);
+    if (!array) {status=E_OUTOFMEMORY;goto done;}
+    for (;array->count<count;++array->count) {
+        PCUITEMID_CHILD child=children[array->count];
+        if (!child) {status=E_INVALIDARG;goto done;}
+        enum pidl_identity child_kind=shell_pidl_identity((const BYTE *)child,path);
+        if (child_kind!=(kind==PIDL_DESKTOP ? PIDL_DRIVE_PATH : PIDL_RELATIVE_PATH)) {
+            status=HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+            goto done;
+        }
+        PIDLIST_ABSOLUTE combined=NULL;
+        PCIDLIST_ABSOLUTE target=(PCIDLIST_ABSOLUTE)child;
+        if (kind!=PIDL_DESKTOP) {
+            combined=ILCombine(parent,(PCUIDLIST_RELATIVE)child);
+            if (!combined) {status=E_OUTOFMEMORY;goto done;}
+            target=combined;
+        }
+        status=SHCreateItemFromIDList(target,&shell_ishellitem,(void **)&array->items[array->count]);
+        ILFree((PIDLIST_RELATIVE)combined);
+        if (FAILED(status)) goto done;
+    }
+    *output=&array->iface;
+    array=NULL; /* caller receives initial reference */
+done:
+    if (array) shell_array_release(&array->iface);
+    ILFree((PIDLIST_RELATIVE)owned_parent);
+    return status;
+}
+
 static void shell_drop_release_medium(STGMEDIUM *medium)
 {
     /* pUnkForRelease owns the union, including its HGLOBAL. An unwrapped
