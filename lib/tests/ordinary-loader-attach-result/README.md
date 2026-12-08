@@ -22,4 +22,7 @@ CHROME=chromium node "$D/check-browser.mjs" /path/to/ordinary-runtime /tmp/execu
 ```
 
 The runner prints both observed results before checking the contract. To run
-only the independent success case, append `--control-only`.
+only the independent success case, append `--control-only`. The control also
+checks an ordinary same-thread self-name lookup inside a successful DllMain
+and a real Worker before/around/after the load. DllMain never waits for the
+Worker.

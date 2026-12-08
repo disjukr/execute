@@ -2,6 +2,42 @@
 #include <windows.h>
 
 __declspec(dllimport) int _cputs(const char *);
+static volatile LONG worker_ready, primary_loaded;
+static HMODULE control_module;
+static DWORD primary_tid;
+
+static BOOL rendezvous(volatile LONG *flag)
+{
+    for (unsigned i=0;i<6000;++i) {
+        if (InterlockedCompareExchange(flag,0,0)) return TRUE;
+        if (WaitForSingleObject(GetCurrentThread(),1)!=WAIT_TIMEOUT) return FALSE;
+    }
+    return FALSE;
+}
+
+static DWORD WINAPI ObserveControl(void *unused)
+{
+    static const WCHAR name[]=L"attach-control.dll";
+    if (GetCurrentThreadId()==primary_tid || GetModuleHandleW(name) ||
+        GetLastError()!=ERROR_MOD_NOT_FOUND) return 21;
+    InterlockedExchange(&worker_ready,1);
+
+    /* Compete with an ordinary load without ever waiting from DllMain.
+       Every successful query, if observed before final publication, must
+       name the same successfully attached image as the final query. */
+    HMODULE around_load=NULL;
+    for (unsigned i=0;i<6000 && !InterlockedCompareExchange(&primary_loaded,0,0);++i) {
+        HMODULE image=GetModuleHandleW(name);
+        if (image && around_load && around_load!=image) return 22;
+        if (image) around_load=image;
+        else if (GetLastError()!=ERROR_MOD_NOT_FOUND) return 23;
+        if (WaitForSingleObject(GetCurrentThread(),1)!=WAIT_TIMEOUT) return 24;
+    }
+    if (!InterlockedCompareExchange(&primary_loaded,0,0) ||
+        !control_module || GetModuleHandleW(name)!=control_module ||
+        (around_load && around_load!=control_module)) return 25;
+    return 61;
+}
 
 static void report_error(DWORD error)
 {
@@ -19,6 +55,12 @@ void Start(void)
     if (GetModuleHandleW(name) || GetLastError()!=ERROR_MOD_NOT_FOUND)
         ExitProcess(10);
 
+    HANDLE worker=NULL;
+    if (!rejecting) {
+        primary_tid=GetCurrentThreadId();
+        worker=CreateThread(NULL,0,ObserveControl,NULL,0,NULL);
+        if (!worker || !rendezvous(&worker_ready)) ExitProcess(14);
+    }
     SetLastError(0);
     const HMODULE loaded=LoadLibraryW(path);
     const DWORD load_error=GetLastError();
@@ -34,6 +76,15 @@ void Start(void)
     if (rejecting) {
         if (loaded || load_error!=ERROR_DLL_INIT_FAILED) ExitProcess(11);
         if (visible || lookup_error!=ERROR_MOD_NOT_FOUND) ExitProcess(12);
-    } else if (!loaded || loaded!=visible) ExitProcess(13);
+    } else {
+        if (!loaded || loaded!=visible) ExitProcess(13);
+        _cputs("control:reentrant-self-lookup\n");
+        control_module=loaded;
+        InterlockedExchange(&primary_loaded,1);
+        DWORD code;
+        if (WaitForSingleObject(worker,6000)!=WAIT_OBJECT_0 ||
+            !GetExitCodeThread(worker,&code) || code!=61 || !CloseHandle(worker)) ExitProcess(15);
+        _cputs("control:worker-before-and-after\n");
+    }
     ExitProcess(42);
 }
