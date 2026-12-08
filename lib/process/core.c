@@ -678,6 +678,10 @@ WINE_IMPORT("RtlUnicodeToMultiByteN")
 extern unsigned rtl_wide_to_mb(uintptr_t, unsigned, uintptr_t, uintptr_t, unsigned);
 WINE_IMPORT("RtlUnicodeToMultiByteSize")
 extern unsigned rtl_wide_to_mb_size(uintptr_t, uintptr_t, unsigned);
+WINE_IMPORT("guest_vsnprintf")
+extern int guest_vsnprintf(uintptr_t, size_t, uintptr_t, uintptr_t);
+WINE_IMPORT("guest_vsnwprintf")
+extern int guest_vsnwprintf(uintptr_t, size_t, uintptr_t, uintptr_t);
 static int step(int single_slice) {
     mapping_checkpoint();
     unsigned event;
@@ -992,6 +996,12 @@ static int step(int single_slice) {
         break;
     case RTL_WIDE_TO_MB_SIZE:
         regs.gpr[0]=rtl_wide_to_mb_size(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
+        break;
+    case RTL_VSNPRINTF:
+        regs.gpr[0]=(uint32_t)guest_vsnprintf(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
+        break;
+    case RTL_VSNWPRINTF:
+        regs.gpr[0]=(uint32_t)guest_vsnwprintf(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
         break;
     case GET_PEB: regs.gpr[0] = current_peb(); break;
     case GET_CMDLINE: regs.gpr[0] = command_line(); break;
