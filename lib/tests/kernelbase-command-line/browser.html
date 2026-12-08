@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><title>Guest KernelBase GetCommandLineW</title>
+<output>running</output>
+<script type="module">
+import {runProcessGroup} from "/process-group.js";
+import {path,child,routes,browserLines,missing} from "/cases.mjs";
+const output=document.querySelector("output"),baseURL=new URL("/assets/",location.href);
+async function get(url){
+  const r=await fetch(url);
+  if(!r.ok) throw Error(url+": "+r.status);
+  return new Uint8Array(await r.arrayBuffer());
+}
+try {
+  const module=await WebAssembly.compileStreaming(fetch("/assets/process.wasm"));
+  const kb=await get("/kernelbase.dll"), stock=new URL(location.href).searchParams.has("stock");
+  const results=[];
+  for (const name of routes) {
+    const exe=await get("/"+name+".exe");
+    for (const commandLine of browserLines){
+      const code=await runProcessGroup(module,{[path]:exe,[child]:exe,"kernelbase.dll":kb},path,
+        ()=>{throw Error("Unexpected guest output");},{baseURL,commandLine}).catch(String);
+      if(stock ? !missing(code) : code!==42) throw Error(name+" "+code);
+      results.push(stock?"missing":code);
+    }
+  }
+  output.textContent=JSON.stringify({results});
+} catch (e) {output.textContent=JSON.stringify({error:String(e)});}
+</script>

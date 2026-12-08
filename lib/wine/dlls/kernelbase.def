@@ -82,3 +82,4 @@ LeaveCriticalSection=ntdll.RtlLeaveCriticalSection @77
 InitializeCriticalSectionAndSpinCount @78
 WaitForSingleObject=kernel32.WaitForSingleObject @79
 EnterCriticalSection=ntdll.RtlEnterCriticalSection @80
+GetCommandLineW=kernel32.GetCommandLineW @81
