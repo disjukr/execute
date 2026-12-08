@@ -1,0 +1,126 @@
+<!doctype html>
+<meta charset="utf-8"><title>Isolated Iridia DXBC/WebGPU feasibility</title>
+<script type="module">
+const expected=[255,0,0,255], clear=[17,34,68,255];
+const assert=(test,msg)=>{if(!test) throw Error(msg);};
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const bytes=async url=>{
+  const r=await fetch(url);
+  if(!r.ok) throw Error("Missing "+url);
+  return new Uint8Array(await r.arrayBuffer());
+};
+async function shader(device,source,label){
+  const module=device.createShaderModule({code:source,label});
+  const errors=(await module.getCompilationInfo()).messages.filter(x=>x.type==="error");
+  assert(!errors.length,label+" shader rejected: "+errors.map(x=>x.message).join("; "));
+  return module;
+}
+async function pipeline(device,pair,label,{vertexBuffers=[],depth=false,targets=1}={}){
+  const vertex=await shader(device,pair.vertex,label+" VS");
+  const fragment=await shader(device,pair.fragment,label+" PS");
+  return await device.createRenderPipelineAsync({
+    layout:"auto",vertex:{module:vertex,entryPoint:"main",buffers:vertexBuffers},
+    fragment:{module:fragment,entryPoint:"main",targets:Array.from({length:targets},()=>({format:"rgba8unorm"}))},
+    primitive:{topology:"triangle-list"},
+    ...(depth ? {depthStencil:{format:"depth24plus",depthWriteEnabled:true,depthCompare:"less"}} : {}),
+  });
+}
+async function draw(device,pipe,{targets=1,depth=false,vertexData,vsBuffer,psBuffer}={}){
+  const size=[4,4];
+  const render=Array.from({length:targets},()=>device.createTexture({
+    size,format:"rgba8unorm",usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC,
+  }));
+  const readback=render.map(()=>device.createBuffer({size:1024,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ}));
+  const z=depth ? device.createTexture({size,format:"depth24plus",usage:GPUTextureUsage.RENDER_ATTACHMENT}) : null;
+  try {
+    const encoder=device.createCommandEncoder();
+    const pass=encoder.beginRenderPass({
+      colorAttachments:render.map(texture=>({view:texture.createView(),loadOp:"clear",storeOp:"store",
+        clearValue:{r:17/255,g:34/255,b:68/255,a:1}})),
+      ...(z ? {depthStencilAttachment:{view:z.createView(),depthLoadOp:"clear",depthStoreOp:"store",depthClearValue:0.5}} : {}),
+    });
+    pass.setPipeline(pipe);
+    if(vertexData) pass.setVertexBuffer(0,vertexData);
+    if(vsBuffer) pass.setBindGroup(0,device.createBindGroup({
+      layout:pipe.getBindGroupLayout(0),
+      entries:[{binding:16,resource:{buffer:vsBuffer}},{binding:0,resource:{buffer:psBuffer}}],
+    }));
+    pass.draw(3);
+    pass.end();
+    render.forEach((texture,i)=>encoder.copyTextureToBuffer(
+      {texture},{buffer:readback[i],bytesPerRow:256},[4,4,1]));
+    device.queue.submit([encoder.finish()]);
+    return await Promise.all(readback.map(async buffer=>{
+      await buffer.mapAsync(GPUMapMode.READ);
+      return Array.from(new Uint8Array(buffer.getMappedRange()).subarray(260,264));
+    }));
+  } finally {
+    for(const buffer of readback) buffer.destroy();
+    for(const texture of render) texture.destroy();
+    z?.destroy();
+  }
+}
+window.run=(async()=>{
+  const [wasm,depthVs,uniformPs,mrtVs,mrtPs]=await Promise.all([
+    WebAssembly.instantiateStreaming(fetch("/compiler.wasm")),
+    ...["depth-vs","uniform-ps","mrt-vs","mrt-ps"].map(name=>bytes("/"+name+".dxbc")),
+  ]);
+  const compiler=wasm.instance.exports;
+  function compile(vs,ps,link=1){
+    for(const [stage,data] of [vs,ps].entries()){
+      const at=compiler.reserve(stage,data.length);
+      assert(at>0,"compiler staging allocation failed");
+      new Uint8Array(compiler.memory.buffer,at,data.length).set(data);
+    }
+    const status=compiler.compile(link);
+    const output=JSON.parse(new TextDecoder().decode(
+      new Uint8Array(compiler.memory.buffer,compiler.output_ptr(),compiler.output_len())));
+    return {...output,status};
+  }
+  const malformed=compile(depthVs.subarray(0,32),uniformPs);
+  const wrong=compile(uniformPs,depthVs);
+  assert(malformed.status!==0 && /vertex DXBC/.test(malformed.error),"truncated DXBC not rejected");
+  assert(wrong.status!==0 && /wrong stage/.test(wrong.error),"wrong shader stage not rejected");
+  const positioned=compile(depthVs,uniformPs);
+  assert(positioned.status===0,positioned.error);
+  assert(same(positioned.vertexBindings.map(([,g,b])=>[g,b]),[[0,16]]) &&
+         same(positioned.fragmentBindings.map(([,g,b])=>[g,b]),[[0,0]]),"both b0 stages collided");
+  assert(navigator.gpu,"WebGPU unavailable");
+  const adapter=await navigator.gpu.requestAdapter();
+  assert(adapter,"WebGPU adapter unavailable");
+  const device=await adapter.requestDevice();
+  try {
+    const geom=device.createBuffer({size:48,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});
+    const vertexB0=device.createBuffer({size:16,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    const pixelB0=device.createBuffer({size:16,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    device.queue.writeBuffer(geom,0,new Float32Array([-1,-1,0,1,3,-1,0,1,-1,3,0,1]));
+    device.queue.writeBuffer(pixelB0,0,new Float32Array([1,0,0,1]));
+    const pipe=await pipeline(device,positioned,"independent stage b0",{
+      depth:true,vertexBuffers:[{arrayStride:16,attributes:[{shaderLocation:0,offset:0,format:"float32x4"}]}],
+    });
+    device.queue.writeBuffer(vertexB0,0,new Float32Array([0.25,0,0,0]));
+    const near=await draw(device,pipe,{depth:true,vertexData:geom,vsBuffer:vertexB0,psBuffer:pixelB0});
+    device.queue.writeBuffer(vertexB0,0,new Float32Array([0.75,0,0,0]));
+    const far=await draw(device,pipe,{depth:true,vertexData:geom,vsBuffer:vertexB0,psBuffer:pixelB0});
+    assert(same(near,[expected])&&same(far,[clear]),"translated b0 depth/color pixels mismatch: "+JSON.stringify({near,far}));
+    geom.destroy();vertexB0.destroy();pixelB0.destroy();
+
+    const mrt=[];
+    for(const mode of [1,0]){
+      try {
+        const pair=compile(mrtVs,mrtPs,mode);
+        assert(pair.status===0,pair.error);
+        const pipe=await pipeline(device,pair,"Wine reordered MRT mode="+mode,{targets:2});
+        mrt.push({mode,pixels:await draw(device,pipe,{targets:2})});
+      } catch(error) { mrt.push({mode,error:String(error)}); }
+    }
+    const wineExpected=[[0,255,0,255],[255,0,0,255]];
+    return {
+      adapter:{architecture:adapter.info?.architecture,software:adapter.info?.isFallbackAdapter},
+      near,far,malformed:malformed.error,wrongStage:wrong.error,
+      bindings:[positioned.vertexBindings,positioned.fragmentBindings],mrt,wineExpected,
+      matchesWine:mrt.map(test=>same(test.pixels,wineExpected)),
+    };
+  } finally { device.destroy(); }
+})();
+</script>
