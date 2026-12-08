@@ -25,6 +25,7 @@ PathAllocCanonicalize
 PathAllocCombine
 PathCchAddBackslash
 PathCchAddBackslashEx
+PathCchAddExtension
 PathCchAppend
 PathCchAppendEx
 PathCchCanonicalize
@@ -33,6 +34,7 @@ PathCchCombine
 PathCchCombineEx
 PathCchIsRoot
 PathCchRemoveBackslash
+PathCchRemoveExtension
 PathCchRemoveFileSpec
 PathCchSkipRoot
 PathCchStripPrefix

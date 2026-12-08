@@ -1,6 +1,5 @@
 /* Lexical PathCch subset from the pinned Wine kernelbase/path.c.
- * Extension mutation and Win32 filesystem-path APIs are separate
- * families; don't forward those to the browser or host here. */
+ * These helpers never forward to the browser or host filesystem. */
 #undef WINPATHCCHAPI
 #define WINPATHCCHAPI
 #define PATHCCH_NO_DEPRECATE
@@ -28,7 +27,7 @@ static BOOL path_isxdigit(int value)
 {
     return (value>='0' && value<='9') || (value>='A' && value<='F') || (value>='a' && value<='f');
 }
-static SIZE_T path_length(const WCHAR *path)
+static SIZE_T path_unbounded_length(const WCHAR *path)
 {
     return path ? wide_length(path) : 0; /* lstrlenW(NULL) is zero. */
 }
@@ -76,6 +75,7 @@ HRESULT WINAPI wine_strip_prefix(WCHAR *,SIZE_T);
 HRESULT WINAPI wine_strip_to_root(WCHAR *,SIZE_T);
 BOOL WINAPI wine_is_unc_ex(const WCHAR *,const WCHAR **);
 #define PathCchAddBackslashEx wine_add_backslash_ex
+#define PathCchFindExtension wine_find_extension
 #define PathCchAppendEx wine_append_ex
 #define PathCchRemoveBackslashEx wine_remove_backslash_ex
 #define PathCchCanonicalize wine_canonicalize
@@ -86,7 +86,7 @@ BOOL WINAPI wine_is_unc_ex(const WCHAR *,const WCHAR **);
 #define isalpha path_isalpha
 #define isxdigit path_isxdigit
 #define wcsnicmp path_ascii_compare
-#define lstrlenW path_length
+#define lstrlenW path_unbounded_length
 #define lstrcpyW path_copy
 #define lstrcatW path_cat
 #define memmove path_move
@@ -109,6 +109,7 @@ BOOL WINAPI wine_is_unc_ex(const WCHAR *,const WCHAR **);
 #undef PathCchCanonicalize
 #undef PathCchRemoveBackslashEx
 #undef PathCchAppendEx
+#undef PathCchFindExtension
 #undef PathCchAddBackslashEx
 
 HRESULT WINAPI PathCchAddBackslashEx(WCHAR *path,SIZE_T capacity,WCHAR **end,SIZE_T *remaining)

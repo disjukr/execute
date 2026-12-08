@@ -59,6 +59,48 @@ static void test_append_and_remove_backslash(void)
           PathCchRemoveBackslash(out,ARRAY_SIZE(out))==S_FALSE,33);
 }
 
+static void test_extensions(void)
+{
+    WCHAR out[160], suffix[160], expected[160];
+    for (unsigned i=0;i<ARRAY_SIZE(addextension_tests);++i) {
+        const struct addextension_test *t=&addextension_tests[i];
+        copy_ascii(out,t->path);
+        copy_ascii(suffix,t->extension);
+        copy_ascii(expected,t->expected ? t->expected : t->path);
+        CHECK(PathCchAddExtension(out,ARRAY_SIZE(out),suffix)==t->hr && eq(out,expected),300+i);
+    }
+    for (unsigned i=0;i<ARRAY_SIZE(removeextension_tests);++i) {
+        const struct removeextension_test *t=&removeextension_tests[i];
+        copy_ascii(out,t->path);
+        copy_ascii(expected,t->expected);
+        CHECK(PathCchRemoveExtension(out,ARRAY_SIZE(out))==t->hr && eq(out,expected),350+i);
+    }
+    SIZE_T base=copy_ascii(out,"C:\\note");
+    CHECK(PathCchAddExtension(NULL,160,L".txt")==E_INVALIDARG &&
+          PathCchAddExtension(out,0,L".txt")==E_INVALIDARG &&
+          PathCchAddExtension(out,base,NULL)==E_INVALIDARG &&
+          PathCchAddExtension(out,PATHCCH_MAX_CCH+1,L".txt")==E_INVALIDARG &&
+          PathCchAddExtension(out,base+3,L".txt")==INSUFFICIENT_BUFFER &&
+          eq(out,L"C:\\note"),34);
+    CHECK(PathCchAddExtension(out,base+4,L".txt")==S_OK && eq(out,L"C:\\note.txt") &&
+          PathCchRemoveExtension(out,base+3)==E_INVALIDARG && eq(out,L"C:\\note.txt"),35);
+    out[base+4]='!';
+    CHECK(PathCchRemoveExtension(out,base+4)==S_OK &&
+          eq(out,L"C:\\note") && !out[base] && !out[base+1] && !out[base+2] && out[base+4]=='!',36);
+    CHECK(PathCchRemoveExtension(NULL,160)==E_INVALIDARG &&
+          PathCchRemoveExtension(out,0)==E_INVALIDARG &&
+          PathCchRemoveExtension(out,PATHCCH_MAX_CCH+1)==E_INVALIDARG,37);
+    WCHAR no_nul[4]={'a','.','b','c'};
+    CHECK(PathCchRemoveExtension(no_nul,ARRAY_SIZE(no_nul))==E_INVALIDARG &&
+          PathCchAddExtension(no_nul,ARRAY_SIZE(no_nul),L"x")==E_INVALIDARG &&
+          no_nul[1]=='.' && no_nul[3]=='c',38);
+    WCHAR unicode[32]=L"폴더\\메모";
+    CHECK(PathCchAddExtension(unicode,ARRAY_SIZE(unicode),L"문서")==S_OK &&
+          eq(unicode,L"폴더\\메모.문서") &&
+          PathCchRemoveExtension(unicode,ARRAY_SIZE(unicode))==S_OK &&
+          eq(unicode,L"폴더\\메모"),39);
+}
+
 void start(void)
 {
     const DWORD last_error=0xe17e001u;
@@ -146,6 +188,7 @@ void start(void)
     CHECK(PathCchRemoveFileSpec(unicode_path,sizeof(unicode_path)/sizeof(*unicode_path))==S_OK &&
           eq(unicode_path,L"C:\\자료"),25);
     test_append_and_remove_backslash();
+    test_extensions();
     CHECK(GetLastError()==last_error,23);
     ExitProcess(42);
 }
