@@ -31,6 +31,9 @@ GlobalLock
 GlobalUnlock
 GlobalSize
 GetCurrentDirectoryW
+GetModuleFileNameW=kernel32.GetModuleFileNameW
+GetModuleHandleW=kernel32.GetModuleHandleW
+GetProcAddress=kernel32.GetProcAddress
 GetErrorMode
 SetErrorMode
 GetSystemTime
