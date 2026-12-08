@@ -66,6 +66,7 @@ static BOOL malformed_links(TASKDIALOGCONFIG *config,int *button)
         L"More: <a href='other'>bad quotes</a>",
         L"<a href=\"\">empty target</a>",
         L"<a href=\"x\"> </a>",
+        L"<a href=\"x\">\u00a0</a>",
         L"<a href=\"a&b\">entity</a>",
         L"<a href=\"x\" title=\"y\">attribute</a>",
         L"<a href=\"x\">unterminated",
@@ -82,6 +83,12 @@ static BOOL malformed_links(TASKDIALOGCONFIG *config,int *button)
         if(ExecuteWarningDialogFixture(config,button)!=E_NOTIMPL || *button!=-99 || link_count)
             return FALSE;
     }
+    WCHAR too_long[257];
+    for(unsigned i=0;i<256;i++) too_long[i]=L'W';
+    too_long[256]=0;
+    config->pszContent=too_long;
+    if(ExecuteWarningDialogFixture(config,button)!=E_NOTIMPL || *button!=-99 || link_count)
+        return FALSE;
     config->dwFlags=TDF_ALLOW_DIALOG_CANCELLATION;
     config->pfCallback=NULL;
     config->lpCallbackData=0;
@@ -123,9 +130,16 @@ int start(void)
     _cputs("warning-ok-owner-restored");
     config.pszWindowTitle=L"Warning B";
     config.pszContent=L"Close this warning";
+#ifdef WITH_LINK
+    /* The real Shell caller sets the flag even if localized body has no
+       markup. A plain close still must not make a hyperlink callback. */
+    config.dwFlags|=TDF_ENABLE_HYPERLINKS;
+    config.pfCallback=link_callback;
+    config.lpCallbackData=LINK_DATA;
+#endif
     button=-99;
     if(ExecuteWarningDialogFixture(&config,&button)!=S_OK) return 39;
-    if(button!=IDCANCEL || !owner_restored()) return 40;
+    if(button!=IDCANCEL || !owner_restored() || link_count) return 40;
     _cputs("warning-close-owner-restored");
 #ifdef WITH_LINK
     config.pszWindowTitle=L"Warning link";

@@ -53,7 +53,7 @@ static BOOL parse_warning_link(WCHAR *out,struct warning_link *link,const WCHAR 
         BOOL has_label=FALSE;
         while(offset<size && source[offset]!=L'<') {
             if(used==WARNING_BODY_MAX || !warning_label_char(source[offset])) return FALSE;
-            if(source[offset]!=L' ') has_label=TRUE;
+            if(source[offset]!=L' ' && source[offset]!=0xa0) has_label=TRUE;
             out[used++]=source[offset++];
         }
         if(!has_label || offset>=size || !wide_prefix(source+offset,L"</a>")) return FALSE;

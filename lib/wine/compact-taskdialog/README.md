@@ -12,6 +12,7 @@ matching pinned Wine source and Zig/Chromium:
 
 ```sh
 ZIG=/path/to/zig CHROME=/path/to/chromium node check.mjs RUNTIME PINNED_WINE
+ZIG=/path/to/zig CHROME=/path/to/chromium node check.mjs RUNTIME PINNED_WINE --with-link
 # Three deliberately failing provider configurations, each asserted:
 ZIG=/path/to/zig CHROME=/path/to/chromium node check.mjs RUNTIME PINNED_WINE --expect-no-modal
 ZIG=/path/to/zig CHROME=/path/to/chromium node check.mjs RUNTIME PINNED_WINE --expect-disabled
@@ -43,8 +44,32 @@ PE or binary is altered in or committed to the repository.
 
 The private contract is one single-line title and body in the measured
 Latin-1/simple-outline subset, IDOK only, warning icon, and opt-in close.
+The explicit optional hyperlink flag permits plain text or one canonical
+`<a href="...">label</a>` with literal surrounding text and a proper guest
+callback supplied. It rejects malformed or multiple links, attributes/entities,
+unquoted or single-quoted targets, whitespace-only labels, unsupported
+characters, and over-limit strings. Link geometry uses cumulative real GDI
+glyph widths. Mouse-down/up inside the same visible underlined link activates
+it. Tab marks it with a visible focus border, and Enter on that focused link
+activates once on release despite repeat keydown. Generic dialog navigation,
+Escape/default-button keys, multiple focusable controls, full Unicode, and
+full SysLink/markup behavior are not provided.
+
+The only callback is synchronous
+`callback(hwnd, TDN_HYPERLINK_CLICKED, 0, url, callbackData)` where `3` is the
+notification code and `url` is a const, NUL-terminated guest-wide copied
+string valid for the duration of that callback. No URL is interpreted or
+opened by this provider. The additional physical Chromium fixture proves
+mouse and keyboard callbacks, no callback on an unfocused/mismatched press,
+retained copied URL with µ after caller input mutation, same live HWND and
+full callback data, failed reentrant open, continued owner-modal state after
+both callbacks, and exact saved child focus restoration after subsequent OK.
+It also opens a plain-body modal with the hyperlink flag and verifies that
+this emits no hyperlink callback. The authored target is an inert test scheme.
+
 Foreign or unsupported modal state fails using the existing GUI91 guard.
-Hyperlinks, callbacks, custom buttons/radios, instruction/expansion/footer,
-application-supplied icons, wrapping, theming, keyboard/default button
-handling and general cross-thread/native TaskDialog ABI are not provided.
-Authored test pointers must be real readable in-process guest arguments.
+General callbacks, custom buttons/radios, instruction/expansion/footer,
+application-supplied icons, wrapping, theming, and general cross-thread/native
+TaskDialog ABI are not provided. Authored test pointers must be real readable
+in-process guest arguments. No default binding, host/network forwarding,
+Shell URL policy or claim on native Shell ordinal #2000.
