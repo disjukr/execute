@@ -157,3 +157,6 @@ RTL_GATE_RETURN(uint32_t, RtlAddGrowableFunctionTable, (uintptr_t, uintptr_t, ui
 RTL_GATE_VOID(RtlGrowFunctionTable, (uintptr_t, uint32_t), (regs.gpr[1], regs.gpr[2]))
 RTL_GATE_VOID(RtlDeleteGrowableFunctionTable, (uintptr_t), (regs.gpr[1]))
 RTL_GATE_RETURN(uint8_t, RtlInstallFunctionTableCallback, (uintptr_t, uintptr_t, uint32_t, uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40), stack_argument(48)))
+
+/* Virtual unwind of a caller-owned AMD64 CONTEXT, never a live frame restore. */
+RTL_GATE_RETURN(uintptr_t, RtlVirtualUnwind, (uint32_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40), stack_argument(48), stack_argument(56), stack_argument(64)))
