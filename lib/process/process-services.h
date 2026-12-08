@@ -123,6 +123,9 @@ enum child_position_fixture_action {
     CHILD_POSITION_VALIDATE = 1,
     CHILD_POSITION_COMMIT = 2
 };
+/* C-only diagnostic qualifier for the ordinary cloak getter command;
+ * no new transport operation or ordinary guest export. */
+#define DWM_CLOAK_OWNED_REASON_FIXTURE 0x434c4f4bu
 enum modeless_dialog_action {
     MODELESS_DIALOG_READ = 0,
     MODELESS_DIALOG_WRITE = 1,

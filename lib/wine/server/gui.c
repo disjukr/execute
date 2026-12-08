@@ -1032,9 +1032,12 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         result[2]=w->window_rect.right; result[3]=w->window_rect.bottom;
         return 1;
     }
-    if (op==GUI_DWM_GET_SETTING && arg==GUI_DWM_CLOAK) {
+    if (op==GUI_DWM_GET_SETTING && (arg==GUI_DWM_CLOAK || arg==DWM_CLOAK_OWNED_REASON_FIXTURE)) {
         if (!current || !w || !w->thread || w->desktop!=display_desktop || w->in_destroy) return 0;
-        bool inherited=false, cloaked=false;
+        bool inherited=false, cloaked=false, owned_only=false;
+        const struct window *requested=w;
+        const bool distinct_reason=arg==DWM_CLOAK_OWNED_REASON_FIXTURE &&
+            !(w->shared->info.style.ws & WS_CHILD) && w->thread->process==current->process;
         result[1]=!(w->shared->info.style.ws & WS_CHILD);
         while (w->shared->info.style.ws & WS_CHILD) {
             inherited=true;
@@ -1044,13 +1047,21 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         /* Owned popups share their owner's presentation cloak, without
          * becoming WS_CHILD. Bound traversal in case the owner graph cycles. */
         for (unsigned depth=0; w && w->thread && !w->in_destroy && depth<128; depth++) {
-            if (w->dwm_cloaked) { cloaked=true; break; }
+            if (w->dwm_cloaked) {
+                cloaked=true;
+                /* The first node would have won for any direct cloak.
+                 * Only a pure owner cloak on a top-level popup is refined. */
+                owned_only=distinct_reason && w!=requested;
+                break;
+            }
             struct window *owner=get_user_object(w->owner,NTUSER_OBJ_WINDOW);
             if (!owner || !owner->thread || owner->thread->process!=w->thread->process ||
                 owner->desktop!=display_desktop) break;
             w=owner;
         }
-        result[0]=cloaked ? (inherited ? 5 : 1) : 0; /* DWM_CLOAKED_APP | DWM_CLOAKED_INHERITED */
+        /* Preserve the ordinary path and every unproven child/mixed result.
+         * DWM_CLOAKED_INHERITED = 4, DWM_CLOAKED_APP = 1. */
+        result[0]=owned_only ? 4 : cloaked ? (inherited ? 5 : 1) : 0;
         return 1;
     }
     if (op==GUI_DWM_CLOAK) {

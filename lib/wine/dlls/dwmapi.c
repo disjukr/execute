@@ -48,7 +48,11 @@ HRESULT WINAPI DwmGetWindowAttribute(HWND hwnd, DWORD attr, PVOID value, DWORD s
     unsigned geometry[4];
     if (attr == DWMWA_CLOAKED || attr == DWMWA_CLOAK) {
         if (!value || size != sizeof(DWORD)) return E_INVALIDARG;
-        if (!GuiRequest(hwnd, GUI_DWM_GET_SETTING, GUI_DWM_CLOAK, geometry)) return E_HANDLE;
+        unsigned query=GUI_DWM_CLOAK;
+#ifdef EXECUTE_TEST_DWM_OWNED_CLOAK_REASON
+        if (attr==DWMWA_CLOAKED) query=DWM_CLOAK_OWNED_REASON_FIXTURE;
+#endif
+        if (!GuiRequest(hwnd, GUI_DWM_GET_SETTING, query, geometry)) return E_HANDLE;
         if (attr == DWMWA_CLOAK) return E_INVALIDARG;
         *(DWORD *)value = geometry[0];
         return S_OK;
