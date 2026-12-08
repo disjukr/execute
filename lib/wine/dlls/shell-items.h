@@ -256,7 +256,9 @@ struct shell_item {
     IPersistIDList persist;
     LONG ref;
     BOOL folder;
+    BOOL has_absolute_id;
     WCHAR path[MAX_PATH];
+    BYTE absolute_id[]; /* Optional immutable PIDL in the object's own heap block. */
 };
 
 static struct shell_item *shell_item_from_item(IShellItem *item)
@@ -282,6 +284,17 @@ static ULONG WINAPI shell_item_release(IShellItem *item)
     return refs;
 }
 
+static BOOL shell_item_persist_iid(REFIID id)
+{
+    return shell_is_equal_id(id,&shell_ipersistidlist) || shell_is_equal_id(id,&shell_ipersist);
+}
+
+static BOOL shell_item_supports_iid(REFIID id)
+{
+    return id && (shell_is_equal_id(id,&shell_iunknown) || shell_is_equal_id(id,&shell_ishellitem) ||
+                  shell_item_persist_iid(id));
+}
+
 static HRESULT WINAPI shell_item_query(IShellItem *item, REFIID id, void **output)
 {
     if (!output) return E_POINTER;
@@ -289,7 +302,7 @@ static HRESULT WINAPI shell_item_query(IShellItem *item, REFIID id, void **outpu
     if (!id) return E_INVALIDARG;
     struct shell_item *object=shell_item_from_item(item);
     if (shell_is_equal_id(id,&shell_iunknown) || shell_is_equal_id(id,&shell_ishellitem)) *output=item;
-    else if (shell_is_equal_id(id,&shell_ipersistidlist) || shell_is_equal_id(id,&shell_ipersist))
+    else if (shell_item_persist_iid(id))
         *output=&object->persist;
     else return E_NOINTERFACE;
     shell_item_addref(item);
@@ -405,7 +418,9 @@ static HRESULT WINAPI shell_persist_get(IPersistIDList *item, PIDLIST_ABSOLUTE *
 {
     if (!output) return E_POINTER;
     struct shell_item *object=shell_item_from_persist(item);
-    *output=shell_item_path_pidl(object->path,object->folder);
+    *output=object->has_absolute_id ?
+        (PIDLIST_ABSOLUTE)ILClone((PCUIDLIST_RELATIVE)object->absolute_id) :
+        shell_item_path_pidl(object->path,object->folder);
     return *output ? S_OK : E_OUTOFMEMORY;
 }
 
@@ -418,20 +433,31 @@ static IPersistIDListVtbl shell_persist_vtable = {
     shell_persist_class,shell_persist_set,shell_persist_get
 };
 
-static HRESULT shell_item_make(LPCWSTR path, BOOL folder, REFIID id, void **output)
+static HRESULT shell_item_make_with_absolute_id(LPCWSTR path,BOOL folder,PCIDLIST_ABSOLUTE absolute,
+                                                 REFIID id,void **output)
 {
-    struct shell_item *object=HeapAlloc(GetProcessHeap(),0,sizeof(*object));
+    UINT size=absolute ? ILGetSize((PCUIDLIST_RELATIVE)absolute) : 0;
+    if (absolute && !size) return E_INVALIDARG;
+    if ((SIZE_T)size>(SIZE_T)-1-sizeof(struct shell_item)) return E_OUTOFMEMORY;
+    struct shell_item *object=HeapAlloc(GetProcessHeap(),0,sizeof(*object)+size);
     if (!object) return E_OUTOFMEMORY;
     object->item.lpVtbl=&shell_item_vtable;
     object->persist.lpVtbl=&shell_persist_vtable;
     object->ref=1;
     object->folder=folder;
+    object->has_absolute_id=absolute!=NULL;
+    for (UINT i=0;i<size;++i) object->absolute_id[i]=((const BYTE *)absolute)[i];
     UINT len=shell_path_length(path);
     for (UINT i=0;i<=len;++i) object->path[i]=path[i];
 
     HRESULT result=shell_item_query(&object->item,id,output);
     shell_item_release(&object->item);
     return result;
+}
+
+static HRESULT shell_item_make(LPCWSTR path,BOOL folder,REFIID id,void **output)
+{
+    return shell_item_make_with_absolute_id(path,folder,NULL,id,output);
 }
 
 HRESULT WINAPI SHCreateItemFromIDList(PCIDLIST_ABSOLUTE pidl, REFIID id, void **output)
