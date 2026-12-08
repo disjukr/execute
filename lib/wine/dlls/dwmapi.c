@@ -20,6 +20,11 @@ HRESULT WINAPI DwmIsCompositionEnabled(BOOL *enabled)
 HRESULT WINAPI DwmGetWindowAttribute(HWND hwnd, DWORD attr, PVOID value, DWORD size)
 {
     unsigned geometry[4];
+    if (attr == DWMWA_TRANSITIONS_FORCEDISABLED) {
+        if (!value || size != sizeof(BOOL)) return E_INVALIDARG;
+        /* A valid HWND still yields E_INVALIDARG: this native attribute is write-only. */
+        return GuiRequest(hwnd, GUI_IS_WINDOW, 0, geometry) ? E_INVALIDARG : E_HANDLE;
+    }
     if (attr == DWMWA_CAPTION_BUTTON_BOUNDS || attr == DWMWA_VISIBLE_FRAME_BORDER_THICKNESS) {
         BOOL buttons = attr == DWMWA_CAPTION_BUTTON_BOUNDS;
         if (buttons && size < sizeof(RECT)) return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
@@ -55,6 +60,7 @@ HRESULT WINAPI DwmSetWindowAttribute(HWND hwnd, DWORD attr, LPCVOID value, DWORD
 {
     unsigned op;
     switch (attr) {
+    case DWMWA_TRANSITIONS_FORCEDISABLED: op = GUI_DWM_DISABLE_TRANSITIONS; break;
     case DWMWA_USE_IMMERSIVE_DARK_MODE: op = GUI_DWM_DARK_MODE; break;
     case DWMWA_CAPTION_COLOR: op = GUI_DWM_CAPTION_COLOR; break;
     case DWMWA_TEXT_COLOR: op = GUI_DWM_TEXT_COLOR; break;
@@ -64,7 +70,7 @@ HRESULT WINAPI DwmSetWindowAttribute(HWND hwnd, DWORD attr, LPCVOID value, DWORD
     }
     if (!value || size != sizeof(DWORD)) return E_INVALIDARG;
     DWORD data = *(const DWORD *)value;
-    if (op == GUI_DWM_DARK_MODE) {
+    if (op == GUI_DWM_DARK_MODE || op == GUI_DWM_DISABLE_TRANSITIONS) {
         data = !!data; /* BOOL accepts any nonzero value. */
     } else if (op == GUI_DWM_CORNER_PREFERENCE) {
         if (data > DWMWCP_ROUNDSMALL) return E_INVALIDARG;

@@ -37,6 +37,15 @@ try {
     }));
   }
   if (name === 'threads.exe') files['support.dll'] = new Uint8Array(await (await fetch('support.dll')).arrayBuffer());
+  if (name === 'dwm-browser.exe') {
+    const animate = Element.prototype.animate;
+    window.dwmMotions = [];
+    Element.prototype.animate = function(keyframes, options) {
+      if (this.matches('.execute-window') && options?.id)
+        window.dwmMotions.push([this.querySelector('canvas')?.ariaLabel, options.id]);
+      return animate.call(this, keyframes, options);
+    };
+  }
   if (browserFixture) document.querySelector('#workarea').style.height = '500px';
   const code = await runProcessGroup(module, files,
     path, chunk => document.querySelector('#stdout').append(new TextDecoder().decode(chunk)), {

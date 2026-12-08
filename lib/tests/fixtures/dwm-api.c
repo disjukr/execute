@@ -53,6 +53,12 @@ static LRESULT CALLBACK frame_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp
     }
     if (message == WM_KEYDOWN) {
         switch (wp) {
+        case 'T':
+            if (set(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, 2) != S_OK) ExitProcess(21);
+            return 0;
+        case 'A':
+            if (set(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, FALSE) != S_OK) ExitProcess(22);
+            return 0;
         case 'D':
             if (set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, 2) != S_OK) ExitProcess(16);
             return 0;
@@ -175,6 +181,17 @@ void start(void)
         setting != 0x12345678 ||
         DwmGetWindowAttribute(invalid, DWMWA_CAPTION_BUTTON_BOUNDS, &rect, sizeof(rect)) != E_HANDLE ||
         rect.left != 159) ExitProcess(15);
+    setting = 0x12345678;
+    if (DwmGetWindowAttribute(live, DWMWA_TRANSITIONS_FORCEDISABLED, &setting, sizeof(setting)) != E_INVALIDARG ||
+        DwmGetWindowAttribute(invalid, DWMWA_TRANSITIONS_FORCEDISABLED, &setting, 2) != E_INVALIDARG ||
+        DwmGetWindowAttribute(invalid, DWMWA_TRANSITIONS_FORCEDISABLED, &setting, sizeof(setting)) != E_HANDLE ||
+        DwmSetWindowAttribute(live, DWMWA_TRANSITIONS_FORCEDISABLED, NULL, sizeof(arg)) != E_INVALIDARG ||
+        DwmSetWindowAttribute(live, DWMWA_TRANSITIONS_FORCEDISABLED, &arg, sizeof(arg)-1) != E_INVALIDARG ||
+        set(invalid, DWMWA_TRANSITIONS_FORCEDISABLED, TRUE) != E_HANDLE ||
+        set(live, DWMWA_TRANSITIONS_FORCEDISABLED, 2) != S_OK ||
+        DwmGetWindowAttribute(live, DWMWA_TRANSITIONS_FORCEDISABLED, &setting, sizeof(setting)) != E_INVALIDARG ||
+        setting != 0x12345678 ||
+        set(live, DWMWA_TRANSITIONS_FORCEDISABLED, FALSE) != S_OK) ExitProcess(16);
     ExitProcess(42);
 }
 #endif

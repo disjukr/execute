@@ -568,7 +568,11 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       frame.hidden = minimize;
       if (minimize && focused === w) focusWindow(null);
     }
-    if (!button || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (
+      !button ||
+      frame.hasAttribute("data-dwm-no-transitions") ||
+      matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
       finish();
       return;
     }

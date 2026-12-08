@@ -435,6 +435,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         if (!current || !w || !w->thread || w->desktop!=display_desktop ||
             (w->shared->info.style.ws & WS_CHILD)) return 0;
         if (arg==GUI_DWM_DARK_MODE) result[0]=w->dwm_dark;
+        else if (arg==GUI_DWM_DISABLE_TRANSITIONS) result[0]=w->dwm_no_transitions;
         else if (arg==GUI_DWM_CORNER_PREFERENCE) result[0]=w->dwm_corner;
         else return 0;
         return 1;
@@ -442,10 +443,11 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     /* Frame changes target a real, top-level surface owned by this guest
      * process. The compositor applies them to the existing window element. */
     if ((op>=GUI_DWM_CAPTION_COLOR && op<=GUI_DWM_CORNER_PREFERENCE) ||
-        op==GUI_DWM_EXTEND_FRAME || op==GUI_DWM_DARK_MODE) {
+        op==GUI_DWM_EXTEND_FRAME || op==GUI_DWM_DARK_MODE || op==GUI_DWM_DISABLE_TRANSITIONS) {
         if (!current || !w || !w->thread || w->thread->process!=current->process ||
             w->desktop!=display_desktop || (w->shared->info.style.ws & WS_CHILD)) return 0;
         if (op==GUI_DWM_DARK_MODE) w->dwm_dark=arg!=0;
+        if (op==GUI_DWM_DISABLE_TRANSITIONS) w->dwm_no_transitions=arg!=0;
         if (op==GUI_DWM_CORNER_PREFERENCE) w->dwm_corner=arg;
         return 1;
     }
