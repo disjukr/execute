@@ -1,37 +1,41 @@
-# Ordinary guest thread-exit ordering
+# Ordinary guest thread exit and DLL continuation
 
-This detached fixture uses the unmodified ordinary AMD64 Execute runtime. It
-does not provide a new export or test override. Compile and run from this
-directory (both written paths are scratch):
+Run this standalone Chromium test from the repository root. Use the tools
+pinned by `mise.toml` and a local headless Chrome or Chromium binary. With
+those tools on PATH, build an ordinary runtime from this same checkout:
 
 ```sh
-ZIG=/path/to/zig node build.mjs /tmp/execute-exit-fixture
-CHROME=/path/to/chrome node check.mjs /path/to/ordinary-runtime /tmp/execute-exit-fixture
+git submodule update --init vendor/wine vendor/unkernel
+pnpm install --frozen-lockfile
+work=$(mktemp -d)
+D=lib/tests/ordinary-exit-order
+node lib/build.js "$work/runtime"
+node "$D/build.mjs" "$work/pe"
+CHROME=chromium node "$D/check-browser.mjs" "$work/runtime" "$work/pe"
 ```
 
-The EXE opens a separate authored PE DLL through the existing
-`LoadLibraryW` path. That DLL has a real static TLS directory, a TLS callback
-and a DllMain entry point. In the threaded case a sibling is running before
-the load. The target thread begins inside the newly mapped DLL and calls
-ordinary `ExitThread`. Its FLS callback exposes a bounded wait to the main
-thread. The main thread sees an unsignaled target and `STILL_ACTIVE` during
-that wait, then sees the exact 32-bit exit code after the FLS callback,
-DLL TLS callback, and DllMain thread detach have completed in that order. The
-sibling remains live through target completion and exits independently.
-The test confirms the same DLL is still registered. Separately, a process
-whose only thread calls `ExitThread` must report the supplied process exit
-code after FLS and TLS/DllMain process shutdown.
+`ZIG` may select the same pinned Zig by absolute path. The probe EXE and
+companion DLL are generated from the authored sources here, with Zig's
+Windows headers and a fixed PE timestamp. No Windows SDK, Windows binaries,
+or checked-in test binaries are needed. The test reads the ordinary runtime
+and this checkout's `process-group.js`; it requires neither `--with-tests`
+nor opt-in runtime features. It starts a loopback server and a temporary
+headless browser profile. A pass prints the ordered observations below.
 
-This is a Chromium Worker oracle, not a synchronous Node/Wasm test.
-Ordinary thread wait signaling is not evidence of library unmapping or the
-later Worker stack/storage reclamation. No module is unloaded. The test does
-not claim coverage for `FreeLibrary`, `FreeLibraryAndExitThread`, or running
-or retained code pointers in an unloaded module.
+- **T, exit 42:** An AMD64 EXE dynamically loads a companion DLL with real PE
+  TLS and DllMain. A new thread calls ordinary `ExitThread` from the DLL.
+  The main thread sees `STILL_ACTIVE` and a wait timeout during FLS cleanup,
+  then the exact 32-bit thread status after FLS, TLS, and DllMain detach,
+  in that order. A preexisting sibling remains alive and exits independently.
+- **P, exit 43:** The last thread calls `ExitThread`. Process exit preserves
+  that status and reports FLS, TLS, and DllMain process cleanup in order.
+- **R, exit 42:** A Worker blocked in an EXE callback holds a real return
+  address in the dynamically loaded DLL, identified by ordinary
+  `RtlPcToFileHeader`. The Worker resumes into the DLL, validates the callback
+  result and TLS, then follows the normal thread exit path. A stack address
+  is a negative loader-index query.
 
-A third mode uses the existing guest `RtlPcToFileHeader` address index to
-identify an exact dynamic authored image. An actual Worker stops inside a
-callback in the stable EXE with its real DLL return continuation outstanding.
-It then returns and performs a check in the DLL before normal exit. A stack
-address is a negative loader-index case. These are positive known-PC and
-known-continuation observations, not an exhaustive reference census, a VM
-data-section classification, or an image-lifetime protocol.
+This checks ordinary thread exit and a known live DLL continuation, not
+`FreeLibrary`, `FreeLibraryAndExitThread`, PE unmapping, Worker storage
+reclamation, data-section classification, or enumeration of all live code
+references.
