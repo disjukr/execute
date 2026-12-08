@@ -1,5 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#define DWMAPI HRESULT WINAPI
+#define DWMAPI_(type) type WINAPI
 #include <dwmapi.h>
 #include "../../process/process-services.h"
 
@@ -25,6 +27,30 @@ HRESULT WINAPI DwmGetWindowAttribute(HWND hwnd, DWORD attr, PVOID value, DWORD s
     *(RECT *)value = (RECT){(LONG)geometry[0], (LONG)geometry[1],
                            (LONG)geometry[2], (LONG)geometry[3]};
     return S_OK;
+}
+
+/* Wine's generic setter is a stub. Handle the chrome we actually draw in
+ * Execute; unsupported attributes must not report a successful change. */
+HRESULT WINAPI DwmSetWindowAttribute(HWND hwnd, DWORD attr, LPCVOID value, DWORD size)
+{
+    unsigned op;
+    switch (attr) {
+    case DWMWA_CAPTION_COLOR: op = GUI_DWM_CAPTION_COLOR; break;
+    case DWMWA_TEXT_COLOR: op = GUI_DWM_TEXT_COLOR; break;
+    case DWMWA_BORDER_COLOR: op = GUI_DWM_BORDER_COLOR; break;
+    case DWMWA_WINDOW_CORNER_PREFERENCE: op = GUI_DWM_CORNER_PREFERENCE; break;
+    default: return E_NOTIMPL;
+    }
+    if (!value || size != sizeof(DWORD)) return E_INVALIDARG;
+    DWORD data = *(const DWORD *)value;
+    if (op == GUI_DWM_CORNER_PREFERENCE) {
+        if (data > DWMWCP_ROUNDSMALL) return E_INVALIDARG;
+    } else if ((data & 0xff000000) && data != DWMWA_COLOR_DEFAULT &&
+               (op != GUI_DWM_BORDER_COLOR || data != DWMWA_COLOR_NONE)) {
+        return E_INVALIDARG;
+    }
+    unsigned reply[4];
+    return GuiRequest(hwnd, op, data, reply) ? S_OK : E_HANDLE;
 }
 
 /* The browser compositor does not consume Win32 non-client messages. */

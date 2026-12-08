@@ -1,6 +1,47 @@
 #include <windows.h>
 #include <dwmapi.h>
 
+static HRESULT set(HWND hwnd, DWORD attribute, DWORD value)
+{
+    return DwmSetWindowAttribute(hwnd, attribute, &value, sizeof(value));
+}
+
+#ifdef DWM_BROWSER
+static LRESULT CALLBACK frame_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
+{
+    if (message == WM_LBUTTONUP) {
+        if (set(hwnd, DWMWA_CAPTION_COLOR, DWMWA_COLOR_DEFAULT) != S_OK ||
+            set(hwnd, DWMWA_TEXT_COLOR, DWMWA_COLOR_DEFAULT) != S_OK ||
+            set(hwnd, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE) != S_OK ||
+            set(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUNDSMALL) != S_OK) ExitProcess(10);
+        return 0;
+    }
+    if (message == WM_CLOSE) ExitProcess(42);
+    return DefWindowProcW(hwnd, message, wp, lp);
+}
+
+void start(void)
+{
+    WNDCLASSW cls = {0};
+    cls.lpfnWndProc = frame_proc;
+    cls.lpszClassName = L"FrameFixture";
+    if (!RegisterClassW(&cls)) ExitProcess(11);
+    HWND control = CreateWindowExW(0, cls.lpszClassName, L"Control window",
+                                   WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                                   360, 40, 240, 160, NULL, NULL, NULL, NULL);
+    HWND target = CreateWindowExW(0, cls.lpszClassName, L"Styled window",
+                                  WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                                  20, 40, 240, 160, NULL, NULL, NULL, NULL);
+    if (!control || !target ||
+        set(target, DWMWA_CAPTION_COLOR, RGB(18, 52, 86)) != S_OK ||
+        set(target, DWMWA_TEXT_COLOR, RGB(254, 220, 186)) != S_OK ||
+        set(target, DWMWA_BORDER_COLOR, RGB(49, 66, 83)) != S_OK ||
+        set(target, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND) != S_OK) ExitProcess(12);
+    MSG msg;
+    while (GetMessageW(&msg, NULL, 0, 0) > 0) DispatchMessageW(&msg);
+    ExitProcess(13);
+}
+#else
 void start(void)
 {
     const HWND live = (HWND)(UINT_PTR)1, invalid = (HWND)(UINT_PTR)2;
@@ -18,5 +59,17 @@ void start(void)
         DwmGetWindowAttribute(live, 0xffff, &rect, sizeof(rect)) != E_NOTIMPL) ExitProcess(5);
     LRESULT untouched = 17;
     if (DwmDefWindowProc(live, WM_NCHITTEST, 0, 0, &untouched) || untouched != 17) ExitProcess(6);
+    DWORD arg = DWMWCP_DONOTROUND;
+    if (DwmSetWindowAttribute(live, DWMWA_WINDOW_CORNER_PREFERENCE, NULL, sizeof(arg)) != E_INVALIDARG ||
+        DwmSetWindowAttribute(live, DWMWA_WINDOW_CORNER_PREFERENCE, &arg, sizeof(arg)-1) != E_INVALIDARG ||
+        set(live, DWMWA_WINDOW_CORNER_PREFERENCE, 4) != E_INVALIDARG ||
+        set(live, DWMWA_TEXT_COLOR, DWMWA_COLOR_NONE) != E_INVALIDARG ||
+        set(live, DWMWA_NCRENDERING_POLICY, arg) != E_NOTIMPL) ExitProcess(7);
+    if (set(live, DWMWA_CAPTION_COLOR, RGB(18, 52, 86)) != S_OK ||
+        set(live, DWMWA_TEXT_COLOR, DWMWA_COLOR_DEFAULT) != S_OK ||
+        set(live, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE) != S_OK ||
+        set(live, DWMWA_WINDOW_CORNER_PREFERENCE, arg) != S_OK ||
+        set(invalid, DWMWA_CAPTION_COLOR, 0) != E_HANDLE) ExitProcess(8);
     ExitProcess(42);
 }
+#endif
