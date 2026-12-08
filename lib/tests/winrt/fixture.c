@@ -179,6 +179,60 @@ static void test_task_memory(void)
     check(!CoTaskMemRealloc(shrunk,0),113);
     check(!HeapValidate(GetProcessHeap(),0,shrunk),114);
 }
+static BOOL same_units(const WCHAR *a,const WCHAR *b,UINT length)
+{
+    for (UINT i=0;i<length;++i) if (a[i]!=b[i]) return FALSE;
+    return TRUE;
+}
+
+static void test_guid_text(void)
+{
+    const CLSID model={0x0123abcd,0x89ab,0xcdef,{0x01,0x23,0x45,0x67,0x89,0xab,0xcd,0xef}};
+    const CLSID zero={0};
+    static const WCHAR upper[]=L"{0123ABCD-89AB-CDEF-0123-456789ABCDEF}";
+    static const WCHAR mixed[]=L"{0123AbCd-89aB-CdEf-0123-456789abCDef}";
+    static const WCHAR too_long[]=L"{0123ABCD-89AB-CDEF-0123-456789ABCDEF}tail";
+    static const WCHAR bad_first_dash[]=L"{0123ABCD*89AB-CDEF-0123-456789ABCDEF}";
+    static const WCHAR bad_first_field[]=L"{0123ABqD-89AB-CDEF-0123-456789ABCDEF}";
+    WCHAR buf[40];
+    for (UINT i=0;i<ARRAYSIZE(buf);++i) buf[i]=L'!';
+    SetLastError(0xdeadbeef);
+    check(!StringFromGUID2(NULL,buf,39) && GetLastError()==0xdeadbeef,160);
+    check(!StringFromGUID2(&model,buf,38) && !StringFromGUID2(&model,buf,-1) &&
+          !StringFromGUID2(&model,NULL,39),161);
+    for (UINT i=0;i<ARRAYSIZE(buf);++i) check(buf[i]==L'!',162);
+    check(StringFromGUID2(&model,buf,39)==39 && same_units(buf,upper,39) && buf[39]==L'!',163);
+
+    LPOLESTR text=NULL;
+    check(StringFromCLSID(&model,&text)==S_OK && text && same_units(text,upper,39) &&
+          HeapValidate(GetProcessHeap(),0,text),164);
+    CLSID parsed;
+    check(CLSIDFromString(text,&parsed)==S_OK &&
+          !StringFromGUID2(&parsed,buf,38) && StringFromGUID2(&parsed,buf,39)==39 &&
+          same_units(text,buf,39),165);
+    CoTaskMemFree(text);
+    check(!HeapValidate(GetProcessHeap(),0,text),166);
+    check(CLSIDFromString(mixed,&parsed)==S_OK && StringFromGUID2(&parsed,buf,39)==39 &&
+          same_units(buf,upper,39),167);
+    check(CLSIDFromString(NULL,&parsed)==S_OK && parsed.Data1==0 && parsed.Data2==0 &&
+          parsed.Data3==0 && StringFromGUID2(&parsed,buf,39)==39,168);
+    WCHAR zero_text[39];
+    check(StringFromGUID2(&zero,zero_text,39)==39 && same_units(buf,zero_text,39),169);
+
+    parsed=zero;
+    check(CLSIDFromString(too_long,&parsed)==CO_E_CLASSSTRING &&
+          StringFromGUID2(&parsed,buf,39)==39 && same_units(buf,upper,39),170);
+    parsed=model;
+    check(CLSIDFromString(L"Execute.NoRegistry.ProgId",&parsed)==CO_E_CLASSSTRING &&
+          StringFromGUID2(&parsed,buf,39)==39 && same_units(buf,zero_text,39),171);
+    parsed.Data2=0xcccc;
+    check(CLSIDFromString(bad_first_dash,&parsed)==CO_E_CLASSSTRING &&
+          parsed.Data1==model.Data1 && parsed.Data2==0xcccc,172);
+    check(CLSIDFromString(bad_first_field,&parsed)==CO_E_CLASSSTRING &&
+          parsed.Data1==0x0123ab && parsed.Data2==0xcccc,173);
+    check(CLSIDFromString(L"{",&parsed)==CO_E_CLASSSTRING && parsed.Data1==0 &&
+          CLSIDFromString(upper,NULL)==E_INVALIDARG && StringFromCLSID(&model,NULL)==E_INVALIDARG,174);
+}
 static DWORD WINAPI fresh_thread(void *unused)
 {
     result(class_name,CO_E_NOTINITIALIZED,51);
@@ -192,6 +246,7 @@ static DWORD WINAPI fresh_thread(void *unused)
 void start(void)
 {
     test_task_memory(); /* Allocation does not require a COM apartment. */
+    test_guid_text();
     result(class_name,CO_E_NOTINITIALIZED,1);
     check(RoInitialize((RO_INIT_TYPE)77)==E_INVALIDARG,2);
     check(RoInitialize(RO_INIT_SINGLETHREADED)==S_OK,3);

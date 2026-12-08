@@ -37,6 +37,7 @@ static const WCHAR *string_find_unit(const WCHAR *text,WCHAR ch,SIZE_T count)
 #undef TRACE
 
 #include "task-memory.h"
+#include "guid-text.h"
 
 NTSYSAPI LONG NTAPI RtlFindActivationContextSectionString(ULONG,const GUID *,ULONG,
                                                         const UNICODE_STRING *,ACTCTX_SECTION_KEYED_DATA *);

@@ -137,3 +137,19 @@ Unicode normalization is performed, and trimming uses a set of code units,
 not a literal substring. New combined lengths are checked before allocation.
 XAML's string API-set import row has these functions, but resolving that row
 is not evidence that XAML initializes or renders.
+
+## GUID text
+
+The opt-in capsule exposes `StringFromGUID2`, `StringFromCLSID` and the
+GUID-literal branch of `CLSIDFromString`. Formatting is fixed-width uppercase
+and does not allocate for the caller's buffer. The allocated CLSID string is
+owned by the guest task allocator. Literal parsing uses the actual pinned
+Wine parser, including its incremental writes when a structurally bad
+literal fails. Nonliteral ProgIDs are not registered in this capsule; there
+is no registry search or activation attempt.
+
+The guest fixture exercises OLE32 forwards and the COM API-set, verifies
+the 38/39-unit capacity boundary and untouched caller buffers on failure,
+checks mixed-case parse and malformed literals, and checks that a CLSID string
+is released by the real task heap. This does not implement COM class
+registration or activation of a CLSID.
