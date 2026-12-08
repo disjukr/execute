@@ -1,0 +1,59 @@
+<!doctype html><meta charset="utf-8"><title>Execute per-process font hydration</title>
+<output id="status">Running</output>
+<script type="module">
+import {runProcessGroup} from '/process-group.js';
+const status=document.querySelector('#status'),baseURL=new URL('/assets/',location.href);
+const path=name=>'C:\\FontJob\\'+name;
+async function read(url) {
+  const res=await fetch(url);
+  if (!res.ok) throw Error('Missing test asset: '+url);
+  return new Uint8Array(await res.arrayBuffer());
+}
+function lease(generation,entries) {
+  const bytes=new Uint8Array(16+entries.reduce((sum,item)=>sum+4+item.length,0));
+  const view=new DataView(bytes.buffer);
+  view.setUint32(0,0x31434645,true);
+  view.setUint32(4,entries.length,true);
+  view.setBigUint64(8,generation,true);
+  let cursor=16;
+  for (const item of entries) {
+    view.setUint32(cursor,item.length,true);
+    bytes.set(item,cursor+4);
+    cursor+=4+item.length;
+  }
+  return bytes;
+}
+try {
+  const [module,gdi,controller,consumer,ordinary,primary,peer]=await Promise.all([
+    WebAssembly.compileStreaming(fetch(new URL('process.wasm',baseURL))),
+    read('/overlay-gdi32.dll'),read('/controller.exe'),read('/consumer.exe'),
+    read('/private.ttf'),read('/tests/execute-metrics.ttf'),read('/peer.ttf')
+  ]);
+  async function check(success,immutable) {
+    const display=document.createElement('main');
+    document.body.append(display);
+    let leases=0,privateReads=0,acks=0;
+    try {
+      const result=await runProcessGroup(module,
+        {'gdi32.dll':gdi,[path('controller.exe')]:controller,[path('consumer.exe')]:consumer},
+        path('controller.exe'),()=>{},{
+          display,baseURL,commandLine:success ? 'S' : 'F',
+          async readFile(name) {
+            switch(name.toLowerCase()) {
+              case path('FixtureLease').toLowerCase(): leases++;return immutable.slice();
+              case path('ExplicitPrivate.ttf').toLowerCase(): privateReads++;return ordinary.slice();
+              case path('ConsumerDone').toLowerCase(): acks++;return new Uint8Array(0);
+            }
+          }
+        });
+      if (result!==42 || leases!==4 || privateReads!==2 || acks!==2)
+        throw Error(JSON.stringify({success,result,leases,privateReads,acks}));
+      return success ? 'ready' : 'lost nothing';
+    } finally {display.remove();}
+  }
+  status.textContent=JSON.stringify(await Promise.all([
+    check(true,lease(25n,[primary,peer])),
+    check(false,lease(26n,[primary,peer.slice(0,14)]))
+  ]));
+} catch (err) {status.textContent=String(err);}
+</script>
