@@ -1,11 +1,12 @@
 import { memoryFileSystem, type ExecuteFileSystem } from "../browser/file-system";
 import { runExecutable } from "../browser/launch";
 
-const array = new URLSearchParams(location.search).has("array");
-const temporary = new URLSearchParams(location.search).has("temporary");
-const fixture = temporary ? "shell-temporary.exe" : array ? "shell-item-array.exe" : "shell-items.exe";
+const query = new URLSearchParams(location.search);
+const array = query.has("array"), single = query.has("single-array"), temporary = query.has("temporary");
+const fixture = temporary ? "shell-temporary.exe" :
+  array ? "shell-item-array.exe" : single ? "shell-single-item-array.exe" : "shell-items.exe";
 const path = "C:\\" + fixture, target = "C:\\Tools\\日本.ExE";
-const mode = new URLSearchParams(location.search).get("mode") ?? "1";
+const mode = query.get("mode") ?? "1";
 const result = document.querySelector<HTMLElement>("#result")!;
 const files: ExecuteFileSystem = memoryFileSystem({
   [path]: await fetch("./" + fixture).then(response => response.blob()),

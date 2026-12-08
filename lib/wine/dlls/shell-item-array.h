@@ -192,6 +192,24 @@ static struct shell_item_array *shell_array_allocate(SIZE_T count)
     return array;
 }
 
+/* Wine's one-item constructor retains the supplied COM object itself;
+ * no PIDL translation, property lookup, or namespace binding is involved. */
+HRESULT WINAPI SHCreateShellItemArrayFromShellItem(IShellItem *item,REFIID id,void **output)
+{
+    if (!output) return E_POINTER;
+    *output=NULL;
+    if (!item || !id) return E_INVALIDARG;
+
+    struct shell_item_array *array=shell_array_allocate(1);
+    if (!array) return E_OUTOFMEMORY;
+    IShellItem_AddRef(item);
+    array->items[0]=item;
+    array->count=1;
+    HRESULT status=shell_array_query(&array->iface,id,output);
+    shell_array_release(&array->iface);
+    return status;
+}
+
 HRESULT WINAPI SHCreateShellItemArrayFromIDLists(UINT count,PCIDLIST_ABSOLUTE_ARRAY pidls,
                                                 IShellItemArray **output)
 {

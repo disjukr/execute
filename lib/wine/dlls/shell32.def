@@ -46,6 +46,7 @@ SHCreateItemFromParsingName @2063
 SHCreateItemInKnownFolder @2078
 SHGetKnownFolderIDList @2079
 SHCreateShellItemArrayFromDataObject @2064
+SHCreateShellItemArrayFromShellItem @2080
 SHAddToRecentDocs @2065
 SHGetPathFromIDListW @2066
 SHGetPathFromIDListA @2067
