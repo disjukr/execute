@@ -410,14 +410,18 @@ static void paint_target_rect(const paint_target *target,const RECT *rect,DWORD 
 }
 BOOL WINAPI PatBlt(HDC hdc,int x,int y,int w,int h,DWORD rop)
 {
-    if (rop!=PATCOPY || w<=0 || h<=0) return FALSE;
+    if (w<=0 || h<=0 || (rop!=PATCOPY && rop!=BLACKNESS && rop!=WHITENESS && rop!=DSTINVERT))
+        return FALSE;
     DC *dc=get_dc_ptr(hdc);
     if (!dc) return FALSE;
     paint_target target;
     BOOL ok=FALSE;
     if (get_paint_target(dc,&target)) {
-        DWORD pixel;
-        if (paint_brush_pixel(&target,dc->hBrush,&pixel)) {
+        DWORD and=0, xor=0;
+        if (rop==BLACKNESS && !target.bitmap) xor=0xff000000u;
+        if (rop==WHITENESS || rop==DSTINVERT) xor=0xffffffffu;
+        if (rop==DSTINVERT) and=target.bitmap ? 0xffffffffu : 0x00ffffffu;
+        if (rop!=PATCOPY || paint_brush_pixel(&target,dc->hBrush,&xor)) {
             RECT bounds={max(0,x),max(0,y),min((INT64)dc->device_rect.right,(INT64)x+w),
                          min((INT64)dc->device_rect.bottom,(INT64)y+h)};
             HRGN handle=dc->hClipRgn;
@@ -426,7 +430,7 @@ BOOL WINAPI PatBlt(HDC hdc,int x,int y,int w,int h,DWORD rop)
             unsigned next=0;
             RECT piece;
             while (ok && next_clip_rect(clip,&next,&bounds,&piece))
-                paint_target_rect(&target,&piece,0,pixel);
+                paint_target_rect(&target,&piece,and,xor);
             if (clip) GDI_ReleaseObj(handle);
         }
         release_paint_target(&target);
@@ -671,13 +675,34 @@ static BYTE *copy_scanline(const dib_info *dib,int y)
     return (BYTE *)dib->bits.ptr+(INT_PTR)y*dib->stride;
 }
 
-/* Equivalent to the compact MM_TEXT/SRCCOPY subset of Wine's
+/* A pattern-independent ROP3 has two equal truth-table nibbles.
+ * Within one nibble, the bit index is 2*source+destination. Express it
+ * as (destination & and(source)) ^ xor(source), as Wine's DIB driver
+ * does for two-operand ops, and compute masks once per transfer. */
+typedef struct {
+    DWORD and0,and1,xor0,xor1;
+} copy_rop;
+static copy_rop copy_rop_masks(unsigned table)
+{
+    unsigned difference=(table>>1)^table;
+    return (copy_rop){0u-(difference&1),0u-((difference>>2)&1),
+                     0u-(table&1),0u-((table>>2)&1)};
+}
+static DWORD apply_copy_rop(copy_rop mask,DWORD src,DWORD dst)
+{
+    return (dst & ((~src & mask.and0) | (src & mask.and1))) ^
+           ((~src & mask.xor0) | (src & mask.xor1));
+}
+
+/* The compact MM_TEXT, pattern-independent path through Wine's
  * NtGdiStretchBlt and DIB driver. The source DC's app clip is not a paint
  * mask. Use a stable copy of the sampled source area for aliased transfers,
  * including stretched copies and clips split into disjoint rectangles. */
 static BOOL copy_dib(DC *dst,DC *src,const paint_target *target,const paint_target *source,
-                     int x,int y,int w,int h,int sx,int sy,int sw,int sh)
+                     int x,int y,int w,int h,int sx,int sy,int sw,int sh,unsigned table)
 {
+    BOOL source_copy=table==0xc;
+    copy_rop masks=copy_rop_masks(table);
     RECT dst_area=copy_visible_rect(&dst->device_rect,x,y,w,h);
     RECT src_area=copy_visible_rect(&src->device_rect,sx,sy,sw,sh);
     if (clip_rect_empty(&dst_area) || clip_rect_empty(&src_area)) return TRUE;
@@ -716,7 +741,7 @@ static BOOL copy_dib(DC *dst,DC *src,const paint_target *target,const paint_targ
             lut[i]=copy_rgb_to_target(RGB(q->rgbRed,q->rgbGreen,q->rgbBlue),dst_format,&target->dib);
         }
     /* Keep the specialized indexed window fast path for fully visible draws. */
-    if (src_format==COPY_INDEX8 && dst_format==COPY_WINDOW_RGBA && !clip &&
+    if (source_copy && src_format==COPY_INDEX8 && dst_format==COPY_WINDOW_RGBA && !clip &&
         dst_area.left==x && dst_area.top==y && dst_area.right==(INT64)x+w && dst_area.bottom==(INT64)y+h &&
         src_area.left==sx && src_area.top==sy && src_area.right==(INT64)sx+sw && src_area.bottom==(INT64)sy+sh) {
         struct indexed_copy copy={copy_scanline(&target->dib,y)+4*x,
@@ -732,7 +757,7 @@ static BOOL copy_dib(DC *dst,DC *src,const paint_target *target,const paint_targ
                 BYTE *in=copy_scanline(&samples,(int)row-origin_y);
                 BYTE *out=copy_scanline(&target->dib,j);
 
-                if (raw && w==sw) {
+                if (source_copy && raw && w==sw) {
                     INT64 l=max(piece.left,(INT64)x+src_area.left-sx);
                     INT64 r=min(piece.right,(INT64)x+src_area.right-sx);
                     if (l<r) __movsb(out+(int)l*dst_bytes,
@@ -752,6 +777,13 @@ static BOOL copy_dib(DC *dst,DC *src,const paint_target *target,const paint_targ
                             pixel=copy_rgb_to_target(color,dst_format,&target->dib);
                         }
                     }
+                    if (!source_copy) {
+                        DWORD previous=dst_bytes==1 ? out[i] : ((DWORD *)out)[i];
+                        pixel=apply_copy_rop(masks,pixel,previous);
+                        /* ROPs act on RGB for browser windows; any pixel
+                         * this draw produces is opaque, as with PatBlt. */
+                        if (dst_format==COPY_WINDOW_RGBA) pixel|=0xff000000u;
+                    }
                     if (dst_bytes==1) out[i]=(BYTE)pixel;
                     else ((DWORD *)out)[i]=pixel;
                 }
@@ -766,8 +798,11 @@ done:
 BOOL WINAPI StretchBlt(HDC dst,int x,int y,int w,int h,HDC src,int sx,int sy,int sw,int sh,DWORD rop)
 {
     rop &= ~NOMIRRORBITMAP; /* Compact DCs are always left-to-right. */
-    if (rop==PATCOPY) return PatBlt(dst,x,y,w,h,rop);
-    if (rop!=SRCCOPY || w<=0 || h<=0 || sw<=0 || sh<=0) return FALSE;
+    if (rop==PATCOPY || rop==BLACKNESS || rop==WHITENESS || rop==DSTINVERT)
+        return PatBlt(dst,x,y,w,h,rop);
+    unsigned opcode=(rop>>16)&255, table=opcode&15;
+    if ((rop&0xff000000u) || (opcode>>4)!=table || (table&3)==(table>>2) ||
+        w<=0 || h<=0 || sw<=0 || sh<=0) return FALSE;
     DC *dst_dc=get_dc_ptr(dst);
     if (!dst_dc) return FALSE;
     DC *src_dc=get_dc_ptr(src);
@@ -775,7 +810,7 @@ BOOL WINAPI StretchBlt(HDC dst,int x,int y,int w,int h,HDC src,int sx,int sy,int
     paint_target target,source;
     if (src_dc && get_paint_target(dst_dc,&target)) {
         if (get_paint_target(src_dc,&source)) {
-            ok=copy_dib(dst_dc,src_dc,&target,&source,x,y,w,h,sx,sy,sw,sh);
+            ok=copy_dib(dst_dc,src_dc,&target,&source,x,y,w,h,sx,sy,sw,sh,table);
             release_paint_target(&source);
         }
         release_paint_target(&target);

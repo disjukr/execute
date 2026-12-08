@@ -20,6 +20,18 @@ static void draw_regions(HDC dc)
         !DeleteObject(background) || !DeleteObject(shape) || !DeleteObject(hole)) ExitProcess(3);
 }
 
+static void draw_masked_icon(HDC dst,HDC source,DWORD *bottom_up,int x)
+{
+    /* Source top rows are the last two rows in this 80 x 64 bottom-up DIB. */
+    DWORD *a=bottom_up+63*80,*b=bottom_up+62*80;
+    a[0]=b[1]=0;
+    a[1]=b[0]=0x00ffffffu;
+    if (!BitBlt(dst,x,2,2,2,source,0,0,SRCAND)) ExitProcess(9);
+    a[0]=0x00d06010u;
+    b[1]=0x001040e0u;
+    a[1]=b[0]=0;
+    if (!BitBlt(dst,x,2,2,2,source,0,0,SRCPAINT)) ExitProcess(10);
+}
 static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (message == WM_CLOSE) ExitProcess(42);
@@ -40,8 +52,10 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     HGDIOBJ stock=SelectObject(memory,bitmap);
     if (!stock) ExitProcess(7);
     draw_regions(memory);
-    if (!BitBlt(dc,80,0,80,64,memory,0,0,SRCCOPY) ||
-        SelectObject(memory,stock)!=bitmap || !DeleteObject(bitmap) ||
+    if (!BitBlt(dc,80,0,80,64,memory,0,0,SRCCOPY)) ExitProcess(8);
+    draw_masked_icon(dc,memory,bits,30);
+    draw_masked_icon(dc,memory,bits,110);
+    if (SelectObject(memory,stock)!=bitmap || !DeleteObject(bitmap) ||
         !DeleteDC(memory) || !EndPaint(hwnd,&paint)) ExitProcess(8);
     return 0;
 }

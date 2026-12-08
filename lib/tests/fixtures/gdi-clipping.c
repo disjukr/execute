@@ -213,14 +213,76 @@ static void verify_copy_formats(HDC window)
     DWORD *display=DisplayBits(window);
     require(display[0]==0xff904063u && display[8]==0xff90401eu &&
             BitBlt(rgb,0,0,2,2,window,0,0,SRCCOPY) && c[0]==0x00634090u && c[2]==0x001e4090u &&
-            !BitBlt(rgb,0,0,2,2,index1,0,0,SRCINVERT) && c[0]==0x00634090u,63);
+            !BitBlt(rgb,0,0,2,2,index1,0,0,MERGECOPY) && c[0]==0x00634090u,63);
     HBRUSH brush=CreateSolidBrush(RGB(0x12,0x63,0x97));
     HGDIOBJ prev=SelectObject(rgb,brush);
     require(brush && prev && BitBlt(rgb,0,0,1,1,NULL,0,0,PATCOPY) && c[0]==0x00126397u &&
             c[1]==0x00144090u && SelectObject(rgb,prev)==brush && DeleteObject(brush),64);
+    /* Convert source red 99 to index 89 in the destination palette before XOR. */
+    b[4]=0x96;
+    require(BitBlt(index1,0,0,1,1,index0,0,0,SRCINVERT) && b[4]==(0x96^89),66);
     require(SelectObject(index0,stockA)==bmpA && SelectObject(index1,stockB)==bmpB &&
             SelectObject(rgb,stockC)==bmpC && DeleteObject(bmpA) && DeleteObject(bmpB) &&
             DeleteObject(bmpC) && DeleteDC(index0) && DeleteDC(index1) && DeleteDC(rgb),65);
+}
+static void put_rop_pixel(void *row,UINT bpp,int x,DWORD value)
+{
+    if (bpp==8) ((BYTE *)row)[x]=(BYTE)value;
+    else ((DWORD *)row)[x]=value;
+}
+static DWORD get_rop_pixel(const void *row,UINT bpp,int x)
+{
+    return bpp==8 ? ((const BYTE *)row)[x] : ((const DWORD *)row)[x];
+}
+static DWORD expected_rop(DWORD rop,DWORD src,DWORD dst)
+{
+    switch (rop) {
+    case SRCAND: return src&dst;
+    case SRCPAINT: return src|dst;
+    case SRCINVERT: return src^dst;
+    case NOTSRCCOPY: return ~src;
+    case SRCERASE: return src&~dst;
+    case NOTSRCERASE: return ~(src|dst);
+    case MERGEPAINT: return ~src|dst;
+    default: ExitProcess(67);
+    }
+}
+static void verify_source_rops(UINT bpp)
+{
+    static const DWORD ops[]={SRCAND,SRCPAINT,SRCINVERT,NOTSRCCOPY,SRCERASE,NOTSRCERASE,MERGEPAINT};
+    static const DWORD s[]={0x10203040u,0x87654321u,0x000000afu,0x70805e13u};
+    static const DWORD d[]={0xfecadf11u,0xfeacf007u,0x89ab1003u,0xb0c9cdb5u};
+    HDC src=CreateCompatibleDC(NULL), dst=CreateCompatibleDC(NULL);
+    void *a=NULL,*b=NULL;
+    HBITMAP bmpA=create_copy_bitmap(src,4,-2,bpp,0,&a), bmpB=create_copy_bitmap(dst,4,-2,bpp,0,&b);
+    HGDIOBJ stockA=SelectObject(src,bmpA), stockB=SelectObject(dst,bmpB);
+    DWORD mask=bpp==8 ? 0xffu : 0xffffffffu;
+    require(src && dst && bmpA && bmpB && a && b && stockA && stockB,68);
+    require(IntersectClipRect(dst,0,0,4,1)==SIMPLEREGION &&
+            ExcludeClipRect(dst,2,0,3,1)==COMPLEXREGION,69);
+    for (unsigned i=0;i<sizeof(ops)/sizeof(*ops);i++) {
+        for (int x=0;x<8;x++) {
+            put_rop_pixel(a,bpp,x,s[x%4]);
+            put_rop_pixel(b,bpp,x,d[x%4]);
+        }
+        require(BitBlt(dst,0,0,4,2,src,0,0,ops[i]),70);
+        for (int x=0;x<8;x++) {
+            DWORD want=x>=4 || x==2 ? d[x%4] : expected_rop(ops[i],s[x],d[x]);
+            require(get_rop_pixel(b,bpp,x)==(want&mask),71+i);
+        }
+    }
+
+    /* A non-SRCCOPY ROP must snapshot aliased source pixels too. */
+    require(SelectClipRgn(dst,NULL)==SIMPLEREGION,78);
+    for (int x=0;x<4;x++) put_rop_pixel(b,bpp,x,d[x]);
+    require(BitBlt(dst,1,0,3,1,dst,0,0,SRCINVERT),79);
+    for (int x=0;x<4;x++)
+        require(get_rop_pixel(b,bpp,x)==((x ? d[x]^d[x-1] : d[x])&mask),80);
+    require(PatBlt(dst,0,0,1,1,DSTINVERT) && get_rop_pixel(b,bpp,0)==(~d[0]&mask) &&
+            BitBlt(dst,0,0,1,1,NULL,0,0,BLACKNESS) && !get_rop_pixel(b,bpp,0) &&
+            BitBlt(dst,0,0,1,1,NULL,0,0,WHITENESS) && get_rop_pixel(b,bpp,0)==mask,81);
+    require(SelectObject(src,stockA)==bmpA && SelectObject(dst,stockB)==bmpB &&
+            DeleteObject(bmpA) && DeleteObject(bmpB) && DeleteDC(src) && DeleteDC(dst),82);
 }
 void start(void)
 {
@@ -291,6 +353,8 @@ void start(void)
     verify_overlap(32,FALSE);
     verify_overlap(32,TRUE);
     verify_copy_formats(dst);
+    verify_source_rops(8);
+    verify_source_rops(32);
     require(SelectObject(src,prev)==bitmap && DeleteObject(bitmap) && DeleteDC(src) &&
             SelectObject(dst,original)==brush && DeleteObject(brush) && DeleteObject(copy),18);
     DisplayFreeDC(dst);
