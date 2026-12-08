@@ -44,3 +44,55 @@ References: pinned Wine `dlls/shell32/folders.c` (IExtractIconW) and
 and [ExtractIcon selector contract](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-extracticonw).
 A general typed HICON producer and atomic stable multi-size cache insertion
 are separate prerequisites for real Shell ordinal #77.
+
+## Coherent decode pair as a cache prerequisite
+
+The private `execute_pe_icon_decode_pair` opens the already authorized,
+exact extractor path once. It parses one in-memory PE byte view, resolves the
+actual numeric group ID and language (whether the selector was an index or a
+negative resource ID), and decodes both frame IDs/languages and both 16/32px
+tiles from that same view. Caller output is unchanged unless everything
+succeeds, including when only the second frame fails. The probe alternates
+two independently linked valid resource PEs at one pathname and checks
+every pixel of both returned tiles, proves foreign path/index performs no
+I/O, and checks that a valid small frame plus a malformed large frame
+cannot publish partial output. Repeated calls may return a new image.
+One open does not provide a stable filesystem identity or a filesystem
+generation token, particularly for providers without immutable read handles.
+
+### Future paired registration boundary (not implemented)
+
+The existing #71 COMCTL provider publishes an entire fixed pair atomically.
+Its scalar pixel writer explicitly rejects post-commit writes and ordinary
+`ImageList_Add` refuses private-alpha lists. Do not grow the two lists via two
+ordinary append calls or recreate their handles: legacy callers already own
+borrowed identities and may also hold independent IImageList references.
+
+The existing COMCTL draw path already traverses append-only strips while
+pinning the list. A narrow **owner-only** transaction can stage two immutable
+one-icon strips under a new non-reused staging token scoped to the pair
+cookie and its guest owner thread. No input pointer need survive a call;
+reuse bounded scalar premultiplied BGRA packets for staged pixels. At commit,
+the same COMCTL lock used by Draw/GetCount must revalidate owner, stage,
+complete 16/32 tiles, and equal existing counts; assign the old count as
+the one shared index and link both strips/update both counts together while
+holding the lock. The output index is valid only after that commit. A stale,
+canceled, incomplete, unowned, resource-failed or already retired stage
+cannot expose either bitmap or an index. Retirement frees unpublished
+strips and drops the existing owner pins, not independent COM references.
+Any private pixel oracle must traverse strips as Draw does.
+
+The Shell-side cache must only hand up successful authorized decode results.
+Key entries by the guest session/provider authority, the resolved source
+identity, numeric group/language and source generation (for example a
+stable version supplied by an immutable authorized read). Do not globally
+treat a caller pathname, x86 handle, inode lookalike, unverified timestamp
+or caller label as a source/generation identity. Canonical source aliases
+may be deduplicated only with that authority; a distinct generation must
+never overwrite a previously returned live index. This diagnostic does
+not fabricate a version when one is absent. The owner should reserve any
+key metadata before COMCTL commit and publish the key only after success,
+without another allocation or failable operation; failed and duplicate
+lookups must not consume an index. Neither Shell32 #77 nor asynchronous
+#787, an overlay policy, general HICON creation, nor a default routing
+change is included here.

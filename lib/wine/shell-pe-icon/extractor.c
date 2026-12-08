@@ -96,7 +96,7 @@ static BOOL resources_of(const struct snapshot *file,struct resources *res)
 
 enum query_kind { by_id, by_order, only_language };
 static BOOL resource_entry(const struct resources *r,UINT dir,enum query_kind kind,
-                            UINT selector,BOOL child,UINT *out)
+                            UINT selector,BOOL child,UINT *out,UINT *selected_key)
 {
     if (!span(dir,16,r->size)) return FALSE;
     const BYTE *p=r->base+dir;
@@ -113,45 +113,47 @@ static BOOL resource_entry(const struct resources *r,UINT dir,enum query_kind ki
         if ((kind==only_language) || (kind==by_order ? selector==i : key==selector)) {
             if (found || (child!=((BOOL)(raw>>31)))) return FALSE;
             *out=target;
+            if (selected_key) *selected_key=key;
             found=TRUE;
         }
     }
     return found;
 }
 
-struct content { const BYTE *data; UINT size; };
+struct content { const BYTE *data; UINT size,language; };
 static BOOL resource_data(const struct resources *res,UINT node,struct content *out)
 {
-    UINT leaf;
-    if (!resource_entry(res,node,only_language,0,FALSE,&leaf)) return FALSE;
+    UINT leaf,language;
+    if (!resource_entry(res,node,only_language,0,FALSE,&leaf,&language)) return FALSE;
     const BYTE *p=res->base+leaf;
     const UINT rva=get32(p),size=get32(p+4);
     if (!size || rva<res->rva || rva-res->rva<leaf+16 || !span(rva-res->rva,size,res->size)) return FALSE;
-    *out=(struct content){res->base+rva-res->rva,size};
+    *out=(struct content){res->base+rva-res->rva,size,language};
     return TRUE;
 }
 
-struct icon_group { struct resources res; struct content group; UINT images; };
+struct icon_group { struct resources res; struct content group; UINT images,id; };
 static HRESULT get_group(const struct snapshot *file,INT index,struct icon_group *out)
 {
     struct resources res;
     if (!resources_of(file,&res)) return HRESULT_FROM_WIN32(ERROR_BAD_EXE_FORMAT);
-    UINT groups,images,group;
-    if (!resource_entry(&res,0,by_id,RT_GROUP_ICON_NUMBER,TRUE,&groups) ||
-        !resource_entry(&res,0,by_id,RT_ICON_NUMBER,TRUE,&images))
+    UINT groups,images,group,id;
+    if (!resource_entry(&res,0,by_id,RT_GROUP_ICON_NUMBER,TRUE,&groups,NULL) ||
+        !resource_entry(&res,0,by_id,RT_ICON_NUMBER,TRUE,&images,NULL))
         return HRESULT_FROM_WIN32(ERROR_RESOURCE_TYPE_NOT_FOUND);
     const UINT key=index<0 ? (UINT)(-(INT64)index) : (UINT)index;
     struct content data;
-    if (!resource_entry(&res,groups,index<0 ? by_id : by_order,key,TRUE,&group) ||
+    if (!resource_entry(&res,groups,index<0 ? by_id : by_order,key,TRUE,&group,&id) ||
         !resource_data(&res,group,&data)) return HRESULT_FROM_WIN32(ERROR_RESOURCE_NAME_NOT_FOUND);
     if (data.size<6 || get16(data.data) || get16(data.data+2)!=1) return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
     const UINT count=get16(data.data+4);
     if (!count || count>64 || data.size!=6+14*count) return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
-    *out=(struct icon_group){res,data,images};
+    *out=(struct icon_group){res,data,images,id};
     return S_OK;
 }
 
-static HRESULT get_frame(const struct icon_group *group,UINT edge,BYTE *decoded)
+static HRESULT get_frame(const struct icon_group *group,UINT edge,BYTE *decoded,
+                         struct execute_icon_frame_source *source)
 {
     const BYTE *selected=NULL;
     const BYTE *entries=group->group.data+6;
@@ -166,7 +168,8 @@ static HRESULT get_frame(const struct icon_group *group,UINT edge,BYTE *decoded)
     if (!selected) return HRESULT_FROM_WIN32(ERROR_RESOURCE_DATA_NOT_FOUND);
     UINT node;
     struct content image;
-    if (!resource_entry(&group->res,group->images,by_id,get16(selected+12),TRUE,&node) ||
+    const UINT id=get16(selected+12);
+    if (!resource_entry(&group->res,group->images,by_id,id,TRUE,&node,NULL) ||
         !resource_data(&group->res,node,&image)) return HRESULT_FROM_WIN32(ERROR_RESOURCE_DATA_NOT_FOUND);
     if (image.size!=get32(selected+8) || image.size!=40+4*edge*edge+4*edge)
         return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
@@ -184,6 +187,7 @@ static HRESULT get_frame(const struct icon_group *group,UINT edge,BYTE *decoded)
     for (UINT i=0;i<image.size;++i) ico[22+i]=image.data[i];
     const BOOL ok=execute_shell_icon32_decode(ico,22+image.size,edge,decoded,edge*edge*4,mask,4*edge);
     HeapFree(heap,0,ico);
+    if (ok && source) *source=(struct execute_icon_frame_source){id,image.language};
     return ok ? S_OK : HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
 }
 
@@ -195,13 +199,13 @@ static HRESULT verified_frames(PCWSTR path,INT index,UINT edge,BYTE *pixels)
     struct icon_group group;
     hr=get_group(&file,index,&group);
     const HANDLE heap=GetProcessHeap();
-    if (SUCCEEDED(hr) && pixels) hr=get_frame(&group,edge,pixels);
+    if (SUCCEEDED(hr) && pixels) hr=get_frame(&group,edge,pixels,NULL);
     else if (SUCCEEDED(hr)) {
         BYTE *scratch=HeapAlloc(heap,0,32*32*4);
         if (!scratch) hr=E_OUTOFMEMORY;
         else {
-            hr=get_frame(&group,16,scratch);
-            if (SUCCEEDED(hr)) hr=get_frame(&group,32,scratch);
+            hr=get_frame(&group,16,scratch,NULL);
+            if (SUCCEEDED(hr)) hr=get_frame(&group,32,scratch,NULL);
             HeapFree(heap,0,scratch);
         }
     }
@@ -332,4 +336,36 @@ HRESULT execute_pe_icon_decode(IExtractIconW *iface,PCWSTR path,INT index,UINT e
     if (!iface || icon_methods(iface)!=&vtable || !pixels || (edge!=16 && edge!=32) || bytes!=edge*edge*4 ||
         !same_source((const struct extractor *)iface,path,(UINT)index)) return E_INVALIDARG;
     return verified_frames(path,index,edge,pixels);
+}
+
+HRESULT execute_pe_icon_decode_pair(IExtractIconW *iface,PCWSTR path,INT index,
+                                    struct execute_icon_pair *out)
+{
+    if (!out) return E_POINTER;
+    if (!iface || icon_methods(iface)!=&vtable ||
+        !same_source((const struct extractor *)iface,path,(UINT)index)) return E_INVALIDARG;
+
+    struct snapshot file;
+    HRESULT hr=open_snapshot(path,&file);
+    if (FAILED(hr)) return hr;
+
+    const HANDLE heap=GetProcessHeap();
+    struct icon_group group;
+    hr=get_group(&file,index,&group);
+    if (SUCCEEDED(hr)) {
+        struct execute_icon_pair *scratch=HeapAlloc(heap,0,sizeof(*scratch));
+        if (!scratch) hr=E_OUTOFMEMORY;
+        else {
+            hr=get_frame(&group,16,scratch->small,&scratch->small_source);
+            if (SUCCEEDED(hr)) hr=get_frame(&group,32,scratch->large,&scratch->large_source);
+            if (SUCCEEDED(hr)) {
+                scratch->group_id=group.id;
+                scratch->group_language=group.group.language;
+                for (SIZE_T i=0;i<sizeof(*scratch);++i) ((BYTE *)out)[i]=((const BYTE *)scratch)[i];
+            }
+            HeapFree(heap,0,scratch);
+        }
+    }
+    HeapFree(heap,0,file.data);
+    return hr;
 }

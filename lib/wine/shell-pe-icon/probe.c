@@ -11,7 +11,7 @@ static BOOL same(PCWSTR a,PCWSTR b)
     while (*a && *a==*b) { ++a;++b; }
     return *a==*b;
 }
-static BOOL pixels_agree(UINT edge,UINT variant)
+static BOOL pixels_agree(const BYTE *pixels,UINT edge,UINT variant)
 {
     /* Independent straight-pixel oracle for the authored bottom-up PE
      * resource; red and green identify the row and variant, alpha is 86. */
@@ -51,9 +51,58 @@ static int successful(INT selector,UINT variant)
           !large && !small,10);
     pixels[0]=123;
     CHECK(execute_pe_icon_decode(icon,path,index,32,pixels,1)==E_INVALIDARG && pixels[0]==123,11);
-    CHECK(execute_pe_icon_decode(icon,path,index,16,pixels,16*16*4)==S_OK && pixels_agree(16,variant),12);
-    CHECK(execute_pe_icon_decode(icon,path,index,32,pixels,32*32*4)==S_OK && pixels_agree(32,variant),13);
+    CHECK(execute_pe_icon_decode(icon,path,index,16,pixels,16*16*4)==S_OK && pixels_agree(pixels,16,variant),12);
+    CHECK(execute_pe_icon_decode(icon,path,index,32,pixels,32*32*4)==S_OK && pixels_agree(pixels,32,variant),13);
     CHECK(icon_methods(icon)->Release(icon)==0,14);
+    return 0;
+}
+
+static struct execute_icon_pair pair,previous;
+static BOOL uniform_pair(BYTE byte)
+{
+    for (SIZE_T i=0;i<sizeof(pair);++i)
+        if (((const BYTE *)&pair)[i]!=byte) return FALSE;
+    return TRUE;
+}
+static void reset_pair(BYTE byte)
+{
+    for (SIZE_T i=0;i<sizeof(pair);++i) ((BYTE *)&pair)[i]=byte;
+}
+static BOOL source_agrees(const struct execute_icon_pair *item,UINT group,UINT variant)
+{
+    return item->group_id==group && item->group_language==0x409 &&
+           item->small_source.image_id && item->large_source.image_id &&
+           item->small_source.image_id!=item->large_source.image_id &&
+           item->small_source.language==0x409 && item->large_source.language==0x409 &&
+           pixels_agree(item->small,16,variant) && pixels_agree(item->large,32,variant);
+}
+static int coherent_pair(void)
+{
+    const WCHAR changing[]=L"C:\\Icons\\paired.dll", broken[]=L"C:\\Icons\\paired-bad.dll";
+    IExtractIconW *icon=NULL;
+    CHECK(execute_pe_icon_extractor(changing,0,&icon)==S_OK && icon,1);
+    reset_pair(0xa5);
+    CHECK(execute_pe_icon_decode_pair(icon,other,0,&pair)==E_INVALIDARG && uniform_pair(0xa5) &&
+          execute_pe_icon_decode_pair(icon,changing,1,&pair)==E_INVALIDARG && uniform_pair(0xa5) &&
+          execute_pe_icon_decode_pair(NULL,changing,0,&pair)==E_INVALIDARG && uniform_pair(0xa5) &&
+          execute_pe_icon_decode_pair(icon,changing,0,NULL)==E_POINTER,2);
+    /* The provider alternates two independently linked valid PEs at this
+     * same guest pathname. Both sizes must agree with one immutable byte
+     * view, not with two separately opened and parsed files. */
+    CHECK(execute_pe_icon_decode_pair(icon,changing,0,&previous)==S_OK &&
+          source_agrees(&previous,3,1),3);
+    CHECK(execute_pe_icon_decode_pair(icon,changing,0,&pair)==S_OK &&
+          source_agrees(&pair,3,0) && source_agrees(&previous,3,1) &&
+          icon_methods(icon)->Release(icon)==0,4);
+    CHECK(execute_pe_icon_extractor(target,-37,&icon)==S_OK && icon &&
+          execute_pe_icon_decode_pair(icon,target,-37,&pair)==S_OK &&
+          source_agrees(&pair,37,1) && icon_methods(icon)->Release(icon)==0,5);
+
+    CHECK(execute_pe_icon_extractor(broken,0,&icon)==S_OK && icon,6);
+    reset_pair(0xa5);
+    /* 16px remains valid, but 32px is malformed on this new file open. */
+    CHECK(execute_pe_icon_decode_pair(icon,broken,0,&pair)==HRESULT_FROM_WIN32(ERROR_BAD_FORMAT) &&
+          uniform_pair(0xa5) && icon_methods(icon)->Release(icon)==0,7);
     return 0;
 }
 
@@ -88,5 +137,6 @@ int start(void)
     if (status) return 120+status;
     status=successful(-37,1);
     if (status) return 140+status;
-    return 42;
+    status=coherent_pair();
+    return status ? 160+status : 42;
 }
