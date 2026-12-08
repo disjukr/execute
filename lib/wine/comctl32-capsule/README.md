@@ -37,3 +37,20 @@ native COMDLG COMCTL imports. The remaining five are #16, PropertySheetW,
 #341, CreateToolbarEx and InitCommonControlsEx. Property-page allocation
 does not imply that the PropertySheetW UI is supported. This work does not
 install anything, supply the missing imports, or claim Notepad activation.
+
+Run the composed full-alpha image test independently:
+
+```sh
+ZIG=zig node lib/wine/comctl32-capsule/build.mjs /tmp/comctl-alpha.dll --alpha-draw
+ZIG=zig CHROME=chromium node lib/wine/comctl32-image-list/check-raster.mjs \
+  /path/to/full-wine-memory-runtime /path/to/pinned-wine-build/dlls \
+  --alpha-capsule /tmp/comctl-alpha.dll
+```
+
+Only this explicit alpha-only diagnostic admits a supplied composed PE. It
+checks the full combined export layout before calling actual standard
+AlphaBlend on known owned premultiplied pixels in Node and Chromium. Unused
+USER/kernel imports belonging to the other composed leaves are tripwires
+in this particular fixture: invoking one fails. This mode cannot write
+handoff DLLs and never runs an installed app. The compact cohabitation
+fixture separately uses real dependencies and no tripwire DLLs.
