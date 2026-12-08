@@ -968,6 +968,16 @@ BOOL WINAPI EndPaint(HWND hwnd,const PAINTSTRUCT *ps)
 }
 void WINAPI PostQuitMessage(int code) { GuiRequest(NULL,GUI_POST_QUIT,code,NULL); }
 
+#ifdef EXECUTE_USER32_OWNER_MODAL_FIXTURE
+BOOL WINAPI ExecuteEnterOwnerModalFixture(HWND popup)
+{
+    if (popup && (UINT_PTR)popup<=UINT32_MAX && GuiRequest(popup,GUI_OWNER_MODAL_FIXTURE,OWNER_MODAL_ENTER,NULL))
+        return TRUE;
+    SetLastError(ERROR_NOT_SUPPORTED);
+    return FALSE;
+}
+#endif
+
 #ifdef EXECUTE_USER32_VISIBLE_CHILD_FIXTURE
 /* Wine has separate WM_DESTROY (parent first) and WM_NCDESTROY (descendants
  * first) traversals. Stop adding children as soon as any ancestor is marked.
@@ -975,6 +985,16 @@ void WINAPI PostQuitMessage(int code) { GuiRequest(NULL,GUI_POST_QUIT,code,NULL)
 static BOOL notify_fixture_destroy_tree(HWND hwnd)
 {
     if (!DisplayWindowDC(hwnd) || !GuiRequest(hwnd,GUI_BEGIN_WINDOW_DESTROY,0,NULL)) return FALSE;
+#ifdef EXECUTE_USER32_OWNER_MODAL_FIXTURE
+    /* Pinned Wine destroys owned popups before the owner's destroy message.
+     * The diagnostic asks the server for its tracked edge, not broad guest
+     * window enumeration. During unwind a dying owner stays unfocusable. */
+    unsigned modal[4];
+    if (GuiRequest(hwnd,GUI_OWNER_MODAL_FIXTURE,OWNER_MODAL_QUERY_CHILD,modal) && modal[0]) {
+        const HWND child=(HWND)(UINT_PTR)modal[0];
+        if (!IsWindowInDestroy(child) && !DestroyWindow(child)) return FALSE;
+    }
+#endif
     const WNDPROC proc=window_procedure(hwnd);
     if (!proc) return FALSE;
     proc(hwnd,WM_DESTROY,0,0);

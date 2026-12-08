@@ -46,8 +46,11 @@ static void dispose_window(struct object *obj)
 }
 static void release_foreground_keys(struct desktop *desktop);
 
+#include "gui-owner-modal.h"
+
 static void release_display_window(struct window *w)
 {
+    if (w->modal_owner || w->modal_child) modal_retire(w);
     struct thread_input *foreground=w->desktop->foreground_input;
     if (foreground && (foreground->shared->focus==w->handle ||
         (!foreground->shared->focus && foreground->shared->active==w->handle)))
@@ -971,13 +974,22 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     }
     if (!current || !w || w->thread!=current) return 0;
     switch (op) {
+    case GUI_OWNER_MODAL_FIXTURE:
+        return w->handle==hwnd && owner_modal(w,arg);
     case GUI_BEGIN_WINDOW_DESTROY:
         if (w->in_destroy) return 0;
         w->in_destroy=true;
         return 1;
-    case GUI_RELEASE_WINDOW:
+    case GUI_RELEASE_WINDOW: {
+        struct window *owner=modal_window(w->modal_owner);
+        if (owner && owner->modal_child!=w->handle) owner=NULL;
+        const user_handle_t restored=owner ? modal_retire(w) : 0;
         release_display_window(w);
+        result[0]=owner && !owner->in_destroy ? owner->handle : 0;
+        result[1]=owner && !owner->in_destroy ? owner->shared->info.style.ws : 0;
+        result[2]=restored;
         return 1;
+    }
     case GUI_INVALIDATE: {
         if (!(w->shared->info.style.ws & WS_VISIBLE)) return 1;
         struct region *r=create_empty_region();
@@ -987,12 +999,14 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         return 1;
     }
     case GUI_WINDOW_STYLE:
+        if (arg && (w->modal_child || w->modal_owner) && arg!=w->shared->info.style.ws) return 0;
         if(arg) {
             SHARED_WRITE_BEGIN(w->shared,window_shm_t) {shared->info.style.ws=arg;} SHARED_WRITE_END;
         }
         result[0]=w->shared->info.style.ws;
         return 1;
     case GUI_SET_OWNER: {
+        if (w->modal_owner || w->modal_child) return 0;
         struct set_window_owner_reply reply={0};
         clear_error();
         req_set_window_owner(&(struct set_window_owner_request){.handle=hwnd,.owner=arg},&reply);
@@ -1050,6 +1064,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         SHARED_WRITE_BEGIN(w->shared,window_shm_t) {shared->info.style.ws |= WS_VISIBLE;} SHARED_WRITE_END;
         return 1;
     case GUI_HIDE:
+        if (w->modal_owner || w->modal_child) return 0;
         SHARED_WRITE_BEGIN(w->shared,window_shm_t) {shared->info.style.ws &= ~WS_VISIBLE;} SHARED_WRITE_END;
         validate_whole_window(w);
         return 1;
@@ -1069,6 +1084,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     case GUI_ACTIVATE:
     case GUI_HOST_ACTIVATE:
     case GUI_HOST_DEACTIVATE: {
+        if (modal_input_blocked(w)) return 0;
         const unsigned target=op==GUI_HOST_DEACTIVATE ? 0 : hwnd;
         struct thread_input *old=w->desktop->foreground_input;
         if (!target && current->queue->input->shared->focus!=hwnd &&
@@ -1094,9 +1110,11 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         return !get_error();
     }
     case GUI_MENU_COMMAND:
+        if (modal_input_blocked(w)) return 0;
         post_message(hwnd,WM_COMMAND,LOWORD(arg),0);
         return 1;
     case GUI_CLOSE:
+        if (modal_input_blocked(w)) return 0;
         post_message(hwnd,WM_CLOSE,0,0);
         return 1;
     }
@@ -1107,7 +1125,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
 EXPORT("pointerInput") int pointer_input(unsigned tid,unsigned hwnd,int x,int y,int down)
 {
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
-    if (!w || !w->thread || w->thread->id!=tid) return 0;
+    if (!w || !w->thread || w->thread->id!=tid || modal_input_blocked(w)) return 0;
     current=w->thread;
     struct send_hardware_message_request req={.win=hwnd,.input.type=INPUT_MOUSE};
     req.input.mouse.x=x; req.input.mouse.y=y;
@@ -1194,10 +1212,10 @@ EXPORT("keyboardInput") int keyboard_input(unsigned vk,unsigned scan,unsigned fl
     if (!display_desktop || !display_desktop->foreground_input || !vk || vk>255 || scan>255 ||
         (flags & ~(KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY))) return 0;
     struct window *focus=get_user_object(display_desktop->foreground_input->shared->focus,NTUSER_OBJ_WINDOW);
-    if (!focus || !focus->thread) return 0;
+    if (!focus || !focus->thread || modal_input_blocked(focus)) return 0;
     if (hwnd) {
         struct window *source=get_user_object(hwnd,NTUSER_OBJ_WINDOW), *parent=focus;
-        if (!source || !source->thread || source->thread->id!=tid) return 0;
+        if (!source || !source->thread || source->thread->id!=tid || modal_input_blocked(source)) return 0;
         while (parent && parent!=source) parent=parent->parent;
         if (!parent) return 0; /* late event from an old or foreign surface */
     }

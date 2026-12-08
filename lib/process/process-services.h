@@ -111,12 +111,17 @@ enum window_service {
     GUI_WINDOW_PROPERTY = 87,
     GUI_WINDOW_PROCEDURE = 88,
     GUI_OPEN_VISIBLE_CHILD_FIXTURE = 89,
-    GUI_UPDOWN_FIXTURE_SEND = 90
+    GUI_UPDOWN_FIXTURE_SEND = 90,
+    GUI_OWNER_MODAL_FIXTURE = 91
 };
 enum updown_fixture_send_kind {
     UPDOWN_FIXTURE_SEND_SCALAR = 0,
     UPDOWN_FIXTURE_SEND_NOTIFY = 1,
     UPDOWN_FIXTURE_SEND_HSCROLL = 2
+};
+enum owner_modal_fixture_action {
+    OWNER_MODAL_ENTER = 0,
+    OWNER_MODAL_QUERY_CHILD = 1
 };
 enum window_procedure_action {
     WINDOW_PROCEDURE_GET = 0,
