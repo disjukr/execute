@@ -1,0 +1,42 @@
+# Private AMD64 D3D9 → WebGL2 proof
+
+Run against a compatible built Execute runtime, from the source checkout:
+
+```sh
+ZIG=/path/to/zig CHROME=/path/to/chromium \
+  node lib/tests/fixtures/d3d9-webgl2/check.mjs /path/to/built-execute
+```
+
+The probe builds its own private AMD64 `d3d9.dll` exporting only
+`Direct3DCreate9`, with exact SDK `IDirect3D9` and `IDirect3DDevice9`
+vtables. It is not installed or loaded by the regular runtime. The accepted
+device profile is one 8×8 windowed `X8R8G8B8` back buffer in the browser
+test, default adapter, HAL selector plus software vertex processing, DISCARD,
+immediate Present, no depth or MSAA. The fixture uses actual WebGL2;
+the HAL selector here does not advertise hardware or D3D9 caps. The default
+test browser backend is SwiftShader and its output does not measure hardware
+acceleration performance.
+
+The PE uses actual COM QI/AddRef/Release and owning factory identity,
+target Clear, BeginScene/EndScene, the fixed-function
+`D3DFVF_XYZRHW | D3DFVF_DIFFUSE` with `D3DCULL_NONE`, one
+`DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, bytes, 20)`, and Present.
+Only finite pretransformed vertices with RHW=1 are supported. The optional
+backend maps the supported FVF to a fixed GLSL ES 3.0 program (D3D9 integer
+pixel centers, top-origin guest rows, packed color channel swizzle). This
+does not enable general D3D9 shader bytecode, render states, or swap chains.
+
+A separately granted fixture-only v3 of the existing graphics gate copies
+the exact 60-byte input after its target and guest pages are checked. It
+does not expose a guest address to JS rendering. The renderer uses its
+existing owned RGBA8 texture, normal submission sequence, canvas blit, and
+GPU fence, with no `readPixels` or software presentation. The test samples
+the actual browser compositor output: a blue frame, still blue while the
+new triangle is staged, then the asymmetric triangle and undrawn red
+background after Present. It forces a real `WEBGL_lose_context` and checks
+that native cooperative-level, Clear, and BeginScene report
+`D3DERR_DEVICELOST` with no new submissions. This canvas belongs to the
+fixture; it does not implement general HWND/swap-chain integration.
+
+SDK behavior is informed by pinned Wine 11.23 `dlls/d3d9/d3d9_main.c` and
+`device.c`; this is not a port of full Wine D3D9 or native Windows parity.
