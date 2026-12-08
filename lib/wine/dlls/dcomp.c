@@ -55,6 +55,7 @@ struct visual {
     gaussian *blur;
     effect_group *effect;
     unsigned opacity_mode;
+    unsigned interpolation;
     rectangle_clip *clip;
     struct clip_rect clip_bounds;
     BOOL static_clip;
@@ -466,6 +467,12 @@ static HRESULT WINAPI visual_set_effect(visual *v, void *effect)
     v->effect=group;
     return S_OK;
 }
+static HRESULT WINAPI visual_interpolation(visual *v, unsigned mode)
+{
+    if (mode!=0 && mode!=1 && mode!=UINT_MAX) return E_INVALIDARG;
+    v->interpolation=mode;
+    return S_OK;
+}
 static HRESULT WINAPI visual_opacity_mode(visual *v, unsigned mode)
 {
     if (mode!=OPACITY_LAYER && mode!=OPACITY_MULTIPLY && mode!=UINT_MAX) return E_INVALIDARG;
@@ -642,6 +649,7 @@ static HRESULT WINAPI create_visual(device_iface *iface, visual **out)
     v->vt=visual_vt;
     v->refs=1;
     v->opacity_mode=OPACITY_INHERIT;
+    v->interpolation=UINT_MAX;
     v->dev=iface->owner;
     retain(v->dev);
     *out=v;
@@ -724,6 +732,7 @@ static HRESULT WINAPI commit(device_iface *iface)
                 (!has_linear_transform(v) && has_translation(v) && (count+=2)>DCOMP_MAX_RECORDS) ||
                 ((v->clip || v->static_clip) && (count+=3)>DCOMP_MAX_RECORDS) ||
                 (has_opacity(v) && (count+=2)>DCOMP_MAX_RECORDS) ||
+                (v->interpolation!=UINT_MAX && (count+=2)>DCOMP_MAX_RECORDS) ||
                 (v->retained_share && ++count>DCOMP_MAX_RECORDS) ||
                 (v->content && ++count>DCOMP_MAX_RECORDS) ||
                 (v->blur && v->blur->sigma>0 && (count+=2)>DCOMP_MAX_RECORDS)) return E_OUTOFMEMORY;
@@ -753,6 +762,8 @@ static HRESULT WINAPI commit(device_iface *iface)
                 layers[index++]=(struct layer){0,bounds->left,bounds->top,DCOMP_BEGIN_CLIP};
                 layers[index++]=(struct layer){0,bounds->right,bounds->bottom,DCOMP_CLIP_BOUNDS};
             }
+            if (v->interpolation!=UINT_MAX)
+                layers[index++]=(struct layer){0,v->interpolation,0,DCOMP_BEGIN_INTERPOLATION};
             if (has_opacity(v))
                 layers[index++]=(struct layer){0,v->effect ? v->effect->opacity : 1,v->opacity_mode,DCOMP_BEGIN_OPACITY};
             if (v->blur && v->blur->sigma>0)
@@ -767,6 +778,8 @@ static HRESULT WINAPI commit(device_iface *iface)
                     layers[index++]=(struct layer){0,0,0,DCOMP_END_BLUR};
                 if (has_opacity(v))
                     layers[index++]=(struct layer){0,0,0,DCOMP_END_OPACITY};
+                if (v->interpolation!=UINT_MAX)
+                    layers[index++]=(struct layer){0,0,0,DCOMP_END_INTERPOLATION};
                 if (v->clip || v->static_clip)
                     layers[index++]=(struct layer){0,0,0,DCOMP_END_CLIP};
                 if (has_linear_transform(v) || has_translation(v))
@@ -879,7 +892,7 @@ static const void *const visual_vt[] = {
     visual_query,visual_addref,visual_release,
     not_implemented,visual_x,not_implemented,visual_y, /* animated offset, constant offset */
     visual_transform,visual_matrix, /* transform object and matrix */
-    not_implemented,visual_set_effect,not_implemented,not_implemented, /* parent, effect, interpolation, border */
+    not_implemented,visual_set_effect,visual_interpolation,not_implemented, /* parent, effect, interpolation, border */
     visual_clip_object,visual_clip_rect, /* clip object and rectangle */
     visual_set_content,visual_insert,visual_remove,visual_clear,
     not_implemented, /* composite mode */

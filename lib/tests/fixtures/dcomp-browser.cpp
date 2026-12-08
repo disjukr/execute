@@ -31,7 +31,8 @@ static IDCompositionMatrixTransform *group_scale;
 static void prepare_transform_group();
 static HWND opacity_upper_hwnd;
 static IDCompositionTarget *opacity_target;
-static IDCompositionVisual2 *opacity_root,*opacity_branch;
+static IDCompositionVisual2 *opacity_root,*opacity_branch,*opacity_upper_visual;
+static BOOL sampling_pattern;
 static IDCompositionEffectGroup *opacity_effect;
 static void prepare_opacity();
 
@@ -48,6 +49,13 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
         HBRUSH brush=CreateSolidBrush(color);
         FillRect(dc,&ps.rcPaint,brush);
         DeleteObject(brush);
+        if (hwnd==opacity_upper_hwnd && sampling_pattern && ps.rcPaint.right>4) {
+            RECT green_rect=ps.rcPaint;
+            if (green_rect.left<4) green_rect.left=4;
+            HBRUSH pattern=CreateSolidBrush(RGB(0,255,0));
+            FillRect(dc,&green_rect,pattern);
+            DeleteObject(pattern);
+        }
         EndPaint(hwnd,&ps);
         return 0;
     }
@@ -203,28 +211,67 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             _cputs("share-consumer-released\n");
             return 0;
         case 'M':
+            if (opacity_target) {
+                sampling_pattern=TRUE;
+                InvalidateRect(opacity_upper_hwnd,nullptr,FALSE);
+                const D2D_MATRIX_3X2_F scale={3,0,0,1,8,0};
+                require(SUCCEEDED(opacity_upper_visual->SetOffsetX(0.0f)) &&
+                    SUCCEEDED(opacity_upper_visual->SetTransform(scale)) && SUCCEEDED(device->Commit()),185);
+                _cputs("sampling-default-nearest\n");
+                return 0;
+            }
             prepare_blur();
             _cputs("blur-staged\n");
             return 0;
         case 'N':
+            if (opacity_target) {
+                require(SUCCEEDED(opacity_root->SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR)) &&
+                    opacity_root->SetBitmapInterpolationMode(static_cast<DCOMPOSITION_BITMAP_INTERPOLATION_MODE>(27))==
+                    E_INVALIDARG,186);
+                _cputs("sampling-linear-staged\n");
+                return 0;
+            }
             require(SUCCEEDED(blur_device->Commit()),79);
             _cputs("blur-committed\n");
             return 0;
         case 'O':
+            if (opacity_target) {
+                require(SUCCEEDED(device->Commit()),187);
+                _cputs("sampling-linear-committed\n");
+                return 0;
+            }
             require(SUCCEEDED(blur->SetStandardDeviation(0.0f)),80);
             _cputs("blur-zero-staged\n");
             return 0;
         case 'P':
+            if (opacity_target) {
+                require(SUCCEEDED(opacity_upper_visual->SetBitmapInterpolationMode(
+                    DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR)) && SUCCEEDED(device->Commit()),188);
+                _cputs("sampling-child-nearest\n");
+                return 0;
+            }
             require(SUCCEEDED(blur_device->Commit()),81);
             _cputs("blur-zero-committed\n");
             return 0;
         case 'R':
+            if (opacity_target) {
+                require(SUCCEEDED(opacity_upper_visual->SetBitmapInterpolationMode(
+                    DCOMPOSITION_BITMAP_INTERPOLATION_MODE_INHERIT)) && SUCCEEDED(device->Commit()),189);
+                _cputs("sampling-child-inherit\n");
+                return 0;
+            }
             require(blur_target->Release()==0 && blur_root->Release()==0 && blur->Release()==0,82);
             blur_factory->Release();
             require(blur_device->Release()==0,83);
             _cputs("blur-released\n");
             return 0;
         case 'S':
+            if (opacity_target) {
+                require(SUCCEEDED(opacity_root->SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_INHERIT)) &&
+                    SUCCEEDED(device->Commit()),190);
+                _cputs("sampling-nearest-restored\n");
+                return 0;
+            }
             prepare_clipping();
             _cputs("clip-staged\n");
             return 0;
@@ -318,7 +365,8 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             _cputs("group-committed\n");
             return 0;
         case 'Q':
-            require(opacity_target->Release()==0 && opacity_root->Release()==0 && opacity_branch->Release()==0,177);
+            require(opacity_target->Release()==0 && opacity_root->Release()==0 && opacity_branch->Release()==0 &&
+                opacity_upper_visual->Release()==0,177);
             DestroyWindow(opacity_upper_hwnd);
             lower->Release();
             upper->Release();
@@ -639,7 +687,8 @@ static void prepare_opacity()
             SUCCEEDED(leaf->SetContent(image)) && SUCCEEDED(leaf->SetOffsetX(i ? 12.0f : 4.0f)) &&
             SUCCEEDED(leaf->SetOffsetY(3.0f)) && SUCCEEDED(opacity_branch->AddVisual(leaf,TRUE,below)),183);
         below=leaf;
-        leaf->Release();
+        if (i) opacity_upper_visual=leaf;
+        else leaf->Release();
         image->Release();
     }
     require(SUCCEEDED(opacity_root->AddVisual(opacity_branch,TRUE,nullptr)) &&
