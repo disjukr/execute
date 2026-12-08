@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <commctrl.h>
+#include <intrin.h>
 
 extern HRESULT WINAPI ExecuteWarningDialogFixture(const TASKDIALOGCONFIG *,int *);
 extern int __cdecl _cputs(const char *);
@@ -42,10 +43,14 @@ static HRESULT CALLBACK link_callback(HWND dialog,UINT notification,WPARAM wp,LP
         if(url[i]!=expected[i]) { bad_callback=TRUE; break; }
     if(link_count==1) {
         linked_body[0]=L'!';
-        TASKDIALOGCONFIG nested={
-            .cbSize=sizeof(nested),.hwndParent=owner,.dwCommonButtons=TDCBF_OK_BUTTON,
-            .pszWindowTitle=L"Nested",.pszMainIcon=TD_WARNING_ICON,.pszContent=L"Busy",
-        };
+        TASKDIALOGCONFIG nested;
+        __stosb((BYTE *)&nested,0,sizeof(nested));
+        nested.cbSize=sizeof(nested);
+        nested.hwndParent=owner;
+        nested.dwCommonButtons=TDCBF_OK_BUTTON;
+        nested.pszWindowTitle=L"Nested";
+        nested.pszMainIcon=TD_WARNING_ICON;
+        nested.pszContent=L"Busy";
         int untouched=-111;
         if(ExecuteWarningDialogFixture(&nested,&untouched)!=HRESULT_FROM_WIN32(ERROR_BUSY) ||
            untouched!=-111) bad_callback=TRUE;
@@ -55,7 +60,7 @@ static HRESULT CALLBACK link_callback(HWND dialog,UINT notification,WPARAM wp,LP
     else bad_callback=TRUE;
     return S_OK;
 }
-static BOOL malformed_links(TASKDIALOGCONFIG config,int *button)
+static BOOL malformed_links(TASKDIALOGCONFIG *config,int *button)
 {
     static const WCHAR *const invalid[]={
         L"More: <a href='other'>bad quotes</a>",
@@ -68,14 +73,19 @@ static BOOL malformed_links(TASKDIALOGCONFIG config,int *button)
         L"<a href=\"a\">first</a> <a href=\"b\">second</a>",
         L"Plain &unknown; entity",
     };
-    config.dwFlags=TDF_ALLOW_DIALOG_CANCELLATION|TDF_ENABLE_HYPERLINKS;
-    config.pfCallback=link_callback;
-    config.lpCallbackData=LINK_DATA;
+    const WCHAR *original=config->pszContent;
+    config->dwFlags=TDF_ALLOW_DIALOG_CANCELLATION|TDF_ENABLE_HYPERLINKS;
+    config->pfCallback=link_callback;
+    config->lpCallbackData=LINK_DATA;
     for(unsigned i=0;i<sizeof(invalid)/sizeof(invalid[0]);i++) {
-        config.pszContent=invalid[i];
-        if(ExecuteWarningDialogFixture(&config,button)!=E_NOTIMPL || *button!=-99 || link_count)
+        config->pszContent=invalid[i];
+        if(ExecuteWarningDialogFixture(config,button)!=E_NOTIMPL || *button!=-99 || link_count)
             return FALSE;
     }
+    config->dwFlags=TDF_ALLOW_DIALOG_CANCELLATION;
+    config->pfCallback=NULL;
+    config->lpCallbackData=0;
+    config->pszContent=original;
     return TRUE;
 }
 int start(void)
@@ -102,7 +112,7 @@ int start(void)
     config.dwCommonButtons=TDCBF_YES_BUTTON|TDCBF_NO_BUTTON;
     if(ExecuteWarningDialogFixture(&config,&button)!=E_NOTIMPL || button!=-99) return 25;
     config.dwCommonButtons=TDCBF_OK_BUTTON;
-    if(!malformed_links(config,&button)) return 26;
+    if(!malformed_links(&config,&button)) return 26;
     _cputs("enter-warning-a");
     HRESULT hr=ExecuteWarningDialogFixture(&config,&button);
     if(hr==HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED) && button==-99 && owner_restored()) {
