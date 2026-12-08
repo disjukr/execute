@@ -654,6 +654,10 @@ extern unsigned registry_write(unsigned key,uint64_t name,unsigned reserved,unsi
 WINE_IMPORT("LdrResolveDelayLoadedAPI")
 extern uintptr_t resolve_delay(uintptr_t base, uintptr_t desc, uintptr_t dllhook,
                                uintptr_t syshook, uintptr_t addr, unsigned flags);
+WINE_IMPORT("GetEnvironmentVariableW") unsigned get_environment_variable_w(uintptr_t,uintptr_t,unsigned);
+WINE_IMPORT("ExpandEnvironmentStringsW") unsigned expand_environment_strings_w(uintptr_t,uintptr_t,unsigned);
+WINE_IMPORT("GetEnvironmentStringsW") uintptr_t get_environment_strings_w(void);
+WINE_IMPORT("FreeEnvironmentStringsW") int free_environment_strings_w(uintptr_t);
 WINE_IMPORT("mapped_load_library_a") extern uintptr_t load_library_a(uintptr_t name);
 WINE_IMPORT("mapped_load_library_w") extern uintptr_t load_library_w(uintptr_t name);
 WINE_IMPORT("mapped_get_proc_address") extern uintptr_t get_proc_address(uintptr_t module, uintptr_t name);
@@ -1001,6 +1005,14 @@ static int step(int single_slice) {
         break;
     }
     case LAST_ERROR: regs.gpr[0] = last_error(); break;
+    case GET_ENVIRONMENT_VARIABLE_W:
+        regs.gpr[0]=get_environment_variable_w(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
+        break;
+    case EXPAND_ENVIRONMENT_STRINGS_W:
+        regs.gpr[0]=expand_environment_strings_w(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
+        break;
+    case GET_ENVIRONMENT_STRINGS_W: regs.gpr[0]=get_environment_strings_w(); break;
+    case FREE_ENVIRONMENT_STRINGS_W: regs.gpr[0]=free_environment_strings_w(regs.gpr[1]); break;
     case CPUTS: regs.gpr[0] = (uint32_t)wine_cputs(str); break;
     case STRCHR: regs.gpr[0] = (uintptr_t)wine_strchr(str, (int)regs.gpr[2]); break;
     case TLS_ALLOC: regs.gpr[0]=mapped_tls_alloc(); break;

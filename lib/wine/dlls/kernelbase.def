@@ -1,5 +1,9 @@
 LIBRARY kernelbase.dll
 EXPORTS
+GetEnvironmentVariableW=kernel32.GetEnvironmentVariableW
+ExpandEnvironmentStringsW=kernel32.ExpandEnvironmentStringsW
+GetEnvironmentStringsW=kernel32.GetEnvironmentStringsW
+FreeEnvironmentStringsW=kernel32.FreeEnvironmentStringsW
 FindResourceA
 FindResourceW
 LoadResource
