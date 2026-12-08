@@ -1,0 +1,4 @@
+LIBRARY comctl32.dll
+EXPORTS
+CreateUpDownControl=execute_CreateUpDownControl @16
+InitCommonControlsEx=execute_InitCommonControlsEx @1000
