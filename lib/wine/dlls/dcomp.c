@@ -7,6 +7,11 @@
 #define COBJMACROS
 #include "../../tests/fixtures/dxgi-software/texture.h"
 #include <dxgi1_2.h>
+#elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
+#define COBJMACROS
+#define INITGUID
+#include <dxgi1_2.h>
+#include <initguid.h>
 #endif
 #include <windows.h>
 #include "../../process/process-services.h"
@@ -23,6 +28,8 @@ typedef struct visual visual;
 typedef struct source source;
 #ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
 typedef struct software_surface software_surface;
+#elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
+typedef struct browser_raster browser_raster;
 #endif
 typedef struct gaussian gaussian;
 typedef struct effect_group effect_group;
@@ -41,6 +48,9 @@ struct device {
 #ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
     IDXGIDevice *renderer;
     software_surface *drawing;
+#elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
+    IDXGIDevice *renderer;
+    browser_raster *browser_drawing;
 #endif
 };
 struct target {
@@ -66,6 +76,8 @@ struct visual {
     source *content;
 #ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
     software_surface *raster;
+#elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
+    browser_raster *browser_raster;
 #endif
     gaussian *blur;
     effect_group *effect;
@@ -151,7 +163,7 @@ static ULONG drop(device *d)
 {
     ULONG refs=--d->refs;
     if (!refs) {
-#ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
+#if defined(EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE) || defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
         if (d->renderer) IDXGIDevice_Release(d->renderer);
 #endif
         dispose(d);
@@ -275,6 +287,8 @@ static HRESULT WINAPI transform_query(transform *m, REFIID iid, void **out)
 }
 #ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
 #include "dcomp-software-test.inc"
+#elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
+#include "dcomp-browser-test.inc"
 #endif
 static ULONG WINAPI visual_addref(visual *v) { return ++v->refs; }
 static HRESULT WINAPI visual_clear(visual *);
@@ -286,6 +300,8 @@ static ULONG WINAPI visual_release(visual *v)
         if (v->content) source_release(v->content);
 #ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
         if (v->raster) raster_release(v->raster);
+#elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
+        if (v->browser_raster) browser_raster_release(v->browser_raster);
 #endif
         if (v->blur) gaussian_release(v->blur);
         if (v->effect) effect_group_release(v->effect);
@@ -601,12 +617,22 @@ static HRESULT WINAPI visual_set_content(visual *v, source *s)
         if (raster->dev!=v->dev) return E_INVALIDARG;
         s=NULL;
     }
+#elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
+    browser_raster *raster=s && s->vt==browser_raster_vt ? (browser_raster *)s : NULL;
+    if (raster) {
+        if (raster->dev!=v->dev) return E_INVALIDARG;
+        s=NULL;
+    }
 #endif
     if (s && (s->vt!=source_vt || s->dev!=v->dev)) return E_INVALIDARG;
 #ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
     if (raster) raster_retain(raster);
     if (v->raster) raster_release(v->raster);
     v->raster=raster;
+#elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
+    if (raster) browser_raster_retain(raster);
+    if (v->browser_raster) browser_raster_release(v->browser_raster);
+    v->browser_raster=raster;
 #endif
     if (s) source_addref(s);
     if (v->content) source_release(v->content);
@@ -815,6 +841,8 @@ static HRESULT WINAPI commit(device_iface *iface)
             }
 #ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
             if ((count+=raster_records(v->raster))>DCOMP_MAX_RECORDS) return E_OUTOFMEMORY;
+#elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
+            if (v->browser_raster && v->browser_raster->snapshot && ++count>DCOMP_MAX_RECORDS) return E_OUTOFMEMORY;
 #endif
             if ((has_linear_transform(v) && (count+=4)>DCOMP_MAX_RECORDS) ||
                 (!has_linear_transform(v) && has_translation(v) && (count+=2)>DCOMP_MAX_RECORDS) ||
@@ -869,6 +897,9 @@ static HRESULT WINAPI commit(device_iface *iface)
                 layers[index++]=(struct layer){(UINT_PTR)v->content->hwnd,0,0,DCOMP_SOURCE_HWND};
 #ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
             index+=write_raster_records(v->raster,layers+index);
+#elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
+            if (v->browser_raster && v->browser_raster->snapshot)
+                layers[index++]=(struct layer){v->browser_raster->snapshot,0,0,DCOMP_SOURCE_BROWSER_SNAPSHOT};
 #endif
             if (v->children) { v=v->children; continue; }
             while (v) {
@@ -973,6 +1004,8 @@ static HRESULT WINAPI from_shared_visual(device_iface *iface, HANDLE handle, REF
 #define DEVICE_PREFIX device_query,device_addref,device_release,commit,not_implemented,not_implemented
 #ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
 #define CREATE_SURFACE create_raster_surface
+#elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
+#define CREATE_SURFACE create_browser_surface
 #else
 #define CREATE_SURFACE no_surface
 #endif
@@ -1037,7 +1070,7 @@ static HRESULT make_device(IUnknown *renderer, REFIID iid, void **out, BOOL vers
 {
     if (!out) return E_POINTER;
     *out=NULL;
-#ifndef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
+#if !defined(EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE) && !defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
     if (renderer) return E_NOTIMPL; /* Requires real DXGI/D2D interop. */
 #endif
     if (!same_iid(iid,&unknown_iid) && !same_iid(iid,&device_iid) &&
@@ -1049,6 +1082,17 @@ static HRESULT make_device(IUnknown *renderer, REFIID iid, void **out, BOOL vers
         IDXGIDevice *dxgi=NULL;
         HRESULT hr=IUnknown_QueryInterface(renderer,&IID_IDXGIDevice,(void **)&dxgi);
         if (FAILED(hr) || !is_software_texture_device(dxgi)) {
+            if (dxgi) IDXGIDevice_Release(dxgi);
+            dispose(d);
+            return E_NOTIMPL;
+        }
+        d->renderer=dxgi;
+    }
+#elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
+    if (renderer) {
+        IDXGIDevice *dxgi=NULL;
+        HRESULT hr=IUnknown_QueryInterface(renderer,&IID_IDXGIDevice,(void **)&dxgi);
+        if (FAILED(hr) || !ExecuteDxgiAttestDevice(renderer,dxgi)) {
             if (dxgi) IDXGIDevice_Release(dxgi);
             dispose(d);
             return E_NOTIMPL;

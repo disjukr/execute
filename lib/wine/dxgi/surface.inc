@@ -6,7 +6,7 @@
  * supports no ID3D11 device, feature level, renderer draw calls, or swapchain.
  */
 unsigned GuiRequest(HWND owner,unsigned op,unsigned version,const void *request);
-enum gfx_cmd { GFX_OPEN=1,GFX_ALLOCATE,GFX_UPLOAD,GFX_DESTROY,GFX_PRESENT,GFX_CLOSE };
+enum gfx_cmd { GFX_OPEN=1,GFX_ALLOCATE,GFX_UPLOAD,GFX_DESTROY,GFX_PRESENT,GFX_CLOSE,GFX_FREEZE,GFX_DROP_SNAPSHOT };
 struct gfx_request { UINT command,resource,width,height,pitch,bytes; UINT64 address; };
 _Static_assert(sizeof(struct gfx_request)==32 && offsetof(struct gfx_request,address)==24,"test graphics v2");
 static unsigned gfx_call(struct gfx_request req)
@@ -26,16 +26,19 @@ static HRESULT bridge_status(UINT status)
     }
 }
 
+struct browser_surface;
 struct browser_device {
     IDXGIDevice iface;
     LONG refs;
     IDXGIAdapter1 *adapter;
+    struct browser_surface *surfaces;
     struct wined3d_private_store private_store;
 };
 struct browser_surface {
     IDXGISurface iface;
     LONG refs;
     struct browser_device *device;
+    struct browser_surface *next;
     struct wined3d_private_store private_store;
     DXGI_SURFACE_DESC desc;
     UINT resource,pitch,span;
@@ -43,6 +46,7 @@ struct browser_surface {
     LONG busy;
     BOOL uploaded;
 };
+static struct browser_device *live_browser_device;
 static struct browser_device *device_impl(IDXGIDevice *iface)
 {
     return CONTAINING_RECORD(iface,struct browser_device,iface);
@@ -70,6 +74,9 @@ static ULONG WINAPI device_release(IDXGIDevice *iface)
     ULONG refs=InterlockedDecrement(&device->refs);
     if (!refs)
     {
+        wined3d_mutex_lock();
+        live_browser_device=NULL;
+        wined3d_mutex_unlock();
         gfx_call((struct gfx_request){.command=GFX_CLOSE});
         wined3d_private_store_cleanup(&device->private_store);
         IDXGIAdapter1_Release(device->adapter);
@@ -109,6 +116,11 @@ static ULONG WINAPI surface_release(IDXGISurface *iface)
     ULONG refs=InterlockedDecrement(&surface->refs);
     if (!refs)
     {
+        wined3d_mutex_lock();
+        struct browser_surface **entry=&surface->device->surfaces;
+        while (*entry!=surface) entry=&(*entry)->next;
+        *entry=surface->next;
+        wined3d_mutex_unlock();
         gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=surface->resource});
         wined3d_private_store_cleanup(&surface->private_store);
         IDXGIDevice_Release(&surface->device->iface);
@@ -197,6 +209,10 @@ static HRESULT WINAPI device_surface(IDXGIDevice *iface,const DXGI_SURFACE_DESC 
     surface->resource=resource;
     wined3d_private_store_init(&surface->private_store);
     IDXGIDevice_AddRef(iface);
+    wined3d_mutex_lock();
+    surface->next=surface->device->surfaces;
+    surface->device->surfaces=surface;
+    wined3d_mutex_unlock();
     *out=&surface->iface;
     return S_OK;
 }
@@ -222,8 +238,12 @@ HRESULT WINAPI ExecuteDxgiCreateDevice(IDXGIAdapter1 *adapter,IDXGIDevice **out)
     device->iface.lpVtbl=&device_vtbl;
     device->refs=1;
     device->adapter=adapter;
+    device->surfaces=NULL;
     wined3d_private_store_init(&device->private_store);
     IDXGIAdapter1_AddRef(adapter);
+    wined3d_mutex_lock();
+    live_browser_device=device;
+    wined3d_mutex_unlock();
     *out=&device->iface;
     return S_OK;
 }
@@ -238,4 +258,62 @@ HRESULT WINAPI ExecuteDxgiPresentSurface(IDXGISurface *iface)
         DXGI_ERROR_INVALID_CALL;
     InterlockedExchange(&surface->busy,0);
     return hr;
+}
+
+/* Verify both COM projections belong to the actually issued browser device.
+ * Checking just an interface GUID, or permitting IUnknown proxies to pass on
+ * any renderer pointer, could admit a foreign device to this private path. */
+BOOL WINAPI ExecuteDxgiAttestDevice(IUnknown *renderer,IDXGIDevice *device)
+{
+    wined3d_mutex_lock();
+    BOOL present=live_browser_device && device==&live_browser_device->iface;
+    wined3d_mutex_unlock();
+    if (!renderer || !present) return FALSE;
+    IUnknown *renderer_identity=NULL,*device_identity=NULL;
+    HRESULT a=IUnknown_QueryInterface(renderer,&IID_IUnknown,(void **)&renderer_identity);
+    HRESULT b=IDXGIDevice_QueryInterface(device,&IID_IUnknown,(void **)&device_identity);
+    BOOL same=SUCCEEDED(a) && SUCCEEDED(b) && renderer_identity && renderer_identity==device_identity;
+    if (renderer_identity) IUnknown_Release(renderer_identity);
+    if (device_identity) IUnknown_Release(device_identity);
+    return same;
+}
+
+HRESULT WINAPI ExecuteDxgiFreezeSurface(IDXGIDevice *device,IDXGISurface *iface,UINT *snapshot)
+{
+    if (!snapshot) return E_POINTER;
+    *snapshot=0;
+    struct browser_surface *found=NULL;
+    wined3d_mutex_lock();
+    if (live_browser_device && device==&live_browser_device->iface)
+        for (struct browser_surface *s=live_browser_device->surfaces;s;s=s->next)
+            if (iface==&s->iface)
+            {
+                found=s;
+                IDXGISurface_AddRef(iface);
+                break;
+            }
+    wined3d_mutex_unlock();
+    if (!found) return E_INVALIDARG;
+    HRESULT hr=DXGI_ERROR_INVALID_CALL;
+    if (!InterlockedCompareExchange(&found->busy,3,0))
+    {
+        if (found->uploaded)
+        {
+            UINT result=gfx_call((struct gfx_request){.command=GFX_FREEZE,.resource=found->resource});
+            if (result && result<=0x7fffffff)
+            {
+                *snapshot=result;
+                hr=S_OK;
+            }
+            else hr=result ? bridge_status(result) : E_FAIL;
+        }
+        InterlockedExchange(&found->busy,0);
+    }
+    IDXGISurface_Release(iface);
+    return hr;
+}
+
+void WINAPI ExecuteDxgiDropSnapshot(UINT snapshot)
+{
+    if (snapshot) gfx_call((struct gfx_request){.command=GFX_DROP_SNAPSHOT,.resource=snapshot});
 }

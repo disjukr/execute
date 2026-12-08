@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Opt-in DComp browser texture commit</title>
+<link rel="stylesheet" href="/style.css">
+<div id="display" class="execute-workarea" style="height:400px"></div>
+<script type="module">
+import {runProcessGroup} from "/process-group.js";
+import {connectGraphicsRenderer} from "/graphics/renderer-client.js";
+import {bindDxgiTestDevice} from "/graphics/dxgi-test-device.js";
+import {createDxgiSnapshotRegistry} from "/graphics/dxgi-snapshot-registry.js";
+
+const baseURL=new URL("/assets/",location.href);
+const get=async url=>{
+  const r=await fetch(url);
+  if (!r.ok) throw Error("Missing "+url);
+  return new Uint8Array(await r.arrayBuffer());
+};
+const display=document.querySelector("#display");
+const exe="C:\\dcomp-browser-texture.exe";
+const baseOptions={baseURL,display};
+let closes=0,duplicateCloses=0;
+const closed=new WeakSet(), close=ImageBitmap.prototype.close;
+ImageBitmap.prototype.close=function(){
+  if (closed.has(this)) ++duplicateCloses;
+  closed.add(this);
+  ++closes;
+  return close.call(this);
+};
+window.state={log:"",pending:true};
+window.checkState=()=>{
+  const canvas=display.querySelector("canvas");
+  const ctx=canvas?.getContext("2d");
+  return {...window.state,closes,duplicateCloses,
+    pixels:ctx ? [[3,3],[4,3],[5,4],[6,4]].map(([x,y])=>[...ctx.getImageData(x,y,1,1).data]) : null};
+};
+try {
+  const [module,executable,dxgi,dcomp,...libraries]=await Promise.all([
+    WebAssembly.compileStreaming(fetch(new URL("process.wasm",baseURL))),
+    get("/dcomp-browser-texture.exe"),get("/dxgi.dll"),get("/dcomp.dll"),
+    ...["kernelbase.dll","user32.dll","gdi32.dll","dwmapi.dll"].map(async name=>[name,await get(new URL(name,baseURL))]),
+  ]);
+  const files={[exe]:executable,"dxgi.dll":dxgi,"dcomp.dll":dcomp,...Object.fromEntries(libraries)};
+  const plain=await runProcessGroup(module,files,exe,()=>{},{...baseOptions,commandLine:"#"});
+  if (plain!==42 || display.querySelector("canvas")) throw Error("Disabled path failed: "+plain);
+  const worker=new Worker("/graphics/snapshot-worker.js",{type:"module"});
+  const client=await connectGraphicsRenderer(worker);
+  const device=await client.createDevice({backend:"webgpu"});
+  const registry=createDxgiSnapshotRegistry(device);
+  window.forceLoss=async()=>{worker.postMessage({fixture:"device-destroy"});await device.lost;return true;};
+  try {
+    const exit=await runProcessGroup(module,files,exe,chunk=>{window.state.log+=new TextDecoder().decode(chunk);},{
+      ...baseOptions,commandLine:"+",testGraphicsTransfer:bindDxgiTestDevice(device,{snapshots:registry}),
+      testGraphicsSnapshots:registry,
+    });
+    window.state.exit=exit;
+  } finally {
+    registry.dispose();
+    client.close();
+  }
+} catch (e) {
+  window.state.error=e.stack || String(e);
+} finally { window.state.pending=false; }
+</script>
