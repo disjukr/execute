@@ -51,3 +51,7 @@ For an isolated Wine GUI loader comparison, set
 offers the read-only DLLs before the ordinary package candidates and logs
 their hashes when read. Start a fresh browser run, and record the runtime
 Wasm hash separately. This is an opt-in diagnostic, not full Wine GUI support.
+
+The guest Shell32 overlay currently provides Wine's command-line parser and
+the Execute-backed tray notifications. It does not run Windows Explorer,
+delegate to the host shell, or imply that unrelated shell exports are supported.

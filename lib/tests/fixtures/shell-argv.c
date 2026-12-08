@@ -41,5 +41,9 @@ void start(void)
     check_args(L"exe \"one\\\" still\" \"two\\\\\" end", mixed, 4, 16);
     const LPCWSTR exe[] = {L"spaced exe\\", L"arg1", L"arg2"};
     check_args(L"\"spaced exe\\\"arg1 arg2", exe, 3, 19);
+    static NOTIFYICONDATAW note = {.cbSize = sizeof(note), .hWnd = (HWND)(UINT_PTR)1, .uID = 42,
+                           .uFlags = NIF_TIP | NIF_MESSAGE, .uCallbackMessage = WM_APP + 7,
+                           .szTip = L"Execute ♫"};
+    if (!Shell_NotifyIconW(NIM_ADD, &note)) ExitProcess(22);
     ExitProcess(42);
 }
