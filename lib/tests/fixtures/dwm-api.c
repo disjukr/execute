@@ -28,6 +28,22 @@ static LRESULT CALLBACK frame_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp
             set(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUNDSMALL) != S_OK) ExitProcess(10);
         return 0;
     }
+    if (message == WM_KEYDOWN) {
+        switch (wp) {
+        case 'D':
+            if (set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, 2) != S_OK) ExitProcess(16);
+            return 0;
+        case 'C':
+            if (set(hwnd, DWMWA_CAPTION_COLOR, RGB(24, 70, 100)) != S_OK ||
+                set(hwnd, DWMWA_TEXT_COLOR, RGB(250, 230, 210)) != S_OK) ExitProcess(17);
+            return 0;
+        case 'L':
+            if (set(hwnd, DWMWA_CAPTION_COLOR, DWMWA_COLOR_DEFAULT) != S_OK ||
+                set(hwnd, DWMWA_TEXT_COLOR, DWMWA_COLOR_DEFAULT) != S_OK ||
+                set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, FALSE) != S_OK) ExitProcess(18);
+            return 0;
+        }
+    }
     if (message == WM_CLOSE) ExitProcess(42);
     return DefWindowProcW(hwnd, message, wp, lp);
 }
@@ -72,7 +88,11 @@ void start(void)
         DwmGetWindowAttribute(live, 0xffff, &rect, sizeof(rect)) != E_NOTIMPL) ExitProcess(5);
     LRESULT untouched = 17;
     if (DwmDefWindowProc(live, WM_NCHITTEST, 0, 0, &untouched) || untouched != 17) ExitProcess(6);
-    DWORD arg = DWMWCP_DONOTROUND;
+    DWORD setting = 0x12345678, arg = DWMWCP_DONOTROUND;
+    if (DwmGetWindowAttribute(live, DWMWA_WINDOW_CORNER_PREFERENCE, &setting, sizeof(setting)) != S_OK ||
+        setting != DWMWCP_DEFAULT ||
+        DwmGetWindowAttribute(live, DWMWA_USE_IMMERSIVE_DARK_MODE, &setting, sizeof(setting)) != S_OK ||
+        setting != 0) ExitProcess(11);
     if (DwmSetWindowAttribute(live, DWMWA_WINDOW_CORNER_PREFERENCE, NULL, sizeof(arg)) != E_INVALIDARG ||
         DwmSetWindowAttribute(live, DWMWA_WINDOW_CORNER_PREFERENCE, &arg, sizeof(arg)-1) != E_INVALIDARG ||
         set(live, DWMWA_WINDOW_CORNER_PREFERENCE, 4) != E_INVALIDARG ||
@@ -88,6 +108,26 @@ void start(void)
         extend(live, 0, 0, 0, 0) != S_OK ||
         extend(invalid, 1, 1, 1, 1) != E_INVALIDARG ||
         DwmExtendFrameIntoClientArea(live, NULL) != E_INVALIDARG) ExitProcess(9);
+    if (DwmSetWindowAttribute(live, DWMWA_USE_IMMERSIVE_DARK_MODE, &arg, sizeof(arg)-1) != E_INVALIDARG ||
+        set(live, DWMWA_USE_IMMERSIVE_DARK_MODE, 2) != S_OK ||
+        DwmGetWindowAttribute(live, DWMWA_USE_IMMERSIVE_DARK_MODE, &setting, sizeof(setting)) != S_OK ||
+        setting != TRUE ||
+        set(live, DWMWA_USE_IMMERSIVE_DARK_MODE, FALSE) != S_OK ||
+        set(invalid, DWMWA_USE_IMMERSIVE_DARK_MODE, TRUE) != E_HANDLE) ExitProcess(10);
+    if (DwmGetWindowAttribute(live, DWMWA_WINDOW_CORNER_PREFERENCE, &setting, sizeof(setting)) != S_OK ||
+        setting != DWMWCP_DONOTROUND ||
+        set(live, DWMWA_USE_IMMERSIVE_DARK_MODE, TRUE) != S_OK ||
+        DwmGetWindowAttribute(live, DWMWA_USE_IMMERSIVE_DARK_MODE, &setting, sizeof(setting)) != S_OK ||
+        setting != 1 || set(live, DWMWA_USE_IMMERSIVE_DARK_MODE, FALSE) != S_OK ||
+        DwmGetWindowAttribute(live, DWMWA_USE_IMMERSIVE_DARK_MODE, &setting, sizeof(setting)) != S_OK ||
+        setting != 0) ExitProcess(12);
+    setting = 0x12345678;
+    if (DwmGetWindowAttribute(live, DWMWA_USE_IMMERSIVE_DARK_MODE, &setting, sizeof(setting)-1) != E_INVALIDARG ||
+        DwmGetWindowAttribute(invalid, DWMWA_USE_IMMERSIVE_DARK_MODE, &setting, sizeof(setting)) != E_HANDLE ||
+        DwmGetWindowAttribute(live, DWMWA_BORDER_COLOR, &setting, sizeof(setting)) != E_INVALIDARG ||
+        DwmGetWindowAttribute(live, DWMWA_CAPTION_COLOR, &setting, sizeof(setting)) != E_INVALIDARG ||
+        DwmGetWindowAttribute(live, DWMWA_TEXT_COLOR, &setting, sizeof(setting)) != E_INVALIDARG ||
+        setting != 0x12345678) ExitProcess(13);
     ExitProcess(42);
 }
 #endif

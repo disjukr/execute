@@ -321,11 +321,24 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         result[2]=w->window_rect.right; result[3]=w->window_rect.bottom;
         return 1;
     }
+    if (op==GUI_DWM_GET_SETTING) {
+        if (!current || !w || !w->thread || w->desktop!=display_desktop ||
+            (w->shared->info.style.ws & WS_CHILD)) return 0;
+        if (arg==GUI_DWM_DARK_MODE) result[0]=w->dwm_dark;
+        else if (arg==GUI_DWM_CORNER_PREFERENCE) result[0]=w->dwm_corner;
+        else return 0;
+        return 1;
+    }
     /* Frame changes target a real, top-level surface owned by this guest
      * process. The compositor applies them to the existing window element. */
-    if ((op>=GUI_DWM_CAPTION_COLOR && op<=GUI_DWM_CORNER_PREFERENCE) || op==GUI_DWM_EXTEND_FRAME)
-        return current && w && w->thread && w->thread->process==current->process &&
-               w->desktop==display_desktop && !(w->shared->info.style.ws & WS_CHILD);
+    if ((op>=GUI_DWM_CAPTION_COLOR && op<=GUI_DWM_CORNER_PREFERENCE) ||
+        op==GUI_DWM_EXTEND_FRAME || op==GUI_DWM_DARK_MODE) {
+        if (!current || !w || !w->thread || w->thread->process!=current->process ||
+            w->desktop!=display_desktop || (w->shared->info.style.ws & WS_CHILD)) return 0;
+        if (op==GUI_DWM_DARK_MODE) w->dwm_dark=arg!=0;
+        if (op==GUI_DWM_CORNER_PREFERENCE) w->dwm_corner=arg;
+        return 1;
+    }
     if (!current || !w || w->thread!=current) return 0;
     switch (op) {
     case GUI_BEGIN_WINDOW_DESTROY:

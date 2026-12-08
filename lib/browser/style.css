@@ -627,6 +627,24 @@
 .execute-window:not([data-active]) .execute-caption {
   color: var(--dwm-text, #69737d);
 }
+/* An opted-in guest follows the user's color preference for its non-client
+ * chrome only. Explicit guest COLORREFs retain precedence. */
+@media (prefers-color-scheme: dark) {
+  .execute-window[data-dwm-dark]:not([data-dwm-extension="sheet"]) {
+    border-color: var(--dwm-border, #434852);
+  }
+  .execute-window[data-dwm-dark] > .execute-caption {
+    background: var(--dwm-caption, #272a30);
+    color: var(--dwm-text, #b9c1ce);
+  }
+  .execute-window[data-dwm-dark][data-active] > .execute-caption {
+    background: var(--dwm-caption, #20232a);
+    color: var(--dwm-text, #eef1f6);
+  }
+  .execute-window[data-dwm-dark] > .execute-caption button:not(:last-child):hover {
+    background: #3a404b;
+  }
+}
 .execute-window:not([data-active]) nav {
   color: #69737d;
 }

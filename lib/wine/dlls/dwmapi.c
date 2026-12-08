@@ -20,6 +20,15 @@ HRESULT WINAPI DwmIsCompositionEnabled(BOOL *enabled)
 HRESULT WINAPI DwmGetWindowAttribute(HWND hwnd, DWORD attr, PVOID value, DWORD size)
 {
     unsigned geometry[4];
+    if (attr == DWMWA_USE_IMMERSIVE_DARK_MODE || attr == DWMWA_WINDOW_CORNER_PREFERENCE) {
+        if (!value || size != sizeof(DWORD)) return E_INVALIDARG;
+        unsigned op = attr == DWMWA_USE_IMMERSIVE_DARK_MODE ? GUI_DWM_DARK_MODE : GUI_DWM_CORNER_PREFERENCE;
+        if (!GuiRequest(hwnd, GUI_DWM_GET_SETTING, op, geometry)) return E_HANDLE;
+        *(DWORD *)value = geometry[0];
+        return S_OK;
+    }
+    if (attr == DWMWA_CAPTION_COLOR || attr == DWMWA_TEXT_COLOR || attr == DWMWA_BORDER_COLOR)
+        return E_INVALIDARG; /* The native getters do not expose these colors. */
     if (!GuiRequest(hwnd, GUI_DWM_FRAME_BOUNDS, 0, geometry)) return E_HANDLE;
     if (attr != DWMWA_EXTENDED_FRAME_BOUNDS) return E_NOTIMPL;
     if (!value) return E_INVALIDARG;
@@ -35,6 +44,7 @@ HRESULT WINAPI DwmSetWindowAttribute(HWND hwnd, DWORD attr, LPCVOID value, DWORD
 {
     unsigned op;
     switch (attr) {
+    case DWMWA_USE_IMMERSIVE_DARK_MODE: op = GUI_DWM_DARK_MODE; break;
     case DWMWA_CAPTION_COLOR: op = GUI_DWM_CAPTION_COLOR; break;
     case DWMWA_TEXT_COLOR: op = GUI_DWM_TEXT_COLOR; break;
     case DWMWA_BORDER_COLOR: op = GUI_DWM_BORDER_COLOR; break;
@@ -43,7 +53,9 @@ HRESULT WINAPI DwmSetWindowAttribute(HWND hwnd, DWORD attr, LPCVOID value, DWORD
     }
     if (!value || size != sizeof(DWORD)) return E_INVALIDARG;
     DWORD data = *(const DWORD *)value;
-    if (op == GUI_DWM_CORNER_PREFERENCE) {
+    if (op == GUI_DWM_DARK_MODE) {
+        data = !!data; /* BOOL accepts any nonzero value. */
+    } else if (op == GUI_DWM_CORNER_PREFERENCE) {
         if (data > DWMWCP_ROUNDSMALL) return E_INVALIDARG;
     } else if ((data & 0xff000000) && data != DWMWA_COLOR_DEFAULT &&
                (op != GUI_DWM_BORDER_COLOR || data != DWMWA_COLOR_NONE)) {
