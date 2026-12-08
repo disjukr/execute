@@ -22,6 +22,7 @@ Build separately from the library; requires its existing Zig and Node toolchain:
 ZIG=/path/to/zig node build.mjs ./out
 node check.mjs /path/to/execute/runtime ./out
 CHROME=chromium node check-browser.mjs /path/to/execute/runtime ./out
+node check-ordinals.mjs /path/to/earlier/runtime /path/to/execute/runtime
 ```
 
 The build creates ordinary freestanding guest PEs with separate named eager
