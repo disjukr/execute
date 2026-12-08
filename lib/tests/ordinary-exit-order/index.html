@@ -13,7 +13,7 @@ try {
   const module=await WebAssembly.compileStreaming(fetch("/assets/process.wasm"));
   const observations=[];
   const bin={ [image]:await get("exit-order.exe"), [dll]:await get("exit-order-helper.dll") };
-  for (const mode of ["T","P"]) {
+  for (const mode of ["T","P","R"]) {
     const decoder=new TextDecoder();
     let output="";
     const code=await runProcessGroup(module,bin,image,bytes=>{output+=decoder.decode(bytes,{stream:true});},

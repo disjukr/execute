@@ -27,3 +27,11 @@ Ordinary thread wait signaling is not evidence of library unmapping or the
 later Worker stack/storage reclamation. No module is unloaded. The test does
 not claim coverage for `FreeLibrary`, `FreeLibraryAndExitThread`, or running
 or retained code pointers in an unloaded module.
+
+A third mode uses the existing guest `RtlPcToFileHeader` address index to
+identify an exact dynamic authored image. An actual Worker stops inside a
+callback in the stable EXE with its real DLL return continuation outstanding.
+It then returns and performs a check in the DLL before normal exit. A stack
+address is a negative loader-index case. These are positive known-PC and
+known-continuation observations, not an exhaustive reference census, a VM
+data-section classification, or an image-lifetime protocol.

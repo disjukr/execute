@@ -79,5 +79,13 @@ DWORD WINAPI RunOwned(void *opaque)
         return 90;
     tls_value=37;
     advance(shared,dll_attach,entered);
+    if (shared->owned_callback) {
+        uintptr_t result=shared->owned_callback(shared);
+        if (result!=callback_cookie || tls_value!=37 || tls_zero ||
+            InterlockedCompareExchange(&shared->return_phase,2,1)!=1) {
+            InterlockedExchange(&shared->error,1);
+            return 93;
+        }
+    }
     ExitThread(target_exit_code);
 }

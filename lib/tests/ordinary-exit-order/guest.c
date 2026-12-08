@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "trace.h"
 
+__declspec(dllimport) void *NTAPI RtlPcToFileHeader(void *pc,void **image);
 static struct trace s;
 static const uintptr_t final_marker=0x123456789abull;
 
@@ -11,6 +12,23 @@ static BOOL await(volatile LONG *p,LONG value)
         if (WaitForSingleObject(GetCurrentThread(),1)!=WAIT_TIMEOUT) return FALSE;
     }
     return FALSE;
+}
+
+static BOOL maps_to(void *pc, HMODULE app)
+{
+    void *actual=(void *)1;
+    return RtlPcToFileHeader(pc,&actual)==app && actual==app;
+}
+
+static __attribute__((noinline)) uintptr_t WINAPI on_live_callback(void *opaque)
+{
+    if (opaque!=&s || GetCurrentThreadId()!=s.target_id || observe(&s.phase)!=entered)
+        return 0;
+    void *continuation=__builtin_return_address(0);
+    if (!maps_to(continuation,s.expected_image)) return 0;
+    s.callback_return=continuation;
+    InterlockedExchange(&s.return_phase,1);
+    return await(&s.release_callback,1) ? callback_cookie : 0;
 }
 
 static void WINAPI on_fls(void *data)
@@ -37,7 +55,8 @@ static DWORD WINAPI living_sibling(void *opaque)
 
 void Start(void)
 {
-    BOOL terminal=*GetCommandLineW()==L'P';
+    const WCHAR mode=*GetCommandLineW();
+    BOOL terminal=mode==L'P', reference=mode==L'R';
     DWORD result;
     s.main_id=GetCurrentThreadId();
     HANDLE sibling=NULL;
@@ -59,9 +78,28 @@ void Start(void)
         _cputs("process:explicit-exit\n");
         ExitThread(terminal_exit_code);
     }
+    if (reference) {
+        HMODULE own=GetModuleHandleW(NULL);
+        if (!own || own==image || !maps_to(image,image) || !maps_to((void *)run,image) ||
+            !maps_to((void *)on_live_callback,own) || !maps_to(&result,NULL)) ExitProcess(20);
+        s.expected_image=image;
+        s.owned_callback=on_live_callback;
+    }
     HANDLE target=CreateThread(NULL,0,run,&s,CREATE_SUSPENDED,&s.target_id);
     if (!target || !s.target_id || s.target_id==s.main_id || s.target_id==s.sibling_id ||
-        ResumeThread(target)!=1 || !await(&s.phase,fls_enter)) ExitProcess(14);
+        ResumeThread(target)!=1) ExitProcess(14);
+    if (reference) {
+        if (!await(&s.return_phase,1) || !s.callback_return || !maps_to(s.callback_return,image) ||
+            WaitForSingleObject(target,25)!=WAIT_TIMEOUT || !GetExitCodeThread(target,&result) ||
+            result!=STILL_ACTIVE || observe(&s.phase)!=entered || observe(&s.error)) ExitProcess(21);
+        _cputs("image:worker-held-authored-return\n");
+        InterlockedExchange(&s.release_callback,1);
+    }
+    if (!await(&s.phase,fls_enter)) ExitProcess(14);
+    if (reference) {
+        if (observe(&s.return_phase)!=2 || observe(&s.error)) ExitProcess(22);
+        _cputs("image:worker-returned-to-authored-dll\n");
+    }
     if (WaitForSingleObject(target,25)!=WAIT_TIMEOUT || !GetExitCodeThread(target,&result) ||
         result!=STILL_ACTIVE || observe(&s.phase)!=fls_enter || observe(&s.error) ||
         WaitForSingleObject(sibling,0)!=WAIT_TIMEOUT) ExitProcess(15);
