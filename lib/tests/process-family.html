@@ -10,6 +10,7 @@ try {
   const sharedCode = location.search === '?shared-code';
   const name = location.search === '?tls-delay' ? 'static-tls-delay.exe'
     : location.search === '?tls' ? 'static-tls.exe'
+    : location.search === '?gdi-region' ? 'gdi-region-window.exe'
     : location.search === '?dwm' ? 'dwm-browser.exe'
     : location.search === '?dcomp' ? 'dcomp-browser.exe'
     : location.search === '?window-style' ? 'window-style-compact.exe'
@@ -22,7 +23,7 @@ try {
   const path = directory + name;
   const files = {[path]:file};
   if (name.startsWith('static-tls')) files['static-tls.dll'] = new Uint8Array(await (await fetch('static-tls.dll')).arrayBuffer());
-  const browserFixture = name === 'dwm-browser.exe' || name === 'dcomp-browser.exe' || name === 'window-style-compact.exe';
+  const browserFixture = ['dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe'].includes(name);
   if (browserFixture) {
     await Promise.all(['kernelbase.dll', 'user32.dll', 'gdi32.dll', 'dwmapi.dll', 'dcomp.dll'].map(async name => {
       files[name] = new Uint8Array(await (await fetch(new URL(name, baseURL))).arrayBuffer());

@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <limits.h>
 
 __declspec(dllimport) HDC DisplayDC(HWND,int,int,HMENU);
 __declspec(dllimport) void *DisplayBits(HDC);
@@ -12,6 +13,56 @@ static void require(BOOL ok, unsigned code)
 static BOOL inside(int x,int y,int l,int t,int r,int b)
 {
     return x>=l && x<r && y>=t && y<b;
+}
+static void verify_region_paint(HDC dst, HDC memory, HBRUSH selected)
+{
+    HBRUSH fill=CreateSolidBrush(RGB(0x12,0x34,0x56));
+    HRGN shape=CreateRectRgn(-2,0,7,7), hole=CreateRectRgn(2,2,5,5);
+    HRGN clip=CreateRectRgn(1,1,8,8), empty=CreateRectRgn(0,0,0,0);
+    require(fill && shape && hole && clip && empty,20);
+    require(CombineRgn(shape,shape,hole,RGN_DIFF)==COMPLEXREGION &&
+            CombineRgn(clip,clip,hole,RGN_DIFF)==COMPLEXREGION,21);
+    require(DisplayResizeDC(dst,8,8) && SelectClipRgn(dst,clip)==COMPLEXREGION &&
+            FillRgn(dst,shape,fill),22);
+
+    DWORD *pixels=DisplayBits(dst);
+    for (int y=0;y<8;y++)
+        for (int x=0;x<8;x++)
+            require(pixels[y*8+x]==(inside(x,y,1,1,7,7) && !inside(x,y,2,2,5,5) ?
+                                   0xff563412u : 0),23);
+    /* Invert only the intersection, including untouched black pixels, and
+     * keep the hole and transparency of unrelated pixels. */
+    require(SetRectRgn(hole,0,0,8,3) && InvertRgn(dst,hole),24);
+    require(pixels[1*8+1]==0xffa9cbedu && pixels[1*8+7]==0xffffffffu &&
+            pixels[2*8+2]==0 && pixels[0]==0,25);
+    require(PaintRgn(dst,hole) && pixels[1*8+1]==0xff424242u &&
+            pixels[1*8+7]==0xff424242u && pixels[2*8+2]==0,26);
+
+    /* Exercise Wine's frame erosion on the outer box and around its hole,
+     * then intersect the result with a fresh clip. */
+    require(DisplayResizeDC(dst,8,8) && SetRectRgn(shape,0,0,8,8) &&
+            SetRectRgn(hole,3,3,5,5) &&
+            CombineRgn(shape,shape,hole,RGN_DIFF)==COMPLEXREGION &&
+            SetRectRgn(clip,1,0,8,8) && SelectClipRgn(dst,clip)==SIMPLEREGION &&
+            FrameRgn(dst,shape,fill,1,1),27);
+    pixels=DisplayBits(dst);
+    for (int y=0;y<8;y++)
+        for (int x=0;x<8;x++) {
+            BOOL hole_neighbor=(inside(x,y,3,2,5,3)||inside(x,y,3,5,5,6)||
+                                inside(x,y,2,3,3,5)||inside(x,y,5,3,6,5));
+            BOOL framed=x>0 && (x==7 || y==0 || y==7 || hole_neighbor);
+            require(pixels[y*8+x]==(framed ? 0xff563412u : 0),28);
+        }
+    require(FillRgn(dst,empty,fill) && PaintRgn(dst,empty) && InvertRgn(dst,empty) &&
+            !FrameRgn(dst,empty,fill,1,1) && !FrameRgn(dst,shape,fill,INT_MIN,1),29);
+    require(!FillRgn(NULL,shape,fill) && !FillRgn(dst,NULL,fill) &&
+            !FillRgn(dst,shape,(HBRUSH)shape) && !FillRgn(memory,shape,fill) &&
+            !InvertRgn(dst,(HRGN)fill),30);
+    require(SelectClipRgn(dst,NULL)==SIMPLEREGION && PatBlt(dst,1,1,1,1,PATCOPY) &&
+            pixels[1*8+1]==0xff424242u,31);
+    require(SelectObject(dst,selected)==selected && DeleteObject(fill) &&
+            DeleteObject(shape) && DeleteObject(hole) && DeleteObject(clip) &&
+            DeleteObject(empty),32);
 }
 void start(void)
 {
@@ -72,6 +123,7 @@ void start(void)
             PatBlt(dst,0,0,8,8,PATCOPY) && pixels[0]==0,16);
     require(SelectClipRgn(dst,NULL)==SIMPLEREGION && PatBlt(dst,0,0,8,8,PATCOPY) &&
             pixels[0]==0xff424242u,17);
+    verify_region_paint(dst,src,brush);
     require(SelectObject(src,prev)==bitmap && DeleteObject(bitmap) && DeleteDC(src) &&
             SelectObject(dst,original)==brush && DeleteObject(brush) && DeleteObject(copy),18);
     DisplayFreeDC(dst);

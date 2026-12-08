@@ -61,3 +61,10 @@ NtGdiOffsetClipRgn
 PtVisible=NtGdiPtVisible
 NtGdiPtVisible
 RectVisible
+FillRgn=NtGdiFillRgn
+NtGdiFillRgn
+PaintRgn
+FrameRgn=NtGdiFrameRgn
+NtGdiFrameRgn
+InvertRgn=NtGdiInvertRgn
+NtGdiInvertRgn

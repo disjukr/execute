@@ -332,6 +332,109 @@ BOOL WINAPI PatBlt(HDC hdc,int x,int y,int w,int h,DWORD rop)
     return brush!=NULL;
 }
 
+/* Adapt Wine win32u/painting.c and dibdrv_PaintRgn to the compact MM_TEXT
+ * window surface. Intersect the full region with Wine's application clip
+ * before rasterizing, so holes remain holes and each pixel is visited once. */
+static BOOL paint_region(DC *dc, HRGN handle, HBRUSH brush_handle, BOOL invert)
+{
+    if (dc->physDev==&dc->nulldrv) return FALSE;
+    browser_device *device=(browser_device *)dc->physDev;
+    /* This port does not redirect drawing to a selected memory-DC bitmap. */
+    if (!device->hwnd || !device->dib.bits.ptr) return FALSE;
+
+    DWORD and=0, xor=0;
+    if (invert) {
+        /* R2_NOT in the RGB channels; rasterized window pixels are opaque. */
+        and=0x00ffffffu;
+        xor=0xffffffffu;
+    } else {
+        BRUSHOBJ *brush=GDI_GetObjPtr(brush_handle,NTGDI_OBJ_BRUSH);
+        if (!brush) return FALSE;
+        BOOL solid=brush->logbrush.lbStyle==BS_SOLID;
+        xor=0xff000000u|brush->logbrush.lbColor;
+        GDI_ReleaseObj(brush_handle);
+        if (!solid) return FALSE;
+    }
+
+    WINEREGION *region=GDI_GetObjPtr(handle,NTGDI_OBJ_REGION);
+    if (!region) return FALSE;
+    WINEREGION clipped;
+    BOOL ok=TRUE, have_clipped=FALSE;
+    HRGN clip_handle=dc->hClipRgn;
+    if (clip_handle) {
+        WINEREGION *clip=GDI_GetObjPtr(clip_handle,NTGDI_OBJ_REGION);
+        if (clip) {
+            have_clipped=init_region(&clipped,1);
+            ok=have_clipped && REGION_IntersectRegion(&clipped,region,clip);
+            GDI_ReleaseObj(clip_handle);
+        } else ok=FALSE;
+    }
+    if (ok) {
+        const WINEREGION *visible=have_clipped ? &clipped : region;
+        for (unsigned i=0;i<visible->numRects;i++) {
+            RECT piece;
+            if (intersect_rect(&piece,&visible->rects[i],&dc->device_rect))
+                solid_rects_32(&device->dib,1,&piece,and,xor);
+        }
+    }
+    if (have_clipped) destroy_region(&clipped);
+    GDI_ReleaseObj(handle);
+    return ok;
+}
+
+BOOL WINAPI NtGdiFillRgn(HDC hdc, HRGN region, HBRUSH brush)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    BOOL ok=paint_region(dc,region,brush,FALSE);
+    release_dc_ptr(dc);
+    return ok;
+}
+BOOL WINAPI PaintRgn(HDC hdc, HRGN region)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    BOOL ok=paint_region(dc,region,dc->hBrush,FALSE);
+    release_dc_ptr(dc);
+    return ok;
+}
+BOOL WINAPI NtGdiInvertRgn(HDC hdc, HRGN region)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    BOOL ok=paint_region(dc,region,NULL,TRUE);
+    release_dc_ptr(dc);
+    return ok;
+}
+BOOL WINAPI NtGdiFrameRgn(HDC hdc, HRGN region, HBRUSH brush, INT width, INT height)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    WINEREGION *source=GDI_GetObjPtr(region,NTGDI_OBJ_REGION);
+    BOOL ok=FALSE;
+    if (source) {
+        /* REGION_FrameRgn shifts in both directions using signed LONGs.
+         * Keep the source locked until both its extents check and the
+         * original Wine operation complete. */
+        INT64 x=width<0 ? -(INT64)width : width;
+        INT64 y=height<0 ? -(INT64)height : height;
+        RECT bounds=source->extents;
+        if (x<=INT_MAX && y<=INT_MAX &&
+            bounds.left-x>=LONG_MIN && bounds.right+x<=LONG_MAX &&
+            bounds.top-y>=LONG_MIN && bounds.bottom+y<=LONG_MAX) {
+            HRGN edge=NtGdiCreateRectRgn(0,0,0,0);
+            if (edge) {
+                if (REGION_FrameRgn(edge,region,width,height))
+                    ok=paint_region(dc,edge,brush,FALSE);
+                NtGdiDeleteObjectApp(edge);
+            }
+        }
+        GDI_ReleaseObj(region);
+    }
+    release_dc_ptr(dc);
+    return ok;
+}
+
 struct indexed_bitmap {
     struct gdi_obj_header header;
     LONG width,height;
