@@ -25,6 +25,59 @@ static BOOL owner_restored(void)
 {
     return !owner_clicks && IsWindowEnabled(owner) && GetActiveWindow()==owner && GetFocus()==child;
 }
+#define LINK_DATA ((LONG_PTR)0x0123456789abcdefULL)
+static unsigned link_count;
+static BOOL bad_callback;
+static WCHAR linked_body[]=L"More: <a href=\"execute-fixture://inert/\u00b5\">\u00b5 details</a> now";
+static HRESULT CALLBACK link_callback(HWND dialog,UINT notification,WPARAM wp,LPARAM lp,LONG_PTR data)
+{
+    static const WCHAR expected[]=L"execute-fixture://inert/\u00b5";
+    const WCHAR *url=(const WCHAR *)(ULONG_PTR)lp;
+    ++link_count;
+    if(notification!=TDN_HYPERLINK_CLICKED || wp || data!=LINK_DATA ||
+       dialog==owner || dialog==child || dialog!=GetActiveWindow() ||
+       dialog!=GetFocus() || !IsWindow(dialog) || IsWindowEnabled(owner) ||
+       !url || url==linked_body) bad_callback=TRUE;
+    if(url) for(unsigned i=0;i<sizeof(expected)/sizeof(expected[0]);i++)
+        if(url[i]!=expected[i]) { bad_callback=TRUE; break; }
+    if(link_count==1) {
+        linked_body[0]=L'!';
+        TASKDIALOGCONFIG nested={
+            .cbSize=sizeof(nested),.hwndParent=owner,.dwCommonButtons=TDCBF_OK_BUTTON,
+            .pszWindowTitle=L"Nested",.pszMainIcon=TD_WARNING_ICON,.pszContent=L"Busy",
+        };
+        int untouched=-111;
+        if(ExecuteWarningDialogFixture(&nested,&untouched)!=HRESULT_FROM_WIN32(ERROR_BUSY) ||
+           untouched!=-111) bad_callback=TRUE;
+    }
+    if(link_count==1) _cputs("link-click-callback");
+    else if(link_count==2) _cputs("link-key-callback");
+    else bad_callback=TRUE;
+    return S_OK;
+}
+static BOOL malformed_links(TASKDIALOGCONFIG config,int *button)
+{
+    static const WCHAR *const invalid[]={
+        L"More: <a href='other'>bad quotes</a>",
+        L"<a href=\"\">empty target</a>",
+        L"<a href=\"x\"> </a>",
+        L"<a href=\"a&b\">entity</a>",
+        L"<a href=\"x\" title=\"y\">attribute</a>",
+        L"<a href=\"x\">unterminated",
+        L"<a href=\"x\"><a href=\"y\">nested</a></a>",
+        L"<a href=\"a\">first</a> <a href=\"b\">second</a>",
+        L"Plain &unknown; entity",
+    };
+    config.dwFlags=TDF_ALLOW_DIALOG_CANCELLATION|TDF_ENABLE_HYPERLINKS;
+    config.pfCallback=link_callback;
+    config.lpCallbackData=LINK_DATA;
+    for(unsigned i=0;i<sizeof(invalid)/sizeof(invalid[0]);i++) {
+        config.pszContent=invalid[i];
+        if(ExecuteWarningDialogFixture(&config,button)!=E_NOTIMPL || *button!=-99 || link_count)
+            return FALSE;
+    }
+    return TRUE;
+}
 int start(void)
 {
     WNDCLASSW wc={.lpfnWndProc=proc,.lpszClassName=L"Execute Warning Diagnostic Owner"};
@@ -49,6 +102,7 @@ int start(void)
     config.dwCommonButtons=TDCBF_YES_BUTTON|TDCBF_NO_BUTTON;
     if(ExecuteWarningDialogFixture(&config,&button)!=E_NOTIMPL || button!=-99) return 25;
     config.dwCommonButtons=TDCBF_OK_BUTTON;
+    if(!malformed_links(config,&button)) return 26;
     _cputs("enter-warning-a");
     HRESULT hr=ExecuteWarningDialogFixture(&config,&button);
     if(hr==HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED) && button==-99 && owner_restored()) {
@@ -62,7 +116,18 @@ int start(void)
     button=-99;
     if(ExecuteWarningDialogFixture(&config,&button)!=S_OK) return 39;
     if(button!=IDCANCEL || !owner_restored()) return 40;
-    if(!DestroyWindow(owner)) return 41;
     _cputs("warning-close-owner-restored");
+#ifdef WITH_LINK
+    config.pszWindowTitle=L"Warning link";
+    config.dwFlags=TDF_ALLOW_DIALOG_CANCELLATION|TDF_ENABLE_HYPERLINKS;
+    config.pszContent=linked_body;
+    config.pfCallback=link_callback;
+    config.lpCallbackData=LINK_DATA;
+    button=-99;
+    if(ExecuteWarningDialogFixture(&config,&button)!=S_OK) return 43;
+    if(button!=IDOK || !owner_restored() || link_count!=2 || bad_callback || linked_body[0]!=L'!') return 44;
+    _cputs("warning-link-owner-restored");
+#endif
+    if(!DestroyWindow(owner)) return 41;
     return 42;
 }

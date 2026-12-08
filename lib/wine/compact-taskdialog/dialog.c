@@ -7,10 +7,11 @@
 #include <intrin.h>
 #include <limits.h>
 #include "warning-data.inc"
+#include "link-text.h"
 
 BOOL WINAPI ExecuteEnterOwnerModalFixture(HWND);
 int __cdecl _cputs(const char *);
-enum { WIDTH=360, HEIGHT=120, PANEL=RGB(248,248,248) };
+enum { WIDTH=360, HEIGHT=120, PANEL=RGB(248,248,248), LINK_TARGET=-1, CONTENT_X=54, CONTENT_Y=42 };
 struct dialog {
     HWND owner, hwnd;
     HFONT font;
@@ -20,8 +21,12 @@ struct dialog {
     HGDIOBJ icon_previous;
     DWORD thread;
     int button, held;
-    BOOL painted, closed, failed, cancel;
-    WCHAR title[33], body[79];
+    BOOL painted, closed, failed, cancel, keyboard_link, enter_down, tab_down, notifying;
+    WCHAR title[33], body[WARNING_BODY_MAX+1];
+    struct warning_link link;
+    RECT link_rect;
+    PFTASKDIALOGCALLBACK callback;
+    LONG_PTR callback_data;
 };
 static volatile LONG active_thread;
 static ATOM atom;
@@ -87,6 +92,14 @@ static BOOL prepare(struct dialog *d)
     BOOL fit=GetTextExtentPoint32W(d->icon_dc,d->title,count_text(d->title),&title) &&
         GetTextExtentPoint32W(d->icon_dc,d->body,count_text(d->body),&body) &&
         title.cx<=300 && body.cx<=292 && title.cy<=24 && body.cy<=24;
+    if(fit && d->link.past) {
+        SIZE before={0},through;
+        fit=(!d->link.first || GetTextExtentPoint32W(d->icon_dc,d->body,d->link.first,&before)) &&
+            GetTextExtentPoint32W(d->icon_dc,d->body,d->link.past,&through) &&
+            before.cx>=0 && through.cx>before.cx && through.cx<=body.cx;
+        if(fit) d->link_rect=(RECT){CONTENT_X+before.cx,CONTENT_Y,
+                                  CONTENT_X+through.cx,CONTENT_Y+body.cy};
+    }
     if(!SelectObject(d->icon_dc,old_font) || !fit) { _cputs("font-extents-red"); return FALSE; }
     for(UINT y=0;y<32;y++) for(UINT x=0;x<32;x++) {
         DWORD raw=le32(warning_bgra+((31-y)*32+x)*4), a=raw>>24;
@@ -114,6 +127,32 @@ static BOOL paint_rect(HDC dc,int l,int t,int r,int b,COLORREF color)
     DeleteObject(brush);
     return ok;
 }
+static BOOL paint_link(struct dialog *d,HDC dc)
+{
+    if(!d->link.past) return TRUE;
+    const RECT *r=&d->link_rect;
+    const COLORREF blue=RGB(25,78,155);
+    if(!paint_rect(dc,r->left,r->bottom-1,r->right,r->bottom,blue)) return FALSE;
+    if(!d->keyboard_link) return TRUE;
+    return paint_rect(dc,r->left-1,r->top-1,r->right+1,r->top,blue) &&
+           paint_rect(dc,r->left-1,r->top,r->left,r->bottom,blue) &&
+           paint_rect(dc,r->right,r->top,r->right+1,r->bottom,blue);
+}
+
+static void notify_link(struct dialog *d)
+{
+    if(!d->painted || !d->link.past || !d->callback || !d->hwnd || d->closed || d->failed || d->notifying)
+        return;
+    /* Owned snapshot stays alive across the synchronous guest callback. No
+     * retained caller pointer, URL action, or browser code is involved. */
+    WCHAR href[WARNING_HREF_MAX+1];
+    unsigned i=0;
+    do { href[i]=d->link.href[i]; } while(href[i++]);
+    d->notifying=TRUE;
+    d->callback(d->hwnd,TDN_HYPERLINK_CLICKED,0,(LPARAM)(ULONG_PTR)href,d->callback_data);
+    d->notifying=FALSE;
+}
+
 static BOOL paint(struct dialog *d)
 {
     PAINTSTRUCT ps;
@@ -129,7 +168,8 @@ static BOOL paint(struct dialog *d)
         (!d->cancel || paint_rect(dc,329,4,355,29,RGB(229,235,242))) &&
         BitBlt(dc,13,35,32,32,d->icon_dc,0,0,SRCCOPY) &&
         TextOutW(dc,13,11,d->title,count_text(d->title)) &&
-        TextOutW(dc,54,42,d->body,count_text(d->body)) &&
+        TextOutW(dc,CONTENT_X,CONTENT_Y,d->body,count_text(d->body)) &&
+        paint_link(d,dc) &&
         TextOutW(dc,303,90,L"OK",2) &&
         (!d->cancel || TextOutW(dc,337,7,L"X",1));
     if(old && old!=HGDI_ERROR) SelectObject(dc,old);
@@ -138,6 +178,9 @@ static BOOL paint(struct dialog *d)
 static int button_at(const struct dialog *d,LPARAM lp)
 {
     int x=(short)LOWORD(lp), y=(short)HIWORD(lp);
+    const RECT *r=&d->link_rect;
+    if(d->link.past && x>=r->left && x<r->right && y>=r->top && y<r->bottom)
+        return LINK_TARGET;
     if(x>=277 && x<352 && y>=87 && y<112) return IDOK;
     if(d->cancel && x>=329 && x<355 && y>=4 && y<29) return IDCANCEL;
     return 0;
@@ -164,11 +207,41 @@ static LRESULT CALLBACK warning_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
         if(d->painted) d->held=button_at(d,lp);
         return 0;
     case WM_LBUTTONUP: {
-        const int b=button_at(d,lp);
-        if(d->painted && b && b==d->held) { d->button=b; d->closed=TRUE; }
+        const int b=button_at(d,lp), held=d->held;
         d->held=0;
+        if(d->painted && b && b==held && !d->notifying) {
+            if(b==LINK_TARGET) notify_link(d);
+            else { d->button=b; d->closed=TRUE; }
+        }
         return 0;
     }
+    case WM_KEYDOWN:
+        if(d->painted && d->link.past && wp==VK_TAB) {
+            if(!d->tab_down) {
+                d->tab_down=TRUE;
+                d->keyboard_link=!d->keyboard_link;
+                d->enter_down=FALSE;
+                if(!InvalidateRect(hwnd,NULL,FALSE)) d->failed=TRUE;
+            }
+            return 0;
+        }
+        if(d->painted && d->keyboard_link && wp==VK_RETURN) {
+            d->enter_down=TRUE;
+            return 0;
+        }
+        break;
+    case WM_KEYUP:
+        if(wp==VK_TAB) { d->tab_down=FALSE; return 0; }
+        if(wp==VK_RETURN && d->enter_down) {
+            d->enter_down=FALSE;
+            if(d->keyboard_link) notify_link(d);
+            return 0;
+        }
+        break;
+    case WM_KILLFOCUS:
+        d->held=0;
+        d->tab_down=d->enter_down=FALSE;
+        break;
     case WM_CLOSE:
         if(d->painted && d->cancel) { d->button=IDCANCEL; d->closed=TRUE; }
         return 0;
@@ -183,18 +256,22 @@ static LRESULT CALLBACK warning_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 HRESULT WINAPI ExecuteWarningDialogFixture(const TASKDIALOGCONFIG *config,int *result)
 {
     if(!config || !result || config->cbSize!=sizeof(*config) || !config->hwndParent) return E_INVALIDARG;
-    if(config->hInstance || config->dwFlags&~TDF_ALLOW_DIALOG_CANCELLATION ||
+    BOOL links=!!(config->dwFlags&TDF_ENABLE_HYPERLINKS);
+    if(config->hInstance || config->dwFlags&~(TDF_ALLOW_DIALOG_CANCELLATION|TDF_ENABLE_HYPERLINKS) ||
+       (links && !config->pfCallback) || (!links && (config->pfCallback || config->lpCallbackData)) ||
        config->dwCommonButtons!=TDCBF_OK_BUTTON || config->pszMainIcon!=TD_WARNING_ICON ||
        config->pszMainInstruction || config->pButtons || config->cButtons ||
        (config->nDefaultButton && config->nDefaultButton!=IDOK) ||
        config->cRadioButtons || config->pRadioButtons || config->nDefaultRadioButton ||
        config->pszVerificationText || config->pszExpandedInformation || config->pszExpandedControlText ||
-       config->pszCollapsedControlText || config->pszFooterIcon || config->pszFooter || config->pfCallback ||
-       config->lpCallbackData || config->cxWidth) return E_NOTIMPL;
+       config->pszCollapsedControlText || config->pszFooterIcon || config->pszFooter || config->cxWidth) return E_NOTIMPL;
     struct dialog d;
     __stosb((BYTE *)&d,0,sizeof(d));
-    if(!copy_text(d.title,32,config->pszWindowTitle) || !copy_text(d.body,78,config->pszContent))
-        return E_NOTIMPL;
+    if(!copy_text(d.title,32,config->pszWindowTitle) ||
+       (links ? !parse_warning_link(d.body,&d.link,config->pszContent)
+              : !copy_text(d.body,WARNING_BODY_MAX,config->pszContent))) return E_NOTIMPL;
+    d.callback=config->pfCallback;
+    d.callback_data=config->lpCallbackData;
     d.owner=config->hwndParent;
     d.cancel=!!(config->dwFlags&TDF_ALLOW_DIALOG_CANCELLATION);
     d.thread=GetCurrentThreadId();
