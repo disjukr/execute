@@ -45,6 +45,13 @@ HRESULT WINAPI DwmGetCompositionTimingInfo(HWND hwnd, DWM_TIMING_INFO *info)
 HRESULT WINAPI DwmGetWindowAttribute(HWND hwnd, DWORD attr, PVOID value, DWORD size)
 {
     unsigned geometry[4];
+    if (attr == DWMWA_CLOAKED || attr == DWMWA_CLOAK) {
+        if (!value || size != sizeof(DWORD)) return E_INVALIDARG;
+        if (!GuiRequest(hwnd, GUI_DWM_GET_SETTING, GUI_DWM_CLOAK, geometry)) return E_HANDLE;
+        if (attr == DWMWA_CLOAK) return E_INVALIDARG;
+        *(DWORD *)value = geometry[0];
+        return S_OK;
+    }
     if (attr == DWMWA_TRANSITIONS_FORCEDISABLED || attr == DWMWA_NONCLIENT_RTL_LAYOUT ||
         attr == DWMWA_DISALLOW_PEEK || attr == DWMWA_EXCLUDED_FROM_PEEK) {
         if (!value || size != sizeof(BOOL)) return E_INVALIDARG;
@@ -86,6 +93,12 @@ HRESULT WINAPI DwmSetWindowAttribute(HWND hwnd, DWORD attr, LPCVOID value, DWORD
 {
     unsigned op;
     switch (attr) {
+    case DWMWA_CLOAK: op = GUI_DWM_CLOAK; break;
+    case DWMWA_CLOAKED: { /* Query-only. */
+        unsigned state[4];
+        if (!value || size != sizeof(DWORD)) return E_INVALIDARG;
+        return GuiRequest(hwnd, GUI_DWM_GET_SETTING, GUI_DWM_CLOAK, state) && state[1] ? E_INVALIDARG : E_HANDLE;
+    }
     case DWMWA_EXCLUDED_FROM_PEEK: op = GUI_DWM_EXCLUDED_FROM_PEEK; break;
     case DWMWA_DISALLOW_PEEK: op = GUI_DWM_DISALLOW_PEEK; break;
     case DWMWA_NONCLIENT_RTL_LAYOUT: op = GUI_DWM_NONCLIENT_RTL; break;
@@ -99,7 +112,7 @@ HRESULT WINAPI DwmSetWindowAttribute(HWND hwnd, DWORD attr, LPCVOID value, DWORD
     }
     if (!value || size != sizeof(DWORD)) return E_INVALIDARG;
     DWORD data = *(const DWORD *)value;
-    if (op == GUI_DWM_DARK_MODE || op == GUI_DWM_DISABLE_TRANSITIONS ||
+    if (op == GUI_DWM_CLOAK || op == GUI_DWM_DARK_MODE || op == GUI_DWM_DISABLE_TRANSITIONS ||
         op == GUI_DWM_NONCLIENT_RTL || op == GUI_DWM_DISALLOW_PEEK || op == GUI_DWM_EXCLUDED_FROM_PEEK) {
         data = !!data; /* BOOL accepts any nonzero value. */
     } else if (op == GUI_DWM_CORNER_PREFERENCE) {

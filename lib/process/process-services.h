@@ -105,7 +105,8 @@ enum window_service {
     GUI_QUERY_THREAD_INFO = 79,
     GUI_SHELL_RESTRICTED = 80,
     GUI_CHANGE_FOCUS = 82,
-    GUI_IS_CHILD_WINDOW = 83
+    GUI_IS_CHILD_WINDOW = 83,
+    GUI_DWM_CLOAK = 84
 };
 enum focus_action {
     FOCUS_COMMIT = 0,

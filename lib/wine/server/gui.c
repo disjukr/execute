@@ -757,6 +757,34 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         result[2]=w->window_rect.right; result[3]=w->window_rect.bottom;
         return 1;
     }
+    if (op==GUI_DWM_GET_SETTING && arg==GUI_DWM_CLOAK) {
+        if (!current || !w || !w->thread || w->desktop!=display_desktop || w->in_destroy) return 0;
+        bool inherited=false, cloaked=false;
+        result[1]=!(w->shared->info.style.ws & WS_CHILD);
+        while (w->shared->info.style.ws & WS_CHILD) {
+            inherited=true;
+            w=w->parent;
+            if (!w || !w->thread) break;
+        }
+        /* Owned popups share their owner's presentation cloak, without
+         * becoming WS_CHILD. Bound traversal in case the owner graph cycles. */
+        for (unsigned depth=0; w && w->thread && !w->in_destroy && depth<128; depth++) {
+            if (w->dwm_cloaked) { cloaked=true; break; }
+            struct window *owner=get_user_object(w->owner,NTUSER_OBJ_WINDOW);
+            if (!owner || !owner->thread || owner->thread->process!=w->thread->process ||
+                owner->desktop!=display_desktop) break;
+            w=owner;
+        }
+        result[0]=cloaked ? (inherited ? 5 : 1) : 0; /* DWM_CLOAKED_APP | DWM_CLOAKED_INHERITED */
+        return 1;
+    }
+    if (op==GUI_DWM_CLOAK) {
+        if (!current || !w || !w->thread || w->thread->process!=current->process ||
+            w->desktop!=display_desktop || w->in_destroy || (w->shared->info.style.ws & WS_CHILD)) return 0;
+        result[0]=w->dwm_cloaked!=(arg!=0);
+        w->dwm_cloaked=arg!=0;
+        return 1;
+    }
     if (op==GUI_DWM_GET_SETTING) {
         if (!current || !w || !w->thread || w->desktop!=display_desktop ||
             (w->shared->info.style.ws & WS_CHILD)) return 0;

@@ -14,7 +14,7 @@ static HRESULT set(HWND hwnd, DWORD attribute, DWORD value)
 
 #ifdef DWM_BROWSER
 __declspec(dllimport) int __cdecl _cputs(const char *);
-static HWND captionless, hidden;
+static HWND captionless, hidden, target;
 static void report_words(char tag, const DWORD *values, int count);
 
 static void report_frame(HWND hwnd, char tag)
@@ -67,7 +67,7 @@ static void report_words(char tag, const DWORD *values, int count)
 static LRESULT CALLBACK frame_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
 {
     static unsigned stage;
-    if (message == WM_LBUTTONUP) {
+    if (message == WM_LBUTTONUP && hwnd==target) {
         if (++stage == 1) {
             if (extend(hwnd, -1, 0, 0, 0) != S_OK) ExitProcess(14);
             return 0;
@@ -81,6 +81,20 @@ static LRESULT CALLBACK frame_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp
     }
     if (message == WM_KEYDOWN) {
         switch (wp) {
+        case 'K':
+        case 'M': {
+            DWORD flags=0xffffffff;
+            if (set(target, DWMWA_CLOAK, wp=='K' ? 2 : FALSE) != S_OK ||
+                DwmGetWindowAttribute(target, DWMWA_CLOAKED, &flags, sizeof(flags)) != S_OK ||
+                flags != (wp=='K' ? DWM_CLOAKED_APP : 0)) ExitProcess(32);
+            report_words('k', &flags, 1);
+            return 0;
+        }
+        case 'X': {
+            const DWORD received=1;
+            if (hwnd==target) report_words('x', &received, 1);
+            return 0;
+        }
         case 'Q':
             report_timing();
             return 0;
@@ -143,7 +157,7 @@ void start(void)
     HWND control = CreateWindowExW(0, cls.lpszClassName, L"Control window",
                                    WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                                    360, 40, 240, 160, NULL, NULL, NULL, NULL);
-    HWND target = CreateWindowExW(0, cls.lpszClassName, L"Styled window",
+    target = CreateWindowExW(0, cls.lpszClassName, L"Styled window",
                                   WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                                   20, 40, 240, 160, NULL, NULL, NULL, NULL);
     captionless = CreateWindowExW(0, cls.lpszClassName, L"Captionless popup",
@@ -268,6 +282,18 @@ void start(void)
         DwmGetWindowAttribute(live, DWMWA_EXCLUDED_FROM_PEEK, &setting, sizeof(setting)) != E_INVALIDARG ||
         setting != 0x12345678 ||
         set(live, DWMWA_EXCLUDED_FROM_PEEK, FALSE) != S_OK) ExitProcess(19);
+    setting = 0x12345678;
+    if (DwmGetWindowAttribute(live, DWMWA_CLOAK, &setting, sizeof(setting)) != E_INVALIDARG ||
+        DwmGetWindowAttribute(invalid, DWMWA_CLOAKED, &setting, 2) != E_INVALIDARG ||
+        DwmGetWindowAttribute(invalid, DWMWA_CLOAKED, &setting, sizeof(setting)) != E_HANDLE ||
+        DwmSetWindowAttribute(live, DWMWA_CLOAK, &arg, 2) != E_INVALIDARG ||
+        set(live, DWMWA_CLOAKED, TRUE) != E_INVALIDARG ||
+        set(invalid, DWMWA_CLOAK, TRUE) != E_HANDLE || setting != 0x12345678 ||
+        DwmGetWindowAttribute(live, DWMWA_CLOAKED, &setting, sizeof(setting)) != S_OK || setting ||
+        set(live, DWMWA_CLOAK, 2) != S_OK ||
+        DwmGetWindowAttribute(live, DWMWA_CLOAKED, &setting, sizeof(setting)) != S_OK || setting != DWM_CLOAKED_APP ||
+        set(live, DWMWA_CLOAK, FALSE) != S_OK ||
+        DwmGetWindowAttribute(live, DWMWA_CLOAKED, &setting, sizeof(setting)) != S_OK || setting) ExitProcess(22);
     DWM_TIMING_INFO timing;
     timing.cbSize = sizeof(timing);
     timing.cFrame = 0x12345678;

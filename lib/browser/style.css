@@ -633,6 +633,13 @@
 .execute-window:not([data-active]) .execute-caption {
   color: var(--dwm-text, #69737d);
 }
+/* Cloaking affects presentation, not the guest's HWND visibility or the
+ * underlying raster that can still serve as a composition source. */
+.execute-window[data-dwm-cloaked] {
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
 /* An opted-in guest follows the user's color preference for its non-client
  * chrome only. Explicit guest COLORREFs retain precedence. */
 @media (prefers-color-scheme: dark) {

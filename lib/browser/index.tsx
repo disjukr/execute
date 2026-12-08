@@ -99,6 +99,8 @@ type DesktopWindow = SurfaceOpen & {
   app: string;
   guestHidden: () => boolean;
   setGuestHidden: (value: boolean) => void;
+  dwmCloaked: () => boolean;
+  setDwmCloaked: (value: boolean) => void;
   taskbarMotion?: Animation;
   snapPreview?: HTMLElement;
   captionURL?: string;
@@ -177,7 +179,7 @@ function hasTaskbarEntry(w: DesktopWindow) {
     WS_EX_TOOLWINDOW = 0x80,
     WS_EX_APPWINDOW = 0x40000,
     WS_EX_NOACTIVATE = 0x08000000;
-  if (w.guestHidden() || w.owner === 0xfffffffd || w.style & WS_CHILD)
+  if (w.guestHidden() || w.dwmCloaked() || w.owner === 0xfffffffd || w.style & WS_CHILD)
     return false;
   return (
     !!(w.exStyle & WS_EX_APPWINDOW) ||
@@ -271,7 +273,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
   function peek(w?: DesktopWindow) {
     // A thumbnail remains selectable even when its window disallows the
     // separate full-size taskbar peek. Moving to it dismisses previous peek.
-    if (w?.element.hasAttribute("data-dwm-no-peek")) w = undefined;
+    if (w && (w.dwmCloaked() || w.element.hasAttribute("data-dwm-no-peek"))) w = undefined;
     peeked?.element.removeAttribute("data-peek");
     peeked = w;
     area.toggleAttribute("data-peeking", !!w);
@@ -491,7 +493,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
   }
   let focused: DesktopWindow | null = null;
   function focusWindow(w: DesktopWindow | null) {
-    if (w === focused) return;
+    if (w?.dwmCloaked() || w === focused) return;
     if (focused) {
       focused.snapPreview?.remove();
       focused.snapPreview = undefined;
@@ -550,7 +552,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
   });
   onCleanup(() => focusListeners.abort());
   function activate(w: DesktopWindow) {
-    if (!w.element.isConnected || w.guestHidden()) return;
+    if (!w.element.isConnected || w.guestHidden() || w.dwmCloaked()) return;
     if (w.element.hidden || w.taskbarMotion?.id === "minimize")
       moveWindowToTaskbar(w, false);
     w.element.focus({ preventScroll: true });
@@ -675,6 +677,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
         const [guestHidden, setGuestHidden] = createSignal(
           !(e.style & 0x10000000),
         );
+        const [dwmCloaked, setDwmCloaked] = createSignal(e.element.hasAttribute("data-dwm-cloaked"));
         const w: DesktopWindow = {
           ...e,
           group,
@@ -682,6 +685,8 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
           app: programByPid.get(e.pid)!,
           guestHidden,
           setGuestHidden,
+          dwmCloaked,
+          setDwmCloaked,
         };
         setWindows((list) => [...list, w]);
         if (e.icon) {
@@ -800,6 +805,11 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       }
       if (e.kind === "dwmPeekPolicy" && e.disabled && win && peeked === win) {
         peek();
+      }
+      if (e.kind === "dwmCloak" && win) {
+        win.setDwmCloaked(e.cloaked);
+        if (e.cloaked && peeked === win) peek();
+        if (e.cloaked && focused === win) focusWindow(null);
       }
       if (e.kind === "surfaceShown" && win) {
         win.setGuestHidden(false);
