@@ -15,9 +15,9 @@ unsigned GuiRequest(HWND,unsigned,unsigned,const void *);
 enum legacy_cmd { LEGACY_OPEN=1, LEGACY_CLEAR, LEGACY_DRAW, LEGACY_PRESENT, LEGACY_STATUS, LEGACY_CLOSE };
 struct legacy_request { UINT command,resource,width,height,color,bytes; UINT64 address; };
 _Static_assert(sizeof(struct legacy_request)==32 && offsetof(struct legacy_request,address)==24,"private gfx v3");
-static UINT legacy_send(struct legacy_request request)
+static UINT legacy_send(HWND hwnd,struct legacy_request request)
 {
-    return GuiRequest(NULL,0xffff0101u,3,&request);
+    return GuiRequest(hwnd,0xffff0101u,3,&request);
 }
 static HRESULT legacy_status(UINT status)
 {
@@ -41,6 +41,7 @@ struct fixture_device {
     IDirect3D9 *parent;
     LONG refs;
     UINT target;
+    HWND hwnd;
     BOOL scene,fvf,cull_none,initialized;
 };
 static const IDirect3D9Vtbl factory_vtbl;
@@ -86,7 +87,7 @@ static ULONG WINAPI device_Release(IDirect3DDevice9 *iface)
     struct fixture_device *device=device_impl(iface);
     const ULONG refs=InterlockedDecrement(&device->refs);
     if (!refs) {
-        legacy_send((struct legacy_request){.command=LEGACY_CLOSE,.resource=device->target});
+        legacy_send(device->hwnd,(struct legacy_request){.command=LEGACY_CLOSE,.resource=device->target});
         IDirect3D9_Release(device->parent);
         HeapFree(GetProcessHeap(),0,device);
     }
@@ -125,7 +126,7 @@ static HRESULT WINAPI factory_CreateDevice(IDirect3D9 *iface,UINT adapter,D3DDEV
         return D3DERR_NOTAVAILABLE;
     struct fixture_device *device=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*device));
     if (!device) return E_OUTOFMEMORY;
-    const UINT target=legacy_send((struct legacy_request){.command=LEGACY_OPEN,
+    const UINT target=legacy_send(focus,(struct legacy_request){.command=LEGACY_OPEN,
         .width=p.BackBufferWidth,.height=p.BackBufferHeight});
     if (!target || target>0x7fffffffu) {
         HeapFree(GetProcessHeap(),0,device);
@@ -135,13 +136,15 @@ static HRESULT WINAPI factory_CreateDevice(IDirect3D9 *iface,UINT adapter,D3DDEV
     device->parent=iface;
     device->refs=1;
     device->target=target;
+    device->hwnd=focus;
     IDirect3D9_AddRef(iface);
     *out=&device->iface;
     return D3D_OK;
 }
 static HRESULT WINAPI device_TestCooperativeLevel(IDirect3DDevice9 *iface)
 {
-    return legacy_status(legacy_send((struct legacy_request){.command=LEGACY_STATUS,.resource=device_impl(iface)->target}));
+    const struct fixture_device *device=device_impl(iface);
+    return legacy_status(legacy_send(device->hwnd,(struct legacy_request){.command=LEGACY_STATUS,.resource=device->target}));
 }
 static HRESULT WINAPI device_BeginScene(IDirect3DDevice9 *iface)
 {
@@ -178,7 +181,7 @@ static HRESULT WINAPI device_Clear(IDirect3DDevice9 *iface,DWORD count,const D3D
 {
     if (count || rects || flags!=D3DCLEAR_TARGET) return D3DERR_INVALIDCALL;
     struct fixture_device *device=device_impl(iface);
-    const HRESULT hr=legacy_status(legacy_send((struct legacy_request){.command=LEGACY_CLEAR,.resource=device->target,
+    const HRESULT hr=legacy_status(legacy_send(device->hwnd,(struct legacy_request){.command=LEGACY_CLEAR,.resource=device->target,
         .color=color}));
     if (SUCCEEDED(hr)) device->initialized=TRUE;
     return hr;
@@ -189,7 +192,7 @@ static HRESULT WINAPI device_DrawPrimitiveUP(IDirect3DDevice9 *iface,D3DPRIMITIV
     struct fixture_device *device=device_impl(iface);
     if (!device->scene || !device->fvf || !device->cull_none || !device->initialized ||
         kind!=D3DPT_TRIANGLELIST || count!=1 || stride!=20 || !vertices) return D3DERR_INVALIDCALL;
-    return legacy_status(legacy_send((struct legacy_request){.command=LEGACY_DRAW,.resource=device->target,
+    return legacy_status(legacy_send(device->hwnd,(struct legacy_request){.command=LEGACY_DRAW,.resource=device->target,
         .bytes=60,.address=(UINT64)(UINT_PTR)vertices}));
 }
 static HRESULT WINAPI device_Present(IDirect3DDevice9 *iface,const RECT *src,const RECT *dst,HWND override,
@@ -197,7 +200,7 @@ static HRESULT WINAPI device_Present(IDirect3DDevice9 *iface,const RECT *src,con
 {
     struct fixture_device *device=device_impl(iface);
     if (device->scene || src || dst || override || dirty || !device->initialized) return D3DERR_INVALIDCALL;
-    const HRESULT hr=legacy_status(legacy_send((struct legacy_request){.command=LEGACY_PRESENT,.resource=device->target}));
+    const HRESULT hr=legacy_status(legacy_send(device->hwnd,(struct legacy_request){.command=LEGACY_PRESENT,.resource=device->target}));
     if (SUCCEEDED(hr)) device->initialized=FALSE; /* private DISCARD: caller must clear before next draw */
     return hr;
 }
