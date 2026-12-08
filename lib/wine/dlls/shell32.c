@@ -412,7 +412,7 @@ done:
 }
 
 #ifdef _WIN64
-static BOOL shell_file_info_attributes(LPCWSTR, SHFILEINFOW *, UINT);
+static BOOL shell_file_info_metadata(LPCWSTR, SHFILEINFOW *, UINT);
 #endif
 
 DWORD_PTR WINAPI SHGetFileInfoW(LPCWSTR path, DWORD attributes, SHFILEINFOW *info, UINT size, UINT flags)
@@ -425,9 +425,10 @@ DWORD_PTR WINAPI SHGetFileInfoW(LPCWSTR path, DWORD attributes, SHFILEINFOW *inf
         return 0;
     }
 #ifdef _WIN64
-    const UINT attributes_flags=SHGFI_ATTRIBUTES | SHGFI_ATTR_SPECIFIED | SHGFI_PIDL;
-    if ((flags & SHGFI_ATTRIBUTES) && !(flags & ~attributes_flags))
-        return shell_file_info_attributes(path,info,flags);
+    const UINT metadata_fields=SHGFI_ATTRIBUTES | SHGFI_DISPLAYNAME;
+    if ((flags & metadata_fields) && !(flags & ~(metadata_fields | SHGFI_ATTR_SPECIFIED | SHGFI_PIDL)) &&
+        (!(flags & SHGFI_ATTR_SPECIFIED) || (flags & SHGFI_ATTRIBUTES)))
+        return shell_file_info_metadata(path,info,flags);
 #endif
     if (flags != SHGFI_ICONLOCATION && flags != (SHGFI_ICONLOCATION | SHGFI_PIDL)) {
         SetLastError(ERROR_NOT_SUPPORTED);
@@ -545,7 +546,7 @@ DWORD WINAPI SHRestricted(RESTRICTIONS restriction)
 #include "shell-known-folders.h"
 #include "shell-execute.h"
 #include "shell-items.h"
-#include "shell-fileinfo-attributes.h"
+#include "shell-fileinfo-metadata.h"
 #include "shell-pidl-equal.h"
 #include "shell-fs-folder.h"
 #include "shell-desktop-folder.h"

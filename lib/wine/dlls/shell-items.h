@@ -338,6 +338,16 @@ static HRESULT WINAPI shell_item_parent(IShellItem *item, IShellItem **output)
     return shell_item_make(parent,TRUE,&shell_ishellitem,(void **)output);
 }
 
+/* Shared normal-display spelling for the physical path model. This
+ * intentionally does not infer localized names or registry class policy. */
+static LPCWSTR shell_item_leaf_name(LPCWSTR path)
+{
+    LPCWSTR name=path;
+    if (shell_path_length(path)>3)
+        for (LPCWSTR p=path; *p; ++p) if (*p==L'\\') name=p+1;
+    return name;
+}
+
 static HRESULT WINAPI shell_item_display(IShellItem *item, SIGDN display, PWSTR *output)
 {
     if (!output) return E_POINTER;
@@ -351,8 +361,7 @@ static HRESULT WINAPI shell_item_display(IShellItem *item, SIGDN display, PWSTR 
         case SIGDN_PARENTRELATIVEFORADDRESSBAR:
         case SIGDN_PARENTRELATIVE:
         case SIGDN_PARENTRELATIVEFORUI:
-            if (len>3)
-                for (LPCWSTR p=name; *p; ++p) if (*p==L'\\') name=p+1;
+            name=shell_item_leaf_name(name);
             len=shell_path_length(name);
             break;
         case SIGDN_FILESYSPATH:
