@@ -33,6 +33,8 @@ static HWND opacity_upper_hwnd;
 static IDCompositionTarget *opacity_target;
 static IDCompositionVisual2 *opacity_root,*opacity_branch,*opacity_upper_visual;
 static BOOL sampling_pattern;
+static IDCompositionRectangleClip *rounded_clip;
+static void prepare_rounded_clip();
 static IDCompositionEffectGroup *opacity_effect;
 static void prepare_opacity();
 
@@ -276,18 +278,41 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             _cputs("clip-staged\n");
             return 0;
         case 'T':
+            if (opacity_target) {
+                prepare_rounded_clip();
+                require(SUCCEEDED(device->Commit()),191);
+                _cputs("rounded-clip-committed\n");
+                return 0;
+            }
             require(SUCCEEDED(device->Commit()),95);
             _cputs("clip-committed\n");
             return 0;
         case 'U':
+            if (opacity_target) {
+                require(SUCCEEDED(rounded_clip->SetTopLeftRadiusX(0.0f)),192);
+                _cputs("rounded-corner-staged\n");
+                return 0;
+            }
             require(SUCCEEDED(clip_object->SetRight(4)),96);
             _cputs("clip-object-staged\n");
             return 0;
         case 'W':
+            if (opacity_target) {
+                require(SUCCEEDED(device->Commit()),193);
+                _cputs("rounded-corner-squared\n");
+                return 0;
+            }
             require(SUCCEEDED(device->Commit()),97);
             _cputs("clip-object-committed\n");
             return 0;
         case 'X': {
+            if (opacity_target) {
+                const D2D_MATRIX_3X2_F rotate={0,1,-1,0,32,-5};
+                require(SUCCEEDED(rounded_clip->SetTopLeftRadiusX(6.0f)) &&
+                    SUCCEEDED(opacity_upper_visual->SetTransform(rotate)) && SUCCEEDED(device->Commit()),194);
+                _cputs("rounded-clip-rotated\n");
+                return 0;
+            }
             const D2D_RECT_F rect={2,1,14,6};
             const union {UINT32 bits;float value;} nan={0x7fc00000};
             const D2D_RECT_F invalid={nan.value,0,19,10};
@@ -299,6 +324,12 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             return 0;
         }
         case 'Y':
+            if (opacity_target) {
+                require(SUCCEEDED(rounded_clip->SetBottomRightRadiusX(21.0f)) &&
+                    device->Commit()==E_NOTIMPL && SUCCEEDED(rounded_clip->SetBottomRightRadiusX(6.0f)),195);
+                _cputs("overlapping-radius-rejected\n");
+                return 0;
+            }
             require(SUCCEEDED(clip_branch->SetClip(static_cast<IDCompositionClip *>(nullptr))) &&
                 SUCCEEDED(device->Commit()),100);
             _cputs("clip-removed\n");
@@ -366,7 +397,7 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             return 0;
         case 'Q':
             require(opacity_target->Release()==0 && opacity_root->Release()==0 && opacity_branch->Release()==0 &&
-                opacity_upper_visual->Release()==0,177);
+                opacity_upper_visual->Release()==0 && rounded_clip->Release()==0,177);
             DestroyWindow(opacity_upper_hwnd);
             lower->Release();
             upper->Release();
@@ -693,6 +724,28 @@ static void prepare_opacity()
     }
     require(SUCCEEDED(opacity_root->AddVisual(opacity_branch,TRUE,nullptr)) &&
         SUCCEEDED(opacity_target->SetRoot(opacity_root)),184);
+}
+
+static void prepare_rounded_clip()
+{
+    sampling_pattern=FALSE;
+    InvalidateRect(opacity_upper_hwnd,nullptr,FALSE);
+    require(SUCCEEDED(device->CreateRectangleClip(&rounded_clip)) &&
+        SUCCEEDED(rounded_clip->SetLeft(0.0f)) && SUCCEEDED(rounded_clip->SetTop(0.0f)) &&
+        SUCCEEDED(rounded_clip->SetRight(20.0f)) && SUCCEEDED(rounded_clip->SetBottom(14.0f)),196);
+    const union {UINT32 bits;float value;} nan={0x7fc00000};
+    require(SUCCEEDED(rounded_clip->SetTopLeftRadiusX(6.0f)) &&
+        SUCCEEDED(rounded_clip->SetTopLeftRadiusY(5.0f)) &&
+        SUCCEEDED(rounded_clip->SetTopRightRadiusX(2.0f)) &&
+        SUCCEEDED(rounded_clip->SetTopRightRadiusY(6.0f)) &&
+        SUCCEEDED(rounded_clip->SetBottomLeftRadiusX(5.0f)) &&
+        SUCCEEDED(rounded_clip->SetBottomLeftRadiusY(2.0f)) &&
+        SUCCEEDED(rounded_clip->SetBottomRightRadiusX(6.0f)) &&
+        SUCCEEDED(rounded_clip->SetBottomRightRadiusY(4.0f)) &&
+        rounded_clip->SetBottomRightRadiusY(nan.value)==E_INVALIDARG,197);
+    require(SUCCEEDED(opacity_upper_visual->SetTransform(static_cast<IDCompositionTransform *>(nullptr))) &&
+        SUCCEEDED(opacity_upper_visual->SetOffsetX(8.0f)) &&
+        SUCCEEDED(opacity_upper_visual->SetClip(rounded_clip)),198);
 }
 
 extern "C" void start(void)

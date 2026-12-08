@@ -84,6 +84,7 @@ struct rectangle_clip {
     ULONG refs;
     device *dev;
     struct clip_rect bounds;
+    float radii[4][2]; /* TL, TR, BR, BL; independent x and y radii */
 };
 /* Groups are immutable ordered lists of older same-device transforms. */
 struct transform {
@@ -410,7 +411,8 @@ static HRESULT WINAPI create_rectangle_clip(device_iface *iface, rectangle_clip 
     *out=NULL;
     rectangle_clip *clip=allocate(sizeof(*clip));
     if (!clip) return E_OUTOFMEMORY;
-    *clip=(rectangle_clip){rectangle_clip_vt,1,iface->owner,{-CLIP_LIMIT,-CLIP_LIMIT,CLIP_LIMIT,CLIP_LIMIT}};
+    *clip=(rectangle_clip){.vt=rectangle_clip_vt,.refs=1,.dev=iface->owner,
+                           .bounds={-CLIP_LIMIT,-CLIP_LIMIT,CLIP_LIMIT,CLIP_LIMIT}};
     retain(clip->dev);
     *out=clip;
     return S_OK;
@@ -425,6 +427,40 @@ static HRESULT WINAPI clip_left(rectangle_clip *clip, float value) { return set_
 static HRESULT WINAPI clip_top(rectangle_clip *clip, float value) { return set_clip_edge(&clip->bounds.top,value); }
 static HRESULT WINAPI clip_right(rectangle_clip *clip, float value) { return set_clip_edge(&clip->bounds.right,value); }
 static HRESULT WINAPI clip_bottom(rectangle_clip *clip, float value) { return set_clip_edge(&clip->bounds.bottom,value); }
+static HRESULT set_clip_radius(rectangle_clip *clip, unsigned corner, unsigned axis, float value)
+{
+    if (!finite_float(value)) return E_INVALIDARG;
+    if (value<0) return E_NOTIMPL; /* No verified negative-radius geometry. */
+    clip->radii[corner][axis]=clamp_clip(value);
+    return S_OK;
+}
+#define RADIUS(name,corner,axis) \
+    static HRESULT WINAPI clip_##name(rectangle_clip *clip, float v) { return set_clip_radius(clip,corner,axis,v); }
+RADIUS(tlx,0,0) RADIUS(tly,0,1)
+RADIUS(trx,1,0) RADIUS(try,1,1)
+RADIUS(brx,2,0) RADIUS(bry,2,1)
+RADIUS(blx,3,0) RADIUS(bly,3,1)
+#undef RADIUS
+static BOOL has_rounded_corners(const rectangle_clip *clip)
+{
+    if (!clip) return FALSE;
+    for (unsigned i=0;i<4;++i) if (clip->radii[i][0]>0 && clip->radii[i][1]>0) return TRUE;
+    return FALSE;
+}
+static BOOL nonoverlapping_corners(const rectangle_clip *clip)
+{
+    const double width=(double)clip->bounds.right-clip->bounds.left;
+    const double height=(double)clip->bounds.bottom-clip->bounds.top;
+    if (width<=0 || height<=0) return TRUE; /* Existing empty-clip semantics. */
+    double rx[4],ry[4];
+    for (unsigned i=0;i<4;++i) {
+        BOOL active=clip->radii[i][0]>0 && clip->radii[i][1]>0;
+        rx[i]=active ? clip->radii[i][0] : 0;
+        ry[i]=active ? clip->radii[i][1] : 0;
+    }
+    return rx[0]+rx[1]<=width && rx[3]+rx[2]<=width &&
+           ry[0]+ry[3]<=height && ry[1]+ry[2]<=height;
+}
 static HRESULT WINAPI visual_clip_object(visual *v, rectangle_clip *clip)
 {
     if (clip && (clip->vt!=rectangle_clip_vt || clip->dev!=v->dev)) return E_INVALIDARG;
@@ -728,6 +764,10 @@ static HRESULT WINAPI commit(device_iface *iface)
         if (++count>DCOMP_MAX_RECORDS) return E_OUTOFMEMORY;
         for (visual *v=t->root;v;v=next_visual(v)) {
             if (v->transform && !evaluate_transform(v->transform,generation)) return E_INVALIDARG;
+            if (has_rounded_corners(v->clip)) {
+                if (!nonoverlapping_corners(v->clip)) return E_NOTIMPL;
+                if ((count+=4)>DCOMP_MAX_RECORDS) return E_OUTOFMEMORY;
+            }
             if ((has_linear_transform(v) && (count+=4)>DCOMP_MAX_RECORDS) ||
                 (!has_linear_transform(v) && has_translation(v) && (count+=2)>DCOMP_MAX_RECORDS) ||
                 ((v->clip || v->static_clip) && (count+=3)>DCOMP_MAX_RECORDS) ||
@@ -759,8 +799,12 @@ static HRESULT WINAPI commit(device_iface *iface)
             }
             if (v->clip || v->static_clip) {
                 const struct clip_rect *bounds=v->clip ? &v->clip->bounds : &v->clip_bounds;
-                layers[index++]=(struct layer){0,bounds->left,bounds->top,DCOMP_BEGIN_CLIP};
+                const BOOL rounded=has_rounded_corners(v->clip);
+                layers[index++]=(struct layer){0,bounds->left,bounds->top,rounded ? DCOMP_BEGIN_ROUNDED_CLIP : DCOMP_BEGIN_CLIP};
                 layers[index++]=(struct layer){0,bounds->right,bounds->bottom,DCOMP_CLIP_BOUNDS};
+                if (rounded) for (unsigned corner=0;corner<4;++corner)
+                    layers[index++]=(struct layer){0,v->clip->radii[corner][0],v->clip->radii[corner][1],
+                                                  DCOMP_CLIP_RADIUS_TL+corner};
             }
             if (v->interpolation!=UINT_MAX)
                 layers[index++]=(struct layer){0,v->interpolation,0,DCOMP_BEGIN_INTERPOLATION};
@@ -913,12 +957,11 @@ static const void *const rectangle_clip_vt[] = {
     clip_query,clip_addref,clip_release,
     not_implemented,clip_left,not_implemented,clip_top,
     not_implemented,clip_right,not_implemented,clip_bottom,
-    /* The remaining eight radius properties accept animation and float
-     * overloads. Rounded clips and animated edges are not implemented. */
-    not_implemented,not_implemented,not_implemented,not_implemented,
-    not_implemented,not_implemented,not_implemented,not_implemented,
-    not_implemented,not_implemented,not_implemented,not_implemented,
-    not_implemented,not_implemented,not_implemented,not_implemented
+    /* Animated overloads are separate; Win32 enumerates bottom-left first. */
+    not_implemented,clip_tlx,not_implemented,clip_tly,
+    not_implemented,clip_trx,not_implemented,clip_try,
+    not_implemented,clip_blx,not_implemented,clip_bly,
+    not_implemented,clip_brx,not_implemented,clip_bry
 };
 static const void *const effect_group_vt[] = {
     effect_group_query,effect_group_addref,effect_group_release,
