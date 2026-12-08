@@ -123,6 +123,7 @@ enum {
     GUEST_WINDOW_CAPTION_MAX = 32767,
     GUEST_GUI_THREAD_INFO_WORDS = 11,
     GUEST_KEYBOARD_SNAPSHOT = 257,
+    GUEST_ASYNC_KEYBOARD_BASE = 4096,
     GUEST_WINDOW_SIBLING_LIMIT = 32745
 };
 /* A fixed 96-DPI guest frame, not the browser's CSS decorations. */

@@ -39,3 +39,5 @@ wine_stub NtUserGetKeyState, WINE_GET_KEY_STATE_SERVICE
 wine_stub NtUserSetFocus, WINE_SET_FOCUS_SERVICE
 wine_stub NtUserBuildHwndList, WINE_BUILD_HWND_LIST_SERVICE
 wine_stub NtUserQueryWindow, WINE_QUERY_WINDOW_SERVICE
+wine_stub NtUserGetAsyncKeyState, WINE_GET_ASYNC_KEY_STATE_SERVICE
+wine_stub NtUserGetCursorPos, WINE_GET_CURSOR_POS_SERVICE

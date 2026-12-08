@@ -953,7 +953,12 @@ EXPORT("pointerInput") int pointer_input(unsigned tid,unsigned hwnd,int x,int y,
     struct send_hardware_message_reply reply;
     clear_error();
     req_send_hardware_message(&req,&reply);
-    return !get_error();
+    if (get_error()) return 0;
+    /* The browser sends canvas/client coordinates for message dispatch.
+     * A desktop-position query instead uses the accepted surface origin. */
+    result[0]=(unsigned)x+(unsigned)w->window_rect.left+(unsigned)w->frame_left;
+    result[1]=(unsigned)y+(unsigned)w->window_rect.top+(unsigned)w->frame_top;
+    return 1;
 }
 /* Physical keys held on the browser's guest input surface, not host OS
  * keystate. Track extended modifier variants separately so focus hand-off
@@ -1068,6 +1073,24 @@ EXPORT("queryQueueKey") unsigned query_queue_key(unsigned tid,unsigned key)
     if (!input || key>=256) return 0;
     sync_input_keystate(input);
     return input->shared->keystate[key]&0x81;
+}
+
+EXPORT("queryAsyncKey") unsigned query_async_key(unsigned tid,unsigned key)
+{
+    struct object *thread=get_ptid_entry(tid);
+    if (!thread || thread->ops!=&thread_ops || key>=256) return 0;
+    current=(struct thread *)thread;
+    struct desktop *desktop=get_thread_desktop(current,0);
+    if (!desktop) return 0;
+    unsigned state=desktop->shared->keystate[key];
+    release_object(desktop);
+    if (!(state&0x40)) return state;
+    /* The pinned Wine handler consumes the last-pressed edge exactly once. */
+    struct get_key_state_request req={.async=1,.key=key};
+    struct get_key_state_reply reply={0};
+    clear_error();
+    req_get_key_state(&req,&reply);
+    return get_error() ? 0 : reply.state;
 }
 
 EXPORT("inputKeyState") const void *input_key_state(unsigned tid)
