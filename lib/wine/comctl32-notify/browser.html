@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><title>Guest Common Controls notifications</title>
+<main id="display" class="execute-workarea"></main><output id="status">Running</output>
+<script type="module">
+import {runProcessGroup} from "/process-group.js";
+
+const status=document.querySelector("#status");
+const bytes=async path=>new Uint8Array(await (await fetch(path)).arrayBuffer());
+try {
+  const baseURL=new URL("/assets/",location.href),exe="C:\\Fixtures\\comctl-notify.exe";
+  const [module,binary,comctl]=await Promise.all([
+    WebAssembly.compileStreaming(fetch(new URL("process.wasm",baseURL))),
+    bytes("/fixture/probe.exe"),bytes("/fixture/comctl32.dll"),
+  ]);
+  const touched=[],files={[exe]:binary,"comctl32.dll":comctl};
+  for (const name of ["kernelbase.dll","user32.dll","gdi32.dll"])
+    files[name]=await bytes("/assets/"+name);
+  const exit=await runProcessGroup(module,files,exe,()=>{},{
+    baseURL,display:document.querySelector("#display"),
+    statFile(path) { touched.push(["stat",path]); },
+    readFile(path) { touched.push(["read",path]); },
+  });
+  status.textContent=JSON.stringify({exit,touched});
+} catch (ex) { status.textContent=JSON.stringify({error:String(ex)}); }
+</script>
