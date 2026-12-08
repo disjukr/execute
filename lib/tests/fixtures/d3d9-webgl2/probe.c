@@ -96,6 +96,81 @@ static void wide_probe(IDirect3DDevice9 *dev,HWND hwnd,HWND sibling,D3DPRESENT_P
     require(IDirect3DDevice9_Release(dev)==0,284);
     ExitProcess(42);
 }
+static void strip_probe(IDirect3DDevice9 *dev,HWND hwnd,HWND sibling,D3DPRESENT_PARAMETERS pp,WCHAR mode)
+{
+    const DWORD fvf=D3DFVF_XYZRHW|D3DFVF_DIFFUSE;
+    const BOOL wide=mode=='S', enabled=mode!='t';
+    const UINT index_width=wide ? 4 : 2, sentinel=wide ? 0xffffffffu : 0xffffu;
+    struct legacy_request { UINT command,resource,width,height,color,bytes; UINT64 address; };
+    struct draw_fields { UINT offset; INT base; UINT min,count,start,primitives; };
+    IDirect3DIndexBuffer9 *indices=NULL,*bound=NULL;
+    IDirect3DVertexBuffer9 *vertices=NULL,*bound_vertices=NULL;
+    require(IDirect3DDevice9_CreateIndexBuffer(dev,6*index_width,D3DUSAGE_WRITEONLY,
+            wide ? D3DFMT_INDEX32 : D3DFMT_INDEX16,D3DPOOL_DEFAULT,&indices,NULL)==S_OK && indices,300);
+    void *data=NULL;
+    require(IDirect3DIndexBuffer9_Lock(indices,0,0,&data,0)==S_OK,301);
+    const UINT input[]={sentinel,1,2,3,4,sentinel};
+    for (UINT i=0;i<6;++i) {
+        if (wide) ((UINT *)data)[i]=input[i];
+        else ((WORD *)data)[i]=(WORD)input[i];
+    }
+    require(IDirect3DIndexBuffer9_Unlock(indices)==S_OK,302);
+    require(IDirect3DDevice9_CreateVertexBuffer(dev,128,D3DUSAGE_WRITEONLY,fvf,D3DPOOL_DEFAULT,&vertices,NULL)==S_OK,303);
+    require(IDirect3DVertexBuffer9_Lock(vertices,0,0,&data,0)==S_OK,304);
+    struct vertex { float x,y,z,rhw; D3DCOLOR color; };
+    _Static_assert(sizeof(struct vertex)==20,"legacy SDK vertex");
+    const struct vertex shape[]={
+        {10,0,0,1,0x00ff66cc}, /* decoy first and last slots prove signed base */
+        {0,0,0,1,0x0018e1ec},{9,0,0,1,0x0018e1ec},{0,6,0,1,0x0018e1ec},{9,6,0,1,0x0018e1ec},
+        {10,6,0,1,0x00ff66cc},
+    };
+    for (UINT i=0;i<6;++i) ((struct vertex *)((BYTE *)data+8))[i]=shape[i];
+    require(IDirect3DVertexBuffer9_Unlock(vertices)==S_OK,305);
+    require(IDirect3DDevice9_SetStreamSource(dev,0,vertices,28,20)==S_OK,306);
+    require(IDirect3DDevice9_SetIndices(dev,indices)==S_OK,307);
+    require(IDirect3DVertexBuffer9_Release(vertices)==0,308);
+    require(IDirect3DDevice9_Reset(dev,&pp)==D3DERR_INVALIDCALL,309);
+    require(IDirect3DIndexBuffer9_Release(indices)==0,310);
+    require(IDirect3DDevice9_SetFVF(dev,fvf)==S_OK && IDirect3DDevice9_SetRenderState(dev,D3DRS_CULLMODE,D3DCULL_NONE)==S_OK,311);
+    require(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0x00ff0000,1,0)==S_OK &&
+            IDirect3DDevice9_BeginScene(dev)==S_OK,312);
+    const struct legacy_request protected_span={15,1,0x40000000u,0x60000000u,0,24,1};
+    if (!enabled) {
+        require(IDirect3DDevice9_DrawIndexedPrimitive(dev,D3DPT_TRIANGLESTRIP,-1,1,4,1,2)==D3DERR_NOTAVAILABLE,313);
+        require(GuiRequest(hwnd,0xffff0101u,3,&protected_span)==0xc00000bb,314);
+        require(IDirect3DDevice9_DrawIndexedPrimitive(dev,D3DPT_TRIANGLELIST,-1,1,4,1,1)==S_OK,315);
+        require(IDirect3DDevice9_EndScene(dev)==S_OK && IDirect3DDevice9_Release(dev)==0,316);
+        ExitProcess(42);
+    }
+    require(IDirect3DDevice9_DrawIndexedPrimitive(dev,D3DPT_TRIANGLESTRIP,-1,1,4,3,2)==D3DERR_INVALIDCALL,317);
+    require(IDirect3DDevice9_DrawIndexedPrimitive(dev,D3DPT_TRIANGLESTRIP,-1,1,4,1,0)==D3DERR_INVALIDCALL,318);
+    require(IDirect3DDevice9_DrawIndexedPrimitive(dev,D3DPT_TRIANGLESTRIP,-1,1,4,1,UINT_MAX)==D3DERR_INVALIDCALL,319);
+    require(IDirect3DDevice9_DrawIndexedPrimitive(dev,D3DPT_TRIANGLESTRIP,INT_MIN,1,4,1,2)==D3DERR_INVALIDCALL,320);
+    // A complete span with a restart sentinel in its final element must
+    // fail before WebGL2 can silently terminate the strip.
+    require(IDirect3DDevice9_DrawIndexedPrimitive(dev,D3DPT_TRIANGLESTRIP,-1,1,4,2,2)==D3DERR_INVALIDCALL,321);
+    require(GuiRequest(hwnd,0xffff0101u,3,&protected_span)==0xc0000005,322);
+    require(GuiRequest(sibling,0xffff0101u,3,&protected_span)==0xc0000008,323);
+    const struct legacy_request stale_ib={15,1,0x40000000u,0x60000001u,0,24,1};
+    require(GuiRequest(hwnd,0xffff0101u,3,&stale_ib)==0xc0000008,324);
+    const struct draw_fields huge={28,-1,1,4,1,17};
+    const struct legacy_request huge_count={15,1,0x40000000u,0x60000000u,0,24,(UINT64)(UINT_PTR)&huge};
+    require(GuiRequest(hwnd,0xffff0101u,3,&huge_count)==0xc000000d,325);
+    require(IDirect3DDevice9_DrawIndexedPrimitive(dev,D3DPT_TRIANGLESTRIP,-1,1,4,1,2)==S_OK,326);
+    require(IDirect3DDevice9_DrawIndexedPrimitive(dev,D3DPT_TRIANGLESTRIP,-1,1,4,1,2)==S_OK,327);
+    require(IDirect3DDevice9_EndScene(dev)==S_OK && IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)==S_OK,328);
+    UINT offset=0,stride=0;
+    require(IDirect3DDevice9_GetStreamSource(dev,0,&bound_vertices,&offset,&stride)==S_OK && bound_vertices==vertices &&
+            offset==28 && stride==20 && IDirect3DVertexBuffer9_Release(bound_vertices)==0,329);
+    require(IDirect3DDevice9_GetIndices(dev,&bound)==S_OK && bound==indices && IDirect3DIndexBuffer9_Release(bound)==0,330);
+    require(IDirect3DDevice9_Reset(dev,&pp)==S_OK,331);
+    const struct legacy_request retired={15,2,0x40000000u,0x60000000u,0,24,1};
+    require(GuiRequest(hwnd,0xffff0101u,3,&retired)==0xc0000008,332);
+    require(IDirect3DDevice9_GetIndices(dev,&bound)==S_OK && !bound,333);
+    require(IDirect3DDevice9_TestCooperativeLevel(dev)==D3DERR_DEVICELOST,334);
+    require(IDirect3DDevice9_Reset(dev,&pp)==D3DERR_DEVICELOST && IDirect3DDevice9_Release(dev)==0,335);
+    ExitProcess(42);
+}
 void start(void)
 {
     if (GetCommandLineW()[0]=='#') {
@@ -124,6 +199,8 @@ void start(void)
     require(IDirect3D9_CreateDevice(d3d,0,D3DDEVTYPE_HAL,hwnd,D3DCREATE_SOFTWARE_VERTEXPROCESSING,&pp,&dev)==D3D_OK && dev,58);
     require(IDirect3D9_Release(d3d)==1,59);
     if (GetCommandLineW()[0]=='w') wide_probe(dev,hwnd,sibling,pp);
+    const WCHAR mode=GetCommandLineW()[0];
+    if (mode=='s' || mode=='S' || mode=='t') strip_probe(dev,hwnd,sibling,pp,mode);
     if (GetCommandLineW()[0]=='?') {
         IDirect3DIndexBuffer9 *buffer=(void *)1;
         require(IDirect3DDevice9_CreateIndexBuffer(dev,12,D3DUSAGE_WRITEONLY,D3DFMT_INDEX32,D3DPOOL_DEFAULT,&buffer,NULL)==
