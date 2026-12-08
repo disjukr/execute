@@ -1,0 +1,8 @@
+LIBRARY winspool.drv
+EXPORTS
+    OpenPrinterW=print_winspool_open
+    ClosePrinter=print_winspool_close
+    GetPrinterDriverW=print_winspool_get_driver
+    GetPrinterW=print_winspool_get_info
+    TestBindPdfProfile=print_winspool_configure
+    TestUnbindPdfProfile=print_winspool_shutdown
