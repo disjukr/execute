@@ -1,0 +1,35 @@
+<!doctype html><meta charset="utf-8"><title>Ordinary guest full path</title>
+<output>running</output>
+<script type="module">
+import {runProcessGroup} from "/process-group.js";
+import {variants,routes,cwds,absentExport,image} from "/cases.mjs";
+const out=document.querySelector("output"),baseURL=new URL("/assets/",location.href);
+const mode=new URL(location.href).searchParams.get("mode");
+async function get(path){
+  const response=await fetch(path);if(!response.ok)throw Error(path+" "+response.status);
+  return new Uint8Array(await response.arrayBuffer());
+}
+try {
+  const module=await WebAssembly.compileStreaming(fetch("/assets/process.wasm"));
+  const results=[];
+  for(const dll of variants){
+    const kb=await get((mode==="prior"?"/assets/":"/candidate/")+dll);
+    for(const route of routes){
+      const name=image(route),probe=await get("/"+route+".exe");
+      for(const {cwd,tag} of (mode==="prior"?cwds.slice(0,1):cwds)){
+        let result;
+        try {
+          result=await runProcessGroup(module,{[name]:probe,"kernelbase.dll":kb},name,
+            ()=>{throw Error("Unexpected guest output");},
+            {cwd,commandLine:tag+(mode==="env"?"E":"-"),baseURL,signal:AbortSignal.timeout(10000)});
+        }catch(error){
+          if(mode!=="prior"||!absentExport.test(String(error)))throw error;
+          result="missing GetFullPathNameW";
+        }
+        results.push({dll,route,cwd,result});
+      }
+    }
+  }
+  out.textContent=JSON.stringify({results});
+}catch(e){out.textContent=JSON.stringify({error:String(e)});}
+</script>
