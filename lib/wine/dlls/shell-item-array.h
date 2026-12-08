@@ -181,6 +181,39 @@ static IShellItemArrayVtbl shell_array_vtbl = {
     shell_array_count,shell_array_item,shell_array_enum
 };
 
+static struct shell_item_array *shell_array_allocate(SIZE_T count)
+{
+    if (count>((SIZE_T)-1-sizeof(struct shell_item_array))/sizeof(IShellItem *)) return NULL;
+    struct shell_item_array *array=HeapAlloc(GetProcessHeap(),0,sizeof(*array)+count*sizeof(array->items[0]));
+    if (!array) return NULL;
+    array->iface.lpVtbl=&shell_array_vtbl;
+    array->ref=1;
+    array->count=0;
+    return array;
+}
+
+HRESULT WINAPI SHCreateShellItemArrayFromIDLists(UINT count,PCIDLIST_ABSOLUTE_ARRAY pidls,
+                                                IShellItemArray **output)
+{
+    if (!output) return E_POINTER;
+    *output=NULL;
+    if (!count || !pidls) return E_INVALIDARG;
+    struct shell_item_array *array=shell_array_allocate(count);
+    if (!array) return E_OUTOFMEMORY;
+    /* Follow Wine shellitem.c's per-entry construction. Build real objects
+     * rather than borrowing the PIDLs or resolving against the host shell. */
+    for (;array->count<count;++array->count) {
+        HRESULT status=SHCreateItemFromIDList(pidls[array->count],&shell_ishellitem,
+                                             (void **)&array->items[array->count]);
+        if (FAILED(status)) {
+            shell_array_release(&array->iface);
+            return status;
+        }
+    }
+    *output=&array->iface; /* transfer the creator's reference */
+    return S_OK;
+}
+
 static void shell_drop_release_medium(STGMEDIUM *medium)
 {
     /* pUnkForRelease owns the union, including its HGLOBAL. An unwrapped
@@ -195,11 +228,8 @@ typedef WCHAR shell_item_array_path[MAX_PATH];
 
 static HRESULT shell_array_from_paths(shell_item_array_path *paths, ULONG count, REFIID id, void **output)
 {
-    struct shell_item_array *array=HeapAlloc(GetProcessHeap(),0,sizeof(*array)+count*sizeof(array->items[0]));
+    struct shell_item_array *array=shell_array_allocate(count);
     if (!array) return E_OUTOFMEMORY;
-    array->iface.lpVtbl=&shell_array_vtbl;
-    array->ref=1;
-    array->count=0;
     HRESULT result=S_OK;
     for (;array->count<count;++array->count) {
         result=SHCreateItemFromParsingName(paths[array->count],NULL,&shell_ishellitem,
