@@ -1,5 +1,7 @@
 #define _GDI32_
 #include <windows.h>
+#include <limits.h>
+#include "wine/list.h"
 #include "wine-gdi-types.h"
 
 /* Wine's Unix mutex is recursive. Use the existing guest NTDLL lock so it
@@ -74,11 +76,80 @@ HDC DisplayWindowDC(HWND hwnd)
 }
 #include "wine-functions.inc"
 
+/* Wine's win32u region algorithms run in the same guest heap/handle table as
+ * our brushes and DCs. No Windows host region or HGDIOBJ crosses this boundary. */
+static void *region_memcpy(void *dst, const void *src, SIZE_T size)
+{
+    __movsb(dst, src, size);
+    return dst;
+}
+static inline INT GDI_ROUND(double value)
+{
+    /* Wine rounds by floor(value + 0.5). Keep the DLL freestanding. */
+    value += 0.5;
+    if (!(value >= INT_MIN && value < (double)INT_MAX + 1)) return INT_MIN;
+    INT rounded = (INT)value;
+    return rounded - (rounded > value);
+}
+HRGN create_polypolygon_region(const POINT *, const INT *, INT, INT, const RECT *);
+BOOL WINAPI NtGdiSetRectRgn(HRGN, INT, INT, INT, INT);
+INT WINAPI NtGdiCombineRgn(HRGN, HRGN, HRGN, INT);
+#define abs(n) ((n) < 0 ? -(n) : (n))
+#define memcpy region_memcpy
+#define realloc(p,n) HeapReAlloc(GetProcessHeap(),0,p,n)
+#define NtGdiExtCreateRegion wine_ext_create_region
+#include "wine-region.inc"
+#undef NtGdiExtCreateRegion
+#undef realloc
+#undef memcpy
+#undef abs
+
+HRGN WINAPI NtGdiExtCreateRegion(const XFORM *xform, DWORD size, const RGNDATA *data)
+{
+    if (!data || size < sizeof(RGNDATAHEADER)) {
+        RtlSetLastWin32Error(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    if (data->rdh.nCount > (size - sizeof(RGNDATAHEADER)) / sizeof(RECT)) return NULL;
+    return wine_ext_create_region(xform, size, data);
+}
+HRGN WINAPI CreateRectRgnIndirect(const RECT *rect)
+{
+    return NtGdiCreateRectRgn(rect->left, rect->top, rect->right, rect->bottom);
+}
+HRGN WINAPI CreateEllipticRgnIndirect(const RECT *rect)
+{
+    return NtGdiCreateEllipticRgn(rect->left, rect->top, rect->right, rect->bottom);
+}
+HRGN WINAPI CreatePolyPolygonRgn(const POINT *points, const INT *counts, INT count, INT mode)
+{
+    INT total = 0;
+    if (!points || !counts || count <= 0) return NULL;
+    for (INT i = 0; i < count; ++i) {
+        if (counts[i] < 0 || counts[i] > INT_MAX - total) return NULL;
+        total += counts[i];
+    }
+    /* Same Wine path used by the NtGdiPolyPolygonRgn case of NtGdiPolyPolyDraw. */
+    return create_polypolygon_region(points, counts, count, mode, NULL);
+}
+HRGN WINAPI CreatePolygonRgn(const POINT *points, INT count, INT mode)
+{
+    return CreatePolyPolygonRgn(points, &count, 1, mode);
+}
+
 static BOOL NtGdiDeleteObjectApp(HGDIOBJ handle)
 {
-    void *object=free_gdi_handle(handle);
-    if (object) free(object);
-    return object!=NULL;
+    pthread_mutex_lock(&gdi_lock);
+    GDI_HANDLE_ENTRY *entry = handle_entry(handle);
+    BOOL deleted;
+    if (entry && entry_obj(entry)->funcs == &region_funcs) deleted = REGION_DeleteObject(handle);
+    else {
+        void *object = free_gdi_handle(handle);
+        deleted = object != NULL;
+        if (object) free(object);
+    }
+    pthread_mutex_unlock(&gdi_lock);
+    return deleted;
 }
 static void free_dc_ptr(DC *dc)
 {
