@@ -16,9 +16,29 @@ void *memcpy(void *dst,const void *src,size_t n)
     return dst;
 }
 
+static LRESULT (WINAPI *window_default)(HWND,UINT,WPARAM,LPARAM);
+static LRESULT CALLBACK composition_window(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam)
+{
+    return window_default(hwnd,msg,wparam,lparam);
+}
+static void open_target(void)
+{
+    const HMODULE user=LoadLibraryW(L"user32.dll");
+    require(user!=NULL,161);
+    __typeof__(&RegisterClassW) register_class=(void *)GetProcAddress(user,"RegisterClassW");
+    __typeof__(&CreateWindowExW) create_window=(void *)GetProcAddress(user,"CreateWindowExW");
+    window_default=(void *)GetProcAddress(user,"DefWindowProcW");
+    require(register_class && create_window && window_default,162);
+    WNDCLASSW wc={.lpfnWndProc=composition_window,.lpszClassName=L"ExecuteSnapshotGuestHWND"};
+    require(register_class(&wc)!=0,163);
+    require(create_window(0,wc.lpszClassName,L"Opt-in DXGI snapshot",WS_OVERLAPPEDWINDOW|WS_VISIBLE,
+                          0,0,150,110,NULL,NULL,NULL,NULL)!=NULL,164);
+}
+
 void start(void)
 {
-    const BOOL disabled=GetCommandLineW()[0]==L'#';
+    const WCHAR mode=GetCommandLineW()[0];
+    const BOOL disabled=mode==L'#';
     require(ExecuteDxgiSetAdapter(123,456,1)==S_OK,140);
     IDXGIFactory1 *factory;
     IDXGIAdapter1 *adapter;
@@ -34,6 +54,7 @@ void start(void)
         ExitProcess(42);
     }
     require(creation==S_OK && device,143);
+    if(mode==L'@') open_target();
     IDXGIDevice *second=(IDXGIDevice *)1;
     require(ExecuteDxgiCreateDevice(adapter,&second)==DXGI_ERROR_INVALID_CALL && !second,144);
     ID3D11Device *fake=(ID3D11Device *)1;

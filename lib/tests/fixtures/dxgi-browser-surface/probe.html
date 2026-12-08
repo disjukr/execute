@@ -6,6 +6,7 @@
 import {runProcessGroup} from "/process-group.js";
 import {connectGraphicsRenderer} from "/graphics/renderer-client.js";
 import {bindDxgiTestDevice} from "/graphics/dxgi-test-device.js";
+import {createCompositionSnapshotSheet} from "/graphics/composition-snapshot.js";
 window.run=(async()=>{
   const baseURL=new URL("/assets/",location.href);
   const get=async url=>{
@@ -21,6 +22,42 @@ window.run=(async()=>{
   const files={[executable]:exe,"dxgi.dll":dxgi,"kernelbase.dll":kernelbase};
   const plain=await runProcessGroup(module,files,executable,()=>{},{baseURL,display,commandLine:"#"});
   if (plain!==42 || document.querySelector("canvas")) throw Error("Disabled path failed: "+plain);
+  const composed=new URL(location.href).searchParams.has("composition");
+  if (composed) {
+    for (const name of ["user32.dll","gdi32.dll","dwmapi.dll"])
+      files[name]=await get(new URL(name,baseURL));
+    const commands=[];
+    let target, frame, sequence=0;
+    const client=await connectGraphicsRenderer(new Worker("/graphics/snapshot-worker.js",{type:"module"}));
+    const sheet=createCompositionSnapshotSheet({paint(bitmap){
+      if (!target) throw Error("No native guest HWND canvas");
+      const context=target.getContext("2d");
+      context.fillStyle="#112233";
+      context.fillRect(0,0,target.width,target.height);
+      context.drawImage(bitmap,4,3);
+      // Assertion only. Snapshot and composition never map GPU pixels.
+      frame=[[4,3],[5,3],[4,4],[5,4],[3,3]].map(([x,y])=>[...context.getImageData(x,y,1,1).data]);
+    }});
+    try {
+      const device=await client.createDevice({backend:"webgpu"});
+      const generation=sheet.beginGeneration(device.device);
+      device.lost.then(()=>sheet.invalidate(generation));
+      const transfer=bindDxgiTestDevice(device,{
+        publishSnapshot:({capture,producer})=>sheet.publish(generation,++sequence,producer,capture),
+      });
+      const active=await runProcessGroup(module,files,executable,()=>{},{
+        baseURL,display,commandLine:"@",testGraphicsTransfer:async req=>{
+          commands.push([req.command,req.resource]);
+          return transfer(req);
+        },
+        onShellEvent(event) {
+          if (event.kind==="surfaceOpen" && event.title==="Opt-in DXGI snapshot") target=event.canvas;
+        },
+      });
+      await device.dispose();
+      return {plain,active,commands,frame};
+    } finally { sheet.dispose(); client.close(); }
+  }
   const canvas=document.createElement("canvas");
   document.body.append(canvas);
   canvas.width=2;canvas.height=2;

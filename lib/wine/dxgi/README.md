@@ -83,3 +83,26 @@ same DLL cannot attach a renderer under an ordinary guest launch, then checks
 the real browser canvas with the public DXGI objects, including the retained
 worker texture after their release. The supplied runtime must match the
 current private gate table. Set `EXECUTE_WEBGPU_SOFTWARE=1` for SwiftShader.
+
+## Isolated composition snapshot handoff
+
+`--composition` on the surface fixture opens a real guest HWND and paints its
+qualified browser texture snapshot into that window's composition canvas.
+The WebGPU worker submits `copyTextureToTexture` into a scratch
+`OffscreenCanvas`, then transfers an immutable `ImageBitmap`. There is no
+CPU readback in this path: the guarded test fails on `mapAsync`,
+`copyTextureToBuffer`, or a worker canvas pixel read. The browser-side pixel
+assertions are separate. This verifies graphics API ordering and native
+browser results under Chromium, not hardware zero-copy.
+
+The compositor applies only a current device token, monotonic generation
+and committed producer serial, retains its last good image across device
+destruction and ignores or closes late, stale, duplicate and aborted
+snapshots. This handoff is opt-in. It is not wired into the standard
+`DCompositionCreateDevice3` non-NULL path or arbitrary D3D11 devices; that
+still requires the real shared device and composition-surface ABI.
+
+```sh
+node lib/tests/graphics-composition-snapshot.mjs
+node lib/tests/fixtures/dxgi-browser-surface/check.mjs path/to/matching-runtime-build --composition
+```
