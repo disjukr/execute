@@ -41,8 +41,17 @@ The installed COMDLG32 caller requests
 the returned source via `GetKeyCount` and `GetKeyAt`, builds a separate store
 (Propsys ordinal 408), and queries individual property descriptions, so a
 public `IPropertyDescriptionList` pointer is not an interchangeable substitute.
-The fixture verifies real typed reads and cross-interface COM identity/lifetime,
-not COMDLG's separate aggregation or metadata display.
+The AMD64 fixture separately verifies real typed reads and cross-interface COM
+identity/lifetime. Its consumer probe also composes the same Shell and Propsys
+capsules in one process: it resolves the selected module's named
+`PSGetPropertyDescription` and ordinal #408, makes a separate empty mutable
+store, and consumes a second association source through the exact typed key
+store. Following the inspected normal-key path at COMDLG32 RVA 0x34f60, it
+queries `GetTypeFlags(PDTF_ISINNATE)`, releases each description, then checks
+membership before appending. The ordered source contains Title, Size, Title,
+Author and DateModified; the retained sink contains only Title then Author
+after the source is released. This is proof for that scoped producer/consumer
+contract, not execution of native COMDLG, its special cases, or any dialog UI.
 
 Official references: [Microsoft Windows SDK ABI bindings](https://raw.githubusercontent.com/microsoft/windows-rs/master/crates/libs/windows/src/Windows/Win32/UI/Shell/mod.rs#L33722),
 [association arrays](https://learn.microsoft.com/en-us/windows/win32/shell/fa-associationarray),
@@ -65,7 +74,8 @@ or native profile defaults. It never invokes a handler or writes registry data.
 ## Reproduction
 
 With a standard Execute runtime build, the Zig executable on PATH, and a
-separately built guest Propsys capsule with IPropertyKeyStore:
+separately built guest Propsys capsule with IPropertyKeyStore and
+`PSGetPropertyDescription`:
 
 ```sh
 node lib/wine/shell-associations/build.js /tmp/shell-associations
