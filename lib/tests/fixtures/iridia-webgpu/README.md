@@ -93,3 +93,42 @@ or nightly toolchain is shipped by this change.
 
 [Iridia d4a25e28]: https://github.com/Kalmarv/iridia/tree/d4a25e28c36092a8c4a665ae656584399d30fee2
 [Wine 11.23 graphics tests]: https://gitlab.winehq.org/wine/wine/-/blob/6a4bd25bb98dd0a840bef4a5ee8e8f4e07f3a987/dlls/d3d11/tests/d3d11.c
+
+## Standalone shader modules and checked input layout
+
+Use a separate local artifact for individual vertex/pixel stage reflection:
+
+```sh
+node lib/tests/fixtures/iridia-webgpu/build.mjs /tmp/iridia-source /tmp/iridia-stages.wasm --stages
+EXECUTE_WEBGPU_SOFTWARE=1 CHROME=/path/to/chromium \
+  node lib/tests/fixtures/iridia-webgpu/check.mjs /tmp/iridia-stages.wasm vendor/wine/dlls/d3d11/tests/d3d11.c --stages
+```
+
+This optional artifact was 1,054,861 bytes, SHA-256
+`76fd5151bb407c71e3f9b503e049c4110641f90b39b655c9d31bff9112f6e1f9`,
+with a 32 MiB linear-memory ceiling. It has the same pinned sources,
+standalone lockfile, and non-distribution policy as the pair experiment.
+The test admits at most 64 KiB per stage and bounds the returned text
+and metadata. Only the digest-verified compiler Worker may send a
+translation directly to the renderer. The page's separate control port
+cannot supply WGSL.
+
+The compiler reports original DXBC semantic name/index, scalar/lane
+width, source register/masks, and role before Iridia's preparation
+passes. The fixture then creates genuine WebGPU shader modules and
+validates complete zero-binding pipelines using the existing renderer's
+exact owner token and GPUDevice. It accepts one explicit SDK-shaped
+`POSITION0` float4 (DXGI format 2, vertex slot 0, offset 0, step rate 0)
+as WebGPU `float32x4` with a 16-byte stride. One layout works with two
+different Wine VS bytecodes whose original input signatures agree:
+`test_create_input_layout::vs_code` and `draw_quad_vs_::default_vs_code`.
+The standalone `test_render_a8::ps_code` supplies the real compiled
+resource-free fragment stage. Layout validation deliberately rejects
+type widening, alternate placements and unsupported descriptor shapes,
+rather than claiming full Direct3D input-layout compatibility.
+
+The fixture checks correct owner/kind and recycled handle generation,
+and rejects shader use after actual GPU loss and GPU replacement. It
+does not add guest shader objects, public Create* methods, a Draw path,
+signature-only DXBC input, or a feature-level claim. These are pipeline
+validation assertions, not pixel or native Windows conformance tests.

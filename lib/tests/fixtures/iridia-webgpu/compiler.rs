@@ -69,3 +69,9 @@ fn write_pair(input: &[Vec<u8>;2],link: u32)->Result<serde_json::Value,String> {
         "notes":[vs.notes,ps.notes,vs_written.notes,ps_written.notes],
     }))
 }
+
+// Separate optional artifact: the original pair-only Wasm admission stays
+// unchanged. No production compiler or checked-in generated Wasm.
+#[cfg(feature = "stages")]
+#[path = "compiler-stage.rs"]
+mod stages;

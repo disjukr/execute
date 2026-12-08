@@ -1,0 +1,151 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Pinned Iridia stages on the existing WebGPU renderer</title>
+<script type="module">
+import {connectGraphicsRenderer} from "/graphics/renderer-client.js";
+import {maxStageBytes} from "./stage-contract.js";
+
+const assert=(ok, message)=>{if (!ok) throw Error(message);};
+let nextId=0;
+async function bytes(url) {
+  const response=await fetch(url);
+  if (!response.ok) throw Error("Missing "+url);
+  return response.arrayBuffer();
+}
+function orderedClient(port) {
+  const waiting=new Map();
+  port.addEventListener("message",({data})=>{
+    const receive=waiting.get(data?.id);
+    if (!receive) return;
+    waiting.delete(data.id);
+    receive(data);
+  });
+  port.start?.();
+  return (fields, transfer=[])=>new Promise((resolve,reject)=>{
+    const id=++nextId;
+    const timer=setTimeout(()=>{
+      waiting.delete(id);
+      reject(Error("Standalone stage request timed out"));
+    },6000);
+    waiting.set(id,data=>{clearTimeout(timer);resolve(data);});
+    try {port.postMessage({id,...fields},transfer);}
+    catch(error){waiting.delete(id);clearTimeout(timer);reject(error);}
+  });
+}
+function rejected(reply,reason) {
+  assert(reason.test(reply.error), "Unexpected response: "+JSON.stringify(reply));
+  return reply.error;
+}
+function accepted(reply,key) {
+  assert(reply[key],reply.error ?? ("Missing "+key));
+  return reply[key];
+}
+
+window.run=(async()=>{
+    window.stageFixturePhase='loading inputs';
+  const [wasm,vsA,vsB,ps]=await Promise.all(
+    ["/compiler.wasm","/layout-vs.dxbc","/reuse-vs.dxbc","/literal-ps.dxbc"].map(bytes));
+  const graphicsWorker=new Worker("/graphics/snapshot-worker.js?stages&vertex",{type:"module"});
+  const compilerWorker=new Worker("./stage-compiler-worker.js",{type:"module"});
+  const control=new MessageChannel();
+  const compiler=orderedClient(compilerWorker), graphics=orderedClient(control.port1);
+  const shared=new MessageChannel(), badChannel=new MessageChannel();
+  let renderer;
+  try {
+    window.stageFixturePhase="loading renderer fixture";
+    await new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(Error("Renderer fixture did not become ready")),6000);
+      graphicsWorker.addEventListener("message",function ready({data}) {
+        if (data?.stageFixtureReady!==true) return;
+        graphicsWorker.removeEventListener("message",ready);
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    window.stageFixturePhase="opening renderer transport";
+    graphicsWorker.postMessage({stageFixture:true,port:control.port2},[control.port2]);
+    renderer=await connectGraphicsRenderer(graphicsWorker);
+    window.stageFixturePhase="creating owning renderer device";
+    const a=await renderer.createDevice({backend:"webgpu"});
+    assert(a.immutableVertexBuffers,"Expected the existing typed graphics renderer");
+    window.stageFixturePhase='allocating a regular renderer buffer';
+    const buffer=await a.createImmutableVertexBuffer(new Uint8Array(48));
+    assert(buffer.device===a.device,"The existing GPU buffer uses a different owner token");
+    window.stageFixturePhase='binding private compiler port';
+    accepted(await graphics({op:"bind-compiler",port:shared.port1},[shared.port1]),"ok");
+
+    window.stageFixturePhase='checking compiler digest';
+    const bad=wasm.slice(0);
+    new Uint8Array(bad)[bad.byteLength-1]^=1;
+    const wrongDigest=rejected(await compiler({op:"initialize",wasm:bad,port:badChannel.port1},
+      [bad,badChannel.port1]),/SHA-256 mismatch/);
+    accepted(await compiler({op:"initialize",wasm,port:shared.port2},[wasm,shared.port2]),"ok");
+    function stage(stage, bytes, owner=a.device) {
+      bytes=bytes.slice(0);
+      return compiler({op:"stage",stage,owner,bytes},[bytes]);
+    }
+
+    window.stageFixturePhase='checking standalone shader format';
+    const excess=rejected(await stage("vertex",new ArrayBuffer(maxStageBytes+1)),/Invalid standalone/);
+    const wrongStage=rejected(await stage("vertex",ps),/wrong shader stage/);
+    const badDxbc=rejected(await stage("pixel",ps.slice(0,32)),/DXBC/);
+    const forged=rejected(await graphics({op:"stage",owner:a.device,stage:"pixel",wgsl:"fake"}),
+      /Unsupported shader fixture request/);
+
+    window.stageFixturePhase='creating owning shader modules';
+    const vertexA=accepted(await stage("vertex",vsA),"handle");
+    const vertexB=accepted(await stage("vertex",vsB),"handle");
+    const pixel=accepted(await stage("pixel",ps),"handle");
+    assert([vertexA,vertexB,pixel].every(handle=>handle.owner===buffer.device) &&
+      vertexA.slot!==vertexB.slot,"Shader modules do not share the existing GPU owner or independent identity");
+
+    window.stageFixturePhase='checking exact layout';
+    const desc={semantic:"position",index:0,format:2,slot:0,offset:0,classification:0,stepRate:0};
+    const layout=(desc,vertex=vertexA,owner=a.device)=>graphics({op:"layout",owner,vertex,desc});
+    const negatives=[];
+    for (const variant of [{semantic:"NORMAL"},{index:1},{format:6},{offset:4},
+                           {slot:1},{classification:1},{stepRate:1}]) {
+      negatives.push(rejected(await layout({...desc,...variant}),/does not match/));
+    }
+    negatives.push(rejected(await layout(desc,pixel),/incorrectly typed/));
+    const first=accepted(await layout(desc),"handle");
+    const pipeline=(vertex,layout,owner=a.device,fragment=pixel)=>
+      graphics({op:"pipeline",owner,vertex,layout,pixel:fragment});
+    window.stageFixturePhase='validating pipeline and layout reuse';
+    const firstPipeline=await pipeline(vertexA,first), reuse=await pipeline(vertexB,first);
+    assert(firstPipeline.validated && reuse.validated && firstPipeline.owner===buffer.device &&
+      reuse.owner===buffer.device && firstPipeline.vertexDigest!==reuse.vertexDigest &&
+      firstPipeline.pixelDigest===reuse.pixelDigest,"Signature reuse did not validate real distinct GPU shader modules");
+
+    accepted(await graphics({op:"release",owner:a.device,handle:first}),"ok");
+    const recycled=accepted(await layout(desc),"handle");
+    assert(recycled.slot===first.slot && recycled.generation!==first.generation,"Fixture failed to recycle layout");
+    const released=rejected(await pipeline(vertexA,first),/Stale shader resource/);
+    accepted(await pipeline(vertexA,recycled),"validated");
+
+    window.stageFixturePhase='destroying owner';
+    graphicsWorker.postMessage({fixture:"device-destroy"});
+    // This is the existing graphics renderer's actual GPUDevice loss.
+    await a.lost;
+    const lost=rejected(await pipeline(vertexB,recycled),/Owning shader device was lost/);
+    window.stageFixturePhase='replacing the lost owner';
+    const b=await renderer.createDevice({backend:"webgpu"});
+    assert(b.device!==a.device,"Replacement device reused owning identity");
+    const replacementVertex=accepted(await stage("vertex",vsA,b.device),"handle");
+    const replacementPixel=accepted(await stage("pixel",ps,b.device),"handle");
+    const replacementLayout=accepted(await layout(desc,replacementVertex,b.device),"handle");
+    accepted(await pipeline(replacementVertex,replacementLayout,b.device,replacementPixel),"validated");
+    const foreign=rejected(await pipeline(vertexA,replacementLayout,b.device,replacementPixel),/Foreign/);
+    const staleCompile=rejected(await stage("vertex",vsA,a.device),/Foreign shader device/);
+    window.stageFixturePhase='disposing replacement';
+    await b.dispose();
+    return {adapter:{software:a.adapterKind==="software"},firstPipeline,reuse,negatives,
+      wrongDigest,excess,wrongStage,badDxbc,forged,released,lost,foreign,staleCompile};
+  } finally {
+    control.port1.close();
+    badChannel.port2.close();
+    compilerWorker.terminate();
+    if (renderer) renderer.close(); else graphicsWorker.terminate();
+  }
+})();
+</script>
