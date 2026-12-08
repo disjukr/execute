@@ -8,7 +8,14 @@ COMDLG32 redirect. A guest provider must exist before the corresponding
 direct route is activated, and an interactive operation must not be
 misreported as a successful selection or user cancellation.
 
-## Headless metadata route
+## Opt-in headless metadata route
+
+The legacy test capsule built by `build-legacy-fixture.js` implements these
+paths for real guest calls. Default loader routing and the separate
+IFileDialog capsule do not include them. `ExecuteConfigureDefaultPrinter`
+and `ExecuteClearDefaultPrinter` are private fixture binders; no host queue
+is added, assumed or queried. A guest may use the returned DEVMODE and
+DEVNAMES settings even after unbinding the profile.
 
 The documented `PSD_RETURNDEFAULT` and `PD_RETURNDEFAULT` paths request
 settings but display no UI. They are a viable first real tranche when
@@ -23,8 +30,11 @@ caller-owned handles on failure.
 Reuse the print metadata helpers to marshal the provider's actual
 `DEVMODEW` and `DEVNAMES` into separate caller-owned movable HGLOBALs.
 Set `DN_DEFAULTPRN` only if this provider is explicitly the guest default.
-For PageSetup, stage real portrait/landscape paper size, printable margins
-and explicit units (or actual guest locale if no units are specified).
+PageSetup returns the profile's portrait paper size and physical minimum
+margins in exactly one explicitly selected units system. It preserves the
+user's requested margins. A locale-derived units default and landscape
+profiles are not provided. The DEVNAMES output port is empty because no
+destination is selected.
 For Print, validate page-range and property-sheet parameters before accepting
 them. Commit both handles and output fields together after validation and
 resource allocation; on any failure free temporary handles and leave caller
@@ -37,8 +47,9 @@ window/memory DC, imaginary handle or successful null.
 - Pinned Wine PrintDlgExW's default lookup failure returns `E_FAIL` and
   `PDERR_NODEFAULTPRN`; invalid owners/size/flag combinations have distinct
   validation failures. Treat headless success as settings retrieval, not
-  user approval or completion of a print job. Verify native output-field
-  behavior, including `dwResultAction`, before claiming parity.
+  user approval or completion of a print job. As in pinned Wine,
+  successful `PD_RETURNDEFAULT` leaves `dwResultAction` and `hDC`
+  untouched.
 - When an actual operation is unsupported (e.g. callbacks, templates,
   ranges/preview or DC requested but unavailable), reject it explicitly.
   Only an actual user action can return the interactive cancel result.
@@ -65,11 +76,13 @@ user's behalf, or claim a fake printer. Existing provider and PDF
 implementations under `lib/wine/print` are isolated building blocks, not an
 already connected print subsystem.
 
-Acceptance tests should distinguish absent provider, unsupported mode,
-canceled selector, verified headless metadata, buffer/handle allocation
-rollback, verified DC request, and end-to-end two-page rendered PDF with
-rollback on failure. Until then, these APIs remain absent from the fallback
-capsule, not present as load-only stubs.
+Run the explicit fixture with
+`node lib/tests/file-dialog/check-print.mjs RUNTIME_BUILD CAPSULE_BUILD`
+or `node lib/tests/file-dialog/check-browser.mjs RUNTIME_BUILD CAPSULE_BUILD --print`.
+The remaining interactive/output acceptance criteria are cancellation,
+real DCs, and an end-to-end two-page rendered PDF with rollback on failure.
+Until then there is no default override and interactive/output requests
+fail explicitly rather than returning pretend success.
 
 Contracts: [Page Setup dialog](https://learn.microsoft.com/en-us/windows/win32/dlgbox/page-setup-dialog-box),
 [PRINTDLGEXW](https://learn.microsoft.com/en-us/windows/win32/api/commdlg/ns-commdlg-printdlgexw),

@@ -5,3 +5,7 @@ EXPORTS
     GetSaveFileNameW=ExecuteLegacyGetSaveFileNameW
     CommDlgExtendedError
     GetFileTitleW
+    PageSetupDlgW=ExecutePageSetupDlgW
+    PrintDlgExW=ExecutePrintDlgExW
+    ExecuteConfigureDefaultPrinter
+    ExecuteClearDefaultPrinter
