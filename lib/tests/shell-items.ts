@@ -4,7 +4,8 @@ import { runExecutable } from "../browser/launch";
 const query = new URLSearchParams(location.search);
 const array = query.has("array"), single = query.has("single-array"), temporary = query.has("temporary");
 const pathOrdinal = query.has("path-ordinal");
-const fixture = pathOrdinal ? "shell-path-ordinal.exe" : temporary ? "shell-temporary.exe" :
+const bindFolderParent = query.has("bind-folder-parent");
+const fixture = bindFolderParent ? "shell-bind-folder-idlist-parent.exe" : pathOrdinal ? "shell-path-ordinal.exe" : temporary ? "shell-temporary.exe" :
   array ? "shell-item-array.exe" : single ? "shell-single-item-array.exe" : "shell-items.exe";
 const path = "C:\\" + fixture, target = "C:\\Tools\\日本.ExE";
 const mode = query.get("mode") ?? "1";
@@ -13,14 +14,20 @@ const files: ExecuteFileSystem = memoryFileSystem({
   [path]: await fetch("./" + fixture).then(response => response.blob()),
   [target]: await fetch("./shell-items.exe").then(response => response.blob()),
 });
-if (!temporary && mode === "2") {
-  const file = await fetch("./shell-allocator.dll").then(response => response.blob());
+if ((!temporary && mode === "2") || (bindFolderParent && mode === "1")) {
+  const allocator = bindFolderParent ? "shell-parent-array-allocator.dll" : "shell-allocator.dll";
+  const file = await fetch("./" + allocator).then(response => response.blob());
   const read = files.readFile;
   files.readFile = path => path.toLowerCase() === "c:\\combase.dll" ? file : read(path);
 }
 const visited: string[] = [];
 if (mode !== "0") files.stat = async (path, fields) => {
   visited.push(path);
+  if (bindFolderParent) {
+    if (path === "C:\\Root\\Projects" || path === "C:\\Root\\Projects\\Next") return {kind:"directory"};
+    if (path === "C:\\Root\\Projects\\日本語.txt" || path === "C:\\Root\\Projects\\Next\\Grand.txt") return {kind:"file"};
+    throw Error("Unexpected folder parent path");
+  }
   if (temporary) {
     if (!fields?.temporary) throw Error("Missing temporary metadata request");
     if (path === "E:\\Data\\flagged.txt") return {kind:"file",temporary:true};

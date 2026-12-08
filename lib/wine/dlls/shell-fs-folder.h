@@ -246,3 +246,37 @@ HRESULT WINAPI SHBindToParent(PCIDLIST_ABSOLUTE pidl,REFIID id,void **out,PCUITE
     if (status==S_OK && last) *last=(PCUITEMID_CHILD)child; /* Borrowed from input. */
     return status;
 }
+
+/* Wine pidl.c: the supplied root owns the relative namespace. Bind a
+ * temporary copy of its parent, while returning a borrowed pointer into
+ * the original input list. An implicit root is supported for physical
+ * guest PIDLs only, through the existing SHBindToParent adapter. */
+HRESULT WINAPI SHBindToFolderIDListParent(IShellFolder *root,PCUIDLIST_RELATIVE pidl,
+                                         REFIID id,void **out,PCUITEMID_CHILD *last)
+{
+    if (last) *last=NULL;
+    if (!out) return E_INVALIDARG;
+    *out=NULL;
+    if (!pidl || !id) return E_INVALIDARG;
+    if (!root) return SHBindToParent((PCIDLIST_ABSOLUTE)pidl,id,out,last);
+
+    const BYTE *first=(const BYTE *)pidl, *child=scan_pidl(first,NULL);
+    if (!child) return E_INVALIDARG;
+
+    void *result=NULL;
+    HRESULT status;
+    if (child==first) status=root->lpVtbl->QueryInterface(root,id,&result);
+    else {
+        PIDLIST_RELATIVE parent=ILClone(pidl);
+        if (!parent) return E_OUTOFMEMORY;
+        /* A validated, non-simple PIDL always has a parent prefix. */
+        if (!ILRemoveLastID(parent)) { ILFree(parent); return E_INVALIDARG; }
+        status=root->lpVtbl->BindToObject(root,parent,NULL,id,&result);
+        ILFree(parent);
+    }
+    if (FAILED(status)) return status;
+    if (!result) return E_UNEXPECTED;
+    *out=result;
+    if (last) *last=(PCUITEMID_CHILD)child;
+    return status;
+}
