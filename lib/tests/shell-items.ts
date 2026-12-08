@@ -4,8 +4,10 @@ import { runExecutable } from "../browser/launch";
 const query = new URLSearchParams(location.search);
 const array = query.has("array"), single = query.has("single-array"), temporary = query.has("temporary");
 const pathOrdinal = query.has("path-ordinal");
-const bindFolderParent = query.has("bind-folder-parent");
-const fixture = bindFolderParent ? "shell-bind-folder-idlist-parent.exe" : pathOrdinal ? "shell-path-ordinal.exe" : temporary ? "shell-temporary.exe" :
+const bindFolderParentEx = query.has("bind-folder-parent-ex");
+const bindFolderParent = bindFolderParentEx || query.has("bind-folder-parent");
+const fixture = bindFolderParentEx ? "shell-bind-folder-idlist-parent-ex.exe" :
+  bindFolderParent ? "shell-bind-folder-idlist-parent.exe" : pathOrdinal ? "shell-path-ordinal.exe" : temporary ? "shell-temporary.exe" :
   array ? "shell-item-array.exe" : single ? "shell-single-item-array.exe" : "shell-items.exe";
 const path = "C:\\" + fixture, target = "C:\\Tools\\日本.ExE";
 const mode = query.get("mode") ?? "1";

@@ -256,14 +256,18 @@ HRESULT WINAPI SHBindToParent(PCIDLIST_ABSOLUTE pidl,REFIID id,void **out,PCUITE
  * temporary copy of its parent, while returning a borrowed pointer into
  * the original input list. An implicit root is supported for physical
  * guest PIDLs only, through the existing SHBindToParent adapter. */
-HRESULT WINAPI SHBindToFolderIDListParent(IShellFolder *root,PCUIDLIST_RELATIVE pidl,
-                                         REFIID id,void **out,PCUITEMID_CHILD *last)
+HRESULT WINAPI SHBindToFolderIDListParentEx(IShellFolder *root,PCUIDLIST_RELATIVE pidl,IBindCtx *context,
+                                           REFIID id,void **out,PCUITEMID_CHILD *last)
 {
     if (last) *last=NULL;
     if (!out) return E_INVALIDARG;
     *out=NULL;
     if (!pidl || !id) return E_INVALIDARG;
-    if (!root) return SHBindToParent((PCIDLIST_ABSOLUTE)pidl,id,out,last);
+    if (!root) {
+        /* The implicit physical fallback does not implement bind contexts.
+         * Never discard one merely to return a successful physical bind. */
+        return context ? E_NOTIMPL : SHBindToParent((PCIDLIST_ABSOLUTE)pidl,id,out,last);
+    }
 
     const BYTE *first=(const BYTE *)pidl, *child=scan_pidl(first,NULL);
     if (!child) return E_INVALIDARG;
@@ -276,7 +280,7 @@ HRESULT WINAPI SHBindToFolderIDListParent(IShellFolder *root,PCUIDLIST_RELATIVE 
         if (!parent) return E_OUTOFMEMORY;
         /* A validated, non-simple PIDL always has a parent prefix. */
         if (!ILRemoveLastID(parent)) { ILFree(parent); return E_INVALIDARG; }
-        status=root->lpVtbl->BindToObject(root,parent,NULL,id,&result);
+        status=root->lpVtbl->BindToObject(root,parent,context,id,&result);
         ILFree(parent);
     }
     if (FAILED(status)) return status;
@@ -284,4 +288,11 @@ HRESULT WINAPI SHBindToFolderIDListParent(IShellFolder *root,PCUIDLIST_RELATIVE 
     *out=result;
     if (last) *last=(PCUITEMID_CHILD)child;
     return status;
+}
+
+
+HRESULT WINAPI SHBindToFolderIDListParent(IShellFolder *root,PCUIDLIST_RELATIVE pidl,
+                                         REFIID id,void **out,PCUITEMID_CHILD *last)
+{
+    return SHBindToFolderIDListParentEx(root,pidl,NULL,id,out,last);
 }

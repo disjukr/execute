@@ -64,3 +64,4 @@ SHBindToParent @2075
 SHCreateShellItemArray @2076
 SHBindToFolderIDListParent @2081
 SHGetDesktopFolder @2082
+SHBindToFolderIDListParentEx @2083
