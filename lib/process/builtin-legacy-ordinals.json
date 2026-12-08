@@ -70,7 +70,8 @@
     ["RaiseException","kernelbase.RaiseException"],
     ["SetUnhandledExceptionFilter","kernelbase.SetUnhandledExceptionFilter"],
     ["UnhandledExceptionFilter","kernelbase.UnhandledExceptionFilter"],
-    ["GetStartupInfoW","code"]
+    ["GetStartupInfoW","code"],
+    ["TerminateProcess","code"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

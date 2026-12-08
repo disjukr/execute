@@ -409,6 +409,7 @@ EXPORT("enter") void enter(uint64_t pc, uint64_t instance, unsigned dll) {
     regs.gpr[8] = dll ? current_peb() : 0;
 }
 WINE_IMPORT("RtlExitUserProcess") __attribute__((noreturn)) void exit_process(uint32_t status);
+WINE_IMPORT("TerminateProcess") unsigned terminate_guest_process(uint64_t handle,unsigned status);
 
 WINE_IMPORT("CreateProcessW") int create_process(uint64_t,uint64_t,uint64_t,uint64_t,int,unsigned,uint64_t,uint64_t,uint64_t,uint64_t);
 WINE_IMPORT("kernelbase_GetCurrentProcessId") unsigned current_pid(void);
@@ -2659,6 +2660,9 @@ static int step(int single_slice) {
         break;
     case CALL_DIRECT_UNHANDLED_FILTER:
         regs.gpr[0]=(uint32_t)execute_direct_unhandled_filter(regs.gpr[1]);
+        break;
+    case TERMINATE_GUEST_PROCESS:
+        regs.gpr[0]=terminate_guest_process(regs.gpr[1],(uint32_t)regs.gpr[2]);
         break;
     case EXIT_PROCESS: exit_process((uint32_t)regs.gpr[1]);
     }
