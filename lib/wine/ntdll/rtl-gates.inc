@@ -50,3 +50,13 @@ RTL_GATE_RETURN(uint8_t, RtlTimeToSecondsSince1970, (uintptr_t, uintptr_t), (reg
 RTL_GATE_RETURN(uint8_t, RtlTimeToSecondsSince1980, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
 RTL_GATE_VOID(RtlSecondsSince1970ToTime, (uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
 RTL_GATE_VOID(RtlSecondsSince1980ToTime, (uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+
+/* Counted UTF-8/UTF-16 buffers and ANSI/Unicode integer conversions. */
+RTL_GATE_RETURN(uint32_t, RtlUTF8ToUnicodeN, (uintptr_t, uint32_t, uintptr_t, uintptr_t, uint32_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40)))
+RTL_GATE_RETURN(uint32_t, RtlUnicodeToUTF8N, (uintptr_t, uint32_t, uintptr_t, uintptr_t, uint32_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40)))
+RTL_GATE_RETURN(uint32_t, RtlCharToInteger, (uintptr_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_RETURN(uint32_t, RtlUnicodeStringToInteger, (uintptr_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_RETURN(uint32_t, RtlIntegerToChar, (uint32_t, uint32_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
+RTL_GATE_RETURN(uint32_t, RtlIntegerToUnicodeString, (uint32_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_RETURN(uint32_t, RtlLargeIntegerToChar, (uintptr_t, uint32_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
+RTL_GATE_RETURN(uint32_t, RtlInt64ToUnicodeString, (uint64_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
