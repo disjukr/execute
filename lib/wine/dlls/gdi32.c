@@ -505,6 +505,13 @@ static int pattern_offset(int position,int origin,int dimension)
     int offset=((INT64)position-origin)%dimension;
     return offset<0 ? offset+dimension : offset;
 }
+static DWORD bitmap_brush_pixel(const paint_target *target,const raster_brush *brush,const BYTE *row,int col)
+{
+    if (brush->dib.bit_count==8) return brush->indexed[row[col]];
+    DWORD bgrx=((const DWORD *)row)[col];
+    return target->bitmap && target->dib.bit_count==32 ? bgrx
+        : paint_color(target,RGB(bgrx>>16,bgrx>>8,bgrx));
+}
 static void paint_brush_rect(const paint_target *target,const RECT *rect,const raster_brush *brush,BOOL invert)
 {
     if (!brush->width) {
@@ -519,13 +526,7 @@ static void paint_brush_rect(const paint_target *target,const RECT *rect,const r
         BYTE *dst=(BYTE *)target->dib.bits.ptr+(INT_PTR)y*target->dib.stride;
         int col=start;
         for (int x=rect->left;x<rect->right;x++) {
-            DWORD pixel;
-            if (brush->dib.bit_count==8) pixel=brush->indexed[src[col]];
-            else {
-                DWORD bgrx=((const DWORD *)src)[col];
-                pixel=target->bitmap && target->dib.bit_count==32 ? bgrx
-                    : paint_color(target,RGB(bgrx>>16,bgrx>>8,bgrx));
-            }
+            DWORD pixel=bitmap_brush_pixel(target,brush,src,col);
             if (target->dib.bit_count==8) dst[x]=invert ? dst[x]^pixel : pixel;
             else {
                 DWORD *word=&((DWORD *)dst)[x];
@@ -816,8 +817,9 @@ static BYTE *copy_scanline(const dib_info *dib,int y)
     return (BYTE *)dib->bits.ptr+(INT_PTR)y*dib->stride;
 }
 
-/* A pattern-independent ROP3 has two equal truth-table nibbles.
- * Within one nibble, the bit index is 2*source+destination. Express it
+/* A ROP3 uses the low truth-table nibble where the pattern bit is 0,
+ * and the high nibble where it is 1. Within either nibble the bit index
+ * is 2*source+destination. Express it
  * as (destination & and(source)) ^ xor(source), as Wine's DIB driver
  * does for two-operand ops, and compute masks once per transfer. */
 typedef struct {
@@ -835,15 +837,16 @@ static DWORD apply_copy_rop(copy_rop mask,DWORD src,DWORD dst)
            ((~src & mask.xor0) | (src & mask.xor1));
 }
 
-/* The compact MM_TEXT, pattern-independent path through Wine's
+/* The compact MM_TEXT raster path through Wine's
  * NtGdiStretchBlt and DIB driver. The source DC's app clip is not a paint
  * mask. Use a stable copy of the sampled source area for aliased transfers,
  * including stretched copies and clips split into disjoint rectangles. */
 static BOOL copy_dib(DC *dst,DC *src,const paint_target *target,const paint_target *source,
-                     int x,int y,int w,int h,int sx,int sy,int sw,int sh,unsigned table)
+                     int x,int y,int w,int h,int sx,int sy,int sw,int sh,unsigned opcode,
+                     const raster_brush *brush)
 {
-    BOOL source_copy=table==0xc;
-    copy_rop masks=copy_rop_masks(table);
+    BOOL source_copy=opcode==0xcc;
+    copy_rop low=copy_rop_masks(opcode&15), high=copy_rop_masks(opcode>>4);
     RECT dst_area=copy_visible_rect(&dst->device_rect,x,y,w,h);
     RECT src_area=copy_visible_rect(&src->device_rect,sx,sy,sw,sh);
     if (clip_rect_empty(&dst_area) || clip_rect_empty(&src_area)) return TRUE;
@@ -905,6 +908,11 @@ static BOOL copy_dib(DC *dst,DC *src,const paint_target *target,const paint_targ
                                      in+(int)(sx+l-x-origin_x)*src_bytes,(SIZE_T)(r-l)*dst_bytes);
                     continue;
                 }
+                const BYTE *tile_row=NULL;
+                if (brush && brush->width) {
+                    int ty=pattern_offset(j,brush->origin.y,brush->height);
+                    tile_row=(const BYTE *)brush->dib.bits.ptr+(INT_PTR)ty*brush->dib.stride;
+                }
                 for (int i=piece.left;i<piece.right;i++) {
                     INT64 col=sx+((INT64)i-x)*sw/w;
                     if (col<src_area.left || col>=src_area.right) continue;
@@ -920,7 +928,14 @@ static BOOL copy_dib(DC *dst,DC *src,const paint_target *target,const paint_targ
                     }
                     if (!source_copy) {
                         DWORD previous=dst_bytes==1 ? out[i] : ((DWORD *)out)[i];
-                        pixel=apply_copy_rop(masks,pixel,previous);
+                        DWORD result=apply_copy_rop(low,pixel,previous);
+                        if (brush) {
+                            DWORD pattern=tile_row ? bitmap_brush_pixel(target,brush,tile_row,
+                                pattern_offset(i,brush->origin.x,brush->width)) : brush->solid;
+                            DWORD with_pattern=apply_copy_rop(high,pixel,previous);
+                            result^=(result^with_pattern)&pattern;
+                        }
+                        pixel=result;
                         /* ROPs act on RGB for browser windows; any pixel
                          * this draw produces is opaque, as with PatBlt. */
                         if (dst_format==COPY_WINDOW_RGBA) pixel|=0xff000000u;
@@ -941,8 +956,9 @@ BOOL WINAPI StretchBlt(HDC dst,int x,int y,int w,int h,HDC src,int sx,int sy,int
     rop &= ~NOMIRRORBITMAP; /* Compact DCs are always left-to-right. */
     if (rop==PATCOPY || rop==PATINVERT || rop==BLACKNESS || rop==WHITENESS || rop==DSTINVERT)
         return PatBlt(dst,x,y,w,h,rop);
-    unsigned opcode=(rop>>16)&255, table=opcode&15;
-    if ((rop&0xff000000u) || (opcode>>4)!=table || (table&3)==(table>>2) ||
+    unsigned opcode=(rop>>16)&255, lo=opcode&15, hi=opcode>>4;
+    BOOL use_brush=lo!=hi;
+    if ((rop&0xff000000u) || ((lo&3)==(lo>>2) && (hi&3)==(hi>>2)) ||
         w<=0 || h<=0 || sw<=0 || sh<=0) return FALSE;
     DC *dst_dc=get_dc_ptr(dst);
     if (!dst_dc) return FALSE;
@@ -951,7 +967,11 @@ BOOL WINAPI StretchBlt(HDC dst,int x,int y,int w,int h,HDC src,int sx,int sy,int
     paint_target target,source;
     if (src_dc && get_paint_target(dst_dc,&target)) {
         if (get_paint_target(src_dc,&source)) {
-            ok=copy_dib(dst_dc,src_dc,&target,&source,x,y,w,h,sx,sy,sw,sh,table);
+            raster_brush brush;
+            if (!use_brush || prepare_brush(&target,dst_dc->hBrush,dst_dc->attr->brush_org,&brush)) {
+                ok=copy_dib(dst_dc,src_dc,&target,&source,x,y,w,h,sx,sy,sw,sh,opcode,use_brush ? &brush : NULL);
+                if (use_brush && brush.handle) GDI_ReleaseObj(brush.handle);
+            }
             release_paint_target(&source);
         }
         release_paint_target(&target);

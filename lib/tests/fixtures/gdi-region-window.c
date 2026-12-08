@@ -45,7 +45,12 @@ static void draw_bitmap_brush(HDC dst)
     tile[0]=0xff123456; tile[1]=0xff789abc;
     tile[2]=0xffff5500; tile[3]=0xff00aaee;
     HBRUSH brush=CreatePatternBrush(bitmap);
-    if (!brush || !DeleteObject(bitmap)) ExitProcess(12);
+    HDC source=CreateCompatibleDC(dst);
+    HGDIOBJ stock=SelectObject(source,bitmap);
+    if (!brush || !source || !stock) ExitProcess(12);
+    /* A different live source supplies the S input; the selected brush
+     * still supplies the original immutable P input. */
+    tile[0]=0xff0fff3c; tile[1]=0xfff0cc0f;
     HGDIOBJ old=SelectObject(dst,brush);
     if (!old || !SetBrushOrgEx(dst,35,7,NULL) ||
         IntersectClipRect(dst,35,6,40,10)!=SIMPLEREGION ||
@@ -53,7 +58,10 @@ static void draw_bitmap_brush(HDC dst)
         !PatBlt(dst,34,6,7,4,PATCOPY) ||
         !PatBlt(dst,38,7,1,1,PATINVERT) ||
         SelectClipRgn(dst,NULL)!=SIMPLEREGION ||
-        SelectObject(dst,old)!=brush || !DeleteObject(brush)) ExitProcess(13);
+        !BitBlt(dst,42,7,1,1,source,0,0,MERGECOPY) ||
+        !BitBlt(dst,43,7,1,1,source,1,0,PATPAINT) ||
+        SelectObject(dst,old)!=brush || !DeleteObject(brush) ||
+        SelectObject(source,stock)!=bitmap || !DeleteObject(bitmap) || !DeleteDC(source)) ExitProcess(13);
 }
 static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {

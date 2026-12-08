@@ -212,11 +212,11 @@ static void verify_copy_formats(HDC window)
     require(DisplayResizeDC(window,8,8) && BitBlt(window,0,0,2,2,index0,0,0,SRCCOPY),62);
     DWORD *display=DisplayBits(window);
     require(display[0]==0xff904063u && display[8]==0xff90401eu &&
-            BitBlt(rgb,0,0,2,2,window,0,0,SRCCOPY) && c[0]==0x00634090u && c[2]==0x001e4090u &&
-            !BitBlt(rgb,0,0,2,2,index1,0,0,MERGECOPY) && c[0]==0x00634090u,63);
+            BitBlt(rgb,0,0,2,2,window,0,0,SRCCOPY) && c[0]==0x00634090u && c[2]==0x001e4090u,63);
     HBRUSH brush=CreateSolidBrush(RGB(0x12,0x63,0x97));
     HGDIOBJ prev=SelectObject(rgb,brush);
-    require(brush && prev && BitBlt(rgb,0,0,1,1,NULL,0,0,PATCOPY) && c[0]==0x00126397u &&
+    require(brush && prev && BitBlt(rgb,0,0,1,1,index1,0,0,MERGECOPY) && c[0]==0x00024090u &&
+            BitBlt(rgb,0,0,1,1,NULL,0,0,PATCOPY) && c[0]==0x00126397u &&
             c[1]==0x00144090u && SelectObject(rgb,prev)==brush && DeleteObject(brush),64);
     /* Convert source red 99 to index 89 in the destination palette before XOR. */
     b[4]=0x96;
@@ -332,6 +332,68 @@ static void verify_pattern_brushes(void)
             DeleteObject(rect) && SelectObject(dst,stock)==bmp &&
             DeleteObject(bmp) && DeleteDC(dst) && DeleteDC(src),99);
 }
+static DWORD expected_ternary(DWORD rop,DWORD src,DWORD dst,DWORD pattern)
+{
+    switch (rop) {
+    case MERGECOPY: return src&pattern;
+    case PATPAINT: return dst|pattern|~src;
+    case 0x00e20746: return (dst&~src)|(pattern&src); /* DSPDxax */
+    default: ExitProcess(100);
+    }
+}
+
+static void verify_ternary_rops(UINT bpp)
+{
+    static const DWORD ops[]={MERGECOPY,PATPAINT,0x00e20746};
+    const DWORD m=bpp==8 ? 0xffu : 0xffffffffu;
+    HDC from=CreateCompatibleDC(NULL), into=CreateCompatibleDC(NULL);
+    void *s=NULL,*d=NULL,*p=NULL;
+    HBITMAP in=create_copy_bitmap(from,6,-1,bpp,0x10,&s);
+    HBITMAP out=create_copy_bitmap(into,6,1,bpp,0,&d);
+    HBITMAP tile=create_copy_bitmap(NULL,2,-1,bpp,0x20,&p);
+    HGDIOBJ prev_in=SelectObject(from,in),prev_out=SelectObject(into,out);
+    require(from && into && in && out && tile && s && d && p && prev_in && prev_out,101);
+    const DWORD srcword[]={0x0000000f,0x00000030,0x000000a5};
+    for (int x=0;x<3;x++) put_rop_pixel(s,bpp,x,srcword[x]);
+    put_rop_pixel(p,bpp,0,0x05);
+    put_rop_pixel(p,bpp,1,0x06);
+    HBRUSH brush=CreatePatternBrush(tile);
+    HGDIOBJ previous=SelectObject(into,brush);
+    const DWORD mapped_source=bpp==8 ? 0x10 : 0;
+    const DWORD mapped_brush=bpp==8 ? 0x20 : 0;
+    const DWORD background=0x80a0c055;
+    require(brush && previous && DeleteObject(tile) &&
+            SetBrushOrgEx(into,1,0,NULL) &&
+            IntersectClipRect(into,1,0,6,1)==SIMPLEREGION &&
+            ExcludeClipRect(into,3,0,4,1)==COMPLEXREGION,102);
+    for (unsigned j=0;j<sizeof(ops)/sizeof(*ops);j++) {
+        for (int x=0;x<6;x++) put_rop_pixel(d,bpp,x,background);
+        require(StretchBlt(into,0,0,6,1,from,0,0,3,1,ops[j]),103+j);
+        for (int x=0;x<6;x++) {
+            DWORD want=x==0 || x==3 ? background : expected_ternary(ops[j],
+                srcword[x/2]+mapped_source,background,0x05+((x-1)&1)+mapped_brush);
+            require(get_rop_pixel(d,bpp,x)==(want&m),106+j);
+        }
+        require(!BitBlt(into,0,0,1,1,NULL,0,0,ops[j]),109);
+    }
+
+    /* Overlap must read the original pixel left of the destination, not a
+     * pixel already changed by the same call. Brush phase is still unscaled. */
+    require(SelectClipRgn(into,NULL)==SIMPLEREGION,110);
+    const DWORD original[]={0x80808081,0x99f01123,0x2aabbc45,0x55ffa5a5,0x7e7f7e7f,0x89caaa02};
+    for (int x=0;x<6;x++) put_rop_pixel(d,bpp,x,original[x]);
+    require(BitBlt(into,1,0,5,1,into,0,0,PATPAINT),111);
+    for (int x=0;x<6;x++) {
+        DWORD want=x==0 ? original[x] : expected_ternary(PATPAINT,original[x-1],
+            original[x],0x05+((x-1)&1)+mapped_brush);
+        require(get_rop_pixel(d,bpp,x)==(want&m),112);
+    }
+
+    require(SelectObject(into,previous)==brush && DeleteObject(brush) &&
+            SelectObject(into,prev_out)==out && SelectObject(from,prev_in)==in &&
+            DeleteObject(out) && DeleteObject(in) && DeleteDC(into) && DeleteDC(from),113);
+}
+
 void start(void)
 {
     RECT box;
@@ -404,6 +466,8 @@ void start(void)
     verify_source_rops(8);
     verify_source_rops(32);
     verify_pattern_brushes();
+    verify_ternary_rops(8);
+    verify_ternary_rops(32);
     require(SelectObject(src,prev)==bitmap && DeleteObject(bitmap) && DeleteDC(src) &&
             SelectObject(dst,original)==brush && DeleteObject(brush) && DeleteObject(copy),18);
     DisplayFreeDC(dst);
