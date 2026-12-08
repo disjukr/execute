@@ -6,6 +6,9 @@
 __declspec(dllimport) WCHAR *WINAPI PathFindExtensionW(LPCWSTR);
 __declspec(dllimport) WCHAR *WINAPI PathFindFileNameW(LPCWSTR);
 __declspec(dllimport) WCHAR *WINAPI PathFindNextComponentW(LPCWSTR);
+__declspec(dllimport) int WINAPI PathGetDriveNumberW(LPCWSTR);
+__declspec(dllimport) BOOL WINAPI PathIsFileSpecW(LPCWSTR);
+__declspec(dllimport) BOOL WINAPI PathIsRelativeW(LPCWSTR);
 __declspec(dllimport) BOOL WINAPI PathIsUNCW(LPCWSTR);
 __declspec(dllimport) BOOL WINAPI PathIsUNCServerW(LPCWSTR);
 
@@ -183,6 +186,48 @@ static void test_legacy_pointers(void)
           PathFindExtensionW(mutable_path)==extension,591);
 }
 
+static void test_legacy_path_classification(void)
+{
+    static const struct {
+        const WCHAR *path;
+        BOOL relative, file_spec;
+        int drive;
+    } cases[]={
+        {NULL,TRUE,FALSE,-1},
+        {L"",TRUE,TRUE,-1},
+        {L".",TRUE,TRUE,-1},
+        {L"..",TRUE,TRUE,-1},
+        {L"\\",FALSE,FALSE,-1},
+        {L"\\dir",FALSE,FALSE,-1},
+        {L"/",TRUE,TRUE,-1},
+        {L"dir/file",TRUE,TRUE,-1},
+        {L"dir\\file",TRUE,FALSE,-1},
+        {L":",TRUE,FALSE,-1},
+        {L"ab:cd",TRUE,FALSE,-1},
+        {L"C",TRUE,TRUE,-1},
+        {L"A:",FALSE,FALSE,0},
+        {L"c:file",FALSE,FALSE,2},
+        {L"C:\\folder",FALSE,FALSE,2},
+        {L"z:\\folder",FALSE,FALSE,25},
+        {L"1:\\bad",FALSE,FALSE,-1},
+        {L"한글",TRUE,TRUE,-1},
+        {L"한:\\bad",FALSE,FALSE,-1},
+        {L"\U0001f4c1:folder",TRUE,FALSE,-1},
+        {L"\\\\server\\share",FALSE,FALSE,-1},
+        {L"\\\\?\\",FALSE,FALSE,-1},
+        {L"\\\\?\\Z:",FALSE,FALSE,25},
+        {L"\\\\?\\c:\\local",FALSE,FALSE,2},
+        {L"\\\\?\\UNC\\server\\share",FALSE,FALSE,-1},
+        {L"\\\\.\\C:\\local",FALSE,FALSE,-1},
+    };
+    for (unsigned i=0;i<ARRAY_SIZE(cases);++i) {
+        const WCHAR *path=cases[i].path;
+        CHECK(PathIsRelativeW(path)==cases[i].relative,620+i);
+        CHECK(PathIsFileSpecW(path)==cases[i].file_spec,650+i);
+        CHECK(PathGetDriveNumberW(path)==cases[i].drive,680+i);
+    }
+}
+
 void start(void)
 {
     const DWORD last_error=0xe17e001u;
@@ -273,6 +318,7 @@ void start(void)
     test_extensions();
     test_legacy_unc();
     test_legacy_pointers();
+    test_legacy_path_classification();
     CHECK(GetLastError()==last_error,23);
     ExitProcess(42);
 }

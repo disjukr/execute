@@ -42,6 +42,9 @@ PathCchStripToRoot
 PathFindExtensionW
 PathFindFileNameW
 PathFindNextComponentW
+PathGetDriveNumberW
+PathIsFileSpecW
+PathIsRelativeW
 PathIsUNCEx
 PathIsUNCServerW
 PathIsUNCW
