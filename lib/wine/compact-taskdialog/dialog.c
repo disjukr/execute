@@ -2,7 +2,6 @@
  * Layout is a documented fixed-size fixture approximation of pinned Wine
  * dlls/comctl32_v6/taskdialog.c. Warning icon exact source pinned by check.mjs. */
 #define WIN32_LEAN_AND_MEAN
-#define _WIN32_WINNT 0x0600
 #include <windows.h>
 #include <commctrl.h>
 #include <intrin.h>
@@ -82,6 +81,13 @@ static BOOL prepare(struct dialog *d)
     if(!d->icon || !bits) { _cputs("icon-dib-red"); return FALSE; }
     d->icon_previous=SelectObject(d->icon_dc,d->icon);
     if(!d->icon_previous || d->icon_previous==HGDI_ERROR) { _cputs("icon-select-red"); return FALSE; }
+    HGDIOBJ old_font=SelectObject(d->icon_dc,d->font);
+    if(!old_font || old_font==HGDI_ERROR) { _cputs("prepare-font-select-red"); return FALSE; }
+    SIZE title,body;
+    BOOL fit=GetTextExtentPoint32W(d->icon_dc,d->title,count_text(d->title),&title) &&
+        GetTextExtentPoint32W(d->icon_dc,d->body,count_text(d->body),&body) &&
+        title.cx<=300 && body.cx<=292 && title.cy<=24 && body.cy<=24;
+    if(!SelectObject(d->icon_dc,old_font) || !fit) { _cputs("font-extents-red"); return FALSE; }
     for(UINT y=0;y<32;y++) for(UINT x=0;x<32;x++) {
         DWORD raw=le32(warning_bgra+((31-y)*32+x)*4), a=raw>>24;
         DWORD color=0xff000000;
@@ -115,7 +121,7 @@ static BOOL paint(struct dialog *d)
     if(!dc) { _cputs("paint-no-dc"); return FALSE; }
     HGDIOBJ old=SelectObject(dc,d->font);
     if(!old || old==HGDI_ERROR) _cputs("paint-font-select-red");
-    BOOL ok=old && old!=HGDI_ERROR &&
+    BOOL ok=old && old!=HGDI_ERROR && SetBkMode(dc,TRANSPARENT) &&
         paint_rect(dc,0,0,WIDTH,HEIGHT,PANEL) &&
         paint_rect(dc,0,80,WIDTH,120,RGB(232,237,242)) &&
         paint_rect(dc,277,87,352,112,RGB(42,87,142)) &&
