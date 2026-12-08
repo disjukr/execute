@@ -15,11 +15,15 @@ export interface ExecuteFileStat {
   kind: "file" | "directory";
   /** The backing filesystem marks this entry FILE_ATTRIBUTE_TEMPORARY. */
   temporary?: boolean;
+  /** Optional media type of this guest drive root, not the host's mount type. */
+  driveType?: "removable" | "fixed" | "network" | "optical" | "ramdisk";
 }
 
 export interface ExecuteFileSystem {
-  /** Inspect an absolute guest Windows path. Return undefined if absent. */
-  stat?(path: string, fields?: { temporary?: true }): ExecuteFileStat | undefined | Promise<ExecuteFileStat | undefined>;
+  /** Inspect an absolute guest Windows path. Return undefined if absent.
+   * With driveType, the requested path is a drive root; omit the field when
+   * its type is unknown. Reject on permission failure instead of reporting absence. */
+  stat?(path: string, fields?: { temporary?: true; driveType?: true }): ExecuteFileStat | undefined | Promise<ExecuteFileStat | undefined>;
   /** Read an absolute Windows path. Return undefined when it does not exist. */
   readFile(
     path: string,

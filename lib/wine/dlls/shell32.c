@@ -525,6 +525,20 @@ DWORD WINAPI SHRestricted(RESTRICTIONS restriction)
 #include "shell-explorer-role.h"
 #include "shell-current-directory.h"
 
+/* Shell ordinal 64 takes a zero-based drive letter. Installed Windows
+ * uses GetDriveTypeW on that root, or the empty root for invalid indices.
+ * Consult only the configured guest workspace, not the host's drive table. */
+int WINAPI DriveType(int drive)
+{
+    if ((unsigned)drive>25) return DRIVE_NO_ROOT_DIR;
+    WCHAR root[]=L"A:\\";
+    root[0]+=drive;
+    DWORD saved=GetLastError();
+    UINT type=GuiRequest(NULL,GUI_SHELL_STAT,3,(unsigned *)root);
+    RtlSetLastWin32Error(saved);
+    return type<=DRIVE_RAMDISK ? (int)type : DRIVE_UNKNOWN;
+}
+
 /* Shell ordinal 714. Native Windows recognizes the per-user LocalAppData
  * Temp subtree even for absent leaves, and existing objects with the
  * temporary attribute outside it. TMP/TEMP environment overrides alone do

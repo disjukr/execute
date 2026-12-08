@@ -16,6 +16,7 @@ ILCombine @25
 ILGetSize @152
 ILGetNext @153
 ILFree @155
+DriveType @64
 SHRestricted @100
 SHSimpleIDListFromPath @162
 PathIsTemporaryW @714 NONAME

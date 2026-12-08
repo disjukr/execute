@@ -2,12 +2,14 @@ import { memoryFileSystem, type ExecuteFileSystem } from "../browser/file-system
 import type { ExecuteRegistry } from "../browser/registry";
 import { runExecutable } from "../browser/launch";
 
-const path = "C:\\shell-known-folders.exe";
 const mode = new URLSearchParams(location.search).get("mode") ?? "1";
+const drive = mode === "drive-type" || mode === "drive-type-unavailable";
+const filename = drive ? "shell-drive-type.exe" : "shell-known-folders.exe";
+const path = "C:\\" + filename;
 const result = document.querySelector<HTMLElement>("#result")!;
 const verified: string[] = [];
 const files: ExecuteFileSystem = memoryFileSystem({
-  [path]: await fetch("./shell-known-folders.exe").then(response => response.blob()),
+  [path]: await fetch("./" + filename).then(response => response.blob()),
 });
 const userFolders = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
 const profile = "D:\\Profiles\\测试";
@@ -37,6 +39,23 @@ if (mode === "1" || mode === "6") files.stat = async path => {
   if (path === "E:\\Docs") return { kind: "file" };
   if (["C:\\windows", profile + "\\Cache", "D:\\PackageData\\测试\\LocalState"].includes(path)) return { kind: "directory" };
 };
+if (mode === "drive-type") files.stat = async (path, fields) => {
+  if (!fields?.driveType || !/^[A-Z]:\\$/.test(path)) throw Error("Unexpected metadata request");
+  verified.push(path);
+  switch (path[0]) {
+    case "A": return {kind:"directory",driveType:"removable"};
+    case "B": return undefined;
+    case "C": return {kind:"directory",driveType:"fixed"};
+    case "D": return {kind:"directory",driveType:"network"};
+    case "E": return {kind:"directory",driveType:"optical"};
+    case "F": return {kind:"directory",driveType:"ramdisk"};
+    case "G": return {kind:"directory"};
+    case "H": throw Error("Permission denied");
+    case "I": return {kind:"file",driveType:"network"};
+    case "J": return {kind:"directory",driveType:"unsupported" as never};
+    default: throw Error("Unexpected drive");
+  }
+};
 const packageMode = mode === "6" || mode === "bad";
 const packageData = packageMode ? {
   packageFullName: "Execute.Fixture_1.0.0.0_x64__abcdefghijkl1",
@@ -46,9 +65,9 @@ const packageData = packageMode ? {
   roamingFolder: "D:\\PackageData\\测试\\RoamingState",
 } : undefined;
 try {
-  const pending = runExecutable({path, args: [mode], packageData}, {
+  const pending = runExecutable({path, args: [drive ? (mode === "drive-type" ? "1" : "0") : mode], packageData}, {
     assetsURL: "../assets/", display: document.querySelector<HTMLElement>("#desktop")!,
-    signal: new AbortController().signal, fileSystem: files, registry: mode === "0" ? undefined : registry,
+    signal: new AbortController().signal, fileSystem: files, registry: mode === "0" || drive ? undefined : registry,
     onShellEvent() {},
   });
   if (packageData) packageData.localFolder = "C:\\ChangedAfterLaunch";
