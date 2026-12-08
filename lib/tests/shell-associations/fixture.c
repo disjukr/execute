@@ -2,6 +2,7 @@
 #define _PROPSYS_
 #include <windows.h>
 #include <propsys.h>
+#include <shellapi.h>
 
 __declspec(dllimport) HRESULT WINAPI AssocGetPropListForExt(LPCWSTR,REFPROPERTYKEY,REFIID,void **);
 
@@ -69,10 +70,21 @@ void start(void)
     LPCWSTR end=GetCommandLineW();
     while (*end) ++end;
     WCHAR mode=end[-1];
+    INT argc=0;
+    LPWSTR *argv=CommandLineToArgvW(L"demo \"two words\"", &argc);
+    if (!argv || argc!=2 || argv[1][3]!=L' ' || argv[1][9] || LocalFree(argv) ||
+        GetModuleHandleW(L"propsys.dll")) ExitProcess(9);
     if (!failure(L".probe",&unknown_preview,E_FAIL) ||
         !failure(L"Hi\\Other",&preview,E_INVALIDARG) ||
         !failure(L".\\Other",&preview,E_INVALIDARG) ||
         !failure(L"",&preview,E_INVALIDARG)) ExitProcess(10);
+    if (mode==L'3') {
+        if (!failure(L"Fixture.BadPrefix",&preview,E_INVALIDARG) ||
+            GetModuleHandleW(L"propsys.dll")) ExitProcess(13);
+        if (!failure(L".probe",&preview,HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND)) ||
+            GetModuleHandleW(L"propsys.dll")) ExitProcess(14);
+        ExitProcess(42);
+    }
     if (mode==L'2') {
         if (!failure(L".missing",&preview,HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION))) ExitProcess(11);
         ExitProcess(42);
@@ -85,7 +97,7 @@ void start(void)
     static const PROPERTYKEY *const size_only[]={&size};
     static const PROPERTYKEY *const title_only[]={&title};
     static const PROPERTYKEY *const type_only[]={&type_text};
-    if (!verify(L".probe",3,three)) ExitProcess(20);
+    if (!verify(L".probe",3,three) || !GetModuleHandleW(L"propsys.dll")) ExitProcess(20);
     if (!verify(L".fallback",1,size_only)) ExitProcess(21);
     if (!verify(L".legacy",1,title_only)) ExitProcess(22);
     if (!verify(L"Fixture.Direct",1,type_only)) ExitProcess(23);

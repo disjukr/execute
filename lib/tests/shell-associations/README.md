@@ -1,10 +1,26 @@
 # Scoped guest Shell32 ordinal 778 probe
 
-This is an explicit AMD64 interoperability capsule, not a replacement for the
-default Shell32. The ordinary Execute build, DLL selection, Windows registry,
-and Notepad/COMDLG32 have not been changed. The capsule exports only ordinal 778
-and imports the guest `PSGetPropertyDescriptionListFromString`; it is paired
-explicitly with a built guest Propsys supporting `IPropertyKeyStore`.
+This is an explicit AMD64 diagnostic variant of the full guest Shell32. The
+ordinary Execute build, DLL selection, Windows registry, and Notepad/COMDLG32
+are unchanged. The diagnostic builds the same normal Shell32 source, pinned
+Wine fragments, and peers, and adds ordinal #778 without a named alias.
+It uses the selected guest Propsys, not a native host COM service.
+
+There is no eager dependency on Propsys. Only after selecting a configured
+nonempty property string with the required `prop:` prefix does the ordinal
+lazily load guest `propsys.dll` and find the named parser. A successful
+loader reference is retained for the process, so returned COM vtables stay
+valid beyond the call. Missing and malformed association values do not load
+the module; the parser's own errors are propagated unchanged. Chromium and
+Node prove old Shell exports still work when no Propsys is supplied.
+The PE comparison checks that the existing named/ordinal ABI is preserved,
+with an additional kernel32 `LoadLibraryW` import but no added dependency DLL.
+
+The paired test Propsys capsule implements the parser and key-store interfaces;
+it is not a blanket replacement for the installed application's other
+Propsys imports. For an installed-app diagnostic, explicitly select this
+Shell32 and leave the rest of its tested DLL routing intact first. Record
+other missing imports separately.
 
 ## Verified native seam
 
@@ -57,8 +73,16 @@ node lib/tests/shell-associations/check.mjs RUNTIME /tmp/shell-associations PROP
 CHROME=/path/to/chromium node lib/tests/shell-associations/check-browser.mjs RUNTIME /tmp/shell-associations PROPSYS_DLL
 ```
 
+The build writes the full diagnostic `shell32.dll` and its fixture EXE to
+the explicitly supplied output directory. Do not point it at a shipping
+assets directory. Use an isolated diagnostic launch catalog to map that file as
+logical `shell32.dll`. Do not replace the native COMDLG32 or rewrite default
+module selection to try this probe.
+
 The Node test verifies the ordinary Shell32 still fails its ordinal binding and
 the explicit variant works through real AMD64 guest ABI. The Chromium test
 uses the actual browser process group and guest registry provider with a
-fixture map. Neither test executes the installed Windows DLLs or reads the
+fixture map. Both exercise lazy loading from the explicit DLL catalog and
+from a higher-priority fixture-backed system path over the ordinary loader
+transport. Neither test executes the installed Windows DLLs or reads the
 Windows registry.

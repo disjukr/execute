@@ -7,19 +7,31 @@ import { scopedRegistry } from "/registry.mjs";
 
 const out=document.querySelector("#status");
 const bytes=async path=>new Uint8Array(await (await fetch(path)).arrayBuffer());
-const log=[],fs=[];
+const outcomes=[];
 try {
   const baseURL=new URL("/assets/",location.href), exe="C:\\Fixtures\\shell-association.exe";
-  const [module,file,shell,propsys]=await Promise.all([
+  const [module,file,shell,kernelbase,propsys]=await Promise.all([
     WebAssembly.compileStreaming(fetch(new URL("process.wasm",baseURL))),
-    bytes("/fixture/shell-association.exe"),bytes("/fixture/shell32.dll"),bytes("/fixture/propsys.dll"),
+    bytes("/fixture/shell-association.exe"),bytes("/fixture/shell32.dll"),bytes("/assets/kernelbase.dll"),bytes("/fixture/propsys.dll"),
   ]);
-  const exit=await runProcessGroup(module,{[exe]:file,"shell32.dll":shell,"propsys.dll":propsys},exe,()=>{},{
-    baseURL,commandLine:"shell-association.exe 1",
-    guestRegistry:guestRegistry(scopedRegistry(log),new AbortController().signal),
-    statFile(path) { fs.push(["stat",path]); },
-    readFile(path) { fs.push(["read",path]); },
-  });
-  out.textContent=JSON.stringify({exit,log,fs});
-} catch (err) { out.textContent=JSON.stringify({error:String(err),log,fs}); }
+  for (const hostFirst of [false,true]) {
+    const log=[],fs=[],delivered=[];
+    const exit=await runProcessGroup(module,{
+      [exe]:file,"shell32.dll":shell,"kernelbase.dll":kernelbase,"propsys.dll":hostFirst ? shell : propsys,
+    },exe,()=>{},{
+      baseURL,commandLine:"shell-association.exe 1",
+      guestRegistry:guestRegistry(scopedRegistry(log),new AbortController().signal),
+      statFile(path) { fs.push(["stat",path]); },
+      readFile(path) {
+        fs.push(["read",path]);
+        if (hostFirst && path.toLowerCase()==="c:\\windows\\system32\\propsys.dll") {
+          delivered.push(path);
+          return propsys;
+        }
+      },
+    });
+    outcomes.push({exit,log,fs,hostFirst,delivered});
+  }
+  out.textContent=JSON.stringify({outcomes});
+} catch (err) { out.textContent=JSON.stringify({error:String(err),outcomes}); }
 </script>

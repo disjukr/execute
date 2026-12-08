@@ -88,6 +88,33 @@ static HRESULT read_guest_class_string(LPCWSTR path,LPCWSTR name,WCHAR **out)
     return hr;
 }
 
+/* Explicitly retain one successful loader reference for the guest process:
+ * COM return values may outlive the call and their vtables live in Propsys.
+ * Publication is atomic. Concurrent first calls can acquire additional
+ * references, retained until process exit just as the initial one is.
+ * Never load the module for a missing or invalid association. */
+static PVOID volatile property_module;
+static HRESULT parse_qualified_list(LPCWSTR text,REFIID iid,void **out)
+{
+    typedef HRESULT (WINAPI *parse_list)(LPCWSTR,REFIID,void **);
+    if ((text[0]!=L'p' && text[0]!=L'P') || (text[1]!=L'r' && text[1]!=L'R') ||
+        (text[2]!=L'o' && text[2]!=L'O') || (text[3]!=L'p' && text[3]!=L'P') ||
+        text[4]!=L':' || !text[5]) return E_INVALIDARG;
+    HMODULE module=InterlockedCompareExchangePointer(&property_module,NULL,NULL);
+    if (!module) {
+        module=LoadLibraryW(L"propsys.dll");
+        if (!module) {
+            DWORD error=GetLastError();
+            return HRESULT_FROM_WIN32(error ? error : ERROR_MOD_NOT_FOUND);
+        }
+        HMODULE existing=InterlockedCompareExchangePointer(&property_module,module,NULL);
+        if (existing) module=existing;
+    }
+    parse_list parser=(parse_list)GetProcAddress(module,"PSGetPropertyDescriptionListFromString");
+    if (!parser) return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+    return parser(text,iid,out);
+}
+
 HRESULT WINAPI AssocGetPropListForExt(LPCWSTR association,REFPROPERTYKEY key,REFIID iid,void **out)
 {
     if (!out) return E_POINTER;
@@ -131,7 +158,7 @@ HRESULT WINAPI AssocGetPropListForExt(LPCWSTR association,REFPROPERTYKEY key,REF
             if (found==S_FALSE) continue;
             hr=found;
             if (found==S_OK) {
-                hr=PSGetPropertyDescriptionListFromString(text,iid,out);
+                hr=parse_qualified_list(text,iid,out);
                 HeapFree(GetProcessHeap(),0,text);
             }
             goto done;
