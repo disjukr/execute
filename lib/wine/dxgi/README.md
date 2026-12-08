@@ -450,3 +450,9 @@ until their final release.
 EXECUTE_WEBGPU_SOFTWARE=1 ZIG=/path/to/zig CHROME=/path/to/chromium \
   node lib/tests/fixtures/dcomp-browser-texture/check.mjs path/to/matching-runtime-build --swapchain-fixture
 ```
+
+The optional combined `--swapchain-readback-fixture` builds both fixtures
+and checks the independent launch flags alone and together. The combined
+AMD64 guest reads its actual HWND-owned backbuffer through a separate
+staging texture before Present, and once after the swapchain releases its
+own backbuffer reference. The routine HWND Present remains GPU-only.

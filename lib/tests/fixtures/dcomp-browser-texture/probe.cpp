@@ -1034,6 +1034,33 @@ static void test_readback(WCHAR mode)
 #ifdef EXECUTE_TEST_DXGI_HWND
 static IDXGISwapChain *window_chain;
 static ID3D11Texture2D *window_back;
+#ifdef EXECUTE_TEST_D3D11_READBACK
+static bool window_copy_readback;
+static D3D11_TEXTURE2D_DESC window_staging_desc()
+{
+    auto desc=typed_desc();
+    desc.Width=4;
+    desc.Height=3;
+    desc.Usage=D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    return desc;
+}
+static void verify_window_back_readback(ID3D11DeviceContext *context,bool green)
+{
+    const auto desc=window_staging_desc();
+    ID3D11Texture2D *stage;
+    require(d3d->CreateTexture2D(&desc,nullptr,&stage)==S_OK && stage,444);
+    context->CopyResource(stage,window_back);
+    D3D11_MAPPED_SUBRESOURCE data;
+    require(context->Map(stage,0,D3D11_MAP_READ,0,&data)==S_OK &&
+        data.pData && data.RowPitch==16 && data.DepthPitch==48,445);
+    const auto *pixels=(const UINT *)data.pData;
+    for (UINT i=0;i<12;++i) require(pixels[i]==(green ? 0xff00ff00u : 0xffff0000u),446);
+    context->Unmap(stage,0);
+    require(stage->Release()==0,447);
+    _cputs("owned swapchain buffer staged and mapped\n");
+}
+#endif
 
 static void clear_window_back(bool green)
 {
@@ -1043,6 +1070,9 @@ static void clear_window_back(bool green)
     d3d->GetImmediateContext(&context);
     const FLOAT color[4]={green ? 0.0f : 1.0f,green ? 1.0f : 0.0f,0,1};
     context->ClearRenderTargetView(view,color);
+#ifdef EXECUTE_TEST_D3D11_READBACK
+    if (window_copy_readback) verify_window_back_readback(context,green);
+#endif
     context->Release();
     require(view->Release()==0,411);
 }
@@ -1105,6 +1135,15 @@ static LRESULT CALLBACK swapchain_wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 
 static void test_window_swapchain(WCHAR mode,IDXGIFactory1 *factory)
 {
+#ifdef EXECUTE_TEST_D3D11_READBACK
+    window_copy_readback=mode==L';';
+    if (mode==L'[')
+    {
+        const auto staging=window_staging_desc();
+        ID3D11Texture2D *disabled=(ID3D11Texture2D *)1;
+        require(d3d->CreateTexture2D(&staging,nullptr,&disabled)==DXGI_ERROR_UNSUPPORTED && !disabled,448);
+    }
+#endif
     WNDCLASSW wc={};
     wc.lpfnWndProc=swapchain_wndproc;
     wc.lpszClassName=L"ExecuteDxgiHwndSwapchain";
