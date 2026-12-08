@@ -157,6 +157,10 @@ HRESULT WINAPI ExecuteGetFileDialogClassObject(REFCLSID cls,REFIID iid,void **ou
     return CLASS_E_CLASSNOTAVAILABLE;
 }
 
+#ifdef EXECUTE_COMDLG_LEGACY
+#include "legacy-file-dialog.h"
+#endif
+
 #ifndef EXECUTE_COMDLG_COMBINED
 HRESULT WINAPI DllGetClassObject(REFCLSID cls,REFIID iid,void **output)
 {

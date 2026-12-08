@@ -1,0 +1,7 @@
+LIBRARY comdlg32.dll
+EXPORTS
+    DllGetClassObject=ExecuteGetFileDialogClassObject
+    GetOpenFileNameW=ExecuteLegacyGetOpenFileNameW
+    GetSaveFileNameW=ExecuteLegacyGetSaveFileNameW
+    CommDlgExtendedError
+    GetFileTitleW

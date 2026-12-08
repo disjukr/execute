@@ -38,3 +38,48 @@ guest picker, requiring a separate user selection or cancel. A callback can
 also close the dialog. Folder, selection, type, share, and overwrite events
 are not delivered; the picker itself obtains overwrite confirmation. This
 fixture does not claim complete `IFileDialogEvents` compatibility.
+
+## Legacy W ABI, explicit fixture only
+
+`build-legacy-fixture.js` builds a separate, explicitly supplied AMD64
+`comdlg32.dll` test capsule. It maps `GetOpenFileNameW` and
+`GetSaveFileNameW` to the existing guest Open/Save classes and scoped
+workspace picker, and reuses the Wine-adapted `GetFileTitleW` and guest TLS
+`CommDlgExtendedError`. It does not activate either class in a real app or
+change built-in/host DLL precedence, and no default renderer imports it.
+
+The narrow caller supplies modern `OPENFILENAMEW`, one filesystem selection
+and an existing-file Open or a Save without speculative file creation. The
+caller suppresses native cwd/MRU/checkbox changes. Initial guest path,
+filter pairs/index, caption and Save extension/overwrite checks are supported;
+the picker does not switch filters interactively. ANSI, multi-select, hooks,
+custom templates and custom filters are rejected rather than approximated.
+Cancellation leaves fields untouched and reports zero extended error. On a
+short filename buffer, the first WORD reports the required UTF-16 count,
+including the terminator, without committing offsets or title. Short titles
+truncate and terminate, following pinned Wine's wide implementation.
+
+```sh
+node lib/wine/file-dialog/build-legacy-fixture.js build/legacy-file-dialog
+node lib/tests/file-dialog/check-legacy.mjs build/lib build/legacy-file-dialog
+CHROME=/path/to/chromium node lib/tests/file-dialog/check-browser.mjs build/lib build/legacy-file-dialog --legacy
+```
+
+This is narrower than substituting stock Wine COMDLG32 (Wine 11.23,
+`6a4bd25`): the stock AMD64 binary eagerly imports 19 Shell32 symbols
+(including the currently missing `SHGetDesktopFolder` and
+`SHGetItemFromObject`), 117 USER32 and 33 GDI32 symbols, besides native UI
+libraries. Against the 2babe5d-era snapshot, 73 USER32 and 17 GDI32 imports
+were absent; this is only export presence, not behavior. The opt-in adapter
+instead invokes the already scoped file-selection implementation, with no
+native picker or Shell32 import added. The existing modern COM picker route
+and caller opt-in still apply independently.
+
+Windows Notepad 11.2609.11.0 x64 imports `GetFileTitleW`,
+`CommDlgExtendedError`, `PageSetupDlgW` and `PrintDlgExW` directly, not these
+legacy Open/Save functions. Its binary contains the Open/Save COM CLSIDs and
+interfaces, and imports `CoCreateInstance` through ole32. The matching
+WinAppRuntime.2 package had no static COMDLG32 import in the inspected PE
+inventory; dynamic activation is not proven by this check. This capsule
+deliberately has no PageSetup or Print exports and is not presented as a
+Notepad loader fix.
