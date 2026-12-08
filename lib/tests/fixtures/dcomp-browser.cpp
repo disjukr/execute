@@ -18,6 +18,10 @@ static IDCompositionTarget *blur_target;
 static IDCompositionVisual2 *blur_root;
 static IDCompositionGaussianBlurEffect *blur;
 static void prepare_blur();
+static IDCompositionTarget *clip_target;
+static IDCompositionVisual2 *clip_root,*clip_branch,*clip_leaf;
+static IDCompositionRectangleClip *clip_object;
+static void prepare_clipping();
 
 static void require(bool check, unsigned error) { if (!check) ExitProcess(error); }
 extern "C" __declspec(dllimport) int _cputs(const char *);
@@ -127,7 +131,47 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             require(blur_device->Release()==0,83);
             _cputs("blur-released\n");
             return 0;
+        case 'S':
+            prepare_clipping();
+            _cputs("clip-staged\n");
+            return 0;
+        case 'T':
+            require(SUCCEEDED(device->Commit()),95);
+            _cputs("clip-committed\n");
+            return 0;
+        case 'U':
+            require(SUCCEEDED(clip_object->SetRight(4)),96);
+            _cputs("clip-object-staged\n");
+            return 0;
+        case 'W':
+            require(SUCCEEDED(device->Commit()),97);
+            _cputs("clip-object-committed\n");
+            return 0;
+        case 'X': {
+            const D2D_RECT_F rect={2,1,14,6};
+            const union {UINT32 bits;float value;} nan={0x7fc00000};
+            const D2D_RECT_F invalid={nan.value,0,19,10};
+            require(SUCCEEDED(clip_branch->SetClip(rect)) &&
+                clip_branch->SetClip(invalid)==E_INVALIDARG && clip_object->Release()==0,98);
+            clip_object=nullptr;
+            require(SUCCEEDED(device->Commit()),99);
+            _cputs("clip-rectangle-committed\n");
+            return 0;
+        }
+        case 'Y':
+            require(SUCCEEDED(clip_branch->SetClip(static_cast<IDCompositionClip *>(nullptr))) &&
+                SUCCEEDED(device->Commit()),100);
+            _cputs("clip-removed\n");
+            return 0;
+        case 'Z': {
+            const D2D_RECT_F empty={3,0,3,10};
+            require(SUCCEEDED(clip_leaf->SetClip(empty)) && SUCCEEDED(device->Commit()),101);
+            _cputs("clip-empty\n");
+            return 0;
+        }
         case 'Q':
+            require(clip_target->Release()==0 && clip_root->Release()==0 &&
+                clip_branch->Release()==0 && clip_leaf->Release()==0,102);
             lower->Release();
             upper->Release();
             root->Release();
@@ -266,7 +310,9 @@ static void prepare_shared_scene()
     require(SUCCEEDED(producer_device->CreateSurfaceFromHwnd(lower_hwnd,&wnd_content)),75);
     require(SUCCEEDED(producer_root->SetContent(wnd_content)),76);
     wnd_content->Release();
+    const D2D_RECT_F producer_clip={0,0,22,18};
     require(SUCCEEDED(producer_root->SetOffsetX(2)) && SUCCEEDED(producer_root->SetOffsetY(1)) &&
+        SUCCEEDED(producer_root->SetClip(producer_clip)) &&
         SUCCEEDED(producer_target->SetRoot(producer_root)),77);
     require(SUCCEEDED(consumer_visual->SetOffsetX(8)) && SUCCEEDED(consumer_visual->SetOffsetY(5)) &&
         SUCCEEDED(device->CreateTargetForHwnd(target_hwnd,FALSE,&consumer_target)) &&
@@ -303,6 +349,45 @@ static void prepare_blur()
             SUCCEEDED(leaf->SetOffsetY(-3.0f)) && SUCCEEDED(blur_root->AddVisual(leaf,TRUE,nullptr)),94);
         leaf->Release();
     }
+    content->Release();
+}
+
+static void prepare_clipping()
+{
+    require(SUCCEEDED(device->CreateTargetForHwnd(target_hwnd,FALSE,&clip_target)) &&
+        SUCCEEDED(device->CreateVisual(&clip_root)) && SUCCEEDED(device->CreateVisual(&clip_branch)) &&
+        SUCCEEDED(device->CreateVisual(&clip_leaf)) && SUCCEEDED(device->CreateRectangleClip(&clip_object)),103);
+    const IID base_clip={0x64ac3703,0x9d3f,0x45ec,{0xa1,0x09,0x7c,0xac,0x0e,0x7a,0x13,0xa7}};
+    IUnknown *identity=nullptr;
+    require(SUCCEEDED(clip_object->QueryInterface(base_clip,reinterpret_cast<void **>(&identity))) &&
+        identity==clip_object && identity->Release()==1,104);
+    const union {UINT32 bits;float value;} nan={0x7fc00000};
+    require(SUCCEEDED(clip_object->SetLeft(2)) && SUCCEEDED(clip_object->SetTop(1)) &&
+        SUCCEEDED(clip_object->SetRight(10)) && SUCCEEDED(clip_object->SetBottom(6)) &&
+        clip_object->SetBottom(nan.value)==E_INVALIDARG,105);
+    IDCompositionDesktopDevice *different_device=nullptr;
+    IDCompositionRectangleClip *foreign_clip=nullptr;
+    require(SUCCEEDED(DCompositionCreateDevice2(nullptr,__uuidof(IDCompositionDesktopDevice),
+        reinterpret_cast<void **>(&different_device))) &&
+        SUCCEEDED(different_device->CreateRectangleClip(&foreign_clip)) &&
+        clip_branch->SetClip(foreign_clip)==E_INVALIDARG,106);
+    require(foreign_clip->Release()==0 && different_device->Release()==0,107);
+    IUnknown *content=nullptr;
+    IDCompositionVisual2 *sibling=nullptr;
+    const D2D_RECT_F leaf_rect={3,0,13,10};
+    require(SUCCEEDED(device->CreateSurfaceFromHwnd(lower_hwnd,&content)) &&
+        SUCCEEDED(clip_leaf->SetContent(content)) && SUCCEEDED(clip_leaf->SetOffsetX(1.0f)) &&
+        SUCCEEDED(clip_leaf->SetOffsetY(1.0f)) && SUCCEEDED(clip_leaf->SetClip(leaf_rect)),108);
+    require(SUCCEEDED(clip_branch->SetOffsetX(5.0f)) && SUCCEEDED(clip_branch->SetOffsetY(2.0f)) &&
+        SUCCEEDED(clip_branch->SetClip(clip_object)) &&
+        SUCCEEDED(clip_branch->AddVisual(clip_leaf,TRUE,nullptr)),109);
+    require(SUCCEEDED(device->CreateVisual(&sibling)) &&
+        SUCCEEDED(sibling->SetContent(content)) &&
+        SUCCEEDED(sibling->SetOffsetX(22.0f)) &&
+        SUCCEEDED(clip_root->AddVisual(clip_branch,TRUE,nullptr)) &&
+        SUCCEEDED(clip_root->AddVisual(sibling,TRUE,nullptr)) &&
+        SUCCEEDED(clip_target->SetRoot(clip_root)),110);
+    sibling->Release();
     content->Release();
 }
 

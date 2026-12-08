@@ -17,6 +17,8 @@ typedef struct target target;
 typedef struct visual visual;
 typedef struct source source;
 typedef struct gaussian gaussian;
+typedef struct rectangle_clip rectangle_clip;
+struct clip_rect { float left,top,right,bottom; };
 typedef struct device_iface { vtbl vt; device *owner; } device_iface;
 struct device {
     device_iface v1, v2, v3, desktop;
@@ -43,6 +45,9 @@ struct visual {
     visual *parent, *children, *next, *prev;
     source *content;
     gaussian *blur;
+    rectangle_clip *clip;
+    struct clip_rect clip_bounds;
+    BOOL static_clip;
     HANDLE retained_share;
 };
 struct source {
@@ -57,8 +62,14 @@ struct gaussian {
     device *dev;
     float sigma;
 };
+struct rectangle_clip {
+    vtbl vt;
+    ULONG refs;
+    device *dev;
+    struct clip_rect bounds;
+};
 static const void *const device1_vt[], *const device2_vt[], *const device3_vt[], *const desktop_vt[],
-    *const target_vt[], *const visual_vt[], *const source_vt[], *const gaussian_vt[];
+    *const target_vt[], *const visual_vt[], *const source_vt[], *const gaussian_vt[], *const rectangle_clip_vt[];
 static target *bound_targets; /* Checked across all devices in this process. */
 
 static const IID unknown_iid = {0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
@@ -67,6 +78,8 @@ static const IID device2_iid = {0x75f6468d,0x1b8e,0x447c,{0x9b,0xc6,0x75,0xfe,0x
 static const IID device3_iid = {0x0987cb06,0xf916,0x48bf,{0x8d,0x35,0xce,0x76,0x41,0x78,0x1b,0xd9}};
 static const IID effect_iid = {0xec81b08f,0xbfcb,0x4e8d,{0xb1,0x93,0xa9,0x15,0x58,0x79,0x99,0xe8}};
 static const IID filter_iid = {0x30c421d5,0x8cb2,0x4e9f,{0xb1,0x33,0x37,0xbe,0x27,0x0d,0x4a,0xc2}};
+static const IID clip_iid = {0x64ac3703,0x9d3f,0x45ec,{0xa1,0x09,0x7c,0xac,0x0e,0x7a,0x13,0xa7}};
+static const IID rectangle_clip_iid = {0x9842ad7d,0xd9cf,0x4908,{0xae,0xd7,0x48,0xb5,0x1d,0xa5,0xe7,0xc2}};
 static const IID gaussian_iid = {0x45d4d0b7,0x1bd4,0x454e,{0x88,0x94,0x2b,0xfa,0x68,0x44,0x30,0x33}};
 static const IID desktop_iid = {0x5f4633fe,0x1e08,0x4cb8,{0x8c,0x75,0xce,0x24,0x33,0x3f,0x56,2}};
 /* Wine staging b70caa17 patches 0024/0026 (native differential ABI). */
@@ -142,6 +155,26 @@ static HRESULT WINAPI gaussian_query(gaussian *effect, REFIID iid, void **out)
     *out=effect;
     return S_OK;
 }
+static ULONG WINAPI clip_addref(rectangle_clip *clip) { return ++clip->refs; }
+static ULONG WINAPI clip_release(rectangle_clip *clip)
+{
+    ULONG refs=--clip->refs;
+    if (!refs) {
+        drop(clip->dev);
+        dispose(clip);
+    }
+    return refs;
+}
+static HRESULT WINAPI clip_query(rectangle_clip *clip, REFIID iid, void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!same_iid(iid,&unknown_iid) && !same_iid(iid,&clip_iid) && !same_iid(iid,&rectangle_clip_iid))
+        return E_NOINTERFACE;
+    clip_addref(clip);
+    *out=clip;
+    return S_OK;
+}
 static ULONG WINAPI visual_addref(visual *v) { return ++v->refs; }
 static HRESULT WINAPI visual_clear(visual *);
 static ULONG WINAPI visual_release(visual *v)
@@ -151,6 +184,7 @@ static ULONG WINAPI visual_release(visual *v)
         visual_clear(v);
         if (v->content) source_release(v->content);
         if (v->blur) gaussian_release(v->blur);
+        if (v->clip) clip_release(v->clip);
         if (v->retained_share) CloseHandle(v->retained_share);
         drop(v->dev);
         dispose(v);
@@ -182,6 +216,53 @@ static HRESULT WINAPI visual_y(visual *v, float y)
 {
     if (!finite_float(y)) return E_INVALIDARG;
     v->y=y;
+    return S_OK;
+}
+/* The public clip APIs clamp finite local coordinates to ±2^21. */
+#define CLIP_LIMIT 2097152.0f
+static float clamp_clip(float value)
+{
+    return value<-CLIP_LIMIT ? -CLIP_LIMIT : value>CLIP_LIMIT ? CLIP_LIMIT : value;
+}
+static HRESULT WINAPI create_rectangle_clip(device_iface *iface, rectangle_clip **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    rectangle_clip *clip=allocate(sizeof(*clip));
+    if (!clip) return E_OUTOFMEMORY;
+    *clip=(rectangle_clip){rectangle_clip_vt,1,iface->owner,{-CLIP_LIMIT,-CLIP_LIMIT,CLIP_LIMIT,CLIP_LIMIT}};
+    retain(clip->dev);
+    *out=clip;
+    return S_OK;
+}
+static HRESULT set_clip_edge(float *edge, float value)
+{
+    if (!finite_float(value)) return E_INVALIDARG;
+    *edge=clamp_clip(value);
+    return S_OK;
+}
+static HRESULT WINAPI clip_left(rectangle_clip *clip, float value) { return set_clip_edge(&clip->bounds.left,value); }
+static HRESULT WINAPI clip_top(rectangle_clip *clip, float value) { return set_clip_edge(&clip->bounds.top,value); }
+static HRESULT WINAPI clip_right(rectangle_clip *clip, float value) { return set_clip_edge(&clip->bounds.right,value); }
+static HRESULT WINAPI clip_bottom(rectangle_clip *clip, float value) { return set_clip_edge(&clip->bounds.bottom,value); }
+static HRESULT WINAPI visual_clip_object(visual *v, rectangle_clip *clip)
+{
+    if (clip && (clip->vt!=rectangle_clip_vt || clip->dev!=v->dev)) return E_INVALIDARG;
+    if (clip) clip_addref(clip);
+    if (v->clip) clip_release(v->clip);
+    v->clip=clip;
+    v->static_clip=FALSE;
+    return S_OK;
+}
+static HRESULT WINAPI visual_clip_rect(visual *v, const struct clip_rect *bounds)
+{
+    if (!bounds || !finite_float(bounds->left) || !finite_float(bounds->top) ||
+        !finite_float(bounds->right) || !finite_float(bounds->bottom)) return E_INVALIDARG;
+    v->clip_bounds=(struct clip_rect){clamp_clip(bounds->left),clamp_clip(bounds->top),
+                                     clamp_clip(bounds->right),clamp_clip(bounds->bottom)};
+    if (v->clip) clip_release(v->clip);
+    v->clip=NULL;
+    v->static_clip=TRUE;
     return S_OK;
 }
 static HRESULT WINAPI visual_set_effect(visual *v, gaussian *effect)
@@ -372,7 +453,8 @@ static HRESULT WINAPI commit(device_iface *iface)
     for (target *t=d->targets;t;t=t->next) {
         if (++count>DCOMP_MAX_RECORDS) return E_OUTOFMEMORY;
         for (visual *v=t->root;v;v=next_visual(v))
-            if ((v->retained_share && ++count>DCOMP_MAX_RECORDS) ||
+            if (((v->clip || v->static_clip) && (count+=3)>DCOMP_MAX_RECORDS) ||
+                (v->retained_share && ++count>DCOMP_MAX_RECORDS) ||
                 (v->content && ++count>DCOMP_MAX_RECORDS) ||
                 (v->blur && v->blur->sigma>0 && (count+=2)>DCOMP_MAX_RECORDS)) return E_OUTOFMEMORY;
     }
@@ -385,6 +467,15 @@ static HRESULT WINAPI commit(device_iface *iface)
         while (v) {
             v->commit_x=v->x+(v->parent ? v->parent->commit_x : 0);
             v->commit_y=v->y+(v->parent ? v->parent->commit_y : 0);
+            if (v->clip || v->static_clip) {
+                const struct clip_rect *bounds=v->clip ? &v->clip->bounds : &v->clip_bounds;
+                const float left=v->commit_x+bounds->left, top=v->commit_y+bounds->top;
+                const float right=v->commit_x+bounds->right, bottom=v->commit_y+bounds->bottom;
+                if (!finite_float(left) || !finite_float(top) || !finite_float(right) || !finite_float(bottom))
+                    { dispose(layers); return E_INVALIDARG; }
+                layers[index++]=(struct layer){0,left,top,DCOMP_BEGIN_CLIP};
+                layers[index++]=(struct layer){0,right,bottom,DCOMP_CLIP_BOUNDS};
+            }
             if (v->blur && v->blur->sigma>0)
                 layers[index++]=(struct layer){0,v->blur->sigma,0,DCOMP_BEGIN_BLUR};
             if (v->retained_share || v->content) {
@@ -399,6 +490,8 @@ static HRESULT WINAPI commit(device_iface *iface)
             while (v) {
                 if (v->blur && v->blur->sigma>0)
                     layers[index++]=(struct layer){0,0,0,DCOMP_END_BLUR};
+                if (v->clip || v->static_clip)
+                    layers[index++]=(struct layer){0,0,0,DCOMP_END_CLIP};
                 if (v->next) { v=v->next; break; }
                 v=v->parent;
             }
@@ -484,7 +577,7 @@ static HRESULT WINAPI from_shared_visual(device_iface *iface, HANDLE handle, REF
 }
 
 #define TRANSFORMS no_object,no_object,no_object,no_object,no_object,no_group, \
-    no_object,no_object,no_object,no_object,no_group,no_object,no_object,no_object
+    no_object,no_object,no_object,no_object,no_group,no_object,create_rectangle_clip,no_object
 #define DEVICE_PREFIX device_query,device_addref,device_release,commit,not_implemented,not_implemented
 #define DEVICE2_PREFIX DEVICE_PREFIX,create_visual,no_factory,no_surface,no_surface,TRANSFORMS
 static const void *const device1_vt[] = {
@@ -508,10 +601,21 @@ static const void *const visual_vt[] = {
     not_implemented,visual_x,not_implemented,visual_y, /* animated offset, constant offset */
     not_implemented,not_implemented, /* transform object and matrix */
     not_implemented,visual_set_effect,not_implemented,not_implemented, /* parent, effect, interpolation, border */
-    not_implemented,not_implemented, /* clip object and rectangle */
+    visual_clip_object,visual_clip_rect, /* clip object and rectangle */
     visual_set_content,visual_insert,visual_remove,visual_clear,
     not_implemented, /* composite mode */
     not_implemented,not_implemented /* Visual2: opacity mode, backface visibility */
+};
+static const void *const rectangle_clip_vt[] = {
+    clip_query,clip_addref,clip_release,
+    not_implemented,clip_left,not_implemented,clip_top,
+    not_implemented,clip_right,not_implemented,clip_bottom,
+    /* The remaining eight radius properties accept animation and float
+     * overloads. Rounded clips and animated edges are not implemented. */
+    not_implemented,not_implemented,not_implemented,not_implemented,
+    not_implemented,not_implemented,not_implemented,not_implemented,
+    not_implemented,not_implemented,not_implemented,not_implemented,
+    not_implemented,not_implemented,not_implemented,not_implemented
 };
 static const void *const gaussian_vt[] = {
     gaussian_query,gaussian_addref,gaussian_release,
