@@ -1,0 +1,289 @@
+/* A standalone subset of the Windows Property System. The schema keys and
+ * interface layouts come from the Windows SDK; no property handlers or COM
+ * server registration are consulted. */
+#define COBJMACROS
+#define _PROPSYS_
+#include <windows.h>
+#include <stddef.h>
+#include <initguid.h>
+#include <propsys.h>
+#include <propkey.h>
+
+static const IID unknown_id={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+
+struct schema_entry {
+    const WCHAR *name;
+    const PROPERTYKEY *key;
+    VARTYPE type;
+};
+
+static const struct schema_entry schema[]={
+    {L"System.Title",&PKEY_Title,VT_LPWSTR},
+    {L"System.Author",&PKEY_Author,VT_VECTOR|VT_LPWSTR},
+    {L"System.Size",&PKEY_Size,VT_UI8},
+    {L"System.ItemNameDisplay",&PKEY_ItemNameDisplay,VT_LPWSTR},
+    {L"System.ItemTypeText",&PKEY_ItemTypeText,VT_LPWSTR},
+    {L"System.DateModified",&PKEY_DateModified,VT_FILETIME},
+};
+
+struct property_entry {
+    const struct schema_entry *property;
+    PROPDESC_VIEW_FLAGS view;
+};
+struct description_list {
+    IPropertyDescriptionList iface;
+    LONG refs;
+    UINT count;
+    struct property_entry entries[];
+};
+struct description {
+    IPropertyDescription iface;
+    LONG refs;
+    struct property_entry entry;
+};
+
+static BOOL equal_iid(REFIID a,REFIID b)
+{
+    if (!a || !b) return FALSE;
+    if (a->Data1!=b->Data1 || a->Data2!=b->Data2 || a->Data3!=b->Data3) return FALSE;
+    for (UINT i=0;i<8;++i) if (a->Data4[i]!=b->Data4[i]) return FALSE;
+    return TRUE;
+}
+
+static HRESULT WINAPI list_query(IPropertyDescriptionList *iface,REFIID iid,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!equal_iid(iid,&IID_IPropertyDescriptionList) && !equal_iid(iid,&unknown_id))
+        return E_NOINTERFACE;
+    IPropertyDescriptionList_AddRef(iface);
+    *out=iface;
+    return S_OK;
+}
+static ULONG WINAPI list_add(IPropertyDescriptionList *iface)
+{ return InterlockedIncrement(&((struct description_list *)iface)->refs); }
+static ULONG WINAPI list_drop(IPropertyDescriptionList *iface)
+{
+    ULONG refs=InterlockedDecrement(&((struct description_list *)iface)->refs);
+    if (!refs) HeapFree(GetProcessHeap(),0,iface);
+    return refs;
+}
+static HRESULT WINAPI list_count(IPropertyDescriptionList *iface,UINT *out)
+{
+    if (!out) return E_POINTER;
+    *out=((struct description_list *)iface)->count;
+    return S_OK;
+}
+
+static HRESULT WINAPI description_query(IPropertyDescription *iface,REFIID iid,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!equal_iid(iid,&IID_IPropertyDescription) && !equal_iid(iid,&unknown_id))
+        return E_NOINTERFACE;
+    IPropertyDescription_AddRef(iface);
+    *out=iface;
+    return S_OK;
+}
+static ULONG WINAPI description_add(IPropertyDescription *iface)
+{ return InterlockedIncrement(&((struct description *)iface)->refs); }
+static ULONG WINAPI description_drop(IPropertyDescription *iface)
+{
+    ULONG refs=InterlockedDecrement(&((struct description *)iface)->refs);
+    if (!refs) HeapFree(GetProcessHeap(),0,iface);
+    return refs;
+}
+static HRESULT WINAPI description_key(IPropertyDescription *iface,PROPERTYKEY *out)
+{
+    if (!out) return E_POINTER;
+    *out=*((struct description *)iface)->entry.property->key;
+    return S_OK;
+}
+
+static HRESULT WINAPI description_name(IPropertyDescription *iface,WCHAR **out)
+{
+    typedef void *(WINAPI *task_alloc)(SIZE_T);
+    if (!out) return E_POINTER;
+    *out=NULL;
+    /* The caller frees the result with the same COM task allocator. Do not
+     * hand out HeapAlloc storage if no guest task allocator was loaded. */
+    HMODULE module=GetModuleHandleW(L"combase.dll");
+    task_alloc alloc=module ? (task_alloc)GetProcAddress(module,"CoTaskMemAlloc") : NULL;
+    if (!alloc) {
+        module=GetModuleHandleW(L"ole32.dll");
+        if (module) alloc=(task_alloc)GetProcAddress(module,"CoTaskMemAlloc");
+    }
+    if (!alloc) return E_NOTIMPL;
+    const WCHAR *name=((struct description *)iface)->entry.property->name;
+    SIZE_T chars=1;
+    while (name[chars-1]) ++chars;
+    WCHAR *value=alloc(chars*sizeof(*value));
+    if (!value) return E_OUTOFMEMORY;
+    for (SIZE_T i=0;i<chars;++i) value[i]=name[i];
+    *out=value;
+    return S_OK;
+}
+static HRESULT WINAPI description_type(IPropertyDescription *iface,VARTYPE *out)
+{
+    if (!out) return E_POINTER;
+    *out=((struct description *)iface)->entry.property->type;
+    return S_OK;
+}
+static HRESULT WINAPI description_view(IPropertyDescription *iface,PROPDESC_VIEW_FLAGS *out)
+{
+    if (!out) return E_POINTER;
+    *out=((struct description *)iface)->entry.view;
+    return S_OK;
+}
+
+/* Valid COM vtable entries fail honestly where this capsule has no property
+ * schema metadata or handler. They do not manufacture display labels,
+ * type masks, mutable values or handler results. */
+#define NO_METADATA(method, ...) \
+    static HRESULT WINAPI method(IPropertyDescription *iface, __VA_ARGS__) { return E_NOTIMPL; }
+static HRESULT WINAPI no_string(IPropertyDescription *iface,WCHAR **out)
+{
+    if (out) *out=NULL;
+    return E_NOTIMPL;
+}
+NO_METADATA(type_flags, PROPDESC_TYPE_FLAGS mask, PROPDESC_TYPE_FLAGS *out)
+NO_METADATA(column_width, UINT *out)
+NO_METADATA(display_type, PROPDESC_DISPLAYTYPE *out)
+NO_METADATA(column_state, SHCOLSTATEF *out)
+NO_METADATA(grouping, PROPDESC_GROUPING_RANGE *out)
+NO_METADATA(relative_type, PROPDESC_RELATIVEDESCRIPTION_TYPE *out)
+static HRESULT WINAPI relative_description(IPropertyDescription *iface,REFPROPVARIANT a,
+                                           REFPROPVARIANT b,LPWSTR *left,LPWSTR *right)
+{
+    if (left) *left=NULL;
+    if (right) *right=NULL;
+    return E_NOTIMPL;
+}
+NO_METADATA(sort_description, PROPDESC_SORTDESCRIPTION *out)
+static HRESULT WINAPI sort_label(IPropertyDescription *iface,BOOL descending,LPWSTR *out)
+{ return no_string(iface,out); }
+NO_METADATA(aggregation_type, PROPDESC_AGGREGATION_TYPE *out)
+NO_METADATA(condition_type, PROPDESC_CONDITION_TYPE *type, CONDITION_OPERATION *op)
+static HRESULT WINAPI enum_type_list(IPropertyDescription *iface,REFIID iid,void **out)
+{
+    if (out) *out=NULL;
+    return E_NOTIMPL;
+}
+NO_METADATA(coerce, PROPVARIANT *value)
+static HRESULT WINAPI format(IPropertyDescription *iface,REFPROPVARIANT value,
+                             PROPDESC_FORMAT_FLAGS flags,LPWSTR *out)
+{ return no_string(iface,out); }
+NO_METADATA(is_canonical, REFPROPVARIANT value)
+#undef NO_METADATA
+
+static IPropertyDescriptionVtbl description_vtbl={
+    description_query,description_add,description_drop,description_key,description_name,
+    description_type,no_string,no_string,type_flags,description_view,column_width,display_type,
+    column_state,grouping,relative_type,relative_description,sort_description,sort_label,aggregation_type,
+    condition_type,enum_type_list,coerce,format,is_canonical
+};
+static HRESULT WINAPI list_at(IPropertyDescriptionList *iface,UINT index,REFIID iid,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    struct description_list *list=(struct description_list *)iface;
+    if (index>=list->count) return E_INVALIDARG;
+    if (!equal_iid(iid,&IID_IPropertyDescription) && !equal_iid(iid,&unknown_id))
+        return E_NOINTERFACE;
+    struct description *item=HeapAlloc(GetProcessHeap(),0,sizeof(*item));
+    if (!item) return E_OUTOFMEMORY;
+    item->iface.lpVtbl=&description_vtbl;
+    item->refs=1;
+    item->entry=list->entries[index]; /* No reference into the list allocation. */
+    *out=&item->iface;
+    return S_OK;
+}
+static IPropertyDescriptionListVtbl list_vtbl={list_query,list_add,list_drop,list_count,list_at};
+
+#define MAX_SCHEMA_NAME 64
+#define MAX_LIST_ENTRIES 64
+
+static BOOL name_char(WCHAR c)
+{
+    return (c>=L'A' && c<=L'Z') || (c>=L'a' && c<=L'z') ||
+           (c>=L'0' && c<=L'9') || c==L'.' || c==L'_';
+}
+static const struct schema_entry *lookup(const WCHAR *name,UINT length)
+{
+    for (UINT i=0;i<ARRAYSIZE(schema);++i) {
+        UINT n=0;
+        while (n<length && schema[i].name[n]==name[n]) ++n;
+        if (n==length && !schema[i].name[n]) return &schema[i];
+    }
+    return NULL;
+}
+static HRESULT parse_entry(const WCHAR **input,struct property_entry *item)
+{
+    const WCHAR *text=*input;
+    UINT flags=0;
+    const UINT columns=PDVF_SHOWINPRIMARYLIST|PDVF_SHOWINSECONDARYLIST;
+    for (;;) {
+        UINT bit;
+        switch (*text) {
+        case L'0': bit=columns|PDVF_SHOWBYDEFAULT; break;
+        case L'1': bit=columns; break;
+        case L'2': bit=PDVF_SHOWINSECONDARYLIST; break;
+        case L'-': bit=PDVF_SORTDESCENDING; break;
+        case L'^': bit=PDVF_BEGINNEWGROUP; break;
+        case L'/': if (flags&PDVF_CENTERALIGN) return E_INVALIDARG; bit=PDVF_RIGHTALIGN; break;
+        case L'|': if (flags&PDVF_RIGHTALIGN) return E_INVALIDARG; bit=PDVF_CENTERALIGN; break;
+        case L'*': bit=PDVF_SHOWONLYIFPRESENT; break;
+        case L'~': bit=PDVF_HIDELABEL; break;
+        case L'#': bit=PDVF_FILLAREA; break;
+        case L'?': case L'<': case L'&': return E_NOTIMPL; /* Not represented by the public PDVF enum. */
+        default: goto name;
+        }
+        if (flags&bit) return E_INVALIDARG; /* Duplicate flag or conflicting column modes. */
+        flags|=bit;
+        ++text;
+    }
+name:;
+    const WCHAR *start=text;
+    while (name_char(*text)) {
+        if (text-start>=MAX_SCHEMA_NAME || (*text==L'.' && (text==start || text[-1]==L'.')))
+            return E_INVALIDARG;
+        ++text;
+    }
+    if (text==start || text[-1]==L'.') return E_INVALIDARG;
+    if (*text==L']') return E_NOTIMPL; /* Extended tiles end-column marker. */
+    if (*text && *text!=L';') return E_INVALIDARG;
+    item->property=lookup(start,(UINT)(text-start));
+    if (!item->property) return TYPE_E_ELEMENTNOTFOUND;
+    item->view=(PROPDESC_VIEW_FLAGS)flags;
+    *input=*text ? text+1 : text;
+    return S_OK;
+}
+
+HRESULT WINAPI PSGetPropertyDescriptionListFromString(LPCWSTR text,REFIID iid,void **out)
+{
+    if (!out) return E_INVALIDARG;
+    *out=NULL;
+    if (!text || !iid) return E_INVALIDARG;
+    if (!equal_iid(iid,&IID_IPropertyDescriptionList) && !equal_iid(iid,&unknown_id))
+        return E_NOINTERFACE;
+    if ((text[0]!=L'p' && text[0]!=L'P') || (text[1]!=L'r' && text[1]!=L'R') ||
+        (text[2]!=L'o' && text[2]!=L'O') || (text[3]!=L'p' && text[3]!=L'P') ||
+        text[4]!=L':' || !text[5]) return E_INVALIDARG;
+
+    struct property_entry entries[MAX_LIST_ENTRIES];
+    UINT count=0;
+    for (text+=5;*text;++count) {
+        if (count==ARRAYSIZE(entries)) return HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW);
+        HRESULT hr=parse_entry(&text,&entries[count]);
+        if (FAILED(hr)) return hr;
+    }
+    struct description_list *list=HeapAlloc(GetProcessHeap(),0,
+        offsetof(struct description_list,entries)+(SIZE_T)count*sizeof(list->entries[0]));
+    if (!list) return E_OUTOFMEMORY;
+    list->iface.lpVtbl=&list_vtbl;
+    list->refs=1;
+    list->count=count;
+    for (UINT i=0;i<count;++i) list->entries[i]=entries[i];
+    *out=&list->iface;
+    return S_OK;
+}
