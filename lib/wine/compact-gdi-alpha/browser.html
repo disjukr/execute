@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8"><title>Compact browser-paint AlphaBlend</title>
+<main id="display" class="execute-workarea"></main>
+<script type="module">
+import {runProcessGroup} from "/process-group.js";
+window.alphaReceipt={ready:false,exit:null,error:null};
+try {
+  const read=async name=>new Uint8Array(await (await fetch(name)).arrayBuffer());
+  const exe="C:\\Fixtures\\compact-alpha.exe",baseURL=new URL("/assets/",location.href);
+  const files={
+    [exe]:await read("/probe.exe"),
+    "gdi32.dll":await read("/selected-gdi32.dll"),
+    "user32.dll":await read("/assets/user32.dll"),
+    "kernelbase.dll":await read("/assets/kernelbase.dll"),
+  };
+  const module=await WebAssembly.compileStreaming(fetch("/assets/process.wasm"));
+  let text="";
+  const decoder=new TextDecoder();
+  window.alphaReceipt.exit=await runProcessGroup(module,files,exe,chunk=>{
+    text+=decoder.decode(chunk,{stream:true});
+    if (text.includes("alpha-painted")) window.alphaReceipt.ready=true;
+  },{baseURL,display:document.querySelector("#display")});
+} catch (ex) { window.alphaReceipt.error=String(ex); }
+</script>
