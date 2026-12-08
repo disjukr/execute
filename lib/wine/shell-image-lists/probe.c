@@ -16,6 +16,58 @@ static int decode(const uint8_t *data,size_t length,unsigned edge)
     return execute_shell_icon32_decode(data,length,edge,pixels,edge*edge*4,mask,edge*4);
 }
 
+static uint8_t authored[6+2*16+40+32*32*4+32*4];
+
+static void pack(uint8_t *p,uint32_t value,unsigned size)
+{
+    for(unsigned i=0;i<size;++i) p[i]=(uint8_t)(value>>(i*8));
+}
+
+static int authored_case(unsigned edge)
+{
+    const size_t color_size=edge*edge*4,frame_size=40+color_size+edge*4;
+    uint8_t *frame=authored+38,*color=frame+40,*and_mask=color+color_size;
+    for(size_t i=0;i<sizeof(authored);++i) authored[i]=0;
+    pack(authored+2,1,2);
+    pack(authored+4,1,2);
+    authored[6]=authored[7]=edge;
+    pack(authored+10,1,2);
+    pack(authored+12,32,2);
+    pack(authored+14,frame_size,4);
+    pack(authored+18,38,4);
+    pack(frame,40,4);
+    pack(frame+4,edge,4);
+    pack(frame+8,edge*2,4);
+    pack(frame+12,1,2);
+    pack(frame+14,32,2);
+    /* Bottom right must become the last destination texel, top left
+     * must become the first; an invisible colored texel loses its RGB. */
+    pack(color+(edge-1)*4,0xff506070,4);
+    pack(color+(edge-1)*edge*4,0x80402010,4);
+    pack(color+4,0x00abcdef,4);
+    and_mask[(edge-1)*4]=0x80;
+    if (edge==16) and_mask[(edge-1)*4+3]=0xee;
+    CHECK(decode(authored,38+frame_size,edge) &&
+          pixels[0]==8 && pixels[1]==16 && pixels[2]==32 && pixels[3]==128 &&
+          pixels[color_size-4]==112 && pixels[color_size-3]==96 &&
+          pixels[color_size-2]==80 && pixels[color_size-1]==255 &&
+          !pixels[(edge-1)*edge*4+4] && !pixels[(edge-1)*edge*4+5] &&
+          !pixels[(edge-1)*edge*4+6] && !pixels[(edge-1)*edge*4+7] &&
+          mask[0]==0x80 && !mask[3],0);
+    const uint64_t good=digest(pixels,color_size);
+    pack(authored+4,2,2);
+    for(unsigned i=0;i<16;++i) authored[22+i]=authored[6+i];
+    CHECK(!decode(authored,38+frame_size,edge),0); /* overlapping exact duplicate */
+    authored[22]=64; /* different size; otherwise valid-looking partial overlap */
+    pack(authored+30,frame_size-1,4);
+    pack(authored+34,39,4);
+    CHECK(!decode(authored,38+frame_size,edge),0);
+    pack(authored+4,1,2);
+    pack(frame+8,edge,4);
+    CHECK(!decode(authored,38+frame_size,edge) && digest(pixels,color_size)==good,0);
+    return 1;
+}
+
 int start(void)
 {
     const size_t length=sizeof(wine_document_ico);
@@ -40,5 +92,6 @@ int start(void)
     CHECK(!execute_shell_icon32_decode(wine_document_ico,length,16,pixels,16*16*4,pixels+4,16*4) &&
           digest(pixels,32*32*4)==UINT64_C(0xbbdc50558b5432c2) &&
           digest(mask,32*4)==UINT64_C(0x2f1dec9833e9930d),7);
+    CHECK(authored_case(16) && authored_case(32),8);
     return 42;
 }
