@@ -145,7 +145,7 @@ void start(void)
     make_template();
     REQUIRE(!ExecuteCreateOwnedDialogTemplateFixture(parent,bytes,length-1,font,page_proc,parameter) &&
         GetLastError()==ERROR_INVALID_DATA && !created && !GetWindow(parent,GW_CHILD),5);
-    REQUIRE(!ExecuteCreateOwnedDialogTemplateFixture(parent,(const void *)0x10000,length,font,page_proc,parameter) &&
+    REQUIRE(!ExecuteCreateOwnedDialogTemplateFixture(parent,(const void *)0x7fffdeadc000ULL,length,font,page_proc,parameter) &&
         GetLastError()==ERROR_NOACCESS && !created && !GetWindow(parent,GW_CHILD),6);
     REQUIRE(!ExecuteCreateOwnedDialogTemplateFixture(parent,bytes+2,length-2,font,page_proc,parameter) &&
         GetLastError()==ERROR_INVALID_PARAMETER && !created,7);
