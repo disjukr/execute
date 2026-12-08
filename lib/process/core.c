@@ -791,11 +791,11 @@ WINE_IMPORT("RtlCreateUnicodeString")
 extern unsigned rtl_create_unicode(uintptr_t, uintptr_t);
 WINE_IMPORT("RtlCreateUnicodeStringFromAsciiz")
 extern unsigned rtl_create_unicode_ascii(uintptr_t, uintptr_t);
-#define RTL_BITMAP_VOID(name, types, args) WINE_IMPORT(#name) extern void bitmap_##name types;
-#define RTL_BITMAP_RETURN(type, name, types, args) WINE_IMPORT(#name) extern type bitmap_##name types;
-#include "../wine/ntdll/rtl-bitmap-gates.inc"
-#undef RTL_BITMAP_VOID
-#undef RTL_BITMAP_RETURN
+#define RTL_GATE_VOID(name, types, args) WINE_IMPORT(#name) extern void rtl_guest_##name types;
+#define RTL_GATE_RETURN(type, name, types, args) WINE_IMPORT(#name) extern type rtl_guest_##name types;
+#include "../wine/ntdll/rtl-gates.inc"
+#undef RTL_GATE_VOID
+#undef RTL_GATE_RETURN
 WINE_IMPORT("guest_vsnprintf")
 extern int guest_vsnprintf(uintptr_t, size_t, uintptr_t, uintptr_t);
 WINE_IMPORT("guest_vsnwprintf")
@@ -1242,11 +1242,11 @@ static int step(int single_slice) {
     case RTL_ANSI_TO_UNICODE: regs.gpr[0]=rtl_ansi_to_unicode(regs.gpr[1],regs.gpr[2],(uint8_t)regs.gpr[8]); break;
     case RTL_UNICODE_TO_ANSI: regs.gpr[0]=rtl_unicode_to_ansi(regs.gpr[1],regs.gpr[2],(uint8_t)regs.gpr[8]); break;
     case RTL_CREATE_UNICODE: regs.gpr[0]=rtl_create_unicode(regs.gpr[1],regs.gpr[2]); break;
-#define RTL_BITMAP_VOID(name, types, args) case RTL_BITMAP_##name: bitmap_##name args; break;
-#define RTL_BITMAP_RETURN(type, name, types, args) case RTL_BITMAP_##name: regs.gpr[0]=bitmap_##name args; break;
-#include "../wine/ntdll/rtl-bitmap-gates.inc"
-#undef RTL_BITMAP_VOID
-#undef RTL_BITMAP_RETURN
+#define RTL_GATE_VOID(name, types, args) case RTL_GUEST_##name: rtl_guest_##name args; break;
+#define RTL_GATE_RETURN(type, name, types, args) case RTL_GUEST_##name: regs.gpr[0]=rtl_guest_##name args; break;
+#include "../wine/ntdll/rtl-gates.inc"
+#undef RTL_GATE_VOID
+#undef RTL_GATE_RETURN
     case RTL_CREATE_UNICODE_ASCII: regs.gpr[0]=rtl_create_unicode_ascii(regs.gpr[1],regs.gpr[2]); break;
     case GET_CMDLINE: regs.gpr[0] = command_line(); break;
     case NT_ALLOC:
