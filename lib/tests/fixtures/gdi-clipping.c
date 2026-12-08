@@ -950,6 +950,29 @@ static void verify_background_mode(void)
             GetBkMode(dst)==0,234);
 }
 
+static void verify_graphics_mode(void)
+{
+    HDC dc=CreateCompatibleDC(NULL);
+    HBRUSH brush=CreateSolidBrush(RGB(1,2,3));
+    require(dc && brush,245);
+    SetLastError(0x4321);
+    require(GetGraphicsMode(dc)==GM_COMPATIBLE && GetLastError()==0x4321 &&
+            SetMapMode(dc,MM_ANISOTROPIC)==MM_TEXT &&
+            SetWindowExtEx(dc,2,3,NULL) && SetViewportExtEx(dc,-4,5,NULL) &&
+            GetGraphicsMode(dc)==GM_COMPATIBLE,246);
+    const HDC invalid[]={NULL,(HDC)brush,(HDC)(ULONG_PTR)0x89abcdefu};
+    for (UINT i=0;i<sizeof(invalid)/sizeof(*invalid);i++) {
+        SetLastError(0x4321);
+        require(GetGraphicsMode(invalid[i])==0 && GetLastError()==ERROR_INVALID_HANDLE,247);
+    }
+    require(DeleteDC(dc),248);
+    HDC replacement=CreateCompatibleDC(NULL);
+    require(replacement && replacement!=dc,249);
+    SetLastError(0x4321);
+    require(GetGraphicsMode(dc)==0 && GetLastError()==ERROR_INVALID_HANDLE &&
+            GetGraphicsMode(replacement)==GM_COMPATIBLE &&
+            DeleteDC(replacement) && DeleteObject(brush),250);
+}
 static void verify_dc_dpi_scale(void)
 {
     HDC dc=CreateCompatibleDC(NULL),related=CreateCompatibleDC(dc);
@@ -1057,6 +1080,7 @@ void start(void)
     verify_dib_readback();
     verify_background_mode();
     verify_dc_dpi_scale();
+    verify_graphics_mode();
     require(SelectObject(src,prev)==bitmap && DeleteObject(bitmap) && DeleteDC(src) &&
             SelectObject(dst,original)==brush && DeleteObject(brush) && DeleteObject(copy),18);
     DisplayFreeDC(dst);

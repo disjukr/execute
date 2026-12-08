@@ -20,6 +20,8 @@ static void load_face(void)
 
 static void render_and_check(HDC dc)
 {
+    SetLastError(0x4321);
+    if (GetGraphicsMode(dc)!=GM_COMPATIBLE || GetLastError()!=0x4321) ExitProcess(19);
     const COLORREF background=RGB(220,230,240);
     HBRUSH brush=CreateSolidBrush(background);
     HGDIOBJ old_brush=SelectObject(dc,brush),old_font=SelectObject(dc,face);

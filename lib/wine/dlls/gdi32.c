@@ -491,6 +491,16 @@ INT WINAPI GetMapMode(HDC hdc)
     release_dc_ptr(dc);
     return mode;
 }
+/* Read only: the public Wine getter uses the live client DC attribute
+ * and does not acquire the drawing context's owning thread. */
+INT WINAPI GetGraphicsMode(HDC hdc)
+{
+    DC *dc=get_dc_obj(hdc);
+    if (!dc) { RtlSetLastWin32Error(ERROR_INVALID_HANDLE); return 0; }
+    INT mode=dc->attr->disabled ? 0 : dc->attr->graphics_mode;
+    GDI_ReleaseObj(hdc);
+    return mode;
+}
 /* Same DC state and mode validation as Wine gdi32/dc.c. */
 INT WINAPI SetBkMode(HDC hdc,int mode)
 {
