@@ -4,7 +4,7 @@ import {
   ExecuteDesktop, type ExecuteDllSearch, type ExecuteFileSystem, type ExecuteRegistry, type LaunchSpec,
 } from "@disjukr/execute";
 import "@disjukr/execute/style.css";
-import "./style.css";
+import "../src/style.css";
 
 const endpoint = "/__execute_windows_host/";
 const tokenKey = "execute.localWindowsHostToken";

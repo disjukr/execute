@@ -17,7 +17,9 @@ start it as a Windows process.
 
 The test page injects the real Windows filesystem and registry,
 registered package dependency paths, and the System32 API-set schema into
-the standard Execute props. This works without a Rieul daemon or a deployed
+the public props of `@disjukr/execute`. The page, Vite config, HTTP bridge,
+and PowerShell helper all live here. The library only handles guest I/O
+through those provider interfaces. This works without a Rieul daemon or a deployed
 preview. After editing the runtime, run `pnpm build:runtime` and reload
 this page. For UI-only changes, Vite reloads the page without the runtime
 build. Network/Winsock is not enabled by this test harness. Run

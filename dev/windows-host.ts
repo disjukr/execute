@@ -168,7 +168,7 @@ export function windowsHostPlugin(): Plugin {
       http.once("listening", () => {
         const address = http.address();
         if (address && typeof address === "object")
-          console.log(`Windows host test: http://127.0.0.1:${address.port}/windows-host.html#${secret}`);
+          console.log(`Windows host test: http://127.0.0.1:${address.port}/dev/windows-host.html#${secret}`);
       });
       async function route(req: IncomingMessage, res: ServerResponse, url: URL) {
         const operation = url.pathname.slice(endpoint.length + 1);
