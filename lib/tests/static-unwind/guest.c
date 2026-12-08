@@ -44,7 +44,7 @@ void fixture_emit(void)
         ULONG_PTR high;
         __asm__ volatile("movq %%gs:8,%0":"=r"(high));
         context.Rsp=high-8;
-    } else if (mode==L'I') output=(ULONG_PTR)frame_handler;
+    } else if (mode==L'I') output=((ULONG_PTR)frame_handler+7)&~(ULONG_PTR)7;
     ULONG previous=0;
     void *protect_at=NULL;
     SIZE_T bytes=1;
