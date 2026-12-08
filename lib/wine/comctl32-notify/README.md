@@ -10,9 +10,10 @@ a queue dispatch function, or ordinal #342 SendNotifyEx. The latter alone
 performs a parent fallback.
 
 The diagnostic scope is the owning same-process Unicode GUI thread. For that
-scope the planned oracle uses valid HWNDs and an actual WndProc to check
-nested delivery, exact caller payload pointer and mutation, signed 64-bit
-reply, ordinary source control ID, a temporary NMHDR, and the Wine-specific
+scope the oracle uses real registered top-level guest HWNDs and the actual
+WndProc to check nested delivery, exact caller payload pointer and mutation,
+signed 64-bit reply, the observed source ID (zero for this ordinary compact
+window), a temporary NMHDR, and the Wine-specific
 sentinel behavior (prepopulated header retained; WPARAM's sender ID is first
 narrowed to UINT). Null/sentinel errors and stale recipients are separately
 rejected. Unsupported ANSI, cross-thread/process, broadcast and hook/context
@@ -29,6 +30,12 @@ missing named SendMessageW from user32.dll:
     node lib/wine/comctl32-notify/check-binding-red.mjs OLD_BUILD /tmp/comctl-notify
     CHROME=chromium node lib/wine/comctl32-notify/check-browser.mjs OLD_BUILD /tmp/comctl-notify --expect-no-sendmessage
 
-Once the real USER32 synchronous route is available, remove the red flag to
-exercise the WndProc in Chromium. **No positive run has been verified in this
-change.** No shared composition, default or host UI route is installed.
+For the positive oracle, use the matching runtime built with
+`--with-user32-notify-fixture` and explicitly select its
+`user32-notify-fixture.dll` as the guest's `user32.dll` in a separate
+asset directory. Leave the compiled default USER32 unchanged. The actual
+WndProc case passed in Chromium with this opt-in selection; the same build
+with its default USER32 still fails at the exact missing
+`user32.dll!SendMessageW` import. Physical child-window creation,
+cross-thread sends and real Notepad/COMDLG launch are not tested here.
+No shared composition, default or host UI route is installed.

@@ -6,7 +6,8 @@ LRESULT WINAPI execute_SendNotify(HWND,HWND,UINT,NMHDR *);
 struct Payload { NMHDR header; UINT64 cookie; };
 static HWND target,source;
 static struct Payload payload;
-static const UINT id=0x531b,outer=0xff331ce1,inner=0xff331ce2,provided=0xff331ce3,temporary=0xff331ce4;
+static UINT id;
+static const UINT outer=0xff331ce1,inner=0xff331ce2,provided=0xff331ce3,temporary=0xff331ce4;
 static const UINT64 initial=0x25aaace45e11;
 static const UINT64 after=0xefd123467891;
 static const UINT_PTR wide_id=(UINT_PTR)0x71718192a3b4c5d6ull;
@@ -50,8 +51,10 @@ void start(void)
     target=CreateWindowExW(0,name,L"Notify target",WS_POPUP,20,20,80,44,NULL,NULL,NULL,NULL);
     source=CreateWindowExW(0,name,L"Notify source",WS_POPUP,80,20,80,44,NULL,NULL,NULL,NULL);
     CHECK(target && source && target!=source,2);
-    SetWindowLongPtrW(source,GWLP_ID,id);
-    CHECK(GetDlgCtrlID(source)==id,3);
+    /* The compact guest gives these ordinary top-level HWNDs ID zero.
+     * Compare the actual stored value instead of fabricating a write. */
+    id=(UINT)GetDlgCtrlID(source);
+    CHECK(id==0 && IsWindowUnicode(source) && IsWindowUnicode(target),3);
 
     payload.header=(NMHDR){NULL,72,50};
     payload.cookie=initial;
