@@ -173,6 +173,7 @@ EXPORT("registerClass") unsigned register_class(unsigned tid,unsigned length,cli
     current->req.request_header.request_size=0;
     return reply.atom;
 }
+_Static_assert(GUEST_DPI_UNAWARE_CONTEXT==NTUSER_DPI_UNAWARE,"Wine unaware DPI context ABI");
 EXPORT("openWindow") unsigned open_window(unsigned tid,unsigned width,unsigned height,unsigned length,atom_t atom,unsigned style,unsigned ex,user_handle_t owner,int x,int y)
 {
     current=get_ptid_entry(tid);
@@ -184,7 +185,8 @@ EXPORT("openWindow") unsigned open_window(unsigned tid,unsigned width,unsigned h
     current->req.request_header.request_size=sizeof(data.info)+length*sizeof(WCHAR);
     struct create_window_reply reply={0};
     clear_error();
-    req_create_window(&(struct create_window_request){.atom=atom,.owner=owner,.dpi=96,.scale={1,1}},&reply);
+    req_create_window(&(struct create_window_request){.atom=atom,.owner=owner,
+        .dpi_context=GUEST_DPI_UNAWARE_CONTEXT,.dpi=GUEST_DESKTOP_DPI,.scale={1,1}},&reply);
     current->req_data=NULL;
     current->req.request_header.request_size=0;
     struct window *w=get_user_object(reply.handle,NTUSER_OBJ_WINDOW);
@@ -334,6 +336,15 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         return 1;
     }
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (op==GUI_QUERY_WINDOW_DPI) {
+        result[0]=result[1]=result[2]=result[3]=0;
+        if (!current || !w || !w->thread || w->desktop!=display_desktop) return 0;
+        unsigned context=w->shared->dpi_context;
+        result[0]=NTUSER_DPI_CONTEXT_IS_MONITOR_AWARE(context) ?
+            w->shared->dpi : NTUSER_DPI_CONTEXT_GET_DPI(context);
+        result[1]=context;
+        return 1;
+    }
     if (op==GUI_READ_WINDOW_GEOMETRY) {
         result[0]=result[1]=result[2]=result[3]=0;
         if (!current || !w || !w->thread || w->desktop!=display_desktop ||
@@ -495,7 +506,8 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         current->req.request_header.request_size=sizeof(info);
         struct create_window_reply reply={0};
         clear_error();
-        req_create_window(&(struct create_window_request){.parent=hwnd,.atom=LOWORD(arg),.dpi=96,.scale={1,1}},&reply);
+        req_create_window(&(struct create_window_request){.parent=hwnd,.atom=LOWORD(arg),
+            .dpi_context=GUEST_DPI_UNAWARE_CONTEXT,.dpi=GUEST_DESKTOP_DPI,.scale={1,1}},&reply);
         current->req_data=NULL;
         current->req.request_header.request_size=0;
         struct window *child=get_user_object(reply.handle,NTUSER_OBJ_WINDOW);

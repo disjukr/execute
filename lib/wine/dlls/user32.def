@@ -58,6 +58,11 @@ GetClientRect
 MapWindowPoints
 ClientToScreen
 ScreenToClient
+GetDpiForWindow
+GetWindowDpiAwarenessContext
+GetThreadDpiAwarenessContext
+GetDpiForSystem
+GetDpiAwarenessContextForProcess
 RegisterClipboardFormatW
 RegisterClipboardFormatA
 GetClipboardFormatNameW

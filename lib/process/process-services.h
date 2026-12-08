@@ -92,6 +92,7 @@ enum window_service {
     GUI_RECORD_WINDOW_FRAME = 63,
     GUI_REGISTER_USER_ATOM = 64,
     GUI_GET_USER_ATOM_NAME = 68,
+    GUI_QUERY_WINDOW_DPI = 69,
     GUI_SHELL_RECENT = 70,
     GUI_DWM_NONCLIENT_RTL = 71,
     GUI_DWM_DISALLOW_PEEK = 72
@@ -101,9 +102,17 @@ enum {
 };
 /* A fixed 96-DPI guest frame, not the browser's CSS decorations. */
 enum {
+    GUEST_DESKTOP_DPI = 96,
     GUEST_FRAME_THICKNESS = 4,
     GUEST_FRAME_CAPTION = 34,
     GUEST_FRAME_MENU = 19
+};
+/* Wine MAKE_NTUSER_DPI_CONTEXT(DPI_AWARENESS_UNAWARE, 1, 96, 0). */
+#define GUEST_DPI_UNAWARE_CONTEXT ((GUEST_DESKTOP_DPI << 8) | 0x10)
+enum window_dpi_query {
+    WINDOW_DPI_VALUE = 0,
+    WINDOW_DPI_CONTEXT = 1,
+    WINDOW_DPI_PROCESS_CONTEXT = 2
 };
 enum window_geometry {
     WINDOW_GEOMETRY_RECT = 0,

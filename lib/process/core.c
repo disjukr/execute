@@ -60,7 +60,7 @@ static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
 enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_CREATE_MUTANT, NATIVE_RELEASE_MUTANT, NATIVE_OPEN_SEMAPHORE, NATIVE_CREATE_SEMAPHORE, NATIVE_RELEASE_SEMAPHORE, NATIVE_UPDATE_WNF, NATIVE_QUERY_SYSTEM_EX, NATIVE_SET_VALUE_KEY, NATIVE_QUERY_OBJECT, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
-enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_REGISTER_WINDOW_MESSAGE, WINE_GET_CLIPBOARD_FORMAT_NAME, WINE_WIN32U_COUNT };
+enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_REGISTER_WINDOW_MESSAGE, WINE_GET_CLIPBOARD_FORMAT_NAME, WINE_GET_PROCESS_DPI_CONTEXT, WINE_WIN32U_COUNT };
 static uint64_t wine_win32u_pc[WINE_WIN32U_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
@@ -944,7 +944,7 @@ static uint32_t window_geometry(uint32_t hwnd,unsigned operation,uint64_t param,
             return 0;
         }
         guest_read(&args,param,sizeof(args));
-        if (args.dpi && args.dpi!=96) {
+        if (args.dpi && args.dpi!=GUEST_DESKTOP_DPI) {
             set_last_error(120); /* guest desktop is fixed at 96 DPI */
             return 0;
         }
@@ -964,7 +964,7 @@ static uint32_t window_geometry(uint32_t hwnd,unsigned operation,uint64_t param,
         set_last_error(87);
         return 0;
     }
-    if (dpi && dpi!=96) {
+    if (dpi && dpi!=GUEST_DESKTOP_DPI) {
         set_last_error(120);
         return 0;
     }
@@ -1080,6 +1080,33 @@ static unsigned get_clipboard_format_name(uint32_t format,uint64_t out,int32_t c
     return result;
 }
 
+static unsigned read_dpi(uint64_t identity,unsigned op)
+{
+    if (op==WINDOW_DPI_PROCESS_CONTEXT) {
+        /* The runtime initializes each process to the guest desktop's
+         * unaware profile; no awareness changes are implemented here. */
+        if (identity==UINT64_MAX || !identity) return GUEST_DPI_UNAWARE_CONTEXT;
+        set_last_error(6); /* No DPI context provider for other process handles. */
+        return 0;
+    }
+    if (op!=WINDOW_DPI_VALUE && op!=WINDOW_DPI_CONTEXT) {
+        set_last_error(87);
+        return 0;
+    }
+    uint64_t scratch=(regs.gpr[4]-16)&~UINT64_C(15);
+    uint32_t words[4];
+    if (!guest_can_access(scratch,sizeof(words),WRITE|READ)) {
+        set_last_error(998);
+        return 0;
+    }
+    if (!gui_request((uint32_t)identity,GUI_QUERY_WINDOW_DPI,0,scratch)) {
+        set_last_error(1400);
+        return 0;
+    }
+    guest_read(words,scratch,sizeof(words));
+    return words[op];
+}
+
 static int step(int single_slice) {
     mapping_checkpoint();
     unsigned event;
@@ -1107,6 +1134,10 @@ static int step(int single_slice) {
                     unsigned present = hwnd && gui_request((uint32_t)hwnd,GUI_IS_WINDOW,0,0);
                     if (hwnd && !present) set_last_error(1400); /* ERROR_INVALID_WINDOW_HANDLE */
                     regs.gpr[0] = present;
+                    return 0;
+                }
+                if (selector==WINE_GET_DPI_FOR_WINDOW_SELECTOR || selector==WINE_GET_WINDOW_DPI_CONTEXT_SELECTOR) {
+                    regs.gpr[0]=read_dpi(hwnd,selector==WINE_GET_DPI_FOR_WINDOW_SELECTOR ? WINDOW_DPI_VALUE : WINDOW_DPI_CONTEXT);
                     return 0;
                 }
                 unsigned relation=selector==WINE_GET_PARENT_SELECTOR ? WINDOW_QUERY_PARENT :
@@ -1143,7 +1174,7 @@ static int step(int single_slice) {
                     selector==WINE_SCREEN_TO_CLIENT_SELECTOR) {
                     const unsigned operation=selector==WINE_MAP_WINDOW_POINTS_SELECTOR ? WINDOW_GEOMETRY_MAP_POINTS :
                         selector==WINE_CLIENT_TO_SCREEN_SELECTOR ? WINDOW_GEOMETRY_CLIENT_TO_SCREEN : WINDOW_GEOMETRY_SCREEN_TO_CLIENT;
-                    regs.gpr[0]=window_geometry(regs.gpr[10],operation,regs.gpr[2],96);
+                    regs.gpr[0]=window_geometry(regs.gpr[10],operation,regs.gpr[2],GUEST_DESKTOP_DPI);
                     return 0;
                 }
                 if (selector==WINE_GET_WINDOW_THREAD_SELECTOR) {
@@ -1184,6 +1215,11 @@ static int step(int single_slice) {
             if (regs.rip == wine_win32u_pc[WINE_GET_CLIPBOARD_FORMAT_NAME] &&
                 (uint32_t)regs.gpr[0]==WINE_GET_CLIPBOARD_FORMAT_NAME_SERVICE) {
                 regs.gpr[0]=get_clipboard_format_name(regs.gpr[10],regs.gpr[2],regs.gpr[8]);
+                return 0;
+            }
+            if (regs.rip == wine_win32u_pc[WINE_GET_PROCESS_DPI_CONTEXT] &&
+                (uint32_t)regs.gpr[0]==WINE_GET_PROCESS_DPI_CONTEXT_SERVICE) {
+                regs.gpr[0]=read_dpi(regs.gpr[10],WINDOW_DPI_PROCESS_CONTEXT);
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_QUERY_SYSTEM_EX]) {
@@ -1390,6 +1426,7 @@ static int step(int single_slice) {
     case WINDOW_GEOMETRY: regs.gpr[0]=window_geometry(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]); break;
     case REGISTER_USER_ATOM: regs.gpr[0]=register_clipboard_format(regs.gpr[1]); break;
     case GET_USER_FORMAT_NAME: regs.gpr[0]=get_clipboard_format_name(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
+    case READ_DPI: regs.gpr[0]=read_dpi(regs.gpr[1],regs.gpr[2]); break;
     case COMPOSITION_COMMIT: regs.gpr[0]=composition_commit(regs.gpr[1],regs.gpr[2]); break;
     case SURFACE_PRESENT: surface_present(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case ENTER_CS: regs.gpr[0] = enter_cs(regs.gpr[1]); break;

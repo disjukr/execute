@@ -77,24 +77,48 @@ ULONG_PTR WindowGeometry(HWND hwnd,unsigned op,const void *params,unsigned dpi);
 struct map_window_points_args { HWND target; POINT *points; UINT count,dpi; };
 BOOL WINAPI GetWindowRect(HWND hwnd,RECT *rect)
 {
-    return WindowGeometry(hwnd,WINDOW_GEOMETRY_RECT,rect,96);
+    return WindowGeometry(hwnd,WINDOW_GEOMETRY_RECT,rect,GUEST_DESKTOP_DPI);
 }
 BOOL WINAPI GetClientRect(HWND hwnd,RECT *rect)
 {
-    return WindowGeometry(hwnd,WINDOW_GEOMETRY_CLIENT_RECT,rect,96);
+    return WindowGeometry(hwnd,WINDOW_GEOMETRY_CLIENT_RECT,rect,GUEST_DESKTOP_DPI);
 }
 INT WINAPI MapWindowPoints(HWND from,HWND to,POINT *points,UINT count)
 {
-    struct map_window_points_args args={to,points,count,96};
-    return WindowGeometry(from,WINDOW_GEOMETRY_MAP_POINTS,&args,96);
+    struct map_window_points_args args={to,points,count,GUEST_DESKTOP_DPI};
+    return WindowGeometry(from,WINDOW_GEOMETRY_MAP_POINTS,&args,GUEST_DESKTOP_DPI);
 }
 BOOL WINAPI ClientToScreen(HWND hwnd,POINT *pt)
 {
-    return WindowGeometry(hwnd,WINDOW_GEOMETRY_CLIENT_TO_SCREEN,pt,96);
+    return WindowGeometry(hwnd,WINDOW_GEOMETRY_CLIENT_TO_SCREEN,pt,GUEST_DESKTOP_DPI);
 }
 BOOL WINAPI ScreenToClient(HWND hwnd,POINT *pt)
 {
-    return WindowGeometry(hwnd,WINDOW_GEOMETRY_SCREEN_TO_CLIENT,pt,96);
+    return WindowGeometry(hwnd,WINDOW_GEOMETRY_SCREEN_TO_CLIENT,pt,GUEST_DESKTOP_DPI);
+}
+
+ULONG_PTR ReadDpi(ULONG_PTR identity,unsigned op);
+
+UINT WINAPI GetDpiForWindow(HWND hwnd)
+{
+    return ReadDpi((ULONG_PTR)hwnd,WINDOW_DPI_VALUE);
+}
+DPI_AWARENESS_CONTEXT WINAPI GetWindowDpiAwarenessContext(HWND hwnd)
+{
+    return (DPI_AWARENESS_CONTEXT)ReadDpi((ULONG_PTR)hwnd,WINDOW_DPI_CONTEXT);
+}
+DPI_AWARENESS_CONTEXT WINAPI GetDpiAwarenessContextForProcess(HANDLE process)
+{
+    return (DPI_AWARENESS_CONTEXT)ReadDpi((ULONG_PTR)process,WINDOW_DPI_PROCESS_CONTEXT);
+}
+DPI_AWARENESS_CONTEXT WINAPI GetThreadDpiAwarenessContext(void)
+{
+    /* The compact UI does not configure awareness overrides. */
+    return GetDpiAwarenessContextForProcess((HANDLE)(LONG_PTR)-1);
+}
+UINT WINAPI GetDpiForSystem(void)
+{
+    return GUEST_DESKTOP_DPI;
 }
 
 UINT RegisterUserAtom(LPCWSTR name);

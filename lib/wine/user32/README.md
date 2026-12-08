@@ -105,6 +105,14 @@ state as the pinned Wine `NtUserRegisterWindowMessage` and
 for W and codepage bytes for A. Format registration does not open a
 clipboard or transfer data to the browser or OS clipboard.
 
+The modeled desktop initializes windows as DPI-unaware at 96 DPI. The
+pinned Wine HWND DPI selectors read the same per-window server metadata as
+compact USER32, including child inheritance. The pinned current-process
+DPI query supplies Wine's own encoded context, which its public geometry
+wrappers use when the thread has no override. Process queries accept the
+current-process pseudo-handle (or null); real process handles, guest DPI
+changes and dynamic monitor scaling are not implemented.
+
 To run the dispatch regression against the actual built Wine PE in addition
 to the self-contained fixture (build the corresponding Wine NTDLL for the
 probe's additional imports):
