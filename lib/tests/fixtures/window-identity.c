@@ -4,6 +4,15 @@
 __declspec(dllimport) ULONG_PTR WINAPI NtUserCallHwnd(HWND,DWORD);
 __declspec(dllimport) ULONG_PTR WINAPI NtUserCallHwndParam(HWND,ULONG_PTR,DWORD);
 __declspec(dllimport) ULONG WINAPI NtUserGetProcessDpiAwarenessContext(HANDLE);
+__declspec(dllimport) INT WINAPI NtUserGetClassName(HWND,BOOL,void *);
+static INT class_name(HWND hwnd,WCHAR *buffer,UINT count)
+{
+    struct { USHORT length,capacity; WCHAR *buffer; } name={0xbeef,count*2,buffer};
+    INT result=NtUserGetClassName(hwnd,FALSE,&name);
+    if (name.length!=0xbeef || name.capacity!=count*2) ExitProcess(25);
+    return result;
+}
+#define CLASS_NAME class_name
 #define WINDOW_DPI(h) ((UINT)NtUserCallHwnd(h,WINE_GET_DPI_FOR_WINDOW_SELECTOR))
 #define WINDOW_CONTEXT(h) ((UINT_PTR)NtUserCallHwnd(h,WINE_GET_WINDOW_DPI_CONTEXT_SELECTOR))
 #define PROCESS_CONTEXT(h) ((UINT_PTR)NtUserGetProcessDpiAwarenessContext(h))
@@ -13,6 +22,7 @@ __declspec(dllimport) ULONG WINAPI NtUserGetProcessDpiAwarenessContext(HANDLE);
 #define VISIBLE(h) ((BOOL)NtUserCallHwnd(h,WINE_IS_WINDOW_VISIBLE_SELECTOR))
 #define ENABLED(h) ((BOOL)NtUserCallHwnd(h,WINE_IS_WINDOW_ENABLED_SELECTOR))
 #else
+#define CLASS_NAME GetClassNameW
 #define WINDOW_DPI GetDpiForWindow
 #define WINDOW_CONTEXT(h) ((UINT_PTR)GetWindowDpiAwarenessContext(h))
 #define PROCESS_CONTEXT(h) ((UINT_PTR)GetDpiAwarenessContextForProcess(h))
@@ -59,6 +69,28 @@ static void check_dpi(HWND hwnd)
     if (PROCESS_CONTEXT((HANDLE)1) || GetLastError()!=ERROR_INVALID_HANDLE)
         ExitProcess(19);
 }
+static BOOL same_name(const WCHAR *a,const WCHAR *b)
+{
+    while (*a && *a==*b) { ++a; ++b; }
+    return *a==*b;
+}
+static void check_class(HWND hwnd,const WCHAR *expected,UINT length)
+{
+    WCHAR output[48];
+    output[5]='!';
+    if (CLASS_NAME(hwnd,output,48)!=length || !same_name(output,expected) ||
+        CLASS_NAME(hwnd,output,48)!=length) ExitProcess(26);
+    output[5]='!';
+    if (CLASS_NAME(hwnd,output,5)!=4 || output[4] || output[5]!='!' ||
+        output[0]!=expected[0] || output[1]!=expected[1] || output[2]!=expected[2] || output[3]!=expected[3])
+        ExitProcess(27);
+#ifndef TEST_WINE_WIN32U
+    char narrow[8]={'!','!','!','!','!','!','!','!'};
+    if (GetClassNameA(hwnd,narrow,5)!=4 || narrow[4] || narrow[5]!='!' ||
+        narrow[0]!=expected[0] || narrow[1]!=expected[1] || narrow[2]!=expected[2] || narrow[3]!=expected[3])
+        ExitProcess(28);
+#endif
+}
 static void with_server_windows(WCHAR *cmd)
 {
     HWND owner=handle(&cmd), popup=handle(&cmd), disabled=handle(&cmd), hidden=handle(&cmd);
@@ -87,6 +119,20 @@ static void with_server_windows(WCHAR *cmd)
         WINDOW(owner,~0u) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(10);
     check_dpi(owner);
     check_dpi(foreign);
+    check_class(owner,L"QueryWindow",11);
+    check_class(child,L"QueryWindow",11);
+    check_class(foreign,L"qUERYwINDOW",11);
+    WCHAR class_out[16]={L'!',L'!'};
+    if (CLASS_NAME(stale,class_out,16) || GetLastError()!=ERROR_INVALID_WINDOW_HANDLE ||
+        class_out[0]!=L'!' || CLASS_NAME(owner,class_out,1) ||
+        GetLastError()!=ERROR_INSUFFICIENT_BUFFER || class_out[0]!=L'!' ||
+        CLASS_NAME(owner,NULL,16) || GetLastError()!=ERROR_NOACCESS)
+        ExitProcess(29);
+#ifdef TEST_WINE_WIN32U
+    struct { USHORT length,capacity; WCHAR *buffer; } real={9,sizeof(class_out),class_out};
+    if (NtUserGetClassName(owner,TRUE,&real) || GetLastError()!=ERROR_CALL_NOT_IMPLEMENTED ||
+        real.length!=9 || class_out[0]!=L'!') ExitProcess(30);
+#endif
     /* Dialog children share their actual parent's DPI even if their browser
      * view has not registered a positioned raster yet. */
     if (WINDOW_DPI(child)!=96 || WINDOW_CONTEXT(child)!=WINDOW_CONTEXT(owner) ||
@@ -142,6 +188,7 @@ void start(void)
         WINDOW(hidden,GW_OWNER)!=owner || WINDOW(owner,GW_ENABLEDPOPUP)!=popup ||
         !VISIBLE(owner) || !VISIBLE(popup) || VISIBLE(hidden) || ENABLED(hidden)) ExitProcess(14);
     check_dpi(owner);
+    check_class(owner,L"WindowIdentityFixture",21);
     if (!DestroyWindow(popup) || WINDOW(owner,GW_ENABLEDPOPUP)) ExitProcess(15);
     DWORD pid=456;
     if (THREAD(popup,&pid) || pid!=456 || GetLastError()!=ERROR_INVALID_WINDOW_HANDLE) ExitProcess(16);

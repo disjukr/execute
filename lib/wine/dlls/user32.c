@@ -121,6 +121,31 @@ UINT WINAPI GetDpiForSystem(void)
     return GUEST_DESKTOP_DPI;
 }
 
+int GetUserClassName(HWND hwnd,WCHAR *output,int capacity);
+__declspec(dllimport) LONG WINAPI RtlUnicodeToMultiByteN(char *,ULONG,ULONG *,const WCHAR *,ULONG);
+
+INT WINAPI GetClassNameW(HWND hwnd,LPWSTR output,INT capacity)
+{
+    return GetUserClassName(hwnd,output,capacity);
+}
+INT WINAPI GetClassNameA(HWND hwnd,LPSTR output,INT capacity)
+{
+    WCHAR wide[GUEST_USER_ATOM_NAME_MAX+1];
+    ULONG length=0;
+    if (capacity<=0) return 0;
+    if (!output) {
+        SetLastError(ERROR_NOACCESS);
+        return 0;
+    }
+    INT chars=GetUserClassName(hwnd,wide,ARRAY_SIZE(wide));
+    if (!chars) return 0;
+    /* Use Wine's guest codepage conversion, preserving character
+     * boundaries when ANSI output is truncated. */
+    RtlUnicodeToMultiByteN(output,capacity-1,&length,wide,chars*sizeof(WCHAR));
+    output[length]=0;
+    return length;
+}
+
 UINT RegisterUserAtom(LPCWSTR name);
 int GetUserFormatName(UINT format,WCHAR *out,int capacity);
 

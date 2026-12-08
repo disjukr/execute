@@ -63,6 +63,8 @@ GetWindowDpiAwarenessContext
 GetThreadDpiAwarenessContext
 GetDpiForSystem
 GetDpiAwarenessContextForProcess
+GetClassNameW
+GetClassNameA
 RegisterClipboardFormatW
 RegisterClipboardFormatA
 GetClipboardFormatNameW

@@ -60,7 +60,7 @@ static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
 enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_CREATE_MUTANT, NATIVE_RELEASE_MUTANT, NATIVE_OPEN_SEMAPHORE, NATIVE_CREATE_SEMAPHORE, NATIVE_RELEASE_SEMAPHORE, NATIVE_UPDATE_WNF, NATIVE_QUERY_SYSTEM_EX, NATIVE_SET_VALUE_KEY, NATIVE_QUERY_OBJECT, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
-enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_REGISTER_WINDOW_MESSAGE, WINE_GET_CLIPBOARD_FORMAT_NAME, WINE_GET_PROCESS_DPI_CONTEXT, WINE_WIN32U_COUNT };
+enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_REGISTER_WINDOW_MESSAGE, WINE_GET_CLIPBOARD_FORMAT_NAME, WINE_GET_PROCESS_DPI_CONTEXT, WINE_GET_CLASS_NAME, WINE_WIN32U_COUNT };
 static uint64_t wine_win32u_pc[WINE_WIN32U_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
@@ -1107,6 +1107,45 @@ static unsigned read_dpi(uint64_t identity,unsigned op)
     return words[op];
 }
 
+static unsigned get_class_name(uint32_t hwnd,uint64_t output,int32_t capacity)
+{
+    if (capacity<=1) {
+        set_last_error(122);
+        return 0;
+    }
+    if (capacity>GUEST_USER_ATOM_NAME_MAX+1) capacity=GUEST_USER_ATOM_NAME_MAX+1;
+    if (!guest_can_access(output,2*capacity,WRITE)) {
+        set_last_error(998);
+        return 0;
+    }
+    unsigned result=gui_request(hwnd,GUI_GET_WINDOW_CLASS_NAME,capacity,output);
+    if (result==0xc0000008) {
+        set_last_error(1400);
+        return 0;
+    }
+    if (result>GUEST_USER_ATOM_NAME_MAX) {
+        wine_set_error_status(result);
+        return 0;
+    }
+    return result;
+}
+
+static unsigned get_class_name_native(uint32_t hwnd,uint32_t real,uint64_t param)
+{
+    if (real) {
+        set_last_error(120); /* No builtin-class remapping in this slice. */
+        return 0;
+    }
+    struct { uint16_t length,maximum; uint32_t padding; uint64_t buffer; } name;
+    if (!guest_can_access(param,sizeof(name),READ)) {
+        set_last_error(998);
+        return 0;
+    }
+    guest_read(&name,param,sizeof(name));
+    /* Wine writes the text but leaves UNICODE_STRING lengths untouched. */
+    return get_class_name(hwnd,name.buffer,name.maximum/2);
+}
+
 static int step(int single_slice) {
     mapping_checkpoint();
     unsigned event;
@@ -1220,6 +1259,11 @@ static int step(int single_slice) {
             if (regs.rip == wine_win32u_pc[WINE_GET_PROCESS_DPI_CONTEXT] &&
                 (uint32_t)regs.gpr[0]==WINE_GET_PROCESS_DPI_CONTEXT_SERVICE) {
                 regs.gpr[0]=read_dpi(regs.gpr[10],WINDOW_DPI_PROCESS_CONTEXT);
+                return 0;
+            }
+            if (regs.rip == wine_win32u_pc[WINE_GET_CLASS_NAME] &&
+                (uint32_t)regs.gpr[0]==WINE_GET_CLASS_NAME_SERVICE) {
+                regs.gpr[0]=get_class_name_native(regs.gpr[10],regs.gpr[2],regs.gpr[8]);
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_QUERY_SYSTEM_EX]) {
@@ -1427,6 +1471,7 @@ static int step(int single_slice) {
     case REGISTER_USER_ATOM: regs.gpr[0]=register_clipboard_format(regs.gpr[1]); break;
     case GET_USER_FORMAT_NAME: regs.gpr[0]=get_clipboard_format_name(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case READ_DPI: regs.gpr[0]=read_dpi(regs.gpr[1],regs.gpr[2]); break;
+    case GET_USER_CLASS_NAME: regs.gpr[0]=get_class_name(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case COMPOSITION_COMMIT: regs.gpr[0]=composition_commit(regs.gpr[1],regs.gpr[2]); break;
     case SURFACE_PRESENT: surface_present(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case ENTER_CS: regs.gpr[0] = enter_cs(regs.gpr[1]); break;

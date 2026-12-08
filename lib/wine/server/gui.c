@@ -155,6 +155,27 @@ EXPORT("getUserAtomName") unsigned get_user_atom_name(unsigned tid,unsigned atom
     return 0;
 }
 
+/* The class belongs to this live HWND, not just to the same numeric atom:
+ * different process classes may deliberately spell an equivalent atom
+ * differently, and versioned class names have an explicit base offset. */
+EXPORT("getWindowClassName") unsigned get_window_class_name(unsigned tid,user_handle_t hwnd)
+{
+    current=get_ptid_entry(tid);
+    result[0]=0;
+    struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (!current || !w || !w->thread || w->desktop!=display_desktop || !w->class)
+        return STATUS_INVALID_HANDLE;
+    const class_shm_t *shared=w->class->shared;
+    unsigned bytes=shared->name_len, offset=shared->name_offset;
+    if (bytes%sizeof(WCHAR) || bytes>sizeof(shared->name) || offset>=bytes/sizeof(WCHAR))
+        return STATUS_NOT_SUPPORTED;
+    unsigned chars=bytes/sizeof(WCHAR)-offset;
+    memcpy(user_atom_name,(const WCHAR *)shared->name+offset,chars*sizeof(WCHAR));
+    user_atom_name[chars]=0;
+    result[0]=chars;
+    return 0;
+}
+
 /* Fixed request staging is safe on the single server worker. No guest address
  * is dereferenced on the server. Only the client receives its wndproc back. */
 static struct { struct class_info info; WCHAR name[MAX_ATOM_LEN]; } class_request;

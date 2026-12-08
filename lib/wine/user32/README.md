@@ -113,6 +113,13 @@ wrappers use when the thread has no override. Process queries accept the
 current-process pseudo-handle (or null); real process handles, guest DPI
 changes and dynamic monitor scaling are not implemented.
 
+Compact `GetClassNameW/A` and pinned Wine `NtUserGetClassName` (ordinary
+class-name mode) read the registered class behind the live guest HWND.
+The lookup preserves class metadata spelling and its base-name offset,
+rather than returning the shared atom's first spelling. The wide count is
+UTF-16 characters and the ANSI count is guest codepage bytes. Real/builtin
+class remapping is not implemented.
+
 To run the dispatch regression against the actual built Wine PE in addition
 to the self-contained fixture (build the corresponding Wine NTDLL for the
 probe's additional imports):
