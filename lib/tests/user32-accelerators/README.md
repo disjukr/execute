@@ -22,8 +22,7 @@ first table; a parent cookie cannot resolve against the child's live table.
 Passing `--expect-missing-export` to the Node check verifies the eager failure
 on an earlier compact USER32.
 
-This does not implement resource loading, ANSI table variants, or
-`TranslateAcceleratorW`: translation also requires matching input-queue
-modifier states and Wine's guest menu initialization and synchronous command
-delivery. No full Wine overlay, host shortcuts, or event forwarding are
-enabled by this test.
+This does not implement resource loading or ANSI table variants. The
+separate [translation fixture](../user32-accelerator-translate/) covers the
+limited non-menu virtual-key route. No full Wine overlay, host shortcuts,
+or event forwarding are enabled by the lifecycle test.

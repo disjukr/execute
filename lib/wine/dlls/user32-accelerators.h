@@ -1,7 +1,7 @@
 /* Compact USER accelerator objects.
  * The API behavior follows Wine win32u/menu.c's NtUser{Create,Copy,Destroy}AcceleratorTable.
  * Use a process-private table instead of exporting a Wine USER handle service.
- * No menu or message dispatch is supplied here. */
+ * Menu initialization and system-menu dispatch are not supplied here. */
 enum { ACCELERATOR_COUNT_MAX=32767 }; /* Win32 CreateAcceleratorTableW */
 #define ACCELERATOR_HANDLE_FLAG (UINT64_C(1)<<63)
 #define ACCELERATOR_SERIAL_MAX (UINT32_MAX>>1)
@@ -42,6 +42,17 @@ static struct accelerator_table **find_accelerator(UINT_PTR handle)
     struct accelerator_table **link=&accelerator_tables;
     while (*link && (*link)->handle!=handle) link=&(*link)->next;
     return link;
+}
+
+static struct accelerator_table *acquire_accelerator(HACCEL handle)
+{
+    if (((UINT_PTR)handle & ~(UINT_PTR)ACCELERATOR_SERIAL_MAX)!=accelerator_namespace()) return NULL;
+
+    lock_accelerator_tables();
+    struct accelerator_table *table=*find_accelerator((UINT_PTR)handle);
+    if (table) ++table->refs;
+    unlock_accelerator_tables();
+    return table;
 }
 
 static void free_accelerator(struct accelerator_table *table)
@@ -96,13 +107,8 @@ HACCEL WINAPI CreateAcceleratorTableW(LPACCEL input,INT count)
 
 INT WINAPI CopyAcceleratorTableW(HACCEL source,LPACCEL output,INT count)
 {
-    if (((UINT_PTR)source & ~(UINT_PTR)ACCELERATOR_SERIAL_MAX)!=accelerator_namespace()) return 0;
     if (output && count<=0) return 0;
-
-    lock_accelerator_tables();
-    struct accelerator_table *table=*find_accelerator((UINT_PTR)source);
-    if (table) ++table->refs;
-    unlock_accelerator_tables();
+    struct accelerator_table *table=acquire_accelerator(source);
     if (!table) return 0;
 
     if (!output || count>table->count) count=table->count;
@@ -131,4 +137,65 @@ BOOL WINAPI DestroyAcceleratorTable(HACCEL handle)
     if (!table) return FALSE;
     release_accelerator(table);
     return TRUE;
+}
+
+/* Wine's win32u/menu.c also locates, opens, and tests menu entries before
+ * sending a command. Do not substitute a raw callback for those cases. */
+static WNDPROC plain_accelerator_target(HWND hwnd)
+{
+    if (IsWindowInDestroy(hwnd)) return NULL;
+    WNDPROC proc;
+    BOOL ansi;
+    if (!caption_target(hwnd,&proc,&ansi,TRUE) || ansi) return NULL;
+
+    const LONG style=GetWindowLongW(hwnd,GWL_STYLE);
+    if (style & (WS_CHILD | WS_DISABLED | WS_MINIMIZE | WS_SYSMENU) ||
+        !(style & WS_VISIBLE) || GetAncestor(hwnd,GA_ROOT)!=hwnd)
+        return NULL;
+
+    const HDC dc=DisplayWindowDC(hwnd);
+    if (!dc || DisplayMenu(dc)) return NULL;
+
+    GUITHREADINFO thread={sizeof(thread)};
+    if (!GetGUIThreadInfo(GetCurrentThreadId(),&thread) || thread.hwndCapture ||
+        thread.hwndMenuOwner || (thread.flags & (GUI_INMENUMODE | GUI_SYSTEMMENUMODE | GUI_POPUPMENUMODE | GUI_INMOVESIZE)))
+        return NULL;
+    return proc;
+}
+
+INT WINAPI TranslateAcceleratorW(HWND hwnd,HACCEL handle,LPMSG msg)
+{
+    if (!hwnd || !msg) return 0;
+    const UINT message=msg->message;
+    const WPARAM key=msg->wParam;
+    if ((message!=WM_KEYDOWN && message!=WM_SYSKEYDOWN) || key>UINT16_MAX) return 0;
+
+    const WNDPROC proc=plain_accelerator_target(hwnd);
+    if (!proc) return 0;
+
+    struct accelerator_table *table=acquire_accelerator(handle);
+    if (!table) return 0;
+    /* Queries observe Wine's guest input queue, never host key state. */
+    BYTE modifiers=0;
+    if (GetKeyState(VK_CONTROL) & 0x8000) modifiers|=FCONTROL;
+    if (GetKeyState(VK_SHIFT) & 0x8000) modifiers|=FSHIFT;
+    if (GetKeyState(VK_MENU) & 0x8000) modifiers|=FALT;
+    const WORD vk=(WORD)key;
+
+    BOOL match=FALSE;
+    WORD command=0;
+    for (INT i=0;i<table->count;++i) {
+        const ACCEL *item=&table->items[i];
+        if (item->key==vk && (item->fVirt & FVIRTKEY) &&
+            (item->fVirt & (FCONTROL | FSHIFT | FALT))==modifiers) {
+            match=TRUE;
+            command=item->cmd;
+            break;
+        }
+    }
+    /* WndProc can re-enter this API or destroy its own table/window. */
+    release_accelerator(table);
+    if (!match) return 0;
+    proc(hwnd,WM_COMMAND,MAKEWPARAM(command,1),0);
+    return 1;
 }

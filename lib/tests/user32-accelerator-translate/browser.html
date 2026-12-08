@@ -1,0 +1,26 @@
+<!doctype html><meta charset="utf-8"><title>Guest USER32 TranslateAcceleratorW</title>
+<main id="display"></main><pre id="stdout"></pre><output id="status">Running</output>
+<script type="module">
+import {runProcessGroup} from "/process-group.js";
+const status=document.querySelector("#status");
+const program="C:\\user32-accelerator-translate.exe";
+const baseURL=new URL("/assets/",document.baseURI);
+async function read(url) {
+  const reply=await fetch(url);
+  if (!reply.ok) throw Error("Missing fixture asset: "+url);
+  return new Uint8Array(await reply.arrayBuffer());
+}
+try {
+  const core=await WebAssembly.compileStreaming(fetch("/assets/process.wasm"));
+  const files=Object.fromEntries(await Promise.all([
+    ...["kernelbase.dll","user32.dll","gdi32.dll"].map(async name=>[name,await read("/assets/"+name)]),
+    read("/fixture/user32-accelerator-translate.exe").then(image=>[program,image]),
+  ]));
+  const exit=await runProcessGroup(core,files,program,chunk=>document.querySelector("#stdout").append(new TextDecoder().decode(chunk)),{
+    baseURL,display:document.querySelector("#display"),commandLine:"!",
+  });
+  status.textContent=JSON.stringify({exit});
+} catch (error) {
+  status.textContent=JSON.stringify({error:String(error)});
+}
+</script>

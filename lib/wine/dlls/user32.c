@@ -32,6 +32,9 @@ __declspec(dllimport) HDC DisplayDC(HWND,int,int,HMENU);
 __declspec(dllimport) HDC DisplayWindowDC(HWND);
 __declspec(dllimport) void *DisplayBits(HDC);
 __declspec(dllimport) HMENU DisplayFreeDC(HDC);
+#ifdef _WIN64
+__declspec(dllimport) HMENU DisplayMenu(HDC);
+#endif
 
 BOOL WINAPI GetWindowBand(HWND hwnd,DWORD *band)
 {

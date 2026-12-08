@@ -79,6 +79,7 @@ DrawTextExW
 CreateAcceleratorTableW
 CopyAcceleratorTableW
 DestroyAcceleratorTable
+TranslateAcceleratorW
 GetNextDlgTabItem
 IsChild
 EnumWindows
