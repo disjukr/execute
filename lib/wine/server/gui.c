@@ -477,23 +477,49 @@ static int change_guest_focus(unsigned hwnd,unsigned action)
     return 1;
 }
 
-/* Wine get_window_list’s nonrecursive sibling mode starts at the
- * specified HWND, following real z-order links. No nested children or
- * owned popups are added. The guest layer appends HWND_BOTTOM. */
+/* The current desktop's real Wine Z-order is the single source for all
+ * three HWND list modes. The bridge appends HWND_BOTTOM to the reply. */
 _Static_assert(GUEST_WINDOW_SIBLING_LIMIT==MAX_USER_HANDLES+1,"Wine guest HWND table capacity");
 static user_handle_t window_siblings[MAX_USER_HANDLES];
 EXPORT("windowSiblingsBuffer") const user_handle_t *window_siblings_buffer(void) { return window_siblings; }
-EXPORT("queryWindowSiblings") unsigned query_window_siblings(unsigned tid,unsigned hwnd,unsigned capacity)
+EXPORT("queryWindowSiblings") unsigned query_window_siblings(unsigned tid,unsigned hwnd,unsigned capacity,unsigned mode)
 {
     struct object *origin=get_ptid_entry(tid);
-    struct window *first=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
-    if (!origin || origin->ops!=&thread_ops || !first || !first->thread ||
-        first->desktop!=display_desktop || !first->parent || !first->is_linked) return STATUS_INVALID_HANDLE;
-    if (capacity>MAX_USER_HANDLES) return STATUS_INVALID_PARAMETER;
+    if (!origin || origin->ops!=&thread_ops) return STATUS_INVALID_HANDLE;
+    if (capacity>MAX_USER_HANDLES || mode<WINDOW_QUERY_CONTROL_SIBLINGS ||
+        mode>WINDOW_QUERY_DESCENDANT_WINDOWS) return STATUS_INVALID_PARAMETER;
+    struct window *desktop=display_desktop ? display_desktop->top_window : NULL;
+    struct window *root=NULL,*first=NULL;
+    if (mode==WINDOW_QUERY_DESKTOP_WINDOWS) {
+        if (hwnd) return STATUS_INVALID_PARAMETER;
+        if (desktop) first=get_first_child(desktop);
+    } else {
+        struct window *win=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+        if (!win || win->desktop!=display_desktop || (!win->thread && win!=desktop)) return STATUS_INVALID_HANDLE;
+        if (mode==WINDOW_QUERY_CONTROL_SIBLINGS) {
+            if (!win->thread || !win->parent || !win->is_linked) return STATUS_INVALID_HANDLE;
+            first=win;
+        } else {
+            root=win;
+            first=get_first_child(root);
+        }
+    }
+
+    /* Iterative preorder mirrors pinned Wine get_window_list(children=TRUE).
+     * Follow the parent links instead of recursing on guest-controlled depth. */
     unsigned count=0;
-    for (struct window *child=first;child;child=get_next_window(child)) {
+    for (struct window *child=first;child;) {
+        if (count==MAX_USER_HANDLES) return STATUS_INVALID_PARAMETER;
         if (count<capacity) window_siblings[count]=child->handle;
         ++count;
+        if (!root) child=get_next_window(child);
+        else {
+            struct window *next=get_first_child(child);
+            if (!next) {
+                while (child!=root && !(next=get_next_window(child))) child=child->parent;
+            }
+            child=next;
+        }
     }
     result[0]=count+1; /* the extra HWND_BOTTOM terminator */
     return count>capacity ? STATUS_BUFFER_TOO_SMALL : STATUS_SUCCESS;

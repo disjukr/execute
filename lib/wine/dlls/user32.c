@@ -229,6 +229,49 @@ LONG_PTR WINAPI GetWindowLongPtrA(HWND hwnd,INT offset) { return WindowStyleLong
 LONG_PTR WINAPI GetWindowLongPtrW(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
 INT WINAPI GetDlgCtrlID(HWND hwnd) { return (INT)GetWindowLongPtrW(hwnd,GWLP_ID); }
 LONG BuildGuestHwndSiblings(HWND first,ULONG capacity,HWND *buffer,ULONG *size);
+LONG BuildGuestHwndList(HWND first,ULONG capacity,HWND *buffer,ULONG *size,unsigned mode);
+__declspec(dllimport) ULONG WINAPI RtlNtStatusToDosError(LONG status);
+
+static BOOL enumerate_guest_windows(HWND root,WNDENUMPROC proc,LPARAM param)
+{
+    ULONG count=128;
+    HWND *list;
+    BOOL result=!root;
+    if (!proc) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    for (;;) {
+        const ULONG capacity=count;
+        list=HeapAlloc(GetProcessHeap(),0,capacity*sizeof(*list));
+        if (!list) return FALSE;
+        const LONG status=BuildGuestHwndList(root,capacity,list,&count,
+            root ? WINDOW_QUERY_DESCENDANT_WINDOWS : WINDOW_QUERY_DESKTOP_WINDOWS);
+        if (!status) break;
+        HeapFree(GetProcessHeap(),0,list);
+        if ((ULONG)status!=0xc0000023 || count<=capacity || count>GUEST_WINDOW_SIBLING_LIMIT) {
+            SetLastError(RtlNtStatusToDosError(status));
+            return FALSE;
+        }
+    }
+    for (ULONG i=0;i+1<count;i++) {
+        /* Skip windows destroyed by earlier callbacks without clobbering
+         * the callback's Win32 last error. New HWNDs cannot join this list. */
+        if (!GuiRequest(list[i],GUI_IS_WINDOW,0,NULL)) continue;
+        if (!(result=proc(list[i],param))) break;
+    }
+    HeapFree(GetProcessHeap(),0,list);
+    return result;
+}
+
+BOOL WINAPI EnumWindows(WNDENUMPROC proc,LPARAM param)
+{
+    return enumerate_guest_windows(NULL,proc,param);
+}
+BOOL WINAPI EnumChildWindows(HWND parent,WNDENUMPROC proc,LPARAM param)
+{
+    return enumerate_guest_windows(parent,proc,param);
+}
 
 HWND WINAPI GetDlgItem(HWND parent,INT id)
 {

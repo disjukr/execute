@@ -66,6 +66,8 @@ GetWindowRect
 GetClientRect
 GetDlgCtrlID
 GetDlgItem
+EnumWindows
+EnumChildWindows
 MapWindowPoints
 ClientToScreen
 ScreenToClient

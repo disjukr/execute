@@ -192,8 +192,13 @@ WinEvent, CBT and IME notification paths remain outside this slice.
 `GetDlgCtrlID` reads the guest window's typed `GWLP_ID` value; `GetDlgItem`
 uses the Wine child/sibling order and compares a signed control ID without
 recursing into grandchildren or treating owner links as parent links. The
-pinned Wine `NtUserBuildHwndList` bridge supports the current-desktop,
-nonrecursive sibling mode used by `GetDlgItem`, with the real
-`HWND_BOTTOM` terminator and required buffer count. Recursive enumeration,
-other desktops and thread-filtered lists are not implemented by this
-bridge. No host UI handles or callbacks are consulted.
+pinned Wine `NtUserBuildHwndList` bridge supports current-desktop
+siblings from a specified HWND, current-desktop top levels, and recursive
+descendants of a specified parent, with the real `HWND_BOTTOM` terminator
+and required buffer count. The compact AMD64 `EnumWindows` and
+`EnumChildWindows` call guest callbacks in snapshot Z order, stop on
+false, and skip HWNDs that were destroyed after the snapshot. Sibling
+lookup still excludes descendant and owner links. The guest has only
+its own virtual desktop; explicit desktop handles, thread-filtered
+lists and the native immersive-app filtering policy are out of scope.
+No host UI handles or callbacks are consulted.

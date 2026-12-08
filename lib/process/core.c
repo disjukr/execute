@@ -1359,9 +1359,12 @@ static int16_t read_guest_key_state(uint32_t key)
     }
     return (int8_t)(result&0x81);
 }
-static unsigned build_guest_hwnd_siblings(uint32_t first,unsigned count,uint64_t output,uint64_t size)
+static unsigned build_guest_hwnd_list(uint32_t first,unsigned count,uint64_t output,uint64_t size,unsigned mode)
 {
-    if (!first) return 0xc0000008; /* STATUS_INVALID_HANDLE */
+    if (mode<WINDOW_QUERY_CONTROL_SIBLINGS || mode>WINDOW_QUERY_DESCENDANT_WINDOWS)
+        return 0xc000000d; /* STATUS_INVALID_PARAMETER */
+    if ((mode==WINDOW_QUERY_DESKTOP_WINDOWS)==!!first)
+        return 0xc0000008; /* STATUS_INVALID_HANDLE */
     struct sibling_list_io {
         uint64_t buffer;
         uint32_t capacity,required;
@@ -1372,7 +1375,7 @@ static unsigned build_guest_hwnd_siblings(uint32_t first,unsigned count,uint64_t
         (io.capacity && !guest_can_access(output,io.capacity*8,WRITE)) ||
         !guest_can_access(scratch,sizeof(io),WRITE|READ)) return 0xc0000005;
     guest_write(scratch,&io,sizeof(io));
-    const unsigned status=gui_request(first,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_CONTROL_SIBLINGS,scratch);
+    const unsigned status=gui_request(first,GUI_QUERY_WINDOW_RELATION,mode,scratch);
     if (!status || status==0xc0000023) {
         guest_read(&io,scratch,sizeof(io));
         guest_write(size,&io.required,4);
@@ -1534,14 +1537,17 @@ static int step(int single_slice) {
                     regs.gpr[0]=0xc0000005;
                     return 0;
                 }
-                /* Wine USER32’s GetDlgItem uses current-desktop siblings
-                 * with no recursion, immersive flags or thread filter. */
-                if (regs.gpr[10] || (uint32_t)regs.gpr[8] || (uint32_t)regs.gpr[9] || (uint32_t)stack_argument(40)) {
+                /* The pinned Wine implementation ignores non_immersive.
+                 * Scope the remaining ABI to lists on the current desktop,
+                 * with no explicit HDESK or thread filter. */
+                if (regs.gpr[10] || (uint32_t)stack_argument(40)) {
                     regs.gpr[0]=0xc00000bb;
                     return 0;
                 }
-                regs.gpr[0]=build_guest_hwnd_siblings(regs.gpr[2],stack_argument(48),
-                                                      stack_argument(56),stack_argument(64));
+                const unsigned mode=!regs.gpr[2] ? WINDOW_QUERY_DESKTOP_WINDOWS :
+                    (uint32_t)regs.gpr[8] ? WINDOW_QUERY_DESCENDANT_WINDOWS : WINDOW_QUERY_CONTROL_SIBLINGS;
+                regs.gpr[0]=build_guest_hwnd_list(regs.gpr[2],stack_argument(48),
+                    stack_argument(56),stack_argument(64),mode);
                 return 0;
             }
             if (regs.rip == wine_win32u_pc[WINE_SET_FOCUS] &&
@@ -1794,7 +1800,12 @@ static int step(int single_slice) {
     case READ_GUEST_KEYBOARD_STATE: regs.gpr[0]=read_guest_keyboard_state(regs.gpr[1]); break;
     case READ_GUEST_KEY_STATE: regs.gpr[0]=read_guest_key_state(regs.gpr[1]); break;
     case CHANGE_GUEST_FOCUS: regs.gpr[0]=change_guest_focus(regs.gpr[1]); break;
-    case BUILD_GUEST_HWND_SIBLINGS: regs.gpr[0]=build_guest_hwnd_siblings(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]); break;
+    case BUILD_GUEST_HWND_SIBLINGS:
+        regs.gpr[0]=build_guest_hwnd_list(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],WINDOW_QUERY_CONTROL_SIBLINGS);
+        break;
+    case BUILD_GUEST_HWND_LIST:
+        regs.gpr[0]=build_guest_hwnd_list(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
+        break;
     case WINDOW_GEOMETRY: regs.gpr[0]=window_geometry(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]); break;
     case REGISTER_USER_ATOM: regs.gpr[0]=register_clipboard_format(regs.gpr[1]); break;
     case GET_USER_FORMAT_NAME: regs.gpr[0]=get_clipboard_format_name(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;

@@ -1,4 +1,5 @@
 #include <windows.h>
+#include "../../process/process-services.h"
 #ifdef TEST_WINE_WIN32U
 #include "win32u-services.h"
 __declspec(dllimport) ULONG_PTR WINAPI NtUserCallHwnd(HWND,DWORD);
@@ -244,7 +245,7 @@ static void check_control_items(WCHAR *cmd)
         ExitProcess(96);
     if ((ULONG)NtUserBuildHwndList(NULL,first,FALSE,FALSE,0,1,&one,(ULONG *)(UINT_PTR)1)!=0xc0000005 ||
         (ULONG)NtUserBuildHwndList(NULL,first,FALSE,FALSE,0,1,(HWND *)(UINT_PTR)1,&required)!=0xc0000005 ||
-        (ULONG)NtUserBuildHwndList(NULL,first,TRUE,FALSE,0,1,&one,&required)!=0xc00000bb)
+        (ULONG)NtUserBuildHwndList(NULL,first,TRUE,FALSE,1,1,&one,&required)!=0xc00000bb)
         ExitProcess(97);
     if (NtUserBuildHwndList(NULL,no_kids,FALSE,FALSE,0,0,NULL,&required)!=((LONG)0xc0000023) || required!=2)
         ExitProcess(98); /* a live starting HWND includes itself */
@@ -254,6 +255,108 @@ static void check_control_items(WCHAR *cmd)
         ExitProcess(99);
 #endif
 }
+#ifdef TEST_WINE_WIN32U
+static void check_pinned_window_lists(WCHAR *cmd)
+{
+    HWND parent=handle(&cmd), popup=handle(&cmd), branch=handle(&cmd), leaf=handle(&cmd);
+    HWND older=handle(&cmd), stale=handle(&cmd);
+    HWND list[17];
+    ULONG count=0;
+    if ((ULONG)NtUserBuildHwndList(NULL,parent,TRUE,TRUE,0,0,NULL,&count)!=0xc0000023 || count!=4 ||
+        NtUserBuildHwndList(NULL,parent,TRUE,TRUE,0,4,list,&count) ||
+        count!=4 || list[0]!=branch || list[1]!=leaf || list[2]!=older || list[3]!=HWND_BOTTOM)
+        ExitProcess(104);
+    if ((ULONG)NtUserBuildHwndList(NULL,stale,TRUE,TRUE,0,17,list,&count)!=0xc0000008 ||
+        NtUserBuildHwndList(NULL,leaf,TRUE,TRUE,0,17,list,&count) || count!=1 || list[0]!=HWND_BOTTOM)
+        ExitProcess(105);
+    if (NtUserBuildHwndList(NULL,NULL,FALSE,TRUE,0,17,list,&count) || count<3 ||
+        list[0]!=popup || list[1]!=parent || list[count-1]!=HWND_BOTTOM)
+        ExitProcess(106);
+    for (ULONG i=0;i+1<count;i++)
+        if (list[i]==branch || list[i]==leaf || list[i]==older || list[i]==DESKTOP()) ExitProcess(107);
+    if (NtUserBuildHwndList(NULL,NULL,TRUE,TRUE,0,17,list,&count) ||
+        list[0]!=popup || list[1]!=parent || list[count-1]!=HWND_BOTTOM) ExitProcess(108);
+}
+#else
+struct window_walk {
+    HWND list[16];
+    unsigned count,stop;
+    DWORD thread;
+    HWND parent,remove,branch,leaf,replacement;
+};
+static const WCHAR enum_class[]=L"EnumerateGuestTree";
+static LRESULT CALLBACK wndproc(HWND,UINT,WPARAM,LPARAM);
+static ATOM enum_atom;
+unsigned GuiRequest(HWND hwnd,unsigned op,unsigned arg,unsigned *reply);
+static HWND enum_window(LONG style,HWND parent)
+{
+    /* The compact CreateWindowEx cannot create child surfaces yet. Seed
+     * linked Wine child objects directly on its existing guest GUI gate. */
+    if (style==WS_CHILD) {
+        unsigned reply[4];
+        return GuiRequest(parent,GUI_CREATE_CHILD,enum_atom,reply) ? (HWND)(UINT_PTR)reply[0] : NULL;
+    }
+    return CreateWindowExW(0,enum_class,enum_class,style,0,0,32,32,parent,NULL,NULL,NULL);
+}
+static BOOL CALLBACK record_window(HWND hwnd,LPARAM param)
+{
+    struct window_walk *walk=(void *)param;
+    if (GetCurrentThreadId()!=walk->thread || walk->count>=ARRAYSIZE(walk->list)) ExitProcess(109);
+    walk->list[walk->count++]=hwnd;
+    if (walk->remove && walk->count==1) {
+        /* Nested enumeration must not invalidate our original snapshot. */
+        struct window_walk nested={.thread=walk->thread};
+        if (hwnd!=walk->branch || !EnumChildWindows(hwnd,record_window,(LPARAM)&nested) ||
+            nested.count!=1 || nested.list[0]!=walk->leaf || !GuiRequest(walk->remove,GUI_RELEASE_WINDOW,0,NULL))
+            ExitProcess(110);
+        walk->replacement=enum_window(WS_CHILD,walk->parent);
+        if (!walk->replacement || walk->replacement==walk->remove) ExitProcess(111);
+    }
+    if (walk->stop==walk->count) {
+        SetLastError(732);
+        return FALSE;
+    }
+    return TRUE;
+}
+static void check_enum_browser(void)
+{
+    struct window_walk walk={.thread=GetCurrentThreadId()};
+    /* No top-level windows before creating the fixture. */
+    if (!EnumWindows(record_window,(LPARAM)&walk) || walk.count) ExitProcess(112);
+    WNDCLASSW cls={.lpszClassName=enum_class,.lpfnWndProc=wndproc};
+    if (!(enum_atom=RegisterClassW(&cls))) ExitProcess(113);
+    HWND parent=enum_window(WS_POPUP,NULL), popup=enum_window(WS_POPUP,parent);
+    HWND keep=enum_window(WS_CHILD,parent), remove=enum_window(WS_CHILD,parent);
+    HWND branch=enum_window(WS_CHILD,parent), leaf=enum_window(WS_CHILD,branch);
+    if (!parent || !popup || !keep || !remove || !branch || !leaf) ExitProcess(114);
+
+    if (!EnumWindows(record_window,(LPARAM)&walk) || walk.count!=2 ||
+        walk.list[0]!=popup || walk.list[1]!=parent) ExitProcess(115);
+    walk.count=0;
+    if (!EnumChildWindows(NULL,record_window,(LPARAM)&walk) || walk.count!=2 ||
+        walk.list[0]!=popup || walk.list[1]!=parent) ExitProcess(116);
+    walk.count=0; walk.stop=1;
+    if (EnumWindows(record_window,(LPARAM)&walk) || walk.count!=1 ||
+        walk.list[0]!=popup || GetLastError()!=732) ExitProcess(117);
+    walk.count=0; walk.stop=2;
+    if (EnumChildWindows(parent,record_window,(LPARAM)&walk) || walk.count!=2 ||
+        walk.list[0]!=branch || walk.list[1]!=leaf || GetLastError()!=732) ExitProcess(118);
+
+    walk.count=0; walk.stop=0;
+    walk.parent=parent; walk.remove=remove; walk.branch=branch; walk.leaf=leaf;
+    if (!EnumChildWindows(parent,record_window,(LPARAM)&walk) || walk.count!=3 ||
+        walk.list[0]!=branch || walk.list[1]!=leaf || walk.list[2]!=keep || !walk.replacement)
+        ExitProcess(119);
+    walk.count=0; walk.remove=NULL;
+    if (!EnumChildWindows(parent,record_window,(LPARAM)&walk) || walk.count!=4 ||
+        walk.list[0]!=walk.replacement || walk.list[1]!=branch || walk.list[2]!=leaf || walk.list[3]!=keep)
+        ExitProcess(120);
+    walk.count=0;
+    if (EnumChildWindows(leaf,record_window,(LPARAM)&walk) || walk.count ||
+        EnumChildWindows(remove,record_window,(LPARAM)&walk) || walk.count ||
+        GetLastError()!=ERROR_INVALID_HANDLE) ExitProcess(121);
+}
+#endif
 static void check_guest_key(const UINT key,const BOOL down,const BOOL expect_toggle)
 {
     struct { BYTE data[256]; DWORD sentinel; } state={.sentinel=0xdecafbad};
@@ -485,6 +588,17 @@ static void browser_keyboard(void)
 void start(void)
 {
     WCHAR *cmd=GetCommandLineW();
+#ifdef TEST_WINE_WIN32U
+    if (*cmd=='N') {
+        check_pinned_window_lists(cmd+1);
+        ExitProcess(42);
+    }
+#else
+    if (*cmd=='E') {
+        check_enum_browser();
+        ExitProcess(42);
+    }
+#endif
 #ifdef TEST_WINE_WIN32U
     if (*cmd=='S') {
         const WCHAR name[]=L"SiblingsInProcessGroup";
