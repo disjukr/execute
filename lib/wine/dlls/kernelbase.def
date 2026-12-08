@@ -75,3 +75,4 @@ SetUnhandledExceptionFilter=ExecuteSetUnhandledSoftwareFilter @70
 UnhandledExceptionFilter=ExecuteDirectUnhandledSoftwareFilter @71
 HeapCompact @72
 VerSetConditionMask @73
+LoadLibraryExW @74

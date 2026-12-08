@@ -90,6 +90,53 @@ SIZE_T WINAPI HeapCompact(HANDLE heap, DWORD flags)
     if (!compact.largest) SetLastError(ERROR_SUCCESS);
     return compact.largest;
 }
+/* Counted AMD64 LdrLoadDll ABI. The guest dispatcher already admits only
+ * default and System32 search policy; do not turn unsupported modes into
+ * a default lookup. Keeping Length separate allows trimming without copying. */
+struct execute_loader_name { USHORT length, capacity; const WCHAR *buffer; };
+_Static_assert(sizeof(struct execute_loader_name) == 16, "AMD64 UNICODE_STRING");
+__declspec(dllimport) NTSTATUS WINAPI LdrLoadDll(const WCHAR *, ULONG *, const struct execute_loader_name *, HMODULE *);
+
+HMODULE WINAPI LoadLibraryExW(LPCWSTR name, HANDLE reserved, DWORD flags)
+{
+    if (!name || reserved)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    if (flags && flags != LOAD_LIBRARY_SEARCH_SYSTEM32)
+    {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    unsigned length = 0;
+    while (length < MAX_PATH && name[length]) ++length;
+    if (length == MAX_PATH)
+    {
+        SetLastError(ERROR_FILENAME_EXCED_RANGE);
+        return NULL;
+    }
+    unsigned capacity = length + 1;
+    while (length && name[length-1] == L' ') --length;
+    if (!length)
+    {
+        RtlSetLastWin32ErrorAndNtStatusFromNtStatus(STATUS_DLL_NOT_FOUND);
+        return NULL;
+    }
+    const struct execute_loader_name counted = {
+        length * sizeof(*name), capacity * sizeof(*name), name
+    };
+    ULONG attributes = 0;
+    HMODULE handle = NULL;
+    /* Wine tags its encoded search flags in the low bit of load_path. */
+    NTSTATUS status = LdrLoadDll((const WCHAR *)(ULONG_PTR)(flags | 1), &attributes, &counted, &handle);
+    if (status)
+    {
+        RtlSetLastWin32ErrorAndNtStatusFromNtStatus(status);
+        return NULL;
+    }
+    return handle;
+}
 __declspec(dllimport) NTSTATUS WINAPI RtlWalkHeap(HANDLE, void *);
 #include "wine-heap-walk.inc"
 #include "wine-functions.inc"
