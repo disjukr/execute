@@ -355,3 +355,5 @@ done:
     }
     return result;
 }
+
+#include "wine-gdi-outline.h"

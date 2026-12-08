@@ -4,6 +4,7 @@
 #include <limits.h>
 #include <stdint.h>
 #include "authored-metrics-font.inc"
+#include "authored-outline-font.inc"
 
 __declspec(dllimport) LONG WINAPI NtCreateSection(HANDLE *,ACCESS_MASK,OBJECT_ATTRIBUTES *,
                                                   LARGE_INTEGER *,ULONG,ULONG,HANDLE);
@@ -383,6 +384,131 @@ static int test_glyph_indices(HDC dc,BOOL bmp_only)
     return 42;
 }
 
+static void font_write16(BYTE *out,WORD value)
+{
+    out[0]=value>>8; out[1]=value;
+}
+static void font_write32(BYTE *out,DWORD value)
+{
+    font_write16(out,value>>16); font_write16(out+2,value);
+}
+
+static int64_t outline_fixed(FIXED a)
+{
+    return (int64_t)a.value*65536+a.fract;
+}
+static int64_t outline_cross(POINTFX a,POINTFX b)
+{
+    return outline_fixed(a.x)*outline_fixed(b.y)-outline_fixed(a.y)*outline_fixed(b.x);
+}
+
+static int test_native_outline(HDC dc,WCHAR mode)
+{
+    const LOGFONTW request={.lfHeight=-25,.lfCharSet=HANGEUL_CHARSET,.lfFaceName=L"테스트 Sans"};
+    BYTE input[sizeof(outline_font)+64];
+    size_t input_size=sizeof(outline_font);
+    for (size_t i=0;i<input_size;++i) input[i]=outline_font[i];
+    BYTE *head=NULL,*loca=NULL,*loca_record=NULL,*glyf=NULL;
+    const UINT records=input[4]*256+input[5];
+    for (UINT i=0;i<records;++i) {
+        BYTE *entry=input+12+16*i;
+        switch (font_be32(entry)) {
+        case 0x68656164: head=input+font_be32(entry+8); break;
+        case 0x6c6f6361: loca=input+font_be32(entry+8); loca_record=entry; break;
+        case 0x676c7966: glyf=input+font_be32(entry+8); break;
+        }
+    }
+    CHECK(head && loca && glyf && font_be32(loca_record+12)==16,141);
+    if (mode=='l') {
+        for (UINT i=0;i<8;++i)
+            font_write32(input+input_size+4*i,2*(loca[2*i]*256u+loca[2*i+1]));
+        font_write16(head+50,1);
+        font_write32(loca_record+8,input_size);
+        font_write32(loca_record+12,32);
+        input_size+=32;
+    } else if (mode=='j') {
+        /* Selected glyph A's end is earlier than its beginning. */
+        font_write16(loca+6,1);
+    } else if (mode=='z') {
+        /* First point flag repeat exceeds the actual contour point count. */
+        BYTE *a=glyf+2*(loca[4]*256u+loca[5]);
+        a[16]=9; a[17]=255;
+    }
+
+    DWORD count=0;
+    HANDLE resource=AddFontMemResourceEx(input,input_size,NULL,&count);
+    HFONT font=CreateFontIndirectW(&request),stock;
+    CHECK(resource && count==1 && font && (stock=SelectObject(dc,font)),142);
+    for (size_t i=0;i<input_size;++i) ((volatile BYTE *)input)[i]=0;
+    const UINT format=GGO_NATIVE|GGO_GLYPH_INDEX|GGO_UNHINTED;
+    const MAT2 identity={.eM11={.value=1},.eM22={.value=1}},
+               shifted={.eM11={.value=1},.eM12={.value=1},.eM22={.value=1}};
+    const GLYPHMETRICS untouched={.gmBlackBoxX=533,.gmBlackBoxY=619,.gmCellIncX=-123};
+    GLYPHMETRICS m=untouched;
+    union {DWORD aligned;BYTE bytes[256];} out;
+    for (UINT i=0;i<sizeof(out.bytes);++i) out.bytes[i]=0x5a;
+    if (mode=='j' || mode=='z') {
+        CHECK(GetGlyphOutlineW(dc,2,format,&m,sizeof(out.bytes),out.bytes,&identity)==GDI_ERROR &&
+              m.gmBlackBoxX==533 && m.gmBlackBoxY==619 && m.gmCellIncX==-123,143);
+        for (UINT i=0;i<sizeof(out.bytes);++i) CHECK(out.bytes[i]==0x5a,144);
+        goto teardown;
+    }
+    CHECK(GetGlyphOutlineW(dc,2,format,&m,0,NULL,&identity)==192 &&
+          m.gmBlackBoxX==12 && m.gmBlackBoxY==18 && m.gmptGlyphOrigin.x==1 &&
+          m.gmptGlyphOrigin.y==18 && m.gmCellIncX==14 && m.gmCellIncY==0,145);
+    CHECK(GetGlyphOutlineW(dc,4,format,&m,0,NULL,&identity)==132 &&
+          m.gmCellIncX==15 && m.gmBlackBoxX>0 && m.gmBlackBoxY>0,146);
+    CHECK(GetGlyphOutlineW(dc,1,format,&m,0,NULL,&identity)==0 && m.gmCellIncX==7,147);
+    m=untouched;
+    CHECK(GetGlyphOutlineW(dc,2,format,&m,191,out.bytes,&identity)==GDI_ERROR &&
+          GetGlyphOutlineW(dc,6,format,&m,sizeof(out.bytes),out.bytes,&identity)==GDI_ERROR &&
+          GetGlyphOutlineW(dc,7,format,&m,sizeof(out.bytes),out.bytes,&identity)==GDI_ERROR &&
+          GetGlyphOutlineW(dc,2,GGO_BITMAP|GGO_GLYPH_INDEX,&m,sizeof(out.bytes),out.bytes,&identity)==GDI_ERROR &&
+          GetGlyphOutlineW(dc,2,format,&m,sizeof(out.bytes),out.bytes,&shifted)==GDI_ERROR &&
+          GetGlyphOutlineW(dc,2,format,&m,sizeof(out.bytes),out.bytes,NULL)==GDI_ERROR &&
+          GetGlyphOutlineW(dc,2,format,NULL,sizeof(out.bytes),out.bytes,&identity)==GDI_ERROR &&
+          GetGlyphOutlineW(dc,2,format,&m,192,(void *)(ULONG_PTR)0x7ffe0000,&identity)==GDI_ERROR &&
+          m.gmBlackBoxX==533 && m.gmBlackBoxY==619 && m.gmCellIncX==-123,148);
+    for (UINT i=0;i<sizeof(out.bytes);++i) CHECK(out.bytes[i]==0x5a,149);
+    CHECK(GetGlyphOutlineW(dc,2,format,&m,0,out.bytes,&identity)==192 && out.bytes[0]==0x5a &&
+          GetGlyphOutlineW(dc,2,format,&m,192,NULL,&identity)==192,150);
+    CHECK(RemoveFontMemResourceEx(resource) && !RemoveFontMemResourceEx(resource) &&
+          GetGlyphOutlineW(dc,2,format,&m,sizeof(out.bytes),out.bytes,&identity)==192,151);
+    resource=NULL;
+    int64_t area[2]={0};
+    for (UINT c=0;c<2;++c) {
+        const TTPOLYGONHEADER *poly=(const TTPOLYGONHEADER *)(out.bytes+96*c);
+        CHECK(poly->cb==96 && poly->dwType==TT_POLYGON_TYPE &&
+              outline_fixed(poly->pfxStart.x)==((c ? 4 : 1)*65536) &&
+              outline_fixed(poly->pfxStart.y)==9*65536,152);
+        POINTFX last=poly->pfxStart;
+        for (UINT j=0;j<4;++j) {
+            const TTPOLYCURVE *curve=(const TTPOLYCURVE *)(out.bytes+96*c+16+20*j);
+            CHECK(curve->wType==TT_PRIM_QSPLINE && curve->cpfx==2,153);
+            for (UINT p=0;p<2;++p) {
+                area[c]+=outline_cross(last,curve->apfx[p]);
+                last=curve->apfx[p];
+            }
+        }
+        CHECK(outline_fixed(last.x)==outline_fixed(poly->pfxStart.x) &&
+              outline_fixed(last.y)==outline_fixed(poly->pfxStart.y),154);
+    }
+    const TTPOLYCURVE *first_outer=(const TTPOLYCURVE *)(out.bytes+16),
+                     *first_inner=(const TTPOLYCURVE *)(out.bytes+112);
+    CHECK(first_outer->apfx[0].x.value==1 && first_outer->apfx[0].y.value==18 &&
+          first_outer->apfx[1].x.value==7 && !first_outer->apfx[1].x.fract &&
+          first_inner->apfx[0].y.value==3 && first_inner->apfx[0].y.fract==0xc30c &&
+          area[0]<0 && area[1]>0,155);
+    for (UINT i=192;i<sizeof(out.bytes);++i) CHECK(out.bytes[i]==0x5a,156);
+
+teardown:
+    if (resource) CHECK(RemoveFontMemResourceEx(resource),157);
+    CHECK(SelectObject(dc,stock)==font && NtGdiDeleteObjectApp(font) && DeleteDC(dc),158);
+    m=untouched;
+    CHECK(GetGlyphOutlineW(dc,2,format,&m,0,NULL,&identity)==GDI_ERROR && m.gmBlackBoxX==533,159);
+    return 42;
+}
+
 static int test_font(HDC dc,WCHAR mode,const WCHAR *cmd,const unsigned char *entries)
 {
     const LOGFONTW request={.lfHeight=-20,.lfCharSet=HANGEUL_CHARSET,
@@ -504,6 +630,7 @@ int start(void)
           !NtGdiGetDCObject(dc,0x090000u) && /* NTGDI_OBJ_BITMAP is not the query selector. */
           !GetCurrentObject((HDC)(ULONG_PTR)LOWORD(dc),OBJ_BITMAP),109);
     const unsigned char *entries=*(void *const *)((const char *)peb+0xf8);
+    if (mode=='a' || mode=='l' || mode=='j' || mode=='z') return test_native_outline(dc,mode);
     if (mode=='f' || mode=='g' || mode=='u' || mode=='h' || mode=='y') return test_font(dc,mode,cmd,entries);
     if (mode=='o') return test_bitmap_metadata(dc,stock);
     if (mode=='m' || mode=='k' || mode=='r') return test_section(dc,stock,mode,cmd,entries);
@@ -514,10 +641,14 @@ int start(void)
     CHECK(table && NtProtectVirtualMemory((HANDLE)(LONG_PTR)-1,&table,&size,PAGE_READWRITE,&old)<0,4);
     DWORD foreign_data=0x11223344;
     WORD foreign_glyph=0xa5a5;
+    GLYPHMETRICS foreign_outline={.gmBlackBoxX=777};
+    const MAT2 identity={.eM11={.value=1},.eM22={.value=1}};
     CHECK(!foreign || (foreign!=dc && !CreateCompatibleDC(foreign) &&
           GetFontData(foreign,0,0,&foreign_data,sizeof(foreign_data))==GDI_ERROR &&
           GetGlyphIndicesW(foreign,L"A",1,&foreign_glyph,GGI_MARK_NONEXISTING_GLYPHS)==GDI_ERROR &&
-          foreign_data==0x11223344 && foreign_glyph==0xa5a5 &&
+          GetGlyphOutlineW(foreign,2,GGO_NATIVE|GGO_GLYPH_INDEX|GGO_UNHINTED,
+                           &foreign_outline,0,NULL,&identity)==GDI_ERROR &&
+          foreign_data==0x11223344 && foreign_glyph==0xa5a5 && foreign_outline.gmBlackBoxX==777 &&
           !GetCurrentObject(foreign,OBJ_BITMAP) && !NtGdiDeleteObjectApp(foreign) && !entries[24*LOWORD(foreign)+14]),5);
     CHECK(!CreateCompatibleDC((HDC)(ULONG_PTR)0x1234) && NtGdiDeleteObjectApp(stock),6);
     HDC child=CreateCompatibleDC(dc);
