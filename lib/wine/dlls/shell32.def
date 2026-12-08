@@ -19,3 +19,6 @@ SHGetKnownFolderPath @2057
 DragAcceptFiles @2058
 ShellExecuteExW @2059
 ShellExecuteW @2060
+SHParseDisplayName @2061
+SHCreateItemFromIDList @2062
+SHCreateItemFromParsingName @2063

@@ -1,0 +1,331 @@
+/* A filesystem-only portion of Wine shell32/pidl.c and shellitem.c. The
+ * browser filesystem supplies type/existence; there is no desktop
+ * namespace, property system or native Explorer behind these COM items. */
+__declspec(dllimport) LONG WINAPI RtlCompareUnicodeStrings(LPCWCH,SIZE_T,LPCWCH,SIZE_T,BOOLEAN);
+
+static const GUID shell_iunknown = {0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+static const GUID shell_ipersist = {0x0000010c,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+static const GUID shell_ipersistidlist = {0x1079acfc,0x29bd,0x11d3,{0x8e,0x0d,0x00,0xc0,0x4f,0x68,0x37,0xd5}};
+static const GUID shell_ishellitem = {0x43826d1e,0xe718,0x42ee,{0xbc,0x55,0xa1,0xe2,0x61,0xc3,0x7b,0xfe}};
+static const GUID shell_item_class = {0x9ac9fbe1,0xe0a2,0x4ad6,{0xb4,0xee,0xe2,0x12,0x01,0x3e,0xa9,0x17}};
+
+static void *shell_item_task_alloc(SIZE_T bytes)
+{
+    task_alloc_fn alloc;
+    task_free_fn release;
+    shell_allocator(&alloc,&release);
+    return alloc && release ? alloc(bytes) : HeapAlloc(GetProcessHeap(),0,bytes);
+}
+
+static void shell_item_task_free(void *value)
+{
+    if (!value) return;
+    task_alloc_fn alloc;
+    task_free_fn release;
+    shell_allocator(&alloc,&release);
+    if (alloc && release) release(value);
+    else HeapFree(GetProcessHeap(),0,value);
+}
+
+static HRESULT shell_item_stat(LPCWSTR path, BOOL *folder)
+{
+    HRESULT status = (HRESULT)GuiRequest(NULL,GUI_SHELL_STAT,1,(unsigned *)path);
+    if (FAILED(status)) return status;
+    if (status != S_OK && status != S_FALSE) return E_FAIL;
+    *folder = status == S_OK; /* Internal classifier: 0 directory, 1 file. */
+    return S_OK;
+}
+
+static HRESULT shell_item_resolve_path(LPCWSTR input, WCHAR path[MAX_PATH], BOOL *folder)
+{
+    if (!input || !*input) return E_INVALIDARG;
+    if (!shell_exec_path(input,path,FALSE)) return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+    UINT length = shell_path_length(path);
+    if (length > 3 && path[length-1] == L'\\') path[--length] = 0;
+    if (path[0]>=L'a' && path[0]<=L'z') path[0] -= L'a'-L'A';
+    return shell_item_stat(path,folder);
+}
+
+static SFGAOF shell_item_attributes(BOOL folder)
+{
+    return SFGAO_FILESYSTEM | (folder ? (SFGAO_FOLDER | SFGAO_FILESYSANCESTOR) : 0);
+}
+
+static void shell_item_write_word(BYTE *data, WORD value)
+{
+    data[0] = value & 255;
+    data[1] = value >> 8;
+}
+
+/* Wine's FileStruct/Unicode extension layout. Leave unknown timestamps and
+ * sizes unset rather than make up metadata; attributes record only type. */
+static PIDLIST_ABSOLUTE shell_item_path_pidl(LPCWSTR path, BOOL folder)
+{
+    SIZE_T total = 25 + sizeof(WORD);
+    for (LPCWSTR start=path+3, end; *start; start=*end ? end+1 : end) {
+        end=start;
+        while (*end && *end!=L'\\') ++end;
+        int chars=end-start;
+        int ansi=WideCharToMultiByte(CP_ACP,0,start,chars,NULL,0,NULL,NULL);
+        if (!ansi) return NULL;
+        UINT ext = 14 + ((ansi+2) & ~1);
+        total += ext+20+2*(chars+1)+sizeof(WORD);
+    }
+    BYTE *result=shell_item_task_alloc(total);
+    if (!result) return NULL;
+    for (SIZE_T i=0;i<total;++i) result[i]=0;
+    result[0]=25;
+    result[2]=0x23; /* PT_DRIVE */
+    result[3]=(BYTE)path[0];
+    result[4]=':';
+    result[5]='\\';
+
+    BYTE *item=result+25;
+    for (LPCWSTR start=path+3, end; *start; start=*end ? end+1 : end) {
+        end=start;
+        while (*end && *end!=L'\\') ++end;
+        int chars=end-start;
+        int ansi=WideCharToMultiByte(CP_ACP,0,start,chars,NULL,0,NULL,NULL);
+        UINT ext=14+((ansi+2)&~1);
+        UINT size=ext+20+2*(chars+1)+sizeof(WORD);
+        if (!ansi || WideCharToMultiByte(CP_ACP,0,start,chars,(char *)item+14,ansi,NULL,NULL)!=ansi) {
+            shell_item_task_free(result);
+            return NULL;
+        }
+        BOOL is_dir=*end || folder;
+        shell_item_write_word(item,size);
+        item[2]=is_dir ? 0x31 : 0x32;
+        if (is_dir) shell_item_write_word(item+12,FILE_ATTRIBUTE_DIRECTORY);
+        shell_item_write_word(item+ext,size-ext);
+        for (int i=0;i<chars;++i) shell_item_write_word(item+ext+20+2*i,start[i]);
+        shell_item_write_word(item+size-sizeof(WORD),ext);
+        item+=size;
+    }
+    return (PIDLIST_ABSOLUTE)result;
+}
+
+HRESULT WINAPI SHParseDisplayName(LPCWSTR name, IBindCtx *context, PIDLIST_ABSOLUTE *pidl,
+                                  SFGAOF requested, SFGAOF *attributes)
+{
+    if (attributes) *attributes=0;
+    if (!pidl) return E_INVALIDARG;
+    *pidl=NULL;
+    if (context) return E_NOTIMPL;
+    BOOL folder;
+    WCHAR path[MAX_PATH];
+    HRESULT status=shell_item_resolve_path(name,path,&folder);
+    if (FAILED(status)) return status;
+    *pidl=shell_item_path_pidl(path,folder);
+    if (!*pidl) return E_OUTOFMEMORY;
+    if (attributes) *attributes=shell_item_attributes(folder)&requested;
+    return S_OK;
+}
+
+struct shell_item {
+    IShellItem item;
+    IPersistIDList persist;
+    LONG ref;
+    BOOL folder;
+    WCHAR path[MAX_PATH];
+};
+
+static struct shell_item *shell_item_from_item(IShellItem *item)
+{
+    return CONTAINING_RECORD(item,struct shell_item,item);
+}
+
+static struct shell_item *shell_item_from_persist(IPersistIDList *persist)
+{
+    return CONTAINING_RECORD(persist,struct shell_item,persist);
+}
+
+static ULONG WINAPI shell_item_addref(IShellItem *item)
+{
+    return InterlockedIncrement(&shell_item_from_item(item)->ref);
+}
+
+static ULONG WINAPI shell_item_release(IShellItem *item)
+{
+    struct shell_item *object=shell_item_from_item(item);
+    LONG refs=InterlockedDecrement(&object->ref);
+    if (!refs) HeapFree(GetProcessHeap(),0,object);
+    return refs;
+}
+
+static HRESULT WINAPI shell_item_query(IShellItem *item, REFIID id, void **output)
+{
+    if (!output) return E_POINTER;
+    *output=NULL;
+    if (!id) return E_INVALIDARG;
+    struct shell_item *object=shell_item_from_item(item);
+    if (shell_is_equal_id(id,&shell_iunknown) || shell_is_equal_id(id,&shell_ishellitem)) *output=item;
+    else if (shell_is_equal_id(id,&shell_ipersistidlist) || shell_is_equal_id(id,&shell_ipersist))
+        *output=&object->persist;
+    else return E_NOINTERFACE;
+    shell_item_addref(item);
+    return S_OK;
+}
+
+static HRESULT WINAPI shell_item_handler(IShellItem *item, IBindCtx *ctx, REFGUID handler,
+                                           REFIID id, void **output)
+{
+    if (!output) return E_POINTER;
+    *output=NULL;
+    return MK_E_NOOBJECT;
+}
+
+static HRESULT shell_item_make(LPCWSTR path, BOOL folder, REFIID id, void **output);
+
+static HRESULT WINAPI shell_item_parent(IShellItem *item, IShellItem **output)
+{
+    if (!output) return E_POINTER;
+    *output=NULL;
+    LPCWSTR path=shell_item_from_item(item)->path;
+    UINT len=shell_path_length(path);
+    if (len==3) return MK_E_NOOBJECT; /* Drive root has no filesystem parent. */
+    while (path[len-1]!=L'\\') --len;
+    if (len>3) --len;
+    WCHAR parent[MAX_PATH];
+    for (UINT i=0;i<len;++i) parent[i]=path[i];
+    parent[len]=0;
+    BOOL folder;
+    HRESULT status=shell_item_stat(parent,&folder);
+    if (FAILED(status)) return status;
+    if (!folder) return HRESULT_FROM_WIN32(ERROR_DIRECTORY);
+    return shell_item_make(parent,TRUE,&shell_ishellitem,(void **)output);
+}
+
+static HRESULT WINAPI shell_item_display(IShellItem *item, SIGDN display, PWSTR *output)
+{
+    if (!output) return E_POINTER;
+    *output=NULL;
+    LPCWSTR name=shell_item_from_item(item)->path;
+    UINT len=shell_path_length(name);
+    switch (display) {
+        case SIGDN_NORMALDISPLAY:
+        case SIGDN_PARENTRELATIVEPARSING:
+        case SIGDN_PARENTRELATIVEEDITING:
+        case SIGDN_PARENTRELATIVEFORADDRESSBAR:
+        case SIGDN_PARENTRELATIVE:
+        case SIGDN_PARENTRELATIVEFORUI:
+            if (len>3)
+                for (LPCWSTR p=name; *p; ++p) if (*p==L'\\') name=p+1;
+            len=shell_path_length(name);
+            break;
+        case SIGDN_FILESYSPATH:
+        case SIGDN_DESKTOPABSOLUTEPARSING:
+        case SIGDN_DESKTOPABSOLUTEEDITING:
+            break;
+        default: return E_NOTIMPL;
+    }
+    WCHAR *copy=shell_item_task_alloc((len+1)*sizeof(WCHAR));
+    if (!copy) return E_OUTOFMEMORY;
+    for (UINT i=0;i<=len;++i) copy[i]=name[i];
+    *output=copy;
+    return S_OK;
+}
+
+static HRESULT WINAPI shell_item_get_attributes(IShellItem *item, SFGAOF mask, SFGAOF *output)
+{
+    if (!output) return E_POINTER;
+    *output=shell_item_attributes(shell_item_from_item(item)->folder)&mask;
+    return *output==mask ? S_OK : S_FALSE;
+}
+
+static HRESULT WINAPI shell_item_compare(IShellItem *item, IShellItem *other, SICHINTF hint, int *order)
+{
+    if (!order) return E_POINTER;
+    *order=0;
+    if (!other) return E_INVALIDARG;
+    if (hint & ~(SICHINT_CANONICAL|SICHINT_TEST_FILESYSPATH_IF_NOT_EQUAL)) return E_NOTIMPL;
+    LPWSTR path=NULL;
+    HRESULT status=IShellItem_GetDisplayName(other,SIGDN_FILESYSPATH,&path);
+    if (FAILED(status)) return status;
+    if (!path) return E_FAIL;
+    LPCWSTR own=shell_item_from_item(item)->path;
+    LONG compare=RtlCompareUnicodeStrings(own,shell_path_length(own),path,shell_path_length(path),TRUE);
+    shell_item_task_free(path);
+    *order=(compare>0)-(compare<0);
+    return *order ? S_FALSE : S_OK;
+}
+
+static HRESULT WINAPI shell_persist_query(IPersistIDList *item, REFIID id, void **output)
+{
+    return shell_item_query(&shell_item_from_persist(item)->item,id,output);
+}
+static ULONG WINAPI shell_persist_addref(IPersistIDList *item)
+{
+    return shell_item_addref(&shell_item_from_persist(item)->item);
+}
+static ULONG WINAPI shell_persist_release(IPersistIDList *item)
+{
+    return shell_item_release(&shell_item_from_persist(item)->item);
+}
+static HRESULT WINAPI shell_persist_class(IPersistIDList *item, CLSID *output)
+{
+    if (!output) return E_POINTER;
+    *output=shell_item_class;
+    return S_OK;
+}
+static HRESULT WINAPI shell_persist_set(IPersistIDList *item, PCIDLIST_ABSOLUTE pidl)
+{
+    return E_NOTIMPL; /* This filesystem view is immutable. */
+}
+static HRESULT WINAPI shell_persist_get(IPersistIDList *item, PIDLIST_ABSOLUTE *output)
+{
+    if (!output) return E_POINTER;
+    struct shell_item *object=shell_item_from_persist(item);
+    *output=shell_item_path_pidl(object->path,object->folder);
+    return *output ? S_OK : E_OUTOFMEMORY;
+}
+
+static IShellItemVtbl shell_item_vtable = {
+    shell_item_query,shell_item_addref,shell_item_release,shell_item_handler,shell_item_parent,
+    shell_item_display,shell_item_get_attributes,shell_item_compare
+};
+static IPersistIDListVtbl shell_persist_vtable = {
+    shell_persist_query,shell_persist_addref,shell_persist_release,
+    shell_persist_class,shell_persist_set,shell_persist_get
+};
+
+static HRESULT shell_item_make(LPCWSTR path, BOOL folder, REFIID id, void **output)
+{
+    struct shell_item *object=HeapAlloc(GetProcessHeap(),0,sizeof(*object));
+    if (!object) return E_OUTOFMEMORY;
+    object->item.lpVtbl=&shell_item_vtable;
+    object->persist.lpVtbl=&shell_persist_vtable;
+    object->ref=1;
+    object->folder=folder;
+    UINT len=shell_path_length(path);
+    for (UINT i=0;i<=len;++i) object->path[i]=path[i];
+
+    HRESULT result=shell_item_query(&object->item,id,output);
+    shell_item_release(&object->item);
+    return result;
+}
+
+HRESULT WINAPI SHCreateItemFromIDList(PCIDLIST_ABSOLUTE pidl, REFIID id, void **output)
+{
+    if (!output) return E_POINTER;
+    *output=NULL;
+    if (!pidl || !id) return E_INVALIDARG;
+    WCHAR path[MAX_PATH];
+    BOOL folder;
+    if (!shell_pidl_path(pidl,path,NULL) || !shell_absolute_path(path)) return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+    HRESULT status=shell_item_stat(path,&folder);
+    if (FAILED(status)) return status;
+    return shell_item_make(path,folder,id,output);
+}
+
+HRESULT WINAPI SHCreateItemFromParsingName(PCWSTR path, IBindCtx *context, REFIID id, void **output)
+{
+    if (!output) return E_POINTER;
+    *output=NULL;
+    if (!id) return E_INVALIDARG;
+    if (context) return E_NOTIMPL;
+    BOOL folder;
+    WCHAR name[MAX_PATH];
+    HRESULT status=shell_item_resolve_path(path,name,&folder);
+    if (FAILED(status)) return status;
+    return shell_item_make(name,folder,id,output);
+}
