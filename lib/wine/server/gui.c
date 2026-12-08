@@ -159,6 +159,18 @@ EXPORT("postWindowMessage") int display_post(unsigned tid,unsigned hwnd,unsigned
 EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned op,unsigned arg)
 {
     current=get_ptid_entry(tid);
+    if (op==GUI_DCOMP_CREATE_SHARED) {
+        if (!current || hwnd || arg) return 0;
+        clear_error();
+        result[1]=0;
+        struct object *obj=alloc_object(&composition_ops);
+        if (obj) {
+            result[1]=alloc_handle_no_access_check(current->process,obj,1,0);
+            release_object(obj);
+        }
+        result[0]=get_error();
+        return 1;
+    }
     if (op==GUI_GET_FOCUS && current && current->queue) {
         result[0]=current->queue->input->shared->focus;
         return 1;

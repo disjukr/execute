@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <dcomp.h>
+#include <winternl.h>
 
 static HWND target_hwnd, upper_hwnd, lower_hwnd;
 static IDCompositionDesktopDevice *device;
@@ -69,8 +70,50 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
     return DefWindowProcW(hwnd,message,w,l);
 }
 
+extern "C" __declspec(dllimport) HRESULT WINAPI DCompositionCreateSharedVisualHandle(HANDLE *);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtDuplicateObject(HANDLE,HANDLE,HANDLE,HANDLE *,ACCESS_MASK,ULONG,ULONG);
+
+static void check_shared_handle()
+{
+    HMODULE dll=GetModuleHandleW(L"dcomp.dll");
+    require(dll && GetProcAddress(dll,MAKEINTRESOURCEA(1040)) &&
+        !GetProcAddress(dll,"DCompositionCreateSharedVisualHandle"),28);
+    const char *factory_names[]={"DCompositionCreateDevice","DCompositionCreateDevice2","DCompositionCreateDevice3"};
+    for (unsigned i=0;i<3;++i) {
+        const auto factory=GetProcAddress(dll,factory_names[i]);
+        require(factory && factory==GetProcAddress(dll,MAKEINTRESOURCEA(1020+i)),43);
+    }
+    require(DCompositionCreateSharedVisualHandle(nullptr)==(HRESULT)0xc000000d,29);
+    HANDLE share=nullptr, second=nullptr, duplicate=nullptr;
+    require(SUCCEEDED(DCompositionCreateSharedVisualHandle(&share)) && share,30);
+    require(SUCCEEDED(DCompositionCreateSharedVisualHandle(&second)) && second && second!=share,31);
+    require(NtDuplicateObject((HANDLE)-1,share,(HANDLE)-1,&duplicate,0,0,DUPLICATE_SAME_ACCESS)==0 &&
+        duplicate && duplicate!=share && duplicate!=second,32);
+
+    alignas(8) unsigned char bytes[160];
+    ULONG returned=0;
+    require(NtQueryObject(share,ObjectTypeInformation,bytes,1,&returned)==(NTSTATUS)0xc0000004 &&
+        returned>sizeof(PUBLIC_OBJECT_TYPE_INFORMATION) && returned<=sizeof(bytes),33);
+    require(NtQueryObject(share,ObjectTypeInformation,bytes,sizeof(bytes),&returned)==0,34);
+    const auto *info=reinterpret_cast<PUBLIC_OBJECT_TYPE_INFORMATION *>(bytes);
+    const WCHAR name[]=L"Composition";
+    require(info->TypeName.Length==sizeof(name)-sizeof(WCHAR) && info->TypeName.MaximumLength==sizeof(name),35);
+    for (unsigned i=0;i<sizeof(name)/sizeof(*name);++i) require(info->TypeName.Buffer[i]==name[i],36);
+
+    PUBLIC_OBJECT_BASIC_INFORMATION basic{};
+    require(NtQueryObject(share,ObjectBasicInformation,&basic,sizeof(basic),&returned)==0 &&
+        basic.GrantedAccess==1 && basic.Attributes==0 && basic.HandleCount==2,37);
+    require(CloseHandle(share) && !CloseHandle(share),38);
+    require(NtQueryObject(share,ObjectBasicInformation,&basic,sizeof(basic),&returned)==(NTSTATUS)0xc0000008,39);
+    require(NtQueryObject(duplicate,ObjectBasicInformation,&basic,sizeof(basic),&returned)==0 &&
+        basic.GrantedAccess==1 && basic.HandleCount==1,40);
+    require(CloseHandle(duplicate) && CloseHandle(second),41);
+    _cputs("shared-visual NT handles verified\n");
+}
+
 extern "C" void start(void)
 {
+    check_shared_handle();
     require(SUCCEEDED(DCompositionCreateDevice2(nullptr,__uuidof(IDCompositionDesktopDevice),
         reinterpret_cast<void**>(&device))),1);
     IDCompositionDevice *legacy=nullptr;

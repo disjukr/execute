@@ -35,6 +35,18 @@ static const struct object_ops base_directory_ops = {
     .size=sizeof(struct object), .type=&base_directory_type
 };
 static struct object *base_directory;
+
+/* The share represents an unbound composition endpoint, not a waitable or
+ * native host resource. The normal Wine handle table owns all references. */
+static const WCHAR composition_name[] = {'C','o','m','p','o','s','i','t','i','o','n'};
+static struct type_descr composition_type = {
+    {composition_name,sizeof(composition_name)}, STANDARD_RIGHTS_REQUIRED|3,
+    {STANDARD_RIGHTS_READ|1,STANDARD_RIGHTS_READ|2,STANDARD_RIGHTS_READ,STANDARD_RIGHTS_REQUIRED|3}
+};
+static const struct object_ops composition_ops = {
+    .size=sizeof(struct object), .type=&composition_type,
+    .map_access=default_map_access,
+};
 static struct list process_list = LIST_INIT(process_list), thread_list = LIST_INIT(thread_list);
 static struct list object_list = LIST_INIT(object_list);
 struct type_descr no_type;
@@ -422,10 +434,34 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         if ((handle & ~PROCESS_ALL_ACCESS) || (timeout & ~OBJ_INHERIT)) return STATUS_ACCESS_DENIED;
         result[0]=alloc_handle_no_access_check(p,p,handle,timeout);
         return get_error();
+    case RPC_DCOMP_QUERY_SHARED:
+    case RPC_DCOMP_DUP_SHARED: {
+        struct object *obj=get_handle_obj(p,handle,0,NULL);
+        if (!obj) return get_error();
+        if (obj->ops!=&composition_ops) {
+            release_object(obj);
+            return STATUS_NOT_SUPPORTED;
+        }
+        const unsigned access=get_handle_access(p,handle);
+        if (op==RPC_DCOMP_QUERY_SHARED) {
+            if (timeout==2) { /* ObjectTypeInformation */
+                result[0]=composition_type.obj_count;
+                result[1]=composition_type.handle_count;
+                result[2]=composition_type.obj_max;
+                result[3]=composition_type.handle_max;
+            } else {
+                result[0]=access;
+                result[1]=obj->handle_count;
+                result[2]=obj->refcount;
+            }
+        } else result[0]=alloc_handle_no_access_check(p,obj,access,0);
+        release_object(obj);
+        return get_error();
+    }
     case RPC_NATIVE_OBJECT_CLOSE: {
         struct object *obj=get_handle_obj(p,handle,0,NULL);
         if (!obj) return get_error();
-        int accepted=obj->ops==&event_ops || obj->ops==&process_ops || obj->ops==&base_directory_ops || obj->ops==&mutex_ops || obj->ops==&semaphore_ops;
+        int accepted=obj->ops==&event_ops || obj->ops==&process_ops || obj->ops==&base_directory_ops || obj->ops==&mutex_ops || obj->ops==&semaphore_ops || obj->ops==&composition_ops;
         release_object(obj);
         if (!accepted) return STATUS_INVALID_HANDLE;
         req_close_handle(&(struct close_handle_request){.handle=handle},NULL);

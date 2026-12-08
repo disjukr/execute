@@ -1,5 +1,6 @@
 LIBRARY dcomp.dll
 EXPORTS
-DCompositionCreateDevice
-DCompositionCreateDevice2
-DCompositionCreateDevice3
+DCompositionCreateDevice @1020
+DCompositionCreateDevice2 @1021
+DCompositionCreateDevice3 @1022
+DCompositionCreateSharedVisualHandle @1040 NONAME

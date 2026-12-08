@@ -58,7 +58,7 @@ EXPORT("jitVersions") uint64_t *jit_versions(void) { return active->jit_versions
 static uint8_t *ram;
 static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
-enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_CREATE_MUTANT, NATIVE_RELEASE_MUTANT, NATIVE_OPEN_SEMAPHORE, NATIVE_CREATE_SEMAPHORE, NATIVE_RELEASE_SEMAPHORE, NATIVE_UPDATE_WNF, NATIVE_QUERY_SYSTEM_EX, NATIVE_SET_VALUE_KEY, NATIVE_SYSCALL_COUNT };
+enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_CREATE_MUTANT, NATIVE_RELEASE_MUTANT, NATIVE_OPEN_SEMAPHORE, NATIVE_CREATE_SEMAPHORE, NATIVE_RELEASE_SEMAPHORE, NATIVE_UPDATE_WNF, NATIVE_QUERY_SYSTEM_EX, NATIVE_SET_VALUE_KEY, NATIVE_QUERY_OBJECT, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
 static uint64_t wine_user_call_hwnd_pc;
 static uintptr_t locale_view;
@@ -397,6 +397,64 @@ EXPORT("process_call") unsigned process_call(unsigned op, unsigned handle, unsig
     unsigned bytes = op == RPC_PROCESS_CREATE ? 16 : 4;
     unsigned status = process_request(op,handle,timeout,(void *)path,(void *)command,values);
     if (!status && result) guest_write(result,values,bytes);
+    return status;
+}
+
+
+/* AMD64 NtQueryObject for the guest Composition type. Follow the pinned
+ * Wine NT layouts; other guest/host objects are not queried by this port. */
+static unsigned query_composition_object(uint64_t handle,unsigned cls,uintptr_t out,unsigned length,uintptr_t used)
+{
+    if (handle>UINT32_MAX) return 0xc0000008;
+    if (cls!=0 && cls!=2) return 0xc0000003;
+    unsigned values[4]={0};
+    unsigned status=process_request(RPC_DCOMP_QUERY_SHARED,handle,cls,NULL,NULL,values);
+    if (status) return status;
+
+    struct basic_information { unsigned attributes,access,handles,pointers,reserved[10]; };
+    struct type_information {
+        uint16_t length,max_length;
+        _Alignas(8) uint64_t buffer;
+        unsigned objects,handles,usage[4],max_objects,max_handles,max_usage[4],invalid_attributes;
+        unsigned read_access,write_access,execute_access,all_access,valid_access;
+        unsigned flags,pool_type,paged_pool,nonpaged_pool;
+        uint16_t name[12];
+    };
+    _Static_assert(sizeof(struct basic_information)==56,"Windows AMD64 OBJECT_BASIC_INFORMATION");
+    _Static_assert(offsetof(struct type_information,name)==104,"Windows AMD64 OBJECT_TYPE_INFORMATION");
+    unsigned required=cls==0 ? sizeof(struct basic_information) : sizeof(struct type_information);
+    if (used && !guest_can_access(used,4,WRITE)) return 0xc0000005;
+    if (length>=required && !guest_can_access(out,required,WRITE)) return 0xc0000005;
+    if (used) guest_write(used,&required,4);
+    if (length<required) return 0xc0000004;
+    if (cls==0) {
+        struct basic_information info={.access=values[0],.handles=values[1],.pointers=values[2]};
+        guest_write(out,&info,sizeof(info));
+    } else {
+        struct type_information info={
+            .length=22,.max_length=24,.buffer=out+offsetof(struct type_information,name),
+            .objects=values[0],.handles=values[1],.max_objects=values[2],.max_handles=values[3],
+            .read_access=0x20001,.write_access=0x20002,.execute_access=0x20000,
+            .all_access=0xf0003,.valid_access=0xf0003,
+            .name={'C','o','m','p','o','s','i','t','i','o','n',0}
+        };
+        guest_write(out,&info,sizeof(info));
+    }
+    return 0;
+}
+static unsigned duplicate_guest_object(uint64_t source_process,uint64_t source,uint64_t target_process,
+                                      uintptr_t output,unsigned access,unsigned attributes,unsigned options)
+{
+    if (source_process!=UINT64_MAX || target_process!=UINT64_MAX) return 0xc0000008;
+    const unsigned self=source==UINT64_MAX && !options;
+    const unsigned composition=source<=UINT32_MAX && !attributes && options==2;
+    if (!self && !composition) return 0xc00000bb;
+    if (!guest_can_access(output,8,WRITE)) return 0xc0000005;
+    unsigned values[4]={0};
+    unsigned status=self ? process_request(RPC_DUP_PROCESS_SELF,access,attributes,NULL,NULL,values)
+                         : process_request(RPC_DCOMP_DUP_SHARED,source,0,NULL,NULL,values);
+    uint64_t handle=values[0];
+    if (!status) guest_write(output,&handle,8);
     return status;
 }
 
@@ -875,21 +933,13 @@ static int step(int single_slice) {
                     stack_argument(40),active->teb,active->pid,active->tid);
                 return 0;
             }
+            if (regs.rip == native_syscall_pc[NATIVE_QUERY_OBJECT]) {
+                regs.gpr[0]=query_composition_object(regs.gpr[10],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
+                return 0;
+            }
             if (regs.rip == native_syscall_pc[NATIVE_DUP_OBJECT]) {
-                uintptr_t output=regs.gpr[9];
-                if (regs.gpr[10]!=UINT64_MAX || regs.gpr[8]!=UINT64_MAX)
-                    regs.gpr[0]=0xc0000008;
-                else if (regs.gpr[2]!=UINT64_MAX || (uint32_t)stack_argument(56))
-                    regs.gpr[0]=0xc00000bb;
-                else if (!guest_can_access(output,8,WRITE))
-                    regs.gpr[0]=0xc0000005;
-                else {
-                    unsigned values[4]={0};
-                    regs.gpr[0]=process_request(RPC_DUP_PROCESS_SELF,stack_argument(40),
-                                               stack_argument(48),NULL,NULL,values);
-                    uint64_t handle=values[0];
-                    if (!regs.gpr[0]) guest_write(output,&handle,8);
-                }
+                regs.gpr[0]=duplicate_guest_object(regs.gpr[10],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+                                                   stack_argument(40),stack_argument(48),stack_argument(56));
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_CREATE_MUTANT]) {
@@ -1116,6 +1166,13 @@ static int step(int single_slice) {
     case NT_PROTECT:
         regs.gpr[0]=nt_memory_call(VM_PROTECT,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
                                    stack_argument(40),0);
+        break;
+    case NT_QUERY_OBJECT:
+        regs.gpr[0]=query_composition_object(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
+        break;
+    case NT_DUP_OBJECT:
+        regs.gpr[0]=duplicate_guest_object(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+                                           stack_argument(40),stack_argument(48),stack_argument(56));
         break;
     case NT_QUERY_SYSTEM:
         regs.gpr[0]=query_guest_system_information(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);

@@ -395,3 +395,15 @@ HRESULT WINAPI DCompositionCreateDevice3(IUnknown *renderer, REFIID iid, void **
 {
     return make_device(renderer,iid,out);
 }
+
+/* Windows exposes this as ordinal 1040, not as a named export. Wine staging
+ * dcomp tests 0019/0062 document the status, close and object type contract. */
+HRESULT WINAPI DCompositionCreateSharedVisualHandle(HANDLE *out)
+{
+    if (!out) return (HRESULT)0xc000000d; /* STATUS_INVALID_PARAMETER */
+    unsigned reply[4];
+    *out=NULL;
+    if (!GuiRequest(NULL,GUI_DCOMP_CREATE_SHARED,0,reply)) return (HRESULT)0xc00000bb;
+    if (!reply[0]) *out=(HANDLE)(UINT_PTR)reply[1];
+    return (HRESULT)reply[0];
+}
