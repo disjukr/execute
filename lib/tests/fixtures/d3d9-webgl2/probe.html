@@ -36,6 +36,10 @@ window.resizeMain=()=>{
   const event=windows.get("Legacy WebGL2");
   event.send({kind:"resize",hwnd:event.hwnd,tid:event.tid,width:19,height:13,maximized:false});
 };
+window.mainCanvasSize=()=>{
+  const canvas=windows.get("Legacy WebGL2")?.canvas;
+  return canvas ? [canvas.width,canvas.height] : null;
+};
 window.resizeBitmap=width=>{windows.get("Legacy WebGL2").canvas.width=width;};
 async function control(fixture,selected=worker) {
   const channel=new MessageChannel();
@@ -285,7 +289,7 @@ async function transfer({legacy9,command,resource,width,height,color,bytes,publi
         pixelInfo.frames.push([bitmap.width,bitmap.height]);
       } finally { bitmap.close(); }
       await pause((viewportMode ? (viewportEnabled ?
-        ["viewport-list","viewport-clear-strip","viewport-after-reset"] : ["viewport-unavailable"]) :
+        ["viewport-list","viewport-clear-strip","viewport-resized-strip","viewport-after-reset"] : ["viewport-unavailable"]) :
         scissorMode ? (scissorEnabled ?
         ["scissor-list","scissor-strip","scissor-clear","scissor-after-reset"] : ["scissor-unavailable"]) :
         stripMode ? ["strip-first"] : mode ? ["index32-first","index32-second"] :

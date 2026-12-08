@@ -299,10 +299,11 @@ static void viewport_probe(IDirect3DDevice9 *dev,HWND hwnd,HWND sibling,D3DPRESE
     struct vertex { float x,y,z,rhw; D3DCOLOR color; };
     const struct vertex shape[]={
         {0,0,0,1,0x0018e1ec},{10,0,0,1,0x0018e1ec},{0,6,0,1,0x0018e1ec},{10,6,0,1,0x0018e1ec},
+        {0,0,0,1,0x0000ff00},{10,0,0,1,0x0000ff00},{0,6,0,1,0x0000ff00},{10,6,0,1,0x0000ff00},
     };
     require(IDirect3DDevice9_CreateVertexBuffer(dev,sizeof(shape),D3DUSAGE_WRITEONLY,fvf,D3DPOOL_DEFAULT,&vertices,NULL)==S_OK &&
             IDirect3DVertexBuffer9_Lock(vertices,0,0,&data,0)==S_OK,392);
-    for (UINT i=0;i<4;++i) ((struct vertex *)data)[i]=shape[i];
+    for (UINT i=0;i<sizeof(shape)/sizeof(shape[0]);++i) ((struct vertex *)data)[i]=shape[i];
     require(IDirect3DVertexBuffer9_Unlock(vertices)==S_OK &&
             IDirect3DDevice9_SetStreamSource(dev,0,vertices,0,20)==S_OK,393);
     require(IDirect3DDevice9_CreateIndexBuffer(dev,8,D3DUSAGE_WRITEONLY,D3DFMT_INDEX16,D3DPOOL_DEFAULT,&indices,NULL)==S_OK &&
@@ -338,6 +339,19 @@ static void viewport_probe(IDirect3DDevice9 *dev,HWND hwnd,HWND sibling,D3DPRESE
     RECT client;
     require(GetClientRect(hwnd,&client) && client.right==19 && client.bottom==13 &&
             IDirect3DDevice9_GetViewport(dev,&result)==S_OK && viewport_matches(&result,&clip),403);
+    RECT retained_scissor;
+    DWORD scissor_enabled=0;
+    require(IDirect3DDevice9_GetScissorRect(dev,&retained_scissor)==S_OK &&
+            retained_scissor.left==strip_rect.left && retained_scissor.top==strip_rect.top &&
+            retained_scissor.right==strip_rect.right && retained_scissor.bottom==strip_rect.bottom &&
+            IDirect3DDevice9_GetRenderState(dev,D3DRS_SCISSORTESTENABLE,&scissor_enabled)==S_OK &&
+            scissor_enabled==TRUE,410);
+    /* Present uses DISCARD, so reinitialize under the same retained clip
+     * before drawing. Clear to cyan again: only the draw can make it green. */
+    require(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0x0018e1ec,1,0)==S_OK &&
+            IDirect3DDevice9_BeginScene(dev)==S_OK &&
+            IDirect3DDevice9_DrawIndexedPrimitive(dev,D3DPT_TRIANGLESTRIP,4,0,4,0,2)==S_OK &&
+            IDirect3DDevice9_EndScene(dev)==S_OK && IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)==S_OK,411);
     require(IDirect3DDevice9_SetViewport(dev,&reset)==D3DERR_INVALIDCALL &&
             IDirect3DDevice9_Reset(dev,&pp)==D3DERR_INVALIDCALL &&
             IDirect3DDevice9_GetViewport(dev,&result)==S_OK && viewport_matches(&result,&clip),404);

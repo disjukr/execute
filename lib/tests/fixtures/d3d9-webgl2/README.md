@@ -214,7 +214,11 @@ not clipped by stored viewport. No public feature or new default route.
 The AMD64 fixture draws true indexed triangles and a strip on the real
 HWND. Off-center sample sites distinguish clipping from an incorrectly
 rescaled/translated triangle and distinguish viewport+scissor intersection
-from either clip alone. It also exercises real WM_SIZE followed by
-rejected and successful Reset, loss retaining the committed window
+from either clip alone. After real WM_SIZE changes the HWND from 11×7
+to 19×13, the same indexed strip draws a second color from the already
+uploaded buffer without changing viewport/scissor or Reset. The resized
+HWND gets a scaled snapshot of the still-11×7 backbuffer; differentiated
+interior, viewport-only, scissor-only and sibling pixels catch stale or
+unclipped draws. It also exercises rejected and successful Reset, loss retaining the committed window
 frame, invalid owner/guest span, and same-context isolation across
 several textures. No CPU readback is part of rendering or presentation.
