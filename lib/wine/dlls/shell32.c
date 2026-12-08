@@ -1,7 +1,9 @@
 #define _SHELL32_
+#define COBJMACROS
 #include <stddef.h>
 #include <windows.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 #include "../../process/process-services.h"
 
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
@@ -67,4 +69,188 @@ BOOL WINAPI Shell_NotifyIconA(DWORD action, NOTIFYICONDATAA *data)
     int len=n ? MultiByteToWideChar(CP_ACP,0,data->szTip,n,wide.szTip,127) : 0;
     wide.szTip[len]=0;
     return Shell_NotifyIconW(action,&wide);
+}
+
+/* The direct ID-list providers from Wine's SHGetIDListFromObject. Ownership
+ * remains with the provider's COM allocator; never reallocate its result on
+ * the guest process heap. Data-object and folder-view indirection require
+ * more of the Shell namespace. */
+HRESULT WINAPI SHGetIDListFromObject(IUnknown *object, PIDLIST_ABSOLUTE *result)
+{
+    static const GUID persist_id_list = {0x1079acfc, 0x29bd, 0x11d3, {0x8e,0x0d,0x00,0xc0,0x4f,0x68,0x37,0xd5}};
+    static const GUID persist_folder2 = {0x1ac3d9f0, 0x175c, 0x11d1, {0x95,0xbe,0x00,0x60,0x97,0x97,0xea,0x4f}};
+    IPersistIDList *id_list;
+    IPersistFolder2 *folder;
+    HRESULT hr, id_list_error = S_OK;
+
+    if (!result) return E_POINTER;
+    *result = NULL;
+    if (!object) return E_NOINTERFACE;
+    hr = IUnknown_QueryInterface(object, &persist_id_list, (void **)&id_list);
+    if (SUCCEEDED(hr)) {
+        hr = IPersistIDList_GetIDList(id_list, result);
+        IPersistIDList_Release(id_list);
+        if (SUCCEEDED(hr)) return hr;
+        id_list_error = hr;
+        *result = NULL;
+    }
+    hr = IUnknown_QueryInterface(object, &persist_folder2, (void **)&folder);
+    if (SUCCEEDED(hr)) {
+        hr = IPersistFolder2_GetCurFolder(folder, result);
+        IPersistFolder2_Release(folder);
+        if (FAILED(hr)) *result = NULL;
+        return hr;
+    }
+    return FAILED(id_list_error) ? id_list_error : hr;
+}
+
+static WORD pidl_word(const BYTE *data)
+{
+    return data[0] | ((WORD)data[1] << 8);
+}
+
+/* Parse the filesystem layout defined by Wine shell32/pidl.h:
+ * optional My Computer, a drive item, then file/folder components. Never
+ * reinterpret a shell namespace item as a path. The Unicode extension
+ * takes precedence over the fallback ANSI filename. */
+static BOOL shell_pidl_path(PCIDLIST_ABSOLUTE pidl, WCHAR path[MAX_PATH])
+{
+    static const BYTE my_computer[] = {0xe0,0x4f,0xd0,0x20,0xea,0x3a,0x69,0x10,0xa2,0xd8,0x08,0x00,0x2b,0x30,0x30,0x9d};
+    const BYTE *item = (const BYTE *)pidl;
+    WORD count = pidl_word(item);
+    if (count == 20 && item[2] == 0x1f) {
+        for (UINT i = 0; i < sizeof(my_computer); ++i)
+            if (item[4+i] != my_computer[i]) return FALSE;
+        item += count;
+        count = pidl_word(item);
+    }
+    if (count != 25 || (item[2] != 0x23 && item[2] != 0x25 && item[2] != 0x29 && item[2] != 0x2f) ||
+        !((item[3] >= 'A' && item[3] <= 'Z') || (item[3] >= 'a' && item[3] <= 'z')) ||
+        item[4] != ':' || item[5] != '\\' || item[6])
+        return FALSE;
+    path[0] = item[3];
+    path[1] = L':';
+    path[2] = L'\\';
+    UINT length = 3;
+    UINT remaining = 65536 - (item - (const BYTE *)pidl) - count;
+    item += count;
+
+    while (remaining >= sizeof(WORD) && (count = pidl_word(item))) {
+        if (count > remaining || count < 15 ||
+            (item[2] != 0x30 && item[2] != 0x31 && item[2] != 0x32))
+            return FALSE;
+
+        BYTE type = item[2];
+        UINT start = length;
+        UINT extension = pidl_word(item + count - sizeof(WORD));
+        if (!(extension & 1) && extension >= 16 && extension + 24 <= count &&
+            pidl_word(item + extension) == count - extension) {
+            UINT i = extension + 20; /* FileStructW.wszName. */
+            for (; i + sizeof(WORD) <= count - sizeof(WORD); i += sizeof(WORD)) {
+                WCHAR c = pidl_word(item + i);
+                if (!c) break;
+                if (length >= MAX_PATH - 1) return FALSE;
+                path[length++] = c;
+            }
+            if (i + sizeof(WORD) > count - sizeof(WORD)) return FALSE;
+        } else {
+            UINT i = 14; /* FileStruct.szNames in an SHITEMID. */
+            while (i < count && item[i]) ++i;
+            if (i == count || i == 14) return FALSE;
+            int chars = MultiByteToWideChar(CP_ACP, 0, (const char *)item + 14,
+                                            i - 14, path + length, MAX_PATH - 1 - length);
+            if (!chars) return FALSE;
+            length += chars;
+        }
+        if (length == start || (path[start] == L'.' &&
+            (length == start + 1 || (length == start + 2 && path[start+1] == L'.'))))
+            return FALSE;
+        for (UINT i = start; i < length; ++i)
+            if (path[i] == L'\\' || path[i] == L'/' || path[i] == L':') return FALSE;
+
+        item += count;
+        remaining -= count;
+        if (remaining < sizeof(WORD)) return FALSE;
+        if (pidl_word(item)) {
+            if (type == 0x32 || length >= MAX_PATH - 1) return FALSE;
+            path[length++] = L'\\';
+        }
+    }
+    path[length] = 0;
+    return length > 3;
+}
+
+static BOOL read_shell_bytes(HANDLE file, void *data, DWORD count)
+{
+    DWORD read;
+    return ReadFile(file, data, count, &read, NULL) && read == count;
+}
+
+static BOOL shell_pe_executable(LPCWSTR path)
+{
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+
+    BOOL result = FALSE;
+    IMAGE_DOS_HEADER dos;
+    DWORD signature;
+    IMAGE_FILE_HEADER header;
+    WORD magic;
+    BYTE scratch[1024];
+
+    /* The file provider does not expose seeking. Restrict how much DOS-stub
+     * data the synchronous read bridge may traverse just to validate a PE. */
+    if (!read_shell_bytes(file, &dos, sizeof(dos)) || dos.e_magic != IMAGE_DOS_SIGNATURE ||
+        dos.e_lfanew < (LONG)sizeof(dos) || dos.e_lfanew > 1024 * 1024)
+        goto done;
+    for (DWORD skip = dos.e_lfanew - sizeof(dos); skip;) {
+        DWORD amount = skip < sizeof(scratch) ? skip : sizeof(scratch);
+        if (!read_shell_bytes(file, scratch, amount)) goto done;
+        skip -= amount;
+    }
+    result = read_shell_bytes(file, &signature, sizeof(signature)) && signature == IMAGE_NT_SIGNATURE &&
+             read_shell_bytes(file, &header, sizeof(header)) &&
+             (header.Characteristics & IMAGE_FILE_EXECUTABLE_IMAGE) && !(header.Characteristics & IMAGE_FILE_DLL) &&
+             header.SizeOfOptionalHeader >= sizeof(magic) && read_shell_bytes(file, &magic, sizeof(magic)) &&
+             (magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC || magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC);
+done:
+    CloseHandle(file);
+    return result;
+}
+
+DWORD_PTR WINAPI SHGetFileInfoW(LPCWSTR path, DWORD attributes, SHFILEINFOW *info, UINT size, UINT flags)
+{
+    WCHAR filename[MAX_PATH];
+    UINT length = 0;
+
+    if (!path || !info || size < sizeof(*info)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (flags != SHGFI_ICONLOCATION && flags != (SHGFI_ICONLOCATION | SHGFI_PIDL)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return 0;
+    }
+    info->szDisplayName[0] = 0;
+    info->szTypeName[0] = 0;
+    info->iIcon = 0;
+    if (flags & SHGFI_PIDL) {
+        if (!shell_pidl_path((PCIDLIST_ABSOLUTE)path, filename)) {
+            SetLastError(ERROR_NOT_SUPPORTED);
+            return 0;
+        }
+        path = filename;
+    }
+
+    while (length < MAX_PATH && path[length]) ++length;
+    /* Wine's exefile default icon is "%1": image index zero of the file
+     * itself. Do not manufacture an icon for a missing file, an opaque PIDL,
+     * a non-PE executable, or an unimplemented file association. */
+    if (length >= MAX_PATH || length < 4 || path[length-4] != L'.' ||
+        (path[length-3] | 32) != L'e' || (path[length-2] | 32) != L'x' ||
+        (path[length-1] | 32) != L'e' || !shell_pe_executable(path))
+        return 0;
+    for (UINT i = 0; i <= length; ++i) info->szDisplayName[i] = path[i];
+    return 1;
 }

@@ -3,3 +3,5 @@ EXPORTS
 CommandLineToArgvW
 Shell_NotifyIconA
 Shell_NotifyIconW
+SHGetFileInfoW
+SHGetIDListFromObject
