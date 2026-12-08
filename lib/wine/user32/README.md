@@ -130,3 +130,9 @@ EXECUTE_PINNED_WIN32U_PE=build/upstream-user32/dlls/win32u/x86_64-windows/win32u
 EXECUTE_PINNED_NTDLL_PE=build/upstream-user32/dlls/ntdll/x86_64-windows/ntdll.dll \
   node lib/tests/check.mjs build/windows-tests
 ```
+
+Compact `GetActiveWindow`, `GetFocus` and `GetForegroundWindow` and the pinned
+Wine foreground and focus/active thread-state services read actual Wine guest
+input state. Foreground is the desktop's foreground input queue, not the
+calling thread's active or focused HWND; no host window state is queried.
+Other `NtUserGetThreadState` selectors and input setters are not added here.

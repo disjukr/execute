@@ -5,6 +5,11 @@ __declspec(dllimport) ULONG_PTR WINAPI NtUserCallHwnd(HWND,DWORD);
 __declspec(dllimport) ULONG_PTR WINAPI NtUserCallHwndParam(HWND,ULONG_PTR,DWORD);
 __declspec(dllimport) ULONG WINAPI NtUserGetProcessDpiAwarenessContext(HANDLE);
 __declspec(dllimport) INT WINAPI NtUserGetClassName(HWND,BOOL,void *);
+__declspec(dllimport) HWND WINAPI NtUserGetForegroundWindow(void);
+__declspec(dllimport) ULONG_PTR WINAPI NtUserGetThreadState(UINT);
+#define ACTIVE() ((HWND)NtUserGetThreadState(WINE_THREAD_STATE_ACTIVE_WINDOW))
+#define FOCUS() ((HWND)NtUserGetThreadState(WINE_THREAD_STATE_FOCUS_WINDOW))
+#define FOREGROUND NtUserGetForegroundWindow
 static INT class_name(HWND hwnd,WCHAR *buffer,UINT count)
 {
     struct { USHORT length,capacity; WCHAR *buffer; } name={0xbeef,count*2,buffer};
@@ -22,6 +27,9 @@ static INT class_name(HWND hwnd,WCHAR *buffer,UINT count)
 #define VISIBLE(h) ((BOOL)NtUserCallHwnd(h,WINE_IS_WINDOW_VISIBLE_SELECTOR))
 #define ENABLED(h) ((BOOL)NtUserCallHwnd(h,WINE_IS_WINDOW_ENABLED_SELECTOR))
 #else
+#define ACTIVE GetActiveWindow
+#define FOCUS GetFocus
+#define FOREGROUND GetForegroundWindow
 #define CLASS_NAME GetClassNameW
 #define WINDOW_DPI GetDpiForWindow
 #define WINDOW_CONTEXT(h) ((UINT_PTR)GetWindowDpiAwarenessContext(h))
@@ -119,6 +127,9 @@ static void with_server_windows(WCHAR *cmd)
         WINDOW(owner,~0u) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(10);
     check_dpi(owner);
     check_dpi(foreign);
+    SetLastError(222);
+    if (ACTIVE()!=owner || FOCUS()!=owner || FOREGROUND()!=foreign || GetLastError()!=222)
+        ExitProcess(31);
     check_class(owner,L"QueryWindow",11);
     check_class(child,L"QueryWindow",11);
     check_class(foreign,L"qUERYwINDOW",11);
@@ -167,12 +178,18 @@ void start(void)
         ExitProcess(12);
     }
 #ifdef TEST_WINE_WIN32U
+    if (*cmd=='^') { NtUserGetThreadState(~0u); ExitProcess(32); }
+    if (*cmd=='@') {
+        __asm__ volatile("syscall" : : "a" (WINE_GET_FOREGROUND_WINDOW_SERVICE) : "rcx","r11","memory");
+        ExitProcess(32);
+    }
     if (*cmd=='%') ExitProcess(NtUserGetProcessDpiAwarenessContext((HANDLE)(LONG_PTR)-1)==0x6010 ? 42 : 24);
     if (*cmd=='&') {
         __asm__ volatile("syscall" : : "a" (WINE_GET_PROCESS_DPI_CONTEXT_SERVICE) : "rcx","r11","memory");
         ExitProcess(24);
     }
 #endif
+    if (*cmd=='~') ExitProcess(!FOREGROUND() && !ACTIVE() && !FOCUS() ? 42 : 32);
     if (*cmd=='#') {
         with_server_windows(cmd+1);
         ExitProcess(42);
@@ -188,6 +205,7 @@ void start(void)
         WINDOW(hidden,GW_OWNER)!=owner || WINDOW(owner,GW_ENABLEDPOPUP)!=popup ||
         !VISIBLE(owner) || !VISIBLE(popup) || VISIBLE(hidden) || ENABLED(hidden)) ExitProcess(14);
     check_dpi(owner);
+    if (ACTIVE()!=owner || FOCUS()!=owner || FOREGROUND()!=owner) ExitProcess(33);
     check_class(owner,L"WindowIdentityFixture",21);
     if (!DestroyWindow(popup) || WINDOW(owner,GW_ENABLEDPOPUP)) ExitProcess(15);
     DWORD pid=456;

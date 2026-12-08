@@ -348,8 +348,19 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         result[0]=get_error();
         return 1;
     }
-    if (op==GUI_GET_FOCUS && current && current->queue) {
-        result[0]=current->queue->input->shared->focus;
+    if (op==GUI_GET_FOCUS || op==GUI_QUERY_INPUT_WINDOW) {
+        result[0]=result[1]=result[2]=result[3]=0;
+        if (!current || hwnd) return 0;
+        if (op==GUI_GET_FOCUS) arg=WINDOW_INPUT_FOCUS;
+        /* Wine's desktop foreground input is independent of the caller's
+         * queue. Inactive threads can still have active/focused windows. */
+        const struct thread_input *input;
+        if (arg==WINDOW_INPUT_FOREGROUND)
+            input=display_desktop ? display_desktop->foreground_input : NULL;
+        else if (arg==WINDOW_INPUT_ACTIVE || arg==WINDOW_INPUT_FOCUS)
+            input=current->queue ? current->queue->input : NULL;
+        else return 0;
+        if (input) result[0]=arg==WINDOW_INPUT_FOCUS ? input->shared->focus : input->shared->active;
         return 1;
     }
     if (op==GUI_POST_QUIT && current && current->queue) {

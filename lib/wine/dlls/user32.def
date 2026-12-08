@@ -3,6 +3,8 @@ EXPORTS
 RegisterClassW
 CreateWindowExW
 GetFocus
+GetActiveWindow
+GetForegroundWindow
 GetSystemMetrics
 GetWindowBand
 IsWindowInDestroy

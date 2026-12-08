@@ -390,6 +390,13 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
 }
 static const struct { HWND (*create_window)(CREATESTRUCTW *,LPCWSTR,HINSTANCE,BOOL); } wow_handlers={create_window};
 
+static HWND input_window(UINT query)
+{
+    unsigned reply[4];
+    return GuiRequest(NULL,GUI_QUERY_INPUT_WINDOW,query,reply) ? (HWND)(UINT_PTR)reply[0] : NULL;
+}
+HWND WINAPI GetActiveWindow(void) { return input_window(WINDOW_INPUT_ACTIVE); }
+HWND WINAPI GetForegroundWindow(void) { return input_window(WINDOW_INPUT_FOREGROUND); }
 HWND WINAPI GetFocus(void)
 {
     unsigned reply[4];
