@@ -125,7 +125,7 @@ EXPORT("registerClass") unsigned register_class(unsigned tid,unsigned length,cli
     current->req.request_header.request_size=0;
     return reply.atom;
 }
-EXPORT("openWindow") unsigned open_window(unsigned tid,unsigned width,unsigned height,unsigned length,atom_t atom,unsigned style,unsigned ex,user_handle_t owner)
+EXPORT("openWindow") unsigned open_window(unsigned tid,unsigned width,unsigned height,unsigned length,atom_t atom,unsigned style,unsigned ex,user_handle_t owner,int x,int y)
 {
     current=get_ptid_entry(tid);
     if (!current || !width || !height || width>4096 || height>4096 || length>MAX_ATOM_LEN || !start_display()) return 0;
@@ -142,6 +142,9 @@ EXPORT("openWindow") unsigned open_window(unsigned tid,unsigned width,unsigned h
     struct window *w=get_user_object(reply.handle,NTUSER_OBJ_WINDOW);
     if (!w) return 0;
     w->client_rect=w->surface_rect=w->window_rect=w->visible_rect=(struct rectangle){0,0,width,height};
+    if (x < INT_MIN + 4096 || x > INT_MAX - 4096) x = 0;
+    if (y < INT_MIN + 4096 || y > INT_MAX - 4096) y = 0;
+    w->window_rect = (struct rectangle){x, y, x + (int)width, y + (int)height};
     link_window(w,WINPTR_TOP);
     return w->handle;
 }
@@ -165,6 +168,13 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         return 1;
     }
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (op==GUI_DWM_FRAME_BOUNDS) {
+        if (!current || !w || !w->thread || w->desktop!=display_desktop ||
+            (w->shared->info.style.ws & WS_CHILD)) return 0;
+        result[0]=w->window_rect.left; result[1]=w->window_rect.top;
+        result[2]=w->window_rect.right; result[3]=w->window_rect.bottom;
+        return 1;
+    }
     if (!current || !w || w->thread!=current) return 0;
     switch (op) {
     case GUI_RELEASE_WINDOW:
@@ -220,7 +230,9 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     case GUI_RESIZE: {
         unsigned width=LOWORD(arg), height=HIWORD(arg);
         if (!width || !height || width>4096 || height>4096) return 0;
-        w->client_rect=w->surface_rect=w->visible_rect=w->window_rect=(struct rectangle){0,0,width,height};
+        w->client_rect=w->surface_rect=w->visible_rect=(struct rectangle){0,0,width,height};
+        w->window_rect.right=w->window_rect.left+(int)width;
+        w->window_rect.bottom=w->window_rect.top+(int)height;
         return 1;
     }
     case GUI_SHOW:

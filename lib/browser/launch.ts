@@ -110,6 +110,7 @@ export async function runExecutable(
     "kernelbase.dll",
     "user32.dll",
     "gdi32.dll",
+    "dwmapi.dll",
     "shell32.dll",
   ];
   if (isI386(image)) {

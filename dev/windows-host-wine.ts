@@ -1,5 +1,5 @@
 // The opt-in development harness presents these modules as read-only guest files.
-export const wineGuiDlls = ["user32.dll", "gdi32.dll", "win32u.dll"] as const;
+export const wineGuiDlls = ["user32.dll", "gdi32.dll", "win32u.dll", "dwmapi.dll"] as const;
 const root = "C:\\ExecuteWineGui\\";
 export function wineGuiDllName(name: string) {
   const lower = name.toLowerCase();
