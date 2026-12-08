@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Opt-in guest file picker regression</title>
+<style>
+body { font: 16px system-ui, sans-serif }
+dialog { width: min(34rem, 90vw); padding: 1rem; }
+dialog::backdrop { background: rgb(0 0 0 / 40%); }
+label,input { display: block; }
+button,input { font: inherit; margin: 0.35rem; }
+[aria-pressed="true"] { background: #0d5193; color: white; }
+[data-overwrite] { margin-block: 1rem; border: 2px solid #ac4100; }
+</style>
+<div id="guest"></div>
+<output id="result">Running</output>
+<script type="module" src="/browser.mjs"></script>
