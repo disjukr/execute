@@ -128,6 +128,9 @@ void start(void)
         IDirect3DIndexBuffer9 *buffer=(void *)1;
         require(IDirect3DDevice9_CreateIndexBuffer(dev,12,D3DUSAGE_WRITEONLY,D3DFMT_INDEX32,D3DPOOL_DEFAULT,&buffer,NULL)==
                 D3DERR_NOTAVAILABLE && !buffer,285);
+        struct { UINT command,resource,width,height,color,bytes; UINT64 address; }
+                missing_provider={14,1,12,0,0,12,1};
+        require(GuiRequest(hwnd,0xffff0101u,3,&missing_provider)==0xc00000bb,288);
         require(IDirect3DDevice9_CreateIndexBuffer(dev,6,D3DUSAGE_WRITEONLY,D3DFMT_INDEX16,D3DPOOL_DEFAULT,&buffer,NULL)==
                 S_OK && buffer && IDirect3DIndexBuffer9_Release(buffer)==0,286);
         require(IDirect3DDevice9_Release(dev)==0,287);

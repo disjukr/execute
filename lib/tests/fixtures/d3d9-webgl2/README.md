@@ -85,8 +85,7 @@ retirement identities. It permits `INDEX16`, write-only default-pool
 6-byte–64 KiB even-sized buffers, full flags-0 Lock/Unlock and one
 `DrawIndexedPrimitive(D3DPT_TRIANGLELIST,…,1)`. Selection and drawing use
 the matching stream-0 vertex buffer, the device's existing FVF/cull
-profile and the current authenticated HWND. No INDEX32, dynamic lock flags
-or other indexed primitive modes are implemented.
+profile and the current authenticated HWND. This profile does not expose dynamic lock flags or other indexed primitive modes.
 
 The guest preflights the exact window/target and both typed buffer IDs
 before copying the 20-byte draw request. The server independently checks
@@ -105,3 +104,31 @@ It also covers COM Get/Set identity, lock exclusion, stale/type/protection
 failures, native default-buffer Reset blocking and both bindings'
 retirement, and genuine WebGL context loss. SwiftShader is a correctness
 test backend, not a device performance measurement.
+
+
+A second disabled-by-default fixture setting explicitly admits
+`D3DFMT_INDEX32`. The AMD64 SDK checks the owning WebGL2 renderer before
+allocating staging; lack of either permission or the renderer capability
+returns `D3DERR_NOTAVAILABLE` and never traverses a guest upload pointer.
+An INDEX32 resource uploads 12–65,536 bytes in exact 4-byte units, retains
+its format on replacement, and uses WebGL2 `UNSIGNED_INT`. The format is
+never inferred from the length, and a caller cannot reuse a live resource
+ID with the other index format. INDEX16's routes remain separately testable.
+
+The viewport fixture still caps vertices at 64 KiB with 20-byte stride,
+so this change supports applications that *encode* small meshes with
+32-bit elements, not larger indices than the current vertex resources can
+contain. The GPU path validates the full element value against the selected
+vertices and the real context limit, and rejects WebGL2's fixed primitive
+restart sentinel rather than introducing a hidden restart. The tests retain
+and draw both index widths, including signed base, tight packed stride, a
+non-zero start element, and rejection of 0x10000 that would become 0 if
+truncated to 16 bits.
+
+Additional opt-in and unsupported cases:
+
+```sh
+node lib/tests/fixtures/d3d9-webgl2/check.mjs BUILD --index32
+node lib/tests/fixtures/d3d9-webgl2/check.mjs BUILD --index32-disabled
+node lib/tests/fixtures/d3d9-webgl2/check.mjs BUILD --index32-no-capability
+```
