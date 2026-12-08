@@ -629,7 +629,9 @@ static LRESULT dispatch_message(const MSG *msg,BOOL ansi)
         return 0;
     }
     if (msg->message==0x80000001) {
+#ifndef EXECUTE_USER32_WINE_GDI_WINDOW_FIXTURE
         __declspec(dllimport) BOOL DisplayResizeDC(HDC,int,int);
+#endif
         unsigned size=(unsigned)msg->lParam;
         if (!DisplayResizeDC(DisplayWindowDC(msg->hwnd),LOWORD(size),HIWORD(size)) ||
             !GuiRequest(msg->hwnd,GUI_RESIZE,size,NULL)) return 0;
