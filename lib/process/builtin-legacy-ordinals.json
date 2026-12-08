@@ -69,7 +69,8 @@
     ["GetCurrentProcess","code"],
     ["RaiseException","kernelbase.RaiseException"],
     ["SetUnhandledExceptionFilter","kernelbase.SetUnhandledExceptionFilter"],
-    ["UnhandledExceptionFilter","kernelbase.UnhandledExceptionFilter"]
+    ["UnhandledExceptionFilter","kernelbase.UnhandledExceptionFilter"],
+    ["GetStartupInfoW","code"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
