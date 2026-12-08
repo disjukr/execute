@@ -30,3 +30,4 @@ wine_stub NtUserGetClassName, WINE_GET_CLASS_NAME_SERVICE
 wine_stub NtUserGetForegroundWindow, WINE_GET_FOREGROUND_WINDOW_SERVICE
 wine_stub NtUserGetThreadState, WINE_GET_THREAD_STATE_SERVICE
 wine_stub NtUserInternalGetWindowText, WINE_GET_WINDOW_TEXT_SERVICE
+wine_stub NtUserMessageCall, WINE_MESSAGE_CALL_SERVICE

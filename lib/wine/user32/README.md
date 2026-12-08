@@ -146,3 +146,9 @@ GUI thread, and same-process cross-thread message delivery is not yet
 available. Wine's pinned InternalGetWindowText and GetWindowTextLength
 selectors read this same retained guest caption without callbacks. Only the
 browser-rendered guest caption is updated; the host OS/title is not touched.
+The pinned Wine `NtUserMessageCall` entry also handles Unicode default
+`WM_SETTEXT`, `WM_GETTEXT` and `WM_GETTEXTLENGTH` on the calling guest
+thread’s HWNDs. It does not intercept unrelated messages or support
+generic send/notify/callback dispatch or accessibility name-change
+notifications. Compact USER32 handles its own ANSI/Wide message
+marshalling independently.

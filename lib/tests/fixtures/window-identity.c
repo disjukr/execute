@@ -8,6 +8,11 @@ __declspec(dllimport) INT WINAPI NtUserGetClassName(HWND,BOOL,void *);
 __declspec(dllimport) HWND WINAPI NtUserGetForegroundWindow(void);
 __declspec(dllimport) ULONG_PTR WINAPI NtUserGetThreadState(UINT);
 __declspec(dllimport) INT WINAPI NtUserInternalGetWindowText(HWND,WCHAR *,INT);
+__declspec(dllimport) LRESULT WINAPI NtUserMessageCall(HWND,UINT,WPARAM,LPARAM,void *,DWORD,BOOL);
+static LRESULT default_caption(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
+{
+    return NtUserMessageCall(hwnd,msg,w,l,NULL,WINE_MESSAGE_DEF_WINDOW_PROC,FALSE);
+}
 #define INTERNAL_TITLE NtUserInternalGetWindowText
 #define TITLE_LENGTH(h) ((INT)NtUserCallHwnd(h,WINE_GET_WINDOW_TEXT_LENGTH_SELECTOR))
 #define ACTIVE() ((HWND)NtUserGetThreadState(WINE_THREAD_STATE_ACTIVE_WINDOW))
@@ -158,6 +163,21 @@ static void with_server_windows(WCHAR *cmd)
         CLASS_NAME(owner,NULL,16) || GetLastError()!=ERROR_NOACCESS)
         ExitProcess(29);
 #ifdef TEST_WINE_WIN32U
+    WCHAR cap[20]={0};
+    if (!default_caption(owner,WM_SETTEXT,0,(LPARAM)L"Wine \x4e2d") ||
+        default_caption(owner,WM_GETTEXTLENGTH,0,0)!=6 ||
+        INTERNAL_TITLE(owner,cap,20)!=6 || !same_name(cap,L"Wine \x4e2d") ||
+        default_caption(owner,WM_GETTEXT,6,(LPARAM)cap)!=5 || !same_name(cap,L"Wine "))
+        ExitProcess(55);
+    if (default_caption(owner,WM_SETTEXT,0,1) || default_caption(owner,WM_GETTEXTLENGTH,0,0)!=6 ||
+        default_caption(owner,WM_GETTEXT,4,0x123) || GetLastError()!=ERROR_NOACCESS)
+        ExitProcess(56);
+    if (default_caption(foreign,WM_SETTEXT,0,(LPARAM)L"denied") || GetLastError()!=ERROR_ACCESS_DENIED ||
+        default_caption(stale,WM_GETTEXTLENGTH,0,0) || GetLastError()!=ERROR_INVALID_WINDOW_HANDLE ||
+        INTERNAL_TITLE(foreign,cap,20)!=11 || !same_name(cap,L"Foreign \x00e9 \x4e2d"))
+        ExitProcess(57);
+    if (!default_caption(owner,WM_SETTEXT,0,0) || default_caption(owner,WM_GETTEXT,20,(LPARAM)cap) || cap[0])
+        ExitProcess(58);
     struct { USHORT length,capacity; WCHAR *buffer; } real={9,sizeof(class_out),class_out};
     if (NtUserGetClassName(owner,TRUE,&real) || GetLastError()!=ERROR_CALL_NOT_IMPLEMENTED ||
         real.length!=9 || class_out[0]!=L'!') ExitProcess(30);
@@ -257,6 +277,13 @@ void start(void)
     }
 #ifdef TEST_WINE_WIN32U
     if (*cmd=='^') { NtUserGetThreadState(~0u); ExitProcess(32); }
+    if (*cmd=='+') { default_caption(NULL,WM_USER,0,0); ExitProcess(59); }
+    if (*cmd=='=') { NtUserMessageCall(NULL,WM_SETTEXT,0,0,NULL,0,0); ExitProcess(59); }
+    if (*cmd=='_') { NtUserMessageCall(NULL,WM_SETTEXT,0,0,NULL,WINE_MESSAGE_DEF_WINDOW_PROC,TRUE); ExitProcess(59); }
+    if (*cmd=='$') {
+        __asm__ volatile("syscall" : : "a" (WINE_MESSAGE_CALL_SERVICE) : "rcx","r11","memory");
+        ExitProcess(59);
+    }
     if (*cmd=='@') {
         __asm__ volatile("syscall" : : "a" (WINE_GET_FOREGROUND_WINDOW_SERVICE) : "rcx","r11","memory");
         ExitProcess(32);

@@ -60,7 +60,7 @@ static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
 enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_CREATE_MUTANT, NATIVE_RELEASE_MUTANT, NATIVE_OPEN_SEMAPHORE, NATIVE_CREATE_SEMAPHORE, NATIVE_RELEASE_SEMAPHORE, NATIVE_UPDATE_WNF, NATIVE_QUERY_SYSTEM_EX, NATIVE_SET_VALUE_KEY, NATIVE_QUERY_OBJECT, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
-enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_REGISTER_WINDOW_MESSAGE, WINE_GET_CLIPBOARD_FORMAT_NAME, WINE_GET_PROCESS_DPI_CONTEXT, WINE_GET_CLASS_NAME, WINE_GET_FOREGROUND_WINDOW, WINE_GET_THREAD_STATE, WINE_GET_WINDOW_TEXT, WINE_WIN32U_COUNT };
+enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_REGISTER_WINDOW_MESSAGE, WINE_GET_CLIPBOARD_FORMAT_NAME, WINE_GET_PROCESS_DPI_CONTEXT, WINE_GET_CLASS_NAME, WINE_GET_FOREGROUND_WINDOW, WINE_GET_THREAD_STATE, WINE_GET_WINDOW_TEXT, WINE_MESSAGE_CALL, WINE_WIN32U_COUNT };
 static uint64_t wine_win32u_pc[WINE_WIN32U_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
@@ -1204,6 +1204,30 @@ static unsigned write_window_caption(uint32_t hwnd,uint64_t input)
     else if (result) wine_set_error_status(result);
     return !result;
 }
+/* A default text message does not deliver a callback. The full Wine
+ * USER32 WndProc is already executing and asks Win32u for the default
+ * behavior. Any send/notify/callback selector stays unsupported. */
+static int wine_default_caption_message(uint32_t hwnd,unsigned msg,uint64_t wparam,uint64_t lparam)
+{
+    const unsigned tid=window_query(hwnd,GUI_QUERY_WINDOW_THREAD,0);
+    if (!tid) return 0;
+    if (tid!=active->tid) {
+        set_last_error(5);
+        return 0;
+    }
+    switch (msg) {
+    case 0x000c: /* WM_SETTEXT: integral resource IDs are not captions. */
+        if (lparam && lparam<=0xffff) return 0;
+        return write_window_caption(hwnd,lparam);
+    case 0x000d: /* WM_GETTEXT */
+        if (!wparam) return 0;
+        return read_window_caption(hwnd,lparam,wparam>GUEST_WINDOW_CAPTION_MAX+1 ?
+                                   GUEST_WINDOW_CAPTION_MAX+1 : (unsigned)wparam);
+    case 0x000e: /* WM_GETTEXTLENGTH */
+        return read_window_caption(hwnd,0,0);
+    }
+    return 0;
+}
 static int step(int single_slice) {
     mapping_checkpoint();
     unsigned event;
@@ -1347,6 +1371,17 @@ static int step(int single_slice) {
                 const int32_t count=regs.gpr[8];
                 regs.gpr[0]=count>0 ? read_window_caption(regs.gpr[10],regs.gpr[2],count) : 0;
                 return 0;
+            }
+            if (regs.rip == wine_win32u_pc[WINE_MESSAGE_CALL] &&
+                (uint32_t)regs.gpr[0]==WINE_MESSAGE_CALL_SERVICE &&
+                regs.gpr[4]<=UINT64_MAX-64 && guest_can_access(regs.gpr[4]+48,16,READ) &&
+                (uint32_t)stack_argument(48)==WINE_MESSAGE_DEF_WINDOW_PROC &&
+                !(uint32_t)stack_argument(56)) {
+                const unsigned msg=regs.gpr[2];
+                if (msg>=0x000c && msg<=0x000e) {
+                    regs.gpr[0]=wine_default_caption_message(regs.gpr[10],msg,regs.gpr[8],regs.gpr[9]);
+                    return 0;
+                }
             }
             if (regs.rip == native_syscall_pc[NATIVE_QUERY_SYSTEM_EX]) {
                 regs.gpr[0]=query_guest_system_information_ex(regs.gpr[10],regs.gpr[2],regs.gpr[8],
