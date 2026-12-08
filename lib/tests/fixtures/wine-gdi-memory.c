@@ -402,6 +402,25 @@ static int64_t outline_cross(POINTFX a,POINTFX b)
     return outline_fixed(a.x)*outline_fixed(b.y)-outline_fixed(a.y)*outline_fixed(b.x);
 }
 
+static int test_selected_face(HDC dc)
+{
+    const WCHAR expected[]=L"테스트 Sans";
+    const INT needed=sizeof(expected)/sizeof(WCHAR);
+    WCHAR name[32];
+    for (UINT i=0;i<32;++i) name[i]=0x9669;
+    CHECK(GetTextFaceW(dc,0,NULL)==needed && GetTextFaceW(dc,1,NULL)==needed &&
+          GetTextFaceW(dc,0,name)==0 && name[0]==0x9669 &&
+          GetTextFaceW(dc,-1,name)==0 && name[0]==0x9669,160);
+    CHECK(GetTextFaceW(dc,1,name)==1 && !name[0] && name[1]==0x9669 &&
+          GetTextFaceW(dc,2,name)==2 && name[0]==expected[0] && !name[1] &&
+          name[2]==0x9669,161);
+    CHECK(GetTextFaceW(dc,INT_MAX,name)==needed,162);
+    for (INT i=0;i<needed;++i) CHECK(name[i]==expected[i],163);
+    CHECK(name[needed]==0x9669 &&
+          GetTextFaceW(dc,needed,(WCHAR *)(ULONG_PTR)0x7ffe0000)==0,164);
+    return 42;
+}
+
 static int test_native_outline(HDC dc,WCHAR mode)
 {
     const LOGFONTW request={.lfHeight=-25,.lfCharSet=HANGEUL_CHARSET,.lfFaceName=L"테스트 Sans"};
@@ -475,6 +494,8 @@ static int test_native_outline(HDC dc,WCHAR mode)
     CHECK(RemoveFontMemResourceEx(resource) && !RemoveFontMemResourceEx(resource) &&
           GetGlyphOutlineW(dc,2,format,&m,sizeof(out.bytes),out.bytes,&identity)==192,151);
     resource=NULL;
+    int name_outcome=test_selected_face(dc);
+    if (name_outcome!=42) return name_outcome;
     int64_t area[2]={0};
     for (UINT c=0;c<2;++c) {
         const TTPOLYGONHEADER *poly=(const TTPOLYGONHEADER *)(out.bytes+96*c);
@@ -524,7 +545,7 @@ static int test_font(HDC dc,WCHAR mode,const WCHAR *cmd,const unsigned char *ent
         return 42;
     }
     TEXTMETRICW tm={.tmHeight=12345,.tmAscent=-7};
-    CHECK(!GetTextMetricsW(dc,&tm) && tm.tmHeight==12345 && tm.tmAscent==-7 &&
+    CHECK(!GetTextFaceW(dc,0,NULL) && !GetTextMetricsW(dc,&tm) && tm.tmHeight==12345 && tm.tmAscent==-7 &&
           GetFontData(dc,0,0,NULL,0)==GDI_ERROR && !SelectObject(dc,font),113);
     DWORD count=123;
     CHECK(!AddFontMemResourceEx(authored_font,sizeof(authored_font)-4,NULL,&count) && count==123 &&
@@ -542,6 +563,8 @@ static int test_font(HDC dc,WCHAR mode,const WCHAR *cmd,const unsigned char *ent
     HFONT stock=SelectObject(dc,font);
     CHECK(two && three && stock && stock!=font && LOWORD(stock)==45 &&
           GetObjectType(stock)==OBJ_FONT && SelectObject(two,font)==stock,116);
+    int name_outcome=test_selected_face(dc);
+    if (name_outcome!=42) return name_outcome;
     if (mode=='u') {
         WORD untouched=0x1234;
         CHECK(GetTextMetricsW(dc,&tm) && tm.tmHeight==23 &&
@@ -577,6 +600,8 @@ static int test_font(HDC dc,WCHAR mode,const WCHAR *cmd,const unsigned char *ent
           SelectObject(three,stock)==second && NtGdiDeleteObjectApp(second),122);
     CHECK(RemoveFontMemResourceEx(resource) && !RemoveFontMemResourceEx(resource) &&
           !SelectObject(three,font) && GetTextMetricsW(two,&tm) && tm.tmHeight==23,119);
+    name_outcome=test_selected_face(two);
+    if (name_outcome!=42) return name_outcome;
     glyph_outcome=test_glyph_indices(two,mode=='g');
     if (glyph_outcome!=42) return glyph_outcome; /* retained selected face after unregister */
     bytes_outcome=test_owned_font_bytes(two,original,sizeof(original));
@@ -642,12 +667,14 @@ int start(void)
     DWORD foreign_data=0x11223344;
     WORD foreign_glyph=0xa5a5;
     GLYPHMETRICS foreign_outline={.gmBlackBoxX=777};
+    WCHAR foreign_name=0x9669;
     const MAT2 identity={.eM11={.value=1},.eM22={.value=1}};
     CHECK(!foreign || (foreign!=dc && !CreateCompatibleDC(foreign) &&
           GetFontData(foreign,0,0,&foreign_data,sizeof(foreign_data))==GDI_ERROR &&
           GetGlyphIndicesW(foreign,L"A",1,&foreign_glyph,GGI_MARK_NONEXISTING_GLYPHS)==GDI_ERROR &&
           GetGlyphOutlineW(foreign,2,GGO_NATIVE|GGO_GLYPH_INDEX|GGO_UNHINTED,
                            &foreign_outline,0,NULL,&identity)==GDI_ERROR &&
+          !GetTextFaceW(foreign,1,&foreign_name) && foreign_name==0x9669 &&
           foreign_data==0x11223344 && foreign_glyph==0xa5a5 && foreign_outline.gmBlackBoxX==777 &&
           !GetCurrentObject(foreign,OBJ_BITMAP) && !NtGdiDeleteObjectApp(foreign) && !entries[24*LOWORD(foreign)+14]),5);
     CHECK(!CreateCompatibleDC((HDC)(ULONG_PTR)0x1234) && NtGdiDeleteObjectApp(stock),6);

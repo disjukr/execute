@@ -253,6 +253,40 @@ static int wine_gdi_get_text_metrics(uint64_t handle,uintptr_t output)
     return ok;
 }
 
+/* The ordinary Wine font physdev returns the selected family, including
+ * NUL even on a truncated GetTextFaceW copy. Our selected explicit face
+ * has no substitute/alias layer. Never return the caller's LOGFONT string
+ * or guess the name of a stock font without real selected face data. */
+static int wine_gdi_get_text_face(uint64_t handle,int32_t count,uintptr_t output)
+{
+    if (output && count<=0) return 0;
+    WCHAR family[LF_FACESIZE];
+    unsigned used=0;
+    wine_gdi_lock();
+    const struct wine_gdi_memory_object *dc=wine_gdi_dc(handle);
+    if (dc && dc->state.dc.face)
+        __builtin_memcpy(family,dc->state.dc.face->face.family,sizeof(family));
+    const int has_face=dc && dc->state.dc.face;
+    wine_gdi_unlock();
+    if (!has_face) return 0;
+    while (used<LF_FACESIZE && family[used]) ++used;
+    if (!used || used==LF_FACESIZE) return 0;
+    ++used; /* Include terminator on both queries and copies. */
+    if (!output) return used;
+    if ((unsigned)count<used) used=(unsigned)count;
+    family[used-1]=0;
+    const size_t bytes=used*sizeof(WCHAR);
+
+    int result=0;
+    begin_mapping();
+    if (guest_can_access(output,bytes,WRITE)) {
+        guest_write(output,family,bytes);
+        result=used;
+    }
+    end_mapping();
+    return result;
+}
+
 /* GDI takes four-character table names in little-endian DWORD spelling.
  * As in the Wine FreeType call, NULL or zero count queries the whole size.
  * Bound requested bytes to the selected table after offset validation; do
