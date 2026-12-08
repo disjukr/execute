@@ -13,6 +13,21 @@ public static class ExecuteTestRegistry {
     static extern int RegQueryValueEx(SafeRegistryHandle key, string name, IntPtr reserved,
                                       out uint type, byte[] data, ref uint size);
 
+    [DllImport("advapi32.dll", CharSet=CharSet.Unicode)]
+    static extern int RegSetValueEx(SafeRegistryHandle key, string name, int reserved,
+                                    uint type, byte[] data, int size);
+
+    public static void Write(string hive, string path, int view, string name, uint type, string encoded) {
+        byte[] data = Convert.FromBase64String(encoded);
+        using (var root = RegistryKey.OpenBaseKey((RegistryHive)Enum.Parse(typeof(RegistryHive), hive),
+                                                  view == 32 ? RegistryView.Registry32 : RegistryView.Registry64))
+        using (var key = root.OpenSubKey(path, true)) {
+            if (key == null) throw new Win32Exception(2);
+            int status = RegSetValueEx(key.Handle, name, 0, type, data, data.Length);
+            if (status != 0) throw new Win32Exception(status);
+        }
+    }
+
     public static object Query(string hive, string path, int view, string name, bool read) {
         using (var root = RegistryKey.OpenBaseKey((RegistryHive)Enum.Parse(typeof(RegistryHive), hive),
                                                   view == 32 ? RegistryView.Registry32 : RegistryView.Registry64))
@@ -72,6 +87,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         $message = ConvertFrom-Json -InputObject $line
         $result = switch ($message.operation) {
             'registry' { [ExecuteTestRegistry]::Query($message.hive, $message.path, $message.view, $message.name, $message.read) }
+            'registryWrite' { [ExecuteTestRegistry]::Write($message.hive, $message.path, $message.view, $message.name, $message.type, $message.bytes) }
             'packages' { @{ paths = @(Get-PackageDirectories $message.exe) } }
             default { throw 'Unknown Windows helper operation' }
         }

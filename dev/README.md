@@ -1,0 +1,43 @@
+# Test against the local Windows host
+
+On the Windows machine, use a normal user shell with the project's Node,
+pnpm and build tools:
+
+```powershell
+pnpm install
+pnpm dev:windows-host
+```
+
+Open the **Windows host test** URL printed by Vite on the same machine.
+Paste the original absolute EXE path, optionally enter an argument array
+(e.g. `["--help"]`), and click **Run**. Set
+`$env:EXECUTE_WINDOWS_EXE = 'C:\Path\App.exe'` before starting to run the
+same EXE again on refresh. The PE runs in the browser; the helper does not
+start it as a Windows process.
+
+The test page injects the real Windows filesystem and registry,
+registered package dependency paths, and the System32 API-set schema into
+the standard Execute props. This works without a Rieul daemon or a deployed
+preview. After editing the runtime, run `pnpm build:runtime` and reload
+this page. For UI-only changes, Vite reloads the page without the runtime
+build. Network/Winsock is not enabled by this test harness. Run
+`pnpm test:windows-host` to check the bridge validation and PE parser.
+
+To enable persistent writes, set either or both roots before starting Vite:
+
+```powershell
+$env:EXECUTE_WINDOWS_WRITE_ROOT = 'C:\Path\To\AnExistingTestDirectory'
+$env:EXECUTE_WINDOWS_REGISTRY_WRITE_ROOT = 'Software\MyExistingExecuteTestKey'
+pnpm dev:windows-host
+```
+
+File writes create or replace files in the configured test directory. Registry
+writes create or replace raw values, including the default value, in the
+configured subtree of `HKEY_CURRENT_USER` (32-bit or 64-bit view). Prepare any
+keys you need beforehand; writing a value does not create or delete a key.
+Each provider remains read-only if its setting is absent. Do not use roots
+containing data you do not want the test app to modify.
+
+Keep this server on loopback. Do not proxy it, expose it to a LAN, or share
+its session URL. It runs with your Windows account's access without elevation.
+The endpoint is absent from production and normal dev mode.

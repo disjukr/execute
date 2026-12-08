@@ -35,35 +35,3 @@ Original Execute code is MIT-licensed. Code derived from kwemu retains its GPL-2
 | `process-server.wasm` | LGPL-2.1-or-later | Execute and the Wine server |
 
 See [LICENSE](LICENSE) for the MIT grant and third-party notices.
-
-### Test against the local Windows host
-
-On the Windows machine, use a normal user shell with the project's Node,
-pnpm and build tools:
-
-```powershell
-pnpm install
-pnpm dev:windows-host
-```
-
-Open the **Windows host test** URL printed by Vite on the same machine.
-Paste the original absolute EXE path, optionally enter an argument array
-(e.g. `["--help"]`), and click **Run**. Set
-`$env:EXECUTE_WINDOWS_EXE = 'C:\Path\App.exe'` before starting to run the
-same EXE again on refresh. The PE runs in the browser; the helper does not
-start it as a Windows process.
-
-The test page injects the real Windows filesystem, read-only registry,
-registered package dependency paths, and the System32 API-set schema into
-the standard Execute props. This works without a Rieul daemon or a deployed
-preview. After editing the runtime, run `pnpm build:runtime` and reload
-this page. For UI-only changes, Vite reloads the page without the runtime
-build. Network/Winsock is not enabled by this test harness. Run
-`pnpm test:windows-host` to check the bridge validation and PE parser.
-
-File writes are off by default. For tests that need to persist writes, set
-`EXECUTE_WINDOWS_WRITE_ROOT` to an existing, dedicated test directory before
-starting. Keep this server on loopback; do not proxy it, expose it to a LAN, or
-share its session URL. It grants the local test page access to files and
-readable registry keys under the account running Vite (no elevation needed).
-The endpoint is absent from production and normal dev mode.

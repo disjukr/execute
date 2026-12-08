@@ -57,7 +57,7 @@ EXPORT("jitVersions") uint64_t *jit_versions(void) { return active->jit_versions
 static uint8_t *ram;
 static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
-enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_CREATE_MUTANT, NATIVE_RELEASE_MUTANT, NATIVE_OPEN_SEMAPHORE, NATIVE_CREATE_SEMAPHORE, NATIVE_RELEASE_SEMAPHORE, NATIVE_UPDATE_WNF, NATIVE_QUERY_SYSTEM_EX, NATIVE_SYSCALL_COUNT };
+enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_CREATE_MUTANT, NATIVE_RELEASE_MUTANT, NATIVE_OPEN_SEMAPHORE, NATIVE_CREATE_SEMAPHORE, NATIVE_RELEASE_SEMAPHORE, NATIVE_UPDATE_WNF, NATIVE_QUERY_SYSTEM_EX, NATIVE_SET_VALUE_KEY, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
@@ -131,6 +131,9 @@ extern unsigned read_native_registry_value(unsigned handle,uint64_t name,unsigne
         unsigned info_class,uint64_t buffer,unsigned capacity,unsigned *required);
 __attribute__((import_module("browser"),import_name("closeNativeRegistryKey")))
 extern unsigned close_native_registry_key(unsigned handle);
+__attribute__((import_module("browser"),import_name("writeNativeRegistryValue")))
+extern unsigned write_native_registry_value(unsigned handle,uint64_t name,unsigned chars,
+        unsigned type,uint64_t buffer,unsigned size);
 
 static void open_registry_key(void) {
     struct { uint32_t length, pad; uint64_t root, object; uint32_t attributes, pad2; uint64_t security, quality; } attr;
@@ -171,6 +174,19 @@ static void query_registry_value(void) {
         kind,buffer,size,&required);
     if (!status || status==0xc0000023) guest_write(length,&required,sizeof(required));
     regs.gpr[0]=status;
+}
+
+static void set_registry_value(void) {
+    uint64_t handle=regs.gpr[10], buffer=stack_argument(40);
+    unsigned size=stack_argument(48);
+    struct native_unicode_arg name;
+    if (!is_registry_handle(handle)) { regs.gpr[0]=0xc0000008; return; }
+    if (regs.gpr[8]) { regs.gpr[0]=0xc000000d; return; }
+    if (size>65536) { regs.gpr[0]=0xc0000904; return; }
+    if ((size && !guest_can_access(buffer,size,READ)) ||
+        !read_native_unicode(regs.gpr[2],&name)) { regs.gpr[0]=0xc0000005; return; }
+    regs.gpr[0]=write_native_registry_value(handle & GUEST_REGISTRY_ID_MASK,name.address,
+        name.length/2,regs.gpr[9],buffer,size);
 }
 
 __attribute__((import_module("browser"),import_name("performanceCounter"))) extern uint64_t performance_counter(void);
@@ -630,6 +646,8 @@ __attribute__((import_module("browser"),import_name("registryQuery")))
 extern unsigned registry_query(unsigned key,uint64_t name,uint64_t reserved,uint64_t type,uint64_t bytes,uint64_t size);
 __attribute__((import_module("browser"),import_name("registryClose")))
 extern unsigned registry_close(unsigned key);
+__attribute__((import_module("browser"),import_name("registryWrite")))
+extern unsigned registry_write(unsigned key,uint64_t name,unsigned reserved,unsigned type,uint64_t bytes,unsigned size);
 WINE_IMPORT("LdrResolveDelayLoadedAPI")
 extern uintptr_t resolve_delay(uintptr_t base, uintptr_t desc, uintptr_t dllhook,
                                uintptr_t syshook, uintptr_t addr, unsigned flags);
@@ -749,6 +767,7 @@ static int step(int single_slice) {
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_QUERY_VALUE_KEY]) { query_registry_value(); return 0; }
+            if (regs.rip == native_syscall_pc[NATIVE_SET_VALUE_KEY]) { set_registry_value(); return 0; }
             if (regs.rip == native_syscall_pc[NATIVE_CLOSE] && is_registry_handle(regs.gpr[10])) {
                 regs.gpr[0]=close_native_registry_key(regs.gpr[10] & GUEST_REGISTRY_ID_MASK);
                 return 0;
@@ -919,6 +938,13 @@ static int step(int single_slice) {
     case REG_OPEN: regs.gpr[0]=registry_open(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40)); break;
     case REG_QUERY: regs.gpr[0]=registry_query(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40),stack_argument(48)); break;
     case REG_CLOSE: regs.gpr[0]=registry_close(regs.gpr[1]); break;
+    case REG_WRITE: {
+        uint64_t data=stack_argument(40);
+        unsigned size=stack_argument(48);
+        regs.gpr[0]=size>65536 ? 223 : size && !guest_can_access(data,size,READ) ? 87 :
+            registry_write(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],data,size);
+        break;
+    }
     case LAST_ERROR: regs.gpr[0] = last_error(); break;
     case CPUTS: regs.gpr[0] = (uint32_t)wine_cputs(str); break;
     case STRCHR: regs.gpr[0] = (uintptr_t)wine_strchr(str, (int)regs.gpr[2]); break;

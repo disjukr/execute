@@ -39,11 +39,17 @@ function keyText(value: unknown) {
   return value;
 }
 
-async function json(req: IncomingMessage): Promise<Record<string, unknown>> {
+export function registryPathInRoot(path: string, root: string) {
+  if (!path || path.split("\\").some(part => !part || part === "." || part === "..")) return false;
+  const key = path.toLowerCase(), ancestor = root.toLowerCase();
+  return key === ancestor || key.startsWith(ancestor + "\\");
+}
+
+async function json(req: IncomingMessage, limit = 65536): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let length = 0;
   for await (const chunk of req) {
-    if ((length += chunk.byteLength) > 65536) throw new HttpError(413, "Request metadata is too large");
+    if ((length += chunk.byteLength) > limit) throw new HttpError(413, "Request metadata is too large");
     chunks.push(chunk);
   }
   try {
@@ -147,6 +153,10 @@ export function windowsHostPlugin(): Plugin {
         ? await realpath(drivePath(process.env.EXECUTE_WINDOWS_WRITE_ROOT)) : undefined;
       if (writeRoot && (!(await stat(writeRoot)).isDirectory() || win32.parse(writeRoot).root === writeRoot))
         throw Error("EXECUTE_WINDOWS_WRITE_ROOT must be a non-root test directory");
+      const registryRoot = process.env.EXECUTE_WINDOWS_REGISTRY_WRITE_ROOT;
+      if (registryRoot !== undefined &&
+          (!/^Software\\.+/i.test(keyText(registryRoot)) || !registryPathInRoot(registryRoot, registryRoot)))
+        throw Error("EXECUTE_WINDOWS_REGISTRY_WRITE_ROOT must be a subkey of HKEY_CURRENT_USER\\Software");
       const script = await readFile(join(server.config.root, "dev", "windows-host.ps1"), "utf8");
       const helper = windowsHelper(script, systemRoot);
       const apiSet = extractApiSet(await readFile(win32.join(systemRoot, "System32", "apisetschema.dll")));
@@ -192,20 +202,37 @@ export function windowsHostPlugin(): Plugin {
         }
         let data: unknown;
         if (operation === "config") {
-          data = { exe: process.env.EXECUTE_WINDOWS_EXE, writable: !!writeRoot };
+          data = { exe: process.env.EXECUTE_WINDOWS_EXE, writable: !!writeRoot, registryWritable: !!registryRoot };
         } else if (operation === "launch") {
           const { exe } = await json(req);
           const path = drivePath(exe);
           if (!/\.exe$/i.test(path) || !(await stat(path)).isFile()) throw new HttpError(404, "EXE not found");
           const packages = await helper.request({ operation: "packages", exe: path }) as { paths: string[] };
           data = { path, cwd: win32.dirname(path), packagePaths: packages.paths.map(drivePath) };
-        } else if (operation === "registry/key" || operation === "registry/value") {
-          const { hive, path, view, name } = await json(req);
+        } else if (["registry/key", "registry/value", "registry/write"].includes(operation)) {
+          const write = operation === "registry/write";
+          const { hive, path, view, name, type, bytes } = await json(req, write ? 131072 : 65536);
           const mapped = typeof hive === "string" ? hives.get(hive) : undefined;
           if (!mapped || (view !== 32 && view !== 64)) throw new HttpError(400, "Invalid registry hive or view");
           const read = operation === "registry/value";
+          const key = keyText(path);
+          if (write) {
+            if (!registryRoot || hive !== "HKEY_CURRENT_USER" || !registryPathInRoot(key, registryRoot))
+              throw new HttpError(403, "Registry writes are restricted to the configured HKCU test subkey");
+            if (typeof type !== "number" || !Number.isInteger(type) || type < 0 || type > 0xffffffff ||
+                typeof bytes !== "string" || /[^A-Za-z0-9+/=]/.test(bytes))
+              throw new HttpError(400, "Invalid registry value");
+            const payload = Buffer.from(bytes, "base64");
+            if (payload.byteLength > 65536 || payload.toString("base64") !== bytes)
+              throw new HttpError(400, "Invalid registry value bytes");
+            await helper.request({ operation: "registryWrite", hive: mapped, path: key, view,
+              name: keyText(name), type, bytes });
+            res.statusCode = 204;
+            res.end();
+            return;
+          }
           data = await helper.request({
-            operation: "registry", hive: mapped, path: keyText(path), view,
+            operation: "registry", hive: mapped, path: key, view,
             read, name: read ? keyText(name) : "",
           });
         } else throw new HttpError(404, "Unknown Windows host operation");

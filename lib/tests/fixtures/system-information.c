@@ -97,6 +97,11 @@ __declspec(dllexport) __attribute__((naked)) unsigned NtQueryValueKey(
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x1234567f,%eax\n\tsyscall\n\tret");
 }
+__declspec(dllexport) __attribute__((naked)) unsigned NtSetValueKey(
+    void *key,const void *name,unsigned title,unsigned type,const void *data,unsigned size)
+{
+    __asm__ volatile("movq %rcx,%r10\n\tmovl $0x123456a5,%eax\n\tsyscall\n\tret");
+}
 __declspec(dllexport) __attribute__((naked)) unsigned NtQueryPerformanceCounter(uint64_t *counter,uint64_t *frequency)
 {
     __asm__ volatile("movq %rcx,%r10\n\tmovl $0x12345681,%eax\n\tsyscall\n\tret");

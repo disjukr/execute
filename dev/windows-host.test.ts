@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { IncomingMessage } from "node:http";
 import { test } from "node:test";
-import { authorized, drivePath, extractApiSet } from "./windows-host.ts";
+import { authorized, drivePath, extractApiSet, registryPathInRoot } from "./windows-host.ts";
 
 test("Windows paths keep real drive roots and reject devices, traversal, UNC, and alternate streams", () => {
   assert.equal(drivePath("c:/Windows/System32/kernel32.dll"), "c:\\Windows\\System32\\kernel32.dll");
@@ -40,4 +40,13 @@ test("the PE API-set reader returns only the namespace, not the entire section o
   assert.equal(namespace.readUInt32LE(0), 6);
   image.writeUInt32LE(129, raw + 4);
   assert.throws(() => extractApiSet(image), /Invalid Windows API set namespace/);
+});
+
+
+test("registry writes cannot escape the selected subkey or use a lookalike prefix", () => {
+  const root = "Software\\Execute";
+  assert.ok(registryPathInRoot("software\\EXECUTE", root));
+  assert.ok(registryPathInRoot(root + "\\Nested", root));
+  for (const key of ["Software", root + "Other", root + "\\..\\Other", root + "\\", ""])
+    assert.ok(!registryPathInRoot(key, root), key);
 });

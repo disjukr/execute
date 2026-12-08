@@ -9,7 +9,7 @@ import "./style.css";
 const endpoint = "/__execute_windows_host/";
 const tokenKey = "execute.localWindowsHostToken";
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
-type HostConfig = { exe?: string; writable: boolean };
+type HostConfig = { exe?: string; writable: boolean; registryWritable: boolean };
 type HostLaunch = LaunchSpec & { packagePaths: string[] };
 
 function HostTest() {
@@ -32,6 +32,7 @@ function HostTest() {
   }
   const token = sessionStorage.getItem(tokenKey);
   let writable = false;
+  let registryWritable = false;
   let apiSetSchema: Uint8Array;
   let processScope: AbortController | undefined;
   onCleanup(() => processScope?.abort());
@@ -77,6 +78,11 @@ function HostTest() {
           return data ? { type: data.type, bytes: Uint8Array.fromBase64(data.bytes) } : undefined;
         },
       };
+      if (registryWritable) registry.writeValue = async (key, name, value, signal) => {
+        await post("registry/write", JSON.stringify({
+          ...key, name, type: value.type, bytes: value.bytes.toBase64(),
+        }), signal);
+      };
       const dllSearch: ExecuteDllSearch = {
         packageCandidates: ({ name, executablePath }) => executablePath.toLowerCase() === executable.toLowerCase()
           ? packagePaths.map((directory) => directory.replace(/\\+$/, "") + "\\" + name) : [],
@@ -91,6 +97,7 @@ function HostTest() {
       const config = await (await post("config"))!.json() as HostConfig;
       apiSetSchema = new Uint8Array(await (await post("apiset"))!.arrayBuffer());
       writable = config.writable;
+      registryWritable = config.registryWritable;
       setPath(config.exe ?? "");
       setReady(true);
       if (config.exe) await start();

@@ -30,11 +30,14 @@ export interface ExecuteRegistry {
     name: string,
     signal: AbortSignal,
   ): MaybePromise<RegistryValue | undefined>;
+  /** Optional. Replace or create a value on an existing key, using raw Windows bytes. */
+  writeValue?(key: RegistryKey, name: string, value: RegistryValue, signal: AbortSignal): MaybePromise<void>;
 }
 
 type Operation =
   | { op: "registryOpen"; handle: number; path: string; access: number }
   | { op: "registryQuery"; handle: number; name: string; capacity: number; buffer?: SharedArrayBuffer }
+  | { op: "registryWrite"; handle: number; name: string; type: number; bytes: Uint8Array }
   | { op: "registryClose"; handle: number };
 
 const hives = new Map<number, RegistryHive>([
@@ -69,7 +72,10 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
         const access = req.access & ~0x300;
         if (flags === 0x300 || (opened && flags && (flags === 0x200 ? 32 : 64) !== base.view))
           return failure(87);
-        if (access & ~0x20019 || (opened && (access & ~opened.access))) return failure(5);
+        // KEY_WRITE requests often include KEY_CREATE_SUB_KEY along with KEY_SET_VALUE.
+        // Only value operations are routed; allowing the open does not implement key creation.
+        const allowed = 0x20019 | (provider.writeValue ? 0x6 : 0);
+        if (access & ~allowed || (opened && (access & ~opened.access))) return failure(5);
         if (req.path.length > 16383 || req.path.includes("\0") ||
           (req.path && req.path.split("\\").some(part => !part || part === "." || part === "..")))
           return failure(87);
@@ -87,8 +93,16 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
         handles.set(handle, { key, access });
         return ok([handle]);
       }
-      if (opened && !(opened.access & 1)) return failure(5);
       if (req.name.length > 16383 || req.name.includes("\0")) return failure(87);
+      if (req.op === "registryWrite") {
+        if (!provider.writeValue || (opened && !(opened.access & 2))) return failure(5);
+        if (!Number.isInteger(req.type) || req.type < 0 || req.type > 0xffffffff ||
+            !(req.bytes instanceof Uint8Array)) return failure(87);
+        if (req.bytes.byteLength > maxValueSize) return failure(223);
+        await provider.writeValue({ ...base }, req.name, { type: req.type, bytes: req.bytes }, signal);
+        return ok();
+      }
+      if (opened && !(opened.access & 1)) return failure(5);
       const value = await provider.readValue({ ...base }, req.name, signal);
       if (signal.aborted || processes.get(pid) !== handles) return failure(5);
       if (!value) return failure(2);

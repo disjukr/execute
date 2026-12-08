@@ -55,7 +55,7 @@ export interface ExecuteDesktopProps {
   muted?: boolean;
   locale?: ExecuteLocale;
   fileSystem: ExecuteFileSystem;
-  /** Optional read-only registry for supported x64 guest calls. */
+  /** Optional Windows registry provider for supported x64 guest calls. */
   registry?: ExecuteRegistry;
   /** Optional ordered package candidates for the guest's named DLL loads. */
   dllSearch?: ExecuteDllSearch;
