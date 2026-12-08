@@ -7,6 +7,11 @@
 #include <windows.h>
 #include <stddef.h>
 #include <propsys.h>
+#ifdef EXECUTE_SHELL_RECENT_ICON
+struct IExtractIconW;
+typedef struct IExtractIconW IExtractIconW;
+HRESULT execute_pe_icon_extractor(PCWSTR path,INT index,IExtractIconW **out);
+#endif
 
 LSTATUS WINAPI ShellGuestRegistryOpen(HKEY,LPCWSTR,DWORD,REGSAM,PHKEY);
 LSTATUS WINAPI ShellGuestRegistryQuery(HKEY,LPCWSTR,LPDWORD,LPDWORD,LPBYTE,LPDWORD);
@@ -88,6 +93,36 @@ static HRESULT read_guest_class_string(LPCWSTR path,LPCWSTR name,WCHAR **out)
     ShellGuestRegistryClose(key);
     return hr;
 }
+
+#ifdef EXECUTE_SHELL_RECENT_ICON
+/* Only the standard guest Folder fallback is represented in this fixture,
+ * after the physical Recent object's higher-priority desktop.ini check.
+ * No expansion, CLSID/handler activation or synthetic default resource. */
+HRESULT execute_recent_folder_default_icon(IExtractIconW **out)
+{
+    *out=NULL;
+    WCHAR *configured=NULL;
+    HRESULT hr=read_guest_class_string(L"Folder\\DefaultIcon",L"",&configured);
+    if (hr!=S_OK) return hr==S_FALSE ? HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) : hr;
+    WCHAR *comma=configured;
+    while (*comma && *comma!=L',') ++comma;
+    hr=HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+    if (comma!=configured && *comma) {
+        *comma++=0;
+        BOOL negative=*comma==L'-';
+        if (negative) ++comma;
+        const WCHAR *digits=comma;
+        UINT value=0;
+        while (*comma>=L'0' && *comma<=L'9' && value<=65535)
+            value=value*10+(UINT)(*comma++-L'0');
+        if (comma!=digits && !*comma && value<=65535)
+            hr=execute_pe_icon_extractor(configured,negative?-(INT)value:(INT)value,out);
+    }
+    HeapFree(GetProcessHeap(),0,configured);
+    return hr;
+}
+#endif
+
 
 /* Explicitly retain one successful loader reference for the guest process:
  * COM return values may outlive the call and their vtables live in Propsys.

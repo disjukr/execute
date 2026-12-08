@@ -200,8 +200,56 @@ static HRESULT WINAPI shell_folder_storage(IShellFolder *i,PCUIDLIST_RELATIVE p,
 { if (out) *out=NULL; return out ? E_NOTIMPL : E_POINTER; }
 static HRESULT WINAPI shell_folder_view(IShellFolder *i,HWND w,REFIID r,void **out)
 { if (out) *out=NULL; return out ? E_NOTIMPL : E_POINTER; }
+#ifdef EXECUTE_SHELL_RECENT_ICON
+HRESULT execute_recent_folder_default_icon(IExtractIconW **out);
+static const IID shell_iextracticonw={0x000214fa,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+static HRESULT shell_recent_icon(IShellFolder *folder,PCUITEMID_CHILD child,IExtractIconW **out)
+{
+    if (!child) return E_INVALIDARG;
+    const BYTE *first=(const BYTE *)child;
+    UINT span=pidl_word(first);
+    WCHAR relative[MAX_PATH];
+    if (span<sizeof(WORD)+1 || span>65536-sizeof(WORD) || pidl_word(first+span) ||
+        shell_pidl_identity(first,relative)!=PIDL_RELATIVE_PATH)
+        return E_NOTIMPL;
+    PIDLIST_ABSOLUTE recent=NULL,parent=NULL,absolute=NULL;
+    HRESULT hr=SHGetSpecialFolderLocation(NULL,CSIDL_RECENT,&recent);
+    if (FAILED(hr)) return hr;
+    parent=shell_item_path_pidl(shell_folder_object(folder)->path,TRUE);
+    if (parent) absolute=ILCombine(parent,(PCUIDLIST_RELATIVE)child);
+    if (!absolute) hr=E_OUTOFMEMORY;
+    else {
+        WCHAR path[MAX_PATH],ini[MAX_PATH];
+        BOOL directory=FALSE,ini_is_dir=FALSE;
+        if (!shell_pidl_path(absolute,path,&directory) || !directory || !ILIsEqual(recent,absolute))
+            hr=E_NOTIMPL;
+        else if (!shell_item_join_path(path,L"desktop.ini",ini)) hr=E_INVALIDARG;
+        else {
+            hr=shell_item_stat(ini,&ini_is_dir);
+            if (hr==HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND))
+                hr=execute_recent_folder_default_icon(out);
+            else if (SUCCEEDED(hr)) hr=E_NOTIMPL; /* Real override takes precedence. */
+        }
+    }
+    ILFree((PIDLIST_RELATIVE)absolute);
+    ILFree((PIDLIST_RELATIVE)parent);
+    ILFree((PIDLIST_RELATIVE)recent);
+    return hr;
+}
+#endif
 static HRESULT WINAPI shell_folder_ui(IShellFolder *i,HWND w,UINT n,PCUITEMID_CHILD_ARRAY p,REFIID r,UINT *x,void **out)
-{ if (out) *out=NULL; return out ? E_NOTIMPL : E_POINTER; }
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+#ifdef EXECUTE_SHELL_RECENT_ICON
+    if (!r) return E_INVALIDARG;
+    if (!shell_is_equal_id(r,&shell_iextracticonw)) return E_NOINTERFACE;
+    if (w || x || n!=1 || !p) return E_NOTIMPL;
+    return shell_recent_icon(i,p[0],(IExtractIconW **)out);
+#else
+    return E_NOTIMPL;
+#endif
+}
 static HRESULT WINAPI shell_folder_rename(IShellFolder *i,HWND w,PCUITEMID_CHILD p,LPCWSTR s,SHGDNF f,PITEMID_CHILD *out)
 { if (out) *out=NULL; return E_NOTIMPL; }
 

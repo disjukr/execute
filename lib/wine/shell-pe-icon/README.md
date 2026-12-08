@@ -142,3 +142,41 @@ in Chromium. Ownership and retained COM reference lifetime are verified at
 retirement. The old-provider run rejects before any file opens, preserves
 both original lists, and creates no window. These are scoped guest
 diagnostics, not evidence that either native ordinal or Notepad works.
+
+## Explicit Recent namespace visual prerequisite
+
+The installed common dialog's observed synchronous icon caller asks for
+`SHGetSpecialFolderLocation(NULL, CSIDL_RECENT, ...)`, then
+`SHBindToParent(..., IID_IShellFolder, &folder, &child)`. The input to
+its icon provider is that original parent and borrowed child PIDL, not an
+arbitrary PE filepath. The separate `--recent-icon` diagnostic activates
+only the existing physical guest folder's one-child `GetUIObjectOf` for
+`IID_IExtractIconW` and requires equality with the independently resolved
+and verified guest Recent namespace PIDL. The independently owned icon
+extractor survives release of both the folder and the source absolute PIDL.
+A same-named child under an unrelated parent cannot choose the visual.
+
+To use the ordinary `Folder\DefaultIcon` class fallback faithfully in
+this fixture, the admitted guest filesystem must actually say that
+`desktop.ini` is missing on the exact Recent directory. An existing
+customization, denied metadata, invalidated parent, malformed class
+config, or missing authored resource does not become fallback success.
+The explicitly supplied `REG_SZ` value supports only a canonical
+unquoted drive-qualified PE path and a signed numeric group selector.
+Both images are validated as actual guest PE resources; no icon executable
+is loaded or launched and no registry or filesystem writes occur. This
+does not represent virtual locations, the stock Windows Recent icon,
+every folder policy, or any graphics cache key.
+
+```sh
+node lib/wine/shell-associations/build.js /tmp/recent-namespace --recent-icon
+CHROME=/path/to/chromium node lib/wine/shell-pe-icon/check-recent-namespace.mjs \
+  RUNTIME /tmp/recent-namespace/shell32.dll RUNTIME/assets/shell32.dll AUTHORED_ICON_PE
+```
+
+`AUTHORED_ICON_PE` is the `icons-good.bin` output option of the prior
+`check-live-pair.mjs` rooted in its own authored group #3. Do not use an
+installed app binary as a test asset. This proves choosing a real visual
+source through the Recent folder input in an opt-in guest, not native #77
+return/out semantics or #787 callbacks. It does not publish either
+ordinal, expose a cache mapping, or claim desktop or Notepad startup.
