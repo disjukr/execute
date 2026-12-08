@@ -122,3 +122,10 @@ RTL_GATE_RETURN(uint32_t, RtlCopySid, (uint32_t, uintptr_t, uintptr_t), (regs.gp
 RTL_GATE_RETURN(uint8_t, RtlValidSid, (uintptr_t), (regs.gpr[1]))
 RTL_GATE_RETURN(uint32_t, RtlEqualSid, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
 RTL_GATE_RETURN(uint32_t, RtlEqualPrefixSid, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+
+/* Parse and use caller-owned NLS data without switching the process code pages. */
+RTL_GATE_VOID(RtlInitCodePageTable, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_VOID(RtlInitNlsTables, (uintptr_t, uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
+RTL_GATE_RETURN(uint32_t, RtlCustomCPToUnicodeN, (uintptr_t, uintptr_t, uint32_t, uintptr_t, uintptr_t, uint32_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40), stack_argument(48)))
+RTL_GATE_RETURN(uint32_t, RtlUnicodeToCustomCPN, (uintptr_t, uintptr_t, uint32_t, uintptr_t, uintptr_t, uint32_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40), stack_argument(48)))
+RTL_GATE_RETURN(uint32_t, RtlUpcaseUnicodeToCustomCPN, (uintptr_t, uintptr_t, uint32_t, uintptr_t, uintptr_t, uint32_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40), stack_argument(48)))
