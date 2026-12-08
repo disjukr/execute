@@ -362,6 +362,8 @@ static UINT face_name_length(const WCHAR name[LF_FACESIZE])
     return n;
 }
 
+#include "gdi-font-enum.h"
+
 /* Called while holding the GDI registry/selection lock. */
 static struct registered_font_resource *realize_gdi_face(const LOGFONTW *request,
                                                      TEXTMETRICW *metrics,UINT *scale)

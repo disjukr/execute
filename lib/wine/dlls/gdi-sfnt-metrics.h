@@ -14,7 +14,7 @@ struct gdi_face_design {
     BYTE charsets, pitch_and_family;
     BOOL italic;
     UINT glyph_count, full_metrics;
-    struct sfnt_view char_map, advances, locations, outlines;
+    struct sfnt_view char_map, advances, locations, outlines, names, os2;
     BOOL long_offsets;
 };
 
@@ -36,7 +36,7 @@ static struct sfnt_view sfnt_table(struct sfnt_view font,UINT count,DWORD tag)
     return result;
 }
 
-static BOOL sfnt_family(struct sfnt_view name, WCHAR family[LF_FACESIZE])
+static BOOL sfnt_name(struct sfnt_view name,UINT primary,UINT preferred,WCHAR *name_out,UINT capacity)
 {
     if (name.size<6 || sfnt_u16(name.bytes)>1) return FALSE;
     UINT count=sfnt_u16(name.bytes+2),storage=sfnt_u16(name.bytes+4),rank=0;
@@ -45,20 +45,19 @@ static BOOL sfnt_family(struct sfnt_view name, WCHAR family[LF_FACESIZE])
     for (UINT i=0;i<count;i++) {
         const BYTE *row=name.bytes+6+12*i;
         UINT id=sfnt_u16(row+6),platform=sfnt_u16(row),encoding=sfnt_u16(row+2);
-        if ((id!=1 && id!=16) || (platform!=0 && (platform!=3 || (encoding!=1 && encoding!=10))))
+        if ((id!=primary && (!preferred || id!=preferred)) || (platform!=0 && (platform!=3 || (encoding!=1 && encoding!=10))))
             continue;
         UINT bytes=sfnt_u16(row+8),offset=sfnt_u16(row+10);
         if (offset>strings || bytes>strings-offset) return FALSE;
-        UINT score=(id==16 ? 4 : 1) + (platform==3 && sfnt_u16(row+4)==0x409 ? 2 : 0);
-        if (!bytes || (bytes&1) || bytes>=2*LF_FACESIZE || score<=rank) continue;
-        WCHAR candidate[LF_FACESIZE]={0};
+        UINT score=(preferred && id==preferred ? 4 : 1) +
+                   (platform==3 && sfnt_u16(row+4)==0x409 ? 2 : 0);
+        if (!bytes || (bytes&1) || bytes>=2*capacity || score<=rank) continue;
+        const BYTE *first=name.bytes+storage+offset;
         UINT j;
-        for (j=0;j<bytes/2;j++) {
-            candidate[j]=sfnt_u16(name.bytes+storage+offset+2*j);
-            if (!candidate[j]) break;
-        }
+        for (j=0;j<bytes/2;j++) if (!sfnt_u16(first+2*j)) break;
         if (j!=bytes/2) continue;
-        region_memcpy(family,candidate,sizeof(candidate));
+        for (j=0;j<bytes/2;j++) name_out[j]=sfnt_u16(first+2*j);
+        for (;j<capacity;j++) name_out[j]=0;
         rank=score;
     }
     return rank!=0;
@@ -187,11 +186,11 @@ static BOOL sfnt_read_face(struct sfnt_view font,struct gdi_face_design *face)
                      os2=TABLE('O','S','/','2'),post=TABLE('p','o','s','t'),
                      cmap=TABLE('c','m','a','p'),glyf=TABLE('g','l','y','f'),
                      maxp=TABLE('m','a','x','p'),loca=TABLE('l','o','c','a'),
-                     hmtx=TABLE('h','m','t','x');
+                     hmtx=TABLE('h','m','t','x'),names=TABLE('n','a','m','e');
     if (head.size<54 || hhea.size<36 || os2.size<86 || post.size<32 ||
         cmap.size<4 || !glyf.size || maxp.size<6 ||
         sfnt_u32(head.bytes+12)!=0x5f0f3cf5 || !sfnt_u16(os2.bytes) ||
-        sfnt_u16(os2.bytes)==0xffff || !sfnt_family(TABLE('n','a','m','e'),face->family))
+        sfnt_u16(os2.bytes)==0xffff || !sfnt_name(names,1,16,face->family,LF_FACESIZE))
         return FALSE;
 #undef TABLE
     UINT glyphs=sfnt_u16(maxp.bytes+4),horizontal=sfnt_u16(hhea.bytes+34);
@@ -206,6 +205,8 @@ static BOOL sfnt_read_face(struct sfnt_view font,struct gdi_face_design *face)
     face->advances=hmtx;
     face->locations=loca;
     face->outlines=glyf;
+    face->names=names;
+    face->os2=os2;
     face->long_offsets=location_format!=0;
 
     face->em=sfnt_u16(head.bytes+18);

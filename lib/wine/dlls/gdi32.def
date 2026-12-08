@@ -28,6 +28,8 @@ AddFontMemResourceEx
 RemoveFontMemResourceEx
 AddFontResourceExW
 RemoveFontResourceExW
+EnumFontFamiliesExW
+EnumFontsW
 GetTextMetricsW
 GetTextExtentPoint32W
 GetTextExtentExPointW

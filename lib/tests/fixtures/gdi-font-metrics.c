@@ -2,6 +2,46 @@
 
 static BYTE font_bytes[4096];
 
+static const WCHAR file_font[]=L"C:\\Fixture\\ExecuteMetrics.ttf",
+                   same_font[]=L"c:\\fixture\\EXECUTEMETRICS.ttf";
+struct enum_test {
+    HDC dc;
+    UINT callbacks, charsets;
+    INT result;
+    BOOL remove;
+};
+static BOOL name_is(const WCHAR *a,const WCHAR *b)
+{
+    while (*a && *a==*b) {a++;b++;}
+    return *a==*b;
+}
+static INT CALLBACK count_face(const LOGFONTW *lf,const TEXTMETRICW *tm,DWORD type,LPARAM arg)
+{
+    struct enum_test *test=(struct enum_test *)arg;
+    const ENUMLOGFONTEXW *elf=(const ENUMLOGFONTEXW *)lf;
+    const NEWTEXTMETRICEXW *metric=(const NEWTEXTMETRICEXW *)tm;
+    BOOL korean=lf->lfCharSet==HANGEUL_CHARSET;
+    if ((!korean && lf->lfCharSet!=ANSI_CHARSET) || type!=TRUETYPE_FONTTYPE ||
+        !name_is(lf->lfFaceName,L"테스트 Sans") ||
+        !name_is(elf->elfFullName,L"테스트 Sans Regular") ||
+        !name_is(elf->elfStyle,L"Regular") ||
+        !name_is(elf->elfScript,korean ? L"Hangul" : L"Western") ||
+        lf->lfHeight!=37 || lf->lfHeight!=tm->tmHeight || lf->lfWidth!=tm->tmAveCharWidth ||
+        lf->lfWeight!=400 || tm->tmAscent!=29 || tm->tmDescent!=8 || tm->tmCharSet!=lf->lfCharSet ||
+        metric->ntmTm.ntmSizeEM!=1000 || metric->ntmTm.ntmCellHeight!=1150 ||
+        !(metric->ntmTm.ntmFlags&NTM_REGULAR) ||
+        !(metric->ntmFontSig.fsCsb[0]&(1u<<19)) || !(metric->ntmFontSig.fsCsb[0]&1))
+        ExitProcess(30);
+    test->charsets|=korean ? 2 : 1;
+    if (!test->callbacks++ && test->remove) {
+        struct enum_test nested={.result=7};
+        if (!RemoveFontResourceExW(same_font,FR_PRIVATE,NULL) ||
+            EnumFontsW(test->dc,NULL,count_face,(LPARAM)&nested)!=1 || nested.callbacks)
+            ExitProcess(31);
+    }
+    return test->result;
+}
+
 void start(void)
 {
     const LOGFONTW korean={.lfHeight=-20,.lfCharSet=HANGEUL_CHARSET,
@@ -21,8 +61,6 @@ void start(void)
     TEXTMETRICW tm={.tmAscent=12345};
     if (GetTextMetricsW(one,&tm) || tm.tmAscent!=12345) ExitProcess(2);
 
-    const WCHAR file_font[]=L"C:\\Fixture\\ExecuteMetrics.ttf",
-                same_font[]=L"c:\\fixture\\EXECUTEMETRICS.ttf";
     if (AddFontResourceExW(file_font,0,NULL) ||
         AddFontResourceExW(file_font,FR_NOT_ENUM,NULL) ||
         AddFontResourceExW(file_font,FR_PRIVATE|8,NULL) ||
@@ -34,11 +72,25 @@ void start(void)
         AddFontResourceExW(L"C:\\Fixture\\AbsentMetrics.ttf",FR_PRIVATE,NULL) ||
         RemoveFontResourceExW(file_font,FR_PRIVATE,NULL))
         ExitProcess(27);
+    struct enum_test enumeration={.dc=one,.result=7};
     if (AddFontResourceExW(file_font,FR_PRIVATE|FR_NOT_ENUM,NULL)!=1 ||
-        AddFontResourceExW(file_font,FR_PRIVATE,NULL)!=1 ||
-        RemoveFontMemResourceEx(NULL) || SelectObject(one,first)!=first ||
+        EnumFontFamiliesExW(one,NULL,count_face,(LPARAM)&enumeration,0)!=1 || enumeration.callbacks ||
+        AddFontResourceExW(file_font,FR_PRIVATE,NULL)!=1) ExitProcess(32);
+    LOGFONTW filter={.lfCharSet=HANGEUL_CHARSET,.lfFaceName=L"테스트 sans"};
+    if (EnumFontFamiliesExW(one,&filter,count_face,(LPARAM)&enumeration,0)!=7 ||
+        enumeration.callbacks!=1 || enumeration.charsets!=2) ExitProcess(33);
+    enumeration=(struct enum_test){.result=0};
+    if (EnumFontsW(one,L"테스트 Sans Regular",count_face,(LPARAM)&enumeration) ||
+        enumeration.callbacks!=1 || enumeration.charsets!=1) ExitProcess(34);
+    filter.lfCharSet=GREEK_CHARSET;
+    if (EnumFontFamiliesExW(one,&filter,count_face,(LPARAM)&enumeration,0)!=1 ||
+        enumeration.callbacks!=1 || EnumFontFamiliesExW(NULL,NULL,count_face,(LPARAM)&enumeration,0) ||
+        GetLastError()!=ERROR_INVALID_HANDLE) ExitProcess(35);
+    enumeration=(struct enum_test){.dc=one,.result=7,.remove=TRUE};
+    if (RemoveFontMemResourceEx(NULL) || SelectObject(one,first)!=first ||
         !GetTextMetricsW(one,&tm) || tm.tmHeight!=23 ||
-        !RemoveFontResourceExW(same_font,FR_PRIVATE,NULL) ||
+        EnumFontsW(one,NULL,count_face,(LPARAM)&enumeration)!=7 ||
+        enumeration.callbacks!=2 || enumeration.charsets!=3 ||
         RemoveFontResourceExW(file_font,FR_PRIVATE,NULL) ||
         SelectObject(two,first)!=system || !GetTextMetricsW(two,&tm) ||
         !RemoveFontResourceExW(file_font,FR_PRIVATE|FR_NOT_ENUM,NULL) ||
@@ -74,6 +126,9 @@ void start(void)
 
     HANDLE font=AddFontMemResourceEx(font_bytes,bytes,NULL,&count);
     if (!font || count!=1 || RemoveFontMemResourceEx((HANDLE)first)) ExitProcess(6);
+    enumeration=(struct enum_test){.result=7};
+    if (EnumFontFamiliesExW(one,NULL,count_face,(LPARAM)&enumeration,0)!=1 || enumeration.callbacks)
+        ExitProcess(36);
     /* The authored fixture carries matching format 4 and format 12 cmaps.
      * Temporarily disable the supported 12 record so a separate DC tests
      * the BMP-only parser, including U+0042's glyph-array lookup. */
