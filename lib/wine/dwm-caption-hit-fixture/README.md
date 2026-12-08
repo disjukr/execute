@@ -39,3 +39,48 @@ an outside point, a different valid window, a stale previously-positive
 window, a fabricated handle, signed negative/client points, null output
 and a deliberately CSS-moved frame. It does not independently prove
 minimize, multi-monitor input, or real installed Windows applications.
+
+## Cross-check with the owned-cloak reason fixture
+
+The [private owner-reason fixture](../dwm-cloak-reason-fixture/README.md)
+and caption handler can also be tested together, without changing the
+ordinary exports or default selection. With a matched ordinary runtime,
+run the following from the repository root; the output should not
+already exist:
+
+```sh
+B=/tmp/dwm-fixture-matrix
+W=/path/to/pinned/wine
+node lib/wine/dwm-cloak-reason-fixture/build.mjs "$B" "$W" /path/to/ordinary-runtime
+node lib/wine/dwm-caption-hit-fixture/build.mjs "$B/both" "$W" --matrix
+node lib/wine/dwm-caption-hit-fixture/build.mjs "$B/caption-only" "$W" --matrix-caption-only
+mkdir "$B/reason-only"
+cp "$B/both/probe.exe" "$B/reason-only/probe.exe"
+cp "$B/owner-reason.dll" "$B/reason-only/caption.dll"
+cp "$B/ordinary.dll" "$B/runtime/assets/dwmapi.dll"
+cmp "$B/both/probe.exe" "$B/caption-only/probe.exe"
+
+H=lib/wine/dwm-caption-hit-fixture/check.mjs
+C=lib/wine/dwm-cloak-reason-fixture/check.mjs
+node "$H" "$B/runtime" "$B/both" --reason-4
+node "$H" "$B/runtime" "$B/caption-only" --reason-1
+node "$H" "$B/runtime" "$B/reason-only" --without-caption
+node "$H" "$B/runtime" "$B/both" --disabled
+node "$H" "$B/runtime" "$B/both" --ordinary
+node "$C" "$B" --combined-pe "$B/both/caption.dll"
+node "$C" "$B"
+node "$C" "$B" --ordinary
+```
+
+The first two commands using the caption checker run identical authored
+PE bytes. A real owned popup has a positive caption hit, loses it during
+an inherited cloak, and regains it on uncloaking. The combined build
+distinguishes pure inherited reason 4; the caption-only build retains
+legacy reason 1. Reason-only selection, ordinary selection, and the
+combined PE with host caption permission disabled all leave caption hits
+unhandled. The separate cloak checker intentionally does not grant host
+caption permission; with the combined PE selected, its independent seven
+physical window lifecycle scenes still see the opt-in cloak reason.
+
+The probes assert actual Chromium HWND presentation, owned-window state
+and hit behavior, not total API or native Windows compatibility.
