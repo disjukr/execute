@@ -107,6 +107,21 @@ static void draw_polylines(HDC dst)
         SetROP2(dst,R2_COPYPEN)!=R2_XORPEN || SelectClipRgn(dst,NULL)!=SIMPLEREGION ||
         SelectObject(dst,old)!=pen || !DeleteObject(pen)) ExitProcess(16);
 }
+static void draw_rectangle(HDC dst)
+{
+    HPEN pen=CreatePen(PS_SOLID,1,RGB(0x91,0x82,0x73));
+    HBRUSH brush=CreateSolidBrush(RGB(0x12,0x34,0x56));
+    HPEN old_pen=SelectObject(dst,pen);
+    HBRUSH old_brush=SelectObject(dst,brush);
+    if (!pen || !brush || !old_pen || !old_brush ||
+        IntersectClipRect(dst,35,40,44,48)!=SIMPLEREGION ||
+        ExcludeClipRect(dst,38,43,39,44)!=COMPLEXREGION ||
+        SetROP2(dst,R2_XORPEN)!=R2_COPYPEN ||
+        !Rectangle(dst,36,41,43,47) ||
+        SetROP2(dst,R2_COPYPEN)!=R2_XORPEN || SelectClipRgn(dst,NULL)!=SIMPLEREGION ||
+        SelectObject(dst,old_pen)!=pen || !DeleteObject(pen) ||
+        SelectObject(dst,old_brush)!=brush || !DeleteObject(brush)) ExitProcess(17);
+}
 static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (message == WM_CLOSE) ExitProcess(42);
@@ -118,6 +133,7 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     draw_pixels(dc);
     draw_stroke(dc);
     draw_polylines(dc);
+    draw_rectangle(dc);
 
     /* Draw the same pattern into a bottom-up selected DIB before presenting it. */
     BITMAPINFO info={.bmiHeader={
@@ -135,6 +151,7 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     draw_pixels(memory);
     draw_stroke(memory);
     draw_polylines(memory);
+    draw_rectangle(memory);
     if (!BitBlt(dc,80,0,80,64,memory,0,0,SRCCOPY)) ExitProcess(8);
     draw_masked_icon(dc,memory,bits,30);
     draw_masked_icon(dc,memory,bits,110);

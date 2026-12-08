@@ -526,6 +526,54 @@ static void verify_polylines(UINT bpp)
             SelectObject(dc,old)==GetStockObject(NULL_PEN) && DeleteObject(pen) &&
             SelectObject(dc,stock)==bmp && DeleteObject(bmp) && DeleteDC(dc),138);
 }
+static void verify_rectangles(void)
+{
+    HDC dc=CreateCompatibleDC(NULL);
+    void *storage=NULL,*tile=NULL;
+    HBITMAP bitmap=create_copy_bitmap(dc,8,-8,8,0,&storage);
+    HBITMAP pattern=create_copy_bitmap(NULL,2,-1,8,0,&tile);
+    HGDIOBJ stock=SelectObject(dc,bitmap);
+    require(dc && bitmap && storage && pattern && tile && stock,139);
+    BYTE *pixels=storage;
+    ((BYTE *)tile)[0]=0x0a; ((BYTE *)tile)[1]=0x15;
+    HBRUSH brush=CreatePatternBrush(pattern);
+    HBRUSH old=SelectObject(dc,brush);
+    HPEN pen=CreatePen(PS_SOLID,1,dib_index(0x0c)), old_pen=SelectObject(dc,pen);
+    for (int i=0;i<64;i++) pixels[i]=0x06;
+    require(brush && old && pen && old_pen && DeleteObject(pattern) &&
+            SetBrushOrgEx(dc,1,-1,NULL) && MoveToEx(dc,3,3,NULL) &&
+            SetROP2(dc,R2_XORPEN)==R2_COPYPEN &&
+            IntersectClipRect(dc,0,0,8,8)==SIMPLEREGION &&
+            ExcludeClipRect(dc,3,2,4,3)==COMPLEXREGION &&
+            ExcludeClipRect(dc,6,4,7,5)==COMPLEXREGION &&
+            Rectangle(dc,7,7,1,1) && Rectangle(dc,2,2,2,2),140);
+    POINT cursor;
+    require(GetCurrentPositionEx(dc,&cursor) && cursor.x==3 && cursor.y==3,141);
+    for (int y=0;y<8;y++) for (int x=0;x<8;x++) {
+        BYTE want=0x06;
+        if (inside(x,y,1,1,7,7) && !(x==3 && y==2) && !(x==6 && y==4))
+            want^=x==1 || x==6 || y==1 || y==6 ? 0x0c : ((x-1)&1 ? 0x15 : 0x0a);
+        require(pixels[y*8+x]==want,142);
+    }
+
+    /* Hollow suppresses the fill/PatBlt, with a real outline; a null pen
+     * instead keeps just Wine's clipped brush interior. */
+    HBRUSH hollow=GetStockObject(HOLLOW_BRUSH), black=GetStockObject(BLACK_BRUSH);
+    HPEN silent=GetStockObject(NULL_PEN);
+    require(hollow && hollow==GetStockObject(NULL_BRUSH) && black &&
+            !DeleteObject(hollow) && !DeleteObject(black) &&
+            SelectClipRgn(dc,NULL)==SIMPLEREGION &&
+            SetROP2(dc,R2_COPYPEN)==R2_XORPEN &&
+            SelectObject(dc,hollow)==brush && Rectangle(dc,0,0,4,4) &&
+            PatBlt(dc,0,0,1,1,PATCOPY) && pixels[0]==0x0c &&
+            pixels[2*8+2]==(0x06^0x15),143);
+    require(SelectObject(dc,black)==hollow && SelectObject(dc,silent)==pen &&
+            Rectangle(dc,0,0,4,4) && !pixels[0] && pixels[3]==0x0c &&
+            !pixels[2*8+2] && pixels[3*8+3]==0x0c,144);
+    require(SelectObject(dc,old)==black && SelectObject(dc,old_pen)==silent &&
+            DeleteObject(pen) && DeleteObject(brush) && SelectObject(dc,stock)==bitmap &&
+            DeleteObject(bitmap) && DeleteDC(dc),145);
+}
 void start(void)
 {
     RECT box;
@@ -605,6 +653,7 @@ void start(void)
     verify_strokes(32);
     verify_polylines(8);
     verify_polylines(32);
+    verify_rectangles();
     require(SelectObject(src,prev)==bitmap && DeleteObject(bitmap) && DeleteDC(src) &&
             SelectObject(dst,original)==brush && DeleteObject(brush) && DeleteObject(copy),18);
     DisplayFreeDC(dst);

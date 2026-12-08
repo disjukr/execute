@@ -46,11 +46,20 @@ static const struct gdi_dc_funcs font_driver={.pCreateDC=attach_display};
 #define GET_DC_PHYSDEV(dc,fn) ((dc)->physDev)
 static BOOL store_brush_pattern(const LOGBRUSH *,struct brush_pattern *);
 static void free_brush_pattern(struct brush_pattern *pattern) { free(pattern->info); }
-static HBRUSH white_brush;
+static HBRUSH white_brush,black_brush,hollow_brush;
+static HBRUSH create_hollow_brush(void);
 static HPEN black_pen,white_pen,null_pen;
 HGDIOBJ WINAPI GetStockObject(int index)
 {
-    if (index==WHITE_BRUSH) return white_brush;
+    if (index==WHITE_BRUSH || index==BLACK_BRUSH || index==HOLLOW_BRUSH) {
+        pthread_mutex_lock(&gdi_lock);
+        HBRUSH *slot=index==WHITE_BRUSH ? &white_brush : index==BLACK_BRUSH ? &black_brush : &hollow_brush;
+        if (!*slot) *slot=index==HOLLOW_BRUSH ? create_hollow_brush() :
+            CreateSolidBrush(index==WHITE_BRUSH ? RGB(255,255,255) : RGB(0,0,0));
+        HBRUSH result=*slot;
+        pthread_mutex_unlock(&gdi_lock);
+        return result;
+    }
     HPEN *stock;
     COLORREF color=RGB(0,0,0);
     switch (index) {
@@ -284,9 +293,6 @@ static void free_dc_ptr(DC *dc)
 HDC DisplayDC(HWND hwnd,int width,int height,HMENU menu)
 {
     if (width<=0 || height<=0 || width>4096 || height>4096) return NULL;
-    pthread_mutex_lock(&gdi_lock);
-    if (!white_brush) white_brush=CreateSolidBrush(RGB(255,255,255));
-    pthread_mutex_unlock(&gdi_lock);
     DC *dc=alloc_dc_ptr(NTGDI_OBJ_DC);
     if (!dc) return NULL;
     browser_device *device=calloc(1,sizeof(*device));
@@ -375,7 +381,7 @@ static BYTE *bitmap_scanline(struct dib_bitmap *b,int y)
 static BOOL store_brush_pattern(const LOGBRUSH *brush,struct brush_pattern *pattern)
 {
     *pattern=(struct brush_pattern){0};
-    if (brush->lbStyle==BS_SOLID) return TRUE;
+    if (brush->lbStyle==BS_SOLID || brush->lbStyle==BS_HOLLOW) return TRUE;
     if (brush->lbStyle!=BS_PATTERN) return FALSE;
 
     HBITMAP handle=(HBITMAP)brush->lbHatch;
@@ -400,6 +406,11 @@ static BOOL store_brush_pattern(const LOGBRUSH *brush,struct brush_pattern *patt
     }
     GDI_ReleaseObj(handle);
     return pattern->info!=NULL;
+}
+static HBRUSH create_hollow_brush(void)
+{
+    const LOGBRUSH brush={BS_HOLLOW,0,0};
+    return create_brush(&brush);
 }
 HBRUSH WINAPI CreatePatternBrush(HBITMAP bitmap)
 {
@@ -470,6 +481,7 @@ typedef struct {
     dib_info dib;
     POINT origin;
     int width,height;
+    BOOL hollow;
     DWORD solid;
     DWORD indexed[256];
 } raster_brush;
@@ -498,6 +510,7 @@ static BOOL prepare_brush(const paint_target *target,HBRUSH handle,POINT origin,
     if (!brush) return FALSE;
     paint->handle=NULL;
     paint->width=0;
+    paint->hollow=brush->logbrush.lbStyle==BS_HOLLOW;
     if (brush->logbrush.lbStyle==BS_PATTERN && brush->pattern.info) {
         const BITMAPINFO *info=brush->pattern.info;
         const BITMAPINFOHEADER *header=&info->bmiHeader;
@@ -520,8 +533,8 @@ static BOOL prepare_brush(const paint_target *target,HBRUSH handle,POINT origin,
         }
         return TRUE;
     }
-    BOOL ok=brush->logbrush.lbStyle==BS_SOLID &&
-        resolve_paint_color(target,brush->logbrush.lbColor,&paint->solid);
+    BOOL ok=paint->hollow || (brush->logbrush.lbStyle==BS_SOLID &&
+        resolve_paint_color(target,brush->logbrush.lbColor,&paint->solid));
     GDI_ReleaseObj(handle);
     return ok;
 }
@@ -540,10 +553,23 @@ static DWORD bitmap_brush_pixel(const paint_target *target,const raster_brush *b
     return target->bitmap && target->dib.bit_count==32 ? bgrx
         : paint_color(target,RGB(bgrx>>16,bgrx>>8,bgrx));
 }
-static void paint_brush_rect(const paint_target *target,const RECT *rect,const raster_brush *brush,BOOL invert)
+static void brush_rop_masks(const paint_target *target,int rop,DWORD pixel,DWORD *and,DWORD *xor)
 {
+    unsigned table=rop-1, diff=table^(table>>1);
+    *and=(~pixel&(0u-(diff&1))) | (pixel&(0u-((diff>>2)&1)));
+    *xor=(~pixel&(0u-(table&1))) | (pixel&(0u-((table>>2)&1)));
+    if (!target->bitmap) {
+        *and&=0x00ffffffu;
+        *xor|=0xff000000u;
+    }
+}
+static void paint_brush_rect(const paint_target *target,const RECT *rect,const raster_brush *brush,int rop)
+{
+    if (brush->hollow || rop==R2_NOP) return;
     if (!brush->width) {
-        paint_target_rect(target,rect,invert ? (target->bitmap ? 0xffffffffu : 0x00ffffffu) : 0,brush->solid);
+        DWORD and,xor;
+        brush_rop_masks(target,rop,brush->solid,&and,&xor);
+        paint_target_rect(target,rect,and,xor);
         return;
     }
 
@@ -554,11 +580,12 @@ static void paint_brush_rect(const paint_target *target,const RECT *rect,const r
         BYTE *dst=(BYTE *)target->dib.bits.ptr+(INT_PTR)y*target->dib.stride;
         int col=start;
         for (int x=rect->left;x<rect->right;x++) {
-            DWORD pixel=bitmap_brush_pixel(target,brush,src,col);
-            if (target->dib.bit_count==8) dst[x]=invert ? dst[x]^pixel : pixel;
+            DWORD pixel=bitmap_brush_pixel(target,brush,src,col),and,xor;
+            brush_rop_masks(target,rop,pixel,&and,&xor);
+            if (target->dib.bit_count==8) dst[x]=(dst[x]&and)^xor;
             else {
                 DWORD *word=&((DWORD *)dst)[x];
-                *word=invert ? (*word & (target->bitmap ? 0xffffffffu : 0x00ffffffu))^pixel : pixel;
+                *word=(*word&and)^xor;
             }
             if (++col==brush->width) col=0;
         }
@@ -590,7 +617,7 @@ BOOL WINAPI PatBlt(HDC hdc,int x,int y,int w,int h,DWORD rop)
             unsigned next=0;
             RECT piece;
             while (ok && next_clip_rect(clip,&next,&bounds,&piece)) {
-                if (use_brush) paint_brush_rect(&target,&piece,&brush,rop==PATINVERT);
+                if (use_brush) paint_brush_rect(&target,&piece,&brush,rop==PATINVERT ? R2_XORPEN : R2_COPYPEN);
                 else paint_target_rect(&target,&piece,and,xor);
             }
             if (brush.handle) GDI_ReleaseObj(brush.handle);
@@ -646,7 +673,7 @@ static BOOL paint_region(DC *dc, HRGN handle, HBRUSH brush_handle, BOOL invert)
             RECT piece;
             if (intersect_rect(&piece,&visible->rects[i],&dc->device_rect)) {
                 if (invert) paint_target_rect(&target,&piece,and,xor);
-                else paint_brush_rect(&target,&piece,&brush,FALSE);
+                else paint_brush_rect(&target,&piece,&brush,R2_COPYPEN);
             }
         }
     }
@@ -770,7 +797,8 @@ BOOL WINAPI DeleteDC(HDC h)
 }
 BOOL WINAPI DeleteObject(HGDIOBJ obj)
 {
-    return obj && obj!=stock_bitmap && obj!=white_brush && obj!=black_pen &&
+    return obj && obj!=stock_bitmap && obj!=white_brush && obj!=black_brush &&
+           obj!=hollow_brush && obj!=black_pen &&
            obj!=white_pen && obj!=null_pen && NtGdiDeleteObjectApp(obj);
 }
 HPEN WINAPI CreatePen(int style,int width,COLORREF color)
@@ -1113,6 +1141,59 @@ BOOL WINAPI PolyPolyline(HDC hdc,const POINT *points,const DWORD *counts,DWORD g
     return stroke_paths(hdc,points,counts,groups,FALSE);
 }
 
+/* Adapt Wine dibdrv_Rectangle for the compact MM_TEXT cosmetic surface.
+ * The right/bottom edge is exclusive; the fill and outline never overlap. */
+BOOL WINAPI Rectangle(HDC hdc,int left,int top,int right,int bottom)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    RECT box={left,top,right,bottom};
+    order_rect(&box);
+    BOOL ok=TRUE;
+    if (clip_rect_empty(&box) || dc->attr->rop_mode==R2_NOP) goto done;
+    ok=FALSE;
+    struct cosmetic_pen *pen=GDI_GetObjPtr(dc->hPen,NTGDI_OBJ_PEN);
+    if (!pen) goto done;
+    paint_target target;
+    if (get_paint_target(dc,&target)) {
+        HRGN handle=dc->hClipRgn;
+        WINEREGION *clip=handle ? GDI_GetObjPtr(handle,NTGDI_OBJ_REGION) : NULL;
+        DWORD outline;
+        raster_brush brush;
+        ok=(!handle || clip) && (pen->invisible || resolve_paint_color(&target,pen->color,&outline)) &&
+            prepare_brush(&target,dc->hBrush,dc->attr->brush_org,&brush);
+        if (ok) {
+            box.right--;
+            box.bottom--;
+            int rop=dc->attr->rop_mode;
+            if (!pen->invisible) {
+                POINT corners[]={
+                    {box.right,box.top},{box.left,box.top},
+                    {box.left,box.bottom},{box.right,box.bottom},
+                };
+                copy_rop mode=copy_rop_masks(rop-1);
+                for (unsigned i=0;i<4;i++)
+                    stroke_cosmetic_line(dc,&target,clip,mode,corners[i],corners[(i+1)%4],outline);
+                box.left++;
+                box.top++;
+            }
+            RECT bounds,piece;
+            if (intersect_rect(&bounds,&box,&dc->device_rect)) {
+                unsigned i=0;
+                while (next_clip_rect(clip,&i,&bounds,&piece))
+                    paint_brush_rect(&target,&piece,&brush,rop);
+            }
+            if (brush.handle) GDI_ReleaseObj(brush.handle);
+        }
+        if (clip) GDI_ReleaseObj(handle);
+        release_paint_target(&target);
+    }
+    GDI_ReleaseObj(dc->hPen);
+done:
+    release_dc_ptr(dc);
+    return ok;
+}
+
 /* The compact MM_TEXT raster path through Wine's
  * NtGdiStretchBlt and DIB driver. The source DC's app clip is not a paint
  * mask. Use a stable copy of the sampled source area for aliased transfers,
@@ -1245,7 +1326,9 @@ BOOL WINAPI StretchBlt(HDC dst,int x,int y,int w,int h,HDC src,int sx,int sy,int
         if (get_paint_target(src_dc,&source)) {
             raster_brush brush;
             if (!use_brush || prepare_brush(&target,dst_dc->hBrush,dst_dc->attr->brush_org,&brush)) {
-                ok=copy_dib(dst_dc,src_dc,&target,&source,x,y,w,h,sx,sy,sw,sh,opcode,use_brush ? &brush : NULL);
+                /* No color realization for a hollow source in compact ROP3. */
+                if (!use_brush || !brush.hollow)
+                    ok=copy_dib(dst_dc,src_dc,&target,&source,x,y,w,h,sx,sy,sw,sh,opcode,use_brush ? &brush : NULL);
                 if (use_brush && brush.handle) GDI_ReleaseObj(brush.handle);
             }
             release_paint_target(&source);
