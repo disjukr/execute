@@ -1,6 +1,6 @@
 /* Opt-in same-browser DXGI renderer only. No default or native forwarding. */
 __declspec(dllimport) BOOL WINAPI ExecuteDxgiAttestDevice(IUnknown *,IDXGIDevice *);
-__declspec(dllimport) HRESULT WINAPI ExecuteDxgiFreezeSurface(IDXGIDevice *,IDXGISurface *,UINT *);
+__declspec(dllimport) HRESULT WINAPI ExecuteDxgiFreezeSurfaceWithAlpha(IDXGIDevice *,IDXGISurface *,BOOL,UINT *);
 __declspec(dllimport) void WINAPI ExecuteDxgiDropSnapshot(UINT);
 
 #define BROWSER_IN_DRAW ((HRESULT)0x88980801)
@@ -13,6 +13,7 @@ struct browser_raster {
     ULONG refs;
     device *dev;
     UINT width,height,snapshot;
+    BOOL opaque;
     IDXGISurface *update;
 };
 static ULONG WINAPI browser_raster_retain(browser_raster *s) { return ++s->refs; }
@@ -97,7 +98,7 @@ static HRESULT WINAPI browser_raster_end(browser_raster *s)
 {
     if (!s->update) return BROWSER_NOT_IN_DRAW;
     UINT token;
-    const HRESULT hr=ExecuteDxgiFreezeSurface(s->dev->renderer,s->update,&token);
+    const HRESULT hr=ExecuteDxgiFreezeSurfaceWithAlpha(s->dev->renderer,s->update,s->opaque,&token);
     if (FAILED(hr)) return hr;
     close_browser_update(s);
     const UINT previous=s->snapshot;
@@ -120,10 +121,12 @@ static HRESULT WINAPI create_browser_surface(device_iface *iface,UINT width,UINT
     *out=NULL;
     if (!width || !height) return E_INVALIDARG;
     if (width>DCOMP_RASTER_MAX_EDGE || height>DCOMP_RASTER_MAX_EDGE || format!=DXGI_FORMAT_B8G8R8A8_UNORM ||
-        alpha!=DXGI_ALPHA_MODE_PREMULTIPLIED) return E_NOTIMPL;
+        (alpha!=DXGI_ALPHA_MODE_PREMULTIPLIED && alpha!=DXGI_ALPHA_MODE_IGNORE &&
+         alpha!=DXGI_ALPHA_MODE_UNSPECIFIED)) return E_NOTIMPL;
     browser_raster *s=allocate(sizeof(*s));
     if (!s) return E_OUTOFMEMORY;
-    *s=(browser_raster){.vt=browser_raster_vt,.refs=1,.dev=iface->owner,.width=width,.height=height};
+    *s=(browser_raster){.vt=browser_raster_vt,.refs=1,.dev=iface->owner,.width=width,.height=height,
+        .opaque=alpha!=DXGI_ALPHA_MODE_PREMULTIPLIED};
     retain(s->dev);
     *out=s;
     return S_OK;

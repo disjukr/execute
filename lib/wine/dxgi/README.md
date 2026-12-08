@@ -456,3 +456,37 @@ and checks the independent launch flags alone and together. The combined
 AMD64 guest reads its actual HWND-owned backbuffer through a separate
 staging texture before Present, and once after the swapchain releases its
 own backbuffer reference. The routine HWND Present remains GPU-only.
+
+### Private opaque browser-backed DComp surfaces
+
+The attested same-device BGRA8 browser DComp surface accepts
+`DXGI_ALPHA_MODE_IGNORE` and `DXGI_ALPHA_MODE_UNSPECIFIED` (which
+[DirectComposition defines as an alias for IGNORE]), alongside the
+existing premultiplied mode. Straight alpha is not supported. The surface
+is still transparent until initialized and committed; only the submitted
+snapshot becomes opaque. The raw GPU texture, including stored alpha,
+is unchanged. The ordinary DXGI HWND Present and default bundled DComp
+are unchanged.
+
+Opt-in v2 freeze (command 7) uses its formerly-zero first scalar field:
+zero is the existing premultiplied path, one requests opaque output.
+No guest payload or pointer is read. This requires the existing
+associated composition-snapshot provider and a WebGPU renderer with
+opaque snapshot support. EndDraw freezes an ordered GPU copy into the
+scratch canvas, whose WebGPU opaque mode ignores alpha when exporting the
+immutable bitmap. No CPU readback is used in the composition path.
+Rendering the frozen pixels still requires a successful Commit.
+
+The native AMD64 test switches between premultiplied, ignored and
+unspecified-alpha surfaces on one real HWND and WebGPU device, including
+uninitialized/unsupported independent cases, resource retirement and
+device loss. A separate WebGPU test uses explicit test-only readback to
+verify the original GPU texture does not change. This does not implement
+public WARP/D3D11 creation or assert WinUI compatibility.
+
+[DirectComposition defines as an alias for IGNORE]: https://learn.microsoft.com/en-us/windows/win32/api/dcomp/nf-dcomp-idcompositiondevice2-createsurface
+
+```sh
+EXECUTE_WEBGPU_SOFTWARE=1 ZIG=/path/to/zig CHROME=/path/to/chromium \
+  node lib/tests/fixtures/dcomp-browser-texture/check.mjs path/to/matching-runtime-build --opaque-alpha
+```

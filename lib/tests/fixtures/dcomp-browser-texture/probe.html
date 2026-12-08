@@ -317,16 +317,17 @@ try {
     const exit=await runProcessGroup(module,files,exe,chunk=>{window.state.log+=new TextDecoder().decode(chunk);},{
       ...baseOptions,commandLine:mode==="feature" ? "!" : mode==="pitch" ? "~" : mode==="resource" ? "%" : mode==="dxgi-only" ? "&" : mode==="invalid-clear" ? ":" : mode==="wire-scope" ? "^" : mode==="draw-invalid" ? ">" : mode==="copy-region" ? "@" :
         mode==="readback" ? "(" : mode==="readback-loss" ? ")" : mode==="readback-disabled" ? "{" :
-        mode==="swapchain-disabled" ? "]" : mode==="swapchain-both" ? ";" : mode==="swapchain" || mode==="swapchain-loss" ? "[" : "+",
+        mode==="opaque-alpha-disabled" ? "=" : mode==="swapchain-disabled" ? "]" : mode==="swapchain-both" ? ";" : mode==="swapchain" || mode==="swapchain-loss" ? "[" : "+",
       testD3D11ReadbackFixture:readback,testDxgiHwndFixture:dxgiHwnd,testGraphicsTransfer:request=>{
         window.state.commands.push(request.command);
+        if (mode==="opaque-alpha" && request.command===7) (window.state.freezeModes??=[]).push(request.width);
         if (request.command===16 && request.bytes?.byteLength===28) {
           const words=new DataView(request.bytes.buffer,request.bytes.byteOffset,28);
           window.state.drawRanges.push([16,20,24].map(index=>words.getUint32(index,true)));
         }
         return transfer(request);
       },
-      testGraphicsSnapshots:registry,
+      testGraphicsSnapshots:mode==="opaque-alpha-disabled" ? undefined : registry,
     });
     window.state.exit=exit;
   } finally {

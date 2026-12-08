@@ -21,7 +21,7 @@ __declspec(dllimport) LONG NTAPI NtFreeVirtualMemory(HANDLE,void **,SIZE_T *,ULO
 #ifdef EXECUTE_TEST_D3D11_BINDINGS
 __declspec(dllimport) HRESULT ExecuteDxgiValidateBoundShadersFixture(ID3D11DeviceContext *);
 #endif
-#ifdef EXECUTE_TEST_D3D11_RTV
+#if defined(EXECUTE_TEST_D3D11_RTV) || defined(EXECUTE_TEST_DCOMP_ALPHA)
 unsigned GuiRequest(HWND,unsigned,unsigned,const void *);
 #endif
 #ifdef EXECUTE_TEST_D3D11_COM
@@ -676,6 +676,9 @@ static void stage(UINT bgra,bool triangle=false,UINT count=6,UINT first=1)
 #else
     BYTE rows[17];
     tiled_rows(rows,bgra);
+#ifdef EXECUTE_TEST_DCOMP_ALPHA
+    require(surface->EndDraw()==DXGI_ERROR_INVALID_CALL,453);
+#endif
     context->UpdateSubresource(texture,0,nullptr,rows,9,0);
     require(surface->EndDraw()==S_OK && surface->EndDraw()==(HRESULT)0x88980802,85);
     tiled_rows(rows,0xffffff00);
@@ -824,6 +827,19 @@ static void stage_copy()
 }
 #endif
 
+#ifdef EXECUTE_TEST_DCOMP_ALPHA
+static void stage_alpha(DXGI_ALPHA_MODE mode,UINT bgra)
+{
+    IDCompositionSurface *next=nullptr;
+    require(scene->CreateSurface(2,2,DXGI_FORMAT_B8G8R8A8_UNORM,mode,&next)==S_OK &&
+        next && next->EndDraw()==(HRESULT)0x88980802,450);
+    require(visual->SetContent(next)==S_OK,451);
+    surface->Release();
+    surface=next;
+    stage(bgra);
+}
+#endif
+
 static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
     if(msg==WM_PAINT)
@@ -890,7 +906,14 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
             return 0;
         }
 #endif
+#ifdef EXECUTE_TEST_DCOMP_ALPHA
+        case 'A': stage(0x80800000); _cputs("red staged\n"); return 0;
+        case 'H': stage_alpha(DXGI_ALPHA_MODE_IGNORE,0x00ff0000); _cputs("ignore staged\n"); return 0;
+        case 'J': stage_alpha(DXGI_ALPHA_MODE_UNSPECIFIED,0x8000c800); _cputs("unspecified staged\n"); return 0;
+        case 'W': stage_alpha(DXGI_ALPHA_MODE_PREMULTIPLIED,0x80800000); _cputs("premultiplied staged\n"); return 0;
+#else
         case 'A': stage(0xffff0000); _cputs("red staged\n"); return 0;
+#endif
         case 'B': require(scene->Commit()==S_OK,86); _cputs("red commit\n"); return 0;
         case 'C': stage(0xff00ff00); _cputs("green staged\n"); return 0;
         case 'D': require(surface->Release()==1,87); surface=nullptr;
@@ -907,7 +930,12 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
                   _cputs("owning device removed\n"); return 0;
 #endif
         case 'L': require(scene->Commit()==E_FAIL,89); _cputs("lost commit refused\n"); return 0;
-        case 'X': require(visual->SetContent(nullptr)==S_OK,90); _cputs("released\n"); return 0;
+        case 'X':
+#ifdef EXECUTE_TEST_DCOMP_ALPHA
+                  require(surface->Release()==1,456);
+                  surface=nullptr;
+#endif
+                  require(visual->SetContent(nullptr)==S_OK,90); _cputs("released\n"); return 0;
         case 'F': require(scene->Commit()==S_OK,91); _cputs("cleared\n"); return 0;
         case 'Q': PostQuitMessage(42); return 0;
     }
@@ -1214,6 +1242,16 @@ extern "C" void start(void)
 {
     const WCHAR mode=GetCommandLineW()[0];
     const bool plain=mode==L'#';
+#ifdef EXECUTE_TEST_DCOMP_ALPHA
+    const UINT with_opaque[8]={7,1,1};
+    const UINT bad_mode[8]={7,1,2};
+    if (plain || mode==L'=')
+    {
+        require(GuiRequest(nullptr,0xffff0101,2,with_opaque)==0xc00000bb,454);
+        if (!plain) ExitProcess(42);
+    }
+    else require(GuiRequest(nullptr,0xffff0101,2,bad_mode)==0xc000000d,455);
+#endif
 #ifdef EXECUTE_TEST_D3D11_RTV
     if (plain) {
         test_wire_scope(true);
@@ -1344,6 +1382,11 @@ extern "C" void start(void)
     IDCompositionDesktopDevice *foreign;
     require(DCompositionCreateDevice3(device,__uuidof(IDCompositionDesktopDevice),(void **)&foreign)==S_OK,66);
     require(scene->CreateSurface(2,2,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_ALPHA_MODE_PREMULTIPLIED,&surface)==S_OK,67);
+#ifdef EXECUTE_TEST_DCOMP_ALPHA
+    IDCompositionSurface *straight=(IDCompositionSurface *)1;
+    require(scene->CreateSurface(2,2,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_ALPHA_MODE_STRAIGHT,&straight)
+        ==E_NOTIMPL && !straight,452);
+#endif
     IDCompositionVisual2 *other;
     require(foreign->CreateVisual(&other)==S_OK && other->SetContent(surface)==E_INVALIDARG,68);
     other->Release();

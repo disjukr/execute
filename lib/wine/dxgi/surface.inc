@@ -453,10 +453,11 @@ static struct browser_surface *retain_issued_surface(IDXGIDevice *device,IDXGISu
     wined3d_mutex_unlock();
     return found;
 }
-HRESULT WINAPI ExecuteDxgiFreezeSurface(IDXGIDevice *device,IDXGISurface *iface,UINT *snapshot)
+HRESULT WINAPI ExecuteDxgiFreezeSurfaceWithAlpha(IDXGIDevice *device,IDXGISurface *iface,BOOL opaque,UINT *snapshot)
 {
     if (!snapshot) return E_POINTER;
     *snapshot=0;
+    if (opaque!=FALSE && opaque!=TRUE) return E_INVALIDARG;
     struct browser_surface *found=retain_issued_surface(device,iface);
     if (!found) return E_INVALIDARG;
     HRESULT hr=DXGI_ERROR_INVALID_CALL;
@@ -464,7 +465,7 @@ HRESULT WINAPI ExecuteDxgiFreezeSurface(IDXGIDevice *device,IDXGISurface *iface,
     {
         if (found->uploaded)
         {
-            UINT result=gfx_call((struct gfx_request){.command=GFX_FREEZE,.resource=found->resource});
+            UINT result=gfx_call((struct gfx_request){.command=GFX_FREEZE,.resource=found->resource,.width=(UINT)opaque});
             if (result && result<=0x7fffffff)
             {
                 *snapshot=result;
@@ -476,6 +477,11 @@ HRESULT WINAPI ExecuteDxgiFreezeSurface(IDXGIDevice *device,IDXGISurface *iface,
     }
     IDXGISurface_Release(iface);
     return hr;
+}
+
+HRESULT WINAPI ExecuteDxgiFreezeSurface(IDXGIDevice *device,IDXGISurface *iface,UINT *snapshot)
+{
+    return ExecuteDxgiFreezeSurfaceWithAlpha(device,iface,FALSE,snapshot);
 }
 
 void WINAPI ExecuteDxgiDropSnapshot(UINT snapshot)
