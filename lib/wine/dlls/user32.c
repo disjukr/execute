@@ -347,6 +347,15 @@ LONG_PTR WINAPI SetWindowLongPtrW(HWND hwnd,INT offset,LONG_PTR value)
 {
     return WindowStyleLong(hwnd,offset,value,offset==GWLP_WNDPROC ? WINDOW_LONG_SWAP_PROC_W : WINDOW_LONG_WRITE);
 }
+#ifdef EXECUTE_USER32_UPDOWN_FIXTURE
+LRESULT WINAPI SendMessageW(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam)
+{
+    struct {WPARAM w; LPARAM l; WNDPROC proc;} payload={wparam,lparam,NULL};
+    if (!GuiRequest(hwnd,GUI_UPDOWN_FIXTURE_SEND,msg,(unsigned *)&payload)) return 0;
+    /* No ownership or memory lock is held over an executable guest callback. */
+    return CallWindowProcW(payload.proc,hwnd,msg,wparam,lparam);
+}
+#endif
 #ifdef EXECUTE_USER32_NOTIFY_FIXTURE
 /* Only the no-hook same-owner Unicode path of Wine's SendMessageW is
  * modeled here. Preserve raw notification arguments and return; the caller

@@ -871,6 +871,57 @@ static uint64_t window_procedure_long(uint64_t hwnd,uint64_t candidate,unsigned 
     return status ? 0 : old;
 }
 
+/* Transfer only validated scalar metadata to the owner broker. The guest
+ * WndProc receives the original notification pointer after this lease ends. */
+static unsigned prepare_updown_fixture_send(uint64_t hwnd,uint32_t msg,uint64_t in)
+{
+    struct {uint64_t wp,lp,proc;} args;
+    struct {uint64_t source,id,proc;} packet={0};
+    unsigned status=0xc000000d, action=UPDOWN_FIXTURE_SEND_SCALAR;
+    const uint64_t scratch=(regs.gpr[4]-sizeof(packet))&~UINT64_C(15);
+    begin_mapping();
+    if (!hwnd || hwnd>UINT32_MAX) { status=0xc0000008; goto done; }
+    if (!guest_can_access(in,sizeof(args),READ|WRITE) ||
+        !guest_can_access(scratch,sizeof(packet),READ|WRITE)) { status=0xc0000005; goto done; }
+    guest_read(&args,in,sizeof(args));
+    if (msg>=0x0465 && msg<=0x0468) {
+        if (args.wp) goto done;
+        if (msg==0x0466 || msg==0x0468) { if (args.lp) goto done; }
+        else if (args.lp!=(uint32_t)args.lp && args.lp!=(uint64_t)(int64_t)(int32_t)args.lp) goto done;
+        packet.source=hwnd;
+    } else if (msg==0x004e) { /* WM_NOTIFY / AMD64 NMUPDOWN */
+        struct {uint64_t child,id; uint32_t code,reserved; int32_t pos,delta;} header;
+        if (!args.lp || !guest_can_access(args.lp,sizeof(header),READ|WRITE)) {
+            status=0xc0000005;
+            goto done;
+        }
+        guest_read(&header,args.lp,sizeof(header));
+        if (header.code!=(uint32_t)-722 || args.wp!=header.id) goto done; /* UDN_DELTAPOS */
+        action=UPDOWN_FIXTURE_SEND_NOTIFY;
+        packet.source=header.child;
+        packet.id=header.id;
+    } else if (msg==0x0114) { /* WM_HSCROLL, SB_THUMBPOSITION only */
+        if (args.wp>UINT32_MAX || (args.wp&0xffff)!=4) goto done;
+        action=UPDOWN_FIXTURE_SEND_HSCROLL;
+        packet.source=args.lp;
+    } else { status=0xc00000bb; goto done; }
+    if (!packet.source || packet.source>UINT32_MAX) { status=0xc0000008; goto done; }
+    guest_write(scratch,&packet,sizeof(packet));
+    status=gui_request(hwnd,GUI_UPDOWN_FIXTURE_SEND,action,scratch);
+    if (status) goto done;
+    guest_read(&packet,scratch,sizeof(packet));
+    if (!packet.proc || packet.proc>=VA_LIMIT || !guest_can_access(packet.proc,1,EXEC)) {
+        status=0xc0000005;
+        goto done;
+    }
+    guest_write(in+offsetof(typeof(args),proc),&packet.proc,sizeof(packet.proc));
+done:
+    end_mapping();
+    if (status==0xc0000008) set_last_error(1400);
+    else if (status) wine_set_error_status(status);
+    return !status;
+}
+
 /* The compact PE and Wine Win32u entry points share the same USER state.
  * All callbacks execute in the owning emulated thread, not the host worker. */
 static uint64_t window_style_long(uint32_t hwnd,int32_t index,uint32_t value,int write) {
@@ -2179,7 +2230,9 @@ static int step(int single_slice) {
     case SURFACE_OPEN32:
     case SURFACE_OPEN: regs.gpr[0]=surface_open(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40), (slot-2)/2 == SURFACE_OPEN32 ? 4 : 8,stack_argument(48),stack_argument(56),stack_argument(64),stack_argument(72),stack_argument(80)); break;
     case GUI_REQUEST:
-        regs.gpr[0]=(uint32_t)regs.gpr[2]==GUI_WINDOW_PROCEDURE ? 0 :
+        if ((uint32_t)regs.gpr[2]==GUI_UPDOWN_FIXTURE_SEND)
+            regs.gpr[0]=prepare_updown_fixture_send(regs.gpr[1],regs.gpr[8],regs.gpr[9]);
+        else regs.gpr[0]=(uint32_t)regs.gpr[2]==GUI_WINDOW_PROCEDURE ? 0 :
             gui_request(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
         break;
     case WINDOW_STYLE_LONG: {

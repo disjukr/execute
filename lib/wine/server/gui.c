@@ -393,6 +393,43 @@ EXPORT("openVisibleChildFixture") unsigned open_visible_child_fixture(unsigned t
     return w->handle;
 }
 
+static struct window *updown_fixture_child(unsigned hwnd,atom_t atom,struct thread *owner)
+{
+    struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    bool ansi=true;
+    if (!w || w->handle!=hwnd || !atom || w->atom!=atom || !owner || w->thread!=owner ||
+        w->desktop!=display_desktop || w->in_destroy || !w->parent || w->parent==display_desktop->top_window ||
+        w->parent->thread!=owner || w->parent->in_destroy || w->shared->ansi ||
+        (w->shared->info.style.ws&(WS_CHILD|0x40))!=(WS_CHILD|0x40))
+        return NULL;
+    const client_ptr_t registered=get_class_wndproc(w->class,&ansi);
+    return registered && !ansi && w->shared->info.wndproc==registered ? w : NULL;
+}
+
+EXPORT("upDownFixtureSend") unsigned updown_fixture_send(unsigned tid,unsigned to,unsigned from,unsigned action,
+                                                          uint64_t id,atom_t atom)
+{
+    current=get_ptid_entry(tid);
+    result[0]=result[1]=0;
+    const struct window *child=updown_fixture_child(from,atom,current);
+    if (!child) return STATUS_INVALID_HANDLE;
+    const struct window *target;
+    if (action==UPDOWN_FIXTURE_SEND_SCALAR) {
+        if (to!=from || id) return STATUS_INVALID_PARAMETER;
+        target=child;
+    } else if (action==UPDOWN_FIXTURE_SEND_NOTIFY || action==UPDOWN_FIXTURE_SEND_HSCROLL) {
+        if (child->parent->handle!=to || child->parent->shared->ansi ||
+            (action==UPDOWN_FIXTURE_SEND_NOTIFY ? child->shared->info.id!=id : !!id))
+            return STATUS_INVALID_PARAMETER;
+        target=child->parent;
+    } else return STATUS_INVALID_PARAMETER;
+    const client_ptr_t proc=target->shared->info.wndproc;
+    if (!proc) return STATUS_INVALID_HANDLE;
+    result[0]=(unsigned)proc;
+    result[1]=(unsigned)(proc>>32);
+    return STATUS_SUCCESS;
+}
+
 EXPORT("postWindowMessage") int display_post(unsigned tid,unsigned hwnd,unsigned msg,unsigned wp,unsigned lp)
 {
     current=get_ptid_entry(tid);
