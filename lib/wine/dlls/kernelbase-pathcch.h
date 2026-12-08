@@ -1,6 +1,6 @@
 /* Lexical PathCch subset from the pinned Wine kernelbase/path.c.
- * Extension mutation, append/remove and Win32 filesystem-path APIs are
- * separate families; don't forward those to the browser or host here. */
+ * Extension mutation, append and Win32 filesystem-path APIs are separate
+ * families; don't forward those to the browser or host here. */
 #undef WINPATHCCHAPI
 #define WINPATHCCHAPI
 #define PATHCCH_NO_DEPRECATE
@@ -82,7 +82,9 @@ BOOL WINAPI wine_is_unc_ex(const WCHAR *,const WCHAR **);
 #define lstrcpyW path_copy
 #define lstrcatW path_cat
 #define memmove path_move
+#define StrRChrW path_find_last_char
 #include "wine-pathcch.inc"
+#undef StrRChrW
 #undef memmove
 #undef lstrcatW
 #undef lstrcpyW

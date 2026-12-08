@@ -30,6 +30,7 @@ PathCchCanonicalizeEx
 PathCchCombine
 PathCchCombineEx
 PathCchIsRoot
+PathCchRemoveFileSpec
 PathCchSkipRoot
 PathCchStripPrefix
 PathCchStripToRoot

@@ -5,6 +5,9 @@
 #define INSUFFICIENT_BUFFER HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER)
 #define NAME_TOO_LONG HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE)
 
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+#include "wine-removefilespec-tests.inc"
+
 static BOOL eq(const WCHAR *a,const WCHAR *b)
 {
     if (!a || !b) return a==b;
@@ -80,6 +83,24 @@ void start(void)
           owned[0]=='\\' && owned[1]=='\\' && owned[2]=='?' && owned[3]=='\\' &&
           eq(owned+4,long_path) && LocalFree(owned)==NULL,22);
 
+    CHECK(PathCchRemoveFileSpec(NULL,160)==E_INVALIDARG &&
+          PathCchRemoveFileSpec(out,0)==E_INVALIDARG,24);
+    for (unsigned i=0;i<ARRAY_SIZE(removefilespec_tests);++i) {
+        const struct removefilespec_test *test=&removefilespec_tests[i];
+        WCHAR expected[160];
+        unsigned j=0;
+        do { out[j]=(unsigned char)test->path[j]; } while (test->path[j++]);
+        CHECK(PathCchRemoveFileSpec(out,test->size ? test->size : 160)==test->hr,50+i);
+        const char *wanted=test->expected ? test->expected : test->path;
+        j=0;
+        do { expected[j]=(unsigned char)wanted[j]; } while (wanted[j++]);
+        CHECK(eq(out,expected),110+i);
+        if (test->hr==S_OK && test->path[j-1] && test->path[j])
+            CHECK(out[j]==(unsigned char)test->path[j],170+i);
+    }
+    WCHAR unicode_path[]=L"C:\\자료\\노트.txt";
+    CHECK(PathCchRemoveFileSpec(unicode_path,sizeof(unicode_path)/sizeof(*unicode_path))==S_OK &&
+          eq(unicode_path,L"C:\\자료"),25);
     CHECK(GetLastError()==last_error,23);
     ExitProcess(42);
 }
