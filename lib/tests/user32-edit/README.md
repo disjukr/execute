@@ -19,7 +19,8 @@ parent, and parent reentrant destruction. Trusted browser keys move the
 logical insertion point and delete characters through the Wine queue;
 the test verifies two independent canvas surfaces and changed glyphs.
 It tests WM_SETFONT with an actual WndProc call because the opt-in
-asset intentionally does not add a generic SendMessageW export.
+asset intentionally does not implement generic SendMessageW. The separate
+SHA-gated Edit limit path does not accept WM_SETFONT through that route.
 
 The test-only profile is left-aligned, normal undecorated Unicode
 WS_CHILD with optional WS_VISIBLE, no custom extended styles, and
