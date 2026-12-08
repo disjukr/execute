@@ -1,5 +1,10 @@
 #include <windows.h>
+#define PATHCCH_NO_DEPRECATE
 #include <pathcch.h>
+
+/* These legacy APIs are defined in Wine KernelBase, not PathCch.h. */
+__declspec(dllimport) BOOL WINAPI PathIsUNCW(LPCWSTR);
+__declspec(dllimport) BOOL WINAPI PathIsUNCServerW(LPCWSTR);
 
 #define CHECK(expr, code) do { if (!(expr)) ExitProcess(code); } while (0)
 #define INSUFFICIENT_BUFFER HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER)
@@ -101,6 +106,42 @@ static void test_extensions(void)
           eq(unicode,L"폴더\\메모"),39);
 }
 
+static void test_legacy_unc(void)
+{
+    static const struct {
+        const WCHAR *path;
+        BOOL unc;
+        BOOL server;
+    } cases[]={
+        {NULL,FALSE,FALSE},
+        {L"",FALSE,FALSE},
+        {L"\\",FALSE,FALSE},
+        {L"/",FALSE,FALSE},
+        {L"//server",FALSE,FALSE},
+        {L"C:\\folder",FALSE,FALSE},
+        {L"server",FALSE,FALSE},
+        {L"\\server",FALSE,FALSE},
+        {L"\\\\",TRUE,TRUE},
+        {L"\\\\server",TRUE,TRUE},
+        {L"\\\\서버",TRUE,TRUE},
+        {L"\\\\server/name",TRUE,TRUE},
+        {L"\\\\server\\",TRUE,FALSE},
+        {L"\\\\server\\share",TRUE,FALSE},
+        {L"\\\\server\\share\\file",TRUE,FALSE},
+        {L"\\\\?\\UNC\\server",TRUE,FALSE},
+        {L"\\\\?\\UNC\\server\\share",TRUE,FALSE},
+        {L"\\\\.\\pipe\\name",TRUE,FALSE},
+        {L"\\\\?\\C:\\local",TRUE,FALSE},
+    };
+    for (unsigned i=0;i<ARRAY_SIZE(cases);++i) {
+        CHECK(PathIsUNCW(cases[i].path)==cases[i].unc,400+i);
+        CHECK(PathIsUNCServerW(cases[i].path)==cases[i].server,430+i);
+    }
+    /* The legacy tests are lexical; an extended disk path is not a
+       network path under the separate PathCch helper's stricter grammar. */
+    CHECK(!PathIsUNCEx(L"\\\\?\\C:\\local",NULL),40);
+}
+
 void start(void)
 {
     const DWORD last_error=0xe17e001u;
@@ -189,6 +230,7 @@ void start(void)
           eq(unicode_path,L"C:\\자료"),25);
     test_append_and_remove_backslash();
     test_extensions();
+    test_legacy_unc();
     CHECK(GetLastError()==last_error,23);
     ExitProcess(42);
 }

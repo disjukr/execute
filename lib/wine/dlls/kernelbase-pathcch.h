@@ -53,6 +53,11 @@ static void *path_move(void *destination,const void *source,SIZE_T bytes)
     }
     return destination;
 }
+static const WCHAR *path_find_char(const WCHAR *path,WCHAR value)
+{
+    while (*path && *path!=value) ++path;
+    return *path==value ? path : NULL;
+}
 static SIZE_T path_bounded_length(const WCHAR *path,SIZE_T capacity)
 {
     SIZE_T n=0;
@@ -92,7 +97,9 @@ BOOL WINAPI wine_is_unc_ex(const WCHAR *,const WCHAR **);
 #define memmove path_move
 #define StrRChrW path_find_last_char
 #define wcsnlen path_bounded_length
+#define wcschr path_find_char
 #include "wine-pathcch.inc"
+#undef wcschr
 #undef wcsnlen
 #undef StrRChrW
 #undef memmove
