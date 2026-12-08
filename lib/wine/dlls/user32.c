@@ -512,6 +512,9 @@ static WNDPROC window_procedure(HWND hwnd)
     if (!GuiRequest(hwnd,GUI_GET_WNDPROC,0,address)) return NULL;
     return (WNDPROC)(UINT_PTR)(((UINT64)address[1]<<32) | address[0]);
 }
+#ifdef EXECUTE_USER32_EDIT_FIXTURE
+#include "user32-edit-fixture.h"
+#endif
 static void focus_window(HWND hwnd,WNDPROC proc)
 {
     unsigned reply[4];
@@ -568,6 +571,20 @@ failure:
 static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL unicode)
 {
     BOOL message_only=cs->hwndParent==HWND_MESSAGE;
+#ifdef EXECUTE_USER32_EDIT_FIXTURE
+    if (edit_fixture_name(name)) {
+        if (!unicode || message_only || !cs->hwndParent || !(cs->style&WS_CHILD) ||
+            (cs->style&~(WS_CHILD|WS_VISIBLE)) || cs->dwExStyle) {
+            SetLastError(ERROR_NOT_SUPPORTED);
+            return NULL;
+        }
+        if (!edit_fixture_atom) {
+            edit_fixture_atom=register_window_class(edit_fixture_class_name,edit_fixture_proc,NULL,NULL,FALSE);
+            if (!edit_fixture_atom) return NULL;
+        }
+        return create_visible_child_fixture(cs,MAKEINTATOM(edit_fixture_atom),TRUE);
+    }
+#endif
 #ifdef EXECUTE_USER32_VISIBLE_CHILD_FIXTURE
     if ((cs->style & WS_CHILD) && !message_only)
         return create_visible_child_fixture(cs,name,unicode);
