@@ -22,7 +22,7 @@ static DWORD *selected(HDC dc,HBITMAP *bitmap,int w,int h)
     DIBSECTION out;
     *bitmap=GetCurrentObject(dc,OBJ_BITMAP);
     if (!*bitmap || GetObjectW(*bitmap,sizeof(out),&out)!=sizeof(out) ||
-        out.dsBmih.biWidth!=w || out.dsBmih.biHeight!=-h ||
+        out.dsBmih.biWidth!=w || out.dsBmih.biHeight!=h ||
         out.dsBm.bmWidthBytes!=w*4 || out.dsBmih.biCompression!=BI_RGB ||
         out.dsBm.bmBitsPixel!=32 || out.dshSection) return NULL;
     return out.dsBm.bmBits;

@@ -99,7 +99,10 @@ static BOOL wine_gdi_window_matches(struct wine_gdi_window *w)
         dib.dsBm.bmBits==w->bgr && dib.dsBm.bmWidth==w->width &&
         dib.dsBm.bmHeight==w->height && dib.dsBm.bmWidthBytes==w->width*4 &&
         dib.dsBm.bmPlanes==1 && dib.dsBm.bmBitsPixel==32 &&
-        dib.dsBmih.biHeight==-w->height && dib.dsBmih.biCompression==BI_RGB && !dib.dshSection;
+        /* Pinned Wine DIB_GetObject reports absolute heights, including
+         * dsBmih. Top-down is our original creation contract, established
+         * by matching this exact owned handle and backing address. */
+        dib.dsBmih.biHeight==w->height && dib.dsBmih.biCompression==BI_RGB && !dib.dshSection;
 }
 static BOOL wine_gdi_window_paintable(HDC dc)
 {
