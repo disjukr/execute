@@ -12,6 +12,7 @@ ILRemoveLastID @17
 ILClone @18
 ILFree @155
 SHRestricted @100
+SHSimpleIDListFromPath @162
 DragFinish @2053
 DragQueryFileA @2054
 DragQueryFileW @2055

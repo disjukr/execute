@@ -146,6 +146,24 @@ static PIDLIST_ABSOLUTE shell_item_path_pidl(LPCWSTR path, BOOL folder)
     return (PIDLIST_ABSOLUTE)result;
 }
 
+/* Wine's ordinal #162 uses the Unicode contract on NT and creates an
+ * absolute, simple PIDL without requiring the target to exist. Intermediate
+ * elements and explicitly named directories retain filesystem folder type. */
+PIDLIST_ABSOLUTE WINAPI SHSimpleIDListFromPath(LPCWSTR name)
+{
+    WCHAR path[MAX_PATH];
+    if (!shell_exec_path(name,path,FALSE)) return NULL;
+    if (path[0]>=L'a' && path[0]<=L'z') path[0]-=L'a'-L'A';
+    UINT length=shell_path_length(path);
+    BOOL folder=path[length-1]==L'\\';
+    if (folder && length>3) path[length-1]=0;
+    if (!folder) {
+        BOOL known_directory;
+        if (SUCCEEDED(shell_item_stat(path,&known_directory))) folder=known_directory;
+    }
+    return shell_item_path_pidl(path,folder);
+}
+
 HRESULT WINAPI SHParseDisplayName(LPCWSTR name, IBindCtx *context, PIDLIST_ABSOLUTE *pidl,
                                   SFGAOF requested, SFGAOF *attributes)
 {
