@@ -1,16 +1,20 @@
 # Guest print boundary
 
-This directory handles portable metadata only. It does not register a printer,
-enable a comdlg32 override, produce print output, or expose test helper symbols
-as Win32 APIs. Run the isolated AMD64 guest fixture against a built runtime:
+This directory contains isolated building blocks: portable metadata, an
+[opt-in printer identity provider](printer-profile.md), and an
+[explicit document lifecycle](raster-document.md) that stages actual raster PDF
+output when given a destination writer. None of these blocks registers a
+printer, enables a comdlg32/Winspool override, or exposes test helper symbols as
+Win32 APIs. Run the isolated AMD64 guest fixtures against a built runtime:
 
     ZIG=zig node lib/wine/print/test-metadata.mjs /path/to/runtime
 
 It checks unaligned and truncated DEVMODEW spans, UTF-16 DEVNAMES offsets and
 terminators, untouched output on failure, custom paper size, orientation, and
-both PAGESETUPDLGW units. Driver-private bytes are bounded but not interpreted.
-A backend must supply the paper profile and orientation; the metadata does not
-select a printer or provide defaults.
+both PAGESETUPDLGW units, as well as scoped printer handles, ABI metadata layout,
+and physical printer metrics. Driver-private bytes are bounded but not
+interpreted. A backend supplies the profile; none of these components selects
+a printer or provides defaults.
 
 ## Proposed end-to-end path
 
