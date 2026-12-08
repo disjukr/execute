@@ -39,6 +39,44 @@ Chromium WebGPU. It checks compilation diagnostics and draws/readbacks:
   shader: a production policy must preserve compiled register/lane
   compatibility, type and interpolation, and be exercised on wider cases.
 
+## Dedicated compiler and renderer Workers
+
+Append `--workers` to the same Chromium command to run the separate
+Worker fixture. It takes the above exact Wasm bytes explicitly and refuses
+a digest mismatch before instantiating. Compiler and renderer share a
+private `MessagePort`; the page may request DXBC translation and draw from
+an installed slot, but cannot submit WGSL directly to the renderer. This
+isolates roles inside a trusted test page, not a security boundary against
+same-origin JavaScript. No production bootstrap or guest gate owns it.
+
+The compiler allows one operation through the renderer acknowledgement,
+caps each input stage at 1 MiB and the Wasm result at 2 MiB, and translates
+using the compiled register locations for the specific tested cases. Both
+workers verify the predetermined binding plan. The renderer also bounds
+itself to two immutable slots and one operation in flight, checks device
+limits before pipeline creation, and uses explicit bind-group visibility
+and buffer sizes (not WebGPU auto-layout). Tests reject a corrupted
+compiler, uninitialized/overlapping requests, invalid shader size or stage,
+wrong binding plan, direct shader injection, a duplicate slot, and drawing
+with invalid parameters or on a disposed renderer.
+
+All three draws take place on the renderer's WebGPU device: depth-pass red,
+depth-reject clear, and green/red Wine MRT. The existing WebGPU backend
+snapshots each render attachment on that **same GPUDevice**. The test
+counts four GPU texture copies and four transferable image bitmaps,
+rejecting readback/mappable buffers inside the renderer. Only the test page
+reads copied bitmaps to check every pixel. This does not prove physical
+zero-copy, hardware throughput, WinUI, or native Windows parity.
+
+The next step toward genuine public D3D11 device creation is Wine-derived
+device/context/resource identity with an independently verified profile.
+That needs compatibility tests beyond this pipeline: required formats and
+usages, resource/draw/depth/blend and shader/stage interoperability,
+per-stage resource mapping, synchronization, and loss/HRESULT behavior.
+DComp must return a same-device public `ID3D11Texture2D` for the WinUI
+update path. This fixture alone cannot advertise even a lower D3D feature
+level.
+
 The observed stripped release Wasm was 1,046,357 bytes (324,077 bytes
 gzip -9, SHA-256
 `a08aa89e74f12b49583e10b49c6a8f93ca4d0ae7802ffb481e6c2e7cc82102bf`).

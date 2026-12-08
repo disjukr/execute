@@ -1,0 +1,137 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Isolated Iridia compiler and WebGPU renderer Workers</title>
+<script type="module">
+import {maxShaderBytes, size} from "./worker-contract.js";
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const assert = (truth, message) => { if (!truth) throw Error(message); };
+let nextId = 0;
+
+async function bytes(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw Error("Missing " + url);
+  return response.arrayBuffer();
+}
+
+function workerClient(script) {
+  const worker = new Worker(script, {type: "module"});
+  const waiting = new Map();
+  worker.onmessage = ({data}) => {
+    const done = waiting.get(data?.id);
+    if (done) {
+      waiting.delete(data.id);
+      done(data);
+    } else {
+      for (const bitmap of data?.bitmaps ?? []) bitmap.close();
+    }
+  };
+  const receive = id => new Promise(resolve => waiting.set(id, resolve));
+  return {
+    request(message, transfer = [], id = ++nextId) {
+      const result = receive(id);
+      worker.postMessage({id, ...message}, transfer);
+      return result;
+    },
+    stop() {
+      worker.terminate();
+      waiting.clear();
+    },
+  };
+}
+
+function readPixels(bitmaps) {
+  // Only the top-level test reads pixels for assertions. The render Worker
+  // forbids readback/mappable buffers before the first shader runs.
+  const canvas = new OffscreenCanvas(size, size);
+  const context = canvas.getContext("2d", {willReadFrequently: true});
+  try {
+    return bitmaps.map(bitmap => {
+      context.drawImage(bitmap, 0, 0);
+      const data = context.getImageData(0, 0, size, size).data;
+      const first = Array.from(data.slice(0, 4));
+      assert(data.every((byte, index) => byte === first[index % 4]), "Nonuniform fixture attachment");
+      return first;
+    });
+  } finally {
+    for (const bitmap of bitmaps) bitmap.close();
+  }
+}
+
+const error = (reply, pattern) => {
+  assert(pattern.test(reply.error), "Unexpected rejection: " + JSON.stringify(reply));
+  return reply.error;
+};
+
+window.run = (async () => {
+  const [wasm, depthVs, depthPs, mrtVs, mrtPs] = await Promise.all([
+    bytes("/compiler.wasm"),
+    ...["depth-vs", "uniform-ps", "mrt-vs", "mrt-ps"].map(name => bytes("/" + name + ".dxbc")),
+  ]);
+  const compiler = workerClient("./compiler-worker.js");
+  const renderer = workerClient("./renderer-worker.js");
+  const channel = new MessageChannel();
+  const negativeChannel = new MessageChannel();
+  const compile = (vs, ps, plan, id) => {
+    vs = vs.slice(0);
+    ps = ps.slice(0);
+    return compiler.request({op: "compile", plan, vs, ps}, [vs, ps], id);
+  };
+
+  try {
+    const bad = wasm.slice(0);
+    new Uint8Array(bad)[bad.byteLength - 1] ^= 1;
+    const wrongDigest = error(await compiler.request({op: "initialize", wasm: bad, port: negativeChannel.port1},
+      [bad, negativeChannel.port1]), /SHA-256 mismatch/);
+    const notReady = error(await compile(depthVs, depthPs, "depth"), /not initialized/);
+
+    const {adapter, error: unavailable} = await renderer.request({op: "initialize", port: channel.port1},
+      [channel.port1]);
+    assert(adapter, unavailable ?? "Renderer did not expose adapter");
+    const prepare = compiler.request({op: "initialize", wasm, port: channel.port2}, [wasm, channel.port2]);
+    const queue = compile(depthVs, depthPs, "depth");
+    assert((await prepare).ok, "Pinned compiler was not initialized");
+    const queueFull = error(await queue, /queue is full/);
+
+    const tooLarge = error(await compile(new ArrayBuffer(maxShaderBytes + 1), depthPs, "depth"), /size/);
+    const malformed = error(await compile(depthVs.slice(0, 32), depthPs, "depth"), /vertex DXBC/);
+    const wrongStage = error(await compile(depthPs, depthVs, "depth"), /wrong stage/);
+    const wrongPlan = error(await compile(depthVs, depthPs, "mrt"), /binding plan/);
+    const direct = error(await renderer.request({op: "install", compiler: "fake", plan: "depth",
+      translation: {vertex: "test-only forgery"}}), /Unsupported renderer request/);
+    const preInstall = error(await renderer.request({op: "draw", plan: "depth", z: 0.25}), /not installed/);
+
+    const depthBuild = compile(depthVs, depthPs, "depth");
+    const buildBusy = compile(mrtVs, mrtPs, "mrt");
+    assert((await depthBuild).ready === "depth", "Depth pipeline not installed");
+    const compileBusy = error(await buildBusy, /queue is full/);
+    assert((await compile(mrtVs, mrtPs, "mrt")).ready === "mrt", "MRT pipeline not installed");
+    const duplicate = error(await compile(mrtVs, mrtPs, "mrt"), /slot already allocated/);
+    const invalid = error(await renderer.request({op: "draw", plan: "depth", z: -1}), /draw parameters/);
+
+    async function draw(plan, z) {
+      const result = await renderer.request({op: "draw", plan, z});
+      assert(result.bitmaps, result.error ?? "Renderer did not snapshot attachments");
+      return {pixels: readPixels(result.bitmaps), counts: result.counts};
+    }
+
+    const near = await draw("depth", 0.25);
+    const far = await draw("depth", 0.75);
+    const mrt = await draw("mrt", null);
+    assert(same(near.pixels, [[255, 0, 0, 255]]), "Independent VS/PS b0 did not draw red");
+    assert(same(far.pixels, [[17, 34, 68, 255]]), "Depth comparison did not preserve clear color");
+    assert(same(mrt.pixels, [[0, 255, 0, 255], [255, 0, 0, 255]]), "Wine MRT register order changed");
+    assert(same(mrt.counts, {copies: 4, transfers: 4, readbacks: 0}), "Unexpected GPU snapshot path");
+    assert((await renderer.request({op: "dispose"})).disposed, "Renderer did not release the device");
+    const afterDispose = error(await renderer.request({op: "draw", plan: "mrt", z: null}), /disposed/);
+
+    return {adapter, near: near.pixels, far: far.pixels, mrt: mrt.pixels, counts: mrt.counts,
+      negatives: {wrongDigest, notReady, queueFull, tooLarge, malformed, wrongStage, wrongPlan,
+        direct, preInstall, compileBusy, duplicate, invalid, afterDispose}};
+  } finally {
+    compiler.stop();
+    renderer.stop();
+    negativeChannel.port2.close();
+  }
+})();
+</script>
