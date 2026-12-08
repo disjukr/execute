@@ -235,6 +235,34 @@ EXPORT("setWindowCaption") unsigned set_window_caption(unsigned tid,user_handle_
     current->req.request_header.request_size=saved_size;
     return get_error();
 }
+/* Keep raw procedures private to the exact owning GUI thread. The
+ * process Worker validated the executable mapping; the server never dereferences
+ * the address. An in-destroy HWND remains usable for its WM_NCDESTROY handler
+ * to restore the original procedure until it actually leaves the USER table. */
+EXPORT("windowProcedure") unsigned window_procedure(unsigned tid,user_handle_t hwnd,unsigned action,
+                                                       uint64_t candidate)
+{
+    current=get_ptid_entry(tid);
+    result[0]=result[1]=0;
+    struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (!current || !w || w->handle!=hwnd || !w->thread || w->desktop!=display_desktop)
+        return STATUS_INVALID_HANDLE;
+    if (w->thread->process!=current->process) return STATUS_ACCESS_DENIED;
+    if (w->thread!=current || w->shared->ansi) return STATUS_NOT_SUPPORTED;
+    if ((action!=WINDOW_PROCEDURE_GET && action!=WINDOW_PROCEDURE_SWAP) ||
+        candidate>=(UINT64_C(1)<<47) || (!!candidate!=(action==WINDOW_PROCEDURE_SWAP)))
+        return STATUS_INVALID_PARAMETER;
+    const uint64_t old=w->shared->info.wndproc;
+    if (!old) return STATUS_INVALID_HANDLE;
+    if (action==WINDOW_PROCEDURE_SWAP) {
+        SHARED_WRITE_BEGIN(w->shared,window_shm_t) {
+            shared->info.wndproc=candidate;
+        } SHARED_WRITE_END;
+    }
+    result[0]=(uint32_t)old;
+    result[1]=(uint32_t)(old>>32);
+    return STATUS_SUCCESS;
+}
 static WCHAR window_property_name[MAX_ATOM_LEN];
 EXPORT("windowPropertyNameBuffer") WCHAR *window_property_name_buffer(void) { return window_property_name; }
 

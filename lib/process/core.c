@@ -840,6 +840,33 @@ WINE_IMPORT("guest_vsnwprintf")
 extern int guest_vsnwprintf(uintptr_t, size_t, uintptr_t, uintptr_t);
 static uint64_t enter_guest_callback(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 
+/* Compact AMD64 Unicode pointer API. The broker owns the HWND and its
+ * selected procedure. Only this checked gate may submit a replacement PC. */
+static uint64_t window_procedure_long(uint64_t hwnd,uint64_t candidate,unsigned op)
+{
+    if (!hwnd || hwnd>UINT32_MAX) {
+        set_last_error(1400); /* ERROR_INVALID_WINDOW_HANDLE */
+        return 0;
+    }
+    if (op==WINDOW_PROCEDURE_GET) candidate=0;
+    const uint64_t scratch=(regs.gpr[4]-8)&~UINT64_C(15);
+    uint64_t old=0;
+    unsigned status=0;
+    begin_mapping();
+    if (!guest_can_access(scratch,sizeof(candidate),READ|WRITE)) status=0xc0000005;
+    else if (op==WINDOW_PROCEDURE_SWAP && (!candidate || candidate>=VA_LIMIT ||
+             !guest_can_access(candidate,1,EXEC))) status=0xc000000d;
+    else {
+        guest_write(scratch,&candidate,sizeof(candidate));
+        status=gui_request(hwnd,GUI_WINDOW_PROCEDURE,op,scratch);
+        if (!status) guest_read(&old,scratch,sizeof(old));
+    }
+    end_mapping();
+    if (status==0xc0000008) set_last_error(1400);
+    else if (status) wine_set_error_status(status);
+    return status ? 0 : old;
+}
+
 /* The compact PE and Wine Win32u entry points share the same USER state.
  * All callbacks execute in the owning emulated thread, not the host worker. */
 static uint64_t window_style_long(uint32_t hwnd,int32_t index,uint32_t value,int write) {
@@ -2147,8 +2174,17 @@ static int step(int single_slice) {
         break;
     case SURFACE_OPEN32:
     case SURFACE_OPEN: regs.gpr[0]=surface_open(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40), (slot-2)/2 == SURFACE_OPEN32 ? 4 : 8,stack_argument(48),stack_argument(56),stack_argument(64),stack_argument(72),stack_argument(80)); break;
-    case GUI_REQUEST: regs.gpr[0]=gui_request(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]); break;
-    case WINDOW_STYLE_LONG: regs.gpr[0]=window_style_long(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]); break;
+    case GUI_REQUEST:
+        regs.gpr[0]=(uint32_t)regs.gpr[2]==GUI_WINDOW_PROCEDURE ? 0 :
+            gui_request(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
+        break;
+    case WINDOW_STYLE_LONG:
+        if ((int32_t)regs.gpr[2]==-4 && ((uint32_t)regs.gpr[9]==WINDOW_LONG_READ_PROC_W ||
+                                       (uint32_t)regs.gpr[9]==WINDOW_LONG_SWAP_PROC_W))
+            regs.gpr[0]=window_procedure_long(regs.gpr[1],regs.gpr[8],
+                (uint32_t)regs.gpr[9]==WINDOW_LONG_READ_PROC_W ? WINDOW_PROCEDURE_GET : WINDOW_PROCEDURE_SWAP);
+        else regs.gpr[0]=window_style_long(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
+        break;
     case WINDOW_QUERY: regs.gpr[0]=window_query(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case QUERY_GUI_THREAD_INFO: regs.gpr[0]=query_gui_thread_info(regs.gpr[1],regs.gpr[2]); break;
     case READ_GUEST_KEYBOARD_STATE: regs.gpr[0]=read_guest_keyboard_state(regs.gpr[1]); break;

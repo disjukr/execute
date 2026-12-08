@@ -244,11 +244,14 @@ int WINAPI GetClipboardFormatNameA(UINT format,LPSTR out,int capacity)
     return bytes;
 }
 
-ULONG_PTR WindowStyleLong(HWND hwnd,INT offset,ULONG_PTR value,BOOL write);
+ULONG_PTR WindowStyleLong(HWND hwnd,INT offset,ULONG_PTR value,UINT action);
 LONG WINAPI GetWindowLongA(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
 LONG WINAPI GetWindowLongW(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
 LONG_PTR WINAPI GetWindowLongPtrA(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
-LONG_PTR WINAPI GetWindowLongPtrW(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
+LONG_PTR WINAPI GetWindowLongPtrW(HWND hwnd,INT offset)
+{
+    return WindowStyleLong(hwnd,offset,0,offset==GWLP_WNDPROC ? WINDOW_LONG_READ_PROC_W : WINDOW_LONG_READ);
+}
 BOOL WINAPI IsChild(HWND parent,HWND child)
 {
     if ((UINT_PTR)parent>UINT32_MAX) return FALSE;
@@ -336,7 +339,10 @@ HWND WINAPI GetDlgItem(HWND parent,INT id)
 LONG WINAPI SetWindowLongA(HWND hwnd,INT offset,LONG value) { return WindowStyleLong(hwnd,offset,value,TRUE); }
 LONG WINAPI SetWindowLongW(HWND hwnd,INT offset,LONG value) { return WindowStyleLong(hwnd,offset,value,TRUE); }
 LONG_PTR WINAPI SetWindowLongPtrA(HWND hwnd,INT offset,LONG_PTR value) { return WindowStyleLong(hwnd,offset,value,TRUE); }
-LONG_PTR WINAPI SetWindowLongPtrW(HWND hwnd,INT offset,LONG_PTR value) { return WindowStyleLong(hwnd,offset,value,TRUE); }
+LONG_PTR WINAPI SetWindowLongPtrW(HWND hwnd,INT offset,LONG_PTR value)
+{
+    return WindowStyleLong(hwnd,offset,value,offset==GWLP_WNDPROC ? WINDOW_LONG_SWAP_PROC_W : WINDOW_LONG_WRITE);
+}
 #endif
 
 int WINAPI GetSystemMetrics(int index)

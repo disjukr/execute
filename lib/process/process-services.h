@@ -108,7 +108,18 @@ enum window_service {
     GUI_IS_CHILD_WINDOW = 83,
     GUI_DWM_CLOAK = 84,
     GUI_SHELL_WATCH = 86,
-    GUI_WINDOW_PROPERTY = 87
+    GUI_WINDOW_PROPERTY = 87,
+    GUI_WINDOW_PROCEDURE = 88
+};
+enum window_procedure_action {
+    WINDOW_PROCEDURE_GET = 0,
+    WINDOW_PROCEDURE_SWAP = 1
+};
+enum window_style_long_action {
+    WINDOW_LONG_READ = 0,
+    WINDOW_LONG_WRITE = 1,
+    WINDOW_LONG_READ_PROC_W = 2,
+    WINDOW_LONG_SWAP_PROC_W = 3
 };
 enum screen_dimension_query {
     SCREEN_DIMENSION_WIDTH = 0,
