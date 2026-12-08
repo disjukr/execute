@@ -83,7 +83,9 @@ enum window_service {
     GUI_SHELL_FOLDER_REGISTRY = 56,
     GUI_SHELL_STAT = 57,
     GUI_SHELL_PACKAGE_FOLDER = 58,
-    GUI_DCOMP_RETAIN_SHARED_TARGET = 59
+    GUI_DCOMP_RETAIN_SHARED_TARGET = 59,
+    GUI_DCOMP_OPEN_SHARE_GRAPH = 60,
+    GUI_DCOMP_GET_SHARE_KEY = 61
 };
 /* QueryWindowRelation accepts the public GW_* range (0..6) plus these
  * guest-private read-only queries. */
@@ -93,6 +95,11 @@ enum window_relation {
     WINDOW_QUERY_ENABLED = 18
 };
 enum {
-    DCOMP_MAX_RECORDS = 16384
+    DCOMP_MAX_RECORDS = 16384,
+    DCOMP_SOURCE_HWND = 0,
+    DCOMP_TARGET_LOWER = 1,
+    DCOMP_TARGET_UPPER = 2,
+    DCOMP_TARGET_SHARE = 3,
+    DCOMP_SOURCE_SHARE = 4
 };
 #endif

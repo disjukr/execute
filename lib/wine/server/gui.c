@@ -224,10 +224,34 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         if (!current || hwnd || arg) return 0;
         clear_error();
         result[1]=result[2]=result[3]=0;
-        struct object *obj=alloc_object(&composition_ops);
-        if (obj) {
-            result[1]=alloc_handle_no_access_check(current->process,obj,1,0);
-            release_object(obj);
+        if (!next_composition_key) {
+            result[0]=STATUS_INTEGER_OVERFLOW;
+            return 1;
+        }
+        struct shared_composition *share=alloc_object(&composition_ops);
+        if (share) {
+            share->key=next_composition_key++;
+            share->owner_pid=current->process->id;
+            result[1]=alloc_handle_no_access_check(current->process,share,1,0);
+            release_object(share);
+        }
+        result[0]=get_error();
+        return 1;
+    }
+    if (op==GUI_DCOMP_OPEN_SHARE_GRAPH || op==GUI_DCOMP_GET_SHARE_KEY) {
+        if (!current || !hwnd || arg) return 0;
+        clear_error();
+        result[1]=result[2]=result[3]=0;
+        struct process *process=current->process;
+        struct shared_composition *share=(struct shared_composition *)
+            get_handle_obj(process,hwnd,1,&composition_ops);
+        if (share) {
+            if (share->owner_pid!=process->id) set_error(STATUS_ACCESS_DENIED);
+            else if (op==GUI_DCOMP_OPEN_SHARE_GRAPH) {
+                result[1]=alloc_handle_no_access_check(process,share,get_handle_access(process,hwnd),0);
+                if (result[1]) result[2]=share->key;
+            } else result[1]=share->key;
+            release_object(share);
         }
         result[0]=get_error();
         return 1;

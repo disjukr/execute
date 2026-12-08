@@ -43,8 +43,13 @@ static struct type_descr composition_type = {
     {composition_name,sizeof(composition_name)}, STANDARD_RIGHTS_REQUIRED|3,
     {STANDARD_RIGHTS_READ|1,STANDARD_RIGHTS_READ|2,STANDARD_RIGHTS_READ,STANDARD_RIGHTS_REQUIRED|3}
 };
+struct shared_composition {
+    struct object obj;
+    unsigned owner_pid, key;
+};
+static unsigned next_composition_key=1;
 static const struct object_ops composition_ops = {
-    .size=sizeof(struct object), .type=&composition_type,
+    .size=sizeof(struct shared_composition), .type=&composition_type,
     .map_access=default_map_access,
 };
 static struct list process_list = LIST_INIT(process_list), thread_list = LIST_INIT(thread_list);

@@ -6,7 +6,12 @@ static HWND target_hwnd, upper_hwnd, lower_hwnd;
 static IDCompositionDesktopDevice *device;
 static IDCompositionVisual2 *root, *upper, *lower;
 static IDCompositionTarget *target;
-static BOOL green;
+static BOOL green, tint_lower;
+static IDCompositionDesktopDevice *producer_device;
+static IDCompositionTarget *producer_target, *consumer_target;
+static IDCompositionVisual2 *producer_root;
+static IDCompositionVisual *consumer_visual;
+static void prepare_shared_scene();
 
 static void require(bool check, unsigned error) { if (!check) ExitProcess(error); }
 extern "C" __declspec(dllimport) int _cputs(const char *);
@@ -17,7 +22,7 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
         PAINTSTRUCT ps;
         HDC dc=BeginPaint(hwnd,&ps);
         COLORREF color=hwnd==upper_hwnd ? (green ? RGB(0,255,0) : RGB(255,0,0))
-                     : hwnd==lower_hwnd ? RGB(255,255,0) : RGB(0,0,255);
+                     : hwnd==lower_hwnd ? (tint_lower ? RGB(0,255,255) : RGB(255,255,0)) : RGB(0,0,255);
         HBRUSH brush=CreateSolidBrush(color);
         FillRect(dc,&ps.rcPaint,brush);
         DeleteObject(brush);
@@ -59,6 +64,41 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             _cputs("released\n");
             return 0;
         }
+        case 'F':
+            prepare_shared_scene();
+            _cputs("share-prepared\n");
+            return 0;
+        case 'G':
+            require(SUCCEEDED(device->Commit()),57);
+            _cputs("share-consumer-committed\n");
+            return 0;
+        case 'H':
+            require(SUCCEEDED(producer_device->Commit()),58);
+            _cputs("share-producer-committed\n");
+            return 0;
+        case 'V':
+            tint_lower=TRUE;
+            InvalidateRect(lower_hwnd,nullptr,FALSE);
+            _cputs("share-source-invalidated\n");
+            return 0;
+        case 'I':
+            require(SUCCEEDED(producer_root->SetOffsetX(12)),59);
+            _cputs("share-producer-staged\n");
+            return 0;
+        case 'J':
+            require(SUCCEEDED(producer_device->Commit()),60);
+            _cputs("share-producer-moved\n");
+            return 0;
+        case 'K':
+            require(producer_target->Release()==0,61);
+            producer_root->Release();
+            producer_device->Release();
+            _cputs("share-producer-released\n");
+            return 0;
+        case 'L':
+            require(consumer_target->Release()==0 && consumer_visual->Release()==0,62);
+            _cputs("share-consumer-released\n");
+            return 0;
         case 'Q':
             lower->Release();
             upper->Release();
@@ -157,6 +197,53 @@ static void check_shared_target()
     _cputs("shared-target COM ownership verified\n");
 }
 
+// Exact ABI exercised on native Windows by Wine Staging patches 0024/0026:
+// IDCompositionDesktopDevicePartner inherits the desktop vtable, with the
+// third additional slot accepting a #1040 handle, a requested IID and out.
+static void prepare_shared_scene()
+{
+    const IID partner_iid={0xd14b6158,0xc3fa,0x4bce,{0x9c,0x1f,0xb6,0x1d,0x86,0x65,0xea,0xb0}};
+    const IID target_iid={0xeacdd04c,0x117e,0x4e17,{0x88,0xf4,0xd1,0xb1,0x2b,0x0e,0x3d,0x89}};
+    const IID visual_iid={0x4d93059d,0x097b,0x4651,{0x9a,0x60,0xf0,0xf2,0x51,0x16,0xe2,0xf3}};
+    const IID visual2_iid={0xe8de1639,0x4331,0x4b26,{0xbc,0x5f,0x6a,0x32,0x1d,0x34,0x7a,0x85}};
+    using open_shared=HRESULT (WINAPI *)(IUnknown *,HANDLE,REFIID,void **);
+    IUnknown *producer_partner=nullptr,*consumer_partner=nullptr;
+    require(SUCCEEDED(DCompositionCreateDevice2(nullptr,__uuidof(IDCompositionDesktopDevice),
+        reinterpret_cast<void **>(&producer_device))) && producer_device!=device,63);
+    require(SUCCEEDED(producer_device->QueryInterface(partner_iid,reinterpret_cast<void **>(&producer_partner))) &&
+        producer_partner==producer_device,64);
+    require(SUCCEEDED(device->QueryInterface(partner_iid,reinterpret_cast<void **>(&consumer_partner))) &&
+        consumer_partner==device,65);
+    const auto produce=reinterpret_cast<open_shared>((*reinterpret_cast<void ***>(producer_partner))[29]);
+    const auto consume=reinterpret_cast<open_shared>((*reinterpret_cast<void ***>(consumer_partner))[29]);
+    HANDLE share=nullptr;
+    require(SUCCEEDED(DCompositionCreateSharedVisualHandle(&share)),66);
+    require(SUCCEEDED(produce(producer_partner,share,target_iid,reinterpret_cast<void **>(&producer_target))),67);
+    void *missing=reinterpret_cast<void *>(1);
+    require(produce(producer_partner,share,visual2_iid,&missing)==E_NOINTERFACE && !missing,68);
+    require(SUCCEEDED(consume(consumer_partner,share,visual_iid,reinterpret_cast<void **>(&consumer_visual))),69);
+    IUnknown *query=nullptr;
+    require(SUCCEEDED(consumer_visual->QueryInterface(visual2_iid,reinterpret_cast<void **>(&query))) &&
+       query==consumer_visual,70);
+    query->Release();
+    require(producer_target->QueryInterface(visual_iid,&missing)==E_NOINTERFACE && !missing,71);
+    PUBLIC_OBJECT_BASIC_INFORMATION basic{};
+    require(NtQueryObject(share,ObjectBasicInformation,&basic,sizeof(basic),nullptr)==0 &&
+        basic.HandleCount==3 && CloseHandle(share),72);
+    require(FAILED(consume(consumer_partner,share,visual_iid,&missing)) && !missing,73);
+    producer_partner->Release();
+    consumer_partner->Release();
+    require(SUCCEEDED(producer_device->CreateVisual(&producer_root)),74);
+    IUnknown *wnd_content=nullptr;
+    require(SUCCEEDED(producer_device->CreateSurfaceFromHwnd(lower_hwnd,&wnd_content)),75);
+    require(SUCCEEDED(producer_root->SetContent(wnd_content)),76);
+    wnd_content->Release();
+    require(SUCCEEDED(producer_root->SetOffsetX(2)) && SUCCEEDED(producer_root->SetOffsetY(1)) &&
+        SUCCEEDED(producer_target->SetRoot(producer_root)),77);
+    require(SUCCEEDED(consumer_visual->SetOffsetX(8)) && SUCCEEDED(consumer_visual->SetOffsetY(5)) &&
+        SUCCEEDED(device->CreateTargetForHwnd(target_hwnd,FALSE,&consumer_target)) &&
+        SUCCEEDED(consumer_target->SetRoot(consumer_visual)),78);
+}
 extern "C" void start(void)
 {
     check_shared_handle();

@@ -7,7 +7,7 @@
 #include "../../process/process-services.h"
 
 unsigned GuiRequest(HWND, unsigned, unsigned, unsigned *);
-struct layer { UINT32 hwnd; float x, y; unsigned target; };
+struct layer { UINT32 handle; float x, y; unsigned kind; };
 _Static_assert(sizeof(struct layer)==16, "Composition record ABI");
 unsigned CompositionCommit(const struct layer *, unsigned);
 
@@ -26,9 +26,10 @@ struct target {
     vtbl vt;
     ULONG refs;
     device *dev;
-    target *next, *window_next;
+    target *next, *binding_next;
     HWND hwnd;
-    unsigned plane;
+    HANDLE retained_share;
+    unsigned share_key, plane;
     visual *root;
 };
 struct visual {
@@ -40,6 +41,7 @@ struct visual {
     target *root_of;
     visual *parent, *children, *next, *prev;
     source *content;
+    HANDLE retained_share;
 };
 struct source {
     vtbl vt;
@@ -48,12 +50,14 @@ struct source {
     HWND hwnd;
 };
 static const void *const device1_vt[], *const device2_vt[], *const desktop_vt[], *const target_vt[], *const visual_vt[], *const source_vt[];
-static target *window_targets; /* Checked across all devices in this process. */
+static target *bound_targets; /* Checked across all devices in this process. */
 
 static const IID unknown_iid = {0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 static const IID device_iid = {0xc37ea93a,0xe7aa,0x450d,{0xb1,0x6f,0x97,0x46,0xcb,4,7,0xf3}};
 static const IID device2_iid = {0x75f6468d,0x1b8e,0x447c,{0x9b,0xc6,0x75,0xfe,0xa8,0xb5,0xb2,0x5}};
 static const IID desktop_iid = {0x5f4633fe,0x1e08,0x4cb8,{0x8c,0x75,0xce,0x24,0x33,0x3f,0x56,2}};
+/* Wine staging b70caa17 patches 0024/0026 (native differential ABI). */
+static const IID partner_iid = {0xd14b6158,0xc3fa,0x4bce,{0x9c,0x1f,0xb6,0x1d,0x86,0x65,0xea,0xb0}};
 static const IID target_iid = {0xeacdd04c,0x117e,0x4e17,{0x88,0xf4,0xd1,0xb1,0x2b,0x0e,0x3d,0x89}};
 static const IID visual_iid = {0x4d93059d,0x097b,0x4651,{0x9a,0x60,0xf0,0xf2,0x51,0x16,0xe2,0xf3}};
 static const IID visual2_iid = {0xe8de1639,0x4331,0x4b26,{0xbc,0x5f,0x6a,0x32,0x1d,0x34,0x7a,0x85}};
@@ -83,7 +87,7 @@ static HRESULT WINAPI device_query(device_iface *iface, REFIID iid, void **out)
     *out=NULL;
     if (same_iid(iid,&unknown_iid) || same_iid(iid,&device_iid)) *out=&d->v1;
     else if (same_iid(iid,&device2_iid)) *out=&d->v2;
-    else if (same_iid(iid,&desktop_iid)) *out=&d->desktop;
+    else if (same_iid(iid,&desktop_iid) || same_iid(iid,&partner_iid)) *out=&d->desktop;
     else return E_NOINTERFACE;
     retain(d);
     return S_OK;
@@ -112,6 +116,7 @@ static ULONG WINAPI visual_release(visual *v)
     if (!refs) {
         visual_clear(v);
         if (v->content) source_release(v->content);
+        if (v->retained_share) CloseHandle(v->retained_share);
         drop(v->dev);
         dispose(v);
     }
@@ -205,6 +210,11 @@ static HRESULT WINAPI target_set_root(target *t, visual *v)
     }
     return S_OK;
 }
+static struct layer target_record(const target *t)
+{
+    return t->retained_share ? (struct layer){(UINT_PTR)t->retained_share,0,0,DCOMP_TARGET_SHARE}
+                             : (struct layer){(UINT_PTR)t->hwnd,0,0,t->plane};
+}
 static ULONG WINAPI target_release(target *t)
 {
     ULONG refs=--t->refs;
@@ -212,14 +222,17 @@ static ULONG WINAPI target_release(target *t)
         target **link=&t->dev->targets;
         while (*link!=t) link=&(*link)->next;
         *link=t->next;
-        link=&window_targets;
-        while (*link!=t) link=&(*link)->window_next;
-        *link=t->window_next;
+        const struct layer clear=target_record(t);
+        /* Hold the binding and handle through the broker round trip. A
+         * competing new producer cannot publish before this clear. */
+        CompositionCommit(&clear,1);
+        link=&bound_targets;
+        while (*link!=t) link=&(*link)->binding_next;
+        *link=t->binding_next;
         target_set_root(t,NULL);
-        struct layer clear={(UINT_PTR)t->hwnd,0,0,t->plane};
+        if (t->retained_share) CloseHandle(t->retained_share);
         drop(t->dev);
         dispose(t);
-        CompositionCommit(&clear,1);
     }
     return refs;
 }
@@ -238,14 +251,15 @@ static HRESULT WINAPI create_target(device_iface *iface, HWND hwnd, BOOL topmost
     *out=NULL;
     if (!hwnd || (UINT_PTR)hwnd>UINT_MAX || !GuiRequest(hwnd,GUI_DCOMP_TARGET,0,NULL))
         return E_INVALIDARG;
-    const unsigned plane=topmost ? 2 : 1;
-    for (target *t=window_targets;t;t=t->window_next)
+    const unsigned plane=topmost ? DCOMP_TARGET_UPPER : DCOMP_TARGET_LOWER;
+    for (target *t=bound_targets;t;t=t->binding_next)
         if (t->hwnd==hwnd && t->plane==plane) return E_ACCESSDENIED;
     target *t=allocate(sizeof(*t));
     if (!t) return E_OUTOFMEMORY;
     device *d=iface->owner;
-    *t=(target){target_vt,1,d,d->targets,window_targets,hwnd,plane,NULL};
-    window_targets=d->targets=t;
+    *t=(target){.vt=target_vt,.refs=1,.dev=d,.next=d->targets,
+                .binding_next=bound_targets,.hwnd=hwnd,.plane=plane};
+    bound_targets=d->targets=t;
     retain(d);
     *out=t;
     return S_OK;
@@ -290,20 +304,24 @@ static HRESULT WINAPI commit(device_iface *iface)
     for (target *t=d->targets;t;t=t->next) {
         if (++count>DCOMP_MAX_RECORDS) return E_OUTOFMEMORY;
         for (visual *v=t->root;v;v=next_visual(v))
-            if (v->content && ++count>DCOMP_MAX_RECORDS) return E_OUTOFMEMORY;
+            if ((v->retained_share && ++count>DCOMP_MAX_RECORDS) ||
+                (v->content && ++count>DCOMP_MAX_RECORDS)) return E_OUTOFMEMORY;
     }
     if (!count) return S_OK;
     struct layer *layers=allocate(sizeof(*layers)*count);
     if (!layers) return E_OUTOFMEMORY;
     for (target *t=d->targets;t;t=t->next) {
-        layers[index++]=(struct layer){(UINT_PTR)t->hwnd,0,0,t->plane};
+        layers[index++]=target_record(t);
         for (visual *v=t->root;v;v=next_visual(v)) {
             v->commit_x=v->x+(v->parent ? v->parent->commit_x : 0);
             v->commit_y=v->y+(v->parent ? v->parent->commit_y : 0);
-            if (v->content) {
+            if (v->retained_share || v->content) {
                 const float x=v->commit_x, y=v->commit_y;
                 if (!finite_float(x) || !finite_float(y)) { dispose(layers); return E_INVALIDARG; }
-                layers[index++]=(struct layer){(UINT_PTR)v->content->hwnd,x,y,0};
+                if (v->retained_share)
+                    layers[index++]=(struct layer){(UINT_PTR)v->retained_share,x,y,DCOMP_SOURCE_SHARE};
+                if (v->content)
+                    layers[index++]=(struct layer){(UINT_PTR)v->content->hwnd,x,y,DCOMP_SOURCE_HWND};
             }
         }
     }
@@ -344,6 +362,48 @@ static HRESULT WINAPI no_group(device_iface *iface, void **objects, UINT count, 
 {
     return no_object(iface,out);
 }
+static HRESULT WINAPI no_shared_resource(device_iface *iface, REFIID iid, void **out)
+{
+    return no_object(iface,out);
+}
+static HRESULT WINAPI no_resource_handle(device_iface *iface, IUnknown *resource, HANDLE *out)
+{
+    return no_object(iface,(void **)out);
+}
+static HRESULT WINAPI from_shared_visual(device_iface *iface, HANDLE handle, REFIID iid, void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    const BOOL produce=same_iid(iid,&target_iid);
+    if (!produce && !same_iid(iid,&visual_iid)) return E_NOINTERFACE;
+    if (!handle || (UINT_PTR)handle>UINT_MAX) return E_INVALIDARG;
+    unsigned reply[4];
+    if (!GuiRequest((HWND)handle,GUI_DCOMP_OPEN_SHARE_GRAPH,0,reply)) return E_NOTIMPL;
+    if (reply[0]) return HRESULT_FROM_NT(reply[0]);
+    HANDLE retained=(HANDLE)(UINT_PTR)reply[1];
+    if (!produce) {
+        visual *v;
+        HRESULT hr=create_visual(iface,&v);
+        if (FAILED(hr)) { CloseHandle(retained); return hr; }
+        v->retained_share=retained;
+        *out=v;
+        return S_OK;
+    }
+    /* One producer per share; any number of consumers can attach it. */
+    for (target *t=bound_targets;t;t=t->binding_next) {
+        if (t->share_key==reply[2]) { CloseHandle(retained); return E_ACCESSDENIED; }
+    }
+    target *t=allocate(sizeof(*t));
+    if (!t) { CloseHandle(retained); return E_OUTOFMEMORY; }
+    device *d=iface->owner;
+    *t=(target){.vt=target_vt,.refs=1,.dev=d,.next=d->targets,
+                .binding_next=bound_targets,.retained_share=retained,.share_key=reply[2]};
+    bound_targets=d->targets=t;
+    retain(d);
+    *out=t;
+    return S_OK;
+}
+
 #define TRANSFORMS no_object,no_object,no_object,no_object,no_object,no_group, \
     no_object,no_object,no_object,no_object,no_group,no_object,no_object,no_object
 #define DEVICE_PREFIX device_query,device_addref,device_release,commit,not_implemented,not_implemented
@@ -353,7 +413,10 @@ static const void *const device1_vt[] = {
     TRANSFORMS,device_valid
 };
 static const void *const device2_vt[] = {DEVICE2_PREFIX};
-static const void *const desktop_vt[] = {DEVICE2_PREFIX,create_target,no_handle_surface,create_source};
+static const void *const desktop_vt[] = {
+    DEVICE2_PREFIX,create_target,no_handle_surface,create_source,
+    no_shared_resource,no_resource_handle,from_shared_visual
+};
 static const void *const target_vt[] = {target_query,target_addref,target_release,target_set_root};
 static const void *const source_vt[] = {source_query,source_addref,source_release};
 static const void *const visual_vt[] = {
@@ -372,7 +435,7 @@ static HRESULT make_device(IUnknown *renderer, REFIID iid, void **out)
     *out=NULL;
     if (renderer) return E_NOTIMPL; /* Requires real DXGI/D2D interop. */
     if (!same_iid(iid,&unknown_iid) && !same_iid(iid,&device_iid) &&
-        !same_iid(iid,&device2_iid) && !same_iid(iid,&desktop_iid)) return E_NOINTERFACE;
+        !same_iid(iid,&device2_iid) && !same_iid(iid,&desktop_iid) && !same_iid(iid,&partner_iid)) return E_NOINTERFACE;
     device *d=allocate(sizeof(*d));
     if (!d) return E_OUTOFMEMORY;
     d->v1=(device_iface){device1_vt,d};
