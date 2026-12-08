@@ -83,7 +83,12 @@ int start(void)
     if(!RegisterClassW(&wc)) return 20;
     const DWORD style=WS_OVERLAPPEDWINDOW|WS_VISIBLE;
     primary=CreateWindowExW(0,wc.lpszClassName,L"Real caption",style,20,24,330,145,NULL,NULL,NULL,NULL);
-    HWND other=CreateWindowExW(0,wc.lpszClassName,L"Other caption",style,410,28,245,130,NULL,NULL,NULL,NULL);
+#ifdef EXECUTE_DWM_FIXTURE_MATRIX
+    HWND other_owner=primary;
+#else
+    HWND other_owner=NULL;
+#endif
+    HWND other=CreateWindowExW(0,wc.lpszClassName,L"Other caption",style,410,28,245,130,other_owner,NULL,NULL,NULL);
     HWND drift=CreateWindowExW(0,wc.lpszClassName,L"Diverged caption",style,410,210,245,130,NULL,NULL,NULL,NULL);
     HWND hidden=CreateWindowExW(0,wc.lpszClassName,L"Hidden caption",style&~WS_VISIBLE,410,28,245,130,NULL,NULL,NULL,NULL);
     if(!primary || !other || !drift || !hidden) return 21;
@@ -113,9 +118,23 @@ int start(void)
     BOOL enabled=TRUE;
     if(DwmSetWindowAttribute(primary,DWMWA_CLOAK,&enabled,sizeof(enabled))!=S_OK ||
        probe(primary,WM_NCHITTEST,regular.c,regular.y)) return 29;
+#ifdef EXECUTE_DWM_FIXTURE_MATRIX
+    /* Cross-check both API slices on the same loaded DLL and owned HWND.
+     * A real formerly-positive caption must disappear under inherited cloak. */
+    DWORD observed=0;
+    if(DwmGetWindowAttribute(other,DWMWA_CLOAKED,&observed,sizeof(observed))!=S_OK ||
+       (observed!=DWM_CLOAKED_APP && observed!=DWM_CLOAKED_INHERITED) ||
+       probe(other,WM_NCHITTEST,second.c,second.y)) return 45;
+    _cputs(observed==DWM_CLOAKED_INHERITED?"matrix-owner-reason-4":"matrix-owner-reason-1");
+#endif
     enabled=FALSE;
     if(DwmSetWindowAttribute(primary,DWMWA_CLOAK,&enabled,sizeof(enabled))!=S_OK ||
        probe(primary,WM_NCHITTEST,regular.c,regular.y)!=HTCLOSE) return 30;
+#ifdef EXECUTE_DWM_FIXTURE_MATRIX
+    if(DwmGetWindowAttribute(other,DWMWA_CLOAKED,&observed,sizeof(observed))!=S_OK ||
+       observed || probe(other,WM_NCHITTEST,second.c,second.y)!=HTCLOSE) return 46;
+    _cputs("matrix-uncloak-restores-owned-caption");
+#endif
     if(!DestroyWindow(other) || !DestroyWindow(drift) || !DestroyWindow(hidden) ||
        probe(other,WM_NCHITTEST,second.c,second.y)) return 31;
     report(&regular,'L');
