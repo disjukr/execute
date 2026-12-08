@@ -141,6 +141,21 @@ static void draw_compatible_bitmap(HDC dst,BOOL dib)
         !DeleteObject(color) || !DeleteObject(color_tile) ||
         SelectObject(dc,stock)!=bitmap || !DeleteObject(bitmap) || !DeleteDC(dc)) ExitProcess(19);
 }
+static void draw_mapped(HDC dst)
+{
+    POINT location={2,2};
+    HBRUSH brush=CreateSolidBrush(RGB(90,135,202)), old=SelectObject(dst,brush);
+    if (!brush || !old || SetMapMode(dst,MM_ANISOTROPIC)!=MM_TEXT ||
+        !SetWindowExtEx(dst,2,2,NULL) || !SetViewportExtEx(dst,4,-4,NULL) ||
+        !SetViewportOrgEx(dst,48,42,NULL) ||
+        !LPtoDP(dst,&location,1) || location.x!=52 || location.y!=38 ||
+        IntersectClipRect(dst,1,1,4,3)!=SIMPLEREGION ||
+        ExcludeClipRect(dst,3,2,4,3)!=COMPLEXREGION ||
+        !PatBlt(dst,1,1,3,2,PATCOPY) || !SetPixelV(dst,2,2,RGB(231,71,61)) ||
+        SetMapMode(dst,MM_TEXT)!=MM_ANISOTROPIC || !SetViewportOrgEx(dst,0,0,NULL) ||
+        SelectClipRgn(dst,NULL)!=SIMPLEREGION ||
+        SelectObject(dst,old)!=brush || !DeleteObject(brush)) ExitProcess(20);
+}
 static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (message == WM_CLOSE) ExitProcess(42);
@@ -154,6 +169,7 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     draw_polylines(dc);
     draw_rectangle(dc);
     draw_compatible_bitmap(dc,FALSE);
+    draw_mapped(dc);
 
     /* Draw the same pattern into a bottom-up selected DIB before presenting it. */
     BITMAPINFO info={.bmiHeader={
@@ -173,6 +189,7 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     draw_polylines(memory);
     draw_rectangle(memory);
     draw_compatible_bitmap(memory,TRUE);
+    draw_mapped(memory);
     if (!BitBlt(dc,80,0,80,64,memory,0,0,SRCCOPY)) ExitProcess(8);
     draw_masked_icon(dc,memory,bits,30);
     draw_masked_icon(dc,memory,bits,110);

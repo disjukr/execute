@@ -627,6 +627,79 @@ static void verify_compatible_bitmaps(void)
             DeleteObject(clone) && DeleteDC(dc),154);
     DisplayFreeDC(window);
 }
+static void verify_mapping(void)
+{
+    HDC dc=CreateCompatibleDC(NULL), other=CreateCompatibleDC(NULL);
+    void *bits=NULL;
+    HBITMAP bmp=create_copy_bitmap(dc,8,-8,32,0,&bits);
+    HGDIOBJ old_bmp=SelectObject(dc,bmp);
+    SIZE prev;
+    POINT org;
+    require(dc && other && bmp && bits && old_bmp && GetMapMode(dc)==MM_TEXT &&
+            !SetMapMode(dc,0) && !SetMapMode(dc,MM_ANISOTROPIC+1) &&
+            !SetWindowExtEx(NULL,1,1,NULL) && !GetViewportOrgEx(dc,NULL) &&
+            SetWindowExtEx(dc,0,0,&prev) && prev.cx==1 && prev.cy==1 &&
+            GetWindowExtEx(dc,&prev) && prev.cx==1 && prev.cy==1,155);
+    require(SetMapMode(dc,MM_ANISOTROPIC)==MM_TEXT &&
+            SetWindowExtEx(dc,4,6,&prev) && prev.cx==1 && prev.cy==1 &&
+            SetViewportExtEx(dc,10,-9,&prev) && prev.cx==1 && prev.cy==1 &&
+            !SetViewportExtEx(dc,0,1,&prev) && prev.cx==10 && prev.cy==-9 &&
+            GetViewportExtEx(dc,&prev) && prev.cx==10 && prev.cy==-9 &&
+            SetWindowOrgEx(dc,3,4,&org) && !org.x && !org.y &&
+            SetViewportOrgEx(dc,12,20,&org) && !org.x && !org.y &&
+            GetWindowOrgEx(dc,&org) && org.x==3 && org.y==4 &&
+            GetViewportOrgEx(dc,&org) && org.x==12 && org.y==20,156);
+    POINT pts[]={{3,4},{5,6},{2,3},{4,5},{-2,18}};
+    require(LPtoDP(dc,pts,5) && pts[0].x==12 && pts[0].y==20 &&
+            pts[1].x==17 && pts[1].y==17 && pts[2].x==10 && pts[2].y==22 &&
+            pts[3].x==15 && pts[3].y==19 && pts[4].x==0 && pts[4].y==-1,157);
+    require(DPtoLP(dc,pts,5) && pts[2].x==2 && pts[2].y==3 &&
+            pts[3].x==4 && pts[3].y==5 &&
+            GetMapMode(other)==MM_TEXT && LPtoDP(other,pts,5) && pts[4].x==-2 && pts[4].y==18 &&
+            !LPtoDP(dc,NULL,1) && !DPtoLP(dc,pts,-1) && LPtoDP(dc,NULL,0),158);
+    POINT overflow[]={{3,4},{2147483647,1}};
+    require(!LPtoDP(dc,overflow,2) && overflow[0].x==3 && overflow[0].y==4 &&
+            overflow[1].x==2147483647 && overflow[1].y==1 &&
+            SetMapMode(dc,MM_ANISOTROPIC)==MM_ANISOTROPIC &&
+            GetViewportExtEx(dc,&prev) && prev.cx==10 && prev.cy==-9 &&
+            SetWindowOrgEx(dc,0,0,NULL) && SetViewportOrgEx(dc,0,0,NULL),159);
+    POINT inch={254,254};
+    require(SetMapMode(dc,MM_LOMETRIC)==MM_ANISOTROPIC && LPtoDP(dc,&inch,1) &&
+            inch.x==96 && inch.y==-96 &&
+            SetMapMode(dc,MM_ISOTROPIC)==MM_LOMETRIC && SetWindowExtEx(dc,4,8,NULL) &&
+            SetViewportExtEx(dc,20,-20,NULL) && GetViewportExtEx(dc,&prev) &&
+            prev.cx==10 && prev.cy==-20,160);
+    POINT iso={4,8};
+    require(LPtoDP(dc,&iso,1) && iso.x==10 && iso.y==-20 &&
+            SetMapMode(dc,MM_TEXT)==MM_ISOTROPIC &&
+            SetMapMode(dc,MM_ANISOTROPIC)==MM_TEXT &&
+            SetWindowExtEx(dc,2,2,NULL) && SetViewportExtEx(dc,4,2,NULL) &&
+            SetViewportOrgEx(dc,1,0,NULL),161);
+    RECT box;
+    HRGN clip=CreateRectRgn(0,0,0,0);
+    require(clip && IntersectClipRect(dc,1,1,3,4)==SIMPLEREGION &&
+            ExcludeClipRect(dc,2,2,3,3)==COMPLEXREGION && GetClipBox(dc,&box)==COMPLEXREGION &&
+            box.left==1 && box.top==1 && box.right==3 && box.bottom==4 &&
+            GetClipRgn(dc,clip)==1 && PtInRegion(clip,3,1) && !PtInRegion(clip,5,2) &&
+            PtVisible(dc,1,1) && !PtVisible(dc,2,2) &&
+            RectVisible(dc,&(RECT){1,1,2,2}),162);
+    COLORREF red=RGB(0x44,0x20,0x19), green=RGB(0x2b,0x55,0x13);
+    HBRUSH fill=CreateSolidBrush(red), old_fill=SelectObject(dc,fill);
+    HPEN pen=CreatePen(PS_SOLID,1,green), old_pen=SelectObject(dc,pen);
+    require(fill && old_fill && pen && old_pen && PatBlt(dc,0,0,3,4,PATCOPY) &&
+            GetPixel(dc,1,2)==red && GetPixel(dc,2,2)==RGB(0,0,0) &&
+            SetPixelV(dc,2,1,green) && GetPixel(dc,2,1)==green &&
+            MoveToEx(dc,1,3,NULL) && LineTo(dc,3,3) &&
+            GetCurrentPositionEx(dc,&org) && org.x==3 && org.y==3,163);
+    DWORD *pixels=bits;
+    require(pixels[1*8+2]==0 && pixels[1*8+3]==0x00442019 &&
+            pixels[1*8+5]==0x002b5513 && pixels[2*8+5]==0 &&
+            pixels[3*8+3]==0x002b5513 && pixels[3*8+6]==0x002b5513 && !pixels[3*8+7] &&
+            !BitBlt(dc,0,0,1,1,dc,0,0,SRCCOPY) && !PaintRgn(dc,clip),164);
+    require(SelectObject(dc,old_fill)==fill && SelectObject(dc,old_pen)==pen &&
+            DeleteObject(fill) && DeleteObject(pen) && DeleteObject(clip) &&
+            SelectObject(dc,old_bmp)==bmp && DeleteObject(bmp) && DeleteDC(dc) && DeleteDC(other),165);
+}
 void start(void)
 {
     RECT box;
@@ -708,6 +781,7 @@ void start(void)
     verify_polylines(32);
     verify_rectangles();
     verify_compatible_bitmaps();
+    verify_mapping();
     require(SelectObject(src,prev)==bitmap && DeleteObject(bitmap) && DeleteDC(src) &&
             SelectObject(dst,original)==brush && DeleteObject(brush) && DeleteObject(copy),18);
     DisplayFreeDC(dst);

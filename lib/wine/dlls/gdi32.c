@@ -188,8 +188,174 @@ HRGN WINAPI CreatePolygonRgn(const POINT *points, INT count, INT mode)
     return CreatePolyPolygonRgn(points, &count, 1, mode);
 }
 
-/* These DCs are MM_TEXT, left-to-right software surfaces. There is no
- * separate driver-side clip cache: each raster operation reads hClipRgn. */
+/* Win32 logical coordinates on the compact 96 dpi software device.
+ * Keep the origins/ratios as integers and follow Wine's floor(x + .5)
+ * conversion without FLOAT precision loss or signed-overflow paths. */
+static BOOL map_axis(int value,int in_org,int out_org,int input,int output,int *mapped)
+{
+    INT64 divisor=input, product=((INT64)value-in_org)*output;
+    if (divisor<0) { divisor=-divisor; product=-product; }
+    INT64 scaled=product/divisor, rem=product%divisor;
+    if (rem>0 && 2*rem>=divisor) scaled++;
+    else if (rem<0 && -2*rem>divisor) scaled--;
+    if (scaled<(INT64)INT_MIN-out_org || scaled>(INT64)INT_MAX-out_org) return FALSE;
+    *mapped=(int)(scaled+out_org);
+    return TRUE;
+}
+static BOOL identity_mapping(const DC *dc)
+{
+    const DC_ATTR *a=dc->attr;
+    return a->wnd_ext.cx==a->vport_ext.cx && a->wnd_ext.cy==a->vport_ext.cy &&
+           a->wnd_org.x==a->vport_org.x && a->wnd_org.y==a->vport_org.y;
+}
+static BOOL map_point(DC *dc,POINT input,POINT *output,BOOL inverse)
+{
+    if (identity_mapping(dc)) { *output=input; return TRUE; }
+    DC_ATTR *a=dc->attr;
+    POINT in_org=inverse ? a->vport_org : a->wnd_org;
+    POINT out_org=inverse ? a->wnd_org : a->vport_org;
+    SIZE in_ext=inverse ? a->vport_ext : a->wnd_ext;
+    SIZE out_ext=inverse ? a->wnd_ext : a->vport_ext;
+    int x,y;
+    if (!map_axis(input.x,in_org.x,out_org.x,in_ext.cx,out_ext.cx,&x) ||
+        !map_axis(input.y,in_org.y,out_org.y,in_ext.cy,out_ext.cy,&y)) return FALSE;
+    *output=(POINT){x,y};
+    return TRUE;
+}
+static BOOL map_rectangle(DC *dc,RECT *rect,BOOL inverse)
+{
+    POINT top, bottom;
+    if (!map_point(dc,(POINT){rect->left,rect->top},&top,inverse) ||
+        !map_point(dc,(POINT){rect->right,rect->bottom},&bottom,inverse)) return FALSE;
+    *rect=(RECT){top.x,top.y,bottom.x,bottom.y};
+    if (!inverse) order_rect(rect);
+    return TRUE;
+}
+static BOOL transform_points(HDC hdc,POINT *points,int count,BOOL inverse)
+{
+    if (count<0 || (count && !points)) return FALSE;
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    BOOL ok=TRUE;
+    POINT ignored;
+    if (!identity_mapping(dc)) {
+        for (int i=0;i<count && ok;i++) ok=map_point(dc,points[i],&ignored,inverse);
+        if (ok)
+            for (int i=0;i<count;i++) map_point(dc,points[i],&points[i],inverse);
+    }
+    release_dc_ptr(dc);
+    return ok;
+}
+BOOL WINAPI LPtoDP(HDC hdc,POINT *points,int count) { return transform_points(hdc,points,count,FALSE); }
+BOOL WINAPI DPtoLP(HDC hdc,POINT *points,int count) { return transform_points(hdc,points,count,TRUE); }
+INT WINAPI GetMapMode(HDC hdc)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return 0;
+    INT mode=dc->attr->map_mode;
+    release_dc_ptr(dc);
+    return mode;
+}
+INT WINAPI SetMapMode(HDC hdc,int mode)
+{
+    if (mode<MM_TEXT || mode>MM_ANISOTROPIC) return 0;
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return 0;
+    INT previous=dc->attr->map_mode, units=0;
+    switch (mode) {
+    case MM_TEXT:
+        dc->attr->wnd_ext=dc->attr->vport_ext=(SIZE){1,1};
+        break;
+    case MM_LOMETRIC: units=254; break;
+    case MM_HIMETRIC: units=2540; break;
+    case MM_LOENGLISH: units=100; break;
+    case MM_HIENGLISH: units=1000; break;
+    case MM_TWIPS: units=1440; break;
+    case MM_ISOTROPIC: if (previous!=mode) units=254; break;
+    case MM_ANISOTROPIC: break; /* Keep the extents set before the mode change, as Wine does. */
+    }
+    if (units) {
+        dc->attr->wnd_ext=(SIZE){units,units};
+        dc->attr->vport_ext=(SIZE){96,-96};
+    }
+    dc->attr->map_mode=mode;
+    release_dc_ptr(dc);
+    return previous;
+}
+static UINT64 abs_axis(int value) { return value<0 ? -(INT64)value : value; }
+static void fix_isotropic(DC_ATTR *attr)
+{
+    if (attr->map_mode!=MM_ISOTROPIC) return;
+    SIZE w=attr->wnd_ext,*v=&attr->vport_ext;
+    UINT64 x=abs_axis(v->cx)*abs_axis(w.cy), y=abs_axis(v->cy)*abs_axis(w.cx);
+    LONG *axis=x>y ? &v->cx : &v->cy;
+    int other=x>y ? v->cy : v->cx;
+    int mult=x>y ? w.cx : w.cy, div=x>y ? w.cy : w.cx;
+    /* The shorter scale governs both axes; retain the requested signs. */
+    INT64 product=(INT64)abs_axis(other)*abs_axis(mult);
+    if (*axis<0) product=-product;
+    INT64 denominator=abs_axis(div), scaled=product/denominator, rem=product%denominator;
+    if (rem>0 && rem*2>=denominator) scaled++;
+    else if (rem<0 && -rem*2>denominator) scaled--;
+    *axis=scaled ? (LONG)scaled : *axis<0 ? -1 : 1;
+}
+static BOOL get_extent(HDC hdc,SIZE *out,BOOL viewport)
+{
+    if (!out) return FALSE;
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    *out=viewport ? dc->attr->vport_ext : dc->attr->wnd_ext;
+    release_dc_ptr(dc);
+    return TRUE;
+}
+static BOOL set_extent(HDC hdc,int x,int y,SIZE *previous,BOOL viewport)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    DC_ATTR *a=dc->attr;
+    SIZE *extent=viewport ? &a->vport_ext : &a->wnd_ext;
+    if (previous) *previous=*extent;
+    BOOL ok=TRUE;
+    if (a->map_mode==MM_ANISOTROPIC || a->map_mode==MM_ISOTROPIC) {
+        ok=x && y;
+        if (ok) {
+            *extent=(SIZE){x,y};
+            fix_isotropic(a);
+        }
+    }
+    release_dc_ptr(dc);
+    return ok;
+}
+BOOL WINAPI GetViewportExtEx(HDC h,SIZE *s) { return get_extent(h,s,TRUE); }
+BOOL WINAPI GetWindowExtEx(HDC h,SIZE *s) { return get_extent(h,s,FALSE); }
+BOOL WINAPI SetViewportExtEx(HDC h,int x,int y,SIZE *s) { return set_extent(h,x,y,s,TRUE); }
+BOOL WINAPI SetWindowExtEx(HDC h,int x,int y,SIZE *s) { return set_extent(h,x,y,s,FALSE); }
+static BOOL get_origin(HDC hdc,POINT *out,BOOL viewport)
+{
+    if (!out) return FALSE;
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    *out=viewport ? dc->attr->vport_org : dc->attr->wnd_org;
+    release_dc_ptr(dc);
+    return TRUE;
+}
+static BOOL set_origin(HDC hdc,int x,int y,POINT *previous,BOOL viewport)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    POINT *origin=viewport ? &dc->attr->vport_org : &dc->attr->wnd_org;
+    if (previous) *previous=*origin;
+    *origin=(POINT){x,y};
+    release_dc_ptr(dc);
+    return TRUE;
+}
+BOOL WINAPI GetViewportOrgEx(HDC h,POINT *p) { return get_origin(h,p,TRUE); }
+BOOL WINAPI GetWindowOrgEx(HDC h,POINT *p) { return get_origin(h,p,FALSE); }
+BOOL WINAPI SetViewportOrgEx(HDC h,int x,int y,POINT *p) { return set_origin(h,x,y,p,TRUE); }
+BOOL WINAPI SetWindowOrgEx(HDC h,int x,int y,POINT *p) { return set_origin(h,x,y,p,FALSE); }
+
+/* Device clipping remains a left-to-right software region. Logical
+ * wrappers pass converted coordinates to the extracted Wine routines. */
 static BOOL clip_rect_empty(const RECT *r)
 {
     return r->left>=r->right || r->top>=r->bottom;
@@ -208,7 +374,15 @@ static HRGN get_dc_region(DC *dc) { return dc->hClipRgn; }
 #define OffsetRect offset_dc_rect
 #define NtGdiGetDeviceCaps GetDeviceCaps
 #define NtGdiExtSelectClipRgn wine_ext_select_clip_rgn
+#define NtGdiIntersectClipRect wine_intersect_clip_rect
+#define NtGdiExcludeClipRect wine_exclude_clip_rect
+#define NtGdiPtVisible wine_pt_visible
+#define NtGdiGetAppClipBox wine_get_app_clip_box
 #include "wine-clipping.inc"
+#undef NtGdiGetAppClipBox
+#undef NtGdiPtVisible
+#undef NtGdiExcludeClipRect
+#undef NtGdiIntersectClipRect
 #undef NtGdiExtSelectClipRgn
 #undef NtGdiGetDeviceCaps
 #undef OffsetRect
@@ -219,6 +393,46 @@ static HRGN get_dc_region(DC *dc) { return dc->hClipRgn; }
 #undef update_dc
 #undef FIXME
 
+static INT change_clip_rect(HDC hdc,RECT rect,BOOL exclude)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return ERROR;
+    BOOL ok=map_rectangle(dc,&rect,FALSE);
+    release_dc_ptr(dc);
+    if (!ok) return ERROR;
+    return exclude ? wine_exclude_clip_rect(hdc,rect.left,rect.top,rect.right,rect.bottom)
+                   : wine_intersect_clip_rect(hdc,rect.left,rect.top,rect.right,rect.bottom);
+}
+INT WINAPI NtGdiExcludeClipRect(HDC hdc,int l,int t,int r,int b)
+{
+    return change_clip_rect(hdc,(RECT){l,t,r,b},TRUE);
+}
+INT WINAPI NtGdiIntersectClipRect(HDC hdc,int l,int t,int r,int b)
+{
+    return change_clip_rect(hdc,(RECT){l,t,r,b},FALSE);
+}
+BOOL WINAPI NtGdiPtVisible(HDC hdc,int x,int y)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    POINT point;
+    BOOL ok=map_point(dc,(POINT){x,y},&point,FALSE);
+    release_dc_ptr(dc);
+    return ok && wine_pt_visible(hdc,point.x,point.y);
+}
+INT WINAPI NtGdiGetAppClipBox(HDC hdc,RECT *rect)
+{
+    if (!rect) return ERROR;
+    RECT device;
+    INT ret=wine_get_app_clip_box(hdc,&device);
+    if (ret==ERROR) return ERROR;
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return ERROR;
+    BOOL ok=map_rectangle(dc,&device,TRUE);
+    release_dc_ptr(dc);
+    if (ok) *rect=device;
+    return ok ? ret : ERROR;
+}
 INT WINAPI NtGdiExtSelectClipRgn(HDC hdc, HRGN region, INT mode)
 {
     if (mode<RGN_AND || mode>RGN_COPY) return ERROR;
@@ -246,8 +460,7 @@ BOOL WINAPI RectVisible(HDC hdc, const RECT *rect)
     DC *dc=get_dc_ptr(hdc);
     if (!dc) return FALSE;
     RECT visible=*rect;
-    order_rect(&visible);
-    BOOL result=intersect_rect(&visible,&visible,&dc->device_rect);
+    BOOL result=map_rectangle(dc,&visible,FALSE) && intersect_rect(&visible,&visible,&dc->device_rect);
     if (result && dc->hClipRgn) result=NtGdiRectInRegion(dc->hClipRgn,&visible);
     release_dc_ptr(dc);
     return result;
@@ -600,6 +813,18 @@ BOOL WINAPI PatBlt(HDC hdc,int x,int y,int w,int h,DWORD rop)
         return FALSE;
     DC *dc=get_dc_ptr(hdc);
     if (!dc) return FALSE;
+    INT64 right=(INT64)x+w, bottom=(INT64)y+h;
+    RECT mapped={max(0,x),max(0,y),min((INT64)dc->device_rect.right,right),
+                 min((INT64)dc->device_rect.bottom,bottom)};
+    if (!identity_mapping(dc)) {
+        if (right>INT_MAX || bottom>INT_MAX) { release_dc_ptr(dc); return FALSE; }
+        RECT input={x,y,(int)right,(int)bottom};
+        if (!map_rectangle(dc,&input,FALSE)) { release_dc_ptr(dc); return FALSE; }
+        if (!intersect_rect(&mapped,&input,&dc->device_rect)) {
+            release_dc_ptr(dc);
+            return TRUE;
+        }
+    }
     paint_target target;
     BOOL ok=FALSE;
     if (get_paint_target(dc,&target)) {
@@ -610,14 +835,12 @@ BOOL WINAPI PatBlt(HDC hdc,int x,int y,int w,int h,DWORD rop)
         raster_brush brush;
         brush.handle=NULL;
         if (!use_brush || prepare_brush(&target,dc->hBrush,dc->attr->brush_org,&brush)) {
-            RECT bounds={max(0,x),max(0,y),min((INT64)dc->device_rect.right,(INT64)x+w),
-                         min((INT64)dc->device_rect.bottom,(INT64)y+h)};
             HRGN handle=dc->hClipRgn;
             WINEREGION *clip=handle ? GDI_GetObjPtr(handle,NTGDI_OBJ_REGION) : NULL;
             ok=!handle || clip;
             unsigned next=0;
             RECT piece;
-            while (ok && next_clip_rect(clip,&next,&bounds,&piece)) {
+            while (ok && next_clip_rect(clip,&next,&mapped,&piece)) {
                 if (use_brush) paint_brush_rect(&target,&piece,&brush,rop==PATINVERT ? R2_XORPEN : R2_COPYPEN);
                 else paint_target_rect(&target,&piece,and,xor);
             }
@@ -635,6 +858,7 @@ BOOL WINAPI PatBlt(HDC hdc,int x,int y,int w,int h,DWORD rop)
  * before rasterizing, so holes remain holes and each pixel is visited once. */
 static BOOL paint_region(DC *dc, HRGN handle, HBRUSH brush_handle, BOOL invert)
 {
+    if (!identity_mapping(dc)) return FALSE;
     paint_target target;
     if (!get_paint_target(dc,&target)) return FALSE;
 
@@ -1033,8 +1257,10 @@ COLORREF WINAPI GetPixel(HDC hdc,int x,int y)
     paint_target target;
     COLORREF result=CLR_INVALID;
     /* Wine dibdrv_GetPixel checks the device bounds, not the app clip. */
-    if (pixel_in_device(dc,x,y) && get_paint_target(dc,&target)) {
-        result=target_pixel_color(&target,read_device_pixel(&target,x,y));
+    POINT point;
+    if (map_point(dc,(POINT){x,y},&point,FALSE) && pixel_in_device(dc,point.x,point.y) &&
+        get_paint_target(dc,&target)) {
+        result=target_pixel_color(&target,read_device_pixel(&target,point.x,point.y));
         release_paint_target(&target);
     }
     release_dc_ptr(dc);
@@ -1067,7 +1293,10 @@ COLORREF WINAPI SetPixel(HDC hdc,int x,int y,COLORREF color)
     if (!dc) return CLR_INVALID;
     COLORREF result=CLR_INVALID;
     paint_target target;
-    if (get_paint_target(dc,&target)) {
+    POINT point;
+    if (map_point(dc,(POINT){x,y},&point,FALSE) && get_paint_target(dc,&target)) {
+        x=point.x;
+        y=point.y;
         DWORD pixel;
         if (resolve_paint_color(&target,color,&pixel)) {
             /* Wine returns the mapped pen color before its ROP2, even if
@@ -1185,14 +1414,23 @@ static BOOL stroke_paths(HDC hdc,const POINT *points,const DWORD *counts,DWORD g
             HRGN handle=dc->hClipRgn;
             WINEREGION *clip=handle ? GDI_GetObjPtr(handle,NTGDI_OBJ_REGION) : NULL;
             ok=(!handle || clip) && resolve_paint_color(&target,pen->color,&pixel);
+            BOOL mapped=!identity_mapping(dc);
+            POINT ignored;
+            if (ok && mapped) {
+                if (from_position) ok=map_point(dc,dc->attr->cur_pos,&ignored,FALSE);
+                for (DWORD i=0;i<total && ok;i++) ok=map_point(dc,points[i],&ignored,FALSE);
+            }
             if (ok) {
                 copy_rop mode=copy_rop_masks(dc->attr->rop_mode-1);
                 const POINT *group=points;
                 for (DWORD i=0;i<groups;i++) {
                     POINT previous=from_position ? dc->attr->cur_pos : group[0];
+                    if (mapped) map_point(dc,previous,&previous,FALSE);
                     for (DWORD j=from_position ? 0 : 1;j<counts[i];j++) {
-                        stroke_cosmetic_line(dc,&target,clip,mode,previous,group[j],pixel);
-                        previous=group[j];
+                        POINT endpoint=group[j];
+                        if (mapped) map_point(dc,endpoint,&endpoint,FALSE);
+                        stroke_cosmetic_line(dc,&target,clip,mode,previous,endpoint,pixel);
+                        previous=endpoint;
                     }
                     group+=counts[i];
                 }
@@ -1234,9 +1472,8 @@ BOOL WINAPI Rectangle(HDC hdc,int left,int top,int right,int bottom)
     DC *dc=get_dc_ptr(hdc);
     if (!dc) return FALSE;
     RECT box={left,top,right,bottom};
-    order_rect(&box);
-    BOOL ok=TRUE;
-    if (clip_rect_empty(&box) || dc->attr->rop_mode==R2_NOP) goto done;
+    BOOL ok=map_rectangle(dc,&box,FALSE);
+    if (!ok || clip_rect_empty(&box) || dc->attr->rop_mode==R2_NOP) goto done;
     ok=FALSE;
     struct cosmetic_pen *pen=GDI_GetObjPtr(dc->hPen,NTGDI_OBJ_PEN);
     if (!pen) goto done;
@@ -1408,7 +1645,8 @@ BOOL WINAPI StretchBlt(HDC dst,int x,int y,int w,int h,HDC src,int sx,int sy,int
     DC *src_dc=get_dc_ptr(src);
     BOOL ok=FALSE;
     paint_target target,source;
-    if (src_dc && get_paint_target(dst_dc,&target)) {
+    if (src_dc && identity_mapping(src_dc) && identity_mapping(dst_dc) &&
+        get_paint_target(dst_dc,&target)) {
         if (get_paint_target(src_dc,&source)) {
             raster_brush brush;
             if (!use_brush || prepare_brush(&target,dst_dc->hBrush,dst_dc->attr->brush_org,&brush)) {
