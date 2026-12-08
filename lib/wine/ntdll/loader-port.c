@@ -94,13 +94,22 @@ static FARPROC guest_system_export(const struct import_context *context, DWORD o
 }
 
 static const char *failed_library, *failed_symbol;
+static const WCHAR *failed_importer, *failed_target;
 const char *missing_dll(void) { return failed_library; }
 const char *missing_symbol(void) { return failed_symbol; }
+const WCHAR *missing_importer(void) { return failed_importer; }
+const WCHAR *missing_target(void) { return failed_target; }
 
-static ULONG_PTR missing_import(const char *dll, const char *name)
+static ULONG_PTR missing_import(WINE_MODREF *importer, WINE_MODREF *target, const char *dll, const char *name)
 {
-    failed_library = dll;
-    failed_symbol = name;
+    /* Keep the first failure, even when more than one IAT entry is missing. */
+    if (!failed_library)
+    {
+        failed_library = dll;
+        failed_symbol = name;
+        failed_importer = importer->ldr.FullDllName.Buffer;
+        failed_target = target->ldr.FullDllName.Buffer;
+    }
     return 0;
 }
 
@@ -255,7 +264,9 @@ static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODU
         /* The bootstrap import hook diagnoses missing exports after fixup.
          * Don't let a failed late module become callable through a partial IAT. */
         const char *prior_library = failed_library, *prior_symbol = failed_symbol;
+        const WCHAR *prior_importer = failed_importer, *prior_target = failed_target;
         failed_library = failed_symbol = NULL;
+        failed_importer = failed_target = NULL;
         BOOL previous_system_imports = system_imports_only;
         system_imports_only = system_only || previous_system_imports;
         status = fixup_imports(wm, NULL);
@@ -263,6 +274,8 @@ static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODU
         if (!status && failed_library) status = STATUS_PROCEDURE_NOT_FOUND;
         failed_library = prior_library;
         failed_symbol = prior_symbol;
+        failed_importer = prior_importer;
+        failed_target = prior_target;
         if (status) wm->ldr.DdagNode->State = LdrModulesSnapError;
     }
     if (!status) {
