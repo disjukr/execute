@@ -43,8 +43,12 @@ static void dispose_window(struct object *obj)
     free(w->text);
     free_shared_object(w->shared);
 }
+static void release_foreground_keys(struct desktop *desktop);
+
 static void release_display_window(struct window *w)
 {
+    if (w->desktop->foreground_input && w->desktop->foreground_input->shared->focus==w->handle)
+        release_foreground_keys(w->desktop);
     while(!list_empty(&w->children))
         release_display_window(LIST_ENTRY(w->children.next,struct window,entry));
     struct message *msg,*next;
@@ -731,7 +735,12 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     case GUI_HOST_ACTIVATE:
     case GUI_HOST_DEACTIVATE: {
         const unsigned target=op==GUI_HOST_DEACTIVATE ? 0 : hwnd;
-        if (!target && current->queue->input->shared->focus!=hwnd) return 1;
+        struct thread_input *old=w->desktop->foreground_input;
+        if (!target && current->queue->input->shared->focus!=hwnd &&
+            current->queue->input->shared->active!=hwnd) return 1;
+        if (old && ((op==GUI_HOST_ACTIVATE && old->shared->active!=hwnd) ||
+                    (op==GUI_HOST_DEACTIVATE && old==current->queue->input)))
+            release_foreground_keys(w->desktop);
         struct set_active_window_reply active={0};
         struct set_focus_window_reply focus={0};
         clear_error();
@@ -774,19 +783,56 @@ EXPORT("pointerInput") int pointer_input(unsigned tid,unsigned hwnd,int x,int y,
     req_send_hardware_message(&req,&reply);
     return !get_error();
 }
-EXPORT("keyboardInput") int keyboard_input(unsigned vk,unsigned scan,unsigned flags)
+/* Physical keys held on the browser's guest input surface, not host OS
+ * keystate. Track extended modifier variants separately so focus hand-off
+ * can send the same real Wine hardware release before clearing the HWND. */
+static struct { unsigned char held,scan; } browser_keys[256][2];
+
+static int send_browser_key(user_handle_t target,unsigned vk,unsigned scan,unsigned flags)
 {
-    if (!display_desktop || !display_desktop->foreground_input || !vk || vk>255) return 0;
-    struct thread *t=get_window_thread(display_desktop->foreground_input->shared->focus);
-    if (!t) return 0;
-    current=t;
-    struct send_hardware_message_request req={.input.type=INPUT_KEYBOARD};
+    struct send_hardware_message_request req={.win=target,.input.type=INPUT_KEYBOARD};
     req.input.kbd.vkey=vk; req.input.kbd.scan=scan; req.input.kbd.flags=flags;
     struct send_hardware_message_reply reply;
     clear_error();
     req_send_hardware_message(&req,&reply);
-    release_object(t);
     return !get_error();
+}
+static void release_foreground_keys(struct desktop *desktop)
+{
+    struct thread_input *input=desktop->foreground_input;
+    struct window *focus=input ? get_user_object(input->shared->focus,NTUSER_OBJ_WINDOW) : NULL;
+    if (!focus || !focus->thread) return;
+    struct thread *saved=current;
+    current=focus->thread;
+    for (unsigned vk=1;vk<256;vk++) for (unsigned ext=0;ext<2;ext++) {
+        if (!browser_keys[vk][ext].held) continue;
+        send_browser_key(focus->handle,vk,browser_keys[vk][ext].scan,KEYEVENTF_KEYUP | (ext ? KEYEVENTF_EXTENDEDKEY : 0));
+        browser_keys[vk][ext].held=0;
+    }
+    current=saved;
+}
+EXPORT("keyboardInput") int keyboard_input(unsigned vk,unsigned scan,unsigned flags,unsigned hwnd,unsigned tid)
+{
+    if (!display_desktop || !display_desktop->foreground_input || !vk || vk>255 || scan>255 ||
+        (flags & ~(KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY))) return 0;
+    struct window *focus=get_user_object(display_desktop->foreground_input->shared->focus,NTUSER_OBJ_WINDOW);
+    if (!focus || !focus->thread) return 0;
+    if (hwnd) {
+        struct window *source=get_user_object(hwnd,NTUSER_OBJ_WINDOW), *parent=focus;
+        if (!source || !source->thread || source->thread->id!=tid) return 0;
+        while (parent && parent!=source) parent=parent->parent;
+        if (!parent) return 0; /* late event from an old or foreign surface */
+    }
+    struct thread *saved=current;
+    current=focus->thread;
+    const int sent=send_browser_key(0,vk,scan,flags);
+    current=saved;
+    if (sent) {
+        const unsigned ext=!!(flags&KEYEVENTF_EXTENDEDKEY);
+        browser_keys[vk][ext].held=!(flags&KEYEVENTF_KEYUP);
+        browser_keys[vk][ext].scan=scan;
+    }
+    return sent;
 }
 static unsigned read_message(unsigned tid,unsigned flags)
 {
@@ -825,6 +871,30 @@ EXPORT("waitMessage") unsigned wait_message(unsigned tid)
 
 EXPORT("nextMessage") unsigned next_message(unsigned tid) { return read_message(tid,PM_REMOVE); }
 EXPORT("peekMessage") unsigned peek_message(unsigned tid,unsigned flags) { return read_message(tid,flags&PM_REMOVE); }
+
+/* GetKeyboardState observes the last dequeued input state. A scalar
+ * GetKeyState may first sync from the virtual desktop if Wine has not
+ * locked the queue for pending keyboard/input messages. */
+static struct thread_input *keyboard_queue(unsigned tid)
+{
+    struct object *entry=get_ptid_entry(tid);
+    if (!entry || entry->ops!=&thread_ops) return NULL;
+    struct thread *thread=(struct thread *)entry;
+    return thread->queue ? thread->queue->input : NULL;
+}
+
+EXPORT("readKeyboardSnapshot") const void *read_keyboard_snapshot(unsigned tid)
+{
+    struct thread_input *input=keyboard_queue(tid);
+    return input ? (const void *)input->shared->keystate : NULL;
+}
+EXPORT("queryQueueKey") unsigned query_queue_key(unsigned tid,unsigned key)
+{
+    struct thread_input *input=keyboard_queue(tid);
+    if (!input || key>=256) return 0;
+    sync_input_keystate(input);
+    return input->shared->keystate[key]&0x81;
+}
 
 EXPORT("inputKeyState") const void *input_key_state(unsigned tid)
 {

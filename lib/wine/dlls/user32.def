@@ -53,6 +53,8 @@ IsWindow
 GetWindowThreadProcessId
 GetDesktopWindow
 GetGUIThreadInfo
+GetKeyboardState
+GetKeyState
 GetWindow
 GetParent
 GetAncestor

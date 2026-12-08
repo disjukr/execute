@@ -113,7 +113,8 @@ enum window_input_query {
 enum {
     GUEST_USER_ATOM_NAME_MAX = 255,
     GUEST_WINDOW_CAPTION_MAX = 32767,
-    GUEST_GUI_THREAD_INFO_WORDS = 11
+    GUEST_GUI_THREAD_INFO_WORDS = 11,
+    GUEST_KEYBOARD_SNAPSHOT = 257
 };
 /* A fixed 96-DPI guest frame, not the browser's CSS decorations. */
 enum {

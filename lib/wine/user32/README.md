@@ -168,3 +168,14 @@ preserves both the size field and surrounding guest memory. An empty
 input queue returns empty info, matching pinned Wine; the snapshot only
 reports capture, menu, move/size and caret state already stored in Wine.
 No host desktop or host input state is queried.
+
+Compact and pinned Wine keyboard queries read only guest input. The
+256-byte `GetKeyboardState` snapshot reports keys from the calling
+queue as input messages are removed; scalar `GetKeyState` follows
+Wine's desktop synchronization when that queue is not locked. Both
+preserve the sign/down and toggle bit semantics. On browser focus handoff
+or foreground HWND teardown, held browser keys route actual Wine
+key-up events before that HWND is lost. Wine can discard a release
+message whose HWND no longer has input, but it still updates that guest
+queue's state. Late events from an unrelated or detached browser surface
+are rejected. No host keyboard state is read.

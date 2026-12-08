@@ -34,3 +34,5 @@ wine_stub NtUserMessageCall, WINE_MESSAGE_CALL_SERVICE
 wine_stub NtUserGetAncestor, WINE_GET_WINDOW_ANCESTOR_SERVICE
 wine_stub NtUserGetGUIThreadInfo, WINE_GET_GUI_THREAD_INFO_SERVICE
 wine_stub NtUserCallNoParam, WINE_CALL_NO_PARAM_SERVICE
+wine_stub NtUserGetKeyboardState, WINE_GET_KEYBOARD_STATE_SERVICE
+wine_stub NtUserGetKeyState, WINE_GET_KEY_STATE_SERVICE

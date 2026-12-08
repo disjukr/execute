@@ -15,7 +15,7 @@ try {
     : location.search === '?dwm' ? 'dwm-browser.exe'
     : location.search === '?dcomp' ? 'dcomp-browser.exe'
     : location.search === '?window-style' ? 'window-style-compact.exe'
-    : location.search === '?window-identity' ? 'window-identity-compact.exe'
+    : location.search === '?window-identity' || location.search === '?keyboard-state' ? 'window-identity-compact.exe'
     : location.search === '?shell-drag-accept' ? 'shell-drag-accept.exe'
     : location.search === '?window-geometry' ? 'window-geometry-compact.exe'
     : location.search === '?clipboard-formats' ? 'clipboard-formats-compact.exe'
@@ -74,7 +74,8 @@ try {
       async readFile(path) {
         if (path === directory + 'broken.exe') return new Uint8Array(64);
       },
-      commandLine:sharedCode ? "&" : name==='clipboard-formats-compact.exe' ? "!" : undefined});
+      commandLine:sharedCode ? "&" : name==='clipboard-formats-compact.exe' ? "!" :
+        location.search==='?keyboard-state' ? "*" : undefined});
   status.textContent = 'Exit code ' + code;
 } catch (e) { status.textContent = String(e); }
 </script>

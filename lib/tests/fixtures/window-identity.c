@@ -11,6 +11,10 @@ __declspec(dllimport) INT WINAPI NtUserInternalGetWindowText(HWND,WCHAR *,INT);
 __declspec(dllimport) HWND WINAPI NtUserGetAncestor(HWND,UINT);
 __declspec(dllimport) BOOL WINAPI NtUserGetGUIThreadInfo(DWORD, GUITHREADINFO *);
 __declspec(dllimport) ULONG_PTR WINAPI NtUserCallNoParam(UINT);
+__declspec(dllimport) BOOL WINAPI NtUserGetKeyboardState(BYTE *);
+__declspec(dllimport) SHORT WINAPI NtUserGetKeyState(INT);
+#define KEYBOARD NtUserGetKeyboardState
+#define KEY NtUserGetKeyState
 #define THREAD_INFO NtUserGetGUIThreadInfo
 #define DESKTOP() ((HWND)NtUserCallNoParam(WINE_GET_DESKTOP_WINDOW_SELECTOR))
 #define ANCESTOR NtUserGetAncestor
@@ -49,6 +53,8 @@ __declspec(dllimport) INT WINAPI InternalGetWindowText(HWND,WCHAR *,INT);
 #define ANCESTOR GetAncestor
 #define THREAD_INFO GetGUIThreadInfo
 #define DESKTOP GetDesktopWindow
+#define KEYBOARD GetKeyboardState
+#define KEY GetKeyState
 #define VALID IsWindow
 #define LAST_ACTIVE GetLastActivePopup
 #define ACTIVE GetActiveWindow
@@ -123,6 +129,20 @@ static void check_class(HWND hwnd,const WCHAR *expected,UINT length)
         ExitProcess(28);
 #endif
 }
+static void check_guest_key(const UINT key,const BOOL down,const BOOL expect_toggle)
+{
+    struct { BYTE data[256]; DWORD sentinel; } state={.sentinel=0xdecafbad};
+    SetLastError(123);
+    if (!KEYBOARD(state.data) || state.sentinel!=0xdecafbad || GetLastError()!=123 ||
+        !!(state.data[key]&0x80)!=down)
+        ExitProcess(69);
+    for (size_t i=0;i<256;i++) if (state.data[i]&~0x81) ExitProcess(70);
+    const SHORT same=(SHORT)(CHAR)(state.data[key]&0x81);
+    if (KEY(key)!=same || KEY(key+256)!=same || (expect_toggle && !(same&1)))
+        ExitProcess(71);
+    if (KEYBOARD(NULL) || GetLastError()!=ERROR_NOACCESS) ExitProcess(72);
+}
+
 static void check_gui_thread(DWORD tid,HWND active,HWND focus)
 {
     struct { GUITHREADINFO info; UINT sentinel; } state={.info={.cbSize=sizeof(GUITHREADINFO),
@@ -309,9 +329,46 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
     return 0;
 #endif
 }
+#ifndef TEST_WINE_WIN32U
+__declspec(dllimport) int __cdecl _cputs(const char *);
+static void browser_keyboard(void)
+{
+    const WCHAR name[]=L"GuestKeyboardFixture";
+    WNDCLASSW cls={.lpszClassName=name,.lpfnWndProc=wndproc};
+    if (!RegisterClassW(&cls)) ExitProcess(73);
+    if (!CreateWindowExW(0,name,name,WS_POPUP|WS_VISIBLE,8,8,64,48,NULL,NULL,NULL,NULL)) ExitProcess(74);
+    check_guest_key('A',FALSE,FALSE);
+    _cputs("keyboard ready\n");
+    MSG msg;
+    BOOL saw_down=FALSE;
+    while (GetMessageW(&msg,NULL,0,0)>0) {
+        if (msg.message==WM_KEYDOWN && msg.wParam=='A') {
+            check_guest_key('A',TRUE,FALSE);
+            saw_down=TRUE;
+            _cputs("guest A down\n");
+        }
+        if (msg.message==WM_KEYUP && msg.wParam=='A') {
+            check_guest_key('A',FALSE,FALSE);
+            _cputs("guest A released\n");
+            ExitProcess(saw_down ? 42 : 75);
+        }
+    }
+    ExitProcess(76);
+}
+#endif
 void start(void)
 {
     WCHAR *cmd=GetCommandLineW();
+#ifndef TEST_WINE_WIN32U
+    if (*cmd=='*') browser_keyboard();
+#endif
+    if (*cmd=='K') {
+        cmd++;
+        const UINT key=hex(&cmd), down=hex(&cmd), toggle=hex(&cmd);
+        if (key>255) ExitProcess(77);
+        check_guest_key(key,!!down,!!toggle);
+        ExitProcess(42);
+    }
     if (*cmd=='!') {
 #ifdef TEST_WINE_WIN32U
         NtUserCallHwndParam(NULL,0,~0u);
@@ -330,6 +387,10 @@ void start(void)
     if (*cmd=='^') { NtUserGetThreadState(~0u); ExitProcess(32); }
     if (*cmd=='+') { default_caption(NULL,WM_USER,0,0); ExitProcess(59); }
     if (*cmd=='|') { NtUserCallNoParam(~0u); ExitProcess(67); }
+    if (*cmd=='[') {
+        __asm__ volatile("syscall" : : "a" (WINE_GET_KEY_STATE_SERVICE), "d" (0) : "rcx","r11","memory");
+        ExitProcess(77);
+    }
     if (*cmd=='=') { NtUserMessageCall(NULL,WM_SETTEXT,0,0,NULL,0,0); ExitProcess(59); }
     if (*cmd=='_') { NtUserMessageCall(NULL,WM_SETTEXT,0,0,NULL,WINE_MESSAGE_DEF_WINDOW_PROC,TRUE); ExitProcess(59); }
     if (*cmd=='$') {

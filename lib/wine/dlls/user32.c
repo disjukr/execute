@@ -53,6 +53,10 @@ BOOL WINAPI IsWindow(HWND hwnd)
 
 ULONG_PTR WindowQuery(HWND hwnd,unsigned op,ULONG_PTR arg);
 BOOL QueryGuiThreadInfo(DWORD tid,GUITHREADINFO *info);
+BOOL ReadGuestKeyboardState(BYTE *state);
+SHORT ReadGuestKeyState(INT key);
+BOOL WINAPI GetKeyboardState(BYTE *state) { return ReadGuestKeyboardState(state); }
+SHORT WINAPI GetKeyState(INT key) { return ReadGuestKeyState(key); }
 HWND WINAPI GetDesktopWindow(void)
 {
     return (HWND)WindowQuery(NULL,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_DESKTOP);
