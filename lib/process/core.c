@@ -301,6 +301,9 @@ static uint64_t stack_argument(unsigned offset) {
 WINE_IMPORT("_cputs") int wine_cputs(const char *);
 WINE_IMPORT("strchr") char *wine_strchr(const char *, int);
 WINE_IMPORT("RtlNtStatusToDosErrorNoTeb") uint32_t wine_error(uint32_t);
+WINE_IMPORT("RtlNtStatusToDosError") uint32_t wine_error_teb(uint32_t);
+WINE_IMPORT("RtlGetLastNtStatus") uint32_t wine_last_status(void);
+WINE_IMPORT("RtlSetLastWin32ErrorAndNtStatusFromNtStatus") void wine_set_error_status(uint32_t);
 EXPORT("guest_console_write") int guest_console_write(uintptr_t va, unsigned length) {
     unsigned done=0;
     while (done<length) {
@@ -1138,6 +1141,10 @@ static int step(int single_slice) {
                                     stack_argument(40),stack_argument(48));
         break;
     case DOS_ERROR: regs.gpr[0]=wine_error(regs.gpr[1]); break;
+    case RTL_DOS_ERROR_TEB: regs.gpr[0]=wine_error_teb(regs.gpr[1]); break;
+    case RTL_LAST_STATUS: regs.gpr[0]=wine_last_status(); break;
+    case RTL_SET_LAST_ERROR: set_last_error(regs.gpr[1]); break;
+    case RTL_SET_ERROR_STATUS: wine_set_error_status(regs.gpr[1]); break;
     case EXIT_PROCESS: exit_process((uint32_t)regs.gpr[1]);
     }
     return 0;
