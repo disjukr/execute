@@ -136,8 +136,14 @@ static NTSTATUS seh_validate_codes(const BYTE *info, ULONG_PTR stack_size)
     return STATUS_SUCCESS;
 }
 
+struct seh_entered_root
+{
+    ULONG_PTR entry, return_slot, return_pc;
+};
+
 static NTSTATUS seh_step_locked(CONTEXT *ctx, ULONG_PTR low, ULONG_PTR high,
-                                struct execute_static_unwind_result_v1 *result)
+                                struct execute_static_unwind_result_v1 *result,
+                                const struct seh_entered_root *root, BOOL *at_root)
 {
     LDR_DATA_TABLE_ENTRY *module;
     ULONG_PTR pc=ctx->Rip, sp=ctx->Rsp, frame=0;
@@ -203,9 +209,20 @@ static NTSTATUS seh_step_locked(CONTEXT *ctx, ULONG_PTR low, ULONG_PTR high,
     if (status) return status;
     if (ctx->Rsp<=sp || ctx->Rsp>high || (ctx->Rsp&7) || frame<low || frame>=high)
         return STATUS_BAD_STACK;
-    if (!ctx->Rip || LdrFindEntryForAddress((const void *)ctx->Rip,&module) ||
-        !executeUnwindGuestRange(ctx->Rip,1,SEH_EXEC,SEH_WRITE))
-        return STATUS_NOT_SUPPORTED; /* A real root marker requires its own proof. */
+    if (root && ctx->Rip==root->return_pc)
+    {
+        /* The synthetic gate is also used to return from nested callbacks.
+         * Only the original entry's real Win64 return slot and registered
+         * function may prove completion of this search. Never follow a gate. */
+        if (root->entry<image.base || root->entry-image.base<function.BeginAddress ||
+            root->entry-image.base>=function.EndAddress ||
+            ctx->Rsp!=root->return_slot+sizeof(ULONG64))
+            return STATUS_NOT_SUPPORTED;
+        *at_root=TRUE;
+    }
+    else if (!ctx->Rip || LdrFindEntryForAddress((const void *)ctx->Rip,&module) ||
+             !executeUnwindGuestRange(ctx->Rip,1,SEH_EXEC,SEH_WRITE))
+        return STATUS_NOT_SUPPORTED;
     if (!in_prolog && (flags&UNW_FLAG_EHANDLER))
     {
         if ((ULONG_PTR)handler!=image.base+handler_rva ||
@@ -231,7 +248,7 @@ NTSTATUS execute_seh_unwind_static_v1(CONTEXT *context,
     CONTEXT copy=*context;
     struct execute_static_unwind_result_v1 snapshot;
     if (!RtlTryEnterCriticalSection(&loader_section)) return STATUS_RETRY;
-    NTSTATUS status=seh_step_locked(&copy,low,high,&snapshot);
+    NTSTATUS status=seh_step_locked(&copy,low,high,&snapshot,NULL,NULL);
     RtlLeaveCriticalSection(&loader_section);
     if (!status)
     {
@@ -239,4 +256,40 @@ NTSTATUS execute_seh_unwind_static_v1(CONTEXT *context,
         *result=snapshot;
     }
     return status;
+}
+
+
+/* No callback runs under either lock. Failure never changes the output. A
+ * handler candidate wins even when it belongs to the outermost guest frame. */
+NTSTATUS execute_seh_search_static_v1(const CONTEXT *context,
+    struct execute_static_search_result_v1 *result, ULONG_PTR low, ULONG_PTR high,
+    ULONG_PTR root_entry, ULONG_PTR return_slot, ULONG_PTR return_pc)
+{
+    CONTEXT copy=*context;
+    const struct seh_entered_root root={root_entry,return_slot,return_pc};
+    struct execute_static_unwind_result_v1 frame;
+    ULONG frames=0, action=0;
+    NTSTATUS status=STATUS_NOT_SUPPORTED;
+    if (!RtlTryEnterCriticalSection(&loader_section)) return STATUS_RETRY;
+    while (frames<32)
+    {
+        BOOL at_root=FALSE;
+        status=seh_step_locked(&copy,low,high,&frame,&root,&at_root);
+        if (status) break;
+        ++frames;
+        if (frame.handler)
+        {
+            action=EXECUTE_STATIC_SEARCH_HANDLER;
+            break;
+        }
+        if (at_root)
+        {
+            action=EXECUTE_STATIC_SEARCH_EXHAUSTED;
+            break;
+        }
+    }
+    RtlLeaveCriticalSection(&loader_section);
+    if (action)
+        *result=(struct execute_static_search_result_v1){action,frames,frame};
+    return status ? status : action ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
 }

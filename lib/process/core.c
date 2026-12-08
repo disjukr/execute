@@ -30,7 +30,7 @@ static struct execution_cpu *cpu_list;
 
 struct guest_thread {
     struct kw_x64_regs context;
-    uint64_t teb, stack_top, stack_limit;
+    uint64_t teb, stack_top, stack_limit, seh_root_entry;
     uint32_t pid, tid, return_value;
     uint64_t icount, tsc_offset;
     unsigned wine_polls;
@@ -361,6 +361,7 @@ EXPORT("commandBuffer") void *command_buffer(void) {
     for (unsigned p=EXECUTE_GUEST_STACK_OFFSET; p<STARTUP_SIZE; p+=PAGE)
         map_page(EXECUTE_STARTUP_BASE + p,READ|WRITE);
     *(uint64_t *)&ram[STARTUP_SIZE-40] = gates;
+    active->seh_root_entry = !dll && active==&main_thread ? pc : 0;
     ram[EXECUTE_GATE_OFFSET] = 0xcc;
     for (unsigned i = 0; i < IMPORT_COUNT; ++i) {
         unsigned slot = EXECUTE_GATE_OFFSET + 2 + 2*i;
@@ -859,6 +860,32 @@ uint32_t execute_static_unwind_step(uintptr_t context, uintptr_t result)
         !guest_can_access(result,result_size,READ|WRITE))
         status=0xc0000005;
     else status=execute_seh_unwind_static_v1(context,result,thread->stack_limit,thread->stack_top);
+    end_mapping();
+    return status;
+}
+
+WINE_IMPORT("execute_seh_search_static_v1")
+extern uint32_t execute_seh_search_static_v1(uintptr_t,uintptr_t,uintptr_t,uintptr_t,
+                                             uintptr_t,uintptr_t,uintptr_t);
+
+/* Private: the initial process entry is the only proven terminal stack root
+ * for now. The DLL attach path and additional worker roots are deliberately
+ * not inferred. Calling this inspection never raises or dispatches anything. */
+EXPORT("executeStaticUnwindSearchV1")
+uint32_t execute_static_unwind_search(uintptr_t context,uintptr_t result)
+{
+    enum { context_size=0x4d0 };
+    const size_t result_size=sizeof(struct execute_static_search_result_v1);
+    struct guest_thread *thread=active;
+    if (!thread || !thread->seh_root_entry) return 0xc00000bb;
+    if ((context&15) || (result&7) || context>=VA_LIMIT || result>=VA_LIMIT ||
+        (context<=result ? result-context<context_size : context-result<result_size))
+        return 0xc000000d;
+    uint32_t status=0xc0000005;
+    begin_mapping();
+    if (guest_can_access(context,context_size,READ) && guest_can_access(result,result_size,WRITE))
+        status=execute_seh_search_static_v1(context,result,thread->stack_limit,thread->stack_top,
+                                             thread->seh_root_entry,thread->stack_top-40,gates);
     end_mapping();
     return status;
 }
