@@ -11,7 +11,9 @@ caret or sending EN_UPDATE/EN_CHANGE for that rejection.
 
 This diagnostic doesn't guess letters or digits from Windows VK codes.
 An explicit SHA-256 grant authenticates the selected guest USER32 Edit
-callback alongside the existing visible-child test flag. The browser's
+callback alongside the existing visible-child test flag. The probe maps
+the chosen DLL as its explicit guest-local USER32, not as a bundled
+fallback library. The browser's
 trusted, unmodified, non-repeating printable BMP key supplies its actual
 interpreted code unit. The guest Wine queue transports it with native
 KEYEVENTF_UNICODE / VK_PACKET. The computed TranslateMessage packet

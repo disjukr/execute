@@ -107,9 +107,20 @@ DWORD WINAPI start(void)
                 _cputs("four-typed");
             } else if (char_attempts==5) {
                 TEST(matches(a,L"ABAB") && updates[0]==6 && changes[0]==6 && maxima[0]==1 &&
-                     GetActiveWindow()==root && matches(b,L"") && SetFocus(b)==a && GetFocus()==b,56);
+                     GetActiveWindow()==root && GetFocus()==a && matches(b,L""),56);
                 _cputs("limit-rejected-fifth");
+            } else if (char_attempts==6) {
+                TEST(matches(a,L"ABAB") && updates[0]==8 && changes[0]==8 && maxima[0]==1 &&
+                     GetActiveWindow()==root && SetFocus(b)==a && GetFocus()==b,62);
+                _cputs("caret-edit-restored");
             }
+        } else if (msg.message==WM_KEYDOWN && msg.wParam==VK_BACK && msg.hwnd==a &&
+                   char_attempts==5) {
+            /* Physical Left then Backspace deletes the earlier A only if
+             * rejection left the caret exactly where it was: after ABAB. */
+            TEST(matches(a,L"ABB") && updates[0]==7 && changes[0]==7 && maxima[0]==1 &&
+                 GetFocus()==a,63);
+            _cputs("caret-retained-after-limit");
         } else if (msg.message==WM_CHAR && msg.hwnd==b) {
             TEST(msg.wParam==0xd55c && matches(b,L"한") && updates[1]==2 && changes[1]==2 && !maxima[1],57);
             ++bmp_count;
@@ -120,9 +131,9 @@ DWORD WINAPI start(void)
                 TEST(!typed && !char_attempts && !bmp_count && !maxima[0] &&
                      matches(a,L"") && matches(b,L"") && updates[0]==2 && changes[0]==2,58);
             } else {
-                TEST(typed==6 && char_attempts==5 && stale==1 && bmp_count==1 && rejected_raw>=1 &&
+                TEST(typed==7 && char_attempts==6 && stale==1 && bmp_count==1 && rejected_raw>=1 &&
                      matches(a,L"ABAB") && matches(b,L"한") && maxima[0]==1 &&
-                     updates[0]==6 && changes[0]==6 && !maxima[1] && GetActiveWindow()==root,59);
+                     updates[0]==8 && changes[0]==8 && !maxima[1] && GetActiveWindow()==root,59);
             }
             TEST(DestroyWindow(root) && !IsWindow(a) && !IsWindow(b) &&
                  DeleteObject(font) && RemoveFontMemResourceEx(resource),60);
