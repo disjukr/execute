@@ -96,3 +96,29 @@ GDI32→Kernel32, 99/140 UCRTBase→Kernel32, 165/172 Advapi32→KernelBase and
 name differences, not resolved ordinal/forwarder coverage. Resolving a
 single loader error would not produce a cohabitation proof. A compatible
 real compact alpha implementation is independent of those missing peers.
+
+
+## Actual Shell icon drawing on the compact HWND plane
+
+The explicit `--compact-alpha` test uses the same
+`build.mjs ... --alpha-draw` COMCTL PE, but its real compact AlphaBlend
+provider is selected only after the harness proves that the ordinary
+compact GDI cannot bind `GdiAlphaBlend`. No pinned full-Wine handle or
+trap-only dependency is loaded. The earlier Shell, typed operations,
+callback and window-subclass checks execute in this same guest. Notify
+remains an independent mode and cannot be selected at the same time.
+
+```sh
+ZIG=zig CHROME=chromium node lib/wine/comctl32-capsule/check.mjs \
+  /path/to/compact-runtime /tmp/comctl-alpha.dll /path/to/opted-shell32.dll \
+  --compact-alpha /path/to/gdi32-compact-alpha-fixture.dll
+```
+
+The real borrowed Shell #71 16/32px image lists are drawn into the
+ordinary compact `BeginPaint` DC and published by `EndPaint`. The
+Chromium checker reads exact actual canvas pixels for two translucent
+premultiplied samples and nearby guards on black and white. Both original
+draw rectangles fit the window; an actual two-part region restricts
+writes to one pixel of each icon. Out-of-device geometry and alpha into
+a selected memory DIB are not implemented in this provider, and the probe
+checks these fail rather than changing the destination.
