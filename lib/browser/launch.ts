@@ -4,6 +4,7 @@ import { prepareLaunch, type LaunchSpec } from "./launch-spec";
 import { guestFiles } from "./guest-files";
 import { guestRegistry, type ExecuteRegistry } from "./registry";
 import { readBytes, type ExecuteFileSystem } from "./file-system";
+import type { RecentDocumentUpdate } from "./recent-documents";
 import { isI386 } from "./pe.js";
 import { runProcessGroup } from "./process-group.js";
 
@@ -71,6 +72,7 @@ interface LaunchOptions {
   apiSetSchema?: Uint8Array;
   signal: AbortSignal;
   onShellEvent: (event: ShellEvent, send: SendCommand) => void;
+  updateRecentDocuments?: (update: RecentDocumentUpdate) => boolean | Promise<boolean>;
   onOutput?: (chunk: Uint8Array) => void;
 }
 
@@ -89,6 +91,7 @@ export async function runExecutable(
     apiSetSchema,
     signal,
     onShellEvent,
+    updateRecentDocuments,
     onOutput = () => {},
   }: LaunchOptions,
 ) {
@@ -163,6 +166,7 @@ export async function runExecutable(
       packageData,
       signal,
       onShellEvent,
+      updateRecentDocuments,
       guestFiles: guestFiles(fileSystem),
       revealFiles: fileSystem.revealFiles?.bind(fileSystem),
       statFile: fileSystem.stat?.bind(fileSystem),

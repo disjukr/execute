@@ -565,4 +565,5 @@ UINT WINAPI DragQueryFileA(HDROP drop, UINT index, LPSTR path, UINT capacity)
     return drag_query_file(drop, index, path, capacity, FALSE);
 }
 #include "shell-item-array.h"
+#include "shell-recent.h"
 #endif

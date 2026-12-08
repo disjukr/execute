@@ -15,6 +15,8 @@ import {
   type SendCommand,
   type SurfaceOpen,
 } from "./launch";
+import { recentDocumentList, type ExecuteRecentDocument, type RecentDocumentUpdate } from "./recent-documents";
+export type { ExecuteRecentDocument } from "./recent-documents";
 import { WindowThumbnail } from "./window-thumbnail";
 import { executableIcon } from "./executable-icon";
 
@@ -70,6 +72,9 @@ export interface ExecuteDesktopProps {
   network?: ExecuteNetwork;
   onShortcutRename?: (path: string, label: string) => void;
   onShortcutRemove?: (path: string) => void;
+  /** Observe up to 32 verified local files from this desktop’s guest Shell MRU,
+   * newest first. History is not persisted and resets with the filesystem. */
+  onRecentDocumentsChange?: (documents: readonly ExecuteRecentDocument[]) => void;
   taskbarStart?: JSX.Element;
   desktopMenuItems?: readonly { label: string; onSelect: () => void }[];
   onOutput?: (chunk: Uint8Array) => void;
@@ -181,6 +186,31 @@ function hasTaskbarEntry(w: DesktopWindow) {
 }
 
 export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
+  const recordRecentDocument = recentDocumentList(list => props.onRecentDocumentsChange?.(list));
+  let recentGeneration = 0;
+  let recentFileSystem = props.fileSystem;
+  createEffect(() => props.fileSystem, fileSystem => {
+    if (recentFileSystem === fileSystem) return;
+    recentFileSystem = fileSystem;
+    ++recentGeneration;
+    recordRecentDocument(null);
+  });
+  async function updateRecentDocuments(
+    fileSystem: ExecuteFileSystem, signal: AbortSignal, update: RecentDocumentUpdate,
+  ) {
+    if (signal.aborted || fileSystem !== props.fileSystem) return false;
+    if (!update) {
+      ++recentGeneration;
+      recordRecentDocument(null);
+      return true;
+    }
+    const generation = recentGeneration;
+    const stat = await fileSystem.stat?.(update.path);
+    if (stat?.kind !== "file" || signal.aborted ||
+        fileSystem !== props.fileSystem || generation !== recentGeneration) return false;
+    recordRecentDocument(update);
+    return true;
+  }
   const audioState = new EventTarget();
   createEffect(() => props.muted, () => { audioState.dispatchEvent(new Event("change")); });
   const [icons, setIcons] = createSignal<Shortcut[]>([]),
@@ -857,12 +887,14 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       )
         dismiss();
     }
+    const fileSystem = props.fileSystem;
     void runExecutable(spec, {
       assetsURL: props.assetsURL,
       audioState,
       isMuted: () => !!props.muted,
       locale: props.locale,
-      fileSystem: props.fileSystem,
+      fileSystem,
+      updateRecentDocuments: update => updateRecentDocuments(fileSystem, controller.signal, update),
       registry: props.registry,
       dllSearch: props.dllSearch,
       apiSetSchema: props.apiSetSchema,
