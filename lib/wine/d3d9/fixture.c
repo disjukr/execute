@@ -13,7 +13,7 @@ static const GUID unknown_iid={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 
 unsigned GuiRequest(HWND,unsigned,unsigned,const void *);
 enum legacy_cmd { LEGACY_OPEN=1, LEGACY_CLEAR, LEGACY_DRAW, LEGACY_PRESENT, LEGACY_STATUS, LEGACY_CLOSE, LEGACY_RESET, LEGACY_VERTEX_UPLOAD, LEGACY_VERTEX_DRAW, LEGACY_VERTEX_RETIRE,
-    LEGACY_INDEX_UPLOAD, LEGACY_INDEX_DRAW, LEGACY_INDEX_RETIRE, LEGACY_INDEX32, LEGACY_INDEX_STRIP, LEGACY_SCISSOR };
+    LEGACY_INDEX_UPLOAD, LEGACY_INDEX_DRAW, LEGACY_INDEX_RETIRE, LEGACY_INDEX32, LEGACY_INDEX_STRIP, LEGACY_SCISSOR, LEGACY_VIEWPORT };
 struct legacy_request { UINT command,resource,width,height,color,bytes; UINT64 address; };
 _Static_assert(sizeof(struct legacy_request)==32 && offsetof(struct legacy_request,address)==24,"private gfx v3");
 static UINT legacy_send(HWND hwnd,struct legacy_request request)
@@ -51,6 +51,8 @@ _Static_assert(sizeof(struct legacy_strip_draw)==24 && offsetof(struct legacy_st
 struct legacy_scissor { UINT enabled; RECT rect; };
 _Static_assert(sizeof(struct legacy_scissor)==20 && offsetof(struct legacy_scissor,rect)==4,
         "private D3D9 scissor state payload");
+struct legacy_viewport { DWORD x,y,width,height; };
+_Static_assert(sizeof(struct legacy_viewport)==16,"private D3D9 viewport payload");
 struct fixture_factory { IDirect3D9 iface; LONG refs; };
 struct fixture_buffer;
 struct fixture_device {
@@ -59,7 +61,9 @@ struct fixture_device {
     LONG refs;
     UINT target;
     HWND hwnd;
-    BOOL scene,fvf,cull_none,initialized,strip_attested,scissor_attested;
+    BOOL scene,fvf,cull_none,initialized,strip_attested,scissor_attested,viewport_attested;
+    UINT target_width,target_height;
+    D3DVIEWPORT9 viewport;
     RECT scissor;
     DWORD scissor_enabled;
     UINT stream_offset,stream_stride,external_buffers;
@@ -188,6 +192,8 @@ static HRESULT WINAPI factory_CreateDevice(IDirect3D9 *iface,UINT adapter,D3DDEV
     device->refs=1;
     device->target=target;
     device->hwnd=focus;
+    device->target_width=p.BackBufferWidth; device->target_height=p.BackBufferHeight;
+    device->viewport=(D3DVIEWPORT9){0,0,p.BackBufferWidth,p.BackBufferHeight,0.0f,1.0f};
     device->scissor=(RECT){0,0,(LONG)p.BackBufferWidth,(LONG)p.BackBufferHeight};
     IDirect3D9_AddRef(iface);
     *out=&device->iface;
@@ -485,7 +491,9 @@ static HRESULT WINAPI device_Reset(IDirect3DDevice9 *iface,D3DPRESENT_PARAMETERS
     if (next<=device->target || next>=LEGACY_VERTEX_TOKEN_FIRST)
         return next>LEGACY_BUFFER_TOKEN_LAST ? legacy_status(next) : D3DERR_INVALIDCALL;
     device->target=next;
-    device->strip_attested=device->scissor_attested=FALSE;
+    device->strip_attested=device->scissor_attested=device->viewport_attested=FALSE;
+    device->target_width=width; device->target_height=height;
+    device->viewport=(D3DVIEWPORT9){0,0,width,height,0.0f,1.0f};
     device->scissor=(RECT){0,0,(LONG)width,(LONG)height};
     device->scissor_enabled=FALSE;
     /* Renderer retired the old bindings atomically when Reset committed. */
@@ -567,6 +575,41 @@ static HRESULT WINAPI device_GetRenderState(IDirect3DDevice9 *iface,D3DRENDERSTA
     struct fixture_device *device=device_impl(iface);
     const HRESULT hr=require_scissor(device);
     if (SUCCEEDED(hr)) *value=device->scissor_enabled;
+    return hr;
+}
+static HRESULT require_viewport(struct fixture_device *device)
+{
+    if (device->viewport_attested) return device_TestCooperativeLevel(&device->iface);
+    const HRESULT hr=legacy_status(legacy_send(device->hwnd,(struct legacy_request){
+        .command=LEGACY_VIEWPORT,.resource=device->target}));
+    if (SUCCEEDED(hr)) device->viewport_attested=TRUE;
+    return hr;
+}
+static HRESULT WINAPI device_SetViewport(IDirect3DDevice9 *iface,const D3DVIEWPORT9 *viewport)
+{
+    if (!viewport) return D3DERR_INVALIDCALL;
+    struct fixture_device *device=device_impl(iface);
+    const D3DVIEWPORT9 vp=*viewport;
+    if (!vp.Width || !vp.Height || vp.X>=device->target_width || vp.Y>=device->target_height ||
+        vp.Width>device->target_width-vp.X || vp.Height>device->target_height-vp.Y)
+        return D3DERR_INVALIDCALL;
+    // This exact fixture is color-only and has no programmable/depth path.
+    if (vp.MinZ!=0.0f || vp.MaxZ!=1.0f) return D3DERR_NOTAVAILABLE;
+    const HRESULT admitted=require_viewport(device);
+    if (FAILED(admitted)) return admitted;
+    const struct legacy_viewport payload={vp.X,vp.Y,vp.Width,vp.Height};
+    const HRESULT hr=legacy_status(legacy_send(device->hwnd,(struct legacy_request){
+        .command=LEGACY_VIEWPORT,.resource=device->target,.width=sizeof(payload),.bytes=sizeof(payload),
+        .address=(UINT64)(UINT_PTR)&payload}));
+    if (SUCCEEDED(hr)) device->viewport=vp;
+    return hr;
+}
+static HRESULT WINAPI device_GetViewport(IDirect3DDevice9 *iface,D3DVIEWPORT9 *viewport)
+{
+    if (!viewport) return D3DERR_INVALIDCALL;
+    struct fixture_device *device=device_impl(iface);
+    const HRESULT hr=require_viewport(device);
+    if (SUCCEEDED(hr)) *viewport=device->viewport;
     return hr;
 }
 static HRESULT WINAPI device_SetRenderState(IDirect3DDevice9 *iface,D3DRENDERSTATETYPE state,DWORD value)
