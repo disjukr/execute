@@ -26,6 +26,8 @@ struct shell_known_folder {
 static const struct shell_known_folder shell_known_folders[] = {
     {&FOLDERID_Profile, VOLATILE_ENVIRONMENT, L"USERPROFILE", L"USERPROFILE"},
     {&FOLDERID_Desktop, USER_SHELL_FOLDERS, L"Desktop", L"USERPROFILE", L"Desktop"},
+    {&FOLDERID_Favorites, USER_SHELL_FOLDERS, L"Favorites", L"USERPROFILE", L"Favorites"},
+    {&FOLDERID_Recent, USER_SHELL_FOLDERS, L"Recent", NULL, L"Microsoft\\Windows\\Recent"},
     {&FOLDERID_Documents, USER_SHELL_FOLDERS, L"Personal", L"USERPROFILE", L"Documents"},
     {&FOLDERID_Downloads, USER_SHELL_FOLDERS, L"{374DE290-123F-4565-9164-39C4925E467B}", L"USERPROFILE", L"Downloads"},
     {&FOLDERID_Music, USER_SHELL_FOLDERS, L"My Music", L"USERPROFILE", L"Music"},
@@ -142,7 +144,14 @@ static DWORD shell_folder_path(const struct shell_known_folder *folder, DWORD fl
         if (error != ERROR_ENVVAR_NOT_FOUND) return error;
     }
 
-    error = shell_folder_variable(folder->variable, path);
+    if (folder->id == &FOLDERID_Recent) {
+        /* Recent is a child of the resolved RoamingAppData known folder,
+         * including registry redirection; it is not always under USERPROFILE. */
+        const struct shell_known_folder *roaming=NULL;
+        for (UINT i=0;i<ARRAYSIZE(shell_known_folders);++i)
+            if (shell_known_folders[i].id==&FOLDERID_RoamingAppData) roaming=&shell_known_folders[i];
+        error=roaming ? shell_folder_path(roaming,flags,path) : ERROR_PATH_NOT_FOUND;
+    } else error = shell_folder_variable(folder->variable, path);
     if (error == ERROR_ENVVAR_NOT_FOUND &&
         (folder->id == &FOLDERID_ProgramData || folder->id == &FOLDERID_Public)) {
         error = shell_folder_registry(PROFILE_LIST, folder->id == &FOLDERID_Public ? L"Public" : L"ProgramData",

@@ -457,6 +457,7 @@ DWORD WINAPI SHRestricted(RESTRICTIONS restriction)
 #include "shell-known-folders.h"
 #include "shell-execute.h"
 #include "shell-items.h"
+#include "shell-csidl.h"
 
 /* Wine shell32/shellole.c's HDROP APIs operate on movable global memory,
  * not host file names or handles. Bound every walk by GlobalSize so a
