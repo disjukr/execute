@@ -23,6 +23,7 @@ try {
     : location.search === '?x87' ? 'x87-thread-startup.exe'
     : location.search === '?dwm' ? 'dwm-browser.exe'
     : location.search === '?dcomp' ? 'dcomp-browser.exe'
+    : location.search === '?dialog-control-text' ? 'dialog-control-text.exe'
     : location.search === '?window-style' ? 'window-style-compact.exe'
     : location.search === '?window-monitor-compact' ? 'window-monitor-compact.exe'
     : ['?window-monitor-wine','?window-monitor-pinned'].includes(location.search) ? 'window-monitor-wine.exe'
@@ -68,7 +69,7 @@ try {
   const propertyFixture = name.startsWith('window-properties-');
   const fontRenderFixture=name==='gdi-font-render-window.exe';
   const monitorFixture = name.startsWith('window-monitor-');
-  const browserFixture = fontRenderFixture || monitorFixture || propertyFixture || wineInputFixture || dragFixture || shellChangeFixture || siblingFixture || ['dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe', 'clipboard-formats-compact.exe'].includes(name);
+  const browserFixture = name==='dialog-control-text.exe' || fontRenderFixture || monitorFixture || propertyFixture || wineInputFixture || dragFixture || shellChangeFixture || siblingFixture || ['dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe', 'clipboard-formats-compact.exe'].includes(name);
   if (['?window-properties-pinned','?window-monitor-pinned'].includes(location.search)) {
     const overlay=await Promise.all(['guestrt-ntdll.dll','guestrt-win32u.dll'].map(async name=>{
       const response=await fetch(name);

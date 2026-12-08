@@ -73,6 +73,8 @@ GetWindowRect
 GetClientRect
 GetDlgCtrlID
 GetDlgItem
+GetDlgItemTextW
+SetDlgItemTextW
 GetNextDlgTabItem
 IsChild
 EnumWindows

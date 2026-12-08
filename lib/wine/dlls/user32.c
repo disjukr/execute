@@ -795,6 +795,27 @@ INT WINAPI InternalGetWindowText(HWND hwnd,LPWSTR text,INT capacity)
 {
     return capacity>0 ? ReadWindowCaption(hwnd,text,capacity) : 0;
 }
+
+static LRESULT dlg_item_text_message(HWND dialog,INT id,UINT message,WPARAM wparam,LPARAM lparam)
+{
+    if (message==WM_GETTEXT && (!lparam || (INT)wparam<=0)) return 0;
+    const HWND child=GetDlgItem(dialog,id);
+    WNDPROC proc;
+    BOOL ansi;
+    /* Both calls are synchronous messages to the control itself: unlike
+     * GetWindowTextW, a stored foreign caption is never a substitute. */
+    if (!child || !caption_target(child,&proc,&ansi,TRUE)) return 0;
+    if (ansi) {
+        /* A SendMessage-compatible ANSI message thunk is not implemented
+         * for this path. Do not probe WM_GETTEXTLENGTH or infer its text. */
+        SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+        return 0;
+    }
+    return proc(child,message,wparam,lparam);
+}
+#define SendDlgItemMessageW dlg_item_text_message
+#include "wine-user32-dialog-text.inc"
+#undef SendDlgItemMessageW
 #endif
 LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
