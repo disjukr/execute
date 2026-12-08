@@ -1,0 +1,253 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* A minimal unhinted SFNT metric driver. Reuse parser/scale functions,
+ * never compact GDI pointers, handles, registry, or host font state. */
+#define TRUE 1
+#define FALSE 0
+#define INT_MAX INT32_MAX
+#define FF_ROMAN 0x10
+#define FF_SWISS 0x20
+#define FF_MODERN 0x30
+#define FF_SCRIPT 0x40
+#define FF_DECORATIVE 0x50
+#define TMPF_FIXED_PITCH 0x01
+#define TMPF_VECTOR 0x02
+#define TMPF_TRUETYPE 0x04
+#define min(a,b) ((a)<(b) ? (a) : (b))
+#define max(a,b) ((a)>(b) ? (a) : (b))
+#define region_memcpy __builtin_memcpy
+#include "../wine/dlls/gdi-sfnt-metrics.h"
+#undef region_memcpy
+#undef max
+#undef min
+#undef TMPF_TRUETYPE
+#undef TMPF_VECTOR
+#undef TMPF_FIXED_PITCH
+#undef FF_DECORATIVE
+#undef FF_SCRIPT
+#undef FF_MODERN
+#undef FF_SWISS
+#undef FF_ROMAN
+#undef INT_MAX
+#undef FALSE
+#undef TRUE
+
+#define WINE_GDI_MAX_FONT_FILE (16u*1024u*1024u)
+#define WINE_GDI_FONT_BUDGET (64u*1024u*1024u)
+#define WINE_GDI_FONT_TOKEN UINT64_C(0x5746000000000000)
+#define FONT_CHARSET_ANSI 0
+#define FONT_CHARSET_DEFAULT 1
+#define FONT_CHARSET_HANGUL 129
+
+WINE_IMPORT("RtlUpcaseUnicodeChar") uint16_t wine_gdi_upcase_font_char(uint16_t);
+
+struct wine_gdi_font_resource {
+    struct wine_gdi_font_resource *next;
+    uint64_t token;
+    size_t mapped;
+    unsigned refs;
+    struct gdi_face_design face;
+    BYTE bytes[];
+};
+
+/* These are Wasm-private allocations, not guest VM views. Only the opted-in
+ * initial thread can reach this registry. Free outside the GDI lock so a
+ * mapping writer cannot wait for another reader blocked on a GDI lock. */
+static void wine_gdi_reap_fonts(void)
+{
+    struct wine_gdi_font_resource **slot=&wine_gdi_memory.fonts;
+    while (*slot) {
+        struct wine_gdi_font_resource *face=*slot;
+        if (face->refs) { slot=&face->next; continue; }
+        *slot=face->next;
+        const size_t mapped=face->mapped;
+        wine_gdi_memory.font_bytes-=mapped;
+        begin_mapping();
+        vm_release_frames(face,mapped);
+        end_mapping();
+    }
+}
+
+static void wine_gdi_dispose_fonts(void)
+{
+    struct wine_gdi_font_resource *face=wine_gdi_memory.fonts;
+    if (!face) return;
+    begin_mapping();
+    while (face) {
+        struct wine_gdi_font_resource *next=face->next;
+        vm_release_frames(face,face->mapped);
+        face=next;
+    }
+    end_mapping();
+    wine_gdi_memory.fonts=NULL;
+    wine_gdi_memory.font_bytes=0;
+}
+
+static uint64_t wine_gdi_add_mem_font(uintptr_t input,uint32_t size,uintptr_t count)
+{
+    if (!input || !size || !count) { set_last_error(87); return 0; }
+    if (size>WINE_GDI_MAX_FONT_FILE || wine_gdi_memory.font_serial==UINT32_MAX) return 0;
+    const size_t mapped=WINE_GDI_ROUND_PAGES(sizeof(struct wine_gdi_font_resource)+size);
+    if (mapped>WINE_GDI_FONT_BUDGET-wine_gdi_memory.font_bytes) return 0;
+    begin_mapping();
+    struct wine_gdi_font_resource *face=NULL;
+    if (guest_can_access(input,size,READ) && guest_can_access(count,4,WRITE)) {
+        face=vm_frames(mapped);
+        if (face) guest_read(face->bytes,input,size);
+    }
+    end_mapping();
+    if (!face) return 0;
+
+    if (!sfnt_read_face((struct sfnt_view){face->bytes,size},&face->face) ||
+        !guest_can_access(count,4,WRITE)) {
+        begin_mapping();
+        vm_release_frames(face,mapped);
+        end_mapping();
+        return 0;
+    }
+    uint64_t token=WINE_GDI_FONT_TOKEN|((uint64_t)wine_gdi_memory.first<<32)|
+                   ++wine_gdi_memory.font_serial;
+    const uint32_t one=1;
+    guest_write(count,&one,4);
+    wine_gdi_lock();
+    face->mapped=mapped;
+    face->token=token;
+    face->refs=1;
+    face->next=wine_gdi_memory.fonts;
+    wine_gdi_memory.fonts=face;
+    wine_gdi_memory.font_bytes+=mapped;
+    wine_gdi_unlock();
+    return token;
+}
+
+static int wine_gdi_remove_mem_font(uint64_t token)
+{
+    int removed=0;
+    if (!token) return 0;
+    wine_gdi_lock();
+    for (struct wine_gdi_font_resource *face=wine_gdi_memory.fonts;face;face=face->next) {
+        if (face->token==token) {
+            face->token=0; /* remove from lookup, retain already selected references */
+            --face->refs;
+            removed=1;
+            break;
+        }
+    }
+    wine_gdi_unlock();
+    if (removed) wine_gdi_reap_fonts();
+    return removed;
+}
+
+static uint32_t wine_gdi_create_font(uintptr_t input,uint32_t size)
+{
+    LOGFONTW request;
+    if (!input) return 0;
+    /* The exact Wine entry allows LOGFONTW, ENUMLOGFONTEXW or
+     * ENUMLOGFONTEXDVW; only the LOGFONT prefix matters in this scope. */
+    if (size!=sizeof(request) && size!=348 && size!=420) { set_last_error(87); return 0; }
+    if (!guest_can_access(input,sizeof(request),READ)) return 0;
+    guest_read(&request,input,sizeof(request));
+    uint32_t handle=0;
+    wine_gdi_lock();
+    const unsigned slot=wine_gdi_free_slot();
+    if (slot<WINE_GDI_OBJECT_LIMIT) {
+        handle=wine_gdi_alloc_handle(slot,NTGDI_OBJ_FONT);
+        struct wine_gdi_memory_object *obj=&wine_gdi_memory.objects[slot];
+        obj->state.font.request=request;
+        obj->state.font.selected=obj->state.font.deleted=0;
+        wine_gdi_publish(handle,0);
+    }
+    wine_gdi_unlock();
+    return handle;
+}
+
+static int wine_gdi_font_name_equal(const WCHAR *a,const WCHAR *b)
+{
+    for (unsigned i=0;i<LF_FACESIZE;++i) {
+        if (a[i]!=b[i] && wine_gdi_upcase_font_char(a[i])!=wine_gdi_upcase_font_char(b[i]))
+            return 0;
+        if (!a[i] || !b[i]) return i!=0 && a[i]==b[i];
+    }
+    return 0; /* neither name was terminated */
+}
+
+static struct wine_gdi_font_resource *wine_gdi_resolve_font(const LOGFONTW *request,TEXTMETRICW *metrics)
+{
+    if (!request->lfFaceName[0] || request->lfWidth || request->lfEscapement ||
+        request->lfOrientation) return NULL;
+    const UINT weight=request->lfWeight ? request->lfWeight : 400;
+    for (struct wine_gdi_font_resource *res=wine_gdi_memory.fonts;res;res=res->next) {
+        const struct gdi_face_design *face=&res->face;
+        if (!res->token || face->weight!=weight || face->italic!=(request->lfItalic!=0) ||
+            !wine_gdi_font_name_equal(request->lfFaceName,face->family)) continue;
+        BYTE charset=request->lfCharSet;
+        if (charset==FONT_CHARSET_DEFAULT) charset=(face->charsets&1) ? FONT_CHARSET_ANSI : FONT_CHARSET_HANGUL;
+        if (!((charset==FONT_CHARSET_ANSI && (face->charsets&1)) ||
+              (charset==FONT_CHARSET_HANGUL && (face->charsets&2)))) continue;
+        UINT scale;
+        if (sfnt_text_metrics(face,request,charset,metrics,&scale)) return res;
+    }
+    return NULL;
+}
+
+static void wine_gdi_release_dc_font(struct wine_gdi_memory_object *dc)
+{
+    struct wine_gdi_font_resource *face=dc->state.dc.face;
+    if (face) --face->refs;
+    struct wine_gdi_memory_object *font=wine_gdi_font_object(dc->state.dc.font);
+    if (font && font->state.font.selected && !--font->state.font.selected && font->state.font.deleted)
+        wine_gdi_hide(font);
+    dc->state.dc.face=NULL;
+    dc->state.dc.font=0;
+}
+
+static int wine_gdi_plain_text_dc(const struct wine_gdi_memory_object *dc)
+{
+    const uintptr_t address=wine_gdi_memory.attrs+(dc-wine_gdi_memory.objects)*sizeof(DC_ATTR);
+    DC_ATTR attr;
+    if (!guest_can_access(address,sizeof(attr),READ)) return 0;
+    guest_read(&attr,address,sizeof(attr));
+    return attr.map_mode==1 && attr.graphics_mode==1; /* MM_TEXT and GM_COMPATIBLE */
+}
+
+static uint32_t wine_gdi_select_font(uint64_t dc_handle,uint64_t font_handle)
+{
+    uint32_t previous=0;
+    wine_gdi_lock();
+    struct wine_gdi_memory_object *dc=wine_gdi_dc(dc_handle);
+    if (!dc || !wine_gdi_plain_text_dc(dc)) goto done;
+    if (dc->state.dc.font==font_handle) { previous=(uint32_t)font_handle; goto done; }
+    struct wine_gdi_memory_object *font=NULL;
+    struct wine_gdi_font_resource *face=NULL;
+    TEXTMETRICW metrics={0};
+    if (font_handle!=wine_gdi_memory.stock_font) {
+        font=wine_gdi_font_object(font_handle);
+        if (!font || font->state.font.deleted) goto done;
+        face=wine_gdi_resolve_font(&font->state.font.request,&metrics);
+        if (!face) goto done; /* No physical face: preserve the prior selection and metrics. */
+        ++font->state.font.selected;
+        ++face->refs;
+    }
+    previous=dc->state.dc.font;
+    wine_gdi_release_dc_font(dc);
+    dc->state.dc.face=face;
+    dc->state.dc.font=(uint32_t)font_handle;
+    dc->state.dc.metrics=metrics;
+done:
+    wine_gdi_unlock();
+    if (previous) wine_gdi_reap_fonts();
+    return previous;
+}
+
+static int wine_gdi_get_text_metrics(uint64_t handle,uintptr_t output)
+{
+    if (!guest_can_access(output,sizeof(TEXTMETRICW),WRITE)) return 0;
+    int ok=0;
+    wine_gdi_lock();
+    const struct wine_gdi_memory_object *dc=wine_gdi_dc(handle);
+    if (dc && dc->state.dc.face && wine_gdi_plain_text_dc(dc)) {
+        guest_write(output,&dc->state.dc.metrics,sizeof(TEXTMETRICW));
+        ok=1;
+    }
+    wine_gdi_unlock();
+    return ok;
+}

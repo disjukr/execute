@@ -3,6 +3,7 @@
 #include <winternl.h>
 #include <limits.h>
 #include <stdint.h>
+#include "authored-metrics-font.inc"
 
 __declspec(dllimport) LONG WINAPI NtCreateSection(HANDLE *,ACCESS_MASK,OBJECT_ATTRIBUTES *,
                                                   LARGE_INTEGER *,ULONG,ULONG,HANDLE);
@@ -13,6 +14,7 @@ __declspec(dllimport) LONG WINAPI NtUnmapViewOfSection(HANDLE,void *);
 __declspec(dllimport) LONG WINAPI NtProtectVirtualMemory(HANDLE,void **,SIZE_T *,ULONG,ULONG *);
 __declspec(dllimport) INT WINAPI NtGdiExtGetObjectW(HGDIOBJ,INT,void *);
 __declspec(dllimport) HGDIOBJ WINAPI NtGdiGetDCObject(HDC,UINT);
+__declspec(dllimport) HGDIOBJ WINAPI NtGdiSelectFont(HDC,HGDIOBJ);
 __declspec(dllimport) BOOL WINAPI NtGdiDeleteObjectApp(HGDIOBJ);
 __declspec(dllimport) HGDIOBJ WINAPI NtGdiSelectBitmap(HDC,HGDIOBJ);
 __declspec(dllimport) HBITMAP WINAPI NtGdiCreateDIBSection(HDC,HANDLE,DWORD,const BITMAPINFO *,
@@ -32,6 +34,8 @@ static DWORD WINAPI denied_thread(void *arg)
 {
     HDC owner_dc=arg;
     CHECK(GetObjectType(owner_dc)==OBJ_MEMDC,60); /* Same guest PEB/table, but distinct TID. */
+    const LOGFONTW logical={.lfHeight=-20,.lfFaceName=L"테스트 Sans"};
+    CHECK(!CreateFontIndirectW(&logical),70);
     for (int i=0;i<100000 && start_probe!=2;++i) {
         DWORD result=0x11223344;
         BITMAP metadata={.bmWidth=778};
@@ -267,6 +271,74 @@ static int test_section(HDC dc,HGDIOBJ stock,WCHAR mode,const WCHAR *cmd,
     return 42;
 }
 
+_Static_assert(sizeof(LOGFONTW)==92 && sizeof(ENUMLOGFONTEXW)==348 &&
+    sizeof(ENUMLOGFONTEXDVW)==420 && sizeof(TEXTMETRICW)==60,"Pinned AMD64 font front ABI");
+
+static int test_font(HDC dc,WCHAR mode,const WCHAR *cmd,const unsigned char *entries)
+{
+    const LOGFONTW request={.lfHeight=-20,.lfCharSet=HANGEUL_CHARSET,
+                            .lfUnderline=1,.lfFaceName=L"테스트 sANS"};
+    HFONT font=CreateFontIndirectW(&request);
+    CHECK(font && GetObjectType(font)==OBJ_FONT,110);
+    if (mode=='h') return (DWORD)(ULONG_PTR)font;
+    if (mode=='y') {
+        ULONG_PTR value=0;
+        for (cmd+=2;*cmd>='0' && *cmd<='9';++cmd) value=value*10+*cmd-'0';
+        CHECK(value && !*cmd && (HFONT)value!=font && !NtGdiSelectFont(dc,(HFONT)value),111);
+        CHECK(NtGdiDeleteObjectApp(font) && DeleteDC(dc),112);
+        return 42;
+    }
+    TEXTMETRICW tm={.tmHeight=12345,.tmAscent=-7};
+    CHECK(!GetTextMetricsW(dc,&tm) && tm.tmHeight==12345 && tm.tmAscent==-7 &&
+          !SelectObject(dc,font),113);
+    DWORD count=123;
+    CHECK(!AddFontMemResourceEx(authored_font,sizeof(authored_font)-4,NULL,&count) && count==123 &&
+          !AddFontMemResourceEx(authored_font,sizeof(authored_font),(void *)(ULONG_PTR)1,&count) &&
+          count==123 &&
+          !AddFontMemResourceEx(authored_font,sizeof(authored_font),NULL,(DWORD *)(ULONG_PTR)0x7ffe0000),114);
+    HANDLE resource=AddFontMemResourceEx(authored_font,sizeof(authored_font),NULL,&count);
+    CHECK(resource && count==1 && !RemoveFontMemResourceEx((HANDLE)font),115);
+    volatile BYTE *clear=authored_font;
+    for (unsigned i=0;i<sizeof(authored_font);++i) clear[i]=0;
+
+    HDC two=CreateCompatibleDC(dc),three=CreateCompatibleDC(NULL);
+    HFONT stock=SelectObject(dc,font);
+    CHECK(two && three && stock && stock!=font && LOWORD(stock)==45 &&
+          GetObjectType(stock)==OBJ_FONT && SelectObject(two,font)==stock,116);
+    CHECK(GetTextMetricsW(dc,&tm) && tm.tmHeight==23 && tm.tmAscent==18 &&
+          tm.tmDescent==5 && tm.tmInternalLeading==3 && tm.tmExternalLeading==0 &&
+          tm.tmAveCharWidth==9 && tm.tmMaxCharWidth==11 && tm.tmWeight==400 &&
+          tm.tmDigitizedAspectX==96 && tm.tmDigitizedAspectY==96 &&
+          tm.tmFirstChar==32 && tm.tmLastChar==0xffff && tm.tmDefaultChar==31 &&
+          tm.tmBreakChar==32 && !tm.tmItalic && tm.tmUnderlined==255 && !tm.tmStruckOut &&
+          tm.tmCharSet==HANGEUL_CHARSET,117);
+    CHECK(!GetTextMetricsW(two,NULL) &&
+          !GetTextMetricsW(two,(TEXTMETRICW *)(ULONG_PTR)0x7ffe0000) &&
+          !NtGdiSelectFont(dc,(HGDIOBJ)(ULONG_PTR)LOWORD(font)),118);
+    LOGFONTW larger=request;
+    larger.lfHeight=46;
+    larger.lfCharSet=ANSI_CHARSET;
+    larger.lfUnderline=0;
+    larger.lfStrikeOut=1;
+    HFONT second=CreateFontIndirectW(&larger);
+    CHECK(second && SelectObject(three,second)==stock && GetTextMetricsW(three,&tm) &&
+          tm.tmHeight==46 && tm.tmAscent==36 && tm.tmDescent==10 &&
+          tm.tmAveCharWidth==17 && tm.tmMaxCharWidth==21 &&
+          !tm.tmUnderlined && tm.tmStruckOut==255 && tm.tmCharSet==ANSI_CHARSET &&
+          SelectObject(three,stock)==second && NtGdiDeleteObjectApp(second),122);
+    CHECK(RemoveFontMemResourceEx(resource) && !RemoveFontMemResourceEx(resource) &&
+          !SelectObject(three,font) && GetTextMetricsW(two,&tm) && tm.tmHeight==23,119);
+    CHECK(NtGdiDeleteObjectApp(font) && entries[24*LOWORD(font)+14] &&
+          SelectObject(dc,stock)==font && entries[24*LOWORD(font)+14] &&
+          GetTextMetricsW(two,&tm) && tm.tmHeight==23 && !SelectObject(dc,font),120);
+    tm.tmHeight=31337;
+    CHECK(!GetTextMetricsW(dc,&tm) && tm.tmHeight==31337 &&
+          SelectObject(two,stock)==font && !entries[24*LOWORD(font)+14] &&
+          !NtGdiDeleteObjectApp(font) && !NtGdiSelectFont(two,font) &&
+          NtGdiDeleteObjectApp(stock) && DeleteDC(dc) && DeleteDC(two) && DeleteDC(three),121);
+    return 42;
+}
+
 int start(void)
 {
     PPEB peb=(PPEB)(ULONG_PTR)__readgsqword(0x60);
@@ -301,6 +373,7 @@ int start(void)
           !NtGdiGetDCObject(dc,0x090000u) && /* NTGDI_OBJ_BITMAP is not the query selector. */
           !GetCurrentObject((HDC)(ULONG_PTR)LOWORD(dc),OBJ_BITMAP),109);
     const unsigned char *entries=*(void *const *)((const char *)peb+0xf8);
+    if (mode=='f' || mode=='h' || mode=='y') return test_font(dc,mode,cmd,entries);
     if (mode=='o') return test_bitmap_metadata(dc,stock);
     if (mode=='m' || mode=='k' || mode=='r') return test_section(dc,stock,mode,cmd,entries);
     if (mode=='s' || mode=='d') return test_dpi(dc,stock,entries,mode=='s' ? 2 : 1);

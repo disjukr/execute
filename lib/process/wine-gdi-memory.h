@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "win32u-gdi-abi.h"
+#include "wine-gdi-font-types.h"
 
 /* Opt-in memory DC and process-local DIB provider. The protected PEB table is a projection
  * for Wine GDI32's client checks, not the source of object identity or
@@ -55,16 +56,23 @@ struct wine_gdi_dib {
 struct wine_gdi_memory_object {
     uint32_t generation, handle;
     union {
-        struct { uint32_t bitmap,seed; unsigned logical_width,logical_height; } dc;
+        struct {
+            uint32_t bitmap,seed,font;
+            unsigned logical_width,logical_height;
+            struct wine_gdi_font_resource *face;
+            TEXTMETRICW metrics;
+        } dc;
+        struct { LOGFONTW request; unsigned selected,deleted; } font;
         struct wine_gdi_dib dib;
     } state;
 };
 static struct {
     uintptr_t peb, table, attrs;
     _GDI_HANDLE_ENTRY *table_backing;
-    uint32_t pid, tid, first, stock;
+    uint32_t pid, tid, first, stock, stock_font, font_serial;
     unsigned locked, seed_width, seed_height, seed_physical_width, seed_physical_height;
-    size_t pixel_bytes;
+    size_t pixel_bytes,font_bytes;
+    struct wine_gdi_font_resource *fonts;
     struct wine_gdi_memory_object objects[WINE_GDI_OBJECT_LIMIT];
     struct { unsigned width,height,bpp; uint32_t pixels; } stock_bitmap;
 } wine_gdi_memory;
@@ -120,6 +128,14 @@ EXPORT("prepareWineGdiMemory") int prepare_wine_gdi_memory(unsigned namespace_id
     wine_gdi_memory.stock_bitmap.width=1;
     wine_gdi_memory.stock_bitmap.height=1;
     wine_gdi_memory.stock_bitmap.bpp=1;
+    /* Default logical font exactly as Wine memory DC; no physical fallback. */
+    const unsigned font_type=NTGDI_OBJ_FONT >> NTGDI_HANDLE_TYPE_SHIFT;
+    const uint16_t font_unique=(1u<<8)|font_type|(NTGDI_HANDLE_STOCK_OBJECT >> NTGDI_HANDLE_TYPE_SHIFT);
+    _GDI_HANDLE_ENTRY *stock_font=&wine_gdi_memory.table_backing[WINE_GDI_STOCK_FONT_INDEX];
+    stock_font->Owner.ProcessId=(uint16_t)active->pid;
+    stock_font->Unique=font_unique;
+    stock_font->Type=(uint8_t)font_type;
+    wine_gdi_memory.stock_font=WINE_GDI_STOCK_FONT_INDEX|((uint32_t)font_unique<<NTGDI_HANDLE_TYPE_SHIFT);
     guest_write(peb+WINE_GDI_PEB_TABLE_OFFSET,&table,8);
     return 1;
 }
@@ -151,6 +167,7 @@ EXPORT("closeWineGdiMemory") void close_wine_gdi_memory(void)
         if ((obj->handle & 0x7f0000u)==NTGDI_OBJ_BITMAP)
             wine_gdi_release_view(&obj->state.dib);
     }
+    wine_gdi_dispose_fonts();
     __builtin_memset(&wine_gdi_memory,0,sizeof(wine_gdi_memory));
     discard_guest_nls_view(table);
     discard_guest_nls_view(attrs);
@@ -172,6 +189,10 @@ static struct wine_gdi_memory_object *wine_gdi_dc(uint64_t handle)
 static struct wine_gdi_memory_object *wine_gdi_dib_object(uint64_t handle)
 {
     return (handle & 0x7f0000u)==NTGDI_OBJ_BITMAP ? wine_gdi_object(handle) : NULL;
+}
+static struct wine_gdi_memory_object *wine_gdi_font_object(uint64_t handle)
+{
+    return (handle&0x7f0000u)==NTGDI_OBJ_FONT ? wine_gdi_object(handle) : NULL;
 }
 static unsigned wine_gdi_free_slot(void)
 {
@@ -258,7 +279,9 @@ static uint32_t wine_gdi_create_dc(uint64_t related)
     if (!guest_can_access(attr_addr,sizeof(DC_ATTR),WRITE)) goto done;
     handle=wine_gdi_alloc_handle(slot,NTGDI_OBJ_MEMDC);
     struct wine_gdi_memory_object *obj=&wine_gdi_memory.objects[slot];
+    __builtin_memset(&obj->state.dc,0,sizeof(obj->state.dc));
     obj->state.dc.bitmap=wine_gdi_memory.stock;
+    obj->state.dc.font=wine_gdi_memory.stock_font;
     int32_t width=1,height=1;
     if (!related && wine_gdi_memory.seed_width) {
         width=wine_gdi_memory.seed_physical_width;
@@ -360,7 +383,8 @@ static int wine_gdi_delete_object(uint64_t handle)
 {
     int ok=0;
     wine_gdi_lock();
-    if (wine_gdi_memory.pid==active->pid && handle==wine_gdi_memory.stock) {
+    if (wine_gdi_memory.pid==active->pid &&
+        (handle==wine_gdi_memory.stock || handle==wine_gdi_memory.stock_font)) {
         ok=1; /* A real system object is never released by DeleteObject. */
     } else {
         struct wine_gdi_memory_object *obj=wine_gdi_dib_object(handle);
@@ -368,7 +392,12 @@ static int wine_gdi_delete_object(uint64_t handle)
             if (obj->state.dib.owner) obj->state.dib.deleted=1;
             else wine_gdi_free_dib(obj);
             ok=1;
+        } else if ((obj=wine_gdi_font_object(handle))) {
+            if (obj->state.font.selected) obj->state.font.deleted=1;
+            else wine_gdi_hide(obj);
+            ok=1;
         } else if ((obj=wine_gdi_dc(handle))) {
+            wine_gdi_release_dc_font(obj);
             wine_gdi_hide(obj);
             const uintptr_t addr=wine_gdi_memory.attrs+(obj-wine_gdi_memory.objects)*sizeof(DC_ATTR);
             const DC_ATTR dead={0};
@@ -386,6 +415,7 @@ static int wine_gdi_delete_object(uint64_t handle)
         }
     }
     wine_gdi_unlock();
+    if (ok) wine_gdi_reap_fonts();
     return ok;
 }
 
@@ -477,3 +507,5 @@ static uint32_t wine_gdi_get_dc_bitmap(uint64_t handle,uint32_t type)
     wine_gdi_unlock();
     return result;
 }
+
+#include "wine-gdi-font.h"
