@@ -53,6 +53,12 @@ static LRESULT CALLBACK frame_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp
     }
     if (message == WM_KEYDOWN) {
         switch (wp) {
+        case 'E':
+            if (set(hwnd, DWMWA_EXCLUDED_FROM_PEEK, 2) != S_OK) ExitProcess(28);
+            return 0;
+        case 'I':
+            if (set(hwnd, DWMWA_EXCLUDED_FROM_PEEK, FALSE) != S_OK) ExitProcess(29);
+            return 0;
         case 'N':
             if (set(hwnd, DWMWA_DISALLOW_PEEK, 2) != S_OK) ExitProcess(26);
             return 0;
@@ -222,6 +228,15 @@ void start(void)
         DwmGetWindowAttribute(live, DWMWA_DISALLOW_PEEK, &setting, sizeof(setting)) != E_INVALIDARG ||
         setting != 0x12345678 ||
         set(live, DWMWA_DISALLOW_PEEK, FALSE) != S_OK) ExitProcess(18);
+    if (DwmGetWindowAttribute(live, DWMWA_EXCLUDED_FROM_PEEK, &setting, sizeof(setting)) != E_INVALIDARG ||
+        DwmGetWindowAttribute(invalid, DWMWA_EXCLUDED_FROM_PEEK, &setting, 2) != E_INVALIDARG ||
+        DwmGetWindowAttribute(invalid, DWMWA_EXCLUDED_FROM_PEEK, &setting, sizeof(setting)) != E_HANDLE ||
+        DwmSetWindowAttribute(live, DWMWA_EXCLUDED_FROM_PEEK, &arg, 2) != E_INVALIDARG ||
+        set(invalid, DWMWA_EXCLUDED_FROM_PEEK, TRUE) != E_HANDLE ||
+        set(live, DWMWA_EXCLUDED_FROM_PEEK, 2) != S_OK ||
+        DwmGetWindowAttribute(live, DWMWA_EXCLUDED_FROM_PEEK, &setting, sizeof(setting)) != E_INVALIDARG ||
+        setting != 0x12345678 ||
+        set(live, DWMWA_EXCLUDED_FROM_PEEK, FALSE) != S_OK) ExitProcess(19);
     ExitProcess(42);
 }
 #endif

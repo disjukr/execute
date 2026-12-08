@@ -21,7 +21,7 @@ HRESULT WINAPI DwmGetWindowAttribute(HWND hwnd, DWORD attr, PVOID value, DWORD s
 {
     unsigned geometry[4];
     if (attr == DWMWA_TRANSITIONS_FORCEDISABLED || attr == DWMWA_NONCLIENT_RTL_LAYOUT ||
-        attr == DWMWA_DISALLOW_PEEK) {
+        attr == DWMWA_DISALLOW_PEEK || attr == DWMWA_EXCLUDED_FROM_PEEK) {
         if (!value || size != sizeof(BOOL)) return E_INVALIDARG;
         /* A valid HWND still yields E_INVALIDARG: these native attributes are write-only. */
         return GuiRequest(hwnd, GUI_IS_WINDOW, 0, geometry) ? E_INVALIDARG : E_HANDLE;
@@ -61,6 +61,7 @@ HRESULT WINAPI DwmSetWindowAttribute(HWND hwnd, DWORD attr, LPCVOID value, DWORD
 {
     unsigned op;
     switch (attr) {
+    case DWMWA_EXCLUDED_FROM_PEEK: op = GUI_DWM_EXCLUDED_FROM_PEEK; break;
     case DWMWA_DISALLOW_PEEK: op = GUI_DWM_DISALLOW_PEEK; break;
     case DWMWA_NONCLIENT_RTL_LAYOUT: op = GUI_DWM_NONCLIENT_RTL; break;
     case DWMWA_TRANSITIONS_FORCEDISABLED: op = GUI_DWM_DISABLE_TRANSITIONS; break;
@@ -74,7 +75,7 @@ HRESULT WINAPI DwmSetWindowAttribute(HWND hwnd, DWORD attr, LPCVOID value, DWORD
     if (!value || size != sizeof(DWORD)) return E_INVALIDARG;
     DWORD data = *(const DWORD *)value;
     if (op == GUI_DWM_DARK_MODE || op == GUI_DWM_DISABLE_TRANSITIONS ||
-        op == GUI_DWM_NONCLIENT_RTL || op == GUI_DWM_DISALLOW_PEEK) {
+        op == GUI_DWM_NONCLIENT_RTL || op == GUI_DWM_DISALLOW_PEEK || op == GUI_DWM_EXCLUDED_FROM_PEEK) {
         data = !!data; /* BOOL accepts any nonzero value. */
     } else if (op == GUI_DWM_CORNER_PREFERENCE) {
         if (data > DWMWCP_ROUNDSMALL) return E_INVALIDARG;

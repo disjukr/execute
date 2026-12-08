@@ -662,8 +662,10 @@
   border-radius: 0;
 }
 .execute-workarea[data-peeking] > .execute-window:not([data-peek]) {
-  opacity: 0;
   pointer-events: none;
+}
+.execute-workarea[data-peeking] > .execute-window:not([data-peek], [data-dwm-no-peek-fade]) {
+  opacity: 0;
 }
 .execute-workarea > .execute-window[data-peek][hidden] {
   display: block;
