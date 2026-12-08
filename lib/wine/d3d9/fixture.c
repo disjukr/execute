@@ -13,7 +13,7 @@ static const GUID unknown_iid={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 
 unsigned GuiRequest(HWND,unsigned,unsigned,const void *);
 enum legacy_cmd { LEGACY_OPEN=1, LEGACY_CLEAR, LEGACY_DRAW, LEGACY_PRESENT, LEGACY_STATUS, LEGACY_CLOSE, LEGACY_RESET, LEGACY_VERTEX_UPLOAD, LEGACY_VERTEX_DRAW, LEGACY_VERTEX_RETIRE,
-    LEGACY_INDEX_UPLOAD, LEGACY_INDEX_DRAW, LEGACY_INDEX_RETIRE, LEGACY_INDEX32, LEGACY_INDEX_STRIP };
+    LEGACY_INDEX_UPLOAD, LEGACY_INDEX_DRAW, LEGACY_INDEX_RETIRE, LEGACY_INDEX32, LEGACY_INDEX_STRIP, LEGACY_SCISSOR };
 struct legacy_request { UINT command,resource,width,height,color,bytes; UINT64 address; };
 _Static_assert(sizeof(struct legacy_request)==32 && offsetof(struct legacy_request,address)==24,"private gfx v3");
 static UINT legacy_send(HWND hwnd,struct legacy_request request)
@@ -48,6 +48,9 @@ _Static_assert(sizeof(struct legacy_index_draw)==20 && offsetof(struct legacy_in
 struct legacy_strip_draw { struct legacy_index_draw range; UINT primitives; };
 _Static_assert(sizeof(struct legacy_strip_draw)==24 && offsetof(struct legacy_strip_draw,primitives)==20,
         "private D3D9 indexed strip payload");
+struct legacy_scissor { UINT enabled; RECT rect; };
+_Static_assert(sizeof(struct legacy_scissor)==20 && offsetof(struct legacy_scissor,rect)==4,
+        "private D3D9 scissor state payload");
 struct fixture_factory { IDirect3D9 iface; LONG refs; };
 struct fixture_buffer;
 struct fixture_device {
@@ -56,7 +59,9 @@ struct fixture_device {
     LONG refs;
     UINT target;
     HWND hwnd;
-    BOOL scene,fvf,cull_none,initialized,strip_attested;
+    BOOL scene,fvf,cull_none,initialized,strip_attested,scissor_attested;
+    RECT scissor;
+    DWORD scissor_enabled;
     UINT stream_offset,stream_stride,external_buffers;
     struct fixture_buffer *stream,*indices,*buffers[BUFFER_KIND_COUNT][LEGACY_BUFFER_SLOTS];
 };
@@ -183,6 +188,7 @@ static HRESULT WINAPI factory_CreateDevice(IDirect3D9 *iface,UINT adapter,D3DDEV
     device->refs=1;
     device->target=target;
     device->hwnd=focus;
+    device->scissor=(RECT){0,0,(LONG)p.BackBufferWidth,(LONG)p.BackBufferHeight};
     IDirect3D9_AddRef(iface);
     *out=&device->iface;
     return D3D_OK;
@@ -479,7 +485,9 @@ static HRESULT WINAPI device_Reset(IDirect3DDevice9 *iface,D3DPRESENT_PARAMETERS
     if (next<=device->target || next>=LEGACY_VERTEX_TOKEN_FIRST)
         return next>LEGACY_BUFFER_TOKEN_LAST ? legacy_status(next) : D3DERR_INVALIDCALL;
     device->target=next;
-    device->strip_attested=FALSE;
+    device->strip_attested=device->scissor_attested=FALSE;
+    device->scissor=(RECT){0,0,(LONG)width,(LONG)height};
+    device->scissor_enabled=FALSE;
     /* Renderer retired the old bindings atomically when Reset committed. */
     if (device->stream) device->stream->token=0;
     if (device->indices) device->indices->token=0;
@@ -516,8 +524,57 @@ static HRESULT WINAPI device_SetFVF(IDirect3DDevice9 *iface,DWORD fvf)
     if (SUCCEEDED(hr)) device_impl(iface)->fvf=TRUE;
     return hr;
 }
+static HRESULT require_scissor(struct fixture_device *device)
+{
+    if (device->scissor_attested) return device_TestCooperativeLevel(&device->iface);
+    const HRESULT hr=legacy_status(legacy_send(device->hwnd,(struct legacy_request){
+        .command=LEGACY_SCISSOR,.resource=device->target}));
+    if (SUCCEEDED(hr)) device->scissor_attested=TRUE;
+    return hr;
+}
+static HRESULT set_scissor(struct fixture_device *device,const RECT *rect,DWORD enabled)
+{
+    const HRESULT admitted=require_scissor(device);
+    if (FAILED(admitted)) return admitted;
+    const struct legacy_scissor state={!!enabled,*rect};
+    const HRESULT hr=legacy_status(legacy_send(device->hwnd,(struct legacy_request){
+        .command=LEGACY_SCISSOR,.resource=device->target,.width=sizeof(state),.bytes=sizeof(state),
+        .address=(UINT64)(UINT_PTR)&state}));
+    if (SUCCEEDED(hr)) {
+        device->scissor=state.rect;
+        device->scissor_enabled=enabled;
+    }
+    return hr;
+}
+static HRESULT WINAPI device_SetScissorRect(IDirect3DDevice9 *iface,const RECT *rect)
+{
+    if (!rect) return D3DERR_INVALIDCALL;
+    struct fixture_device *device=device_impl(iface);
+    return set_scissor(device,rect,device->scissor_enabled);
+}
+static HRESULT WINAPI device_GetScissorRect(IDirect3DDevice9 *iface,RECT *rect)
+{
+    if (!rect) return D3DERR_INVALIDCALL;
+    struct fixture_device *device=device_impl(iface);
+    const HRESULT hr=require_scissor(device);
+    if (SUCCEEDED(hr)) *rect=device->scissor;
+    return hr;
+}
+static HRESULT WINAPI device_GetRenderState(IDirect3DDevice9 *iface,D3DRENDERSTATETYPE state,DWORD *value)
+{
+    if (!value) return D3DERR_INVALIDCALL;
+    if (state!=D3DRS_SCISSORTESTENABLE) return D3DERR_NOTAVAILABLE;
+    struct fixture_device *device=device_impl(iface);
+    const HRESULT hr=require_scissor(device);
+    if (SUCCEEDED(hr)) *value=device->scissor_enabled;
+    return hr;
+}
 static HRESULT WINAPI device_SetRenderState(IDirect3DDevice9 *iface,D3DRENDERSTATETYPE state,DWORD value)
 {
+    if (state==D3DRS_SCISSORTESTENABLE) {
+        struct fixture_device *device=device_impl(iface);
+        return set_scissor(device,&device->scissor,value);
+    }
     if (state!=D3DRS_CULLMODE || value!=D3DCULL_NONE) return D3DERR_INVALIDCALL;
     const HRESULT hr=device_TestCooperativeLevel(iface);
     if (SUCCEEDED(hr)) device_impl(iface)->cull_none=TRUE;

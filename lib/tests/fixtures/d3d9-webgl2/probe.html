@@ -20,9 +20,11 @@ window.sample=(fx,fy,sibling=false)=>{
 };
 const mode=new URL(location.href).searchParams.get("index32");
 const stripMode=new URL(location.href).searchParams.get("strip");
-const stripEnabled=stripMode==="on" || stripMode==="wide", wideEnabled=mode==="on" || stripMode==="wide";
-const shortMode=mode || stripMode;
-const pixelInfo=window.info={phase:"loading",trace:[],serials:[],mode,stripMode};
+const scissorMode=new URL(location.href).searchParams.get("scissor");
+const scissorEnabled=scissorMode==="on";
+const stripEnabled=scissorEnabled || stripMode==="on" || stripMode==="wide", wideEnabled=mode==="on" || stripMode==="wide";
+const shortMode=mode || stripMode || scissorMode;
+const pixelInfo=window.info={phase:"loading",trace:[],serials:[],mode,stripMode,scissorMode};
 const vertexBuffers=new Map(), indexBuffers=new Map();
 const replyStatus={ "invalid-input":0xc000000d,"invalid-resource":0xc0000008,"device-lost":0xc0000008,
   unsupported:0xc00000bb };
@@ -117,7 +119,40 @@ window.verifyRetainedBackend=async()=>{
     firstClient.close(); secondClient.close();
   }
 };
-async function transfer({legacy9,command,resource,width,height,color,bytes,publishLegacy9,commitLegacy9Reset,vertexToken,indexToken,range,commitLegacy9BufferUpload}) {
+window.verifyScissorIsolation=async()=>{
+  const shape={width:11,height:7,format:"rgba8unorm"};
+  const retained=new Worker("/legacy-renderer.js?scissor=1",{type:"module"});
+  const local=await connectGraphicsRenderer(retained);
+  try {
+    const renderer=await local.createDevice({backend:"webgl2",canvas:new OffscreenCanvas(11,7)});
+    const [scissored,other,copy]=await Promise.all(Array.from({length:3},()=>renderer.createTexture2D(shape)));
+    const rect={enabled:true,left:2,top:1,right:8,bottom:5};
+    const bad=async(op,code)=>{
+      try { await op(); } catch(error) { if (error.code===code) return; throw error; }
+      throw Error("Scissor renderer accepted "+code);
+    };
+    await renderer.legacy9Clear(scissored,0x00ff0000);
+    await renderer.legacy9Scissor(scissored,rect);
+    await bad(()=>renderer.legacy9Scissor(scissored,{...rect,top:-0x80000001}),"invalid-input");
+    await bad(()=>renderer.legacy9Scissor(scissored,{...rect,enabled:1}),"invalid-input");
+    await renderer.legacy9Clear(scissored,0x000000ff);
+    const clear=await renderer.legacy9Clear(other,0x00ffff00);
+    const blit=await renderer.copyTexture2D(scissored,copy,{x:0,y:0,width:11,height:7},{x:0,y:0});
+    async function samples(texture,serial) {
+      const {bitmap}=await renderer.snapshotTexture2D(texture,serial);
+      const ctx=new OffscreenCanvas(11,7).getContext("2d");
+      try {
+        ctx.drawImage(bitmap,0,0);
+        return [[0,0],[4,3],[10,6]].map(([x,y])=>Array.from(ctx.getImageData(x,y,1,1).data));
+      } finally { bitmap.close(); }
+    }
+    const result={other:await samples(other,clear),copy:await samples(copy,blit)};
+    await renderer.destroyTexture(scissored);
+    await bad(()=>renderer.legacy9Scissor(scissored,rect),"invalid-resource");
+    return result;
+  } finally { local.close(); }
+};
+async function transfer({legacy9,command,resource,width,height,color,bytes,publishLegacy9,commitLegacy9Reset,vertexToken,indexToken,range,scissor,commitLegacy9BufferUpload}) {
   if (legacy9!==true) throw Error("Unexpected fixture family");
   pixelInfo.trace.push(command);
   try {
@@ -126,12 +161,14 @@ async function transfer({legacy9,command,resource,width,height,color,bytes,publi
       const workerURL=new URL("/legacy-renderer.js",location.href);
       if (wideEnabled) workerURL.searchParams.set("index32","1");
       if (stripEnabled) workerURL.searchParams.set("strip","1");
+      if (scissorEnabled) workerURL.searchParams.set("scissor","1");
       worker=new Worker(workerURL,{type:"module"});
       client=await connectGraphicsRenderer(worker);
       device=await client.createDevice({backend:"webgl2",canvas:new OffscreenCanvas(width,height)});
       if (device.backend!=="webgl2" || device.presentTextureFormat!=="rgba8unorm" || !device.legacy9Draw)
         throw Error("D3D9 renderer capability not attested");
-      if (!!device.createImmutableIndexBuffer32!==wideEnabled || !!device.legacy9DrawIndexedStrip!==stripEnabled)
+      if (!!device.createImmutableIndexBuffer32!==wideEnabled || !!device.legacy9DrawIndexedStrip!==stripEnabled ||
+          !!device.legacy9Scissor!==scissorEnabled)
         throw Error("Incorrect opt-in index capability");
       device.lost.then(()=>{lost=true;});
       target=await device.createTexture2D({width,height,format:"rgba8unorm"});
@@ -177,13 +214,14 @@ async function transfer({legacy9,command,resource,width,height,color,bytes,publi
         await device.destroyTexture(prior);
         for (const buffer of retiredVertices) await device.destroyVertexBuffer(buffer);
         for (const buffer of retiredIndices) await device.destroyIndexBuffer(buffer);
-        await pause(stripMode ? "strip-reset-committed" : mode ? "index32-reset-committed" :
+        await pause(scissorMode ? "scissor-reset-committed" : stripMode ? "strip-reset-committed" : mode ? "index32-reset-committed" :
           ["reset-committed","vertex-reset-committed","index-reset-committed"][resets-2]);
         return token;
       } finally {
         if (!accepted && !lost) await device.destroyTexture(prepared);
       }
     }
+    if (command===16 && !width) return device.legacy9Scissor ? 0 : 0xc00000bb;
     if (command===15 && !width) return device.legacy9DrawIndexedStrip ? 0 : 0xc00000bb;
     if (command===14 && !width) return device.createImmutableIndexBuffer32 ? 0 : 0xc00000bb;
     if (command===8 || command===11 || command===14) {
@@ -206,7 +244,10 @@ async function transfer({legacy9,command,resource,width,height,color,bytes,publi
       return id;
     }
     let serial;
-    if (command===2) serial=await device.legacy9Clear(target,color);
+    if (command===16) {
+      if (!device.legacy9Scissor || bytes!==undefined) return 0xc00000bb;
+      serial=await device.legacy9Scissor(target,scissor);
+    } else if (command===2) serial=await device.legacy9Clear(target,color);
     else if (command===3) serial=await device.legacy9Draw(target,bytes);
     else if (command===9) {
       const source=vertexBuffers.get(width);
@@ -229,7 +270,9 @@ async function transfer({legacy9,command,resource,width,height,color,bytes,publi
         pixelInfo.frames??=[];
         pixelInfo.frames.push([bitmap.width,bitmap.height]);
       } finally { bitmap.close(); }
-      await pause((stripMode ? ["strip-first"] : mode ? ["index32-first","index32-second"] :
+      await pause((scissorMode ? (scissorEnabled ?
+        ["scissor-list","scissor-strip","scissor-clear","scissor-after-reset"] : ["scissor-unavailable"]) :
+        stripMode ? ["strip-first"] : mode ? ["index32-first","index32-second"] :
         ["blue","triangle","old-after-reset","new-after-reset","vertex-reuse","vertex-update","index-first","index-replaced"])[frame++]);
       return 0;
     }
@@ -262,10 +305,11 @@ try {
   });
   if (pixelInfo.unassociated!==42) throw Error("Another test provider acquired D3D9 without opting in");
   pixelInfo.exit=await runProcessGroup(module,files,exe,()=>{},{
-    baseURL,display,commandLine:stripMode==="wide" ? "S" : stripMode==="on" ? "s" : stripMode ? "t" :
+    baseURL,display,commandLine:scissorEnabled ? "c" : scissorMode ? "d" : stripMode==="wide" ? "S" : stripMode==="on" ? "s" : stripMode ? "t" :
       mode==="on" ? "w" : mode ? "?" : "+",testD3D9Fixture:true,
     testD3D9Index32Fixture:wideEnabled || mode==="nocap",
     testD3D9IndexStripFixture:stripEnabled || stripMode==="nocap",
+    testD3D9ScissorFixture:scissorEnabled || scissorMode==="nocap",
     onShellEvent(event,send) {
       if (event.kind!=="surfaceOpen") return;
       windows.set(event.title,{...event,send});

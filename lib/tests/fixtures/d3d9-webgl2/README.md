@@ -158,3 +158,32 @@ node lib/tests/fixtures/d3d9-webgl2/check.mjs BUILD --strip32
 node lib/tests/fixtures/d3d9-webgl2/check.mjs BUILD --strip-disabled
 node lib/tests/fixtures/d3d9-webgl2/check.mjs BUILD --strip-no-capability
 ```
+
+### Opt-in scissor state
+
+Run `check.mjs BUILD --scissor`, then `--scissor-disabled` and
+`--scissor-no-capability`. The pinned Wine D3D9 `device.c` getters/setters
+and `tests/{device,visual}.c` establish a disabled initial state, a RECT
+covering the backbuffer (including after Reset), and scissor affecting
+`Clear` as well as draws. The fixture implements SDK `Set/GetScissorRect`
+and `Set/GetRenderState(D3DRS_SCISSORTESTENABLE)` respectively. DWORD
+readback is exact; nonzero enables testing, and the RECT getter returns the
+raw signed exclusive-edge rectangle, not the clamped effective clip.
+
+Private v3 opcode 16 queries its owning provider with zero width. A mutation
+has width and protected span length exactly 20 and carries a LE Boolean
+word then signed RECT coordinates. The process and owning renderer must
+both opt in, and the live HWND/backbuffer identity is checked before opening
+that span. The server forwards only validated values. This is not a public
+capability, additional viewport/depth support, or a D3D9 driver API.
+The renderer holds state on the exact live texture, clamps coordinates to
+it, then scopes WebGL scissoring around each actual legacy Clear/draw.
+Its intermediate stores guest top row at GL Y=0, so it doesn't invert Y
+until Present, and unrelated Clear/copy/Present remain unclipped.
+
+The AMD64 proof checks asymmetric clipped indexed list/strip pixels on the
+actual guest HWND, clamped and empty RECTs, a clipped Clear, denied foreign
+pointer/target and disabled/no-capability cases, rollback on rejected Reset,
+and a larger successfully Reset backbuffer painted without scissor. A
+second real renderer checks same-context target isolation, copy, and typed
+and retired-identity failures. No CPU readback is part of presentation.
