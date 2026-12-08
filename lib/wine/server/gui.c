@@ -142,9 +142,13 @@ EXPORT("openWindow") unsigned open_window(unsigned tid,unsigned width,unsigned h
     struct window *w=get_user_object(reply.handle,NTUSER_OBJ_WINDOW);
     if (!w) return 0;
     w->client_rect=w->surface_rect=w->window_rect=w->visible_rect=(struct rectangle){0,0,width,height};
-    if (x < INT_MIN + 4096 || x > INT_MAX - 4096) x = 0;
-    if (y < INT_MIN + 4096 || y > INT_MAX - 4096) y = 0;
+    /* The virtual desktop's default location is its origin. Browser shell
+     * presentation can center those windows without inventing guest coords. */
+    if (x==INT_MIN || x==0x8000) x=y=0;
+    if (x < INT_MIN + 4096 || x > INT_MAX - 8192) x = 0;
+    if (y < INT_MIN + 4096 || y > INT_MAX - 8192) y = 0;
     w->window_rect = (struct rectangle){x, y, x + (int)width, y + (int)height};
+    w->has_surface_geometry=true;
     link_window(w,WINPTR_TOP);
     return w->handle;
 }
@@ -282,6 +286,27 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         return 1;
     }
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (op==GUI_READ_WINDOW_GEOMETRY) {
+        result[0]=result[1]=result[2]=result[3]=0;
+        if (!current || !w || !w->thread || w->desktop!=display_desktop ||
+            !w->frame_recorded) return 0;
+        switch (arg) {
+        case WINDOW_GEOMETRY_RECT:
+            result[0]=w->window_rect.left; result[1]=w->window_rect.top;
+            result[2]=w->window_rect.right; result[3]=w->window_rect.bottom;
+            return 1;
+        case WINDOW_GEOMETRY_CLIENT_RECT:
+            result[2]=w->client_rect.right-w->client_rect.left;
+            result[3]=w->client_rect.bottom-w->client_rect.top;
+            return 1;
+        case WINDOW_GEOMETRY_CLIENT_ORIGIN:
+            result[0]=w->window_rect.left+w->frame_left;
+            result[1]=w->window_rect.top+w->frame_top;
+            result[2]=!!(w->shared->info.style.ex & WS_EX_LAYOUTRTL);
+            return 1;
+        }
+        return 0;
+    }
     if (op==GUI_QUERY_WINDOW_THREAD || op==GUI_QUERY_WINDOW_RELATION) {
         result[0]=op==GUI_QUERY_WINDOW_RELATION && arg<=GW_CHILD ? 6 : 1400;
         result[1]=result[2]=result[3]=0;
@@ -419,12 +444,24 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     case GUI_REQUEST_MAXIMIZE:
         post_message(hwnd,0x80000001,op==GUI_REQUEST_MAXIMIZE ? SIZE_MAXIMIZED : SIZE_RESTORED,arg);
         return 1;
+    case GUI_RECORD_WINDOW_FRAME: {
+        if (!w->has_surface_geometry || arg>1) return 0;
+        const unsigned style=w->shared->info.style.ws;
+        int border=(style&WS_THICKFRAME) ? GUEST_FRAME_THICKNESS : 0;
+        w->frame_left=w->frame_right=w->frame_bottom=border;
+        w->frame_top=border+((style&WS_CAPTION)==WS_CAPTION ? GUEST_FRAME_CAPTION : 0)
+            +(arg && (style&WS_CAPTION) ? GUEST_FRAME_MENU : 0);
+        w->window_rect.right=w->window_rect.left+w->client_rect.right+w->frame_left+w->frame_right;
+        w->window_rect.bottom=w->window_rect.top+w->client_rect.bottom+w->frame_top+w->frame_bottom;
+        w->frame_recorded=true;
+        return 1;
+    }
     case GUI_RESIZE: {
         unsigned width=LOWORD(arg), height=HIWORD(arg);
         if (!width || !height || width>4096 || height>4096) return 0;
         w->client_rect=w->surface_rect=w->visible_rect=(struct rectangle){0,0,width,height};
-        w->window_rect.right=w->window_rect.left+(int)width;
-        w->window_rect.bottom=w->window_rect.top+(int)height;
+        w->window_rect.right=w->window_rect.left+(int)width+w->frame_left+w->frame_right;
+        w->window_rect.bottom=w->window_rect.top+(int)height+w->frame_top+w->frame_bottom;
         return 1;
     }
     case GUI_SHOW:

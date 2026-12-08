@@ -53,6 +53,11 @@ GetWindow
 GetParent
 IsWindowVisible
 IsWindowEnabled
+GetWindowRect
+GetClientRect
+MapWindowPoints
+ClientToScreen
+ScreenToClient
 GetWindowLongA
 GetWindowLongW
 GetWindowLongPtrA

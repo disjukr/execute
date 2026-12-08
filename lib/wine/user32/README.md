@@ -84,6 +84,19 @@ minimization); enabled state reads `WS_DISABLED`. Queries cannot see host
 windows, and stale handles leave the PID output unchanged. This slice does
 not implement creation, reparenting or enabling of additional HWND types.
 
+AMD64 geometry queries use the Wine server's virtual guest coordinates.
+`GetWindowRect` returns the outer rectangle and `GetClientRect` returns a
+zero-origin client rectangle. Compact creation records the existing
+non-client frame metrics before `WM_NCCREATE`, and subsequent client
+resizes preserve those insets. `MapWindowPoints`, `ClientToScreen`, and
+`ScreenToClient` translate between registered surface client origins.
+This is fixed 96-DPI geometry (Wine may also request monitor DPI using
+zero); dynamic DPI and mirrored coordinate mappings are not supported.
+Dialog children without registered placement return an error. Browser
+centering, maximize placement and other CSS positions are presentation
+only; they do not become guest coordinates. This does not dispatch
+full Wine's window creation or DPI-awareness APIs.
+
 To run the dispatch regression against the actual built Wine PE in addition
 to the self-contained fixture (build the corresponding Wine NTDLL for the
 probe's additional imports):

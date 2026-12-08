@@ -85,7 +85,23 @@ enum window_service {
     GUI_SHELL_PACKAGE_FOLDER = 58,
     GUI_DCOMP_RETAIN_SHARED_TARGET = 59,
     GUI_DCOMP_OPEN_SHARE_GRAPH = 60,
-    GUI_DCOMP_GET_SHARE_KEY = 61
+    GUI_DCOMP_GET_SHARE_KEY = 61,
+    GUI_READ_WINDOW_GEOMETRY = 62,
+    GUI_RECORD_WINDOW_FRAME = 63
+};
+/* A fixed 96-DPI guest frame, not the browser's CSS decorations. */
+enum {
+    GUEST_FRAME_THICKNESS = 4,
+    GUEST_FRAME_CAPTION = 34,
+    GUEST_FRAME_MENU = 19
+};
+enum window_geometry {
+    WINDOW_GEOMETRY_RECT = 0,
+    WINDOW_GEOMETRY_CLIENT_RECT = 1,
+    WINDOW_GEOMETRY_CLIENT_ORIGIN = 2,
+    WINDOW_GEOMETRY_MAP_POINTS = 3,
+    WINDOW_GEOMETRY_CLIENT_TO_SCREEN = 4,
+    WINDOW_GEOMETRY_SCREEN_TO_CLIENT = 5
 };
 /* QueryWindowRelation accepts the public GW_* range (0..6) plus these
  * guest-private read-only queries. */

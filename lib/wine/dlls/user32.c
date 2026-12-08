@@ -73,6 +73,30 @@ BOOL WINAPI IsWindowEnabled(HWND hwnd)
     return WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_ENABLED);
 }
 
+ULONG_PTR WindowGeometry(HWND hwnd,unsigned op,const void *params,unsigned dpi);
+struct map_window_points_args { HWND target; POINT *points; UINT count,dpi; };
+BOOL WINAPI GetWindowRect(HWND hwnd,RECT *rect)
+{
+    return WindowGeometry(hwnd,WINDOW_GEOMETRY_RECT,rect,96);
+}
+BOOL WINAPI GetClientRect(HWND hwnd,RECT *rect)
+{
+    return WindowGeometry(hwnd,WINDOW_GEOMETRY_CLIENT_RECT,rect,96);
+}
+INT WINAPI MapWindowPoints(HWND from,HWND to,POINT *points,UINT count)
+{
+    struct map_window_points_args args={to,points,count,96};
+    return WindowGeometry(from,WINDOW_GEOMETRY_MAP_POINTS,&args,96);
+}
+BOOL WINAPI ClientToScreen(HWND hwnd,POINT *pt)
+{
+    return WindowGeometry(hwnd,WINDOW_GEOMETRY_CLIENT_TO_SCREEN,pt,96);
+}
+BOOL WINAPI ScreenToClient(HWND hwnd,POINT *pt)
+{
+    return WindowGeometry(hwnd,WINDOW_GEOMETRY_SCREEN_TO_CLIENT,pt,96);
+}
+
 ULONG_PTR WindowStyleLong(HWND hwnd,INT offset,ULONG_PTR value,BOOL write);
 LONG WINAPI GetWindowLongA(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
 LONG WINAPI GetWindowLongW(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
@@ -91,9 +115,9 @@ int WINAPI GetSystemMetrics(int index)
     case SM_CYSCREEN:
         return GuiRequest(NULL,GUI_SCREEN_DIMENSION,index==SM_CYSCREEN,NULL);
     case SM_CXFRAME:
-    case SM_CYFRAME: return 4;
-    case SM_CYCAPTION: return 34;
-    case SM_CYMENU: return 19;
+    case SM_CYFRAME: return GUEST_FRAME_THICKNESS;
+    case SM_CYCAPTION: return GUEST_FRAME_CAPTION;
+    case SM_CYMENU: return GUEST_FRAME_MENU;
     default: return 0;
     }
 }
@@ -240,9 +264,10 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
         title=converted;
     }
     DWORD style=cs->style;
-    if(cs->style&WS_THICKFRAME) {cs->cx-=8;cs->cy-=8;}
-    if((cs->style&WS_CAPTION)==WS_CAPTION) cs->cy-=34;
-    if(cs->hMenu && (cs->style&WS_CAPTION)) cs->cy-=19;
+    const BOOL menu=cs->hMenu && (style&WS_CAPTION);
+    if(style&WS_THICKFRAME) {cs->cx-=2*GUEST_FRAME_THICKNESS;cs->cy-=2*GUEST_FRAME_THICKNESS;}
+    if((style&WS_CAPTION)==WS_CAPTION) cs->cy-=GUEST_FRAME_CAPTION;
+    if(menu) cs->cy-=GUEST_FRAME_MENU;
     if (message_only || !(style&WS_VISIBLE)) {
         if(cs->cx<=0)cs->cx=1;
         if(cs->cy<=0)cs->cy=1;
@@ -250,6 +275,10 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
     HWND hwnd=(HWND)(UINT_PTR)SurfaceOpen(title,cs->cx,cs->cy,name,cs->hMenu,style,cs->dwExStyle,cs->hwndParent,cs->x,cs->y);
     if (converted) HeapFree(GetProcessHeap(),0,converted);
     if (!hwnd) return NULL;
+    if (!GuiRequest(hwnd,GUI_RECORD_WINDOW_FRAME,menu,NULL)) {
+        GuiRequest(hwnd,GUI_RELEASE_WINDOW,0,NULL);
+        return NULL;
+    }
     GuiRequest(hwnd,GUI_WINDOW_STYLE,style,NULL);
     if(message_only || !style) GuiRequest(hwnd,GUI_HIDE,0,NULL);
     HDC dc=DisplayDC(hwnd,cs->cx,cs->cy,cs->hMenu);

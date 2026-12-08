@@ -890,6 +890,93 @@ static uint32_t window_query(uint32_t hwnd,unsigned op,uint64_t arg) {
     return words[1];
 }
 
+static int read_window_geometry(uint32_t hwnd,unsigned kind,uint32_t words[4])
+{
+    uint64_t scratch=(regs.gpr[4]-16)&~UINT64_C(15);
+    if (!guest_can_access(scratch,4*sizeof(*words),WRITE|READ)) {
+        set_last_error(998); /* ERROR_NOACCESS */
+        return 0;
+    }
+    if (!gui_request(hwnd,GUI_READ_WINDOW_GEOMETRY,kind,scratch)) {
+        /* A live HWND with no registered surface geometry is not a fake
+         * zero-sized window. It may be a not-yet-ported dialog child. */
+        set_last_error(hwnd && gui_request(hwnd,GUI_IS_WINDOW,0,0) ? 120 : 1400);
+        return 0;
+    }
+    guest_read(words,scratch,4*sizeof(*words));
+    return 1;
+}
+
+struct window_map_params { uint64_t to,points; uint32_t count,dpi; };
+_Static_assert(sizeof(struct window_map_params)==24,"Wine AMD64 MapWindowPoints parameters");
+
+static int map_window_points(uint32_t from,uint32_t to,uint64_t points,uint32_t count,uint32_t offsets[2])
+{
+    uint32_t source[4]={0}, target[4]={0};
+    if ((from && !read_window_geometry(from,WINDOW_GEOMETRY_CLIENT_ORIGIN,source)) ||
+        (to && !read_window_geometry(to,WINDOW_GEOMETRY_CLIENT_ORIGIN,target))) return 0;
+    if (source[2] || target[2]) {
+        set_last_error(120); /* Mirrored coordinate spaces are not modeled. */
+        return 0;
+    }
+    if (count && !guest_can_access(points,8ull*count,READ|WRITE)) {
+        set_last_error(998);
+        return 0;
+    }
+    offsets[0]=source[0]-target[0];
+    offsets[1]=source[1]-target[1];
+    for (uint32_t i=0;i<count;i++,points+=8) {
+        uint32_t pt[2];
+        guest_read(pt,points,sizeof(pt));
+        pt[0]+=offsets[0]; pt[1]+=offsets[1]; /* Win32 LONG arithmetic */
+        guest_write(points,pt,sizeof(pt));
+    }
+    return 1;
+}
+
+static uint32_t window_geometry(uint32_t hwnd,unsigned operation,uint64_t param,unsigned dpi)
+{
+    uint32_t words[4], offsets[2];
+    if (operation==WINDOW_GEOMETRY_MAP_POINTS) {
+        struct window_map_params args;
+        if (!guest_can_access(param,sizeof(args),READ)) {
+            set_last_error(998);
+            return 0;
+        }
+        guest_read(&args,param,sizeof(args));
+        if (args.dpi && args.dpi!=96) {
+            set_last_error(120); /* guest desktop is fixed at 96 DPI */
+            return 0;
+        }
+        if (!map_window_points(hwnd,(uint32_t)args.to,args.points,args.count,offsets)) return 0;
+        return (offsets[0]&0xffff) | (offsets[1]<<16);
+    }
+    if (operation==WINDOW_GEOMETRY_CLIENT_TO_SCREEN || operation==WINDOW_GEOMETRY_SCREEN_TO_CLIENT) {
+        if (!hwnd) {
+            set_last_error(1400);
+            return 0;
+        }
+        return operation==WINDOW_GEOMETRY_CLIENT_TO_SCREEN
+            ? map_window_points(hwnd,0,param,1,offsets)
+            : map_window_points(0,hwnd,param,1,offsets);
+    }
+    if (operation!=WINDOW_GEOMETRY_RECT && operation!=WINDOW_GEOMETRY_CLIENT_RECT) {
+        set_last_error(87);
+        return 0;
+    }
+    if (dpi && dpi!=96) {
+        set_last_error(120);
+        return 0;
+    }
+    if (!read_window_geometry(hwnd,operation,words)) return 0;
+    if (!guest_can_access(param,sizeof(words),WRITE)) {
+        set_last_error(998);
+        return 0;
+    }
+    guest_write(param,words,sizeof(words));
+    return 1;
+}
+
 static int step(int single_slice) {
     mapping_checkpoint();
     unsigned event;
@@ -934,6 +1021,28 @@ static int step(int single_slice) {
             if (regs.rip == wine_win32u_pc[WINE_CALL_HWND_PARAM] &&
                 (uint32_t)regs.gpr[0] == WINE_NTUSER_CALL_HWND_PARAM_SERVICE) {
                 const uint32_t selector = regs.gpr[8];
+                if (selector==WINE_GET_WINDOW_RECT_SELECTOR || selector==WINE_GET_CLIENT_RECT_SELECTOR) {
+                    const uint64_t args=regs.gpr[2];
+                    if (!guest_can_access(args,12,READ)) {
+                        set_last_error(998);
+                        regs.gpr[0]=0;
+                    } else {
+                        uint64_t output;
+                        uint32_t dpi;
+                        guest_read(&output,args,sizeof(output));
+                        guest_read(&dpi,args+8,sizeof(dpi));
+                        regs.gpr[0]=window_geometry(regs.gpr[10],selector==WINE_GET_WINDOW_RECT_SELECTOR ?
+                            WINDOW_GEOMETRY_RECT : WINDOW_GEOMETRY_CLIENT_RECT,output,dpi);
+                    }
+                    return 0;
+                }
+                if (selector==WINE_MAP_WINDOW_POINTS_SELECTOR || selector==WINE_CLIENT_TO_SCREEN_SELECTOR ||
+                    selector==WINE_SCREEN_TO_CLIENT_SELECTOR) {
+                    const unsigned operation=selector==WINE_MAP_WINDOW_POINTS_SELECTOR ? WINDOW_GEOMETRY_MAP_POINTS :
+                        selector==WINE_CLIENT_TO_SCREEN_SELECTOR ? WINDOW_GEOMETRY_CLIENT_TO_SCREEN : WINDOW_GEOMETRY_SCREEN_TO_CLIENT;
+                    regs.gpr[0]=window_geometry(regs.gpr[10],operation,regs.gpr[2],96);
+                    return 0;
+                }
                 if (selector==WINE_GET_WINDOW_THREAD_SELECTOR) {
                     regs.gpr[0]=window_query(regs.gpr[10],GUI_QUERY_WINDOW_THREAD,regs.gpr[2]);
                     return 0;
@@ -1165,6 +1274,7 @@ static int step(int single_slice) {
     case GUI_REQUEST: regs.gpr[0]=gui_request(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]); break;
     case WINDOW_STYLE_LONG: regs.gpr[0]=window_style_long(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]); break;
     case WINDOW_QUERY: regs.gpr[0]=window_query(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
+    case WINDOW_GEOMETRY: regs.gpr[0]=window_geometry(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]); break;
     case COMPOSITION_COMMIT: regs.gpr[0]=composition_commit(regs.gpr[1],regs.gpr[2]); break;
     case SURFACE_PRESENT: surface_present(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case ENTER_CS: regs.gpr[0] = enter_cs(regs.gpr[1]); break;
