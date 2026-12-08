@@ -54,7 +54,7 @@ static HRESULT WINAPI raster_begin(software_surface *s,const RECT *rect,REFIID i
         (UINT)r.right>s->width || (UINT)r.bottom>s->height) return E_INVALIDARG;
     if (!s->initialized && (r.left || r.top || (UINT)r.right!=s->width || (UINT)r.bottom!=s->height))
         return E_INVALIDARG;
-    HRESULT hr=create_software_texture(s->dev->renderer,r.right-r.left,r.bottom-r.top,&s->update);
+    HRESULT hr=create_software_render_texture(s->dev->renderer,r.right-r.left,r.bottom-r.top,&s->update);
     if (FAILED(hr)) return hr;
     s->rect=r;
     s->dev->drawing=s;

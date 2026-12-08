@@ -2,7 +2,11 @@
 #include <dcomp.h>
 #include <d3d11.h>
 
+struct software_texture_view;
 extern "C" {
+__declspec(dllimport) HRESULT ExecuteTestCreateView(IDXGIDevice *,IDXGISurface *,DXGI_FORMAT,software_texture_view **);
+__declspec(dllimport) HRESULT ExecuteTestClearView(IDXGIDevice *,software_texture_view *,const FLOAT *);
+__declspec(dllimport) void ExecuteTestReleaseView(software_texture_view *);
 __declspec(dllimport) HRESULT ExecuteTestCreateSoftwareDevice(IDXGIDevice **);
 __declspec(dllimport) HRESULT ExecuteTestUpload(IDXGISurface *,const RECT *,const void *,SIZE_T,UINT);
 __declspec(dllimport) int _cputs(const char *);
@@ -69,10 +73,15 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
             require(surface->BeginDraw(&rect,__uuidof(IDXGISurface),(void **)&updates,&offset)==S_OK,19);
             DXGI_SURFACE_DESC desc;
             require(updates->GetDesc(&desc)==S_OK && desc.Width==2 && desc.Height==2 && !offset.x && !offset.y,20);
-            BYTE patch[16];
-            color_bytes(patch,4,0xffffff00u);
-            require(ExecuteTestUpload(updates,nullptr,patch,sizeof(patch),8)==S_OK,21);
+            IDXGIDevice *owner;
+            software_texture_view *view;
+            require(updates->GetDevice(__uuidof(IDXGIDevice),(void **)&owner)==S_OK &&
+                    ExecuteTestCreateView(owner,updates,DXGI_FORMAT_B8G8R8A8_UNORM,&view)==S_OK,21);
             updates->Release();
+            const FLOAT yellow[4]={1.5f,1.0f,-0.25f,1.0f};
+            require(ExecuteTestClearView(owner,view,yellow)==S_OK,34);
+            ExecuteTestReleaseView(view);
+            owner->Release();
             require(surface->EndDraw()==S_OK && visual->SetOffsetX(6)==S_OK,22);
             _cputs("staged\n");
             return 0;

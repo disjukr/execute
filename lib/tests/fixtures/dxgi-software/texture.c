@@ -11,7 +11,7 @@ struct texture {
     IDXGIDevice *device;
     DXGI_SURFACE_DESC desc;
     UINT pitch;
-    BOOL mapped;
+    BOOL mapped, render_target;
     BYTE pixels[];
 };
 static const IDXGIDeviceVtbl device_vtable;
@@ -156,7 +156,8 @@ BOOL is_software_texture_device(const IDXGIDevice *device)
 {
     return device && device->lpVtbl==&device_vtable;
 }
-HRESULT create_software_texture(IDXGIDevice *device, UINT width, UINT height, IDXGISurface **out)
+static HRESULT create_texture(IDXGIDevice *device, UINT width, UINT height, BOOL render_target,
+                              IDXGISurface **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
@@ -171,9 +172,20 @@ HRESULT create_software_texture(IDXGIDevice *device, UINT width, UINT height, ID
     s->desc=(DXGI_SURFACE_DESC){.Width=width,.Height=height,.Format=DXGI_FORMAT_B8G8R8A8_UNORM,
                                .SampleDesc={1,0}};
     s->pitch=pitch;
+    s->render_target=render_target;
     IDXGIDevice_AddRef(device);
     *out=&s->iface;
     return S_OK;
+}
+
+HRESULT create_software_texture(IDXGIDevice *device, UINT width, UINT height, IDXGISurface **out)
+{
+    return create_texture(device,width,height,FALSE,out);
+}
+
+HRESULT create_software_render_texture(IDXGIDevice *device, UINT width, UINT height, IDXGISurface **out)
+{
+    return create_texture(device,width,height,TRUE,out);
 }
 
 static BOOL enough_bytes(SIZE_T size, UINT pitch, UINT row_bytes, UINT height)
@@ -214,5 +226,53 @@ HRESULT snapshot_software_texture(IDXGISurface *surface, void *pixels, SIZE_T si
     const UINT row_bytes=s->desc.Width*4;
     if (!enough_bytes(size,pitch,row_bytes,s->desc.Height)) return E_INVALIDARG;
     copy_pixel_rows(pixels,pitch,s->pixels,s->pitch,row_bytes,s->desc.Height);
+    return S_OK;
+}
+
+struct software_texture_view { struct texture *resource; };
+
+HRESULT create_software_texture_view(IDXGIDevice *device, IDXGISurface *texture, DXGI_FORMAT format,
+                                     software_texture_view **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    struct texture *resource=from_surface(texture);
+    if (!resource || !device || resource->device!=device) return E_INVALIDARG;
+    if (!resource->render_target || format!=resource->desc.Format) return DXGI_ERROR_UNSUPPORTED;
+    software_texture_view *view=allocate(sizeof(*view));
+    if (!view) return E_OUTOFMEMORY;
+    view->resource=resource;
+    texture_retain(&resource->iface);
+    *out=view;
+    return S_OK;
+}
+
+void release_software_texture_view(software_texture_view *view)
+{
+    if (!view) return;
+    texture_release(&view->resource->iface);
+    dispose(view);
+}
+
+/* D3D11.3 Functional Specification §3.2.3.6: NaN becomes zero, then
+ * saturate, scale, add half and truncate for linear UNORM. */
+static BYTE unorm8(FLOAT channel)
+{
+    if (!(channel>0.0f)) return 0;
+    if (channel>=1.0f) return 255;
+    return (BYTE)((double)channel*255.0+0.5);
+}
+
+HRESULT clear_software_texture_view(IDXGIDevice *device, software_texture_view *view, const FLOAT rgba[4])
+{
+    if (!view || !device || view->resource->device!=device || !rgba) return E_INVALIDARG;
+    struct texture *resource=view->resource;
+    if (resource->mapped) return DXGI_ERROR_INVALID_CALL;
+    const BYTE bgra[4]={unorm8(rgba[2]),unorm8(rgba[1]),unorm8(rgba[0]),unorm8(rgba[3])};
+    for (UINT y=0;y<resource->desc.Height;++y) {
+        BYTE *dst=resource->pixels+y*resource->pitch;
+        for (UINT x=0;x<resource->desc.Width;++x)
+            for (UINT channel=0;channel<4;++channel) dst[4*x+channel]=bgra[channel];
+    }
     return S_OK;
 }

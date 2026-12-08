@@ -7,8 +7,55 @@ static void require(BOOL condition, UINT code) { if (!condition) ExitProcess(cod
 static const IID unrelated={0xdeadbeef};
 static const IID d3d_device={0xdb6f6ddb,0xac77,0x4e88,{0x82,0x53,0x81,0x9d,0xf9,0xbb,0xf1,0x40}};
 
+static void check_typed_clear(void)
+{
+    IDXGIDevice *owner,*foreign;
+    require(create_software_texture_device(&owner)==S_OK && create_software_texture_device(&foreign)==S_OK,32);
+    IDXGISurface *texture,*staging,*alias;
+    require(create_software_render_texture(owner,3,2,&texture)==S_OK &&
+            create_software_texture(owner,3,2,&staging)==S_OK,33);
+    software_texture_view *view=NULL;
+    require(create_software_texture_view(owner,staging,DXGI_FORMAT_B8G8R8A8_UNORM,&view)==
+            DXGI_ERROR_UNSUPPORTED && !view && IDXGISurface_Release(staging)==0,34);
+    require(create_software_texture_view(owner,texture,DXGI_FORMAT_R8G8B8A8_UNORM,&view)==
+            DXGI_ERROR_UNSUPPORTED && !view,35);
+    require(create_software_texture_view(foreign,texture,DXGI_FORMAT_B8G8R8A8_UNORM,&view)==
+            E_INVALIDARG && !view,36);
+    require(create_software_texture_view(owner,texture,DXGI_FORMAT_B8G8R8A8_UNORM,&view)==S_OK,37);
+    require(IDXGISurface_QueryInterface(texture,&IID_IDXGISurface,(void **)&alias)==S_OK && alias==texture &&
+            IDXGISurface_Release(texture)==2,38);
+    const FLOAT color[4]={1.25f,-0.25f,0.5f,0.25f};
+    require(clear_software_texture_view(foreign,view,color)==E_INVALIDARG &&
+            clear_software_texture_view(owner,view,NULL)==E_INVALIDARG,39);
+    DXGI_MAPPED_RECT map;
+    require(IDXGISurface_Map(alias,&map,DXGI_MAP_WRITE)==S_OK && map.Pitch==64,40);
+    map.pBits[12]=0x7b;
+    map.pBits[map.Pitch+12]=0x7c;
+    require(clear_software_texture_view(owner,view,color)==DXGI_ERROR_INVALID_CALL &&
+            IDXGISurface_Unmap(alias)==S_OK,41);
+    require(clear_software_texture_view(owner,view,color)==S_OK,50);
+    require(IDXGISurface_Map(alias,&map,DXGI_MAP_READ)==S_OK,43);
+    for (UINT y=0;y<2;++y) for (UINT x=0;x<3;++x) {
+        const BYTE *pixel=map.pBits+y*map.Pitch+x*4;
+        require(pixel[0]==128 && pixel[1]==0 && pixel[2]==255 && pixel[3]==64,44);
+    }
+    require(map.pBits[12]==0x7b && map.pBits[map.Pitch+12]==0x7c && IDXGISurface_Unmap(alias)==S_OK,45);
+    const union {UINT32 bits; FLOAT value;} nan={0x7fc00000}, pos_inf={0x7f800000}, neg_inf={0xff800000};
+    const FLOAT endpoints[4]={nan.value,pos_inf.value,neg_inf.value,1.0f};
+    require(clear_software_texture_view(owner,view,endpoints)==S_OK &&
+            IDXGISurface_Map(alias,&map,DXGI_MAP_READ)==S_OK,46);
+    require(map.pBits[0]==0 && map.pBits[1]==255 && map.pBits[2]==0 && map.pBits[3]==255 &&
+            IDXGISurface_Unmap(alias)==S_OK,47);
+    require(IDXGISurface_Release(alias)==1 && IDXGIDevice_Release(owner)==1 &&
+            IDXGIDevice_Release(foreign)==0,48);
+    /* View owns the texture and its device transitively, even with no caller reference. */
+    require(clear_software_texture_view(owner,view,color)==S_OK,49);
+    release_software_texture_view(view);
+}
+
 void start(void)
 {
+    check_typed_clear();
     IDXGIDevice *device,*origin;
     require(create_software_texture_device(&device)==S_OK,1);
     IUnknown *identity,*texture_identity,*from_subobject;
