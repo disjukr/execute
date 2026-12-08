@@ -13,7 +13,7 @@ supported shape is one owned undecorated child dialog with no menu, resource
 class, or embedded font and one pre-registered Unicode `ExecuteTemplatePageControl`
 with real `WS_TABSTOP`, `WS_EX_NOPARENTNOTIFY`, and a nonzero control ID.
 The existing attested GUI94 provider must be selected; no existing ordinary
-child request can use this shape.
+child request can use this shape. The diagnostics explicitly select their\nguest-local USER32 through dllSearch.filesystemFirst; normal DLL loading\nkeeps the bundled USER32 and does not consult the provider for it.
 
 The borrowed font must be realized by guest GDI. DLU scaling measures the
 same 52 characters as pinned Wine `win32u/sysparams.c` and uses its average
