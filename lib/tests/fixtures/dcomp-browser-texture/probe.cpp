@@ -2,6 +2,9 @@
 #include <dcomp.h>
 #include <dxgi.h>
 #include <d3d11.h>
+#ifdef EXECUTE_TEST_DXGI_HWND
+#include "../../../process/process-services.h"
+#endif
 #ifdef EXECUTE_TEST_D3D11_SHADER
 #include "shader-fixture-code.h"
 #endif
@@ -1028,6 +1031,146 @@ static void test_readback(WCHAR mode)
 }
 #endif
 
+#ifdef EXECUTE_TEST_DXGI_HWND
+static IDXGISwapChain *window_chain;
+static ID3D11Texture2D *window_back;
+
+static void clear_window_back(bool green)
+{
+    ID3D11DeviceContext *context;
+    ID3D11RenderTargetView *view;
+    require(d3d->CreateRenderTargetView(window_back,nullptr,&view)==S_OK,410);
+    d3d->GetImmediateContext(&context);
+    const FLOAT color[4]={green ? 0.0f : 1.0f,green ? 1.0f : 0.0f,0,1};
+    context->ClearRenderTargetView(view,color);
+    context->Release();
+    require(view->Release()==0,411);
+}
+static void expect_present_count(UINT expected)
+{
+    UINT count=0xffffffffu;
+    require(window_chain->GetLastPresentCount(&count)==S_OK && count==expected,412);
+}
+static void finish_swapchain(bool still_live)
+{
+    require(window_chain->Release()==0,413);
+    window_chain=nullptr;
+    D3D11_TEXTURE2D_DESC desc;
+    window_back->GetDesc(&desc);
+    require(desc.Width==4 && desc.Height==3 && desc.Format==DXGI_FORMAT_B8G8R8A8_UNORM,414);
+    if (still_live) clear_window_back(true); // actual GPU resource survives final chain Release
+    require(window_back->Release()==0,415);
+    window_back=nullptr;
+    PostQuitMessage(42);
+}
+static LRESULT CALLBACK swapchain_wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
+{
+    if (msg==WM_PAINT)
+    {
+        PAINTSTRUCT paint;
+        HDC dc=BeginPaint(hwnd,&paint);
+        HBRUSH blue=CreateSolidBrush(RGB(0,0,255));
+        FillRect(dc,&paint.rcPaint,blue);
+        DeleteObject(blue);
+        EndPaint(hwnd,&paint);
+        return 0;
+    }
+    if (msg==WM_KEYDOWN) switch(w)
+    {
+        case 'A': clear_window_back(false); _cputs("window staged red\n"); return 0;
+        case 'B': require(window_chain->Present(0,0)==S_OK,416); expect_present_count(1);
+                  _cputs("window present red\n"); return 0;
+        case 'C': clear_window_back(true); _cputs("window staged green\n"); return 0;
+        case 'D': require(window_chain->Present(0,0)==S_OK,417); expect_present_count(2);
+                  _cputs("window present green\n"); return 0;
+        case 'F': require(GuiRequest(hwnd,GUI_HIDE,0,nullptr),441);
+                  require(window_chain->Present(0,0)==DXGI_STATUS_OCCLUDED,418); expect_present_count(2);
+                  require(GuiRequest(hwnd,GUI_SHOW,0,nullptr),442);
+                  _cputs("hidden present withheld\n"); return 0;
+        case 'L': require(window_chain->Present(0,0)==DXGI_ERROR_DEVICE_REMOVED,419);
+                  require(d3d->GetDeviceRemovedReason()==DXGI_ERROR_DEVICE_REMOVED,420);
+                  expect_present_count(2); _cputs("lost frame withheld\n"); return 0;
+        case 'X': {
+            const bool live=d3d->GetDeviceRemovedReason()==S_OK;
+            require(DestroyWindow(hwnd),421);
+            require(window_chain->Present(0,0)==DXGI_ERROR_DEVICE_REMOVED,422);
+            expect_present_count(2);
+            _cputs(live ? "retired HWND independently rejected\n" : "lost swapchain released\n");
+            finish_swapchain(live);
+            return 0;
+        }
+    }
+    return DefWindowProcW(hwnd,msg,w,l);
+}
+
+static void test_window_swapchain(WCHAR mode,IDXGIFactory1 *factory)
+{
+    WNDCLASSW wc={};
+    wc.lpfnWndProc=swapchain_wndproc;
+    wc.lpszClassName=L"ExecuteDxgiHwndSwapchain";
+    require(RegisterClassW(&wc)!=0,423);
+    HWND hwnd=CreateWindowExW(0,wc.lpszClassName,L"DXGI browser swapchain",
+        WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,120,110,nullptr,nullptr,nullptr,nullptr);
+    require(hwnd!=nullptr,424);
+    const DXGI_SWAP_CHAIN_DESC desc={{4,3,{0,1},DXGI_FORMAT_B8G8R8A8_UNORM,
+        DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED,DXGI_MODE_SCALING_UNSPECIFIED},
+        {1,0},DXGI_USAGE_RENDER_TARGET_OUTPUT,1,hwnd,TRUE,DXGI_SWAP_EFFECT_SEQUENTIAL,0};
+    auto candidate=desc;
+    if (mode==L']')
+    {
+        window_chain=(IDXGISwapChain *)1;
+        require(factory->CreateSwapChain(d3d,&candidate,&window_chain)==DXGI_ERROR_UNSUPPORTED && !window_chain,425);
+        const UINT malformed[8]={5,1};
+        require(GuiRequest(hwnd,0xffff0101,2,malformed)==0xc000000d,443);
+        require(DestroyWindow(hwnd),426);
+        factory->Release();
+        require(d3d->Release()==1 && device->Release()==0,427);
+        ExitProcess(42);
+    }
+    candidate.SwapEffect=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    require(factory->CreateSwapChain(d3d,&candidate,&window_chain)==DXGI_ERROR_UNSUPPORTED && !window_chain,428);
+    candidate=desc;
+    candidate.OutputWindow=(HWND)(UINT_PTR)0x7fffffff;
+    require(factory->CreateSwapChain(d3d,&candidate,&window_chain)==DXGI_ERROR_INVALID_CALL && !window_chain &&
+        d3d->GetDeviceRemovedReason()==S_OK,429);
+    Impostor foreign;
+    candidate=desc;
+    require(factory->CreateSwapChain(&foreign,&candidate,&window_chain)==DXGI_ERROR_INVALID_CALL && !window_chain,430);
+    require(factory->CreateSwapChain(d3d,&candidate,&window_chain)==S_OK && window_chain,431);
+    IDXGISwapChain *duplicate=(IDXGISwapChain *)1;
+    require(factory->CreateSwapChain(d3d,&candidate,&duplicate)==DXGI_ERROR_INVALID_CALL && !duplicate,432);
+    IDXGIFactory1 *back_factory;
+    require(window_chain->GetParent(__uuidof(IDXGIFactory1),(void **)&back_factory)==S_OK && back_factory==factory,433);
+    back_factory->Release();
+    factory->Release();
+    IDXGIDevice *owner;
+    require(window_chain->GetDevice(__uuidof(IDXGIDevice),(void **)&owner)==S_OK && owner==device,434);
+    owner->Release();
+    IDXGISurface *dxgi;
+    require(window_chain->GetBuffer(0,__uuidof(ID3D11Texture2D),(void **)&window_back)==S_OK &&
+        window_chain->GetBuffer(0,__uuidof(IDXGISurface),(void **)&dxgi)==S_OK,435);
+    same_identity(window_back,dxgi,true);
+    dxgi->Release();
+    dxgi=(IDXGISurface *)1;
+    require(window_chain->GetBuffer(1,__uuidof(IDXGISurface),(void **)&dxgi)==DXGI_ERROR_INVALID_CALL && !dxgi,436);
+    require(window_chain->GetDesc(&candidate)==S_OK && candidate.OutputWindow==hwnd &&
+        candidate.BufferCount==1 && candidate.BufferDesc.Width==4,437);
+    require(window_chain->ResizeBuffers(1,4,3,DXGI_FORMAT_B8G8R8A8_UNORM,0)==DXGI_ERROR_UNSUPPORTED &&
+        window_chain->SetFullscreenState(TRUE,nullptr)==DXGI_ERROR_UNSUPPORTED &&
+        window_chain->Present(1,0)==DXGI_ERROR_UNSUPPORTED && window_chain->Present(0,DXGI_PRESENT_TEST)==DXGI_ERROR_UNSUPPORTED &&
+        window_chain->Present(0,0)==DXGI_ERROR_INVALID_CALL,438);
+    expect_present_count(0);
+    InvalidateRect(hwnd,nullptr,FALSE);
+    _cputs("window ready\n");
+    MSG msg;
+    int result;
+    while ((result=GetMessageW(&msg,nullptr,0,0))>0) DispatchMessageW(&msg);
+    require(!result && msg.wParam==42 && !window_chain && !window_back,439);
+    require(d3d->Release()==1 && device->Release()==0,440);
+    ExitProcess(42);
+}
+#endif
+
 extern "C" void start(void)
 {
     const WCHAR mode=GetCommandLineW()[0];
@@ -1067,6 +1210,13 @@ extern "C" void start(void)
     HRESULT hr=ExecuteDxgiCreateDevice(adapter,&device);
     if(plain) { require(hr==DXGI_ERROR_UNSUPPORTED && !device,62); ExitProcess(42); }
     require(hr==S_OK && device,63);
+#endif
+#ifdef EXECUTE_TEST_DXGI_HWND
+    if (mode==L'[' || mode==L']' || mode==L';')
+    {
+        adapter->Release();
+        test_window_swapchain(mode,factory);
+    }
 #endif
     factory->Release();
     adapter->Release();

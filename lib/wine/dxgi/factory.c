@@ -237,12 +237,19 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_GetWindowAssociation(IDXGIFactory1
     *out=NULL;
     return DXGI_ERROR_UNSUPPORTED;
 }
+#ifdef EXECUTE_DXGI_HWND_FIXTURE
+static HRESULT create_window_swapchain(IDXGIFactory1 *,IUnknown *,const DXGI_SWAP_CHAIN_DESC *,IDXGISwapChain **);
+#endif
 static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChain(IDXGIFactory1 *iface,IUnknown *device,
         DXGI_SWAP_CHAIN_DESC *desc,IDXGISwapChain **out)
 {
     if (!out) return DXGI_ERROR_INVALID_CALL;
     *out=NULL;
+#ifdef EXECUTE_DXGI_HWND_FIXTURE
+    return create_window_swapchain(iface,device,desc,out);
+#else
     return DXGI_ERROR_UNSUPPORTED;
+#endif
 }
 static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSoftwareAdapter(IDXGIFactory1 *iface,HMODULE driver,IDXGIAdapter **out)
 {
@@ -285,6 +292,9 @@ static HRESULT dxgi_factory_create(REFIID iid,void **out,BOOL extended)
 #include "d3d11-texture.inc"
 #ifdef EXECUTE_D3D11_COM_FIXTURE
 #include "d3d11-fixture-com.inc"
+#ifdef EXECUTE_DXGI_HWND_FIXTURE
+#include "window-swapchain.inc"
+#endif
 #endif
 #endif
 #endif

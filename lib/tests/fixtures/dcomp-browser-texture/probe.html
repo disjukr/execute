@@ -34,6 +34,7 @@ const shader=options.has("shader");
 const bindings=options.has("bindings");
 const draw=options.has("draw");
 const readback=options.has("readback");
+const dxgiHwnd=options.has("dxgi-hwnd");
 const baseRenderer="/graphics/snapshot-worker.js"+(vertex ? "?rtv&vertex" : rtv ? "?rtv" : "");
 const rendererPath=baseRenderer+(shader ? "&stages" : "")+(draw ? "&draw" : "")+(readback ? "&readback" : "");
 window.state={log:"",pending:true,commands:[],drawRanges:[],mode};
@@ -286,13 +287,26 @@ try {
     heldReadback?.();
     return true;
   };
+  let heldSwapchainFrame,frames=0;
+  window.allowLostSwapchainFrame=async()=>{
+    await window.forceLoss();
+    heldSwapchainFrame?.();
+    return true;
+  };
   const transferDevice=mode==="readback-loss" ? {...device, async readTexture2D(...args) {
     const bytes=await device.readTexture2D(...args);
     await new Promise(resolve=>{ heldReadback=resolve; window.state.waitingReadback=true; });
     return bytes;
+  }} : mode==="swapchain-loss" ? {...device, async snapshotTexture2D(...args) {
+    const snapshot=await device.snapshotTexture2D(...args);
+    if (++frames===3) await new Promise(resolve=>{
+      heldSwapchainFrame=resolve;
+      window.state.waitingSwapchainFrame=true;
+    });
+    return snapshot;
   }} : device;
   try {
-    const transfer=bindDxgiTestDevice(transferDevice,{snapshots:registry,shaderService,readbackFixture:readback,...(vertex ? {
+    const transfer=bindDxgiTestDevice(transferDevice,{snapshots:registry,shaderService,windowFixture:dxgiHwnd,readbackFixture:readback,...(vertex ? {
       didCreateVertexBuffer(handle) {
         if (heldVertex && !draw) throw Error("Unexpected second guest buffer allocation");
         // Keep the separate original 48-byte vertex probe and stale-target
@@ -302,8 +316,9 @@ try {
     } : {})});
     const exit=await runProcessGroup(module,files,exe,chunk=>{window.state.log+=new TextDecoder().decode(chunk);},{
       ...baseOptions,commandLine:mode==="feature" ? "!" : mode==="pitch" ? "~" : mode==="resource" ? "%" : mode==="dxgi-only" ? "&" : mode==="invalid-clear" ? ":" : mode==="wire-scope" ? "^" : mode==="draw-invalid" ? ">" : mode==="copy-region" ? "@" :
-        mode==="readback" ? "(" : mode==="readback-loss" ? ")" : mode==="readback-disabled" ? "{" : "+",
-      testD3D11ReadbackFixture:readback,testGraphicsTransfer:request=>{
+        mode==="readback" ? "(" : mode==="readback-loss" ? ")" : mode==="readback-disabled" ? "{" :
+        mode==="swapchain-disabled" ? "]" : mode==="swapchain-both" ? ";" : mode==="swapchain" || mode==="swapchain-loss" ? "[" : "+",
+      testD3D11ReadbackFixture:readback,testDxgiHwndFixture:dxgiHwnd,testGraphicsTransfer:request=>{
         window.state.commands.push(request.command);
         if (request.command===16 && request.bytes?.byteLength===28) {
           const words=new DataView(request.bytes.buffer,request.bytes.byteOffset,28);

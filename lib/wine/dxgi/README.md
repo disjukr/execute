@@ -425,3 +425,28 @@ presentation and composition do not invoke this readback.
 EXECUTE_WEBGPU_SOFTWARE=1 ZIG=/path/to/zig CHROME=/path/to/chromium \
   node lib/tests/fixtures/dcomp-browser-texture/check.mjs path/to/matching-runtime-build --readback-fixture
 ```
+
+### Private one-window DXGI swapchain
+
+The separately enabled HWND fixture exposes a bounded
+`IDXGIFactory1::CreateSwapChain` / `IDXGISwapChain` for a real same-thread
+guest HWND. It accepts one windowed BGRA8 sequential (non-flip)
+render-target buffer, and `Present(0,0)`. Factory/device identity,
+GetBuffer(0), GetDesc, GetLastPresentCount and COM reference lifetimes are
+real. No other IDXGISwapChain version, resizing, fullscreen, Present flags
+or vblank behavior is advertised.
+
+In private v2, command 21 associates/revokes a live HWND with its issued
+render-target token. Only the bound PID/TID and exact live window can
+present that token with command 5. The browser uses a frozen bitmap of
+the owning GPU submission, without CPU pixel readback, and checks the
+same live HWND again before painting. The bitmap is closed on publication
+or rejection. Hidden windows do not present; lost or retired windows do
+not publish another frame. Chain Release revokes the binding separately
+from GPU backbuffer lifetime; borrowed buffer interfaces remain owned
+until their final release.
+
+```sh
+EXECUTE_WEBGPU_SOFTWARE=1 ZIG=/path/to/zig CHROME=/path/to/chromium \
+  node lib/tests/fixtures/dcomp-browser-texture/check.mjs path/to/matching-runtime-build --swapchain-fixture
+```
