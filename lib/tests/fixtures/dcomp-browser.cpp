@@ -29,6 +29,11 @@ static void prepare_affine();
 static IDCompositionTranslateTransform *group_translate;
 static IDCompositionMatrixTransform *group_scale;
 static void prepare_transform_group();
+static HWND opacity_upper_hwnd;
+static IDCompositionTarget *opacity_target;
+static IDCompositionVisual2 *opacity_root,*opacity_branch;
+static IDCompositionEffectGroup *opacity_effect;
+static void prepare_opacity();
 
 static void require(bool check, unsigned error) { if (!check) ExitProcess(error); }
 extern "C" __declspec(dllimport) int _cputs(const char *);
@@ -38,7 +43,7 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
     if (message==WM_PAINT) {
         PAINTSTRUCT ps;
         HDC dc=BeginPaint(hwnd,&ps);
-        COLORREF color=hwnd==upper_hwnd ? (green ? RGB(0,255,0) : RGB(255,0,0))
+        COLORREF color=hwnd==opacity_upper_hwnd ? RGB(255,0,0) : hwnd==upper_hwnd ? (green ? RGB(0,255,0) : RGB(255,0,0))
                      : hwnd==lower_hwnd ? (tint_lower ? RGB(0,255,255) : RGB(255,255,0)) : RGB(0,0,255);
         HBRUSH brush=CreateSolidBrush(color);
         FillRect(dc,&ps.rcPaint,brush);
@@ -91,10 +96,25 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             _cputs("repaint\n");
             return 0;
         case 'D':
+            if (group_translate) {
+                require(affine_target->Release()==0 && affine_parent->Release()==0 &&
+                    affine_child->Release()==0,118);
+                affine_target=nullptr;
+                require(group_translate->Release()==0 && group_scale->Release()==0,155);
+                group_translate=nullptr;
+                prepare_opacity();
+                _cputs("opacity-staged\n");
+                return 0;
+            }
             DestroyWindow(upper_hwnd);
             _cputs("destroyed\n");
             return 0;
         case 'E': {
+            if (opacity_target) {
+                require(SUCCEEDED(device->Commit()),170);
+                _cputs("opacity-layer-committed\n");
+                return 0;
+            }
             require(target->Release()==0,20);
             target=nullptr;
             require(SUCCEEDED(device->CreateTargetForHwnd(target_hwnd,FALSE,&target)),21);
@@ -103,14 +123,31 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             return 0;
         }
         case 'F':
+            if (opacity_target) {
+                require(SUCCEEDED(opacity_root->SetOpacityMode(DCOMPOSITION_OPACITY_MODE_MULTIPLY)) &&
+                    opacity_root->SetOpacityMode(static_cast<DCOMPOSITION_OPACITY_MODE>(27))==E_INVALIDARG,171);
+                _cputs("opacity-multiply-staged\n");
+                return 0;
+            }
             prepare_shared_scene();
             _cputs("share-prepared\n");
             return 0;
         case 'G':
+            if (opacity_target) {
+                require(SUCCEEDED(device->Commit()),172);
+                _cputs("opacity-multiply-committed\n");
+                return 0;
+            }
             require(SUCCEEDED(device->Commit()),57);
             _cputs("share-consumer-committed\n");
             return 0;
         case 'H':
+            if (opacity_target) {
+                require(SUCCEEDED(opacity_branch->SetOpacityMode(DCOMPOSITION_OPACITY_MODE_LAYER)) &&
+                    SUCCEEDED(device->Commit()),173);
+                _cputs("opacity-child-layer\n");
+                return 0;
+            }
             require(SUCCEEDED(producer_device->Commit()),58);
             _cputs("share-producer-committed\n");
             return 0;
@@ -131,14 +168,31 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             _cputs("share-source-invalidated\n");
             return 0;
         case 'I':
+            if (opacity_target) {
+                require(SUCCEEDED(opacity_branch->SetOpacityMode(DCOMPOSITION_OPACITY_MODE_INHERIT)) &&
+                    SUCCEEDED(opacity_effect->SetOpacity(2.0f)) && SUCCEEDED(device->Commit()),174);
+                _cputs("opacity-clamped-opaque\n");
+                return 0;
+            }
             require(SUCCEEDED(producer_root->SetOffsetX(12)),59);
             _cputs("share-producer-staged\n");
             return 0;
         case 'J':
+            if (opacity_target) {
+                require(SUCCEEDED(opacity_effect->SetOpacity(-1.0f)) && SUCCEEDED(device->Commit()),175);
+                _cputs("opacity-clamped-zero\n");
+                return 0;
+            }
             require(SUCCEEDED(producer_device->Commit()),60);
             _cputs("share-producer-moved\n");
             return 0;
         case 'K':
+            if (opacity_target) {
+                require(SUCCEEDED(opacity_root->SetEffect(nullptr)) && opacity_effect->Release()==0 &&
+                    SUCCEEDED(device->Commit()),176);
+                _cputs("opacity-removed\n");
+                return 0;
+            }
             require(producer_target->Release()==0,61);
             producer_root->Release();
             producer_device->Release();
@@ -264,9 +318,8 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             _cputs("group-committed\n");
             return 0;
         case 'Q':
-            require(affine_target->Release()==0 && affine_parent->Release()==0 &&
-                affine_child->Release()==0,118);
-            if (group_translate) require(group_translate->Release()==0 && group_scale->Release()==0,155);
+            require(opacity_target->Release()==0 && opacity_root->Release()==0 && opacity_branch->Release()==0,177);
+            DestroyWindow(opacity_upper_hwnd);
             lower->Release();
             upper->Release();
             root->Release();
@@ -552,6 +605,45 @@ static void prepare_transform_group()
         SUCCEEDED(affine_child->SetTransform(nested)) && nested->Release()==1,166);
     require(group->Release()==1,167);
     legacy->Release();
+}
+
+static void prepare_opacity()
+{
+    const auto &desktop=__uuidof(IDCompositionDesktopDevice);
+    opacity_upper_hwnd=CreateWindowExW(WS_EX_LAYERED,L"DComp fixture",L"Opacity source",WS_VISIBLE|WS_POPUP,
+        120,44,24,18,nullptr,nullptr,nullptr,nullptr);
+    require(opacity_upper_hwnd && SUCCEEDED(device->CreateTargetForHwnd(target_hwnd,FALSE,&opacity_target)) &&
+        SUCCEEDED(device->CreateVisual(&opacity_root)) && SUCCEEDED(device->CreateVisual(&opacity_branch)),178);
+    IDCompositionDevice *legacy=nullptr;
+    require(SUCCEEDED(device->QueryInterface(__uuidof(IDCompositionDevice),reinterpret_cast<void **>(&legacy))) &&
+        SUCCEEDED(legacy->CreateEffectGroup(&opacity_effect)),179);
+    legacy->Release();
+    const IID effect_iid={0xec81b08f,0xbfcb,0x4e8d,{0xb1,0x93,0xa9,0x15,0x58,0x79,0x99,0xe8}};
+    IUnknown *identity=nullptr;
+    require(SUCCEEDED(opacity_effect->QueryInterface(effect_iid,reinterpret_cast<void **>(&identity))) &&
+        identity==opacity_effect && identity->Release()==1,180);
+    const union {UINT32 bits;float value;} nan={0x7fc00000};
+    require(SUCCEEDED(opacity_effect->SetOpacity(0.5f)) && opacity_effect->SetOpacity(nan.value)==E_INVALIDARG &&
+        SUCCEEDED(opacity_effect->SetTransform3D(nullptr)) && SUCCEEDED(opacity_root->SetEffect(opacity_effect)),181);
+    IDCompositionDesktopDevice *foreign=nullptr;
+    IDCompositionEffectGroup *foreign_effect=nullptr;
+    require(SUCCEEDED(DCompositionCreateDevice2(nullptr,desktop,reinterpret_cast<void **>(&foreign))) &&
+        SUCCEEDED(foreign->CreateEffectGroup(&foreign_effect)) && opacity_root->SetEffect(foreign_effect)==E_INVALIDARG &&
+        foreign_effect->Release()==0 && foreign->Release()==0,182);
+    const HWND windows[]={lower_hwnd,opacity_upper_hwnd};
+    IDCompositionVisual2 *below=nullptr;
+    for (unsigned i=0;i<2;++i) {
+        IDCompositionVisual2 *leaf=nullptr;
+        IUnknown *image=nullptr;
+        require(SUCCEEDED(device->CreateVisual(&leaf)) && SUCCEEDED(device->CreateSurfaceFromHwnd(windows[i],&image)) &&
+            SUCCEEDED(leaf->SetContent(image)) && SUCCEEDED(leaf->SetOffsetX(i ? 12.0f : 4.0f)) &&
+            SUCCEEDED(leaf->SetOffsetY(3.0f)) && SUCCEEDED(opacity_branch->AddVisual(leaf,TRUE,below)),183);
+        below=leaf;
+        leaf->Release();
+        image->Release();
+    }
+    require(SUCCEEDED(opacity_root->AddVisual(opacity_branch,TRUE,nullptr)) &&
+        SUCCEEDED(opacity_target->SetRoot(opacity_root)),184);
 }
 
 extern "C" void start(void)

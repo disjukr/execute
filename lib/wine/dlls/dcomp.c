@@ -17,6 +17,8 @@ typedef struct target target;
 typedef struct visual visual;
 typedef struct source source;
 typedef struct gaussian gaussian;
+typedef struct effect_group effect_group;
+enum {OPACITY_LAYER=0, OPACITY_MULTIPLY=1, OPACITY_INHERIT=2}; /* compact wire enum */
 typedef struct rectangle_clip rectangle_clip;
 typedef struct transform transform;
 struct affine { float v[6]; };
@@ -51,6 +53,8 @@ struct visual {
     visual *parent, *children, *next, *prev;
     source *content;
     gaussian *blur;
+    effect_group *effect;
+    unsigned opacity_mode;
     rectangle_clip *clip;
     struct clip_rect clip_bounds;
     BOOL static_clip;
@@ -67,6 +71,12 @@ struct gaussian {
     ULONG refs;
     device *dev;
     float sigma;
+};
+struct effect_group {
+    vtbl vt;
+    ULONG refs;
+    device *dev;
+    float opacity;
 };
 struct rectangle_clip {
     vtbl vt;
@@ -85,7 +95,7 @@ struct transform {
     unsigned depth, count;
     transform *children[];
 };
-static const void *const matrix_vt[], *const translation_vt[], *const transform_group_vt[], *const device1_vt[], *const device2_vt[], *const device3_vt[], *const desktop_vt[],
+static const void *const effect_group_vt[], *const matrix_vt[], *const translation_vt[], *const transform_group_vt[], *const device1_vt[], *const device2_vt[], *const device3_vt[], *const desktop_vt[],
     *const target_vt[], *const visual_vt[], *const source_vt[], *const gaussian_vt[], *const rectangle_clip_vt[];
 static target *bound_targets; /* Checked across all devices in this process. */
 
@@ -94,6 +104,7 @@ static const IID device_iid = {0xc37ea93a,0xe7aa,0x450d,{0xb1,0x6f,0x97,0x46,0xc
 static const IID device2_iid = {0x75f6468d,0x1b8e,0x447c,{0x9b,0xc6,0x75,0xfe,0xa8,0xb5,0xb2,0x5}};
 static const IID device3_iid = {0x0987cb06,0xf916,0x48bf,{0x8d,0x35,0xce,0x76,0x41,0x78,0x1b,0xd9}};
 static const IID effect_iid = {0xec81b08f,0xbfcb,0x4e8d,{0xb1,0x93,0xa9,0x15,0x58,0x79,0x99,0xe8}};
+static const IID effect_group_iid = {0xa7929a74,0xe6b2,0x4bd6,{0x8b,0x95,0x40,0x40,0x11,0x9c,0xa3,0x4d}};
 static const IID filter_iid = {0x30c421d5,0x8cb2,0x4e9f,{0xb1,0x33,0x37,0xbe,0x27,0x0d,0x4a,0xc2}};
 static const IID transform3d_iid = {0x71185722,0x246b,0x41f2,{0xaa,0xd1,0x04,0x43,0xf7,0xf4,0xbf,0xc2}};
 static const IID transform_iid = {0xfd55faa7,0x37e0,0x4c20,{0x95,0xd2,0x9b,0xe4,0x5b,0xc3,0x3f,0x55}};
@@ -176,6 +187,26 @@ static HRESULT WINAPI gaussian_query(gaussian *effect, REFIID iid, void **out)
     *out=effect;
     return S_OK;
 }
+static ULONG WINAPI effect_group_addref(effect_group *effect) { return ++effect->refs; }
+static ULONG WINAPI effect_group_release(effect_group *effect)
+{
+    ULONG refs=--effect->refs;
+    if (!refs) {
+        drop(effect->dev);
+        dispose(effect);
+    }
+    return refs;
+}
+static HRESULT WINAPI effect_group_query(effect_group *effect, REFIID iid, void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!same_iid(iid,&unknown_iid) && !same_iid(iid,&effect_iid) &&
+        !same_iid(iid,&effect_group_iid)) return E_NOINTERFACE;
+    effect_group_addref(effect);
+    *out=effect;
+    return S_OK;
+}
 static ULONG WINAPI clip_addref(rectangle_clip *clip) { return ++clip->refs; }
 static ULONG WINAPI clip_release(rectangle_clip *clip)
 {
@@ -229,6 +260,7 @@ static ULONG WINAPI visual_release(visual *v)
         visual_clear(v);
         if (v->content) source_release(v->content);
         if (v->blur) gaussian_release(v->blur);
+        if (v->effect) effect_group_release(v->effect);
         if (v->clip) clip_release(v->clip);
         if (v->transform) transform_release(v->transform);
         if (v->retained_share) CloseHandle(v->retained_share);
@@ -412,13 +444,54 @@ static HRESULT WINAPI visual_clip_rect(visual *v, const struct clip_rect *bounds
     v->static_clip=TRUE;
     return S_OK;
 }
-static HRESULT WINAPI visual_set_effect(visual *v, gaussian *effect)
+static HRESULT WINAPI visual_set_effect(visual *v, void *effect)
 {
-    if (effect && (effect->vt!=gaussian_vt || effect->dev!=v->dev)) return E_INVALIDARG;
-    if (effect) gaussian_addref(effect);
+    gaussian *blur=NULL;
+    effect_group *group=NULL;
+    if (effect) {
+        const vtbl table=*(const vtbl *)effect;
+        if (table==gaussian_vt) {
+            blur=effect;
+            if (blur->dev!=v->dev) return E_INVALIDARG;
+            gaussian_addref(blur);
+        } else if (table==effect_group_vt) {
+            group=effect;
+            if (group->dev!=v->dev) return E_INVALIDARG;
+            effect_group_addref(group);
+        } else return E_INVALIDARG;
+    }
     if (v->blur) gaussian_release(v->blur);
-    v->blur=effect;
+    if (v->effect) effect_group_release(v->effect);
+    v->blur=blur;
+    v->effect=group;
     return S_OK;
+}
+static HRESULT WINAPI visual_opacity_mode(visual *v, unsigned mode)
+{
+    if (mode!=OPACITY_LAYER && mode!=OPACITY_MULTIPLY && mode!=UINT_MAX) return E_INVALIDARG;
+    v->opacity_mode=mode==UINT_MAX ? OPACITY_INHERIT : mode;
+    return S_OK;
+}
+static HRESULT WINAPI create_effect_group(device_iface *iface, effect_group **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    effect_group *effect=allocate(sizeof(*effect));
+    if (!effect) return E_OUTOFMEMORY;
+    *effect=(effect_group){effect_group_vt,1,iface->owner,1.0f};
+    retain(effect->dev);
+    *out=effect;
+    return S_OK;
+}
+static HRESULT WINAPI effect_group_opacity(effect_group *effect, float opacity)
+{
+    if (!finite_float(opacity)) return E_INVALIDARG;
+    effect->opacity=opacity<0 ? 0 : opacity>1 ? 1 : opacity;
+    return S_OK;
+}
+static HRESULT WINAPI effect_group_transform_3d(effect_group *effect, IUnknown *transform)
+{
+    return transform ? E_NOTIMPL : S_OK; /* Null leaves the actual group transform disabled. */
 }
 static HRESULT WINAPI create_gaussian(device_iface *iface, gaussian **out)
 {
@@ -568,6 +641,7 @@ static HRESULT WINAPI create_visual(device_iface *iface, visual **out)
     if (!v) return E_OUTOFMEMORY;
     v->vt=visual_vt;
     v->refs=1;
+    v->opacity_mode=OPACITY_INHERIT;
     v->dev=iface->owner;
     retain(v->dev);
     *out=v;
@@ -633,6 +707,10 @@ static BOOL has_translation(const visual *v)
     const float *m=visual_affine(v)->v;
     return v->x!=0 || v->y!=0 || m[4]!=0 || m[5]!=0;
 }
+static BOOL has_opacity(const visual *v)
+{
+    return v->opacity_mode!=OPACITY_INHERIT || (v->effect && v->effect->opacity!=1);
+}
 static HRESULT WINAPI commit(device_iface *iface)
 {
     device *d=iface->owner;
@@ -645,6 +723,7 @@ static HRESULT WINAPI commit(device_iface *iface)
             if ((has_linear_transform(v) && (count+=4)>DCOMP_MAX_RECORDS) ||
                 (!has_linear_transform(v) && has_translation(v) && (count+=2)>DCOMP_MAX_RECORDS) ||
                 ((v->clip || v->static_clip) && (count+=3)>DCOMP_MAX_RECORDS) ||
+                (has_opacity(v) && (count+=2)>DCOMP_MAX_RECORDS) ||
                 (v->retained_share && ++count>DCOMP_MAX_RECORDS) ||
                 (v->content && ++count>DCOMP_MAX_RECORDS) ||
                 (v->blur && v->blur->sigma>0 && (count+=2)>DCOMP_MAX_RECORDS)) return E_OUTOFMEMORY;
@@ -674,6 +753,8 @@ static HRESULT WINAPI commit(device_iface *iface)
                 layers[index++]=(struct layer){0,bounds->left,bounds->top,DCOMP_BEGIN_CLIP};
                 layers[index++]=(struct layer){0,bounds->right,bounds->bottom,DCOMP_CLIP_BOUNDS};
             }
+            if (has_opacity(v))
+                layers[index++]=(struct layer){0,v->effect ? v->effect->opacity : 1,v->opacity_mode,DCOMP_BEGIN_OPACITY};
             if (v->blur && v->blur->sigma>0)
                 layers[index++]=(struct layer){0,v->blur->sigma,0,DCOMP_BEGIN_BLUR};
             if (v->retained_share)
@@ -684,6 +765,8 @@ static HRESULT WINAPI commit(device_iface *iface)
             while (v) {
                 if (v->blur && v->blur->sigma>0)
                     layers[index++]=(struct layer){0,0,0,DCOMP_END_BLUR};
+                if (has_opacity(v))
+                    layers[index++]=(struct layer){0,0,0,DCOMP_END_OPACITY};
                 if (v->clip || v->static_clip)
                     layers[index++]=(struct layer){0,0,0,DCOMP_END_CLIP};
                 if (has_linear_transform(v) || has_translation(v))
@@ -773,7 +856,7 @@ static HRESULT WINAPI from_shared_visual(device_iface *iface, HANDLE handle, REF
 }
 
 #define TRANSFORMS create_translation,no_object,no_object,no_object,create_matrix,create_transform_group, \
-    no_object,no_object,no_object,no_object,no_group,no_object,create_rectangle_clip,no_object
+    no_object,no_object,no_object,no_object,no_group,create_effect_group,create_rectangle_clip,no_object
 #define DEVICE_PREFIX device_query,device_addref,device_release,commit,not_implemented,not_implemented
 #define DEVICE2_PREFIX DEVICE_PREFIX,create_visual,no_factory,no_surface,no_surface,TRANSFORMS
 static const void *const device1_vt[] = {
@@ -800,7 +883,7 @@ static const void *const visual_vt[] = {
     visual_clip_object,visual_clip_rect, /* clip object and rectangle */
     visual_set_content,visual_insert,visual_remove,visual_clear,
     not_implemented, /* composite mode */
-    not_implemented,not_implemented /* Visual2: opacity mode, backface visibility */
+    visual_opacity_mode,not_implemented /* Visual2: opacity mode, backface visibility */
 };
 static const void *const matrix_vt[] = {
     transform_query,transform_addref,transform_release,
@@ -823,6 +906,10 @@ static const void *const rectangle_clip_vt[] = {
     not_implemented,not_implemented,not_implemented,not_implemented,
     not_implemented,not_implemented,not_implemented,not_implemented,
     not_implemented,not_implemented,not_implemented,not_implemented
+};
+static const void *const effect_group_vt[] = {
+    effect_group_query,effect_group_addref,effect_group_release,
+    not_implemented,effect_group_opacity,effect_group_transform_3d
 };
 static const void *const gaussian_vt[] = {
     gaussian_query,gaussian_addref,gaussian_release,
