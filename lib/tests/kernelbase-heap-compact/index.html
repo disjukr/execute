@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8"><title>KernelBase HeapCompact</title>
+<output id="result">Running</output>
+<script type="module">
+import { runProcessGroup } from "../process-group.js";
+const result = document.querySelector("#result");
+const baseURL = new URL("../assets/", location.href);
+try {
+  const [module, fixture, kernelbase] = await Promise.all([
+    WebAssembly.compileStreaming(fetch(new URL("process.wasm", baseURL))),
+    fetch("heap-compact-probe.exe").then(async response => {
+      if (!response.ok) throw Error("fixture unavailable");
+      return new Uint8Array(await response.arrayBuffer());
+    }),
+    fetch(new URL("kernelbase.dll", baseURL)).then(async response => {
+      if (!response.ok) throw Error("KernelBase unavailable");
+      return new Uint8Array(await response.arrayBuffer());
+    }),
+  ]);
+  const path = "C:\\ExecuteFixture\\heap-compact-probe.exe";
+  const mode = new URL(location.href).searchParams.get("mode") || "W";
+  result.textContent = await runProcessGroup(module, {[path]: fixture, "C:\\Windows\\System32\\kernelbase.dll": kernelbase}, path, () => {},
+    {baseURL, commandLine: mode});
+} catch (error) { result.textContent = String(error); }
+</script>
