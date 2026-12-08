@@ -147,9 +147,10 @@ static void shell_item_write_word(BYTE *data, WORD value)
 
 /* Wine's FileStruct/Unicode extension layout. Leave unknown timestamps and
  * sizes unset rather than make up metadata; attributes record only type. */
-static PIDLIST_ABSOLUTE shell_item_path_pidl(LPCWSTR path, BOOL folder)
+static PIDLIST_ABSOLUTE shell_item_path_pidl_ex(LPCWSTR path, BOOL folder, BOOL from_desktop)
 {
-    SIZE_T total = 25 + sizeof(WORD);
+    const SIZE_T prefix=from_desktop ? sizeof(shell_computer_item) : 0;
+    SIZE_T total = prefix + 25 + sizeof(WORD);
     for (LPCWSTR start=path+3, end; *start; start=*end ? end+1 : end) {
         end=start;
         while (*end && *end!=L'\\') ++end;
@@ -162,13 +163,15 @@ static PIDLIST_ABSOLUTE shell_item_path_pidl(LPCWSTR path, BOOL folder)
     BYTE *result=shell_item_task_alloc(total);
     if (!result) return NULL;
     for (SIZE_T i=0;i<total;++i) result[i]=0;
-    result[0]=25;
-    result[2]=0x23; /* PT_DRIVE */
-    result[3]=(BYTE)path[0];
-    result[4]=':';
-    result[5]='\\';
+    for (SIZE_T i=0;i<prefix;++i) result[i]=shell_computer_item[i];
+    BYTE *drive=result+prefix;
+    drive[0]=25;
+    drive[2]=0x23; /* PT_DRIVE */
+    drive[3]=(BYTE)path[0];
+    drive[4]=':';
+    drive[5]='\\';
 
-    BYTE *item=result+25;
+    BYTE *item=drive+25;
     for (LPCWSTR start=path+3, end; *start; start=*end ? end+1 : end) {
         end=start;
         while (*end && *end!=L'\\') ++end;
@@ -190,6 +193,11 @@ static PIDLIST_ABSOLUTE shell_item_path_pidl(LPCWSTR path, BOOL folder)
         item+=size;
     }
     return (PIDLIST_ABSOLUTE)result;
+}
+
+static PIDLIST_ABSOLUTE shell_item_path_pidl(LPCWSTR path,BOOL folder)
+{
+    return shell_item_path_pidl_ex(path,folder,FALSE);
 }
 
 /* Wine's ordinal #162 uses the Unicode contract on NT and creates an
@@ -460,4 +468,56 @@ HRESULT WINAPI SHCreateItemInKnownFolder(REFKNOWNFOLDERID folder_id, DWORD flags
      * caller explicitly requested DONT_VERIFY. Do not stat it again. */
     if (path[0]>=L'a' && path[0]<=L'z') path[0]-=L'a'-L'A';
     return shell_item_make(path,TRUE,id,output);
+}
+
+/* The namespace identity is part of SHGetKnownFolderIDList's result:
+ * a physical-path PIDL cannot stand in for a virtual known-folder alias. */
+HRESULT WINAPI SHGetKnownFolderIDList(REFKNOWNFOLDERID folder_id, DWORD flags,
+                                     HANDLE token, PIDLIST_ABSOLUTE *output)
+{
+    if (!output) return E_INVALIDARG;
+    *output=NULL;
+    if (!folder_id) return E_INVALIDARG;
+    const DWORD path_flags=KF_FLAG_DONT_VERIFY|KF_FLAG_NO_ALIAS|KF_FLAG_DEFAULT_PATH|KF_FLAG_NOT_PARENT_RELATIVE;
+    if (token || (flags&~path_flags)) return E_NOTIMPL;
+
+    if (shell_is_equal_id(folder_id,&FOLDERID_Desktop)) {
+        /* The observed default Desktop request gets the namespace root,
+         * not the current user's physical Desktop directory. */
+        if (flags) return E_NOTIMPL;
+        WORD *desktop=shell_item_task_alloc(sizeof(*desktop));
+        if (!desktop) return E_OUTOFMEMORY;
+        *desktop=0;
+        *output=(PIDLIST_ABSOLUTE)desktop;
+        return S_OK;
+    }
+
+    static const GUID *const fixed[]={
+        &FOLDERID_Windows,&FOLDERID_System,&FOLDERID_SystemX86,
+        &FOLDERID_ProgramFiles,&FOLDERID_ProgramFilesX64,&FOLDERID_ProgramFilesX86,
+    };
+    BOOL supported=(flags&KF_FLAG_NO_ALIAS) &&
+        (shell_is_equal_id(folder_id,&FOLDERID_ProgramData) || shell_is_equal_id(folder_id,&FOLDERID_Public));
+    for (UINT i=0;!supported && i<ARRAYSIZE(fixed);++i)
+        supported=shell_is_equal_id(folder_id,fixed[i]);
+    if (!supported) {
+        if (shell_is_equal_id(folder_id,&FOLDERID_UsersFiles) ||
+            shell_is_equal_id(folder_id,&FOLDERID_PrintersFolder) ||
+            shell_is_equal_id(folder_id,&FOLDERID_DocumentsLibrary))
+            return E_NOTIMPL;
+        for (UINT i=0;i<ARRAYSIZE(shell_known_folders);++i)
+            if (shell_is_equal_id(folder_id,shell_known_folders[i].id)) return E_NOTIMPL;
+        return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+    }
+
+    PWSTR root=NULL;
+    HRESULT status=SHGetKnownFolderPath(folder_id,flags,NULL,&root);
+    if (FAILED(status)) return status;
+    WCHAR path[MAX_PATH];
+    BOOL valid=shell_exec_path(root,path,FALSE);
+    shell_item_task_free(root);
+    if (!valid) return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+    if (path[0]>=L'a' && path[0]<=L'z') path[0]-=L'a'-L'A';
+    *output=shell_item_path_pidl_ex(path,TRUE,TRUE);
+    return *output ? S_OK : E_OUTOFMEMORY;
 }

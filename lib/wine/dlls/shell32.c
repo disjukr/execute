@@ -307,12 +307,16 @@ static BOOL shell_pidl_component(const BYTE *item, WCHAR path[MAX_PATH], UINT *l
     return TRUE;
 }
 
+/* Wine pidl.c _ILCreateMyComputer: one PT_GUID SHITEMID, not a full
+ * terminated PIDL. The filesystem constructor appends the drive items. */
+static const BYTE shell_computer_item[]={20,0,0x1f,0,
+    0xe0,0x4f,0xd0,0x20,0xea,0x3a,0x69,0x10,0xa2,0xd8,0x08,0x00,0x2b,0x30,0x30,0x9d};
+
 static BOOL shell_pidl_my_computer(const BYTE *item)
 {
-    static const BYTE id[] = {0xe0,0x4f,0xd0,0x20,0xea,0x3a,0x69,0x10,0xa2,0xd8,0x08,0x00,0x2b,0x30,0x30,0x9d};
-    if (pidl_word(item)!=20 || item[2]!=0x1f) return FALSE;
-    for (UINT i=0;i<sizeof(id);++i)
-        if (item[4+i]!=id[i]) return FALSE;
+    if (pidl_word(item)!=sizeof(shell_computer_item) || item[2]!=shell_computer_item[2]) return FALSE;
+    for (UINT i=4;i<sizeof(shell_computer_item);++i)
+        if (item[i]!=shell_computer_item[i]) return FALSE;
     return TRUE;
 }
 
