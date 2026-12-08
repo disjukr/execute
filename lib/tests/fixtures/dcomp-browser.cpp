@@ -258,7 +258,7 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
                 _cputs("sampling-linear-staged\n");
                 return 0;
             }
-            require(SUCCEEDED(blur_device->Commit()),79);
+            require(SUCCEEDED(blur_factory->Commit()),79);
             _cputs("blur-committed\n");
             return 0;
         case 'O':
@@ -277,7 +277,7 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
                 _cputs("sampling-child-nearest\n");
                 return 0;
             }
-            require(SUCCEEDED(blur_device->Commit()),81);
+            require(SUCCEEDED(blur_factory->Commit()),81);
             _cputs("blur-zero-committed\n");
             return 0;
         case 'R':
@@ -288,8 +288,8 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
                 return 0;
             }
             require(blur_target->Release()==0 && blur_root->Release()==0 && blur->Release()==0,82);
-            blur_factory->Release();
-            require(blur_device->Release()==0,83);
+            blur_device->Release();
+            require(blur_factory->Release()==0,83);
             _cputs("blur-released\n");
             return 0;
         case 'S':
@@ -585,8 +585,36 @@ static void prepare_blur()
     void *out=reinterpret_cast<void *>(1);
     require(DCompositionCreateDevice3(nullptr,device3,&out)==E_NOINTERFACE && !out,84);
     require(DCompositionCreateDevice3(reinterpret_cast<IUnknown *>(1),desktop,&out)==E_NOTIMPL && !out,85);
-    require(SUCCEEDED(DCompositionCreateDevice3(nullptr,desktop,reinterpret_cast<void **>(&blur_device))),86);
-    require(SUCCEEDED(blur_device->QueryInterface(device3,reinterpret_cast<void **>(&blur_factory))),87);
+    IDCompositionDesktopDevice *direct_desktop=nullptr;
+    require(DCompositionCreateDevice3(nullptr,desktop,
+        reinterpret_cast<void **>(&direct_desktop))==S_OK && direct_desktop,86);
+    direct_desktop->Release();
+
+    IDCompositionDevice *legacy=nullptr;
+    require(DCompositionCreateDevice3(nullptr,__uuidof(IDCompositionDevice),
+        reinterpret_cast<void **>(&legacy))==S_OK && legacy,205);
+    require(legacy->QueryInterface(device3,reinterpret_cast<void **>(&blur_factory))==S_OK &&
+        blur_factory,87);
+    IDCompositionDevice2 *device2=nullptr;
+    require(blur_factory->QueryInterface(__uuidof(IDCompositionDevice2),
+        reinterpret_cast<void **>(&device2))==S_OK && device2 &&
+        device2->QueryInterface(desktop,reinterpret_cast<void **>(&blur_device))==S_OK &&
+        blur_device,206);
+
+    const auto &unknown=__uuidof(IUnknown);
+    IUnknown *legacy_identity=nullptr,*desktop_identity=nullptr,*v2_identity=nullptr,*v3_identity=nullptr;
+    require(legacy->QueryInterface(unknown,reinterpret_cast<void **>(&legacy_identity))==S_OK &&
+        blur_device->QueryInterface(unknown,reinterpret_cast<void **>(&desktop_identity))==S_OK &&
+        device2->QueryInterface(unknown,reinterpret_cast<void **>(&v2_identity))==S_OK &&
+        blur_factory->QueryInterface(unknown,reinterpret_cast<void **>(&v3_identity))==S_OK &&
+        legacy_identity && legacy_identity==desktop_identity && legacy_identity==v2_identity &&
+        legacy_identity==v3_identity,207);
+    legacy_identity->Release();
+    desktop_identity->Release();
+    v2_identity->Release();
+    v3_identity->Release();
+    legacy->Release();
+    device2->Release(); // The actual blur and Commit use surviving projections only.
     require(SUCCEEDED(blur_factory->CreateGaussianBlurEffect(&blur)),88);
     require(blur_factory->CreateSurface(24,18,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_ALPHA_MODE_IGNORE,
         reinterpret_cast<IDCompositionSurface **>(&out))==E_INVALIDARG && !out,89);
@@ -596,7 +624,7 @@ static void prepare_blur()
         SUCCEEDED(blur->SetBorderMode(D2D1_BORDER_MODE_SOFT)) &&
         SUCCEEDED(blur->SetStandardDeviation(2.0f)),91);
     require(SUCCEEDED(blur_device->CreateTargetForHwnd(target_hwnd,FALSE,&blur_target)) &&
-        SUCCEEDED(blur_device->CreateVisual(&blur_root)) &&
+        SUCCEEDED(blur_factory->CreateVisual(&blur_root)) &&
         SUCCEEDED(blur_root->SetEffect(blur)) &&
         SUCCEEDED(blur_target->SetRoot(blur_root)),92);
     IUnknown *content=nullptr;
@@ -604,7 +632,7 @@ static void prepare_blur()
     const float positions[]={-24,8,32};
     for (auto x : positions) {
         IDCompositionVisual2 *leaf=nullptr;
-        require(SUCCEEDED(blur_device->CreateVisual(&leaf)) &&
+        require(SUCCEEDED(blur_factory->CreateVisual(&leaf)) &&
             SUCCEEDED(leaf->SetContent(content)) && SUCCEEDED(leaf->SetOffsetX(x)) &&
             SUCCEEDED(leaf->SetOffsetY(-3.0f)) && SUCCEEDED(blur_root->AddVisual(leaf,TRUE,nullptr)),94);
         leaf->Release();
