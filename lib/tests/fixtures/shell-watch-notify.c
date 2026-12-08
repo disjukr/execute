@@ -108,7 +108,16 @@ void start(void)
     while (!view_events && GetMessageW(&message,NULL,0,0)>0) DispatchMessageW(&message);
     if (view_events!=1 || item_events ||
         OrdinalWatchLock(last_packet,GetCurrentProcessId(),NULL,NULL)) ExitProcess(16);
-    if (!OrdinalWatchDeregister(item_id) || !OrdinalWatchDeregister(view_id) ||
-        !DestroyWindow(window)) ExitProcess(17);
+    if (!OrdinalWatchDeregister(item_id) || !OrdinalWatchDeregister(view_id)) ExitProcess(17);
+    if (SHParseDisplayName(directory,NULL,&root,0,NULL)!=S_OK || !root) ExitProcess(18);
+    const SHChangeNotifyEntry last={root,FALSE};
+    // Not inside an SCNRT bracket: a synchronous registration must wait for
+    // the third provider to acknowledge readiness, then HWND destruction
+    // must close that upstream watch without an explicit Deregister.
+    ULONG destroyed=OrdinalWatchRegister(window,COMDLG_SOURCES,COMDLG_VIEW_MASK,
+        COMDLG_VIEW_MESSAGE,1,&last);
+    ILFree(root);
+    if (!destroyed || !DestroyWindow(window)) ExitProcess(19);
+    _cputs("COMDLG directory watch window destroyed");
     ExitProcess(42);
 }

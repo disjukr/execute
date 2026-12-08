@@ -24,9 +24,10 @@ registration bracket, and neither may leave a partially successful
 ShellLevel subscription. Genuine explicit ShellLevel registration/delivery,
 thread state and Lock/Unlock lifetimes have a separate runtime fixture.
 
-## Enable only after the optional provider is wired
+## With the optional provider in Chromium
 
-The same guest with argument 1 requires two accepted registrations, brackets
+The positive browser fixture runs the same guest with argument 1. It requires
+two accepted registrations, brackets
 them with the real SCNRT thread call, and then waits on a real guest HWND
 message queue. The test driver should:
 
@@ -40,11 +41,14 @@ message queue. The test driver should:
    the EXE rejects it too if delivered before the expected message.
 3. Expect a virtual PID as lParam and one scoped guest PIDL after the ordinal
    Lock; Unlock consumes the lease, making the old cookie unusable.
-4. Test failed async open, owner mismatch, cancel during ready acknowledgement,
-   queue overflow/rescan, late callbacks, and live window, thread, and process
-   teardown at the broker boundary. Guest callbacks must not receive a host
-   pointer, an out-of-scope path, or a cookie from a prior subscription.
+4. Deregister both subscriptions. A third watch, registered synchronously
+   outside the SCNRT bracket, must be ready before the guest destroys its HWND
+   without deregistering. Verify all three provider streams close.
+5. The focused Node broker test cancels during async ready and checks scoped
+   HWND, PID, TID and stale packet denial. Lower-level directory transport
+   tests independently cover provider failure, bounds/overflow and late
+   callbacks. No guest callback receives a host pointer.
 
-The positive guest mode is intentionally not activated in the browser suite
-until the actual provider/broker route exists. Passing it will establish this
-fixture's wire behavior, not that Notepad's real dialog initialized or refreshed.
+The fixture uses a controlled provider, not an implicit host watch. Passing it
+establishes the PE-to-provider-to-PE path, not that stock Notepad's real dialog
+initialized or refreshed.

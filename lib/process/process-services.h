@@ -106,7 +106,14 @@ enum window_service {
     GUI_SHELL_RESTRICTED = 80,
     GUI_CHANGE_FOCUS = 82,
     GUI_IS_CHILD_WINDOW = 83,
-    GUI_DWM_CLOAK = 84
+    GUI_DWM_CLOAK = 84,
+    GUI_SHELL_WATCH = 86
+};
+enum shell_watch_action {
+    SHELL_WATCH_OPEN = 0,
+    SHELL_WATCH_READY = 1,
+    SHELL_WATCH_CLOSE = 2,
+    SHELL_WATCH_READ = 3,
 };
 enum focus_action {
     FOCUS_COMMIT = 0,

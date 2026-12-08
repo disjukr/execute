@@ -1,3 +1,4 @@
+import { attachDirectoryWatchHost } from "./directory-watch-transport.ts";
 import { prepareApiSetSchema } from "./api-set-schema.js";
 import type { ExecuteDllSearch } from "./dll-search";
 import { prepareLaunch, type LaunchSpec } from "./launch-spec";
@@ -152,6 +153,8 @@ export async function runExecutable(
     ),
   ]);
   signal.throwIfAborted();
+  const watchChannel = typeof fileSystem.watchDirectory === "function" ? new MessageChannel() : undefined;
+  const watchHost = watchChannel && attachDirectoryWatchHost(watchChannel.port1,fileSystem);
   return runProcessGroup(
     module,
     { ...Object.fromEntries(dlls), [path]: image },
@@ -170,6 +173,8 @@ export async function runExecutable(
       onShellEvent,
       updateRecentDocuments,
       guestFiles: guestFiles(fileSystem),
+      directoryWatchPort: watchChannel?.port2,
+      directoryWatchHost: watchHost,
       revealFiles: fileSystem.revealFiles?.bind(fileSystem),
       statFile: fileSystem.stat?.bind(fileSystem),
       dllSearch,

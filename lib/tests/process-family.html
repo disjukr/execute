@@ -22,7 +22,7 @@ try {
     : location.search === '?win32u-input' ? 'win32u-input-browser.exe'
     : location.search === '?shell-drag-accept' ? 'shell-drag-accept.exe'
     : location.search === '?shell-change-notify' ? 'shell-change-notify.exe'
-    : location.search === '?shell-watch-notify-no-provider' ? 'shell-watch-notify.exe'
+    : ['?shell-watch-notify-no-provider','?shell-watch-notify'].includes(location.search) ? 'shell-watch-notify.exe'
     : location.search === '?window-geometry' ? 'window-geometry-compact.exe'
     : location.search === '?clipboard-formats' ? 'clipboard-formats-compact.exe'
     : sharedCode || location.search === '?threads' ? 'threads.exe' : 'family.exe';
@@ -93,8 +93,59 @@ try {
     };
   }
   if (browserFixture) document.querySelector('#workarea').style.height = '500px';
+  let watches, watchHost, watchChannel;
+  if (location.search === '?shell-watch-notify') {
+    const {attachDirectoryWatchHost}=await import(new URL('shell-watch-broker.js',baseURL));
+    watchChannel=new MessageChannel();
+    watches=[];
+    watchHost=attachDirectoryWatchHost(watchChannel.port1,{
+      readFile() {},
+      async watchDirectory(path,{signal,recursive}) {
+        if (path!=='C:\\Watch' || recursive) throw Error('Unscoped fixture watch');
+        let receive, queued;
+        const stream={path, ready:false, stopped:false, send(value) {
+          if (receive) {const next=receive; receive=undefined; next({done:false,value});}
+          else queued=value;
+        },[Symbol.asyncIterator]() {return this;},next() {
+          if (stream.stopped) return Promise.resolve({done:true});
+          if (queued) {const value=queued; queued=undefined; return Promise.resolve({done:false,value});}
+          return new Promise(resolve=>receive=resolve);
+        },return() {
+          stream.stopped=true;
+          if (receive) receive({done:true});
+          receive=undefined;
+          return Promise.resolve({done:true});
+        }};
+        signal.addEventListener('abort',()=>{ void stream.return(); },{once:true});
+        watches.push(stream);
+        await new Promise(resolve=>setTimeout(resolve,60)); // asynchronous authoritative ready
+        stream.ready=true;
+        return stream;
+      },
+    });
+  }
+  let reported=false, destroyed=false;
+  const output=chunk=>{
+    const stdout=document.querySelector('#stdout');
+    stdout.append(new TextDecoder().decode(chunk));
+    if (watches && !reported && stdout.textContent.includes('COMDLG directory notification fixtures ready')) {
+      if (watches.length!==2 || watches.some(stream=>!stream.ready)) {
+        status.textContent='Guest reported readiness before both provider acknowledgements';
+        return;
+      }
+      reported=true;
+      for (const stream of watches) {
+        stream.send({kind:'rescan'});
+      }
+    }
+    if (watches && !destroyed && stdout.textContent.includes('COMDLG directory watch window destroyed')) {
+      destroyed=watches.length===3 && watches.every(stream=>stream.ready);
+    }
+  };
   const code = await runProcessGroup(module, files,
-    path, chunk => document.querySelector('#stdout').append(new TextDecoder().decode(chunk)), {
+    path, output, {
+      directoryWatchHost:watchHost,
+      directoryWatchPort:watchChannel?.port2,
       baseURL,
       ...(browserFixture ? {display: document.querySelector('#workarea')} : {}),
       ...(shellChangeFixture ? { statFile(path) {
@@ -103,10 +154,17 @@ try {
       async readFile(path) {
         if (path === directory + 'broken.exe') return new Uint8Array(64);
       },
-      commandLine:name==='shell-watch-notify.exe' ? "0" : sharedCode ? "&" : name==='clipboard-formats-compact.exe' ? "!" :
+      commandLine:name==='shell-watch-notify.exe' ? (watches ? "1" : "0") : sharedCode ? "&" : name==='clipboard-formats-compact.exe' ? "!" :
         location.search==='?keyboard-state' ? "*" : siblingFixture ? "S" : location.search==='?window-enumeration' ? "E" :
         location.search==='?dialog-tabs' ? "B" :
         location.search==='?window-state' ? "Y" : undefined});
+  if (watches) {
+    const until=Date.now()+2000;
+    while (watches.some(stream=>!stream.stopped) && Date.now()<until)
+      await new Promise(resolve=>setTimeout(resolve,10));
+    status.dataset.watchCleanup=JSON.stringify(watches.map(({path,ready,stopped})=>({path,ready,stopped})));
+    if (!reported || !destroyed || watches.some(stream=>!stream.stopped)) throw Error('Directory watcher leaked or never started');
+  }
   status.textContent = 'Exit code ' + code;
 } catch (e) { status.textContent = String(e); }
 </script>
