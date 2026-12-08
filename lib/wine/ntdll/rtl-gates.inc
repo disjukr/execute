@@ -79,3 +79,7 @@ RTL_GATE_VOID(RtlZeroMemory, (uintptr_t, size_t), (regs.gpr[1], regs.gpr[2]))
 RTL_GATE_RETURN(size_t, RtlCompareMemory, (uintptr_t, uintptr_t, size_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
 RTL_GATE_RETURN(size_t, RtlCompareMemoryUlong, (uintptr_t, size_t, uint32_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
 RTL_GATE_VOID(RtlFillMemoryUlong, (uintptr_t, uint32_t, uint32_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+
+/* Counted UTF-16 GUID parsing and guest-heap string formatting. */
+RTL_GATE_RETURN(uint32_t, RtlGUIDFromString, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_RETURN(uint32_t, RtlStringFromGUID, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
