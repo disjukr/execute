@@ -609,8 +609,11 @@ BOOL start_process(HMODULE image, void *stack_top, SIZE_T stack_size, WCHAR *pat
     peb->TlsExpansionBitmap=&guest_tls_expansion_bitmap;
     peb->TlsBitmapBits[0]|=1;
     InitializeListHead( &tls_threads );
-    tls_dirs = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, tls_module_count * sizeof(*tls_dirs) );
-    if (!tls_dirs) return FALSE;
+    HANDLE heap=GetProcessHeap();
+    void *new_tls_dirs=RtlAllocateHeap(heap,HEAP_ZERO_MEMORY,tls_module_count*sizeof(*tls_dirs));
+    if (!new_tls_dirs) return FALSE;
+    RTL_USER_PROCESS_PARAMETERS *params=NULL;
+    WCHAR *owned_env=NULL;
     UNICODE_STRING name, cmd, cwd;
     RtlInitUnicodeString(&name, path);
     RtlInitUnicodeString(&cmd, command);
@@ -620,14 +623,39 @@ BOOL start_process(HMODULE image, void *stack_top, SIZE_T stack_size, WCHAR *pat
         while (cwd.Length && cwd.Buffer[cwd.Length / sizeof(WCHAR)-1] != '\\') cwd.Length -= sizeof(WCHAR);
         cwd.MaximumLength = cwd.Length;
     }
-    if (cwd.Length >= MAX_PATH * sizeof(WCHAR)) return FALSE;
+    if (cwd.Length >= MAX_PATH * sizeof(WCHAR)) goto fail;
     WCHAR env[] = L"SystemRoot=C:\\windows\0";
-    if (RtlCreateProcessParametersEx(&peb->ProcessParameters, &name, NULL, &cwd, &cmd, env,
-            NULL, NULL, NULL, NULL, PROCESS_PARAMS_FLAG_NORMALIZED)) return FALSE;
+    if (RtlCreateProcessParametersEx(&params, &name, NULL, &cwd, &cmd, env,
+            NULL, NULL, NULL, NULL, PROCESS_PARAMS_FLAG_NORMALIZED)) goto fail;
+
+    /* Wine's process-parameters constructor stores its seed in the tail
+     * of params. Like Wine's normal startup, give the environment its own
+     * heap block: later RTL operations can replace/free only that block.
+     * The old inline bytes still belong to params, not to the environment. */
+    const SIZE_T env_size=params->EnvironmentSize;
+    if (!params->Environment || env_size<sizeof(WCHAR)) goto fail;
+    owned_env=RtlAllocateHeap(heap,0,env_size);
+    if (!owned_env) goto fail;
+    const SIZE_T capacity=RtlSizeHeap(heap,0,owned_env);
+    if (capacity==(SIZE_T)-1 || capacity<env_size) goto fail;
+    memcpy(owned_env,params->Environment,env_size);
+    params->Environment=owned_env;
+    params->EnvironmentSize=capacity;
+
+    /* The initial guest is the only owner until startup succeeds. Do not
+     * publish partial parameters or TLS directory storage on failure. */
+    tls_dirs=new_tls_dirs;
+    peb->ProcessParameters=params;
     extern void msvcrt_init_mt_locks(void);
     msvcrt_init_mt_locks();
-    init_command_line(peb->ProcessParameters);
+    init_command_line(params);
     return TRUE;
+
+fail:
+    if (owned_env) RtlFreeHeap(heap,0,owned_env);
+    if (params) RtlDestroyProcessParameters(params);
+    RtlFreeHeap(heap,0,new_tls_dirs);
+    return FALSE;
 }
 HANDLE process_heap_handle(void) { return GetProcessHeap(); }
 
