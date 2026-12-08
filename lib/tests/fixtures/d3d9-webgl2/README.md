@@ -10,7 +10,7 @@ ZIG=/path/to/zig CHROME=/path/to/chromium \
 The probe builds its own private AMD64 `d3d9.dll` exporting only
 `Direct3DCreate9`, with exact SDK `IDirect3D9` and `IDirect3DDevice9`
 vtables. It is not installed or loaded by the regular runtime. The accepted
-device profile is one 8×8 windowed `X8R8G8B8` back buffer in the browser
+device profile is one 11×7 windowed `X8R8G8B8` back buffer in the browser
 test, default adapter, HAL selector plus software vertex processing, DISCARD,
 immediate Present, no depth or MSAA. The fixture uses actual WebGL2;
 the HAL selector here does not advertise hardware or D3D9 caps. The default
@@ -40,3 +40,7 @@ fixture; it does not implement general HWND/swap-chain integration.
 
 SDK behavior is informed by pinned Wine 11.23 `dlls/d3d9/d3d9_main.c` and
 `device.c`; this is not a port of full Wine D3D9 or native Windows parity.
+
+Private v3 presentation uses the exact authenticated guest HWND/PID/TID and its retained
+compositor surface, not a detached visible renderer canvas. The WebGL worker blits into
+an internal OffscreenCanvas and transfers a fenced ImageBitmap; JS does not read GPU pixels.

@@ -24,10 +24,12 @@ void start(void)
     require(IUnknown_Release(identity)==1,54);
     WNDCLASSW wc={.lpfnWndProc=wndproc,.lpszClassName=L"LegacyWebGLProbe"};
     require(RegisterClassW(&wc)!=0,55);
-    HWND hwnd=CreateWindowExW(0,wc.lpszClassName,L"Legacy WebGL2",0,20,20,80,80,NULL,NULL,NULL,NULL);
+    HWND hwnd=CreateWindowExW(0,wc.lpszClassName,L"Legacy WebGL2",WS_POPUP|WS_VISIBLE,20,20,11,7,NULL,NULL,NULL,NULL);
     require(hwnd!=NULL,56);
+    HWND sibling=CreateWindowExW(0,wc.lpszClassName,L"Unrelated window",WS_POPUP|WS_VISIBLE,80,20,19,13,NULL,NULL,NULL,NULL);
+    require(sibling!=NULL,90);
     D3DPRESENT_PARAMETERS pp={
-        .BackBufferWidth=8,.BackBufferHeight=8,.BackBufferFormat=D3DFMT_X8R8G8B8,.BackBufferCount=1,
+        .BackBufferWidth=11,.BackBufferHeight=7,.BackBufferFormat=D3DFMT_X8R8G8B8,.BackBufferCount=1,
         .SwapEffect=D3DSWAPEFFECT_DISCARD,.Windowed=TRUE,.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE,
     };
     IDirect3DDevice9 *dev=(IDirect3DDevice9 *)1;
@@ -42,6 +44,9 @@ void start(void)
     require(IDirect3DDevice9_QueryInterface(dev,&unknown_iid,(void **)&identity)==S_OK && (void *)identity==(void *)dev,62);
     require(IUnknown_Release(identity)==1,63);
     require(IDirect3DDevice9_TestCooperativeLevel(dev)==D3D_OK,64);
+    struct legacy_request_early { UINT command,resource,width,height,color,bytes; UINT64 address; };
+    const struct legacy_request_early wrong={3,1,0,0,0,60,1};
+    require(GuiRequest(sibling,0xffff0101u,3,&wrong)==0xc0000008,91);
     require(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_ZBUFFER,0,1,0)==D3DERR_INVALIDCALL,65);
     require(IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)==D3DERR_INVALIDCALL,66);
     require(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0x000000ff,1,0)==D3D_OK,67);
@@ -77,6 +82,6 @@ void start(void)
     require(IDirect3DDevice9_Release(dev)==0,88);
     struct legacy_request { UINT command,resource,width,height,color,bytes; UINT64 address; };
     const struct legacy_request stale={3,1,0,0,0,60,1};
-    require(GuiRequest(NULL,0xffff0101u,3,&stale)==0xc0000008,89);
+    require(GuiRequest(hwnd,0xffff0101u,3,&stale)==0xc0000008,89);
     ExitProcess(42);
 }

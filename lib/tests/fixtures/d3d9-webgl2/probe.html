@@ -3,7 +3,6 @@
 <title>AMD64 D3D9 private WebGL2 probe</title>
 <style>
   body{margin:0;background:black}
-  #renderer{position:fixed;left:0;top:0;width:80px;height:80px;z-index:20;image-rendering:pixelated}
   #display{position:absolute;left:120px;top:0;width:300px;height:150px}
 </style>
 <div id="display"></div>
@@ -12,6 +11,13 @@ import {runProcessGroup} from "/process-group.js";
 import {connectGraphicsRenderer} from "/graphics/renderer-client.js";
 const baseURL=new URL("/assets/",location.href), display=document.querySelector("#display");
 const exe="C:\\d3d9-webgl2.exe";
+const windows=new Map();
+window.sample=(fx,fy,sibling=false)=>{
+  const canvas=windows.get(sibling ? "Unrelated window" : "Legacy WebGL2")?.canvas;
+  if (!canvas) return null;
+  const ctx=canvas.getContext('2d');
+  return Array.from(ctx.getImageData(Math.floor(canvas.width*fx),Math.floor(canvas.height*fy),1,1).data);
+};
 const pixelInfo=window.info={phase:"loading",trace:[],serials:[]};
 const replyStatus={ "invalid-input":0xc000000d,"invalid-resource":0xc0000008,"device-lost":0xc0000008,
   unsupported:0xc00000bb };
@@ -28,18 +34,15 @@ async function control(fixture) {
 }
 window.lose=async()=>{await control("lose-webgl");await device.lost;return lost;};
 window.counters=()=>control("webgl-counts");
-async function transfer({legacy9,command,resource,width,height,color,bytes}) {
+async function transfer({legacy9,command,resource,width,height,color,bytes,publishLegacy9}) {
   if (legacy9!==true) throw Error("Unexpected fixture family");
   pixelInfo.trace.push(command);
   try {
     if (command===1) {
-      if (device || width!==8 || height!==8) return 0xc000000d;
-      const canvas=document.createElement("canvas");
-      canvas.id="renderer";canvas.width=width;canvas.height=height;
-      document.body.append(canvas);
+      if (device || width!==11 || height!==7) return 0xc000000d;
       worker=new Worker("/legacy-renderer.js",{type:"module"});
       client=await connectGraphicsRenderer(worker);
-      device=await client.createDevice({backend:"webgl2",canvas:canvas.transferControlToOffscreen()});
+      device=await client.createDevice({backend:"webgl2",canvas:new OffscreenCanvas(width,height)});
       if (device.backend!=="webgl2" || device.presentTextureFormat!=="rgba8unorm" || !device.legacy9Draw)
         throw Error("D3D9 renderer capability not attested");
       device.lost.then(()=>{lost=true;});
@@ -57,16 +60,20 @@ async function transfer({legacy9,command,resource,width,height,color,bytes}) {
     let serial;
     if (command===2) serial=await device.legacy9Clear(target,color);
     else if (command===3) serial=await device.legacy9Draw(target,bytes);
-    else if (command===4) serial=await device.presentTexture2D(target);
+    else if (command===4) {
+      const {bitmap,throughSerial}=await device.snapshotTexture2D(target,lastSerial);
+      try {
+        if (throughSerial<lastSerial || !publishLegacy9(bitmap)) return 0xc000000d;
+        pixelInfo.frames??=[];
+        pixelInfo.frames.push([bitmap.width,bitmap.height]);
+      } finally { bitmap.close(); }
+      await pause(++frame===1 ? "blue" : "triangle");
+      return 0;
+    }
     else return 0xc000000d;
     if (!Number.isInteger(serial) || serial<=lastSerial) throw Error("Renderer failed to submit a new serial");
     lastSerial=serial;
     pixelInfo.serials.push([command,serial]);
-    if (command===4) {
-      const fence=await device.waitForSerial(serial);
-      if (fence<serial) throw Error("GL present fence did not complete");
-      await pause(++frame===1 ? "blue" : "triangle");
-    }
     if (command===3) await pause("staged");
     return 0;
   } catch(error) {
@@ -93,6 +100,15 @@ try {
   if (pixelInfo.unassociated!==42) throw Error("Another test provider acquired D3D9 without opting in");
   pixelInfo.exit=await runProcessGroup(module,files,exe,()=>{},{
     baseURL,display,commandLine:"+",testD3D9Fixture:true,
+    onShellEvent(event) {
+      if (event.kind!=="surfaceOpen") return;
+      windows.set(event.title,event);
+      if (event.title==="Unrelated window") {
+        const ctx=event.canvas.getContext("2d");
+        ctx.fillStyle="yellow";
+        ctx.fillRect(0,0,event.canvas.width,event.canvas.height);
+      }
+    },
     testGraphicsTransfer(request) {
       const operation=tail.then(()=>transfer(request));
       tail=operation.catch(()=>{});
