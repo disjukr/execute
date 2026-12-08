@@ -670,6 +670,14 @@ WINE_IMPORT("RtlFlsSetValue") extern unsigned fls_set(unsigned index, uintptr_t 
 WINE_IMPORT("mapped_load_counted") extern unsigned ldr_load(uintptr_t name, unsigned chars, uintptr_t output, int system_only);
 WINE_IMPORT("mapped_query_image") extern unsigned query_mapped_image(uintptr_t address, uintptr_t output);
 WINE_IMPORT("mapped_find_procedure") extern unsigned find_procedure(uintptr_t module, uintptr_t name, unsigned length, unsigned ordinal, uintptr_t address);
+WINE_IMPORT("RtlMultiByteToUnicodeN")
+extern unsigned rtl_mb_to_wide(uintptr_t, unsigned, uintptr_t, uintptr_t, unsigned);
+WINE_IMPORT("RtlMultiByteToUnicodeSize")
+extern unsigned rtl_mb_to_wide_size(uintptr_t, uintptr_t, unsigned);
+WINE_IMPORT("RtlUnicodeToMultiByteN")
+extern unsigned rtl_wide_to_mb(uintptr_t, unsigned, uintptr_t, uintptr_t, unsigned);
+WINE_IMPORT("RtlUnicodeToMultiByteSize")
+extern unsigned rtl_wide_to_mb_size(uintptr_t, uintptr_t, unsigned);
 static int step(int single_slice) {
     mapping_checkpoint();
     unsigned event;
@@ -973,6 +981,18 @@ static int step(int single_slice) {
         } else regs.gpr[0]=mapped_module_filename(regs.gpr[1],regs.gpr[2],chars);
         break;
     }
+    case RTL_MB_TO_WIDE:
+        regs.gpr[0]=rtl_mb_to_wide(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
+        break;
+    case RTL_MB_TO_WIDE_SIZE:
+        regs.gpr[0]=rtl_mb_to_wide_size(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
+        break;
+    case RTL_WIDE_TO_MB:
+        regs.gpr[0]=rtl_wide_to_mb(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
+        break;
+    case RTL_WIDE_TO_MB_SIZE:
+        regs.gpr[0]=rtl_wide_to_mb_size(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
+        break;
     case GET_PEB: regs.gpr[0] = current_peb(); break;
     case GET_CMDLINE: regs.gpr[0] = command_line(); break;
     case NT_ALLOC:
