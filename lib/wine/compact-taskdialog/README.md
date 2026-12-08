@@ -73,3 +73,55 @@ application-supplied icons, wrapping, theming, and general cross-thread/native
 TaskDialog ABI are not provided. Authored test pointers must be real readable
 in-process guest arguments. No default binding, host/network forwarding,
 Shell URL policy or claim on native Shell ordinal #2000.
+
+## Explicit documented AMD64 TaskDialogIndirect ABI
+
+The `--with-indirect` build adds only the named `TaskDialogIndirect` export
+to this fixture DLL. This is not a default package/provider or a broad
+COMCTL32 replacement. `--expect-no-indirect` links a real probe against that
+name and asserts the export is absent in the unchanged profile.
+
+```sh
+ZIG=/path/to/zig CHROME=/path/to/chromium node check.mjs RUNTIME PINNED_WINE --with-indirect
+ZIG=/path/to/zig CHROME=/path/to/chromium node check.mjs RUNTIME PINNED_WINE --expect-no-indirect
+```
+
+The four-argument HRESULT call uses the SDK's packed AMD64 TASKDIALOGCONFIG
+(size 0xa0; HWND at 0x04, callback 0x8c, callback data 0x94, width 0x9c).
+This profile requires a live same-thread Unicode top-level active enabled
+visible owner and the exact opt-in GUI91 admission/restore policy. It accepts
+only this fixture's single OK warning, optional cancellation, optional
+canonical hyperlink, valid callback and documented lifecycle notifications.
+Constructed and created callbacks see the real, not-yet-visible HWND. Button
+click callbacks receive the actual button ID, and only S_FALSE vetoes. A
+destroy notification carries the same HWND after it really retires. The
+AMD64 physical witness checks hidden/liveness transitions, that an S_FALSE
+veto does not close or change the result fields, mouse-close with all three
+outputs NULL, real Escape cancellation, exact output widths, and focus
+restoration. It also checks invalid size and child owner plus unsupported
+timer and verification paths without opening the modal. Optional outputs are
+written after actual closure; if provided, the selected radio ID and
+verification value are zero/FALSE because this profile never creates either
+control. On failure pnButton is zero and the other outputs remain unchanged.
+The public fixture starts keyboard Enter on OK unless the link is selected;
+Alt-F4, arbitrary keyboard focus routing, runtime task-dialog messages,
+general system resource/title defaults and unsupported options are not
+verified or claimed. Callback calls must provide real borrowed guest
+pointers, not arbitrary invalid pointer values.
+
+The ABI and callback contract follow
+[Microsoft's TaskDialogIndirect reference](https://learn.microsoft.com/en-us/windows/win32/api/commctrl/nf-commctrl-taskdialogindirect),
+[the callback and S_FALSE veto](https://learn.microsoft.com/en-us/windows/win32/controls/tdn-button-clicked),
+and [hidden construction](https://learn.microsoft.com/en-us/windows/win32/controls/tdn-dialog-constructed)
+and [retired HWND](https://learn.microsoft.com/en-us/windows/win32/controls/tdn-destroyed)
+notifications. Pinned Wine's `dlls/comctl32_v6/taskdialog.c` provides
+construction order and mode context; its WM_DESTROY timing and exact S_OK
+check differ from the public contract above. This source does not infer a
+native binary ordinal from the Wine spec.
+
+Native Shell ordinal #2000 is not bound. The observed native named
+`TaskDialogInternal` ingress takes a TASKDIALOGCONFIG pointer, EDX=1 and
+three zero arguments; the semantics of non-pointer argument 2 and the
+additional final argument are not established. The documented four-pointer
+public ABI cannot be substituted for that call, and no alias or ShellExecute
+policy is exported here. This proves authored guest behavior only.
