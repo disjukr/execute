@@ -85,12 +85,13 @@ int start(void)
     primary=CreateWindowExW(0,wc.lpszClassName,L"Real caption",style,20,24,330,145,NULL,NULL,NULL,NULL);
     HWND other=CreateWindowExW(0,wc.lpszClassName,L"Other caption",style,410,28,245,130,NULL,NULL,NULL,NULL);
     HWND drift=CreateWindowExW(0,wc.lpszClassName,L"Diverged caption",style,410,210,245,130,NULL,NULL,NULL,NULL);
-    if(!primary || !other || !drift) return 21;
+    HWND hidden=CreateWindowExW(0,wc.lpszClassName,L"Hidden caption",style&~WS_VISIBLE,410,28,245,130,NULL,NULL,NULL,NULL);
+    if(!primary || !other || !drift || !hidden) return 21;
     struct samples regular;
     if(!find(primary,&regular)) return 22;
     if(regular.c<0 && regular.m<0) {
         if(probe(primary,WM_NCMOUSELEAVE,regular.l,regular.y) ||
-           !DestroyWindow(other) || !DestroyWindow(drift)) return 23;
+           !DestroyWindow(other) || !DestroyWindow(drift) || !DestroyWindow(hidden)) return 23;
         DestroyWindow(primary);
         return 25;
     }
@@ -98,24 +99,25 @@ int start(void)
     if(probe(other,WM_NCHITTEST,regular.c,regular.y) ||
        probe(NULL,WM_NCHITTEST,regular.c,regular.y) ||
        probe((HWND)(ULONG_PTR)0x4321,WM_NCHITTEST,regular.c,regular.y) ||
+       probe((HWND)((ULONG_PTR)primary|0x123400000000ULL),WM_NCHITTEST,regular.c,regular.y) ||
        probe(primary,WM_NCHITTEST,-1,-1) ||
        probe(primary,WM_NCHITTEST,regular.c,regular.y+90) ||
        probe(primary,WM_NCMOUSELEAVE,regular.c,regular.y) ||
        DwmDefWindowProc(primary,WM_NCHITTEST,0,point(regular.c,regular.y),NULL)) return 26;
 
-    struct samples wrong;
-    if(!find(drift,&wrong) || wrong.m>=0 || wrong.c>=0) return 27;
-    ShowWindow(primary,SW_HIDE);
-    if(probe(primary,WM_NCHITTEST,regular.c,regular.y)) return 28;
-    ShowWindow(primary,SW_SHOW);
+    struct samples wrong,second;
+    if(!find(other,&second) || second.c<0 || second.m<0) return 44;
+    if(!find(drift,&wrong)) return 43;
+    if(wrong.m>=0 || wrong.c>=0) { report(&wrong,'D'); return 27; }
+    if(!find(hidden,&wrong) || wrong.m>=0 || wrong.c>=0) return 28;
     BOOL enabled=TRUE;
     if(DwmSetWindowAttribute(primary,DWMWA_CLOAK,&enabled,sizeof(enabled))!=S_OK ||
        probe(primary,WM_NCHITTEST,regular.c,regular.y)) return 29;
     enabled=FALSE;
     if(DwmSetWindowAttribute(primary,DWMWA_CLOAK,&enabled,sizeof(enabled))!=S_OK ||
        probe(primary,WM_NCHITTEST,regular.c,regular.y)!=HTCLOSE) return 30;
-    if(!DestroyWindow(other) || !DestroyWindow(drift) ||
-       probe(other,WM_NCHITTEST,regular.c,regular.y)) return 31;
+    if(!DestroyWindow(other) || !DestroyWindow(drift) || !DestroyWindow(hidden) ||
+       probe(other,WM_NCHITTEST,second.c,second.y)) return 31;
     report(&regular,'L');
     _cputs("dwm-caption-awaiting-rtl");
     MSG msg;

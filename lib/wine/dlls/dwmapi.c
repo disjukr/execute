@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <limits.h>
 #define DWMAPI HRESULT WINAPI
 #define DWMAPI_(type) type WINAPI
 #include <dwmapi.h>
@@ -139,7 +140,7 @@ BOOL WINAPI DwmDefWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
 {
 #ifdef EXECUTE_TEST_DWM_CAPTION_HIT
     unsigned reply[4];
-    if (!hwnd || !result || message!=WM_NCHITTEST ||
+    if (!hwnd || (ULONG_PTR)hwnd>UINT_MAX || !result || message!=WM_NCHITTEST ||
         !GuiRequest(hwnd, GUI_DWM_CAPTION_HIT_FIXTURE, (unsigned)(ULONG_PTR)lparam, reply)) return FALSE;
     switch (reply[0]) {
     case HTMINBUTTON: case HTMAXBUTTON: case HTCLOSE:
