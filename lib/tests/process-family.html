@@ -18,6 +18,7 @@ try {
     : location.search === '?gdi-font' ? 'gdi-logical-font.exe'
     : location.search === '?gdi-font-metrics' ? 'gdi-font-metrics.exe'
     : location.search === '?gdi-scaled-dib' ? 'gdi-scaled-dib.exe'
+    : location.search === '?gdi-font-render' ? 'gdi-font-render-window.exe'
     : location.search === '?comdlg32-common' ? 'comdlg32-common-thread.exe'
     : location.search === '?x87' ? 'x87-thread-startup.exe'
     : location.search === '?dwm' ? 'dwm-browser.exe'
@@ -65,8 +66,9 @@ try {
   const siblingFixture = location.search === '?control-siblings';
   const wineInputFixture = name === 'win32u-input-browser.exe';
   const propertyFixture = name.startsWith('window-properties-');
+  const fontRenderFixture=name==='gdi-font-render-window.exe';
   const monitorFixture = name.startsWith('window-monitor-');
-  const browserFixture = monitorFixture || propertyFixture || wineInputFixture || dragFixture || shellChangeFixture || siblingFixture || ['dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe', 'clipboard-formats-compact.exe'].includes(name);
+  const browserFixture = fontRenderFixture || monitorFixture || propertyFixture || wineInputFixture || dragFixture || shellChangeFixture || siblingFixture || ['dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe', 'clipboard-formats-compact.exe'].includes(name);
   if (['?window-properties-pinned','?window-monitor-pinned'].includes(location.search)) {
     const overlay=await Promise.all(['guestrt-ntdll.dll','guestrt-win32u.dll'].map(async name=>{
       const response=await fetch(name);
@@ -192,7 +194,7 @@ try {
       destroyed=watches.length===3 && watches.every(stream=>stream.ready);
     }
   };
-  if (fontMetricsFixture) window.fontFileRequests=[];
+  if (fontMetricsFixture || fontRenderFixture) window.fontFileRequests=[];
   const code = await runProcessGroup(module, files,
     path, output, {
       directoryWatchHost:watchHost,
@@ -204,7 +206,7 @@ try {
       } } : {}),
       ...(pidlFixture ? { statFile(path) { pidlStats.push(path); } } : {}),
       async readFile(path) {
-        if (fontMetricsFixture && path.toLowerCase()==='c:\\fixture\\executemetrics.ttf') {
+        if ((fontMetricsFixture || fontRenderFixture) && path.toLowerCase()==='c:\\fixture\\executemetrics.ttf') {
           window.fontFileRequests.push(path);
           return new Uint8Array(await (await fetch('execute-metrics.ttf')).arrayBuffer());
         }

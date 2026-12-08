@@ -115,6 +115,7 @@ typedef struct browser_device {
     TEXTMETRICW selected_metrics;
     struct memory_font_resource *selected_face;
     UINT selected_scale;
+    BYTE selected_quality;
     HWND hwnd;
     HMENU menu;
     DWORD tid;
@@ -182,6 +183,7 @@ static HFONT get_system_font(void)
     return handle;
 }
 #include "gdi-sfnt-metrics.h"
+#include "gdi-sfnt-outline.h"
 __declspec(dllimport) LONG WINAPI RtlCompareUnicodeStrings(LPCWCH,SIZE_T,LPCWCH,SIZE_T,BOOLEAN);
 struct memory_font_resource {
     struct memory_font_resource *next;
@@ -1560,6 +1562,7 @@ HGDIOBJ WINAPI SelectObject(HDC h,HGDIOBJ obj)
                 struct memory_font_resource *prior=device->selected_face;
                 device->selected_face=realize_gdi_face(&font->logfont,&device->selected_metrics,
                                                       &device->selected_scale);
+                device->selected_quality=font->logfont.lfQuality;
                 release_gdi_face(prior);
             }
             GDI_dec_ref_count(previous);
@@ -1753,6 +1756,149 @@ COLORREF WINAPI SetPixel(HDC hdc,int x,int y,COLORREF color)
 BOOL WINAPI SetPixelV(HDC hdc,int x,int y,COLORREF color)
 {
     return SetPixel(hdc,x,y,color)!=CLR_INVALID;
+}
+
+static BOOL outline_bounds(const struct outline_path *path,const RECT *device,RECT *bounds)
+{
+    if (!path->count) return FALSE;
+    double min_x=path->lines[0].from.x,max_x=min_x;
+    double min_y=path->lines[0].from.y,max_y=min_y;
+    for (SIZE_T i=0;i<path->count;i++) {
+        const struct outline_edge *line=path->lines+i;
+        min_x=min(min_x,min(line->from.x,line->to.x));
+        max_x=max(max_x,max(line->from.x,line->to.x));
+        min_y=min(min_y,min(line->from.y,line->to.y));
+        max_y=max(max_y,max(line->from.y,line->to.y));
+    }
+    min_x=max(min_x,device->left);max_x=min(max_x,device->right);
+    min_y=max(min_y,device->top);max_y=min(max_y,device->bottom);
+    if (min_x>=max_x || min_y>=max_y) return FALSE;
+    LONG x0=(LONG)min_x,y0=(LONG)min_y,x1=(LONG)max_x,y1=(LONG)max_y;
+    *bounds=(RECT){x0-(x0>min_x),y0-(y0>min_y),x1+(x1<max_x),y1+(y1<max_y)};
+    return TRUE;
+}
+
+static BOOL outline_ink(const struct outline_path *path,double x,double y)
+{
+    int winding=0;
+    for (SIZE_T i=0;i<path->count;i++) {
+        const struct outline_edge *line=path->lines+i;
+        BOOL down=line->from.y<=y && line->to.y>y;
+        BOOL up=line->to.y<=y && line->from.y>y;
+        if (down || up) {
+            double cross=line->from.x+(y-line->from.y)*(line->to.x-line->from.x)/
+                                      (line->to.y-line->from.y);
+            if (cross>x) winding+=down ? 1 : -1;
+        }
+    }
+    return winding!=0;
+}
+
+static DWORD blend_text_pixel(DWORD base,DWORD color,UINT coverage,BOOL display)
+{
+    DWORD result=display ? 0xff000000 : 0;
+    for (UINT offset=0;offset<24;offset+=8) {
+        UINT dst=(base>>offset)&255, src=(color>>offset)&255;
+        result|=((dst*(4-coverage)+src*coverage+2)/4)<<offset;
+    }
+    return result;
+}
+
+static void paint_outline(const struct outline_path *path,const paint_target *target,
+                          const WINEREGION *clip,const RECT *device,DWORD color,BOOL antialias)
+{
+    RECT bounds,piece;
+    if (!outline_bounds(path,device,&bounds)) return;
+    UINT next=0;
+    while (next_clip_rect(clip,&next,&bounds,&piece)) {
+        for (INT y=piece.top;y<piece.bottom;y++) {
+            DWORD *row=(DWORD *)copy_scanline(&target->dib,y);
+            for (INT x=piece.left;x<piece.right;x++) {
+                UINT coverage=0;
+                if (antialias) {
+                    coverage+=outline_ink(path,x+0.25,y+0.25);
+                    coverage+=outline_ink(path,x+0.75,y+0.25);
+                    coverage+=outline_ink(path,x+0.25,y+0.75);
+                    coverage+=outline_ink(path,x+0.75,y+0.75);
+                } else if (outline_ink(path,x+0.5,y+0.5)) coverage=4;
+                if (coverage) row[x]=blend_text_pixel(row[x],color,coverage,!target->bitmap);
+            }
+        }
+    }
+}
+
+BOOL WINAPI TextOutW(HDC hdc,int x,int y,const WCHAR *text,int count)
+{
+    if (count<0 || (count && !text) ||
+        (SIZE_T)count>(~(ULONG_PTR)0-(ULONG_PTR)text)/sizeof(*text) ||
+        (SIZE_T)count>~(SIZE_T)0/sizeof(struct outline_path)) return FALSE;
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    if (!count) { release_dc_ptr(dc); return TRUE; }
+
+    browser_device *device=(browser_device *)dc->physDev;
+    if (dc->physDev==&dc->nulldrv || !device->selected_face || dc->attr->map_mode!=MM_TEXT ||
+        dc->attr->text_align!=(TA_LEFT|TA_TOP|TA_NOUPDATECP) ||
+        device->selected_metrics.tmUnderlined || device->selected_metrics.tmStruckOut ||
+        (device->selected_quality!=DEFAULT_QUALITY &&
+         device->selected_quality!=ANTIALIASED_QUALITY &&
+         device->selected_quality!=NONANTIALIASED_QUALITY)) {
+        release_dc_ptr(dc);
+        return FALSE;
+    }
+    POINT origin;
+    if (!map_point(dc,(POINT){x,y},&origin,FALSE)) { release_dc_ptr(dc); return FALSE; }
+    const struct gdi_face_design *face=&device->selected_face->face;
+    const TEXTMETRICW *metrics=&device->selected_metrics;
+    struct outline_path *paths=calloc(count,sizeof(*paths));
+    if (!paths) { release_dc_ptr(dc); return FALSE; }
+
+    /* Parse every glyph before modifying the surface. Missing/compound
+     * glyphs or invalid trailing UTF-16 cannot leave partial text or erase
+     * the background. No synthetic fallback or shaping is attempted here. */
+    INT width=0,glyph_count=0;
+    BOOL ok=FALSE;
+    for (INT i=0;i<count;i++) {
+        UINT glyph=sfnt_next_glyph(face,text,count,&i);
+        if (!glyph) goto done;
+        INT advance=sfnt_glyph_advance(face,device->selected_scale,glyph);
+        if (advance>INT_MAX-width ||
+            !sfnt_glyph_outline(face,glyph,device->selected_scale,
+                                (double)origin.x+width,(double)origin.y+metrics->tmAscent,
+                                &paths[glyph_count])) goto done;
+        glyph_count++;
+        width+=advance;
+    }
+    paint_target target;
+    if (!get_paint_target(dc,&target)) goto done;
+    HGDIOBJ clip_handle=dc->hClipRgn;
+    WINEREGION *clip=clip_handle ? GDI_GetObjPtr(clip_handle,NTGDI_OBJ_REGION) : NULL;
+    DWORD color,background=0;
+    BOOL opaque=dc->attr->background_mode==OPAQUE;
+    if ((!target.bitmap || target.dib.bit_count==32) && (!clip_handle || clip) &&
+        resolve_paint_color(&target,dc->attr->text_color,&color) &&
+        (!opaque || resolve_paint_color(&target,dc->attr->background_color,&background))) {
+        const RECT *limit=&dc->device_rect;
+        if (opaque) {
+            INT64 right=min((INT64)limit->right,(INT64)origin.x+width);
+            INT64 bottom=min((INT64)limit->bottom,(INT64)origin.y+metrics->tmHeight);
+            RECT cell={max(limit->left,origin.x),max(limit->top,origin.y),(LONG)right,(LONG)bottom},piece;
+            UINT next=0;
+            if (!clip_rect_empty(&cell))
+                while (next_clip_rect(clip,&next,&cell,&piece))
+                    paint_target_rect(&target,&piece,0,background);
+        }
+        for (INT i=0;i<glyph_count;i++)
+            paint_outline(paths+i,&target,clip,limit,color,device->selected_quality!=NONANTIALIASED_QUALITY);
+        ok=TRUE;
+    }
+    if (clip) GDI_ReleaseObj(clip_handle);
+    release_paint_target(&target);
+done:
+    for (INT i=0;i<count;i++) if (paths[i].lines) free(paths[i].lines);
+    free(paths);
+    release_dc_ptr(dc);
+    return ok;
 }
 
 BOOL WINAPI GetCurrentPositionEx(HDC hdc,POINT *position)

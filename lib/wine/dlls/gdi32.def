@@ -28,6 +28,7 @@ AddFontMemResourceEx
 RemoveFontMemResourceEx
 GetTextMetricsW
 GetTextExtentPoint32W
+TextOutW
 GetDeviceCaps
 GetDCDpiScaleValue
 GetMapMode

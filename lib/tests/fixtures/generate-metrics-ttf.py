@@ -11,7 +11,7 @@ face.setupCharacterMap({32: "space", 65: "A", 66: "geul", 67: "i", 105: "i", 0xD
 boxes = {
     ".notdef": [(20, 0, 340, 650)],
     "space": [],
-    "A": [(20, 0, 100, 720), (420, 0, 500, 720), (100, 360, 420, 440)],
+    "A": [],  # Two deliberately curved contours below.
     "i": [(20, 0, 120, 530), (20, 620, 120, 720)],
     "han": [(20, 510, 350, 680), (420, 330, 490, 730), (20, 0, 490, 70)],
     "supplementary": [(20, 0, 400, 620)],
@@ -24,6 +24,20 @@ for name, rectangles in boxes.items():
         pen.moveTo((x0, y0))
         for p in [(x0, y1), (x1, y1), (x1, y0)]:
             pen.lineTo(p)
+        pen.closePath()
+    if name == "A":
+        pen.moveTo((40, 360))
+        pen.qCurveTo((40, 720), (280, 720))
+        pen.qCurveTo((520, 720), (520, 360))
+        pen.qCurveTo((520, 0), (280, 0))
+        pen.qCurveTo((40, 0), (40, 360))
+        pen.closePath()
+        # Opposite winding leaves a real hole in the outer curved shape.
+        pen.moveTo((160, 360))
+        pen.qCurveTo((160, 150), (280, 150))
+        pen.qCurveTo((400, 150), (400, 360))
+        pen.qCurveTo((400, 570), (280, 570))
+        pen.qCurveTo((160, 570), (160, 360))
         pen.closePath()
     outlines[name] = pen.glyph()
 face.setupGlyf(outlines)

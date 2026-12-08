@@ -14,7 +14,8 @@ struct gdi_face_design {
     BYTE charsets, pitch_and_family;
     BOOL italic;
     UINT glyph_count, full_metrics;
-    struct sfnt_view char_map, advances;
+    struct sfnt_view char_map, advances, locations, outlines;
+    BOOL long_offsets;
 };
 
 static UINT sfnt_u16(const BYTE *p) { return ((UINT)p[0]<<8)|p[1]; }
@@ -203,6 +204,9 @@ static BOOL sfnt_read_face(struct sfnt_view font,struct gdi_face_design *face)
     face->glyph_count=glyphs;
     face->full_metrics=horizontal;
     face->advances=hmtx;
+    face->locations=loca;
+    face->outlines=glyf;
+    face->long_offsets=location_format!=0;
 
     face->em=sfnt_u16(head.bytes+18);
     INT hhea_ascent=sfnt_i16(hhea.bytes+4),hhea_descent=sfnt_i16(hhea.bytes+6);
@@ -289,6 +293,26 @@ static BOOL sfnt_text_metrics(const struct gdi_face_design *face,const LOGFONTW 
     region_memcpy(result,&tm,sizeof(tm));
     return TRUE;
 }
+static UINT sfnt_next_glyph(const struct gdi_face_design *face,const WCHAR *text,
+                            INT count,INT *index)
+{
+    DWORD scalar=text[*index];
+    if (scalar>=0xd800 && scalar<=0xdbff) {
+        if (*index+1>=count) return 0;
+        DWORD low=text[++*index];
+        if (low<0xdc00 || low>0xdfff) return 0;
+        scalar=0x10000+((scalar-0xd800)<<10)+(low-0xdc00);
+    } else if (scalar>=0xdc00 && scalar<=0xdfff) return 0;
+    UINT glyph=sfnt_glyph_index(face,scalar);
+    return glyph<face->glyph_count ? glyph : 0;
+}
+
+static INT sfnt_glyph_advance(const struct gdi_face_design *face,UINT scale,UINT glyph)
+{
+    UINT index=min(glyph,face->full_metrics-1);
+    return scale_face_int(sfnt_u16(face->advances.bytes+4*index),scale,65536);
+}
+
 /* GDI measures rounded advances per mapped glyph. Missing glyphs are
  * deliberately unsupported here until a guest fallback driver exists. */
 static BOOL sfnt_text_advance(const struct gdi_face_design *face,UINT scale,
@@ -296,17 +320,9 @@ static BOOL sfnt_text_advance(const struct gdi_face_design *face,UINT scale,
 {
     INT width=0;
     for (INT i=0;i<count;i++) {
-        DWORD scalar=text[i];
-        if (scalar>=0xd800 && scalar<=0xdbff) {
-            if (i+1>=count) return FALSE;
-            DWORD low=text[++i];
-            if (low<0xdc00 || low>0xdfff) return FALSE;
-            scalar=0x10000+((scalar-0xd800)<<10)+(low-0xdc00);
-        } else if (scalar>=0xdc00 && scalar<=0xdfff) return FALSE;
-        UINT glyph=sfnt_glyph_index(face,scalar);
-        if (!glyph || glyph>=face->glyph_count) return FALSE;
-        UINT index=min(glyph,face->full_metrics-1);
-        INT advance=scale_face_int(sfnt_u16(face->advances.bytes+4*index),scale,65536);
+        UINT glyph=sfnt_next_glyph(face,text,count,&i);
+        if (!glyph) return FALSE;
+        INT advance=sfnt_glyph_advance(face,scale,glyph);
         if (advance>INT_MAX-width) return FALSE;
         width+=advance;
     }
