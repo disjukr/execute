@@ -1,0 +1,2 @@
+# Unified diff context uses a leading space, including on blank lines.
+/lib/kwemu/patches/*.patch text eol=lf -whitespace

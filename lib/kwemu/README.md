@@ -1,0 +1,26 @@
+# Execute's kwemu patches
+
+The `vendor/unkernel` submodule pins [pithings/unkernel](https://github.com/pithings/unkernel)
+at an upstream x86-exp revision. Initialize it with the Wine checkout:
+
+```sh
+git submodule update --init vendor/unkernel vendor/wine
+```
+
+`lib/build.js` exports only the needed kwemu files from the pinned Git tree
+into a temporary directory, applies `patches/*.patch` in filename order, and
+uses this directory's Zig build recipe. No Linux guest is built, and neither
+submodule is modified. Zig 0.16, Git and tar are required for this build.
+
+- `0001` preserves the emulator changes previously imported via
+  `disjukr/unkernel@e8c0072ad95459ce358959ec5aa7770ec45efd02`, including the
+  mixed-mode x86 and x64 JIT fixes.
+- `0002` holds Execute's browser runtime changes: the shared x86-64 decode
+  cache, process-wide block JIT and runtime bridge. C callers define
+  `KW_SHARED_X64_DECODE`.
+
+To update, advance the submodule pin and rebase the numbered patches against
+the new emulator sources. Drop hunks already in upstream, then run
+`node lib/build.js build/windows-tests --with-tests` and
+`node lib/tests/check.mjs build/windows-tests`. Keep general Execute build
+wiring outside the upstream patches.

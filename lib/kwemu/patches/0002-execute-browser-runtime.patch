@@ -1,0 +1,389 @@
+diff --git a/include/kw_emu.h b/include/kw_emu.h
+index ee2663486e81fefed88be0aeb37300f56d35c548..4f6eb618e59d5ea7e2f770a1306e741fa52a1f3f 100644
+--- a/include/kw_emu.h
++++ b/include/kw_emu.h
+@@ -148,9 +148,15 @@ struct kw_event {
+ 
+ /*
+  * Bytes the kernel must reserve for a struct kw_cpu (8-byte aligned): TLBs,
+- * the decoded-block cache and its op arena, JIT bookkeeping.
++ * the decoded-block cache and its op arena, JIT bookkeeping. Define
++ * KW_SHARED_X64_DECODE when linking libkwemu-shared-x64: its process-wide
++ * x86 cache lives in shared linear memory outside the compact CPU block.
+  */
++#ifdef KW_SHARED_X64_DECODE
++#define KW_CPU_SIZE (1024 * 1024)
++#else
+ #define KW_CPU_SIZE (9 * 1024 * 1024)
++#endif
+ 
+ /*
+  * Only the leading fields are public. The rest of the KW_CPU_SIZE bytes
+diff --git a/src/emu/jitcore.zig b/src/emu/jitcore.zig
+index 7b0a4d90eb01a0df0157563ee9b5aa7bbde08f9f..fffd74a8fcd05a4a817eccd025177dd9a7d83db1 100644
+--- a/src/emu/jitcore.zig
++++ b/src/emu/jitcore.zig
+@@ -177,7 +177,7 @@ extern "unkernel" fn kw_host_jit_free(slot: u32) void;
+ 
+ /// Per-block fields. Empty without the JIT, so the default build keeps the
+ /// block layout it always had.
+-pub const BlockState = if (enabled) extern struct {
++pub const BlockState = if (enabled or kwemu.shared_x64_decode) extern struct {
+     /// never / countdown / compiled | ref_bit? | pool entry (see above).
+     st: u32 = never,
+     /// Times `run` entered this compiled block right after compiled code
+@@ -186,7 +186,7 @@ pub const BlockState = if (enabled) extern struct {
+ } else extern struct {};
+ 
+ /// JIT bookkeeping inside struct kw_cpu (empty without the JIT).
+-pub const State = if (enabled) extern struct {
++pub const State = if (enabled or kwemu.shared_x64_decode) extern struct {
+     caps: u32,
+     /// `st` of a new block: the compile threshold (`never`: JIT unavailable).
+     threshold: u32,
+@@ -369,7 +369,10 @@ pub fn init(cpu: *Cpu) void {
+     // 0: never (no member counts that many exits)
+     st.grow_threshold = if (options.jit_grow == 0) std.math.maxInt(u32) else options.jit_grow;
+     // Volatile stores: no memcpy import in the wasm object.
+-    const t: *volatile AesTab = &st.aes;
++    initAes(&st.aes);
++}
++
++pub fn initAes(t: *volatile AesTab) void {
+     const A = core.aes;
+     for (0..256) |i| {
+         t.te[i] = A.mixColumn(A.sbox[i]);
+diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
+index d8cf1e868455161db08beccf8893e768fa9098c4..ec4abb11b3feadc35034b81a5a5a6b47de07d987 100644
+--- a/src/emu/kwemu.zig
++++ b/src/emu/kwemu.zig
+@@ -24,7 +24,8 @@ const core = @import("../cpu/core.zig");
+ const c = @import("kw_h");
+ 
+ pub const abi_version: u32 = 6;
+-pub const cpu_size: usize = 9 << 20;
++pub const shared_x64_decode = @hasDecl(c, "KW_SHARED_X64_DECODE");
++pub const cpu_size: usize = c.KW_CPU_SIZE;
+ 
+ pub const Event = extern struct {
+     kind: u32 = 0,
+@@ -128,7 +129,7 @@ const ppn_mask: u64 = (1 << 44) - 1;
+ 
+ /// Block table: 2-way set associative (a pair of hot blocks whose pcs
+ /// collide must not evict each other forever).
+-const nsets = 16384;
++const nsets = if (shared_x64_decode) 2 else 16384;
+ const nblocks = 2 * nsets;
+ /// Op arena (16 bytes per op, 6.45 MiB). With 128K ops, node's startup
+ /// filled it every ~2M instructions (about 270 resets per `npx --version`,
+@@ -138,7 +139,7 @@ const nblocks = 2 * nsets;
+ /// compiled (`tenure`). A full nursery is reset without touching compiled
+ /// code (`resetNursery`); the tenured part is a ring whose oldest blocks
+ /// make room (their code is dropped).
+-const nops = 448 * 1024 - dtlb_extra_ops;
++const nops = if (shared_x64_decode) 2048 else 448 * 1024 - dtlb_extra_ops;
+ /// Ops given up for the data TLBs beyond 1024 entries each, the fill log and
+ /// the write-TLB reverse map (544.5 KiB), in steps of 1024 ops: 35K, so that
+ /// KW_CPU_SIZE stays. The nursery shrinks by as much.
+@@ -149,7 +150,7 @@ const dtlb_extra_ops = blk: {
+ /// The tenured ring's size in ops (the nursery has the rest, 285K): it holds
+ /// the compiled set of one run of a Bun-based program, and a smaller
+ /// nursery made npm slower (a64/performance.md, Tenured ring).
+-pub const ten_default = 128 * 1024;
++pub const ten_default = if (shared_x64_decode) 512 else 128 * 1024;
+ /// Tenured ops are numbered on from Priv.nursery for good (Block.op; the
+ /// ring position is that number modulo the ring's size, `opIndex`), so a
+ /// number names one copy and a module's member check (jitcore.zig,
+@@ -781,7 +782,7 @@ pub const Cpu = extern struct {
+     /// Record that `mask` chunks of `page` hold decoded code (x86: and in
+     /// the shared page set, with several CPUs); stores to a page that gets
+     /// its first marked chunk take the slow path from now on.
+-    fn markCode(self: *Cpu, comptime x86: bool, page: u64, mask: u64) void {
++    pub fn markCode(self: *Cpu, comptime x86: bool, page: u64, mask: u64) void {
+         if (x86 and x64_multi_cpu) {
+             const pn = page >> page_shift;
+             const idx: usize = @intCast((pn >> 6) & 4095);
+@@ -1228,7 +1229,7 @@ comptime {
+     // harness.zig reads this layout
+     std.debug.assert(@sizeOf(Stats) == (11 + 192 + (if (stats_on) 2 + 192 + 40 + 64 + 3 * gen_words_n else 0)) * 8);
+     if (stats_on) std.debug.assert(jc.Jx.end <= 64);
+-    std.debug.assert(cpu_size == c.KW_CPU_SIZE);
++    if (shared_x64_decode and (jc.enabled or !core.smp)) @compileError("shared x86 decode requires the SMP interpreter");
+     std.debug.assert(abi_version == c.KW_ABI_VERSION);
+     std.debug.assert(@alignOf(Cpu) == 8);
+     std.debug.assert(@sizeOf(Slot) == 16);
+@@ -1260,6 +1261,10 @@ pub fn cpuInit(cpu: *Cpu) void {
+     cpu.flushAll();
+     cpu.resetCache();
+     if (jc.enabled) jc.init(cpu);
++    if (shared_x64_decode) {
++        cpu.priv.jit.caps = jc.cap_shared;
++        jc.initAes(&cpu.priv.jit.aes);
++    }
+ }
+ 
+ pub fn setPgd(cpu: *Cpu, pgd: u64) void {
+diff --git a/src/libkwemu.zig b/src/libkwemu.zig
+index fdd84e9b3353bdf39a03c6c88782d765f4c09abf..529a0d05c7797d1e452a58cdfabeb98d9b2f630f 100644
+--- a/src/libkwemu.zig
++++ b/src/libkwemu.zig
+@@ -13,3 +13,15 @@ comptime {
+ /// Safety checks are compiled out in release builds; anything that still
+ /// panics just traps (no formatting, no imports from the embedding kernel).
+ pub const panic = @import("std").debug.no_panic;
++
++export fn lock_guest_atomic() void { @import("x64/ctrl.zig").lockPair(); }
++export fn unlock_guest_atomic() void { @import("x64/ctrl.zig").unlockPair(); }
++
++// kwemu keeps the RDTSC sub-instruction offset in its execution cache.
++// Carry it with the Windows thread when the cache runs a different context.
++export fn execute_x64_run(cpu: *@import("emu/kwemu.zig").Cpu, regs: *@import("x64/state.zig").Regs, offset: *u64) u32 {
++    cpu.priv.x64.tsc_off = offset.*;
++    const event = @import("x64/run.zig").run(cpu, regs);
++    offset.* = cpu.priv.x64.tsc_off;
++    return event;
++}
+diff --git a/src/x64/tier.zig b/src/x64/tier.zig
+index 90142c6a8d6673ff5cbb0446ac66f02e04f12a48..9f7f8f57a2f0103dc1d12c17c9120c2c5fd6b557 100644
+--- a/src/x64/tier.zig
++++ b/src/x64/tier.zig
+@@ -34,11 +34,13 @@ pub const Blocks = struct {
+     pub inline fn check(_: u64) LookupError!void {}
+ 
+     pub fn validate(cpu: *Cpu, b: *const Block) bool {
++        return validateAt(b, cpu.opArena(Op) + cpu.opIndex(b.op));
++    }
++
++    fn validateAt(b: *const Block, arena: [*]const Op) bool {
+         const page = b.host & ~page_mask;
+-        const arena = cpu.opArena(Op);
+-        const at = cpu.opIndex(b.op);
+-        const o = arena[at..][0..b.ninsn];
+-        const raw: [*]const u8 = @ptrCast(arena + at + b.n);
++        const o = arena[0..b.ninsn];
++        const raw: [*]const u8 = @ptrCast(arena + b.n);
+         if (o[0].h == .step_cross) {
+             const first_off = o[0].off;
+             const avail = @as(usize, 4096) - @as(usize, first_off);
+@@ -167,6 +169,117 @@ pub const Blocks = struct {
+     }
+ };
+ 
++// Two ways per set. The set lock protects lookup and publication; execution
++// holds only a reader reference. Neither a concurrent eviction nor a nested
++// lookup can overwrite a block while runOps is reading it.
++const SharedEntry = struct {
++    readers: u32 = 0,
++    heat: u32 = 0,
++    stale: bool = false,
++    generation: u64 = 0,
++    index: u32 = 0,
++    isa: u64 = 0,
++    block: Block = std.mem.zeroes(Block),
++    slots: [Blocks.max_slots]kwemu.Slot = undefined,
++};
++const SharedSet = struct {
++    lock: u32 = 0,
++    victim: u1 = 0,
++    ways: [2]SharedEntry = .{ .{}, .{} },
++};
++var shared_sets: [2048]SharedSet = @splat(.{});
++
++const Decoded = struct {
++    block: *Block,
++    ops: [*]Op,
++    shared: ?*SharedEntry = null,
++
++    fn release(self: Decoded) void {
++        if (self.shared) |entry| _ = @atomicRmw(u32, &entry.readers, .Sub, 1, .release);
++    }
++};
++
++fn acquireBlock(cpu: *Cpu, key: u64, va: u64) core.Error!Decoded {
++    if (!kwemu.shared_x64_decode) {
++        const b = try cpu.lookupIn(Blocks, key);
++        return .{ .block = b, .ops = cpu.opArena(Op) + cpu.opIndex(b.op) };
++    }
++    // Permission and address translation always go through the executing CPU.
++    const host = try cpu.execHostOf(va);
++    const isa = cpu.priv.x64.isa & (if (cpu.priv.x64.avx_disabled) ~c.featureBit(.avx) else std.math.maxInt(u64));
++    const set = &shared_sets[(key ^ (key >> 11) ^ (key >> 22)) & (shared_sets.len - 1)];
++    while (@cmpxchgWeak(u32, &set.lock, 0, 1, .acquire, .monotonic) != null) std.atomic.spinLoopHint();
++    defer @atomicStore(u32, &set.lock, 0, .release);
++    for (&set.ways) |*entry| {
++        const b = &entry.block;
++        const data: [*]Op = @ptrCast(&entry.slots);
++        if (b.n == 0 or entry.stale or b.pc != key or entry.isa != isa) continue;
++        if (b.host != host or !Blocks.validateAt(b, data)) {
++            entry.stale = true;
++            if (@atomicRmw(u32, &entry.heat, .Xchg, disabled, .acq_rel) == requested)
++                retireSharedJit(entry.index, entry.generation);
++            continue;
++        }
++        _ = @atomicRmw(u32, &entry.readers, .Add, 1, .acquire);
++        cpu.markCode(true, host & ~page_mask, b.mask);
++        return .{ .block = b, .ops = data, .shared = entry };
++    }
++
++    // Decode in per-CPU scratch. It also provides a nonblocking fallback
++    // when both ways are in flight, including when the bytes just changed.
++    cpu.priv.ops_used = 0;
++    const decoded = &cpu.priv.blocks[0];
++    Blocks.decode(cpu, decoded, key, host);
++    cpu.markCode(true, host & ~page_mask, decoded.mask);
++    for (0..2) |i| {
++        const way = set.victim +% @as(u1, @intCast(i));
++        const entry = &set.ways[way];
++        if (@atomicLoad(u32, &entry.readers, .acquire) != 0) continue;
++        const count = cpu.priv.ops_used;
++        @memcpy(entry.slots[0..count], cpu.priv.ops[0..count]);
++        if (entry.heat == requested) retireSharedJit(entry.index, entry.generation);
++        entry.heat = 0;
++        entry.stale = false;
++        entry.index = @intCast(((key ^ (key >> 11) ^ (key >> 22)) & (shared_sets.len - 1)) * 2 + way);
++        entry.generation += 1;
++        entry.block = decoded.*;
++        entry.isa = isa;
++        @atomicStore(u32, &entry.readers, 1, .release);
++        set.victim = way ^ 1;
++        return .{ .block = &entry.block, .ops = @ptrCast(&entry.slots), .shared = entry };
++    }
++    return .{ .block = decoded, .ops = cpu.opArena(Op) };
++}
++
++// The publisher only queues bytes. Compiling or waiting for another Worker
++// while a decoded block or the set lock is held would stall the process.
++extern "browser" fn publishSharedJit(index: u32, generation: u64, pc: u64, bytes: [*]const u8, len: usize) void;
++extern "browser" fn retireSharedJit(index: u32, generation: u64) void;
++extern fn shared_jit_enter(index: u32, generation: u64, x: u64, cpu: u64, irq: u64, budget: u64) u64;
++var shared_threshold: u32 = 0;
++const requested = std.math.maxInt(u32);
++const disabled = requested-1;
++export fn setSharedJitThreshold(threshold: u32) void { shared_threshold = threshold; }
++
++fn sharedHeat(cpu: *Cpu, entry: *SharedEntry, charge: u64) void {
++    var old = @atomicLoad(u32, &entry.heat, .monotonic);
++    while (old < disabled) {
++        const next = if (charge >= shared_threshold - old) requested else old + @as(u32, @intCast(charge));
++        old = @cmpxchgWeak(u32, &entry.heat, old, next, .monotonic, .monotonic) orelse {
++            if (next != requested) return;
++            // The single-block emitter reads its input through this CPU's scratch arena.
++            @memcpy(cpu.priv.ops[0..entry.block.n], entry.slots[0..entry.block.n]);
++            var limit: usize = entry.block.n;
++            const len = jit.C.emitModule(cpu, &entry.block, null, &limit) catch {
++                @atomicStore(u32, &entry.heat, disabled, .release);
++                return;
++            };
++            publishSharedJit(entry.index, entry.generation, entry.block.pc, &cpu.priv.jit.buf, len);
++            return;
++        };
++    }
++}
++
+ fn crossInsn(cpu: *Cpu, at: usize) *d.Insn {
+     return @ptrCast(@alignCast(cpu.opArena(Op) + at + 2));
+ }
+@@ -218,10 +331,14 @@ inline fn chunkBits(lo_off: u64, hi_off: u64) u64 {
+ }
+ 
+ pub fn pcAt(cpu: *Cpu, b: *const Block, k: usize) u64 {
++    return pcAtOps(b, k, cpu.opArena(Op) + cpu.opIndex(b.op));
++}
++
++fn pcAtOps(b: *const Block, k: usize, first: [*]const Op) u64 {
+     const base_pc = if ((b.pc >> 32) == 0x8000_0000) b.pc & 0xffff_ffff else b.pc;
+     const vpage = base_pc & ~page_mask;
+     if (k >= b.ninsn) return b.end_pc;
+-    const op = cpu.opArena(Op)[cpu.opIndex(b.op) + k];
++    const op = first[k];
+     return vpage + op.off;
+ }
+ 
+@@ -326,17 +443,19 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+             return trapEvent(cpu, regs);
+         };
+         const key = pc_va | (@as(u64, @intFromBool(regs.is_compat != 0)) << 63);
+-        const b = cpu.lookupIn(Blocks, key) catch {
++        const decoded = acquireBlock(cpu, key, pc_va) catch {
+             left_region = false;
+             return event(cpu, .fault, cpu.priv.fault_access, cpu.priv.fault_addr, 0);
+         };
++        defer decoded.release();
++        const b = decoded.block;
+         if (jc.enabled and left_region) {
+             if (kwemu.stats_on) jit.C.countNext(cpu, xk, xb, b, xs);
+             left_region = false;
+             if (jit.C.noteExit(cpu, xs, b)) continue;
+         }
+         var blk = b;
+-        var first_op = arena + cpu.opIndex(blk.op);
++        var first_op = decoded.ops;
+         if (blk.ninsn > left or first_op[0].h == .step_cross) {
+             kwemu.count(cpu, "single_steps", 1);
+             if (kwemu.stats_on and first_op[0].h == .step_cross) {
+@@ -344,7 +463,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+                 opexec.countCrossStep(cpu, pc_va, regs.is_compat != 0);
+             }
+             const e = (if (first_op[0].h == .step_cross)
+-                stepCross(s, crossInsn(cpu, cpu.opIndex(blk.op)))
++                if (kwemu.shared_x64_decode) d.step(s) else stepCross(s, crossInsn(cpu, cpu.opIndex(blk.op)))
+             else
+                 d.step(s)) catch |err| {
+                 cpu.finishSmc();
+@@ -376,6 +495,30 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+         var o = first_op;
+         var cap = left;
+ 
++        if (kwemu.shared_x64_decode and shared_threshold != 0) {
++            if (decoded.shared) |entry| {
++                sharedHeat(cpu, entry, blk.ninsn);
++                if (@atomicLoad(u32, &entry.heat, .monotonic) == requested) {
++                    const jl = @min(left, jc.max_jl);
++                    const ret = shared_jit_enter(entry.index, entry.generation, @intFromPtr(x), @intFromPtr(cpu),
++                        @intFromPtr(&cpu.priv.jit.zero), jl);
++                    if (ret != std.math.maxInt(u64)) {
++                        left = left - jl + (ret >> 8);
++                        const code: u8 = @truncate(ret);
++                        if (code >= jc.code_done) {
++                            if (code >= jc.code_side) left += blk.ninsn - (code - jc.code_side + 1);
++                            if (irq) |ptr| if (ptr.* != 0 and regs.interrupt_shadow == 0)
++                                return stopEvent(cpu, .interrupt, .compiled, pc_va);
++                            _ = epochCheck(cpu);
++                            continue;
++                        }
++                        o = first_op + code;
++                        cap = 0;
++                    }
++                }
++            }
++        }
++
+         if (jc.enabled) {
+             const go = jit.C.ready(cpu, blk);
+             if (go == .again) {
+@@ -428,6 +571,8 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+         const res = opexec.runOps(o, first_op, raw_base, regs, cpu, blk_va, vpage, blk.ninsn, cap);
+         const passes = cap - res.left;
+         left -= passes;
++        if (kwemu.shared_x64_decode and shared_threshold != 0 and passes != 0)
++            if (decoded.shared) |entry| sharedHeat(cpu, entry, passes);
+         if (jc.enabled and passes != 0) jc.loopDone(blk, passes);
+ 
+         if (res.next == .done) {
+@@ -448,14 +593,14 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+         switch (res.next) {
+             .done, .side, .cross => unreachable,
+             .fault => {
+-                regs.rip = pcAt(cpu, blk, k);
++                regs.rip = pcAtOps(blk, k, first_op);
+                 return event(cpu, .fault, cpu.priv.fault_access, cpu.priv.fault_addr, 0);
+             },
+             .trap => {
+                 if (c.retiredTrap(h)) {
+                     left -= 1;
+                 } else {
+-                    regs.rip = pcAt(cpu, blk, k);
++                    regs.rip = pcAtOps(blk, k, first_op);
+                 }
+                 return trapEvent(cpu, regs);
+             },

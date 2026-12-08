@@ -1,0 +1,1293 @@
+diff --git a/src/a64/jit/bits.zig b/src/a64/jit/bits.zig
+index 1247bc0ec4183d189db5b74c73c0c0a3056d92ce..e1754c51eab04d8ee30db567be8f816649bc4bd3 100644
+--- a/src/a64/jit/bits.zig
++++ b/src/a64/jit/bits.zig
+@@ -6,9 +6,9 @@
+ //! as constants: ubfm/sbfm/bfm are shl/shr(_s)/shl (+ and), extr a
+ //! shr/shl/or; the variable shifts use wasm's own count masking (i64 ops for
+ //! X, i32 ops on the low halves for W, zero-extended); madd/maddl i64.mul;
+-//! umulh/smulh a 32x32 decomposition (`mulhu`, plus a sign correction for
+-//! smulh; wasm has no 64x64 -> 128 multiply); udiv/sdiv guard the zero
+-//! divisor (result 0) and, for sdiv, MIN / -1 (wasm traps on both; -1 is
++//! umulh/smulh use wide multiplication when available, otherwise a 32x32
++//! decomposition (`mulhu`, with a sign correction for smulh); udiv/sdiv guard
++//! the zero divisor (result 0) and, for sdiv, MIN / -1 (wasm traps on both; -1 is
+ //! done as a negation), W forms on the low halves as dp_reg.sdiv does;
+ //! rev1: i64.clz/i32.clz, byte and bit reversals by mask swaps (MVP wasm
+ //! has no bswap or bit reverse). None of them touches NZCV.
+@@ -239,12 +239,22 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
+             cm.set(e, o.a);
+         },
+         .umulh, .smulh => {
+-            mulhu(e, o.b, o.c);
+-            if (o.h == .smulh) {
+-                mulCorr(e, o.b, o.c);
+-                mulCorr(e, o.c, o.b);
++            if (e.wide_mul) {
++                cm.get(e, o.b);
++                cm.get(e, o.c);
++                // i64.mul_wide_s/u pushes the low half first, then the high half.
++                e.op(0xfc);
++                e.uleb(if (o.h == .smulh) 0x15 else 0x16);
++                cm.set(e, o.a);
++                e.op(W.drop);
++            } else {
++                mulhu(e, o.b, o.c);
++                if (o.h == .smulh) {
++                    mulCorr(e, o.b, o.c);
++                    mulCorr(e, o.c, o.b);
++                }
++                cm.set(e, o.a);
+             }
+-            cm.set(e, o.a);
+         },
+         .udiv => { // c == 0: 0 (d = w32: the low halves)
+             const t = cm.l_t;
+@@ -495,6 +505,83 @@ test "a64 jit bits: umulh" {
+ test "a64 jit bits: smulh" {
+     try kt.kind(.smulh, Rel(wSmulh), .{});
+ }
++// Check the wide lowering even on hosts that cannot instantiate it.
++test "a64 jit bits: emit signed and unsigned wide multiply" {
++    if (!jc.enabled) return error.SkipZigTest;
++    const mach = @import("../machine.zig");
++    var m = try mach.Machine.init(std.testing.allocator);
++    defer m.deinit();
++    const buf = &m.cpu.priv.jit.buf;
++    const block = std.mem.zeroes(@import("../../emu/kwemu.zig").Block);
++    for ([_]ops.H{ .umulh, .smulh }, [_]u8{ 0x16, 0x15 }) |kind, opcode| {
++        var e: Emit = .{ .buf = buf, .mem32 = false, .wide_mul = true };
++        jit.emitOp(&e, .{ .h = kind, .a = 2, .b = 0, .c = 1 }, 0, 0, &block, false);
++        try std.testing.expectEqualSlices(u8, &.{
++            W.local_get, @intCast(cm.local(0)), W.local_get, @intCast(cm.local(1)),
++            0xfc,        opcode,                W.local_set, @intCast(cm.local(2)),
++            W.drop,
++        }, buf[0..e.pos]);
++    }
++}
++
++test "a64 jit bits: high multiply with and without wide Wasm instructions" {
++    if (!jc.enabled) return error.SkipZigTest;
++    const t = std.testing;
++    const mach = @import("../machine.zig");
++    var m = try mach.Machine.init(t.allocator);
++    defer m.deinit();
++    m.code(kt.code_va, &.{
++        0x9bc1_7c02, // umulh x2, x0, x1
++        0x1400_03ff, // b to the following page
++    });
++    m.code(kt.code_va + 4096, &.{
++        0x9b41_7c00, // smulh x0, x0, x1 (overwrites one operand)
++        0x1400_03ff, // b out of the region
++    });
++
++    const st = &m.cpu.priv.jit;
++    const host_caps = st.caps;
++    // A supporting host also exercises the fallback. An older host can only run it.
++    const modes: []const bool = if (host_caps & jc.cap_wide_mul != 0) &.{ true, false } else &.{false};
++    for (modes) |wide| {
++        m.cpu.resetCache();
++        st.caps = if (wide) host_caps else host_caps & ~jc.cap_wide_mul;
++        st.max_bytes = 0;
++        // Make the one-way branch target a region candidate before the first
++        // block compiles. With cap_v2 the two members live in distinct functions.
++        _ = try m.cpu.lookupIn(@import("../tier.zig").Blocks, kt.code_va + 4096);
++        const compiles = st.compiles;
++        const members = st.members_total;
++        const entries = st.entries;
++        const handbacks = st.handbacks;
++        const min = 0x8000_0000_0000_0000;
++        const max = std.math.maxInt(u64);
++        const Case = struct { lhs: u64, rhs: u64, unsigned: u64, signed: u64 };
++        const cases = [_]Case{
++            .{ .lhs = max, .rhs = max, .unsigned = max - 1, .signed = 0 },
++            .{ .lhs = min, .rhs = min, .unsigned = min >> 1, .signed = min >> 1 },
++            .{ .lhs = max, .rhs = min - 1, .unsigned = min - 2, .signed = max },
++            .{ .lhs = min, .rhs = 0, .unsigned = 0, .signed = 0 },
++        };
++        for (cases) |case| {
++            m.regs.pc = kt.code_va;
++            m.regs.x[0] = case.lhs;
++            m.regs.x[1] = case.rhs;
++            try t.expectEqual(@as(u32, mach.EV_BUDGET), m.run(4));
++            try t.expectEqual(kt.code_va + 8192, m.regs.pc);
++            try t.expectEqual(case.unsigned, m.regs.x[2]);
++            try t.expectEqual(case.signed, m.regs.x[0]);
++        }
++        try t.expectEqual(compiles + 1, st.compiles);
++        try t.expectEqual(members + 2, st.members_total);
++        try t.expectEqual(entries + cases.len, st.entries);
++        try t.expectEqual(handbacks, st.handbacks);
++        // Both members share one module. Match each op through its local.set and drop.
++        const wasm = st.buf[0..st.max_bytes];
++        try t.expectEqual(wide, std.mem.indexOf(u8, wasm, &.{ 0xfc, 0x16, W.local_set, @intCast(cm.local(2)), W.drop }) != null);
++        try t.expectEqual(wide, std.mem.indexOf(u8, wasm, &.{ 0xfc, 0x15, W.local_set, @intCast(cm.local(0)), W.drop }) != null);
++    }
++}
+ test "a64 jit bits: udiv" {
+     try kt.kind(.udiv, Rel(wUdiv), .{});
+ }
+diff --git a/src/a64/jit/emit.zig b/src/a64/jit/emit.zig
+index 6580ed79f1265108f99f7f2851a5651198fd9de6..9b2554de73df794e4da8fdf34a4e0d75bd93fbdc 100644
+--- a/src/a64/jit/emit.zig
++++ b/src/a64/jit/emit.zig
+@@ -583,7 +583,8 @@ fn genFast(r: std.Random, out: []u32, pc: u64) usize {
+ /// without IXC (the hot path needs it set; FMADD, and double
+ /// FMUL/FDIV/FSQRT with a non-zero result, take the fast path only then),
+ /// and after half the ops the flags they set (MRS FPSR into a register,
+-/// then MSR FPSR, XZR). FADD, FSUB, FMUL and FDIV are 3 in 18 picks.
++/// then MSR FPSR, XZR). FADD, FSUB, FMUL and FDIV are 3 in 22 picks;
++/// SCVTF/UCVTF and FCVTZS/FCVTZU come in both forms (integer in X or in V).
+ fn genFp(r: std.Random, out: []u32, pc: u64) usize {
+     _ = pc;
+     const v = struct {
+@@ -596,7 +597,7 @@ fn genFp(r: std.Random, out: []u32, pc: u64) usize {
+     const vm = v.reg(r);
+     const ftype: u32 = r.uintLessThan(u32, 2) << 22; // single, double
+     const x9: u32 = 9;
+-    switch (r.uintLessThan(u32, 20)) {
++    switch (r.uintLessThan(u32, 22)) {
+         0, 1, 2 => { // an edge value into Vd: top 16 bits by MOVZ, low bits by MOVK
+             const dbl = r.boolean();
+             const exps = [_]u32{ 0, 1, 2, 3, 579, 580, 581, 0x3fe, 0x3ff, 0x400, 0x433, 0x434, 1459, 1460, 1461, 0x7fd, 0x7fe, 0x7ff };
+@@ -677,9 +678,20 @@ fn genFp(r: std.Random, out: []u32, pc: u64) usize {
+             return 2;
+         },
+         15 => out[0] = 0x1e22_0000 | (r.uintLessThan(u32, 2) << 31) | ftype | (r.uintLessThan(u32, 2) << 16) | ((if (r.boolean()) x9 else kt.anyReg(r)) << 5) | vd, // scvtf, ucvtf
++        // The scalar AdvSIMD forms (the integer in a V register).
++        16 => {
++            // half the time an integer from x9 (case 3's edge values) first
++            if (r.boolean()) {
++                out[0] = (if (ftype != 0) @as(u32, 0x9e67_0000) else 0x1e27_0000) | (x9 << 5) | vn; // fmov dN, x9 / sN, w9
++                out[1] = 0x5e21_d800 | (r.uintLessThan(u32, 2) << 29) | ftype | (vn << 5) | vd; // scvtf, ucvtf
++                return 2;
++            }
++            out[0] = 0x5e21_d800 | (r.uintLessThan(u32, 2) << 29) | ftype | (vn << 5) | vd;
++        },
++        17 => out[0] = 0x5ea1_b800 | (r.uintLessThan(u32, 2) << 29) | ftype | (vn << 5) | vd, // fcvtzs, fcvtzu (scalar AdvSIMD)
+         18 => out[0] = 0x1e20_0400 | ftype | (vm << 16) | (r.uintLessThan(u32, 16) << 12) | (vn << 5) | r.uintLessThan(u32, 32), // fccmp/e
+         19 => out[0] = 0x1e24_0000 | (r.uintLessThan(u32, 2) << 16) | (vn << 5) | kt.anyReg(r), // fcvtas/u Wd, Sn
+-        else => out[0] = 0x1e38_0000 | (r.uintLessThan(u32, 2) << 31) | ftype | (r.uintLessThan(u32, 2) << 16) | (vn << 5) | (if (r.uintLessThan(u32, 8) == 0) 31 else kt.dst(r)), // fcvtzs, fcvtzu
++        else => out[0] = 0x1e38_0000 | (r.uintLessThan(u32, 2) << 31) | ftype | (r.uintLessThan(u32, 2) << 16) | (vn << 5) | (if (r.uintLessThan(u32, 8) == 0) 31 else kt.dst(r)), // fcvtzs, fcvtzu (20, 21)
+     }
+     // Half the time the flags of this op alone: FPSR into a register, then
+     // cleared (the end state alone hides a flag that a later op sets too).
+diff --git a/src/a64/jit/generic.zig b/src/a64/jit/generic.zig
+index 7bd35a5b0ba98167956b7db99997dc3af7db92b5..025351a292e0e0b922e7416fa3589a545e2ea5b3 100644
+--- a/src/a64/jit/generic.zig
++++ b/src/a64/jit/generic.zig
+@@ -73,10 +73,12 @@ pub const Kind = enum(u8) {
+     fminmax,
+     /// Sd/Dd = ±Sa/Da ± Sn/Dn * Sm/Dm (FMADD, FMSUB, FNMADD, FNMSUB: op = (o1<<1)|o0; h: double)
+     fmadd,
+-    /// Sd/Dd = Wn/Xn (SCVTF, UCVTF (integer): op 1 unsigned; q: Xn)
++    /// Sd/Dd = Wn/Xn (SCVTF, UCVTF (integer): op 1 unsigned; q: Xn); with
++    /// `vr` the integer is Sn/Dn (the scalar AdvSIMD form, q = h)
+     cvtf,
+     /// Wd/Xd = Sn/Dn rounded towards zero (FCVTZS, FCVTZU (integer): op 1
+-    /// unsigned; q: Xd)
++    /// unsigned; q: Xd); with `vr` the result goes to Sd/Dd (the scalar
++    /// AdvSIMD form, q = h)
+     cvtz,
+     /// FCVTAS/FCVTAU Wd, Sn (nearest with ties away).
+     cvta,
+@@ -98,6 +100,8 @@ pub const Fast = struct {
+     q: bool = false,
+     /// fcmp: compare with +0.0
+     zero: bool = false,
++    /// cvtf, cvtz: the integer side is a V register (the scalar AdvSIMD form)
++    vr: bool = false,
+     /// logic: 0 AND, 1 BIC, 2 ORR, 3 ORN, 4 EOR
+     op: u8 = 0,
+     mask: u64 = 0,
+@@ -175,6 +179,18 @@ pub fn decode(raw: u32) ?Fast {
+             else => return null,
+         }
+     }
++    // SCVTF/UCVTF (scalar, integer) and FCVTZS/FCVTZU (scalar, integer):
++    // 01 U 11110 0 sz 10000 11101 10 / 01 U 11110 1 sz 10000 11011 10, the
++    // integer as wide as the float, in Vn / Vd.
++    {
++        const u: u8 = @intCast(bits(raw, 29, 29));
++        const sz: u8 = @intCast(bits(raw, 22, 22));
++        switch (raw & 0xdfbf_fc00) {
++            0x5e21_d800 => return .{ .kind = .cvtf, .d = d, .n = n, .h = sz, .q = sz == 1, .op = u, .vr = true, .raw = raw },
++            0x5ea1_b800 => return .{ .kind = .cvtz, .d = d, .n = n, .h = sz, .q = sz == 1, .op = u, .vr = true, .raw = raw },
++            else => {},
++        }
++    }
+     // FCMP, FCMPE (single, double; register or #0.0)
+     if (raw & 0xffa0_fc07 == 0x1e20_2000) {
+         return .{ .kind = .fcmp, .n = n, .m = m, .h = @intCast(bits(raw, 22, 22)), .zero = raw & 8 != 0 };
+@@ -268,8 +284,8 @@ pub fn usage(f: Fast) Use {
+         .fsqrt, .fmov1, .fcvt => cm.rd(vlo(f.n)).with(cm.wr(vlo(f.d))),
+         .fimm => cm.wr(vlo(f.d)),
+         .fcsel => cm.rd(vlo(f.n)).with(cm.rd(vlo(f.m))).with(cm.wr(vlo(f.d))).with(.{ .flags_read = true }),
+-        .cvtf => cm.rd(xs(f.n)).with(cm.wr(vlo(f.d))),
+-        .cvtz, .cvta => cm.rd(vlo(f.n)).with(cm.wr(xs(f.d))),
++        .cvtf => cm.rd(if (f.vr) vlo(f.n) else xs(f.n)).with(cm.wr(vlo(f.d))),
++        .cvtz, .cvta => cm.rd(vlo(f.n)).with(cm.wr(if (f.vr) vlo(f.d) else xs(f.d))),
+     };
+ }
+ 
+@@ -797,7 +813,7 @@ fn fpSlow(e: *Emit, f: Fast, at: At) void {
+         return;
+     }
+     const reads: [3]u8 = switch (f.kind) {
+-        .cvtf => .{ xs(f.n), ops.zr, ops.zr },
++        .cvtf => .{ if (f.vr) vlo(f.n) else xs(f.n), ops.zr, ops.zr },
+         .farith, .fminmax => .{ vlo(f.n), vlo(f.m), ops.zr },
+         .fmadd => .{ vlo(f.n), vlo(f.m), vlo(f.a) },
+         else => .{ vlo(f.n), ops.zr, ops.zr },
+@@ -815,7 +831,7 @@ fn fpSlow(e: *Emit, f: Fast, at: At) void {
+     e.k64(at.pc);
+     e.callTable(@intFromPtr(&opexec.jitGeneric));
+     e.op(W.drop);
+-    if (f.kind != .cvtz and f.kind != .cvta) return cm.loadV(e, f.d);
++    if ((f.kind != .cvtz and f.kind != .cvta) or f.vr) return cm.loadV(e, f.d);
+     if (xs(f.d) == ops.zr) return;
+     e.get(jc.l_x);
+     e.addr();
+@@ -1130,8 +1146,8 @@ fn fpFast(e: *Emit, f: Fast, at: At) void {
+             inRange(e, t0, dbl);
+         },
+         .cvtf => {
+-            // The integer, sign- or zero-extended from W.
+-            cm.get(e, xs(f.n));
++            // The integer, sign- or zero-extended from W (or from Sn).
++            cm.get(e, if (f.vr) vlo(f.n) else xs(f.n));
+             if (!f.q) {
+                 e.k64(32);
+                 e.op(W.i64_shl);
+@@ -1523,7 +1539,7 @@ fn fpToInt(e: *Emit, f: Fast, at: At) void {
+     e.set(t1);
+     e.close();
+     e.get(t0);
+-    cm.set(e, xs(f.d));
++    if (f.vr) cm.setScalar(e, vlo(f.d)) else cm.set(e, xs(f.d));
+     orFpsr(e, t1);
+     e.op(W.@"else");
+     fpSlow(e, f, at);
+diff --git a/src/a64/jit/tests.zig b/src/a64/jit/tests.zig
+index 0d9bcce91b0dbd17ddd0e3c1b54a7daf62c69c05..264e7c7bda6985b2c4a6c51f3184820ef8ab4385 100644
+--- a/src/a64/jit/tests.zig
++++ b/src/a64/jit/tests.zig
+@@ -791,3 +791,52 @@ test "a64 jit: code a module stores into the next module's page runs at once (ch
+         try t.expectEqual(@as(u64, if (i < 30) 1 else if (i % 2 == 0) 2 else 7), ms[0].regs.x[0]);
+     }
+ }
++
++test "a64 jit: LD2-4/ST2-4 24-byte, register wrap past V31, post-index and .1D illegal" {
++    // LD3 {v30.8b, v31.8b, v0.8b}, [x0], #24 (24 bytes, wraps past V31, zeroes high halves)
++    // ST3 {v30.8b, v31.8b, v0.8b}, [x1], x2
++    // LD4 {v30.4s, v31.4s, v0.4s, v1.4s}, [x3], #64 (64 bytes, wraps past V31)
++    // ST4 {v30.4s, v31.4s, v0.4s, v1.4s}, [x4]
++    const ld3_wrap_post: u32 = 0x0cdf_401e; // Q=0 L=1 post=1 Rm=31 opcode=0100 size=00 Rn=0 Rt=30
++    const st3_wrap_reg: u32 = 0x0c82_403e; // Q=0 L=0 post=1 Rm=2  opcode=0100 size=00 Rn=1 Rt=30
++    const ld4_wrap_post: u32 = 0x4cdf_087e; // Q=1 L=1 post=1 Rm=31 opcode=0000 size=10 Rn=3 Rt=30
++    const st4_wrap: u32 = 0x4c00_089e; // Q=1 L=0 post=0 Rm=0  opcode=0000 size=10 Rn=4 Rt=30
++    {
++        var ms: [2]Machine = .{ try Machine.init(t.allocator), try Machine.init(t.allocator) };
++        defer for (&ms) |*m| m.deinit();
++        var pas: [2]u64 = undefined;
++        for (&ms, 0..) |*m, mi| {
++            const pa = m.frame();
++            pas[mi] = pa;
++            m.map(0x40000, pa, 2 | 4); // R W
++            m.code(0x10000, &.{ ld3_wrap_post, st3_wrap_reg, ld4_wrap_post, st4_wrap, svc });
++            const page = m.bytes(pa);
++            for (0..128) |i| page[i] = @truncate(i * 3 + 7);
++            m.regs.x[0] = 0x40000;
++            m.regs.x[1] = 0x40100;
++            m.regs.x[2] = 24;
++            m.regs.x[3] = 0x40020;
++            m.regs.x[4] = 0x40200;
++            m.regs.v[30] = ~@as(u128, 0);
++            m.regs.v[31] = ~@as(u128, 0);
++            m.regs.v[0] = ~@as(u128, 0);
++            m.regs.v[1] = ~@as(u128, 0);
++            // A warm data TLB, so that the ops run compiled: from a cold
++            // one the first hands back and the rest run in the tier.
++            m.cpu.probe(0x40000, .read) catch unreachable;
++            m.cpu.probe(0x40000, .write) catch unreachable;
++        }
++        try t.expectEqual(ms[1].runRef(100), ms[0].run(100));
++        try t.expectEqual(ms[1].cpu.icount, ms[0].cpu.icount);
++        try t.expect(std.mem.eql(u8, std.mem.asBytes(&ms[0].regs), std.mem.asBytes(&ms[1].regs)));
++        try t.expect(std.mem.eql(u8, ms[0].bytes(pas[0]), ms[1].bytes(pas[1])));
++    }
++
++    // LD2 {v0.1d, v1.1d}, [x0] (Q=0, size=3) is illegal and must raise EV_ILLEGAL.
++    var m = try Machine.init(t.allocator);
++    defer m.deinit();
++    m.mapData(0x40000, 1);
++    m.regs.x[0] = 0x40000;
++    m.code(0x10000, &.{ 0x0c40_8c00, svc });
++    try t.expectEqual(@as(u32, mach.EV_ILLEGAL), m.run(100));
++}
+diff --git a/src/a64/jit/vec.zig b/src/a64/jit/vec.zig
+index b2e9a747b23df4da44a752b3ce60b44ad314c24a..cfcc4f2ac3a440698aac5303cc15db9400bb15cd 100644
+--- a/src/a64/jit/vec.zig
++++ b/src/a64/jit/vec.zig
+@@ -102,6 +102,9 @@ pub const Kind = enum(u8) {
+     /// post-index by imm, 2: by Xm
+     ld1,
+     st1,
++    /// LD2-LD4, ST2-ST4 (multiple structures, sh = selem in 2..4); x as for ld1
++    ldn,
++    stn,
+     /// LD1, ST1 (single structure: lane `idx[0]` of Vt, 1 << size bytes),
+     /// LD1R (Q: both halves); x as for ld1
+     ld1s,
+@@ -893,14 +896,20 @@ fn ldst(raw: u32) ?V {
+     if (bit(raw, 24)) return single(raw);
+     const post = bit(raw, 23);
+     if (if (post) bit(raw, 21) else bits(raw, 21, 16) != 0) return null;
+-    const nregs: u8 = switch (bits(raw, 15, 12)) {
+-        0b0111 => 1,
+-        0b1010 => 2,
+-        0b0110 => 3,
+-        0b0010 => 4,
+-        else => return null, // LD2-LD4, ST2-ST4: calls
++    const load = bit(raw, 22);
++    const nregs: u8, const interleave: bool = switch (bits(raw, 15, 12)) {
++        0b0111 => .{ 1, false },
++        0b1010 => .{ 2, false },
++        0b0110 => .{ 3, false },
++        0b0010 => .{ 4, false },
++        0b1000 => .{ 2, true },
++        0b0100 => .{ 3, true },
++        0b0000 => .{ 4, true },
++        else => return null,
+     };
+-    var v = regs3(raw, if (bit(raw, 22)) .ld1 else .st1);
++    var v = regs3(raw, if (interleave) (if (load) .ldn else .stn) else (if (load) .ld1 else .st1));
++    v.size = @intCast(bits(raw, 11, 10));
++    if (interleave and v.size == 3 and !v.q) return null; // LD2-4/ST2-4 .1d is illegal
+     v.sh = nregs;
+     if (post) {
+         if (v.m == 31) {
+@@ -1065,11 +1074,11 @@ pub fn usage(v: V) Use {
+             if (v.x == 1 or v.x == 3) u = u.with(cm.wr(v.n));
+             break :blk u.with(if (v.k == .ldpv) vw(v.d).with(vw(v.m)) else vr(v.d).with(vr(v.m)));
+         },
+-        .ld1, .st1, .ld1s, .st1s, .ld1r => blk: {
++        .ld1, .st1, .ldn, .stn, .ld1s, .st1s, .ld1r => blk: {
+             var u = cm.rd(v.n); // Rn = 31 is SP (slot 31)
+             if (v.x != 0) u = u.with(cm.wr(v.n));
+             if (v.x == 2) u = u.with(cm.rd(v.m));
+-            for (0..v.sh) |j| u = u.with(if (v.k == .ld1 or v.k == .ld1r) vw(v.d + @as(u8, @intCast(j))) else vr(v.d + @as(u8, @intCast(j))));
++            for (0..v.sh) |j| u = u.with(if (v.k == .ld1 or v.k == .ldn or v.k == .ld1r) vw(v.d + @as(u8, @intCast(j))) else vr(v.d + @as(u8, @intCast(j))));
+             if (v.k == .ld1s) u = u.with(vr(v.d)).with(vw(v.d));
+             break :blk u;
+         },
+@@ -1411,6 +1420,7 @@ pub fn emit(e: *Emit, v: V, at: At) void {
+             cm.setV(e, v.d);
+         },
+         .ld1, .st1 => ldst1(e, v, at),
++        .ldn, .stn => ldstN(e, v, at),
+         .ld1s, .st1s, .ld1r => ldstSingle(e, v, at),
+         .ldpv, .stpv => pairEmit(e, v, at),
+         .aese, .aesd => {
+@@ -2367,6 +2377,169 @@ fn ldst1(e: *Emit, v: V, at: At) void {
+     }
+ }
+ 
++// ---- LD2-LD4, ST2-ST4 (multiple structures) -------------------------------------------
++
++fn ldstN(e: *Emit, v: V, at: At) void {
++    const selem: usize = v.sh; // 2..4
++    const per: usize = if (v.q) 16 else 8;
++    const total: usize = per * selem; // 16, 24, 32, 48, 64
++    const chunks: usize = (total + 15) / 16; // 1..4
++    const esz: usize = @as(usize, 1) << v.size;
++    const load = v.k == .ldn;
++    cm.get(e, v.n);
++    e.set(cm.l_va);
++    e.tlbCheck(at.k, at.pc, if (load) jc.tlb_r_off else jc.tlb_w_off, total);
++    if (e.mem32) e.op(W.i64_ext_u);
++    e.set(lu);
++    if (load) {
++        for (0..chunks) |ci| {
++            e.get(lu);
++            e.addr();
++            if (16 * ci + 16 <= total) {
++                e.vop(cm.S.v128_load);
++            } else {
++                e.vop(cm.S.v128_load64_zero);
++            }
++            e.uleb(0);
++            e.uleb(16 * ci);
++            e.set(lq + @as(u32, @intCast(ci)));
++        }
++        for (0..selem) |r| {
++            var src: [16]u8 = @splat(0);
++            for (0..per) |b| {
++                const elem = b / esz;
++                src[b] = @intCast((elem * selem + r) * esz + (b % esz));
++            }
++            if (chunks == 1) {
++                e.get(lq + 0);
++                e.get(lq + 0);
++                shuffle(e, src);
++            } else if (chunks == 2) {
++                e.get(lq + 0);
++                e.get(lq + 1);
++                shuffle(e, src);
++            } else if (chunks == 3) {
++                var idx1: [16]u8 = @splat(0);
++                var idx2: [16]u8 = @splat(0);
++                for (0..per) |b| {
++                    if (src[b] < 32) {
++                        idx1[b] = src[b];
++                        idx2[b] = @intCast(b);
++                    } else {
++                        idx2[b] = 16 + (src[b] - 32);
++                    }
++                }
++                e.get(lq + 0);
++                e.get(lq + 1);
++                shuffle(e, idx1);
++                e.get(lq + 2);
++                shuffle(e, idx2);
++            } else {
++                var idx1: [16]u8 = @splat(0);
++                var idx2: [16]u8 = @splat(0);
++                var idx3: [16]u8 = @splat(0);
++                for (0..per) |b| {
++                    if (src[b] < 32) {
++                        idx1[b] = src[b];
++                        idx3[b] = @intCast(b);
++                    } else {
++                        idx2[b] = src[b] - 32;
++                        idx3[b] = @intCast(16 + b);
++                    }
++                }
++                e.get(lq + 0);
++                e.get(lq + 1);
++                shuffle(e, idx1);
++                e.get(lq + 2);
++                e.get(lq + 3);
++                shuffle(e, idx2);
++                shuffle(e, idx3);
++            }
++            cm.setVq(e, @intCast((v.d + r) & 31), v.q);
++        }
++    } else {
++        for (0..chunks) |ci| {
++            const base_b = 16 * ci;
++            const clen = @min(16, total - base_b);
++            e.get(lu);
++            e.addr();
++            if (selem == 2) {
++                var idx: [16]u8 = @splat(0);
++                for (0..clen) |j| {
++                    const mb = base_b + j;
++                    const ge = mb / esz;
++                    const r = ge % 2;
++                    const rb = (ge / 2) * esz + (mb % esz);
++                    idx[j] = @intCast(r * 16 + rb);
++                }
++                get(e, v.d);
++                get(e, v.d + 1);
++                shuffle(e, idx);
++            } else if (selem == 3) {
++                var idx1: [16]u8 = @splat(0);
++                var idx2: [16]u8 = @splat(0);
++                for (0..clen) |j| {
++                    const mb = base_b + j;
++                    const ge = mb / esz;
++                    const r = ge % 3;
++                    const rb = (ge / 3) * esz + (mb % esz);
++                    if (r < 2) {
++                        idx1[j] = @intCast(r * 16 + rb);
++                        idx2[j] = @intCast(j);
++                    } else {
++                        idx2[j] = @intCast(16 + rb);
++                    }
++                }
++                get(e, v.d);
++                get(e, v.d + 1);
++                shuffle(e, idx1);
++                get(e, v.d + 2);
++                shuffle(e, idx2);
++            } else {
++                var idx1: [16]u8 = @splat(0);
++                var idx2: [16]u8 = @splat(0);
++                var idx3: [16]u8 = @splat(0);
++                for (0..clen) |j| {
++                    const mb = base_b + j;
++                    const ge = mb / esz;
++                    const r = ge % 4;
++                    const rb = (ge / 4) * esz + (mb % esz);
++                    if (r < 2) {
++                        idx1[j] = @intCast(r * 16 + rb);
++                        idx3[j] = @intCast(j);
++                    } else {
++                        idx2[j] = @intCast((r - 2) * 16 + rb);
++                        idx3[j] = @intCast(16 + j);
++                    }
++                }
++                get(e, v.d);
++                get(e, v.d + 1);
++                shuffle(e, idx1);
++                get(e, v.d + 2);
++                get(e, v.d + 3);
++                shuffle(e, idx2);
++                shuffle(e, idx3);
++            }
++            if (clen == 16) {
++                e.vop(cm.S.v128_store);
++                e.uleb(0);
++                e.uleb(16 * ci);
++            } else {
++                e.vop(cm.S.v128_store64_lane);
++                e.uleb(0);
++                e.uleb(16 * ci);
++                e.op(0);
++            }
++        }
++    }
++    if (v.x != 0) {
++        cm.get(e, v.n);
++        if (v.x == 1) e.k64(v.imm) else cm.get(e, v.m);
++        e.op(W.i64_add);
++        cm.set(e, v.n);
++    }
++}
++
+ /// LDP/STP of S, D, Q registers: one TLB check over both, loads zero the
+ /// rest of each register; the writeback after the accesses (the base is
+ /// an X register, the data V registers: no overlap); Rt2 written after Rt.
+@@ -3005,7 +3178,7 @@ fn genLd1(r: std.Random, out: []u32, pc: u64) usize {
+     const t = vreg(r);
+     const q = r.uintLessThan(u32, 2) << 30;
+     const l = r.uintLessThan(u32, 2) << 22;
+-    const opc = pick(r, u32, &.{ 0b0111, 0b1010, 0b0110, 0b0010, 0b1000 });
++    const opc = pick(r, u32, &.{ 0b0111, 0b1010, 0b0110, 0b0010, 0b1000, 0b0100, 0b0000 });
+     const base = pick(r, u32, &.{ 20, 21, 22, 31, 19 });
+     const post: u32 = switch (r.uintLessThan(u32, 3)) {
+         0 => 0,
+diff --git a/src/a64/tier_tests.zig b/src/a64/tier_tests.zig
+index ba126852f4cc49d134646120d64b9ff04553b8b8..893486fc588da7f9457ec4404c0ce781a9f43a6e 100644
+--- a/src/a64/tier_tests.zig
++++ b/src/a64/tier_tests.zig
+@@ -193,6 +193,179 @@ test "a64 tier: stores into code of pages that share a mark set" {
+     for (0..n) |k| try t.expectEqual(@as(u64, 40 + k), try go(&m, 0x100000 + k * 0x10000));
+ }
+ 
++test "a64 tier: write-TLB entries cached before a page gains code, aliases and colliding host pages" {
++    // Every write entry of a page must carry code_flag once the page holds
++    // decoded code, also entries filled before (through two writable aliases
++    // and the executable mapping's own VA), so that stores, including those
++    // of compiled code's inline fast path, take the slow path. Pages whose
++    // host frames are dtlb_n frames apart share a bucket of the write-TLB
++    // reverse map (kwemu.zig, `WRmap`): entries of other pages in the chain
++    // stay unflagged, and flushRange and a refill of the same slot by
++    // another VA take entries out of the middle of a chain.
++    const nb: u64 = kwemu.dtlb_n;
++    var m = try Machine.initSize(t.allocator, (3 * nb + 64) * 4096);
++    defer m.deinit();
++    const fc = m.frame(); // the code page, with two writable aliases
++    const fs = m.frame(); // a page written and run at one VA
++    m.next = (fc - mach.pa_base) + nb * 4096;
++    const col1 = m.frame(); // same bucket as fc
++    m.next = (fc - mach.pa_base) + 2 * nb * 4096;
++    const col2 = m.frame(); // same bucket as fc
++    const fz = m.frame();
++    const xva = 0x100000;
++    const w1 = 0x200000;
++    const w2 = 0x300000;
++    const sva = 0x500000;
++    const zva = w1 + nb * 4096; // the write-TLB slot of w1
++    // Everything is mapped first: a map flushes this CPU's TLB.
++    m.map(xva, fc, R | X);
++    m.map(w1, fc, R | W);
++    m.map(w2, fc, R | W);
++    m.map(sva, fs, R | W | X);
++    m.map(0x401000, col1, R | W);
++    m.map(0x402000, col2, R | W);
++    m.map(zva, fz, R | W);
++    m.code(0x50000, &.{ A.strw(3, 2, 0), A.svc });
++    const store = struct {
++        fn f(mm: *Machine, va: u64, v: u64) !void {
++            mm.regs.x[2] = va;
++            mm.regs.x[3] = v;
++            mm.regs.pc = 0x50000;
++            try expectEv(mm, mach.EV_SYSCALL, mm.run(100));
++            mm.cpu.rmapCheck();
++        }
++    }.f;
++    const go = struct {
++        fn f(mm: *Machine, pc: u64) !u64 {
++            mm.regs.x[0] = 0;
++            mm.regs.pc = pc;
++            try expectEv(mm, mach.EV_SYSCALL, mm.run(100));
++            mm.cpu.rmapCheck();
++            return mm.regs.x[0];
++        }
++    }.f;
++    const add = struct {
++        fn f(imm: u32) u64 {
++            return A.addi(0, 0, imm);
++        }
++    }.f;
++    const put = struct {
++        fn f(mm: *Machine, va: u64, imm: u32) void {
++            const w = [_]u32{ A.addi(0, 0, imm), A.svc };
++            @memcpy(mm.at(va)[0..8], std.mem.sliceAsBytes(&w));
++        }
++    }.f;
++    // Fill the write entries before any code: the code page's aliases, the
++    // colliding pages, the run-in-place page (twice: the store block is
++    // compiled by then where the host compiles eagerly).
++    for (0..2) |_| {
++        for ([_]u64{ w1, w2, 0x401000, 0x402000, sva }) |va| try store(&m, va + 0x800, 0);
++    }
++    put(&m, xva, 1);
++    put(&m, sva, 1);
++    try t.expectEqual(@as(u64, 1), try go(&m, xva));
++    try t.expectEqual(@as(u64, 1), try go(&m, sva));
++    // Stores through every cached entry are seen at once.
++    try store(&m, w1, add(5));
++    try t.expectEqual(@as(u64, 5), try go(&m, xva));
++    try store(&m, w2, add(7));
++    try t.expectEqual(@as(u64, 7), try go(&m, xva));
++    try store(&m, sva, add(9));
++    try t.expectEqual(@as(u64, 9), try go(&m, sva));
++    // Stores to the other pages of the chain leave the code alone.
++    try store(&m, 0x401000, add(60));
++    try store(&m, 0x402000, add(61));
++    try t.expectEqual(@as(u64, 7), try go(&m, xva));
++    // flushRange takes w2's entry out of the chain; the refill finds the
++    // page marked.
++    m.cpu.flushRange(w2, w2 + 4096);
++    m.cpu.rmapCheck();
++    try store(&m, 0x401000 + 0x800, 0);
++    try store(&m, w2, add(11));
++    try t.expectEqual(@as(u64, 11), try go(&m, xva));
++    // Another VA takes w1's slot (its entry leaves the chain), then w1
++    // takes it back.
++    try store(&m, zva, 0);
++    try store(&m, w1, add(13));
++    try t.expectEqual(@as(u64, 13), try go(&m, xva));
++    try store(&m, zva + 4, 0);
++    try t.expectEqual(@as(u64, 13), try go(&m, xva));
++    // A store into a chunk with no code leaves the page's code marked.
++    try store(&m, w1 + 0x800, 0);
++    try store(&m, w2, add(15));
++    try t.expectEqual(@as(u64, 15), try go(&m, xva));
++}
++
++test "a64 tier: another CPU's write entry, cached before the page gains code there" {
++    // Code tracking is per kw_cpu: each CPU flags its own write entries when
++    // it decodes code of the page. CPU B fills its write entries of page P
++    // (through an alias and through P's own VA) before any code, A and then
++    // B decode P, and each one's stores through its cached entries are seen
++    // by its own next run. B sees A's store after B's own IC IVAU.
++    var m = try Machine.init(t.allocator);
++    defer m.deinit();
++    const pa = m.frame();
++    m.map(0x100000, pa, R | W | X);
++    m.map(0x200000, pa, R | W);
++    m.code(0x50000, &.{ A.strw(3, 2, 0), A.svc });
++    m.code(0x60000, &.{ A.movz(9, 0x10, 1), A.icivau(9), A.isb, A.svc });
++    const other = try m.newCpu();
++    defer m.freeCpu(other);
++    other.flushAll();
++    var r2: c.Regs = .{};
++    const Run = struct {
++        fn store(mm: *Machine, cpu: *Cpu, r: *c.Regs, va: u64, v: u64) !void {
++            r.x[2] = va;
++            r.x[3] = v;
++            r.pc = 0x50000;
++            cpu.budget = 100;
++            if (cpu == mm.cpu) {
++                mm.regs = r.*;
++                try expectEv(mm, mach.EV_SYSCALL, mm.run(100));
++                r.* = mm.regs;
++            } else try expectEv(mm, mach.EV_SYSCALL, tier.run(cpu, r));
++            cpu.rmapCheck();
++        }
++        fn go(mm: *Machine, cpu: *Cpu, r: *c.Regs, pc: u64) !u64 {
++            r.x[0] = 0;
++            r.pc = pc;
++            cpu.budget = 100;
++            if (cpu == mm.cpu) {
++                mm.regs = r.*;
++                try expectEv(mm, mach.EV_SYSCALL, mm.run(100));
++                r.* = mm.regs;
++            } else try expectEv(mm, mach.EV_SYSCALL, tier.run(cpu, r));
++            cpu.rmapCheck();
++            return r.x[0];
++        }
++    };
++    var r1: c.Regs = .{};
++    const w = [_]u32{ A.addi(0, 0, 1), A.svc };
++    // Both CPUs fill write entries of P before it holds decoded code.
++    for ([_]u64{ 0x200800, 0x100800 }) |va| {
++        try Run.store(&m, other, &r2, va, 0);
++        try Run.store(&m, m.cpu, &r1, va, 0);
++    }
++    @memcpy(m.at(0x100000)[0..8], std.mem.sliceAsBytes(&w));
++    try t.expectEqual(@as(u64, 1), try Run.go(&m, m.cpu, &r1, 0x100000));
++    try t.expectEqual(@as(u64, 1), try Run.go(&m, other, &r2, 0x100000));
++    // B's stores through its alias entry and its same-VA entry.
++    try Run.store(&m, other, &r2, 0x200000, A.addi(0, 0, 3));
++    try t.expectEqual(@as(u64, 3), try Run.go(&m, other, &r2, 0x100000));
++    try Run.store(&m, other, &r2, 0x100000, A.addi(0, 0, 4));
++    try t.expectEqual(@as(u64, 4), try Run.go(&m, other, &r2, 0x100000));
++    // A's own stores through its cached entries.
++    try Run.store(&m, m.cpu, &r1, 0x200000, A.addi(0, 0, 5));
++    try t.expectEqual(@as(u64, 5), try Run.go(&m, m.cpu, &r1, 0x100000));
++    try Run.store(&m, m.cpu, &r1, 0x100000, A.addi(0, 0, 6));
++    try t.expectEqual(@as(u64, 6), try Run.go(&m, m.cpu, &r1, 0x100000));
++    // B sees A's store once B has run IC IVAU of the line.
++    r2.pc = 0x60000;
++    other.budget = 100;
++    try expectEv(&m, mach.EV_SYSCALL, tier.run(other, &r2));
++    try t.expectEqual(@as(u64, 6), try Run.go(&m, other, &r2, 0x100000));
++}
++
+ test "a64 tier: kernel rewrite + flush, COW copy, set_pgd, and a rewrite made visible only by IC IVAU" {
+     var m = try Machine.init(t.allocator);
+     defer m.deinit();
+@@ -597,7 +770,7 @@ fn gen(r: std.Random, out: []u32, i: usize) usize {
+             1 => 0x0000_0000 | r.uintLessThan(u32, 65536), // udf
+             else => r.int(u32),
+         },
+-        84...87 => w = switch (r.uintLessThan(u32, 8)) { // FP and AdvSIMD
++        84...87 => w = switch (r.uintLessThan(u32, 10)) { // FP and AdvSIMD
+             0 => 0x1e60_2800 | (r.uintLessThan(u32, 32) << 16) | (r.uintLessThan(u32, 32) << 5) | r.uintLessThan(u32, 32), // fadd d
+             1 => 0x9e67_0000 | (rn << 5) | r.uintLessThan(u32, 32), // fmov d, x
+             2 => 0x6f00_e400 | r.uintLessThan(u32, 32), // movi v.2d, #0
+@@ -605,6 +778,8 @@ fn gen(r: std.Random, out: []u32, i: usize) usize {
+             4 => 0x4ea0_8400 | (r.uintLessThan(u32, 32) << 16) | (r.uintLessThan(u32, 32) << 5) | r.uintLessThan(u32, 32), // add v.4s
+             5 => 0x1e62_0000 | (rn << 5) | r.uintLessThan(u32, 32), // scvtf d, w
+             6 => 0x1e60_2000 | (r.uintLessThan(u32, 32) << 16) | (r.uintLessThan(u32, 32) << 5), // fcmp d
++            8 => 0x5e21_d800 | (r.uintLessThan(u32, 2) << 29) | (r.uintLessThan(u32, 2) << 22) | (r.uintLessThan(u32, 32) << 5) | r.uintLessThan(u32, 32), // scvtf/ucvtf s|d, s|d
++            9 => 0x5ea1_b800 | (r.uintLessThan(u32, 2) << 29) | (r.uintLessThan(u32, 2) << 22) | (r.uintLessThan(u32, 32) << 5) | r.uintLessThan(u32, 32), // fcvtzs/fcvtzu s|d, s|d
+             else => 0x9e66_0000 | (r.uintLessThan(u32, 32) << 5) | rd, // fmov x, d
+         },
+         88...89 => w = switch (r.uintLessThan(u32, 6)) { // system registers
+diff --git a/src/emu/jitcore.zig b/src/emu/jitcore.zig
+index c736ca8acdc1468177230d53e887400f57144239..7b0a4d90eb01a0df0157563ee9b5aa7bbde08f9f 100644
+--- a/src/emu/jitcore.zig
++++ b/src/emu/jitcore.zig
+@@ -22,6 +22,8 @@
+ //!       import shared, with the largest maximum of its type); bit 4: the
+ //!       host also offers the kernel's function table as env.table, which a
+ //!       module may import to call kwemu functions (`Emit.callTable`).
++//!       Bits 5..10: SIMD, fused multiply-add, cheap tail calls, module
++//!       format v2, chaining, signed and unsigned wide multiply.
+ //!       Called by kw_cpu_init (and kw_host_reset).
+ //!   kw_host_jit_compile(ptr, len, slot: u32, flags: u32) -> i32
+ //!       Compile the `len` bytes at `ptr` (a module importing env.memory,
+@@ -122,6 +124,8 @@ pub const cap_v2: u32 = 256;
+ /// module that leaves towards a compiled block enters that block's module
+ /// itself, as `run` would (needs cap_tail and cap_table).
+ pub const cap_chain: u32 = 512;
++/// The engine compiles both WebAssembly wide multiply instructions.
++pub const cap_wide_mul: u32 = 1024;
+ /// Exits that stay in compiled code (`chainOut`) cost little, so a region
+ /// grows along them only after 2^chain_grow_shift times as many exits as
+ /// along exits through `run` (each grow compiles the region again).
+@@ -906,12 +910,13 @@ pub const Error = error{ Unsupported, Overflow };
+ // on host addresses, generations or the pool entry: a revalidated member
+ // keeps its code. Regions are formed when a block gets hot (`compile`):
+ // that block, the members of an open region of its page that has room
+-// (which is then replaced, so a page tends to have one module), the blocks
+-// of its page that have counted a quarter of the threshold (`pageWarm`:
+-// otherwise each of them, when hot, compiles the region again), then
+-// blocks reachable from those through branch and call-return targets
+-// (`I.targets`) that are already decoded, valid under their page's current
+-// fill and not compiled elsewhere, on any page, in breadth-first order.
++// (replaced; with chaining, only regions with one live home or stale
++// code in that block's slot), the blocks of its page that have counted a
++// quarter of the threshold (`pageWarm`: otherwise each of them, when hot,
++// compiles the region again), then blocks reachable from those through
++// branch and call-return targets (`I.targets`) that are already decoded,
++// valid under their page's current fill and not compiled elsewhere, on any
++// page, in breadth-first order.
+ // They grow later along hot exits (`noteHot`): a block compiled in another
+ // region (a self-loop's own module included), on any page, that `run`
+ // often enters right after the region left joins it as a guest. A member that is re-decoded only loses its own
+@@ -964,7 +969,8 @@ inline fn memberSt(i: usize, m: usize) u32 {
+ }
+ 
+ /// Pool entry of an open region of b's page with room for another member
+-/// whose live (home) members on that page are on b's host page.
++/// whose live (home) members on that page are on b's host page; with
++/// chaining, one with a single live member or stale code in b's slot.
+ fn findRegion(comptime x86: bool, cpu: *Cpu, b: *const Block, limit: usize) ?usize {
+     const st = &cpu.priv.jit;
+     const page = (b.pc >> 12) | (if (x86) page_x86 else 0);
+@@ -973,14 +979,24 @@ fn findRegion(comptime x86: bool, cpu: *Cpu, b: *const Block, limit: usize) ?usi
+         var n: usize = 0;
+         var live: usize = 0;
+         var same = true;
++        var stale = false;
+         for (st.members[i]) |m| {
+             if (m == 0) continue;
+             n += 1;
+             const o = &cpu.priv.blocks[m - 1];
++            // b is not compiled: a member in its slot is stale code
++            stale = stale or o == b;
+             if (slotOf(o) != i + 1) continue;
+             live += 1;
+             if ((o.pc ^ b.pc) >> 12 == 0) same = same and o.host >> 12 == b.host >> 12;
+         }
++        // Chaining can enter an existing multi-block module while the
++        // newly hot block compiles separately. Avoid recompiling those
++        // live members unless the edges become hot enough to grow later,
++        // or the region holds stale code in b's slot (its members'
++        // transfers to b would fail the op check and leave to `run`,
++        // unchained, until an exit grow).
++        if (st.chain and live > 1 and !stale) continue;
+         if (same and live > 0 and n < limit) return i;
+     }
+     return null;
+@@ -1066,6 +1082,7 @@ pub fn Jit(comptime I: type) type {
+             table: bool = false,
+             /// The engine compiles SIMD (cap_simd).
+             simd: bool = false,
++            wide_mul: bool = false,
+             /// The module's register usage (what its prologue loads), from
+             /// before the prologue on.
+             use: ?*const Use = null,
+@@ -1092,6 +1109,19 @@ pub fn Jit(comptime I: type) type {
+             /// cap_chain usable (State.chain): `chainOut` at every exit.
+             chain: bool = false,
+ 
++            fn init(st: *State, region: ?*Region) Emit {
++                return .{
++                    .buf = &st.buf,
++                    .mem32 = st.caps & cap_mem32 != 0,
++                    .shared = st.caps & cap_shared != 0,
++                    .table = st.caps & cap_table != 0,
++                    .simd = st.caps & cap_simd != 0,
++                    .wide_mul = st.caps & cap_wide_mul != 0,
++                    .rg = region,
++                    .chain = st.chain,
++                };
++            }
++
+             pub fn op(e: *Emit, b: u8) void {
+                 if (e.pos < buf_size) {
+                     e.buf[e.pos] = b;
+@@ -2080,10 +2110,8 @@ pub fn Jit(comptime I: type) type {
+             const full = u == all.len;
+             const self_loop = rg == null and full and I.selfLoop(all[all.len - 1], b);
+ 
+-            const caps = cpu.priv.jit.caps;
+-            var e: Emit = .{ .buf = &cpu.priv.jit.buf, .mem32 = caps & cap_mem32 != 0, .shared = caps & cap_shared != 0, .table = caps & cap_table != 0, .simd = caps & cap_simd != 0, .self_loop = self_loop };
+-            e.rg = rg;
+-            e.chain = cpu.priv.jit.chain;
++            var e = Emit.init(&cpu.priv.jit, rg);
++            e.self_loop = self_loop;
+             // b's per-member state (a region's members set their own).
+             I.beginMember(&e, all[0..u]);
+             // A region's prologue and epilogue cover the union over its members:
+@@ -2238,12 +2266,9 @@ pub fn Jit(comptime I: type) type {
+             }
+             if (nc == 1) return null;
+ 
+-            const caps = cpu.priv.jit.caps;
+-            var e: Emit = .{ .buf = &cpu.priv.jit.buf, .mem32 = caps & cap_mem32 != 0, .shared = caps & cap_shared != 0, .table = caps & cap_table != 0, .simd = caps & cap_simd != 0 };
+-            e.rg = rg;
++            var e = Emit.init(&cpu.priv.jit, rg);
+             e.v2 = true;
+-            e.tail = caps & cap_tail != 0;
+-            e.chain = cpu.priv.jit.chain;
++            e.tail = cpu.priv.jit.caps & cap_tail != 0;
+             var region_use: Use = .{};
+             regionUse(cpu, rg, &region_use);
+             const nh = I.helperCount(&e, region_use);
+diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
+index 07b304cdef71c28446017a3c0b8b492b52a151bb..d8cf1e868455161db08beccf8893e768fa9098c4 100644
+--- a/src/emu/kwemu.zig
++++ b/src/emu/kwemu.zig
+@@ -41,8 +41,31 @@ const tlb_bits = 8;
+ const tlb_n = 1 << tlb_bits;
+ /// Data TLB entries (read and write each). The JIT derives its index mask
+ /// from the array length.
+-const dtlb_bits = 10;
+-const dtlb_n = 1 << dtlb_bits;
++const dtlb_bits = 14;
++pub const dtlb_n = 1 << dtlb_bits;
++/// The data-TLB fills since the last `flushAll` are logged (`DLog`), up to
++/// this many. While the log has not overflowed, every valid data-TLB entry
++/// is one of the logged ones, so `flushAll` (every context switch) visits
++/// only those instead of 2 * dtlb_n entries.
++const dlog_len = 256;
++/// The fill log: entry = TLB index | 0x8000 for the write TLB; `n` counts
++/// fills up to dlog_len + 1 (overflowed: the whole TLBs must be cleared).
++const DLog = extern struct { n: u64, e: [dlog_len]u16 };
++/// A reverse map from host page to the valid write-TLB entries that map it,
++/// so that `markCode` (a page gets its first marked chunk: about 40K times
++/// per run of npm --version, most of them again after nursery resets) and
++/// `resetNursery` flag that page's entries without scanning the write TLB.
++/// Chains of write-TLB slots by host page: `head[b]` is 1 + the first slot
++/// of bucket b (b = host page number modulo dtlb_n), `next[i]` 1 + the slot
++/// after slot i in its chain; 0 ends a chain. Invariant: the chain of bucket
++/// b holds exactly the valid write-TLB entries whose host page is in b, each
++/// once (`translate` links a fill and unlinks the entry it replaces,
++/// `flushRange` unlinks, `flushAll` empties every chain). Zeroed memory is
++/// the empty map.
++const WRmap = extern struct { head: [dtlb_n]u16, next: [dtlb_n]u16 };
++/// Unit tests check the reverse map and the write-TLB invariant after every
++/// change of marks (`rmapCheck`).
++const rmap_check = @import("builtin").is_test;
+ const invalid_tag = std.math.maxInt(u64);
+ /// Write-TLB tag flag: the page holds decoded code, so stores must take the
+ /// slow path (which invalidates the affected blocks). Never matches a vpn.
+@@ -107,7 +130,7 @@ const ppn_mask: u64 = (1 << 44) - 1;
+ /// collide must not evict each other forever).
+ const nsets = 16384;
+ const nblocks = 2 * nsets;
+-/// Op arena (16 bytes per op, 7 MiB). With 128K ops, node's startup
++/// Op arena (16 bytes per op, 6.45 MiB). With 128K ops, node's startup
+ /// filled it every ~2M instructions (about 270 resets per `npx --version`,
+ /// each freeing every compiled block); 384K ops cut npx by ~7%.
+ /// Two parts: the nursery [0, Priv.nursery), where blocks are decoded, and
+@@ -115,8 +138,15 @@ const nblocks = 2 * nsets;
+ /// compiled (`tenure`). A full nursery is reset without touching compiled
+ /// code (`resetNursery`); the tenured part is a ring whose oldest blocks
+ /// make room (their code is dropped).
+-const nops = 448 * 1024;
+-/// The tenured ring's size in ops (the nursery has the rest, 320K): it holds
++const nops = 448 * 1024 - dtlb_extra_ops;
++/// Ops given up for the data TLBs beyond 1024 entries each, the fill log and
++/// the write-TLB reverse map (544.5 KiB), in steps of 1024 ops: 35K, so that
++/// KW_CPU_SIZE stays. The nursery shrinks by as much.
++const dtlb_extra_ops = blk: {
++    const extra: usize = 2 * (dtlb_n - 1024) * @sizeOf(Tlb) + @sizeOf(DLog) + @sizeOf(WRmap);
++    break :blk (extra + 16 * 1024 - 1) / (16 * 1024) * 1024;
++};
++/// The tenured ring's size in ops (the nursery has the rest, 285K): it holds
+ /// the compiled set of one run of a Bun-based program, and a smaller
+ /// nursery made npm slower (a64/performance.md, Tenured ring).
+ pub const ten_default = 128 * 1024;
+@@ -316,6 +346,8 @@ const Priv = extern struct {
+     stats: Stats,
+     tlb_r: [dtlb_n]Tlb,
+     tlb_w: [dtlb_n]Tlb,
++    dlog: DLog,
++    wrmap: WRmap,
+     tlb_x: [2 * tlb_n]XTlb,
+     marks: [nmarks]Mark,
+     blocks: [nblocks]Block,
+@@ -390,16 +422,35 @@ pub const Cpu = extern struct {
+     // ---- TLB ------------------------------------------------------------------
+ 
+     pub fn flushAll(self: *Cpu) void {
+-        // Volatile stores: keep LLVM from turning this into a memset call.
+-        inline for (.{ &self.priv.tlb_r, &self.priv.tlb_w }) |tlb| {
+-            const p: [*]volatile Tlb = tlb;
+-            for (0..dtlb_n) |i| p[i].tag = invalid_tag;
++        const d = &self.priv.dlog;
++        if (d.n <= dlog_len) {
++            // Every valid data-TLB entry was logged at its fill, so clearing
++            // the logged ones clears them all, and emptying the reverse-map
++            // bucket of each logged write entry that is still valid empties
++            // every chain.
++            for (d.e[0..@intCast(d.n)]) |x| {
++                const i: usize = x & 0x7fff;
++                if (x >> 15 != 0) {
++                    self.rmapEmpty(i);
++                    self.priv.tlb_w[i].tag = invalid_tag;
++                } else self.priv.tlb_r[i].tag = invalid_tag;
++            }
++        } else {
++            // Volatile stores: keep LLVM from turning this into a memset call.
++            inline for (.{ &self.priv.tlb_r, &self.priv.tlb_w }) |tlb| {
++                const p: [*]volatile Tlb = tlb;
++                for (0..dtlb_n) |i| p[i].tag = invalid_tag;
++            }
++            const h: [*]volatile u16 = &self.priv.wrmap.head;
++            for (0..dtlb_n) |i| h[i] = 0;
+         }
++        d.n = 0;
+         const x: [*]volatile XTlb = &self.priv.tlb_x;
+         for (0..2 * tlb_n) |i| {
+             x[i].tag = invalid_tag;
+             x[i].gen = 0;
+         }
++        if (rmap_check) self.rmapCheck();
+     }
+ 
+     pub fn flushRange(self: *Cpu, start: u64, end: u64) void {
+@@ -412,7 +463,10 @@ pub const Cpu = extern struct {
+             const i: usize = @intCast(vpn & (tlb_n - 1));
+             const d: usize = @intCast(vpn & (dtlb_n - 1));
+             if (self.priv.tlb_r[d].tag == vpn) self.priv.tlb_r[d].tag = invalid_tag;
+-            if (self.priv.tlb_w[d].tag & ~code_flag == vpn) self.priv.tlb_w[d].tag = invalid_tag;
++            if (self.priv.tlb_w[d].tag & ~code_flag == vpn) {
++                self.rmapUnlink(d);
++                self.priv.tlb_w[d].tag = invalid_tag;
++            }
+             for (self.priv.tlb_x[2 * i ..][0..2]) |*x| {
+                 if (x.tag == vpn) {
+                     x.tag = invalid_tag;
+@@ -421,6 +475,7 @@ pub const Cpu = extern struct {
+             }
+             if (vpn == last) break;
+         }
++        if (rmap_check) self.rmapCheck();
+     }
+ 
+     /// Retire every exec-TLB generation: each block is revalidated (same
+@@ -551,8 +606,14 @@ pub const Cpu = extern struct {
+         const i: usize = @intCast(vpn & (tlb_n - 1));
+         const add = host -% (vpn << page_shift);
+         switch (access) {
+-            .read => self.priv.tlb_r[@intCast(vpn & (dtlb_n - 1))] = .{ .tag = vpn, .add = add },
++            .read => {
++                const d: u16 = @intCast(vpn & (dtlb_n - 1));
++                self.priv.tlb_r[d] = .{ .tag = vpn, .add = add };
++                self.logFill(d);
++            },
+             .write => {
++                const d: u16 = @intCast(vpn & (dtlb_n - 1));
++                if (self.priv.tlb_w[d].tag != invalid_tag) self.rmapUnlink(d);
+                 const shared_marked = if (x64_multi_cpu) blk: {
+                     // Nothing marked yet (no x86 code ran): A64 pays one load.
+                     if (@atomicLoad(u64, &x64_mark_epoch.v, .monotonic) == 0) break :blk false;
+@@ -561,7 +622,10 @@ pub const Cpu = extern struct {
+                     const bit: u64 = @as(u64, 1) << @intCast(pn & 63);
+                     break :blk (@atomicLoad(u64, &x64_code_pages[idx], .acquire) & bit) != 0;
+                 } else false;
+-                self.priv.tlb_w[@intCast(vpn & (dtlb_n - 1))] = .{ .tag = if (shared_marked or self.isMarked(host)) vpn | code_flag else vpn, .add = add };
++                self.priv.tlb_w[d] = .{ .tag = if (shared_marked or self.isMarked(host)) vpn | code_flag else vpn, .add = add };
++                self.rmapLink(d, host);
++                if (rmap_check) self.rmapCheck();
++                self.logFill(d | 0x8000);
+             },
+             .exec => {
+                 const x = self.priv.tlb_x[2 * i ..][0..2];
+@@ -572,6 +636,13 @@ pub const Cpu = extern struct {
+         return host;
+     }
+ 
++    /// Note a data-TLB fill (`DLog`).
++    inline fn logFill(self: *Cpu, x: u16) void {
++        const d = &self.priv.dlog;
++        if (d.n < dlog_len) d.e[@intCast(d.n)] = x;
++        if (d.n <= dlog_len) d.n += 1;
++    }
++
+     /// Host address of `va` for a read (no straddle handling).
+     inline fn readHost(self: *Cpu, va: u64) core.Error!u64 {
+         const vpn = va >> page_shift;
+@@ -614,6 +685,80 @@ pub const Cpu = extern struct {
+         return host;
+     }
+ 
++    // ---- write-TLB reverse map (`WRmap`) --------------------------------------
++
++    inline fn rmapBucket(host_page: u64) usize {
++        return @intCast((host_page >> page_shift) & (dtlb_n - 1));
++    }
++
++    /// Host page of write-TLB entry `e` (valid; the shift drops code_flag).
++    inline fn wHostPage(e: Tlb) u64 {
++        return (e.tag << page_shift) +% e.add;
++    }
++
++    /// Slot `i` was just filled with a mapping of host `page`'s page.
++    inline fn rmapLink(self: *Cpu, i: usize, page: u64) void {
++        const r = &self.priv.wrmap;
++        const b = rmapBucket(page);
++        r.next[i] = r.head[b];
++        r.head[b] = @intCast(i + 1);
++    }
++
++    /// Take valid slot `i` out of its chain (before it is replaced or
++    /// invalidated). Chains average under one entry per bucket.
++    fn rmapUnlink(self: *Cpu, i: usize) void {
++        const r = &self.priv.wrmap;
++        var p: *u16 = &r.head[rmapBucket(wHostPage(self.priv.tlb_w[i]))];
++        while (p.* != 0) : (p = &r.next[p.* - 1]) {
++            if (p.* - 1 == i) {
++                p.* = r.next[i];
++                return;
++            }
++        }
++        unreachable; // a valid entry is in the chain of its bucket
++    }
++
++    /// flushAll with the fill log: empty the chain that holds slot `i` if it
++    /// is valid.
++    inline fn rmapEmpty(self: *Cpu, i: usize) void {
++        const e = self.priv.tlb_w[i];
++        if (e.tag != invalid_tag) self.priv.wrmap.head[rmapBucket(wHostPage(e))] = 0;
++    }
++
++    /// Set code_flag on every write-TLB entry that maps host `page`.
++    inline fn rmapFlag(self: *Cpu, page: u64) void {
++        const r = &self.priv.wrmap;
++        var p = r.head[rmapBucket(page)];
++        while (p != 0) : (p = r.next[p - 1]) {
++            const e = &self.priv.tlb_w[p - 1];
++            if (e.tag & code_flag == 0 and wHostPage(e.*) == page) e.tag |= code_flag;
++        }
++    }
++
++    /// Tests: the reverse map holds exactly the valid write entries, each in
++    /// the chain of its bucket once, and no valid entry of a marked page
++    /// lacks code_flag (the invariant of `markCode`).
++    pub fn rmapCheck(self: *Cpu) void {
++        const r = &self.priv.wrmap;
++        var seen = [_]bool{false} ** dtlb_n;
++        for (0..dtlb_n) |b| {
++            var p = r.head[b];
++            while (p != 0) : (p = r.next[p - 1]) {
++                const i = p - 1;
++                if (seen[i]) @panic("rmap: slot in two chains or a cycle");
++                seen[i] = true;
++                const e = self.priv.tlb_w[i];
++                if (e.tag == invalid_tag) @panic("rmap: invalid entry in a chain");
++                if (rmapBucket(wHostPage(e)) != b) @panic("rmap: entry in the wrong chain");
++            }
++        }
++        for (self.priv.tlb_w, 0..) |e, i| {
++            if (e.tag == invalid_tag) continue;
++            if (!seen[i]) @panic("rmap: valid entry in no chain");
++            if (e.tag & code_flag == 0 and self.isMarked(wHostPage(e))) @panic("rmap: marked page with an unflagged write entry");
++        }
++    }
++
+     // ---- decoded-code tracking ------------------------------------------------
+ 
+     /// The ways of the mark set of `host_page`.
+@@ -645,10 +790,8 @@ pub const Cpu = extern struct {
+                 _ = @atomicRmw(u64, &x64_mark_epoch.v, .Add, 1, .seq_cst);
+         }
+         if (!self.markChunks(page, mask)) return;
+-        for (&self.priv.tlb_w) |*e| {
+-            if (e.tag != invalid_tag and e.tag & code_flag == 0 and (e.tag << page_shift) +% e.add == page)
+-                e.tag |= code_flag;
+-        }
++        self.rmapFlag(page);
++        if (rmap_check) self.rmapCheck();
+     }
+ 
+     pub fn syncX64WriteTlb(self: *Cpu) void {
+@@ -811,10 +954,10 @@ pub const Cpu = extern struct {
+         }
+         // Stores into the marked pages take the slow path (markCode does
+         // this per page).
+-        for (&self.priv.tlb_w) |*e| {
+-            if (e.tag != invalid_tag and e.tag & code_flag == 0 and self.isMarked((e.tag << page_shift) +% e.add))
+-                e.tag |= code_flag;
++        for (&self.priv.marks) |*m| {
++            if (m.mask != 0) self.rmapFlag(m.key & ~@as(u64, 1));
+         }
++        if (rmap_check) self.rmapCheck();
+         self.priv.ops_used = 0;
+     }
+ 
+@@ -1079,6 +1222,9 @@ comptime {
+     // Layout must match include/kw_emu.h exactly.
+     std.debug.assert(@sizeOf(usize) == 8); // pointer field in kw_cpu
+     std.debug.assert(@sizeOf(Cpu) <= cpu_size);
++    // DLog: 15-bit indices; WRmap: 1 + slot in a u16.
++    std.debug.assert(dtlb_bits >= 10 and dtlb_bits <= 14);
++    std.debug.assert(dlog_len < 1 << 16);
+     // harness.zig reads this layout
+     std.debug.assert(@sizeOf(Stats) == (11 + 192 + (if (stats_on) 2 + 192 + 40 + 64 + 3 * gen_words_n else 0)) * 8);
+     if (stats_on) std.debug.assert(jc.Jx.end <= 64);
+@@ -1110,6 +1256,7 @@ pub fn cpuInit(cpu: *Cpu) void {
+     cpu.priv.gen = 1;
+     cpu.priv.nursery = nops - ten_default;
+     cpu.priv.ten_mask = ten_default - 1;
++    cpu.priv.dlog.n = dlog_len + 1; // every entry may hold anything
+     cpu.flushAll();
+     cpu.resetCache();
+     if (jc.enabled) jc.init(cpu);
+diff --git a/src/x64/jit/emit.zig b/src/x64/jit/emit.zig
+index 8e24ae087aa0d3f4d591bf857d6e24f3b36a2bc0..7873c0833ea79891860c7c4d1200f22ecf697aba 100644
+--- a/src/x64/jit/emit.zig
++++ b/src/x64/jit/emit.zig
+@@ -223,10 +223,7 @@ fn generic(e: *Emit, o: Op, at: At, raw_off: u16) void {
+     e.get(jc.l_x);
+     e.addr();
+     e.mem(W.i64_load, 3, cm.rip_off);
+-    if (branch.isCompatBlock(at.b)) {
+-        e.k64(@as(u64, 1) << 63);
+-        e.op(W.i64_or);
+-    }
++    // jitGeneric already stored the architectural target, including far transfers.
+     e.set(l_npc);
+     e.k64(if (e.rg != null) jc.code_done_side else jc.code_side + at.k);
+     e.set(l_code);
+@@ -457,11 +454,16 @@ pub fn epilogue(e: *Emit, use: Use) void {
+ pub fn storePc(e: *Emit) void {
+     e.get(jc.l_x);
+     e.addr();
++    // A region can have members from both code modes. The outgoing CS also
++    // may have changed inside jitGeneric, so consult the live mode at exit.
+     e.get(l_npc);
+-    if (e.x.is_compat) {
+-        e.k64(0xffff_ffff);
+-        e.op(W.i64_and);
+-    }
++    e.k64(0xffff_ffff);
++    e.op(W.i64_and);
++    e.get(l_npc);
++    e.get(jc.l_x);
++    e.addr();
++    e.mem(W.i32_load, 2, @offsetOf(state.Regs, "is_compat"));
++    e.op(W.select);
+     e.mem(W.i64_store, 3, cm.rip_off);
+ }
+ 
+diff --git a/src/x64/jit/tests.zig b/src/x64/jit/tests.zig
+index 300b32baed97b4b9ae66d16fbbba6db836f78d17..7e5b6181c75435e25225ad0c33572736c2d19e23 100644
+--- a/src/x64/jit/tests.zig
++++ b/src/x64/jit/tests.zig
+@@ -2677,6 +2677,34 @@ test "x64 jit: cross-page region forms in 64-bit and 32-bit modes" {
+     }
+ }
+ 
++test "x64 jit: mixed-mode region exits preserve architectural RIP" {
++    if (!jc.enabled) return error.SkipZigTest;
++    var ms: [2]Machine = .{ try Machine.init(t.allocator, true), try Machine.init(t.allocator, true) };
++    defer for (&ms) |*m| m.deinit();
++    for (&ms) |*m| {
++        m.setupStack(0x40000);
++        // A hot near jump in each mode gives the JIT a cross-page region.
++        // Far returns themselves hand back to the dispatcher to change CS.
++        m.code(0x10000, &.{ 0xe9, 0xfb, 0x0f, 0x00, 0x00 }); // jmp 0x11000
++        m.code(0x11000, &.{ 0x40, 0x6a, 0x33, 0x68, 0x00, 0x00, 0x02, 0x00, 0xcb });
++        m.code(0x20000, &.{ 0xe9, 0xfb, 0x0f, 0x00, 0x00 }); // jmp 0x21000
++        m.code(0x21000, &.{ 0x6a, 0x23, 0x68, 0x00, 0x00, 0x01, 0x00, 0x48, 0xcb });
++        m.regs.rip = 0x10000;
++        m.cpu.priv.jit.grow_threshold = 1;
++    }
++    // Nine instructions per round trip. Stop immediately before and after
++    // each far return once both near edges have warmed up.
++    for ([_]u64{ 900, 4, 1, 3, 1 }, [_]u64{ 0x10000, 0x11008, 0x20000, 0x21007, 0x10000 }, [_]u64{ 1, 1, 0, 0, 1 }) |budget, rip, compat| {
++        const compiled = ms[0].run(budget);
++        const reference = ms[1].runRef(budget);
++        try t.expectEqual(@as(u32, kw.KW_EV_BUDGET), reference);
++        try expectEqMachines(&ms[0], &ms[1], compiled, reference);
++        try t.expectEqual(rip, ms[0].regs.rip);
++        try t.expectEqual(compat, ms[0].regs.is_compat);
++    }
++    try t.expect(jitStats(&ms[0]).exit_grows > 0);
++}
++
+ test "x64 jit: flush during compile looks block up again" {
+     if (!jc.enabled) return error.SkipZigTest;
+     var m = try Machine.init(t.allocator, false);
+@@ -4510,6 +4538,9 @@ test "x64 jit: deferred flags remain precise on memory, FP, stack and IRQ exits"
+             m.code(0x10100, &.{ 0x89, 0x17, 0xbd, 0, 3, 1, 0, 0xff, 0xe5 });
+             m.cpu.resetCache();
+         }
++        // With chaining, an existing two-member region grows only after a hot exit.
++        // Let the no-interrupt passes bring the consumer into the region as well.
++        if (jc.enabled) ms[0].cpu.priv.jit.grow_threshold = 1;
+         var irq_blocks: [3]*kwemu.Block = undefined;
+         for (&irq_blocks, [_]u64{ 0x10000, 0x10100, 0x10300 }) |*block, pc| block.* = try ms[0].cpu.lookupIn(tier.Blocks, pc | key);
+         // Shared code-page marks survive earlier machines and can flag

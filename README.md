@@ -12,6 +12,8 @@ JavaScript reads the Windows executable (PE) and maps it into guest memory throu
 
 Selected Wine components, including the NTDLL heap and virtual memory routines, are compiled into `process.wasm`. A guest call to `HeapAlloc`, for example, enters Wine directly inside Wasm. Wine manages Windows allocation and protection rules, while the runtime maps guest virtual pages to offsets in WebAssembly memory. File I/O crosses into JavaScript to reach the host filesystem adapter.
 
+The upstream emulator pin and Execute's changes are tracked separately in [the kwemu patch series](lib/kwemu/README.md).
+
 Each guest thread runs in a Web Worker. Threads in the same process share WebAssembly memory and compiled code. When kwemu translates a hot x86 block to Wasm, JavaScript compiles it once and distributes the module to the process's workers. Each worker can then call that block directly from Wasm.
 
 A separate worker runs `process-server.wasm`, built from Wine server code. It tracks processes, threads, handles, and waits. JavaScript carries requests between workers so a waiting guest thread can sleep while other threads continue executing.
