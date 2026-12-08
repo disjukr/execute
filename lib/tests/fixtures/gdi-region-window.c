@@ -122,6 +122,25 @@ static void draw_rectangle(HDC dst)
         SelectObject(dst,old_pen)!=pen || !DeleteObject(pen) ||
         SelectObject(dst,old_brush)!=brush || !DeleteObject(brush)) ExitProcess(17);
 }
+static void draw_compatible_bitmap(HDC dst,BOOL dib)
+{
+    HDC dc=CreateCompatibleDC(dst);
+    HBITMAP bitmap=CreateCompatibleBitmap(dst,5,3);
+    HGDIOBJ stock=SelectObject(dc,bitmap);
+    DIBSECTION info;
+    int info_size=GetObjectW(bitmap,sizeof(info),&info);
+    if (!dc || !bitmap || !stock || info.dsBm.bmWidth!=5 || info.dsBm.bmHeight!=3 ||
+        info.dsBm.bmBitsPixel!=32 ||
+        info_size!=(dib ? sizeof(DIBSECTION) : sizeof(BITMAP)) ||
+        !!info.dsBm.bmBits!=dib) ExitProcess(18);
+    HRGN color_tile=CreateRectRgn(1,1,4,3);
+    HBRUSH color=CreateSolidBrush(RGB(0x38,0x99,0x71));
+    if (!color_tile || !color || !FillRgn(dc,color_tile,color) ||
+        !SetPixelV(dc,3,2,RGB(0x68,0x24,0xac)) ||
+        !BitBlt(dst,8,40,5,3,dc,0,0,SRCCOPY) ||
+        !DeleteObject(color) || !DeleteObject(color_tile) ||
+        SelectObject(dc,stock)!=bitmap || !DeleteObject(bitmap) || !DeleteDC(dc)) ExitProcess(19);
+}
 static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (message == WM_CLOSE) ExitProcess(42);
@@ -134,6 +153,7 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     draw_stroke(dc);
     draw_polylines(dc);
     draw_rectangle(dc);
+    draw_compatible_bitmap(dc,FALSE);
 
     /* Draw the same pattern into a bottom-up selected DIB before presenting it. */
     BITMAPINFO info={.bmiHeader={
@@ -152,6 +172,7 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     draw_stroke(memory);
     draw_polylines(memory);
     draw_rectangle(memory);
+    draw_compatible_bitmap(memory,TRUE);
     if (!BitBlt(dc,80,0,80,64,memory,0,0,SRCCOPY)) ExitProcess(8);
     draw_masked_icon(dc,memory,bits,30);
     draw_masked_icon(dc,memory,bits,110);

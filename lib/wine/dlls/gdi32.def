@@ -12,6 +12,9 @@ DisplayFreeDC
 DisplayResizeDC
 DisplayWindowDC
 CreateCompatibleDC
+CreateCompatibleBitmap
+GetObjectW
+GetObjectA
 DeleteDC
 CreateDIBSection
 DeleteObject

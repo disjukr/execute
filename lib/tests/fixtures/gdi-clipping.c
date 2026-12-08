@@ -574,6 +574,59 @@ static void verify_rectangles(void)
             DeleteObject(pen) && DeleteObject(brush) && SelectObject(dc,stock)==bitmap &&
             DeleteObject(bitmap) && DeleteDC(dc),145);
 }
+static void verify_compatible_bitmaps(void)
+{
+    HDC window=DisplayDC((HWND)2,8,8,NULL), dc=CreateCompatibleDC(window);
+    HBITMAP ddb=CreateCompatibleBitmap(window,-3,2);
+    HGDIOBJ stock=SelectObject(dc,ddb);
+    BITMAP bm;
+    DIBSECTION section;
+    section.dsBmih.biSize=0xdecaf;
+    require(window && dc && ddb && stock && !CreateCompatibleDC((HDC)ddb) &&
+            CreateCompatibleBitmap(dc,0,2)==stock &&
+            !CreateCompatibleBitmap((HDC)ddb,3,2) && !CreateCompatibleBitmap(window,16385,3) &&
+            !CreateCompatibleBitmap(window,(-2147483647-1),3) &&
+            GetObjectW(stock,sizeof(bm),&bm)==sizeof(bm) &&
+            bm.bmWidth==1 && bm.bmHeight==1 && bm.bmBitsPixel==1 && !bm.bmBits,146);
+    require(GetObjectW(ddb,0,NULL)==sizeof(bm) && !GetObjectA(ddb,sizeof(bm)-1,&bm) &&
+            GetObjectA(ddb,sizeof(section),&section)==sizeof(bm) &&
+            section.dsBm.bmWidth==3 && section.dsBm.bmHeight==2 &&
+            section.dsBm.bmWidthBytes==12 && section.dsBm.bmPlanes==1 &&
+            section.dsBm.bmBitsPixel==32 && !section.dsBm.bmBits &&
+            section.dsBmih.biSize==0xdecaf,147);
+    COLORREF color=RGB(0x68,0x24,0xac);
+    require(SetPixelV(dc,2,1,color) && GetPixel(dc,2,1)==color &&
+            BitBlt(window,4,4,3,2,dc,0,0,SRCCOPY) && GetPixel(window,6,5)==color &&
+            GetPixel(window,5,5)==RGB(0,0,0),148);
+    HBITMAP other_ddb=CreateCompatibleBitmap(dc,2,2);
+    require(other_ddb && SelectObject(dc,other_ddb)==ddb &&
+            GetPixel(dc,0,0)==RGB(0,0,0) && GetObjectW(other_ddb,sizeof(bm),&bm)==sizeof(bm) &&
+            bm.bmBitsPixel==32 && !bm.bmBits && DeleteObject(ddb),149);
+
+    /* A selected DIB makes a fresh DIB, copying its active palette but not pixels. */
+    void *bits=NULL;
+    HBITMAP source=create_copy_bitmap(dc,4,2,8,0,&bits);
+    require(source && bits && SelectObject(dc,source)==other_ddb && DeleteObject(other_ddb),150);
+    RGBQUAD palette={0xed,0xbe,0xac,0};
+    require(SetDIBColorTable(dc,1,1,&palette)==1 && SetPixelV(dc,1,0,dib_index(1)),151);
+    HBITMAP clone=CreateCompatibleBitmap(dc,3,-2);
+    require(clone && GetObjectW(clone,sizeof(section),&section)==sizeof(section) &&
+            section.dsBm.bmWidth==3 && section.dsBm.bmHeight==2 &&
+            section.dsBm.bmWidthBytes==4 && section.dsBm.bmBitsPixel==8 &&
+            section.dsBmih.biHeight==2 && section.dsBmih.biSizeImage==8 &&
+            section.dsBmih.biClrUsed==256 && !section.dshSection &&
+            section.dsBm.bmBits && section.dsBm.bmBits!=bits &&
+            !((BYTE *)section.dsBm.bmBits)[1],152);
+    BYTE *clone_bits=section.dsBm.bmBits;
+    palette=(RGBQUAD){0x11,0x22,0x33,0};
+    require(SetDIBColorTable(dc,1,1,&palette)==1 &&
+            SelectObject(dc,clone)==source && DeleteObject(source) &&
+            SetPixelV(dc,1,1,dib_index(1)) && clone_bits[5]==1 &&
+            GetPixel(dc,1,1)==RGB(0xac,0xbe,0xed),153);
+    require(SelectObject(dc,stock)==clone && !CreateCompatibleBitmap(dc,3,2) &&
+            DeleteObject(clone) && DeleteDC(dc),154);
+    DisplayFreeDC(window);
+}
 void start(void)
 {
     RECT box;
@@ -654,6 +707,7 @@ void start(void)
     verify_polylines(8);
     verify_polylines(32);
     verify_rectangles();
+    verify_compatible_bitmaps();
     require(SelectObject(src,prev)==bitmap && DeleteObject(bitmap) && DeleteDC(src) &&
             SelectObject(dst,original)==brush && DeleteObject(brush) && DeleteObject(copy),18);
     DisplayFreeDC(dst);

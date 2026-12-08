@@ -89,7 +89,8 @@ struct cosmetic_pen {
 struct dib_bitmap {
     struct gdi_obj_header header;
     LONG width,height;
-    UINT stride, bpp;
+    UINT stride,bpp,colors_used,colors_important;
+    BOOL dib_section;
     RGBQUAD colors[256];
     BYTE bits[];
 };
@@ -737,36 +738,32 @@ BOOL WINAPI NtGdiFrameRgn(HDC hdc, HRGN region, HBRUSH brush, INT width, INT hei
     return ok;
 }
 
-HBITMAP WINAPI CreateDIBSection(HDC hdc,const BITMAPINFO *info,UINT usage,void **bits,HANDLE mapping,DWORD offset)
+static HBITMAP allocate_bitmap(int width,int height,UINT bpp,BOOL dib_section,
+                               UINT colors_used,UINT colors_important,const RGBQUAD *palette,
+                               UINT palette_entries,void **bits)
 {
-    if (!bits) return NULL;
-    *bits=NULL;
-    if (!info) return NULL;
-    const BITMAPINFOHEADER *h=&info->bmiHeader;
-    if (mapping || offset || usage!=DIB_RGB_COLORS || h->biSize!=sizeof(*h) ||
-        h->biWidth<=0 || h->biWidth>16384 || !h->biHeight ||
-        h->biHeight < -16384 || h->biHeight>16384 || h->biPlanes!=1 ||
-        (h->biBitCount!=8 && h->biBitCount!=32) || h->biCompression!=BI_RGB ||
-        (h->biBitCount==8 && h->biClrUsed>256)) return NULL;
-    UINT stride=(h->biWidth*(h->biBitCount/8u)+3)&~3u;
-    struct dib_bitmap *b=calloc(1,sizeof(*b)+(SIZE_T)stride*(h->biHeight<0 ? -h->biHeight : h->biHeight));
+    if (width<=0 || width>16384 || !height || height < -16384 || height>16384 ||
+        (bpp!=8 && bpp!=32) || (bpp==8 && (!palette || colors_used>256 || palette_entries>256)))
+        return NULL;
+    UINT stride=(width*(bpp/8u)+3)&~3u;
+    struct dib_bitmap *b=calloc(1,sizeof(*b)+(SIZE_T)stride*(height<0 ? -height : height));
     if (!b) return NULL;
-    b->width=h->biWidth;
-    b->height=h->biHeight;
+    b->width=width;
+    b->height=height;
     b->stride=stride;
-    b->bpp=h->biBitCount;
-    if (b->bpp==8)
-        for (unsigned i=0;i<(h->biClrUsed ? h->biClrUsed : 256);i++) b->colors[i]=info->bmiColors[i];
-    HBITMAP obj=alloc_gdi_handle(&b->header,NTGDI_OBJ_BITMAP,NULL);
-    if (!obj) {free(b);return NULL;}
-    *bits=b->bits;
-    return obj;
+    b->bpp=bpp;
+    b->dib_section=dib_section;
+    b->colors_used=bpp==8 && !colors_used ? 256 : colors_used;
+    b->colors_important=colors_important;
+    if (bpp==8)
+        for (unsigned i=0;i<palette_entries;i++) b->colors[i]=palette[i];
+    HBITMAP handle=alloc_gdi_handle(&b->header,NTGDI_OBJ_BITMAP,NULL);
+    if (!handle) {free(b);return NULL;}
+    if (bits) *bits=b->bits;
+    return handle;
 }
-HDC WINAPI CreateCompatibleDC(HDC parent)
+static HBITMAP get_default_bitmap(void)
 {
-    HDC h=DisplayDC(NULL,1,1,NULL);
-    if (!h) return NULL;
-    DC *dc=get_dc_ptr(h);
     pthread_mutex_lock(&gdi_lock);
     if (!stock_bitmap) {
         struct dib_bitmap *bitmap=calloc(1,sizeof(*bitmap)+4);
@@ -777,14 +774,103 @@ HDC WINAPI CreateCompatibleDC(HDC parent)
             if (!stock_bitmap) free(bitmap);
         }
     }
-    BOOL ok=stock_bitmap!=NULL;
-    if (ok) ((browser_device *)dc->physDev)->bitmap=GDI_inc_ref_count(stock_bitmap);
+    HBITMAP result=stock_bitmap;
     pthread_mutex_unlock(&gdi_lock);
-    release_dc_ptr(dc);
-    if (!ok) {
-        DisplayFreeDC(h);
-        return NULL;
+    return result;
+}
+HBITMAP WINAPI CreateDIBSection(HDC hdc,const BITMAPINFO *info,UINT usage,void **bits,HANDLE mapping,DWORD offset)
+{
+    if (!bits) return NULL;
+    *bits=NULL;
+    if (!info) return NULL;
+    const BITMAPINFOHEADER *h=&info->bmiHeader;
+    if (mapping || offset || usage!=DIB_RGB_COLORS || h->biSize!=sizeof(*h) ||
+        h->biPlanes!=1 || h->biCompression!=BI_RGB) return NULL;
+    return allocate_bitmap(h->biWidth,h->biHeight,h->biBitCount,TRUE,h->biClrUsed,
+                           h->biClrImportant,info->bmiColors,h->biClrUsed ? h->biClrUsed : 256,bits);
+}
+HBITMAP WINAPI CreateCompatibleBitmap(HDC hdc,int width,int height)
+{
+    /* Wine's public zero-sized call returns the same stock 1x1 bitmap. */
+    if (!width || !height) return get_default_bitmap();
+    if (width==INT_MIN || height==INT_MIN) return NULL;
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return NULL;
+    HBITMAP result=NULL;
+    browser_device *device=(browser_device *)dc->physDev;
+    if (device->hwnd) {
+        /* Display DCs share the software display's 32-bit color format,
+         * but compatible DDBs own separate pixels and expose no raw pointer. */
+        result=allocate_bitmap(width<0 ? -width : width,height<0 ? -height : height,
+                               32,FALSE,0,0,NULL,0,NULL);
+    } else {
+        struct dib_bitmap *source=GDI_GetObjPtr(device->bitmap,NTGDI_OBJ_BITMAP);
+        if (source) {
+            if (source->dib_section) {
+                /* Like Wine's NtGdiCreateCompatibleBitmap, the dimensions
+                 * come from the request; the selected DIB supplies the
+                 * format and the current palette, not its pixel contents. */
+                result=allocate_bitmap(width,height,source->bpp,TRUE,source->colors_used,
+                                       source->colors_important,source->colors,256,NULL);
+            } else if (source->bpp==32) {
+                result=allocate_bitmap(width<0 ? -width : width,height<0 ? -height : height,
+                                       32,FALSE,0,0,NULL,0,NULL);
+            }
+            /* The stock mono bitmap is not a drawable mono surface. */
+            GDI_ReleaseObj(device->bitmap);
+        }
     }
+    release_dc_ptr(dc);
+    return result;
+}
+INT WINAPI GetObjectW(HGDIOBJ handle,int bytes,void *out)
+{
+    struct dib_bitmap *bitmap=GDI_GetObjPtr(handle,NTGDI_OBJ_BITMAP);
+    if (!bitmap) return 0;
+    INT result=0;
+    if (!out) result=sizeof(BITMAP);
+    else if (bytes>=(int)sizeof(BITMAP)) {
+        BITMAP info={.bmWidth=bitmap->width,.bmHeight=bitmap_height(bitmap),
+                     .bmWidthBytes=bitmap->bpp ? bitmap->stride : 2,
+                     .bmPlanes=1,.bmBitsPixel=bitmap->bpp ? bitmap->bpp : 1,
+                     .bmBits=bitmap->dib_section ? bitmap->bits : NULL};
+        if (bitmap->dib_section && bytes>=(int)sizeof(DIBSECTION)) {
+            DIBSECTION section={
+                .dsBm=info,
+                .dsBmih={.biSize=sizeof(BITMAPINFOHEADER),.biWidth=info.bmWidth,.biHeight=info.bmHeight,
+                         .biPlanes=1,.biBitCount=info.bmBitsPixel,.biCompression=BI_RGB,
+                         .biSizeImage=(DWORD)info.bmWidthBytes*info.bmHeight,
+                         .biClrUsed=bitmap->colors_used,.biClrImportant=bitmap->colors_important},
+            };
+            region_memcpy(out,&section,sizeof(section));
+            result=sizeof(section);
+        } else {
+            region_memcpy(out,&info,sizeof(info));
+            result=sizeof(info);
+        }
+    }
+    GDI_ReleaseObj(handle);
+    return result;
+}
+INT WINAPI GetObjectA(HGDIOBJ handle,int bytes,void *out)
+{
+    /* BITMAP and DIBSECTION contain no strings. */
+    return GetObjectW(handle,bytes,out);
+}
+HDC WINAPI CreateCompatibleDC(HDC parent)
+{
+    if (parent) {
+        DC *from=get_dc_ptr(parent);
+        if (!from) return NULL;
+        release_dc_ptr(from);
+    }
+    HBITMAP stock=get_default_bitmap();
+    if (!stock) return NULL;
+    HDC h=DisplayDC(NULL,1,1,NULL);
+    if (!h) return NULL;
+    DC *dc=get_dc_ptr(h);
+    ((browser_device *)dc->physDev)->bitmap=GDI_inc_ref_count(stock);
+    release_dc_ptr(dc);
     return h;
 }
 BOOL WINAPI DeleteDC(HDC h)
