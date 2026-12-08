@@ -166,6 +166,34 @@ static BOOL stage_decoded(const struct append_provider *p,UINT_PTR cookie,UINT_P
     return TRUE;
 }
 
+static BOOL mapped_append(HMODULE module,struct append_provider *api)
+{
+    *api=(struct append_provider){
+        (__typeof__(api->begin))GetProcAddress(module,"ExecuteBeginOwnedImageListAppend"),
+        (__typeof__(api->stage))GetProcAddress(module,"ExecuteStageOwnedImageListAppendPixels"),
+        (__typeof__(api->commit))GetProcAddress(module,"ExecuteCommitOwnedImageListAppend"),
+        (__typeof__(api->abort))GetProcAddress(module,"ExecuteAbortOwnedImageListAppend"),
+    };
+    return api->begin && api->stage && api->commit && api->abort;
+}
+
+static HRESULT append_tiles(const struct append_provider *api,UINT_PTR cookie,
+                            const BYTE *small,const BYTE *large,INT *index)
+{
+    const UINT_PTR tx=api->begin(cookie,SMALL_EDGE,LARGE_EDGE);
+    if (!tx) return E_FAIL;
+    INT added=-1;
+    if (stage_decoded(api,cookie,tx,SMALL_SIDE,small,SMALL_EDGE*SMALL_EDGE) &&
+        stage_decoded(api,cookie,tx,LARGE_SIDE,large,LARGE_EDGE*LARGE_EDGE))
+        added=api->commit(cookie,tx);
+    if (added>=0) {
+        *index=added;
+        return S_OK;
+    }
+    api->abort(cookie,tx);
+    return E_FAIL;
+}
+
 /* Test-only handoff into the exact already published #71 pair. No native
  * Shell ordinal, cache key or host extraction. The caller must own the
  * existing pair on this same guest thread. */
@@ -178,13 +206,8 @@ HRESULT WINAPI ExecuteTestAppendPeImageListIcon(PCWSTR path,INT selector,INT *in
     const UINT_PTR cookie=owner;
     const HMODULE module=backend.module;
     if (!cookie || !module || GetModuleHandleW(L"comctl32.dll")!=module) return E_ACCESSDENIED;
-    const struct append_provider api={
-        (__typeof__(api.begin))GetProcAddress(module,"ExecuteBeginOwnedImageListAppend"),
-        (__typeof__(api.stage))GetProcAddress(module,"ExecuteStageOwnedImageListAppendPixels"),
-        (__typeof__(api.commit))GetProcAddress(module,"ExecuteCommitOwnedImageListAppend"),
-        (__typeof__(api.abort))GetProcAddress(module,"ExecuteAbortOwnedImageListAppend"),
-    };
-    if (!api.begin || !api.stage || !api.commit || !api.abort) return E_NOTIMPL;
+    struct append_provider api;
+    if (!mapped_append(module,&api)) return E_NOTIMPL;
     const HANDLE heap=GetProcessHeap();
     struct execute_icon_pair *decoded=HeapAlloc(heap,0,sizeof(*decoded));
     if (!decoded) return E_OUTOFMEMORY;
@@ -194,20 +217,7 @@ HRESULT WINAPI ExecuteTestAppendPeImageListIcon(PCWSTR path,INT selector,INT *in
          * before staging anything visible to the provider. */
         if (InterlockedCompareExchange(&state,LIVE,LIVE)!=LIVE ||
             owner!=cookie || backend.module!=module || GetCurrentThreadId()!=builder_tid) status=E_ACCESSDENIED;
-        else {
-            const UINT_PTR tx=api.begin(cookie,SMALL_EDGE,LARGE_EDGE);
-            status=E_FAIL;
-            if (tx) {
-                INT added=-1;
-                if (stage_decoded(&api,cookie,tx,SMALL_SIDE,decoded->small,SMALL_EDGE*SMALL_EDGE) &&
-                    stage_decoded(&api,cookie,tx,LARGE_SIDE,decoded->large,LARGE_EDGE*LARGE_EDGE))
-                    added=api.commit(cookie,tx);
-                if (added>=0) {
-                    *index=added;
-                    status=S_OK;
-                } else api.abort(cookie,tx);
-            }
-        }
+        else status=append_tiles(&api,cookie,decoded->small,decoded->large,index);
     }
     HeapFree(heap,0,decoded);
     return status;
@@ -216,4 +226,8 @@ HRESULT WINAPI ExecuteTestAppendPeImageListIcon(PCWSTR path,INT selector,INT *in
 
 #ifdef EXECUTE_SHELL_PE_ICON_ASYNC
 #include "../shell-pe-icon/async-completion.h"
+#endif
+
+#ifdef EXECUTE_SHELL_STOCK_FOLDER_CACHE
+#include "stock-folder-cache.h"
 #endif
