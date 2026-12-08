@@ -66,3 +66,7 @@ RTL_GATE_RETURN(uint16_t, RtlUpcaseUnicodeChar, (uint16_t), (regs.gpr[1]))
 RTL_GATE_RETURN(uint16_t, RtlDowncaseUnicodeChar, (uint16_t), (regs.gpr[1]))
 RTL_GATE_RETURN(uint32_t, RtlUpcaseUnicodeString, (uintptr_t, uintptr_t, uint8_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
 RTL_GATE_RETURN(uint32_t, RtlDowncaseUnicodeString, (uintptr_t, uintptr_t, uint8_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+
+/* Canonical/compatibility normalization and Wine's form-13 mapping. */
+RTL_GATE_RETURN(uint32_t, RtlNormalizeString, (uint32_t, uintptr_t, int32_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40)))
+RTL_GATE_RETURN(uint32_t, RtlIsNormalizedString, (uint32_t, uintptr_t, int32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))

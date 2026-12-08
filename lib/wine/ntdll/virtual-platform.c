@@ -559,6 +559,34 @@ void discard_guest_nls_view(uintptr_t address)
     end_mapping();
 }
 
+/* Wine's cached normalization views are guest-addressed and read-only, but
+ * their pinned bytes are private to the core until the form is first needed. */
+struct norm_blob { const unsigned char *data; size_t size; };
+#include "wine-normalization.inc"
+
+__attribute__((export_name("loadWineNormalization"))) unsigned load_wine_normalization(
+    unsigned form, uintptr_t address_out, uintptr_t size_out)
+{
+    if (form >= ARRAY_SIZE(norm_forms) || !norm_forms[form].size)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    if (!guest_can_access(address_out,sizeof(uintptr_t),WRITE) ||
+        !guest_can_access(size_out,sizeof(size_t),WRITE)) return STATUS_ACCESS_VIOLATION;
+    const struct norm_blob *blob = &norm_forms[form];
+    uintptr_t base = map_locale_nls(blob->size);
+    if (!base) return STATUS_NO_MEMORY;
+    /* map_locale_nls installs a contiguous view; write through the core's
+     * backing pointer before returning its read-only address to the guest. */
+    __builtin_memcpy(vm_host(base),blob->data,blob->size);
+    guest_write(address_out,&base,sizeof(base));
+    guest_write(size_out,&blob->size,sizeof(blob->size));
+    return STATUS_SUCCESS;
+}
+
+__attribute__((export_name("discardWineNormalization"))) void discard_wine_normalization(uintptr_t address)
+{
+    discard_guest_nls_view(address);
+}
+
 uint32_t wine_vm_call(unsigned op, uintptr_t process, uintptr_t *addr, size_t *size,
                       uintptr_t zero_bits, unsigned flags, unsigned prot, unsigned *old)
 {
