@@ -47,3 +47,11 @@ an internal OffscreenCanvas and transfers a fenced ImageBitmap; JS does not read
 A genuine guest WM_SIZE resizes the first client from 11×7 to 19×13 while retaining
 the same 11×7 source. Present captures the destination extent and rejects changes during
 its asynchronous snapshot; a deterministic fixture bitmap mutation checks the rejection.
+
+The opt-in SDK Reset supports the existing windowed DISCARD/X8R8G8B8 profile on the
+same authenticated HWND only. The renderer allocates a real replacement texture,
+then synchronously verifies the original surface and dimensions before swapping to
+a fresh token. Rejects keep the previous texture and leave the SDK parameters
+unchanged; success normalizes size, format, and count and clears the fixture draw
+state without Present. No default-pool resources outside the private backbuffer,
+fake device-loss recovery, D3D9Ex, or general D3D9 support is implied.

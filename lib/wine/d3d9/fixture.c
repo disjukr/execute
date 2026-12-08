@@ -12,7 +12,7 @@ static const GUID unknown_iid={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 #include <stddef.h>
 
 unsigned GuiRequest(HWND,unsigned,unsigned,const void *);
-enum legacy_cmd { LEGACY_OPEN=1, LEGACY_CLEAR, LEGACY_DRAW, LEGACY_PRESENT, LEGACY_STATUS, LEGACY_CLOSE };
+enum legacy_cmd { LEGACY_OPEN=1, LEGACY_CLEAR, LEGACY_DRAW, LEGACY_PRESENT, LEGACY_STATUS, LEGACY_CLOSE, LEGACY_RESET };
 struct legacy_request { UINT command,resource,width,height,color,bytes; UINT64 address; };
 _Static_assert(sizeof(struct legacy_request)==32 && offsetof(struct legacy_request,address)==24,"private gfx v3");
 static UINT legacy_send(HWND hwnd,struct legacy_request request)
@@ -145,6 +145,35 @@ static HRESULT WINAPI device_TestCooperativeLevel(IDirect3DDevice9 *iface)
 {
     const struct fixture_device *device=device_impl(iface);
     return legacy_status(legacy_send(device->hwnd,(struct legacy_request){.command=LEGACY_STATUS,.resource=device->target}));
+}
+static HRESULT WINAPI device_Reset(IDirect3DDevice9 *iface,D3DPRESENT_PARAMETERS *parameters)
+{
+    struct fixture_device *device=device_impl(iface);
+    if (!parameters || device->scene) return D3DERR_INVALIDCALL;
+    const D3DPRESENT_PARAMETERS p=*parameters;
+    if ((p.hDeviceWindow && p.hDeviceWindow!=device->hwnd) ||
+            p.Windowed!=TRUE || p.BackBufferWidth>128 || p.BackBufferHeight>128 ||
+            (p.BackBufferFormat!=D3DFMT_X8R8G8B8 && p.BackBufferFormat!=D3DFMT_UNKNOWN) ||
+            p.BackBufferCount>1 || p.MultiSampleType!=D3DMULTISAMPLE_NONE || p.MultiSampleQuality ||
+            p.SwapEffect!=D3DSWAPEFFECT_DISCARD || p.EnableAutoDepthStencil || p.AutoDepthStencilFormat ||
+            p.Flags || p.FullScreen_RefreshRateInHz || p.PresentationInterval!=D3DPRESENT_INTERVAL_IMMEDIATE)
+        return D3DERR_INVALIDCALL;
+    HRESULT hr=device_TestCooperativeLevel(iface);
+    if (FAILED(hr)) return hr;
+    RECT client;
+    if ((!p.BackBufferWidth || !p.BackBufferHeight) && !GetClientRect(device->hwnd,&client)) return D3DERR_INVALIDCALL;
+    const UINT width=p.BackBufferWidth?p.BackBufferWidth:(UINT)(client.right-client.left);
+    const UINT height=p.BackBufferHeight?p.BackBufferHeight:(UINT)(client.bottom-client.top);
+    if (!width || width>128 || !height || height>128) return D3DERR_INVALIDCALL;
+    const UINT next=legacy_send(device->hwnd,(struct legacy_request){.command=LEGACY_RESET,.resource=device->target,.width=width,.height=height});
+    if (next<=device->target || next>0x7fffffffu) return next>0x7fffffffu ? legacy_status(next) : D3DERR_INVALIDCALL;
+    device->target=next;
+    device->scene=device->fvf=device->cull_none=device->initialized=FALSE;
+    parameters->BackBufferWidth=width;
+    parameters->BackBufferHeight=height;
+    parameters->BackBufferCount=1;
+    parameters->BackBufferFormat=D3DFMT_X8R8G8B8;
+    return D3D_OK;
 }
 static HRESULT WINAPI device_BeginScene(IDirect3DDevice9 *iface)
 {

@@ -83,17 +83,49 @@ void start(void)
     verts[0].color=0xffffffff;
     require(IDirect3DDevice9_EndScene(dev)==D3D_OK,82);
     require(IDirect3DDevice9_EndScene(dev)==D3DERR_INVALIDCALL,83);
-    /* The harness forces an actual WebGL loss after the second Present has
-     * completed but before returning control to this thread. */
+    /* A changed geometry must reject the in-flight bitmap, but not lose the device. */
     require(IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)==D3DERR_INVALIDCALL,95);
     require(IDirect3DDevice9_TestCooperativeLevel(dev)==D3D_OK,96);
     require(IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)==D3D_OK,84);
+    D3DPRESENT_PARAMETERS next=pp;
+    next.BackBufferWidth=next.BackBufferHeight=next.BackBufferCount=0;
+    next.BackBufferFormat=D3DFMT_UNKNOWN;
+    require(IDirect3DDevice9_Reset(dev,&next)==D3DERR_INVALIDCALL,97);
+    require(!next.BackBufferWidth && !next.BackBufferHeight && !next.BackBufferCount &&
+            next.BackBufferFormat==D3DFMT_UNKNOWN,98);
+    require(IDirect3DDevice9_TestCooperativeLevel(dev)==D3D_OK,99);
+    require(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0x00ff0000,1,0)==D3D_OK,100);
+    require(IDirect3DDevice9_BeginScene(dev)==D3D_OK,101);
+    require(IDirect3DDevice9_DrawPrimitiveUP(dev,D3DPT_TRIANGLELIST,1,verts,20)==D3D_OK,102);
+    require(IDirect3DDevice9_EndScene(dev)==D3D_OK,103);
+    require(IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)==D3D_OK,104);
+    require(IDirect3DDevice9_Reset(dev,&next)==D3D_OK,105);
+    require(next.BackBufferWidth==19 && next.BackBufferHeight==13 && next.BackBufferCount==1 &&
+            next.BackBufferFormat==D3DFMT_X8R8G8B8,106);
+    require(IDirect3DDevice9_QueryInterface(dev,&unknown_iid,(void **)&identity)==S_OK &&
+            (void *)identity==(void *)dev && IUnknown_Release(identity)==1,107);
+    const struct legacy_request_early staleBeforePointer={3,1,0,0,0,60,1};
+    require(GuiRequest(hwnd,0xffff0101u,3,&staleBeforePointer)==0xc0000008,108);
+    require(IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)==D3DERR_INVALIDCALL,109);
+    require(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0x00ff0000,1,0)==D3D_OK,110);
+    require(IDirect3DDevice9_BeginScene(dev)==D3D_OK,111);
+    verts[0].color=0x0016d62c;
+    require(IDirect3DDevice9_DrawPrimitiveUP(dev,D3DPT_TRIANGLELIST,1,verts,20)==D3DERR_INVALIDCALL,112);
+    require(IDirect3DDevice9_SetFVF(dev,D3DFVF_XYZRHW|D3DFVF_DIFFUSE)==D3D_OK,113);
+    require(IDirect3DDevice9_DrawPrimitiveUP(dev,D3DPT_TRIANGLELIST,1,verts,20)==D3DERR_INVALIDCALL,114);
+    require(IDirect3DDevice9_SetRenderState(dev,D3DRS_CULLMODE,D3DCULL_NONE)==D3D_OK,115);
+    verts[1].x=11;
+    verts[2].y=9;
+    require(IDirect3DDevice9_DrawPrimitiveUP(dev,D3DPT_TRIANGLELIST,1,verts,20)==D3D_OK,116);
+    require(IDirect3DDevice9_EndScene(dev)==D3D_OK,117);
+    require(IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)==D3D_OK,118);
+    require(IDirect3DDevice9_Reset(dev,&next)==D3DERR_DEVICELOST,119);
     require(IDirect3DDevice9_TestCooperativeLevel(dev)==D3DERR_DEVICELOST,85);
     require(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0,1,0)==D3DERR_DEVICELOST,86);
     require(IDirect3DDevice9_BeginScene(dev)==D3DERR_DEVICELOST,87);
     require(IDirect3DDevice9_Release(dev)==0,88);
     struct legacy_request { UINT command,resource,width,height,color,bytes; UINT64 address; };
-    const struct legacy_request stale={3,1,0,0,0,60,1};
+    const struct legacy_request stale={3,2,0,0,0,60,1};
     require(GuiRequest(hwnd,0xffff0101u,3,&stale)==0xc0000008,89);
     ExitProcess(42);
 }
