@@ -361,7 +361,6 @@ EXPORT("commandBuffer") void *command_buffer(void) {
     for (unsigned p=EXECUTE_GUEST_STACK_OFFSET; p<STARTUP_SIZE; p+=PAGE)
         map_page(EXECUTE_STARTUP_BASE + p,READ|WRITE);
     *(uint64_t *)&ram[STARTUP_SIZE-40] = gates;
-    active->seh_root_entry = !dll && active==&main_thread ? pc : 0;
     ram[EXECUTE_GATE_OFFSET] = 0xcc;
     for (unsigned i = 0; i < IMPORT_COUNT; ++i) {
         unsigned slot = EXECUTE_GATE_OFFSET + 2 + 2*i;
@@ -389,6 +388,7 @@ EXPORT("begin") int begin(unsigned processors, uintptr_t api_set_schema, uint32_
     return start_process(base,active->stack_top,EXECUTE_GUEST_STACK_SIZE,EXECUTE_STARTUP_BASE+PATH_OFFSET,EXECUTE_STARTUP_BASE+CMD_OFFSET,EXECUTE_STARTUP_BASE+CWD_OFFSET,active->pid,active->tid,processors,api_set_schema);
 }
 EXPORT("enter") void enter(uint64_t pc, uint64_t instance, unsigned dll) {
+    active->seh_root_entry = !dll && active==&main_thread ? pc : 0;
     regs.rip = pc;
     regs.gpr[4] = active->stack_top - 40;
     *(uint64_t *)&ram[STARTUP_SIZE-40] = gates;
