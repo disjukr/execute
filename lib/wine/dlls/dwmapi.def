@@ -1,6 +1,7 @@
 LIBRARY dwmapi.dll
 EXPORTS
 DwmIsCompositionEnabled
+DwmGetCompositionTimingInfo
 DwmGetWindowAttribute
 DwmSetWindowAttribute
 DwmDefWindowProc

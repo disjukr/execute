@@ -15,6 +15,7 @@ static HRESULT set(HWND hwnd, DWORD attribute, DWORD value)
 #ifdef DWM_BROWSER
 __declspec(dllimport) int __cdecl _cputs(const char *);
 static HWND captionless, hidden;
+static void report_words(char tag, const DWORD *values, int count);
 
 static void report_frame(HWND hwnd, char tag)
 {
@@ -24,15 +25,42 @@ static void report_frame(HWND hwnd, char tag)
         DwmGetWindowAttribute(hwnd, DWMWA_VISIBLE_FRAME_BORDER_THICKNESS, &border, sizeof(border)) != S_OK)
         ExitProcess(19);
     const DWORD values[] = {(DWORD)r.left, (DWORD)r.top, (DWORD)r.right, (DWORD)r.bottom, border};
-    char line[48];
+    report_words(tag, values, 5);
+}
+
+static void report_timing(void)
+{
+    DWM_TIMING_INFO info;
+    info.cbSize = sizeof(info);
+    info.cFrame = 0x12345678;
+    const HRESULT result = DwmGetCompositionTimingInfo(NULL, &info);
+    if (result != S_OK) {
+        if (result != E_NOTIMPL || info.cFrame != 0x12345678) ExitProcess(30);
+        const DWORD values[] = {(DWORD)result};
+        report_words('f', values, 1);
+        return;
+    }
+    if (info.cbSize != sizeof(info) || info.qpcVBlank || info.cRefresh || info.cDXRefresh ||
+        info.cDXPresent || info.cFrameDisplayed || info.cPixelsDrawn ||
+        info.rateRefresh.uiNumerator != info.rateCompose.uiNumerator ||
+        info.rateRefresh.uiDenominator != info.rateCompose.uiDenominator) ExitProcess(31);
+    const DWORD values[] = {0, info.rateCompose.uiNumerator, info.rateCompose.uiDenominator,
+                            (DWORD)info.qpcRefreshPeriod, (DWORD)(info.qpcCompose >> 32),
+                            (DWORD)info.qpcCompose, (DWORD)info.cFrame};
+    report_words('f', values, 7);
+}
+
+static void report_words(char tag, const DWORD *values, int count)
+{
+    char line[66];
     line[0] = tag;
     line[1] = ' ';
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < count; ++i) {
         for (int j = 0; j < 8; ++j)
             line[2 + i*9 + j] = "0123456789abcdef"[(values[i] >> (28 - 4*j)) & 15];
-        line[10 + i*9] = i == 4 ? '\n' : ' ';
+        line[10 + i*9] = i + 1 == count ? '\n' : ' ';
     }
-    line[47] = 0;
+    line[2 + count*9] = 0;
     _cputs(line);
 }
 
@@ -53,6 +81,9 @@ static LRESULT CALLBACK frame_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp
     }
     if (message == WM_KEYDOWN) {
         switch (wp) {
+        case 'Q':
+            report_timing();
+            return 0;
         case 'E':
             if (set(hwnd, DWMWA_EXCLUDED_FROM_PEEK, 2) != S_OK) ExitProcess(28);
             return 0;
@@ -237,6 +268,16 @@ void start(void)
         DwmGetWindowAttribute(live, DWMWA_EXCLUDED_FROM_PEEK, &setting, sizeof(setting)) != E_INVALIDARG ||
         setting != 0x12345678 ||
         set(live, DWMWA_EXCLUDED_FROM_PEEK, FALSE) != S_OK) ExitProcess(19);
+    DWM_TIMING_INFO timing;
+    timing.cbSize = sizeof(timing);
+    timing.cFrame = 0x12345678;
+    if (DwmGetCompositionTimingInfo(NULL, NULL) != E_INVALIDARG ||
+        DwmGetCompositionTimingInfo(live, &timing) != E_INVALIDARG ||
+        DwmGetCompositionTimingInfo(NULL, &timing) != E_NOTIMPL ||
+        timing.cFrame != 0x12345678) ExitProcess(20);
+    timing.cbSize--;
+    if (DwmGetCompositionTimingInfo(NULL, &timing) != (HRESULT)0x88980090 ||
+        timing.cbSize != sizeof(timing)-1 || timing.cFrame != 0x12345678) ExitProcess(21);
     ExitProcess(42);
 }
 #endif

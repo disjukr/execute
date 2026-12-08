@@ -99,6 +99,7 @@ enum window_service {
     GUI_GET_WINDOW_CLASS_NAME = 73,
     GUI_DWM_EXCLUDED_FROM_PEEK = 74,
     GUI_QUERY_INPUT_WINDOW = 75,
+    GUI_DWM_COMPOSITION_TIMING = 76,
     GUI_SHELL_RESTRICTED = 80
 };
 enum window_input_query {

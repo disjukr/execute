@@ -4,14 +4,39 @@
 #define DWMAPI_(type) type WINAPI
 #include <dwmapi.h>
 #include "../../process/process-services.h"
+#include "../../process/layout.h"
 
 unsigned GuiRequest(HWND hwnd, unsigned op, unsigned arg, unsigned *reply);
+
+#ifndef MILERR_MISMATCHED_SIZE
+#define MILERR_MISMATCHED_SIZE ((HRESULT)0x88980090)
+#endif
 
 /* Execute always composites guest windows into its browser desktop. */
 HRESULT WINAPI DwmIsCompositionEnabled(BOOL *enabled)
 {
     if (!enabled) return E_INVALIDARG;
     *enabled = TRUE;
+    return S_OK;
+}
+
+HRESULT WINAPI DwmGetCompositionTimingInfo(HWND hwnd, DWM_TIMING_INFO *info)
+{
+    unsigned sample[4];
+    _Static_assert(sizeof(DWM_TIMING_INFO) == 292, "DWM_TIMING_INFO Windows ABI");
+    if (hwnd || !info) return E_INVALIDARG;
+    if (info->cbSize != sizeof(*info)) return MILERR_MISMATCHED_SIZE;
+    if (!GuiRequest(NULL, GUI_DWM_COMPOSITION_TIMING, 0, sample) || !sample[0])
+        return E_NOTIMPL;
+    /* Browser composition opportunities, not physical presentation. It cannot
+     * observe hardware vblank, DX presents/completions or pixel counters. */
+    for (unsigned i = 0; i < sizeof(*info); ++i) ((volatile BYTE *)info)[i] = 0;
+    info->cbSize = sizeof(*info);
+    info->qpcRefreshPeriod = sample[0];
+    info->rateCompose.uiNumerator = info->rateRefresh.uiNumerator = EXECUTE_QPC_FREQUENCY;
+    info->rateCompose.uiDenominator = info->rateRefresh.uiDenominator = sample[0];
+    info->qpcCompose = ((QPC_TIME)sample[2] << 32) | sample[1];
+    info->cFrame = sample[3]; /* Counter of actual observed callbacks. */
     return S_OK;
 }
 

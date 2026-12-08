@@ -40,6 +40,12 @@ try {
   if (name === 'dwm-browser.exe') {
     const animate = Element.prototype.animate;
     window.dwmMotions = [];
+    window.dwmFrames = [];
+    const frame = window.requestAnimationFrame;
+    window.requestAnimationFrame = callback => frame(timestamp => {
+      window.dwmFrames.push(timestamp);
+      callback(timestamp);
+    });
     Element.prototype.animate = function(keyframes, options) {
       if (this.matches('.execute-window') && options?.id)
         window.dwmMotions.push([this.querySelector('canvas')?.ariaLabel, options.id]);
