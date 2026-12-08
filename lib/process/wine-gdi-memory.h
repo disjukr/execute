@@ -508,4 +508,44 @@ static uint32_t wine_gdi_get_dc_bitmap(uint64_t handle,uint32_t type)
     return result;
 }
 
+/* Wine's DIB falls through to its identity-valued null-driver color
+ * callbacks. Only the two public plain-RGB operations are implemented;
+ * no palette lookup, other setters, or native DC participation. */
+static int wine_gdi_set_dc_color(uint64_t handle,uint32_t selector,uint32_t value,uintptr_t previous)
+{
+    size_t field;
+    if (selector==WINE_GDI_SET_BK_COLOR_SELECTOR) field=offsetof(DC_ATTR,background_color);
+    else if (selector==WINE_GDI_SET_TEXT_COLOR_SELECTOR) field=offsetof(DC_ATTR,text_color);
+    else return 0;
+    if (!previous || previous>=VA_LIMIT || value&0xff000000u) return 0;
+    const uintptr_t attrs=wine_gdi_memory.attrs;
+    if (previous+sizeof(uint32_t)>attrs &&
+        previous<attrs+WINE_GDI_OBJECT_LIMIT*sizeof(DC_ATTR)) return 0;
+
+    uintptr_t address=0;
+    wine_gdi_lock();
+    const struct wine_gdi_memory_object *dc=wine_gdi_dc(handle);
+    if (dc) address=attrs+(dc-wine_gdi_memory.objects)*sizeof(DC_ATTR);
+    wine_gdi_unlock();
+    if (!address) return 0;
+    /* Only this initial owner can retire this private object. The mapping
+     * transaction verifies both outputs before changing guest DC state. */
+    int result=0;
+    uint32_t owner,old;
+    begin_mapping();
+    if (guest_can_access(address,sizeof(owner),READ) &&
+        guest_can_access(address+field,sizeof(old),READ|WRITE) &&
+        guest_can_access(previous,sizeof(old),WRITE)) {
+        guest_read(&owner,address,sizeof(owner));
+        guest_read(&old,address+field,sizeof(old));
+        if (owner==handle && !(old&0xff000000u)) {
+            guest_write(previous,&old,sizeof(old));
+            guest_write(address+field,&value,sizeof(value));
+            result=1;
+        }
+    }
+    end_mapping();
+    return result;
+}
+
 #include "wine-gdi-font.h"

@@ -16,6 +16,7 @@ __declspec(dllimport) LONG WINAPI NtProtectVirtualMemory(HANDLE,void **,SIZE_T *
 __declspec(dllimport) INT WINAPI NtGdiExtGetObjectW(HGDIOBJ,INT,void *);
 __declspec(dllimport) BOOL WINAPI NtGdiGetTextExtentExW(HDC,const void *,INT,INT,INT *,INT *,SIZE *,UINT);
 __declspec(dllimport) BOOL WINAPI NtGdiExtTextOutW(HDC,INT,INT,UINT,const RECT *,const WCHAR *,UINT,const INT *,DWORD);
+__declspec(dllimport) BOOL WINAPI NtGdiGetAndSetDCDword(HDC,UINT,DWORD,DWORD *);
 __declspec(dllimport) HGDIOBJ WINAPI NtGdiGetDCObject(HDC,UINT);
 __declspec(dllimport) HGDIOBJ WINAPI NtGdiSelectFont(HDC,HGDIOBJ);
 __declspec(dllimport) BOOL WINAPI NtGdiDeleteObjectApp(HGDIOBJ);
@@ -575,21 +576,37 @@ static DWORD raster_bgrx(COLORREF color,DWORD previous)
     return (previous&0xff000000u) | ((color&0xffu)<<16) | (color&0xff00u) | ((color>>16)&0xffu);
 }
 
-static int test_raster_rectangles(HDC dc,HFONT font,HGDIOBJ stock_font,DWORD *pixels,
+static int test_raster_rectangles(HDC dc,HDC foreign,HFONT font,HGDIOBJ stock_font,DWORD *pixels,
                                   INT width,INT height,DWORD sentinel)
 {
-    /* Pinned Wine AMD64 GDI_HANDLE_ENTRY.UserPointer and DC_ATTR fields;
-       only the diagnostic fixture writes the projection to vary colors.
-       Both unmodified public GDI32 getters independently verify same-plane
-       state; the application setters are not part of this test tranche. */
-    const BYTE *peb=(const BYTE *)(ULONG_PTR)__readgsqword(0x60);
-    const BYTE *entries=*(const BYTE *const *)(peb+0xf8);
-    BYTE *attr=*(BYTE *const *)(entries+24*LOWORD(dc)+16);
-    CHECK(attr && *(const DWORD *)attr==(DWORD)(ULONG_PTR)dc,181);
-    *(COLORREF *)(attr+12)=RGB(0xd7,0x51,0x28);
-    *(COLORREF *)(attr+24)=RGB(0x12,0xb4,0x69);
+    /* Drive actual pinned full-Wine public setters and verify the old
+       value on consecutive updates. No seed/test write to DC_ATTR. */
+    const COLORREF prior_bk=GetBkColor(dc),prior_ink=GetTextColor(dc);
+    const COLORREF middle_bk=RGB(0x22,0x33,0x44),middle_ink=RGB(0x92,0x83,0x56);
+    CHECK(SetBkColor(dc,middle_bk)==prior_bk && SetTextColor(dc,middle_ink)==prior_ink &&
+          SetBkColor(dc,RGB(0xd7,0x51,0x28))==middle_bk &&
+          SetTextColor(dc,RGB(0x12,0xb4,0x69))==middle_ink,181);
     const COLORREF bk=GetBkColor(dc),foreground=GetTextColor(dc);
     CHECK(bk==RGB(0xd7,0x51,0x28) && foreground==RGB(0x12,0xb4,0x69),182);
+    DWORD untouched=0x13579bdf;
+    CHECK(SetBkColor(dc,PALETTEINDEX(7))==CLR_INVALID &&
+          SetTextColor(dc,PALETTERGB(0x52,0x85,0x30))==CLR_INVALID &&
+          SetTextColor(foreign,RGB(1,2,3))==CLR_INVALID &&
+          !NtGdiGetAndSetDCDword(dc,101,1,&untouched) &&
+          !NtGdiGetAndSetDCDword(dc,100,RGB(1,2,3),NULL) &&
+          !NtGdiGetAndSetDCDword(dc,102,RGB(1,2,3),(DWORD *)(ULONG_PTR)0x7ffe0000) &&
+          !NtGdiGetAndSetDCDword((HDC)font,100,RGB(1,2,3),&untouched) &&
+          !NtGdiGetAndSetDCDword(foreign,102,RGB(3,2,1),&untouched) &&
+          untouched==0x13579bdf && GetBkColor(dc)==bk && GetTextColor(dc)==foreground,202);
+    /* A caller must not alias the old-value output with the provider
+       projection itself. Read the verified original native table only to
+       build this illegal argument; do not write the projection directly. */
+    const BYTE *peb=(const BYTE *)(ULONG_PTR)__readgsqword(0x60);
+    const BYTE *entries=*(const BYTE *const *)(peb+0xf8);
+    DWORD *attr=*(DWORD *const *)(entries+24*LOWORD(dc)+16);
+    CHECK(attr && attr[0]==(DWORD)(ULONG_PTR)dc &&
+          !NtGdiGetAndSetDCDword(dc,102,RGB(88,6,7),&attr[6]) &&
+          GetTextColor(dc)==foreground,203);
     const DWORD paper=raster_bgrx(bk,sentinel),ink=raster_bgrx(foreground,sentinel);
     const WCHAR sample[]=L"A한";
     static DWORD ordinary[64*48];
@@ -694,7 +711,7 @@ static int test_native_raster(HDC dc,const WCHAR *command)
         }
     }
     CHECK(latin>20 && korean>20 && pixels[(5+metrics.tmAscent-11)*width+13]==sentinel,176);
-    int rectangle_outcome=test_raster_rectangles(dc,font,stock_font,pixels,width,height,sentinel);
+    int rectangle_outcome=test_raster_rectangles(dc,(HDC)foreign,font,stock_font,pixels,width,height,sentinel);
     if (rectangle_outcome!=42) return rectangle_outcome;
     CHECK(RemoveFontMemResourceEx(resource) && TextOutW(dc,4,5,actual,2) &&
           pixels[0]==sentinel && pixels[(5+metrics.tmAscent-11)*width+13]==sentinel,201);
@@ -714,7 +731,8 @@ static int test_native_raster(HDC dc,const WCHAR *command)
     for (INT i=0;i<width*height;++i) CHECK(pixels[i]==sentinel,178);
     CHECK(SelectObject(dc,stock)==dib && NtGdiDeleteObjectApp(dib) &&
           SelectObject(dc,stock_font)==font && NtGdiDeleteObjectApp(font) && DeleteDC(dc),179);
-    CHECK(!NtGdiExtTextOutW(dc,4,5,ETO_IGNORELANGUAGE,NULL,actual,2,NULL,0),180);
+    CHECK(!NtGdiExtTextOutW(dc,4,5,ETO_IGNORELANGUAGE,NULL,actual,2,NULL,0) &&
+          SetBkColor(dc,RGB(1,2,3))==CLR_INVALID,180);
     return 42;
 }
 
