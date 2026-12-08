@@ -3,7 +3,7 @@
 #include <dwmapi.h>
 int __cdecl _cputs(const char *);
 static HWND primary;
-static BOOL stage;
+static BOOL stage,continue_ltr;
 static int close_x,close_y;
 static const LRESULT sentinel=(LRESULT)0x7312cafe3eeddeadULL;
 
@@ -24,6 +24,9 @@ static LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
         if(BeginPaint(hwnd,&ps)) EndPaint(hwnd,&ps);
         return 0;
     }
+    case WM_LBUTTONUP:
+        if(hwnd==primary && !stage) continue_ltr=TRUE;
+        return 0;
     case WM_CLOSE:
         if(hwnd==primary) {
             if(!stage || probe(hwnd,WM_NCHITTEST,close_x,close_y)!=HTCLOSE) {
@@ -115,6 +118,10 @@ int start(void)
        probe(other,WM_NCHITTEST,regular.c,regular.y)) return 31;
     report(&regular,'L');
     _cputs("dwm-caption-awaiting-rtl");
+    MSG msg;
+    int got;
+    while(!continue_ltr && (got=GetMessageW(&msg,NULL,0,0))>0) DispatchMessageW(&msg);
+    if(!continue_ltr) return 39;
 
     BOOL rtl=TRUE;
     struct samples mirrored;
@@ -126,8 +133,6 @@ int start(void)
     close_x=mirrored.c; close_y=mirrored.y;
     stage=TRUE;
     _cputs("dwm-caption-ready-physical-close");
-    MSG msg;
-    int got;
     while((got=GetMessageW(&msg,NULL,0,0))>0) DispatchMessageW(&msg);
     return got<0?38:(int)msg.wParam;
 }
