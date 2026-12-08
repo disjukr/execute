@@ -38,9 +38,16 @@ static BOOL paint(HWND hwnd,COLORREF colour,int width,int height)
     return brush && dc && ps.rcPaint.right==width && ps.rcPaint.bottom==height &&
         FillRect(dc,&fill,brush) && DeleteObject(brush) && EndPaint(hwnd,&ps);
 }
+static const WCHAR cls[]=L"Real visible child test";
+static DWORD WINAPI wrong_owner(void *raw)
+{
+    const HWND parent=raw;
+    CHECK(parent==root && IsWindow(parent),66);
+    return !CreateWindowExW(0,cls,L"Wrong owner",WS_CHILD|WS_VISIBLE,0,0,10,10,
+                            parent,0,0,0) ? 42 : 67;
+}
 DWORD WINAPI start(void)
 {
-    const WCHAR cls[]=L"Real visible child test";
     const WNDCLASSW wc={.lpfnWndProc=procedure,.lpszClassName=cls};
     CHECK(RegisterClassW(&wc),31);
     root=CreateWindowExW(0,cls,L"Fixture parent",WS_POPUP|WS_VISIBLE,20,30,44,32,0,0,0,0);
@@ -56,6 +63,12 @@ DWORD WINAPI start(void)
     hidden=CreateWindowExW(0,cls,L"Fixture hidden descendant",WS_CHILD|WS_VISIBLE,1,2,10,8,hroot,
                           (HMENU)(UINT_PTR)33,0,0);
     CHECK(b && c && hroot && hidden && seen_create==4 && !errors,41);
+    HANDLE thread=CreateThread(NULL,0,wrong_owner,root,0,NULL);
+    DWORD thread_code=0;
+    CHECK(thread && WaitForSingleObject(thread,INFINITE)==WAIT_OBJECT_0 &&
+          GetExitCodeThread(thread,&thread_code) && CloseHandle(thread) && thread_code==42 &&
+          GetWindow(root,GW_CHILD)==b && !CreateWindowExW(0,cls,L"Forged parent",
+              WS_CHILD|WS_VISIBLE,0,0,10,10,(HWND)(UINT_PTR)LOWORD(root),0,0,0),46);
     CHECK(IsWindowVisible(root) && IsWindowVisible(a) && IsWindowVisible(b) && IsWindowVisible(c) &&
           !IsWindowVisible(hroot) && !IsWindowVisible(hidden),43);
     CHECK(GetWindow(root,GW_CHILD)==b && GetWindow(b,GW_HWNDNEXT)==a &&
@@ -74,7 +87,9 @@ DWORD WINAPI start(void)
     _cputs("clip-z-live");
     CHECK(DestroyWindow(root) && !IsWindow(root) && !IsWindow(a) && !IsWindow(b) && !IsWindow(c) &&
           DestroyWindow(hroot) && !IsWindow(hidden) && seen_nc==6 && !errors && count==12,49);
-    const unsigned expected[]={11,31,32,21,41,42,22,12,51,61,62,52};
+    CHECK(!CreateWindowExW(0,cls,L"Stale parent",WS_CHILD|WS_VISIBLE,
+                          0,0,10,10,root,0,0,0),51);
+    const unsigned expected[]={11,31,21,41,32,42,22,12,51,61,62,52};
     for (unsigned i=0;i<12;++i) CHECK(order[i]==expected[i],50);
     _cputs("all-children-closed");
     return 42;

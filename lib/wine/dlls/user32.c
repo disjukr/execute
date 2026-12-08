@@ -950,28 +950,73 @@ BOOL WINAPI EndPaint(HWND hwnd,const PAINTSTRUCT *ps)
 }
 void WINAPI PostQuitMessage(int code) { GuiRequest(NULL,GUI_POST_QUIT,code,NULL); }
 
+#ifdef EXECUTE_USER32_VISIBLE_CHILD_FIXTURE
+/* Wine has separate WM_DESTROY (parent first) and WM_NCDESTROY (descendants
+ * first) traversals. Stop adding children as soon as any ancestor is marked.
+ * Snapshot real sibling HWND generations before guest callbacks. */
+static BOOL notify_fixture_destroy_tree(HWND hwnd)
+{
+    if (!DisplayWindowDC(hwnd) || !GuiRequest(hwnd,GUI_BEGIN_WINDOW_DESTROY,0,NULL)) return FALSE;
+    const WNDPROC proc=window_procedure(hwnd);
+    if (!proc) return FALSE;
+    proc(hwnd,WM_DESTROY,0,0);
+
+    const HWND first=GetWindow(hwnd,GW_CHILD);
+    if (!first) return TRUE;
+    ULONG count=16;
+    HWND *children;
+    for (;;) {
+        const ULONG capacity=count;
+        children=HeapAlloc(GetProcessHeap(),0,capacity*sizeof(*children));
+        if (!children) return FALSE;
+        const LONG status=BuildGuestHwndSiblings(first,capacity,children,&count);
+        if (!status) break;
+        HeapFree(GetProcessHeap(),0,children);
+        if ((ULONG)status!=0xc0000023 || count<=capacity || count>GUEST_WINDOW_SIBLING_LIMIT)
+            return FALSE;
+    }
+    BOOL result=TRUE;
+    for (ULONG i=0;i+1<count;i++) {
+        const HWND child=children[i];
+        if (IsWindow(child) && !IsWindowInDestroy(child) && !notify_fixture_destroy_tree(child)) {
+            result=FALSE;
+            break;
+        }
+    }
+    HeapFree(GetProcessHeap(),0,children);
+    return result;
+}
+static BOOL retire_fixture_destroy_tree(HWND hwnd)
+{
+    HWND child;
+    while ((child=GetWindow(hwnd,GW_CHILD))) {
+        if (!IsWindowInDestroy(child) || !retire_fixture_destroy_tree(child)) return FALSE;
+    }
+    const WNDPROC proc=window_procedure(hwnd);
+    if (!proc) return FALSE;
+    const HDC dc=DisplayWindowDC(hwnd);
+    const HMENU menu=dc ? DisplayFreeDC(dc) : NULL;
+    proc(hwnd,WM_NCDESTROY,0,0);
+    if (menu) DestroyMenu(menu);
+    return GuiRequest(hwnd,GUI_RELEASE_WINDOW,0,NULL);
+}
+#endif
+
 BOOL WINAPI DestroyWindow(HWND hwnd)
 {
+#ifdef EXECUTE_USER32_VISIBLE_CHILD_FIXTURE
+    return notify_fixture_destroy_tree(hwnd) && retire_fixture_destroy_tree(hwnd);
+#else
     HDC dc=DisplayWindowDC(hwnd);
     WNDPROC proc=window_procedure(hwnd);
     if (!dc || !proc || !GuiRequest(hwnd,GUI_BEGIN_WINDOW_DESTROY,0,NULL)) return FALSE;
     /* Keep the HWND valid and marked throughout both destruction callbacks. */
     HMENU menu=DisplayFreeDC(dc);
     proc(hwnd,WM_DESTROY,0,0);
-#ifdef EXECUTE_USER32_VISIBLE_CHILD_FIXTURE
-    /* The checked backend will not add children to a window in destruction.
-     * Each real child runs its own notifications before parent's NCDESTROY. */
-    HWND child;
-    while ((child=GetWindow(hwnd,GW_CHILD))) {
-        if (!DestroyWindow(child)) return FALSE;
-    }
-    proc=window_procedure(hwnd);
-    if (proc) proc(hwnd,WM_NCDESTROY,0,0);
-#else
     proc(hwnd,WM_NCDESTROY,0,0);
-#endif
     if (menu) DestroyMenu(menu);
     return GuiRequest(hwnd,GUI_RELEASE_WINDOW,0,NULL);
+#endif
 }
 
 LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
