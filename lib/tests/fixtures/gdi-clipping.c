@@ -695,10 +695,58 @@ static void verify_mapping(void)
     require(pixels[1*8+2]==0 && pixels[1*8+3]==0x00442019 &&
             pixels[1*8+5]==0x002b5513 && pixels[2*8+5]==0 &&
             pixels[3*8+3]==0x002b5513 && pixels[3*8+6]==0x002b5513 && !pixels[3*8+7] &&
-            !BitBlt(dc,0,0,1,1,dc,0,0,SRCCOPY) && !PaintRgn(dc,clip),164);
+            !StretchBlt(dc,0,0,1,1,dc,0,0,2,1,SRCCOPY) && !PaintRgn(dc,clip),164);
     require(SelectObject(dc,old_fill)==fill && SelectObject(dc,old_pen)==pen &&
             DeleteObject(fill) && DeleteObject(pen) && DeleteObject(clip) &&
             SelectObject(dc,old_bmp)==bmp && DeleteObject(bmp) && DeleteDC(dc) && DeleteDC(other),165);
+}
+static void verify_mapped_blits(void)
+{
+    HDC src=CreateCompatibleDC(NULL),dst=CreateCompatibleDC(NULL);
+    void *source=NULL,*target=NULL;
+    HBITMAP in=create_copy_bitmap(src,8,8,32,0,&source);
+    HBITMAP out=create_copy_bitmap(dst,8,-8,32,0,&target);
+    HGDIOBJ stock_src=SelectObject(src,in),stock_dst=SelectObject(dst,out);
+    DWORD *a=source,*b=target;
+    HRGN visible=CreateRectRgn(1,3,7,7),hole=CreateRectRgn(3,4,5,5);
+    require(src && dst && in && out && a && b && stock_src && stock_dst && visible && hole,166);
+    for (int y=0;y<8;y++) for (int x=0;x<8;x++) {
+        a[(7-y)*8+x]=copy_pattern(x,y,32);
+        b[y*8+x]=0x00001122;
+    }
+    require(SetMapMode(src,MM_ANISOTROPIC)==MM_TEXT && SetWindowExtEx(src,2,2,NULL) &&
+            SetViewportExtEx(src,-4,2,NULL) && SetViewportOrgEx(src,7,1,NULL) &&
+            SetMapMode(dst,MM_ANISOTROPIC)==MM_TEXT && SetWindowExtEx(dst,2,2,NULL) &&
+            SetViewportExtEx(dst,6,-4,NULL) && SetViewportOrgEx(dst,1,6,NULL) &&
+            IntersectClipRect(src,0,0,0,0)!=ERROR &&
+            CombineRgn(visible,visible,hole,RGN_DIFF)==COMPLEXREGION &&
+            SelectClipRgn(dst,visible)==COMPLEXREGION &&
+            StretchBlt(dst,0,0,2,2,src,1,0,2,2,SRCCOPY),167);
+    /* Unequal x enlargement exercises Wine's center/tie sample, not a
+     * simple floor from the increasing edge. Source app clip is ignored. */
+    const int sx[]={5,5,4,3,3,2};
+    for (int y=0;y<8;y++) for (int x=0;x<8;x++) {
+        DWORD want=0x00001122;
+        if (inside(x,y,1,3,7,7) && !(y==4 && x>=3 && x<5))
+            want=copy_pattern(sx[x-1],y<5 ? 2 : 1,32);
+        require(b[y*8+x]==want,168);
+    }
+    require(!StretchBlt(dst,0,0,1,2,src,1,0,2,2,SRCCOPY) &&
+            !StretchBlt(dst,0,0,2,2,src,3,0,2,2,SRCCOPY) &&
+            !BitBlt(dst,2147483647,0,1,1,src,0,0,SRCCOPY),169);
+
+    /* Equal-size mirrored-device self blit writes into the original
+     * source area in increasing physical order; its source must be staged. */
+    require(SelectClipRgn(dst,NULL)==SIMPLEREGION &&
+            SetViewportExtEx(dst,-2,2,NULL) && SetViewportOrgEx(dst,7,0,NULL),170);
+    for (int x=0;x<8;x++) b[8+x]=copy_pattern(x,1,32);
+    require(BitBlt(dst,0,1,4,1,dst,1,1,SRCINVERT),171);
+    for (int x=0;x<8;x++)
+        require(b[8+x]==(x<4 ? copy_pattern(x,1,32) :
+                        copy_pattern(x,1,32)^copy_pattern(x-1,1,32)),172);
+    require(SelectObject(src,stock_src)==in && SelectObject(dst,stock_dst)==out &&
+            DeleteObject(in) && DeleteObject(out) && DeleteObject(visible) && DeleteObject(hole) &&
+            DeleteDC(src) && DeleteDC(dst),173);
 }
 void start(void)
 {
@@ -782,6 +830,7 @@ void start(void)
     verify_rectangles();
     verify_compatible_bitmaps();
     verify_mapping();
+    verify_mapped_blits();
     require(SelectObject(src,prev)==bitmap && DeleteObject(bitmap) && DeleteDC(src) &&
             SelectObject(dst,original)==brush && DeleteObject(brush) && DeleteObject(copy),18);
     DisplayFreeDC(dst);

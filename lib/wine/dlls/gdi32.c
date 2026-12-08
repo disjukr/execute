@@ -1517,19 +1517,68 @@ done:
     return ok;
 }
 
-/* The compact MM_TEXT raster path through Wine's
+typedef struct {
+    int x,y,w,h;
+    BOOL reverse_x,reverse_y;
+} blit_span;
+
+static BOOL map_blit_span(DC *dc,int x,int y,int w,int h,blit_span *span)
+{
+    if (identity_mapping(dc) && w>0 && h>0) {
+        *span=(blit_span){.x=x,.y=y,.w=w,.h=h};
+        return TRUE;
+    }
+    INT64 x2=(INT64)x+w, y2=(INT64)y+h;
+    if (x2<INT_MIN || x2>INT_MAX || y2<INT_MIN || y2>INT_MAX) return FALSE;
+    POINT start,end;
+    if (!map_point(dc,(POINT){x,y},&start,FALSE) ||
+        !map_point(dc,(POINT){(int)x2,(int)y2},&end,FALSE)) return FALSE;
+    INT64 width=(INT64)end.x-start.x, height=(INT64)end.y-start.y;
+    if (width > INT_MAX || width < -INT_MAX || height > INT_MAX || height < -INT_MAX)
+        return FALSE;
+    /* Wine's get_bounding_rect: include the starting pixel, exclude the
+     * ending one even when the logical axis points backwards. */
+    *span=(blit_span){
+        .x=width<0 ? end.x+1 : start.x, .y=height<0 ? end.y+1 : start.y,
+        .w=width<0 ? -width : width, .h=height<0 ? -height : height,
+        .reverse_x=width<0, .reverse_y=height<0,
+    };
+    return TRUE;
+}
+static INT64 blit_sample(int pixel,int origin,int length,BOOL reverse,
+                         int src_origin,int src_length,BOOL src_reverse,BOOL mapped)
+{
+    INT64 step=(INT64)pixel-origin;
+    if (reverse) step=length-1-step;
+    /* Derived from Wine stretch_row's 3*src-2*dst initial error and
+     * err>0 decision. On mapped enlargements, ties stay with the sample
+     * nearer the starting edge, including when one of the axes is reversed. */
+    INT64 index=mapped ? ((2*step+1)*src_length-1)/(2*(INT64)length) : step*src_length/length;
+    return src_origin+(src_reverse ? src_length-1-index : index);
+}
+
+/* Compact screen/DIB raster path through Wine's
  * NtGdiStretchBlt and DIB driver. The source DC's app clip is not a paint
  * mask. Use a stable copy of the sampled source area for aliased transfers,
  * including stretched copies and clips split into disjoint rectangles. */
 static BOOL copy_dib(DC *dst,DC *src,const paint_target *target,const paint_target *source,
-                     int x,int y,int w,int h,int sx,int sy,int sw,int sh,unsigned opcode,
+                     const blit_span *d,const blit_span *s,BOOL mapped,unsigned opcode,
                      const raster_brush *brush)
 {
+    int x=d->x,y=d->y,w=d->w,h=d->h,sx=s->x,sy=s->y,sw=s->w,sh=s->h;
     BOOL source_copy=opcode==0xcc;
+    BOOL forwards=!d->reverse_x && !d->reverse_y && !s->reverse_x && !s->reverse_y;
+    BOOL trivial_samples=!mapped || (w==sw && h==sh);
     copy_rop low=copy_rop_masks(opcode&15), high=copy_rop_masks(opcode>>4);
     RECT dst_area=copy_visible_rect(&dst->device_rect,x,y,w,h);
     RECT src_area=copy_visible_rect(&src->device_rect,sx,sy,sw,sh);
     if (clip_rect_empty(&dst_area) || clip_rect_empty(&src_area)) return TRUE;
+    /* Legacy MM_TEXT sampling is unchanged. Mapped downsampling would
+     * need Wine's scan aggregation and partly off-surface sources need
+     * additional driver clipping. Don't produce misleading pixels. */
+    if (mapped && (w<sw || h<sh || src_area.left!=sx || src_area.top!=sy ||
+                   src_area.right!=(INT64)sx+sw || src_area.bottom!=(INT64)sy+sh))
+        return FALSE;
     HRGN clip_handle=dst->hClipRgn;
     WINEREGION *clip=clip_handle ? GDI_GetObjPtr(clip_handle,NTGDI_OBJ_REGION) : NULL;
     if (clip_handle && !clip) return FALSE;
@@ -1565,7 +1614,8 @@ static BOOL copy_dib(DC *dst,DC *src,const paint_target *target,const paint_targ
             lut[i]=copy_rgb_to_target(RGB(q->rgbRed,q->rgbGreen,q->rgbBlue),dst_format,&target->dib);
         }
     /* Keep the specialized indexed window fast path for fully visible draws. */
-    if (source_copy && src_format==COPY_INDEX8 && dst_format==COPY_WINDOW_RGBA && !clip &&
+    if (source_copy && forwards && trivial_samples && src_format==COPY_INDEX8 &&
+        dst_format==COPY_WINDOW_RGBA && !clip &&
         dst_area.left==x && dst_area.top==y && dst_area.right==(INT64)x+w && dst_area.bottom==(INT64)y+h &&
         src_area.left==sx && src_area.top==sy && src_area.right==(INT64)sx+sw && src_area.bottom==(INT64)sy+sh) {
         struct indexed_copy copy={copy_scanline(&target->dib,y)+4*x,
@@ -1576,12 +1626,12 @@ static BOOL copy_dib(DC *dst,DC *src,const paint_target *target,const paint_targ
         RECT piece;
         while (next_clip_rect(clip,&index,&dst_area,&piece))
             for (int j=piece.top;j<piece.bottom;j++) {
-                INT64 row=sy+((INT64)j-y)*sh/h;
+                INT64 row=blit_sample(j,y,h,d->reverse_y,sy,sh,s->reverse_y,mapped);
                 if (row<src_area.top || row>=src_area.bottom) continue;
                 BYTE *in=copy_scanline(&samples,(int)row-origin_y);
                 BYTE *out=copy_scanline(&target->dib,j);
 
-                if (source_copy && raw && w==sw) {
+                if (source_copy && raw && forwards && w==sw) {
                     INT64 l=max(piece.left,(INT64)x+src_area.left-sx);
                     INT64 r=min(piece.right,(INT64)x+src_area.right-sx);
                     if (l<r) __movsb(out+(int)l*dst_bytes,
@@ -1594,7 +1644,7 @@ static BOOL copy_dib(DC *dst,DC *src,const paint_target *target,const paint_targ
                     tile_row=(const BYTE *)brush->dib.bits.ptr+(INT_PTR)ty*brush->dib.stride;
                 }
                 for (int i=piece.left;i<piece.right;i++) {
-                    INT64 col=sx+((INT64)i-x)*sw/w;
+                    INT64 col=blit_sample(i,x,w,d->reverse_x,sx,sw,s->reverse_x,mapped);
                     if (col<src_area.left || col>=src_area.right) continue;
                     int sample=(int)col-origin_x;
                     DWORD pixel=src_bytes==1 ? in[sample] : ((DWORD *)in)[sample];
@@ -1639,25 +1689,30 @@ BOOL WINAPI StretchBlt(HDC dst,int x,int y,int w,int h,HDC src,int sx,int sy,int
     unsigned opcode=(rop>>16)&255, lo=opcode&15, hi=opcode>>4;
     BOOL use_brush=lo!=hi;
     if ((rop&0xff000000u) || ((lo&3)==(lo>>2) && (hi&3)==(hi>>2)) ||
-        w<=0 || h<=0 || sw<=0 || sh<=0) return FALSE;
+        !w || !h || !sw || !sh) return FALSE;
     DC *dst_dc=get_dc_ptr(dst);
     if (!dst_dc) return FALSE;
     DC *src_dc=get_dc_ptr(src);
     BOOL ok=FALSE;
     paint_target target,source;
-    if (src_dc && identity_mapping(src_dc) && identity_mapping(dst_dc) &&
-        get_paint_target(dst_dc,&target)) {
-        if (get_paint_target(src_dc,&source)) {
-            raster_brush brush;
-            if (!use_brush || prepare_brush(&target,dst_dc->hBrush,dst_dc->attr->brush_org,&brush)) {
-                /* No color realization for a hollow source in compact ROP3. */
-                if (!use_brush || !brush.hollow)
-                    ok=copy_dib(dst_dc,src_dc,&target,&source,x,y,w,h,sx,sy,sw,sh,opcode,use_brush ? &brush : NULL);
-                if (use_brush && brush.handle) GDI_ReleaseObj(brush.handle);
+    blit_span d,s;
+    BOOL mapped=!identity_mapping(dst_dc) || (src_dc && !identity_mapping(src_dc)) ||
+        w<0 || h<0 || sw<0 || sh<0;
+    if (src_dc && map_blit_span(dst_dc,x,y,w,h,&d) && map_blit_span(src_dc,sx,sy,sw,sh,&s)) {
+        if (!d.w || !d.h || !s.w || !s.h) ok=TRUE;
+        else if (get_paint_target(dst_dc,&target)) {
+            if (get_paint_target(src_dc,&source)) {
+                raster_brush brush;
+                if (!use_brush || prepare_brush(&target,dst_dc->hBrush,dst_dc->attr->brush_org,&brush)) {
+                    /* No color realization for a hollow source in compact ROP3. */
+                    if (!use_brush || !brush.hollow)
+                        ok=copy_dib(dst_dc,src_dc,&target,&source,&d,&s,mapped,opcode,use_brush ? &brush : NULL);
+                    if (use_brush && brush.handle) GDI_ReleaseObj(brush.handle);
+                }
+                release_paint_target(&source);
             }
-            release_paint_target(&source);
+            release_paint_target(&target);
         }
-        release_paint_target(&target);
     }
     if (src_dc) release_dc_ptr(src_dc);
     release_dc_ptr(dst_dc);

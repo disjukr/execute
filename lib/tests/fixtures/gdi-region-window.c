@@ -156,6 +156,27 @@ static void draw_mapped(HDC dst)
         SelectClipRgn(dst,NULL)!=SIMPLEREGION ||
         SelectObject(dst,old)!=brush || !DeleteObject(brush)) ExitProcess(20);
 }
+static void draw_mapped_bitmap(HDC dst)
+{
+    BITMAPINFO info={.bmiHeader={
+        .biSize=sizeof(BITMAPINFOHEADER),.biWidth=8,.biHeight=-3,
+        .biPlanes=1,.biBitCount=32,.biCompression=BI_RGB,
+    }};
+    HDC source=CreateCompatibleDC(dst);
+    void *bits=NULL;
+    HBITMAP bitmap=CreateDIBSection(source,&info,DIB_RGB_COLORS,&bits,NULL,0);
+    HGDIOBJ stock=SelectObject(source,bitmap);
+    if (!source || !bitmap || !bits || !stock ||
+        !SetPixelV(source,5,1,RGB(225,82,45)) || !SetPixelV(source,4,1,RGB(19,157,123)) ||
+        !SetPixelV(source,3,1,RGB(80,92,218)) ||
+        SetMapMode(source,MM_ANISOTROPIC)!=MM_TEXT || !SetWindowExtEx(source,2,2,NULL) ||
+        !SetViewportExtEx(source,-2,2,NULL) || !SetViewportOrgEx(source,5,1,NULL) ||
+        SetMapMode(dst,MM_ANISOTROPIC)!=MM_TEXT || !SetWindowExtEx(dst,2,2,NULL) ||
+        !SetViewportExtEx(dst,4,-4,NULL) || !SetViewportOrgEx(dst,60,46,NULL) ||
+        !StretchBlt(dst,0,0,3,1,source,0,0,3,1,SRCCOPY) ||
+        SetMapMode(dst,MM_TEXT)!=MM_ANISOTROPIC || !SetViewportOrgEx(dst,0,0,NULL) ||
+        SelectObject(source,stock)!=bitmap || !DeleteObject(bitmap) || !DeleteDC(source)) ExitProcess(21);
+}
 static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (message == WM_CLOSE) ExitProcess(42);
@@ -170,6 +191,7 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     draw_rectangle(dc);
     draw_compatible_bitmap(dc,FALSE);
     draw_mapped(dc);
+    draw_mapped_bitmap(dc);
 
     /* Draw the same pattern into a bottom-up selected DIB before presenting it. */
     BITMAPINFO info={.bmiHeader={
@@ -190,6 +212,7 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     draw_rectangle(memory);
     draw_compatible_bitmap(memory,TRUE);
     draw_mapped(memory);
+    draw_mapped_bitmap(memory);
     if (!BitBlt(dc,80,0,80,64,memory,0,0,SRCCOPY)) ExitProcess(8);
     draw_masked_icon(dc,memory,bits,30);
     draw_masked_icon(dc,memory,bits,110);
