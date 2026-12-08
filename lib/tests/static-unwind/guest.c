@@ -12,6 +12,50 @@ CONTEXT context;
 static struct execute_static_unwind_result_v1 result;
 static const uint64_t untouched=UINT64_C(0x1357902468abcdef);
 static WCHAR mode;
+static volatile unsigned callback_seen;
+static struct execute_static_search_result_v1 search_result;
+unsigned start(void);
+void *memcpy(void *,const void *,SIZE_T);
+
+static void write_fields(const char prefix[15],const uint64_t *fields,unsigned count)
+{
+    char line[14+17*10+2];
+    memcpy(line,prefix,14);
+    SIZE_T pos=14;
+    for (unsigned i=0;i<count;++i) {
+        for (unsigned j=0;j<16;++j)
+            line[pos++]="0123456789abcdef"[(fields[i]>>(60-j*4))&15];
+        line[pos++]=' ';
+    }
+    line[pos]=0;
+    _cputs(line);
+}
+
+__declspec(noinline) static void emit_search(void)
+{
+    search_result.action=0x24689123;
+    search_result.frames=0x12345678;
+    search_result.frame.image=untouched;
+    const uint64_t fields[]={(ULONG_PTR)&context,(ULONG_PTR)&search_result,
+        context.Rip,context.Rsp,(ULONG_PTR)start,(ULONG_PTR)frame_handler};
+    write_fields("STATIC-SEARCH ",fields,6);
+}
+
+__declspec(noinline) static void authored_root_caller(void)
+{
+    RtlCaptureContext(&context);
+    if (mode==L'Q') context.Rip=(ULONG_PTR)metadata_absent;
+    emit_search();
+    ++callback_seen;
+}
+
+static void CALLBACK authored_fls_callback(void *token)
+{
+    if ((ULONG_PTR)token!=0x1122) ExitProcess(184);
+    RtlCaptureContext(&context);
+    emit_search();
+    ++callback_seen;
+}
 
 void *memset(void *out,int c,SIZE_T n)
 {
@@ -30,6 +74,7 @@ void fixture_emit(void)
     const ULONG_PTR original=context.Rsp;
     if (context.Rip!=(ULONG_PTR)frame_body || context.R12!=0x8877665544332211ULL)
         ExitProcess(180);
+    if (mode==L'T') { emit_search(); return; }
     ULONG_PTR expected_frame=original;
     ULONG_PTR expected_handler=(ULONG_PTR)frame_handler, output=(ULONG_PTR)&result;
     if (mode==L'P') {
@@ -59,21 +104,20 @@ void fixture_emit(void)
     result.image=untouched;
     uint64_t fields[]={(ULONG_PTR)&context,output,(ULONG_PTR)&result,context.Rip,context.Rsp,
         (ULONG_PTR)outer_return,original+48,expected_frame,expected_handler,(ULONG_PTR)frame_start};
-    char line[14+17*10+2]="STATIC-UNWIND ";
-    SIZE_T pos=14;
-    for (unsigned i=0;i<sizeof(fields)/sizeof(*fields);++i) {
-        for (unsigned j=0;j<16;++j)
-            line[pos++]="0123456789abcdef"[(fields[i]>>(60-j*4))&15];
-        line[pos++]=' ';
-    }
-    line[pos]=0;
-    _cputs(line);
+    write_fields("STATIC-UNWIND ",fields,10);
     if (mode==L'W' && NtProtectVirtualMemory((HANDLE)-1,&protect_at,&bytes,previous,&previous))
         ExitProcess(183);
 }
-void start(void)
+unsigned start(void)
 {
     mode=GetCommandLineW()[0];
-    fixture_outer();
-    ExitProcess(42); /* Live guest registers were never replaced by the inspection. */
+    if (mode==L'R' || mode==L'Q') {
+        authored_root_caller();
+        if (callback_seen!=1) return 185;
+    } else if (mode==L'J') {
+        DWORD slot=FlsAlloc(authored_fls_callback);
+        if (slot==FLS_OUT_OF_INDEXES || !FlsSetValue(slot,(void *)0x1122) ||
+            !FlsFree(slot) || callback_seen!=1) return 186;
+    } else fixture_outer();
+    return 42;
 }

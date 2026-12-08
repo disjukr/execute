@@ -35,3 +35,25 @@ to RUNTIME if the package staging directory does not already have it:
 
 Omit CHROME for just Node/Wasm. This is a private prerequisite, not
 SetUnhandledExceptionFilter, general SEH, or Notepad readiness.
+
+## Proving first-chance search exhaustion
+
+The private search preserves the input CONTEXT and reports either one real
+Windows language-handler candidate or reaching a proven process entry root.
+The core records the initially entered main EXE PC; only an unwind through
+the registered runtime function that contains that PC, consuming the exact
+original Win64 outer return slot and landing at its synthetic return gate,
+can describe exhaustion. The same gate also serves nested guest callbacks,
+so its address by itself is not a proof. The root exception report is scoped
+to the initial main thread, not DLL process attach or child worker wrappers.
+The search never invokes a handler; results and every descriptor must be
+checked again when a future consumer invokes a callback.
+
+The same test command exercises the compiler-generated C entry and caller
+with actual metadata (R), a real language-handler candidate that doesn't run
+(T), missing registered metadata (Q), and a real FLS cleanup callback on the
+same originating thread whose synthetic return gate cannot establish root
+exhaustion (J). All guest programs complete normally, and the safe inspection
+does not raise, terminate, resume, install a crash filter, or modify the live
+register file. The candidate budget is 32 frames; an incomplete or unsupported
+search never means no handler.
