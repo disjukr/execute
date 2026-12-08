@@ -183,6 +183,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     if (op==GUI_READ_WINDOW_STYLE || op==GUI_PREPARE_WINDOW_EXSTYLE || op==GUI_WRITE_WINDOW_EXSTYLE) {
         /* Result word 0 holds the Win32 error; zero is also a valid style. */
         result[0]=1400; /* ERROR_INVALID_WINDOW_HANDLE */
+        result[1]=result[2]=result[3]=0;
         if (!current || !w || !w->thread || w->desktop!=display_desktop) return 1;
         if (op==GUI_READ_WINDOW_STYLE) {
             result[0]=0;
