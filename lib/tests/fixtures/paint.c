@@ -5,9 +5,15 @@ struct paint_view {
     BOOL pressed;
     POINT mark;
     BOOL focused,key_down;
+#ifndef _WIN64
+    WPARAM placement_key;
+#endif
 };
 static struct paint_view views[]={{NULL,FALSE,{120,80}},{NULL,FALSE,{90,60}}};
 static HBRUSH background, accent, focus_color;
+#ifndef _WIN64
+static HBRUSH placement_key_color;
+#endif
 static unsigned open_windows;
 
 static LRESULT CALLBACK window_proc(HWND hwnd,UINT message,WPARAM w,LPARAM l)
@@ -26,14 +32,30 @@ static LRESULT CALLBACK window_proc(HWND hwnd,UINT message,WPARAM w,LPARAM l)
     case WM_KILLFOCUS:
         view->focused=message==WM_SETFOCUS;
         view->key_down=FALSE;
+#ifndef _WIN64
+        view->placement_key=0;
+#endif
         InvalidateRect(hwnd,NULL,FALSE);
         return 0;
     case WM_KEYDOWN:
     case WM_KEYUP:
         if (GetFocus()!=hwnd) ExitProcess(3);
 #ifndef _WIN64
-        if (message==WM_KEYDOWN && (w==VK_F2 || w==VK_F3)) {
-            ShowWindow(views[1].hwnd,w==VK_F2 ? SW_SHOW : SW_HIDE);
+        if (w==VK_F2 || w==VK_F3) {
+            if (view!=&views[w==VK_F3]) ExitProcess(3);
+            if (message==WM_KEYDOWN) {
+                view->placement_key=w;
+                view->key_down=TRUE;
+                InvalidateRect(hwnd,NULL,FALSE);
+            } else {
+                if (view->placement_key!=w) ExitProcess(3);
+                view->placement_key=0;
+                view->key_down=FALSE;
+                InvalidateRect(hwnd,NULL,FALSE);
+                /* Visibility can transfer focus. Complete both physical key
+                 * transitions while the originating guest still owns focus. */
+                ShowWindow(views[1].hwnd,w==VK_F2 ? SW_SHOW : SW_HIDE);
+            }
             return 0;
         }
 #endif
@@ -55,7 +77,11 @@ static LRESULT CALLBACK window_proc(HWND hwnd,UINT message,WPARAM w,LPARAM l)
         FillRect(dc,&tile,view->pressed ? background : accent);
         if (view->focused) {
             RECT strip={0,0,ps.rcPaint.right,4};
-            FillRect(dc,&strip,view->key_down ? background : focus_color);
+            HBRUSH strip_color=view->key_down ? background : focus_color;
+#ifndef _WIN64
+            if (view->placement_key) strip_color=placement_key_color;
+#endif
+            FillRect(dc,&strip,strip_color);
         }
         EndPaint(hwnd,&ps);
         return 0;
@@ -73,6 +99,9 @@ void start(void)
     background=CreateSolidBrush(RGB(28,49,76));
     accent=CreateSolidBrush(RGB(244,163,74));
     focus_color=CreateSolidBrush(RGB(90,210,145));
+#ifndef _WIN64
+    placement_key_color=CreateSolidBrush(RGB(70,136,211));
+#endif
     WNDCLASSW cls={.lpfnWndProc=window_proc,.lpszClassName=L"ExecutePaint"};
     if (!RegisterClassW(&cls)) ExitProcess(1);
     for (unsigned i=0;i<2;++i) {
