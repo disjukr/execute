@@ -56,6 +56,108 @@ static BOOL paint_state(HWND hwnd,IExtractIconW *icon,UINT flags,PCWSTR expected
 }
 #endif
 
+#ifdef TEST_ASYNC_VISUAL
+typedef void (WINAPI *icon_done)(IUnknown *,void *,INT,INT);
+HRESULT WINAPI ExecuteTestQueueIconCompletion(HWND,INT,INT,icon_done,IUnknown *,void *,UINT_PTR *);
+HRESULT WINAPI ExecuteTestPumpIconCompletion(UINT_PTR,BOOL,DWORD *);
+struct callback_receipt {
+    volatile LONG released, called;
+    DWORD tid;
+    INT normal,open;
+    void *tag;
+};
+struct callback_context {
+    IUnknown iface;
+    volatile LONG refs;
+    struct callback_receipt *receipt;
+};
+static ULONG WINAPI context_ref(IUnknown *ctx)
+{ return InterlockedIncrement(&((struct callback_context *)ctx)->refs); }
+static ULONG WINAPI context_free(IUnknown *ctx)
+{
+    struct callback_context *owned=(struct callback_context *)ctx;
+    LONG refs=InterlockedDecrement(&owned->refs);
+    if (!refs) {
+        struct callback_receipt *receipt=owned->receipt;
+        HeapFree(GetProcessHeap(),0,owned);
+        InterlockedIncrement(&receipt->released);
+    }
+    return refs;
+}
+static HRESULT WINAPI context_qi(IUnknown *ctx,REFIID iid,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!iid) return E_INVALIDARG;
+    for (UINT i=0;i<sizeof(IID);i++)
+        if (((const BYTE *)iid)[i]!=((const BYTE *)&iid_unknown)[i]) return E_NOINTERFACE;
+    *out=ctx;
+    context_ref(ctx);
+    return S_OK;
+}
+static IUnknownVtbl context_vtable={context_qi,context_ref,context_free};
+static struct callback_context *new_context(struct callback_receipt *receipt)
+{
+    struct callback_context *value=HeapAlloc(GetProcessHeap(),0,sizeof(*value));
+    if (!value) return NULL;
+    value->iface.lpVtbl=&context_vtable;
+    value->refs=1;
+    value->receipt=receipt;
+    return value;
+}
+static void WINAPI on_icon_pair(IUnknown *ctx,void *tag,INT normal,INT open)
+{
+    struct callback_context *owned=(struct callback_context *)ctx;
+    struct callback_receipt *receipt=owned->receipt;
+    if (owned->refs!=1 || receipt->released) return;
+    receipt->tid=GetCurrentThreadId();
+    receipt->tag=tag;
+    receipt->normal=normal;
+    receipt->open=open;
+    InterlockedIncrement(&receipt->called);
+}
+static BOOL exercise_async(HWND hwnd,LPCWSTR window_class)
+{
+    struct callback_receipt delivered={0},canceled={0},destroyed={0};
+    struct callback_context *live=new_context(&delivered);
+    struct callback_context *cancel=new_context(&canceled);
+    struct callback_context *dead_context=new_context(&destroyed);
+    if (!live || !cancel || !dead_context) return FALSE;
+    const UINT_PTR key=0x8877665544332211ull;
+    UINT_PTR a=99,b=99,c=99,denied=99;
+    DWORD outcome=99;
+    if (ExecuteTestQueueIconCompletion(hwnd,0,2,on_icon_pair,&live->iface,NULL,&denied)!=E_INVALIDARG ||
+        denied || ExecuteTestQueueIconCompletion(hwnd,3,222,on_icon_pair,&live->iface,NULL,&denied)!=E_INVALIDARG ||
+        denied || live->refs!=1) return FALSE;
+    if (ExecuteTestQueueIconCompletion(hwnd,3,2,on_icon_pair,&live->iface,(void *)key,&a)!=E_PENDING ||
+        !a || delivered.called || live->refs!=2 || ExecuteTestRetireShellImageLists() ||
+        context_free(&live->iface)!=1 ||
+        ExecuteTestPumpIconCompletion(a,FALSE,&outcome)!=S_OK || outcome!=42 ||
+        delivered.called!=1 || delivered.released!=1 || delivered.tid==GetCurrentThreadId() ||
+        delivered.normal!=3 || delivered.open!=2 || delivered.tag!=(void *)key ||
+        ExecuteTestPumpIconCompletion(a,FALSE,&outcome)!=HRESULT_FROM_WIN32(ERROR_NOT_FOUND))
+        return FALSE;
+    if (!paint(hwnd,delivered.open,TRUE,"async-open") ||
+        !paint(hwnd,delivered.normal,TRUE,"async-closed")) return FALSE;
+    if (ExecuteTestQueueIconCompletion(hwnd,3,2,on_icon_pair,&cancel->iface,NULL,&b)!=E_PENDING ||
+        !b || a==b || context_free(&cancel->iface)!=1 ||
+        ExecuteTestPumpIconCompletion(b,TRUE,&outcome)!=S_OK || outcome!=43 ||
+        canceled.called || canceled.released!=1)
+        return FALSE;
+    HWND dead=CreateWindowExW(0,window_class,L"Disposable async owner",WS_POPUP,
+        30,30,30,30,NULL,NULL,NULL,NULL);
+    if (!dead || ExecuteTestQueueIconCompletion(dead,3,2,on_icon_pair,&dead_context->iface,NULL,&c)!=E_PENDING ||
+        !c || c==b || context_free(&dead_context->iface)!=1 || !DestroyWindow(dead) ||
+        ExecuteTestPumpIconCompletion(c,FALSE,&outcome)!=S_OK || outcome!=43 ||
+        destroyed.called || destroyed.released!=1)
+        return FALSE;
+    struct callback_context *late=new_context(&destroyed);
+    return late &&
+        ExecuteTestQueueIconCompletion(dead,3,2,on_icon_pair,&late->iface,NULL,&denied)==E_ACCESSDENIED &&
+        !denied && late->refs==1 && context_free(&late->iface)==0 && destroyed.released==2;
+}
+#endif
+
 int start(void)
 {
     INT index=99;
@@ -110,6 +212,9 @@ int start(void)
     if (!paint_state(hwnd,again,GIL_FORSHELL|GIL_OPENICON,opened,2,"state-open") ||
         !paint_state(hwnd,again,GIL_FORSHELL,good,3,"state-closed") ||
         icon_methods(again)->Release(again)!=0) return 27;
+#ifdef TEST_ASYNC_VISUAL
+    if (!exercise_async(hwnd,wc.lpszClassName)) return 28;
+#endif
     const INT count=4;
 #else
     if (ExecuteTestAppendPeImageListIcon(good,0,&index)!=S_OK || index!=2) return 18;

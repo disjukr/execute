@@ -29,6 +29,9 @@ static UINT_PTR owner;
 static DWORD builder_tid;
 static struct provider backend;
 static HIMAGELIST small_list,large_list;
+#ifdef EXECUTE_SHELL_PE_ICON_ASYNC
+static volatile LONG icon_completion_leases;
+#endif
 
 static BOOL mapped_provider(struct provider *out)
 {
@@ -126,6 +129,9 @@ BOOL WINAPI Shell_GetImageLists(HIMAGELIST *large,HIMAGELIST *small)
  * Do not expose an ordinary API that can outdate borrowed handles. */
 BOOL WINAPI ExecuteTestRetireShellImageLists(void)
 {
+#ifdef EXECUTE_SHELL_PE_ICON_ASYNC
+    if (InterlockedCompareExchange(&icon_completion_leases,0,0)) return FALSE;
+#endif
     if (InterlockedCompareExchange(&state,RETIRING,LIVE)!=LIVE) return FALSE;
     if (GetCurrentThreadId()!=builder_tid || !backend.retire(owner)) {
         InterlockedExchange(&state,LIVE);
@@ -206,4 +212,8 @@ HRESULT WINAPI ExecuteTestAppendPeImageListIcon(PCWSTR path,INT selector,INT *in
     HeapFree(heap,0,decoded);
     return status;
 }
+#endif
+
+#ifdef EXECUTE_SHELL_PE_ICON_ASYNC
+#include "../shell-pe-icon/async-completion.h"
 #endif

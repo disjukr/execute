@@ -208,3 +208,34 @@ guards. A malformed second source exposes no composite object and leaves
 both original lists unchanged. The fixture keeps #77/#787 absent; it does
 not claim native fallback index, cache policy beyond this opt-in path,
 stock Recent open-state art, or installed Notepad startup.
+
+## Opt-in deferred callback lifetime fixture
+
+The additional `--pe-icon-async` diagnostic takes two distinct indices
+already committed in the Shell-owned real image-list pair, not arbitrary
+icons, a file to resolve, or a promise/cache hit. It admits work only from
+the list's initializing guest thread and a live same-thread guest HWND.
+The bounded queue takes a COM reference and reserves the existing list
+lease before creating a suspended guest thread. If the task cannot be
+accepted it does not return `E_PENDING`. The explicit fixture scheduler
+pulse starts the suspended worker on a separate real guest thread and
+joins it; no raw caller output pointers are retained. Callback receives
+the trusted context, a second opaque machine word, normal index and open
+index respectively. Cancellation before the pulse, or a destroyed HWND
+before delivery, suppresses callback and releases the context. Completed
+tickets are no longer valid; list retirement is forbidden while a lease
+is still pending. This tests controlled cancellation before the worker
+runs, not arbitrary concurrent window destruction or native task priority.
+
+```sh
+node lib/wine/shell-associations/build.js /tmp/icon-async \
+  --image-lists --pe-icon-append --pe-icon-states --pe-icon-async
+CHROME=/path/to/chromium node lib/wine/shell-pe-icon/check-live-pair.mjs \
+  RUNTIME /tmp/icon-async/shell32.dll COMCTL_APPEND_PE ALPHA_GDI_PE --async-visual
+```
+
+The real AMD64 consumer keeps no owning reference after queueing, verifies
+its heap-owned context is released exactly once, and paints the delivered
+indexes at both sizes on the original window thread. The post-cancel and
+post-destruction results must produce no callback. This fixture neither
+implements `IShellTaskScheduler` nor enables native Shell #77/#787.
