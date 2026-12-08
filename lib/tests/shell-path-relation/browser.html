@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Guest Shell path relation</title>
+<output id="status">Running</output>
+<script type="module">
+import {runProcessGroup} from "/process-group.js";
+import {fixtureRegistry,folder,statModes} from "/fixture/provider.mjs";
+const status=document.querySelector("#status");
+const bytes=async path=>new Uint8Array(await (await fetch(path)).arrayBuffer());
+const baseURL=new URL("/assets/",location.href);
+const path="C:\\Fixtures\\shell-path-850.exe";
+try {
+  const [module,binary,shell,kernelbase,ordinary]=await Promise.all([
+    WebAssembly.compileStreaming(fetch(new URL("process.wasm",baseURL))),
+    bytes("/fixture/probe.exe"),bytes("/assets/shell32.dll"),
+    bytes("/assets/kernelbase.dll"),bytes("/prior/shell32.dll"),
+  ]);
+  const stats=[], reads=[], writes=[], issues=[], registry=fixtureRegistry();
+  const run=(selected,mode,options={})=>runProcessGroup(module,{
+    [path]:binary,"shell32.dll":selected,"kernelbase.dll":kernelbase,
+  },path,()=>{},{
+    baseURL,commandLine:path+" "+mode,
+    readFile(s){reads.push(s);},
+    guestFiles:{async request(_pid,req){writes.push(req.op);return {status:5};},release(){}},
+    ...options,
+  });
+  let ordinaryError=null;
+  try{await run(ordinary,0);}catch(error){ordinaryError=String(error);}
+  const unconfigured=await run(shell,0);
+  const configured=await run(shell,1,{
+    guestRegistry:{async request(pid,req){return registry.request(pid,req);},release(){}},
+    statFile(name) {
+      const kind=statModes[stats.length];
+      if(name!==folder || !kind){issues.push(name);return;}
+      stats.push([name,kind]);
+      if(kind==="denied") throw Error("Authored stat denial");
+      return kind==="present"?{kind:"directory"}:undefined;
+    },
+  });
+  status.textContent=JSON.stringify({ordinaryError,unconfigured,configured,stats,reads,writes,issues,
+    registry:registry.events,violations:registry.violations,handles:registry.handles.size});
+} catch (error) {status.textContent=JSON.stringify({error:String(error)});}
+</script>
