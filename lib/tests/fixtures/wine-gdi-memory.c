@@ -2,6 +2,7 @@
 #include <intrin.h>
 #include <winternl.h>
 #include <limits.h>
+#include <stdint.h>
 
 __declspec(dllimport) LONG WINAPI NtCreateSection(HANDLE *,ACCESS_MASK,OBJECT_ATTRIBUTES *,
                                                   LARGE_INTEGER *,ULONG,ULONG,HANDLE);
@@ -10,6 +11,7 @@ __declspec(dllimport) LONG WINAPI NtMapViewOfSection(HANDLE,HANDLE,void **,ULONG
 __declspec(dllimport) LONG WINAPI NtUnmapViewOfSection(HANDLE,void *);
 
 __declspec(dllimport) LONG WINAPI NtProtectVirtualMemory(HANDLE,void **,SIZE_T *,ULONG,ULONG *);
+__declspec(dllimport) INT WINAPI NtGdiExtGetObjectW(HGDIOBJ,INT,void *);
 __declspec(dllimport) BOOL WINAPI NtGdiDeleteObjectApp(HGDIOBJ);
 __declspec(dllimport) HGDIOBJ WINAPI NtGdiSelectBitmap(HDC,HGDIOBJ);
 __declspec(dllimport) HBITMAP WINAPI NtGdiCreateDIBSection(HDC,HANDLE,DWORD,const BITMAPINFO *,
@@ -31,11 +33,14 @@ static DWORD WINAPI denied_thread(void *arg)
     CHECK(GetObjectType(owner_dc)==OBJ_MEMDC,60); /* Same guest PEB/table, but distinct TID. */
     for (int i=0;i<100000 && start_probe!=2;++i) {
         DWORD result=0x11223344;
+        BITMAP metadata={.bmWidth=778};
         void *bits=(void *)(ULONG_PTR)0x1234;
         CHECK(!NtGdiCreateCompatibleDC(NULL) && !NtGdiDeleteObjectApp(owner_dc) &&
               !NtGdiSelectBitmap(owner_dc,NULL) &&
               !NtGdiCreateDIBSection(owner_dc,NULL,0,NULL,DIB_RGB_COLORS,0,0,0,&bits) &&
               bits==(void *)(ULONG_PTR)0x1234 &&
+              !NtGdiExtGetObjectW(GetStockObject(20),sizeof(metadata),&metadata) &&
+              metadata.bmWidth==778 &&
               !NtGdiGetDCDword(owner_dc,0x45584401u,&result) && result==0x11223344,61);
         if (!i) _InterlockedExchange(&start_probe,1);
     }
@@ -97,6 +102,11 @@ static int test_dpi(HDC dc,HGDIOBJ stock,const unsigned char *entries,int scale)
         HBITMAP scaled=CreateDPIScaledDIBSection(dc,&info,DIB_RGB_COLORS,&bits,NULL,0,i);
         CHECK(scaled && bits && GetObjectType(scaled)==OBJ_BITMAP,45);
         const LONG edge=32*scale, last=edge*edge-1;
+        DIBSECTION physical;
+        CHECK(GetObjectW(scaled,sizeof(physical),&physical)==sizeof(physical) &&
+              physical.dsBm.bmBits==bits && physical.dsBm.bmWidth==edge &&
+              physical.dsBm.bmHeight==edge && physical.dsBmih.biHeight==edge &&
+              physical.dsBmih.biSizeImage==4*edge*edge,106);
         DWORD *pixels=bits;
         CHECK(!pixels[0] && !pixels[last],46);
         pixels[0]=0x11223344;
@@ -119,6 +129,59 @@ static int test_dpi(HDC dc,HGDIOBJ stock,const unsigned char *entries,int scale)
               !invalid && __readgsdword(0x68)==ERROR_ARITHMETIC_OVERFLOW,51);
     }
     CHECK(DeleteDC(dc) && !GetDCDpiScaleValue(dc),52);
+    return 42;
+}
+
+_Static_assert(sizeof(BITMAP)==32 && sizeof(DIBSECTION)==104 &&
+    __builtin_offsetof(DIBSECTION,dshSection)==88 && __builtin_offsetof(DIBSECTION,dsOffset)==96,
+    "Test uses the actual AMD64 headers");
+
+static int test_bitmap_metadata(HDC dc,HGDIOBJ stock)
+{
+    BITMAPINFO info={.bmiHeader={.biSize=sizeof(BITMAPINFOHEADER),.biWidth=5,.biHeight=-3,
+        .biPlanes=1,.biBitCount=32,.biCompression=BI_RGB,.biSizeImage=321,
+        .biXPelsPerMeter=111,.biYPelsPerMeter=-222,.biClrImportant=7}};
+    void *bits=NULL;
+    HBITMAP dib=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,NULL,9);
+    CHECK(dib && bits,90);
+    CHECK(GetObjectW(dib,0,NULL)==sizeof(BITMAP) &&
+          GetObjectW(dib,-4,NULL)==sizeof(BITMAP) && GetObjectW(stock,0,NULL)==sizeof(BITMAP),91);
+    union {
+        struct { DIBSECTION section; uint64_t guard; } item;
+        BYTE bytes[sizeof(DIBSECTION)+sizeof(uint64_t)];
+    } buffer;
+    BYTE *raw=buffer.bytes;
+    for (unsigned i=0;i<sizeof(buffer.bytes);++i) raw[i]=0xa5;
+    CHECK(!GetObjectW(dib,-1,raw) && !GetObjectW(dib,sizeof(BITMAP)-1,raw),92);
+    for (unsigned i=0;i<sizeof(buffer.bytes);++i) CHECK(raw[i]==0xa5,93);
+
+    CHECK(GetObjectW(dib,sizeof(DIBSECTION)-1,raw)==sizeof(BITMAP),94);
+    BITMAP bm=buffer.item.section.dsBm;
+    CHECK(!bm.bmType && bm.bmWidth==5 && bm.bmHeight==3 && bm.bmWidthBytes==20 &&
+          bm.bmPlanes==1 && bm.bmBitsPixel==32 && bm.bmBits==bits,95);
+    for (unsigned i=sizeof(BITMAP);i<sizeof(buffer.bytes);++i) CHECK(raw[i]==0xa5,96);
+    CHECK(GetObjectW(dib,sizeof(buffer.bytes),raw)==sizeof(DIBSECTION),97);
+    const DIBSECTION *ds=&buffer.item.section;
+    CHECK(ds->dsBm.bmBits==bits && ds->dsBmih.biSize==sizeof(BITMAPINFOHEADER) &&
+          ds->dsBmih.biWidth==5 && ds->dsBmih.biHeight==3 && ds->dsBmih.biPlanes==1 &&
+          ds->dsBmih.biBitCount==32 && ds->dsBmih.biCompression==BI_RGB &&
+          ds->dsBmih.biSizeImage==60 && ds->dsBmih.biXPelsPerMeter==111 &&
+          ds->dsBmih.biYPelsPerMeter==-222 && ds->dsBmih.biClrImportant==7 && !ds->dsBmih.biClrUsed &&
+          !ds->dsBitfields[0] && !ds->dsBitfields[1] && !ds->dsBitfields[2] &&
+          !ds->dshSection && !ds->dsOffset && buffer.item.guard==0xa5a5a5a5a5a5a5a5ull,98);
+    CHECK(!GetObjectW(dib,0,(void *)(ULONG_PTR)1) && __readgsdword(0x68)==ERROR_NOACCESS &&
+          !GetObjectW(dib,sizeof(BITMAP),(void *)(ULONG_PTR)0x7ffe0000) &&
+          __readgsdword(0x68)==ERROR_NOACCESS,99);
+    CHECK(!NtGdiExtGetObjectW(dc,0,NULL) &&
+          !NtGdiExtGetObjectW((HGDIOBJ)(ULONG_PTR)LOWORD(dib),0,NULL),100);
+
+    for (unsigned i=0;i<sizeof(buffer.bytes);++i) raw[i]=0xa5;
+    CHECK(GetObjectW(stock,sizeof(buffer.bytes),raw)==sizeof(BITMAP),101);
+    bm=buffer.item.section.dsBm;
+    CHECK(!bm.bmType && bm.bmWidth==1 && bm.bmHeight==1 && bm.bmWidthBytes==2 &&
+          bm.bmPlanes==1 && bm.bmBitsPixel==1 && !bm.bmBits,102);
+    for (unsigned i=sizeof(BITMAP);i<sizeof(buffer.bytes);++i) CHECK(raw[i]==0xa5,103);
+    CHECK(NtGdiDeleteObjectApp(dib) && !GetObjectW(dib,0,NULL) && DeleteDC(dc),104);
     return 42;
 }
 
@@ -165,6 +228,10 @@ static int test_section(HDC dc,HGDIOBJ stock,WCHAR mode,const WCHAR *cmd,
     HBITMAP h=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,section,offset);
     CHECK(h && GetObjectType(h)==OBJ_BITMAP && bits && bits!=alias,80);
     DWORD *pixels=bits;
+    DIBSECTION metadata;
+    CHECK(GetObjectW(h,sizeof(metadata),&metadata)==sizeof(metadata) &&
+          metadata.dsBm.bmBits==bits && metadata.dsBm.bmWidthBytes==12 &&
+          metadata.dshSection==section && metadata.dsOffset==offset,105);
     CHECK(pixels[0]==0x10203040 && pixels[5]==0xaabbccdd,81);
     pixels[0]=0x12345678;
     alias[5]=0x87654321;
@@ -179,7 +246,8 @@ static int test_section(HDC dc,HGDIOBJ stock,WCHAR mode,const WCHAR *cmd,
     pixels=bits;
     CHECK(!NtClose(section) && NtClose(section)==(LONG)0xc0000008 &&
           !CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,section,offset) && !bits &&
-          pixels[0]==0x12345678,85);
+          pixels[0]==0x12345678 && GetObjectW(h,sizeof(metadata),&metadata)==sizeof(metadata) &&
+          metadata.dsBm.bmBits==pixels && metadata.dshSection==section && metadata.dsOffset==offset,85);
     CHECK(NtUnmapViewOfSection(self,pixels)==(LONG)0xc0000019 &&
           NtGdiDeleteObjectApp(h) && entries[24*LOWORD(h)+14],86);
     pixels[5]=0xcdabcdefu;
@@ -225,6 +293,7 @@ int start(void)
     HGDIOBJ stock=GetStockObject(20); /* pinned Wine DEFAULT_BITMAP */
     CHECK(stock && GetObjectType(stock)==OBJ_BITMAP && LOWORD(stock)==52,3);
     const unsigned char *entries=*(void *const *)((const char *)peb+0xf8);
+    if (mode=='o') return test_bitmap_metadata(dc,stock);
     if (mode=='m' || mode=='k' || mode=='r') return test_section(dc,stock,mode,cmd,entries);
     if (mode=='s' || mode=='d') return test_dpi(dc,stock,entries,mode=='s' ? 2 : 1);
     void *table=(void *)entries;
@@ -243,7 +312,8 @@ int start(void)
     CHECK(dib && pixels && GetObjectType(dib)==OBJ_BITMAP,20);
     if (mode=='b') return (DWORD)(ULONG_PTR)dib;
     CHECK(!foreign_bitmap || (foreign_bitmap!=dib && !NtGdiSelectBitmap(dc,foreign_bitmap) &&
-          !NtGdiDeleteObjectApp(foreign_bitmap) && !entries[24*LOWORD(foreign_bitmap)+14]),41);
+          !NtGdiDeleteObjectApp(foreign_bitmap) && !NtGdiExtGetObjectW(foreign_bitmap,0,NULL) &&
+          !entries[24*LOWORD(foreign_bitmap)+14]),41);
     info.bmiHeader.biHeight=2;
     HBITMAP other=CreateDIBSection(NULL,&info,DIB_RGB_COLORS,&other_pixels,NULL,0);
     CHECK(other && other!=dib && other_pixels && other_pixels!=pixels,21);

@@ -18,22 +18,7 @@ _Static_assert(WINE_GDI_DYNAMIC_FIRST + WINE_GDI_MAX_NAMESPACE * WINE_GDI_OBJECT
                "GDI namespace partition");
 uintptr_t map_guest_gdi_view(size_t size, unsigned writable);
 
-struct wine_gdi_dib {
-    uintptr_t pixels, view_base;
-    size_t mapped;
-    uint64_t section;
-    int32_t width,height;
-    uint32_t stride,owner;
-    unsigned deleted;
-};
-struct wine_gdi_memory_object {
-    uint32_t generation, handle;
-    union {
-        struct { uint32_t bitmap,seed; unsigned logical_width,logical_height; } dc;
-        struct wine_gdi_dib dib;
-    } state;
-};
-/* BITMAPINFOHEADER prefix used by this backend, not an arbitrary host BITMAP. */
+/* Wine AMD64 bitmap/DIBSECTION layouts, not host structure layouts. */
 struct wine_gdi_bitmap_info {
     uint32_t size;
     int32_t width,height;
@@ -42,7 +27,38 @@ struct wine_gdi_bitmap_info {
     int32_t x_pixels_per_meter,y_pixels_per_meter;
     uint32_t colors_used,colors_important;
 };
-_Static_assert(sizeof(struct wine_gdi_bitmap_info)==40, "Wine BITMAPINFOHEADER ABI");
+struct wine_gdi_bitmap {
+    int32_t type,width,height,stride;
+    uint16_t planes,bpp;
+    uint32_t padding;
+    uint64_t pixels;
+};
+struct wine_gdi_dibsection {
+    struct wine_gdi_bitmap bitmap;
+    struct wine_gdi_bitmap_info info;
+    uint32_t masks[3],padding;
+    uint64_t section;
+    uint32_t offset,tail_padding;
+};
+_Static_assert(sizeof(struct wine_gdi_bitmap_info)==40 && sizeof(struct wine_gdi_bitmap)==32 &&
+    offsetof(struct wine_gdi_bitmap,pixels)==24 && sizeof(struct wine_gdi_dibsection)==104 &&
+    offsetof(struct wine_gdi_dibsection,section)==88 && offsetof(struct wine_gdi_dibsection,offset)==96,
+    "Wine AMD64 BITMAP and DIBSECTION ABI");
+
+struct wine_gdi_dib {
+    uintptr_t pixels, view_base;
+    size_t mapped;
+    uint64_t section;
+    struct wine_gdi_bitmap_info info;
+    uint32_t section_offset,stride,owner,deleted;
+};
+struct wine_gdi_memory_object {
+    uint32_t generation, handle;
+    union {
+        struct { uint32_t bitmap,seed; unsigned logical_width,logical_height; } dc;
+        struct wine_gdi_dib dib;
+    } state;
+};
 static struct {
     uintptr_t peb, table, attrs;
     _GDI_HANDLE_ENTRY *table_backing;
@@ -201,7 +217,7 @@ static void wine_gdi_release_bitmap(uint32_t handle)
     if (bitmap->state.dib.deleted) wine_gdi_free_dib(bitmap);
 }
 
-static uint32_t wine_gdi_create_bitmap_locked(int32_t width,int32_t height,
+static uint32_t wine_gdi_create_bitmap_locked(const struct wine_gdi_bitmap_info *info,
                                               uint32_t stride,size_t bytes,uint64_t section,
                                               uint32_t offset,uintptr_t *bits)
 {
@@ -222,8 +238,9 @@ static uint32_t wine_gdi_create_bitmap_locked(int32_t width,int32_t height,
     const uint32_t handle=wine_gdi_alloc_handle(slot,NTGDI_OBJ_BITMAP);
     wine_gdi_memory.objects[slot].state.dib=(struct wine_gdi_dib){
         .pixels=pixels,.view_base=base,.mapped=mapped,.section=section,
-        .width=width,.height=height,.stride=stride,
+        .info=*info,.section_offset=section ? offset : 0,.stride=stride,
     };
+    wine_gdi_memory.objects[slot].state.dib.info.size_image=bytes;
     wine_gdi_memory.pixel_bytes+=mapped;
     wine_gdi_publish(handle,0);
     if (bits) *bits=pixels;
@@ -246,7 +263,10 @@ static uint32_t wine_gdi_create_dc(uint64_t related)
     if (!related && wine_gdi_memory.seed_width) {
         width=wine_gdi_memory.seed_physical_width;
         height=wine_gdi_memory.seed_physical_height;
-        const uint32_t seed=wine_gdi_create_bitmap_locked(width,height,width*4,width*height*4,0,0,NULL);
+        const struct wine_gdi_bitmap_info seed_info={
+            .size=sizeof(seed_info),.width=width,.height=height,.planes=1,.bpp=32,
+        };
+        const uint32_t seed=wine_gdi_create_bitmap_locked(&seed_info,width*4,width*height*4,0,0,NULL);
         if (!seed) {
             obj->handle=0;
             handle=0;
@@ -300,7 +320,7 @@ static uint32_t wine_gdi_create_dib(uint64_t dc,uint64_t section,uint32_t offset
     wine_gdi_lock();
     if (wine_gdi_memory.pid!=active->pid || (dc && !wine_gdi_dc(dc))) goto done;
     uintptr_t pixels=0;
-    handle=wine_gdi_create_bitmap_locked(info.width,info.height,(uint32_t)stride,(size_t)bytes,section,offset,&pixels);
+    handle=wine_gdi_create_bitmap_locked(&info,(uint32_t)stride,(size_t)bytes,section,offset,&pixels);
     if (handle && bits) guest_write(bits,&pixels,8);
 done:
     wine_gdi_unlock();
@@ -324,8 +344,8 @@ static uint32_t wine_gdi_select_bitmap(uint64_t handle,uint64_t bitmap)
     if (selected) {
         struct wine_gdi_dib *dib=&selected->state.dib;
         dib->owner=dc->handle;
-        rect.right=dib->width;
-        rect.bottom=dib->height<0 ? -dib->height : dib->height;
+        rect.right=dib->info.width;
+        rect.bottom=dib->info.height<0 ? -dib->info.height : dib->info.height;
     }
     previous=dc->state.dc.bitmap;
     dc->state.dc.bitmap=bitmap;
@@ -382,11 +402,11 @@ static int wine_gdi_get_backing_scale(uint64_t handle,uintptr_t output)
             scale=0;
             if (bitmap) {
                 const struct wine_gdi_dib *dib=&bitmap->state.dib;
-                if (dib->width>0 && dib->height>0 &&
-                    dib->stride==(uint32_t)dib->width*4 &&
-                    (size_t)dib->stride*(unsigned)dib->height<=dib->mapped &&
-                    (unsigned)dib->width==dc->state.dc.logical_width*2 &&
-                    (unsigned)dib->height==dc->state.dc.logical_height*2)
+                if (dib->info.width>0 && dib->info.height>0 &&
+                    dib->stride==(uint32_t)dib->info.width*4 &&
+                    (size_t)dib->stride*(unsigned)dib->info.height<=dib->mapped &&
+                    (unsigned)dib->info.width==dc->state.dc.logical_width*2 &&
+                    (unsigned)dib->info.height==dc->state.dc.logical_height*2)
                     scale=2;
             }
         }
@@ -394,4 +414,48 @@ static int wine_gdi_get_backing_scale(uint64_t handle,uintptr_t output)
     if (scale) guest_write(output,&scale,4);
     wine_gdi_unlock();
     return !!scale;
+}
+
+/* Exact pinned Wine DIB_GetObject/BITMAP_GetObject short/large buffer split.
+ * Do not resolve a truncated, foreign, stale or non-bitmap handle. */
+static unsigned wine_gdi_get_bitmap_object(uint64_t handle,int32_t count,uintptr_t out)
+{
+    unsigned result=0;
+    wine_gdi_lock();
+    const struct wine_gdi_memory_object *obj=wine_gdi_dib_object(handle);
+    const int stock=handle==wine_gdi_memory.stock;
+    if (!obj && !stock) goto done;
+    if (!out) { result=sizeof(struct wine_gdi_bitmap); goto done; }
+    if (out<0x10000) { set_last_error(998); goto done; } /* Wine rejects swapped arguments. */
+    if (count<(int32_t)sizeof(struct wine_gdi_bitmap)) goto done;
+
+    const unsigned size=obj && count>=(int32_t)sizeof(struct wine_gdi_dibsection) ?
+        sizeof(struct wine_gdi_dibsection) : sizeof(struct wine_gdi_bitmap);
+    if (!guest_can_access(out,size,WRITE)) { set_last_error(998); goto done; }
+    struct wine_gdi_dibsection value={0};
+    if (obj) {
+        const struct wine_gdi_dib *dib=&obj->state.dib;
+        value.info=dib->info;
+        if (value.info.height<0) value.info.height=-value.info.height;
+        value.bitmap.width=value.info.width;
+        value.bitmap.height=value.info.height;
+        value.bitmap.stride=dib->stride;
+        value.bitmap.planes=value.info.planes;
+        value.bitmap.bpp=value.info.bpp;
+        value.bitmap.pixels=dib->pixels;
+        value.section=dib->section;
+        value.offset=dib->section_offset;
+    } else {
+        value.bitmap.width=wine_gdi_memory.stock_bitmap.width;
+        value.bitmap.height=wine_gdi_memory.stock_bitmap.height;
+        value.bitmap.planes=1;
+        value.bitmap.bpp=wine_gdi_memory.stock_bitmap.bpp;
+        value.bitmap.stride=((value.bitmap.width*value.bitmap.bpp+15)/16)*2;
+        /* The stock DDB exposes no bits pointer. */
+    }
+    guest_write(out,&value,size);
+    result=size;
+done:
+    wine_gdi_unlock();
+    return result;
 }
