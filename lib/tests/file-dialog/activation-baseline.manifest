@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity name="Execute.OriginalActivationContext" version="1.0.0.0" type="win32" processorArchitecture="amd64"/>
+  <file name="original-guest-component.dll">
+    <comClass clsid="{00000323-0000-0000-C000-000000000046}" threadingModel="Apartment"/>
+  </file>
+</assembly>
