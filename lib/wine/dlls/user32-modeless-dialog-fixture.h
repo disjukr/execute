@@ -55,8 +55,8 @@ static LRESULT CALLBACK modeless_dialog_wndproc(HWND hwnd,UINT msg,WPARAM wp,LPA
     return dialog_fixture_extra(hwnd,DWLP_MSGRESULT,8,MODELESS_DIALOG_READ,&value) ? (LRESULT)value : 0;
 }
 
-HWND WINAPI ExecuteCreateOwnedDialogFixture(HWND parent,LPCWSTR title,INT x,INT y,INT width,INT height,
-                                           DLGPROC callback,LPARAM param)
+static HWND dialog_fixture_create_hidden(HWND parent,LPCWSTR title,INT x,INT y,INT width,INT height,
+                                           DLGPROC callback)
 {
     static const WCHAR class_name[]=L"ExecuteModelessDialogFixture";
     DWORD pid=0;
@@ -94,6 +94,14 @@ HWND WINAPI ExecuteCreateOwnedDialogFixture(HWND parent,LPCWSTR title,INT x,INT 
         SetLastError(error);
         return NULL;
     }
+    return hwnd;
+}
+
+HWND WINAPI ExecuteCreateOwnedDialogFixture(HWND parent,LPCWSTR title,INT x,INT y,INT width,INT height,
+                                           DLGPROC callback,LPARAM param)
+{
+    const HWND hwnd=dialog_fixture_create_hidden(parent,title,x,y,width,height,callback);
+    if (!hwnd) return NULL;
     /* Empty child template has no default focus candidate. A TRUE return
      * does not move focus to the child itself in Wine for WS_CHILD. */
     modeless_dialog_wndproc(hwnd,WM_INITDIALOG,0,param);
@@ -104,5 +112,119 @@ HWND WINAPI ExecuteCreateOwnedDialogFixture(HWND parent,LPCWSTR title,INT x,INT 
     if (GuiRequest(hwnd,GUI_SHOW,0,NULL) && InvalidateRect(hwnd,NULL,FALSE)) return hwnd;
     if (IsWindow(hwnd)) DestroyWindow(hwnd);
     SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    return NULL;
+}
+
+#include "user32-dialog-template.h"
+
+_Static_assert(dialog_template_limit==MODELESS_TEMPLATE_LIMIT && sizeof(WCHAR)==sizeof(uint16_t),
+    "bounded AMD64 dialog resource layout");
+
+/* A trusted typed guest HFONT is borrowed for the layout calculation only.
+ * Unlike Wine's ordinary dialog manager, this diagnostic cannot realize its
+ * stock desktop font. Don't substitute a made-up base unit or own the caller
+ * font. Use Wine's get_char_dimensions alphabet-average and real height. */
+static BOOL dialog_fixture_units(HFONT font,int *x,int *y)
+{
+    static const WCHAR alphabet[]=L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    LOGFONTW logical;
+    if (!font || GetObjectW(font,sizeof(logical),&logical)!=sizeof(logical)) return FALSE;
+    const HDC dc=CreateCompatibleDC(NULL);
+    if (!dc) return FALSE;
+    const HGDIOBJ previous=SelectObject(dc,font);
+    SIZE size;
+    BOOL ok=previous && previous!=HGDI_ERROR &&
+        GetTextExtentPoint32W(dc,alphabet,ARRAY_SIZE(alphabet)-1,&size) &&
+        size.cx>0 && size.cy>0 && size.cy<=4096;
+    if (ok) {
+        *x=(size.cx/26+1)/2;
+        *y=size.cy;
+        ok=*x>0 && *x<=4096;
+    }
+    if (previous && previous!=HGDI_ERROR) SelectObject(dc,previous);
+    DeleteDC(dc);
+    return ok;
+}
+
+static int dialog_fixture_muldiv(int value,int scale,int divisor)
+{
+    const int n=value*scale;
+    return n<0 ? -((-n+divisor/2)/divisor) : (n+divisor/2)/divisor;
+}
+
+static BOOL dialog_fixture_pixels(const int16_t source[4],int x,int y,int result[4])
+{
+    for (unsigned i=0;i<4;i++) result[i]=dialog_fixture_muldiv(source[i],i%2 ? y : x,i%2 ? 8 : 4);
+    return result[0]>=SHRT_MIN && result[0]<=SHRT_MAX && result[1]>=SHRT_MIN && result[1]<=SHRT_MAX &&
+        result[2]>0 && result[2]<=4096 && result[3]>0 && result[3]<=4096;
+}
+
+static void dialog_template_fail(HWND page,DWORD error)
+{
+    if (IsWindow(page)) DestroyWindow(page);
+    SetLastError(error);
+}
+
+/* Private, explicit-capability counterpart to the authored page witness.
+ * Not an alias for the unbounded public CreateDialogIndirectParamW. */
+HWND WINAPI ExecuteCreateOwnedDialogTemplateFixture(HWND parent,const void *resource,SIZE_T length,
+                                                    HFONT layout_font,DLGPROC callback,LPARAM param)
+{
+    BYTE resource_copy[dialog_template_limit];
+    struct dialog_template_shape shape;
+    struct { const void *in; void *out; SIZE_T count; } request={resource,resource_copy,length};
+    DWORD error=GuiRequest(NULL,GUI_MODELESS_DIALOG_FIXTURE,MODELESS_DIALOG_TEMPLATE_SNAPSHOT,
+                           (unsigned *)&request);
+    if (error) { SetLastError(error); return NULL; }
+    if (!parse_dialog_template(resource_copy,length,&shape)) {
+        SetLastError(ERROR_INVALID_DATA);
+        return NULL;
+    }
+
+    int x_unit,y_unit,page_rect[4],control_rect[4];
+    if (!dialog_fixture_units(layout_font,&x_unit,&y_unit) ||
+        !dialog_fixture_pixels(shape.dialog,x_unit,y_unit,page_rect) ||
+        !dialog_fixture_pixels(shape.control,x_unit,y_unit,control_rect)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+
+    const HWND page=dialog_fixture_create_hidden(parent,(LPCWSTR)shape.title,
+        page_rect[0],page_rect[1],page_rect[2],page_rect[3],callback);
+    if (!page) return NULL;
+    /* The private child profile installs real WS_TABSTOP and
+     * WS_EX_NOPARENTNOTIFY before WM_NCCREATE. hMenu is its typed control ID. */
+    CREATESTRUCTW control={.hwndParent=page,.hMenu=(HMENU)(UINT_PTR)shape.id,.x=control_rect[0],
+        .y=control_rect[1],.cx=control_rect[2],.cy=control_rect[3],
+        .style=WS_CHILD|WS_VISIBLE|WS_TABSTOP,.dwExStyle=WS_EX_NOPARENTNOTIFY,
+        .lpszName=(LPCWSTR)shape.control_title,.lpszClass=(LPCWSTR)shape.control_class};
+    const HWND child=create_visible_child_fixture(&control,control.lpszClass,TRUE,MODELESS_TEMPLATE_CONTROL);
+    if (!child || !IsWindow(page) || GetParent(child)!=page || GetDlgItem(page,shape.id)!=child) {
+        dialog_template_fail(page,ERROR_CANNOT_MAKE);
+        return NULL;
+    }
+    HWND focus=GetNextDlgTabItem(page,NULL,FALSE);
+    if (focus!=child) {
+        dialog_template_fail(page,ERROR_INVALID_WINDOW_HANDLE);
+        return NULL;
+    }
+
+    const LRESULT use_default=modeless_dialog_wndproc(page,WM_INITDIALOG,(WPARAM)focus,param);
+    if (!IsWindow(page)) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return NULL; }
+    if (use_default) {
+        focus=GetNextDlgTabItem(page,NULL,FALSE); /* The callback may change the control chain. */
+        if (focus==child && GetParent(child)==page) {
+            const WNDPROC proc=window_procedure(focus);
+            if (proc && (CallWindowProcW(proc,focus,WM_GETDLGCODE,0,0)&DLGC_HASSETSEL) &&
+                IsWindow(focus) && GetParent(focus)==page) {
+                const WNDPROC current=window_procedure(focus);
+                if (current) CallWindowProcW(current,focus,EM_SETSEL,0,MAXLONG);
+            }
+            if (IsWindow(focus) && GetParent(focus)==page) SetFocus(focus);
+        }
+    }
+    if (IsWindow(page) && (!shape.visible ||
+        (GuiRequest(page,GUI_SHOW,0,NULL) && IsWindow(page) && InvalidateRect(page,NULL,FALSE)))) return page;
+    dialog_template_fail(page,ERROR_INVALID_WINDOW_HANDLE);
     return NULL;
 }

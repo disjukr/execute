@@ -366,12 +366,15 @@ EXPORT("openWindow") unsigned open_window(unsigned tid,unsigned width,unsigned h
  * decorations, DPI mixing, popup ownership, or sibling restacking. */
 EXPORT("openVisibleChildFixture") unsigned open_visible_child_fixture(unsigned tid,user_handle_t parent,
     unsigned width,unsigned height,unsigned length,atom_t atom,unsigned style,uint64_t id,int x,int y,
-    atom_t updown_atom,atom_t modeless_atom)
+    atom_t updown_atom,atom_t modeless_atom,atom_t template_parent_atom)
 {
     current=get_ptid_entry(tid);
     struct window *p=get_user_object(parent,NTUSER_OBJ_WINDOW);
     if (!current || !p || p->handle!=parent || !(style&WS_CHILD) ||
-        (style&~(WS_CHILD|WS_VISIBLE|(updown_atom?0x40:0))) ||
+        (style&~(WS_CHILD|WS_VISIBLE|(updown_atom?0x40:0)|(template_parent_atom?WS_TABSTOP:0))) ||
+        (template_parent_atom && (p->atom!=template_parent_atom || modeless_atom ||
+          p->shared->extra_size!=MODELESS_DIALOG_EXTRA || modal_input_blocked(p) ||
+          (p->shared->info.style.ws&WS_DISABLED) || style!=(WS_CHILD|WS_VISIBLE|WS_TABSTOP) || !id || id>=0xffff)) ||
         (!!(style&0x40)!=!!updown_atom) || (modeless_atom && (modeless_atom!=atom || updown_atom ||
                                                           modal_input_blocked(p) || (p->shared->info.style.ws&WS_DISABLED))) ||
         !width || !height || width>4096 || height>4096 ||
@@ -384,7 +387,7 @@ EXPORT("openVisibleChildFixture") unsigned open_visible_child_fixture(unsigned t
             w->frame_left || w->frame_top || w->frame_right || w->frame_bottom) return 0;
     }
     struct {struct window_info info; WCHAR name[MAX_ATOM_LEN];} data={0};
-    data.info.style=(struct window_style){.ws=style};
+    data.info.style=(struct window_style){.ws=style,.ex=template_parent_atom ? WS_EX_NOPARENTNOTIFY : 0};
     data.info.id=id;
     memcpy(data.name,class_request.name,length*sizeof(WCHAR));
     current->req_data=&data;

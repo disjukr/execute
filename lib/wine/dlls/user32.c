@@ -540,6 +540,7 @@ static WNDPROC window_procedure(HWND hwnd)
 #include "user32-child-position-fixture.h"
 #endif
 #ifdef EXECUTE_USER32_MODELESS_DIALOG_FIXTURE
+static HWND create_visible_child_fixture(CREATESTRUCTW *,LPCWSTR,BOOL,UINT);
 #include "user32-modeless-dialog-fixture.h"
 #endif
 static void focus_window(HWND hwnd,WNDPROC proc)
@@ -555,13 +556,15 @@ static void focus_window(HWND hwnd,WNDPROC proc)
 #ifdef EXECUTE_USER32_VISIBLE_CHILD_FIXTURE
 /* Explicit first child profile: Unicode, owned, no nonclient decoration
  * or parent z-order controls. hMenu is the control ID, never an HMENU. */
-static HWND create_visible_child_fixture(CREATESTRUCTW *cs,LPCWSTR name,BOOL unicode)
+static HWND create_visible_child_fixture(CREATESTRUCTW *cs,LPCWSTR name,BOOL unicode,UINT profile)
 {
     DWORD allowed=WS_CHILD|WS_VISIBLE;
 #ifdef EXECUTE_USER32_UPDOWN_FIXTURE
     allowed|=0x40; /* The server independently checks attested class atom. */
 #endif
-    if (!unicode || !cs->hwndParent || cs->dwExStyle || ((DWORD)cs->style&~allowed)) {
+    if (!unicode || !cs->hwndParent || (profile==MODELESS_TEMPLATE_CONTROL ?
+        ((DWORD)cs->style!=(WS_CHILD|WS_VISIBLE|WS_TABSTOP) || cs->dwExStyle!=WS_EX_NOPARENTNOTIFY) :
+        (profile || cs->dwExStyle || ((DWORD)cs->style&~allowed)))) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return NULL;
     }
@@ -572,7 +575,7 @@ static HWND create_visible_child_fixture(CREATESTRUCTW *cs,LPCWSTR name,BOOL uni
     } payload={(UINT_PTR)cs->lpszName,(UINT_PTR)name,(UINT_PTR)cs->hMenu,
         cs->x,cs->y,cs->cx,cs->cy,cs->style,cs->dwExStyle};
     _Static_assert(sizeof(payload)==48,"AMD64 child surface fixture wire");
-    const HWND hwnd=(HWND)(UINT_PTR)GuiRequest(cs->hwndParent,GUI_OPEN_VISIBLE_CHILD_FIXTURE,0,(unsigned *)&payload);
+    const HWND hwnd=(HWND)(UINT_PTR)GuiRequest(cs->hwndParent,GUI_OPEN_VISIBLE_CHILD_FIXTURE,profile,(unsigned *)&payload);
     if (!hwnd) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
     if (!GuiRequest(hwnd,GUI_RECORD_WINDOW_FRAME,0,NULL)) goto failure;
     const HDC dc=DisplayDC(hwnd,cs->cx,cs->cy,NULL);
@@ -609,12 +612,12 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
             edit_fixture_atom=register_window_class(edit_fixture_class_name,edit_fixture_proc,NULL,NULL,FALSE);
             if (!edit_fixture_atom) return NULL;
         }
-        return create_visible_child_fixture(cs,(LPCWSTR)(UINT_PTR)edit_fixture_atom,TRUE);
+        return create_visible_child_fixture(cs,(LPCWSTR)(UINT_PTR)edit_fixture_atom,TRUE,0);
     }
 #endif
 #ifdef EXECUTE_USER32_VISIBLE_CHILD_FIXTURE
     if ((cs->style & WS_CHILD) && !message_only)
-        return create_visible_child_fixture(cs,name,unicode);
+        return create_visible_child_fixture(cs,name,unicode,0);
 #endif
     if ((cs->style & WS_CHILD) && cs->hwndParent && !message_only) return NULL;
     LPCWSTR title=cs->lpszName;
