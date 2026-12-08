@@ -280,3 +280,78 @@ done:
     wine_gdi_unlock();
     return result;
 }
+
+/* Font backend's default glyph for real TrueType, the OS/2 usDefaultChar
+ * mapped through the same Unicode cmap (versions 0 and 1 imply .notdef). */
+static int wine_gdi_default_glyph(const struct wine_gdi_font_resource *face,WORD *glyph)
+{
+    const struct sfnt_view font={face->bytes,face->byte_size};
+    const struct sfnt_view os2=sfnt_table(font,sfnt_u16(font.bytes+4),0x4f532f32u); /* "OS/2" */
+    if (!os2.bytes || os2.size<2) return 0;
+    UINT index=0;
+    if (sfnt_u16(os2.bytes)>=2) {
+        if (os2.size<92) return 0;
+        const WORD scalar=sfnt_u16(os2.bytes+90);
+        if (scalar) index=sfnt_glyph_index(&face->face,scalar);
+        if (index>=face->face.glyph_count) return 0;
+    }
+    *glyph=(WORD)index;
+    return 1;
+}
+
+static uint32_t wine_gdi_glyph_indices(uint64_t handle,uintptr_t input,int32_t count,
+                                      uintptr_t output,uint32_t flags)
+{
+    if (count<0 || (flags&~1u)) return UINT32_MAX;
+    wine_gdi_lock();
+    const struct wine_gdi_memory_object *dc=wine_gdi_dc(handle);
+    /* Only the opted-in initial TID can alter this retained DC face. */
+    const struct wine_gdi_font_resource *face=dc ? dc->state.dc.face : NULL;
+    wine_gdi_unlock();
+    if (!face || !face->face.char_map.bytes) return UINT32_MAX;
+    if (!count) return 0;
+
+    WORD small[128],*stage=small;
+    const size_t bytes=(size_t)count*sizeof(WORD);
+    const size_t alloc=bytes>sizeof(small) ? WINE_GDI_ROUND_PAGES(bytes) : 0;
+    if (alloc>WINE_GDI_FONT_BUDGET-wine_gdi_memory.font_bytes ||
+        !guest_can_access(input,bytes,READ) || !guest_can_access(output,bytes,WRITE)) return UINT32_MAX;
+    if (alloc) {
+        begin_mapping();
+        stage=vm_frames(alloc);
+        end_mapping();
+        if (!stage) return UINT32_MAX;
+    }
+
+    /* Stage both overlap and malformed-input checks without any guest output. */
+    uint32_t result=UINT32_MAX;
+    if (!guest_can_access(input,bytes,READ) || !guest_can_access(output,bytes,WRITE)) goto done;
+    guest_read(stage,input,bytes);
+    int have_default=(flags&1u)!=0;
+    WORD substitute=0xffff;
+    for (int32_t i=0;i<count;++i) {
+        WORD scalar=stage[i];
+        /* This real cmap provider handles BMP code units only, not UTF-16
+         * pair shaping or isolated surrogate substitutions. */
+        if (scalar>=0xd800 && scalar<=0xdfff) goto done;
+        UINT glyph=sfnt_glyph_index(&face->face,scalar);
+        if (glyph>=face->face.glyph_count) goto done;
+        if (!glyph) {
+            if (!have_default) {
+                if (!wine_gdi_default_glyph(face,&substitute)) goto done;
+                have_default=1;
+            }
+            glyph=substitute;
+        }
+        stage[i]=(WORD)glyph;
+    }
+    guest_write(output,stage,bytes);
+    result=(uint32_t)count;
+done:
+    if (alloc) {
+        begin_mapping();
+        vm_release_frames(stage,alloc);
+        end_mapping();
+    }
+    return result;
+}

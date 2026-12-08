@@ -321,6 +321,68 @@ static int test_owned_font_bytes(HDC dc,const BYTE *original,DWORD bytes)
     return 42;
 }
 
+static int restrict_authored_cmap(int disable_all)
+{
+    const DWORD size=sizeof(authored_font);
+    const DWORD tables=(DWORD)authored_font[4]<<8 | authored_font[5];
+    BYTE *cmap=NULL,*os2=NULL;
+    DWORD cmap_size=0,os2_size=0;
+    for (DWORD i=0;i<tables;++i) {
+        BYTE *row=authored_font+12+16*i;
+        const DWORD offset=font_be32(row+8),length=font_be32(row+12);
+        if (offset>size || length>size-offset) return 0;
+        if (font_be32(row)==0x636d6170u) cmap=authored_font+offset,cmap_size=length;
+        if (font_be32(row)==0x4f532f32u) os2=authored_font+offset,os2_size=length;
+    }
+    if (!cmap || cmap_size<4 || !os2 || os2_size<92 || os2[1]<2) return 0;
+    const uint32_t count=(uint32_t)cmap[2]<<8 | cmap[3];
+    if (count>(cmap_size-4)/8) return 0;
+    unsigned four=0,twelve=0;
+    for (DWORD i=0;i<count;++i) {
+        BYTE *rec=cmap+4+8*i;
+        const DWORD offset=font_be32(rec+4);
+        if (offset>cmap_size-2) return 0;
+        const uint32_t format=(uint32_t)cmap[offset]<<8 | cmap[offset+1];
+        if (format==4) ++four;
+        if (format==12) ++twelve;
+        if (disable_all || format==12) rec[0]=0,rec[1]=1; /* non-Unicode platform */
+    }
+    os2[90]=0; os2[91]='A'; /* A real nonzero OS/2 default, glyph index two. */
+    return four && twelve;
+}
+
+static int test_glyph_indices(HDC dc,BOOL bmp_only)
+{
+    /* Exact d15-style authored Unicode cmap proof: A, Hangul U+D55C,
+       and a missing BMP code point. This does not evaluate outlines. */
+    const WCHAR sample[]={L'A',0xd55c,0xeeee};
+    WORD output[4]={0xa5a5,0xa5a5,0xa5a5,0xa5a5};
+    CHECK(GetGlyphIndicesW(dc,sample,3,output,GGI_MARK_NONEXISTING_GLYPHS)==3 &&
+          output[0]==2 && output[1]==4 && output[2]==0xffff && output[3]==0xa5a5,133);
+    CHECK(GetGlyphIndicesW(dc,sample,3,output,0)==3 &&
+          output[0]==2 && output[1]==4 && output[2]==(bmp_only ? 2 : 0) && output[3]==0xa5a5,134);
+    CHECK(GetGlyphIndicesW(dc,NULL,0,NULL,0)==0,135);
+    const WCHAR bad[]={L'A',0xd800,L'B'};
+    const WCHAR pair[]={0xd83d,0xde00};
+    for (unsigned i=0;i<4;++i) output[i]=0x1234;
+    CHECK(GetGlyphIndicesW(dc,bad,3,output,0)==GDI_ERROR &&
+          GetGlyphIndicesW(dc,pair,2,output,0)==GDI_ERROR &&
+          GetGlyphIndicesW(dc,pair+1,1,output,0)==GDI_ERROR &&
+          GetGlyphIndicesW(dc,sample,-1,output,0)==GDI_ERROR &&
+          GetGlyphIndicesW(dc,sample,3,output,2)==GDI_ERROR &&
+          GetGlyphIndicesW(dc,NULL,1,output,0)==GDI_ERROR &&
+          GetGlyphIndicesW(dc,sample,3,NULL,0)==GDI_ERROR &&
+          GetGlyphIndicesW(dc,sample,3,(WORD *)(ULONG_PTR)0x7ffe0000,0)==GDI_ERROR &&
+          output[0]==0x1234 && output[1]==0x1234 && output[2]==0x1234 && output[3]==0x1234,136);
+    WORD overlap[301];
+    for (int i=0;i<300;++i) overlap[i]=sample[i%3];
+    CHECK(GetGlyphIndicesW(dc,overlap,300,overlap+1,GGI_MARK_NONEXISTING_GLYPHS)==300 &&
+          overlap[0]==L'A',137);
+    for (int i=1;i<=300;++i)
+        CHECK(overlap[i]==((i%3)==1 ? 2 : (i%3)==2 ? 4 : 0xffff),138);
+    return 42;
+}
+
 static int test_font(HDC dc,WCHAR mode,const WCHAR *cmd,const unsigned char *entries)
 {
     const LOGFONTW request={.lfHeight=-20,.lfCharSet=HANGEUL_CHARSET,
@@ -343,6 +405,7 @@ static int test_font(HDC dc,WCHAR mode,const WCHAR *cmd,const unsigned char *ent
           !AddFontMemResourceEx(authored_font,sizeof(authored_font),(void *)(ULONG_PTR)1,&count) &&
           count==123 &&
           !AddFontMemResourceEx(authored_font,sizeof(authored_font),NULL,(DWORD *)(ULONG_PTR)0x7ffe0000),114);
+    if (mode=='g' || mode=='u') CHECK(restrict_authored_cmap(mode=='u'),139);
     HANDLE resource=AddFontMemResourceEx(authored_font,sizeof(authored_font),NULL,&count);
     CHECK(resource && count==1 && !RemoveFontMemResourceEx((HANDLE)font),115);
     BYTE original[sizeof(authored_font)];
@@ -353,6 +416,16 @@ static int test_font(HDC dc,WCHAR mode,const WCHAR *cmd,const unsigned char *ent
     HFONT stock=SelectObject(dc,font);
     CHECK(two && three && stock && stock!=font && LOWORD(stock)==45 &&
           GetObjectType(stock)==OBJ_FONT && SelectObject(two,font)==stock,116);
+    if (mode=='u') {
+        WORD untouched=0x1234;
+        CHECK(GetTextMetricsW(dc,&tm) && tm.tmHeight==23 &&
+              GetGlyphIndicesW(dc,L"A",1,&untouched,GGI_MARK_NONEXISTING_GLYPHS)==GDI_ERROR &&
+              untouched==0x1234 && RemoveFontMemResourceEx(resource) &&
+              DeleteDC(dc) && DeleteDC(two) && DeleteDC(three) && NtGdiDeleteObjectApp(font),140);
+        return 42;
+    }
+    int glyph_outcome=test_glyph_indices(dc,mode=='g');
+    if (glyph_outcome!=42) return glyph_outcome;
     int bytes_outcome=test_owned_font_bytes(dc,original,sizeof(original));
     if (bytes_outcome!=42) return bytes_outcome;
     CHECK(GetTextMetricsW(dc,&tm) && tm.tmHeight==23 && tm.tmAscent==18 &&
@@ -378,6 +451,8 @@ static int test_font(HDC dc,WCHAR mode,const WCHAR *cmd,const unsigned char *ent
           SelectObject(three,stock)==second && NtGdiDeleteObjectApp(second),122);
     CHECK(RemoveFontMemResourceEx(resource) && !RemoveFontMemResourceEx(resource) &&
           !SelectObject(three,font) && GetTextMetricsW(two,&tm) && tm.tmHeight==23,119);
+    glyph_outcome=test_glyph_indices(two,mode=='g');
+    if (glyph_outcome!=42) return glyph_outcome; /* retained selected face after unregister */
     bytes_outcome=test_owned_font_bytes(two,original,sizeof(original));
     if (bytes_outcome!=42) return bytes_outcome; /* a retained DC has the exact retired face */
     CHECK(GetFontData(three,0,0,NULL,0)==GDI_ERROR,132);
@@ -388,7 +463,10 @@ static int test_font(HDC dc,WCHAR mode,const WCHAR *cmd,const unsigned char *ent
     CHECK(!GetTextMetricsW(dc,&tm) && tm.tmHeight==31337 &&
           SelectObject(two,stock)==font && !entries[24*LOWORD(font)+14] &&
           !NtGdiDeleteObjectApp(font) && !NtGdiSelectFont(two,font) &&
-          GetFontData(two,0,0,NULL,0)==GDI_ERROR && NtGdiDeleteObjectApp(stock) && DeleteDC(dc) && DeleteDC(two) && DeleteDC(three),121);
+          GetFontData(two,0,0,NULL,0)==GDI_ERROR && NtGdiDeleteObjectApp(stock) &&
+          DeleteDC(dc) && DeleteDC(two) && DeleteDC(three),121);
+    WORD stale_output=0xa5a5;
+    CHECK(GetGlyphIndicesW(dc,L"A",1,&stale_output,0)==GDI_ERROR && stale_output==0xa5a5,141);
     return 42;
 }
 
@@ -426,7 +504,7 @@ int start(void)
           !NtGdiGetDCObject(dc,0x090000u) && /* NTGDI_OBJ_BITMAP is not the query selector. */
           !GetCurrentObject((HDC)(ULONG_PTR)LOWORD(dc),OBJ_BITMAP),109);
     const unsigned char *entries=*(void *const *)((const char *)peb+0xf8);
-    if (mode=='f' || mode=='h' || mode=='y') return test_font(dc,mode,cmd,entries);
+    if (mode=='f' || mode=='g' || mode=='u' || mode=='h' || mode=='y') return test_font(dc,mode,cmd,entries);
     if (mode=='o') return test_bitmap_metadata(dc,stock);
     if (mode=='m' || mode=='k' || mode=='r') return test_section(dc,stock,mode,cmd,entries);
     if (mode=='s' || mode=='d') return test_dpi(dc,stock,entries,mode=='s' ? 2 : 1);
@@ -435,9 +513,11 @@ int start(void)
     ULONG old=0;
     CHECK(table && NtProtectVirtualMemory((HANDLE)(LONG_PTR)-1,&table,&size,PAGE_READWRITE,&old)<0,4);
     DWORD foreign_data=0x11223344;
+    WORD foreign_glyph=0xa5a5;
     CHECK(!foreign || (foreign!=dc && !CreateCompatibleDC(foreign) &&
           GetFontData(foreign,0,0,&foreign_data,sizeof(foreign_data))==GDI_ERROR &&
-          foreign_data==0x11223344 &&
+          GetGlyphIndicesW(foreign,L"A",1,&foreign_glyph,GGI_MARK_NONEXISTING_GLYPHS)==GDI_ERROR &&
+          foreign_data==0x11223344 && foreign_glyph==0xa5a5 &&
           !GetCurrentObject(foreign,OBJ_BITMAP) && !NtGdiDeleteObjectApp(foreign) && !entries[24*LOWORD(foreign)+14]),5);
     CHECK(!CreateCompatibleDC((HDC)(ULONG_PTR)0x1234) && NtGdiDeleteObjectApp(stock),6);
     HDC child=CreateCompatibleDC(dc);
