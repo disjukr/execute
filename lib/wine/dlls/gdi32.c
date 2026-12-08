@@ -110,6 +110,7 @@ typedef struct browser_device {
     struct gdi_physdev dev;
     dib_info dib;
     HBITMAP bitmap;
+    INT dpi_scale;
     HWND hwnd;
     HMENU menu;
     DWORD tid;
@@ -592,6 +593,10 @@ HDC DisplayDC(HWND hwnd,int width,int height,HMENU menu)
     dc->attr->vis_rect=dc->device_rect=(RECT){0,0,width,height};
     device->dev=(struct gdi_physdev){&null_driver,dc->physDev,dc->hSelf};
     dc->physDev=&device->dev;
+    /* Each coordinate of the DC's device space addresses one backing
+     * pixel. A canvas being displayed on a HiDPI browser doesn't change
+     * the guest bitmap or its GDI virtualization. */
+    device->dpi_scale=1;
     device->dib.stride=width*4;
     device->dib.bits.ptr=calloc((SIZE_T)width*height,4);
     if(!device->dib.bits.ptr){free_dc_ptr(dc);return NULL;}
@@ -605,6 +610,19 @@ HDC DisplayDC(HWND hwnd,int width,int height,HMENU menu)
     HDC handle=dc->hSelf;
     release_dc_ptr(dc);
     return handle;
+}
+/* Windows' GDI32FULL entry special-cases NULL to identity (1); a
+ * non-NULL invalid handle instead returns zero from the GDI lookup.
+ * Read the live DC's backing virtualization scale, not its logical
+ * GetDeviceCaps DPI, SetMapMode ratio, or browser DPR. */
+INT WINAPI GetDCDpiScaleValue(HDC hdc)
+{
+    if (!hdc) return 1;
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return 0;
+    INT scale=dc->physDev!=&dc->nulldrv ? ((browser_device *)dc->physDev)->dpi_scale : 0;
+    release_dc_ptr(dc);
+    return scale;
 }
 BOOL DisplayResizeDC(HDC hdc,int width,int height)
 {

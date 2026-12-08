@@ -24,6 +24,7 @@ SetDIBColorTable
 GetStockObject
 CreateFontIndirectW
 GetDeviceCaps
+GetDCDpiScaleValue
 GetMapMode
 SetMapMode
 SetBkMode

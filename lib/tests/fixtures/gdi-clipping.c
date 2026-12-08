@@ -1,4 +1,6 @@
 #include <windows.h>
+
+__declspec(dllimport) INT WINAPI GetDCDpiScaleValue(HDC);
 #include <limits.h>
 
 __declspec(dllimport) HDC DisplayDC(HWND,int,int,HMENU);
@@ -948,6 +950,24 @@ static void verify_background_mode(void)
             GetBkMode(dst)==0,234);
 }
 
+static void verify_dc_dpi_scale(void)
+{
+    HDC dc=CreateCompatibleDC(NULL),related=CreateCompatibleDC(dc);
+    HBRUSH unrelated=CreateSolidBrush(RGB(1,2,3));
+    POINT logical={5,4};
+    require(dc && related && unrelated && GetDCDpiScaleValue(NULL)==1 &&
+            GetDCDpiScaleValue(dc)==1 && GetDCDpiScaleValue(related)==1 &&
+            GetDCDpiScaleValue((HDC)unrelated)==0 &&
+            GetDCDpiScaleValue((HDC)(ULONG_PTR)0x89abcdefu)==0,242);
+    require(GetDeviceCaps(dc,LOGPIXELSX)==96 && GetDeviceCaps(dc,LOGPIXELSY)==96 &&
+            SetMapMode(dc,MM_ANISOTROPIC)==MM_TEXT &&
+            SetWindowExtEx(dc,2,2,NULL) && SetViewportExtEx(dc,6,-4,NULL) &&
+            LPtoDP(dc,&logical,1) && logical.x==15 && logical.y==-8 &&
+            GetDCDpiScaleValue(dc)==1 && GetDCDpiScaleValue(related)==1,243);
+    require(DeleteObject(unrelated) && DeleteDC(dc) && GetDCDpiScaleValue(dc)==0 &&
+            GetDCDpiScaleValue(related)==1 && DeleteDC(related) &&
+            GetDCDpiScaleValue(related)==0,244);
+}
 void start(void)
 {
     RECT box;
@@ -1036,6 +1056,7 @@ void start(void)
     verify_partial_mapped_blits();
     verify_dib_readback();
     verify_background_mode();
+    verify_dc_dpi_scale();
     require(SelectObject(src,prev)==bitmap && DeleteObject(bitmap) && DeleteDC(src) &&
             SelectObject(dst,original)==brush && DeleteObject(brush) && DeleteObject(copy),18);
     DisplayFreeDC(dst);

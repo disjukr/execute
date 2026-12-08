@@ -1,7 +1,11 @@
 #include <windows.h>
 
+__declspec(dllimport) INT WINAPI GetDCDpiScaleValue(HDC);
+
 static void draw_regions(HDC dc)
 {
+    if (GetDCDpiScaleValue(dc)!=1 || GetDeviceCaps(dc,LOGPIXELSX)!=96)
+        ExitProcess(223);
     HRGN background=CreateRectRgn(0,0,80,64);
     HRGN hole=CreateRectRgn(10,10,22,22);
     HRGN shape=CreateRectRgn(4,4,28,28);
