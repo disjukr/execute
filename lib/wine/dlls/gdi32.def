@@ -19,6 +19,11 @@ GetDIBColorTable
 SetDIBColorTable
 GetStockObject
 GetDeviceCaps
+GetPixel
+SetPixel
+SetPixelV
+GetROP2
+SetROP2
 StretchBlt
 BitBlt
 DisplayMenu

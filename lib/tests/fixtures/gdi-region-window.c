@@ -63,6 +63,18 @@ static void draw_bitmap_brush(HDC dst)
         SelectObject(dst,old)!=brush || !DeleteObject(brush) ||
         SelectObject(source,stock)!=bitmap || !DeleteObject(bitmap) || !DeleteDC(source)) ExitProcess(13);
 }
+static void draw_pixels(HDC dst)
+{
+    COLORREF base=RGB(0x11,0x22,0x33), first=RGB(0x6a,0xbc,0xde), pen=RGB(0x0f,0x30,0x55);
+    if (GetPixel(dst,51,8)!=base ||
+        SetPixel(dst,50,8,first)!=first || GetPixel(dst,50,8)!=first ||
+        IntersectClipRect(dst,50,8,51,9)!=SIMPLEREGION ||
+        SetROP2(dst,R2_XORPEN)!=R2_COPYPEN || GetROP2(dst)!=R2_XORPEN ||
+        SetPixel(dst,50,8,pen)!=pen || GetPixel(dst,50,8)!=(first^pen) ||
+        !SetPixelV(dst,51,8,pen) || GetPixel(dst,51,8)!=base ||
+        SetROP2(dst,R2_COPYPEN)!=R2_XORPEN || SelectClipRgn(dst,NULL)!=SIMPLEREGION ||
+        !SetPixelV(dst,52,8,RGB(4,5,6)) || GetPixel(dst,52,8)!=RGB(4,5,6)) ExitProcess(14);
+}
 static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (message == WM_CLOSE) ExitProcess(42);
@@ -71,6 +83,7 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     HDC dc=BeginPaint(hwnd,&paint);
     draw_regions(dc);
     draw_bitmap_brush(dc);
+    draw_pixels(dc);
 
     /* Draw the same pattern into a bottom-up selected DIB before presenting it. */
     BITMAPINFO info={.bmiHeader={
@@ -85,6 +98,7 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     if (!stock) ExitProcess(7);
     draw_regions(memory);
     draw_bitmap_brush(memory);
+    draw_pixels(memory);
     if (!BitBlt(dc,80,0,80,64,memory,0,0,SRCCOPY)) ExitProcess(8);
     draw_masked_icon(dc,memory,bits,30);
     draw_masked_icon(dc,memory,bits,110);

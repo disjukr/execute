@@ -457,6 +457,16 @@ static DWORD paint_color(const paint_target *target,COLORREF color)
         ? colorref_to_pixel_colortable(&target->dib,color)
         : colorref_to_pixel_888(&target->dib,color);
 }
+static BOOL resolve_paint_color(const paint_target *target,COLORREF color,DWORD *pixel)
+{
+    if (target->bitmap && color>>16==0x10ff) {
+        /* DIBINDEX, in the same cases as Wine GetPixelColor. */
+        *pixel=target->dib.bit_count==8 && LOWORD(color)<256 ? LOWORD(color) : 0;
+    } else if (target->bitmap && (color & (1<<24))) {
+        return FALSE; /* No logical palette object. */
+    } else *pixel=paint_color(target,color);
+    return TRUE;
+}
 static BOOL copy_same_palette(const RGBQUAD *,const RGBQUAD *);
 static BOOL prepare_brush(const paint_target *target,HBRUSH handle,POINT origin,raster_brush *paint)
 {
@@ -464,7 +474,6 @@ static BOOL prepare_brush(const paint_target *target,HBRUSH handle,POINT origin,
     if (!brush) return FALSE;
     paint->handle=NULL;
     paint->width=0;
-    BOOL ok=TRUE;
     if (brush->logbrush.lbStyle==BS_PATTERN && brush->pattern.info) {
         const BITMAPINFO *info=brush->pattern.info;
         const BITMAPINFOHEADER *header=&info->bmiHeader;
@@ -487,13 +496,8 @@ static BOOL prepare_brush(const paint_target *target,HBRUSH handle,POINT origin,
         }
         return TRUE;
     }
-    COLORREF color=brush->logbrush.lbColor;
-    if (brush->logbrush.lbStyle!=BS_SOLID) ok=FALSE;
-    else if (target->bitmap && color>>16==0x10ff) {
-        /* DIBINDEX, in the same cases as Wine GetPixelColor. */
-        paint->solid=target->dib.bit_count==8 && LOWORD(color)<256 ? LOWORD(color) : 0;
-    } else if (target->bitmap && (color & (1<<24))) ok=FALSE; /* No logical palette object. */
-    else paint->solid=paint_color(target,color);
+    BOOL ok=brush->logbrush.lbStyle==BS_SOLID &&
+        resolve_paint_color(target,brush->logbrush.lbColor,&paint->solid);
     GDI_ReleaseObj(handle);
     return ok;
 }
@@ -835,6 +839,89 @@ static DWORD apply_copy_rop(copy_rop mask,DWORD src,DWORD dst)
 {
     return (dst & ((~src & mask.and0) | (src & mask.and1))) ^
            ((~src & mask.xor0) | (src & mask.xor1));
+}
+
+static BOOL pixel_in_device(DC *dc,int x,int y)
+{
+    const RECT *r=&dc->device_rect;
+    return x>=r->left && x<r->right && y>=r->top && y<r->bottom;
+}
+static COLORREF target_pixel_color(const paint_target *target,DWORD value)
+{
+    if (!target->bitmap) return value&0x00ffffffu;
+    if (target->dib.bit_count==32) return RGB(value>>16,value>>8,value);
+    const RGBQUAD *color=&target->dib.color_table[value];
+    return RGB(color->rgbRed,color->rgbGreen,color->rgbBlue);
+}
+static DWORD read_device_pixel(const paint_target *target,int x,int y)
+{
+    const BYTE *row=copy_scanline(&target->dib,y);
+    return target->dib.bit_count==8 ? row[x] : ((const DWORD *)row)[x];
+}
+COLORREF WINAPI GetPixel(HDC hdc,int x,int y)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return CLR_INVALID;
+    paint_target target;
+    COLORREF result=CLR_INVALID;
+    /* Wine dibdrv_GetPixel checks the device bounds, not the app clip. */
+    if (pixel_in_device(dc,x,y) && get_paint_target(dc,&target)) {
+        result=target_pixel_color(&target,read_device_pixel(&target,x,y));
+        release_paint_target(&target);
+    }
+    release_dc_ptr(dc);
+    return result;
+}
+INT WINAPI GetROP2(HDC hdc)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return 0;
+    INT mode=dc->attr->rop_mode;
+    release_dc_ptr(dc);
+    return mode;
+}
+INT WINAPI SetROP2(HDC hdc,INT mode)
+{
+    if (mode<R2_BLACK || mode>R2_WHITE) {
+        RtlSetLastWin32Error(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return 0;
+    INT previous=dc->attr->rop_mode;
+    dc->attr->rop_mode=mode;
+    release_dc_ptr(dc);
+    return previous;
+}
+COLORREF WINAPI SetPixel(HDC hdc,int x,int y,COLORREF color)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return CLR_INVALID;
+    COLORREF result=CLR_INVALID;
+    paint_target target;
+    if (get_paint_target(dc,&target)) {
+        DWORD pixel;
+        if (resolve_paint_color(&target,color,&pixel)) {
+            /* Wine returns the mapped pen color before its ROP2, even if
+             * clipping prevents any write to the underlying surface. */
+            result=target_pixel_color(&target,pixel);
+            if (dc->attr->rop_mode!=R2_NOP && pixel_in_device(dc,x,y) &&
+                (!dc->hClipRgn || NtGdiPtInRegion(dc->hClipRgn,x,y))) {
+                BYTE *row=copy_scanline(&target.dib,y);
+                DWORD previous=read_device_pixel(&target,x,y);
+                pixel=apply_copy_rop(copy_rop_masks(dc->attr->rop_mode-1),pixel,previous);
+                if (target.dib.bit_count==8) row[x]=pixel;
+                else ((DWORD *)row)[x]=target.bitmap ? pixel : pixel|0xff000000u;
+            }
+        }
+        release_paint_target(&target);
+    }
+    release_dc_ptr(dc);
+    return result;
+}
+BOOL WINAPI SetPixelV(HDC hdc,int x,int y,COLORREF color)
+{
+    return SetPixel(hdc,x,y,color)!=CLR_INVALID;
 }
 
 /* The compact MM_TEXT raster path through Wine's

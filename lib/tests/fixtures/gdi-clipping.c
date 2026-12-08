@@ -394,6 +394,57 @@ static void verify_ternary_rops(UINT bpp)
             DeleteObject(out) && DeleteObject(in) && DeleteDC(into) && DeleteDC(from),113);
 }
 
+static COLORREF dib_index(WORD index) { return 0x10ff0000u|index; }
+
+static void verify_pixels(void)
+{
+    HDC dc=CreateCompatibleDC(NULL), other=CreateCompatibleDC(NULL);
+    void *indexed=NULL,*rgb=NULL;
+    HBITMAP a=create_copy_bitmap(dc,3,2,8,0,&indexed);
+    HBITMAP b=create_copy_bitmap(other,3,-2,32,0,&rgb);
+    HGDIOBJ default_a=SelectObject(dc,a), default_b=SelectObject(other,b);
+    require(dc && other && a && b && indexed && rgb && default_a && default_b,114);
+    BYTE *rows=indexed;
+    DWORD *pixels=rgb;
+    rows[3]=rows[7]=0x5a;
+    require(GetROP2(dc)==R2_COPYPEN && GetROP2(other)==R2_COPYPEN &&
+            SetROP2(dc,R2_WHITE+1)==0 && GetROP2(dc)==R2_COPYPEN &&
+            GetPixel(NULL,0,0)==CLR_INVALID && !SetPixelV(NULL,0,0,0) &&
+            GetPixel(dc,3,0)==CLR_INVALID && GetPixel(dc,-1,0)==CLR_INVALID &&
+            GetPixel(dc,0,(-2147483647-1))==CLR_INVALID,115);
+    require(SetPixel(dc,1,0,RGB(15,0xc4,1))==RGB(15,0x40,0x90) &&
+            rows[5]==15 && GetPixel(dc,1,0)==RGB(15,0x40,0x90) &&
+            SetPixelV(dc,1,1,dib_index(99)) && rows[1]==99 &&
+            GetPixel(dc,1,1)==RGB(99,0x40,0x90),116);
+
+    require(IntersectClipRect(dc,0,0,3,2)==SIMPLEREGION &&
+            ExcludeClipRect(dc,1,1,2,2)==COMPLEXREGION &&
+            SetPixel(dc,1,1,dib_index(5))==RGB(5,0x40,0x90) && rows[1]==99 &&
+            GetPixel(dc,1,1)==RGB(99,0x40,0x90) &&
+            SetPixelV(dc,2147483647,2147483647,dib_index(55)),117);
+    require(SetROP2(dc,R2_XORPEN)==R2_COPYPEN && GetROP2(other)==R2_COPYPEN &&
+            SetPixel(dc,1,0,dib_index(99))==RGB(99,0x40,0x90) &&
+            rows[5]==(15^99) && GetPixel(dc,1,0)==RGB(15^99,0x40,0x90) &&
+            rows[3]==0x5a && rows[7]==0x5a,118);
+    RGBQUAD replacement={0xba,0xbe,0x0a,0};
+    require(SetDIBColorTable(dc,15^99,1,&replacement)==1 &&
+            GetPixel(dc,1,0)==RGB(0x0a,0xbe,0xba),119);
+
+    require(SetPixel(other,2,1,RGB(0x12,0x34,0x56))==RGB(0x12,0x34,0x56) &&
+            pixels[5]==0x00123456 && pixels[2]==0 &&
+            GetPixel(other,2,1)==RGB(0x12,0x34,0x56) &&
+            SetROP2(other,R2_NOT)==R2_COPYPEN && SetPixelV(other,2,1,RGB(1,2,3)) &&
+            pixels[5]==0xffedcba9u && GetPixel(other,2,1)==RGB(0xed,0xcb,0xa9),120);
+    /* NOP must preserve even the compact window's initial transparent backing. */
+    HDC window=DisplayDC((HWND)2,2,2,NULL);
+    const DWORD *window_bits=DisplayBits(window);
+    require(window && window_bits && !window_bits[0] && SetROP2(window,R2_NOP)==R2_COPYPEN &&
+            SetPixelV(window,0,0,RGB(1,2,3)) && !window_bits[0] &&
+            GetPixel(window,0,0)==RGB(0,0,0),122);
+    DisplayFreeDC(window);
+    require(SelectObject(dc,default_a)==a && SelectObject(other,default_b)==b &&
+            DeleteObject(a) && DeleteObject(b) && DeleteDC(dc) && DeleteDC(other),121);
+}
 void start(void)
 {
     RECT box;
@@ -468,6 +519,7 @@ void start(void)
     verify_pattern_brushes();
     verify_ternary_rops(8);
     verify_ternary_rops(32);
+    verify_pixels();
     require(SelectObject(src,prev)==bitmap && DeleteObject(bitmap) && DeleteDC(src) &&
             SelectObject(dst,original)==brush && DeleteObject(brush) && DeleteObject(copy),18);
     DisplayFreeDC(dst);
