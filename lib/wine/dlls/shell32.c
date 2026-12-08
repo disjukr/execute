@@ -447,6 +447,13 @@ done:
     return result;
 }
 
+/* Wine shell32/shpolicy.c maps restriction IDs to policy values. The
+ * registry is supplied by the guest's opted-in provider, not native Shell. */
+DWORD WINAPI SHRestricted(RESTRICTIONS restriction)
+{
+    return GuiRequest(NULL,GUI_SHELL_RESTRICTED,(DWORD)restriction,NULL);
+}
+
 #include "shell-known-folders.h"
 #include "shell-execute.h"
 #include "shell-items.h"
