@@ -2,7 +2,8 @@ import { memoryFileSystem, type ExecuteFileSystem } from "../browser/file-system
 import { runExecutable } from "../browser/launch";
 
 const array = new URLSearchParams(location.search).has("array");
-const fixture = array ? "shell-item-array.exe" : "shell-items.exe";
+const temporary = new URLSearchParams(location.search).has("temporary");
+const fixture = temporary ? "shell-temporary.exe" : array ? "shell-item-array.exe" : "shell-items.exe";
 const path = "C:\\" + fixture, target = "C:\\Tools\\日本.ExE";
 const mode = new URLSearchParams(location.search).get("mode") ?? "1";
 const result = document.querySelector<HTMLElement>("#result")!;
@@ -10,14 +11,21 @@ const files: ExecuteFileSystem = memoryFileSystem({
   [path]: await fetch("./" + fixture).then(response => response.blob()),
   [target]: await fetch("./shell-items.exe").then(response => response.blob()),
 });
-if (mode === "2") {
+if (!temporary && mode === "2") {
   const file = await fetch("./shell-allocator.dll").then(response => response.blob());
   const read = files.readFile;
   files.readFile = path => path.toLowerCase() === "c:\\combase.dll" ? file : read(path);
 }
 const visited: string[] = [];
-if (mode !== "0") files.stat = async path => {
+if (mode !== "0") files.stat = async (path, fields) => {
   visited.push(path);
+  if (temporary) {
+    if (!fields?.temporary) throw Error("Missing temporary metadata request");
+    if (path === "E:\\Data\\flagged.txt") return {kind:"file",temporary:true};
+    if (path === "E:\\Data\\ordinary.txt") return {kind:"file",temporary:false};
+    if (path === "E:\\Denied\\unknown.txt") throw Error("Workspace denied");
+    return undefined;
+  }
   if (path === "C:\\" || path === "C:\\Tools") return {kind:"directory"};
   if (path === target || path === "C:\\Tools\\ascii.txt" || (mode === "3" && path === "C:\\Tools\\Sub\\leaf.txt")) return {kind:"file"};
 };

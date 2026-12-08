@@ -514,6 +514,40 @@ DWORD WINAPI SHRestricted(RESTRICTIONS restriction)
 #include "shell-items.h"
 #include "shell-csidl.h"
 
+/* Shell ordinal 714. Native Windows recognizes the per-user LocalAppData
+ * Temp subtree even for absent leaves, and existing objects with the
+ * temporary attribute outside it. TMP/TEMP environment overrides alone do
+ * not grant that classification. Supported drive paths remain guest-only. */
+BOOL WINAPI PathIsTemporaryW(const WCHAR *path)
+{
+    if (!path) return FALSE;
+    UINT length = 0;
+    while (length < MAX_PATH && path[length]) ++length;
+    if (length < 3 || length >= MAX_PATH || !shell_absolute_path(path)) return FALSE;
+
+    PWSTR local = NULL;
+    if (SUCCEEDED(SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DONT_VERIFY, NULL, &local))) {
+        WCHAR root[MAX_PATH];
+        UINT n = shell_path_length(local);
+        BOOL matches = FALSE;
+        if (n + 5 < MAX_PATH) {
+            for (UINT i = 0; i < n; ++i) root[i] = local[i];
+            if (root[n - 1] != L'\\') root[n++] = L'\\';
+            root[n++] = L'T'; root[n++] = L'e'; root[n++] = L'm'; root[n++] = L'p';
+            root[n] = 0;
+            if (length >= n && (length == n || path[n] == L'\\')) {
+                WCHAR prefix[MAX_PATH];
+                for (UINT i = 0; i < n; ++i) prefix[i] = path[i];
+                prefix[n] = 0;
+                matches = shell_case_equal(root, prefix);
+            }
+        }
+        ILFree((PIDLIST_RELATIVE)local);
+        if (matches) return TRUE;
+    }
+    return GuiRequest(NULL, GUI_SHELL_STAT, 2, (unsigned *)path) == 1;
+}
+
 /* Wine shell32/shellole.c's HDROP APIs operate on movable global memory,
  * not host file names or handles. Bound every walk by GlobalSize so a
  * malformed DROPFILES cannot turn the terminator search into an overread. */

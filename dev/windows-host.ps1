@@ -160,6 +160,9 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             'registry' { [ExecuteTestRegistry]::Query($message.hive, $message.path, $message.view, $message.name, $message.read) }
             'registryWrite' { [ExecuteTestRegistry]::Write($message.hive, $message.path, $message.view, $message.name, $message.type, $message.bytes) }
             'packages' { Get-PackageLaunchInfo $message.exe }
+            'temporaryAttribute' {
+                ([IO.File]::GetAttributes([string]$message.path) -band [IO.FileAttributes]::Temporary) -ne 0
+            }
             default { throw 'Unknown Windows helper operation' }
         }
         $reply = @{ id = $message.id; value = $result }

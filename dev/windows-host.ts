@@ -215,7 +215,10 @@ export function windowsHostPlugin(): Plugin {
           if (!info || (!info.isDirectory() && !info.isFile()))
             throw new HttpError(404, "Path not found");
           res.setHeader("Content-Type", "application/json");
-          res.end(JSON.stringify({ kind: info.isDirectory() ? "directory" : "file" }));
+          const kind = info.isDirectory() ? "directory" : "file";
+          const temporary = url.searchParams.get("temporary") === "1"
+            ? await helper.request({ operation: "temporaryAttribute", path }) : undefined;
+          res.end(JSON.stringify({ kind, temporary: typeof temporary === "boolean" ? temporary : undefined }));
           return;
         }
         if (operation === "wine-gui") {

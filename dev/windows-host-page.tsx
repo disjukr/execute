@@ -63,9 +63,11 @@ function HostTest() {
       const scope = new AbortController();
       processScope = scope;
       const fileSystem: ExecuteFileSystem = {
-        async stat(path) {
+        async stat(path, fields) {
           if (wineGui && wineGuiNameFromPath(path)) return { kind: "file" };
-          return (await post("stat?" + new URLSearchParams({ path }), undefined, scope.signal, true))?.json();
+          const query = new URLSearchParams({ path });
+          if (fields?.temporary) query.set("temporary", "1");
+          return (await post("stat?" + query, undefined, scope.signal, true))?.json();
         },
         async readFile(path) {
           const dll = wineGui && wineGuiNameFromPath(path);
