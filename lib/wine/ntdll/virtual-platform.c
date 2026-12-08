@@ -547,6 +547,25 @@ void set_guest_nls_peb(uintptr_t peb, uintptr_t ansi, uintptr_t oem, uintptr_t c
     guest_write(peb+offsetof(PEB,UnicodeCaseTableData),&cases,sizeof(cases));
 }
 
+/* The opted-in GDI backend owns these views. Guest code may update DC_ATTR
+ * but cannot upgrade the separate handle-table section to writable. */
+uintptr_t map_guest_gdi_view(size_t size, unsigned writable)
+{
+    if (!size || size % PAGE) return 0;
+    struct file_view *view;
+    const unsigned rights = VPROT_READ | (writable ? VPROT_WRITE : 0);
+    uintptr_t address = 0;
+    begin_mapping();
+    if (!map_view(&view,NULL,size,0,SEC_FILE | rights,0,0,granularity_mask)) {
+        if (vm_prepare_contiguous((uintptr_t)view->base,size)) {
+            address = (uintptr_t)view->base;
+            set_page_vprot(view->base,size,rights | VPROT_COMMITTED);
+        } else delete_view(view);
+    }
+    end_mapping();
+    return address;
+}
+
 void discard_guest_nls_view(uintptr_t address)
 {
     begin_mapping();

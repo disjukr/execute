@@ -69,7 +69,7 @@ static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
 enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_CREATE_MUTANT, NATIVE_RELEASE_MUTANT, NATIVE_OPEN_SEMAPHORE, NATIVE_CREATE_SEMAPHORE, NATIVE_RELEASE_SEMAPHORE, NATIVE_UPDATE_WNF, NATIVE_QUERY_SYSTEM_EX, NATIVE_SET_VALUE_KEY, NATIVE_QUERY_OBJECT, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
-enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_REGISTER_WINDOW_MESSAGE, WINE_GET_CLIPBOARD_FORMAT_NAME, WINE_GET_PROCESS_DPI_CONTEXT, WINE_GET_CLASS_NAME, WINE_GET_FOREGROUND_WINDOW, WINE_GET_THREAD_STATE, WINE_GET_WINDOW_TEXT, WINE_MESSAGE_CALL, WINE_GET_WINDOW_ANCESTOR, WINE_GET_GUI_THREAD_INFO, WINE_CALL_NO_PARAM, WINE_GET_KEYBOARD_STATE, WINE_GET_KEY_STATE, WINE_SET_FOCUS, WINE_BUILD_HWND_LIST, WINE_QUERY_WINDOW, WINE_GET_ASYNC_KEY_STATE, WINE_GET_CURSOR_POS, WINE_GET_PROP, WINE_SET_PROP, WINE_REMOVE_PROP, WINE_CALL_TWO_PARAM, WINE_WIN32U_COUNT };
+enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_REGISTER_WINDOW_MESSAGE, WINE_GET_CLIPBOARD_FORMAT_NAME, WINE_GET_PROCESS_DPI_CONTEXT, WINE_GET_CLASS_NAME, WINE_GET_FOREGROUND_WINDOW, WINE_GET_THREAD_STATE, WINE_GET_WINDOW_TEXT, WINE_MESSAGE_CALL, WINE_GET_WINDOW_ANCESTOR, WINE_GET_GUI_THREAD_INFO, WINE_CALL_NO_PARAM, WINE_GET_KEYBOARD_STATE, WINE_GET_KEY_STATE, WINE_SET_FOCUS, WINE_BUILD_HWND_LIST, WINE_QUERY_WINDOW, WINE_GET_ASYNC_KEY_STATE, WINE_GET_CURSOR_POS, WINE_GET_PROP, WINE_SET_PROP, WINE_REMOVE_PROP, WINE_CALL_TWO_PARAM, WINE_GDI_CREATE_COMPATIBLE_DC, WINE_GDI_DELETE_OBJECT_APP, WINE_WIN32U_COUNT };
 static uint64_t wine_win32u_pc[WINE_WIN32U_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
@@ -335,6 +335,7 @@ WINE_IMPORT("start_process") int start_process(uintptr_t image, uintptr_t stack,
                                               uintptr_t path, uintptr_t command, uintptr_t cwd, unsigned pid, unsigned tid, unsigned processors,
                                               uintptr_t api_set_schema);
 WINE_IMPORT("RtlGetCurrentPeb") uintptr_t current_peb(void);
+#include "wine-gdi-memory.h"
 WINE_IMPORT("GetCommandLineW") uintptr_t command_line(void);
 WINE_IMPORT("process_heap_handle") uintptr_t process_heap_handle(void);
 #define PATH_OFFSET (48*1024)
@@ -1737,6 +1738,16 @@ static int step(int single_slice) {
             if (regs.rip == wine_win32u_pc[WINE_GET_CURSOR_POS] &&
                 (uint32_t)regs.gpr[0]==WINE_GET_CURSOR_POS_SERVICE) {
                 regs.gpr[0]=read_guest_cursor_position(regs.gpr[10]);
+                return 0;
+            }
+            if (wine_gdi_memory.table && regs.rip == wine_win32u_pc[WINE_GDI_CREATE_COMPATIBLE_DC] &&
+                (uint32_t)regs.gpr[0] == WINE_GDI_CREATE_COMPATIBLE_DC_SERVICE) {
+                regs.gpr[0]=wine_gdi_create_dc(regs.gpr[10]);
+                return 0;
+            }
+            if (wine_gdi_memory.table && regs.rip == wine_win32u_pc[WINE_GDI_DELETE_OBJECT_APP] &&
+                (uint32_t)regs.gpr[0] == WINE_GDI_DELETE_OBJECT_APP_SERVICE) {
+                regs.gpr[0]=wine_gdi_delete_object(regs.gpr[10]);
                 return 0;
             }
             if ((regs.rip == wine_win32u_pc[WINE_GET_PROP] && (uint32_t)regs.gpr[0]==WINE_GET_PROP_SERVICE) ||
