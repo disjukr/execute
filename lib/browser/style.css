@@ -284,9 +284,15 @@
   height: 34px;
   display: flex;
   align-items: center;
+  direction: ltr;
   overflow: hidden;
   user-select: none;
   touch-action: none;
+}
+/* The DWM flag mirrors only the non-client caption. Canvas and guest menus
+ * keep their coordinate system and text direction. */
+.execute-window[data-dwm-nonclient-rtl] > .execute-caption {
+  direction: rtl;
 }
 .execute-window[data-active] > .execute-caption {
   background: var(--dwm-caption, linear-gradient(105deg, #e6eef8, #eef3f9 80%));
@@ -296,7 +302,7 @@
   grid-template: 16px / 16px;
   width: 16px;
   height: 16px;
-  margin-left: 10px;
+  margin-inline-start: 10px;
 }
 .execute-caption .execute-title {
   flex: 1;
@@ -316,7 +322,7 @@
   background: #dfe6ee;
 }
 .execute-caption button:last-child {
-  border-radius: 0 var(--caption-corner) 0 0;
+  border-start-end-radius: var(--caption-corner);
 }
 .execute-caption button:last-child:hover {
   background: #c42b1c;

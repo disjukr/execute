@@ -53,6 +53,12 @@ static LRESULT CALLBACK frame_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp
     }
     if (message == WM_KEYDOWN) {
         switch (wp) {
+        case 'R':
+            if (set(hwnd, DWMWA_NONCLIENT_RTL_LAYOUT, 2) != S_OK) ExitProcess(24);
+            return 0;
+        case 'U':
+            if (set(hwnd, DWMWA_NONCLIENT_RTL_LAYOUT, FALSE) != S_OK) ExitProcess(25);
+            return 0;
         case 'T':
             if (set(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, 2) != S_OK) ExitProcess(21);
             return 0;
@@ -192,6 +198,15 @@ void start(void)
         DwmGetWindowAttribute(live, DWMWA_TRANSITIONS_FORCEDISABLED, &setting, sizeof(setting)) != E_INVALIDARG ||
         setting != 0x12345678 ||
         set(live, DWMWA_TRANSITIONS_FORCEDISABLED, FALSE) != S_OK) ExitProcess(16);
+    if (DwmGetWindowAttribute(live, DWMWA_NONCLIENT_RTL_LAYOUT, &setting, sizeof(setting)) != E_INVALIDARG ||
+        DwmGetWindowAttribute(invalid, DWMWA_NONCLIENT_RTL_LAYOUT, &setting, 2) != E_INVALIDARG ||
+        DwmGetWindowAttribute(invalid, DWMWA_NONCLIENT_RTL_LAYOUT, &setting, sizeof(setting)) != E_HANDLE ||
+        DwmSetWindowAttribute(live, DWMWA_NONCLIENT_RTL_LAYOUT, &arg, 2) != E_INVALIDARG ||
+        set(invalid, DWMWA_NONCLIENT_RTL_LAYOUT, TRUE) != E_HANDLE ||
+        set(live, DWMWA_NONCLIENT_RTL_LAYOUT, 2) != S_OK ||
+        DwmGetWindowAttribute(live, DWMWA_NONCLIENT_RTL_LAYOUT, &setting, sizeof(setting)) != E_INVALIDARG ||
+        setting != 0x12345678 ||
+        set(live, DWMWA_NONCLIENT_RTL_LAYOUT, FALSE) != S_OK) ExitProcess(17);
     ExitProcess(42);
 }
 #endif
