@@ -26,6 +26,8 @@ GetStockObject
 CreateFontIndirectW
 AddFontMemResourceEx
 RemoveFontMemResourceEx
+AddFontResourceExW
+RemoveFontResourceExW
 GetTextMetricsW
 GetTextExtentPoint32W
 GetTextExtentExPointW

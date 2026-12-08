@@ -207,6 +207,11 @@ try {
       } } : {}),
       ...(pidlFixture ? { statFile(path) { pidlStats.push(path); } } : {}),
       async readFile(path) {
+        if (fontMetricsFixture && ['c:\\fixture\\brokenmetrics.ttf','c:\\fixture\\absentmetrics.ttf']
+            .includes(path.toLowerCase())) {
+          window.fontFileRequests.push(path);
+          return path.toLowerCase().includes('broken') ? new Uint8Array(15) : undefined;
+        }
         if ((fontMetricsFixture || fontRenderFixture) && path.toLowerCase()==='c:\\fixture\\executemetrics.ttf') {
           window.fontFileRequests.push(path);
           return new Uint8Array(await (await fetch('execute-metrics.ttf')).arrayBuffer());

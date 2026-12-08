@@ -21,6 +21,34 @@ void start(void)
     TEXTMETRICW tm={.tmAscent=12345};
     if (GetTextMetricsW(one,&tm) || tm.tmAscent!=12345) ExitProcess(2);
 
+    const WCHAR file_font[]=L"C:\\Fixture\\ExecuteMetrics.ttf",
+                same_font[]=L"c:\\fixture\\EXECUTEMETRICS.ttf";
+    if (AddFontResourceExW(file_font,0,NULL) ||
+        AddFontResourceExW(file_font,FR_NOT_ENUM,NULL) ||
+        AddFontResourceExW(file_font,FR_PRIVATE|8,NULL) ||
+        AddFontResourceExW(file_font,FR_PRIVATE,&tm) ||
+        AddFontResourceExW(L"ExecuteMetrics.ttf",FR_PRIVATE,NULL) ||
+        AddFontResourceExW(L"C:\\Fixture\\..\\ExecuteMetrics.ttf",FR_PRIVATE,NULL) ||
+        AddFontResourceExW(L"C:\\Fixture\\ExecuteMetrics.ttf:stream",FR_PRIVATE,NULL) ||
+        AddFontResourceExW(L"C:\\Fixture\\BrokenMetrics.ttf",FR_PRIVATE,NULL) ||
+        AddFontResourceExW(L"C:\\Fixture\\AbsentMetrics.ttf",FR_PRIVATE,NULL) ||
+        RemoveFontResourceExW(file_font,FR_PRIVATE,NULL))
+        ExitProcess(27);
+    if (AddFontResourceExW(file_font,FR_PRIVATE|FR_NOT_ENUM,NULL)!=1 ||
+        AddFontResourceExW(file_font,FR_PRIVATE,NULL)!=1 ||
+        RemoveFontMemResourceEx(NULL) || SelectObject(one,first)!=first ||
+        !GetTextMetricsW(one,&tm) || tm.tmHeight!=23 ||
+        !RemoveFontResourceExW(same_font,FR_PRIVATE,NULL) ||
+        RemoveFontResourceExW(file_font,FR_PRIVATE,NULL) ||
+        SelectObject(two,first)!=system || !GetTextMetricsW(two,&tm) ||
+        !RemoveFontResourceExW(file_font,FR_PRIVATE|FR_NOT_ENUM,NULL) ||
+        RemoveFontResourceExW(file_font,FR_PRIVATE|FR_NOT_ENUM,NULL))
+        ExitProcess(28);
+    if (!GetTextMetricsW(one,&tm) || !GetTextMetricsW(two,&tm) ||
+        SelectObject(one,first)!=first || GetTextMetricsW(one,&tm) ||
+        SelectObject(two,system)!=first || GetTextMetricsW(two,&tm))
+        ExitProcess(29);
+
     HANDLE file=CreateFileW(L"C:\\Fixture\\ExecuteMetrics.ttf",GENERIC_READ,FILE_SHARE_READ,
                             NULL,OPEN_EXISTING,0,NULL);
     DWORD bytes=0,count=123;

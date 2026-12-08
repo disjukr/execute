@@ -106,14 +106,14 @@ static void *gdi_memset(void *dst,int value,SIZE_T size)
     __stosb(dst,value,size);
     return dst;
 }
-struct memory_font_resource;
+struct registered_font_resource;
 typedef struct browser_device {
     struct gdi_physdev dev;
     dib_info dib;
     HBITMAP bitmap;
     INT dpi_scale;
     TEXTMETRICW selected_metrics;
-    struct memory_font_resource *selected_face;
+    struct registered_font_resource *selected_face;
     UINT selected_scale;
     BYTE selected_quality;
     HWND hwnd;
@@ -185,14 +185,17 @@ static HFONT get_system_font(void)
 #include "gdi-sfnt-metrics.h"
 #include "gdi-sfnt-outline.h"
 __declspec(dllimport) LONG WINAPI RtlCompareUnicodeStrings(LPCWCH,SIZE_T,LPCWCH,SIZE_T,BOOLEAN);
-struct memory_font_resource {
-    struct memory_font_resource *next;
+struct registered_font_resource {
+    struct registered_font_resource *next;
     HANDLE token;
+    WCHAR *path; /* NULL for private, never-enumerable memory registrations. */
+    UINT path_length;
+    DWORD flags;
     SIZE_T references;
     struct gdi_face_design face;
     BYTE bytes[];
 };
-static struct memory_font_resource *registered_fonts;
+static struct registered_font_resource *registered_fonts;
 static DWORD next_memory_font;
 
 HANDLE WINAPI AddFontMemResourceEx(PVOID bytes,DWORD size,PVOID reserved,DWORD *count)
@@ -201,9 +204,9 @@ HANDLE WINAPI AddFontMemResourceEx(PVOID bytes,DWORD size,PVOID reserved,DWORD *
         RtlSetLastWin32Error(ERROR_INVALID_PARAMETER);
         return NULL;
     }
-    SIZE_T allocation=sizeof(struct memory_font_resource)+(SIZE_T)size;
-    if (allocation<sizeof(struct memory_font_resource)) return NULL;
-    struct memory_font_resource *font=malloc(allocation);
+    SIZE_T allocation=sizeof(struct registered_font_resource)+(SIZE_T)size;
+    if (allocation<sizeof(struct registered_font_resource)) return NULL;
+    struct registered_font_resource *font=malloc(allocation);
     if (!font) return NULL;
     /* Preserve a real selected face even after the caller reuses its
      * input bytes or unregisters it; only outstanding DCs retain it. */
@@ -220,32 +223,131 @@ HANDLE WINAPI AddFontMemResourceEx(PVOID bytes,DWORD size,PVOID reserved,DWORD *
     }
     /* Opaque process-local cookie, never passed to CloseHandle. */
     font->token=(HANDLE)(ULONG_PTR)(0x4d46000000000000ull | ++next_memory_font);
-    pthread_mutex_unlock(&gdi_lock);
-    *count=1;
-    pthread_mutex_lock(&gdi_lock);
+    font->path=NULL;
+    font->path_length=0;
+    font->flags=FR_PRIVATE|FR_NOT_ENUM;
     font->references=1;
     font->next=registered_fonts;
     registered_fonts=font;
     HANDLE token=font->token;
     pthread_mutex_unlock(&gdi_lock);
+    *count=1;
     return token;
 }
 
-static void release_gdi_face(struct memory_font_resource *face)
+static void release_gdi_face(struct registered_font_resource *face)
 {
     if (!face) return;
     pthread_mutex_lock(&gdi_lock);
     BOOL destroy=!--face->references;
     pthread_mutex_unlock(&gdi_lock);
-    if (destroy) free(face);
+    if (destroy) {
+        if (face->path) free(face->path);
+        free(face);
+    }
 }
 
 BOOL WINAPI RemoveFontMemResourceEx(HANDLE token)
 {
+    if (!token) return FALSE;
     pthread_mutex_lock(&gdi_lock);
-    struct memory_font_resource **cursor=&registered_fonts;
+    struct registered_font_resource **cursor=&registered_fonts;
     while (*cursor && (*cursor)->token!=token) cursor=&(*cursor)->next;
-    struct memory_font_resource *removed=*cursor;
+    struct registered_font_resource *removed=*cursor;
+    if (removed) *cursor=removed->next;
+    pthread_mutex_unlock(&gdi_lock);
+    if (!removed) return FALSE;
+    release_gdi_face(removed);
+    return TRUE;
+}
+
+/* Compact registration deliberately supports explicit drive-absolute guest
+ * paths only, and process-private records only. No host discovery, relative
+ * search, aliases, registered Windows Fonts directory, or global installation. */
+static UINT private_font_path_length(const WCHAR *path,DWORD flags,const void *reserved)
+{
+    if (!path || reserved || !(flags&FR_PRIVATE) || (flags&~(FR_PRIVATE|FR_NOT_ENUM)))
+        return 0;
+    WCHAR drive=path[0]|32;
+    if (drive<L'a' || drive>L'z' || path[1]!=L':' || path[2]!=L'\\') return 0;
+    UINT segment=3;
+    for (UINT i=3;i<32767;i++) {
+        WCHAR c=path[i];
+        if (!c || c==L'\\') {
+            UINT size=i-segment;
+            if (!size || path[i-1]==L' ' || path[i-1]==L'.') return 0;
+            if (!c) return i;
+            segment=i+1;
+        } else if (c<L' ' || c==L'/' || c==L':' || c==L'*' || c==L'?' ||
+                   c==L'<' || c==L'>' || c==L'|' || c==L'"') return 0;
+    }
+    return 0;
+}
+
+INT WINAPI AddFontResourceExW(const WCHAR *path,DWORD flags,void *reserved)
+{
+    UINT path_length=private_font_path_length(path,flags,reserved);
+    if (!path_length) return 0;
+    HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    if (file==INVALID_HANDLE_VALUE) return 0;
+
+    /* Regular guest files are opened read-only. Read through the existing
+     * guest file provider; sfnt offsets and file length are DWORDs. */
+    DWORD size=0,capacity=0;
+    struct registered_font_resource *font=NULL;
+    BOOL eof=FALSE;
+    for (;;) {
+        if (size==capacity) {
+            if (capacity==MAXDWORD) {
+                BYTE excess;
+                DWORD read=0;
+                eof=ReadFile(file,&excess,1,&read,NULL) && !read;
+                break;
+            }
+            capacity=!capacity ? 4096 : capacity>MAXDWORD/2 ? MAXDWORD : 2*capacity;
+            SIZE_T allocation=sizeof(*font)+(SIZE_T)capacity;
+            void *new_font=font ? HeapReAlloc(GetProcessHeap(),0,font,allocation) : malloc(allocation);
+            if (!new_font) break;
+            font=new_font;
+        }
+        DWORD read=0,requested=capacity-size;
+        if (!ReadFile(file,font->bytes+size,requested,&read,NULL) || read>requested) break;
+        if (!read) { eof=TRUE; break; }
+        size+=read;
+    }
+    BOOL closed=CloseHandle(file);
+    if (!closed || !eof || !font || !sfnt_read_face((struct sfnt_view){font->bytes,size},&font->face)) {
+        if (font) free(font);
+        return 0;
+    }
+    font->path=malloc((SIZE_T)(path_length+1)*sizeof(*path));
+    if (!font->path) { free(font); return 0; }
+    region_memcpy(font->path,path,(SIZE_T)(path_length+1)*sizeof(*path));
+    font->path_length=path_length;
+    font->flags=flags;
+    font->token=NULL;
+    font->references=1;
+    pthread_mutex_lock(&gdi_lock);
+    font->next=registered_fonts;
+    registered_fonts=font;
+    pthread_mutex_unlock(&gdi_lock);
+    return 1;
+}
+
+BOOL WINAPI RemoveFontResourceExW(const WCHAR *path,DWORD flags,void *reserved)
+{
+    UINT path_length=private_font_path_length(path,flags,reserved);
+    if (!path_length) return FALSE;
+    pthread_mutex_lock(&gdi_lock);
+    struct registered_font_resource **cursor=&registered_fonts;
+    while (*cursor) {
+        const struct registered_font_resource *font=*cursor;
+        if (font->path && font->flags==flags && font->path_length==path_length &&
+            !RtlCompareUnicodeStrings(font->path,path_length,path,path_length,TRUE))
+            break;
+        cursor=&(*cursor)->next;
+    }
+    struct registered_font_resource *removed=*cursor;
     if (removed) *cursor=removed->next;
     pthread_mutex_unlock(&gdi_lock);
     if (!removed) return FALSE;
@@ -261,7 +363,7 @@ static UINT face_name_length(const WCHAR name[LF_FACESIZE])
 }
 
 /* Called while holding the GDI registry/selection lock. */
-static struct memory_font_resource *realize_gdi_face(const LOGFONTW *request,
+static struct registered_font_resource *realize_gdi_face(const LOGFONTW *request,
                                                      TEXTMETRICW *metrics,UINT *scale)
 {
     /* Until a full font driver exists, exact name/style only; an unknown
@@ -270,7 +372,7 @@ static struct memory_font_resource *realize_gdi_face(const LOGFONTW *request,
     if (!length || length==LF_FACESIZE || request->lfEscapement || request->lfOrientation ||
         request->lfWidth) return NULL;
     UINT weight=request->lfWeight ? request->lfWeight : FW_NORMAL;
-    for (struct memory_font_resource *res=registered_fonts;res;res=res->next) {
+    for (struct registered_font_resource *res=registered_fonts;res;res=res->next) {
         const struct gdi_face_design *face=&res->face;
         if (weight!=face->weight || (request->lfItalic!=0)!=face->italic ||
             RtlCompareUnicodeStrings(request->lfFaceName,length,face->family,
@@ -1620,7 +1722,7 @@ HGDIOBJ WINAPI SelectObject(HDC h,HGDIOBJ obj)
             dc->hFont=GDI_inc_ref_count(obj);
             if (dc->physDev!=&dc->nulldrv) {
                 browser_device *device=(browser_device *)dc->physDev;
-                struct memory_font_resource *prior=device->selected_face;
+                struct registered_font_resource *prior=device->selected_face;
                 device->selected_face=realize_gdi_face(&font->logfont,&device->selected_metrics,
                                                       &device->selected_scale);
                 device->selected_quality=font->logfont.lfQuality;
