@@ -357,6 +357,72 @@ static void check_enum_browser(void)
         GetLastError()!=ERROR_INVALID_HANDLE) ExitProcess(121);
 }
 #endif
+static void check_tab_order(HWND dialog,HWND first,HWND branch,HWND a,HWND b,HWND last,HWND owned,HWND stale)
+{
+    const HWND low_dialog=(HWND)(UINT_PTR)LOWORD(dialog), low_first=(HWND)(UINT_PTR)LOWORD(first);
+    SetLastError(873);
+    if (GetNextDlgTabItem(dialog,NULL,FALSE)!=first ||
+        GetNextDlgTabItem(low_dialog,dialog,FALSE)!=first ||
+        GetNextDlgTabItem(dialog,NULL,TRUE) ||
+        GetNextDlgTabItem(dialog,low_dialog,TRUE) || GetLastError()!=873)
+        ExitProcess(122);
+    if (GetNextDlgTabItem(dialog,low_first,FALSE)!=a ||
+        GetNextDlgTabItem(dialog,a,FALSE)!=b ||
+        GetNextDlgTabItem(dialog,b,FALSE)!=last ||
+        GetNextDlgTabItem(dialog,last,FALSE)!=first ||
+        GetNextDlgTabItem(dialog,first,TRUE)!=last ||
+        GetNextDlgTabItem(dialog,last,TRUE)!=b ||
+        GetNextDlgTabItem(dialog,b,TRUE)!=a ||
+        GetNextDlgTabItem(dialog,a,TRUE)!=first) ExitProcess(123);
+#ifdef TEST_WINE_WIN32U
+    #define CHILD(p,c) NtUserCallHwndParam(p,(ULONG_PTR)c,WINE_IS_CHILD_SELECTOR)
+    if (NtUserCallHwnd(low_first,WINE_GET_FULL_WINDOW_HANDLE_SELECTOR)!=(ULONG_PTR)first ||
+        NtUserCallHwnd(stale,WINE_GET_FULL_WINDOW_HANDLE_SELECTOR)!=(ULONG_PTR)stale ||
+        NtUserCallHwnd((HWND)(UINT_PTR)0xfffd,WINE_GET_FULL_WINDOW_HANDLE_SELECTOR)!=0xfffffffdU)
+        ExitProcess(124);
+#else
+    #define CHILD(p,c) IsChild(p,c)
+#endif
+    if (!CHILD(low_dialog,a) || !CHILD(branch,b) || CHILD(dialog,dialog) ||
+        CHILD(DESKTOP(),a) || CHILD(dialog,owned) || CHILD(branch,first) ||
+        CHILD(dialog,stale) || CHILD(stale,a) ||
+        CHILD((HWND)((UINT_PTR)dialog|((UINT_PTR)1<<32)),a) ||
+        !CHILD(dialog,last) || GetLastError()!=873) ExitProcess(125);
+    #undef CHILD
+}
+#ifndef TEST_WINE_WIN32U
+static HWND tab_child(HWND parent,DWORD style,DWORD exstyle)
+{
+    HWND child=enum_window(WS_CHILD,parent);
+    if (!child || !GuiRequest(child,GUI_WINDOW_STYLE,style|WS_CHILD,NULL)) ExitProcess(126);
+    if (exstyle) {
+        SetLastError(0);
+        if (SetWindowLongPtrW(child,GWL_EXSTYLE,exstyle) || GetLastError() ||
+            GetWindowLongPtrW(child,GWL_EXSTYLE)!=exstyle) ExitProcess(127);
+    }
+    return child;
+}
+static void check_tab_browser(void)
+{
+    WNDCLASSW cls={.lpszClassName=enum_class,.lpfnWndProc=wndproc};
+    if (!(enum_atom=RegisterClassW(&cls))) ExitProcess(128);
+    HWND dialog=enum_window(WS_POPUP|WS_VISIBLE,NULL);
+    HWND owned=enum_window(WS_POPUP|WS_VISIBLE,dialog);
+    HWND stale=tab_child(dialog,0,0);
+    if (!dialog || !owned || !GuiRequest(stale,GUI_RELEASE_WINDOW,0,NULL)) ExitProcess(129);
+    HWND last=tab_child(dialog,WS_VISIBLE|WS_TABSTOP,0);
+    HWND opaque=tab_child(dialog,WS_VISIBLE,0);
+    tab_child(opaque,WS_TABSTOP|WS_VISIBLE,0); /* not a WS_EX_CONTROLPARENT */
+    HWND branch=tab_child(dialog,WS_VISIBLE,WS_EX_CONTROLPARENT);
+    HWND b=tab_child(branch,WS_TABSTOP|WS_VISIBLE,0);
+    HWND a=tab_child(branch,WS_TABSTOP|WS_VISIBLE,0);
+    tab_child(dialog,WS_VISIBLE,0);
+    tab_child(dialog,WS_TABSTOP,0);
+    tab_child(dialog,WS_TABSTOP|WS_VISIBLE|WS_DISABLED,0);
+    HWND first=tab_child(dialog,WS_TABSTOP|WS_VISIBLE,0);
+    check_tab_order(dialog,first,branch,a,b,last,owned,stale);
+}
+#endif
 static void check_guest_key(const UINT key,const BOOL down,const BOOL expect_toggle)
 {
     struct { BYTE data[256]; DWORD sentinel; } state={.sentinel=0xdecafbad};
@@ -588,6 +654,19 @@ static void browser_keyboard(void)
 void start(void)
 {
     WCHAR *cmd=GetCommandLineW();
+    if (*cmd=='T') {
+        cmd++;
+        HWND args[8];
+        for (unsigned i=0;i<ARRAYSIZE(args);i++) args[i]=handle(&cmd);
+        check_tab_order(args[0],args[1],args[2],args[3],args[4],args[5],args[6],args[7]);
+        ExitProcess(42);
+    }
+#ifndef TEST_WINE_WIN32U
+    if (*cmd=='B') {
+        check_tab_browser();
+        ExitProcess(42);
+    }
+#endif
 #ifdef TEST_WINE_WIN32U
     if (*cmd=='N') {
         check_pinned_window_lists(cmd+1);

@@ -66,6 +66,8 @@ GetWindowRect
 GetClientRect
 GetDlgCtrlID
 GetDlgItem
+GetNextDlgTabItem
+IsChild
 EnumWindows
 EnumChildWindows
 MapWindowPoints

@@ -1411,6 +1411,10 @@ static int step(int single_slice) {
                     regs.gpr[0] = present;
                     return 0;
                 }
+                if (selector==WINE_GET_FULL_WINDOW_HANDLE_SELECTOR) {
+                    regs.gpr[0]=window_query(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_FULL_HANDLE);
+                    return 0;
+                }
                 if (selector==WINE_GET_LAST_ACTIVE_POPUP_SELECTOR) {
                     const uint32_t popup=window_query(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_LAST_ACTIVE_POPUP);
                     regs.gpr[0]=popup ? popup : hwnd;
@@ -1459,6 +1463,11 @@ static int step(int single_slice) {
                     const unsigned operation=selector==WINE_MAP_WINDOW_POINTS_SELECTOR ? WINDOW_GEOMETRY_MAP_POINTS :
                         selector==WINE_CLIENT_TO_SCREEN_SELECTOR ? WINDOW_GEOMETRY_CLIENT_TO_SCREEN : WINDOW_GEOMETRY_SCREEN_TO_CLIENT;
                     regs.gpr[0]=window_geometry(regs.gpr[10],operation,regs.gpr[2],GUEST_DESKTOP_DPI);
+                    return 0;
+                }
+                if (selector==WINE_IS_CHILD_SELECTOR) {
+                    regs.gpr[0]=regs.gpr[10]<=UINT32_MAX &&
+                        gui_request(regs.gpr[10],GUI_IS_CHILD_WINDOW,regs.gpr[2],0);
                     return 0;
                 }
                 if (selector==WINE_GET_WINDOW_THREAD_SELECTOR) {

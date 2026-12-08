@@ -3,6 +3,7 @@
 #define COLOR_MAX COLOR_MENUBAR
 #include <windows.h>
 #include <limits.h>
+#include <stdint.h>
 #include "../../process/process-services.h"
 #include "menu-port.h"
 
@@ -227,6 +228,17 @@ LONG WINAPI GetWindowLongA(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,o
 LONG WINAPI GetWindowLongW(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
 LONG_PTR WINAPI GetWindowLongPtrA(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
 LONG_PTR WINAPI GetWindowLongPtrW(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
+BOOL WINAPI IsChild(HWND parent,HWND child)
+{
+    if ((UINT_PTR)parent>UINT32_MAX) return FALSE;
+    return GuiRequest(parent,GUI_IS_CHILD_WINDOW,(unsigned)(UINT_PTR)child,NULL);
+}
+static HWND WIN_GetFullHandle(HWND hwnd)
+{
+    if ((UINT_PTR)hwnd>>16) return hwnd;
+    return (HWND)WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_FULL_HANDLE);
+}
+#include "wine-dialog-tab.inc"
 INT WINAPI GetDlgCtrlID(HWND hwnd) { return (INT)GetWindowLongPtrW(hwnd,GWLP_ID); }
 LONG BuildGuestHwndSiblings(HWND first,ULONG capacity,HWND *buffer,ULONG *size);
 LONG BuildGuestHwndList(HWND first,ULONG capacity,HWND *buffer,ULONG *size,unsigned mode);

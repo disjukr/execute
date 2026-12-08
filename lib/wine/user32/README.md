@@ -202,3 +202,11 @@ lookup still excludes descendant and owner links. The guest has only
 its own virtual desktop; explicit desktop handles, thread-filtered
 lists and the native immersive-app filtering policy are out of scope.
 No host UI handles or callbacks are consulted.
+
+AMD64 `GetNextDlgTabItem` runs the pinned Wine dialog traversal, using
+the guest window's real style and sibling order in both directions.
+It descends into visible enabled `WS_EX_CONTROLPARENT` windows and skips
+hidden, disabled, and non-tab-stop controls. Its `IsChild` and full HWND
+helpers are shared with the pinned Win32u selector paths; ownership and
+desktop ancestry are not child-window relationships. These queries do
+not send notifications or change focus.

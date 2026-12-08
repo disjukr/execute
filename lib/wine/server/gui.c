@@ -609,6 +609,25 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         return 1;
     }
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (op==GUI_QUERY_WINDOW_RELATION && arg==WINDOW_QUERY_FULL_HANDLE) {
+        result[0]=result[1]=result[2]=result[3]=0;
+        if (!current) result[0]=87;
+        else if (hwnd==0xfffd || hwnd==0xfffe) result[1]=(int32_t)(int16_t)hwnd;
+        else if (hwnd>1 && hwnd<0xfffd && w && w->desktop==display_desktop) result[1]=w->handle;
+        else result[1]=hwnd; /* Already full, not an HWND, or currently unknown. */
+        return 1;
+    }
+    if (op==GUI_IS_CHILD_WINDOW) {
+        const struct window *child=get_user_object(arg,NTUSER_OBJ_WINDOW);
+        if (!current || !display_desktop || !w || !child ||
+            w->desktop!=display_desktop || child->desktop!=display_desktop) return 0;
+        while (child->shared->info.style.ws & WS_CHILD) {
+            child=child->parent;
+            if (!child || child==display_desktop->top_window) return 0;
+            if (child==w) return 1;
+        }
+        return 0;
+    }
     if (op==GUI_READ_WINDOW_CAPTION) {
         result[0]=result[1]=result[2]=result[3]=0;
         return arg==0 && !get_window_caption(tid,hwnd,0);
