@@ -28,12 +28,16 @@ ULONG_PTR GuestMonitor(ULONG_PTR first,ULONG_PTR second,UINT operation);
 #define NtUserGetMonitorInfo(monitor,info) ((BOOL)GuestMonitor((ULONG_PTR)(monitor),(ULONG_PTR)(info),GUEST_MONITOR_GET_INFO))
 #endif
 void SurfacePresent(HWND,void *,SIZE_T);
+#ifdef EXECUTE_USER32_WINE_GDI_WINDOW_FIXTURE
+#include "user32-wine-gdi-window.h"
+#else
 __declspec(dllimport) HDC DisplayDC(HWND,int,int,HMENU);
 __declspec(dllimport) HDC DisplayWindowDC(HWND);
 __declspec(dllimport) void *DisplayBits(HDC);
 __declspec(dllimport) HMENU DisplayFreeDC(HDC);
 #ifdef _WIN64
 __declspec(dllimport) HMENU DisplayMenu(HDC);
+#endif
 #endif
 
 BOOL WINAPI GetWindowBand(HWND hwnd,DWORD *band)
@@ -876,6 +880,9 @@ BOOL WINAPI InvalidateRect(HWND hwnd,const RECT *area,BOOL erase)
 HDC WINAPI BeginPaint(HWND hwnd,PAINTSTRUCT *ps)
 {
     HDC display_dc=DisplayWindowDC(hwnd);
+#ifdef EXECUTE_USER32_WINE_GDI_WINDOW_FIXTURE
+    if (!wine_gdi_window_paintable(display_dc)) return NULL;
+#endif
     if (!display_dc || !ps) return NULL;
     unsigned r[4];
     if (!GuiRequest(hwnd,GUI_BEGIN_PAINT,0,r)) return NULL;
@@ -886,7 +893,13 @@ BOOL WINAPI EndPaint(HWND hwnd,const PAINTSTRUCT *ps)
 {
     HDC display_dc=DisplayWindowDC(hwnd);
     if (!display_dc || !ps || ps->hdc!=display_dc) return FALSE;
+#ifdef EXECUTE_USER32_WINE_GDI_WINDOW_FIXTURE
+    void *bits=wine_gdi_window_rgba(display_dc,&ps->rcPaint);
+    if (!bits) return FALSE;
+    SurfacePresent(hwnd,bits,(SIZE_T)ps->rcPaint.right*ps->rcPaint.bottom*4);
+#else
     SurfacePresent(hwnd,DisplayBits(display_dc),(SIZE_T)ps->rcPaint.right*ps->rcPaint.bottom*4);
+#endif
     return TRUE;
 }
 void WINAPI PostQuitMessage(int code) { GuiRequest(NULL,GUI_POST_QUIT,code,NULL); }
