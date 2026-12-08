@@ -147,3 +147,4 @@ RTL_GATE_RETURN(uint32_t, RtlSetControlSecurityDescriptor, (uintptr_t, uint16_t,
 
 /* Wine resolves this through the registered guest module address index. */
 RTL_GATE_RETURN(uintptr_t, RtlPcToFileHeader, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_RETURN(uintptr_t, RtlLookupFunctionTable, (uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
