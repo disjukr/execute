@@ -279,5 +279,6 @@ __declspec(dllimport) LONG WINAPI RtlCompareUnicodeStrings(LPCWCH,SIZE_T,LPCWCH,
 #define lstrlenW wide_length
 #define SetLastError resource_error
 #include "wine-ordinal.inc"
+#include "wine-ctype.inc"
 #undef SetLastError
 #undef lstrlenW

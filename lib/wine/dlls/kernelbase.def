@@ -23,6 +23,7 @@ GlobalSize
 GetCurrentDirectoryW
 CompareStringOrdinal
 FindStringOrdinal
+GetStringTypeW
 PathAllocCanonicalize
 PathAllocCombine
 PathCchAddBackslash
