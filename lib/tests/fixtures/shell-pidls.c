@@ -52,16 +52,19 @@ void start(void)
     if (!alloc || !release || !releases) ExitProcess(2);
 #endif
 
-    /* All four static imports are ordinal-only. Check their named aliases
+    /* Static imports are ordinal-only. Check their named aliases
      * separately, so the fixture catches both kinds of binding regression. */
     HMODULE shell = GetModuleHandleW(L"shell32.dll");
     if (!shell || GetProcAddress(shell,"ILFindLastID") != (FARPROC)ILFindLastID ||
         GetProcAddress(shell,"ILRemoveLastID") != (FARPROC)ILRemoveLastID ||
         GetProcAddress(shell,"ILClone") != (FARPROC)ILClone ||
+        GetProcAddress(shell,"ILCloneFirst") != (FARPROC)ILCloneFirst ||
+        GetProcAddress(shell,"ILCombine") != (FARPROC)ILCombine ||
+        GetProcAddress(shell,"ILGetSize") != (FARPROC)ILGetSize ||
+        GetProcAddress(shell,"ILGetNext") != (FARPROC)ILGetNext ||
         GetProcAddress(shell,"ILFree") != (FARPROC)ILFree) ExitProcess(3);
 
-    if (GetProcAddress(shell, MAKEINTRESOURCEA(19)) ||
-        GetProcAddress(shell, MAKEINTRESOURCEA(156))) ExitProcess(13);
+    if (GetProcAddress(shell, MAKEINTRESOURCEA(156))) ExitProcess(13);
 
     if (ILFindLastID(NULL) || ILRemoveLastID(NULL) || ILClone(NULL) ||
         ILFindLastID((PCUIDLIST_RELATIVE)empty) != (PUITEMID_CHILD)empty ||
@@ -99,6 +102,39 @@ void start(void)
     ILFree(clone);
 #ifdef USE_TASK_ALLOCATOR
     if (releases() != 3) ExitProcess(12);
+#endif
+    PUIDLIST_RELATIVE second = ILGetNext(src);
+    PUIDLIST_RELATIVE tail = ILGetNext(second);
+    if ((BYTE *)second != original + 3 || (BYTE *)tail != original + 8 ||
+        ILGetNext(tail) || ILGetNext(NULL) || ILGetNext((PCUIDLIST_RELATIVE)(malformed + 3)) ||
+        ILGetSize(src) != 10 || ILGetSize(second) != 7 || ILGetSize(tail) != 2 ||
+        ILGetSize(NULL) || ILGetSize((PCUIDLIST_RELATIVE)malformed) ||
+        ILCloneFirst((PCUIDLIST_RELATIVE)(malformed + 3)) || ILCloneFirst(NULL) ||
+        ILCombine(NULL,NULL) || ILCombine((PCIDLIST_ABSOLUTE)original, (PCUIDLIST_RELATIVE)malformed))
+        ExitProcess(14);
+    clone = (PUIDLIST_RELATIVE)ILCloneFirst(src);
+    copy = (BYTE *)clone;
+    if (!copy || copy == original || ILGetSize(clone) != 5 || copy[2] != 0x91 ||
+        copy[3] || copy[4] || original[3] != 5) ExitProcess(15);
+    ILFree(clone);
+    clone = (PUIDLIST_RELATIVE)ILCloneFirst((PCUIDLIST_RELATIVE)empty);
+    if (!clone || ILGetSize(clone) != 2 || (BYTE *)clone == empty) ExitProcess(16);
+    ILFree(clone);
+    clone = (PUIDLIST_RELATIVE)ILCombine((PCIDLIST_ABSOLUTE)original, second);
+    static const BYTE joined[] = {3,0,0x91, 5,0,0xf2,0x11,0x22, 5,0,0xf2,0x11,0x22, 0,0};
+    copy = (BYTE *)clone;
+    if (!copy || ILGetSize(clone) != sizeof(joined)) ExitProcess(17);
+    for (unsigned i = 0; i < sizeof(joined); ++i)
+        if (copy[i] != joined[i]) ExitProcess(18);
+    ILFree(clone);
+    clone = (PUIDLIST_RELATIVE)ILCombine(NULL, src);
+    if (!clone || clone == src || ILGetSize(clone) != 10) ExitProcess(19);
+    ILFree(clone);
+    clone = (PUIDLIST_RELATIVE)ILCombine((PCIDLIST_ABSOLUTE)empty, second);
+    if (!clone || clone == second || ILGetSize(clone) != 7) ExitProcess(20);
+    ILFree(clone);
+#ifdef USE_TASK_ALLOCATOR
+    if (releases() != 8) ExitProcess(21);
 #endif
     ExitProcess(42);
 }

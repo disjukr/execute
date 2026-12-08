@@ -204,6 +204,61 @@ PIDLIST_RELATIVE WINAPI ILClone(PCUIDLIST_RELATIVE pidl)
     return (PIDLIST_RELATIVE)copy;
 }
 
+/* Packed IDs are opaque: their length fields, not their alignment or
+ * filesystem interpretation, define these Wine Shell32 operations. */
+UINT WINAPI ILGetSize(PCUIDLIST_RELATIVE pidl)
+{
+    SIZE_T size;
+    return scan_pidl((const BYTE *)pidl, &size) && size <= UINT_MAX ? (UINT)size : 0;
+}
+
+PUIDLIST_RELATIVE WINAPI ILGetNext(PCUIDLIST_RELATIVE pidl)
+{
+    const BYTE *data = (const BYTE *)pidl;
+    if (!data) return NULL;
+    WORD bytes = pidl_word(data);
+    if (bytes < sizeof(WORD) || (UINT_PTR)data > (UINT_PTR)-1 - bytes - sizeof(WORD))
+        return NULL;
+    return (PUIDLIST_RELATIVE)(data + bytes);
+}
+
+PITEMID_CHILD WINAPI ILCloneFirst(PCUIDLIST_RELATIVE pidl)
+{
+    const BYTE *data = (const BYTE *)pidl;
+    if (!data) return NULL;
+    WORD bytes = pidl_word(data);
+    if (bytes && !ILGetNext(pidl)) return NULL;
+    task_alloc_fn alloc;
+    task_free_fn release;
+    shell_allocator(&alloc, &release);
+    SIZE_T size = (SIZE_T)bytes + sizeof(WORD);
+    BYTE *copy = alloc && release ? alloc(size) : HeapAlloc(GetProcessHeap(), 0, size);
+    if (copy) {
+        for (SIZE_T i = 0; i < bytes; ++i) copy[i] = data[i];
+        copy[bytes] = copy[bytes + 1] = 0;
+    }
+    return (PITEMID_CHILD)copy;
+}
+
+PIDLIST_ABSOLUTE WINAPI ILCombine(PCIDLIST_ABSOLUTE parent, PCUIDLIST_RELATIVE child)
+{
+    if (!parent) return (PIDLIST_ABSOLUTE)ILClone(child);
+    if (!child) return (PIDLIST_ABSOLUTE)ILClone((PCUIDLIST_RELATIVE)parent);
+    UINT first = ILGetSize((PCUIDLIST_RELATIVE)parent), second = ILGetSize(child);
+    if (!first || !second || first - sizeof(WORD) > UINT_MAX - second) return NULL;
+    first -= sizeof(WORD);
+    task_alloc_fn alloc;
+    task_free_fn release;
+    shell_allocator(&alloc, &release);
+    SIZE_T size = (SIZE_T)first + second;
+    BYTE *copy = alloc && release ? alloc(size) : HeapAlloc(GetProcessHeap(), 0, size);
+    if (copy) {
+        for (SIZE_T i = 0; i < first; ++i) copy[i] = ((const BYTE *)parent)[i];
+        for (SIZE_T i = 0; i < second; ++i) copy[first + i] = ((const BYTE *)child)[i];
+    }
+    return (PIDLIST_ABSOLUTE)copy;
+}
+
 void WINAPI ILFree(PIDLIST_RELATIVE pidl)
 {
     if (!pidl) return;
