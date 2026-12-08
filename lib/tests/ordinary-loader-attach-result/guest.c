@@ -51,6 +51,7 @@ void Start(void)
 {
     const BOOL rejecting=*GetCommandLineW()==L'R';
     const WCHAR *name=rejecting ? L"attach-reject.dll" : L"attach-control.dll";
+    const char *ansi_name=rejecting ? "attach-reject.dll" : "attach-control.dll";
     const WCHAR *path=rejecting ? L"C:\\Fixture\\attach-reject.dll" : L"C:\\Fixture\\attach-control.dll";
     if (GetModuleHandleW(name) || GetLastError()!=ERROR_MOD_NOT_FOUND)
         ExitProcess(10);
@@ -73,11 +74,17 @@ void Start(void)
     /* Compare only NULL/identity; do not dereference or otherwise use a handle. */
     _cputs(visible ? "lookup:returned-handle\n" : "lookup:returned-null\n");
     report_error(lookup_error);
+    SetLastError(0);
+    const HMODULE visible_ansi=GetModuleHandleA(ansi_name);
+    const DWORD ansi_error=GetLastError();
+    _cputs(visible_ansi ? "lookup-ansi:returned-handle\n" : "lookup-ansi:returned-null\n");
+    report_error(ansi_error);
     if (rejecting) {
         if (loaded || load_error!=ERROR_DLL_INIT_FAILED) ExitProcess(11);
-        if (visible || lookup_error!=ERROR_MOD_NOT_FOUND) ExitProcess(12);
+        if (visible || lookup_error!=ERROR_MOD_NOT_FOUND || visible_ansi || ansi_error!=ERROR_MOD_NOT_FOUND)
+            ExitProcess(12);
     } else {
-        if (!loaded || loaded!=visible) ExitProcess(13);
+        if (!loaded || loaded!=visible || loaded!=visible_ansi) ExitProcess(13);
         _cputs("control:reentrant-self-lookup\n");
         control_module=loaded;
         InterlockedExchange(&primary_loaded,1);

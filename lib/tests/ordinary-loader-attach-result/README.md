@@ -5,7 +5,7 @@ AMD64 guests. Each calls ordinary `LoadLibraryW` once on an authored DLL.
 One DLL accepts process attach, the other returns `FALSE` from a minimal
 DllMain. The guest checks only the documented API results: load succeeds and
 the name resolves to that image, or load fails with `ERROR_DLL_INIT_FAILED`
-and the name is absent. No returned handle from the failed branch is used
+and the name is absent through both ordinary name encodings. No returned handle from the failed branch is used
 beyond comparing it with NULL. There is no retry, export lookup, custom guest
 code entry, native Windows input, or runtime change.
 
