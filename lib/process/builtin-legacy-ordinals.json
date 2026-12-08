@@ -71,7 +71,8 @@
     ["SetUnhandledExceptionFilter","kernelbase.SetUnhandledExceptionFilter"],
     ["UnhandledExceptionFilter","kernelbase.UnhandledExceptionFilter"],
     ["GetStartupInfoW","code"],
-    ["TerminateProcess","code"]
+    ["TerminateProcess","code"],
+    ["MulDiv","kernelbase.MulDiv"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

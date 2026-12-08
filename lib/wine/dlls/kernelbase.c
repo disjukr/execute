@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <ntstatus.h>
 #include <intrin.h>
+#include <limits.h>
 #include "nls.inc"
 
 #define TRACE(...) ((void)0)
@@ -136,6 +137,26 @@ HMODULE WINAPI LoadLibraryExW(LPCWSTR name, HANDLE reserved, DWORD flags)
         return NULL;
     }
     return handle;
+}
+INT WINAPI MulDiv(INT a, INT b, INT divisor)
+{
+    /* AMD64 Win32 handles a zero product before rejecting INT_MIN
+     * multiplicands. An INT_MIN divisor itself is valid. No TEB writes. */
+    if (!divisor) return -1;
+    if (!a || !b) return 0;
+    if (a == INT_MIN || b == INT_MIN) return -1;
+
+    LONGLONG numerator = (LONGLONG)a * b;
+    LONGLONG denominator = divisor;
+    if (denominator < 0)
+    {
+        numerator = -numerator;
+        denominator = -denominator;
+    }
+    numerator += numerator < 0 ? -(denominator / 2) : denominator / 2;
+    LONGLONG result = numerator / denominator;
+    if (result < -INT_MAX || result > INT_MAX) return -1;
+    return (INT)result;
 }
 __declspec(dllimport) NTSTATUS WINAPI RtlWalkHeap(HANDLE, void *);
 #include "wine-heap-walk.inc"
