@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Legacy WebGL2 texture/presentation fixture</title>
+<style>body{margin:0}canvas{display:block;width:64px;height:64px;image-rendering:pixelated}</style>
+<canvas id="present" width="2" height="2"></canvas>
+<script type="module">
+const canvas = document.querySelector("#present").transferControlToOffscreen();
+const worker = new Worker("./webgl2-textures-worker.js", {type: "module"});
+worker.onerror = (event) => { window.gpuFixture = {error: event.message}; };
+worker.onmessage = ({data}) => { window.gpuFixture = data; };
+worker.postMessage(canvas, [canvas]);
+</script>
