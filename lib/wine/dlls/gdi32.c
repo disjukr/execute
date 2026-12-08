@@ -1545,15 +1545,50 @@ static BOOL map_blit_span(DC *dc,int x,int y,int w,int h,blit_span *span)
     };
     return TRUE;
 }
+INT WINAPI GetStretchBltMode(HDC hdc)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return 0;
+    INT mode=dc->attr->stretch_blt_mode;
+    release_dc_ptr(dc);
+    return mode;
+}
+INT WINAPI SetStretchBltMode(HDC hdc,INT mode)
+{
+    if (mode<BLACKONWHITE || mode>HALFTONE) {
+        RtlSetLastWin32Error(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return 0;
+    INT previous=dc->attr->stretch_blt_mode;
+    dc->attr->stretch_blt_mode=mode;
+    release_dc_ptr(dc);
+    return previous;
+}
 static INT64 blit_sample(int pixel,int origin,int length,BOOL reverse,
-                         int src_origin,int src_length,BOOL src_reverse,BOOL mapped)
+                         int src_origin,int src_length,BOOL src_reverse,BOOL wine,BOOL horizontal)
 {
     INT64 step=(INT64)pixel-origin;
     if (reverse) step=length-1-step;
-    /* Derived from Wine stretch_row's 3*src-2*dst initial error and
-     * err>0 decision. On mapped enlargements, ties stay with the sample
-     * nearer the starting edge, including when one of the axes is reversed. */
-    INT64 index=mapped ? ((2*step+1)*src_length-1)/(2*(INT64)length) : step*src_length/length;
+    INT64 index;
+    if (!wine) index=step*src_length/length;
+    else {
+        INT64 denominator=2*(INT64)length;
+        if (src_length<=length) {
+            /* Wine stretch_row's 3*src-2*dst initial error. Ties stay
+             * with the sample nearer the start, even on reflected axes. */
+            index=((2*step+1)*src_length-1)/denominator;
+        } else if (horizontal) {
+            /* DELETESCANS: shrink_row writes every source column into
+             * its group, leaving the last column of that group. */
+            index=min(src_length-1,(2*(step+1)*src_length-length)/denominator);
+        } else {
+            /* stretch_bitmapinfo's vertical shrink skips merged rows
+             * in DELETESCANS, leaving the first row of each group. */
+            index=(2*step*src_length+length)/denominator;
+        }
+    }
     return src_origin+(src_reverse ? src_length-1-index : index);
 }
 
@@ -1568,16 +1603,23 @@ static BOOL copy_dib(DC *dst,DC *src,const paint_target *target,const paint_targ
     int x=d->x,y=d->y,w=d->w,h=d->h,sx=s->x,sy=s->y,sw=s->w,sh=s->h;
     BOOL source_copy=opcode==0xcc;
     BOOL forwards=!d->reverse_x && !d->reverse_y && !s->reverse_x && !s->reverse_y;
-    BOOL trivial_samples=!mapped || (w==sw && h==sh);
+    int mode=dst->attr->stretch_blt_mode;
+    BOOL scaled=w!=sw || h!=sh, shrinking=w<sw || h<sh;
+    BOOL wine_samples=mapped || (scaled && mode==COLORONCOLOR);
+    BOOL trivial_samples=!wine_samples || !scaled;
     copy_rop low=copy_rop_masks(opcode&15), high=copy_rop_masks(opcode>>4);
     RECT dst_area=copy_visible_rect(&dst->device_rect,x,y,w,h);
     RECT src_area=copy_visible_rect(&src->device_rect,sx,sy,sw,sh);
     if (clip_rect_empty(&dst_area) || clip_rect_empty(&src_area)) return TRUE;
-    /* Legacy MM_TEXT sampling is unchanged. Mapped downsampling would
-     * need Wine's scan aggregation and partly off-surface sources need
-     * additional driver clipping. Don't produce misleading pixels. */
-    if (mapped && (w<sw || h<sh || src_area.left!=sx || src_area.top!=sy ||
-                   src_area.right!=(INT64)sx+sw || src_area.bottom!=(INT64)sy+sh))
+    /* Only COLORONCOLOR has verified scan deletion. The previous
+     * identity BLACKONWHITE path is unchanged; don't substitute that
+     * old sampler for mapped aggregation or a newly selectable mode. */
+    if ((scaled && mode==HALFTONE) ||
+        (shrinking && mode!=COLORONCOLOR && (mapped || mode!=BLACKONWHITE))) return FALSE;
+    /* Clipping an incomplete source before resampling changes the Wine
+     * driver's sample groups. Keep that more involved case explicit. */
+    if (wine_samples && (src_area.left!=sx || src_area.top!=sy ||
+                        src_area.right!=(INT64)sx+sw || src_area.bottom!=(INT64)sy+sh))
         return FALSE;
     HRGN clip_handle=dst->hClipRgn;
     WINEREGION *clip=clip_handle ? GDI_GetObjPtr(clip_handle,NTGDI_OBJ_REGION) : NULL;
@@ -1626,7 +1668,7 @@ static BOOL copy_dib(DC *dst,DC *src,const paint_target *target,const paint_targ
         RECT piece;
         while (next_clip_rect(clip,&index,&dst_area,&piece))
             for (int j=piece.top;j<piece.bottom;j++) {
-                INT64 row=blit_sample(j,y,h,d->reverse_y,sy,sh,s->reverse_y,mapped);
+                INT64 row=blit_sample(j,y,h,d->reverse_y,sy,sh,s->reverse_y,wine_samples,FALSE);
                 if (row<src_area.top || row>=src_area.bottom) continue;
                 BYTE *in=copy_scanline(&samples,(int)row-origin_y);
                 BYTE *out=copy_scanline(&target->dib,j);
@@ -1644,7 +1686,7 @@ static BOOL copy_dib(DC *dst,DC *src,const paint_target *target,const paint_targ
                     tile_row=(const BYTE *)brush->dib.bits.ptr+(INT_PTR)ty*brush->dib.stride;
                 }
                 for (int i=piece.left;i<piece.right;i++) {
-                    INT64 col=blit_sample(i,x,w,d->reverse_x,sx,sw,s->reverse_x,mapped);
+                    INT64 col=blit_sample(i,x,w,d->reverse_x,sx,sw,s->reverse_x,wine_samples,TRUE);
                     if (col<src_area.left || col>=src_area.right) continue;
                     int sample=(int)col-origin_x;
                     DWORD pixel=src_bytes==1 ? in[sample] : ((DWORD *)in)[sample];

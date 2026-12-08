@@ -748,6 +748,42 @@ static void verify_mapped_blits(void)
             DeleteObject(in) && DeleteObject(out) && DeleteObject(visible) && DeleteObject(hole) &&
             DeleteDC(src) && DeleteDC(dst),173);
 }
+static void verify_scan_deletion(UINT bpp)
+{
+    HDC src=CreateCompatibleDC(NULL),dst=CreateCompatibleDC(NULL);
+    void *source=NULL,*target=NULL;
+    HBITMAP in=create_copy_bitmap(src,8,8,bpp,0,&source);
+    HBITMAP out=create_copy_bitmap(dst,8,-8,bpp,0,&target);
+    HGDIOBJ stock_src=SelectObject(src,in),stock_dst=SelectObject(dst,out);
+    require(src && dst && in && out && source && target && stock_src && stock_dst,174);
+    for (int y=0;y<8;y++) for (int x=0;x<8;x++)
+        put_rop_pixel(source,bpp,(7-y)*8+x,copy_pattern(x,y,bpp));
+    require(GetStretchBltMode(dst)==BLACKONWHITE && SetStretchBltMode(dst,0)==0 &&
+            SetStretchBltMode(dst,HALFTONE+1)==0 && !SetStretchBltMode(NULL,COLORONCOLOR) &&
+            SetStretchBltMode(dst,COLORONCOLOR)==BLACKONWHITE &&
+            GetStretchBltMode(src)==BLACKONWHITE && GetStretchBltMode(dst)==COLORONCOLOR &&
+            StretchBlt(dst,1,2,3,3,src,0,0,5,5,SRCCOPY),175);
+    const int columns[]={1,2,4}, rows[]={0,2,3};
+    for (int y=0;y<8;y++) for (int x=0;x<8;x++) {
+        DWORD want=inside(x,y,1,2,4,5) ? copy_pattern(columns[x-1],rows[y-2],bpp) : 0;
+        require(get_rop_pixel(target,bpp,y*8+x)==want,176);
+    }
+    /* The same COLORONCOLOR groups measured from reflected starts. */
+    require(SetMapMode(src,MM_ANISOTROPIC)==MM_TEXT && SetViewportExtEx(src,-1,1,NULL) &&
+            SetViewportOrgEx(src,5,1,NULL) && SetMapMode(dst,MM_ANISOTROPIC)==MM_TEXT &&
+            SetViewportExtEx(dst,1,-1,NULL) && SetViewportOrgEx(dst,4,6,NULL) &&
+            StretchBlt(dst,0,0,3,3,src,0,0,5,5,SRCCOPY),177);
+    for (int y=4;y<=6;y++) for (int x=4;x<=6;x++)
+        require(get_rop_pixel(target,bpp,y*8+x)==copy_pattern(5-columns[x-4],1+rows[6-y],bpp),178);
+
+    require(SetStretchBltMode(dst,WHITEONBLACK)==COLORONCOLOR &&
+            !StretchBlt(dst,0,0,3,3,src,0,0,5,5,SRCCOPY) &&
+            SetStretchBltMode(dst,HALFTONE)==WHITEONBLACK &&
+            !StretchBlt(dst,0,0,3,3,src,0,0,5,5,SRCCOPY) &&
+            GetStretchBltMode(dst)==HALFTONE &&
+            SelectObject(src,stock_src)==in && SelectObject(dst,stock_dst)==out &&
+            DeleteObject(in) && DeleteObject(out) && DeleteDC(src) && DeleteDC(dst),179);
+}
 void start(void)
 {
     RECT box;
@@ -831,6 +867,8 @@ void start(void)
     verify_compatible_bitmaps();
     verify_mapping();
     verify_mapped_blits();
+    verify_scan_deletion(8);
+    verify_scan_deletion(32);
     require(SelectObject(src,prev)==bitmap && DeleteObject(bitmap) && DeleteDC(src) &&
             SelectObject(dst,original)==brush && DeleteObject(brush) && DeleteObject(copy),18);
     DisplayFreeDC(dst);

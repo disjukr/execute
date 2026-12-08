@@ -177,6 +177,28 @@ static void draw_mapped_bitmap(HDC dst)
         SetMapMode(dst,MM_TEXT)!=MM_ANISOTROPIC || !SetViewportOrgEx(dst,0,0,NULL) ||
         SelectObject(source,stock)!=bitmap || !DeleteObject(bitmap) || !DeleteDC(source)) ExitProcess(21);
 }
+static void draw_shrunk_bitmap(HDC dst)
+{
+    BITMAPINFO info={.bmiHeader={
+        .biSize=sizeof(BITMAPINFOHEADER),.biWidth=5,.biHeight=5,
+        .biPlanes=1,.biBitCount=32,.biCompression=BI_RGB,
+    }};
+    HDC source=CreateCompatibleDC(dst);
+    void *bits=NULL;
+    HBITMAP bitmap=CreateDIBSection(source,&info,DIB_RGB_COLORS,&bits,NULL,0);
+    HGDIOBJ stock=SelectObject(source,bitmap);
+    if (!source || !bitmap || !bits || !stock) ExitProcess(22);
+    for (int y=0;y<5;y++) for (int x=0;x<5;x++)
+        if (!SetPixelV(source,x,y,RGB(40+10*x,70+15*y,112))) ExitProcess(22);
+    if (SetMapMode(source,MM_ANISOTROPIC)!=MM_TEXT || !SetViewportExtEx(source,-1,1,NULL) ||
+        !SetViewportOrgEx(source,4,0,NULL) ||
+        SetMapMode(dst,MM_ANISOTROPIC)!=MM_TEXT || !SetViewportExtEx(dst,1,-1,NULL) ||
+        !SetViewportOrgEx(dst,20,42,NULL) || SetStretchBltMode(dst,COLORONCOLOR)!=BLACKONWHITE ||
+        !StretchBlt(dst,0,0,3,3,source,0,0,5,5,SRCCOPY) ||
+        SetStretchBltMode(dst,BLACKONWHITE)!=COLORONCOLOR || SetMapMode(dst,MM_TEXT)!=MM_ANISOTROPIC ||
+        !SetViewportOrgEx(dst,0,0,NULL) || SelectObject(source,stock)!=bitmap ||
+        !DeleteObject(bitmap) || !DeleteDC(source)) ExitProcess(23);
+}
 static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (message == WM_CLOSE) ExitProcess(42);
@@ -192,6 +214,7 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     draw_compatible_bitmap(dc,FALSE);
     draw_mapped(dc);
     draw_mapped_bitmap(dc);
+    draw_shrunk_bitmap(dc);
 
     /* Draw the same pattern into a bottom-up selected DIB before presenting it. */
     BITMAPINFO info={.bmiHeader={
@@ -213,6 +236,7 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     draw_compatible_bitmap(memory,TRUE);
     draw_mapped(memory);
     draw_mapped_bitmap(memory);
+    draw_shrunk_bitmap(memory);
     if (!BitBlt(dc,80,0,80,64,memory,0,0,SRCCOPY)) ExitProcess(8);
     draw_masked_icon(dc,memory,bits,30);
     draw_masked_icon(dc,memory,bits,110);

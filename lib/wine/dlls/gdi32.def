@@ -48,6 +48,8 @@ PolylineTo
 PolyPolyline
 Rectangle
 StretchBlt
+GetStretchBltMode
+SetStretchBltMode
 BitBlt
 DisplayMenu
 CreateRectRgn=NtGdiCreateRectRgn
