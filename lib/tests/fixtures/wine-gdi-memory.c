@@ -14,6 +14,7 @@ __declspec(dllimport) LONG WINAPI NtUnmapViewOfSection(HANDLE,void *);
 
 __declspec(dllimport) LONG WINAPI NtProtectVirtualMemory(HANDLE,void **,SIZE_T *,ULONG,ULONG *);
 __declspec(dllimport) INT WINAPI NtGdiExtGetObjectW(HGDIOBJ,INT,void *);
+__declspec(dllimport) BOOL WINAPI NtGdiGetTextExtentExW(HDC,const void *,INT,INT,INT *,INT *,SIZE *,UINT);
 __declspec(dllimport) HGDIOBJ WINAPI NtGdiGetDCObject(HDC,UINT);
 __declspec(dllimport) HGDIOBJ WINAPI NtGdiSelectFont(HDC,HGDIOBJ);
 __declspec(dllimport) BOOL WINAPI NtGdiDeleteObjectApp(HGDIOBJ);
@@ -421,6 +422,35 @@ static int test_selected_face(HDC dc)
     return 42;
 }
 
+static int test_owned_extent(HDC dc)
+{
+    const WCHAR text[]=L"A한";
+    WORD index[2]={0,0};
+    SIZE extent={0};
+    CHECK(GetGlyphIndicesW(dc,text,2,index,GGI_MARK_NONEXISTING_GLYPHS)==2 &&
+          index[0]==2 && index[1]==4,165);
+    /* Full pinned Wine executes its ordinary LTR BIDI wrapper and allocator,
+       not an alternate compact GDI text path. */
+    CHECK(GetTextExtentPoint32W(dc,text,2,&extent) && extent.cx==29 && extent.cy==28,166);
+    CHECK(GetTextExtentPointI(dc,index,2,&extent) && extent.cx==29 && extent.cy==28,167);
+    CHECK(GetTextExtentPoint32W(dc,NULL,0,&extent) && extent.cx==0 && extent.cy==0 &&
+          GetTextExtentPointI(dc,NULL,0,&extent) && extent.cx==0 && extent.cy==0,168);
+    extent=(SIZE){0x1212,0x3434};
+    const WCHAR bad[]={L'A',0xd800},missing[]={L'A',0xeeee};
+    index[1]=0xffff;
+    INT fit=123;
+    CHECK(!GetTextExtentPoint32W(dc,text,-1,&extent) &&
+          !GetTextExtentPointI(dc,index,2,&extent) &&
+          !NtGdiGetTextExtentExW(dc,bad,2,0,NULL,NULL,&extent,0) &&
+          !NtGdiGetTextExtentExW(dc,missing,2,0,NULL,NULL,&extent,0) &&
+          !NtGdiGetTextExtentExW(dc,text,2,0,&fit,NULL,&extent,0) && fit==123 &&
+          !NtGdiGetTextExtentExW(dc,text,2,0,NULL,NULL,&extent,2) &&
+          !NtGdiGetTextExtentExW(dc,text,65537,0,NULL,NULL,&extent,0) &&
+          !NtGdiGetTextExtentExW(dc,text,2,0,NULL,NULL,(SIZE *)(ULONG_PTR)0x7ffe0000,0) &&
+          extent.cx==0x1212 && extent.cy==0x3434,169);
+    return 42;
+}
+
 static int test_native_outline(HDC dc,WCHAR mode)
 {
     const LOGFONTW request={.lfHeight=-25,.lfCharSet=HANGEUL_CHARSET,.lfFaceName=L"테스트 Sans"};
@@ -521,6 +551,10 @@ static int test_native_outline(HDC dc,WCHAR mode)
           first_inner->apfx[0].y.value==3 && first_inner->apfx[0].y.fract==0xc30c &&
           area[0]<0 && area[1]>0,155);
     for (UINT i=192;i<sizeof(out.bytes);++i) CHECK(out.bytes[i]==0x5a,156);
+    if (mode=='v') {
+        int extent_outcome=test_owned_extent(dc);
+        if (extent_outcome!=42) return extent_outcome;
+    }
 
 teardown:
     if (resource) CHECK(RemoveFontMemResourceEx(resource),157);
@@ -655,7 +689,7 @@ int start(void)
           !NtGdiGetDCObject(dc,0x090000u) && /* NTGDI_OBJ_BITMAP is not the query selector. */
           !GetCurrentObject((HDC)(ULONG_PTR)LOWORD(dc),OBJ_BITMAP),109);
     const unsigned char *entries=*(void *const *)((const char *)peb+0xf8);
-    if (mode=='a' || mode=='l' || mode=='j' || mode=='z') return test_native_outline(dc,mode);
+    if (mode=='a' || mode=='l' || mode=='j' || mode=='z' || mode=='v') return test_native_outline(dc,mode);
     if (mode=='f' || mode=='g' || mode=='u' || mode=='h' || mode=='y') return test_font(dc,mode,cmd,entries);
     if (mode=='o') return test_bitmap_metadata(dc,stock);
     if (mode=='m' || mode=='k' || mode=='r') return test_section(dc,stock,mode,cmd,entries);

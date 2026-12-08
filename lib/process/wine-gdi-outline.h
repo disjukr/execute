@@ -23,8 +23,13 @@ _Static_assert(sizeof(struct wine_glyph_metrics)==20 &&
 #define WINE_OUTLINE_MAX_POINTS 4096u
 #define WINE_OUTLINE_NATIVE_INDEX_UNHINTED (2u|0x80u|0x100u)
 
-static int wine_outline_glyph(const struct wine_gdi_font_resource *face,UINT index,
-                             struct sfnt_view *glyph)
+struct wine_outline_directory {
+    struct sfnt_view locations,shapes;
+    UINT long_offsets;
+};
+
+static int wine_outline_directory(const struct wine_gdi_font_resource *face,
+                                  struct wine_outline_directory *out,int require_static_advances)
 {
     const struct sfnt_view font={face->bytes,face->byte_size};
     const UINT tables=sfnt_u16(font.bytes+4);
@@ -33,19 +38,29 @@ static int wine_outline_glyph(const struct wine_gdi_font_resource *face,UINT ind
     const struct sfnt_view glyf=sfnt_table(font,tables,WINE_OUTLINE_TAG('g','l','y','f'));
     for (UINT i=0;i<tables;++i) {
         const DWORD tag=sfnt_u32(font.bytes+12+16*i);
-        if (tag==WINE_OUTLINE_TAG('f','v','a','r') || tag==WINE_OUTLINE_TAG('g','v','a','r')) return 0;
+        if (tag==WINE_OUTLINE_TAG('f','v','a','r') || tag==WINE_OUTLINE_TAG('g','v','a','r') ||
+            (require_static_advances &&
+             (tag==WINE_OUTLINE_TAG('f','p','g','m') || tag==WINE_OUTLINE_TAG('p','r','e','p') ||
+              tag==WINE_OUTLINE_TAG('c','v','t',' ') || tag==WINE_OUTLINE_TAG('H','V','A','R')))) return 0;
     }
-    if (head.size<54 || !glyf.bytes || !loca.bytes ||
-        index>=face->face.glyph_count || sfnt_i16(head.bytes+52)) return 0;
+    if (head.size<54 || !glyf.bytes || !loca.bytes || sfnt_i16(head.bytes+52) ||
+        (require_static_advances && (sfnt_u16(head.bytes+16)&16))) return 0;
     const INT format=sfnt_i16(head.bytes+50);
-    if (format<0 || format>1) return 0;
-    const UINT stride=2u<<format;
-    if ((face->face.glyph_count+1)*stride!=loca.size) return 0;
-    const BYTE *entry=loca.bytes+index*stride;
-    const UINT start=format ? sfnt_u32(entry) : 2*sfnt_u16(entry);
-    const UINT end=format ? sfnt_u32(entry+stride) : 2*sfnt_u16(entry+stride);
-    if (start>end || end>glyf.size) return 0;
-    *glyph=(struct sfnt_view){glyf.bytes+start,end-start};
+    if (format<0 || format>1 || (face->face.glyph_count+1)*(2u<<format)!=loca.size) return 0;
+    *out=(struct wine_outline_directory){loca,glyf,format};
+    return 1;
+}
+
+static int wine_outline_glyph(const struct wine_outline_directory *directory,UINT index,
+                             struct sfnt_view *glyph)
+{
+    const UINT stride=2u<<directory->long_offsets;
+    if (index+1>=directory->locations.size/stride) return 0;
+    const BYTE *entry=directory->locations.bytes+index*stride;
+    const UINT start=directory->long_offsets ? sfnt_u32(entry) : 2*sfnt_u16(entry);
+    const UINT end=directory->long_offsets ? sfnt_u32(entry+stride) : 2*sfnt_u16(entry+stride);
+    if (start>end || end>directory->shapes.size) return 0;
+    *glyph=(struct sfnt_view){directory->shapes.bytes+start,end-start};
     return 1;
 }
 
@@ -140,8 +155,7 @@ static int wine_outline_metrics(const struct wine_gdi_font_resource *face,UINT i
                                 struct wine_glyph_metrics *result)
 {
     const struct gdi_face_design *design=&face->face;
-    const UINT last=design->full_metrics-1, metric=index<last ? index : last;
-    const UINT advance=sfnt_u16(design->advances.bytes+4*metric);
+    const UINT last=design->full_metrics-1;
     const INT left_bearing=sfnt_i16(design->advances.bytes+
                                   (index<=last ? 4*index+2 : 4*(last+1)+2*(index-last-1)));
     INT x0=0,x1=0,y0=0,y1=0;
@@ -159,11 +173,7 @@ static int wine_outline_metrics(const struct wine_gdi_font_resource *face,UINT i
         if (y0 < -text->tmDescent) y0=-text->tmDescent;
         if (y1<y0) y1=y0;
     }
-    INT cell=(scale_face_int(advance*64,scale,65536)+63)>>6;
-    if (!(text->tmPitchAndFamily&1)) {
-        const INT avg=scale_face_int(design->average_width,scale,65536);
-        if (avg>0 && cell==scale_face_int(design->average_width*2,scale,65536)) cell=avg*2;
-    }
+    const INT cell=wine_gdi_cell_advance(design,index,scale,text);
     if (cell>INT16_MAX) return 0;
     *result=(struct wine_glyph_metrics){x1>x0 ? x1-x0 : 1,y1>y0 ? y1-y0 : 1,x0,y1,cell,0};
     return 1;
@@ -194,8 +204,10 @@ static uint32_t wine_gdi_glyph_outline(uint64_t handle,UINT index,UINT format,ui
     wine_gdi_unlock();
     /* Only the opted-in initial thread can drop this same-plane face. */
     struct sfnt_view glyph;
+    struct wine_outline_directory directory;
     /* Bound scale before multiplying design coordinates into signed 26.6. */
-    if (!face || scale>32u*65536 || !wine_outline_glyph(face,index,&glyph)) return UINT32_MAX;
+    if (!face || scale>32u*65536 || !wine_outline_directory(face,&directory,0) ||
+        !wine_outline_glyph(&directory,index,&glyph)) return UINT32_MAX;
     UINT contours=0,count=0,needed=0;
     if (glyph.size) {
         if (glyph.size<12) return UINT32_MAX;

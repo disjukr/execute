@@ -390,4 +390,90 @@ done:
     return result;
 }
 
+/* Measured untransformed hmtx cell width using Wine's 26.6 upward
+ * rounding and fixed-pitch full-width correction. Both same-plane glyph
+ * metrics and the bounded static advance service use the same rule. */
+static INT wine_gdi_cell_advance(const struct gdi_face_design *design,UINT index,UINT scale,
+                                 const TEXTMETRICW *text)
+{
+    const UINT last=design->full_metrics-1, metric=index<last ? index : last;
+    const UINT advance=sfnt_u16(design->advances.bytes+4*metric);
+    INT width=(scale_face_int(advance*64,scale,65536)+63)>>6;
+    if (!(text->tmPitchAndFamily&1)) {
+        const INT avg=scale_face_int(design->average_width,scale,65536);
+        if (avg>0 && width==scale_face_int(design->average_width*2,scale,65536)) width=avg*2;
+    }
+    return width;
+}
+
 #include "wine-gdi-outline.h"
+
+/* Pinned NtGdiGetTextExtentExW subset for ordinary extent-only callers. The
+ * Wine PE owns bidi/cluster processing, not this DC backend. We use checked
+ * hmtx on the retained, static, untransformed face; no external shaping,
+ * substitute, instructions that could modify advance, or fabricated metrics. */
+static int wine_gdi_get_text_extent(uint64_t handle,uintptr_t input,int32_t count,
+                                     uintptr_t output,uint32_t flags)
+{
+    if (count<0 || count>65536 || flags>1 || !output) return 0;
+    UINT scale=0;
+    TEXTMETRICW text={0};
+    DC_ATTR attr;
+    const struct wine_gdi_font_resource *face=NULL;
+    wine_gdi_lock();
+    const struct wine_gdi_memory_object *dc=wine_gdi_dc(handle);
+    const struct wine_gdi_memory_object *font=dc ? wine_gdi_font_object(dc->state.dc.font) : NULL;
+    if (font && dc->state.dc.face) {
+        const uintptr_t address=wine_gdi_memory.attrs+(dc-wine_gdi_memory.objects)*sizeof(attr);
+        if (guest_can_access(address,sizeof(attr),READ)) {
+            guest_read(&attr,address,sizeof(attr));
+            if (attr.map_mode==1 && attr.graphics_mode==1 && !attr.char_extra && !attr.layout &&
+                !(attr.text_align&0x100u) &&
+                sfnt_em_scale(&dc->state.dc.face->face,font->state.font.request.lfHeight,&scale)) {
+                face=dc->state.dc.face;
+                text=dc->state.dc.metrics;
+            }
+        }
+    }
+    wine_gdi_unlock();
+    struct wine_outline_directory directory;
+    if (!face || scale>32u*65536 || (count && !wine_outline_directory(face,&directory,1))) return 0;
+    if (count && !flags && !face->face.char_map.bytes) return 0;
+
+    int result=0;
+    struct { int32_t width,height; } size={0,count ? text.tmHeight : 0};
+    const size_t bytes=(size_t)count*sizeof(WORD);
+    begin_mapping();
+    if (!guest_can_access(output,sizeof(size),WRITE) ||
+        (count && (!input || !guest_can_access(input,bytes,READ)))) goto done;
+    for (unsigned base=0;base<(unsigned)count;) {
+        WORD codes[128];
+        const unsigned remaining=(unsigned)count-base;
+        const unsigned chunk=remaining<128 ? remaining : 128;
+        guest_read(codes,input+base*sizeof(WORD),chunk*sizeof(WORD));
+        base+=chunk;
+        for (unsigned i=0;i<chunk;++i) {
+            UINT index=codes[i];
+            if (!flags) {
+                if ((index>=0xd800 && index<=0xdfff) || !(index=sfnt_glyph_index(&face->face,index)))
+                    goto done;
+            }
+            struct sfnt_view glyph;
+            if (!wine_outline_glyph(&directory,index,&glyph)) goto done;
+            if (glyph.size) {
+                /* No composite USE_MY_METRICS and no bytecode-bearing simple glyphs. */
+                if (glyph.size<12) goto done;
+                const INT n=sfnt_i16(glyph.bytes);
+                if (n<=0 || (UINT)n>(glyph.size-12)/2 || sfnt_u16(glyph.bytes+10+(UINT)n*2)) goto done;
+            }
+            const INT advance=wine_gdi_cell_advance(&face->face,index,scale,&text);
+            if (advance>INT32_MAX-size.width) goto done;
+            size.width+=advance;
+        }
+    }
+    guest_write(output,&size,sizeof(size));
+    result=1;
+done:
+    end_mapping();
+    return result;
+}
