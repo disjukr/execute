@@ -239,3 +239,35 @@ its heap-owned context is released exactly once, and paints the delivered
 indexes at both sizes on the original window thread. The post-cancel and
 post-destruction results must produce no callback. This fixture neither
 implements `IShellTaskScheduler` nor enables native Shell #77/#787.
+
+## Opt-in Recent namespace continuity through both visual states
+
+The additional `--recent-states` diagnostic lets the guest fixture
+explicitly designate two separate PE resources on one admitted physical
+Recent parent folder object. The normal `Folder\DefaultIcon` value remains
+a single-state fallback. No file, registry value, or alternate selector is
+inferred from the pathname. The actual borrowed child PIDL is validated
+against the independently configured guest `CSIDL_RECENT` location and the
+existing higher-priority `desktop.ini` rule. A valid designation only
+affects that specific acquired folder object; independently binding the
+same path does not inherit it. The retained extractor can outlive the
+folder and PIDL.
+
+```sh
+node lib/wine/shell-associations/build.js /tmp/recent-visual-states \
+  --image-lists --pe-icon-append --pe-icon-states --recent-icon --recent-states
+CHROME=/path/to/chromium node lib/wine/shell-pe-icon/check-live-pair.mjs \
+  RUNTIME /tmp/recent-visual-states/shell32.dll COMCTL_APPEND_PE ALPHA_GDI_PE --recent-states
+```
+
+The real AMD64 fixture gets the retained object via
+`IShellFolder::GetUIObjectOf`, then issues open and normal requests in
+that order with exact native location flags. On actual successful
+physical `Extract` delegation, each state is newly decoded into a real
+borrowed 16px/32px image-list pair. All four rendered tiles are
+pixel-checked in Chromium; a second normal query commits a different
+index and identical pixels because these sources explicitly return
+`GIL_DONTCACHE`. No cache lookup or registration, generic filesystem
+class override, fallback art, or native #77/#787 claim is made. Trusted
+stable source identity and generation are still prerequisites for any
+cacheable route.

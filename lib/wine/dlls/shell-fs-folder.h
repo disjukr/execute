@@ -11,6 +11,9 @@ struct shell_fs_folder {
     IPersistFolder2 persist;
     LONG refs;
     WCHAR path[MAX_PATH];
+#ifdef EXECUTE_SHELL_RECENT_STATES
+    IUnknown *volatile recent_visual;
+#endif
 };
 
 static struct shell_fs_folder *shell_folder_object(IShellFolder *iface)
@@ -35,7 +38,12 @@ static ULONG WINAPI shell_folder_drop(IShellFolder *iface)
 {
     struct shell_fs_folder *obj=shell_folder_object(iface);
     ULONG refs=InterlockedDecrement(&obj->refs);
-    if (!refs) HeapFree(GetProcessHeap(),0,obj);
+    if (!refs) {
+#ifdef EXECUTE_SHELL_RECENT_STATES
+        if (obj->recent_visual) IUnknown_Release(obj->recent_visual);
+#endif
+        HeapFree(GetProcessHeap(),0,obj);
+    }
     return refs;
 }
 static HRESULT WINAPI shell_folder_query(IShellFolder *iface,REFIID id,void **out)
@@ -203,7 +211,7 @@ static HRESULT WINAPI shell_folder_view(IShellFolder *i,HWND w,REFIID r,void **o
 #ifdef EXECUTE_SHELL_RECENT_ICON
 HRESULT execute_recent_folder_default_icon(IExtractIconW **out);
 static const IID shell_iextracticonw={0x000214fa,0,0,{0xc0,0,0,0,0,0,0,0x46}};
-static HRESULT shell_recent_icon(IShellFolder *folder,PCUITEMID_CHILD child,IExtractIconW **out)
+static HRESULT shell_recent_visual_identity(IShellFolder *folder,PCUITEMID_CHILD child)
 {
     if (!child) return E_INVALIDARG;
     const BYTE *first=(const BYTE *)child;
@@ -227,7 +235,7 @@ static HRESULT shell_recent_icon(IShellFolder *folder,PCUITEMID_CHILD child,IExt
         else {
             hr=shell_item_stat(ini,&ini_is_dir);
             if (hr==HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND))
-                hr=execute_recent_folder_default_icon(out);
+                hr=S_OK;
             else if (SUCCEEDED(hr)) hr=E_NOTIMPL; /* Real override takes precedence. */
         }
     }
@@ -235,6 +243,17 @@ static HRESULT shell_recent_icon(IShellFolder *folder,PCUITEMID_CHILD child,IExt
     ILFree((PIDLIST_RELATIVE)parent);
     ILFree((PIDLIST_RELATIVE)recent);
     return hr;
+}
+static HRESULT shell_recent_icon(IShellFolder *folder,PCUITEMID_CHILD child,IExtractIconW **out)
+{
+    const HRESULT hr=shell_recent_visual_identity(folder,child);
+    if (hr!=S_OK) return hr;
+#ifdef EXECUTE_SHELL_RECENT_STATES
+    IUnknown *icon=InterlockedCompareExchangePointer(
+        (void *volatile *)&shell_folder_object(folder)->recent_visual,NULL,NULL);
+    if (icon) return IUnknown_QueryInterface(icon,&shell_iextracticonw,(void **)out);
+#endif
+    return execute_recent_folder_default_icon(out);
 }
 #endif
 static HRESULT WINAPI shell_folder_ui(IShellFolder *i,HWND w,UINT n,PCUITEMID_CHILD_ARRAY p,REFIID r,UINT *x,void **out)
@@ -259,6 +278,34 @@ static IShellFolderVtbl shell_fs_folder_vtbl={
     shell_folder_attributes,shell_folder_ui,shell_folder_name,shell_folder_rename,
 };
 
+#ifdef EXECUTE_SHELL_RECENT_STATES
+HRESULT WINAPI ExecuteTestCreateShellVisualStates(PCWSTR,INT,PCWSTR,INT,IExtractIconW **);
+
+/* Explicit guest fixture designation; never applies to a second bound
+ * instance or an unverified/customized Recent item. Exactly one publish. */
+HRESULT WINAPI ExecuteTestDesignateRecentVisualStates(IShellFolder *folder,PCUITEMID_CHILD child,
+                                                      PCWSTR normal,INT normal_index,
+                                                      PCWSTR open,INT open_index)
+{
+    if (!folder || folder->lpVtbl!=&shell_fs_folder_vtbl) return E_INVALIDARG;
+    HRESULT hr=shell_recent_visual_identity(folder,child);
+    if (hr!=S_OK) return hr;
+    IUnknown *volatile *slot=&shell_folder_object(folder)->recent_visual;
+    if (InterlockedCompareExchangePointer((void *volatile *)slot,NULL,NULL))
+        return HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
+    IExtractIconW *icon=NULL;
+    hr=ExecuteTestCreateShellVisualStates(normal,normal_index,open,open_index,&icon);
+    if (FAILED(hr)) return hr;
+    /* Opening guest PE sources can yield. Never publish against a changed
+     * or denied namespace identity / higher-priority source. */
+    hr=shell_recent_visual_identity(folder,child);
+    if (hr==S_OK && InterlockedCompareExchangePointer((void *volatile *)slot,icon,NULL))
+        hr=HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
+    if (hr!=S_OK) IUnknown_Release((IUnknown *)icon);
+    return hr;
+}
+#endif
+
 static HRESULT shell_folder_make(LPCWSTR path,REFIID id,void **out)
 {
     if (!id) return E_INVALIDARG;
@@ -272,6 +319,9 @@ static HRESULT shell_folder_make(LPCWSTR path,REFIID id,void **out)
     obj->iface.lpVtbl=&shell_fs_folder_vtbl;
     obj->persist.lpVtbl=&shell_folder_persist_vtbl;
     obj->refs=1;
+#ifdef EXECUTE_SHELL_RECENT_STATES
+    obj->recent_visual=NULL;
+#endif
     UINT len=shell_path_length(path);
     for (UINT i=0;i<=len;++i) obj->path[i]=path[i];
     status=shell_folder_query(&obj->iface,id,out);

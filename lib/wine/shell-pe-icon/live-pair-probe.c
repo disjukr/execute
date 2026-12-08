@@ -49,10 +49,68 @@ static BOOL paint_state(HWND hwnd,IExtractIconW *icon,UINT flags,PCWSTR expected
     UINT policy=0;
     if (icon_methods(icon)->GetIconLocation(icon,flags,path,MAX_PATH,&selector,&policy)!=S_OK ||
         !same_path(path,expected) || selector || policy!=GIL_DONTCACHE) return FALSE;
+#ifdef TEST_RECENT_STATES
+    HICON large_icon=(HICON)1,small_icon=(HICON)2;
+    if (icon_methods(icon)->Extract(icon,path,selector,&large_icon,&small_icon,MAKELONG(32,16))!=S_FALSE ||
+        large_icon || small_icon) return FALSE;
+#endif
     /* Physical path/index: caller uses the real checked two-size decoder
      * without a default path-keyed cache or a fabricated icon handle. */
     return ExecuteTestAppendPeImageListIcon(path,selector,&index)==S_OK && index==n &&
         paint(hwnd,n,TRUE,marker);
+}
+#endif
+
+#ifdef TEST_RECENT_STATES
+HRESULT WINAPI ExecuteTestDesignateRecentVisualStates(IShellFolder *,PCUITEMID_CHILD,PCWSTR,INT,PCWSTR,INT);
+static const IID iid_folder={0x000214e6,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+static HRESULT folder_visual(IShellFolder *folder,PCUITEMID_CHILD child,IExtractIconW **icon)
+{ return IShellFolder_GetUIObjectOf(folder,NULL,1,&child,&iid_icon,NULL,(void **)icon); }
+
+static BOOL single_not_open(IShellFolder *folder,PCUITEMID_CHILD child)
+{
+    IExtractIconW *icon=NULL;
+    if (folder_visual(folder,child,&icon)!=S_OK || !icon) return FALSE;
+    WCHAR path[MAX_PATH];
+    INT index=99;
+    UINT policy=0;
+    BOOL result=icon_methods(icon)->GetIconLocation(icon,0,path,MAX_PATH,&index,&policy)==S_OK &&
+        same_path(path,good) && index==0 && policy==GIL_DONTCACHE &&
+        icon_methods(icon)->GetIconLocation(icon,GIL_FORSHELL|GIL_OPENICON,path,MAX_PATH,&index,&policy)==E_NOTIMPL;
+    return icon_methods(icon)->Release(icon)==0 && result;
+}
+static BOOL recent_state_visual(IExtractIconW **out)
+{
+    *out=NULL;
+    PIDLIST_ABSOLUTE recent=NULL,foreign=NULL;
+    IShellFolder *parent=NULL,*independent=NULL,*outside=NULL;
+    PCUITEMID_CHILD child=NULL,independent_child=NULL,outside_child=NULL;
+    BOOL ok=FALSE;
+    WCHAR path[MAX_PATH];
+    if (SHGetSpecialFolderLocation(NULL,CSIDL_RECENT,&recent)!=S_OK ||
+        !SHGetPathFromIDListW(recent,path) ||
+        !same_path(path,L"E:\\Profiles\\테스트\\Recent") ||
+        SHBindToParent(recent,&iid_folder,(void **)&parent,&child)!=S_OK ||
+        child!=ILFindLastID(recent) ||
+        SHBindToParent(recent,&iid_folder,(void **)&independent,&independent_child)!=S_OK ||
+        !independent || independent==parent ||
+        SHParseDisplayName(L"E:\\Other\\Recent",NULL,&foreign,0,NULL)!=S_OK ||
+        SHBindToParent(foreign,&iid_folder,(void **)&outside,&outside_child)!=S_OK ||
+        !outside || !outside_child) goto done;
+    if (ExecuteTestDesignateRecentVisualStates(outside,outside_child,good,0,opened,0)!=E_NOTIMPL ||
+        ExecuteTestDesignateRecentVisualStates(parent,child,good,0,bad,0)!=HRESULT_FROM_WIN32(ERROR_BAD_FORMAT) ||
+        !single_not_open(parent,child) ||
+        ExecuteTestDesignateRecentVisualStates(parent,child,good,0,opened,0)!=S_OK ||
+        ExecuteTestDesignateRecentVisualStates(parent,child,opened,0,good,0)!=HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS) ||
+        !single_not_open(independent,independent_child)) goto done;
+    ok=folder_visual(parent,child,out)==S_OK && *out;
+done:
+    if (outside) IShellFolder_Release(outside);
+    if (independent) IShellFolder_Release(independent);
+    if (parent) IShellFolder_Release(parent);
+    if (recent) ILFree(recent);
+    if (foreign) ILFree(foreign);
+    return ok;
 }
 #endif
 
@@ -196,11 +254,17 @@ int start(void)
 
 #ifdef TEST_VISUAL_STATES
     IExtractIconW *icon=(void *)1,*again=NULL;
+#ifdef TEST_RECENT_STATES
+    if (!recent_state_visual(&icon) || !icon || ImageList_GetImageCount(small)!=2 ||
+        ImageList_GetImageCount(large)!=2 || !paint(hwnd,2,FALSE,"state-rejected"))
+        return 24;
+#else
     if (ExecuteTestCreateShellVisualStates(good,0,bad,0,&icon)!=HRESULT_FROM_WIN32(ERROR_BAD_FORMAT) ||
         icon || ImageList_GetImageCount(small)!=2 || ImageList_GetImageCount(large)!=2 ||
         !paint(hwnd,2,FALSE,"state-rejected")) return 24;
-    if (ExecuteTestCreateShellVisualStates(good,0,opened,0,&icon)!=S_OK || !icon ||
-        icon_methods(icon)->QueryInterface(icon,&iid_unknown,(void **)&again)!=S_OK ||
+    if (ExecuteTestCreateShellVisualStates(good,0,opened,0,&icon)!=S_OK || !icon) return 25;
+#endif
+    if (icon_methods(icon)->QueryInterface(icon,&iid_unknown,(void **)&again)!=S_OK ||
         again!=icon || icon_methods(again)->Release(again)!=1 ||
         icon_methods(icon)->QueryInterface(icon,&iid_icon,(void **)&again)!=S_OK ||
         again!=icon || icon_methods(icon)->Release(icon)!=1) return 25;
@@ -211,11 +275,18 @@ int start(void)
         *path || selector || policy) return 26;
     if (!paint_state(hwnd,again,GIL_FORSHELL|GIL_OPENICON,opened,2,"state-open") ||
         !paint_state(hwnd,again,GIL_FORSHELL,good,3,"state-closed") ||
+#ifdef TEST_RECENT_STATES
+        !paint_state(hwnd,again,GIL_FORSHELL,good,4,"recent-no-cache") ||
+#endif
         icon_methods(again)->Release(again)!=0) return 27;
 #ifdef TEST_ASYNC_VISUAL
     if (!exercise_async(hwnd,wc.lpszClassName)) return 28;
 #endif
+#ifdef TEST_RECENT_STATES
+    const INT count=5;
+#else
     const INT count=4;
+#endif
 #else
     if (ExecuteTestAppendPeImageListIcon(good,0,&index)!=S_OK || index!=2) return 18;
     if (!paint(hwnd,2,TRUE,"pe-committed")) return 22;
