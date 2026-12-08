@@ -5,6 +5,7 @@
 
 __declspec(dllimport) int __cdecl _cputs(const char *);
 void WINAPI call_with_language(DWORD,DWORD,DWORD,const ULONG_PTR *);
+__declspec(dllimport) void WINAPI RtlRaiseException(EXCEPTION_RECORD *);
 enum { code=0xe0427a69u };
 static WCHAR mode;
 static DWORD origin;
@@ -73,8 +74,34 @@ static DWORD WINAPI worker(void *arg)
     if (mode==L'W') issue_normal();
     return 42;
 }
+/* Authored PE binds the real installed UCRT's two app-facing contracts.
+ * This is a guest ABI check only, no borrowed UCRT or Windows host call. */
+__declspec(noinline) static void check_combined_ucrt_imports(void)
+{
+    HMODULE kb=GetModuleHandleW(L"kernelbase.dll"), k32=GetModuleHandleW(L"kernel32.dll"),
+            nt=GetModuleHandleW(L"ntdll.dll");
+    REQUIRE(kb && k32 && nt,210);
+    REQUIRE(GetProcAddress(kb,MAKEINTRESOURCEA(22))==(FARPROC)HeapQueryInformation &&
+            GetProcAddress(kb,MAKEINTRESOURCEA(69))==(FARPROC)RaiseException &&
+            GetProcAddress(kb,MAKEINTRESOURCEA(70))==(FARPROC)SetUnhandledExceptionFilter &&
+            GetProcAddress(kb,MAKEINTRESOURCEA(71))==(FARPROC)UnhandledExceptionFilter,211);
+    REQUIRE(GetProcAddress(k32,MAKEINTRESOURCEA(66))==(FARPROC)GetCurrentThread &&
+            GetProcAddress(k32,MAKEINTRESOURCEA(67))==(FARPROC)GetCurrentProcess &&
+            GetProcAddress(k32,MAKEINTRESOURCEA(68))==(FARPROC)RaiseException &&
+            GetProcAddress(k32,MAKEINTRESOURCEA(69))==(FARPROC)SetUnhandledExceptionFilter &&
+            GetProcAddress(k32,MAKEINTRESOURCEA(70))==(FARPROC)UnhandledExceptionFilter &&
+            GetProcAddress(nt,MAKEINTRESOURCEA(222))==(FARPROC)RtlRaiseException,212);
+    REQUIRE(GetCurrentProcess()==(HANDLE)-1 && GetCurrentThread()==(HANDLE)-2,213);
+    HANDLE heap=GetProcessHeap();
+    ULONG mode=0xaabbccdd;
+    SIZE_T n=0;
+    REQUIRE(heap && HeapQueryInformation(heap,HeapCompatibilityInformation,&mode,sizeof(mode),&n) &&
+            !mode && n==sizeof(mode),214);
+}
+
 unsigned start(void)
 {
+    check_combined_ucrt_imports();
     mode=GetCommandLineW()[0];
     origin=GetCurrentThreadId();
     HMODULE kernel=GetModuleHandleW(L"kernel32.dll"), base=GetModuleHandleW(L"kernelbase.dll");

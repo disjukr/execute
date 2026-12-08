@@ -34,3 +34,10 @@ These tests are not evidence of a stock UCRT/Notepad application pass.
 
 Use the exact lib/browser/process-group.js in RUNTIME for Chromium; with no
 CHROME only the non-child Node/Wasm modes run.
+
+The cumulative preflight additionally imports HeapQueryInformation through
+api-ms-win-core-heap-l1-1-0.dll, the exact real installed-UCRT binding that
+followed the exception imports. It queries the live guest process heap and
+checks the stable published heap slot, the assigned KernelBase/Kernel32 SEH
+slots, Kernel32's real pseudo-handle getters, and NTDLL's appended ordinal.
+Both contracts are ordinary PE imports; no proprietary executable is used.
