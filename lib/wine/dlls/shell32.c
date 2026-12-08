@@ -524,6 +524,7 @@ DWORD WINAPI SHRestricted(RESTRICTIONS restriction)
 #include "shell-csidl.h"
 #include "shell-explorer-role.h"
 #include "shell-current-directory.h"
+#include "shell-cabinet-state.h"
 
 /* Shell ordinal 64 takes a zero-based drive letter. Installed Windows
  * uses GetDriveTypeW on that root, or the empty root for invalid indices.

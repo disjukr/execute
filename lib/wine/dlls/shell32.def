@@ -19,6 +19,7 @@ ILFree @155
 DriveType @64
 SHRestricted @100
 SHSimpleIDListFromPath @162
+ReadCabinetState @654
 PathIsTemporaryW @714 NONAME
 SHGetPathFromIDListAlloc @853 NONAME
 IsDesktopExplorerProcess @942
