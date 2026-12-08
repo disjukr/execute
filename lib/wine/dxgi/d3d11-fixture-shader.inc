@@ -10,26 +10,72 @@ struct fixture_shader_child {
     struct wined3d_private_store private_store;
     UINT resource;
     LONG refs;
+#ifdef EXECUTE_D3D11_BINDING_FIXTURE
+    struct fixture_shader_child *next;
+    UINT kind;
+    UINT pins;
+#endif
 };
 static const ID3D11VertexShaderVtbl d3d_vs_vtbl;
 static const ID3D11PixelShaderVtbl d3d_ps_vtbl;
 static const ID3D11InputLayoutVtbl d3d_layout_vtbl;
 
+static void shader_destroy(struct fixture_shader_child *child)
+{
+    gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=child->resource});
+    wined3d_private_store_cleanup(&child->private_store);
+    heap_free(child);
+}
+
+#ifdef EXECUTE_D3D11_BINDING_FIXTURE
+enum shader_binding { BIND_VS,BIND_PS,BIND_LAYOUT,BIND_COUNT };
+/* Caller owns the wined3d lock. Internal state holds pins, not COM refs,
+ * so a binding cannot keep the otherwise unreferenced device alive. */
+static ULONG shader_retain_locked(struct fixture_shader_child *child)
+{
+    if (++child->refs==1) ID3D11Device_AddRef(child->device);
+    return child->refs;
+}
+static BOOL shader_can_retire_locked(struct fixture_shader_child *child)
+{
+    if (child->refs || child->pins) return FALSE;
+    struct fixture_shader_child **entry=&d3d_device_impl(child->device)->shader_children;
+    while (*entry!=child) entry=&(*entry)->next;
+    *entry=child->next;
+    return TRUE;
+}
+#endif
+
 static ULONG shader_retain(struct fixture_shader_child *child)
 {
+#ifdef EXECUTE_D3D11_BINDING_FIXTURE
+    wined3d_mutex_lock();
+    ULONG refs=shader_retain_locked(child);
+    wined3d_mutex_unlock();
+    return refs;
+#else
     return InterlockedIncrement(&child->refs);
+#endif
 }
 static ULONG shader_release(struct fixture_shader_child *child)
 {
+#ifdef EXECUTE_D3D11_BINDING_FIXTURE
+    wined3d_mutex_lock();
+    ULONG refs=--child->refs;
+    ID3D11Device *device=refs ? NULL : child->device;
+    const BOOL destroy=shader_can_retire_locked(child);
+    wined3d_mutex_unlock();
+    if (destroy) shader_destroy(child);
+    if (device) ID3D11Device_Release(device);
+#else
     ULONG refs=InterlockedDecrement(&child->refs);
     if (!refs)
     {
         ID3D11Device *device=child->device;
-        gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=child->resource});
-        wined3d_private_store_cleanup(&child->private_store);
-        heap_free(child);
+        shader_destroy(child);
         ID3D11Device_Release(device);
     }
+#endif
     return refs;
 }
 
@@ -90,6 +136,15 @@ static HRESULT shader_child_create(ID3D11Device *device,UINT command,UINT stage,
     child->resource=result;
     wined3d_private_store_init(&child->private_store);
     ID3D11Device_AddRef(device);
+#ifdef EXECUTE_D3D11_BINDING_FIXTURE
+    struct browser_device *owner=d3d_device_impl(device);
+    child->pins=0;
+    child->kind=command==GFX_CREATE_LAYOUT ? BIND_LAYOUT : stage==1 ? BIND_VS : BIND_PS;
+    wined3d_mutex_lock();
+    child->next=owner->shader_children;
+    owner->shader_children=child;
+    wined3d_mutex_unlock();
+#endif
     *out=child;
     return S_OK;
 }

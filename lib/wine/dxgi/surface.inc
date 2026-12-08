@@ -8,7 +8,7 @@
 unsigned GuiRequest(HWND owner,unsigned op,unsigned version,const void *request);
 enum gfx_cmd { GFX_OPEN=1,GFX_ALLOCATE,GFX_UPLOAD,GFX_DESTROY,GFX_PRESENT,GFX_CLOSE,GFX_FREEZE,GFX_DROP_SNAPSHOT,
     GFX_ALLOCATE_TARGET,GFX_CLEAR_TARGET,GFX_DEVICE_STATUS,GFX_ALLOCATE_VERTEX_BUFFER,
-    GFX_CREATE_SHADER,GFX_CREATE_LAYOUT };
+    GFX_CREATE_SHADER,GFX_CREATE_LAYOUT,GFX_VALIDATE_BOUND_SHADERS };
 struct gfx_request { UINT command,resource,width,height,pitch,bytes; UINT64 address; };
 _Static_assert(sizeof(struct gfx_request)==32 && offsetof(struct gfx_request,address)==24,"test graphics v2");
 static unsigned gfx_call(struct gfx_request req)
@@ -31,18 +31,30 @@ static HRESULT bridge_status(UINT status)
 struct browser_surface;
 #ifdef EXECUTE_D3D11_COM_FIXTURE
 struct browser_device;
+#ifdef EXECUTE_D3D11_BINDING_FIXTURE
+struct fixture_shader_child;
+#endif
 struct fixture_context {
     ID3D11DeviceContext iface;
     struct browser_device *device;
     struct wined3d_private_store private_store;
     LONG refcount;
+#ifdef EXECUTE_D3D11_BINDING_FIXTURE
+    struct fixture_shader_child *bound_shaders[3];
+#endif
 };
+#ifdef EXECUTE_D3D11_BINDING_FIXTURE
+static void clear_bound_shaders(struct fixture_context *);
+#endif
 #endif
 struct browser_device {
     IDXGIDevice iface;
 #ifdef EXECUTE_D3D11_COM_FIXTURE
     ID3D11Device d3d_iface;
     struct fixture_context immediate;
+#ifdef EXECUTE_D3D11_BINDING_FIXTURE
+    struct fixture_shader_child *shader_children;
+#endif
 #endif
     LONG refs;
     IDXGIAdapter1 *adapter;
@@ -99,6 +111,9 @@ static ULONG WINAPI device_release(IDXGIDevice *iface)
         wined3d_mutex_lock();
         live_browser_device=NULL;
         wined3d_mutex_unlock();
+#ifdef EXECUTE_D3D11_BINDING_FIXTURE
+        if (device->d3d_iface.lpVtbl) clear_bound_shaders(&device->immediate);
+#endif
         gfx_call((struct gfx_request){.command=GFX_CLOSE});
 #ifdef EXECUTE_D3D11_COM_FIXTURE
         if (device->d3d_iface.lpVtbl) wined3d_private_store_cleanup(&device->immediate.private_store);

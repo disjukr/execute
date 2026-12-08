@@ -138,6 +138,9 @@ static void WINAPI d3d_context_UpdateSubresource(ID3D11DeviceContext *iface,ID3D
 #endif
 #ifdef EXECUTE_D3D11_SHADER_FIXTURE
 #include "d3d11-fixture-shader.inc"
+#ifdef EXECUTE_D3D11_BINDING_FIXTURE
+#include "d3d11-fixture-bindings.inc"
+#endif
 #endif
 #include "d3d11-fixture-vtables.inc"
 

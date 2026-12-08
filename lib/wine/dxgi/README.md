@@ -303,3 +303,31 @@ original device until last release. Two distinct native SDK-created VS
 objects reuse one native-created layout on the same GPUDevice; the
 proof validates real WebGPU pipelines, not a D3D Draw call. It requires
 an explicit local digest-pinned compiler artifact, which is not shipped.
+
+### Private immediate-context binding and lifetime
+
+The further `d3d11BindingFixture` build implements SDK
+`IASet/GetInputLayout`, `VSSet/GetShader`, `PSSet/GetShader`, and
+`ClearState` for the only three tracked context bindings. It follows the
+[SDK shader binding contract]: a null bind unbinds and readback returns
+an owned COM reference. Class instances are out of this fixture's
+profile. Wrong type, unknown object, another owner, or observed device
+loss leaves the previous bindings unchanged.
+
+Internal shader pins are separate from external COM references. The
+last external shader reference can disappear while the bound module
+remains alive, and a getter can acquire it again. The immediate-context
+state also survives release/reacquisition of the context while the
+device remains alive. On final device release its bound children are
+retired before the owning GPU fixture closes, rather than retaining a
+device cycle. This scoped context holds no unimplemented pipeline state.
+
+A private validation-only export snapshots the exact native binding
+tuple and uses v2 command 15 to send three bounded opaque resource IDs
+(VS, PS and layout). The associated renderer checks their types,
+generation and owner and validates a real compatible WebGPU pipeline.
+It does not publish a pipeline, submit a Draw, or change rendering
+capabilities. No public D3D11 device, feature level or compiler
+distribution is enabled.
+
+[SDK shader binding contract]: https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11devicecontext-vssetshader

@@ -10,6 +10,9 @@ extern "C" {
 __declspec(dllimport) HRESULT ExecuteDxgiSetAdapter(DWORD,LONG,UINT);
 __declspec(dllimport) HRESULT ExecuteDxgiCreateDevice(IDXGIAdapter1 *,IDXGIDevice **);
 __declspec(dllimport) int _cputs(const char *);
+#ifdef EXECUTE_TEST_D3D11_BINDINGS
+__declspec(dllimport) HRESULT ExecuteDxgiValidateBoundShadersFixture(ID3D11DeviceContext *);
+#endif
 #ifdef EXECUTE_TEST_D3D11_RTV
 unsigned GuiRequest(HWND,unsigned,unsigned,const void *);
 #endif
@@ -196,6 +199,7 @@ static void test_wire_scope(bool disabled)
     static_assert(sizeof(request)==32);
     auto call=[](request data){ return GuiRequest(nullptr,0xffff0101,2,&data); };
     if (disabled) {
+        require(call({15,0,0,0,0,12,1})==0xc00000bb,243);
         require(call({13,0,1,1,0,4,1})==0xc00000bb,232);
         require(call({14,0,0,1,0,4,1})==0xc00000bb,233);
         require(call({12,0,0,0,0,4,1})==0xc00000bb,208);
@@ -316,6 +320,118 @@ static void test_shaders()
     UINT got=0,size=sizeof(got);
     require(child->GetPrivateData(key,&size,&got)==S_OK && got==tag,227);
     require(child->Release()==1,228);
+}
+#endif
+
+#ifdef EXECUTE_TEST_D3D11_BINDINGS
+static ID3D11VertexShader *bound_a,*bound_b;
+static ID3D11PixelShader *bound_ps;
+static ID3D11InputLayout *bound_layout;
+static void check_binding_tuple(ID3D11DeviceContext *ctx,ID3D11VertexShader *vs,
+        ID3D11PixelShader *ps,ID3D11InputLayout *layout)
+{
+    ID3D11VertexShader *read_vs=(ID3D11VertexShader *)1;
+    ID3D11PixelShader *read_ps=(ID3D11PixelShader *)1;
+    ID3D11InputLayout *read_layout=(ID3D11InputLayout *)1;
+    UINT count=99;
+    ID3D11ClassInstance *unused=(ID3D11ClassInstance *)1;
+    ctx->VSGetShader(&read_vs,&unused,&count);
+    require(read_vs==vs && !count && unused==(ID3D11ClassInstance *)1,244);
+    count=99;
+    ctx->PSGetShader(&read_ps,&unused,&count);
+    require(read_ps==ps && !count && unused==(ID3D11ClassInstance *)1,245);
+    ctx->IAGetInputLayout(&read_layout);
+    require(read_layout==layout,246);
+    if (read_vs) read_vs->Release();
+    if (read_ps) read_ps->Release();
+    if (read_layout) read_layout->Release();
+}
+static void begin_shader_bindings()
+{
+    ID3D11DeviceContext *ctx;
+    d3d->GetImmediateContext(&ctx);
+    check_binding_tuple(ctx,nullptr,nullptr,nullptr);
+    require(ExecuteDxgiValidateBoundShadersFixture(ctx)==E_INVALIDARG,247);
+    require(ExecuteDxgiValidateBoundShadersFixture(nullptr)==E_INVALIDARG,248);
+    bound_a=shader_a; bound_b=shader_b; bound_ps=shader_ps; bound_layout=shader_layout;
+    ctx->IASetInputLayout(shader_layout);
+    ctx->VSSetShader(shader_a,nullptr,0);
+    ctx->VSSetShader(shader_a,nullptr,0); // repeated setters do not create extra pins
+    ctx->PSSetShader(shader_ps,nullptr,0);
+    ctx->VSSetShader(reinterpret_cast<ID3D11VertexShader *>(shader_ps),nullptr,0);
+    ctx->PSSetShader(reinterpret_cast<ID3D11PixelShader *>(shader_a),nullptr,0);
+    ctx->IASetInputLayout(reinterpret_cast<ID3D11InputLayout *>(shader_a));
+    ctx->VSSetShader(shader_b,(ID3D11ClassInstance *const *)1,1);
+    // An unregistered object with the right vtable, or a bad address, is
+    // never dereferenced or admitted by the typed owner registry.
+    const void *counterfeit=*(const void *const *)shader_b;
+    ctx->VSSetShader((ID3D11VertexShader *)&counterfeit,nullptr,0);
+    ctx->VSSetShader((ID3D11VertexShader *)1,nullptr,0);
+    check_binding_tuple(ctx,bound_a,bound_ps,bound_layout);
+    require(shader_a->Release()==0 && shader_ps->Release()==0 && shader_layout->Release()==0,249);
+    shader_a=nullptr; shader_ps=nullptr; shader_layout=nullptr;
+    require(ctx->Release()==0,250);
+    d3d->GetImmediateContext(&ctx); // device alive, context state pins still own real modules
+    check_binding_tuple(ctx,bound_a,bound_ps,bound_layout);
+    require(ExecuteDxgiValidateBoundShadersFixture(ctx)==S_OK,251);
+    require(ctx->Release()==0,252);
+}
+static void replace_shader_binding()
+{
+    ID3D11DeviceContext *ctx;
+    d3d->GetImmediateContext(&ctx);
+    ctx->VSSetShader(shader_b,nullptr,0);
+    require(shader_b->Release()==0,253);
+    shader_b=nullptr;
+    check_binding_tuple(ctx,bound_b,bound_ps,bound_layout);
+
+    ID3D11PixelShader *hold_ps;
+    ctx->PSGetShader(&hold_ps,nullptr,nullptr);
+    ctx->PSSetShader(nullptr,nullptr,0);
+    check_binding_tuple(ctx,bound_b,nullptr,bound_layout);
+    require(ExecuteDxgiValidateBoundShadersFixture(ctx)==E_INVALIDARG,254);
+    ctx->PSSetShader(hold_ps,nullptr,0);
+    require(hold_ps->Release()==0,255);
+
+    ID3D11InputLayout *hold_layout;
+    ctx->IAGetInputLayout(&hold_layout);
+    ctx->IASetInputLayout(nullptr);
+    check_binding_tuple(ctx,bound_b,bound_ps,nullptr);
+    require(ExecuteDxgiValidateBoundShadersFixture(ctx)==E_INVALIDARG,256);
+    ctx->IASetInputLayout(hold_layout);
+    require(hold_layout->Release()==0,257);
+    require(ExecuteDxgiValidateBoundShadersFixture(ctx)==S_OK,258);
+    require(ctx->Release()==0,259);
+}
+static void clear_shader_bindings()
+{
+    ID3D11DeviceContext *ctx;
+    d3d->GetImmediateContext(&ctx);
+    ID3D11VertexShader *vs;
+    ID3D11PixelShader *ps;
+    ID3D11InputLayout *layout;
+    ctx->VSGetShader(&vs,nullptr,nullptr);
+    ctx->PSGetShader(&ps,nullptr,nullptr);
+    ctx->IAGetInputLayout(&layout);
+    ctx->ClearState();
+    check_binding_tuple(ctx,nullptr,nullptr,nullptr);
+    require(ExecuteDxgiValidateBoundShadersFixture(ctx)==E_INVALIDARG,260);
+    ctx->VSSetShader(vs,nullptr,0);
+    ctx->PSSetShader(ps,nullptr,0);
+    ctx->IASetInputLayout(layout);
+    require(vs->Release()==0 && ps->Release()==0 && layout->Release()==0,261);
+    require(ctx->Release()==0,262);
+}
+static void test_lost_bindings()
+{
+    ID3D11DeviceContext *ctx;
+    d3d->GetImmediateContext(&ctx);
+    ctx->VSSetShader(nullptr,nullptr,0);
+    ctx->PSSetShader(nullptr,nullptr,0);
+    ctx->IASetInputLayout(nullptr);
+    check_binding_tuple(ctx,bound_b,bound_ps,bound_layout);
+    require(ExecuteDxgiValidateBoundShadersFixture(ctx)==DXGI_ERROR_DEVICE_REMOVED,263);
+    require(ctx->Release()==0,264);
 }
 #endif
 
@@ -444,6 +560,12 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #ifdef EXECUTE_TEST_D3D11_SHADER
         case 'J': require(shader_a && shader_a->Release()==0,229);
                   shader_a=nullptr; _cputs("shader retired\n"); return 0;
+#endif
+#ifdef EXECUTE_TEST_D3D11_BINDINGS
+        case 'T': begin_shader_bindings(); _cputs("bound native shaders\n"); return 0;
+        case 'U': replace_shader_binding(); _cputs("replaced native shaders\n"); return 0;
+        case 'W': clear_shader_bindings(); _cputs("cleared native bindings\n"); return 0;
+        case 'Y': test_lost_bindings(); _cputs("lost native bindings unchanged\n"); return 0;
 #endif
         case 'A': stage(0xffff0000); _cputs("red staged\n"); return 0;
         case 'B': require(scene->Commit()==S_OK,86); _cputs("red commit\n"); return 0;
@@ -616,7 +738,11 @@ extern "C" void start(void)
 #endif
 #ifdef EXECUTE_TEST_D3D11_COM
 #ifdef EXECUTE_TEST_D3D11_SHADER
+#ifdef EXECUTE_TEST_D3D11_BINDINGS
+    require(!shader_a && !shader_b && !shader_ps && !shader_layout,265);
+#else
     require(!shader_a && shader_b->Release()==0 && shader_ps->Release()==0 && shader_layout->Release()==0,231);
+#endif
 #endif
     ID3D11DeviceContext *one=nullptr;
     d3d->GetImmediateContext(&one);

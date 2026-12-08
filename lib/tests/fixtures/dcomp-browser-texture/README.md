@@ -80,3 +80,13 @@ data, wrong/truncated bytecode, invalid guest ranges and semantic pointers,
 unsupported class linkage, wrong layout, reuse across matching VS
 signatures, final release, and actual GPU device loss are checked. This
 mode validates real GPU module/pipeline creation, not a public Draw path.
+
+Use `--binding-fixture /tmp/iridia-stages.wasm` to additionally verify
+actual SDK IA/VS/PS bindings. It checks null unbind, repeated binding,
+typed owner rejection, replacement and readback after dropping all
+caller references, and `ClearState`. The browser validates compatible
+pipelines using the tuple selected by the AMD64 guest, before and after
+a different VS replaces the first one. Actual renderer loss does not
+change the bound tuple and the last committed DComp image is preserved.
+The last context release retires the bound resources before closing
+the device. This is pipeline validation, not a Draw test.

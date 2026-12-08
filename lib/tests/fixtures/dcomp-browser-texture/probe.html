@@ -31,6 +31,7 @@ const mode=options.get("mode")??"";
 const rtv=options.has("rtv");
 const vertex=options.has("vertex");
 const shader=options.has("shader");
+const bindings=options.has("bindings");
 const baseRenderer="/graphics/snapshot-worker.js"+(vertex ? "?rtv&vertex" : rtv ? "?rtv" : "");
 const rendererPath=baseRenderer+(shader ? "&stages" : "");
 window.state={log:"",pending:true,commands:[],mode};
@@ -141,6 +142,7 @@ try {
   let shaderService;
   if (stageFixture) {
     const stages={vertex:[],pixel:[],layout:[]};
+    const boundProofs=[];
     shaderService={
       async create(request) {
         const before=request.persistent ? 0 : (await stageFixture.counts(device.device)).count;
@@ -151,6 +153,11 @@ try {
         return handle;
       },
       release(handle) { return stageFixture.release(device.device,handle); },
+      ...(bindings ? {async validateBound(vertex,pixel,layout) {
+        const proof=await stageFixture.pipeline(device.device,vertex,pixel,layout);
+        boundProofs.push(proof);
+        return proof.validated===true && proof.owner===device.device;
+      }} : {}),
     };
     window.verifyGuestShaders=async()=>{
       const [a,b]=stages.vertex,[pixel]=stages.pixel,[layout]=stages.layout;
@@ -161,6 +168,17 @@ try {
       return one.validated && two.validated && one.owner===device.device &&
         two.owner===device.device && one.vertexDigest!==two.vertexDigest &&
         one.pixelDigest===two.pixelDigest;
+    };
+    window.verifyNativeBindings=async()=>{
+      const [a,b]=stages.vertex;
+      const [initial,replacement]=boundProofs;
+      if (boundProofs.length!==2 || !initial?.validated || !replacement?.validated ||
+          !initial.vertexDigest.startsWith("72408d354a2d") || !replacement.vertexDigest.startsWith("7ec49643a08e") ||
+          initial.pixelDigest!==replacement.pixelDigest || (await stageFixture.counts(device.device)).count!==3)
+        return false;
+      try { await stageFixture.pipeline(device.device,a,stages.pixel[0],stages.layout[0]);return false; }
+      catch (error) { if (!/Stale shader resource/.test(error.message)) throw error; }
+      return (await stageFixture.pipeline(device.device,b,stages.pixel[0],stages.layout[0])).validated;
     };
     window.verifyReleasedShader=async()=>{
       const [a,b]=stages.vertex,[pixel]=stages.pixel,[layout]=stages.layout;
