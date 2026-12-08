@@ -1,0 +1,25 @@
+<!doctype html><meta charset="utf-8"><title>Guest Common Controls strings</title>
+<output id="status">Running</output>
+<script type="module">
+import {runProcessGroup} from "/process-group.js";
+
+const status=document.querySelector("#status");
+const bytes=async path=>new Uint8Array(await (await fetch(path)).arrayBuffer());
+try {
+  const baseURL=new URL("/assets/",location.href),exe="C:\\Fixtures\\comctl-string.exe";
+  const [module,binary,comctl,kernelbase,faulted]=await Promise.all([
+    WebAssembly.compileStreaming(fetch(new URL("process.wasm",baseURL))),
+    bytes("/fixture/probe.exe"),bytes("/fixture/comctl32.dll"),
+    bytes("/assets/kernelbase.dll"),bytes("/fixture/comctl32-oom.dll"),
+  ]);
+  const touched=[],exits=[];
+  for (const faults of [false,true])
+    exits.push(await runProcessGroup(module,{[exe]:binary,
+      "comctl32.dll":faults ? faulted : comctl,"kernelbase.dll":kernelbase},exe,()=>{},{
+      baseURL,commandLine:"probe.exe "+Number(faults),
+      statFile(path) { touched.push(["stat",path]); },
+      readFile(path) { touched.push(["read",path]); },
+    }));
+  status.textContent=JSON.stringify({exits,touched});
+} catch (ex) { status.textContent=String(ex); }
+</script>
