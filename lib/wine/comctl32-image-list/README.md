@@ -46,3 +46,15 @@ For a read-only downstream diagnostic handoff, set
 manifest without overwriting existing files. The handoff Kernel32 includes
 genuine bundled GetModuleHandleW/GetProcAddress gates; unused imports
 trap. These files are only diagnostic artifacts, not deployable DLLs.
+
+For the separate Shell #71 fixture only, set
+`EXECUTE_COMCTL_SHELL71_FIXTURE=1` as well as
+`EXECUTE_COMCTL_ALPHA_FIXTURE_DIR=/path/to/existing-empty-directory`
+and pass `--alpha-draw` to `check-raster.mjs`. This adds trap-only
+Kernel32 slots needed to satisfy the full diagnostic Shell DLL's eager
+IAT, but not exercised by its image-list implementation:
+CreateProcessW, CreateThread, GetCurrentProcessId, GetEnvironmentVariableW,
+GetLastError, GetModuleFileNameW, GlobalFree, GlobalSize, LocalAlloc,
+LocalFree, SetLastError, WaitForSingleObject. Any call traps at entry.
+The actual guest resolver/allocator gates and pinned Wine graphics DLLs
+are unchanged. Do not supply these peers to any installed Windows app.
