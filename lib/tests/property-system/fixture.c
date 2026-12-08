@@ -29,6 +29,85 @@ static void rejects(LPCWSTR input,REFIID iid,HRESULT expected,UINT exit)
     if (PSGetPropertyDescriptionListFromString(input,iid,&out)!=expected || out) ExitProcess(exit);
 }
 
+/* Exercise the exact native COMDLG-shaped named import and type flag
+ * query without invoking native COMDLG or pretending to have all metadata. */
+static void check_description(BOOL allocator)
+{
+    static const PROPERTYKEY *const keys[]={&PKEY_Title,&PKEY_Author,&PKEY_Size,
+        &PKEY_ItemNameDisplay,&PKEY_ItemTypeText,&PKEY_DateModified};
+    static const VARTYPE types[]={VT_LPWSTR,VT_VECTOR|VT_LPWSTR,VT_UI8,
+        VT_LPWSTR,VT_LPWSTR,VT_FILETIME};
+    static const WCHAR *const names[]={L"System.Title",L"System.Author",L"System.Size",
+        L"System.ItemNameDisplay",L"System.ItemTypeText",L"System.DateModified"};
+    static const PROPDESC_TYPE_FLAGS flags[]={0,0,PDTF_ISINNATE,PDTF_ISINNATE,PDTF_ISINNATE,PDTF_ISINNATE};
+    typedef void (WINAPI *free_fn)(void *);
+    typedef unsigned (WINAPI *releases_fn)(void);
+    free_fn free_name=NULL;
+    releases_fn releases=NULL;
+    UINT previous=0;
+    if (allocator) {
+        HMODULE module=GetModuleHandleW(L"combase.dll");
+        free_name=(free_fn)GetProcAddress(module,"CoTaskMemFree");
+        releases=(releases_fn)GetProcAddress(module,"fixtureReleases");
+        if (!free_name || !releases) ExitProcess(100);
+        previous=releases();
+    }
+    for (UINT i=0;i<ARRAYSIZE(keys);++i) {
+        IPropertyDescription *description=NULL;
+        PROPERTYKEY key=*keys[i];
+        if (PSGetPropertyDescription(&key,&IID_IPropertyDescription,(void **)&description)!=S_OK ||
+            !description) ExitProcess(101);
+        key.pid^=1;
+        IUnknown *identity=NULL;
+        PROPERTYKEY actual;
+        VARTYPE type;
+        PROPDESC_TYPE_FLAGS innate=(PROPDESC_TYPE_FLAGS)-1,unsupported=innate;
+        PROPDESC_VIEW_FLAGS view=(PROPDESC_VIEW_FLAGS)-1;
+        if (IPropertyDescription_QueryInterface(description,&unknown_id,(void **)&identity)!=S_OK ||
+            identity!=(void *)description || IUnknown_Release(identity)!=1 ||
+            IPropertyDescription_GetPropertyKey(description,&actual)!=S_OK ||
+            !equal(&actual,keys[i],sizeof(actual)) ||
+            IPropertyDescription_GetPropertyType(description,&type)!=S_OK || type!=types[i] ||
+            IPropertyDescription_GetTypeFlags(description,PDTF_ISINNATE,&innate)!=S_OK ||
+            innate!=flags[i] || IPropertyDescription_GetTypeFlags(description,0,&innate)!=S_OK || innate ||
+            IPropertyDescription_GetTypeFlags(description,PDTF_ISINNATE,NULL)!=E_POINTER ||
+            IPropertyDescription_GetTypeFlags(description,PDTF_ISINNATE|PDTF_ISGROUP,&unsupported)!=E_NOTIMPL ||
+            unsupported || IPropertyDescription_GetViewFlags(description,&view)!=E_NOTIMPL || view)
+            ExitProcess(102+i);
+        PWSTR name=(void *)1;
+        if (IPropertyDescription_GetCanonicalName(description,&name)!=(allocator ? S_OK : E_NOTIMPL) ||
+            (allocator ? !matches(name,names[i]) : !!name) || IPropertyDescription_Release(description))
+            ExitProcess(110+i);
+        if (allocator) {
+            if (!matches(name,names[i])) ExitProcess(120+i);
+            free_name(name);
+            if (releases()!=++previous) ExitProcess(126+i);
+        }
+    }
+
+    PROPERTYKEY missing=PKEY_Title;
+    void *out=(void *)1;
+    missing.fmtid.Data4[7]^=1;
+    if (PSGetPropertyDescription(&missing,&IID_IPropertyDescription,&out)!=TYPE_E_ELEMENTNOTFOUND || out)
+        ExitProcess(132);
+    missing=PKEY_Title;
+    missing.pid=0xffffffffu;
+    out=(void *)1;
+    if (PSGetPropertyDescription(&missing,&IID_IPropertyDescription,&out)!=TYPE_E_ELEMENTNOTFOUND || out)
+        ExitProcess(133);
+    out=(void *)1;
+    if (PSGetPropertyDescription(&PKEY_Title,&unrelated_iid,&out)!=E_NOINTERFACE || out ||
+        PSGetPropertyDescription(&PKEY_Title,&IID_IPropertyDescription,NULL)!=E_INVALIDARG)
+        ExitProcess(134);
+    out=(void *)1;
+    if (PSGetPropertyDescription(&PKEY_Title,NULL,&out)!=E_INVALIDARG || out) ExitProcess(135);
+    out=(void *)1;
+    if (PSGetPropertyDescription(NULL,&IID_IPropertyDescription,&out)!=E_INVALIDARG || out)
+        ExitProcess(136);
+    if (PSGetPropertyDescription(&PKEY_Title,&unknown_id,&out)!=S_OK || !out ||
+        IUnknown_Release((IUnknown *)out)) ExitProcess(137);
+}
+
 void start(void)
 {
     const WCHAR *cmd=GetCommandLineW(),*end=cmd;
@@ -96,10 +175,13 @@ void start(void)
         if (store->lpVtbl->GetKeyAt(store,i,&key)!=S_OK || !equal(&key,keys[i],sizeof(key))) ExitProcess(54);
         VARTYPE type;
         PROPDESC_VIEW_FLAGS view;
+        PROPDESC_TYPE_FLAGS innate;
         if (IPropertyDescriptionList_GetAt(list,i,&IID_IPropertyDescription,(void **)&desc)!=S_OK ||
             IPropertyDescription_GetPropertyKey(desc,&key)!=S_OK || !equal(&key,keys[i],sizeof(key)) ||
             IPropertyDescription_GetPropertyType(desc,&type)!=S_OK || type!=types[i] ||
             IPropertyDescription_GetViewFlags(desc,&view)!=S_OK || view!=views[i] ||
+            IPropertyDescription_GetTypeFlags(desc,PDTF_ISINNATE,&innate)!=S_OK ||
+            innate!=((i==1 || i>=4) ? PDTF_ISINNATE : 0) ||
             IPropertyDescription_Release(desc)!=0) ExitProcess(10+i);
     }
     if (IPropertyDescriptionList_GetAt(list,1,&unknown_id,&other)!=S_OK ||
@@ -134,6 +216,7 @@ void start(void)
         release(name);
         if (releases()!=1) ExitProcess(23);
     } else if (IPropertyDescription_Release(desc)!=0) ExitProcess(24);
+    check_description(allocator);
 
     if (PSGetPropertyDescriptionListFromString(L"prop:System.Title",
         &IID_IPropertyDescriptionList,NULL)!=E_INVALIDARG) ExitProcess(25);

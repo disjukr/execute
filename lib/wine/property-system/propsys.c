@@ -17,15 +17,17 @@ struct schema_entry {
     const WCHAR *name;
     const PROPERTYKEY *key;
     VARTYPE type;
+    BOOL innate;
 };
 
+/* Microsoft Windows Properties schema and typeInfo (isInnate defaults false). */
 static const struct schema_entry schema[]={
-    {L"System.Title",&PKEY_Title,VT_LPWSTR},
-    {L"System.Author",&PKEY_Author,VT_VECTOR|VT_LPWSTR},
-    {L"System.Size",&PKEY_Size,VT_UI8},
-    {L"System.ItemNameDisplay",&PKEY_ItemNameDisplay,VT_LPWSTR},
-    {L"System.ItemTypeText",&PKEY_ItemTypeText,VT_LPWSTR},
-    {L"System.DateModified",&PKEY_DateModified,VT_FILETIME},
+    {L"System.Title",&PKEY_Title,VT_LPWSTR,FALSE},
+    {L"System.Author",&PKEY_Author,VT_VECTOR|VT_LPWSTR,FALSE},
+    {L"System.Size",&PKEY_Size,VT_UI8,TRUE},
+    {L"System.ItemNameDisplay",&PKEY_ItemNameDisplay,VT_LPWSTR,TRUE},
+    {L"System.ItemTypeText",&PKEY_ItemTypeText,VT_LPWSTR,TRUE},
+    {L"System.DateModified",&PKEY_DateModified,VT_FILETIME,TRUE},
 };
 
 struct property_entry {
@@ -43,6 +45,7 @@ struct description {
     IPropertyDescription iface;
     LONG refs;
     struct property_entry entry;
+    BOOL has_list_view;
 };
 
 static BOOL equal_iid(REFIID a,REFIID b)
@@ -321,10 +324,22 @@ static HRESULT WINAPI description_type(IPropertyDescription *iface,VARTYPE *out)
     *out=((struct description *)iface)->entry.property->type;
     return S_OK;
 }
+static HRESULT WINAPI description_type_flags(IPropertyDescription *iface,PROPDESC_TYPE_FLAGS mask,
+                                              PROPDESC_TYPE_FLAGS *out)
+{
+    if (!out) return E_POINTER;
+    *out=0;
+    if ((UINT)mask&~(UINT)PDTF_ISINNATE) return E_NOTIMPL;
+    if (mask && ((struct description *)iface)->entry.property->innate) *out=PDTF_ISINNATE;
+    return S_OK;
+}
 static HRESULT WINAPI description_view(IPropertyDescription *iface,PROPDESC_VIEW_FLAGS *out)
 {
     if (!out) return E_POINTER;
-    *out=((struct description *)iface)->entry.view;
+    *out=PDVF_DEFAULT;
+    const struct description *item=(const struct description *)iface;
+    if (!item->has_list_view) return E_NOTIMPL;
+    *out=item->entry.view;
     return S_OK;
 }
 
@@ -338,7 +353,6 @@ static HRESULT WINAPI no_string(IPropertyDescription *iface,WCHAR **out)
     if (out) *out=NULL;
     return E_NOTIMPL;
 }
-NO_METADATA(type_flags, PROPDESC_TYPE_FLAGS mask, PROPDESC_TYPE_FLAGS *out)
 NO_METADATA(column_width, UINT *out)
 NO_METADATA(display_type, PROPDESC_DISPLAYTYPE *out)
 NO_METADATA(column_state, SHCOLSTATEF *out)
@@ -370,25 +384,46 @@ NO_METADATA(is_canonical, REFPROPVARIANT value)
 
 static IPropertyDescriptionVtbl description_vtbl={
     description_query,description_add,description_drop,description_key,description_name,
-    description_type,no_string,no_string,type_flags,description_view,column_width,display_type,
+    description_type,no_string,no_string,description_type_flags,description_view,column_width,display_type,
     column_state,grouping,relative_type,relative_description,sort_description,sort_label,aggregation_type,
     condition_type,enum_type_list,coerce,format,is_canonical
 };
-static HRESULT WINAPI list_at(IPropertyDescriptionList *iface,UINT index,REFIID iid,void **out)
+static HRESULT create_description(struct property_entry entry,BOOL has_view,REFIID iid,void **out)
 {
-    if (!out) return E_POINTER;
-    *out=NULL;
-    struct description_list *list=(struct description_list *)iface;
-    if (index>=list->count) return E_INVALIDARG;
     if (!equal_iid(iid,&IID_IPropertyDescription) && !equal_iid(iid,&unknown_id))
         return E_NOINTERFACE;
     struct description *item=HeapAlloc(GetProcessHeap(),0,sizeof(*item));
     if (!item) return E_OUTOFMEMORY;
     item->iface.lpVtbl=&description_vtbl;
     item->refs=1;
-    item->entry=list->entries[index]; /* No reference into the list allocation. */
+    item->entry=entry; /* No reference into the list allocation. */
+    item->has_list_view=has_view;
     *out=&item->iface;
     return S_OK;
+}
+
+HRESULT WINAPI PSGetPropertyDescription(REFPROPERTYKEY key,REFIID iid,void **out)
+{
+    if (!out) return E_INVALIDARG;
+    *out=NULL;
+    if (!key || !iid) return E_INVALIDARG;
+    for (UINT i=0;i<ARRAYSIZE(schema);++i) {
+        const PROPERTYKEY *known=schema[i].key;
+        if (known->pid==key->pid && equal_iid(&known->fmtid,&key->fmtid)) {
+            struct property_entry entry={&schema[i],PDVF_DEFAULT};
+            return create_description(entry,FALSE,iid,out);
+        }
+    }
+    return TYPE_E_ELEMENTNOTFOUND;
+}
+
+static HRESULT WINAPI list_at(IPropertyDescriptionList *iface,UINT index,REFIID iid,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    struct description_list *list=(struct description_list *)iface;
+    if (index>=list->count) return E_INVALIDARG;
+    return create_description(list->entries[index],TRUE,iid,out);
 }
 static IPropertyDescriptionListVtbl list_vtbl={list_query,list_add,list_drop,list_count,list_at};
 

@@ -14,7 +14,7 @@ real launch.
 The capsule uses an already-loaded guest CoTaskMemAlloc implementation for
 canonical-name results and reports unsupported when no allocator is available.
 
-The public export is PSGetPropertyDescriptionListFromString. It implements the
+PSGetPropertyDescriptionListFromString implements the
 Microsoft Property System's ordered semicolon-separated `prop:` list for the six
 compiled SDK schema keys. The prefix is ASCII-case-insensitive; canonical
 names are matched exactly. One final semicolon is optional. Repeated names
@@ -56,10 +56,31 @@ only appends absent keys. Direct duplicate append, deletion, removal and
 initial keys are not supported. The guest fixture binds the real ordinal
 (not a replacement name), merges two overlapping read-only sources, and
 checks canonical identity, strict index failures and failed-growth atomicity.
-The independent property-schema lookup and final description-list conversion
-are still outside this capsule's verified dialog path.
+The native COMDLG path also requests a property description by exact GUID/PID
+and then queries type-flag bit 2 (`PDTF_ISINNATE`). The opt-in named
+`PSGetPropertyDescription` uses the same six known definitions. It reports
+`TYPE_E_ELEMENTNOTFOUND` for a key outside those definitions. Both that
+description and parsed-list descriptions report the masked innate bit.
+The default schema marks Title/Author not innate; Size, ItemNameDisplay,
+ItemTypeText and DateModified are innate. Other type-flag masks and
+direct-lookup view flags are unsupported rather than fabricated. The real
+guest fixture checks those six distinctions and both factory routes,
+COM ownership, canonical-name buffers and unknown GUID/PID outcomes.
+
+The full native Shell ordinal 778 route, other schemas, subsequent storage
+property handlers and final description-list conversion are still outside
+this capsule's verified dialog path.
 
 References: [property-list grammar](https://learn.microsoft.com/en-us/windows/win32/api/propsys/nf-propsys-ipropertysystem-getpropertydescriptionlistfromstring),
 [public collection contract](https://learn.microsoft.com/en-us/windows/win32/api/propsys/nf-propsys-ipropertydescriptionlist-getat),
 [SDK IPropertyKeyStore projection](https://microsoft.github.io/windows-docs-rs/doc/windows/Win32/UI/Shell/struct.IPropertyKeyStore.html),
 and the pinned Wine SDK propkey/propsys declarations. No native Windows property function was invoked in these tests.
+
+Schema sources: [GetPropertyDescription](https://learn.microsoft.com/en-us/windows/win32/api/propsys/nf-propsys-psgetpropertydescription),
+[typeInfo (default isInnate = false)](https://learn.microsoft.com/en-us/windows/win32/properties/propdesc-schema-typeinfo),
+[Title](https://learn.microsoft.com/en-us/windows/win32/properties/props-system-title),
+[Author](https://learn.microsoft.com/en-us/windows/win32/properties/props-system-author),
+[Size](https://learn.microsoft.com/en-us/windows/win32/properties/props-system-size),
+[ItemNameDisplay](https://learn.microsoft.com/en-us/windows/win32/properties/props-system-itemnamedisplay),
+[ItemTypeText](https://learn.microsoft.com/en-us/windows/win32/properties/props-system-itemtypetext),
+and [DateModified](https://learn.microsoft.com/en-us/windows/win32/properties/props-system-datemodified).
