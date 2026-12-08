@@ -8,7 +8,8 @@ const extensionSettings = mode === "extension-settings" || mode === "extension-s
 const folderItem = mode === "known-folder-item" || mode === "known-folder-item-unavailable";
 const folderPidl = mode === "known-folder-pidl" || mode === "known-folder-pidl-unavailable";
 const cloneSpecial = mode === "clone-special" || mode === "clone-special-unavailable";
-const filename = cloneSpecial ? "shell-clone-special.exe" : drive ? "shell-drive-type.exe" : extensionSettings ? "shell-settings.exe" :
+const desktopFolder = mode === "desktop-folder" || mode === "desktop-folder-unavailable";
+const filename = desktopFolder ? "shell-desktop-folder.exe" : cloneSpecial ? "shell-clone-special.exe" : drive ? "shell-drive-type.exe" : extensionSettings ? "shell-settings.exe" :
   folderItem ? "shell-known-folder-item.exe" : folderPidl ? "shell-known-folder-pidl.exe" : "shell-known-folders.exe";
 const path = "C:\\" + filename;
 const result = document.querySelector<HTMLElement>("#result")!;
@@ -44,6 +45,31 @@ if (mode === "clone-special") {
     if (path===cloneRoot+"Denied") throw Error("Permission denied");
     if (path===cloneRoot+"NotDirectory") return {kind:"file"};
     if (path!==cloneRoot+"Missing") throw Error("Unexpected CSIDL path");
+  };
+}
+const desktopFolderPath="E:\\Workspace\\Desktop";
+const desktopFolderRegistry: ExecuteRegistry={
+  hasKey(key) {
+    if (key.path!==userFolders || key.hive!=="HKEY_CURRENT_USER") throw Error("Unexpected Desktop registry lookup");
+    return true;
+  },
+  readValue(_key,name) {
+    if (name!=="Desktop") throw Error("Unexpected Desktop registry value");
+    return {type:1,bytes:new Uint8Array(Uint16Array.from((desktopFolderPath+"\0").split(""),
+      char=>char.charCodeAt(0)).buffer)};
+  },
+  writeValue() { verified.push("registry-write"); throw Error("Desktop shell must not write"); },
+};
+if (mode==="desktop-folder") {
+  const allocator=await fetch("./shell-parent-array-allocator.dll").then(response=>response.blob());
+  const read=files.readFile;
+  files.readFile=path=>path.toLowerCase()==="c:\\combase.dll" ? allocator : read(path);
+  files.writeFile=()=>{verified.push("filesystem-write");throw Error("Desktop shell must not write");};
+  files.stat=async path=>{
+    verified.push(path);
+    if ([desktopFolderPath,desktopFolderPath+"\\資料","C:\\Guest\\Projects"].includes(path)) return {kind:"directory"};
+    if (path==="C:\\Guest\\Test.txt") return {kind:"file"};
+    if (path!=="C:\\Guest\\Missing") throw Error("Unexpected Desktop stat");
   };
 }
 const registry: ExecuteRegistry = {
@@ -153,7 +179,8 @@ const packageData = packageMode ? {
   roamingFolder: "D:\\PackageData\\测试\\RoamingState",
 } : undefined;
 try {
-  const args = cloneSpecial ? [mode === "clone-special" ? "2" : "0"] :
+  const args = desktopFolder ? [mode === "desktop-folder" ? "1" : "0"] :
+    cloneSpecial ? [mode === "clone-special" ? "2" : "0"] :
     extensionSettings ? [mode === "extension-settings" ? "1" : "0"] :
     folderItem ? [mode === "known-folder-item" ? "1" : "0"] :
     folderPidl ? [mode === "known-folder-pidl" ? "1" : "0"] :
@@ -161,6 +188,7 @@ try {
   const pending = runExecutable({path, args, packageData}, {
     assetsURL: "../assets/", display: document.querySelector<HTMLElement>("#desktop")!,
     signal: new AbortController().signal, fileSystem: files, registry:
+      desktopFolder ? (mode === "desktop-folder" ? desktopFolderRegistry : undefined) :
       cloneSpecial ? (mode === "clone-special" ? cloneRegistry : undefined) :
       extensionSettings ? (mode === "extension-settings" ? settings : undefined) :
       folderPidl ? (mode === "known-folder-pidl" ? pidlRegistry : undefined) :

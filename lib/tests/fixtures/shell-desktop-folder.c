@@ -1,0 +1,163 @@
+#define COBJMACROS
+#include <windows.h>
+#include <shlobj.h>
+
+static const IID unknown_id={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+static const IID folder_id={0x000214e6,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+static const IID folder2_id={0x93f2f68c,0x1d1b,0x11d3,{0xa3,0x0e,0,0xc0,0x4f,0x79,0xab,0xd1}};
+static const IID persist_id={0x1ac3d9f0,0x175c,0x11d1,{0x95,0xbe,0,0x60,0x97,0x97,0xea,0x4f}};
+static const IID arbitrary={0xaabbccdd,0xabcd,0xef09,{1,2,3,4,5,6,7,8}};
+static const CLSID desktop_class={0x00021400,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+static const GUID storage_fmtid={0xb725f130,0x47ef,0x101a,{0xa5,0xf1,2,0x60,0x8c,0x9e,0xeb,0xac}};
+static const BYTE computer[]={20,0,0x1f,0,0xe0,0x4f,0xd0,0x20,0xea,0x3a,0x69,0x10,
+    0xa2,0xd8,8,0,0x2b,0x30,0x30,0x9d,0,0};
+static const WCHAR directory[]=L"C:\\Guest\\Projects";
+static const WCHAR filename[]=L"C:\\Guest\\Test.txt";
+static const WCHAR missing[]=L"C:\\Guest\\Missing";
+static const WCHAR desktop_path[]=L"E:\\Workspace\\Desktop";
+static const WCHAR album_path[]=L"E:\\Workspace\\Desktop\\資料";
+typedef ULONG (WINAPI *live_fn)(void);
+typedef void (WINAPI *free_fn)(void *);
+static live_fn live;
+static free_fn free_task;
+
+static BOOL same(LPCWSTR a,LPCWSTR b)
+{
+    for (;;++a,++b) { if (*a!=*b) return FALSE; if (!*a) return TRUE; }
+}
+static BOOL equal(const void *first,const void *second,UINT n)
+{
+    const BYTE *a=first,*b=second;
+    for (UINT i=0;i<n;++i) if (a[i]!=b[i]) return FALSE;
+    return TRUE;
+}
+static void give_back(LPWSTR text)
+{
+    if (free_task) free_task(text);
+    else if (!HeapFree(GetProcessHeap(),0,text)) ExitProcess(100);
+}
+static void expect_name(IShellFolder *folder,PCUITEMID_CHILD pidl,SHGDNF flags,LPCWSTR expected,UINT err)
+{
+    STRRET str;
+    if (IShellFolder_GetDisplayNameOf(folder,pidl,flags,&str)!=S_OK || str.uType!=STRRET_WSTR ||
+        !str.pOleStr || !same(str.pOleStr,expected)) ExitProcess(err);
+    give_back(str.pOleStr);
+}
+static PIDLIST_RELATIVE parse(IShellFolder *folder,LPWSTR name,ULONG want,ULONG expected,UINT err)
+{
+    ULONG seen=(ULONG)-1,len=0;
+    while (name[len]) ++len;
+    PIDLIST_RELATIVE pidl=NULL;
+    if (IShellFolder_ParseDisplayName(folder,NULL,NULL,name,&seen,&pidl,&want)!=S_OK ||
+        !pidl || seen!=len || want!=expected) ExitProcess(err);
+    return pidl;
+}
+
+void start(void)
+{
+    const WCHAR *mode=GetCommandLineW();
+    while (*mode) ++mode;
+    BOOL scoped=mode[-1]==L'1';
+    if (scoped) {
+        HMODULE lib=LoadLibraryW(L"combase.dll");
+        live=(live_fn)GetProcAddress(lib,"TestComLive");
+        free_task=(free_fn)GetProcAddress(lib,"CoTaskMemFree");
+        if (!live || !free_task || live()) ExitProcess(1);
+    }
+
+    IShellFolder *root=(void *)1,*second=NULL;
+    IShellFolder2 *details=NULL;
+    IPersistFolder2 *persist=NULL;
+    IUnknown *identity=NULL;
+    void *none=(void *)1;
+    if (SHGetDesktopFolder(NULL)!=E_INVALIDARG ||
+        SHGetDesktopFolder(&root)!=S_OK || !root || SHGetDesktopFolder(&second)!=S_OK ||
+        root!=second || IShellFolder_Release(second)!=2) ExitProcess(2);
+    if (IShellFolder_QueryInterface(root,&folder2_id,(void **)&details)!=S_OK ||
+        (void *)details!=(void *)root ||
+        IShellFolder_QueryInterface(root,&persist_id,(void **)&persist)!=S_OK ||
+        !persist || (void *)persist==(void *)root ||
+        IPersistFolder2_QueryInterface(persist,&unknown_id,(void **)&identity)!=S_OK ||
+        (void *)identity!=(void *)root || IUnknown_Release(identity)!=4 ||
+        IShellFolder2_QueryInterface(details,&arbitrary,&none)!=E_NOINTERFACE || none)
+        ExitProcess(3);
+
+    CLSID clsid;
+    PIDLIST_ABSOLUTE a=NULL,b=NULL;
+    if (IPersistFolder2_GetClassID(persist,&clsid)!=S_OK || !equal(&clsid,&desktop_class,sizeof(CLSID)) ||
+        IPersistFolder2_GetCurFolder(persist,&a)!=S_OK || IPersistFolder2_GetCurFolder(persist,&b)!=S_OK ||
+        !a || !b || a==b || a->mkid.cb || b->mkid.cb || !ILIsEqual(a,b) ||
+        IPersistFolder2_Initialize(persist,a)!=E_NOTIMPL ||
+        (live && live()!=2) || IPersistFolder2_Release(persist)!=3) ExitProcess(4);
+    ILFree((PIDLIST_RELATIVE)b);
+    SFGAOF attrs=SFGAO_VALIDATE|SFGAO_FOLDER|SFGAO_FILESYSTEM;
+    if (IShellFolder_GetAttributesOf(root,0,NULL,&attrs)!=S_OK || attrs!=SFGAO_FOLDER)
+        ExitProcess(5);
+
+    SHCOLSTATEF col;
+    SHCOLUMNID scid;
+    SHELLDETAILS cell;
+    if (IShellFolder2_GetDefaultColumnState(details,0,&col)!=S_OK ||
+        col!=(SHCOLSTATE_TYPE_STR|SHCOLSTATE_ONBYDEFAULT) ||
+        IShellFolder2_MapColumnToSCID(details,0,&scid)!=S_OK || scid.pid!=10 ||
+        !equal(&scid.fmtid,&storage_fmtid,sizeof(GUID)) ||
+        IShellFolder2_MapColumnToSCID(details,1,&scid)!=E_NOTIMPL || scid.pid ||
+        IShellFolder2_GetDetailsOf(details,NULL,0,&cell)!=E_NOTIMPL || cell.str.pOleStr)
+        ExitProcess(6);
+
+    IEnumIDList *list=(void *)1;
+    if (IShellFolder_EnumObjects(root,NULL,SHCONTF_FOLDERS,&list)!=E_NOTIMPL || list ||
+        IShellFolder_BindToObject(root,(PCUIDLIST_RELATIVE)computer,NULL,&folder_id,&none)!=E_NOTIMPL || none ||
+        IShellFolder_CreateViewObject(root,NULL,&arbitrary,&none)!=E_NOTIMPL || none)
+        ExitProcess(7);
+    WCHAR escape[]=L"..\\Outside";
+    PIDLIST_RELATIVE rejected=(void *)1;
+    ULONG seen=99; attrs=SFGAO_FOLDER;
+    if (IShellFolder_ParseDisplayName(root,NULL,NULL,escape,&seen,&rejected,&attrs)!=E_INVALIDARG ||
+        rejected || seen || attrs) ExitProcess(8);
+    if (!scoped) {
+        STRRET result;
+        attrs=SFGAO_FOLDER;
+        if (IShellFolder_ParseDisplayName(root,NULL,NULL,(LPWSTR)directory,&seen,&rejected,&attrs)!=E_NOTIMPL ||
+            rejected || seen || attrs ||
+            SUCCEEDED(IShellFolder_GetDisplayNameOf(root,(PCUITEMID_CHILD)a,SHGDN_FORPARSING,&result)) ||
+            result.pOleStr) ExitProcess(9);
+    } else {
+        PIDLIST_RELATIVE dir=parse(root,(LPWSTR)directory,SFGAO_FOLDER|SFGAO_FILESYSTEM,
+                                  SFGAO_FOLDER|SFGAO_FILESYSTEM,10);
+        IShellFolder *child=NULL;
+        if (dir->mkid.cb!=20 || !equal(dir,computer,20) ||
+            IShellFolder_BindToObject(root,dir,NULL,&folder_id,(void **)&child)!=S_OK ||
+            !child || root==child || IShellFolder_Release(child)!=0) ExitProcess(11);
+        PCUITEMID_CHILD child_id=(PCUITEMID_CHILD)dir;
+        attrs=SFGAO_FOLDER|SFGAO_FILESYSTEM|SFGAO_VALIDATE;
+        if (IShellFolder_GetAttributesOf(root,1,&child_id,&attrs)!=S_OK ||
+            attrs!=(SFGAO_FOLDER|SFGAO_FILESYSTEM)) ExitProcess(12);
+        expect_name(root,child_id,SHGDN_FORPARSING,directory,13);
+        expect_name(root,child_id,SHGDN_NORMAL,L"Projects",14);
+        PIDLIST_RELATIVE file=parse(root,(LPWSTR)filename,SFGAO_FOLDER|SFGAO_FILESYSTEM,SFGAO_FILESYSTEM,15);
+        if (IShellFolder_BindToObject(root,file,NULL,&folder_id,&none)!=HRESULT_FROM_WIN32(ERROR_DIRECTORY) || none ||
+            IShellFolder_ParseDisplayName(root,NULL,NULL,(LPWSTR)missing,&seen,&rejected,NULL)!=
+                HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || rejected || seen ||
+            (short)HRESULT_CODE(IShellFolder_CompareIDs(root,SHCIDS_CANONICALONLY,dir,file))>=0)
+            ExitProcess(16);
+        expect_name(root,(PCUITEMID_CHILD)a,SHGDN_FORPARSING,desktop_path,17);
+
+        WCHAR relative[]=L"資料";
+        PIDLIST_RELATIVE album=parse(root,relative,SFGAO_FOLDER,SFGAO_FOLDER,18);
+        if (!album->mkid.cb || album->mkid.abID[0]!=0x31 ||
+            IShellFolder_BindToObject(root,album,NULL,&folder_id,(void **)&child)!=S_OK ||
+            !child || child==root || IShellFolder_Release(child)!=0) ExitProcess(19);
+        expect_name(root,(PCUITEMID_CHILD)album,SHGDN_FORPARSING,album_path,20);
+        if (IShellFolder2_GetDetailsOf(details,(PCUITEMID_CHILD)album,0,&cell)!=S_OK ||
+            cell.fmt!=1 || cell.cxChar!=15 || cell.str.uType!=STRRET_WSTR ||
+            !same(cell.str.pOleStr,relative)) ExitProcess(21);
+        give_back(cell.str.pOleStr);
+        ILFree(dir); ILFree(file); ILFree(album);
+    }
+    ILFree((PIDLIST_RELATIVE)a);
+    if ((live && live()) || IShellFolder2_Release(details)!=2 || IShellFolder_Release(root)!=1 ||
+        SHGetDesktopFolder(&second)!=S_OK || second!=root || IShellFolder_Release(second)!=1)
+        ExitProcess(22);
+    ExitProcess(42);
+}

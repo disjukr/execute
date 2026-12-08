@@ -91,8 +91,8 @@ static HRESULT shell_folder_child_path(IShellFolder *iface,PCUIDLIST_RELATIVE ch
 }
 static HRESULT shell_folder_make(LPCWSTR path,REFIID id,void **out);
 
-static HRESULT WINAPI shell_folder_parse(IShellFolder *iface,HWND owner,IBindCtx *ctx,LPWSTR name,
-                                         ULONG *eaten,PIDLIST_RELATIVE *out,ULONG *attributes)
+static HRESULT shell_folder_parse_at(LPCWSTR root,IBindCtx *ctx,LPWSTR name,
+                                     ULONG *eaten,PIDLIST_RELATIVE *out,ULONG *attributes)
 {
     if (eaten) *eaten=0;
     SFGAOF requested=attributes ? *attributes : 0, got=0;
@@ -101,12 +101,11 @@ static HRESULT WINAPI shell_folder_parse(IShellFolder *iface,HWND owner,IBindCtx
     *out=NULL;
     if (ctx) return E_NOTIMPL;
     WCHAR joined[MAX_PATH];
-    if (!shell_folder_join(iface,name,joined)) return E_INVALIDARG;
+    if (!shell_item_join_path(root,name,joined)) return E_INVALIDARG;
     PIDLIST_ABSOLUTE absolute=NULL;
     HRESULT status=SHParseDisplayName(joined,NULL,&absolute,requested,&got);
     if (FAILED(status)) return status;
 
-    LPCWSTR root=shell_folder_object(iface)->path;
     UINT components=1; /* Always skip the drive item, then this folder's components. */
     for (UINT i=3;root[i];++i) if (i==3 || root[i-1]==L'\\') ++components;
     const BYTE *child=(const BYTE *)absolute;
@@ -118,6 +117,12 @@ static HRESULT WINAPI shell_folder_parse(IShellFolder *iface,HWND owner,IBindCtx
     if (eaten) *eaten=shell_path_length(name);
     if (attributes) *attributes=got;
     return S_OK;
+}
+
+static HRESULT WINAPI shell_folder_parse(IShellFolder *iface,HWND owner,IBindCtx *ctx,LPWSTR name,
+                                         ULONG *eaten,PIDLIST_RELATIVE *out,ULONG *attributes)
+{
+    return shell_folder_parse_at(shell_folder_object(iface)->path,ctx,name,eaten,out,attributes);
 }
 
 static HRESULT WINAPI shell_folder_bind(IShellFolder *iface,PCUIDLIST_RELATIVE child,IBindCtx *ctx,
