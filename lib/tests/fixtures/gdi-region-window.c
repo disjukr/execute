@@ -75,6 +75,20 @@ static void draw_pixels(HDC dst)
         SetROP2(dst,R2_COPYPEN)!=R2_XORPEN || SelectClipRgn(dst,NULL)!=SIMPLEREGION ||
         !SetPixelV(dst,52,8,RGB(4,5,6)) || GetPixel(dst,52,8)!=RGB(4,5,6)) ExitProcess(14);
 }
+static void draw_stroke(HDC dst)
+{
+    HPEN pen=CreatePen(PS_SOLID,1,RGB(0x91,0x82,0x73));
+    HPEN old=SelectObject(dst,pen);
+    POINT p;
+    if (!pen || old!=GetStockObject(BLACK_PEN) ||
+        IntersectClipRect(dst,55,10,62,14)!=SIMPLEREGION ||
+        ExcludeClipRect(dst,57,11,58,12)!=COMPLEXREGION ||
+        SetROP2(dst,R2_XORPEN)!=R2_COPYPEN ||
+        !MoveToEx(dst,55,10,NULL) || !LineTo(dst,61,13) ||
+        !GetCurrentPositionEx(dst,&p) || p.x!=61 || p.y!=13 ||
+        SetROP2(dst,R2_COPYPEN)!=R2_XORPEN || SelectClipRgn(dst,NULL)!=SIMPLEREGION ||
+        SelectObject(dst,old)!=pen || !DeleteObject(pen)) ExitProcess(15);
+}
 static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (message == WM_CLOSE) ExitProcess(42);
@@ -84,6 +98,7 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     draw_regions(dc);
     draw_bitmap_brush(dc);
     draw_pixels(dc);
+    draw_stroke(dc);
 
     /* Draw the same pattern into a bottom-up selected DIB before presenting it. */
     BITMAPINFO info={.bmiHeader={
@@ -99,6 +114,7 @@ static LRESULT CALLBACK paint_window(HWND hwnd, UINT message, WPARAM wparam, LPA
     draw_regions(memory);
     draw_bitmap_brush(memory);
     draw_pixels(memory);
+    draw_stroke(memory);
     if (!BitBlt(dc,80,0,80,64,memory,0,0,SRCCOPY)) ExitProcess(8);
     draw_masked_icon(dc,memory,bits,30);
     draw_masked_icon(dc,memory,bits,110);

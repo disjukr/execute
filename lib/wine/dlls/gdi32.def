@@ -24,6 +24,10 @@ SetPixel
 SetPixelV
 GetROP2
 SetROP2
+CreatePen
+GetCurrentPositionEx
+MoveToEx
+LineTo
 StretchBlt
 BitBlt
 DisplayMenu

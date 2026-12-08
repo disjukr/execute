@@ -47,7 +47,24 @@ static const struct gdi_dc_funcs font_driver={.pCreateDC=attach_display};
 static BOOL store_brush_pattern(const LOGBRUSH *,struct brush_pattern *);
 static void free_brush_pattern(struct brush_pattern *pattern) { free(pattern->info); }
 static HBRUSH white_brush;
-HGDIOBJ WINAPI GetStockObject(int index) { return index==WHITE_BRUSH ? white_brush : NULL; }
+static HPEN black_pen,white_pen,null_pen;
+HGDIOBJ WINAPI GetStockObject(int index)
+{
+    if (index==WHITE_BRUSH) return white_brush;
+    HPEN *stock;
+    COLORREF color=RGB(0,0,0);
+    switch (index) {
+    case BLACK_PEN: stock=&black_pen; break;
+    case WHITE_PEN: stock=&white_pen; color=RGB(255,255,255); break;
+    case NULL_PEN: stock=&null_pen; break;
+    default: return NULL;
+    }
+    pthread_mutex_lock(&gdi_lock);
+    if (!*stock) *stock=CreatePen(index==NULL_PEN ? PS_NULL : PS_SOLID,1,color);
+    HPEN result=*stock;
+    pthread_mutex_unlock(&gdi_lock);
+    return result;
+}
 
 typedef struct {
     RECT rect;
@@ -55,6 +72,11 @@ typedef struct {
     struct { void *ptr; } bits;
     const RGBQUAD *color_table;
 } dib_info;
+struct cosmetic_pen {
+    struct gdi_obj_header header;
+    COLORREF color;
+    BOOL invisible;
+};
 struct dib_bitmap {
     struct gdi_obj_header header;
     LONG width,height;
@@ -227,7 +249,8 @@ static BOOL NtGdiDeleteObjectApp(HGDIOBJ handle)
     GDI_HANDLE_ENTRY *entry = handle_entry(handle);
     BOOL deleted;
     UINT type=entry ? entry->ExtType << NTGDI_HANDLE_TYPE_SHIFT : 0;
-    if ((type==NTGDI_OBJ_BITMAP || type==NTGDI_OBJ_BRUSH) && entry_obj(entry)->selcount) {
+    if ((type==NTGDI_OBJ_BITMAP || type==NTGDI_OBJ_BRUSH || type==NTGDI_OBJ_PEN) &&
+        entry_obj(entry)->selcount) {
         /* Wine defers removal until the DC releases its selection. */
         entry_obj(entry)->deleted=TRUE;
         deleted=TRUE;
@@ -247,6 +270,7 @@ static void free_dc_ptr(DC *dc)
 {
     if (dc->hClipRgn) NtGdiDeleteObjectApp(dc->hClipRgn);
     GDI_dec_ref_count(dc->hBrush);
+    GDI_dec_ref_count(dc->hPen);
     if (dc->physDev!=&dc->nulldrv) {
         browser_device *device=(browser_device *)dc->physDev;
         if (device->bitmap) GDI_dec_ref_count(device->bitmap);
@@ -744,9 +768,39 @@ BOOL WINAPI DeleteDC(HDC h)
     if(memory) DisplayFreeDC(h);
     return memory;
 }
-BOOL WINAPI DeleteObject(HGDIOBJ obj) { return obj!=stock_bitmap && obj!=white_brush && NtGdiDeleteObjectApp(obj); }
+BOOL WINAPI DeleteObject(HGDIOBJ obj)
+{
+    return obj && obj!=stock_bitmap && obj!=white_brush && obj!=black_pen &&
+           obj!=white_pen && obj!=null_pen && NtGdiDeleteObjectApp(obj);
+}
+HPEN WINAPI CreatePen(int style,int width,COLORREF color)
+{
+    if (style!=PS_NULL && (style!=PS_SOLID || width < -1 || width > 1)) return NULL;
+    struct cosmetic_pen *pen=calloc(1,sizeof(*pen));
+    if (!pen) return NULL;
+    pen->color=color;
+    pen->invisible=style==PS_NULL;
+    HPEN handle=alloc_gdi_handle(&pen->header,NTGDI_OBJ_PEN,NULL);
+    if (!handle) free(pen);
+    return handle;
+}
+static HPEN select_cosmetic_pen(HDC hdc,HPEN pen)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return NULL;
+    HPEN previous=dc->hPen;
+    dc->hPen=GDI_inc_ref_count(pen);
+    GDI_dec_ref_count(previous);
+    release_dc_ptr(dc);
+    return previous;
+}
 HGDIOBJ WINAPI SelectObject(HDC h,HGDIOBJ obj)
 {
+    if (GDI_GetObjPtr(obj,NTGDI_OBJ_PEN)) {
+        HPEN previous=select_cosmetic_pen(h,obj);
+        GDI_ReleaseObj(obj);
+        return previous;
+    }
     struct dib_bitmap *bitmap=GDI_GetObjPtr(obj,NTGDI_OBJ_BITMAP);
     if (!bitmap) return NtGdiSelectBrush(h,obj);
     DC *dc=get_dc_ptr(h);
@@ -922,6 +976,102 @@ COLORREF WINAPI SetPixel(HDC hdc,int x,int y,COLORREF color)
 BOOL WINAPI SetPixelV(HDC hdc,int x,int y,COLORREF color)
 {
     return SetPixel(hdc,x,y,color)!=CLR_INVALID;
+}
+
+BOOL WINAPI GetCurrentPositionEx(HDC hdc,POINT *position)
+{
+    if (!position) return FALSE;
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    *position=dc->attr->cur_pos;
+    release_dc_ptr(dc);
+    return TRUE;
+}
+BOOL WINAPI MoveToEx(HDC hdc,int x,int y,POINT *previous)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    if (previous) *previous=dc->attr->cur_pos;
+    dc->attr->cur_pos=(POINT){x,y};
+    release_dc_ptr(dc);
+    return TRUE;
+}
+/* Wine dibdrv's cosmetic-line octants and tie bias. Clip the major-axis
+ * step, not the geometric endpoints, to preserve the unclipped raster phase.
+ * Products are kept unsigned: k < major <= UINT_MAX and minor <= major. */
+static int cosmetic_octant(INT64 dx,INT64 dy)
+{
+    if (dy>0) {
+        if (dx>0) return dx>dy ? 1 : 2;
+        return -dx>dy ? 4 : 3;
+    }
+    if (dx<0) return -dx>-dy ? 5 : 6;
+    return dx>-dy ? 8 : 7;
+}
+static void stroke_cosmetic_line(DC *dc,const paint_target *target,POINT start,POINT end,DWORD pen)
+{
+    INT64 dx=(INT64)end.x-start.x, dy=(INT64)end.y-start.y;
+    UINT64 ax=dx<0 ? -dx : dx, ay=dy<0 ? -dy : dy;
+    if (!ax && !ay) return;
+    BOOL x_major=ax>ay;
+    UINT64 major=x_major ? ax : ay, minor=x_major ? ay : ax;
+    int mx=x_major ? start.x : start.y;
+    int my=x_major ? start.y : start.x;
+    int sx=(x_major ? dx : dy)<0 ? -1 : 1;
+    int sy=(x_major ? dy : dx)<0 ? -1 : 1;
+    int lo=x_major ? dc->device_rect.left : dc->device_rect.top;
+    int hi=x_major ? dc->device_rect.right : dc->device_rect.bottom;
+    INT64 first=sx>0 ? (INT64)lo-mx : (INT64)mx-hi+1;
+    INT64 limit=sx>0 ? (INT64)hi-mx : (INT64)mx-lo+1;
+    first=max(0,first);
+    limit=min((INT64)major,limit); /* The requested endpoint is never drawn. */
+    if (first>=limit) return;
+
+    unsigned octant=1u<<(cosmetic_octant(dx,dy)-1);
+    unsigned bias=!!(octant&0xb4);
+    UINT64 phase=(major-1+bias)/2;
+    copy_rop mode=copy_rop_masks(dc->attr->rop_mode-1);
+    HRGN handle=dc->hClipRgn;
+    WINEREGION *clip=handle ? GDI_GetObjPtr(handle,NTGDI_OBJ_REGION) : NULL;
+    if (handle && !clip) return;
+    for (INT64 k=first;k<limit;k++) {
+        INT64 displacement=((UINT64)k*minor+phase)/major;
+        int along=(INT64)mx+sx*k, across=(INT64)my+sy*displacement;
+        int x=x_major ? along : across, y=x_major ? across : along;
+        if (!pixel_in_device(dc,x,y)) continue;
+        if (clip) {
+            BOOL hit;
+            region_find_pt(clip,x,y,&hit);
+            if (!hit) continue;
+        }
+        BYTE *row=copy_scanline(&target->dib,y);
+        DWORD value=apply_copy_rop(mode,pen,read_device_pixel(target,x,y));
+        if (target->dib.bit_count==8) row[x]=value;
+        else ((DWORD *)row)[x]=target->bitmap ? value : value|0xff000000u;
+    }
+    if (clip) GDI_ReleaseObj(handle);
+}
+BOOL WINAPI LineTo(HDC hdc,int x,int y)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    BOOL ok=FALSE;
+    POINT end={x,y};
+    struct cosmetic_pen *pen=GDI_GetObjPtr(dc->hPen,NTGDI_OBJ_PEN);
+    if (pen) {
+        paint_target target;
+        if (pen->invisible || dc->attr->rop_mode==R2_NOP) ok=TRUE;
+        else if (get_paint_target(dc,&target)) {
+            DWORD pixel;
+            if ((ok=resolve_paint_color(&target,pen->color,&pixel)))
+                stroke_cosmetic_line(dc,&target,dc->attr->cur_pos,end,pixel);
+            release_paint_target(&target);
+        }
+        GDI_ReleaseObj(dc->hPen);
+    }
+    if (ok) dc->attr->cur_pos=end;
+    release_dc_ptr(dc);
+    return ok;
 }
 
 /* The compact MM_TEXT raster path through Wine's

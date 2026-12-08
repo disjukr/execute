@@ -445,6 +445,44 @@ static void verify_pixels(void)
     require(SelectObject(dc,default_a)==a && SelectObject(other,default_b)==b &&
             DeleteObject(a) && DeleteObject(b) && DeleteDC(dc) && DeleteDC(other),121);
 }
+static void verify_strokes(UINT bpp)
+{
+    HDC dc=CreateCompatibleDC(NULL);
+    void *pixels=NULL;
+    HBITMAP bitmap=create_copy_bitmap(dc,8,-8,bpp,0,&pixels);
+    HGDIOBJ old=SelectObject(dc,bitmap);
+    POINT p={-1,-1};
+    require(dc && bitmap && pixels && old && GetCurrentPositionEx(dc,&p) && !p.x && !p.y,123);
+    HPEN stroke=CreatePen(PS_SOLID,0,bpp==8 ? dib_index(7) : RGB(0x91,0x82,0x73));
+    HPEN default_pen=SelectObject(dc,stroke);
+    require(stroke && default_pen==GetStockObject(BLACK_PEN) && !DeleteObject(default_pen) &&
+            !CreatePen(PS_DASH,1,0) && !CreatePen(PS_SOLID,2,0) &&
+            DeleteObject(stroke),124);
+    DWORD ink=bpp==8 ? 7 : 0x00918273;
+    require(MoveToEx(dc,0,0,&p) && !p.x && !p.y && SetROP2(dc,R2_XORPEN)==R2_COPYPEN &&
+            LineTo(dc,6,3) && GetCurrentPositionEx(dc,&p) && p.x==6 && p.y==3,125);
+    for (int y=0;y<4;y++) for (int x=0;x<8;x++)
+        require(get_rop_pixel(pixels,bpp,y*8+x)==(x<6 && y==x/2 ? ink : 0),126);
+
+    /* Reversing the line swaps its excluded endpoint; disjoint clipping
+     * preserves the original tie phase rather than starting a new line. */
+    require(IntersectClipRect(dc,0,0,8,8)==SIMPLEREGION &&
+            ExcludeClipRect(dc,3,1,4,2)==COMPLEXREGION && LineTo(dc,0,0),127);
+    for (int y=0;y<4;y++) for (int x=0;x<8;x++) {
+        BOOL forward=x<6 && y==x/2;
+        BOOL reverse=x>=1 && x<=6 && y==x/2 && !(x==3 && y==1);
+        require(get_rop_pixel(pixels,bpp,y*8+x)==(forward!=reverse ? ink : 0),128);
+    }
+    require(SelectClipRgn(dc,NULL)==SIMPLEREGION &&
+            MoveToEx(dc,(-2147483647-1),7,NULL) && LineTo(dc,2147483647,7),129);
+    for (int x=0;x<8;x++) require(get_rop_pixel(pixels,bpp,56+x)==ink,130);
+    HPEN silent=GetStockObject(NULL_PEN);
+    require(silent && SelectObject(dc,silent)==stroke && !DeleteObject(stroke) &&
+            MoveToEx(dc,2,6,NULL) && LineTo(dc,3,6) && GetCurrentPositionEx(dc,&p) &&
+            p.x==3 && p.y==6 && !get_rop_pixel(pixels,bpp,50) &&
+            SelectObject(dc,default_pen)==silent && !DeleteObject(silent),131);
+    require(SelectObject(dc,old)==bitmap && DeleteObject(bitmap) && DeleteDC(dc),132);
+}
 void start(void)
 {
     RECT box;
@@ -520,6 +558,8 @@ void start(void)
     verify_ternary_rops(8);
     verify_ternary_rops(32);
     verify_pixels();
+    verify_strokes(8);
+    verify_strokes(32);
     require(SelectObject(src,prev)==bitmap && DeleteObject(bitmap) && DeleteDC(src) &&
             SelectObject(dst,original)==brush && DeleteObject(brush) && DeleteObject(copy),18);
     DisplayFreeDC(dst);
