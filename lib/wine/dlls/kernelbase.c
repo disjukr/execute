@@ -10,6 +10,7 @@
 typedef struct { ULONG_PTR Type, Name; WORD Language; } LDR_RESOURCE_INFO;
 __declspec(dllimport) void *WINAPI RtlGetCurrentPeb(void);
 __declspec(dllimport) ULONG WINAPI RtlNtStatusToDosErrorNoTeb(NTSTATUS);
+#include "kernelbase-utc-time.h"
 
 static void resource_error(DWORD code) { __writegsdword(0x68,code); }
 #include "current-directory.h"

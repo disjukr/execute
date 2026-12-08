@@ -15,6 +15,15 @@ extern unsigned worker_tid(void);
 struct worker_thread_data { DWORD tid; };
 #define get_thread_data() (&(struct worker_thread_data){worker_tid()})
 __attribute__((import_module("browser"),import_name("systemTime"))) extern LONGLONG system_time(void);
+/* Guest API output is a guest VA, unlike Wine's local alert timeout. */
+uint32_t query_guest_utc_time(uintptr_t output)
+{
+    if (!guest_can_access(output,sizeof(LONGLONG),WRITE)) return STATUS_ACCESS_VIOLATION;
+    const LONGLONG utc=system_time(); /* browser UTC FILETIME, not the monotonic QPC clock */
+    if (utc<0) return STATUS_UNSUCCESSFUL;
+    guest_write(output,&utc,sizeof(utc));
+    return STATUS_SUCCESS;
+}
 #define NtQuerySystemTime(out) ((out)->QuadPart = system_time())
 static void *anon_mmap_alloc(size_t len,int prot)
 {

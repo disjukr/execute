@@ -21,6 +21,8 @@ GlobalLock
 GlobalUnlock
 GlobalSize
 GetCurrentDirectoryW
+GetSystemTime
+GetSystemTimeAsFileTime
 CompareStringOrdinal
 FindStringOrdinal
 GetStringTypeW

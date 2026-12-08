@@ -1,0 +1,28 @@
+<!doctype html><meta charset="utf-8"><title>Guest UTC FILETIME</title>
+<output id="status">Running</output>
+<script type="module">
+import {runProcessGroup} from "/process-group.js";
+const result=document.querySelector("#status");
+async function read(name) {
+  const response=await fetch(name);
+  if (!response.ok) throw Error("Missing fixture asset: "+name);
+  return new Uint8Array(await response.arrayBuffer());
+}
+try {
+  const core=await WebAssembly.compileStreaming(fetch("/assets/process.wasm"));
+  const base=new URL("/assets/",document.baseURI);
+  const kernelbase=await read("/assets/kernelbase.dll");
+  const runs=[];
+  for (const name of ["guest-utc-filetime.exe","guest-utc-filetime-apiset.exe"]) {
+    const program="C:\\"+name, image=await read("/fixture/"+name);
+    const start=Date.now(),decode=new TextDecoder();
+    let stdout="";
+    const exit=await runProcessGroup(core,{"kernelbase.dll":kernelbase,[program]:image},program,
+      bytes=>stdout+=decode.decode(bytes,{stream:true}),{baseURL:base});
+    runs.push({name,stdout,exit,start,end:Date.now(),tz:new Date().getTimezoneOffset()});
+  }
+  result.textContent=JSON.stringify({runs});
+} catch (error) {
+  result.textContent=JSON.stringify({error:String(error)});
+}
+</script>

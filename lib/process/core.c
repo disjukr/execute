@@ -206,6 +206,7 @@ static void set_registry_value(void) {
 }
 
 __attribute__((import_module("browser"),import_name("performanceCounter"))) extern uint64_t performance_counter(void);
+extern uint32_t query_guest_utc_time(uintptr_t);
 
 static void query_performance_counter(void) {
     uint64_t counter=regs.gpr[10],frequency=regs.gpr[2];
@@ -2273,6 +2274,9 @@ static int step(int single_slice) {
         break;
     case NT_QUERY_SYSTEM:
         regs.gpr[0]=query_guest_system_information(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
+        break;
+    case NT_QUERY_SYSTEM_TIME:
+        regs.gpr[0]=query_guest_utc_time(regs.gpr[1]);
         break;
     case CSR_CONNECT_BASE: {
         unsigned server=(unsigned)regs.gpr[2];
