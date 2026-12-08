@@ -13,7 +13,7 @@ static const GUID unknown_iid={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 
 unsigned GuiRequest(HWND,unsigned,unsigned,const void *);
 enum legacy_cmd { LEGACY_OPEN=1, LEGACY_CLEAR, LEGACY_DRAW, LEGACY_PRESENT, LEGACY_STATUS, LEGACY_CLOSE, LEGACY_RESET, LEGACY_VERTEX_UPLOAD, LEGACY_VERTEX_DRAW, LEGACY_VERTEX_RETIRE,
-    LEGACY_INDEX_UPLOAD, LEGACY_INDEX_DRAW, LEGACY_INDEX_RETIRE };
+    LEGACY_INDEX_UPLOAD, LEGACY_INDEX_DRAW, LEGACY_INDEX_RETIRE, LEGACY_INDEX32 };
 struct legacy_request { UINT command,resource,width,height,color,bytes; UINT64 address; };
 _Static_assert(sizeof(struct legacy_request)==32 && offsetof(struct legacy_request,address)==24,"private gfx v3");
 static UINT legacy_send(HWND hwnd,struct legacy_request request)
@@ -63,6 +63,7 @@ struct fixture_buffer {
     enum fixture_buffer_kind kind;
     LONG refs;
     UINT slot, size, token, fvf;
+    D3DFORMAT index_format;
     BOOL locked;
     BYTE *staging;
 };
@@ -243,7 +244,8 @@ static HRESULT buffer_unlock(struct fixture_buffer *buffer)
     if (!buffer->locked) return D3DERR_INVALIDCALL;
     const BOOL index=buffer->kind==INDEX_BUFFER;
     const UINT token=legacy_send(device->hwnd,(struct legacy_request){
-        .command=index ? LEGACY_INDEX_UPLOAD : LEGACY_VERTEX_UPLOAD,
+        .command=index ? (buffer->index_format==D3DFMT_INDEX32 ? LEGACY_INDEX32 : LEGACY_INDEX_UPLOAD)
+            : LEGACY_VERTEX_UPLOAD,
         .resource=device->target,.width=buffer->size,.height=buffer->token,
         .bytes=buffer->size,.address=(UINT64)(UINT_PTR)buffer->staging});
     if (token>LEGACY_BUFFER_TOKEN_LAST) return legacy_status(token);
@@ -286,7 +288,7 @@ static HRESULT WINAPI index_GetDesc(IDirect3DIndexBuffer9 *iface,D3DINDEXBUFFER_
 {
     if (!out) return D3DERR_INVALIDCALL;
     const struct fixture_buffer *index=index_impl(iface);
-    *out=(D3DINDEXBUFFER_DESC){.Format=D3DFMT_INDEX16,.Type=D3DRTYPE_INDEXBUFFER,.Usage=D3DUSAGE_WRITEONLY,
+    *out=(D3DINDEXBUFFER_DESC){.Format=index->index_format,.Type=D3DRTYPE_INDEXBUFFER,.Usage=D3DUSAGE_WRITEONLY,
         .Pool=D3DPOOL_DEFAULT,.Size=index->size};
     return D3D_OK;
 }
@@ -336,11 +338,21 @@ static HRESULT WINAPI device_CreateIndexBuffer(IDirect3DDevice9 *iface,UINT size
     if (!out) return D3DERR_INVALIDCALL;
     *out=NULL;
     if (shared) return E_NOTIMPL;
-    if (size<6 || size>65536 || size%2 || usage!=D3DUSAGE_WRITEONLY ||
-            format!=D3DFMT_INDEX16 || pool!=D3DPOOL_DEFAULT) return D3DERR_INVALIDCALL;
+    const UINT index_width=format==D3DFMT_INDEX32 ? 4 : 2;
+    if (size<3*index_width || size>65536 || size%index_width || usage!=D3DUSAGE_WRITEONLY ||
+            (format!=D3DFMT_INDEX16 && format!=D3DFMT_INDEX32) || pool!=D3DPOOL_DEFAULT) return D3DERR_INVALIDCALL;
+    struct fixture_device *device=device_impl(iface);
+    if (index_width==4) {
+        const HRESULT cap=legacy_status(legacy_send(device->hwnd,(struct legacy_request){
+            .command=LEGACY_INDEX32,.resource=device->target}));
+        if (FAILED(cap)) return cap;
+    }
     struct fixture_buffer *buffer;
-    const HRESULT hr=create_buffer(device_impl(iface),size,INDEX_BUFFER,&buffer);
-    if (SUCCEEDED(hr)) *out=&buffer->iface.index;
+    const HRESULT hr=create_buffer(device,size,INDEX_BUFFER,&buffer);
+    if (SUCCEEDED(hr)) {
+        buffer->index_format=format;
+        *out=&buffer->iface.index;
+    }
     return hr;
 }
 static struct fixture_buffer *find_owned_buffer(struct fixture_device *device,enum fixture_buffer_kind kind,const void *iface)
@@ -421,9 +433,11 @@ static HRESULT WINAPI device_DrawIndexedPrimitive(IDirect3DDevice9 *iface,D3DPRI
             vertex->locked || indices->locked || !vertex->token || !indices->token) return D3DERR_INVALIDCALL;
     const UINT offset=device->stream_offset;
     const INT64 first=(INT64)base+min;
-    if (offset>vertex->size-60 || (INT64)offset+(INT64)base*20<0 || min>0xffff || !count ||
-            count>0x10000-min || first<0 || first+count>(vertex->size-offset)/20 ||
-            start>(indices->size-6)/2) return D3DERR_INVALIDCALL;
+    const UINT index_width=indices->index_format==D3DFMT_INDEX32 ? 4 : 2;
+    const UINT64 index_limit=index_width==2 ? 0xffffu : 0xffffffffu;
+    if (offset>vertex->size-60 || (INT64)offset+(INT64)base*20<0 || min>index_limit || !count ||
+            count>index_limit+1-min || first<0 || first+count>(vertex->size-offset)/20 ||
+            start>(indices->size-3*index_width)/index_width) return D3DERR_INVALIDCALL;
     const struct legacy_index_draw draw={offset,base,min,count,start};
     return legacy_status(legacy_send(device->hwnd,(struct legacy_request){
         .command=LEGACY_INDEX_DRAW,.resource=device->target,.width=vertex->token,
