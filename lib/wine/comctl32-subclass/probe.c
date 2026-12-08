@@ -34,8 +34,8 @@ static LRESULT CALLBACK base(HWND win,UINT message,WPARAM w,LPARAM l)
 }
 static LRESULT CALLBACK first(HWND win,UINT message,WPARAM w,LPARAM l,UINT_PTR id,DWORD_PTR ref)
 {
-    CHECK(id==10 && ref==a_ref,92);
-    if (message>=OUTER && message<=STOP) record(100+message-OUTER);
+    CHECK((id==10 && ref==a_ref) || (id==11 && ref==b_ref),92);
+    if (message>=OUTER && message<=STOP) record((id==10?100:110)+message-OUTER);
     return DefSubclassProc(win,message,w,l)+20;
 }
 static LRESULT CALLBACK second(HWND win,UINT message,WPARAM w,LPARAM l,UINT_PTR id,DWORD_PTR ref)
@@ -113,7 +113,15 @@ void start(void)
           events[before]==299 && events[before+1]==399 &&
           !SetWindowSubclass(a,second,20,b_ref) && !RemoveWindowSubclass(a,second,20),15);
     HWND c=CreateWindowExW(0,type,L"Subclass C",WS_POPUP,115,84,44,38,NULL,NULL,NULL,NULL);
-    CHECK(c && (WNDPROC)GetWindowLongPtrW(c,GWLP_WNDPROC)==base && !GetPropW(c,marker) &&
-          DestroyWindow(c) && DestroyWindow(b) && destroyed==3,16);
+    CHECK(c && (WNDPROC)GetWindowLongPtrW(c,GWLP_WNDPROC)==base && !GetPropW(c,marker),16);
+    const unsigned aliases=count;
+    CHECK(SetWindowSubclass(c,first,10,a_ref) && SetWindowSubclass(c,first,11,b_ref) &&
+          dispatch_test(c,SECOND)==47 && count==aliases+3 &&
+          events[aliases]==112 && events[aliases+1]==102 && events[aliases+2]==302,17);
+    CHECK(RemoveWindowSubclass(c,first,10) && !RemoveWindowSubclass(c,first,10) &&
+          dispatch_test(c,SECOND)==27 && events[aliases+3]==112 && events[aliases+4]==302 &&
+          RemoveWindowSubclass(c,first,11) && !GetPropW(c,marker) &&
+          (WNDPROC)GetWindowLongPtrW(c,GWLP_WNDPROC)==base,18);
+    CHECK(DestroyWindow(c) && DestroyWindow(b) && destroyed==3,19);
     ExitProcess(42);
 }
