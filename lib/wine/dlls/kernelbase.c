@@ -29,6 +29,7 @@ DWORD WINAPI GetCurrentDirectoryW(DWORD capacity,LPWSTR output)
     if (!result) resource_error(ERROR_PATH_NOT_FOUND);
     return result;
 }
+#include "kernelbase-full-path.h"
 static size_t wide_length(const WCHAR *s) { const WCHAR *p=s; while (*p) ++p; return p-s; }
 static int wide_compare(const WCHAR *a,const WCHAR *b,size_t n)
 {
