@@ -20,8 +20,41 @@ static BOOL ascii_equal(LPCSTR a,LPCSTR b)
     return TRUE;
 }
 
+__declspec(dllimport) HRESULT WINAPI OrdinalPathAlloc(PCIDLIST_ABSOLUTE, PWSTR *, GPFIDL_FLAGS);
+typedef void (WINAPI *task_free_fn)(void *);
+typedef ULONG (WINAPI *task_count_fn)(void);
+static task_free_fn task_free;
+static task_count_fn task_count;
+
+static void free_owned(void *p)
+{
+    if (task_free) task_free(p);
+    else if (!HeapFree(GetProcessHeap(),0,p)) ExitProcess(20);
+}
+
+static void check_path_alloc(PCIDLIST_ABSOLUTE pidl, LPCWSTR expected, UINT failure)
+{
+    ULONG before=task_count ? task_count() : 0;
+    PWSTR first=(PWSTR)1, second=(PWSTR)1;
+    if (OrdinalPathAlloc(pidl,&first,GPFIDL_DEFAULT)!=S_OK || !first ||
+        OrdinalPathAlloc(pidl,&second,GPFIDL_DEFAULT)!=S_OK || !second || first==second ||
+        !wide_equal(first,expected) || !wide_equal(second,expected)) ExitProcess(failure);
+    if (task_count && task_count()!=before+2) ExitProcess(21);
+    free_owned(first);
+    free_owned(second);
+    if (task_count && task_count()!=before) ExitProcess(22);
+}
+
 void start(void)
 {
+    LPCWSTR command=GetCommandLineW();
+    while (*command) ++command;
+    if (command[-1]==L'1') {
+        HMODULE lib=LoadLibraryW(L"combase.dll");
+        task_free=(task_free_fn)GetProcAddress(lib,"CoTaskMemFree");
+        task_count=(task_count_fn)GetProcAddress(lib,"TestComLive");
+        if (!task_free || !task_count || task_count()) ExitProcess(23);
+    }
     WCHAR path[MAX_PATH];
     path[0]=L'X'; path[1]=L'Y';
     if (SHGetPathFromIDListW(NULL,path) || path[0] || path[1]!=L'Y') ExitProcess(1);
@@ -55,20 +88,36 @@ void start(void)
         !ascii_equal(ascii,"D:\\removed.txT")) ExitProcess(8);
     ascii[0]='X';
     if (SHGetPathFromIDListA((PCIDLIST_ABSOLUTE)child,ascii) || ascii[0]) ExitProcess(9);
+    check_path_alloc((PCIDLIST_ABSOLUTE)deleted,L"D:\\removed.txT",24);
+    PWSTR allocated=(PWSTR)1;
+    if (OrdinalPathAlloc((PCIDLIST_ABSOLUTE)virtual_computer,&allocated,GPFIDL_DEFAULT)!=E_INVALIDARG || allocated)
+        ExitProcess(25);
+    allocated=(PWSTR)1;
+    if (OrdinalPathAlloc((PCIDLIST_ABSOLUTE)child,&allocated,GPFIDL_DEFAULT)!=E_INVALIDARG || allocated)
+        ExitProcess(26);
+    allocated=(PWSTR)1;
+    if (OrdinalPathAlloc((PCIDLIST_ABSOLUTE)drive,NULL,GPFIDL_DEFAULT)!=E_POINTER ||
+        OrdinalPathAlloc((PCIDLIST_ABSOLUTE)drive,&allocated,GPFIDL_ALTNAME)!=E_NOTIMPL || allocated)
+        ExitProcess(27);
+    check_path_alloc((PCIDLIST_ABSOLUTE)drive,L"D:\\",28);
     child[0]=2;
     if (SHGetPathFromIDListW((PCIDLIST_ABSOLUTE)deleted,path) || path[0]) ExitProcess(10);
 
-    LPCWSTR command=GetCommandLineW();
-    while (*command) ++command;
     if (command[-1]==L'0') {
         if (SHGetPathFromIDListW((PCIDLIST_ABSOLUTE)&desktop,path) || path[0]) ExitProcess(11);
+        allocated=(PWSTR)1;
+        if (SUCCEEDED(OrdinalPathAlloc(NULL,&allocated,GPFIDL_DEFAULT)) || allocated) ExitProcess(29);
     } else {
         PIDLIST_ABSOLUTE pidl=NULL;
         if (SHParseDisplayName(unicode_file,NULL,&pidl,0,NULL)!=S_OK || !pidl) ExitProcess(12);
-        if (!SHGetPathFromIDListW(pidl,path) || !wide_equal(path,unicode_file) ||
-            !HeapFree(GetProcessHeap(),0,pidl)) ExitProcess(13);
+        if (!SHGetPathFromIDListW(pidl,path) || !wide_equal(path,unicode_file)) ExitProcess(13);
+        check_path_alloc(pidl,unicode_file,30);
+        free_owned(pidl);
+        if (task_count()) ExitProcess(31);
         if (!SHGetPathFromIDListW((PCIDLIST_ABSOLUTE)&desktop,path) || !wide_equal(path,configured_desktop))
             ExitProcess(14);
+        check_path_alloc((PCIDLIST_ABSOLUTE)&desktop,configured_desktop,32);
+        check_path_alloc(NULL,configured_desktop,33);
     }
     ExitProcess(42);
 }

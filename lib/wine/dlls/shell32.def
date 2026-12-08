@@ -20,6 +20,7 @@ DriveType @64
 SHRestricted @100
 SHSimpleIDListFromPath @162
 PathIsTemporaryW @714 NONAME
+SHGetPathFromIDListAlloc @853 NONAME
 IsDesktopExplorerProcess @942
 DragFinish @2053
 DragQueryFileA @2054

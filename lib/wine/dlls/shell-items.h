@@ -31,22 +31,51 @@ static void shell_item_task_free(void *value)
  * Decode Execute's supported filesystem SHITEMID layout directly instead:
  * the file may have been removed since the caller acquired the PIDL. A
  * desktop PIDL is the one special case with a known-folder filesystem path. */
+static HRESULT shell_resolve_pidl_path(PCIDLIST_ABSOLUTE pidl, WCHAR path[MAX_PATH])
+{
+    if (!pidl || !pidl_word((const BYTE *)pidl)) {
+        PWSTR desktop=NULL;
+        HRESULT result=SHGetKnownFolderPath(&FOLDERID_Desktop,0,NULL,&desktop);
+        if (FAILED(result)) return result;
+        BOOL valid=shell_exec_path(desktop,path,FALSE);
+        shell_item_task_free(desktop);
+        if (!valid) return E_INVALIDARG;
+    } else {
+        WCHAR decoded[MAX_PATH];
+        if (!shell_pidl_path(pidl,decoded,NULL) || !shell_exec_path(decoded,path,FALSE))
+            return E_INVALIDARG;
+    }
+    return S_OK;
+}
+
+/* Shell32 #853 (SHGetPathFromIDListAlloc) takes an absolute PIDL, a COM
+ * task-allocated UTF-16 output and GPFIDL flags. Like Wine's caller-buffer
+ * variant, it resolves the parsing name without requiring a stale path to
+ * exist. Only the normal guest filesystem namespace is implemented. */
+HRESULT WINAPI SHGetPathFromIDListAlloc(PCIDLIST_ABSOLUTE pidl, PWSTR *output, GPFIDL_FLAGS flags)
+{
+    if (!output) return E_POINTER;
+    *output=NULL;
+    if (flags!=GPFIDL_DEFAULT) return E_NOTIMPL;
+    WCHAR path[MAX_PATH];
+    HRESULT result=shell_resolve_pidl_path(pidl,path);
+    if (FAILED(result)) return result;
+    UINT length=shell_path_length(path);
+    PWSTR copy=shell_item_task_alloc((length+1)*sizeof(WCHAR));
+    if (!copy) return E_OUTOFMEMORY;
+    for (UINT i=0;i<=length;++i) copy[i]=path[i];
+    *output=copy;
+    return S_OK;
+}
+
 BOOL WINAPI SHGetPathFromIDListEx(PCIDLIST_ABSOLUTE pidl, LPWSTR output, DWORD capacity, GPFIDL_FLAGS flags)
 {
     if (!output || !capacity) return FALSE;
     output[0]=0;
     if (!pidl || (flags!=GPFIDL_DEFAULT && flags!=SFGAO_FILESYSTEM)) return FALSE;
 
-    WCHAR path[MAX_PATH], decoded[MAX_PATH];
-    if (!pidl_word((const BYTE *)pidl)) {
-        PWSTR desktop=NULL;
-        if (FAILED(SHGetKnownFolderPath(&FOLDERID_Desktop,0,NULL,&desktop))) return FALSE;
-        BOOL valid=shell_exec_path(desktop,path,FALSE);
-        shell_item_task_free(desktop);
-        if (!valid) return FALSE;
-    } else if (!shell_pidl_path(pidl,decoded,NULL) || !shell_exec_path(decoded,path,FALSE))
-        return FALSE;
-
+    WCHAR path[MAX_PATH];
+    if (FAILED(shell_resolve_pidl_path(pidl,path))) return FALSE;
     UINT length=shell_path_length(path);
     if (length>=capacity) return FALSE;
     for (UINT i=0;i<=length;++i) output[i]=path[i];
