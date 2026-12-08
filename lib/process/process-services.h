@@ -65,6 +65,11 @@ enum window_service {
     GUI_GET_WINDOW_BAND = 38,
     GUI_IS_WINDOW = 39,
     GUI_BEGIN_WINDOW_DESTROY = 40,
-    GUI_IS_WINDOW_IN_DESTROY = 41
+    GUI_IS_WINDOW_IN_DESTROY = 41,
+    GUI_DCOMP_TARGET = 42,
+    GUI_DCOMP_SOURCE = 43
+};
+enum {
+    DCOMP_MAX_RECORDS = 16384
 };
 #endif

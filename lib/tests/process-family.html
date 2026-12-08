@@ -11,6 +11,7 @@ try {
   const name = location.search === '?tls-delay' ? 'static-tls-delay.exe'
     : location.search === '?tls' ? 'static-tls.exe'
     : location.search === '?dwm' ? 'dwm-browser.exe'
+    : location.search === '?dcomp' ? 'dcomp-browser.exe'
     : sharedCode || location.search === '?threads' ? 'threads.exe' : 'family.exe';
   const [module, file] = await Promise.all([
     WebAssembly.compileStreaming(fetch(new URL('process.wasm',baseURL))),
@@ -20,17 +21,18 @@ try {
   const path = directory + name;
   const files = {[path]:file};
   if (name.startsWith('static-tls')) files['static-tls.dll'] = new Uint8Array(await (await fetch('static-tls.dll')).arrayBuffer());
-  if (name === 'dwm-browser.exe') {
-    await Promise.all(['kernelbase.dll', 'user32.dll', 'gdi32.dll', 'dwmapi.dll'].map(async name => {
+  const browserFixture = name === 'dwm-browser.exe' || name === 'dcomp-browser.exe';
+  if (browserFixture) {
+    await Promise.all(['kernelbase.dll', 'user32.dll', 'gdi32.dll', 'dwmapi.dll', 'dcomp.dll'].map(async name => {
       files[name] = new Uint8Array(await (await fetch(new URL(name, baseURL))).arrayBuffer());
     }));
   }
   if (name === 'threads.exe') files['support.dll'] = new Uint8Array(await (await fetch('support.dll')).arrayBuffer());
-  if (name === 'dwm-browser.exe') document.querySelector('#workarea').style.height = '500px';
+  if (browserFixture) document.querySelector('#workarea').style.height = '500px';
   const code = await runProcessGroup(module, files,
     path, chunk => document.querySelector('#stdout').append(new TextDecoder().decode(chunk)), {
       baseURL,
-      ...(name === 'dwm-browser.exe' ? {display: document.querySelector('#workarea')} : {}),
+      ...(browserFixture ? {display: document.querySelector('#workarea')} : {}),
       async readFile(path) {
         if (path === directory + 'broken.exe') return new Uint8Array(64);
       },

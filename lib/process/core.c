@@ -640,6 +640,7 @@ extern unsigned execute_x64_run(struct kw_cpu *, struct kw_x64_regs *, uint64_t 
 __attribute__((import_module("browser"), import_name("surfaceOpen"))) int surface_open(uint64_t title,int w,int h,uint64_t cls,uint64_t menu,int width,unsigned style,unsigned ex,unsigned owner,int x,int y);
 __attribute__((import_module("browser"), import_name("registerClass"))) unsigned register_class(uint64_t name,uint64_t proc);
 __attribute__((import_module("browser"), import_name("guiRequest"))) unsigned gui_request(unsigned hwnd,unsigned op,unsigned arg,uint64_t reply);
+__attribute__((import_module("browser"), import_name("compositionCommit"))) unsigned composition_commit(uint64_t records,unsigned count);
 __attribute__((import_module("browser"), import_name("surfacePresent"))) void surface_present(unsigned hwnd,uint64_t pixels,uint64_t size);
 WINE_IMPORT("RtlCreateHeap") uintptr_t create_heap(unsigned,uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t);
 __attribute__((import_module("browser"),import_name("ticks"))) extern unsigned display_ticks(void);
@@ -976,6 +977,7 @@ static int step(int single_slice) {
     case SURFACE_OPEN32:
     case SURFACE_OPEN: regs.gpr[0]=surface_open(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40), (slot-2)/2 == SURFACE_OPEN32 ? 4 : 8,stack_argument(48),stack_argument(56),stack_argument(64),stack_argument(72),stack_argument(80)); break;
     case GUI_REQUEST: regs.gpr[0]=gui_request(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]); break;
+    case COMPOSITION_COMMIT: regs.gpr[0]=composition_commit(regs.gpr[1],regs.gpr[2]); break;
     case SURFACE_PRESENT: surface_present(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case ENTER_CS: regs.gpr[0] = enter_cs(regs.gpr[1]); break;
     case LEAVE_CS: regs.gpr[0] = leave_cs(regs.gpr[1]); break;

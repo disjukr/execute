@@ -125,7 +125,7 @@ export async function runExecutable(
         "shell32",
       ].map((name) => "i386-" + name + ".dll"),
     );
-  }
+  } else libraries.push("dcomp.dll");
   async function fetchAsset(name: string) {
     const asset = name === "kernelbase.dll" && locale !== "ja_JP" ? "kernelbase-" + locales[locale][0] + ".dll" : name;
     const response = await fetch(new URL(asset, base), { signal });

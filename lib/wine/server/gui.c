@@ -177,6 +177,13 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         result[0]=1; /* ZBID_DESKTOP */
         return 1;
     }
+    if (op==GUI_DCOMP_TARGET || op==GUI_DCOMP_SOURCE) {
+        /* This composition path only uses canvas-backed top-level windows
+         * from this guest process. Do not expose another app's raster. */
+        if (!current || !w || !w->thread || w->thread->process!=current->process ||
+            w->desktop!=display_desktop || (w->shared->info.style.ws & WS_CHILD)) return 0;
+        return op==GUI_DCOMP_TARGET || (w->shared->info.style.ex & WS_EX_LAYERED);
+    }
     if (op==GUI_DWM_FRAME_BOUNDS) {
         if (!current || !w || !w->thread || w->desktop!=display_desktop ||
             (w->shared->info.style.ws & WS_CHILD)) return 0;

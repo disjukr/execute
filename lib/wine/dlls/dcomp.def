@@ -1,0 +1,5 @@
+LIBRARY dcomp.dll
+EXPORTS
+DCompositionCreateDevice
+DCompositionCreateDevice2
+DCompositionCreateDevice3

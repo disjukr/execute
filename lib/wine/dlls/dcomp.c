@@ -1,0 +1,397 @@
+/*
+ * Browser HWND composition port. Interface IIDs and slot order follow the
+ * pinned Wine dcomp.idl (the C vtable, with its reversed overload slots).
+ * No native Windows DComp channel or DXGI device is fabricated here.
+ */
+#include <windows.h>
+#include "../../process/process-services.h"
+
+unsigned GuiRequest(HWND, unsigned, unsigned, unsigned *);
+struct layer { UINT32 hwnd; float x, y; unsigned target; };
+_Static_assert(sizeof(struct layer)==16, "Composition record ABI");
+unsigned CompositionCommit(const struct layer *, unsigned);
+
+typedef const void *const *vtbl;
+typedef struct device device;
+typedef struct target target;
+typedef struct visual visual;
+typedef struct source source;
+typedef struct device_iface { vtbl vt; device *owner; } device_iface;
+struct device {
+    device_iface v1, v2, desktop;
+    ULONG refs;
+    target *targets;
+};
+struct target {
+    vtbl vt;
+    ULONG refs;
+    device *dev;
+    target *next, *window_next;
+    HWND hwnd;
+    unsigned plane;
+    visual *root;
+};
+struct visual {
+    vtbl vt;
+    ULONG refs;
+    device *dev;
+    float x, y;
+    double commit_x, commit_y;
+    target *root_of;
+    visual *parent, *children, *next, *prev;
+    source *content;
+};
+struct source {
+    vtbl vt;
+    ULONG refs;
+    device *dev;
+    HWND hwnd;
+};
+static const void *const device1_vt[], *const device2_vt[], *const desktop_vt[], *const target_vt[], *const visual_vt[], *const source_vt[];
+static target *window_targets; /* Checked across all devices in this process. */
+
+static const IID unknown_iid = {0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+static const IID device_iid = {0xc37ea93a,0xe7aa,0x450d,{0xb1,0x6f,0x97,0x46,0xcb,4,7,0xf3}};
+static const IID device2_iid = {0x75f6468d,0x1b8e,0x447c,{0x9b,0xc6,0x75,0xfe,0xa8,0xb5,0xb2,0x5}};
+static const IID desktop_iid = {0x5f4633fe,0x1e08,0x4cb8,{0x8c,0x75,0xce,0x24,0x33,0x3f,0x56,2}};
+static const IID target_iid = {0xeacdd04c,0x117e,0x4e17,{0x88,0xf4,0xd1,0xb1,0x2b,0x0e,0x3d,0x89}};
+static const IID visual_iid = {0x4d93059d,0x097b,0x4651,{0x9a,0x60,0xf0,0xf2,0x51,0x16,0xe2,0xf3}};
+static const IID visual2_iid = {0xe8de1639,0x4331,0x4b26,{0xbc,0x5f,0x6a,0x32,0x1d,0x34,0x7a,0x85}};
+
+static int same_iid(REFIID a, REFIID b)
+{
+    if (!a) return 0;
+    const unsigned char *x=(const void *)a, *y=(const void *)b;
+    for (unsigned i=0;i<sizeof(IID);++i) if (x[i]!=y[i]) return 0;
+    return 1;
+}
+static void *allocate(SIZE_T size) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size); }
+static void dispose(void *obj) { HeapFree(GetProcessHeap(), 0, obj); }
+static ULONG retain(device *d) { return ++d->refs; }
+static ULONG drop(device *d)
+{
+    ULONG refs=--d->refs;
+    if (!refs) dispose(d);
+    return refs;
+}
+static ULONG WINAPI device_addref(device_iface *iface) { return retain(iface->owner); }
+static ULONG WINAPI device_release(device_iface *iface) { return drop(iface->owner); }
+static HRESULT WINAPI device_query(device_iface *iface, REFIID iid, void **out)
+{
+    if (!out) return E_POINTER;
+    device *d=iface->owner;
+    *out=NULL;
+    if (same_iid(iid,&unknown_iid) || same_iid(iid,&device_iid)) *out=&d->v1;
+    else if (same_iid(iid,&device2_iid)) *out=&d->v2;
+    else if (same_iid(iid,&desktop_iid)) *out=&d->desktop;
+    else return E_NOINTERFACE;
+    retain(d);
+    return S_OK;
+}
+static ULONG WINAPI source_addref(source *s) { return ++s->refs; }
+static ULONG WINAPI source_release(source *s)
+{
+    ULONG refs=--s->refs;
+    if (!refs) { drop(s->dev); dispose(s); }
+    return refs;
+}
+static HRESULT WINAPI source_query(source *s, REFIID iid, void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!same_iid(iid,&unknown_iid)) return E_NOINTERFACE;
+    source_addref(s);
+    *out=s;
+    return S_OK;
+}
+static ULONG WINAPI visual_addref(visual *v) { return ++v->refs; }
+static HRESULT WINAPI visual_clear(visual *);
+static ULONG WINAPI visual_release(visual *v)
+{
+    ULONG refs=--v->refs;
+    if (!refs) {
+        visual_clear(v);
+        if (v->content) source_release(v->content);
+        drop(v->dev);
+        dispose(v);
+    }
+    return refs;
+}
+static HRESULT WINAPI visual_query(visual *v, REFIID iid, void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!same_iid(iid,&unknown_iid) && !same_iid(iid,&visual_iid) && !same_iid(iid,&visual2_iid))
+        return E_NOINTERFACE;
+    *out=v;
+    visual_addref(v);
+    return S_OK;
+}
+static BOOL finite_float(float value)
+{
+    union {float f; unsigned u;} bits={.f=value};
+    return (bits.u & 0x7f800000)!=0x7f800000;
+}
+static HRESULT WINAPI visual_x(visual *v, float x)
+{
+    if (!finite_float(x)) return E_INVALIDARG;
+    v->x=x;
+    return S_OK;
+}
+static HRESULT WINAPI visual_y(visual *v, float y)
+{
+    if (!finite_float(y)) return E_INVALIDARG;
+    v->y=y;
+    return S_OK;
+}
+static HRESULT WINAPI visual_set_content(visual *v, source *s)
+{
+    if (s && (s->vt!=source_vt || s->dev!=v->dev)) return E_INVALIDARG;
+    if (s) source_addref(s);
+    if (v->content) source_release(v->content);
+    v->content=s;
+    return S_OK;
+}
+static HRESULT WINAPI visual_insert(visual *v, visual *child, BOOL above, visual *reference)
+{
+    if (!child || child->vt!=visual_vt || child->dev!=v->dev || child->parent || child->root_of ||
+        (reference && (reference->vt!=visual_vt || reference->parent!=v))) return E_INVALIDARG;
+    for (visual *p=v;p;p=p->parent) if (child==p) return E_INVALIDARG;
+    visual *previous;
+    if (reference) previous=above ? reference : reference->prev;
+    else if (above) {
+        previous=v->children;
+        while (previous && previous->next) previous=previous->next;
+    } else previous=NULL;
+    child->parent=v;
+    child->prev=previous;
+    child->next=previous ? previous->next : v->children;
+    if (child->next) child->next->prev=child;
+    if (previous) previous->next=child;
+    else v->children=child;
+    visual_addref(child);
+    return S_OK;
+}
+static HRESULT WINAPI visual_remove(visual *v, visual *child)
+{
+    if (!child || child->vt!=visual_vt || child->parent!=v) return E_INVALIDARG;
+    if (child->prev) child->prev->next=child->next;
+    else v->children=child->next;
+    if (child->next) child->next->prev=child->prev;
+    child->parent=child->next=child->prev=NULL;
+    visual_release(child);
+    return S_OK;
+}
+static HRESULT WINAPI visual_clear(visual *v)
+{
+    while (v->children) visual_remove(v,v->children);
+    return S_OK;
+}
+
+static ULONG WINAPI target_addref(target *t) { return ++t->refs; }
+static HRESULT WINAPI target_set_root(target *t, visual *v)
+{
+    if (v && (v->vt!=visual_vt || v->dev!=t->dev || v->parent ||
+        (v->root_of && v->root_of!=t))) return E_INVALIDARG;
+    if (v==t->root) return S_OK;
+    if (t->root) {
+        t->root->root_of=NULL;
+        visual_release(t->root);
+    }
+    t->root=v;
+    if (v) {
+        v->root_of=t;
+        visual_addref(v);
+    }
+    return S_OK;
+}
+static ULONG WINAPI target_release(target *t)
+{
+    ULONG refs=--t->refs;
+    if (!refs) {
+        target **link=&t->dev->targets;
+        while (*link!=t) link=&(*link)->next;
+        *link=t->next;
+        link=&window_targets;
+        while (*link!=t) link=&(*link)->window_next;
+        *link=t->window_next;
+        target_set_root(t,NULL);
+        struct layer clear={(UINT_PTR)t->hwnd,0,0,t->plane};
+        drop(t->dev);
+        dispose(t);
+        CompositionCommit(&clear,1);
+    }
+    return refs;
+}
+static HRESULT WINAPI target_query(target *t, REFIID iid, void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!same_iid(iid,&unknown_iid) && !same_iid(iid,&target_iid)) return E_NOINTERFACE;
+    *out=t;
+    target_addref(t);
+    return S_OK;
+}
+static HRESULT WINAPI create_target(device_iface *iface, HWND hwnd, BOOL topmost, target **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!hwnd || (UINT_PTR)hwnd>UINT_MAX || !GuiRequest(hwnd,GUI_DCOMP_TARGET,0,NULL))
+        return E_INVALIDARG;
+    const unsigned plane=topmost ? 2 : 1;
+    for (target *t=window_targets;t;t=t->window_next)
+        if (t->hwnd==hwnd && t->plane==plane) return E_ACCESSDENIED;
+    target *t=allocate(sizeof(*t));
+    if (!t) return E_OUTOFMEMORY;
+    device *d=iface->owner;
+    *t=(target){target_vt,1,d,d->targets,window_targets,hwnd,plane,NULL};
+    window_targets=d->targets=t;
+    retain(d);
+    *out=t;
+    return S_OK;
+}
+static HRESULT WINAPI create_visual(device_iface *iface, visual **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    visual *v=allocate(sizeof(*v));
+    if (!v) return E_OUTOFMEMORY;
+    v->vt=visual_vt;
+    v->refs=1;
+    v->dev=iface->owner;
+    retain(v->dev);
+    *out=v;
+    return S_OK;
+}
+static HRESULT WINAPI create_source(device_iface *iface, HWND hwnd, source **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!hwnd || (UINT_PTR)hwnd>UINT_MAX || !GuiRequest(hwnd,GUI_DCOMP_SOURCE,0,NULL))
+        return E_INVALIDARG;
+    source *s=allocate(sizeof(*s));
+    if (!s) return E_OUTOFMEMORY;
+    *s=(source){source_vt,1,iface->owner,hwnd};
+    retain(s->dev);
+    *out=s;
+    return S_OK;
+}
+
+static visual *next_visual(visual *v)
+{
+    if (v->children) return v->children;
+    while (v && !v->next) v=v->parent;
+    return v ? v->next : NULL;
+}
+static HRESULT WINAPI commit(device_iface *iface)
+{
+    const device *d=iface->owner;
+    unsigned count=0, index=0;
+    for (target *t=d->targets;t;t=t->next) {
+        if (++count>DCOMP_MAX_RECORDS) return E_OUTOFMEMORY;
+        for (visual *v=t->root;v;v=next_visual(v))
+            if (v->content && ++count>DCOMP_MAX_RECORDS) return E_OUTOFMEMORY;
+    }
+    if (!count) return S_OK;
+    struct layer *layers=allocate(sizeof(*layers)*count);
+    if (!layers) return E_OUTOFMEMORY;
+    for (target *t=d->targets;t;t=t->next) {
+        layers[index++]=(struct layer){(UINT_PTR)t->hwnd,0,0,t->plane};
+        for (visual *v=t->root;v;v=next_visual(v)) {
+            v->commit_x=v->x+(v->parent ? v->parent->commit_x : 0);
+            v->commit_y=v->y+(v->parent ? v->parent->commit_y : 0);
+            if (v->content) {
+                const float x=v->commit_x, y=v->commit_y;
+                if (!finite_float(x) || !finite_float(y)) { dispose(layers); return E_INVALIDARG; }
+                layers[index++]=(struct layer){(UINT_PTR)v->content->hwnd,x,y,0};
+            }
+        }
+    }
+    BOOL ok=CompositionCommit(layers,count);
+    dispose(layers);
+    return ok ? S_OK : E_FAIL;
+}
+static HRESULT WINAPI device_valid(device_iface *iface, BOOL *out)
+{
+    if (!out) return E_POINTER;
+    *out=TRUE; /* Synchronous software backend, no device-loss state. */
+    return S_OK;
+}
+static HRESULT WINAPI not_implemented(void *iface) { return E_NOTIMPL; }
+static HRESULT WINAPI no_factory(device_iface *iface, IUnknown *renderer, void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    return E_NOTIMPL;
+}
+static HRESULT WINAPI no_surface(device_iface *iface, UINT width, UINT height, unsigned format, unsigned alpha, void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    return E_INVALIDARG; /* Direct surface creation requires a rendering device. */
+}
+static HRESULT WINAPI no_object(device_iface *iface, void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    return E_NOTIMPL;
+}
+static HRESULT WINAPI no_handle_surface(device_iface *iface, HANDLE handle, void **out)
+{
+    return no_object(iface,out);
+}
+static HRESULT WINAPI no_group(device_iface *iface, void **objects, UINT count, void **out)
+{
+    return no_object(iface,out);
+}
+#define TRANSFORMS no_object,no_object,no_object,no_object,no_object,no_group, \
+    no_object,no_object,no_object,no_object,no_group,no_object,no_object,no_object
+#define DEVICE_PREFIX device_query,device_addref,device_release,commit,not_implemented,not_implemented
+#define DEVICE2_PREFIX DEVICE_PREFIX,create_visual,no_factory,no_surface,no_surface,TRANSFORMS
+static const void *const device1_vt[] = {
+    DEVICE_PREFIX,create_target,create_visual,no_surface,no_surface,no_handle_surface,create_source,
+    TRANSFORMS,device_valid
+};
+static const void *const device2_vt[] = {DEVICE2_PREFIX};
+static const void *const desktop_vt[] = {DEVICE2_PREFIX,create_target,no_handle_surface,create_source};
+static const void *const target_vt[] = {target_query,target_addref,target_release,target_set_root};
+static const void *const source_vt[] = {source_query,source_addref,source_release};
+static const void *const visual_vt[] = {
+    visual_query,visual_addref,visual_release,
+    not_implemented,visual_x,not_implemented,visual_y, /* animated offset, constant offset */
+    not_implemented,not_implemented, /* transform object and matrix */
+    not_implemented,not_implemented,not_implemented,not_implemented, /* parent, effect, interpolation, border */
+    not_implemented,not_implemented, /* clip object and rectangle */
+    visual_set_content,visual_insert,visual_remove,visual_clear,
+    not_implemented, /* composite mode */
+    not_implemented,not_implemented /* Visual2: opacity mode, backface visibility */
+};
+static HRESULT make_device(IUnknown *renderer, REFIID iid, void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (renderer) return E_NOTIMPL; /* Requires real DXGI/D2D interop. */
+    if (!same_iid(iid,&unknown_iid) && !same_iid(iid,&device_iid) &&
+        !same_iid(iid,&device2_iid) && !same_iid(iid,&desktop_iid)) return E_NOINTERFACE;
+    device *d=allocate(sizeof(*d));
+    if (!d) return E_OUTOFMEMORY;
+    d->v1=(device_iface){device1_vt,d};
+    d->v2=(device_iface){device2_vt,d};
+    d->desktop=(device_iface){desktop_vt,d};
+    d->refs=1;
+    HRESULT hr=device_query(&d->v1,iid,out);
+    drop(d);
+    return hr;
+}
+HRESULT WINAPI DCompositionCreateDevice(IUnknown *renderer, REFIID iid, void **out)
+{
+    return make_device(renderer,iid,out);
+}
+HRESULT WINAPI DCompositionCreateDevice2(IUnknown *renderer, REFIID iid, void **out)
+{
+    return make_device(renderer,iid,out);
+}
+HRESULT WINAPI DCompositionCreateDevice3(IUnknown *renderer, REFIID iid, void **out)
+{
+    return make_device(renderer,iid,out);
+}
