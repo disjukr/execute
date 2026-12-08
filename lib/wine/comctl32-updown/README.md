@@ -45,3 +45,20 @@ The acceptance parent handles its own ordinary queued WM_PAINT with
 BeginPaint/FillRect/EndPaint so it does not stay dirty ahead of the child.
 The child also paints through its naturally queued Win32 message. No
 injected child paint, timeout animation, or DOM-drawn arrow is involved.
+
+The distinct composed `--updown` PE includes the real UpDown leaves and
+existing compact image-list, array, string, property-page and subclass
+implementation objects. The #341 export is intentionally absent in
+this mode. Its 27/30 regular COMDLG import bindings are static coverage,
+not a proof of a completed native dialog or the full ICC flag set.
+The same runtime guest checks actual Shell #71 borrowed lists and
+retirement, then receives UpDown notifications through a real parent
+subclass from the same loaded COMCTL32 module.
+
+```sh
+ZIG=zig node lib/wine/comctl32-capsule/build.mjs /tmp/comctl-updown.dll --updown
+node lib/wine/comctl32-capsule/coverage.mjs /tmp/comctl-updown.dll --updown
+ZIG=zig node lib/wine/comctl32-updown/build.mjs /tmp/updown-composed --composed
+CHROME=chromium node lib/wine/comctl32-updown/check.mjs /tmp/runtime /tmp/updown-composed \
+  /tmp/runtime/assets/user32-updown-fixture.dll /tmp/comctl-updown.dll /tmp/opted-shell32.dll
+```
