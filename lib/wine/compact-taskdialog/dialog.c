@@ -3,13 +3,20 @@
  * dlls/comctl32_v6/taskdialog.c. Warning icon exact source pinned by check.mjs. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#define _COMCTL32_
 #include <commctrl.h>
+#include <stddef.h>
 #include <intrin.h>
 #include <limits.h>
 #include "warning-data.inc"
 #include "link-text.h"
 
 BOOL WINAPI ExecuteEnterOwnerModalFixture(HWND);
+_Static_assert(sizeof(TASKDIALOGCONFIG)==0xa0 && offsetof(TASKDIALOGCONFIG,hwndParent)==4 &&
+               offsetof(TASKDIALOGCONFIG,pfCallback)==0x8c &&
+               offsetof(TASKDIALOGCONFIG,lpCallbackData)==0x94 &&
+               offsetof(TASKDIALOGCONFIG,cxWidth)==0x9c,"AMD64 packed SDK task dialog wire");
+_Static_assert(sizeof(HWND)==8 && sizeof(int)==4 && sizeof(BOOL)==4,"AMD64 SDK out ABI");
 int __cdecl _cputs(const char *);
 enum { WIDTH=360, HEIGHT=120, PANEL=RGB(248,248,248), LINK_TARGET=-1, CONTENT_X=54, CONTENT_Y=42 };
 struct dialog {
@@ -22,6 +29,7 @@ struct dialog {
     DWORD thread;
     int button, held;
     BOOL painted, closed, failed, cancel, keyboard_link, enter_down, tab_down, notifying;
+    BOOL sdk_callbacks, escape_down;
     WCHAR title[33], body[WARNING_BODY_MAX+1];
     struct warning_link link;
     RECT link_rect;
@@ -139,6 +147,24 @@ static BOOL paint_link(struct dialog *d,HDC dc)
            paint_rect(dc,r->right,r->top,r->right+1,r->bottom,blue);
 }
 
+static HRESULT notify_task(struct dialog *d,HWND hwnd,UINT notification,WPARAM wp,LPARAM lp)
+{
+    if(!d->callback || d->notifying) return S_OK;
+    d->notifying=TRUE;
+    HRESULT hr=d->callback(hwnd,notification,wp,lp,d->callback_data);
+    d->notifying=FALSE;
+    return hr;
+}
+
+static void select_button(struct dialog *d,int button)
+{
+    if(!d->painted || !d->hwnd || d->notifying || d->closed || d->failed) return;
+    if(d->sdk_callbacks && notify_task(d,d->hwnd,TDN_BUTTON_CLICKED,button,0)==S_FALSE) return;
+    if(!d->hwnd || d->failed) return;
+    d->button=button;
+    d->closed=TRUE;
+}
+
 static void notify_link(struct dialog *d)
 {
     if(!d->painted || !d->link.past || !d->callback || !d->hwnd || d->closed || d->failed || d->notifying)
@@ -148,9 +174,7 @@ static void notify_link(struct dialog *d)
     WCHAR href[WARNING_HREF_MAX+1];
     unsigned i=0;
     do { href[i]=d->link.href[i]; } while(href[i++]);
-    d->notifying=TRUE;
-    d->callback(d->hwnd,TDN_HYPERLINK_CLICKED,0,(LPARAM)(ULONG_PTR)href,d->callback_data);
-    d->notifying=FALSE;
+    notify_task(d,d->hwnd,TDN_HYPERLINK_CLICKED,0,(LPARAM)(ULONG_PTR)href);
 }
 
 static BOOL paint(struct dialog *d)
@@ -211,7 +235,7 @@ static LRESULT CALLBACK warning_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
         d->held=0;
         if(d->painted && b && b==held && !d->notifying) {
             if(b==LINK_TARGET) notify_link(d);
-            else { d->button=b; d->closed=TRUE; }
+            else select_button(d,b);
         }
         return 0;
     }
@@ -225,8 +249,12 @@ static LRESULT CALLBACK warning_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
             }
             return 0;
         }
-        if(d->painted && d->keyboard_link && wp==VK_RETURN) {
+        if(d->painted && (d->keyboard_link || d->sdk_callbacks) && wp==VK_RETURN) {
             d->enter_down=TRUE;
+            return 0;
+        }
+        if(d->painted && d->sdk_callbacks && d->cancel && wp==VK_ESCAPE) {
+            d->escape_down=TRUE;
             return 0;
         }
         break;
@@ -235,15 +263,21 @@ static LRESULT CALLBACK warning_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
         if(wp==VK_RETURN && d->enter_down) {
             d->enter_down=FALSE;
             if(d->keyboard_link) notify_link(d);
+            else if(d->sdk_callbacks) select_button(d,IDOK);
+            return 0;
+        }
+        if(wp==VK_ESCAPE && d->escape_down) {
+            d->escape_down=FALSE;
+            select_button(d,IDCANCEL);
             return 0;
         }
         break;
     case WM_KILLFOCUS:
         d->held=0;
-        d->tab_down=d->enter_down=FALSE;
+        d->tab_down=d->enter_down=d->escape_down=FALSE;
         break;
     case WM_CLOSE:
-        if(d->painted && d->cancel) { d->button=IDCANCEL; d->closed=TRUE; }
+        if(d->cancel) select_button(d,IDCANCEL);
         return 0;
     case WM_NCDESTROY:
         d->hwnd=NULL;
@@ -253,12 +287,12 @@ static LRESULT CALLBACK warning_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
 
-HRESULT WINAPI ExecuteWarningDialogFixture(const TASKDIALOGCONFIG *config,int *result)
+static HRESULT warning_dialog(const TASKDIALOGCONFIG *config,int *result,BOOL sdk)
 {
     if(!config || !result || config->cbSize!=sizeof(*config) || !config->hwndParent) return E_INVALIDARG;
     BOOL links=!!(config->dwFlags&TDF_ENABLE_HYPERLINKS);
     if(config->hInstance || config->dwFlags&~(TDF_ALLOW_DIALOG_CANCELLATION|TDF_ENABLE_HYPERLINKS) ||
-       (links && !config->pfCallback) || (!links && (config->pfCallback || config->lpCallbackData)) ||
+       (links && !config->pfCallback) || (!sdk && !links && (config->pfCallback || config->lpCallbackData)) ||
        config->dwCommonButtons!=TDCBF_OK_BUTTON || config->pszMainIcon!=TD_WARNING_ICON ||
        config->pszMainInstruction || config->pButtons || config->cButtons ||
        (config->nDefaultButton && config->nDefaultButton!=IDOK) ||
@@ -270,6 +304,7 @@ HRESULT WINAPI ExecuteWarningDialogFixture(const TASKDIALOGCONFIG *config,int *r
     if(!copy_text(d.title,32,config->pszWindowTitle) ||
        (links ? !parse_warning_link(d.body,&d.link,config->pszContent)
               : !copy_text(d.body,WARNING_BODY_MAX,config->pszContent))) return E_NOTIMPL;
+    d.sdk_callbacks=sdk;
     d.callback=config->pfCallback;
     d.callback_data=config->lpCallbackData;
     d.owner=config->hwndParent;
@@ -277,10 +312,14 @@ HRESULT WINAPI ExecuteWarningDialogFixture(const TASKDIALOGCONFIG *config,int *r
     d.thread=GetCurrentThreadId();
     if(_InterlockedCompareExchange(&active_thread,(LONG)d.thread,0)!=0) return HRESULT_FROM_WIN32(ERROR_BUSY);
     HRESULT hr=E_FAIL;
-    BOOL quit=FALSE;
+    BOOL quit=FALSE, notified=FALSE;
     WPARAM quit_code=0;
+    HWND popup=NULL;
     RECT r;
-    if(!GetWindowRect(d.owner,&r) || r.left>INT_MAX-WIDTH-22 || r.top>INT_MAX-HEIGHT-28) {
+    if(!GetWindowRect(d.owner,&r) || r.left>INT_MAX-WIDTH-22 || r.top>INT_MAX-HEIGHT-28 ||
+       (sdk && (!IsWindowUnicode(d.owner) || !IsWindowEnabled(d.owner) || !IsWindowVisible(d.owner) ||
+                GetWindowThreadProcessId(d.owner,NULL)!=d.thread || GetActiveWindow()!=d.owner ||
+                GetAncestor(d.owner,GA_ROOT)!=d.owner))) {
         hr=E_INVALIDARG; goto leave;
     }
     active=&d;
@@ -292,10 +331,17 @@ HRESULT WINAPI ExecuteWarningDialogFixture(const TASKDIALOGCONFIG *config,int *r
     }
     if(!prepare(&d)) goto done;
     _cputs("warning-prepared");
-    HWND popup=CreateWindowExW(0,class_name,d.title,WS_POPUP,r.left+22,r.top+28,
+    popup=CreateWindowExW(0,class_name,d.title,WS_POPUP,r.left+22,r.top+28,
         WIDTH,HEIGHT,d.owner,NULL,NULL,&d);
     if(!popup || d.hwnd!=popup) { _cputs("popup-red"); goto done; }
     _cputs("warning-popup");
+    if(sdk && d.callback) {
+        notified=TRUE;
+        notify_task(&d,popup,TDN_DIALOG_CONSTRUCTED,0,0);
+        if(!d.hwnd || d.failed) goto done;
+        notify_task(&d,popup,TDN_CREATED,0,0);
+        if(!d.hwnd || d.failed) goto done;
+    }
     if(!ExecuteEnterOwnerModalFixture(popup)) {
         _cputs("owner-enter-red"); hr=HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED); goto done;
     }
@@ -311,6 +357,7 @@ HRESULT WINAPI ExecuteWarningDialogFixture(const TASKDIALOGCONFIG *config,int *r
     if(d.painted && d.closed && !d.failed) hr=S_OK;
 done:
     if(d.hwnd && !DestroyWindow(d.hwnd)) { _cputs("destroy-red"); hr=E_FAIL; }
+    if(notified && !IsWindow(popup)) notify_task(&d,popup,TDN_DESTROYED,0,0);
     cleanup(&d);
     if(active==&d) active=NULL;
 leave:
@@ -319,3 +366,26 @@ leave:
     if(hr==S_OK) *result=d.button;
     return hr;
 }
+
+HRESULT WINAPI ExecuteWarningDialogFixture(const TASKDIALOGCONFIG *config,int *result)
+{
+    return warning_dialog(config,result,FALSE);
+}
+
+#ifdef EXECUTE_TASKDIALOG_INDIRECT_FIXTURE
+HRESULT WINAPI TaskDialogIndirect(const TASKDIALOGCONFIG *config,int *button,int *radio,BOOL *checked)
+{
+    /* The supported profile never creates radio/verification controls.
+       Outputs are independent optional Win32 pointers; return state only
+       once the real HWND has retired. Reserved outputs stay untouched on
+       failure; the documented button failure indicator is zero. */
+    int selected=0;
+    HRESULT hr=warning_dialog(config,&selected,TRUE);
+    if(button) *button=selected;
+    if(SUCCEEDED(hr)) {
+        if(radio) *radio=0;
+        if(checked) *checked=FALSE;
+    }
+    return hr;
+}
+#endif
