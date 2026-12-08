@@ -105,8 +105,8 @@ The explicit `--compact-alpha` test uses the same
 provider is selected only after the harness proves that the ordinary
 compact GDI cannot bind `GdiAlphaBlend`. No pinned full-Wine handle or
 trap-only dependency is loaded. The earlier Shell, typed operations,
-callback and window-subclass checks execute in this same guest. Notify
-remains an independent mode and cannot be selected at the same time.
+callback and window-subclass checks execute in this same guest.
+This particular mode does not select the WM_NOTIFY provider.
 
 ```sh
 ZIG=zig CHROME=chromium node lib/wine/comctl32-capsule/check.mjs \
@@ -122,3 +122,20 @@ draw rectangles fit the window; an actual two-part region restricts
 writes to one pixel of each icon. Out-of-device geometry and alpha into
 a selected memory DIB are not implemented in this provider, and the probe
 checks these fail rather than changing the destination.
+
+
+The separate `--notify-alpha` build and checker explicitly require
+both diagnostic compact providers. They independently prove ordinary
+USER32 cannot bind `SendMessageW` even with valid opted GDI, and
+ordinary GDI32 cannot bind `GdiAlphaBlend` even with valid opted USER.
+Only with both does the actual browser guest run #341 and dispatch
+both icon paint requests through the same real HWND subclass. The
+eager-import coverage does not change from the WM_NOTIFY-only variant
+(26/30 COMDLG, both direct Notepad ordinals).
+
+```sh
+ZIG=zig node lib/wine/comctl32-capsule/build.mjs /tmp/comctl-notify-alpha.dll --notify-alpha
+ZIG=zig CHROME=chromium node lib/wine/comctl32-capsule/check.mjs \
+  /path/to/notify-runtime /tmp/comctl-notify-alpha.dll /path/to/opted-shell32.dll \
+  --notify-alpha /path/to/gdi32-compact-alpha-fixture.dll
+```
