@@ -2726,9 +2726,9 @@ uint32_t execute_guest_software_terminal(uintptr_t record_va,uintptr_t context_v
 {
     enum { context_size=0x4d0 };
     struct guest_thread *thread=active;
-    const uintptr_t live=regs.gpr[4];
     if (!thread || !thread->seh_root_entry || thread->software_dispatching || first_chance!=1)
         return 0xc00000bb;
+    const uintptr_t live=thread->context.gpr[4];
     if ((record_va&7) || (context_va&15) || record_va<live || context_va<live ||
         !software_stack_contains(thread,record_va,sizeof(struct execute_exception_record64)) ||
         !software_stack_contains(thread,context_va,context_size) ||
