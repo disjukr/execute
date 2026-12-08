@@ -842,7 +842,7 @@ static uint64_t enter_guest_callback(uint64_t, uint64_t, uint64_t, uint64_t, uin
 
 /* Compact AMD64 Unicode pointer API. The broker owns the HWND and its
  * selected procedure. Only this checked gate may submit a replacement PC. */
-static uint64_t window_procedure_long(uint64_t hwnd,uint64_t candidate,unsigned op)
+static uint64_t window_procedure_long(uint64_t hwnd,uint64_t candidate,unsigned op,int for_send)
 {
     if (!hwnd || hwnd>UINT32_MAX) {
         set_last_error(1400); /* ERROR_INVALID_WINDOW_HANDLE */
@@ -859,7 +859,11 @@ static uint64_t window_procedure_long(uint64_t hwnd,uint64_t candidate,unsigned 
     else {
         guest_write(scratch,&candidate,sizeof(candidate));
         status=gui_request(hwnd,GUI_WINDOW_PROCEDURE,op,scratch);
-        if (!status) guest_read(&old,scratch,sizeof(old));
+        if (!status) {
+            guest_read(&old,scratch,sizeof(old));
+            if (for_send && (!old || old>=VA_LIMIT || !guest_can_access(old,1,EXEC)))
+                status=0xc0000005;
+        }
     }
     end_mapping();
     if (status==0xc0000008) set_last_error(1400);
@@ -2178,13 +2182,16 @@ static int step(int single_slice) {
         regs.gpr[0]=(uint32_t)regs.gpr[2]==GUI_WINDOW_PROCEDURE ? 0 :
             gui_request(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
         break;
-    case WINDOW_STYLE_LONG:
-        if ((int32_t)regs.gpr[2]==-4 && ((uint32_t)regs.gpr[9]==WINDOW_LONG_READ_PROC_W ||
-                                       (uint32_t)regs.gpr[9]==WINDOW_LONG_SWAP_PROC_W))
+    case WINDOW_STYLE_LONG: {
+        const unsigned action=regs.gpr[9];
+        if ((int32_t)regs.gpr[2]==-4 && (action==WINDOW_LONG_READ_PROC_W ||
+            action==WINDOW_LONG_SWAP_PROC_W || action==WINDOW_LONG_SEND_NOTIFY_PROC_W))
             regs.gpr[0]=window_procedure_long(regs.gpr[1],regs.gpr[8],
-                (uint32_t)regs.gpr[9]==WINDOW_LONG_READ_PROC_W ? WINDOW_PROCEDURE_GET : WINDOW_PROCEDURE_SWAP);
+                action==WINDOW_LONG_SWAP_PROC_W ? WINDOW_PROCEDURE_SWAP : WINDOW_PROCEDURE_GET,
+                action==WINDOW_LONG_SEND_NOTIFY_PROC_W);
         else regs.gpr[0]=window_style_long(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
         break;
+    }
     case WINDOW_QUERY: regs.gpr[0]=window_query(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case QUERY_GUI_THREAD_INFO: regs.gpr[0]=query_gui_thread_info(regs.gpr[1],regs.gpr[2]); break;
     case READ_GUEST_KEYBOARD_STATE: regs.gpr[0]=read_guest_keyboard_state(regs.gpr[1]); break;

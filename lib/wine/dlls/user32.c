@@ -343,6 +343,23 @@ LONG_PTR WINAPI SetWindowLongPtrW(HWND hwnd,INT offset,LONG_PTR value)
 {
     return WindowStyleLong(hwnd,offset,value,offset==GWLP_WNDPROC ? WINDOW_LONG_SWAP_PROC_W : WINDOW_LONG_WRITE);
 }
+#ifdef EXECUTE_USER32_NOTIFY_FIXTURE
+/* Only the no-hook same-owner Unicode path of Wine's SendMessageW is
+ * modeled here. Preserve raw notification arguments and return; the caller
+ * owns NMHDR and any extended payload. No message is queued or marshalled. */
+LRESULT WINAPI SendMessageW(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam)
+{
+    if (msg!=WM_NOTIFY || hwnd==HWND_BROADCAST || hwnd==(HWND)(LONG_PTR)-1) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return 0;
+    }
+    const WNDPROC proc=(WNDPROC)WindowStyleLong(hwnd,GWLP_WNDPROC,0,WINDOW_LONG_SEND_NOTIFY_PROC_W);
+    /* The validated server query has released the mapping transaction. This
+     * owner is the only thread allowed to swap/destroy the exact live HWND.
+     * Execute the callback as an ordinary guest call, not under the lease. */
+    return proc ? CallWindowProcW(proc,hwnd,msg,wparam,lparam) : 0;
+}
+#endif
 #endif
 
 int WINAPI GetSystemMetrics(int index)
