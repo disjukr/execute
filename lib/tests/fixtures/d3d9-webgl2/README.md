@@ -77,3 +77,31 @@ default-pool buffer prevents the fixture Reset; when only its internal
 pin remains, successful Reset retires the binding and old GPU resources.
 In addition to the HWND pixels, the harness checks worker allocation
 counts and exact AMD64 QI/GetDesc/GetDevice/GetStreamSource behavior.
+
+
+The private indexed path uses a separate SDK `IDirect3DIndexBuffer9` and
+retained WebGL2 `ELEMENT_ARRAY_BUFFER`, with its own typed allocation and
+retirement identities. It permits `INDEX16`, write-only default-pool
+6-byte–64 KiB even-sized buffers, full flags-0 Lock/Unlock and one
+`DrawIndexedPrimitive(D3DPT_TRIANGLELIST,…,1)`. Selection and drawing use
+the matching stream-0 vertex buffer, the device's existing FVF/cull
+profile and the current authenticated HWND. No INDEX32, dynamic lock flags
+or other indexed primitive modes are implemented.
+
+The guest preflights the exact window/target and both typed buffer IDs
+before copying the 20-byte draw request. The server independently checks
+the signed base, declared vertex range and start element against the
+retained byte extents. The renderer then validates the three actual
+INDEX16 values and only their selected FVF vertices. WebGL2 has no core
+base-vertex call; applying the signed shift to the vertex attribute
+origin preserves the actual GPU index buffer where that origin is
+representable. Negative or otherwise invalid origins are rejected, not
+rebased through CPU-generated vertices or DrawUP. Repeated draws need
+no reupload. Window publication still requires fenced Present.
+
+The AMD64 proof compares distinct pixel regions from a reordered indexed
+triangle and a replacement index buffer while the vertices stay unchanged.
+It also covers COM Get/Set identity, lock exclusion, stale/type/protection
+failures, native default-buffer Reset blocking and both bindings'
+retirement, and genuine WebGL context loss. SwiftShader is a correctness
+test backend, not a device performance measurement.

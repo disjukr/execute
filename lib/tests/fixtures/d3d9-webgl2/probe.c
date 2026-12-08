@@ -254,6 +254,9 @@ void start(void)
     require(GuiRequest(sibling,0xffff0101u,3,&protected_range)==0xc0000008,190);
     require(GuiRequest(hwnd,0xffff0101u,3,&protected_range)==0xc0000005,191);
     require(GuiRequest(hwnd,0xffff0101u,3,&swapped_types)==0xc000000d,192);
+    const struct { UINT offset; INT base; UINT min,count,start; } invalid_metadata={8,1,0,3,UINT_MAX};
+    const struct legacy_request_early huge_start={12,3,0x40000002u,0x60000000u,0,20,(UINT64)(UINT_PTR)&invalid_metadata};
+    require(GuiRequest(hwnd,0xffff0101u,3,&huge_start)==0xc000000d,230);
     require(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0x00ff0000,1,0)==S_OK,193);
     require(IDirect3DDevice9_SetFVF(dev,fvf)==S_OK,194);
     require(IDirect3DDevice9_SetRenderState(dev,D3DRS_CULLMODE,D3DCULL_NONE)==S_OK,195);
