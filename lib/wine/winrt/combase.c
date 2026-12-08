@@ -2,6 +2,7 @@
  * ntdll/actctx.c. The standard Execute runtime does not ship this capsule.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 #define COBJMACROS
+#define _OLE32_
 #include <windows.h>
 #include <winternl.h>
 #include <winstring.h>
@@ -26,6 +27,8 @@ static void *string_copy(void *dst,const void *src,SIZE_T bytes)
 #undef free
 #undef malloc
 #undef TRACE
+
+#include "task-memory.h"
 
 NTSYSAPI LONG NTAPI RtlFindActivationContextSectionString(ULONG,const GUID *,ULONG,
                                                         const UNICODE_STRING *,ACTCTX_SECTION_KEYED_DATA *);

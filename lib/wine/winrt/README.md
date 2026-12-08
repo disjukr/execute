@@ -111,3 +111,18 @@ It also checks wrong EXE, truncated table, duplicate classes, invalid DLL
 path, install replay, caller-buffer mutation and non-inheritance into a later
 guest process. No actual MSIX packaging/registration, native RPC, WinRT system
 broker, WinUI or Notepad compatibility is claimed.
+
+## Task memory
+
+Both opt-in COMBASE variants expose the allocator family from the no-spy
+path in pinned Wine's `dlls/combase/malloc.c`: `CoTaskMemAlloc`,
+`CoTaskMemFree`, and `CoTaskMemRealloc`. They use the same real process heap
+regardless of the call route and do not require an initialized apartment.
+`CoGetMalloc`, allocator spies and broader OLE32/COM registration are not
+provided here. The build's test-only `ole32.dll` contains PE forwarders;
+it is not an OLE32 replacement or a standard Execute runtime asset.
+
+The AMD64 regression allocates and frees across OLE32, COMBASE and the COM
+API-set, checks alignment and distinct zero-size allocations, preserves bytes
+over grow/shrink and failed realloc, and verifies that realloc-to-zero
+actually frees the block.

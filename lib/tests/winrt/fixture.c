@@ -3,6 +3,8 @@
 #include <activation.h>
 #include <roapi.h>
 #include <winstring.h>
+#include <objbase.h>
+#include <stdint.h>
 
 NTSYSAPI LONG NTAPI RtlCreateActivationContext(void **,const ACTCTXW *);
 NTSYSAPI LONG NTAPI RtlActivateActivationContext(ULONG,void *,ULONG_PTR *);
@@ -70,6 +72,40 @@ static void hstring_self_test(void)
     check(WindowsPreallocateStringBuffer(2,&p,&b)==S_OK && WindowsDeleteStringBuffer(b)==S_OK,41);
 }
 
+/* The IAT alloc/free names are OLE32 forwards; realloc is from the COM
+   API-set contract. Direct COMBASE entry points share actual guest blocks. */
+static void test_task_memory(void)
+{
+    typedef void *(WINAPI *Alloc)(SIZE_T);
+    typedef void (WINAPI *Free)(void *);
+    HMODULE module=GetModuleHandleW(L"combase.dll");
+    check(module!=NULL,101);
+    Alloc direct_alloc=(Alloc)GetProcAddress(module,"CoTaskMemAlloc");
+    Free direct_free=(Free)GetProcAddress(module,"CoTaskMemFree");
+    check(direct_alloc && direct_free,102);
+    BYTE *a=CoTaskMemAlloc(0), *b=CoTaskMemRealloc(NULL,0), *c=direct_alloc(17);
+    check(a && b && c && a!=b && b!=c && a!=c,103);
+    check(!((uintptr_t)a&15) && !((uintptr_t)b&15) && !((uintptr_t)c&15),104);
+    CoTaskMemFree(b);
+    CoTaskMemFree(c);
+    direct_free(a);
+    CoTaskMemFree(NULL);
+
+    BYTE *buffer=CoTaskMemRealloc(NULL,39);
+    check(buffer!=NULL,105);
+    for (unsigned j=0;j<39;++j) buffer[j]=(BYTE)(j*7);
+    BYTE *grown=CoTaskMemRealloc(buffer,571);
+    check(grown!=NULL,106);
+    for (unsigned j=0;j<39;++j) check(grown[j]==(BYTE)(j*7),107);
+    BYTE *shrunk=CoTaskMemRealloc(grown,13);
+    check(shrunk!=NULL,108);
+    for (unsigned j=0;j<13;++j) check(shrunk[j]==(BYTE)(j*7),109);
+    check(!CoTaskMemRealloc(shrunk,(SIZE_T)-1),110);
+    for (unsigned j=0;j<13;++j) check(shrunk[j]==(BYTE)(j*7),111);
+    check(HeapValidate(GetProcessHeap(),0,shrunk),112);
+    check(!CoTaskMemRealloc(shrunk,0),113);
+    check(!HeapValidate(GetProcessHeap(),0,shrunk),114);
+}
 static DWORD WINAPI fresh_thread(void *unused)
 {
     result(class_name,CO_E_NOTINITIALIZED,51);
@@ -82,6 +118,7 @@ static DWORD WINAPI fresh_thread(void *unused)
 
 void start(void)
 {
+    test_task_memory(); /* Allocation does not require a COM apartment. */
     result(class_name,CO_E_NOTINITIALIZED,1);
     check(RoInitialize((RO_INIT_TYPE)77)==E_INVALIDARG,2);
     check(RoInitialize(RO_INIT_SINGLETHREADED)==S_OK,3);
