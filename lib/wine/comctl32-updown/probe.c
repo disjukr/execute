@@ -22,6 +22,12 @@ static LRESULT CALLBACK subclass_parent(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UIN
 }
 #endif
 static unsigned notified,scrolled;
+#ifdef COMCTL_UPDOWN_NOTIFY
+extern LRESULT WINAPI execute_SendNotify(HWND,HWND,UINT,NMHDR *);
+static NMUPDOWN direct_notice;
+static const LRESULT notify_veto=(LRESULT)0x658327fe019654bbull;
+static unsigned direct_delivered;
+#endif
 static LRESULT CALLBACK parent_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
     if (msg==WM_PAINT) {
@@ -34,6 +40,15 @@ static LRESULT CALLBACK parent_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
     }
     if (msg==WM_NOTIFY) {
         NMUPDOWN *n=(NMUPDOWN *)l;
+#ifdef COMCTL_UPDOWN_NOTIFY
+        if (n==&direct_notice) {
+            CHECK(++direct_delivered==1 && hwnd==root && n->hdr.code==UDN_DELTAPOS &&
+                  n->hdr.hwndFrom==child && n->hdr.idFrom==CONTROL_ID && w==CONTROL_ID &&
+                  n->iPos==0 && n->iDelta==1,71);
+            n->iDelta=2;
+            return notify_veto;
+        }
+#endif
         CHECK(hwnd==root && n && n->hdr.code==UDN_DELTAPOS && n->hdr.hwndFrom==child &&
               n->hdr.idFrom==CONTROL_ID && w==CONTROL_ID && notified==scrolled,51);
         const INT prior[]={0,3,3};
@@ -64,7 +79,11 @@ void start(void)
     CHECK(ctl && GetProcAddress(ctl,(const char *)16) &&
           GetProcAddress(ctl,(const char *)16)==GetProcAddress(ctl,"CreateUpDownControl"),29);
 #ifdef COMCTL_UPDOWN_COMPOSED
+#ifdef COMCTL_UPDOWN_NOTIFY
+    CHECK(GetProcAddress(ctl,(const char *)341) && !GetProcAddress(ctl,"execute_SendNotify"),58);
+#else
     CHECK(!GetProcAddress(ctl,(const char *)341),58);
+#endif
     const HMODULE shell=GetModuleHandleW(L"shell32.dll");
     CHECK(shell && GetProcAddress(shell,(const char *)71) &&
           GetProcAddress(shell,(const char *)71)==GetProcAddress(shell,"Shell_GetImageLists"),59);
@@ -117,6 +136,16 @@ void start(void)
 #ifdef COMCTL_UPDOWN_COMPOSED
     CHECK(SetWindowSubclass(root,subclass_parent,11,0x489203567b2a25ull),55);
 #endif
+#ifdef COMCTL_UPDOWN_NOTIFY
+    NMUPDOWN rejected={.iPos=0,.iDelta=1};
+    CHECK(!execute_SendNotify(root,NULL,UDN_DELTAPOS,&rejected.hdr) &&
+          !execute_SendNotify(root,child,UDN_DELTAPOS-1,&rejected.hdr) &&
+          !parent_subclass_notifications && !direct_delivered,70);
+    direct_notice=(NMUPDOWN){.iPos=0,.iDelta=1};
+    CHECK(execute_SendNotify(root,child,UDN_DELTAPOS,&direct_notice.hdr)==notify_veto &&
+          direct_delivered==1 && parent_subclass_notifications==1 && direct_notice.iDelta==2 &&
+          (SHORT)LOWORD(SendMessageW(child,UDM_GETPOS,0,0))==0,72);
+#endif
     CHECK(InvalidateRect(child,NULL,FALSE),47);
     BOOL seen_paint=FALSE;
     MSG message;
@@ -129,7 +158,12 @@ void start(void)
         }
     }
 #ifdef COMCTL_UPDOWN_COMPOSED
-    CHECK(parent_subclass_notifications==3 && RemoveWindowSubclass(root,subclass_parent,11) &&
+#ifdef COMCTL_UPDOWN_NOTIFY
+    CHECK(direct_delivered==1 && parent_subclass_notifications==4,73);
+#else
+    CHECK(parent_subclass_notifications==3,73);
+#endif
+    CHECK(RemoveWindowSubclass(root,subclass_parent,11) &&
           ExecuteTestRetireShellImageLists() && !ImageList_GetImageCount(small) && !ImageList_GetImageCount(large),57);
 #endif
     CHECK(!result && seen_paint && notified==3 && scrolled==3 &&
