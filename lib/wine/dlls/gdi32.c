@@ -321,7 +321,7 @@ int WINAPI GetDeviceCaps(HDC h,int index) {
     case BITSPIXEL:return 32;case PLANES:return 1;case LOGPIXELSX:case LOGPIXELSY:return 96;default:return 0;}
 }
 struct indexed_copy { void *dst;const void *src;const DWORD *palette;int w,h,dst_stride,src_stride,sw,sh; };
-__declspec(dllimport) void DisplayIndexed(const struct indexed_copy *);
+void DisplayIndexed(const struct indexed_copy *);
 BOOL WINAPI StretchBlt(HDC dst,int x,int y,int w,int h,HDC src,int sx,int sy,int sw,int sh,DWORD rop)
 {
     if(rop!=SRCCOPY || w<=0 || h<=0 || sw<=0 || sh<=0) return FALSE;

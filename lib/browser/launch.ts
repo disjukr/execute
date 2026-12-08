@@ -120,7 +120,6 @@ export async function runExecutable(
         "kernel32",
         "user32",
         "gdi32",
-        "display",
         "dsound",
         "winmm",
         "shell32",

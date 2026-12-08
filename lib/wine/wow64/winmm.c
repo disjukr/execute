@@ -2,7 +2,7 @@
 #include <windows.h>
 #include <stdio.h>
 #include <mmsystem.h>
-__declspec(dllimport) DWORD DisplayTicks(void);
+DWORD DisplayTicks(void);
 #include "midi.h"
 DWORD WINAPI timeGetTime(void){DWORD now=DisplayTicks();pump_midi(now);return now;}
 MMRESULT WINAPI joyGetDevCapsA(UINT_PTR id,LPJOYCAPSA caps,UINT size){return JOYERR_UNPLUGGED;}

@@ -5,7 +5,7 @@
 #include <dwmapi.h>
 #include "../../process/process-services.h"
 
-__declspec(dllimport) unsigned GuiRequest(HWND hwnd, unsigned op, unsigned arg, unsigned *reply);
+unsigned GuiRequest(HWND hwnd, unsigned op, unsigned arg, unsigned *reply);
 
 /* Execute always composites guest windows into its browser desktop. */
 HRESULT WINAPI DwmIsCompositionEnabled(BOOL *enabled)

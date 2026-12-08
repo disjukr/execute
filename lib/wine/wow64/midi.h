@@ -1,6 +1,6 @@
 /* WinMM stream output for the browser MIDI mapper. Process events on the guest
  * thread so that completion callbacks keep their original i386 calling convention. */
-__declspec(dllimport) unsigned DisplayAudio(unsigned,void *);
+unsigned DisplayAudio(unsigned,void *);
 typedef void (CALLBACK *MIDIOUTCALLBACK)(HMIDIOUT,UINT,DWORD_PTR,DWORD_PTR,DWORD_PTR);
 struct midi_device {
     struct midi_device *next;

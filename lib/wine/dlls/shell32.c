@@ -4,7 +4,7 @@
 #include <shellapi.h>
 #include "../../process/process-services.h"
 
-__declspec(dllimport) unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
+unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 #ifdef _WIN64
 /* Wine shell32 forwards this function to shcore. Keep its parser verbatim
  * while binding string primitives and thread-local errors to the guest. */

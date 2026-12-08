@@ -6,13 +6,13 @@
 #include "menu-port.h"
 
 #ifdef _WIN64
-__declspec(dllimport) unsigned SurfaceOpen(LPCWSTR,int,int,LPCWSTR,HMENU,DWORD,DWORD,HWND,int,int);
+unsigned SurfaceOpen(LPCWSTR,int,int,LPCWSTR,HMENU,DWORD,DWORD,HWND,int,int);
 #else
 unsigned SurfaceOpen(LPCWSTR,int,int,LPCWSTR,HMENU,DWORD,DWORD,HWND,int,int);
 #endif
-__declspec(dllimport) unsigned RegisterDisplayClass(LPCWSTR,WNDPROC);
-__declspec(dllimport) unsigned GuiRequest(HWND hwnd,unsigned op,unsigned arg,unsigned *reply);
-__declspec(dllimport) void SurfacePresent(HWND,void *,SIZE_T);
+unsigned RegisterDisplayClass(LPCWSTR,WNDPROC);
+unsigned GuiRequest(HWND hwnd,unsigned op,unsigned arg,unsigned *reply);
+void SurfacePresent(HWND,void *,SIZE_T);
 __declspec(dllimport) HDC DisplayDC(HWND,int,int,HMENU);
 __declspec(dllimport) HDC DisplayWindowDC(HWND);
 __declspec(dllimport) void *DisplayBits(HDC);
@@ -253,7 +253,7 @@ LRESULT WINAPI CallWindowProcA(WNDPROC proc,HWND hwnd,UINT msg,WPARAM wparam,LPA
 
 #ifdef _WIN64
 #define WM_SYSTIMER 0x0118
-__declspec(dllimport) DWORD DisplayTicks(void);
+DWORD DisplayTicks(void);
 static LRESULT dispatch_message(const MSG *msg,BOOL ansi)
 {
     if (!msg) return 0;

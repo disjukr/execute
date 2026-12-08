@@ -7,11 +7,11 @@
 
 __declspec(dllimport) void *WINAPI RtlGetCurrentPeb(void);
 __declspec(dllimport) NTSTATUS WINAPI NtAllocateVirtualMemory(HANDLE,void **,ULONG_PTR,SIZE_T *,ULONG,ULONG);
-__declspec(dllimport) void InitWowTeb(void *);
-__declspec(dllimport) unsigned SurfaceOpen32(LPCWSTR,int,int,LPCWSTR,HMENU,DWORD,DWORD,HWND,int,int);
-__declspec(dllimport) unsigned RegisterDisplayClass(LPCWSTR,WNDPROC);
-__declspec(dllimport) unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
-__declspec(dllimport) void SurfacePresent(HWND,void *,SIZE_T);
+void InitWowTeb(void *);
+unsigned SurfaceOpen32(LPCWSTR,int,int,LPCWSTR,HMENU,DWORD,DWORD,HWND,int,int);
+unsigned RegisterDisplayClass(LPCWSTR,WNDPROC);
+unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
+void SurfacePresent(HWND,void *,SIZE_T);
 __declspec(dllimport) HDC DisplayDC(HWND,int,int,HMENU);
 __declspec(dllimport) HDC DisplayWindowDC(HWND);
 __declspec(dllimport) void *DisplayBits(HDC);
@@ -57,8 +57,8 @@ S(ExitProcess) { ExitProcess(a[0]); }
 S(GetProcessHeap) { return ptr32(GetProcessHeap()); }
 S(HeapAlloc) { return ptr32(HeapAlloc(H(0),a[1],a[2])); }
 S(HeapFree) { return HeapFree(H(0),a[1],P(2)); }
-__declspec(dllimport) unsigned DisplayTicks(void);
-__declspec(dllimport) unsigned DisplayAudio(unsigned,void *);
+unsigned DisplayTicks(void);
+unsigned DisplayAudio(unsigned,void *);
 S(DisplayTicks) { return DisplayTicks(); }
 S(DisplayAudio) { return DisplayAudio(a[0],P(1)); }
 S(HeapCreate) { return ptr32(HeapCreate(a[0],a[1],a[2])); }

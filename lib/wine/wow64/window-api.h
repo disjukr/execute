@@ -1,4 +1,4 @@
-__declspec(dllimport) DWORD DisplayTicks(void);
+DWORD DisplayTicks(void);
 
 static struct window_timer { struct window_timer *next;HWND hwnd;UINT_PTR id;TIMERPROC proc;DWORD period,due; } *timers;
 static HCURSOR cursor;

@@ -1,7 +1,7 @@
 #define COBJMACROS
 #include <windows.h>
 #include <dsound.h>
-__declspec(dllimport) unsigned DisplayAudio(unsigned,void *);
+unsigned DisplayAudio(unsigned,void *);
 struct buffer {
     IDirectSoundBuffer iface;
     ULONG refs;
