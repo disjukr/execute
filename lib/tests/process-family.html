@@ -11,6 +11,7 @@ try {
   const name = location.search === '?tls-delay' ? 'static-tls-delay.exe'
     : location.search === '?tls' ? 'static-tls.exe'
     : location.search === '?gdi-region' ? 'gdi-region-window.exe'
+    : location.search === '?comdlg32-common' ? 'comdlg32-common-thread.exe'
     : location.search === '?dwm' ? 'dwm-browser.exe'
     : location.search === '?dcomp' ? 'dcomp-browser.exe'
     : location.search === '?window-style' ? 'window-style-compact.exe'
@@ -27,6 +28,8 @@ try {
   const path = directory + name;
   const files = {[path]:file};
   if (name.startsWith('static-tls')) files['static-tls.dll'] = new Uint8Array(await (await fetch('static-tls.dll')).arrayBuffer());
+  if (name === 'comdlg32-common-thread.exe')
+    files['comdlg32.dll'] = new Uint8Array(await (await fetch('comdlg32-common-fixture.dll')).arrayBuffer());
   const dragFixture = name === 'shell-drag-accept.exe';
   const browserFixture = dragFixture || ['dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe', 'clipboard-formats-compact.exe'].includes(name);
   if (browserFixture) {
