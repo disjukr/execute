@@ -4,12 +4,18 @@
 #include <commctrl.h>
 #include "icon32.h"
 #include "wine-document-bytes.h"
+#ifdef EXECUTE_SHELL_PE_ICON_APPEND
+#include "../shell-pe-icon/decode-pair.h"
+#endif
 
 enum { SMALL_SIDE,LARGE_SIDE };
 enum { EMPTY,BUILDING,LIVE,RETIRING,ENDED };
 enum { SMALL_EDGE=16,LARGE_EDGE=32,ALIAS_COUNT=2 };
 struct provider
 {
+#ifdef EXECUTE_SHELL_PE_ICON_APPEND
+    HMODULE module;
+#endif
     UINT_PTR (WINAPI *begin)(UINT,UINT,UINT);
     BOOL (WINAPI *append)(UINT_PTR,UINT,UINT,UINT64,UINT64);
     BOOL (WINAPI *commit)(UINT_PTR);
@@ -28,6 +34,9 @@ static BOOL mapped_provider(struct provider *out)
 {
     const HMODULE module=GetModuleHandleW(L"comctl32.dll");
     if (!module) return FALSE;
+#ifdef EXECUTE_SHELL_PE_ICON_APPEND
+    out->module=module;
+#endif
 #define NEED(member,name) do { \
     out->member=(__typeof__(out->member))GetProcAddress(module,name); \
     if (!out->member) return FALSE; \
@@ -127,3 +136,74 @@ BOOL WINAPI ExecuteTestRetireShellImageLists(void)
     InterlockedExchange(&state,ENDED);
     return TRUE;
 }
+
+#ifdef EXECUTE_SHELL_PE_ICON_APPEND
+struct append_provider {
+    UINT_PTR (WINAPI *begin)(UINT_PTR,UINT,UINT);
+    BOOL (WINAPI *stage)(UINT_PTR,UINT_PTR,UINT,UINT,UINT64,UINT64);
+    INT (WINAPI *commit)(UINT_PTR,UINT_PTR);
+    BOOL (WINAPI *abort)(UINT_PTR,UINT_PTR);
+};
+
+static BOOL stage_decoded(const struct append_provider *p,UINT_PTR cookie,UINT_PTR tx,
+                          UINT which,const BYTE *tile,UINT texels)
+{
+    for (UINT i=0;i<texels;i+=4) {
+        const BYTE *src=tile+i*4;
+        UINT64 low=0,high=0;
+        for (UINT j=0;j<8;++j) {
+            low|=(UINT64)src[j]<<(8*j);
+            high|=(UINT64)src[8+j]<<(8*j);
+        }
+        if (!p->stage(cookie,tx,which,4,low,high)) return FALSE;
+    }
+    return TRUE;
+}
+
+/* Test-only handoff into the exact already published #71 pair. No native
+ * Shell ordinal, cache key or host extraction. The caller must own the
+ * existing pair on this same guest thread. */
+HRESULT WINAPI ExecuteTestAppendPeImageListIcon(PCWSTR path,INT selector,INT *index)
+{
+    if (!index) return E_POINTER;
+    *index=-1;
+    if (InterlockedCompareExchange(&state,LIVE,LIVE)!=LIVE ||
+        GetCurrentThreadId()!=builder_tid) return E_ACCESSDENIED;
+    const UINT_PTR cookie=owner;
+    const HMODULE module=backend.module;
+    if (!cookie || !module || GetModuleHandleW(L"comctl32.dll")!=module) return E_ACCESSDENIED;
+    const struct append_provider api={
+        (__typeof__(api.begin))GetProcAddress(module,"ExecuteBeginOwnedImageListAppend"),
+        (__typeof__(api.stage))GetProcAddress(module,"ExecuteStageOwnedImageListAppendPixels"),
+        (__typeof__(api.commit))GetProcAddress(module,"ExecuteCommitOwnedImageListAppend"),
+        (__typeof__(api.abort))GetProcAddress(module,"ExecuteAbortOwnedImageListAppend"),
+    };
+    if (!api.begin || !api.stage || !api.commit || !api.abort) return E_NOTIMPL;
+    const HANDLE heap=GetProcessHeap();
+    struct execute_icon_pair *decoded=HeapAlloc(heap,0,sizeof(*decoded));
+    if (!decoded) return E_OUTOFMEMORY;
+    HRESULT status=execute_pe_icon_decode_pair_path(path,selector,decoded);
+    if (SUCCEEDED(status)) {
+        /* The guest filesystem call may yield. Recheck the original pair
+         * before staging anything visible to the provider. */
+        if (InterlockedCompareExchange(&state,LIVE,LIVE)!=LIVE ||
+            owner!=cookie || backend.module!=module || GetCurrentThreadId()!=builder_tid) status=E_ACCESSDENIED;
+        else {
+            const UINT_PTR tx=api.begin(cookie,SMALL_EDGE,LARGE_EDGE);
+            status=E_FAIL;
+            if (tx) {
+                INT added=-1;
+                if (stage_decoded(&api,cookie,tx,SMALL_SIDE,decoded->small,SMALL_EDGE*SMALL_EDGE) &&
+                    stage_decoded(&api,cookie,tx,LARGE_SIDE,decoded->large,LARGE_EDGE*LARGE_EDGE))
+                    added=api.commit(cookie,tx);
+                if (added>=0) {
+                    *index=added;
+                    status=S_OK;
+                } else api.abort(cookie,tx);
+            }
+        }
+    }
+    HeapFree(heap,0,decoded);
+    return status;
+}
+#endif

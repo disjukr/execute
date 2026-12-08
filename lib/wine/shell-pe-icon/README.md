@@ -96,3 +96,49 @@ without another allocation or failable operation; failed and duplicate
 lookups must not consume an index. Neither Shell32 #77 nor asynchronous
 #787, an overlay policy, general HICON creation, nor a default routing
 change is included here.
+
+## Explicit live append proof
+
+The Shell test-only build option
+`--image-lists --pe-icon-append` adds **only** the private named
+`ExecuteTestAppendPeImageListIcon(path, selector, &index)` export to the
+ordinary #71 diagnostic variant. It never changes the default resolver,
+exports #77/#787, or interprets the path as a cache identity. The argument
+passes existing exact guest path and read-only checks; the fixture's
+provider, not a host shell or native icon extraction API, grants the read.
+
+The gate requires a published owner-thread #71 pair and its exact same
+loaded COMCTL module implementing the four private append operations. A
+provider mismatch, non-owner, absent or retired pair fails before I/O.
+It opens the PE directly once to obtain both valid frames, rechecks owner
+and module, stages scalar premultiplied packets into owned unpublished
+tiles, commits once, and returns the real common index (or -1 for any
+failure). Same pathname reuse is not a caching promise; a stable cache
+still needs actual resolved identity and generation. No synthetic index or
+fallback image is supplied on failure.
+
+```sh
+node lib/wine/shell-associations/build.js /tmp/live-icon-shell --image-lists --pe-icon-append
+CHROME=/path/to/chromium node lib/wine/shell-pe-icon/check-live-pair.mjs \
+  RUNTIME /tmp/live-icon-shell/shell32.dll COMCTL_APPEND_PE COMPACT_ALPHA_GDI_PE
+CHROME=/path/to/chromium node lib/wine/shell-pe-icon/check-live-pair.mjs \
+  RUNTIME /tmp/live-icon-shell/shell32.dll COMCTL_OLD_PE COMPACT_ALPHA_GDI_PE --expect-no-append
+```
+
+Use the exact guest AMD64 COMCTL variant from the independently verified
+owner-append proof, compiled with `COMCTL_RASTER`, `COMCTL_ALPHA_PAIR`,
+`COMCTL_ALPHA_DRAW`, `COMCTL_ALPHA_APPEND` and its four matching private
+exports. The old PE has the otherwise genuine image-list provider but lacks
+the four append operations. Use a matching guest test runtime and its
+opt-in compact alpha GDI fixture. No native or trap-only DLLs should be used.
+
+The actual AMD64 probe starts from borrowed #71 indices 0 and 1, asks the
+gate to reject foreign, missing, denied and malformed-large resources, and
+confirms both tile regions remain blank. It observes precisely one provider
+open for the valid PE and receives common index 2 without changing either
+list handle. It uses ordinary ImageList_Draw on a compact HWND through
+BeginPaint/EndPaint and checks every pixel of both new tiles plus guard pixels
+in Chromium. Ownership and retained COM reference lifetime are verified at
+retirement. The old-provider run rejects before any file opens, preserves
+both original lists, and creates no window. These are scoped guest
+diagnostics, not evidence that either native ordinal or Notepad works.

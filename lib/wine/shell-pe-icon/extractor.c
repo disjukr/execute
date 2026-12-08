@@ -338,12 +338,11 @@ HRESULT execute_pe_icon_decode(IExtractIconW *iface,PCWSTR path,INT index,UINT e
     return verified_frames(path,index,edge,pixels);
 }
 
-HRESULT execute_pe_icon_decode_pair(IExtractIconW *iface,PCWSTR path,INT index,
-                                    struct execute_icon_pair *out)
+HRESULT execute_pe_icon_decode_pair_path(PCWSTR path,INT index,struct execute_icon_pair *out)
 {
     if (!out) return E_POINTER;
-    if (!iface || icon_methods(iface)!=&vtable ||
-        !same_source((const struct extractor *)iface,path,(UINT)index)) return E_INVALIDARG;
+    if (!admitted_path(path,path_chars(path)) || index==-1 || index>65535 || index<-65535)
+        return E_INVALIDARG;
 
     struct snapshot file;
     HRESULT hr=open_snapshot(path,&file);
@@ -368,4 +367,13 @@ HRESULT execute_pe_icon_decode_pair(IExtractIconW *iface,PCWSTR path,INT index,
     }
     HeapFree(heap,0,file.data);
     return hr;
+}
+
+HRESULT execute_pe_icon_decode_pair(IExtractIconW *iface,PCWSTR path,INT index,
+                                    struct execute_icon_pair *out)
+{
+    if (!out) return E_POINTER;
+    if (!iface || icon_methods(iface)!=&vtable ||
+        !same_source((const struct extractor *)iface,path,(UINT)index)) return E_INVALIDARG;
+    return execute_pe_icon_decode_pair_path(path,index,out);
 }
