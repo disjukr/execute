@@ -3,6 +3,9 @@
 #include <pathcch.h>
 
 /* These legacy APIs are defined in Wine KernelBase, not PathCch.h. */
+__declspec(dllimport) WCHAR *WINAPI PathFindExtensionW(LPCWSTR);
+__declspec(dllimport) WCHAR *WINAPI PathFindFileNameW(LPCWSTR);
+__declspec(dllimport) WCHAR *WINAPI PathFindNextComponentW(LPCWSTR);
 __declspec(dllimport) BOOL WINAPI PathIsUNCW(LPCWSTR);
 __declspec(dllimport) BOOL WINAPI PathIsUNCServerW(LPCWSTR);
 
@@ -142,6 +145,44 @@ static void test_legacy_unc(void)
     CHECK(!PathIsUNCEx(L"\\\\?\\C:\\local",NULL),40);
 }
 
+static void test_legacy_pointers(void)
+{
+    static const struct {
+        const WCHAR *path;
+        int filename, extension, next;
+    } cases[]={
+        {NULL,-1,-1,-1},
+        {L"",0,0,-1},
+        {L"file.txt",0,4,8},
+        {L"C:\\foo.txt",3,6,3},
+        {L"C:foo",2,5,5},
+        {L"C:\\foo\\",3,7,3},
+        {L"C:\\\\x",4,5,4},
+        {L"\\\\srv\\share\\file",12,16,2},
+        {L"a/b.c",2,3,5},
+        {L"a.b/c",4,1,5},
+        {L"a.b c",0,5,5},
+        {L".gitignore",0,0,10},
+        {L"dir.name\\file",9,13,9},
+        {L"안녕\\문서.텍스트",3,5,3},
+        {L"\U0001f4c1\\file.txt",3,7,3},
+    };
+    for (unsigned i=0;i<ARRAY_SIZE(cases);++i) {
+        const WCHAR *path=cases[i].path;
+        CHECK(PathFindFileNameW(path)==(cases[i].filename<0 ? NULL : path+cases[i].filename),500+i);
+        CHECK(PathFindExtensionW(path)==(cases[i].extension<0 ? NULL : path+cases[i].extension),530+i);
+        CHECK(PathFindNextComponentW(path)==(cases[i].next<0 ? NULL : path+cases[i].next),560+i);
+    }
+    WCHAR mutable_path[]=L"C:\\folder\\note.txt";
+    WCHAR *filename=PathFindFileNameW(mutable_path);
+    WCHAR *extension=PathFindExtensionW(mutable_path);
+    CHECK(filename==mutable_path+10 && extension==mutable_path+14,590);
+    *filename='N';
+    *extension=0;
+    CHECK(eq(mutable_path,L"C:\\folder\\Note") &&
+          PathFindExtensionW(mutable_path)==extension,591);
+}
+
 void start(void)
 {
     const DWORD last_error=0xe17e001u;
@@ -231,6 +272,7 @@ void start(void)
     test_append_and_remove_backslash();
     test_extensions();
     test_legacy_unc();
+    test_legacy_pointers();
     CHECK(GetLastError()==last_error,23);
     ExitProcess(42);
 }

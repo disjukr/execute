@@ -39,6 +39,9 @@ PathCchRemoveFileSpec
 PathCchSkipRoot
 PathCchStripPrefix
 PathCchStripToRoot
+PathFindExtensionW
+PathFindFileNameW
+PathFindNextComponentW
 PathIsUNCEx
 PathIsUNCServerW
 PathIsUNCW
