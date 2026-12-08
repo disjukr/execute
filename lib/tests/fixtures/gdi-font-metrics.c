@@ -104,6 +104,37 @@ void start(void)
     if (!GetTextExtentPoint32W(one,NULL,0,&extent) || extent.cx || extent.cy)
         ExitProcess(18);
 
+    INT fit=-1, dx[5]={-1,-1,-1,-1,-1};
+    if (!GetTextExtentExPointW(one,mixed,5,20,&fit,dx,&extent) ||
+        fit!=3 || dx[0]!=11 || dx[1]!=15 || dx[2]!=20 || dx[3]!=-1 || dx[4]!=-1 ||
+        extent.cx!=45 || extent.cy!=23 ||
+        !GetTextExtentExPointW(one,mixed,5,19,&fit,NULL,&extent) ||
+        fit!=2 || extent.cx!=45 || extent.cy!=23) ExitProcess(22);
+    if (!GetTextExtentExPointW(one,mixed,5,0,NULL,dx,&extent) ||
+        dx[0]!=11 || dx[1]!=15 || dx[2]!=20 || dx[3]!=32 || dx[4]!=45 ||
+        !GetTextExtentExPointW(one,mixed,5,-2,&fit,NULL,&extent) || fit!=5 ||
+        !GetTextExtentExPointW(one,mixed,5,0,&fit,dx,&extent) || fit ||
+        dx[0]!=11 || dx[4]!=45 || extent.cx!=45 ||
+        !GetTextExtentExPointW(one,NULL,0,0,&fit,dx,&extent) || fit ||
+        dx[0]!=11 || dx[4]!=45 || extent.cx || extent.cy) ExitProcess(23);
+    if (!GetTextExtentExPointW(one,supplementary,2,0,NULL,NULL,&extent) ||
+        extent.cx!=9 || extent.cy!=23) ExitProcess(24);
+    fit=-1;
+    if (GetTextExtentExPointW(one,L"AZ",2,10,&fit,dx,&extent) ||
+        GetTextExtentExPointW(one,supplementary,2,20,&fit,dx,&extent) ||
+        GetTextExtentExPointW(one,split,2,20,&fit,dx,&extent) ||
+        GetTextExtentExPointW(one,mixed,-1,20,&fit,dx,&extent) ||
+        GetTextExtentExPointW(one,NULL,1,20,&fit,dx,&extent) ||
+        GetTextExtentExPointW(NULL,mixed,5,20,&fit,dx,&extent) ||
+        GetTextExtentExPointW(one,mixed,5,20,&fit,dx,NULL) ||
+        fit!=-1 || dx[0]!=11 || dx[4]!=45 || extent.cx!=9 || extent.cy!=23) ExitProcess(25);
+    WCHAR long_in[70];
+    INT long_dx[70];
+    for (INT i=0;i<70;i++) {long_in[i]=L'i'; long_dx[i]=-1;}
+    if (!GetTextExtentExPointW(one,long_in,70,259,&fit,long_dx,&extent) || fit!=64 ||
+        long_dx[63]!=256 || long_dx[64]!=-1 || long_dx[69]!=-1 ||
+        extent.cx!=280 || extent.cy!=23) ExitProcess(26);
+
     if (SelectObject(two,second)!=system || !GetTextMetricsW(two,&tm) ||
         tm.tmHeight!=46 || tm.tmAscent!=36 || tm.tmDescent!=10 || tm.tmInternalLeading!=6 ||
         tm.tmAveCharWidth!=17 || tm.tmMaxCharWidth!=21 || tm.tmCharSet!=ANSI_CHARSET ||

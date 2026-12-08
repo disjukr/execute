@@ -318,6 +318,57 @@ BOOL WINAPI GetTextExtentPoint32W(HDC hdc,const WCHAR *text,INT count,SIZE *outp
     return result;
 }
 
+/* This compact driver shares the ordinal advances used by TextOutW. It
+ * has no shaping/cluster map: supplementary glyphs can return a total
+ * extent, but not per-code-unit widths or a fitting cluster boundary. */
+BOOL WINAPI GetTextExtentExPointW(HDC hdc,const WCHAR *text,INT count,INT max_extent,
+                                INT *fit,INT *extents,SIZE *output)
+{
+    if (!fit && !extents) return GetTextExtentPoint32W(hdc,text,count,output);
+    if (!output || count<0 || (count && !text) ||
+        (SIZE_T)count>(~(ULONG_PTR)0-(ULONG_PTR)text)/sizeof(*text) ||
+        (extents && (SIZE_T)count>(~(ULONG_PTR)0-(ULONG_PTR)extents)/sizeof(*extents)))
+        return FALSE;
+
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    const browser_device *device=(const browser_device *)dc->physDev;
+    SIZE size={0};
+    INT fitted=0,stack[64],*pending=stack;
+    BOOL valid=!count;
+
+    if (count && dc->physDev!=&dc->nulldrv && device->selected_face && dc->attr->map_mode==MM_TEXT) {
+        if (extents && count>ARRAYSIZE(stack)) pending=malloc((SIZE_T)count*sizeof(*pending));
+        if (!extents || pending) {
+            const struct gdi_face_design *face=&device->selected_face->face;
+            size.cy=device->selected_metrics.tmHeight;
+            valid=TRUE;
+            for (INT i=0;i<count;i++) {
+                INT scalar_index=i;
+                UINT glyph=sfnt_next_glyph(face,text,count,&scalar_index);
+                if (!glyph || scalar_index!=i) { valid=FALSE; break; }
+                INT advance=sfnt_glyph_advance(face,device->selected_scale,glyph);
+                if (advance>INT_MAX-size.cx) { valid=FALSE; break; }
+                size.cx+=advance;
+                /* The W form treats a negative signed maximum as an
+                 * unsigned threshold, and ignores it if fit is NULL. */
+                if (!fit || (UINT)size.cx<=(UINT)max_extent) {
+                    if (extents) pending[fitted]=size.cx;
+                    fitted++;
+                }
+            }
+        }
+    }
+    if (valid) {
+        if (extents && fitted) region_memcpy(extents,pending,(SIZE_T)fitted*sizeof(*extents));
+        if (fit) *fit=fitted;
+        *output=size;
+    }
+    if (pending && pending!=stack) free(pending);
+    release_dc_ptr(dc);
+    return valid;
+}
+
 static inline INT GDI_ROUND(double value)
 {
     /* Wine rounds by floor(value + 0.5). Keep the DLL freestanding. */
