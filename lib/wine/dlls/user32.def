@@ -91,6 +91,9 @@ GetWindowTextW
 GetPropW
 SetPropW
 RemovePropW
+MonitorFromPoint
+MonitorFromRect
+GetMonitorInfoW
 GetWindowTextA
 GetWindowTextLengthW
 GetWindowTextLengthA

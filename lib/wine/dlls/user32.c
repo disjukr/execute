@@ -23,6 +23,9 @@ ULONG_PTR GuestWindowProperty(HWND hwnd,LPCWSTR key,HANDLE value,UINT action);
 #define NtUserGetProp(hwnd,key) ((HANDLE)GuestWindowProperty(hwnd,key,NULL,WINDOW_PROPERTY_GET))
 #define NtUserSetProp(hwnd,key,value) ((BOOL)GuestWindowProperty(hwnd,key,value,WINDOW_PROPERTY_SET))
 #define NtUserRemoveProp(hwnd,key) ((HANDLE)GuestWindowProperty(hwnd,key,NULL,WINDOW_PROPERTY_REMOVE))
+ULONG_PTR GuestMonitor(ULONG_PTR first,ULONG_PTR second,UINT operation);
+#define NtUserMonitorFromRect(rect,flags) ((HMONITOR)GuestMonitor((ULONG_PTR)(rect),flags,GUEST_MONITOR_FROM_RECT))
+#define NtUserGetMonitorInfo(monitor,info) ((BOOL)GuestMonitor((ULONG_PTR)(monitor),(ULONG_PTR)(info),GUEST_MONITOR_GET_INFO))
 #endif
 void SurfacePresent(HWND,void *,SIZE_T);
 __declspec(dllimport) HDC DisplayDC(HWND,int,int,HMENU);

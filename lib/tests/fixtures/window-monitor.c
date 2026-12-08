@@ -1,0 +1,96 @@
+#include <windows.h>
+#include <stdint.h>
+#include <limits.h>
+
+__declspec(dllimport) int _cputs(const char *);
+
+#ifdef TEST_WINE_WIN32U
+#include "win32u-services.h"
+__declspec(dllimport) ULONG_PTR WINAPI NtUserCallTwoParam(ULONG_PTR,ULONG_PTR,ULONG);
+#define MonitorFromRect(rect,flags) ((HMONITOR)NtUserCallTwoParam((ULONG_PTR)(rect),flags,WINE_MONITOR_FROM_RECT_SELECTOR))
+#define GetMonitorInfoW(mon,mi) ((BOOL)NtUserCallTwoParam((ULONG_PTR)(mon),(ULONG_PTR)(mi),WINE_GET_MONITOR_INFO_SELECTOR))
+#endif
+
+static BOOL at(LONG x,LONG y,DWORD flags,HMONITOR expected)
+{
+    return MonitorFromPoint((POINT){x,y},flags)==expected;
+}
+
+static BOOL rect_is(const RECT *rect,LONG left,LONG top,LONG right,LONG bottom)
+{
+    return rect->left==left && rect->top==top && rect->right==right && rect->bottom==bottom;
+}
+
+static BOOL ex_device_name(const WCHAR *name)
+{
+    static const WCHAR expected[]=L"\\\\.\\DISPLAY1";
+    for (unsigned i=0;i<sizeof(expected)/sizeof(*expected);i++) if (name[i]!=expected[i]) return FALSE;
+    return TRUE;
+}
+
+void WINAPI start(void)
+{
+    const WCHAR mode=GetCommandLineW()[0];
+    HMONITOR monitor=MonitorFromPoint((POINT){0,0},MONITOR_DEFAULTTONULL);
+    if (mode==L'N') {
+        MONITORINFO absent={.cbSize=sizeof(absent),.dwFlags=0x77665544};
+        if (monitor || !at(10,20,MONITOR_DEFAULTTOPRIMARY,NULL) ||
+            !at(-20,-20,MONITOR_DEFAULTTONEAREST,NULL) ||
+            GetMonitorInfoW((HMONITOR)1,&absent) || GetLastError()!=ERROR_INVALID_MONITOR_HANDLE ||
+            absent.dwFlags!=0x77665544) ExitProcess(2);
+        ExitProcess(42);
+    }
+    if (!monitor || !at(0,0,MONITOR_DEFAULTTOPRIMARY,monitor) ||
+        !at(639,479,MONITOR_DEFAULTTONULL,monitor) || !at(640,479,MONITOR_DEFAULTTONULL,NULL) ||
+        !at(639,480,MONITOR_DEFAULTTONULL,NULL) || !at(-1,0,MONITOR_DEFAULTTONULL,NULL) ||
+        !at(INT_MAX,INT_MAX,MONITOR_DEFAULTTONULL,NULL) ||
+        !at(INT_MIN,INT_MIN,MONITOR_DEFAULTTONEAREST,monitor)) ExitProcess(3);
+    if (!at(-1,10,MONITOR_DEFAULTTONEAREST,monitor) ||
+        !at(647,480,MONITOR_DEFAULTTOPRIMARY,monitor) ||
+        !at(647,480,0x100,NULL)) ExitProcess(4);
+
+    RECT overlap={-2,90,14,110}, touches={-5,0,0,1};
+    RECT inverted={639,479,30,31}, inverted_offscreen={640,480,0,0};
+    RECT bottom={12,480,32,500};
+    if (MonitorFromRect(&overlap,0)!=monitor || MonitorFromRect(&touches,0) ||
+        MonitorFromRect(&inverted,0)!=monitor || MonitorFromRect(&inverted_offscreen,0) ||
+        MonitorFromRect(&bottom,0) || MonitorFromRect(&bottom,MONITOR_DEFAULTTOPRIMARY)!=monitor ||
+        MonitorFromRect(&bottom,MONITOR_DEFAULTTONEAREST)!=monitor) ExitProcess(5);
+    if (MonitorFromRect(NULL,MONITOR_DEFAULTTOPRIMARY) || GetLastError()!=ERROR_NOACCESS) ExitProcess(6);
+
+    MONITORINFO info={.cbSize=sizeof(info)};
+    if (!GetMonitorInfoW(monitor,&info) || info.cbSize!=sizeof(info) || info.dwFlags!=MONITORINFOF_PRIMARY ||
+        !rect_is(&info.rcMonitor,0,0,640,480) || !rect_is(&info.rcWork,0,0,640,480)) ExitProcess(7);
+    MONITORINFOEXW ex={.cbSize=sizeof(ex)};
+    if (!GetMonitorInfoW(monitor,(MONITORINFO*)&ex) || !ex_device_name(ex.szDevice) ||
+        !rect_is(&ex.rcMonitor,0,0,640,480) || !rect_is(&ex.rcWork,0,0,640,480)) ExitProcess(8);
+
+    info.rcWork.top=171;
+    info.dwFlags=272;
+    SetLastError(372);
+    info.cbSize=sizeof(info)-1;
+    if (GetMonitorInfoW(monitor,&info) || GetLastError()!=372 ||
+        info.dwFlags!=272 || info.rcWork.top!=171) ExitProcess(9);
+    info.cbSize=sizeof(info);
+    if (GetMonitorInfoW((HMONITOR)0x1234,&info) || GetLastError()!=ERROR_INVALID_MONITOR_HANDLE ||
+        info.dwFlags!=272 || info.rcWork.top!=171) ExitProcess(10);
+    if (GetMonitorInfoW(monitor,NULL) || GetLastError()!=ERROR_NOACCESS ||
+        GetSystemMetrics(SM_CXSCREEN)!=640 || GetSystemMetrics(SM_CYSCREEN)!=480) ExitProcess(11);
+
+    if (mode==L'R') {
+        _cputs("guest monitor initial snapshot ready");
+        BOOL resized=FALSE;
+        for (UINT i=0;i<1000000;i++) {
+            if (!GetMonitorInfoW(monitor,&info)) ExitProcess(12);
+            if (info.rcMonitor.right==640 && info.rcMonitor.bottom==480) continue;
+            if (!rect_is(&info.rcMonitor,0,0,320,240) || !rect_is(&info.rcWork,0,0,320,240)) ExitProcess(13);
+            resized=TRUE;
+            break;
+        }
+        if (!resized || !at(0,0,MONITOR_DEFAULTTONULL,monitor) ||
+            !at(319,239,MONITOR_DEFAULTTONULL,monitor) || !at(320,239,MONITOR_DEFAULTTONULL,NULL) ||
+            !at(319,240,MONITOR_DEFAULTTONULL,NULL) || !at(639,479,MONITOR_DEFAULTTONEAREST,monitor) ||
+            GetSystemMetrics(SM_CXSCREEN)!=320 || GetSystemMetrics(SM_CYSCREEN)!=240) ExitProcess(14);
+    }
+    ExitProcess(42);
+}

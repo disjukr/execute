@@ -44,3 +44,4 @@ wine_stub NtUserGetCursorPos, WINE_GET_CURSOR_POS_SERVICE
 wine_stub NtUserGetProp, WINE_GET_PROP_SERVICE
 wine_stub NtUserSetProp, WINE_SET_PROP_SERVICE
 wine_stub NtUserRemoveProp, WINE_REMOVE_PROP_SERVICE
+wine_stub NtUserCallTwoParam, WINE_CALL_TWO_PARAM_SERVICE

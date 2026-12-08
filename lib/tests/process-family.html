@@ -22,6 +22,8 @@ try {
     : location.search === '?dwm' ? 'dwm-browser.exe'
     : location.search === '?dcomp' ? 'dcomp-browser.exe'
     : location.search === '?window-style' ? 'window-style-compact.exe'
+    : location.search === '?window-monitor-compact' ? 'window-monitor-compact.exe'
+    : ['?window-monitor-wine','?window-monitor-pinned'].includes(location.search) ? 'window-monitor-wine.exe'
     : location.search === '?window-properties-compact' ? 'window-properties-compact.exe'
     : ['?window-properties-wine','?window-properties-pinned'].includes(location.search) ? 'window-properties-wine.exe'
     : ['?window-identity','?keyboard-state','?window-enumeration','?dialog-tabs','?window-state'].includes(location.search) ? 'window-identity-compact.exe'
@@ -62,8 +64,9 @@ try {
   const siblingFixture = location.search === '?control-siblings';
   const wineInputFixture = name === 'win32u-input-browser.exe';
   const propertyFixture = name.startsWith('window-properties-');
-  const browserFixture = propertyFixture || wineInputFixture || dragFixture || shellChangeFixture || siblingFixture || ['dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe', 'clipboard-formats-compact.exe'].includes(name);
-  if (location.search === '?window-properties-pinned') {
+  const monitorFixture = name.startsWith('window-monitor-');
+  const browserFixture = monitorFixture || propertyFixture || wineInputFixture || dragFixture || shellChangeFixture || siblingFixture || ['dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe', 'clipboard-formats-compact.exe'].includes(name);
+  if (['?window-properties-pinned','?window-monitor-pinned'].includes(location.search)) {
     const overlay=await Promise.all(['guestrt-ntdll.dll','guestrt-win32u.dll'].map(async name=>{
       const response=await fetch(name);
       if (!response.ok) throw Error('Pinned test image is unavailable: '+name);
@@ -72,7 +75,7 @@ try {
     files['C:\\Windows\\System32\\ntdll.dll']=overlay[0];
     files['win32u.dll']=overlay[1];
   }
-  if (siblingFixture || wineInputFixture || location.search === '?window-properties-wine') {
+  if (siblingFixture || wineInputFixture || ['?window-properties-wine','?window-monitor-wine'].includes(location.search)) {
     const win32u = new Uint8Array(await (await fetch('win32u.dll')).arrayBuffer());
     win32u.set(new TextEncoder().encode('Wine builtin DLL\0'),0x40);
     files['win32u.dll']=win32u;
@@ -125,7 +128,18 @@ try {
       return animate.call(this, keyframes, options);
     };
   }
-  if (browserFixture) document.querySelector('#workarea').style.height = '500px';
+  if (monitorFixture) {
+    const area=document.querySelector('#workarea');
+    const desktop=document.createElement('section');
+    desktop.className='execute-desktop';
+    desktop.id='monitor-fixture';
+    desktop.style.cssText='width:640px;height:528px';
+    area.before(desktop);
+    desktop.append(area);
+    const taskbar=document.createElement('footer');
+    taskbar.className='execute-taskbar';
+    desktop.append(taskbar);
+  } else if (browserFixture) document.querySelector('#workarea').style.height = '500px';
   let watches, watchHost, watchChannel;
   if (location.search === '?shell-watch-notify') {
     const {attachDirectoryWatchHost}=await import(new URL('shell-watch-broker.js',baseURL));
@@ -193,7 +207,7 @@ try {
         }
         if (path === directory + 'broken.exe') return new Uint8Array(64);
       },
-      commandLine:name==='shell-watch-notify.exe' ? (watches ? "1" : "0") : sharedCode ? "&" : name==='clipboard-formats-compact.exe' ? "!" :
+      commandLine:monitorFixture ? "R" : name==='shell-watch-notify.exe' ? (watches ? "1" : "0") : sharedCode ? "&" : name==='clipboard-formats-compact.exe' ? "!" :
         location.search==='?keyboard-state' ? "*" : siblingFixture ? "S" : location.search==='?window-enumeration' ? "E" :
         location.search==='?dialog-tabs' ? "B" :
         location.search==='?window-state' ? "Y" : undefined});

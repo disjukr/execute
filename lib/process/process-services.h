@@ -110,6 +110,15 @@ enum window_service {
     GUI_SHELL_WATCH = 86,
     GUI_WINDOW_PROPERTY = 87
 };
+enum screen_dimension_query {
+    SCREEN_DIMENSION_WIDTH = 0,
+    SCREEN_DIMENSION_HEIGHT = 1,
+    SCREEN_DIMENSION_SNAPSHOT = 2
+};
+enum guest_monitor_query {
+    GUEST_MONITOR_FROM_RECT = 0,
+    GUEST_MONITOR_GET_INFO = 1
+};
 enum window_property_action {
     WINDOW_PROPERTY_GET = 0,
     WINDOW_PROPERTY_SET = 1,

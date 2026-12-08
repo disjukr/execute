@@ -69,7 +69,7 @@ static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
 enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_CREATE_MUTANT, NATIVE_RELEASE_MUTANT, NATIVE_OPEN_SEMAPHORE, NATIVE_CREATE_SEMAPHORE, NATIVE_RELEASE_SEMAPHORE, NATIVE_UPDATE_WNF, NATIVE_QUERY_SYSTEM_EX, NATIVE_SET_VALUE_KEY, NATIVE_QUERY_OBJECT, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
-enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_REGISTER_WINDOW_MESSAGE, WINE_GET_CLIPBOARD_FORMAT_NAME, WINE_GET_PROCESS_DPI_CONTEXT, WINE_GET_CLASS_NAME, WINE_GET_FOREGROUND_WINDOW, WINE_GET_THREAD_STATE, WINE_GET_WINDOW_TEXT, WINE_MESSAGE_CALL, WINE_GET_WINDOW_ANCESTOR, WINE_GET_GUI_THREAD_INFO, WINE_CALL_NO_PARAM, WINE_GET_KEYBOARD_STATE, WINE_GET_KEY_STATE, WINE_SET_FOCUS, WINE_BUILD_HWND_LIST, WINE_QUERY_WINDOW, WINE_GET_ASYNC_KEY_STATE, WINE_GET_CURSOR_POS, WINE_GET_PROP, WINE_SET_PROP, WINE_REMOVE_PROP, WINE_WIN32U_COUNT };
+enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_REGISTER_WINDOW_MESSAGE, WINE_GET_CLIPBOARD_FORMAT_NAME, WINE_GET_PROCESS_DPI_CONTEXT, WINE_GET_CLASS_NAME, WINE_GET_FOREGROUND_WINDOW, WINE_GET_THREAD_STATE, WINE_GET_WINDOW_TEXT, WINE_MESSAGE_CALL, WINE_GET_WINDOW_ANCESTOR, WINE_GET_GUI_THREAD_INFO, WINE_CALL_NO_PARAM, WINE_GET_KEYBOARD_STATE, WINE_GET_KEY_STATE, WINE_SET_FOCUS, WINE_BUILD_HWND_LIST, WINE_QUERY_WINDOW, WINE_GET_ASYNC_KEY_STATE, WINE_GET_CURSOR_POS, WINE_GET_PROP, WINE_SET_PROP, WINE_REMOVE_PROP, WINE_CALL_TWO_PARAM, WINE_WIN32U_COUNT };
 static uint64_t wine_win32u_pc[WINE_WIN32U_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
@@ -1284,6 +1284,74 @@ static uint64_t guest_window_property(uint64_t hwnd,uint64_t key,uint64_t value,
     return value;
 }
 
+static int read_screen_snapshot(int32_t size[2])
+{
+    const uint64_t scratch=(regs.gpr[4]-8)&~UINT64_C(15);
+    if (!guest_can_access(scratch,8,READ|WRITE)) {
+        set_last_error(998);
+        return 0;
+    }
+    if (!gui_request(0,GUI_SCREEN_DIMENSION,SCREEN_DIMENSION_SNAPSHOT,scratch)) return 0;
+    guest_read(size,scratch,8);
+    return size[0]>0 && size[1]>0;
+}
+
+/* Execute models one primary monitor per guest desktop, not a host HWND
+ * or adapter. Wine also starts its separate HMONITOR namespace at 1. */
+static uint64_t guest_monitor(uint64_t arg1,uint64_t arg2,unsigned op)
+{
+    const uint64_t primary=1;
+    if (op==GUEST_MONITOR_FROM_RECT) {
+        int32_t rect[4], size[2];
+        if (!guest_can_access(arg1,sizeof(rect),READ)) {
+            set_last_error(998);
+            return 0;
+        }
+        guest_read(rect,arg1,sizeof(rect));
+        if (!read_screen_snapshot(size)) return 0;
+        /* Wine treats inverted/empty rectangles as a single pixel at the
+         * left/top origin; compare directly to avoid overflowing LONG. */
+        const int empty=rect[2]<=rect[0] || rect[3]<=rect[1];
+        const int origin_before_end=rect[0]<size[0] && rect[1]<size[1];
+        const int overlaps=origin_before_end && (empty ?
+            rect[0]>=0 && rect[1]>=0 : rect[2]>0 && rect[3]>0);
+        return overlaps || ((uint32_t)arg2&3) ? primary : 0;
+    }
+    if (op==GUEST_MONITOR_GET_INFO) {
+        struct monitor_info {
+            uint32_t cb_size;
+            int32_t monitor[4],work[4];
+            uint32_t flags;
+            uint16_t device[32];
+        } info={.flags=1};
+        _Static_assert(offsetof(struct monitor_info,device)==40 && sizeof(info)==104,
+                       "Win32 MONITORINFO/MONITORINFOEXW layout");
+        if (!guest_can_access(arg2,4,READ)) {
+            set_last_error(998);
+            return 0;
+        }
+        guest_read(&info.cb_size,arg2,4);
+        if (info.cb_size!=offsetof(struct monitor_info,device) && info.cb_size!=sizeof(info)) return 0;
+        int32_t size[2];
+        if (arg1!=primary || !read_screen_snapshot(size)) {
+            set_last_error(1461); /* ERROR_INVALID_MONITOR_HANDLE */
+            return 0;
+        }
+        if (!guest_can_access(arg2,info.cb_size,WRITE)) {
+            set_last_error(998);
+            return 0;
+        }
+        info.monitor[2]=info.work[2]=size[0];
+        info.monitor[3]=info.work[3]=size[1];
+        const uint16_t device[]={'\\','\\','.','\\','D','I','S','P','L','A','Y','1',0};
+        if (info.cb_size==sizeof(info))
+            for (unsigned i=0;i<sizeof(device)/sizeof(*device);i++) info.device[i]=device[i];
+        guest_write(arg2,&info,info.cb_size);
+        return 1;
+    }
+    return 0;
+}
+
 static unsigned read_window_caption(uint32_t hwnd,uint64_t output,int32_t capacity)
 {
     if (capacity<0) return 0;
@@ -1680,6 +1748,15 @@ static int step(int single_slice) {
                 regs.gpr[0]=guest_window_property(regs.gpr[10],regs.gpr[2],regs.gpr[8],op);
                 return 0;
             }
+            if (regs.rip == wine_win32u_pc[WINE_CALL_TWO_PARAM] &&
+                (uint32_t)regs.gpr[0]==WINE_CALL_TWO_PARAM_SERVICE) {
+                const unsigned selector=regs.gpr[8];
+                if (selector==WINE_MONITOR_FROM_RECT_SELECTOR || selector==WINE_GET_MONITOR_INFO_SELECTOR) {
+                    regs.gpr[0]=guest_monitor(regs.gpr[10],regs.gpr[2],
+                        selector==WINE_MONITOR_FROM_RECT_SELECTOR ? GUEST_MONITOR_FROM_RECT : GUEST_MONITOR_GET_INFO);
+                    return 0;
+                }
+            }
             if (regs.rip == wine_win32u_pc[WINE_GET_GUI_THREAD_INFO] &&
                 (uint32_t)regs.gpr[0]==WINE_GET_GUI_THREAD_INFO_SERVICE) {
                 regs.gpr[0]=query_gui_thread_info(regs.gpr[10],regs.gpr[2]);
@@ -1926,6 +2003,7 @@ static int step(int single_slice) {
     case GET_USER_FORMAT_NAME: regs.gpr[0]=get_clipboard_format_name(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case READ_DPI: regs.gpr[0]=read_dpi(regs.gpr[1],regs.gpr[2]); break;
     case GUEST_WINDOW_PROPERTY: regs.gpr[0]=guest_window_property(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]); break;
+    case GUEST_MONITOR: regs.gpr[0]=guest_monitor(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case READ_WINDOW_CAPTION: regs.gpr[0]=read_window_caption(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case WRITE_WINDOW_CAPTION: regs.gpr[0]=write_window_caption(regs.gpr[1],regs.gpr[2]); break;
     case GET_USER_CLASS_NAME: regs.gpr[0]=get_class_name(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
