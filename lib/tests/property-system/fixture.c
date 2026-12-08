@@ -34,6 +34,7 @@ void start(void)
     const WCHAR *cmd=GetCommandLineW(),*end=cmd;
     while (*end) ++end;
     BOOL allocator=end>cmd && end[-1]==L'1';
+    BOOL alloc_failure=end>cmd && end[-1]==L'2';
     IPropertyDescriptionList *list=NULL;
     IPropertyDescription *desc=NULL;
     void *other=NULL;
@@ -190,12 +191,59 @@ void start(void)
     other=(void *)1;
     if (empty->lpVtbl->QueryInterface(empty,&IID_IPropertyDescriptionList,&other)!=E_NOINTERFACE ||
         other || empty->lpVtbl->QueryInterface(empty,&unknown_id,NULL)!=E_POINTER) ExitProcess(62);
-    if (empty->lpVtbl->AppendKey(empty,&PKEY_Size)!=E_NOTIMPL ||
+    if (empty->lpVtbl->AppendKey(empty,NULL)!=E_POINTER ||
         empty->lpVtbl->DeleteKey(empty,0)!=E_NOTIMPL ||
-        empty->lpVtbl->IsKeyInStore(empty,&PKEY_Size)!=E_NOTIMPL ||
+        empty->lpVtbl->IsKeyInStore(empty,&PKEY_Size)!=S_FALSE ||
+        empty->lpVtbl->IsKeyInStore(empty,NULL)!=E_POINTER ||
         empty->lpVtbl->RemoveKey(empty,&PKEY_Size)!=E_NOTIMPL ||
-        empty->lpVtbl->GetKeyCount(empty,&key_count)!=S_OK || key_count ||
-        empty->lpVtbl->Release(empty)!=0 || second->lpVtbl->Release(second)!=0) ExitProcess(63);
+        empty->lpVtbl->GetKeyCount(empty,&key_count)!=S_OK || key_count) ExitProcess(63);
+
+    /* COMDLG32 owns a mutable sink and reads separate immutable sources
+     * through their key-store QIs. Both loops check membership before
+     * appending the same caller-owned PROPERTYKEY value. */
+    static const WCHAR *const input[]={
+        L"prop:System.Title;System.Size;System.Title",
+        L"prop:System.Author;System.Size;System.DateModified;System.ItemNameDisplay;System.ItemTypeText"};
+    static const PROPERTYKEY *const aggregate[]={
+        &PKEY_Title,&PKEY_Size,&PKEY_Author,&PKEY_DateModified,&PKEY_ItemNameDisplay,&PKEY_ItemTypeText};
+    for (UINT source=0;source<ARRAYSIZE(input);++source) {
+        if (PSGetPropertyDescriptionListFromString(input[source],&IID_IPropertyDescriptionList,
+              (void **)&list)!=S_OK ||
+            IPropertyDescriptionList_QueryInterface(list,&execute_key_store_iid,(void **)&store)!=S_OK ||
+            store==empty || store->lpVtbl->GetKeyCount(store,&key_count)!=S_OK ||
+            key_count!=(source ? 5 : 3)) ExitProcess(67);
+        for (INT i=0;i<key_count;++i) {
+            if (store->lpVtbl->GetKeyAt(store,i,&unused_key)!=S_OK) ExitProcess(68);
+            const PROPERTYKEY key=unused_key;
+            if (empty->lpVtbl->IsKeyInStore(empty,&unused_key)==S_OK) continue;
+            HRESULT actual=empty->lpVtbl->AppendKey(empty,&unused_key);
+            BOOL expect_failure=alloc_failure && source==1 && i>=3;
+            if (actual!=(expect_failure ? E_OUTOFMEMORY : S_OK)) ExitProcess(69);
+            unused_key.pid^=0xffffffff;
+            if (empty->lpVtbl->IsKeyInStore(empty,&key)!=(expect_failure ? S_FALSE : S_OK) ||
+                empty->lpVtbl->IsKeyInStore(empty,&unused_key)!=S_FALSE) ExitProcess(70);
+        }
+        if (store->lpVtbl->AppendKey(store,&PKEY_ItemNameDisplay)!=E_NOTIMPL ||
+            store->lpVtbl->GetKeyCount(store,&key_count)!=S_OK || key_count!=(source ? 5 : 3) ||
+            store->lpVtbl->Release(store)!=1 || IPropertyDescriptionList_Release(list)!=0)
+            ExitProcess(71);
+    }
+    if (empty->lpVtbl->GetKeyCount(empty,&key_count)!=S_OK ||
+        key_count!=(alloc_failure ? 4 : ARRAYSIZE(aggregate))) ExitProcess(72);
+    for (INT i=0;i<key_count;++i)
+        if (empty->lpVtbl->GetKeyAt(empty,i,&unused_key)!=S_OK ||
+            !equal(&unused_key,aggregate[i],sizeof(unused_key))) ExitProcess(73);
+    PROPERTYKEY same_pid=PKEY_Title;
+    same_pid.fmtid.Data4[7]^=0x1;
+    if (empty->lpVtbl->IsKeyInStore(empty,&same_pid)!=S_FALSE ||
+        empty->lpVtbl->AppendKey(empty,&PKEY_Title)!=E_NOTIMPL ||
+        empty->lpVtbl->GetKeyCount(empty,&key_count)!=S_OK ||
+        key_count!=(alloc_failure ? 4 : ARRAYSIZE(aggregate))) ExitProcess(74);
+    if (second->lpVtbl->IsKeyInStore(second,&PKEY_Title)!=S_FALSE ||
+        second->lpVtbl->AppendKey(second,&same_pid)!=S_OK ||
+        second->lpVtbl->IsKeyInStore(second,&same_pid)!=S_OK ||
+        second->lpVtbl->IsKeyInStore(second,&PKEY_Title)!=S_FALSE ||
+        second->lpVtbl->Release(second)!=0 || empty->lpVtbl->Release(empty)!=0) ExitProcess(75);
 
     other=(void *)1;
     if (create_empty_property_key_store(NULL,1,&execute_key_store_iid,&other)!=E_NOTIMPL ||

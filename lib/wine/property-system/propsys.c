@@ -5,6 +5,7 @@
 #define _PROPSYS_
 #include <windows.h>
 #include <stddef.h>
+#include <limits.h>
 #include <initguid.h>
 #include <propsys.h>
 #include <propkey.h>
@@ -132,49 +133,125 @@ static const ExecutePropertyKeyStoreVtbl key_store_vtbl={
 /* The independent aggregator used by the native COMDLG32 caller starts
  * with no keys. Do not alias its controlling unknown to a parsed list: the
  * source list is a different object and its keys remain immutable. */
-struct empty_key_store {
+struct mutable_key_store {
     ExecutePropertyKeyStore iface;
     LONG refs;
+    INT count,capacity;
+    PROPERTYKEY *keys;
 };
 
-static ULONG WINAPI empty_store_add(ExecutePropertyKeyStore *iface)
-{ return InterlockedIncrement(&((struct empty_key_store *)iface)->refs); }
+/* Mutations and indexed/membership reads share one short guest critical
+ * section. As for other COM objects, held interface references protect
+ * object lifetime independently of the data lock. */
+static CRITICAL_SECTION mutable_store_lock={.LockCount=-1};
 
-static ULONG WINAPI empty_store_drop(ExecutePropertyKeyStore *iface)
+static BOOL mutable_store_has_key(const struct mutable_key_store *store,const PROPERTYKEY *key)
 {
-    ULONG refs=InterlockedDecrement(&((struct empty_key_store *)iface)->refs);
-    if (!refs) HeapFree(GetProcessHeap(),0,iface);
+    for (INT i=0;i<store->count;++i)
+        if (store->keys[i].pid==key->pid && equal_iid(&store->keys[i].fmtid,&key->fmtid))
+            return TRUE;
+    return FALSE;
+}
+
+static ULONG WINAPI mutable_store_add(ExecutePropertyKeyStore *iface)
+{ return InterlockedIncrement(&((struct mutable_key_store *)iface)->refs); }
+
+static ULONG WINAPI mutable_store_drop(ExecutePropertyKeyStore *iface)
+{
+    struct mutable_key_store *store=(struct mutable_key_store *)iface;
+    ULONG refs=InterlockedDecrement(&store->refs);
+    if (!refs) {
+        if (store->keys) HeapFree(GetProcessHeap(),0,store->keys);
+        HeapFree(GetProcessHeap(),0,store);
+    }
     return refs;
 }
 
-static HRESULT WINAPI empty_store_query(ExecutePropertyKeyStore *iface,REFIID iid,void **out)
+static HRESULT WINAPI mutable_store_query(ExecutePropertyKeyStore *iface,REFIID iid,void **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
     if (!equal_iid(iid,&execute_key_store_iid) && !equal_iid(iid,&unknown_id))
         return E_NOINTERFACE;
-    empty_store_add(iface);
+    mutable_store_add(iface);
     *out=iface;
     return S_OK;
 }
 
-static HRESULT WINAPI empty_store_count(ExecutePropertyKeyStore *iface,INT *out)
+static HRESULT WINAPI mutable_store_count(ExecutePropertyKeyStore *iface,INT *out)
 {
     if (!out) return E_POINTER;
-    *out=0;
+    struct mutable_key_store *store=(struct mutable_key_store *)iface;
+    EnterCriticalSection(&mutable_store_lock);
+    *out=store->count;
+    LeaveCriticalSection(&mutable_store_lock);
     return S_OK;
 }
 
-static HRESULT WINAPI empty_store_at(ExecutePropertyKeyStore *iface,INT index,PROPERTYKEY *out)
-{ return out ? E_INVALIDARG : E_POINTER; }
+static HRESULT WINAPI mutable_store_at(ExecutePropertyKeyStore *iface,INT index,PROPERTYKEY *out)
+{
+    if (!out) return E_POINTER;
+    struct mutable_key_store *store=(struct mutable_key_store *)iface;
+    HRESULT hr=E_INVALIDARG;
+    EnterCriticalSection(&mutable_store_lock);
+    if (index>=0 && index<store->count) {
+        *out=store->keys[index];
+        hr=S_OK;
+    }
+    LeaveCriticalSection(&mutable_store_lock);
+    return hr;
+}
 
-static const ExecutePropertyKeyStoreVtbl empty_store_vtbl={
-    empty_store_query,empty_store_add,empty_store_drop,empty_store_count,empty_store_at,
-    key_store_append,key_store_delete,key_store_contains,key_store_remove
+static HRESULT WINAPI mutable_store_contains(ExecutePropertyKeyStore *iface,const PROPERTYKEY *key)
+{
+    if (!key) return E_POINTER;
+    EnterCriticalSection(&mutable_store_lock);
+    BOOL contained=mutable_store_has_key((struct mutable_key_store *)iface,key);
+    LeaveCriticalSection(&mutable_store_lock);
+    return contained ? S_OK : S_FALSE;
+}
+
+static HRESULT mutable_store_reserve(struct mutable_key_store *store)
+{
+    if (store->count<store->capacity) return S_OK;
+    if (store->count==INT_MAX) return E_OUTOFMEMORY;
+    INT capacity=store->capacity ? (store->capacity>INT_MAX/2 ? INT_MAX : 2*store->capacity) : 4;
+    if ((SIZE_T)capacity>((SIZE_T)-1)/sizeof(PROPERTYKEY)) return E_OUTOFMEMORY;
+#ifdef EXECUTE_PROPSYS_FIXTURE_REJECT_REALLOC
+    /* A separate synthetic DLL proves reserve failure leaves owned keys
+     * untouched. This path is not compiled into the normal capsule. */
+    if (store->keys) return E_OUTOFMEMORY;
+#endif
+    SIZE_T bytes=(SIZE_T)capacity*sizeof(PROPERTYKEY);
+    PROPERTYKEY *keys=store->keys ? HeapReAlloc(GetProcessHeap(),0,store->keys,bytes)
+                                  : HeapAlloc(GetProcessHeap(),0,bytes);
+    if (!keys) return E_OUTOFMEMORY;
+    store->keys=keys;
+    store->capacity=capacity;
+    return S_OK;
+}
+
+static HRESULT WINAPI mutable_store_append(ExecutePropertyKeyStore *iface,const PROPERTYKEY *key)
+{
+    if (!key) return E_POINTER;
+    struct mutable_key_store *store=(struct mutable_key_store *)iface;
+    const PROPERTYKEY copy=*key;
+    EnterCriticalSection(&mutable_store_lock);
+    /* The observed caller queries membership first and never directly
+     * appends a duplicate. Do not invent a native duplicate return code. */
+    HRESULT hr=mutable_store_has_key(store,&copy) ? E_NOTIMPL : mutable_store_reserve(store);
+    if (SUCCEEDED(hr)) store->keys[store->count++]=copy;
+    LeaveCriticalSection(&mutable_store_lock);
+    return hr;
+}
+
+static const ExecutePropertyKeyStoreVtbl mutable_store_vtbl={
+    mutable_store_query,mutable_store_add,mutable_store_drop,mutable_store_count,mutable_store_at,
+    mutable_store_append,key_store_delete,mutable_store_contains,key_store_remove
 };
 
 /* PROPSYS #408: the verified native caller passes (NULL,0,riid,out).
- * No initial-data ABI or mutation policy is assumed for other calls. */
+ * No initial-data ABI is assumed for other calls. */
 HRESULT WINAPI create_empty_property_key_store(const void *initial,INT count,REFIID iid,void **out)
 {
     if (!out) return E_POINTER;
@@ -182,9 +259,9 @@ HRESULT WINAPI create_empty_property_key_store(const void *initial,INT count,REF
     if (!iid) return E_INVALIDARG;
     if (initial || count) return E_NOTIMPL;
     if (!equal_iid(iid,&execute_key_store_iid) && !equal_iid(iid,&unknown_id)) return E_NOINTERFACE;
-    struct empty_key_store *store=HeapAlloc(GetProcessHeap(),0,sizeof(*store));
+    struct mutable_key_store *store=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*store));
     if (!store) return E_OUTOFMEMORY;
-    store->iface.lpVtbl=&empty_store_vtbl;
+    store->iface.lpVtbl=&mutable_store_vtbl;
     store->refs=1;
     *out=&store->iface;
     return S_OK;

@@ -7,8 +7,10 @@ Execute library or probing a host provider:
     node lib/tests/property-system/check.mjs BUILD /tmp/propsys-capsule
     CHROME=chromium node lib/tests/property-system/check-browser.mjs BUILD /tmp/propsys-capsule
 
-The standalone build places a test executable and a **fixture-only**
-COM allocator named combase.dll in the separate tests subdirectory. Never put that fixture DLL in a real launch.
+The standalone build places a test executable, a **fixture-only** COM
+allocator named combase.dll, and a Propsys DLL with intentionally failing
+growth in the separate tests subdirectory. Never put either fixture DLL in a
+real launch.
 The capsule uses an already-loaded guest CoTaskMemAlloc implementation for
 canonical-name results and reports unsupported when no allocator is available.
 
@@ -47,10 +49,15 @@ ordinal, resolve file associations, or prove the full dialog route.
 The separate Propsys ordinal 408 export accepts the argument pattern
 `(NULL, 0, IID_IPropertyKeyStore, out)` observed in the native dialog helper.
 It creates a new empty store with its own controlling IUnknown; it does not
-modify or masquerade as the source property-description list. Nonempty input
-and mutation/membership are not yet supported. The guest fixture binds the
-real ordinal (not a replacement name) and verifies lifetime, zero count, and
-strict index failures.
+modify or masquerade as the source property-description list. The sink
+reports membership by the full GUID/PID pair and appends a copied key in
+insertion order. The verified native consumer checks membership first and
+only appends absent keys. Direct duplicate append, deletion, removal and
+initial keys are not supported. The guest fixture binds the real ordinal
+(not a replacement name), merges two overlapping read-only sources, and
+checks canonical identity, strict index failures and failed-growth atomicity.
+The independent property-schema lookup and final description-list conversion
+are still outside this capsule's verified dialog path.
 
 References: [property-list grammar](https://learn.microsoft.com/en-us/windows/win32/api/propsys/nf-propsys-ipropertysystem-getpropertydescriptionlistfromstring),
 [public collection contract](https://learn.microsoft.com/en-us/windows/win32/api/propsys/nf-propsys-ipropertydescriptionlist-getat),

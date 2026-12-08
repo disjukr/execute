@@ -7,17 +7,21 @@ const status=document.querySelector("#status");
 const bytes=async path=>new Uint8Array(await (await fetch(path)).arrayBuffer());
 try {
   const baseURL=new URL("/assets/",location.href), exe="C:\\Fixtures\\property-list.exe";
-  const [module,file,propsys,combase]=await Promise.all([
+  const [module,file,propsys,combase,rejectGrowth]=await Promise.all([
     WebAssembly.compileStreaming(fetch(new URL("process.wasm",baseURL))),
     bytes("/fixture/property-list.exe"),bytes("/fixture/propsys.dll"),bytes("/fixture/combase.dll"),
+    bytes("/fixture/propsys-oom.dll"),
   ]);
-  const files={[exe]:file,"propsys.dll":propsys,"combase.dll":combase};
-  const touched=[];
-  const exit=await runProcessGroup(module,files,exe,()=>{},{
-    baseURL,commandLine:"property-list.exe 1",
-    statFile(path) { touched.push(["stat",path]); },
-    readFile(path) { touched.push(["read",path]); },
-  });
-  status.textContent=JSON.stringify({exit,touched});
+  const touched=[], exits=[];
+  for (const mode of [1,2]) {
+    const files={[exe]:file,"propsys.dll":mode===2 ? rejectGrowth : propsys};
+    if (mode===1) files["combase.dll"]=combase;
+    exits.push(await runProcessGroup(module,files,exe,()=>{},{
+      baseURL,commandLine:"property-list.exe "+mode,
+      statFile(path) { touched.push(["stat",path]); },
+      readFile(path) { touched.push(["read",path]); },
+    }));
+  }
+  status.textContent=JSON.stringify({exits,touched});
 } catch (ex) { status.textContent=String(ex); }
 </script>
