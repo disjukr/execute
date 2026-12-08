@@ -1,6 +1,12 @@
 # AMD64 critical section initialization and release
 
-This is an acceptance checkpoint, not yet a public implementation. The
+This verifies the scoped ordinary Win32PE exports InitializeCriticalSectionEx
+(#76) and LeaveCriticalSection (#77). Initialization passes only writable,
+aligned AMD64 guest lock spans and supports flags 0 or NO_DEBUG_INFO, using
+the actual pinned Wine initializer. Leave uses Wine's real PE forwarder to
+the runtime's existing NTDLL release path. Outside the admitted profile,
+unsupported flags report ERROR_NOT_SUPPORTED without modifying the caller's
+storage, not pretending to initialize other lock modes. The
 real authored PEs import InitializeCriticalSectionEx and LeaveCriticalSection
 from either KernelBase or the exact UCRT synchronization API-set. They use
 the existing actual Kernel32 EnterCriticalSection and verify returned guest
@@ -15,7 +21,8 @@ lock count and block. The first Leave retains ownership. Only the last
 Leave allows the waiting thread to acquire, release and return its actual
 exit status. The lock ends idle with no external resource to tear down for
 this admitted scope. This fixture does not implement or assert general
-DeleteCriticalSection, full flag support or other UCRT missing exports.
+DeleteCriticalSection, full flag support or other UCRT missing exports. The earlier UCRT InitializeCriticalSectionAndSpinCount
+entry remains a separate missing request, not affected by this work.
 
     ZIG=/path/to/zig node lib/tests/guest-critical-section/build.mjs /tmp/cs-pe
     CHROME=/path/to/chromium node lib/tests/guest-critical-section/check.mjs RUNTIME /tmp/cs-pe

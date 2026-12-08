@@ -77,3 +77,5 @@ HeapCompact @72
 VerSetConditionMask @73
 LoadLibraryExW @74
 MulDiv @75
+InitializeCriticalSectionEx @76
+LeaveCriticalSection=ntdll.RtlLeaveCriticalSection @77

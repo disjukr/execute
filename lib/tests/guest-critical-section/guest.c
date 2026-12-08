@@ -30,7 +30,9 @@ unsigned start(void)
     HMODULE module=GetModuleHandleW(L"kernelbase.dll");
     const HANDLE tid=(HANDLE)(ULONG_PTR)GetCurrentThreadId();
     if (!module || GetProcAddress(module,"InitializeCriticalSectionEx")!=(FARPROC)InitializeCriticalSectionEx ||
-        GetProcAddress(module,"LeaveCriticalSection")!=(FARPROC)LeaveCriticalSection) return 170;
+        GetProcAddress(module,"LeaveCriticalSection")!=(FARPROC)LeaveCriticalSection ||
+        GetProcAddress(module,(const char *)76)!=(FARPROC)InitializeCriticalSectionEx ||
+        GetProcAddress(module,(const char *)77)!=(FARPROC)LeaveCriticalSection) return 170;
     const DWORD expected_spin=RtlGetCurrentPeb()->NumberOfProcessors>1 ? 0x20 : 0;
     const DWORD flags[]={0,CRITICAL_SECTION_NO_DEBUG_INFO};
     for (unsigned i=0;i<2;++i) {

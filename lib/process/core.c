@@ -586,6 +586,17 @@ static uint32_t native_wait_single(uint64_t handle, uint8_t alertable, uintptr_t
 }
 WINE_IMPORT("RtlEnterCriticalSection") unsigned enter_cs(uintptr_t);
 WINE_IMPORT("RtlLeaveCriticalSection") unsigned leave_cs(uintptr_t);
+WINE_IMPORT("RtlInitializeCriticalSectionEx") unsigned rtl_initialize_critical_section_ex(uintptr_t,unsigned,unsigned);
+static unsigned initialize_guest_critical_section_ex(uint64_t target,unsigned spin,unsigned flags)
+{
+    enum { amd64_cs_size = 40, no_debug_info = 0x01000000 };
+    /* This profile supports the actual no-debug Wine lock state only.
+     * Never synthesize legacy debug allocations or static/dynamic behavior. */
+    if (flags & ~no_debug_info) return 0xc00000bb; /* STATUS_NOT_SUPPORTED */
+    if ((target & 7) || !guest_can_access(target,amd64_cs_size,READ|WRITE))
+        return 0xc0000005; /* STATUS_ACCESS_VIOLATION */
+    return rtl_initialize_critical_section_ex(target,spin,flags);
+}
 /* Called only after the guest process parameters exist. Snapshot them under
  * the same PEB lock used by the guest setter; this buffer belongs to the
  * active worker thread and is not persistent directory state. */
@@ -2350,6 +2361,9 @@ static int step(int single_slice) {
     case COMPOSITION_COMMIT: regs.gpr[0]=composition_commit(regs.gpr[1],regs.gpr[2]); break;
     case SURFACE_PRESENT: surface_present(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case ENTER_CS: regs.gpr[0] = enter_cs(regs.gpr[1]); break;
+    case GUEST_INITIALIZE_CS_EX:
+        regs.gpr[0]=initialize_guest_critical_section_ex(regs.gpr[1],(unsigned)regs.gpr[2],(unsigned)regs.gpr[8]);
+        break;
     case LEAVE_CS: regs.gpr[0] = leave_cs(regs.gpr[1]); break;
     case CREATE_THREAD:
         regs.gpr[0] = create_thread(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40),stack_argument(48));
