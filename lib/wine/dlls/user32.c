@@ -240,10 +240,31 @@ static void set_resize_state(const MSG *msg)
     if (msg->wParam==SIZE_MAXIMIZED) style|=WS_MAXIMIZE;
     if (style!=reply[0]) GuiRequest(msg->hwnd,GUI_WINDOW_STYLE,style,NULL);
 }
-LRESULT WINAPI DispatchMessageW(const MSG *msg)
+/* Wine's CallWindowProc resolves both raw procedures and NTUSER thunk
+ * handles. Execute currently registers raw guest procedures only. */
+LRESULT WINAPI CallWindowProcW(WNDPROC proc,HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam)
 {
+    return proc ? proc(hwnd,msg,wparam,lparam) : 0;
+}
+LRESULT WINAPI CallWindowProcA(WNDPROC proc,HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam)
+{
+    return CallWindowProcW(proc,hwnd,msg,wparam,lparam);
+}
+
 #ifdef _WIN64
-    if (msg && msg->message==0x80000001) {
+#define WM_SYSTIMER 0x0118
+__declspec(dllimport) DWORD DisplayTicks(void);
+static LRESULT dispatch_message(const MSG *msg,BOOL ansi)
+{
+    if (!msg) return 0;
+    /* A timer callback takes precedence over a window procedure, even for
+     * thread timers (no HWND). Like Wine, pass the current tick, not MSG.time. */
+    if (msg->lParam && (msg->message==WM_TIMER || (!ansi && msg->message==WM_SYSTIMER))) {
+        TIMERPROC proc=(TIMERPROC)msg->lParam;
+        proc(msg->hwnd,msg->message,msg->wParam,DisplayTicks());
+        return 0;
+    }
+    if (msg->message==0x80000001) {
         __declspec(dllimport) BOOL DisplayResizeDC(HDC,int,int);
         unsigned size=(unsigned)msg->lParam;
         if (!DisplayResizeDC(DisplayWindowDC(msg->hwnd),LOWORD(size),HIWORD(size)) ||
@@ -253,11 +274,17 @@ LRESULT WINAPI DispatchMessageW(const MSG *msg)
         if (target) target(msg->hwnd,WM_SIZE,msg->wParam,size);
         return InvalidateRect(msg->hwnd,NULL,FALSE);
     }
-#endif
+    WNDPROC proc=msg->hwnd ? window_procedure(msg->hwnd) : NULL;
+    return CallWindowProcW(proc,msg->hwnd,msg->message,msg->wParam,msg->lParam);
+}
+LRESULT WINAPI DispatchMessageA(const MSG *msg) { return dispatch_message(msg,TRUE); }
+LRESULT WINAPI DispatchMessageW(const MSG *msg) { return dispatch_message(msg,FALSE); }
+#else
+LRESULT WINAPI DispatchMessageW(const MSG *msg)
+{
     WNDPROC proc=msg && msg->hwnd ? window_procedure(msg->hwnd) : NULL;
     return proc ? proc(msg->hwnd,msg->message,msg->wParam,msg->lParam) : 0;
 }
-#ifndef _WIN64
 static void handle_window_pos_changed(HWND,const WINDOWPOS *);
 #endif
 LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)

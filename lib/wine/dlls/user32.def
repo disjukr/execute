@@ -6,6 +6,9 @@ GetFocus
 GetSystemMetrics
 GetMessageW
 DispatchMessageW
+DispatchMessageA
+CallWindowProcW
+CallWindowProcA
 DefWindowProcW
 InvalidateRect
 BeginPaint
@@ -29,6 +32,15 @@ GetCursorPos
 AppendMenuA
 CheckMenuItem
 GetMenuItemID
+SetRect
+SetRectEmpty
+CopyRect
+IsRectEmpty
+EqualRect
+PtInRect
+InflateRect
+IntersectRect
+SubtractRect
 UnionRect
 OffsetRect
 EnableMenuItem
