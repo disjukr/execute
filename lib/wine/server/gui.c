@@ -444,7 +444,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
      * process. The compositor applies them to the existing window element. */
     if ((op>=GUI_DWM_CAPTION_COLOR && op<=GUI_DWM_CORNER_PREFERENCE) ||
         op==GUI_DWM_EXTEND_FRAME || op==GUI_DWM_DARK_MODE || op==GUI_DWM_DISABLE_TRANSITIONS ||
-        op==GUI_DWM_NONCLIENT_RTL) {
+        op==GUI_DWM_NONCLIENT_RTL || op==GUI_DWM_DISALLOW_PEEK) {
         if (!current || !w || !w->thread || w->thread->process!=current->process ||
             w->desktop!=display_desktop || (w->shared->info.style.ws & WS_CHILD)) return 0;
         if (op==GUI_DWM_DARK_MODE) w->dwm_dark=arg!=0;

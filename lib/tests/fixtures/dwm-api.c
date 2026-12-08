@@ -53,6 +53,12 @@ static LRESULT CALLBACK frame_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp
     }
     if (message == WM_KEYDOWN) {
         switch (wp) {
+        case 'N':
+            if (set(hwnd, DWMWA_DISALLOW_PEEK, 2) != S_OK) ExitProcess(26);
+            return 0;
+        case 'P':
+            if (set(hwnd, DWMWA_DISALLOW_PEEK, FALSE) != S_OK) ExitProcess(27);
+            return 0;
         case 'R':
             if (set(hwnd, DWMWA_NONCLIENT_RTL_LAYOUT, 2) != S_OK) ExitProcess(24);
             return 0;
@@ -207,6 +213,15 @@ void start(void)
         DwmGetWindowAttribute(live, DWMWA_NONCLIENT_RTL_LAYOUT, &setting, sizeof(setting)) != E_INVALIDARG ||
         setting != 0x12345678 ||
         set(live, DWMWA_NONCLIENT_RTL_LAYOUT, FALSE) != S_OK) ExitProcess(17);
+    if (DwmGetWindowAttribute(live, DWMWA_DISALLOW_PEEK, &setting, sizeof(setting)) != E_INVALIDARG ||
+        DwmGetWindowAttribute(invalid, DWMWA_DISALLOW_PEEK, &setting, 2) != E_INVALIDARG ||
+        DwmGetWindowAttribute(invalid, DWMWA_DISALLOW_PEEK, &setting, sizeof(setting)) != E_HANDLE ||
+        DwmSetWindowAttribute(live, DWMWA_DISALLOW_PEEK, &arg, 2) != E_INVALIDARG ||
+        set(invalid, DWMWA_DISALLOW_PEEK, TRUE) != E_HANDLE ||
+        set(live, DWMWA_DISALLOW_PEEK, 2) != S_OK ||
+        DwmGetWindowAttribute(live, DWMWA_DISALLOW_PEEK, &setting, sizeof(setting)) != E_INVALIDARG ||
+        setting != 0x12345678 ||
+        set(live, DWMWA_DISALLOW_PEEK, FALSE) != S_OK) ExitProcess(18);
     ExitProcess(42);
 }
 #endif

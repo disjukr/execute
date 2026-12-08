@@ -269,6 +269,9 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
   );
   let previewTimer: number | undefined, peeked: DesktopWindow | undefined;
   function peek(w?: DesktopWindow) {
+    // A thumbnail remains selectable even when its window disallows the
+    // separate full-size taskbar peek. Moving to it dismisses previous peek.
+    if (w?.element.hasAttribute("data-dwm-no-peek")) w = undefined;
     peeked?.element.removeAttribute("data-peek");
     peeked = w;
     area.toggleAttribute("data-peeking", !!w);
@@ -794,6 +797,9 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
           );
         };
         activate(w);
+      }
+      if (e.kind === "dwmPeekPolicy" && e.disabled && win && peeked === win) {
+        peek();
       }
       if (e.kind === "surfaceShown" && win) {
         win.setGuestHidden(false);

@@ -36,6 +36,7 @@ export type ShellEvent =
   | { kind: "processStarted"; pid: number; path: string }
   | { kind: "processClosed"; pid: number }
   | { kind: "surfaceClosed" | "surfaceHidden" | "surfaceShown"; hwnd: number }
+  | { kind: "dwmPeekPolicy"; hwnd: number; disabled: boolean }
   | { kind: "trayRemove"; key: string }
   | {
       kind: "trayIcon";
