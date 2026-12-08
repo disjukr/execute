@@ -477,3 +477,5 @@ done:
     end_mapping();
     return result;
 }
+
+#include "wine-gdi-raster.h"

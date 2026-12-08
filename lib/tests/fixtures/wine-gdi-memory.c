@@ -15,6 +15,7 @@ __declspec(dllimport) LONG WINAPI NtUnmapViewOfSection(HANDLE,void *);
 __declspec(dllimport) LONG WINAPI NtProtectVirtualMemory(HANDLE,void **,SIZE_T *,ULONG,ULONG *);
 __declspec(dllimport) INT WINAPI NtGdiExtGetObjectW(HGDIOBJ,INT,void *);
 __declspec(dllimport) BOOL WINAPI NtGdiGetTextExtentExW(HDC,const void *,INT,INT,INT *,INT *,SIZE *,UINT);
+__declspec(dllimport) BOOL WINAPI NtGdiExtTextOutW(HDC,INT,INT,UINT,const RECT *,const WCHAR *,UINT,const INT *,DWORD);
 __declspec(dllimport) HGDIOBJ WINAPI NtGdiGetDCObject(HDC,UINT);
 __declspec(dllimport) HGDIOBJ WINAPI NtGdiSelectFont(HDC,HGDIOBJ);
 __declspec(dllimport) BOOL WINAPI NtGdiDeleteObjectApp(HGDIOBJ);
@@ -564,6 +565,69 @@ teardown:
     return 42;
 }
 
+static int test_native_raster(HDC dc,const WCHAR *command)
+{
+    ULONG_PTR foreign=0;
+    for (command+=2;*command>='0' && *command<='9';++command) foreign=foreign*10+*command-'0';
+    CHECK(foreign && (HDC)foreign!=dc && !*command,170);
+    DWORD num=0;
+    HANDLE resource=AddFontMemResourceEx(outline_font,sizeof(outline_font),NULL,&num);
+    const LOGFONTW request={.lfHeight=-32,.lfCharSet=HANGEUL_CHARSET,
+                            .lfQuality=NONANTIALIASED_QUALITY,.lfFaceName=L"테스트 Sans"};
+    HFONT font=CreateFontIndirectW(&request);
+    HGDIOBJ stock_font=font ? SelectObject(dc,font) : NULL;
+    TEXTMETRICW metrics;
+    CHECK(resource && num==1 && stock_font && GetTextMetricsW(dc,&metrics),171);
+    const INT width=64,height=48;
+    BITMAPINFO info={.bmiHeader={
+        .biSize=sizeof(BITMAPINFOHEADER),.biWidth=width,.biHeight=-height,
+        .biPlanes=1,.biBitCount=32,.biCompression=BI_RGB,
+    }};
+    void *buffer=NULL;
+    HBITMAP dib=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&buffer,NULL,0);
+    HGDIOBJ stock=dib ? SelectObject(dc,dib) : NULL;
+    CHECK(stock && buffer && SetBkMode(dc,TRANSPARENT)==OPAQUE,172);
+    DWORD *pixels=buffer;
+    const DWORD sentinel=0xa5dce6f0, ink=0xa5000000;
+    const WCHAR actual[]=L"A한";
+    for (INT i=0;i<width*height;++i) pixels[i]=sentinel;
+    /* Selected owned bytes survive retirement; this is the actual public
+       Wine TextOutW and its ordinary BIDI+guest heap call chain. */
+    CHECK(RemoveFontMemResourceEx(resource) && TextOutW(dc,4,5,actual,2),173);
+    UINT latin=0,korean=0;
+    for (INT y=0;y<height;++y) {
+        for (INT x=0;x<width;++x) {
+            DWORD got=pixels[y*width+x];
+            if (x==0 || y==0 || x==width-1 || y==height-1) CHECK(got==sentinel,174);
+            if (got!=sentinel) {
+                CHECK(got==ink,175);
+                if (x<21) ++latin;
+                else ++korean;
+            }
+        }
+    }
+    CHECK(latin>20 && korean>20 && pixels[(5+metrics.tmAscent-11)*width+13]==sentinel,176);
+
+    for (INT i=0;i<width*height;++i) pixels[i]=sentinel;
+    const WCHAR missing[]={L'A',0xeeee},surrogate[]={L'A',0xd800};
+    const RECT clip={0,0,14,14};
+    const INT dx[]={16,16};
+    CHECK(!TextOutW(dc,4,5,missing,2) &&
+          !NtGdiExtTextOutW(dc,4,5,ETO_IGNORELANGUAGE,NULL,surrogate,2,NULL,0) &&
+          !NtGdiExtTextOutW(dc,4,5,ETO_OPAQUE|ETO_IGNORELANGUAGE,&clip,actual,2,NULL,0) &&
+          !NtGdiExtTextOutW(dc,4,5,ETO_CLIPPED|ETO_IGNORELANGUAGE,&clip,actual,2,NULL,0) &&
+          !NtGdiExtTextOutW(dc,4,5,ETO_IGNORELANGUAGE,NULL,actual,2,dx,0) &&
+          !NtGdiExtTextOutW((HDC)foreign,4,5,ETO_IGNORELANGUAGE,NULL,actual,2,NULL,0) &&
+          !NtGdiExtTextOutW((HDC)font,4,5,ETO_IGNORELANGUAGE,NULL,actual,2,NULL,0) &&
+          !NtGdiExtTextOutW(dc,4,5,ETO_IGNORELANGUAGE,NULL,actual,2,NULL,65001) &&
+          SetBkMode(dc,OPAQUE)==TRANSPARENT && !TextOutW(dc,4,5,actual,2),177);
+    for (INT i=0;i<width*height;++i) CHECK(pixels[i]==sentinel,178);
+    CHECK(SelectObject(dc,stock)==dib && NtGdiDeleteObjectApp(dib) &&
+          SelectObject(dc,stock_font)==font && NtGdiDeleteObjectApp(font) && DeleteDC(dc),179);
+    CHECK(!NtGdiExtTextOutW(dc,4,5,ETO_IGNORELANGUAGE,NULL,actual,2,NULL,0),180);
+    return 42;
+}
+
 static int test_font(HDC dc,WCHAR mode,const WCHAR *cmd,const unsigned char *entries)
 {
     const LOGFONTW request={.lfHeight=-20,.lfCharSet=HANGEUL_CHARSET,
@@ -689,6 +753,7 @@ int start(void)
           !NtGdiGetDCObject(dc,0x090000u) && /* NTGDI_OBJ_BITMAP is not the query selector. */
           !GetCurrentObject((HDC)(ULONG_PTR)LOWORD(dc),OBJ_BITMAP),109);
     const unsigned char *entries=*(void *const *)((const char *)peb+0xf8);
+    if (mode=='t') return test_native_raster(dc,cmd);
     if (mode=='a' || mode=='l' || mode=='j' || mode=='z' || mode=='v') return test_native_outline(dc,mode);
     if (mode=='f' || mode=='g' || mode=='u' || mode=='h' || mode=='y') return test_font(dc,mode,cmd,entries);
     if (mode=='o') return test_bitmap_metadata(dc,stock);
