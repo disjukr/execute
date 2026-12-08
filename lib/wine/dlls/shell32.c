@@ -189,11 +189,45 @@ void WINAPI ILFree(PIDLIST_RELATIVE pidl)
     else HeapFree(GetProcessHeap(), 0, pidl);
 }
 
-/* Parse the filesystem layout defined by Wine shell32/pidl.h:
- * optional My Computer, a drive item, then file/folder components. Never
- * reinterpret a shell namespace item as a path. The Unicode extension
- * takes precedence over the fallback ANSI filename. */
-static BOOL shell_pidl_path(PCIDLIST_ABSOLUTE pidl, WCHAR path[MAX_PATH])
+/* Wine shell32/pidl.h filesystem items: prefer the Unicode long-name
+ * extension, and never re-interpret virtual namespace data as a path. */
+static BOOL shell_pidl_component(const BYTE *item, WCHAR path[MAX_PATH], UINT *length)
+{
+    WORD count = pidl_word(item);
+    if (count < 15 || (item[2] != 0x30 && item[2] != 0x31 && item[2] != 0x32))
+        return FALSE;
+
+    UINT start = *length;
+    UINT extension = pidl_word(item + count - sizeof(WORD));
+    if (!(extension & 1) && extension >= 16 && extension + 24 <= count &&
+        pidl_word(item + extension) == count - extension) {
+        UINT i = extension + 20; /* FileStructW.wszName. */
+        for (; i + sizeof(WORD) <= count - sizeof(WORD); i += sizeof(WORD)) {
+            WCHAR c = pidl_word(item + i);
+            if (!c) break;
+            if (*length >= MAX_PATH - 1) return FALSE;
+            path[(*length)++] = c;
+        }
+        if (i + sizeof(WORD) > count - sizeof(WORD)) return FALSE;
+    } else {
+        UINT i = 14; /* FileStruct.szNames in an SHITEMID. */
+        while (i < count && item[i]) ++i;
+        if (i == count || i == 14) return FALSE;
+        int chars = MultiByteToWideChar(CP_ACP, 0, (const char *)item + 14,
+                                       i - 14, path + *length, MAX_PATH - 1 - *length);
+        if (!chars) return FALSE;
+        *length += chars;
+    }
+    if (*length == start || (path[start] == L'.' &&
+        (*length == start + 1 || (*length == start + 2 && path[start+1] == L'.'))))
+        return FALSE;
+    for (UINT i = start; i < *length; ++i)
+        if (path[i] == L'\\' || path[i] == L'/' || path[i] == L':') return FALSE;
+    path[*length] = 0;
+    return TRUE;
+}
+
+static BOOL shell_pidl_path(PCIDLIST_ABSOLUTE pidl, WCHAR path[MAX_PATH], BOOL *folder)
 {
     static const BYTE my_computer[] = {0xe0,0x4f,0xd0,0x20,0xea,0x3a,0x69,0x10,0xa2,0xd8,0x08,0x00,0x2b,0x30,0x30,0x9d};
     const BYTE *item = (const BYTE *)pidl;
@@ -209,55 +243,29 @@ static BOOL shell_pidl_path(PCIDLIST_ABSOLUTE pidl, WCHAR path[MAX_PATH])
         item[4] != ':' || item[5] != '\\' || item[6])
         return FALSE;
     path[0] = item[3];
+    if (path[0] >= L'a' && path[0] <= L'z') path[0] -= L'a' - L'A';
     path[1] = L':';
     path[2] = L'\\';
+    path[3] = 0;
     UINT length = 3;
+    BOOL directory = TRUE;
     UINT remaining = 65536 - (item - (const BYTE *)pidl) - count;
     item += count;
 
     while (remaining >= sizeof(WORD) && (count = pidl_word(item))) {
-        if (count > remaining || count < 15 ||
-            (item[2] != 0x30 && item[2] != 0x31 && item[2] != 0x32))
+        if (count > remaining - sizeof(WORD) || !shell_pidl_component(item, path, &length))
             return FALSE;
 
-        BYTE type = item[2];
-        UINT start = length;
-        UINT extension = pidl_word(item + count - sizeof(WORD));
-        if (!(extension & 1) && extension >= 16 && extension + 24 <= count &&
-            pidl_word(item + extension) == count - extension) {
-            UINT i = extension + 20; /* FileStructW.wszName. */
-            for (; i + sizeof(WORD) <= count - sizeof(WORD); i += sizeof(WORD)) {
-                WCHAR c = pidl_word(item + i);
-                if (!c) break;
-                if (length >= MAX_PATH - 1) return FALSE;
-                path[length++] = c;
-            }
-            if (i + sizeof(WORD) > count - sizeof(WORD)) return FALSE;
-        } else {
-            UINT i = 14; /* FileStruct.szNames in an SHITEMID. */
-            while (i < count && item[i]) ++i;
-            if (i == count || i == 14) return FALSE;
-            int chars = MultiByteToWideChar(CP_ACP, 0, (const char *)item + 14,
-                                            i - 14, path + length, MAX_PATH - 1 - length);
-            if (!chars) return FALSE;
-            length += chars;
-        }
-        if (length == start || (path[start] == L'.' &&
-            (length == start + 1 || (length == start + 2 && path[start+1] == L'.'))))
-            return FALSE;
-        for (UINT i = start; i < length; ++i)
-            if (path[i] == L'\\' || path[i] == L'/' || path[i] == L':') return FALSE;
-
+        directory = item[2] != 0x32;
         item += count;
         remaining -= count;
-        if (remaining < sizeof(WORD)) return FALSE;
         if (pidl_word(item)) {
-            if (type == 0x32 || length >= MAX_PATH - 1) return FALSE;
+            if (!directory || length >= MAX_PATH - 1) return FALSE;
             path[length++] = L'\\';
         }
     }
-    path[length] = 0;
-    return length > 3;
+    if (folder) *folder = directory;
+    return TRUE;
 }
 
 static BOOL read_shell_bytes(HANDLE file, void *data, DWORD count)
@@ -316,7 +324,7 @@ DWORD_PTR WINAPI SHGetFileInfoW(LPCWSTR path, DWORD attributes, SHFILEINFOW *inf
     info->szTypeName[0] = 0;
     info->iIcon = 0;
     if (flags & SHGFI_PIDL) {
-        if (!shell_pidl_path((PCIDLIST_ABSOLUTE)path, filename)) {
+        if (!shell_pidl_path((PCIDLIST_ABSOLUTE)path, filename, NULL) || !filename[3]) {
             SetLastError(ERROR_NOT_SUPPORTED);
             return 0;
         }
@@ -336,6 +344,84 @@ DWORD_PTR WINAPI SHGetFileInfoW(LPCWSTR path, DWORD attributes, SHFILEINFOW *inf
 }
 
 #ifdef _WIN64
+struct shell_reveal_request {
+    const WCHAR *folder;
+    const WCHAR (*items)[MAX_PATH];
+    DWORD flags;
+};
+
+static UINT shell_path_length(const WCHAR *path)
+{
+    UINT len = 0;
+    while (path[len]) ++len;
+    return len;
+}
+
+static BOOL shell_direct_child(const WCHAR *folder, const WCHAR *item)
+{
+    for (; *folder; ++folder, ++item) {
+        WCHAR a = *folder, b = *item;
+        if (a >= L'A' && a <= L'Z') a += L'a' - L'A';
+        if (b >= L'A' && b <= L'Z') b += L'a' - L'A';
+        if (a != b) return FALSE;
+    }
+    if (folder[-1] != L'\\' && *item++ != L'\\') return FALSE;
+    if (!*item) return FALSE;
+    for (; *item; ++item) if (*item == L'\\') return FALSE;
+    return TRUE;
+}
+
+/* Like Wine's SHOpenFolderAndSelectItems, resolve the parent and children
+ * without consuming the caller's PIDLs. The browser workspace supplies the
+ * Explorer surface instead of a guest CLSID_ShellWindows local server. */
+HRESULT WINAPI SHOpenFolderAndSelectItems(PCIDLIST_ABSOLUTE pidl, UINT count,
+                                         PCUITEMID_CHILD_ARRAY children, DWORD flags)
+{
+    WCHAR folder[MAX_PATH], one[MAX_PATH];
+    BOOL directory;
+    if (!pidl || (count && !children) || flags & ~(OFASI_EDIT | OFASI_OPENDESKTOP))
+        return E_INVALIDARG;
+    if (flags & OFASI_OPENDESKTOP) return E_NOTIMPL;
+    if (!shell_pidl_path(pidl, folder, &directory)) return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+
+    if (!count) {
+        UINT end = shell_path_length(folder);
+        if (end == 3) return E_INVALIDARG;
+        for (UINT i = 0; i <= end; ++i) one[i] = folder[i];
+        while (folder[end - 1] != L'\\') --end;
+        folder[end == 3 ? end : end - 1] = 0;
+        struct shell_reveal_request request = {folder, &one, flags};
+        return (HRESULT)GuiRequest(NULL, GUI_SHELL_REVEAL, 1, (unsigned *)&request);
+    }
+    if (!directory) return E_INVALIDARG;
+
+    HANDLE heap = GetProcessHeap();
+    WCHAR (*items)[MAX_PATH] = HeapAlloc(heap, 0, count * sizeof(*items));
+    if (!items) return E_OUTOFMEMORY;
+    HRESULT result = E_INVALIDARG;
+    UINT prefix = shell_path_length(folder);
+    for (UINT i = 0; i < count; ++i) {
+        const BYTE *child = (const BYTE *)children[i];
+        if (!child) goto done;
+        WORD size = pidl_word(child);
+        if (size >= 15 && (child[2] == 0x30 || child[2] == 0x31 || child[2] == 0x32)) {
+            if (pidl_word(child + size)) goto done;
+            UINT length = prefix;
+            for (UINT j = 0; j < prefix; ++j) items[i][j] = folder[j];
+            if (items[i][length - 1] != L'\\') items[i][length++] = L'\\';
+            if (length >= MAX_PATH - 1 || !shell_pidl_component(child, items[i], &length)) goto done;
+        } else if (!shell_pidl_path((PCIDLIST_ABSOLUTE)child, items[i], NULL) ||
+                   !shell_direct_child(folder, items[i])) goto done;
+    }
+
+    if (count > 1) flags &= ~OFASI_EDIT;
+    struct shell_reveal_request request = {folder, items, flags};
+    result = (HRESULT)GuiRequest(NULL, GUI_SHELL_REVEAL, count, (unsigned *)&request);
+done:
+    HeapFree(heap, 0, items);
+    return result;
+}
+
 /* Wine shell32/shellole.c's HDROP APIs operate on movable global memory,
  * not host file names or handles. Bound every walk by GlobalSize so a
  * malformed DROPFILES cannot turn the terminator search into an overread. */

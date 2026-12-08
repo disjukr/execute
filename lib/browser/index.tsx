@@ -31,6 +31,7 @@ export type { ExecuteRegistry, RegistryHive, RegistryKey, RegistryValue } from "
 export {
   memoryFileSystem,
   type ExecuteFileSystem,
+  type ExecuteFileReveal,
   type FileContents,
 } from "./file-system.js";
 

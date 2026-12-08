@@ -2,6 +2,15 @@ import { windowsPath } from "./windows-path";
 
 export type FileContents = Blob | Uint8Array;
 
+export interface ExecuteFileReveal {
+  /** Absolute guest Windows folder path. */
+  folder: string;
+  /** Absolute guest Windows paths of direct children to select. */
+  items: readonly string[];
+  /** Request editing the name of the one selected item. */
+  edit: boolean;
+}
+
 export interface ExecuteFileSystem {
   /** Read an absolute Windows path. Return undefined when it does not exist. */
   readFile(
@@ -9,6 +18,10 @@ export interface ExecuteFileSystem {
   ): FileContents | undefined | Promise<FileContents | undefined>;
   /** Replace the entire file. Resolve after the new contents are available to readers. */
   writeFile?(path: string, contents: Uint8Array): void | Promise<void>;
+  /** Reveal the existing items in this workspace's file pane. Return true only
+   * after actually opening the folder and selecting the requested items.
+   * Never launch a native host file manager to fulfill this request. */
+  revealFiles?(request: ExecuteFileReveal): boolean | Promise<boolean>;
 }
 
 export function memoryFileSystem(initial: Record<string, FileContents> = {}) {

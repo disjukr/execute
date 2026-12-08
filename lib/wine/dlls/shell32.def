@@ -14,3 +14,4 @@ ILFree @155
 DragFinish @2053
 DragQueryFileA @2054
 DragQueryFileW @2055
+SHOpenFolderAndSelectItems @2056
