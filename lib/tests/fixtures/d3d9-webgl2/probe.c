@@ -1,6 +1,7 @@
 #define COBJMACROS
 #include <windows.h>
 #include <initguid.h>
+#include <limits.h>
 #include <d3d9.h>
 static const GUID unknown_iid={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 
@@ -119,13 +120,89 @@ void start(void)
     require(IDirect3DDevice9_DrawPrimitiveUP(dev,D3DPT_TRIANGLELIST,1,verts,20)==D3D_OK,116);
     require(IDirect3DDevice9_EndScene(dev)==D3D_OK,117);
     require(IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)==D3D_OK,118);
+    const DWORD fvf=D3DFVF_XYZRHW|D3DFVF_DIFFUSE;
+    IDirect3DVertexBuffer9 *vb=(IDirect3DVertexBuffer9 *)1, *stream=NULL;
+    require(IDirect3DDevice9_CreateVertexBuffer(dev,59,D3DUSAGE_WRITEONLY,fvf,D3DPOOL_DEFAULT,&vb,NULL)==
+            D3DERR_INVALIDCALL && !vb,120);
+    require(IDirect3DDevice9_CreateVertexBuffer(dev,88,D3DUSAGE_WRITEONLY,fvf,D3DPOOL_MANAGED,&vb,NULL)==
+            D3DERR_INVALIDCALL && !vb,121);
+    require(IDirect3DDevice9_CreateVertexBuffer(dev,88,D3DUSAGE_WRITEONLY,fvf,D3DPOOL_DEFAULT,&vb,NULL)==S_OK && vb,122);
+    IDirect3DDevice9 *owner=NULL;
+    require(IDirect3DVertexBuffer9_GetDevice(vb,&owner)==S_OK && owner==dev && IDirect3DDevice9_Release(owner)==2,123);
+    require(IDirect3DVertexBuffer9_QueryInterface(vb,&IID_IDirect3DResource9,(void **)&identity)==S_OK &&
+            (void *)identity==(void *)vb && IUnknown_Release(identity)==1,124);
+    D3DVERTEXBUFFER_DESC desc;
+    require(IDirect3DVertexBuffer9_GetType(vb)==D3DRTYPE_VERTEXBUFFER &&
+            IDirect3DVertexBuffer9_GetDesc(vb,&desc)==S_OK && desc.Format==D3DFMT_VERTEXDATA &&
+            desc.Type==D3DRTYPE_VERTEXBUFFER && desc.Size==88 && desc.FVF==fvf &&
+            desc.Usage==D3DUSAGE_WRITEONLY && desc.Pool==D3DPOOL_DEFAULT,125);
+    D3DPRESENT_PARAMETERS rejected=next;
+    rejected.BackBufferWidth=0;
+    require(IDirect3DDevice9_Reset(dev,&rejected)==D3DERR_INVALIDCALL && rejected.BackBufferWidth==0,126);
+    require(IDirect3DDevice9_TestCooperativeLevel(dev)==D3D_OK,127);
+    void *staging=NULL, *bad=(void *)1;
+    require(IDirect3DVertexBuffer9_Unlock(vb)==D3DERR_INVALIDCALL,128);
+    require(IDirect3DVertexBuffer9_Lock(vb,4,0,&bad,0)==D3DERR_INVALIDCALL && !bad,129);
+    require(IDirect3DVertexBuffer9_Lock(vb,0,0,&staging,0)==S_OK && staging,130);
+    require(IDirect3DVertexBuffer9_Lock(vb,0,0,&bad,0)==D3DERR_INVALIDCALL,131);
+    struct vertex *const typed=(struct vertex *)((BYTE *)staging+28);
+    for (UINT i=0;i<3;++i) {
+        typed[i]=verts[i];
+        typed[i].color=0x00f47f1f;
+    }
+    require(IDirect3DVertexBuffer9_Unlock(vb)==S_OK,132);
+    const struct legacy_request_early invalid_vb={8,2,88,0x40000001u,0,88,1};
+    const struct legacy_request_early invalid_address={8,2,88,0x40000000u,0,88,1};
+    const struct legacy_request_early invalid_first={9,2,0x40000000u,8,UINT_MAX,0,0};
+    require(GuiRequest(hwnd,0xffff0101u,3,&invalid_vb)==0xc0000008,133);
+    require(GuiRequest(sibling,0xffff0101u,3,&invalid_address)==0xc0000008,134);
+    require(GuiRequest(hwnd,0xffff0101u,3,&invalid_address)==0xc0000005,135);
+    require(GuiRequest(hwnd,0xffff0101u,3,&invalid_first)==0xc000000d,136);
+    require(IDirect3DDevice9_SetStreamSource(dev,0,vb,8,20)==S_OK,137);
+    require(IDirect3DDevice9_SetStreamSource(dev,0,vb,2,20)==D3DERR_INVALIDCALL,138);
+    require(IDirect3DDevice9_SetStreamSource(dev,0,(void *)1,8,20)==D3DERR_INVALIDCALL,139);
+    UINT offset=0,stride=0;
+    require(IDirect3DDevice9_GetStreamSource(dev,0,&stream,&offset,&stride)==S_OK &&
+            stream==vb && offset==8 && stride==20 && IDirect3DVertexBuffer9_Release(stream)==1,140);
+    require(IDirect3DVertexBuffer9_Release(vb)==0,141);
+    require(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0x00ff0000,1,0)==D3D_OK,142);
+    require(IDirect3DDevice9_BeginScene(dev)==D3D_OK,143);
+    require(IDirect3DDevice9_DrawPrimitive(dev,D3DPT_TRIANGLELIST,UINT_MAX,1)==D3DERR_INVALIDCALL,144);
+    require(IDirect3DDevice9_DrawPrimitive(dev,D3DPT_TRIANGLELIST,0,1)==D3DERR_INVALIDCALL,145);
+    require(IDirect3DDevice9_DrawPrimitive(dev,D3DPT_TRIANGLELIST,1,1)==S_OK,146);
+    require(IDirect3DDevice9_DrawPrimitive(dev,D3DPT_TRIANGLELIST,1,1)==S_OK,147);
+    require(IDirect3DDevice9_EndScene(dev)==D3D_OK,148);
+    require(IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)==D3D_OK,149);
+    require(IDirect3DDevice9_GetStreamSource(dev,0,&stream,&offset,&stride)==S_OK &&
+            stream==vb && offset==8 && stride==20,150);
+    require(IDirect3DVertexBuffer9_Lock(stream,0,88,&staging,0)==S_OK,151);
+    for (UINT i=0;i<3;++i) ((struct vertex *)((BYTE *)staging+28))[i].color=0x00f0289b;
+    require(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0x00ff0000,1,0)==D3D_OK,152);
+    require(IDirect3DDevice9_BeginScene(dev)==D3D_OK,153);
+    require(IDirect3DDevice9_DrawPrimitive(dev,D3DPT_TRIANGLELIST,1,1)==D3DERR_INVALIDCALL,154);
+    require(IDirect3DVertexBuffer9_Unlock(stream)==S_OK,155);
+    require(IDirect3DDevice9_DrawPrimitive(dev,D3DPT_TRIANGLELIST,1,1)==S_OK,156);
+    require(IDirect3DDevice9_EndScene(dev)==D3D_OK,157);
+    require(IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)==D3D_OK,158);
+    // Detach preserves offset/stride while the app still owns the resource.
+    require(IDirect3DDevice9_SetStreamSource(dev,0,NULL,0,0)==S_OK,159);
+    IDirect3DVertexBuffer9 *none=(void *)1;
+    require(IDirect3DDevice9_GetStreamSource(dev,0,&none,&offset,&stride)==S_OK &&
+            !none && offset==8 && stride==20,160);
+    require(IDirect3DDevice9_SetStreamSource(dev,0,stream,8,20)==S_OK,161);
+    require(IDirect3DVertexBuffer9_Release(stream)==0,162);
+    require(IDirect3DDevice9_Reset(dev,&next)==D3D_OK,163);
+    require(IDirect3DDevice9_GetStreamSource(dev,0,&none,&offset,&stride)==S_OK &&
+            !none && !offset && !stride,164);
+    const struct legacy_request_early vertex_retired={8,3,88,0x40000000u,0,88,1};
+    require(GuiRequest(hwnd,0xffff0101u,3,&vertex_retired)==0xc0000008,165);
     require(IDirect3DDevice9_Reset(dev,&next)==D3DERR_DEVICELOST,119);
     require(IDirect3DDevice9_TestCooperativeLevel(dev)==D3DERR_DEVICELOST,85);
     require(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0,1,0)==D3DERR_DEVICELOST,86);
     require(IDirect3DDevice9_BeginScene(dev)==D3DERR_DEVICELOST,87);
     require(IDirect3DDevice9_Release(dev)==0,88);
     struct legacy_request { UINT command,resource,width,height,color,bytes; UINT64 address; };
-    const struct legacy_request stale={3,2,0,0,0,60,1};
+    const struct legacy_request stale={3,3,0,0,0,60,1};
     require(GuiRequest(hwnd,0xffff0101u,3,&stale)==0xc0000008,89);
     ExitProcess(42);
 }
