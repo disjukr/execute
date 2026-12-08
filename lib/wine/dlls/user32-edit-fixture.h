@@ -5,13 +5,15 @@
  * built-in priority: it doesn't implement regular Edit class parity.
  */
 #define EDIT_FIXTURE_UNITS 256
+#define EDIT_DEFAULT_LIMIT 30000
+#define EDIT_ADVANCED_LIMIT 0x7ffffffeU
 static const WCHAR edit_fixture_class_name[]=L"Edit";
 static ATOM edit_fixture_atom;
 static struct edit_fixture_state {
     struct edit_fixture_state *next;
     HWND hwnd;
     HFONT font; /* WM_SETFONT borrows the guest handle. */
-    UINT length,caret;
+    UINT length,caret,limit;
     WCHAR text[EDIT_FIXTURE_UNITS+1];
 } *edit_fixture_windows;
 
@@ -124,6 +126,7 @@ static LRESULT CALLBACK edit_fixture_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
             return FALSE;
         }
         state->hwnd=hwnd;
+        state->limit=EDIT_DEFAULT_LIMIT;
         state->next=edit_fixture_windows;
         edit_fixture_windows=state;
         return TRUE;
@@ -157,6 +160,28 @@ static LRESULT CALLBACK edit_fixture_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
         InvalidateRect(hwnd,NULL,FALSE);
         if (edit_fixture_notify(hwnd,EN_UPDATE)) edit_fixture_notify(hwnd,EN_CHANGE);
         return TRUE;
+    case EM_LIMITTEXT:
+        if (!l && w<=UINT32_MAX) {
+            const UINT limit=(UINT)w;
+            state->limit=!limit || limit>EDIT_ADVANCED_LIMIT ? EDIT_ADVANCED_LIMIT : limit;
+        }
+        return 0;
+    case EM_GETLIMITTEXT:
+        return state->limit;
+    case WM_CHAR:
+        if (GetFocus()==hwnd && w>=0x20 && w<=0xfffd && !(w>=0x7f && w<=0x9f) &&
+            !(w>=0xd800 && w<=0xdfff)) {
+            if (state->length>=state->limit || state->length>=EDIT_FIXTURE_UNITS) {
+                edit_fixture_notify(hwnd,EN_MAXTEXT);
+                return 0;
+            }
+            for (UINT i=state->length+1;i>state->caret;i--) state->text[i]=state->text[i-1];
+            state->text[state->caret++]=(WCHAR)w;
+            ++state->length;
+            InvalidateRect(hwnd,NULL,FALSE);
+            if (edit_fixture_notify(hwnd,EN_UPDATE)) edit_fixture_notify(hwnd,EN_CHANGE);
+        }
+        return 0;
     case WM_GETFONT:
         return (LRESULT)state->font;
     case WM_SETFONT:
@@ -199,4 +224,38 @@ static LRESULT CALLBACK edit_fixture_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
         return 0;
     }
     return DefWindowProcW(hwnd,msg,w,l);
+}
+
+/* Explicit opt-in lane for the exact Print-dialog caller ABI, not general
+ * synchronous USER32 sending. The checked current owner/Unicode HWND and
+ * real WndProc are prerequisites. */
+LRESULT WINAPI SendMessageW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
+{
+    if (!edit_fixture_find(hwnd) || IsWindowInDestroy(hwnd)) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return 0;
+    }
+    if ((msg!=EM_LIMITTEXT && msg!=EM_GETLIMITTEXT) || l ||
+        (msg==EM_GETLIMITTEXT ? !!w : w>UINT32_MAX)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return 0;
+    }
+    const WNDPROC proc=window_procedure(hwnd);
+    if (proc) return proc(hwnd,msg,w,l);
+    SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    return 0;
+}
+
+/* Wine win32u's VK_PACKET branch extracts the Unicode code unit from
+ * HIWORD and posts WM_CHAR. The server checks and consumes the exact
+ * previously dequeued hardware packet; a fabricated MSG cannot insert. */
+BOOL WINAPI TranslateMessage(const MSG *message)
+{
+    if (!message || message->message!=WM_KEYDOWN || message->wParam!=VK_PACKET ||
+        !edit_fixture_find(message->hwnd) || IsWindowInDestroy(message->hwnd) ||
+        (UINT_PTR)message->hwnd>UINT32_MAX ||
+        ((LPARAM)(DWORD)message->lParam!=message->lParam &&
+         (LPARAM)(LONG)message->lParam!=message->lParam))
+        return FALSE;
+    return GuiRequest(message->hwnd,GUI_EDIT_PACKET_FIXTURE,(DWORD)message->lParam,NULL)!=0;
 }

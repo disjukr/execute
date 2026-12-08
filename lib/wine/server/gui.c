@@ -45,11 +45,20 @@ static void dispose_window(struct object *obj)
     free_shared_object(w->shared);
 }
 static void release_foreground_keys(struct desktop *desktop);
+/* Only the explicitly opted initial GUI thread can ever record a packet.
+ * No guest pointer or app-posted message constitutes an input witness. */
+static struct { unsigned tid,hwnd,lparam; } edit_packet_witness;
+static void revoke_edit_packet(unsigned tid)
+{
+    if (edit_packet_witness.tid==tid) edit_packet_witness.tid=0;
+}
+
 
 #include "gui-owner-modal.h"
 
 static void release_display_window(struct window *w)
 {
+    if (edit_packet_witness.hwnd==w->handle) revoke_edit_packet(w->thread->id);
     if (w->modal_owner || w->modal_child) modal_retire(w);
     struct thread_input *foreground=w->desktop->foreground_input;
     if (foreground && (foreground->shared->focus==w->handle ||
@@ -619,6 +628,7 @@ static int change_guest_focus(unsigned hwnd,unsigned action)
     const struct window *old=get_user_object(previous,NTUSER_OBJ_WINDOW);
     if (old && old->thread!=current) { result[0]=5; return 1; }
     if (previous!=hwnd) {
+        revoke_edit_packet(current->id);
         struct set_focus_window_reply reply={0};
         clear_error();
         req_set_focus_window(&(struct set_focus_window_request){.handle=hwnd},&reply);
@@ -1093,6 +1103,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         if (old && ((op==GUI_HOST_ACTIVATE && old->shared->active!=hwnd) ||
                     (op==GUI_HOST_DEACTIVATE && old==current->queue->input)))
             release_foreground_keys(w->desktop);
+        if (current->queue->input->shared->focus!=target) revoke_edit_packet(current->id);
         struct set_active_window_reply active={0};
         struct set_focus_window_reply focus={0};
         clear_error();
@@ -1231,10 +1242,82 @@ EXPORT("keyboardInput") int keyboard_input(unsigned vk,unsigned scan,unsigned fl
     }
     return sent;
 }
+/* Browser text is an explicit Unicode packet, not a virtual-key mapping.
+ * Wine stores this UTF-16 scan word intact in the hardware LPARAM. */
+#define EDIT_PACKET_COOKIE 0x45786545U
+static bool edit_packet_character(unsigned value)
+{
+    return value>=0x20 && value<=0xfffd && !(value>=0x7f && value<=0x9f) &&
+           !(value>=0xd800 && value<=0xdfff);
+}
+
+static struct window *edit_packet_focus(unsigned tid,unsigned source,atom_t atom)
+{
+    struct window *origin=modal_window(source);
+    if (!atom || !origin || !origin->thread || origin->thread->id!=tid ||
+        origin->in_destroy || modal_input_blocked(origin) ||
+        !(origin->shared->info.style.ws&WS_VISIBLE) || !display_desktop->foreground_input)
+        return NULL;
+    struct thread_input *input=display_desktop->foreground_input;
+    struct window *w=modal_window(input->shared->focus), *parent=w;
+    if (!w || w->thread!=origin->thread || w->atom!=atom || w->shared->ansi ||
+        w->in_destroy || modal_input_blocked(w) ||
+        (w->shared->info.style.ws&(WS_CHILD|WS_VISIBLE|WS_DISABLED))!=(WS_CHILD|WS_VISIBLE))
+        return NULL;
+    bool ansi=true;
+    const client_ptr_t proc=get_class_wndproc(w->class,&ansi);
+    if (!proc || ansi || w->shared->info.wndproc!=proc) return NULL;
+    for (unsigned depth=0;parent && depth<=8;parent=parent->parent,depth++) {
+        if (parent->thread!=w->thread || parent->in_destroy ||
+            (parent->shared->info.style.ws&(WS_VISIBLE|WS_DISABLED))!=WS_VISIBLE) return NULL;
+        if (parent==origin) return parent->handle==input->shared->active ? w : NULL;
+    }
+    return NULL;
+}
+
+EXPORT("editTextPacket") unsigned edit_text_packet(unsigned tid,unsigned source,atom_t atom,
+                                                     unsigned code,unsigned up,unsigned expected)
+{
+    if (up>1 || !edit_packet_character(code)) return 0;
+    struct window *w=edit_packet_focus(tid,source,atom);
+    if (!w || (up && w->handle!=expected)) return 0;
+    struct thread_input *input=display_desktop->foreground_input;
+    if (!up && ((input->shared->keystate[VK_SHIFT]|input->shared->keystate[VK_CONTROL]|
+                 input->shared->keystate[VK_MENU]|input->shared->keystate[VK_LWIN]|
+                 input->shared->keystate[VK_RWIN])&0x80)) return 0;
+    struct thread *saved=current;
+    current=w->thread;
+    struct send_hardware_message_request req={.win=w->handle,.input.type=INPUT_KEYBOARD};
+    req.input.kbd.scan=code;
+    req.input.kbd.flags=KEYEVENTF_UNICODE|(up ? KEYEVENTF_KEYUP : 0);
+    req.input.kbd.info=((uint64_t)EDIT_PACKET_COOKIE<<32)|w->handle;
+    struct send_hardware_message_reply reply;
+    clear_error();
+    req_send_hardware_message(&req,&reply);
+    const unsigned result=get_error() ? 0 : w->handle;
+    current=saved;
+    return result;
+}
+
+EXPORT("translateEditPacket") int translate_edit_packet(unsigned tid,unsigned hwnd,unsigned lp,atom_t atom)
+{
+    if (edit_packet_witness.tid!=tid || edit_packet_witness.hwnd!=hwnd ||
+        edit_packet_witness.lparam!=lp) return 0;
+    revoke_edit_packet(tid);
+    struct window *focus=modal_window(hwnd);
+    if (!focus || !focus->thread || !display_desktop->foreground_input ||
+        edit_packet_focus(tid,display_desktop->foreground_input->shared->active,atom)!=focus) return 0;
+    current=focus->thread;
+    clear_error();
+    post_message(hwnd,WM_CHAR,HIWORD(lp),LOWORD(lp));
+    return !get_error();
+}
+
 static unsigned read_message(unsigned tid,unsigned flags)
 {
     current=get_ptid_entry(tid);
     if (!current || !current->queue) return 0;
+    if (flags&PM_REMOVE) revoke_edit_packet(tid);
     struct get_message_reply reply;
     for (;;) {
         reply=(struct get_message_reply){0};
@@ -1246,12 +1329,23 @@ static unsigned read_message(unsigned tid,unsigned flags)
         /* Hardware already enqueued against an owner before modal entry can
          * never be returned to its now-disabled HWND, even from a PM_NOREMOVE
          * PeekMessage. Retire that exact Wine message and continue. */
-        const bool blocked=modal_active_pairs && modal_input_blocked(modal_window(reply.win));
+        const bool tagged=reply.wparam==VK_PACKET && hardware_reply.source.origin==IMO_HARDWARE &&
+            ((uint64_t)hardware_reply.info>>32)==EDIT_PACKET_COOKIE;
+        const bool stale=tagged && ((unsigned)hardware_reply.info!=reply.win ||
+            !display_desktop->foreground_input ||
+            display_desktop->foreground_input->shared->focus!=reply.win);
+        const bool blocked=stale || (modal_active_pairs && modal_input_blocked(modal_window(reply.win)));
         if (blocked || (flags&PM_REMOVE))
             req_accept_hardware_message(&(struct accept_hardware_message_request){.hw_id=hardware_reply.hw_id},NULL);
         if (blocked) {
             if (!hardware_reply.hw_id || get_error()) return 0;
             continue;
+        }
+        if (tagged && (flags&PM_REMOVE) && !get_error() && reply.msg==WM_KEYDOWN &&
+            LOWORD(reply.lparam)==1 && edit_packet_character(HIWORD(reply.lparam))) {
+            edit_packet_witness.tid=tid;
+            edit_packet_witness.hwnd=reply.win;
+            edit_packet_witness.lparam=(unsigned)reply.lparam;
         }
         if (reply.msg>=WM_MOUSEFIRST && reply.msg<=WM_MOUSELAST)
             reply.lparam=MAKELONG(reply.x,reply.y);
