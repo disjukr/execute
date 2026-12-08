@@ -7,6 +7,11 @@ Shell_NotifyIconA @2051
 Shell_NotifyIconW @2052
 SHGetFileInfoW @2049
 SHGetIDListFromObject @2050
+SHChangeNotifyRegister @2
+SHChangeNotifyDeregister @4
+SHChangeNotifyRegisterThread @330
+SHChangeNotification_Lock @644
+SHChangeNotification_Unlock @645
 ILFindLastID @16
 ILRemoveLastID @17
 ILClone @18
@@ -20,6 +25,7 @@ DriveType @64
 SHRestricted @100
 SHSimpleIDListFromPath @162
 ReadCabinetState @654
+SHChangeNotify @2077
 PathIsTemporaryW @714 NONAME
 SHGetPathFromIDListAlloc @853 NONAME
 IsDesktopExplorerProcess @942
