@@ -13,7 +13,7 @@ static const GUID unknown_iid={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 
 unsigned GuiRequest(HWND,unsigned,unsigned,const void *);
 enum legacy_cmd { LEGACY_OPEN=1, LEGACY_CLEAR, LEGACY_DRAW, LEGACY_PRESENT, LEGACY_STATUS, LEGACY_CLOSE, LEGACY_RESET, LEGACY_VERTEX_UPLOAD, LEGACY_VERTEX_DRAW, LEGACY_VERTEX_RETIRE,
-    LEGACY_INDEX_UPLOAD, LEGACY_INDEX_DRAW, LEGACY_INDEX_RETIRE, LEGACY_INDEX32 };
+    LEGACY_INDEX_UPLOAD, LEGACY_INDEX_DRAW, LEGACY_INDEX_RETIRE, LEGACY_INDEX32, LEGACY_INDEX_STRIP };
 struct legacy_request { UINT command,resource,width,height,color,bytes; UINT64 address; };
 _Static_assert(sizeof(struct legacy_request)==32 && offsetof(struct legacy_request,address)==24,"private gfx v3");
 static UINT legacy_send(HWND hwnd,struct legacy_request request)
@@ -44,7 +44,10 @@ static __attribute__((noreturn)) void fixture_unsupported(void)
 enum fixture_buffer_kind { VERTEX_BUFFER, INDEX_BUFFER, BUFFER_KIND_COUNT };
 struct legacy_index_draw { UINT offset; INT base; UINT min,count,start; };
 _Static_assert(sizeof(struct legacy_index_draw)==20 && offsetof(struct legacy_index_draw,base)==4,
-        "private D3D9 INDEX16 draw payload");
+        "private D3D9 indexed list payload");
+struct legacy_strip_draw { struct legacy_index_draw range; UINT primitives; };
+_Static_assert(sizeof(struct legacy_strip_draw)==24 && offsetof(struct legacy_strip_draw,primitives)==20,
+        "private D3D9 indexed strip payload");
 struct fixture_factory { IDirect3D9 iface; LONG refs; };
 struct fixture_buffer;
 struct fixture_device {
@@ -53,7 +56,7 @@ struct fixture_device {
     LONG refs;
     UINT target;
     HWND hwnd;
-    BOOL scene,fvf,cull_none,initialized;
+    BOOL scene,fvf,cull_none,initialized,strip_attested;
     UINT stream_offset,stream_stride,external_buffers;
     struct fixture_buffer *stream,*indices,*buffers[BUFFER_KIND_COUNT][LEGACY_BUFFER_SLOTS];
 };
@@ -426,22 +429,31 @@ static HRESULT WINAPI device_GetIndices(IDirect3DDevice9 *iface,IDirect3DIndexBu
 static HRESULT WINAPI device_DrawIndexedPrimitive(IDirect3DDevice9 *iface,D3DPRIMITIVETYPE kind,
         INT base,UINT min,UINT count,UINT start,UINT primitives)
 {
-    const struct fixture_device *device=device_impl(iface);
+    struct fixture_device *device=device_impl(iface);
     const struct fixture_buffer *vertex=device->stream,*indices=device->indices;
+    const BOOL strip=kind==D3DPT_TRIANGLESTRIP;
     if (!device->scene || !device->fvf || !device->cull_none || !device->initialized ||
-            kind!=D3DPT_TRIANGLELIST || primitives!=1 || !vertex || !indices ||
+            (strip ? (!primitives || primitives>16) : (kind!=D3DPT_TRIANGLELIST || primitives!=1)) ||
+            !vertex || !indices ||
             vertex->locked || indices->locked || !vertex->token || !indices->token) return D3DERR_INVALIDCALL;
     const UINT offset=device->stream_offset;
     const INT64 first=(INT64)base+min;
     const UINT index_width=indices->index_format==D3DFMT_INDEX32 ? 4 : 2;
     const UINT64 index_limit=index_width==2 ? 0xffffu : 0xffffffffu;
+    const UINT element_bytes=(strip ? primitives+2 : 3)*index_width;
     if (offset>vertex->size-60 || (INT64)offset+(INT64)base*20<0 || min>index_limit || !count ||
             count>index_limit+1-min || first<0 || first+count>(vertex->size-offset)/20 ||
-            start>(indices->size-3*index_width)/index_width) return D3DERR_INVALIDCALL;
-    const struct legacy_index_draw draw={offset,base,min,count,start};
+            indices->size<element_bytes || start>(indices->size-element_bytes)/index_width) return D3DERR_INVALIDCALL;
+    if (strip && !device->strip_attested) {
+        const HRESULT cap=legacy_status(legacy_send(device->hwnd,(struct legacy_request){
+            .command=LEGACY_INDEX_STRIP,.resource=device->target}));
+        if (FAILED(cap)) return cap;
+        device->strip_attested=TRUE;
+    }
+    const struct legacy_strip_draw draw={{offset,base,min,count,start},primitives};
     return legacy_status(legacy_send(device->hwnd,(struct legacy_request){
-        .command=LEGACY_INDEX_DRAW,.resource=device->target,.width=vertex->token,
-        .height=indices->token,.bytes=sizeof(draw),.address=(UINT64)(UINT_PTR)&draw}));
+        .command=strip ? LEGACY_INDEX_STRIP : LEGACY_INDEX_DRAW,.resource=device->target,.width=vertex->token,
+        .height=indices->token,.bytes=strip ? sizeof(draw) : sizeof(draw.range),.address=(UINT64)(UINT_PTR)&draw}));
 }
 static HRESULT WINAPI device_Reset(IDirect3DDevice9 *iface,D3DPRESENT_PARAMETERS *parameters)
 {
@@ -467,6 +479,7 @@ static HRESULT WINAPI device_Reset(IDirect3DDevice9 *iface,D3DPRESENT_PARAMETERS
     if (next<=device->target || next>=LEGACY_VERTEX_TOKEN_FIRST)
         return next>LEGACY_BUFFER_TOKEN_LAST ? legacy_status(next) : D3DERR_INVALIDCALL;
     device->target=next;
+    device->strip_attested=FALSE;
     /* Renderer retired the old bindings atomically when Reset committed. */
     if (device->stream) device->stream->token=0;
     if (device->indices) device->indices->token=0;
