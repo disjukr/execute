@@ -88,3 +88,13 @@ RTL_GATE_RETURN(uint32_t, RtlStringFromGUID, (uintptr_t, uintptr_t), (regs.gpr[1
 RTL_GATE_RETURN(uint32_t, RtlGetCompressionWorkSpaceSize, (uint16_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
 RTL_GATE_RETURN(uint32_t, RtlDecompressBuffer, (uint16_t, uintptr_t, uint32_t, uintptr_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40), stack_argument(48)))
 RTL_GATE_RETURN(uint32_t, RtlDecompressFragment, (uint16_t, uintptr_t, uint32_t, uintptr_t, uint32_t, uint32_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40), stack_argument(48), stack_argument(56), stack_argument(64)))
+
+/* Text-to-address parsing only: no socket or host DNS policy. */
+RTL_GATE_RETURN(uint32_t, RtlIpv4StringToAddressA, (uintptr_t, uint8_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
+RTL_GATE_RETURN(uint32_t, RtlIpv4StringToAddressW, (uintptr_t, uint8_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
+RTL_GATE_RETURN(uint32_t, RtlIpv4StringToAddressExA, (uintptr_t, uint8_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
+RTL_GATE_RETURN(uint32_t, RtlIpv4StringToAddressExW, (uintptr_t, uint8_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
+RTL_GATE_RETURN(uint32_t, RtlIpv6StringToAddressA, (uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_RETURN(uint32_t, RtlIpv6StringToAddressW, (uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_RETURN(uint32_t, RtlIpv6StringToAddressExA, (uintptr_t, uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
+RTL_GATE_RETURN(uint32_t, RtlIpv6StringToAddressExW, (uintptr_t, uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
