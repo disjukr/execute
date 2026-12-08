@@ -48,6 +48,11 @@ OffsetRect
 EnableMenuItem
 ; AMD64 only
 IsWindow
+GetWindowThreadProcessId
+GetWindow
+GetParent
+IsWindowVisible
+IsWindowEnabled
 GetWindowLongA
 GetWindowLongW
 GetWindowLongPtrA

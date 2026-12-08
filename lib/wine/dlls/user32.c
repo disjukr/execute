@@ -47,6 +47,32 @@ BOOL WINAPI IsWindow(HWND hwnd)
     return FALSE;
 }
 
+ULONG_PTR WindowQuery(HWND hwnd,unsigned op,ULONG_PTR arg);
+DWORD WINAPI GetWindowThreadProcessId(HWND hwnd,DWORD *pid)
+{
+    return WindowQuery(hwnd,GUI_QUERY_WINDOW_THREAD,(ULONG_PTR)pid);
+}
+HWND WINAPI GetWindow(HWND hwnd,UINT relation)
+{
+    if (relation>GW_ENABLEDPOPUP) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    return (HWND)WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,relation);
+}
+HWND WINAPI GetParent(HWND hwnd)
+{
+    return (HWND)WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_PARENT);
+}
+BOOL WINAPI IsWindowVisible(HWND hwnd)
+{
+    return WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_VISIBLE);
+}
+BOOL WINAPI IsWindowEnabled(HWND hwnd)
+{
+    return WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_ENABLED);
+}
+
 ULONG_PTR WindowStyleLong(HWND hwnd,INT offset,ULONG_PTR value,BOOL write);
 LONG WINAPI GetWindowLongA(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
 LONG WINAPI GetWindowLongW(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }

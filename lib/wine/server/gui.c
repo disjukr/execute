@@ -156,6 +156,67 @@ EXPORT("postWindowMessage") int display_post(unsigned tid,unsigned hwnd,unsigned
     post_message(hwnd,msg,wp,lp);
     return 1;
 }
+/* Unlike the input hit-test helper, USER's IsWindowVisible checks the
+ * WS_VISIBLE ancestry only. Minimized or occluded windows retain the bit. */
+static int window_chain_visible(const struct window *win)
+{
+    for (; win; win=win->parent) {
+        if (!is_visible(win)) return 0;
+        if (win==display_desktop->top_window) return 1;
+    }
+    return 0;
+}
+
+static user_handle_t window_owner_handle(const struct window *win)
+{
+    /* The compact destroy path may leave an older owner generation. Never
+     * turn a stale owner into a relation to an unrelated recycled HWND. */
+    return get_user_object(win->owner,NTUSER_OBJ_WINDOW) ? win->owner : 0;
+}
+
+static unsigned query_window_relation(struct window *win,unsigned relation)
+{
+    struct window *related=NULL;
+    const unsigned style=win->shared->info.style.ws;
+    switch (relation) {
+    case WINDOW_QUERY_PARENT:
+        if (style & WS_POPUP) return window_owner_handle(win);
+        if ((style & WS_CHILD) && win->parent!=display_desktop->top_window) related=win->parent;
+        break;
+    case WINDOW_QUERY_VISIBLE:
+        return window_chain_visible(win);
+    case WINDOW_QUERY_ENABLED:
+        return !(style & WS_DISABLED);
+    case GW_OWNER:
+        return window_owner_handle(win);
+    case GW_HWNDFIRST:
+        if (win->parent) related=get_first_child(win->parent);
+        break;
+    case GW_HWNDLAST:
+        if (win->parent) related=get_last_child(win->parent);
+        break;
+    case GW_HWNDNEXT:
+        if (win->parent && win->is_linked) related=get_next_window(win);
+        break;
+    case GW_HWNDPREV:
+        if (win->parent && win->is_linked) related=get_prev_window(win);
+        break;
+    case GW_CHILD:
+        related=get_first_child(win);
+        break;
+    case GW_ENABLEDPOPUP:
+        if (win->parent!=display_desktop->top_window) break;
+        LIST_FOR_EACH_ENTRY(related,&win->parent->children,struct window,entry)
+            if (related->owner==win->handle && is_visible(related) &&
+                !(related->shared->info.style.ws & WS_DISABLED)) return related->handle;
+        return 0;
+    default:
+        result[0]=87; /* ERROR_INVALID_PARAMETER */
+        return 0;
+    }
+    return related ? related->handle : 0;
+}
+
 EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned op,unsigned arg)
 {
     current=get_ptid_entry(tid);
@@ -197,6 +258,17 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         return 1;
     }
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (op==GUI_QUERY_WINDOW_THREAD || op==GUI_QUERY_WINDOW_RELATION) {
+        result[0]=op==GUI_QUERY_WINDOW_RELATION && arg<=GW_CHILD ? 6 : 1400;
+        result[1]=result[2]=result[3]=0;
+        if (!current || !w || !w->thread || w->desktop!=display_desktop) return 1;
+        result[0]=0;
+        if (op==GUI_QUERY_WINDOW_THREAD) {
+            result[1]=w->thread->id;
+            result[2]=w->thread->process->id;
+        } else result[1]=query_window_relation(w,arg);
+        return 1;
+    }
     if (op==GUI_READ_WINDOW_STYLE || op==GUI_PREPARE_WINDOW_EXSTYLE || op==GUI_WRITE_WINDOW_EXSTYLE) {
         /* Result word 0 holds the Win32 error; zero is also a valid style. */
         result[0]=1400; /* ERROR_INVALID_WINDOW_HANDLE */

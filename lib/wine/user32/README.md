@@ -74,6 +74,15 @@ This is shared window state (including `WS_EX_ACCEPTFILES`), not browser
 file delivery. Other indexes and synchronous cross-thread setters are not
 implemented; setters cannot modify other guest processes' windows.
 
+AMD64 HWND queries use the same live Wine server objects in compact USER32
+and the pinned full Wine PE. `GetWindowThreadProcessId` reads the guest
+owner IDs, `GetParent` distinguishes child ancestry from an owned popup,
+and `GetWindow` follows the guest Z-order and owner links. Visibility
+checks the guest style through the parent tree (not browser occlusion or
+minimization); enabled state reads `WS_DISABLED`. Queries cannot see host
+windows, and stale handles leave the PID output unchanged. This slice does
+not implement creation, reparenting or enabling of additional HWND types.
+
 To run the dispatch regression against the actual built Wine PE in addition
 to the self-contained fixture (build the corresponding Wine NTDLL for the
 probe's additional imports):

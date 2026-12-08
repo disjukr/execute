@@ -858,6 +858,38 @@ static uint32_t window_style_long(uint32_t hwnd,int32_t index,uint32_t value,int
     return words[1];
 }
 
+static uint32_t window_query(uint32_t hwnd,unsigned op,uint64_t arg) {
+    const int owner=op==GUI_QUERY_WINDOW_THREAD;
+    if (!owner && op!=GUI_QUERY_WINDOW_RELATION) {
+        set_last_error(87);
+        return 0;
+    }
+    uint64_t scratch=(regs.gpr[4]-16)&~UINT64_C(15);
+    uint32_t words[4];
+    if (!guest_can_access(scratch,sizeof(words),WRITE|READ)) {
+        set_last_error(998); /* ERROR_NOACCESS */
+        return 0;
+    }
+    if (!gui_request(hwnd,op,owner ? 0 : (uint32_t)arg,scratch)) {
+        set_last_error(1400);
+        return 0;
+    }
+    guest_read(words,scratch,sizeof(words));
+    if (words[0]) {
+        set_last_error(words[0]);
+        return 0;
+    }
+    if (owner && arg) {
+        if (!guest_can_access(arg,sizeof(words[2]),WRITE)) {
+            set_last_error(998);
+            return 0;
+        }
+        guest_write(arg,&words[2],sizeof(words[2]));
+    }
+    if (!owner && arg==WINDOW_QUERY_ENABLED) set_last_error(0);
+    return words[1];
+}
+
 static int step(int single_slice) {
     mapping_checkpoint();
     unsigned event;
@@ -887,6 +919,13 @@ static int step(int single_slice) {
                     regs.gpr[0] = present;
                     return 0;
                 }
+                unsigned relation=selector==WINE_GET_PARENT_SELECTOR ? WINDOW_QUERY_PARENT :
+                    selector==WINE_IS_WINDOW_VISIBLE_SELECTOR ? WINDOW_QUERY_VISIBLE :
+                    selector==WINE_IS_WINDOW_ENABLED_SELECTOR ? WINDOW_QUERY_ENABLED : 0;
+                if (relation) {
+                    regs.gpr[0]=window_query(hwnd,GUI_QUERY_WINDOW_RELATION,relation);
+                    return 0;
+                }
                 if (selector == EXECUTE_IS_WINDOW_IN_DESTROY_SELECTOR) {
                     regs.gpr[0] = hwnd && gui_request((uint32_t)hwnd,GUI_IS_WINDOW_IN_DESTROY,0,0);
                     return 0;
@@ -895,6 +934,19 @@ static int step(int single_slice) {
             if (regs.rip == wine_win32u_pc[WINE_CALL_HWND_PARAM] &&
                 (uint32_t)regs.gpr[0] == WINE_NTUSER_CALL_HWND_PARAM_SERVICE) {
                 const uint32_t selector = regs.gpr[8];
+                if (selector==WINE_GET_WINDOW_THREAD_SELECTOR) {
+                    regs.gpr[0]=window_query(regs.gpr[10],GUI_QUERY_WINDOW_THREAD,regs.gpr[2]);
+                    return 0;
+                }
+                if (selector==WINE_GET_WINDOW_RELATIVE_SELECTOR) {
+                    if ((uint32_t)regs.gpr[2]<=6) {
+                        regs.gpr[0]=window_query(regs.gpr[10],GUI_QUERY_WINDOW_RELATION,regs.gpr[2]);
+                    } else {
+                        set_last_error(87);
+                        regs.gpr[0]=0;
+                    }
+                    return 0;
+                }
                 if (selector==WINE_GET_WINDOW_LONG_A || selector==WINE_GET_WINDOW_LONG_W ||
                     selector==WINE_GET_WINDOW_LONG_PTR_A || selector==WINE_GET_WINDOW_LONG_PTR_W) {
                     const int32_t offset = regs.gpr[2];
@@ -1112,6 +1164,7 @@ static int step(int single_slice) {
     case SURFACE_OPEN: regs.gpr[0]=surface_open(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40), (slot-2)/2 == SURFACE_OPEN32 ? 4 : 8,stack_argument(48),stack_argument(56),stack_argument(64),stack_argument(72),stack_argument(80)); break;
     case GUI_REQUEST: regs.gpr[0]=gui_request(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]); break;
     case WINDOW_STYLE_LONG: regs.gpr[0]=window_style_long(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]); break;
+    case WINDOW_QUERY: regs.gpr[0]=window_query(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case COMPOSITION_COMMIT: regs.gpr[0]=composition_commit(regs.gpr[1],regs.gpr[2]); break;
     case SURFACE_PRESENT: surface_present(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case ENTER_CS: regs.gpr[0] = enter_cs(regs.gpr[1]); break;
