@@ -46,3 +46,13 @@ SubtractRect
 UnionRect
 OffsetRect
 EnableMenuItem
+; AMD64 only
+IsWindow
+GetWindowLongA
+GetWindowLongW
+GetWindowLongPtrA
+GetWindowLongPtrW
+SetWindowLongA
+SetWindowLongW
+SetWindowLongPtrA
+SetWindowLongPtrW

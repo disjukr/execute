@@ -180,6 +180,34 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         return 1;
     }
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (op==GUI_READ_WINDOW_STYLE || op==GUI_PREPARE_WINDOW_EXSTYLE || op==GUI_WRITE_WINDOW_EXSTYLE) {
+        /* Result word 0 holds the Win32 error; zero is also a valid style. */
+        result[0]=1400; /* ERROR_INVALID_WINDOW_HANDLE */
+        if (!current || !w || !w->thread || w->desktop!=display_desktop) return 1;
+        if (op==GUI_READ_WINDOW_STYLE) {
+            result[0]=0;
+            result[1]=(int32_t)arg==GWL_EXSTYLE ? w->shared->info.style.ex : w->shared->info.style.ws;
+            return 1;
+        }
+        if (w->thread!=current) {
+            /* No synchronous inter-thread WndProc transport yet. */
+            result[0]=w->thread->process==current->process ? 120 : 5;
+            return 1;
+        }
+        result[0]=0;
+        result[1]=w->shared->info.style.ex;
+        if (op==GUI_PREPARE_WINDOW_EXSTYLE) {
+            result[2]=(unsigned)w->shared->info.wndproc;
+            result[3]=(unsigned)(w->shared->info.wndproc>>32);
+        } else {
+            SHARED_WRITE_BEGIN(w->shared,window_shm_t) {
+                set_window_ex_style(w,shared,arg);
+                fix_window_ex_style(shared);
+                result[2]=shared->info.style.ex;
+            } SHARED_WRITE_END;
+        }
+        return 1;
+    }
     if (op==GUI_IS_WINDOW || op==GUI_GET_WINDOW_BAND || op==GUI_IS_WINDOW_IN_DESTROY) {
         if (!current || !w || !w->thread || w->desktop!=display_desktop) return 0;
         if (op==GUI_IS_WINDOW) return 1;

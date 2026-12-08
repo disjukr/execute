@@ -48,7 +48,8 @@ Keep an unpatched upstream build for parity comparisons.
 The AMD64 Win32u runtime bridge recognizes the pinned Wine PE export and
 syscall stub for Wine's `NtUserCallHwnd(hwnd, NtUserCallHwnd_IsWindow)`
 and the read-only Execute-specific selector used by `is-window-in-destroy.patch`.
-All other selectors and arbitrary Windows syscall numbers remain unsupported.
+Only the named slices below are dispatched; arbitrary Windows syscall
+numbers remain unsupported.
 Apply the patch alongside `get-window-band.patch` when reproducing installed
 Notepad's imports against the full Wine PE; it adds the USER32 query for the
 `api-ms-win-rtcore-ntuser-private-l1-1-0` contract.
@@ -61,6 +62,17 @@ from message numbers nor exchanges handles with the host OS. Wine's full
 `send_destroy_message` and `destroy_window` must use the same window state
 (including real recursive child destruction). The patch does not change
 unmodified Wine's native Unix backend.
+
+AMD64 style queries cover `GWL_STYLE` and `GWL_EXSTYLE`; the A/W and
+pointer-sized setters support `GWL_EXSTYLE` on an HWND owned by the calling
+guest thread. They run `WM_STYLECHANGING` and `WM_STYLECHANGED` in that
+guest thread and commit the amended value to the Wine server in between,
+preserving `WS_EX_TOPMOST` and deriving `WS_EX_WINDOWEDGE` as in Wine.
+The stock pinned Wine USER32 wrappers use `NtUserCallHwndParam`,
+`NtUserSetWindowLong`, and `NtUserSetWindowLongPtr` without another patch.
+This is shared window state (including `WS_EX_ACCEPTFILES`), not browser
+file delivery. Other indexes and synchronous cross-thread setters are not
+implemented; setters cannot modify other guest processes' windows.
 
 To run the dispatch regression against the actual built Wine PE in addition
 to the self-contained fixture (build the corresponding Wine NTDLL for the

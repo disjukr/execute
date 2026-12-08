@@ -38,6 +38,26 @@ BOOL WINAPI IsWindowInDestroy(HWND hwnd)
     return hwnd && GuiRequest(hwnd,GUI_IS_WINDOW_IN_DESTROY,0,NULL);
 }
 
+#ifdef _WIN64
+BOOL WINAPI IsWindow(HWND hwnd)
+{
+    if (!hwnd) return FALSE;
+    if (GuiRequest(hwnd,GUI_IS_WINDOW,0,NULL)) return TRUE;
+    SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    return FALSE;
+}
+
+ULONG_PTR WindowStyleLong(HWND hwnd,INT offset,ULONG_PTR value,BOOL write);
+LONG WINAPI GetWindowLongA(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
+LONG WINAPI GetWindowLongW(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
+LONG_PTR WINAPI GetWindowLongPtrA(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
+LONG_PTR WINAPI GetWindowLongPtrW(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
+LONG WINAPI SetWindowLongA(HWND hwnd,INT offset,LONG value) { return WindowStyleLong(hwnd,offset,value,TRUE); }
+LONG WINAPI SetWindowLongW(HWND hwnd,INT offset,LONG value) { return WindowStyleLong(hwnd,offset,value,TRUE); }
+LONG_PTR WINAPI SetWindowLongPtrA(HWND hwnd,INT offset,LONG_PTR value) { return WindowStyleLong(hwnd,offset,value,TRUE); }
+LONG_PTR WINAPI SetWindowLongPtrW(HWND hwnd,INT offset,LONG_PTR value) { return WindowStyleLong(hwnd,offset,value,TRUE); }
+#endif
+
 int WINAPI GetSystemMetrics(int index)
 {
     switch (index) {

@@ -60,7 +60,8 @@ static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
 enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_CREATE_MUTANT, NATIVE_RELEASE_MUTANT, NATIVE_OPEN_SEMAPHORE, NATIVE_CREATE_SEMAPHORE, NATIVE_RELEASE_SEMAPHORE, NATIVE_UPDATE_WNF, NATIVE_QUERY_SYSTEM_EX, NATIVE_SET_VALUE_KEY, NATIVE_QUERY_OBJECT, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
-static uint64_t wine_user_call_hwnd_pc;
+enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_WIN32U_COUNT };
+static uint64_t wine_win32u_pc[WINE_WIN32U_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
 __attribute__((import_module("browser"),import_name("loadCodePageNls")))
@@ -71,8 +72,8 @@ EXPORT("bindNativeSyscallPC") void bind_native_syscall_pc(unsigned kind, uint64_
     if (kind < NATIVE_SYSCALL_COUNT && !native_syscall_pc[kind]) native_syscall_pc[kind] = pc;
 }
 
-EXPORT("bindWineUserCallHwndPC") void bind_wine_user_call_hwnd_pc(uint64_t pc) {
-    if (!wine_user_call_hwnd_pc) wine_user_call_hwnd_pc = pc;
+EXPORT("bindWineWin32uPC") void bind_wine_win32u_pc(unsigned kind, uint64_t pc) {
+    if (kind < WINE_WIN32U_COUNT && !wine_win32u_pc[kind]) wine_win32u_pc[kind] = pc;
 }
 
 static void init_nls_files(void) {
@@ -794,6 +795,64 @@ WINE_IMPORT("guest_vsnprintf")
 extern int guest_vsnprintf(uintptr_t, size_t, uintptr_t, uintptr_t);
 WINE_IMPORT("guest_vsnwprintf")
 extern int guest_vsnwprintf(uintptr_t, size_t, uintptr_t, uintptr_t);
+static uint64_t enter_guest_callback(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+
+/* The compact PE and Wine Win32u entry points share the same USER state.
+ * All callbacks execute in the owning emulated thread, not the host worker. */
+static uint32_t window_style_long(uint32_t hwnd,int32_t index,uint32_t value,int write) {
+    const int32_t exstyle=-20, style=-16;
+    if (index!=exstyle && (index!=style || write)) {
+        set_last_error(1413); /* ERROR_INVALID_INDEX outside this slice */
+        return 0;
+    }
+
+    /* Win64 has no red zone. Reserve 16 aligned bytes below the caller's RSP;
+     * the callback entry allocates its own frame strictly below this block. */
+    uint64_t scratch=(regs.gpr[4]-16)&~UINT64_C(15);
+    uint32_t words[4];
+    if (!guest_can_access(scratch,sizeof(words),WRITE|READ)) {
+        set_last_error(998); /* ERROR_NOACCESS */
+        return 0;
+    }
+    unsigned op=write ? GUI_PREPARE_WINDOW_EXSTYLE : GUI_READ_WINDOW_STYLE;
+    if (!gui_request(hwnd,op,(uint32_t)index,scratch)) {
+        set_last_error(1400);
+        return 0;
+    }
+    guest_read(words,scratch,sizeof(words));
+    if (words[0]) {
+        set_last_error(words[0]);
+        return 0;
+    }
+    if (!write) return words[1];
+
+    uint64_t proc=(uint64_t)words[2] | ((uint64_t)words[3]<<32);
+    uint32_t styles[2]={words[1],value};
+    if (!proc) {
+        set_last_error(1400);
+        return 0;
+    }
+    guest_write(scratch,styles,sizeof(styles));
+    enter_guest_callback(proc,hwnd,0x007c,(uint64_t)(int64_t)exstyle,scratch); /* WM_STYLECHANGING */
+    guest_read(styles,scratch,sizeof(styles));
+
+    /* Callback may change styleNew or destroy/re-create the window. The server
+     * revalidates both the generation and owner before committing styleNew. */
+    if (!gui_request(hwnd,GUI_WRITE_WINDOW_EXSTYLE,styles[1],scratch)) {
+        set_last_error(1400);
+        return 0;
+    }
+    guest_read(words,scratch,sizeof(words));
+    if (words[0]) {
+        set_last_error(words[0]);
+        return 0;
+    }
+    styles[0]=words[1]; styles[1]=words[2];
+    guest_write(scratch,styles,sizeof(styles));
+    enter_guest_callback(proc,hwnd,0x007d,(uint64_t)(int64_t)exstyle,scratch); /* WM_STYLECHANGED */
+    return words[1];
+}
+
 static int step(int single_slice) {
     mapping_checkpoint();
     unsigned event;
@@ -813,7 +872,7 @@ static int step(int single_slice) {
         if (event == KW_EV_FAULT) guest_fault(detail.addr,1u << detail.access);
         if (event == KW_EV_SYSCALL && regs.rip) {
             // Wine's own NtUserCallHwnd export, not an arbitrary raw syscall.
-            if (regs.rip == wine_user_call_hwnd_pc &&
+            if (regs.rip == wine_win32u_pc[WINE_CALL_HWND] &&
                 (uint32_t)regs.gpr[0] == WINE_NTUSER_CALL_HWND_SERVICE) {
                 const uint32_t selector = regs.gpr[2];
                 uint64_t hwnd = regs.gpr[10];
@@ -827,6 +886,26 @@ static int step(int single_slice) {
                     regs.gpr[0] = hwnd && gui_request((uint32_t)hwnd,GUI_IS_WINDOW_IN_DESTROY,0,0);
                     return 0;
                 }
+            }
+            if (regs.rip == wine_win32u_pc[WINE_CALL_HWND_PARAM] &&
+                (uint32_t)regs.gpr[0] == WINE_NTUSER_CALL_HWND_PARAM_SERVICE) {
+                const uint32_t selector = regs.gpr[8];
+                if (selector==WINE_GET_WINDOW_LONG_A || selector==WINE_GET_WINDOW_LONG_W ||
+                    selector==WINE_GET_WINDOW_LONG_PTR_A || selector==WINE_GET_WINDOW_LONG_PTR_W) {
+                    const int32_t offset = regs.gpr[2];
+                    if (offset == -20 || offset == -16) {
+                        regs.gpr[0]=window_style_long(regs.gpr[10],offset,0,0);
+                        return 0;
+                    }
+                }
+            }
+            if ((int32_t)regs.gpr[2] == -20 &&
+                ((regs.rip == wine_win32u_pc[WINE_SET_WINDOW_LONG] &&
+                  (uint32_t)regs.gpr[0] == WINE_NTUSER_SET_WINDOW_LONG_SERVICE) ||
+                 (regs.rip == wine_win32u_pc[WINE_SET_WINDOW_LONG_PTR] &&
+                  (uint32_t)regs.gpr[0] == WINE_NTUSER_SET_WINDOW_LONG_PTR_SERVICE))) {
+                regs.gpr[0]=window_style_long(regs.gpr[10],-20,regs.gpr[8],1);
+                return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_QUERY_SYSTEM_EX]) {
                 regs.gpr[0]=query_guest_system_information_ex(regs.gpr[10],regs.gpr[2],regs.gpr[8],
@@ -1027,6 +1106,7 @@ static int step(int single_slice) {
     case SURFACE_OPEN32:
     case SURFACE_OPEN: regs.gpr[0]=surface_open(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40), (slot-2)/2 == SURFACE_OPEN32 ? 4 : 8,stack_argument(48),stack_argument(56),stack_argument(64),stack_argument(72),stack_argument(80)); break;
     case GUI_REQUEST: regs.gpr[0]=gui_request(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]); break;
+    case WINDOW_STYLE_LONG: regs.gpr[0]=window_style_long(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]); break;
     case COMPOSITION_COMMIT: regs.gpr[0]=composition_commit(regs.gpr[1],regs.gpr[2]); break;
     case SURFACE_PRESENT: surface_present(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case ENTER_CS: regs.gpr[0] = enter_cs(regs.gpr[1]); break;
