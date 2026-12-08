@@ -908,6 +908,7 @@ WINE_IMPORT("guest_vsnwprintf")
 extern int guest_vsnwprintf(uintptr_t, size_t, uintptr_t, uintptr_t);
 uint64_t execute_exchange_guest_software_filter(uint64_t);
 uint32_t execute_guest_software_terminal(uintptr_t,uintptr_t,unsigned);
+int32_t execute_direct_unhandled_filter(uintptr_t);
 static uint64_t enter_guest_callback(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 
 /* Compact AMD64 Unicode pointer API. The broker owns the HWND and its
@@ -2656,6 +2657,9 @@ static int step(int single_slice) {
         }
         regs.gpr[0]=0xc00000bb;
         break;
+    case CALL_DIRECT_UNHANDLED_FILTER:
+        regs.gpr[0]=(uint32_t)execute_direct_unhandled_filter(regs.gpr[1]);
+        break;
     case EXIT_PROCESS: exit_process((uint32_t)regs.gpr[1]);
     }
     return 0;
@@ -2712,13 +2716,13 @@ static int software_stack_contains(const struct guest_thread *thread,uintptr_t v
 
 /* Only normal return is supported. A filter cannot resume an exception
  * through this bounded call. Existing CLR/GUI/FLS callbacks are untouched. */
-static uint32_t invoke_guest_software_filter(uint64_t filter,uintptr_t packet,
-    uintptr_t callback_rsp,uint64_t proof_version,uint32_t exception_code,unsigned flags)
+static int call_guest_software_filter(uint64_t filter,uintptr_t packet,
+    uintptr_t callback_rsp,uint64_t proof_version,int32_t *decision)
 {
     struct guest_thread *thread=active;
     const struct kw_x64_regs saved=regs;
     const uint32_t previous=thread->return_value;
-    uint32_t status=0xc00000bb;
+    int returned=0;
     thread->software_entry_pc=filter;
     thread->software_map_version=proof_version;
     regs.rip=filter;
@@ -2727,16 +2731,8 @@ static uint32_t invoke_guest_software_filter(uint64_t filter,uintptr_t packet,
     for (unsigned i=0;i<256;++i) {
         const int action=step(1);
         if (action==2) {
-            switch ((int32_t)regs.gpr[0]) {
-            case 0: /* EXCEPTION_CONTINUE_SEARCH, already at the entered root */
-            case 1: /* EXCEPTION_EXECUTE_HANDLER, normal terminal disposition */
-                status=exception_code;
-                break;
-            case -1: /* EXCEPTION_CONTINUE_EXECUTION */
-                status=(flags&1) ? 0xc0000025 : 0xc00000bb;
-                break;
-            default: status=0xc0000026; /* STATUS_INVALID_DISPOSITION */
-            }
+            *decision=(int32_t)regs.gpr[0];
+            returned=1;
             break;
         }
         if (action) break;
@@ -2744,7 +2740,86 @@ static uint32_t invoke_guest_software_filter(uint64_t filter,uintptr_t packet,
     thread->software_entry_pc=0;
     regs=saved;
     thread->return_value=previous;
-    return status;
+    return returned;
+}
+
+static uint32_t invoke_guest_software_filter(uint64_t filter,uintptr_t packet,
+    uintptr_t callback_rsp,uint64_t proof_version,uint32_t exception_code,unsigned flags)
+{
+    int32_t decision;
+    if (!call_guest_software_filter(filter,packet,callback_rsp,proof_version,&decision))
+        return 0xc00000bb;
+    switch (decision) {
+    case 0: /* EXCEPTION_CONTINUE_SEARCH, already at the entered root */
+    case 1: /* EXCEPTION_EXECUTE_HANDLER, normal terminal disposition */
+        return exception_code;
+    case -1:
+        return (flags&1) ? 0xc0000025 : 0xc00000bb;
+    default:
+        return 0xc0000026; /* STATUS_INVALID_DISPOSITION */
+    }
+}
+
+/* Direct KernelBase UnhandledExceptionFilter(EXCEPTION_POINTERS *), not Raise.
+ * In the admitted non-debugger customer-software case, invoke the same
+ * process-owned filter, passing the caller's original explicit pair. Return
+ * the LONG to the caller; no frame search, process exit, or resumption. */
+int32_t execute_direct_unhandled_filter(uintptr_t pair_va)
+{
+    enum { context_size=0x4d0, continue_search=0, execute_handler=1 };
+    struct guest_thread *thread=active;
+    if (!thread || !thread->teb || thread->software_dispatching || (pair_va&7))
+        return continue_search;
+    const uintptr_t live=thread->context.gpr[4];
+    if (!software_stack_contains(thread,live,8) || live<thread->stack_limit+128)
+        return continue_search;
+    struct execute_exception_pointers64 pair;
+    struct execute_exception_record64 record;
+    struct execute_exception_origin64 origin;
+    uintptr_t filter=0;
+    uint64_t proof_version=0;
+    int32_t decision=continue_search;
+    const uintptr_t callback_rsp=(live&~(uintptr_t)15)-72;
+    thread->software_dispatching=1;
+    begin_mapping();
+    if (!guest_can_access(pair_va,sizeof(pair),READ)) goto done;
+    guest_read(&pair,pair_va,sizeof(pair));
+    if (!pair.record || !pair.context || (pair.record&7) || (pair.context&15) ||
+        !guest_can_access(pair.record,sizeof(record),READ) ||
+        !guest_can_access(pair.context,context_size,READ)) goto done;
+    guest_read(&record,pair.record,sizeof(record));
+    guest_read(&origin,pair.context,sizeof(origin));
+    /* Nested (0x10), chained, system/debuggee, invalid or foreign-thread
+     * context isn't admitted. ContinueSearch leaves handling to the caller. */
+    if (record.chained || record.argument_count>15 || (record.flags&~1u) ||
+        (record.code&0x30000000u)!=0x20000000u || (origin.flags&0x100001)!=0x100001 ||
+        !origin.rip || origin.rip!=record.address ||
+        !software_stack_contains(thread,origin.rsp,8) ||
+        !guest_can_access(origin.rip,1,EXEC) ||
+        !guest_can_access(callback_rsp,40,WRITE)) goto done;
+    const uintptr_t peb=current_peb();
+    uint8_t debugged;
+    if (!peb || !guest_can_access(peb+2,1,READ)) goto done;
+    guest_read(&debugged,peb+2,1);
+    if (debugged) goto done;
+    filter=__atomic_load_n(&guest_software_top_filter,__ATOMIC_ACQUIRE);
+    if (filter) {
+        if (!execute_seh_filter_owned_v1(filter)) {
+            filter=0;
+            goto done;
+        }
+        guest_write(callback_rsp,&gates,8);
+        proof_version=mapping_version;
+    } else decision=execute_handler; /* Pinned Wine's no-debugger fallback. */
+done:
+    end_mapping();
+    if (filter) {
+        int32_t result;
+        if (call_guest_software_filter(filter,pair_va,callback_rsp,proof_version,&result))
+            decision=result==continue_search ? execute_handler : result;
+    }
+    thread->software_dispatching=0;
+    return decision;
 }
 
 /* Internal software Raise terminal decision. The pinned real Raise frontend

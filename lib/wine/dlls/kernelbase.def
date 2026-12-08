@@ -72,3 +72,4 @@ HeapSize=ntdll.RtlSizeHeap @67
 HeapValidate=kernel32.HeapValidate @68
 RaiseException @69
 SetUnhandledExceptionFilter=ExecuteSetUnhandledSoftwareFilter @70
+UnhandledExceptionFilter=ExecuteDirectUnhandledSoftwareFilter @71
