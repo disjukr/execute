@@ -253,6 +253,20 @@ int guest_can_access(uintptr_t va,size_t size,unsigned rights) {
 EXPORT("guestCanRead") int guest_can_read(uintptr_t va,size_t size) {
     return guest_can_access(va,size,READ);
 }
+/* All pages must meet both masks. The static unwinder holds map exclusion. */
+EXPORT("executeUnwindGuestRange")
+int execute_unwind_guest_range(uintptr_t va,size_t size,unsigned want,unsigned deny)
+{
+    if (!size || va>=VA_LIMIT || size>VA_LIMIT-va || (want|deny)>7) return 0;
+    const uintptr_t last=(va+size-1)&~(uintptr_t)(PAGE-1);
+    for (uintptr_t page=va&~(uintptr_t)(PAGE-1);;page+=PAGE) {
+        const uint64_t *entry=pte(page);
+        if (!entry || !*entry) return 0;
+        unsigned rights=(*entry>>1)&7;
+        if ((rights&want)!=want || (rights&deny)) return 0;
+        if (page==last) return 1;
+    }
+}
 static void validate(uintptr_t va,size_t size,unsigned access) {
     if (size && !has_access(va,size,access)) guest_fault(va,access);
 }

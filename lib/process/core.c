@@ -7,6 +7,7 @@
 
 #define EXPORT(n) __attribute__((export_name(n)))
 #include "memory.h"
+#include "static-unwind.h"
 #include "cwd-layout.h"
 #include "services.h"
 #include "builtin-images.h"
@@ -29,7 +30,7 @@ static struct execution_cpu *cpu_list;
 
 struct guest_thread {
     struct kw_x64_regs context;
-    uint64_t teb, stack_top;
+    uint64_t teb, stack_top, stack_limit;
     uint32_t pid, tid, return_value;
     uint64_t icount, tsc_offset;
     unsigned wine_polls;
@@ -285,6 +286,7 @@ EXPORT("init") void init(uint64_t image_base, uint64_t entry_pc, uint32_t pid, u
     active->pid = pid;
     active->tid = tid;
     active->stack_top = EXECUTE_STARTUP_BASE + STARTUP_SIZE;
+    active->stack_limit = active->stack_top - EXECUTE_GUEST_STACK_SIZE;
     // The first Worker initializes this process and its zero-filled RAM.
     if (image_base < 65536 || image_base % 65536 || image_base >= (1ull << 47) || entry_pc < image_base || entry_pc >= VA_LIMIT)
         __builtin_trap();
@@ -642,6 +644,7 @@ EXPORT("new_guest_thread") uint32_t new_guest_thread(size_t stack, uintptr_t sta
     t->pid = active->pid;
     t->tid = ids[1];
     t->stack_top = allocation + size;
+    t->stack_limit = guard+PAGE;
     init_guest_thread(allocation,current_peb(),guard+PAGE,t->stack_top,t->pid,t->tid);
     kw_x64_load_segment(&t->context,1,0x33);
     kw_x64_load_segment(&t->context,2,0x2b);
@@ -834,6 +837,32 @@ extern unsigned rtl_create_unicode_ascii(uintptr_t, uintptr_t);
 #undef RTL_GATE_RETURN
 WINE_IMPORT("execute_walk_unwind")
 extern uint32_t execute_walk_unwind(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t);
+WINE_IMPORT("execute_seh_unwind_static_v1")
+extern uint32_t execute_seh_unwind_static_v1(uintptr_t,uintptr_t,uintptr_t,uintptr_t);
+
+/* Private worker inspection only, no PE service gate. Input is a disposable
+ * AMD64 CONTEXT, not the live register block. Use authoritative thread stack
+ * bounds, never guest-writable NT_TIB fields. */
+EXPORT("executeStaticUnwindStepV1")
+uint32_t execute_static_unwind_step(uintptr_t context, uintptr_t result)
+{
+    enum { context_size=0x4d0 };
+    const size_t result_size=sizeof(struct execute_static_unwind_result_v1);
+    uint32_t status=0xc000000d;
+    struct guest_thread *thread=active;
+    if (!thread || !thread->teb || thread->stack_limit>=thread->stack_top ||
+        (context&15) || (result&7) || context>=VA_LIMIT || result>=VA_LIMIT ||
+        (context<=result ? result-context<context_size : context-result<result_size))
+        return status;
+    begin_mapping();
+    if (!guest_can_access(context,context_size,READ|WRITE) ||
+        !guest_can_access(result,result_size,READ|WRITE))
+        status=0xc0000005;
+    else status=execute_seh_unwind_static_v1(context,result,thread->stack_limit,thread->stack_top);
+    end_mapping();
+    return status;
+}
+
 WINE_IMPORT("guest_vsnprintf")
 extern int guest_vsnprintf(uintptr_t, size_t, uintptr_t, uintptr_t);
 WINE_IMPORT("guest_vsnwprintf")
