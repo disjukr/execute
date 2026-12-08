@@ -708,4 +708,7 @@ UINT WINAPI DragQueryFileA(HDROP drop, UINT index, LPSTR path, UINT capacity)
 }
 #include "shell-item-array.h"
 #include "shell-recent.h"
+#ifdef EXECUTE_STORAGE_RECENT_DIAGNOSTIC
+#include "../shell-associations/storage-recent.h"
+#endif
 #endif

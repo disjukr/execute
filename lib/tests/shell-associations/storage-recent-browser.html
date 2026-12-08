@@ -1,0 +1,48 @@
+<!doctype html><meta charset="utf-8"><title>Guest Shell private storage history</title>
+<output id="status">Running</output>
+<script type="module">
+import { runProcessGroup } from "/process-group.js";
+import { storageRecentStore } from "/fixture/storage-recent-store.mjs";
+const out=document.querySelector("#status");
+const bytes=async path=>new Uint8Array(await (await fetch(path)).arrayBuffer());
+const outcomes=[];
+try {
+  const baseURL=new URL("/assets/",location.href), exe="C:\\Fixtures\\storage-recent.exe";
+  const [module,file,shell,kernelbase]=await Promise.all([
+    WebAssembly.compileStreaming(fetch(new URL("process.wasm",baseURL))),
+    bytes("/fixture/storage-recent.exe"),bytes("/fixture/shell32.dll"),bytes("/assets/kernelbase.dll"),
+  ]);
+  for (const kind of ["enabled","disabled","canceled"]) {
+    const controller=new AbortController(), store=storageRecentStore(controller.signal), stats=[],deliveries=[],events=[];
+    let exit, error;
+    try {
+      exit=await runProcessGroup(module,{
+        [exe]:file,"shell32.dll":shell,"kernelbase.dll":kernelbase,
+      },exe,()=>{},{
+        baseURL,signal:controller.signal,
+        commandLine:`storage-recent.exe ${kind==="canceled" ? "x" : "1"}`,
+        // Enabling ordinary Shell recents alone must not authorize this route.
+        updateRecentDocuments(update) { events.push(update); return true; },
+        testStorageRecent:kind==="disabled" ? undefined : entry=>{
+          if (!Object.isFrozen(entry)) throw Error("Missing immutable IPC payload");
+          deliveries.push(entry);
+          return store.receive(entry);
+        },
+        statFile(path) {
+          stats.push(path);
+          if (!/^C:\\Books\\[^\\]+$/i.test(path)) throw Error("Unexpected stat path");
+          if (/\\Denied\.txt$/i.test(path)) throw Error("Scoped provider denied");
+          if (/\\Missing\.txt$/i.test(path)) return undefined;
+          if (/\\Folder\.txt$/i.test(path)) return {kind:"directory"};
+          if (kind==="canceled" && stats.length===2) {
+            controller.abort(new Error("Canceled during storage recent scoped stat"));
+          }
+          return {kind:"file"};
+        },
+      });
+    } catch (err) { error=String(err); }
+    outcomes.push({kind,exit,error,stats,deliveries,events,local:store.read()});
+  }
+  out.textContent=JSON.stringify({outcomes});
+} catch (err) { out.textContent=JSON.stringify({error:String(err),outcomes}); }
+</script>

@@ -131,3 +131,84 @@ Chromium uses its live configured clock. Use `--no-clock` with an older
 runtime for the expected clean-failure probe. The diagnostic's `tests/`
 directory contains allocator/clock-provenance fixture peers, not modules to
 load into the installed application.
+
+## Explicit guest storage-recent diagnostic: unnamed ordinal 903
+
+The optional storage variant adds Shell32 ordinal 903 to the ordinary
+association diagnostic, without changing its other exports/imports. The native
+COMDLG32 call forwards an absolute PIDL, a parsing-path string, and six more
+arguments to a Windows.Storage thunk. The two observed tail tuples are
+`(NULL,NULL,1,2,0,TRUE)` and `(NULL,NULL,0,3,0,TRUE)`. The mode numbers are
+opaque: native dialog state sets a mode at construction and can increment it
+later; this is not a claim that 2/3 always mean Open/Save. Windows COMDLG32
+checks `FOS_DONTADDTORECENT` before invoking the thunk. There is no shell
+transport, file-type registration, Explorer, native profile or host MRU
+implementation here.
+
+The private path needs **both** a separately built diagnostic DLL and an
+explicit per-launch sink in the internal `runProcessGroup` test options.
+The default runtime and the default association diagnostic do not export
+ordinal 903. Installing the optional DLL for a loader-only smoke **does not**
+enable storing files. The shipping launch wrapper and public Execute props
+never supply this sink; presence of an ordinary Recent Documents callback is
+not sufficient.
+
+With opt-in, the caller must be in the initial guest process, the PIDL must
+use the supported physical representation and agree case-insensitively with
+the provided absolute path, and the already scoped file provider must verify
+that the item is an existing regular `.txt` file. Child processes, unsupported
+paths or modes, missing/denied/unavailable metadata, directories, unknown
+extensions, and cancellation never enter the store. The separate private
+in-memory store deduplicates by path and mode and keeps both mode tags. It
+does not mutate the ordinary desktop MRU or write registry/filesystem state.
+
+```sh
+node lib/build.js /tmp/execute-runtime --with-tests
+node lib/wine/shell-associations/build.js /tmp/shell-associations
+node lib/wine/shell-associations/build.js /tmp/shell-storage --storage-recent
+node lib/tests/shell-associations/check-storage-recent.mjs /tmp/execute-runtime /tmp/shell-associations /tmp/shell-storage
+CHROME=/path/to/chromium node lib/tests/shell-associations/check-browser.mjs /tmp/execute-runtime /tmp/shell-storage --storage-recent
+```
+
+For a real installed app's loader-only diagnostic, use an isolated catalog
+to map `/tmp/shell-storage/shell32.dll` as logical `shell32.dll`, keep the
+original native COMDLG32, and do not set `testStorageRecent`. The test
+fixture illustrates the only opt-in sink if actually exercising update
+delivery in an isolated guest. The loader smoke does not prove that an
+arbitrary native PIDL shape or full Windows Recent Items behavior is supported.
+
+For a separate opt-in behavior smoke, first provide one disposable, existing
+text file through the already-authorized diagnostic filesystem. The following
+is internal browser-harness code, not a public Execute component option.
+`module`, `catalog`, `exe`, `write` and `launchOptions` are the selected
+diagnostic runtime, its native-app module catalog, and its existing launch
+configuration; `diagnosticFiles` is the preconfigured scoped provider.
+The callback both limits the stat to the test path and independently checks
+that no alternate path is accepted by the in-memory sink:
+
+```js
+import { runProcessGroup } from "/diagnostic/process-group.js";
+import { storageRecentStore } from "/diagnostic/storage-recent-store.mjs";
+
+const disposable = "C:\\ExecuteFixture\\recent-smoke.txt";
+const ownsPath = path =>
+  typeof path === "string" && path.toLowerCase() === disposable.toLowerCase();
+const controller = new AbortController();
+const store = storageRecentStore(controller.signal);
+
+const exit = await runProcessGroup(module, catalog, exe, write, {
+  ...launchOptions,
+  signal: controller.signal,
+  statFile(path) {
+    return ownsPath(path) ? diagnosticFiles.stat(disposable) : undefined;
+  },
+  testStorageRecent(update) {
+    return ownsPath(update.path) && store.receive(update);
+  },
+});
+console.log({ exit, privateRecentRecords: store.read() });
+```
+
+Use the already verified fixture mapping for `diagnosticFiles.stat`, not
+native profile paths or a hard-coded success response. Leave
+`testStorageRecent` unset for a binding-only run.
