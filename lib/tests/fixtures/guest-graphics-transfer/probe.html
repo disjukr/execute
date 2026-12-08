@@ -1,0 +1,76 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Execute private guest staging proof</title>
+<div id="display" style="width:300px;height:150px"></div>
+<script type="module">
+import {runProcessGroup} from "/process-group.js";
+import {connectGraphicsRenderer} from "/graphics/renderer-client.js";
+const colors = [255,0,0,255,0,255,0,255,0,0,255,255,255,255,0,255];
+const expectedBGRA = [0,0,255,255,0,255,0,255,255,0,0,255,0,255,255,255];
+const BrowserWorker=globalThis.Worker;
+let rendererStarts=0;
+globalThis.Worker=class extends BrowserWorker {
+  constructor(url,...options) {
+    if (new URL(url,location.href).pathname==="/graphics/renderer-worker.js") rendererStarts++;
+    super(url,...options);
+  }
+};
+window.run = (async () => {
+  const baseURL = new URL("/assets/",location.href);
+  const display = document.querySelector("#display");
+  const exe = "C:\\guest-graphics-transfer.exe";
+  const [module,file,kernelbase] = await Promise.all([
+    WebAssembly.compileStreaming(fetch(new URL("process.wasm",baseURL))),
+    fetch("/guest-graphics-transfer.exe").then(async r=>new Uint8Array(await r.arrayBuffer())),
+    fetch(new URL("kernelbase.dll",baseURL)).then(async r=>new Uint8Array(await r.arrayBuffer())),
+  ]);
+  const images = {[exe]:file,"kernelbase.dll":kernelbase};
+  let transfers=0, report;
+  let called = false;
+  const plain = await runProcessGroup(module,images,exe,()=>{}, {baseURL,display,commandLine:"#"});
+  if (plain!==42 || rendererStarts || document.querySelector("canvas")) throw Error("ordinary guest did not reject the graphics probe");
+  const enabled = await runProcessGroup(module,images,exe,()=>{}, {
+    baseURL,display, commandLine:"+",
+    async testGraphicsTransfer({width,height,bytesPerRow,bytes}) {
+      if (called) throw Error("rejected or unassociated transfer reached the host");
+      called = true;
+      ++transfers;
+      if (width!==2 || height!==2 || bytesPerRow!==9 || !(bytes instanceof Uint8Array) ||
+          !(bytes.buffer instanceof ArrayBuffer) || String(bytes)!=="0,0,255,255,0,255,0,255,165,255,0,0,255,0,255,255,255")
+        throw Error("incorrect bounded guest upload "+String(bytes));
+      const canvas = document.createElement("canvas");
+      canvas.width=width;canvas.height=height;
+      canvas.id="renderer-canvas";
+      document.body.append(canvas);
+      const client = await connectGraphicsRenderer(new Worker("/graphics/renderer-worker.js",{type:"module"}));
+      try {
+        const device = await client.createDevice({backend:"webgpu",canvasFormat:"bgra8unorm",
+          canvas:canvas.transferControlToOffscreen()});
+        const desc = {width,height,format:"bgra8unorm"};
+        const region = {x:0,y:0,width,height};
+        const source = await device.createTexture2D(desc);
+        const present = await device.createTexture2D(desc);
+        const upload = await device.uploadTexture2D(source,region,{data:bytes,bytesPerRow});
+        const copy = await device.copyTexture2D(source,present,region,{x:0,y:0});
+        const destroy = await device.destroyTexture(source);
+        const readback = [...await device.readTexture2D(present,region)];
+        const submit = await device.presentTexture2D(present);
+        const complete = await device.waitForSerial(submit);
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        const copyCanvas = document.createElement("canvas");
+        copyCanvas.width=width;copyCanvas.height=height;
+        const ctx = copyCanvas.getContext("2d");
+        ctx.drawImage(canvas,0,0);
+        const rendered = [...ctx.getImageData(0,0,width,height).data];
+        if (String(readback)!==String(expectedBGRA) || String(rendered)!==String(colors))
+          throw Error("real GPU/readback pixels differ: "+String(readback)+" → "+String(rendered));
+        await device.dispose();
+        report = {serials:[upload,copy,destroy,submit],complete,rendered,readback};
+      } catch (error) { report={error:error.stack||String(error)}; return 0xc0000001; }
+      finally { client.close(); }
+      return 0;
+    },
+  });
+  return {plain,enabled,starts:rendererStarts,transfers,report};
+})();
+</script>
