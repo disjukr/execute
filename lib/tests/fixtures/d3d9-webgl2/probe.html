@@ -29,16 +29,65 @@ window.resizeMain=()=>{
   event.send({kind:"resize",hwnd:event.hwnd,tid:event.tid,width:19,height:13,maximized:false});
 };
 window.resizeBitmap=width=>{windows.get("Legacy WebGL2").canvas.width=width;};
-async function control(fixture) {
+async function control(fixture,selected=worker) {
   const channel=new MessageChannel();
   const promise=new Promise((resolve,reject)=>{
     channel.port1.onmessage=({data})=>{channel.port1.close();data.error ? reject(Error(data.error)) : resolve(data);};
   });
-  worker.postMessage({fixture,port:channel.port2},[channel.port2]);
+  selected.postMessage({fixture,port:channel.port2},[channel.port2]);
   return promise;
 }
 window.lose=async()=>{await control("lose-webgl");await device.lost;return lost;};
 window.counters=()=>control("webgl-counts");
+window.verifyRetainedBackend=async()=>{
+  const firstWorker=new Worker("/legacy-renderer.js",{type:"module"});
+  const secondWorker=new Worker("/legacy-renderer.js",{type:"module"});
+  const firstClient=await connectGraphicsRenderer(firstWorker);
+  const secondClient=await connectGraphicsRenderer(secondWorker);
+  try {
+    const create=client=>client.createDevice({backend:"webgl2",canvas:new OffscreenCanvas(11,7)});
+    const [a,b]=await Promise.all([create(firstClient),create(secondClient)]);
+    const shape={width:11,height:7,format:"rgba8unorm"};
+    const [target,other]=await Promise.all([a.createTexture2D(shape),b.createTexture2D(shape)]);
+    const bytes=new Uint8Array(88);
+    const layout=new DataView(bytes.buffer);
+    [[0,0],[7,0],[0,5]].forEach(([x,y],i)=>{
+      const pos=28+i*20; // byte stream offset 8 and StartVertex 1
+      layout.setFloat32(pos,x,true); layout.setFloat32(pos+4,y,true);
+      layout.setFloat32(pos+12,1,true); layout.setUint32(pos+16,0x0016d62c,true);
+    });
+    const bad=await a.createImmutableVertexBuffer(new Uint8Array(bytes.length));
+    const handle=await a.createImmutableVertexBuffer(bytes);
+    bytes.fill(0);
+    const invalid=async(op,code)=>{
+      try { await op(); }
+      catch(error) { if (error.code===code) return; throw error; }
+      throw Error("Retained renderer accepted invalid operation: "+code);
+    };
+    await invalid(()=>a.legacy9DrawVertexBuffer(target,handle,2,1),"invalid-input");
+    await invalid(()=>a.legacy9DrawVertexBuffer(target,handle,8,0xffffffff),"invalid-input");
+    await invalid(()=>a.legacy9DrawVertexBuffer(target,bad,8,1),"invalid-input");
+    await invalid(()=>a.legacy9DrawVertexBuffer(target,target,8,1),"invalid-resource");
+    await invalid(()=>b.legacy9DrawVertexBuffer(other,handle,8,1),"invalid-resource");
+    await a.destroyVertexBuffer(bad);
+    await a.legacy9Clear(target,0x00ff0000);
+    await a.legacy9DrawVertexBuffer(target,handle,8,1);
+    const serial=await a.legacy9DrawVertexBuffer(target,handle,8,1);
+    const {bitmap}=await a.snapshotTexture2D(target,serial);
+    const ctx=new OffscreenCanvas(11,7).getContext("2d");
+    try { ctx.drawImage(bitmap,0,0); } finally { bitmap.close(); }
+    await a.destroyVertexBuffer(handle);
+    await invalid(()=>a.legacy9DrawVertexBuffer(target,handle,8,1),"invalid-resource");
+    const counts=await control("webgl-counts",firstWorker);
+    await control("lose-webgl",firstWorker);
+    await a.lost;
+    await invalid(()=>a.legacy9DrawVertexBuffer(target,handle,8,1),"device-lost");
+    await b.legacy9Clear(other,0);
+    return {counts,pixels:[[1,1],[9,6]].map(([x,y])=>Array.from(ctx.getImageData(x,y,1,1).data))};
+  } finally {
+    firstClient.close(); secondClient.close();
+  }
+};
 async function transfer({legacy9,command,resource,width,height,color,bytes,publishLegacy9,commitLegacy9Reset}) {
   if (legacy9!==true) throw Error("Unexpected fixture family");
   pixelInfo.trace.push(command);
