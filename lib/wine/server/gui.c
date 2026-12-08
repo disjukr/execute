@@ -1123,6 +1123,42 @@ EXPORT("pointerInput") int pointer_input(unsigned tid,unsigned hwnd,int x,int y,
     result[1]=(unsigned)y+(unsigned)w->window_rect.top+(unsigned)w->frame_top;
     return 1;
 }
+/* Convert a same-owner child-local pixel into desktop coordinates while
+ * rejecting all ancestor clipping and obsolete client geometry. */
+static bool updown_fixture_click_position(const struct window *w,int x,int y,int *sx,int *sy)
+{
+    int64_t relative_x=x,relative_y=y;
+    struct thread *owner=w->thread;
+    for (unsigned depth=0; w && w!=display_desktop->top_window && depth<10; ++depth) {
+        if (w->thread!=owner || !w->has_surface_geometry || !w->frame_recorded || w->in_destroy ||
+            !(w->shared->info.style.ws&WS_VISIBLE) || relative_x<0 || relative_y<0 ||
+            relative_x>=w->client_rect.right-w->client_rect.left ||
+            relative_y>=w->client_rect.bottom-w->client_rect.top) return false;
+        relative_x+=(int64_t)w->window_rect.left+w->frame_left;
+        relative_y+=(int64_t)w->window_rect.top+w->frame_top;
+        w=w->parent;
+    }
+    if (w!=display_desktop->top_window || relative_x<INT_MIN || relative_x>INT_MAX ||
+        relative_y<INT_MIN || relative_y>INT_MAX) return false;
+    *sx=relative_x; *sy=relative_y;
+    return true;
+}
+EXPORT("upDownFixtureClick") int updown_fixture_click(unsigned tid,unsigned hwnd,atom_t atom,
+                                                     int dx,int dy,int ux,int uy)
+{
+    struct window *w=updown_fixture_child(hwnd,atom,get_ptid_entry(tid));
+    int down_x,down_y,up_x,up_y;
+    if (!w || !updown_fixture_click_position(w,dx,dy,&down_x,&down_y) ||
+        !updown_fixture_click_position(w,ux,uy,&up_x,&up_y)) return 0;
+    /* The genuine full DOM click has already happened. Queue paired native
+     * button events before the guest may run its possibly destructive down
+     * callback; no browser or guest pointer capture is fabricated. */
+    if (!pointer_input(tid,hwnd,dx,dy,1) || !pointer_input(tid,hwnd,ux,uy,0)) return 0;
+    result[0]=up_x;
+    result[1]=up_y;
+    return 1;
+}
+
 /* Physical keys held on the browser's guest input surface, not host OS
  * keystate. Track extended modifier variants separately so focus hand-off
  * can send the same real Wine hardware release before clearing the HWND. */

@@ -626,6 +626,12 @@ HWND WINAPI GetFocus(void)
 }
 static BOOL activate_mouse_window(HWND hwnd)
 {
+#ifdef EXECUTE_USER32_UPDOWN_FIXTURE
+    /* This attested horizontal child probe accepts real mouse clicks, but
+     * doesn't invent child keyboard activation or a focus transition. */
+    if ((GetWindowLongW(hwnd,GWL_STYLE)&(WS_CHILD|0x40))==(WS_CHILD|0x40))
+        return TRUE;
+#endif
     WNDPROC proc=window_procedure(hwnd);
     if (!proc || GetFocus()==hwnd) return TRUE;
     LRESULT mode=proc(hwnd,WM_MOUSEACTIVATE,(WPARAM)hwnd,MAKELPARAM(HTCLIENT,WM_LBUTTONDOWN));
