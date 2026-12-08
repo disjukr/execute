@@ -102,6 +102,7 @@ enum window_service {
     GUI_DWM_COMPOSITION_TIMING = 76,
     GUI_READ_WINDOW_CAPTION = 77,
     GUI_WRITE_WINDOW_CAPTION = 78,
+    GUI_QUERY_THREAD_INFO = 79,
     GUI_SHELL_RESTRICTED = 80
 };
 enum window_input_query {
@@ -111,7 +112,8 @@ enum window_input_query {
 };
 enum {
     GUEST_USER_ATOM_NAME_MAX = 255,
-    GUEST_WINDOW_CAPTION_MAX = 32767
+    GUEST_WINDOW_CAPTION_MAX = 32767,
+    GUEST_GUI_THREAD_INFO_WORDS = 11
 };
 /* A fixed 96-DPI guest frame, not the browser's CSS decorations. */
 enum {
@@ -144,7 +146,8 @@ enum window_relation {
     WINDOW_QUERY_ANCESTOR_PARENT = 19,
     WINDOW_QUERY_ANCESTOR_ROOT = 20,
     WINDOW_QUERY_ANCESTOR_ROOT_OWNER = 21,
-    WINDOW_QUERY_LAST_ACTIVE_POPUP = 22
+    WINDOW_QUERY_LAST_ACTIVE_POPUP = 22,
+    WINDOW_QUERY_DESKTOP = 23
 };
 enum dwm_chrome_query {
     DWM_CHROME_CAPTION_BUTTONS = 0,

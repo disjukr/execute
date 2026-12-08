@@ -159,3 +159,12 @@ has its own typed USER handle but no owning application thread or surface.
 GetLastActivePopup reads Wine's activation history, with a stale child or
 popup falling back to the still-live owner; it does not pick based on
 Z-order, window primary status, or browser focus alone.
+
+Compact and pinned Wine `GetDesktopWindow` return the real desktop HWND
+before any app creates a window. `GetGUIThreadInfo` snapshots a live guest
+input queue in one server request; thread ID zero selects the desktop's
+foreground queue. The output is the 72-byte AMD64 Win32 structure and
+preserves both the size field and surrounding guest memory. An empty
+input queue returns empty info, matching pinned Wine; the snapshot only
+reports capture, menu, move/size and caret state already stored in Wine.
+No host desktop or host input state is queried.

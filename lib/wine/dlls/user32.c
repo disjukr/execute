@@ -52,6 +52,15 @@ BOOL WINAPI IsWindow(HWND hwnd)
 }
 
 ULONG_PTR WindowQuery(HWND hwnd,unsigned op,ULONG_PTR arg);
+BOOL QueryGuiThreadInfo(DWORD tid,GUITHREADINFO *info);
+HWND WINAPI GetDesktopWindow(void)
+{
+    return (HWND)WindowQuery(NULL,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_DESKTOP);
+}
+BOOL WINAPI GetGUIThreadInfo(DWORD tid,GUITHREADINFO *info)
+{
+    return QueryGuiThreadInfo(tid,info);
+}
 DWORD WINAPI GetWindowThreadProcessId(HWND hwnd,DWORD *pid)
 {
     return WindowQuery(hwnd,GUI_QUERY_WINDOW_THREAD,(ULONG_PTR)pid);

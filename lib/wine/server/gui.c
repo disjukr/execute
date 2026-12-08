@@ -374,6 +374,44 @@ static unsigned query_window_relation(struct window *win,unsigned relation)
     return related ? related->handle : 0;
 }
 
+/* One snapshot from the Wine queue in the server worker. Keep the wire
+ * handles 32-bit; the guest core expands them to AMD64 GUITHREADINFO. */
+static unsigned gui_thread_info[GUEST_GUI_THREAD_INFO_WORDS];
+EXPORT("guiThreadInfoBuffer") unsigned *gui_thread_info_buffer(void) { return gui_thread_info; }
+EXPORT("queryGuiThreadInfo") unsigned query_gui_thread_info(unsigned caller,unsigned target)
+{
+    struct object *origin=get_ptid_entry(caller);
+    if (!origin || origin->ops!=&thread_ops) return STATUS_INVALID_HANDLE;
+    current=(struct thread *)origin;
+    memset(gui_thread_info,0,sizeof(gui_thread_info));
+    const struct thread_input *input;
+    if (!target) input=display_desktop ? display_desktop->foreground_input : NULL;
+    else {
+        struct object *object=get_ptid_entry(target);
+        struct thread *thread=object && object->ops==&thread_ops ? (struct thread *)object : NULL;
+        input=thread && thread->queue ? thread->queue->input : NULL;
+    }
+    /* This desktop keeps all its queues exclusively in this Wine server.
+     * A missing queue yields empty info, as in pinned Wine. */
+    if (!input || input->desktop!=display_desktop) return STATUS_SUCCESS;
+    const input_shm_t *shared=input->shared;
+    const user_handle_t capture=shared->capture, menu=shared->menu_owner;
+    const user_handle_t move=shared->move_size, caret=shared->caret;
+    gui_thread_info[0]=(menu ? GUI_INMENUMODE : 0) | (move ? GUI_INMOVESIZE : 0) |
+                       (caret ? GUI_CARETBLINKING : 0);
+    gui_thread_info[1]=shared->active;
+    gui_thread_info[2]=shared->focus;
+    gui_thread_info[3]=capture;
+    gui_thread_info[4]=menu;
+    gui_thread_info[5]=move;
+    gui_thread_info[6]=caret;
+    gui_thread_info[7]=shared->caret_rect.left;
+    gui_thread_info[8]=shared->caret_rect.top;
+    gui_thread_info[9]=shared->caret_rect.right;
+    gui_thread_info[10]=shared->caret_rect.bottom;
+    return STATUS_SUCCESS;
+}
+
 EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned op,unsigned arg)
 {
     current=get_ptid_entry(tid);
@@ -447,6 +485,13 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     }
     if (op==GUI_POST_QUIT && current && current->queue) {
         req_post_quit_message(&(struct post_quit_message_request){.exit_code=arg},NULL);
+        return 1;
+    }
+    if (op==GUI_QUERY_WINDOW_RELATION && arg==WINDOW_QUERY_DESKTOP) {
+        result[0]=result[1]=result[2]=result[3]=0;
+        if (!current || hwnd) result[0]=87;
+        else if (start_display()) result[1]=display_desktop->top_window->handle;
+        else result[0]=8; /* ERROR_NOT_ENOUGH_MEMORY */
         return 1;
     }
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);

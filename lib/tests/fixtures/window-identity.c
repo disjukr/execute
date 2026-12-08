@@ -9,6 +9,10 @@ __declspec(dllimport) HWND WINAPI NtUserGetForegroundWindow(void);
 __declspec(dllimport) ULONG_PTR WINAPI NtUserGetThreadState(UINT);
 __declspec(dllimport) INT WINAPI NtUserInternalGetWindowText(HWND,WCHAR *,INT);
 __declspec(dllimport) HWND WINAPI NtUserGetAncestor(HWND,UINT);
+__declspec(dllimport) BOOL WINAPI NtUserGetGUIThreadInfo(DWORD, GUITHREADINFO *);
+__declspec(dllimport) ULONG_PTR WINAPI NtUserCallNoParam(UINT);
+#define THREAD_INFO NtUserGetGUIThreadInfo
+#define DESKTOP() ((HWND)NtUserCallNoParam(WINE_GET_DESKTOP_WINDOW_SELECTOR))
 #define ANCESTOR NtUserGetAncestor
 #define VALID(h) ((BOOL)NtUserCallHwnd(h,WINE_NTUSER_IS_WINDOW_SELECTOR))
 #define LAST_ACTIVE(h) ((HWND)NtUserCallHwnd(h,WINE_GET_LAST_ACTIVE_POPUP_SELECTOR))
@@ -43,6 +47,8 @@ __declspec(dllimport) INT WINAPI InternalGetWindowText(HWND,WCHAR *,INT);
 #define INTERNAL_TITLE InternalGetWindowText
 #define TITLE_LENGTH GetWindowTextLengthW
 #define ANCESTOR GetAncestor
+#define THREAD_INFO GetGUIThreadInfo
+#define DESKTOP GetDesktopWindow
 #define VALID IsWindow
 #define LAST_ACTIVE GetLastActivePopup
 #define ACTIVE GetActiveWindow
@@ -117,6 +123,25 @@ static void check_class(HWND hwnd,const WCHAR *expected,UINT length)
         ExitProcess(28);
 #endif
 }
+static void check_gui_thread(DWORD tid,HWND active,HWND focus)
+{
+    struct { GUITHREADINFO info; UINT sentinel; } state={.info={.cbSize=sizeof(GUITHREADINFO),
+        .flags=~0u,.hwndCaret=(HWND)(UINT_PTR)0x123,.rcCaret={1,2,3,4}},.sentinel=0xdeadcafe};
+    SetLastError(127);
+    if (!THREAD_INFO(tid,&state.info) || state.sentinel!=0xdeadcafe || GetLastError()!=127 ||
+        state.info.cbSize!=sizeof(GUITHREADINFO) || state.info.hwndActive!=active ||
+        state.info.hwndFocus!=focus || state.info.flags || state.info.hwndCapture ||
+        state.info.hwndMenuOwner || state.info.hwndMoveSize || state.info.hwndCaret ||
+        state.info.rcCaret.left || state.info.rcCaret.top ||
+        state.info.rcCaret.right || state.info.rcCaret.bottom)
+        ExitProcess(65);
+    state.info.cbSize-=4;
+    state.info.flags=1234;
+    if (THREAD_INFO(tid,&state.info) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        state.info.flags!=1234 || state.sentinel!=0xdeadcafe ||
+        THREAD_INFO(tid,(GUITHREADINFO *)(UINT_PTR)0x123) || GetLastError()!=ERROR_NOACCESS)
+        ExitProcess(66);
+}
 static void with_server_windows(WCHAR *cmd)
 {
     HWND owner=handle(&cmd), popup=handle(&cmd), disabled=handle(&cmd), hidden=handle(&cmd);
@@ -134,7 +159,7 @@ static void with_server_windows(WCHAR *cmd)
     if (PARENT(child)!=owner || PARENT(sibling)!=owner || PARENT(popup)!=owner ||
         PARENT(owner) || WINDOW(popup,GW_OWNER)!=owner || WINDOW(child,GW_OWNER)) ExitProcess(6);
     HWND desktop=ANCESTOR(owner,GA_PARENT);
-    if (!desktop || !VALID(desktop) || desktop==owner || desktop==popup ||
+    if (!desktop || DESKTOP()!=desktop || !VALID(desktop) || desktop==owner || desktop==popup ||
         ANCESTOR(popup,GA_PARENT)!=desktop || ANCESTOR(foreign,GA_PARENT)!=desktop ||
         ANCESTOR(desktop,GA_PARENT) || ANCESTOR(desktop,GA_ROOT)!=desktop ||
         ANCESTOR(desktop,GA_ROOTOWNER) || ANCESTOR(popup,GA_ROOT)!=popup ||
@@ -162,6 +187,11 @@ static void with_server_windows(WCHAR *cmd)
     SetLastError(222);
     if (ACTIVE()!=owner || FOCUS()!=owner || FOREGROUND()!=foreign || GetLastError()!=222)
         ExitProcess(31);
+    check_gui_thread(own_tid,owner,owner);
+    check_gui_thread(foreign_tid,foreign,foreign);
+    check_gui_thread(0,foreign,foreign);
+    check_gui_thread(~0u,NULL,NULL);
+    check_gui_thread(foreign_pid,NULL,NULL); /* PID and TID share indices, not types. */
     check_class(owner,L"QueryWindow",11);
     check_class(child,L"QueryWindow",11);
     check_class(foreign,L"qUERYwINDOW",11);
@@ -299,6 +329,7 @@ void start(void)
 #ifdef TEST_WINE_WIN32U
     if (*cmd=='^') { NtUserGetThreadState(~0u); ExitProcess(32); }
     if (*cmd=='+') { default_caption(NULL,WM_USER,0,0); ExitProcess(59); }
+    if (*cmd=='|') { NtUserCallNoParam(~0u); ExitProcess(67); }
     if (*cmd=='=') { NtUserMessageCall(NULL,WM_SETTEXT,0,0,NULL,0,0); ExitProcess(59); }
     if (*cmd=='_') { NtUserMessageCall(NULL,WM_SETTEXT,0,0,NULL,WINE_MESSAGE_DEF_WINDOW_PROC,TRUE); ExitProcess(59); }
     if (*cmd=='$') {
@@ -315,12 +346,18 @@ void start(void)
         ExitProcess(24);
     }
 #endif
-    if (*cmd=='~') ExitProcess(!FOREGROUND() && !ACTIVE() && !FOCUS() ? 42 : 32);
+    if (*cmd=='~') {
+        check_gui_thread(0,NULL,NULL);
+        ExitProcess(!FOREGROUND() && !ACTIVE() && !FOCUS() ? 42 : 32);
+    }
     if (*cmd=='#') {
         with_server_windows(cmd+1);
         ExitProcess(42);
     }
 
+    const HWND desktop_before_window=DESKTOP();
+    if (!desktop_before_window || !VALID(desktop_before_window)) ExitProcess(68);
+    check_gui_thread(0,NULL,NULL);
     const WCHAR name[]=L"WindowIdentityFixture";
     WNDCLASSW cls={.lpszClassName=name,.lpfnWndProc=wndproc};
     if (!RegisterClassW(&cls)) ExitProcess(13);
@@ -331,11 +368,14 @@ void start(void)
         WINDOW(hidden,GW_OWNER)!=owner || WINDOW(owner,GW_ENABLEDPOPUP)!=popup ||
         !VISIBLE(owner) || !VISIBLE(popup) || VISIBLE(hidden) || ENABLED(hidden)) ExitProcess(14);
     HWND desktop=ANCESTOR(owner,GA_PARENT);
-    if (!desktop || !VALID(desktop) || desktop!=ANCESTOR(popup,GA_PARENT) ||
+    if (!desktop || desktop!=desktop_before_window || DESKTOP()!=desktop || !VALID(desktop) ||
+        desktop!=ANCESTOR(popup,GA_PARENT) ||
         ANCESTOR(owner,GA_ROOT)!=owner || ANCESTOR(popup,GA_ROOT)!=popup ||
         ANCESTOR(popup,GA_ROOTOWNER)!=owner || LAST_ACTIVE(owner)!=owner) ExitProcess(63);
     check_dpi(owner);
     if (ACTIVE()!=owner || FOCUS()!=owner || FOREGROUND()!=owner) ExitProcess(33);
+    check_gui_thread(GetCurrentThreadId(),owner,owner);
+    check_gui_thread(0,owner,owner);
     check_class(owner,L"WindowIdentityFixture",21);
 #ifndef TEST_WINE_WIN32U
     check_message_caption(owner);

@@ -51,6 +51,8 @@ EnableMenuItem
 ; AMD64 only
 IsWindow
 GetWindowThreadProcessId
+GetDesktopWindow
+GetGUIThreadInfo
 GetWindow
 GetParent
 GetAncestor

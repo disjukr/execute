@@ -32,3 +32,5 @@ wine_stub NtUserGetThreadState, WINE_GET_THREAD_STATE_SERVICE
 wine_stub NtUserInternalGetWindowText, WINE_GET_WINDOW_TEXT_SERVICE
 wine_stub NtUserMessageCall, WINE_MESSAGE_CALL_SERVICE
 wine_stub NtUserGetAncestor, WINE_GET_WINDOW_ANCESTOR_SERVICE
+wine_stub NtUserGetGUIThreadInfo, WINE_GET_GUI_THREAD_INFO_SERVICE
+wine_stub NtUserCallNoParam, WINE_CALL_NO_PARAM_SERVICE
