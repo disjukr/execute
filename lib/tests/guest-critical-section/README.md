@@ -43,3 +43,13 @@ Runtime must contain its own process-group.js. Omit CHROME for Node. Use
 spin binding, add `--spin` to both commands, and use `--spin --expect-missing`
 against the otherwise unchanged pre-spin runtime (08c7870). No mock
 success is allowed.
+
+Use `--wait` in place of `--spin` for the independent UCRT nonalertable
+`WaitForSingleObject` import. Three actual AMD64 PE fixtures import it via
+KernelBase (#79), the UCRT synchronization API-set, or plain Kernel32.
+Node checks binding and PE export address identity; Chromium runs real
+guest workers and verifies polling, finite timeout while a sibling is
+suspended, successful completion and repeat wait, and invalid/closed
+handles with LastError. This does not add alertable waiting or assume other
+object families are supported. The pre-forward runtime still succeeds for
+the plain Kernel32 path and rejects the two new paths.
