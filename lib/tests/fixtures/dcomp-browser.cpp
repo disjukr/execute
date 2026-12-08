@@ -22,6 +22,10 @@ static IDCompositionTarget *clip_target;
 static IDCompositionVisual2 *clip_root,*clip_branch,*clip_leaf;
 static IDCompositionRectangleClip *clip_object;
 static void prepare_clipping();
+static IDCompositionTarget *affine_target;
+static IDCompositionVisual2 *affine_parent,*affine_child;
+static IDCompositionMatrixTransform *affine_object;
+static void prepare_affine();
 
 static void require(bool check, unsigned error) { if (!check) ExitProcess(error); }
 extern "C" __declspec(dllimport) int _cputs(const char *);
@@ -85,6 +89,17 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
         case 'H':
             require(SUCCEEDED(producer_device->Commit()),58);
             _cputs("share-producer-committed\n");
+            return 0;
+        case '8': {
+            const D2D_MATRIX_3X2_F rotate={0,1,-1,0,32,-10};
+            require(SUCCEEDED(consumer_visual->SetTransform(rotate)) && SUCCEEDED(device->Commit()),125);
+            _cputs("share-consumer-rotated\n");
+            return 0;
+        }
+        case '9':
+            require(SUCCEEDED(consumer_visual->SetTransform(static_cast<IDCompositionTransform *>(nullptr))) &&
+                SUCCEEDED(device->Commit()),126);
+            _cputs("share-consumer-reset\n");
             return 0;
         case 'V':
             tint_lower=TRUE;
@@ -169,9 +184,59 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             _cputs("clip-empty\n");
             return 0;
         }
-        case 'Q':
+        case '1':
             require(clip_target->Release()==0 && clip_root->Release()==0 &&
                 clip_branch->Release()==0 && clip_leaf->Release()==0,102);
+            prepare_affine();
+            require(SUCCEEDED(device->Commit()),111);
+            _cputs("affine-identity\n");
+            return 0;
+        case '2': {
+            const union {UINT32 bits;float value;} nan={0x7fc00000};
+            require(SUCCEEDED(affine_object->SetMatrixElement(2,0,5.0f)) &&
+                affine_object->SetMatrixElement(-1,0,5.0f)==E_INVALIDARG &&
+                affine_object->SetMatrixElement(2,2,5.0f)==E_INVALIDARG &&
+                affine_object->SetMatrixElement(2,0,nan.value)==E_INVALIDARG,112);
+            _cputs("affine-staged\n");
+            return 0;
+        }
+        case '3':
+            require(SUCCEEDED(device->Commit()),113);
+            _cputs("affine-shifted\n");
+            return 0;
+        case '4': {
+            const D2D_MATRIX_3X2_F rotate={0,1,-1,0,30,0};
+            require(SUCCEEDED(affine_parent->SetTransform(rotate)) && SUCCEEDED(device->Commit()),114);
+            _cputs("affine-rotated\n");
+            return 0;
+        }
+        case '5': {
+            const D2D_MATRIX_3X2_F skew={1,0,1,1,8,0};
+            const union {UINT32 bits;float value;} nan={0x7fc00000};
+            const D2D_MATRIX_3X2_F invalid={nan.value,0,1,1,8,0};
+            require(SUCCEEDED(affine_parent->SetTransform(skew)) &&
+                affine_parent->SetTransform(invalid)==E_INVALIDARG && SUCCEEDED(device->Commit()),115);
+            _cputs("affine-skewed\n");
+            return 0;
+        }
+        case '6': {
+            const D2D_MATRIX_3X2_F degenerate={1,1,1,1,0,0};
+            require(SUCCEEDED(affine_parent->SetTransform(degenerate)) && SUCCEEDED(device->Commit()),116);
+            _cputs("affine-degenerate\n");
+            return 0;
+        }
+        case '7': {
+            const D2D_MATRIX_3X2_F scale={2,0,0,1,0,0};
+            require(SUCCEEDED(affine_parent->SetTransform(static_cast<IDCompositionTransform *>(nullptr))) &&
+                SUCCEEDED(affine_child->SetTransform(scale)) && affine_object->Release()==0 &&
+                SUCCEEDED(device->Commit()),117);
+            affine_object=nullptr;
+            _cputs("affine-scaled\n");
+            return 0;
+        }
+        case 'Q':
+            require(affine_target->Release()==0 && affine_parent->Release()==0 &&
+                affine_child->Release()==0,118);
             lower->Release();
             upper->Release();
             root->Release();
@@ -391,6 +456,35 @@ static void prepare_clipping()
     content->Release();
 }
 
+static void prepare_affine()
+{
+    require(SUCCEEDED(device->CreateTargetForHwnd(target_hwnd,FALSE,&affine_target)) &&
+        SUCCEEDED(device->CreateVisual(&affine_parent)) && SUCCEEDED(device->CreateVisual(&affine_child)) &&
+        SUCCEEDED(device->CreateMatrixTransform(&affine_object)),119);
+    const IID base_transform={0xfd55faa7,0x37e0,0x4c20,{0x95,0xd2,0x9b,0xe4,0x5b,0xc3,0x3f,0x55}};
+    IUnknown *identity=nullptr;
+    require(SUCCEEDED(affine_object->QueryInterface(base_transform,reinterpret_cast<void **>(&identity))) &&
+        identity==affine_object && identity->Release()==1,120);
+    IDCompositionDesktopDevice *different_device=nullptr;
+    IDCompositionMatrixTransform *foreign=nullptr;
+    require(SUCCEEDED(DCompositionCreateDevice2(nullptr,__uuidof(IDCompositionDesktopDevice),
+        reinterpret_cast<void **>(&different_device))) && SUCCEEDED(different_device->CreateMatrixTransform(&foreign)) &&
+        affine_child->SetTransform(foreign)==E_INVALIDARG,121);
+    require(foreign->Release()==0 && different_device->Release()==0,122);
+    IUnknown *content=nullptr;
+    const D2D_MATRIX_3X2_F identity_matrix={1,0,0,1,0,0};
+    const D2D_RECT_F local_clip={0,0,8,6};
+    require(SUCCEEDED(device->CreateSurfaceFromHwnd(lower_hwnd,&content)) &&
+        SUCCEEDED(affine_child->SetContent(content)) && SUCCEEDED(affine_child->SetClip(local_clip)) &&
+        SUCCEEDED(affine_child->SetOffsetX(2.0f)) && SUCCEEDED(affine_child->SetOffsetY(3.0f)) &&
+        SUCCEEDED(affine_child->SetTransform(identity_matrix)) &&
+        SUCCEEDED(affine_child->SetTransform(affine_object)) && SUCCEEDED(affine_object->SetMatrix(identity_matrix)),123);
+    require(SUCCEEDED(affine_parent->SetOffsetX(5.0f)) && SUCCEEDED(affine_parent->SetOffsetY(2.0f)) &&
+        SUCCEEDED(affine_parent->AddVisual(affine_child,TRUE,nullptr)) &&
+        SUCCEEDED(affine_target->SetRoot(affine_parent)),124);
+    content->Release();
+}
+
 extern "C" void start(void)
 {
     check_shared_handle();
@@ -415,7 +509,7 @@ extern "C" void start(void)
     wc.lpszClassName=L"DComp fixture";
     require(RegisterClassW(&wc)!=0,5);
     target_hwnd=CreateWindowExW(0,wc.lpszClassName,L"Composition target",WS_VISIBLE|WS_OVERLAPPEDWINDOW,
-        10,10,80,55,nullptr,nullptr,nullptr,nullptr);
+        10,10,80,100,nullptr,nullptr,nullptr,nullptr);
     upper_hwnd=CreateWindowExW(WS_EX_LAYERED,wc.lpszClassName,L"Composition upper",WS_VISIBLE|WS_POPUP,
         120,10,24,18,nullptr,nullptr,nullptr,nullptr);
     lower_hwnd=CreateWindowExW(WS_EX_LAYERED,wc.lpszClassName,L"Composition lower",WS_VISIBLE|WS_POPUP,

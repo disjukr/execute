@@ -18,6 +18,9 @@ typedef struct visual visual;
 typedef struct source source;
 typedef struct gaussian gaussian;
 typedef struct rectangle_clip rectangle_clip;
+typedef struct matrix_transform matrix_transform;
+struct affine { float v[6]; };
+static const struct affine identity_affine={{1,0,0,1,0,0}};
 struct clip_rect { float left,top,right,bottom; };
 typedef struct device_iface { vtbl vt; device *owner; } device_iface;
 struct device {
@@ -40,7 +43,9 @@ struct visual {
     ULONG refs;
     device *dev;
     float x, y;
-    double commit_x, commit_y;
+    struct affine matrix;
+    matrix_transform *transform;
+    BOOL matrix_set;
     target *root_of;
     visual *parent, *children, *next, *prev;
     source *content;
@@ -68,7 +73,13 @@ struct rectangle_clip {
     device *dev;
     struct clip_rect bounds;
 };
-static const void *const device1_vt[], *const device2_vt[], *const device3_vt[], *const desktop_vt[],
+struct matrix_transform {
+    vtbl vt;
+    ULONG refs;
+    device *dev;
+    struct affine matrix;
+};
+static const void *const matrix_vt[], *const device1_vt[], *const device2_vt[], *const device3_vt[], *const desktop_vt[],
     *const target_vt[], *const visual_vt[], *const source_vt[], *const gaussian_vt[], *const rectangle_clip_vt[];
 static target *bound_targets; /* Checked across all devices in this process. */
 
@@ -78,6 +89,9 @@ static const IID device2_iid = {0x75f6468d,0x1b8e,0x447c,{0x9b,0xc6,0x75,0xfe,0x
 static const IID device3_iid = {0x0987cb06,0xf916,0x48bf,{0x8d,0x35,0xce,0x76,0x41,0x78,0x1b,0xd9}};
 static const IID effect_iid = {0xec81b08f,0xbfcb,0x4e8d,{0xb1,0x93,0xa9,0x15,0x58,0x79,0x99,0xe8}};
 static const IID filter_iid = {0x30c421d5,0x8cb2,0x4e9f,{0xb1,0x33,0x37,0xbe,0x27,0x0d,0x4a,0xc2}};
+static const IID transform3d_iid = {0x71185722,0x246b,0x41f2,{0xaa,0xd1,0x04,0x43,0xf7,0xf4,0xbf,0xc2}};
+static const IID transform_iid = {0xfd55faa7,0x37e0,0x4c20,{0x95,0xd2,0x9b,0xe4,0x5b,0xc3,0x3f,0x55}};
+static const IID matrix_iid = {0x16cdff07,0xc503,0x419c,{0x83,0xf2,0x09,0x65,0xc7,0xaf,0x1f,0xa6}};
 static const IID clip_iid = {0x64ac3703,0x9d3f,0x45ec,{0xa1,0x09,0x7c,0xac,0x0e,0x7a,0x13,0xa7}};
 static const IID rectangle_clip_iid = {0x9842ad7d,0xd9cf,0x4908,{0xae,0xd7,0x48,0xb5,0x1d,0xa5,0xe7,0xc2}};
 static const IID gaussian_iid = {0x45d4d0b7,0x1bd4,0x454e,{0x88,0x94,0x2b,0xfa,0x68,0x44,0x30,0x33}};
@@ -175,6 +189,24 @@ static HRESULT WINAPI clip_query(rectangle_clip *clip, REFIID iid, void **out)
     *out=clip;
     return S_OK;
 }
+static ULONG WINAPI matrix_addref(matrix_transform *m) { return ++m->refs; }
+static ULONG WINAPI matrix_release(matrix_transform *m)
+{
+    ULONG refs=--m->refs;
+    if (!refs) { drop(m->dev); dispose(m); }
+    return refs;
+}
+static HRESULT WINAPI matrix_query(matrix_transform *m, REFIID iid, void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!same_iid(iid,&unknown_iid) && !same_iid(iid,&effect_iid) &&
+        !same_iid(iid,&transform3d_iid) && !same_iid(iid,&transform_iid) && !same_iid(iid,&matrix_iid))
+        return E_NOINTERFACE;
+    matrix_addref(m);
+    *out=m;
+    return S_OK;
+}
 static ULONG WINAPI visual_addref(visual *v) { return ++v->refs; }
 static HRESULT WINAPI visual_clear(visual *);
 static ULONG WINAPI visual_release(visual *v)
@@ -185,6 +217,7 @@ static ULONG WINAPI visual_release(visual *v)
         if (v->content) source_release(v->content);
         if (v->blur) gaussian_release(v->blur);
         if (v->clip) clip_release(v->clip);
+        if (v->transform) matrix_release(v->transform);
         if (v->retained_share) CloseHandle(v->retained_share);
         drop(v->dev);
         dispose(v);
@@ -216,6 +249,53 @@ static HRESULT WINAPI visual_y(visual *v, float y)
 {
     if (!finite_float(y)) return E_INVALIDARG;
     v->y=y;
+    return S_OK;
+}
+static BOOL valid_matrix(const struct affine *matrix)
+{
+    if (!matrix) return FALSE;
+    for (unsigned i=0;i<6;++i) if (!finite_float(matrix->v[i])) return FALSE;
+    return TRUE;
+}
+static HRESULT WINAPI create_matrix(device_iface *iface, matrix_transform **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    matrix_transform *m=allocate(sizeof(*m));
+    if (!m) return E_OUTOFMEMORY;
+    *m=(matrix_transform){matrix_vt,1,iface->owner,identity_affine};
+    retain(m->dev);
+    *out=m;
+    return S_OK;
+}
+static HRESULT WINAPI matrix_set(matrix_transform *m, const struct affine *matrix)
+{
+    if (!valid_matrix(matrix)) return E_INVALIDARG;
+    m->matrix=*matrix;
+    return S_OK;
+}
+static HRESULT WINAPI matrix_set_element(matrix_transform *m, unsigned row, unsigned column, float value)
+{
+    if (row>=3 || column>=2 || !finite_float(value)) return E_INVALIDARG;
+    m->matrix.v[row*2+column]=value;
+    return S_OK;
+}
+static HRESULT WINAPI visual_transform(visual *v, matrix_transform *m)
+{
+    if (m && (m->vt!=matrix_vt || m->dev!=v->dev)) return E_INVALIDARG;
+    if (m) matrix_addref(m);
+    if (v->transform) matrix_release(v->transform);
+    v->transform=m;
+    v->matrix_set=FALSE;
+    return S_OK;
+}
+static HRESULT WINAPI visual_matrix(visual *v, const struct affine *matrix)
+{
+    if (!valid_matrix(matrix)) return E_INVALIDARG;
+    v->matrix=*matrix;
+    if (v->transform) matrix_release(v->transform);
+    v->transform=NULL;
+    v->matrix_set=TRUE;
     return S_OK;
 }
 /* The public clip APIs clamp finite local coordinates to ±2^21. */
@@ -446,6 +526,20 @@ static visual *next_visual(visual *v)
     while (v && !v->next) v=v->parent;
     return v ? v->next : NULL;
 }
+static const struct affine *visual_affine(const visual *v)
+{
+    return v->transform ? &v->transform->matrix : v->matrix_set ? &v->matrix : &identity_affine;
+}
+static BOOL has_linear_transform(const visual *v)
+{
+    const float *m=visual_affine(v)->v;
+    return m[0]!=1 || m[1]!=0 || m[2]!=0 || m[3]!=1;
+}
+static BOOL has_translation(const visual *v)
+{
+    const float *m=visual_affine(v)->v;
+    return v->x!=0 || v->y!=0 || m[4]!=0 || m[5]!=0;
+}
 static HRESULT WINAPI commit(device_iface *iface)
 {
     const device *d=iface->owner;
@@ -453,7 +547,9 @@ static HRESULT WINAPI commit(device_iface *iface)
     for (target *t=d->targets;t;t=t->next) {
         if (++count>DCOMP_MAX_RECORDS) return E_OUTOFMEMORY;
         for (visual *v=t->root;v;v=next_visual(v))
-            if (((v->clip || v->static_clip) && (count+=3)>DCOMP_MAX_RECORDS) ||
+            if ((has_linear_transform(v) && (count+=4)>DCOMP_MAX_RECORDS) ||
+                (!has_linear_transform(v) && has_translation(v) && (count+=2)>DCOMP_MAX_RECORDS) ||
+                ((v->clip || v->static_clip) && (count+=3)>DCOMP_MAX_RECORDS) ||
                 (v->retained_share && ++count>DCOMP_MAX_RECORDS) ||
                 (v->content && ++count>DCOMP_MAX_RECORDS) ||
                 (v->blur && v->blur->sigma>0 && (count+=2)>DCOMP_MAX_RECORDS)) return E_OUTOFMEMORY;
@@ -465,33 +561,37 @@ static HRESULT WINAPI commit(device_iface *iface)
         layers[index++]=target_record(t);
         visual *v=t->root;
         while (v) {
-            v->commit_x=v->x+(v->parent ? v->parent->commit_x : 0);
-            v->commit_y=v->y+(v->parent ? v->parent->commit_y : 0);
+            const float *m=visual_affine(v)->v;
+            if (has_linear_transform(v) || has_translation(v)) {
+                /* Local OffsetX/Y are applied BEFORE the 2D matrix. */
+                float x=(double)m[0]*v->x+(double)m[2]*v->y+m[4];
+                float y=(double)m[1]*v->x+(double)m[3]*v->y+m[5];
+                if (!finite_float(x) || !finite_float(y)) { dispose(layers); return E_INVALIDARG; }
+                if (has_linear_transform(v)) {
+                    layers[index++]=(struct layer){0,m[0],m[1],DCOMP_BEGIN_MATRIX};
+                    layers[index++]=(struct layer){0,m[2],m[3],DCOMP_MATRIX_ROW_TWO};
+                    layers[index++]=(struct layer){0,x,y,DCOMP_MATRIX_ROW_THREE};
+                } else layers[index++]=(struct layer){0,x,y,DCOMP_BEGIN_TRANSLATION};
+            }
             if (v->clip || v->static_clip) {
                 const struct clip_rect *bounds=v->clip ? &v->clip->bounds : &v->clip_bounds;
-                const float left=v->commit_x+bounds->left, top=v->commit_y+bounds->top;
-                const float right=v->commit_x+bounds->right, bottom=v->commit_y+bounds->bottom;
-                if (!finite_float(left) || !finite_float(top) || !finite_float(right) || !finite_float(bottom))
-                    { dispose(layers); return E_INVALIDARG; }
-                layers[index++]=(struct layer){0,left,top,DCOMP_BEGIN_CLIP};
-                layers[index++]=(struct layer){0,right,bottom,DCOMP_CLIP_BOUNDS};
+                layers[index++]=(struct layer){0,bounds->left,bounds->top,DCOMP_BEGIN_CLIP};
+                layers[index++]=(struct layer){0,bounds->right,bounds->bottom,DCOMP_CLIP_BOUNDS};
             }
             if (v->blur && v->blur->sigma>0)
                 layers[index++]=(struct layer){0,v->blur->sigma,0,DCOMP_BEGIN_BLUR};
-            if (v->retained_share || v->content) {
-                const float x=v->commit_x, y=v->commit_y;
-                if (!finite_float(x) || !finite_float(y)) { dispose(layers); return E_INVALIDARG; }
-                if (v->retained_share)
-                    layers[index++]=(struct layer){(UINT_PTR)v->retained_share,x,y,DCOMP_SOURCE_SHARE};
-                if (v->content)
-                    layers[index++]=(struct layer){(UINT_PTR)v->content->hwnd,x,y,DCOMP_SOURCE_HWND};
-            }
+            if (v->retained_share)
+                layers[index++]=(struct layer){(UINT_PTR)v->retained_share,0,0,DCOMP_SOURCE_SHARE};
+            if (v->content)
+                layers[index++]=(struct layer){(UINT_PTR)v->content->hwnd,0,0,DCOMP_SOURCE_HWND};
             if (v->children) { v=v->children; continue; }
             while (v) {
                 if (v->blur && v->blur->sigma>0)
                     layers[index++]=(struct layer){0,0,0,DCOMP_END_BLUR};
                 if (v->clip || v->static_clip)
                     layers[index++]=(struct layer){0,0,0,DCOMP_END_CLIP};
+                if (has_linear_transform(v) || has_translation(v))
+                    layers[index++]=(struct layer){0,0,0,DCOMP_END_TRANSFORM};
                 if (v->next) { v=v->next; break; }
                 v=v->parent;
             }
@@ -576,7 +676,7 @@ static HRESULT WINAPI from_shared_visual(device_iface *iface, HANDLE handle, REF
     return S_OK;
 }
 
-#define TRANSFORMS no_object,no_object,no_object,no_object,no_object,no_group, \
+#define TRANSFORMS no_object,no_object,no_object,no_object,create_matrix,no_group, \
     no_object,no_object,no_object,no_object,no_group,no_object,create_rectangle_clip,no_object
 #define DEVICE_PREFIX device_query,device_addref,device_release,commit,not_implemented,not_implemented
 #define DEVICE2_PREFIX DEVICE_PREFIX,create_visual,no_factory,no_surface,no_surface,TRANSFORMS
@@ -599,12 +699,16 @@ static const void *const source_vt[] = {source_query,source_addref,source_releas
 static const void *const visual_vt[] = {
     visual_query,visual_addref,visual_release,
     not_implemented,visual_x,not_implemented,visual_y, /* animated offset, constant offset */
-    not_implemented,not_implemented, /* transform object and matrix */
+    visual_transform,visual_matrix, /* transform object and matrix */
     not_implemented,visual_set_effect,not_implemented,not_implemented, /* parent, effect, interpolation, border */
     visual_clip_object,visual_clip_rect, /* clip object and rectangle */
     visual_set_content,visual_insert,visual_remove,visual_clear,
     not_implemented, /* composite mode */
     not_implemented,not_implemented /* Visual2: opacity mode, backface visibility */
+};
+static const void *const matrix_vt[] = {
+    matrix_query,matrix_addref,matrix_release,
+    matrix_set,not_implemented,matrix_set_element /* animated element, constant element */
 };
 static const void *const rectangle_clip_vt[] = {
     clip_query,clip_addref,clip_release,
