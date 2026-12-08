@@ -129,3 +129,18 @@ RTL_GATE_VOID(RtlInitNlsTables, (uintptr_t, uintptr_t, uintptr_t, uintptr_t), (r
 RTL_GATE_RETURN(uint32_t, RtlCustomCPToUnicodeN, (uintptr_t, uintptr_t, uint32_t, uintptr_t, uintptr_t, uint32_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40), stack_argument(48)))
 RTL_GATE_RETURN(uint32_t, RtlUnicodeToCustomCPN, (uintptr_t, uintptr_t, uint32_t, uintptr_t, uintptr_t, uint32_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40), stack_argument(48)))
 RTL_GATE_RETURN(uint32_t, RtlUpcaseUnicodeToCustomCPN, (uintptr_t, uintptr_t, uint32_t, uintptr_t, uintptr_t, uint32_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40), stack_argument(48)))
+
+/* Descriptor structures and offsets only; guest data never changes host access. */
+RTL_GATE_RETURN(uint32_t, RtlCreateSecurityDescriptor, (uintptr_t, uint32_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_RETURN(uint8_t, RtlValidSecurityDescriptor, (uintptr_t), (regs.gpr[1]))
+RTL_GATE_RETURN(uint32_t, RtlLengthSecurityDescriptor, (uintptr_t), (regs.gpr[1]))
+RTL_GATE_RETURN(uint32_t, RtlGetOwnerSecurityDescriptor, (uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_RETURN(uint32_t, RtlSetOwnerSecurityDescriptor, (uintptr_t, uintptr_t, uint8_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_RETURN(uint32_t, RtlGetGroupSecurityDescriptor, (uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_RETURN(uint32_t, RtlSetGroupSecurityDescriptor, (uintptr_t, uintptr_t, uint8_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_RETURN(uint32_t, RtlGetDaclSecurityDescriptor, (uintptr_t, uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
+RTL_GATE_RETURN(uint32_t, RtlSetDaclSecurityDescriptor, (uintptr_t, uint8_t, uintptr_t, uint8_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
+RTL_GATE_RETURN(uint32_t, RtlGetSaclSecurityDescriptor, (uintptr_t, uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
+RTL_GATE_RETURN(uint32_t, RtlSetSaclSecurityDescriptor, (uintptr_t, uint8_t, uintptr_t, uint8_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
+RTL_GATE_RETURN(uint32_t, RtlGetControlSecurityDescriptor, (uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_RETURN(uint32_t, RtlSetControlSecurityDescriptor, (uintptr_t, uint16_t, uint16_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
