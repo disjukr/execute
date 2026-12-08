@@ -30,6 +30,7 @@ GetTextMetricsW
 GetTextExtentPoint32W
 GetTextExtentExPointW
 TextOutW
+ExtTextOutW
 GetDeviceCaps
 GetDCDpiScaleValue
 GetMapMode

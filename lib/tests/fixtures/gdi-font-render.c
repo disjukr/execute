@@ -41,6 +41,31 @@ static void render_and_check(HDC dc)
         SetBkMode(dc,OPAQUE)!=TRANSPARENT || !TextOutW(dc,36,4,L" ",1) ||
         GetPixel(dc,38,8)!=RGB(255,255,255)) ExitProcess(4);
 
+    const COLORREF opaque=RGB(255,255,255);
+    const RECT fill={49,33,63,37},letter={40,39,45,44},outside={70,70,80,80};
+    RECT clip_box;
+    if (SetBkMode(dc,TRANSPARENT)!=OPAQUE ||
+        IntersectClipRect(dc,0,30,56,48)!=SIMPLEREGION ||
+        !ExtTextOutW(dc,0,0,ETO_OPAQUE,&fill,NULL,0,NULL) ||
+        GetPixel(dc,50,34)!=opaque || GetPixel(dc,56,34)!=background ||
+        !ExtTextOutW(dc,36,24,ETO_CLIPPED,&outside,L"A",1,NULL) ||
+        GetPixel(dc,40,41)!=background ||
+        !ExtTextOutW(dc,36,24,ETO_CLIPPED|ETO_OPAQUE,&letter,L"A",1,NULL) ||
+        GetPixel(dc,39,41)!=background || GetPixel(dc,40,41)!=RGB(0,0,0) ||
+        GetPixel(dc,44,43)!=opaque || GetPixel(dc,45,41)!=background ||
+        GetClipBox(dc,&clip_box)!=SIMPLEREGION ||
+        clip_box.left!=0 || clip_box.top!=30 || clip_box.right!=56 || clip_box.bottom!=48)
+        ExitProcess(17);
+    INT dx=5;
+    RECT must_not_fill={46,40,50,46};
+    if (ExtTextOutW(dc,0,0,ETO_GLYPH_INDEX|ETO_OPAQUE,&must_not_fill,L"A",1,NULL) ||
+        ExtTextOutW(dc,0,0,ETO_OPAQUE,&must_not_fill,L"A",1,&dx) ||
+        ExtTextOutW(dc,0,0,ETO_OPAQUE,&must_not_fill,L"AZ",2,NULL) ||
+        ExtTextOutW(NULL,0,0,ETO_OPAQUE,&must_not_fill,NULL,0,NULL) ||
+        GetPixel(dc,48,43)!=background ||
+        SelectClipRgn(dc,NULL)!=SIMPLEREGION || SetBkMode(dc,OPAQUE)!=TRANSPARENT)
+        ExitProcess(18);
+
     if (TextOutW(dc,45,4,L"AZ",2) || GetPixel(dc,50,15)!=background ||
         GetPixel(dc,58,20)!=background ||
         SelectObject(dc,old_font)!=face || SelectObject(dc,old_brush)!=brush ||

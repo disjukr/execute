@@ -1878,38 +1878,57 @@ static void paint_outline(const struct outline_path *path,const paint_target *ta
     }
 }
 
-BOOL WINAPI TextOutW(HDC hdc,int x,int y,const WCHAR *text,int count)
+static void paint_text_background(const paint_target *target,const WINEREGION *clip,
+                                  const RECT *rect,DWORD color)
 {
-    if (count<0 || (count && !text) ||
+    RECT piece;
+    UINT next=0;
+    if (!clip_rect_empty(rect))
+        while (next_clip_rect(clip,&next,rect,&piece))
+            paint_target_rect(target,&piece,0,color);
+}
+
+static BOOL text_out(HDC hdc,int x,int y,UINT flags,const RECT *rect,const WCHAR *text,UINT count)
+{
+    if (count>INT_MAX || (count && !text) ||
         (SIZE_T)count>(~(ULONG_PTR)0-(ULONG_PTR)text)/sizeof(*text) ||
         (SIZE_T)count>~(SIZE_T)0/sizeof(struct outline_path)) return FALSE;
     DC *dc=get_dc_ptr(hdc);
     if (!dc) return FALSE;
-    if (!count) { release_dc_ptr(dc); return TRUE; }
+    BOOL explicit_fill=rect && (flags&ETO_OPAQUE);
+    BOOL explicit_clip=rect && (flags&ETO_CLIPPED);
+    if (!count && !explicit_fill) { release_dc_ptr(dc); return TRUE; }
 
     browser_device *device=(browser_device *)dc->physDev;
-    if (dc->physDev==&dc->nulldrv || !device->selected_face || dc->attr->map_mode!=MM_TEXT ||
-        dc->attr->text_align!=(TA_LEFT|TA_TOP|TA_NOUPDATECP) ||
-        device->selected_metrics.tmUnderlined || device->selected_metrics.tmStruckOut ||
-        (device->selected_quality!=DEFAULT_QUALITY &&
-         device->selected_quality!=ANTIALIASED_QUALITY &&
-         device->selected_quality!=NONANTIALIASED_QUALITY)) {
+    if (dc->physDev==&dc->nulldrv ||
+        (count && (!device->selected_face || dc->attr->map_mode!=MM_TEXT ||
+                   dc->attr->text_align!=(TA_LEFT|TA_TOP|TA_NOUPDATECP) ||
+                   device->selected_metrics.tmUnderlined || device->selected_metrics.tmStruckOut ||
+                   (device->selected_quality!=DEFAULT_QUALITY &&
+                    device->selected_quality!=ANTIALIASED_QUALITY &&
+                    device->selected_quality!=NONANTIALIASED_QUALITY)))) {
         release_dc_ptr(dc);
         return FALSE;
     }
-    POINT origin;
-    if (!map_point(dc,(POINT){x,y},&origin,FALSE)) { release_dc_ptr(dc); return FALSE; }
-    const struct gdi_face_design *face=&device->selected_face->face;
+    POINT origin={0};
+    RECT effect={0};
+    if (explicit_fill || explicit_clip) effect=*rect;
+    if ((count && !map_point(dc,(POINT){x,y},&origin,FALSE)) ||
+        ((explicit_fill || explicit_clip) && !map_rectangle(dc,&effect,FALSE))) {
+        release_dc_ptr(dc);
+        return FALSE;
+    }
     const TEXTMETRICW *metrics=&device->selected_metrics;
-    struct outline_path *paths=calloc(count,sizeof(*paths));
-    if (!paths) { release_dc_ptr(dc); return FALSE; }
+    struct outline_path *paths=count ? calloc(count,sizeof(*paths)) : NULL;
+    if (count && !paths) { release_dc_ptr(dc); return FALSE; }
 
     /* Parse every glyph before modifying the surface. Missing/compound
      * glyphs or invalid trailing UTF-16 cannot leave partial text or erase
      * the background. No synthetic fallback or shaping is attempted here. */
     INT width=0,glyph_count=0;
     BOOL ok=FALSE;
-    for (INT i=0;i<count;i++) {
+    for (INT i=0;i<(INT)count;i++) {
+        const struct gdi_face_design *face=&device->selected_face->face;
         UINT glyph=sfnt_next_glyph(face,text,count,&i);
         if (!glyph) goto done;
         INT advance=sfnt_glyph_advance(face,device->selected_scale,glyph);
@@ -1925,31 +1944,46 @@ BOOL WINAPI TextOutW(HDC hdc,int x,int y,const WCHAR *text,int count)
     HGDIOBJ clip_handle=dc->hClipRgn;
     WINEREGION *clip=clip_handle ? GDI_GetObjPtr(clip_handle,NTGDI_OBJ_REGION) : NULL;
     DWORD color,background=0;
-    BOOL opaque=dc->attr->background_mode==OPAQUE;
+    /* Wine fills the explicit rectangle regardless of background mode.
+     * With both ETO flags that fill covers the whole allowed text area. */
+    BOOL cell_fill=count && dc->attr->background_mode==OPAQUE && !(explicit_fill && explicit_clip);
     if ((!target.bitmap || target.dib.bit_count==32) && (!clip_handle || clip) &&
-        resolve_paint_color(&target,dc->attr->text_color,&color) &&
-        (!opaque || resolve_paint_color(&target,dc->attr->background_color,&background))) {
-        const RECT *limit=&dc->device_rect;
-        if (opaque) {
-            INT64 right=min((INT64)limit->right,(INT64)origin.x+width);
-            INT64 bottom=min((INT64)limit->bottom,(INT64)origin.y+metrics->tmHeight);
-            RECT cell={max(limit->left,origin.x),max(limit->top,origin.y),(LONG)right,(LONG)bottom},piece;
-            UINT next=0;
-            if (!clip_rect_empty(&cell))
-                while (next_clip_rect(clip,&next,&cell,&piece))
-                    paint_target_rect(&target,&piece,0,background);
+        (!count || resolve_paint_color(&target,dc->attr->text_color,&color)) &&
+        (!(explicit_fill || cell_fill) || resolve_paint_color(&target,dc->attr->background_color,&background))) {
+        RECT limit=dc->device_rect,bounds;
+        if (explicit_fill && intersect_rect(&bounds,&limit,&effect))
+            paint_text_background(&target,clip,&bounds,background);
+        if (!explicit_clip || intersect_rect(&limit,&limit,&effect)) {
+            if (cell_fill) {
+                INT64 right=min((INT64)limit.right,(INT64)origin.x+width);
+                INT64 bottom=min((INT64)limit.bottom,(INT64)origin.y+metrics->tmHeight);
+                RECT cell={max(limit.left,origin.x),max(limit.top,origin.y),(LONG)right,(LONG)bottom};
+                paint_text_background(&target,clip,&cell,background);
+            }
+            for (INT i=0;i<glyph_count;i++)
+                paint_outline(paths+i,&target,clip,&limit,color,device->selected_quality!=NONANTIALIASED_QUALITY);
         }
-        for (INT i=0;i<glyph_count;i++)
-            paint_outline(paths+i,&target,clip,limit,color,device->selected_quality!=NONANTIALIASED_QUALITY);
         ok=TRUE;
     }
     if (clip) GDI_ReleaseObj(clip_handle);
     release_paint_target(&target);
 done:
-    for (INT i=0;i<count;i++) if (paths[i].lines) free(paths[i].lines);
-    free(paths);
+    for (UINT i=0;i<count;i++) if (paths[i].lines) free(paths[i].lines);
+    if (paths) free(paths);
     release_dc_ptr(dc);
     return ok;
+}
+
+BOOL WINAPI TextOutW(HDC hdc,int x,int y,const WCHAR *text,int count)
+{
+    return count>=0 && text_out(hdc,x,y,0,NULL,text,(UINT)count);
+}
+
+BOOL WINAPI ExtTextOutW(HDC hdc,int x,int y,UINT flags,const RECT *rect,const WCHAR *text,
+                       UINT count,const INT *dx)
+{
+    if (flags&~(ETO_CLIPPED|ETO_OPAQUE) || (count && dx)) return FALSE;
+    return text_out(hdc,x,y,flags,rect,text,count);
 }
 
 BOOL WINAPI GetCurrentPositionEx(HDC hdc,POINT *position)
