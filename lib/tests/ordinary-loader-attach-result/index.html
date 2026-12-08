@@ -11,7 +11,9 @@ async function get(name) {
 try {
   const module=await WebAssembly.compileStreaming(fetch("/assets/process.wasm"));
   const observations=[], exe="attach-fixture.exe", image=await get(exe);
-  for (const [mode,dll] of [["C","attach-control.dll"],["R","attach-reject.dll"]]) {
+  const cases=[["C","attach-control.dll"]];
+  if (!new URL(location.href).searchParams.has("control")) cases.push(["R","attach-reject.dll"]);
+  for (const [mode,dll] of cases) {
     const decoder=new TextDecoder();
     let output="";
     const files={ [folder+exe]:image,[folder+dll]:await get(dll) };

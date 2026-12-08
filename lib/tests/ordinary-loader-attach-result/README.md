@@ -21,4 +21,5 @@ node "$D/build.mjs" /tmp/execute-attach-probe
 CHROME=chromium node "$D/check-browser.mjs" /path/to/ordinary-runtime /tmp/execute-attach-probe
 ```
 
-The runner prints both observed results before checking the contract.
+The runner prints both observed results before checking the contract. To run
+only the independent success case, append `--control-only`.
