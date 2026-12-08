@@ -35,7 +35,12 @@ __declspec(dllimport) BOOLEAN WINAPI RtlTimeFieldsToTime(guest_time_fields *, LA
 BOOL WINAPI SystemTimeToFileTime(const SYSTEMTIME *system,FILETIME *output)
 {
     LARGE_INTEGER value;
-    if (system->wYear >= 1601 && system->wYear <= 30827) {
+    const WORD year=system->wYear;
+    const BOOL leap=year%4==0 && (year%100!=0 || year%400==0);
+    /* Unlike Win32, the pinned RTL indexes the leap table for every February.
+     * Reject only the extra non-leap day here; RTL validates all other fields. */
+    if (year >= 1601 && year <= 30827 &&
+        (system->wMonth!=2 || system->wDay!=29 || leap)) {
         guest_time_fields fields={
             .year=system->wYear, .month=system->wMonth, .day=system->wDay,
             .hour=system->wHour, .minute=system->wMinute, .second=system->wSecond,

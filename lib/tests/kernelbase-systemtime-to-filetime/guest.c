@@ -24,7 +24,7 @@ DWORD WINAPI start(void)
         {2000,2,0,30,0,0,0,0}, {1900,2,0,29,0,0,0,0},
         {2000,2,0,29,24,0,0,0}, {2000,2,0,29,0,60,0,0},
         {2000,2,0,29,0,0,60,0}, {2000,2,0,29,0,0,0,1000},
-        {2000,2,0,29,0xffff,0,0,0},
+        {2000,2,0,29,0xffff,0,0,0}, {2100,2,0,29,0,0,0,0},
     };
     _Alignas(8) struct { DWORD before; FILETIME output; DWORD after; } box={MARK,{0,0},MARK};
     _Static_assert(offsetof(__typeof__(box),output)==4,"ordinary FILETIME at four byte alignment");
