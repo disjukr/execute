@@ -119,3 +119,23 @@ int WINAPI WideCharToMultiByte(UINT cp,DWORD flags,LPCWCH src,int len,LPSTR dst,
     if (used) *used=FALSE;
     return cp_wcstombs(&info,dst,capacity,src,len);
 }
+
+/* Fixed HLOCAL values are ordinary guest process-heap pointers. Do not treat
+ * unsupported moveable handles as pointers (their representation differs). */
+HLOCAL WINAPI LocalAlloc(UINT flags, SIZE_T size)
+{
+    if (flags & ~LMEM_ZEROINIT) {
+        resource_error(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    HLOCAL handle = HeapAlloc(GetProcessHeap(), flags & LMEM_ZEROINIT ? HEAP_ZERO_MEMORY : 0,
+                              size ? size : 1);
+    if (!handle) resource_error(ERROR_NOT_ENOUGH_MEMORY);
+    return handle;
+}
+HLOCAL WINAPI LocalFree(HLOCAL handle)
+{
+    if (!handle || HeapFree(GetProcessHeap(), 0, handle)) return NULL;
+    resource_error(ERROR_INVALID_HANDLE);
+    return handle;
+}

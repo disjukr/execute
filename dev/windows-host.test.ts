@@ -56,6 +56,7 @@ test("the Wine overlay only exposes explicit guest GUI DLL paths", async () => {
   assert.equal(wineGuiNameFromPath(wineGuiDllPath("USER32.DLL")!), "user32.dll");
   assert.equal(wineGuiNameFromPath("c:/executewinegui/WIN32U.dll"), "win32u.dll");
   assert.equal(wineGuiNameFromPath(wineGuiDllPath("DWMAPI.DLL")!), "dwmapi.dll");
+  assert.equal(wineGuiNameFromPath(wineGuiDllPath("SHELL32.DLL")!), "shell32.dll");
   for (const path of ["C:\\Windows\\System32\\user32.dll", "C:\\ExecuteWineGui\\..\\user32.dll", "C:\\ExecuteWineGui\\user32.dll:stream", "C:\\ExecuteWineGui\\ntdll.dll"])
     assert.equal(wineGuiNameFromPath(path), undefined);
 });

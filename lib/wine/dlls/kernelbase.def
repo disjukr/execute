@@ -13,3 +13,5 @@ FreeResource
 GetACP
 MultiByteToWideChar
 WideCharToMultiByte
+LocalAlloc
+LocalFree

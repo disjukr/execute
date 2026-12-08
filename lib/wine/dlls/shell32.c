@@ -5,6 +5,31 @@
 #include "../../process/process-services.h"
 
 __declspec(dllimport) unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
+#ifdef _WIN64
+/* Wine shell32 forwards this function to shcore. Keep its parser verbatim
+ * while binding string primitives and thread-local errors to the guest. */
+__declspec(dllimport) void WINAPI RtlSetLastWin32Error(DWORD);
+static int shell_strlen(const WCHAR *s)
+{
+    const WCHAR *p = s;
+    while (*p) ++p;
+    return p - s;
+}
+static WCHAR *shell_strcpy(WCHAR *dst, const WCHAR *src)
+{
+    WCHAR *p = dst;
+    while ((*p++ = *src++)) {}
+    return dst;
+}
+#define lstrlenW shell_strlen
+#define lstrcpyW shell_strcpy
+#define SetLastError RtlSetLastWin32Error
+#include "wine-functions.inc"
+#undef SetLastError
+#undef lstrcpyW
+#undef lstrlenW
+#endif
+
 struct notification {
     unsigned id, flags, callback, version, iconLow, iconHigh;
     WCHAR tip[128];

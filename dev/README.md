@@ -47,6 +47,7 @@ The endpoint is absent from production and normal dev mode.
 For an isolated Wine GUI loader comparison, set
 `EXECUTE_WINDOWS_WINE_GUI_DIR` to a local folder containing the matching Wine
 `user32.dll`, `gdi32.dll`, and `win32u.dll` PE builds, plus Execute’s guest
-`dwmapi.dll` from the same runtime build. The dev page offers the read-only DLLs before the ordinary package candidates and logs their
-hashes when read. Start a fresh browser run, and record the runtime Wasm
-hash separately. This is an opt-in diagnostic, not full Wine GUI support.
+`dwmapi.dll` and `shell32.dll` from the same runtime build. The dev page
+offers the read-only DLLs before the ordinary package candidates and logs
+their hashes when read. Start a fresh browser run, and record the runtime
+Wasm hash separately. This is an opt-in diagnostic, not full Wine GUI support.
