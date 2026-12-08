@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <stdint.h>
 __declspec(dllimport) int _cputs(const char *);
+__declspec(dllimport) BOOL WINAPI IsWindowInDestroy(HWND);
 #define CHECK(test,code) do { if (!(test)) return code; } while (0)
 #define ID_A UINT64_C(0x123456789abc0123)
 #define ID_B UINT64_C(0x223456789abc0321)
