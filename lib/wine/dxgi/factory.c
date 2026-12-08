@@ -10,6 +10,9 @@
 #define INITGUID
 #include <windows.h>
 #include <dxgi.h>
+#ifdef EXECUTE_D3D11_COM_FIXTURE
+#include <d3d11.h>
+#endif
 #include <initguid.h>
 #include <stdint.h>
 #include <wine/list.h>
@@ -280,5 +283,8 @@ static HRESULT dxgi_factory_create(REFIID iid,void **out,BOOL extended)
 #include "surface.inc"
 #ifdef EXECUTE_DXGI_TYPED_TEXTURE
 #include "d3d11-texture.inc"
+#ifdef EXECUTE_D3D11_COM_FIXTURE
+#include "d3d11-fixture-com.inc"
+#endif
 #endif
 #endif

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  *
  * Included by the isolated Wine DXGI port, not the default runtime. This
- * supports no ID3D11 device, feature level, renderer draw calls, or swapchain.
+ * does not enable the optional COM fixture, a feature level or a swapchain by itself.
  */
 unsigned GuiRequest(HWND owner,unsigned op,unsigned version,const void *request);
 enum gfx_cmd { GFX_OPEN=1,GFX_ALLOCATE,GFX_UPLOAD,GFX_DESTROY,GFX_PRESENT,GFX_CLOSE,GFX_FREEZE,GFX_DROP_SNAPSHOT };
@@ -27,8 +27,21 @@ static HRESULT bridge_status(UINT status)
 }
 
 struct browser_surface;
+#ifdef EXECUTE_D3D11_COM_FIXTURE
+struct browser_device;
+struct fixture_context {
+    ID3D11DeviceContext iface;
+    struct browser_device *device;
+    struct wined3d_private_store private_store;
+    LONG refcount;
+};
+#endif
 struct browser_device {
     IDXGIDevice iface;
+#ifdef EXECUTE_D3D11_COM_FIXTURE
+    ID3D11Device d3d_iface;
+    struct fixture_context immediate;
+#endif
     LONG refs;
     IDXGIAdapter1 *adapter;
     struct browser_surface *surfaces;
@@ -36,6 +49,10 @@ struct browser_device {
 };
 struct browser_surface {
     IDXGISurface iface;
+#ifdef EXECUTE_D3D11_COM_FIXTURE
+    ID3D11Texture2D texture_iface;
+    D3D11_TEXTURE2D_DESC texture_desc;
+#endif
     LONG refs;
     struct browser_device *device;
     struct browser_surface *next;
@@ -47,6 +64,9 @@ struct browser_surface {
     BOOL uploaded;
 };
 static struct browser_device *live_browser_device;
+#ifdef EXECUTE_D3D11_COM_FIXTURE
+static void d3d_fixture_initialize(struct browser_device *);
+#endif
 static struct browser_device *device_impl(IDXGIDevice *iface)
 {
     return CONTAINING_RECORD(iface,struct browser_device,iface);
@@ -78,6 +98,9 @@ static ULONG WINAPI device_release(IDXGIDevice *iface)
         live_browser_device=NULL;
         wined3d_mutex_unlock();
         gfx_call((struct gfx_request){.command=GFX_CLOSE});
+#ifdef EXECUTE_D3D11_COM_FIXTURE
+        if (device->d3d_iface.lpVtbl) wined3d_private_store_cleanup(&device->immediate.private_store);
+#endif
         wined3d_private_store_cleanup(&device->private_store);
         IDXGIAdapter1_Release(device->adapter);
         heap_free(device);
@@ -88,6 +111,14 @@ static HRESULT WINAPI device_query(IDXGIDevice *iface,REFIID iid,void **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
+#ifdef EXECUTE_D3D11_COM_FIXTURE
+    if (IsEqualGUID(iid,&IID_ID3D11Device) && device_impl(iface)->d3d_iface.lpVtbl)
+    {
+        IDXGIDevice_AddRef(iface);
+        *out=&device_impl(iface)->d3d_iface;
+        return S_OK;
+    }
+#endif
     if (!IsEqualGUID(iid,&IID_IUnknown) && !IsEqualGUID(iid,&IID_IDXGIObject) && !IsEqualGUID(iid,&IID_IDXGIDevice))
         return E_NOINTERFACE;
     IDXGIDevice_AddRef(iface);
@@ -133,6 +164,16 @@ static HRESULT WINAPI surface_query(IDXGISurface *iface,REFIID iid,void **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
+#ifdef EXECUTE_D3D11_COM_FIXTURE
+    if (surface_impl(iface)->texture_iface.lpVtbl &&
+            (IsEqualGUID(iid,&IID_ID3D11Texture2D) || IsEqualGUID(iid,&IID_ID3D11Resource) ||
+                IsEqualGUID(iid,&IID_ID3D11DeviceChild)))
+    {
+        IDXGISurface_AddRef(iface);
+        *out=&surface_impl(iface)->texture_iface;
+        return S_OK;
+    }
+#endif
     if (!IsEqualGUID(iid,&IID_IUnknown) && !IsEqualGUID(iid,&IID_IDXGIObject) &&
         !IsEqualGUID(iid,&IID_IDXGIDeviceSubObject) && !IsEqualGUID(iid,&IID_IDXGISurface)) return E_NOINTERFACE;
     IDXGISurface_AddRef(iface);
@@ -230,7 +271,7 @@ static const IDXGIDeviceVtbl device_vtbl={
 
 /* Private browser device attach. HWND presentation/D3D11 creation are not
  * inferred from DXGI adapter enumeration alone. */
-HRESULT WINAPI ExecuteDxgiCreateDevice(IDXGIAdapter1 *adapter,IDXGIDevice **out)
+static HRESULT create_browser_device(IDXGIAdapter1 *adapter,IDXGIDevice **out,BOOL d3d_fixture)
 {
     if (!out) return E_POINTER;
     *out=NULL;
@@ -241,17 +282,28 @@ HRESULT WINAPI ExecuteDxgiCreateDevice(IDXGIAdapter1 *adapter,IDXGIDevice **out)
     if (!device) return E_OUTOFMEMORY;
     const UINT status=gfx_call((struct gfx_request){.command=GFX_OPEN});
     if (status) { heap_free(device); return bridge_status(status); }
+#ifdef EXECUTE_D3D11_COM_FIXTURE
+    memset(device,0,sizeof(*device));
+#endif
     device->iface.lpVtbl=&device_vtbl;
     device->refs=1;
     device->adapter=adapter;
     device->surfaces=NULL;
     wined3d_private_store_init(&device->private_store);
+#ifdef EXECUTE_D3D11_COM_FIXTURE
+    if (d3d_fixture) d3d_fixture_initialize(device);
+#endif
     IDXGIAdapter1_AddRef(adapter);
     wined3d_mutex_lock();
     live_browser_device=device;
     wined3d_mutex_unlock();
     *out=&device->iface;
     return S_OK;
+}
+
+HRESULT WINAPI ExecuteDxgiCreateDevice(IDXGIAdapter1 *adapter,IDXGIDevice **out)
+{
+    return create_browser_device(adapter,out,FALSE);
 }
 
 HRESULT WINAPI ExecuteDxgiPresentSurface(IDXGISurface *iface)

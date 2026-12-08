@@ -33,3 +33,16 @@ update after `EndDraw`, drops the caller surface reference, destroys the
 real renderer device, refuses the stale Commit without blanking, then
 clears and verifies final release. The default Execute build/loader still
 does not opt into the browser renderer or a D3D11 device.
+
+Append `--com-fixture` to exercise the separate AMD64 SDK
+`ID3D11Device` / `ID3D11DeviceContext` / `ID3D11Texture2D` base objects.
+It verifies canonical IUnknown across views, child and immediate-context
+parent ownership, private data held across interfaces, and real GPU
+resource destruction at final release. The exact public-shaped fixture
+path is DComp Device3 → BeginDraw(ID3D11Texture2D) → GetDevice →
+GetImmediateContext → UpdateSubresource → EndDraw → Commit, with the same
+before/after pixels and actual renderer-loss test. Separate negative
+processes verify fail-stop exits for a nonexistent feature-level contract,
+invalid pitch, and submitting a DXGI-only resource as a D3D11 resource
+without writing a frame. The private attach, optional DComp branch, and
+fixture command are not part of regular Execute launch.

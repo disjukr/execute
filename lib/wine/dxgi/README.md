@@ -156,3 +156,35 @@ candidate; this leaf does not add it or Rust to the build. Check the
 artifact/toolchain pins, reproducible source and GPL notices before any
 distribution, and verify accepted shaders on real WebGPU pixels rather
 than only the translation step.
+
+### Private SDK D3D11 aggregate
+
+The separate explicit `d3d11ComFixture` build enables
+`ExecuteDxgiCreateD3D11FixtureDevice` which creates and registers one test DXGI owner before publication. No
+existing DXGI object gains a new interface after construction.
+That shares controlling IUnknown between the D3D11 device and its DXGI
+device, and between a D3D11 texture, D3D11 resource/device child, and DXGI
+surface. The immediate context has a distinct IUnknown and retains its
+parent only when externally referenced. The Wine 11.23
+`dlls/d3d11/device.c` outer IUnknown forwarders and immediate-context
+reference transition and `dlls/d3d11/texture.c` resource type method are
+extracted with their notices. Checked SDK signatures give the exact
+base-vtable layout, not pointers to dynamically guessed slots.
+
+That private object implements a narrow one-subresource BGRA8 texture
+profile, full-surface `UpdateSubresource`, and true device/resource/context
+ownership. The dedicated DComp fixture can obtain the actual
+`ID3D11Texture2D` in BeginDraw and submit through its immediate context;
+it is the existing attested renderer resource and is snapped only when
+EndDraw freezes it. Unimplemented HRESULT methods return E_NOTIMPL. An
+unimplemented method with no error channel, such as GetFeatureLevel or
+Draw, terminates only the opt-in guest with an explicit diagnostic exit
+instead of returning a fabricated feature profile or silently succeeding.
+Invalid pitch and non-D3D11 resources likewise never get to the Worker.
+
+There is still no public `D3D11CreateDevice`, default exposure, D3D11
+feature level, shader input binding, broad texture support, or WinUI claim.
+Enabling a real public device requires the independently verified format,
+resource, draw/state, shader, and device-loss contract for its chosen
+feature profile. The GPU shader Worker experiment is intentionally
+independent of this COM fixture.

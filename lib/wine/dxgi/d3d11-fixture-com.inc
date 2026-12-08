@@ -1,0 +1,144 @@
+/*
+ * Private browser COM fixture following Wine 11.23 d3d11/device.c and texture.c.
+ * The existing live DXGI aggregate controls device/resource IUnknown. A
+ * separate immediate context holds the device only while externally retained.
+ * No public D3D11 factory, feature level, or default exposure.
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+static struct browser_device *d3d_device_impl(ID3D11Device *iface)
+{
+    return CONTAINING_RECORD(iface,struct browser_device,d3d_iface);
+}
+static struct fixture_context *d3d_context_impl(ID3D11DeviceContext *iface)
+{
+    return CONTAINING_RECORD(iface,struct fixture_context,iface);
+}
+static struct browser_surface *d3d_texture_impl(ID3D11Texture2D *iface)
+{
+    return CONTAINING_RECORD(iface,struct browser_surface,texture_iface);
+}
+static const ID3D11DeviceVtbl d3d_device_vtbl;
+static const ID3D11DeviceContextVtbl d3d_context_vtbl;
+static const ID3D11Texture2DVtbl d3d_texture_vtbl;
+static __attribute__((noreturn)) void d3d_fixture_unsupported(void)
+{
+    ExitProcess(0xe001d311u);
+    __builtin_unreachable();
+}
+#include "wine-d3d11-fixture-com.inc"
+
+static HRESULT WINAPI d3d_context_QueryInterface(ID3D11DeviceContext *iface,REFIID iid,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!IsEqualGUID(iid,&IID_IUnknown) && !IsEqualGUID(iid,&IID_ID3D11DeviceChild) &&
+        !IsEqualGUID(iid,&IID_ID3D11DeviceContext)) return E_NOINTERFACE;
+    *out=iface;
+    ID3D11DeviceContext_AddRef(iface);
+    return S_OK;
+}
+static ULONG WINAPI d3d_context_Release(ID3D11DeviceContext *iface)
+{
+    struct fixture_context *context=d3d_context_impl(iface);
+    const ULONG refs=InterlockedDecrement(&context->refcount);
+    if (!refs) ID3D11Device_Release(&context->device->d3d_iface);
+    return refs;
+}
+static void WINAPI d3d_context_GetDevice(ID3D11DeviceContext *iface, ID3D11Device **out)
+{
+    if (!out) d3d_fixture_unsupported();
+    *out=&d3d_context_impl(iface)->device->d3d_iface;
+    ID3D11Device_AddRef(*out);
+}
+static D3D11_DEVICE_CONTEXT_TYPE WINAPI d3d_context_GetType(ID3D11DeviceContext *iface)
+{
+    return D3D11_DEVICE_CONTEXT_IMMEDIATE;
+}
+static UINT WINAPI d3d_context_GetContextFlags(ID3D11DeviceContext *iface) { return 0; }
+static void WINAPI d3d_device_GetImmediateContext(ID3D11Device *iface, ID3D11DeviceContext **out)
+{
+    if (!out) d3d_fixture_unsupported();
+    *out=&d3d_device_impl(iface)->immediate.iface;
+    ID3D11DeviceContext_AddRef(*out);
+}
+static HRESULT WINAPI d3d_texture_QueryInterface(ID3D11Texture2D *iface,REFIID iid,void **out)
+{
+    return IDXGISurface_QueryInterface(&d3d_texture_impl(iface)->iface,iid,out);
+}
+static ULONG WINAPI d3d_texture_AddRef(ID3D11Texture2D *iface)
+{
+    return IDXGISurface_AddRef(&d3d_texture_impl(iface)->iface);
+}
+static ULONG WINAPI d3d_texture_Release(ID3D11Texture2D *iface)
+{
+    return IDXGISurface_Release(&d3d_texture_impl(iface)->iface);
+}
+static void WINAPI d3d_texture_GetDevice(ID3D11Texture2D *iface,ID3D11Device **out)
+{
+    if (!out) d3d_fixture_unsupported();
+    *out=&d3d_texture_impl(iface)->device->d3d_iface;
+    ID3D11Device_AddRef(*out);
+}
+static void WINAPI d3d_texture_GetDesc(ID3D11Texture2D *iface,D3D11_TEXTURE2D_DESC *out)
+{
+    if (!out) d3d_fixture_unsupported();
+    *out=d3d_texture_impl(iface)->texture_desc;
+}
+#define D3D_PRIVATE_METHODS(prefix,iface_type) \
+static HRESULT WINAPI prefix##_SetPrivateData(iface_type *iface,REFGUID guid,UINT size,const void *data) \
+{ return guid ? dxgi_set_private_data(&prefix##_impl(iface)->private_store,guid,size,data) : E_INVALIDARG; } \
+static HRESULT WINAPI prefix##_SetPrivateDataInterface(iface_type *iface,REFGUID guid,const IUnknown *object) \
+{ return guid ? dxgi_set_private_data_interface(&prefix##_impl(iface)->private_store,guid,object) : E_INVALIDARG; } \
+static HRESULT WINAPI prefix##_GetPrivateData(iface_type *iface,REFGUID guid,UINT *size,void *data) \
+{ return guid && size ? dxgi_get_private_data(&prefix##_impl(iface)->private_store,guid,size,data) : E_INVALIDARG; }
+D3D_PRIVATE_METHODS(d3d_device,ID3D11Device)
+D3D_PRIVATE_METHODS(d3d_context,ID3D11DeviceContext)
+D3D_PRIVATE_METHODS(d3d_texture,ID3D11Texture2D)
+#undef D3D_PRIVATE_METHODS
+
+static HRESULT WINAPI d3d_device_CreateTexture2D(ID3D11Device *iface,const D3D11_TEXTURE2D_DESC *desc,
+        const D3D11_SUBRESOURCE_DATA *initial,ID3D11Texture2D **out)
+{
+    if (out) *out=NULL;
+    IDXGISurface *surface=NULL;
+    HRESULT hr=ExecuteDxgiCreateD3D11Texture2D(&d3d_device_impl(iface)->iface,desc,initial,out ? &surface : NULL);
+    if (hr!=S_OK) return hr;
+    struct browser_surface *impl=surface_impl(surface);
+    impl->texture_desc=*desc;
+    impl->texture_desc.MipLevels=1;
+    impl->texture_iface.lpVtbl=&d3d_texture_vtbl;
+    *out=&impl->texture_iface; // transfer initial resource reference
+    return S_OK;
+}
+static void WINAPI d3d_context_UpdateSubresource(ID3D11DeviceContext *iface,ID3D11Resource *resource,
+        UINT index,const D3D11_BOX *box,const void *bytes,UINT row_pitch,UINT depth_pitch)
+{
+    if (!resource || resource->lpVtbl!=(const ID3D11ResourceVtbl *)&d3d_texture_vtbl || index || box)
+        d3d_fixture_unsupported();
+    struct browser_surface *surface=d3d_texture_impl((ID3D11Texture2D *)resource);
+    if (surface->device!=d3d_context_impl(iface)->device) d3d_fixture_unsupported();
+    const D3D11_SUBRESOURCE_DATA input={bytes,row_pitch,depth_pitch};
+    if (FAILED(ExecuteDxgiUploadD3D11Texture2D(&surface->device->iface,&surface->iface,&surface->texture_desc,&input)))
+        d3d_fixture_unsupported();
+}
+#include "d3d11-fixture-vtables.inc"
+
+static void d3d_fixture_initialize(struct browser_device *device)
+{
+    device->immediate.iface.lpVtbl=&d3d_context_vtbl;
+    device->immediate.device=device;
+    wined3d_private_store_init(&device->immediate.private_store);
+    device->d3d_iface.lpVtbl=&d3d_device_vtbl;
+}
+
+HRESULT WINAPI ExecuteDxgiCreateD3D11FixtureDevice(IDXGIAdapter1 *adapter,ID3D11Device **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    IDXGIDevice *owner;
+    HRESULT hr=create_browser_device(adapter,&owner,TRUE);
+    if (FAILED(hr)) return hr;
+    // Transfer the one initial ref. The QI set is already immutable.
+    *out=&device_impl(owner)->d3d_iface;
+    return S_OK;
+}

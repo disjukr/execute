@@ -47,18 +47,44 @@ static HRESULT WINAPI browser_raster_begin(browser_raster *s,const RECT *rect,RE
 {
     if (!out || !offset) return E_POINTER;
     *out=NULL;
-    if (!same_iid(iid,&IID_IDXGISurface)) return E_NOINTERFACE;
+    const BOOL dxgi=same_iid(iid,&IID_IDXGISurface);
+#ifdef EXECUTE_TEST_DCOMP_D3D11_COM
+    const BOOL typed=same_iid(iid,&IID_ID3D11Texture2D);
+#else
+    const BOOL typed=FALSE;
+#endif
+    if (!dxgi && !typed) return E_NOINTERFACE;
     if (s->dev->browser_drawing) return BROWSER_IN_DRAW;
     if (rect && (rect->left<0 || rect->top<0 || rect->right<=rect->left || rect->bottom<=rect->top ||
                 (UINT)rect->right>s->width || (UINT)rect->bottom>s->height)) return E_INVALIDARG;
     if (rect && (rect->left || rect->top || (UINT)rect->right!=s->width || (UINT)rect->bottom!=s->height))
         return E_NOTIMPL; // Dirty/atlas regions need a retained GPU subregion copy.
     const DXGI_SURFACE_DESC desc={s->width,s->height,DXGI_FORMAT_B8G8R8A8_UNORM,{1,0}};
-    HRESULT hr=IDXGIDevice_CreateSurface(s->dev->renderer,&desc,1,DXGI_CPU_ACCESS_DYNAMIC,NULL,&s->update);
-    if (FAILED(hr)) return hr;
+    HRESULT hr;
+#ifdef EXECUTE_TEST_DCOMP_D3D11_COM
+    if (typed)
+    {
+        ID3D11Device *gpu;
+        if (FAILED(hr=IDXGIDevice_QueryInterface(s->dev->renderer,&IID_ID3D11Device,(void **)&gpu)))
+            return hr;
+        const D3D11_TEXTURE2D_DESC texture_desc={s->width,s->height,1,1,desc.Format,{1,0},D3D11_USAGE_DEFAULT,0,0,0};
+        ID3D11Texture2D *texture;
+        hr=ID3D11Device_CreateTexture2D(gpu,&texture_desc,NULL,&texture);
+        ID3D11Device_Release(gpu);
+        if (FAILED(hr)) return hr;
+        hr=ID3D11Texture2D_QueryInterface(texture,&IID_IDXGISurface,(void **)&s->update);
+        if (FAILED(hr)) { ID3D11Texture2D_Release(texture); return hr; }
+        *out=texture;
+    }
+    else
+#endif
+    {
+        hr=IDXGIDevice_CreateSurface(s->dev->renderer,&desc,1,DXGI_CPU_ACCESS_DYNAMIC,NULL,&s->update);
+        if (FAILED(hr)) return hr;
+        IDXGISurface_AddRef(s->update);
+        *out=s->update;
+    }
     s->dev->browser_drawing=s;
-    IDXGISurface_AddRef(s->update);
-    *out=s->update;
     *offset=(POINT){0,0};
     return S_OK;
 }
