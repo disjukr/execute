@@ -53,3 +53,12 @@ suspended, successful completion and repeat wait, and invalid/closed
 handles with LastError. This does not add alertable waiting or assume other
 object families are supported. The pre-forward runtime still succeeds for
 the plain Kernel32 path and rejects the two new paths.
+
+Use `--enter` for authentic UCRT `EnterCriticalSection` binding. Both
+AMD64 variants actually import Enter through KernelBase (#80) or the
+synchronization API-set, not through their Kernel32 import library.
+A second NTDLL import proves that the public named/ordinal entry resolves
+to the exact same `RtlEnterCriticalSection` code. Actual recursive
+acquisition and last-release wake are verified in Chromium; the waiting
+worker also observes preserved LastError through the contended acquisition.
+The unchanged prior runtime is red for both routes before entry.

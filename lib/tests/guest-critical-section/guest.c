@@ -3,6 +3,11 @@
 #include "winbase.h"
 #include "winerror.h"
 
+#ifdef EXECUTE_TEST_ENTER_CS
+/* Read the linked IAT value, not a constant comparison between different
+ * function identifiers which the C compiler can fold before PE loading. */
+extern NTSTATUS (WINAPI *volatile __imp_RtlEnterCriticalSection)(RTL_CRITICAL_SECTION *);
+#endif
 static CRITICAL_SECTION shared;
 static volatile DWORD claimant_tid;
 static volatile DWORD inside;
@@ -18,7 +23,13 @@ static BOOL owned(const CRITICAL_SECTION *cs,DWORD tid,LONG recursion)
 static DWORD WINAPI claimant(void *unused)
 {
     claimant_tid=GetCurrentThreadId();
-    EnterCriticalSection(&shared); /* existing public Kernel32 gate */
+#ifdef EXECUTE_TEST_ENTER_CS
+    SetLastError(0x140a);
+#endif
+    EnterCriticalSection(&shared);
+#ifdef EXECUTE_TEST_ENTER_CS
+    if (GetLastError()!=0x140a) return 90;
+#endif
     if (!owned(&shared,claimant_tid,1) || inside!=1) return 91;
     inside=2;
     LeaveCriticalSection(&shared); /* scoped KernelBase import */
@@ -41,6 +52,13 @@ unsigned start(void)
 {
     HMODULE module=GetModuleHandleW(L"kernelbase.dll");
     const HANDLE tid=(HANDLE)(ULONG_PTR)GetCurrentThreadId();
+#ifdef EXECUTE_TEST_ENTER_CS
+    if (!module || GetProcAddress(module,"EnterCriticalSection")!=(FARPROC)EnterCriticalSection ||
+        GetProcAddress(module,(const char *)80)!=(FARPROC)EnterCriticalSection) return 168;
+    if ((FARPROC)__imp_RtlEnterCriticalSection!=(FARPROC)EnterCriticalSection ||
+        GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"RtlEnterCriticalSection")!=(FARPROC)EnterCriticalSection)
+        return 169;
+#endif
 #ifdef EXECUTE_TEST_INIT_CS_SPIN
     if (!module || GetProcAddress(module,"InitializeCriticalSectionAndSpinCount")!=(FARPROC)InitializeCriticalSectionAndSpinCount ||
         GetProcAddress(module,(const char *)78)!=(FARPROC)InitializeCriticalSectionAndSpinCount ||
