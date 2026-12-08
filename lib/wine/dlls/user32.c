@@ -18,6 +18,21 @@ __declspec(dllimport) HDC DisplayWindowDC(HWND);
 __declspec(dllimport) void *DisplayBits(HDC);
 __declspec(dllimport) HMENU DisplayFreeDC(HDC);
 
+BOOL WINAPI GetWindowBand(HWND hwnd,DWORD *band)
+{
+    unsigned reply[4];
+    if (!GuiRequest(hwnd,GUI_GET_WINDOW_BAND,0,reply)) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if (!band) {
+        SetLastError(ERROR_NOACCESS);
+        return FALSE;
+    }
+    *band=reply[0];
+    return TRUE;
+}
+
 int WINAPI GetSystemMetrics(int index)
 {
     switch (index) {

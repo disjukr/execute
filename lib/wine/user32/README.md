@@ -38,3 +38,9 @@ also needs a rendered window, input reaching its window procedure, and
 closure in the browser; then run upstream USER32 behavior tests and retest
 the installed apps. Packaged-app token/WinRT failures are separate from the
 GUI port.
+
+For the optional installed-Notepad comparison, apply
+`get-window-band.patch` to a separate checkout of the pinned Wine source
+before building the full USER32. It adds the Windows-only query against
+Wine's own live-window check; it does not introduce privileged bands.
+Keep an unpatched upstream build for parity comparisons.

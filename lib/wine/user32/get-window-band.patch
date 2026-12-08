@@ -1,0 +1,41 @@
+diff --git a/dlls/user32/user32.spec b/dlls/user32/user32.spec
+index 241b400..793e01c 100644
+--- a/dlls/user32/user32.spec
++++ b/dlls/user32/user32.spec
+@@ -696,7 +696,7 @@
+ @ stdcall GetUserObjectSecurity(long ptr ptr long ptr)
+ # @ stub GetWinStationInfo
+ @ stdcall GetWindow(long long)
+-# @ stub GetWindowBand
++@ stdcall GetWindowBand(long ptr)
+ # @ stub GetWindowCompositionAttribute
+ # @ stub GetWindowCompositionInfo
+ @ stdcall GetWindowContextHelpId(long) NtUserGetWindowContextHelpId
+diff --git a/dlls/user32/win.c b/dlls/user32/win.c
+index bcf88ee..bb6a74c 100644
+--- a/dlls/user32/win.c
++++ b/dlls/user32/win.c
+@@ -1185,6 +1185,23 @@ BOOL WINAPI IsWindow( HWND hwnd )
+ }
+ 
+ 
++/* Execute's ordinary guest windows occupy ZBID_DESKTOP. */
++BOOL WINAPI GetWindowBand( HWND hwnd, DWORD *band )
++{
++    if (!IsWindow( hwnd ))
++    {
++        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
++        return FALSE;
++    }
++    if (!band)
++    {
++        SetLastError( ERROR_NOACCESS );
++        return FALSE;
++    }
++    *band = 1; /* ZBID_DESKTOP */
++    return TRUE;
++}
++
+ /***********************************************************************
+  *		GetWindowThreadProcessId (USER32.@)
+  */

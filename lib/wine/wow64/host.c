@@ -82,6 +82,7 @@ S(WriteFile) { return WriteFile(H(0),P(1),a[2],P(3),P(4)); }
 S(ReadFile) { return ReadFile(H(0),P(1),a[2],P(3),P(4)); }
 S(CloseHandle) { return CloseHandle(H(0)); }
 S(GetLastError) { return GetLastError(); }
+S(SetLastError) { SetLastError(a[0]); return 0; }
 S(FindResourceA) { return ptr32(FindResourceA(a[0]?P(0):image,P(1),P(2))); }
 S(FindResourceW) { return ptr32(FindResourceW(a[0]?P(0):image,P(1),P(2))); }
 S(SizeofResource) { return SizeofResource(a[0]?P(0):image,P(1)); }

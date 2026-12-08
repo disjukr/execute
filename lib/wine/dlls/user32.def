@@ -4,6 +4,7 @@ RegisterClassW
 CreateWindowExW
 GetFocus
 GetSystemMetrics
+GetWindowBand
 GetMessageW
 DispatchMessageW
 DispatchMessageA

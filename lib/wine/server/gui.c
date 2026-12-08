@@ -168,6 +168,13 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         return 1;
     }
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (op==GUI_GET_WINDOW_BAND) {
+        if (!current || !w || !w->thread || w->desktop!=display_desktop) return 0;
+        /* This desktop creates ordinary windows only. WS_EX_TOPMOST changes
+         * z-order within ZBID_DESKTOP, not the window's band. */
+        result[0]=1; /* ZBID_DESKTOP */
+        return 1;
+    }
     if (op==GUI_DWM_FRAME_BOUNDS) {
         if (!current || !w || !w->thread || w->desktop!=display_desktop ||
             (w->shared->info.style.ws & WS_CHILD)) return 0;
