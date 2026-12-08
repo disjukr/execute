@@ -180,3 +180,31 @@ installed app binary as a test asset. This proves choosing a real visual
 source through the Recent folder input in an opt-in guest, not native #77
 return/out semantics or #787 callbacks. It does not publish either
 ordinal, expose a cache mapping, or claim desktop or Notepad startup.
+
+## Explicit normal/open visual fixture
+
+The independent `--pe-icon-states` diagnostic accepts separate guest
+`(file, selector)` sources for normal and open states, as in the separate
+normal/open configuration of `IDefaultExtractIconInit`. It exposes only
+a private test constructor, not that public initializer's registration or
+activation. It neither guesses an adjacent selector nor changes the
+single-source guest Recent fallback. Only exact requests `GIL_FORSHELL`
+(normal) and `GIL_FORSHELL | GIL_OPENICON` (open) are supported; both return
+the physical source and `GIL_DONTCACHE`. The same guest-owned extractor
+retains both verified sources. No path-keyed index lookup is used.
+
+```sh
+node lib/wine/shell-associations/build.js /tmp/icon-states \
+  --image-lists --pe-icon-append --pe-icon-states
+CHROME=/path/to/chromium node lib/wine/shell-pe-icon/check-live-pair.mjs \
+  RUNTIME /tmp/icon-states/shell32.dll COMCTL_APPEND_PE ALPHA_GDI_PE --visual-states
+```
+
+The actual AMD64 probe intentionally requests open first, normal second.
+Each state is sourced from a different authored PE icon group and inserts a
+complete 16px/32px pair through the existing atomic COMCTL transaction. The
+browser compares every drawn pixel across all four tiles and untouched
+guards. A malformed second source exposes no composite object and leaves
+both original lists unchanged. The fixture keeps #77/#787 absent; it does
+not claim native fallback index, cache policy beyond this opt-in path,
+stock Recent open-state art, or installed Notepad startup.
