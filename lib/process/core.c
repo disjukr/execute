@@ -821,6 +821,8 @@ extern unsigned rtl_create_unicode_ascii(uintptr_t, uintptr_t);
 #include "../wine/ntdll/rtl-gates.inc"
 #undef RTL_GATE_VOID
 #undef RTL_GATE_RETURN
+WINE_IMPORT("execute_walk_unwind")
+extern uint32_t execute_walk_unwind(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t);
 WINE_IMPORT("guest_vsnprintf")
 extern int guest_vsnprintf(uintptr_t, size_t, uintptr_t, uintptr_t);
 WINE_IMPORT("guest_vsnwprintf")
@@ -1928,6 +1930,9 @@ static int step(int single_slice) {
 #include "../wine/ntdll/rtl-gates.inc"
 #undef RTL_GATE_VOID
 #undef RTL_GATE_RETURN
+    case WALK_UNWIND:
+        regs.gpr[0]=execute_walk_unwind(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
+        break;
     case RTL_CREATE_UNICODE_ASCII: regs.gpr[0]=rtl_create_unicode_ascii(regs.gpr[1],regs.gpr[2]); break;
     case GET_CMDLINE: regs.gpr[0] = command_line(); break;
     case NT_ALLOC:
