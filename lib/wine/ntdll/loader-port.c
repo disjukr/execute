@@ -1,6 +1,12 @@
 /* Compiled after Wine loader.c, with all memory operands in guest VA space. */
 #include "wine-command.inc"
 #include "wine-api-set.inc"
+#include "../../process/cwd-layout.h"
+C_ASSERT(FIELD_OFFSET(PEB,ProcessParameters)==GUEST_PEB_PROCESS_PARAMETERS);
+C_ASSERT(FIELD_OFFSET(PEB,FastPebLock)==GUEST_PEB_FAST_LOCK);
+C_ASSERT(FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS,CurrentDirectory)==GUEST_PARAMETERS_CURRENT_DIRECTORY);
+C_ASSERT(FIELD_OFFSET(CURDIR,DosPath)==0 && FIELD_OFFSET(UNICODE_STRING,Buffer)==8);
+C_ASSERT(GUEST_CWD_CAPACITY==MAX_PATH);
 
 WINE_MODREF *register_image(HMODULE base, const WCHAR *path)
 {

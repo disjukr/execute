@@ -20,3 +20,4 @@ GlobalFree
 GlobalLock
 GlobalUnlock
 GlobalSize
+GetCurrentDirectoryW

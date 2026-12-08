@@ -12,6 +12,14 @@ __declspec(dllimport) void *WINAPI RtlGetCurrentPeb(void);
 __declspec(dllimport) ULONG WINAPI RtlNtStatusToDosErrorNoTeb(NTSTATUS);
 
 static void resource_error(DWORD code) { __writegsdword(0x68,code); }
+#include "current-directory.h"
+DWORD WINAPI GetCurrentDirectoryW(DWORD capacity,LPWSTR output)
+{
+    if (capacity && !output) { resource_error(ERROR_INVALID_PARAMETER); return 0; }
+    DWORD result=get_current_directory(capacity,output);
+    if (!result) resource_error(ERROR_PATH_NOT_FOUND);
+    return result;
+}
 static size_t wide_length(const WCHAR *s) { const WCHAR *p=s; while (*p) ++p; return p-s; }
 static int wide_compare(const WCHAR *a,const WCHAR *b,size_t n)
 {

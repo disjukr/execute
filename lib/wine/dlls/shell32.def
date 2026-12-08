@@ -38,3 +38,4 @@ SHGetSpecialFolderPathW @2069
 SHGetSpecialFolderLocation @2070
 SHGetFolderPathW @2071
 SHGetFolderLocation @2072
+SheChangeDirExW @2073

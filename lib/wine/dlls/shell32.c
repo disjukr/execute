@@ -513,6 +513,7 @@ DWORD WINAPI SHRestricted(RESTRICTIONS restriction)
 #include "shell-execute.h"
 #include "shell-items.h"
 #include "shell-csidl.h"
+#include "shell-current-directory.h"
 
 /* Shell ordinal 714. Native Windows recognizes the per-user LocalAppData
  * Temp subtree even for absent leaves, and existing objects with the

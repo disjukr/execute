@@ -7,6 +7,7 @@
 
 #define EXPORT(n) __attribute__((export_name(n)))
 #include "memory.h"
+#include "cwd-layout.h"
 #include "services.h"
 #include "builtin-images.h"
 EXPORT("builtinImage") const void *builtin_image(unsigned i) {
@@ -34,6 +35,7 @@ struct guest_thread {
     unsigned wine_polls;
     uint64_t jit_versions[4096];
     unsigned unsupported_csr;
+    uint16_t cwd_snapshot[GUEST_CWD_CAPACITY];
 };
 static struct guest_thread main_thread;
 
@@ -556,6 +558,29 @@ static uint32_t native_wait_single(uint64_t handle, uint8_t alertable, uintptr_t
 }
 WINE_IMPORT("RtlEnterCriticalSection") unsigned enter_cs(uintptr_t);
 WINE_IMPORT("RtlLeaveCriticalSection") unsigned leave_cs(uintptr_t);
+/* Called only after the guest process parameters exist. Snapshot them under
+ * the same PEB lock used by the guest setter; this buffer belongs to the
+ * active worker thread and is not persistent directory state. */
+EXPORT("snapshotCurrentDirectory") const uint16_t *snapshot_current_directory(void) {
+    const uintptr_t peb=current_peb();
+    uintptr_t params=0, lock=0;
+    if (!peb || !guest_can_access(peb+GUEST_PEB_FAST_LOCK,sizeof(lock),READ) ||
+        !guest_can_access(peb+GUEST_PEB_PROCESS_PARAMETERS,sizeof(params),READ)) return NULL;
+    guest_read(&lock,peb+GUEST_PEB_FAST_LOCK,sizeof(lock));
+    guest_read(&params,peb+GUEST_PEB_PROCESS_PARAMETERS,sizeof(params));
+    if (!params || !lock || !guest_can_access(lock,40,READ|WRITE) || enter_cs(lock)) return NULL;
+    struct native_unicode_arg dir;
+    uint16_t *out=active->cwd_snapshot;
+    const int valid=read_native_unicode(params+GUEST_PARAMETERS_CURRENT_DIRECTORY,&dir) &&
+        dir.length>=6 && dir.length<sizeof(active->cwd_snapshot);
+    if (valid) {
+        guest_read(out,dir.address,dir.length);
+        out[dir.length/2]=0;
+    }
+    leave_cs(lock);
+    return valid ? out : NULL;
+}
+
 WINE_IMPORT("CreateThread") uintptr_t create_thread(uint64_t,uint64_t,uint64_t,uint64_t,unsigned,uint64_t);
 WINE_IMPORT("GetExitCodeThread") int get_thread_code(uint64_t,uint64_t);
 WINE_IMPORT("init_guest_thread") void init_guest_thread(uintptr_t,uintptr_t,uintptr_t,uintptr_t,unsigned,unsigned);
