@@ -89,3 +89,4 @@ CreateFileW=kernel32.CreateFileW @84
 GetStdHandle @85
 SetEnvironmentVariableW @86
 SystemTimeToFileTime @87
+SetStdHandle @88
