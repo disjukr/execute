@@ -4,10 +4,11 @@ import { runExecutable } from "../browser/launch";
 const query = new URLSearchParams(location.search);
 const array = query.has("array"), single = query.has("single-array"), temporary = query.has("temporary");
 const pathOrdinal = query.has("path-ordinal");
+const bindObject = query.has("bind-object");
 const withParent = query.has("item-with-parent");
 const bindFolderParentEx = query.has("bind-folder-parent-ex");
 const bindFolderParent = bindFolderParentEx || query.has("bind-folder-parent");
-const fixture = withParent ? "shell-item-with-parent.exe" : bindFolderParentEx ? "shell-bind-folder-idlist-parent-ex.exe" :
+const fixture = bindObject ? "shell-bind-to-object.exe" : withParent ? "shell-item-with-parent.exe" : bindFolderParentEx ? "shell-bind-folder-idlist-parent-ex.exe" :
   bindFolderParent ? "shell-bind-folder-idlist-parent.exe" : pathOrdinal ? "shell-path-ordinal.exe" : temporary ? "shell-temporary.exe" :
   array ? "shell-item-array.exe" : single ? "shell-single-item-array.exe" : "shell-items.exe";
 const path = "C:\\" + fixture, target = "C:\\Tools\\日本.ExE";
@@ -27,6 +28,16 @@ const visited: string[] = [];
 let goneHits=0, deniedHits=0;
 if (mode !== "0") files.stat = async (path, fields) => {
   visited.push(path);
+  if (bindObject) {
+    const parent="C:\\Workspace\\Projects", pathDenied="C:\\Workspace\\Denied";
+    if (path===parent || path===parent+"\\資料") return {kind:"directory"};
+    if (path==="C:\\Workspace\\Note.txt") return {kind:"file"};
+    if (path===pathDenied) {
+      if (deniedHits++) throw Error("Permission denied");
+      return {kind:"directory"};
+    }
+    throw Error("Unexpected Shell bind-object path");
+  }
   if (withParent) {
     const parent="C:\\Workspace\\Projects";
     if (path===parent || path==="C:\\Workspace\\Other") return {kind:"directory"};

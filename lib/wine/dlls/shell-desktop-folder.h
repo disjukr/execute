@@ -254,3 +254,34 @@ HRESULT WINAPI SHGetDesktopFolder(IShellFolder **out)
     if (!out) return E_INVALIDARG;
     return shell_desktop_query(&shell_desktop,&shell_ishellfolder,(void **)out);
 }
+
+/* Bind the caller's relative list through its existing guest namespace;
+ * a missing root means an absolute list in the canonical Desktop.
+ * An empty list denotes the root itself. Do not treat a legitimate
+ * single relative child as the parent just because it has one component. */
+HRESULT WINAPI SHBindToObject(IShellFolder *root,PCUIDLIST_RELATIVE pidl,IBindCtx *context,
+                               REFIID id,void **out)
+{
+    if (!out) return E_INVALIDARG;
+    *out=NULL;
+    if (!id || !scan_pidl((const BYTE *)pidl,NULL)) return E_INVALIDARG;
+    const BOOL self=!pidl_word((const BYTE *)pidl);
+    IShellFolder *desktop=NULL;
+    void *bound=NULL;
+    HRESULT status;
+    if (!root) {
+        WCHAR path[MAX_PATH];
+        if (!self && shell_pidl_identity((const BYTE *)pidl,path)!=PIDL_DRIVE_PATH)
+            return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+        status=SHGetDesktopFolder(&desktop);
+        if (FAILED(status)) return status;
+        root=desktop;
+    }
+    if (self) status=IShellFolder_QueryInterface(root,id,&bound);
+    else status=IShellFolder_BindToObject(root,pidl,context,id,&bound);
+    if (desktop) IShellFolder_Release(desktop);
+    if (FAILED(status)) return status;
+    if (!bound) return E_UNEXPECTED;
+    *out=bound;
+    return status;
+}
