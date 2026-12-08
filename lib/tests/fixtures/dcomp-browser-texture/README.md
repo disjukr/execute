@@ -71,3 +71,12 @@ keeps the GPU buffer alive after the original interface is released.
 Final release, generation reuse, a foreign renderer device, and actual
 device loss each prevent further use of the stale handle. No guest
 shader pipeline or public D3D11 feature level is enabled.
+
+Use `--shader-fixture /tmp/iridia-stages.wasm` after building the local
+`iridia-webgpu --stages` compiler to verify native SDK VS/PS/layout
+DeviceChildren. Passing NULL output validates but leaves module counts
+unchanged, including when modules already exist. Native identity, private
+data, wrong/truncated bytecode, invalid guest ranges and semantic pointers,
+unsupported class linkage, wrong layout, reuse across matching VS
+signatures, final release, and actual GPU device loss are checked. This
+mode validates real GPU module/pipeline creation, not a public Draw path.

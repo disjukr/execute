@@ -275,3 +275,31 @@ device, and removed device. This neither adds a real guest shader/Draw
 entry point nor expands the ordinary device's feature profile.
 
 [CreateBuffer contract]: https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11device-createbuffer
+
+### Private SDK shader and input-layout objects
+
+The separate `d3d11ShaderFixture` build exposes the real seven-slot SDK
+DeviceChild ABI for vertex shaders, pixel shaders, and input layouts on
+its explicit device only. It accepts one full-DXBC vertex input profile,
+`POSITION0` float4 at slot/offset zero and no instances, and the standalone
+resource-free shader subset verified by the Iridia stage fixture.
+Class linkage and unsupported input profiles are not implemented.
+
+The existing v2 fixture bridge adds command 13 (shader stage selector,
+validate/publish bit and bounded DXBC range) and command 14 (same
+validate/publish bit, full DXBC and one AMD64 SDK input element). The
+latter uses a fixed pair of guest addresses to the DXBC and descriptor.
+The opt-in process checks the pair, SDK descriptor, bounded semantic name
+and DXBC memory ranges before forwarding plain data. There is no guest
+pointer in a transferred object. Command 4 retires the owning module or
+layout on final COM release.
+
+Passing a null output still validates all supplied inputs. It does not
+register any persistent slots: shaders may instantiate a transient
+WebGPU module to check compilation diagnostics, and layouts check the
+original parsed signature. A valid null-output request returns
+`S_FALSE`. Persistent objects hold their DeviceChild identity and the
+original device until last release. Two distinct native SDK-created VS
+objects reuse one native-created layout on the same GPUDevice; the
+proof validates real WebGPU pipelines, not a D3D Draw call. It requires
+an explicit local digest-pinned compiler artifact, which is not shipped.

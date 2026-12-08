@@ -1,0 +1,142 @@
+/*
+ * Scoped SDK shader and layout DeviceChildren over admitted renderer modules.
+ * IUnknown and child ownership follow pinned Wine d3d11/{shader,inputlayout}.c.
+ * No guest Draw/bind, feature-level profile or default exposure.
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+struct fixture_shader_child {
+    union { ID3D11VertexShader vs; ID3D11PixelShader ps; ID3D11InputLayout layout; } iface;
+    ID3D11Device *device;
+    struct wined3d_private_store private_store;
+    UINT resource;
+    LONG refs;
+};
+static const ID3D11VertexShaderVtbl d3d_vs_vtbl;
+static const ID3D11PixelShaderVtbl d3d_ps_vtbl;
+static const ID3D11InputLayoutVtbl d3d_layout_vtbl;
+
+static ULONG shader_retain(struct fixture_shader_child *child)
+{
+    return InterlockedIncrement(&child->refs);
+}
+static ULONG shader_release(struct fixture_shader_child *child)
+{
+    ULONG refs=InterlockedDecrement(&child->refs);
+    if (!refs)
+    {
+        ID3D11Device *device=child->device;
+        gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=child->resource});
+        wined3d_private_store_cleanup(&child->private_store);
+        heap_free(child);
+        ID3D11Device_Release(device);
+    }
+    return refs;
+}
+
+#define SHADER_CHILD(prefix,iface_type,iid_exact,member) \
+static struct fixture_shader_child *prefix##_impl(iface_type *iface) \
+{ return CONTAINING_RECORD(iface,struct fixture_shader_child,iface.member); } \
+static ULONG WINAPI prefix##_AddRef(iface_type *iface) \
+{ return shader_retain(prefix##_impl(iface)); } \
+static ULONG WINAPI prefix##_Release(iface_type *iface) \
+{ return shader_release(prefix##_impl(iface)); } \
+static HRESULT WINAPI prefix##_QueryInterface(iface_type *iface,REFIID iid,void **out) \
+{ \
+    if (!out) return E_POINTER; \
+    *out=NULL; \
+    if (!IsEqualGUID(iid,&IID_IUnknown) && !IsEqualGUID(iid,&IID_ID3D11DeviceChild) && \
+        !IsEqualGUID(iid,&iid_exact)) return E_NOINTERFACE; \
+    *out=iface; \
+    prefix##_AddRef(iface); \
+    return S_OK; \
+} \
+static void WINAPI prefix##_GetDevice(iface_type *iface,ID3D11Device **out) \
+{ \
+    if (!out) d3d_fixture_unsupported(); \
+    *out=prefix##_impl(iface)->device; \
+    ID3D11Device_AddRef(*out); \
+} \
+static HRESULT WINAPI prefix##_GetPrivateData(iface_type *iface,REFGUID key,UINT *size,void *data) \
+{ return key && size ? dxgi_get_private_data(&prefix##_impl(iface)->private_store,key,size,data) : E_INVALIDARG; } \
+static HRESULT WINAPI prefix##_SetPrivateData(iface_type *iface,REFGUID key,UINT size,const void *data) \
+{ return key ? dxgi_set_private_data(&prefix##_impl(iface)->private_store,key,size,data) : E_INVALIDARG; } \
+static HRESULT WINAPI prefix##_SetPrivateDataInterface(iface_type *iface,REFGUID key,const IUnknown *data) \
+{ return key ? dxgi_set_private_data_interface(&prefix##_impl(iface)->private_store,key,data) : E_INVALIDARG; }
+
+SHADER_CHILD(d3d_vs,ID3D11VertexShader,IID_ID3D11VertexShader,vs)
+SHADER_CHILD(d3d_ps,ID3D11PixelShader,IID_ID3D11PixelShader,ps)
+SHADER_CHILD(d3d_layout,ID3D11InputLayout,IID_ID3D11InputLayout,layout)
+#undef SHADER_CHILD
+
+static HRESULT shader_child_create(ID3D11Device *device,UINT command,UINT stage,
+        const void *bytes,SIZE_T size,struct fixture_shader_child **out)
+{
+    if (!bytes || !size) return E_INVALIDARG;
+    if (size>65536) return DXGI_ERROR_UNSUPPORTED;
+    struct fixture_shader_child *child=out ? heap_alloc(sizeof(*child)) : NULL;
+    if (out && !child) return E_OUTOFMEMORY;
+    const UINT result=gfx_call((struct gfx_request){.command=command,.width=stage,.height=!!out,
+        .bytes=(UINT)size,.address=(UINT64)(UINT_PTR)bytes});
+    if (!out && !result) return S_FALSE;
+    if (!result || result>0x7fffffffu || !out)
+    {
+        if (child) heap_free(child);
+        if (result==0xc000000d || result==0xc0000005) return E_INVALIDARG;
+        return result>0x7fffffffu ? bridge_status(result) : E_FAIL;
+    }
+
+    child->device=device;
+    child->refs=1;
+    child->resource=result;
+    wined3d_private_store_init(&child->private_store);
+    ID3D11Device_AddRef(device);
+    *out=child;
+    return S_OK;
+}
+static HRESULT WINAPI d3d_device_CreateVertexShader(ID3D11Device *device,const void *code,
+        SIZE_T size,ID3D11ClassLinkage *linkage,ID3D11VertexShader **out)
+{
+    if (out) *out=NULL;
+    if (linkage) return DXGI_ERROR_UNSUPPORTED;
+    struct fixture_shader_child *child;
+    HRESULT hr=shader_child_create(device,GFX_CREATE_SHADER,1,code,size,out ? &child : NULL);
+    if (hr==S_OK)
+    {
+        child->iface.vs.lpVtbl=&d3d_vs_vtbl;
+        *out=&child->iface.vs;
+    }
+    return hr;
+}
+static HRESULT WINAPI d3d_device_CreatePixelShader(ID3D11Device *device,const void *code,
+        SIZE_T size,ID3D11ClassLinkage *linkage,ID3D11PixelShader **out)
+{
+    if (out) *out=NULL;
+    if (linkage) return DXGI_ERROR_UNSUPPORTED;
+    struct fixture_shader_child *child;
+    HRESULT hr=shader_child_create(device,GFX_CREATE_SHADER,2,code,size,out ? &child : NULL);
+    if (hr==S_OK)
+    {
+        child->iface.ps.lpVtbl=&d3d_ps_vtbl;
+        *out=&child->iface.ps;
+    }
+    return hr;
+}
+static HRESULT WINAPI d3d_device_CreateInputLayout(ID3D11Device *device,
+        const D3D11_INPUT_ELEMENT_DESC *elements,UINT count,const void *code,size_t size,
+        ID3D11InputLayout **out)
+{
+    if (out) *out=NULL;
+    if (!elements || !code || !size) return E_INVALIDARG;
+    if (count!=1) return DXGI_ERROR_UNSUPPORTED;
+    _Static_assert(sizeof(D3D11_INPUT_ELEMENT_DESC)==32 && offsetof(D3D11_INPUT_ELEMENT_DESC, SemanticIndex)==8,
+        "shader fixture AMD64 SDK layout ABI");
+    const struct { UINT64 shader, element; } pair={(UINT64)(UINT_PTR)code,(UINT64)(UINT_PTR)elements};
+    struct fixture_shader_child *child;
+    HRESULT hr=shader_child_create(device,GFX_CREATE_LAYOUT,0,&pair,size,out ? &child : NULL);
+    if (hr==S_OK)
+    {
+        child->iface.layout.lpVtbl=&d3d_layout_vtbl;
+        *out=&child->iface.layout;
+    }
+    return hr;
+}

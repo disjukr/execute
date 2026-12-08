@@ -2,6 +2,9 @@
 #include <dcomp.h>
 #include <dxgi.h>
 #include <d3d11.h>
+#ifdef EXECUTE_TEST_D3D11_SHADER
+#include "shader-fixture-code.h"
+#endif
 
 extern "C" {
 __declspec(dllimport) HRESULT ExecuteDxgiSetAdapter(DWORD,LONG,UINT);
@@ -193,6 +196,8 @@ static void test_wire_scope(bool disabled)
     static_assert(sizeof(request)==32);
     auto call=[](request data){ return GuiRequest(nullptr,0xffff0101,2,&data); };
     if (disabled) {
+        require(call({13,0,1,1,0,4,1})==0xc00000bb,232);
+        require(call({14,0,0,1,0,4,1})==0xc00000bb,233);
         require(call({12,0,0,0,0,4,1})==0xc00000bb,208);
         require(call({11,0,0,0,0,0,0})==0xc00000bb,172);
         require(call({10,1,0,0,0,16,1})==0xc00000bb,161);
@@ -251,6 +256,66 @@ static void test_vertex_buffer()
     require(got.ByteWidth==sizeof(points) && got.Usage==D3D11_USAGE_IMMUTABLE &&
         got.BindFlags==D3D11_BIND_VERTEX_BUFFER && !got.CPUAccessFlags && !got.MiscFlags && !got.StructureByteStride,204);
     require(buffer->Release()==1,205);
+}
+#endif
+
+#ifdef EXECUTE_TEST_D3D11_SHADER
+static ID3D11VertexShader *shader_a,*shader_b;
+static ID3D11PixelShader *shader_ps;
+static ID3D11InputLayout *shader_layout;
+static void test_shaders()
+{
+    const D3D11_INPUT_ELEMENT_DESC element={"position",0,DXGI_FORMAT_R32G32B32A32_FLOAT,0,0,
+        D3D11_INPUT_PER_VERTEX_DATA,0};
+    require(d3d->CreateVertexShader(vs_a,sizeof(vs_a),nullptr,nullptr)==S_FALSE,210);
+    require(d3d->CreatePixelShader(literal_ps,sizeof(literal_ps),nullptr,nullptr)==S_FALSE,211);
+    require(d3d->CreateInputLayout(&element,1,vs_a,sizeof(vs_a),nullptr)==S_FALSE,212);
+    require(d3d->CreateVertexShader(literal_ps,sizeof(literal_ps),nullptr,nullptr)==E_INVALIDARG,234);
+    shader_a=(ID3D11VertexShader *)1;
+    require(d3d->CreateVertexShader(literal_ps,sizeof(literal_ps),nullptr,&shader_a)==E_INVALIDARG &&
+        !shader_a,213);
+    require(d3d->CreateVertexShader(vs_a,32,nullptr,&shader_a)==E_INVALIDARG && !shader_a,214);
+    require(d3d->CreateVertexShader(vs_a,sizeof(vs_a),(ID3D11ClassLinkage *)1,&shader_a)==DXGI_ERROR_UNSUPPORTED &&
+        !shader_a,215);
+    require(d3d->CreateVertexShader((void *)1,sizeof(vs_a),nullptr,&shader_a)==E_INVALIDARG &&
+        !shader_a,235);
+    auto bad=element; bad.AlignedByteOffset=4;
+    require(d3d->CreateInputLayout(&bad,1,vs_a,sizeof(vs_a),nullptr)==E_INVALIDARG,236);
+    shader_layout=(ID3D11InputLayout *)1;
+    require(d3d->CreateInputLayout(&bad,1,vs_a,sizeof(vs_a),&shader_layout)==E_INVALIDARG &&
+        !shader_layout,216);
+    require(d3d->CreateInputLayout((D3D11_INPUT_ELEMENT_DESC *)1,1,vs_a,sizeof(vs_a),&shader_layout)==
+        E_INVALIDARG && !shader_layout,237);
+    bad=element; bad.SemanticName=(const char *)1;
+    require(d3d->CreateInputLayout(&bad,1,vs_a,sizeof(vs_a),&shader_layout)==E_INVALIDARG &&
+        !shader_layout,238);
+    require(d3d->CreateInputLayout(&element,2,vs_a,sizeof(vs_a),&shader_layout)==DXGI_ERROR_UNSUPPORTED &&
+        !shader_layout,217);
+    require(d3d->CreateVertexShader(vs_a,sizeof(vs_a),nullptr,&shader_a)==S_OK && shader_a,218);
+    require(d3d->CreateVertexShader(vs_b,sizeof(vs_b),nullptr,&shader_b)==S_OK && shader_b,219);
+    require(d3d->CreatePixelShader(literal_ps,sizeof(literal_ps),nullptr,&shader_ps)==S_OK && shader_ps,220);
+    require(d3d->CreateInputLayout(&element,1,vs_a,sizeof(vs_a),&shader_layout)==S_OK &&
+        shader_layout,221);
+    require(d3d->CreateVertexShader(vs_b,sizeof(vs_b),nullptr,nullptr)==S_FALSE,239);
+    ID3D11DeviceChild *child;
+    require(shader_a->QueryInterface(__uuidof(ID3D11DeviceChild),(void **)&child)==S_OK,222);
+    same_identity(shader_a,child,true);
+    same_identity(shader_a,shader_b,false);
+    ID3D11Device *owner;
+    child->GetDevice(&owner);
+    require(owner==d3d,223);
+    owner->Release();
+    require(shader_ps->QueryInterface(__uuidof(ID3D11VertexShader),(void **)&owner)==E_NOINTERFACE &&
+        !owner,224);
+    shader_layout->GetDevice(&owner);
+    require(owner==d3d,225);
+    owner->Release();
+    const GUID key={0x01347a02,0x572b,0x2208,{2,3,5,7,8,9,4,1}};
+    const UINT tag=0xa76812b3;
+    require(shader_a->SetPrivateData(key,sizeof(tag),&tag)==S_OK,226);
+    UINT got=0,size=sizeof(got);
+    require(child->GetPrivateData(key,&size,&got)==S_OK && got==tag,227);
+    require(child->Release()==1,228);
 }
 #endif
 
@@ -376,6 +441,10 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
         case 'V': require(vertex_resource && vertex_resource->Release()==0,206);
                   vertex_resource=nullptr; _cputs("vertex retired\n"); return 0;
 #endif
+#ifdef EXECUTE_TEST_D3D11_SHADER
+        case 'J': require(shader_a && shader_a->Release()==0,229);
+                  shader_a=nullptr; _cputs("shader retired\n"); return 0;
+#endif
         case 'A': stage(0xffff0000); _cputs("red staged\n"); return 0;
         case 'B': require(scene->Commit()==S_OK,86); _cputs("red commit\n"); return 0;
         case 'C': stage(0xff00ff00); _cputs("green staged\n"); return 0;
@@ -383,6 +452,13 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
                   require(scene->Commit()==S_OK,88); _cputs("green commit\n"); return 0;
 #ifdef EXECUTE_TEST_D3D11_COM
         case 'K': require(d3d->GetDeviceRemovedReason()==DXGI_ERROR_DEVICE_REMOVED,171);
+#ifdef EXECUTE_TEST_D3D11_SHADER
+                  {
+                      ID3D11VertexShader *lost=(ID3D11VertexShader *)1;
+                      require(d3d->CreateVertexShader(vs_a,sizeof(vs_a),nullptr,&lost)==DXGI_ERROR_DEVICE_REMOVED &&
+                          !lost,230);
+                  }
+#endif
                   _cputs("owning device removed\n"); return 0;
 #endif
         case 'L': require(scene->Commit()==E_FAIL,89); _cputs("lost commit refused\n"); return 0;
@@ -479,6 +555,10 @@ extern "C" void start(void)
 #ifdef EXECUTE_TEST_D3D11_VERTEX
     test_vertex_buffer();
 #endif
+#ifdef EXECUTE_TEST_D3D11_SHADER
+    // Auxiliary negative-mode processes never reach completion windows.
+    test_shaders();
+#endif
 #else
     typed_constructor();
 #endif
@@ -535,6 +615,9 @@ extern "C" void start(void)
     require(!vertex_resource,207);
 #endif
 #ifdef EXECUTE_TEST_D3D11_COM
+#ifdef EXECUTE_TEST_D3D11_SHADER
+    require(!shader_a && shader_b->Release()==0 && shader_ps->Release()==0 && shader_layout->Release()==0,231);
+#endif
     ID3D11DeviceContext *one=nullptr;
     d3d->GetImmediateContext(&one);
     require(d3d->Release()==2 && device->Release()==1,143);

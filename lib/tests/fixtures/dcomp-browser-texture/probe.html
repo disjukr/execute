@@ -30,7 +30,9 @@ const options=new URLSearchParams(location.search);
 const mode=options.get("mode")??"";
 const rtv=options.has("rtv");
 const vertex=options.has("vertex");
-const rendererPath="/graphics/snapshot-worker.js"+(vertex ? "?rtv&vertex" : rtv ? "?rtv" : "");
+const shader=options.has("shader");
+const baseRenderer="/graphics/snapshot-worker.js"+(vertex ? "?rtv&vertex" : rtv ? "?rtv" : "");
+const rendererPath=baseRenderer+(shader ? "&stages" : "");
 window.state={log:"",pending:true,commands:[],mode};
 window.checkState=()=>{
   const canvas=display.querySelector("canvas");
@@ -47,7 +49,10 @@ try {
   const files={[exe]:executable,"dxgi.dll":dxgi,"dcomp.dll":dcomp,...Object.fromEntries(libraries)};
   const plain=await runProcessGroup(module,files,exe,()=>{},{...baseOptions,commandLine:"#"});
   if (plain!==42 || display.querySelector("canvas")) throw Error("Disabled path failed: "+plain);
+  const stageSetup=shader ? await import("/graphics/sdk-stage-client.js") : null;
+  const shaderWasm=shader ? (await get("/iridia-stages.wasm")).buffer : null;
   const worker=new Worker(rendererPath,{type:"module"});
+  const stageFixture=stageSetup ? await stageSetup.startSdkStageFixture(worker,shaderWasm) : null;
   const client=await connectGraphicsRenderer(worker);
   const device=await client.createDevice({backend:"webgpu"});
   const registry=createDxgiSnapshotRegistry(device);
@@ -106,7 +111,7 @@ try {
           await rejection(device.clearTexture2D(original,[1,0,1,1]))!=="invalid-resource") {
         throw Error("Renderer accepted a stale target generation");
       }
-      const otherWorker=new Worker(rendererPath,{type:"module"});
+      const otherWorker=new Worker(baseRenderer,{type:"module"});
       const client2=await connectGraphicsRenderer(otherWorker);
       try {
         const other=await client2.createDevice({backend:"webgpu"});
@@ -133,9 +138,46 @@ try {
     };
     window.clearLostTarget=()=>rejection(device.clearTexture2D(target,[1,0,1,1]));
   }
+  let shaderService;
+  if (stageFixture) {
+    const stages={vertex:[],pixel:[],layout:[]};
+    shaderService={
+      async create(request) {
+        const before=request.persistent ? 0 : (await stageFixture.counts(device.device)).count;
+        const handle=await stageFixture.create(device.device,request);
+        if (request.persistent) stages[request.kind].push(handle);
+        else if ((await stageFixture.counts(device.device)).count!==before)
+          throw Error("SDK validate-only leaked a persistent shader slot");
+        return handle;
+      },
+      release(handle) { return stageFixture.release(device.device,handle); },
+    };
+    window.verifyGuestShaders=async()=>{
+      const [a,b]=stages.vertex,[pixel]=stages.pixel,[layout]=stages.layout;
+      if (!a || !b || !pixel || !layout || (await stageFixture.counts(device.device)).count!==4)
+        throw Error("The guest did not publish exactly two VS, one PS and one layout");
+      const one=await stageFixture.pipeline(device.device,a,pixel,layout);
+      const two=await stageFixture.pipeline(device.device,b,pixel,layout);
+      return one.validated && two.validated && one.owner===device.device &&
+        two.owner===device.device && one.vertexDigest!==two.vertexDigest &&
+        one.pixelDigest===two.pixelDigest;
+    };
+    window.verifyReleasedShader=async()=>{
+      const [a,b]=stages.vertex,[pixel]=stages.pixel,[layout]=stages.layout;
+      if ((await stageFixture.counts(device.device)).count!==3) return false;
+      try { await stageFixture.pipeline(device.device,a,pixel,layout);return false; }
+      catch (error) { if (!/Stale shader resource/.test(error.message)) throw error; }
+      return (await stageFixture.pipeline(device.device,b,pixel,layout)).validated;
+    };
+    window.verifyForeignShader=async()=>{
+      const [,b]=stages.vertex,[pixel]=stages.pixel,[layout]=stages.layout;
+      try { await stageFixture.pipeline(replacement.device,b,pixel,layout);return false; }
+      catch (error) { return /Foreign or incorrectly typed/.test(error.message); }
+    };
+  }
   window.forceLoss=async()=>{worker.postMessage({fixture:"device-destroy"});await device.lost;return true;};
   try {
-    const transfer=bindDxgiTestDevice(device,{snapshots:registry,...(vertex ? {
+    const transfer=bindDxgiTestDevice(device,{snapshots:registry,shaderService,...(vertex ? {
       didCreateVertexBuffer(handle) {
         if (heldVertex) throw Error("Unexpected second guest buffer allocation");
         heldVertex=handle;
@@ -151,6 +193,7 @@ try {
     window.state.exit=exit;
   } finally {
     registry.dispose();
+    stageFixture?.close();
     try { await replacement?.dispose(); } finally { client.close(); }
   }
 } catch (e) {
