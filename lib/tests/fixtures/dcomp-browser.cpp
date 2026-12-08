@@ -71,6 +71,7 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
 }
 
 extern "C" __declspec(dllimport) HRESULT WINAPI DCompositionCreateSharedVisualHandle(HANDLE *);
+extern "C" __declspec(dllimport) HRESULT WINAPI DCompositionCreateTargetForHandle(HANDLE, void **);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtDuplicateObject(HANDLE,HANDLE,HANDLE,HANDLE *,ACCESS_MASK,ULONG,ULONG);
 
 static void check_shared_handle()
@@ -111,9 +112,55 @@ static void check_shared_handle()
     _cputs("shared-visual NT handles verified\n");
 }
 
+static void check_shared_target()
+{
+    HMODULE dll=GetModuleHandleW(L"dcomp.dll");
+    require(dll && GetProcAddress(dll,MAKEINTRESOURCEA(1038)) &&
+        !GetProcAddress(dll,"DCompositionCreateTargetForHandle"),44);
+    IUnknown *target=reinterpret_cast<IUnknown *>(1);
+    HANDLE share=nullptr;
+    require(DCompositionCreateTargetForHandle(nullptr,reinterpret_cast<void **>(&target))==E_INVALIDARG &&
+        target==reinterpret_cast<IUnknown *>(1),45);
+    require(SUCCEEDED(DCompositionCreateSharedVisualHandle(&share)) && share,46);
+    require(DCompositionCreateTargetForHandle(share,nullptr)==E_INVALIDARG,47);
+    require(DCompositionCreateTargetForHandle(share,reinterpret_cast<void **>(&target))==S_OK &&
+        target && target!=reinterpret_cast<IUnknown *>(1),48);
+
+    PUBLIC_OBJECT_BASIC_INFORMATION basic{};
+    require(NtQueryObject(share,ObjectBasicInformation,&basic,sizeof(basic),nullptr)==0 &&
+        basic.HandleCount==2,49);
+    IUnknown *identity=nullptr;
+    require(SUCCEEDED(target->QueryInterface(__uuidof(IUnknown),reinterpret_cast<void **>(&identity))) &&
+        identity==target && identity->Release()==1,50);
+    require(target->AddRef()==2 && target->Release()==1,51);
+    const IID rejected[]={
+        {0xeacdd04c,0x117e,0x4e17,{0x88,0xf4,0xd1,0xb1,0x2b,0x0e,0x3d,0x89}}, /* IDCompositionTarget */
+        {0xaf86e2e0,0xb12d,0x4c6a,{0x9c,0x5a,0xd7,0xaa,0x65,0x10,0x1e,0x90}}, /* IInspectable */
+        {0xa1bea8ba,0xd726,0x4663,{0x81,0x29,0x6b,0x5e,0x79,0x27,0xff,0xa6}}, /* ICompositionTarget */
+    };
+    for (const auto &iid : rejected) {
+        void *value=reinterpret_cast<void *>(1);
+        require(target->QueryInterface(iid,&value)==E_NOINTERFACE && value==nullptr,52);
+    }
+    require(target->Release()==0 &&
+        NtQueryObject(share,ObjectBasicInformation,&basic,sizeof(basic),nullptr)==0 &&
+        basic.HandleCount==1,53);
+
+    // The holder owns a separate reference, not the caller's handle slot.
+    require(DCompositionCreateTargetForHandle(share,reinterpret_cast<void **>(&target))==S_OK &&
+        target && CloseHandle(share),54);
+    require(SUCCEEDED(target->QueryInterface(__uuidof(IUnknown),reinterpret_cast<void **>(&identity))) &&
+        identity==target && identity->Release()==1 && target->Release()==0,55);
+    target=reinterpret_cast<IUnknown *>(1);
+    require(DCompositionCreateTargetForHandle(share,reinterpret_cast<void **>(&target))==S_OK &&
+        target==nullptr,56);
+    _cputs("shared-target COM ownership verified\n");
+}
+
 extern "C" void start(void)
 {
     check_shared_handle();
+    check_shared_target();
     require(SUCCEEDED(DCompositionCreateDevice2(nullptr,__uuidof(IDCompositionDesktopDevice),
         reinterpret_cast<void**>(&device))),1);
     IDCompositionDevice *legacy=nullptr;

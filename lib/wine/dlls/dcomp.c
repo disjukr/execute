@@ -407,3 +407,58 @@ HRESULT WINAPI DCompositionCreateSharedVisualHandle(HANDLE *out)
     if (!reply[0]) *out=(HANDLE)(UINT_PTR)reply[1];
     return (HRESULT)reply[0];
 }
+
+/* Native ordinal 1038 returns Windows::UI::Composition::CSharedTarget.
+ * For Event and Composition handles its observed contract is IUnknown
+ * identity plus a duplicate that is closed on the final Release. It is
+ * not IDCompositionTarget or a WinRT composition target. */
+struct shared_target {
+    vtbl vt;
+    ULONG refs;
+    HANDLE retained;
+};
+static ULONG WINAPI shared_target_retain(struct shared_target *target)
+{
+    return ++target->refs;
+}
+static ULONG WINAPI shared_target_drop(struct shared_target *target)
+{
+    ULONG refs=--target->refs;
+    if (!refs) {
+        CloseHandle(target->retained);
+        dispose(target);
+    }
+    return refs;
+}
+static HRESULT WINAPI shared_target_query(struct shared_target *target, REFIID iid, void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!same_iid(iid,&unknown_iid)) return E_NOINTERFACE;
+    shared_target_retain(target);
+    *out=target;
+    return S_OK;
+}
+static const void *const shared_target_vt[] = {
+    shared_target_query,shared_target_retain,shared_target_drop
+};
+HRESULT WINAPI DCompositionCreateTargetForHandle(HANDLE handle, void **out)
+{
+    if (!handle || !out) return E_INVALIDARG; /* Leave the out parameter untouched. */
+    *out=NULL;
+    unsigned reply[4];
+    if ((UINT_PTR)handle>UINT_MAX ||
+        !GuiRequest((HWND)handle,GUI_DCOMP_RETAIN_SHARED_TARGET,0,reply)) return E_NOTIMPL;
+    if (reply[0]==0xc0000008) return S_OK; /* Native stale-handle case: no object. */
+    if (reply[0]==0xc00000bb) return E_NOTIMPL; /* Other handle classes are not covered. */
+    if (reply[0]) return HRESULT_FROM_NT(reply[0]);
+    HANDLE retained=(HANDLE)(UINT_PTR)reply[1];
+    struct shared_target *target=allocate(sizeof(*target));
+    if (!target) {
+        CloseHandle(retained);
+        return E_OUTOFMEMORY;
+    }
+    *target=(struct shared_target){shared_target_vt,1,retained};
+    *out=target;
+    return S_OK;
+}

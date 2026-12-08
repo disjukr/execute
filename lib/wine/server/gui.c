@@ -162,10 +162,27 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     if (op==GUI_DCOMP_CREATE_SHARED) {
         if (!current || hwnd || arg) return 0;
         clear_error();
-        result[1]=0;
+        result[1]=result[2]=result[3]=0;
         struct object *obj=alloc_object(&composition_ops);
         if (obj) {
             result[1]=alloc_handle_no_access_check(current->process,obj,1,0);
+            release_object(obj);
+        }
+        result[0]=get_error();
+        return 1;
+    }
+    if (op==GUI_DCOMP_RETAIN_SHARED_TARGET) {
+        if (!current || !hwnd || arg) return 0;
+        clear_error();
+        result[1]=result[2]=result[3]=0;
+        /* The wire carries a handle from the calling guest process, not an
+         * HWND, host NT handle or pointer. Keep rights exactly as granted. */
+        struct process *process=current->process;
+        struct object *obj=get_handle_obj(process,hwnd,0,NULL);
+        if (obj) {
+            if (obj->ops==&composition_ops || obj->ops==&event_ops)
+                result[1]=alloc_handle_no_access_check(process,obj,get_handle_access(process,hwnd),0);
+            else set_error(STATUS_NOT_SUPPORTED);
             release_object(obj);
         }
         result[0]=get_error();
