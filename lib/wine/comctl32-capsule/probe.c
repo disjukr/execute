@@ -12,15 +12,41 @@ static const WCHAR type[]=L"COMCTL Capsule Cohabitation";
 #define CHECK(test,code) do { if (!(test)) ExitProcess(code); } while (0)
 
 static unsigned follows,added,released;
+#ifdef COMCTL_NOTIFY
+extern LRESULT WINAPI execute_SendNotify(HWND,HWND,UINT,NMHDR *);
+struct notice { NMHDR header; UINT64 value; };
+static struct notice payload;
+static HWND sender;
+static const UINT code=0x416259a3u;
+static const UINT64 value=0x1234567890ull;
+static const LRESULT receipt=(LRESULT)0x7630421039d4be0aull;
+static unsigned caught,delivered;
+#endif
 static LRESULT CALLBACK original(HWND hwnd,UINT m,WPARAM w,LPARAM l)
 {
     if (m==WM_APP) {++follows;return 23;}
+#ifdef COMCTL_NOTIFY
+    if (m==WM_NOTIFY) {
+        CHECK(++delivered==1 && caught==1 && l==(LPARAM)&payload && !w &&
+              payload.header.hwndFrom==sender && !payload.header.idFrom &&
+              payload.header.code==code && payload.value==value+1,24);
+        payload.value+=2;
+        return receipt;
+    }
+#endif
     return DefWindowProcW(hwnd,m,w,l);
 }
 static LRESULT CALLBACK subclass(HWND hwnd,UINT m,WPARAM w,LPARAM l,UINT_PTR id,DWORD_PTR data)
 {
     CHECK(id==3 && data==(DWORD_PTR)0xfacedead12345678ull,20);
     if (m==WM_APP) return DefSubclassProc(hwnd,m,w,l)+7;
+#ifdef COMCTL_NOTIFY
+    if (m==WM_NOTIFY) {
+        CHECK(++caught==1 && l==(LPARAM)&payload && payload.value==value,25);
+        ++payload.value;
+        return DefSubclassProc(hwnd,m,w,l)+7;
+    }
+#endif
     return DefSubclassProc(hwnd,m,w,l);
 }
 static UINT CALLBACK page_callback(HWND hwnd,UINT message,PROPSHEETPAGEW *page)
@@ -43,7 +69,12 @@ void start(void)
           GetProcAddress(ctl,(const char *)413)==GetProcAddress(ctl,"DefSubclassProc"),32);
     CHECK(GetProcAddress(ctl,(const char *)236) && GetProcAddress(ctl,(const char *)328) &&
           GetProcAddress(ctl,"CreatePropertySheetPageW") &&
-          !GetProcAddress(ctl,(const char *)16) && !GetProcAddress(ctl,(const char *)341),33);
+          !GetProcAddress(ctl,(const char *)16),33);
+#ifdef COMCTL_NOTIFY
+    CHECK(GetProcAddress(ctl,(const char *)341) && !GetProcAddress(ctl,"execute_SendNotify"),34);
+#else
+    CHECK(!GetProcAddress(ctl,(const char *)341),34);
+#endif
     HIMAGELIST large=NULL,small=NULL;
     CHECK(Shell_GetImageLists(&large,&small) && large && small && large!=small,2);
     INT cx=0,cy=0;
@@ -78,6 +109,13 @@ void start(void)
     CHECK(RegisterClassW(&klass),10);
     HWND hwnd=CreateWindowExW(0,type,type,WS_POPUP|WS_VISIBLE,8,13,75,50,NULL,NULL,NULL,NULL);
     CHECK(hwnd && SetWindowSubclass(hwnd,subclass,3,(DWORD_PTR)0xfacedead12345678ull),11);
+#ifdef COMCTL_NOTIFY
+    sender=CreateWindowExW(0,type,NULL,WS_POPUP,1,1,5,5,NULL,NULL,NULL,NULL);
+    CHECK(sender && sender!=hwnd,22);
+    payload.value=value;
+    CHECK(execute_SendNotify(hwnd,sender,code,&payload.header)==receipt+7 &&
+          caught==1 && delivered==1 && payload.value==value+3 && DestroyWindow(sender),23);
+#endif
     const MSG msg={.hwnd=hwnd,.message=WM_APP};
     CHECK(DispatchMessageW(&msg)==30 && follows==1 && RemoveWindowSubclass(hwnd,subclass,3) &&
           DispatchMessageW(&msg)==23 && follows==2 && DestroyWindow(hwnd),12);
