@@ -190,7 +190,10 @@ static NTSTATUS start_guest_tls(void)
 /* The Wine delay resolver and the linked CRT /DELAYLOAD helper share
  * Execute's dynamic load path. Keep Wine's module registration, export
  * resolution, dependency-graph walk and attach ordering. */
-static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODULE *handle, BOOL find_only, BOOL system_only)
+enum mapped_module_mode { MAPPED_LOAD, MAPPED_FIND_INTERNAL, MAPPED_FIND_PUBLIC };
+
+static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODULE *handle,
+                                 enum mapped_module_mode mode, BOOL system_only)
 {
     WCHAR wide[MAX_PATH + 4] = L"\\??\\";
     WCHAR *normalized = wide + 4;
@@ -250,8 +253,13 @@ static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODU
         RtlInitUnicodeString(&nt_name, wide);
         wm = find_fullname_module(&nt_name);
     }
-    if (find_only)
+    if (mode != MAPPED_LOAD)
     {
+        /* A completed failed attach is not visible through GetModuleHandle.
+         * Do not reject an in-progress attach: same-thread DllMain may query
+         * its module under this recursive loader lock. */
+        if (mode == MAPPED_FIND_PUBLIC && wm &&
+            wm->ldr.DdagNode->State == LdrModulesInitError) wm = NULL;
         if (wm) *handle = wm->ldr.DllBase;
         RtlLeaveCriticalSection(&loader_section);
         return wm ? STATUS_SUCCESS : STATUS_DLL_NOT_FOUND;
@@ -304,13 +312,13 @@ static NTSTATUS mapped_load_ascii(const char *name, WINE_MODREF *importer, HMODU
     }
     if (!n || name[n]) return STATUS_DLL_NOT_FOUND;
     wide[n] = 0;
-    return mapped_load_wide(wide, importer, handle, FALSE, FALSE);
+    return mapped_load_wide(wide, importer, handle, MAPPED_LOAD, FALSE);
 }
 
 HMODULE mapped_load_library_w(const WCHAR *name)
 {
     HMODULE handle = NULL;
-    NTSTATUS status = name ? mapped_load_wide(name, NULL, &handle, FALSE, FALSE) : STATUS_INVALID_PARAMETER;
+    NTSTATUS status = name ? mapped_load_wide(name, NULL, &handle, MAPPED_LOAD, FALSE) : STATUS_INVALID_PARAMETER;
     if (status) RtlSetLastWin32Error(RtlNtStatusToDosErrorNoTeb(status));
     return handle;
 }
@@ -331,7 +339,7 @@ NTSTATUS mapped_load_counted(const WCHAR *name, unsigned count, HMODULE *output,
         if (!(wide[i] = name[i])) return STATUS_INVALID_PARAMETER;
     wide[count] = 0;
     HMODULE handle = NULL;
-    NTSTATUS status = mapped_load_wide(wide,NULL,&handle,FALSE,system_only);
+    NTSTATUS status = mapped_load_wide(wide,NULL,&handle,MAPPED_LOAD,system_only);
     if (!status) *output = handle;
     return status;
 }
@@ -346,7 +354,7 @@ HMODULE mapped_find_module(const WCHAR *name, unsigned count)
     }
     wide[count] = 0;
     HMODULE handle = NULL;
-    return mapped_load_wide(wide, NULL, &handle, TRUE, FALSE) ? NULL : handle;
+    return mapped_load_wide(wide, NULL, &handle, MAPPED_FIND_INTERNAL, FALSE) ? NULL : handle;
 }
 
 NTSTATUS mapped_find_procedure(HMODULE module, const char *name, unsigned count, ULONG ordinal, PVOID *address)
@@ -492,7 +500,7 @@ HMODULE mapped_module_handle_w(const WCHAR *name)
 {
     if (!name) return NtCurrentTeb()->Peb->ImageBaseAddress;
     HMODULE handle=NULL;
-    NTSTATUS status=mapped_load_wide(name,NULL,&handle,TRUE,FALSE);
+    NTSTATUS status=mapped_load_wide(name,NULL,&handle,MAPPED_FIND_PUBLIC,FALSE);
     if (status) RtlSetLastWin32Error(RtlNtStatusToDosErrorNoTeb(status));
     return handle;
 }
