@@ -15,7 +15,13 @@ SetLastError
 GetACP
 MultiByteToWideChar
 WideCharToMultiByte
+GetProcessHeap=kernel32.GetProcessHeap
+HeapAlloc=ntdll.RtlAllocateHeap
+HeapFree=ntdll.RtlFreeHeap
 HeapQueryInformation
+HeapReAlloc=ntdll.RtlReAllocateHeap
+HeapSize=ntdll.RtlSizeHeap
+HeapValidate=kernel32.HeapValidate
 HeapWalk
 LocalAlloc
 LocalFree
