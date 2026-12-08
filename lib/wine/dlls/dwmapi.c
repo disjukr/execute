@@ -133,8 +133,19 @@ HRESULT WINAPI DwmExtendFrameIntoClientArea(HWND hwnd, const MARGINS *margins)
     return GuiRequest(hwnd, GUI_DWM_EXTEND_FRAME, 0, (unsigned *)margins) ? S_OK : E_INVALIDARG;
 }
 
-/* The browser compositor does not consume Win32 non-client messages. */
+/* The ordinary compositor does not consume Win32 non-client messages.
+ * The private opted-in slice handles only real caption-button geometry. */
 BOOL WINAPI DwmDefWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, LRESULT *result)
 {
+#ifdef EXECUTE_TEST_DWM_CAPTION_HIT
+    unsigned reply[4];
+    if (!hwnd || !result || message!=WM_NCHITTEST ||
+        !GuiRequest(hwnd, GUI_DWM_CAPTION_HIT_FIXTURE, (unsigned)(ULONG_PTR)lparam, reply)) return FALSE;
+    switch (reply[0]) {
+    case HTMINBUTTON: case HTMAXBUTTON: case HTCLOSE:
+        *result=(LRESULT)reply[0];
+        return TRUE;
+    }
+#endif
     return FALSE;
 }

@@ -1012,6 +1012,19 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         result[0]=w->handle;
         return 1;
     }
+    if (op==GUI_DWM_CAPTION_HIT_FIXTURE) {
+        if (!current || !w || w->thread!=current || w->desktop!=display_desktop || w->in_destroy ||
+            !w->frame_recorded || !w->has_surface_geometry || w->dwm_cloaked) return 0;
+        const unsigned style=w->shared->info.style.ws;
+        const unsigned required=WS_VISIBLE|WS_CAPTION|WS_SYSMENU;
+        if ((style&required)!=required || (style&(WS_CHILD|WS_DISABLED|WS_MINIMIZE))) return 0;
+        const struct rectangle rect=w->window_rect;
+        const int x=(short)LOWORD(arg), y=(short)HIWORD(arg);
+        if (x<rect.left || x>=rect.right || y<rect.top || y>=rect.bottom) return 0;
+        result[0]=rect.left; result[1]=rect.top;
+        result[2]=rect.right; result[3]=rect.bottom;
+        return 1;
+    }
     if (op==GUI_DWM_FRAME_BOUNDS) {
         if (!current || !w || !w->thread || w->desktop!=display_desktop ||
             (w->shared->info.style.ws & WS_CHILD)) return 0;
