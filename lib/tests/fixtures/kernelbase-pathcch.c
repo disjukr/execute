@@ -1,0 +1,85 @@
+#include <windows.h>
+#include <pathcch.h>
+
+#define CHECK(expr, code) do { if (!(expr)) ExitProcess(code); } while (0)
+#define INSUFFICIENT_BUFFER HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER)
+#define NAME_TOO_LONG HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE)
+
+static BOOL eq(const WCHAR *a,const WCHAR *b)
+{
+    if (!a || !b) return a==b;
+    while (*a==*b && *a) { ++a; ++b; }
+    return *a==*b;
+}
+
+void start(void)
+{
+    const DWORD last_error=0xe17e001u;
+    WCHAR out[160], *owned=NULL, *end=NULL;
+    SIZE_T remaining;
+    static const WCHAR unc[]=L"\\\\?\\UNC\\Server\\Share\\file.dll";
+    static const WCHAR guid_root[]=L"\\\\?\\Volume{e51a1864-6f2d-4019-b73d-f4e60e600c26}\\";
+    const WCHAR *component=NULL;
+    SetLastError(last_error);
+
+    /* Expected paths follow the pinned Wine KernelBase path conformance tables. */
+    CHECK(PathAllocCombine(L"C:\\a",L"..\\b",0,&owned)==S_OK && eq(owned,L"C:\\b"),1);
+    CHECK(LocalFree(owned)==NULL,2);
+    CHECK(PathAllocCombine(L"X:\\old",L"\\\\?\\C:",0,&owned)==S_OK && eq(owned,L"C:\\") &&
+          LocalFree(owned)==NULL,3);
+    CHECK(PathAllocCombine(L"\\\\server\\share\\old",L"\\new",0,&owned)==S_OK &&
+          eq(owned,L"\\\\server\\share\\new") && LocalFree(owned)==NULL,4);
+    CHECK(PathAllocCombine(NULL,NULL,0,&owned)==E_INVALIDARG && !owned,5);
+
+    CHECK(PathAllocCanonicalize(L"C:\\Docs\\file.",PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH,&owned)==S_OK &&
+          eq(owned,L"\\\\?\\C:\\Docs\\file.") && LocalFree(owned)==NULL,6);
+    CHECK(PathAllocCanonicalize(L"C:\\Docs",PATHCCH_ENSURE_TRAILING_SLASH,&owned)==S_OK &&
+          eq(owned,L"C:\\Docs\\") && LocalFree(owned)==NULL,7);
+    CHECK(PathAllocCanonicalize(L"C:",PATHCCH_FORCE_ENABLE_LONG_NAME_PROCESS,&owned)==E_INVALIDARG && !owned,8);
+    CHECK(PathAllocCanonicalize(L"C:",PATHCCH_ALLOW_LONG_PATHS|PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH,
+          &owned)==E_INVALIDARG && !owned,9);
+    CHECK(PathAllocCanonicalize(L"C:\\a\\....",PATHCCH_DO_NOT_NORMALIZE_SEGMENTS,&owned)==S_OK &&
+          eq(owned,L"C:\\a\\....") && LocalFree(owned)==NULL,10);
+    CHECK(PathCchCanonicalizeEx(out,160,L"C:\\a\\.\\b\\..\\file.",0)==S_OK &&
+          eq(out,L"C:\\a\\file"),11);
+
+    out[0]='!';
+    CHECK(PathCchCanonicalizeEx(out,1,L"C:\\a",0)==INSUFFICIENT_BUFFER && out[0]=='!' &&
+          PathCchCombineEx(out,1,L"C:",L"a",0)==INSUFFICIENT_BUFFER && !out[0],12);
+    CHECK(PathCchCanonicalize(out,160,L"C:")==S_OK && eq(out,L"C:\\") &&
+          PathCchCombine(out,160,L"C:",L"a")==S_OK && eq(out,L"C:\\a"),13);
+    CHECK(PathCchAddBackslashEx(out,160,&end,&remaining)==S_OK &&
+          eq(out,L"C:\\a\\") && end==out+5 && remaining==155 &&
+          PathCchAddBackslash(out,160)==S_FALSE,14);
+    WCHAR unterminated[2]={'a','b'};
+    CHECK(PathCchAddBackslashEx(unterminated,2,&end,&remaining)==INSUFFICIENT_BUFFER &&
+          !end && !remaining && unterminated[1]=='b' &&
+          PathCchStripPrefix(unterminated,2)==E_INVALIDARG,15);
+
+    CHECK(PathIsUNCEx(unc,&component) && eq(component,L"Server\\Share\\file.dll") &&
+          PathCchSkipRoot(unc,&component)==S_OK && eq(component,L"file.dll"),16);
+    CHECK(PathCchIsRoot(guid_root) && PathCchSkipRoot(guid_root,&component)==S_OK &&
+          !*component && !PathIsUNCEx(guid_root,&component) && !component,17);
+    CHECK(PathCchCombineEx(out,160,guid_root,L".\\a",0)==S_OK &&
+          eq(out,L"\\\\?\\Volume{e51a1864-6f2d-4019-b73d-f4e60e600c26}\\a"),18);
+    CHECK(PathCchStripToRoot(out,160)==S_OK && eq(out,guid_root),19);
+    static const WCHAR device[]=L"\\\\.\\COM56";
+    for (unsigned i=0;i<sizeof(device)/sizeof(device[0]);i++) out[i]=device[i];
+    /* StripPrefix does not recognize the Win32 device prefix; lexical
+       canonicalization separately treats its . as a path segment. */
+    CHECK(PathCchStripPrefix(out,160)==S_FALSE && eq(out,device) &&
+          PathCchCanonicalizeEx(out,160,device,0)==S_OK && eq(out,L"\\\\COM56"),20);
+    CHECK(PathCchCombineEx(out,160,L"\\\\?\\uNc\\host\\share",L"x",0)==S_OK &&
+          eq(out,L"\\\\host\\share\\x"),21);
+    WCHAR long_path[300];
+    long_path[0]='C'; long_path[1]=':'; long_path[2]='\\';
+    for (int i=3;i<299;i++) long_path[i]='x';
+    long_path[299]=0;
+    CHECK(PathAllocCanonicalize(long_path,0,&owned)==NAME_TOO_LONG && !owned &&
+          PathAllocCanonicalize(long_path,PATHCCH_ALLOW_LONG_PATHS,&owned)==S_OK &&
+          owned[0]=='\\' && owned[1]=='\\' && owned[2]=='?' && owned[3]=='\\' &&
+          eq(owned+4,long_path) && LocalFree(owned)==NULL,22);
+
+    CHECK(GetLastError()==last_error,23);
+    ExitProcess(42);
+}

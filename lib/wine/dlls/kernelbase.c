@@ -270,3 +270,5 @@ SIZE_T WINAPI GlobalSize(HGLOBAL handle)
     }
     return size;
 }
+
+#include "kernelbase-pathcch.h"
