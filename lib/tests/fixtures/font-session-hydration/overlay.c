@@ -27,7 +27,7 @@ static BOOL read_exact(HANDLE file,void *out,DWORD size)
     return TRUE;
 }
 
-INT WINAPI FixtureHydrateFontCatalog(void)
+static INT hydrate_font_catalog(void)
 {
     HANDLE lease=CreateFileW(record_path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
     if (lease==INVALID_HANDLE_VALUE) return 0;
@@ -95,6 +95,20 @@ done:
     return success;
 }
 
+#ifdef FONT_SESSION_ATTACH
+/* The test variant's real PE DLL entrypoint, not an export. Optional
+ * catalog failure leaves the DLL usable and publishes no session fonts. */
+BOOL WINAPI FontAttach(HINSTANCE module,DWORD reason,LPVOID reserved)
+{
+    if (reason==DLL_PROCESS_ATTACH) (void)hydrate_font_catalog();
+    return TRUE;
+}
+#else
+INT WINAPI FixtureHydrateFontCatalog(void)
+{
+    return hydrate_font_catalog();
+}
+
 /* Test-only process lifetime oracle. Detach under lock; selected faces still
  * hold legitimate compact GDI references until deselection/DC teardown. */
 UINT WINAPI FixtureDropFontCatalog(void)
@@ -115,3 +129,5 @@ UINT WINAPI FixtureDropFontCatalog(void)
     release_list(removed);
     return count;
 }
+
+#endif

@@ -1,7 +1,9 @@
 #include <windows.h>
 
+#ifndef FONT_SESSION_ATTACH
 __declspec(dllimport) INT WINAPI FixtureHydrateFontCatalog(void);
 __declspec(dllimport) UINT WINAPI FixtureDropFontCatalog(void);
+#endif
 
 #ifdef CONTROLLER
 void start(void)
@@ -58,26 +60,47 @@ static BOOL measured(HDC dc)
     return GetTextMetricsW(dc,&metrics) && metrics.tmHeight==23 &&
            GetTextExtentPoint32W(dc,L"A한",2,&size) && size.cx==23 && size.cy==23;
 }
-static void acknowledge(void)
+static void observe(const WCHAR *path)
 {
-    HANDLE handle=CreateFileW(L"C:\\FontJob\\ConsumerDone",GENERIC_READ,FILE_SHARE_READ,
-                              NULL,OPEN_EXISTING,0,NULL);
+    HANDLE handle=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
     if (handle==INVALID_HANDLE_VALUE || !CloseHandle(handle)) ExitProcess(4);
 }
 void start(void)
 {
     const WCHAR *command=GetCommandLineW();
     BOOL expected=command && command[0]==L'S';
+#ifdef FONT_SESSION_ATTACH
+    observe(L"C:\\FontJob\\AppStarted");
+#endif
     HDC dc=CreateCompatibleDC(NULL);
     if (!dc) ExitProcess(5);
+#ifdef FONT_SESSION_ATTACH
+    inventory(dc,0,expected ? 2 : 0,expected ? 2 : 0);
+#else
     inventory(dc,0,0,0);
+#endif
     if (AddFontResourceExW(private_path,FR_PRIVATE,NULL)!=1) ExitProcess(6);
+#ifdef FONT_SESSION_ATTACH
+    inventory(dc,2,expected ? 2 : 0,expected ? 2 : 0);
+#else
     inventory(dc,2,0,0);
+#endif
     const LOGFONTW ordinary={.lfHeight=-20,.lfCharSet=HANGEUL_CHARSET,.lfFaceName=L"Execute Private"};
     const LOGFONTW catalog={.lfHeight=-20,.lfCharSet=HANGEUL_CHARSET,.lfFaceName=L"테스트 Sans"};
     HFONT private_font=CreateFontIndirectW(&ordinary),catalog_font=CreateFontIndirectW(&catalog);
     HGDIOBJ old=private_font ? SelectObject(dc,private_font) : NULL;
     if (!old || !catalog_font || !measured(dc)) ExitProcess(7);
+#ifdef FONT_SESSION_ATTACH
+    if (SelectObject(dc,catalog_font)!=private_font || measured(dc)!=expected ||
+        RemoveFontResourceExW(lease_path,FR_PRIVATE,NULL) ||
+        SelectObject(dc,private_font)!=catalog_font || !measured(dc) ||
+        !RemoveFontResourceExW(private_path,FR_PRIVATE,NULL) ||
+        !measured(dc) || SelectObject(dc,old)!=private_font ||
+        !DeleteObject(private_font) || !DeleteObject(catalog_font))
+        ExitProcess(11);
+    inventory(dc,0,expected ? 2 : 0,expected ? 2 : 0);
+    if (!DeleteDC(dc)) ExitProcess(12);
+#else
     for (UINT i=0;i<2;i++) {
         if (FixtureHydrateFontCatalog()!=expected || !measured(dc) ||
             RemoveFontResourceExW(lease_path,FR_PRIVATE,NULL) ||
@@ -94,7 +117,8 @@ void start(void)
         !RemoveFontResourceExW(private_path,FR_PRIVATE,NULL) ||
         !measured(dc) || SelectObject(dc,old)!=private_font ||
         !DeleteObject(private_font) || !DeleteObject(catalog_font) || !DeleteDC(dc)) ExitProcess(10);
-    acknowledge();
+#endif
+    observe(L"C:\\FontJob\\ConsumerDone");
     ExitProcess(42);
 }
 #endif

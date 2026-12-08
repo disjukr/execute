@@ -3,6 +3,7 @@
 <script type="module">
 import {runProcessGroup} from '/process-group.js';
 const status=document.querySelector('#status'),baseURL=new URL('/assets/',location.href);
+const attach=location.search==='?attach';
 const path=name=>'C:\\FontJob\\'+name;
 async function read(url) {
   const res=await fetch(url);
@@ -32,7 +33,7 @@ try {
   async function check(success,immutable) {
     const display=document.createElement('main');
     document.body.append(display);
-    let leases=0,privateReads=0,acks=0;
+    let leases=0,privateReads=0,starts=0,delivered=0,acks=0;
     try {
       const result=await runProcessGroup(module,
         {'gdi32.dll':gdi,[path('controller.exe')]:controller,[path('consumer.exe')]:consumer},
@@ -40,14 +41,34 @@ try {
           display,baseURL,commandLine:success ? 'S' : 'F',
           async readFile(name) {
             switch(name.toLowerCase()) {
-              case path('FixtureLease').toLowerCase(): leases++;return immutable.slice();
+              case path('FixtureLease').toLowerCase(): {
+                const current=++leases;
+                if (attach) {
+                  // An independent browser task makes the lease available
+                  // while this guest's actual PE loader waits on the read.
+                  const channel=new MessageChannel();
+                  await new Promise(resolve=>{
+                    channel.port1.onmessage=resolve;
+                    channel.port2.postMessage(null);
+                  });
+                  channel.port1.close();channel.port2.close();
+                  if (starts!==current-1) throw Error('App ran before DLL font hydration');
+                  delivered++;
+                }
+                return immutable.slice();
+              }
+              case path('AppStarted').toLowerCase():
+                if (!attach || ++starts!==delivered) throw Error('Incorrect PE entry order');
+                return new Uint8Array(0);
               case path('ExplicitPrivate.ttf').toLowerCase(): privateReads++;return ordinary.slice();
               case path('ConsumerDone').toLowerCase(): acks++;return new Uint8Array(0);
             }
           }
         });
-      if (result!==42 || leases!==4 || privateReads!==2 || acks!==2)
-        throw Error(JSON.stringify({success,result,leases,privateReads,acks}));
+      const expected=attach ? 2 : 0;
+      if (result!==42 || leases!==(attach ? 2 : 4) || privateReads!==2 || acks!==2 ||
+          starts!==expected || delivered!==expected)
+        throw Error(JSON.stringify({success,result,leases,privateReads,starts,delivered,acks}));
       return success ? 'ready' : 'lost nothing';
     } finally {display.remove();}
   }
