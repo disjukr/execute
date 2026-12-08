@@ -91,3 +91,4 @@ SetEnvironmentVariableW @86
 SystemTimeToFileTime @87
 SetStdHandle @88
 GetFullPathNameW @89
+FileTimeToSystemTime @90

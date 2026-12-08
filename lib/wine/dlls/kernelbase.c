@@ -12,6 +12,7 @@ typedef struct { ULONG_PTR Type, Name; WORD Language; } LDR_RESOURCE_INFO;
 __declspec(dllimport) void *WINAPI RtlGetCurrentPeb(void);
 __declspec(dllimport) ULONG WINAPI RtlNtStatusToDosErrorNoTeb(NTSTATUS);
 #include "kernelbase-utc-time.h"
+#include "kernelbase-filetime-to-systemtime.h"
 
 /* Wine's Win32 last error is the AMD64 guest TEB's LastErrorValue,
  * separate from LastStatusValue. Use the same slot as the resource APIs
