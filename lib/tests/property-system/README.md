@@ -41,8 +41,16 @@ Canonical string results still need the caller's loaded guest COM task
 allocator. Localized labels, property values, handlers, extra description
 interfaces and class activation are not implemented. The native COMDLG32
 consumer of Shell32 ordinal 778 has been seen to use count and index reads on
-the returned IPropertyKeyStore, but this capsule does not export the ordinal,
-resolve file associations or prove the full dialog route.
+the returned IPropertyKeyStore. This capsule does not export that Shell
+ordinal, resolve file associations, or prove the full dialog route.
+
+The separate Propsys ordinal 408 export accepts the argument pattern
+`(NULL, 0, IID_IPropertyKeyStore, out)` observed in the native dialog helper.
+It creates a new empty store with its own controlling IUnknown; it does not
+modify or masquerade as the source property-description list. Nonempty input
+and mutation/membership are not yet supported. The guest fixture binds the
+real ordinal (not a replacement name) and verifies lifetime, zero count, and
+strict index failures.
 
 References: [property-list grammar](https://learn.microsoft.com/en-us/windows/win32/api/propsys/nf-propsys-ipropertysystem-getpropertydescriptionlistfromstring),
 [public collection contract](https://learn.microsoft.com/en-us/windows/win32/api/propsys/nf-propsys-ipropertydescriptionlist-getat),

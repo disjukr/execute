@@ -129,6 +129,67 @@ static const ExecutePropertyKeyStoreVtbl key_store_vtbl={
     key_store_append,key_store_delete,key_store_contains,key_store_remove
 };
 
+/* The independent aggregator used by the native COMDLG32 caller starts
+ * with no keys. Do not alias its controlling unknown to a parsed list: the
+ * source list is a different object and its keys remain immutable. */
+struct empty_key_store {
+    ExecutePropertyKeyStore iface;
+    LONG refs;
+};
+
+static ULONG WINAPI empty_store_add(ExecutePropertyKeyStore *iface)
+{ return InterlockedIncrement(&((struct empty_key_store *)iface)->refs); }
+
+static ULONG WINAPI empty_store_drop(ExecutePropertyKeyStore *iface)
+{
+    ULONG refs=InterlockedDecrement(&((struct empty_key_store *)iface)->refs);
+    if (!refs) HeapFree(GetProcessHeap(),0,iface);
+    return refs;
+}
+
+static HRESULT WINAPI empty_store_query(ExecutePropertyKeyStore *iface,REFIID iid,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!equal_iid(iid,&execute_key_store_iid) && !equal_iid(iid,&unknown_id))
+        return E_NOINTERFACE;
+    empty_store_add(iface);
+    *out=iface;
+    return S_OK;
+}
+
+static HRESULT WINAPI empty_store_count(ExecutePropertyKeyStore *iface,INT *out)
+{
+    if (!out) return E_POINTER;
+    *out=0;
+    return S_OK;
+}
+
+static HRESULT WINAPI empty_store_at(ExecutePropertyKeyStore *iface,INT index,PROPERTYKEY *out)
+{ return out ? E_INVALIDARG : E_POINTER; }
+
+static const ExecutePropertyKeyStoreVtbl empty_store_vtbl={
+    empty_store_query,empty_store_add,empty_store_drop,empty_store_count,empty_store_at,
+    key_store_append,key_store_delete,key_store_contains,key_store_remove
+};
+
+/* PROPSYS #408: the verified native caller passes (NULL,0,riid,out).
+ * No initial-data ABI or mutation policy is assumed for other calls. */
+HRESULT WINAPI create_empty_property_key_store(const void *initial,INT count,REFIID iid,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!iid) return E_INVALIDARG;
+    if (initial || count) return E_NOTIMPL;
+    if (!equal_iid(iid,&execute_key_store_iid) && !equal_iid(iid,&unknown_id)) return E_NOINTERFACE;
+    struct empty_key_store *store=HeapAlloc(GetProcessHeap(),0,sizeof(*store));
+    if (!store) return E_OUTOFMEMORY;
+    store->iface.lpVtbl=&empty_store_vtbl;
+    store->refs=1;
+    *out=&store->iface;
+    return S_OK;
+}
+
 static HRESULT WINAPI description_query(IPropertyDescription *iface,REFIID iid,void **out)
 {
     if (!out) return E_POINTER;

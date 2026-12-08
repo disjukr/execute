@@ -9,6 +9,8 @@ static const IID unknown_id={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 static const IID unrelated_iid={0x0c9abe01,1,2,{3,4,5,6,7,8,9,10}};
 static WCHAR large[1088];
 
+HRESULT WINAPI create_empty_property_key_store(const void *,INT,REFIID,void **);
+
 static BOOL equal(const void *a,const void *b,SIZE_T size)
 {
     const BYTE *left=a,*right=b;
@@ -168,5 +170,44 @@ void start(void)
         store->lpVtbl->Release(store)!=1 ||
         IPropertyDescriptionList_GetCount(list,&count)!=S_OK || count!=3 ||
         IPropertyDescriptionList_Release(list)!=0) ExitProcess(57);
+    ExecutePropertyKeyStore *empty=NULL,*second=NULL;
+    if (create_empty_property_key_store(NULL,0,&execute_key_store_iid,(void **)&empty)!=S_OK ||
+        create_empty_property_key_store(NULL,0,&execute_key_store_iid,(void **)&second)!=S_OK ||
+        !empty || !second || empty==second) ExitProcess(58);
+    key_count=-1;
+    if (empty->lpVtbl->GetKeyCount(empty,&key_count)!=S_OK || key_count ||
+        empty->lpVtbl->GetKeyCount(empty,NULL)!=E_POINTER) ExitProcess(59);
+    unused_key=PKEY_Size;
+    if (empty->lpVtbl->GetKeyAt(empty,-1,&unused_key)!=E_INVALIDARG ||
+        empty->lpVtbl->GetKeyAt(empty,0,&unused_key)!=E_INVALIDARG ||
+        empty->lpVtbl->GetKeyAt(empty,0,NULL)!=E_POINTER ||
+        !equal(&unused_key,&PKEY_Size,sizeof(unused_key))) ExitProcess(60);
+
+    if (empty->lpVtbl->QueryInterface(empty,&unknown_id,&other)!=S_OK || other!=empty ||
+        IUnknown_QueryInterface((IUnknown *)other,&execute_key_store_iid,(void **)&store)!=S_OK ||
+        store!=empty || IUnknown_Release((IUnknown *)other)!=2 ||
+        store->lpVtbl->Release(store)!=1) ExitProcess(61);
+    other=(void *)1;
+    if (empty->lpVtbl->QueryInterface(empty,&IID_IPropertyDescriptionList,&other)!=E_NOINTERFACE ||
+        other || empty->lpVtbl->QueryInterface(empty,&unknown_id,NULL)!=E_POINTER) ExitProcess(62);
+    if (empty->lpVtbl->AppendKey(empty,&PKEY_Size)!=E_NOTIMPL ||
+        empty->lpVtbl->DeleteKey(empty,0)!=E_NOTIMPL ||
+        empty->lpVtbl->IsKeyInStore(empty,&PKEY_Size)!=E_NOTIMPL ||
+        empty->lpVtbl->RemoveKey(empty,&PKEY_Size)!=E_NOTIMPL ||
+        empty->lpVtbl->GetKeyCount(empty,&key_count)!=S_OK || key_count ||
+        empty->lpVtbl->Release(empty)!=0 || second->lpVtbl->Release(second)!=0) ExitProcess(63);
+
+    other=(void *)1;
+    if (create_empty_property_key_store(NULL,1,&execute_key_store_iid,&other)!=E_NOTIMPL ||
+        other || create_empty_property_key_store((void *)1,0,&execute_key_store_iid,&other)!=E_NOTIMPL ||
+        other) ExitProcess(64);
+    other=(void *)1;
+    if (create_empty_property_key_store(NULL,0,&IID_IPropertyDescriptionList,&other)!=E_NOINTERFACE ||
+        other || create_empty_property_key_store(NULL,0,NULL,&other)!=E_INVALIDARG || other ||
+        create_empty_property_key_store(NULL,0,&execute_key_store_iid,NULL)!=E_POINTER) ExitProcess(65);
+    if (create_empty_property_key_store(NULL,0,&unknown_id,&other)!=S_OK ||
+        IUnknown_QueryInterface((IUnknown *)other,&execute_key_store_iid,(void **)&empty)!=S_OK ||
+        other!=empty || empty->lpVtbl->Release(empty)!=1 ||
+        IUnknown_Release((IUnknown *)other)!=0) ExitProcess(66);
     ExitProcess(42);
 }

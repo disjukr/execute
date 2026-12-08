@@ -1,3 +1,4 @@
 LIBRARY propsys.dll
 EXPORTS
-PSGetPropertyDescriptionListFromString
+PSGetPropertyDescriptionListFromString @1
+create_empty_property_key_store @408 NONAME
