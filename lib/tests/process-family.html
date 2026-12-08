@@ -62,12 +62,24 @@ try {
   if (name === 'dwm-browser.exe') {
     const animate = Element.prototype.animate;
     window.dwmMotions = [];
-    window.dwmFrames = [];
-    const frame = window.requestAnimationFrame;
-    window.requestAnimationFrame = callback => frame(timestamp => {
-      window.dwmFrames.push(timestamp);
-      callback(timestamp);
-    });
+    window.dwmFrameBatches = [];
+    const frame = window.requestAnimationFrame.bind(window);
+    const samplers = new WeakMap();
+    window.requestAnimationFrame = callback => {
+      let batch = samplers.get(callback);
+      // The fixture loads unbundled process-group.js. Identify the initial
+      // sample request by callsite, then track that callback by identity.
+      // Thumbnail and other UI work has separate rAF callbacks.
+      if (!batch && new Error().stack?.includes('at compositionTiming (')) {
+        batch = [];
+        samplers.set(callback, batch);
+        window.dwmFrameBatches.push(batch);
+      }
+      return batch ? frame(timestamp => {
+        batch.push(timestamp);
+        callback(timestamp);
+      }) : frame(callback);
+    };
     Element.prototype.animate = function(keyframes, options) {
       if (this.matches('.execute-window') && options?.id)
         window.dwmMotions.push([this.querySelector('canvas')?.ariaLabel, options.id]);
