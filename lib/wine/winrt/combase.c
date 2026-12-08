@@ -111,6 +111,10 @@ done:
     return hr;
 }
 
+#ifdef EXECUTE_WINRT_PACKAGE_CATALOG
+#include "package-catalog.h"
+#endif
+
 HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
 {
     if (out) *out=NULL;
@@ -118,25 +122,36 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     LONG slot=InterlockedCompareExchange(&apartment_slot,-1,-1);
     uintptr_t apartment=slot<0 ? 0 : (uintptr_t)TlsGetValue(slot);
     if (!apartment) return CO_E_NOTINITIALIZED;
-    WCHAR library[MAX_PATH];
-    HRESULT hr=resolve_class(classid,apartment,library);
-    if (FAILED(hr)) return hr;
-    /* Guest modules are process-owned. The returned COM pointer remains valid
-     * after actctx deactivation; image unloading is not implemented here. */
-    /* For this capsule, the opted-in root manifest and its server share the
-     * EXE directory. Absolute loading avoids cwd/package/System32 fallbacks.
-     * Dependency-assembly-relative paths belong to a later package resolver. */
-    WCHAR fullpath[MAX_PATH];
-    DWORD length=GetModuleFileNameW(NULL,fullpath,MAX_PATH);
-    if (length<3 || length>=MAX_PATH || fullpath[1]!=L':' || fullpath[2]!=L'\\')
-        return E_NOTIMPL;
-    while (length && fullpath[length-1]!=L'\\') --length;
-    unsigned i=0;
-    do {
-        if (length+i>=MAX_PATH) return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
-        fullpath[length+i]=library[i];
-    } while (library[i++]);
-    HMODULE module=LoadLibraryW(fullpath);
+    const WCHAR *resolved;
+    WCHAR library[MAX_PATH],fullpath[MAX_PATH];
+    HRESULT hr;
+#ifdef EXECUTE_WINRT_PACKAGE_CATALOG
+    struct package_catalog *snapshot=current_package_catalog();
+    if (snapshot) {
+        /* The installed, launch-specific catalog is authoritative for this
+         * process. Unknown/blocked classes have no registry or SxS fallback. */
+        hr=lookup_package_class(snapshot,classid,apartment,&resolved);
+        if (FAILED(hr)) return hr;
+    } else
+#endif
+    {
+        hr=resolve_class(classid,apartment,library);
+        if (FAILED(hr)) return hr;
+        /* For this capsule, the registered basename is only relative to the
+         * opted-in EXE directory, not cwd or a general package search. */
+        DWORD length=GetModuleFileNameW(NULL,fullpath,MAX_PATH);
+        if (length<3 || length>=MAX_PATH || fullpath[1]!=L':' || fullpath[2]!=L'\\')
+            return E_NOTIMPL;
+        while (length && fullpath[length-1]!=L'\\') --length;
+        unsigned i=0;
+        do {
+            if (length+i>=MAX_PATH) return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+            fullpath[length+i]=library[i];
+        } while (library[i++]);
+        resolved=fullpath;
+    }
+    /* Modules remain mapped for the lifetime of the guest process. */
+    HMODULE module=LoadLibraryW(resolved);
     if (!module) return HRESULT_FROM_WIN32(GetLastError());
     PFNGETACTIVATIONFACTORY get=(PFNGETACTIVATIONFACTORY)GetProcAddress(module,"DllGetActivationFactory");
     if (!get) return E_FAIL;

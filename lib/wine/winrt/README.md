@@ -30,7 +30,7 @@ mapped until process exit as in Execute's current compact loader, so retained
 object pointers stay valid after the context is deactivated. Registration is
 revoked at deactivation, not the identity of already-created objects.
 
-It does not consume AppX package registration, translate AppX manifests, bind
+The registration-free capsule does not consume AppX package registration, bind
 package identity or system WinRT classes, support dependency assemblies or
 load native Windows COM components as a fallback. In particular this is
 **not** proof that packaged Windows Notepad starts. A future adapter would
@@ -69,10 +69,45 @@ registration never fall through to another package. Unknown XML namespaces,
 out-of-process activation, unrelated packages, global registry and implicit
 DLL search are not consulted.
 
-This proof does not construct or publish a guest activation context from AppX
-metadata. A future runtime consumer would need to revalidate the file on use,
-preserve its package scope and exact path, and activate it without adding a
-global fallback. File receipts do not prove that a DLL exposes a requested
+The parser itself does not construct or publish a guest activation context.
+Consumers must revalidate the file on use, preserve its package scope and
+exact path, and activate it without adding a global fallback. File receipts do not prove that a DLL exposes a requested
 factory or that its dependencies can execute. The Chromium test runs both the
 prior real guest fixture and the independent metadata resolver against
 readability fixtures backed by that generated PE.
+
+## Opt-in guest package catalog fixture
+
+The opt-in build also emits `combase-package.dll` and
+`winrt-package-fixture.exe`. The browser fixture chooses that variant as its
+own `combase.dll`. It resolves an explicit set of class IDs through the
+private package resolver, serializes verified rows with
+`stageWinRtPackageCatalog`, and mounts the result as a read-only fixture
+file. The synthetic guest reads those bytes with ordinary Windows file APIs
+and calls the private `ExecuteInstallWinRtPackageCatalog` entry point.
+
+The versioned little-endian `EWRC` table carries the guest EXE path, class
+IDs, exact absolute DLL paths, selected package identities and threading
+model. The opt-in consumer copies it to guest memory, validates lengths,
+canonical paths, sorted unique classes and the running EXE path, then
+publishes one process-local snapshot. A bad install leaves it unset; a
+successful install rejects replacement. Catalog lookup never falls back to
+another package, an active Win32 activation context or the host registry.
+Unconfigured capsule runs can still use the separate registration-free path.
+
+This private fixture entry point does not grant package identity, privileges,
+or access to any file the process could not already open. Production code
+does not mount or read this file, configure this DLL variant, or treat the
+metadata as proof of Windows registration. Real integration needs an
+explicit trusted launch boundary and a file provider that revalidates
+package/path on each open. Activation delegates the selected DLL's own
+transitive imports to normal guest DLL rules. The compact loader's MAX_PATH
+limit still applies; oversized rows are not routed.
+
+Chromium exercises an actual guest factory from a separate drive, checks
+live object/Release, rejects unknown, malformed, ambiguous and unavailable
+classes, and proves a file disappearing after stage cannot fall back.
+It also checks wrong EXE, truncated table, duplicate classes, invalid DLL
+path, install replay, caller-buffer mutation and non-inheritance into a later
+guest process. No actual MSIX packaging/registration, native RPC, WinRT system
+broker, WinUI or Notepad compatibility is claimed.
