@@ -133,6 +133,27 @@ static void WINAPI d3d_context_UpdateSubresource(ID3D11DeviceContext *iface,ID3D
 #ifdef EXECUTE_D3D11_RTV_FIXTURE
 #include "d3d11-fixture-rtv.inc"
 
+/* Non-I/O variants decrement outside the list lock. A concurrent final
+ * Release may be waiting for this lock to unlink an already-dead surface.
+ * Never resurrect that zero reference, even for an untrusted pointer. */
+static BOOL retain_copy_surface_locked(struct browser_surface *surface)
+{
+#ifdef EXECUTE_D3D11_IO_FIXTURE
+    if (surface->refs<=0 || surface->refs==MAXLONG) return FALSE;
+    surface_retain_locked(surface);
+    return TRUE;
+#else
+    LONG refs=InterlockedCompareExchange(&surface->refs,0,0);
+    while (refs>0 && refs<MAXLONG)
+    {
+        LONG observed=InterlockedCompareExchange(&surface->refs,refs+1,refs);
+        if (observed==refs) return TRUE;
+        refs=observed;
+    }
+    return FALSE;
+#endif
+}
+
 /* Only the two distinct live, single-subresource BGRA8 render targets
  * issued by this fixture. Invalid void calls do not change either resource.
  * Look up issued COM pointers without dereferencing foreign interfaces. */
@@ -146,19 +167,24 @@ static void WINAPI d3d_context_CopyResource(ID3D11DeviceContext *iface,
     if (device==live_browser_device)
         for (struct browser_surface *s=device->surfaces;s;s=s->next)
         {
-            if (!s->refs || s->texture_iface.lpVtbl!=&d3d_texture_vtbl ||
+            if (s->texture_iface.lpVtbl!=&d3d_texture_vtbl ||
                 s->texture_desc.BindFlags!=D3D11_BIND_RENDER_TARGET) continue;
             if (source==(ID3D11Resource *)&s->texture_iface) src=s;
             if (destination==(ID3D11Resource *)&s->texture_iface) dst=s;
         }
-    if (!src || !dst || src->desc.Width!=dst->desc.Width || src->desc.Height!=dst->desc.Height)
+    if (!src || !dst || src->desc.Width!=dst->desc.Width || src->desc.Height!=dst->desc.Height ||
+        !retain_copy_surface_locked(src))
     {
         wined3d_mutex_unlock();
         return;
     }
-    IDXGISurface_AddRef(&src->iface);
-    IDXGISurface_AddRef(&dst->iface);
+    const BOOL retained=retain_copy_surface_locked(dst);
     wined3d_mutex_unlock();
+    if (!retained)
+    {
+        IDXGISurface_Release(&src->iface);
+        return;
+    }
     if (!InterlockedCompareExchange(&src->busy,2,0))
     {
         if (!InterlockedCompareExchange(&dst->busy,2,0))
