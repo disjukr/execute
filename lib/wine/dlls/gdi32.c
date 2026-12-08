@@ -53,7 +53,28 @@ static BOOL store_brush_pattern(const LOGBRUSH *brush,struct brush_pattern *patt
 static HBRUSH white_brush;
 HGDIOBJ WINAPI GetStockObject(int index) { return index==WHITE_BRUSH ? white_brush : NULL; }
 
-typedef struct { RECT rect; int stride; struct { void *ptr; } bits; } dib_info;
+typedef struct {
+    RECT rect;
+    int stride, bit_count, color_table_size;
+    struct { void *ptr; } bits;
+    const RGBQUAD *color_table;
+} dib_info;
+struct dib_bitmap {
+    struct gdi_obj_header header;
+    LONG width,height;
+    UINT stride, bpp;
+    RGBQUAD colors[256];
+    BYTE bits[];
+};
+_Static_assert(offsetof(struct dib_bitmap,bits)%4==0, "DIB pixel alignment");
+static HBITMAP stock_bitmap;
+static inline const RGBQUAD *get_dib_color_table(const dib_info *dib) { return dib->color_table; }
+/* Freestanding implementation for Wine's indexed solid-rectangle primitive. */
+static void *gdi_memset(void *dst,int value,SIZE_T size)
+{
+    __stosb(dst,value,size);
+    return dst;
+}
 typedef struct browser_device {
     struct gdi_physdev dev;
     dib_info dib;
@@ -74,7 +95,9 @@ HDC DisplayWindowDC(HWND hwnd)
     pthread_mutex_unlock(&gdi_lock);
     return hdc;
 }
+#define memset gdi_memset
 #include "wine-functions.inc"
+#undef memset
 
 /* Wine's win32u region algorithms run in the same guest heap/handle table as
  * our brushes and DCs. No Windows host region or HGDIOBJ crosses this boundary. */
@@ -207,7 +230,12 @@ static BOOL NtGdiDeleteObjectApp(HGDIOBJ handle)
     pthread_mutex_lock(&gdi_lock);
     GDI_HANDLE_ENTRY *entry = handle_entry(handle);
     BOOL deleted;
-    if (entry && entry_obj(entry)->funcs == &region_funcs) deleted = REGION_DeleteObject(handle);
+    if (entry && (entry->ExtType << NTGDI_HANDLE_TYPE_SHIFT)==NTGDI_OBJ_BITMAP &&
+        entry_obj(entry)->selcount) {
+        /* Wine defers removal until the DC releases its selection. */
+        entry_obj(entry)->deleted=TRUE;
+        deleted=TRUE;
+    } else if (entry && entry_obj(entry)->funcs == &region_funcs) deleted = REGION_DeleteObject(handle);
     else {
         void *object = free_gdi_handle(handle);
         deleted = object != NULL;
@@ -221,8 +249,10 @@ static void free_dc_ptr(DC *dc)
     if (dc->hClipRgn) NtGdiDeleteObjectApp(dc->hClipRgn);
     GDI_dec_ref_count(dc->hBrush);
     if (dc->physDev!=&dc->nulldrv) {
-        free(((browser_device *)dc->physDev)->dib.bits.ptr);
-        free(dc->physDev);
+        browser_device *device=(browser_device *)dc->physDev;
+        if (device->bitmap) GDI_dec_ref_count(device->bitmap);
+        free(device->dib.bits.ptr);
+        free(device);
     }
     free_gdi_handle(dc->hSelf);
     free_dc_attr(dc->attr);
@@ -309,55 +339,125 @@ static BOOL next_clip_rect(const WINEREGION *clip, unsigned *index, const RECT *
     return FALSE;
 }
 
+static int bitmap_height(const struct dib_bitmap *b)
+{
+    return b->height<0 ? -b->height : b->height;
+}
+static BYTE *bitmap_scanline(struct dib_bitmap *b,int y)
+{
+    return b->bits+(b->height<0 ? y : b->height-1-y)*b->stride;
+}
+typedef struct {
+    dib_info dib;
+    HBITMAP bitmap;
+} paint_target;
+
+/* Window pixels are RGBA; selected DIB pixels use native Windows storage.
+ * Keep the bitmap handle locked while its backing and palette are in use. */
+static BOOL get_paint_target(DC *dc,paint_target *target)
+{
+    if (dc->physDev==&dc->nulldrv) return FALSE;
+    browser_device *device=(browser_device *)dc->physDev;
+    target->bitmap=NULL;
+    if (device->hwnd) {
+        target->dib=device->dib;
+        return target->dib.bits.ptr!=NULL;
+    }
+    HBITMAP handle=device->bitmap;
+    struct dib_bitmap *bitmap=GDI_GetObjPtr(handle,NTGDI_OBJ_BITMAP);
+    if (!bitmap) return FALSE;
+    if (!bitmap->bpp) {
+        GDI_ReleaseObj(handle);
+        return FALSE; /* The default monochrome stock bitmap is not a DIB. */
+    }
+    target->bitmap=handle;
+    target->dib=(dib_info){
+        .stride=bitmap->height<0 ? (int)bitmap->stride : -(int)bitmap->stride,
+        .bit_count=bitmap->bpp, .color_table_size=bitmap->bpp==8 ? 256 : 0,
+        .bits.ptr=bitmap_scanline(bitmap,0), .color_table=bitmap->colors,
+    };
+    return TRUE;
+}
+static void release_paint_target(const paint_target *target)
+{
+    if (target->bitmap) GDI_ReleaseObj(target->bitmap);
+}
+static BOOL paint_brush_pixel(const paint_target *target,HBRUSH handle,DWORD *pixel)
+{
+    BRUSHOBJ *brush=GDI_GetObjPtr(handle,NTGDI_OBJ_BRUSH);
+    if (!brush) return FALSE;
+    BOOL solid=brush->logbrush.lbStyle==BS_SOLID;
+    COLORREF color=brush->logbrush.lbColor;
+    GDI_ReleaseObj(handle);
+    if (!solid) return FALSE;
+
+    if (!target->bitmap) *pixel=0xff000000u|color;
+    else if (color>>16 == 0x10ff) {
+        /* The existing Wine GetPixelColor contract for DIBINDEX. */
+        *pixel=(target->dib.bit_count==8 && LOWORD(color)<256) ? LOWORD(color) : 0;
+    } else {
+        if (color & (1<<24)) return FALSE; /* No logical palette object in this port. */
+        *pixel=target->dib.bit_count==8
+            ? colorref_to_pixel_colortable(&target->dib,color)
+            : colorref_to_pixel_888(&target->dib,color);
+    }
+    return TRUE;
+}
+static void paint_target_rect(const paint_target *target,const RECT *rect,DWORD and,DWORD xor)
+{
+    if (target->dib.bit_count==8) solid_rects_8(&target->dib,1,rect,and,xor);
+    else solid_rects_32(&target->dib,1,rect,and,xor);
+}
 BOOL WINAPI PatBlt(HDC hdc,int x,int y,int w,int h,DWORD rop)
 {
     if (rop!=PATCOPY || w<=0 || h<=0) return FALSE;
     DC *dc=get_dc_ptr(hdc);
     if (!dc) return FALSE;
-    RECT r={max(0,x),max(0,y),min((INT64)dc->device_rect.right,(INT64)x+w),
-            min((INT64)dc->device_rect.bottom,(INT64)y+h)};
-    BRUSHOBJ *brush=GDI_GetObjPtr(dc->hBrush,NTGDI_OBJ_BRUSH);
-    if (brush) {
-        DWORD color=brush->logbrush.lbColor;
-        GDI_ReleaseObj(dc->hBrush);
-        HRGN handle=dc->hClipRgn;
-        WINEREGION *clip=handle ? GDI_GetObjPtr(handle,NTGDI_OBJ_REGION) : NULL;
-        unsigned next=0;
-        RECT piece;
-        while ((!handle || clip) && next_clip_rect(clip,&next,&r,&piece))
-            solid_rects_32(&((browser_device *)dc->physDev)->dib,1,&piece,0,0xff000000u|color);
-        if (clip) GDI_ReleaseObj(handle);
+    paint_target target;
+    BOOL ok=FALSE;
+    if (get_paint_target(dc,&target)) {
+        DWORD pixel;
+        if (paint_brush_pixel(&target,dc->hBrush,&pixel)) {
+            RECT bounds={max(0,x),max(0,y),min((INT64)dc->device_rect.right,(INT64)x+w),
+                         min((INT64)dc->device_rect.bottom,(INT64)y+h)};
+            HRGN handle=dc->hClipRgn;
+            WINEREGION *clip=handle ? GDI_GetObjPtr(handle,NTGDI_OBJ_REGION) : NULL;
+            ok=!handle || clip;
+            unsigned next=0;
+            RECT piece;
+            while (ok && next_clip_rect(clip,&next,&bounds,&piece))
+                paint_target_rect(&target,&piece,0,pixel);
+            if (clip) GDI_ReleaseObj(handle);
+        }
+        release_paint_target(&target);
     }
     release_dc_ptr(dc);
-    return brush!=NULL;
+    return ok;
 }
 
 /* Adapt Wine win32u/painting.c and dibdrv_PaintRgn to the compact MM_TEXT
- * window surface. Intersect the full region with Wine's application clip
+ * window or selected DIB. Intersect the region with Wine's application clip
  * before rasterizing, so holes remain holes and each pixel is visited once. */
 static BOOL paint_region(DC *dc, HRGN handle, HBRUSH brush_handle, BOOL invert)
 {
-    if (dc->physDev==&dc->nulldrv) return FALSE;
-    browser_device *device=(browser_device *)dc->physDev;
-    /* This port does not redirect drawing to a selected memory-DC bitmap. */
-    if (!device->hwnd || !device->dib.bits.ptr) return FALSE;
+    paint_target target;
+    if (!get_paint_target(dc,&target)) return FALSE;
 
     DWORD and=0, xor=0;
     if (invert) {
-        /* R2_NOT in the RGB channels; rasterized window pixels are opaque. */
-        and=0x00ffffffu;
+        /* Win32 R2_NOT inverts storage bits. Window output has opaque alpha. */
+        and=target.bitmap ? 0xffffffffu : 0x00ffffffu;
         xor=0xffffffffu;
-    } else {
-        BRUSHOBJ *brush=GDI_GetObjPtr(brush_handle,NTGDI_OBJ_BRUSH);
-        if (!brush) return FALSE;
-        BOOL solid=brush->logbrush.lbStyle==BS_SOLID;
-        xor=0xff000000u|brush->logbrush.lbColor;
-        GDI_ReleaseObj(brush_handle);
-        if (!solid) return FALSE;
+    } else if (!paint_brush_pixel(&target,brush_handle,&xor)) {
+        release_paint_target(&target);
+        return FALSE;
     }
 
     WINEREGION *region=GDI_GetObjPtr(handle,NTGDI_OBJ_REGION);
-    if (!region) return FALSE;
+    if (!region) {
+        release_paint_target(&target);
+        return FALSE;
+    }
     WINEREGION clipped;
     BOOL ok=TRUE, have_clipped=FALSE;
     HRGN clip_handle=dc->hClipRgn;
@@ -374,11 +474,12 @@ static BOOL paint_region(DC *dc, HRGN handle, HBRUSH brush_handle, BOOL invert)
         for (unsigned i=0;i<visible->numRects;i++) {
             RECT piece;
             if (intersect_rect(&piece,&visible->rects[i],&dc->device_rect))
-                solid_rects_32(&device->dib,1,&piece,and,xor);
+                paint_target_rect(&target,&piece,and,xor);
         }
     }
     if (have_clipped) destroy_region(&clipped);
     GDI_ReleaseObj(handle);
+    release_paint_target(&target);
     return ok;
 }
 
@@ -435,40 +536,55 @@ BOOL WINAPI NtGdiFrameRgn(HDC hdc, HRGN region, HBRUSH brush, INT width, INT hei
     return ok;
 }
 
-struct indexed_bitmap {
-    struct gdi_obj_header header;
-    LONG width,height;
-    UINT stride;
-    RGBQUAD colors[256];
-    BYTE bits[];
-};
-static HBITMAP stock_bitmap;
 HBITMAP WINAPI CreateDIBSection(HDC hdc,const BITMAPINFO *info,UINT usage,void **bits,HANDLE mapping,DWORD offset)
 {
+    if (!bits) return NULL;
+    *bits=NULL;
+    if (!info) return NULL;
     const BITMAPINFOHEADER *h=&info->bmiHeader;
-    if (!bits || mapping || offset || usage!=DIB_RGB_COLORS || h->biSize!=40 || h->biWidth<=0 ||
-        h->biWidth>16384 || !h->biHeight || h->biHeight < -16384 || h->biHeight>16384 ||
-        h->biPlanes!=1 || h->biBitCount!=8 || h->biCompression!=BI_RGB || h->biClrUsed>256) return NULL;
-    UINT stride=(h->biWidth+3)&~3;
-    struct indexed_bitmap *b=calloc(1,sizeof(*b)+stride*(h->biHeight<0?-h->biHeight:h->biHeight));
+    if (mapping || offset || usage!=DIB_RGB_COLORS || h->biSize!=sizeof(*h) ||
+        h->biWidth<=0 || h->biWidth>16384 || !h->biHeight ||
+        h->biHeight < -16384 || h->biHeight>16384 || h->biPlanes!=1 ||
+        (h->biBitCount!=8 && h->biBitCount!=32) || h->biCompression!=BI_RGB ||
+        (h->biBitCount==8 && h->biClrUsed>256)) return NULL;
+    UINT stride=(h->biWidth*(h->biBitCount/8u)+3)&~3u;
+    struct dib_bitmap *b=calloc(1,sizeof(*b)+(SIZE_T)stride*(h->biHeight<0 ? -h->biHeight : h->biHeight));
     if (!b) return NULL;
-    b->width=h->biWidth;b->height=h->biHeight;b->stride=stride;
-    for (unsigned i=0;i<(h->biClrUsed?h->biClrUsed:256);i++) b->colors[i]=info->bmiColors[i];
+    b->width=h->biWidth;
+    b->height=h->biHeight;
+    b->stride=stride;
+    b->bpp=h->biBitCount;
+    if (b->bpp==8)
+        for (unsigned i=0;i<(h->biClrUsed ? h->biClrUsed : 256);i++) b->colors[i]=info->bmiColors[i];
     HBITMAP obj=alloc_gdi_handle(&b->header,NTGDI_OBJ_BITMAP,NULL);
-    if(!obj) {free(b);return NULL;}
-    *bits=b->bits;return obj;
+    if (!obj) {free(b);return NULL;}
+    *bits=b->bits;
+    return obj;
 }
 HDC WINAPI CreateCompatibleDC(HDC parent)
 {
     HDC h=DisplayDC(NULL,1,1,NULL);
     if (!h) return NULL;
-    if (!stock_bitmap) {
-        struct indexed_bitmap *b=calloc(1,sizeof(*b)+4);
-        if(b) {b->width=b->height=1;b->stride=4;stock_bitmap=alloc_gdi_handle(&b->header,NTGDI_OBJ_BITMAP,NULL);}
-    }
     DC *dc=get_dc_ptr(h);
-    ((browser_device *)dc->physDev)->bitmap=stock_bitmap;
-    release_dc_ptr(dc);return h;
+    pthread_mutex_lock(&gdi_lock);
+    if (!stock_bitmap) {
+        struct dib_bitmap *bitmap=calloc(1,sizeof(*bitmap)+4);
+        if (bitmap) {
+            bitmap->width=bitmap->height=1;
+            bitmap->stride=4;
+            stock_bitmap=alloc_gdi_handle(&bitmap->header,NTGDI_OBJ_BITMAP,NULL);
+            if (!stock_bitmap) free(bitmap);
+        }
+    }
+    BOOL ok=stock_bitmap!=NULL;
+    if (ok) ((browser_device *)dc->physDev)->bitmap=GDI_inc_ref_count(stock_bitmap);
+    pthread_mutex_unlock(&gdi_lock);
+    release_dc_ptr(dc);
+    if (!ok) {
+        DisplayFreeDC(h);
+        return NULL;
+    }
+    return h;
 }
 BOOL WINAPI DeleteDC(HDC h)
 {
@@ -481,26 +597,37 @@ BOOL WINAPI DeleteDC(HDC h)
 BOOL WINAPI DeleteObject(HGDIOBJ obj) { return obj!=stock_bitmap && obj!=white_brush && NtGdiDeleteObjectApp(obj); }
 HGDIOBJ WINAPI SelectObject(HDC h,HGDIOBJ obj)
 {
-    struct indexed_bitmap *bitmap=GDI_GetObjPtr(obj,NTGDI_OBJ_BITMAP);
-    if(!bitmap) return NtGdiSelectBrush(h,obj);
-    GDI_ReleaseObj(obj);
+    struct dib_bitmap *bitmap=GDI_GetObjPtr(obj,NTGDI_OBJ_BITMAP);
+    if (!bitmap) return NtGdiSelectBrush(h,obj);
     DC *dc=get_dc_ptr(h);
-    if(!dc)return NULL;
-    browser_device *dev=(void *)dc->physDev;
-    HBITMAP old=dev->bitmap;
-    if (!dev->hwnd) dev->bitmap=obj;
-    release_dc_ptr(dc);return old;
+    HBITMAP old=NULL;
+    if (dc) {
+        browser_device *device=(browser_device *)dc->physDev;
+        if (dc->physDev!=&dc->nulldrv && !device->hwnd) {
+            if (device->bitmap==obj) old=obj;
+            else if (obj==stock_bitmap || !bitmap->header.selcount) {
+                old=device->bitmap;
+                device->bitmap=GDI_inc_ref_count(obj);
+                dc->attr->vis_rect=dc->device_rect=(RECT){0,0,bitmap->width,bitmap_height(bitmap)};
+                if (old) GDI_dec_ref_count(old);
+            }
+        }
+        release_dc_ptr(dc);
+    }
+    GDI_ReleaseObj(obj);
+    return old;
 }
 static HBITMAP selected(HDC h) {
     DC *dc=get_dc_ptr(h); if(!dc)return NULL;
-    HBITMAP bmp=((browser_device *)dc->physDev)->bitmap;
+    HBITMAP bmp=dc->physDev==&dc->nulldrv ? NULL : ((browser_device *)dc->physDev)->bitmap;
     release_dc_ptr(dc);return bmp;
 }
 static UINT color_table(HDC h,UINT start,UINT count,RGBQUAD *colors,BOOL set) {
+    if (!colors) return 0;
     HBITMAP obj=selected(h);
-    struct indexed_bitmap *b=GDI_GetObjPtr(obj,NTGDI_OBJ_BITMAP);
+    struct dib_bitmap *b=GDI_GetObjPtr(obj,NTGDI_OBJ_BITMAP);
     if(!b)return 0;
-    count=start<256 ? min(count,256-start) : 0;
+    count=b->bpp==8 && start<256 ? min(count,256-start) : 0;
     for(UINT i=0;i<count;i++) if(set)b->colors[start+i]=colors[i];else colors[i]=b->colors[start+i];
     GDI_ReleaseObj(obj);return count;
 }
@@ -516,20 +643,21 @@ BOOL WINAPI StretchBlt(HDC dst,int x,int y,int w,int h,HDC src,int sx,int sy,int
 {
     if(rop!=SRCCOPY || w<=0 || h<=0 || sw<=0 || sh<=0) return FALSE;
     HBITMAP obj=selected(src);
-    struct indexed_bitmap *b=GDI_GetObjPtr(obj,NTGDI_OBJ_BITMAP);
+    struct dib_bitmap *b=GDI_GetObjPtr(obj,NTGDI_OBJ_BITMAP);
     if(!b) return FALSE;
     DC *dc=get_dc_ptr(dst);BOOL ok=FALSE;
     if(dc) {
         browser_device *dev=(void *)dc->physDev;
         if(dev->hwnd) {
             DWORD lut[256];
-            for(UINT i=0;i<256;i++) lut[i]=0xff000000|RGB(b->colors[i].rgbRed,b->colors[i].rgbGreen,b->colors[i].rgbBlue);
-            if (!dc->hClipRgn && x>=0 && y>=0 && sx>=0 && sy>=0 && sw<=16384 && sh<=16384 &&
+            if (b->bpp!=32)
+                for (UINT i=0;i<256;i++)
+                    lut[i]=0xff000000u|RGB(b->colors[i].rgbRed,b->colors[i].rgbGreen,b->colors[i].rgbBlue);
+            if (b->bpp!=32 && !dc->hClipRgn && x>=0 && y>=0 && sx>=0 && sy>=0 && sw<=16384 && sh<=16384 &&
                 (INT64)x+w<=dc->device_rect.right && (INT64)y+h<=dc->device_rect.bottom &&
-                (INT64)sx+sw<=b->width && (INT64)sy+sh<=(b->height<0?-b->height:b->height)) {
-                int row=b->height<0?sy:b->height-1-sy;
+                (INT64)sx+sw<=b->width && (INT64)sy+sh<=bitmap_height(b)) {
                 struct indexed_copy copy={(BYTE *)dev->dib.bits.ptr+y*dev->dib.stride+x*4,
-                    b->bits+row*b->stride+sx,lut,w,h,dev->dib.stride,b->height<0?(int)b->stride:-(int)b->stride,sw,sh};
+                    bitmap_scanline(b,sy)+sx,lut,w,h,dev->dib.stride,b->height<0 ? (int)b->stride : -(int)b->stride,sw,sh};
                 DisplayIndexed(&copy);
             } else {
                 RECT bounds={max(0,x),max(0,y),min((INT64)x+w,dc->device_rect.right),
@@ -540,12 +668,15 @@ BOOL WINAPI StretchBlt(HDC dst,int x,int y,int w,int h,HDC src,int sx,int sy,int
                 while ((!handle || clip) && next_clip_rect(clip,&next,&bounds,&piece))
                     for (int j=piece.top;j<piece.bottom;j++) {
                         INT64 row=sy+((INT64)j-y)*sh/h;
-                        if (row<0 || row>=(b->height<0?-b->height:b->height)) continue;
-                        BYTE *in=b->bits+(b->height<0?row:b->height-1-row)*b->stride;
+                        if (row<0 || row>=bitmap_height(b)) continue;
+                        BYTE *in=bitmap_scanline(b,row);
                         DWORD *out=(DWORD *)((BYTE *)dev->dib.bits.ptr+j*dev->dib.stride);
                         for (int i=piece.left;i<piece.right;i++) {
                             INT64 col=sx+((INT64)i-x)*sw/w;
-                            if (col>=0 && col<b->width) out[i]=lut[in[col]];
+                            if (col>=0 && col<b->width)
+                                out[i]=b->bpp==32
+                                    ? 0xff000000u|colorref_to_pixel_888(NULL,((DWORD *)in)[col])
+                                    : lut[in[col]];
                         }
                     }
                 if (clip) GDI_ReleaseObj(handle);

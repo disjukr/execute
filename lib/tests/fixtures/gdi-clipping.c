@@ -14,7 +14,7 @@ static BOOL inside(int x,int y,int l,int t,int r,int b)
 {
     return x>=l && x<r && y>=t && y<b;
 }
-static void verify_region_paint(HDC dst, HDC memory, HBRUSH selected)
+static void verify_region_paint(HDC dst, HBRUSH selected)
 {
     HBRUSH fill=CreateSolidBrush(RGB(0x12,0x34,0x56));
     HRGN shape=CreateRectRgn(-2,0,7,7), hole=CreateRectRgn(2,2,5,5);
@@ -56,13 +56,81 @@ static void verify_region_paint(HDC dst, HDC memory, HBRUSH selected)
     require(FillRgn(dst,empty,fill) && PaintRgn(dst,empty) && InvertRgn(dst,empty) &&
             !FrameRgn(dst,empty,fill,1,1) && !FrameRgn(dst,shape,fill,INT_MIN,1),29);
     require(!FillRgn(NULL,shape,fill) && !FillRgn(dst,NULL,fill) &&
-            !FillRgn(dst,shape,(HBRUSH)shape) && !FillRgn(memory,shape,fill) &&
-            !InvertRgn(dst,(HRGN)fill),30);
+            !FillRgn(dst,shape,(HBRUSH)shape) && !InvertRgn(dst,(HRGN)fill),30);
     require(SelectClipRgn(dst,NULL)==SIMPLEREGION && PatBlt(dst,1,1,1,1,PATCOPY) &&
             pixels[1*8+1]==0xff424242u,31);
     require(SelectObject(dst,selected)==selected && DeleteObject(fill) &&
             DeleteObject(shape) && DeleteObject(hole) && DeleteObject(clip) &&
             DeleteObject(empty),32);
+}
+static void verify_memory_dib(HDC window, unsigned bpp, BOOL top_down)
+{
+    /* A 7-pixel indexed scanline has one padding byte.  Deliberately select
+     * an RGB that is nearest to palette entry 1, not an exact match. */
+    static struct { BITMAPINFOHEADER head; RGBQUAD colors[8]; } info;
+    info.head=(BITMAPINFOHEADER){
+        .biSize=sizeof(info.head),.biWidth=7,.biHeight=top_down ? -5 : 5,
+        .biPlanes=1,.biBitCount=bpp,.biCompression=BI_RGB,.biClrUsed=bpp==8 ? 8 : 0
+    };
+    info.colors[1]=(RGBQUAD){0x30,0x20,0x0f,0};
+    info.colors[5]=(RGBQUAD){0x20,0x70,0xe0,0};
+    HDC memory=CreateCompatibleDC(NULL), second=CreateCompatibleDC(NULL);
+    HBRUSH background=CreateSolidBrush(RGB(0x10,0x20,0x30));
+    HBRUSH fill=CreateSolidBrush(RGB(0xe0,0x70,0x20));
+    HRGN shape=CreateRectRgn(1,1,6,4), aux=CreateRectRgn(3,2,4,3);
+    require(memory && second && background && fill && shape && aux &&
+            !FillRgn(memory,shape,fill),33);
+    BYTE *bits=(BYTE *)1;
+    info.head.biCompression=BI_BITFIELDS;
+    require(!CreateDIBSection(memory,(BITMAPINFO *)&info,DIB_RGB_COLORS,(void **)&bits,NULL,0) && !bits,34);
+    info.head.biCompression=BI_RGB;
+    HBITMAP bitmap=CreateDIBSection(memory,(BITMAPINFO *)&info,DIB_RGB_COLORS,(void **)&bits,NULL,0);
+    require(bitmap && bits,35);
+
+    HGDIOBJ stock=SelectObject(memory,bitmap);
+    RECT bounds;
+    require(stock && SelectObject(memory,bitmap)==bitmap &&
+            !SelectObject(second,bitmap) && !SelectObject(window,bitmap) &&
+            GetClipBox(memory,&bounds)==SIMPLEREGION &&
+            bounds.left==0 && bounds.top==0 && bounds.right==7 && bounds.bottom==5,36);
+    unsigned stride=bpp==8 ? 8 : 28;
+    for (unsigned i=0;i<stride*5;i++) bits[i]=0xa5;
+    HGDIOBJ brush0=SelectObject(memory,background);
+    require(brush0 && PatBlt(memory,0,0,8,6,PATCOPY) &&
+            IntersectClipRect(memory,2,0,7,5)==SIMPLEREGION &&
+            CombineRgn(shape,shape,aux,RGN_DIFF)==COMPLEXREGION &&
+            FillRgn(memory,shape,fill),37);
+    require(SetRectRgn(aux,4,1,5,2) && InvertRgn(memory,aux) &&
+            SetRectRgn(aux,5,1,6,2) && PaintRgn(memory,aux) &&
+            SetRectRgn(aux,2,4,6,5) && FrameRgn(memory,aux,fill,1,1),38);
+
+    for (int y=0;y<5;y++) {
+        BYTE *scan=bits+(top_down ? y : 4-y)*stride;
+        for (int x=0;x<7;x++) {
+            BOOL filled=(inside(x,y,2,1,6,4) && !(x==3 && y==2) && !(x==5 && y==1)) ||
+                        inside(x,y,2,4,6,5);
+            DWORD expected=bpp==8 ? (filled ? 5 : 1) : (filled ? 0x00e07020u : 0x00102030u);
+            if (x==4 && y==1) expected^=bpp==8 ? 0xffu : 0xffffffffu;
+            require((bpp==8 ? scan[x] : ((DWORD *)scan)[x])==expected,39);
+        }
+        if (bpp==8) require(scan[7]==0xa5,40);
+    }
+    RGBQUAD entry;
+    require(GetDIBColorTable(memory,1,1,&entry)==(bpp==8 ? 1 : 0),41);
+    if (bpp==8) require(entry.rgbRed==0x0f,47);
+
+    require(DisplayResizeDC(window,8,8) && StretchBlt(window,0,0,7,5,memory,0,0,7,5,SRCCOPY),43);
+    DWORD *pixels=DisplayBits(window);
+    require(pixels[0]==(bpp==8 ? 0xff30200fu : 0xff302010u) &&
+            pixels[2*8+4]==0xff2070e0u && pixels[2*8+3]==pixels[0],44);
+
+    /* A deleted selected bitmap stays live until the drawing DC releases it. */
+    require(DeleteObject(bitmap) && !SelectObject(second,bitmap) &&
+            FillRgn(memory,aux,fill) && SelectObject(memory,stock)==bitmap &&
+            !DeleteObject(bitmap) && !SelectObject(memory,bitmap),45);
+    require(SelectObject(memory,brush0)==background && DeleteObject(background) &&
+            DeleteObject(fill) && DeleteObject(shape) && DeleteObject(aux) &&
+            DeleteDC(memory) && DeleteDC(second),46);
 }
 void start(void)
 {
@@ -123,7 +191,11 @@ void start(void)
             PatBlt(dst,0,0,8,8,PATCOPY) && pixels[0]==0,16);
     require(SelectClipRgn(dst,NULL)==SIMPLEREGION && PatBlt(dst,0,0,8,8,PATCOPY) &&
             pixels[0]==0xff424242u,17);
-    verify_region_paint(dst,src,brush);
+    verify_region_paint(dst,brush);
+    verify_memory_dib(dst,8,FALSE);
+    verify_memory_dib(dst,8,TRUE);
+    verify_memory_dib(dst,32,FALSE);
+    verify_memory_dib(dst,32,TRUE);
     require(SelectObject(src,prev)==bitmap && DeleteObject(bitmap) && DeleteDC(src) &&
             SelectObject(dst,original)==brush && DeleteObject(brush) && DeleteObject(copy),18);
     DisplayFreeDC(dst);
