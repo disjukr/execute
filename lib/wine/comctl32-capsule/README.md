@@ -36,7 +36,28 @@ It covers both direct native Notepad COMCTL ordinals and 25 of 30 regular
 native COMDLG COMCTL imports. The remaining five are #16, PropertySheetW,
 #341, CreateToolbarEx and InitCommonControlsEx. Property-page allocation
 does not imply that the PropertySheetW UI is supported. This work does not
-install anything, supply the missing imports, or claim Notepad activation.
+install anything or claim Notepad activation.
+
+A separate `--notify` variant adds the independently verified #341
+`SendNotify` and requires the explicitly configured
+`assets/user32-notify-fixture.dll` in the test runtime. The runner first
+checks that the composed DLL fails against ordinary USER32 (missing
+`SendMessageW`), then supplies the separate USER32 in the guest only. The
+AMD64 guest calls #341 through its real ordinal and verifies that the
+genuine `WM_NOTIFY` arrives through the existing subclass in the same
+process/thread, that both callback layers see and change the original
+extended payload, and that the full-width result returns to the caller.
+The notify variant covers 26 of 30 eager COMDLG32 imports and both direct
+Notepad imports. The remaining four are #16, PropertySheetW,
+CreateToolbarEx and InitCommonControlsEx. There is no alpha Draw or
+cross-thread/general SendMessageW claim in this compact notify variant.
+
+```sh
+ZIG=zig node lib/wine/comctl32-capsule/build.mjs /tmp/comctl-notify.dll --notify
+node lib/wine/comctl32-capsule/coverage.mjs /tmp/comctl-notify.dll --notify
+ZIG=zig CHROME=chromium node lib/wine/comctl32-capsule/check.mjs \
+  /path/to/notify-runtime /tmp/comctl-notify.dll /path/to/opted-shell32.dll --notify
+```
 
 Run the composed full-alpha image test independently:
 
@@ -54,3 +75,24 @@ USER/kernel imports belonging to the other composed leaves are tripwires
 in this particular fixture: invoking one fails. This mode cannot write
 handoff DLLs and never runs an installed app. The compact cohabitation
 fixture separately uses real dependencies and no tripwire DLLs.
+
+
+## Why the pinned full-GDI window fixture is not an alternative compact runtime
+
+With the genuine pinned GDI32/Win32u/NTDLL plus the opt-in same-plane
+full-Wine window USER32, the no-tripwire Chromium preflight fails before
+the AMD64 program is entered. Using ordinary compact Kernel32/KernelBase,
+the exact loader error progresses from missing Advapi32 to missing
+Sechost once supplying pristine Advapi32 and UCRTBase, then to missing
+`kernel32!DelayLoadFailureHook` required by Advapi32 when supplying pristine
+Sechost. The separate full-Wine window paint proof uses explicitly
+trapping companions for otherwise unused eager imports, so this failure
+does not contradict its scoped pixel result.
+
+Comparing the pristine AMD64 named import tables with this runtime's
+builtin exports and compact PE export tables, the differences are 25/48
+GDI32→Kernel32, 99/140 UCRTBase→Kernel32, 165/172 Advapi32→KernelBase and
+27/28 Advapi32→MSVCRT, 37/41 Sechost→KernelBase. These are static direct
+name differences, not resolved ordinal/forwarder coverage. Resolving a
+single loader error would not produce a cohabitation proof. A compatible
+real compact alpha implementation is independent of those missing peers.
