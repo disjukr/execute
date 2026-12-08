@@ -10,6 +10,7 @@ try {
   const sharedCode = location.search === '?shared-code';
   const name = location.search === '?tls-delay' ? 'static-tls-delay.exe'
     : location.search === '?tls' ? 'static-tls.exe'
+    : location.search === '?kernel32-fls' ? 'kernel32-fls.exe'
     : location.search === '?gdi-region' ? 'gdi-region-window.exe'
     : location.search === '?comdlg32-common' ? 'comdlg32-common-thread.exe'
     : location.search === '?x87' ? 'x87-thread-startup.exe'
