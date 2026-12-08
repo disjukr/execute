@@ -24,3 +24,6 @@ SHCreateItemFromIDList @2062
 SHCreateItemFromParsingName @2063
 SHCreateShellItemArrayFromDataObject @2064
 SHAddToRecentDocs @2065
+SHGetPathFromIDListW @2066
+SHGetPathFromIDListA @2067
+SHGetPathFromIDListEx @2068

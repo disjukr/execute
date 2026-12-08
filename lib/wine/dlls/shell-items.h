@@ -27,6 +27,48 @@ static void shell_item_task_free(void *value)
     else HeapFree(GetProcessHeap(),0,value);
 }
 
+/* Wine pidl.c asks the filesystem Shell folder for its parsing name.
+ * Decode Execute's supported filesystem SHITEMID layout directly instead:
+ * the file may have been removed since the caller acquired the PIDL. A
+ * desktop PIDL is the one special case with a known-folder filesystem path. */
+BOOL WINAPI SHGetPathFromIDListEx(PCIDLIST_ABSOLUTE pidl, LPWSTR output, DWORD capacity, GPFIDL_FLAGS flags)
+{
+    if (!output || !capacity) return FALSE;
+    output[0]=0;
+    if (!pidl || (flags!=GPFIDL_DEFAULT && flags!=SFGAO_FILESYSTEM)) return FALSE;
+
+    WCHAR path[MAX_PATH], decoded[MAX_PATH];
+    if (!pidl_word((const BYTE *)pidl)) {
+        PWSTR desktop=NULL;
+        if (FAILED(SHGetKnownFolderPath(&FOLDERID_Desktop,0,NULL,&desktop))) return FALSE;
+        BOOL valid=shell_exec_path(desktop,path,FALSE);
+        shell_item_task_free(desktop);
+        if (!valid) return FALSE;
+    } else if (!shell_pidl_path(pidl,decoded,NULL) || !shell_exec_path(decoded,path,FALSE))
+        return FALSE;
+
+    UINT length=shell_path_length(path);
+    if (length>=capacity) return FALSE;
+    for (UINT i=0;i<=length;++i) output[i]=path[i];
+    return TRUE;
+}
+
+BOOL WINAPI SHGetPathFromIDListW(PCIDLIST_ABSOLUTE pidl, LPWSTR output)
+{
+    return SHGetPathFromIDListEx(pidl,output,MAX_PATH,GPFIDL_DEFAULT);
+}
+
+BOOL WINAPI SHGetPathFromIDListA(PCIDLIST_ABSOLUTE pidl, LPSTR output)
+{
+    if (!output) return FALSE;
+    output[0]=0;
+    WCHAR path[MAX_PATH];
+    if (!SHGetPathFromIDListW(pidl,path)) return FALSE;
+    if (WideCharToMultiByte(CP_ACP,0,path,-1,output,MAX_PATH,NULL,NULL)) return TRUE;
+    output[0]=0;
+    return FALSE;
+}
+
 static HRESULT shell_item_stat(LPCWSTR path, BOOL *folder)
 {
     HRESULT status = (HRESULT)GuiRequest(NULL,GUI_SHELL_STAT,1,(unsigned *)path);
