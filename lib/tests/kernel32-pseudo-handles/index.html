@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8"><title>Kernel32 guest process and thread pseudohandles</title>
+<output id="result">Running</output>
+<script type="module">
+import { runProcessGroup } from "../process-group.js";
+const result = document.querySelector("#result");
+const read = async path => new Uint8Array(await (await fetch(path)).arrayBuffer());
+const baseURL = new URL("../assets/", location.href);
+try {
+  const [module, ntdll] = await Promise.all([
+    WebAssembly.compileStreaming(fetch(new URL("process.wasm", baseURL))),
+    read("native-ntdll.dll"),
+  ]);
+  const exits = [];
+  for (const fixture of ["kernel32-pseudo-handles", "api-set-pseudo-handles"]) {
+    const path = "C:\\ExecuteFixture\\" + fixture + ".exe";
+    const files = {[path]: await read(fixture + ".exe"), "C:\\Windows\\System32\\ntdll.dll": ntdll};
+    exits.push(await runProcessGroup(module, files, path, () => {}, {
+      baseURL, commandLine: "W", dllSearch: {filesystemFirst: ["ntdll.dll"]},
+    }));
+  }
+  result.textContent = exits.join(",");
+} catch (error) { result.textContent = String(error); }
+</script>
