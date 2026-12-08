@@ -64,6 +64,8 @@ IsWindowVisible
 IsWindowEnabled
 GetWindowRect
 GetClientRect
+GetDlgCtrlID
+GetDlgItem
 MapWindowPoints
 ClientToScreen
 ScreenToClient

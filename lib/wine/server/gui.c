@@ -477,6 +477,28 @@ static int change_guest_focus(unsigned hwnd,unsigned action)
     return 1;
 }
 
+/* Wine get_window_list’s nonrecursive sibling mode starts at the
+ * specified HWND, following real z-order links. No nested children or
+ * owned popups are added. The guest layer appends HWND_BOTTOM. */
+_Static_assert(GUEST_WINDOW_SIBLING_LIMIT==MAX_USER_HANDLES+1,"Wine guest HWND table capacity");
+static user_handle_t window_siblings[MAX_USER_HANDLES];
+EXPORT("windowSiblingsBuffer") const user_handle_t *window_siblings_buffer(void) { return window_siblings; }
+EXPORT("queryWindowSiblings") unsigned query_window_siblings(unsigned tid,unsigned hwnd,unsigned capacity)
+{
+    struct object *origin=get_ptid_entry(tid);
+    struct window *first=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (!origin || origin->ops!=&thread_ops || !first || !first->thread ||
+        first->desktop!=display_desktop || !first->parent || !first->is_linked) return STATUS_INVALID_HANDLE;
+    if (capacity>MAX_USER_HANDLES) return STATUS_INVALID_PARAMETER;
+    unsigned count=0;
+    for (struct window *child=first;child;child=get_next_window(child)) {
+        if (count<capacity) window_siblings[count]=child->handle;
+        ++count;
+    }
+    result[0]=count+1; /* the extra HWND_BOTTOM terminator */
+    return count>capacity ? STATUS_BUFFER_TOO_SMALL : STATUS_SUCCESS;
+}
+
 EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned op,unsigned arg)
 {
     current=get_ptid_entry(tid);
@@ -616,7 +638,15 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         if (!current || !w || !w->thread || w->desktop!=display_desktop) return 1;
         if (op==GUI_READ_WINDOW_STYLE) {
             result[0]=0;
-            result[1]=(int32_t)arg==GWL_EXSTYLE ? w->shared->info.style.ex : w->shared->info.style.ws;
+            switch ((int32_t)arg) {
+            case GWLP_ID:
+                result[1]=(uint32_t)w->shared->info.id;
+                result[2]=(uint32_t)((uint64_t)w->shared->info.id>>32);
+                break;
+            case GWL_EXSTYLE: result[1]=w->shared->info.style.ex; break;
+            case GWL_STYLE: result[1]=w->shared->info.style.ws; break;
+            default: result[0]=1413; break; /* ERROR_INVALID_INDEX */
+            }
             return 1;
         }
         if (w->thread!=current) {

@@ -16,6 +16,7 @@ try {
     : location.search === '?dcomp' ? 'dcomp-browser.exe'
     : location.search === '?window-style' ? 'window-style-compact.exe'
     : location.search === '?window-identity' || location.search === '?keyboard-state' ? 'window-identity-compact.exe'
+    : location.search === '?control-siblings' ? 'window-identity-wine.exe'
     : location.search === '?shell-drag-accept' ? 'shell-drag-accept.exe'
     : location.search === '?window-geometry' ? 'window-geometry-compact.exe'
     : location.search === '?clipboard-formats' ? 'clipboard-formats-compact.exe'
@@ -31,7 +32,13 @@ try {
   if (name === 'comdlg32-common-thread.exe')
     files['comdlg32.dll'] = new Uint8Array(await (await fetch('comdlg32-common-fixture.dll')).arrayBuffer());
   const dragFixture = name === 'shell-drag-accept.exe';
-  const browserFixture = dragFixture || ['dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe', 'clipboard-formats-compact.exe'].includes(name);
+  const siblingFixture = location.search === '?control-siblings';
+  const browserFixture = dragFixture || siblingFixture || ['dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe', 'clipboard-formats-compact.exe'].includes(name);
+  if (siblingFixture) {
+    const win32u = new Uint8Array(await (await fetch('win32u.dll')).arrayBuffer());
+    win32u.set(new TextEncoder().encode('Wine builtin DLL\0'),0x40);
+    files['win32u.dll']=win32u;
+  }
   if (browserFixture) {
     const dlls = ['kernelbase.dll', 'user32.dll', 'gdi32.dll', 'dwmapi.dll', 'dcomp.dll'];
     if (dragFixture) dlls.push('shell32.dll');
@@ -75,7 +82,7 @@ try {
         if (path === directory + 'broken.exe') return new Uint8Array(64);
       },
       commandLine:sharedCode ? "&" : name==='clipboard-formats-compact.exe' ? "!" :
-        location.search==='?keyboard-state' ? "*" : undefined});
+        location.search==='?keyboard-state' ? "*" : siblingFixture ? "S" : undefined});
   status.textContent = 'Exit code ' + code;
 } catch (e) { status.textContent = String(e); }
 </script>

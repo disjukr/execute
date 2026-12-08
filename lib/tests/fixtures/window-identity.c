@@ -14,6 +14,9 @@ __declspec(dllimport) ULONG_PTR WINAPI NtUserCallNoParam(UINT);
 __declspec(dllimport) BOOL WINAPI NtUserGetKeyboardState(BYTE *);
 __declspec(dllimport) SHORT WINAPI NtUserGetKeyState(INT);
 __declspec(dllimport) HWND WINAPI NtUserSetFocus(HWND);
+__declspec(dllimport) LONG WINAPI NtUserBuildHwndList(
+    HANDLE, HWND, BOOL, BOOL, ULONG, ULONG, HWND *, ULONG *);
+#define DLG_ID(h) ((INT)NtUserCallHwndParam(h,(ULONG_PTR)(LONG_PTR)GWLP_ID,WINE_GET_WINDOW_LONG_PTR_W))
 #define SET_FOCUS NtUserSetFocus
 #define KEYBOARD NtUserGetKeyboardState
 #define KEY NtUserGetKeyState
@@ -57,6 +60,7 @@ __declspec(dllimport) INT WINAPI InternalGetWindowText(HWND,WCHAR *,INT);
 #define DESKTOP GetDesktopWindow
 #define KEYBOARD GetKeyboardState
 #define KEY GetKeyState
+#define DLG_ID GetDlgCtrlID
 #define SET_FOCUS SetFocus
 #define VALID IsWindow
 #define LAST_ACTIVE GetLastActivePopup
@@ -185,6 +189,70 @@ static void check_guest_focus(WCHAR *cmd)
     check_focus_event(5,c,WM_KILLFOCUS,NULL,NULL);
     if (SET_FOCUS(NULL) || focus_events!=6) ExitProcess(87);
     record_focus=FALSE;
+}
+static HWND dialog_item(HWND parent,INT id)
+{
+#ifdef TEST_WINE_WIN32U
+    /* The same nonrecursive route stock Wine USER32 GetDlgItem uses. */
+    HWND first=WINDOW(parent,GW_CHILD), *list;
+    if (!first) return NULL;
+    ULONG count=8;
+    for (;;) {
+        const ULONG capacity=count;
+        list=HeapAlloc(GetProcessHeap(),0,capacity*sizeof(*list));
+        if (!list) ExitProcess(89);
+        LONG status=NtUserBuildHwndList(NULL,first,FALSE,FALSE,0,capacity,list,&count);
+        if (!status) break;
+        HeapFree(GetProcessHeap(),0,list);
+        if ((ULONG)status!=0xc0000023 || count<=capacity) ExitProcess(90);
+    }
+    if (!count || list[count-1]!=HWND_BOTTOM) ExitProcess(91);
+    HWND ret=NULL;
+    for (ULONG i=0;i+1<count;i++) {
+        LONG_PTR actual=NtUserCallHwndParam(list[i],(ULONG_PTR)(LONG_PTR)GWLP_ID,WINE_GET_WINDOW_LONG_PTR_W);
+        if (actual==id) { ret=list[i]; break; }
+    }
+    HeapFree(GetProcessHeap(),0,list);
+    return ret;
+#else
+    return GetDlgItem(parent,id);
+#endif
+}
+static void check_control_items(WCHAR *cmd)
+{
+    HWND parent=handle(&cmd), first=handle(&cmd), zero=handle(&cmd), high=handle(&cmd);
+    HWND nested=handle(&cmd), nest_parent=handle(&cmd), duplicate=handle(&cmd), stale=handle(&cmd);
+    HWND other_parent=handle(&cmd), other_item=handle(&cmd), no_kids=handle(&cmd);
+    ULONG expected=hex(&cmd);
+    SetLastError(723);
+    if (DLG_ID(duplicate)!=47 || DLG_ID(high)!=65535 || DLG_ID(zero) || DLG_ID(nested)!=513 ||
+        GetLastError()!=723 || DLG_ID(other_item)!=301)
+        ExitProcess(92);
+    if (dialog_item(parent,47)!=duplicate || dialog_item(parent,65535)!=high ||
+        dialog_item(parent,0)!=zero || dialog_item(parent,-1) || dialog_item(parent,513) ||
+        dialog_item(nest_parent,513)!=nested || dialog_item(other_parent,301)!=other_item ||
+        dialog_item(parent,301) || dialog_item(no_kids,0) || GetLastError()!=723) ExitProcess(93);
+    if (DLG_ID(stale) || GetLastError()!=ERROR_INVALID_WINDOW_HANDLE) ExitProcess(94);
+    if (dialog_item(stale,0) || GetLastError()!=ERROR_INVALID_HANDLE) ExitProcess(95);
+#ifdef TEST_WINE_WIN32U
+    HWND one=(HWND)(UINT_PTR)0x1234;
+    ULONG required=432;
+    if ((ULONG)NtUserBuildHwndList(NULL,first,FALSE,FALSE,0,1,&one,&required)!=0xc0000023 ||
+        required!=expected || one!=(HWND)(UINT_PTR)0x1234 ||
+        (ULONG)NtUserBuildHwndList(NULL,first,FALSE,FALSE,0,0,NULL,&required)!=0xc0000023 ||
+        required!=expected)
+        ExitProcess(96);
+    if ((ULONG)NtUserBuildHwndList(NULL,first,FALSE,FALSE,0,1,&one,(ULONG *)(UINT_PTR)1)!=0xc0000005 ||
+        (ULONG)NtUserBuildHwndList(NULL,first,FALSE,FALSE,0,1,(HWND *)(UINT_PTR)1,&required)!=0xc0000005 ||
+        (ULONG)NtUserBuildHwndList(NULL,first,TRUE,FALSE,0,1,&one,&required)!=0xc00000bb)
+        ExitProcess(97);
+    if (NtUserBuildHwndList(NULL,no_kids,FALSE,FALSE,0,0,NULL,&required)!=((LONG)0xc0000023) || required!=2)
+        ExitProcess(98); /* a live starting HWND includes itself */
+    HWND list[3]={(HWND)0, (HWND)0, (HWND)(UINT_PTR)0x1234};
+    if (NtUserBuildHwndList(NULL,no_kids,FALSE,FALSE,0,2,list,&required) || required!=2 ||
+        list[0]!=no_kids || list[1]!=HWND_BOTTOM || list[2]!=(HWND)(UINT_PTR)0x1234)
+        ExitProcess(99);
+#endif
 }
 static void check_guest_key(const UINT key,const BOOL down,const BOOL expect_toggle)
 {
@@ -417,9 +485,30 @@ static void browser_keyboard(void)
 void start(void)
 {
     WCHAR *cmd=GetCommandLineW();
+#ifdef TEST_WINE_WIN32U
+    if (*cmd=='S') {
+        const WCHAR name[]=L"SiblingsInProcessGroup";
+        WNDCLASSW cls={.lpszClassName=name,.lpfnWndProc=wndproc};
+        if (!RegisterClassW(&cls)) ExitProcess(101);
+        HWND older=CreateWindowExW(0,name,name,WS_POPUP,0,0,32,32,NULL,NULL,NULL,NULL);
+        HWND newer=CreateWindowExW(0,name,name,WS_POPUP,0,0,32,32,NULL,NULL,NULL,NULL);
+        if (!older || !newer || WINDOW(older,GW_HWNDFIRST)!=newer) ExitProcess(102);
+        ULONG count=0;
+        HWND list[3]={0};
+        if ((ULONG)NtUserBuildHwndList(NULL,newer,FALSE,FALSE,0,0,NULL,&count)!=0xc0000023 ||
+            count!=3 || NtUserBuildHwndList(NULL,newer,FALSE,FALSE,0,3,list,&count) ||
+            count!=3 || list[0]!=newer || list[1]!=older || list[2]!=HWND_BOTTOM)
+            ExitProcess(103);
+        ExitProcess(42);
+    }
+#endif
 #ifndef TEST_WINE_WIN32U
     if (*cmd=='*') browser_keyboard();
 #endif
+    if (*cmd=='I') {
+        check_control_items(cmd+1);
+        ExitProcess(42);
+    }
     if (*cmd=='F') {
         check_guest_focus(cmd+1);
         ExitProcess(42);
@@ -499,6 +588,8 @@ void start(void)
     if (ACTIVE()!=owner || FOCUS()!=owner || FOREGROUND()!=owner) ExitProcess(33);
     check_gui_thread(GetCurrentThreadId(),owner,owner);
     check_gui_thread(0,owner,owner);
+    SetLastError(723);
+    if (DLG_ID(owner) || dialog_item(owner,17) || GetLastError()!=723) ExitProcess(100);
     record_focus=TRUE;
     SetLastError(125);
     if (SET_FOCUS(owner)!=owner || SET_FOCUS(NULL)!=owner || FOCUS() || ACTIVE()!=owner ||

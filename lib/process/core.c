@@ -62,7 +62,7 @@ static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
 enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_CREATE_MUTANT, NATIVE_RELEASE_MUTANT, NATIVE_OPEN_SEMAPHORE, NATIVE_CREATE_SEMAPHORE, NATIVE_RELEASE_SEMAPHORE, NATIVE_UPDATE_WNF, NATIVE_QUERY_SYSTEM_EX, NATIVE_SET_VALUE_KEY, NATIVE_QUERY_OBJECT, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
-enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_REGISTER_WINDOW_MESSAGE, WINE_GET_CLIPBOARD_FORMAT_NAME, WINE_GET_PROCESS_DPI_CONTEXT, WINE_GET_CLASS_NAME, WINE_GET_FOREGROUND_WINDOW, WINE_GET_THREAD_STATE, WINE_GET_WINDOW_TEXT, WINE_MESSAGE_CALL, WINE_GET_WINDOW_ANCESTOR, WINE_GET_GUI_THREAD_INFO, WINE_CALL_NO_PARAM, WINE_GET_KEYBOARD_STATE, WINE_GET_KEY_STATE, WINE_SET_FOCUS, WINE_WIN32U_COUNT };
+enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_REGISTER_WINDOW_MESSAGE, WINE_GET_CLIPBOARD_FORMAT_NAME, WINE_GET_PROCESS_DPI_CONTEXT, WINE_GET_CLASS_NAME, WINE_GET_FOREGROUND_WINDOW, WINE_GET_THREAD_STATE, WINE_GET_WINDOW_TEXT, WINE_MESSAGE_CALL, WINE_GET_WINDOW_ANCESTOR, WINE_GET_GUI_THREAD_INFO, WINE_CALL_NO_PARAM, WINE_GET_KEYBOARD_STATE, WINE_GET_KEY_STATE, WINE_SET_FOCUS, WINE_BUILD_HWND_LIST, WINE_WIN32U_COUNT };
 static uint64_t wine_win32u_pc[WINE_WIN32U_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
@@ -829,9 +829,9 @@ static uint64_t enter_guest_callback(uint64_t, uint64_t, uint64_t, uint64_t, uin
 
 /* The compact PE and Wine Win32u entry points share the same USER state.
  * All callbacks execute in the owning emulated thread, not the host worker. */
-static uint32_t window_style_long(uint32_t hwnd,int32_t index,uint32_t value,int write) {
-    const int32_t exstyle=-20, style=-16;
-    if (index!=exstyle && (index!=style || write)) {
+static uint64_t window_style_long(uint32_t hwnd,int32_t index,uint32_t value,int write) {
+    const int32_t exstyle=-20, style=-16, id=-12;
+    if (index!=exstyle && (write || (index!=style && index!=id))) {
         set_last_error(1413); /* ERROR_INVALID_INDEX outside this slice */
         return 0;
     }
@@ -854,7 +854,7 @@ static uint32_t window_style_long(uint32_t hwnd,int32_t index,uint32_t value,int
         set_last_error(words[0]);
         return 0;
     }
-    if (!write) return words[1];
+    if (!write) return words[1] | ((uint64_t)words[2]<<32);
 
     uint64_t proc=(uint64_t)words[2] | ((uint64_t)words[3]<<32);
     uint32_t styles[2]={words[1],value};
@@ -1350,6 +1350,26 @@ static int16_t read_guest_key_state(uint32_t key)
     }
     return (int8_t)(result&0x81);
 }
+static unsigned build_guest_hwnd_siblings(uint32_t first,unsigned count,uint64_t output,uint64_t size)
+{
+    if (!first) return 0xc0000008; /* STATUS_INVALID_HANDLE */
+    struct sibling_list_io {
+        uint64_t buffer;
+        uint32_t capacity,required;
+    } io={.buffer=output,.capacity=count};
+    if (io.capacity>GUEST_WINDOW_SIBLING_LIMIT) io.capacity=GUEST_WINDOW_SIBLING_LIMIT;
+    const uint64_t scratch=(regs.gpr[4]-sizeof(io))&~UINT64_C(15);
+    if (!guest_can_access(size,4,WRITE) ||
+        (io.capacity && !guest_can_access(output,io.capacity*8,WRITE)) ||
+        !guest_can_access(scratch,sizeof(io),WRITE|READ)) return 0xc0000005;
+    guest_write(scratch,&io,sizeof(io));
+    const unsigned status=gui_request(first,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_CONTROL_SIBLINGS,scratch);
+    if (!status || status==0xc0000023) {
+        guest_read(&io,scratch,sizeof(io));
+        guest_write(size,&io.required,4);
+    }
+    return status;
+}
 static int step(int single_slice) {
     mapping_checkpoint();
     unsigned event;
@@ -1445,7 +1465,7 @@ static int step(int single_slice) {
                 if (selector==WINE_GET_WINDOW_LONG_A || selector==WINE_GET_WINDOW_LONG_W ||
                     selector==WINE_GET_WINDOW_LONG_PTR_A || selector==WINE_GET_WINDOW_LONG_PTR_W) {
                     const int32_t offset = regs.gpr[2];
-                    if (offset == -20 || offset == -16) {
+                    if (offset == -20 || offset == -16 || offset == -12) {
                         regs.gpr[0]=window_style_long(regs.gpr[10],offset,0,0);
                         return 0;
                     }
@@ -1497,6 +1517,22 @@ static int step(int single_slice) {
                 (uint32_t)regs.gpr[0]==WINE_GET_WINDOW_TEXT_SERVICE) {
                 const int32_t count=regs.gpr[8];
                 regs.gpr[0]=count>0 ? read_window_caption(regs.gpr[10],regs.gpr[2],count) : 0;
+                return 0;
+            }
+            if (regs.rip == wine_win32u_pc[WINE_BUILD_HWND_LIST] &&
+                (uint32_t)regs.gpr[0]==WINE_BUILD_HWND_LIST_SERVICE) {
+                if (regs.gpr[4]>UINT64_MAX-72 || !guest_can_access(regs.gpr[4]+40,32,READ)) {
+                    regs.gpr[0]=0xc0000005;
+                    return 0;
+                }
+                /* Wine USER32’s GetDlgItem uses current-desktop siblings
+                 * with no recursion, immersive flags or thread filter. */
+                if (regs.gpr[10] || (uint32_t)regs.gpr[8] || (uint32_t)regs.gpr[9] || (uint32_t)stack_argument(40)) {
+                    regs.gpr[0]=0xc00000bb;
+                    return 0;
+                }
+                regs.gpr[0]=build_guest_hwnd_siblings(regs.gpr[2],stack_argument(48),
+                                                      stack_argument(56),stack_argument(64));
                 return 0;
             }
             if (regs.rip == wine_win32u_pc[WINE_SET_FOCUS] &&
@@ -1749,6 +1785,7 @@ static int step(int single_slice) {
     case READ_GUEST_KEYBOARD_STATE: regs.gpr[0]=read_guest_keyboard_state(regs.gpr[1]); break;
     case READ_GUEST_KEY_STATE: regs.gpr[0]=read_guest_key_state(regs.gpr[1]); break;
     case CHANGE_GUEST_FOCUS: regs.gpr[0]=change_guest_focus(regs.gpr[1]); break;
+    case BUILD_GUEST_HWND_SIBLINGS: regs.gpr[0]=build_guest_hwnd_siblings(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]); break;
     case WINDOW_GEOMETRY: regs.gpr[0]=window_geometry(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]); break;
     case REGISTER_USER_ATOM: regs.gpr[0]=register_clipboard_format(regs.gpr[1]); break;
     case GET_USER_FORMAT_NAME: regs.gpr[0]=get_clipboard_format_name(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;

@@ -188,3 +188,12 @@ supports reentrant focus changes and never changes the active top-level
 or desktop foreground to satisfy a focus request. Requests requiring
 activation or attached input across threads are not implemented here.
 WinEvent, CBT and IME notification paths remain outside this slice.
+
+`GetDlgCtrlID` reads the guest window's typed `GWLP_ID` value; `GetDlgItem`
+uses the Wine child/sibling order and compares a signed control ID without
+recursing into grandchildren or treating owner links as parent links. The
+pinned Wine `NtUserBuildHwndList` bridge supports the current-desktop,
+nonrecursive sibling mode used by `GetDlgItem`, with the real
+`HWND_BOTTOM` terminator and required buffer count. Recursive enumeration,
+other desktops and thread-filtered lists are not implemented by this
+bridge. No host UI handles or callbacks are consulted.

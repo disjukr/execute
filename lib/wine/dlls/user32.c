@@ -227,6 +227,35 @@ LONG WINAPI GetWindowLongA(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,o
 LONG WINAPI GetWindowLongW(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
 LONG_PTR WINAPI GetWindowLongPtrA(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
 LONG_PTR WINAPI GetWindowLongPtrW(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
+INT WINAPI GetDlgCtrlID(HWND hwnd) { return (INT)GetWindowLongPtrW(hwnd,GWLP_ID); }
+LONG BuildGuestHwndSiblings(HWND first,ULONG capacity,HWND *buffer,ULONG *size);
+
+HWND WINAPI GetDlgItem(HWND parent,INT id)
+{
+    const HWND first=GetWindow(parent,GW_CHILD);
+    if (!first) return NULL; /* keep GetWindow's first error, if any */
+    ULONG count=128;
+    HWND *list;
+    for (;;) {
+        const ULONG capacity=count;
+        list=HeapAlloc(GetProcessHeap(),0,capacity*sizeof(*list));
+        if (!list) return NULL;
+        const LONG status=BuildGuestHwndSiblings(first,capacity,list,&count);
+        if (!status) break;
+        HeapFree(GetProcessHeap(),0,list);
+        if ((ULONG)status!=0xc0000023 || count<=capacity || count>GUEST_WINDOW_SIBLING_LIMIT)
+            return NULL;
+    }
+    HWND item=NULL;
+    for (ULONG i=0;i+1<count;i++) {
+        if (GetWindowLongPtrW(list[i],GWLP_ID)==(LONG_PTR)id) {
+            item=list[i];
+            break;
+        }
+    }
+    HeapFree(GetProcessHeap(),0,list);
+    return item;
+}
 LONG WINAPI SetWindowLongA(HWND hwnd,INT offset,LONG value) { return WindowStyleLong(hwnd,offset,value,TRUE); }
 LONG WINAPI SetWindowLongW(HWND hwnd,INT offset,LONG value) { return WindowStyleLong(hwnd,offset,value,TRUE); }
 LONG_PTR WINAPI SetWindowLongPtrA(HWND hwnd,INT offset,LONG_PTR value) { return WindowStyleLong(hwnd,offset,value,TRUE); }
