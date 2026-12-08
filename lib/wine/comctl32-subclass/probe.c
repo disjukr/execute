@@ -14,7 +14,7 @@ static void record(unsigned event)
     CHECK(count<sizeof(events)/sizeof(*events),90);
     events[count++]=event;
 }
-static LRESULT send(HWND win,UINT message)
+static LRESULT dispatch_test(HWND win,UINT message)
 {
     const MSG transfer={.hwnd=win,.message=message,.wParam=0x5678,.lParam=0x1234};
     return DispatchMessageW(&transfer);
@@ -43,7 +43,7 @@ static LRESULT CALLBACK second(HWND win,UINT message,WPARAM w,LPARAM l,UINT_PTR 
     CHECK(id==20 && ref==b_ref,93);
     if (message>=OUTER && message<=STOP) record(200+message-OUTER);
     if (message==OUTER) {
-        CHECK(send(win,INNER)==67,94);
+        CHECK(dispatch_test(win,INNER)==67,94);
         CHECK(RemoveWindowSubclass(win,first,10) && !RemoveWindowSubclass(win,first,10),95);
     }
     if (message==STOP) CHECK(RemoveWindowSubclass(win,second,20),96);
@@ -77,8 +77,9 @@ void start(void)
     HWND b=CreateWindowExW(0,type,L"Subclass B",WS_POPUP|WS_VISIBLE,89,36,66,48,NULL,NULL,NULL,NULL);
     CHECK(a && b && a!=b && IsWindowUnicode(a) && IsWindowUnicode(b),2);
     DWORD pid=0;
-    CHECK(GetWindowThreadProcessId(a,&pid)==GetCurrentThreadId() && pid==GetCurrentProcessId() &&
-          (WNDPROC)GetWindowLongPtrW(a,GWLP_WNDPROC)==base,3);
+    CHECK(GetWindowThreadProcessId(a,&pid)==GetCurrentThreadId(),31);
+    CHECK(pid==GetCurrentProcessId(),32);
+    CHECK((WNDPROC)GetWindowLongPtrW(a,GWLP_WNDPROC)==base,33);
     CHECK(!SetWindowSubclass(NULL,first,10,a_ref) && !SetWindowSubclass(a,NULL,10,a_ref) &&
           !RemoveWindowSubclass(b,first,10) && !DefSubclassProc(b,OUTER,0,0),4);
     CHECK(SetPropW(b,marker,(HANDLE)(UINT_PTR)0x4321) && !SetWindowSubclass(b,first,10,a_ref) &&
@@ -91,20 +92,20 @@ void start(void)
     CHECK(peer && WaitForSingleObject(peer,10000)==WAIT_OBJECT_0 &&
           GetExitCodeThread(peer,&exit) && exit==42 && CloseHandle(peer),7);
 
-    CHECK(send(a,OUTER)==51 && count==5,8);
+    CHECK(dispatch_test(a,OUTER)==51 && count==5,8);
     CHECK(events[0]==200 && events[1]==201 && events[2]==101 && events[3]==301 && events[4]==300,9);
     CHECK((WNDPROC)GetWindowLongPtrW(a,GWLP_WNDPROC)!=base &&
-          (WNDPROC)GetWindowLongPtrW(b,GWLP_WNDPROC)==base && send(b,SECOND)==7 &&
+          (WNDPROC)GetWindowLongPtrW(b,GWLP_WNDPROC)==base && dispatch_test(b,SECOND)==7 &&
           events[5]==302 && count==6,10);
-    CHECK(send(a,STOP)==47 && count==8 && events[6]==203 && events[7]==303 &&
+    CHECK(dispatch_test(a,STOP)==47 && count==8 && events[6]==203 && events[7]==303 &&
           !GetPropW(a,marker) && (WNDPROC)GetWindowLongPtrW(a,GWLP_WNDPROC)==base,11);
-    CHECK(!RemoveWindowSubclass(a,second,20) && send(a,SECOND)==7 && events[8]==302,12);
+    CHECK(!RemoveWindowSubclass(a,second,20) && dispatch_test(a,SECOND)==7 && events[8]==302,12);
 
     CHECK(SetWindowSubclass(b,second,20,b_ref) &&
           (WNDPROC)SetWindowLongPtrW(b,GWLP_WNDPROC,(LONG_PTR)foreign_proc)!=NULL &&
           RemoveWindowSubclass(b,second,20) &&
           (WNDPROC)GetWindowLongPtrW(b,GWLP_WNDPROC)==foreign_proc && !GetPropW(b,marker) &&
-          send(b,SECOND)==12345,13);
+          dispatch_test(b,SECOND)==12345,13);
 
     CHECK(SetWindowSubclass(a,second,20,b_ref),14);
     const unsigned before=count;
