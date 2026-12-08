@@ -9,10 +9,13 @@ static struct window *modal_window(user_handle_t hwnd)
     return w && w->handle==hwnd && w->desktop==display_desktop ? w : NULL;
 }
 
-static bool modal_descendant(const struct window *w,const struct window *parent)
+static bool modal_focus_restorable(const struct window *w,const struct window *owner)
 {
-    for (unsigned depth=0;w && depth<=32;w=w->parent,depth++)
-        if (w==parent) return true;
+    for (unsigned depth=0;w && depth<=32;w=w->parent,depth++) {
+        if (w->thread!=owner->thread || w->in_destroy ||
+            (w->shared->info.style.ws&(WS_VISIBLE|WS_DISABLED|WS_MINIMIZE))!=WS_VISIBLE) return false;
+        if (w==owner) return true;
+    }
     return false;
 }
 
@@ -82,7 +85,7 @@ static unsigned owner_modal(struct window *popup,unsigned action)
     /* Saved guest focus can be the actual owner's focused child, not just
      * the top-level frame. Exact handle/generation is checked on restore. */
     struct window *focus=modal_window(input->shared->focus);
-    if (!focus || focus->thread!=current || !modal_descendant(focus,owner)) return 0;
+    if (!modal_focus_restorable(focus,owner)) return 0;
 
     const struct window *ancestor=owner;
     for (unsigned depth=1;ancestor->modal_owner;depth++) {
@@ -137,9 +140,7 @@ static user_handle_t modal_retire(struct window *w)
     struct thread_input *input=current->queue ? current->queue->input : NULL;
     user_handle_t restored=0;
     if (input && w->desktop->foreground_input==input && input->shared->active==w->handle) {
-        if (!focus || focus->thread!=current || !modal_descendant(focus,owner) || focus->in_destroy ||
-            (focus->shared->info.style.ws&(WS_VISIBLE|WS_DISABLED))!=WS_VISIBLE)
-            focus=owner;
+        if (!modal_focus_restorable(focus,owner)) focus=owner;
         release_foreground_keys(w->desktop);
         if (modal_focus(owner,focus,true)) restored=owner->handle;
     }

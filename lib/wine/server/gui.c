@@ -1038,6 +1038,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     }
     case GUI_REQUEST_RESIZE:
     case GUI_REQUEST_MAXIMIZE:
+        if (modal_input_blocked(w)) return 0;
         post_message(hwnd,0x80000001,op==GUI_REQUEST_MAXIMIZE ? SIZE_MAXIMIZED : SIZE_RESTORED,arg);
         return 1;
     case GUI_RECORD_WINDOW_FRAME: {
@@ -1234,15 +1235,27 @@ static unsigned read_message(unsigned tid,unsigned flags)
 {
     current=get_ptid_entry(tid);
     if (!current || !current->queue) return 0;
-    struct get_message_reply reply={0};
-    clear_error();
-    req_get_message(&(struct get_message_request){.flags=flags,.get_last=~0u,
-                    .wake_mask=QS_ALLINPUT,.changed_mask=QS_ALLINPUT},&reply);
-    if (get_error()) return 0;
-    if (reply.type==MSG_HARDWARE) {
-        if(flags&PM_REMOVE) req_accept_hardware_message(&(struct accept_hardware_message_request){.hw_id=hardware_reply.hw_id},NULL);
+    struct get_message_reply reply;
+    for (;;) {
+        reply=(struct get_message_reply){0};
+        clear_error();
+        req_get_message(&(struct get_message_request){.flags=flags,.get_last=~0u,
+                        .wake_mask=QS_ALLINPUT,.changed_mask=QS_ALLINPUT},&reply);
+        if (get_error()) return 0;
+        if (reply.type!=MSG_HARDWARE) break;
+        /* Hardware already enqueued against an owner before modal entry can
+         * never be returned to its now-disabled HWND, even from a PM_NOREMOVE
+         * PeekMessage. Retire that exact Wine message and continue. */
+        const bool blocked=modal_active_pairs && modal_input_blocked(modal_window(reply.win));
+        if (blocked || (flags&PM_REMOVE))
+            req_accept_hardware_message(&(struct accept_hardware_message_request){.hw_id=hardware_reply.hw_id},NULL);
+        if (blocked) {
+            if (!hardware_reply.hw_id || get_error()) return 0;
+            continue;
+        }
         if (reply.msg>=WM_MOUSEFIRST && reply.msg<=WM_MOUSELAST)
             reply.lparam=MAKELONG(reply.x,reply.y);
+        break;
     }
     result[0]=reply.msg; result[1]=reply.win; result[2]=reply.wparam; result[3]=reply.lparam;
     return 1;
