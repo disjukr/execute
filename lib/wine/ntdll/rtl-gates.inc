@@ -70,3 +70,12 @@ RTL_GATE_RETURN(uint32_t, RtlDowncaseUnicodeString, (uintptr_t, uintptr_t, uint8
 /* Canonical/compatibility normalization and Wine's form-13 mapping. */
 RTL_GATE_RETURN(uint32_t, RtlNormalizeString, (uint32_t, uintptr_t, int32_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40)))
 RTL_GATE_RETURN(uint32_t, RtlIsNormalizedString, (uint32_t, uintptr_t, int32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
+
+/* Byte and ULONG memory routines using checked guest addresses. */
+RTL_GATE_VOID(RtlCopyMemory, (uintptr_t, uintptr_t, size_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_VOID(RtlMoveMemory, (uintptr_t, uintptr_t, size_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_VOID(RtlFillMemory, (uintptr_t, size_t, uint8_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_VOID(RtlZeroMemory, (uintptr_t, size_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_RETURN(size_t, RtlCompareMemory, (uintptr_t, uintptr_t, size_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_RETURN(size_t, RtlCompareMemoryUlong, (uintptr_t, size_t, uint32_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_VOID(RtlFillMemoryUlong, (uintptr_t, uint32_t, uint32_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
