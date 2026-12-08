@@ -14,6 +14,7 @@ try {
     : location.search === '?char-next32' ? 'user32-char-next32.exe'
     : location.search === '?char-upper' ? 'user32-char-upper.exe'
     : location.search === '?kernel32-fls' ? 'kernel32-fls.exe'
+    : location.search === '?kernelbase-error-mode' ? 'api-set-error-mode.exe'
     : location.search === '?gdi-region' ? 'gdi-region-window.exe'
     : location.search === '?gdi-font' ? 'gdi-logical-font.exe'
     : location.search === '?gdi-font-metrics' ? 'gdi-font-metrics.exe'
@@ -46,6 +47,9 @@ try {
   const directory = "D:\\Programs\\Family\\";
   const path = directory + name;
   const files = {[path]:file};
+  const errorModeFixture = name === 'api-set-error-mode.exe';
+  if (errorModeFixture)
+    files['kernelbase.dll'] = new Uint8Array(await (await fetch(new URL('kernelbase.dll', baseURL))).arrayBuffer());
   if (name.startsWith('static-tls')) files['static-tls.dll'] = new Uint8Array(await (await fetch('static-tls.dll')).arrayBuffer());
   if (name === 'comdlg32-common-thread.exe')
     files['comdlg32.dll'] = new Uint8Array(await (await fetch('comdlg32-common-fixture.dll')).arrayBuffer());
@@ -218,7 +222,7 @@ try {
         }
         if (path === directory + 'broken.exe') return new Uint8Array(64);
       },
-      commandLine:monitorFixture ? "R" : name==='shell-watch-notify.exe' ? (watches ? "1" : "0") : sharedCode ? "&" : name==='clipboard-formats-compact.exe' ? "!" :
+      commandLine:errorModeFixture ? "P" : monitorFixture ? "R" : name==='shell-watch-notify.exe' ? (watches ? "1" : "0") : sharedCode ? "&" : name==='clipboard-formats-compact.exe' ? "!" :
         location.search==='?keyboard-state' ? "*" : siblingFixture ? "S" : location.search==='?window-enumeration' ? "E" :
         location.search==='?dialog-tabs' ? "B" :
         location.search==='?window-state' ? "Y" : undefined});

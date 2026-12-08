@@ -14,6 +14,7 @@ __declspec(dllimport) ULONG WINAPI RtlNtStatusToDosErrorNoTeb(NTSTATUS);
 
 static void resource_error(DWORD code) { __writegsdword(0x68,code); }
 #include "current-directory.h"
+#include "kernelbase-error-mode.h"
 DWORD WINAPI GetCurrentDirectoryW(DWORD capacity,LPWSTR output)
 {
     if (capacity && !output) { resource_error(ERROR_INVALID_PARAMETER); return 0; }
