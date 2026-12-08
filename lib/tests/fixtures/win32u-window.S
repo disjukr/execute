@@ -41,3 +41,6 @@ wine_stub NtUserBuildHwndList, WINE_BUILD_HWND_LIST_SERVICE
 wine_stub NtUserQueryWindow, WINE_QUERY_WINDOW_SERVICE
 wine_stub NtUserGetAsyncKeyState, WINE_GET_ASYNC_KEY_STATE_SERVICE
 wine_stub NtUserGetCursorPos, WINE_GET_CURSOR_POS_SERVICE
+wine_stub NtUserGetProp, WINE_GET_PROP_SERVICE
+wine_stub NtUserSetProp, WINE_SET_PROP_SERVICE
+wine_stub NtUserRemoveProp, WINE_REMOVE_PROP_SERVICE

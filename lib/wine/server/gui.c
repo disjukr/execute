@@ -40,6 +40,7 @@ static void dispose_window(struct object *obj)
 {
     struct window *w=(struct window *)obj;
     if (w->update_region) free_region(w->update_region);
+    destroy_properties(w);
     free(w->text);
     free_shared_object(w->shared);
 }
@@ -234,6 +235,49 @@ EXPORT("setWindowCaption") unsigned set_window_caption(unsigned tid,user_handle_
     current->req.request_header.request_size=saved_size;
     return get_error();
 }
+static WCHAR window_property_name[MAX_ATOM_LEN];
+EXPORT("windowPropertyNameBuffer") WCHAR *window_property_name_buffer(void) { return window_property_name; }
+
+EXPORT("windowProperty") unsigned window_property(unsigned tid,user_handle_t hwnd,unsigned op,
+                                                   unsigned atom,unsigned length,uint64_t value)
+{
+    current=get_ptid_entry(tid);
+    result[0]=result[1]=0;
+    struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    /* Cookie data may be a guest pointer; don't expose it to another
+     * process. Other threads of the same guest use the same Wine HWND. */
+    if (!current || !w || !w->thread || w->desktop!=display_desktop) return STATUS_INVALID_HANDLE;
+    if (w->thread->process!=current->process) return STATUS_ACCESS_DENIED;
+    if (op>WINDOW_PROPERTY_REMOVE || atom>0xffff || length>MAX_ATOM_LEN ||
+        ((!atom)==(!length)) || (op!=WINDOW_PROPERTY_SET && value)) return STATUS_INVALID_PARAMETER;
+    for (unsigned i=0;i<length;i++) if (!window_property_name[i]) return STATUS_INVALID_PARAMETER;
+
+    struct atom_table *table=get_global_atom_table();
+    struct unicode_str name={window_property_name,length*sizeof(WCHAR)};
+    clear_error();
+    if (length) {
+        atom=op==WINDOW_PROPERTY_SET ? add_atom(table,name) : find_atom(table,name);
+        if (!atom) return get_error();
+    } else if (atom>=MIN_STR_ATOM && !get_atom_entry(table,atom)) {
+        /* An absent atom cannot add an unowned numeric alias. Reads of
+         * missing atom-valued keys retain Wine's null/no-error behavior. */
+        return op==WINDOW_PROPERTY_SET ? STATUS_INVALID_PARAMETER : STATUS_SUCCESS;
+    }
+
+    if (op==WINDOW_PROPERTY_SET) {
+        /* Hold a name reference for every named property, regardless of
+         * whether the caller supplied its existing atom or the string. */
+        set_property(w,atom,value,atom>=MIN_STR_ATOM ? PROP_TYPE_STRING : PROP_TYPE_ATOM);
+        const unsigned status=get_error();
+        if (length) release_atom(table,atom);
+        return status;
+    }
+    const uint64_t found=op==WINDOW_PROPERTY_GET ? get_property(w,atom) : remove_property(w,atom);
+    result[0]=(uint32_t)found;
+    result[1]=(uint32_t)(found>>32);
+    return get_error();
+}
+
 EXPORT("classNameBuffer") WCHAR *class_name_buffer(void) { return class_request.name; }
 EXPORT("registerClass") unsigned register_class(unsigned tid,unsigned length,client_ptr_t proc,unsigned ansi)
 {

@@ -107,7 +107,13 @@ enum window_service {
     GUI_CHANGE_FOCUS = 82,
     GUI_IS_CHILD_WINDOW = 83,
     GUI_DWM_CLOAK = 84,
-    GUI_SHELL_WATCH = 86
+    GUI_SHELL_WATCH = 86,
+    GUI_WINDOW_PROPERTY = 87
+};
+enum window_property_action {
+    WINDOW_PROPERTY_GET = 0,
+    WINDOW_PROPERTY_SET = 1,
+    WINDOW_PROPERTY_REMOVE = 2
 };
 enum shell_watch_action {
     SHELL_WATCH_OPEN = 0,

@@ -88,6 +88,9 @@ GetDpiAwarenessContextForProcess
 GetClassNameW
 GetClassNameA
 GetWindowTextW
+GetPropW
+SetPropW
+RemovePropW
 GetWindowTextA
 GetWindowTextLengthW
 GetWindowTextLengthA

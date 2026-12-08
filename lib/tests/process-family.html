@@ -21,6 +21,8 @@ try {
     : location.search === '?dwm' ? 'dwm-browser.exe'
     : location.search === '?dcomp' ? 'dcomp-browser.exe'
     : location.search === '?window-style' ? 'window-style-compact.exe'
+    : location.search === '?window-properties-compact' ? 'window-properties-compact.exe'
+    : ['?window-properties-wine','?window-properties-pinned'].includes(location.search) ? 'window-properties-wine.exe'
     : ['?window-identity','?keyboard-state','?window-enumeration','?dialog-tabs','?window-state'].includes(location.search) ? 'window-identity-compact.exe'
     : location.search === '?control-siblings' ? 'window-identity-wine.exe'
     : location.search === '?win32u-input' ? 'win32u-input-browser.exe'
@@ -58,8 +60,18 @@ try {
   const shellChangeFixture = name === 'shell-change-notify.exe' || name === 'shell-watch-notify.exe';
   const siblingFixture = location.search === '?control-siblings';
   const wineInputFixture = name === 'win32u-input-browser.exe';
-  const browserFixture = wineInputFixture || dragFixture || shellChangeFixture || siblingFixture || ['dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe', 'clipboard-formats-compact.exe'].includes(name);
-  if (siblingFixture || wineInputFixture) {
+  const propertyFixture = name.startsWith('window-properties-');
+  const browserFixture = propertyFixture || wineInputFixture || dragFixture || shellChangeFixture || siblingFixture || ['dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe', 'clipboard-formats-compact.exe'].includes(name);
+  if (location.search === '?window-properties-pinned') {
+    const overlay=await Promise.all(['guestrt-ntdll.dll','guestrt-win32u.dll'].map(async name=>{
+      const response=await fetch(name);
+      if (!response.ok) throw Error('Pinned test image is unavailable: '+name);
+      return new Uint8Array(await response.arrayBuffer());
+    }));
+    files['C:\\Windows\\System32\\ntdll.dll']=overlay[0];
+    files['win32u.dll']=overlay[1];
+  }
+  if (siblingFixture || wineInputFixture || location.search === '?window-properties-wine') {
     const win32u = new Uint8Array(await (await fetch('win32u.dll')).arrayBuffer());
     win32u.set(new TextEncoder().encode('Wine builtin DLL\0'),0x40);
     files['win32u.dll']=win32u;

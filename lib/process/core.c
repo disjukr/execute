@@ -69,7 +69,7 @@ static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
 enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_CREATE_MUTANT, NATIVE_RELEASE_MUTANT, NATIVE_OPEN_SEMAPHORE, NATIVE_CREATE_SEMAPHORE, NATIVE_RELEASE_SEMAPHORE, NATIVE_UPDATE_WNF, NATIVE_QUERY_SYSTEM_EX, NATIVE_SET_VALUE_KEY, NATIVE_QUERY_OBJECT, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
-enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_REGISTER_WINDOW_MESSAGE, WINE_GET_CLIPBOARD_FORMAT_NAME, WINE_GET_PROCESS_DPI_CONTEXT, WINE_GET_CLASS_NAME, WINE_GET_FOREGROUND_WINDOW, WINE_GET_THREAD_STATE, WINE_GET_WINDOW_TEXT, WINE_MESSAGE_CALL, WINE_GET_WINDOW_ANCESTOR, WINE_GET_GUI_THREAD_INFO, WINE_CALL_NO_PARAM, WINE_GET_KEYBOARD_STATE, WINE_GET_KEY_STATE, WINE_SET_FOCUS, WINE_BUILD_HWND_LIST, WINE_QUERY_WINDOW, WINE_GET_ASYNC_KEY_STATE, WINE_GET_CURSOR_POS, WINE_WIN32U_COUNT };
+enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_REGISTER_WINDOW_MESSAGE, WINE_GET_CLIPBOARD_FORMAT_NAME, WINE_GET_PROCESS_DPI_CONTEXT, WINE_GET_CLASS_NAME, WINE_GET_FOREGROUND_WINDOW, WINE_GET_THREAD_STATE, WINE_GET_WINDOW_TEXT, WINE_MESSAGE_CALL, WINE_GET_WINDOW_ANCESTOR, WINE_GET_GUI_THREAD_INFO, WINE_CALL_NO_PARAM, WINE_GET_KEYBOARD_STATE, WINE_GET_KEY_STATE, WINE_SET_FOCUS, WINE_BUILD_HWND_LIST, WINE_QUERY_WINDOW, WINE_GET_ASYNC_KEY_STATE, WINE_GET_CURSOR_POS, WINE_GET_PROP, WINE_SET_PROP, WINE_REMOVE_PROP, WINE_WIN32U_COUNT };
 static uint64_t wine_win32u_pc[WINE_WIN32U_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
@@ -1226,6 +1226,64 @@ static unsigned get_class_name_native(uint32_t hwnd,uint32_t real,uint64_t param
     return get_class_name(hwnd,name.buffer,name.maximum/2);
 }
 
+static uint64_t guest_window_property(uint64_t hwnd,uint64_t key,uint64_t value,unsigned op)
+{
+    if (!hwnd || hwnd>UINT32_MAX) {
+        set_last_error(1400); /* ERROR_INVALID_WINDOW_HANDLE */
+        return 0;
+    }
+    if (!key || op>WINDOW_PROPERTY_REMOVE) {
+        set_last_error(87);
+        return 0;
+    }
+    /* A string is copied into the per-thread scratch before crossing the
+     * worker boundary. Atom IDs and stored handles are scalar, never host
+     * or foreign process pointers. */
+    struct {
+        uint64_t value;
+        uint32_t atom, chars;
+        uint16_t name[GUEST_USER_ATOM_NAME_MAX];
+    } request={.value=op==WINDOW_PROPERTY_SET ? value : 0};
+    if (key<=UINT16_MAX) request.atom=key;
+    else {
+        for (;;) {
+            uint16_t ch;
+            const uint64_t at=key+request.chars*2;
+            if (at<key || !guest_can_access(at,2,READ)) {
+                set_last_error(998);
+                return 0;
+            }
+            guest_read(&ch,at,2);
+            if (!ch) break;
+            if (request.chars==GUEST_USER_ATOM_NAME_MAX) {
+                set_last_error(87);
+                return 0;
+            }
+            request.name[request.chars++]=ch;
+        }
+        if (!request.chars) {
+            set_last_error(87);
+            return 0;
+        }
+    }
+    const uint64_t scratch=(regs.gpr[4]-sizeof(request))&~UINT64_C(15);
+    const unsigned bytes=16+request.chars*2;
+    if (!guest_can_access(scratch,bytes,WRITE|READ)) {
+        set_last_error(998);
+        return 0;
+    }
+    guest_write(scratch,&request,bytes);
+    const unsigned status=gui_request(hwnd,GUI_WINDOW_PROPERTY,op,scratch);
+    if (status) {
+        if (status==0xc0000008) set_last_error(1400);
+        else wine_set_error_status(status);
+        return 0;
+    }
+    if (op==WINDOW_PROPERTY_SET) return 1;
+    guest_read(&value,scratch,sizeof(value));
+    return value;
+}
+
 static unsigned read_window_caption(uint32_t hwnd,uint64_t output,int32_t capacity)
 {
     if (capacity<0) return 0;
@@ -1613,6 +1671,15 @@ static int step(int single_slice) {
                 regs.gpr[0]=read_guest_cursor_position(regs.gpr[10]);
                 return 0;
             }
+            if ((regs.rip == wine_win32u_pc[WINE_GET_PROP] && (uint32_t)regs.gpr[0]==WINE_GET_PROP_SERVICE) ||
+                (regs.rip == wine_win32u_pc[WINE_SET_PROP] && (uint32_t)regs.gpr[0]==WINE_SET_PROP_SERVICE) ||
+                (regs.rip == wine_win32u_pc[WINE_REMOVE_PROP] && (uint32_t)regs.gpr[0]==WINE_REMOVE_PROP_SERVICE)) {
+                const unsigned syscall=regs.gpr[0];
+                const unsigned op=syscall==WINE_SET_PROP_SERVICE ? WINDOW_PROPERTY_SET :
+                    syscall==WINE_GET_PROP_SERVICE ? WINDOW_PROPERTY_GET : WINDOW_PROPERTY_REMOVE;
+                regs.gpr[0]=guest_window_property(regs.gpr[10],regs.gpr[2],regs.gpr[8],op);
+                return 0;
+            }
             if (regs.rip == wine_win32u_pc[WINE_GET_GUI_THREAD_INFO] &&
                 (uint32_t)regs.gpr[0]==WINE_GET_GUI_THREAD_INFO_SERVICE) {
                 regs.gpr[0]=query_gui_thread_info(regs.gpr[10],regs.gpr[2]);
@@ -1858,6 +1925,7 @@ static int step(int single_slice) {
     case REGISTER_USER_ATOM: regs.gpr[0]=register_clipboard_format(regs.gpr[1]); break;
     case GET_USER_FORMAT_NAME: regs.gpr[0]=get_clipboard_format_name(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case READ_DPI: regs.gpr[0]=read_dpi(regs.gpr[1],regs.gpr[2]); break;
+    case GUEST_WINDOW_PROPERTY: regs.gpr[0]=guest_window_property(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]); break;
     case READ_WINDOW_CAPTION: regs.gpr[0]=read_window_caption(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case WRITE_WINDOW_CAPTION: regs.gpr[0]=write_window_caption(regs.gpr[1],regs.gpr[2]); break;
     case GET_USER_CLASS_NAME: regs.gpr[0]=get_class_name(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;

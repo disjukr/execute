@@ -17,6 +17,13 @@ unsigned RegisterDisplayClass(LPCWSTR,WNDPROC);
 unsigned RegisterDisplayClassAnsi(LPCWSTR,WNDPROC);
 #endif
 unsigned GuiRequest(HWND hwnd,unsigned op,unsigned arg,unsigned *reply);
+#ifdef _WIN64
+ULONG_PTR GuestWindowProperty(HWND hwnd,LPCWSTR key,HANDLE value,UINT action);
+/* The public W wrappers are built from pinned Wine user32/property.c. */
+#define NtUserGetProp(hwnd,key) ((HANDLE)GuestWindowProperty(hwnd,key,NULL,WINDOW_PROPERTY_GET))
+#define NtUserSetProp(hwnd,key,value) ((BOOL)GuestWindowProperty(hwnd,key,value,WINDOW_PROPERTY_SET))
+#define NtUserRemoveProp(hwnd,key) ((HANDLE)GuestWindowProperty(hwnd,key,NULL,WINDOW_PROPERTY_REMOVE))
+#endif
 void SurfacePresent(HWND,void *,SIZE_T);
 __declspec(dllimport) HDC DisplayDC(HWND,int,int,HMENU);
 __declspec(dllimport) HDC DisplayWindowDC(HWND);
