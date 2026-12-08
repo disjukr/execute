@@ -6,8 +6,10 @@ static const GUID unknown_iid={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 
 unsigned GuiRequest(HWND,unsigned,unsigned,const void *);
 static void require(BOOL ok,UINT code) { if (!ok) ExitProcess(code); }
+static UINT resized;
 static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
+    if (msg==WM_SIZE && LOWORD(l)==19 && HIWORD(l)==13) ++resized;
     return DefWindowProcW(hwnd,msg,w,l);
 }
 void start(void)
@@ -52,6 +54,14 @@ void start(void)
     require(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0x000000ff,1,0)==D3D_OK,67);
     require(IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)==D3D_OK,68);
     require(IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)==D3DERR_INVALIDCALL,69);
+    MSG message;
+    while (!resized) {
+        require(GetMessageW(&message,NULL,0,0)>0,92);
+        DispatchMessageW(&message);
+    }
+    RECT client;
+    require(GetClientRect(hwnd,&client) && client.right==19 && client.bottom==13,93);
+    require(IDirect3DDevice9_TestCooperativeLevel(dev)==D3D_OK,94);
     require(IDirect3DDevice9_SetFVF(dev,D3DFVF_XYZ)==D3DERR_INVALIDCALL,70);
     require(IDirect3DDevice9_SetFVF(dev,D3DFVF_XYZRHW|D3DFVF_DIFFUSE)==D3D_OK,71);
     require(IDirect3DDevice9_SetRenderState(dev,D3DRS_CULLMODE,D3DCULL_CW)==D3DERR_INVALIDCALL,72);
@@ -75,6 +85,8 @@ void start(void)
     require(IDirect3DDevice9_EndScene(dev)==D3DERR_INVALIDCALL,83);
     /* The harness forces an actual WebGL loss after the second Present has
      * completed but before returning control to this thread. */
+    require(IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)==D3DERR_INVALIDCALL,95);
+    require(IDirect3DDevice9_TestCooperativeLevel(dev)==D3D_OK,96);
     require(IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)==D3D_OK,84);
     require(IDirect3DDevice9_TestCooperativeLevel(dev)==D3DERR_DEVICELOST,85);
     require(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0,1,0)==D3DERR_DEVICELOST,86);

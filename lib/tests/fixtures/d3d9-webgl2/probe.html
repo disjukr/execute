@@ -21,9 +21,14 @@ window.sample=(fx,fy,sibling=false)=>{
 const pixelInfo=window.info={phase:"loading",trace:[],serials:[]};
 const replyStatus={ "invalid-input":0xc000000d,"invalid-resource":0xc0000008,"device-lost":0xc0000008,
   unsupported:0xc00000bb };
-let client,device,target,worker,unblock,lost=false,frame=0,lastSerial=0,tail=Promise.resolve();
+let client,device,target,worker,unblock,lost=false,frame=0,attempts=0,lastSerial=0,tail=Promise.resolve();
 const pause=phase=>new Promise(resolve=>{unblock=resolve;pixelInfo.phase=phase;});
 window.proceed=()=>{unblock?.();unblock=undefined;};
+window.resizeMain=()=>{
+  const event=windows.get("Legacy WebGL2");
+  event.send({kind:"resize",hwnd:event.hwnd,tid:event.tid,width:19,height:13,maximized:false});
+};
+window.resizeBitmap=width=>{windows.get("Legacy WebGL2").canvas.width=width;};
 async function control(fixture) {
   const channel=new MessageChannel();
   const promise=new Promise((resolve,reject)=>{
@@ -63,7 +68,11 @@ async function transfer({legacy9,command,resource,width,height,color,bytes,publi
     else if (command===4) {
       const {bitmap,throughSerial}=await device.snapshotTexture2D(target,lastSerial);
       try {
-        if (throughSerial<lastSerial || !publishLegacy9(bitmap)) return 0xc000000d;
+        if (++attempts===2) await pause("present-race");
+        if (throughSerial<lastSerial || !publishLegacy9(bitmap)) {
+          await pause("present-rejected");
+          return 0xc000000d;
+        }
         pixelInfo.frames??=[];
         pixelInfo.frames.push([bitmap.width,bitmap.height]);
       } finally { bitmap.close(); }
@@ -100,9 +109,9 @@ try {
   if (pixelInfo.unassociated!==42) throw Error("Another test provider acquired D3D9 without opting in");
   pixelInfo.exit=await runProcessGroup(module,files,exe,()=>{},{
     baseURL,display,commandLine:"+",testD3D9Fixture:true,
-    onShellEvent(event) {
+    onShellEvent(event,send) {
       if (event.kind!=="surfaceOpen") return;
-      windows.set(event.title,event);
+      windows.set(event.title,{...event,send});
       if (event.title==="Unrelated window") {
         const ctx=event.canvas.getContext("2d");
         ctx.fillStyle="yellow";

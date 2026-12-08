@@ -44,3 +44,6 @@ SDK behavior is informed by pinned Wine 11.23 `dlls/d3d9/d3d9_main.c` and
 Private v3 presentation uses the exact authenticated guest HWND/PID/TID and its retained
 compositor surface, not a detached visible renderer canvas. The WebGL worker blits into
 an internal OffscreenCanvas and transfers a fenced ImageBitmap; JS does not read GPU pixels.
+A genuine guest WM_SIZE resizes the first client from 11×7 to 19×13 while retaining
+the same 11×7 source. Present captures the destination extent and rejects changes during
+its asynchronous snapshot; a deterministic fixture bitmap mutation checks the rejection.
