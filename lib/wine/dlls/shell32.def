@@ -20,6 +20,7 @@ ILIsEqual @21
 ILIsParent @23
 ILFindChild @24
 ILCombine @25
+SHILCreateFromPath @28
 ILGetSize @152
 ILGetNext @153
 ILFree @155

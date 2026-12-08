@@ -218,8 +218,8 @@ PIDLIST_ABSOLUTE WINAPI SHSimpleIDListFromPath(LPCWSTR name)
     return shell_item_path_pidl(path,folder);
 }
 
-HRESULT WINAPI SHParseDisplayName(LPCWSTR name, IBindCtx *context, PIDLIST_ABSOLUTE *pidl,
-                                  SFGAOF requested, SFGAOF *attributes)
+static HRESULT shell_parse_path(LPCWSTR name,IBindCtx *context,PIDLIST_ABSOLUTE *pidl,
+                                SFGAOF requested,SFGAOF *attributes,BOOL from_desktop)
 {
     if (attributes) *attributes=0;
     if (!pidl) return E_INVALIDARG;
@@ -229,10 +229,26 @@ HRESULT WINAPI SHParseDisplayName(LPCWSTR name, IBindCtx *context, PIDLIST_ABSOL
     WCHAR path[MAX_PATH];
     HRESULT status=shell_item_resolve_path(name,path,&folder);
     if (FAILED(status)) return status;
-    *pidl=shell_item_path_pidl(path,folder);
+    *pidl=shell_item_path_pidl_ex(path,folder,from_desktop);
     if (!*pidl) return E_OUTOFMEMORY;
     if (attributes) *attributes=shell_item_attributes(folder)&requested;
     return S_OK;
+}
+
+HRESULT WINAPI SHParseDisplayName(LPCWSTR name,IBindCtx *context,PIDLIST_ABSOLUTE *pidl,
+                                  SFGAOF requested,SFGAOF *attributes)
+{
+    return shell_parse_path(name,context,pidl,requested,attributes,FALSE);
+}
+
+/* Wine's Shell32 #28 feeds the path and in/out attribute mask to the
+ * desktop parser, whose absolute drive paths start at My Computer.
+ * Share the scoped physical resolver and allocator, keeping that
+ * ancestry and snapshotting the shared DWORD before output. */
+HRESULT WINAPI SHILCreateFromPath(LPCWSTR path,PIDLIST_ABSOLUTE *pidl,DWORD *attributes)
+{
+    SFGAOF requested=attributes ? *attributes : 0;
+    return shell_parse_path(path,NULL,pidl,requested,attributes,TRUE);
 }
 
 struct shell_item {

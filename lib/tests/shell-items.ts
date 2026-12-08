@@ -3,7 +3,8 @@ import { runExecutable } from "../browser/launch";
 
 const query = new URLSearchParams(location.search);
 const array = query.has("array"), single = query.has("single-array"), temporary = query.has("temporary");
-const fixture = temporary ? "shell-temporary.exe" :
+const pathOrdinal = query.has("path-ordinal");
+const fixture = pathOrdinal ? "shell-path-ordinal.exe" : temporary ? "shell-temporary.exe" :
   array ? "shell-item-array.exe" : single ? "shell-single-item-array.exe" : "shell-items.exe";
 const path = "C:\\" + fixture, target = "C:\\Tools\\日本.ExE";
 const mode = query.get("mode") ?? "1";
@@ -27,6 +28,7 @@ if (mode !== "0") files.stat = async (path, fields) => {
     if (path === "E:\\Denied\\unknown.txt") throw Error("Workspace denied");
     return undefined;
   }
+  if (pathOrdinal && path === "C:\\Denied\\blocked.txt") throw Error("Workspace denied");
   if (path === "C:\\" || path === "C:\\Tools") return {kind:"directory"};
   if (path === target || path === "C:\\Tools\\ascii.txt" || (mode === "3" && path === "C:\\Tools\\Sub\\leaf.txt")) return {kind:"file"};
 };
