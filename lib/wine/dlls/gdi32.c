@@ -1815,6 +1815,10 @@ static BYTE *copy_scanline(const dib_info *dib,int y)
     return (BYTE *)dib->bits.ptr+(INT_PTR)y*dib->stride;
 }
 
+#ifdef EXECUTE_TEST_COMPACT_GDI_ALPHA
+#include "gdi-compact-alpha.h"
+#endif
+
 /* A ROP3 uses the low truth-table nibble where the pattern bit is 0,
  * and the high nibble where it is 1. Within either nibble the bit index
  * is 2*source+destination. Express it
