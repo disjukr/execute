@@ -179,3 +179,12 @@ key-up events before that HWND is lost. Wine can discard a release
 message whose HWND no longer has input, but it still updates that guest
 queue's state. Late events from an unrelated or detached browser surface
 are rejected. No host keyboard state is read.
+
+`SetFocus` changes the Wine guest queue focus for `NULL` or an enabled,
+same-thread HWND under the already active top-level guest window. It
+invokes the previous window's `WM_KILLFOCUS`, then revalidates the focus
+and target generation before invoking `WM_SETFOCUS` on the target. This
+supports reentrant focus changes and never changes the active top-level
+or desktop foreground to satisfy a focus request. Requests requiring
+activation or attached input across threads are not implemented here.
+WinEvent, CBT and IME notification paths remain outside this slice.

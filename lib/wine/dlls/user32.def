@@ -55,6 +55,7 @@ GetDesktopWindow
 GetGUIThreadInfo
 GetKeyboardState
 GetKeyState
+SetFocus
 GetWindow
 GetParent
 GetAncestor

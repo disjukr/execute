@@ -55,6 +55,8 @@ ULONG_PTR WindowQuery(HWND hwnd,unsigned op,ULONG_PTR arg);
 BOOL QueryGuiThreadInfo(DWORD tid,GUITHREADINFO *info);
 BOOL ReadGuestKeyboardState(BYTE *state);
 SHORT ReadGuestKeyState(INT key);
+HWND ChangeGuestFocus(HWND hwnd);
+HWND WINAPI SetFocus(HWND hwnd) { return ChangeGuestFocus(hwnd); }
 BOOL WINAPI GetKeyboardState(BYTE *state) { return ReadGuestKeyboardState(state); }
 SHORT WINAPI GetKeyState(INT key) { return ReadGuestKeyState(key); }
 HWND WINAPI GetDesktopWindow(void)

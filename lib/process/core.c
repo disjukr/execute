@@ -62,7 +62,7 @@ static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
 enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_CREATE_MUTANT, NATIVE_RELEASE_MUTANT, NATIVE_OPEN_SEMAPHORE, NATIVE_CREATE_SEMAPHORE, NATIVE_RELEASE_SEMAPHORE, NATIVE_UPDATE_WNF, NATIVE_QUERY_SYSTEM_EX, NATIVE_SET_VALUE_KEY, NATIVE_QUERY_OBJECT, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
-enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_REGISTER_WINDOW_MESSAGE, WINE_GET_CLIPBOARD_FORMAT_NAME, WINE_GET_PROCESS_DPI_CONTEXT, WINE_GET_CLASS_NAME, WINE_GET_FOREGROUND_WINDOW, WINE_GET_THREAD_STATE, WINE_GET_WINDOW_TEXT, WINE_MESSAGE_CALL, WINE_GET_WINDOW_ANCESTOR, WINE_GET_GUI_THREAD_INFO, WINE_CALL_NO_PARAM, WINE_GET_KEYBOARD_STATE, WINE_GET_KEY_STATE, WINE_WIN32U_COUNT };
+enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_REGISTER_WINDOW_MESSAGE, WINE_GET_CLIPBOARD_FORMAT_NAME, WINE_GET_PROCESS_DPI_CONTEXT, WINE_GET_CLASS_NAME, WINE_GET_FOREGROUND_WINDOW, WINE_GET_THREAD_STATE, WINE_GET_WINDOW_TEXT, WINE_MESSAGE_CALL, WINE_GET_WINDOW_ANCESTOR, WINE_GET_GUI_THREAD_INFO, WINE_CALL_NO_PARAM, WINE_GET_KEYBOARD_STATE, WINE_GET_KEY_STATE, WINE_SET_FOCUS, WINE_WIN32U_COUNT };
 static uint64_t wine_win32u_pc[WINE_WIN32U_COUNT];
 static uintptr_t locale_view;
 __attribute__((import_module("browser"),import_name("loadLocaleNls"))) extern uintptr_t load_locale_nls(void);
@@ -892,6 +892,43 @@ static uint32_t input_window(unsigned query) {
     return words[0];
 }
 
+static uint64_t guest_focus_callback(uint32_t hwnd,unsigned stage,uint64_t scratch)
+{
+    uint32_t words[4];
+    if (!gui_request(hwnd,GUI_CHANGE_FOCUS,stage,scratch)) return 0;
+    guest_read(words,scratch,sizeof(words));
+    return (uint64_t)words[0] | ((uint64_t)words[1]<<32);
+}
+static uint32_t change_guest_focus(uint32_t hwnd)
+{
+    const uint64_t scratch=(regs.gpr[4]-16)&~UINT64_C(15);
+    uint32_t words[4];
+    if (!guest_can_access(scratch,sizeof(words),WRITE|READ)) {
+        set_last_error(998);
+        return 0;
+    }
+    if (!gui_request(hwnd,GUI_CHANGE_FOCUS,FOCUS_COMMIT,scratch)) {
+        set_last_error(1400);
+        return 0;
+    }
+    guest_read(words,scratch,sizeof(words));
+    if (words[0]) {
+        set_last_error(words[0]);
+        return 0;
+    }
+    if (!words[2]) return 0;
+    const uint32_t previous=words[1];
+    if (previous==hwnd) return previous;
+
+    uint64_t callback;
+    if (previous && (callback=guest_focus_callback(previous,FOCUS_NOTIFY_PREVIOUS,scratch)))
+        enter_guest_callback(callback,previous,0x0008,hwnd,0); /* WM_KILLFOCUS */
+    /* The first callback can reenter SetFocus or destroy this HWND.
+     * Look up its current generation, thread and focus before notifying. */
+    if (hwnd && (callback=guest_focus_callback(hwnd,FOCUS_NOTIFY_CURRENT,scratch)))
+        enter_guest_callback(callback,hwnd,0x0007,previous,0); /* WM_SETFOCUS */
+    return previous;
+}
 static uint32_t window_query(uint32_t hwnd,unsigned op,uint64_t arg) {
     const int owner=op==GUI_QUERY_WINDOW_THREAD;
     if (!owner && op!=GUI_QUERY_WINDOW_RELATION) {
@@ -1462,6 +1499,11 @@ static int step(int single_slice) {
                 regs.gpr[0]=count>0 ? read_window_caption(regs.gpr[10],regs.gpr[2],count) : 0;
                 return 0;
             }
+            if (regs.rip == wine_win32u_pc[WINE_SET_FOCUS] &&
+                (uint32_t)regs.gpr[0]==WINE_SET_FOCUS_SERVICE) {
+                regs.gpr[0]=change_guest_focus(regs.gpr[10]);
+                return 0;
+            }
             if (regs.rip == wine_win32u_pc[WINE_GET_KEYBOARD_STATE] &&
                 (uint32_t)regs.gpr[0]==WINE_GET_KEYBOARD_STATE_SERVICE) {
                 regs.gpr[0]=read_guest_keyboard_state(regs.gpr[10]);
@@ -1706,6 +1748,7 @@ static int step(int single_slice) {
     case QUERY_GUI_THREAD_INFO: regs.gpr[0]=query_gui_thread_info(regs.gpr[1],regs.gpr[2]); break;
     case READ_GUEST_KEYBOARD_STATE: regs.gpr[0]=read_guest_keyboard_state(regs.gpr[1]); break;
     case READ_GUEST_KEY_STATE: regs.gpr[0]=read_guest_key_state(regs.gpr[1]); break;
+    case CHANGE_GUEST_FOCUS: regs.gpr[0]=change_guest_focus(regs.gpr[1]); break;
     case WINDOW_GEOMETRY: regs.gpr[0]=window_geometry(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]); break;
     case REGISTER_USER_ATOM: regs.gpr[0]=register_clipboard_format(regs.gpr[1]); break;
     case GET_USER_FORMAT_NAME: regs.gpr[0]=get_clipboard_format_name(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;

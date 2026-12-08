@@ -47,7 +47,9 @@ static void release_foreground_keys(struct desktop *desktop);
 
 static void release_display_window(struct window *w)
 {
-    if (w->desktop->foreground_input && w->desktop->foreground_input->shared->focus==w->handle)
+    struct thread_input *foreground=w->desktop->foreground_input;
+    if (foreground && (foreground->shared->focus==w->handle ||
+        (!foreground->shared->focus && foreground->shared->active==w->handle)))
         release_foreground_keys(w->desktop);
     while(!list_empty(&w->children))
         release_display_window(LIST_ENTRY(w->children.next,struct window,entry));
@@ -416,9 +418,69 @@ EXPORT("queryGuiThreadInfo") unsigned query_gui_thread_info(unsigned caller,unsi
     return STATUS_SUCCESS;
 }
 
+/* The implemented subset changes focus within an already active top-level
+ * window on one guest thread. Activation, cross-thread input attachment,
+ * hooks and IME notifications are not part of this path. */
+static int change_guest_focus(unsigned hwnd,unsigned action)
+{
+    result[0]=result[1]=result[2]=result[3]=0;
+    if (!current) { result[0]=1400; return 1; }
+    struct thread_input *input=current->queue ? current->queue->input : NULL;
+    struct window *win=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (action==FOCUS_NOTIFY_PREVIOUS || action==FOCUS_NOTIFY_CURRENT) {
+        if (!win || win->thread!=current || win->desktop!=display_desktop ||
+            !input || (action==FOCUS_NOTIFY_CURRENT && input->shared->focus!=hwnd))
+            return 0;
+        result[0]=(unsigned)win->shared->info.wndproc;
+        result[1]=(unsigned)(win->shared->info.wndproc>>32);
+        return 1;
+    }
+    if (action!=FOCUS_COMMIT) { result[0]=87; return 1; }
+    const user_handle_t previous=input ? input->shared->focus : 0;
+    if (hwnd) {
+        if (!win || !win->thread || win->desktop!=display_desktop) {
+            result[0]=1400;
+            return 1;
+        }
+        if (!input || win->thread!=current) {
+            result[0]=5;
+            return 1;
+        }
+        if (previous!=hwnd) {
+            struct window *top=win;
+            for (;;) {
+                const unsigned style=top->shared->info.style.ws;
+                if (style & (WS_DISABLED|WS_MINIMIZE)) return 1;
+                if (!(style&WS_CHILD)) break;
+                if (!top->parent || top->parent==display_desktop->top_window) return 1;
+                top=top->parent;
+            }
+            if (input->shared->active!=top->handle) {
+                result[0]=120; /* Would need native Wine's activation sequence. */
+                return 1;
+            }
+        }
+    }
+    const struct window *old=get_user_object(previous,NTUSER_OBJ_WINDOW);
+    if (old && old->thread!=current) { result[0]=5; return 1; }
+    if (previous!=hwnd) {
+        struct set_focus_window_reply reply={0};
+        clear_error();
+        req_set_focus_window(&(struct set_focus_window_request){.handle=hwnd},&reply);
+        if (get_error()) {
+            result[0]=5;
+            return 1;
+        }
+    }
+    result[1]=previous;
+    result[2]=1;
+    return 1;
+}
+
 EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned op,unsigned arg)
 {
     current=get_ptid_entry(tid);
+    if (op==GUI_CHANGE_FOCUS) return change_guest_focus(hwnd,arg);
     if (op==GUI_DCOMP_CREATE_SHARED) {
         if (!current || hwnd || arg) return 0;
         clear_error();
@@ -800,7 +862,9 @@ static int send_browser_key(user_handle_t target,unsigned vk,unsigned scan,unsig
 static void release_foreground_keys(struct desktop *desktop)
 {
     struct thread_input *input=desktop->foreground_input;
-    struct window *focus=input ? get_user_object(input->shared->focus,NTUSER_OBJ_WINDOW) : NULL;
+    user_handle_t hwnd=input ? input->shared->focus : 0;
+    if (!hwnd && input) hwnd=input->shared->active;
+    struct window *focus=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
     if (!focus || !focus->thread) return;
     struct thread *saved=current;
     current=focus->thread;

@@ -36,3 +36,4 @@ wine_stub NtUserGetGUIThreadInfo, WINE_GET_GUI_THREAD_INFO_SERVICE
 wine_stub NtUserCallNoParam, WINE_CALL_NO_PARAM_SERVICE
 wine_stub NtUserGetKeyboardState, WINE_GET_KEYBOARD_STATE_SERVICE
 wine_stub NtUserGetKeyState, WINE_GET_KEY_STATE_SERVICE
+wine_stub NtUserSetFocus, WINE_SET_FOCUS_SERVICE

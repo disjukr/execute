@@ -13,6 +13,8 @@ __declspec(dllimport) BOOL WINAPI NtUserGetGUIThreadInfo(DWORD, GUITHREADINFO *)
 __declspec(dllimport) ULONG_PTR WINAPI NtUserCallNoParam(UINT);
 __declspec(dllimport) BOOL WINAPI NtUserGetKeyboardState(BYTE *);
 __declspec(dllimport) SHORT WINAPI NtUserGetKeyState(INT);
+__declspec(dllimport) HWND WINAPI NtUserSetFocus(HWND);
+#define SET_FOCUS NtUserSetFocus
 #define KEYBOARD NtUserGetKeyboardState
 #define KEY NtUserGetKeyState
 #define THREAD_INFO NtUserGetGUIThreadInfo
@@ -55,6 +57,7 @@ __declspec(dllimport) INT WINAPI InternalGetWindowText(HWND,WCHAR *,INT);
 #define DESKTOP GetDesktopWindow
 #define KEYBOARD GetKeyboardState
 #define KEY GetKeyState
+#define SET_FOCUS SetFocus
 #define VALID IsWindow
 #define LAST_ACTIVE GetLastActivePopup
 #define ACTIVE GetActiveWindow
@@ -128,6 +131,60 @@ static void check_class(HWND hwnd,const WCHAR *expected,UINT length)
         narrow[0]!=expected[0] || narrow[1]!=expected[1] || narrow[2]!=expected[2] || narrow[3]!=expected[3])
         ExitProcess(28);
 #endif
+}
+static BOOL record_focus;
+static UINT focus_events;
+static HWND redirect_from,redirect_to;
+static struct focus_event {
+    HWND target, peer, observed;
+    UINT message;
+} focus_trace[8];
+LRESULT CALLBACK FocusProbeProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
+{
+    if (!record_focus || (msg!=WM_KILLFOCUS && msg!=WM_SETFOCUS)) return 0;
+    if (focus_events>=ARRAYSIZE(focus_trace) || l) ExitProcess(78);
+    focus_trace[focus_events++]=(struct focus_event){hwnd,(HWND)w,FOCUS(),msg};
+    if (msg==WM_KILLFOCUS && hwnd==redirect_from) {
+        redirect_from=NULL;
+        if (SET_FOCUS(redirect_to)!=(HWND)w) ExitProcess(79);
+    }
+    return 0;
+}
+static void check_focus_event(unsigned pos,HWND target,UINT msg,HWND peer,HWND observed)
+{
+    if (pos>=focus_events || focus_trace[pos].target!=target || focus_trace[pos].message!=msg ||
+        focus_trace[pos].peer!=peer || focus_trace[pos].observed!=observed) ExitProcess(80);
+}
+static void check_guest_focus(WCHAR *cmd)
+{
+    HWND root=handle(&cmd), a=handle(&cmd), b=handle(&cmd), c=handle(&cmd);
+    HWND inactive=handle(&cmd), invalid=handle(&cmd), foreign=handle(&cmd), disabled=handle(&cmd);
+    if (ACTIVE()!=root || FOCUS()!=root || FOREGROUND()!=root) ExitProcess(81);
+    record_focus=TRUE;
+    SetLastError(125);
+    if (SET_FOCUS(a)!=root || FOCUS()!=a || ACTIVE()!=root || FOREGROUND()!=root ||
+        focus_events!=2 || GetLastError()!=125) ExitProcess(82);
+    check_focus_event(0,root,WM_KILLFOCUS,a,a);
+    check_focus_event(1,a,WM_SETFOCUS,root,a);
+    if (SET_FOCUS(a)!=a || focus_events!=2) ExitProcess(83);
+    SetLastError(124);
+    if (SET_FOCUS(disabled) || GetLastError()!=124 ||
+        SET_FOCUS(inactive) || GetLastError()!=ERROR_CALL_NOT_IMPLEMENTED ||
+        SET_FOCUS(invalid) || GetLastError()!=ERROR_INVALID_WINDOW_HANDLE ||
+        SET_FOCUS(foreign) || GetLastError()!=ERROR_ACCESS_DENIED ||
+        FOCUS()!=a || ACTIVE()!=root || FOREGROUND()!=root || focus_events!=2) ExitProcess(84);
+
+    redirect_from=a; redirect_to=c;
+    if (SET_FOCUS(b)!=a || FOCUS()!=c || ACTIVE()!=root || FOREGROUND()!=root || focus_events!=5)
+        ExitProcess(85);
+    check_focus_event(2,a,WM_KILLFOCUS,b,b);
+    check_focus_event(3,b,WM_KILLFOCUS,c,c);
+    check_focus_event(4,c,WM_SETFOCUS,b,c); /* stale WM_SETFOCUS(B) was not sent */
+    if (SET_FOCUS(NULL)!=c || FOCUS() || ACTIVE()!=root || FOREGROUND()!=root || focus_events!=6)
+        ExitProcess(86);
+    check_focus_event(5,c,WM_KILLFOCUS,NULL,NULL);
+    if (SET_FOCUS(NULL) || focus_events!=6) ExitProcess(87);
+    record_focus=FALSE;
 }
 static void check_guest_key(const UINT key,const BOOL down,const BOOL expect_toggle)
 {
@@ -306,6 +363,7 @@ static void check_message_caption(HWND hwnd)
 #endif
 static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
+    if (msg==WM_KILLFOCUS || msg==WM_SETFOCUS) return FocusProbeProc(hwnd,msg,w,l);
     if (msg==WM_NCCREATE) {
         DWORD pid=0;
         if (THREAD(hwnd,&pid)!=GetCurrentThreadId() || pid!=GetCurrentProcessId()) ExitProcess(11);
@@ -362,6 +420,10 @@ void start(void)
 #ifndef TEST_WINE_WIN32U
     if (*cmd=='*') browser_keyboard();
 #endif
+    if (*cmd=='F') {
+        check_guest_focus(cmd+1);
+        ExitProcess(42);
+    }
     if (*cmd=='K') {
         cmd++;
         const UINT key=hex(&cmd), down=hex(&cmd), toggle=hex(&cmd);
@@ -437,6 +499,14 @@ void start(void)
     if (ACTIVE()!=owner || FOCUS()!=owner || FOREGROUND()!=owner) ExitProcess(33);
     check_gui_thread(GetCurrentThreadId(),owner,owner);
     check_gui_thread(0,owner,owner);
+    record_focus=TRUE;
+    SetLastError(125);
+    if (SET_FOCUS(owner)!=owner || SET_FOCUS(NULL)!=owner || FOCUS() || ACTIVE()!=owner ||
+        SET_FOCUS(owner) || FOCUS()!=owner || FOREGROUND()!=owner || GetLastError()!=125 ||
+        focus_events!=2) ExitProcess(88);
+    check_focus_event(0,owner,WM_KILLFOCUS,NULL,NULL);
+    check_focus_event(1,owner,WM_SETFOCUS,NULL,owner);
+    record_focus=FALSE;
     check_class(owner,L"WindowIdentityFixture",21);
 #ifndef TEST_WINE_WIN32U
     check_message_caption(owner);

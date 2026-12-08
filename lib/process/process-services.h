@@ -103,7 +103,13 @@ enum window_service {
     GUI_READ_WINDOW_CAPTION = 77,
     GUI_WRITE_WINDOW_CAPTION = 78,
     GUI_QUERY_THREAD_INFO = 79,
-    GUI_SHELL_RESTRICTED = 80
+    GUI_SHELL_RESTRICTED = 80,
+    GUI_CHANGE_FOCUS = 82
+};
+enum focus_action {
+    FOCUS_COMMIT = 0,
+    FOCUS_NOTIFY_PREVIOUS = 1,
+    FOCUS_NOTIFY_CURRENT = 2
 };
 enum window_input_query {
     WINDOW_INPUT_ACTIVE = 0,
