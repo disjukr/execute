@@ -24,11 +24,36 @@ static WCHAR *shell_strcpy(WCHAR *dst, const WCHAR *src)
     while ((*p++ = *src++)) {}
     return dst;
 }
+/* Keep the pinned shellole implementation without making every Shell32
+ * caller load USER32/GDI32. These thunks are the same guest backend used
+ * by the public USER32 imports (and the full Wine Win32u bridge). */
+ULONG_PTR WindowStyleLong(HWND hwnd,INT offset,ULONG_PTR value,BOOL write);
+static BOOL shell_is_window(HWND hwnd)
+{
+    if (!hwnd) return FALSE;
+    if (GuiRequest(hwnd, GUI_IS_WINDOW, 0, NULL)) return TRUE;
+    RtlSetLastWin32Error(ERROR_INVALID_WINDOW_HANDLE);
+    return FALSE;
+}
+static LONG shell_get_window_long(HWND hwnd, INT offset)
+{
+    return WindowStyleLong(hwnd, offset, 0, FALSE);
+}
+static LONG shell_set_window_long(HWND hwnd, INT offset, LONG value)
+{
+    return WindowStyleLong(hwnd, offset, (ULONG_PTR)value, TRUE);
+}
+#define IsWindow shell_is_window
+#define GetWindowLongA shell_get_window_long
+#define SetWindowLongA shell_set_window_long
 #define lstrlenW shell_strlen
 #define lstrcpyW shell_strcpy
 #define SetLastError RtlSetLastWin32Error
 #include "wine-functions.inc"
 #undef SetLastError
+#undef SetWindowLongA
+#undef GetWindowLongA
+#undef IsWindow
 #undef lstrcpyW
 #undef lstrlenW
 #endif

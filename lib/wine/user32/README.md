@@ -70,8 +70,9 @@ guest thread and commit the amended value to the Wine server in between,
 preserving `WS_EX_TOPMOST` and deriving `WS_EX_WINDOWEDGE` as in Wine.
 The stock pinned Wine USER32 wrappers use `NtUserCallHwndParam`,
 `NtUserSetWindowLong`, and `NtUserSetWindowLongPtr` without another patch.
-This is shared window state (including `WS_EX_ACCEPTFILES`), not browser
-file delivery. Other indexes and synchronous cross-thread setters are not
+The compiled Wine Shell32 `DragAcceptFiles` uses this same guest style
+path for `WS_EX_ACCEPTFILES`; it does not provide browser file delivery.
+Other indexes and synchronous cross-thread setters are not
 implemented; setters cannot modify other guest processes' windows.
 
 AMD64 HWND queries use the same live Wine server objects in compact USER32
