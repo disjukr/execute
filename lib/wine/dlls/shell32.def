@@ -19,6 +19,7 @@ ILFree @155
 SHRestricted @100
 SHSimpleIDListFromPath @162
 PathIsTemporaryW @714 NONAME
+IsDesktopExplorerProcess @942
 DragFinish @2053
 DragQueryFileA @2054
 DragQueryFileW @2055

@@ -522,6 +522,7 @@ DWORD WINAPI SHRestricted(RESTRICTIONS restriction)
 #include "shell-pidl-equal.h"
 #include "shell-fs-folder.h"
 #include "shell-csidl.h"
+#include "shell-explorer-role.h"
 #include "shell-current-directory.h"
 
 /* Shell ordinal 714. Native Windows recognizes the per-user LocalAppData
