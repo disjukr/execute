@@ -1,0 +1,214 @@
+#define CONST_VTABLE
+#define COBJMACROS
+#define INITGUID
+#include <windows.h>
+#include "texture.h"
+
+struct device { IDXGIDevice iface; ULONG refs; };
+struct texture {
+    IDXGISurface iface;
+    ULONG refs;
+    IDXGIDevice *device;
+    DXGI_SURFACE_DESC desc;
+    UINT pitch;
+    BOOL mapped;
+    BYTE pixels[];
+};
+static const IDXGIDeviceVtbl device_vtable;
+static const IDXGISurfaceVtbl texture_vtable;
+
+static BOOL same_iid(REFIID a, REFIID b)
+{
+    if (!a) return FALSE;
+    const BYTE *x=(const BYTE *)a, *y=(const BYTE *)b;
+    for (unsigned i=0;i<sizeof(*a);++i) if (x[i]!=y[i]) return FALSE;
+    return TRUE;
+}
+
+static void *allocate(SIZE_T size) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size); }
+static void dispose(void *pointer) { HeapFree(GetProcessHeap(), 0, pointer); }
+
+static ULONG WINAPI device_retain(IDXGIDevice *iface) { return ++((struct device *)iface)->refs; }
+static ULONG WINAPI device_release(IDXGIDevice *iface)
+{
+    ULONG refs=--((struct device *)iface)->refs;
+    if (!refs) dispose(iface);
+    return refs;
+}
+static HRESULT WINAPI device_query(IDXGIDevice *iface, REFIID iid, void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!same_iid(iid,&IID_IUnknown) && !same_iid(iid,&IID_IDXGIObject) &&
+        !same_iid(iid,&IID_IDXGIDevice)) return E_NOINTERFACE;
+    *out=iface;
+    device_retain(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI texture_retain(IDXGISurface *iface) { return ++((struct texture *)iface)->refs; }
+static ULONG WINAPI texture_release(IDXGISurface *iface)
+{
+    struct texture *s=(struct texture *)iface;
+    ULONG refs=--s->refs;
+    if (!refs) {
+        IDXGIDevice_Release(s->device);
+        dispose(s);
+    }
+    return refs;
+}
+static HRESULT WINAPI texture_query(IDXGISurface *iface, REFIID iid, void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!same_iid(iid,&IID_IUnknown) && !same_iid(iid,&IID_IDXGIObject) &&
+        !same_iid(iid,&IID_IDXGIDeviceSubObject) && !same_iid(iid,&IID_IDXGISurface))
+        return E_NOINTERFACE;
+    *out=iface;
+    texture_retain(iface);
+    return S_OK;
+}
+static HRESULT WINAPI texture_device(IDXGISurface *iface, REFIID iid, void **out)
+{
+    return IDXGIDevice_QueryInterface(((struct texture *)iface)->device,iid,out);
+}
+static HRESULT WINAPI texture_desc(IDXGISurface *iface, DXGI_SURFACE_DESC *out)
+{
+    if (!out) return E_POINTER;
+    *out=((struct texture *)iface)->desc;
+    return S_OK;
+}
+static HRESULT WINAPI texture_map(IDXGISurface *iface, DXGI_MAPPED_RECT *out, UINT flags)
+{
+    if (!out) return E_POINTER;
+    *out=(DXGI_MAPPED_RECT){0};
+    struct texture *s=(struct texture *)iface;
+    if (s->mapped || !flags || (flags&~(DXGI_MAP_READ|DXGI_MAP_WRITE))) return DXGI_ERROR_INVALID_CALL;
+    s->mapped=TRUE;
+    *out=(DXGI_MAPPED_RECT){.Pitch=s->pitch,.pBits=s->pixels};
+    return S_OK;
+}
+static HRESULT WINAPI texture_unmap(IDXGISurface *iface)
+{
+    struct texture *s=(struct texture *)iface;
+    if (!s->mapped) return DXGI_ERROR_INVALID_CALL;
+    s->mapped=FALSE;
+    return S_OK;
+}
+
+/* Operations outside the fixture's actual memory-backed resource contract. */
+#define OBJECT_METHODS(prefix,type) \
+static HRESULT WINAPI prefix##_set_data(type *self, REFGUID name, UINT size, const void *data) { return E_NOTIMPL; } \
+static HRESULT WINAPI prefix##_set_unknown(type *self, REFGUID name, const IUnknown *value) { return E_NOTIMPL; } \
+static HRESULT WINAPI prefix##_get_data(type *self, REFGUID name, UINT *size, void *data) { return E_NOTIMPL; } \
+static HRESULT WINAPI prefix##_parent(type *self, REFIID iid, void **out) { \
+    if (!out) return E_POINTER; *out=NULL; return E_NOINTERFACE; \
+}
+OBJECT_METHODS(device,IDXGIDevice)
+OBJECT_METHODS(texture,IDXGISurface)
+
+static HRESULT WINAPI device_adapter(IDXGIDevice *device, IDXGIAdapter **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    return DXGI_ERROR_UNSUPPORTED;
+}
+static HRESULT WINAPI device_surface(IDXGIDevice *iface, const DXGI_SURFACE_DESC *desc, UINT count,
+                                     DXGI_USAGE usage, const DXGI_SHARED_RESOURCE *share, IDXGISurface **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!desc || count!=1) return E_INVALIDARG;
+    /* CPU-only staging resource; do not advertise render-target bindings. */
+    if (usage || share || desc->Format!=DXGI_FORMAT_B8G8R8A8_UNORM ||
+        desc->SampleDesc.Count!=1 || desc->SampleDesc.Quality) return DXGI_ERROR_UNSUPPORTED;
+    return create_software_texture(iface,desc->Width,desc->Height,out);
+}
+static HRESULT WINAPI device_residency(IDXGIDevice *device, IUnknown *const *resources,
+                                       DXGI_RESIDENCY *residency, UINT count)
+{
+    return DXGI_ERROR_UNSUPPORTED;
+}
+static HRESULT WINAPI device_set_priority(IDXGIDevice *device, INT value) { return DXGI_ERROR_UNSUPPORTED; }
+static HRESULT WINAPI device_get_priority(IDXGIDevice *device, INT *value) { return DXGI_ERROR_UNSUPPORTED; }
+
+static const IDXGIDeviceVtbl device_vtable={
+    device_query,device_retain,device_release,device_set_data,device_set_unknown,device_get_data,
+    device_parent,device_adapter,device_surface,device_residency,device_set_priority,device_get_priority
+};
+static const IDXGISurfaceVtbl texture_vtable={
+    texture_query,texture_retain,texture_release,texture_set_data,texture_set_unknown,texture_get_data,
+    texture_parent,texture_device,texture_desc,texture_map,texture_unmap
+};
+HRESULT create_software_texture_device(IDXGIDevice **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    struct device *d=allocate(sizeof(*d));
+    if (!d) return E_OUTOFMEMORY;
+    d->iface.lpVtbl=&device_vtable;
+    d->refs=1;
+    *out=&d->iface;
+    return S_OK;
+}
+
+HRESULT create_software_texture(IDXGIDevice *device, UINT width, UINT height, IDXGISurface **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!device || device->lpVtbl!=&device_vtable || !width || !height) return E_INVALIDARG;
+    if (width>4096 || height>4096) return DXGI_ERROR_UNSUPPORTED;
+    const UINT pitch=(width*4+63)&~63u;
+    struct texture *s=allocate(sizeof(*s)+(SIZE_T)pitch*height);
+    if (!s) return E_OUTOFMEMORY;
+    s->iface.lpVtbl=&texture_vtable;
+    s->refs=1;
+    s->device=device;
+    s->desc=(DXGI_SURFACE_DESC){.Width=width,.Height=height,.Format=DXGI_FORMAT_B8G8R8A8_UNORM,
+                               .SampleDesc={1,0}};
+    s->pitch=pitch;
+    IDXGIDevice_AddRef(device);
+    *out=&s->iface;
+    return S_OK;
+}
+
+static BOOL enough_bytes(SIZE_T size, UINT pitch, UINT row_bytes, UINT height)
+{
+    return pitch>=row_bytes && size>=row_bytes && (size-row_bytes)/pitch>=height-1;
+}
+static void copy_pixel_rows(BYTE *dst, UINT dst_pitch, const BYTE *src, UINT src_pitch,
+                            UINT row_bytes, UINT height)
+{
+    for (UINT y=0;y<height;++y) {
+        for (UINT x=0;x<row_bytes;++x) dst[x]=src[x];
+        if (y+1<height) { dst+=dst_pitch; src+=src_pitch; }
+    }
+}
+static struct texture *from_surface(IDXGISurface *surface)
+{
+    return surface && surface->lpVtbl==&texture_vtable ? (struct texture *)surface : NULL;
+}
+HRESULT upload_software_texture(IDXGISurface *surface, const RECT *rect, const void *pixels,
+                                SIZE_T size, UINT pitch)
+{
+    struct texture *s=from_surface(surface);
+    if (!s || !pixels) return E_INVALIDARG;
+    if (s->mapped) return DXGI_ERROR_INVALID_CALL;
+    RECT r=rect ? *rect : (RECT){0,0,s->desc.Width,s->desc.Height};
+    if (r.left<0 || r.top<0 || r.right<=r.left || r.bottom<=r.top ||
+        (UINT)r.right>s->desc.Width || (UINT)r.bottom>s->desc.Height) return E_INVALIDARG;
+    const UINT row_bytes=(r.right-r.left)*4, height=r.bottom-r.top;
+    if (!enough_bytes(size,pitch,row_bytes,height)) return E_INVALIDARG;
+    copy_pixel_rows(s->pixels+r.top*s->pitch+r.left*4,s->pitch,pixels,pitch,row_bytes,height);
+    return S_OK;
+}
+HRESULT snapshot_software_texture(IDXGISurface *surface, void *pixels, SIZE_T size, UINT pitch)
+{
+    struct texture *s=from_surface(surface);
+    if (!s || !pixels) return E_INVALIDARG;
+    if (s->mapped) return DXGI_ERROR_INVALID_CALL;
+    const UINT row_bytes=s->desc.Width*4;
+    if (!enough_bytes(size,pitch,row_bytes,s->desc.Height)) return E_INVALIDARG;
+    copy_pixel_rows(pixels,pitch,s->pixels,s->pitch,row_bytes,s->desc.Height);
+    return S_OK;
+}
