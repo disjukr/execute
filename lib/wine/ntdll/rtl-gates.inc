@@ -160,3 +160,17 @@ RTL_GATE_RETURN(uint8_t, RtlInstallFunctionTableCallback, (uintptr_t, uintptr_t,
 
 /* Virtual unwind of a caller-owned AMD64 CONTEXT, never a live frame restore. */
 RTL_GATE_RETURN(uintptr_t, RtlVirtualUnwind, (uint32_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40), stack_argument(48), stack_argument(56), stack_argument(64)))
+
+/* Win64 CONTEXT and CONTEXT_EX records; not execution-state operations. */
+RTL_GATE_RETURN(uint64_t, RtlGetEnabledExtendedFeatures, (uint64_t), (regs.gpr[1]))
+RTL_GATE_RETURN(uint32_t, RtlGetExtendedContextLength, (uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_RETURN(uint32_t, RtlGetExtendedContextLength2, (uint32_t, uintptr_t, uint64_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_RETURN(uint32_t, RtlInitializeExtendedContext, (uintptr_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_RETURN(uint32_t, RtlInitializeExtendedContext2, (uintptr_t, uint32_t, uintptr_t, uint64_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
+RTL_GATE_RETURN(uintptr_t, RtlLocateExtendedFeature, (uintptr_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_RETURN(uintptr_t, RtlLocateExtendedFeature2, (uintptr_t, uint32_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
+RTL_GATE_RETURN(uintptr_t, RtlLocateLegacyContext, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_VOID(RtlSetExtendedFeaturesMask, (uintptr_t, uint64_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_RETURN(uint64_t, RtlGetExtendedFeaturesMask, (uintptr_t), (regs.gpr[1]))
+RTL_GATE_RETURN(uint32_t, RtlCopyContext, (uintptr_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_RETURN(uint32_t, RtlCopyExtendedContext, (uintptr_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
