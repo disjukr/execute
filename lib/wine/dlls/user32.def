@@ -75,6 +75,7 @@ GetDlgCtrlID
 GetDlgItem
 GetDlgItemTextW
 SetDlgItemTextW
+SendDlgItemMessageW
 DrawTextExW
 CreateAcceleratorTableW
 CopyAcceleratorTableW

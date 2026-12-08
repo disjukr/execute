@@ -203,6 +203,15 @@ its own virtual desktop; explicit desktop handles, thread-filtered
 lists and the native immersive-app filtering policy are out of scope.
 No host UI handles or callbacks are consulted.
 
+Compact AMD64 `SendDlgItemMessageW` resolves the actual dialog child and
+synchronously invokes its registered Unicode WndProc for `WM_GETTEXT`,
+`WM_GETTEXTLENGTH` and `WM_SETTEXT`, only on the caller's own guest
+process and thread. It passes raw parameters and returns the full
+`LRESULT`; reentrant sends revalidate the target. Unlike the convenience
+getter, the raw call does not initialize the caller's buffer or probe
+for length. There is no stored-caption fallback, generic `SendMessageW`,
+ANSI conversion, or inter-thread message transport on this route.
+
 AMD64 `GetNextDlgTabItem` runs the pinned Wine dialog traversal, using
 the guest window's real style and sibling order in both directions.
 It descends into visible enabled `WS_EX_CONTROLPARENT` windows and skips

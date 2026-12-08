@@ -1,10 +1,13 @@
 #include <windows.h>
+#include <stdint.h>
 #include "process-services.h"
 
 unsigned GuiRequest(HWND hwnd,unsigned op,unsigned arg,unsigned *reply);
 #define CONTROL_ID 183
 static WCHAR text[64];
-static unsigned gets,sets,probes;
+static unsigned gets,sets,probes,custom;
+static HWND reenter_parent;
+static const LRESULT wide_result=(LRESULT)UINT64_C(0x876543219a00bcde);
 
 static LRESULT CALLBACK parent_proc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lparam)
 {
@@ -15,7 +18,19 @@ LRESULT CALLBACK DlgTextProbeProc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lp
 {
     if (message==WM_GETTEXTLENGTH) {
         ++probes;
-        return 0; /* Subclass only implements the two requested messages. */
+        if (reenter_parent) {
+            WCHAR text[]={L'X',L'X',L'X',L'X',L'Z'};
+            if (wparam!=UINT64_C(0x11223344aabbccdd) || lparam!=(LPARAM)UINT64_C(0xaa00dd0055667788) ||
+                SendDlgItemMessageW(reenter_parent,CONTROL_ID,WM_GETTEXT,4,(LPARAM)text)!=3 ||
+                text[0]!=0xd83e || text[1]!=0xdd8a || text[2]!=L'한' || text[3] || text[4]!=L'Z')
+                ExitProcess(50);
+            return wide_result;
+        }
+        return 0; /* Convenience getter must not consult this probe. */
+    }
+    if (message==WM_APP+1) {
+        ++custom;
+        return 123;
     }
     if (message==WM_GETTEXT) {
         ++gets;
@@ -76,8 +91,58 @@ static void check_inaccessible(const WCHAR *args)
             GetLastError()!=errors[i]) ExitProcess(12+i);
         if (SetDlgItemTextW(scopes[i],CONTROL_ID,L"wrong process") ||
             GetLastError()!=errors[i]) ExitProcess(14+i);
+        out[0]=L'X';
+        if (SendDlgItemMessageW(scopes[i],CONTROL_ID,WM_GETTEXT,3,(LPARAM)out) ||
+            out[0]!=L'X' || out[1]!=L'Y' || GetLastError()!=errors[i])
+            ExitProcess(17+i);
     }
-    if (gets || sets || probes) ExitProcess(16);
+    if (gets || sets || probes || custom) ExitProcess(16);
+}
+
+static void check_raw_messages(LPCWSTR name,ATOM unicode,ATOM ansi)
+{
+    const HWND dialog=CreateWindowExW(0,name,name,WS_POPUP,0,0,64,32,NULL,NULL,NULL,NULL);
+    const HWND control=child(dialog,unicode,CONTROL_ID),ansi_control=child(dialog,ansi,CONTROL_ID+1);
+    if (!dialog || !control || !ansi_control) ExitProcess(51);
+    const unsigned before_gets=gets,before_sets=sets,before_probes=probes;
+    const WCHAR input[]={0xd83e,0xdd8a,L'한',0};
+    if (SendDlgItemMessageW(dialog,CONTROL_ID,WM_SETTEXT,0,(LPARAM)input)!=7 ||
+        gets!=before_gets || sets!=before_sets+1 || probes!=before_probes)
+        ExitProcess(52);
+    WCHAR out[]={L'X',L'Y',L'X',L'W',L'Z'};
+    if (SendDlgItemMessageW(dialog,CONTROL_ID,WM_GETTEXT,4,(LPARAM)out)!=3 ||
+        out[0]!=0xd83e || out[1]!=0xdd8a || out[2]!=L'한' || out[3] ||
+        out[4]!=L'Z' || gets!=before_gets+1 || probes!=before_probes)
+        ExitProcess(53);
+    reenter_parent=dialog;
+    if (SendDlgItemMessageW(dialog,CONTROL_ID,WM_GETTEXTLENGTH,UINT64_C(0x11223344aabbccdd),
+                            (LPARAM)UINT64_C(0xaa00dd0055667788))!=wide_result ||
+        gets!=before_gets+2 || probes!=before_probes+1)
+        ExitProcess(54);
+    reenter_parent=NULL;
+
+    /* The raw send need not initialize any byte or hide zero capacity from
+     * the chosen WndProc. The convenience wrapper retains its usual guards. */
+    out[0]=L'X'; out[1]=L'Y';
+    if (SendDlgItemMessageW(dialog,CONTROL_ID,WM_GETTEXT,0,(LPARAM)out) ||
+        SendDlgItemMessageW(dialog,CONTROL_ID,WM_GETTEXT,4,0) ||
+        out[0]!=L'X' || out[1]!=L'Y' || gets!=before_gets+4)
+        ExitProcess(55);
+
+    if (SendDlgItemMessageW(dialog,CONTROL_ID,WM_APP+1,0,0) || custom ||
+        GetLastError()!=ERROR_CALL_NOT_IMPLEMENTED)
+        ExitProcess(56);
+    if (SendDlgItemMessageW(dialog,CONTROL_ID+1,WM_GETTEXT,4,(LPARAM)out) ||
+        out[0]!=L'X' || out[1]!=L'Y' || GetLastError()!=ERROR_CALL_NOT_IMPLEMENTED ||
+        SendDlgItemMessageW(dialog,CONTROL_ID+2,WM_GETTEXT,4,(LPARAM)out) || out[0]!=L'X' ||
+        gets!=before_gets+4)
+        ExitProcess(57);
+    if (!GuiRequest(control,GUI_RELEASE_WINDOW,0,NULL) ||
+        SendDlgItemMessageW(dialog,CONTROL_ID,WM_GETTEXT,4,(LPARAM)out) || out[0]!=L'X' ||
+        gets!=before_gets+4 || !DestroyWindow(dialog) ||
+        SendDlgItemMessageW(dialog,CONTROL_ID,WM_GETTEXT,4,(LPARAM)out) ||
+        out[0]!=L'X' || gets!=before_gets+4)
+        ExitProcess(58);
 }
 
 void WINAPI start(void)
@@ -139,5 +204,6 @@ void WINAPI start(void)
     out[0]=L'X';
     if (GetDlgItemTextW(parent,CONTROL_ID,out,8) || out[0] ||
         SetDlgItemTextW(parent,CONTROL_ID,L"stale parent") || gets!=4 || sets!=3) ExitProcess(37);
+    check_raw_messages(parent_name,control_atom,ansi_atom);
     ExitProcess(42);
 }

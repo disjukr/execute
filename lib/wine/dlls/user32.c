@@ -799,14 +799,19 @@ INT WINAPI InternalGetWindowText(HWND hwnd,LPWSTR text,INT capacity)
     return capacity>0 ? ReadWindowCaption(hwnd,text,capacity) : 0;
 }
 
-static LRESULT dlg_item_text_message(HWND dialog,INT id,UINT message,WPARAM wparam,LPARAM lparam)
+/* Use the Wine GetDlgItem -> synchronous SendMessageW route for the text
+ * family only. No general message sends, marshaling or hook dispatch. */
+LRESULT WINAPI SendDlgItemMessageW(HWND dialog,INT id,UINT message,WPARAM wparam,LPARAM lparam)
 {
-    if (message==WM_GETTEXT && (!lparam || (INT)wparam<=0)) return 0;
+    if (!is_caption_message(message)) {
+        SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+        return 0;
+    }
     const HWND child=GetDlgItem(dialog,id);
     WNDPROC proc;
     BOOL ansi;
-    /* Both calls are synchronous messages to the control itself: unlike
-     * GetWindowTextW, a stored foreign caption is never a substitute. */
+    /* Messages go to the actual subclass, without a stored caption or
+     * probing its length. The target must share the caller's GUI thread. */
     if (!child || !caption_target(child,&proc,&ansi,TRUE)) return 0;
     if (ansi) {
         /* A SendMessage-compatible ANSI message thunk is not implemented
@@ -815,6 +820,13 @@ static LRESULT dlg_item_text_message(HWND dialog,INT id,UINT message,WPARAM wpar
         return 0;
     }
     return proc(child,message,wparam,lparam);
+}
+static LRESULT dlg_item_text_message(HWND dialog,INT id,UINT message,WPARAM wparam,LPARAM lparam)
+{
+    /* Preserve the compact convenience getter's buffer guards. The raw
+     * SendDlgItemMessageW API forwards the two arguments unchanged. */
+    if (message==WM_GETTEXT && (!lparam || (INT)wparam<=0)) return 0;
+    return SendDlgItemMessageW(dialog,id,message,wparam,lparam);
 }
 #define SendDlgItemMessageW dlg_item_text_message
 #include "wine-user32-dialog-text.inc"
