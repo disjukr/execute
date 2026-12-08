@@ -16,6 +16,17 @@ The test verifies caller-supplied Win32 attributes are ignored in the
 real lookup, and incompatible flags don't cause a provider request.
 Ordinary PE `SHGFI_ICONLOCATION` remains on its existing path.
 
+The same fixture verifies `SHGFI_DISPLAYNAME` for admitted non-root
+physical directories and no-dot filenames. It is the guest Shell item's
+normal leaf spelling, not a guessed localized label. Directory dots
+remain visible. File names containing a dot, guest volumes, and virtual
+PIDLs aren't supported by this option: in particular, normal
+extension-bearing files depend on extension display policy the provider
+does not expose. Pinned Wine's leading-dot exception may admit a future
+slice, but this implementation doesn't return those names. No registry
+reading or writes are added. A failed
+combined display/attributes query does not publish partial attributes.
+
 ```sh
 node lib/tests/shell-fileinfo-attributes/build.mjs /tmp/execute-attrs
 CHROME=/path/to/chromium node lib/tests/shell-fileinfo-attributes/check.mjs \
