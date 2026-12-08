@@ -1,40 +1,48 @@
-# Opt-in Common Controls image-list lifetime probe
+# Opt-in Common Controls image lists
 
-Run against a built Execute runtime from the same checkout:
+None of these isolated diagnostics alters Execute's normal build or Shell
+module routing.
 
 ```sh
-node lib/build.js /tmp/execute-tests --with-tests
 node lib/wine/comctl32-image-list/check.mjs /tmp/execute-tests
+ZIG=zig CHROME=chromium node lib/wine/comctl32-image-list/check-raster.mjs \
+    /tmp/execute-tests /path/to/pinned-wine-build/dlls
 ```
 
-Set `ZIG` if necessary. The check cross-builds a private diagnostic
-`comctl32.dll` and AMD64 PE in a temporary directory, runs both through the
-actual Execute guest, and removes the artifacts. This directory is **not**
-wired to the standard build or Shell DLL selection.
+The metadata variant owns empty `ILC_COLOR32` lists with a real COM interface
+identity (`IUnknown`/`IImageList`). Named handle APIs validate live registry
+membership. The Win32 owner can retire its original reference once; a COM
+reference can keep the object alive. No stale-address guarantee follows
+reuse of an ordinary heap address.
 
-The module creates owned, initially empty `ILC_COLOR32` image lists with a
-real `IImageList` vtable at the handle address. Only creation, dimensions,
-empty count, QueryInterface (`IUnknown`/`IImageList`) and reference-counted
-release are supported. Named handle APIs validate registry membership before
-dereferencing. As with ordinary COM pointers, a released address is not a
-valid handle and no indefinite stale-address guarantee is made if the heap
-later reuses it. `IImageList2` and all mutation/draw/resource methods are
-unsupported; no HICON, pixel list, mask, Shell `#71/#77` or index provider is
-claimed.
+The raster variant adds named and COM Add/Draw over same-plane pinned Wine
+GDI. Add snapshots an anonymous 32-bit BI_RGB strip of whole tiles from an
+unselected source using ordinary SRCCOPY, without dereferencing the caller's
+borrowed DIB pointer. Only opaque BGRX with high byte zero is supported.
+Draw writes real pixels through GDI and uses paired clipping. The guest
+owner thread owns all raster handles; all unsupported combinations fail.
 
-## Next independent raster oracle
+`--alpha-pair` instead enables a private staged pair, then validates exact
+premultiplied caller-authored BGRA and publishes both lists atomically.
+Packets contain 1–4 successive DWORD pixels, low first, and the producer
+premultiplies once with no AND mask merged in. Neither a raw source pointer
+nor a borrowed DIB is accepted. A borrower cannot retire or mutate either
+list; a retained COM reference lives after retirement. Draw is deliberately
+disabled in this staging-only test variant.
 
-Start with a same-plane owned, opaque 32-bit BI_RGB DIB: copy two visibly
-different exact-size tiles into private image-list storage, record actual
-appended indices, then overwrite/delete the input bitmaps. Draw by both
-named API and COM into an owned guest DIB and a test window's WM_PAINT HDC.
-Verify exact interior BGR values and unchanged outside pixels from guest
-DIB bytes and Chromium canvas, not a CSS icon or host placeholder. Exercise
-negative index, foreign/dead image handles, clipping, and top-down/bottom-up
-rows. That would be opaque-only coverage, not alpha or icon support.
+`--alpha-draw` enables actual `GdiAlphaBlend` through the same pinned Wine
+module for alpha pairs, to a same-plane anonymous DIB selected into a typed
+memory DC with A255 on all touched pixels, without scaling. The AMD64
+fixture checks exact rendered pixels with known 16/32px document-icon
+samples, opaque/transparent pixels, two backgrounds, negative and
+right/bottom clipping, rejected nonopaque destinations and owner lifetime.
+This is not HICON, window/canvas, legacy mask or Shell #71/#77 coverage.
 
-A later alpha test needs real same-plane source-over on known premultiplied
-BGRA (alpha 0, alpha 128 and fully opaque samples over a known background).
-Legacy AND masks and guest HICON extraction/copy/destruction are separate.
-Shell's borrowed system lists must not be confused with application-owned
-handles, and all sizes must share a consistently published real index.
+`--expect-no-alpha` verifies the missing AlphaBlend callback on a BitBlt-only
+runtime; `--expect-no-bitblt` checks the older analogous BitBlt boundary.
+For a read-only downstream diagnostic handoff, set
+`EXECUTE_COMCTL_ALPHA_FIXTURE_DIR` to an existing empty directory and run
+`--alpha-draw`. The verified fixture writes exact dependencies and a SHA
+manifest without overwriting existing files. The handoff Kernel32 includes
+genuine bundled GetModuleHandleW/GetProcAddress gates; unused imports
+trap. These files are only diagnostic artifacts, not deployable DLLs.
