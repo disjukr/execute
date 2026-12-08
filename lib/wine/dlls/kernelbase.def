@@ -21,6 +21,8 @@ GlobalLock
 GlobalUnlock
 GlobalSize
 GetCurrentDirectoryW
+CompareStringOrdinal
+FindStringOrdinal
 PathAllocCanonicalize
 PathAllocCombine
 PathCchAddBackslash

@@ -1,5 +1,5 @@
 <!doctype html>
-<meta charset="utf-8"><title>KernelBase PathCch</title>
+<meta charset="utf-8"><title>KernelBase path and ordinal</title>
 <output id="result">Running</output>
 <script src="../assets/process-services.js"></script>
 <script src="../assets/pe.js"></script>
@@ -15,7 +15,7 @@
       read("../assets/kernelbase.dll"),
     ]);
     const exits = [];
-    for (const name of ["kernelbase-pathcch", "api-set-pathcch"]) {
+    for (const name of ["kernelbase-pathcch", "api-set-pathcch", "kernelbase-ordinal", "api-set-ordinal"]) {
       exits.push(runExecutable(module, await read(name + ".exe"), () => {}, {
         libraries: {"kernelbase.dll": kernelbase},
       }));

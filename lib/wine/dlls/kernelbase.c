@@ -272,3 +272,12 @@ SIZE_T WINAPI GlobalSize(HGLOBAL handle)
 }
 
 #include "kernelbase-pathcch.h"
+
+
+/* Ordinal casing comes from the same guest NTDLL tables as the rest of Wine. */
+__declspec(dllimport) LONG WINAPI RtlCompareUnicodeStrings(LPCWCH,SIZE_T,LPCWCH,SIZE_T,BOOLEAN);
+#define lstrlenW wide_length
+#define SetLastError resource_error
+#include "wine-ordinal.inc"
+#undef SetLastError
+#undef lstrlenW
