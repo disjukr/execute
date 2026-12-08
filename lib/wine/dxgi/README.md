@@ -331,3 +331,11 @@ capabilities. No public D3D11 device, feature level or compiler
 distribution is enabled.
 
 [SDK shader binding contract]: https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11devicecontext-vssetshader
+
+A separate opt-in `d3d11IoFixture` tests the narrow slot-zero vertex-input and
+single-BGRA8-target bindings using a real initialized renderer. Only external
+buffer/surface COM references retain the device; bound buffers and bound views
+hold internal pins. Each view pins its resource until retired, and restores its
+external surface reference when returned to a caller after its last external
+reference dropped. This leaves no device/context/resource ownership cycle.
+The opt-in does not implement Draw, output depth or public D3D11 creation.

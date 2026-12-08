@@ -90,3 +90,23 @@ a different VS replaces the first one. Actual renderer loss does not
 change the bound tuple and the last committed DComp image is preserved.
 The last context release retires the bound resources before closing
 the device. This is pipeline validation, not a Draw test.
+
+### Native input-assembler / output-merger ownership
+
+Run with `--io-fixture` instead of `--vertex-fixture`; no shader compiler is
+needed. This build adds only slot-zero `IASetVertexBuffers` /
+`IAGetVertexBuffers`, triangle-list / undefined primitive topology,
+`OMSetRenderTargets` / `OMGetRenderTargets` for one BGRA8 RTV and no
+depth/stencil, and `ClearState` for tracked state. The immutable vertex range
+must have stride 16 and at least three vertices after a 4-byte aligned offset.
+Binding admission uses this exact device's typed object lists; wrong kind,
+forged objects, out-of-range offsets and unsupported slots/topologies leave
+the previously bound state untouched. A lost renderer also refuses setters.
+
+The AMD64 probe releases its last external buffer/view/texture/context
+references, reacquires the context and the exact original children through the
+SDK getters, and checks release on unbind/rebind, ClearState and final device
+teardown. The existing fixed-shader browser vertex probe separately confirms
+the original GPU buffer still contains its initial pixels while bound. The
+existing clear/EndDraw/Commit path is a separate DComp pixel regression; no
+triangle is submitted by native SDK Draw in this test.

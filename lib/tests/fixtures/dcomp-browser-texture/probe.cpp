@@ -263,6 +263,129 @@ static void test_vertex_buffer()
 }
 #endif
 
+#ifdef EXECUTE_TEST_D3D11_IO
+static ID3D11Buffer *bound_vertex;
+static ID3D11RenderTargetView *bound_target;
+static ID3D11Texture2D *bound_texture;
+static void check_io(ID3D11DeviceContext *ctx,ID3D11Buffer *vertex,ID3D11RenderTargetView *target)
+{
+    ID3D11Buffer *read_vertex=(ID3D11Buffer *)1;
+    UINT stride=99,offset=99;
+    ctx->IAGetVertexBuffers(0,1,&read_vertex,&stride,&offset);
+    require(read_vertex==vertex && stride==(vertex ? 16 : 0) && !offset,270);
+    if (read_vertex) {
+        D3D11_BUFFER_DESC desc={};
+        read_vertex->GetDesc(&desc);
+        require(desc.ByteWidth==48 && desc.Usage==D3D11_USAGE_IMMUTABLE,271);
+        ID3D11Device *owner=nullptr;
+        read_vertex->GetDevice(&owner);
+        require(owner==d3d,272);
+        owner->Release();
+        read_vertex->Release();
+    }
+    D3D11_PRIMITIVE_TOPOLOGY topology=D3D11_PRIMITIVE_TOPOLOGY_POINTLIST;
+    ctx->IAGetPrimitiveTopology(&topology);
+    require(topology==(vertex ? D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST : D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED),273);
+
+    ID3D11RenderTargetView *read_target=(ID3D11RenderTargetView *)1;
+    ID3D11DepthStencilView *depth=(ID3D11DepthStencilView *)1;
+    ctx->OMGetRenderTargets(1,&read_target,&depth);
+    require(read_target==target && !depth,274);
+    if (read_target) {
+        ID3D11Resource *resource=nullptr;
+        read_target->GetResource(&resource);
+        require(static_cast<ID3D11Texture2D *>(resource)==bound_texture,275);
+        ID3D11Device *owner=nullptr;
+        resource->GetDevice(&owner);
+        require(owner==d3d,276);
+        owner->Release();
+        resource->Release();
+        read_target->Release();
+    }
+}
+static void bind_io()
+{
+    ID3D11DeviceContext *ctx;
+    d3d->GetImmediateContext(&ctx);
+    check_io(ctx,nullptr,nullptr);
+    require(vertex_resource && vertex_resource->QueryInterface(__uuidof(ID3D11Buffer),(void **)&bound_vertex)==S_OK,277);
+    require(vertex_resource->Release()==1,278);
+    vertex_resource=nullptr;
+    auto desc=typed_desc();
+    desc.BindFlags=D3D11_BIND_RENDER_TARGET;
+    require(d3d->CreateTexture2D(&desc,nullptr,&bound_texture)==S_OK,279);
+    require(d3d->CreateRenderTargetView(bound_texture,nullptr,&bound_target)==S_OK,280);
+    require(bound_texture->Release()==1,281);
+    const UINT stride=16,zero=0,misaligned=1,exhausted=4,overflow=0xfffffffcu,wrong_stride=12;
+    ctx->IASetVertexBuffers(0,1,&bound_vertex,&stride,&zero);
+    ctx->IASetVertexBuffers(0,1,&bound_vertex,&stride,&zero);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->OMSetRenderTargets(1,&bound_target,nullptr);
+    ctx->OMSetRenderTargets(1,&bound_target,nullptr);
+    ctx->IASetVertexBuffers(0,1,&bound_vertex,&wrong_stride,&zero);
+    ctx->IASetVertexBuffers(0,1,&bound_vertex,&stride,&misaligned);
+    ctx->IASetVertexBuffers(0,1,&bound_vertex,&stride,&exhausted);
+    ctx->IASetVertexBuffers(0,1,&bound_vertex,&stride,&overflow);
+    ctx->IASetVertexBuffers(1,1,(ID3D11Buffer *const *)1,&stride,&zero);
+    const void *counterfeit_vertex=*(const void *const *)bound_vertex;
+    ID3D11Buffer *invalid=(ID3D11Buffer *)&counterfeit_vertex;
+    ctx->IASetVertexBuffers(0,1,&invalid,&stride,&zero);
+    invalid=(ID3D11Buffer *)bound_target;
+    ctx->IASetVertexBuffers(0,1,&invalid,&stride,&zero);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
+    const void *counterfeit_target=*(const void *const *)bound_target;
+    ID3D11RenderTargetView *wrong=(ID3D11RenderTargetView *)&counterfeit_target;
+    ctx->OMSetRenderTargets(1,&wrong,nullptr);
+    wrong=(ID3D11RenderTargetView *)bound_vertex;
+    ctx->OMSetRenderTargets(1,&wrong,nullptr);
+    ctx->OMSetRenderTargets(2,(ID3D11RenderTargetView *const *)1,nullptr);
+    ctx->OMSetRenderTargets(0,nullptr,(ID3D11DepthStencilView *)1);
+    check_io(ctx,bound_vertex,bound_target);
+    require(bound_vertex->Release()==0 && bound_target->Release()==0,282);
+    require(ctx->Release()==0,283);
+    d3d->GetImmediateContext(&ctx);
+    check_io(ctx,bound_vertex,bound_target); // Only internal pins remain.
+    require(ctx->Release()==0,284);
+}
+static void unbind_rebind_io()
+{
+    ID3D11DeviceContext *ctx;
+    d3d->GetImmediateContext(&ctx);
+    ID3D11Buffer *vertex;
+    ID3D11RenderTargetView *view;
+    UINT stride,offset;
+    ctx->IAGetVertexBuffers(0,1,&vertex,&stride,&offset);
+    ctx->OMGetRenderTargets(1,&view,nullptr);
+    require(vertex==bound_vertex && view==bound_target,285);
+    ID3D11Buffer *empty=nullptr;
+    ctx->IASetVertexBuffers(0,1,&empty,nullptr,nullptr);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED);
+    ctx->OMSetRenderTargets(0,nullptr,nullptr);
+    check_io(ctx,nullptr,nullptr);
+    ctx->IASetVertexBuffers(0,1,&vertex,&stride,&offset);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->OMSetRenderTargets(1,&view,nullptr);
+    ctx->ClearState();
+    check_io(ctx,nullptr,nullptr);
+    ctx->IASetVertexBuffers(0,1,&vertex,&stride,&offset);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->OMSetRenderTargets(1,&view,nullptr);
+    require(vertex->Release()==0 && view->Release()==0,286);
+    require(ctx->Release()==0,287);
+}
+static void lost_io()
+{
+    ID3D11DeviceContext *ctx;
+    d3d->GetImmediateContext(&ctx);
+    ID3D11Buffer *empty=nullptr;
+    ctx->IASetVertexBuffers(0,1,&empty,nullptr,nullptr);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED);
+    ctx->OMSetRenderTargets(0,nullptr,nullptr);
+    check_io(ctx,bound_vertex,bound_target);
+    require(ctx->Release()==0,288);
+}
+#endif
+
 #ifdef EXECUTE_TEST_D3D11_SHADER
 static ID3D11VertexShader *shader_a,*shader_b;
 static ID3D11PixelShader *shader_ps;
@@ -560,6 +683,11 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #ifdef EXECUTE_TEST_D3D11_SHADER
         case 'J': require(shader_a && shader_a->Release()==0,229);
                   shader_a=nullptr; _cputs("shader retired\n"); return 0;
+#endif
+#ifdef EXECUTE_TEST_D3D11_IO
+        case 'I': bind_io(); _cputs("bound native I/O\n"); return 0;
+        case 'O': unbind_rebind_io(); _cputs("rebound native I/O\n"); return 0;
+        case 'N': lost_io(); _cputs("lost native I/O unchanged\n"); return 0;
 #endif
 #ifdef EXECUTE_TEST_D3D11_BINDINGS
         case 'T': begin_shader_bindings(); _cputs("bound native shaders\n"); return 0;

@@ -108,11 +108,6 @@ static void clear_bound_shaders(struct fixture_context *context)
     for (UINT i=0;i<count;i++) shader_destroy(retire[i]);
 }
 
-static void WINAPI d3d_context_ClearState(ID3D11DeviceContext *iface)
-{
-    clear_bound_shaders(d3d_context_impl(iface));
-}
-
 /* Diagnostics only: snapshot real native binding state and ask the same
  * renderer to validate its pipeline. Pins/temporary refs hold the tuple
  * through asynchronous browser validation. No D3D Draw is called. */

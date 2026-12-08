@@ -34,6 +34,10 @@ struct browser_device;
 #ifdef EXECUTE_D3D11_BINDING_FIXTURE
 struct fixture_shader_child;
 #endif
+#ifdef EXECUTE_D3D11_IO_FIXTURE
+struct fixture_buffer;
+struct fixture_target;
+#endif
 struct fixture_context {
     ID3D11DeviceContext iface;
     struct browser_device *device;
@@ -42,9 +46,18 @@ struct fixture_context {
 #ifdef EXECUTE_D3D11_BINDING_FIXTURE
     struct fixture_shader_child *bound_shaders[3];
 #endif
+#ifdef EXECUTE_D3D11_IO_FIXTURE
+    struct fixture_buffer *bound_vertex;
+    struct fixture_target *bound_target;
+    UINT vertex_stride,vertex_offset;
+    D3D11_PRIMITIVE_TOPOLOGY topology;
+#endif
 };
 #ifdef EXECUTE_D3D11_BINDING_FIXTURE
 static void clear_bound_shaders(struct fixture_context *);
+#endif
+#ifdef EXECUTE_D3D11_IO_FIXTURE
+static void clear_bound_io(struct fixture_context *);
 #endif
 #endif
 struct browser_device {
@@ -54,6 +67,11 @@ struct browser_device {
     struct fixture_context immediate;
 #ifdef EXECUTE_D3D11_BINDING_FIXTURE
     struct fixture_shader_child *shader_children;
+#endif
+#ifdef EXECUTE_D3D11_IO_FIXTURE
+    struct fixture_buffer *vertex_buffers;
+    struct fixture_target *target_views;
+    UINT64 view_generation;
 #endif
 #endif
     LONG refs;
@@ -68,6 +86,9 @@ struct browser_surface {
     D3D11_TEXTURE2D_DESC texture_desc;
 #endif
     LONG refs;
+#ifdef EXECUTE_D3D11_IO_FIXTURE
+    UINT pins;
+#endif
     struct browser_device *device;
     struct browser_surface *next;
     struct wined3d_private_store private_store;
@@ -114,6 +135,9 @@ static ULONG WINAPI device_release(IDXGIDevice *iface)
 #ifdef EXECUTE_D3D11_BINDING_FIXTURE
         if (device->d3d_iface.lpVtbl) clear_bound_shaders(&device->immediate);
 #endif
+#ifdef EXECUTE_D3D11_IO_FIXTURE
+        if (device->d3d_iface.lpVtbl) clear_bound_io(&device->immediate);
+#endif
         gfx_call((struct gfx_request){.command=GFX_CLOSE});
 #ifdef EXECUTE_D3D11_COM_FIXTURE
         if (device->d3d_iface.lpVtbl) wined3d_private_store_cleanup(&device->immediate.private_store);
@@ -157,10 +181,59 @@ static HRESULT WINAPI device_residency(IDXGIDevice *iface,IUnknown *const *resou
 static HRESULT WINAPI device_set_priority(IDXGIDevice *iface,INT priority) { return DXGI_ERROR_UNSUPPORTED; }
 static HRESULT WINAPI device_get_priority(IDXGIDevice *iface,INT *priority) { return DXGI_ERROR_UNSUPPORTED; }
 
-static ULONG WINAPI surface_addref(IDXGISurface *iface) { return InterlockedIncrement(&surface_impl(iface)->refs); }
+#ifdef EXECUTE_D3D11_IO_FIXTURE
+static ULONG surface_retain_locked(struct browser_surface *surface)
+{
+    if (++surface->refs==1) IDXGIDevice_AddRef(&surface->device->iface);
+    return surface->refs;
+}
+static BOOL surface_can_retire_locked(struct browser_surface *surface)
+{
+    if (surface->refs || surface->pins) return FALSE;
+    struct browser_surface **entry=&surface->device->surfaces;
+    while (*entry!=surface) entry=&(*entry)->next;
+    *entry=surface->next;
+    return TRUE;
+}
+static void surface_destroy(struct browser_surface *surface)
+{
+    gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=surface->resource});
+    wined3d_private_store_cleanup(&surface->private_store);
+    heap_free(surface->staging);
+    heap_free(surface);
+}
+static void surface_unpin(struct browser_surface *surface)
+{
+    wined3d_mutex_lock();
+    --surface->pins;
+    BOOL destroy=surface_can_retire_locked(surface);
+    wined3d_mutex_unlock();
+    if (destroy) surface_destroy(surface);
+}
+#endif
+static ULONG WINAPI surface_addref(IDXGISurface *iface)
+{
+#ifdef EXECUTE_D3D11_IO_FIXTURE
+    wined3d_mutex_lock();
+    ULONG refs=surface_retain_locked(surface_impl(iface));
+    wined3d_mutex_unlock();
+    return refs;
+#else
+    return InterlockedIncrement(&surface_impl(iface)->refs);
+#endif
+}
 static ULONG WINAPI surface_release(IDXGISurface *iface)
 {
     struct browser_surface *surface=surface_impl(iface);
+#ifdef EXECUTE_D3D11_IO_FIXTURE
+    wined3d_mutex_lock();
+    ULONG refs=--surface->refs;
+    struct browser_device *device=refs ? NULL : surface->device;
+    BOOL destroy=surface_can_retire_locked(surface);
+    wined3d_mutex_unlock();
+    if (destroy) surface_destroy(surface);
+    if (device) IDXGIDevice_Release(&device->iface);
+#else
     ULONG refs=InterlockedDecrement(&surface->refs);
     if (!refs)
     {
@@ -175,6 +248,7 @@ static ULONG WINAPI surface_release(IDXGISurface *iface)
         heap_free(surface->staging);
         heap_free(surface);
     }
+#endif
     return refs;
 }
 static HRESULT WINAPI surface_query(IDXGISurface *iface,REFIID iid,void **out)
@@ -256,6 +330,9 @@ static HRESULT create_surface_texture(IDXGIDevice *iface,const DXGI_SURFACE_DESC
     if (surface->staging) memset(surface->staging,0,surface->pitch*desc->Height);
     surface->iface.lpVtbl=&surface_vtbl;
     surface->refs=1;
+#ifdef EXECUTE_D3D11_IO_FIXTURE
+    surface->pins=0;
+#endif
     surface->device=device_impl(iface);
     surface->desc=*desc;
     surface->resource=resource;

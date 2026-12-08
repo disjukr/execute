@@ -10,6 +10,11 @@ struct fixture_target {
     D3D11_RENDER_TARGET_VIEW_DESC desc;
     struct wined3d_private_store private_store;
     LONG refs;
+#ifdef EXECUTE_D3D11_IO_FIXTURE
+    struct fixture_target *next;
+    UINT pins;
+    UINT64 generation;
+#endif
 };
 static struct fixture_target *d3d_target_impl(ID3D11RenderTargetView *iface)
 {
@@ -17,14 +22,51 @@ static struct fixture_target *d3d_target_impl(ID3D11RenderTargetView *iface)
 }
 static const ID3D11RenderTargetViewVtbl d3d_target_vtbl;
 #include "wine-d3d11-rtv.inc"
+#ifdef EXECUTE_D3D11_IO_FIXTURE
+static ULONG target_retain_locked(struct fixture_target *view)
+{
+    if (++view->refs==1) surface_retain_locked(view->surface);
+    return view->refs;
+}
+static BOOL target_can_retire_locked(struct fixture_target *view)
+{
+    if (view->refs || view->pins) return FALSE;
+    struct fixture_target **entry=&view->surface->device->target_views;
+    while (*entry!=view) entry=&(*entry)->next;
+    *entry=view->next;
+    return TRUE;
+}
+static void target_destroy(struct fixture_target *view)
+{
+    wined3d_private_store_cleanup(&view->private_store);
+    surface_unpin(view->surface);
+    heap_free(view);
+}
+#endif
 
 static ULONG WINAPI d3d_target_AddRef(ID3D11RenderTargetView *iface)
 {
+#ifdef EXECUTE_D3D11_IO_FIXTURE
+    wined3d_mutex_lock();
+    ULONG refs=target_retain_locked(d3d_target_impl(iface));
+    wined3d_mutex_unlock();
+    return refs;
+#else
     return InterlockedIncrement(&d3d_target_impl(iface)->refs);
+#endif
 }
 static ULONG WINAPI d3d_target_Release(ID3D11RenderTargetView *iface)
 {
     struct fixture_target *view=d3d_target_impl(iface);
+#ifdef EXECUTE_D3D11_IO_FIXTURE
+    wined3d_mutex_lock();
+    ULONG refs=--view->refs;
+    ID3D11Resource *resource=refs ? NULL : view->resource;
+    BOOL destroy=target_can_retire_locked(view);
+    wined3d_mutex_unlock();
+    if (destroy) target_destroy(view);
+    if (resource) ID3D11Resource_Release(resource);
+#else
     ULONG refs=InterlockedDecrement(&view->refs);
     if (!refs)
     {
@@ -32,6 +74,7 @@ static ULONG WINAPI d3d_target_Release(ID3D11RenderTargetView *iface)
         ID3D11Resource_Release(view->resource);
         heap_free(view);
     }
+#endif
     return refs;
 }
 static HRESULT WINAPI d3d_target_QueryInterface(ID3D11RenderTargetView *iface,REFIID iid,void **out)
@@ -83,7 +126,25 @@ static HRESULT WINAPI d3d_device_CreateRenderTargetView(ID3D11Device *iface,ID3D
     view->desc=(D3D11_RENDER_TARGET_VIEW_DESC){DXGI_FORMAT_B8G8R8A8_UNORM,D3D11_RTV_DIMENSION_TEXTURE2D,{0}};
     view->refs=1;
     wined3d_private_store_init(&view->private_store);
+#ifdef EXECUTE_D3D11_IO_FIXTURE
+    wined3d_mutex_lock();
+    if (surface->device->view_generation==UINT64_MAX)
+    {
+        wined3d_mutex_unlock();
+        wined3d_private_store_cleanup(&view->private_store);
+        heap_free(view);
+        return E_OUTOFMEMORY;
+    }
+    view->generation=++surface->device->view_generation;
+    view->pins=0;
+    ++surface->pins;
+    surface_retain_locked(surface);
+    view->next=surface->device->target_views;
+    surface->device->target_views=view;
+    wined3d_mutex_unlock();
+#else
     ID3D11Resource_AddRef(resource);
+#endif
     *out=&view->iface;
     return S_OK;
 }

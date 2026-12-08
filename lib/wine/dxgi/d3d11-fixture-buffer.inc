@@ -10,6 +10,10 @@ struct fixture_buffer {
     struct wined3d_private_store private_store;
     UINT resource;
     LONG refs;
+#ifdef EXECUTE_D3D11_IO_FIXTURE
+    struct fixture_buffer *next;
+    UINT pins;
+#endif
 };
 static struct fixture_buffer *d3d_buffer_impl(ID3D11Buffer *iface)
 {
@@ -17,23 +21,59 @@ static struct fixture_buffer *d3d_buffer_impl(ID3D11Buffer *iface)
 }
 static const ID3D11BufferVtbl d3d_buffer_vtbl;
 #include "wine-d3d11-buffer.inc"
+static void buffer_destroy(struct fixture_buffer *buffer)
+{
+    gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=buffer->resource});
+    wined3d_private_store_cleanup(&buffer->private_store);
+    heap_free(buffer);
+}
+#ifdef EXECUTE_D3D11_IO_FIXTURE
+static ULONG buffer_retain_locked(struct fixture_buffer *buffer)
+{
+    if (++buffer->refs==1) ID3D11Device_AddRef(buffer->device);
+    return buffer->refs;
+}
+static BOOL buffer_can_retire_locked(struct fixture_buffer *buffer)
+{
+    if (buffer->refs || buffer->pins) return FALSE;
+    struct fixture_buffer **entry=&d3d_device_impl(buffer->device)->vertex_buffers;
+    while (*entry!=buffer) entry=&(*entry)->next;
+    *entry=buffer->next;
+    return TRUE;
+}
+#endif
 
 static ULONG WINAPI d3d_buffer_AddRef(ID3D11Buffer *iface)
 {
+#ifdef EXECUTE_D3D11_IO_FIXTURE
+    wined3d_mutex_lock();
+    ULONG refs=buffer_retain_locked(d3d_buffer_impl(iface));
+    wined3d_mutex_unlock();
+    return refs;
+#else
     return InterlockedIncrement(&d3d_buffer_impl(iface)->refs);
+#endif
 }
 static ULONG WINAPI d3d_buffer_Release(ID3D11Buffer *iface)
 {
     struct fixture_buffer *buffer=d3d_buffer_impl(iface);
+#ifdef EXECUTE_D3D11_IO_FIXTURE
+    wined3d_mutex_lock();
+    ULONG refs=--buffer->refs;
+    ID3D11Device *device=refs ? NULL : buffer->device;
+    BOOL destroy=buffer_can_retire_locked(buffer);
+    wined3d_mutex_unlock();
+    if (destroy) buffer_destroy(buffer);
+    if (device) ID3D11Device_Release(device);
+#else
     ULONG refs=InterlockedDecrement(&buffer->refs);
     if (!refs)
     {
         ID3D11Device *device=buffer->device;
-        gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=buffer->resource});
-        wined3d_private_store_cleanup(&buffer->private_store);
-        heap_free(buffer);
+        buffer_destroy(buffer);
         ID3D11Device_Release(device);
     }
+#endif
     return refs;
 }
 static HRESULT WINAPI d3d_buffer_QueryInterface(ID3D11Buffer *iface,REFIID iid,void **out)
@@ -94,6 +134,13 @@ static HRESULT WINAPI d3d_device_CreateBuffer(ID3D11Device *iface,const D3D11_BU
     buffer->refs=1;
     wined3d_private_store_init(&buffer->private_store);
     ID3D11Device_AddRef(iface);
+#ifdef EXECUTE_D3D11_IO_FIXTURE
+    wined3d_mutex_lock();
+    buffer->pins=0;
+    buffer->next=d3d_device_impl(iface)->vertex_buffers;
+    d3d_device_impl(iface)->vertex_buffers=buffer;
+    wined3d_mutex_unlock();
+#endif
     *out=&buffer->iface;
     return S_OK;
 }
