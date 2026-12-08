@@ -4,7 +4,8 @@ import { runExecutable } from "../browser/launch";
 
 const mode = new URLSearchParams(location.search).get("mode") ?? "1";
 const drive = mode === "drive-type" || mode === "drive-type-unavailable";
-const filename = drive ? "shell-drive-type.exe" : "shell-known-folders.exe";
+const extensionSettings = mode === "extension-settings" || mode === "extension-settings-unavailable";
+const filename = drive ? "shell-drive-type.exe" : extensionSettings ? "shell-settings.exe" : "shell-known-folders.exe";
 const path = "C:\\" + filename;
 const result = document.querySelector<HTMLElement>("#result")!;
 const verified: string[] = [];
@@ -32,6 +33,30 @@ const registry: ExecuteRegistry = {
     if (text !== undefined) return {
       type, bytes: new Uint8Array(Uint16Array.from((text + "\0").split(""), c => c.charCodeAt(0)).buffer),
     };
+  },
+};
+let settingsOpens=0, settingsReads=0;
+const settings: ExecuteRegistry = {
+  hasKey(key) {
+    verified.push("open:"+key.path);
+    if (key.hive !== "HKEY_CURRENT_USER" || key.view !== 64 ||
+        key.path !== "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced")
+      throw Error("Unexpected setting key");
+    if (++settingsOpens===9) throw Error("Key denied");
+    return true;
+  },
+  readValue(_key,name) {
+    verified.push("read:"+name);
+    if (name !== "HideFileExt") throw Error("Unexpected setting value");
+    const index=settingsReads++;
+    const values=[[0,0,0,0],[1,0,0,0],[255,255,255,255],[0,0,0,0],[1,0,0],[1,2,3,4,5]];
+    if (index===6) return undefined;
+    if (index===7) throw Error("Value denied");
+    return {type:index===3?3:4,bytes:Uint8Array.from(values[index])};
+  },
+  writeValue(_key,name) {
+    verified.push("write:"+name);
+    throw Error("Shell settings must not write");
   },
 };
 if (mode === "1" || mode === "6") files.stat = async path => {
@@ -65,9 +90,13 @@ const packageData = packageMode ? {
   roamingFolder: "D:\\PackageData\\测试\\RoamingState",
 } : undefined;
 try {
-  const pending = runExecutable({path, args: [drive ? (mode === "drive-type" ? "1" : "0") : mode], packageData}, {
+  const args = extensionSettings ? [mode === "extension-settings" ? "1" : "0"] :
+    [drive ? (mode === "drive-type" ? "1" : "0") : mode];
+  const pending = runExecutable({path, args, packageData}, {
     assetsURL: "../assets/", display: document.querySelector<HTMLElement>("#desktop")!,
-    signal: new AbortController().signal, fileSystem: files, registry: mode === "0" || drive ? undefined : registry,
+    signal: new AbortController().signal, fileSystem: files, registry:
+      extensionSettings ? (mode === "extension-settings" ? settings : undefined) :
+      mode === "0" || drive ? undefined : registry,
     onShellEvent() {},
   });
   if (packageData) packageData.localFolder = "C:\\ChangedAfterLaunch";

@@ -525,6 +525,7 @@ DWORD WINAPI SHRestricted(RESTRICTIONS restriction)
 #include "shell-explorer-role.h"
 #include "shell-current-directory.h"
 #include "shell-cabinet-state.h"
+#include "shell-settings.h"
 #include "shell-change-notify.h"
 
 /* Shell ordinal 64 takes a zero-based drive letter. Installed Windows
