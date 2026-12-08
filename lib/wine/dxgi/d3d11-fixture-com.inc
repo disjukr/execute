@@ -157,8 +157,11 @@ static BOOL retain_copy_surface_locked(struct browser_surface *surface)
 /* Only the two distinct live, single-subresource BGRA8 render targets
  * issued by this fixture. Invalid void calls do not change either resource.
  * Look up issued COM pointers without dereferencing foreign interfaces. */
-static void WINAPI d3d_context_CopyResource(ID3D11DeviceContext *iface,
-        ID3D11Resource *destination,ID3D11Resource *source)
+struct fixture_copy_region { UINT src_x,src_y,width,height,dst_x,dst_y; };
+_Static_assert(sizeof(struct fixture_copy_region)==24,"test graphics v2 copy box");
+
+static void d3d_context_copy(ID3D11DeviceContext *iface,ID3D11Resource *destination,
+        UINT dst_x,UINT dst_y,ID3D11Resource *source,const D3D11_BOX *box,BOOL full_resource)
 {
     if (!source || !destination || destination==source) return;
     struct browser_device *device=d3d_context_impl(iface)->device;
@@ -172,7 +175,8 @@ static void WINAPI d3d_context_CopyResource(ID3D11DeviceContext *iface,
             if (source==(ID3D11Resource *)&s->texture_iface) src=s;
             if (destination==(ID3D11Resource *)&s->texture_iface) dst=s;
         }
-    if (!src || !dst || src->desc.Width!=dst->desc.Width || src->desc.Height!=dst->desc.Height ||
+    if (!src || !dst || (full_resource &&
+        (src->desc.Width!=dst->desc.Width || src->desc.Height!=dst->desc.Height)) ||
         !retain_copy_surface_locked(src))
     {
         wined3d_mutex_unlock();
@@ -185,19 +189,51 @@ static void WINAPI d3d_context_CopyResource(ID3D11DeviceContext *iface,
         IDXGISurface_Release(&src->iface);
         return;
     }
+    struct fixture_copy_region region={0,0,src->desc.Width,src->desc.Height,dst_x,dst_y};
+    if (box)
+    {
+        const D3D11_BOX bounds=*box;
+        if (bounds.front || bounds.back!=1 || bounds.left>=bounds.right || bounds.top>=bounds.bottom ||
+            bounds.right>src->desc.Width || bounds.bottom>src->desc.Height) goto done;
+        region.src_x=bounds.left;
+        region.src_y=bounds.top;
+        region.width=bounds.right-bounds.left;
+        region.height=bounds.bottom-bounds.top;
+    }
+    if (region.width>dst->desc.Width || region.height>dst->desc.Height ||
+        dst_x>dst->desc.Width-region.width || dst_y>dst->desc.Height-region.height) goto done;
+    const BOOL fills=region.width==dst->desc.Width && region.height==dst->desc.Height;
     if (!InterlockedCompareExchange(&src->busy,2,0))
     {
         if (!InterlockedCompareExchange(&dst->busy,2,0))
         {
-            if (src->uploaded && !gfx_call((struct gfx_request){.command=GFX_COPY_RESOURCE,
-                    .resource=dst->resource,.width=src->resource}))
+            if (src->uploaded && (dst->uploaded || fills) &&
+                !gfx_call((struct gfx_request){.command=full_resource ? GFX_COPY_RESOURCE : GFX_COPY_REGION,
+                    .resource=dst->resource,.width=src->resource,
+                    .bytes=full_resource ? 0 : sizeof(region),
+                    .address=full_resource ? 0 : (UINT64)(UINT_PTR)&region}))
                 dst->uploaded=TRUE;
             InterlockedExchange(&dst->busy,0);
         }
         InterlockedExchange(&src->busy,0);
     }
+done:
     IDXGISurface_Release(&dst->iface);
     IDXGISurface_Release(&src->iface);
+}
+
+static void WINAPI d3d_context_CopyResource(ID3D11DeviceContext *iface,
+        ID3D11Resource *destination,ID3D11Resource *source)
+{
+    d3d_context_copy(iface,destination,0,0,source,NULL,TRUE);
+}
+
+static void WINAPI d3d_context_CopySubresourceRegion(ID3D11DeviceContext *iface,
+        ID3D11Resource *destination,UINT dst_subresource,UINT dst_x,UINT dst_y,UINT dst_z,
+        ID3D11Resource *source,UINT src_subresource,const D3D11_BOX *box)
+{
+    if (dst_subresource || src_subresource || dst_z) return;
+    d3d_context_copy(iface,destination,dst_x,dst_y,source,box,FALSE);
 }
 #endif
 #ifdef EXECUTE_D3D11_VERTEX_FIXTURE

@@ -289,7 +289,7 @@ try {
       },
     } : {})});
     const exit=await runProcessGroup(module,files,exe,chunk=>{window.state.log+=new TextDecoder().decode(chunk);},{
-      ...baseOptions,commandLine:mode==="feature" ? "!" : mode==="pitch" ? "~" : mode==="resource" ? "%" : mode==="dxgi-only" ? "&" : mode==="invalid-clear" ? ":" : mode==="wire-scope" ? "^" : mode==="draw-invalid" ? ">" : "+",testGraphicsTransfer:request=>{
+      ...baseOptions,commandLine:mode==="feature" ? "!" : mode==="pitch" ? "~" : mode==="resource" ? "%" : mode==="dxgi-only" ? "&" : mode==="invalid-clear" ? ":" : mode==="wire-scope" ? "^" : mode==="draw-invalid" ? ">" : mode==="copy-region" ? "@" : "+",testGraphicsTransfer:request=>{
         window.state.commands.push(request.command);
         if (request.command===16 && request.bytes?.byteLength===28) {
           const words=new DataView(request.bytes.buffer,request.bytes.byteOffset,28);

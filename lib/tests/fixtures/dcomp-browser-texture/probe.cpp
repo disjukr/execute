@@ -698,6 +698,71 @@ static void stage(UINT bgra,bool triangle=false,UINT count=6,UINT first=1)
 
 #ifdef EXECUTE_TEST_D3D11_RTV
 static ID3D11Texture2D *copy_src,*copy_dst;
+static bool copy_region;
+
+static void stage_copy_region()
+{
+    POINT origin;
+    require(surface->BeginDraw(nullptr,__uuidof(ID3D11Texture2D),(void **)&copy_dst,&origin)==S_OK,323);
+    ID3D11DeviceContext *context;
+    d3d->GetImmediateContext(&context);
+    auto desc=target_desc();
+    desc.Width=desc.Height=3;
+    const UINT large[9]={0xff101010,0xff202020,0xff303030, 0xff404040,0xff00ff00,0xff606060,
+                         0xff707070,0xffffff00,0xff909090};
+    D3D11_SUBRESOURCE_DATA initial={large,12,0};
+    ID3D11Texture2D *source;
+    require(d3d->CreateTexture2D(&desc,&initial,&source)==S_OK,324);
+    const D3D11_BOX box={1,1,0,2,3,1};
+    // No previous producer means the other half of this 2x2 texture is not
+    // established. This private profile does not publish the partial result.
+    context->CopySubresourceRegion(copy_dst,0,1,0,0,source,0,&box);
+    const UINT fill[4]={0xff204060,0xff204060,0xff204060,0xff204060};
+    context->UpdateSubresource(copy_dst,0,nullptr,fill,8,0);
+    Impostor foreign;
+    const D3D11_BOX overflow={1,1,0,0xffffffffu,3,1};
+    const D3D11_BOX empty={1,1,0,1,3,1};
+    const D3D11_BOX inverted={2,1,0,1,3,1};
+    const D3D11_BOX wrong_depth={1,1,0,2,3,2};
+    context->CopySubresourceRegion(copy_dst,0,0xffffffffu,0,0,source,0,&box);
+    context->CopySubresourceRegion(copy_dst,0,1,0,0,source,0,&overflow);
+    context->CopySubresourceRegion(copy_dst,0,1,0,0,source,0,&empty);
+    context->CopySubresourceRegion(copy_dst,0,1,0,0,source,0,&inverted);
+    context->CopySubresourceRegion(copy_dst,0,1,1,0,source,0,&box);
+    context->CopySubresourceRegion(copy_dst,0,1,0,0,source,0,&wrong_depth);
+    context->CopySubresourceRegion(copy_dst,1,1,0,0,source,0,&box);
+    context->CopySubresourceRegion(copy_dst,0,1,0,0,source,1,&box);
+    context->CopySubresourceRegion(copy_dst,0,1,0,1,source,0,&box);
+    context->CopySubresourceRegion(copy_dst,0,1,0,0,copy_dst,0,&box);
+    context->CopySubresourceRegion(copy_dst,0,1,0,0,reinterpret_cast<ID3D11Resource *>(&foreign),0,&box);
+    // Resources 3/4 are the first two live targets after this fixture's
+    // known constructor probes retired 1/2. Reject bogus identities before
+    // looking at the deliberately unreadable region address.
+    const struct {UINT command,destination,source,height,pitch,bytes; UINT64 address;} raw[]={
+        {18,0x7fffffff,4,0,0,24,0xffffffffffffffffull},
+        {18,3,0x7fffffff,0,0,24,0xffffffffffffffffull},
+        {18,3,4,0,0,24,0xffffffffffffffffull},
+        {18,3,4,0,0,23,0xffffffffffffffffull},
+    };
+    require(GuiRequest(nullptr,0xffff0101,2,&raw[0])==0xc0000008 &&
+            GuiRequest(nullptr,0xffff0101,2,&raw[1])==0xc0000008,325);
+    require(GuiRequest(nullptr,0xffff0101,2,&raw[2])==0xc0000005 &&
+            GuiRequest(nullptr,0xffff0101,2,&raw[3])==0xc000000d,326);
+    context->CopySubresourceRegion(copy_dst,0,1,0,0,source,0,&box);
+    desc.Width=desc.Height=1;
+    const UINT red=0xffff0000;
+    initial={&red,4,0};
+    ID3D11Texture2D *small;
+    require(d3d->CreateTexture2D(&desc,&initial,&small)==S_OK,327);
+    // A null box is the entire 1x1 source, not the destination extent.
+    context->CopySubresourceRegion(copy_dst,0,0,0,0,small,0,nullptr);
+    require(source->Release()==0 && small->Release()==0,328);
+    require(surface->EndDraw()==S_OK,329);
+    desc=target_desc();
+    initial={fill,8,0};
+    require(d3d->CreateTexture2D(&desc,&initial,&copy_src)==S_OK,330);
+    context->Release();
+}
 
 static void stage_copy()
 {
@@ -792,14 +857,16 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
         }
 #endif
 #ifdef EXECUTE_TEST_D3D11_RTV
-        case 'R': stage_copy(); _cputs("copy staged\n"); return 0;
+        case 'R': if (copy_region) stage_copy_region(); else stage_copy();
+                  _cputs("copy staged\n"); return 0;
         case 'S': require(surface->Release()==1,322); surface=nullptr;
                   require(scene->Commit()==S_OK,319); _cputs("copy committed\n"); return 0;
         case 'E': {
             ID3D11DeviceContext *context;
             d3d->GetImmediateContext(&context);
             require(d3d->GetDeviceRemovedReason()==DXGI_ERROR_DEVICE_REMOVED,320);
-            context->CopyResource(copy_dst,copy_src);
+            if (copy_region) context->CopySubresourceRegion(copy_dst,0,0,0,0,copy_src,0,nullptr);
+            else context->CopyResource(copy_dst,copy_src);
             copy_src->Release(); copy_src=nullptr;
             copy_dst->Release(); copy_dst=nullptr;
             context->Release();
@@ -840,7 +907,10 @@ extern "C" void start(void)
         test_wire_scope(true);
         const UINT copy[8]={17,1,2};
         require(GuiRequest(nullptr,0xffff0101,2,copy)==0xc00000bb,321);
+        const UINT region[8]={18,1,2,0,0,24};
+        require(GuiRequest(nullptr,0xffff0101,2,region)==0xc00000bb,331);
     }
+    copy_region=mode==L'@';
 #endif
     require(ExecuteDxgiSetAdapter(123,456,1)==S_OK,60);
     IDXGIFactory1 *factory;

@@ -376,3 +376,26 @@ after the source is released. Public/default device creation is unchanged.
 EXECUTE_WEBGPU_SOFTWARE=1 ZIG=/path/to/zig CHROME=/path/to/chromium \
   node lib/tests/fixtures/dcomp-browser-texture/check.mjs path/to/matching-runtime-build --copy-fixture
 ```
+
+### Private D3D11 subresource copy
+
+The RTV fixture also supports the SDK `CopySubresourceRegion` subset
+for mip/array zero, same-owner textures of the same BGRA8 format. It
+allows different source/destination extents, a positive in-bounds box
+or a null box for the whole source, and a bounded destination offset.
+It rejects nonzero depth/subresources, overlapping self-copies, foreign,
+invalid, busy or lost resources, and partial writes into destinations
+without a prior producer. This leaves the destination's untouched pixels
+and producer intact on rejection. The guest SDK method is void; only
+the diagnostic broker has an explicit error status.
+
+V2 command 18 uses the command 17 render-target IDs plus six little-endian
+DWORDs: source X/Y, width/height, destination X/Y. The associated process
+broker verifies both IDs before the guest span is read. The worker
+revalidates shape and submits to the same WebGPU texture-copy method as
+command 17; no CPU readback is used.
+
+```sh
+EXECUTE_WEBGPU_SOFTWARE=1 ZIG=/path/to/zig CHROME=/path/to/chromium \
+  node lib/tests/fixtures/dcomp-browser-texture/check.mjs path/to/matching-runtime-build --copy-region-fixture
+```
