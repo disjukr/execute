@@ -1,0 +1,104 @@
+/*
+ * Isolated D3D11 render-target view over the already owned WebGPU texture.
+ * Shape and child/resource lifetime follow pinned Wine dlls/d3d11/view.c.
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+struct fixture_target {
+    ID3D11RenderTargetView iface;
+    struct browser_surface *surface;
+    ID3D11Resource *resource;
+    D3D11_RENDER_TARGET_VIEW_DESC desc;
+    struct wined3d_private_store private_store;
+    LONG refs;
+};
+static struct fixture_target *d3d_target_impl(ID3D11RenderTargetView *iface)
+{
+    return CONTAINING_RECORD(iface,struct fixture_target,iface);
+}
+static const ID3D11RenderTargetViewVtbl d3d_target_vtbl;
+#include "wine-d3d11-rtv.inc"
+
+static ULONG WINAPI d3d_target_AddRef(ID3D11RenderTargetView *iface)
+{
+    return InterlockedIncrement(&d3d_target_impl(iface)->refs);
+}
+static ULONG WINAPI d3d_target_Release(ID3D11RenderTargetView *iface)
+{
+    struct fixture_target *view=d3d_target_impl(iface);
+    ULONG refs=InterlockedDecrement(&view->refs);
+    if (!refs)
+    {
+        wined3d_private_store_cleanup(&view->private_store);
+        ID3D11Resource_Release(view->resource);
+        heap_free(view);
+    }
+    return refs;
+}
+static HRESULT WINAPI d3d_target_QueryInterface(ID3D11RenderTargetView *iface,REFIID iid,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!IsEqualGUID(iid,&IID_IUnknown) && !IsEqualGUID(iid,&IID_ID3D11RenderTargetView) &&
+        !IsEqualGUID(iid,&IID_ID3D11View) && !IsEqualGUID(iid,&IID_ID3D11DeviceChild))
+        return E_NOINTERFACE;
+    *out=iface;
+    ID3D11RenderTargetView_AddRef(iface);
+    return S_OK;
+}
+static void WINAPI d3d_target_GetDevice(ID3D11RenderTargetView *iface,ID3D11Device **device)
+{
+    if (!device) d3d_fixture_unsupported();
+    *device=&d3d_target_impl(iface)->surface->device->d3d_iface;
+    ID3D11Device_AddRef(*device);
+}
+static HRESULT WINAPI d3d_target_GetPrivateData(ID3D11RenderTargetView *iface,REFGUID key,UINT *size,void *data)
+{
+    return key && size ? dxgi_get_private_data(&d3d_target_impl(iface)->private_store,key,size,data) : E_INVALIDARG;
+}
+static HRESULT WINAPI d3d_target_SetPrivateData(ID3D11RenderTargetView *iface,REFGUID key,UINT size,const void *data)
+{
+    return key ? dxgi_set_private_data(&d3d_target_impl(iface)->private_store,key,size,data) : E_INVALIDARG;
+}
+static HRESULT WINAPI d3d_target_SetPrivateDataInterface(ID3D11RenderTargetView *iface,REFGUID key,const IUnknown *data)
+{
+    return key ? dxgi_set_private_data_interface(&d3d_target_impl(iface)->private_store,key,data) : E_INVALIDARG;
+}
+
+static HRESULT WINAPI d3d_device_CreateRenderTargetView(ID3D11Device *iface,ID3D11Resource *resource,
+        const D3D11_RENDER_TARGET_VIEW_DESC *desc,ID3D11RenderTargetView **out)
+{
+    if (out) *out=NULL;
+    if (!resource || resource->lpVtbl!=(const ID3D11ResourceVtbl *)&d3d_texture_vtbl) return E_INVALIDARG;
+    struct browser_surface *surface=d3d_texture_impl((ID3D11Texture2D *)resource);
+    if (surface->device!=d3d_device_impl(iface) || surface->texture_desc.BindFlags!=D3D11_BIND_RENDER_TARGET)
+        return E_INVALIDARG;
+    if (desc && (desc->Format!=DXGI_FORMAT_B8G8R8A8_UNORM || desc->ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D ||
+            desc->Texture2D.MipSlice)) return E_INVALIDARG;
+    if (!out) return S_FALSE;
+    struct fixture_target *view=heap_alloc(sizeof(*view));
+    if (!view) return E_OUTOFMEMORY;
+    view->iface.lpVtbl=&d3d_target_vtbl;
+    view->surface=surface; /* same resource held below, transitively retaining its device */
+    view->resource=resource;
+    view->desc=(D3D11_RENDER_TARGET_VIEW_DESC){DXGI_FORMAT_B8G8R8A8_UNORM,D3D11_RTV_DIMENSION_TEXTURE2D,{0}};
+    view->refs=1;
+    wined3d_private_store_init(&view->private_store);
+    ID3D11Resource_AddRef(resource);
+    *out=&view->iface;
+    return S_OK;
+}
+
+static void WINAPI d3d_context_ClearRenderTargetView(ID3D11DeviceContext *iface,ID3D11RenderTargetView *view,
+        const FLOAT color[4])
+{
+    if (!view || view->lpVtbl!=&d3d_target_vtbl || !color) d3d_fixture_unsupported();
+    struct browser_surface *surface=d3d_target_impl(view)->surface;
+    if (surface->device!=d3d_context_impl(iface)->device ||
+            surface->texture_desc.BindFlags!=D3D11_BIND_RENDER_TARGET) d3d_fixture_unsupported();
+    if (InterlockedCompareExchange(&surface->busy,2,0)) d3d_fixture_unsupported();
+    const UINT status=gfx_call((struct gfx_request){.command=GFX_CLEAR_TARGET,.resource=surface->resource,
+        .bytes=16,.address=(UINT64)(UINT_PTR)color});
+    if (!status) surface->uploaded=TRUE;
+    InterlockedExchange(&surface->busy,0);
+    if (status) d3d_fixture_unsupported();
+}

@@ -26,7 +26,10 @@ ImageBitmap.prototype.close=function(){
   ++closes;
   return close.call(this);
 };
-const mode=location.search.slice(1);
+const options=new URLSearchParams(location.search);
+const mode=options.get("mode")??"";
+const rtv=options.has("rtv");
+const rendererPath="/graphics/snapshot-worker.js"+(rtv ? "?rtv" : "");
 window.state={log:"",pending:true,commands:[],mode};
 window.checkState=()=>{
   const canvas=display.querySelector("canvas");
@@ -43,15 +46,54 @@ try {
   const files={[exe]:executable,"dxgi.dll":dxgi,"dcomp.dll":dcomp,...Object.fromEntries(libraries)};
   const plain=await runProcessGroup(module,files,exe,()=>{},{...baseOptions,commandLine:"#"});
   if (plain!==42 || display.querySelector("canvas")) throw Error("Disabled path failed: "+plain);
-  const worker=new Worker("/graphics/snapshot-worker.js",{type:"module"});
+  const worker=new Worker(rendererPath,{type:"module"});
   const client=await connectGraphicsRenderer(worker);
   const device=await client.createDevice({backend:"webgpu"});
   const registry=createDxgiSnapshotRegistry(device);
+  if (!rtv && (device.textureClears || device.clearTexture2D))
+    throw Error("Ordinary renderer unexpectedly enabled target clears");
+  if (rtv) {
+    let target;
+    const desc={width:2,height:2,format:"bgra8unorm",renderTarget:true};
+    const rejection=async operation=>{
+      try { await operation; return "accepted"; }
+      catch (error) { return error.code; }
+    };
+    window.checkRendererScopes=async()=>{
+      if (!device.textureClears) throw Error("Scoped clear not negotiated");
+      const original=await device.createTexture2D(desc);
+      await device.destroyTexture(original);
+      target=await device.createTexture2D(desc);
+      if (original.slot!==target.slot || original.generation===target.generation ||
+          await rejection(device.clearTexture2D(original,[1,0,1,1]))!=="invalid-resource") {
+        throw Error("Renderer accepted a stale target generation");
+      }
+      const otherWorker=new Worker(rendererPath,{type:"module"});
+      const client2=await connectGraphicsRenderer(otherWorker);
+      try {
+        const other=await client2.createDevice({backend:"webgpu"});
+        const texture=await other.createTexture2D(desc);
+        if (await rejection(device.clearTexture2D(texture,[1,0,0,1]))!=="invalid-resource")
+          throw Error("Renderer accepted a foreign texture");
+        await other.destroyTexture(texture);
+        await other.dispose();
+      } finally {client2.close();}
+      const ordinary=await device.createTexture2D({width:2,height:2,format:"bgra8unorm"});
+      if (await rejection(device.clearTexture2D(ordinary,[1,0,1,1]))!=="unsupported" ||
+          await rejection(device.clearTexture2D(target,[NaN,0,1,1]))!=="invalid-input" ||
+          await rejection(device.createTexture2D({...desc,format:"rgba8unorm"}))!=="unsupported") {
+        throw Error("Rejected target flags, formats or colors were admitted");
+      }
+      await device.destroyTexture(ordinary);
+      return true;
+    };
+    window.clearLostTarget=()=>rejection(device.clearTexture2D(target,[1,0,1,1]));
+  }
   window.forceLoss=async()=>{worker.postMessage({fixture:"device-destroy"});await device.lost;return true;};
   try {
     const transfer=bindDxgiTestDevice(device,{snapshots:registry});
     const exit=await runProcessGroup(module,files,exe,chunk=>{window.state.log+=new TextDecoder().decode(chunk);},{
-      ...baseOptions,commandLine:mode==="feature" ? "!" : mode==="pitch" ? "~" : mode==="resource" ? "%" : mode==="dxgi-only" ? "&" : "+",testGraphicsTransfer:request=>{
+      ...baseOptions,commandLine:mode==="feature" ? "!" : mode==="pitch" ? "~" : mode==="resource" ? "%" : mode==="dxgi-only" ? "&" : mode==="invalid-clear" ? ":" : mode==="wire-scope" ? "^" : "+",testGraphicsTransfer:request=>{
         window.state.commands.push(request.command);
         return transfer(request);
       },

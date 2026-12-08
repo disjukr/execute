@@ -121,6 +121,9 @@ static void WINAPI d3d_context_UpdateSubresource(ID3D11DeviceContext *iface,ID3D
     if (FAILED(ExecuteDxgiUploadD3D11Texture2D(&surface->device->iface,&surface->iface,&surface->texture_desc,&input)))
         d3d_fixture_unsupported();
 }
+#ifdef EXECUTE_D3D11_RTV_FIXTURE
+#include "d3d11-fixture-rtv.inc"
+#endif
 #include "d3d11-fixture-vtables.inc"
 
 static void d3d_fixture_initialize(struct browser_device *device)

@@ -188,3 +188,35 @@ Enabling a real public device requires the independently verified format,
 resource, draw/state, shader, and device-loss contract for its chosen
 feature profile. The GPU shader Worker experiment is intentionally
 independent of this COM fixture.
+
+### Explicit render-target clear fixture
+
+The further opt-in `d3d11RtvFixture` build admits one actual
+`D3D11_BIND_RENDER_TARGET` BGRA8 texture subresource (2D, sample count one,
+no array, no depth or UAV, mip zero), and a true
+`ID3D11RenderTargetView` that owns a texture reference. It implements
+Wine-derived view/resource/desc semantics and validates the target,
+view description, and parent device before a clear. This fixture's
+supported clear values are finite normalized RGBA floats; out-of-profile
+calls fail closed rather than silently accepting unsupported behavior.
+
+The existing opt-in test operation `0xffff0101` v2 adds command 9
+(allocate BGRA8 render target; existing width/height bounds) and command
+10 (clear issued target; exactly four little-endian float32 components, no
+dimensions or pitch). The associated broker records only issued live
+target tokens and checks ownership before the process reads those 16
+guest bytes. The copied bytes, never a guest pointer or shared guest
+memory, go to the test provider. After independent target validation,
+the graphics transport checks device token and texture generation and
+submits a WebGPU render pass with `loadOp: "clear"` on the same
+`GPUDevice`. Successful clears use the existing producer serial and
+snapshot/fence machinery. The regular renderer is not opted in, and
+default guest launch still cannot access this operation.
+
+The AMD64 Chromium regression renders through the view after releasing
+its original texture interface. It checks a color remains frozen after
+another clear and after GPU device loss; rejects wrong format, mip,
+shape, NaN color, stale or foreign resource generations; and checks
+releases of resource and view ownership. Color assertion reads are
+outside the renderer, which prohibits CPU readback. This is not a
+public D3D11 device, feature level, or Windows/WinUI compatibility claim.

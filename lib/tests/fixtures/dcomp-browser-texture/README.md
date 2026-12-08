@@ -46,3 +46,13 @@ processes verify fail-stop exits for a nonexistent feature-level contract,
 invalid pitch, and submitting a DXGI-only resource as a D3D11 resource
 without writing a frame. The private attach, optional DComp branch, and
 fixture command are not part of regular Execute launch.
+
+The `--rtv-fixture` variant further enables the real BGRA8 render-target
+profile. It verifies `CreateRenderTargetView` / `GetResource` /
+`GetDevice` / `GetDesc` and distinct view identity. The view alone
+suffices to keep the DComp texture alive after the original texture
+interface is released. Clear pixels come from a WebGPU render
+attachment on the same renderer and are frozen across later clears,
+with no CPU readback in the renderer. The regression also covers
+wrong profiles, stale/foreign GPU handles, disabled gates, invalid
+guest color reads, NaN colors, and device loss.

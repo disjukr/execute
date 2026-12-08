@@ -6,7 +6,8 @@
  * does not enable the optional COM fixture, a feature level or a swapchain by itself.
  */
 unsigned GuiRequest(HWND owner,unsigned op,unsigned version,const void *request);
-enum gfx_cmd { GFX_OPEN=1,GFX_ALLOCATE,GFX_UPLOAD,GFX_DESTROY,GFX_PRESENT,GFX_CLOSE,GFX_FREEZE,GFX_DROP_SNAPSHOT };
+enum gfx_cmd { GFX_OPEN=1,GFX_ALLOCATE,GFX_UPLOAD,GFX_DESTROY,GFX_PRESENT,GFX_CLOSE,GFX_FREEZE,GFX_DROP_SNAPSHOT,
+    GFX_ALLOCATE_TARGET,GFX_CLEAR_TARGET };
 struct gfx_request { UINT command,resource,width,height,pitch,bytes; UINT64 address; };
 _Static_assert(sizeof(struct gfx_request)==32 && offsetof(struct gfx_request,address)==24,"test graphics v2");
 static unsigned gfx_call(struct gfx_request req)
@@ -217,7 +218,7 @@ static const IDXGISurfaceVtbl surface_vtbl={
     surface_device,surface_device,surface_desc,surface_map,surface_unmap,
 };
 
-static HRESULT create_surface_texture(IDXGIDevice *iface,const DXGI_SURFACE_DESC *desc,BOOL staged,IDXGISurface **out)
+static HRESULT create_surface_texture(IDXGIDevice *iface,const DXGI_SURFACE_DESC *desc,BOOL staged,BOOL render_target,IDXGISurface **out)
 {
     struct browser_surface *surface=heap_alloc(sizeof(*surface));
     if (!surface) return E_OUTOFMEMORY;
@@ -229,7 +230,7 @@ static HRESULT create_surface_texture(IDXGIDevice *iface,const DXGI_SURFACE_DESC
         heap_free(surface);
         return E_OUTOFMEMORY;
     }
-    const UINT resource=gfx_call((struct gfx_request){.command=GFX_ALLOCATE,.width=desc->Width,.height=desc->Height});
+    const UINT resource=gfx_call((struct gfx_request){.command=render_target ? GFX_ALLOCATE_TARGET : GFX_ALLOCATE,.width=desc->Width,.height=desc->Height});
     if (!resource || resource>0x7fffffffu)
     {
         heap_free(surface->staging);
@@ -261,7 +262,7 @@ static HRESULT WINAPI device_surface(IDXGIDevice *iface,const DXGI_SURFACE_DESC 
     if (count!=1 || shared || desc->Format!=DXGI_FORMAT_B8G8R8A8_UNORM || desc->SampleDesc.Count!=1 ||
         desc->SampleDesc.Quality || usage!=DXGI_CPU_ACCESS_DYNAMIC || desc->Width>128 || desc->Height>128)
         return DXGI_ERROR_UNSUPPORTED;
-    return create_surface_texture(iface,desc,TRUE,out);
+    return create_surface_texture(iface,desc,TRUE,FALSE,out);
 }
 
 static const IDXGIDeviceVtbl device_vtbl={

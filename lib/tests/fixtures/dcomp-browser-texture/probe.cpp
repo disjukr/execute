@@ -7,6 +7,9 @@ extern "C" {
 __declspec(dllimport) HRESULT ExecuteDxgiSetAdapter(DWORD,LONG,UINT);
 __declspec(dllimport) HRESULT ExecuteDxgiCreateDevice(IDXGIAdapter1 *,IDXGIDevice **);
 __declspec(dllimport) int _cputs(const char *);
+#ifdef EXECUTE_TEST_D3D11_RTV
+unsigned GuiRequest(HWND,unsigned,unsigned,const void *);
+#endif
 #ifdef EXECUTE_TEST_D3D11_COM
 __declspec(dllimport) HRESULT ExecuteDxgiCreateD3D11FixtureDevice(IDXGIAdapter1 *,ID3D11Device **);
 #endif
@@ -92,7 +95,7 @@ static void com_constructor()
     ID3D11Texture2D *texture=(ID3D11Texture2D *)1;
     bad.Width=0;
     require(d3d->CreateTexture2D(&bad,&init,&texture)==E_INVALIDARG && !texture,119);
-    bad=desc; bad.BindFlags=D3D11_BIND_RENDER_TARGET;
+    bad=desc; bad.BindFlags=D3D11_BIND_SHADER_RESOURCE;
     require(d3d->CreateTexture2D(&bad,&init,&texture)==DXGI_ERROR_UNSUPPORTED && !texture,120);
     require(d3d->CreateTexture2D(&desc,&init,&texture)==S_OK && texture,121);
     ID3D11Device *owner=nullptr;
@@ -140,6 +143,63 @@ static void com_constructor()
     require(owner==d3d,136);
     owner->Release();
     require(immediate->Release()==0,137);
+}
+#endif
+
+#ifdef EXECUTE_TEST_D3D11_RTV
+static D3D11_TEXTURE2D_DESC target_desc()
+{
+    auto desc=typed_desc();
+    desc.BindFlags=D3D11_BIND_RENDER_TARGET;
+    return desc;
+}
+static void test_views()
+{
+    auto desc=target_desc();
+    ID3D11Texture2D *texture;
+    require(d3d->CreateTexture2D(&desc,nullptr,&texture)==S_OK,150);
+    ID3D11RenderTargetView *view=(ID3D11RenderTargetView *)1;
+    D3D11_RENDER_TARGET_VIEW_DESC good={DXGI_FORMAT_B8G8R8A8_UNORM,D3D11_RTV_DIMENSION_TEXTURE2D,{0}};
+    D3D11_RENDER_TARGET_VIEW_DESC bad=good;
+    bad.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
+    require(d3d->CreateRenderTargetView(texture,&bad,&view)==E_INVALIDARG && !view,151);
+    bad=good; bad.ViewDimension=D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
+    require(d3d->CreateRenderTargetView(texture,&bad,&view)==E_INVALIDARG && !view,152);
+    bad=good; bad.Texture2D.MipSlice=1;
+    require(d3d->CreateRenderTargetView(texture,&bad,&view)==E_INVALIDARG && !view,153);
+    require(d3d->CreateRenderTargetView(texture,&good,nullptr)==S_FALSE,154);
+    require(d3d->CreateRenderTargetView(texture,nullptr,&view)==S_OK && view,155);
+    ID3D11View *base=nullptr;
+    require(view->QueryInterface(__uuidof(ID3D11View),(void **)&base)==S_OK && base,156);
+    same_identity(view,base,true); same_identity(view,texture,false);
+    base->Release();
+    ID3D11Device *owner;
+    view->GetDevice(&owner);
+    require(owner==d3d,157);
+    owner->Release();
+    D3D11_RENDER_TARGET_VIEW_DESC output={};
+    view->GetDesc(&output);
+    require(output.Format==good.Format && output.ViewDimension==good.ViewDimension && output.Texture2D.MipSlice==0,158);
+    require(texture->Release()==1,159);
+    ID3D11Resource *held;
+    view->GetResource(&held);
+    same_identity(held,texture,true);
+    require(view->Release()==0 && held->Release()==0,160);
+}
+static void test_wire_scope(bool disabled)
+{
+    struct request { UINT cmd,id,width,height,pitch,size; UINT64 ptr; };
+    static_assert(sizeof(request)==32);
+    auto call=[](request data){ return GuiRequest(nullptr,0xffff0101,2,&data); };
+    if (disabled) {
+        require(call({10,1,0,0,0,16,1})==0xc00000bb,161);
+        return;
+    }
+    const UINT token=call({9,0,2,2,0,0,0});
+    require(token && token<=0x7fffffff,162);
+    require(call({10,token,0,0,0,16,1})==0xc0000005,163);
+    require(call({4,token,0,0,0,0,0})==0,164);
+    require(call({10,token,0,0,0,16,1})==0xc0000008,165);
 }
 #endif
 
@@ -206,6 +266,17 @@ static void stage(UINT bgra)
     require(owner==d3d,139);
     ID3D11DeviceContext *context=nullptr;
     owner->GetImmediateContext(&context);
+#ifdef EXECUTE_TEST_D3D11_RTV
+    ID3D11RenderTargetView *view=nullptr;
+    require(owner->CreateRenderTargetView(texture,nullptr,&view)==S_OK && view,166);
+    texture->Release();
+    const FLOAT color[4]={(FLOAT)((bgra>>16)&255)/255,(FLOAT)((bgra>>8)&255)/255,(FLOAT)(bgra&255)/255,1};
+    context->ClearRenderTargetView(view,color);
+    require(surface->EndDraw()==S_OK && surface->EndDraw()==(HRESULT)0x88980802,85);
+    const FLOAT yellow[4]={1,1,0,1};
+    context->ClearRenderTargetView(view,yellow);
+    view->Release();
+#else
     BYTE rows[17];
     tiled_rows(rows,bgra);
     context->UpdateSubresource(texture,0,nullptr,rows,9,0);
@@ -213,6 +284,7 @@ static void stage(UINT bgra)
     tiled_rows(rows,0xffffff00);
     context->UpdateSubresource(texture,0,nullptr,rows,9,0);
     texture->Release();
+#endif
     context->Release();
     owner->Release();
 #else
@@ -266,6 +338,9 @@ extern "C" void start(void)
 {
     const WCHAR mode=GetCommandLineW()[0];
     const bool plain=mode==L'#';
+#ifdef EXECUTE_TEST_D3D11_RTV
+    if (plain) test_wire_scope(true);
+#endif
     require(ExecuteDxgiSetAdapter(123,456,1)==S_OK,60);
     IDXGIFactory1 *factory;
     IDXGIAdapter1 *adapter;
@@ -318,7 +393,30 @@ extern "C" void start(void)
         context->UpdateSubresource(reinterpret_cast<ID3D11Resource *>(plain_surface),0,nullptr,rows,9,0);
         ExitProcess(147);
     }
+#ifdef EXECUTE_TEST_D3D11_RTV
+    if (mode==L':') {
+        auto desc=target_desc();
+        ID3D11Texture2D *texture;
+        ID3D11RenderTargetView *view;
+        require(d3d->CreateTexture2D(&desc,nullptr,&texture)==S_OK &&
+            d3d->CreateRenderTargetView(texture,nullptr,&view)==S_OK,167);
+        ID3D11DeviceContext *context;
+        d3d->GetImmediateContext(&context);
+        union {UINT raw;FLOAT value;} nan={0x7fc00000};
+        const FLOAT invalid[4]={nan.value,0,0,1};
+        context->ClearRenderTargetView(view,invalid);
+        ExitProcess(168);
+    }
+    if (mode==L'^') {
+        test_wire_scope(false);
+        require(d3d->Release()==1 && device->Release()==0,169);
+        ExitProcess(42);
+    }
+#endif
     com_constructor();
+#ifdef EXECUTE_TEST_D3D11_RTV
+    test_views();
+#endif
 #else
     typed_constructor();
 #endif

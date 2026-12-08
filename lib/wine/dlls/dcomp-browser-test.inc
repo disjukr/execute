@@ -67,7 +67,12 @@ static HRESULT WINAPI browser_raster_begin(browser_raster *s,const RECT *rect,RE
         ID3D11Device *gpu;
         if (FAILED(hr=IDXGIDevice_QueryInterface(s->dev->renderer,&IID_ID3D11Device,(void **)&gpu)))
             return hr;
-        const D3D11_TEXTURE2D_DESC texture_desc={s->width,s->height,1,1,desc.Format,{1,0},D3D11_USAGE_DEFAULT,0,0,0};
+#ifdef EXECUTE_TEST_DCOMP_D3D11_RTV
+        const UINT bind=D3D11_BIND_RENDER_TARGET;
+#else
+        const UINT bind=0;
+#endif
+        const D3D11_TEXTURE2D_DESC texture_desc={s->width,s->height,1,1,desc.Format,{1,0},D3D11_USAGE_DEFAULT,bind,0,0};
         ID3D11Texture2D *texture;
         hr=ID3D11Device_CreateTexture2D(gpu,&texture_desc,NULL,&texture);
         ID3D11Device_Release(gpu);
