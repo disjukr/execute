@@ -148,3 +148,12 @@ RTL_GATE_RETURN(uint32_t, RtlSetControlSecurityDescriptor, (uintptr_t, uint16_t,
 /* Wine resolves this through the registered guest module address index. */
 RTL_GATE_RETURN(uintptr_t, RtlPcToFileHeader, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
 RTL_GATE_RETURN(uintptr_t, RtlLookupFunctionTable, (uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+
+/* AMD64 function metadata lookup and table lifetimes, not stack unwinding. */
+RTL_GATE_RETURN(uintptr_t, RtlLookupFunctionEntry, (uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_RETURN(uint8_t, RtlAddFunctionTable, (uintptr_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_RETURN(uint8_t, RtlDeleteFunctionTable, (uintptr_t), (regs.gpr[1]))
+RTL_GATE_RETURN(uint32_t, RtlAddGrowableFunctionTable, (uintptr_t, uintptr_t, uint32_t, uint32_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40), stack_argument(48)))
+RTL_GATE_VOID(RtlGrowFunctionTable, (uintptr_t, uint32_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_VOID(RtlDeleteGrowableFunctionTable, (uintptr_t), (regs.gpr[1]))
+RTL_GATE_RETURN(uint8_t, RtlInstallFunctionTableCallback, (uintptr_t, uintptr_t, uint32_t, uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40), stack_argument(48)))
