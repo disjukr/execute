@@ -17,6 +17,7 @@ GetObjectW
 GetObjectA
 DeleteDC
 CreateDIBSection
+CreateDPIScaledDIBSection
 DeleteObject
 GetDIBColorTable
 GetDIBits

@@ -17,6 +17,7 @@ try {
     : location.search === '?gdi-region' ? 'gdi-region-window.exe'
     : location.search === '?gdi-font' ? 'gdi-logical-font.exe'
     : location.search === '?gdi-font-metrics' ? 'gdi-font-metrics.exe'
+    : location.search === '?gdi-scaled-dib' ? 'gdi-scaled-dib.exe'
     : location.search === '?comdlg32-common' ? 'comdlg32-common-thread.exe'
     : location.search === '?x87' ? 'x87-thread-startup.exe'
     : location.search === '?dwm' ? 'dwm-browser.exe'
@@ -80,6 +81,8 @@ try {
     win32u.set(new TextEncoder().encode('Wine builtin DLL\0'),0x40);
     files['win32u.dll']=win32u;
   }
+  if (name === 'gdi-scaled-dib.exe')
+    files['gdi32.dll']=new Uint8Array(await (await fetch(new URL('gdi32-scaled-backing-fixture.dll',baseURL))).arrayBuffer());
   const fontMetricsFixture = name === 'gdi-font-metrics.exe';
   const fontFixture = fontMetricsFixture || name === 'gdi-logical-font.exe';
   if (browserFixture || fontFixture) {

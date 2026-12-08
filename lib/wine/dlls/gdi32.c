@@ -719,9 +719,17 @@ static void free_dc_ptr(DC *dc)
     free_dc_attr(dc->attr);
     free(dc);
 }
-HDC DisplayDC(HWND hwnd,int width,int height,HMENU menu)
+static BOOL scaled_backing_dimensions(INT *width,INT *height,INT scale)
 {
-    if (width<=0 || height<=0 || width>4096 || height>4096) return NULL;
+    if (scale<=0 || *width<=0 || *height<=0 ||
+        *width>4096/scale || *height>4096/scale) return FALSE;
+    *width*=scale;
+    *height*=scale;
+    return TRUE;
+}
+static HDC create_display_dc(HWND hwnd,INT width,INT height,HMENU menu,INT scale)
+{
+    if (!scaled_backing_dimensions(&width,&height,scale)) return NULL;
     DC *dc=alloc_dc_ptr(NTGDI_OBJ_DC);
     if (!dc) return NULL;
     if (!(dc->hFont=GDI_inc_ref_count(get_system_font()))) {
@@ -733,10 +741,9 @@ HDC DisplayDC(HWND hwnd,int width,int height,HMENU menu)
     dc->attr->vis_rect=dc->device_rect=(RECT){0,0,width,height};
     device->dev=(struct gdi_physdev){&null_driver,dc->physDev,dc->hSelf};
     dc->physDev=&device->dev;
-    /* Each coordinate of the DC's device space addresses one backing
-     * pixel. A canvas being displayed on a HiDPI browser doesn't change
-     * the guest bitmap or its GDI virtualization. */
-    device->dpi_scale=1;
+    /* Only the guest backing provider chooses this virtualization. A
+     * canvas HiDPI presentation or application map mode does not. */
+    device->dpi_scale=scale;
     device->dib.stride=width*4;
     device->dib.bits.ptr=calloc((SIZE_T)width*height,4);
     if(!device->dib.bits.ptr){free_dc_ptr(dc);return NULL;}
@@ -751,6 +758,18 @@ HDC DisplayDC(HWND hwnd,int width,int height,HMENU menu)
     release_dc_ptr(dc);
     return handle;
 }
+HDC DisplayDC(HWND hwnd,int width,int height,HMENU menu)
+{
+    return create_display_dc(hwnd,width,height,menu,1);
+}
+#ifdef EXECUTE_TEST_GDI_SCALED_BACKING
+HDC WINAPI CreateFixtureScaledBackingDC(INT width,INT height,INT scale)
+{
+    /* Tests opt in to a real physically scaled guest backing. No production
+     * export or browser-to-guest scale control is added by this fixture. */
+    return create_display_dc(NULL,width,height,NULL,scale);
+}
+#endif
 /* Windows' GDI32FULL entry special-cases NULL to identity (1); a
  * non-NULL invalid handle instead returns zero from the GDI lookup.
  * Read the live DC's backing virtualization scale, not its logical
@@ -766,10 +785,13 @@ INT WINAPI GetDCDpiScaleValue(HDC hdc)
 }
 BOOL DisplayResizeDC(HDC hdc,int width,int height)
 {
-    if(width<=0 || height<=0 || width>4096 || height>4096)return FALSE;
     DC *dc=get_dc_ptr(hdc);
     if(!dc)return FALSE;
     browser_device *dev=(browser_device *)dc->physDev;
+    if (!scaled_backing_dimensions(&width,&height,dev->dpi_scale)) {
+        release_dc_ptr(dc);
+        return FALSE;
+    }
     void *pixels=calloc((SIZE_T)width*height,4);
     if(pixels) {
         free(dev->dib.bits.ptr);
@@ -1270,16 +1292,34 @@ static HBITMAP get_default_bitmap(void)
     pthread_mutex_unlock(&gdi_lock);
     return result;
 }
-HBITMAP WINAPI CreateDIBSection(HDC hdc,const BITMAPINFO *info,UINT usage,void **bits,HANDLE mapping,DWORD offset)
+static HBITMAP create_dib_section(const BITMAPINFO *info,UINT usage,void **bits,
+                                  HANDLE mapping,DWORD offset,INT scale)
 {
     if (!bits) return NULL;
     *bits=NULL;
-    if (!info) return NULL;
+    if (!info || scale<=0) return NULL;
     const BITMAPINFOHEADER *h=&info->bmiHeader;
     if (mapping || offset || usage!=DIB_RGB_COLORS || h->biSize!=sizeof(*h) ||
         h->biPlanes!=1 || h->biCompression!=BI_RGB) return NULL;
-    return allocate_bitmap(h->biWidth,h->biHeight,h->biBitCount,TRUE,h->biClrUsed,
+    INT64 width=(INT64)h->biWidth*scale,height=(INT64)h->biHeight*scale;
+    if (scale>1 && (width>INT_MAX || width < -INT_MAX || height>INT_MAX || height < -INT_MAX)) {
+        RtlSetLastWin32Error(ERROR_ARITHMETIC_OVERFLOW);
+        return NULL;
+    }
+    return allocate_bitmap((INT)width,(INT)height,h->biBitCount,TRUE,h->biClrUsed,
                            h->biClrImportant,info->bmiColors,h->biClrUsed ? h->biClrUsed : 256,bits);
+}
+HBITMAP WINAPI CreateDIBSection(HDC hdc,const BITMAPINFO *info,UINT usage,void **bits,HANDLE mapping,DWORD offset)
+{
+    return create_dib_section(info,usage,bits,mapping,offset,1);
+}
+HBITMAP WINAPI CreateDPIScaledDIBSection(HDC hdc,const BITMAPINFO *info,UINT usage,void **bits,
+                                       HANDLE mapping,DWORD offset,DWORD reserved)
+{
+    /* Windows' GDI32FULL wrapper preserves the six DIB parameters,
+     * ignores the trailing slot and requests physical backing scaling. */
+    (void)reserved;
+    return create_dib_section(info,usage,bits,mapping,offset,GetDCDpiScaleValue(hdc));
 }
 HBITMAP WINAPI CreateCompatibleBitmap(HDC hdc,int width,int height)
 {
