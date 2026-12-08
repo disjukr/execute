@@ -26,7 +26,7 @@ ImageBitmap.prototype.close=function(){
   ++closes;
   return close.call(this);
 };
-window.state={log:"",pending:true};
+window.state={log:"",pending:true,commands:[]};
 window.checkState=()=>{
   const canvas=display.querySelector("canvas");
   const ctx=canvas?.getContext("2d");
@@ -48,8 +48,12 @@ try {
   const registry=createDxgiSnapshotRegistry(device);
   window.forceLoss=async()=>{worker.postMessage({fixture:"device-destroy"});await device.lost;return true;};
   try {
+    const transfer=bindDxgiTestDevice(device,{snapshots:registry});
     const exit=await runProcessGroup(module,files,exe,chunk=>{window.state.log+=new TextDecoder().decode(chunk);},{
-      ...baseOptions,commandLine:"+",testGraphicsTransfer:bindDxgiTestDevice(device,{snapshots:registry}),
+      ...baseOptions,commandLine:"+",testGraphicsTransfer:request=>{
+        window.state.commands.push(request.command);
+        return transfer(request);
+      },
       testGraphicsSnapshots:registry,
     });
     window.state.exit=exit;

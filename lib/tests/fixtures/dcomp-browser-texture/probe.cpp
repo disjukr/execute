@@ -7,6 +7,12 @@ extern "C" {
 __declspec(dllimport) HRESULT ExecuteDxgiSetAdapter(DWORD,LONG,UINT);
 __declspec(dllimport) HRESULT ExecuteDxgiCreateDevice(IDXGIAdapter1 *,IDXGIDevice **);
 __declspec(dllimport) int _cputs(const char *);
+#ifdef EXECUTE_TEST_D3D11_TEXTURE
+__declspec(dllimport) HRESULT ExecuteDxgiCreateD3D11Texture2D(IDXGIDevice *,const D3D11_TEXTURE2D_DESC *,
+    const D3D11_SUBRESOURCE_DATA *,IDXGISurface **);
+__declspec(dllimport) HRESULT ExecuteDxgiUploadD3D11Texture2D(IDXGIDevice *,IDXGISurface *,
+    const D3D11_TEXTURE2D_DESC *,const D3D11_SUBRESOURCE_DATA *);
+#endif
 }
 
 static IDXGIDevice *device;
@@ -35,14 +41,66 @@ public:
     ULONG WINAPI Release() override { return --refs; }
 };
 
+#ifdef EXECUTE_TEST_D3D11_TEXTURE
+static D3D11_TEXTURE2D_DESC typed_desc()
+{
+    return {2,2,1,1,DXGI_FORMAT_B8G8R8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,0,0,0};
+}
+static void tiled_rows(BYTE *rows,UINT color)
+{
+    for (UINT row=0;row<2;row++)
+        for (UINT i=0;i<8;i++) rows[row*9+i]=(BYTE)(color>>((i%4)*8));
+    rows[8]=0xa5; // Padding is not a texel, and there is no trailing pad.
+}
+static void typed_constructor()
+{
+    BYTE rows[17];
+    tiled_rows(rows,0xffac00ac);
+    D3D11_TEXTURE2D_DESC desc=typed_desc(),bad=desc;
+    D3D11_SUBRESOURCE_DATA init={rows,9,0};
+    require(ExecuteDxgiCreateD3D11Texture2D(device,&desc,&init,nullptr)==S_FALSE,94);
+    IDXGISurface *texture=(IDXGISurface *)1;
+    bad.Width=0;
+    require(ExecuteDxgiCreateD3D11Texture2D(device,&bad,&init,&texture)==E_INVALIDARG && !texture,95);
+    bad=desc; bad.Usage=D3D11_USAGE_IMMUTABLE; bad.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    require(ExecuteDxgiCreateD3D11Texture2D(device,&bad,nullptr,&texture)==E_INVALIDARG && !texture,96);
+    bad=desc; bad.BindFlags=D3D11_BIND_RENDER_TARGET;
+    require(ExecuteDxgiCreateD3D11Texture2D(device,&bad,&init,&texture)==DXGI_ERROR_UNSUPPORTED && !texture,97);
+    bad=desc; bad.MipLevels=0;
+    require(ExecuteDxgiCreateD3D11Texture2D(device,&bad,nullptr,&texture)==DXGI_ERROR_UNSUPPORTED && !texture,98);
+    bad=desc; bad.SampleDesc.Count=2;
+    require(ExecuteDxgiCreateD3D11Texture2D(device,&bad,&init,&texture)==E_INVALIDARG && !texture,99);
+    bad=desc; bad.ArraySize=2;
+    require(ExecuteDxgiCreateD3D11Texture2D(device,&bad,&init,&texture)==DXGI_ERROR_UNSUPPORTED && !texture,100);
+    D3D11_SUBRESOURCE_DATA wrong={rows,7,0};
+    require(ExecuteDxgiCreateD3D11Texture2D(device,&desc,&wrong,&texture)==E_INVALIDARG && !texture,101);
+    require(ExecuteDxgiCreateD3D11Texture2D(device,&desc,&init,&texture)==S_OK && texture,102);
+    IDXGIDevice *owner=nullptr;
+    require(texture->GetDevice(__uuidof(IDXGIDevice),(void **)&owner)==S_OK && owner==device,103);
+    owner->Release();
+    ID3D11Texture2D *claim=(ID3D11Texture2D *)1;
+    require(texture->QueryInterface(__uuidof(ID3D11Texture2D),(void **)&claim)==E_NOINTERFACE && !claim,104);
+    DXGI_MAPPED_RECT map;
+    require(texture->Map(&map,DXGI_MAP_WRITE)==DXGI_ERROR_UNSUPPORTED && !map.pBits,105);
+    require(texture->Release()==0,106);
+}
+#endif
+
 static void upload(IDXGISurface *update,UINT bgra)
 {
+#ifdef EXECUTE_TEST_D3D11_TEXTURE
+    BYTE rows[17]; tiled_rows(rows,bgra);
+    D3D11_TEXTURE2D_DESC desc=typed_desc();
+    const D3D11_SUBRESOURCE_DATA source={rows,9,0};
+    require(ExecuteDxgiUploadD3D11Texture2D(device,update,&desc,&source)==S_OK,107);
+#else
     DXGI_MAPPED_RECT map;
     require(update->Map(&map,DXGI_MAP_WRITE|DXGI_MAP_DISCARD)==S_OK && map.Pitch>=8,80);
     for (UINT row=0;row<2;row++)
         for (UINT col=0;col<2;col++)
             reinterpret_cast<UINT *>(map.pBits+row*map.Pitch)[col]=bgra;
     require(update->Unmap()==S_OK,81);
+#endif
 }
 
 static void stage(UINT bgra)
@@ -105,6 +163,9 @@ extern "C" void start(void)
     require(hr==S_OK && device,63);
     factory->Release();
     adapter->Release();
+#ifdef EXECUTE_TEST_D3D11_TEXTURE
+    typed_constructor();
+#endif
 
     Impostor proxy;
     IDCompositionDesktopDevice *wrong=(IDCompositionDesktopDevice *)1;

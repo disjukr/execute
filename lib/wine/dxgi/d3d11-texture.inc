@@ -1,0 +1,116 @@
+/*
+ * Narrow Wine-derived Texture2D, using SDK descriptor/subresource ABI but not
+ * advertising ID3D11Texture2D or ID3D11Device. The actual resource remains an
+ * attested browser IDXGISurface until the owning Wine device is ready.
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+#include <d3d11.h>
+#include "wine-d3d11-texture-shape.inc"
+
+static HRESULT validate_texture2d_leaf(const D3D11_TEXTURE2D_DESC *desc,
+        const D3D11_SUBRESOURCE_DATA *initial,UINT *span)
+{
+    if (!desc || !desc->Width || !desc->Height || !desc->ArraySize ||
+        !desc->SampleDesc.Count || desc->Format==DXGI_FORMAT_UNKNOWN)
+        return E_INVALIDARG;
+    if ((desc->MiscFlags&D3D11_RESOURCE_MISC_SHARED) && (desc->MiscFlags&D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX))
+        return E_INVALIDARG;
+    if ((desc->MiscFlags&D3D11_RESOURCE_MISC_SHARED_NTHANDLE) &&
+        !(desc->MiscFlags&(D3D11_RESOURCE_MISC_SHARED|D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX)))
+        return E_INVALIDARG;
+    if ((desc->MiscFlags&D3D11_RESOURCE_MISC_TEXTURECUBE) && desc->ArraySize<6)
+        return E_INVALIDARG;
+    if ((desc->MiscFlags&D3D11_RESOURCE_MISC_GDI_COMPATIBLE) && !is_gdi_compatible_texture(desc))
+        return E_INVALIDARG;
+    if ((desc->MiscFlags&D3D11_RESOURCE_MISC_GENERATE_MIPS) &&
+        (~desc->BindFlags&(D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE)))
+        return E_INVALIDARG;
+    switch(desc->Usage)
+    {
+        case D3D11_USAGE_DEFAULT:
+            // Device-level bind/CPU capability combinations belong outside
+            // this texture-only leaf. It has no CPU access for DEFAULT.
+            if (desc->CPUAccessFlags && !desc->BindFlags) return E_INVALIDARG;
+            break;
+        case D3D11_USAGE_IMMUTABLE:
+            if (!initial || !desc->BindFlags || desc->CPUAccessFlags ||
+                !d3d11_bind_flags_are_gpu_read_only(desc->BindFlags))
+                return E_INVALIDARG;
+            break;
+        case D3D11_USAGE_DYNAMIC:
+            if (!desc->BindFlags || desc->CPUAccessFlags!=D3D11_CPU_ACCESS_WRITE ||
+                !d3d11_bind_flags_are_gpu_read_only(desc->BindFlags))
+                return E_INVALIDARG;
+            break;
+        case D3D11_USAGE_STAGING:
+            if (desc->BindFlags || !desc->CPUAccessFlags) return E_INVALIDARG;
+            break;
+        default: return E_INVALIDARG;
+    }
+    const UINT max_mips=wined3d_log2i(max(desc->Width,desc->Height))+1;
+    const UINT mips=desc->MipLevels ? desc->MipLevels : max_mips;
+    if (mips>max_mips || (desc->SampleDesc.Count>1 && (mips!=1 || initial))) return E_INVALIDARG;
+    if (desc->Width>128 || desc->Height>128 || mips!=1 || desc->ArraySize!=1 ||
+        desc->Format!=DXGI_FORMAT_B8G8R8A8_UNORM || desc->SampleDesc.Count!=1 ||
+        desc->SampleDesc.Quality || desc->Usage!=D3D11_USAGE_DEFAULT ||
+        desc->CPUAccessFlags || desc->BindFlags || desc->MiscFlags)
+        return DXGI_ERROR_UNSUPPORTED;
+    *span=0;
+    if (initial)
+    {
+        if (!initial->pSysMem || initial->SysMemPitch<desc->Width*4) return E_INVALIDARG;
+        const UINT64 size=(UINT64)(desc->Height-1)*initial->SysMemPitch+desc->Width*4;
+        if (size>65536) return E_INVALIDARG;
+        *span=(UINT)size;
+    }
+    return S_OK;
+}
+
+HRESULT WINAPI ExecuteDxgiUploadD3D11Texture2D(IDXGIDevice *device,IDXGISurface *texture,
+        const D3D11_TEXTURE2D_DESC *desc,const D3D11_SUBRESOURCE_DATA *source)
+{
+    struct browser_surface *surface=retain_issued_surface(device,texture);
+    if (!surface) return E_INVALIDARG;
+    UINT span=0;
+    HRESULT hr=validate_texture2d_leaf(desc,source,&span);
+    if (SUCCEEDED(hr) && (!span || surface->desc.Width!=desc->Width || surface->desc.Height!=desc->Height))
+        hr=E_INVALIDARG;
+    if (SUCCEEDED(hr))
+    {
+        if (InterlockedCompareExchange(&surface->busy,2,0)) hr=DXGI_ERROR_INVALID_CALL;
+        else
+        {
+            const UINT status=gfx_call((struct gfx_request){GFX_UPLOAD,surface->resource,desc->Width,desc->Height,
+                source->SysMemPitch,span,(UINT64)(UINT_PTR)source->pSysMem});
+            if (!status) surface->uploaded=TRUE;
+            InterlockedExchange(&surface->busy,0);
+            hr=bridge_status(status);
+        }
+    }
+    IDXGISurface_Release(texture);
+    return hr;
+}
+
+HRESULT WINAPI ExecuteDxgiCreateD3D11Texture2D(IDXGIDevice *device,const D3D11_TEXTURE2D_DESC *desc,
+        const D3D11_SUBRESOURCE_DATA *initial,IDXGISurface **out)
+{
+    if (out) *out=NULL;
+    wined3d_mutex_lock();
+    BOOL live=live_browser_device && device==&live_browser_device->iface;
+    wined3d_mutex_unlock();
+    if (!live) return E_INVALIDARG;
+    UINT span=0;
+    HRESULT hr=validate_texture2d_leaf(desc,initial,&span);
+    if (FAILED(hr)) return hr;
+    if (!out) return S_FALSE; // Validate only, no allocation or GPU submission.
+    const DXGI_SURFACE_DESC native_desc={desc->Width,desc->Height,desc->Format,desc->SampleDesc};
+    IDXGISurface *surface=NULL;
+    if (FAILED(hr=create_surface_texture(device,&native_desc,FALSE,&surface))) return hr;
+    if (initial && FAILED(hr=ExecuteDxgiUploadD3D11Texture2D(device,surface,desc,initial)))
+    {
+        IDXGISurface_Release(surface);
+        return hr;
+    }
+    *out=surface;
+    return S_OK;
+}

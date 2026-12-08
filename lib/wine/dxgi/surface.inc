@@ -155,6 +155,7 @@ static HRESULT WINAPI surface_map(IDXGISurface *iface,DXGI_MAPPED_RECT *out,UINT
     *out=(DXGI_MAPPED_RECT){0};
     if (flags!=DXGI_MAP_WRITE && flags!=(DXGI_MAP_WRITE|DXGI_MAP_DISCARD)) return DXGI_ERROR_UNSUPPORTED;
     struct browser_surface *surface=surface_impl(iface);
+    if (!surface->staging) return DXGI_ERROR_UNSUPPORTED;
     if (InterlockedCompareExchange(&surface->busy,1,0)) return DXGI_ERROR_INVALID_CALL;
     if (flags&DXGI_MAP_DISCARD) memset(surface->staging,0,surface->pitch*surface->desc.Height);
     *out=(DXGI_MAPPED_RECT){(INT)surface->pitch,surface->staging};
@@ -175,21 +176,14 @@ static const IDXGISurfaceVtbl surface_vtbl={
     surface_device,surface_device,surface_desc,surface_map,surface_unmap,
 };
 
-static HRESULT WINAPI device_surface(IDXGIDevice *iface,const DXGI_SURFACE_DESC *desc,UINT count,
-        DXGI_USAGE usage,const DXGI_SHARED_RESOURCE *shared,IDXGISurface **out)
+static HRESULT create_surface_texture(IDXGIDevice *iface,const DXGI_SURFACE_DESC *desc,BOOL staged,IDXGISurface **out)
 {
-    if (!out) return E_POINTER;
-    *out=NULL;
-    if (!desc || !count || !desc->Width || !desc->Height) return E_INVALIDARG;
-    if (count!=1 || shared || desc->Format!=DXGI_FORMAT_B8G8R8A8_UNORM || desc->SampleDesc.Count!=1 ||
-        desc->SampleDesc.Quality || usage!=DXGI_CPU_ACCESS_DYNAMIC || desc->Width>128 || desc->Height>128)
-        return DXGI_ERROR_UNSUPPORTED;
     struct browser_surface *surface=heap_alloc(sizeof(*surface));
     if (!surface) return E_OUTOFMEMORY;
     memset(surface,0,sizeof(*surface));
     surface->pitch=(desc->Width*4+63)&~63u;
     surface->span=(desc->Height-1)*surface->pitch+desc->Width*4;
-    if (!(surface->staging=heap_alloc(surface->pitch*desc->Height)))
+    if (staged && !(surface->staging=heap_alloc(surface->pitch*desc->Height)))
     {
         heap_free(surface);
         return E_OUTOFMEMORY;
@@ -201,7 +195,7 @@ static HRESULT WINAPI device_surface(IDXGIDevice *iface,const DXGI_SURFACE_DESC 
         heap_free(surface);
         return resource ? bridge_status(resource) : E_FAIL;
     }
-    memset(surface->staging,0,surface->pitch*desc->Height);
+    if (surface->staging) memset(surface->staging,0,surface->pitch*desc->Height);
     surface->iface.lpVtbl=&surface_vtbl;
     surface->refs=1;
     surface->device=device_impl(iface);
@@ -215,6 +209,18 @@ static HRESULT WINAPI device_surface(IDXGIDevice *iface,const DXGI_SURFACE_DESC 
     wined3d_mutex_unlock();
     *out=&surface->iface;
     return S_OK;
+}
+
+static HRESULT WINAPI device_surface(IDXGIDevice *iface,const DXGI_SURFACE_DESC *desc,UINT count,
+        DXGI_USAGE usage,const DXGI_SHARED_RESOURCE *shared,IDXGISurface **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!desc || !count || !desc->Width || !desc->Height) return E_INVALIDARG;
+    if (count!=1 || shared || desc->Format!=DXGI_FORMAT_B8G8R8A8_UNORM || desc->SampleDesc.Count!=1 ||
+        desc->SampleDesc.Quality || usage!=DXGI_CPU_ACCESS_DYNAMIC || desc->Width>128 || desc->Height>128)
+        return DXGI_ERROR_UNSUPPORTED;
+    return create_surface_texture(iface,desc,TRUE,out);
 }
 
 static const IDXGIDeviceVtbl device_vtbl={
@@ -278,10 +284,8 @@ BOOL WINAPI ExecuteDxgiAttestDevice(IUnknown *renderer,IDXGIDevice *device)
     return same;
 }
 
-HRESULT WINAPI ExecuteDxgiFreezeSurface(IDXGIDevice *device,IDXGISurface *iface,UINT *snapshot)
+static struct browser_surface *retain_issued_surface(IDXGIDevice *device,IDXGISurface *iface)
 {
-    if (!snapshot) return E_POINTER;
-    *snapshot=0;
     struct browser_surface *found=NULL;
     wined3d_mutex_lock();
     if (live_browser_device && device==&live_browser_device->iface)
@@ -293,6 +297,13 @@ HRESULT WINAPI ExecuteDxgiFreezeSurface(IDXGIDevice *device,IDXGISurface *iface,
                 break;
             }
     wined3d_mutex_unlock();
+    return found;
+}
+HRESULT WINAPI ExecuteDxgiFreezeSurface(IDXGIDevice *device,IDXGISurface *iface,UINT *snapshot)
+{
+    if (!snapshot) return E_POINTER;
+    *snapshot=0;
+    struct browser_surface *found=retain_issued_surface(device,iface);
     if (!found) return E_INVALIDARG;
     HRESULT hr=DXGI_ERROR_INVALID_CALL;
     if (!InterlockedCompareExchange(&found->busy,3,0))

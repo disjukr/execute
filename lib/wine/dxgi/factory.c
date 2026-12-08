@@ -278,4 +278,7 @@ static HRESULT dxgi_factory_create(REFIID iid,void **out,BOOL extended)
 
 #ifdef EXECUTE_DXGI_BROWSER_SURFACE
 #include "surface.inc"
+#ifdef EXECUTE_DXGI_TYPED_TEXTURE
+#include "d3d11-texture.inc"
+#endif
 #endif

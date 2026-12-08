@@ -106,3 +106,53 @@ still requires the real shared device and composition-surface ABI.
 node lib/tests/graphics-composition-snapshot.mjs
 node lib/tests/fixtures/dxgi-browser-surface/check.mjs path/to/matching-runtime-build --composition
 ```
+
+## D3D11 Texture2D descriptor and transfer leaf
+
+The separate `typedTexture2D` build option (requires `browserSurface`)
+takes SDK `D3D11_TEXTURE2D_DESC` / `D3D11_SUBRESOURCE_DATA`. It retains
+Wine's mip normalization and relevant resource-shape predicates from
+the pinned `d3d11/{texture,utils}.c` and `wine/wined3d.h`. The opt-in
+browser leaf validates only the subset it can allocate: a BGRA8 UNORM,
+single-sample, single-mip, single-array DEFAULT texture with no CPU,
+misc, shader or render-target bindings. Malformed descriptors return
+`E_INVALIDARG`, valid but unavailable layouts return an unsupported
+error, and validation with no output returns `S_FALSE` without submitting
+any work. Initial data and updates use direct bounded pitched copies
+through the renderer Worker. This produces a real DXGI texture projection,
+not a public `ID3D11Texture2D` with a missing owning device. This source
+uses the pinned Wine LGPL component license and notices listed above.
+
+```sh
+node lib/tests/fixtures/dcomp-browser-texture/check.mjs path/to/matching-runtime-build --typed-texture
+```
+
+The real AMD64 test runs the descriptor/negative checks and feeds the
+same pitched subresource data path to public opt-in DComp `BeginDraw`;
+EndDraw/Commit still controls visible pixels. Behavioral scope is separate
+from standard device creation: no `d3d11.dll`, fake feature level, host
+WARP, default loader change, or shader compiler in this leaf.
+
+### Gate for public D3D11CreateDevice
+
+1. Preserve the pinned Wine device/layer and DXGI controlling IUnknown,
+   actual immediate context, device/resource private data, and correct
+   HRESULTs. Route adapter selection, format/capability checks and
+   device removal to the browser adapter (not the desktop WGL/Vulkan
+   backends and not a hand-labeled Microsoft WARP implementation).
+2. Provide/test at least one real feature-level profile across required
+   formats, limits, draws, shaders/state, resource bindings and lifetime.
+   Even FL 9_1 requires shader behavior and 2048² Texture2D support;
+   the bounded copy-only probe does not qualify. Satisfy the shader API
+   validation rules and pixel tests separately before advertising a level.
+3. Use a single owning public device/context for both D3D11 and DXGI
+   resource projections, then return the actual `ID3D11Texture2D` from
+   DComp BeginDraw and honor the reported update origin, while preserving
+   the established snapshot/Commit semantics. WinUI additionally probes
+   Device4 device-removed events and D2D/DWrite beyond this first brush.
+
+iridia DXBC→WGSL work is a separate pinned, lazily loaded Wasm artifact
+candidate; this leaf does not add it or Rust to the build. Check the
+artifact/toolchain pins, reproducible source and GPL notices before any
+distribution, and verify accepted shaders on real WebGPU pixels rather
+than only the translation step.
