@@ -717,8 +717,16 @@ static void stage_copy_region()
     // No previous producer means the other half of this 2x2 texture is not
     // established. This private profile does not publish the partial result.
     context->CopySubresourceRegion(copy_dst,0,1,0,0,source,0,&box);
+    UINT raw_box[6]={1,1,1,2,1,0};
+    const struct {UINT command,destination,source,height,pitch,bytes; UINT64 address;} raw_shape=
+        {18,3,4,0,0,sizeof(raw_box),reinterpret_cast<UINT_PTR>(raw_box)};
+    // The independent renderer-side validator must also reject a direct
+    // request that bypasses the SDK shape or producer checks.
+    require(GuiRequest(nullptr,0xffff0101,2,&raw_shape)==0xc000000d,332);
     const UINT fill[4]={0xff204060,0xff204060,0xff204060,0xff204060};
     context->UpdateSubresource(copy_dst,0,nullptr,fill,8,0);
+    raw_box[0]=0xffffffffu;
+    require(GuiRequest(nullptr,0xffff0101,2,&raw_shape)==0xc000000d,333);
     Impostor foreign;
     const D3D11_BOX overflow={1,1,0,0xffffffffu,3,1};
     const D3D11_BOX empty={1,1,0,1,3,1};
