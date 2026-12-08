@@ -34,7 +34,11 @@ a feature level, shader pipeline, swapchain or Direct2D drawing context.
 
 The guest PE gets an actual same-device DXGI texture from BeginDraw and
 fills its bytes with the explicit fixture uploader, then clears a later
-dirty rectangle through the typed view. Chromium asserts real
+dirty rectangle through the texture's typed resource device. The private
+resource device takes the SDK texture descriptor and copies initial pitched
+bytes before publishing any result. The texture and its DXGI projection share
+one controlling IUnknown; GetDevice through either returns the actual owning
+device, not a wrapper around another device. Chromium asserts real
 canvas pixels: no update until EndDraw **and** Commit, correct blending of
 premultiplied BGRA, a dirty rectangle that moves atomically with its visual
 while preserving surrounding pixels, and detached content disappearing only
@@ -47,3 +51,36 @@ complete fixed-size image in the existing composition transaction. The
 fixture DComp surfaces are bounded to 128×128. A general backend should
 add retained texture identities and copy only dirty tiles rather than
 retransmitting the full image on every visual commit.
+
+
+## Boundary for a public D3D11 implementation
+
+The fixture deliberately exposes only its private resource/device IIDs. It
+does not provide a public ID3D11Texture2D with a broken GetDevice. The public
+texture derives from ID3D11DeviceChild, whose GetDevice must supply the actual
+ID3D11Device. In turn, a public device must return both a usable immediate
+context and a coherent feature level. Returning a DXGI-only object as that
+device, or a feature-level enum with no corresponding renderer, would let a
+guest proceed into invalid calls rather than simplify compatibility.
+
+A first public backend should:
+
+1. Keep one device identity across D3D11 and DXGI, and one resource identity
+   across ID3D11Texture2D / ID3D11Resource / IDXGISurface. Implement actual
+   context, device and resource lifetimes, descriptor validation and supported
+   format/binding queries before registering a factory. Gate it behind explicit
+   opt-in and do not claim WARP or a feature level that it cannot satisfy.
+2. Support real pitched initialization/upload, whole-view clear, a copy to a
+   staging resource and readback, and then verify nontrivial color/geometry on
+   DComp's same-device update texture. Unsupported formats, views, resource
+   types and cross-device operations must not produce successful objects.
+3. Add a genuine rendering backend (including required shader/draw operations)
+   and select an advertised feature level only after its limits and required
+   operations are tested. The first Notepad graphics path requests WARP with
+   BGRA support and default feature levels, obtains the device's IUnknown and
+   passes that into DCompositionCreateDevice3. The packaged app and WinUI are
+   the final differential, not this private-resource fixture.
+
+This shape keeps the software storage and transaction proof reusable without
+locking the public device to a CPU-only adapter or forwarding guest rendering
+to native Windows.

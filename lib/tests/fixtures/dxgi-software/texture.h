@@ -1,12 +1,13 @@
 #ifndef EXECUTE_TEST_SOFTWARE_TEXTURE_H
 #define EXECUTE_TEST_SOFTWARE_TEXTURE_H
 
-#include <dxgi.h>
+#include "resource-device.h"
 
 /* Test-only, single-threaded software provider. No DXGI adapter, D3D11 device,
  * WARP feature level, or public DXGI entry point is registered. */
 HRESULT create_software_texture_device(IDXGIDevice **out);
 BOOL is_software_texture_device(const IDXGIDevice *device);
+HRESULT get_software_resource_texture(IDXGISurface *surface, software_resource_texture **out);
 HRESULT create_software_texture(IDXGIDevice *device, UINT width, UINT height, IDXGISurface **out);
 HRESULT create_software_render_texture(IDXGIDevice *device, UINT width, UINT height, IDXGISurface **out);
 

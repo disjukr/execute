@@ -4,9 +4,12 @@
 #include <windows.h>
 #include "texture.h"
 
-struct device { IDXGIDevice iface; ULONG refs; };
+const IID IID_ExecuteSoftwareResourceDevice={0x65eec910,0xdebc,0x4106,{0x9d,0x80,0x36,0xef,0x3f,0x8d,0xca,0x51}};
+const IID IID_ExecuteSoftwareResourceTexture={0x011fa76d,0x3fb6,0x46d8,{0xad,0x87,0xdb,0xbd,0xdc,0xcb,0x8b,0x1c}};
+struct device { IDXGIDevice iface; software_resource_device resource; ULONG refs; };
 struct texture {
     IDXGISurface iface;
+    software_resource_texture resource;
     ULONG refs;
     IDXGIDevice *device;
     DXGI_SURFACE_DESC desc;
@@ -16,6 +19,8 @@ struct texture {
 };
 static const IDXGIDeviceVtbl device_vtable;
 static const IDXGISurfaceVtbl texture_vtable;
+static const struct software_resource_device_vtable resource_device_vtable;
+static const struct software_resource_texture_vtable resource_texture_vtable;
 
 static BOOL same_iid(REFIID a, REFIID b)
 {
@@ -39,9 +44,10 @@ static HRESULT WINAPI device_query(IDXGIDevice *iface, REFIID iid, void **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
-    if (!same_iid(iid,&IID_IUnknown) && !same_iid(iid,&IID_IDXGIObject) &&
-        !same_iid(iid,&IID_IDXGIDevice)) return E_NOINTERFACE;
-    *out=iface;
+    if (same_iid(iid,&IID_ExecuteSoftwareResourceDevice)) *out=&((struct device *)iface)->resource;
+    else if (same_iid(iid,&IID_IUnknown) || same_iid(iid,&IID_IDXGIObject) ||
+             same_iid(iid,&IID_IDXGIDevice)) *out=iface;
+    else return E_NOINTERFACE;
     device_retain(iface);
     return S_OK;
 }
@@ -61,10 +67,11 @@ static HRESULT WINAPI texture_query(IDXGISurface *iface, REFIID iid, void **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
-    if (!same_iid(iid,&IID_IUnknown) && !same_iid(iid,&IID_IDXGIObject) &&
-        !same_iid(iid,&IID_IDXGIDeviceSubObject) && !same_iid(iid,&IID_IDXGISurface))
-        return E_NOINTERFACE;
-    *out=iface;
+    if (same_iid(iid,&IID_ExecuteSoftwareResourceTexture) && ((struct texture *)iface)->render_target)
+        *out=&((struct texture *)iface)->resource;
+    else if (same_iid(iid,&IID_IUnknown) || same_iid(iid,&IID_IDXGIObject) ||
+             same_iid(iid,&IID_IDXGIDeviceSubObject) || same_iid(iid,&IID_IDXGISurface)) *out=iface;
+    else return E_NOINTERFACE;
     texture_retain(iface);
     return S_OK;
 }
@@ -147,6 +154,7 @@ HRESULT create_software_texture_device(IDXGIDevice **out)
     struct device *d=allocate(sizeof(*d));
     if (!d) return E_OUTOFMEMORY;
     d->iface.lpVtbl=&device_vtable;
+    d->resource.lpVtbl=&resource_device_vtable;
     d->refs=1;
     *out=&d->iface;
     return S_OK;
@@ -167,6 +175,7 @@ static HRESULT create_texture(IDXGIDevice *device, UINT width, UINT height, BOOL
     struct texture *s=allocate(sizeof(*s)+(SIZE_T)pitch*height);
     if (!s) return E_OUTOFMEMORY;
     s->iface.lpVtbl=&texture_vtable;
+    s->resource.lpVtbl=&resource_texture_vtable;
     s->refs=1;
     s->device=device;
     s->desc=(DXGI_SURFACE_DESC){.Width=width,.Height=height,.Format=DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -203,6 +212,13 @@ static void copy_pixel_rows(BYTE *dst, UINT dst_pitch, const BYTE *src, UINT src
 static struct texture *from_surface(IDXGISurface *surface)
 {
     return surface && surface->lpVtbl==&texture_vtable ? (struct texture *)surface : NULL;
+}
+HRESULT get_software_resource_texture(IDXGISurface *surface, software_resource_texture **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!from_surface(surface)) return E_INVALIDARG;
+    return IDXGISurface_QueryInterface(surface,&IID_ExecuteSoftwareResourceTexture,(void **)out);
 }
 HRESULT upload_software_texture(IDXGISurface *surface, const RECT *rect, const void *pixels,
                                 SIZE_T size, UINT pitch)
@@ -276,3 +292,5 @@ HRESULT clear_software_texture_view(IDXGIDevice *device, software_texture_view *
     }
     return S_OK;
 }
+
+#include "resource-device.inc"

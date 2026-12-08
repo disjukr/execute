@@ -53,9 +53,75 @@ static void check_typed_clear(void)
     release_software_texture_view(view);
 }
 
+static void check_resource_device(void)
+{
+    IDXGIDevice *dxgi,*other;
+    require(create_software_texture_device(&dxgi)==S_OK && create_software_texture_device(&other)==S_OK,51);
+    software_resource_device *device,*foreign,*owner,*through_dxgi;
+    require(IDXGIDevice_QueryInterface(dxgi,&IID_ExecuteSoftwareResourceDevice,(void **)&device)==S_OK &&
+            IDXGIDevice_QueryInterface(other,&IID_ExecuteSoftwareResourceDevice,(void **)&foreign)==S_OK,52);
+    IUnknown *device_id,*device_from_dxgi;
+    require(device->lpVtbl->QueryInterface(device,&IID_IUnknown,(void **)&device_id)==S_OK &&
+            IDXGIDevice_QueryInterface(dxgi,&IID_IUnknown,(void **)&device_from_dxgi)==S_OK &&
+            device_id==device_from_dxgi,53);
+    IUnknown_Release(device_id);
+    IUnknown_Release(device_from_dxgi);
+    D3D11_TEXTURE2D_DESC desc={.Width=3,.Height=2,.MipLevels=1,.ArraySize=1,.Format=DXGI_FORMAT_B8G8R8A8_UNORM,
+        .SampleDesc={1,0},.Usage=D3D11_USAGE_DEFAULT,.BindFlags=D3D11_BIND_RENDER_TARGET};
+    const BYTE bgra[28]={3,7,9,255, 0,0,0,0, 0,0,0,0, 0xaa,0xaa,0xaa,0xaa,
+                        1,2,4,128, 0,0,0,0, 0,0,0,0};
+    const D3D11_SUBRESOURCE_DATA pixels={.pSysMem=bgra,.SysMemPitch=16};
+    software_resource_texture *texture=(software_resource_texture *)1;
+    require(device->lpVtbl->CreateTexture2D(device,&desc,&pixels,27,&texture)==E_INVALIDARG && !texture,54);
+    desc.MipLevels=2;
+    require(device->lpVtbl->CreateTexture2D(device,&desc,&pixels,28,&texture)==DXGI_ERROR_UNSUPPORTED &&
+            !texture,55);
+    desc.MipLevels=1;
+    require(device->lpVtbl->CreateTexture2D(device,&desc,&pixels,28,&texture)==S_OK,56);
+    D3D11_TEXTURE2D_DESC actual;
+    require(texture->lpVtbl->GetDesc(texture,&actual)==S_OK &&
+            actual.Width==3 && actual.Height==2 && actual.MipLevels==1 && actual.ArraySize==1 &&
+            actual.Format==desc.Format && actual.SampleDesc.Count==1 && !actual.SampleDesc.Quality &&
+            actual.Usage==D3D11_USAGE_DEFAULT && actual.BindFlags==D3D11_BIND_RENDER_TARGET &&
+            !actual.CPUAccessFlags && !actual.MiscFlags,57);
+    require(texture->lpVtbl->GetDevice(texture,&owner)==S_OK && owner==device,58);
+    IDXGISurface *surface;
+    require(texture->lpVtbl->QueryInterface(texture,&IID_IDXGISurface,(void **)&surface)==S_OK &&
+            IDXGISurface_GetDevice(surface,&IID_ExecuteSoftwareResourceDevice,(void **)&through_dxgi)==S_OK &&
+            through_dxgi==owner,59);
+    IUnknown *texture_id,*surface_id;
+    require(texture->lpVtbl->QueryInterface(texture,&IID_IUnknown,(void **)&texture_id)==S_OK &&
+            IDXGISurface_QueryInterface(surface,&IID_IUnknown,(void **)&surface_id)==S_OK &&
+            texture_id==surface_id,60);
+    void *unsupported=(void *)1;
+    require(texture->lpVtbl->QueryInterface(texture,&IID_ID3D11Texture2D,&unsupported)==E_NOINTERFACE &&
+            !unsupported && device->lpVtbl->QueryInterface(device,&IID_ID3D11Device,&unsupported)==E_NOINTERFACE &&
+            !unsupported,61);
+    IUnknown_Release(texture_id);
+    IUnknown_Release(surface_id);
+    DXGI_MAPPED_RECT map;
+    require(IDXGISurface_Map(surface,&map,DXGI_MAP_READ)==S_OK && map.pBits[0]==3 && map.pBits[2]==9 &&
+            map.pBits[12]==0 && map.pBits[map.Pitch+2]==4 && IDXGISurface_Unmap(surface)==S_OK,62);
+    const FLOAT color[4]={0.125f,0.25f,0.5f,1.0f};
+    require(foreign->lpVtbl->ClearRenderTarget(foreign,texture,color)==E_INVALIDARG &&
+            owner->lpVtbl->ClearRenderTarget(owner,texture,color)==S_OK,63);
+    require(IDXGISurface_Map(surface,&map,DXGI_MAP_READ)==S_OK && map.pBits[0]==128 &&
+            map.pBits[1]==64 && map.pBits[2]==32 && map.pBits[3]==255 && IDXGISurface_Unmap(surface)==S_OK,64);
+    foreign->lpVtbl->Release(foreign);
+    IDXGIDevice_Release(other);
+    owner->lpVtbl->Release(owner);
+    through_dxgi->lpVtbl->Release(through_dxgi);
+    device->lpVtbl->Release(device);
+    require(IDXGIDevice_Release(dxgi)==1 && IDXGISurface_Release(surface)==1,65);
+    require(texture->lpVtbl->GetDevice(texture,&owner)==S_OK &&
+            owner->lpVtbl->ClearRenderTarget(owner,texture,color)==S_OK &&
+            owner->lpVtbl->Release(owner)==1 && texture->lpVtbl->Release(texture)==0,66);
+}
+
 void start(void)
 {
     check_typed_clear();
+    check_resource_device();
     IDXGIDevice *device,*origin;
     require(create_software_texture_device(&device)==S_OK,1);
     IUnknown *identity,*texture_identity,*from_subobject;

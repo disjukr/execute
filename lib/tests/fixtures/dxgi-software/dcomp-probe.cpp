@@ -2,11 +2,10 @@
 #include <dcomp.h>
 #include <d3d11.h>
 
-struct software_texture_view;
+#include "resource-device.h"
+
 extern "C" {
-__declspec(dllimport) HRESULT ExecuteTestCreateView(IDXGIDevice *,IDXGISurface *,DXGI_FORMAT,software_texture_view **);
-__declspec(dllimport) HRESULT ExecuteTestClearView(IDXGIDevice *,software_texture_view *,const FLOAT *);
-__declspec(dllimport) void ExecuteTestReleaseView(software_texture_view *);
+__declspec(dllimport) HRESULT ExecuteTestGetResource(IDXGISurface *,software_resource_texture **);
 __declspec(dllimport) HRESULT ExecuteTestCreateSoftwareDevice(IDXGIDevice **);
 __declspec(dllimport) HRESULT ExecuteTestUpload(IDXGISurface *,const RECT *,const void *,SIZE_T,UINT);
 __declspec(dllimport) int _cputs(const char *);
@@ -73,15 +72,19 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
             require(surface->BeginDraw(&rect,__uuidof(IDXGISurface),(void **)&updates,&offset)==S_OK,19);
             DXGI_SURFACE_DESC desc;
             require(updates->GetDesc(&desc)==S_OK && desc.Width==2 && desc.Height==2 && !offset.x && !offset.y,20);
-            IDXGIDevice *owner;
-            software_texture_view *view;
-            require(updates->GetDevice(__uuidof(IDXGIDevice),(void **)&owner)==S_OK &&
-                    ExecuteTestCreateView(owner,updates,DXGI_FORMAT_B8G8R8A8_UNORM,&view)==S_OK,21);
+            software_resource_texture *texture;
+            software_resource_device *owner;
+            D3D11_TEXTURE2D_DESC typed_desc;
+            require(ExecuteTestGetResource(updates,&texture)==S_OK &&
+                    texture->lpVtbl->GetDevice(texture,&owner)==S_OK &&
+                    texture->lpVtbl->GetDesc(texture,&typed_desc)==S_OK &&
+                    typed_desc.Width==2 && typed_desc.Height==2 &&
+                    typed_desc.BindFlags==D3D11_BIND_RENDER_TARGET,21);
             updates->Release();
             const FLOAT yellow[4]={1.5f,1.0f,-0.25f,1.0f};
-            require(ExecuteTestClearView(owner,view,yellow)==S_OK,34);
-            ExecuteTestReleaseView(view);
-            owner->Release();
+            require(owner->lpVtbl->ClearRenderTarget(owner,texture,yellow)==S_OK,34);
+            texture->lpVtbl->Release(texture);
+            owner->lpVtbl->Release(owner);
             require(surface->EndDraw()==S_OK && visual->SetOffsetX(6)==S_OK,22);
             _cputs("staged\n");
             return 0;

@@ -54,7 +54,18 @@ static HRESULT WINAPI raster_begin(software_surface *s,const RECT *rect,REFIID i
         (UINT)r.right>s->width || (UINT)r.bottom>s->height) return E_INVALIDARG;
     if (!s->initialized && (r.left || r.top || (UINT)r.right!=s->width || (UINT)r.bottom!=s->height))
         return E_INVALIDARG;
-    HRESULT hr=create_software_render_texture(s->dev->renderer,r.right-r.left,r.bottom-r.top,&s->update);
+    software_resource_device *allocator;
+    HRESULT hr=IDXGIDevice_QueryInterface(s->dev->renderer,&IID_ExecuteSoftwareResourceDevice,(void **)&allocator);
+    if (FAILED(hr)) return hr;
+    const D3D11_TEXTURE2D_DESC desc={.Width=r.right-r.left,.Height=r.bottom-r.top,.MipLevels=1,.ArraySize=1,
+        .Format=DXGI_FORMAT_B8G8R8A8_UNORM,.SampleDesc={1,0},.Usage=D3D11_USAGE_DEFAULT,
+        .BindFlags=D3D11_BIND_RENDER_TARGET};
+    software_resource_texture *texture=NULL;
+    hr=allocator->lpVtbl->CreateTexture2D(allocator,&desc,NULL,0,&texture);
+    allocator->lpVtbl->Release(allocator);
+    if (FAILED(hr)) return hr;
+    hr=texture->lpVtbl->QueryInterface(texture,&IID_IDXGISurface,(void **)&s->update);
+    texture->lpVtbl->Release(texture);
     if (FAILED(hr)) return hr;
     s->rect=r;
     s->dev->drawing=s;
