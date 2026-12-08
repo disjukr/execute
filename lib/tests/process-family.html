@@ -10,6 +10,8 @@ try {
   const sharedCode = location.search === '?shared-code';
   const name = location.search === '?tls-delay' ? 'static-tls-delay.exe'
     : location.search === '?tls' ? 'static-tls.exe'
+    : location.search === '?char-next' ? 'user32-char-next.exe'
+    : location.search === '?char-next32' ? 'user32-char-next32.exe'
     : location.search === '?kernel32-fls' ? 'kernel32-fls.exe'
     : location.search === '?gdi-region' ? 'gdi-region-window.exe'
     : location.search === '?comdlg32-common' ? 'comdlg32-common-thread.exe'
@@ -37,6 +39,14 @@ try {
   if (name === 'comdlg32-common-thread.exe')
     files['comdlg32.dll'] = new Uint8Array(await (await fetch('comdlg32-common-fixture.dll')).arrayBuffer());
   const dragFixture = name === 'shell-drag-accept.exe';
+  if (name.startsWith('user32-char-next')) {
+    const extra=name.endsWith('32.exe') ?
+      ['wow64host.exe','gdi32.dll','kernelbase.dll','i386-user32.dll','i386-kernel32.dll','i386-gdi32.dll'] :
+      ['user32.dll','kernelbase.dll','gdi32.dll'];
+    await Promise.all(extra.map(async name=>{
+      files[name]=new Uint8Array(await (await fetch(new URL(name,baseURL))).arrayBuffer());
+    }));
+  }
   const shellChangeFixture = name === 'shell-change-notify.exe' || name === 'shell-watch-notify.exe';
   const siblingFixture = location.search === '?control-siblings';
   const wineInputFixture = name === 'win32u-input-browser.exe';
