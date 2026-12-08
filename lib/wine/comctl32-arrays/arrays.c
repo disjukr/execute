@@ -225,12 +225,15 @@ INT WINAPI execute_DSA_InsertItem(ArrayBytes array,INT index,const void *item)
     void *copy=NULL;
     /* Preserve a borrowed source record if this insertion would shift
      * its bytes or move the backing allocation. */
-    if (array->items && (uintptr_t)item>=(uintptr_t)array->items &&
-        (uintptr_t)item-(uintptr_t)array->items<(SIZE_T)array->count*size) {
-        copy=HeapAlloc(heap,0,size);
-        if (!copy) return -1;
-        move_bytes(copy,item,size);
-        item=copy;
+    if (array->items && (uintptr_t)item>=(uintptr_t)array->items) {
+        SIZE_T offset=(uintptr_t)item-(uintptr_t)array->items;
+        if (offset<(SIZE_T)array->capacity*size) {
+            if (offset>=(SIZE_T)array->count*size || offset%size) return -1;
+            copy=HeapAlloc(heap,0,size);
+            if (!copy) return -1;
+            move_bytes(copy,item,size);
+            item=copy;
+        }
     }
     INT result=-1;
     if (array->count==array->capacity) {
