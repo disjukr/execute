@@ -1,21 +1,40 @@
-/* Opt-in diagnostic: a real empty same-process image list and its Win32/COM
- * metadata and ownership. It intentionally does not create an icon, surface,
- * mask or atlas, and is not part of the standard Execute DLL routing. */
+/* Opt-in diagnostic Common Controls, never default-routed. */
 #define _COMCTL32_
 #define CONST_VTABLE
 #include <windows.h>
 #include <commctrl.h>
 #include <commoncontrols.h>
+#include <limits.h>
+#include <stdint.h>
 
 __declspec(dllimport) LONG WINAPI RtlEnterCriticalSection(RTL_CRITICAL_SECTION *);
 __declspec(dllimport) LONG WINAPI RtlLeaveCriticalSection(RTL_CRITICAL_SECTION *);
 
 static RTL_CRITICAL_SECTION registry_lock={.LockCount=-1};
+#ifdef COMCTL_RASTER
+struct image_strip {
+    struct image_strip *next;
+    HDC dc;
+    HBITMAP bitmap;
+    INT first,count;
+#ifdef COMCTL_ALPHA_PAIR
+    DWORD *private_alpha_pixels;
+#endif
+};
+#endif
 struct image_list {
     IImageList iface; /* HIMAGELIST and IImageList share this real ABI pointer. */
     struct image_list *next;
     ULONG refs;
+    BOOL win32_owned;
+#ifdef COMCTL_ALPHA_PAIR
+    BOOL pair_owned;
+#endif
     INT width,height,count;
+#ifdef COMCTL_RASTER
+    DWORD owner_tid;
+    struct image_strip *first,*last;
+#endif
 };
 static struct image_list *live_lists;
 
@@ -40,33 +59,77 @@ static struct image_list **find_list(const void *handle)
     return link;
 }
 
+static BOOL callable(const struct image_list *object)
+{
+#ifdef COMCTL_RASTER
+    /* Other guest threads cannot access or close this raster GDI plane. */
+    return object && object->owner_tid==GetCurrentThreadId();
+#else
+    return object!=NULL;
+#endif
+}
+
 static ULONG add_reference(const void *handle)
 {
     ULONG refs=0;
     RtlEnterCriticalSection(&registry_lock);
     struct image_list *object=*find_list(handle);
-    if (object && object->refs!=MAXDWORD) refs=++object->refs;
+    if (callable(object) && object->refs!=MAXDWORD) refs=++object->refs;
     RtlLeaveCriticalSection(&registry_lock);
     return refs;
 }
 
-static BOOL drop_reference(const void *handle,ULONG *remaining)
+#ifdef COMCTL_RASTER
+static void free_strip(struct image_strip *strip)
+{
+    if (strip->dc) DeleteDC(strip->dc);
+    if (strip->bitmap) DeleteObject(strip->bitmap);
+    HeapFree(GetProcessHeap(),0,strip);
+}
+#endif
+
+static void free_list(struct image_list *list)
+{
+#ifdef COMCTL_RASTER
+    for (struct image_strip *strip=list->first;strip;) {
+        struct image_strip *next=strip->next;
+        free_strip(strip);
+        strip=next;
+    }
+#endif
+    HeapFree(GetProcessHeap(),0,list);
+}
+
+static struct image_list *release_link_locked(struct image_list **link,ULONG *remaining)
+{
+    *remaining=--(*link)->refs;
+    if (*remaining) return NULL;
+    struct image_list *released=*link;
+    *link=released->next;
+    return released;
+}
+
+static BOOL drop_reference(const void *handle,ULONG *remaining,BOOL win32)
 {
     struct image_list *released=NULL;
     BOOL valid=FALSE;
     *remaining=0;
     RtlEnterCriticalSection(&registry_lock);
     struct image_list **link=find_list(handle);
-    if (*link) {
-        valid=TRUE;
-        *remaining=--(*link)->refs;
-        if (!*remaining) {
-            released=*link;
-            *link=released->next;
+    if (callable(*link) && (!win32 || (*link)->win32_owned)) {
+#ifdef COMCTL_ALPHA_PAIR
+        /* No borrowed operation may consume the pair's owning pin. */
+        if ((*link)->pair_owned && (*link)->refs==1) {
+            RtlLeaveCriticalSection(&registry_lock);
+            return FALSE;
         }
+#endif
+        valid=TRUE;
+        if (win32) (*link)->win32_owned=FALSE;
+        released=release_link_locked(link,remaining);
     }
     RtlLeaveCriticalSection(&registry_lock);
-    if (released) HeapFree(GetProcessHeap(),0,released);
+    if (released) free_list(released);
     return valid;
 }
 
@@ -80,8 +143,8 @@ static HRESULT WINAPI query_list(IImageList *iface,REFIID iid,void **out)
     HRESULT result=E_INVALIDARG;
     RtlEnterCriticalSection(&registry_lock);
     struct image_list *object=*find_list(iface);
-    if (object && !supported) result=E_NOINTERFACE;
-    else if (object && object->refs!=MAXDWORD) {
+    if (callable(object) && !supported) result=E_NOINTERFACE;
+    else if (callable(object) && object->refs!=MAXDWORD) {
         ++object->refs;
         result=S_OK;
     }
@@ -95,21 +158,31 @@ static ULONG WINAPI add_list(IImageList *iface) { return add_reference(iface); }
 static ULONG WINAPI release_list(IImageList *iface)
 {
     ULONG remaining;
-    drop_reference(iface,&remaining);
+    drop_reference(iface,&remaining,FALSE);
     return remaining;
 }
 
-HIMAGELIST WINAPI ImageList_Create(INT cx,INT cy,UINT flags,INT initial,INT grow)
+static struct image_list *new_list(INT cx,INT cy,BOOL win32_owned)
 {
-    /* Empty 32-bit list only. There is no placeholder mask/backing and no
-     * misleading success for a different storage/flags family. */
-    if (cx<=0 || cy<=0 || flags!=ILC_COLOR32 || initial<0 || grow<0) return NULL;
     struct image_list *object=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*object));
     if (!object) return NULL;
     object->iface.lpVtbl=&list_vtable;
     object->refs=1;
+    object->win32_owned=win32_owned;
+#ifdef COMCTL_RASTER
+    object->owner_tid=GetCurrentThreadId();
+#endif
     object->width=cx;
     object->height=cy;
+    return object;
+}
+
+HIMAGELIST WINAPI ImageList_Create(INT cx,INT cy,UINT flags,INT initial,INT grow)
+{
+    /* No mask, palette, alternate color format or eager pixel allocation. */
+    if (cx<=0 || cy<=0 || flags!=ILC_COLOR32 || initial<0 || grow<0) return NULL;
+    struct image_list *object=new_list(cx,cy,TRUE);
+    if (!object) return NULL;
     RtlEnterCriticalSection(&registry_lock);
     object->next=live_lists;
     live_lists=object;
@@ -120,7 +193,7 @@ HIMAGELIST WINAPI ImageList_Create(INT cx,INT cy,UINT flags,INT initial,INT grow
 BOOL WINAPI ImageList_Destroy(HIMAGELIST handle)
 {
     ULONG remaining;
-    return drop_reference(handle,&remaining);
+    return drop_reference(handle,&remaining,TRUE);
 }
 
 BOOL WINAPI ImageList_GetIconSize(HIMAGELIST handle,INT *cx,INT *cy)
@@ -129,7 +202,7 @@ BOOL WINAPI ImageList_GetIconSize(HIMAGELIST handle,INT *cx,INT *cy)
     INT width=0,height=0;
     RtlEnterCriticalSection(&registry_lock);
     struct image_list *object=*find_list(handle);
-    if (object) {width=object->width;height=object->height;}
+    if (callable(object)) {width=object->width;height=object->height;}
     RtlLeaveCriticalSection(&registry_lock);
     if (!width) return FALSE;
     *cx=width;
@@ -144,7 +217,7 @@ static BOOL get_count(const void *handle,INT *count)
     INT value=0;
     RtlEnterCriticalSection(&registry_lock);
     struct image_list *object=*find_list(handle);
-    if (object) {valid=TRUE;value=object->count;}
+    if (callable(object)) {valid=TRUE;value=object->count;}
     RtlLeaveCriticalSection(&registry_lock);
     if (valid) *count=value;
     return valid;
@@ -172,15 +245,27 @@ static HRESULT WINAPI get_count_com(IImageList *iface,INT *count)
     return get_count(iface,count) ? S_OK : E_INVALIDARG;
 }
 
-/* Preserve the exact IImageList vtable shape, even though only the two
- * getters are provided in this diagnostic. No mutation/draw claims. */
+#if defined(COMCTL_ALPHA_DRAW) && !defined(COMCTL_ALPHA_PAIR)
+#error Only a private committed alpha pair may select the AlphaBlend path.
+#endif
+#ifdef COMCTL_RASTER
+#include "raster.h"
+#ifdef COMCTL_ALPHA_PAIR
+#include "alpha-pair-impl.h"
+#endif
+#endif
+
+/* Preserve the complete IImageList vtable ABI. Unsupported methods never
+ * report that a mutation or rendering completed. */
 #define UNSUPPORTED(name,args) static HRESULT WINAPI name args { return E_NOTIMPL; }
-UNSUPPORTED(not_add,(IImageList *list,HBITMAP image,HBITMAP mask,INT *index))
+#ifndef COMCTL_RASTER
+UNSUPPORTED(add_com,(IImageList *list,HBITMAP image,HBITMAP mask,INT *index))
+UNSUPPORTED(draw_com,(IImageList *list,IMAGELISTDRAWPARAMS *params))
+#endif
 UNSUPPORTED(not_replace_icon,(IImageList *list,INT i,HICON icon,INT *index))
 UNSUPPORTED(not_set_overlay,(IImageList *list,INT i,INT overlay))
 UNSUPPORTED(not_replace,(IImageList *list,INT i,HBITMAP image,HBITMAP mask))
 UNSUPPORTED(not_add_masked,(IImageList *list,HBITMAP image,COLORREF mask,INT *index))
-UNSUPPORTED(not_draw,(IImageList *list,IMAGELISTDRAWPARAMS *params))
 UNSUPPORTED(not_remove,(IImageList *list,INT i))
 UNSUPPORTED(not_get_icon,(IImageList *list,INT i,UINT flags,HICON *out))
 UNSUPPORTED(not_get_info,(IImageList *list,INT i,IMAGEINFO *out))
@@ -206,8 +291,8 @@ UNSUPPORTED(not_get_overlay,(IImageList *list,INT i,INT *index))
 
 static const IImageListVtbl list_vtable={
     .QueryInterface=query_list,.AddRef=add_list,.Release=release_list,
-    .Add=not_add,.ReplaceIcon=not_replace_icon,.SetOverlayImage=not_set_overlay,
-    .Replace=not_replace,.AddMasked=not_add_masked,.Draw=not_draw,.Remove=not_remove,
+    .Add=add_com,.ReplaceIcon=not_replace_icon,.SetOverlayImage=not_set_overlay,
+    .Replace=not_replace,.AddMasked=not_add_masked,.Draw=draw_com,.Remove=not_remove,
     .GetIcon=not_get_icon,.GetImageInfo=not_get_info,.Copy=not_copy,.Merge=not_merge,
     .Clone=not_clone,.GetImageRect=not_get_rect,.GetIconSize=get_size_com,.SetIconSize=not_set_size,
     .GetImageCount=get_count_com,.SetImageCount=not_set_count,.SetBkColor=not_set_bk,

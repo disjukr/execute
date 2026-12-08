@@ -53,7 +53,7 @@ void start(void)
 
     /* The Win32 holder releases its reference. The retained COM identity
      * is still a valid list until its own final Release. */
-    check(ImageList_Destroy(first) && IImageList_GetIconSize(list,&cx,&cy)==S_OK && cx==16 && cy==19 &&
+    check(ImageList_Destroy(first) && !ImageList_Destroy(first) && IImageList_GetIconSize(list,&cx,&cy)==S_OK && cx==16 && cy==19 &&
           IImageList_AddRef(list)==2 && IImageList_Release(list)==1 && IImageList_Release(list)==0,9);
     unsupported=(void *)1;
     check(!ImageList_Destroy(first) && !ImageList_GetIconSize(first,&cx,&cy) &&
