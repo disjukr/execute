@@ -25,10 +25,46 @@ static DWORD WINAPI claimant(void *unused)
     return unlocked(&shared) ? 57 : 92;
 }
 
+#ifdef EXECUTE_TEST_INIT_CS_SPIN
+static BOOL initialize_test_lock(CRITICAL_SECTION *lock)
+{
+    return InitializeCriticalSectionAndSpinCount(lock,0);
+}
+#else
+static BOOL initialize_test_lock(CRITICAL_SECTION *lock)
+{
+    return InitializeCriticalSectionEx(lock,0,CRITICAL_SECTION_NO_DEBUG_INFO);
+}
+#endif
+
 unsigned start(void)
 {
     HMODULE module=GetModuleHandleW(L"kernelbase.dll");
     const HANDLE tid=(HANDLE)(ULONG_PTR)GetCurrentThreadId();
+#ifdef EXECUTE_TEST_INIT_CS_SPIN
+    if (!module || GetProcAddress(module,"InitializeCriticalSectionAndSpinCount")!=(FARPROC)InitializeCriticalSectionAndSpinCount ||
+        GetProcAddress(module,(const char *)78)!=(FARPROC)InitializeCriticalSectionAndSpinCount ||
+        GetProcAddress(module,"LeaveCriticalSection")!=(FARPROC)LeaveCriticalSection) return 170;
+    const ULONG processors=RtlGetCurrentPeb()->NumberOfProcessors;
+    if (!processors || (GetCommandLineW()[0]==L'C' && processors!=1)) return 171;
+    const DWORD spins[]={0,1,32,4096,0x80000020u,0x80000000u};
+    for (unsigned i=0;i<sizeof(spins)/sizeof(*spins);++i) {
+        CRITICAL_SECTION local;
+        /* This is the actual Wine guest's tuning, not a claim about opaque
+         * internal Windows fields or Windows' adaptive spin policy. */
+        const DWORD expected=processors>1 ? (spins[i]&0x7fffffffu) : 0;
+        SetLastError(0x1409);
+        if (!InitializeCriticalSectionAndSpinCount(&local,spins[i]) ||
+            !unlocked(&local) || local.SpinCount!=expected || GetLastError()!=0x1409) return 172;
+        EnterCriticalSection(&local);
+        EnterCriticalSection(&local);
+        if (!owned(&local,(DWORD)(ULONG_PTR)tid,2)) return 173;
+        LeaveCriticalSection(&local);
+        if (!owned(&local,(DWORD)(ULONG_PTR)tid,1)) return 174;
+        LeaveCriticalSection(&local);
+        if (!unlocked(&local) || GetLastError()!=0x1409) return 175;
+    }
+#else
     if (!module || GetProcAddress(module,"InitializeCriticalSectionEx")!=(FARPROC)InitializeCriticalSectionEx ||
         GetProcAddress(module,"LeaveCriticalSection")!=(FARPROC)LeaveCriticalSection ||
         GetProcAddress(module,(const char *)76)!=(FARPROC)InitializeCriticalSectionEx ||
@@ -58,9 +94,10 @@ unsigned start(void)
     if (InitializeCriticalSectionEx(&invalid,0,0x40000000u) ||
         GetLastError()!=ERROR_NOT_SUPPORTED) return 176;
     for (SIZE_T i=0;i<sizeof(invalid);++i) if (((volatile BYTE *)&invalid)[i]!=0x6a) return 177;
+#endif
     if (GetCommandLineW()[0]!=L'W') return 42;
 
-    if (!InitializeCriticalSectionEx(&shared,0,CRITICAL_SECTION_NO_DEBUG_INFO)) return 178;
+    if (!initialize_test_lock(&shared)) return 178;
     EnterCriticalSection(&shared);
     EnterCriticalSection(&shared);
     inside=1;
@@ -80,7 +117,9 @@ unsigned start(void)
     DWORD code=0;
     if (WaitForSingleObject(waiting,5000)!=WAIT_OBJECT_0 ||
         !GetExitCodeThread(waiting,&code) || code!=57) return code ? code : 183;
-    if (!CloseHandle(waiting) || !unlocked(&shared) || inside!=2 ||
-        shared.DebugInfo!=(void *)(LONG_PTR)-1 || shared.LockSemaphore) return 184;
+    if (!CloseHandle(waiting) || !unlocked(&shared) || inside!=2) return 184;
+#ifndef EXECUTE_TEST_INIT_CS_SPIN
+    if (shared.DebugInfo!=(void *)(LONG_PTR)-1 || shared.LockSemaphore) return 184;
+#endif
     return 42;
 }

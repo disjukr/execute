@@ -21,12 +21,25 @@ lock count and block. The first Leave retains ownership. Only the last
 Leave allows the waiting thread to acquire, release and return its actual
 exit status. The lock ends idle with no external resource to tear down for
 this admitted scope. This fixture does not implement or assert general
-DeleteCriticalSection, full flag support or other UCRT missing exports. The earlier UCRT InitializeCriticalSectionAndSpinCount
-entry remains a separate missing request, not affected by this work.
+DeleteCriticalSection, full flag support or other UCRT missing exports.
+
+`--spin` selects distinct AMD64 PE fixtures for the earlier UCRT binding
+`InitializeCriticalSectionAndSpinCount` (KernelBase #78). It uses the same
+real no-debug Wine guest initializer as the scoped Ex implementation.
+For that guest, the reserved high bit is masked and a single configured
+guest processor disables spin. Zero is literal in this profile: it does
+not reproduce Windows native adaptive-spin tuning or depend on an OS
+version. The test checks six inputs, preserved LastError, recursion
+and actual releasing of a contended lock by the originating worker.
+Node asserts that its guest has one configured CPU; Chromium checks the
+guest count set by the browser engine.
+
 
     ZIG=/path/to/zig node lib/tests/guest-critical-section/build.mjs /tmp/cs-pe
     CHROME=/path/to/chromium node lib/tests/guest-critical-section/check.mjs RUNTIME /tmp/cs-pe
 
 Runtime must contain its own process-group.js. Omit CHROME for Node. Use
-`--expect-missing` on public 8ca6b5e, where both imports fail before any
-worker, which is the verified red checkpoint. No mock success is allowed.
+`--expect-missing` on public 8ca6b5e, where the scoped Ex imports fail before any worker. To verify the older
+spin binding, add `--spin` to both commands, and use `--spin --expect-missing`
+against the otherwise unchanged pre-spin runtime (08c7870). No mock
+success is allowed.
