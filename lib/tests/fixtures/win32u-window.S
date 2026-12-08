@@ -38,3 +38,4 @@ wine_stub NtUserGetKeyboardState, WINE_GET_KEYBOARD_STATE_SERVICE
 wine_stub NtUserGetKeyState, WINE_GET_KEY_STATE_SERVICE
 wine_stub NtUserSetFocus, WINE_SET_FOCUS_SERVICE
 wine_stub NtUserBuildHwndList, WINE_BUILD_HWND_LIST_SERVICE
+wine_stub NtUserQueryWindow, WINE_QUERY_WINDOW_SERVICE

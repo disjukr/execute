@@ -617,6 +617,13 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         else result[1]=hwnd; /* Already full, not an HWND, or currently unknown. */
         return 1;
     }
+    if (op==GUI_QUERY_WINDOW_RELATION && (arg==WINDOW_QUERY_UNICODE || arg==WINDOW_QUERY_HUNG)) {
+        result[0]=result[1]=result[2]=result[3]=0;
+        if (!current || !w || w->desktop!=display_desktop) return 1;
+        if (arg==WINDOW_QUERY_UNICODE) result[1]=w->shared->info.wndproc && !w->shared->ansi;
+        else if (w->thread && w->thread->queue) result[1]=is_queue_hung(w->thread->queue);
+        return 1;
+    }
     if (op==GUI_IS_CHILD_WINDOW) {
         const struct window *child=get_user_object(arg,NTUSER_OBJ_WINDOW);
         if (!current || !display_desktop || !w || !child ||

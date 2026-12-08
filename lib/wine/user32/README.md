@@ -210,3 +210,14 @@ hidden, disabled, and non-tab-stop controls. Its `IsChild` and full HWND
 helpers are shared with the pinned Win32u selector paths; ownership and
 desktop ancestry are not child-window relationships. These queries do
 not send notifications or change focus.
+
+`IsIconic` and `IsZoomed` run Wine's style-bit queries rather than
+infer window state from browser visibility. `IsWindowUnicode` reads
+the guest HWND's actual WNDPROC type, including windows whose creation
+entry point did not match the WNDPROC's ANSI/Unicode mode. For
+`IsHungAppWindow`, the Wine queue must both be signaled and have gone
+more than five seconds without message polling. This reports guest
+queue state only. It does not diagnose or stall the browser or host.
+The guarded Win32u dependency accepts only its Unicode selector and
+`NtUserQueryWindow(WindowIsHung)`, not unrelated queries. Window
+placement and restore rectangles are not implemented by this slice.

@@ -102,6 +102,14 @@ BOOL WINAPI IsWindowEnabled(HWND hwnd)
 {
     return WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_ENABLED);
 }
+BOOL WINAPI IsWindowUnicode(HWND hwnd)
+{
+    return (UINT_PTR)hwnd<=UINT32_MAX && WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_UNICODE);
+}
+BOOL WINAPI IsHungAppWindow(HWND hwnd)
+{
+    return (UINT_PTR)hwnd<=UINT32_MAX && WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_HUNG);
+}
 
 ULONG_PTR WindowGeometry(HWND hwnd,unsigned op,const void *params,unsigned dpi);
 struct map_window_points_args { HWND target; POINT *points; UINT count,dpi; };
@@ -238,7 +246,7 @@ static HWND WIN_GetFullHandle(HWND hwnd)
     if ((UINT_PTR)hwnd>>16) return hwnd;
     return (HWND)WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_FULL_HANDLE);
 }
-#include "wine-dialog-tab.inc"
+#include "wine-user32-amd64.inc"
 INT WINAPI GetDlgCtrlID(HWND hwnd) { return (INT)GetWindowLongPtrW(hwnd,GWLP_ID); }
 LONG BuildGuestHwndSiblings(HWND first,ULONG capacity,HWND *buffer,ULONG *size);
 LONG BuildGuestHwndList(HWND first,ULONG capacity,HWND *buffer,ULONG *size,unsigned mode);

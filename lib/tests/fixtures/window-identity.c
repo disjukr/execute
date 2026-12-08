@@ -15,6 +15,12 @@ __declspec(dllimport) ULONG_PTR WINAPI NtUserCallNoParam(UINT);
 __declspec(dllimport) BOOL WINAPI NtUserGetKeyboardState(BYTE *);
 __declspec(dllimport) SHORT WINAPI NtUserGetKeyState(INT);
 __declspec(dllimport) HWND WINAPI NtUserSetFocus(HWND);
+__declspec(dllimport) HANDLE WINAPI NtUserQueryWindow(HWND,UINT);
+#define UNICODE_WINDOW(h) ((BOOL)NtUserCallHwnd(h,WINE_IS_WINDOW_UNICODE_SELECTOR))
+#define HUNG_WINDOW(h) ((BOOL)(UINT_PTR)NtUserQueryWindow(h,WINE_WINDOW_IS_HUNG_CLASS))
+#define STATE_STYLE(h) ((DWORD)NtUserCallHwndParam(h,(ULONG_PTR)(LONG_PTR)GWL_STYLE,WINE_GET_WINDOW_LONG_W))
+#define ICONIC_WINDOW(h) (!!(STATE_STYLE(h)&WS_MINIMIZE))
+#define ZOOMED_WINDOW(h) (!!(STATE_STYLE(h)&WS_MAXIMIZE))
 __declspec(dllimport) LONG WINAPI NtUserBuildHwndList(
     HANDLE, HWND, BOOL, BOOL, ULONG, ULONG, HWND *, ULONG *);
 #define DLG_ID(h) ((INT)NtUserCallHwndParam(h,(ULONG_PTR)(LONG_PTR)GWLP_ID,WINE_GET_WINDOW_LONG_PTR_W))
@@ -54,6 +60,10 @@ static INT class_name(HWND hwnd,WCHAR *buffer,UINT count)
 #define ENABLED(h) ((BOOL)NtUserCallHwnd(h,WINE_IS_WINDOW_ENABLED_SELECTOR))
 #else
 __declspec(dllimport) INT WINAPI InternalGetWindowText(HWND,WCHAR *,INT);
+#define UNICODE_WINDOW IsWindowUnicode
+#define HUNG_WINDOW IsHungAppWindow
+#define ICONIC_WINDOW IsIconic
+#define ZOOMED_WINDOW IsZoomed
 #define INTERNAL_TITLE InternalGetWindowText
 #define TITLE_LENGTH GetWindowTextLengthW
 #define ANCESTOR GetAncestor
@@ -423,6 +433,70 @@ static void check_tab_browser(void)
     check_tab_order(dialog,first,branch,a,b,last,owned,stale);
 }
 #endif
+static void check_window_state(HWND wide,HWND ansi,HWND minimized,HWND maximized,HWND stale)
+{
+    SetLastError(876);
+    if (!UNICODE_WINDOW(wide) || UNICODE_WINDOW(ansi) ||
+        !UNICODE_WINDOW(minimized) || !UNICODE_WINDOW(maximized) ||
+        UNICODE_WINDOW(stale) || UNICODE_WINDOW(NULL) ||
+        UNICODE_WINDOW((HWND)((UINT_PTR)wide|((UINT_PTR)1<<32))) || GetLastError()!=876) ExitProcess(130);
+    if (ICONIC_WINDOW(wide) || ZOOMED_WINDOW(wide) ||
+        !ICONIC_WINDOW(minimized) || ZOOMED_WINDOW(minimized) ||
+        ICONIC_WINDOW(maximized) || !ZOOMED_WINDOW(maximized) || GetLastError()!=876) ExitProcess(131);
+    if (ICONIC_WINDOW(stale) || GetLastError()!=ERROR_INVALID_WINDOW_HANDLE) ExitProcess(132);
+    SetLastError(877);
+    if (HUNG_WINDOW(NULL) || HUNG_WINDOW(stale) || GetLastError()!=877) ExitProcess(133);
+}
+#ifndef TEST_WINE_WIN32U
+static const WCHAR browser_state_class[]=L"UserStateProbeWide";
+static volatile HWND hang_target;
+static volatile LONG pump_target, target_pumped, end_target;
+static DWORD WINAPI stalled_guest_queue(void *context)
+{
+    const HWND hwnd=CreateWindowExW(0,browser_state_class,L"Wine Queue Probe",WS_POPUP,
+        0,0,32,32,NULL,NULL,NULL,NULL);
+    unsigned message[4]={0};
+    if (!hwnd || GuiRequest(NULL,GUI_PEEK_MESSAGE,PM_REMOVE,message) ||
+        !GuiRequest(hwnd,GUI_POST_NULL,0,NULL)) ExitProcess(134);
+    hang_target=hwnd;
+    const HANDLE self=(HANDLE)(LONG_PTR)-2;
+    while (!pump_target) if (WaitForSingleObject(self,10)!=WAIT_TIMEOUT) ExitProcess(135);
+    if (!GuiRequest(NULL,GUI_PEEK_MESSAGE,PM_REMOVE,message) || message[0]!=WM_NULL ||
+        (HWND)(UINT_PTR)message[1]!=hwnd || GuiRequest(NULL,GUI_PEEK_MESSAGE,PM_REMOVE,message)) ExitProcess(136);
+    target_pumped=1;
+    while (!end_target) if (WaitForSingleObject(self,10)!=WAIT_TIMEOUT) ExitProcess(137);
+    return 0;
+}
+static void check_state_browser(void)
+{
+    const WNDCLASSW wide={.lpszClassName=browser_state_class,.lpfnWndProc=wndproc};
+    const WNDCLASSA ansi={.lpszClassName="UserStateProbeAnsi",.lpfnWndProc=wndproc};
+    if (!RegisterClassW(&wide) || !RegisterClassA(&ansi)) ExitProcess(138);
+    HWND normal=CreateWindowExW(0,browser_state_class,L"Normal",WS_POPUP,0,0,32,32,NULL,NULL,NULL,NULL);
+    HWND narrow=CreateWindowExW(0,L"UserStateProbeAnsi",L"ANSI proc",WS_POPUP,0,0,32,32,NULL,NULL,NULL,NULL);
+    HWND minimized=CreateWindowExW(0,browser_state_class,L"Minimized",WS_POPUP|WS_MINIMIZE,0,0,32,32,NULL,NULL,NULL,NULL);
+    HWND maximized=CreateWindowExW(0,browser_state_class,L"Maximized",WS_POPUP|WS_MAXIMIZE,0,0,32,32,NULL,NULL,NULL,NULL);
+    HWND stale=CreateWindowExW(0,browser_state_class,L"Destroyed",WS_POPUP,0,0,32,32,NULL,NULL,NULL,NULL);
+    if (!normal || !narrow || !minimized || !maximized || !stale || !DestroyWindow(stale)) ExitProcess(139);
+    check_window_state(normal,narrow,minimized,maximized,stale);
+    if (!GuiRequest(maximized,GUI_WINDOW_STYLE,WS_POPUP,NULL) || IsZoomed(maximized) ||
+        !GuiRequest(normal,GUI_WINDOW_STYLE,WS_POPUP|WS_MINIMIZE,NULL) || !IsIconic(normal)) ExitProcess(140);
+    const HANDLE child=CreateThread(NULL,0,stalled_guest_queue,NULL,0,NULL), self=(HANDLE)(LONG_PTR)-2;
+    if (!child) ExitProcess(141);
+    for (unsigned i=0;!hang_target && i<150;i++) {
+        if (WaitForSingleObject(self,10)!=WAIT_TIMEOUT) ExitProcess(142);
+    }
+    if (!hang_target || IsHungAppWindow(hang_target)) ExitProcess(143);
+    if (WaitForSingleObject(self,5300)!=WAIT_TIMEOUT || !IsHungAppWindow(hang_target)) ExitProcess(144);
+    pump_target=1;
+    for (unsigned i=0;!target_pumped && i<150;i++) {
+        if (WaitForSingleObject(self,10)!=WAIT_TIMEOUT) ExitProcess(145);
+    }
+    if (!target_pumped || IsHungAppWindow(hang_target)) ExitProcess(146);
+    end_target=1;
+    if (WaitForSingleObject(child,2000)!=WAIT_OBJECT_0) ExitProcess(147);
+}
+#endif
 static void check_guest_key(const UINT key,const BOOL down,const BOOL expect_toggle)
 {
     struct { BYTE data[256]; DWORD sentinel; } state={.sentinel=0xdecafbad};
@@ -654,6 +728,29 @@ static void browser_keyboard(void)
 void start(void)
 {
     WCHAR *cmd=GetCommandLineW();
+    if (*cmd=='W') {
+        cmd++;
+        HWND args[5];
+        for (unsigned i=0;i<ARRAYSIZE(args);i++) args[i]=handle(&cmd);
+        check_window_state(args[0],args[1],args[2],args[3],args[4]);
+        ExitProcess(42);
+    }
+    if (*cmd=='H') {
+        cmd++;
+        HWND hwnd=handle(&cmd);
+        const BOOL expected=hex(&cmd);
+        SetLastError(879);
+        if (!!HUNG_WINDOW(hwnd)!=expected || GetLastError()!=879) ExitProcess(148);
+        ExitProcess(42);
+    }
+#ifdef TEST_WINE_WIN32U
+    if (*cmd=='Q') { NtUserQueryWindow(NULL,0); ExitProcess(149); }
+#else
+    if (*cmd=='Y') {
+        check_state_browser();
+        ExitProcess(42);
+    }
+#endif
     if (*cmd=='T') {
         cmd++;
         HWND args[8];
