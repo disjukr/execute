@@ -19,7 +19,7 @@ const visited: string[] = [];
 if (mode !== "0") files.stat = async path => {
   visited.push(path);
   if (path === "C:\\" || path === "C:\\Tools") return {kind:"directory"};
-  if (path === target || path === "C:\\Tools\\ascii.txt") return {kind:"file"};
+  if (path === target || path === "C:\\Tools\\ascii.txt" || (mode === "3" && path === "C:\\Tools\\Sub\\leaf.txt")) return {kind:"file"};
 };
 try {
   const code = await runExecutable({path, args: [mode]}, {
