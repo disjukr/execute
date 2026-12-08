@@ -34,7 +34,7 @@ void start(void)
         SetLastError(0x12bc);
         BOOL result=(i&1) ? ReadCabinetState(&dest.state,16) :
             OrdinalReadCabinetState(&dest.state,sizeof(dest.state));
-        if (!result || GetLastError()!=0x12bc) ExitProcess(10+i);
+        if (!!result!=(expected!=defaults) || GetLastError()!=0x12bc) ExitProcess(10+i);
         for (UINT j=0;j<bytes;++j) if (dest.bytes[j]!=expected[j]) ExitProcess(30+i);
         if (!untouched(dest.bytes+bytes,sizeof(dest.bytes)-bytes)) ExitProcess(50+i);
     }

@@ -50,5 +50,5 @@ BOOL WINAPI ReadCabinetState(CABINETSTATE *out, int length)
     out->fSimpleDefault=-1;
     out->fAdminsCreateCommonGroups=-1;
     out->fMenuEnumFilter=SHCONTF_FOLDERS|SHCONTF_NONFOLDERS;
-    return TRUE;
+    return FALSE; /* Windows documents FALSE for a filled default result. */
 }
