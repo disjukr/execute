@@ -78,6 +78,8 @@ enum window_service {
     GUI_QUERY_WINDOW_RELATION = 49,
     GUI_DWM_EXTEND_FRAME = 50,
     GUI_SHELL_REVEAL = 55,
+    GUI_SHELL_FOLDER_REGISTRY = 56,
+    GUI_SHELL_STAT = 57,
     GUI_DCOMP_RETAIN_SHARED_TARGET = 59
 };
 /* QueryWindowRelation accepts the public GW_* range (0..6) plus these

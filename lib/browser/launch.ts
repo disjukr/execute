@@ -164,6 +164,7 @@ export async function runExecutable(
       onShellEvent,
       guestFiles: guestFiles(fileSystem),
       revealFiles: fileSystem.revealFiles?.bind(fileSystem),
+      statFile: fileSystem.stat?.bind(fileSystem),
       dllSearch,
       apiSetSchema: schema,
       guestRegistry: registry ? guestRegistry(registry, signal) : undefined,

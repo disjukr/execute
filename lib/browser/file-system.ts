@@ -11,7 +11,13 @@ export interface ExecuteFileReveal {
   edit: boolean;
 }
 
+export interface ExecuteFileStat {
+  kind: "file" | "directory";
+}
+
 export interface ExecuteFileSystem {
+  /** Inspect an absolute guest Windows path. Return undefined if absent. */
+  stat?(path: string): ExecuteFileStat | undefined | Promise<ExecuteFileStat | undefined>;
   /** Read an absolute Windows path. Return undefined when it does not exist. */
   readFile(
     path: string,

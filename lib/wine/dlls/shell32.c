@@ -422,6 +422,8 @@ done:
     return result;
 }
 
+#include "shell-known-folders.h"
+
 /* Wine shell32/shellole.c's HDROP APIs operate on movable global memory,
  * not host file names or handles. Bound every walk by GlobalSize so a
  * malformed DROPFILES cannot turn the terminator search into an overread. */

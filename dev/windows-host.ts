@@ -206,6 +206,18 @@ export function windowsHostPlugin(): Plugin {
           res.end();
           return;
         }
+        if (operation === "stat") {
+          const path = drivePath(url.searchParams.get("path"));
+          const info = await stat(path).catch((error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
+            throw error;
+          });
+          if (!info || (!info.isDirectory() && !info.isFile()))
+            throw new HttpError(404, "Path not found");
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify({ kind: info.isDirectory() ? "directory" : "file" }));
+          return;
+        }
         if (operation === "wine-gui") {
           const name = wineGuiDllName(url.searchParams.get("name") ?? "");
           const dll = name && wineGui.get(name);

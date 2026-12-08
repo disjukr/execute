@@ -32,6 +32,7 @@ export {
   memoryFileSystem,
   type ExecuteFileSystem,
   type ExecuteFileReveal,
+  type ExecuteFileStat,
   type FileContents,
 } from "./file-system.js";
 

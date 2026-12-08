@@ -4,7 +4,7 @@
 #ifdef BUILD_TASK_ALLOCATOR
 /* Guest PE allocator with its own storage: passing its result to HeapFree
  * cannot correctly free it, so exercise both forms of allocator dispatch. */
-static unsigned char storage[64];
+static unsigned char storage[520];
 static BOOL allocated;
 static unsigned releases;
 
