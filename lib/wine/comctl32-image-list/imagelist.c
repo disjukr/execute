@@ -248,6 +248,9 @@ static HRESULT WINAPI get_count_com(IImageList *iface,INT *count)
 #if defined(COMCTL_ALPHA_DRAW) && !defined(COMCTL_ALPHA_PAIR)
 #error Only a private committed alpha pair may select the AlphaBlend path.
 #endif
+#if defined(COMCTL_ALPHA_APPEND) && (!defined(COMCTL_RASTER) || !defined(COMCTL_ALPHA_DRAW))
+#error Private pair append requires the actual premultiplied raster path.
+#endif
 #ifdef COMCTL_RASTER
 #include "raster.h"
 #ifdef COMCTL_ALPHA_PAIR

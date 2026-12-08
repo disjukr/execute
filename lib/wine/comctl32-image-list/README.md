@@ -58,3 +58,46 @@ GetLastError, GetModuleFileNameW, GlobalFree, GlobalSize, LocalAlloc,
 LocalFree, SetLastError, WaitForSingleObject. Any call traps at entry.
 The actual guest resolver/allocator gates and pinned Wine graphics DLLs
 are unchanged. Do not supply these peers to any installed Windows app.
+
+### Explicit paired append (authored compact raster witness)
+
+`COMCTL_ALPHA_APPEND` additionally opts into the private calls in
+`alpha-append.h`; the existing probes, regular capsules and ordinary published
+ImageList APIs do not select or expose them. Build this test with the matching
+browser runtime and the explicit compact alpha GDI fixture PE:
+
+```sh
+ZIG=/path/to/zig CHROME=/path/to/chromium node check-append-browser.mjs RUNTIME COMPACT_ALPHA_GDI_PE
+ZIG=/path/to/zig CHROME=/path/to/chromium node check-append-browser.mjs RUNTIME COMPACT_ALPHA_GDI_PE --expect-no-append
+```
+
+One pair owner in the same guest module/process and owner raster thread may
+hold one in-flight append. Begin validates exactly the existing dimensions
+and assigns a never-recycled transaction cookie after both independent
+one-tile, top-down, premultiplied BGRA DIB allocations succeed; the transaction
+is unpublished. Allocations and owner thread identity queries happen outside
+the list registry lock. Begin resolves the owner anew after allocation and
+checks for retirement, subsequent transactions, and overflow before admitting
+the transaction. Stage accepts at most four scalar pixels per call with
+whole-packet validation and no caller bitmap or pointer custody. Failed
+staging makes no progress on that plane. Incomplete commit preserves the
+staging state but publishes neither list. Commit links both complete strips
+with one shared index under the registry lock, without replacing old strips,
+handles, or captured list references. Abort and retirement detach the
+staging under lock and release outside it. Retained typed COM list references
+can draw both published indices after retirement; a borrowed raw Destroy
+cannot consume the ownership pin. No changes to ordinary ImageList_Add/Draw.
+
+The authored test uses real AMD64 guest callbacks and a separate guest
+thread to reject wrong owners. It observes new 16x16 and 32x32 canvas
+pixels and unchanged original pixels and adjacent guards, first after one
+plane rejects an invalid alpha packet, then after a successful joint commit,
+and again after retirement with retained COM references. Raster output from
+an ordinary copied (not retained input) BGRX list remains visible in each
+frame. It also asserts malformed/overflowed packet counts, wrong dimensions,
+disallowed owners, no staged partial visibility, no raw Destroy, abort,
+stale tokens and immediate last-reference cleanup. The allocation error path
+rejects publication before either linked list is mutated; the test does not
+artificially exhaust the actual guest allocator. Neither the Shell consumer
+nor native #77/#787, host icon loading, default routing, or Notepad execution
+is tested here.

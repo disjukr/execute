@@ -1,5 +1,9 @@
 #include "alpha-pair.h"
 
+#ifdef COMCTL_ALPHA_APPEND
+struct staged_alpha_append;
+#endif
+
 struct image_pair {
     struct image_pair *next;
     UINT_PTR cookie;
@@ -7,6 +11,9 @@ struct image_pair {
     BOOL committed;
     struct image_list *lists[2];
     size_t written[2],total[2];
+#ifdef COMCTL_ALPHA_APPEND
+    struct staged_alpha_append *pending;
+#endif
 };
 static struct image_pair *live_pairs;
 static UINT_PTR last_cookie;
@@ -17,31 +24,38 @@ static struct image_pair **find_pair(UINT_PTR cookie)
     while (*at && (*at)->cookie!=cookie) at=&(*at)->next;
     return at;
 }
-static struct image_pair *owned_pair(UINT_PTR cookie)
+static struct image_pair *owned_pair(UINT_PTR cookie,DWORD tid)
 {
     struct image_pair *pair=*find_pair(cookie);
-    return pair && pair->owner_tid==GetCurrentThreadId() ? pair : NULL;
+    return pair && pair->owner_tid==tid ? pair : NULL;
+}
+
+static struct image_strip *allocate_owned_alpha_strip(UINT edge,UINT count)
+{
+    struct image_strip *strip=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*strip));
+    if (!strip) return NULL;
+    strip->count=count;
+    strip->dc=CreateCompatibleDC(NULL);
+    if (!strip->dc) {free_strip(strip);return NULL;}
+    const BITMAPINFO info={.bmiHeader={.biSize=sizeof(BITMAPINFOHEADER),
+        .biWidth=(LONG)(edge*count),.biHeight=-(LONG)edge,.biPlanes=1,.biBitCount=32,.biCompression=BI_RGB}};
+    void *pixels=NULL;
+    strip->bitmap=CreateDIBSection(strip->dc,&info,DIB_RGB_COLORS,&pixels,NULL,0);
+    if (!strip->bitmap || !pixels) {free_strip(strip);return NULL;}
+    HGDIOBJ previous=SelectObject(strip->dc,strip->bitmap);
+    if (!previous || previous==HGDI_ERROR) {free_strip(strip);return NULL;}
+    strip->private_alpha_pixels=pixels;
+    return strip;
 }
 
 static struct image_list *allocate_alpha_strip(UINT edge,UINT count)
 {
     struct image_list *list=new_list(edge,edge,FALSE);
     if (!list) return NULL;
-    struct image_strip *strip=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*strip));
+    struct image_strip *strip=allocate_owned_alpha_strip(edge,count);
     if (!strip) {free_list(list);return NULL;}
     list->first=list->last=strip;
-    strip->count=list->count=count;
-    strip->dc=CreateCompatibleDC(NULL);
-    if (!strip->dc) {free_list(list);return NULL;}
-    const BITMAPINFO info={.bmiHeader={.biSize=sizeof(BITMAPINFOHEADER),
-        .biWidth=(LONG)(edge*count),.biHeight=-(LONG)edge,.biPlanes=1,.biBitCount=32,.biCompression=BI_RGB}};
-    void *pixels=NULL;
-    strip->bitmap=CreateDIBSection(strip->dc,&info,DIB_RGB_COLORS,&pixels,NULL,0);
-    if (!strip->bitmap || !pixels || !SelectObject(strip->dc,strip->bitmap)) {
-        free_list(list);
-        return NULL;
-    }
-    strip->private_alpha_pixels=pixels;
+    list->count=count;
     return list;
 }
 
@@ -86,8 +100,9 @@ BOOL WINAPI ExecuteAppendOwnedImageListPixels(UINT_PTR owner,UINT which,UINT cou
     const DWORD pixel[]={ (DWORD)low,(DWORD)(low>>32),(DWORD)high,(DWORD)(high>>32) };
     for (UINT i=0;i<count;++i) if (!premultiplied(pixel[i])) return FALSE;
     BOOL accepted=FALSE;
+    const DWORD tid=GetCurrentThreadId();
     RtlEnterCriticalSection(&registry_lock);
-    struct image_pair *pair=owned_pair(owner);
+    struct image_pair *pair=owned_pair(owner,tid);
     if (pair && !pair->committed && count<=pair->total[which]-pair->written[which]) {
         DWORD *const dst=pair->lists[which]->first->private_alpha_pixels+pair->written[which];
         for (UINT i=0;i<count;++i) dst[i]=pixel[i];
@@ -101,8 +116,9 @@ BOOL WINAPI ExecuteAppendOwnedImageListPixels(UINT_PTR owner,UINT which,UINT cou
 BOOL WINAPI ExecuteCommitOwnedImageListPair(UINT_PTR owner)
 {
     BOOL accepted=FALSE;
+    const DWORD tid=GetCurrentThreadId();
     RtlEnterCriticalSection(&registry_lock);
-    struct image_pair *pair=owned_pair(owner);
+    struct image_pair *pair=owned_pair(owner,tid);
     if (pair && !pair->committed && pair->written[0]==pair->total[0] && pair->written[1]==pair->total[1]) {
         for (UINT i=0;i<2;++i) {
             struct image_list *list=pair->lists[i];
@@ -121,19 +137,25 @@ HIMAGELIST WINAPI ExecuteBorrowOwnedImageListPair(UINT_PTR owner,UINT which)
 {
     if (which>EXECUTE_PAIR_LARGE) return NULL;
     HIMAGELIST result=NULL;
+    const DWORD tid=GetCurrentThreadId();
     RtlEnterCriticalSection(&registry_lock);
-    const struct image_pair *pair=owned_pair(owner);
+    const struct image_pair *pair=owned_pair(owner,tid);
     if (pair && pair->committed) result=(HIMAGELIST)&pair->lists[which]->iface;
     RtlLeaveCriticalSection(&registry_lock);
     return result;
 }
 
+#ifdef COMCTL_ALPHA_APPEND
+#include "alpha-append-impl.h"
+#endif
+
 BOOL WINAPI ExecuteRetireOwnedImageListPair(UINT_PTR owner)
 {
     struct image_list *released[2]={NULL,NULL};
+    const DWORD tid=GetCurrentThreadId();
     RtlEnterCriticalSection(&registry_lock);
     struct image_pair **const link=find_pair(owner),*pair=*link;
-    if (!pair || pair->owner_tid!=GetCurrentThreadId()) {
+    if (!pair || pair->owner_tid!=tid) {
         RtlLeaveCriticalSection(&registry_lock);
         return FALSE;
     }
@@ -148,6 +170,9 @@ BOOL WINAPI ExecuteRetireOwnedImageListPair(UINT_PTR owner)
     }
     RtlLeaveCriticalSection(&registry_lock);
     for (UINT i=0;i<2;++i) if (released[i]) free_list(released[i]);
+#ifdef COMCTL_ALPHA_APPEND
+    free_alpha_append(pair->pending);
+#endif
     HeapFree(GetProcessHeap(),0,pair);
     return TRUE;
 }
@@ -156,13 +181,20 @@ UINT64 WINAPI ExecuteTestReadOwnedImagePixel(UINT_PTR owner,UINT which,UINT inde
 {
     if (which>EXECUTE_PAIR_LARGE) return 0;
     UINT64 sample=0;
+    const DWORD tid=GetCurrentThreadId();
     RtlEnterCriticalSection(&registry_lock);
-    const struct image_pair *pair=owned_pair(owner);
+    const struct image_pair *pair=owned_pair(owner,tid);
     if (pair && pair->committed) {
         const struct image_list *list=pair->lists[which];
         const size_t width=list->width;
-        if (index<(UINT)list->count && x<width && y<(UINT)list->height)
-            sample=(UINT64_C(1)<<32)|list->first->private_alpha_pixels[((size_t)y*list->count+index)*width+x];
+        if (index<(UINT)list->count && x<width && y<(UINT)list->height) {
+            for (const struct image_strip *strip=list->first;strip;strip=strip->next) {
+                if (index<(UINT)strip->first || index-(UINT)strip->first>=(UINT)strip->count) continue;
+                const size_t column=index-(UINT)strip->first;
+                sample=(UINT64_C(1)<<32)|strip->private_alpha_pixels[((size_t)y*strip->count+column)*width+x];
+                break;
+            }
+        }
     }
     RtlLeaveCriticalSection(&registry_lock);
     return sample;
