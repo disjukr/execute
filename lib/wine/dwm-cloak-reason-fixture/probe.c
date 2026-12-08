@@ -1,6 +1,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <dwmapi.h>
+#include "../../process/process-services.h"
+unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 
 int __cdecl _cputs(const char *);
 static HWND owner,popup,grandchild,sibling;
@@ -57,7 +59,13 @@ static BOOL looks_owned(HWND wnd,HWND actual_owner,DWORD actual_reason)
 }
 static BOOL reassign(HWND wnd,HWND old,HWND next)
 {
-    return (HWND)SetWindowLongPtrW(wnd,GWLP_HWNDPARENT,(LONG_PTR)next)==old &&
+    unsigned reply[4];
+    /* The compact ordinary setter still rejects GWLP_HWNDPARENT. Use the
+     * real existing owner broker only inside this authored test. */
+    return GetWindow(wnd,GW_OWNER)==old &&
+        !SetWindowLongPtrW(wnd,GWLP_HWNDPARENT,(LONG_PTR)next) &&
+        GetLastError()==ERROR_INVALID_INDEX && GetWindow(wnd,GW_OWNER)==old &&
+        GuiRequest(wnd,GUI_SET_OWNER,(unsigned)(ULONG_PTR)next,reply) &&
         GetWindow(wnd,GW_OWNER)==next;
 }
 int start(void)
