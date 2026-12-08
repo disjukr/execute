@@ -1,0 +1,29 @@
+<!doctype html><meta charset="utf-8"><title>Guest Shell date defaults</title>
+<output id="status">Running</output>
+<script type="module">
+import { runProcessGroup } from "/process-group.js";
+import { guestRegistry } from "/registry-provider.js";
+import { scopedRegistry } from "/registry.mjs";
+
+const out=document.querySelector("#status"),log=[],fs=[];
+const bytes=async path=>new Uint8Array(await (await fetch(path)).arrayBuffer());
+try {
+  const baseURL=new URL("/assets/",location.href), exe="C:\\Fixtures\\default-properties.exe";
+  const [module,file,shell,kernelbase,combase]=await Promise.all([
+    WebAssembly.compileStreaming(fetch(new URL("process.wasm",baseURL))),
+    bytes("/fixture/default-properties.exe"),bytes("/fixture/shell32.dll"),
+    bytes("/assets/kernelbase.dll"),bytes("/fixture/combase.dll"),
+  ]);
+  const first=BigInt(Date.now())*10000n+116444736000000000n;
+  const last=first+300000000n; // thirty-second startup tolerance, not an injected fake clock.
+  const exit=await runProcessGroup(module,{
+    [exe]:file,"shell32.dll":shell,"kernelbase.dll":kernelbase,"combase.dll":combase,
+  },exe,()=>{},{
+    baseURL,commandLine:`default-properties.exe 1 ${first} ${last}`,
+    guestRegistry:guestRegistry(scopedRegistry(log),new AbortController().signal),
+    statFile(path) { fs.push(["stat",path]); },
+    readFile(path) { fs.push(["read",path]); },
+  });
+  out.textContent=JSON.stringify({exit,log,fs});
+} catch (err) { out.textContent=JSON.stringify({error:String(err),log,fs}); }
+</script>

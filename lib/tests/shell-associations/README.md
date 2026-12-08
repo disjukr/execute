@@ -86,3 +86,48 @@ fixture map. Both exercise lazy loading from the explicit DLL catalog and
 from a higher-priority fixture-backed system path over the ordinary loader
 transport. Neither test executes the installed Windows DLLs or reads the
 Windows registry.
+
+## Scoped date defaults: named native ordinal 317
+
+The opt-in build also exposes `SHAddDefaultPropertiesByExt(PCWSTR,IPropertyStore*)`
+with the inspected native named ordinal 317. The installed COMDLG32 has three
+sites that pass an extension and an existing property store; their callers
+ignore the HRESULT, but the guest implementation returns real failure and
+does not take that as permission to pretend to work.
+
+This slice supports only the two documented date defaults:
+`System.Document.DateCreated` and `System.Photo.DateTaken`. An explicitly
+configured guest HKCR extension chooses a ProgID's `SetDefaultsFor`;
+only a missing value falls back to the wildcard. The selected list must
+contain just supported bare canonical names. A list containing
+`System.Author` (or any other unsupported member) fails before calling the
+store instead of inventing a user identity or applying partial defaults.
+The standard guest's loaded compact NTDLL UTC clock is required, as is a
+loaded guest COM variant-clear routine. The diagnostic does not send an
+unrecognized system call through a filesystem-supplied NTDLL. Compact
+clock identity comes from the current runtime's registered built-in
+module source convention; it is not a trust assertion about arbitrary PE
+images.
+
+Each missing property receives the live UTC `VT_FILETIME`. Existing
+properties are preserved, caller-owned GetValue results are cleared, and
+actual failed GetValue/SetValue calls propagate. The function never calls
+Commit and does not write registry/filesystem data or modify the host
+profile. This does not implement Windows desktop association overrides,
+identity or the entire native Property System. Native scope references:
+[SHAddDefaultPropertiesByExt](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl/nf-shobjidl-shadddefaultpropertiesbyext),
+[IPropertyStore GetValue](https://learn.microsoft.com/en-us/windows/win32/api/propsys/nf-propsys-ipropertystore-getvalue),
+[IPropertyStore SetValue](https://learn.microsoft.com/en-us/windows/win32/api/propsys/nf-propsys-ipropertystore-setvalue).
+
+```sh
+node lib/tests/shell-associations/check-default-properties.mjs RUNTIME DIAGNOSTIC
+CHROME=/path/to/chromium node lib/tests/shell-associations/check-browser.mjs RUNTIME DIAGNOSTIC --defaults
+```
+
+The date fixture is a typed guest IPropertyStore and verifies the documented
+keys, values, retained prior objects, callback counts and no Commit. Node
+pins the existing browser clock boundary to a known leap-day UTC FILETIME;
+Chromium uses its live configured clock. Use `--no-clock` with an older
+runtime for the expected clean-failure probe. The diagnostic's `tests/`
+directory contains allocator/clock-provenance fixture peers, not modules to
+load into the installed application.
