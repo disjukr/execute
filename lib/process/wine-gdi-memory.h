@@ -459,3 +459,21 @@ done:
     wine_gdi_unlock();
     return result;
 }
+
+/* Pinned Wine GetCurrentObject(OBJ_BITMAP) requests NTGDI_OBJ_SURF, not
+ * NTGDI_OBJ_BITMAP. This provider has no display DC, pen, brush or font. */
+static uint32_t wine_gdi_get_dc_bitmap(uint64_t handle,uint32_t type)
+{
+    if (type!=NTGDI_OBJ_SURF) return 0;
+    uint32_t result=0;
+    wine_gdi_lock();
+    const struct wine_gdi_memory_object *dc=wine_gdi_dc(handle);
+    if (dc) {
+        const uint32_t selected=dc->state.dc.bitmap;
+        const struct wine_gdi_memory_object *bitmap=wine_gdi_dib_object(selected);
+        if (selected==wine_gdi_memory.stock || (bitmap && bitmap->state.dib.owner==dc->handle))
+            result=selected;
+    }
+    wine_gdi_unlock();
+    return result;
+}

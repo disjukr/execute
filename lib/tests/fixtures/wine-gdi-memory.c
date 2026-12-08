@@ -12,6 +12,7 @@ __declspec(dllimport) LONG WINAPI NtUnmapViewOfSection(HANDLE,void *);
 
 __declspec(dllimport) LONG WINAPI NtProtectVirtualMemory(HANDLE,void **,SIZE_T *,ULONG,ULONG *);
 __declspec(dllimport) INT WINAPI NtGdiExtGetObjectW(HGDIOBJ,INT,void *);
+__declspec(dllimport) HGDIOBJ WINAPI NtGdiGetDCObject(HDC,UINT);
 __declspec(dllimport) BOOL WINAPI NtGdiDeleteObjectApp(HGDIOBJ);
 __declspec(dllimport) HGDIOBJ WINAPI NtGdiSelectBitmap(HDC,HGDIOBJ);
 __declspec(dllimport) HBITMAP WINAPI NtGdiCreateDIBSection(HDC,HANDLE,DWORD,const BITMAPINFO *,
@@ -40,7 +41,7 @@ static DWORD WINAPI denied_thread(void *arg)
               !NtGdiCreateDIBSection(owner_dc,NULL,0,NULL,DIB_RGB_COLORS,0,0,0,&bits) &&
               bits==(void *)(ULONG_PTR)0x1234 &&
               !NtGdiExtGetObjectW(GetStockObject(20),sizeof(metadata),&metadata) &&
-              metadata.bmWidth==778 &&
+              !GetCurrentObject(owner_dc,OBJ_BITMAP) && metadata.bmWidth==778 &&
               !NtGdiGetDCDword(owner_dc,0x45584401u,&result) && result==0x11223344,61);
         if (!i) _InterlockedExchange(&start_probe,1);
     }
@@ -93,6 +94,8 @@ static int test_dpi(HDC dc,HGDIOBJ stock,const unsigned char *entries,int scale)
     const LONG *view=(const LONG *)(attr+72);
     const LONG dx=scale==2 ? 4 : 1;
     CHECK(view[2]==dx && view[3]==dx,43);
+    const HGDIOBJ original=GetCurrentObject(dc,OBJ_BITMAP);
+    CHECK(original && GetObjectType(original)==OBJ_BITMAP && ((original==stock)==(scale==1)),107);
     CHECK(GetDCDpiScaleValue(dc)==scale && GetDCDpiScaleValue(NULL)==1 &&
           !GetDCDpiScaleValue((HDC)(ULONG_PTR)0x1234) && !GetDCDpiScaleValue((HDC)stock),44);
     BITMAPINFO info={.bmiHeader={.biSize=sizeof(BITMAPINFOHEADER),.biWidth=32,
@@ -112,12 +115,12 @@ static int test_dpi(HDC dc,HGDIOBJ stock,const unsigned char *entries,int scale)
         pixels[0]=0x11223344;
         pixels[last]=0xffeeaabb;
         HGDIOBJ previous=SelectObject(dc,scaled);
-        CHECK(previous && GetObjectType(previous)==OBJ_BITMAP &&
-              ((previous==stock)==(scale==1)),47);
+        CHECK(previous==original && GetObjectType(previous)==OBJ_BITMAP &&
+              GetCurrentObject(dc,OBJ_BITMAP)==scaled,47);
         CHECK(view[2]==edge && view[3]==edge && pixels[0]==0x11223344 &&
               pixels[last]==0xffeeaabb,48);
-        CHECK(SelectObject(dc,previous)==scaled && GetDCDpiScaleValue(dc)==scale &&
-              view[2]==dx && view[3]==dx && NtGdiDeleteObjectApp(scaled),49);
+        CHECK(SelectObject(dc,previous)==scaled && GetCurrentObject(dc,OBJ_BITMAP)==original &&
+              GetDCDpiScaleValue(dc)==scale && view[2]==dx && view[3]==dx && NtGdiDeleteObjectApp(scaled),49);
         info.bmiHeader.biHeight=32;
     }
     void *invalid=(void *)(ULONG_PTR)1;
@@ -128,7 +131,7 @@ static int test_dpi(HDC dc,HGDIOBJ stock,const unsigned char *entries,int scale)
         CHECK(!CreateDPIScaledDIBSection(dc,&info,DIB_RGB_COLORS,&invalid,NULL,0,0) &&
               !invalid && __readgsdword(0x68)==ERROR_ARITHMETIC_OVERFLOW,51);
     }
-    CHECK(DeleteDC(dc) && !GetDCDpiScaleValue(dc),52);
+    CHECK(DeleteDC(dc) && !GetDCDpiScaleValue(dc) && !GetCurrentObject(dc,OBJ_BITMAP),52);
     return 42;
 }
 
@@ -292,6 +295,11 @@ int start(void)
     CHECK(GetObjectType(dc)==OBJ_MEMDC && GetMapMode(dc)==MM_TEXT,2);
     HGDIOBJ stock=GetStockObject(20); /* pinned Wine DEFAULT_BITMAP */
     CHECK(stock && GetObjectType(stock)==OBJ_BITMAP && LOWORD(stock)==52,3);
+    if (mode!='s') CHECK(GetCurrentObject(dc,OBJ_BITMAP)==stock,108);
+    CHECK(!GetCurrentObject(dc,OBJ_PEN) && !GetCurrentObject(dc,OBJ_REGION) &&
+          !GetCurrentObject((HDC)stock,OBJ_BITMAP) && !GetCurrentObject(NULL,OBJ_BITMAP) &&
+          !NtGdiGetDCObject(dc,0x090000u) && /* NTGDI_OBJ_BITMAP is not the query selector. */
+          !GetCurrentObject((HDC)(ULONG_PTR)LOWORD(dc),OBJ_BITMAP),109);
     const unsigned char *entries=*(void *const *)((const char *)peb+0xf8);
     if (mode=='o') return test_bitmap_metadata(dc,stock);
     if (mode=='m' || mode=='k' || mode=='r') return test_section(dc,stock,mode,cmd,entries);
@@ -301,7 +309,7 @@ int start(void)
     ULONG old=0;
     CHECK(table && NtProtectVirtualMemory((HANDLE)(LONG_PTR)-1,&table,&size,PAGE_READWRITE,&old)<0,4);
     CHECK(!foreign || (foreign!=dc && !CreateCompatibleDC(foreign) &&
-          !NtGdiDeleteObjectApp(foreign) && !entries[24*LOWORD(foreign)+14]),5);
+          !GetCurrentObject(foreign,OBJ_BITMAP) && !NtGdiDeleteObjectApp(foreign) && !entries[24*LOWORD(foreign)+14]),5);
     CHECK(!CreateCompatibleDC((HDC)(ULONG_PTR)0x1234) && NtGdiDeleteObjectApp(stock),6);
     HDC child=CreateCompatibleDC(dc);
     CHECK(child && child!=dc && GetObjectType(child)==OBJ_MEMDC && GetMapMode(child)==MM_TEXT,7);
@@ -323,13 +331,14 @@ int start(void)
     dst[5]=0xaabbccdd;
     other_dst[0]=0xdeadbeef;
     CHECK(SelectObject(dc,dib)==stock && NtGdiSelectBitmap(dc,dib)==dib &&
-          !NtGdiSelectBitmap(child,dib),23);
+          !NtGdiSelectBitmap(child,dib) && GetCurrentObject(dc,OBJ_BITMAP)==dib &&
+          GetCurrentObject(child,OBJ_BITMAP)==stock,23);
     CHECK(dst[0]==0x11223344 && dst[5]==0xaabbccdd &&
           other_dst[0]==0xdeadbeef && !other_dst[5],24);
     CHECK(NtGdiDeleteObjectApp(dib) && entries[24*LOWORD(dib)+14] &&
-          dst[5]==0xaabbccdd,25);
+          GetCurrentObject(dc,OBJ_BITMAP)==dib && dst[5]==0xaabbccdd,25);
     CHECK(SelectObject(dc,stock)==dib && !entries[24*LOWORD(dib)+14] &&
-          !NtGdiDeleteObjectApp(dib),26);
+          GetCurrentObject(dc,OBJ_BITMAP)==stock && !NtGdiDeleteObjectApp(dib),26);
     SIZE_T released_size=4096;
     CHECK(NtProtectVirtualMemory((HANDLE)(LONG_PTR)-1,&pixels,&released_size,PAGE_READWRITE,&old)<0,27);
 
@@ -352,7 +361,8 @@ int start(void)
           !CreateCompatibleDC(dc),8);
     HDC recycled=CreateCompatibleDC(child);
     CHECK(recycled && recycled!=dc && LOWORD(recycled)==LOWORD(dc) &&
-          GetObjectType(recycled)==OBJ_MEMDC && !NtGdiDeleteObjectApp(dc),9);
+          GetObjectType(recycled)==OBJ_MEMDC && GetCurrentObject(recycled,OBJ_BITMAP)==stock &&
+          !GetCurrentObject(dc,OBJ_BITMAP) && !NtGdiDeleteObjectApp(dc),9);
     CHECK(DeleteDC(child) && DeleteDC(recycled) && !entries[24*LOWORD(recycled)+14],10);
     CHECK(GetStockObject(20)==stock && GetObjectType(stock)==OBJ_BITMAP,11);
     return 42;
