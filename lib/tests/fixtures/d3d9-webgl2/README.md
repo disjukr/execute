@@ -31,12 +31,11 @@ the exact 60-byte input after its target and guest pages are checked. It
 does not expose a guest address to JS rendering. The renderer uses its
 existing owned RGBA8 texture, normal submission sequence, canvas blit, and
 GPU fence, with no `readPixels` or software presentation. The test samples
-the actual browser compositor output: a blue frame, still blue while the
-new triangle is staged, then the asymmetric triangle and undrawn red
-background after Present. It forces a real `WEBGL_lose_context` and checks
+the actual browser compositor output: a blue frame at the initial size and no newly
+presented frame while the triangle is staged, then an asymmetric triangle
+and undrawn red background after Present. It forces a real `WEBGL_lose_context` and checks
 that native cooperative-level, Clear, and BeginScene report
-`D3DERR_DEVICELOST` with no new submissions. This canvas belongs to the
-fixture; it does not implement general HWND/swap-chain integration.
+`D3DERR_DEVICELOST` with no new submissions. This path does not implement general HWND/swap-chain integration.
 
 SDK behavior is informed by pinned Wine 11.23 `dlls/d3d9/d3d9_main.c` and
 `device.c`; this is not a port of full Wine D3D9 or native Windows parity.

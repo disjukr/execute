@@ -77,6 +77,7 @@ async function transfer({legacy9,command,resource,width,height,color,bytes,publi
         target=prepared;
         ++token;
         await device.destroyTexture(prior);
+        await pause("reset-committed");
         return token;
       } finally {
         if (!accepted && !lost) await device.destroyTexture(prepared);
