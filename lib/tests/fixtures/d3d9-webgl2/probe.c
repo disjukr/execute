@@ -191,6 +191,15 @@ void start(void)
             !none && offset==8 && stride==20,160);
     require(IDirect3DDevice9_SetStreamSource(dev,0,stream,8,20)==S_OK,161);
     require(IDirect3DVertexBuffer9_Release(stream)==0,162);
+    /* A second uploaded but unbound resource is retired on final external
+     * Release rather than surviving until the entire renderer closes. */
+    IDirect3DVertexBuffer9 *independent=NULL;
+    require(IDirect3DDevice9_CreateVertexBuffer(dev,60,D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,&independent,NULL)==S_OK,166);
+    require(IDirect3DVertexBuffer9_Lock(independent,0,0,&staging,0)==S_OK,167);
+    require(IDirect3DVertexBuffer9_Unlock(independent)==S_OK,168);
+    require(IDirect3DVertexBuffer9_Release(independent)==0,169);
+    const struct legacy_request_early unbound_retired={8,2,60,0x40000001u,0,60,1};
+    require(GuiRequest(hwnd,0xffff0101u,3,&unbound_retired)==0xc0000008,170);
     require(IDirect3DDevice9_Reset(dev,&next)==D3D_OK,163);
     require(IDirect3DDevice9_GetStreamSource(dev,0,&none,&offset,&stride)==S_OK &&
             !none && !offset && !stride,164);

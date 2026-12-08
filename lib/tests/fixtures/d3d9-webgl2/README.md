@@ -52,5 +52,28 @@ same authenticated HWND only. The renderer allocates a real replacement texture,
 then synchronously verifies the original surface and dimensions before swapping to
 a fresh token. Rejects keep the previous texture and leave the SDK parameters
 unchanged; success normalizes size, format, and count and clears the fixture draw
-state without Present. No default-pool resources outside the private backbuffer,
-fake device-loss recovery, D3D9Ex, or general D3D9 support is implied.
+state without Present. No fake device-loss recovery, D3D9Ex, or general D3D9
+support is implied.
+
+The opt-in SDK vertex-buffer path adds stream 0 only: `D3DPOOL_DEFAULT`,
+`D3DUSAGE_WRITEONLY`, size 60 bytes–64 KiB (4-byte aligned), full-buffer
+`Lock` with flags 0, and `Unlock` snapshots through a checked guest copy.
+FVF 0 or the supported XYZRHW|DIFFUSE is accepted as buffer metadata; actual
+draws still require the device's exact FVF and cull state, one triangle list,
+20-byte stride, and a bounded 4-byte-aligned offset and start vertex.
+No indexed/multistream draws, partial locks, DISCARD/NOOVERWRITE, resource
+sharing, additional pools, or public/default routing are implemented.
+
+Creation reserves a guest staging allocation; first successful Unlock
+allocates a real WebGL buffer. A later Unlock atomically replaces the
+retained GPU buffer only after the same HWND/device scope is rechecked.
+DrawPrimitive uses the same retained GPU resource across draws without
+uploading again. Guest pointer and device checks precede traversal, and
+the worker checks typed ownership and the exact selected vertex span
+before recording. The stream owns an internal pin, independent of the
+external COM ref that holds the parent device, so the last external ref
+may be released and later reacquired without a cycle. A live external
+default-pool buffer prevents the fixture Reset; when only its internal
+pin remains, successful Reset retires the binding and old GPU resources.
+In addition to the HWND pixels, the harness checks worker allocation
+counts and exact AMD64 QI/GetDesc/GetDevice/GetStreamSource behavior.
