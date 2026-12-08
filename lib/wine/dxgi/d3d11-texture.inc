@@ -112,7 +112,7 @@ HRESULT WINAPI ExecuteDxgiCreateD3D11Texture2D(IDXGIDevice *device,const D3D11_T
     const DXGI_SURFACE_DESC native_desc={desc->Width,desc->Height,desc->Format,desc->SampleDesc};
     IDXGISurface *surface=NULL;
     if (FAILED(hr=create_surface_texture(device,&native_desc,FALSE,
-            !!(desc->BindFlags&D3D11_BIND_RENDER_TARGET),&surface))) return hr;
+            !!(desc->BindFlags&D3D11_BIND_RENDER_TARGET),FALSE,&surface))) return hr;
     if (initial && FAILED(hr=ExecuteDxgiUploadD3D11Texture2D(device,surface,desc,initial)))
     {
         IDXGISurface_Release(surface);

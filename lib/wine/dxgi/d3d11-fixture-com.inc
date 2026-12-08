@@ -110,7 +110,22 @@ static HRESULT WINAPI d3d_device_CreateTexture2D(ID3D11Device *iface,const D3D11
 {
     if (out) *out=NULL;
     IDXGISurface *surface=NULL;
-    HRESULT hr=ExecuteDxgiCreateD3D11Texture2D(&d3d_device_impl(iface)->iface,desc,initial,out ? &surface : NULL);
+    HRESULT hr;
+#ifdef EXECUTE_D3D11_READBACK_FIXTURE
+    if (desc && desc->Usage==D3D11_USAGE_STAGING)
+    {
+        if (!desc->Width || !desc->Height || desc->BindFlags || !desc->CPUAccessFlags || initial ||
+            !desc->SampleDesc.Count || !desc->ArraySize) return E_INVALIDARG;
+        if (desc->Width>128 || desc->Height>128 || desc->MipLevels!=1 || desc->ArraySize!=1 ||
+            desc->Format!=DXGI_FORMAT_B8G8R8A8_UNORM || desc->SampleDesc.Count!=1 || desc->SampleDesc.Quality ||
+            desc->MiscFlags || desc->CPUAccessFlags!=D3D11_CPU_ACCESS_READ) return DXGI_ERROR_UNSUPPORTED;
+        if (!out) return S_FALSE;
+        const DXGI_SURFACE_DESC native_desc={desc->Width,desc->Height,desc->Format,desc->SampleDesc};
+        hr=create_surface_texture(&d3d_device_impl(iface)->iface,&native_desc,FALSE,FALSE,TRUE,&surface);
+    }
+    else
+#endif
+        hr=ExecuteDxgiCreateD3D11Texture2D(&d3d_device_impl(iface)->iface,desc,initial,out ? &surface : NULL);
     if (hr!=S_OK) return hr;
     struct browser_surface *impl=surface_impl(surface);
     impl->texture_desc=*desc;
@@ -171,11 +186,11 @@ static void d3d_context_copy(ID3D11DeviceContext *iface,ID3D11Resource *destinat
         for (struct browser_surface *s=device->surfaces;s;s=s->next)
         {
             if (s->texture_iface.lpVtbl!=&d3d_texture_vtbl ||
-                s->texture_desc.BindFlags!=D3D11_BIND_RENDER_TARGET) continue;
+                (s->texture_desc.BindFlags!=D3D11_BIND_RENDER_TARGET && !s->readback)) continue;
             if (source==(ID3D11Resource *)&s->texture_iface) src=s;
             if (destination==(ID3D11Resource *)&s->texture_iface) dst=s;
         }
-    if (!src || !dst || (full_resource &&
+    if (!src || !dst || src->readback || (dst->readback && !full_resource) || (full_resource &&
         (src->desc.Width!=dst->desc.Width || src->desc.Height!=dst->desc.Height)) ||
         !retain_copy_surface_locked(src))
     {
@@ -235,6 +250,73 @@ static void WINAPI d3d_context_CopySubresourceRegion(ID3D11DeviceContext *iface,
     if (dst_subresource || src_subresource || dst_z) return;
     d3d_context_copy(iface,destination,dst_x,dst_y,source,box,FALSE);
 }
+
+#ifdef EXECUTE_D3D11_READBACK_FIXTURE
+/* Only issued STAGING CPU_READ textures from this exact owner. The
+ * published guest pointer is valid until Unmap or final COM Release. */
+static struct browser_surface *retain_readback_texture(ID3D11DeviceContext *iface,
+        ID3D11Resource *resource)
+{
+    struct browser_device *device=d3d_context_impl(iface)->device;
+    struct browser_surface *result=NULL;
+    wined3d_mutex_lock();
+    if (device==live_browser_device)
+        for (struct browser_surface *s=device->surfaces;s;s=s->next)
+            if (s->readback && resource==(ID3D11Resource *)&s->texture_iface &&
+                s->texture_iface.lpVtbl==&d3d_texture_vtbl)
+            {
+                if (retain_copy_surface_locked(s)) result=s;
+                break;
+            }
+    wined3d_mutex_unlock();
+    return result;
+}
+static HRESULT WINAPI d3d_context_Map(ID3D11DeviceContext *iface,ID3D11Resource *resource,
+        UINT index,D3D11_MAP mode,UINT flags,D3D11_MAPPED_SUBRESOURCE *mapped)
+{
+    if (!mapped) return E_INVALIDARG;
+    *mapped=(D3D11_MAPPED_SUBRESOURCE){0};
+    if (index || mode!=D3D11_MAP_READ) return E_INVALIDARG;
+    if (flags) return DXGI_ERROR_UNSUPPORTED;
+    struct browser_surface *s=retain_readback_texture(iface,resource);
+    if (!s) return E_INVALIDARG;
+    HRESULT hr=DXGI_ERROR_INVALID_CALL;
+    if (!InterlockedCompareExchange(&s->busy,2,0))
+    {
+        if (s->uploaded)
+        {
+            const UINT pitch=s->desc.Width*4;
+            const UINT size=pitch*s->desc.Height;
+            BYTE *bytes=heap_alloc(size);
+            hr=bytes ? bridge_status(gfx_call((struct gfx_request){.command=GFX_READBACK,
+                    .resource=s->resource,.bytes=size,.address=(UINT64)(UINT_PTR)bytes})) : E_OUTOFMEMORY;
+            if (SUCCEEDED(hr)) hr=bridge_status(gfx_call((struct gfx_request){.command=GFX_DEVICE_STATUS}));
+            if (SUCCEEDED(hr))
+            {
+                s->readback_pixels=bytes;
+                *mapped=(D3D11_MAPPED_SUBRESOURCE){bytes,pitch,size};
+                InterlockedExchange(&s->busy,4);
+            }
+            else heap_free(bytes);
+        }
+        if (FAILED(hr)) InterlockedExchange(&s->busy,0);
+    }
+    IDXGISurface_Release(&s->iface);
+    return hr;
+}
+static void WINAPI d3d_context_Unmap(ID3D11DeviceContext *iface,ID3D11Resource *resource,UINT index)
+{
+    struct browser_surface *s=index ? NULL : retain_readback_texture(iface,resource);
+    if (!s) return;
+    if (InterlockedCompareExchange(&s->busy,2,4)==4)
+    {
+        heap_free(s->readback_pixels);
+        s->readback_pixels=NULL;
+        InterlockedExchange(&s->busy,0);
+    }
+    IDXGISurface_Release(&s->iface);
+}
+#endif
 #endif
 #ifdef EXECUTE_D3D11_VERTEX_FIXTURE
 #include "d3d11-fixture-buffer.inc"

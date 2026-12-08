@@ -10,6 +10,11 @@ extern "C" {
 __declspec(dllimport) HRESULT ExecuteDxgiSetAdapter(DWORD,LONG,UINT);
 __declspec(dllimport) HRESULT ExecuteDxgiCreateDevice(IDXGIAdapter1 *,IDXGIDevice **);
 __declspec(dllimport) int _cputs(const char *);
+#ifdef EXECUTE_TEST_D3D11_READBACK
+__declspec(dllimport) LONG NTAPI NtAllocateVirtualMemory(HANDLE,void **,ULONG_PTR,SIZE_T *,ULONG,ULONG);
+__declspec(dllimport) LONG NTAPI NtProtectVirtualMemory(HANDLE,void **,SIZE_T *,ULONG,ULONG *);
+__declspec(dllimport) LONG NTAPI NtFreeVirtualMemory(HANDLE,void **,SIZE_T *,ULONG);
+#endif
 #ifdef EXECUTE_TEST_D3D11_BINDINGS
 __declspec(dllimport) HRESULT ExecuteDxgiValidateBoundShadersFixture(ID3D11DeviceContext *);
 #endif
@@ -906,6 +911,123 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
     return DefWindowProcW(hwnd,msg,w,l);
 }
 
+#ifdef EXECUTE_TEST_D3D11_READBACK
+static void finish_readback(ID3D11Texture2D *stage,ID3D11DeviceContext *context)
+{
+    if (stage) require(stage->Release()==0,340);
+    if (context) require(context->Release()==0,341);
+    require(d3d->Release()==1 && device->Release()==0,342);
+    ExitProcess(42);
+}
+static void test_readback(WCHAR mode)
+{
+    auto rd=typed_desc();
+    rd.Width=3;
+    rd.Usage=D3D11_USAGE_STAGING;
+    rd.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ID3D11Texture2D *stage=(ID3D11Texture2D *)1;
+    if (mode==L'{')
+    {
+        require(d3d->CreateTexture2D(&rd,nullptr,&stage)==DXGI_ERROR_UNSUPPORTED && !stage,343);
+        finish_readback(nullptr,nullptr);
+    }
+    require(d3d->CreateTexture2D(&rd,nullptr,nullptr)==S_FALSE &&
+        d3d->CreateTexture2D(&rd,nullptr,&stage)==S_OK && stage,344);
+    auto bad=rd;
+    bad.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
+    ID3D11Texture2D *wrong=(ID3D11Texture2D *)1;
+    require(d3d->CreateTexture2D(&bad,nullptr,&wrong)==DXGI_ERROR_UNSUPPORTED && !wrong,345);
+    bad=rd; bad.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
+    require(d3d->CreateTexture2D(&bad,nullptr,&wrong)==DXGI_ERROR_UNSUPPORTED && !wrong,346);
+    ID3D11DeviceContext *context;
+    d3d->GetImmediateContext(&context);
+    IDXGISurface *surface;
+    DXGI_MAPPED_RECT prohibited;
+    require(stage->QueryInterface(__uuidof(IDXGISurface),(void **)&surface)==S_OK &&
+        surface->Map(&prohibited,DXGI_MAP_WRITE)==DXGI_ERROR_UNSUPPORTED && !prohibited.pBits,347);
+    surface->Release();
+    D3D11_MAPPED_SUBRESOURCE map={(void *)1,1,1};
+    require(context->Map(stage,0,D3D11_MAP_READ,0,&map)==DXGI_ERROR_INVALID_CALL &&
+        !map.pData && !map.RowPitch && !map.DepthPitch,348);
+    require(context->Map(stage,1,D3D11_MAP_READ,0,&map)==E_INVALIDARG &&
+        context->Map(stage,0,D3D11_MAP_WRITE,0,&map)==E_INVALIDARG &&
+        context->Map(stage,0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&map)==DXGI_ERROR_UNSUPPORTED,349);
+
+    auto desc=target_desc(); desc.Width=3;
+    const UINT colors[6]={0xff123456,0xffed0000,0xff00ed00,0xff0000ed,0xffeded00,0xff00eded};
+    const D3D11_SUBRESOURCE_DATA initial={colors,12,0};
+    ID3D11Texture2D *source;
+    require(d3d->CreateTexture2D(&desc,&initial,&source)==S_OK,350);
+    require(context->Map(source,0,D3D11_MAP_READ,0,&map)==E_INVALIDARG,351);
+    context->CopySubresourceRegion(stage,0,0,0,0,source,0,nullptr);
+    require(context->Map(stage,0,D3D11_MAP_READ,0,&map)==DXGI_ERROR_INVALID_CALL,352);
+    context->CopyResource(stage,source);
+    require(source->Release()==0,353);
+
+    // No native address crosses to the browser/broker. One writable page
+    // followed by a protected page must reject without a partial CPU copy.
+    const HANDLE current=(HANDLE)(INT_PTR)-1;
+    void *pages=nullptr;
+    SIZE_T bytes=8192;
+    require(!NtAllocateVirtualMemory(current,&pages,0,&bytes,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE) && pages,354);
+    auto *edge=(BYTE *)pages+4096-8;
+    for (UINT i=0;i<8;++i) edge[i]=0x5a;
+    void *second=(BYTE *)pages+4096;
+    SIZE_T protectBytes=4096;
+    ULONG protect;
+    require(!NtProtectVirtualMemory(current,&second,&protectBytes,PAGE_READONLY,&protect),355);
+    const struct {UINT command,resource,width,height,pitch,bytes;UINT64 address;} raw=
+        {20,1,0,0,0,sizeof(colors),reinterpret_cast<UINT_PTR>(edge)};
+    require(GuiRequest(nullptr,0xffff0101,2,&raw)==0xc0000005,356);
+    for (UINT i=0;i<8;++i) require(edge[i]==0x5a,357);
+    require(GuiRequest(nullptr,0xffff0101,3,&raw)==0xc00000bb,358);
+    bytes=0;
+    require(!NtFreeVirtualMemory(current,&pages,&bytes,MEM_RELEASE),370);
+    if (mode==L')')
+    {
+        map={(void *)1,1,1};
+        require(context->Map(stage,0,D3D11_MAP_READ,0,&map)==DXGI_ERROR_DEVICE_REMOVED &&
+            !map.pData && !map.RowPitch && !map.DepthPitch,359);
+        require(context->Map(stage,0,D3D11_MAP_READ,0,&map)==DXGI_ERROR_DEVICE_REMOVED &&
+            !map.pData && d3d->GetDeviceRemovedReason()==DXGI_ERROR_DEVICE_REMOVED,360);
+        _cputs("lost readback withheld\n");
+        finish_readback(stage,context);
+    }
+    require(context->Map(stage,0,D3D11_MAP_READ,0,&map)==S_OK &&
+        map.pData && map.RowPitch==12 && map.DepthPitch==sizeof(colors),361);
+    auto *pixels=(const UINT *)map.pData;
+    for (UINT i=0;i<6;++i) require(pixels[i]==colors[i],362);
+    D3D11_MAPPED_SUBRESOURCE again={(void *)1,1,1};
+    require(context->Map(stage,0,D3D11_MAP_READ,0,&again)==DXGI_ERROR_INVALID_CALL && !again.pData,363);
+    require(d3d->CreateTexture2D(&desc,nullptr,&source)==S_OK,364);
+    ID3D11RenderTargetView *view;
+    require(d3d->CreateRenderTargetView(source,nullptr,&view)==S_OK,365);
+    const FLOAT cyan[4]={0,1,1,1};
+    context->ClearRenderTargetView(view,cyan);
+    context->CopyResource(stage,source); // mapped: must not submit
+    for (UINT i=0;i<6;++i) require(pixels[i]==colors[i],366);
+    context->Unmap(stage,0);
+    context->Unmap(stage,0);
+    context->CopyResource(stage,source);
+    require(view->Release()==0 && source->Release()==0,367);
+    require(context->Map(stage,0,D3D11_MAP_READ,0,&map)==S_OK && map.pData,368);
+    pixels=(const UINT *)map.pData;
+    for (UINT i=0;i<6;++i) require(pixels[i]==0xff00ffff,369);
+    context->Unmap(stage,0);
+    UINT scratch[7]={};
+    auto stale=raw;
+    stale.address=reinterpret_cast<UINT_PTR>(scratch);
+    stale.bytes=sizeof(scratch);
+    require(GuiRequest(nullptr,0xffff0101,2,&stale)==0xc0000008,371);
+    require(stage->Release()==0,372);
+    stale.bytes=sizeof(colors);
+    require(GuiRequest(nullptr,0xffff0101,2,&stale)==0xc0000008,373);
+    for (UINT i=0;i<7;++i) require(!scratch[i],374);
+    _cputs("odd-pitch staging pixels verified\n");
+    finish_readback(nullptr,context);
+}
+#endif
+
 extern "C" void start(void)
 {
     const WCHAR mode=GetCommandLineW()[0];
@@ -948,6 +1070,9 @@ extern "C" void start(void)
 #endif
     factory->Release();
     adapter->Release();
+#ifdef EXECUTE_TEST_D3D11_READBACK
+    if (mode==L'(' || mode==L')' || mode==L'{') test_readback(mode);
+#endif
 #ifdef EXECUTE_TEST_D3D11_TEXTURE
 #ifdef EXECUTE_TEST_D3D11_COM
 #ifdef EXECUTE_TEST_D3D11_DRAW

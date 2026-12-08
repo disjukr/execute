@@ -8,7 +8,7 @@
 unsigned GuiRequest(HWND owner,unsigned op,unsigned version,const void *request);
 enum gfx_cmd { GFX_OPEN=1,GFX_ALLOCATE,GFX_UPLOAD,GFX_DESTROY,GFX_PRESENT,GFX_CLOSE,GFX_FREEZE,GFX_DROP_SNAPSHOT,
     GFX_ALLOCATE_TARGET,GFX_CLEAR_TARGET,GFX_DEVICE_STATUS,GFX_ALLOCATE_VERTEX_BUFFER,
-    GFX_CREATE_SHADER,GFX_CREATE_LAYOUT,GFX_VALIDATE_BOUND_SHADERS,GFX_DRAW_TRIANGLE,GFX_COPY_RESOURCE,GFX_COPY_REGION };
+    GFX_CREATE_SHADER,GFX_CREATE_LAYOUT,GFX_VALIDATE_BOUND_SHADERS,GFX_DRAW_TRIANGLE,GFX_COPY_RESOURCE,GFX_COPY_REGION,GFX_ALLOCATE_READBACK,GFX_READBACK };
 struct gfx_request { UINT command,resource,width,height,pitch,bytes; UINT64 address; };
 _Static_assert(sizeof(struct gfx_request)==32 && offsetof(struct gfx_request,address)==24,"test graphics v2");
 static unsigned gfx_call(struct gfx_request req)
@@ -99,7 +99,8 @@ struct browser_surface {
     UINT resource,pitch,span;
     BYTE *staging;
     LONG busy;
-    BOOL uploaded;
+    BOOL uploaded,readback;
+    BYTE *readback_pixels;
 };
 static struct browser_device *live_browser_device;
 #ifdef EXECUTE_D3D11_COM_FIXTURE
@@ -203,6 +204,7 @@ static void surface_destroy(struct browser_surface *surface)
     gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=surface->resource});
     wined3d_private_store_cleanup(&surface->private_store);
     heap_free(surface->staging);
+    heap_free(surface->readback_pixels);
     heap_free(surface);
 }
 static void surface_unpin(struct browser_surface *surface)
@@ -249,6 +251,7 @@ static ULONG WINAPI surface_release(IDXGISurface *iface)
         wined3d_private_store_cleanup(&surface->private_store);
         IDXGIDevice_Release(&surface->device->iface);
         heap_free(surface->staging);
+        heap_free(surface->readback_pixels);
         heap_free(surface);
     }
 #endif
@@ -311,7 +314,7 @@ static const IDXGISurfaceVtbl surface_vtbl={
     surface_device,surface_device,surface_desc,surface_map,surface_unmap,
 };
 
-static HRESULT create_surface_texture(IDXGIDevice *iface,const DXGI_SURFACE_DESC *desc,BOOL staged,BOOL render_target,IDXGISurface **out)
+static HRESULT create_surface_texture(IDXGIDevice *iface,const DXGI_SURFACE_DESC *desc,BOOL staged,BOOL render_target,BOOL readback,IDXGISurface **out)
 {
     struct browser_surface *surface=heap_alloc(sizeof(*surface));
     if (!surface) return E_OUTOFMEMORY;
@@ -323,7 +326,8 @@ static HRESULT create_surface_texture(IDXGIDevice *iface,const DXGI_SURFACE_DESC
         heap_free(surface);
         return E_OUTOFMEMORY;
     }
-    const UINT resource=gfx_call((struct gfx_request){.command=render_target ? GFX_ALLOCATE_TARGET : GFX_ALLOCATE,.width=desc->Width,.height=desc->Height});
+    const UINT resource=gfx_call((struct gfx_request){.command=readback ? GFX_ALLOCATE_READBACK :
+        render_target ? GFX_ALLOCATE_TARGET : GFX_ALLOCATE,.width=desc->Width,.height=desc->Height});
     if (!resource || resource>0x7fffffffu)
     {
         heap_free(surface->staging);
@@ -339,6 +343,7 @@ static HRESULT create_surface_texture(IDXGIDevice *iface,const DXGI_SURFACE_DESC
     surface->device=device_impl(iface);
     surface->desc=*desc;
     surface->resource=resource;
+    surface->readback=readback;
     wined3d_private_store_init(&surface->private_store);
     IDXGIDevice_AddRef(iface);
     wined3d_mutex_lock();
@@ -358,7 +363,7 @@ static HRESULT WINAPI device_surface(IDXGIDevice *iface,const DXGI_SURFACE_DESC 
     if (count!=1 || shared || desc->Format!=DXGI_FORMAT_B8G8R8A8_UNORM || desc->SampleDesc.Count!=1 ||
         desc->SampleDesc.Quality || usage!=DXGI_CPU_ACCESS_DYNAMIC || desc->Width>128 || desc->Height>128)
         return DXGI_ERROR_UNSUPPORTED;
-    return create_surface_texture(iface,desc,TRUE,FALSE,out);
+    return create_surface_texture(iface,desc,TRUE,FALSE,FALSE,out);
 }
 
 static const IDXGIDeviceVtbl device_vtbl={
@@ -407,7 +412,7 @@ HRESULT WINAPI ExecuteDxgiPresentSurface(IDXGISurface *iface)
 {
     if (!iface || iface->lpVtbl!=&surface_vtbl) return E_INVALIDARG;
     struct browser_surface *surface=surface_impl(iface);
-    if (InterlockedCompareExchange(&surface->busy,3,0)) return DXGI_ERROR_INVALID_CALL;
+    if (surface->readback || InterlockedCompareExchange(&surface->busy,3,0)) return DXGI_ERROR_INVALID_CALL;
     const HRESULT hr=surface->uploaded ?
         bridge_status(gfx_call((struct gfx_request){.command=GFX_PRESENT,.resource=surface->resource})) :
         DXGI_ERROR_INVALID_CALL;
@@ -455,7 +460,7 @@ HRESULT WINAPI ExecuteDxgiFreezeSurface(IDXGIDevice *device,IDXGISurface *iface,
     struct browser_surface *found=retain_issued_surface(device,iface);
     if (!found) return E_INVALIDARG;
     HRESULT hr=DXGI_ERROR_INVALID_CALL;
-    if (!InterlockedCompareExchange(&found->busy,3,0))
+    if (!found->readback && !InterlockedCompareExchange(&found->busy,3,0))
     {
         if (found->uploaded)
         {

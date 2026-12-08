@@ -399,3 +399,29 @@ command 17; no CPU readback is used.
 EXECUTE_WEBGPU_SOFTWARE=1 ZIG=/path/to/zig CHROME=/path/to/chromium \
   node lib/tests/fixtures/dcomp-browser-texture/check.mjs path/to/matching-runtime-build --copy-region-fixture
 ```
+
+### Private CPU-read staging Map
+
+The independently enabled `d3d11ReadbackFixture` does not change the
+public/default loader. It stages a same-size BGRA8 RTV copy into
+a single-subresource `D3D11_USAGE_STAGING` CPU-read texture. Only immediate
+context `Map(D3D11_MAP_READ, 0)` is implemented; DO_NOT_WAIT, shader/render
+bindings on staging, write access and region copy to staging are not.
+The SDK call blocks its guest worker, never the browser UI. A mapped
+resource rejects GPU writes until Unmap; its guest-local bytes live until
+Unmap or final Release. Removed devices cannot publish a new mapping.
+Previously returned CPU bytes are local snapshots, not live GPU mappings.
+
+Private v2 command 19 allocates the dedicated staging resource, command
+17 retains the full GPU-only copy, command 20 runs explicit readback only.
+The browser submits `copyTextureToBuffer` and asynchronously maps the
+temporary GPU buffer, removing WebGPU row padding. Only the associated
+broker may copy the bounded tight BGRA reply into a fresh shared buffer for
+the calling guest worker; guest addresses never leave that worker. It
+validates writable guest pages before and after waiting. Ordinary drawing,
+presentation and composition do not invoke this readback.
+
+```sh
+EXECUTE_WEBGPU_SOFTWARE=1 ZIG=/path/to/zig CHROME=/path/to/chromium \
+  node lib/tests/fixtures/dcomp-browser-texture/check.mjs path/to/matching-runtime-build --readback-fixture
+```
