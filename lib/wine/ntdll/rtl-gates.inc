@@ -41,3 +41,12 @@ RTL_GATE_RETURN(uint32_t, RtlAppendUnicodeStringToString, (uintptr_t, uintptr_t)
 RTL_GATE_RETURN(uint32_t, RtlFindCharInUnicodeString, (uint32_t, uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
 RTL_GATE_RETURN(int8_t, RtlUpperChar, (int8_t), (regs.gpr[1]))
 RTL_GATE_VOID(RtlUpperString, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+
+/* FILETIME, TIME_FIELDS, and unsigned DWORD epoch seconds. */
+RTL_GATE_VOID(RtlTimeToTimeFields, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_RETURN(uint8_t, RtlTimeFieldsToTime, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_VOID(RtlTimeToElapsedTimeFields, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_RETURN(uint8_t, RtlTimeToSecondsSince1970, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_RETURN(uint8_t, RtlTimeToSecondsSince1980, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_VOID(RtlSecondsSince1970ToTime, (uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_VOID(RtlSecondsSince1980ToTime, (uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
