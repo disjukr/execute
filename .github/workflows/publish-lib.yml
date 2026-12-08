@@ -3,26 +3,13 @@ name: Publish library to npm
 on:
   push:
     tags: ['lib-v*']
-    branches: [main]
-    paths:
-      - 'lib/**'
-      - 'vendor/**'
-      - '.gitmodules'
-      - 'mise.toml'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
-      - 'pnpm-workspace.yaml'
-      - '.github/workflows/publish-lib.yml'
-      - '.github/scripts/execute-nightly*.mjs'
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing library release tag (lib-v1.2.3), or blank for a main nightly
-        required: false
+        description: Existing library release tag (lib-v1.2.3)
+        required: true
         type: string
 
-# Serialize stable releases and nightly updates to npm dist-tags.
-# Keep pending releases instead of replacing them with newer main pushes.
 concurrency:
   group: execute-library-publish
   queue: max
@@ -38,26 +25,11 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Resolve release tag or check nightly dispatch configuration
+      - name: Resolve release tag
         id: release
         env:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-          NIGHTLY: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.tag == '') }}
-          RIEUL_WORKFLOW_DISPATCH_TOKEN: ${{ secrets.RIEUL_WORKFLOW_DISPATCH_TOKEN }}
         run: |
-          if [[ "$NIGHTLY" == true ]]; then
-            if [[ "$GITHUB_REF" != refs/heads/main ]]; then
-              echo '::error::Nightlies can only run from Execute main.'
-              exit 1
-            fi
-            if [[ -z "$RIEUL_WORKFLOW_DISPATCH_TOKEN" ]]; then
-              echo '::notice::Nightly skipped: configure RIEUL_WORKFLOW_DISPATCH_TOKEN first.'
-              exit 0
-            fi
-            printf 'ref=%s\nnightly=true\n' "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
           number='(0|[1-9][0-9]*)'
           identifier="($number|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
           pattern="^lib-v$number\.$number\.$number(-$identifier(\.$identifier)*)?$"
@@ -72,87 +44,31 @@ jobs:
           fi
           printf 'ref=refs/tags/%s\nversion=%s\ndist_tag=%s\n' "$RELEASE_TAG" "$version" "$dist_tag" >> "$GITHUB_OUTPUT"
 
-      - name: Confirm Rieul receiver is active
-        if: steps.release.outputs.nightly == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.RIEUL_WORKFLOW_DISPATCH_TOKEN }}
-        run: |
-          state=$(gh api repos/disjukr/rieul.app/actions/workflows/update-execute.yml --jq .state)
-          if [[ "$state" != active ]]; then
-            echo '::error::Enable the Rieul update-execute workflow before publishing nightlies.'
-            exit 1
-          fi
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: steps.release.outputs.ref != ''
         with:
           ref: ${{ steps.release.outputs.ref }}
           submodules: true
           persist-credentials: false
 
       - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3
-        if: steps.release.outputs.ref != ''
-
-      - name: Plan nightly version
-        if: steps.release.outputs.nightly == 'true'
-        id: nightly
-        run: |
-          node --test .github/scripts/execute-nightly.test.mjs
-          node .github/scripts/execute-nightly.mjs plan
 
       - name: Install dependencies
-        if: steps.release.outputs.version != '' || steps.nightly.outputs.action == 'publish'
         run: pnpm install --frozen-lockfile
 
-      - name: Test nightly runtime
-        if: steps.nightly.outputs.action == 'publish'
-        run: pnpm --filter @disjukr/execute test
-
       - name: Prepare package metadata
-        if: steps.release.outputs.version != '' || steps.nightly.outputs.action == 'publish'
         working-directory: lib
         env:
-          VERSION: ${{ steps.release.outputs.version || steps.nightly.outputs.version }}
-          NIGHTLY: ${{ steps.release.outputs.nightly }}
+          VERSION: ${{ steps.release.outputs.version }}
         run: |
           npm version "$VERSION" --allow-same-version --no-git-tag-version --ignore-scripts
           npm pkg set repository.type=git "repository.url=git+https://github.com/$GITHUB_REPOSITORY.git" repository.directory=lib
-          if [[ "$NIGHTLY" == true ]]; then
-            npm pkg set "executeSourceCommit=$GITHUB_SHA" "executeBuildRun=$GITHUB_RUN_ID"
-          fi
 
       - name: Build and pack library
-        if: steps.release.outputs.version != '' || steps.nightly.outputs.action == 'publish'
         working-directory: lib
         run: npm pack --foreground-scripts --pack-destination "$RUNNER_TEMP"
 
       - name: Publish tagged release
-        if: steps.release.outputs.version != ''
         env:
           VERSION: ${{ steps.release.outputs.version }}
           DIST_TAG: ${{ steps.release.outputs.dist_tag }}
         run: npm publish "$RUNNER_TEMP/disjukr-execute-$VERSION.tgz" --registry https://registry.npmjs.org/ --access public --tag "$DIST_TAG"
-
-      - name: Publish nightly only to next
-        id: publish
-        if: steps.nightly.outputs.action == 'publish'
-        env:
-          VERSION: ${{ steps.nightly.outputs.version }}
-        run: node .github/scripts/execute-nightly.mjs publish
-
-      - name: Confirm exact nightly in public npm next
-        id: verify
-        if: steps.publish.outputs.verify == 'true' || steps.nightly.outputs.action == 'notify'
-        env:
-          VERSION: ${{ steps.nightly.outputs.version }}
-          EXPECTED_INTEGRITY: ${{ steps.publish.outputs.integrity }}
-        run: node .github/scripts/execute-nightly.mjs verify
-
-      - name: Dispatch Rieul Execute update
-        if: steps.verify.outputs.notify == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.RIEUL_WORKFLOW_DISPATCH_TOKEN }}
-          VERSION: ${{ steps.nightly.outputs.version }}
-        run: |
-          gh workflow run update-execute.yml \
-            --repo disjukr/rieul.app --ref main -f "version=$VERSION"
