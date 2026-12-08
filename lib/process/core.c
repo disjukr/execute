@@ -39,6 +39,13 @@ struct guest_thread {
 };
 static struct guest_thread main_thread;
 
+/* C-created register files start zeroed, unlike the kwemu Zig defaults.
+ * The x87 two-bit tags are all empty (11), not all valid (00), at startup. */
+static void init_x87(struct kw_x64_regs *context) {
+    context->fpu_cw = 0x037f;
+    context->fpu_tw = 0xffff;
+}
+
 struct worker_thread {
     struct guest_thread state;
     _Alignas(16) unsigned char native_stack[65536];
@@ -294,7 +301,7 @@ EXPORT("init") void init(uint64_t image_base, uint64_t entry_pc, uint32_t pid, u
     kw_x64_load_segment(&regs, 3, 0x2b);
     regs.rflags = 0x202;
     regs.mxcsr = 0x1f80;
-    regs.fpu_cw = 0x37f;
+    init_x87(&regs);
     regs.rip = entry_pc;
     regs.gpr[4] = active->stack_top - 40; // Win64 return PC and shadow space
 }
@@ -638,7 +645,7 @@ EXPORT("new_guest_thread") uint32_t new_guest_thread(size_t stack, uintptr_t sta
     t->context.gs_base = allocation;
     t->context.rflags = 0x202;
     t->context.mxcsr = 0x1f80;
-    t->context.fpu_cw = 0x37f;
+    init_x87(&t->context);
     t->context.rip = start;
     t->context.gpr[1] = arg;
     t->context.gpr[4] = t->stack_top-40;
