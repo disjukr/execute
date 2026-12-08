@@ -29,6 +29,8 @@ __declspec(dllexport) unsigned WINAPI fixtureReleases(void)
 }
 
 #else
+__declspec(dllimport) void WINAPI SHFree(void *);
+
 typedef void *(WINAPI *alloc_fn)(SIZE_T);
 typedef void (WINAPI *free_fn)(void *);
 typedef unsigned (WINAPI *releases_fn)(void);
@@ -62,7 +64,9 @@ void start(void)
         GetProcAddress(shell,"ILCombine") != (FARPROC)ILCombine ||
         GetProcAddress(shell,"ILGetSize") != (FARPROC)ILGetSize ||
         GetProcAddress(shell,"ILGetNext") != (FARPROC)ILGetNext ||
-        GetProcAddress(shell,"ILFree") != (FARPROC)ILFree) ExitProcess(3);
+        GetProcAddress(shell,"ILFree") != (FARPROC)ILFree ||
+        GetProcAddress(shell,"SHFree") != (FARPROC)SHFree ||
+        GetProcAddress(shell,MAKEINTRESOURCEA(195)) != (FARPROC)SHFree) ExitProcess(3);
 
     if (GetProcAddress(shell, MAKEINTRESOURCEA(156))) ExitProcess(13);
 
@@ -133,8 +137,27 @@ void start(void)
     clone = (PUIDLIST_RELATIVE)ILCombine((PCIDLIST_ABSOLUTE)empty, second);
     if (!clone || clone == second || ILGetSize(clone) != 7) ExitProcess(20);
     ILFree(clone);
+    SetLastError(0x1357);
+    SHFree(NULL);
+    if (GetLastError()!=0x1357) ExitProcess(21);
 #ifdef USE_TASK_ALLOCATOR
-    if (releases() != 8) ExitProcess(21);
+    if (releases()!=8) ExitProcess(22);
+    BYTE *payload=alloc(37);
+    if (!payload || alloc(1)) ExitProcess(23);
+    payload[0]=1; payload[1]=0;
+    SHFree(payload); /* Ordinary task memory, not a valid PIDL. */
+    if (releases()!=9 || alloc(37)!=payload) ExitProcess(24);
+    SHFree(payload);
+    if (releases()!=10) ExitProcess(25);
+#else
+    HANDLE heap=GetProcessHeap();
+    BYTE *payload=HeapAlloc(heap,0,37),*guard=HeapAlloc(heap,0,27);
+    if (!payload || !guard) ExitProcess(23);
+    payload[0]=1; payload[1]=0; guard[0]=0x79;
+    if (HeapSize(heap,0,payload)<37) ExitProcess(24);
+    SHFree(payload); /* The compact guest's real process allocator. */
+    if (HeapSize(heap,0,payload)!=(SIZE_T)-1 || guard[0]!=0x79 ||
+        HeapSize(heap,0,guard)<27 || !HeapFree(heap,0,guard)) ExitProcess(25);
 #endif
     ExitProcess(42);
 }

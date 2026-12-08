@@ -23,6 +23,7 @@ ILCombine @25
 ILGetSize @152
 ILGetNext @153
 ILFree @155
+SHFree @195
 DriveType @64
 SHGetSetSettings @68
 SHRestricted @100

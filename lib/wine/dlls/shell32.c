@@ -269,6 +269,19 @@ void WINAPI ILFree(PIDLIST_RELATIVE pidl)
     else HeapFree(GetProcessHeap(), 0, pidl);
 }
 
+/* Pinned Wine SHFree delegates to the COM task allocator. Unlike ILFree,
+ * its input is not a PIDL and needs no interpretation. The compact standalone
+ * guest uses the same process-heap fallback for its own shell/task memory. */
+void WINAPI SHFree(void *memory)
+{
+    if (!memory) return;
+    task_alloc_fn alloc;
+    task_free_fn release;
+    shell_allocator(&alloc,&release);
+    if (alloc && release) release(memory);
+    else HeapFree(GetProcessHeap(),0,memory);
+}
+
 /* Wine shell32/pidl.h filesystem items: prefer the Unicode long-name
  * extension, and never re-interpret virtual namespace data as a path. */
 static BOOL shell_pidl_component(const BYTE *item, WCHAR path[MAX_PATH], UINT *length)
