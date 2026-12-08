@@ -1,0 +1,128 @@
+import { render } from "@solidjs/web";
+import { createSignal, onCleanup, onSettled, Show } from "solid-js";
+import {
+  ExecuteDesktop, type ExecuteDllSearch, type ExecuteFileSystem, type ExecuteRegistry, type LaunchSpec,
+} from "@disjukr/execute";
+import "@disjukr/execute/style.css";
+import "./style.css";
+
+const endpoint = "/__execute_windows_host/";
+const tokenKey = "execute.localWindowsHostToken";
+const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
+type HostConfig = { exe?: string; writable: boolean };
+type HostLaunch = LaunchSpec & { packagePaths: string[] };
+
+function HostTest() {
+  const [path, setPath] = createSignal("");
+  const [args, setArgs] = createSignal("[]");
+  const [error, setError] = createSignal("");
+  const [output, setOutput] = createSignal("");
+  const [ready, setReady] = createSignal(false);
+  const [busy, setBusy] = createSignal(false);
+  const [launch, setLaunch] = createSignal<{
+    spec: LaunchSpec; fileSystem: ExecuteFileSystem; registry: ExecuteRegistry;
+    dllSearch: ExecuteDllSearch; apiSetSchema: Uint8Array;
+  }>();
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  const fragment = location.hash.slice(1);
+  if (/^[A-Za-z0-9_-]{43}$/.test(fragment)) {
+    sessionStorage.setItem(tokenKey, fragment);
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  const token = sessionStorage.getItem(tokenKey);
+  let writable = false;
+  let apiSetSchema: Uint8Array;
+  let processScope: AbortController | undefined;
+  onCleanup(() => processScope?.abort());
+  async function post(operation: string, body?: BodyInit, signal = controller.signal, missing = false) {
+    const response = await fetch(endpoint + operation, {
+      method: "POST", body, signal, cache: "no-store", credentials: "omit",
+      headers: { authorization: "Bearer " + token },
+    });
+    if (missing && response.status === 404) return undefined;
+    if (!response.ok) throw Error(`Windows host ${operation.split("?")[0]}: ${await response.text()}`);
+    return response;
+  }
+  async function start() {
+    if (busy()) return;
+    setBusy(true);
+    setError("");
+    try {
+      const argv: unknown = JSON.parse(args());
+      if (!Array.isArray(argv) || !argv.every((item) => typeof item === "string"))
+        throw Error("Arguments must be a JSON array of strings");
+      const response = await post("launch", JSON.stringify({ exe: path() }));
+      const { path: executable, cwd, packagePaths } = await response!.json() as HostLaunch;
+      setLaunch(undefined);
+      setOutput("");
+      processScope?.abort();
+      const scope = new AbortController();
+      processScope = scope;
+      const fileSystem: ExecuteFileSystem = {
+        async readFile(path) {
+          return (await post("read?" + new URLSearchParams({ path }), undefined, scope.signal, true))?.blob();
+        },
+      };
+      if (writable) fileSystem.writeFile = async (path, bytes) => {
+        await post("write?" + new URLSearchParams({ path }), new Uint8Array(bytes), scope.signal);
+      };
+      const registry: ExecuteRegistry = {
+        async hasKey(key, signal) {
+          return !!await (await post("registry/key", JSON.stringify(key), signal))!.json();
+        },
+        async readValue(key, name, signal) {
+          const response = await post("registry/value", JSON.stringify({ ...key, name }), signal);
+          const data = await response!.json() as { type: number; bytes: string } | null;
+          return data ? { type: data.type, bytes: Uint8Array.fromBase64(data.bytes) } : undefined;
+        },
+      };
+      const dllSearch: ExecuteDllSearch = {
+        packageCandidates: ({ name, executablePath }) => executablePath.toLowerCase() === executable.toLowerCase()
+          ? packagePaths.map((directory) => directory.replace(/\\+$/, "") + "\\" + name) : [],
+      };
+      setLaunch({ spec: { path: executable, cwd, args: argv }, fileSystem, registry, dllSearch, apiSetSchema });
+    } catch (problem) { setError(errorMessage(problem)); }
+    finally { setBusy(false); }
+  }
+  onSettled(() => {
+    if (!token) { setError("Open the Windows host test URL printed by Vite."); return; }
+    void (async () => {
+      const config = await (await post("config"))!.json() as HostConfig;
+      apiSetSchema = new Uint8Array(await (await post("apiset"))!.arrayBuffer());
+      writable = config.writable;
+      setPath(config.exe ?? "");
+      setReady(true);
+      if (config.exe) await start();
+    })().catch((problem) => setError(errorMessage(problem)));
+  });
+  return <>
+    <header style={{ padding: "8px" }}>
+      <form style={{ display: "flex", gap: "8px", "flex-wrap": "wrap" }}
+        onSubmit={(event) => { event.preventDefault(); void start(); }}>
+        <strong>Windows host test</strong>
+        <label>EXE <input aria-label="Windows EXE path" size={48} value={path()}
+          onInput={(event) => setPath(event.currentTarget.value)} /></label>
+        <label>Args <input aria-label="Arguments (JSON)" value={args()}
+          onInput={(event) => setArgs(event.currentTarget.value)} /></label>
+        <button disabled={!ready() || busy() || !path()}>Run</button>
+      </form>
+      <Show when={error()}><pre role="alert" style={{ "white-space": "pre-wrap" }}>{error()}</pre></Show>
+      <Show when={output()}><pre data-testid="guest-output" style={{ "white-space": "pre-wrap" }}>{output()}</pre></Show>
+    </header>
+    <main>
+      <Show when={launch()} keyed>{(run) => {
+        const decoder = new TextDecoder();
+        return <ExecuteDesktop
+          fileSystem={run.fileSystem} registry={run.registry} dllSearch={run.dllSearch}
+          apiSetSchema={run.apiSetSchema} autoRun={run.spec} shortcuts={[]}
+          onError={(problem) => setError(errorMessage(problem))}
+          onOutput={(bytes) => setOutput((previous) => (previous + decoder.decode(bytes, { stream: true })).slice(-8192))}
+        />;
+      }}</Show>
+    </main>
+  </>;
+}
+
+if (import.meta.env.DEV && import.meta.env.MODE === "windows-host")
+  render(() => <HostTest />, document.getElementById("app")!);

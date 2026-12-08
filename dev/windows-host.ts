@@ -1,0 +1,230 @@
+import { spawn } from "node:child_process";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
+import { readFile, realpath, rename, stat, unlink } from "node:fs/promises";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { join, win32 } from "node:path";
+import { createInterface } from "node:readline";
+import { pipeline } from "node:stream/promises";
+import type { Plugin } from "vite";
+
+const endpoint = "/__execute_windows_host";
+const hives = new Map([
+  ["HKEY_CLASSES_ROOT", "ClassesRoot"], ["HKEY_CURRENT_USER", "CurrentUser"],
+  ["HKEY_LOCAL_MACHINE", "LocalMachine"], ["HKEY_USERS", "Users"],
+  ["HKEY_CURRENT_CONFIG", "CurrentConfig"],
+]);
+
+class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function drivePath(input: unknown): string {
+  if (typeof input !== "string") throw new HttpError(400, "Expected a Windows drive path");
+  const path = input.replaceAll("/", "\\");
+  if (!/^[a-z]:\\/i.test(path) || /[\x00-\x1f:*?"<>|]/.test(path.slice(2)) ||
+      path.slice(3).split("\\").some((part) =>
+        /[. ]$/.test(part) || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]|conin\$|conout\$)(?:[. ]|$)/i.test(part)))
+    throw new HttpError(400, "Expected an absolute local drive path, without device names or streams");
+  return win32.normalize(path);
+}
+
+function keyText(value: unknown) {
+  if (typeof value !== "string" || value.length > 16383 || value.includes("\0"))
+    throw new HttpError(400, "Invalid registry name");
+  return value;
+}
+
+async function json(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let length = 0;
+  for await (const chunk of req) {
+    if ((length += chunk.byteLength) > 65536) throw new HttpError(413, "Request metadata is too large");
+    chunks.push(chunk);
+  }
+  try {
+    const value: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+  } catch { /* malformed input */ }
+  throw new HttpError(400, "Expected a JSON object");
+}
+
+type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
+function windowsHelper(script: string, systemRoot: string) {
+  let child: ReturnType<typeof start> | undefined;
+  let requestId = 0;
+  const pending = new Map<number, Pending>();
+  function stop(error: Error) {
+    const current = child;
+    child = undefined;
+    current?.kill();
+    for (const request of pending.values()) {
+      clearTimeout(request.timer);
+      request.reject(error);
+    }
+    pending.clear();
+  }
+  function start() {
+    const program = win32.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const process = spawn(program, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand",
+      Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    const failure = () => {
+      if (child === process) stop(new Error("Windows host helper stopped"));
+    };
+    process.once("error", failure);
+    process.once("exit", failure);
+    process.stdin.on("error", failure);
+    process.stderr.resume();
+    createInterface({ input: process.stdout }).on("line", (line) => {
+      if (child !== process) return;
+      try {
+        const reply = JSON.parse(line) as { id: number; error?: string; value?: unknown };
+        const request = pending.get(reply.id);
+        if (!request) return;
+        pending.delete(reply.id);
+        clearTimeout(request.timer);
+        if (reply.error) request.reject(new Error(reply.error));
+        else request.resolve(reply.value);
+      } catch { stop(new Error("Invalid Windows host helper reply")); }
+    });
+    return process;
+  }
+  return {
+    request(message: object) {
+      const io = child ??= start();
+      return new Promise<unknown>((resolve, reject) => {
+        const id = ++requestId;
+        const timer = setTimeout(() => stop(new Error("Windows host helper timed out")), 15000);
+        pending.set(id, { resolve, reject, timer });
+        io.stdin.write(JSON.stringify({ ...message, id }) + "\n", "utf8");
+      });
+    },
+    close: () => stop(new Error("Windows host server closed")),
+  };
+}
+
+export function extractApiSet(image: Buffer) {
+  function u16(offset: number) { return image.readUInt16LE(offset); }
+  function u32(offset: number) { return image.readUInt32LE(offset); }
+  const pe = u32(0x3c);
+  if (u16(0) !== 0x5a4d || u32(pe) !== 0x4550) throw Error("Invalid Windows API set PE");
+  let offset = pe + 24 + u16(pe + 20);
+  for (let i = 0; i < u16(pe + 6); i++, offset += 40) {
+    if (image.toString("ascii", offset, offset + 8).replace(/\0+$/, "") !== ".apiset") continue;
+    const raw = u32(offset + 20), rawSize = u32(offset + 16);
+    const size = u32(raw + 4);
+    if (u32(raw) !== 6 || size < 28 || size > rawSize || raw + size > image.length)
+      throw Error("Invalid Windows API set namespace");
+    return image.subarray(raw, raw + size);
+  }
+  throw Error("No .apiset section in Windows API set PE");
+}
+
+export function authorized(req: IncomingMessage, token: Buffer) {
+  const host = req.headers.host;
+  const from = req.headers.origin;
+  if (req.socket.remoteAddress !== "127.0.0.1" ||
+      typeof host !== "string" || !/^127\.0\.0\.1:[0-9]+$/.test(host) ||
+      from !== "http://" + host || req.method !== "POST") return false;
+  const auth = Buffer.from(req.headers.authorization ?? "");
+  return auth.length === token.length && timingSafeEqual(auth, token);
+}
+
+export function windowsHostPlugin(): Plugin {
+  return {
+    name: "execute-local-windows-host",
+    apply: (_, env) => env.command === "serve" && !env.isPreview && env.mode === "windows-host",
+    async configureServer(server) {
+      if (process.platform !== "win32") throw Error("The Execute Windows host test must run on Windows");
+      if (server.config.server.host !== "127.0.0.1" || server.config.server.https)
+        throw Error("The Windows host test must bind to http://127.0.0.1");
+      const systemRoot = drivePath(process.env.SystemRoot);
+      const writeRoot = process.env.EXECUTE_WINDOWS_WRITE_ROOT
+        ? await realpath(drivePath(process.env.EXECUTE_WINDOWS_WRITE_ROOT)) : undefined;
+      if (writeRoot && (!(await stat(writeRoot)).isDirectory() || win32.parse(writeRoot).root === writeRoot))
+        throw Error("EXECUTE_WINDOWS_WRITE_ROOT must be a non-root test directory");
+      const script = await readFile(join(server.config.root, "dev", "windows-host.ps1"), "utf8");
+      const helper = windowsHelper(script, systemRoot);
+      const apiSet = extractApiSet(await readFile(win32.join(systemRoot, "System32", "apisetschema.dll")));
+      const secret = randomBytes(32).toString("base64url");
+      const token = Buffer.from("Bearer " + secret);
+      const http = server.httpServer;
+      if (!http) throw Error("The Windows host test needs Vite's loopback HTTP server");
+      http.once("close", helper.close);
+      http.once("listening", () => {
+        const address = http.address();
+        if (address && typeof address === "object")
+          console.log(`Windows host test: http://127.0.0.1:${address.port}/windows-host.html#${secret}`);
+      });
+      async function route(req: IncomingMessage, res: ServerResponse, url: URL) {
+        const operation = url.pathname.slice(endpoint.length + 1);
+        if (!authorized(req, token)) throw new HttpError(403, "Not authorized for Windows host tests");
+        if (operation === "read" || operation === "write") {
+          const path = drivePath(url.searchParams.get("path"));
+          if (operation === "read") {
+            if (!(await stat(path)).isFile()) throw new HttpError(404, "File not found");
+            res.setHeader("Content-Type", "application/octet-stream");
+            return pipeline(createReadStream(path), res);
+          }
+          if (!writeRoot) throw new HttpError(403, "File writes are not enabled");
+          const parent = await realpath(win32.dirname(path));
+          const rel = win32.relative(writeRoot, parent);
+          if (rel === ".." || rel.startsWith("..\\") || win32.isAbsolute(rel))
+            throw new HttpError(403, "File writes are restricted to the configured test directory");
+          const target = win32.join(parent, win32.basename(path));
+          const tmp = win32.join(parent, ".execute-" + randomBytes(16).toString("hex") + ".tmp");
+          try {
+            await pipeline(req, createWriteStream(tmp, { flags: "wx" }));
+            await rename(tmp, target); // Replace the directory entry, never follow an existing link.
+          } finally { await unlink(tmp).catch(() => {}); }
+          res.statusCode = 204;
+          res.end();
+          return;
+        }
+        if (operation === "apiset") {
+          res.setHeader("Content-Type", "application/octet-stream");
+          res.end(apiSet);
+          return;
+        }
+        let data: unknown;
+        if (operation === "config") {
+          data = { exe: process.env.EXECUTE_WINDOWS_EXE, writable: !!writeRoot };
+        } else if (operation === "launch") {
+          const { exe } = await json(req);
+          const path = drivePath(exe);
+          if (!/\.exe$/i.test(path) || !(await stat(path)).isFile()) throw new HttpError(404, "EXE not found");
+          const packages = await helper.request({ operation: "packages", exe: path }) as { paths: string[] };
+          data = { path, cwd: win32.dirname(path), packagePaths: packages.paths.map(drivePath) };
+        } else if (operation === "registry/key" || operation === "registry/value") {
+          const { hive, path, view, name } = await json(req);
+          const mapped = typeof hive === "string" ? hives.get(hive) : undefined;
+          if (!mapped || (view !== 32 && view !== 64)) throw new HttpError(400, "Invalid registry hive or view");
+          const read = operation === "registry/value";
+          data = await helper.request({
+            operation: "registry", hive: mapped, path: keyText(path), view,
+            read, name: read ? keyText(name) : "",
+          });
+        } else throw new HttpError(404, "Unknown Windows host operation");
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify(data ?? null));
+      }
+      server.middlewares.use((req, res, next) => {
+        const path = req.url?.split("?", 1)[0];
+        if (!path?.startsWith(endpoint + "/")) return next();
+        res.setHeader("Cache-Control", "no-store");
+        const url = new URL(req.url!, "http://127.0.0.1");
+        void route(req, res, url).catch((error: NodeJS.ErrnoException) => {
+          if (res.headersSent || res.destroyed) { res.destroy(); return; }
+          res.statusCode = error instanceof HttpError ? error.status :
+            (error.code === "ENOENT" || error.code === "ENOTDIR") ? 404 : error.code === "EACCES" ? 403 : 500;
+          res.setHeader("Content-Type", "text/plain; charset=utf-8");
+          res.end(res.statusCode === 404 ? "Not found" : error.message);
+        });
+      });
+    },
+  };
+}

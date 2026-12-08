@@ -7,6 +7,8 @@
   "scripts": {
     "build:runtime": "pnpm --filter @disjukr/execute build && execute-runtime-assets build/web-public/execute-runtime",
     "dev": "pnpm build:runtime && vite",
+    "dev:windows-host": "pnpm build:runtime && vite --mode windows-host",
+    "test:windows-host": "node --test dev/windows-host.test.ts",
     "check": "tsc --noEmit",
     "build": "pnpm build:runtime && pnpm check && vite build",
     "preview": "vite preview"
