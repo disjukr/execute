@@ -10,6 +10,8 @@ LoadResource
 LockResource
 SizeofResource
 FreeResource
+GetLastError
+SetLastError
 GetACP
 MultiByteToWideChar
 WideCharToMultiByte

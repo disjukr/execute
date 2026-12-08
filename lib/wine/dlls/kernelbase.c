@@ -12,7 +12,13 @@ __declspec(dllimport) void *WINAPI RtlGetCurrentPeb(void);
 __declspec(dllimport) ULONG WINAPI RtlNtStatusToDosErrorNoTeb(NTSTATUS);
 #include "kernelbase-utc-time.h"
 
-static void resource_error(DWORD code) { __writegsdword(0x68,code); }
+/* Wine's Win32 last error is the AMD64 guest TEB's LastErrorValue,
+ * separate from LastStatusValue. Use the same slot as the resource APIs
+ * and the compact Kernel32/NTDLL accessors; never cache a process value. */
+enum { TEB_LAST_ERROR_VALUE = 0x68 };
+DWORD WINAPI GetLastError(void) { return __readgsdword(TEB_LAST_ERROR_VALUE); }
+void WINAPI SetLastError(DWORD code) { __writegsdword(TEB_LAST_ERROR_VALUE,code); }
+static void resource_error(DWORD code) { SetLastError(code); }
 #include "current-directory.h"
 #include "kernelbase-error-mode.h"
 DWORD WINAPI GetCurrentDirectoryW(DWORD capacity,LPWSTR output)
