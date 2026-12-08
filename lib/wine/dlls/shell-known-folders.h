@@ -205,11 +205,21 @@ HRESULT WINAPI SHGetKnownFolderPath(REFKNOWNFOLDERID id, DWORD flags, HANDLE tok
         if (shell_is_equal_id(id, shell_known_folders[i].id)) { folder = &shell_known_folders[i]; break; }
     if (!folder) return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
     /* No unrelated token/profile or guest folder creation. */
-    if (token || (flags & (package_flags | KF_FLAG_CREATE | KF_FLAG_INIT))) return E_NOTIMPL;
+    if (token || (flags & (KF_FLAG_CREATE | KF_FLAG_INIT))) return E_NOTIMPL;
 
     WCHAR path[MAX_PATH];
-    DWORD error = shell_folder_path(folder, flags, path);
-    if (error) return HRESULT_FROM_WIN32(error == ERROR_ENVVAR_NOT_FOUND ? ERROR_PATH_NOT_FOUND : error);
+    if (flags & package_flags) {
+        const DWORD force_app_data = 0x00080000;
+        if ((flags & package_flags) != force_app_data || flags & KF_FLAG_DEFAULT_PATH ||
+            (folder->id != &FOLDERID_LocalAppData && folder->id != &FOLDERID_RoamingAppData))
+            return E_NOTIMPL;
+        HRESULT status = (HRESULT)GuiRequest(NULL, GUI_SHELL_PACKAGE_FOLDER,
+                                            folder->id == &FOLDERID_RoamingAppData, (unsigned *)path);
+        if (FAILED(status)) return status;
+    } else {
+        DWORD error = shell_folder_path(folder, flags, path);
+        if (error) return HRESULT_FROM_WIN32(error == ERROR_ENVVAR_NOT_FOUND ? ERROR_PATH_NOT_FOUND : error);
+    }
     if (!shell_absolute_path(path)) return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
 
     UINT length = shell_path_length(path);

@@ -5,8 +5,33 @@ Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
+
+public static class ExecuteTestPath {
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    private static extern SafeFileHandle CreateFile(string path, uint access, uint share,
+      IntPtr security, uint disposition, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    private static extern uint GetFinalPathNameByHandle(SafeFileHandle file, StringBuilder path, uint size, uint flags);
+
+    public static string Resolve(string path) {
+        using (var handle = CreateFile(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+            if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+            var buffer = new StringBuilder(32768);
+            uint length = GetFinalPathNameByHandle(handle, buffer, (uint)buffer.Capacity, 0);
+            if (length == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
+            if (length >= buffer.Capacity) throw new ArgumentException("Resolved path is too long");
+            string finalPath = buffer.ToString();
+            if (finalPath.Length < 7 || !finalPath.StartsWith(@"\\?\", StringComparison.Ordinal) ||
+                finalPath[5] != ':' || finalPath[6] != '\\')
+                throw new ArgumentException("Resolved path must be on a drive");
+            return finalPath.Substring(4);
+        }
+    }
+}
 
 public static class ExecuteTestRegistry {
     [DllImport("advapi32.dll", CharSet=CharSet.Unicode)]
@@ -54,19 +79,53 @@ public static class ExecuteTestRegistry {
 }
 '@
 
-function Get-PackageDirectories($Exe) {
+function Test-RegisteredPackageExecutable($InstallPath, $Exe) {
+    # The manifest is read only from the already verified package, and never
+    # evaluate extension executables or dereference an external DTD.
+    try {
+        $manifest = [ExecuteTestPath]::Resolve([IO.Path]::Combine($InstallPath, 'AppxManifest.xml'))
+        if (!$manifest.StartsWith($InstallPath + '\', [StringComparison]::OrdinalIgnoreCase)) { return $false }
+        $settings = [System.Xml.XmlReaderSettings]::new()
+        $settings.XmlResolver = $null
+        $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
+        $reader = [System.Xml.XmlReader]::Create($manifest, $settings)
+        try {
+            $xml = [System.Xml.XmlDocument]::new()
+            $xml.XmlResolver = $null
+            $xml.Load($reader)
+        } finally { $reader.Dispose() }
+        foreach ($app in $xml.SelectNodes("/*[local-name()='Package']/*[local-name()='Applications']/*[local-name()='Application']")) {
+            $relative = $app.GetAttribute('Executable').Replace('/', '\')
+            if (!$relative -or [IO.Path]::IsPathRooted($relative) -or $relative -match '(^|\\)\.\.(\\|$)') { continue }
+            try { $target = [ExecuteTestPath]::Resolve([IO.Path]::Combine($InstallPath, $relative)) }
+            catch { continue }
+            if ($target.StartsWith($InstallPath + '\', [StringComparison]::OrdinalIgnoreCase) -and
+                $target.Equals($Exe, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        }
+    } catch { }
+    return $false
+}
+
+function Get-PackageLaunchInfo($Exe) {
+    $realExe = [ExecuteTestPath]::Resolve($Exe)
     $manager = [Windows.Management.Deployment.PackageManager, Windows.Management.Deployment, ContentType=WindowsRuntime]::new()
     $owner = $null
     $ownerPath = ''
     foreach ($package in $manager.FindPackagesForUser('')) {
-        try { $dir = $package.InstalledLocation.Path.TrimEnd('\') } catch { continue }
-        if ($dir.Length -gt $ownerPath.Length -and $Exe.StartsWith($dir + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        try {
+            $installed = $package.InstalledLocation.Path.TrimEnd('\')
+            if (!$installed) { continue }
+            $dir = [ExecuteTestPath]::Resolve($installed).TrimEnd('\')
+        } catch { continue }
+        if ($dir.Length -gt $ownerPath.Length -and $realExe.StartsWith($dir + '\', [StringComparison]::OrdinalIgnoreCase)) {
             $owner = $package
             $ownerPath = $dir
         }
     }
-    if ($null -eq $owner) { return }
-    $ownerPath
+    if ($null -eq $owner) { return @{ executablePath = $realExe; paths = @() } }
+
+    $paths = [System.Collections.Generic.List[string]]::new()
+    $paths.Add($ownerPath)
     # Dependencies are the resolved registrations, not a recursive disk scan.
     $pending = [System.Collections.Generic.Queue[object]]::new()
     $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -76,9 +135,21 @@ function Get-PackageDirectories($Exe) {
         $dep = $pending.Dequeue()
         if (-not $seen.Add($dep.Id.FullName)) { continue }
         $dir = $dep.InstalledLocation.Path
-        if ($dir) { $dir }
+        if ($dir) { $paths.Add($dir) }
         foreach ($child in $dep.Dependencies) { $pending.Enqueue($child) }
     }
+
+    $result = @{ executablePath = $realExe; paths = $paths.ToArray() }
+    if (Test-RegisteredPackageExecutable $ownerPath $realExe) {
+        $data = @{ packageFullName = $owner.Id.FullName; packageFamilyName = $owner.Id.FamilyName; executablePath = $realExe }
+        try {
+            $appData = [Windows.Management.Core.ApplicationDataManager, Windows.Management.Core, ContentType=WindowsRuntime]::CreateForPackageFamily($owner.Id.FamilyName)
+            try { if ($appData.LocalFolder.Path) { $data.localFolder = $appData.LocalFolder.Path } } catch { }
+            try { if ($appData.RoamingFolder.Path) { $data.roamingFolder = $appData.RoamingFolder.Path } } catch { }
+        } catch { } # No generic AppData fallback if Windows cannot expose this store.
+        $result.packageData = $data
+    }
+    return $result
 }
 
 while ($null -ne ($line = [Console]::ReadLine())) {
@@ -88,7 +159,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         $result = switch ($message.operation) {
             'registry' { [ExecuteTestRegistry]::Query($message.hive, $message.path, $message.view, $message.name, $message.read) }
             'registryWrite' { [ExecuteTestRegistry]::Write($message.hive, $message.path, $message.view, $message.name, $message.type, $message.bytes) }
-            'packages' { @{ paths = @(Get-PackageDirectories $message.exe) } }
+            'packages' { Get-PackageLaunchInfo $message.exe }
             default { throw 'Unknown Windows helper operation' }
         }
         $reply = @{ id = $message.id; value = $result }

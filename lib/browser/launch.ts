@@ -99,7 +99,7 @@ export async function runExecutable(
   }
   // Keep the launch input stable even if reading the executable is asynchronous.
   const schema = apiSetSchema === undefined ? undefined : prepareApiSetSchema(apiSetSchema);
-  const { path, cwd, commandLine } = prepareLaunch(spec);
+  const { path, cwd, commandLine, packageData } = prepareLaunch(spec);
   const base = new URL(assetsURL, document.baseURI);
   if (!base.pathname.endsWith("/")) base.pathname += "/";
   signal.throwIfAborted();
@@ -160,6 +160,7 @@ export async function runExecutable(
       isMuted,
       commandLine,
       cwd,
+      packageData,
       signal,
       onShellEvent,
       guestFiles: guestFiles(fileSystem),

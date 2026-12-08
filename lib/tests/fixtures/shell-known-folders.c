@@ -53,7 +53,29 @@ void start(void)
     check(&FOLDERID_Windows,KF_FLAG_CREATE|no_stat,NULL,E_NOTIMPL,NULL,8);
     check(&FOLDERID_Windows,no_stat,(HANDLE)(UINT_PTR)-1,E_NOTIMPL,NULL,9);
     if (SHGetKnownFolderPath(&FOLDERID_Windows,no_stat,NULL,NULL) != E_INVALIDARG) ExitProcess(10);
-    check(&FOLDERID_LocalAppData,0x00080000,NULL,E_NOTIMPL,NULL,23);
+    const DWORD package = 0x00080000;
+    if (mode == L'6') {
+        check(&FOLDERID_LocalAppData,package,NULL,S_OK,L"D:\\PackageData\\测试\\LocalState",23);
+        check(&FOLDERID_RoamingAppData,package|no_stat,NULL,S_OK,L"D:\\PackageData\\测试\\RoamingState",24);
+        check(&FOLDERID_Windows,package|no_stat,NULL,E_NOTIMPL,NULL,25);
+        check(&FOLDERID_LocalAppData,package|KF_FLAG_DEFAULT_PATH,NULL,E_NOTIMPL,NULL,26);
+        check(&FOLDERID_LocalAppData,package|0x00010000,NULL,E_NOTIMPL,NULL,27);
+        WCHAR args[] = L"C:\\shell-known-folders.exe 7";
+        STARTUPINFOW startup = { .cb = sizeof(startup) };
+        PROCESS_INFORMATION child;
+        if (!CreateProcessW(NULL,args,NULL,NULL,FALSE,0,NULL,NULL,&startup,&child)) ExitProcess(28);
+        DWORD code;
+        if (WaitForSingleObject(child.hProcess,INFINITE) != WAIT_OBJECT_0 ||
+            !GetExitCodeProcess(child.hProcess,&code) || code != 42) ExitProcess(29);
+        CloseHandle(child.hThread);
+        CloseHandle(child.hProcess);
+        ExitProcess(42);
+    }
+    check(&FOLDERID_LocalAppData,package,NULL,E_NOTIMPL,NULL,23);
+    if (mode == L'7') {
+        check(&FOLDERID_RoamingAppData,package|no_stat,NULL,E_NOTIMPL,NULL,24);
+        ExitProcess(42);
+    }
 
     if (mode == L'0') {
         check(&FOLDERID_Windows,0,NULL,E_NOTIMPL,NULL,11);

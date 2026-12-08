@@ -32,17 +32,27 @@ const registry: ExecuteRegistry = {
     };
   },
 };
-if (mode === "1") files.stat = async path => {
+if (mode === "1" || mode === "6") files.stat = async path => {
   verified.push(path);
   if (path === "E:\\Docs") return { kind: "file" };
-  if (["C:\\windows", profile + "\\Cache"].includes(path)) return { kind: "directory" };
+  if (["C:\\windows", profile + "\\Cache", "D:\\PackageData\\测试\\LocalState"].includes(path)) return { kind: "directory" };
 };
+const packageMode = mode === "6" || mode === "bad";
+const packageData = packageMode ? {
+  packageFullName: "Execute.Fixture_1.0.0.0_x64__abcdefghijkl1",
+  packageFamilyName: "Execute.Fixture_abcdefghijkl1",
+  executablePath: mode === "bad" ? "C:\\unrelated.exe" : path,
+  localFolder: "D:\\PackageData\\测试\\LocalState",
+  roamingFolder: "D:\\PackageData\\测试\\RoamingState",
+} : undefined;
 try {
-  const code = await runExecutable({path, args: [mode]}, {
+  const pending = runExecutable({path, args: [mode], packageData}, {
     assetsURL: "../assets/", display: document.querySelector<HTMLElement>("#desktop")!,
     signal: new AbortController().signal, fileSystem: files, registry: mode === "0" ? undefined : registry,
     onShellEvent() {},
   });
+  if (packageData) packageData.localFolder = "C:\\ChangedAfterLaunch";
+  const code = await pending;
   result.dataset.verified = JSON.stringify(verified);
   result.textContent = "Exit code " + code;
 } catch (error) { result.textContent = String(error); }

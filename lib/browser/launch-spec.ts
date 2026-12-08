@@ -1,5 +1,16 @@
 import { windowsPath } from "./windows-path";
 
+export interface ExecuteWindowsPackageData {
+  /** Concrete registered package identities, supplied by the workspace. */
+  readonly packageFullName: string;
+  readonly packageFamilyName: string;
+  /** Exactly the absolute executable path the workspace verified for this package. */
+  readonly executablePath: string;
+  /** Package-private paths resolved by the target Windows account. */
+  readonly localFolder?: string;
+  readonly roamingFolder?: string;
+}
+
 export interface LaunchSpec {
   /** Absolute guest Windows path to the executable. */
   path: string;
@@ -7,6 +18,8 @@ export interface LaunchSpec {
   args?: readonly string[];
   /** Absolute guest Windows working directory, defaulting to the EXE directory. */
   cwd?: string;
+  /** Optional trusted package metadata for this executable, not inherited by children. */
+  packageData?: ExecuteWindowsPackageData;
 }
 
 // Win32 supplies one command-line string. Quote each argument using the CRT
@@ -19,7 +32,31 @@ function quoteArgument(arg: string) {
   ) + '"';
 }
 
-export function prepareLaunch({ path, args = [], cwd }: LaunchSpec) {
+function packageDrivePath(input: string, limit = 260) {
+  const path = windowsPath(input);
+  if (path.toLowerCase() !== input.toLowerCase() || path.length >= limit ||
+      path.slice(3).split("\\").some(part =>
+        /[:*?"<>|\x00-\x1f]|[. ]$|^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]|conin\$|conout\$)(?:[ .]|$)/i.test(part)))
+    throw new Error("Invalid drive path in Windows package data.");
+  return path;
+}
+
+function preparePackageData(input: ExecuteWindowsPackageData, executablePath: string): ExecuteWindowsPackageData {
+  const packageFullName = input.packageFullName;
+  const packageFamilyName = input.packageFamilyName;
+  const match = /^([A-Z0-9][A-Z0-9.-]{2,49})_\d+\.\d+\.\d+\.\d+_[A-Z0-9]+_[A-Z0-9.~-]*_([A-Z0-9]{13})$/i.exec(packageFullName);
+  if (!match || (match[1] + "_" + match[2]).toLowerCase() !== packageFamilyName.toLowerCase())
+    throw new Error("Mismatched registered Windows package identities.");
+  if (packageDrivePath(input.executablePath, 2048).toLowerCase() !== executablePath.toLowerCase())
+    throw new Error("Windows package data belongs to a different executable.");
+  return Object.freeze({
+    packageFullName, packageFamilyName, executablePath,
+    localFolder: input.localFolder === undefined ? undefined : packageDrivePath(input.localFolder),
+    roamingFolder: input.roamingFolder === undefined ? undefined : packageDrivePath(input.roamingFolder),
+  });
+}
+
+export function prepareLaunch({ path, args = [], cwd, packageData }: LaunchSpec) {
   path = windowsPath(path);
   if (path.length >= 2048 || path.includes('"') || path.length === 3)
     throw new Error("Invalid guest executable path.");
@@ -36,5 +73,8 @@ export function prepareLaunch({ path, args = [], cwd }: LaunchSpec) {
   const commandLine = [path, ...args].map(quoteArgument).join(" ");
   if (commandLine.length >= 2048)
     throw new Error("The Windows command line exceeds 2,047 UTF-16 code units.");
-  return { path, cwd, commandLine };
+  return {
+    path, cwd, commandLine,
+    packageData: packageData ? preparePackageData(packageData, path) : undefined,
+  };
 }

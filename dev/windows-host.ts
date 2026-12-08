@@ -239,8 +239,23 @@ export function windowsHostPlugin(): Plugin {
           const { exe } = await json(req);
           const path = drivePath(exe);
           if (!/\.exe$/i.test(path) || !(await stat(path)).isFile()) throw new HttpError(404, "EXE not found");
-          const packages = await helper.request({ operation: "packages", exe: path }) as { paths: string[] };
-          data = { path, cwd: win32.dirname(path), packagePaths: packages.paths.map(drivePath) };
+          const packages = await helper.request({ operation: "packages", exe: path }) as {
+            executablePath: string; paths: string[];
+            packageData?: { packageFullName: string; packageFamilyName: string; executablePath: string;
+              localFolder?: string; roamingFolder?: string };
+          };
+          const executablePath = drivePath(packages.executablePath);
+          if (!/\.exe$/i.test(executablePath)) throw new HttpError(404, "EXE not found");
+          const pkg = packages.packageData;
+          data = {
+            path: executablePath, cwd: win32.dirname(executablePath), packagePaths: packages.paths.map(drivePath),
+            packageData: pkg ? {
+              packageFullName: pkg.packageFullName, packageFamilyName: pkg.packageFamilyName,
+              executablePath: drivePath(pkg.executablePath),
+              localFolder: pkg.localFolder ? drivePath(pkg.localFolder) : undefined,
+              roamingFolder: pkg.roamingFolder ? drivePath(pkg.roamingFolder) : undefined,
+            } : undefined,
+          };
         } else if (["registry/key", "registry/value", "registry/write"].includes(operation)) {
           const write = operation === "registry/write";
           const { hive, path, view, name, type, bytes } = await json(req, write ? 131072 : 65536);

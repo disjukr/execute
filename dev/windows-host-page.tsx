@@ -56,7 +56,7 @@ function HostTest() {
       if (!Array.isArray(argv) || !argv.every((item) => typeof item === "string"))
         throw Error("Arguments must be a JSON array of strings");
       const response = await post("launch", JSON.stringify({ exe: executableInput }));
-      const { path: executable, cwd, packagePaths } = await response!.json() as HostLaunch;
+      const { path: executable, cwd, packagePaths, packageData } = await response!.json() as HostLaunch;
       setLaunch(undefined);
       setOutput("");
       processScope?.abort();
@@ -104,7 +104,7 @@ function HostTest() {
             ...packagePaths.map((directory) => directory.replace(/\\+$/, "") + "\\" + name),
           ] : [],
       };
-      setLaunch({ spec: { path: executable, cwd, args: argv }, fileSystem, registry, dllSearch, apiSetSchema });
+      setLaunch({ spec: { path: executable, cwd, args: argv, packageData }, fileSystem, registry, dllSearch, apiSetSchema });
     } catch (problem) { setError(errorMessage(problem)); }
     finally { setBusy(false); }
   }

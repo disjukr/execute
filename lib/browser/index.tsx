@@ -38,7 +38,7 @@ export {
 
 export type { ExecuteLocale } from "./launch";
 
-export type { LaunchSpec } from "./launch-spec";
+export type { LaunchSpec, ExecuteWindowsPackageData } from "./launch-spec";
 export type {
   ExecuteNetwork,
   NetworkEndpoint,
