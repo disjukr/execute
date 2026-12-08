@@ -2,7 +2,8 @@
 #include <stdint.h>
 #include "font.inc"
 
-__declspec(dllimport) BOOL WINAPI ExecuteEnterOwnerModalFixture(HWND);
+typedef BOOL (WINAPI *enter_modal_fn)(HWND);
+static enter_modal_fn enter_modal;
 __declspec(dllimport) int __cdecl _cputs(const char *);
 #define FLAGS (SWP_NOACTIVATE|SWP_NOZORDER)
 #define A(v,n) do { if (!(v)) ExitProcess(n); } while (0)
@@ -30,7 +31,16 @@ static DWORD WINAPI foreign(LPVOID param)
     SetLastError(0);
     return !SetWindowPos(child,NULL,1,1,12,12,FLAGS) && GetLastError()==ERROR_ACCESS_DENIED ? 42 : 5;
 }
-static LRESULT WINAPI parent_proc(HWND,UINT,WPARAM,LPARAM);
+static void finish_probe(void)
+{
+    const HWND stale=edit;
+    A(DestroyWindow(frame) && !IsWindow(stale) && !IsWindow(panel),67);
+    A(!SetWindowPos(stale,NULL,1,2,60,22,FLAGS) && GetLastError()==ERROR_INVALID_WINDOW_HANDLE,68);
+    DeleteObject(font);
+    RemoveFontMemResourceEx(font_resource);
+    _cputs("child-descendants-clean\n");
+    ExitProcess(42);
+}
 static void physical_move(void)
 {
     phase=1;
@@ -50,7 +60,7 @@ static void nested_modal(void)
 {
     outer=CreateWindowExW(0,L"PlacementParent",L"Modal A",WS_POPUP,280,80,75,64,frame,NULL,NULL,NULL);
     inner=CreateWindowExW(0,L"PlacementParent",L"Modal B",WS_POPUP,300,118,68,57,outer,NULL,NULL,NULL);
-    A(outer && inner && ExecuteEnterOwnerModalFixture(outer) && ExecuteEnterOwnerModalFixture(inner),61);
+    A(outer && inner && enter_modal && enter_modal(outer) && enter_modal(inner),61);
     A(!SetWindowPos(edit,NULL,1,2,60,22,FLAGS) && GetLastError()==ERROR_ACCESS_DENIED &&
       rects(edit,panel,55,33,82,20),62);
     A(!IsWindowEnabled(frame) && !IsWindowEnabled(outer) && IsWindowEnabled(inner) &&
@@ -119,7 +129,7 @@ static LRESULT WINAPI subclass(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
             _cputs("restored-hit\n");
         } else if (phase==5) {
             A(downs==4,52);
-            parent_proc(frame,WM_KEYDOWN,VK_F3,0);
+            finish_probe();
         }
     }
     return CallWindowProcW(original,hwnd,msg,w,l);
@@ -146,15 +156,6 @@ static LRESULT WINAPI parent_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
         _cputs("owner-restored\n");
         return 0;
     }
-    if (msg==WM_KEYDOWN && hwnd==frame && w==VK_F3 && phase==5) {
-        const HWND stale=edit;
-        A(DestroyWindow(frame) && !IsWindow(stale) && !IsWindow(panel),67);
-        A(!SetWindowPos(stale,NULL,1,2,60,22,FLAGS) && GetLastError()==ERROR_INVALID_WINDOW_HANDLE,68);
-        DeleteObject(font);
-        RemoveFontMemResourceEx(font_resource);
-        _cputs("child-descendants-clean\n");
-        ExitProcess(42);
-    }
     return DefWindowProcW(hwnd,msg,w,l);
 }
 
@@ -175,6 +176,8 @@ void start(void)
         _cputs("scope-disabled\n");
         ExitProcess(40);
     }
+    enter_modal=(enter_modal_fn)GetProcAddress(GetModuleHandleW(L"user32.dll"),"ExecuteEnterOwnerModalFixture");
+    A(enter_modal,70);
     A(!SetWindowPos(frame,NULL,1,2,60,22,FLAGS) && GetLastError()==ERROR_ACCESS_DENIED,4);
     A(!SetWindowPos(edit,NULL,1,2,60,22,FLAGS|SWP_FRAMECHANGED) && GetLastError()==ERROR_NOT_SUPPORTED,5);
     A(!SetWindowPos(edit,NULL,1,2,60,0,FLAGS) && GetLastError()==ERROR_INVALID_PARAMETER,6);
@@ -186,7 +189,7 @@ void start(void)
     A(thread && WaitForSingleObject(thread,5000)==WAIT_OBJECT_0 &&
       GetExitCodeThread(thread,&exit) && exit==42,8);
     CloseHandle(thread);
-    const LOGFONTW face={.lfHeight=-12,.lfCharSet=HANGEUL_CHARSET,.lfFaceName=L"테스트 Sans"};
+    const LOGFONTW face={.lfHeight=-20,.lfCharSet=HANGEUL_CHARSET,.lfFaceName=L"테스트 Sans"};
     DWORD registered=0;
     font_resource=AddFontMemResourceEx((void *)font_bytes,sizeof(font_bytes),NULL,&registered);
     A(font_resource && registered && (font=CreateFontIndirectW(&face)),9);
@@ -195,6 +198,7 @@ void start(void)
     original=proc;
     /* Apply the real selected font directly before installing our tracing subclass. */
     CallWindowProcW(original,edit,WM_SETFONT,(WPARAM)font,TRUE);
+    A((HFONT)CallWindowProcW(original,edit,WM_GETFONT,0,0)==font,71);
     A((WNDPROC)SetWindowLongPtrW(edit,GWLP_WNDPROC,(LONG_PTR)subclass)==original,11);
     transient=CreateWindowExW(0,L"Edit",L"deleted",WS_VISIBLE|WS_CHILD,5,6,12,14,panel,(HMENU)3,NULL,NULL);
     A(transient && (WNDPROC)SetWindowLongPtrW(transient,GWLP_WNDPROC,(LONG_PTR)subclass)==original,12);
