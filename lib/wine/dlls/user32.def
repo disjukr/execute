@@ -75,6 +75,7 @@ GetDlgCtrlID
 GetDlgItem
 GetDlgItemTextW
 SetDlgItemTextW
+DrawTextExW
 GetNextDlgTabItem
 IsChild
 EnumWindows

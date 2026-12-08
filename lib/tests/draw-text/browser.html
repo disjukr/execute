@@ -1,0 +1,35 @@
+<!doctype html><meta charset="utf-8"><title>Guest single-line DrawTextExW</title>
+<main id="display"></main><output id="status">Running</output>
+<script type="module">
+import {runProcessGroup} from "/process-group.js";
+const status=document.querySelector("#status");
+const program="C:\\Fixture\\draw-text.exe";
+const baseURL=new URL("/assets/",document.baseURI);
+async function bytes(url) {
+  const reply=await fetch(url);
+  if (!reply.ok) throw Error("Fixture asset is unavailable: "+url);
+  return new Uint8Array(await reply.arrayBuffer());
+}
+try {
+  const module=await WebAssembly.compileStreaming(fetch("/assets/process.wasm"));
+  const files=Object.fromEntries(await Promise.all([
+    ...["kernelbase.dll","user32.dll","gdi32.dll"].map(async name=>[name,await bytes("/assets/"+name)]),
+    bytes("/fixture/draw-text.exe").then(image=>[program,image]),
+  ]));
+  let reads=0;
+  const exit=await runProcessGroup(module,files,program,()=>{},{
+    baseURL,
+    display:document.querySelector("#display"),
+    commandLine:"S",
+    readFile(path) {
+      if (path.toLowerCase()==="c:\\fixture\\executemetrics.ttf") {
+        ++reads;
+        return bytes("/fixture/execute-metrics.ttf");
+      }
+    },
+  });
+  status.textContent=JSON.stringify({exit,reads});
+} catch (error) {
+  status.textContent=JSON.stringify({error:String(error)});
+}
+</script>

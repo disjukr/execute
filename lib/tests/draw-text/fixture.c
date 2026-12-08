@@ -31,7 +31,7 @@ static void flush_native_gdi(void)
     if (flush) require(flush(),24);
 }
 
-static void layout_test(HDC dc, TEXTMETRICW tm)
+static void layout_test(HDC dc, TEXTMETRICW tm,BOOL single_line)
 {
     WCHAR mixed[]=L"A한", crlf[]=L"AA\r\n한", prefix[]=L"&A", tab[]=L"A\t한";
     SIZE mixed_extent, single_extent, double_extent, korean_extent;
@@ -46,6 +46,44 @@ static void layout_test(HDC dc, TEXTMETRICW tm)
     require(DrawTextExW(dc,mixed,-1,&bounds,DT_SINGLELINE|DT_CALCRECT|DT_NOPREFIX,&params)==tm.tmHeight &&
             bounds.left==7 && bounds.top==11 && bounds.right==7+mixed_extent.cx+8 &&
             bounds.bottom==11+tm.tmHeight && params.uiLengthDrawn==2,9);
+
+    if (single_line) {
+        bounds=(RECT){7,11,147,11+tm.tmHeight};
+        params.iLeftMargin=params.iRightMargin=0;
+        require(DrawTextExW(dc,mixed,2,&bounds,DT_SINGLELINE|DT_CALCRECT|DT_BOTTOM|DT_NOPREFIX,&params)==tm.tmHeight &&
+                bounds.right==7+mixed_extent.cx && bounds.bottom==11+tm.tmHeight && params.uiLengthDrawn==2,28);
+        bounds=(RECT){7,11,147,11+2*tm.tmHeight};
+        const INT y=11+(bounds.bottom-bounds.top)/2-mixed_extent.cy/2;
+        require(DrawTextExW(dc,mixed,2,&bounds,DT_SINGLELINE|DT_CALCRECT|DT_CENTER|DT_VCENTER|DT_NOPREFIX,&params)
+                ==y+tm.tmHeight-11 && bounds.right==7+mixed_extent.cx && bounds.bottom==y+tm.tmHeight,29);
+        bounds=(RECT){7,11,147,60};
+        require(DrawTextExW(dc,mixed,2,&bounds,DT_SINGLELINE|DT_CALCRECT|DT_EXTERNALLEADING,&params)
+                ==tm.tmHeight+tm.tmExternalLeading && bounds.bottom==11+tm.tmHeight+tm.tmExternalLeading,30);
+
+        const UINT unsupported[]={DT_CALCRECT,DT_SINGLELINE|DT_WORDBREAK,DT_SINGLELINE|DT_EXPANDTABS,
+            DT_SINGLELINE|DT_END_ELLIPSIS,DT_SINGLELINE|DT_MODIFYSTRING,DT_SINGLELINE|DT_RTLREADING};
+        for (unsigned i=0;i<sizeof(unsupported)/sizeof(*unsupported);++i) {
+            bounds=(RECT){7,11,147,60};
+            params.uiLengthDrawn=0x12345678;
+            SetLastError(0);
+            require(!DrawTextExW(dc,mixed,2,&bounds,unsupported[i],&params) &&
+                    GetLastError()==ERROR_CALL_NOT_IMPLEMENTED && params.uiLengthDrawn==0x12345678 &&
+                    bounds.right==147 && bounds.bottom==60,31);
+        }
+        WCHAR combining[]={L'A',0x0301,0},rtl[]={0x05d0,0},supplementary[]={0xd83d,0xde00,0};
+        WCHAR *unsupported_text[]={prefix,tab,crlf,combining,rtl,supplementary};
+        for (unsigned i=0;i<sizeof(unsupported_text)/sizeof(*unsupported_text);++i) {
+            params.uiLengthDrawn=0x12345678;
+            SetLastError(0);
+            require(!DrawTextExW(dc,unsupported_text[i],-1,&bounds,DT_SINGLELINE|DT_CALCRECT,&params) &&
+                    GetLastError()==ERROR_CALL_NOT_IMPLEMENTED && params.uiLengthDrawn==0x12345678 &&
+                    bounds.right==147 && bounds.bottom==60,32);
+        }
+        params.cbSize=0;
+        require(!DrawTextExW(dc,mixed,2,&bounds,DT_SINGLELINE|DT_CALCRECT,&params) &&
+                params.uiLengthDrawn==0x12345678 && bounds.right==147 && bounds.bottom==60,33);
+        return;
+    }
 
     bounds=(RECT){7,11,147,60};
     params.iLeftMargin=params.iRightMargin=0;
@@ -120,6 +158,29 @@ static void pixels_test(HDC dc,DWORD *pixels)
     require(SelectClipRgn(dc,NULL)==SIMPLEREGION && DeleteObject(clip),25);
 }
 
+static void aligned_pixels_test(HDC dc,DWORD *pixels)
+{
+    WCHAR text[]=L"A한";
+    SIZE extent;
+    const int left=8,top=6;
+    require(GetTextExtentPoint32W(dc,text,2,&extent),35);
+    const UINT flags=DT_SINGLELINE|DT_NOPREFIX|DT_NOCLIP;
+    for (unsigned center=0;center<2;++center) {
+        const int dx=center ? 7 : 11,dy=center ? 5 : 9;
+        DRAWTEXTPARAMS params={.cbSize=sizeof(params),.iRightMargin=center ? 0 : 3};
+        RECT area={left,top,left+extent.cx+(center ? 2*dx : dx+params.iRightMargin),
+                  top+extent.cy+(center ? 2*dy : dy)};
+        clear_dib(pixels);
+        require(DrawTextExW(dc,text,2,&area,flags|(center ? DT_CENTER|DT_VCENTER : DT_RIGHT|DT_BOTTOM),&params)>0 &&
+                params.uiLengthDrawn==2,36);
+        flush_native_gdi();
+        for (int y=0;y<HEIGHT;++y) for (int x=0;x<WIDTH;++x) {
+            DWORD expected=x>=dx && y>=dy ? reference[(y-dy)*WIDTH+x-dx] : 0xffffff;
+            require(rgb(pixels,x,y)==expected,37);
+        }
+    }
+}
+
 void WINAPI start(void)
 {
     HANDLE file=CreateFileW(L"C:\\Fixture\\ExecuteMetrics.ttf",GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
@@ -144,8 +205,14 @@ void WINAPI start(void)
     TEXTMETRICW metrics;
     require(GetTextMetricsW(dc,&metrics),7);
 
-    layout_test(dc,metrics);
+    const BOOL single_line=GetCommandLineW()[0]==L'S';
+    clear_dib(pixels);
+    layout_test(dc,metrics,single_line);
+    flush_native_gdi();
+    for (int y=0;y<HEIGHT;++y) for (int x=0;x<WIDTH;++x)
+        require(rgb(pixels,x,y)==0xffffff,34);
     pixels_test(dc,pixels);
+    if (single_line) aligned_pixels_test(dc,pixels);
     require(SelectObject(dc,previous_surface)==surface && SelectObject(dc,previous_font)==font &&
             DeleteObject(surface) && DeleteObject(font) && DeleteDC(dc) &&
             RemoveFontMemResourceEx(resource),26);
