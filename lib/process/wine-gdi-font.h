@@ -44,7 +44,7 @@ struct wine_gdi_font_resource {
     struct wine_gdi_font_resource *next;
     uint64_t token;
     size_t mapped;
-    unsigned refs;
+    unsigned refs,byte_size;
     struct gdi_face_design face;
     BYTE bytes[];
 };
@@ -110,6 +110,7 @@ static uint64_t wine_gdi_add_mem_font(uintptr_t input,uint32_t size,uintptr_t co
     guest_write(count,&one,4);
     wine_gdi_lock();
     face->mapped=mapped;
+    face->byte_size=size;
     face->token=token;
     face->refs=1;
     face->next=wine_gdi_memory.fonts;
@@ -250,4 +251,32 @@ static int wine_gdi_get_text_metrics(uint64_t handle,uintptr_t output)
     }
     wine_gdi_unlock();
     return ok;
+}
+
+/* GDI takes four-character table names in little-endian DWORD spelling.
+ * As in the Wine FreeType call, NULL or zero count queries the whole size.
+ * Bound requested bytes to the selected table after offset validation; do
+ * not expose adjacent tables through a nominal table view. */
+static uint32_t wine_gdi_get_font_data(uint64_t handle,uint32_t tag,uint32_t offset,
+                                      uintptr_t output,uint32_t length)
+{
+    uint32_t result=UINT32_MAX; /* GDI_ERROR */
+    wine_gdi_lock();
+    const struct wine_gdi_memory_object *dc=wine_gdi_dc(handle);
+    if (!dc || !dc->state.dc.face) goto done;
+
+    const struct wine_gdi_font_resource *face=dc->state.dc.face;
+    const struct sfnt_view font={face->bytes,face->byte_size};
+    const struct sfnt_view table=tag ? sfnt_table(font,sfnt_u16(font.bytes+4),__builtin_bswap32(tag)) : font;
+    if (!table.bytes || offset>=table.size) goto done;
+    if (!output || !length) { result=table.size; goto done; }
+
+    const uint32_t available=table.size-offset;
+    const uint32_t count=length<available ? length : available;
+    if (!guest_can_access(output,count,WRITE)) goto done;
+    guest_write(output,table.bytes+offset,count);
+    result=count;
+done:
+    wine_gdi_unlock();
+    return result;
 }

@@ -274,6 +274,53 @@ static int test_section(HDC dc,HGDIOBJ stock,WCHAR mode,const WCHAR *cmd,
 _Static_assert(sizeof(LOGFONTW)==92 && sizeof(ENUMLOGFONTEXW)==348 &&
     sizeof(ENUMLOGFONTEXDVW)==420 && sizeof(TEXTMETRICW)==60,"Pinned AMD64 font front ABI");
 
+static DWORD font_be32(const BYTE *p)
+{
+    return (DWORD)p[0]<<24 | (DWORD)p[1]<<16 | (DWORD)p[2]<<8 | p[3];
+}
+
+static int test_owned_font_bytes(HDC dc,const BYTE *original,DWORD bytes)
+{
+    /* Byte-identity check from the standalone selected-face proof, without
+       invoking or claiming its outline and raster stages. */
+    BYTE collected[sizeof(authored_font)];
+    CHECK(GetFontData(dc,0,0,NULL,0)==bytes &&
+          GetFontData(dc,0,0,collected,sizeof(collected))==bytes,123);
+    for (DWORD i=0;i<bytes;++i) CHECK(collected[i]==original[i],124);
+
+    const DWORD tables=(DWORD)original[4]<<8 | original[5];
+    DWORD hmtx_offset=0,hmtx_size=0;
+    for (DWORD i=0;i<tables;++i) {
+        const BYTE *row=original+12+i*16;
+        if (font_be32(row)==0x686d7478u) {
+            hmtx_offset=font_be32(row+8);
+            hmtx_size=font_be32(row+12);
+        }
+    }
+    CHECK(hmtx_size>=4 && hmtx_offset<bytes && hmtx_size<=bytes-hmtx_offset,125);
+    const DWORD hmtx=0x78746d68u; /* Native little-endian four-character name. */
+    BYTE slice[8];
+    for (unsigned i=0;i<sizeof(slice);++i) slice[i]=0xa5;
+    CHECK(GetFontData(dc,hmtx,1,NULL,0)==hmtx_size &&
+          GetFontData(dc,hmtx,0,NULL,UINT32_MAX)==hmtx_size &&
+          GetFontData(dc,hmtx,1,slice,0)==hmtx_size && slice[0]==0xa5 &&
+          GetFontData(dc,hmtx,1,slice,3)==3,126);
+    for (unsigned i=0;i<3;++i) CHECK(slice[i]==original[hmtx_offset+1+i],127);
+    for (unsigned i=0;i<sizeof(slice);++i) slice[i]=0xa5;
+    CHECK(GetFontData(dc,hmtx,hmtx_size-2,slice,sizeof(slice))==2 &&
+          slice[0]==original[hmtx_offset+hmtx_size-2] &&
+          slice[1]==original[hmtx_offset+hmtx_size-1],128);
+    for (unsigned i=2;i<sizeof(slice);++i) CHECK(slice[i]==0xa5,129);
+    CHECK(GetFontData(dc,hmtx,hmtx_size,slice,sizeof(slice))==GDI_ERROR &&
+          GetFontData(dc,hmtx,UINT32_MAX,slice,sizeof(slice))==GDI_ERROR &&
+          GetFontData(dc,hmtx,hmtx_size,NULL,0)==GDI_ERROR &&
+          GetFontData(dc,0x5a5a5a5au,0,slice,sizeof(slice))==GDI_ERROR &&
+          GetFontData(dc,hmtx,0,(void *)(ULONG_PTR)0x7ffe0000,4)==GDI_ERROR &&
+          slice[0]==original[hmtx_offset+hmtx_size-2] && slice[2]==0xa5,130);
+    CHECK(GetFontData(dc,0,bytes-1,slice,sizeof(slice))==1 && slice[0]==original[bytes-1],131);
+    return 42;
+}
+
 static int test_font(HDC dc,WCHAR mode,const WCHAR *cmd,const unsigned char *entries)
 {
     const LOGFONTW request={.lfHeight=-20,.lfCharSet=HANGEUL_CHARSET,
@@ -290,7 +337,7 @@ static int test_font(HDC dc,WCHAR mode,const WCHAR *cmd,const unsigned char *ent
     }
     TEXTMETRICW tm={.tmHeight=12345,.tmAscent=-7};
     CHECK(!GetTextMetricsW(dc,&tm) && tm.tmHeight==12345 && tm.tmAscent==-7 &&
-          !SelectObject(dc,font),113);
+          GetFontData(dc,0,0,NULL,0)==GDI_ERROR && !SelectObject(dc,font),113);
     DWORD count=123;
     CHECK(!AddFontMemResourceEx(authored_font,sizeof(authored_font)-4,NULL,&count) && count==123 &&
           !AddFontMemResourceEx(authored_font,sizeof(authored_font),(void *)(ULONG_PTR)1,&count) &&
@@ -298,13 +345,16 @@ static int test_font(HDC dc,WCHAR mode,const WCHAR *cmd,const unsigned char *ent
           !AddFontMemResourceEx(authored_font,sizeof(authored_font),NULL,(DWORD *)(ULONG_PTR)0x7ffe0000),114);
     HANDLE resource=AddFontMemResourceEx(authored_font,sizeof(authored_font),NULL,&count);
     CHECK(resource && count==1 && !RemoveFontMemResourceEx((HANDLE)font),115);
+    BYTE original[sizeof(authored_font)];
     volatile BYTE *clear=authored_font;
-    for (unsigned i=0;i<sizeof(authored_font);++i) clear[i]=0;
+    for (unsigned i=0;i<sizeof(authored_font);++i) { original[i]=clear[i]; clear[i]=0; }
 
     HDC two=CreateCompatibleDC(dc),three=CreateCompatibleDC(NULL);
     HFONT stock=SelectObject(dc,font);
     CHECK(two && three && stock && stock!=font && LOWORD(stock)==45 &&
           GetObjectType(stock)==OBJ_FONT && SelectObject(two,font)==stock,116);
+    int bytes_outcome=test_owned_font_bytes(dc,original,sizeof(original));
+    if (bytes_outcome!=42) return bytes_outcome;
     CHECK(GetTextMetricsW(dc,&tm) && tm.tmHeight==23 && tm.tmAscent==18 &&
           tm.tmDescent==5 && tm.tmInternalLeading==3 && tm.tmExternalLeading==0 &&
           tm.tmAveCharWidth==9 && tm.tmMaxCharWidth==11 && tm.tmWeight==400 &&
@@ -328,6 +378,9 @@ static int test_font(HDC dc,WCHAR mode,const WCHAR *cmd,const unsigned char *ent
           SelectObject(three,stock)==second && NtGdiDeleteObjectApp(second),122);
     CHECK(RemoveFontMemResourceEx(resource) && !RemoveFontMemResourceEx(resource) &&
           !SelectObject(three,font) && GetTextMetricsW(two,&tm) && tm.tmHeight==23,119);
+    bytes_outcome=test_owned_font_bytes(two,original,sizeof(original));
+    if (bytes_outcome!=42) return bytes_outcome; /* a retained DC has the exact retired face */
+    CHECK(GetFontData(three,0,0,NULL,0)==GDI_ERROR,132);
     CHECK(NtGdiDeleteObjectApp(font) && entries[24*LOWORD(font)+14] &&
           SelectObject(dc,stock)==font && entries[24*LOWORD(font)+14] &&
           GetTextMetricsW(two,&tm) && tm.tmHeight==23 && !SelectObject(dc,font),120);
@@ -335,7 +388,7 @@ static int test_font(HDC dc,WCHAR mode,const WCHAR *cmd,const unsigned char *ent
     CHECK(!GetTextMetricsW(dc,&tm) && tm.tmHeight==31337 &&
           SelectObject(two,stock)==font && !entries[24*LOWORD(font)+14] &&
           !NtGdiDeleteObjectApp(font) && !NtGdiSelectFont(two,font) &&
-          NtGdiDeleteObjectApp(stock) && DeleteDC(dc) && DeleteDC(two) && DeleteDC(three),121);
+          GetFontData(two,0,0,NULL,0)==GDI_ERROR && NtGdiDeleteObjectApp(stock) && DeleteDC(dc) && DeleteDC(two) && DeleteDC(three),121);
     return 42;
 }
 
@@ -381,7 +434,10 @@ int start(void)
     SIZE_T size=4096;
     ULONG old=0;
     CHECK(table && NtProtectVirtualMemory((HANDLE)(LONG_PTR)-1,&table,&size,PAGE_READWRITE,&old)<0,4);
+    DWORD foreign_data=0x11223344;
     CHECK(!foreign || (foreign!=dc && !CreateCompatibleDC(foreign) &&
+          GetFontData(foreign,0,0,&foreign_data,sizeof(foreign_data))==GDI_ERROR &&
+          foreign_data==0x11223344 &&
           !GetCurrentObject(foreign,OBJ_BITMAP) && !NtGdiDeleteObjectApp(foreign) && !entries[24*LOWORD(foreign)+14]),5);
     CHECK(!CreateCompatibleDC((HDC)(ULONG_PTR)0x1234) && NtGdiDeleteObjectApp(stock),6);
     HDC child=CreateCompatibleDC(dc);
