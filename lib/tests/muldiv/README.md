@@ -3,7 +3,7 @@
 This freestanding PE fixture has 58 expectations measured by a standalone AMD64
 caller against distinct native System32 `kernel32.dll` and `kernelbase.dll`
 `MulDiv` addresses. Both providers match all rows and preserve the preseeded
-Identity: Windows 10.0.26300.0, both DLLs file version 10.0.26100.9974.
+thread LastError. Native oracle identity: Windows 10.0.26300.0, both DLLs file version 10.0.26100.9974.
 The expected arithmetic results are checked into the authored probe.
 
 The row sequence tests ordinary DPI scaling, signed fractional rounding,
@@ -21,6 +21,7 @@ Build separately from the library; requires its existing Zig and Node toolchain:
 ```sh
 ZIG=/path/to/zig node build.mjs ./out
 node check.mjs /path/to/execute/runtime ./out
+CHROME=chromium node check-browser.mjs /path/to/execute/runtime ./out
 ```
 
 The build creates ordinary freestanding guest PEs with separate named eager
@@ -29,4 +30,4 @@ import paths: `kernel32.dll`, `kernelbase.dll`, and the measured API-set name
 expectations were direct named system exports, not the third alias. The test
 uses the supplied Execute runtime's explicit compact kernelbase provider and
 no host DLLs. Run with `--expect-missing-muldiv` to confirm the precise
-negative on Execute fc1099bc. No Windows host is needed for this guest check.
+negative on Execute fc1099bc or 0d5466a. No Windows host is needed for this guest check.

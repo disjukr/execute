@@ -1,0 +1,26 @@
+<!doctype html><meta charset="utf-8"><title>Guest MulDiv</title>
+<output id="status">Running</output>
+<script type="module">
+import {runProcessGroup} from "/process-group.js";
+const result=document.querySelector("#status");
+async function read(name) {
+  const response=await fetch(name);
+  if (!response.ok) throw Error("Missing fixture asset: "+name);
+  return new Uint8Array(await response.arrayBuffer());
+}
+try {
+  const core=await WebAssembly.compileStreaming(fetch("/assets/process.wasm"));
+  const base=new URL("/assets/",document.baseURI);
+  const kernelbase=await read("/assets/kernelbase.dll");
+  const runs=[];
+  for (const name of ["muldiv-kernel32.exe","muldiv-kernelbase.exe","muldiv-api-ms-win-core-largeinteger-l1-1-0.exe"]) {
+    const program="C:\\"+name, image=await read("/fixture/"+name);
+    const exit=await runProcessGroup(core,{"kernelbase.dll":kernelbase,[program]:image},program,
+      ()=>{}, {baseURL:base});
+    runs.push({name,exit});
+  }
+  result.textContent=JSON.stringify({runs});
+} catch (error) {
+  result.textContent=JSON.stringify({error:String(error)});
+}
+</script>
