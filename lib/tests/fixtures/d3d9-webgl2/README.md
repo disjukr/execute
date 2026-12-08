@@ -132,3 +132,29 @@ node lib/tests/fixtures/d3d9-webgl2/check.mjs BUILD --index32
 node lib/tests/fixtures/d3d9-webgl2/check.mjs BUILD --index32-disabled
 node lib/tests/fixtures/d3d9-webgl2/check.mjs BUILD --index32-no-capability
 ```
+
+
+The separate indexed triangle-strip fixture setting admits
+`D3DPT_TRIANGLESTRIP` with 1–16 primitives, using an existing retained
+INDEX16 or independently granted INDEX32 resource. The private worker
+checks both typed owners before reading the draw packet, then checks the
+entire exact `PrimitiveCount + 2` element span and declared signed-base
+vertex range. The renderer independently validates all selected
+indices and vertices before drawing. An index equal to the WebGL2 fixed
+primitive-restart sentinel is rejected, not interpreted as an implicit
+restart. WebGL2 records a real `TRIANGLE_STRIP` draw; the path never
+converts it to a triangle list or uploads the indices per draw.
+
+Both widths are tested on the same genuine guest HWND, including a
+nonzero start, negative base, both visible triangles, unchanged
+surroundings, and retained resource and Reset behavior. Disabled guest
+permission and missing Worker capability are distinct negatives, neither
+reads draw payload memory, and both keep the existing triangle list.
+This adds neither unindexed strips nor broader caps or default routing.
+
+```sh
+node lib/tests/fixtures/d3d9-webgl2/check.mjs BUILD --strip
+node lib/tests/fixtures/d3d9-webgl2/check.mjs BUILD --strip32
+node lib/tests/fixtures/d3d9-webgl2/check.mjs BUILD --strip-disabled
+node lib/tests/fixtures/d3d9-webgl2/check.mjs BUILD --strip-no-capability
+```
