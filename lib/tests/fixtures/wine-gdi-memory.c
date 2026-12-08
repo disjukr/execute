@@ -565,6 +565,94 @@ teardown:
     return 42;
 }
 
+static int raster_region(INT x,INT y,RECT r)
+{
+    return x>=r.left && x<r.right && y>=r.top && y<r.bottom;
+}
+
+static DWORD raster_bgrx(COLORREF color,DWORD previous)
+{
+    return (previous&0xff000000u) | ((color&0xffu)<<16) | (color&0xff00u) | ((color>>16)&0xffu);
+}
+
+static int test_raster_rectangles(HDC dc,HFONT font,HGDIOBJ stock_font,DWORD *pixels,
+                                  INT width,INT height,DWORD sentinel)
+{
+    /* Pinned Wine AMD64 GDI_HANDLE_ENTRY.UserPointer and DC_ATTR fields;
+       only the diagnostic fixture writes the projection to vary colors.
+       Both unmodified public GDI32 getters independently verify same-plane
+       state; the application setters are not part of this test tranche. */
+    const BYTE *peb=(const BYTE *)(ULONG_PTR)__readgsqword(0x60);
+    const BYTE *entries=*(const BYTE *const *)(peb+0xf8);
+    BYTE *attr=*(BYTE *const *)(entries+24*LOWORD(dc)+16);
+    CHECK(attr && *(const DWORD *)attr==(DWORD)(ULONG_PTR)dc,181);
+    *(COLORREF *)(attr+12)=RGB(0xd7,0x51,0x28);
+    *(COLORREF *)(attr+24)=RGB(0x12,0xb4,0x69);
+    const COLORREF bk=GetBkColor(dc),foreground=GetTextColor(dc);
+    CHECK(bk==RGB(0xd7,0x51,0x28) && foreground==RGB(0x12,0xb4,0x69),182);
+    const DWORD paper=raster_bgrx(bk,sentinel),ink=raster_bgrx(foreground,sentinel);
+    const WCHAR sample[]=L"A한";
+    static DWORD ordinary[64*48];
+    for (INT i=0;i<width*height;++i) pixels[i]=sentinel;
+    CHECK(TextOutW(dc,4,5,sample,2),183);
+    for (INT i=0;i<width*height;++i) ordinary[i]=pixels[i];
+
+    const RECT reversed={24,25,8,8},ordered={8,8,24,25};
+    for (UINT mode=0;mode<3;++mode) {
+        for (INT i=0;i<width*height;++i) pixels[i]=sentinel;
+        const UINT flags=mode==0 ? ETO_CLIPPED : mode==1 ? ETO_OPAQUE : ETO_CLIPPED|ETO_OPAQUE;
+        if (mode==2) CHECK(SetBkMode(dc,OPAQUE)==TRANSPARENT,184);
+        CHECK(ExtTextOutW(dc,4,5,flags,&reversed,sample,2,NULL),185+mode);
+        UINT inside_ink=0,outside_original=0,paper_count=0;
+        for (INT y=0;y<height;++y) for (INT x=0;x<width;++x) {
+            const INT i=y*width+x;
+            const int inside=raster_region(x,y,ordered);
+            const int drew=ordinary[i]==ink;
+            if (inside && drew) ++inside_ink;
+            if (!inside && drew) ++outside_original;
+            const DWORD want=(drew && (inside || mode==1)) ? ink :
+                             (inside && mode ? paper : sentinel);
+            if (pixels[i]==paper) ++paper_count;
+            CHECK(pixels[i]==want,188+mode);
+        }
+        CHECK(inside_ink && outside_original && (!!paper_count)==(mode!=0),191);
+    }
+    /* Zero-length public Unicode fill with the default stock font selected.
+       Also assert unaffected opaque background when the ordered rect lies
+       entirely outside the physically owned target. */
+    CHECK(SelectObject(dc,stock_font)==font,192);
+    for (INT i=0;i<width*height;++i) pixels[i]=sentinel;
+    const RECT beyond={7,9,INT_MIN,INT_MIN};
+    CHECK(ExtTextOutW(dc,INT_MIN,INT_MAX,ETO_OPAQUE,&beyond,NULL,0,NULL),193);
+    const RECT outside={INT_MAX,INT_MAX,INT_MAX-2,INT_MAX-5};
+    CHECK(ExtTextOutW(dc,0,0,ETO_OPAQUE|ETO_CLIPPED,&outside,NULL,0,NULL) &&
+          ExtTextOutW(dc,0,0,ETO_CLIPPED,&ordered,NULL,0,NULL) &&
+          ExtTextOutW(dc,0,0,0,NULL,NULL,0,NULL),194);
+    for (INT y=0;y<height;++y) for (INT x=0;x<width;++x)
+        CHECK(pixels[y*width+x]==(x<7 && y<9 ? paper : sentinel),195);
+
+    /* RECT is allowed to share the destination bytes. Copy it before fill;
+       no write even within an overlapping region can change later bounds. */
+    for (INT i=0;i<width*height;++i) pixels[i]=sentinel;
+    RECT *alias=(RECT *)(void *)pixels;
+    *alias=(RECT){0,0,4,2};
+    CHECK(ExtTextOutW(dc,0,0,ETO_OPAQUE,alias,NULL,0,NULL),196);
+    for (INT y=0;y<height;++y) for (INT x=0;x<width;++x) {
+        const DWORD want=y<2 && x<4 ? (y==0 ? paper&0xffffffu : paper) : sentinel;
+        CHECK(pixels[y*width+x]==want,197);
+    }
+    for (INT i=0;i<width*height;++i) pixels[i]=sentinel;
+    CHECK(SelectObject(dc,font)==stock_font && SetBkMode(dc,TRANSPARENT)==OPAQUE,198);
+    const WCHAR fail_late[]={L'A',0xeeee};
+    CHECK(!ExtTextOutW(dc,4,5,ETO_OPAQUE|ETO_CLIPPED,&ordered,fail_late,2,NULL) &&
+          !ExtTextOutW(dc,4,5,ETO_OPAQUE|ETO_CLIPPED,NULL,sample,2,NULL) &&
+          !NtGdiExtTextOutW(dc,4,5,ETO_OPAQUE,(const RECT *)(ULONG_PTR)0x1000,NULL,0,NULL,0) &&
+          !NtGdiExtTextOutW(dc,4,5,ETO_OPAQUE|ETO_IGNORELANGUAGE,&ordered,
+                            (const WCHAR *)(ULONG_PTR)0x1000,2,NULL,0),199);
+    for (INT i=0;i<width*height;++i) CHECK(pixels[i]==sentinel,200);
+    return 42;
+}
+
 static int test_native_raster(HDC dc,const WCHAR *command)
 {
     ULONG_PTR foreign=0;
@@ -591,9 +679,8 @@ static int test_native_raster(HDC dc,const WCHAR *command)
     const DWORD sentinel=0xa5dce6f0, ink=0xa5000000;
     const WCHAR actual[]=L"A한";
     for (INT i=0;i<width*height;++i) pixels[i]=sentinel;
-    /* Selected owned bytes survive retirement; this is the actual public
-       Wine TextOutW and its ordinary BIDI+guest heap call chain. */
-    CHECK(RemoveFontMemResourceEx(resource) && TextOutW(dc,4,5,actual,2),173);
+    /* Actual public Wine TextOutW and its ordinary BIDI+guest heap path. */
+    CHECK(TextOutW(dc,4,5,actual,2),173);
     UINT latin=0,korean=0;
     for (INT y=0;y<height;++y) {
         for (INT x=0;x<width;++x) {
@@ -607,6 +694,10 @@ static int test_native_raster(HDC dc,const WCHAR *command)
         }
     }
     CHECK(latin>20 && korean>20 && pixels[(5+metrics.tmAscent-11)*width+13]==sentinel,176);
+    int rectangle_outcome=test_raster_rectangles(dc,font,stock_font,pixels,width,height,sentinel);
+    if (rectangle_outcome!=42) return rectangle_outcome;
+    CHECK(RemoveFontMemResourceEx(resource) && TextOutW(dc,4,5,actual,2) &&
+          pixels[0]==sentinel && pixels[(5+metrics.tmAscent-11)*width+13]==sentinel,201);
 
     for (INT i=0;i<width*height;++i) pixels[i]=sentinel;
     const WCHAR missing[]={L'A',0xeeee},surrogate[]={L'A',0xd800};
@@ -614,8 +705,7 @@ static int test_native_raster(HDC dc,const WCHAR *command)
     const INT dx[]={16,16};
     CHECK(!TextOutW(dc,4,5,missing,2) &&
           !NtGdiExtTextOutW(dc,4,5,ETO_IGNORELANGUAGE,NULL,surrogate,2,NULL,0) &&
-          !NtGdiExtTextOutW(dc,4,5,ETO_OPAQUE|ETO_IGNORELANGUAGE,&clip,actual,2,NULL,0) &&
-          !NtGdiExtTextOutW(dc,4,5,ETO_CLIPPED|ETO_IGNORELANGUAGE,&clip,actual,2,NULL,0) &&
+          !NtGdiExtTextOutW(dc,4,5,ETO_OPAQUE|ETO_CLIPPED|ETO_IGNORELANGUAGE,&clip,missing,2,NULL,0) &&
           !NtGdiExtTextOutW(dc,4,5,ETO_IGNORELANGUAGE,NULL,actual,2,dx,0) &&
           !NtGdiExtTextOutW((HDC)foreign,4,5,ETO_IGNORELANGUAGE,NULL,actual,2,NULL,0) &&
           !NtGdiExtTextOutW((HDC)font,4,5,ETO_IGNORELANGUAGE,NULL,actual,2,NULL,0) &&

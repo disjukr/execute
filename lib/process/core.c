@@ -1862,11 +1862,11 @@ static int step(int single_slice) {
                 (uint32_t)regs.gpr[0] == WINE_GDI_EXT_TEXT_OUT_SERVICE) {
                 regs.gpr[0]=0;
                 if (wine_gdi_memory_owned() && regs.gpr[4]<VA_LIMIT &&
-                    guest_can_access(regs.gpr[4]+40,40,READ) && !stack_argument(40) &&
+                    guest_can_access(regs.gpr[4]+40,40,READ) &&
                     !stack_argument(64) && !(uint32_t)stack_argument(72))
                     regs.gpr[0]=wine_gdi_raster_text(regs.gpr[10],(int32_t)regs.gpr[2],
                         (int32_t)regs.gpr[8],(uint32_t)regs.gpr[9],
-                        stack_argument(48),(uint32_t)stack_argument(56));
+                        stack_argument(40),stack_argument(48),(uint32_t)stack_argument(56));
                 return 0;
             }
             if ((regs.rip == wine_win32u_pc[WINE_GET_PROP] && (uint32_t)regs.gpr[0]==WINE_GET_PROP_SERVICE) ||

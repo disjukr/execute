@@ -7,6 +7,8 @@
 #define WINE_RASTER_RUN 128u
 #define WINE_RASTER_WORK 4194304u
 #define WINE_RASTER_IGNORE_LANGUAGE 0x1000u
+#define WINE_RASTER_OPAQUE 0x0002u
+#define WINE_RASTER_CLIPPED 0x0004u
 
 struct wine_raster_vec { int32_t x,y; };
 struct wine_raster_edge { struct wine_raster_vec a,b; };
@@ -159,11 +161,38 @@ static int wine_raster_coverage(struct wine_raster_work *work,INT width,INT heig
     return 1;
 }
 
-static int wine_gdi_raster_text(uint64_t handle,INT x,INT y,UINT flags,
-                                uintptr_t input,UINT count)
+static int wine_raster_between(INT low,INT value,INT high)
 {
-    if (flags!=WINE_RASTER_IGNORE_LANGUAGE || !count || count>WINE_RASTER_RUN ||
-        !input || x<-65536 || x>65536 || y<-65536 || y>65536) return 0;
+    return value>=low && value<high;
+}
+
+static INT wine_raster_clamp(INT n,INT extent)
+{
+    return n<0 ? 0 : n>extent ? extent : n;
+}
+
+static void wine_raster_order_rect(struct wine_gdi_rect *rect,INT width,INT height)
+{
+    if (rect->left>rect->right) {
+        const INT temp=rect->left; rect->left=rect->right; rect->right=temp;
+    }
+    if (rect->top>rect->bottom) {
+        const INT temp=rect->top; rect->top=rect->bottom; rect->bottom=temp;
+    }
+    rect->left=wine_raster_clamp(rect->left,width);
+    rect->right=wine_raster_clamp(rect->right,width);
+    rect->top=wine_raster_clamp(rect->top,height);
+    rect->bottom=wine_raster_clamp(rect->bottom,height);
+}
+
+static int wine_gdi_raster_text(uint64_t handle,INT x,INT y,UINT flags,
+                                uintptr_t rectangle,uintptr_t input,UINT count)
+{
+    const UINT rect_flags=flags&(WINE_RASTER_OPAQUE|WINE_RASTER_CLIPPED);
+    if (flags&~(WINE_RASTER_IGNORE_LANGUAGE|WINE_RASTER_OPAQUE|WINE_RASTER_CLIPPED) ||
+        (rect_flags && !rectangle) || count>WINE_RASTER_RUN ||
+        (count && (!(flags&WINE_RASTER_IGNORE_LANGUAGE) || !input ||
+                   x<-65536 || x>65536 || y<-65536 || y>65536))) return 0;
     UINT scale=0;
     TEXTMETRICW text={0};
     DC_ATTR attr={0};
@@ -173,55 +202,71 @@ static int wine_gdi_raster_text(uint64_t handle,INT x,INT y,UINT flags,
     const struct wine_gdi_memory_object *dc=wine_gdi_dc(handle);
     const struct wine_gdi_memory_object *font=dc ? wine_gdi_font_object(dc->state.dc.font) : NULL;
     const struct wine_gdi_memory_object *bitmap=dc ? wine_gdi_dib_object(dc->state.dc.bitmap) : NULL;
-    if (font && bitmap && bitmap->state.dib.owner==handle && !bitmap->state.dib.deleted &&
-        !bitmap->state.dib.section && dc->state.dc.face && !dc->state.dc.seed) {
-        const LOGFONTW *request=&font->state.font.request;
+    if (bitmap && bitmap->state.dib.owner==handle && !bitmap->state.dib.deleted &&
+        !bitmap->state.dib.section && !dc->state.dc.seed) {
         const uintptr_t address=wine_gdi_memory.attrs+(dc-wine_gdi_memory.objects)*sizeof(attr);
-        /* NONANTIALIASED_QUALITY only; style synthesized in another driver
-         * should never be mistaken for our measured static face. */
-        if (request->lfQuality==3 && !request->lfUnderline && !request->lfStrikeOut &&
-            guest_can_access(address,sizeof(attr),READ)) {
+        if (guest_can_access(address,sizeof(attr),READ)) {
             guest_read(&attr,address,sizeof(attr));
             if (attr.hdc==handle && !attr.disabled && !attr.save_level &&
                 attr.graphics_mode==1 && attr.map_mode==1 && !attr.text_align &&
-                attr.background_mode==1 && !attr.char_extra && !attr.layout &&
-                !attr.emf && !attr.print && !(attr.text_color&0xff000000u) &&
+                (attr.background_mode==1 ||
+                 (attr.background_mode==2 && (!count ||
+                  rect_flags==(WINE_RASTER_OPAQUE|WINE_RASTER_CLIPPED)))) &&
+                !attr.char_extra && !attr.layout && !attr.emf && !attr.print &&
+                (!count || !(attr.text_color&0xff000000u)) &&
+                (!(flags&WINE_RASTER_OPAQUE) || !(attr.background_color&0xff000000u)) &&
                 !attr.wnd_org.x && !attr.wnd_org.y && !attr.vport_org.x && !attr.vport_org.y &&
-                attr.wnd_ext.x==1 && attr.wnd_ext.y==1 && attr.vport_ext.x==1 && attr.vport_ext.y==1 &&
-                sfnt_em_scale(&dc->state.dc.face->face,request->lfHeight,&scale)) {
-                face=dc->state.dc.face;
-                text=dc->state.dc.metrics;
+                attr.wnd_ext.x==1 && attr.wnd_ext.y==1 && attr.vport_ext.x==1 && attr.vport_ext.y==1) {
                 target=bitmap->state.dib;
+                if (count && font && dc->state.dc.face) {
+                    const LOGFONTW *request=&font->state.font.request;
+                    /* NONANTIALIASED_QUALITY only; synthesized decorations
+                     * and styles are outside this renderer's contract. */
+                    if (request->lfQuality==3 && !request->lfUnderline && !request->lfStrikeOut &&
+                        sfnt_em_scale(&dc->state.dc.face->face,request->lfHeight,&scale)) {
+                        face=dc->state.dc.face;
+                        text=dc->state.dc.metrics;
+                    }
+                }
             }
         }
     }
     wine_gdi_unlock();
-    if (!face || !face->face.char_map.bytes || !target.pixels ||
+    if (!target.pixels ||
         target.info.width<=0 || target.info.width>WINE_RASTER_WIDTH ||
         target.info.height>=0 || target.info.height<-WINE_RASTER_WIDTH ||
         target.info.planes!=1 || target.info.bpp!=32 || target.info.compression ||
-        scale>65536 || ((uint64_t)scale*face->face.em)>256u*65536u) return 0;
+        (count && (!face || !face->face.char_map.bytes || scale>65536 ||
+                   ((uint64_t)scale*face->face.em)>256u*65536u))) return 0;
     const INT width=target.info.width,height=-target.info.height;
     if (target.stride!=(UINT)width*4 || attr.vis_rect.left || attr.vis_rect.top ||
         attr.vis_rect.right!=width || attr.vis_rect.bottom!=height) return 0;
     struct wine_outline_directory directory;
-    if (!wine_outline_directory(face,&directory,1)) return 0;
+    if (count && !wine_outline_directory(face,&directory,1)) return 0;
 
     WORD codes[WINE_RASTER_RUN];
+    struct wine_gdi_rect rect={0,0,width,height};
     const size_t span=(size_t)count*sizeof(WORD);
     const UINT mask_size=(UINT)width*height;
     const size_t alloc=WINE_GDI_ROUND_PAGES(sizeof(struct wine_raster_work)+mask_size);
     begin_mapping();
     struct wine_raster_work *work=NULL;
-    if (guest_can_access(input,span,READ)) {
-        guest_read(codes,input,span);
-        work=vm_frames(alloc);
+    const int valid=(!rect_flags || guest_can_access(rectangle,sizeof(rect),READ)) &&
+                    (!count || guest_can_access(input,span,READ));
+    if (valid) {
+        if (rect_flags) guest_read(&rect,rectangle,sizeof(rect));
+        if (count) {
+            guest_read(codes,input,span);
+            work=vm_frames(alloc);
+        }
     }
     end_mapping();
-    if (!work) return 0;
-    __builtin_memset(work->mask,0,mask_size);
-    const INT baseline=(y+text.tmAscent)*64;
-    INT pen=x*64,result=0;
+    if (!valid || (count && !work)) return 0;
+    if (rect_flags) wine_raster_order_rect(&rect,width,height);
+    if (!work && !(flags&WINE_RASTER_OPAQUE)) return 1;
+    if (work) __builtin_memset(work->mask,0,mask_size);
+    const INT baseline=count ? (y+text.tmAscent)*64 : 0;
+    INT pen=count ? x*64 : 0,result=0;
     UINT budget=WINE_RASTER_WORK;
     for (UINT i=0;i<count;++i) {
         const WORD code=codes[i];
@@ -243,24 +288,37 @@ static int wine_gdi_raster_text(uint64_t handle,INT x,INT y,UINT flags,
         pen+=wine_gdi_cell_advance(&face->face,glyph,scale,&text)*64;
     }
 
-    /* Validate writable retained storage all at once; no late failure can
-     * leave an earlier glyph behind. Color is COLORREF (RGB components),
-     * the actual DIB stores BGRX; never touch the unused fourth byte. */
+    /* For each pixel, glyph ink has precedence over the optional explicit
+     * fill. The actual pixels do not change until every glyph and both
+     * caller spans have passed preflight. RECT was snapped by value so a
+     * caller may even place it in the selected bitmap's output memory. */
     begin_mapping();
     if (guest_can_access(target.pixels,(size_t)target.stride*height,WRITE)) {
-        const BYTE bgr[]={attr.text_color>>16,attr.text_color>>8,attr.text_color};
-        for (INT row=0;row<height;++row) {
+        const BYTE ink[]={attr.text_color>>16,attr.text_color>>8,attr.text_color};
+        const BYTE paper[]={attr.background_color>>16,attr.background_color>>8,attr.background_color};
+        const int only_rect=!work || (flags&WINE_RASTER_CLIPPED);
+        const INT top=only_rect ? rect.top : 0,bottom=only_rect ? rect.bottom : height;
+        const INT left=only_rect ? rect.left : 0,right=only_rect ? rect.right : width;
+        for (INT row=top;row<bottom;++row) {
             const uintptr_t pixels=target.pixels+(size_t)row*target.stride;
-            const BYTE *mask=work->mask+(size_t)row*width;
-            for (INT col=0;col<width;++col)
-                if (mask[col]) guest_write(pixels+(size_t)col*4,bgr,3);
+            const BYTE *mask=work ? work->mask+(size_t)row*width : NULL;
+            const int row_in=wine_raster_between(rect.top,row,rect.bottom);
+            for (INT col=left;col<right;++col) {
+                const int in=row_in && wine_raster_between(rect.left,col,rect.right);
+                if (mask && mask[col] && (!(flags&WINE_RASTER_CLIPPED) || in))
+                    guest_write(pixels+(size_t)col*4,ink,3);
+                else if (in && (flags&WINE_RASTER_OPAQUE))
+                    guest_write(pixels+(size_t)col*4,paper,3);
+            }
         }
         result=1;
     }
     end_mapping();
 done:
-    begin_mapping();
-    vm_release_frames(work,alloc);
-    end_mapping();
+    if (work) {
+        begin_mapping();
+        vm_release_frames(work,alloc);
+        end_mapping();
+    }
     return result;
 }
