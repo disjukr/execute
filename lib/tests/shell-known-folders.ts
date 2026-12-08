@@ -7,7 +7,8 @@ const drive = mode === "drive-type" || mode === "drive-type-unavailable";
 const extensionSettings = mode === "extension-settings" || mode === "extension-settings-unavailable";
 const folderItem = mode === "known-folder-item" || mode === "known-folder-item-unavailable";
 const folderPidl = mode === "known-folder-pidl" || mode === "known-folder-pidl-unavailable";
-const filename = drive ? "shell-drive-type.exe" : extensionSettings ? "shell-settings.exe" :
+const cloneSpecial = mode === "clone-special" || mode === "clone-special-unavailable";
+const filename = cloneSpecial ? "shell-clone-special.exe" : drive ? "shell-drive-type.exe" : extensionSettings ? "shell-settings.exe" :
   folderItem ? "shell-known-folder-item.exe" : folderPidl ? "shell-known-folder-pidl.exe" : "shell-known-folders.exe";
 const path = "C:\\" + filename;
 const result = document.querySelector<HTMLElement>("#result")!;
@@ -17,6 +18,34 @@ const files: ExecuteFileSystem = memoryFileSystem({
 });
 const userFolders = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
 const profile = "D:\\Profiles\\测试";
+const cloneRoot="E:\\Workspaces\\共有\\";
+const cloneRegistry: ExecuteRegistry = {
+  hasKey(key) {
+    if (key.hive!=="HKEY_CURRENT_USER" || key.path!==userFolders) throw Error("Unexpected CSIDL key");
+    return true;
+  },
+  readValue(_key,name) {
+    const paths = new Map([["AppData","Roaming"],["My Music","Missing"],["My Video","Denied"],["My Pictures","NotDirectory"]]);
+    const suffix=paths.get(name);
+    if (!suffix) throw Error("Unexpected CSIDL value");
+    return {type:1,bytes:new Uint8Array(Uint16Array.from((cloneRoot+suffix+"\0").split(""),
+      c=>c.charCodeAt(0)).buffer)};
+  },
+  writeValue() { verified.push("registry-write"); throw Error("CSIDL must not write"); },
+};
+if (mode === "clone-special") {
+  const allocator = await fetch("./shell-allocator.dll").then(response=>response.blob());
+  const read = files.readFile;
+  files.readFile = path => path.toLowerCase()==="c:\\combase.dll" ? allocator : read(path);
+  files.writeFile = () => { verified.push("filesystem-write"); throw Error("CSIDL must not write"); };
+  files.stat = async path => {
+    verified.push(path);
+    if (path===cloneRoot+"Roaming") return {kind:"directory"};
+    if (path===cloneRoot+"Denied") throw Error("Permission denied");
+    if (path===cloneRoot+"NotDirectory") return {kind:"file"};
+    if (path!==cloneRoot+"Missing") throw Error("Unexpected CSIDL path");
+  };
+}
 const registry: ExecuteRegistry = {
   hasKey(key) { return [userFolders, "Volatile Environment"].includes(key.path); },
   readValue(key, name) {
@@ -124,13 +153,15 @@ const packageData = packageMode ? {
   roamingFolder: "D:\\PackageData\\测试\\RoamingState",
 } : undefined;
 try {
-  const args = extensionSettings ? [mode === "extension-settings" ? "1" : "0"] :
+  const args = cloneSpecial ? [mode === "clone-special" ? "2" : "0"] :
+    extensionSettings ? [mode === "extension-settings" ? "1" : "0"] :
     folderItem ? [mode === "known-folder-item" ? "1" : "0"] :
     folderPidl ? [mode === "known-folder-pidl" ? "1" : "0"] :
     [drive ? (mode === "drive-type" ? "1" : "0") : mode];
   const pending = runExecutable({path, args, packageData}, {
     assetsURL: "../assets/", display: document.querySelector<HTMLElement>("#desktop")!,
     signal: new AbortController().signal, fileSystem: files, registry:
+      cloneSpecial ? (mode === "clone-special" ? cloneRegistry : undefined) :
       extensionSettings ? (mode === "extension-settings" ? settings : undefined) :
       folderPidl ? (mode === "known-folder-pidl" ? pidlRegistry : undefined) :
       mode === "0" || mode === "known-folder-item-unavailable" || drive ? undefined : registry,

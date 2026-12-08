@@ -61,7 +61,8 @@ BOOL WINAPI SHGetSpecialFolderPathW(HWND owner,LPWSTR output,int folder,BOOL cre
                             NULL,SHGFP_TYPE_CURRENT,output)==S_OK;
 }
 
-HRESULT WINAPI SHGetFolderLocation(HWND owner,int folder,HANDLE token,DWORD reserved,PIDLIST_ABSOLUTE *output)
+static HRESULT shell_csidl_location(int folder,HANDLE token,DWORD reserved,PIDLIST_ABSOLUTE *output,
+                                    BOOL from_desktop)
 {
     if (!output) return E_INVALIDARG;
     *output=NULL;
@@ -85,11 +86,37 @@ HRESULT WINAPI SHGetFolderLocation(HWND owner,int folder,HANDLE token,DWORD rese
     shell_item_task_free(path);
     if (!valid) return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
     if (canonical[0]>=L'a' && canonical[0]<=L'z') canonical[0]-=L'a'-L'A';
-    *output=shell_item_path_pidl(canonical,TRUE);
+    *output=shell_item_path_pidl_ex(canonical,TRUE,from_desktop);
     return *output ? S_OK : E_OUTOFMEMORY;
+}
+
+HRESULT WINAPI SHGetFolderLocation(HWND owner,int folder,HANDLE token,DWORD reserved,PIDLIST_ABSOLUTE *output)
+{
+    return shell_csidl_location(folder,token,reserved,output,FALSE);
 }
 
 HRESULT WINAPI SHGetSpecialFolderLocation(HWND owner,int folder,PIDLIST_ABSOLUTE *output)
 {
     return SHGetFolderLocation(owner,folder,NULL,0,output);
+}
+
+/* Wine Shell32 #89 forwards the CSIDL and optional CREATE flag to the
+ * special-folder location parser. Only return identities that this guest
+ * can really represent. CREATE can find an existing directory but cannot
+ * create a missing one; a physical PIDL always requires a verified stat. */
+PIDLIST_ABSOLUTE WINAPI SHCloneSpecialIDList(HWND owner,int csidl,BOOL create)
+{
+    DWORD folder=(DWORD)csidl;
+    const DWORD valid=0xff|CSIDL_FLAG_CREATE|CSIDL_FLAG_DONT_VERIFY|CSIDL_FLAG_NO_ALIAS;
+    if (folder&~valid) return NULL;
+    const DWORD id=folder&0xff;
+    PIDLIST_ABSOLUTE output=NULL;
+    if (id==CSIDL_DESKTOP)
+        return SUCCEEDED(SHGetSpecialFolderLocation(owner,CSIDL_DESKTOP,&output)) ? output : NULL;
+    /* My Documents is a virtual ID list here, not the physical path that the
+     * older guest SHGetFolderLocation adapter happens to expose. */
+    if (id==CSIDL_PERSONAL || !shell_csidl_folder(id)) return NULL;
+    if (create) folder|=CSIDL_FLAG_CREATE;
+    if ((folder&CSIDL_FLAG_DONT_VERIFY) && !(folder&CSIDL_FLAG_CREATE)) return NULL;
+    return SUCCEEDED(shell_csidl_location(folder,NULL,0,&output,TRUE)) ? output : NULL;
 }
