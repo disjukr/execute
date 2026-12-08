@@ -1,0 +1,36 @@
+# Guest KernelBase LoadLibraryExW
+
+This is a regular AMD64 PE entry supporting ordinary executable DLL loads
+with flags 0 and basename-only `LOAD_LIBRARY_SEARCH_SYSTEM32`. It uses the
+existing guest Wine-backed loader, relocations, dependency policy, and
+module references. The native counted-name request uses Wine's tagged
+search flags, including the tracked strict System32 dependency mode.
+The restricted mode never attempts an app-directory substitute even if a
+same-named module is already registered. No Windows filesystem or unmanaged
+native provider is accessed by the fixture.
+
+Other search modes, data/resource mappings, and unsupported flag combinations
+are rejected explicitly. A non-NULL reserved file field is invalid. The
+guest loader's existing MAX_PATH name bound and trailing ASCII-space rule
+apply. This does not add FreeLibrary or GetModuleHandleExW, support
+unloading registered images, or claim that a newer Windows process starts.
+
+The two authored AMD64 EXEs import through actual KernelBase and the
+libraryloader API set. The same basename resolves to two distinct guest
+libraries, each linked to same-named but different helper implementations.
+The fixtures ensure DllMain has run exactly once for a shared module identity,
+validate errors and NTSTATUS, and insert a real restricted dependency miss
+after its user-directory counterpart is loaded; it must remain a miss.
+The browser tests use actual process and broker Workers with an authored
+in-memory catalog. The Node test also records all mount requests and shows
+there is neither repeated mapping nor fallback.
+
+```sh
+D=lib/tests/kernelbase-load-library-ex
+node "$D/build.mjs" /tmp/execute-load-library-ex-fixtures
+node "$D/check.mjs" /path/to/old /tmp/execute-load-library-ex-fixtures stock
+node "$D/check.mjs" /path/to/new /tmp/execute-load-library-ex-fixtures
+CHROME=chromium node "$D/check-browser.mjs" /path/to/old /tmp/execute-load-library-ex-fixtures stock
+CHROME=chromium node "$D/check-browser.mjs" /path/to/new /tmp/execute-load-library-ex-fixtures
+node "$D/compare-ordinals.mjs" /path/to/old /path/to/new
+```
