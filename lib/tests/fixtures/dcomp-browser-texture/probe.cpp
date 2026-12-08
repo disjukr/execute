@@ -82,6 +82,7 @@ static void create_com_device(IDXGIAdapter1 *adapter)
     same_identity(device,d3d,true);
     require(device->QueryInterface(__uuidof(ID3D11Device),(void **)&again)==S_OK && again==d3d,115);
     again->Release();
+    require(d3d->GetDeviceRemovedReason()==S_OK,170);
     DWORD data=0;
     require(d3d->CheckFeatureSupport(D3D11_FEATURE_THREADING,&data,sizeof(data))==E_NOTIMPL,117);
 }
@@ -192,9 +193,12 @@ static void test_wire_scope(bool disabled)
     static_assert(sizeof(request)==32);
     auto call=[](request data){ return GuiRequest(nullptr,0xffff0101,2,&data); };
     if (disabled) {
+        require(call({11,0,0,0,0,0,0})==0xc00000bb,172);
         require(call({10,1,0,0,0,16,1})==0xc00000bb,161);
         return;
     }
+    require(call({11,1,0,0,0,0,0})==0xc000000d,173);
+    require(call({11,0,0,0,0,16,1})==0xc000000d,174);
     const UINT token=call({9,0,2,2,0,0,0});
     require(token && token<=0x7fffffff,162);
     require(call({10,token,0,0,0,16,1})==0xc0000005,163);
@@ -326,6 +330,10 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
         case 'C': stage(0xff00ff00); _cputs("green staged\n"); return 0;
         case 'D': require(surface->Release()==1,87); surface=nullptr;
                   require(scene->Commit()==S_OK,88); _cputs("green commit\n"); return 0;
+#ifdef EXECUTE_TEST_D3D11_COM
+        case 'K': require(d3d->GetDeviceRemovedReason()==DXGI_ERROR_DEVICE_REMOVED,171);
+                  _cputs("owning device removed\n"); return 0;
+#endif
         case 'L': require(scene->Commit()==E_FAIL,89); _cputs("lost commit refused\n"); return 0;
         case 'X': require(visual->SetContent(nullptr)==S_OK,90); _cputs("released\n"); return 0;
         case 'F': require(scene->Commit()==S_OK,91); _cputs("cleared\n"); return 0;

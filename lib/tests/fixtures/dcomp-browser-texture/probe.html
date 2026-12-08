@@ -50,6 +50,11 @@ try {
   const client=await connectGraphicsRenderer(worker);
   const device=await client.createDevice({backend:"webgpu"});
   const registry=createDxgiSnapshotRegistry(device);
+  let replacement;
+  window.createReplacement=async()=>{
+    replacement=await client.createDevice({backend:"webgpu"});
+    return replacement.device!==device.device;
+  };
   if (!rtv && (device.textureClears || device.clearTexture2D))
     throw Error("Ordinary renderer unexpectedly enabled target clears");
   if (rtv) {
@@ -102,7 +107,7 @@ try {
     window.state.exit=exit;
   } finally {
     registry.dispose();
-    client.close();
+    try { await replacement?.dispose(); } finally { client.close(); }
   }
 } catch (e) {
   window.state.error=e.stack || String(e);

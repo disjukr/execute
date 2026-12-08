@@ -55,6 +55,15 @@ static D3D11_DEVICE_CONTEXT_TYPE WINAPI d3d_context_GetType(ID3D11DeviceContext 
     return D3D11_DEVICE_CONTEXT_IMMEDIATE;
 }
 static UINT WINAPI d3d_context_GetContextFlags(ID3D11DeviceContext *iface) { return 0; }
+static HRESULT WINAPI d3d_device_GetDeviceRemovedReason(ID3D11Device *iface)
+{
+    // A retained ID3D11Device is not proof that its renderer is still alive.
+    wined3d_mutex_lock();
+    const BOOL current=live_browser_device==d3d_device_impl(iface);
+    wined3d_mutex_unlock();
+    if (!current) return DXGI_ERROR_DEVICE_REMOVED;
+    return bridge_status(gfx_call((struct gfx_request){.command=GFX_DEVICE_STATUS}));
+}
 static void WINAPI d3d_device_GetImmediateContext(ID3D11Device *iface, ID3D11DeviceContext **out)
 {
     if (!out) d3d_fixture_unsupported();

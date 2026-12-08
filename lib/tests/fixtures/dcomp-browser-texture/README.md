@@ -56,3 +56,8 @@ attachment on the same renderer and are frozen across later clears,
 with no CPU readback in the renderer. The regression also covers
 wrong profiles, stale/foreign GPU handles, disabled gates, invalid
 guest color reads, NaN colors, and device loss.
+
+The COM and RTV variants also check the native removal HRESULT: live is
+`S_OK`; losing the actual renderer changes it to
+`DXGI_ERROR_DEVICE_REMOVED`. Creating a fresh device in the same Worker
+does not heal the previous COM object or disturb its last committed image.

@@ -220,3 +220,30 @@ shape, NaN color, stale or foreign resource generations; and checks
 releases of resource and view ownership. Color assertion reads are
 outside the renderer, which prohibits CPU readback. This is not a
 public D3D11 device, feature level, or Windows/WinUI compatibility claim.
+
+### Device removal and public creation boundary
+
+The private COM fixture polls the actual browser device through
+`ID3D11Device::GetDeviceRemovedReason`. Fixture v2 command 11 is a scalar,
+zero-payload query, disabled outside the associated test process. The
+provider subscribes to the original renderer device's loss promise, so
+creating a newer device in the same Worker cannot revive an older
+aggregate. It returns `S_OK` live or `DXGI_ERROR_DEVICE_REMOVED` on
+reported loss, not guessed driver-specific HUNG/RESET causes. This
+follows the [SDK removal contract] rather than pinned Wine's current
+always-success stub.
+
+A future public `D3D11CreateDevice` must select a verified renderer profile
+before publishing COM outputs. Pinned Wine 11.23's factory negotiates
+adapter, driver type, feature-level order, initializes the DXGI aggregate,
+then queries the actual level and immediate context. Its WARP path falls
+back to another backend; that must not be exposed as browser WARP.
+Even the minimum [feature level 9_1] exceeds this fixture: 2048-size
+resources and the relevant typed usage/format combinations, vertex/pixel
+shader and input layout, buffer/resource bindings, fixed depth/blend/raster
+state and sampler functionality all need runtime conformance tests.
+The private fixture cannot advertise that level merely because it
+allocates a small BGRA8 texture and reports its loss correctly.
+
+[SDK removal contract]: https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11device-getdeviceremovedreason
+[feature level 9_1]: https://learn.microsoft.com/en-us/windows/win32/direct3d11/overviews-direct3d-11-devices-downlevel-intro
