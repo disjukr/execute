@@ -1,5 +1,5 @@
 /* Lexical PathCch subset from the pinned Wine kernelbase/path.c.
- * Extension mutation, append and Win32 filesystem-path APIs are separate
+ * Extension mutation and Win32 filesystem-path APIs are separate
  * families; don't forward those to the browser or host here. */
 #undef WINPATHCCHAPI
 #define WINPATHCCHAPI
@@ -54,22 +54,30 @@ static void *path_move(void *destination,const void *source,SIZE_T bytes)
     }
     return destination;
 }
+static SIZE_T path_bounded_length(const WCHAR *path,SIZE_T capacity)
+{
+    SIZE_T n=0;
+    while (n<capacity && path[n]) ++n;
+    return n;
+}
 static BOOL terminated_path(const WCHAR *path,SIZE_T capacity)
 {
-    if (!path) return FALSE;
-    for (SIZE_T i=0;i<capacity;i++) if (!path[i]) return TRUE;
-    return FALSE;
+    return path && path_bounded_length(path,capacity)<capacity;
 }
 
 /* Put guards around counted public buffers before Wine's unbounded string
  * helpers. Internal Wine calls already own a terminated temporary path. */
 HRESULT WINAPI wine_add_backslash_ex(WCHAR *,SIZE_T,WCHAR **,SIZE_T *);
+HRESULT WINAPI wine_append_ex(WCHAR *,SIZE_T,const WCHAR *,DWORD);
+static HRESULT WINAPI wine_remove_backslash_ex(WCHAR *,SIZE_T,WCHAR **,SIZE_T *);
 HRESULT WINAPI wine_canonicalize(WCHAR *,SIZE_T,const WCHAR *);
 HRESULT WINAPI wine_canonicalize_ex(WCHAR *,SIZE_T,const WCHAR *,DWORD);
 HRESULT WINAPI wine_strip_prefix(WCHAR *,SIZE_T);
 HRESULT WINAPI wine_strip_to_root(WCHAR *,SIZE_T);
 BOOL WINAPI wine_is_unc_ex(const WCHAR *,const WCHAR **);
 #define PathCchAddBackslashEx wine_add_backslash_ex
+#define PathCchAppendEx wine_append_ex
+#define PathCchRemoveBackslashEx wine_remove_backslash_ex
 #define PathCchCanonicalize wine_canonicalize
 #define PathCchCanonicalizeEx wine_canonicalize_ex
 #define PathCchStripPrefix wine_strip_prefix
@@ -83,7 +91,9 @@ BOOL WINAPI wine_is_unc_ex(const WCHAR *,const WCHAR **);
 #define lstrcatW path_cat
 #define memmove path_move
 #define StrRChrW path_find_last_char
+#define wcsnlen path_bounded_length
 #include "wine-pathcch.inc"
+#undef wcsnlen
 #undef StrRChrW
 #undef memmove
 #undef lstrcatW
@@ -97,6 +107,8 @@ BOOL WINAPI wine_is_unc_ex(const WCHAR *,const WCHAR **);
 #undef PathCchStripPrefix
 #undef PathCchCanonicalizeEx
 #undef PathCchCanonicalize
+#undef PathCchRemoveBackslashEx
+#undef PathCchAppendEx
 #undef PathCchAddBackslashEx
 
 HRESULT WINAPI PathCchAddBackslashEx(WCHAR *path,SIZE_T capacity,WCHAR **end,SIZE_T *remaining)
@@ -111,6 +123,22 @@ HRESULT WINAPI PathCchAddBackslashEx(WCHAR *path,SIZE_T capacity,WCHAR **end,SIZ
 HRESULT WINAPI PathCchAddBackslash(WCHAR *path,SIZE_T capacity)
 {
     return PathCchAddBackslashEx(path,capacity,NULL,NULL);
+}
+HRESULT WINAPI PathCchAppendEx(WCHAR *path,SIZE_T capacity,const WCHAR *suffix,DWORD flags)
+{
+    if (capacity>PATHCCH_MAX_CCH || !terminated_path(path,capacity)) return E_INVALIDARG;
+    return wine_append_ex(path,capacity,suffix,flags);
+}
+HRESULT WINAPI PathCchAppend(WCHAR *path,SIZE_T capacity,const WCHAR *suffix)
+{
+    return PathCchAppendEx(path,capacity,suffix,PATHCCH_NONE);
+}
+HRESULT WINAPI PathCchRemoveBackslash(WCHAR *path,SIZE_T capacity)
+{
+    WCHAR *end;
+    SIZE_T remaining;
+    if (!path) return E_INVALIDARG;
+    return wine_remove_backslash_ex(path,capacity,&end,&remaining);
 }
 HRESULT WINAPI PathCchCanonicalize(WCHAR *out,SIZE_T size,const WCHAR *in)
 {

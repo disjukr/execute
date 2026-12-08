@@ -6,13 +6,57 @@
 #define NAME_TOO_LONG HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE)
 
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
-#include "wine-removefilespec-tests.inc"
+#include "wine-pathcch-tests.inc"
 
 static BOOL eq(const WCHAR *a,const WCHAR *b)
 {
     if (!a || !b) return a==b;
     while (*a==*b && *a) { ++a; ++b; }
     return *a==*b;
+}
+
+static SIZE_T copy_ascii(WCHAR *dst,const char *src)
+{
+    SIZE_T i=0;
+    do { dst[i]=(unsigned char)src[i]; } while (src[i++]);
+    return i;
+}
+
+static void test_append_and_remove_backslash(void)
+{
+    WCHAR out[160], suffix[160], expected[160];
+    for (unsigned i=0;i<ARRAY_SIZE(append_tests);++i) {
+        const struct append_test *t=&append_tests[i];
+        copy_ascii(out,t->path1);
+        copy_ascii(suffix,t->path2);
+        copy_ascii(expected,t->result);
+        CHECK(PathCchAppend(out,ARRAY_SIZE(out),suffix)==S_OK && eq(out,expected),226);
+        copy_ascii(out,t->path1);
+        CHECK(PathCchAppendEx(out,ARRAY_SIZE(out),suffix,0)==S_OK && eq(out,expected),227);
+    }
+    copy_ascii(out,"C:\\abc");
+    CHECK(PathCchAppend(NULL,ARRAY_SIZE(out),suffix)==E_INVALIDARG &&
+          PathCchAppendEx(out,0,L"next",0)==E_INVALIDARG &&
+          PathCchAppend(out,PATHCCH_MAX_CCH+1,L"next")==E_INVALIDARG &&
+          PathCchAppend(out,7,L"next")==INSUFFICIENT_BUFFER && eq(out,L"C:\\abc"),28);
+    out[30]='!';
+    CHECK(PathCchAppend(out,ARRAY_SIZE(out),NULL)==S_OK && eq(out,L"C:\\abc") &&
+          out[30]=='!',29);
+    CHECK(PathCchAppendEx(out,ARRAY_SIZE(out),L"file.",PATHCCH_DO_NOT_NORMALIZE_SEGMENTS)==S_OK &&
+          eq(out,L"C:\\abc\\file.") && out[30]=='!',30);
+    for (unsigned i=0;i<ARRAY_SIZE(removebackslashex_tests);++i) {
+        const struct removebackslashex_test *t=&removebackslashex_tests[i];
+        SIZE_T size=copy_ascii(out,t->path_in);
+        copy_ascii(expected,t->path_out);
+        CHECK(PathCchRemoveBackslash(out,size)==t->hr && eq(out,expected),31);
+    }
+    WCHAR no_nul[4]={'d','i','r','\\'};
+    CHECK(PathCchRemoveBackslash(no_nul,ARRAY_SIZE(no_nul))==E_INVALIDARG &&
+          no_nul[3]=='\\' && PathCchRemoveBackslash(out,0)==E_INVALIDARG &&
+          PathCchRemoveBackslash(NULL,ARRAY_SIZE(out))==E_INVALIDARG,32);
+    copy_ascii(out,"C:\\tmp\\");
+    CHECK(PathCchRemoveBackslash(out,PATHCCH_MAX_CCH+1)==S_OK && eq(out,L"C:\\tmp") &&
+          PathCchRemoveBackslash(out,ARRAY_SIZE(out))==S_FALSE,33);
 }
 
 void start(void)
@@ -101,6 +145,7 @@ void start(void)
     WCHAR unicode_path[]=L"C:\\자료\\노트.txt";
     CHECK(PathCchRemoveFileSpec(unicode_path,sizeof(unicode_path)/sizeof(*unicode_path))==S_OK &&
           eq(unicode_path,L"C:\\자료"),25);
+    test_append_and_remove_backslash();
     CHECK(GetLastError()==last_error,23);
     ExitProcess(42);
 }
