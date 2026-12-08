@@ -118,10 +118,98 @@ static void check_resource_device(void)
             owner->lpVtbl->Release(owner)==1 && texture->lpVtbl->Release(texture)==0,66);
 }
 
+static void check_resource_context(void)
+{
+    IDXGIDevice *dxgi,*foreign_dxgi;
+    require(create_software_texture_device(&dxgi)==S_OK &&
+            create_software_texture_device(&foreign_dxgi)==S_OK,70);
+    software_resource_device *device,*foreign,*owner;
+    require(IDXGIDevice_QueryInterface(dxgi,&IID_ExecuteSoftwareResourceDevice,(void **)&device)==S_OK &&
+            IDXGIDevice_QueryInterface(foreign_dxgi,&IID_ExecuteSoftwareResourceDevice,(void **)&foreign)==S_OK,71);
+    software_resource_context *context,*again,*foreign_context;
+    require(device->lpVtbl->GetImmediateContext(device,&context)==S_OK &&
+            device->lpVtbl->GetImmediateContext(device,&again)==S_OK && context==again &&
+            foreign->lpVtbl->GetImmediateContext(foreign,&foreign_context)==S_OK && context!=foreign_context,72);
+    IUnknown *id,*device_id;
+    require(context->lpVtbl->QueryInterface(context,&IID_IUnknown,(void **)&id)==S_OK &&
+            device->lpVtbl->QueryInterface(device,&IID_IUnknown,(void **)&device_id)==S_OK &&
+            id!=device_id && context->lpVtbl->GetDevice(context,&owner)==S_OK && owner==device,73);
+    IUnknown_Release(id);
+    IUnknown_Release(device_id);
+    owner->lpVtbl->Release(owner);
+    again->lpVtbl->Release(again);
+    void *failed=(void *)1;
+    require(context->lpVtbl->QueryInterface(context,&IID_ID3D11DeviceContext,&failed)==E_NOINTERFACE && !failed,74);
+
+    D3D11_TEXTURE2D_DESC desc={.Width=3,.Height=2,.MipLevels=1,.ArraySize=1,.Format=DXGI_FORMAT_B8G8R8A8_UNORM,
+        .SampleDesc={1,0},.Usage=D3D11_USAGE_DEFAULT,.BindFlags=D3D11_BIND_RENDER_TARGET};
+    software_resource_texture *draw,*foreign_draw,*stage;
+    require(device->lpVtbl->CreateTexture2D(device,&desc,NULL,0,&draw)==S_OK &&
+            foreign->lpVtbl->CreateTexture2D(foreign,&desc,NULL,0,&foreign_draw)==S_OK,75);
+    desc.Width=4;
+    desc.Height=3;
+    desc.Usage=D3D11_USAGE_STAGING;
+    desc.BindFlags=0;
+    desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ|D3D11_CPU_ACCESS_WRITE;
+    require(device->lpVtbl->CreateTexture2D(device,&desc,NULL,0,&stage)==DXGI_ERROR_UNSUPPORTED && !stage,76);
+    desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    require(device->lpVtbl->CreateTexture2D(device,&desc,NULL,0,&stage)==S_OK &&
+            stage->lpVtbl->GetDesc(stage,&desc)==S_OK && desc.Usage==D3D11_USAGE_STAGING &&
+            !desc.BindFlags && desc.CPUAccessFlags==D3D11_CPU_ACCESS_READ,77);
+
+    /* Two four-byte BGRA texels per source row and an unused four-byte pad. */
+    const BYTE pixels[20]={3,1,5,255, 6,7,8,128, 0x7d,0x7d,0x7d,0x7d, 10,11,12,255, 13,14,15,255};
+    const D3D11_SUBRESOURCE_DATA source={.pSysMem=pixels,.SysMemPitch=12};
+    const RECT rect={1,0,3,2};
+    require(context->lpVtbl->UpdateSubresource(context,draw,&rect,&source,19)==E_INVALIDARG &&
+            context->lpVtbl->UpdateSubresource(context,stage,NULL,&source,20)==DXGI_ERROR_UNSUPPORTED &&
+            foreign_context->lpVtbl->UpdateSubresource(foreign_context,draw,&rect,&source,20)==E_INVALIDARG &&
+            context->lpVtbl->UpdateSubresource(context,draw,&rect,&source,20)==S_OK,78);
+    require(context->lpVtbl->CopyTextureRegion(context,stage,3,0,draw,&rect)==E_INVALIDARG &&
+            context->lpVtbl->CopyTextureRegion(context,stage,1,1,foreign_draw,&rect)==E_INVALIDARG &&
+            context->lpVtbl->CopyTextureRegion(context,draw,0,0,draw,&rect)==E_INVALIDARG,79);
+    const RECT outside={1,0,4,1};
+    require(context->lpVtbl->CopyTextureRegion(context,stage,1,1,draw,&outside)==E_INVALIDARG,80);
+
+    BYTE result[60];
+    for (UINT i=0;i<sizeof(result);++i) result[i]=0xa5;
+    IDXGISurface *projection;
+    DXGI_MAPPED_RECT map;
+    require(stage->lpVtbl->QueryInterface(stage,&IID_IDXGISurface,(void **)&projection)==S_OK &&
+            IDXGISurface_Map(projection,&map,DXGI_MAP_WRITE)==DXGI_ERROR_INVALID_CALL && !map.pBits &&
+            IDXGISurface_Map(projection,&map,DXGI_MAP_READ)==S_OK,81);
+    require(context->lpVtbl->CopyTextureRegion(context,stage,1,1,draw,&rect)==DXGI_ERROR_INVALID_CALL &&
+            context->lpVtbl->Readback(context,stage,result,sizeof(result),20)==DXGI_ERROR_INVALID_CALL &&
+            result[0]==0xa5 && IDXGISurface_Unmap(projection)==S_OK,82);
+    IDXGISurface_Release(projection);
+    require(context->lpVtbl->Readback(context,draw,result,sizeof(result),20)==DXGI_ERROR_UNSUPPORTED &&
+            context->lpVtbl->Readback(context,stage,result,55,20)==E_INVALIDARG &&
+            context->lpVtbl->Readback(context,stage,result,sizeof(result),15)==E_INVALIDARG &&
+            foreign_context->lpVtbl->Readback(foreign_context,stage,result,sizeof(result),20)==E_INVALIDARG &&
+            result[0]==0xa5,83);
+    require(context->lpVtbl->CopyTextureRegion(context,stage,1,1,draw,&rect)==S_OK &&
+            context->lpVtbl->Readback(context,stage,result,56,20)==S_OK,84);
+    require(result[0]==0 && result[15]==0 && result[16]==0xa5 &&
+            result[20]==0 && result[24]==3 && result[26]==5 && result[28]==6 && result[31]==128 &&
+            result[32]==0 && result[36]==0xa5 && result[44]==10 && result[48]==13 &&
+            result[52]==0 && result[56]==0xa5,85);
+
+    foreign_draw->lpVtbl->Release(foreign_draw);
+    foreign_context->lpVtbl->Release(foreign_context);
+    foreign->lpVtbl->Release(foreign);
+    require(IDXGIDevice_Release(foreign_dxgi)==0,86);
+    stage->lpVtbl->Release(stage);
+    draw->lpVtbl->Release(draw);
+    device->lpVtbl->Release(device);
+    require(IDXGIDevice_Release(dxgi)==1 && context->lpVtbl->GetDevice(context,&owner)==S_OK &&
+            owner->lpVtbl->Release(owner)==1 && context->lpVtbl->Release(context)==0,87);
+}
+
 void start(void)
 {
     check_typed_clear();
     check_resource_device();
+    check_resource_context();
     IDXGIDevice *device,*origin;
     require(create_software_texture_device(&device)==S_OK,1);
     IUnknown *identity,*texture_identity,*from_subobject;

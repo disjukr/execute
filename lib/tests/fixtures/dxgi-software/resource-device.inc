@@ -28,12 +28,17 @@ static HRESULT WINAPI resource_device_create(software_resource_device *self,cons
     *out=NULL;
     if (!desc || !desc->Width || !desc->Height || (!initial && size)) return E_INVALIDARG;
     if (desc->MipLevels!=1 || desc->ArraySize!=1 || desc->Format!=DXGI_FORMAT_B8G8R8A8_UNORM ||
-        desc->SampleDesc.Count!=1 || desc->SampleDesc.Quality || desc->Usage!=D3D11_USAGE_DEFAULT ||
-        desc->BindFlags!=D3D11_BIND_RENDER_TARGET || desc->CPUAccessFlags || desc->MiscFlags)
+        desc->SampleDesc.Count!=1 || desc->SampleDesc.Quality || desc->MiscFlags)
         return DXGI_ERROR_UNSUPPORTED;
+    const BOOL render=desc->Usage==D3D11_USAGE_DEFAULT && desc->BindFlags==D3D11_BIND_RENDER_TARGET &&
+                      !desc->CPUAccessFlags;
+    const BOOL staging=desc->Usage==D3D11_USAGE_STAGING && !desc->BindFlags &&
+                       desc->CPUAccessFlags==D3D11_CPU_ACCESS_READ;
+    if (!render && !staging) return DXGI_ERROR_UNSUPPORTED;
     IDXGISurface *surface;
-    HRESULT hr=create_software_render_texture(device_dxgi(self),desc->Width,desc->Height,&surface);
+    HRESULT hr=create_texture(device_dxgi(self),desc->Width,desc->Height,render,&surface);
     if (FAILED(hr)) return hr;
+    ((struct texture *)surface)->typed=TRUE;
     if (initial) hr=upload_software_texture(surface,NULL,initial->pSysMem,size,initial->SysMemPitch);
     if (SUCCEEDED(hr))
         hr=IDXGISurface_QueryInterface(surface,&IID_ExecuteSoftwareResourceTexture,(void **)out);
@@ -72,14 +77,25 @@ static HRESULT WINAPI resource_texture_device(software_resource_texture *self,so
 static HRESULT WINAPI resource_texture_desc(software_resource_texture *self,D3D11_TEXTURE2D_DESC *out)
 {
     if (!out) return E_POINTER;
-    const DXGI_SURFACE_DESC *desc=&owned_resource(self)->desc;
+    const struct texture *texture=owned_resource(self);
+    const DXGI_SURFACE_DESC *desc=&texture->desc;
+    const BOOL render=texture->render_target;
     *out=(D3D11_TEXTURE2D_DESC){.Width=desc->Width,.Height=desc->Height,.MipLevels=1,.ArraySize=1,
-        .Format=desc->Format,.SampleDesc=desc->SampleDesc,.Usage=D3D11_USAGE_DEFAULT,
-        .BindFlags=D3D11_BIND_RENDER_TARGET};
+        .Format=desc->Format,.SampleDesc=desc->SampleDesc,.Usage=render ? D3D11_USAGE_DEFAULT : D3D11_USAGE_STAGING,
+        .BindFlags=render ? D3D11_BIND_RENDER_TARGET : 0,.CPUAccessFlags=render ? 0 : D3D11_CPU_ACCESS_READ};
+    return S_OK;
+}
+static HRESULT WINAPI resource_device_context(software_resource_device *self,software_resource_context **out)
+{
+    if (!out) return E_POINTER;
+    struct device *d=CONTAINING_RECORD(self,struct device,resource);
+    device_retain(&d->iface);
+    *out=&d->context;
     return S_OK;
 }
 static const struct software_resource_device_vtable resource_device_vtable={
-    resource_device_query,resource_device_retain,resource_device_release,resource_device_create,resource_device_clear
+    resource_device_query,resource_device_retain,resource_device_release,resource_device_create,resource_device_clear,
+    resource_device_context
 };
 static const struct software_resource_texture_vtable resource_texture_vtable={
     resource_texture_query,resource_texture_retain,resource_texture_release,resource_texture_device,resource_texture_desc

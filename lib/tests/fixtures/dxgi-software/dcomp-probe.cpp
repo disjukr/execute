@@ -7,7 +7,6 @@
 extern "C" {
 __declspec(dllimport) HRESULT ExecuteTestGetResource(IDXGISurface *,software_resource_texture **);
 __declspec(dllimport) HRESULT ExecuteTestCreateSoftwareDevice(IDXGIDevice **);
-__declspec(dllimport) HRESULT ExecuteTestUpload(IDXGISurface *,const RECT *,const void *,SIZE_T,UINT);
 __declspec(dllimport) int _cputs(const char *);
 }
 
@@ -21,6 +20,42 @@ static void color_bytes(BYTE *bytes,unsigned pixels,UINT color)
 {
     for (unsigned i=0;i<pixels;++i)
         for (unsigned k=0;k<4;++k) bytes[i*4+k]=(BYTE)(color>>(k*8));
+}
+static software_resource_context *get_context(IDXGISurface *surface,software_resource_texture **texture,
+                                               software_resource_device **device)
+{
+    software_resource_context *context;
+    require(ExecuteTestGetResource(surface,texture)==S_OK &&
+            (*texture)->lpVtbl->GetDevice(*texture,device)==S_OK &&
+            (*device)->lpVtbl->GetImmediateContext(*device,&context)==S_OK,35);
+    return context;
+}
+static void upload_full(IDXGISurface *surface,const void *pixels,SIZE_T count,UINT pitch,bool readback)
+{
+    software_resource_texture *texture;
+    software_resource_device *device;
+    software_resource_context *context=get_context(surface,&texture,&device);
+    const D3D11_SUBRESOURCE_DATA upload={pixels,pitch,0};
+    require(context->lpVtbl->UpdateSubresource(context,texture,nullptr,&upload,count)==S_OK,36);
+    if (readback) {
+        D3D11_TEXTURE2D_DESC desc;
+        require(texture->lpVtbl->GetDesc(texture,&desc)==S_OK && desc.Width==7 && desc.Height==5,37);
+        desc.Usage=D3D11_USAGE_STAGING;
+        desc.BindFlags=0;
+        desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        software_resource_texture *staging;
+        require(device->lpVtbl->CreateTexture2D(device,&desc,nullptr,0,&staging)==S_OK,38);
+        require(context->lpVtbl->CopyTextureRegion(context,staging,0,0,texture,nullptr)==S_OK,39);
+        BYTE output[5][40];
+        output[0][28]=0xa5;
+        require(context->lpVtbl->Readback(context,staging,output,sizeof(output),40)==S_OK &&
+                output[0][2]==255 && output[0][3]==255 && output[0][17]==128 && output[0][19]==128 &&
+                output[4][17]==128 && output[0][28]==0xa5,40);
+        staging->lpVtbl->Release(staging);
+    }
+    context->lpVtbl->Release(context);
+    device->lpVtbl->Release(device);
+    texture->lpVtbl->Release(texture);
 }
 static void begin_full()
 {
@@ -37,7 +72,7 @@ static void begin_full()
         color_bytes(pixels[row],4,0xffff0000u);
         color_bytes(pixels[row]+16,3,0x80008000u);
     }
-    require(ExecuteTestUpload(held_update,nullptr,pixels,sizeof(pixels),32)==S_OK,14);
+    upload_full(held_update,pixels,sizeof(pixels),32,true);
     require(scene->Commit()==S_OK,15); // An open draw is not yet visible.
     _cputs("open\n");
 }
@@ -58,7 +93,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
             require(surface->EndDraw()==S_OK && surface->EndDraw()==(HRESULT)0x88980802,16);
             BYTE afterward[140];
             color_bytes(afterward,35,0xff00ffffu);
-            require(ExecuteTestUpload(held_update,nullptr,afterward,sizeof(afterward),28)==S_OK,17);
+            upload_full(held_update,afterward,sizeof(afterward),28,false);
             held_update->Release();
             held_update=nullptr;
             _cputs("ended\n");
@@ -72,17 +107,20 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
             require(surface->BeginDraw(&rect,__uuidof(IDXGISurface),(void **)&updates,&offset)==S_OK,19);
             DXGI_SURFACE_DESC desc;
             require(updates->GetDesc(&desc)==S_OK && desc.Width==2 && desc.Height==2 && !offset.x && !offset.y,20);
-            software_resource_texture *texture;
+            software_resource_texture *texture,*scratch;
             software_resource_device *owner;
+            software_resource_context *context=get_context(updates,&texture,&owner);
             D3D11_TEXTURE2D_DESC typed_desc;
-            require(ExecuteTestGetResource(updates,&texture)==S_OK &&
-                    texture->lpVtbl->GetDevice(texture,&owner)==S_OK &&
-                    texture->lpVtbl->GetDesc(texture,&typed_desc)==S_OK &&
+            require(texture->lpVtbl->GetDesc(texture,&typed_desc)==S_OK &&
                     typed_desc.Width==2 && typed_desc.Height==2 &&
-                    typed_desc.BindFlags==D3D11_BIND_RENDER_TARGET,21);
+                    typed_desc.BindFlags==D3D11_BIND_RENDER_TARGET &&
+                    owner->lpVtbl->CreateTexture2D(owner,&typed_desc,nullptr,0,&scratch)==S_OK,21);
             updates->Release();
             const FLOAT yellow[4]={1.5f,1.0f,-0.25f,1.0f};
-            require(owner->lpVtbl->ClearRenderTarget(owner,texture,yellow)==S_OK,34);
+            require(owner->lpVtbl->ClearRenderTarget(owner,scratch,yellow)==S_OK &&
+                    context->lpVtbl->CopyTextureRegion(context,texture,0,0,scratch,nullptr)==S_OK,34);
+            scratch->lpVtbl->Release(scratch);
+            context->lpVtbl->Release(context);
             texture->lpVtbl->Release(texture);
             owner->lpVtbl->Release(owner);
             require(surface->EndDraw()==S_OK && visual->SetOffsetX(6)==S_OK,22);

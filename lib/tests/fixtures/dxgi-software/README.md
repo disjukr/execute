@@ -33,12 +33,19 @@ rejects non-NULL renderers. It is not a WARP or D3D11 device and does not expose
 a feature level, shader pipeline, swapchain or Direct2D drawing context.
 
 The guest PE gets an actual same-device DXGI texture from BeginDraw and
-fills its bytes with the explicit fixture uploader, then clears a later
-dirty rectangle through the texture's typed resource device. The private
+fills its bytes through the private immediate context, then copies to a
+read-only staging texture and checks the padded CPU readback. To change the
+dirty rectangle it clears a separate typed render texture and copies those
+pixels into the update texture before EndDraw. The private
 resource device takes the SDK texture descriptor and copies initial pitched
 bytes before publishing any result. The texture and its DXGI projection share
 one controlling IUnknown; GetDevice through either returns the actual owning
-device, not a wrapper around another device. Chromium asserts real
+device, not a wrapper around another device.
+The context has its own reference-counted identity and keeps the same
+device alive. Its synchronous upload/copy/readback implement a single
+BGRA8 mip and array layer, reject cross-device or self-copy, mapped resources,
+invalid pitches and out-of-bounds boxes, and only permit context readback
+from CPU-read staging textures. Chromium asserts real
 canvas pixels: no update until EndDraw **and** Commit, correct blending of
 premultiplied BGRA, a dirty rectangle that moves atomically with its visual
 while preserving surrounding pixels, and detached content disappearing only

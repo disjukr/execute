@@ -6,7 +6,13 @@
 
 const IID IID_ExecuteSoftwareResourceDevice={0x65eec910,0xdebc,0x4106,{0x9d,0x80,0x36,0xef,0x3f,0x8d,0xca,0x51}};
 const IID IID_ExecuteSoftwareResourceTexture={0x011fa76d,0x3fb6,0x46d8,{0xad,0x87,0xdb,0xbd,0xdc,0xcb,0x8b,0x1c}};
-struct device { IDXGIDevice iface; software_resource_device resource; ULONG refs; };
+const IID IID_ExecuteSoftwareResourceContext={0xf76f02fd,0x06f7,0x4ea0,{0xa4,0x28,0xbc,0x25,0xd4,0x81,0x07,0x44}};
+struct device {
+    IDXGIDevice iface;
+    software_resource_device resource;
+    software_resource_context context;
+    ULONG refs;
+};
 struct texture {
     IDXGISurface iface;
     software_resource_texture resource;
@@ -14,13 +20,14 @@ struct texture {
     IDXGIDevice *device;
     DXGI_SURFACE_DESC desc;
     UINT pitch;
-    BOOL mapped, render_target;
+    BOOL mapped, render_target, typed;
     BYTE pixels[];
 };
 static const IDXGIDeviceVtbl device_vtable;
 static const IDXGISurfaceVtbl texture_vtable;
 static const struct software_resource_device_vtable resource_device_vtable;
 static const struct software_resource_texture_vtable resource_texture_vtable;
+static const struct software_resource_context_vtable resource_context_vtable;
 
 static BOOL same_iid(REFIID a, REFIID b)
 {
@@ -67,7 +74,7 @@ static HRESULT WINAPI texture_query(IDXGISurface *iface, REFIID iid, void **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
-    if (same_iid(iid,&IID_ExecuteSoftwareResourceTexture) && ((struct texture *)iface)->render_target)
+    if (same_iid(iid,&IID_ExecuteSoftwareResourceTexture) && ((struct texture *)iface)->typed)
         *out=&((struct texture *)iface)->resource;
     else if (same_iid(iid,&IID_IUnknown) || same_iid(iid,&IID_IDXGIObject) ||
              same_iid(iid,&IID_IDXGIDeviceSubObject) || same_iid(iid,&IID_IDXGISurface)) *out=iface;
@@ -90,7 +97,8 @@ static HRESULT WINAPI texture_map(IDXGISurface *iface, DXGI_MAPPED_RECT *out, UI
     if (!out) return E_POINTER;
     *out=(DXGI_MAPPED_RECT){0};
     struct texture *s=(struct texture *)iface;
-    if (s->mapped || !flags || (flags&~(DXGI_MAP_READ|DXGI_MAP_WRITE))) return DXGI_ERROR_INVALID_CALL;
+    if (s->mapped || !flags || (flags&~(DXGI_MAP_READ|DXGI_MAP_WRITE)) ||
+        (s->typed && !s->render_target && (flags&DXGI_MAP_WRITE))) return DXGI_ERROR_INVALID_CALL;
     s->mapped=TRUE;
     *out=(DXGI_MAPPED_RECT){.Pitch=s->pitch,.pBits=s->pixels};
     return S_OK;
@@ -155,6 +163,7 @@ HRESULT create_software_texture_device(IDXGIDevice **out)
     if (!d) return E_OUTOFMEMORY;
     d->iface.lpVtbl=&device_vtable;
     d->resource.lpVtbl=&resource_device_vtable;
+    d->context.lpVtbl=&resource_context_vtable;
     d->refs=1;
     *out=&d->iface;
     return S_OK;
@@ -294,3 +303,4 @@ HRESULT clear_software_texture_view(IDXGIDevice *device, software_texture_view *
 }
 
 #include "resource-device.inc"
+#include "resource-context.inc"
