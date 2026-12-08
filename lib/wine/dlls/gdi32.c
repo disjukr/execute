@@ -49,8 +49,11 @@ static void free_brush_pattern(struct brush_pattern *pattern) { free(pattern->in
 static HBRUSH white_brush,black_brush,hollow_brush;
 static HBRUSH create_hollow_brush(void);
 static HPEN black_pen,white_pen,null_pen;
+static HFONT system_font;
+static HFONT get_system_font(void);
 HGDIOBJ WINAPI GetStockObject(int index)
 {
+    if (index==SYSTEM_FONT) return get_system_font();
     if (index==WHITE_BRUSH || index==BLACK_BRUSH || index==HOLLOW_BRUSH) {
         pthread_mutex_lock(&gdi_lock);
         HBRUSH *slot=index==WHITE_BRUSH ? &white_brush : index==BLACK_BRUSH ? &black_brush : &hollow_brush;
@@ -133,6 +136,45 @@ static void *region_memcpy(void *dst, const void *src, SIZE_T size)
 {
     __movsb(dst, src, size);
     return dst;
+}
+/* Logical HFONT objects are independent of physical font discovery. Adapted
+ * from Wine gdi32/text.c and win32u/font.c (NtGdiHfontCreate/FONT_GetObjectW).
+ * Do not perform a font lookup here: even an absent face is a valid request. */
+struct logical_font {
+    struct gdi_obj_header header;
+    LOGFONTW logfont;
+};
+HFONT WINAPI CreateFontIndirectW(const LOGFONTW *request)
+{
+    if (!request) return NULL;
+    struct logical_font *font=malloc(sizeof(*font));
+    if (!font) return NULL;
+    region_memcpy(&font->logfont,request,sizeof(*request));
+    HFONT handle=alloc_gdi_handle(&font->header,NTGDI_OBJ_FONT,NULL);
+    if (!handle) free(font);
+    return handle;
+}
+static HFONT get_system_font(void)
+{
+    /* Logical descriptor from Wine win32u/gdiobj.c's ANSI, 96-DPI profile.
+     * Compact GDI does not yet realize or rasterize the requested face. */
+    static const LOGFONTW request={
+        .lfHeight=16,.lfWidth=7,.lfWeight=FW_BOLD,.lfCharSet=ANSI_CHARSET,
+        .lfPitchAndFamily=VARIABLE_PITCH|FF_SWISS,.lfFaceName=L"System",
+    };
+    pthread_mutex_lock(&gdi_lock);
+    if (!system_font) {
+        HFONT handle=CreateFontIndirectW(&request);
+        struct logical_font *font=GDI_GetObjPtr(handle,NTGDI_OBJ_FONT);
+        if (font) {
+            font->header.system=TRUE;
+            system_font=handle;
+            GDI_ReleaseObj(handle);
+        }
+    }
+    HFONT handle=system_font;
+    pthread_mutex_unlock(&gdi_lock);
+    return handle;
 }
 static inline INT GDI_ROUND(double value)
 {
@@ -502,8 +544,9 @@ static BOOL NtGdiDeleteObjectApp(HGDIOBJ handle)
     GDI_HANDLE_ENTRY *entry = handle_entry(handle);
     BOOL deleted;
     UINT type=entry ? entry->ExtType << NTGDI_HANDLE_TYPE_SHIFT : 0;
-    if ((type==NTGDI_OBJ_BITMAP || type==NTGDI_OBJ_BRUSH || type==NTGDI_OBJ_PEN) &&
-        entry_obj(entry)->selcount) {
+    if (type==NTGDI_OBJ_FONT && entry_obj(entry)->system) deleted=TRUE;
+    else if ((type==NTGDI_OBJ_BITMAP || type==NTGDI_OBJ_BRUSH || type==NTGDI_OBJ_PEN ||
+              type==NTGDI_OBJ_FONT) && entry_obj(entry)->selcount) {
         /* Wine defers removal until the DC releases its selection. */
         entry_obj(entry)->deleted=TRUE;
         deleted=TRUE;
@@ -524,6 +567,7 @@ static void free_dc_ptr(DC *dc)
     if (dc->hClipRgn) NtGdiDeleteObjectApp(dc->hClipRgn);
     GDI_dec_ref_count(dc->hBrush);
     GDI_dec_ref_count(dc->hPen);
+    GDI_dec_ref_count(dc->hFont);
     if (dc->physDev!=&dc->nulldrv) {
         browser_device *device=(browser_device *)dc->physDev;
         if (device->bitmap) GDI_dec_ref_count(device->bitmap);
@@ -539,6 +583,10 @@ HDC DisplayDC(HWND hwnd,int width,int height,HMENU menu)
     if (width<=0 || height<=0 || width>4096 || height>4096) return NULL;
     DC *dc=alloc_dc_ptr(NTGDI_OBJ_DC);
     if (!dc) return NULL;
+    if (!(dc->hFont=GDI_inc_ref_count(get_system_font()))) {
+        free_dc_ptr(dc);
+        return NULL;
+    }
     browser_device *device=calloc(1,sizeof(*device));
     if (!device) { free_dc_ptr(dc); return NULL; }
     dc->attr->vis_rect=dc->device_rect=(RECT){0,0,width,height};
@@ -1109,7 +1157,25 @@ HBITMAP WINAPI CreateCompatibleBitmap(HDC hdc,int width,int height)
     release_dc_ptr(dc);
     return result;
 }
-INT WINAPI GetObjectW(HGDIOBJ handle,int bytes,void *out)
+static INT get_logical_font(HGDIOBJ handle,int bytes,void *out,BOOL *is_font)
+{
+    struct logical_font *font=GDI_GetObjPtr(handle,NTGDI_OBJ_FONT);
+    if (!(*is_font=(font!=NULL))) return 0;
+    INT result=sizeof(LOGFONTW);
+    if (out) {
+        if ((ULONG_PTR)out<0x10000) {
+            RtlSetLastWin32Error(ERROR_NOACCESS);
+            result=0;
+        } else if (bytes<=0) result=0;
+        else {
+            if (bytes<result) result=bytes;
+            region_memcpy(out,&font->logfont,result);
+        }
+    }
+    GDI_ReleaseObj(handle);
+    return result;
+}
+static INT get_bitmap_object(HGDIOBJ handle,int bytes,void *out)
 {
     struct dib_bitmap *bitmap=GDI_GetObjPtr(handle,NTGDI_OBJ_BITMAP);
     if (!bitmap) return 0;
@@ -1138,10 +1204,17 @@ INT WINAPI GetObjectW(HGDIOBJ handle,int bytes,void *out)
     GDI_ReleaseObj(handle);
     return result;
 }
+INT WINAPI GetObjectW(HGDIOBJ handle,int bytes,void *out)
+{
+    BOOL is_font;
+    INT result=get_logical_font(handle,bytes,out,&is_font);
+    return is_font ? result : get_bitmap_object(handle,bytes,out);
+}
 INT WINAPI GetObjectA(HGDIOBJ handle,int bytes,void *out)
 {
-    /* BITMAP and DIBSECTION contain no strings. */
-    return GetObjectW(handle,bytes,out);
+    /* ANSI font conversion is not part of the logical Unicode font path.
+     * Keep the existing BITMAP/DIBSECTION behavior; never return LOGFONTW. */
+    return get_bitmap_object(handle,bytes,out);
 }
 /* Bounded GetDIBits port of the matching/extents subset of Wine's
  * NtGdiGetDIBitsInternal. No implicit scaling, quantization or RLE. */
@@ -1277,6 +1350,18 @@ static HPEN select_cosmetic_pen(HDC hdc,HPEN pen)
 }
 HGDIOBJ WINAPI SelectObject(HDC h,HGDIOBJ obj)
 {
+    if (GDI_GetObjPtr(obj,NTGDI_OBJ_FONT)) {
+        DC *dc=get_dc_ptr(h);
+        HFONT previous=NULL;
+        if (dc) {
+            previous=dc->hFont;
+            dc->hFont=GDI_inc_ref_count(obj);
+            GDI_dec_ref_count(previous);
+            release_dc_ptr(dc);
+        }
+        GDI_ReleaseObj(obj);
+        return previous;
+    }
     if (GDI_GetObjPtr(obj,NTGDI_OBJ_PEN)) {
         HPEN previous=select_cosmetic_pen(h,obj);
         GDI_ReleaseObj(obj);

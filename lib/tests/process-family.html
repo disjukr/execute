@@ -15,6 +15,7 @@ try {
     : location.search === '?char-upper' ? 'user32-char-upper.exe'
     : location.search === '?kernel32-fls' ? 'kernel32-fls.exe'
     : location.search === '?gdi-region' ? 'gdi-region-window.exe'
+    : location.search === '?gdi-font' ? 'gdi-logical-font.exe'
     : location.search === '?comdlg32-common' ? 'comdlg32-common-thread.exe'
     : location.search === '?x87' ? 'x87-thread-startup.exe'
     : location.search === '?dwm' ? 'dwm-browser.exe'
@@ -57,8 +58,8 @@ try {
     win32u.set(new TextEncoder().encode('Wine builtin DLL\0'),0x40);
     files['win32u.dll']=win32u;
   }
-  if (browserFixture) {
-    const dlls = ['kernelbase.dll', 'user32.dll', 'gdi32.dll', 'dwmapi.dll', 'dcomp.dll'];
+  if (browserFixture || name === 'gdi-logical-font.exe') {
+    const dlls = name === 'gdi-logical-font.exe' ? ['gdi32.dll'] : ['kernelbase.dll', 'user32.dll', 'gdi32.dll', 'dwmapi.dll', 'dcomp.dll'];
     if (dragFixture || shellChangeFixture) dlls.push('shell32.dll');
     await Promise.all(dlls.map(async name => {
       files[name] = new Uint8Array(await (await fetch(new URL(name, baseURL))).arrayBuffer());
