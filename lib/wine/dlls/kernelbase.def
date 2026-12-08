@@ -15,6 +15,7 @@ SetLastError
 GetACP
 MultiByteToWideChar
 WideCharToMultiByte
+HeapQueryInformation
 LocalAlloc
 LocalFree
 GlobalAlloc

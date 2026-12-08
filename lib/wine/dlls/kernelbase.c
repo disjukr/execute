@@ -67,6 +67,16 @@ static BOOL set_ntstatus(NTSTATUS status)
     if (status) resource_error(RtlNtStatusToDosErrorNoTeb(status));
     return !status;
 }
+/* Like Wine's Win32 heap wrapper, translate failure into both TEB slots.
+ * Avoid changing other compact KernelBase NTSTATUS adapters. */
+__declspec(dllimport) NTSTATUS WINAPI RtlQueryHeapInformation(HANDLE, HEAP_INFORMATION_CLASS, void *, SIZE_T, SIZE_T *);
+__declspec(dllimport) void WINAPI RtlSetLastWin32ErrorAndNtStatusFromNtStatus(NTSTATUS);
+BOOL WINAPI HeapQueryInformation(HANDLE heap, HEAP_INFORMATION_CLASS type, void *out, SIZE_T bytes, SIZE_T *written)
+{
+    NTSTATUS status = RtlQueryHeapInformation(heap, type, out, bytes, written);
+    if (status) RtlSetLastWin32ErrorAndNtStatusFromNtStatus(status);
+    return !status;
+}
 #include "wine-functions.inc"
 
 UINT WINAPI GetACP(void) { return ANSI_CP; }
