@@ -247,3 +247,31 @@ allocates a small BGRA8 texture and reports its loss correctly.
 
 [SDK removal contract]: https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11device-getdeviceremovedreason
 [feature level 9_1]: https://learn.microsoft.com/en-us/windows/win32/direct3d11/overviews-direct3d-11-devices-downlevel-intro
+
+### Private immutable vertex buffer
+
+The explicit `d3d11VertexFixture` build supports a narrow
+`ID3D11Device::CreateBuffer` descriptor: `IMMUTABLE`, exactly
+`VERTEX_BUFFER`, no CPU/misc/structured flags, nonzero four-byte-aligned
+size at most 64 KiB, and supplied initialization data. A null output
+validates without uploading, per the [CreateBuffer contract]. Image pitch
+fields do not affect the buffer's byte span. The real SDK
+`ID3D11Buffer`/DeviceChild/Resource identities hold their owning device
+until final release, using shape methods extracted from the pinned
+Wine source with notices.
+
+Existing private v2 command 12 takes only that exact byte span. The
+process validates the guest range and forwards a bounded owned copy, not
+a guest pointer. The existing WebGPU renderer creates a vertex-only GPU
+buffer mapped at creation; it supplies no later write API. The typed
+worker checks ownership, generation, budget and loss. Command 4 releases
+the issued resource as before.
+
+The browser fixture renders a deliberately asymmetric triangle with a
+fixed **test-side** shader directly from that GPUBuffer after the guest
+rewrites its CPU array. It checks original raster pixels, no renderer
+readback, and rejects wrong type, spoofed type, stale generation, foreign
+device, and removed device. This neither adds a real guest shader/Draw
+entry point nor expands the ordinary device's feature profile.
+
+[CreateBuffer contract]: https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11device-createbuffer

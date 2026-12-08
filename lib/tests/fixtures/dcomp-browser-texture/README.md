@@ -61,3 +61,13 @@ The COM and RTV variants also check the native removal HRESULT: live is
 `S_OK`; losing the actual renderer changes it to
 `DXGI_ERROR_DEVICE_REMOVED`. Creating a fresh device in the same Worker
 does not heal the previous COM object or disturb its last committed image.
+
+Use `--vertex-fixture` to additionally validate the narrow immutable
+SDK vertex-buffer profile. It transfers real AMD64 initial data to a
+vertex-only WebGPU buffer. After the guest mirrors the source positions,
+the fixture shader still draws the original left-hand triangle into a
+same-device snapshot, without a renderer CPU readback. The Resource IID
+keeps the GPU buffer alive after the original interface is released.
+Final release, generation reuse, a foreign renderer device, and actual
+device loss each prevent further use of the stale handle. No guest
+shader pipeline or public D3D11 feature level is enabled.

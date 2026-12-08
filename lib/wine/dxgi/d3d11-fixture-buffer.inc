@@ -1,0 +1,99 @@
+/*
+ * Opt-in immutable D3D11 vertex buffer over a real same-owner WebGPU buffer.
+ * SDK base shape and lifetimes follow Wine 11.23 dlls/d3d11/buffer.c.
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+struct fixture_buffer {
+    ID3D11Buffer iface;
+    ID3D11Device *device;
+    D3D11_BUFFER_DESC desc;
+    struct wined3d_private_store private_store;
+    UINT resource;
+    LONG refs;
+};
+static struct fixture_buffer *d3d_buffer_impl(ID3D11Buffer *iface)
+{
+    return CONTAINING_RECORD(iface,struct fixture_buffer,iface);
+}
+static const ID3D11BufferVtbl d3d_buffer_vtbl;
+#include "wine-d3d11-buffer.inc"
+
+static ULONG WINAPI d3d_buffer_AddRef(ID3D11Buffer *iface)
+{
+    return InterlockedIncrement(&d3d_buffer_impl(iface)->refs);
+}
+static ULONG WINAPI d3d_buffer_Release(ID3D11Buffer *iface)
+{
+    struct fixture_buffer *buffer=d3d_buffer_impl(iface);
+    ULONG refs=InterlockedDecrement(&buffer->refs);
+    if (!refs)
+    {
+        ID3D11Device *device=buffer->device;
+        gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=buffer->resource});
+        wined3d_private_store_cleanup(&buffer->private_store);
+        heap_free(buffer);
+        ID3D11Device_Release(device);
+    }
+    return refs;
+}
+static HRESULT WINAPI d3d_buffer_QueryInterface(ID3D11Buffer *iface,REFIID iid,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!IsEqualGUID(iid,&IID_IUnknown) && !IsEqualGUID(iid,&IID_ID3D11Buffer) &&
+        !IsEqualGUID(iid,&IID_ID3D11Resource) && !IsEqualGUID(iid,&IID_ID3D11DeviceChild))
+        return E_NOINTERFACE;
+    *out=iface;
+    ID3D11Buffer_AddRef(iface);
+    return S_OK;
+}
+static void WINAPI d3d_buffer_GetDevice(ID3D11Buffer *iface,ID3D11Device **device)
+{
+    if (!device) d3d_fixture_unsupported();
+    *device=d3d_buffer_impl(iface)->device;
+    ID3D11Device_AddRef(*device);
+}
+static HRESULT WINAPI d3d_buffer_GetPrivateData(ID3D11Buffer *iface,REFGUID key,UINT *size,void *data)
+{
+    return key && size ? dxgi_get_private_data(&d3d_buffer_impl(iface)->private_store,key,size,data) : E_INVALIDARG;
+}
+static HRESULT WINAPI d3d_buffer_SetPrivateData(ID3D11Buffer *iface,REFGUID key,UINT size,const void *data)
+{
+    return key ? dxgi_set_private_data(&d3d_buffer_impl(iface)->private_store,key,size,data) : E_INVALIDARG;
+}
+static HRESULT WINAPI d3d_buffer_SetPrivateDataInterface(ID3D11Buffer *iface,REFGUID key,const IUnknown *data)
+{
+    return key ? dxgi_set_private_data_interface(&d3d_buffer_impl(iface)->private_store,key,data) : E_INVALIDARG;
+}
+static HRESULT WINAPI d3d_device_CreateBuffer(ID3D11Device *iface,const D3D11_BUFFER_DESC *desc,
+        const D3D11_SUBRESOURCE_DATA *data,ID3D11Buffer **out)
+{
+    if (out) *out=NULL;
+    if (!desc || !desc->ByteWidth || (desc->Usage==D3D11_USAGE_IMMUTABLE && (!data || !data->pSysMem)))
+        return E_INVALIDARG;
+    if (desc->Usage!=D3D11_USAGE_IMMUTABLE || desc->BindFlags!=D3D11_BIND_VERTEX_BUFFER ||
+            desc->CPUAccessFlags || desc->MiscFlags || desc->StructureByteStride ||
+            (desc->ByteWidth&3) || desc->ByteWidth>65536)
+        return DXGI_ERROR_UNSUPPORTED;
+    if (!out) return S_FALSE; /* shape validation, no submission or data read */
+    struct fixture_buffer *buffer=heap_alloc(sizeof(*buffer));
+    if (!buffer) return E_OUTOFMEMORY;
+    /* A buffer's SysMemPitch/SysMemSlicePitch are unused. ByteWidth alone
+     * determines the guest span that the process/Worker bridge validates. */
+    const UINT resource=gfx_call((struct gfx_request){.command=GFX_ALLOCATE_VERTEX_BUFFER,
+        .bytes=desc->ByteWidth,.address=(UINT64)(UINT_PTR)data->pSysMem});
+    if (!resource || resource>0x7fffffffu)
+    {
+        heap_free(buffer);
+        return resource==0xc0000005 ? E_INVALIDARG : resource ? bridge_status(resource) : E_FAIL;
+    }
+    buffer->iface.lpVtbl=&d3d_buffer_vtbl;
+    buffer->device=iface;
+    buffer->desc=*desc;
+    buffer->resource=resource;
+    buffer->refs=1;
+    wined3d_private_store_init(&buffer->private_store);
+    ID3D11Device_AddRef(iface);
+    *out=&buffer->iface;
+    return S_OK;
+}

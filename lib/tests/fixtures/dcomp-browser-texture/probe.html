@@ -29,7 +29,8 @@ ImageBitmap.prototype.close=function(){
 const options=new URLSearchParams(location.search);
 const mode=options.get("mode")??"";
 const rtv=options.has("rtv");
-const rendererPath="/graphics/snapshot-worker.js"+(rtv ? "?rtv" : "");
+const vertex=options.has("vertex");
+const rendererPath="/graphics/snapshot-worker.js"+(vertex ? "?rtv&vertex" : rtv ? "?rtv" : "");
 window.state={log:"",pending:true,commands:[],mode};
 window.checkState=()=>{
   const canvas=display.querySelector("canvas");
@@ -57,13 +58,45 @@ try {
   };
   if (!rtv && (device.textureClears || device.clearTexture2D))
     throw Error("Ordinary renderer unexpectedly enabled target clears");
+  let heldVertex, retainedProbe;
+  if (!vertex && (device.immutableVertexBuffers || device.createImmutableVertexBuffer))
+    throw Error("Ordinary renderer unexpectedly enabled immutable vertex buffers");
+  const rejection=async operation=>{
+    try { await operation; return "accepted"; }
+    catch (error) { return error.code; }
+  };
+  if (vertex) {
+    if (!device.immutableVertexBuffers) throw Error("Vertex buffer capability not negotiated");
+    window.verifyVertexProbe=async()=>{
+      if (!heldVertex) throw Error("No guest vertex buffer was issued");
+      if (await rejection(device.snapshotTexture2D(heldVertex,1))!=="invalid-resource" ||
+          await rejection(device.snapshotTexture2D({...heldVertex,type:"texture2d"},1))!=="invalid-resource" ||
+          await rejection(device.createImmutableVertexBuffer(new Uint8Array(3)))!=="invalid-input")
+        throw Error("Wrong GPU type or an unaligned byte size was admitted");
+      const {bitmap,device:owner}=await device.probeVertexBuffer(heldVertex);
+      if (owner!==device.device) throw Error("Vertex probe did not return from owning device");
+      const ctx=new OffscreenCanvas(8,8).getContext("2d",{willReadFrequently:true});
+      try {
+        ctx.drawImage(bitmap,0,0);
+        return [[1,5],[2,4],[6,5],[1,1]].map(([x,y])=>[...ctx.getImageData(x,y,1,1).data]);
+      } finally {
+        close.call(bitmap); // keep this test snapshot out of the DComp lease counts
+      }
+    };
+    window.verifyStaleBuffer=async()=>{
+      if (await rejection(device.probeVertexBuffer(heldVertex))!=="invalid-resource")
+        throw Error("Released guest buffer still draws");
+      retainedProbe=await device.createImmutableVertexBuffer(new Uint8Array(48));
+      if (retainedProbe.slot!==heldVertex.slot || retainedProbe.generation===heldVertex.generation ||
+          await rejection(device.probeVertexBuffer(heldVertex))!=="invalid-resource")
+        throw Error("Stale buffer was usable after resource slot reuse");
+      return true;
+    };
+    window.probeLostVertex=()=>rejection(device.probeVertexBuffer(retainedProbe));
+  }
   if (rtv) {
     let target;
     const desc={width:2,height:2,format:"bgra8unorm",renderTarget:true};
-    const rejection=async operation=>{
-      try { await operation; return "accepted"; }
-      catch (error) { return error.code; }
-    };
     window.checkRendererScopes=async()=>{
       if (!device.textureClears) throw Error("Scoped clear not negotiated");
       const original=await device.createTexture2D(desc);
@@ -81,6 +114,12 @@ try {
         if (await rejection(device.clearTexture2D(texture,[1,0,0,1]))!=="invalid-resource")
           throw Error("Renderer accepted a foreign texture");
         await other.destroyTexture(texture);
+        if (vertex) {
+          const foreign=await other.createImmutableVertexBuffer(new Uint8Array(48));
+          if (await rejection(device.probeVertexBuffer(foreign))!=="invalid-resource")
+            throw Error("Renderer admitted a foreign vertex buffer");
+          await other.destroyVertexBuffer(foreign);
+        }
         await other.dispose();
       } finally {client2.close();}
       const ordinary=await device.createTexture2D({width:2,height:2,format:"bgra8unorm"});
@@ -96,7 +135,12 @@ try {
   }
   window.forceLoss=async()=>{worker.postMessage({fixture:"device-destroy"});await device.lost;return true;};
   try {
-    const transfer=bindDxgiTestDevice(device,{snapshots:registry});
+    const transfer=bindDxgiTestDevice(device,{snapshots:registry,...(vertex ? {
+      didCreateVertexBuffer(handle) {
+        if (heldVertex) throw Error("Unexpected second guest buffer allocation");
+        heldVertex=handle;
+      },
+    } : {})});
     const exit=await runProcessGroup(module,files,exe,chunk=>{window.state.log+=new TextDecoder().decode(chunk);},{
       ...baseOptions,commandLine:mode==="feature" ? "!" : mode==="pitch" ? "~" : mode==="resource" ? "%" : mode==="dxgi-only" ? "&" : mode==="invalid-clear" ? ":" : mode==="wire-scope" ? "^" : "+",testGraphicsTransfer:request=>{
         window.state.commands.push(request.command);

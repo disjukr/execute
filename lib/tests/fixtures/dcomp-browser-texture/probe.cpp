@@ -193,6 +193,7 @@ static void test_wire_scope(bool disabled)
     static_assert(sizeof(request)==32);
     auto call=[](request data){ return GuiRequest(nullptr,0xffff0101,2,&data); };
     if (disabled) {
+        require(call({12,0,0,0,0,4,1})==0xc00000bb,208);
         require(call({11,0,0,0,0,0,0})==0xc00000bb,172);
         require(call({10,1,0,0,0,16,1})==0xc00000bb,161);
         return;
@@ -204,6 +205,52 @@ static void test_wire_scope(bool disabled)
     require(call({10,token,0,0,0,16,1})==0xc0000005,163);
     require(call({4,token,0,0,0,0,0})==0,164);
     require(call({10,token,0,0,0,16,1})==0xc0000008,165);
+}
+#endif
+
+#ifdef EXECUTE_TEST_D3D11_VERTEX
+static ID3D11Resource *vertex_resource;
+static void test_vertex_buffer()
+{
+    FLOAT points[12]={-0.95f,-0.95f,0,1, -0.05f,-0.95f,0,1, -0.50f,0.95f,0,1};
+    const D3D11_BUFFER_DESC desc={sizeof(points),D3D11_USAGE_IMMUTABLE,D3D11_BIND_VERTEX_BUFFER,0,0,0};
+    const D3D11_SUBRESOURCE_DATA initial={points,17,19}; // Buffer ignores image pitches.
+    require(d3d->CreateBuffer(&desc,&initial,nullptr)==S_FALSE,190);
+    ID3D11Buffer *buffer=(ID3D11Buffer *)1;
+    require(d3d->CreateBuffer(nullptr,&initial,&buffer)==E_INVALIDARG && !buffer,191);
+    require(d3d->CreateBuffer(&desc,nullptr,&buffer)==E_INVALIDARG && !buffer,192);
+    auto bad=desc;
+    bad.ByteWidth=65540;
+    require(d3d->CreateBuffer(&bad,&initial,&buffer)==DXGI_ERROR_UNSUPPORTED && !buffer,193);
+    bad=desc; bad.ByteWidth=47;
+    require(d3d->CreateBuffer(&bad,&initial,&buffer)==DXGI_ERROR_UNSUPPORTED && !buffer,194);
+    bad=desc; bad.Usage=D3D11_USAGE_DYNAMIC;
+    require(d3d->CreateBuffer(&bad,&initial,&buffer)==DXGI_ERROR_UNSUPPORTED && !buffer,195);
+    bad=desc; bad.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    require(d3d->CreateBuffer(&bad,&initial,&buffer)==DXGI_ERROR_UNSUPPORTED && !buffer,196);
+    bad=desc; bad.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
+    require(d3d->CreateBuffer(&bad,&initial,&buffer)==DXGI_ERROR_UNSUPPORTED && !buffer,197);
+    bad=desc; bad.MiscFlags=D3D11_RESOURCE_MISC_BUFFER_STRUCTURED; bad.StructureByteStride=16;
+    require(d3d->CreateBuffer(&bad,&initial,&buffer)==DXGI_ERROR_UNSUPPORTED && !buffer,198);
+    const D3D11_SUBRESOURCE_DATA unreadable={(void *)1,0,0};
+    require(d3d->CreateBuffer(&desc,&unreadable,&buffer)==E_INVALIDARG && !buffer,199);
+    require(d3d->CreateBuffer(&desc,&initial,&buffer)==S_OK && buffer,200);
+    volatile FLOAT *rewrite=points;
+    for (UINT i=0;i<12;i+=4) rewrite[i]=-points[i]; // A CPU alias would draw the mirror triangle.
+    require(buffer->QueryInterface(__uuidof(ID3D11Resource),(void **)&vertex_resource)==S_OK,201);
+    same_identity(buffer,vertex_resource,true);
+    D3D11_RESOURCE_DIMENSION type=D3D11_RESOURCE_DIMENSION_UNKNOWN;
+    vertex_resource->GetType(&type);
+    require(type==D3D11_RESOURCE_DIMENSION_BUFFER,202);
+    ID3D11Device *owner=nullptr;
+    vertex_resource->GetDevice(&owner);
+    require(owner==d3d,203);
+    owner->Release();
+    D3D11_BUFFER_DESC got={};
+    buffer->GetDesc(&got);
+    require(got.ByteWidth==sizeof(points) && got.Usage==D3D11_USAGE_IMMUTABLE &&
+        got.BindFlags==D3D11_BIND_VERTEX_BUFFER && !got.CPUAccessFlags && !got.MiscFlags && !got.StructureByteStride,204);
+    require(buffer->Release()==1,205);
 }
 #endif
 
@@ -325,6 +372,10 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
     }
     if(msg==WM_KEYDOWN) switch(w)
     {
+#ifdef EXECUTE_TEST_D3D11_VERTEX
+        case 'V': require(vertex_resource && vertex_resource->Release()==0,206);
+                  vertex_resource=nullptr; _cputs("vertex retired\n"); return 0;
+#endif
         case 'A': stage(0xffff0000); _cputs("red staged\n"); return 0;
         case 'B': require(scene->Commit()==S_OK,86); _cputs("red commit\n"); return 0;
         case 'C': stage(0xff00ff00); _cputs("green staged\n"); return 0;
@@ -425,6 +476,9 @@ extern "C" void start(void)
 #ifdef EXECUTE_TEST_D3D11_RTV
     test_views();
 #endif
+#ifdef EXECUTE_TEST_D3D11_VERTEX
+    test_vertex_buffer();
+#endif
 #else
     typed_constructor();
 #endif
@@ -477,6 +531,9 @@ extern "C" void start(void)
     target->Release();
     visual->Release();
     require(scene->Release()==0,74);
+#ifdef EXECUTE_TEST_D3D11_VERTEX
+    require(!vertex_resource,207);
+#endif
 #ifdef EXECUTE_TEST_D3D11_COM
     ID3D11DeviceContext *one=nullptr;
     d3d->GetImmediateContext(&one);

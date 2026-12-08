@@ -133,6 +133,9 @@ static void WINAPI d3d_context_UpdateSubresource(ID3D11DeviceContext *iface,ID3D
 #ifdef EXECUTE_D3D11_RTV_FIXTURE
 #include "d3d11-fixture-rtv.inc"
 #endif
+#ifdef EXECUTE_D3D11_VERTEX_FIXTURE
+#include "d3d11-fixture-buffer.inc"
+#endif
 #include "d3d11-fixture-vtables.inc"
 
 static void d3d_fixture_initialize(struct browser_device *device)
