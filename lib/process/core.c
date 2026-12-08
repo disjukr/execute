@@ -12,6 +12,15 @@
 #include "cwd-layout.h"
 #include "services.h"
 #include "builtin-images.h"
+static uint64_t software_raise_ntdll_base;
+EXPORT("bindSoftwareRaiseBuiltinNtdll")
+void bind_software_raise_builtin_ntdll(uint64_t image)
+{
+    /* Called only for the ordinary bundled, byte-pinned ntdll image in the
+     * process loader. Keep the registered identity process owned. */
+    if (!software_raise_ntdll_base && image && image<VA_LIMIT-EXECUTE_SOFTWARE_RAISE_RETURN_RVA)
+        software_raise_ntdll_base=image;
+}
 EXPORT("builtinImage") const void *builtin_image(unsigned i) {
     return i < sizeof(builtin_images)/sizeof(*builtin_images) ? builtin_images[i].data : 0;
 }
@@ -897,6 +906,8 @@ WINE_IMPORT("guest_vsnprintf")
 extern int guest_vsnprintf(uintptr_t, size_t, uintptr_t, uintptr_t);
 WINE_IMPORT("guest_vsnwprintf")
 extern int guest_vsnwprintf(uintptr_t, size_t, uintptr_t, uintptr_t);
+uint64_t execute_exchange_guest_software_filter(uint64_t);
+uint32_t execute_guest_software_terminal(uintptr_t,uintptr_t,unsigned);
 static uint64_t enter_guest_callback(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 
 /* Compact AMD64 Unicode pointer API. The broker owns the HWND and its
@@ -2625,6 +2636,26 @@ static int step(int single_slice) {
     case RTL_LAST_STATUS: regs.gpr[0]=wine_last_status(); break;
     case RTL_SET_LAST_ERROR: set_last_error(regs.gpr[1]); break;
     case RTL_SET_ERROR_STATUS: wine_set_error_status(regs.gpr[1]); break;
+    case EXCHANGE_SOFTWARE_FILTER:
+        regs.gpr[0]=execute_exchange_guest_software_filter(regs.gpr[1]);
+        break;
+    case DISPATCH_SOFTWARE_RAISE:
+        /* Body return PC of the exact bundled RtlRaiseException, not an
+         * arbitrary software breakpoint. No guest invocation through JS. */
+        if (software_raise_ntdll_base && guest_can_access(regs.gpr[4],8,READ) &&
+            stack_argument(0)==software_raise_ntdll_base+EXECUTE_SOFTWARE_RAISE_RETURN_RVA)
+            exit_process(execute_guest_software_terminal(regs.gpr[1],regs.gpr[2],(unsigned)regs.gpr[8]));
+        regs.gpr[0]=0xc00000bb;
+        break;
+    case UNSUPPORTED_SOFTWARE_RAISE:
+        if (software_raise_ntdll_base && guest_can_access(regs.gpr[4],8,READ)) {
+            const uintptr_t caller=stack_argument(0);
+            if (caller==software_raise_ntdll_base+EXECUTE_SOFTWARE_RAISE_DEBUGGER_RVA ||
+                caller==software_raise_ntdll_base+EXECUTE_SOFTWARE_RAISE_ERROR_RVA)
+                exit_process(0xc00000bb);
+        }
+        regs.gpr[0]=0xc00000bb;
+        break;
     case EXIT_PROCESS: exit_process((uint32_t)regs.gpr[1]);
     }
     return 0;

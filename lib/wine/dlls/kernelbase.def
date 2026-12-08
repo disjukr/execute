@@ -70,3 +70,5 @@ HeapFree=ntdll.RtlFreeHeap @65
 HeapReAlloc=ntdll.RtlReAllocateHeap @66
 HeapSize=ntdll.RtlSizeHeap @67
 HeapValidate=kernel32.HeapValidate @68
+RaiseException @69
+SetUnhandledExceptionFilter=ExecuteSetUnhandledSoftwareFilter @70
