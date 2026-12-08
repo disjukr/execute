@@ -103,11 +103,14 @@ there is no need to send DLL bytes through the hook or modify the guest working
 directory. The hook is optional and may be async. It is only used for DLL name
 lookups, not explicit paths or ordinary file I/O.
 
-In the absence of a matching package candidate, Execute checks the executable
-directory, the guest system DLL directory (`System32` or `SysWOW64`), and
-then the working directory. This search also runs for names present in the
-compatibility bundle. Bundled DLLs are only used if no candidate exists;
-failed reads or invalid DLLs are reported rather than silently falling back.
+For a DLL name in the compatibility bundle, Execute uses its own DLL without
+calling the package hook or reading the guest filesystem. For unbundled names,
+Execute checks the package candidates, the executable directory, the guest
+system DLL directory (`System32` or `SysWOW64`), then the working directory.
+An embedding can explicitly opt specific DLL basenames into the old order via
+`dllSearch.filesystemFirst`; a missing file then falls back to the bundle.
+Explicit DLL paths still use the filesystem. Failed reads and invalid DLLs
+are reported rather than silently falling back.
 Reusing an already loaded DLL and substituting the API Set contract name still
 happen before file search. This is a browser subset of Windows DLL search;
 it does not add `PATH` lookup, Windows search-policy APIs/flags, MSIX

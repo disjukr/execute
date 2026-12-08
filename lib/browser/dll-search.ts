@@ -10,10 +10,17 @@ export interface DllSearchRequest {
 
 export interface ExecuteDllSearch {
   /**
+   * Opt a named module out of bundled-first lookup, e.g. to test a specific
+   * replacement DLL. A genuine filesystem miss still falls back to the bundle.
+   * Names are case-insensitive DLL basenames, not paths.
+   */
+  filesystemFirst?: readonly string[];
+
+  /**
    * Return absolute guest Windows paths in package search order. Execute reads the
    * first existing candidate through the file system, then uses its default
-   * search order on a miss. This runs before fallback to bundled DLLs; explicit
-   * paths bypass the hook.
+   * search order on a miss. Bundled DLLs bypass this hook unless listed in
+   * filesystemFirst. Explicit paths always bypass the hook.
    * This affects DLL resolution only, not ordinary file opens.
    */
   packageCandidates?(

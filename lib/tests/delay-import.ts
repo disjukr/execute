@@ -13,7 +13,7 @@ const schemaMode = query.get("schema");
 const apiOverride = schemaMode ? "override-" : "";
 const executable = stack ? (stack === "guard" ? "main-stack-guard.exe" : "main-stack.exe")
   : shared ? (shared === "write" ? "shared-user-data-write.exe" : "shared-user-data.exe")
-  : bundled ? "dll-precedence.exe"
+  : bundled ? (bundled === "default-user" ? "gui-basics.exe" : "dll-precedence.exe")
   : apiSet ? `api-set-${apiOverride}${apiSet}.exe`
   : search ? "dll-search.exe"
   : query.has("dll") ? "delay-host.exe"
@@ -40,6 +40,20 @@ const lookedUp: string[] = [];
 const requested: DllSearchRequest[] = [];
 let dllSearch: ExecuteDllSearch | undefined;
 let apiSetSchema: Uint8Array | undefined;
+if (bundled) {
+  const legacy = ["override", "root", "invalid", "error"].includes(bundled);
+  dllSearch = {
+    filesystemFirst: legacy ? ["KERNELBASE.DLL"]
+      : bundled.startsWith("linked") ? ["kernel32.dll"] : undefined,
+    packageCandidates(request) {
+      requested.push(request);
+      if (bundled.startsWith("default-")) throw new Error("bundled modules must bypass the package hook");
+      return [];
+    },
+  };
+}
+if (bundled === "default-shadow")
+  files.writeFile(systemKernelbase, await fetch("./combase-fixture.dll").then(r => r.blob()));
 if (apiSet) {
   files.writeFile("C:\\apps\\api-set-forward.dll",
     await fetch(schemaMode ? "./schema-forwarder-fixture.dll" : "./api-set-forward.dll").then(r => r.blob()));
@@ -107,6 +121,8 @@ let reads = 0;
 const fileSystem = {
   readFile(path: string) {
     if (search || apiSet || bundled) lookedUp.push(path.toLowerCase());
+    if ((bundled === "default-denied" || bundled === "default-user") && /[.]dll$/i.test(path))
+      throw new Error("bundled modules must bypass guest DLL reads");
     if (bundled?.startsWith("linked") && path.toLowerCase().startsWith("c:\\apps\\"))
       return readFolderFile(linkedDirectory, path.slice("C:\\apps\\".length));
     if (bundled === "error" && path.toLowerCase() === systemKernelbase.toLowerCase())

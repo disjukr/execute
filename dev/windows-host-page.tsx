@@ -5,7 +5,7 @@ import {
 } from "@disjukr/execute";
 import "@disjukr/execute/style.css";
 import "../src/style.css";
-import { wineGuiDllPath, wineGuiNameFromPath } from "./windows-host-wine.ts";
+import { wineGuiDllPath, wineGuiDlls, wineGuiNameFromPath } from "./windows-host-wine.ts";
 
 const endpoint = "/__execute_windows_host/";
 const tokenKey = "execute.localWindowsHostToken";
@@ -100,6 +100,7 @@ function HostTest() {
         }), signal);
       };
       const dllSearch: ExecuteDllSearch = {
+        filesystemFirst: wineGui ? wineGuiDlls : undefined,
         packageCandidates: ({ name, executablePath }) => executablePath.toLowerCase() === executable.toLowerCase()
           ? [
             ...(wineGui && wineGuiDllPath(name) ? [wineGuiDllPath(name)!] : []),
