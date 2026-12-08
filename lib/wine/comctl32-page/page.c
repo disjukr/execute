@@ -102,11 +102,12 @@ HPROPSHEETPAGE WINAPI execute_CreatePropertySheetPageW(const PROPSHEETPAGEW *inp
 
     /* Guest callbacks can reenter this capsule. No lock is held while
      * calling them, and this handle is not visible until create returns. */
+    const HPROPSHEETPAGE token=page->token;
     EnterCriticalSection(&page_lock);
     page->next=pages;
     pages=page;
     LeaveCriticalSection(&page_lock);
-    return page->token;
+    return token;
 fail:
     free_page(heap,page);
     return NULL;
