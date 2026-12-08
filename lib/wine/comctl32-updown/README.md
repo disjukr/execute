@@ -62,3 +62,26 @@ ZIG=zig node lib/wine/comctl32-updown/build.mjs /tmp/updown-composed --composed
 CHROME=chromium node lib/wine/comctl32-updown/check.mjs /tmp/runtime /tmp/updown-composed \
   /tmp/runtime/assets/user32-updown-fixture.dll /tmp/comctl-updown.dll /tmp/opted-shell32.dll
 ```
+
+A further explicitly separate `--updown-notify` PE includes ordinal
+#341 only through the same typed UpDown USER route. The authored guest
+imports #341 by ordinal and sends an exact NMUPDOWN with the real
+attested child, its nonzero control ID, and actual parent. The original
+payload reaches the real parent subclass, which mutates the delta and
+returns a full-width veto value. Calls with absent source or unexpected
+notification code don't enter the callback. The old USER32 without
+SendMessageW still rejects the composed imports before guest entry.
+
+The static eager binding count is 28/30 regular native COMDLG imports
+and 2/2 direct Notepad COMCTL imports; PropertySheetW and CreateToolbarEx
+are missing. This route does not support general or top-level #341
+semantics, does not combine with the separate notify-alpha fixture,
+and establishes no installed Notepad compatibility.
+
+```sh
+ZIG=zig node lib/wine/comctl32-capsule/build.mjs /tmp/comctl-updown-notify.dll --updown-notify
+node lib/wine/comctl32-capsule/coverage.mjs /tmp/comctl-updown-notify.dll --updown-notify
+ZIG=zig node lib/wine/comctl32-updown/build.mjs /tmp/updown-typed-notify --composed-notify
+CHROME=chromium node lib/wine/comctl32-updown/check.mjs /tmp/runtime /tmp/updown-typed-notify \
+  /tmp/runtime/assets/user32-updown-fixture.dll /tmp/comctl-updown-notify.dll /tmp/opted-shell32.dll
+```
