@@ -24,6 +24,7 @@ try {
     : ['?window-identity','?keyboard-state','?window-enumeration','?dialog-tabs','?window-state'].includes(location.search) ? 'window-identity-compact.exe'
     : location.search === '?control-siblings' ? 'window-identity-wine.exe'
     : location.search === '?win32u-input' ? 'win32u-input-browser.exe'
+    : location.search === '?shell-pidl-relationship' ? 'shell-pidl-equal.exe'
     : location.search === '?shell-drag-accept' ? 'shell-drag-accept.exe'
     : location.search === '?shell-change-notify' ? 'shell-change-notify.exe'
     : ['?shell-watch-notify-no-provider','?shell-watch-notify'].includes(location.search) ? 'shell-watch-notify.exe'
@@ -40,6 +41,11 @@ try {
   if (name.startsWith('static-tls')) files['static-tls.dll'] = new Uint8Array(await (await fetch('static-tls.dll')).arrayBuffer());
   if (name === 'comdlg32-common-thread.exe')
     files['comdlg32.dll'] = new Uint8Array(await (await fetch('comdlg32-common-fixture.dll')).arrayBuffer());
+  const pidlFixture = name === 'shell-pidl-equal.exe';
+  const pidlStats=[];
+  if (pidlFixture) await Promise.all(['shell32.dll','kernelbase.dll'].map(async name => {
+    files[name]=new Uint8Array(await (await fetch(new URL(name,baseURL))).arrayBuffer());
+  }));
   const dragFixture = name === 'shell-drag-accept.exe';
   if (name.startsWith('user32-char-')) {
     const extra=name.endsWith('32.exe') ?
@@ -163,6 +169,7 @@ try {
       ...(shellChangeFixture ? { statFile(path) {
         return path.toLowerCase()==='c:\\watch' ? {kind:'directory'} : undefined;
       } } : {}),
+      ...(pidlFixture ? { statFile(path) { pidlStats.push(path); } } : {}),
       async readFile(path) {
         if (path === directory + 'broken.exe') return new Uint8Array(64);
       },
@@ -177,6 +184,7 @@ try {
     status.dataset.watchCleanup=JSON.stringify(watches.map(({path,ready,stopped})=>({path,ready,stopped})));
     if (!reported || !destroyed || watches.some(stream=>!stream.stopped)) throw Error('Directory watcher leaked or never started');
   }
+  if (pidlFixture) status.dataset.pidlStats=JSON.stringify(pidlStats);
   status.textContent = 'Exit code ' + code;
 } catch (e) { status.textContent = String(e); }
 </script>
