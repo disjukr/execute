@@ -80,6 +80,16 @@ BOOL WINAPI HeapQueryInformation(HANDLE heap, HEAP_INFORMATION_CLASS type, void 
 {
     return set_heap_ntstatus(RtlQueryHeapInformation(heap, type, out, bytes, written));
 }
+#include "../ntdll/heap-compact-protocol.h"
+SIZE_T WINAPI HeapCompact(HANDLE heap, DWORD flags)
+{
+    struct execute_compact_probe compact = { flags, 0, 0 };
+    NTSTATUS status = RtlQueryHeapInformation(heap, EXECUTE_HEAP_COMPACT_CLASS, &compact, sizeof(compact), NULL);
+    if (!set_heap_ntstatus(status)) return 0;
+    /* Microsoft specifies NO_ERROR for the valid no-free-space result. */
+    if (!compact.largest) SetLastError(ERROR_SUCCESS);
+    return compact.largest;
+}
 __declspec(dllimport) NTSTATUS WINAPI RtlWalkHeap(HANDLE, void *);
 #include "wine-heap-walk.inc"
 #include "wine-functions.inc"
