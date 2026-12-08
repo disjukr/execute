@@ -1,11 +1,13 @@
 import { memoryFileSystem, type ExecuteFileSystem } from "../browser/file-system";
 import { runExecutable } from "../browser/launch";
 
-const path = "C:\\shell-items.exe", target = "C:\\Tools\\日本.ExE";
+const array = new URLSearchParams(location.search).has("array");
+const fixture = array ? "shell-item-array.exe" : "shell-items.exe";
+const path = "C:\\" + fixture, target = "C:\\Tools\\日本.ExE";
 const mode = new URLSearchParams(location.search).get("mode") ?? "1";
 const result = document.querySelector<HTMLElement>("#result")!;
 const files: ExecuteFileSystem = memoryFileSystem({
-  [path]: await fetch("./shell-items.exe").then(response => response.blob()),
+  [path]: await fetch("./" + fixture).then(response => response.blob()),
   [target]: await fetch("./shell-items.exe").then(response => response.blob()),
 });
 if (mode === "2") {
@@ -17,7 +19,7 @@ const visited: string[] = [];
 if (mode !== "0") files.stat = async path => {
   visited.push(path);
   if (path === "C:\\" || path === "C:\\Tools") return {kind:"directory"};
-  if (path === target) return {kind:"file"};
+  if (path === target || path === "C:\\Tools\\ascii.txt") return {kind:"file"};
 };
 try {
   const code = await runExecutable({path, args: [mode]}, {

@@ -459,43 +459,66 @@ void WINAPI DragFinish(HDROP drop)
     GlobalFree((HGLOBAL)drop);
 }
 
+struct shell_drop_view {
+    HGLOBAL block;
+    const BYTE *data;
+    SIZE_T size, width, offset;
+};
+
+static BOOL shell_drop_open(HGLOBAL block,struct shell_drop_view *view)
+{
+    SIZE_T size=GlobalSize(block);
+    if (size<sizeof(DROPFILES)) return FALSE;
+    const DROPFILES *header=GlobalLock(block);
+    if (!header) return FALSE;
+    SIZE_T width=header->fWide ? sizeof(WCHAR) : 1, offset=header->pFiles;
+    if (offset<sizeof(*header) || offset%width || offset>=size) {
+        GlobalUnlock(block);
+        return FALSE;
+    }
+    *view=(struct shell_drop_view){block,(const BYTE *)header,size,width,offset};
+    return TRUE;
+}
+
+/* 1: item; 0: list terminator; -1: malformed/truncated memory. */
+static int shell_drop_next(struct shell_drop_view *view,const BYTE **name,SIZE_T *length)
+{
+    SIZE_T i=view->offset, width=view->width;
+    if (view->size-i<width) return -1;
+    if (!(width==1 ? view->data[i] : pidl_word(view->data+i))) return 0;
+    do {
+        i+=width;
+        if (view->size-i<width) return -1;
+    } while (width==1 ? view->data[i] : pidl_word(view->data+i));
+    *name=view->data+view->offset;
+    *length=(i-view->offset)/width;
+    view->offset=i+width;
+    return 1;
+}
+
 static UINT drag_query_file(HDROP drop, UINT index, void *buffer, UINT capacity, BOOL wide)
 {
-    HGLOBAL block = (HGLOBAL)drop;
-    SIZE_T size = GlobalSize(block);
-    if (size < sizeof(DROPFILES)) return 0;
-
-    const DROPFILES *header = GlobalLock(block);
-    if (!header) return 0;
-    SIZE_T width = header->fWide ? sizeof(WCHAR) : 1, offset = header->pFiles;
-    UINT count = 0, result = 0;
-    SIZE_T found = 0, length = 0;
-    if (offset < sizeof(*header) || offset % width || offset >= size) goto done;
-
-    const BYTE *data = (const BYTE *)header;
-    for (;;) {
-        if (size - offset < width) goto done;
-        if (!(width == 1 ? data[offset] : pidl_word(data + offset))) break;
-        SIZE_T start = offset;
-        do {
-            offset += width;
-            if (size - offset < width) goto done;
-        } while (width == 1 ? data[offset] : pidl_word(data + offset));
-        if (count == index) {
-            found = start;
-            length = (offset - start) / width;
+    struct shell_drop_view view;
+    if (!shell_drop_open((HGLOBAL)drop,&view)) return 0;
+    SIZE_T width=view.width, length=0, current_length;
+    const BYTE *name=NULL, *current;
+    UINT count=0, result=0;
+    int next;
+    while ((next=shell_drop_next(&view,&current,&current_length))>0) {
+        if (count==index) {
+            name=current;
+            length=current_length;
         }
-        if (count == UINT_MAX) goto done;
+        if (count==UINT_MAX) goto done;
         ++count;
-        offset += width;
     }
-    if (index == UINT_MAX) {
-        result = count;
+    if (next<0) goto done;
+    if (index==UINT_MAX) {
+        result=count;
         goto done;
     }
-    if (!found || length > INT_MAX) goto done;
+    if (!name || length>INT_MAX) goto done;
 
-    const BYTE *name = data + found;
     void *temporary = NULL;
     if ((width != 1) != wide) {
         int source_len = (int)length;
@@ -528,7 +551,7 @@ static UINT drag_query_file(HDROP drop, UINT index, void *buffer, UINT capacity,
     if (temporary) HeapFree(GetProcessHeap(), 0, temporary);
 
 done:
-    GlobalUnlock(block);
+    GlobalUnlock(view.block);
     return result;
 }
 
@@ -541,4 +564,5 @@ UINT WINAPI DragQueryFileA(HDROP drop, UINT index, LPSTR path, UINT capacity)
 {
     return drag_query_file(drop, index, path, capacity, FALSE);
 }
+#include "shell-item-array.h"
 #endif

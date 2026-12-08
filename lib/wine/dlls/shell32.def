@@ -22,3 +22,4 @@ ShellExecuteW @2060
 SHParseDisplayName @2061
 SHCreateItemFromIDList @2062
 SHCreateItemFromParsingName @2063
+SHCreateShellItemArrayFromDataObject @2064
