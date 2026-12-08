@@ -75,6 +75,13 @@ BOOL WINAPI InitializeCriticalSectionEx(CRITICAL_SECTION *section,DWORD spin,DWO
      * than using Wine's general RtlRaiseStatus path (not available here). */
     return set_ntstatus(ExecuteGuestInitializeCriticalSectionEx(section,spin,flags));
 }
+BOOL WINAPI InitializeCriticalSectionAndSpinCount(CRITICAL_SECTION *section,DWORD spin)
+{
+    /* Use the guest's no-debug profile: pinned Wine handles the high bit
+     * and guest processor count. Zero does not request Windows' adaptive
+     * native tuning, and does not depend on a guest OS-version profile. */
+    return set_ntstatus(ExecuteGuestInitializeCriticalSectionEx(section,spin,0));
+}
 /* Like Wine's Win32 heap wrapper, translate failure into both TEB slots.
  * Avoid changing other compact KernelBase NTSTATUS adapters. */
 __declspec(dllimport) NTSTATUS WINAPI RtlQueryHeapInformation(HANDLE, HEAP_INFORMATION_CLASS, void *, SIZE_T, SIZE_T *);

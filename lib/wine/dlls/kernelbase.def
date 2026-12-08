@@ -79,3 +79,4 @@ LoadLibraryExW @74
 MulDiv @75
 InitializeCriticalSectionEx @76
 LeaveCriticalSection=ntdll.RtlLeaveCriticalSection @77
+InitializeCriticalSectionAndSpinCount @78
