@@ -1,31 +1,51 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "win32u-gdi-abi.h"
 
-/* Fixture-only memory DC provider. The protected PEB table is a projection
+/* Fixture-only memory DC and anonymous DIB provider. The protected PEB table is a projection
  * for Wine GDI32's client checks, not the source of object identity or
  * lifetime. No compact GDI32 handles or native Windows objects enter here. */
-#define WINE_GDI_DC_LIMIT 256u
+#define WINE_GDI_OBJECT_LIMIT 256u
 #define WINE_GDI_MAX_NAMESPACE 255u
 #define WINE_GDI_DYNAMIC_FIRST 64u
 #define WINE_GDI_PEB_TABLE_OFFSET 0xf8u
+#define WINE_GDI_DIB_BUDGET (64u*1024u*1024u)
 #define WINE_GDI_ROUND_PAGES(n) (((n)+PAGE-1)&~(size_t)(PAGE-1))
 _Static_assert(sizeof(_GDI_HANDLE_ENTRY)==24 && offsetof(_GDI_HANDLE_ENTRY,UserPointer)==16,
                "Pinned Wine AMD64 GDI handle ABI");
 _Static_assert(offsetof(DC_ATTR,map_mode)==60, "Pinned Wine AMD64 DC_ATTR layout");
 _Static_assert(WINE_GDI_STOCK_BITMAP_INDEX < WINE_GDI_DYNAMIC_FIRST, "GDI stock reservation");
-_Static_assert(WINE_GDI_DYNAMIC_FIRST + WINE_GDI_MAX_NAMESPACE * WINE_GDI_DC_LIMIT <= GDI_MAX_HANDLE_COUNT,
+_Static_assert(WINE_GDI_DYNAMIC_FIRST + WINE_GDI_MAX_NAMESPACE * WINE_GDI_OBJECT_LIMIT <= GDI_MAX_HANDLE_COUNT,
                "GDI namespace partition");
 uintptr_t map_guest_gdi_view(size_t size, unsigned writable);
 
-struct wine_gdi_memory_dc {
-    uint32_t generation, handle, bitmap;
+struct wine_gdi_dib {
+    uintptr_t pixels;
+    size_t mapped;
+    int32_t width,height;
+    uint32_t stride,owner;
+    unsigned deleted;
 };
+struct wine_gdi_memory_object {
+    uint32_t generation, handle;
+    union { uint32_t bitmap; struct wine_gdi_dib dib; } state;
+};
+/* BITMAPINFOHEADER prefix used by this backend, not an arbitrary host BITMAP. */
+struct wine_gdi_bitmap_info {
+    uint32_t size;
+    int32_t width,height;
+    uint16_t planes,bpp;
+    uint32_t compression,size_image;
+    int32_t x_pixels_per_meter,y_pixels_per_meter;
+    uint32_t colors_used,colors_important;
+};
+_Static_assert(sizeof(struct wine_gdi_bitmap_info)==40, "Wine BITMAPINFOHEADER ABI");
 static struct {
     uintptr_t peb, table, attrs;
     _GDI_HANDLE_ENTRY *table_backing;
     uint32_t pid, first, stock;
     unsigned locked;
-    struct wine_gdi_memory_dc dc[WINE_GDI_DC_LIMIT];
+    size_t pixel_bytes;
+    struct wine_gdi_memory_object objects[WINE_GDI_OBJECT_LIMIT];
     struct { unsigned width,height,bpp; uint32_t pixels; } stock_bitmap;
 } wine_gdi_memory;
 
@@ -49,14 +69,14 @@ EXPORT("prepareWineGdiMemory") int prepare_wine_gdi_memory(unsigned namespace_id
     if (existing) return 0; /* Do not attach to or overwrite another GDI plane. */
     uintptr_t table=map_guest_gdi_view(GDI_MAX_HANDLE_COUNT*sizeof(_GDI_HANDLE_ENTRY),0);
     if (!table) return 0;
-    uintptr_t attrs=map_guest_gdi_view(WINE_GDI_ROUND_PAGES(WINE_GDI_DC_LIMIT*sizeof(DC_ATTR)),1);
+    uintptr_t attrs=map_guest_gdi_view(WINE_GDI_ROUND_PAGES(WINE_GDI_OBJECT_LIMIT*sizeof(DC_ATTR)),1);
     if (!attrs) {
         discard_guest_nls_view(table);
         return 0;
     }
     wine_gdi_memory.peb=peb;
     wine_gdi_memory.pid=active->pid;
-    wine_gdi_memory.first=WINE_GDI_DYNAMIC_FIRST+(namespace_id-1)*WINE_GDI_DC_LIMIT;
+    wine_gdi_memory.first=WINE_GDI_DYNAMIC_FIRST+(namespace_id-1)*WINE_GDI_OBJECT_LIMIT;
     wine_gdi_memory.table_backing=vm_host(table);
     wine_gdi_memory.attrs=attrs;
     wine_gdi_memory.table=table;
@@ -82,19 +102,75 @@ EXPORT("closeWineGdiMemory") void close_wine_gdi_memory(void)
         const uintptr_t zero=0;
         guest_write(peb+WINE_GDI_PEB_TABLE_OFFSET,&zero,8);
     }
+    for (unsigned i=0;i<WINE_GDI_OBJECT_LIMIT;++i) {
+        struct wine_gdi_memory_object *obj=&wine_gdi_memory.objects[i];
+        if ((obj->handle & 0x7f0000u)==NTGDI_OBJ_BITMAP)
+            discard_guest_nls_view(obj->state.dib.pixels);
+    }
     __builtin_memset(&wine_gdi_memory,0,sizeof(wine_gdi_memory));
     discard_guest_nls_view(table);
     discard_guest_nls_view(attrs);
 }
 
-static struct wine_gdi_memory_dc *wine_gdi_dc(uint64_t handle)
+static struct wine_gdi_memory_object *wine_gdi_object(uint64_t handle)
 {
     if (handle>UINT32_MAX || wine_gdi_memory.pid!=active->pid) return NULL;
     const unsigned index=(uint16_t)handle;
-    if (index<wine_gdi_memory.first || index-wine_gdi_memory.first>=WINE_GDI_DC_LIMIT)
+    if (index<wine_gdi_memory.first || index-wine_gdi_memory.first>=WINE_GDI_OBJECT_LIMIT)
         return NULL;
-    struct wine_gdi_memory_dc *dc=&wine_gdi_memory.dc[index-wine_gdi_memory.first];
-    return dc->handle && dc->handle==handle ? dc : NULL;
+    struct wine_gdi_memory_object *obj=&wine_gdi_memory.objects[index-wine_gdi_memory.first];
+    return obj->handle && obj->handle==handle ? obj : NULL;
+}
+static struct wine_gdi_memory_object *wine_gdi_dc(uint64_t handle)
+{
+    return (handle & 0x7f0000u)==NTGDI_OBJ_MEMDC ? wine_gdi_object(handle) : NULL;
+}
+static struct wine_gdi_memory_object *wine_gdi_dib_object(uint64_t handle)
+{
+    return (handle & 0x7f0000u)==NTGDI_OBJ_BITMAP ? wine_gdi_object(handle) : NULL;
+}
+static unsigned wine_gdi_free_slot(void)
+{
+    for (unsigned i=0;i<WINE_GDI_OBJECT_LIMIT;++i) {
+        struct wine_gdi_memory_object *obj=&wine_gdi_memory.objects[i];
+        if (!obj->handle && obj->generation<0x7f) return i;
+    }
+    return WINE_GDI_OBJECT_LIMIT; /* Never revive stale generations. */
+}
+static uint32_t wine_gdi_alloc_handle(unsigned slot,unsigned type)
+{
+    struct wine_gdi_memory_object *obj=&wine_gdi_memory.objects[slot];
+    const uint16_t unique=(++obj->generation<<8)|(type >> NTGDI_HANDLE_TYPE_SHIFT);
+    return obj->handle=(wine_gdi_memory.first+slot)|((uint32_t)unique<<NTGDI_HANDLE_TYPE_SHIFT);
+}
+static void wine_gdi_publish(uint32_t handle,uintptr_t user)
+{
+    _GDI_HANDLE_ENTRY *entry=&wine_gdi_memory.table_backing[(uint16_t)handle];
+    entry->Owner.ProcessId=(uint16_t)active->pid;
+    entry->Unique=handle>>NTGDI_HANDLE_TYPE_SHIFT;
+    entry->UserPointer=user;
+    __atomic_store_n(&entry->Type,entry->ExtType&0x1f,__ATOMIC_RELEASE);
+}
+static void wine_gdi_hide(struct wine_gdi_memory_object *obj)
+{
+    _GDI_HANDLE_ENTRY *entry=&wine_gdi_memory.table_backing[(uint16_t)obj->handle];
+    __atomic_store_n(&entry->Type,0,__ATOMIC_RELEASE);
+    entry->UserPointer=0;
+    obj->handle=0;
+}
+static void wine_gdi_free_dib(struct wine_gdi_memory_object *obj)
+{
+    wine_gdi_hide(obj);
+    discard_guest_nls_view(obj->state.dib.pixels);
+    wine_gdi_memory.pixel_bytes-=obj->state.dib.mapped;
+    obj->state.dib=(struct wine_gdi_dib){0};
+}
+static void wine_gdi_release_bitmap(uint32_t handle)
+{
+    struct wine_gdi_memory_object *bitmap=wine_gdi_dib_object(handle);
+    if (!bitmap) return; /* Stock bitmap stays resident. */
+    bitmap->state.dib.owner=0;
+    if (bitmap->state.dib.deleted) wine_gdi_free_dib(bitmap);
 }
 
 static uint32_t wine_gdi_create_dc(uint64_t related)
@@ -102,37 +178,98 @@ static uint32_t wine_gdi_create_dc(uint64_t related)
     uint32_t handle=0;
     wine_gdi_lock();
     if (wine_gdi_memory.pid!=active->pid || (related && !wine_gdi_dc(related))) goto done;
-    for (unsigned i=0;i<WINE_GDI_DC_LIMIT;++i) {
-        struct wine_gdi_memory_dc *dc=&wine_gdi_memory.dc[i];
-        if (dc->handle || dc->generation==0x7f) continue; /* Never revive stale generations. */
-        const uintptr_t attr_addr=wine_gdi_memory.attrs+i*sizeof(DC_ATTR);
-        if (!guest_can_access(attr_addr,sizeof(DC_ATTR),WRITE)) goto done;
-        const unsigned idx=wine_gdi_memory.first+i;
-        const unsigned type=NTGDI_OBJ_MEMDC >> NTGDI_HANDLE_TYPE_SHIFT;
-        const uint16_t unique=(++dc->generation<<8)|type;
-        handle=idx|((uint32_t)unique<<NTGDI_HANDLE_TYPE_SHIFT);
-        dc->handle=handle;
-        dc->bitmap=wine_gdi_memory.stock;
-        /* Selected defaults from Wine set_initial_dc_state and
-         * NtGdiCreateCompatibleDC; no surface, printer or font mapping. */
-        const DC_ATTR attr={
-            .hdc=handle,.background_color=0xffffff,.brush_color=0xffffff,
-            .graphics_mode=1,.arc_direction=1,.background_mode=2,
-            .poly_fill_mode=1,.rop_mode=13,.rel_abs_mode=1,.stretch_blt_mode=1,
-            .map_mode=1,.vis_rect={0,0,1,1},.miter_limit=10.0f,
-            .wnd_ext={1,1},.vport_ext={1,1},
-        };
-        guest_write(attr_addr,&attr,sizeof(attr));
-        _GDI_HANDLE_ENTRY *entry=&wine_gdi_memory.table_backing[idx];
-        entry->Owner.ProcessId=(uint16_t)active->pid;
-        entry->Unique=unique;
-        entry->UserPointer=attr_addr;
-        __atomic_store_n(&entry->Type,type&0x1f,__ATOMIC_RELEASE);
-        break;
-    }
+    const unsigned slot=wine_gdi_free_slot();
+    if (slot==WINE_GDI_OBJECT_LIMIT) goto done;
+    const uintptr_t attr_addr=wine_gdi_memory.attrs+slot*sizeof(DC_ATTR);
+    if (!guest_can_access(attr_addr,sizeof(DC_ATTR),WRITE)) goto done;
+    handle=wine_gdi_alloc_handle(slot,NTGDI_OBJ_MEMDC);
+    wine_gdi_memory.objects[slot].state.bitmap=wine_gdi_memory.stock;
+    /* Wine set_initial_dc_state and NtGdiCreateCompatibleDC defaults;
+     * no surface, printer or font mapping in this provider. */
+    const DC_ATTR attr={
+        .hdc=handle,.background_color=0xffffff,.brush_color=0xffffff,
+        .graphics_mode=1,.arc_direction=1,.background_mode=2,
+        .poly_fill_mode=1,.rop_mode=13,.rel_abs_mode=1,.stretch_blt_mode=1,
+        .map_mode=1,.vis_rect={0,0,1,1},.miter_limit=10.0f,
+        .wnd_ext={1,1},.vport_ext={1,1},
+    };
+    guest_write(attr_addr,&attr,sizeof(attr));
+    wine_gdi_publish(handle,attr_addr);
 done:
     wine_gdi_unlock();
     return handle;
+}
+
+static uint32_t wine_gdi_create_dib(uint64_t dc,uint64_t section,uint32_t offset,uintptr_t bmi,
+                                    const uint64_t *args)
+{
+    const uintptr_t bits=args[4];
+    if (bits) {
+        const uintptr_t zero=0;
+        if (!guest_can_access(bits,8,WRITE)) return 0;
+        guest_write(bits,&zero,8);
+    }
+    /* usage, header_size, flags, color_space. First milestone covers only
+     * Wine's ordinary anonymous DIB call, not a Windows DPI-scaled flag. */
+    if (section || offset || (uint32_t)args[0] || (uint32_t)args[1] ||
+        (uint32_t)args[2] || args[3]) return 0;
+    struct wine_gdi_bitmap_info info;
+    if (!guest_can_access(bmi,sizeof(info),READ)) return 0;
+    guest_read(&info,bmi,sizeof(info));
+    if (info.size!=sizeof(info) || info.width<=0 || !info.height || info.height==INT32_MIN ||
+        info.planes!=1 || info.bpp!=32 || info.compression || info.colors_used) return 0;
+    const uint64_t stride=(uint64_t)info.width*4;
+    const uint64_t rows=info.height<0 ? -(int64_t)info.height : info.height;
+    const uint64_t bytes=stride*rows;
+    if (bytes>WINE_GDI_DIB_BUDGET) return 0;
+    const size_t mapped=WINE_GDI_ROUND_PAGES(bytes);
+    uint32_t handle=0;
+    wine_gdi_lock();
+    if (wine_gdi_memory.pid!=active->pid || (dc && !wine_gdi_dc(dc)) ||
+        mapped>WINE_GDI_DIB_BUDGET-wine_gdi_memory.pixel_bytes) goto done;
+    const unsigned slot=wine_gdi_free_slot();
+    if (slot==WINE_GDI_OBJECT_LIMIT) goto done;
+    uintptr_t pixels=map_guest_gdi_view(mapped,1);
+    if (!pixels) goto done;
+    handle=wine_gdi_alloc_handle(slot,NTGDI_OBJ_BITMAP);
+    wine_gdi_memory.objects[slot].state.dib=(struct wine_gdi_dib){
+        .pixels=pixels,.mapped=mapped,.width=info.width,.height=info.height,.stride=(uint32_t)stride,
+    };
+    wine_gdi_memory.pixel_bytes+=mapped;
+    wine_gdi_publish(handle,0);
+    if (bits) guest_write(bits,&pixels,8);
+done:
+    wine_gdi_unlock();
+    return handle;
+}
+
+static uint32_t wine_gdi_select_bitmap(uint64_t handle,uint64_t bitmap)
+{
+    uint32_t previous=0;
+    wine_gdi_lock();
+    struct wine_gdi_memory_object *dc=wine_gdi_dc(handle);
+    if (!dc) goto done;
+    if (dc->state.bitmap==bitmap) { previous=(uint32_t)bitmap; goto done; }
+    struct wine_gdi_memory_object *selected=wine_gdi_dib_object(bitmap);
+    if (bitmap!=wine_gdi_memory.stock && (!selected || selected->state.dib.owner ||
+        selected->state.dib.deleted)) goto done;
+    const uintptr_t rect_addr=wine_gdi_memory.attrs+
+        (dc-wine_gdi_memory.objects)*sizeof(DC_ATTR)+offsetof(DC_ATTR,vis_rect);
+    if (!guest_can_access(rect_addr,sizeof(struct wine_gdi_rect),WRITE)) goto done;
+    struct wine_gdi_rect rect={0,0,1,1};
+    if (selected) {
+        struct wine_gdi_dib *dib=&selected->state.dib;
+        dib->owner=dc->handle;
+        rect.right=dib->width;
+        rect.bottom=dib->height<0 ? -dib->height : dib->height;
+    }
+    previous=dc->state.bitmap;
+    dc->state.bitmap=bitmap;
+    guest_write(rect_addr,&rect,sizeof(rect));
+    wine_gdi_release_bitmap(previous);
+done:
+    wine_gdi_unlock();
+    return previous;
 }
 
 static int wine_gdi_delete_object(uint64_t handle)
@@ -142,15 +279,18 @@ static int wine_gdi_delete_object(uint64_t handle)
     if (wine_gdi_memory.pid==active->pid && handle==wine_gdi_memory.stock) {
         ok=1; /* A real system object is never released by DeleteObject. */
     } else {
-        struct wine_gdi_memory_dc *dc=wine_gdi_dc(handle);
-        if (dc) {
-            _GDI_HANDLE_ENTRY *entry=&wine_gdi_memory.table_backing[(uint16_t)handle];
-            __atomic_store_n(&entry->Type,0,__ATOMIC_RELEASE);
-            const uintptr_t attr_addr=wine_gdi_memory.attrs+(dc-wine_gdi_memory.dc)*sizeof(DC_ATTR);
+        struct wine_gdi_memory_object *obj=wine_gdi_dib_object(handle);
+        if (obj) {
+            if (obj->state.dib.owner) obj->state.dib.deleted=1;
+            else wine_gdi_free_dib(obj);
+            ok=1;
+        } else if ((obj=wine_gdi_dc(handle))) {
+            wine_gdi_hide(obj);
+            const uintptr_t addr=wine_gdi_memory.attrs+(obj-wine_gdi_memory.objects)*sizeof(DC_ATTR);
             const DC_ATTR dead={0};
-            if (guest_can_access(attr_addr,sizeof(dead),WRITE)) guest_write(attr_addr,&dead,sizeof(dead));
-            entry->UserPointer=0;
-            dc->handle=dc->bitmap=0;
+            if (guest_can_access(addr,sizeof(dead),WRITE)) guest_write(addr,&dead,sizeof(dead));
+            wine_gdi_release_bitmap(obj->state.bitmap);
+            obj->state.bitmap=0;
             ok=1;
         }
     }
