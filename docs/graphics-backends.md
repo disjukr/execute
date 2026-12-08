@@ -1,0 +1,48 @@
+# Execute graphics backend design
+
+Status: accepted direction; backend and shader compiler integration are not implemented by this document.
+
+## Targets
+
+| Guest API | Primary backend | Baseline |
+| --- | --- | --- |
+| DirectDraw and Direct3D through 9 | WebGL2 | Begin with fixed function, then cover D3D8/9 programmable rasterization and presentation. CPU paths remain useful as a reference. |
+| Direct3D 10 and 11 | WebGPU | Begin with resource management, vertex/pixel draws and presentation, then compute and additional features. |
+| Direct3D 12 | WebGPU direction, separate milestone | A distinct guest command/queue frontend; do not try to implement it by adding methods to D3D11. |
+
+Choose the backend by the guest API and available capabilities at device creation, not per draw. Missing WebGPU does not trigger a silent D3D10+ fallback to WebGL. Do not advertise a D3D feature level until its required behavior is implemented; a working triangle is not feature-level conformance. Geometry and tessellation need separate lowering or emulation and validation. Wine compatibility is the baseline; Windows-only behavior is an additional target. Installed Windows Notepad is one WinUI integration test, not the compatibility target.
+
+## Runtime boundary
+
+Reuse pinned Wine's public guest COM and API behavior where possible: the DirectDraw and D3D frontends, resource and context identity, DXGI enumeration and swap-chain contracts. Make a browser backend for the required `wined3d` behavior. Carry the API-family selection explicitly from the DDraw/D3D8/9 entry points or the DXGI factory; do not overload Wine's process-global renderer setting. Wine Direct2D can use D3D10.1/DXGI, so it belongs on the modern route. Keep Execute's existing window broker and DirectComposition implementation; no Linux guest or Vulkan runtime is required for either browser backend.
+
+Use a small versioned renderer-worker protocol, based on the separation in WebWindows and Berrry Wine but not their guest-memory ABIs. Share resource allocation and lifetime, uploads/copies, synchronization, and presentation. Keep backend-specific draw, pipeline, and capability records where semantics diverge; do not let WebGL2's common denominator constrain WebGPU. Keep the API-specific state machines in the frontends. Translate legacy fixed-function state into shader variants instead of forwarding the Win32 call surface to the browser.
+
+- Use typed, generation-checked handles scoped to a guest device/backend. Command batches carry ordered sequence numbers; records reference renderer handles and bounded staging spans, never guest pointers cast to JS or truncated to 32 bits. Validate x86 and x86-64 guest memory at the bridge. Transfer or share staging memory independently of guest address space.
+- Keep the per-device execution order through uploads, GPU writes, presentation and destruction. Only operations requiring a synchronous result (for example staging `Map`) wait on completion, in guest workers, not on the browser UI thread. Define queue backpressure, loss/reset, and invalid-resource errors. Distinguish stale handles and lost devices from unsupported capabilities.
+- DXGI swap-chain presentation and DirectComposition consume surfaces from the owning renderer. Keep same-backend presentation GPU-resident; GDI/CPU surfaces upload dirty regions. Cross-backend resource sharing is not transparent in the initial design. If needed, implement an explicit, measured bridge; do not silently make every DComp commit go through CPU readback.
+
+## Shader translation
+
+Keep a backend-neutral compiler boundary but separate the compiler paths:
+
+- **WebGL2:** translate legacy fixed-function and D3D8/9 bytecode to GLSL ES. Berrry Wine is a reference for batching and lowering; iridia is not a requirement for this path.
+- **WebGPU:** use iridia as the initial candidate to turn DXBC SM4/5 into WGSL. Start with executed VS/PS cases and then CS. Parsing a shader or lifting a stage is not evidence that browser WGSL runs it. Treat DXIL and later stages as separate milestones.
+
+Use versioned `reflect` and `compilePipeline` operations so the renderer can allocate bindings before emission. Negotiate the ABI and compiler hash at startup, and keep compiler internals (including Naga IR) out of the wire format. Pipeline compilation takes bytecode and entry points plus the specialization needed to emit equivalent code: matched interstage I/O, binding layout, resource/view types and formats, target limits, bound constant-buffer sizes when they affect output, and explicit emulation flags. It returns WGSL, reflection/layout data and structured diagnostics (malformed, unsupported, translation failure). Keep guest ownership and GPU execution outside the compiler. Cache front-end decoding independently where useful, then shader variants by bytecode hash + canonical specialization + compiler revision. Coalesce same-key pending work and cache WebGPU pipelines separately per device, including their fixed state and target formats. Prewarm known pipelines and preserve command ordering on a first-use miss without blocking the browser thread. Subsequent cache hits do not retranslate.
+
+Build and test the compiler as a separate, lazy-loaded Wasm artifact. Pin source revision, Rust toolchain, lockfile, interface version and artifact hash. The ordinary Execute build consumes pinned artifacts and does not install Rust. Before distributing one, review iridia's GPL-3.0-or-later requirements and document the corresponding source, wrapper, build instructions and notices for what ships. A separate Wasm file is a build boundary, not a license exemption. Do not add an unpinned remote binary or vendor an uncleared bridge.
+
+## First implementation and acceptance gates
+
+1. **Resource and presentation contract:** one backend-neutral guest test for typed texture creation, copy/upload with odd pitches and high x64 addresses, generation/lifetime validation, and present. Add a real DXGI/DComp interop test using the same texture identity. Verify pixels before and after commit; do not claim public D3D support from a private fixture.
+2. **Two vertical slices:** a D3D9 guest PE draws textured geometry and presents in WebGL2; a D3D11 guest PE draws with iridia-translated DXBC VS/PS and presents in WebGPU. Both go through the real guest frontends. Test a mismatched VS/PS semantic order and different VS and PS buffers at slot zero. Verify actual image/readback, not just successful resource creation. Separately confirm that disabling WebGPU does not affect the D3D9 route.
+3. **Grow by feature family:** compare HRESULTs, pixels and readbacks against the same pinned Wine revision. Cover input formats, binding hazards, instancing, depth/stencil, blending, MRT, staging readback, ordered submissions, and multi-window resize before claiming general support. Extend to D2D and the Notepad WinUI scene, and keep independent D3D9 and D3D11 application tests. Add GPU measurements on real adapters; software WebGPU/WebGL CI is a correctness signal, not a performance benchmark.
+4. **Measure shader costs separately:** lazy download/init, new-variant translation and pipeline compilation, warm cache hits, and execution time of generated shaders. Use the same Wine DXBC cases for all candidate compilers and compare real results as well as validation. Keep export counts separate from behavior test passes.
+
+## References
+
+- [WebWindows: Direct3D on WebGPU](https://github.com/Glavin001/WebWindows/blob/5c845c1b45659cfb5ed00a0da5d3870025c022f3/docs/d3d-webgpu.md): state translation, renderer-worker ownership, batching, and D3D11 scenes. The pinned Wine integration is D3D8/9; its D3D11 renderer scenes are not an integrated D3D11 guest frontend.
+- [Berrry Wine: GPU stream v2](https://wine-assembly.berrry.app/docs/gpu-stream-v2.html) and [Direct3D backend ledger](https://wine-assembly.berrry.app/docs/direct3d-dual-backend-status.html): shared stream and real legacy WebGL coverage, not D3D11 equivalence.
+- [iridia](https://github.com/Kalmarv/iridia): shader lifting, pipeline-aware WGSL generation, and staged support limits.
+- [D3D feature levels](https://learn.microsoft.com/en-us/windows/win32/direct3d11/overviews-direct3d-11-devices-downlevel-intro), [WebGL2](https://registry.khronos.org/webgl/specs/latest/2.0/), [WebGPU](https://www.w3.org/TR/webgpu/).
