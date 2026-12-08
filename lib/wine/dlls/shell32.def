@@ -68,3 +68,4 @@ SHBindToFolderIDListParentEx @2083
 SHCreateItemWithParent @2084
 SHBindToObject @2086
 SHGetKnownFolderItem @2087
+ShellPathRelation850 @850 NONAME

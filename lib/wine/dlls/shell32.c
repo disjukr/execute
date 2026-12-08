@@ -552,6 +552,7 @@ DWORD WINAPI SHRestricted(RESTRICTIONS restriction)
 #include "shell-desktop-folder.h"
 #include "shell-item-with-parent.h"
 #include "shell-csidl.h"
+#include "shell-path-relation.h"
 #include "shell-explorer-role.h"
 #include "shell-current-directory.h"
 #include "shell-cabinet-state.h"
