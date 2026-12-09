@@ -1,7 +1,8 @@
-# Opt-in Wine DXGI enumeration frontend
+# Wine DXGI enumeration frontend
 
-This builds a separate AMD64 PE; it is not installed by Execute's default
-build or loader. The fixture creates a real WebGPU worker device and gives
+The default AMD64 build includes the factory and adapter interfaces. A guest
+factory snapshots the browser WebGPU adapter, or enumerates zero adapters
+when WebGPU is unavailable. The fixture creates a real WebGPU worker device and gives
 the guest an explicitly scoped adapter snapshot before creating a factory.
 Only the backend's generic software/unspecified classification and a locally
 generated LUID are used. No raw GPU adapter identifier, PCI IDs, driver

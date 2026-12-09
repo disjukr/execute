@@ -116,6 +116,7 @@ enum window_service {
     GUI_EDIT_PACKET_FIXTURE = 92,
     GUI_CHILD_POSITION_FIXTURE = 93,
     GUI_MODELESS_DIALOG_FIXTURE = 94,
+    GUI_DXGI_ADAPTER_KIND = 98,
     GUI_DWM_CAPTION_HIT_FIXTURE = 97
 };
 enum child_position_fixture_action {

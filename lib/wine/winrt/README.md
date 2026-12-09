@@ -1,7 +1,7 @@
 # Opt-in guest WinRT activation capsule
 
-This is a narrow AMD64 guest `combase.dll` experiment, not part of the standard
-runtime or an automatically selected Windows-host overlay. It proves that the
+The standard AMD64 runtime ships this subset of guest `combase.dll` and the
+`ole32.dll` task-memory and GUID forwards. It proves that the
 existing Wine-backed guest activation context can resolve an in-process class
 and call that registered PE server, without a host COM service.
 

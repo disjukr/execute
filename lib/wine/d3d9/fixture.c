@@ -1,5 +1,5 @@
 /*
- * Private test-only D3D9 frontend, not part of the installed runtime.
+ * AMD64 D3D9 frontend for the browser WebGL2 renderer.
  * API ordering follows pinned Wine dlls/d3d9/{d3d9_main,device}.c and SDK d3d9.h.
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */

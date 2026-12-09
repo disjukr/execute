@@ -7,6 +7,7 @@ import { guestRegistry, type ExecuteRegistry } from "./registry";
 import { readBytes, type ExecuteFileSystem } from "./file-system";
 import type { RecentDocumentUpdate } from "./recent-documents";
 import { isI386 } from "./pe.js";
+import { createD3D9Runtime } from "./graphics/d3d9-runtime.js";
 import { runProcessGroup } from "./process-group.js";
 
 export type MenuItem = {
@@ -131,7 +132,10 @@ export async function runExecutable(
         "shell32",
       ].map((name) => "i386-" + name + ".dll"),
     );
-  } else libraries.push("dcomp.dll");
+  } else {
+    libraries.push("dcomp.dll", "comctl32.dll", "comdlg32.dll", "propsys.dll",
+      "combase.dll", "ole32.dll", "dxgi.dll", "d3d9.dll");
+  }
   async function fetchAsset(name: string) {
     const asset = name === "kernelbase.dll" && locale !== "ja_JP" ? "kernelbase-" + locales[locale][0] + ".dll" : name;
     const response = await fetch(new URL(asset, base), { signal });
@@ -155,6 +159,7 @@ export async function runExecutable(
   signal.throwIfAborted();
   const watchChannel = typeof fileSystem.watchDirectory === "function" ? new MessageChannel() : undefined;
   const watchHost = watchChannel && attachDirectoryWatchHost(watchChannel.port1,fileSystem);
+  const d3d9 = isI386(image) ? undefined : createD3D9Runtime();
   return runProcessGroup(
     module,
     { ...Object.fromEntries(dlls), [path]: image },
@@ -162,6 +167,7 @@ export async function runExecutable(
     onOutput,
     {
       display,
+      d3d9,
       baseURL: base,
       encoding: locales[locale][1],
       audioState,

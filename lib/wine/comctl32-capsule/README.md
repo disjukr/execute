@@ -14,7 +14,7 @@ ZIG=zig CHROME=chromium node lib/wine/comctl32-capsule/check.mjs \
 ```
 
 The compact test uses its runtime's genuine kernel and USER/GDI DLLs, with
-no trap companions. First it proves COMCTL is absent by default. An explicit
+no trap companions. Its baseline explicitly omits COMCTL from the fixture catalog. An explicit
 second guest loads the opted Shell #71 capsule and the composed COMCTL; the
 same loaded COMCTL serves both Shell's borrowed 16/32 image lists and the
 guest's other calls. The fixture observes typed array operations, copied

@@ -15,6 +15,10 @@
 #endif
 #include <initguid.h>
 #include <stdint.h>
+#ifdef EXECUTE_DXGI_RUNTIME
+#include "../../process/process-services.h"
+unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
+#endif
 #include <wine/list.h>
 
 void *memcpy(void *dest,const void *source,size_t size)
@@ -206,7 +210,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapters1(IDXGIFactory1 *iface
 {
     if (!out) return DXGI_ERROR_INVALID_CALL;
     *out=NULL;
-    if (idx) return DXGI_ERROR_NOT_FOUND;
+    if (idx || !impl_from_IDXGIFactory1(iface)->snapshot.kind) return DXGI_ERROR_NOT_FOUND;
     struct dxgi_adapter *adapter=heap_alloc(sizeof(*adapter));
     if (!adapter) return E_OUTOFMEMORY;
     adapter->IDXGIAdapter1_iface.lpVtbl=&adapter_vtbl;
@@ -222,7 +226,7 @@ static BOOL STDMETHODCALLTYPE dxgi_factory_IsCurrent(IDXGIFactory1 *iface)
 {
     const struct dxgi_factory *factory=impl_from_IDXGIFactory1(iface);
     wined3d_mutex_lock();
-    BOOL is_current=current.kind && current.generation==factory->snapshot.generation;
+    BOOL is_current=current.generation==factory->snapshot.generation;
     wined3d_mutex_unlock();
     return is_current;
 }
@@ -271,9 +275,19 @@ static HRESULT dxgi_factory_create(REFIID iid,void **out,BOOL extended)
     if (!out) return E_POINTER;
     *out=NULL;
     wined3d_mutex_lock();
+#ifdef EXECUTE_DXGI_RUNTIME
+    if (!current.generation) {
+        unsigned kind=GuiRequest(NULL,GUI_DXGI_ADAPTER_KIND,0,NULL);
+        current.kind=kind<=BROWSER_SOFTWARE ? kind : NO_ADAPTER;
+        current.luid.LowPart=current.kind ? 1 : 0;
+        current.generation=1;
+    }
+#endif
     const struct adapter_snapshot snapshot=current;
     wined3d_mutex_unlock();
+#ifndef EXECUTE_DXGI_RUNTIME
     if (!snapshot.kind) return DXGI_ERROR_UNSUPPORTED;
+#endif
     struct dxgi_factory *factory=heap_alloc(sizeof(*factory));
     if (!factory) return E_OUTOFMEMORY;
     factory->IDXGIFactory1_iface.lpVtbl=&factory_vtbl;

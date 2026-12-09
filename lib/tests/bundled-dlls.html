@@ -1,0 +1,18 @@
+<!doctype html><meta charset="utf-8"><title>AMD64 bundled DLLs</title>
+<main></main><output id="result"></output>
+<script type="module">
+import {runExecutable} from "../browser/launch.ts";
+import {memoryFileSystem} from "../browser/file-system.ts";
+const result = document.querySelector("#result");
+try {
+  const path = "C:\\Apps\\bundled-dlls.exe";
+  const image = await (await fetch("./bundled-dlls.exe")).blob();
+  const webgl = !!new OffscreenCanvas(1,1).getContext("webgl2");
+  result.dataset.webgl = String(webgl);
+  result.textContent = await runExecutable({path,args:webgl ? ["G"] : []}, {
+    assetsURL: "../assets/", display: document.querySelector("main"),
+    fileSystem: memoryFileSystem({[path]: image}),
+    signal: new AbortController().signal, onShellEvent() {},
+  });
+} catch (error) { result.textContent = String(error); }
+</script>
