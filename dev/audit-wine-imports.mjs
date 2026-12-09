@@ -100,18 +100,41 @@ function spec(dll) {
     let route="source-review";
     if (type==="stub") route="wine-stub";
     else if (flags.includes("-import") || target?.includes(".")) route="wine-import-or-forward";
-    const row={route,target:target ?? "",location:stem+"/"+stem+".spec:"+(i+1)};
+    const row={route,target:target ?? "",importName:flags.includes("-import") ? target ?? name : null,
+      location:stem+"/"+stem+".spec:"+(i+1)};
     if (name!=="@" && !flags.includes("-noname")) rows.set(name,row);
     if (ordinal!=="@") rows.set("#"+ordinal,row);
   }
   specs.set(dll,rows);
   return rows;
 }
-console.log("image\tkind\timport_dll\thost_dll\tsymbol\tprovided_by\twine_route\twine_spec\twine_target");
+// Wine's -import entries take their implementation from the module's link inputs.
+// Multiple matching import libraries need link-order review before adding a forwarder.
+const linkInputs = new Map();
+function importProviders(module, name) {
+  if (!linkInputs.has(module)) {
+    const file = join(wine, module.replace(/\.dll$/, ""), "Makefile.in");
+    const content = existsSync(file) ? readFileSync(file, "utf8").replace(/\\\r?\n/g, " ") : "";
+    const imports = /^IMPORTS\s*=\s*([^\r\n]*)/m.exec(content)?.[1] ?? "";
+    linkInputs.set(module, imports.split(/\s+/).filter(input => /^[\w-]+$/.test(input))
+      .map(input => input + ".dll"));
+  }
+  return linkInputs.get(module).filter(input => spec(input).has(name)).map(input => [input, name]);
+}
+function forwardCandidates(module, row) {
+  if (!row || row.route !== "wine-import-or-forward") return [];
+  const explicit = /^([^.]+)\.(.+)$/.exec(row.target);
+  if (explicit) return [[explicit[1].toLowerCase() + ".dll", explicit[2]]];
+  return row.importName ? importProviders(module, row.importName) : [];
+}
+console.log("image\tkind\timport_dll\thost_dll\tsymbol\tprovided_by\twine_route\twine_spec\twine_target\tforward_candidates\texported_targets");
 function report(importer,kind,dll,module,symbol,row) {
   const entry=catalog.get(module);
+  const candidates = forwardCandidates(module, row);
+  const present = candidates.filter(([dll, name]) => catalog.get(dll)?.exports.has(name));
+  const format = pairs => pairs.map(([dll, name]) => dll + "!" + name).join(",");
   console.log([importer,kind,dll,module,symbol,entry?.exports.has(symbol)?entry.source:"missing",
-    row?.route??"no-spec-entry",row?.location??"",row?.target??""].join("\t"));
+    row?.route??"no-spec-entry",row?.location??"",row?.target??"",format(candidates),format(present)].join("\t"));
 }
 if (values["all-exports"]) {
   for (const dll of catalog.keys()) {

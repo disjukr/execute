@@ -80,3 +80,9 @@ forwards the entry, or has an implementation to review. An exported name
 can still lead to an unsupported operation. Check the implementation's lower
 level dependencies and exercise the relevant code path in the guest before
 counting a function as working.
+
+For forwarding candidates, `forward_candidates` lists the explicit Wine
+forward target or matching exports among the DLL's declared Wine import
+libraries. `exported_targets` narrows that list to targets visible in the
+selected runtime. Review competing providers, ordinal assignments and
+downstream forwarders before wiring a candidate into a guest DLL.
