@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Private D3D9 windowed X8 owner</title>
+<pre id="result">Running</pre>
+<script type="module">
+  const worker=new Worker("./probe-worker.js",{type:"module"});
+  const finish=data=>{
+    window.result=data;
+    document.querySelector("#result").textContent=JSON.stringify(data);
+    worker.terminate();
+  };
+  worker.onmessage=({data})=>finish(data);
+  worker.onerror=event=>finish({error:event.message});
+</script>
