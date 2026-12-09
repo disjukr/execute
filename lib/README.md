@@ -86,15 +86,22 @@ Original Execute code is MIT-licensed. The distributed `process.wasm` is GPL-3.0
 
 AMD64 launches also bundle partial implementations of `comctl32.dll`, `comdlg32.dll`,
 `propsys.dll`, `combase.dll`, `ole32.dll`, `dxgi.dll`, and `d3d9.dll`.
-OLE32 forwards task-memory and GUID routines to COMBASE. DXGI reports the
+OLE32 forwards task-memory, GUID and COM error-info routines to COMBASE. DXGI reports the
 browser WebGPU adapter when available. The supported windowed D3D9 paths
 use WebGL2. Interactive file selection requires a workspace picker.
 
-For AMD64 guests the bundle also provides Wine's RPC UUID string conversion
-and release, SHLWAPI path-extension and file-spec routines, CRYPT32 binary
-and text conversions, and a subset of UCRT string, initializer and floating
-point routines. The full UCRT startup, locale and stdio APIs remain outside
-this subset.
+AMD64 guests can use Wine's OleAut32 BSTR, VARIANT lifetime and SAFEARRAY
+routines, including the numbered exports used by packaged applications.
+UIAutomationCore exposes the HWND host provider. Sechost parses SDDL
+strings into security descriptors and binary SIDs.
+
+The bundle includes Wine RPC UUID conversion, SHLWAPI path and URL routines,
+CRYPT32 binary and text conversions, and UCRT memory, string, sorting, math
+and exit-table routines. SHCore supplies in-memory streams, URLMon detects
+MIME types, Version queries version-resource blocks, and BCrypt implements
+guest-side hashing with SymCrypt. Kernel32 and KernelBase expose additional Wine
+synchronization and mapping functions backed by the guest kernel. To look up
+coverage for a specific application, run the [AMD64 import audit](../dev/README.md#auditing-amd64-guest-dlls).
 
 ### Package DLL search
 
