@@ -1,0 +1,35 @@
+<!doctype html><meta charset="utf-8"><title>Ordinary guest module dependency lifetime</title>
+<output></output>
+<script type="module">
+import {runProcessGroup} from "/process-group.js";
+const out = document.querySelector("output");
+const folder = "C:\\Fixture\\", mode = new URL(location.href).searchParams.get("mode");
+const observations = [];
+async function get(name) {
+    const res = await fetch("/" + name);
+    if (!res.ok) throw Error(name + ": " + res.status);
+    return new Uint8Array(await res.arrayBuffer());
+}
+try {
+    const module = await WebAssembly.compileStreaming(fetch("/assets/process.wasm"));
+    const files = {"kernelbase.dll": await get("assets/kernelbase.dll")};
+    for (const name of ["dependent-a.dll", "dependency-b.dll"]) files[folder + name] = await get(name);
+    for (const [commandLine, exe] of [["C", "deps-exit-control.exe"], ["R", "deps-combined.exe"],
+                                      ["F", "deps-combined.exe"]]) {
+        const image = folder + exe, decoder = new TextDecoder();
+        let text = "";
+        try {
+            const code = await runProcessGroup(module, {...files, [image]: await get(exe)}, image, chunk => {
+                text += decoder.decode(chunk, {stream: true});
+            }, {baseURL: new URL("/assets/", location.href), commandLine});
+            observations.push({mode: commandLine, code, lines: (text + decoder.decode()).trim().split("\n")});
+        } catch (error) {
+            observations.push({mode: commandLine, error: error.message, text});
+        }
+        if (mode === "stock-missing" && commandLine === "R") break;
+    }
+    out.textContent = JSON.stringify({observations});
+} catch (error) {
+    out.textContent = JSON.stringify({error: error.message});
+}
+</script>
