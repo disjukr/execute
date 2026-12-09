@@ -121,7 +121,7 @@ ZIG=zig CHROME=chromium node lib/tests/user32-edit-limit/check.mjs /tmp/execute-
 ZIG=zig CHROME=chromium node lib/tests/user32-edit-limit/check.mjs /tmp/execute-edit-limit --multiline-dirty-close
 ```
 
-The scoped Edit control requires an undecorated parent, so there is no
+These keyboard-only scenes use an undecorated parent, so there is no
 caption button. Trusted F4 is the authored guest's close command; it
 uses the existing same-thread `GUI_CLOSE` operation to enqueue `WM_CLOSE`.
 The parent receives it through the normal message loop, queries the real
@@ -133,3 +133,33 @@ On successful close, the parent receives `WM_DESTROY`, the loop receives
 `WM_QUIT`, and the browser removes the window and child. F2 is only the
 fixture's choice mechanism; no dialog, file save, installed Notepad, or
 new host capability is tested or required.
+
+### Physical caption close and client clipping
+
+```sh
+ZIG=zig CHROME=chromium node lib/tests/user32-edit-limit/check.mjs /tmp/execute-edit-limit --multiline-caption-clean-close
+ZIG=zig CHROME=chromium node lib/tests/user32-edit-limit/check.mjs /tmp/execute-edit-limit --multiline-caption-dirty-close
+```
+
+Only the digest-attested, visible Unicode multiline Edit may be a
+direct child of a same-thread, unowned top-level popup styled exactly
+`WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU`, with no extended
+styles, sizing frame, or menu. The parent must have the existing
+34-pixel caption inset and no other client inset. Ordinary window
+creation, generic children, child pointer input and the normal browser
+close handler do not change.
+
+These scenes assert the guest window/client rectangles and origins, and
+compare browser child positioning relative to the client canvas (not
+CSS window borders). The child extends above, below and to the right
+of the client. Even where an unclipped child would overlap the caption,
+the actual Close button is the hit target; both scenes physically click
+it. The dirty scene verifies text and paint survive the first close
+request, then uses trusted F2 before a second physical click. The older
+server (`--expect-multiline-caption-old`), disabled visible-child option
+(`--expect-multiline-caption-disabled`) and wrong digest
+(`--expect-multiline-caption-bad-digest`) reject the decorated child.
+The clean scene also rejects a generic child, single-line Edit, extra
+child styles, and framed, extended-style or owned parents. This is not
+coverage for dynamic menus, resizing/maximizing, mixed DPI, native
+Windows controls, or installed Notepad.

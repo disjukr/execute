@@ -363,7 +363,7 @@ EXPORT("openWindow") unsigned open_window(unsigned tid,unsigned width,unsigned h
     return w->handle;
 }
 /* Explicit diagnostic child: same owner for all client ancestors, no
- * decorations, DPI mixing, popup ownership, or sibling restacking. */
+ * DPI mixing, popup ownership, or sibling restacking. */
 EXPORT("openVisibleChildFixture") unsigned open_visible_child_fixture(unsigned tid,user_handle_t parent,
     unsigned width,unsigned height,unsigned length,atom_t atom,unsigned style,uint64_t id,int x,int y,
     atom_t updown_atom,atom_t modeless_atom,atom_t template_parent_atom,atom_t multiline_edit_atom)
@@ -387,8 +387,16 @@ EXPORT("openVisibleChildFixture") unsigned open_visible_child_fixture(unsigned t
     unsigned depth=0;
     for (struct window *w=p; w!=display_desktop->top_window; w=w->parent) {
         if (!w || ++depth>8 || w->thread!=current || w->in_destroy || !w->has_surface_geometry ||
-            !w->frame_recorded || w->shared->ansi ||
-            w->frame_left || w->frame_top || w->frame_right || w->frame_bottom) return 0;
+            !w->frame_recorded || w->shared->ansi) return 0;
+        if (w->frame_left || w->frame_top || w->frame_right || w->frame_bottom) {
+            /* Only the attested, visible multiline Edit may sit immediately
+             * in a simple captioned top-level parent's actual client area. */
+            if (!multiline_edit_atom || style!=(WS_CHILD|WS_VISIBLE|ES_MULTILINE) ||
+                w!=p || w->parent!=display_desktop->top_window || w->owner ||
+                w->shared->info.style.ws!=(WS_POPUP|WS_VISIBLE|WS_CAPTION|WS_SYSMENU) ||
+                w->shared->info.style.ex || w->frame_top!=GUEST_FRAME_CAPTION ||
+                w->frame_left || w->frame_right || w->frame_bottom) return 0;
+        }
     }
     struct {struct window_info info; WCHAR name[MAX_ATOM_LEN];} data={0};
     data.info.style=(struct window_style){.ws=style,.ex=template_parent_atom ? WS_EX_NOPARENTNOTIFY : 0};

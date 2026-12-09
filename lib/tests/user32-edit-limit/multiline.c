@@ -238,6 +238,21 @@ static DWORD query_lines(BOOL expect_old,HFONT font,HANDLE resource)
 #ifdef EXECUTE_EDIT_CLOSE_TEST
 static DWORD check_close(BOOL dirty_scene,HFONT font,HANDLE resource)
 {
+#ifdef EXECUTE_EDIT_CAPTION_CLOSE_TEST
+    RECT client, box;
+    POINT origin={0,0};
+    TEST(IsWindowUnicode(edit) && GetClientRect(root,&client) && !client.left && !client.top &&
+         client.right==160 && client.bottom==66 &&
+         ClientToScreen(root,&origin) && origin.x==9 && origin.y==46 &&
+         GetWindowRect(root,&box) && box.left==9 && box.top==12 &&
+         box.right==169 && box.bottom==112,132);
+    origin=(POINT){0,0};
+    TEST(GetClientRect(edit,&client) && !client.left && !client.top &&
+         client.right==156 && client.bottom==82 &&
+         ClientToScreen(edit,&origin) && origin.x==15 && origin.y==39 &&
+         GetWindowRect(edit,&box) && box.left==15 && box.top==39 &&
+         box.right==171 && box.bottom==121,133);
+#endif
     close_state=dirty_scene ? WAITING_FOR_EDIT : CLEAN;
     TEST(SetWindowTextW(edit,clean_text) && text_is(clean_text) && !modified() &&
          !changes && !updates && !bad && SetFocus(edit)==root && GetFocus()==edit,124);
@@ -258,12 +273,17 @@ static DWORD check_close(BOOL dirty_scene,HFONT font,HANDLE resource)
             close_state=DIRTY;
             _cputs("dirty-close-ready");
         } else if (msg.message==WM_KEYDOWN && msg.wParam==VK_F4) {
+#ifdef EXECUTE_EDIT_CAPTION_CLOSE_TEST
+            /* This variant must close through the real browser caption. */
+            return 134;
+#else
             /* The scoped Edit parent cannot have window decorations. Bind
              * the fixture's close command to the existing same-thread
              * server operation instead of pretending it has a caption. */
             TEST((close_state==CLEAN || close_state==DIRTY || close_state==DISCARD) &&
                  GuiRequest(root,GUI_CLOSE,0,NULL),131);
             _cputs("close-request-queued");
+#endif
         } else if (msg.message==WM_KEYDOWN && msg.wParam==VK_F2) {
             TEST(close_state==CANCELLED && close_requests==1 && !destroyed &&
                  IsWindow(root) && IsWindow(edit) && GetParent(edit)==root &&
@@ -293,13 +313,31 @@ DWORD WINAPI start(void)
     TEST(RegisterClassW(&root_wc),71);
     const ATOM unrelated=RegisterClassW(&unrelated_wc);
     TEST(unrelated,72);
-    root=CreateWindowExW(0,root_name,L"Multiline test",WS_POPUP|WS_VISIBLE,9,12,160,100,NULL,NULL,NULL,NULL);
+    DWORD root_style=WS_POPUP|WS_VISIBLE;
+    int edit_y=5,edit_width=120,edit_height=72;
+#ifdef EXECUTE_EDIT_CAPTION_CLOSE_TEST
+    root_style|=WS_CAPTION|WS_SYSMENU;
+    edit_y=-7;
+    edit_width=156;
+    edit_height=82;
+#endif
+    root=CreateWindowExW(0,root_name,L"Multiline test",root_style,9,12,160,100,NULL,NULL,NULL,NULL);
     TEST(root,73);
     edit=CreateWindowExW(0,L"Edit",L"Multiline Edit",WS_CHILD|WS_VISIBLE|ES_MULTILINE,
-                         6,5,120,72,root,(HMENU)0x489,NULL,NULL);
+                         6,edit_y,edit_width,edit_height,root,(HMENU)0x489,NULL,NULL);
     const BOOL navigating=mode==L'v' || mode==L'b';
     const BOOL querying=mode==L'q' || mode==L'z';
     const BOOL closing=mode==L'c' || mode==L'd';
+#ifdef EXECUTE_EDIT_CAPTION_CLOSE_TEST
+    if (mode==L'r') {
+        TEST(!edit && GetLastError()==ERROR_INVALID_PARAMETER,135);
+        const HWND rejected=root;
+        root=NULL;
+        TEST(DestroyWindow(rejected),135);
+        _cputs("decorated-edit-parent-rejected");
+        return 40;
+    }
+#endif
     if (mode!=L'p' && !navigating && !querying && !closing) {
         const DWORD expected=mode==L'o' ? ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER;
         TEST(!edit && GetLastError()==expected && DestroyWindow(root),74);
@@ -322,6 +360,26 @@ DWORD WINAPI start(void)
     TEST(!CreateWindowExW(WS_EX_LAYOUTRTL,L"Edit",NULL,WS_CHILD|WS_VISIBLE|ES_MULTILINE,
                           0,0,8,8,root,NULL,NULL,NULL) && GetLastError()==ERROR_NOT_SUPPORTED,78);
 
+#ifdef EXECUTE_EDIT_CAPTION_CLOSE_TEST
+    TEST(!CreateWindowExW(0,unrelated_name,NULL,WS_CHILD|WS_VISIBLE,0,0,8,8,
+                          root,NULL,NULL,NULL) && GetLastError()==ERROR_INVALID_PARAMETER &&
+         !CreateWindowExW(0,L"Edit",NULL,WS_CHILD|WS_VISIBLE,0,0,8,8,
+                          root,NULL,NULL,NULL) && GetLastError()==ERROR_INVALID_PARAMETER,136);
+    const struct {DWORD style,ex; HWND owner;} others[]={
+        {root_style|WS_THICKFRAME,0,NULL},
+        {root_style,WS_EX_LAYOUTRTL,NULL},
+        {root_style,0,root},
+    };
+    /* This separate clean scene exercises extra visible windows without
+     * diverting the dirty scene's real keyboard input to a different one. */
+    for (unsigned i=0;mode==L'c' && i<sizeof(others)/sizeof(others[0]);i++) {
+        HWND other=CreateWindowExW(others[i].ex,root_name,L"Outside caption scope",others[i].style,
+                                  205,12,160,100,others[i].owner,NULL,NULL,NULL);
+        TEST(other && !CreateWindowExW(0,L"Edit",NULL,WS_CHILD|WS_VISIBLE|ES_MULTILINE,
+                                       0,0,8,8,other,NULL,NULL,NULL) &&
+             GetLastError()==ERROR_INVALID_PARAMETER && DestroyWindow(other),137+i);
+    }
+#endif
     DWORD faces=0;
     const HANDLE resource=AddFontMemResourceEx((void *)font_bytes,sizeof(font_bytes),NULL,&faces);
     const LOGFONTW face={.lfHeight=-20,.lfCharSet=HANGEUL_CHARSET,.lfFaceName=L"테스트 Sans"};
