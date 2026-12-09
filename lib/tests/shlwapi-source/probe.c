@@ -15,6 +15,12 @@ static BOOL same(const WCHAR *a, const WCHAR *b)
     return *a == *b;
 }
 
+static BOOL forwards_to(HMODULE source, WORD ordinal, HMODULE provider, const char *name)
+{
+    FARPROC target = GetProcAddress(provider, name);
+    return target && GetProcAddress(source, MAKEINTRESOURCEA(ordinal)) == target;
+}
+
 void mainCRTStartup(void)
 {
     HMODULE module = LoadLibraryW(L".\\execute-shlwapi-check.dll");
@@ -38,7 +44,11 @@ void mainCRTStartup(void)
     REQUIRE(!LocalFree(path), 7);
 
     HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
-    FARPROC full_path = GetProcAddress(kernel32, "GetFullPathNameW");
-    REQUIRE(full_path && GetProcAddress(module, MAKEINTRESOURCEA(76)) == full_path, 8);
+    REQUIRE(forwards_to(module, 76, kernel32, "GetFullPathNameW"), 8);
+    REQUIRE(forwards_to(module, 51, kernel32, "CreateEventW"), 9);
+    REQUIRE(forwards_to(module, 88, kernel32, "GetStringTypeExW"), 10);
+    REQUIRE(forwards_to(module, 97, kernel32, "GetWindowsDirectoryW"), 11);
+    HMODULE user32 = LoadLibraryW(L"user32.dll");
+    REQUIRE(user32 && forwards_to(module, 107, user32, "LoadStringW"), 12);
     ExitProcess(42);
 }
