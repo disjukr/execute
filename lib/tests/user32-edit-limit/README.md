@@ -73,5 +73,23 @@ ZIG=zig CHROME=chromium node lib/tests/user32-edit-limit/check.mjs /tmp/execute-
 
 The positive fixture also rejects a direct request with another registered
 atom and creation with unapproved style bits. No general keyboard
-translation, lone newline normalization, word wrap, scrolling, Up/Down,
-selection, IME, native Notepad, or stock Edit support is claimed.
+translation, lone newline normalization, word wrap, scrolling, selection,
+IME, native Notepad, or stock Edit support is claimed.
+
+### Vertical caret navigation
+
+```sh
+ZIG=zig CHROME=chromium node lib/tests/user32-edit-limit/check.mjs /tmp/execute-edit-limit --multiline-navigation
+```
+
+Unmodified Up and Down use the nearest rendered insertion point in the
+adjacent explicit line, using the selected guest font. As in the pinned
+Wine code, every step starts from the current x; a short intervening line
+clamps it rather than remembering an earlier preferred x. The guest test
+types after navigation to verify the actual insertion point in both
+directions and on unequal glyph widths. Home and End and subsequent
+physical character input use the same text state. Vertical navigation
+alone leaves the text, modify bit, and parent edit notifications intact.
+Unsupported font metrics are not replaced by guessed column widths.
+`--expect-no-navigation` runs the same physical arrows against the older
+multiline overlay and expects insertion to remain on the first line.

@@ -45,6 +45,67 @@ static LRESULT CALLBACK parent(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
     return DefWindowProcW(hwnd,msg,w,l);
 }
 
+/* Match Wine's actual rendered x, recalculated after short-line clamping.
+ * Direct movement over proportional glyphs can choose a different UTF-16
+ * column. Prove the resulting caret by typing through a real key packet. */
+static DWORD navigate(BOOL expect_old,HFONT font,HANDLE resource)
+{
+    const WCHAR original[]=L"ABAB\r\ni\r\niABA";
+    const WCHAR unequal[]=L"ABAB\r\niABA";
+    LPCWSTR current=original;
+    TEST(SetWindowTextW(edit,original) && text_is(original) && !modified() &&
+         !changes && !updates && !bad && SetFocus(edit)==root,93);
+    _cputs("nav-down-ready");
+    UINT stage=0,vertical=0;
+    MSG msg;
+    while (GetMessageW(&msg,NULL,0,0)>0) {
+        if (msg.message==WM_KEYDOWN && msg.wParam==VK_PACKET)
+            TEST(msg.hwnd==edit && TranslateMessage(&msg),94);
+        DispatchMessageW(&msg);
+        TEST(!bad,95);
+        if (msg.hwnd==root && msg.message==WM_SETFOCUS && GetFocus()==root)
+            SetFocus(edit);
+        if (msg.hwnd!=edit) continue;
+        if (msg.message==WM_KEYDOWN &&
+            (msg.wParam==VK_UP || msg.wParam==VK_DOWN || msg.wParam==VK_LEFT ||
+             msg.wParam==VK_RIGHT || msg.wParam==VK_HOME || msg.wParam==VK_END)) {
+            TEST(text_is(current) && !modified() && changes==stage && updates==stage && !maxima,96);
+            if (msg.wParam==VK_UP || msg.wParam==VK_DOWN) vertical++;
+        } else if (msg.message==WM_CHAR) {
+            TEST(msg.wParam==(stage==2 ? 0xd55c : L'B') && modified() &&
+                 changes==stage+1 && updates==stage+1 && !maxima,97);
+            if (expect_old) {
+                TEST(!stage && vertical==2 && text_is(L"ABBAB\r\ni\r\niABA") &&
+                     DestroyWindow(root) && !IsWindow(edit) && DeleteObject(font) &&
+                     RemoveFontMemResourceEx(resource),98);
+                _cputs("old-arrows-kept-first-line");
+                return 43;
+            }
+            if (stage==0) {
+                TEST(vertical==2 && text_is(L"ABAB\r\ni\r\niBABA"),99);
+                TEST(SetWindowTextW(edit,original) && !modified() && changes==1 && updates==1,100);
+                stage++;
+                vertical=0;
+                _cputs("nav-up-ready");
+            } else if (stage==1) {
+                TEST(vertical==4 && text_is(L"BABAB\r\ni\r\niABA"),101);
+                current=unequal;
+                TEST(SetWindowTextW(edit,current) && !modified() && changes==2 && updates==2,103);
+                stage++;
+                vertical=0;
+                _cputs("nav-proportional-ready");
+            } else {
+                TEST(vertical==1 && text_is(L"ABAB\r\niAB한A") &&
+                     DestroyWindow(root) && !IsWindow(edit) && DeleteObject(font) &&
+                     RemoveFontMemResourceEx(resource),104);
+                _cputs("nav-complete");
+                return 42;
+            }
+        }
+    }
+    return 102;
+}
+
 DWORD WINAPI start(void)
 {
     static const WCHAR root_name[]=L"Execute multiline Edit test";
@@ -59,7 +120,8 @@ DWORD WINAPI start(void)
     TEST(root,73);
     edit=CreateWindowExW(0,L"Edit",L"Multiline Edit",WS_CHILD|WS_VISIBLE|ES_MULTILINE,
                          6,5,120,72,root,(HMENU)0x489,NULL,NULL);
-    if (mode!=L'p') {
+    const BOOL navigating=mode==L'v' || mode==L'b';
+    if (mode!=L'p' && !navigating) {
         const DWORD expected=mode==L'o' ? ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER;
         TEST(!edit && GetLastError()==expected && DestroyWindow(root),74);
         _cputs("multiline-style-rejected");
@@ -89,6 +151,7 @@ DWORD WINAPI start(void)
     TEST(resource && faces==1 && font && proc,79);
     CallWindowProcW(proc,edit,WM_SETFONT,(WPARAM)font,TRUE);
     TEST((HFONT)CallWindowProcW(proc,edit,WM_GETFONT,0,0)==font,80);
+    if (navigating) return navigate(mode==L'b',font,resource);
     TEST(SetWindowTextW(edit,L"A\r\nB") && text_is(L"A\r\nB") && !modified() &&
          !updates && !changes && !SetWindowTextW(edit,L"A\nB") && text_is(L"A\r\nB") &&
          !SetWindowTextW(edit,L"A\rB") && text_is(L"A\r\nB"),81);

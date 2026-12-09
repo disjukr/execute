@@ -132,6 +132,56 @@ static BOOL edit_fixture_pair(const struct edit_fixture_state *state,WCHAR first
     return edit_fixture_surrogate(first,second) || (state->multiline && first==L'\r' && second==L'\n');
 }
 
+static UINT edit_fixture_line_start(const struct edit_fixture_state *state,UINT pos)
+{
+    while (pos && state->text[pos-1]!=L'\n') pos--;
+    return pos;
+}
+
+static UINT edit_fixture_line_end(const struct edit_fixture_state *state,UINT pos)
+{
+    while (pos<state->length && state->text[pos]!=L'\r') pos++;
+    return pos;
+}
+
+/* Wine's EDIT_MoveUp/Down_ML computes the current rendered x on each
+ * keypress. In particular a short line clamps x; this does not retain a
+ * separate preferred column. The compact font driver only supplies
+ * positive, per-unit advances for simple text, so decline unsupported
+ * shaping instead of using an unrelated UTF-16 column number. */
+static void edit_fixture_move_vertical(struct edit_fixture_state *state,BOOL down)
+{
+    const UINT start=edit_fixture_line_start(state,state->caret);
+    const UINT end=edit_fixture_line_end(state,state->caret);
+    if (down ? end==state->length : !start) return;
+    const UINT next_start=down ? end+2 : edit_fixture_line_start(state,start-2);
+    const UINT next_end=down ? edit_fixture_line_end(state,next_start) : start-2;
+    if (next_end==next_start) { state->caret=next_start; return; }
+
+    const HDC dc=DisplayWindowDC(state->hwnd);
+    if (!dc || !edit_fixture_font(state->font)) return;
+    const HGDIOBJ old=SelectObject(dc,state->font);
+    if (!old || old==HGDI_ERROR) return;
+    const UINT count=next_end-next_start;
+    INT extents[EDIT_FIXTURE_UNITS];
+    SIZE from={0},to;
+    const BOOL measured=GetTextExtentPoint32W(dc,state->text+start,state->caret-start,&from) &&
+        GetTextExtentExPointW(dc,state->text+next_start,count,INT_MAX,NULL,extents,&to);
+    SelectObject(dc,old);
+    if (!measured || from.cx<0) return;
+    for (UINT i=0;i<count;i++)
+        if (extents[i]<=(i ? extents[i-1] : 0)) return;
+    INT previous=0;
+    for (UINT i=0;i<count;i++) {
+        if (from.cx<extents[i]) {
+            state->caret=next_start+i+(from.cx-previous>=extents[i]-from.cx);
+            return;
+        }
+        previous=extents[i];
+    }
+    state->caret=next_end;
+}
+
 static void edit_fixture_insert(struct edit_fixture_state *state,WCHAR first,WCHAR second)
 {
     const HWND hwnd=state->hwnd;
@@ -249,13 +299,11 @@ static LRESULT CALLBACK edit_fixture_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
             }
             if (w==VK_LEFT) state->caret=left;
             else if (w==VK_RIGHT) state->caret=right;
-            else if (w==VK_HOME) {
-                if (!state->multiline) state->caret=0;
-                else while (state->caret && state->text[state->caret-1]!=L'\n') state->caret--;
-            } else if (w==VK_END) {
-                if (!state->multiline) state->caret=state->length;
-                else while (state->caret<state->length && state->text[state->caret]!=L'\r') state->caret++;
-            } else if (w==VK_RETURN && state->multiline) {
+            else if (w==VK_HOME) state->caret=state->multiline ? edit_fixture_line_start(state,state->caret) : 0;
+            else if (w==VK_END) state->caret=state->multiline ? edit_fixture_line_end(state,state->caret) : state->length;
+            else if (state->multiline && (w==VK_UP || w==VK_DOWN))
+                edit_fixture_move_vertical(state,w==VK_DOWN);
+            else if (w==VK_RETURN && state->multiline) {
                 /* The diagnostic's existing TranslateMessage only posts
                  * printable VK_PACKET. Handle its raw, unmodified Return
                  * here once instead of introducing a second input route. */
