@@ -1,0 +1,37 @@
+<!doctype html><meta charset="utf-8"><title>Ordinary guest combined release and thread exit</title>
+<output></output>
+<script type="module">
+import {runProcessGroup} from "/process-group.js";
+const out = document.querySelector("output");
+const folder = "C:\\Fixture\\", mode = new URL(location.href).searchParams.get("mode");
+const observations = [];
+async function get(name) {
+    const res = await fetch("/" + name);
+    if (!res.ok) throw Error(name + ": " + res.status);
+    return new Uint8Array(await res.arrayBuffer());
+}
+try {
+    const module = await WebAssembly.compileStreaming(fetch("/assets/process.wasm"));
+    const kernelbase = await get("assets/kernelbase.dll"), probe = await get("exit-behavior.dll");
+    for (const [commandLine, exe] of [["C", "exit-thread-control.exe"], ["R", "exit-combined-behavior.exe"],
+                                      ["F", "exit-combined-behavior.exe"]]) {
+        const image = folder + exe, decoder = new TextDecoder();
+        const files = { [image]: await get(exe), [folder + "exit-behavior.dll"]: probe, "kernelbase.dll": kernelbase };
+        let text = "";
+        try {
+            const code = await runProcessGroup(module, files, image, chunk => {
+                text += decoder.decode(chunk, {stream: true});
+            }, {baseURL: new URL("/assets/", location.href), commandLine});
+            observations.push({mode: commandLine, code, lines: (text + decoder.decode()).trim().split("\n")});
+        } catch (error) {
+            observations.push({mode: commandLine, error: error.message, text});
+        }
+        /* An unimplemented stock result is sufficient once the one actual
+           resolver failure has been observed; do not duplicate it for F. */
+        if (mode === "stock-missing" && commandLine === "R") break;
+    }
+    out.textContent = JSON.stringify({observations});
+} catch (error) {
+    out.textContent = JSON.stringify({error: error.message});
+}
+</script>
