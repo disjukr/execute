@@ -113,3 +113,23 @@ The queries do not mutate text, dirty state or parent notifications.
 They do not handle soft wrapping, general Edit classes or Rich Edit.
 The test uses trusted End/Right and Backspace to verify caret-relative
 indices and removal of a trailing blank after real input.
+
+### Close decisions driven by the Edit modify bit
+
+```sh
+ZIG=zig CHROME=chromium node lib/tests/user32-edit-limit/check.mjs /tmp/execute-edit-limit --multiline-clean-close
+ZIG=zig CHROME=chromium node lib/tests/user32-edit-limit/check.mjs /tmp/execute-edit-limit --multiline-dirty-close
+```
+
+The scoped Edit control requires an undecorated parent, so there is no
+caption button. Trusted F4 is the authored guest's close command; it
+uses the existing same-thread `GUI_CLOSE` operation to enqueue `WM_CLOSE`.
+The parent receives it through the normal message loop, queries the real
+child with `EM_GETMODIFY`, and destroys a
+clean window. After trusted typing, the guest's authored policy first
+cancels close, preserving the same root, child, dirty text, and visible
+paint. Trusted F2 explicitly selects discard for the next F4.
+On successful close, the parent receives `WM_DESTROY`, the loop receives
+`WM_QUIT`, and the browser removes the window and child. F2 is only the
+fixture's choice mechanism; no dialog, file save, installed Notepad, or
+new host capability is tested or required.

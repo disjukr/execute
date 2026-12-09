@@ -24,8 +24,57 @@ static BOOL modified(void)
     return SendMessageW(edit,EM_GETMODIFY,0,0)!=0;
 }
 
+#ifdef EXECUTE_EDIT_CLOSE_TEST
+static const WCHAR clean_text[]=L"A\r\nB", dirty_text[]=L"BA\r\nB";
+enum close_state { CLEAN, WAITING_FOR_EDIT, DIRTY, CANCELLED, DISCARD, CLOSING };
+static enum close_state close_state;
+static unsigned close_requests,destroyed;
+
+static LRESULT request_close(HWND hwnd)
+{
+    close_requests++;
+    const BOOL dirty=modified();
+    if (!IsWindow(edit) || GetParent(edit)!=hwnd || bad || maxima ||
+        changes!=updates || dirty!=(close_state!=CLEAN) ||
+        !text_is(dirty ? dirty_text : clean_text)) {
+        PostQuitMessage(119);
+        return 0;
+    }
+    if (dirty && close_state!=DISCARD) {
+        if (close_state!=DIRTY || close_requests!=1) {
+            PostQuitMessage(120);
+            return 0;
+        }
+        /* Authored application's policy: default to cancelling dirty close.
+         * No modal dialog or save operation is involved in this test. */
+        close_state=CANCELLED;
+        _cputs("dirty-close-cancelled");
+        return 0;
+    }
+    if (close_requests!=(dirty ? 2 : 1) || changes!=(dirty ? 1 : 0)) {
+        PostQuitMessage(121);
+        return 0;
+    }
+    _cputs(dirty ? "dirty-close-discarded" : "clean-close-accepted");
+    close_state=CLOSING;
+    if (!DestroyWindow(hwnd)) PostQuitMessage(122);
+    return 0;
+}
+#endif
+
 static LRESULT CALLBACK parent(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
+#ifdef EXECUTE_EDIT_CLOSE_TEST
+    if (msg==WM_CLOSE && hwnd==root) return request_close(hwnd);
+    if (msg==WM_DESTROY && hwnd==root) {
+        if (++destroyed!=1 || close_state!=CLOSING) PostQuitMessage(123);
+        else {
+            _cputs("parent-destroyed");
+            PostQuitMessage(42);
+        }
+        return 0;
+    }
+#endif
     if (msg==WM_COMMAND) {
         if ((HWND)l!=edit || LOWORD(w)!=0x489 || GetParent(edit)!=hwnd) ++bad;
         else switch (HIWORD(w)) {
@@ -186,6 +235,54 @@ static DWORD query_lines(BOOL expect_old,HFONT font,HANDLE resource)
     return 118;
 }
 
+#ifdef EXECUTE_EDIT_CLOSE_TEST
+static DWORD check_close(BOOL dirty_scene,HFONT font,HANDLE resource)
+{
+    close_state=dirty_scene ? WAITING_FOR_EDIT : CLEAN;
+    TEST(SetWindowTextW(edit,clean_text) && text_is(clean_text) && !modified() &&
+         !changes && !updates && !bad && SetFocus(edit)==root && GetFocus()==edit,124);
+    _cputs(dirty_scene ? "awaiting-dirty-input" : "clean-close-ready");
+    INT got;
+    MSG msg;
+    while ((got=GetMessageW(&msg,NULL,0,0))>0) {
+        if (msg.message==WM_KEYDOWN && msg.wParam==VK_PACKET)
+            TEST(msg.hwnd==edit && TranslateMessage(&msg),125);
+        DispatchMessageW(&msg);
+        TEST(!bad,126);
+        if (msg.hwnd==root && msg.message==WM_SETFOCUS && GetFocus()==root)
+            SetFocus(edit);
+        if (msg.hwnd!=edit) continue;
+        if (msg.message==WM_CHAR) {
+            TEST(close_state==WAITING_FOR_EDIT && msg.wParam==L'B' &&
+                 text_is(dirty_text) && modified() && changes==1 && updates==1,127);
+            close_state=DIRTY;
+            _cputs("dirty-close-ready");
+        } else if (msg.message==WM_KEYDOWN && msg.wParam==VK_F4) {
+            /* The scoped Edit parent cannot have window decorations. Bind
+             * the fixture's close command to the existing same-thread
+             * server operation instead of pretending it has a caption. */
+            TEST((close_state==CLEAN || close_state==DIRTY || close_state==DISCARD) &&
+                 GuiRequest(root,GUI_CLOSE,0,NULL),131);
+            _cputs("close-request-queued");
+        } else if (msg.message==WM_KEYDOWN && msg.wParam==VK_F2) {
+            TEST(close_state==CANCELLED && close_requests==1 && !destroyed &&
+                 IsWindow(root) && IsWindow(edit) && GetParent(edit)==root &&
+                 text_is(dirty_text) && modified() && changes==1 && updates==1,128);
+            /* Explicit trusted choice for the next real WM_CLOSE. */
+            close_state=DISCARD;
+            _cputs("dirty-discard-selected");
+        }
+    }
+    if (got<0) return 129;
+    if (msg.wParam!=42) return (DWORD)msg.wParam;
+    TEST(close_state==CLOSING && destroyed==1 && close_requests==(dirty_scene ? 2 : 1) &&
+         !IsWindow(root) && !IsWindow(edit) && DeleteObject(font) &&
+         RemoveFontMemResourceEx(resource),130);
+    _cputs("guest-loop-quit");
+    return 42;
+}
+#endif
+
 DWORD WINAPI start(void)
 {
     static const WCHAR root_name[]=L"Execute multiline Edit test";
@@ -202,7 +299,8 @@ DWORD WINAPI start(void)
                          6,5,120,72,root,(HMENU)0x489,NULL,NULL);
     const BOOL navigating=mode==L'v' || mode==L'b';
     const BOOL querying=mode==L'q' || mode==L'z';
-    if (mode!=L'p' && !navigating && !querying) {
+    const BOOL closing=mode==L'c' || mode==L'd';
+    if (mode!=L'p' && !navigating && !querying && !closing) {
         const DWORD expected=mode==L'o' ? ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER;
         TEST(!edit && GetLastError()==expected && DestroyWindow(root),74);
         _cputs("multiline-style-rejected");
@@ -234,6 +332,9 @@ DWORD WINAPI start(void)
     TEST((HFONT)CallWindowProcW(proc,edit,WM_GETFONT,0,0)==font,80);
     if (navigating) return navigate(mode==L'b',font,resource);
     if (querying) return query_lines(mode==L'z',font,resource);
+#ifdef EXECUTE_EDIT_CLOSE_TEST
+    if (closing) return check_close(mode==L'd',font,resource);
+#endif
     TEST(SetWindowTextW(edit,L"A\r\nB") && text_is(L"A\r\nB") && !modified() &&
          !updates && !changes && !SetWindowTextW(edit,L"A\nB") && text_is(L"A\r\nB") &&
          !SetWindowTextW(edit,L"A\rB") && text_is(L"A\r\nB"),81);
