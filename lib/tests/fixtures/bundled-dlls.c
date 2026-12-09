@@ -19,6 +19,7 @@ static FARPROC required(HMODULE module,const char *name)
 #include "urlmon-mime-probe.h"
 #include "network-path-probe.h"
 #include "ole32-lockbytes-probe.h"
+#include "ole32-compound-storage-probe.h"
 #include "gdiplus-bitmap-probe.h"
 #include "gdi-abort-probe.h"
 #include "ucrtbase-probe.h"
@@ -78,6 +79,7 @@ void start(void)
     check_urlmon_mime();
     check_network_path();
     check_ole32_lockbytes();
+    check_ole32_compound_storage();
     check_gdiplus_bitmap();
     check_gdi_abort_proc();
     check_ucrtbase();
