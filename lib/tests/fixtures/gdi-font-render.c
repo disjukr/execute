@@ -18,6 +18,63 @@ static void load_face(void)
         count!=1 || !(face=CreateFontIndirectW(&request))) ExitProcess(1);
 }
 
+/* Cross-check the boundaries a caret would use against the actual raster
+ * positions, with no host font involved. The authored font gives A, i and
+ * U+D55C distinct advances. Render a run on the left and isolated glyphs
+ * at the measured cumulative offsets on the right of the same DIB. */
+static void measure_and_compare_run(void)
+{
+    enum { half=80, width=2*half, height=64, origin=2 };
+    const BITMAPINFO info={.bmiHeader={
+        .biSize=sizeof(BITMAPINFOHEADER),.biWidth=width,.biHeight=height,
+        .biPlanes=1,.biBitCount=32,.biCompression=BI_RGB,
+    }};
+    const WCHAR run[]=L"Ai한";
+    const struct {
+        LONG height;
+        INT span[3], cell;
+    } cases[]={{-20,{11,15,27},23},{-40,{22,29,53},46}};
+    HDC dc=CreateCompatibleDC(NULL);
+    void *bits=NULL;
+    HBITMAP bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,NULL,0);
+    HBRUSH white=CreateSolidBrush(RGB(255,255,255));
+    if (!dc || !bitmap || !bits || !white) ExitProcess(20);
+    HGDIOBJ old_bitmap=SelectObject(dc,bitmap),old_brush=SelectObject(dc,white);
+    if (!old_bitmap || !old_brush || !SetBkMode(dc,TRANSPARENT)) ExitProcess(21);
+
+    for (UINT n=0;n<ARRAYSIZE(cases);n++) {
+        const LOGFONTW request={.lfHeight=cases[n].height,.lfCharSet=HANGEUL_CHARSET,
+                                .lfQuality=ANTIALIASED_QUALITY,.lfFaceName=L"테스트 Sans"};
+        HFONT font=CreateFontIndirectW(&request);
+        HGDIOBJ old_font=font ? SelectObject(dc,font) : NULL;
+        INT dx[3],fit=-1;
+        SIZE extent={0};
+        if (!old_font || !PatBlt(dc,0,0,width,height,PATCOPY) ||
+            !GetTextExtentExPointW(dc,run,3,half-origin,&fit,dx,&extent) || fit!=3 ||
+            dx[0]!=cases[n].span[0] || dx[1]!=cases[n].span[1] || dx[2]!=cases[n].span[2] ||
+            extent.cx!=dx[2] || extent.cy!=cases[n].cell) ExitProcess(22+n);
+        if (!ExtTextOutW(dc,origin,origin,0,NULL,run,3,NULL)) ExitProcess(24+n);
+        for (UINT g=0;g<ARRAYSIZE(dx);g++)
+            if (!ExtTextOutW(dc,half+origin+(g ? dx[g-1] : 0),origin,0,NULL,run+g,1,NULL))
+                ExitProcess(26+n);
+
+        const DWORD *pixels=bits;
+        UINT ink[3]={0};
+        for (INT y=0;y<height;y++) for (INT x=0;x<half;x++) {
+            const INT at=y*width+x;
+            const DWORD left=pixels[at]&0x00ffffff;
+            if (left!=(pixels[at+half]&0x00ffffff)) ExitProcess(28+n);
+            if (left==0x00ffffff) continue;
+            for (UINT g=0;g<ARRAYSIZE(ink);g++)
+                if (x>=origin+(g ? dx[g-1] : 0) && x<origin+dx[g]) ink[g]++;
+        }
+        if (!ink[0] || !ink[1] || !ink[2] ||
+            SelectObject(dc,old_font)!=font || !DeleteObject(font)) ExitProcess(30+n);
+    }
+    if (SelectObject(dc,old_brush)!=white || SelectObject(dc,old_bitmap)!=bitmap ||
+        !DeleteObject(white) || !DeleteObject(bitmap) || !DeleteDC(dc)) ExitProcess(32);
+}
+
 static void render_and_check(HDC dc)
 {
     SetLastError(0x4321);
@@ -94,6 +151,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 void start(void)
 {
     load_face();
+    measure_and_compare_run();
 #ifdef EXECUTE_GDI_TEXT_WINDOW
     WNDCLASSW cls={.lpfnWndProc=window_proc,.lpszClassName=L"ExecuteGdiFontFixture"};
     if (!RegisterClassW(&cls) || !CreateWindowExW(0,cls.lpszClassName,L"TrueType Guest",
