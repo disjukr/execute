@@ -1,5 +1,4 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-#define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -18,11 +17,11 @@ static int exit_sequence;
 static void exit_first(void) { exit_sequence = 10 * exit_sequence + 1; }
 static void exit_second(void) { exit_sequence = 10 * exit_sequence + 2; }
 
-#define REQUIRE(condition, code) do { if (!(condition)) ExitProcess(code); } while (0)
+#define REQUIRE(condition, code) do { if (!(condition)) ExitProcess(100 + (code)); } while (0)
 
-void mainCRTStartup(void)
+static void check_ucrtbase(void)
 {
-    HMODULE module = LoadLibraryW(L".\\execute-ucrtbase-check.dll");
+    HMODULE module = LoadLibraryW(L"ucrtbase.dll");
     REQUIRE(module, 1);
     secure_copy copy = (secure_copy)GetProcAddress(module, "wcsncpy_s");
     calloc_fn allocate = (calloc_fn)GetProcAddress(module, "calloc");
@@ -50,5 +49,6 @@ void mainCRTStartup(void)
     REQUIRE(!record(&table, exit_first) && !record(&table, exit_second), 9);
     REQUIRE(!execute(&table) && exit_sequence == 21, 10);
     REQUIRE(!execute(&table) && exit_sequence == 21, 11);
-    ExitProcess(42);
 }
+
+#undef REQUIRE

@@ -15,6 +15,7 @@ static FARPROC required(HMODULE module,const char *name)
 #include "oleaut32-probe.h"
 #include "uia-hwnd-probe.h"
 #include "sechost-sddl-probe.h"
+#include "ucrtbase-probe.h"
 
 static int __cdecl stop_initializing(void) { return 17; }
 static int __cdecl unexpected_initializer(void) { ExitProcess(31); }
@@ -67,6 +68,7 @@ void start(void)
     check_oleaut32();
     check_com_error_info();
     check_sechost_sddl();
+    check_ucrtbase();
     check_wine_imports();
     static const struct { const WCHAR *dll; const char *symbol; } exports[] = {
         {L"comctl32.dll", "ImageList_Create"}, {L"comdlg32.dll", "GetFileTitleW"},
