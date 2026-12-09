@@ -1,0 +1,10 @@
+LIBRARY gdiplus.dll
+EXPORTS
+GdipAlloc @34
+GdipBitmapLockBits @39
+GdipBitmapSetResolution @41
+GdipBitmapUnlockBits @42
+GdipCloneImage @50
+GdipCreateBitmapFromScan0 @73
+GdipDisposeImage @143
+GdipFree @225

@@ -1,0 +1,63 @@
+#include <gdiplus.h>
+
+static void check_gdiplus_bitmap(void)
+{
+    HMODULE graphics = LoadLibraryW(L"gdiplus.dll");
+    if (!graphics) ExitProcess(130);
+    void *(WINAPI *alloc)(SIZE_T) = (void *)required(graphics, MAKEINTRESOURCEA(34));
+    void (WINAPI *release)(void *) = (void *)required(graphics, MAKEINTRESOURCEA(225));
+    void *owned = alloc(128);
+    HANDLE heap = GetProcessHeap();
+    if (!owned || !HeapValidate(heap, 0, owned)) ExitProcess(131);
+    release(owned);
+    if (HeapValidate(heap, 0, owned)) ExitProcess(132);
+
+    GpStatus (WINAPI *create)(INT, INT, INT, PixelFormat, BYTE *, GpBitmap **) =
+        (void *)required(graphics, MAKEINTRESOURCEA(73));
+    GpStatus (WINAPI *lock)(GpBitmap *, const GpRect *, UINT, PixelFormat, BitmapData *) =
+        (void *)required(graphics, MAKEINTRESOURCEA(39));
+    GpStatus (WINAPI *unlock)(GpBitmap *, BitmapData *) =
+        (void *)required(graphics, MAKEINTRESOURCEA(42));
+    GpStatus (WINAPI *resolution)(GpBitmap *, REAL, REAL) =
+        (void *)required(graphics, MAKEINTRESOURCEA(41));
+    GpStatus (WINAPI *clone)(GpImage *, GpImage **) = (void *)required(graphics, MAKEINTRESOURCEA(50));
+    GpStatus (WINAPI *dispose)(GpImage *) = (void *)required(graphics, MAKEINTRESOURCEA(143));
+
+    DWORD source[2] = {0x80ff0000, 0xff00ff00};
+    GpBitmap *bitmap;
+    if (create(2, 1, sizeof(source), PixelFormat32bppARGB, (BYTE *)source, &bitmap) != Ok ||
+        !bitmap || resolution(bitmap, 120, 144) != Ok || resolution(bitmap, 0, 1) != InvalidParameter)
+        ExitProcess(133);
+    GpImage *copied;
+    if (clone((GpImage *)bitmap, &copied) != Ok || !copied) ExitProcess(134);
+
+    BitmapData data;
+    if (lock(bitmap, NULL, ImageLockModeWrite, PixelFormat32bppARGB, &data) != Ok ||
+        data.Scan0 != source || data.Width != 2 || data.Height != 1)
+        ExitProcess(135);
+    ((DWORD *)data.Scan0)[0] = 0xffabcdef;
+    if (unlock(bitmap, &data) != Ok || source[0] != 0xffabcdef || dispose((GpImage *)bitmap) != Ok)
+        ExitProcess(136);
+
+    DWORD output[2] = {0, 0};
+    data.Scan0 = output;
+    data.Stride = sizeof(output);
+    if (lock((GpBitmap *)copied, NULL, ImageLockModeRead | ImageLockModeUserInputBuf,
+             PixelFormat32bppPARGB, &data) != Ok ||
+        data.Scan0 != output || output[0] != 0x80800000 || output[1] != 0xff00ff00 ||
+        unlock((GpBitmap *)copied, &data) != Ok)
+        ExitProcess(137);
+    const GpRect first = {0, 0, 1, 1};
+    if (lock((GpBitmap *)copied, &first, ImageLockModeWrite, PixelFormat24bppRGB, &data) != Ok ||
+        !data.Scan0 || data.Stride != 4)
+        ExitProcess(138);
+    BYTE *bgr = data.Scan0;
+    bgr[0] = 0x54;
+    bgr[1] = 0x76;
+    bgr[2] = 0x98;
+    if (unlock((GpBitmap *)copied, &data) != Ok ||
+        lock((GpBitmap *)copied, NULL, ImageLockModeRead, PixelFormat32bppARGB, &data) != Ok ||
+        ((DWORD *)data.Scan0)[0] != 0xff987654 || ((DWORD *)data.Scan0)[1] != 0xff00ff00 ||
+        unlock((GpBitmap *)copied, &data) != Ok || dispose(copied) != Ok)
+        ExitProcess(139);
+}

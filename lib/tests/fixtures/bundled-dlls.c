@@ -19,6 +19,7 @@ static FARPROC required(HMODULE module,const char *name)
 #include "urlmon-mime-probe.h"
 #include "network-path-probe.h"
 #include "ole32-lockbytes-probe.h"
+#include "gdiplus-bitmap-probe.h"
 #include "ucrtbase-probe.h"
 
 static int __cdecl stop_initializing(void) { return 17; }
@@ -76,6 +77,7 @@ void start(void)
     check_urlmon_mime();
     check_network_path();
     check_ole32_lockbytes();
+    check_gdiplus_bitmap();
     check_ucrtbase();
     check_wine_imports();
     static const struct { const WCHAR *dll; const char *symbol; } exports[] = {
