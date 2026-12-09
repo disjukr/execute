@@ -100,3 +100,13 @@ For numbered Wine exports, `ordinal_conflict` shows guest export names
 occupying that slot when they differ from the Wine spec. Ordinal imports
 with a known mismatch in an Execute DLL count as missing. Unnamed PE
 exports still require a behavioral check to establish their identity.
+
+The [Notepad Wine review](notepad-wine-review.tsv) tracks the 138 direct
+imports marked `source-review` and missing for x64 Notepad 11.2609.11.0 at
+Execute commit `64515c0`. Each row identifies the import DLL, the host DLL
+selected by its API set, and the export in Wine 11.23 (`6a4bd25b`).
+Read `wine_spec` relative to `vendor/wine/dlls`. A `connected` row describes
+the guest implementation and its scope. A `partial` row exposes an entry
+point with a known unsupported mode. A `blocked` row names the dependency
+or upstream behavior that prevents connecting it. Re-run the import audit
+against current assets to check whether the recorded export coverage has changed.
