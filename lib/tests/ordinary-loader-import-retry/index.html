@@ -14,7 +14,7 @@ try {
     "retry-probe.exe","retry-root.dll","retry-child-incomplete.dll","retry-child.dll",
   ].map(get));
   const observations=[];
-  for (const mode of ["C","R"]) {
+  for (const mode of ["C","R","P"]) {
     const lookup=[];
     let childReads=0;
     const decoder=new TextDecoder();
@@ -30,7 +30,7 @@ try {
             return a;
           case "c:\\fixture\\retry-child.dll": {
             /* Only B's source is corrected, at the original path. */
-            const correct=mode==="C" || ++childReads>1;
+            const correct=mode==="C" || (mode==="R" && ++childReads>1);
             lookup.push(correct ? "child-good" : "child-incomplete");
             return correct ? bComplete : bIncomplete;
           }
