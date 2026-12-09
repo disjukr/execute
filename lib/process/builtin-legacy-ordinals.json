@@ -164,7 +164,8 @@
     ["InitOnceExecuteOnce","kernelbase.InitOnceExecuteOnce"],
     ["FindResourceExW","kernelbase.FindResourceExW"],
     ["InitializeCriticalSection","ntdll.RtlInitializeCriticalSection"],
-    ["ResetEvent","kernelbase.ResetEvent"]
+    ["ResetEvent","kernelbase.ResetEvent"],
+    ["VerifyVersionInfoW","kernelbase.VerifyVersionInfoW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

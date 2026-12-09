@@ -12,6 +12,21 @@
 
 #define DECLSPEC_HOTPATCH
 #define TRACE(...) ((void)0)
+#define WARN(...) ((void)0)
+#define FIXME(...) ((void)0)
+#define ARRAY_SIZE(a) (sizeof(a)/sizeof(*(a)))
+
+static BOOL guest_version_guid_equal(const GUID *left,const GUID *right)
+{
+    const BYTE *a=(const BYTE *)left,*b=(const BYTE *)right;
+    for (SIZE_T i=0;i<sizeof(*left);++i) if (a[i]!=b[i]) return FALSE;
+    return TRUE;
+}
+
+static void guest_version_wide_copy(WCHAR *out,const WCHAR *in)
+{
+    while ((*out++=*in++)) {}
+}
 
 static BOOL set_ntstatus(NTSTATUS status)
 {
