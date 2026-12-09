@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><title>Translated TrueType composite tests</title>
+<main id="display" class="execute-workarea" style="position:relative;width:320px;height:240px"></main>
+<script type="module">
+import {runProcessGroup} from "/process-group.js";
+window.receipt=null;
+try {
+  async function read(url) {
+    const response=await fetch(url);
+    if (!response.ok) throw Error(url+": "+response.status);
+    return new Uint8Array(await response.arrayBuffer());
+  }
+  const mode=location.hash.slice(1);
+  if (!["disabled","memory","window"].includes(mode)) throw Error("Unknown fixture mode");
+  const exe="C:\\Fixture\\composite.exe",baseURL=new URL("/assets/",location.href);
+  const files={
+    [exe]:await read("/"+mode+".exe"),
+    "C:\\Fixture\\composite.ttf":await read("/fixture.ttf"),
+    "gdi32.dll":await read(mode==="disabled" ? "/normal-gdi32.dll" : "/translated-gdi32.dll"),
+    "kernelbase.dll":await read("/assets/kernelbase.dll"),
+    "user32.dll":await read("/assets/user32.dll"),
+  };
+  const module=await WebAssembly.compileStreaming(fetch("/assets/process.wasm"));
+  window.receipt={exit:await runProcessGroup(module,files,exe,()=>{},{
+    baseURL,display:document.querySelector("#display"),
+  })};
+} catch (error) { window.receipt={error:String(error)}; }
+</script>

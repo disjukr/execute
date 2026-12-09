@@ -3,16 +3,28 @@
  * The caller is responsible for clipping and committing the paint. */
 struct outline_xy { double x,y; };
 struct outline_edge { struct outline_xy from,to; };
-struct outline_path { struct outline_edge *lines; SIZE_T count,capacity; };
+struct outline_path {
+    struct outline_edge *lines;
+    SIZE_T count,capacity;
+#ifdef EXECUTE_TEST_GDI_TRANSLATED_COMPOSITES
+    SIZE_T edge_limit;
+#endif
+};
 struct outline_point { INT x,y; BYTE flags; };
 
 static BOOL outline_line(struct outline_path *out,struct outline_xy from,struct outline_xy to)
 {
     if (from.y==to.y) return TRUE; /* Horizontal edges do not cross a scanline. */
+#ifdef EXECUTE_TEST_GDI_TRANSLATED_COMPOSITES
+    if (out->edge_limit && out->count>=out->edge_limit) return FALSE;
+#endif
     if (out->count==out->capacity) {
         SIZE_T limit=~(SIZE_T)0/sizeof(*out->lines);
         if (out->capacity>limit/2) return FALSE;
         SIZE_T next=out->capacity ? 2*out->capacity : 32;
+#ifdef EXECUTE_TEST_GDI_TRANSLATED_COMPOSITES
+        if (out->edge_limit && next>out->edge_limit) next=out->edge_limit;
+#endif
         SIZE_T bytes=next*sizeof(*out->lines);
         void *lines=out->lines ? HeapReAlloc(GetProcessHeap(),0,out->lines,bytes) : malloc(bytes);
         if (!lines) return FALSE;
@@ -105,8 +117,52 @@ static BOOL outline_axis(const BYTE **source,const BYTE *end,struct outline_poin
     return TRUE;
 }
 
+#ifdef EXECUTE_TEST_GDI_TRANSLATED_COMPOSITES
+static BOOL sfnt_face_outline(const struct gdi_face_design *,UINT,UINT,double,double,
+                              struct outline_path *,BOOL);
+
+/* OpenType glyf: accept simple components with signed XY offsets only.
+ * Point attachments, transforms (including scaling), grid fitting, hint
+ * programs, and nested components belong to a different scope. */
+static BOOL sfnt_translated_composite(const struct gdi_face_design *face,UINT em_scale,
+                                      double x,double baseline,struct outline_path *path,
+                                      const BYTE *source,const BYTE *end)
+{
+    enum { ARGS_WORDS=1, ARGS_XY=2, MORE=0x20, UNSCALED_OFFSET=0x1000 };
+    const unsigned accepted=ARGS_WORDS|ARGS_XY|MORE|UNSCALED_OFFSET;
+    double scale=(double)em_scale/65536;
+    path->edge_limit=4096;
+    for (UINT part=0;part<16;part++) {
+        if (end-source<4) return FALSE;
+        unsigned flags=sfnt_u16(source),glyph=sfnt_u16(source+2);
+        source+=4;
+        if (!(flags&ARGS_XY) || (flags&~accepted) || glyph>=face->glyph_count) return FALSE;
+        INT dx,dy;
+        if (flags&ARGS_WORDS) {
+            if (end-source<4) return FALSE;
+            dx=sfnt_i16(source);
+            dy=sfnt_i16(source+2);
+            source+=4;
+        } else {
+            if (end-source<2) return FALSE;
+            dx=(source[0]^0x80)-0x80;
+            dy=(source[1]^0x80)-0x80;
+            source+=2;
+        }
+        /* Both axes are in design units. Windows coordinates point down. */
+        if (!sfnt_face_outline(face,glyph,em_scale,x+dx*scale,baseline-dy*scale,path,FALSE))
+            return FALSE;
+        if (!(flags&MORE)) return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL sfnt_face_outline(const struct gdi_face_design *face,UINT glyph,UINT em_scale,
+                              double x,double baseline,struct outline_path *path,BOOL allow_composite)
+#else
 static BOOL sfnt_glyph_outline(const struct gdi_face_design *face,UINT glyph,UINT em_scale,
                                double x,double baseline,struct outline_path *path)
+#endif
 {
     const BYTE *loc=face->locations.bytes;
     DWORD start,stop;
@@ -120,7 +176,13 @@ static BOOL sfnt_glyph_outline(const struct gdi_face_design *face,UINT glyph,UIN
     const BYTE *record=face->outlines.bytes+start,*end=face->outlines.bytes+stop;
     if (stop-start<10) return FALSE;
     INT contours=sfnt_i16(record);
-    if (contours<0) return FALSE; /* Compound outlines need a real component resolver. */
+#ifdef EXECUTE_TEST_GDI_TRANSLATED_COMPOSITES
+    if (contours<0)
+        return contours==-1 && allow_composite &&
+            sfnt_translated_composite(face,em_scale,x,baseline,path,record+10,end);
+#else
+    if (contours<0) return FALSE;
+#endif
     if (!contours) return TRUE;
     if ((UINT)contours>(stop-start-10)/2 || 12u+2*contours>stop-start) return FALSE;
     const BYTE *ends=record+10,*source=ends+2*contours;
@@ -163,3 +225,11 @@ done:
     free(points);
     return ok;
 }
+
+#ifdef EXECUTE_TEST_GDI_TRANSLATED_COMPOSITES
+static BOOL sfnt_glyph_outline(const struct gdi_face_design *face,UINT glyph,UINT em_scale,
+                               double x,double baseline,struct outline_path *path)
+{
+    return sfnt_face_outline(face,glyph,em_scale,x,baseline,path,TRUE);
+}
+#endif
