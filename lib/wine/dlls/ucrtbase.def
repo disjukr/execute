@@ -13,73 +13,79 @@ _ldsign=_dsign @8
 _dclass @1
 _fdclass @3
 _ldclass=_dclass @7
-memchr
-memcmp
-memcpy
-memmove
-memset
-strchr
-strcspn
-strnlen
-strstr
-strcpy_s
-strncpy_s
-__strncnt
-wcslen
-wcschr
-wcscmp
-wcsncmp
-wcsrchr
-wcsstr
-wcscpy_s
-wcsncpy_s
-_wcsdup
-wmemcpy_s
-bsearch
-qsort
-_callnewh
-_set_new_mode
-_set_new_handler
-malloc
-calloc
-realloc
-free
-_errno
-_invalid_parameter_noinfo
-_invalid_parameter_noinfo_noreturn
-_set_invalid_parameter_handler
-_set_thread_local_invalid_parameter_handler
-_initialize_onexit_table
-_register_onexit_function
-_execute_onexit_table
-_register_thread_local_exe_atexit_callback
-_crt_atexit
-_c_exit
-_cexit
-_exit
-exit
-abort
-terminate
-__std_terminate=terminate
-set_terminate
-__current_exception
-__current_exception_context
-__processing_throw
-__uncaught_exception
-__std_exception_copy
-__std_exception_destroy
-rand
-ceilf
-floorf
-copysign
-copysignf
-frexp
-ldexp=scalbn
-__threadhandle=kernel32.GetCurrentThread
-__threadid=kernel32.GetCurrentThreadId
-signal
-raise
-_seh_filter_exe=_XcptFilter
-_seh_filter_dll=__CppXcptFilter
-__std_type_info_compare
-__std_type_info_destroy_list
+memchr @57
+memcmp @58
+memcpy @59
+memmove @60
+memset @61
+strchr @68
+strcspn @70
+strnlen @72
+strstr @73
+strcpy_s @69
+strncpy_s @71
+__strncnt @22
+wcslen @78
+wcschr @75
+wcscmp @76
+wcsncmp @79
+wcsrchr @81
+wcsstr @82
+wcscpy_s @77
+wcsncpy_s @80
+_wcsdup @44
+wmemcpy_s @83
+bsearch @46
+qsort @62
+_callnewh @27
+_set_new_mode @42
+_set_new_handler @41
+malloc @56
+calloc @47
+realloc @65
+free @53
+_errno @30
+_invalid_parameter_noinfo @34
+_invalid_parameter_noinfo_noreturn @35
+_set_invalid_parameter_handler @40
+_set_thread_local_invalid_parameter_handler @43
+_initialize_onexit_table @33
+_register_onexit_function @36
+_execute_onexit_table @31
+_register_thread_local_exe_atexit_callback @37
+_crt_atexit @29
+_c_exit @26
+_cexit @28
+_exit @32
+exit @51
+abort @45
+terminate @74
+__std_terminate=terminate @19
+set_terminate @66
+__current_exception @14
+__current_exception_context @15
+__processing_throw @16
+__uncaught_exception @25
+__std_exception_copy @17
+__std_exception_destroy @18
+rand @64
+ceilf @48
+floorf @52
+copysign @49
+copysignf @50
+frexp @54
+ldexp @55
+__threadhandle=kernel32.GetCurrentThread @23
+__threadid=kernel32.GetCurrentThreadId @24
+signal @67
+raise @63
+_seh_filter_exe=_XcptFilter @39
+_seh_filter_dll=__CppXcptFilter @38
+__std_type_info_compare @20
+__std_type_info_destroy_list @21
+__p__commode @1000
+__p__fmode @1001
+_set_fmode @1002
+_get_fmode @1003
+_set_app_type=__set_app_type @1004
+__setusermatherr @1005

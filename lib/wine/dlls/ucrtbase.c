@@ -4,6 +4,7 @@
 #define _CRTBLD
 #include <windows.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <float.h>
 #include <limits.h>
 #include <stdint.h>
@@ -37,6 +38,22 @@ static int crt_check(int valid, int error);
 #define MSVCRT_CHECK_PMT(expr) crt_check(!!(expr), EINVAL)
 #define MSVCRT_CHECK_PMT_ERR(expr, error) crt_check(!!(expr), error)
 #define MSVCRT_INVALID_PMT(expr, error) ((void)crt_check(0, error))
+#define isfinite(x) __builtin_isfinite(x)
+
+/* Wine's data.c process state for the stream defaults and application type. */
+unsigned int MSVCRT__commode;
+int MSVCRT__fmode = _O_TEXT;
+int MSVCRT_app_type;
+
+/* ABI and error codes from Wine include/msvcrt/math.h and msvcrt/math.c. */
+struct _exception {
+    int type;
+    char *name;
+    double arg1, arg2, retval;
+};
+enum { _DOMAIN = 1, _SING, _OVERFLOW, _UNDERFLOW };
+typedef int (CDECL *MSVCRT_matherr_func)(struct _exception *);
+static MSVCRT_matherr_func MSVCRT_default_matherr_func;
 
 typedef int (CDECL *MSVCRT_new_handler_func)(size_t);
 static MSVCRT_new_handler_func MSVCRT_new_handler;

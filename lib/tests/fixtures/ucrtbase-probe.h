@@ -12,10 +12,23 @@ typedef void (*exit_callback)(void);
 typedef struct { exit_callback *first, *last, *end; } exit_table;
 typedef int (*table_fn)(exit_table *);
 typedef int (*register_fn)(exit_table *, exit_callback);
+typedef unsigned int *(*commode_fn)(void);
+typedef int (*set_mode_fn)(int);
+typedef int (*get_mode_fn)(int *);
+typedef void (*app_type_fn)(int);
+struct math_exception { int type; char *name; double arg1, arg2, retval; };
+typedef void (*set_math_handler_fn)(int (*)(struct math_exception *));
+typedef double (*scale_fn)(double, int);
 
 static int exit_sequence;
 static void exit_first(void) { exit_sequence = 10 * exit_sequence + 1; }
 static void exit_second(void) { exit_sequence = 10 * exit_sequence + 2; }
+static int on_math_error(struct math_exception *error)
+{
+    if (error->type != 3 || error->arg1 != 1.0 || error->arg2 != 1024) return 0;
+    error->retval = 57;
+    return 1;
+}
 
 #define REQUIRE(condition, code) do { if (!(condition)) ExitProcess(100 + (code)); } while (0)
 
@@ -49,6 +62,29 @@ static void check_ucrtbase(void)
     REQUIRE(!record(&table, exit_first) && !record(&table, exit_second), 9);
     REQUIRE(!execute(&table) && exit_sequence == 21, 10);
     REQUIRE(!execute(&table) && exit_sequence == 21, 11);
+
+    commode_fn commode = (commode_fn)GetProcAddress(module, "__p__commode");
+    set_mode_fn set_mode = (set_mode_fn)GetProcAddress(module, "_set_fmode");
+    get_mode_fn get_mode = (get_mode_fn)GetProcAddress(module, "_get_fmode");
+    app_type_fn app_type = (app_type_fn)GetProcAddress(module, "_set_app_type");
+    set_math_handler_fn math_handler = (set_math_handler_fn)GetProcAddress(module, "__setusermatherr");
+    scale_fn scale = (scale_fn)GetProcAddress(module, "ldexp");
+    REQUIRE(commode && set_mode && get_mode && app_type && math_handler && scale, 12);
+    REQUIRE(!*commode(), 13);
+    *commode() = 1;
+    REQUIRE(*commode() == 1, 14);
+    *commode() = 0;
+    app_type(2);
+    int mode = 0;
+    REQUIRE(!get_mode(&mode) && mode == 0x4000, 15);
+    REQUIRE(!set_mode(0x8000) && !get_mode(&mode) && mode == 0x8000, 16);
+    REQUIRE(!set_mode(0x4000), 17);
+    REQUIRE(scale(0.25, 3) == 2, 18);
+    math_handler(on_math_error);
+    REQUIRE(scale(1, 1024) == 57, 19);
+    math_handler(NULL);
+    *error() = 0;
+    REQUIRE(scale(1, 1024) > 1 && *error() == 34, 20);
 }
 
 #undef REQUIRE
