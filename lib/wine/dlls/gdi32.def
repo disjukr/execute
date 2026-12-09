@@ -1,124 +1,129 @@
 LIBRARY gdi32.dll
 EXPORTS
-CreateSolidBrush
-CreatePatternBrush
-GetBrushOrgEx
-SetBrushOrgEx
-SelectObject
-PatBlt
-DisplayDC
-DisplayBits
-DisplayFreeDC
-DisplayResizeDC
-DisplayWindowDC
-CreateCompatibleDC
-CreateCompatibleBitmap
-GetObjectW
-GetObjectA
-DeleteDC
-CreateDIBSection
-CreateDPIScaledDIBSection
-DeleteObject
-GetDIBColorTable
-GetDIBits
-SetDIBColorTable
-GetStockObject
-CreateFontIndirectW
-AddFontMemResourceEx
-RemoveFontMemResourceEx
-AddFontResourceExW
-RemoveFontResourceExW
-EnumFontFamiliesExW
-EnumFontsW
-GetTextMetricsW
-GetTextExtentPoint32W
-GetTextExtentExPointW
-TextOutW
-ExtTextOutW
-GetDeviceCaps
-GetDCDpiScaleValue
-GetMapMode
-GetGraphicsMode
-SetMapMode
-SetBkMode
-GetBkMode
-GetLayout
-CreateHatchBrush
-GetWindowExtEx
-SetWindowExtEx
-GetViewportExtEx
-SetViewportExtEx
-GetWindowOrgEx
-SetWindowOrgEx
-GetViewportOrgEx
-SetViewportOrgEx
-LPtoDP
-DPtoLP
-GetPixel
-SetPixel
-SetPixelV
-GetROP2
-SetROP2
-CreatePen
-GetCurrentPositionEx
-MoveToEx
-LineTo
-Polyline
-PolylineTo
-PolyPolyline
-Rectangle
-StretchBlt
-GetStretchBltMode
-SetStretchBltMode
-BitBlt
-DisplayMenu
-CreateRectRgn=NtGdiCreateRectRgn
-NtGdiCreateRectRgn
-CreateRoundRectRgn=NtGdiCreateRoundRectRgn
-NtGdiCreateRoundRectRgn
-CreateEllipticRgn=NtGdiCreateEllipticRgn
-NtGdiCreateEllipticRgn
-SetRectRgn=NtGdiSetRectRgn
-NtGdiSetRectRgn
-OffsetRgn=NtGdiOffsetRgn
-NtGdiOffsetRgn
-GetRgnBox=NtGdiGetRgnBox
-NtGdiGetRgnBox
-CombineRgn=NtGdiCombineRgn
-NtGdiCombineRgn
-EqualRgn=NtGdiEqualRgn
-NtGdiEqualRgn
-PtInRegion=NtGdiPtInRegion
-NtGdiPtInRegion
-RectInRegion=NtGdiRectInRegion
-NtGdiRectInRegion
-GetRegionData=NtGdiGetRegionData
-NtGdiGetRegionData
-ExtCreateRegion=NtGdiExtCreateRegion
-NtGdiExtCreateRegion
-CreateRectRgnIndirect
-CreateEllipticRgnIndirect
-CreatePolyPolygonRgn
-CreatePolygonRgn
-ExtSelectClipRgn=NtGdiExtSelectClipRgn
-NtGdiExtSelectClipRgn
-SelectClipRgn
-GetClipRgn
-GetClipBox=NtGdiGetAppClipBox
-NtGdiGetAppClipBox
-IntersectClipRect=NtGdiIntersectClipRect
-NtGdiIntersectClipRect
-ExcludeClipRect=NtGdiExcludeClipRect
-NtGdiExcludeClipRect
-OffsetClipRgn=NtGdiOffsetClipRgn
-NtGdiOffsetClipRgn
-PtVisible=NtGdiPtVisible
-NtGdiPtVisible
-RectVisible
-FillRgn=NtGdiFillRgn
-NtGdiFillRgn
-PaintRgn
-FrameRgn=NtGdiFrameRgn
-NtGdiFrameRgn
-InvertRgn=NtGdiInvertRgn
-NtGdiInvertRgn
+; Pin the normal compact exports to their original ordinals.
+CreateSolidBrush @20
+CreatePatternBrush @13
+GetBrushOrgEx @40
+SetBrushOrgEx @109
+SelectObject @107
+PatBlt @95
+DisplayDC @25
+DisplayBits @24
+DisplayFreeDC @26
+DisplayResizeDC @28
+DisplayWindowDC @29
+CreateCompatibleDC @6
+CreateCompatibleBitmap @5
+GetObjectW @52
+GetObjectA @51
+DeleteDC @22
+CreateDIBSection @7
+CreateDPIScaledDIBSection @8
+DeleteObject @23
+GetDIBColorTable @45
+GetDIBits @46
+SetDIBColorTable @110
+GetStockObject @57
+CreateFontIndirectW @11
+AddFontMemResourceEx @1
+RemoveFontMemResourceEx @104
+AddFontResourceExW @2
+RemoveFontResourceExW @105
+EnumFontFamiliesExW @30
+EnumFontsW @31
+GetTextMetricsW @61
+GetTextExtentPoint32W @60
+GetTextExtentExPointW @59
+TextOutW @122
+ExtTextOutW @36
+GetDeviceCaps @47
+GetDCDpiScaleValue @44
+GetMapMode @50
+GetGraphicsMode @48
+SetMapMode @111
+SetBkMode @108
+GetBkMode @39
+GetLayout @49
+CreateHatchBrush @12
+GetWindowExtEx @64
+SetWindowExtEx @119
+GetViewportExtEx @62
+SetViewportExtEx @117
+GetWindowOrgEx @65
+SetWindowOrgEx @120
+GetViewportOrgEx @63
+SetViewportOrgEx @118
+LPtoDP @68
+DPtoLP @21
+GetPixel @53
+SetPixel @112
+SetPixelV @113
+GetROP2 @54
+SetROP2 @114
+CreatePen @14
+GetCurrentPositionEx @43
+MoveToEx @70
+LineTo @69
+Polyline @97
+PolylineTo @98
+PolyPolyline @96
+Rectangle @103
+StretchBlt @121
+GetStretchBltMode @58
+SetStretchBltMode @116
+BitBlt @3
+DisplayMenu @27
+CreateRectRgn=NtGdiCreateRectRgn @17
+NtGdiCreateRectRgn @73
+CreateRoundRectRgn=NtGdiCreateRoundRectRgn @19
+NtGdiCreateRoundRectRgn @74
+CreateEllipticRgn=NtGdiCreateEllipticRgn @9
+NtGdiCreateEllipticRgn @72
+SetRectRgn=NtGdiSetRectRgn @115
+NtGdiSetRectRgn @91
+OffsetRgn=NtGdiOffsetRgn @93
+NtGdiOffsetRgn @87
+GetRgnBox=NtGdiGetRgnBox @56
+NtGdiGetRgnBox @83
+CombineRgn=NtGdiCombineRgn @4
+NtGdiCombineRgn @71
+EqualRgn=NtGdiEqualRgn @32
+NtGdiEqualRgn @75
+PtInRegion=NtGdiPtInRegion @99
+NtGdiPtInRegion @88
+RectInRegion=NtGdiRectInRegion @101
+NtGdiRectInRegion @90
+GetRegionData=NtGdiGetRegionData @55
+NtGdiGetRegionData @82
+ExtCreateRegion=NtGdiExtCreateRegion @34
+NtGdiExtCreateRegion @77
+CreateRectRgnIndirect @18
+CreateEllipticRgnIndirect @10
+CreatePolyPolygonRgn @15
+CreatePolygonRgn @16
+ExtSelectClipRgn=NtGdiExtSelectClipRgn @35
+NtGdiExtSelectClipRgn @78
+SelectClipRgn @106
+GetClipRgn @42
+GetClipBox=NtGdiGetAppClipBox @41
+NtGdiGetAppClipBox @81
+IntersectClipRect=NtGdiIntersectClipRect @66
+NtGdiIntersectClipRect @84
+ExcludeClipRect=NtGdiExcludeClipRect @33
+NtGdiExcludeClipRect @76
+OffsetClipRgn=NtGdiOffsetClipRgn @92
+NtGdiOffsetClipRgn @86
+PtVisible=NtGdiPtVisible @100
+NtGdiPtVisible @89
+RectVisible @102
+FillRgn=NtGdiFillRgn @37
+NtGdiFillRgn @79
+PaintRgn @94
+FrameRgn=NtGdiFrameRgn @38
+NtGdiFrameRgn @80
+InvertRgn=NtGdiInvertRgn @67
+NtGdiInvertRgn @85
+GetBkColor @123
+GetTextColor @124
+SetBkColor @125
+SetTextColor @126

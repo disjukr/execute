@@ -1,0 +1,21 @@
+<!doctype html><meta charset="utf-8"><title>Compact GDI text colors</title>
+<script type="module">
+import {runProcessGroup} from "/process-group.js";
+window.receipt=null;
+try {
+  async function read(name) {
+    const response=await fetch(name);
+    if (!response.ok) throw Error(name+": "+response.status);
+    return new Uint8Array(await response.arrayBuffer());
+  }
+  const exe="C:\\Fixtures\\gdi-text-colors.exe",baseURL=new URL("/assets/",location.href);
+  const files={
+    [exe]:await read("/probe.exe"),
+    "C:\\Fixtures\\execute-metrics.ttf":await read("/font.ttf"),
+    "gdi32.dll":await read("/assets/gdi32.dll"),
+    "kernelbase.dll":await read("/assets/kernelbase.dll"),
+  };
+  const module=await WebAssembly.compileStreaming(fetch("/assets/process.wasm"));
+  window.receipt={exit:await runProcessGroup(module,files,exe,()=>{},{baseURL})};
+} catch (error) { window.receipt={error:String(error)}; }
+</script>

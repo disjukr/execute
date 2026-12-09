@@ -627,6 +627,35 @@ INT WINAPI GetBkMode(HDC hdc)
     release_dc_ptr(dc);
     return mode;
 }
+/* Like Wine gdi32/dc.c, read the live DC attributes without taking draw
+ * ownership. Retain the raw COLORREF; the renderer resolves it to a pixel. */
+static COLORREF get_text_dc_color(HDC hdc,BOOL background)
+{
+    COLORREF result=background ? CLR_INVALID : 0;
+    DC *dc=get_dc_obj(hdc);
+    if (!dc) { RtlSetLastWin32Error(ERROR_INVALID_HANDLE); return result; }
+    if (!dc->attr->disabled)
+        result=background ? dc->attr->background_color : dc->attr->text_color;
+    GDI_ReleaseObj(hdc);
+    return result;
+}
+static COLORREF set_text_dc_color(HDC hdc,COLORREF color,BOOL background)
+{
+    DC *dc=get_dc_obj(hdc);
+    if (!dc) { RtlSetLastWin32Error(ERROR_INVALID_HANDLE); return CLR_INVALID; }
+    BOOL disabled=dc->attr->disabled;
+    GDI_ReleaseObj(hdc);
+    if (disabled || !(dc=get_dc_ptr(hdc))) return CLR_INVALID;
+    COLORREF *current=background ? &dc->attr->background_color : &dc->attr->text_color;
+    COLORREF previous=*current;
+    *current=color;
+    release_dc_ptr(dc);
+    return previous;
+}
+COLORREF WINAPI GetTextColor(HDC hdc) { return get_text_dc_color(hdc,FALSE); }
+COLORREF WINAPI GetBkColor(HDC hdc) { return get_text_dc_color(hdc,TRUE); }
+COLORREF WINAPI SetTextColor(HDC hdc,COLORREF color) { return set_text_dc_color(hdc,color,FALSE); }
+COLORREF WINAPI SetBkColor(HDC hdc,COLORREF color) { return set_text_dc_color(hdc,color,TRUE); }
 DWORD WINAPI GetLayout(HDC hdc)
 {
     DC *dc=get_dc_ptr(hdc);
