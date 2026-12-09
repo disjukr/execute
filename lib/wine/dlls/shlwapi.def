@@ -1,4 +1,69 @@
 LIBRARY shlwapi.dll
 EXPORTS
-PathFindExtensionW
-PathIsFileSpecW
+PathFindExtensionW @1
+PathIsFileSpecW @2
+AppendMenuWrapW=user32.AppendMenuW @36 NONAME
+CallWindowProcWrapW=user32.CallWindowProcW @37 NONAME
+CharNextWrapW=user32.CharNextW @40 NONAME
+CharUpperWrapW=user32.CharUpperW @43 NONAME
+CharUpperBuffWrapW=user32.CharUpperBuffW @44 NONAME
+CopyAcceleratorTableWrapW=user32.CopyAcceleratorTableW @46 NONAME
+CreateAcceleratorTableWrapW=user32.CreateAcceleratorTableW @47 NONAME
+CreateFileWrapW=kernel32.CreateFileW @52 NONAME
+CreateFontIndirectWrapW=gdi32.CreateFontIndirectW @53 NONAME
+CreateWindowExWrapW=user32.CreateWindowExW @55 NONAME
+DefWindowProcWrapW=user32.DefWindowProcW @56 NONAME
+DispatchMessageWrapW=user32.DispatchMessageW @60 NONAME
+EnumFontFamiliesExWrapW=gdi32.EnumFontFamiliesExW @63 NONAME
+FindResourceWrapW=kernel32.FindResourceW @66 NONAME
+GetClassNameWrapW=user32.GetClassNameW @71 NONAME
+GetClipboardFormatNameWrapW=user32.GetClipboardFormatNameW @72 NONAME
+GetCurrentDirectoryWrapW=kernel32.GetCurrentDirectoryW @73 NONAME
+GetDlgItemTextWrapW=user32.GetDlgItemTextW @74 NONAME
+GetFullPathNameWrapW=kernel32.GetFullPathNameW @76 NONAME
+GetMessageWrapW=user32.GetMessageW @79 NONAME
+GetModuleFileNameWrapW=kernel32.GetModuleFileNameW @80 NONAME
+GetModuleHandleWrapW=kernel32.GetModuleHandleW @83 NONAME
+GetObjectWrapW=gdi32.GetObjectW @84 NONAME
+GetPropWrapW=user32.GetPropW @87 NONAME
+GetTextExtentPoint32WrapW=gdi32.GetTextExtentPoint32W @91 NONAME
+GetTextMetricsWrapW=gdi32.GetTextMetricsW @93 NONAME
+GetWindowLongWrapW=user32.GetWindowLongW @94 NONAME
+GetWindowTextWrapW=user32.GetWindowTextW @95 NONAME
+GetWindowTextLengthWrapW=user32.GetWindowTextLengthW @96 NONAME
+LoadIconWrapW=user32.LoadIconW @103 NONAME
+LoadLibraryExWrapW=kernel32.LoadLibraryExW @105 NONAME
+LoadMenuWrapW=user32.LoadMenuW @106 NONAME
+RegOpenKeyExWrapW=advapi32.RegOpenKeyExW @125 NONAME
+RegQueryValueExWrapW=advapi32.RegQueryValueExW @128 NONAME
+RegSetValueExWrapW=advapi32.RegSetValueExW @130 NONAME
+RegisterClassWrapW=user32.RegisterClassW @131 NONAME
+RegisterClipboardFormatWrapW=user32.RegisterClipboardFormatW @132 NONAME
+RemovePropWrapW=user32.RemovePropW @134 NONAME
+SendDlgItemMessageWrapW=user32.SendDlgItemMessageW @135 NONAME
+SetDlgItemTextWrapW=user32.SetDlgItemTextW @138 NONAME
+SetPropWrapW=user32.SetPropW @140 NONAME
+SetWindowLongWrapW=user32.SetWindowLongW @141 NONAME
+SetWindowTextWrapW=user32.SetWindowTextW @143 NONAME
+TranslateAcceleratorWrapW=user32.TranslateAcceleratorW @146 NONAME
+ExtTextOutWrapW=gdi32.ExtTextOutW @299 NONAME
+DrawTextExWrapW=user32.DrawTextExW @301 NONAME
+ExpandEnvironmentStringsWrapW=kernel32.ExpandEnvironmentStringsW @306 NONAME
+LoadLibraryWrapW=kernel32.LoadLibraryW @309 NONAME
+CreateProcessWrapW=kernel32.CreateProcessW @369 NONAME
+DestroyMenuWrap=user32.DestroyMenu @426 NONAME
+TrackPopupMenuWrap=user32.TrackPopupMenu @427 NONAME
+TrackPopupMenuExWrap=user32.TrackPopupMenuEx @428 NONAME
+GetEnvironmentVariableWrapW=kernel32.GetEnvironmentVariableW @442 NONAME
+SHExpandEnvironmentStringsW=kernel32.ExpandEnvironmentStringsW @460 NONAME
+PathFindFileNameW=kernelbase.PathFindFileNameW @1001
+PathFindNextComponentW=kernelbase.PathFindNextComponentW @1002
+PathGetDriveNumberW=kernelbase.PathGetDriveNumberW @1003
+PathIsRelativeW=kernelbase.PathIsRelativeW @1004
+PathIsUNCServerW=kernelbase.PathIsUNCServerW @1005
+PathIsUNCW=kernelbase.PathIsUNCW @1006
+ParseURLW @1007
+UrlEscapeW @1008
+UrlUnescapeW @1009
+PathCreateFromUrlW @1010
+PathCreateFromUrlAlloc @1011

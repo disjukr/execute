@@ -1,4 +1,45 @@
-/* Path operations from Wine kernelbase/path.c. SPDX-License-Identifier: LGPL-2.1-or-later */
+/* Path and URL operations from Wine KernelBase.
+ * SPDX-License-Identifier: LGPL-2.1-or-later */
+#define WIN32_LEAN_AND_MEAN
+#define _SHLWAPI_
+#define _CRTBLD
 #include <windows.h>
+#include <shlwapi.h>
+#include <intshcut.h>
+#include <string.h>
 #define TRACE(...) ((void)0)
+#define WARN(...) ((void)0)
+#define FIXME(...) ((void)0)
+#define ARRAY_SIZE(value) (sizeof(value) / sizeof((value)[0]))
+#define lstrlenW wcslen
+#define lstrcpyW wcscpy
+#define wcsnicmp _wcsnicmp
+#define StrToInt64ExW wine_StrToInt64ExW
+#define StrToIntExW wine_StrToIntExW
+
+static const char hexDigits[] = "0123456789ABCDEF";
+
+/* URL syntax and DOS drive letters use ASCII character classes. */
+static int ascii_alpha(unsigned int ch)
+{
+    return ((ch | 0x20) - 'a') <= 'z' - 'a';
+}
+
+static int ascii_hex(unsigned int ch)
+{
+    return ch - '0' <= 9 || ((ch | 0x20) - 'a') <= 'f' - 'a';
+}
+
+static int url_alnum(WCHAR ch)
+{
+    WORD type;
+    return GetStringTypeW(CT_CTYPE1, &ch, 1, &type) &&
+           (type & (C1_ALPHA | C1_DIGIT));
+}
+
+#define isalpha ascii_alpha
+#define isxdigit ascii_hex
+#undef iswalnum
+#define iswalnum url_alnum
+#include "wine-shlwapi-url-data.inc"
 #include "wine-functions.inc"
