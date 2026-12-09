@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Private D3D9 X8 windowed renderer probe</title>
+<pre id="probe-result">Running</pre>
+<script type="module">
+  const worker=new Worker("/probe-worker.js",{type:"module"});
+  const finish=data=>{
+    window.result=data;
+    document.querySelector("#probe-result").textContent=JSON.stringify(data);
+    worker.terminate();
+  };
+  worker.onmessage=({data})=>finish(data);
+  worker.onerror=event=>finish({error:event.message});
+</script>
