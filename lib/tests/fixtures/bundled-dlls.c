@@ -20,6 +20,7 @@ static FARPROC required(HMODULE module,const char *name)
 #include "network-path-probe.h"
 #include "ole32-lockbytes-probe.h"
 #include "gdiplus-bitmap-probe.h"
+#include "gdi-abort-probe.h"
 #include "ucrtbase-probe.h"
 
 static int __cdecl stop_initializing(void) { return 17; }
@@ -78,6 +79,7 @@ void start(void)
     check_network_path();
     check_ole32_lockbytes();
     check_gdiplus_bitmap();
+    check_gdi_abort_proc();
     check_ucrtbase();
     check_wine_imports();
     static const struct { const WCHAR *dll; const char *symbol; } exports[] = {

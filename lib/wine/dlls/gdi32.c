@@ -147,6 +147,16 @@ HDC DisplayWindowDC(HWND hwnd)
 #undef memset
 #include "wine-gdi-charset.inc"
 
+/* Wine gdi32/dc.c stores the callback on the DC's shared attributes. */
+INT WINAPI SetAbortProc(HDC hdc, ABORTPROC callback)
+{
+    DC *dc = get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    dc->attr->abort_proc = (UINT_PTR)callback;
+    release_dc_ptr(dc);
+    return TRUE;
+}
+
 static DWORD get_object_type(HGDIOBJ object)
 {
     pthread_mutex_lock(&gdi_lock);
