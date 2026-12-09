@@ -63,6 +63,7 @@ static void check_wine_imports(void)
 void start(void)
 {
     check_oleaut32();
+    check_com_error_info();
     check_wine_imports();
     static const struct { const WCHAR *dll; const char *symbol; } exports[] = {
         {L"comctl32.dll", "ImageList_Create"}, {L"comdlg32.dll", "GetFileTitleW"},

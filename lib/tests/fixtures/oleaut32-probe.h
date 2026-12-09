@@ -33,3 +33,47 @@ static void check_oleaut32(void)
         V_BSTR(&copy)[0] != L't' || V_BSTR(&copy)[4] || clear(&copy) != S_OK)
         ExitProcess(75);
 }
+
+static DWORD WINAPI check_error_slot_isolation(void *arg)
+{
+    HRESULT (WINAPI *get_error)(ULONG, IErrorInfo **) = arg;
+    IErrorInfo *info;
+    return get_error(0, &info) == S_FALSE && !info ? 0 : 1;
+}
+
+static void check_com_error_info(void)
+{
+    HMODULE oleaut = GetModuleHandleW(L"oleaut32.dll");
+    HRESULT (WINAPI *get_error)(ULONG, IErrorInfo **) = (void *)required(oleaut, MAKEINTRESOURCEA(200));
+    HRESULT (WINAPI *set_error)(ULONG, IErrorInfo *) = (void *)required(oleaut, MAKEINTRESOURCEA(201));
+    HRESULT (WINAPI *create_error)(ICreateErrorInfo **) = (void *)required(oleaut, MAKEINTRESOURCEA(202));
+    void (WINAPI *free_string)(BSTR) = (void *)required(oleaut, "SysFreeString");
+    const IID iid_error_info = {0x1cf2b120, 0x547d, 0x101b, {0x8e, 0x65, 0x08, 0x00, 0x2b, 0x2b, 0xd1, 0x19}};
+
+    IErrorInfo *info;
+    if (get_error(0, &info) != S_FALSE || info) ExitProcess(76);
+    ICreateErrorInfo *creation;
+    if (create_error(&creation) != S_OK ||
+        ICreateErrorInfo_SetDescription(creation, L"sample error") != S_OK ||
+        ICreateErrorInfo_QueryInterface(creation, &iid_error_info, (void **)&info) != S_OK)
+        ExitProcess(77);
+    ICreateErrorInfo_Release(creation);
+    if (set_error(0, info) != S_OK) ExitProcess(78);
+    IErrorInfo_Release(info);
+
+    DWORD status;
+    HANDLE thread = CreateThread(NULL, 0, check_error_slot_isolation, get_error, 0, NULL);
+    if (!thread || WaitForSingleObject(thread, INFINITE) != WAIT_OBJECT_0 ||
+        !GetExitCodeThread(thread, &status) || status)
+        ExitProcess(79);
+    CloseHandle(thread);
+
+    BSTR description;
+    if (get_error(0, &info) != S_OK ||
+        IErrorInfo_GetDescription(info, &description) != S_OK ||
+        !description || description[0] != L's' || description[12])
+        ExitProcess(80);
+    free_string(description);
+    IErrorInfo_Release(info);
+    if (get_error(0, &info) != S_FALSE || info) ExitProcess(81);
+}
