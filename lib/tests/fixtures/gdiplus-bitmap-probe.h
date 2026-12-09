@@ -4,6 +4,30 @@ static void check_gdiplus_bitmap(void)
 {
     HMODULE graphics = LoadLibraryW(L"gdiplus.dll");
     if (!graphics) ExitProcess(130);
+    GpStatus (WINAPI *startup)(ULONG_PTR *, const GdiplusStartupInput *, GdiplusStartupOutput *) =
+        (void *)required(graphics, MAKEINTRESOURCEA(609));
+    void (WINAPI *shutdown)(ULONG_PTR) = (void *)required(graphics, MAKEINTRESOURCEA(608));
+    GpStatus (WINAPI *typographic)(GpStringFormat **) =
+        (void *)required(graphics, "GdipStringFormatGetGenericTypographic");
+    GpStatus (WINAPI *format_flags)(GpStringFormat *, INT *) =
+        (void *)required(graphics, "GdipGetStringFormatFlags");
+    GdiplusStartupInput input = {.GdiplusVersion = 3, .SuppressBackgroundThread = TRUE};
+    GdiplusStartupOutput notifications;
+    ULONG_PTR token = 0, notification_token = 0;
+    if (startup(&token, &input, &notifications) != UnsupportedGdiplusVersion) ExitProcess(143);
+    input.GdiplusVersion = 1;
+    if (startup(&token, &input, NULL) != InvalidParameter ||
+        startup(&token, &input, &notifications) != Ok || !token ||
+        !notifications.NotificationHook || !notifications.NotificationUnhook ||
+        notifications.NotificationHook(NULL) != InvalidParameter ||
+        notifications.NotificationHook(&notification_token) != Ok)
+        ExitProcess(144);
+    notifications.NotificationUnhook(notification_token);
+    GpStringFormat *format;
+    INT flags;
+    if (typographic(&format) != Ok || !format || format_flags(format, &flags) != Ok ||
+        flags != (StringFormatFlagsNoFitBlackBox | StringFormatFlagsLineLimit | StringFormatFlagsNoClip))
+        ExitProcess(145);
     void *(WINAPI *alloc)(SIZE_T) = (void *)required(graphics, MAKEINTRESOURCEA(34));
     void (WINAPI *release)(void *) = (void *)required(graphics, MAKEINTRESOURCEA(225));
     void *owned = alloc(128);
@@ -60,4 +84,5 @@ static void check_gdiplus_bitmap(void)
         ((DWORD *)data.Scan0)[0] != 0xff987654 || ((DWORD *)data.Scan0)[1] != 0xff00ff00 ||
         unlock((GpBitmap *)copied, &data) != Ok || dispose(copied) != Ok)
         ExitProcess(139);
+    shutdown(token);
 }

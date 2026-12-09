@@ -49,3 +49,4 @@ static GpStatus free_image_data(GpImage *image)
 #define calloc gdip_calloc
 #include "wine-functions.inc"
 #include "wine-gdiplus-bitmap.inc"
+#include "wine-gdiplus-startup.inc"
