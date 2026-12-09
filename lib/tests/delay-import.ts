@@ -73,6 +73,7 @@ if (apiSet) {
     if (schemaMode === "invalid") new DataView(apiSetSchema.buffer).setUint32(20, 1, true);
   }
   dllSearch = {
+    filesystemFirst: ["combase.dll"],
     packageCandidates(request) {
       requested.push(request);
       return ["C:\\package\\" + request.name];
