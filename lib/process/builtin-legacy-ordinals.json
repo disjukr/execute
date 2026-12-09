@@ -155,7 +155,13 @@
     ["TryAcquireSRWLockExclusive","ntdll.RtlTryAcquireSRWLockExclusive"],
     ["WakeAllConditionVariable","ntdll.RtlWakeAllConditionVariable"],
     ["WakeConditionVariable","ntdll.RtlWakeConditionVariable"],
-    ["InitializeSRWLock","ntdll.RtlInitializeSRWLock"]
+    ["InitializeSRWLock","ntdll.RtlInitializeSRWLock"],
+    ["DisableThreadLibraryCalls","kernelbase.DisableThreadLibraryCalls"],
+    ["GetModuleHandleExA","kernelbase.GetModuleHandleExA"],
+    ["GetModuleHandleExW","kernelbase.GetModuleHandleExW"],
+    ["InitOnceBeginInitialize","kernelbase.InitOnceBeginInitialize"],
+    ["InitOnceComplete","kernelbase.InitOnceComplete"],
+    ["InitOnceExecuteOnce","kernelbase.InitOnceExecuteOnce"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -410,6 +416,11 @@
     ["RtlEncodePointer","code"],
     ["RtlDecodePointer","code"],
     ["RtlQueryPerformanceCounter","code"],
-    ["RtlQueryPerformanceFrequency","code"]
+    ["RtlQueryPerformanceFrequency","code"],
+    ["RtlRunOnceBeginInitialize","code"],
+    ["RtlRunOnceComplete","code"],
+    ["LdrAddRefDll","code"],
+    ["LdrDisableThreadCalloutsForDll","code"],
+    ["ApiSetQueryApiSetPresenceEx","code"]
   ]
 }

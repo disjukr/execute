@@ -76,6 +76,56 @@ static WCHAR *file_name_AtoW(const char *input, BOOL allocate)
 
 #include "wine-kernelbase-apis.inc"
 
+BOOL WINAPI GetModuleHandleExW(DWORD flags, LPCWSTR name, HMODULE *module)
+{
+    const DWORD allowed = GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT |
+                         GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS;
+    const DWORD exclusive = GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+    if (!module)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    *module = NULL;
+    if ((flags & ~allowed) || (flags & exclusive) == exclusive)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    HMODULE handle;
+    if (name && (flags & GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS))
+    {
+        void *base;
+        handle = RtlPcToFileHeader((void *)name, &base);
+    }
+    else handle = GetModuleHandleW(name);
+    if (!handle)
+    {
+        SetLastError(ERROR_MOD_NOT_FOUND);
+        return FALSE;
+    }
+    if (!(flags & GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT) &&
+        !set_ntstatus(LdrAddRefDll(flags & GET_MODULE_HANDLE_EX_FLAG_PIN ? LDR_ADDREF_DLL_PIN : 0, handle)))
+        return FALSE;
+    *module = handle;
+    return TRUE;
+}
+
+BOOL WINAPI GetModuleHandleExA(DWORD flags, LPCSTR name, HMODULE *module)
+{
+    if (!name || !module || (flags & GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS))
+        return GetModuleHandleExW(flags, (LPCWSTR)name, module);
+    WCHAR *wide = file_name_AtoW(name, TRUE);
+    if (!wide)
+    {
+        *module = NULL;
+        return FALSE;
+    }
+    BOOL result = GetModuleHandleExW(flags, wide, module);
+    HeapFree(GetProcessHeap(), 0, wide);
+    return result;
+}
+
 HANDLE WINAPI CreateEventExW(SECURITY_ATTRIBUTES *sa, LPCWSTR name, DWORD flags, DWORD access)
 {
     HANDLE result = NULL;

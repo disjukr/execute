@@ -141,3 +141,10 @@ UnmapViewOfFile @136
 VirtualProtect @137
 LoadStringA @138
 LoadStringW @139
+DisableThreadLibraryCalls @140
+GetModuleHandleExA @141
+GetModuleHandleExW @142
+InitOnceBeginInitialize @143
+InitOnceComplete @144
+InitOnceExecuteOnce @145
+IsApiSetImplemented @146
