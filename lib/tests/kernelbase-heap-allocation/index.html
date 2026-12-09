@@ -15,7 +15,8 @@
       read("../assets/kernelbase.dll"),
     ]);
     const exits = [];
-    for (const name of ["kernelbase-heap-allocation", "api-set-heap-allocation"]) {
+    const cases = await (await fetch("kernelbase-heap-allocation-cases.json")).json();
+    for (const name of cases) {
       exits.push(runExecutable(module, await read(name + ".exe"), () => {}, {
         libraries: {"kernelbase.dll": kernelbase},
       }));

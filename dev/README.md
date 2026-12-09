@@ -64,6 +64,12 @@ delegate to the host shell, or imply that unrelated shell exports are supported.
 
 ## Auditing AMD64 guest DLLs
 
+On a Windows host where Defender blocks the generated `api-set-heap-allocation.exe`
+test fixture, set `$env:EXECUTE_SKIP_API_SET_HEAP_ALLOCATION = '1'` before building
+the tests. The build omits that executable and records the selected cases for
+the Node and Chromium runners. The direct KernelBase heap allocation case and
+the other API-set tests still run. Clear the variable for a full fixture build.
+
 After building the runtime, run `node dev/audit-wine-imports.mjs --registry --all-exports`
 to list the Wine spec entries for the bundled and embedded DLLs. The output is
 tab-separated. Omit `--registry` for a launch without the registry provider.
