@@ -30,6 +30,11 @@ typedef unsigned long long (*strtoull_fn)(const char *, char **, int);
 typedef long (*wcstol_fn)(const wchar_t *, wchar_t **, int);
 typedef long long (*wcstoll_fn)(const wchar_t *, wchar_t **, int);
 typedef struct lconv *(*localeconv_fn)(void);
+typedef char ***(*argv_fn)(void);
+typedef char **(*environment_fn)(void);
+typedef char *(*command_tail_fn)(void);
+typedef int (*initialize_env_fn)(void);
+typedef int (*text_compare_fn)(const char *, const char *);
 
 static int exit_sequence;
 static void exit_first(void) { exit_sequence = 10 * exit_sequence + 1; }
@@ -78,6 +83,36 @@ static void check_ucrtbase_locale(HMODULE module)
     REQUIRE(signed_number("9223372036854775808!", &tail, 10) == INT64_MAX && *tail == '!' && *error() == 34, 33);
     *error() = 0;
     REQUIRE(number("1e400!", &tail) > 1e300 && *tail == '!' && *error() == 34, 34);
+}
+
+static void check_ucrtbase_startup(HMODULE module)
+{
+    set_mode_fn configure = (set_mode_fn)GetProcAddress(module, "_configure_narrow_argv");
+    errno_fn argc_ptr = (errno_fn)GetProcAddress(module, "__p___argc");
+    argv_fn argv_ptr = (argv_fn)GetProcAddress(module, "__p___argv");
+    initialize_env_fn init_env = (initialize_env_fn)GetProcAddress(module, "_initialize_narrow_environment");
+    environment_fn environment = (environment_fn)GetProcAddress(module, "_get_initial_narrow_environment");
+    command_tail_fn tail = (command_tail_fn)GetProcAddress(module, "_get_narrow_winmain_command_line");
+    text_compare_fn compare = (text_compare_fn)GetProcAddress(module, "strcmp");
+    REQUIRE(configure && argc_ptr && argv_ptr && init_env && environment && tail && compare, 35);
+    REQUIRE(!configure(1) && *argc_ptr() > 0 && *argv_ptr() && (**argv_ptr())[0], 36);
+    REQUIRE(!(*argv_ptr())[*argc_ptr()] && tail(), 37);
+    if (!compare(**argv_ptr(), "C:\\test path\\crt.exe"))
+        REQUIRE(*argc_ptr() == 3 && !compare((*argv_ptr())[1], "-flag") &&
+                !compare((*argv_ptr())[2], "two words") && !compare(tail(), "-flag \"two words\""), 38);
+    REQUIRE(!configure(0) && !*argc_ptr() && !*argv_ptr(), 39);
+    HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+    BOOL (WINAPI *set_env)(const WCHAR *, const WCHAR *) =
+        (void *)GetProcAddress(kernel, "SetEnvironmentVariableW");
+    REQUIRE(set_env && set_env(L"EXECUTE_UCRT_PROBE", L"Mixed value"), 40);
+    REQUIRE(!init_env() && environment(), 40);
+    BOOL found = FALSE;
+    for (char **item = environment(); *item; item++)
+    {
+        REQUIRE(**item != '=', 41);
+        if (!compare(*item, "EXECUTE_UCRT_PROBE=Mixed value")) found = TRUE;
+    }
+    REQUIRE(found && set_env(L"EXECUTE_UCRT_PROBE", NULL), 42);
 }
 
 static void check_ucrtbase(void)
@@ -134,6 +169,7 @@ static void check_ucrtbase(void)
     *error() = 0;
     REQUIRE(scale(1, 1024) > 1 && *error() == 34, 20);
     check_ucrtbase_locale(module);
+    check_ucrtbase_startup(module);
 }
 
 #undef REQUIRE

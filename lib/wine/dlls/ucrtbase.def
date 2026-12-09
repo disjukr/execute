@@ -106,3 +106,9 @@ strtoull=_strtoui64 @1019
 wcstoll=_wcstoi64 @1020
 wcstol @1021
 strtod @1022
+_configure_narrow_argv @1023
+_get_narrow_winmain_command_line @1024
+_initialize_narrow_environment @1025
+__p___argc @1026
+__p___argv @1027
+_get_initial_narrow_environment @1028
