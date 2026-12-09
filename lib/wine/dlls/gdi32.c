@@ -1182,7 +1182,8 @@ static BOOL get_paint_target(DC *dc,paint_target *target)
     if (dc->physDev==&dc->nulldrv) return FALSE;
     browser_device *device=(browser_device *)dc->physDev;
 #ifdef EXECUTE_TEST_GDI_PRINTER_METRICS
-    if (as_fixture_printer(dc)) return FALSE;
+    struct fixture_printer_device *printer=as_fixture_printer(dc);
+    if (printer && (printer->base.tid!=GetCurrentThreadId() || !device->bitmap)) return FALSE;
 #endif
     target->bitmap=NULL;
 #ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
@@ -1538,6 +1539,9 @@ static HBITMAP allocate_bitmap(int width,int height,UINT bpp,BOOL dib_section,
     if (bits) *bits=b->bits;
     return handle;
 }
+#ifdef EXECUTE_TEST_GDI_PRINTER_METRICS
+#include "gdi-printer-page-fixture.h"
+#endif
 static HBITMAP get_default_bitmap(void)
 {
     pthread_mutex_lock(&gdi_lock);
@@ -1780,6 +1784,7 @@ BOOL WINAPI DeleteDC(HDC h)
     struct fixture_printer_device *printer=as_fixture_printer(dc);
     if (printer) {
         if (printer->base.tid!=GetCurrentThreadId()) { release_dc_ptr(dc); return FALSE; }
+        drop_fixture_printer_page(printer);
         free_dc_ptr(dc);
         return TRUE;
     }
