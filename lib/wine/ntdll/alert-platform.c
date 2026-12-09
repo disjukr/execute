@@ -60,6 +60,23 @@ __attribute__((export_name("NtAlertThreadByThreadId"))) NTSTATUS alert_tid(HANDL
     if (!ensure_alert_block(tid)) return STATUS_INVALID_CID;
     return wine_alert(tid);
 }
+__attribute__((export_name("NtAlertMultipleThreadByThreadId")))
+NTSTATUS alert_tids(uintptr_t tids, ULONG count, uintptr_t unknown1, uintptr_t unknown2)
+{
+    if (count && !guest_can_access(tids,(size_t)count*sizeof(HANDLE),READ)) return STATUS_ACCESS_VIOLATION;
+    for (ULONG i=0;i<count;++i) {
+        HANDLE tid;
+        guest_read(&tid,tids+i*sizeof(tid),sizeof(tid));
+        if (!ensure_alert_block(tid)) return STATUS_INVALID_CID;
+    }
+    for (ULONG i=0;i<count;++i) {
+        HANDLE tid;
+        guest_read(&tid,tids+i*sizeof(tid),sizeof(tid));
+        NTSTATUS status=alert_tid(tid);
+        if (status) return status;
+    }
+    return STATUS_SUCCESS;
+}
 __attribute__((export_name("NtWaitForAlertByThreadId"))) NTSTATUS wait_alert(uintptr_t addr, uintptr_t timeout)
 {
     LARGE_INTEGER copy;

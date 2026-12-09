@@ -220,17 +220,18 @@ static void set_registry_value(void) {
 
 __attribute__((import_module("browser"),import_name("performanceCounter"))) extern uint64_t performance_counter(void);
 extern uint32_t query_guest_utc_time(uintptr_t);
+static uint64_t guest_counter_start;
 
-static void query_performance_counter(void) {
-    uint64_t counter=regs.gpr[10],frequency=regs.gpr[2];
-    if (!guest_can_access(counter,8,WRITE) || (frequency && !guest_can_access(frequency,8,WRITE))) {
-        regs.gpr[0]=0xc0000005;
-        return;
+static uint32_t query_performance_counter(uintptr_t counter, uintptr_t frequency) {
+    if ((counter && !guest_can_access(counter,8,WRITE)) ||
+        (frequency && !guest_can_access(frequency,8,WRITE))) return 0xc0000005;
+    uint64_t hz=EXECUTE_QPC_FREQUENCY;
+    if (counter) {
+        uint64_t value=performance_counter();
+        guest_write(counter,&value,sizeof(value));
     }
-    uint64_t value=performance_counter(), hz=EXECUTE_QPC_FREQUENCY;
-    guest_write(counter,&value,sizeof(value));
     if (frequency) guest_write(frequency,&hz,sizeof(hz));
-    regs.gpr[0]=0;
+    return 0;
 }
 
 static void query_process_information(void) {
@@ -393,6 +394,7 @@ EXPORT("mapApiSetSchema") uintptr_t map_api_set_schema(unsigned bytes) {
 }
 EXPORT("begin") int begin(unsigned processors, uintptr_t api_set_schema, uint32_t cookie) {
     process_cookie = cookie;
+    guest_counter_start = performance_counter();
     if (!map_shared_user_data(processors)) return 0;
     active->teb = EXECUTE_STARTUP_BASE;
     prepare_wine(EXECUTE_STARTUP_BASE+EXECUTE_WINE_DATA_OFFSET, gates);
@@ -416,6 +418,7 @@ WINE_IMPORT("kernelbase_GetCurrentProcessId") unsigned current_pid(void);
 WINE_IMPORT("kernelbase_GetCurrentThreadId") unsigned current_tid(void);
 WINE_IMPORT("ResumeThread") unsigned resume_thread(uint64_t);
 WINE_IMPORT("WaitForSingleObject") unsigned wait_single(uint64_t,unsigned);
+WINE_IMPORT("WaitForSingleObjectEx") unsigned wait_single_ex(uint64_t,unsigned,unsigned);
 WINE_IMPORT("GetExitCodeProcess") int get_process_code(uint64_t,uint64_t);
 WINE_IMPORT("CloseHandle") int close_handle(uint64_t);
 WINE_IMPORT("RtlGetLastWin32Error") unsigned last_error(void);
@@ -565,6 +568,13 @@ static uint32_t native_change_event(uint64_t handle, uintptr_t previous, int set
     if (handle>UINT32_MAX) return 0xc0000008;
     if (previous && !guest_can_access(previous,4,WRITE)) return 0xc0000005;
     return process_call(RPC_EVENT_CHANGE,handle,set,0,0,previous);
+}
+
+static uint32_t native_release_sync(uint64_t handle, unsigned count, uintptr_t previous, unsigned request)
+{
+    if (handle>UINT32_MAX) return 0xc0000008;
+    if (previous && !guest_can_access(previous,4,WRITE)) return 0xc0000005;
+    return process_call(request,handle,count,0,0,previous);
 }
 
 static uint32_t native_wait_single(uint64_t handle, uint8_t alertable, uintptr_t timeout)
@@ -2175,7 +2185,10 @@ static int step(int single_slice) {
                 else open_registry_key();
                 return 0;
             }
-            if (regs.rip == native_syscall_pc[NATIVE_QUERY_PERF_COUNTER]) { query_performance_counter(); return 0; }
+            if (regs.rip == native_syscall_pc[NATIVE_QUERY_PERF_COUNTER]) {
+                regs.gpr[0]=regs.gpr[10] ? query_performance_counter(regs.gpr[10],regs.gpr[2]) : 0xc0000005;
+                return 0;
+            }
             if (regs.rip == native_syscall_pc[NATIVE_SET_PROCESS]) {
                 /* The guest does not register with the host's fault reporting.
                  * As for other unsupported settings, reject the information class
@@ -2247,10 +2260,7 @@ static int step(int single_slice) {
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_RELEASE_SEMAPHORE]) {
-                uintptr_t previous=regs.gpr[8];
-                if (regs.gpr[10]>UINT32_MAX) regs.gpr[0]=0xc0000008;
-                else if (previous && !guest_can_access(previous,4,WRITE)) regs.gpr[0]=0xc0000005;
-                else regs.gpr[0]=process_call(RPC_RELEASE_SEMAPHORE,regs.gpr[10],regs.gpr[2],0,0,previous);
+                regs.gpr[0]=native_release_sync(regs.gpr[10],regs.gpr[2],regs.gpr[8],RPC_RELEASE_SEMAPHORE);
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_OPEN_SEMAPHORE]) {
@@ -2258,10 +2268,7 @@ static int step(int single_slice) {
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_RELEASE_MUTANT]) {
-                uintptr_t previous=regs.gpr[2];
-                if (regs.gpr[10]>UINT32_MAX) regs.gpr[0]=0xc0000008;
-                else if (previous && !guest_can_access(previous,4,WRITE)) regs.gpr[0]=0xc0000005;
-                else regs.gpr[0]=process_call(RPC_RELEASE_MUTANT,regs.gpr[10],0,0,0,previous);
+                regs.gpr[0]=native_release_sync(regs.gpr[10],0,regs.gpr[2],RPC_RELEASE_MUTANT);
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_OPEN_DIRECTORY]) {
@@ -2379,6 +2386,7 @@ static int step(int single_slice) {
     case CURRENT_TID: regs.gpr[0] = current_tid(); break;
     case RESUME_THREAD: regs.gpr[0] = resume_thread(regs.gpr[1]); break;
     case WAIT_SINGLE: regs.gpr[0] = wait_single(regs.gpr[1],regs.gpr[2]); break;
+    case WAIT_SINGLE_EX: regs.gpr[0] = wait_single_ex(regs.gpr[1],regs.gpr[2],!!regs.gpr[8]); break;
     case GET_EXIT_CODE: regs.gpr[0] = get_process_code(regs.gpr[1],regs.gpr[2]); break;
     case OPEN_FILE_A:
     case OPEN_FILE_W: {
@@ -2401,6 +2409,10 @@ static int step(int single_slice) {
             int error=file_close(regs.gpr[1]);
             if(error) set_error(error);
             regs.gpr[0]=!error;
+        } else if ((regs.gpr[1] & ~GUEST_SECTION_MASK) == GUEST_SECTION_TAG) {
+            unsigned status=close_guest_section(regs.gpr[1]);
+            if (status) set_error(wine_error(status));
+            regs.gpr[0]=!status;
         } else regs.gpr[0] = close_handle(regs.gpr[1]);
         break;
     case REG_OPEN: regs.gpr[0]=registry_open(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40)); break;
@@ -2525,6 +2537,63 @@ static int step(int single_slice) {
         break;
     case NT_QUERY_SYSTEM_TIME:
         regs.gpr[0]=query_guest_utc_time(regs.gpr[1]);
+        break;
+    case NT_QUERY_PERFORMANCE_COUNTER:
+        regs.gpr[0]=regs.gpr[1] ? query_performance_counter(regs.gpr[1],regs.gpr[2]) : 0xc0000005;
+        break;
+    case GUEST_GET_TICK_COUNT_64: {
+        uint64_t counter=performance_counter();
+        regs.gpr[0]=counter>=guest_counter_start ? (counter-guest_counter_start)/(EXECUTE_QPC_FREQUENCY/1000) : 0;
+        break;
+    }
+    case RTL_QUERY_PERFORMANCE_COUNTER:
+        regs.gpr[0]=regs.gpr[1] && !query_performance_counter(regs.gpr[1],0);
+        break;
+    case RTL_QUERY_PERFORMANCE_FREQUENCY:
+        regs.gpr[0]=regs.gpr[1] && !query_performance_counter(0,regs.gpr[1]);
+        break;
+    case RTL_ENCODE_POINTER:
+        regs.gpr[0]=__builtin_rotateright64(regs.gpr[1]^process_cookie,process_cookie%64);
+        break;
+    case RTL_DECODE_POINTER:
+        regs.gpr[0]=__builtin_rotateleft64(regs.gpr[1],process_cookie%64)^process_cookie;
+        break;
+    case NT_CREATE_EVENT:
+        regs.gpr[0]=native_create_event(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
+        break;
+    case NT_SET_EVENT:
+    case NT_RESET_EVENT:
+        regs.gpr[0]=native_change_event(regs.gpr[1],regs.gpr[2],(slot-2)/2==NT_SET_EVENT);
+        break;
+    case NT_CREATE_MUTANT:
+        regs.gpr[0]=native_sync_object(0,regs.gpr[1],regs.gpr[2],regs.gpr[8],!!(uint8_t)regs.gpr[9],0);
+        break;
+    case NT_RELEASE_MUTANT:
+        regs.gpr[0]=native_release_sync(regs.gpr[1],0,regs.gpr[2],RPC_RELEASE_MUTANT);
+        break;
+    case NT_OPEN_SEMAPHORE:
+        regs.gpr[0]=native_sync_object(1,regs.gpr[1],regs.gpr[2],regs.gpr[8],0,0);
+        break;
+    case NT_CREATE_SEMAPHORE:
+        regs.gpr[0]=native_sync_object(2,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
+        break;
+    case NT_RELEASE_SEMAPHORE:
+        regs.gpr[0]=native_release_sync(regs.gpr[1],regs.gpr[2],regs.gpr[8],RPC_RELEASE_SEMAPHORE);
+        break;
+    case NT_OPEN_DIRECTORY:
+        regs.gpr[0]=native_open_base_directory(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
+        break;
+    case NT_CREATE_SECTION:
+        regs.gpr[0]=create_guest_section(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+                                         stack_argument(40),stack_argument(48),stack_argument(56));
+        break;
+    case NT_MAP_SECTION:
+        regs.gpr[0]=map_guest_section(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+            stack_argument(40),stack_argument(48),stack_argument(56),stack_argument(64),
+            stack_argument(72),stack_argument(80));
+        break;
+    case NT_UNMAP_SECTION:
+        regs.gpr[0]=unmap_guest_section(regs.gpr[1],regs.gpr[2]);
         break;
     case CSR_CONNECT_BASE: {
         unsigned server=(unsigned)regs.gpr[2];

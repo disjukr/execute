@@ -48,8 +48,9 @@ int guest_can_access(uintptr_t va, size_t size, unsigned rights);
 uint32_t open_guest_query_token(uint64_t process, unsigned access, uintptr_t output);
 uint32_t query_guest_token(uint64_t handle, unsigned kind, uintptr_t output, unsigned capacity, uintptr_t returned);
 uint32_t close_guest_query_token(uint64_t handle);
-#define GUEST_SECTION_TAG UINT64_C(0x40000000)
-#define GUEST_SECTION_MASK UINT64_C(0x1fffffff)
+/* File handles occupy the same high range with low bits 01. */
+#define GUEST_SECTION_TAG UINT64_C(0x40000002)
+#define GUEST_SECTION_MASK UINT64_C(0x1ffffffc)
 uint32_t create_guest_section(uintptr_t output, uint32_t access, uintptr_t attributes,
                               uintptr_t maximum, uint32_t protect, uint32_t flags, uint64_t file);
 uint32_t map_guest_section(uint64_t section, uint64_t process, uintptr_t address, uint64_t zero_bits,

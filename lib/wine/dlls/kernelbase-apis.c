@@ -1,0 +1,121 @@
+/* Win32 adapters for Execute's compact Wine-backed kernel. */
+#define _KERNEL32_
+#define __fastfail execute_kernelbase_header_fastfail
+#include "ntstatus.h"
+#include "windef.h"
+#include "winbase.h"
+#include "winerror.h"
+#include "winnls.h"
+#include "winternl.h"
+#include "ddk/wdm.h"
+#undef __fastfail
+
+#define DECLSPEC_HOTPATCH
+#define TRACE(...) ((void)0)
+
+static BOOL set_ntstatus(NTSTATUS status)
+{
+    if (status) RtlSetLastWin32ErrorAndNtStatusFromNtStatus(status);
+    return !status;
+}
+
+/* The compact guest exposes the NT behavior of these APIs. */
+static BOOL is_version_nt(void) { return TRUE; }
+
+static NTSTATUS BaseGetNamedObjectDirectory(HANDLE *output)
+{
+    static HANDLE directory;
+    HANDLE handle = InterlockedCompareExchangePointer(&directory, NULL, NULL);
+    if (!handle)
+    {
+        UNICODE_STRING name;
+        OBJECT_ATTRIBUTES attr;
+        RtlInitUnicodeString(&name, L"\\BaseNamedObjects");
+        InitializeObjectAttributes(&attr, &name, 0, NULL, NULL);
+        NTSTATUS status = NtOpenDirectoryObject(&handle, DIRECTORY_CREATE_OBJECT | DIRECTORY_TRAVERSE, &attr);
+        if (status) return status;
+        HANDLE existing = InterlockedCompareExchangePointer(&directory, handle, NULL);
+        if (existing)
+        {
+            CloseHandle(handle);
+            handle = existing;
+        }
+    }
+    *output = handle;
+    return STATUS_SUCCESS;
+}
+
+static int file_name_WtoA(const WCHAR *input, int length, char *output, int capacity)
+{
+    /* Convert on character boundaries when the ANSI representation truncates. */
+    while (length > 0)
+    {
+        int count = WideCharToMultiByte(CP_ACP, 0, input, length, NULL, 0, NULL, NULL);
+        if (!count) return 0;
+        if (count <= capacity)
+            return WideCharToMultiByte(CP_ACP, 0, input, length, output, capacity, NULL, NULL);
+        --length;
+    }
+    return 0;
+}
+
+static WCHAR *file_name_AtoW(const char *input, BOOL allocate)
+{
+    int count = MultiByteToWideChar(CP_ACP, 0, input, -1, NULL, 0);
+    if (!count) return NULL;
+    WCHAR *output = HeapAlloc(GetProcessHeap(), 0, (SIZE_T)count * sizeof(*output));
+    if (!output)
+    {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    if (MultiByteToWideChar(CP_ACP, 0, input, -1, output, count)) return output;
+    HeapFree(GetProcessHeap(), 0, output);
+    return NULL;
+}
+
+#include "wine-kernelbase-apis.inc"
+
+HANDLE WINAPI CreateEventExW(SECURITY_ATTRIBUTES *sa, LPCWSTR name, DWORD flags, DWORD access)
+{
+    HANDLE result = NULL;
+    UNICODE_STRING nameW;
+    OBJECT_ATTRIBUTES attr;
+    get_create_object_attributes(&attr, &nameW, sa, name);
+    NTSTATUS status = NtCreateEvent(&result, access, &attr,
+        flags & CREATE_EVENT_MANUAL_RESET ? NotificationEvent : SynchronizationEvent,
+        !!(flags & CREATE_EVENT_INITIAL_SET));
+    SetLastError(status == STATUS_OBJECT_NAME_EXISTS ? ERROR_ALREADY_EXISTS : RtlNtStatusToDosError(status));
+    return result;
+}
+
+BOOL WINAPI UnmapViewOfFile(const void *address)
+{
+    return set_ntstatus(NtUnmapViewOfSection(GetCurrentProcess(), (void *)address));
+}
+
+BOOL WINAPI AreFileApisANSI(void)
+{
+    /* The compact Win32 file APIs always consume ACP input. */
+    return TRUE;
+}
+
+ULONGLONG WINAPI ExecuteGuestGetTickCount64(void);
+
+ULONGLONG WINAPI GetTickCount64(void) { return ExecuteGuestGetTickCount64(); }
+DWORD WINAPI GetTickCount(void) { return GetTickCount64(); }
+
+UINT WINAPI GetWindowsDirectoryW(WCHAR *buffer, UINT capacity)
+{
+    const WCHAR *root = ((const KUSER_SHARED_DATA *)0x7ffe0000)->NtSystemRoot;
+    UINT length = 0;
+    while (root[length]) ++length;
+    if (capacity <= length) return length + 1;
+    if (!buffer)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    for (UINT i = 0; i <= length; ++i) buffer[i] = root[i];
+    return length;
+}

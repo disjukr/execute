@@ -361,20 +361,41 @@ LPVOID WINAPI GlobalLock(HGLOBAL handle)
     return result;
 }
 
-BOOL WINAPI GlobalUnlock(HGLOBAL handle)
+static BOOL unlock_global_block(HGLOBAL handle, BOOL local)
 {
     DWORD error = ERROR_SUCCESS;
     BOOL result = FALSE;
     EnterCriticalSection(&global_memory_cs);
     struct global_block *entry = *global_slot(handle);
     if (!entry) error = ERROR_INVALID_HANDLE;
-    else if (!entry->movable) result = TRUE;
+    else if (!entry->movable) {
+        result = !local;
+        error = ERROR_NOT_LOCKED;
+    }
     else if (!entry->locks) error = ERROR_NOT_LOCKED;
     else result = !!--entry->locks;
     LeaveCriticalSection(&global_memory_cs);
-    if (error == ERROR_INVALID_HANDLE && handle && HeapValidate(GetProcessHeap(), 0, handle)) return TRUE;
+    if (error == ERROR_INVALID_HANDLE && handle && HeapValidate(GetProcessHeap(), 0, handle)) {
+        if (!local) return TRUE;
+        error = ERROR_NOT_LOCKED;
+    }
     if (!result) resource_error(error);
     return result;
+}
+
+BOOL WINAPI GlobalUnlock(HGLOBAL handle)
+{
+    return unlock_global_block(handle, FALSE);
+}
+
+LPVOID WINAPI LocalLock(HLOCAL handle)
+{
+    return GlobalLock(handle);
+}
+
+BOOL WINAPI LocalUnlock(HLOCAL handle)
+{
+    return unlock_global_block(handle, TRUE);
 }
 
 SIZE_T WINAPI GlobalSize(HGLOBAL handle)

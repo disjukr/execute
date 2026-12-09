@@ -433,14 +433,14 @@ uint32_t create_guest_section(uintptr_t output, uint32_t access, uintptr_t attri
         end_mapping();
         return STATUS_ACCESS_VIOLATION;
     }
-    struct guest_section *section=section_serial < GUEST_SECTION_MASK ? vm_frames(PAGE) : NULL;
+    struct guest_section *section=section_serial < (GUEST_SECTION_MASK >> 2) ? vm_frames(PAGE) : NULL;
     void *frames=section ? vm_frames(size) : NULL;
     if (!frames) {
         if (section) vm_release_frames(section,PAGE);
         end_mapping();
         return STATUS_NO_MEMORY;
     }
-    uint64_t handle=GUEST_SECTION_TAG | ++section_serial;
+    uint64_t handle=GUEST_SECTION_TAG | (++section_serial << 2);
     *section=(struct guest_section){guest_sections,handle,frames,size,1,access,protect};
     guest_sections=section;
     guest_write(output,&handle,sizeof(handle));
