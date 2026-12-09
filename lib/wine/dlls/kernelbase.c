@@ -478,6 +478,76 @@ SIZE_T WINAPI GlobalSize(HGLOBAL handle)
     return size;
 }
 
+/* Wine GlobalReAlloc/LocalReAlloc semantics with the guest's movable handles. */
+HGLOBAL WINAPI GlobalReAlloc(HGLOBAL handle, SIZE_T size, UINT flags)
+{
+    HANDLE heap = GetProcessHeap();
+    DWORD error = ERROR_INVALID_HANDLE;
+    HGLOBAL result = NULL;
+    EnterCriticalSection(&global_memory_cs);
+    struct global_block *entry = *global_slot(handle);
+    if (!entry && (!handle || !HeapValidate(heap, 0, handle))) goto done;
+
+    if (flags & GMEM_MODIFY) {
+        if ((flags & GMEM_MOVEABLE) && (!entry || !entry->movable)) {
+            if (!entry) {
+                SIZE_T old_size = HeapSize(heap, 0, handle);
+                if (old_size == (SIZE_T)-1) goto done;
+                entry = HeapAlloc(heap, HEAP_ZERO_MEMORY, sizeof(*entry));
+                if (!entry) {
+                    error = ERROR_NOT_ENOUGH_MEMORY;
+                    goto done;
+                }
+                entry->bytes = handle;
+                entry->size = old_size;
+                entry->next = global_blocks;
+                global_blocks = entry;
+            }
+            entry->movable = TRUE;
+            entry->handle = &entry->handle;
+            handle = entry->handle;
+        }
+        result = handle;
+        goto done;
+    }
+
+    if (flags & GMEM_DISCARDABLE) {
+        error = ERROR_INVALID_PARAMETER;
+        goto done;
+    }
+    DWORD heap_flags = flags & GMEM_ZEROINIT ? HEAP_ZERO_MEMORY : 0;
+    if (!(flags & GMEM_MOVEABLE) && (!entry || !entry->movable || entry->locks))
+        heap_flags |= HEAP_REALLOC_IN_PLACE_ONLY;
+    if (entry && entry->movable && !size) {
+        if (entry->locks || !(flags & GMEM_MOVEABLE)) {
+            error = ERROR_INVALID_PARAMETER;
+            goto done;
+        }
+        if (entry->bytes) HeapFree(heap, 0, entry->bytes);
+        entry->bytes = NULL;
+        entry->size = 0;
+        result = handle;
+        goto done;
+    }
+    void *bytes = entry ? entry->bytes : handle;
+    void *resized = bytes ? HeapReAlloc(heap, heap_flags, bytes, size) : HeapAlloc(heap, heap_flags, size);
+    if (!resized) {
+        error = ERROR_NOT_ENOUGH_MEMORY;
+        goto done;
+    }
+    if (entry) {
+        entry->bytes = resized;
+        entry->size = size;
+        if (!entry->movable) entry->handle = resized;
+        result = entry->handle;
+    } else result = resized;
+
+done:
+    LeaveCriticalSection(&global_memory_cs);
+    if (!result) resource_error(error);
+    return result;
+}
+
 #include "kernelbase-pathcch.h"
 
 

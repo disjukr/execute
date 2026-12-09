@@ -156,3 +156,4 @@ EncodePointer=ntdll.RtlEncodePointer @151
 QueryPerformanceFrequency=ntdll.RtlQueryPerformanceFrequency @152
 TryAcquireSRWLockExclusive=ntdll.RtlTryAcquireSRWLockExclusive @153
 WakeConditionVariable=ntdll.RtlWakeConditionVariable @154
+GlobalReAlloc @155
