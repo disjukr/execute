@@ -46,8 +46,32 @@ queries from the guest parent during notifications, and a programmatic
 reset. To test an unmodified opt-in DLL, run the same check with
 `--expect-no-modify`; it must fail the guest's first getter check.
 
-This is still single-line Edit only. Supporting `ES_MULTILINE` requires
-explicitly admitting the attested Edit style in both the browser's
-`windowOpenVisibleChildFixture` handler and the pinned Wine server's
-`open_visible_child_fixture`, and implementing line storage, movement,
-and rendering separately. Neither admission gate changes here.
+## Attested multiline Edit
+
+The same fixture also tests a scoped `ES_MULTILINE` control. Its existing
+SHA-attested Unicode Edit atom is required to create that HWND, using
+only `WS_CHILD`, optional `WS_VISIBLE`, and `ES_MULTILINE`. The broker
+accepts the numeric atom, not a class-name string, and the Wine server
+checks the live same-thread parent chain and actual window class.
+
+The control stores explicit CRLF pairs within its 256-unit backing
+array. Programmatic multiline `WM_SETTEXT` clears modified state without
+parent text-change notifications, following the pinned Wine implementation.
+The fixture's established raw unmodified Return route inserts a CRLF
+as one edit, Left/Right and Delete/Backspace move or delete over it as a
+pair, and Home/End work within the current line. The paint path submits
+each line at the selected guest font's height. The browser sends real
+Return, Home, Backspace, and a trusted printable key; the authored
+AMD64 guest checks exact UTF-16 text and modify state, and the browser
+checks pixels before, during, and after showing two separate rows.
+
+```sh
+ZIG=zig CHROME=chromium node lib/tests/user32-edit-limit/check.mjs /tmp/execute-edit-limit --multiline
+ZIG=zig CHROME=chromium node lib/tests/user32-edit-limit/check.mjs /tmp/execute-edit-limit --expect-multiline-rejected
+ZIG=zig CHROME=chromium node lib/tests/user32-edit-limit/check.mjs /tmp/execute-edit-limit --expect-multiline-disabled
+```
+
+The positive fixture also rejects a direct request with another registered
+atom and creation with unapproved style bits. No general keyboard
+translation, lone newline normalization, word wrap, scrolling, Up/Down,
+selection, IME, native Notepad, or stock Edit support is claimed.

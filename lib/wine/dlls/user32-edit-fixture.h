@@ -1,9 +1,10 @@
 /*
- * Isolated Unicode single-line Edit diagnostic. Behavior references:
+ * Isolated, bounded Unicode Edit diagnostic. Behavior references:
  * Wine user32/edit.c EDIT_WM_GetText, EDIT_WM_SetText, EDIT_WM_Paint and
  * notify_parent. Do not route native/ANSI Edit or give this variant default
  * built-in priority: it doesn't implement regular Edit class parity.
  */
+#define EDIT_FIXTURE_STYLE (WS_CHILD|WS_VISIBLE|ES_MULTILINE)
 #define EDIT_FIXTURE_UNITS 256
 #define EDIT_DEFAULT_LIMIT 30000
 #define EDIT_ADVANCED_LIMIT 0x7ffffffeU
@@ -14,7 +15,7 @@ static struct edit_fixture_state {
     HWND hwnd;
     HFONT font; /* WM_SETFONT borrows the guest handle. */
     UINT length,caret,limit;
-    BOOL modified;
+    BOOL modified,multiline;
     WCHAR text[EDIT_FIXTURE_UNITS+1];
 } *edit_fixture_windows;
 
@@ -47,8 +48,13 @@ static BOOL edit_fixture_put(struct edit_fixture_state *state,LPCWSTR text)
     UINT len=0;
     if (text) {
         while (len<=EDIT_FIXTURE_UNITS && text[len]) {
-            if (text[len]==L'\r' || text[len]==L'\n' || text[len]==L'\t') return FALSE;
-            len++;
+            if (text[len]==L'\r') {
+                if (!state->multiline || len+1>=EDIT_FIXTURE_UNITS || text[len+1]!=L'\n') return FALSE;
+                len+=2;
+            } else {
+                if (text[len]==L'\n' || text[len]==L'\t') return FALSE;
+                len++;
+            }
         }
         if (len>EDIT_FIXTURE_UNITS) return FALSE;
     }
@@ -95,7 +101,19 @@ static LRESULT edit_fixture_paint(HWND hwnd,const struct edit_fixture_state *sta
         const HGDIOBJ old=SelectObject(dc,state->font);
         if (old && old!=HGDI_ERROR) {
             const INT mode=SetBkMode(dc,TRANSPARENT);
-            ExtTextOutW(dc,text.left+3,text.top+2,ETO_CLIPPED,&text,state->text,state->length,NULL);
+            if (state->multiline) {
+                TEXTMETRICW tm;
+                if (GetTextMetricsW(dc,&tm) && tm.tmHeight>0 && tm.tmHeight<=4096) {
+                    UINT start=0;
+                    for (int y=text.top+2; start<state->length && y<text.bottom; y+=tm.tmHeight) {
+                        UINT end=start;
+                        while (end<state->length && state->text[end]!=L'\r') end++;
+                        if (end>start) ExtTextOutW(dc,text.left+3,y,ETO_CLIPPED,&text,state->text+start,end-start,NULL);
+                        if (end==state->length) break;
+                        start=end+2; /* Every stored line break is canonical CRLF. */
+                    }
+                }
+            } else ExtTextOutW(dc,text.left+3,text.top+2,ETO_CLIPPED,&text,state->text,state->length,NULL);
             if (mode) SetBkMode(dc,mode);
             SelectObject(dc,old);
         }
@@ -109,6 +127,28 @@ static BOOL edit_fixture_surrogate(WCHAR high,WCHAR low)
     return high>=0xd800 && high<=0xdbff && low>=0xdc00 && low<=0xdfff;
 }
 
+static BOOL edit_fixture_pair(const struct edit_fixture_state *state,WCHAR first,WCHAR second)
+{
+    return edit_fixture_surrogate(first,second) || (state->multiline && first==L'\r' && second==L'\n');
+}
+
+static void edit_fixture_insert(struct edit_fixture_state *state,WCHAR first,WCHAR second)
+{
+    const HWND hwnd=state->hwnd;
+    const UINT count=second ? 2 : 1;
+    if (state->length+count>state->limit || state->length+count>EDIT_FIXTURE_UNITS) {
+        edit_fixture_notify(hwnd,EN_MAXTEXT);
+        return;
+    }
+    for (UINT i=state->length+1;i>state->caret;i--) state->text[i+count-1]=state->text[i-1];
+    state->text[state->caret++]=first;
+    if (second) state->text[state->caret++]=second;
+    state->length+=count;
+    state->modified=TRUE;
+    InvalidateRect(hwnd,NULL,FALSE);
+    if (edit_fixture_notify(hwnd,EN_UPDATE)) edit_fixture_notify(hwnd,EN_CHANGE);
+}
+
 static LRESULT CALLBACK edit_fixture_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
     if (!edit_fixture_owned(hwnd)) return 0;
@@ -119,9 +159,10 @@ static LRESULT CALLBACK edit_fixture_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
          * registered this WndProc and supplied its authenticated atom. */
         if (state || !cs || cs->hwndParent!=GetParent(hwnd) ||
             !edit_fixture_owned(cs->hwndParent) || !(cs->style&WS_CHILD) ||
-            (cs->style&~(WS_CHILD|WS_VISIBLE)) || cs->dwExStyle) return FALSE;
+            (cs->style&~EDIT_FIXTURE_STYLE) || cs->dwExStyle) return FALSE;
         state=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*state));
         if (!state) return FALSE;
+        state->multiline=!!(cs->style&ES_MULTILINE);
         if (!edit_fixture_put(state,cs->lpszName)) {
             HeapFree(GetProcessHeap(),0,state);
             return FALSE;
@@ -160,7 +201,8 @@ static LRESULT CALLBACK edit_fixture_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
         }
         state->modified=FALSE;
         InvalidateRect(hwnd,NULL,FALSE);
-        if (edit_fixture_notify(hwnd,EN_UPDATE)) edit_fixture_notify(hwnd,EN_CHANGE);
+        /* Wine's EDIT_WM_SetText does not notify the parent for multiline. */
+        if (!state->multiline && edit_fixture_notify(hwnd,EN_UPDATE)) edit_fixture_notify(hwnd,EN_CHANGE);
         return TRUE;
     case EM_LIMITTEXT:
         if (!l && w<=UINT32_MAX) {
@@ -178,18 +220,7 @@ static LRESULT CALLBACK edit_fixture_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
         return 0;
     case WM_CHAR:
         if (GetFocus()==hwnd && w>=0x20 && w<=0xfffd && !(w>=0x7f && w<=0x9f) &&
-            !(w>=0xd800 && w<=0xdfff)) {
-            if (state->length>=state->limit || state->length>=EDIT_FIXTURE_UNITS) {
-                edit_fixture_notify(hwnd,EN_MAXTEXT);
-                return 0;
-            }
-            for (UINT i=state->length+1;i>state->caret;i--) state->text[i]=state->text[i-1];
-            state->text[state->caret++]=(WCHAR)w;
-            ++state->length;
-            state->modified=TRUE;
-            InvalidateRect(hwnd,NULL,FALSE);
-            if (edit_fixture_notify(hwnd,EN_UPDATE)) edit_fixture_notify(hwnd,EN_CHANGE);
-        }
+            !(w>=0xd800 && w<=0xdfff)) edit_fixture_insert(state,(WCHAR)w,0);
         return 0;
     case WM_GETFONT:
         return (LRESULT)state->font;
@@ -210,16 +241,26 @@ static LRESULT CALLBACK edit_fixture_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
             UINT left=state->caret,right=left;
             if (left) {
                 left--;
-                if (left && edit_fixture_surrogate(state->text[left-1],state->text[left])) left--;
+                if (left && edit_fixture_pair(state,state->text[left-1],state->text[left])) left--;
             }
             if (right<state->length) {
                 right++;
-                if (right<state->length && edit_fixture_surrogate(state->text[right-1],state->text[right])) right++;
+                if (right<state->length && edit_fixture_pair(state,state->text[right-1],state->text[right])) right++;
             }
             if (w==VK_LEFT) state->caret=left;
             else if (w==VK_RIGHT) state->caret=right;
-            else if (w==VK_HOME) state->caret=0;
-            else if (w==VK_END) state->caret=state->length;
+            else if (w==VK_HOME) {
+                if (!state->multiline) state->caret=0;
+                else while (state->caret && state->text[state->caret-1]!=L'\n') state->caret--;
+            } else if (w==VK_END) {
+                if (!state->multiline) state->caret=state->length;
+                else while (state->caret<state->length && state->text[state->caret]!=L'\r') state->caret++;
+            } else if (w==VK_RETURN && state->multiline) {
+                /* The diagnostic's existing TranslateMessage only posts
+                 * printable VK_PACKET. Handle its raw, unmodified Return
+                 * here once instead of introducing a second input route. */
+                edit_fixture_insert(state,L'\r',L'\n');
+            }
             else if ((w==VK_BACK && left!=state->caret) || (w==VK_DELETE && right!=state->caret)) {
                 const UINT first=w==VK_BACK ? left : state->caret;
                 const UINT last=w==VK_BACK ? state->caret : right;

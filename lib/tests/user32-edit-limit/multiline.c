@@ -1,0 +1,139 @@
+#include <windows.h>
+#include "../../process/process-services.h"
+#include "font.inc"
+__declspec(dllimport) int _cputs(const char *);
+unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
+#define TEST(expr,status) do { if (!(expr)) return status; } while (0)
+static HWND root,edit;
+static unsigned updates,changes,maxima,bad;
+
+static BOOL text_is(LPCWSTR expected)
+{
+    WCHAR out[15];
+    UINT n=0;
+    while (expected[n]) n++;
+    if (GetWindowTextLengthW(edit)!=n || GetWindowTextW(edit,out,15)!=n) return FALSE;
+    for (UINT i=0;i<=n;i++) if (expected[i]!=out[i]) return FALSE;
+    return TRUE;
+}
+
+static BOOL modified(void)
+{
+    return SendMessageW(edit,EM_GETMODIFY,0,0)!=0;
+}
+
+static LRESULT CALLBACK parent(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
+{
+    if (msg==WM_COMMAND) {
+        if ((HWND)l!=edit || LOWORD(w)!=0x489 || GetParent(edit)!=hwnd) ++bad;
+        else switch (HIWORD(w)) {
+        case EN_UPDATE: ++updates; if (!modified()) ++bad; break;
+        case EN_CHANGE: ++changes; if (!modified()) ++bad; break;
+        case EN_MAXTEXT: ++maxima; if (modified()) ++bad; break;
+        case EN_SETFOCUS:
+        case EN_KILLFOCUS: break;
+        default: ++bad;
+        }
+        return 0;
+    }
+    if (msg==WM_PAINT) {
+        PAINTSTRUCT paint;
+        const HDC dc=BeginPaint(hwnd,&paint);
+        if (dc) EndPaint(hwnd,&paint);
+        return 0;
+    }
+    return DefWindowProcW(hwnd,msg,w,l);
+}
+
+DWORD WINAPI start(void)
+{
+    static const WCHAR root_name[]=L"Execute multiline Edit test";
+    static const WCHAR unrelated_name[]=L"Execute unrelated control";
+    const WCHAR mode=GetCommandLineW()[0];
+    const WNDCLASSW root_wc={.lpfnWndProc=parent,.lpszClassName=root_name};
+    const WNDCLASSW unrelated_wc={.lpfnWndProc=DefWindowProcW,.lpszClassName=unrelated_name};
+    TEST(RegisterClassW(&root_wc),71);
+    const ATOM unrelated=RegisterClassW(&unrelated_wc);
+    TEST(unrelated,72);
+    root=CreateWindowExW(0,root_name,L"Multiline test",WS_POPUP|WS_VISIBLE,9,12,160,100,NULL,NULL,NULL,NULL);
+    TEST(root,73);
+    edit=CreateWindowExW(0,L"Edit",L"Multiline Edit",WS_CHILD|WS_VISIBLE|ES_MULTILINE,
+                         6,5,120,72,root,(HMENU)0x489,NULL,NULL);
+    if (mode!=L'p') {
+        const DWORD expected=mode==L'o' ? ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER;
+        TEST(!edit && GetLastError()==expected && DestroyWindow(root),74);
+        _cputs("multiline-style-rejected");
+        return 40;
+    }
+    TEST(edit && GetParent(edit)==root &&
+         GetWindowLongPtrW(edit,GWL_STYLE)==(WS_CHILD|WS_VISIBLE|ES_MULTILINE),75);
+    /* Send an exact existing child-create request directly to the broker:
+       same parent and otherwise allowed multiline style, wrong registered atom. */
+    const struct {
+        UINT_PTR title,cls,id;
+        INT x,y,dx,dy;
+        DWORD style,ex;
+    } wrong={0,unrelated,0x490,10,10,50,20,WS_CHILD|WS_VISIBLE|ES_MULTILINE,0};
+    _Static_assert(sizeof(wrong)==48,"existing child fixture wire size");
+    TEST(!GuiRequest(root,GUI_OPEN_VISIBLE_CHILD_FIXTURE,0,(unsigned *)&wrong),76);
+    TEST(!CreateWindowExW(0,L"Edit",NULL,WS_CHILD|WS_VISIBLE|ES_MULTILINE|ES_PASSWORD,
+                          0,0,8,8,root,NULL,NULL,NULL) && GetLastError()==ERROR_NOT_SUPPORTED,77);
+    TEST(!CreateWindowExW(WS_EX_LAYOUTRTL,L"Edit",NULL,WS_CHILD|WS_VISIBLE|ES_MULTILINE,
+                          0,0,8,8,root,NULL,NULL,NULL) && GetLastError()==ERROR_NOT_SUPPORTED,78);
+
+    DWORD faces=0;
+    const HANDLE resource=AddFontMemResourceEx((void *)font_bytes,sizeof(font_bytes),NULL,&faces);
+    const LOGFONTW face={.lfHeight=-20,.lfCharSet=HANGEUL_CHARSET,.lfFaceName=L"테스트 Sans"};
+    const HFONT font=CreateFontIndirectW(&face);
+    const WNDPROC proc=(WNDPROC)GetWindowLongPtrW(edit,GWLP_WNDPROC);
+    TEST(resource && faces==1 && font && proc,79);
+    CallWindowProcW(proc,edit,WM_SETFONT,(WPARAM)font,TRUE);
+    TEST((HFONT)CallWindowProcW(proc,edit,WM_GETFONT,0,0)==font,80);
+    TEST(SetWindowTextW(edit,L"A\r\nB") && text_is(L"A\r\nB") && !modified() &&
+         !updates && !changes && !SetWindowTextW(edit,L"A\nB") && text_is(L"A\r\nB") &&
+         !SetWindowTextW(edit,L"A\rB") && text_is(L"A\r\nB"),81);
+    TEST(SetWindowTextW(edit,L"AB") && text_is(L"AB") && !modified() &&
+         !updates && !changes && !bad && SetFocus(edit)==root && GetFocus()==edit,82);
+    SendMessageW(edit,EM_LIMITTEXT,3,0);
+    _cputs("one-line-clean");
+
+    MSG msg;
+    UINT stage=0;
+    while (GetMessageW(&msg,NULL,0,0)>0) {
+        if (msg.message==WM_KEYDOWN && msg.wParam==VK_PACKET)
+            TEST(msg.hwnd==edit && TranslateMessage(&msg),83);
+        DispatchMessageW(&msg);
+        TEST(!bad,84);
+        if (msg.hwnd==root && msg.message==WM_SETFOCUS && GetFocus()==root)
+            SetFocus(edit);
+        if (msg.hwnd!=edit) continue;
+        if (msg.message==WM_KEYDOWN && msg.wParam==VK_RETURN && stage==0) {
+            TEST(text_is(L"AB") && !modified() && !updates && !changes && maxima==1,85);
+            SendMessageW(edit,EM_LIMITTEXT,6,0);
+            stage=1;
+            _cputs("atomic-limit-rejected");
+        } else if (msg.message==WM_KEYDOWN && msg.wParam==VK_RETURN && stage==1) {
+            TEST(text_is(L"AB\r\n") && modified() && updates==1 && changes==1 && maxima==1,86);
+            stage=2;
+            _cputs("crlf-inserted");
+        } else if (msg.message==WM_CHAR && stage==2) {
+            TEST(msg.wParam==L'A' && text_is(L"AB\r\nA") && modified() && updates==2 && changes==2,87);
+            SendMessageW(edit,EM_SETMODIFY,0,0);
+            TEST(!modified(),88);
+            stage=3;
+            _cputs("two-lines-visible");
+        } else if (msg.message==WM_KEYDOWN && msg.wParam==VK_BACK && stage==3) {
+            TEST(text_is(L"ABA") && modified() && updates==3 && changes==3 && maxima==1,89);
+            stage=4;
+            _cputs("atomic-crlf-delete");
+        } else if (msg.message==WM_KEYDOWN && msg.wParam==VK_ESCAPE && stage==4) {
+            TEST(SetWindowTextW(edit,L"") && text_is(L"") && !modified() &&
+                 updates==3 && changes==3 && !bad,90);
+            TEST(DestroyWindow(root) && !IsWindow(root) && !IsWindow(edit) &&
+                 DeleteObject(font) && RemoveFontMemResourceEx(resource),91);
+            _cputs("multiline-closed");
+            return 42;
+        }
+    }
+    return 92;
+}

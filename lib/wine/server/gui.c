@@ -366,12 +366,16 @@ EXPORT("openWindow") unsigned open_window(unsigned tid,unsigned width,unsigned h
  * decorations, DPI mixing, popup ownership, or sibling restacking. */
 EXPORT("openVisibleChildFixture") unsigned open_visible_child_fixture(unsigned tid,user_handle_t parent,
     unsigned width,unsigned height,unsigned length,atom_t atom,unsigned style,uint64_t id,int x,int y,
-    atom_t updown_atom,atom_t modeless_atom,atom_t template_parent_atom)
+    atom_t updown_atom,atom_t modeless_atom,atom_t template_parent_atom,atom_t multiline_edit_atom)
 {
     current=get_ptid_entry(tid);
     struct window *p=get_user_object(parent,NTUSER_OBJ_WINDOW);
     if (!current || !p || p->handle!=parent || !(style&WS_CHILD) ||
-        (style&~(WS_CHILD|WS_VISIBLE|(updown_atom?0x40:0)|(template_parent_atom?WS_TABSTOP:0))) ||
+        (style&~(WS_CHILD|WS_VISIBLE|(updown_atom?0x40:0)|(template_parent_atom?WS_TABSTOP:0)|
+                 (multiline_edit_atom?ES_MULTILINE:0))) ||
+        (!!(style&ES_MULTILINE)!=!!multiline_edit_atom) ||
+        (multiline_edit_atom && (multiline_edit_atom!=atom || updown_atom ||
+                                 modeless_atom || template_parent_atom)) ||
         (template_parent_atom && (p->atom!=template_parent_atom || modeless_atom ||
           p->shared->extra_size!=MODELESS_DIALOG_EXTRA || modal_input_blocked(p) ||
           (p->shared->info.style.ws&WS_DISABLED) || style!=(WS_CHILD|WS_VISIBLE|WS_TABSTOP) || !id || id>=0xffff)) ||
@@ -401,6 +405,7 @@ EXPORT("openVisibleChildFixture") unsigned open_visible_child_fixture(unsigned t
     struct window *w=get_user_object(reply.handle,NTUSER_OBJ_WINDOW);
     if (!w) return 0;
     if (w->parent!=p || w->thread!=current || w->shared->ansi || (updown_atom && w->atom!=updown_atom) ||
+        (multiline_edit_atom && w->atom!=multiline_edit_atom) ||
         (modeless_atom && (w->atom!=modeless_atom || w->shared->extra_size!=MODELESS_DIALOG_EXTRA))) {
         release_display_window(w);
         return 0;

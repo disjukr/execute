@@ -559,6 +559,10 @@ static void focus_window(HWND hwnd,WNDPROC proc)
 static HWND create_visible_child_fixture(CREATESTRUCTW *cs,LPCWSTR name,BOOL unicode,UINT profile)
 {
     DWORD allowed=WS_CHILD|WS_VISIBLE;
+#ifdef EXECUTE_USER32_EDIT_FIXTURE
+    if (profile==0 && edit_fixture_atom && (UINT_PTR)name==edit_fixture_atom)
+        allowed|=ES_MULTILINE;
+#endif
 #ifdef EXECUTE_USER32_UPDOWN_FIXTURE
     allowed|=0x40; /* The server independently checks attested class atom. */
 #endif
@@ -604,7 +608,7 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
 #ifdef EXECUTE_USER32_EDIT_FIXTURE
     if (edit_fixture_name(name)) {
         if (!unicode || message_only || !cs->hwndParent || !(cs->style&WS_CHILD) ||
-            (cs->style&~(WS_CHILD|WS_VISIBLE)) || cs->dwExStyle) {
+            (cs->style&~EDIT_FIXTURE_STYLE) || cs->dwExStyle) {
             SetLastError(ERROR_NOT_SUPPORTED);
             return NULL;
         }
