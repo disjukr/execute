@@ -123,3 +123,11 @@ SetWindowLongPtrW @111
 FrameRect @121
 InvertRect @122
 LoadStringW=kernelbase.LoadStringW @123
+GetSysColor @124
+GetSysColorBrush @125
+MonitorFromWindow @126
+PeekMessageW @127
+PostMessageW @128
+SetTimer @129
+KillTimer @130
+GetSystemMetricsForDpi @131

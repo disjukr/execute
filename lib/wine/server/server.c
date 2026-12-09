@@ -116,7 +116,7 @@ static const struct object_ops process_ops = {.size=sizeof(struct process), .typ
 static const struct object_ops thread_ops = {.size=sizeof(struct thread), .type=&thread_type, .get_sync=thread_get_sync, .destroy=thread_destroy};
 static const struct object_ops startup_info_ops = {.size=sizeof(struct startup_info), .type=&no_type, .get_sync=startup_info_get_sync, .destroy=startup_info_destroy};
 struct type_descr process_type, thread_type;
-static unsigned result[5];
+static unsigned result[9];
 #include "gui.c"
 EXPORT("result") unsigned *get_result(void) { return result; }
 

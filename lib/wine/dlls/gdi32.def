@@ -130,4 +130,5 @@ SetTextColor @126
 TranslateCharsetInfo @127
 GetObjectType @128
 GetCurrentObject @129
+ExecuteSystemColorBrush @130
 SetAbortProc @131

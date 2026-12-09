@@ -25,6 +25,16 @@ ULONG_PTR GuestWindowProperty(HWND hwnd,LPCWSTR key,HANDLE value,UINT action);
 #define NtUserRemoveProp(hwnd,key) ((HANDLE)GuestWindowProperty(hwnd,key,NULL,WINDOW_PROPERTY_REMOVE))
 ULONG_PTR GuestMonitor(ULONG_PTR first,ULONG_PTR second,UINT operation);
 #define NtUserMonitorFromRect(rect,flags) ((HMONITOR)GuestMonitor((ULONG_PTR)(rect),flags,GUEST_MONITOR_FROM_RECT))
+static HMONITOR NtUserMonitorFromWindow(HWND hwnd,DWORD flags)
+{
+    RECT rect;
+    /* The compact desktop does not move minimized windows to icon positions. */
+    if (!GetWindowRect(hwnd,&rect)) {
+        if (!(flags & (MONITOR_DEFAULTTOPRIMARY|MONITOR_DEFAULTTONEAREST))) return NULL;
+        rect=(RECT){0,0,1,1};
+    }
+    return NtUserMonitorFromRect(&rect,flags);
+}
 #define NtUserGetMonitorInfo(monitor,info) ((BOOL)GuestMonitor((ULONG_PTR)(monitor),(ULONG_PTR)(info),GUEST_MONITOR_GET_INFO))
 #endif
 void SurfacePresent(HWND,void *,SIZE_T);
@@ -410,6 +420,40 @@ int WINAPI GetSystemMetrics(int index)
     }
 }
 
+#ifdef _WIN64
+int WINAPI GetSystemMetricsForDpi(int index,UINT dpi)
+{
+    if (!dpi || dpi>INT_MAX) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    switch (index) {
+    case SM_CXSCREEN:
+    case SM_CYSCREEN:
+        return GetSystemMetrics(index);
+    case SM_CXFRAME:
+    case SM_CYFRAME:
+    case SM_CYCAPTION:
+    case SM_CYMENU:
+        return MulDiv(GetSystemMetrics(index),dpi,GUEST_DESKTOP_DPI);
+    case SM_CXICON:
+    case SM_CYICON:
+        return MulDiv(32,dpi,GUEST_DESKTOP_DPI);
+    case SM_CXSMICON:
+    case SM_CYSMICON:
+        return MulDiv(16,dpi,GUEST_DESKTOP_DPI)&~1;
+    case SM_CXCURSOR:
+    case SM_CYCURSOR: {
+        INT size=MulDiv(32,dpi,GUEST_DESKTOP_DPI);
+        return size>=64 ? 64 : size>=48 ? 48 : 32;
+    }
+    default:
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return 0;
+    }
+}
+#endif
+
 static struct display_menu_item *find_item(HMENU m,UINT id,UINT flags)
 {
     struct display_menu *menu=(void *)m;
@@ -700,13 +744,108 @@ static BOOL read_window_message(MSG *msg,UINT command,UINT flags)
     } while ((flags&PM_REMOVE) && msg->message==WM_LBUTTONDOWN && !activate_mouse_window(msg->hwnd));
     return TRUE;
 }
+#ifdef _WIN64
+static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT flags,UINT action)
+{
+    unsigned result[9]={first,first || last ? last : UINT_MAX,flags};
+    if (filter==(HWND)(LONG_PTR)-1) filter=(HWND)(UINT_PTR)UINT_MAX;
+    do {
+        if (!GuiRequest(filter,GUI_GUEST_MESSAGE,action,result)) return FALSE;
+        *msg=(MSG){.hwnd=(HWND)(UINT_PTR)result[1],.message=result[0],
+            .wParam=(UINT64)result[4]<<32|result[2],.lParam=(UINT64)result[5]<<32|result[3],
+            .time=result[6],.pt={(LONG)result[7],(LONG)result[8]}};
+        if (!(flags&PM_REMOVE) || msg->message!=WM_LBUTTONDOWN || activate_mouse_window(msg->hwnd)) return TRUE;
+        result[0]=first;
+        result[1]=first || last ? last : UINT_MAX;
+        result[2]=flags;
+    } while (TRUE);
+}
+
+BOOL WINAPI PeekMessageW(MSG *msg,HWND filter,UINT first,UINT last,UINT flags)
+{
+    if (!msg) return FALSE;
+    return read_guest_message(msg,filter,first,last,flags,GUEST_MESSAGE_PEEK);
+}
+
+#include "wine-user32-pointer-messages.inc"
+BOOL WINAPI PostMessageW(HWND hwnd,UINT message,WPARAM wparam,LPARAM lparam)
+{
+    if (message>0xffff) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (is_pointer_message(message,wparam)) {
+        SetLastError(ERROR_MESSAGE_SYNC_ONLY);
+        return FALSE;
+    }
+    if (hwnd==HWND_BROADCAST || hwnd==(HWND)(LONG_PTR)-1) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    unsigned args[]={message,(unsigned)wparam,(unsigned)((UINT64)wparam>>32),
+        (unsigned)lparam,(unsigned)((UINT64)lparam>>32)};
+    unsigned error=GuiRequest(hwnd,GUI_GUEST_MESSAGE,GUEST_MESSAGE_POST,args);
+    if (error) SetLastError(error>=0xc0000000 ? RtlNtStatusToDosError(error) : error);
+    return !error;
+}
+
+/* The Wine queue stores the guest TIMERPROC as the opaque WM_TIMER value.
+ * DispatchMessage calls it in the guest address space. */
+UINT_PTR WINAPI SetTimer(HWND hwnd,UINT_PTR id,UINT period,TIMERPROC callback)
+{
+    if (period<USER_TIMER_MINIMUM) period=USER_TIMER_MINIMUM;
+    if (period>USER_TIMER_MAXIMUM) period=USER_TIMER_MAXIMUM;
+    UINT64 proc=(UINT_PTR)callback;
+    unsigned args[]={(unsigned)id,(unsigned)(id>>32),period,(unsigned)proc,(unsigned)(proc>>32)};
+    unsigned error=GuiRequest(hwnd,GUI_GUEST_MESSAGE,GUEST_MESSAGE_SET_TIMER,args);
+    if (error) {
+        SetLastError(error>=0xc0000000 ? RtlNtStatusToDosError(error) : error);
+        return 0;
+    }
+    UINT_PTR result=((UINT64)args[1]<<32)|args[0];
+    return result ? result : TRUE;
+}
+
+BOOL WINAPI KillTimer(HWND hwnd,UINT_PTR id)
+{
+    unsigned args[]={(unsigned)id,(unsigned)(id>>32),0,0,0};
+    unsigned error=GuiRequest(hwnd,GUI_GUEST_MESSAGE,GUEST_MESSAGE_KILL_TIMER,args);
+    if (error) SetLastError(error>=0xc0000000 ? RtlNtStatusToDosError(error) : error);
+    return !error;
+}
+#endif
+
 static BOOL NtUserGetMessage(MSG *msg,HWND filter,UINT first,UINT last)
 {
     if (!msg || filter || first || last) return -1;
+#ifdef _WIN64
+    if (!read_guest_message(msg,NULL,0,0,PM_REMOVE,GUEST_MESSAGE_GET)) return -1;
+#else
     if (!read_window_message(msg,GUI_GET_MESSAGE,PM_REMOVE)) return -1;
+#endif
     return msg->message!=WM_QUIT;
 }
+#ifdef _WIN64
+/* Execute's guest desktop uses Wine's initial system colors. */
+static const COLORREF system_colors[]={
+#define COLOR_ALTERNATEBTNFACE 25
+#define RGB_ENTRY(index,color,key) [index]=color
+#include "wine-user32-colors.inc"
+#undef RGB_ENTRY
+#undef COLOR_ALTERNATEBTNFACE
+};
+COLORREF WINAPI GetSysColor(int index)
+{
+    return (unsigned)index<ARRAY_SIZE(system_colors) ? system_colors[index] : 0;
+}
+__declspec(dllimport) HBRUSH WINAPI ExecuteSystemColorBrush(UINT,COLORREF);
+HBRUSH WINAPI GetSysColorBrush(int index)
+{
+    return (unsigned)index<ARRAY_SIZE(system_colors) ? ExecuteSystemColorBrush(index,system_colors[index]) : NULL;
+}
+#else
 HBRUSH WINAPI GetSysColorBrush(int index) { return NULL; }
+#endif
 #include "wine-user32.inc"
 
 static void set_resize_state(const MSG *msg)

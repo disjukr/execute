@@ -31,6 +31,9 @@ static void dispose_input(struct object *obj)
 static void dispose_queue(struct object *obj)
 {
     struct msg_queue *q=(struct msg_queue *)obj;
+    struct timer *timer,*next;
+    LIST_FOR_EACH_ENTRY_SAFE(timer,next,&q->pending_timers,struct timer,entry) free_timer(q,timer);
+    LIST_FOR_EACH_ENTRY_SAFE(timer,next,&q->expired_timers,struct timer,entry) free_timer(q,timer);
     empty_msg_list(&q->msg_list[POST_MESSAGE]);
     free_shared_object(q->shared);
     if (q->sync) release_object(q->sync);
@@ -68,6 +71,11 @@ static void release_display_window(struct window *w)
         release_display_window(LIST_ENTRY(w->children.next,struct window,entry));
     struct message *msg,*next;
     struct msg_queue *q=w->thread->queue;
+    struct timer *timer,*next_timer;
+    LIST_FOR_EACH_ENTRY_SAFE(timer,next_timer,&q->pending_timers,struct timer,entry)
+        if (timer->win==w->handle) free_timer(q,timer);
+    LIST_FOR_EACH_ENTRY_SAFE(timer,next_timer,&q->expired_timers,struct timer,entry)
+        if (timer->win==w->handle) free_timer(q,timer);
     LIST_FOR_EACH_ENTRY_SAFE(msg,next,&q->msg_list[POST_MESSAGE],struct message,entry)
         if (msg->win==w->handle) remove_queue_message(q,msg,POST_MESSAGE);
     struct thread_input *input=q->input;
@@ -1453,7 +1461,7 @@ EXPORT("translateEditPacket") int translate_edit_packet(unsigned tid,unsigned hw
     return !get_error();
 }
 
-static unsigned read_message(unsigned tid,unsigned flags)
+static unsigned read_message(unsigned tid,unsigned flags,unsigned hwnd,unsigned first,unsigned last)
 {
     current=get_ptid_entry(tid);
     if (!current || !current->queue) return 0;
@@ -1462,7 +1470,7 @@ static unsigned read_message(unsigned tid,unsigned flags)
     for (;;) {
         reply=(struct get_message_reply){0};
         clear_error();
-        req_get_message(&(struct get_message_request){.flags=flags,.get_last=~0u,
+        req_get_message(&(struct get_message_request){.flags=flags,.get_win=hwnd,.get_first=first,.get_last=last,
                         .wake_mask=QS_ALLINPUT,.changed_mask=QS_ALLINPUT},&reply);
         if (get_error()) return 0;
         if (reply.type!=MSG_HARDWARE) break;
@@ -1492,6 +1500,9 @@ static unsigned read_message(unsigned tid,unsigned flags)
         break;
     }
     result[0]=reply.msg; result[1]=reply.win; result[2]=reply.wparam; result[3]=reply.lparam;
+    result[4]=(uint64_t)reply.wparam >> 32;
+    result[5]=(uint64_t)reply.lparam >> 32;
+    result[6]=reply.time; result[7]=reply.x; result[8]=reply.y;
     return 1;
 }
 
@@ -1512,8 +1523,49 @@ EXPORT("waitMessage") unsigned wait_message(unsigned tid)
     return status;
 }
 
-EXPORT("nextMessage") unsigned next_message(unsigned tid) { return read_message(tid,PM_REMOVE); }
-EXPORT("peekMessage") unsigned peek_message(unsigned tid,unsigned flags) { return read_message(tid,flags&PM_REMOVE); }
+EXPORT("nextMessage") unsigned next_message(unsigned tid) { return read_message(tid,PM_REMOVE,0,0,~0u); }
+EXPORT("peekMessage") unsigned peek_message(unsigned tid,unsigned flags) { return read_message(tid,flags&PM_REMOVE,0,0,~0u); }
+EXPORT("peekGuestMessage") unsigned peek_guest_message(unsigned tid,unsigned hwnd,unsigned first,unsigned last,unsigned flags)
+{
+    return read_message(tid,flags,hwnd,first,last);
+}
+EXPORT("postGuestMessage") unsigned post_guest_message(unsigned tid,unsigned hwnd,unsigned message,uint64_t wparam,uint64_t lparam)
+{
+    current=get_ptid_entry(tid);
+    if (!current || !current->queue) return ERROR_INVALID_THREAD_ID;
+    struct thread *receiver=current;
+    if (hwnd) {
+        struct window *window=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+        if (!window || !window->thread) return ERROR_INVALID_WINDOW_HANDLE;
+        if (window->thread->process!=current->process) return ERROR_ACCESS_DENIED;
+        receiver=window->thread;
+    }
+    if (!receiver->queue) return ERROR_INVALID_THREAD_ID;
+    clear_error();
+    post_guest_to_thread(receiver,hwnd,message,wparam,lparam);
+    return get_error();
+}
+
+EXPORT("setGuestTimer") unsigned set_guest_timer(unsigned tid,unsigned hwnd,uint64_t id,unsigned rate,uint64_t callback)
+{
+    current=get_ptid_entry(tid);
+    if (!current || !current->queue) return ERROR_INVALID_THREAD_ID;
+    struct set_win_timer_reply reply={0};
+    clear_error();
+    req_set_win_timer(&(struct set_win_timer_request){.win=hwnd,.msg=WM_TIMER,.id=id,.rate=rate,.lparam=callback},&reply);
+    result[0]=reply.id;
+    result[1]=(uint64_t)reply.id>>32;
+    return get_error();
+}
+
+EXPORT("killGuestTimer") unsigned kill_guest_timer(unsigned tid,unsigned hwnd,uint64_t id)
+{
+    current=get_ptid_entry(tid);
+    if (!current || !current->queue) return ERROR_INVALID_THREAD_ID;
+    clear_error();
+    req_kill_win_timer(&(struct kill_win_timer_request){.win=hwnd,.msg=WM_TIMER,.id=id},NULL);
+    return get_error();
+}
 
 /* GetKeyboardState observes the last dequeued input state. A scalar
  * GetKeyState may first sync from the virtual desktop if Wine has not

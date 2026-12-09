@@ -117,7 +117,15 @@ enum window_service {
     GUI_CHILD_POSITION_FIXTURE = 93,
     GUI_MODELESS_DIALOG_FIXTURE = 94,
     GUI_DXGI_ADAPTER_KIND = 98,
-    GUI_DWM_CAPTION_HIT_FIXTURE = 97
+    GUI_DWM_CAPTION_HIT_FIXTURE = 97,
+    GUI_GUEST_MESSAGE = 99
+};
+enum guest_message_action {
+    GUEST_MESSAGE_PEEK = 0,
+    GUEST_MESSAGE_GET = 1,
+    GUEST_MESSAGE_POST = 2,
+    GUEST_MESSAGE_SET_TIMER = 3,
+    GUEST_MESSAGE_KILL_TIMER = 4
 };
 enum child_position_fixture_action {
     CHILD_POSITION_QUERY = 0,

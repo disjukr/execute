@@ -18,6 +18,5 @@ static const struct object_ops thread_input_ops = {.size=sizeof(struct thread_in
 #define set_process_default_desktop(...) ((void)0)
 #define set_fd_events(...) __builtin_trap() /* browser session has no queue fd */
 
-/* This display profile has no synchronous sent messages or registered timers. */
+/* This display profile has no synchronous sent messages. */
 #define receive_message(...) __builtin_trap()
-#define find_expired_timer(...) NULL

@@ -934,7 +934,7 @@ static BOOL NtGdiDeleteObjectApp(HGDIOBJ handle)
     GDI_HANDLE_ENTRY *entry = handle_entry(handle);
     BOOL deleted;
     UINT type=entry ? entry->ExtType << NTGDI_HANDLE_TYPE_SHIFT : 0;
-    if (type==NTGDI_OBJ_FONT && entry_obj(entry)->system) deleted=TRUE;
+    if ((type==NTGDI_OBJ_FONT || type==NTGDI_OBJ_BRUSH) && entry_obj(entry)->system) deleted=TRUE;
     else if ((type==NTGDI_OBJ_BITMAP || type==NTGDI_OBJ_BRUSH || type==NTGDI_OBJ_PEN ||
               type==NTGDI_OBJ_FONT) && entry_obj(entry)->selcount) {
         /* Wine defers removal until the DC releases its selection. */
@@ -951,6 +951,21 @@ static BOOL NtGdiDeleteObjectApp(HGDIOBJ handle)
     }
     pthread_mutex_unlock(&gdi_lock);
     return deleted;
+}
+
+HBRUSH WINAPI ExecuteSystemColorBrush(UINT index,COLORREF color)
+{
+    static HBRUSH brushes[COLOR_MENUBAR+1];
+    if (index>=ARRAYSIZE(brushes)) return NULL;
+    pthread_mutex_lock(&gdi_lock);
+    HBRUSH brush=brushes[index];
+    if (!brush && (brush=CreateSolidBrush(color))) {
+        GDI_HANDLE_ENTRY *entry=handle_entry(brush);
+        entry_obj(entry)->system=TRUE;
+        brushes[index]=brush;
+    }
+    pthread_mutex_unlock(&gdi_lock);
+    return brush;
 }
 static void free_dc_ptr(DC *dc)
 {
