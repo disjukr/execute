@@ -360,8 +360,22 @@ static void viewport_probe(IDirect3DDevice9 *dev,HWND hwnd,HWND sibling,D3DPRESE
     require(IDirect3DDevice9_Reset(dev,&pp)==S_OK && pp.BackBufferWidth==19 && pp.BackBufferHeight==13 &&
             IDirect3DDevice9_GetViewport(dev,&result)==S_OK && viewport_matches(&result,&reset),406);
     require(GuiRequest(hwnd,0xffff0101u,3,&protect)==0xc0000008,407);
+    require(IDirect3DDevice9_GetScissorRect(dev,&retained_scissor)==S_OK &&
+            !retained_scissor.left && !retained_scissor.top && retained_scissor.right==19 &&
+            retained_scissor.bottom==13 &&
+            IDirect3DDevice9_GetRenderState(dev,D3DRS_SCISSORTESTENABLE,&scissor_enabled)==S_OK &&
+            !scissor_enabled,412);
+    /* Force the new viewport to do work: this triangle is entirely beyond
+     * the old 11x7 target horizontally and outside either old clip. */
+    const struct vertex newly_exposed[]={
+        {11,6,0,1,0x00ff00ff},{18,6,0,1,0x00ff00ff},{18,12,0,1,0x00ff00ff},
+    };
     require(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0x0018e1ec,1,0)==S_OK &&
-            IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)==S_OK,408);
+            IDirect3DDevice9_SetFVF(dev,fvf)==S_OK &&
+            IDirect3DDevice9_SetRenderState(dev,D3DRS_CULLMODE,D3DCULL_NONE)==S_OK &&
+            IDirect3DDevice9_BeginScene(dev)==S_OK &&
+            IDirect3DDevice9_DrawPrimitiveUP(dev,D3DPT_TRIANGLELIST,1,newly_exposed,sizeof(newly_exposed[0]))==S_OK &&
+            IDirect3DDevice9_EndScene(dev)==S_OK && IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)==S_OK,408);
     require(IDirect3DDevice9_SetViewport(dev,&clip)==D3DERR_DEVICELOST &&
             IDirect3DDevice9_Release(dev)==0,409);
     ExitProcess(42);

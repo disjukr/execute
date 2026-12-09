@@ -300,7 +300,8 @@ async function transfer({legacy9,command,resource,width,height,color,bytes,publi
     if (!Number.isInteger(serial) || serial<=lastSerial) throw Error("Renderer failed to submit a new serial");
     lastSerial=serial;
     pixelInfo.serials.push([command,serial]);
-    if (command===3 && ++draws===1) await pause("staged");
+    // Only the default sequence has a separate UP pre-Present rendezvous.
+    if (command===3 && ++draws===1 && !shortMode) await pause("staged");
     return 0;
   } catch(error) {
     if (error.code && replyStatus[error.code]) return replyStatus[error.code];

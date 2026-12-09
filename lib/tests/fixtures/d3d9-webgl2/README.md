@@ -219,6 +219,10 @@ to 19×13, the same indexed strip draws a second color from the already
 uploaded buffer without changing viewport/scissor or Reset. The resized
 HWND gets a scaled snapshot of the still-11×7 backbuffer; differentiated
 interior, viewport-only, scissor-only and sibling pixels catch stale or
-unclipped draws. It also exercises rejected and successful Reset, loss retaining the committed window
-frame, invalid owner/guest span, and same-context isolation across
-several textures. No CPU readback is part of rendering or presentation.
+unclipped draws. A real UP draw after successful Reset lands wholly in
+the newly exposed part of the 19×13 backbuffer, beyond the old viewport
+and scissor. Opposite sides of the triangle edge and a sibling window
+remain distinct, including after device loss retains that frame. The
+fixture also covers rejected Reset, invalid owner/guest span and
+same-context isolation across several textures. No CPU readback is part
+of rendering or presentation.
