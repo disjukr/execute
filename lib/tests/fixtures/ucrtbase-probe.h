@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <locale.h>
 
 typedef int (*secure_copy)(wchar_t *, size_t, const wchar_t *, size_t);
 typedef void *(*calloc_fn)(size_t, size_t);
@@ -19,6 +20,16 @@ typedef void (*app_type_fn)(int);
 struct math_exception { int type; char *name; double arg1, arg2, retval; };
 typedef void (*set_math_handler_fn)(int (*)(struct math_exception *));
 typedef double (*scale_fn)(double, int);
+typedef int (*ctype_fn)(int);
+typedef int (*wctype_fn)(wchar_t);
+typedef int (*compare_fn)(const char *, const char *, size_t);
+typedef int (*wcompare_fn)(const wchar_t *, const wchar_t *);
+typedef double (*strtod_fn)(const char *, char **);
+typedef long long (*strtoll_fn)(const char *, char **, int);
+typedef unsigned long long (*strtoull_fn)(const char *, char **, int);
+typedef long (*wcstol_fn)(const wchar_t *, wchar_t **, int);
+typedef long long (*wcstoll_fn)(const wchar_t *, wchar_t **, int);
+typedef struct lconv *(*localeconv_fn)(void);
 
 static int exit_sequence;
 static void exit_first(void) { exit_sequence = 10 * exit_sequence + 1; }
@@ -31,6 +42,43 @@ static int on_math_error(struct math_exception *error)
 }
 
 #define REQUIRE(condition, code) do { if (!(condition)) ExitProcess(100 + (code)); } while (0)
+
+static void check_ucrtbase_locale(HMODULE module)
+{
+    ctype_fn alpha = (ctype_fn)GetProcAddress(module, "isalpha");
+    ctype_fn lower = (ctype_fn)GetProcAddress(module, "tolower");
+    wctype_fn digit = (wctype_fn)GetProcAddress(module, "iswdigit");
+    wctype_fn space = (wctype_fn)GetProcAddress(module, "iswspace");
+    compare_fn compare = (compare_fn)GetProcAddress(module, "_strnicmp");
+    wcompare_fn wcompare = (wcompare_fn)GetProcAddress(module, "_wcsicmp");
+    strtod_fn number = (strtod_fn)GetProcAddress(module, "strtod");
+    strtoll_fn signed_number = (strtoll_fn)GetProcAddress(module, "strtoll");
+    strtoull_fn unsigned_number = (strtoull_fn)GetProcAddress(module, "strtoull");
+    wcstol_fn wide_long = (wcstol_fn)GetProcAddress(module, "wcstol");
+    wcstoll_fn wide_number = (wcstoll_fn)GetProcAddress(module, "wcstoll");
+    localeconv_fn conventions = (localeconv_fn)GetProcAddress(module, "localeconv");
+    set_mode_fn thread_locale = (set_mode_fn)GetProcAddress(module, "_configthreadlocale");
+    errno_fn error = (errno_fn)GetProcAddress(module, "_errno");
+    REQUIRE(alpha && lower && digit && space && compare && wcompare && number &&
+            signed_number && unsigned_number && wide_long && wide_number && conventions && thread_locale && error, 21);
+    REQUIRE(alpha('A') && !alpha(0xc0) && lower('Z') == 'z', 22);
+    REQUIRE(digit(0x0663) && space(0x3000) && !digit(0xffff), 23);
+    REQUIRE(!compare("aBcD", "AbCX", 3) && !wcompare(L"AbZ", L"aBz"), 24);
+    char *tail;
+    wchar_t *wtail;
+    REQUIRE(signed_number("  -077!", &tail, 0) == -63 && *tail == '!', 25);
+    REQUIRE(unsigned_number("0x1234!", &tail, 0) == 0x1234 && *tail == '!', 26);
+    REQUIRE(wide_long(L"0x100000000!", &wtail, 0) == 2147483647 && *wtail == L'!', 27);
+    REQUIRE(wide_number(L"\x0663\x0664!", &wtail, 10) == 34 && *wtail == L'!', 28);
+    REQUIRE(number("  112.5e-2!", &tail) == 1.125 && *tail == '!', 29);
+    REQUIRE(number("0x1.8p+2!", &tail) == 6 && *tail == '!', 30);
+    REQUIRE(conventions()->decimal_point[0] == '.' && !conventions()->thousands_sep[0], 31);
+    REQUIRE(thread_locale(0) == 2 && thread_locale(1) == 2 && thread_locale(0) == 1 && thread_locale(2) == 1, 32);
+    *error() = 0;
+    REQUIRE(signed_number("9223372036854775808!", &tail, 10) == INT64_MAX && *tail == '!' && *error() == 34, 33);
+    *error() = 0;
+    REQUIRE(number("1e400!", &tail) > 1e300 && *tail == '!' && *error() == 34, 34);
+}
 
 static void check_ucrtbase(void)
 {
@@ -85,6 +133,7 @@ static void check_ucrtbase(void)
     math_handler(NULL);
     *error() = 0;
     REQUIRE(scale(1, 1024) > 1 && *error() == 34, 20);
+    check_ucrtbase_locale(module);
 }
 
 #undef REQUIRE

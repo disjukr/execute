@@ -1,0 +1,74 @@
+/* Wine's initial C locale, adapted to the guest's FLS and NLS imports.
+ * SPDX-License-Identifier: LGPL-2.1-or-later */
+#include <ctype.h>
+#include <locale.h>
+
+#undef isalpha
+#undef isdigit
+#undef isspace
+#undef isxdigit
+#undef iswdigit
+#undef iswspace
+#undef tolower
+#undef _isspace_l
+#undef _iswdigit_l
+#undef _iswspace_l
+#define _isctype_l crt_isctype_l
+#define _isspace_l crt_isspace_l
+#define _iswctype_l crt_iswctype_l
+#define _iswdigit_l crt_iswdigit_l
+#define _iswspace_l crt_iswspace_l
+#define _tolower_l crt_tolower_l
+#define _towlower_l crt_towlower_l
+#define _wcsicmp_l crt_wcsicmp_l
+#define _strnicmp_l crt_strnicmp_l
+#define _strtoi64_l crt_strtoi64_l
+#define _strtoui64_l crt_strtoui64_l
+#define _wcstoi64_l crt_wcstoi64_l
+#define _wcstol_l crt_wcstol_l
+#define _strtod_l crt_strtod_l
+#define _locale_t execute_crt_locale
+#define pthreadlocinfo execute_crt_locinfo_ptr
+#define I64_MAX INT64_MAX
+#define I64_MIN INT64_MIN
+#define UI64_MAX UINT64_MAX
+#define DBL80_MAX_10_EXP 4932
+#define DBL80_MIN_10_EXP (-4951)
+#define LOCALE_THREAD 0x2
+
+static char empty[] = "";
+#include "wine-ucrt-locale-data.inc"
+
+typedef struct {
+    unsigned short *pctype;
+    struct lconv *lconv;
+    unsigned int lc_codepage;
+} execute_crt_locinfo;
+typedef execute_crt_locinfo *execute_crt_locinfo_ptr;
+typedef LONG __msvcrt_long;
+
+typedef struct {
+    pthreadlocinfo locinfo;
+} *execute_crt_locale;
+
+static pthreadlocinfo get_locinfo(void)
+{
+    static execute_crt_locinfo c_locale = {
+        .pctype = MSVCRT__ctype + 1,
+        .lconv = &cloc_lconv,
+    };
+    return &c_locale;
+}
+
+static int _tolower_l(int c, execute_crt_locale locale)
+{
+    return tolower(c);
+}
+
+static WORD *const MSVCRT__pwctype = MSVCRT__wctype + 1;
+
+/* Keep Wine's numeric parser's internal assertions without a host CRT import. */
+#define assert(condition) do { if (!(condition)) __builtin_trap(); } while (0)
+#include "wine-ucrt-bnum.h"
+#undef assert
+#include "wine-ucrt-locale.inc"

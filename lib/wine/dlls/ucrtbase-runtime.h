@@ -13,6 +13,7 @@ typedef struct {
     CONTEXT *ctx_record;
     void *xcptinfo;
     int processing_throw;
+    unsigned int locale_flags;
     _invalid_parameter_handler invalid_parameter_handler;
     terminate_function terminate_handler;
 } thread_data_t;

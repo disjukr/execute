@@ -65,3 +65,4 @@ struct __std_exception_data {
 
 #include "ucrtbase-runtime.h"
 #include "wine-functions.inc"
+#include "ucrtbase-locale.h"
