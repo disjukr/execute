@@ -1,6 +1,7 @@
 LIBRARY crypt32.dll
 EXPORTS
-CryptBinaryToStringA
-CryptBinaryToStringW
-CryptStringToBinaryA
-CryptStringToBinaryW
+CryptBinaryToStringA @1
+CryptBinaryToStringW @2
+CryptStringToBinaryA @3
+CryptStringToBinaryW @4
+CreateFileU=kernel32.CreateFileW @1000
