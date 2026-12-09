@@ -90,6 +90,12 @@ OLE32 forwards task-memory and GUID routines to COMBASE. DXGI reports the
 browser WebGPU adapter when available. The supported windowed D3D9 paths
 use WebGL2. Interactive file selection requires a workspace picker.
 
+For AMD64 guests the bundle also provides Wine's RPC UUID string conversion
+and release, SHLWAPI path-extension and file-spec routines, CRYPT32 binary
+and text conversions, and a subset of UCRT string, initializer and floating
+point routines. The full UCRT startup, locale and stdio APIs remain outside
+this subset.
+
 ### Package DLL search
 
 Pass optional `dllSearch.packageCandidates` to `Execute` when your embedding

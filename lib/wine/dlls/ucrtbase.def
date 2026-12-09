@@ -1,0 +1,15 @@
+LIBRARY ucrtbase.dll
+EXPORTS
+strlen
+strcpy
+strcmp
+strncmp
+wcsnlen
+_initterm
+_initterm_e
+_dsign
+_fdsign
+_ldsign=_dsign
+_dclass
+_fdclass
+_ldclass=_dclass

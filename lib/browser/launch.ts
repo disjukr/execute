@@ -7,6 +7,7 @@ import { guestRegistry, type ExecuteRegistry } from "./registry";
 import { readBytes, type ExecuteFileSystem } from "./file-system";
 import type { RecentDocumentUpdate } from "./recent-documents";
 import { isI386 } from "./pe.js";
+import { amd64Libraries } from "./amd64-libraries.js";
 import { createD3D9Runtime } from "./graphics/d3d9-runtime.js";
 import { runProcessGroup } from "./process-group.js";
 
@@ -113,13 +114,13 @@ export async function runExecutable(
   const image = await readBytes(fileSystem, path);
   signal.throwIfAborted();
   if (!image) throw Error("Executable not found: " + path);
-  const libraries = [
+  const libraries = isI386(image) ? [
     "kernelbase.dll",
     "user32.dll",
     "gdi32.dll",
     "dwmapi.dll",
     "shell32.dll",
-  ];
+  ] : [...amd64Libraries];
   if (isI386(image)) {
     libraries.push(
       "wow64host.exe",
@@ -132,9 +133,6 @@ export async function runExecutable(
         "shell32",
       ].map((name) => "i386-" + name + ".dll"),
     );
-  } else {
-    libraries.push("dcomp.dll", "comctl32.dll", "comdlg32.dll", "propsys.dll",
-      "combase.dll", "ole32.dll", "dxgi.dll", "d3d9.dll");
   }
   async function fetchAsset(name: string) {
     const asset = name === "kernelbase.dll" && locale !== "ja_JP" ? "kernelbase-" + locales[locale][0] + ".dll" : name;

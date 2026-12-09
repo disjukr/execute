@@ -2,9 +2,65 @@
 #include <windows.h>
 #include <d3d9.h>
 #include <dxgi.h>
+#include <rpc.h>
+#include <wincrypt.h>
+
+static FARPROC required(HMODULE module,const char *name)
+{
+    FARPROC proc=GetProcAddress(module,name);
+    if (!proc) ExitProcess(30);
+    return proc;
+}
+
+static int __cdecl stop_initializing(void) { return 17; }
+static int __cdecl unexpected_initializer(void) { ExitProcess(31); }
+
+static void check_wine_imports(void)
+{
+    HMODULE rpc=LoadLibraryW(L"rpcrt4.dll"), paths=LoadLibraryW(L"shlwapi.dll");
+    HMODULE crt=LoadLibraryW(L"ucrtbase.dll"), crypt=LoadLibraryW(L"crypt32.dll");
+    if (!rpc || !paths || !crt || !crypt) ExitProcess(32);
+    RPC_STATUS (WINAPI *format)(const UUID *,RPC_WSTR *)=(void *)required(rpc,"UuidToStringW");
+    RPC_STATUS (WINAPI *release)(RPC_WSTR *)=(void *)required(rpc,"RpcStringFreeW");
+    const UUID id={0xf1234567,0x89ab,0xcdef,{1,2,3,4,5,6,7,8}};
+    const WCHAR expected[]=L"f1234567-89ab-cdef-0102-030405060708";
+    RPC_WSTR string=NULL;
+    if (format(&id,&string) || !string) ExitProcess(33);
+    for (unsigned i=0;i<ARRAYSIZE(expected);i++) if (string[i]!=expected[i]) ExitProcess(34);
+    if (release(&string)) ExitProcess(35);
+
+    const WCHAR path[]=L"C:\\old.ext\\plain.txt";
+    WCHAR *(WINAPI *extension)(const WCHAR *)=(void *)required(paths,"PathFindExtensionW");
+    BOOL (WINAPI *file_spec)(const WCHAR *)=(void *)required(paths,"PathIsFileSpecW");
+    if (extension(path)!=path+ARRAYSIZE(path)-5 || file_spec(path) || !file_spec(L"name.ext")) ExitProcess(36);
+
+    BOOL (WINAPI *decode)(LPCWSTR,DWORD,DWORD,BYTE *,DWORD *,DWORD *,DWORD *)=
+        (void *)required(crypt,"CryptStringToBinaryW");
+    BOOL (WINAPI *encode)(const BYTE *,DWORD,DWORD,LPWSTR,DWORD *)=
+        (void *)required(crypt,"CryptBinaryToStringW");
+    BYTE bytes[3]; DWORD count=sizeof(bytes);
+    if (!decode(L"AAH/",4,CRYPT_STRING_BASE64,bytes,&count,NULL,NULL) ||
+        count!=3 || bytes[0] || bytes[1]!=1 || bytes[2]!=255) ExitProcess(37);
+    WCHAR encoded[5]; count=ARRAYSIZE(encoded);
+    if (!encode(bytes,3,CRYPT_STRING_BASE64|CRYPT_STRING_NOCRLF,encoded,&count) ||
+        count!=4 || encoded[0]!='A' || encoded[1]!='A' || encoded[2]!='H' ||
+        encoded[3]!='/' || encoded[4]) ExitProcess(38);
+
+    typedef int (__cdecl *initializer)(void);
+    initializer table[]={NULL,stop_initializing,unexpected_initializer};
+    int (__cdecl *init)(initializer *,initializer *)=(void *)required(crt,"_initterm_e");
+    int (__cdecl *sign)(double)=(void *)required(crt,"_ldsign");
+    short (__cdecl *classify)(double)=(void *)required(crt,"_ldclass");
+    if (init(table,table+ARRAYSIZE(table))!=17 || sign(-0.0)!=0x8000 ||
+        classify(0.0)!=0 || classify(1.0)!=-1) ExitProcess(39);
+    HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
+    int (WINAPI *compare)(LPCWSTR,int,LPCWSTR,int,BOOL)=(void *)required(kernel,"CompareStringOrdinal");
+    if (compare(L"a",-1,L"A",-1,TRUE)!=CSTR_EQUAL) ExitProcess(40);
+}
 
 void start(void)
 {
+    check_wine_imports();
     static const struct { const WCHAR *dll; const char *symbol; } exports[] = {
         {L"comctl32.dll", "ImageList_Create"}, {L"comdlg32.dll", "GetFileTitleW"},
         {L"propsys.dll", "PSGetPropertyDescription"}, {L"combase.dll", "WindowsCreateString"},

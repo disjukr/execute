@@ -72,7 +72,14 @@
     ["UnhandledExceptionFilter","kernelbase.UnhandledExceptionFilter"],
     ["GetStartupInfoW","code"],
     ["TerminateProcess","code"],
-    ["MulDiv","kernelbase.MulDiv"]
+    ["MulDiv","kernelbase.MulDiv"],
+    ["CompareStringOrdinal","kernelbase.CompareStringOrdinal"],
+    ["GetFullPathNameW","kernelbase.GetFullPathNameW"],
+    ["LoadLibraryExW","kernelbase.LoadLibraryExW"],
+    ["RtlCaptureContext","ntdll.RtlCaptureContext"],
+    ["RtlLookupFunctionEntry","ntdll.RtlLookupFunctionEntry"],
+    ["RtlVirtualUnwind","ntdll.RtlVirtualUnwind"],
+    ["VerSetConditionMask","kernelbase.VerSetConditionMask"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
