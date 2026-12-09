@@ -18,6 +18,7 @@ __declspec(dllimport) LONG WINAPI RtlLeaveCriticalSection(RTL_CRITICAL_SECTION *
 #define TRACE(...)
 #define WARN(...)
 #define ERR(...)
+#define FIXME(...)
 #define TRACE_ON(channel) 0
 #define dump_gdi_objects() ((void)0)
 #define assert(x) ((void)0)
@@ -35,6 +36,8 @@ static const struct gdi_obj_funcs dc_funcs,brush_funcs;
 #define free_dc_attr free
 static void free_dc_ptr(DC *);
 static BOOL NtGdiDeleteObjectApp(HGDIOBJ);
+static DWORD get_object_type(HGDIOBJ);
+static HANDLE NtGdiGetDCObject(HDC, UINT);
 
 struct gdi_dc_funcs {
     HBRUSH (*pSelectBrush)(PHYSDEV,HBRUSH,const struct brush_pattern *);
@@ -142,6 +145,40 @@ HDC DisplayWindowDC(HWND hwnd)
 #define memset gdi_memset
 #include "wine-functions.inc"
 #undef memset
+#include "wine-gdi-charset.inc"
+
+static DWORD get_object_type(HGDIOBJ object)
+{
+    pthread_mutex_lock(&gdi_lock);
+    GDI_HANDLE_ENTRY *entry = handle_entry(object);
+    DWORD type = entry ? entry->ExtType << NTGDI_HANDLE_TYPE_SHIFT : 0;
+    if (type == NTGDI_OBJ_DC) {
+        DC *dc = (DC *)entry_obj(entry);
+        if (dc->physDev != &dc->nulldrv && ((browser_device *)dc->physDev)->bitmap)
+            type = NTGDI_OBJ_MEMDC;
+    }
+    pthread_mutex_unlock(&gdi_lock);
+    return type;
+}
+
+static HANDLE NtGdiGetDCObject(HDC handle, UINT type)
+{
+    DC *dc = get_dc_ptr(handle);
+    HGDIOBJ object = NULL;
+    if (!dc) return NULL;
+    switch (type) {
+    case NTGDI_OBJ_EXTPEN:
+    case NTGDI_OBJ_PEN: object = dc->hPen; break;
+    case NTGDI_OBJ_BRUSH: object = dc->hBrush; break;
+    case NTGDI_OBJ_PAL: object = dc->hPalette; break;
+    case NTGDI_OBJ_FONT: object = dc->hFont; break;
+    case NTGDI_OBJ_SURF:
+        if (dc->physDev != &dc->nulldrv) object = ((browser_device *)dc->physDev)->bitmap;
+        break;
+    }
+    release_dc_ptr(dc);
+    return object;
+}
 
 /* Wine's win32u region algorithms run in the same guest heap/handle table as
  * our brushes and DCs. No Windows host region or HGDIOBJ crosses this boundary. */

@@ -1,4 +1,10 @@
 {
+  "msvcrt": [
+    ["_cputs","code"],
+    ["strchr","code"],
+    ["__threadhandle","kernel32.GetCurrentThread"],
+    ["__threadid","kernel32.GetCurrentThreadId"]
+  ],
   "kernel32": [
     ["CloseHandle","code"],
     ["CreateFileA","code"],

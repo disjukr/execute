@@ -139,3 +139,5 @@ SetEvent @134
 SleepConditionVariableSRW @135
 UnmapViewOfFile @136
 VirtualProtect @137
+LoadStringA @138
+LoadStringW @139

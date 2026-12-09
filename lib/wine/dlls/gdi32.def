@@ -127,3 +127,6 @@ GetBkColor @123
 GetTextColor @124
 SetBkColor @125
 SetTextColor @126
+TranslateCharsetInfo @127
+GetObjectType @128
+GetCurrentObject @129

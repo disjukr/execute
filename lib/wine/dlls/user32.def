@@ -1,122 +1,125 @@
 LIBRARY user32.dll
 EXPORTS
-RegisterClassW
-CreateWindowExW
-GetFocus
-GetActiveWindow
-GetForegroundWindow
-GetSystemMetrics
-GetWindowBand
-CharNextW
-IsWindowInDestroy
-GetMessageW
-DispatchMessageW
-DispatchMessageA
-CallWindowProcW
-CallWindowProcA
-DefWindowProcW
-InvalidateRect
-BeginPaint
-EndPaint
-FillRect
-PostQuitMessage
-DestroyWindow
-RegisterClassA
-CreateWindowExA
-DefWindowProcA
-LoadMenuA
-LoadMenuW
-DestroyMenu
-CreatePopupMenu
-AppendMenuW
-TrackPopupMenu
-TrackPopupMenuEx
-LoadIconA
-LoadIconW
-GetCursorPos
-AppendMenuA
-CheckMenuItem
-GetMenuItemID
-SetRect
-SetRectEmpty
-CopyRect
-IsRectEmpty
-EqualRect
-PtInRect
-InflateRect
-IntersectRect
-SubtractRect
-UnionRect
-OffsetRect
-EnableMenuItem
+RegisterClassW @98
+CreateWindowExW @16
+GetFocus @46
+GetActiveWindow @31
+GetForegroundWindow @47
+GetSystemMetrics @58
+GetWindowBand @61
+CharNextW @6
+IsWindowInDestroy @83
+GetMessageW @53
+DispatchMessageW @23
+DispatchMessageA @22
+CallWindowProcW @5
+CallWindowProcA @4
+DefWindowProcW @18
+InvalidateRect @76
+BeginPaint @3
+EndPaint @26
+FillRect @30
+PostQuitMessage @95
+DestroyWindow @21
+RegisterClassA @97
+CreateWindowExA @15
+DefWindowProcA @17
+LoadMenuA @89
+LoadMenuW @90
+DestroyMenu @20
+CreatePopupMenu @14
+AppendMenuW @2
+TrackPopupMenu @116
+TrackPopupMenuEx @117
+LoadIconA @87
+LoadIconW @88
+GetCursorPos @38
+AppendMenuA @1
+CheckMenuItem @9
+GetMenuItemID @52
+SetRect @107
+SetRectEmpty @108
+CopyRect @12
+IsRectEmpty @80
+EqualRect @29
+PtInRect @96
+InflateRect @73
+IntersectRect @75
+SubtractRect @115
+UnionRect @119
+OffsetRect @94
+EnableMenuItem @25
 ; AMD64 only
-CharUpperW
-CharUpperBuffW
-IsWindow
-GetWindowThreadProcessId
-GetDesktopWindow
-GetGUIThreadInfo
-GetKeyboardState
-GetKeyState
-SetFocus
-GetWindow
-GetParent
-GetAncestor
-GetLastActivePopup
-IsWindowVisible
-IsWindowEnabled
-IsWindowUnicode
-IsIconic
-IsZoomed
-IsHungAppWindow
-GetWindowRect
-GetClientRect
-GetDlgCtrlID
-GetDlgItem
-GetDlgItemTextW
-SetDlgItemTextW
-SendDlgItemMessageW
-DrawTextExW
-CreateAcceleratorTableW
-CopyAcceleratorTableW
-DestroyAcceleratorTable
-TranslateAcceleratorW
-GetNextDlgTabItem
-IsChild
-EnumWindows
-EnumChildWindows
-MapWindowPoints
-ClientToScreen
-ScreenToClient
-GetDpiForWindow
-GetWindowDpiAwarenessContext
-GetThreadDpiAwarenessContext
-GetDpiForSystem
-GetDpiAwarenessContextForProcess
-GetClassNameW
-GetClassNameA
-GetWindowTextW
-GetPropW
-SetPropW
-RemovePropW
-MonitorFromPoint
-MonitorFromRect
-GetMonitorInfoW
-GetWindowTextA
-GetWindowTextLengthW
-GetWindowTextLengthA
-SetWindowTextW
-SetWindowTextA
-InternalGetWindowText
-RegisterClipboardFormatW
-RegisterClipboardFormatA
-GetClipboardFormatNameW
-GetClipboardFormatNameA
-GetWindowLongA
-GetWindowLongW
-GetWindowLongPtrA
-GetWindowLongPtrW
-SetWindowLongA
-SetWindowLongW
-SetWindowLongPtrA
-SetWindowLongPtrW
+CharUpperW @8
+CharUpperBuffW @7
+IsWindow @81
+GetWindowThreadProcessId @72
+GetDesktopWindow @39
+GetGUIThreadInfo @48
+GetKeyboardState @50
+GetKeyState @49
+SetFocus @105
+GetWindow @60
+GetParent @56
+GetAncestor @32
+GetLastActivePopup @51
+IsWindowVisible @85
+IsWindowEnabled @82
+IsWindowUnicode @84
+IsIconic @79
+IsZoomed @86
+IsHungAppWindow @78
+GetWindowRect @67
+GetClientRect @35
+GetDlgCtrlID @40
+GetDlgItem @41
+GetDlgItemTextW @42
+SetDlgItemTextW @104
+SendDlgItemMessageW @103
+DrawTextExW @24
+CreateAcceleratorTableW @13
+CopyAcceleratorTableW @11
+DestroyAcceleratorTable @19
+TranslateAcceleratorW @118
+GetNextDlgTabItem @55
+IsChild @77
+EnumWindows @28
+EnumChildWindows @27
+MapWindowPoints @91
+ClientToScreen @10
+ScreenToClient @102
+GetDpiForWindow @45
+GetWindowDpiAwarenessContext @62
+GetThreadDpiAwarenessContext @59
+GetDpiForSystem @44
+GetDpiAwarenessContextForProcess @43
+GetClassNameW @34
+GetClassNameA @33
+GetWindowTextW @71
+GetPropW @57
+SetPropW @106
+RemovePropW @101
+MonitorFromPoint @92
+MonitorFromRect @93
+GetMonitorInfoW @54
+GetWindowTextA @68
+GetWindowTextLengthW @70
+GetWindowTextLengthA @69
+SetWindowTextW @114
+SetWindowTextA @113
+InternalGetWindowText @74
+RegisterClipboardFormatW @100
+RegisterClipboardFormatA @99
+GetClipboardFormatNameW @37
+GetClipboardFormatNameA @36
+GetWindowLongA @63
+GetWindowLongW @66
+GetWindowLongPtrA @64
+GetWindowLongPtrW @65
+SetWindowLongA @109
+SetWindowLongW @112
+SetWindowLongPtrA @110
+SetWindowLongPtrW @111
+FrameRect @121
+InvertRect @122
+LoadStringW=kernelbase.LoadStringW @123
