@@ -43,3 +43,5 @@ static int url_alnum(WCHAR ch)
 #define iswalnum url_alnum
 #include "wine-shlwapi-url-data.inc"
 #include "wine-functions.inc"
+
+#include "wine-shlwapi-network-path.inc"

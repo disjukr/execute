@@ -26,6 +26,7 @@ ILGetNext @153
 ILFree @155
 SHFree @195
 DriveType @64
+IsNetDrive @66 NONAME
 SHGetSetSettings @68
 SHCloneSpecialIDList @89
 SHRestricted @100

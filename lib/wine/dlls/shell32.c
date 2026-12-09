@@ -573,6 +573,12 @@ int WINAPI DriveType(int drive)
     return type<=DRIVE_RAMDISK ? (int)type : DRIVE_UNKNOWN;
 }
 
+/* Wine shell32/shlfileop.c implements this by classifying the drive root. */
+int WINAPI IsNetDrive(int drive)
+{
+    return DriveType(drive) == DRIVE_REMOTE;
+}
+
 /* Shell ordinal 714. Native Windows recognizes the per-user LocalAppData
  * Temp subtree even for absent leaves, and existing objects with the
  * temporary attribute outside it. TMP/TEMP environment overrides alone do

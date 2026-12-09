@@ -11,9 +11,14 @@ try {
   result.dataset.webgl = String(webgl);
   const hasMimeKey = key => key.hive === "HKEY_CLASSES_ROOT" && key.path === ".execmime";
   const mimeType = "application/x-execute-probe";
+  const files = memoryFileSystem({[path]: image});
+  files.stat = (name, fields) => {
+    if (fields?.driveType && name === "D:\\") return {kind: "directory", driveType: "network"};
+    if (fields?.driveType && name === "C:\\") return {kind: "directory", driveType: "fixed"};
+  };
   result.textContent = await runExecutable({path,args:webgl ? ["G"] : []}, {
     assetsURL: "../assets/", display: document.querySelector("main"),
-    fileSystem: memoryFileSystem({[path]: image}),
+    fileSystem: files,
     registry: {
       hasKey: hasMimeKey,
       readValue(key, name) {
