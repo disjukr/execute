@@ -922,6 +922,9 @@ static void free_dc_ptr(DC *dc)
     free_dc_attr(dc->attr);
     free(dc);
 }
+#ifdef EXECUTE_TEST_GDI_PRINTER_METRICS
+#include "gdi-printer-hdc-fixture.h"
+#endif
 static BOOL scaled_backing_dimensions(INT *width,INT *height,INT scale)
 {
     if (scale<=0 || *width<=0 || *height<=0 ||
@@ -1035,6 +1038,9 @@ BOOL DisplayResizeDC(HDC hdc,int width,int height)
 #ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
     if (dev->display_metrics_only) { release_dc_ptr(dc); return FALSE; }
 #endif
+#ifdef EXECUTE_TEST_GDI_PRINTER_METRICS
+    if (as_fixture_printer(dc)) { release_dc_ptr(dc); return FALSE; }
+#endif
     if (!scaled_backing_dimensions(&width,&height,dev->dpi_scale)) {
         release_dc_ptr(dc);
         return FALSE;
@@ -1053,6 +1059,9 @@ HMENU DisplayFreeDC(HDC hdc)
 {
     DC *dc=get_dc_ptr(hdc);
     if (!dc) return NULL;
+#ifdef EXECUTE_TEST_GDI_PRINTER_METRICS
+    if (as_fixture_printer(dc)) { release_dc_ptr(dc); return NULL; }
+#endif
     HMENU menu=((browser_device *)dc->physDev)->menu;
     pthread_mutex_lock(&gdi_lock);
     browser_device **p=&devices;
@@ -1172,6 +1181,9 @@ static BOOL get_paint_target(DC *dc,paint_target *target)
 {
     if (dc->physDev==&dc->nulldrv) return FALSE;
     browser_device *device=(browser_device *)dc->physDev;
+#ifdef EXECUTE_TEST_GDI_PRINTER_METRICS
+    if (as_fixture_printer(dc)) return FALSE;
+#endif
     target->bitmap=NULL;
 #ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
     if (device->display_metrics_only) return FALSE;
@@ -1764,6 +1776,14 @@ HDC WINAPI CreateCompatibleDC(HDC parent)
 BOOL WINAPI DeleteDC(HDC h)
 {
     DC *dc=get_dc_ptr(h); if(!dc) return FALSE;
+#ifdef EXECUTE_TEST_GDI_PRINTER_METRICS
+    struct fixture_printer_device *printer=as_fixture_printer(dc);
+    if (printer) {
+        if (printer->base.tid!=GetCurrentThreadId()) { release_dc_ptr(dc); return FALSE; }
+        free_dc_ptr(dc);
+        return TRUE;
+    }
+#endif
     BOOL memory=((browser_device *)dc->physDev)->hwnd==NULL;
     release_dc_ptr(dc);
     if(memory) DisplayFreeDC(h);
@@ -1771,6 +1791,14 @@ BOOL WINAPI DeleteDC(HDC h)
 }
 BOOL WINAPI DeleteObject(HGDIOBJ obj)
 {
+#ifdef EXECUTE_TEST_GDI_PRINTER_METRICS
+    DC *dc=GDI_GetObjPtr(obj,NTGDI_OBJ_DC);
+    if (dc) {
+        BOOL printer=as_fixture_printer(dc)!=NULL;
+        GDI_ReleaseObj(obj);
+        if (printer) return FALSE; /* Only DeleteDC owns this physical device. */
+    }
+#endif
     return obj && obj!=stock_bitmap && obj!=white_brush && obj!=black_brush &&
            obj!=hollow_brush && obj!=black_pen &&
            obj!=white_pen && obj!=null_pen && NtGdiDeleteObjectApp(obj);
@@ -1831,6 +1859,9 @@ HGDIOBJ WINAPI SelectObject(HDC h,HGDIOBJ obj)
     if (dc) {
         browser_device *device=(browser_device *)dc->physDev;
         if (dc->physDev!=&dc->nulldrv && !device->hwnd
+#ifdef EXECUTE_TEST_GDI_PRINTER_METRICS
+            && !as_fixture_printer(dc)
+#endif
 #ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
             && !device->display_metrics_only
 #endif
@@ -1865,6 +1896,18 @@ static UINT color_table(HDC h,UINT start,UINT count,RGBQUAD *colors,BOOL set) {
 UINT WINAPI SetDIBColorTable(HDC h,UINT start,UINT count,const RGBQUAD *colors) {return color_table(h,start,count,(RGBQUAD *)colors,TRUE);}
 UINT WINAPI GetDIBColorTable(HDC h,UINT start,UINT count,RGBQUAD *colors) {return color_table(h,start,count,colors,FALSE);}
 int WINAPI GetDeviceCaps(HDC h,int index) {
+#ifdef EXECUTE_TEST_GDI_PRINTER_METRICS
+    DC *printer_dc=get_dc_ptr(h);
+    if (printer_dc) {
+        struct fixture_printer_device *printer=as_fixture_printer(printer_dc);
+        if (printer) {
+            INT result=fixture_printer_caps(printer,index);
+            release_dc_ptr(printer_dc);
+            return result;
+        }
+        release_dc_ptr(printer_dc);
+    }
+#endif
 #ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
     DC *dc=get_dc_ptr(h);
     if (dc) {
