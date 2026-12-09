@@ -18,7 +18,8 @@ const files: ExecuteFileSystem = memoryFileSystem({
   [path]: await fetch("./" + fixture).then(response => response.blob()),
   [target]: await fetch("./shell-items.exe").then(response => response.blob()),
 });
-if ((!temporary && mode === "2") || ((bindFolderParent || withParent) && mode === "1")) {
+const useAllocator = (!temporary && mode === "2") || ((bindFolderParent || withParent) && mode === "1");
+if (useAllocator) {
   const allocator = bindFolderParent || withParent ? "shell-parent-array-allocator.dll" : "shell-allocator.dll";
   const file = await fetch("./" + allocator).then(response => response.blob());
   const read = files.readFile;
@@ -68,6 +69,7 @@ if (mode !== "0") files.stat = async (path, fields) => {
 try {
   const code = await runExecutable({path, args: [mode]}, {
     assetsURL: "../assets/", display: document.querySelector<HTMLElement>("#desktop")!,
+    dllSearch: useAllocator ? { filesystemFirst: ["combase.dll"] } : undefined,
     signal: new AbortController().signal, fileSystem: files, onShellEvent() {},
   });
   result.dataset.visited = JSON.stringify(visited);

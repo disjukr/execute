@@ -189,6 +189,8 @@ try {
     [drive ? (mode === "drive-type" ? "1" : "0") : mode];
   const pending = runExecutable({path, args, packageData}, {
     assetsURL: "../assets/", display: document.querySelector<HTMLElement>("#desktop")!,
+    dllSearch: mode === "clone-special" || mode === "desktop-folder"
+      ? { filesystemFirst: ["combase.dll"] } : undefined,
     signal: new AbortController().signal, fileSystem: files, registry:
       desktopFolder ? (mode === "desktop-folder" ? desktopFolderRegistry : undefined) :
       cloneSpecial ? (mode === "clone-special" ? cloneRegistry : undefined) :
