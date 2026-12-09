@@ -2,6 +2,7 @@ LIBRARY shlwapi.dll
 EXPORTS
 PathFindExtensionW @1
 PathIsFileSpecW @2
+SHCreateMemStream=shcore.SHCreateMemStream @12
 AppendMenuWrapW=user32.AppendMenuW @36 NONAME
 CallWindowProcWrapW=user32.CallWindowProcW @37 NONAME
 CharNextWrapW=user32.CharNextW @40 NONAME
