@@ -112,3 +112,5 @@ _initialize_narrow_environment @1025
 __p___argc @1026
 __p___argv @1027
 _get_initial_narrow_environment @1028
+__stdio_common_vsprintf @1029
+__stdio_common_vswprintf @1030

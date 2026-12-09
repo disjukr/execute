@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <locale.h>
+#include <stdarg.h>
 
 typedef int (*secure_copy)(wchar_t *, size_t, const wchar_t *, size_t);
 typedef void *(*calloc_fn)(size_t, size_t);
@@ -35,6 +36,8 @@ typedef char **(*environment_fn)(void);
 typedef char *(*command_tail_fn)(void);
 typedef int (*initialize_env_fn)(void);
 typedef int (*text_compare_fn)(const char *, const char *);
+typedef int (*narrow_format_fn)(uint64_t, char *, size_t, const char *, void *, va_list);
+typedef int (*wide_format_fn)(uint64_t, wchar_t *, size_t, const wchar_t *, void *, va_list);
 
 static int exit_sequence;
 static void exit_first(void) { exit_sequence = 10 * exit_sequence + 1; }
@@ -47,6 +50,43 @@ static int on_math_error(struct math_exception *error)
 }
 
 #define REQUIRE(condition, code) do { if (!(condition)) ExitProcess(100 + (code)); } while (0)
+
+static int format_narrow(narrow_format_fn fn, char *buffer, size_t size, const char *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    int ret = fn(2, buffer, size, format, NULL, args);
+    va_end(args);
+    return ret;
+}
+
+static int format_wide(wide_format_fn fn, wchar_t *buffer, size_t size, const wchar_t *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    int ret = fn(2, buffer, size, format, NULL, args);
+    va_end(args);
+    return ret;
+}
+
+static void check_ucrtbase_formatting(HMODULE module)
+{
+    narrow_format_fn narrow = (narrow_format_fn)GetProcAddress(module, "__stdio_common_vsprintf");
+    wide_format_fn wide = (wide_format_fn)GetProcAddress(module, "__stdio_common_vswprintf");
+    text_compare_fn compare = (text_compare_fn)GetProcAddress(module, "strcmp");
+    wcompare_fn wide_compare = (wcompare_fn)GetProcAddress(module, "wcscmp");
+    char text[32];
+    wchar_t wide_text[520];
+    REQUIRE(narrow && wide && compare && wide_compare, 43);
+    REQUIRE(format_narrow(narrow, NULL, 0, "%s:%04d:%.3f", "ok", 12, 1.125) == 13, 44);
+    REQUIRE(format_narrow(narrow, text, sizeof(text), "%s:%04d:%.3f", "ok", 12, 1.125) == 13 &&
+            !compare(text, "ok:0012:1.125"), 45);
+    REQUIRE(format_narrow(narrow, text, 4, "%ls", L"abcde") == 5 && !compare(text, "abc"), 46);
+    REQUIRE(format_wide(wide, wide_text, 520, L"%ls-%X", L"cat", 474) == 7 &&
+            !wide_compare(wide_text, L"cat-1DA"), 47);
+    REQUIRE(format_wide(wide, wide_text, 520, L"%0512d", 42) == 512 &&
+            wide_text[0] == L'0' && wide_text[510] == L'4' && wide_text[511] == L'2' && !wide_text[512], 48);
+}
 
 static void check_ucrtbase_locale(HMODULE module)
 {
@@ -170,6 +210,7 @@ static void check_ucrtbase(void)
     REQUIRE(scale(1, 1024) > 1 && *error() == 34, 20);
     check_ucrtbase_locale(module);
     check_ucrtbase_startup(module);
+    check_ucrtbase_formatting(module);
 }
 
 #undef REQUIRE
