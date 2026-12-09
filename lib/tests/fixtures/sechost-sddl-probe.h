@@ -8,6 +8,17 @@ static void check_sechost_sddl(void)
         (void *)required(sechost, "ConvertStringSecurityDescriptorToSecurityDescriptorW");
     BOOL (WINAPI *convert_sid)(LPCWSTR, PSID *) =
         (void *)required(sechost, "ConvertStringSidToSidW");
+    HMODULE advapi = LoadLibraryW(L"advapi32.dll");
+    static const char *exports[] = {"RegCloseKey", "RegOpenKeyExW", "RegQueryValueExW", "RegSetValueExW",
+        "ConvertStringSecurityDescriptorToSecurityDescriptorW", "ConvertStringSidToSidW"};
+    if (!advapi) ExitProcess(97);
+    for (UINT i = 0; i < ARRAYSIZE(exports); i++)
+        if (required(advapi, exports[i]) != required(advapi, MAKEINTRESOURCEA(i + 1))) ExitProcess(98);
+    FARPROC forward = required(advapi, "ConvertStringSecurityDescriptorToSecurityDescriptorW");
+    FARPROC sid_forward = required(advapi, "ConvertStringSidToSidW");
+    if (forward != (FARPROC)convert || sid_forward != (FARPROC)convert_sid) ExitProcess(99);
+    convert = (void *)forward;
+    convert_sid = (void *)sid_forward;
     PSECURITY_DESCRIPTOR descriptor;
     ULONG size;
     if (!convert(L"O:SYG:BAD:P(D;;GW;;;AN)(A;;GR;;;AC)", SDDL_REVISION_1, &descriptor, &size))
