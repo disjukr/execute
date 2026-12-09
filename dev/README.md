@@ -64,11 +64,13 @@ delegate to the host shell, or imply that unrelated shell exports are supported.
 
 ## Running heap tests on Windows
 
-On a Windows host where Defender blocks the generated `api-set-heap-allocation.exe`
-test fixture, set `$env:EXECUTE_SKIP_API_SET_HEAP_ALLOCATION = '1'` before building
-the tests. The build omits that executable and records the selected cases for
-the Node and Chromium runners. The direct KernelBase heap allocation case and
-the other API-set tests still run. Clear the variable for a full fixture build.
+Windows builds skip `api-set-heap-allocation.exe` by default because Defender
+can block the generated fixture. The Node and Chromium runners use the cases
+selected at build time, including the direct KernelBase heap allocation test.
+To include the API-set heap allocation case on Windows, set
+`$env:EXECUTE_SKIP_API_SET_HEAP_ALLOCATION = '0'` before building the tests.
+Other platforms include the case by default. Set the variable to `1` to skip it
+on any platform.
 
 ## Auditing AMD64 guest DLLs
 
