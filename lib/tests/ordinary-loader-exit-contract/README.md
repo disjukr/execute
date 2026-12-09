@@ -22,3 +22,28 @@ owned by the control program on detach.
 The continuation under test resides in the control EXE. The test never calls a
 function pointer from an unloaded image. It does not test invalid handles,
 cross-process unloading, or an Execute guest implementation.
+
+## Why the native build is not an Execute smoke fixture
+
+The ordinary AMD64 build audited at Execute 5851c25 contains these eager
+imports. The counts compare the actual PE import names with the stock
+embedded provider's names under the same DLL identity. They do not assume
+that resolving an API-set contract to a host DLL implements it in Execute.
+
+| Image | Eager names | Exact stock names matched | Unmatched CRT contract names | Unmatched plain kernel32.dll names |
+| --- | ---: | ---: | ---: | ---: |
+| Control EXE | 48 | 13 | 29 | 6 |
+| Probe DLL | 22 | 4 | 13 | 5 |
+
+Both images eagerly request InitializeCriticalSection,
+DeleteCriticalSection, Sleep, VirtualProtect, and VirtualQuery from
+kernel32.dll. The control also eagerly requests FreeLibrary. CRT imports
+include the startup and stdio families (for example _initterm,
+__p___argv, and __stdio_common_vfprintf). The full native binaries therefore
+cannot isolate one missing guest API.
+
+FreeLibraryAndExitThread itself is looked up at runtime with GetProcAddress
+in the control; it is not an eager import of either native binary. A failure
+to load these native images is therefore not evidence that this specific
+function is missing. Keep this fixture as the native oracle, rather than
+counting a different loader failure as a guest regression pass.
