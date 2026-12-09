@@ -161,7 +161,10 @@
     ["GetModuleHandleExW","kernelbase.GetModuleHandleExW"],
     ["InitOnceBeginInitialize","kernelbase.InitOnceBeginInitialize"],
     ["InitOnceComplete","kernelbase.InitOnceComplete"],
-    ["InitOnceExecuteOnce","kernelbase.InitOnceExecuteOnce"]
+    ["InitOnceExecuteOnce","kernelbase.InitOnceExecuteOnce"],
+    ["FindResourceExW","kernelbase.FindResourceExW"],
+    ["InitializeCriticalSection","ntdll.RtlInitializeCriticalSection"],
+    ["ResetEvent","kernelbase.ResetEvent"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -422,5 +425,13 @@
     ["LdrAddRefDll","code"],
     ["LdrDisableThreadCalloutsForDll","code"],
     ["ApiSetQueryApiSetPresenceEx","code"]
+  ],
+  "advapi32": [
+    ["RegCloseKey","code"],
+    ["RegOpenKeyExW","code"],
+    ["RegQueryValueExW","code"],
+    ["RegSetValueExW","code"],
+    ["ConvertStringSecurityDescriptorToSecurityDescriptorW","sechost.ConvertStringSecurityDescriptorToSecurityDescriptorW"],
+    ["ConvertStringSidToSidW","sechost.ConvertStringSidToSidW"]
   ]
 }

@@ -148,3 +148,11 @@ InitOnceBeginInitialize @143
 InitOnceComplete @144
 InitOnceExecuteOnce @145
 IsApiSetImplemented @146
+AcquireSRWLockShared=ntdll.RtlAcquireSRWLockShared @147
+ReleaseSRWLockShared=ntdll.RtlReleaseSRWLockShared @148
+InterlockedPushEntrySList=ntdll.RtlInterlockedPushEntrySList @149
+DecodePointer=ntdll.RtlDecodePointer @150
+EncodePointer=ntdll.RtlEncodePointer @151
+QueryPerformanceFrequency=ntdll.RtlQueryPerformanceFrequency @152
+TryAcquireSRWLockExclusive=ntdll.RtlTryAcquireSRWLockExclusive @153
+WakeConditionVariable=ntdll.RtlWakeConditionVariable @154
