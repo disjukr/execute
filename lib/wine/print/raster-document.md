@@ -19,6 +19,16 @@ staged data visible. A writer instance is single-use across guest services.
   immutable until EndPage settles; processing applies backpressure. The GDI
   bridge must first normalize bottom-up or BGRX raster surfaces and apply page
   geometry and margins. No completed page may be used twice.
+- For a BGRX renderer, `createPrintPageSurface` creates a white backing for the
+  printable rectangle only. Sheet pixels and physical paper sizes are supplied
+  separately. The caller draws within the rectangle using its offset, stride
+  and row direction; the surface does not implement GDI drawing or app clip
+  state. `endSurfacePage` checks job/page ownership, copies the printable
+  pixels onto a white whole sheet, then passes that independent snapshot to
+  the same transaction as `endPage`. The unused BGRX byte is never alpha.
+  The mutable backing need not remain unchanged after the call starts.
+  This adapter does not define a printer DC, call a host printer or pick an
+  output sink.
 - `await endDocument(dc, document)` is the sole publication path: it requires at
   least one completed page and no unfinished page. It returns page/byte
   counts. Invalid raster, limits, sink failure, or a zero-page finish rolls
@@ -38,4 +48,4 @@ print dialog or host forwarding is configured here.
 
 Run from the repository root with Poppler on PATH:
 
-    node --test lib/wine/print/raster-document.test.mjs lib/wine/print/raster-pdf.test.mjs
+    node --test lib/wine/print/{page-surface,raster-document,raster-pdf}.test.mjs
