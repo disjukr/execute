@@ -1,13 +1,50 @@
 /* Wine UCRT guest routines from its msvcrt parent and bundled musl.
  * SPDX-License-Identifier: LGPL-2.1-or-later AND MIT */
-#include <stddef.h>
+#define WIN32_LEAN_AND_MEAN
+#define _CRTBLD
+#include <windows.h>
+#include <errno.h>
+#include <float.h>
+#include <limits.h>
 #include <stdint.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <signal.h>
 #define TRACE(...) ((void)0)
-#define CDECL __cdecl
-typedef uint32_t UINT32;
-typedef uint64_t UINT64;
+#define WARN(...) ((void)0)
+#define ERR(...) ((void)0)
+#define _MSVCR_VER 140
+#define CXX_EXCEPTION 0xe06d7363u
+#define DECLSPEC_HOTPATCH
+#define ARRAY_SIZE(value) (sizeof(value) / sizeof((value)[0]))
+#define FORCE_EVAL(expr) do { volatile float result = (expr); (void)result; } while (0)
+#define STRUNCATE 80
+#ifndef _TRUNCATE
+#define _TRUNCATE ((size_t)-1)
+#endif
+typedef double double_t;
+/* The runtime's filter declarations use unsigned 32-bit exception codes. */
+typedef DWORD NTSTATUS;
 typedef void (CDECL *_INITTERMFUN)(void);
 typedef int (CDECL *_INITTERM_E_FN)(void);
 /* Windows CRT classification values from Wine include/msvcrt/math.h. */
 enum { FP_SUBNORMAL = -2, FP_NORMAL, FP_ZERO, FP_INFINITE, FP_NAN };
+
+int CDECL _callnewh(size_t);
+void CDECL _invalid_parameter_noinfo(void);
+char *CDECL _strdup(const char *);
+static int crt_check(int valid, int error);
+#define MSVCRT_CHECK_PMT(expr) crt_check(!!(expr), EINVAL)
+#define MSVCRT_CHECK_PMT_ERR(expr, error) crt_check(!!(expr), error)
+#define MSVCRT_INVALID_PMT(expr, error) ((void)crt_check(0, error))
+
+typedef int (CDECL *MSVCRT_new_handler_func)(size_t);
+static MSVCRT_new_handler_func MSVCRT_new_handler;
+static LONG MSVCRT_new_mode;
+struct __std_exception_data {
+    char *what;
+    char dofree;
+};
+
+#include "ucrtbase-runtime.h"
 #include "wine-functions.inc"

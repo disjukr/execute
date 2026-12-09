@@ -1,15 +1,85 @@
 LIBRARY ucrtbase.dll
 EXPORTS
-strlen
-strcpy
-strcmp
-strncmp
-wcsnlen
-_initterm
-_initterm_e
-_dsign
-_fdsign
-_ldsign=_dsign
-_dclass
-_fdclass
-_ldclass=_dclass
+strlen @11
+strcpy @10
+strcmp @9
+strncmp @12
+wcsnlen @13
+_initterm @5
+_initterm_e @6
+_dsign @2
+_fdsign @4
+_ldsign=_dsign @8
+_dclass @1
+_fdclass @3
+_ldclass=_dclass @7
+memchr
+memcmp
+memcpy
+memmove
+memset
+strchr
+strcspn
+strnlen
+strstr
+strcpy_s
+strncpy_s
+__strncnt
+wcslen
+wcschr
+wcscmp
+wcsncmp
+wcsrchr
+wcsstr
+wcscpy_s
+wcsncpy_s
+_wcsdup
+wmemcpy_s
+bsearch
+qsort
+_callnewh
+_set_new_mode
+_set_new_handler
+malloc
+calloc
+realloc
+free
+_errno
+_invalid_parameter_noinfo
+_invalid_parameter_noinfo_noreturn
+_set_invalid_parameter_handler
+_set_thread_local_invalid_parameter_handler
+_initialize_onexit_table
+_register_onexit_function
+_execute_onexit_table
+_register_thread_local_exe_atexit_callback
+_crt_atexit
+_c_exit
+_cexit
+_exit
+exit
+abort
+terminate
+__std_terminate=terminate
+set_terminate
+__current_exception
+__current_exception_context
+__processing_throw
+__uncaught_exception
+__std_exception_copy
+__std_exception_destroy
+rand
+ceilf
+floorf
+copysign
+copysignf
+frexp
+ldexp=scalbn
+__threadhandle=kernel32.GetCurrentThread
+__threadid=kernel32.GetCurrentThreadId
+signal
+raise
+_seh_filter_exe=_XcptFilter
+_seh_filter_dll=__CppXcptFilter
+__std_type_info_compare
+__std_type_info_destroy_list
