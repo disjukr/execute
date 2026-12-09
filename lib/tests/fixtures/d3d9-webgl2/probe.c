@@ -380,6 +380,72 @@ static void viewport_probe(IDirect3DDevice9 *dev,HWND hwnd,HWND sibling,D3DPRESE
             IDirect3DDevice9_Release(dev)==0,409);
     ExitProcess(42);
 }
+static void color_write_draw(IDirect3DDevice9 *dev,D3DCOLOR color)
+{
+    const struct { float x,y,z,rhw; DWORD color; } triangle[]={{0,0,0,1,color},{8,0,0,1,color},{0,6,0,1,color}};
+    require(IDirect3DDevice9_SetFVF(dev,D3DFVF_XYZRHW|D3DFVF_DIFFUSE)==S_OK &&
+            IDirect3DDevice9_SetRenderState(dev,D3DRS_CULLMODE,D3DCULL_NONE)==S_OK &&
+            IDirect3DDevice9_BeginScene(dev)==S_OK &&
+            IDirect3DDevice9_DrawPrimitiveUP(dev,D3DPT_TRIANGLELIST,1,triangle,sizeof(triangle[0]))==S_OK &&
+            IDirect3DDevice9_EndScene(dev)==S_OK,410);
+}
+static void color_write_present(IDirect3DDevice9 *dev)
+{
+    require(IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)==S_OK,411);
+}
+static void color_write_clear(IDirect3DDevice9 *dev,D3DCOLOR color)
+{
+    require(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,color,1,0)==S_OK,412);
+}
+static void color_write_probe(IDirect3DDevice9 *dev,HWND hwnd,D3DPRESENT_PARAMETERS pp,BOOL enabled)
+{
+    const D3DRENDERSTATETYPE state=D3DRS_COLORWRITEENABLE;
+    const DWORD rb=D3DCOLORWRITEENABLE_RED|D3DCOLORWRITEENABLE_BLUE;
+    DWORD mask=99;
+    if (!enabled) {
+        require(IDirect3DDevice9_GetRenderState(dev,state,&mask)==D3DERR_NOTAVAILABLE && mask==99 &&
+                IDirect3DDevice9_SetRenderState(dev,state,rb)==D3DERR_NOTAVAILABLE,413);
+        color_write_clear(dev,0x000a141e);
+        color_write_draw(dev,0x20be8c5a);
+        color_write_present(dev);
+        require(IDirect3DDevice9_Release(dev)==0,414);
+        ExitProcess(42);
+    }
+    require(IDirect3DDevice9_GetRenderState(dev,state,&mask)==S_OK && mask==15,415);
+    require(IDirect3DDevice9_SetRenderState(dev,state,rb)==S_OK &&
+            IDirect3DDevice9_SetRenderState(dev,state,0x10)==D3DERR_INVALIDCALL &&
+            IDirect3DDevice9_GetRenderState(dev,state,&mask)==S_OK && mask==rb,416);
+    color_write_clear(dev,0x000a141e);
+    color_write_draw(dev,0x20be8c5a);
+    color_write_present(dev);
+    const DWORD alpha=D3DCOLORWRITEENABLE_ALPHA;
+    require(IDirect3DDevice9_SetRenderState(dev,state,alpha)==S_OK,417);
+    D3DPRESENT_PARAMETERS invalid=pp;
+    invalid.BackBufferCount=2;
+    require(IDirect3DDevice9_Reset(dev,&invalid)==D3DERR_INVALIDCALL &&
+            IDirect3DDevice9_GetRenderState(dev,state,&mask)==S_OK && mask==alpha,418);
+    color_write_clear(dev,0x000a141e);
+    color_write_draw(dev,0xfaff00ff);
+    color_write_present(dev);
+    require(IDirect3DDevice9_SetRenderState(dev,state,0)==S_OK,419);
+    color_write_clear(dev,0x40112233);
+    color_write_draw(dev,0xffa4b5c6);
+    require(IDirect3DDevice9_GetRenderState(dev,state,&mask)==S_OK && !mask,420);
+    color_write_present(dev);
+    require(IDirect3DDevice9_Reset(dev,&pp)==S_OK &&
+            IDirect3DDevice9_GetRenderState(dev,state,&mask)==S_OK && mask==15,421);
+    const struct { UINT mode,target,mask,reserved; } old_target={1,1,0,0};
+    require(GuiRequest(hwnd,0xffff0101u,4,&old_target)==0xc0000008,422);
+    color_write_clear(dev,0x000a141e);
+    color_write_draw(dev,0x20be8c5a);
+    color_write_present(dev);
+    mask=99;
+    require(IDirect3DDevice9_GetRenderState(dev,state,&mask)==D3DERR_DEVICELOST && mask==99,423);
+    require(IDirect3DDevice9_GetRenderState(dev,state,&mask)==D3DERR_DEVICELOST && mask==99 &&
+            IDirect3DDevice9_SetRenderState(dev,state,rb)==D3DERR_DEVICELOST &&
+            IDirect3DDevice9_Release(dev)==0,424);
+    ExitProcess(42);
+}
 void start(void)
 {
     if (GetCommandLineW()[0]=='#') {
@@ -409,6 +475,7 @@ void start(void)
     require(IDirect3D9_Release(d3d)==1,59);
     if (GetCommandLineW()[0]=='w') wide_probe(dev,hwnd,sibling,pp);
     const WCHAR mode=GetCommandLineW()[0];
+    if (mode=='m' || mode=='M') color_write_probe(dev,hwnd,pp,mode=='m');
     if (mode=='v' || mode=='V') viewport_probe(dev,hwnd,sibling,pp,mode=='v');
     if (mode=='c' || mode=='d') scissor_probe(dev,hwnd,sibling,pp,mode=='c');
     if (mode=='s' || mode=='S' || mode=='t') strip_probe(dev,hwnd,sibling,pp,mode);

@@ -20,6 +20,11 @@ static UINT legacy_send(HWND hwnd,struct legacy_request request)
 {
     return GuiRequest(hwnd,0xffff0101u,3,&request);
 }
+enum color_write_mode { COLOR_WRITE_QUERY=1, COLOR_WRITE_SET };
+struct legacy_color_write { UINT mode,target,mask,reserved; };
+_Static_assert(sizeof(struct legacy_color_write)==16 && offsetof(struct legacy_color_write,mask)==8,
+        "private D3D9 raster-state v4");
+#define COLOR_WRITE_ALL (D3DCOLORWRITEENABLE_RED|D3DCOLORWRITEENABLE_GREEN|D3DCOLORWRITEENABLE_BLUE|D3DCOLORWRITEENABLE_ALPHA)
 static HRESULT legacy_status(UINT status)
 {
     switch (status) {
@@ -65,7 +70,7 @@ struct fixture_device {
     UINT target_width,target_height;
     D3DVIEWPORT9 viewport;
     RECT scissor;
-    DWORD scissor_enabled;
+    DWORD scissor_enabled,color_write_mask;
     UINT stream_offset,stream_stride,external_buffers;
     struct fixture_buffer *stream,*indices,*buffers[BUFFER_KIND_COUNT][LEGACY_BUFFER_SLOTS];
 };
@@ -195,6 +200,7 @@ static HRESULT WINAPI factory_CreateDevice(IDirect3D9 *iface,UINT adapter,D3DDEV
     device->target_width=p.BackBufferWidth; device->target_height=p.BackBufferHeight;
     device->viewport=(D3DVIEWPORT9){0,0,p.BackBufferWidth,p.BackBufferHeight,0.0f,1.0f};
     device->scissor=(RECT){0,0,(LONG)p.BackBufferWidth,(LONG)p.BackBufferHeight};
+    device->color_write_mask=COLOR_WRITE_ALL;
     IDirect3D9_AddRef(iface);
     *out=&device->iface;
     return D3D_OK;
@@ -496,6 +502,7 @@ static HRESULT WINAPI device_Reset(IDirect3DDevice9 *iface,D3DPRESENT_PARAMETERS
     device->viewport=(D3DVIEWPORT9){0,0,width,height,0.0f,1.0f};
     device->scissor=(RECT){0,0,(LONG)width,(LONG)height};
     device->scissor_enabled=FALSE;
+    device->color_write_mask=COLOR_WRITE_ALL;
     /* Renderer retired the old bindings atomically when Reset committed. */
     if (device->stream) device->stream->token=0;
     if (device->indices) device->indices->token=0;
@@ -568,9 +575,20 @@ static HRESULT WINAPI device_GetScissorRect(IDirect3DDevice9 *iface,RECT *rect)
     if (SUCCEEDED(hr)) *rect=device->scissor;
     return hr;
 }
+static HRESULT color_write(struct fixture_device *device,UINT mode,DWORD mask)
+{
+    const struct legacy_color_write payload={mode,device->target,mask,0};
+    return legacy_status(GuiRequest(device->hwnd,0xffff0101u,4,&payload));
+}
 static HRESULT WINAPI device_GetRenderState(IDirect3DDevice9 *iface,D3DRENDERSTATETYPE state,DWORD *value)
 {
     if (!value) return D3DERR_INVALIDCALL;
+    if (state==D3DRS_COLORWRITEENABLE) {
+        struct fixture_device *device=device_impl(iface);
+        const HRESULT hr=color_write(device,COLOR_WRITE_QUERY,0);
+        if (SUCCEEDED(hr)) *value=device->color_write_mask;
+        return hr;
+    }
     if (state!=D3DRS_SCISSORTESTENABLE) return D3DERR_NOTAVAILABLE;
     struct fixture_device *device=device_impl(iface);
     const HRESULT hr=require_scissor(device);
@@ -614,6 +632,13 @@ static HRESULT WINAPI device_GetViewport(IDirect3DDevice9 *iface,D3DVIEWPORT9 *v
 }
 static HRESULT WINAPI device_SetRenderState(IDirect3DDevice9 *iface,D3DRENDERSTATETYPE state,DWORD value)
 {
+    if (state==D3DRS_COLORWRITEENABLE) {
+        if (value&~COLOR_WRITE_ALL) return D3DERR_INVALIDCALL;
+        struct fixture_device *device=device_impl(iface);
+        const HRESULT hr=color_write(device,COLOR_WRITE_SET,value);
+        if (SUCCEEDED(hr)) device->color_write_mask=value;
+        return hr;
+    }
     if (state==D3DRS_SCISSORTESTENABLE) {
         struct fixture_device *device=device_impl(iface);
         return set_scissor(device,&device->scissor,value);

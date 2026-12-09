@@ -226,3 +226,28 @@ remain distinct, including after device loss retains that frame. The
 fixture also covers rejected Reset, invalid owner/guest span and
 same-context isolation across several textures. No CPU readback is part
 of rendering or presentation.
+
+### Primary target color-write mask (opt-in)
+
+```sh
+node lib/tests/fixtures/d3d9-webgl2/check.mjs BUILD --color-write
+node lib/tests/fixtures/d3d9-webgl2/check.mjs BUILD --color-write-disabled
+node lib/tests/fixtures/d3d9-webgl2/check.mjs BUILD --color-write-no-capability
+```
+
+The AMD64 guest exercises SDK `SetRenderState/GetRenderState(D3DRS_COLORWRITEENABLE)`
+through a separate private raster-state v4 request. The ordinary v3 commands
+stay unchanged. Both the process fixture flag and the WebGL2 worker capability
+are required. No ordinary capability, additional render target, or new swap-chain
+format is advertised.
+
+An X8R8G8B8 HWND stays opaque. The D3D9 state retains all four documented flags
+(default `0xf`), while drawing can change only the enabled RGB channels. Clear
+ignores the write mask, a failed Reset preserves it, and successful Reset
+restores the default and retires the prior target generation. A real loss must
+reject Get/Set without altering the last published frame. The worker delays
+only its async notification during one Get, proving the owning renderer
+replies with device loss before the client knows; later Get/Set exercise the
+normally notified path. Browser assertions
+check the rendered HWND and a second texture in the same GL context, not just
+the discrete state values.
