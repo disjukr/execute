@@ -16,6 +16,7 @@ static FARPROC required(HMODULE module,const char *name)
 #include "uia-hwnd-probe.h"
 #include "sechost-sddl-probe.h"
 #include "version-query-probe.h"
+#include "urlmon-mime-probe.h"
 #include "ucrtbase-probe.h"
 
 static int __cdecl stop_initializing(void) { return 17; }
@@ -70,6 +71,7 @@ void start(void)
     check_com_error_info();
     check_sechost_sddl();
     check_version_query();
+    check_urlmon_mime();
     check_ucrtbase();
     check_wine_imports();
     static const struct { const WCHAR *dll; const char *symbol; } exports[] = {
