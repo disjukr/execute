@@ -33,13 +33,18 @@ function image(file) {
     return data.toString("ascii",start,end);
   }
   const directory=i=>i<u32(opt+108) ? u32(opt+112+8*i) : 0;
-  const exports=new Set(), imports=[];
+  const exports=new Set(), ordinalNames=new Map(), imports=[];
   if (directory(0)) {
     const d=offset(directory(0)), addrs=offset(u32(d+28));
     for (let i=0;i<u32(d+20);i++) if (u32(addrs+4*i)) exports.add("#"+(u32(d+16)+i));
     if (u32(d+24)) {
-      const names=offset(u32(d+32));
-      for (let i=0;i<u32(d+24);i++) exports.add(string(u32(names+4*i)));
+      const names=offset(u32(d+32)), ordinals=offset(u32(d+36));
+      for (let i=0;i<u32(d+24);i++) {
+        const name=string(u32(names+4*i)), ordinal=u32(d+16)+u16(ordinals+2*i);
+        exports.add(name);
+        if (!ordinalNames.has(ordinal)) ordinalNames.set(ordinal, new Set());
+        ordinalNames.get(ordinal).add(name);
+      }
     }
   }
   for (const delay of [false,true]) {
@@ -56,21 +61,24 @@ function image(file) {
       }
     }
   }
-  return {exports,imports};
+  return {exports,ordinalNames,imports};
 }
 
 const catalog=new Map();
 for (const dll of amd64Libraries)
-  catalog.set(dll,{source:"bundle",exports:image(join(assets,dll)).exports});
+  catalog.set(dll,{source:"bundle",...image(join(assets,dll))});
 const pinned=JSON.parse(readFileSync(join(root,"lib/process/builtin-legacy-ordinals.json"),"utf8"));
 for (const name of ["ntdll","kernel32","msvcrt",...(values.registry?["advapi32"]:[])]) {
-  const exports=new Set(builtinExports(name));
-  for (const [index] of (pinned[name] ?? []).entries()) exports.add("#"+(1+index));
-  catalog.set(name+".dll",{source:"builtin",exports});
+  const exports=new Set(builtinExports(name)), ordinalNames=new Map();
+  for (const [index, [symbol]] of (pinned[name] ?? []).entries()) {
+    exports.add("#"+(1+index));
+    ordinalNames.set(index+1, new Set([symbol]));
+  }
+  catalog.set(name+".dll",{source:"builtin",exports,ordinalNames});
 }
 for (const file of values.provider ?? []) {
   const dll=basename(file).toLowerCase();
-  if (!catalog.has(dll)) catalog.set(dll,{source:"provider",exports:image(file).exports});
+  if (!catalog.has(dll)) catalog.set(dll,{source:"provider",...image(file)});
 }
 
 const contracts=new Map();
@@ -100,7 +108,7 @@ function spec(dll) {
     let route="source-review";
     if (type==="stub") route="wine-stub";
     else if (flags.includes("-import") || target?.includes(".")) route="wine-import-or-forward";
-    const row={route,target:target ?? "",importName:flags.includes("-import") ? target ?? name : null,
+    const row={route,name,ordinal,target:target ?? "",importName:flags.includes("-import") ? target ?? name : null,
       location:stem+"/"+stem+".spec:"+(i+1)};
     if (name!=="@" && !flags.includes("-noname")) rows.set(name,row);
     if (ordinal!=="@") rows.set("#"+ordinal,row);
@@ -127,14 +135,17 @@ function forwardCandidates(module, row) {
   if (explicit) return [[explicit[1].toLowerCase() + ".dll", explicit[2]]];
   return row.importName ? importProviders(module, row.importName) : [];
 }
-console.log("image\tkind\timport_dll\thost_dll\tsymbol\tprovided_by\twine_route\twine_spec\twine_target\tforward_candidates\texported_targets");
+console.log("image\tkind\timport_dll\thost_dll\tsymbol\tprovided_by\twine_route\twine_spec\twine_target\tforward_candidates\texported_targets\tordinal_conflict");
 function report(importer,kind,dll,module,symbol,row) {
   const entry=catalog.get(module);
   const candidates = forwardCandidates(module, row);
   const present = candidates.filter(([dll, name]) => catalog.get(dll)?.exports.has(name));
   const format = pairs => pairs.map(([dll, name]) => dll + "!" + name).join(",");
-  console.log([importer,kind,dll,module,symbol,entry?.exports.has(symbol)?entry.source:"missing",
-    row?.route??"no-spec-entry",row?.location??"",row?.target??"",format(candidates),format(present)].join("\t"));
+  const names = row && entry?.ordinalNames.get(Number(row.ordinal));
+  const conflict = row?.name !== "@" && names && !names.has(row.name) ? [...names].join(",") : "";
+  const resolved = entry?.exports.has(symbol) && !(symbol.startsWith("#") && conflict && entry.source !== "provider");
+  console.log([importer,kind,dll,module,symbol,resolved?entry.source:"missing",
+    row?.route??"no-spec-entry",row?.location??"",row?.target??"",format(candidates),format(present),conflict].join("\t"));
 }
 if (values["all-exports"]) {
   for (const dll of catalog.keys()) {

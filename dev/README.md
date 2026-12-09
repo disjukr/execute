@@ -86,3 +86,7 @@ forward target or matching exports among the DLL's declared Wine import
 libraries. `exported_targets` narrows that list to targets visible in the
 selected runtime. Review competing providers, ordinal assignments and
 downstream forwarders before wiring a candidate into a guest DLL.
+For numbered Wine exports, `ordinal_conflict` shows guest export names
+occupying that slot when they differ from the Wine spec. Ordinal imports
+with a known mismatch in an Execute DLL count as missing. Unnamed PE
+exports still require a behavioral check to establish their identity.
