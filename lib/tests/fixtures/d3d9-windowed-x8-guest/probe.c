@@ -42,8 +42,9 @@ void start(void)
         require(IDirect3DDevice9_Present(device,NULL,NULL,NULL,NULL)==D3D_OK,60);
         require(IDirect3DDevice9_Clear(device,0,NULL,D3DCLEAR_TARGET,0x00d24d5c,1,0)==D3D_OK,61);
         require(IDirect3DDevice9_Present(device,NULL,NULL,NULL,NULL)==D3D_OK,62);
-        require(IDirect3DDevice9_Release(device)==0,63);
     }
+    /* Naturally close the owned window before releasing its existing device. */
     require(DestroyWindow(window),64);
+    if (device) require(IDirect3DDevice9_Release(device)==0,63);
     ExitProcess(42);
 }

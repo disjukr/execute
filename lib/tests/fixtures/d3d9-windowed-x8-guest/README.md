@@ -38,5 +38,8 @@ fenced Present calls: RGBA [100,189,232,255] then [210,77,92,255]. The first
 clear leaves the initial front pixel untouched and the second clear leaves
 the previous presented pixel untouched. The driver checks exact request
 order, increasing/fenced serials, one measured renderer generation,
-retirement on Release, no WebGL readbacks, and default/unassociated guest
-negative controls. Browser correctness is not hardware acceleration proof.
+no WebGL readbacks, and default/unassociated guest negative controls. After the
+second Present, the guest destroys its own HWND before releasing the original
+device. The target becomes inaccessible as soon as the owned surface closes,
+but its measured renderer stays live until owner-bound Release retires both.
+The guest never renders to or presents on a closed window. Browser correctness is not hardware acceleration proof.
