@@ -1,4 +1,6 @@
 #include <windows.h>
+#include <limits.h>
+#include <stdint.h>
 #include "../../process/process-services.h"
 #include "font.inc"
 __declspec(dllimport) int _cputs(const char *);
@@ -106,6 +108,84 @@ static DWORD navigate(BOOL expect_old,HFONT font,HANDLE resource)
     return 102;
 }
 
+static LRESULT line_index(INT line)
+{
+    return SendMessageW(edit,EM_LINEINDEX,(WPARAM)(INT_PTR)line,0);
+}
+
+static LRESULT line_count(void)
+{
+    return SendMessageW(edit,EM_GETLINECOUNT,0,0);
+}
+
+static DWORD query_lines(BOOL expect_old,HFONT font,HANDLE resource)
+{
+    const WCHAR full[]=L"A\U0001f600B\r\nB\r\n";
+    const WCHAR shortened[]=L"A\U0001f600B\r\nB";
+    TEST(SetWindowTextW(edit,L""),105);
+    SetLastError(9876);
+    const LRESULT empty=line_count();
+    if (expect_old) {
+        TEST(!empty && GetLastError()==ERROR_NOT_SUPPORTED &&
+             DestroyWindow(root) && !IsWindow(edit) && DeleteObject(font) &&
+             RemoveFontMemResourceEx(resource),106);
+        _cputs("old-lines-unsupported");
+        return 44;
+    }
+    TEST(empty==1 && GetLastError()==9876 && line_index(0)==0 &&
+         line_index(1)==-1 && line_index(-1)==0 && GetLastError()==9876,107);
+    TEST(SetWindowTextW(edit,L"X\r\nY") && line_count()==2 && line_index(0)==0 &&
+         line_index(1)==3 && line_index(2)==-1 && line_index(-1)==0,108);
+    TEST(SetWindowTextW(edit,full) && line_count()==3 && line_index(0)==0 &&
+         line_index(1)==6 && line_index(2)==9 && line_index(3)==-1 &&
+         line_index(INT_MAX)==-1 && line_index(-1)==0 && text_is(full),109);
+
+    const HWND single=CreateWindowExW(0,L"Edit",L"Single control",WS_CHILD,0,0,8,8,
+                                    root,(HMENU)0x490,NULL,NULL);
+    TEST(single && !SendMessageW(single,EM_GETLINECOUNT,0,0) && GetLastError()==ERROR_NOT_SUPPORTED &&
+         !SendMessageW(single,EM_LINEINDEX,0,0) && GetLastError()==ERROR_NOT_SUPPORTED &&
+         DestroyWindow(single),110);
+    TEST(!SendMessageW(edit,EM_GETLINECOUNT,1,0) && GetLastError()==ERROR_NOT_SUPPORTED &&
+         !SendMessageW(edit,EM_GETLINECOUNT,0,1) && GetLastError()==ERROR_NOT_SUPPORTED &&
+         !SendMessageW(edit,EM_LINEINDEX,0,1) && GetLastError()==ERROR_NOT_SUPPORTED &&
+         !line_index(-2) && GetLastError()==ERROR_NOT_SUPPORTED &&
+         !SendMessageW(edit,EM_LINEINDEX,(WPARAM)0x100000000ull,0) && GetLastError()==ERROR_NOT_SUPPORTED &&
+         !SendMessageW(root,EM_LINEINDEX,0,0) && GetLastError()==ERROR_INVALID_WINDOW_HANDLE,111);
+    TEST(!modified() && !updates && !changes && !bad &&
+         SetFocus(edit)==root && GetFocus()==edit,112);
+    _cputs("line-layout-ready");
+    UINT stage=0;
+    MSG msg;
+    while (GetMessageW(&msg,NULL,0,0)>0) {
+        DispatchMessageW(&msg);
+        TEST(!bad,113);
+        if (msg.hwnd==root && msg.message==WM_SETFOCUS && GetFocus()==root)
+            SetFocus(edit);
+        if (msg.hwnd!=edit || msg.message!=WM_KEYDOWN) continue;
+        if (msg.wParam==VK_END) {
+            TEST(line_count()==3 && line_index(-1)==(stage ? 6 : 0) &&
+                 !modified() && !updates && !changes && text_is(full),114);
+        } else if (msg.wParam==VK_RIGHT) {
+            const LRESULT expected=stage==0 ? 6 : 9;
+            SetLastError(9876);
+            TEST(stage<2 && line_index(-1)==expected &&
+                 SendMessageW(edit,EM_LINEINDEX,UINT32_MAX,0)==expected &&
+                 line_count()==3 && GetLastError()==9876 &&
+                 !modified() && !updates && !changes && text_is(full),115);
+            stage++;
+            _cputs(stage==1 ? "caret-second-line" : "caret-trailing-line");
+        } else if (msg.wParam==VK_BACK) {
+            TEST(stage==2 && line_count()==2 && line_index(-1)==6 && line_index(2)==-1 &&
+                 modified() && updates==1 && changes==1 && text_is(shortened),116);
+            TEST(DestroyWindow(root) && !IsWindow(edit) && DeleteObject(font) &&
+                 RemoveFontMemResourceEx(resource),117);
+            _cputs("line-queries-complete");
+            return 42;
+        }
+    }
+    return 118;
+}
+
 DWORD WINAPI start(void)
 {
     static const WCHAR root_name[]=L"Execute multiline Edit test";
@@ -121,7 +201,8 @@ DWORD WINAPI start(void)
     edit=CreateWindowExW(0,L"Edit",L"Multiline Edit",WS_CHILD|WS_VISIBLE|ES_MULTILINE,
                          6,5,120,72,root,(HMENU)0x489,NULL,NULL);
     const BOOL navigating=mode==L'v' || mode==L'b';
-    if (mode!=L'p' && !navigating) {
+    const BOOL querying=mode==L'q' || mode==L'z';
+    if (mode!=L'p' && !navigating && !querying) {
         const DWORD expected=mode==L'o' ? ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER;
         TEST(!edit && GetLastError()==expected && DestroyWindow(root),74);
         _cputs("multiline-style-rejected");
@@ -152,6 +233,7 @@ DWORD WINAPI start(void)
     CallWindowProcW(proc,edit,WM_SETFONT,(WPARAM)font,TRUE);
     TEST((HFONT)CallWindowProcW(proc,edit,WM_GETFONT,0,0)==font,80);
     if (navigating) return navigate(mode==L'b',font,resource);
+    if (querying) return query_lines(mode==L'z',font,resource);
     TEST(SetWindowTextW(edit,L"A\r\nB") && text_is(L"A\r\nB") && !modified() &&
          !updates && !changes && !SetWindowTextW(edit,L"A\nB") && text_is(L"A\r\nB") &&
          !SetWindowTextW(edit,L"A\rB") && text_is(L"A\r\nB"),81);

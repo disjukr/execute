@@ -93,3 +93,23 @@ alone leaves the text, modify bit, and parent edit notifications intact.
 Unsupported font metrics are not replaced by guessed column widths.
 `--expect-no-navigation` runs the same physical arrows against the older
 multiline overlay and expects insertion to remain on the first line.
+
+
+### Explicit line queries
+
+```sh
+ZIG=zig CHROME=chromium node lib/tests/user32-edit-limit/check.mjs /tmp/execute-edit-limit --multiline-lines
+```
+
+The scoped scalar `SendMessageW` route now accepts `EM_GETLINECOUNT`
+and `EM_LINEINDEX` only for live same-thread multiline fixture controls.
+An empty control contains one line; trailing CRLF adds an empty line,
+and line starts count UTF-16 units, including both units of CRLF and
+of any supplementary character. `EM_LINEINDEX(-1)` reports the current
+collapsed caret's line start; valid nonnegative indices outside the
+line count return -1. Other negative encodings and nonzero unused
+parameters are rejected rather than extending the diagnostic contract.
+The queries do not mutate text, dirty state or parent notifications.
+They do not handle soft wrapping, general Edit classes or Rich Edit.
+The test uses trusted End/Right and Backspace to verify caret-relative
+indices and removal of a trailing blank after real input.

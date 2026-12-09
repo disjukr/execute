@@ -144,6 +144,35 @@ static UINT edit_fixture_line_end(const struct edit_fixture_state *state,UINT po
     return pos;
 }
 
+static BOOL edit_fixture_line_is_caret(WPARAM line)
+{
+    return line==(WPARAM)-1 || line==(WPARAM)UINT32_MAX;
+}
+
+static BOOL edit_fixture_line_argument(WPARAM line)
+{
+    return line<=INT_MAX || edit_fixture_line_is_caret(line);
+}
+
+static LRESULT edit_fixture_line_count(const struct edit_fixture_state *state)
+{
+    UINT count=1;
+    for (UINT i=0;i<state->length;i++) if (state->text[i]==L'\r') count++;
+    return count;
+}
+
+static LRESULT edit_fixture_line_index(const struct edit_fixture_state *state,WPARAM line)
+{
+    if (edit_fixture_line_is_caret(line)) return edit_fixture_line_start(state,state->caret);
+    UINT pos=0;
+    for (;line;line--) {
+        const UINT end=edit_fixture_line_end(state,pos);
+        if (end==state->length) return -1;
+        pos=end+2;
+    }
+    return pos;
+}
+
 /* Wine's EDIT_MoveUp/Down_ML computes the current rendered x on each
  * keypress. In particular a short line clamps x; this does not retain a
  * separate preferred column. The compact font driver only supplies
@@ -264,6 +293,12 @@ static LRESULT CALLBACK edit_fixture_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
         return state->limit;
     case EM_GETMODIFY:
         return state->modified;
+    case EM_GETLINECOUNT:
+        if (state->multiline && !w && !l) return edit_fixture_line_count(state);
+        break;
+    case EM_LINEINDEX:
+        if (state->multiline && !l && edit_fixture_line_argument(w)) return edit_fixture_line_index(state,w);
+        break;
     case EM_SETMODIFY:
         /* No pending asynchronous EN_UPDATE flag in this fixture. */
         state->modified=!!w;
@@ -325,17 +360,20 @@ static LRESULT CALLBACK edit_fixture_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
     return DefWindowProcW(hwnd,msg,w,l);
 }
 
-/* Explicit opt-in lane for Edit limit and modify messages, not general
+/* Explicit opt-in lane for scalar Edit state messages, not general
  * synchronous USER32 sending. The checked current owner/Unicode HWND and
  * real WndProc are prerequisites. */
 LRESULT WINAPI SendMessageW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
-    if (!edit_fixture_find(hwnd) || IsWindowInDestroy(hwnd)) {
+    const struct edit_fixture_state *state=edit_fixture_find(hwnd);
+    if (!state || IsWindowInDestroy(hwnd)) {
         SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return 0;
     }
     if (l || !((msg==EM_LIMITTEXT && w<=UINT32_MAX) ||
-        ((msg==EM_GETLIMITTEXT || msg==EM_GETMODIFY) && !w) || msg==EM_SETMODIFY)) {
+        ((msg==EM_GETLIMITTEXT || msg==EM_GETMODIFY) && !w) || msg==EM_SETMODIFY ||
+        (state->multiline && ((msg==EM_GETLINECOUNT && !w) ||
+                             (msg==EM_LINEINDEX && edit_fixture_line_argument(w)))))) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return 0;
     }
