@@ -1,0 +1,156 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { createServer } from "vite";
+
+const root = resolve(import.meta.dirname, "..");
+if (process.platform !== "win32") throw Error("This test uses the Windows host dev entry point");
+const chromePath = process.env.EXECUTE_TEST_CHROME;
+if (!chromePath) throw Error("Set EXECUTE_TEST_CHROME to the Chrome executable");
+const zig = process.env.ZIG ?? "zig";
+const scratch = await mkdtemp(join(tmpdir(), "execute-dev-exit-"));
+const fixture = name => join(scratch, name);
+const missing = fixture("missing.exe");
+let server, chrome, ws;
+const originalLog = console.log;
+try {
+  await writeFile(fixture("kernel32.def"), "LIBRARY kernel32.dll\nEXPORTS\nExitProcess\nGetCurrentThread\nWaitForSingleObject\n");
+  await writeFile(fixture("msvcrt.def"), "LIBRARY msvcrt.dll\nEXPORTS\n_cputs\n");
+  await writeFile(fixture("guest.c"), [
+    "__declspec(dllimport) void ExitProcess(unsigned);",
+    "__declspec(dllimport) void *GetCurrentThread(void);",
+    "__declspec(dllimport) unsigned WaitForSingleObject(void *, unsigned);",
+    "__declspec(dllimport) int _cputs(const char *);",
+    "void entry(void) {",
+    "#if WAIT_TIME",
+    '  _cputs("stale probe ready");',
+    "  WaitForSingleObject(GetCurrentThread(), WAIT_TIME);",
+    "#endif",
+    "  ExitProcess(TEST_CODE);",
+    "}",
+  ].join("\n"));
+  const build = (args) => execFileSync(zig, args, { cwd: scratch, stdio: "inherit", windowsHide: true });
+  build(["dlltool", "-m", "i386:x86-64", "-d", "kernel32.def", "-l", "kernel32.lib"]);
+  build(["dlltool", "-m", "i386:x86-64", "-d", "msvcrt.def", "-l", "msvcrt.lib"]);
+  for (const [name, code, delay] of [["success", 0, 0], ["failure", 37, 0], ["slow", 73, 2500]]) {
+    build(["cc", "-target", "x86_64-windows-gnu", "-Os", "-ffreestanding", "-fno-stack-protector",
+      "-DTEST_CODE=" + code, "-DWAIT_TIME=" + delay, "-c", "guest.c", "-o", "guest.obj"]);
+    build(["lld-link", "/machine:x64", "/subsystem:console", "/nodefaultlib", "/fixed",
+      "/entry:entry", "/timestamp:0", "guest.obj", "kernel32.lib", "msvcrt.lib", "/out:" + name + ".exe"]);
+  }
+  await writeFile(fixture("malformed.exe"), "Test text, not a PE image.");
+  for (const key of Object.keys(process.env))
+    if (key.startsWith("EXECUTE_WINDOWS_")) delete process.env[key];
+  process.env.EXECUTE_WINDOWS_EXE = missing;
+  server = await createServer({
+    root,
+    configFile: join(root, "dev", "vite.config.ts"),
+    mode: "windows-host",
+    cacheDir: fixture("vite-cache"),
+    resolve: { alias: [
+      { find: /^@disjukr\/execute$/, replacement: join(root, "lib", "browser", "index.tsx") },
+      { find: /^@disjukr\/execute\/style\.css$/, replacement: join(root, "lib", "browser", "style.css") },
+    ] },
+    server: { port: 0 },
+  });
+  let url;
+  const prefix = "Windows host test: ";
+  console.log = (line, ...args) => {
+    if (typeof line === "string" && line.startsWith(prefix)) url = line.slice(prefix.length);
+    else originalLog(line, ...args);
+  };
+  await server.listen();
+  console.log = originalLog;
+  assert.ok(url, "Vite should announce its authenticated development URL");
+  const runtime = await fetch(new URL("/execute-runtime/process.wasm", url));
+  assert.equal(runtime.headers.get("content-type"), "application/wasm", "Build the runtime before testing");
+  await runtime.body?.cancel();
+  chrome = spawn(chromePath, ["--headless=new", "--disable-extensions", "--disable-sync",
+    "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0",
+    "--user-data-dir=" + fixture("chrome"), "about:blank"], { windowsHide: true, stdio: "ignore" });
+  const active = await poll("Chrome DevTools", () => readFile(fixture("chrome/DevToolsActivePort"), "utf8").catch(() => ""));
+  const [port] = active.split(/\r?\n/);
+  const tabs = await (await fetch("http://127.0.0.1:" + port + "/json/list")).json();
+  ws = new WebSocket(tabs.find(tab => tab.type === "page").webSocketDebuggerUrl);
+  await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
+  let next = 0;
+  const calls = new Map();
+  const exceptions = [];
+  ws.onmessage = ({ data }) => {
+    const msg = JSON.parse(data);
+    if (msg.method === "Runtime.exceptionThrown") exceptions.push(msg.params.exceptionDetails.text);
+    const listeners = calls.get(msg.id);
+    if (!listeners) return;
+    calls.delete(msg.id);
+    if (msg.error) listeners[1](Error(msg.error.message));
+    else listeners[0](msg.result);
+  };
+  const call = (method, params = {}) => new Promise((ok, fail) => {
+    const id = ++next;
+    calls.set(id, [ok, fail]);
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+  const evaluate = async expression => {
+    const value = await call("Runtime.evaluate", { expression, returnByValue: true });
+    if (value.exceptionDetails) throw Error("Browser assertion helper threw");
+    return value.result.value;
+  };
+  const copy = (selector) => evaluate('document.querySelector(' + JSON.stringify(selector) + ')?.textContent ?? ""');
+  const expectText = (selector, expected) => poll(expected, async () => await copy(selector) === expected);
+  async function run(path) {
+    await evaluate('(() => { const input = document.querySelector("input"); input.focus(); input.select(); })()');
+    await call("Input.insertText", { text: path });
+    const point = await evaluate('(() => { const r = document.querySelector("button").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()');
+    for (const type of ["mousePressed", "mouseReleased"])
+      await call("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point });
+  }
+  await call("Runtime.enable");
+  await call("Page.navigate", { url });
+  await expectText("[role=alert]", "Windows host launch: Not found");
+  await run(fixture("success.exe"));
+  await expectText("[role=status]", "Guest exited with code 0.");
+  assert.equal(await copy("[role=alert]"), "", "Exit zero is not a launch error");
+  assert.equal(await copy("[data-testid=guest-output]"), "");
+  assert.equal(await evaluate('document.querySelectorAll("canvas").length'), 0);
+  await run(fixture("failure.exe"));
+  await expectText("[role=alert]", "Guest exited with code 37.");
+  assert.equal(await copy("[role=status]"), "", "Previous run status is cleared");
+  assert.equal(await copy("[data-testid=guest-output]"), "");
+  assert.equal(await evaluate('document.querySelectorAll("canvas").length'), 0);
+  await run(fixture("malformed.exe"));
+  await expectText("[role=alert]", "Error: Missing DOS header");
+  assert.equal(await copy("[role=status]"), "", "Thrown errors do not report normal exit");
+  await run(fixture("slow.exe"));
+  await poll("old guest begins waiting", async () => (await copy("[data-testid=guest-output]")).includes("stale probe ready"));
+  await run(missing);
+  await expectText("[role=alert]", "Windows host launch: Not found");
+  // The earlier desktop remains mounted when prepare fails. Let its guest reach ExitProcess.
+  await sleep(3500);
+  assert.equal(await copy("[role=alert]"), "Windows host launch: Not found");
+  assert.equal(await evaluate('document.querySelectorAll("[role=alert], [role=status]").length'), 1);
+  assert.deepEqual(exceptions, []);
+  console.log("Windows host exit test passed: 0/nonzero outcomes, startup exception, and stale run.");
+} finally {
+  console.log = originalLog;
+  if (ws?.readyState === WebSocket.OPEN)
+    ws.send(JSON.stringify({ id: 1000000, method: "Browser.close" }));
+  if (chrome?.exitCode === null) {
+    await Promise.race([new Promise(resolve => chrome.once("exit", resolve)), sleep(1500)]);
+    if (chrome.exitCode === null) chrome.kill();
+  }
+  ws?.close();
+  await server?.close();
+  await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+
+async function poll(label, callback) {
+  for (let i = 0; i < 160; i++) {
+    const result = await callback();
+    if (result) return result;
+    await sleep(250);
+  }
+  throw Error("Timed out waiting for " + label);
+}

@@ -80,6 +80,8 @@ export interface ExecuteDesktopProps {
   taskbarStart?: JSX.Element;
   desktopMenuItems?: readonly { label: string; onSelect: () => void }[];
   onOutput?: (chunk: Uint8Array) => void;
+  /** Observe the root guest's exit code. Launch errors and aborted runs use no exit callback. */
+  onExit?: (code: number) => void;
   onError?: (error: Error) => void;
 }
 
@@ -925,7 +927,9 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       signal: controller.signal,
       onShellEvent: events,
     })
-      .catch((err) => {
+      .then((code) => {
+        if (!controller.signal.aborted) props.onExit?.(code);
+      }, (err) => {
         if (!controller.signal.aborted) (props.onError ?? console.error)(err);
       })
       .finally(() => {

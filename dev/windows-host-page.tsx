@@ -18,10 +18,11 @@ function HostTest() {
   const [args, setArgs] = createSignal("[]");
   const [error, setError] = createSignal("");
   const [output, setOutput] = createSignal("");
+  const [exitCode, setExitCode] = createSignal<number>();
   const [ready, setReady] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [launch, setLaunch] = createSignal<{
-    spec: LaunchSpec; fileSystem: ExecuteFileSystem; registry: ExecuteRegistry;
+    id: number; spec: LaunchSpec; fileSystem: ExecuteFileSystem; registry: ExecuteRegistry;
     dllSearch: ExecuteDllSearch; apiSetSchema: Uint8Array;
   }>();
   const controller = new AbortController();
@@ -37,6 +38,7 @@ function HostTest() {
   let wineGui = false;
   let apiSetSchema: Uint8Array;
   let processScope: AbortController | undefined;
+  let attempt = 0;
   onCleanup(() => processScope?.abort());
   async function post(operation: string, body?: BodyInit, signal = controller.signal, missing = false) {
     const response = await fetch(endpoint + operation, {
@@ -49,8 +51,10 @@ function HostTest() {
   }
   async function start(executableInput = path()) {
     if (busy()) return;
+    const id = ++attempt;
     setBusy(true);
     setError("");
+    setExitCode(undefined);
     try {
       const argv: unknown = JSON.parse(args());
       if (!Array.isArray(argv) || !argv.every((item) => typeof item === "string"))
@@ -107,7 +111,7 @@ function HostTest() {
             ...packagePaths.map((directory) => directory.replace(/\\+$/, "") + "\\" + name),
           ] : [],
       };
-      setLaunch({ spec: { path: executable, cwd, args: argv, packageData }, fileSystem, registry, dllSearch, apiSetSchema });
+      setLaunch({ id, spec: { path: executable, cwd, args: argv, packageData }, fileSystem, registry, dllSearch, apiSetSchema });
     } catch (problem) { setError(errorMessage(problem)); }
     finally { setBusy(false); }
   }
@@ -136,6 +140,9 @@ function HostTest() {
         <button disabled={!ready() || busy() || !path()}>Run</button>
       </form>
       <Show when={error()}><pre role="alert" style={{ "white-space": "pre-wrap" }}>{error()}</pre></Show>
+      <Show when={exitCode() !== undefined}>
+        <p role={exitCode() === 0 ? "status" : "alert"}>Guest exited with code {exitCode()}.</p>
+      </Show>
       <Show when={output()}><pre data-testid="guest-output" style={{ "white-space": "pre-wrap" }}>{output()}</pre></Show>
     </header>
     <main>
@@ -144,8 +151,12 @@ function HostTest() {
         return <ExecuteDesktop
           fileSystem={run.fileSystem} registry={run.registry} dllSearch={run.dllSearch}
           assetsURL="/execute-runtime/" apiSetSchema={run.apiSetSchema} autoRun={run.spec} shortcuts={[]}
-          onError={(problem) => setError(errorMessage(problem))}
-          onOutput={(bytes) => setOutput((previous) => (previous + decoder.decode(bytes, { stream: true })).slice(-8192))}
+          onError={(problem) => { if (run.id === attempt) setError(errorMessage(problem)); }}
+          onExit={(code) => { if (run.id === attempt) setExitCode(code); }}
+          onOutput={(bytes) => {
+            if (run.id === attempt)
+              setOutput((previous) => (previous + decoder.decode(bytes, { stream: true })).slice(-8192));
+          }}
         />;
       }}</Show>
     </main>

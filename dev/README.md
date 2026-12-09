@@ -22,8 +22,14 @@ and PowerShell helper all live here. The library only handles guest I/O
 through those provider interfaces. This works without a Rieul daemon or a deployed
 preview. After editing the runtime, run `pnpm build:runtime` and reload
 this page. For UI-only changes, Vite reloads the page without the runtime
-build. Network/Winsock is not enabled by this test harness. Run
+build. The page reports the guest's exit code even when it opens no window
+and produces no output. A startup failure is shown separately.
+Network/Winsock is not enabled by this test harness. Run
 `pnpm test:windows-host` to check the bridge validation and PE parser.
+
+With the runtime built and `zig` on PATH, set `EXECUTE_TEST_CHROME` to the
+Chrome executable and run `node dev/windows-host-exit.test.mjs` to verify
+this behavior using temporary guest EXEs and a fresh browser profile.
 
 To enable persistent writes, set either or both roots before starting Vite:
 
