@@ -1,7 +1,7 @@
 # Ordinary guest DLL attach result
 
-This standalone Chromium contract check compares two independent disposable
-AMD64 guests. Each calls ordinary `LoadLibraryW` once on an authored DLL.
+This standalone Chromium contract check compares independent disposable
+AMD64 guests. The first two each call ordinary `LoadLibraryW` once on an authored DLL.
 One DLL accepts process attach, the other returns `FALSE` from a minimal
 DllMain. The guest checks only the documented API results: load succeeds and
 the name resolves to that image, or load fails with `ERROR_DLL_INIT_FAILED`
@@ -26,3 +26,12 @@ only the independent success case, append `--control-only`. The control also
 checks an ordinary same-thread self-name lookup inside a successful DllMain
 and a real Worker before/around/after the load. DllMain never waits for the
 Worker.
+
+The third case first loads the control DLL in the owner thread. A real
+Worker sees that same borrowed handle, tries to load the second DLL, and
+verifies that its rejected process attach leaves it absent in both name encodings.
+The owner still sees the successful DLL and not the rejected one. A separate
+guest child process starts with neither name, repeats both loads, and exits
+without disturbing the parent's observations. These assertions cover
+Windows loader API results, not physical image retirement, reference counts
+or an independent backing-image ownership registry.

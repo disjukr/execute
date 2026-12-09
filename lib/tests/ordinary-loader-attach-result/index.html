@@ -12,11 +12,15 @@ try {
   const module=await WebAssembly.compileStreaming(fetch("/assets/process.wasm"));
   const observations=[], exe="attach-fixture.exe", image=await get(exe);
   const cases=[["C","attach-control.dll"]];
-  if (!new URL(location.href).searchParams.has("control")) cases.push(["R","attach-reject.dll"]);
+  if (!new URL(location.href).searchParams.has("control")) cases.push(["R","attach-reject.dll"],["S","attach-control.dll"]);
   for (const [mode,dll] of cases) {
     const decoder=new TextDecoder();
     let output="";
     const files={ [folder+exe]:image,[folder+dll]:await get(dll) };
+    if (mode==="S") {
+      files[folder+"attach-child.exe"]=image;
+      files[folder+"attach-reject.dll"]=await get("attach-reject.dll");
+    }
     const code=await runProcessGroup(module,files,folder+exe,bytes=>{
       output+=decoder.decode(bytes,{stream:true});
     },{baseURL:new URL("/assets/",location.href),commandLine:mode});

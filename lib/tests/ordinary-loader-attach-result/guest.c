@@ -39,6 +39,76 @@ static DWORD WINAPI ObserveControl(void *unused)
     return 61;
 }
 
+/* All observations use documented borrowed name lookup, never a private
+ * loader list or backing image. Query both encodings in each process. */
+static BOOL lookup_absent(const WCHAR *wide,const char *ansi)
+{
+    return !GetModuleHandleW(wide) && GetLastError()==ERROR_MOD_NOT_FOUND &&
+           !GetModuleHandleA(ansi) && GetLastError()==ERROR_MOD_NOT_FOUND;
+}
+
+static BOOL control_is(HMODULE expected)
+{
+    return expected && GetModuleHandleW(L"attach-control.dll")==expected &&
+           GetModuleHandleA("attach-control.dll")==expected;
+}
+
+static BOOL reject_load_is_hidden(void)
+{
+    return lookup_absent(L"attach-reject.dll","attach-reject.dll") &&
+           !LoadLibraryW(L"C:\\Fixture\\attach-reject.dll") &&
+           GetLastError()==ERROR_DLL_INIT_FAILED &&
+           lookup_absent(L"attach-reject.dll","attach-reject.dll");
+}
+
+static DWORD WINAPI RejectOnWorker(void *unused)
+{
+    (void)unused;
+    if (GetCurrentThreadId()==primary_tid || !control_is(control_module)) return 26;
+    if (!reject_load_is_hidden()) return 27;
+    return control_is(control_module) ? 62 : 28;
+}
+
+static void CheckProcessIsolation(BOOL child)
+{
+    if (!lookup_absent(L"attach-control.dll","attach-control.dll") ||
+        !lookup_absent(L"attach-reject.dll","attach-reject.dll")) ExitProcess(30);
+    const HMODULE good=LoadLibraryW(L"C:\\Fixture\\attach-control.dll");
+    if (!control_is(good)) ExitProcess(31);
+
+    if (child) {
+        if (!reject_load_is_hidden() || !control_is(good)) ExitProcess(32);
+        _cputs("isolation:child-started-with-neither-name\n");
+        _cputs("isolation:child-attached-control-and-hid-rejection\n");
+        ExitProcess(63);
+    }
+
+    primary_tid=GetCurrentThreadId();
+    control_module=good;
+    HANDLE worker=CreateThread(NULL,0,RejectOnWorker,NULL,0,NULL);
+    DWORD code=0;
+    if (!worker || WaitForSingleObject(worker,6000)!=WAIT_OBJECT_0 ||
+        !GetExitCodeThread(worker,&code)) ExitProcess(33);
+    if (code!=62) ExitProcess(code);
+    if (!CloseHandle(worker) || !control_is(good) ||
+        !lookup_absent(L"attach-reject.dll","attach-reject.dll")) ExitProcess(34);
+    _cputs("isolation:worker-rejected-owner-kept-control\n");
+
+    STARTUPINFOW startup={.cb=sizeof(startup)};
+    PROCESS_INFORMATION created;
+    WCHAR command[]=L"I";
+    if (!CreateProcessW(L"C:\\Fixture\\attach-child.exe",command,NULL,NULL,FALSE,0,
+                        NULL,NULL,&startup,&created)) ExitProcess(35);
+    if (WaitForSingleObject(created.hProcess,6000)!=WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(created.hProcess,&code)) ExitProcess(36);
+    if (code!=63) ExitProcess(code);
+    if (!CloseHandle(created.hThread) || !CloseHandle(created.hProcess) ||
+        !control_is(good) || !lookup_absent(L"attach-reject.dll","attach-reject.dll"))
+        ExitProcess(37);
+    _cputs("isolation:owner-unchanged-after-child\n");
+    ExitProcess(42);
+}
+
 static void report_error(DWORD error)
 {
     static const char digits[]="0123456789abcdef";
@@ -49,7 +119,9 @@ static void report_error(DWORD error)
 
 void Start(void)
 {
-    const BOOL rejecting=*GetCommandLineW()==L'R';
+    const WCHAR mode=*GetCommandLineW();
+    if (mode==L'S' || mode==L'I') CheckProcessIsolation(mode==L'I');
+    const BOOL rejecting=mode==L'R';
     const WCHAR *name=rejecting ? L"attach-reject.dll" : L"attach-control.dll";
     const char *ansi_name=rejecting ? "attach-reject.dll" : "attach-control.dll";
     const WCHAR *path=rejecting ? L"C:\\Fixture\\attach-reject.dll" : L"C:\\Fixture\\attach-control.dll";
