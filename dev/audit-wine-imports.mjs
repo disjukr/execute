@@ -1,0 +1,132 @@
+// Print one row per AMD64 guest import. Wine spec entries locate candidates;
+// reviewing the implementation and its dependencies determines portability.
+import { existsSync, readFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { amd64Libraries } from "../lib/browser/amd64-libraries.js";
+import { builtinExports } from "../lib/process/builtins-pe.js";
+
+const {values, positionals} = parseArgs({allowPositionals:true, options:{
+  assets:{type:"string"}, provider:{type:"string",multiple:true}, registry:{type:"boolean"},
+  "all-exports":{type:"boolean"},
+}});
+if (!positionals.length && !values["all-exports"]) throw Error("Usage: node dev/audit-wine-imports.mjs [--assets DIR] [--provider DLL]... [--registry] [--all-exports] [IMAGE...]");
+const root=resolve(import.meta.dirname,".."), wine=join(root,"vendor/wine/dlls");
+const assets=values.assets ?? join(root,"lib/dist/assets");
+
+function image(file) {
+  const data=readFileSync(file);
+  const u16=p=>data.readUInt16LE(p), u32=p=>data.readUInt32LE(p);
+  const pe=u32(60), opt=pe+24, sections=opt+u16(pe+20);
+  if (u16(0)!==0x5a4d || u32(pe)!==0x4550 || u16(pe+4)!==0x8664 || u16(opt)!==0x20b)
+    throw Error("Expected AMD64 PE: "+file);
+  function offset(rva) {
+    for (let i=0;i<u16(pe+6);i++) {
+      const s=sections+40*i, delta=rva-u32(s+12);
+      if (delta>=0 && delta<u32(s+16)) return u32(s+20)+delta;
+    }
+    throw Error("Unmapped RVA in "+file);
+  }
+  function string(rva) {
+    const start=offset(rva), end=data.indexOf(0,start);
+    if (end<0) throw Error("Unterminated PE string in "+file);
+    return data.toString("ascii",start,end);
+  }
+  const directory=i=>i<u32(opt+108) ? u32(opt+112+8*i) : 0;
+  const exports=new Set(), imports=[];
+  if (directory(0)) {
+    const d=offset(directory(0)), addrs=offset(u32(d+28));
+    for (let i=0;i<u32(d+20);i++) if (u32(addrs+4*i)) exports.add("#"+(u32(d+16)+i));
+    if (u32(d+24)) {
+      const names=offset(u32(d+32));
+      for (let i=0;i<u32(d+24);i++) exports.add(string(u32(names+4*i)));
+    }
+  }
+  for (const delay of [false,true]) {
+    const rva=directory(delay ? 13 : 1);
+    if (!rva) continue;
+    for (let d=offset(rva);u32(d+(delay?4:12));d+=delay?32:20) {
+      if (delay && u32(d)!==1) throw Error("Unsupported delay descriptor in "+file);
+      const dll=string(u32(d+(delay?4:12))).toLowerCase();
+      const lookup=delay ? u32(d+16) : u32(d)||u32(d+16);
+      for (let t=offset(lookup);data.readBigUInt64LE(t);t+=8) {
+        const thunk=data.readBigUInt64LE(t);
+        const symbol=thunk>>63n ? "#"+(thunk&65535n) : string(Number(thunk)+2);
+        imports.push({dll,symbol,kind:delay?"delay":"eager"});
+      }
+    }
+  }
+  return {exports,imports};
+}
+
+const catalog=new Map();
+for (const dll of amd64Libraries)
+  catalog.set(dll,{source:"bundle",exports:image(join(assets,dll)).exports});
+const pinned=JSON.parse(readFileSync(join(root,"lib/process/builtin-legacy-ordinals.json"),"utf8"));
+for (const name of ["ntdll","kernel32","msvcrt",...(values.registry?["advapi32"]:[])]) {
+  const exports=new Set(builtinExports(name));
+  for (const [index] of (pinned[name] ?? []).entries()) exports.add("#"+(1+index));
+  catalog.set(name+".dll",{source:"builtin",exports});
+}
+for (const file of values.provider ?? []) {
+  const dll=basename(file).toLowerCase();
+  if (!catalog.has(dll)) catalog.set(dll,{source:"provider",exports:image(file).exports});
+}
+
+const contracts=new Map();
+for (const line of readFileSync(join(wine,"apisetschema/apisetschema.spec"),"utf8").split(/\r?\n/)) {
+  const m=/^apiset\s+(\S+)-\d+\s+=\s*(.*)/.exec(line.split("#")[0].trim());
+  if (m) contracts.set(m[1],m[2].trim().split(/\s+/));
+}
+function host(dll,importer) {
+  const targets=contracts.get(dll.replace(/-\d+\.dll$/,""));
+  if (!targets) return dll;
+  return (targets.find(t=>t.startsWith(importer+":"))?.split(":")[1] || targets[0] || dll).toLowerCase();
+}
+const specs=new Map();
+function spec(dll) {
+  if (specs.has(dll)) return specs.get(dll);
+  const rows=new Map(), stem=dll.replace(/\.dll$/,"");
+  if (basename(stem)!==stem) throw Error("Expected a DLL basename: "+dll);
+  const file=join(wine,stem,stem+".spec");
+  if (existsSync(file)) for (const [i,line] of readFileSync(file,"utf8").split(/\r?\n/).entries()) {
+    const m=/^(@|\d+)\s+(\w+)\s+((?:-[^\s]+\s+)*)([^\s(]+)\s*(?:\([^)]*\))?\s*(\S+)?/.exec(line.split("#")[0].trim());
+    if (!m) continue;
+    const [,ordinal,type,flags,name,target]=m;
+    const arch=flags.match(/-arch=([^\s]+)/)?.[1].split(",") ?? [];
+    const amd64=a=>["win64","x86_64"].includes(a);
+    if (/-(i386|win32|arm|arm64)\s/.test(flags) || arch.some(a=>a[0]==="!" && amd64(a.slice(1))) ||
+        (arch.some(a=>a[0]!=="!") && !arch.some(amd64))) continue;
+    let route="source-review";
+    if (type==="stub") route="wine-stub";
+    else if (flags.includes("-import") || target?.includes(".")) route="wine-import-or-forward";
+    const row={route,target:target ?? "",location:stem+"/"+stem+".spec:"+(i+1)};
+    if (name!=="@" && !flags.includes("-noname")) rows.set(name,row);
+    if (ordinal!=="@") rows.set("#"+ordinal,row);
+  }
+  specs.set(dll,rows);
+  return rows;
+}
+console.log("image\tkind\timport_dll\thost_dll\tsymbol\tprovided_by\twine_route\twine_spec\twine_target");
+function report(importer,kind,dll,module,symbol,row) {
+  const entry=catalog.get(module);
+  console.log([importer,kind,dll,module,symbol,entry?.exports.has(symbol)?entry.source:"missing",
+    row?.route??"no-spec-entry",row?.location??"",row?.target??""].join("\t"));
+}
+if (values["all-exports"]) {
+  for (const dll of catalog.keys()) {
+    const seen=new Set();
+    for (const [symbol,row] of spec(dll)) {
+      if (seen.has(row)) continue;
+      seen.add(row);
+      report("","wine-export",dll,dll,symbol,row);
+    }
+  }
+}
+for (const file of positionals) {
+  const importer=basename(file).toLowerCase();
+  for (const {dll,symbol,kind} of image(file).imports) {
+    const module=host(dll,importer);
+    report(importer,kind,dll,module,symbol,spec(module).get(symbol));
+  }
+}

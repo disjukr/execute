@@ -61,3 +61,22 @@ Wasm hash separately. This is an opt-in diagnostic, not full Wine GUI support.
 The guest Shell32 overlay currently provides Wine's command-line parser and
 the Execute-backed tray notifications. It does not run Windows Explorer,
 delegate to the host shell, or imply that unrelated shell exports are supported.
+
+## Auditing AMD64 guest DLLs
+
+After building the runtime, run `node dev/audit-wine-imports.mjs --registry --all-exports`
+to list the Wine spec entries for the bundled and embedded DLLs. The output is
+tab-separated. Omit `--registry` for a launch without the registry provider.
+
+To inspect an application, pass its EXE and any dependency images as positional
+arguments. Add `--provider path/to/example.dll` for each external DLL available
+to the guest. A provider also needs to be a positional argument to audit its
+own imports. Use `--assets DIR` to select a different runtime asset build.
+
+The report distinguishes eager and delay imports, translates API-set names,
+and checks the selected host's export table. The Wine columns identify the
+spec line, any explicit target, and whether Wine declares a stub, imports or
+forwards the entry, or has an implementation to review. An exported name
+can still lead to an unsupported operation. Check the implementation's lower
+level dependencies and exercise the relevant code path in the guest before
+counting a function as working.
