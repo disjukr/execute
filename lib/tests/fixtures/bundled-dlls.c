@@ -13,6 +13,7 @@ static FARPROC required(HMODULE module,const char *name)
 }
 
 #include "oleaut32-probe.h"
+#include "uia-hwnd-probe.h"
 
 static int __cdecl stop_initializing(void) { return 17; }
 static int __cdecl unexpected_initializer(void) { ExitProcess(31); }
@@ -103,6 +104,7 @@ void start(void)
         IDirect3DDevice9 *device=NULL;
         if (!hwnd || FAILED(IDirect3D9_CreateDevice(d3d,0,D3DDEVTYPE_HAL,hwnd,
                 D3DCREATE_SOFTWARE_VERTEXPROCESSING,&pp,&device))) ExitProcess(26);
+        check_uia_host_provider(hwnd);
         if (FAILED(IDirect3DDevice9_Clear(device,0,NULL,D3DCLEAR_TARGET,0xff4488cc,1,0))) ExitProcess(27);
         if (FAILED(IDirect3DDevice9_Present(device,NULL,NULL,NULL,NULL))) ExitProcess(28);
         IDirect3DDevice9_Release(device);
