@@ -14,6 +14,7 @@ static struct edit_fixture_state {
     HWND hwnd;
     HFONT font; /* WM_SETFONT borrows the guest handle. */
     UINT length,caret,limit;
+    BOOL modified;
     WCHAR text[EDIT_FIXTURE_UNITS+1];
 } *edit_fixture_windows;
 
@@ -157,6 +158,7 @@ static LRESULT CALLBACK edit_fixture_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
             SetLastError(ERROR_NOT_SUPPORTED);
             return FALSE;
         }
+        state->modified=FALSE;
         InvalidateRect(hwnd,NULL,FALSE);
         if (edit_fixture_notify(hwnd,EN_UPDATE)) edit_fixture_notify(hwnd,EN_CHANGE);
         return TRUE;
@@ -168,6 +170,12 @@ static LRESULT CALLBACK edit_fixture_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
         return 0;
     case EM_GETLIMITTEXT:
         return state->limit;
+    case EM_GETMODIFY:
+        return state->modified;
+    case EM_SETMODIFY:
+        /* No pending asynchronous EN_UPDATE flag in this fixture. */
+        state->modified=!!w;
+        return 0;
     case WM_CHAR:
         if (GetFocus()==hwnd && w>=0x20 && w<=0xfffd && !(w>=0x7f && w<=0x9f) &&
             !(w>=0xd800 && w<=0xdfff)) {
@@ -178,6 +186,7 @@ static LRESULT CALLBACK edit_fixture_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
             for (UINT i=state->length+1;i>state->caret;i--) state->text[i]=state->text[i-1];
             state->text[state->caret++]=(WCHAR)w;
             ++state->length;
+            state->modified=TRUE;
             InvalidateRect(hwnd,NULL,FALSE);
             if (edit_fixture_notify(hwnd,EN_UPDATE)) edit_fixture_notify(hwnd,EN_CHANGE);
         }
@@ -217,6 +226,7 @@ static LRESULT CALLBACK edit_fixture_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
                 for (UINT i=last;i<=state->length;i++) state->text[first+i-last]=state->text[i];
                 state->length-=last-first;
                 state->caret=first;
+                state->modified=TRUE;
                 InvalidateRect(hwnd,NULL,FALSE);
                 if (edit_fixture_notify(hwnd,EN_UPDATE)) edit_fixture_notify(hwnd,EN_CHANGE);
             }
@@ -226,7 +236,7 @@ static LRESULT CALLBACK edit_fixture_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
     return DefWindowProcW(hwnd,msg,w,l);
 }
 
-/* Explicit opt-in lane for the exact Print-dialog caller ABI, not general
+/* Explicit opt-in lane for Edit limit and modify messages, not general
  * synchronous USER32 sending. The checked current owner/Unicode HWND and
  * real WndProc are prerequisites. */
 LRESULT WINAPI SendMessageW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
@@ -235,8 +245,8 @@ LRESULT WINAPI SendMessageW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
         SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return 0;
     }
-    if ((msg!=EM_LIMITTEXT && msg!=EM_GETLIMITTEXT) || l ||
-        (msg==EM_GETLIMITTEXT ? !!w : w>UINT32_MAX)) {
+    if (l || !((msg==EM_LIMITTEXT && w<=UINT32_MAX) ||
+        ((msg==EM_GETLIMITTEXT || msg==EM_GETMODIFY) && !w) || msg==EM_SETMODIFY)) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return 0;
     }

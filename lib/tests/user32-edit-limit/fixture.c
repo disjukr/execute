@@ -4,6 +4,12 @@ __declspec(dllimport) int _cputs(const char *);
 #define TEST(expr,status) do { if (!(expr)) return status; } while (0)
 static HWND root,a,b;
 static UINT changes[2],updates[2],maxima[2],bad;
+static BOOL observe_modify;
+static BOOL expect_dirty_on_notice;
+static BOOL modified(HWND hwnd)
+{
+    return SendMessageW(hwnd,EM_GETMODIFY,0,0)!=0;
+}
 static LRESULT CALLBACK parent(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
     if (msg==WM_COMMAND) {
@@ -11,8 +17,12 @@ static LRESULT CALLBACK parent(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
         int index=child==a ? 0 : child==b ? 1 : -1;
         if (index<0 || !child || GetParent(child)!=hwnd || LOWORD(w)!=(index ? 0x481 : 0x482)) ++bad;
         else switch (HIWORD(w)) {
-            case EN_UPDATE: ++updates[index]; break;
-            case EN_CHANGE: ++changes[index]; break;
+            case EN_UPDATE:
+            case EN_CHANGE:
+                if (observe_modify && modified(child)!=expect_dirty_on_notice) ++bad;
+                if (HIWORD(w)==EN_UPDATE) ++updates[index];
+                else ++changes[index];
+                break;
             case EN_MAXTEXT: ++maxima[index]; break;
             case EN_SETFOCUS:
             case EN_KILLFOCUS: break;
@@ -73,6 +83,19 @@ DWORD WINAPI start(void)
     TEST(!SendMessageW(root,EM_LIMITTEXT,4,0) && GetLastError()==ERROR_INVALID_WINDOW_HANDLE,37);
     TEST(SetWindowTextW(a,L"ABABAB") && matches(a,L"ABABAB") && !maxima[0] &&
          SetWindowTextW(a,L"") && SetWindowTextW(b,L"") && updates[0]==2 && changes[0]==2,38);
+    SetLastError(9876);
+    TEST(!modified(a) && !modified(b) && GetLastError()==9876,64);
+    /* Non-zero WPARAM means true; the sibling's document is independent. */
+    TEST(!SendMessageW(b,EM_SETMODIFY,2,0) && modified(b) && !modified(a) &&
+         GetLastError()==9876 && updates[1]==1 && changes[1]==1 && matches(b,L""),65);
+    TEST(!SendMessageW(b,EM_GETMODIFY,1,0) && GetLastError()==ERROR_NOT_SUPPORTED &&
+         !SendMessageW(b,EM_SETMODIFY,0,1) && GetLastError()==ERROR_NOT_SUPPORTED &&
+         !SendMessageW(root,EM_GETMODIFY,0,0) && GetLastError()==ERROR_INVALID_WINDOW_HANDLE &&
+         modified(b) && !SetWindowTextW(b,L"A\rB") && modified(b) && matches(b,L""),66);
+    observe_modify=TRUE;
+    expect_dirty_on_notice=FALSE;
+    TEST(SetWindowTextW(b,L"") && !modified(b) && updates[1]==2 && changes[1]==2 && !bad,67);
+    expect_dirty_on_notice=TRUE;
     MSG fake={.hwnd=a,.message=WM_KEYDOWN,.wParam=VK_PACKET,.lParam=MAKELONG(1,L'A')};
     TEST(!TranslateMessage(&fake) && !bad && !maxima[0],39);
     _cputs("limit-ready");
@@ -103,11 +126,14 @@ DWORD WINAPI start(void)
         if (msg.message==WM_CHAR && msg.hwnd==a) {
             ++char_attempts;
             if (char_attempts==4) {
-                TEST(matches(a,L"ABAB") && updates[0]==6 && changes[0]==6 && maxima[0]==0,55);
+                TEST(matches(a,L"ABAB") && updates[0]==6 && changes[0]==6 && maxima[0]==0 &&
+                     modified(a) && !modified(b),55);
+                TEST(!SendMessageW(a,EM_SETMODIFY,0,0) && !modified(a) &&
+                     updates[0]==6 && changes[0]==6,68);
                 _cputs("four-typed");
             } else if (char_attempts==5) {
                 TEST(matches(a,L"ABAB") && updates[0]==6 && changes[0]==6 && maxima[0]==1 &&
-                     GetActiveWindow()==root && GetFocus()==a && matches(b,L""),56);
+                     GetActiveWindow()==root && GetFocus()==a && matches(b,L"") && !modified(a),56);
                 _cputs("limit-rejected-fifth");
             } else if (char_attempts==6) {
                 TEST(matches(a,L"ABAB") && updates[0]==8 && changes[0]==8 && maxima[0]==1 &&
@@ -119,21 +145,23 @@ DWORD WINAPI start(void)
             /* Physical Left then Backspace deletes the earlier A only if
              * rejection left the caret exactly where it was: after ABAB. */
             TEST(matches(a,L"ABB") && updates[0]==7 && changes[0]==7 && maxima[0]==1 &&
-                 GetFocus()==a,63);
+                 GetFocus()==a && modified(a) && !modified(b),63);
             _cputs("caret-retained-after-limit");
         } else if (msg.message==WM_CHAR && msg.hwnd==b) {
-            TEST(msg.wParam==0xd55c && matches(b,L"한") && updates[1]==2 && changes[1]==2 && !maxima[1],57);
+            TEST(msg.wParam==0xd55c && matches(b,L"한") && updates[1]==3 && changes[1]==3 && !maxima[1] && modified(b),57);
             ++bmp_count;
             _cputs("other-edit-received-bmp");
         }
         if (msg.message==WM_KEYDOWN && msg.wParam==VK_RETURN) {
             if (negative) {
                 TEST(!typed && !char_attempts && !bmp_count && !maxima[0] &&
-                     matches(a,L"") && matches(b,L"") && updates[0]==2 && changes[0]==2,58);
+                     matches(a,L"") && matches(b,L"") && updates[0]==2 && changes[0]==2 &&
+                     !modified(a) && !modified(b),58);
             } else {
                 TEST(typed==7 && char_attempts==6 && stale==1 && bmp_count==1 && rejected_raw>=1 &&
                      matches(a,L"ABAB") && matches(b,L"한") && maxima[0]==1 &&
-                     updates[0]==8 && changes[0]==8 && !maxima[1] && GetActiveWindow()==root,59);
+                     updates[0]==8 && changes[0]==8 && !maxima[1] && GetActiveWindow()==root &&
+                     modified(a) && modified(b),59);
             }
             TEST(DestroyWindow(root) && !IsWindow(a) && !IsWindow(b) &&
                  DeleteObject(font) && RemoveFontMemResourceEx(resource),60);

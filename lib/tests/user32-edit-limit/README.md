@@ -30,3 +30,24 @@ ZIG=zig CHROME=chromium node lib/tests/user32-edit-limit/check.mjs /tmp/execute-
 ZIG=zig CHROME=chromium node lib/tests/user32-edit-limit/check.mjs /tmp/execute-edit-limit --expect-bad-digest
 ZIG=zig CHROME=chromium node lib/tests/user32-edit-limit/check.mjs /tmp/execute-edit-limit --expect-no-edit
 ```
+
+## Modified text state
+
+The same opt-in, owned Unicode Edit control implements `EM_GETMODIFY`
+and `EM_SETMODIFY` through its scoped `SendMessageW` route. Based on Wine
+11.23's Edit message handlers, programmatic `WM_SETTEXT` clears the flag,
+whereas accepted keyboard insertion or deletion sets it before notifying
+the parent. Rejected edits and invalid message parameters leave it intact.
+Changing the flag directly does not mutate text or send notifications.
+
+The Chromium fixture checks two independent controls, real keyboard
+insertion and deletion, a rejected insertion at the limit, reentrant
+queries from the guest parent during notifications, and a programmatic
+reset. To test an unmodified opt-in DLL, run the same check with
+`--expect-no-modify`; it must fail the guest's first getter check.
+
+This is still single-line Edit only. Supporting `ES_MULTILINE` requires
+explicitly admitting the attested Edit style in both the browser's
+`windowOpenVisibleChildFixture` handler and the pinned Wine server's
+`open_visible_child_fixture`, and implementing line storage, movement,
+and rendering separately. Neither admission gate changes here.
