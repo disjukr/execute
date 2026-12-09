@@ -3,6 +3,10 @@
 #include <limits.h>
 #include "wine/list.h"
 #include "wine-gdi-types.h"
+#ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
+#include "../../process/process-services.h"
+unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
+#endif
 
 /* Wine's Unix mutex is recursive. Use the existing guest NTDLL lock so it
  * remains recursive across GDI_GetObjPtr / GDI_inc_ref_count. */
@@ -112,6 +116,9 @@ typedef struct browser_device {
     dib_info dib;
     HBITMAP bitmap;
     INT dpi_scale;
+#ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
+    BOOL display_metrics_only;
+#endif
     TEXTMETRICW selected_metrics;
     struct registered_font_resource *selected_face;
     UINT selected_scale;
@@ -958,6 +965,47 @@ HDC DisplayDC(HWND hwnd,int width,int height,HMENU menu)
 {
     return create_display_dc(hwnd,width,height,menu,1);
 }
+#ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
+/* Only the default guest display is modeled in this fixture. Unlike Wine's
+ * actual display driver, there is no shared raster behind this information
+ * DC: never capture host pixels or substitute a private blank bitmap. */
+static BOOL default_display_name(LPCWSTR name)
+{
+    if (!name) return FALSE;
+    const WCHAR token[]=L"DISPLAY";
+    for (UINT i=0;i<ARRAYSIZE(token);i++) {
+        WCHAR ch=name[i];
+        if (ch>=L'a' && ch<=L'z') ch-=L'a'-L'A';
+        if (ch!=token[i]) return FALSE;
+    }
+    return TRUE;
+}
+
+HDC WINAPI CreateDCW(LPCWSTR driver,LPCWSTR device,LPCWSTR port,const DEVMODEW *mode)
+{
+    (void)port;
+    if (!default_display_name(driver) || device || mode) return NULL;
+
+    unsigned size[2];
+    if (!GuiRequest(NULL,GUI_SCREEN_DIMENSION,SCREEN_DIMENSION_SNAPSHOT,size) ||
+        !size[0] || !size[1] || size[0]>INT_MAX || size[1]>INT_MAX) return NULL;
+
+    DC *dc=alloc_dc_ptr(NTGDI_OBJ_DC);
+    if (!dc) return NULL;
+    browser_device *metrics=calloc(1,sizeof(*metrics));
+    if (!metrics) { free_dc_ptr(dc); return NULL; }
+
+    dc->device_rect=dc->attr->vis_rect=(RECT){0,0,(INT)size[0],(INT)size[1]};
+    metrics->dev=(struct gdi_physdev){&null_driver,dc->physDev,dc->hSelf};
+    metrics->display_metrics_only=TRUE;
+    metrics->dpi_scale=1;
+    metrics->tid=GetCurrentThreadId();
+    dc->physDev=&metrics->dev;
+    HDC hdc=dc->hSelf;
+    release_dc_ptr(dc);
+    return hdc;
+}
+#endif
 #ifdef EXECUTE_TEST_GDI_SCALED_BACKING
 HDC WINAPI CreateFixtureScaledBackingDC(INT width,INT height,INT scale)
 {
@@ -984,6 +1032,9 @@ BOOL DisplayResizeDC(HDC hdc,int width,int height)
     DC *dc=get_dc_ptr(hdc);
     if(!dc)return FALSE;
     browser_device *dev=(browser_device *)dc->physDev;
+#ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
+    if (dev->display_metrics_only) { release_dc_ptr(dc); return FALSE; }
+#endif
     if (!scaled_backing_dimensions(&width,&height,dev->dpi_scale)) {
         release_dc_ptr(dc);
         return FALSE;
@@ -1122,6 +1173,9 @@ static BOOL get_paint_target(DC *dc,paint_target *target)
     if (dc->physDev==&dc->nulldrv) return FALSE;
     browser_device *device=(browser_device *)dc->physDev;
     target->bitmap=NULL;
+#ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
+    if (device->display_metrics_only) return FALSE;
+#endif
     if (device->hwnd) {
         target->dib=device->dib;
         return target->dib.bits.ptr!=NULL;
@@ -1776,7 +1830,11 @@ HGDIOBJ WINAPI SelectObject(HDC h,HGDIOBJ obj)
     HBITMAP old=NULL;
     if (dc) {
         browser_device *device=(browser_device *)dc->physDev;
-        if (dc->physDev!=&dc->nulldrv && !device->hwnd) {
+        if (dc->physDev!=&dc->nulldrv && !device->hwnd
+#ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
+            && !device->display_metrics_only
+#endif
+        ) {
             if (device->bitmap==obj) old=obj;
             else if (obj==stock_bitmap || !bitmap->header.selcount) {
                 old=device->bitmap;
@@ -1807,6 +1865,23 @@ static UINT color_table(HDC h,UINT start,UINT count,RGBQUAD *colors,BOOL set) {
 UINT WINAPI SetDIBColorTable(HDC h,UINT start,UINT count,const RGBQUAD *colors) {return color_table(h,start,count,(RGBQUAD *)colors,TRUE);}
 UINT WINAPI GetDIBColorTable(HDC h,UINT start,UINT count,RGBQUAD *colors) {return color_table(h,start,count,colors,FALSE);}
 int WINAPI GetDeviceCaps(HDC h,int index) {
+#ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
+    DC *dc=get_dc_ptr(h);
+    if (dc) {
+        BOOL metrics=dc->physDev!=&dc->nulldrv && ((browser_device *)dc->physDev)->display_metrics_only;
+        RECT rect=dc->device_rect;
+        release_dc_ptr(dc);
+        if (metrics) {
+            switch (index) {
+            case TECHNOLOGY: return DT_RASDISPLAY;
+            case HORZRES: case DESKTOPHORZRES: return rect.right;
+            case VERTRES: case DESKTOPVERTRES: return rect.bottom;
+            case RASTERCAPS: return 0; /* No display raster operations. */
+            default: break;
+            }
+        }
+    }
+#endif
     switch(index){case RASTERCAPS:return RC_BITBLT|RC_DIBTODEV|RC_STRETCHBLT|RC_STRETCHDIB;
     case BITSPIXEL:return 32;case PLANES:return 1;case LOGPIXELSX:case LOGPIXELSY:return 96;default:return 0;}
 }

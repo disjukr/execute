@@ -1,0 +1,30 @@
+<!doctype html><meta charset="utf-8"><title>Compact GDI display metrics</title>
+<script type="module">
+import {runProcessGroup} from "/process-group.js";
+window.receipt=null;
+try {
+  async function read(name) {
+    const response=await fetch(name);
+    if (!response.ok) throw Error(name+": "+response.status);
+    return new Uint8Array(await response.arrayBuffer());
+  }
+  const baseURL=new URL("/assets/",location.href);
+  const dlls={
+    "gdi32.dll":await read("/assets/gdi32.dll"),
+    "kernelbase.dll":await read("/assets/kernelbase.dll"),
+  };
+  const module=await WebAssembly.compileStreaming(fetch("/assets/process.wasm"));
+  const results={};
+  for (const [scenario,width,height] of [["base",617,339],["alternate",433,263],["empty",0,0]]) {
+    const display=document.createElement("div");
+    display.style.cssText=`width:${width}px;height:${height}px`;
+    document.body.append(display);
+    try {
+      const exe="C:\\Fixtures\\gdi-display-metrics.exe";
+      results[scenario]=await runProcessGroup(module,{...dlls,[exe]:await read("/"+scenario+".exe")},
+        exe,()=>{},{baseURL,display});
+    } finally { display.remove(); }
+  }
+  window.receipt={results};
+} catch (error) { window.receipt={error:String(error)}; }
+</script>
