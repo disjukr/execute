@@ -5,6 +5,7 @@
 #define _PROPSYS_
 #include <windows.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <limits.h>
 #include <initguid.h>
 #include <propsys.h>
@@ -295,28 +296,109 @@ static HRESULT WINAPI description_key(IPropertyDescription *iface,PROPERTYKEY *o
     return S_OK;
 }
 
-static HRESULT WINAPI description_name(IPropertyDescription *iface,WCHAR **out)
+typedef void *(WINAPI *task_alloc)(SIZE_T);
+typedef void (WINAPI *task_free)(void *);
+
+static FARPROC property_task_proc(const char *name)
 {
-    typedef void *(WINAPI *task_alloc)(SIZE_T);
-    if (!out) return E_POINTER;
-    *out=NULL;
-    /* The caller frees the result with the same COM task allocator. Do not
-     * hand out HeapAlloc storage if no guest task allocator was loaded. */
     HMODULE module=GetModuleHandleW(L"combase.dll");
-    task_alloc alloc=module ? (task_alloc)GetProcAddress(module,"CoTaskMemAlloc") : NULL;
-    if (!alloc) {
-        module=GetModuleHandleW(L"ole32.dll");
-        if (module) alloc=(task_alloc)GetProcAddress(module,"CoTaskMemAlloc");
-    }
-    if (!alloc) return E_NOTIMPL;
-    const WCHAR *name=((struct description *)iface)->entry.property->name;
+    FARPROC proc=module ? GetProcAddress(module,name) : NULL;
+    if (proc) return proc;
+    module=GetModuleHandleW(L"ole32.dll");
+    return module ? GetProcAddress(module,name) : NULL;
+}
+
+static WCHAR *copy_task_string(task_alloc alloc,const WCHAR *name)
+{
+    if (!name) name=L"";
     SIZE_T chars=1;
     while (name[chars-1]) ++chars;
+    if (chars>SIZE_MAX/sizeof(WCHAR)) return NULL;
     WCHAR *value=alloc(chars*sizeof(*value));
-    if (!value) return E_OUTOFMEMORY;
-    for (SIZE_T i=0;i<chars;++i) value[i]=name[i];
-    *out=value;
+    if (value) for (SIZE_T i=0;i<chars;++i) value[i]=name[i];
+    return value;
+}
+
+HRESULT WINAPI PropVariantToStringVectorAlloc(const PROPVARIANT *value,WCHAR ***strings,ULONG *count)
+{
+    if (strings) *strings=NULL;
+    if (count) *count=0;
+    if (!strings || !count || !value) return E_INVALIDARG;
+    WCHAR *scalar;
+    WCHAR **elements;
+    ULONG size;
+    SAFEARRAY *array=NULL;
+    switch (value->vt) {
+    case VT_LPWSTR:
+        scalar=value->pwszVal; elements=&scalar; size=1; break;
+    case VT_BSTR:
+        scalar=value->bstrVal; elements=&scalar; size=1; break;
+    case VT_VECTOR|VT_LPWSTR:
+        elements=value->calpwstr.pElems; size=value->calpwstr.cElems; break;
+    case VT_VECTOR|VT_BSTR:
+        elements=value->cabstr.pElems; size=value->cabstr.cElems; break;
+    case VT_ARRAY|VT_BSTR:
+        array=value->parray;
+        if (!array || array->cDims!=1 || !(array->fFeatures&FADF_BSTR) || array->cbElements!=sizeof(BSTR))
+            return E_INVALIDARG;
+        elements=NULL; size=array->rgsabound[0].cElements; break;
+    default:
+        return E_INVALIDARG;
+    }
+    if (size && !elements && !array) return E_INVALIDARG;
+    task_alloc alloc=(task_alloc)property_task_proc("CoTaskMemAlloc");
+    task_free release=(task_free)property_task_proc("CoTaskMemFree");
+    if ((!alloc || !release) && LoadLibraryW(L"combase.dll")) {
+        alloc=(task_alloc)property_task_proc("CoTaskMemAlloc");
+        release=(task_free)property_task_proc("CoTaskMemFree");
+    }
+    if (!alloc || !release) return E_NOTIMPL;
+    HRESULT (WINAPI *array_element)(SAFEARRAY *,LONG *,void *)=NULL;
+    void (WINAPI *bstr_free)(BSTR)=NULL;
+    if (array && size) {
+        if (size>LONG_MAX) return E_INVALIDARG;
+        HMODULE oleaut=GetModuleHandleW(L"oleaut32.dll");
+        if (!oleaut) oleaut=LoadLibraryW(L"oleaut32.dll");
+        if (oleaut) {
+            array_element=(void *)GetProcAddress(oleaut,"SafeArrayGetElement");
+            bstr_free=(void *)GetProcAddress(oleaut,"SysFreeString");
+        }
+        if (!array_element || !bstr_free) return E_NOTIMPL;
+    }
+    WCHAR **result=alloc((SIZE_T)size*sizeof(*result));
+    if (!result) return E_OUTOFMEMORY;
+    ULONG i=0;
+    HRESULT status=S_OK;
+    for (;i<size;++i) {
+        if (array) {
+            /* Wine's PropVariantGetStringElem, like Windows, indexes at zero. */
+            LONG index=i;
+            BSTR element=NULL;
+            status=array_element(array,&index,&element);
+            if (FAILED(status)) break;
+            result[i]=copy_task_string(alloc,element);
+            bstr_free(element);
+        } else result[i]=copy_task_string(alloc,elements[i]);
+        if (!result[i]) { status=E_OUTOFMEMORY; break; }
+    }
+    if (FAILED(status)) {
+        while (i) release(result[--i]);
+        release(result);
+        return status;
+    }
+    *strings=result;
+    *count=size;
     return S_OK;
+}
+
+static HRESULT WINAPI description_name(IPropertyDescription *iface,WCHAR **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    task_alloc alloc=(task_alloc)property_task_proc("CoTaskMemAlloc");
+    if (!alloc) return E_NOTIMPL;
+    *out=copy_task_string(alloc,((struct description *)iface)->entry.property->name);
+    return *out ? S_OK : E_OUTOFMEMORY;
 }
 static HRESULT WINAPI description_type(IPropertyDescription *iface,VARTYPE *out)
 {

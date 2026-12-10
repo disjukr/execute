@@ -2,4 +2,5 @@ LIBRARY propsys.dll
 EXPORTS
 PSGetPropertyDescriptionListFromString @1
 PSGetPropertyDescription @2
+PropVariantToStringVectorAlloc @3
 create_empty_property_key_store @408 NONAME

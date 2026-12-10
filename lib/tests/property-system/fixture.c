@@ -10,6 +10,7 @@ static const IID unrelated_iid={0x0c9abe01,1,2,{3,4,5,6,7,8,9,10}};
 static WCHAR large[1088];
 
 HRESULT WINAPI create_empty_property_key_store(const void *,INT,REFIID,void **);
+HRESULT WINAPI PropVariantToStringVectorAlloc(const PROPVARIANT *,WCHAR ***,ULONG *);
 
 static BOOL equal(const void *a,const void *b,SIZE_T size)
 {
@@ -27,6 +28,30 @@ static void rejects(LPCWSTR input,REFIID iid,HRESULT expected,UINT exit)
 {
     void *out=(void *)1;
     if (PSGetPropertyDescriptionListFromString(input,iid,&out)!=expected || out) ExitProcess(exit);
+}
+
+static void check_string_vector(void)
+{
+    HMODULE module=GetModuleHandleW(L"combase.dll");
+    if (!module) return;
+    void (WINAPI *release)(void *)=(void *)GetProcAddress(module,"CoTaskMemFree");
+    if (!release) ExitProcess(120);
+    PROPVARIANT value={0};
+    WCHAR **out=(void *)1;
+    ULONG count=32;
+    if (PropVariantToStringVectorAlloc(&value,&out,&count)!=E_INVALIDARG || out || count) ExitProcess(121);
+    WCHAR first[]=L"author 유니코드";
+    WCHAR *items[]={first,L"second"};
+    value.vt=VT_VECTOR|VT_LPWSTR;
+    value.calpwstr.cElems=2;
+    value.calpwstr.pElems=items;
+    /* The fixture allocator holds one block. The first string allocation
+     * must fail and release the already allocated vector. */
+    if (PropVariantToStringVectorAlloc(&value,&out,&count)!=E_OUTOFMEMORY || out || count) ExitProcess(122);
+    value.calpwstr.cElems=0;
+    value.calpwstr.pElems=NULL;
+    if (PropVariantToStringVectorAlloc(&value,&out,&count) || count || !out) ExitProcess(123);
+    release(out);
 }
 
 /* Exercise the exact native COMDLG-shaped named import and type flag
@@ -340,5 +365,6 @@ void start(void)
         IUnknown_QueryInterface((IUnknown *)other,&execute_key_store_iid,(void **)&empty)!=S_OK ||
         other!=empty || empty->lpVtbl->Release(empty)!=1 ||
         IUnknown_Release((IUnknown *)other)!=0) ExitProcess(66);
+    check_string_vector();
     ExitProcess(42);
 }
