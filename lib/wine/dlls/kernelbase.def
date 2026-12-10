@@ -162,6 +162,7 @@ SetEndOfFile @200
 GetFileAttributesW @201
 PathFileExistsW @202
 GetFileAttributesExW @205
+CreateDirectoryW @206
 RegCreateKeyW=execute_RegCreateKeyW @203
 RegCreateKeyExW=advapi32.RegCreateKeyExW @204
 IsProcessorFeaturePresent @157

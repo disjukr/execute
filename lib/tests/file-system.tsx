@@ -20,6 +20,8 @@ const storage = memoryFileSystem({ [path]: exe });
 let exeReads = 0;
 const saved = document.querySelector<HTMLOutputElement>("#saved")!;
 const fileSystem = {
+  createDirectory: storage.createDirectory,
+  stat: storage.stat,
   readFile(name: string) {
     if (name.toLowerCase() === path.toLowerCase()) {
       saved.dataset.exeReads = String(++exeReads);

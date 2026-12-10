@@ -1,6 +1,7 @@
 import type { ExecuteFileSystem } from "./file-system";
 
 type Request =
+  | { op: "fileCreateDirectory"; path: string }
   | {
       op: "fileOpen";
       path: string;
@@ -70,10 +71,11 @@ export function guestFiles(fs: ExecuteFileSystem) {
     if (!state.pending && !state.handles.size) volume.delete(key);
   }
   async function request(pid: number, q: Request): Promise<Reply> {
-    const file = q.op === "fileOpen" ? undefined : handles.get(q.handle);
-    if (q.op !== "fileOpen" && file?.pid !== pid)
+    const byPath = q.op === "fileOpen" || q.op === "fileCreateDirectory";
+    const file = byPath ? undefined : handles.get(q.handle);
+    if (!byPath && file?.pid !== pid)
       return { status: INVALID_HANDLE };
-    const path = q.op === "fileOpen" ? q.path : file!.path;
+    const path = byPath ? q.path : file!.path;
     const key = path.toLowerCase();
     const state = volume.get(key) ?? {
       tail: Promise.resolve(),
@@ -85,6 +87,12 @@ export function guestFiles(fs: ExecuteFileSystem) {
     const result = state.tail
       .then(async (): Promise<Reply> => {
         if (disposed || exited.has(pid)) return { status: 6 };
+        if (q.op === "fileCreateDirectory") {
+          if (!fs.createDirectory) return { status: ACCESS_DENIED };
+          const result = await fs.createDirectory(path);
+          return { status: result === "created" ? 0 : result === "exists" ? ALREADY_EXISTS :
+            result === "missingParent" ? 3 : ACCESS_DENIED };
+        }
         if (q.op === "fileOpen") {
           const read = !!(
             q.access &

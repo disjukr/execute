@@ -38,10 +38,18 @@ static const char *update(void)
     if (!CloseHandle(f)) return "Close failed";
 #ifdef _WIN64
     HMODULE kb = LoadLibraryW(L"kernelbase.dll");
+    BOOL (WINAPI *mkdir_guest)(LPCWSTR,LPSECURITY_ATTRIBUTES) =
+        kb ? (void *)GetProcAddress(kb,"CreateDirectoryW") : NULL;
     DWORD (WINAPI *attributes)(LPCWSTR) = kb ? (void *)GetProcAddress(kb, "GetFileAttributesW") : NULL;
     if (!attributes || attributes(L"save.dat") != FILE_ATTRIBUTE_NORMAL ||
         attributes(L"unwritten.dat") != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND)
         return "Attribute query failed";
+    if (!mkdir_guest || (!mkdir_guest(L"Writer-cache",NULL) && GetLastError()!=ERROR_ALREADY_EXISTS) ||
+        attributes(L"writer-CACHE")!=FILE_ATTRIBUTE_DIRECTORY ||
+        mkdir_guest(L"Writer-cache",NULL) || GetLastError()!=ERROR_ALREADY_EXISTS ||
+        mkdir_guest(L"save.dat",NULL) || GetLastError()!=ERROR_ALREADY_EXISTS ||
+        mkdir_guest(L"absent-parent\\child",NULL) || GetLastError()!=ERROR_PATH_NOT_FOUND)
+        return "Create directory failed";
     BOOL (WINAPI *extended)(LPCWSTR,GET_FILEEX_INFO_LEVELS,void *) =
         (void *)GetProcAddress(kb, "GetFileAttributesExW");
     WIN32_FILE_ATTRIBUTE_DATA info;

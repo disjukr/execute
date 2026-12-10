@@ -92,6 +92,11 @@ function HostTest() {
         if (wineGui && wineGuiNameFromPath(path)) throw Error("The Wine GUI overlay is read-only");
         await post("write?" + new URLSearchParams({ path }), new Uint8Array(bytes), scope.signal);
       };
+      if (writable) fileSystem.createDirectory = async path => {
+        if (wineGui && wineGuiNameFromPath(path)) return "exists";
+        const response = await post("mkdir?" + new URLSearchParams({path}), undefined, scope.signal, true);
+        return response ? await response.json() : "missingParent";
+      };
       const registry: ExecuteRegistry = {
         async hasKey(key, signal) {
           return !!await (await post("registry/key", JSON.stringify(key), signal))!.json();

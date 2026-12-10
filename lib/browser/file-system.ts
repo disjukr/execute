@@ -47,6 +47,9 @@ export interface ExecuteFileSystem {
   ): FileContents | undefined | Promise<FileContents | undefined>;
   /** Replace the entire file. Resolve after the new contents are available to readers. */
   writeFile?(path: string, contents: Uint8Array): void | Promise<void>;
+  /** Create one directory atomically. Its parent must already exist. */
+  createDirectory?(path: string): "created" | "exists" | "missingParent" |
+    Promise<"created" | "exists" | "missingParent">;
   /** Watch a guest directory. Resolve only once the watch and its initial
    * baseline are installed; reject rather than advertising a partial recursive
    * watch. Paths in events are absolute guest Windows paths. Only report
@@ -62,14 +65,36 @@ export interface ExecuteFileSystem {
 
 export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
   const files = new Map<string, FileContents>();
+  const directories = new Set<string>();
   const key = (path: string) => windowsPath(path).toLowerCase();
-  for (const [path, contents] of Object.entries(initial))
-    files.set(key(path), contents);
+  function store(path: string, contents: FileContents) {
+    const name = key(path);
+    if (name.length === 3 || directories.has(name)) throw Error("Path is a directory");
+    for (let i = 3; i < name.length; i++) {
+      if (name[i] === "\\" && files.has(name.slice(0, i))) throw Error("Parent is a file");
+    }
+    directories.add(name.slice(0, 3));
+    for (let i = 3; i < name.length; i++)
+      if (name[i] === "\\") directories.add(name.slice(0, i));
+    files.set(name, contents);
+  }
+  for (const [path, contents] of Object.entries(initial)) store(path, contents);
   return {
-    readFile: (path: string) => files.get(key(path)),
-    writeFile(path: string, contents: FileContents) {
-      files.set(key(path), contents);
+    stat(path: string, _fields?: {temporary?: true; driveType?: true}): ExecuteFileStat | undefined {
+      const name = key(path), file = files.get(name);
+      if (file) return {kind: "file", size: file instanceof Blob ? file.size : file.length};
+      if (directories.has(name)) return {kind: "directory"};
     },
+    createDirectory(path: string): "created" | "exists" | "missingParent" {
+      const name = key(path);
+      if (directories.has(name) || files.has(name)) return "exists";
+      const parent = name.slice(0, Math.max(3, name.lastIndexOf("\\")));
+      if (!directories.has(parent)) return "missingParent";
+      directories.add(name);
+      return "created";
+    },
+    readFile: (path: string) => files.get(key(path)),
+    writeFile: store,
     removeFile(path: string) {
       files.delete(key(path));
     },

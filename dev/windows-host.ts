@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { readFile, realpath, rename, stat, unlink } from "node:fs/promises";
+import { mkdir, readFile, realpath, rename, stat, unlink } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join, win32 } from "node:path";
 import { createInterface } from "node:readline";
@@ -189,7 +189,7 @@ export function windowsHostPlugin(): Plugin {
       async function route(req: IncomingMessage, res: ServerResponse, url: URL) {
         const operation = url.pathname.slice(endpoint.length + 1);
         if (!authorized(req, token)) throw new HttpError(403, "Not authorized for Windows host tests");
-        if (operation === "read" || operation === "write") {
+        if (operation === "read" || operation === "write" || operation === "mkdir") {
           const path = drivePath(url.searchParams.get("path"));
           if (operation === "read") {
             if (!(await stat(path)).isFile()) throw new HttpError(404, "File not found");
@@ -202,6 +202,15 @@ export function windowsHostPlugin(): Plugin {
           if (rel === ".." || rel.startsWith("..\\") || win32.isAbsolute(rel))
             throw new HttpError(403, "File writes are restricted to the configured test directory");
           const target = win32.join(parent, win32.basename(path));
+          if (operation === "mkdir") {
+            const outcome = await mkdir(target).then(() => "created", (error: NodeJS.ErrnoException) => {
+              if (error.code === "EEXIST") return "exists";
+              throw error;
+            });
+            res.setHeader("Content-Type", "application/json");
+            res.end(JSON.stringify(outcome));
+            return;
+          }
           const tmp = win32.join(parent, ".execute-" + randomBytes(16).toString("hex") + ".tmp");
           try {
             await pipeline(req, createWriteStream(tmp, { flags: "wx" }));

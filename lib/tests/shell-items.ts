@@ -19,6 +19,7 @@ const files: ExecuteFileSystem = memoryFileSystem({
   [target]: await fetch("./shell-items.exe").then(response => response.blob()),
 });
 const useAllocator = (!temporary && mode === "2") || ((bindFolderParent || withParent) && mode === "1");
+if (mode === "0") delete files.stat; // Exercise a provider with no metadata capability.
 if (useAllocator) {
   const allocator = bindFolderParent || withParent ? "shell-parent-array-allocator.dll" : "shell-allocator.dll";
   const file = await fetch("./" + allocator).then(response => response.blob());

@@ -18,6 +18,7 @@ const files: ExecuteFileSystem = memoryFileSystem({
   [path]: await fetch("./" + filename).then(response => response.blob()),
 });
 const userFolders = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
+delete files.stat; // Each mode supplies only the provider capabilities under test.
 const profile = "D:\\Profiles\\测试";
 const cloneRoot="E:\\Workspaces\\共有\\";
 const cloneRegistry: ExecuteRegistry = {

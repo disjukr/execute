@@ -58,6 +58,20 @@ BOOL WINAPI SetCurrentDirectoryW(LPCWSTR input)
 #include "../../process/process-services.h"
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 
+BOOL WINAPI CreateDirectoryW(LPCWSTR name,LPSECURITY_ATTRIBUTES security)
+{
+    if (!name || !*name) { SetLastError(ERROR_PATH_NOT_FOUND); return FALSE; }
+    if (security && security->lpSecurityDescriptor) { SetLastError(ERROR_NOT_SUPPORTED); return FALSE; }
+    WCHAR path[MAX_PATH];
+    DWORD length=GetFullPathNameW(name,MAX_PATH,path,NULL);
+    if (!length) return FALSE;
+    if (length>=MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return FALSE; }
+    while (length>3 && path[length-1]==L'\\') path[--length]=0;
+    DWORD status=GuiRequest(NULL,GUI_CREATE_DIRECTORY,0,(unsigned *)path);
+    if (status) SetLastError(status);
+    return !status;
+}
+
 static DWORD query_file_attributes(LPCWSTR name, WIN32_FILE_ATTRIBUTE_DATA *info)
 {
     if (!name || !*name) { SetLastError(ERROR_PATH_NOT_FOUND); return INVALID_FILE_ATTRIBUTES; }

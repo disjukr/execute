@@ -45,6 +45,7 @@ try {
   for (const key of Object.keys(process.env))
     if (key.startsWith("EXECUTE_WINDOWS_")) delete process.env[key];
   process.env.EXECUTE_WINDOWS_EXE = missing;
+  process.env.EXECUTE_WINDOWS_WRITE_ROOT = scratch;
   server = await createServer({
     root,
     configFile: join(root, "dev", "vite.config.ts"),
@@ -74,6 +75,14 @@ try {
   const metadata = await reply.json(), native = await stat(fixture("success.exe"), {bigint: true});
   assert.equal(metadata.size, Number(native.size));
   assert.equal(BigInt(metadata.lastWriteTime), (native.mtimeNs + 11644473600000000000n) / 100n);
+  const directoryURL = new URL("/__execute_windows_host/mkdir", host.origin);
+  directoryURL.searchParams.set("path", fixture("new directory"));
+  for (const expected of ["created", "exists"]) {
+    const reply = await fetch(directoryURL, {method: "POST",
+      headers: {origin: host.origin, authorization: "Bearer " + host.hash.slice(1)}});
+    assert.equal(await reply.json(), expected);
+  }
+  assert.ok((await stat(fixture("new directory"))).isDirectory());
   const runtime = await fetch(new URL("/execute-runtime/process.wasm", url));
   assert.equal(runtime.headers.get("content-type"), "application/wasm", "Build the runtime before testing");
   await runtime.body?.cancel();
