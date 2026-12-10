@@ -1,4 +1,4 @@
-/* The top-level subset of Wine win32u/window.c NtUserSetWindowPos
+/* The same-thread subset of Wine win32u/window.c NtUserSetWindowPos
  * and NtUserMoveWindow. The host has no z-order or activation transaction. */
 #ifndef EXECUTE_USER32_WINE_GDI_WINDOW_FIXTURE
 __declspec(dllimport) BOOL DisplayResizeDC(HDC,int,int);
@@ -15,7 +15,7 @@ static BOOL position_flags_supported(UINT flags)
     return (flags&WINDOW_POSITION_REQUIRED)==WINDOW_POSITION_REQUIRED && !(flags&~WINDOW_POSITION_ALLOWED);
 }
 
-static BOOL set_top_level_window_position(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,UINT flags)
+static BOOL set_window_position(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,UINT flags)
 {
     if (!position_flags_supported(flags)) {
         SetLastError(ERROR_NOT_SUPPORTED);
@@ -24,10 +24,6 @@ static BOOL set_top_level_window_position(HWND hwnd,HWND after,INT x,INT y,INT c
     if (!hwnd || (UINT_PTR)hwnd>UINT32_MAX || GetWindowThreadProcessId(hwnd,NULL)!=GetCurrentThreadId() ||
         !DisplayWindowDC(hwnd)) {
         SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return FALSE;
-    }
-    if (GetWindowLongW(hwnd,GWL_STYLE)&WS_CHILD) {
-        SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
     }
     WNDPROC proc=window_procedure(hwnd);
@@ -40,6 +36,12 @@ static BOOL set_top_level_window_position(HWND hwnd,HWND after,INT x,INT y,INT c
     }
     RECT outer;
     if (!GetWindowRect(hwnd,&outer)) return FALSE;
+    if (GetWindowLongW(hwnd,GWL_STYLE)&WS_CHILD) {
+        POINT first={outer.left,outer.top},last={outer.right,outer.bottom};
+        const HWND parent=GetParent(hwnd);
+        if (!parent || !ScreenToClient(parent,&first) || !ScreenToClient(parent,&last)) return FALSE;
+        outer=(RECT){first.x,first.y,last.x,last.y};
+    }
     if (pos.flags&SWP_NOMOVE) { pos.x=outer.left; pos.y=outer.top; }
     if (pos.flags&SWP_NOSIZE) { pos.cx=outer.right-outer.left; pos.cy=outer.bottom-outer.top; }
     const BOOL move=pos.x!=outer.left || pos.y!=outer.top;
@@ -72,7 +74,7 @@ static BOOL set_top_level_window_position(HWND hwnd,HWND after,INT x,INT y,INT c
 
 BOOL WINAPI SetWindowPos(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,UINT flags)
 {
-    return set_top_level_window_position(hwnd,after,x,y,cx,cy,flags);
+    return set_window_position(hwnd,after,x,y,cx,cy,flags);
 }
 #endif
 
@@ -83,13 +85,16 @@ BOOL WINAPI MoveWindow(HWND hwnd,INT x,INT y,INT cx,INT cy,BOOL repaint)
 }
 
 #ifndef EXECUTE_USER32_CHILD_POSITION_FIXTURE
-static void top_level_position_changed(HWND hwnd,const WINDOWPOS *pos)
+static void window_position_changed(HWND hwnd,const WINDOWPOS *pos)
 {
     if (pos->hwnd!=hwnd) return;
     WNDPROC proc=window_procedure(hwnd);
     POINT origin={0};
-    if (proc && !(pos->flags&WINDOW_POSITION_NOCLIENTMOVE) && ClientToScreen(hwnd,&origin))
-        CallWindowProcW(proc,hwnd,WM_MOVE,0,MAKELPARAM(origin.x,origin.y));
+    if (proc && !(pos->flags&WINDOW_POSITION_NOCLIENTMOVE) && ClientToScreen(hwnd,&origin)) {
+        const HWND parent=(GetWindowLongW(hwnd,GWL_STYLE)&WS_CHILD) ? GetParent(hwnd) : NULL;
+        if (!parent || ScreenToClient(parent,&origin))
+            CallWindowProcW(proc,hwnd,WM_MOVE,0,MAKELPARAM(origin.x,origin.y));
+    }
     RECT rect;
     if (!(pos->flags&WINDOW_POSITION_NOCLIENTSIZE) && (proc=window_procedure(hwnd)) &&
         GetClientRect(hwnd,&rect))

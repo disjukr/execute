@@ -425,10 +425,10 @@ EXPORT("openChildWindow") unsigned open_child_window(unsigned tid,user_handle_t 
 {
     current=get_ptid_entry(tid);
     struct window *p=get_user_object(parent,NTUSER_OBJ_WINDOW);
-    const unsigned allowed=WS_CHILD|WS_VISIBLE|WS_DISABLED|WS_TABSTOP|WS_GROUP|
+    const unsigned allowed=WS_CHILD|WS_VISIBLE|WS_DISABLED|WS_TABSTOP|WS_GROUP|WS_BORDER|WS_VSCROLL|WS_HSCROLL|
         WS_CLIPSIBLINGS|WS_CLIPCHILDREN|0xffff;
     if (!current || !display_desktop || !p || p->handle!=parent || !(style&WS_CHILD) ||
-        (style&~allowed) || (ex&~(WS_EX_NOPARENTNOTIFY|WS_EX_CONTROLPARENT)) ||
+        (style&~allowed) || (ex&~(WS_EX_NOPARENTNOTIFY|WS_EX_CONTROLPARENT|WS_EX_CLIENTEDGE)) ||
         !width || !height || width>4096 || height>4096 || length>MAX_ATOM_LEN ||
         x<INT_MIN+4096 || y<INT_MIN+4096 || x>INT_MAX-4096 || y>INT_MAX-4096)
         return 0;
@@ -552,11 +552,15 @@ EXPORT("windowPosition") int window_position(unsigned tid,unsigned hwnd,unsigned
     current=get_ptid_entry(tid);
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
     if (!current || !display_desktop || !w || w->thread!=current || w->handle!=hwnd ||
-        w->parent!=display_desktop->top_window || !w->frame_recorded || !w->has_surface_geometry ||
+        !w->parent || !w->frame_recorded || !w->has_surface_geometry ||
         w->in_destroy || w->dwm_cloaked || w->shared->ansi || modal_input_blocked(w) ||
-        (w->shared->info.style.ws&(WS_CHILD|WS_MINIMIZE)) ||
+        (w->shared->info.style.ws&WS_MINIMIZE) ||
         (w->shared->info.style.ex&WS_EX_LAYERED) || action>WINDOW_POSITION_RESTORE) return 0;
     const unsigned style=w->shared->info.style.ws;
+    if (style&WS_CHILD) {
+        if (w->parent==display_desktop->top_window || w->parent->thread!=current ||
+            w->parent->in_destroy || action>WINDOW_POSITION_COMMIT) return 0;
+    } else if (w->parent!=display_desktop->top_window) return 0;
     const bool maximize=action==WINDOW_POSITION_VALIDATE_MAXIMIZE || action==WINDOW_POSITION_MAXIMIZE;
     const bool restore=action==WINDOW_POSITION_VALIDATE_RESTORE || action==WINDOW_POSITION_RESTORE;
     if (restore!=!!(style&WS_MAXIMIZE) ||

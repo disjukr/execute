@@ -1180,6 +1180,10 @@ failure:
 }
 #endif
 
+#if defined(_WIN64) && !defined(EXECUTE_USER32_EDIT_FIXTURE)
+#include "user32-edit.h"
+#endif
+
 static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL unicode)
 {
     BOOL message_only=cs->hwndParent==HWND_MESSAGE;
@@ -1202,6 +1206,9 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
         return create_visible_child_fixture(cs,name,unicode,0);
 #endif
     const BOOL child=(cs->style&WS_CHILD) && !message_only;
+#if defined(_WIN64) && !defined(EXECUTE_USER32_EDIT_FIXTURE)
+    if (child && unicode) name=production_edit_class(name);
+#endif
 #ifdef _WIN64
     if (child && (!unicode || !cs->hwndParent || (cs->style&WS_POPUP))) {
         SetLastError(!cs->hwndParent ? ERROR_INVALID_WINDOW_HANDLE : ERROR_NOT_SUPPORTED);
@@ -1559,7 +1566,10 @@ LRESULT WINAPI SendMessageW(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam)
 static INT copy_caption(HWND hwnd,WNDPROC proc,BOOL source_ansi,BOOL output_ansi,void *out,INT cap)
 {
     if (out && cap<=0) return 0;
-    const INT maximum=source_ansi ? 4*GUEST_WINDOW_CAPTION_MAX : GUEST_WINDOW_CAPTION_MAX;
+    INT maximum=source_ansi ? 4*GUEST_WINDOW_CAPTION_MAX : GUEST_WINDOW_CAPTION_MAX;
+#if !defined(EXECUTE_USER32_EDIT_FIXTURE)
+    if (proc && edit_state(hwnd)) maximum=INT_MAX-1;
+#endif
     if (source_ansi==output_ansi) {
         if (!out) {
             LRESULT size=proc ? proc(hwnd,WM_GETTEXTLENGTH,0,0) : ReadWindowCaption(hwnd,NULL,0);
@@ -1682,15 +1692,17 @@ INT WINAPI InternalGetWindowText(HWND hwnd,LPWSTR text,INT capacity)
  * messages. The same-thread Unicode path does not need marshaling. */
 LRESULT WINAPI SendDlgItemMessageW(HWND dialog,INT id,UINT message,WPARAM wparam,LPARAM lparam)
 {
+    const HWND child=GetDlgItem(dialog,id);
+#if !defined(EXECUTE_USER32_EDIT_FIXTURE)
+    if (child && edit_state(child)) return SendMessageW(child,message,wparam,lparam);
+#endif
     if (message==BM_SETCHECK || message==BM_GETCHECK) {
-        const HWND child=GetDlgItem(dialog,id);
         return child ? SendMessageW(child,message,wparam,lparam) : 0;
     }
     if (!is_caption_message(message)) {
         SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
         return 0;
     }
-    const HWND child=GetDlgItem(dialog,id);
     WNDPROC proc;
     BOOL ansi;
     /* Messages go to the actual subclass, without a stored caption or
@@ -1765,7 +1777,7 @@ LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #endif
 #if defined(_WIN64) && !defined(EXECUTE_USER32_CHILD_POSITION_FIXTURE)
     if (msg==WM_WINDOWPOSCHANGED && l) {
-        top_level_position_changed(hwnd,(const WINDOWPOS *)l);
+        window_position_changed(hwnd,(const WINDOWPOS *)l);
         return 0;
     }
 #endif
