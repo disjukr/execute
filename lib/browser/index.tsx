@@ -40,7 +40,7 @@ export {
   type FileContents,
 } from "./file-system.js";
 
-export type { ExecuteLocale } from "./launch";
+export type { ExecuteLocale, ExecutePrinter } from "./launch";
 
 export type { LaunchSpec, ExecuteWindowsPackageData } from "./launch-spec";
 export type {
@@ -56,6 +56,7 @@ export interface DesktopShortcut extends LaunchSpec {
   label?: string;
 }
 export interface ExecuteDesktopProps {
+  printer?: import("./launch").ExecutePrinter;
   /** Public directory containing the runtime assets. Defaults to ./execute-runtime/. */
   assetsURL?: string | URL;
   muted?: boolean;
@@ -920,6 +921,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       fileSystem,
       updateRecentDocuments: update => updateRecentDocuments(fileSystem, controller.signal, update),
       registry: props.registry,
+      printer: props.printer,
       dllSearch: props.dllSearch,
       apiSetSchema: props.apiSetSchema,
       display: area,

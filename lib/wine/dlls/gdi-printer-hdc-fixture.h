@@ -1,20 +1,21 @@
-/* Test-only printer metrics physical device: no bitmap, writer or HWND. */
+/* A private printer physical device with spooler-supplied metrics. */
 #include "../print/printer-profile.h"
 
-struct fixture_printer_device {
+struct printer_device {
     browser_device base;
     struct print_printer_metrics metrics;
     short x_dpi, y_dpi;
+    BOOL document;
 };
-static const struct gdi_dc_funcs fixture_printer_driver={.pSelectBrush=select_brush};
+static const struct gdi_dc_funcs printer_driver={.pSelectBrush=select_brush};
 
-static struct fixture_printer_device *as_fixture_printer(DC *dc)
+static struct printer_device *as_printer_device(DC *dc)
 {
-    return dc->physDev->funcs==&fixture_printer_driver ?
-        (struct fixture_printer_device *)dc->physDev : NULL;
+    return dc->physDev->funcs==&printer_driver ?
+        (struct printer_device *)dc->physDev : NULL;
 }
 
-HDC WINAPI CreateFixturePrinterDC(const struct print_printer_profile *profile)
+static HDC create_printer_dc(const struct print_printer_profile *profile)
 {
     if (!profile) return NULL;
     struct print_printer_provider *provider=calloc(1,sizeof(*provider));
@@ -38,9 +39,9 @@ HDC WINAPI CreateFixturePrinterDC(const struct print_printer_profile *profile)
 
     DC *dc=alloc_dc_ptr(NTGDI_OBJ_DC);
     if (!dc) return NULL;
-    struct fixture_printer_device *printer=calloc(1,sizeof(*printer));
+    struct printer_device *printer=calloc(1,sizeof(*printer));
     if (!printer) { free_dc_ptr(dc); return NULL; }
-    printer->base.dev=(struct gdi_physdev){&fixture_printer_driver,dc->physDev,dc->hSelf};
+    printer->base.dev=(struct gdi_physdev){&printer_driver,dc->physDev,dc->hSelf};
     printer->base.dpi_scale=1;
     printer->base.tid=GetCurrentThreadId();
     printer->metrics=metrics;
@@ -54,7 +55,14 @@ HDC WINAPI CreateFixturePrinterDC(const struct print_printer_profile *profile)
     return hdc;
 }
 
-static INT fixture_printer_caps(const struct fixture_printer_device *printer,INT index)
+#ifdef EXECUTE_TEST_GDI_PRINTER_METRICS
+HDC WINAPI CreateFixturePrinterDC(const struct print_printer_profile *profile)
+{
+    return create_printer_dc(profile);
+}
+#endif
+
+static INT printer_caps(const struct printer_device *printer,INT index)
 {
     if (printer->base.tid!=GetCurrentThreadId()) return 0;
     RECT visible=printer->metrics.printable_pixels;

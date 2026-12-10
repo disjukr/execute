@@ -1,12 +1,11 @@
 #define _GDI32_
 #include <windows.h>
+#include <winspool.h>
 #include <limits.h>
 #include "wine/list.h"
 #include "wine-gdi-types.h"
-#ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
 #include "../../process/process-services.h"
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
-#endif
 
 /* Wine's Unix mutex is recursive. Use the existing guest NTDLL lock so it
  * remains recursive across GDI_GetObjPtr / GDI_inc_ref_count. */
@@ -984,9 +983,7 @@ static void free_dc_ptr(DC *dc)
     free_dc_attr(dc->attr);
     free(dc);
 }
-#ifdef EXECUTE_TEST_GDI_PRINTER_METRICS
 #include "gdi-printer-hdc-fixture.h"
-#endif
 static BOOL scaled_backing_dimensions(INT *width,INT *height,INT scale)
 {
     if (scale<=0 || *width<=0 || *height<=0 ||
@@ -1030,27 +1027,26 @@ HDC DisplayDC(HWND hwnd,int width,int height,HMENU menu)
 {
     return create_display_dc(hwnd,width,height,menu,1);
 }
-#ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
-/* Only the default guest display is modeled in this fixture. Unlike Wine's
- * actual display driver, there is no shared raster behind this information
- * DC: never capture host pixels or substitute a private blank bitmap. */
-static BOOL default_display_name(LPCWSTR name)
+/* Named display drivers bypass the spooler, as in Wine gdi32/dc.c. */
+static BOOL device_name_is(LPCWSTR name, LPCWSTR token)
 {
     if (!name) return FALSE;
-    const WCHAR token[]=L"DISPLAY";
-    for (UINT i=0;i<ARRAYSIZE(token);i++) {
+    for (UINT i=0;;i++) {
         WCHAR ch=name[i];
         if (ch>=L'a' && ch<=L'z') ch-=L'a'-L'A';
         if (ch!=token[i]) return FALSE;
+        if (!ch) return TRUE;
     }
-    return TRUE;
+}
+static BOOL default_display_name(LPCWSTR name)
+{
+    return device_name_is(name, L"DISPLAY");
 }
 
-HDC WINAPI CreateDCW(LPCWSTR driver,LPCWSTR device,LPCWSTR port,const DEVMODEW *mode)
+#ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
+/* The fixture supplies display metrics without modeling a screen raster. */
+static HDC create_display_metrics_dc(void)
 {
-    (void)port;
-    if (!default_display_name(driver) || device || mode) return NULL;
-
     unsigned size[2];
     if (!GuiRequest(NULL,GUI_SCREEN_DIMENSION,SCREEN_DIMENSION_SNAPSHOT,size) ||
         !size[0] || !size[1] || size[0]>INT_MAX || size[1]>INT_MAX) return NULL;
@@ -1071,6 +1067,44 @@ HDC WINAPI CreateDCW(LPCWSTR driver,LPCWSTR device,LPCWSTR port,const DEVMODEW *
     return hdc;
 }
 #endif
+
+HDC WINAPI CreateDCW(LPCWSTR driver, LPCWSTR device, LPCWSTR port, const DEVMODEW *mode)
+{
+    if (default_display_name(driver) || default_display_name(device)) {
+#ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
+        if (default_display_name(driver) && !device && !mode)
+            return create_display_metrics_dc();
+#endif
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+
+    /* The Wine printer path resolves a driver and opens the named queue.
+     * Guest print destinations must come from the embedding, never Windows. */
+    HMODULE spooler = GetModuleHandleW(L"winspool.drv");
+    if (!spooler) spooler = LoadLibraryW(L"winspool.drv");
+    if (!spooler) return NULL;
+    BOOL (WINAPI *open)(LPWSTR, LPHANDLE, LPPRINTER_DEFAULTSW) =
+        (void *)GetProcAddress(spooler, "OpenPrinterW");
+    BOOL (WINAPI *close)(HANDLE) = (void *)GetProcAddress(spooler, "ClosePrinter");
+    HANDLE printer;
+    PRINTER_DEFAULTSW defaults = {NULL, (DEVMODEW *)mode, PRINTER_ACCESS_USE};
+    if (!open || !close || !open((WCHAR *)device, &printer, &defaults)) return NULL;
+    BOOL (WINAPI *get_profile)(HANDLE, struct print_printer_profile *) =
+        (void *)GetProcAddress(spooler, "ExecuteGetPrinterProfile");
+    struct print_printer_profile profile;
+    BOOL ok = get_profile && get_profile(printer, &profile);
+    close(printer);
+    if (!ok) return NULL;
+    if ((port && *port) || (driver && *driver && !device_name_is(driver, L"WINSPOOL"))) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    HDC hdc = create_printer_dc(&profile);
+    if (!hdc) SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+    return hdc;
+}
+
 #ifdef EXECUTE_TEST_GDI_SCALED_BACKING
 HDC WINAPI CreateFixtureScaledBackingDC(INT width,INT height,INT scale)
 {
@@ -1100,9 +1134,7 @@ BOOL DisplayResizeDC(HDC hdc,int width,int height)
 #ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
     if (dev->display_metrics_only) { release_dc_ptr(dc); return FALSE; }
 #endif
-#ifdef EXECUTE_TEST_GDI_PRINTER_METRICS
-    if (as_fixture_printer(dc)) { release_dc_ptr(dc); return FALSE; }
-#endif
+    if (as_printer_device(dc)) { release_dc_ptr(dc); return FALSE; }
     if (!scaled_backing_dimensions(&width,&height,dev->dpi_scale)) {
         release_dc_ptr(dc);
         return FALSE;
@@ -1121,9 +1153,7 @@ HMENU DisplayFreeDC(HDC hdc)
 {
     DC *dc=get_dc_ptr(hdc);
     if (!dc) return NULL;
-#ifdef EXECUTE_TEST_GDI_PRINTER_METRICS
-    if (as_fixture_printer(dc)) { release_dc_ptr(dc); return NULL; }
-#endif
+    if (as_printer_device(dc)) { release_dc_ptr(dc); return NULL; }
     HMENU menu=((browser_device *)dc->physDev)->menu;
     pthread_mutex_lock(&gdi_lock);
     browser_device **p=&devices;
@@ -1243,10 +1273,8 @@ static BOOL get_paint_target(DC *dc,paint_target *target)
 {
     if (dc->physDev==&dc->nulldrv) return FALSE;
     browser_device *device=(browser_device *)dc->physDev;
-#ifdef EXECUTE_TEST_GDI_PRINTER_METRICS
-    struct fixture_printer_device *printer=as_fixture_printer(dc);
+    struct printer_device *printer=as_printer_device(dc);
     if (printer && (printer->base.tid!=GetCurrentThreadId() || !device->bitmap)) return FALSE;
-#endif
     target->bitmap=NULL;
 #ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
     if (device->display_metrics_only) return FALSE;
@@ -1601,9 +1629,8 @@ static HBITMAP allocate_bitmap(int width,int height,UINT bpp,BOOL dib_section,
     if (bits) *bits=b->bits;
     return handle;
 }
-#ifdef EXECUTE_TEST_GDI_PRINTER_METRICS
 #include "gdi-printer-page-fixture.h"
-#endif
+#include "gdi-print-job.h"
 static HBITMAP get_default_bitmap(void)
 {
     pthread_mutex_lock(&gdi_lock);
@@ -1842,15 +1869,15 @@ HDC WINAPI CreateCompatibleDC(HDC parent)
 BOOL WINAPI DeleteDC(HDC h)
 {
     DC *dc=get_dc_ptr(h); if(!dc) return FALSE;
-#ifdef EXECUTE_TEST_GDI_PRINTER_METRICS
-    struct fixture_printer_device *printer=as_fixture_printer(dc);
+    struct printer_device *printer=as_printer_device(dc);
     if (printer) {
         if (printer->base.tid!=GetCurrentThreadId()) { release_dc_ptr(dc); return FALSE; }
-        drop_fixture_printer_page(printer);
+        BOOL abort = printer->document;
+        drop_printer_page(printer);
         free_dc_ptr(dc);
+        if (abort) GuiRequest((HWND)h, GUI_GUEST_PRINT, GUEST_PRINT_ABORT, NULL);
         return TRUE;
     }
-#endif
     BOOL memory=((browser_device *)dc->physDev)->hwnd==NULL;
     release_dc_ptr(dc);
     if(memory) DisplayFreeDC(h);
@@ -1858,14 +1885,12 @@ BOOL WINAPI DeleteDC(HDC h)
 }
 BOOL WINAPI DeleteObject(HGDIOBJ obj)
 {
-#ifdef EXECUTE_TEST_GDI_PRINTER_METRICS
     DC *dc=GDI_GetObjPtr(obj,NTGDI_OBJ_DC);
     if (dc) {
-        BOOL printer=as_fixture_printer(dc)!=NULL;
+        BOOL printer=as_printer_device(dc)!=NULL;
         GDI_ReleaseObj(obj);
         if (printer) return FALSE; /* Only DeleteDC owns this physical device. */
     }
-#endif
     return obj && obj!=stock_bitmap && obj!=white_brush && obj!=black_brush &&
            obj!=hollow_brush && obj!=black_pen &&
            obj!=white_pen && obj!=null_pen && NtGdiDeleteObjectApp(obj);
@@ -1926,9 +1951,7 @@ HGDIOBJ WINAPI SelectObject(HDC h,HGDIOBJ obj)
     if (dc) {
         browser_device *device=(browser_device *)dc->physDev;
         if (dc->physDev!=&dc->nulldrv && !device->hwnd
-#ifdef EXECUTE_TEST_GDI_PRINTER_METRICS
-            && !as_fixture_printer(dc)
-#endif
+            && !as_printer_device(dc)
 #ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
             && !device->display_metrics_only
 #endif
@@ -1951,6 +1974,37 @@ static HBITMAP selected(HDC h) {
     HBITMAP bmp=dc->physDev==&dc->nulldrv ? NULL : ((browser_device *)dc->physDev)->bitmap;
     release_dc_ptr(dc);return bmp;
 }
+
+/* Wine's font driver returns the realized face. Its null driver falls back
+ * to the selected logical font's name when there is no realized face. */
+INT WINAPI GetTextFaceW(HDC hdc, INT count, WCHAR *name)
+{
+    DC *dc = get_dc_ptr(hdc);
+    if (!dc) return 0;
+    browser_device *device = (browser_device *)dc->physDev;
+    struct logical_font *logical = NULL;
+    const WCHAR *face = NULL;
+    if (dc->physDev != &dc->nulldrv && device->selected_face)
+        face = device->selected_face->face.family;
+    else if ((logical = GDI_GetObjPtr(dc->hFont, NTGDI_OBJ_FONT)))
+        face = logical->logfont.lfFaceName;
+
+    INT length = 0;
+    if (face) {
+        while (length < LF_FACESIZE - 1 && face[length]) length++;
+        length++;
+        if (name) {
+            length = min(length, count);
+            if (length > 0) {
+                for (INT i = 0; i < length - 1; i++) name[i] = face[i];
+                name[length - 1] = 0;
+            }
+        }
+    }
+    if (logical) GDI_ReleaseObj(dc->hFont);
+    release_dc_ptr(dc);
+    return length;
+}
 static UINT color_table(HDC h,UINT start,UINT count,RGBQUAD *colors,BOOL set) {
     if (!colors) return 0;
     HBITMAP obj=selected(h);
@@ -1963,18 +2017,16 @@ static UINT color_table(HDC h,UINT start,UINT count,RGBQUAD *colors,BOOL set) {
 UINT WINAPI SetDIBColorTable(HDC h,UINT start,UINT count,const RGBQUAD *colors) {return color_table(h,start,count,(RGBQUAD *)colors,TRUE);}
 UINT WINAPI GetDIBColorTable(HDC h,UINT start,UINT count,RGBQUAD *colors) {return color_table(h,start,count,colors,FALSE);}
 int WINAPI GetDeviceCaps(HDC h,int index) {
-#ifdef EXECUTE_TEST_GDI_PRINTER_METRICS
     DC *printer_dc=get_dc_ptr(h);
     if (printer_dc) {
-        struct fixture_printer_device *printer=as_fixture_printer(printer_dc);
+        struct printer_device *printer=as_printer_device(printer_dc);
         if (printer) {
-            INT result=fixture_printer_caps(printer,index);
+            INT result=printer_caps(printer,index);
             release_dc_ptr(printer_dc);
             return result;
         }
         release_dc_ptr(printer_dc);
     }
-#endif
 #ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
     DC *dc=get_dc_ptr(h);
     if (dc) {

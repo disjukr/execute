@@ -131,4 +131,11 @@ TranslateCharsetInfo @127
 GetObjectType @128
 GetCurrentObject @129
 ExecuteSystemColorBrush @130
+CreateDCW @132
+StartDocW @133
+StartPage @134
+EndPage @135
+EndDoc @136
+AbortDoc @137
 SetAbortProc @131
+GetTextFaceW @141

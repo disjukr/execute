@@ -120,7 +120,15 @@ enum window_service {
     GUI_MODELESS_DIALOG_FIXTURE = 94,
     GUI_DXGI_ADAPTER_KIND = 98,
     GUI_DWM_CAPTION_HIT_FIXTURE = 97,
-    GUI_GUEST_MESSAGE = 99
+    GUI_GUEST_MESSAGE = 99,
+    GUI_GUEST_PRINT = 100
+};
+enum guest_print_action {
+    GUEST_PRINT_PROFILE = 0,
+    GUEST_PRINT_START = 1,
+    GUEST_PRINT_PAGE = 2,
+    GUEST_PRINT_END = 3,
+    GUEST_PRINT_ABORT = 4
 };
 enum guest_message_action {
     GUEST_MESSAGE_PEEK = 0,

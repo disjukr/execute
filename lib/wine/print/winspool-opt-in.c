@@ -116,6 +116,16 @@ static struct handle_slot *lookup(HANDLE printer)
     return NULL;
 }
 
+BOOL WINAPI ExecuteGetPrinterProfile(HANDLE printer, struct print_printer_profile *profile)
+{
+    RtlEnterCriticalSection(&lock);
+    DWORD status = !profile ? ERROR_INVALID_PARAMETER :
+        lookup(printer) ? ERROR_SUCCESS : ERROR_INVALID_HANDLE;
+    if (!status) *profile = provider.profile;
+    RtlLeaveCriticalSection(&lock);
+    return finish(status);
+}
+
 BOOL WINAPI print_winspool_close(HANDLE printer)
 {
     RtlEnterCriticalSection(&lock);

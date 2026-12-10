@@ -4,6 +4,7 @@ import type { ExecuteDllSearch } from "./dll-search";
 import { prepareLaunch, type LaunchSpec } from "./launch-spec";
 import { guestFiles } from "./guest-files";
 import { guestRegistry, type ExecuteRegistry } from "./registry";
+import { guestPrint } from "./guest-print.mjs";
 import { readBytes, type ExecuteFileSystem } from "./file-system";
 import type { RecentDocumentUpdate } from "./recent-documents";
 import { isI386 } from "./pe.js";
@@ -65,7 +66,22 @@ const locales = {
 } as const;
 export type ExecuteLocale = keyof typeof locales;
 
+export interface ExecutePrinter {
+  name: string;
+  paperWidthTenthMm: number;
+  paperHeightTenthMm: number;
+  margins: { left: number; top: number; right: number; bottom: number };
+  xDpi: number;
+  yDpi: number;
+  openPDF(title: string, signal: AbortSignal): Promise<{
+    write(bytes: Uint8Array): void | Promise<void>;
+    close(): void | Promise<void>;
+    abort(reason: unknown): void | Promise<void>;
+  } | undefined>;
+}
+
 interface LaunchOptions {
+  printer?: ExecutePrinter;
   display: HTMLElement;
   assetsURL?: string | URL;
   locale?: ExecuteLocale;
@@ -92,6 +108,7 @@ export async function runExecutable(
     isMuted,
     fileSystem,
     registry,
+    printer,
     dllSearch,
     apiSetSchema,
     signal,
@@ -184,6 +201,7 @@ export async function runExecutable(
       dllSearch,
       apiSetSchema: schema,
       guestRegistry: registry ? guestRegistry(registry, signal) : undefined,
+      guestPrinter: printer ? guestPrint(printer, signal) : undefined,
       readFile: (path: string) => readBytes(fileSystem, path),
     },
   );

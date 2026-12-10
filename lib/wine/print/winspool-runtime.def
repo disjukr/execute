@@ -1,0 +1,7 @@
+LIBRARY winspool.drv
+EXPORTS
+OpenPrinterW
+ClosePrinter
+GetPrinterDriverW
+ExecuteGetPrinterProfile
+GetDefaultPrinterW

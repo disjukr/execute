@@ -12,13 +12,31 @@ try {
   const hasMimeKey = key => key.hive === "HKEY_CLASSES_ROOT" && key.path === ".execmime";
   const mimeType = "application/x-execute-probe";
   const files = memoryFileSystem({[path]: image});
+  const checkPrinting = new URLSearchParams(location.search).has("print");
+  const printChunks = [];
+  let opened = 0, closed = 0, aborted = 0;
+  const printer = checkPrinting ? {
+    name: "Execute PDF Probe",
+    paperWidthTenthMm: 12, paperHeightTenthMm: 12,
+    xDpi: 254, yDpi: 254,
+    margins: {left: 2, top: 2, right: 2, bottom: 2},
+    async openPDF(title) {
+      if (title !== "Print bridge probe") throw Error("Unexpected print title");
+      const job = ++opened;
+      return {
+        write(bytes) { if (job === 1) printChunks.push(bytes.slice()); },
+        close() { closed++; },
+        abort() { aborted++; },
+      };
+    },
+  } : undefined;
   files.stat = (name, fields) => {
     if (fields?.driveType && name === "D:\\") return {kind: "directory", driveType: "network"};
     if (fields?.driveType && name === "C:\\") return {kind: "directory", driveType: "fixed"};
   };
-  result.textContent = await runExecutable({path,args:webgl ? ["G"] : []}, {
+  const exit = await runExecutable({path,args:webgl ? ["G"] : []}, {
     assetsURL: "../assets/", display: document.querySelector("main"),
-    fileSystem: files,
+    fileSystem: files, printer,
     registry: {
       hasKey: hasMimeKey,
       readValue(key, name) {
@@ -30,5 +48,24 @@ try {
     },
     signal: new AbortController().signal, onShellEvent() {},
   });
+  if (checkPrinting && exit === 42) {
+    const bytes = await new Blob(printChunks).arrayBuffer();
+    const pdf = new TextDecoder("latin1").decode(bytes);
+    if (opened !== 2 || closed !== 1 || aborted !== 1 || !pdf.startsWith("%PDF-") ||
+        !pdf.includes("/Subtype /Image")) throw Error("Unexpected guest PDF lifecycle or page");
+    const image = pdf.indexOf("/Subtype /Image");
+    const rasterStart = pdf.indexOf("\nstream\n", image) + 8;
+    const rasterEnd = pdf.indexOf("\nendstream", rasterStart);
+    const raster = new Blob([bytes.slice(rasterStart, rasterEnd)]).stream();
+    const rgb = new Uint8Array(await new Response(
+      pdf.slice(image, rasterStart).includes("/FlateDecode") ?
+        raster.pipeThrough(new DecompressionStream("deflate")) : raster
+    ).arrayBuffer());
+    if (rgb.length !== 12 * 12 * 3 || rgb[0] !== 255 || rgb[(2*12+2)*3] !== 0 ||
+        rgb[(3*12+3)*3] !== 0 || rgb[(4*12+4)*3] !== 255)
+      throw Error("Guest GDI paint did not reach the PDF image");
+    result.dataset.print = "verified";
+  }
+  result.textContent = exit;
 } catch (error) { result.textContent = String(error); }
 </script>

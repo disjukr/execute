@@ -22,6 +22,7 @@ static FARPROC required(HMODULE module,const char *name)
 #include "ole32-compound-storage-probe.h"
 #include "gdiplus-bitmap-probe.h"
 #include "gdi-abort-probe.h"
+#include "print-no-device-probe.h"
 #include "ucrtbase-probe.h"
 
 static int __cdecl stop_initializing(void) { return 17; }
@@ -82,6 +83,7 @@ void start(void)
     check_ole32_compound_storage();
     check_gdiplus_bitmap();
     check_gdi_abort_proc();
+    check_print_no_device();
     check_ucrtbase();
     check_wine_imports();
     static const struct { const WCHAR *dll; const char *symbol; } exports[] = {
