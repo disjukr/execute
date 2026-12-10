@@ -2440,9 +2440,19 @@ static int step(int single_slice) {
             unsigned status=close_guest_section(regs.gpr[1]);
             if (status) set_error(wine_error(status));
             regs.gpr[0]=!status;
+        } else if ((regs.gpr[1] & ~GUEST_TOKEN_MASK) == GUEST_TOKEN_TAG) {
+            unsigned status=close_guest_query_token(regs.gpr[1]);
+            if (status) set_error(wine_error(status));
+            regs.gpr[0]=!status;
         } else regs.gpr[0] = close_handle(regs.gpr[1]);
         break;
     case REG_OPEN: regs.gpr[0]=registry_open(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40),0,0); break;
+    case NT_OPEN_QUERY_TOKEN:
+        regs.gpr[0]=open_guest_query_token(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
+        break;
+    case NT_QUERY_TOKEN:
+        regs.gpr[0]=query_guest_token(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
+        break;
     case REG_CREATE: {
         uint64_t out=stack_argument(64), disposition=stack_argument(72);
         if (!out) regs.gpr[0]=1010; /* ERROR_BADKEY */

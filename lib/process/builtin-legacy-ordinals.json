@@ -168,7 +168,9 @@
     ["VerifyVersionInfoW","kernelbase.VerifyVersionInfoW"],
     ["IsProcessorFeaturePresent","kernelbase.IsProcessorFeaturePresent"],
     ["LocalSize","kernelbase.LocalSize"],
-    ["LocalReAlloc","kernelbase.LocalReAlloc"]
+    ["LocalReAlloc","kernelbase.LocalReAlloc"],
+    ["OpenProcessToken","kernelbase.OpenProcessToken"],
+    ["GetTokenInformation","kernelbase.GetTokenInformation"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -430,7 +432,9 @@
     ["LdrDisableThreadCalloutsForDll","code"],
     ["ApiSetQueryApiSetPresenceEx","code"],
     ["NtQueryInformationFile","code"],
-    ["NtSetInformationFile","code"]
+    ["NtSetInformationFile","code"],
+    ["NtOpenProcessToken","code"],
+    ["NtQueryInformationToken","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
@@ -441,6 +445,8 @@
     ["ConvertStringSidToSidW","sechost.ConvertStringSidToSidW"],
     ["IsTextUnicode","kernelbase.IsTextUnicode"],
     ["RegCreateKeyExW","code"],
-    ["RegCreateKeyW","kernelbase.RegCreateKeyW"]
+    ["RegCreateKeyW","kernelbase.RegCreateKeyW"],
+    ["OpenProcessToken","kernelbase.OpenProcessToken"],
+    ["GetTokenInformation","kernelbase.GetTokenInformation"]
   ]
 }

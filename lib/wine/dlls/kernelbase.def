@@ -181,3 +181,5 @@ GetLocalTime @171
 GetUserDefaultUILanguage @172
 FormatMessageW @173
 K32GetModuleFileNameExW @174
+OpenProcessToken=execute_OpenProcessToken @178
+GetTokenInformation=execute_GetTokenInformation @179
