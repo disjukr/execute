@@ -182,3 +182,4 @@ DialogBoxIndirectParamW @179
 CheckDlgButton @180
 IsDlgButtonChecked @181
 CheckRadioButton @182
+MessageBeep @183

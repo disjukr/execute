@@ -39,3 +39,12 @@ HKL WINAPI GetKeyboardLayout(DWORD thread)
                        (WCHAR *)&layout,sizeof(layout)/sizeof(WCHAR))) return NULL;
     return (HKL)(UINT_PTR)(DWORD)MAKELONG(layout,layout);
 }
+
+/* Wine win32u/sysparams.c uses a single driver bell for every type. The
+ * browser driver uses Wine's default enabled setting and the host volume. */
+BOOL WINAPI MessageBeep(UINT type)
+{
+    (void)type;
+    GuiRequest(NULL,GUI_MESSAGE_BEEP,0,NULL);
+    return TRUE;
+}
