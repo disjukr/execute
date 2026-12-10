@@ -31,6 +31,30 @@ DWORD WINAPI GetCurrentDirectoryW(DWORD capacity,LPWSTR output)
     return result;
 }
 #include "kernelbase-full-path.h"
+BOOL WINAPI SetCurrentDirectoryW(LPCWSTR input)
+{
+    WCHAR path[GUEST_CWD_CAPACITY];
+    DWORD length=GetFullPathNameW(input,GUEST_CWD_CAPACITY,path,NULL);
+    if (!length) return FALSE;
+    if (length>=GUEST_CWD_CAPACITY) {
+        SetLastError(ERROR_FILENAME_EXCED_RANGE);
+        return FALSE;
+    }
+    DWORD attrs=GetFileAttributesW(path);
+    if (attrs==INVALID_FILE_ATTRIBUTES) return FALSE;
+    if (!(attrs&FILE_ATTRIBUTE_DIRECTORY)) {
+        SetLastError(ERROR_DIRECTORY);
+        return FALSE;
+    }
+    /* Drive roots are the CWD namespace represented by the guest PEB adapter. */
+    if (length<3 || !full_path_is_drive(path[0]) || path[1]!=L':' || path[2]!=L'\\') {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    DWORD result=store_guest_directory(path,length);
+    if (result) SetLastError(result);
+    return !result;
+}
 #include "../../process/process-services.h"
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 

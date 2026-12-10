@@ -40,3 +40,24 @@ static DWORD get_current_directory(DWORD capacity,WCHAR *output)
     RtlLeaveCriticalSection(lock);
     return length;
 }
+
+static inline DWORD store_guest_directory(WCHAR path[GUEST_CWD_CAPACITY],UINT length)
+{
+    if (path[length-1]!=L'\\') {
+        if (length+1>=GUEST_CWD_CAPACITY) return ERROR_FILENAME_EXCED_RANGE;
+        path[length++]=L'\\';
+    }
+    path[length]=0;
+    RTL_CRITICAL_SECTION *lock;
+    struct guest_current_directory *dir=lock_current_directory(&lock);
+    if (!dir) return ERROR_ACCESS_DENIED;
+    /* The workspace's directory metadata capability supplies no native handle. */
+    if (dir->handle || (length+1)*sizeof(WCHAR)>dir->capacity) {
+        RtlLeaveCriticalSection(lock);
+        return ERROR_ACCESS_DENIED;
+    }
+    for (UINT i=0;i<=length;++i) dir->path[i]=path[i];
+    dir->length=length*sizeof(WCHAR);
+    RtlLeaveCriticalSection(lock);
+    return ERROR_SUCCESS;
+}

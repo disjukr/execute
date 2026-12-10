@@ -53,8 +53,7 @@ static BOOL shell_resolve_directory(LPCWSTR input,WCHAR out[GUEST_CWD_CAPACITY],
     return TRUE;
 }
 
-/* Native Shell32 returns a Win32 error code, not BOOL or HRESULT. The
- * supported paths change only the guest PEB after workspace verification. */
+/* Native Shell32 returns a Win32 error code rather than BOOL or HRESULT. */
 DWORD WINAPI SheChangeDirExW(LPCWSTR input)
 {
     if (!input) return ERROR_ACCESS_DENIED;
@@ -63,19 +62,5 @@ DWORD WINAPI SheChangeDirExW(LPCWSTR input)
     UINT length;
     if (!shell_resolve_directory(input,path,&length)) return ERROR_ACCESS_DENIED;
     if (GuiRequest(NULL,GUI_SHELL_STAT,0,(unsigned *)path)) return ERROR_ACCESS_DENIED;
-    if (path[length-1]!=L'\\') path[length++]=L'\\';
-    path[length]=0;
-    RTL_CRITICAL_SECTION *lock;
-    struct guest_current_directory *dir=lock_current_directory(&lock);
-    if (!dir) return ERROR_ACCESS_DENIED;
-    /* CurrentDirectory.Handle is zero for our guest, and native directory
-     * handles aren't representable by the workspace's metadata capability. */
-    if (dir->handle || (length+1)*sizeof(WCHAR)>dir->capacity) {
-        RtlLeaveCriticalSection(lock);
-        return ERROR_ACCESS_DENIED;
-    }
-    for (UINT i=0;i<=length;++i) dir->path[i]=path[i];
-    dir->length=length*sizeof(WCHAR);
-    RtlLeaveCriticalSection(lock);
-    return ERROR_SUCCESS;
+    return store_guest_directory(path,length);
 }

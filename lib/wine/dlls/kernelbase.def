@@ -174,3 +174,4 @@ RegCloseKey=advapi32.RegCloseKey @166
 RegGetValueW=execute_RegGetValueW @167
 RegSetKeyValueW=execute_RegSetKeyValueW @168
 FoldStringW @169
+SetCurrentDirectoryW @170
