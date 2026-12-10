@@ -1668,4 +1668,6 @@ LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 
 #ifndef _WIN64
 #include "../wow64/window-api.h"
+#else
+#include "user32-dialog-runtime.h"
 #endif

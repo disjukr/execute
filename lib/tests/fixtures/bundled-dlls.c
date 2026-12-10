@@ -25,6 +25,7 @@ static FARPROC required(HMODULE module,const char *name)
 #include "gdi-abort-probe.h"
 #include "print-no-device-probe.h"
 #include "combase-runtime-probe.h"
+#include "user32-dialog-message-probe.h"
 #include "ucrtbase-probe.h"
 
 static int __cdecl stop_initializing(void) { return 17; }
@@ -110,6 +111,7 @@ void start(void)
     check_gdi_abort_proc();
     check_print_no_device();
     check_combase_runtime();
+    check_dialog_message_routing();
     check_ucrtbase();
     check_wine_imports();
     static const struct { const WCHAR *dll; const char *symbol; } exports[] = {
