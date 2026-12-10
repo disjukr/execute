@@ -47,6 +47,8 @@ export interface ExecuteFileSystem {
   ): FileContents | undefined | Promise<FileContents | undefined>;
   /** Replace the entire file. Resolve after the new contents are available to readers. */
   writeFile?(path: string, contents: Uint8Array): void | Promise<void>;
+  /** Delete one file in this guest namespace. Directories must be rejected. */
+  deleteFile?(path: string): "deleted" | "missing" | "denied" | Promise<"deleted" | "missing" | "denied">;
   /** Create one directory atomically. Its parent must already exist. */
   createDirectory?(path: string): "created" | "exists" | "missingParent" |
     Promise<"created" | "exists" | "missingParent">;
@@ -99,6 +101,11 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
     },
     readFile: (path: string) => files.get(key(path)),
     writeFile: store,
+    deleteFile(path: string): "deleted" | "missing" | "denied" {
+      const name=key(path);
+      if (directories.has(name)) return "denied";
+      return files.delete(name) ? "deleted" : "missing";
+    },
     removeFile(path: string) {
       files.delete(key(path));
     },

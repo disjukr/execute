@@ -205,4 +205,9 @@ EventRegister=ntdll.EtwEventRegister @192
 EventSetInformation=ntdll.EtwEventSetInformation @193
 EventUnregister=ntdll.EtwEventUnregister @194
 EventWriteTransfer=ntdll.EtwEventWriteTransfer @195
+DeleteFileW @196
+GetFileInformationByHandle @197
+FindFirstFileW @198
+FindClose @199
+FindNextFileW @208
 FreeLibrary @209

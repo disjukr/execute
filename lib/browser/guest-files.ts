@@ -3,6 +3,8 @@ import type { ExecuteFileSystem } from "./file-system";
 type Request =
   | { op: "fileDiskSpace"; path: string; buffer: SharedArrayBuffer }
   | { op: "fileCreateDirectory"; path: string }
+  | { op: "fileDelete"; path: string }
+  | { op: "fileHandleStat"; handle: number; buffer: SharedArrayBuffer }
   | {
       op: "fileOpen";
       path: string;
@@ -57,9 +59,13 @@ interface FileState {
 // Separate launches can share the same adapter. Serialize each path's read-modify-write
 // operations, including creation checks, across all desktops using that adapter.
 const volumes = new WeakMap<ExecuteFileSystem, Map<string, FileState>>();
+const volumeIds = new WeakMap<ExecuteFileSystem,{serial: number; next: bigint; files: Map<string,bigint>}>();
+let nextVolumeSerial=1;
 export function guestFiles(fs: ExecuteFileSystem) {
   const volume = volumes.get(fs) ?? new Map<string, FileState>();
   volumes.set(fs, volume);
+  const identity=volumeIds.get(fs) ?? {serial:nextVolumeSerial++,next:1n,files:new Map<string,bigint>()};
+  volumeIds.set(fs,identity);
   const handles = new Map<number, OpenFile>();
   const exited = new Set<number>();
   let disposed = false;
@@ -72,7 +78,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
     if (!state.pending && !state.handles.size) volume.delete(key);
   }
   async function request(pid: number, q: Request): Promise<Reply> {
-    const byPath = q.op === "fileOpen" || q.op === "fileCreateDirectory" || q.op === "fileDiskSpace";
+    const byPath = q.op === "fileOpen" || q.op === "fileCreateDirectory" || q.op === "fileDiskSpace" || q.op === "fileDelete";
     const file = byPath ? undefined : handles.get(q.handle);
     if (!byPath && file?.pid !== pid)
       return { status: INVALID_HANDLE };
@@ -104,6 +110,14 @@ export function guestFiles(fs: ExecuteFileSystem) {
           const result = await fs.createDirectory(path);
           return { status: result === "created" ? 0 : result === "exists" ? ALREADY_EXISTS :
             result === "missingParent" ? 3 : ACCESS_DENIED };
+        }
+        if (q.op === "fileDelete") {
+          if (!fs.deleteFile) return {status:ACCESS_DENIED};
+          // The path provider has no open-handle delete-pending objects.
+          if (state.handles.size) return {status:SHARING_VIOLATION};
+          const result=await fs.deleteFile(path);
+          if (result==="deleted") identity.files.delete(key);
+          return {status:result==="deleted" ? 0 : result==="missing" ? FILE_NOT_FOUND : ACCESS_DENIED};
         }
         if (q.op === "fileOpen") {
           const read = !!(
@@ -171,6 +185,28 @@ export function guestFiles(fs: ExecuteFileSystem) {
           };
         }
         if (!file || !handles.has(q.handle)) return { status: INVALID_HANDLE };
+        if (q.op === "fileHandleStat") {
+          if (!(q.buffer instanceof SharedArrayBuffer) || q.buffer.byteLength!==52) return {status:INVALID_PARAMETER};
+          const info=fs.stat ? await fs.stat(path,{temporary:true}) : undefined;
+          const contents=info?.size===undefined ? await fs.readFile(path) : undefined;
+          if (info?.kind==="directory" || (!info && !contents)) return {status:FILE_NOT_FOUND};
+          const size=info?.size ?? (contents instanceof Blob ? contents.size : contents?.byteLength);
+          if (size===undefined || !Number.isSafeInteger(size) || size<0) return {status:INVALID_PARAMETER};
+          const data=new DataView(q.buffer);
+          data.setUint32(0,info?.temporary ? 0x100 : 0x80,true);
+          const times=[info?.creationTime,info?.lastAccessTime,info?.lastWriteTime];
+          times.forEach((time,i)=>data.setBigUint64(4+i*8,time ?? 0n,true));
+          data.setUint32(28,identity.serial,true);
+          const size64=BigInt(size);
+          data.setUint32(32,Number(size64>>32n),true);
+          data.setUint32(36,Number(size64&0xffffffffn),true);
+          data.setUint32(40,1,true);
+          let id=identity.files.get(key);
+          if (id===undefined) identity.files.set(key,id=identity.next++);
+          data.setUint32(44,Number(id>>32n),true);
+          data.setUint32(48,Number(id&0xffffffffn),true);
+          return {status:0};
+        }
         if (q.op === "fileClose") {
           close(q.handle, file);
           return { status: 0 };

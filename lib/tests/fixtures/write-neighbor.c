@@ -44,12 +44,14 @@ static const char *update(void)
     if (!attributes || attributes(L"save.dat") != FILE_ATTRIBUTE_NORMAL ||
         attributes(L"unwritten.dat") != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND)
         return "Attribute query failed";
-    if (!mkdir_guest || (!mkdir_guest(L"Writer-cache",NULL) && GetLastError()!=ERROR_ALREADY_EXISTS) ||
-        attributes(L"writer-CACHE")!=FILE_ATTRIBUTE_DIRECTORY ||
-        mkdir_guest(L"Writer-cache",NULL) || GetLastError()!=ERROR_ALREADY_EXISTS ||
+    if (!mkdir_guest || (!mkdir_guest(L"Writer-cache",NULL) && GetLastError()!=ERROR_ALREADY_EXISTS))
+        return "Create directory failed";
+    if (attributes(L"writer-CACHE")!=FILE_ATTRIBUTE_DIRECTORY)
+        return "Directory attributes failed";
+    if (mkdir_guest(L"Writer-cache",NULL) || GetLastError()!=ERROR_ALREADY_EXISTS ||
         mkdir_guest(L"save.dat",NULL) || GetLastError()!=ERROR_ALREADY_EXISTS ||
         mkdir_guest(L"absent-parent\\child",NULL) || GetLastError()!=ERROR_PATH_NOT_FOUND)
-        return "Create directory failed";
+        return "Create directory collision failed";
     BOOL (WINAPI *space)(LPCWSTR,PULARGE_INTEGER,PULARGE_INTEGER,PULARGE_INTEGER) =
         (void *)GetProcAddress(kb,"GetDiskFreeSpaceExW");
     ULARGE_INTEGER available,total,free_bytes;
@@ -64,6 +66,28 @@ static const char *update(void)
     if (!extended || !extended(L"save.dat",GetFileExInfoStandard,&info) ||
         info.dwFileAttributes!=FILE_ATTRIBUTE_NORMAL || info.nFileSizeHigh || info.nFileSizeLow!=4)
         return "File size query failed";
+    BOOL (WINAPI *handle_info)(HANDLE,BY_HANDLE_FILE_INFORMATION *) =
+        (void *)GetProcAddress(kb,"GetFileInformationByHandle");
+    BOOL (WINAPI *remove_file)(LPCWSTR) = (void *)GetProcAddress(kb,"DeleteFileW");
+    HANDLE (WINAPI *find_file)(LPCWSTR,WIN32_FIND_DATAW *) = (void *)GetProcAddress(kb,"FindFirstFileW");
+    BOOL (WINAPI *find_next)(HANDLE,WIN32_FIND_DATAW *) = (void *)GetProcAddress(kb,"FindNextFileW");
+    BOOL (WINAPI *find_close)(HANDLE) = (void *)GetProcAddress(kb,"FindClose");
+    f=CreateFileW(L"kernel-file-probe.tmp",GENERIC_READ|GENERIC_WRITE,0,NULL,CREATE_ALWAYS,0,NULL);
+    BY_HANDLE_FILE_INFORMATION metadata;
+    if (!handle_info || !remove_file || f==INVALID_HANDLE_VALUE ||
+        !WriteFile(f,data,4,&count,NULL) || count!=4 ||
+        !handle_info(f,&metadata) || metadata.nFileSizeHigh || metadata.nFileSizeLow!=4 ||
+        metadata.dwFileAttributes!=FILE_ATTRIBUTE_NORMAL || !metadata.nFileIndexLow ||
+        remove_file(L"kernel-file-probe.tmp") || GetLastError()!=ERROR_SHARING_VIOLATION ||
+        !CloseHandle(f)) return "Handle metadata failed";
+    WIN32_FIND_DATAW found;
+    HANDLE search=find_file ? find_file(L"kernel-file-probe.tmp",&found) : INVALID_HANDLE_VALUE;
+    if (!find_next || !find_close || search==INVALID_HANDLE_VALUE || found.cFileName[0]!=L'k' ||
+        found.nFileSizeHigh || found.nFileSizeLow!=4 || find_next(search,&found) ||
+        GetLastError()!=ERROR_NO_MORE_FILES || !find_close(search) || find_close(search) ||
+        GetLastError()!=ERROR_INVALID_HANDLE || !remove_file(L"kernel-file-probe.tmp") ||
+        attributes(L"kernel-file-probe.tmp")!=INVALID_FILE_ATTRIBUTES || GetLastError()!=ERROR_FILE_NOT_FOUND)
+        return "Find and delete failed";
 #endif
     return exists ? "Updated" : "Created";
 }

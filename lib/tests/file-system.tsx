@@ -21,6 +21,7 @@ let exeReads = 0;
 const saved = document.querySelector<HTMLOutputElement>("#saved")!;
 const fileSystem = {
   createDirectory: storage.createDirectory,
+  deleteFile: storage.deleteFile,
   stat: storage.stat,
   diskSpace(path: string) {
     return storage.stat(path)?.kind === "directory" ?
@@ -37,7 +38,7 @@ const fileSystem = {
     storage.writeFile(path, bytes);
     if (path.toLowerCase().endsWith("\\command-line.dat")) {
       saved.dataset.commandLine = new TextDecoder("utf-16le").decode(bytes);
-    } else {
+    } else if (!path.toLowerCase().endsWith("\\kernel-file-probe.tmp")) {
       saved.value = JSON.stringify({ path, bytes: Array.from(bytes) });
     }
   },

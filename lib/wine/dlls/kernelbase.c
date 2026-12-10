@@ -57,6 +57,7 @@ BOOL WINAPI SetCurrentDirectoryW(LPCWSTR input)
 }
 #include "../../process/process-services.h"
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
+#include "kernelbase-exact-find.h"
 __declspec(dllimport) NTSTATUS WINAPI LdrUnloadDll(HMODULE);
 
 BOOL WINAPI FreeLibrary(HMODULE module)
@@ -81,6 +82,28 @@ BOOL WINAPI CreateDirectoryW(LPCWSTR name,LPSECURITY_ATTRIBUTES security)
     if (length>=MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return FALSE; }
     while (length>3 && path[length-1]==L'\\') path[--length]=0;
     DWORD status=GuiRequest(NULL,GUI_CREATE_DIRECTORY,0,(unsigned *)path);
+    if (status) SetLastError(status);
+    return !status;
+}
+
+BOOL WINAPI DeleteFileW(LPCWSTR name)
+{
+    if (!name || !*name) { SetLastError(ERROR_PATH_NOT_FOUND); return FALSE; }
+    WCHAR path[MAX_PATH];
+    const DWORD length=GetFullPathNameW(name,MAX_PATH,path,NULL);
+    if (!length) return FALSE;
+    if (length>=MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return FALSE; }
+    if (path[length-1]==L'\\') { SetLastError(ERROR_ACCESS_DENIED); return FALSE; }
+    const DWORD status=GuiRequest(NULL,GUI_FILE_DELETE,0,(unsigned *)path);
+    if (status) SetLastError(status);
+    return !status;
+}
+
+BOOL WINAPI GetFileInformationByHandle(HANDLE file,BY_HANDLE_FILE_INFORMATION *info)
+{
+    if (!info) { SetLastError(ERROR_NOACCESS); return FALSE; }
+    if ((ULONG_PTR)file>MAXDWORD) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+    const DWORD status=GuiRequest(NULL,GUI_FILE_HANDLE_STAT,(ULONG_PTR)file,(unsigned *)info);
     if (status) SetLastError(status);
     return !status;
 }
