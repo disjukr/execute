@@ -117,6 +117,42 @@ static int check_client_dc(HWND hwnd)
     return 0;
 }
 
+static int check_mouse(HWND hwnd)
+{
+    MSG msg;
+    do {
+        if (GetMessageW(&msg,NULL,0,0)!=TRUE) return 48;
+        DispatchMessageW(&msg);
+    } while (msg.message!=WM_MOUSEMOVE);
+    if (msg.hwnd!=hwnd) return 49;
+    const LPARAM point=msg.lParam;
+    TRACKMOUSEEVENT track={sizeof(track),TME_HOVER|TME_LEAVE,hwnd,40};
+    TRACKMOUSEEVENT query={sizeof(query),TME_QUERY,NULL,0};
+    TRACKMOUSEEVENT cancel={sizeof(cancel),TME_CANCEL|TME_HOVER,hwnd,0};
+    if (!TrackMouseEvent(&track) || !TrackMouseEvent(&query) ||
+        query.hwndTrack!=hwnd || query.dwFlags!=(TME_HOVER|TME_LEAVE) || query.dwHoverTime!=40 ||
+        !TrackMouseEvent(&cancel)) return 50;
+    query.dwFlags=TME_QUERY;
+    if (!TrackMouseEvent(&query) || query.dwFlags!=TME_LEAVE || !TrackMouseEvent(&track)) return 51;
+    do {
+        if (GetMessageW(&msg,NULL,0,0)!=TRUE) return 52;
+        DispatchMessageW(&msg);
+    } while (msg.message!=WM_MOUSEHOVER);
+    if (msg.hwnd!=hwnd || msg.lParam!=point) return 56;
+    HDC dc=GetDC(hwnd);
+    HBRUSH marker=CreateSolidBrush(RGB(165,42,95));
+    const RECT mark={8,0,16,8};
+    if (!dc || !marker || !FillRect(dc,&mark,marker) || !ReleaseDC(hwnd,dc) || !DeleteObject(marker)) return 53;
+    do {
+        if (GetMessageW(&msg,NULL,0,0)!=TRUE) return 54;
+        DispatchMessageW(&msg);
+    } while (msg.message!=WM_MOUSELEAVE);
+    if (msg.hwnd!=hwnd || msg.wParam || msg.lParam) return 57;
+    query.dwFlags=TME_QUERY;
+    if (!TrackMouseEvent(&query) || query.hwndTrack || query.dwFlags) return 55;
+    return 0;
+}
+
 int start(void)
 {
     HINSTANCE module=GetModuleHandleW(NULL);
@@ -186,8 +222,12 @@ int start(void)
         window.left != 30 || window.top != 40 || window.right != 260 || window.bottom != 220 ||
         client.right <= 0 || client.right >= 230 || client.bottom <= 0 || client.bottom >= 180 ||
         moved_count != previous_move + 1 || sized_count != previous_size + 1) return 32;
+    TRACKMOUSEEVENT outside={sizeof(outside),TME_LEAVE,hwnd,0};
+    if (!TrackMouseEvent(&outside) || !PeekMessageW(&msg,hwnd,WM_MOUSELEAVE,WM_MOUSELEAVE,PM_REMOVE) ||
+        msg.wParam || msg.lParam) return 47;
     if ((status=check_client_dc(hwnd))) return status;
     if (SetFocus(hwnd) == NULL && GetFocus() != hwnd) return 27;
+    if ((status=check_mouse(hwnd))) return status;
     unsigned keydowns = 0;
     for (;;) {
         if (GetMessageW(&msg, NULL, 0, 0) != TRUE) return 28;

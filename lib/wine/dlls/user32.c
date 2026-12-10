@@ -637,6 +637,34 @@ BOOL WINAPI GetCursorPos(POINT *point)
     if (!point || !GuiRequest(NULL,GUI_CURSOR_POSITION,0,words)) return FALSE;
     point->x=words[0]; point->y=words[1]; return TRUE;
 }
+#ifdef _WIN64
+/* Wine win32u/input.c installs client tracking against the current pointer
+ * window. The broker sees the accepted pointer motion for browser surfaces. */
+BOOL WINAPI TrackMouseEvent(TRACKMOUSEEVENT *info)
+{
+    if (!info || info->cbSize!=sizeof(*info)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    const UINT flags=info->dwFlags&TME_QUERY ? TME_QUERY : info->dwFlags;
+    if (flags!=TME_QUERY && (UINT_PTR)info->hwndTrack>UINT32_MAX) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    unsigned words[]={flags,(unsigned)(UINT_PTR)info->hwndTrack,info->dwHoverTime};
+    const DWORD status=GuiRequest(flags==TME_QUERY ? NULL : info->hwndTrack,GUI_TRACK_MOUSE,flags,words);
+    if (status) {
+        SetLastError(status);
+        return FALSE;
+    }
+    if (flags==TME_QUERY) {
+        info->dwFlags=words[0];
+        info->hwndTrack=(HWND)(UINT_PTR)words[1];
+        info->dwHoverTime=words[2];
+    }
+    return TRUE;
+}
+#endif
 BOOL WINAPI AppendMenuA(HMENU menu,UINT flags,UINT_PTR id,LPCSTR text)
 {
     if(!text || flags&(MF_BITMAP|MF_OWNERDRAW))return AppendMenuW(menu,flags,id,NULL);

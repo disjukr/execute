@@ -1298,15 +1298,14 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
 }
 /* Native drivers report an HWND for a pointer surface; keyboard events have
  * no target HWND. Wine routes them through the desktop foreground input. */
-EXPORT("pointerInput") int pointer_input(unsigned tid,unsigned hwnd,int x,int y,int down)
+static int send_pointer_input(unsigned tid,unsigned hwnd,int x,int y,unsigned buttons)
 {
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
     if (!w || !w->thread || w->thread->id!=tid || modal_input_blocked(w)) return 0;
     current=w->thread;
     struct send_hardware_message_request req={.win=hwnd,.input.type=INPUT_MOUSE};
     req.input.mouse.x=x; req.input.mouse.y=y;
-    req.input.mouse.flags=MOUSEEVENTF_ABSOLUTE|MOUSEEVENTF_MOVE|
-        (down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP);
+    req.input.mouse.flags=MOUSEEVENTF_ABSOLUTE|MOUSEEVENTF_MOVE|buttons;
     struct send_hardware_message_reply reply;
     clear_error();
     req_send_hardware_message(&req,&reply);
@@ -1316,6 +1315,33 @@ EXPORT("pointerInput") int pointer_input(unsigned tid,unsigned hwnd,int x,int y,
     result[0]=(unsigned)x+(unsigned)w->window_rect.left+(unsigned)w->frame_left;
     result[1]=(unsigned)y+(unsigned)w->window_rect.top+(unsigned)w->frame_top;
     return 1;
+}
+
+EXPORT("pointerInput") int pointer_input(unsigned tid,unsigned hwnd,int x,int y,int down)
+{
+    return send_pointer_input(tid,hwnd,x,y,down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP);
+}
+
+EXPORT("pointerMotion") int pointer_motion(unsigned tid,unsigned hwnd,int x,int y)
+{
+    struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (!w || !w->thread || w->thread->id!=tid || !is_visible(w) || w->in_destroy ||
+        w->dwm_cloaked || x<0 || y<0 || x>=w->client_rect.right || y>=w->client_rect.bottom) return 0;
+    return send_pointer_input(tid,hwnd,x,y,0);
+}
+
+EXPORT("postMouseTracking") int post_mouse_tracking(unsigned tid,unsigned hwnd,unsigned msg,
+                                                     unsigned keys,int x,int y)
+{
+    struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (!w || !w->thread || w->thread->id!=tid || w->in_destroy ||
+        (msg!=WM_MOUSELEAVE && msg!=WM_MOUSEHOVER)) return 0;
+    if (msg==WM_MOUSEHOVER && (!is_visible(w) || w->dwm_cloaked || modal_input_blocked(w))) return 0;
+    current=w->thread;
+    clear_error();
+    if (msg==WM_MOUSELEAVE) post_message(hwnd,msg,0,0);
+    else post_message(hwnd,msg,keys,MAKELPARAM(x,y));
+    return !get_error();
 }
 /* Convert a same-owner child-local pixel into desktop coordinates while
  * rejecting all ancestor clipping and obsolete client geometry. */
