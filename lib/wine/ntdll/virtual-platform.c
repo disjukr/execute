@@ -762,3 +762,18 @@ uintptr_t map_image_exclusive(uintptr_t preferred, unsigned size, unsigned heade
     end_mapping();
     return va;
 }
+
+__attribute__((import_module("browser"), import_name("forgetMappedImage")))
+extern void forget_mapped_image(uintptr_t base);
+
+__attribute__((export_name("release_mapped_image")))
+void release_mapped_image(uintptr_t base)
+{
+    begin_mapping();
+    struct file_view *view=find_view((void *)base,1);
+    if (view && (uintptr_t)view->base==base && (view->protect&SEC_IMAGE)) {
+        delete_view(view);
+        forget_mapped_image(base);
+    }
+    end_mapping();
+}

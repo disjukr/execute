@@ -205,3 +205,4 @@ EventRegister=ntdll.EtwEventRegister @192
 EventSetInformation=ntdll.EtwEventSetInformation @193
 EventUnregister=ntdll.EtwEventUnregister @194
 EventWriteTransfer=ntdll.EtwEventWriteTransfer @195
+FreeLibrary @209

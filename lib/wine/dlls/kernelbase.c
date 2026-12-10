@@ -57,6 +57,19 @@ BOOL WINAPI SetCurrentDirectoryW(LPCWSTR input)
 }
 #include "../../process/process-services.h"
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
+__declspec(dllimport) NTSTATUS WINAPI LdrUnloadDll(HMODULE);
+
+BOOL WINAPI FreeLibrary(HMODULE module)
+{
+    if (!module || ((ULONG_PTR)module&3)) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    const NTSTATUS status=LdrUnloadDll(module);
+    if (status<0) SetLastError(RtlNtStatusToDosErrorNoTeb(status));
+    return status>=0;
+}
+
 
 BOOL WINAPI CreateDirectoryW(LPCWSTR name,LPSECURITY_ATTRIBUTES security)
 {

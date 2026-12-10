@@ -463,7 +463,8 @@
     ["EtwEventRegister","code"],
     ["EtwEventSetInformation","code"],
     ["EtwEventUnregister","code"],
-    ["EtwEventWriteTransfer","code"]
+    ["EtwEventWriteTransfer","code"],
+    ["LdrUnloadDll","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
