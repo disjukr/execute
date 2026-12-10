@@ -13,6 +13,8 @@ dimensions and clip bounds in two differently sized sessions. A compatible
 memory DC can draw into its selected bitmap. Screen pixel access fails because
 the browser uses individual window surfaces. The lease belongs to the acquiring
 thread and is released through `ReleaseDC(NULL, dc)`.
+The guest also checks that default-sized overlapped windows use the desktop
+work area and that default height preserves an explicitly supplied width.
 
 The direct `CreateDCW` comparison uses the optional fixture build.
 

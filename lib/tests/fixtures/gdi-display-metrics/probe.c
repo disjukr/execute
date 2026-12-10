@@ -22,6 +22,29 @@ static DWORD WINAPI release_from_peer(void *display)
 {
     return ReleaseDC(NULL,display);
 }
+
+static LRESULT CALLBACK default_size_procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
+{
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+
+static void check_default_window_sizes(void)
+{
+    WNDCLASSW cls={.lpfnWndProc=default_size_procedure,.lpszClassName=L"Default size probe"};
+    CHECK(RegisterClassW(&cls),33);
+    const DWORD style=WS_OVERLAPPEDWINDOW;
+    HWND window=CreateWindowExW(0,cls.lpszClassName,L"Default size",style,
+        CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,NULL,NULL,NULL,NULL);
+    RECT rect;
+    CHECK(window,34);
+    CHECK(GetWindowRect(window,&rect) && rect.left==0 && rect.top==0,36);
+    CHECK(rect.right==EXPECT_WIDTH*3/4 && rect.bottom==EXPECT_HEIGHT*3/4,37);
+    CHECK(DestroyWindow(window),38);
+    window=CreateWindowExW(0,cls.lpszClassName,L"Default height",style,
+        20,30,140,CW_USEDEFAULT,NULL,NULL,NULL,NULL);
+    CHECK(window && GetWindowRect(window,&rect) && rect.left==20 && rect.top==30 &&
+          rect.right==160 && rect.bottom==EXPECT_HEIGHT*3/4 && DestroyWindow(window),35);
+}
 #endif
 
 void start(void)
@@ -77,6 +100,7 @@ void start(void)
     CHECK(geometry(display) && ReleaseDC(NULL,display)==1 && !ReleaseDC(NULL,display) &&
           !GetDeviceCaps(display,HORZRES),31);
     CHECK(geometry(second) && ReleaseDC(NULL,second)==1,32);
+    check_default_window_sizes();
 #else
     CHECK(DeleteDC(display) && !DeleteDC(display),30);
     CHECK(geometry(second) && DeleteDC(second),31);

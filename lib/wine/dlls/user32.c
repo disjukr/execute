@@ -1201,6 +1201,51 @@ failure:
 #include "user32-edit.h"
 #endif
 
+static BOOL default_window_coordinate(INT value)
+{
+    return value==CW_USEDEFAULT || value==0x8000;
+}
+
+/* Wine win32u/window.c fix_cs_coordinates places an overlapped default-size
+ * window in the first three quarters of its monitor's work area. The compact
+ * desktop's single work area has its origin at (0,0). */
+static BOOL resolve_overlapped_default_size(CREATESTRUCTW *cs)
+{
+    const BOOL width_default=default_window_coordinate(cs->cx);
+    const BOOL height_default=default_window_coordinate(cs->cy);
+    if ((!width_default && !height_default) || (cs->style&(WS_CHILD|WS_POPUP))) return TRUE;
+    unsigned work[2];
+    if (!GuiRequest(NULL,GUI_SCREEN_DIMENSION,SCREEN_DIMENSION_SNAPSHOT,work)) return FALSE;
+
+    const BOOL position_default=default_window_coordinate(cs->x);
+    LONGLONG x=position_default ? 0 : cs->x;
+    LONGLONG y=position_default ? 0 : cs->y;
+#ifdef _WIN64
+    STARTUPINFOW startup;
+    GetStartupInfoW(&startup);
+    if (position_default && (startup.dwFlags&STARTF_USEPOSITION)) {
+        x=(INT)startup.dwX;
+        y=(INT)startup.dwY;
+    }
+#endif
+    if (position_default) {
+        cs->x=(INT)x;
+        cs->y=(INT)y;
+    }
+    LONGLONG width=(LONGLONG)work[0]*3/4-x;
+    LONGLONG height=(LONGLONG)work[1]*3/4-y;
+#ifdef _WIN64
+    if (width_default && (startup.dwFlags&STARTF_USESIZE)) {
+        width=startup.dwXSize;
+        height=startup.dwYSize;
+    }
+#endif
+    /* The surface and backing store both accept at most 4096 per axis. */
+    if (width_default) cs->cx=(INT)max(1,min(width,4096));
+    cs->cy=(INT)max(1,min(height,4096));
+    return TRUE;
+}
+
 static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL unicode)
 {
     BOOL message_only=cs->hwndParent==HWND_MESSAGE;
@@ -1234,6 +1279,10 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
 #else
     if (child && cs->hwndParent) return NULL;
 #endif
+    if (!message_only && !resolve_overlapped_default_size(cs)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
     LPCWSTR title=cs->lpszName;
     WCHAR *converted=NULL;
     if (!unicode && title) {
