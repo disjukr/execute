@@ -1,5 +1,6 @@
 #define COBJMACROS
 #include <windows.h>
+#include <commctrl.h>
 #include <d3d9.h>
 #include <dxgi.h>
 #include <rpc.h>
@@ -29,8 +30,30 @@ static FARPROC required(HMODULE module,const char *name)
 static int __cdecl stop_initializing(void) { return 17; }
 static int __cdecl unexpected_initializer(void) { ExitProcess(31); }
 
+static void check_icon_resource(void)
+{
+    HMODULE controls=LoadLibraryW(L"comctl32.dll"), user=GetModuleHandleW(L"user32.dll");
+    HRESULT (WINAPI *load_icon)(HINSTANCE,LPCWSTR,int,int,HICON *)=(void *)required(controls,MAKEINTRESOURCEA(381));
+    BOOL (WINAPI *destroy_icon)(HICON)=(void *)required(user,"DestroyIcon");
+    HICON icon=(HICON)(ULONG_PTR)1;
+    if ((FARPROC)load_icon!=required(controls,"LoadIconWithScaleDown") ||
+        load_icon(NULL,NULL,0,0,&icon)!=E_INVALIDARG || icon) ExitProcess(47);
+    if (load_icon(GetModuleHandleW(NULL),MAKEINTRESOURCEW(101),0,0,&icon)!=S_OK ||
+        !icon || !destroy_icon(icon)) ExitProcess(48);
+}
+
 static void check_wine_imports(void)
 {
+    HMODULE controls=LoadLibraryW(L"comctl32.dll");
+    HIMAGELIST (WINAPI *create)(int,int,UINT,int,int)=(void *)required(controls,"ImageList_Create");
+    BOOL (WINAPI *destroy)(HIMAGELIST)=(void *)required(controls,"ImageList_Destroy");
+    COLORREF (WINAPI *set_bg)(HIMAGELIST,COLORREF)=(void *)required(controls,"ImageList_SetBkColor");
+    COLORREF (WINAPI *get_bg)(HIMAGELIST)=(void *)required(controls,"ImageList_GetBkColor");
+    HIMAGELIST images=create(16,16,ILC_COLOR32,0,1);
+    COLORREF ink=RGB(17,34,51);
+    if (!images || get_bg(images)!=CLR_NONE || set_bg(images,ink)!=CLR_NONE ||
+        get_bg(images)!=ink || set_bg(images,CLR_NONE)!=ink || !destroy(images) ||
+        get_bg(images)!=CLR_NONE) ExitProcess(49);
     HMODULE rpc=LoadLibraryW(L"rpcrt4.dll"), paths=LoadLibraryW(L"shlwapi.dll");
     HMODULE crt=LoadLibraryW(L"ucrtbase.dll"), crypt=LoadLibraryW(L"crypt32.dll");
     if (!rpc || !paths || !crt || !crypt) ExitProcess(32);
@@ -118,6 +141,7 @@ void start(void)
     const WCHAR *cmd=GetCommandLineW();
     while (*cmd && *cmd!=' ') ++cmd;
     if (*cmd && cmd[1]=='G') {
+        check_icon_resource();
         WNDCLASSW wc={.lpfnWndProc=DefWindowProcW,.lpszClassName=L"BundledD3D9"};
         if (!RegisterClassW(&wc)) ExitProcess(25);
         HWND hwnd=CreateWindowExW(0,wc.lpszClassName,L"D3D9",WS_POPUP|WS_VISIBLE,0,0,16,16,NULL,NULL,NULL,NULL);

@@ -26,6 +26,7 @@ struct image_list {
     IImageList iface; /* HIMAGELIST and IImageList share this real ABI pointer. */
     struct image_list *next;
     ULONG refs;
+    COLORREF background;
     BOOL win32_owned;
 #ifdef COMCTL_ALPHA_PAIR
     BOOL pair_owned;
@@ -168,6 +169,7 @@ static struct image_list *new_list(INT cx,INT cy,BOOL win32_owned)
     if (!object) return NULL;
     object->iface.lpVtbl=&list_vtable;
     object->refs=1;
+    object->background=CLR_NONE;
     object->win32_owned=win32_owned;
 #ifdef COMCTL_RASTER
     object->owner_tid=GetCurrentThreadId();
@@ -230,6 +232,43 @@ INT WINAPI ImageList_GetImageCount(HIMAGELIST handle)
     return count;
 }
 
+/* Wine's ImageList_SetBkColor returns the previous color. Keep the exchange
+ * under the same lock as handle validation and pair retirement. */
+static HRESULT background_color(IImageList *list,const COLORREF *replacement,COLORREF *previous)
+{
+    if (!previous) return E_POINTER;
+    HRESULT result=E_INVALIDARG;
+    RtlEnterCriticalSection(&registry_lock);
+    struct image_list *object=*find_list(list);
+    if (callable(object)) {
+#ifdef COMCTL_ALPHA_PAIR
+        if (replacement && object->pair_owned) result=E_ACCESSDENIED;
+        else
+#endif
+        {
+            *previous=object->background;
+            if (replacement) object->background=*replacement;
+            result=S_OK;
+        }
+    }
+    RtlLeaveCriticalSection(&registry_lock);
+    return result;
+}
+
+COLORREF WINAPI ImageList_SetBkColor(HIMAGELIST handle,COLORREF color)
+{
+    COLORREF previous=CLR_NONE;
+    background_color((IImageList *)handle,&color,&previous);
+    return previous;
+}
+
+COLORREF WINAPI ImageList_GetBkColor(HIMAGELIST handle)
+{
+    COLORREF color=CLR_NONE;
+    background_color((IImageList *)handle,NULL,&color);
+    return color;
+}
+
 HRESULT WINAPI HIMAGELIST_QueryInterface(HIMAGELIST handle,REFIID iid,void **out)
 {
     return query_list((IImageList *)handle,iid,out);
@@ -278,8 +317,14 @@ UNSUPPORTED(not_clone,(IImageList *list,REFIID iid,void **out))
 UNSUPPORTED(not_get_rect,(IImageList *list,INT i,RECT *out))
 UNSUPPORTED(not_set_size,(IImageList *list,INT cx,INT cy))
 UNSUPPORTED(not_set_count,(IImageList *list,UINT count))
-UNSUPPORTED(not_set_bk,(IImageList *list,COLORREF color,COLORREF *out))
-UNSUPPORTED(not_get_bk,(IImageList *list,COLORREF *out))
+static HRESULT WINAPI set_bk(IImageList *list,COLORREF color,COLORREF *out)
+{
+    return background_color(list,&color,out);
+}
+static HRESULT WINAPI get_bk(IImageList *list,COLORREF *out)
+{
+    return background_color(list,NULL,out);
+}
 UNSUPPORTED(not_begin_drag,(IImageList *list,INT i,INT dx,INT dy))
 UNSUPPORTED(not_end_drag,(IImageList *list))
 UNSUPPORTED(not_drag_enter,(IImageList *list,HWND hwnd,INT x,INT y))
@@ -298,8 +343,8 @@ static const IImageListVtbl list_vtable={
     .Replace=not_replace,.AddMasked=not_add_masked,.Draw=draw_com,.Remove=not_remove,
     .GetIcon=not_get_icon,.GetImageInfo=not_get_info,.Copy=not_copy,.Merge=not_merge,
     .Clone=not_clone,.GetImageRect=not_get_rect,.GetIconSize=get_size_com,.SetIconSize=not_set_size,
-    .GetImageCount=get_count_com,.SetImageCount=not_set_count,.SetBkColor=not_set_bk,
-    .GetBkColor=not_get_bk,.BeginDrag=not_begin_drag,.EndDrag=not_end_drag,.DragEnter=not_drag_enter,
+    .GetImageCount=get_count_com,.SetImageCount=not_set_count,.SetBkColor=set_bk,
+    .GetBkColor=get_bk,.BeginDrag=not_begin_drag,.EndDrag=not_end_drag,.DragEnter=not_drag_enter,
     .DragLeave=not_drag_leave,.DragMove=not_drag_move,.SetDragCursorImage=not_set_drag_image,
     .DragShowNolock=not_drag_show,.GetDragImage=not_get_drag_image,.GetItemFlags=not_get_flags,
     .GetOverlayImage=not_get_overlay,
