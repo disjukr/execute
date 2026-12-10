@@ -1247,6 +1247,34 @@ BOOL WINAPI InvalidateRect(HWND hwnd,const RECT *area,BOOL erase)
     return GuiRequest(hwnd,GUI_INVALIDATE,0,NULL);
 }
 #ifdef _WIN64
+__declspec(dllimport) HDC WINAPI ExecuteBorrowWindowDC(HWND);
+__declspec(dllimport) BOOL WINAPI ExecuteReturnWindowDC(HWND,HDC);
+
+HDC WINAPI GetDC(HWND hwnd)
+{
+    if (!hwnd) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    if (GetWindowThreadProcessId(hwnd,NULL)!=GetCurrentThreadId()) {
+        SetLastError(IsWindow(hwnd) ? ERROR_CALL_NOT_IMPLEMENTED : ERROR_INVALID_WINDOW_HANDLE);
+        return NULL;
+    }
+    return ExecuteBorrowWindowDC(hwnd);
+}
+
+INT WINAPI ReleaseDC(HWND hwnd,HDC hdc)
+{
+    if (!ExecuteReturnWindowDC(hwnd,hdc)) return 0;
+#ifndef EXECUTE_USER32_WINE_GDI_WINDOW_FIXTURE
+    RECT client;
+    HDC owner=DisplayWindowDC(hwnd);
+    if (owner && IsWindowVisible(hwnd) && GetClientRect(hwnd,&client))
+        SurfacePresent(hwnd,DisplayBits(owner),(SIZE_T)client.right*client.bottom*4);
+#endif
+    return 1;
+}
+
 static BOOL paint_pending_window(HWND hwnd)
 {
     DWORD tid=GetWindowThreadProcessId(hwnd,NULL);

@@ -113,6 +113,10 @@ static void *gdi_memset(void *dst,int value,SIZE_T size)
     return dst;
 }
 struct registered_font_resource;
+struct window_dc_backing {
+    LONG refs;
+    void *pixels;
+};
 typedef struct browser_device {
     struct gdi_physdev dev;
     dib_info dib;
@@ -128,6 +132,8 @@ typedef struct browser_device {
     HWND hwnd;
     HMENU menu;
     DWORD tid;
+    struct window_dc_backing *window_backing;
+    BOOL borrowed_window_dc;
     struct browser_device *next;
 } browser_device;
 static browser_device *devices;
@@ -976,7 +982,12 @@ static void free_dc_ptr(DC *dc)
         browser_device *device=(browser_device *)dc->physDev;
         if (device->bitmap) GDI_dec_ref_count(device->bitmap);
         release_gdi_face(device->selected_face);
-        free(device->dib.bits.ptr);
+        if (device->window_backing) {
+            if (!InterlockedDecrement(&device->window_backing->refs)) {
+                free(device->window_backing->pixels);
+                free(device->window_backing);
+            }
+        } else free(device->dib.bits.ptr);
         free(device);
     }
     free_gdi_handle(dc->hSelf);
@@ -1027,6 +1038,7 @@ HDC DisplayDC(HWND hwnd,int width,int height,HMENU menu)
 {
     return create_display_dc(hwnd,width,height,menu,1);
 }
+#include "gdi-window-dc.h"
 /* Named display drivers bypass the spooler, as in Wine gdi32/dc.c. */
 static BOOL device_name_is(LPCWSTR name, LPCWSTR token)
 {
@@ -1135,6 +1147,10 @@ BOOL DisplayResizeDC(HDC hdc,int width,int height)
     if (dev->display_metrics_only) { release_dc_ptr(dc); return FALSE; }
 #endif
     if (as_printer_device(dc)) { release_dc_ptr(dc); return FALSE; }
+    if (dev->window_backing && dev->window_backing->refs!=1) {
+        release_dc_ptr(dc);
+        return FALSE;
+    }
     if (!scaled_backing_dimensions(&width,&height,dev->dpi_scale)) {
         release_dc_ptr(dc);
         return FALSE;
@@ -1143,6 +1159,7 @@ BOOL DisplayResizeDC(HDC hdc,int width,int height)
     if(pixels) {
         free(dev->dib.bits.ptr);
         dev->dib.bits.ptr=pixels;
+        if (dev->window_backing) dev->window_backing->pixels=pixels;
         dev->dib.stride=width*4;
         dc->attr->vis_rect=dc->device_rect=(RECT){0,0,width,height};
     }
@@ -1153,7 +1170,10 @@ HMENU DisplayFreeDC(HDC hdc)
 {
     DC *dc=get_dc_ptr(hdc);
     if (!dc) return NULL;
-    if (as_printer_device(dc)) { release_dc_ptr(dc); return NULL; }
+    if (as_printer_device(dc) || ((browser_device *)dc->physDev)->borrowed_window_dc) {
+        release_dc_ptr(dc);
+        return NULL;
+    }
     HMENU menu=((browser_device *)dc->physDev)->menu;
     pthread_mutex_lock(&gdi_lock);
     browser_device **p=&devices;
@@ -1887,9 +1907,10 @@ BOOL WINAPI DeleteObject(HGDIOBJ obj)
 {
     DC *dc=GDI_GetObjPtr(obj,NTGDI_OBJ_DC);
     if (dc) {
-        BOOL printer=as_printer_device(dc)!=NULL;
+        BOOL restricted=as_printer_device(dc)!=NULL ||
+            (dc->physDev!=&dc->nulldrv && ((browser_device *)dc->physDev)->borrowed_window_dc);
         GDI_ReleaseObj(obj);
-        if (printer) return FALSE; /* Only DeleteDC owns this physical device. */
+        if (restricted) return FALSE;
     }
     return obj && obj!=stock_bitmap && obj!=white_brush && obj!=black_brush &&
            obj!=hollow_brush && obj!=black_pen &&

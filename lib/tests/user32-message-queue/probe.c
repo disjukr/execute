@@ -95,6 +95,19 @@ static int check_brush(void)
     return 0;
 }
 
+static int check_client_dc(HWND hwnd)
+{
+    const COLORREF color=RGB(36,104,167);
+    const RECT rect={0,0,8,8};
+    HDC a=GetDC(hwnd), b=GetDC(hwnd);
+    if (!a || !b || a==b || DeleteDC(a) || DeleteObject(a) || ReleaseDC(NULL,a)) return 33;
+    HBRUSH brush=CreateSolidBrush(color);
+    if (!brush || SetTextColor(a,color)==CLR_INVALID || GetTextColor(b)==color ||
+        !FillRect(a,&rect,brush) || GetPixel(b,1,1)!=color || !DeleteObject(brush)) return 34;
+    if (!ReleaseDC(hwnd,a) || ReleaseDC(hwnd,a) || !ReleaseDC(hwnd,b)) return 35;
+    return 0;
+}
+
 int start(void)
 {
     WNDCLASSEXW cls = {0};
@@ -152,6 +165,7 @@ int start(void)
         window.left != 30 || window.top != 40 || window.right != 260 || window.bottom != 220 ||
         client.right <= 0 || client.right >= 230 || client.bottom <= 0 || client.bottom >= 180 ||
         moved_count != previous_move + 1 || sized_count != previous_size + 1) return 32;
+    if ((status=check_client_dc(hwnd))) return status;
     if (SetFocus(hwnd) == NULL && GetFocus() != hwnd) return 27;
     unsigned keydowns = 0;
     for (;;) {
