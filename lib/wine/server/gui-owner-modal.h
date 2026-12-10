@@ -54,7 +54,7 @@ static bool modal_focus(struct window *active,struct window *target,bool retirin
         post_message(active->handle,WM_ACTIVATE,WA_ACTIVE,activation.previous);
     }
     if (focus.previous!=target->handle) {
-        revoke_edit_packet(current->id);
+        revoke_removed_key(current->id);
         if (!retiring && focus.previous) post_message(focus.previous,WM_KILLFOCUS,target->handle,0);
         post_message(target->handle,WM_SETFOCUS,focus.previous,0);
     }
