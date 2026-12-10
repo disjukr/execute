@@ -1,0 +1,69 @@
+#include <windows.h>
+
+#define CHECK(test, code) do { if (!(test)) ExitProcess(code); } while (0)
+
+static UINT changed, focused;
+static WCHAR long_text[64001], copy[64001];
+
+static LRESULT CALLBACK owner_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
+{
+    if (message==WM_COMMAND && LOWORD(wp)==73) {
+        if (HIWORD(wp)==EN_CHANGE) ++changed;
+        if (HIWORD(wp)==EN_SETFOCUS) ++focused;
+    }
+    return DefWindowProcW(hwnd,message,wp,lp);
+}
+
+void WINAPI start(void)
+{
+    WNDCLASSW cls={.lpfnWndProc=owner_proc,.lpszClassName=L"Ordinary Edit probe"};
+    CHECK(RegisterClassW(&cls),10);
+    HWND frame=CreateWindowExW(0,cls.lpszClassName,L"Edit probe",WS_POPUP|WS_VISIBLE,
+        12,14,420,240,NULL,NULL,NULL,NULL);
+    CHECK(frame,11);
+    HWND editor=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",NULL,
+        WS_CHILD|WS_BORDER|WS_VISIBLE|WS_TABSTOP|WS_VSCROLL|ES_MULTILINE|ES_AUTOVSCROLL,
+        3,4,360,140,frame,(HMENU)73,NULL,NULL);
+    CHECK(editor && GetParent(editor)==frame,12);
+    RECT bounds;
+    CHECK(MoveWindow(editor,8,9,380,160,TRUE) && GetWindowRect(editor,&bounds) &&
+        bounds.left==20 && bounds.top==23 && bounds.right-bounds.left==380 && bounds.bottom-bounds.top==160,31);
+    WCHAR class_name[8];
+    CHECK(GetClassNameW(editor,class_name,8)==4 && class_name[0]==L'E',13);
+    for (UINT i=0;i<64000;++i) long_text[i]=L'x';
+    CHECK(SetWindowTextW(editor,long_text),14);
+    CHECK(GetWindowTextLengthW(editor)==64000 && GetWindowTextW(editor,copy,64001)==64000,15);
+    CHECK(copy[63999]==L'x' && !copy[64000],16);
+
+    CHECK(SetWindowTextW(editor,L"alpha\r\n\x03b2" L"eta"),17);
+    CHECK(SendMessageW(editor,EM_GETLINECOUNT,0,0)==2 && SendMessageW(editor,EM_LINEINDEX,1,0)==7,18);
+    WCHAR line[16]={16};
+    CHECK(SendMessageW(editor,EM_GETLINE,1,(LPARAM)line)==4 && line[0]==0x03b2,19);
+    SendMessageW(editor,EM_SETSEL,0,5);
+    SendMessageW(editor,WM_COPY,0,0);
+    SendMessageW(editor,EM_SETSEL,(WPARAM)-1,0);
+    SendMessageW(editor,EM_SETSEL,11,11);
+    SendMessageW(editor,WM_PASTE,0,0);
+    CHECK(GetWindowTextLengthW(editor)==16 && SendMessageW(editor,EM_CANUNDO,0,0),20);
+    CHECK(SendMessageW(editor,EM_UNDO,0,0) && GetWindowTextLengthW(editor)==11,21);
+    CHECK(SendMessageW(editor,EM_SETREADONLY,TRUE,0),22);
+    SendMessageW(editor,WM_CHAR,L'Z',0);
+    CHECK(GetWindowTextLengthW(editor)==11,23);
+    CHECK(SendMessageW(editor,EM_SETREADONLY,FALSE,0),24);
+    CHECK(SetWindowTextW(editor,L"Ready\r\n"),25);
+    SendMessageW(editor,EM_SETSEL,7,7);
+    SetFocus(editor);
+    CHECK(GetFocus()==editor && focused==1,26);
+    MSG message;
+    while (GetMessageW(&message,NULL,0,0)>0) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+        if (message.message!=WM_CHAR || message.wParam!=L'x') continue;
+        CHECK(GetWindowTextW(editor,copy,6401)==12 &&
+            copy[7]==L'h' && copy[8]==0xe9 && copy[9]==L'\r' && copy[10]==L'\n' && copy[11]==L'x',27);
+        CHECK(changed>=6 && SendMessageW(editor,EM_GETLINECOUNT,0,0)==3,28);
+        CHECK(DestroyWindow(frame),29);
+        ExitProcess(42);
+    }
+    ExitProcess(30);
+}
