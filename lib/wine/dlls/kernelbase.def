@@ -180,3 +180,4 @@ SetCurrentDirectoryW @170
 GetLocalTime @171
 GetUserDefaultUILanguage @172
 FormatMessageW @173
+K32GetModuleFileNameExW @174

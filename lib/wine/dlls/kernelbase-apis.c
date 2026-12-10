@@ -85,6 +85,22 @@ static void guest_query_ui_language(LANGID *language)
     *language = LANGIDFROMLCID(EXECUTE_DEFAULT_LCID);
 }
 
+DWORD WINAPI K32GetModuleFileNameExW(HANDLE process,HMODULE module,WCHAR *output,DWORD size)
+{
+    if (!size) return 0;
+    /* Wine reads the target PEB's FullDllName. The compact loader already
+     * exposes the same names for this guest. Other guests have distinct
+     * address spaces and there is no cross-process memory read capability. */
+    if (process!=GetCurrentProcess()) {
+        SetLastError(process ? ERROR_NOT_SUPPORTED : ERROR_INVALID_HANDLE);
+        return 0;
+    }
+    DWORD error=GetLastError();
+    DWORD length=GetModuleFileNameW(module,output,size);
+    if (length) SetLastError(error);
+    return length;
+}
+
 static void message_move(void *destination, const void *source, SIZE_T size)
 {
     BYTE *out = destination;
