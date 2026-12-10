@@ -8,9 +8,9 @@ import { builtinExports } from "../lib/process/builtins-pe.js";
 
 const {values, positionals} = parseArgs({allowPositionals:true, options:{
   assets:{type:"string"}, provider:{type:"string",multiple:true}, registry:{type:"boolean"},
-  "all-exports":{type:"boolean"},
+  "all-exports":{type:"boolean"}, "comctl32-v6":{type:"boolean"},
 }});
-if (!positionals.length && !values["all-exports"]) throw Error("Usage: node dev/audit-wine-imports.mjs [--assets DIR] [--provider DLL]... [--all-exports] [IMAGE...]");
+if (!positionals.length && !values["all-exports"]) throw Error("Usage: node dev/audit-wine-imports.mjs [--assets DIR] [--provider DLL]... [--comctl32-v6] [--all-exports] [IMAGE...]");
 const root=resolve(import.meta.dirname,".."), wine=join(root,"vendor/wine/dlls");
 const assets=values.assets ?? join(root,"lib/dist/assets");
 
@@ -95,7 +95,9 @@ function host(dll,importer) {
 const specs=new Map();
 function spec(dll) {
   if (specs.has(dll)) return specs.get(dll);
-  const rows=new Map(), stem=dll.replace(/\.dll$/,"");
+  // Select for images whose activation manifest requests Common Controls v6.
+  const stem=dll==="comctl32.dll" && values["comctl32-v6"] ? "comctl32_v6" : dll.replace(/\.dll$/,"");
+  const rows=new Map();
   if (basename(stem)!==stem) throw Error("Expected a DLL basename: "+dll);
   const file=join(wine,stem,stem+".spec");
   if (existsSync(file)) for (const [i,line] of readFileSync(file,"utf8").split(/\r?\n/).entries()) {
