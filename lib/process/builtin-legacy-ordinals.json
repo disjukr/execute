@@ -171,7 +171,20 @@
     ["LocalReAlloc","kernelbase.LocalReAlloc"],
     ["OpenProcessToken","kernelbase.OpenProcessToken"],
     ["GetTokenInformation","kernelbase.GetTokenInformation"],
-    ["lstrcmpiW","kernelbase.lstrcmpiW"]
+    ["lstrcmpiW","kernelbase.lstrcmpiW"],
+    ["GetFileAttributesW","kernelbase.GetFileAttributesW"],
+    ["SetEndOfFile","kernelbase.SetEndOfFile"],
+    ["K32GetModuleFileNameExW","kernelbase.K32GetModuleFileNameExW"],
+    ["GetUserDefaultUILanguage","kernelbase.GetUserDefaultUILanguage"],
+    ["GetLocaleInfoW","kernelbase.GetLocaleInfoW"],
+    ["GetLocalTime","kernelbase.GetLocalTime"],
+    ["GetDateFormatW","kernelbase.GetDateFormatW"],
+    ["GetTimeFormatW","kernelbase.GetTimeFormatW"],
+    ["FindNLSString","kernelbase.FindNLSString"],
+    ["SetCurrentDirectoryW","kernelbase.SetCurrentDirectoryW"],
+    ["FormatMessageW","kernelbase.FormatMessageW"],
+    ["GetFileAttributesExW","kernelbase.GetFileAttributesExW"],
+    ["CreateDirectoryW","kernelbase.CreateDirectoryW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -454,6 +467,7 @@
     ["GetTokenInformation","kernelbase.GetTokenInformation"],
     ["RegEnumValueW","kernelbase.RegEnumValueW"],
     ["RegQueryInfoKeyW","kernelbase.RegQueryInfoKeyW"],
-    ["RegDeleteKeyExW","kernelbase.RegDeleteKeyExW"]
+    ["RegDeleteKeyExW","kernelbase.RegDeleteKeyExW"],
+    ["RegGetValueW","kernelbase.RegGetValueW"]
   ]
 }

@@ -73,3 +73,4 @@ UrlUnescapeW @1009
 PathCreateFromUrlW @1010
 PathCreateFromUrlAlloc @1011
 PathIsNetworkPathW @1012
+PathFileExistsW=kernelbase.PathFileExistsW @1013

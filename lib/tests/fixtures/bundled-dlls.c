@@ -46,6 +46,14 @@ static void check_icon_resource(void)
 
 static void check_wine_imports(void)
 {
+    HMODULE base=GetModuleHandleW(L"kernelbase.dll"), kernel32=GetModuleHandleW(L"kernel32.dll");
+    static const char *forwarded[]={"GetFileAttributesW","SetEndOfFile","K32GetModuleFileNameExW",
+        "GetUserDefaultUILanguage","GetLocaleInfoW","GetLocalTime","GetDateFormatW","GetTimeFormatW",
+        "FindNLSString","SetCurrentDirectoryW","FormatMessageW","GetFileAttributesExW","CreateDirectoryW"};
+    for (unsigned i=0;i<ARRAYSIZE(forwarded);i++)
+        if (required(kernel32,forwarded[i])!=required(base,forwarded[i])) ExitProcess(70);
+    if (required(LoadLibraryW(L"advapi32.dll"),"RegGetValueW")!=required(base,"RegGetValueW") ||
+        required(LoadLibraryW(L"shlwapi.dll"),"PathFileExistsW")!=required(base,"PathFileExistsW")) ExitProcess(71);
     HMODULE controls=LoadLibraryW(L"comctl32.dll");
     HIMAGELIST (WINAPI *create)(int,int,UINT,int,int)=(void *)required(controls,"ImageList_Create");
     BOOL (WINAPI *destroy)(HIMAGELIST)=(void *)required(controls,"ImageList_Destroy");
