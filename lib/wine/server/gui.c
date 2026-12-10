@@ -1284,11 +1284,12 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         return 1;
     }
     case GUI_INVALIDATE: {
-        if (arg&~GUEST_INVALIDATE_CREATED) return 0;
+        if (arg&~(GUEST_INVALIDATE_CREATED|GUEST_INVALIDATE_ERASE)) return 0;
         if (arg&GUEST_INVALIDATE_CREATED) queue_win_event(hwnd,EVENT_OBJECT_CREATE,OBJID_WINDOW,0);
         if (!(w->shared->info.style.ws & WS_VISIBLE)) return 1;
         struct region *r=create_empty_region();
         if (!r) return 0;
+        if (arg&GUEST_INVALIDATE_ERASE) w->erase_background=true;
         set_region_rect(r,&w->client_rect);
         set_update_region(w,r);
         return 1;
@@ -1392,7 +1393,10 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     case GUI_SHOW: {
         const bool changed=!(w->shared->info.style.ws&WS_VISIBLE);
         SHARED_WRITE_BEGIN(w->shared,window_shm_t) {shared->info.style.ws |= WS_VISIBLE;} SHARED_WRITE_END;
-        if (changed) queue_win_event(hwnd,EVENT_OBJECT_SHOW,OBJID_WINDOW,0);
+        if (changed) {
+            w->erase_background=true;
+            queue_win_event(hwnd,EVENT_OBJECT_SHOW,OBJID_WINDOW,0);
+        }
         return 1;
     }
     case GUI_HIDE: {
@@ -1409,6 +1413,8 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         validate_whole_window(w);
         result[0]=w->client_rect.right;
         result[1]=w->client_rect.bottom;
+        result[2]=w->erase_background;
+        w->erase_background=false;
         return 1;
     case GUI_WINDOW_UPDATE_FLAGS:
         if (w->in_destroy) return 0;

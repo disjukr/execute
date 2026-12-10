@@ -641,10 +641,27 @@ static ATOM register_window_class(LPCWSTR name,WNDPROC proc,HICON small,HICON la
     }
     return atom;
 }
+#ifdef _WIN64
+#include "user32-class-resources.h"
+#endif
 static ATOM WINAPI register_class_ex_w(const WNDCLASSEXW *wc)
 {
-    if (!wc || wc->cbSize!=sizeof(*wc) || !wc->lpfnWndProc || wc->cbClsExtra || wc->cbWndExtra) return 0;
-    return register_window_class(wc->lpszClassName,wc->lpfnWndProc,wc->hIconSm,wc->hIcon,FALSE);
+    if (!wc || wc->cbSize!=sizeof(*wc) || !wc->lpszClassName || !wc->lpfnWndProc || wc->cbClsExtra || wc->cbWndExtra) return 0;
+#ifdef _WIN64
+    struct guest_class_resources *res=NULL;
+    if ((wc->lpszMenuName || wc->hbrBackground) && !(res=allocate_class_resources(wc))) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return 0;
+    }
+#endif
+    const ATOM atom=register_window_class(wc->lpszClassName,wc->lpfnWndProc,wc->hIconSm,wc->hIcon,FALSE);
+#ifdef _WIN64
+    if (res) {
+        if (atom) remember_class_resources(res,atom);
+        else HeapFree(GetProcessHeap(),0,res);
+    }
+#endif
+    return atom;
 }
 #ifdef _WIN64
 /* Stock shared cursor objects have no guest memory payload. The browser
@@ -710,7 +727,7 @@ ATOM WINAPI RegisterClassExW(const WNDCLASSEXW *wc)
     const UINT cursor=system_cursor_id(wc->hCursor);
     if ((wc->hInstance && wc->hInstance!=GetModuleHandleW(NULL)) ||
         (wc->style&~(CS_HREDRAW|CS_VREDRAW)) || wc->cbClsExtra || wc->cbWndExtra ||
-        (wc->hCursor && !cursor) || wc->hbrBackground || wc->lpszMenuName) {
+        (wc->hCursor && !cursor)) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return 0;
     }
@@ -1258,7 +1275,7 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
         SendMessageW(cs->hwndParent,WM_PARENTNOTIFY,MAKEWPARAM(WM_CREATE,(UINT_PTR)cs->hMenu),(LPARAM)hwnd);
     if (!IsWindow(hwnd)) return NULL;
     if (!child && (cs->style&WS_VISIBLE) && !GetFocus()) focus_window(hwnd,proc);
-    if (GuiRequest(hwnd,GUI_INVALIDATE,message_only ? 0 : GUEST_INVALIDATE_CREATED,NULL)) return hwnd;
+    if (GuiRequest(hwnd,GUI_INVALIDATE,message_only ? 0 : GUEST_INVALIDATE_CREATED|GUEST_INVALIDATE_ERASE,NULL)) return hwnd;
 fail:
     if (DisplayWindowDC(hwnd)) DisplayFreeDC(dc);
     GuiRequest(hwnd,GUI_RELEASE_WINDOW,0,NULL);
@@ -1754,6 +1771,11 @@ LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
 #ifdef _WIN64
     if (is_caption_message(msg)) return default_caption(hwnd,msg,w,l,FALSE);
+    if (msg==WM_ERASEBKGND) {
+        HBRUSH background=class_background_brush(hwnd);
+        RECT client;
+        return background && GetClientRect(hwnd,&client) && FillRect((HDC)w,&client,background);
+    }
     if (msg==WM_PAINT) {
         PAINTSTRUCT paint;
         if (BeginPaint(hwnd,&paint)) EndPaint(hwnd,&paint);
@@ -1796,7 +1818,7 @@ LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 }
 BOOL WINAPI InvalidateRect(HWND hwnd,const RECT *area,BOOL erase)
 {
-    return GuiRequest(hwnd,GUI_INVALIDATE,0,NULL);
+    return GuiRequest(hwnd,GUI_INVALIDATE,erase ? GUEST_INVALIDATE_ERASE : 0,NULL);
 }
 #ifdef _WIN64
 __declspec(dllimport) HDC WINAPI ExecuteBorrowWindowDC(HWND);
@@ -1895,6 +1917,12 @@ HDC WINAPI BeginPaint(HWND hwnd,PAINTSTRUCT *ps)
     unsigned r[4];
     if (!GuiRequest(hwnd,GUI_BEGIN_PAINT,0,r)) return NULL;
     *ps=(PAINTSTRUCT){.hdc=display_dc,.rcPaint={0,0,r[0],r[1]}};
+#ifdef _WIN64
+    if (r[2]==1) {
+        WNDPROC proc=window_procedure(hwnd);
+        ps->fErase=proc && !proc(hwnd,WM_ERASEBKGND,(WPARAM)display_dc,0);
+    }
+#endif
     return display_dc;
 }
 BOOL WINAPI EndPaint(HWND hwnd,const PAINTSTRUCT *ps)

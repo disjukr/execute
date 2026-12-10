@@ -7,6 +7,7 @@ static HWINEVENTHOOK event_hook;
 static DWORD event_owner,event_sender;
 static unsigned event_count;
 static unsigned lifecycle_count;
+static unsigned class_erasures;
 static void (WINAPI *notify_event)(DWORD,HWND,LONG,LONG);
 static BOOL (WINAPI *unhook_event)(HWINEVENTHOOK);
 
@@ -89,9 +90,35 @@ static LRESULT CALLBACK owner_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
 
+static LRESULT CALLBACK background_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
+{
+    if (msg==WM_ERASEBKGND) class_erasures++;
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+
+static void check_class_background(void)
+{
+    WNDCLASSEXW wc={.cbSize=sizeof(wc),.lpfnWndProc=background_proc,.lpszClassName=L"Class background",
+        .hInstance=GetModuleHandleW(NULL),.hbrBackground=(HBRUSH)(UINT_PTR)(COLOR_WINDOW+1),
+        .hCursor=LoadCursorW(NULL,MAKEINTRESOURCEW(32513))};
+    ATOM atom=RegisterClassExW(&wc);
+    if (!atom || !wc.hCursor) ExitProcess(96);
+    HWND hwnd=CreateWindowExW(0,MAKEINTRESOURCEW(atom),L"Background",WS_POPUP,3,3,30,30,
+        NULL,NULL,wc.hInstance,NULL);
+    if (!hwnd || ShowWindow(hwnd,SW_SHOWNOACTIVATE) || !IsWindowVisible(hwnd)) ExitProcess(97);
+    COLORREF (WINAPI *pixel)(HDC,int,int)=(void *)GetProcAddress(GetModuleHandleW(L"gdi32.dll"),"GetPixel");
+    PAINTSTRUCT paint;
+    HDC dc=hwnd ? BeginPaint(hwnd,&paint) : NULL;
+    if (!dc || !pixel || pixel(dc,13,13)!=GetSysColor(COLOR_WINDOW) || paint.fErase || class_erasures!=1 ||
+        !EndPaint(hwnd,&paint)) ExitProcess(97);
+    if (!InvalidateRect(hwnd,NULL,TRUE) || !BeginPaint(hwnd,&paint) || class_erasures!=2 || paint.fErase ||
+        !EndPaint(hwnd,&paint) || !DestroyWindow(hwnd)) ExitProcess(98);
+}
+
 void start(void)
 {
     check_threadpool_timer();
+    check_class_background();
     WNDCLASSW cls={.lpfnWndProc=owner_proc,.lpszClassName=L"Wine MessageBox owner"};
     ATOM atom=RegisterClassW(&cls);
     HWND owner=CreateWindowExW(0,MAKEINTRESOURCEW(atom),L"Owner",WS_POPUP|WS_VISIBLE,10,10,120,90,
