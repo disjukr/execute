@@ -1,0 +1,55 @@
+#include <windows.h>
+#include <commctrl.h>
+#define CHECK(test, n) if (!(test)) ExitProcess(n)
+static HRESULT CALLBACK unsupported(HWND hwnd, UINT code, WPARAM wp, LPARAM lp, LONG_PTR data)
+{ return E_NOTIMPL; }
+void WINAPI start(void)
+{
+    WNDCLASSW wc = {.lpfnWndProc=DefWindowProcW, .lpszClassName=L"crt-control-check"};
+    CHECK(RegisterClassW(&wc), 10);
+    HWND parent=CreateWindowExW(0,wc.lpszClassName,L"owner",WS_POPUP|WS_VISIBLE,12,12,480,260,0,0,0,0);
+    CHECK(parent, 11);
+    HWND status=CreateStatusWindowW(WS_CHILD|WS_VISIBLE,L"Ready",parent,33);
+    CHECK(status, 12);
+    CHECK(GetParent(status)==parent, 13);
+    RECT rect;
+    CHECK(GetClientRect(status,&rect) && rect.right==480 && rect.bottom==20, 14);
+    WCHAR scratch[32];
+    CHECK(SendMessageW(status,SB_GETTEXTW,0,(LPARAM)scratch)==5 && scratch[0]=='R', 15);
+    INT edges[]={60,-1}, output[2]={0};
+    CHECK(SendMessageW(status,SB_SETPARTS,2,(LPARAM)edges), 16);
+    CHECK(SendMessageW(status,SB_GETPARTS,2,(LPARAM)output)==2 && output[0]==60 && output[1]==-1, 17);
+    CHECK(SendMessageW(status,SB_SETTEXTW,1,(LPARAM)L"UTF \x03b1"), 18);
+    CHECK(SendMessageW(status,SB_GETTEXTW,1,(LPARAM)scratch)==5 && scratch[4]==0x03b1, 19);
+
+    HICON icon=LoadImageW(GetModuleHandleW(NULL),MAKEINTRESOURCEW(101),IMAGE_ICON,16,16,0);
+    CHECK(icon, 30);
+    HIMAGELIST list=ImageList_Create(16,16,ILC_COLOR32,2,1);
+    CHECK(list, 31);
+    CHECK(ImageList_ReplaceIcon(list,-1,icon)==0, 32);
+    CHECK(ImageList_ReplaceIcon(list,-1,icon)==1 && ImageList_GetImageCount(list)==2, 33);
+    CHECK(ImageList_ReplaceIcon(list,0,icon)==0 && ImageList_GetImageCount(list)==2, 34);
+    CHECK(DestroyIcon(icon) && ImageList_ReplaceIcon(list,0,icon)==-1, 35);
+    HDC dc=GetDC(parent);
+    RECT paint={0,0,32,32};
+    CHECK(dc && FillRect(dc,&paint,(HBRUSH)(COLOR_WINDOW+1)), 36);
+    CHECK(ImageList_Draw(list,0,dc,0,0,ILD_NORMAL), 37);
+    CHECK(ImageList_Draw(list,1,dc,16,0,ILD_NORMAL), 38);
+    CHECK(ReleaseDC(parent,dc) && ImageList_Destroy(list), 39);
+
+    TASKDIALOG_BUTTON custom={902,L"Choose this"};
+    TASKDIALOGCONFIG config={.cbSize=sizeof(config),.hwndParent=parent,.dwCommonButtons=TDCBF_YES_BUTTON|TDCBF_NO_BUTTON,
+        .cButtons=1,.pButtons=&custom,.nDefaultButton=902,
+        .pszWindowTitle=L"Task check",.pszMainInstruction=L"Inspect controls",.pszContent=L"Choose a button.",
+        .pfCallback=unsupported};
+    int button=-1, radio=-1;
+    BOOL verification=TRUE;
+    CHECK(TaskDialogIndirect(&config,&button,&radio,&verification)==HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED) && button==-1, 20);
+    config.pfCallback=NULL;
+    HRESULT hr=TaskDialogIndirect(&config,&button,&radio,&verification);
+    if (hr != S_OK) ExitProcess(hr);
+    CHECK(button==902 && radio==0 && !verification, 21);
+    CHECK(IsWindowEnabled(parent), 22);
+    CHECK(DestroyWindow(parent), 23);
+    ExitProcess(42);
+}

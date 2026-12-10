@@ -183,4 +183,6 @@ CheckDlgButton @180
 IsDlgButtonChecked @181
 CheckRadioButton @182
 MessageBeep @183
+ExecuteReadImageListIcon @184
 SystemParametersInfoForDpi @185
+ExecuteTaskDialogPanel @186

@@ -1,14 +1,5 @@
-/* Wine user32/msgbox.c supplies the button contracts. The embedding displays
- * the application-modal panel and returns the selected Win32 command ID. */
-INT WINAPI MessageBoxW(HWND owner, LPCWSTR text, LPCWSTR title, UINT type)
+static INT run_modal_box(HWND owner, UINT operation, UINT type, const void *args)
 {
-    const UINT supported=MB_TYPEMASK|MB_ICONMASK|MB_DEFMASK|MB_SETFOREGROUND|
-        MB_TOPMOST|MB_RIGHT|MB_RTLREADING;
-    if ((type&~supported) || (type&MB_TYPEMASK)>MB_CANCELTRYCONTINUE ||
-        (type&MB_ICONMASK)>MB_ICONINFORMATION) {
-        SetLastError(ERROR_NOT_SUPPORTED);
-        return 0;
-    }
     BOOL restore=FALSE;
     if (owner) {
         if (GetWindowThreadProcessId(owner,NULL)!=GetCurrentThreadId()) {
@@ -22,11 +13,30 @@ INT WINAPI MessageBoxW(HWND owner, LPCWSTR text, LPCWSTR title, UINT type)
             if (!restore) return 0;
         }
     }
-    struct { LPCWSTR text,title; } args={text,title};
-    const UINT result=GuiRequest(owner,GUI_MESSAGE_BOX,type,(unsigned *)&args);
+    const UINT result=GuiRequest(owner,operation,type,(unsigned *)args);
     if (restore && IsWindow(owner) && !IsWindowInDestroy(owner)) EnableWindow(owner,TRUE);
     if (!result) SetLastError(ERROR_NOT_SUPPORTED);
     return result;
+}
+
+/* Wine user32/msgbox.c supplies the button contracts. The embedding displays
+ * the application-modal panel and returns the selected Win32 command ID. */
+INT WINAPI MessageBoxW(HWND owner, LPCWSTR text, LPCWSTR title, UINT type)
+{
+    const UINT supported=MB_TYPEMASK|MB_ICONMASK|MB_DEFMASK|MB_SETFOREGROUND|
+        MB_TOPMOST|MB_RIGHT|MB_RTLREADING;
+    if ((type&~supported) || (type&MB_TYPEMASK)>MB_CANCELTRYCONTINUE ||
+        (type&MB_ICONMASK)>MB_ICONINFORMATION) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return 0;
+    }
+    const struct { LPCWSTR text,title; } args={text,title};
+    return run_modal_box(owner,GUI_MESSAGE_BOX,type,&args);
+}
+
+INT WINAPI ExecuteTaskDialogPanel(HWND owner, const void *args)
+{
+    return run_modal_box(owner,GUI_TASK_DIALOG,0,args);
 }
 
 /* The Wine win32u/input.c fallback uses the active user locale until a

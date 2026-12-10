@@ -731,6 +731,9 @@ ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
         !MultiByteToWideChar(CP_ACP,0,wc->lpszClassName,-1,name,ARRAY_SIZE(name))) return 0;
     return register_window_class(name,wc->lpfnWndProc,wc->hIconSm,wc->hIcon,TRUE);
 }
+#ifdef _WIN64
+#include "user32-icon-pixels.h"
+#endif
 static BOOL register_icon_image(HINSTANCE module,HRSRC image,const BYTE *entry,HICON icon,BOOL owned)
 {
     const UINT_PTR bits=(UINT_PTR)LockResource(LoadResource(module,image));
@@ -739,7 +742,11 @@ static BOOL register_icon_image(HINSTANCE module,HRSRC image,const BYTE *entry,H
     const UINT64 handle=(UINT_PTR)icon;
     unsigned fields[]={(unsigned)handle,(unsigned)(handle>>32),(unsigned)bits,(unsigned)((UINT64)bits>>32),
         size,*(const DWORD *)entry,*(const DWORD *)(entry+4)};
-    return GuiRequest(NULL,GUI_ICON_RESOURCE,owned,fields);
+    BOOL registered=GuiRequest(NULL,GUI_ICON_RESOURCE,owned,fields);
+#ifdef _WIN64
+    if (registered) remember_compact_icon(icon,entry,(const BYTE *)bits,size);
+#endif
+    return registered;
 }
 static HICON resource_icon(HINSTANCE module,HRSRC group)
 {
@@ -817,7 +824,10 @@ BOOL WINAPI DestroyIcon(HICON icon)
     const UINT64 handle=(UINT_PTR)icon;
     unsigned words[]={(unsigned)handle,(unsigned)(handle>>32)};
     const unsigned kind=GuiRequest(NULL,GUI_ICON_DESTROY,0,words);
-    if (kind==2) return HeapFree(GetProcessHeap(),0,icon);
+    if (kind==2) {
+        forget_compact_icon(icon);
+        return HeapFree(GetProcessHeap(),0,icon);
+    }
     return kind==1;
 }
 #endif

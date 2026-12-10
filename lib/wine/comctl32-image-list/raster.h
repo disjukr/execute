@@ -10,6 +10,10 @@ static void release_held(struct image_list *list)
     drop_reference(list,&unused,FALSE);
 }
 
+#ifdef COMCTL_ICON_REPLACE
+#include "replace-icon.h"
+#endif
+
 static BOOL valid_source(const struct image_list *list,HBITMAP image,DIBSECTION *section)
 {
     if (GetObjectW(image,sizeof(*section),section)!=sizeof(*section)) return FALSE;
@@ -76,7 +80,7 @@ static BOOL draw_image(HIMAGELIST handle,INT index,HDC destination,INT x,INT y,I
     if (!list) return FALSE;
     HDC source=NULL;
     INT image_x=0;
-#ifdef COMCTL_ALPHA_DRAW
+#if defined(COMCTL_ALPHA_DRAW) || defined(COMCTL_ICON_REPLACE)
     BOOL alpha=FALSE;
 #endif
     RtlEnterCriticalSection(&registry_lock);
@@ -88,6 +92,9 @@ static BOOL draw_image(HIMAGELIST handle,INT index,HDC destination,INT x,INT y,I
 #elif defined(COMCTL_ALPHA_PAIR)
                 if (strip->private_alpha_pixels) break;
 #endif
+#ifdef COMCTL_ICON_REPLACE
+                alpha |= strip->icon;
+#endif
                 source=strip->dc;
                 image_x=(index-strip->first)*list->width;
                 break;
@@ -97,10 +104,14 @@ static BOOL draw_image(HIMAGELIST handle,INT index,HDC destination,INT x,INT y,I
     RtlLeaveCriticalSection(&registry_lock);
     /* Holding the list pins the strip; GDI resolves and clips typed DCs. */
     BOOL result=FALSE;
-#ifdef COMCTL_ALPHA_DRAW
+#if defined(COMCTL_ALPHA_DRAW) || defined(COMCTL_ICON_REPLACE)
     if (source && alpha) {
         const BLENDFUNCTION blend={AC_SRC_OVER,0,255,AC_SRC_ALPHA};
+#ifdef COMCTL_ICON_REPLACE
+        result=ExecuteBlendImageListIcon(destination,x,y,list->width,list->height,
+#else
         result=GdiAlphaBlend(destination,x,y,list->width,list->height,
+#endif
             source,image_x,0,list->width,list->height,blend);
     } else
 #endif

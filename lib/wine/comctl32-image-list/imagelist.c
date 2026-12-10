@@ -17,6 +17,9 @@ struct image_strip {
     HDC dc;
     HBITMAP bitmap;
     INT first,count;
+#ifdef COMCTL_ICON_REPLACE
+    BOOL icon;
+#endif
 #ifdef COMCTL_ALPHA_PAIR
     DWORD *private_alpha_pixels;
 #endif
@@ -304,7 +307,9 @@ static HRESULT WINAPI get_count_com(IImageList *iface,INT *count)
 UNSUPPORTED(add_com,(IImageList *list,HBITMAP image,HBITMAP mask,INT *index))
 UNSUPPORTED(draw_com,(IImageList *list,IMAGELISTDRAWPARAMS *params))
 #endif
-UNSUPPORTED(not_replace_icon,(IImageList *list,INT i,HICON icon,INT *index))
+#ifndef COMCTL_ICON_REPLACE
+UNSUPPORTED(replace_icon_com,(IImageList *list,INT i,HICON icon,INT *index))
+#endif
 UNSUPPORTED(not_set_overlay,(IImageList *list,INT i,INT overlay))
 UNSUPPORTED(not_replace,(IImageList *list,INT i,HBITMAP image,HBITMAP mask))
 UNSUPPORTED(not_add_masked,(IImageList *list,HBITMAP image,COLORREF mask,INT *index))
@@ -339,7 +344,7 @@ UNSUPPORTED(not_get_overlay,(IImageList *list,INT i,INT *index))
 
 static const IImageListVtbl list_vtable={
     .QueryInterface=query_list,.AddRef=add_list,.Release=release_list,
-    .Add=add_com,.ReplaceIcon=not_replace_icon,.SetOverlayImage=not_set_overlay,
+    .Add=add_com,.ReplaceIcon=replace_icon_com,.SetOverlayImage=not_set_overlay,
     .Replace=not_replace,.AddMasked=not_add_masked,.Draw=draw_com,.Remove=not_remove,
     .GetIcon=not_get_icon,.GetImageInfo=not_get_info,.Copy=not_copy,.Merge=not_merge,
     .Clone=not_clone,.GetImageRect=not_get_rect,.GetIconSize=get_size_com,.SetIconSize=not_set_size,

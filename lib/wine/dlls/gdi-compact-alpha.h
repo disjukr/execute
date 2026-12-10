@@ -1,4 +1,4 @@
-/* Diagnostic-only compact window RGBA output. Channel rounding follows
+/* Compact window RGBA output. Channel rounding follows
  * Wine's win32u/dibdrv/primitives.c blend_argb, with BGRA to RGBA swizzle.
  * The admitting conditions deliberately exclude other AlphaBlend modes. */
 
@@ -14,7 +14,7 @@ static BOOL alpha_full_rect(const RECT *limit,int x,int y,int width,int height,R
 static BYTE alpha_over_channel(BYTE premultiplied,BYTE behind,unsigned inverse)
 { return premultiplied+(behind*inverse+127)/255; }
 
-BOOL WINAPI GdiAlphaBlend(HDC to,int x,int y,int width,int height,
+BOOL WINAPI ExecuteBlendImageListIcon(HDC to,int x,int y,int width,int height,
                           HDC from,int sx,int sy,int sw,int sh,BLENDFUNCTION blend)
 {
     if (to==from || width<=0 || height<=0 || width!=sw || height!=sh ||
@@ -112,3 +112,11 @@ done:
     release_dc_ptr(dst);
     return ok;
 }
+
+#ifdef EXECUTE_TEST_COMPACT_GDI_ALPHA
+BOOL WINAPI GdiAlphaBlend(HDC to,int x,int y,int width,int height,
+                          HDC from,int sx,int sy,int sw,int sh,BLENDFUNCTION blend)
+{
+    return ExecuteBlendImageListIcon(to,x,y,width,height,from,sx,sy,sw,sh,blend);
+}
+#endif
