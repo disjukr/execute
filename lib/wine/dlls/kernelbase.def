@@ -185,5 +185,7 @@ K32GetModuleFileNameExW @174
 GetLocaleInfoW @175
 GetDateFormatW @176
 GetTimeFormatW @177
+FindNLSString @180
+lstrcmpiW @181
 OpenProcessToken=execute_OpenProcessToken @178
 GetTokenInformation=execute_GetTokenInformation @179

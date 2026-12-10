@@ -15,6 +15,8 @@
 
 #define TRACE(...) ((void)0)
 #define FIXME(...) ((void)0)
+#define WARN(...) ((void)0)
+#define ERR(...) ((void)0)
 
 extern const BYTE execute_locale_table[];
 #include "wine-kernelbase-locale-data.inc"
@@ -35,6 +37,27 @@ static void locale_copy(void *destination,const void *source,SIZE_T count)
     BYTE *out=destination;
     const BYTE *in=source;
     while (count--) *out++=*in++;
+}
+
+static void locale_move(void *destination,const void *source,SIZE_T count)
+{
+    BYTE *out=destination;
+    const BYTE *in=source;
+    if ((ULONG_PTR)out<=(ULONG_PTR)in) locale_copy(out,in,count);
+    else while (count) { --count; out[count]=in[count]; }
+}
+
+static int locale_mem_compare(const void *first,const void *second,SIZE_T count)
+{
+    const BYTE *left=first,*right=second;
+    for (SIZE_T i=0;i<count;++i) if (left[i]!=right[i]) return left[i]-right[i];
+    return 0;
+}
+
+static void locale_clear(void *destination,int value,SIZE_T count)
+{
+    BYTE *out=destination;
+    while (count--) *out++=(BYTE)value;
 }
 
 __declspec(dllimport) int __cdecl _vsnwprintf(WCHAR *,size_t,const WCHAR *,va_list);
@@ -95,3 +118,4 @@ static WCHAR *locale_format_buffer(const WCHAR *format,SIZE_T *capacity)
 }
 
 #include "wine-kernelbase-locale-functions.inc"
+#include "wine-kernelbase-sort-functions.inc"

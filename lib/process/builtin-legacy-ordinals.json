@@ -170,7 +170,8 @@
     ["LocalSize","kernelbase.LocalSize"],
     ["LocalReAlloc","kernelbase.LocalReAlloc"],
     ["OpenProcessToken","kernelbase.OpenProcessToken"],
-    ["GetTokenInformation","kernelbase.GetTokenInformation"]
+    ["GetTokenInformation","kernelbase.GetTokenInformation"],
+    ["lstrcmpiW","kernelbase.lstrcmpiW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
