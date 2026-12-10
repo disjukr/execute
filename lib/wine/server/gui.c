@@ -345,6 +345,29 @@ EXPORT("registerClass") unsigned register_class(unsigned tid,unsigned length,cli
     return reply.atom;
 }
 _Static_assert(GUEST_DPI_UNAWARE_CONTEXT==NTUSER_DPI_UNAWARE,"Wine unaware DPI context ABI");
+static unsigned thread_dpi_context(const struct thread *thread)
+{
+    return thread->guest_dpi_context ? thread->guest_dpi_context : GUEST_DPI_UNAWARE_CONTEXT;
+}
+
+/* Wine win32u/sysparams.c remembers an override per thread and returns a
+ * process marker when saving the inherited context for later restoration. */
+EXPORT("threadDpiContext") unsigned guest_thread_dpi_context(unsigned tid,unsigned context)
+{
+    struct thread *thread=get_ptid_entry(tid);
+    if (!thread) return 0;
+    const unsigned previous=thread_dpi_context(thread);
+    if (!context) return previous;
+    const unsigned mode=context&~NTUSER_DPI_CONTEXT_FLAG_PROCESS;
+    const unsigned system=MAKE_NTUSER_DPI_CONTEXT(DPI_AWARENESS_SYSTEM_AWARE,1,GUEST_DESKTOP_DPI,0);
+    if (mode!=NTUSER_DPI_UNAWARE && mode!=system &&
+        mode!=NTUSER_DPI_PER_MONITOR_AWARE && mode!=NTUSER_DPI_PER_MONITOR_AWARE_V2 &&
+        mode!=NTUSER_DPI_PER_UNAWARE_GDISCALED) return 0;
+    const unsigned saved=previous|(thread->guest_dpi_context ? 0 : NTUSER_DPI_CONTEXT_FLAG_PROCESS);
+    thread->guest_dpi_context=(context&NTUSER_DPI_CONTEXT_FLAG_PROCESS) ? 0 : context;
+    return saved;
+}
+
 EXPORT("openWindow") unsigned open_window(unsigned tid,unsigned width,unsigned height,unsigned length,atom_t atom,unsigned style,unsigned ex,user_handle_t owner,int x,int y)
 {
     current=get_ptid_entry(tid);
@@ -357,7 +380,7 @@ EXPORT("openWindow") unsigned open_window(unsigned tid,unsigned width,unsigned h
     struct create_window_reply reply={0};
     clear_error();
     req_create_window(&(struct create_window_request){.atom=atom,.owner=owner,
-        .dpi_context=GUEST_DPI_UNAWARE_CONTEXT,.dpi=GUEST_DESKTOP_DPI,.scale={1,1}},&reply);
+        .dpi_context=thread_dpi_context(current),.dpi=GUEST_DESKTOP_DPI,.scale={1,1}},&reply);
     current->req_data=NULL;
     current->req.request_header.request_size=0;
     struct window *w=get_user_object(reply.handle,NTUSER_OBJ_WINDOW);
@@ -418,7 +441,7 @@ EXPORT("openVisibleChildFixture") unsigned open_visible_child_fixture(unsigned t
     struct create_window_reply reply={0};
     clear_error();
     req_create_window(&(struct create_window_request){.atom=atom,.parent=parent,
-        .dpi_context=GUEST_DPI_UNAWARE_CONTEXT,.dpi=GUEST_DESKTOP_DPI,.scale={1,1}},&reply);
+        .dpi_context=thread_dpi_context(current),.dpi=GUEST_DESKTOP_DPI,.scale={1,1}},&reply);
     current->req_data=NULL;
     current->req.request_header.request_size=0;
     struct window *w=get_user_object(reply.handle,NTUSER_OBJ_WINDOW);

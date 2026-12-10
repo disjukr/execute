@@ -176,10 +176,26 @@ DPI_AWARENESS_CONTEXT WINAPI GetDpiAwarenessContextForProcess(HANDLE process)
 {
     return (DPI_AWARENESS_CONTEXT)ReadDpi((ULONG_PTR)process,WINDOW_DPI_PROCESS_CONTEXT);
 }
+#define system_dpi GUEST_DESKTOP_DPI
+#include "wine-user32-dpi.inc"
+#undef system_dpi
+
 DPI_AWARENESS_CONTEXT WINAPI GetThreadDpiAwarenessContext(void)
 {
-    /* The compact UI does not configure awareness overrides. */
+    const UINT context=GuiRequest(NULL,GUI_THREAD_DPI_CONTEXT,0,NULL);
+    if (context) return (DPI_AWARENESS_CONTEXT)(UINT_PTR)context;
     return GetDpiAwarenessContextForProcess((HANDLE)(LONG_PTR)-1);
+}
+DPI_AWARENESS_CONTEXT WINAPI SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT context)
+{
+    const UINT value=get_ntuser_dpi_context(context);
+    if (!is_valid_dpi_awareness_context(value,GUEST_DESKTOP_DPI)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    const UINT previous=GuiRequest(NULL,GUI_THREAD_DPI_CONTEXT,value,NULL);
+    if (!previous) SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+    return (DPI_AWARENESS_CONTEXT)(UINT_PTR)previous;
 }
 UINT WINAPI GetDpiForSystem(void)
 {

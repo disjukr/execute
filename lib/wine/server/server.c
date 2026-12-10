@@ -7,6 +7,7 @@
 #include <string.h>
 #include "ntstatus.h"
 #include "process.h"
+#include <thread.h>
 #include "request.h"
 #include "handle.h"
 #include "file.h"

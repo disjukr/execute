@@ -154,3 +154,4 @@ LoadCursorW @151
 SetCursor @152
 GetCursor @153
 DestroyCursor @154
+SetThreadDpiAwarenessContext @155

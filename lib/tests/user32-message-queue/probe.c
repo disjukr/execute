@@ -12,6 +12,11 @@ static unsigned shown_count, hidden_count;
 static unsigned paint_count;
 static unsigned moved_count, sized_count;
 
+static DWORD WINAPI verify_default_thread_dpi(void *baseline)
+{
+    return GetThreadDpiAwarenessContext()==baseline ? 7 : 8;
+}
+
 static LRESULT WINAPI probe_window(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (message == WM_SHOWWINDOW) {
@@ -181,9 +186,22 @@ int start(void)
     HMENU menu = CreatePopupMenu();
     HMENU submenu = CreatePopupMenu();
     if (!menu || !submenu || !AppendMenuW(menu, MF_POPUP, (UINT_PTR)submenu, L"Popup")) return 18;
+    DPI_AWARENESS_CONTEXT baseline=GetThreadDpiAwarenessContext();
+    DPI_AWARENESS_CONTEXT previous=SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    DPI_AWARENESS_CONTEXT thread_dpi=GetThreadDpiAwarenessContext();
+    if (!baseline || !previous || !thread_dpi || thread_dpi==baseline ||
+        SetThreadDpiAwarenessContext((DPI_AWARENESS_CONTEXT)(UINT_PTR)123) ||
+        GetLastError()!=ERROR_INVALID_PARAMETER || GetThreadDpiAwarenessContext()!=thread_dpi) return 59;
+    HANDLE thread=CreateThread(NULL,0,verify_default_thread_dpi,baseline,0,NULL);
+    DWORD thread_code=0;
+    if (!thread || WaitForSingleObject(thread,5000)!=WAIT_OBJECT_0 ||
+        !GetExitCodeThread(thread,&thread_code) || thread_code!=7 || !CloseHandle(thread)) return 60;
     HWND hwnd = CreateWindowExW(0, cls.lpszClassName, L"Message Probe", WS_OVERLAPPEDWINDOW,
                                 10, 10, 200, 150, NULL, menu, NULL, NULL);
     if (!hwnd) return 2;
+    if (GetWindowDpiAwarenessContext(hwnd)!=thread_dpi || GetDpiForWindow(hwnd)!=96 ||
+        SetThreadDpiAwarenessContext(previous)!=thread_dpi ||
+        GetThreadDpiAwarenessContext()!=baseline || GetWindowDpiAwarenessContext(hwnd)!=thread_dpi) return 61;
     if (GetMenu(hwnd) != menu || GetSubMenu(menu, 0) != submenu || GetSubMenu(menu, 1)) return 19;
     if (ShowWindow(hwnd, SW_SHOWNOACTIVATE) || !IsWindowVisible(hwnd) || shown_count != 1 ||
         !ShowWindow(hwnd, SW_HIDE) || IsWindowVisible(hwnd) || hidden_count != 1) return 20;
