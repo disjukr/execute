@@ -478,8 +478,13 @@ SIZE_T WINAPI GlobalSize(HGLOBAL handle)
     return size;
 }
 
+SIZE_T WINAPI LocalSize(HLOCAL handle)
+{
+    return GlobalSize(handle);
+}
+
 /* Wine GlobalReAlloc/LocalReAlloc semantics with the guest's movable handles. */
-HGLOBAL WINAPI GlobalReAlloc(HGLOBAL handle, SIZE_T size, UINT flags)
+static HGLOBAL reallocate_global_block(HGLOBAL handle, SIZE_T size, UINT flags, BOOL local)
 {
     HANDLE heap = GetProcessHeap();
     DWORD error = ERROR_INVALID_HANDLE;
@@ -489,7 +494,7 @@ HGLOBAL WINAPI GlobalReAlloc(HGLOBAL handle, SIZE_T size, UINT flags)
     if (!entry && (!handle || !HeapValidate(heap, 0, handle))) goto done;
 
     if (flags & GMEM_MODIFY) {
-        if ((flags & GMEM_MOVEABLE) && (!entry || !entry->movable)) {
+        if (!local && (flags & GMEM_MOVEABLE) && (!entry || !entry->movable)) {
             if (!entry) {
                 SIZE_T old_size = HeapSize(heap, 0, handle);
                 if (old_size == (SIZE_T)-1) goto done;
@@ -546,6 +551,16 @@ done:
     LeaveCriticalSection(&global_memory_cs);
     if (!result) resource_error(error);
     return result;
+}
+
+HGLOBAL WINAPI GlobalReAlloc(HGLOBAL handle, SIZE_T size, UINT flags)
+{
+    return reallocate_global_block(handle, size, flags, FALSE);
+}
+
+HLOCAL WINAPI LocalReAlloc(HLOCAL handle, SIZE_T size, UINT flags)
+{
+    return reallocate_global_block(handle, size, flags, TRUE);
 }
 
 #include "kernelbase-pathcch.h"

@@ -165,7 +165,10 @@
     ["FindResourceExW","kernelbase.FindResourceExW"],
     ["InitializeCriticalSection","ntdll.RtlInitializeCriticalSection"],
     ["ResetEvent","kernelbase.ResetEvent"],
-    ["VerifyVersionInfoW","kernelbase.VerifyVersionInfoW"]
+    ["VerifyVersionInfoW","kernelbase.VerifyVersionInfoW"],
+    ["IsProcessorFeaturePresent","kernelbase.IsProcessorFeaturePresent"],
+    ["LocalSize","kernelbase.LocalSize"],
+    ["LocalReAlloc","kernelbase.LocalReAlloc"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -435,6 +438,7 @@
     ["RegQueryValueExW","code"],
     ["RegSetValueExW","code"],
     ["ConvertStringSecurityDescriptorToSecurityDescriptorW","sechost.ConvertStringSecurityDescriptorToSecurityDescriptorW"],
-    ["ConvertStringSidToSidW","sechost.ConvertStringSidToSidW"]
+    ["ConvertStringSidToSidW","sechost.ConvertStringSidToSidW"],
+    ["IsTextUnicode","kernelbase.IsTextUnicode"]
   ]
 }

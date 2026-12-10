@@ -159,3 +159,15 @@ WakeConditionVariable=ntdll.RtlWakeConditionVariable @154
 GlobalReAlloc @155
 VerifyVersionInfoW @156
 SetEndOfFile @200
+IsProcessorFeaturePresent @157
+GetModuleHandleA=kernel32.GetModuleHandleA @158
+DelayLoadFailureHook @159
+LocalSize @160
+LocalReAlloc @161
+IsTextUnicode=execute_IsTextUnicode @162
+RegOpenKeyExW=advapi32.RegOpenKeyExW @163
+RegQueryValueExW=advapi32.RegQueryValueExW @164
+RegSetValueExW=advapi32.RegSetValueExW @165
+RegCloseKey=advapi32.RegCloseKey @166
+RegGetValueW=execute_RegGetValueW @167
+RegSetKeyValueW=execute_RegSetKeyValueW @168

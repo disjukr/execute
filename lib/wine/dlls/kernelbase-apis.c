@@ -6,15 +6,33 @@
 #include "winbase.h"
 #include "winerror.h"
 #include "winnls.h"
+#include "winreg.h"
+#define __WINESRC__
 #include "winternl.h"
+#undef __WINESRC__
 #include "ddk/wdm.h"
+#include "../../process/layout.h"
 #undef __fastfail
 
 #define DECLSPEC_HOTPATCH
 #define TRACE(...) ((void)0)
 #define WARN(...) ((void)0)
 #define FIXME(...) ((void)0)
+#define ERR(...) ((void)0)
 #define ARRAY_SIZE(a) (sizeof(a)/sizeof(*(a)))
+
+static void registry_copy(void *destination, const void *source, SIZE_T size)
+{
+    BYTE *out = destination;
+    const BYTE *in = source;
+    while (size--) *out++ = *in++;
+}
+
+static void registry_zero(void *destination, SIZE_T size)
+{
+    BYTE *out = destination;
+    while (size--) *out++ = 0;
+}
 
 static BOOL guest_version_guid_equal(const GUID *left,const GUID *right)
 {

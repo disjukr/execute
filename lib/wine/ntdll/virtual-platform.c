@@ -107,6 +107,15 @@ int map_shared_user_data(unsigned processors)
     /* kwemu models PAUSE as one instruction and RDTSC advances 10 ticks per instruction. */
     data->CyclesPerYield = 10;
     data->NXSupportPolicy = NX_SUPPORT_POLICY_OPTIN;
+    /* These features are implemented by Execute's AMD64 interpreter and JIT.
+     * Leave optional extensions disabled until their guest paths are verified. */
+    data->ProcessorFeatures[PF_COMPARE_EXCHANGE_DOUBLE] = TRUE;
+    data->ProcessorFeatures[PF_MMX_INSTRUCTIONS_AVAILABLE] = TRUE;
+    data->ProcessorFeatures[PF_XMMI_INSTRUCTIONS_AVAILABLE] = TRUE;
+    data->ProcessorFeatures[PF_XMMI64_INSTRUCTIONS_AVAILABLE] = TRUE;
+    data->ProcessorFeatures[PF_RDTSC_INSTRUCTION_AVAILABLE] = TRUE;
+    data->ProcessorFeatures[PF_NX_ENABLED] = TRUE;
+    data->ProcessorFeatures[PF_COMPARE_EXCHANGE128] = TRUE;
     data->QpcFrequency = EXECUTE_QPC_FREQUENCY;
     /* The shared page advertises the guest's counter frequency, but leaves
      * the direct timer path and ETW logger disabled. */
