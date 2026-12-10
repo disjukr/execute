@@ -1204,6 +1204,7 @@ static LRESULT dlg_item_text_message(HWND dialog,INT id,UINT message,WPARAM wpar
 #include "wine-user32-dialog-text.inc"
 #undef SendDlgItemMessageW
 #include "user32-draw-text.h"
+#include "wine-user32-draw-text.inc"
 #include "user32-accelerators.h"
 #define TRACE_(channel) TRACE
 #include "wine-user32-accelerators.inc"

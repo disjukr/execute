@@ -141,3 +141,4 @@ RegisterClassExW @138
 TranslateMessage @139
 UpdateWindow @140
 RedrawWindow @141
+DrawTextW @142

@@ -46,6 +46,10 @@ static void layout_test(HDC dc, TEXTMETRICW tm,BOOL single_line)
     require(DrawTextExW(dc,mixed,-1,&bounds,DT_SINGLELINE|DT_CALCRECT|DT_NOPREFIX,&params)==tm.tmHeight &&
             bounds.left==7 && bounds.top==11 && bounds.right==7+mixed_extent.cx+8 &&
             bounds.bottom==11+tm.tmHeight && params.uiLengthDrawn==2,9);
+    bounds=(RECT){7,11,147,60};
+    require(DrawTextW(dc,mixed,-1,&bounds,DT_SINGLELINE|DT_CALCRECT|DT_NOPREFIX)==tm.tmHeight &&
+            bounds.left==7 && bounds.top==11 && bounds.right==7+mixed_extent.cx &&
+            bounds.bottom==11+tm.tmHeight,32);
 
     if (single_line) {
         bounds=(RECT){7,11,147,11+tm.tmHeight};
