@@ -162,3 +162,4 @@ IsClipboardFormatAvailable @162
 EmptyClipboard @163
 SetClipboardData @164
 GetClipboardData @165
+EnableWindow @166

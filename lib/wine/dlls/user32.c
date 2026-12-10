@@ -825,6 +825,36 @@ BOOL WINAPI ShowWindow(HWND hwnd,INT command)
     return visible;
 }
 
+/* Wine win32u/window.c toggles only WS_DISABLED, clears focus on disable,
+ * and calls the owning window with cancel/enable notifications. */
+BOOL WINAPI EnableWindow(HWND hwnd,BOOL enable)
+{
+    if (hwnd==HWND_BROADCAST) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    const DWORD tid=GetWindowThreadProcessId(hwnd,NULL);
+    if (!tid || tid!=GetCurrentThreadId()) {
+        SetLastError(tid ? ERROR_CALL_NOT_IMPLEMENTED : ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    WNDPROC proc=window_procedure(hwnd);
+    if (!proc) return FALSE;
+    if (!enable) CallWindowProcW(proc,hwnd,WM_CANCELMODE,0,0);
+    unsigned result[4];
+    if (!GuiRequest(hwnd,GUI_ENABLE_WINDOW,!!enable,result)) {
+        SetLastError(IsWindow(hwnd) ? ERROR_ACCESS_DENIED : ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    const BOOL was_disabled=!!result[0];
+    if (was_disabled==!!enable) {
+        if (!enable && GetFocus()==hwnd) SetFocus(NULL);
+        proc=window_procedure(hwnd);
+        if (proc) CallWindowProcW(proc,hwnd,WM_ENABLE,!!enable,0);
+    }
+    return was_disabled;
+}
+
 HMENU WINAPI GetMenu(HWND hwnd)
 {
     if (GetWindowLongPtrW(hwnd,GWL_STYLE)&WS_CHILD) return NULL;

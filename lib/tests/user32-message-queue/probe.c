@@ -11,6 +11,7 @@ static unsigned timer_hits;
 static unsigned shown_count, hidden_count;
 static unsigned paint_count;
 static unsigned moved_count, sized_count;
+static unsigned canceled_count, disabled_count, enabled_count;
 
 static DWORD WINAPI verify_default_thread_dpi(void *baseline)
 {
@@ -74,6 +75,11 @@ static LRESULT WINAPI probe_window(HWND hwnd, UINT message, WPARAM wparam, LPARA
     if (message == WM_PAINT) ++paint_count;
     if (message == WM_MOVE) ++moved_count;
     if (message == WM_SIZE) ++sized_count;
+    if (message == WM_CANCELMODE) ++canceled_count;
+    if (message == WM_ENABLE) {
+        if (wparam) ++enabled_count;
+        else if (!GetFocus()) ++disabled_count;
+    }
     return DefWindowProcW(hwnd, message, wparam, lparam);
 }
 
@@ -283,6 +289,10 @@ int start(void)
         !TranslateMessage(&msg) ||
         PeekMessageW(&msg, hwnd, WM_CHAR, WM_CHAR, PM_REMOVE)) return 26;
     ShowWindow(hwnd, SW_SHOW);
+    if (GetFocus()!=hwnd || EnableWindow(hwnd,FALSE) || IsWindowEnabled(hwnd) || GetFocus() ||
+        !EnableWindow(hwnd,FALSE) || IsWindowEnabled(hwnd) ||
+        !EnableWindow(hwnd,TRUE) || !IsWindowEnabled(hwnd) ||
+        EnableWindow(hwnd,TRUE) || canceled_count!=2 || disabled_count!=1 || enabled_count!=1) return 69;
     if (!RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_NOCHILDREN) || paint_count ||
         !UpdateWindow(hwnd) || paint_count != 1 ||
         !UpdateWindow(hwnd) || paint_count != 1 ||

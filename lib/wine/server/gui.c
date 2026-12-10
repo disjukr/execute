@@ -62,6 +62,16 @@ static void revoke_removed_key(unsigned tid)
 
 #include "gui-owner-modal.h"
 
+static bool window_input_enabled(const struct window *w)
+{
+    if (modal_input_blocked(w)) return false;
+    for (const struct window *p=w;p;p=p->parent) {
+        if (p->shared->info.style.ws&WS_DISABLED) return false;
+        if (!(p->shared->info.style.ws&WS_CHILD)) return true;
+    }
+    return false;
+}
+
 static void release_display_window(struct window *w)
 {
     release_clipboard_window(w->handle);
@@ -1201,6 +1211,20 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         }
         result[0]=w->shared->info.style.ws;
         return 1;
+    case GUI_ENABLE_WINDOW: {
+        if (w->in_destroy || w->modal_owner || w->modal_child || arg>1) return 0;
+        const unsigned previous=w->shared->info.style.ws;
+        const unsigned next=arg ? previous&~WS_DISABLED : previous|WS_DISABLED;
+        const struct thread_input *input=w->desktop->foreground_input;
+        if (!arg && previous!=next && input) {
+            const user_handle_t focus=input->shared->focus;
+            if (focus==hwnd || is_child_window(hwnd,focus)) release_foreground_keys(w->desktop);
+        }
+        SHARED_WRITE_BEGIN(w->shared,window_shm_t) {shared->info.style.ws=next;} SHARED_WRITE_END;
+        result[0]=!!(previous&WS_DISABLED);
+        result[1]=next;
+        return 1;
+    }
     case GUI_SET_OWNER: {
         if (w->modal_owner || w->modal_child) return 0;
         struct set_window_owner_reply reply={0};
@@ -1285,7 +1309,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     case GUI_ACTIVATE:
     case GUI_HOST_ACTIVATE:
     case GUI_HOST_DEACTIVATE: {
-        if (modal_input_blocked(w)) return 0;
+        if (op==GUI_HOST_DEACTIVATE ? modal_input_blocked(w) : !window_input_enabled(w)) return 0;
         const unsigned target=op==GUI_HOST_DEACTIVATE ? 0 : hwnd;
         struct thread_input *old=w->desktop->foreground_input;
         if (!target && current->queue->input->shared->focus!=hwnd &&
@@ -1327,7 +1351,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
 static int send_pointer_input(unsigned tid,unsigned hwnd,int x,int y,unsigned buttons)
 {
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
-    if (!w || !w->thread || w->thread->id!=tid || modal_input_blocked(w)) return 0;
+    if (!w || !w->thread || w->thread->id!=tid || !window_input_enabled(w)) return 0;
     current=w->thread;
     struct send_hardware_message_request req={.win=hwnd,.input.type=INPUT_MOUSE};
     req.input.mouse.x=x; req.input.mouse.y=y;
@@ -1460,7 +1484,7 @@ EXPORT("keyboardInput") int keyboard_input(unsigned vk,unsigned scan,unsigned fl
     if (!display_desktop || !display_desktop->foreground_input || !vk || vk>255 || scan>255 ||
         (flags & ~(KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY))) return 0;
     struct window *focus=get_user_object(display_desktop->foreground_input->shared->focus,NTUSER_OBJ_WINDOW);
-    if (!focus || !focus->thread || modal_input_blocked(focus)) return 0;
+    if (!focus || !focus->thread || !window_input_enabled(focus)) return 0;
     if (hwnd) {
         struct window *source=get_user_object(hwnd,NTUSER_OBJ_WINDOW), *parent=focus;
         if (!source || !source->thread || source->thread->id!=tid || modal_input_blocked(source)) return 0;
