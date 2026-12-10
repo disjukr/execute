@@ -116,6 +116,14 @@ Here `comctl32!#345` is `TaskDialogIndirect` and `comctl32!#381` is
 test page described above with the same executable path. It reports the
 first unresolved import encountered by the browser loader.
 
+Compare the two direct-import audits with
+`node dev/prioritize-notepad-imports.mjs SYSTEM32.tsv PACKAGED.tsv`.
+The output groups missing imports by implementation candidate, with shared
+work first. For example, imports from Kernel32 and KernelBase may lead to
+the same Wine function. The tool follows a Wine forwarding candidate only
+when the audit lists a single target. Review its dependencies before counting
+the implementation as connected.
+
 The [Notepad Wine review](notepad-wine-review.tsv) tracks the 138 direct
 imports marked `source-review` and missing for x64 Notepad 11.2609.11.0 at
 Execute commit `64515c0`. Each row identifies the import DLL, the host DLL
