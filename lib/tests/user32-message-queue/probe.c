@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #define WIN32_LEAN_AND_MEAN
+#define UNICODE
 #include <windows.h>
 #include <shellscalingapi.h>
 
@@ -125,6 +126,9 @@ static int check_mouse(HWND hwnd)
         DispatchMessageW(&msg);
     } while (msg.message!=WM_MOUSEMOVE);
     if (msg.hwnd!=hwnd) return 49;
+    HCURSOR text=LoadCursorW(NULL,IDC_IBEAM),hand=LoadCursorW(NULL,IDC_HAND);
+    if (!text || !hand || text==hand || GetCursor()!=text || DestroyCursor(text) ||
+        SetCursor(hand)!=text || GetCursor()!=hand || !DestroyCursor(text)) return 58;
     const LPARAM point=msg.lParam;
     TRACKMOUSEEVENT track={sizeof(track),TME_HOVER|TME_LEAVE,hwnd,40};
     TRACKMOUSEEVENT query={sizeof(query),TME_QUERY,NULL,0};
@@ -171,6 +175,7 @@ int start(void)
     cls.cbSize = sizeof(cls);
     cls.style = CS_HREDRAW | CS_VREDRAW;
     cls.lpfnWndProc = probe_window;
+    cls.hCursor = LoadCursorW(NULL,IDC_IBEAM);
     cls.lpszClassName = L"ExecuteMessageProbe";
     if (!RegisterClassExW(&cls)) return 1;
     HMENU menu = CreatePopupMenu();

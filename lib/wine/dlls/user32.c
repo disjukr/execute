@@ -519,6 +519,58 @@ static ATOM WINAPI register_class_ex_w(const WNDCLASSEXW *wc)
     return register_window_class(wc->lpszClassName,wc->lpfnWndProc,wc->hIconSm,wc->hIcon,FALSE);
 }
 #ifdef _WIN64
+/* Stock shared cursor objects have no guest memory payload. The browser
+ * resolves the supported system cursor IDs to its native cursor shapes. */
+#define SYSTEM_CURSOR_TAG UINT64_C(0x455843550000)
+
+static UINT system_cursor_id(HCURSOR cursor)
+{
+    const UINT_PTR handle=(UINT_PTR)cursor;
+    if ((handle&~UINT64_C(0xffff))!=SYSTEM_CURSOR_TAG) return 0;
+    const UINT id=LOWORD(handle);
+    switch (id) {
+    case 32512: case 32513: case 32514: case 32515: /* arrow, text, wait, cross */
+    case 32642: case 32643: case 32644: case 32645: case 32646: /* resize and move */
+    case 32648: case 32649: case 32650: case 32651: /* no, link, progress, help */
+        return id;
+    }
+    return 0;
+}
+
+HCURSOR WINAPI LoadCursorW(HINSTANCE module,LPCWSTR name)
+{
+    if (module || !IS_INTRESOURCE(name)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    HCURSOR cursor=(HCURSOR)(UINT_PTR)(SYSTEM_CURSOR_TAG|(UINT_PTR)name);
+    if (system_cursor_id(cursor)) return cursor;
+    SetLastError(ERROR_RESOURCE_NAME_NOT_FOUND);
+    return NULL;
+}
+
+HCURSOR WINAPI SetCursor(HCURSOR cursor)
+{
+    const UINT id=system_cursor_id(cursor);
+    if (cursor && !id) {
+        SetLastError(ERROR_INVALID_CURSOR_HANDLE);
+        return NULL;
+    }
+    const UINT previous=GuiRequest(NULL,GUI_SET_CURSOR_SHAPE,id,NULL);
+    return previous ? (HCURSOR)(UINT_PTR)(SYSTEM_CURSOR_TAG|previous) : NULL;
+}
+
+HCURSOR WINAPI GetCursor(void)
+{
+    const UINT id=GuiRequest(NULL,GUI_SET_CURSOR_SHAPE,UINT_MAX,NULL);
+    return id ? (HCURSOR)(UINT_PTR)(SYSTEM_CURSOR_TAG|id) : NULL;
+}
+
+BOOL WINAPI DestroyCursor(HCURSOR cursor)
+{
+    return system_cursor_id(cursor) && cursor!=GetCursor();
+}
+
 ATOM WINAPI RegisterClassExW(const WNDCLASSEXW *wc)
 {
     if (!wc || wc->cbSize!=sizeof(*wc) || !wc->lpszClassName || !wc->lpfnWndProc) {
@@ -527,13 +579,19 @@ ATOM WINAPI RegisterClassExW(const WNDCLASSEXW *wc)
     }
     /* The ordinary server registers process-local class names and WndProcs.
      * Its compact raster redraws the client on resize along either axis. */
+    const UINT cursor=system_cursor_id(wc->hCursor);
     if ((wc->hInstance && wc->hInstance!=GetModuleHandleW(NULL)) ||
         (wc->style&~(CS_HREDRAW|CS_VREDRAW)) || wc->cbClsExtra || wc->cbWndExtra ||
-        wc->hCursor || wc->hbrBackground || wc->lpszMenuName) {
+        (wc->hCursor && !cursor) || wc->hbrBackground || wc->lpszMenuName) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return 0;
     }
-    return register_class_ex_w(wc);
+    const ATOM atom=register_class_ex_w(wc);
+    if (atom && cursor) {
+        unsigned data[]={cursor};
+        GuiRequest(NULL,GUI_CLASS_CURSOR,atom,data);
+    }
+    return atom;
 }
 #else
 #define RegisterClassExW register_class_ex_w
@@ -579,6 +637,9 @@ HICON WINAPI LoadIconA(HINSTANCE mod,LPCSTR name)
  * Compact icons retain the decoded browser asset at a resource's native size. */
 HANDLE WINAPI LoadImageW(HINSTANCE module,LPCWSTR name,UINT type,INT width,INT height,UINT flags)
 {
+    if (!module && type==IMAGE_CURSOR && !width && !height &&
+        (flags&LR_SHARED) && !(flags&~(LR_SHARED|LR_DEFAULTSIZE)))
+        return LoadCursorW(NULL,name);
     if (!module || type!=IMAGE_ICON || width<0 || height<0 ||
         (flags&~(LR_SHARED|LR_DEFAULTSIZE))) {
         SetLastError(ERROR_NOT_SUPPORTED);
@@ -623,6 +684,7 @@ HANDLE WINAPI LoadImageW(HINSTANCE module,LPCWSTR name,UINT type,INT width,INT h
 
 BOOL WINAPI DestroyIcon(HICON icon)
 {
+    if (system_cursor_id((HCURSOR)icon)) return DestroyCursor((HCURSOR)icon);
     if (!icon) return FALSE;
     const UINT64 handle=(UINT_PTR)icon;
     unsigned words[]={(unsigned)handle,(unsigned)(handle>>32)};

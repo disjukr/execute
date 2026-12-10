@@ -150,3 +150,7 @@ DrawFocusRect @147
 LoadImageW @148
 DestroyIcon @149
 TrackMouseEvent @150
+LoadCursorW @151
+SetCursor @152
+GetCursor @153
+DestroyCursor @154
