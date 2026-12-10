@@ -191,7 +191,8 @@
     ["FormatMessageA","kernelbase.FormatMessageA"],
     ["GetCurrentPackageFullName","kernelbase.GetCurrentPackageFullName"],
     ["GetCurrentApplicationUserModelId","kernelbase.GetCurrentApplicationUserModelId"],
-    ["ParseApplicationUserModelId","kernelbase.ParseApplicationUserModelId"]
+    ["ParseApplicationUserModelId","kernelbase.ParseApplicationUserModelId"],
+    ["GetProcessMitigationPolicy","kernelbase.GetProcessMitigationPolicy"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

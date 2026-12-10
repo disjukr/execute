@@ -211,3 +211,6 @@ FindFirstFileW @198
 FindClose @199
 FindNextFileW @208
 FreeLibrary @209
+OutputDebugStringW @210
+DebugBreak @211
+GetProcessMitigationPolicy @212

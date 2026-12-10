@@ -10,13 +10,18 @@ async function get(name) {
 }
 try {
   const module=await WebAssembly.compileStreaming(fetch("/assets/process.wasm"));
-  const observations=[], exe="attach-fixture.exe", image=await get(exe);
+  const observations=[];
   const cases=[["C","attach-control.dll"]];
-  if (!new URL(location.href).searchParams.has("control")) cases.push(["R","attach-reject.dll"],["S","attach-control.dll"]);
+  const query=new URL(location.href).searchParams;
+  if (!query.has("control") && !query.has("unload")) cases.push(["R","attach-reject.dll"],["S","attach-control.dll"]);
+  if (query.has("unload")) cases.push(["U","attach-control.dll"],["B"],["F"]);
   for (const [mode,dll] of cases) {
+    const exe=dll ? "attach-fixture.exe" : "breakpoint.exe", image=await get(exe);
     const decoder=new TextDecoder();
     let output="";
-    const files={ [folder+exe]:image,[folder+dll]:await get(dll) };
+    const files={ [folder+exe]:image };
+    if (dll) files[folder+dll]=await get(dll);
+    if (!dll || mode==="U") files["kernelbase.dll"]=await get("assets/kernelbase.dll");
     if (mode==="S") {
       files[folder+"attach-child.exe"]=image;
       files[folder+"attach-reject.dll"]=await get("attach-reject.dll");

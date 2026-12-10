@@ -1745,6 +1745,7 @@ static unsigned build_guest_hwnd_list(uint32_t first,unsigned count,uint64_t out
     return status;
 }
 enum { EXECUTE_SOFTWARE_STALE_ENTRY = -4096 };
+static void dispatch_guest_breakpoint(void);
 
 static int step(int single_slice) {
     mapping_checkpoint();
@@ -1757,6 +1758,7 @@ static int step(int single_slice) {
             !guest_can_access(pc,1,EXEC)) return EXECUTE_SOFTWARE_STALE_ENTRY;
     }
     unsigned event;
+    uint64_t breakpoint_opcode=0;
     for (;;) {
         struct execution_cpu *entry = acquire_cpu();
         struct kw_cpu *cpu = (struct kw_cpu *)entry->storage;
@@ -1769,6 +1771,7 @@ static int step(int single_slice) {
         event = execute_x64_run(cpu,&regs,&active->tsc_offset);
         active->icount = cpu->icount;
         struct kw_event detail = cpu->ev;
+        if (event==KW_EV_BREAKPOINT) breakpoint_opcode=detail.insn;
         __atomic_store_n(&entry->busy,0,__ATOMIC_RELEASE);
         if (event == KW_EV_FAULT) guest_fault(detail.addr,1u << detail.access);
         if (event == KW_EV_SYSCALL && regs.rip) {
@@ -2354,7 +2357,11 @@ static int step(int single_slice) {
         active->return_value = (uint32_t)regs.gpr[0];
         return 2;
     }
-    if (slot < 2 || slot % 2 || slot > 2*IMPORT_COUNT) return -KW_EV_BREAKPOINT;
+    if (slot < 2 || slot % 2 || slot > 2*IMPORT_COUNT) {
+        if (breakpoint_opcode!=0xcc || regs.is_compat) return -KW_EV_BREAKPOINT;
+        dispatch_guest_breakpoint();
+        return 0;
+    }
     const char *str = (const char *)(uintptr_t)regs.gpr[1];
     unsigned service = (slot-2)/2;
     switch (service) {
@@ -2910,6 +2917,91 @@ static int call_guest_software_filter(uint64_t filter,uintptr_t packet,
     regs=saved;
     thread->return_value=previous;
     return returned;
+}
+
+/* The AMD64 INT3 has retired in the interpreter. Wine presents the trap
+ * address (one byte before the retired RIP) in both Win32 structures. */
+static void dispatch_guest_breakpoint(void)
+{
+    enum { breakpoint=0x80000003u, invalid_disposition=0xc0000026u,
+           context_control_integer_segments=0x100007 };
+    struct {
+        uint64_t home[6];
+        uint32_t flags,mxcsr;
+        uint16_t cs,ds,es,fs,gs,ss;
+        uint32_t eflags;
+        uint64_t debug[6],gpr[16],rip;
+        uint8_t unused[0x4d0-0x100];
+    } saved={0};
+    _Static_assert(sizeof(saved)==0x4d0 && offsetof(__typeof__(saved),rip)==0xf8,
+                   "AMD64 breakpoint CONTEXT");
+    struct guest_thread *thread=active;
+    const uintptr_t ip=regs.rip-1;
+    const uintptr_t sp=regs.gpr[4];
+    if (thread->software_dispatching || sp<thread->stack_limit+sizeof(saved)+512)
+        exit_process(breakpoint);
+    const uintptr_t context=(sp-sizeof(saved))&~(uintptr_t)15;
+    const uintptr_t record=context-sizeof(struct execute_exception_record64);
+    const uintptr_t packet=record-sizeof(struct execute_exception_pointers64);
+    const uintptr_t scratch=packet-sizeof(struct execute_static_search_result_v1);
+    const uintptr_t callback_sp=(scratch&~(uintptr_t)15)-72;
+    const struct execute_exception_record64 exception={
+        .code=breakpoint,.address=ip,.argument_count=1
+    };
+    const struct execute_exception_pointers64 pointers={record,context};
+    saved.flags=context_control_integer_segments;
+    saved.mxcsr=regs.mxcsr;
+    saved.cs=regs.cs;
+    saved.ds=regs.ds;
+    saved.es=regs.es;
+    saved.fs=regs.fs;
+    saved.gs=regs.gs;
+    saved.ss=regs.ss;
+    saved.eflags=regs.rflags;
+    for (unsigned i=0;i<16;i++) saved.gpr[i]=regs.gpr[i];
+    saved.rip=ip;
+    const uint64_t filter=__atomic_load_n(&guest_software_top_filter,__ATOMIC_ACQUIRE);
+    if (!filter) exit_process(breakpoint);
+    thread->software_dispatching=1;
+    begin_mapping();
+    struct execute_static_search_result_v1 search;
+    const int stack_ok=software_stack_contains(thread,callback_sp,sp-callback_sp) &&
+        guest_can_access(callback_sp,sp-callback_sp,READ|WRITE) &&
+        guest_can_access(ip,1,EXEC);
+    int dispatch=0;
+    if (stack_ok && execute_seh_filter_owned_v1(filter)) {
+        guest_write(context,&saved,sizeof(saved));
+        guest_write(record,&exception,sizeof(exception));
+        guest_write(packet,&pointers,sizeof(pointers));
+        guest_write(callback_sp,&gates,8);
+        if (thread->seh_root_entry &&
+            !execute_seh_search_static_v1(context,scratch,thread->stack_limit,thread->stack_top,
+                                          thread->seh_root_entry,thread->stack_top-40,gates)) {
+            guest_read(&search,scratch,sizeof(search));
+            dispatch=search.action==EXECUTE_STATIC_SEARCH_EXHAUSTED;
+        }
+    }
+    const uint64_t proof_version=mapping_version;
+    end_mapping();
+    int32_t decision=0;
+    if (!dispatch || !call_guest_software_filter(filter,packet,callback_sp,proof_version,&decision))
+        exit_process(breakpoint);
+    if (decision==0 || decision==1) exit_process(breakpoint);
+    if (decision!=-1) exit_process(invalid_disposition);
+    begin_mapping();
+    const int readable=guest_can_access(context,sizeof(saved),READ);
+    if (readable) guest_read(&saved,context,sizeof(saved));
+    const int valid=readable && saved.flags==context_control_integer_segments &&
+        saved.cs==regs.cs && saved.ds==regs.ds && saved.es==regs.es &&
+        saved.fs==regs.fs && saved.gs==regs.gs && saved.ss==regs.ss && saved.rip &&
+        guest_can_access(saved.rip,1,EXEC) && software_stack_contains(thread,saved.gpr[4],8);
+    end_mapping();
+    if (!valid) exit_process(invalid_disposition);
+    for (unsigned i=0;i<16;i++) regs.gpr[i]=saved.gpr[i];
+    regs.rip=saved.rip;
+    const uint32_t user_flags=0x240dd5;
+    regs.rflags=(regs.rflags&~(uint64_t)user_flags)|(saved.eflags&user_flags);
+    thread->software_dispatching=0;
 }
 
 static uint32_t invoke_guest_software_filter(uint64_t filter,uintptr_t packet,

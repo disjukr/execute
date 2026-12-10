@@ -58,6 +58,7 @@ BOOL WINAPI SetCurrentDirectoryW(LPCWSTR input)
 #include "../../process/process-services.h"
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 #include "kernelbase-exact-find.h"
+
 __declspec(dllimport) NTSTATUS WINAPI LdrUnloadDll(HMODULE);
 
 BOOL WINAPI FreeLibrary(HMODULE module)
@@ -71,6 +72,38 @@ BOOL WINAPI FreeLibrary(HMODULE module)
     return status>=0;
 }
 
+void WINAPI OutputDebugStringW(LPCWSTR text)
+{
+    if (!text) return;
+    const DWORD error=GetLastError();
+    GuiRequest(NULL,GUI_DEBUG_STRING,0,(unsigned *)text);
+    SetLastError(error);
+}
+
+BOOL WINAPI GetProcessMitigationPolicy(HANDLE process,PROCESS_MITIGATION_POLICY policy,
+                                       void *buffer,SIZE_T length)
+{
+    if (process!=GetCurrentProcess()) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    if (policy!=ProcessDEPPolicy) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    if (!buffer || length!=sizeof(PROCESS_MITIGATION_DEP_POLICY)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    PROCESS_MITIGATION_DEP_POLICY result={0};
+    /* AMD64 and WoW64 guest instruction fetch both require mapped execute
+     * permission. The address space has no disable-DEP or ATL thunk mode. */
+    result.Enable=TRUE;
+    result.DisableAtlThunkEmulation=TRUE;
+    result.Permanent=TRUE;
+    *(PROCESS_MITIGATION_DEP_POLICY *)buffer=result;
+    return TRUE;
+}
 
 BOOL WINAPI CreateDirectoryW(LPCWSTR name,LPSECURITY_ATTRIBUTES security)
 {

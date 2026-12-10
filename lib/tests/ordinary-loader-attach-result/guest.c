@@ -120,6 +120,27 @@ static void report_error(DWORD error)
 void Start(void)
 {
     const WCHAR mode=*GetCommandLineW();
+    if (mode==L'U') {
+        static const WCHAR path[]=L"C:\\Fixture\\attach-control.dll";
+        HMODULE kernelbase=LoadLibraryW(L"kernelbase.dll");
+        BOOL (WINAPI *free_library)(HMODULE)=(void *)GetProcAddress(kernelbase,"FreeLibrary");
+        HMODULE first=LoadLibraryW(path),second=LoadLibraryW(path);
+        if (!free_library || !first || first!=second) ExitProcess(71);
+        void (WINAPI *watch)(unsigned *)=(void *)GetProcAddress(first,"WatchDetach");
+        unsigned count=0;
+        if (!watch) ExitProcess(72);
+        watch(&count);
+        if (!free_library(first) || !control_is(second) || count) ExitProcess(73);
+        if (!free_library(second) || count!=1 ||
+            !lookup_absent(L"attach-control.dll","attach-control.dll")) ExitProcess(74);
+        DWORD protection;
+        BOOL (WINAPI *protect)(LPVOID,SIZE_T,DWORD,PDWORD)=(void *)GetProcAddress(kernelbase,"VirtualProtect");
+        if (!protect || protect(second,4096,PAGE_READONLY,&protection)) ExitProcess(75);
+        HMODULE reloaded=LoadLibraryW(path);
+        if (!control_is(reloaded) || !free_library(reloaded) || count!=1) ExitProcess(76);
+        _cputs("unload:references-detach-release-reload\n");
+        ExitProcess(42);
+    }
     if (mode==L'S' || mode==L'I') CheckProcessIsolation(mode==L'I');
     const BOOL rejecting=mode==L'R';
     const WCHAR *name=rejecting ? L"attach-reject.dll" : L"attach-control.dll";
