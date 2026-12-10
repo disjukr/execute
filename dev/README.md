@@ -74,9 +74,10 @@ on any platform.
 
 ## Auditing AMD64 guest DLLs
 
-After building the runtime, run `node dev/audit-wine-imports.mjs --registry --all-exports`
+After building the runtime, run `node dev/audit-wine-imports.mjs --all-exports`
 to list the Wine spec entries for the bundled and embedded DLLs. The output is
-tab-separated. Omit `--registry` for a launch without the registry provider.
+tab-separated. AMD64 Advapi32 exports resolve in every launch. Registry access
+still depends on the launch's registry provider.
 
 To inspect an application, pass its EXE and any dependency images as positional
 arguments. Add `--provider path/to/example.dll` for each external DLL available

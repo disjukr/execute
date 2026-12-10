@@ -22,7 +22,7 @@ export async function launchWithRegistry(query: URLSearchParams) {
   const name = query.has("x86") ? "registry32.exe" : "registry.exe";
   const path = "C:\\" + name;
   const exe = await fetch("./" + name).then(response => response.blob());
-  return runExecutable({ path }, {
+  return runExecutable({ path, args: query.has("absent") ? ["absent"] : [] }, {
     display: document.querySelector<HTMLElement>("#desktop")!,
     assetsURL: "../assets/",
     fileSystem: memoryFileSystem({ [path]: exe }),

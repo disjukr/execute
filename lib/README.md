@@ -68,16 +68,13 @@ may be async; accesses receive an abort signal, a named hive, a relative key
 path, and the 32-bit or 64-bit view. Return raw Windows value bytes alongside
 the native `REG_*` type code. An empty value name selects a key's default value.
 
-Supplying the provider enables a narrow synthetic advapi32.dll for AMD64 guests.
-It implements only the Unicode
-`advapi32.dll` exports `RegOpenKeyExW`, `RegQueryValueExW`, and `RegCloseKey`.
-It is read-only, bounds value payloads to 64 KiB, and does not implement writes,
-enumeration, ANSI APIs, WOW64 guests, or NT registry syscalls. It does not read the
-host registry unless the embedding application explicitly supplies a provider
-that does so. Other advapi32 exports are unavailable in this opt-in AMD64 bridge.
-Omitting the provider leaves DLL loading unchanged; the provider is ignored by
-32-bit guest registry calls. A registry provider alone does not supply Windows
-package activation or WinRT.
+AMD64 guests can load Advapi32 and use its text detection independently of the
+registry provider. Registry operations need an explicitly supplied provider and
+are limited to its keys, allowed access, and supported operations. Value payloads
+are limited to 64 KiB. A provider can also supply `writeValue` to accept updates
+on existing keys. AMD64 native registry syscalls and Unicode Win32 registry APIs
+use the same provider. The bridge does not expose ANSI or WOW64 registry calls
+or implicitly read the host registry.
 
 ## License
 

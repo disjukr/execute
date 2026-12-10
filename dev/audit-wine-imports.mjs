@@ -10,7 +10,7 @@ const {values, positionals} = parseArgs({allowPositionals:true, options:{
   assets:{type:"string"}, provider:{type:"string",multiple:true}, registry:{type:"boolean"},
   "all-exports":{type:"boolean"},
 }});
-if (!positionals.length && !values["all-exports"]) throw Error("Usage: node dev/audit-wine-imports.mjs [--assets DIR] [--provider DLL]... [--registry] [--all-exports] [IMAGE...]");
+if (!positionals.length && !values["all-exports"]) throw Error("Usage: node dev/audit-wine-imports.mjs [--assets DIR] [--provider DLL]... [--all-exports] [IMAGE...]");
 const root=resolve(import.meta.dirname,".."), wine=join(root,"vendor/wine/dlls");
 const assets=values.assets ?? join(root,"lib/dist/assets");
 
@@ -68,7 +68,8 @@ const catalog=new Map();
 for (const dll of amd64Libraries)
   catalog.set(dll,{source:"bundle",...image(join(assets,dll))});
 const pinned=JSON.parse(readFileSync(join(root,"lib/process/builtin-legacy-ordinals.json"),"utf8"));
-for (const name of ["ntdll","kernel32","msvcrt",...(values.registry?["advapi32"]:[])]) {
+// Registry capability affects calls, never whether the AMD64 DLL exports resolve.
+for (const name of ["ntdll","kernel32","msvcrt","advapi32"]) {
   const exports=new Set(builtinExports(name)), ordinalNames=new Map();
   for (const [index, [symbol]] of (pinned[name] ?? []).entries()) {
     exports.add("#"+(1+index));
