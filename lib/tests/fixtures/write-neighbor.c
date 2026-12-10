@@ -42,6 +42,12 @@ static const char *update(void)
     if (!attributes || attributes(L"save.dat") != FILE_ATTRIBUTE_NORMAL ||
         attributes(L"unwritten.dat") != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND)
         return "Attribute query failed";
+    BOOL (WINAPI *extended)(LPCWSTR,GET_FILEEX_INFO_LEVELS,void *) =
+        (void *)GetProcAddress(kb, "GetFileAttributesExW");
+    WIN32_FILE_ATTRIBUTE_DATA info;
+    if (!extended || !extended(L"save.dat",GetFileExInfoStandard,&info) ||
+        info.dwFileAttributes!=FILE_ATTRIBUTE_NORMAL || info.nFileSizeHigh || info.nFileSizeLow!=4)
+        return "File size query failed";
 #endif
     return exists ? "Updated" : "Created";
 }

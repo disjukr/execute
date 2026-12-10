@@ -15,6 +15,12 @@ export interface ExecuteFileStat {
   kind: "file" | "directory";
   /** The backing filesystem marks this entry FILE_ATTRIBUTE_TEMPORARY. */
   temporary?: boolean;
+  /** Byte size, if available without reading the file. Directory sizes are zero. */
+  size?: number;
+  /** Windows FILETIME values in 100 ns since 1601. Unavailable times read as zero. */
+  creationTime?: bigint;
+  lastAccessTime?: bigint;
+  lastWriteTime?: bigint;
   /** Optional media type of this guest drive root, not the host's mount type. */
   driveType?: "removable" | "fixed" | "network" | "optical" | "ramdisk";
 }

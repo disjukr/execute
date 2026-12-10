@@ -58,7 +58,7 @@ BOOL WINAPI SetCurrentDirectoryW(LPCWSTR input)
 #include "../../process/process-services.h"
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 
-DWORD WINAPI GetFileAttributesW(LPCWSTR name)
+static DWORD query_file_attributes(LPCWSTR name, WIN32_FILE_ATTRIBUTE_DATA *info)
 {
     if (!name || !*name) { SetLastError(ERROR_PATH_NOT_FOUND); return INVALID_FILE_ATTRIBUTES; }
     WCHAR path[MAX_PATH];
@@ -66,12 +66,26 @@ DWORD WINAPI GetFileAttributesW(LPCWSTR name)
     if (!length) return INVALID_FILE_ATTRIBUTES;
     if (length>=MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return INVALID_FILE_ATTRIBUTES; }
     /* Query the same guest filesystem as CreateFileW. */
-    HRESULT attributes=(HRESULT)GuiRequest(NULL,GUI_SHELL_STAT,4,(unsigned *)path);
+    struct { const WCHAR *path; WIN32_FILE_ATTRIBUTE_DATA *out; } query={path,info};
+    HRESULT attributes=(HRESULT)GuiRequest(NULL,GUI_SHELL_STAT,info ? 5 : 4,
+                                            info ? (unsigned *)&query : (unsigned *)path);
     if (FAILED(attributes)) {
         SetLastError(HRESULT_FACILITY(attributes)==FACILITY_WIN32 ? HRESULT_CODE(attributes) : ERROR_NOT_SUPPORTED);
         return INVALID_FILE_ATTRIBUTES;
     }
     return (DWORD)attributes;
+}
+DWORD WINAPI GetFileAttributesW(LPCWSTR name)
+{
+    return query_file_attributes(name, NULL);
+}
+BOOL WINAPI GetFileAttributesExW(LPCWSTR name, GET_FILEEX_INFO_LEVELS level, void *out)
+{
+    if (level!=GetFileExInfoStandard || !out) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    return query_file_attributes(name, out)!=INVALID_FILE_ATTRIBUTES;
 }
 static size_t wide_length(const WCHAR *s) { const WCHAR *p=s; while (*p) ++p; return p-s; }
 static int wide_compare(const WCHAR *a,const WCHAR *b,size_t n)
