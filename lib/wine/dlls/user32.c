@@ -491,6 +491,91 @@ static struct display_menu_item *find_item(HMENU m,UINT id,UINT flags)
     }
     return NULL;
 }
+#ifdef _WIN64
+static HMENU lookup_system_menu(HWND hwnd)
+{
+    unsigned words[2]={0};
+    if (!GuiRequest(hwnd,GUI_SYSTEM_MENU,0,words)) return NULL;
+    return (HMENU)(UINT_PTR)(((UINT64)words[1]<<32)|words[0]);
+}
+
+static BOOL publish_system_menu(struct display_menu *menu)
+{
+    if (!menu->system_owner) return TRUE;
+    const UINT64 handle=(UINT_PTR)menu;
+    unsigned words[]={(unsigned)handle,(unsigned)(handle>>32)};
+    return GuiRequest(menu->system_owner,GUI_SYSTEM_MENU,1,words);
+}
+
+static void clear_system_menu(struct display_menu *menu)
+{
+    if (menu->system_owner) {
+        GuiRequest(menu->system_owner,GUI_SYSTEM_MENU,2,NULL);
+        menu->system_owner=NULL;
+    }
+}
+
+HMENU WINAPI GetSystemMenu(HWND hwnd,BOOL revert)
+{
+    if (GetWindowThreadProcessId(hwnd,NULL)!=GetCurrentThreadId() ||
+        IsWindowInDestroy(hwnd) || !(GetWindowLongW(hwnd,GWL_STYLE)&WS_SYSMENU)) return NULL;
+    HMENU menu=lookup_system_menu(hwnd);
+    if (revert && menu) {
+        DestroyMenu(menu);
+        menu=NULL;
+    }
+    if (!menu) {
+        const DWORD style=GetWindowLongW(hwnd,GWL_STYLE);
+        const UINT maximize=(style&WS_MAXIMIZEBOX) ? 0 : MF_GRAYED;
+        menu=CreatePopupMenu();
+        if (!menu) return NULL;
+        if (!AppendMenuW(menu,maximize,SC_RESTORE,L"&Restore") ||
+            !AppendMenuW(menu,MF_GRAYED,SC_MOVE,L"&Move") ||
+            !AppendMenuW(menu,MF_GRAYED,SC_SIZE,L"&Size") ||
+            !AppendMenuW(menu,MF_GRAYED,SC_MINIMIZE,L"Mi&nimize") ||
+            !AppendMenuW(menu,maximize,SC_MAXIMIZE,L"Ma&ximize") ||
+            !AppendMenuW(menu,MF_SEPARATOR,0,NULL) ||
+            !AppendMenuW(menu,0,SC_CLOSE,L"&Close")) {
+            DestroyMenu(menu);
+            return NULL;
+        }
+        struct display_menu *system=(struct display_menu *)menu;
+        system->system_owner=hwnd;
+        if (!publish_system_menu(system)) {
+            system->system_owner=NULL;
+            DestroyMenu(menu);
+            return NULL;
+        }
+    }
+    return revert ? NULL : menu;
+}
+
+BOOL WINAPI RemoveMenu(HMENU handle,UINT item,UINT flags)
+{
+    if (!handle || !HeapValidate(GetProcessHeap(),0,handle)) return FALSE;
+    struct display_menu *menu=(void *)handle;
+    struct display_menu_item **link=&menu->first,*previous=NULL;
+    UINT position=0;
+    while (*link) {
+        struct display_menu_item *entry=*link;
+        if ((flags&MF_BYPOSITION) ? position==item : (!entry->submenu && entry->id==item)) {
+            *link=entry->next;
+            if (entry==menu->last) menu->last=previous;
+            HeapFree(GetProcessHeap(),0,entry);
+            publish_system_menu(menu);
+            return TRUE;
+        }
+        if (!(flags&MF_BYPOSITION) && entry->submenu && RemoveMenu(entry->submenu,item,flags)) {
+            publish_system_menu(menu);
+            return TRUE;
+        }
+        previous=entry;
+        link=&entry->next;
+        position++;
+    }
+    return FALSE;
+}
+#endif
 UINT WINAPI GetMenuItemID(HMENU menu, INT position)
 {
     if (position < 0) return (UINT)-1;
@@ -504,6 +589,9 @@ DWORD WINAPI CheckMenuItem(HMENU m,UINT id,UINT flags) {
     if (old!=(flags&MF_CHECKED)) {
         i->flags=(i->flags&~MF_CHECKED)|(flags&MF_CHECKED);
         GuiRequest(NULL,GUI_MENU_ITEM_STATE,i->flags,(unsigned *)i);
+#ifdef _WIN64
+        publish_system_menu((struct display_menu *)m);
+#endif
     }
     return old;
 }
@@ -513,6 +601,9 @@ BOOL WINAPI EnableMenuItem(HMENU m,UINT id,UINT flags) {
     if (old!=(flags&3)) {
         i->flags=(i->flags&~3)|(flags&3);
         GuiRequest(NULL,GUI_MENU_ITEM_STATE,i->flags,(unsigned *)i);
+#ifdef _WIN64
+        publish_system_menu((struct display_menu *)m);
+#endif
     }
     return old;
 }
@@ -1632,6 +1723,21 @@ LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #endif
     if (msg==WM_MOUSEACTIVATE) return MA_ACTIVATE;
     if (msg==WM_CLOSE) { DestroyWindow(hwnd); return 0; }
+#ifdef _WIN64
+    if (msg==WM_SYSCOMMAND) {
+        const UINT command=w&0xfff0;
+        WNDPROC proc=window_procedure(hwnd);
+        if (command==SC_CLOSE && proc) return CallWindowProcW(proc,hwnd,WM_CLOSE,0,0);
+        if (command==SC_MAXIMIZE || command==SC_RESTORE) {
+            WINDOWPLACEMENT placement={.length=sizeof(placement)};
+            if (GetWindowPlacement(hwnd,&placement)) {
+                placement.showCmd=command==SC_MAXIMIZE ? SW_SHOWMAXIMIZED : SW_RESTORE;
+                SetWindowPlacement(hwnd,&placement);
+            }
+            return 0;
+        }
+    }
+#endif
     return msg==WM_NCCREATE;
 }
 BOOL WINAPI InvalidateRect(HWND hwnd,const RECT *area,BOOL erase)
@@ -1817,6 +1923,8 @@ static BOOL retire_guest_destroy_tree(HWND hwnd)
     const HMENU menu=dc ? DisplayFreeDC(dc) : NULL;
     proc(hwnd,WM_NCDESTROY,0,0);
     if (menu) DestroyMenu(menu);
+    HMENU system=lookup_system_menu(hwnd);
+    if (system) DestroyMenu(system);
     return GuiRequest(hwnd,GUI_RELEASE_WINDOW,0,NULL);
 }
 #endif

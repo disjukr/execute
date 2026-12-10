@@ -7,7 +7,14 @@ struct display_menu_item {
 };
 struct display_menu {
     struct display_menu_item *first, *last;
+#ifdef _WIN64
+    HWND system_owner;
+#endif
 };
+#ifdef _WIN64
+static BOOL publish_system_menu(struct display_menu *menu);
+static void clear_system_menu(struct display_menu *menu);
+#endif
 #define GET_WORD(p) (*(const WORD *)(p))
 #define GET_DWORD(p) (*(const DWORD *)(p))
 #define TRACE(...) ((void)0)
@@ -34,7 +41,14 @@ static BOOL NtUserDestroyMenu(HMENU handle)
     }
     return HeapFree(GetProcessHeap(),0,menu);
 }
-BOOL WINAPI DestroyMenu(HMENU menu) { return NtUserDestroyMenu(menu); }
+BOOL WINAPI DestroyMenu(HMENU menu)
+{
+#ifdef _WIN64
+    if (!menu || !HeapValidate(GetProcessHeap(),0,menu)) return FALSE;
+    clear_system_menu((struct display_menu *)menu);
+#endif
+    return NtUserDestroyMenu(menu);
+}
 BOOL WINAPI AppendMenuW(HMENU handle,UINT flags,UINT_PTR id,LPCWSTR text)
 {
     struct display_menu *menu=(void *)handle;
@@ -52,6 +66,9 @@ BOOL WINAPI AppendMenuW(HMENU handle,UINT flags,UINT_PTR id,LPCWSTR text)
     if (menu->last) menu->last->next=item;
     else menu->first=item;
     menu->last=item;
+#ifdef _WIN64
+    publish_system_menu(menu);
+#endif
     return TRUE;
 }
 static BOOL append_resource_item(HMENU menu,UINT pos,BOOL by_pos,const MENUITEMINFOW *m)

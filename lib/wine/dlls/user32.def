@@ -170,3 +170,5 @@ SetScrollPos @170
 GetScrollPos @171
 SetScrollInfo @172
 GetScrollInfo @173
+GetSystemMenu @174
+RemoveMenu @175

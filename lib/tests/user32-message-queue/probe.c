@@ -13,6 +13,7 @@ static unsigned paint_count;
 static unsigned moved_count, sized_count;
 static unsigned canceled_count, disabled_count, enabled_count;
 static unsigned activation_count, deactivation_count;
+static unsigned system_close_count;
 
 static DWORD WINAPI verify_default_thread_dpi(void *baseline)
 {
@@ -77,6 +78,7 @@ static LRESULT WINAPI probe_window(HWND hwnd, UINT message, WPARAM wparam, LPARA
     if (message == WM_MOVE) ++moved_count;
     if (message == WM_SIZE) ++sized_count;
     if (message == WM_CANCELMODE) ++canceled_count;
+    if (message == WM_CLOSE) { ++system_close_count; return 0; }
     if (message == WM_ACTIVATE) {
         if (LOWORD(wparam)==WA_ACTIVE) ++activation_count;
         if (LOWORD(wparam)==WA_INACTIVE) ++deactivation_count;
@@ -252,6 +254,36 @@ static int check_scroll(HWND hwnd)
     return 0;
 }
 
+static int check_system_menu(HWND hwnd)
+{
+    HMENU menu=GetSystemMenu(hwnd,FALSE);
+    if (!menu || menu!=GetSystemMenu(hwnd,FALSE) || GetMenuItemID(menu,6)!=SC_CLOSE ||
+        EnableMenuItem(menu,SC_CLOSE,MF_GRAYED)!=MF_ENABLED ||
+        !RemoveMenu(menu,SC_MOVE,MF_BYCOMMAND) ||
+        !AppendMenuW(menu,MF_STRING,0x1230,L"Guest &command")) return 92;
+    MSG msg;
+    do {
+        if (GetMessageW(&msg,NULL,0,0)!=TRUE) return 93;
+        DispatchMessageW(&msg);
+    } while (msg.message!=WM_SYSCOMMAND);
+    if (msg.hwnd!=hwnd || msg.wParam!=0x1230 || GetSystemMenu(hwnd,TRUE) ||
+        GetMenuItemID(GetSystemMenu(hwnd,FALSE),6)!=SC_CLOSE) return 94;
+    const UINT commands[]={SC_MAXIMIZE,SC_RESTORE,SC_CLOSE};
+    for (UINT i=0;i<sizeof(commands)/sizeof(*commands);i++) {
+        do {
+            if (GetMessageW(&msg,NULL,0,0)!=TRUE) return 95;
+            DispatchMessageW(&msg);
+        } while (msg.message!=WM_SYSCOMMAND);
+        WINDOWPLACEMENT placement={.length=sizeof(placement)};
+        if (msg.hwnd!=hwnd || msg.wParam!=commands[i] ||
+            !GetWindowPlacement(hwnd,&placement) ||
+            placement.showCmd!=(i==0 ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL) ||
+            placement.rcNormalPosition.left!=30 || placement.rcNormalPosition.bottom!=220) return 96;
+    }
+    if (system_close_count!=1) return 98;
+    return 0;
+}
+
 int start(void)
 {
     if (GetCommandLineW()[0]==L'p') return clipboard_peer();
@@ -333,12 +365,15 @@ int start(void)
     HWND other=CreateWindowExW(0,cls.lpszClassName,L"Activation Probe",WS_OVERLAPPEDWINDOW|WS_VISIBLE,
                                300,40,120,90,NULL,NULL,NULL,NULL);
     if (!other) return 75;
+    HMENU first_menu=GetSystemMenu(hwnd,FALSE),other_menu=GetSystemMenu(other,FALSE);
+    if (!first_menu || !other_menu || first_menu==other_menu) return 97;
     const unsigned activated=activation_count,deactivated=deactivation_count;
     if (GetActiveWindow()!=other || SetActiveWindow(hwnd)!=other || GetActiveWindow()!=hwnd ||
         GetFocus()!=hwnd || activation_count!=activated+1 || deactivation_count!=deactivated+1 ||
         SetActiveWindow(NULL)!=hwnd || GetActiveWindow() || GetFocus() ||
         SetActiveWindow(hwnd) || GetActiveWindow()!=hwnd || GetFocus()!=hwnd ||
-        !DestroyWindow(other)) return 76;
+        !DestroyWindow(other) || HeapValidate(GetProcessHeap(),0,other_menu) ||
+        GetSystemMenu(hwnd,FALSE)!=first_menu) return 76;
     if (!RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_NOCHILDREN) || paint_count ||
         !UpdateWindow(hwnd) || paint_count != 1 ||
         !UpdateWindow(hwnd) || paint_count != 1 ||
@@ -373,6 +408,8 @@ int start(void)
         window.left!=30 || window.top!=40 || window.right!=260 || window.bottom!=220) return 81;
     const int scroll_status=check_scroll(hwnd);
     if (scroll_status) return scroll_status;
+    const int system_menu_status=check_system_menu(hwnd);
+    if (system_menu_status) return system_menu_status;
     TRACKMOUSEEVENT outside={sizeof(outside),TME_LEAVE,hwnd,0};
     if (!TrackMouseEvent(&outside) || !PeekMessageW(&msg,hwnd,WM_MOUSELEAVE,WM_MOUSELEAVE,PM_REMOVE) ||
         msg.wParam || msg.lParam) return 47;
@@ -391,5 +428,6 @@ int start(void)
     }
     if (msg.hwnd != hwnd || msg.wParam != L'a' || keydowns != 1 ||
         PeekMessageW(&msg, hwnd, WM_CHAR, WM_CHAR, PM_REMOVE)) return 30;
-    return DestroyWindow(hwnd) ? 42 : 17;
+    HMENU system=GetSystemMenu(hwnd,FALSE);
+    return DestroyWindow(hwnd) && system && !HeapValidate(GetProcessHeap(),0,system) ? 42 : 17;
 }

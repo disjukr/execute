@@ -1435,6 +1435,10 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         if (modal_input_blocked(w)) return 0;
         post_message(hwnd,WM_COMMAND,LOWORD(arg),0);
         return 1;
+    case GUI_SYSTEM_COMMAND:
+        if (!window_input_enabled(w) || !is_visible(w) || !(w->shared->info.style.ws&WS_SYSMENU)) return 0;
+        post_message(hwnd,WM_SYSCOMMAND,arg,0);
+        return 1;
     case GUI_CLOSE:
         if (modal_input_blocked(w)) return 0;
         post_message(hwnd,WM_CLOSE,0,0);
