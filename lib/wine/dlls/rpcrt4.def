@@ -1,4 +1,5 @@
 LIBRARY rpcrt4.dll
 EXPORTS
-RpcStringFreeW
-UuidToStringW
+RpcStringFreeW @1
+UuidToStringW @2
+UuidCreate @3

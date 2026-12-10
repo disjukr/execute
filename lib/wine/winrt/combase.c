@@ -8,6 +8,8 @@
 #include <winstring.h>
 #include <roapi.h>
 #include <activation.h>
+#include <propidl.h>
+#include <rpc.h>
 #include <stdint.h>
 #include <limits.h>
 #include <stddef.h>
@@ -38,6 +40,47 @@ static const WCHAR *string_find_unit(const WCHAR *text,WCHAR ch,SIZE_T count)
 
 #include "task-memory.h"
 #include "guid-text.h"
+#include "wine-com-create-guid.inc"
+
+/* OleAut uses COM task memory itself. Resolve its ownership operations on
+ * demand so the COMBASE loader has no eager dependency cycle. */
+static FARPROC oleaut_lifetime_proc(const char *name)
+{
+    HMODULE oleaut = GetModuleHandleW(L"oleaut32.dll");
+    if (!oleaut) oleaut = LoadLibraryW(L"oleaut32.dll");
+    return oleaut ? GetProcAddress(oleaut, name) : NULL;
+}
+
+static void variant_free_string(BSTR string)
+{
+    if (!string) return;
+    void (WINAPI *destroy)(BSTR) = (void *)oleaut_lifetime_proc("SysFreeString");
+    if (destroy) destroy(string);
+}
+
+static HRESULT variant_destroy_safearray(SAFEARRAY *array)
+{
+    HRESULT (WINAPI *destroy)(SAFEARRAY *) = (void *)oleaut_lifetime_proc("SafeArrayDestroy");
+    return destroy ? destroy(array) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+}
+
+static void *variant_zero(void *dst, int value, SIZE_T count)
+{
+    for (SIZE_T i = 0; i < count; i++) ((BYTE *)dst)[i] = value;
+    return dst;
+}
+
+#define TRACE(...) ((void)0)
+#define WARN(...) ((void)0)
+#define SysFreeString variant_free_string
+#define SafeArrayDestroy variant_destroy_safearray
+#define memset variant_zero
+#include "wine-propvariant-clear.inc"
+#undef memset
+#undef SafeArrayDestroy
+#undef SysFreeString
+#undef WARN
+#undef TRACE
 
 NTSYSAPI LONG NTAPI RtlFindActivationContextSectionString(ULONG,const GUID *,ULONG,
                                                         const UNICODE_STRING *,ACTCTX_SECTION_KEYED_DATA *);
@@ -82,8 +125,39 @@ static uintptr_t explicit_apartment_state(void)
     return slot<0 ? 0 : (uintptr_t)TlsGetValue(slot);
 }
 
+/* Wine's non-STA wait delegates to the kernel wait and translates its
+ * result. The guest kernel currently has a single-object wait. */
+HRESULT WINAPI CoWaitForMultipleHandles(DWORD flags, DWORD timeout, ULONG count, HANDLE *handles, DWORD *index)
+{
+    if (!index) return E_INVALIDARG;
+    *index = 0;
+    if (!handles) return E_INVALIDARG;
+    if (!count) return RPC_E_NO_SYNC;
+    uintptr_t apartment = explicit_apartment_state();
+    if (count != 1 || (apartment && !(apartment & 1))) return E_NOTIMPL;
+    DWORD result = WaitForSingleObjectEx(handles[0], timeout, !!(flags & COWAIT_ALERTABLE));
+    if (result == WAIT_TIMEOUT) return RPC_S_CALLPENDING;
+    if (result == WAIT_FAILED) return HRESULT_FROM_WIN32(GetLastError());
+    *index = result;
+    return S_OK;
+}
+
 #ifdef EXECUTE_WINRT_APARTMENT_FIXTURE
 #include "apartment-fixture.h"
+#else
+/* Wine's explicit COM and WinRT initialization share the same per-thread
+ * nesting and reject a change between the STA and MTA models. */
+HRESULT WINAPI CoInitializeEx(void *reserved, DWORD model)
+{
+    (void)reserved;
+    return enter_explicit_apartment(model & COINIT_APARTMENTTHREADED ?
+        RO_INIT_SINGLETHREADED : RO_INIT_MULTITHREADED);
+}
+
+void WINAPI CoUninitialize(void)
+{
+    leave_explicit_apartment();
+}
 #endif
 
 HRESULT WINAPI RoInitialize(RO_INIT_TYPE mode)

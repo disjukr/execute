@@ -6,6 +6,14 @@
 #include <rpc.h>
 #undef UuidToStringW
 #include <stdarg.h>
+#include "../../process/process-services.h"
+
+unsigned GuiRequest(HWND, unsigned, unsigned, unsigned *);
+
+static BOOL uuid_random(void *output, ULONG length)
+{
+    return GuiRequest(NULL, GUI_GUEST_RANDOM, length, output) != 0;
+}
 
 static UUID uuid_nil;
 __declspec(dllimport) int __cdecl _vsnprintf(char *, size_t, const char *, va_list);
@@ -24,3 +32,5 @@ static int uuid_format(char *buffer, const char *format, ...)
 #define malloc(size) HeapAlloc(GetProcessHeap(), 0, (size))
 #define free(ptr) do { if (ptr) HeapFree(GetProcessHeap(), 0, (ptr)); } while (0)
 #include "wine-functions.inc"
+#define TRACE(...) ((void)0)
+#include "wine-uuid-create.inc"

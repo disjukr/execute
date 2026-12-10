@@ -122,7 +122,8 @@ enum window_service {
     GUI_DXGI_ADAPTER_KIND = 98,
     GUI_DWM_CAPTION_HIT_FIXTURE = 97,
     GUI_GUEST_MESSAGE = 99,
-    GUI_GUEST_PRINT = 100
+    GUI_GUEST_PRINT = 100,
+    GUI_GUEST_RANDOM = 104
 };
 enum guest_print_action {
     GUEST_PRINT_PROFILE = 0,
