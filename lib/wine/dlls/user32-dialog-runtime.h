@@ -9,6 +9,18 @@ static INT dialog_text_length(const WCHAR *text)
     return length;
 }
 
+static BOOL has_guest_dialog(HWND);
+
+static HWND dialog_message_target(HWND hwnd)
+{
+    while (GetWindowLongW(hwnd,GWL_STYLE)&DS_CONTROL) {
+        HWND parent=GetParent(hwnd);
+        if (!parent || !has_guest_dialog(parent)) break;
+        hwnd=parent;
+    }
+    return hwnd;
+}
+
 struct dialog_control_query {
     INT id;
     HWND found;

@@ -1,0 +1,20 @@
+/* The authored TTF has a Unicode family name. */
+#pragma code_page(65001)
+
+201 RCDATA "execute-metrics.ttf"
+
+203 DIALOGEX 6, 8, 85, 42
+STYLE 0x90c80040
+CAPTION "Resource modeless dialog"
+FONT 12, "테스트 Sans", 400, 0, 0
+BEGIN
+    CONTROL "Resource control", 205, "Execute Resource Control", 0x50010000, 5, 7, 38, 12
+END
+
+ResourceModal DIALOG 6, 8, 80, 40
+STYLE 0x80c80040
+CAPTION "Resource modal dialog"
+FONT 12, "테스트 Sans"
+BEGIN
+    CONTROL "Resource control", 205, "Execute Resource Control", 0x50010000, 5, 7, 38, 12
+END

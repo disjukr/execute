@@ -464,6 +464,32 @@ BOOL WINAPI GetTextMetricsW(HDC hdc,TEXTMETRICW *metrics)
     return result;
 }
 
+/* Wine gdi32/text.c computes the alphabet-average dialog base unit.
+ * The selected SFNT supplies its own .notdef advance for unmapped letters. */
+LONG WINAPI GdiGetCharDimensions(HDC hdc,TEXTMETRICW *metrics,LONG *height)
+{
+    static const WCHAR alphabet[]=L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return 0;
+    browser_device *device=(browser_device *)dc->physDev;
+    LONG width=0;
+    if (dc->physDev!=&dc->nulldrv && device->selected_face && dc->attr->map_mode==MM_TEXT) {
+        const struct gdi_face_design *face=&device->selected_face->face;
+        INT64 pixels=0;
+        for (UINT i=0;i<ARRAYSIZE(alphabet)-1;i++) {
+            UINT glyph=sfnt_glyph_index(face,alphabet[i]);
+            pixels+=sfnt_glyph_advance(face,device->selected_scale,glyph);
+        }
+        if (pixels>=0 && pixels<=INT_MAX) {
+            width=(pixels/26+1)/2;
+            if (metrics) region_memcpy(metrics,&device->selected_metrics,sizeof(*metrics));
+            if (height) *height=device->selected_metrics.tmHeight;
+        }
+    }
+    release_dc_ptr(dc);
+    return width;
+}
+
 BOOL WINAPI GetTextExtentPoint32W(HDC hdc,const WCHAR *text,INT count,SIZE *output)
 {
     if (!output || count<0 || (count && !text) ||

@@ -282,12 +282,19 @@ int WINAPI GetClipboardFormatNameA(UINT format,LPSTR out,int capacity)
 }
 
 ULONG_PTR WindowStyleLong(HWND hwnd,INT offset,ULONG_PTR value,UINT action);
+#ifdef _WIN64
+static BOOL dialog_window_long(HWND,INT,ULONG_PTR *,UINT,BOOL);
+#endif
 #ifdef EXECUTE_USER32_MODELESS_DIALOG_FIXTURE
 static LONG_PTR dialog_fixture_window_long(HWND,UINT,LONG_PTR,UINT,UINT);
 #endif
 LONG WINAPI GetWindowLongA(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
 LONG WINAPI GetWindowLongW(HWND hwnd,INT offset)
 {
+#ifdef _WIN64
+    ULONG_PTR value=0;
+    if (offset>=0 && dialog_window_long(hwnd,offset,&value,sizeof(LONG),FALSE)) return (LONG)value;
+#endif
 #ifdef EXECUTE_USER32_MODELESS_DIALOG_FIXTURE
     if (offset>=0) return (LONG)dialog_fixture_window_long(hwnd,offset,0,sizeof(LONG),MODELESS_DIALOG_READ);
 #endif
@@ -296,6 +303,10 @@ LONG WINAPI GetWindowLongW(HWND hwnd,INT offset)
 LONG_PTR WINAPI GetWindowLongPtrA(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
 LONG_PTR WINAPI GetWindowLongPtrW(HWND hwnd,INT offset)
 {
+#ifdef _WIN64
+    ULONG_PTR value=0;
+    if (offset>=0 && dialog_window_long(hwnd,offset,&value,sizeof(LONG_PTR),FALSE)) return value;
+#endif
 #ifdef EXECUTE_USER32_MODELESS_DIALOG_FIXTURE
     if (offset>=0) return dialog_fixture_window_long(hwnd,offset,0,sizeof(LONG_PTR),MODELESS_DIALOG_READ);
 #endif
@@ -388,6 +399,10 @@ HWND WINAPI GetDlgItem(HWND parent,INT id)
 LONG WINAPI SetWindowLongA(HWND hwnd,INT offset,LONG value) { return WindowStyleLong(hwnd,offset,value,TRUE); }
 LONG WINAPI SetWindowLongW(HWND hwnd,INT offset,LONG value)
 {
+#ifdef _WIN64
+    ULONG_PTR bits=(DWORD)value;
+    if (offset>=0 && dialog_window_long(hwnd,offset,&bits,sizeof(LONG),TRUE)) return (LONG)bits;
+#endif
 #ifdef EXECUTE_USER32_MODELESS_DIALOG_FIXTURE
     if (offset>=0) return (LONG)dialog_fixture_window_long(hwnd,offset,value,sizeof(LONG),MODELESS_DIALOG_WRITE);
 #endif
@@ -396,6 +411,10 @@ LONG WINAPI SetWindowLongW(HWND hwnd,INT offset,LONG value)
 LONG_PTR WINAPI SetWindowLongPtrA(HWND hwnd,INT offset,LONG_PTR value) { return WindowStyleLong(hwnd,offset,value,TRUE); }
 LONG_PTR WINAPI SetWindowLongPtrW(HWND hwnd,INT offset,LONG_PTR value)
 {
+#ifdef _WIN64
+    ULONG_PTR bits=value;
+    if (offset>=0 && dialog_window_long(hwnd,offset,&bits,sizeof(LONG_PTR),TRUE)) return bits;
+#endif
 #ifdef EXECUTE_USER32_MODELESS_DIALOG_FIXTURE
     if (offset>=0) return dialog_fixture_window_long(hwnd,offset,value,sizeof(LONG_PTR),MODELESS_DIALOG_WRITE);
 #endif
@@ -1968,4 +1987,5 @@ LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #include "../wow64/window-api.h"
 #else
 #include "user32-dialog-runtime.h"
+#include "user32-dialog-window.h"
 #endif

@@ -1,0 +1,83 @@
+static HWND resource_owner, resource_last_dialog;
+static HFONT resource_control_font;
+static UINT resource_initialized, resource_destroyed;
+static BOOL (WINAPI *resource_end_dialog)(HWND, INT_PTR);
+static const INT_PTR dialog_resource_result=0x1234567880001020LL;
+
+static LRESULT CALLBACK resource_control_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg==WM_SETFONT) {
+        resource_control_font=(HFONT)wp;
+        return 0;
+    }
+    if (msg==WM_GETDLGCODE) return DLGC_BUTTON|DLGC_DEFPUSHBUTTON;
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+
+static INT_PTR CALLBACK resource_dialog_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg==WM_INITDIALOG) {
+        HWND control=GetDlgItem(hwnd,205);
+        resource_last_dialog=hwnd;
+        resource_initialized++;
+        if (!control || (HWND)wp!=control || !resource_control_font ||
+            !GetWindowLongPtrW(hwnd,DWLP_DLGPROC) || IsWindowVisible(hwnd) ||
+            IsWindowEnabled(resource_owner)!=(lp==1))
+            ExitProcess(220);
+        if (SetWindowLongPtrW(hwnd,DWLP_USER,lp) || GetWindowLongPtrW(hwnd,DWLP_USER)!=lp)
+            ExitProcess(221);
+        if (lp==2 && !resource_end_dialog(hwnd,dialog_resource_result)) ExitProcess(222);
+        if (lp==3 && !PostMessageW(hwnd,WM_APP+20,0,0)) ExitProcess(223);
+        return TRUE;
+    }
+    if (msg==WM_APP+19) {
+        SetWindowLongPtrW(hwnd,DWLP_MSGRESULT,dialog_resource_result);
+        return TRUE;
+    }
+    if (msg==WM_APP+20) {
+        if (IsWindowEnabled(resource_owner) || !resource_end_dialog(hwnd,dialog_resource_result+1))
+            ExitProcess(224);
+        return TRUE;
+    }
+    if (msg==WM_NCDESTROY) resource_destroyed++;
+    return FALSE;
+}
+
+static void check_dialog_resources(void)
+{
+    HMODULE user=GetModuleHandleW(L"user32.dll"), gdi=GetModuleHandleW(L"gdi32.dll"), exe=GetModuleHandleW(NULL);
+    HWND (WINAPI *create)(HINSTANCE,LPCWSTR,HWND,DLGPROC,LPARAM)=(void *)required(user,"CreateDialogParamW");
+    INT_PTR (WINAPI *modal)(HINSTANCE,LPCWSTR,HWND,DLGPROC,LPARAM)=(void *)required(user,"DialogBoxParamW");
+    resource_end_dialog=(void *)required(user,"EndDialog");
+    HANDLE (WINAPI *add_font)(void *,DWORD,void *,DWORD *)=(void *)required(gdi,"AddFontMemResourceEx");
+    BOOL (WINAPI *remove_font)(HANDLE)=(void *)required(gdi,"RemoveFontMemResourceEx");
+    HRSRC resource=FindResourceW(exe,MAKEINTRESOURCEW(201),MAKEINTRESOURCEW(10));
+    DWORD face_count=0;
+    HANDLE font=resource ? add_font(LockResource(LoadResource(exe,resource)),SizeofResource(exe,resource),
+        NULL,&face_count) : NULL;
+    if (!font || face_count!=1) ExitProcess(225);
+    WNDCLASSW cls={.lpfnWndProc=resource_control_proc,.lpszClassName=L"Execute Resource Control"};
+    ATOM atom=RegisterClassW(&cls);
+    resource_owner=CreateWindowExW(0,MAKEINTRESOURCEW(atom),L"Modal owner",WS_POPUP,8,12,100,100,
+        NULL,NULL,exe,NULL);
+    if (!atom || !resource_owner || resource_end_dialog(resource_owner,0) ||
+        create(exe,MAKEINTRESOURCEW(999),resource_owner,resource_dialog_proc,1))
+        ExitProcess(226);
+    HWND dialog=create(exe,MAKEINTRESOURCEW(203),resource_owner,resource_dialog_proc,1);
+    WCHAR cls_name[16];
+    if (!dialog || resource_initialized!=1) ExitProcess(227);
+    if (!IsWindowVisible(dialog) || !IsWindowEnabled(resource_owner)) ExitProcess(231);
+    if (GetClassNameW(dialog,cls_name,ARRAYSIZE(cls_name))!=6 || cls_name[0]!=L'#') ExitProcess(232);
+    if (SendMessageW(dialog,DM_GETDEFID,0,0)!=MAKELRESULT(205,DC_HASDEFID)) ExitProcess(233);
+    if (SendMessageW(dialog,WM_APP+19,0,0)!=dialog_resource_result) ExitProcess(234);
+    if (!resource_end_dialog(dialog,3) || IsWindowVisible(dialog) || !IsWindow(dialog) ||
+        !DestroyWindow(dialog) || resource_destroyed!=1)
+        ExitProcess(228);
+    if (modal(exe,L"ResourceModal",resource_owner,resource_dialog_proc,2)!=dialog_resource_result ||
+        IsWindow(resource_last_dialog) || !IsWindowEnabled(resource_owner) || resource_destroyed!=2)
+        ExitProcess(229);
+    if (modal(exe,L"ResourceModal",resource_owner,resource_dialog_proc,3)!=dialog_resource_result+1 ||
+        IsWindow(resource_last_dialog) || !IsWindowEnabled(resource_owner) || resource_destroyed!=3 ||
+        !DestroyWindow(resource_owner) || !remove_font(font))
+        ExitProcess(230);
+}

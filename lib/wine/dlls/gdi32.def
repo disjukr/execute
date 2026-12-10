@@ -142,3 +142,4 @@ GetTextFaceW @141
 ExecuteBorrowWindowDC @142
 ExecuteReturnWindowDC @143
 ExecuteCreateFocusPen @144
+GdiGetCharDimensions @145
