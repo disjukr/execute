@@ -12,6 +12,7 @@ static unsigned shown_count, hidden_count;
 static unsigned paint_count;
 static unsigned moved_count, sized_count;
 static unsigned canceled_count, disabled_count, enabled_count;
+static unsigned activation_count, deactivation_count;
 
 static DWORD WINAPI verify_default_thread_dpi(void *baseline)
 {
@@ -76,6 +77,10 @@ static LRESULT WINAPI probe_window(HWND hwnd, UINT message, WPARAM wparam, LPARA
     if (message == WM_MOVE) ++moved_count;
     if (message == WM_SIZE) ++sized_count;
     if (message == WM_CANCELMODE) ++canceled_count;
+    if (message == WM_ACTIVATE) {
+        if (LOWORD(wparam)==WA_ACTIVE) ++activation_count;
+        if (LOWORD(wparam)==WA_INACTIVE) ++deactivation_count;
+    }
     if (message == WM_ENABLE) {
         if (wparam) ++enabled_count;
         else if (!GetFocus()) ++disabled_count;
@@ -293,6 +298,15 @@ int start(void)
         !EnableWindow(hwnd,FALSE) || IsWindowEnabled(hwnd) ||
         !EnableWindow(hwnd,TRUE) || !IsWindowEnabled(hwnd) ||
         EnableWindow(hwnd,TRUE) || canceled_count!=2 || disabled_count!=1 || enabled_count!=1) return 69;
+    HWND other=CreateWindowExW(0,cls.lpszClassName,L"Activation Probe",WS_OVERLAPPEDWINDOW|WS_VISIBLE,
+                               300,40,120,90,NULL,NULL,NULL,NULL);
+    if (!other) return 75;
+    const unsigned activated=activation_count,deactivated=deactivation_count;
+    if (GetActiveWindow()!=other || SetActiveWindow(hwnd)!=other || GetActiveWindow()!=hwnd ||
+        GetFocus()!=hwnd || activation_count!=activated+1 || deactivation_count!=deactivated+1 ||
+        SetActiveWindow(NULL)!=hwnd || GetActiveWindow() || GetFocus() ||
+        SetActiveWindow(hwnd) || GetActiveWindow()!=hwnd || GetFocus()!=hwnd ||
+        !DestroyWindow(other)) return 76;
     if (!RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_NOCHILDREN) || paint_count ||
         !UpdateWindow(hwnd) || paint_count != 1 ||
         !UpdateWindow(hwnd) || paint_count != 1 ||

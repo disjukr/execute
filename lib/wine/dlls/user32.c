@@ -794,6 +794,40 @@ static void focus_window(HWND hwnd,WNDPROC proc)
     }
 }
 #ifdef _WIN64
+static void send_activation(HWND hwnd,BOOL active,BOOL foreground,HWND other)
+{
+    WNDPROC proc=window_procedure(hwnd);
+    if (proc) CallWindowProcW(proc,hwnd,WM_NCACTIVATE,active&&foreground,(LPARAM)other);
+    proc=window_procedure(hwnd);
+    if (proc) CallWindowProcW(proc,hwnd,WM_ACTIVATE,active ? WA_ACTIVE : WA_INACTIVE,(LPARAM)other);
+}
+
+HWND WINAPI SetActiveWindow(HWND hwnd)
+{
+    if (hwnd && !IsWindow(hwnd)) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return NULL;
+    }
+    if (hwnd && (GetWindowLongW(hwnd,GWL_STYLE)&(WS_CHILD|WS_POPUP))==WS_CHILD)
+        return GetActiveWindow();
+    unsigned state[4];
+    if (!GuiRequest(hwnd,GUI_SET_ACTIVE_WINDOW,UINT_MAX,state)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    const HWND previous=(HWND)(UINT_PTR)state[0];
+    if (previous!=hwnd) {
+        if (previous) send_activation(previous,FALSE,FALSE,hwnd);
+        if (!GuiRequest(hwnd,GUI_SET_ACTIVE_WINDOW,(UINT_PTR)previous,state)) return NULL;
+        if (hwnd) send_activation(hwnd,TRUE,state[2],previous);
+    }
+    if (GetActiveWindow()==hwnd) {
+        const HWND focus=GetFocus();
+        if (focus!=hwnd && (!hwnd || !focus || GetAncestor(focus,GA_ROOT)!=hwnd)) SetFocus(hwnd);
+    }
+    return previous;
+}
+
 BOOL WINAPI ShowWindow(HWND hwnd,INT command)
 {
     const BOOL visible=IsWindowVisible(hwnd);

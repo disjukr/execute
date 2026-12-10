@@ -866,6 +866,23 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
 {
     current=get_ptid_entry(tid);
     if (op==GUI_CHANGE_FOCUS) return change_guest_focus(hwnd,arg);
+    if (op==GUI_SET_ACTIVE_WINDOW) {
+        const struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+        if (!current || !current->queue || !current->queue->input) return 0;
+        if (hwnd && (!w || w->thread!=current || w->in_destroy || w->desktop!=display_desktop ||
+                     !w->frame_recorded || !is_visible(w) || !window_input_enabled(w) ||
+                     (w->shared->info.style.ws&(WS_CHILD|WS_MINIMIZE)))) return 0;
+        struct thread_input *input=current->queue->input;
+        result[0]=input->shared->active;
+        result[1]=input->shared->focus;
+        result[2]=display_desktop && display_desktop->foreground_input==input;
+        if (arg==UINT_MAX) return 1;
+        if (arg!=result[0]) return 0;
+        struct set_active_window_reply reply={0};
+        clear_error();
+        req_set_active_window(&(struct set_active_window_request){.handle=hwnd},&reply);
+        return !get_error();
+    }
     if (op==GUI_DCOMP_CREATE_SHARED) {
         if (!current || hwnd || arg) return 0;
         clear_error();
