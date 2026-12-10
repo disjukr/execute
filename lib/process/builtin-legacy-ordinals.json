@@ -185,7 +185,10 @@
     ["FormatMessageW","kernelbase.FormatMessageW"],
     ["GetFileAttributesExW","kernelbase.GetFileAttributesExW"],
     ["CreateDirectoryW","kernelbase.CreateDirectoryW"],
-    ["HeapSetInformation","kernelbase.HeapSetInformation"]
+    ["HeapSetInformation","kernelbase.HeapSetInformation"],
+    ["LocaleNameToLCID","kernelbase.LocaleNameToLCID"],
+    ["GetLocaleInfoEx","kernelbase.GetLocaleInfoEx"],
+    ["FormatMessageA","kernelbase.FormatMessageA"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

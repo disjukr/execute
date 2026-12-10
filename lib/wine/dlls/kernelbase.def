@@ -195,3 +195,6 @@ RegEnumValueW=execute_RegEnumValueW @182
 RegQueryInfoKeyW=execute_RegQueryInfoKeyW @183
 RegDeleteKeyExW=execute_RegDeleteKeyExW @184
 HeapSetInformation @185
+LocaleNameToLCID @186
+GetLocaleInfoEx @187
+FormatMessageA @188
