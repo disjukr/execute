@@ -30,12 +30,15 @@ export interface ExecuteRegistry {
     name: string,
     signal: AbortSignal,
   ): MaybePromise<RegistryValue | undefined>;
+  /** Atomically create a nonvolatile key and missing ancestors, or open the existing key.
+   * Return true only if this call created the final key. Enforce the provider's namespace. */
+  createKey?(key: RegistryKey, signal: AbortSignal): MaybePromise<boolean>;
   /** Optional. Replace or create a value on an existing key, using raw Windows bytes. */
   writeValue?(key: RegistryKey, name: string, value: RegistryValue, signal: AbortSignal): MaybePromise<void>;
 }
 
 type Operation =
-  | { op: "registryOpen"; handle: number; path: string; access: number }
+  | { op: "registryOpen"; handle: number; path: string; access: number; create?: boolean }
   | { op: "registryQuery"; handle: number; name: string; capacity: number; buffer?: SharedArrayBuffer }
   | { op: "registryWrite"; handle: number; name: string; type: number; bytes: Uint8Array }
   | { op: "registryClose"; handle: number };
@@ -69,12 +72,12 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
     try {
       if (req.op === "registryOpen") {
         const flags = req.access & 0x300;
-        const access = req.access & ~0x300;
+        const allowed = 0x20019 | (provider.writeValue ? 0x6 : 0) | (provider.createKey ? 0x4 : 0);
+        const requested = req.access & ~0x300;
+        const access = req.create && requested === 0x02000000 // MAXIMUM_ALLOWED
+          ? (opened?.access ?? allowed) : requested;
         if (flags === 0x300 || (opened && flags && (flags === 0x200 ? 32 : 64) !== base.view))
           return failure(87);
-        // KEY_WRITE requests often include KEY_CREATE_SUB_KEY along with KEY_SET_VALUE.
-        // Only value operations are routed; allowing the open does not implement key creation.
-        const allowed = 0x20019 | (provider.writeValue ? 0x6 : 0);
         if (access & ~allowed || (opened && (access & ~opened.access))) return failure(5);
         if (req.path.length > 16383 || req.path.includes("\0") ||
           (req.path && req.path.split("\\").some(part => !part || part === "." || part === "..")))
@@ -86,12 +89,18 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
           view: flags ? (flags === 0x200 ? 32 : 64) : base.view,
         } as RegistryKey;
         if (key.path.length > 16383) return failure(87);
-        if (!await provider.hasKey({ ...key }, signal)) return failure(2);
+        let disposition = 2; // REG_OPENED_EXISTING_KEY
+        if (!await provider.hasKey({ ...key }, signal)) {
+          if (!req.create) return failure(2);
+          if (!provider.createKey || (opened && !(opened.access & 4))) return failure(5);
+          if (signal.aborted || processes.get(pid) !== handles) return failure(5);
+          disposition = await provider.createKey({ ...key }, signal) ? 1 : 2;
+        }
         if (signal.aborted || processes.get(pid) !== handles) return failure(5);
         if (handles.size >= 4096 || next >= 0x20000000) return failure(8);
         const handle = next++;
         handles.set(handle, { key, access });
-        return ok([handle]);
+        return ok(req.create ? [handle, disposition] : [handle]);
       }
       if (req.name.length > 16383 || req.name.includes("\0")) return failure(87);
       if (req.op === "registryWrite") {

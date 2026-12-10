@@ -439,6 +439,8 @@
     ["RegSetValueExW","code"],
     ["ConvertStringSecurityDescriptorToSecurityDescriptorW","sechost.ConvertStringSecurityDescriptorToSecurityDescriptorW"],
     ["ConvertStringSidToSidW","sechost.ConvertStringSidToSidW"],
-    ["IsTextUnicode","kernelbase.IsTextUnicode"]
+    ["IsTextUnicode","kernelbase.IsTextUnicode"],
+    ["RegCreateKeyExW","code"],
+    ["RegCreateKeyW","kernelbase.RegCreateKeyW"]
   ]
 }

@@ -161,6 +161,8 @@ VerifyVersionInfoW @156
 SetEndOfFile @200
 GetFileAttributesW @201
 PathFileExistsW @202
+RegCreateKeyW=execute_RegCreateKeyW @203
+RegCreateKeyExW=advapi32.RegCreateKeyExW @204
 IsProcessorFeaturePresent @157
 GetModuleHandleA=kernel32.GetModuleHandleA @158
 DelayLoadFailureHook @159

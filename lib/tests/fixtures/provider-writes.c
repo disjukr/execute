@@ -13,6 +13,12 @@ void start(void)
         type != REG_BINARY || size != sizeof(value)) ExitProcess(4);
     for (unsigned i = 0; i < sizeof(value); i++) if (actual[i] != value[i]) ExitProcess(5);
     if (RegCloseKey(key)) ExitProcess(6);
+    DWORD disposition=0;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER,L"Software\\ExecuteHostWriteSmoke_bf83c8b2",0,NULL,0,
+            KEY_READ,NULL,&key,&disposition) || disposition!=REG_OPENED_EXISTING_KEY || RegCloseKey(key))
+        ExitProcess(13);
+    if (RegCreateKeyW(HKEY_CURRENT_USER,L"Software\\ExecuteHostWriteSmoke_bf83c8b2",&key) || RegCloseKey(key))
+        ExitProcess(14);
     HANDLE file = CreateFileW(L"execute-write-proof.bin", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     if (file == INVALID_HANDLE_VALUE) ExitProcess(7);
     if (!WriteFile(file, value, sizeof(value), &written, NULL) || written != sizeof(value)) ExitProcess(8);

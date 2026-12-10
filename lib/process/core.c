@@ -811,7 +811,8 @@ __attribute__((import_module("browser"),import_name("fileWrite"))) int file_writ
 __attribute__((import_module("browser"),import_name("fileRead"))) int file_read(unsigned handle,uint64_t dest,unsigned count,uint64_t bytes_read);
 __attribute__((import_module("browser"),import_name("fileClose"))) int file_close(unsigned handle);
 __attribute__((import_module("browser"),import_name("registryOpen")))
-extern unsigned registry_open(unsigned key,uint64_t path,unsigned options,unsigned access,uint64_t result);
+extern unsigned registry_open(unsigned key,uint64_t path,unsigned options,unsigned access,uint64_t result,
+                              unsigned create,uint64_t disposition);
 __attribute__((import_module("browser"),import_name("registryQuery")))
 extern unsigned registry_query(unsigned key,uint64_t name,uint64_t reserved,uint64_t type,uint64_t bytes,uint64_t size);
 __attribute__((import_module("browser"),import_name("registryClose")))
@@ -2441,7 +2442,17 @@ static int step(int single_slice) {
             regs.gpr[0]=!status;
         } else regs.gpr[0] = close_handle(regs.gpr[1]);
         break;
-    case REG_OPEN: regs.gpr[0]=registry_open(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40)); break;
+    case REG_OPEN: regs.gpr[0]=registry_open(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40),0,0); break;
+    case REG_CREATE: {
+        uint64_t out=stack_argument(64), disposition=stack_argument(72);
+        if (!out) regs.gpr[0]=1010; /* ERROR_BADKEY */
+        else if ((unsigned)regs.gpr[8]) regs.gpr[0]=87; /* reserved */
+        else if (regs.gpr[9] || (unsigned)stack_argument(40) || stack_argument(56)) regs.gpr[0]=50;
+        else if (!guest_can_access(out,8,WRITE) || (disposition && !guest_can_access(disposition,4,WRITE)))
+            regs.gpr[0]=998;
+        else regs.gpr[0]=registry_open(regs.gpr[1],regs.gpr[2],0,stack_argument(48),out,1,disposition);
+        break;
+    }
     case REG_QUERY: regs.gpr[0]=registry_query(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40),stack_argument(48)); break;
     case REG_CLOSE: regs.gpr[0]=registry_close(regs.gpr[1]); break;
     case REG_WRITE: {
