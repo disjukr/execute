@@ -5,14 +5,18 @@ import {runExecutable} from "../browser/launch.ts";
 import {memoryFileSystem} from "../browser/file-system.ts";
 const result = document.querySelector("#result");
 try {
-  const path = "C:\\Apps\\bundled-dlls.exe";
-  const image = await (await fetch("./bundled-dlls.exe")).blob();
+  const mode = new URLSearchParams(location.search);
+  const filename = mode.has("throw") ? "ucrt-throw-probe.exe" : "bundled-dlls.exe";
+  const path = "C:\\Apps\\" + filename;
+  const image = await (await fetch("./" + filename)).blob();
   const webgl = !!new OffscreenCanvas(1,1).getContext("webgl2");
   result.dataset.webgl = String(webgl);
   const hasMimeKey = key => key.hive === "HKEY_CLASSES_ROOT" && key.path === ".execmime";
+  const hasClassKey = key => key.hive === "HKEY_CLASSES_ROOT" &&
+    key.path.toLowerCase() === "clsid\\{dc1c5a9c-e88a-4dde-a5a1-60f82a20aef7}\\inprocserver32";
   const mimeType = "application/x-execute-probe";
   const files = memoryFileSystem({[path]: image});
-  const checkPrinting = new URLSearchParams(location.search).has("print");
+  const checkPrinting = mode.has("print");
   const printChunks = [];
   let opened = 0, closed = 0, aborted = 0;
   const printer = checkPrinting ? {
@@ -34,14 +38,19 @@ try {
     if (fields?.driveType && name === "D:\\") return {kind: "directory", driveType: "network"};
     if (fields?.driveType && name === "C:\\") return {kind: "directory", driveType: "fixed"};
   };
-  const exit = await runExecutable({path,args:webgl ? ["G"] : []}, {
+  const args = mode.has("purecall") ? ["--ucrt-purecall"] :
+    mode.has("fail-fast") ? ["--ro-fail-fast"] : webgl ? ["G"] : [];
+  const exit = await runExecutable({path,args}, {
     assetsURL: "../assets/", display: document.querySelector("main"),
     fileSystem: files, printer,
     registry: {
-      hasKey: hasMimeKey,
+      hasKey: key => hasMimeKey(key) || hasClassKey(key),
       readValue(key, name) {
-        if (hasMimeKey(key) && name === "Content Type") {
-          const units = Uint16Array.from([...mimeType, "\0"], unit => unit.charCodeAt(0));
+        const text = hasMimeKey(key) && name === "Content Type" ? mimeType :
+          hasClassKey(key) && name === "" ? '"comdlg32.dll"' :
+          hasClassKey(key) && name === "ThreadingModel" ? "Apartment" : undefined;
+        if (text !== undefined) {
+          const units = Uint16Array.from([...text, "\0"], unit => unit.charCodeAt(0));
           return {type: 1, bytes: new Uint8Array(units.buffer)};
         }
       },

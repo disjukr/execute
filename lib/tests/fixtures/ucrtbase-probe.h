@@ -51,6 +51,52 @@ static int on_math_error(struct math_exception *error)
 
 #define REQUIRE(condition, code) do { if (!(condition)) ExitProcess(100 + (code)); } while (0)
 
+static LONG WINAPI unexpected_crt_filter(EXCEPTION_POINTERS *pointers)
+{
+    (void)pointers;
+    return 7;
+}
+
+static BOOL has_crt_mode(const WCHAR *command, const WCHAR *option, SIZE_T option_length)
+{
+    SIZE_T length = 0;
+    while (command[length]) length++;
+    if (length < option_length) return FALSE;
+    const WCHAR *tail = command + length - option_length;
+    for (SIZE_T i = 0; i < option_length; i++) if (tail[i] != option[i]) return FALSE;
+    return TRUE;
+}
+
+static void purecall_callback(void) { ExitProcess(44); }
+
+static void check_ucrtbase_exception_mode(void)
+{
+    static const WCHAR purecall_option[] = L" --ucrt-purecall";
+    static const WCHAR fail_fast_option[] = L" --ro-fail-fast";
+    HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+    WCHAR *(WINAPI *command_line)(void) = (void *)required(kernel, "GetCommandLineW");
+    const WCHAR *command = command_line();
+    if (has_crt_mode(command, fail_fast_option, ARRAYSIZE(fail_fast_option) - 1)) {
+        LPTOP_LEVEL_EXCEPTION_FILTER (WINAPI *set_filter)(LPTOP_LEVEL_EXCEPTION_FILTER) =
+            (void *)required(kernel, "SetUnhandledExceptionFilter");
+        void (WINAPI *fail_fast)(HRESULT) = (void *)required(
+            LoadLibraryW(L"combase.dll"), "RoFailFastWithErrorContext");
+        set_filter(unexpected_crt_filter);
+        fail_fast(E_FAIL);
+        ExitProcess(202);
+    }
+    if (has_crt_mode(command, purecall_option, ARRAYSIZE(purecall_option) - 1)) {
+        HMODULE ucrt = LoadLibraryW(L"ucrtbase.dll");
+        typedef void (*handler)(void);
+        handler (*set_purecall)(handler) = (void *)required(ucrt, "_set_purecall_handler");
+        handler (*get_purecall)(void) = (void *)required(ucrt, "_get_purecall_handler");
+        void (*purecall)(void) = (void *)required(ucrt, "_o__purecall");
+        REQUIRE(!set_purecall(purecall_callback) && get_purecall() == purecall_callback, 97);
+        purecall();
+        ExitProcess(198);
+    }
+}
+
 static int format_narrow(narrow_format_fn fn, char *buffer, size_t size, const char *format, ...)
 {
     va_list args;

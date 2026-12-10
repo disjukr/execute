@@ -53,6 +53,21 @@ static RPC_STATUS com_uuid_create(UUID *uuid)
 #include "wine-com-create-guid.inc"
 #undef UuidCreate
 
+static void terminate_fail_fast(void)
+{
+    const DWORD status = 0xc0000602; /* STATUS_FAIL_FAST_EXCEPTION */
+    TerminateProcess(GetCurrentProcess(), status);
+    ExitProcess(status);
+}
+
+/* The browser guest has no debugger or system error dialog. Use Wine
+ * KernelBase's fail-fast termination path in that environment. */
+#define FIXME(...) ((void)0)
+#define RaiseFailFastException(record, context, flags) terminate_fail_fast()
+#include "wine-ro-fail-fast.inc"
+#undef RaiseFailFastException
+#undef FIXME
+
 /* OleAut uses COM task memory itself. Resolve its ownership operations on
  * demand so the COMBASE loader has no eager dependency cycle. */
 static FARPROC oleaut_lifetime_proc(const char *name)
@@ -135,6 +150,10 @@ static uintptr_t explicit_apartment_state(void)
     LONG slot=InterlockedCompareExchange(&apartment_slot,-1,-1);
     return slot<0 ? 0 : (uintptr_t)TlsGetValue(slot);
 }
+
+#if !defined(EXECUTE_WINRT_APARTMENT_FIXTURE) && !defined(EXECUTE_WINRT_PACKAGE_CATALOG)
+#include "inproc-activation.h"
+#endif
 
 /* Wine's non-STA wait delegates to the kernel wait and translates its
  * result. The guest kernel currently has a single-object wait. */

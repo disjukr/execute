@@ -97,6 +97,7 @@ static void check_wine_imports(void)
 
 void start(void)
 {
+    check_ucrtbase_exception_mode();
     check_oleaut32();
     check_com_error_info();
     check_sechost_sddl();

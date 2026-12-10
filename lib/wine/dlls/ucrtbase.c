@@ -78,3 +78,20 @@ typedef struct {
 #include "ucrtbase-startup.h"
 #include "ucrtbase-locale.h"
 #include "ucrtbase-printf.h"
+
+typedef void (CDECL *_purecall_handler)(void);
+static _purecall_handler purecall_handler;
+
+/* Wine routes the fatal R6025 diagnostic through its error mode. Use the
+ * guest's stderr endpoint for the console diagnostic. */
+static void purecall_fatal(void)
+{
+    static const char text[] = "\nruntime error R6025\n";
+    DWORD written;
+    WriteFile(GetStdHandle(STD_ERROR_HANDLE), text, sizeof(text) - 1, &written, NULL);
+    _exit(255);
+}
+
+#define _amsg_exit(error) purecall_fatal()
+#include "wine-ucrt-purecall.inc"
+#undef _amsg_exit

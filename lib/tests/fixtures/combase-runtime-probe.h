@@ -34,6 +34,28 @@ static void check_free_threaded_marshaler(HMODULE com)
     if (IMarshal_Release(marshal) != 1 || IUnknown_Release(object) != 0) ExitProcess(194);
 }
 
+static void check_registered_com_class(HMODULE com)
+{
+    static const GUID file_open = {0xdc1c5a9c,0xe88a,0x4dde,{0xa5,0xa1,0x60,0xf8,0x2a,0x20,0xae,0xf7}};
+    static const GUID unknown_iid = {0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+    static const GUID missing = {0xcd131027,8,31,{1,2,3,4,5,6,7,8}};
+    HRESULT (WINAPI *create)(REFCLSID,IUnknown *,DWORD,REFIID,void **) =
+        (void *)required(com, "CoCreateInstance");
+    HRESULT (WINAPI *initialize)(void *, DWORD) = (void *)required(com, "CoInitializeEx");
+    void (WINAPI *uninitialize)(void) = (void *)required(com, "CoUninitialize");
+    IUnknown *dialog = (IUnknown *)1;
+    if (create(&file_open, NULL, CLSCTX_INPROC_SERVER, &unknown_iid, (void **)&dialog) != CO_E_NOTINITIALIZED ||
+        dialog || initialize(NULL, COINIT_MULTITHREADED) != S_OK ||
+        create(&file_open, NULL, CLSCTX_INPROC_SERVER, &unknown_iid, (void **)&dialog) != E_NOTIMPL ||
+        dialog) ExitProcess(200);
+    uninitialize();
+    if (initialize(NULL, COINIT_APARTMENTTHREADED) != S_OK ||
+        create(&missing, NULL, CLSCTX_INPROC_SERVER, &unknown_iid, (void **)&dialog) != REGDB_E_CLASSNOTREG ||
+        dialog || create(&file_open, NULL, CLSCTX_INPROC_SERVER, &unknown_iid, (void **)&dialog) != S_OK ||
+        !dialog || IUnknown_Release(dialog) != 0) ExitProcess(201);
+    uninitialize();
+}
+
 static void check_combase_runtime(void)
 {
     HMODULE com = LoadLibraryW(L"combase.dll");
@@ -94,4 +116,5 @@ static void check_combase_runtime(void)
     if (clear(NULL) != S_OK || clear(&variant) != STG_E_INVALIDPARAMETER || variant.vt != VT_EMPTY)
         ExitProcess(188);
     check_free_threaded_marshaler(com);
+    check_registered_com_class(com);
 }

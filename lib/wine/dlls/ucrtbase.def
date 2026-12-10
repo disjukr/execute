@@ -151,3 +151,8 @@ _beginthreadex @1064
 _o__beginthreadex=_beginthreadex @1065
 _endthreadex @1066
 __doserrno @1067
+_CxxThrowException @1068
+_purecall @1069
+_o__purecall=_purecall @1070
+_set_purecall_handler @1071
+_get_purecall_handler @1072
