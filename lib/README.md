@@ -72,9 +72,11 @@ AMD64 guests can load Advapi32 and use its text detection independently of the
 registry provider. Registry operations need an explicitly supplied provider and
 are limited to its keys, allowed access, and supported operations. Value payloads
 are limited to 64 KiB. A provider can also supply `writeValue` to accept updates
-on existing keys. AMD64 native registry syscalls and Unicode Win32 registry APIs
-use the same provider. The bridge does not expose ANSI or WOW64 registry calls
-or implicitly read the host registry.
+on existing keys, `createKey` to create nonvolatile keys, and `deleteKey` to
+delete keys without subkeys. Optional `enumerateValue` and `queryKeyInfo`
+methods serve value enumeration and key metadata. AMD64 native registry syscalls
+and Unicode Win32 registry APIs use the same provider. Host registry access
+requires an explicit provider with that capability.
 
 ## License
 

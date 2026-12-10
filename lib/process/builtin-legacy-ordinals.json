@@ -435,7 +435,10 @@
     ["NtQueryInformationFile","code"],
     ["NtSetInformationFile","code"],
     ["NtOpenProcessToken","code"],
-    ["NtQueryInformationToken","code"]
+    ["NtQueryInformationToken","code"],
+    ["NtEnumerateValueKey","code"],
+    ["NtQueryKey","code"],
+    ["NtDeleteKey","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
@@ -448,6 +451,9 @@
     ["RegCreateKeyExW","code"],
     ["RegCreateKeyW","kernelbase.RegCreateKeyW"],
     ["OpenProcessToken","kernelbase.OpenProcessToken"],
-    ["GetTokenInformation","kernelbase.GetTokenInformation"]
+    ["GetTokenInformation","kernelbase.GetTokenInformation"],
+    ["RegEnumValueW","kernelbase.RegEnumValueW"],
+    ["RegQueryInfoKeyW","kernelbase.RegQueryInfoKeyW"],
+    ["RegDeleteKeyExW","kernelbase.RegDeleteKeyExW"]
   ]
 }

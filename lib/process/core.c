@@ -817,8 +817,18 @@ __attribute__((import_module("browser"),import_name("registryQuery")))
 extern unsigned registry_query(unsigned key,uint64_t name,uint64_t reserved,uint64_t type,uint64_t bytes,uint64_t size);
 __attribute__((import_module("browser"),import_name("registryClose")))
 extern unsigned registry_close(unsigned key);
+__attribute__((import_module("browser"),import_name("registryExtended")))
+extern unsigned registry_extended(unsigned op,unsigned key,unsigned index,unsigned info_class,
+                                  uint64_t out,unsigned size,uint64_t returned);
 __attribute__((import_module("browser"),import_name("registryWrite")))
 extern unsigned registry_write(unsigned key,uint64_t name,unsigned reserved,unsigned type,uint64_t bytes,unsigned size);
+static unsigned query_registry_data(unsigned op,unsigned key,unsigned index,unsigned info_class,
+                                    uint64_t out,unsigned size,uint64_t returned)
+{
+    if ((returned && !guest_can_access(returned,4,WRITE)) ||
+        (size && !guest_can_access(out,size,WRITE))) return 0xc0000005; /* STATUS_ACCESS_VIOLATION */
+    return registry_extended(op,key,index,info_class,out,size,returned);
+}
 WINE_IMPORT("LdrResolveDelayLoadedAPI")
 extern uintptr_t resolve_delay(uintptr_t base, uintptr_t desc, uintptr_t dllhook,
                                uintptr_t syshook, uintptr_t addr, unsigned flags);
@@ -2464,6 +2474,16 @@ static int step(int single_slice) {
         break;
     }
     case REG_QUERY: regs.gpr[0]=registry_query(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40),stack_argument(48)); break;
+    case NT_ENUM_REG_VALUE:
+        regs.gpr[0]=query_registry_data(0,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+                                      stack_argument(40),stack_argument(48));
+        break;
+    case NT_QUERY_REG_KEY:
+        regs.gpr[0]=query_registry_data(1,regs.gpr[1],0,regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
+        break;
+    case NT_DELETE_REG_KEY:
+        regs.gpr[0]=registry_extended(2,regs.gpr[1],0,0,0,0,0);
+        break;
     case REG_CLOSE: regs.gpr[0]=registry_close(regs.gpr[1]); break;
     case REG_WRITE: {
         uint64_t data=stack_argument(40);

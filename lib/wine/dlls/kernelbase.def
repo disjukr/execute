@@ -189,3 +189,6 @@ FindNLSString @180
 lstrcmpiW @181
 OpenProcessToken=execute_OpenProcessToken @178
 GetTokenInformation=execute_GetTokenInformation @179
+RegEnumValueW=execute_RegEnumValueW @182
+RegQueryInfoKeyW=execute_RegQueryInfoKeyW @183
+RegDeleteKeyExW=execute_RegDeleteKeyExW @184

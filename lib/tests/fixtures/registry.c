@@ -33,6 +33,8 @@ void start(void)
             ExitProcess(20);
         if (RegSetValueExW(HKEY_LOCAL_MACHINE,L"Counter",0,REG_DWORD,(const BYTE *)&data,sizeof(data))
             !=ERROR_INVALID_HANDLE) ExitProcess(21);
+        if (RegQueryInfoKeyW(HKEY_LOCAL_MACHINE,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL)
+            !=ERROR_INVALID_HANDLE) ExitProcess(22);
         ExitProcess(42);
     }
     if(err || !key) ExitProcess(10);
@@ -43,6 +45,27 @@ void start(void)
        bytes!=4 || data!=0) ExitProcess(13);
     if(RegQueryValueExW(nested,L"Counter",0,&type,(BYTE *)&data,&bytes) || data!=0x12345678) ExitProcess(14);
     if(RegQueryValueExW(nested,L"Missing",0,&type,NULL,&bytes)!=ERROR_FILE_NOT_FOUND) ExitProcess(15);
+    WCHAR name[16];
+    DWORD chars=16;
+    bytes=sizeof(data);
+    if (RegEnumValueW(nested,0,name,&chars,NULL,&type,(BYTE *)&data,&bytes) ||
+        chars!=7 || name[0]!=L'C' || name[7] || type!=REG_DWORD || bytes!=4 || data!=0x12345678)
+        ExitProcess(23);
+    chars=16;
+    if (RegEnumValueW(nested,1,name,&chars,NULL,NULL,NULL,NULL)!=ERROR_NO_MORE_ITEMS)
+        ExitProcess(24);
+    FILETIME written;
+    DWORD keys=1, values=0, longest_value=0, longest_data=0;
+    chars=16;
+    if (RegQueryInfoKeyW(nested,name,&chars,NULL,&keys,NULL,NULL,&values,&longest_value,
+        &longest_data,NULL,&written) || chars!=9 || name[0]!=L'T' || keys || values!=1 ||
+        longest_value!=7 || longest_data!=4 || written.dwLowDateTime!=0x6789abcd ||
+        written.dwHighDateTime!=0x0012345) ExitProcess(25);
+    if (RegDeleteKeyExW(HKEY_LOCAL_MACHINE,L"Software\\ExecuteRegistryFixture",
+        KEY_WOW64_32KEY,0)!=ERROR_KEY_HAS_CHILDREN) ExitProcess(26);
+    if (RegDeleteKeyExW(HKEY_LOCAL_MACHINE,L"Software\\ExecuteRegistryFixture\\Nested",
+        KEY_WOW64_32KEY,0)) ExitProcess(27);
+    if (RegQueryValueExW(nested,L"Counter",NULL,&type,NULL,&bytes)!=ERROR_KEY_DELETED) ExitProcess(28);
     if(RegCloseKey(nested) || RegCloseKey(key) || RegCloseKey(nested)!=ERROR_INVALID_HANDLE) ExitProcess(16);
     if(RegOpenKeyExW(HKEY_LOCAL_MACHINE,L"Software\\ExecuteRegistryFixture",0,
                      KEY_SET_VALUE,&key)!=ERROR_ACCESS_DENIED) ExitProcess(17);

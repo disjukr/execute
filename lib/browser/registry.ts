@@ -19,6 +19,18 @@ export interface RegistryValue {
   bytes: Uint8Array;
 }
 
+export interface RegistryKeyInfo {
+  className: string;
+  subkeyCount: number;
+  maxSubkeyNameLength: number;
+  maxSubkeyClassLength: number;
+  valueCount: number;
+  maxValueNameLength: number;
+  maxValueDataLength: number;
+  /** Native FILETIME in 100-nanosecond units. */
+  lastWriteTime: bigint;
+}
+
 type MaybePromise<T> = T | Promise<T>;
 
 export interface ExecuteRegistry {
@@ -35,12 +47,21 @@ export interface ExecuteRegistry {
   createKey?(key: RegistryKey, signal: AbortSignal): MaybePromise<boolean>;
   /** Optional. Replace or create a value on an existing key, using raw Windows bytes. */
   writeValue?(key: RegistryKey, name: string, value: RegistryValue, signal: AbortSignal): MaybePromise<void>;
+  /** Return the named value at this zero-based enumeration index. */
+  enumerateValue?(key: RegistryKey, index: number, signal: AbortSignal): MaybePromise<(RegistryValue & { name: string }) | undefined>;
+  /** Return metadata for this key. String lengths use UTF-16 units, data lengths use bytes. */
+  queryKeyInfo?(key: RegistryKey, signal: AbortSignal): MaybePromise<RegistryKeyInfo | undefined>;
+  /** Delete this key only. Reject keys that still contain subkeys. */
+  deleteKey?(key: RegistryKey, signal: AbortSignal): MaybePromise<"deleted" | "missing" | "hasSubkeys">;
 }
 
 type Operation =
   | { op: "registryOpen"; handle: number; path: string; access: number; create?: boolean }
   | { op: "registryQuery"; handle: number; name: string; capacity: number; buffer?: SharedArrayBuffer }
   | { op: "registryWrite"; handle: number; name: string; type: number; bytes: Uint8Array }
+  | { op: "registryEnumValue"; handle: number; index: number; buffer: SharedArrayBuffer }
+  | { op: "registryQueryInfo"; handle: number; buffer: SharedArrayBuffer }
+  | { op: "registryDelete"; handle: number }
   | { op: "registryClose"; handle: number };
 
 const hives = new Map<number, RegistryHive>([
@@ -53,26 +74,35 @@ const hives = new Map<number, RegistryHive>([
 const ok = (values: number[] = []) => ({ status: 0, values });
 const failure = (status: number) => ({ status, values: [] as number[] });
 const maxValueSize = 65536;
+const uint32 = (value: number) => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+const validName = (name: string) => typeof name === "string" && name.length <= 16383 && !name.includes("\0");
+function writeText(view: DataView, offset: number, text: string) {
+  for (let i=0;i<text.length;++i) view.setUint16(offset+2*i,text.charCodeAt(i),true);
+}
 
 export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
-  const processes = new Map<number, Map<number, { key: RegistryKey; access: number }>>();
+  type Handles = Map<number, { key: RegistryKey; access: number; deleted?: boolean }>;
+  const processes = new Map<number, Handles>();
   let next = 1;
-  async function request(pid: number, req: Operation) {
-    if (signal.aborted) return failure(5);
+  let mutationQueue = Promise.resolve();
+  async function serve(pid: number, req: Operation, handles: Handles) {
+    if (signal.aborted || processes.get(pid) !== handles) return failure(5);
     const hive = hives.get(req.handle);
-    if (!processes.has(pid)) processes.set(pid, new Map());
-    const handles = processes.get(pid)!;
     const opened = handles.get(req.handle);
     if (!hive && !opened) return failure(6);
     if (req.op === "registryClose") {
       handles.delete(req.handle);
       return ok();
     }
+    if (opened?.deleted) return failure(1018);
     const base = opened?.key ?? { hive: hive!, path: "", view: 64 } as RegistryKey;
+    const live = () => !signal.aborted && processes.get(pid) === handles &&
+      handles.get(req.handle) === opened && !opened?.deleted;
     try {
       if (req.op === "registryOpen") {
         const flags = req.access & 0x300;
-        const allowed = 0x20019 | (provider.writeValue ? 0x6 : 0) | (provider.createKey ? 0x4 : 0);
+        const allowed = 0x20019 | (provider.writeValue ? 0x6 : 0) | (provider.createKey ? 0x4 : 0)
+          | (provider.deleteKey ? 0x10000 : 0);
         const requested = req.access & ~0x300;
         const access = req.create && requested === 0x02000000 // MAXIMUM_ALLOWED
           ? (opened?.access ?? allowed) : requested;
@@ -102,6 +132,59 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
         handles.set(handle, { key, access });
         return ok(req.create ? [handle, disposition] : [handle]);
       }
+      if (req.op === "registryDelete") {
+        if (!provider.deleteKey) return failure(50);
+        if (!opened || !(opened.access & 0x10000) || !base.path) return failure(5);
+        const result = await provider.deleteKey({ ...base }, signal);
+        if (result === "missing") return failure(2);
+        if (result === "hasSubkeys") return failure(1020);
+        if (result !== "deleted") return failure(13);
+        const path=base.path.toUpperCase();
+        for (const entries of processes.values()) for (const entry of entries.values())
+          if (entry.key.hive === base.hive && entry.key.view === base.view &&
+              entry.key.path.toUpperCase() === path) entry.deleted = true;
+        return ok();
+      }
+      if (req.op === "registryEnumValue") {
+        if (!provider.enumerateValue) return failure(50);
+        if (opened && !(opened.access & 1)) return failure(5);
+        if (!uint32(req.index)) return failure(87);
+        const value = await provider.enumerateValue({ ...base }, req.index, signal);
+        if (!live()) return failure(5);
+        if (!value) return failure(259);
+        if (!validName(value.name) || !uint32(value.type) || !(value.bytes instanceof Uint8Array))
+          return failure(13);
+        if (value.bytes.length > maxValueSize) return failure(223);
+        const dataOffset = (20+2*value.name.length+3)&~3;
+        const size = dataOffset+value.bytes.length;
+        if (size > req.buffer.byteLength) return failure(122);
+        const view = new DataView(req.buffer,0,size);
+        const lengths = [0,value.type,dataOffset,value.bytes.length,2*value.name.length];
+        lengths.forEach((n,i)=>view.setUint32(i*4,n,true));
+        writeText(view,20,value.name);
+        new Uint8Array(req.buffer,20+2*value.name.length,dataOffset-20-2*value.name.length).fill(0);
+        new Uint8Array(req.buffer,dataOffset,value.bytes.length).set(value.bytes);
+        return ok([size]);
+      }
+      if (req.op === "registryQueryInfo") {
+        if (!provider.queryKeyInfo) return failure(50);
+        if (opened && !(opened.access & 1)) return failure(5);
+        const info = await provider.queryKeyInfo({ ...base }, signal);
+        if (!live()) return failure(5);
+        if (!info) return failure(2);
+        if (!validName(info.className) || typeof info.lastWriteTime !== "bigint" ||
+            info.lastWriteTime < 0n || info.lastWriteTime > 0x7fffffffffffffffn) return failure(13);
+        const size = 44+2*info.className.length;
+        const values = [0,44,2*info.className.length,info.subkeyCount,2*info.maxSubkeyNameLength,
+          2*info.maxSubkeyClassLength,info.valueCount,2*info.maxValueNameLength,info.maxValueDataLength];
+        if (!values.every(uint32)) return failure(13);
+        if (size > req.buffer.byteLength) return failure(122);
+        const view = new DataView(req.buffer,0,size);
+        view.setBigUint64(0,info.lastWriteTime,true);
+        values.forEach((n,i)=>view.setUint32(8+i*4,n,true));
+        writeText(view,44,info.className);
+        return ok([size]);
+      }
       if (req.name.length > 16383 || req.name.includes("\0")) return failure(87);
       if (req.op === "registryWrite") {
         if (!provider.writeValue || (opened && !(opened.access & 2))) return failure(5);
@@ -113,7 +196,7 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
       }
       if (opened && !(opened.access & 1)) return failure(5);
       const value = await provider.readValue({ ...base }, req.name, signal);
-      if (signal.aborted || processes.get(pid) !== handles) return failure(5);
+      if (!live()) return failure(5);
       if (!value) return failure(2);
       if (!Number.isInteger(value.type) || value.type < 0 || value.type > 0xffffffff ||
           !(value.bytes instanceof Uint8Array)) return failure(13);
@@ -127,6 +210,17 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
     } catch {
       return failure(5);
     }
+  }
+  function request(pid: number, req: Operation) {
+    if (!processes.has(pid)) processes.set(pid,new Map());
+    const handles=processes.get(pid)!;
+    if (!provider.deleteKey || !["registryOpen","registryDelete","registryWrite"].includes(req.op))
+      return serve(pid,req,handles);
+    // Complete guest handle invalidation before a concurrent open can observe
+    // the replacement of a deleted key at the same provider path.
+    const result=mutationQueue.then(()=>serve(pid,req,handles));
+    mutationQueue=result.then(()=>{},()=>{});
+    return result;
   }
   return {
     request,
