@@ -138,3 +138,4 @@ SendMessageW @135
 RegisterWindowMessageW @136
 LoadAcceleratorsW @137
 RegisterClassExW @138
+TranslateMessage @139

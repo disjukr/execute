@@ -1258,6 +1258,23 @@ BOOL WINAPI EndPaint(HWND hwnd,const PAINTSTRUCT *ps)
 }
 void WINAPI PostQuitMessage(int code) { GuiRequest(NULL,GUI_POST_QUIT,code,NULL); }
 
+#if defined(_WIN64) && !defined(EXECUTE_USER32_EDIT_FIXTURE)
+BOOL WINAPI TranslateMessage(const MSG *message)
+{
+    if (!message || message->message<WM_KEYFIRST || message->message>WM_KEYLAST ||
+        message->wParam==VK_PROCESSKEY) return FALSE;
+
+    if (message->message==WM_KEYDOWN && message->hwnd &&
+        (UINT_PTR)message->hwnd<=UINT32_MAX && message->wParam<=255 &&
+        (message->lParam==(LPARAM)(DWORD)message->lParam ||
+         message->lParam==(LPARAM)(LONG)message->lParam)) {
+        unsigned words[]={(DWORD)message->lParam,message->time};
+        GuiRequest(message->hwnd,GUI_TRANSLATE_HOST_TEXT,(unsigned)message->wParam,words);
+    }
+    return TRUE;
+}
+#endif
+
 #ifdef EXECUTE_USER32_OWNER_MODAL_FIXTURE
 BOOL WINAPI ExecuteEnterOwnerModalFixture(HWND popup)
 {

@@ -129,5 +129,24 @@ int start(void)
     if (!status) status = check_timer();
     if (!status) status = check_brush();
     if (status) return status;
+    MSG msg;
+    if (!PostMessageW(hwnd, WM_KEYDOWN, 'A', 0x001e0001) ||
+        !PeekMessageW(&msg, hwnd, WM_KEYDOWN, WM_KEYDOWN, PM_REMOVE) ||
+        !TranslateMessage(&msg) ||
+        PeekMessageW(&msg, hwnd, WM_CHAR, WM_CHAR, PM_REMOVE)) return 26;
+    ShowWindow(hwnd, SW_SHOW);
+    if (SetFocus(hwnd) == NULL && GetFocus() != hwnd) return 27;
+    unsigned keydowns = 0;
+    for (;;) {
+        if (GetMessageW(&msg, NULL, 0, 0) != TRUE) return 28;
+        if (msg.hwnd == hwnd && msg.message == WM_KEYDOWN && msg.wParam == 'A') {
+            if (!TranslateMessage(&msg) || !TranslateMessage(&msg)) return 29;
+            keydowns++;
+        }
+        if (msg.message == WM_CHAR) break;
+        DispatchMessageW(&msg);
+    }
+    if (msg.hwnd != hwnd || msg.wParam != L'a' || keydowns != 1 ||
+        PeekMessageW(&msg, hwnd, WM_CHAR, WM_CHAR, PM_REMOVE)) return 30;
     return DestroyWindow(hwnd) ? 42 : 17;
 }
