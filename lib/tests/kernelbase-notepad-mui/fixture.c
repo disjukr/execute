@@ -1,0 +1,34 @@
+#include <windows.h>
+#define CHECK(test, n) do { if (!(test)) ExitProcess(n); } while (0)
+void WINAPI start(void)
+{
+    WCHAR text[64];
+    if (GetCommandLineW()[0]==L'B') {
+        CHECK(!LoadStringW(NULL,4,text,ARRAYSIZE(text)),71);
+        CHECK(!FindResourceW(NULL,MAKEINTRESOURCEW(1),RT_MENU),72);
+        ExitProcess(42);
+    }
+    if (GetCommandLineW()[0]==L'F') {
+        CHECK(LoadStringW(NULL,4,text,ARRAYSIZE(text))==5 && text[0]==0xc81c && text[4]==0xc74c,73);
+        ExitProcess(42);
+    }
+    CHECK(LoadStringW(NULL,4,text,ARRAYSIZE(text))==8 && text[0]==L'U' && text[7]==L'd',10);
+    LPCWSTR ptr=NULL;
+    CHECK(LoadStringW(NULL,4,(WCHAR *)&ptr,0)==8 && ptr && ptr[0]==L'U' && ptr[7]==L'd',11);
+    HRSRC en=FindResourceExW(NULL,RT_MENU,MAKEINTRESOURCEW(1),0x0409);
+    CHECK(en && SizeofResource(NULL,en)>10,12);
+    const BYTE *menu=LockResource(LoadResource(NULL,en));
+    CHECK(menu && menu[4]==0x10 && menu[6]=='&' && menu[8]=='F',13);
+    HRSRC ko=FindResourceExW(NULL,RT_STRING,MAKEINTRESOURCEW(1),0x0412);
+    CHECK(ko && ko!=en && SizeofResource(NULL,ko)>20,14);
+    const WCHAR *strings=LockResource(LoadResource(NULL,ko));
+    CHECK(strings,15);
+    for (UINT i=0;i<4;++i) strings+=1+*strings;
+    CHECK(*strings==5 && strings[1]==0xc81c && strings[5]==0xc74c,16);
+    CHECK(!FindResourceExW(NULL,RT_MENU,MAKEINTRESOURCEW(1),0x0407),17);
+    HMENU loaded=LoadMenuW(NULL,MAKEINTRESOURCEW(1));
+    HMENU first=loaded ? GetSubMenu(loaded,0) : NULL;
+    CHECK(first && GetMenuItemID(first,0)==1,18);
+    CHECK(LoadAcceleratorsW(NULL,L"GLOBALACC") && LoadAcceleratorsW(NULL,L"MAINACC"),19);
+    ExitProcess(42);
+}

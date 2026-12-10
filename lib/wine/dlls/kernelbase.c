@@ -287,9 +287,12 @@ static IMAGE_NT_HEADERS *RtlImageNtHeader(HMODULE mod)
     IMAGE_NT_HEADERS *nt=(void *)((BYTE *)mod+dos->e_lfanew);
     return nt->Signature==IMAGE_NT_SIGNATURE ? nt : NULL;
 }
+static NTSTATUS mui_access_resource(HMODULE,const IMAGE_RESOURCE_DATA_ENTRY *,void **,ULONG *);
 static NTSTATUS LdrAccessResource(HMODULE module,const IMAGE_RESOURCE_DATA_ENTRY *entry,void **data,ULONG *size)
 {
     if (!entry || !module) return STATUS_RESOURCE_DATA_NOT_FOUND;
+    NTSTATUS satellite=mui_access_resource(module,entry,data,size);
+    if (satellite!=STATUS_NOT_FOUND) return satellite;
     if (data) *data=(BYTE *)module+entry->OffsetToData;
     if (size) *size=entry->Size;
     return STATUS_SUCCESS;
@@ -413,6 +416,7 @@ INT WINAPI MulDiv(INT a, INT b, INT divisor)
 __declspec(dllimport) NTSTATUS WINAPI RtlWalkHeap(HANDLE, void *);
 #include "wine-heap-walk.inc"
 #include "wine-functions.inc"
+#include "kernelbase-mui.h"
 
 UINT WINAPI GetACP(void) { return ANSI_CP; }
 int WINAPI MultiByteToWideChar(UINT cp,DWORD flags,LPCCH src,int len,LPWSTR dst,int capacity)
@@ -452,7 +456,15 @@ static HRSRC find_resource(HMODULE module,const void *type,const void *name,WORD
     WCHAR *t=resource_name(type,ansi),*n=resource_name(name,ansi);
     const void *entry=NULL;
     LDR_RESOURCE_INFO info={(ULONG_PTR)t,(ULONG_PTR)n,lang};
-    NTSTATUS status=find_entry(module ? module : main_image(),&info,3,&entry,FALSE);
+    HMODULE image=module ? module : main_image();
+    NTSTATUS status=find_entry(image,&info,3,&entry,FALSE);
+    if (status) {
+        const DWORD error=GetLastError();
+        if ((entry=mui_find_resource(image,&info))) {
+            status=STATUS_SUCCESS;
+            SetLastError(error);
+        }
+    }
     if (!IS_INTRESOURCE(t)) HeapFree(GetProcessHeap(),0,t);
     if (!IS_INTRESOURCE(n)) HeapFree(GetProcessHeap(),0,n);
     return set_ntstatus(status) ? (HRSRC)entry : NULL;

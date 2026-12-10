@@ -119,3 +119,9 @@ static WCHAR *locale_format_buffer(const WCHAR *format,SIZE_T *capacity)
 
 #include "wine-kernelbase-locale-functions.inc"
 #include "wine-kernelbase-sort-functions.inc"
+
+BOOL kernelbase_mui_locale_name(LANGID language,WCHAR *name,INT capacity)
+{
+    LCID lcid=PRIMARYLANGID(language)==LANG_NEUTRAL ? user_ui_lcid : MAKELCID(language,SORT_DEFAULT);
+    return GetLocaleInfoW(lcid,LOCALE_SNAME,name,capacity)>1;
+}
