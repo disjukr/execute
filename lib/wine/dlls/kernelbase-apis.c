@@ -59,6 +59,28 @@ static BOOL set_ntstatus(NTSTATUS status)
     return !status;
 }
 
+static void guest_system_time_to_local(const LARGE_INTEGER *system, LARGE_INTEGER *local)
+{
+    /* Wine's conversion subtracts the active bias. The compact guest keeps
+     * its own UTC zone in shared data and does not consult the desktop zone. */
+    const volatile KSYSTEM_TIME *bias =
+        &((const KUSER_SHARED_DATA *)EXECUTE_SHARED_USER_DATA)->TimeZoneBias;
+    LONG high;
+    ULONG low;
+    do {
+        high = bias->High1Time;
+        low = bias->LowPart;
+    } while (bias->High2Time != high);
+    local->QuadPart = system->QuadPart - (LONGLONG)(((ULONGLONG)(ULONG)high << 32) | low);
+}
+
+static void guest_query_ui_language(LANGID *language)
+{
+    /* The same guest default feeds NtInitializeNlsFiles. This profile has
+     * one UI language and no separate per-user UI language store. */
+    *language = LANGIDFROMLCID(EXECUTE_DEFAULT_LCID);
+}
+
 /* The compact guest exposes the NT behavior of these APIs. */
 static BOOL is_version_nt(void) { return TRUE; }
 

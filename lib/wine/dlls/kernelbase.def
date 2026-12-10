@@ -175,3 +175,5 @@ RegGetValueW=execute_RegGetValueW @167
 RegSetKeyValueW=execute_RegSetKeyValueW @168
 FoldStringW @169
 SetCurrentDirectoryW @170
+GetLocalTime @171
+GetUserDefaultUILanguage @172

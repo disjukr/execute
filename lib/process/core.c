@@ -100,7 +100,7 @@ EXPORT("bindWineWin32uPC") void bind_wine_win32u_pc(unsigned kind, uint64_t pc) 
 
 static void init_nls_files(void) {
     uint64_t address = regs.gpr[10], locale = regs.gpr[2];
-    uint32_t lcid = 0x0409; /* the guest default locale, not the host's */
+    uint32_t lcid = EXECUTE_DEFAULT_LCID;
     if (!guest_can_access(address,sizeof(locale_view),WRITE) || !guest_can_access(locale,sizeof(lcid),WRITE)) {
         regs.gpr[0] = 0xc0000005; /* STATUS_ACCESS_VIOLATION */
         return;
