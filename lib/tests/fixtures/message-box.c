@@ -1,4 +1,5 @@
 #include <windows.h>
+#include "threadpool-timer-probe.h"
 
 static unsigned transitions;
 static HWND event_window;
@@ -90,6 +91,7 @@ static LRESULT CALLBACK owner_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 
 void start(void)
 {
+    check_threadpool_timer();
     WNDCLASSW cls={.lpfnWndProc=owner_proc,.lpszClassName=L"Wine MessageBox owner"};
     ATOM atom=RegisterClassW(&cls);
     HWND owner=CreateWindowExW(0,MAKEINTRESOURCEW(atom),L"Owner",WS_POPUP|WS_VISIBLE,10,10,120,90,

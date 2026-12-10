@@ -214,3 +214,8 @@ FreeLibrary @209
 OutputDebugStringW @210
 DebugBreak @211
 GetProcessMitigationPolicy @212
+CreateThreadpoolTimer @213
+SetThreadpoolTimer @214
+WaitForThreadpoolTimerCallbacks @215
+CloseThreadpoolTimer @216
+SetThreadpoolTimerEx @217

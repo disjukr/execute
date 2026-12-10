@@ -192,7 +192,12 @@
     ["GetCurrentPackageFullName","kernelbase.GetCurrentPackageFullName"],
     ["GetCurrentApplicationUserModelId","kernelbase.GetCurrentApplicationUserModelId"],
     ["ParseApplicationUserModelId","kernelbase.ParseApplicationUserModelId"],
-    ["GetProcessMitigationPolicy","kernelbase.GetProcessMitigationPolicy"]
+    ["GetProcessMitigationPolicy","kernelbase.GetProcessMitigationPolicy"],
+    ["CreateThreadpoolTimer","kernelbase.CreateThreadpoolTimer"],
+    ["SetThreadpoolTimer","kernelbase.SetThreadpoolTimer"],
+    ["WaitForThreadpoolTimerCallbacks","kernelbase.WaitForThreadpoolTimerCallbacks"],
+    ["CloseThreadpoolTimer","kernelbase.CloseThreadpoolTimer"],
+    ["SetThreadpoolTimerEx","kernelbase.SetThreadpoolTimerEx"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
