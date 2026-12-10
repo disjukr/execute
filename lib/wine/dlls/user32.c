@@ -1785,7 +1785,7 @@ BOOL WINAPI ExecuteEnterOwnerModalFixture(HWND popup)
  * first) traversals. The server rejects new children beneath marked windows. */
 static BOOL notify_guest_destroy_tree(HWND hwnd)
 {
-    if (!DisplayWindowDC(hwnd) || !GuiRequest(hwnd,GUI_BEGIN_WINDOW_DESTROY,0,NULL)) return FALSE;
+    if (!GuiRequest(hwnd,GUI_BEGIN_WINDOW_DESTROY,0,NULL)) return FALSE;
 #ifdef EXECUTE_USER32_OWNER_MODAL_FIXTURE
     /* Pinned Wine destroys owned popups before the owner's destroy message.
      * The diagnostic asks the server for its tracked edge, not broad guest
