@@ -1,0 +1,24 @@
+/* AMD64 C++ frame-handler ABI and implementation from pinned Wine msvcrt.
+ * SPDX-License-Identifier: LGPL-2.1-or-later */
+#define COBJMACROS
+#include <windows.h>
+#include <unknwn.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include "wine/asm.h"
+#include "ucrtbase-thread-data.h"
+#define TRACE(...) ((void)0)
+#define TRACE_ON(channel) 0
+#define TRACE_EXCEPTION_TYPE(...) ((void)0)
+#define WARN(...) ((void)0)
+#define ERR(...) ((void)0)
+#define FIXME(...) ((void)0)
+#define dump_function_descr(...) ((void)0)
+#define __TRY __try
+#define __EXCEPT_CTX(func,ctx) __except((func)(GetExceptionInformation(),ctx))
+#define __FINALLY_CTX(func,ctx) __finally { (func)(!AbnormalTermination(),ctx); }
+#define __ENDTRY
+void terminate(void);
+#define __CxxFrameHandler execute_cxx_frame_handler
+#include "wine-ucrt-frame.inc"

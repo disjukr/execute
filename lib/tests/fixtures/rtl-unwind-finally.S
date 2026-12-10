@@ -7,7 +7,7 @@ start:
     .seh_endprologue
     movq %rsp,%rcx
     leaq target(%rip),%rdx
-    call walk_with_cleanup
+    call walk_with_destructor
     nop
     xor %eax,%eax
 target:

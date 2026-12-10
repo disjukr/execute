@@ -156,4 +156,5 @@ _purecall @1069
 _o__purecall=_purecall @1070
 _set_purecall_handler @1071
 __C_specific_handler=execute_c_specific_handler @1073
+__CxxFrameHandler3=execute_cxx_frame_handler @1074
 _get_purecall_handler @1072

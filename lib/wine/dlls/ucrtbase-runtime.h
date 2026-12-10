@@ -5,20 +5,7 @@ LONG WINAPI RtlFlsFree(ULONG);
 LONG WINAPI RtlFlsGetValue(ULONG, void **);
 LONG WINAPI RtlFlsSetValue(ULONG, void *);
 
-typedef void (CDECL *terminate_function)(void);
-typedef struct {
-    int thread_errno;
-    ULONG thread_doserrno;
-    HANDLE handle;
-    unsigned int random_seed;
-    EXCEPTION_RECORD *exc_record;
-    CONTEXT *ctx_record;
-    void *xcptinfo;
-    int processing_throw;
-    unsigned int locale_flags;
-    _invalid_parameter_handler invalid_parameter_handler;
-    terminate_function terminate_handler;
-} thread_data_t;
+#include "ucrtbase-thread-data.h"
 
 static ULONG thread_slot = FLS_OUT_OF_INDEXES;
 static _invalid_parameter_handler invalid_parameter_handler;
@@ -28,7 +15,7 @@ static void WINAPI free_thread_data(void *data)
     HeapFree(GetProcessHeap(), 0, data);
 }
 
-static thread_data_t *msvcrt_get_thread_data(void)
+thread_data_t *msvcrt_get_thread_data(void)
 {
     ULONG slot = __atomic_load_n(&thread_slot, __ATOMIC_ACQUIRE);
     thread_data_t *data = NULL;
