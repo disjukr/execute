@@ -5,8 +5,17 @@ static HWND event_window;
 static HWINEVENTHOOK event_hook;
 static DWORD event_owner,event_sender;
 static unsigned event_count;
+static unsigned lifecycle_count;
 static void (WINAPI *notify_event)(DWORD,HWND,LONG,LONG);
 static BOOL (WINAPI *unhook_event)(HWINEVENTHOOK);
+
+static void CALLBACK lifecycle_callback(HWINEVENTHOOK hook,DWORD event,HWND hwnd,LONG object,LONG child,
+    DWORD thread,DWORD time)
+{
+    static const DWORD expected[]={EVENT_OBJECT_CREATE,EVENT_OBJECT_SHOW,EVENT_OBJECT_HIDE,EVENT_OBJECT_DESTROY};
+    if (hook!=event_hook || hwnd!=event_window || object!=OBJID_WINDOW || child || thread!=event_owner ||
+        lifecycle_count>=ARRAYSIZE(expected) || event!=expected[lifecycle_count++]) ExitProcess(80);
+}
 
 static void CALLBACK event_callback(HWINEVENTHOOK hook,DWORD event,HWND hwnd,LONG object,LONG child,
     DWORD thread,DWORD time)
@@ -27,7 +36,7 @@ static DWORD WINAPI send_event(void *delay)
     return 0;
 }
 
-static void check_events(HWND owner)
+static void check_events(HWND owner,ATOM atom)
 {
     const HMODULE user=GetModuleHandleW(L"user32.dll");
     HWINEVENTHOOK (WINAPI *set)(DWORD,DWORD,HMODULE,WINEVENTPROC,DWORD,DWORD,DWORD)=
@@ -59,6 +68,15 @@ static void check_events(HWND owner)
     if (!unhook_event(event_hook) || !unhook_event(skip) || unhook_event(event_hook)) ExitProcess(78);
     PeekMessageW(&msg,NULL,0,0,PM_REMOVE);
     if (event_count!=2) ExitProcess(79);
+
+    event_hook=set(EVENT_OBJECT_CREATE,EVENT_OBJECT_HIDE,NULL,lifecycle_callback,0,event_owner,WINEVENT_OUTOFCONTEXT);
+    if (!event_hook) ExitProcess(81);
+    event_window=CreateWindowExW(0,MAKEINTRESOURCEW(atom),L"Event lifecycle",WS_POPUP,3,3,20,20,
+        NULL,NULL,NULL,NULL);
+    if (!event_window || ShowWindow(event_window,SW_SHOWNOACTIVATE) || !IsWindowVisible(event_window) ||
+        !ShowWindow(event_window,SW_HIDE) || !DestroyWindow(event_window) || lifecycle_count) ExitProcess(82);
+    PeekMessageW(&msg,NULL,0,0,PM_NOREMOVE);
+    if (lifecycle_count!=4 || !unhook_event(event_hook)) ExitProcess(83);
 }
 
 static LRESULT CALLBACK owner_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
@@ -77,7 +95,7 @@ void start(void)
     HWND owner=CreateWindowExW(0,MAKEINTRESOURCEW(atom),L"Owner",WS_POPUP|WS_VISIBLE,10,10,120,90,
         NULL,NULL,NULL,NULL);
     if (!owner) ExitProcess(62);
-    check_events(owner);
+    check_events(owner,atom);
     HKL (WINAPI *keyboard_layout)(DWORD)=(void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),"GetKeyboardLayout");
     DWORD locale=0;
     if (!GetLocaleInfoW(LOCALE_USER_DEFAULT,LOCALE_ILANGUAGE|LOCALE_RETURN_NUMBER,(WCHAR *)&locale,2) ||

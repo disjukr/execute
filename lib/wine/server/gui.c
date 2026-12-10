@@ -872,6 +872,7 @@ static int change_guest_focus(unsigned hwnd,unsigned action)
             result[0]=5;
             return 1;
         }
+        if (hwnd) queue_win_event(hwnd,EVENT_OBJECT_FOCUS,OBJID_CLIENT,0);
     }
     result[1]=previous;
     result[2]=1;
@@ -1266,6 +1267,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     case GUI_BEGIN_WINDOW_DESTROY:
         if (w->in_destroy) return 0;
         w->in_destroy=true;
+        queue_win_event(hwnd,EVENT_OBJECT_DESTROY,OBJID_WINDOW,0);
         return 1;
     case GUI_RELEASE_WINDOW: {
         struct window *owner=modal_window(w->modal_owner);
@@ -1302,6 +1304,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
             if (focus==hwnd || is_child_window(hwnd,focus)) release_foreground_keys(w->desktop);
         }
         SHARED_WRITE_BEGIN(w->shared,window_shm_t) {shared->info.style.ws=next;} SHARED_WRITE_END;
+        if (previous!=next) queue_win_event(hwnd,EVENT_OBJECT_STATECHANGE,OBJID_WINDOW,0);
         result[0]=!!(previous&WS_DISABLED);
         result[1]=next;
         return 1;
@@ -1380,14 +1383,20 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         w->window_rect.bottom=w->window_rect.top+(int)height+w->frame_top+w->frame_bottom;
         return 1;
     }
-    case GUI_SHOW:
+    case GUI_SHOW: {
+        const bool changed=!(w->shared->info.style.ws&WS_VISIBLE);
         SHARED_WRITE_BEGIN(w->shared,window_shm_t) {shared->info.style.ws |= WS_VISIBLE;} SHARED_WRITE_END;
+        if (changed) queue_win_event(hwnd,EVENT_OBJECT_SHOW,OBJID_WINDOW,0);
         return 1;
-    case GUI_HIDE:
+    }
+    case GUI_HIDE: {
         if (w->modal_owner || w->modal_child) return 0;
+        const bool changed=(w->shared->info.style.ws&WS_VISIBLE)!=0;
         SHARED_WRITE_BEGIN(w->shared,window_shm_t) {shared->info.style.ws &= ~WS_VISIBLE;} SHARED_WRITE_END;
         validate_whole_window(w);
+        if (changed) queue_win_event(hwnd,EVENT_OBJECT_HIDE,OBJID_WINDOW,0);
         return 1;
+    }
     case GUI_CLIENT_RECT:
         result[0]=w->client_rect.right;result[1]=w->client_rect.bottom;return 1;
     case GUI_BEGIN_PAINT:
@@ -1430,6 +1439,11 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         if (!get_error() && op!=GUI_ACTIVATE && focus.previous!=target) {
             if (focus.previous) post_message(focus.previous,WM_KILLFOCUS,target,0);
             if (target) post_message(target,WM_SETFOCUS,focus.previous,0);
+        }
+        if (!get_error() && target) {
+            if (active.previous!=target || (old && old!=current->queue->input))
+                queue_win_event(target,EVENT_SYSTEM_FOREGROUND,OBJID_WINDOW,0);
+            if (focus.previous!=target) queue_win_event(target,EVENT_OBJECT_FOCUS,OBJID_CLIENT,0);
         }
         result[0]=focus.previous;
         return !get_error();

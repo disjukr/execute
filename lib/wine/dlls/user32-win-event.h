@@ -24,7 +24,7 @@ HWINEVENTHOOK WINAPI SetWinEventHook(DWORD first,DWORD last,HMODULE module,
 
 BOOL WINAPI UnhookWinEvent(HWINEVENTHOOK handle)
 {
-    unsigned status=GuiRequest(handle,GUI_WIN_EVENT,GUEST_WIN_EVENT_UNREGISTER,NULL);
+    unsigned status=GuiRequest((HWND)handle,GUI_WIN_EVENT,GUEST_WIN_EVENT_UNREGISTER,NULL);
     if (status) SetLastError(status);
     return !status;
 }

@@ -54,14 +54,9 @@ EXPORT("unregisterGuestWinEvent") unsigned unregister_guest_win_event(unsigned t
     return ERROR_SUCCESS;
 }
 
-EXPORT("notifyGuestWinEvent") unsigned notify_guest_win_event(unsigned tid,unsigned hwnd,
-    unsigned event,unsigned object,unsigned child)
+static void queue_win_event(unsigned hwnd,unsigned event,unsigned object,unsigned child)
 {
-    current=get_ptid_entry(tid);
-    if (!current) return ERROR_INVALID_THREAD_ID;
-    struct window *window=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
-    if (!window || !window->thread || window->thread->process!=current->process)
-        return ERROR_INVALID_WINDOW_HANDLE;
+    const unsigned tid=current->id;
     const unsigned pid=current->process->id;
     struct guest_win_event *hook;
     LIST_FOR_EACH_ENTRY(hook,&guest_win_events,struct guest_win_event,entry) {
@@ -71,5 +66,16 @@ EXPORT("notifyGuestWinEvent") unsigned notify_guest_win_event(unsigned tid,unsig
         const WCHAR unused_module=0;
         post_win_event(hook->owner,event,hwnd,object,child,hook->proc,&unused_module,0,hook->handle);
     }
+}
+
+EXPORT("notifyGuestWinEvent") unsigned notify_guest_win_event(unsigned tid,unsigned hwnd,
+    unsigned event,unsigned object,unsigned child)
+{
+    current=get_ptid_entry(tid);
+    if (!current) return ERROR_INVALID_THREAD_ID;
+    struct window *window=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (!window || !window->thread || window->thread->process!=current->process)
+        return ERROR_INVALID_WINDOW_HANDLE;
+    queue_win_event(hwnd,event,object,child);
     return ERROR_SUCCESS;
 }
