@@ -1,4 +1,30 @@
 #include <propidl.h>
+#include "../../wine/winrt/restricted-error-abi.h"
+
+static void check_wide_origination(HMODULE com,HMODULE automation)
+{
+    BOOL (WINAPI *originate)(HRESULT,UINT,const WCHAR *)=(void *)required(com,"RoOriginateErrorW");
+    HRESULT (WINAPI *get)(IRestrictedErrorInfo **)=(void *)required(com,"GetRestrictedErrorInfo");
+    UINT (WINAPI *length)(BSTR)=(void *)required(automation,"SysStringLen");
+    void (WINAPI *drop)(BSTR)=(void *)required(automation,"SysFreeString");
+    WCHAR text[514];
+    for (unsigned i=0;i<513;i++) text[i]=L'x';
+    text[513]=0;
+    for (unsigned test=0;test<3;test++) {
+        if (test==2) text[1]=0;
+        if (!originate(E_FAIL,test==1 ? 3 : 0,text)) ExitProcess(72);
+        IRestrictedErrorInfo *info=NULL;
+        BSTR description=NULL,message=NULL,sid=NULL;
+        HRESULT code=S_OK;
+        if (get(&info)!=S_OK || !info ||
+            info->lpVtbl->GetErrorDetails(info,&description,&code,&message,&sid)!=S_OK ||
+            code!=E_FAIL || length(message)!=(test==0 ? 512 : test==1 ? 3 : 1) ||
+            !message || message[0]!=L'x') ExitProcess(73);
+        drop(description); drop(message); drop(sid);
+        info->lpVtbl->Release(info);
+    }
+    if (originate(S_OK,0,NULL)) ExitProcess(74);
+}
 
 static void check_free_threaded_marshaler(HMODULE com)
 {
@@ -79,6 +105,7 @@ static void check_combase_runtime(void)
     if (initialize(NULL, COINIT_MULTITHREADED) != RPC_E_CHANGED_MODE) ExitProcess(182);
     uninitialize();
     if (initialize(NULL, COINIT_MULTITHREADED) != S_OK) ExitProcess(183);
+    check_wide_origination(com,automation);
     HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
     HANDLE (WINAPI *event_create)(void *,BOOL,BOOL,LPCWSTR) =
         (void *)required(kernel, "CreateEventW");

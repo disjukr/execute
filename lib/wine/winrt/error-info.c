@@ -249,9 +249,8 @@ HRESULT WINAPI GetRestrictedErrorInfo(IRestrictedErrorInfo **info)
     return S_FALSE;
 }
 
-BOOL WINAPI RoOriginateError(HRESULT error,HSTRING message)
+static BOOL originate_restricted_error(HRESULT error,const WCHAR *text,UINT length)
 {
-    if (SUCCEEDED(error)) return FALSE;
     struct restricted_error *object=error_alloc(sizeof(*object));
     if (!object) return FALSE;
     object->iface.lpVtbl=&restricted_error_vtbl;
@@ -261,10 +260,27 @@ BOOL WINAPI RoOriginateError(HRESULT error,HSTRING message)
     DWORD flags=FORMAT_MESSAGE_FROM_SYSTEM|FORMAT_MESSAGE_IGNORE_INSERTS|FORMAT_MESSAGE_MAX_WIDTH_MASK;
     UINT chars=FormatMessageW(flags,NULL,error,0,object->generic,ARRAYSIZE(object->generic),NULL);
     if (!chars) chars=FormatMessageW(flags,NULL,E_FAIL,0,object->generic,ARRAYSIZE(object->generic),NULL);
-    const WCHAR *text=message ? WindowsGetStringRawBuffer(message,&chars) : object->generic;
-    object->chars=min(chars,ARRAYSIZE(object->message)-1);
+    if (!length) { text=object->generic; length=chars; }
+    object->chars=min(length,ARRAYSIZE(object->message));
     for (UINT i=0;i<object->chars;++i) object->message[i]=text[i];
     HRESULT status=SetRestrictedErrorInfo(&object->iface);
     restricted_drop(&object->iface);
     return SUCCEEDED(status);
+}
+
+BOOL WINAPI RoOriginateError(HRESULT error,HSTRING message)
+{
+    if (SUCCEEDED(error)) return FALSE;
+    UINT length=0;
+    const WCHAR *text=message ? WindowsGetStringRawBuffer(message,&length) : NULL;
+    return originate_restricted_error(error,text,length);
+}
+
+BOOL WINAPI RoOriginateErrorW(HRESULT error,UINT max_length,const WCHAR *message)
+{
+    if (SUCCEEDED(error)) return FALSE;
+    UINT length=0,limit=ARRAYSIZE(((struct restricted_error *)0)->message);
+    if (max_length && max_length<limit) limit=max_length;
+    while (message && length<limit && message[length]) ++length;
+    return originate_restricted_error(error,message,length);
 }
