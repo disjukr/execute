@@ -1,0 +1,95 @@
+/* Wine server clipboard state on the Execute window station. Only immediate
+ * Unicode text is transported. The embedding owns any native clipboard. */
+static struct clipboard guest_clipboard;
+static BYTE *clipboard_transfer;
+static unsigned clipboard_capacity;
+
+EXPORT("clipboardBuffer") BYTE *clipboard_buffer(unsigned size)
+{
+    if (!size || size>GUEST_CLIPBOARD_LIMIT) return NULL;
+    if (size>clipboard_capacity) {
+        BYTE *buffer=realloc(clipboard_transfer,size);
+        if (!buffer) return NULL;
+        clipboard_transfer=buffer;
+        clipboard_capacity=size;
+    }
+    return clipboard_transfer;
+}
+
+static void close_guest_clipboard(void)
+{
+    guest_clipboard.open_thread=NULL;
+    guest_clipboard.open_win=0;
+}
+
+static void release_clipboard_window(user_handle_t window)
+{
+    if (guest_clipboard.open_win==window) close_guest_clipboard();
+    if (guest_clipboard.owner==window) guest_clipboard.owner=0;
+}
+
+EXPORT("clipboardCommand") unsigned clipboard_command(unsigned tid,unsigned action,user_handle_t hwnd,
+                                                       unsigned format,unsigned size)
+{
+    current=get_ptid_entry(tid);
+    if (!current) return ERROR_INVALID_PARAMETER;
+    struct clipboard *clip=&guest_clipboard;
+    if (!clip->formats.next) list_init(&clip->formats);
+    if (action==GUEST_CLIPBOARD_OPEN) {
+        struct window *w=hwnd ? get_user_object(hwnd,NTUSER_OBJ_WINDOW) : NULL;
+        if (hwnd && (!w || w->handle!=hwnd || w->in_destroy || w->desktop!=display_desktop))
+            return ERROR_INVALID_WINDOW_HANDLE;
+        if (clip->open_thread && (clip->open_thread!=current || clip->open_win!=hwnd))
+            return ERROR_ACCESS_DENIED;
+        clip->open_win=hwnd;
+        clip->open_thread=current;
+        return 0;
+    }
+    if (action==GUEST_CLIPBOARD_AVAILABLE) {
+        result[0]=get_format(clip,format)!=NULL;
+        return 0;
+    }
+    if (clip->open_thread!=current) return ERROR_CLIPBOARD_NOT_OPEN;
+    if (action==GUEST_CLIPBOARD_CLOSE) {
+        close_guest_clipboard();
+        return 0;
+    }
+    if (action==GUEST_CLIPBOARD_EMPTY) {
+        free_clipboard_formats(clip);
+        clip->owner=clip->open_win;
+        clip->seqno++;
+        return 0;
+    }
+    if (format!=CF_UNICODETEXT) return ERROR_NOT_SUPPORTED;
+    struct clip_format *entry=get_format(clip,format);
+    if (action==GUEST_CLIPBOARD_SET) {
+        if (!clip->owner || clip->owner!=clip->open_win) return ERROR_ACCESS_DENIED;
+        if (size<sizeof(WCHAR) || size%sizeof(WCHAR) || size>clipboard_capacity)
+            return ERROR_INVALID_PARAMETER;
+        const WCHAR *text=(const WCHAR *)clipboard_transfer;
+        unsigned n=0;
+        while (n<size/sizeof(WCHAR) && text[n]) n++;
+        if (n==size/sizeof(WCHAR)) return ERROR_INVALID_DATA;
+        size=(n+1)*sizeof(WCHAR);
+        void *bytes=memdup(clipboard_transfer,size);
+        if (!bytes) return ERROR_NOT_ENOUGH_MEMORY;
+        if (!entry && !(entry=add_format(clip,format))) {
+            free(bytes);
+            return ERROR_NOT_ENOUGH_MEMORY;
+        }
+        free(entry->data);
+        entry->data=bytes;
+        entry->size=size;
+        entry->seqno=++clip->seqno;
+        result[0]=entry->size;
+        result[1]=entry->seqno;
+        return 0;
+    }
+    if (action!=GUEST_CLIPBOARD_SIZE && action!=GUEST_CLIPBOARD_GET) return ERROR_INVALID_PARAMETER;
+    if (!entry || !entry->data) return ERROR_NOT_FOUND;
+    if (action==GUEST_CLIPBOARD_GET && size<entry->size) return ERROR_INSUFFICIENT_BUFFER;
+    result[0]=entry->size;
+    result[1]=entry->seqno;
+    result[2]=(uintptr_t)entry->data;
+    return 0;
+}

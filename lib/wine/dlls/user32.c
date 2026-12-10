@@ -179,6 +179,7 @@ DPI_AWARENESS_CONTEXT WINAPI GetDpiAwarenessContextForProcess(HANDLE process)
 #define system_dpi GUEST_DESKTOP_DPI
 #include "wine-user32-dpi.inc"
 #undef system_dpi
+#include "user32-clipboard.h"
 
 DPI_AWARENESS_CONTEXT WINAPI GetThreadDpiAwarenessContext(void)
 {

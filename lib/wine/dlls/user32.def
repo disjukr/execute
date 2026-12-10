@@ -156,3 +156,9 @@ GetCursor @153
 DestroyCursor @154
 SetThreadDpiAwarenessContext @155
 IsDialogMessageW @158
+OpenClipboard @160
+CloseClipboard @161
+IsClipboardFormatAvailable @162
+EmptyClipboard @163
+SetClipboardData @164
+GetClipboardData @165

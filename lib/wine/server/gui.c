@@ -15,6 +15,7 @@ struct obj_locator get_shared_object_locator(volatile void *shm)
     return (struct obj_locator){.offset=(uintptr_t)shm};
 }
 #include "wine-gui.inc"
+#include "gui-clipboard.h"
 
 struct desktop *get_thread_desktop(struct thread *thread, unsigned int access)
 {
@@ -63,6 +64,7 @@ static void revoke_removed_key(unsigned tid)
 
 static void release_display_window(struct window *w)
 {
+    release_clipboard_window(w->handle);
     if (edit_packet_witness.hwnd==w->handle) revoke_removed_key(w->thread->id);
     if (host_text_witness.hwnd==w->handle) revoke_removed_key(w->thread->id);
     if (w->modal_owner || w->modal_child) modal_retire(w);
@@ -102,6 +104,7 @@ static void release_display_window(struct window *w)
 }
 static void gui_thread_cleanup(struct thread *thread)
 {
+    if (guest_clipboard.open_thread==thread) close_guest_clipboard();
     user_handle_t handle=0;
     struct window *w;
     while ((w=next_user_handle(&handle,NTUSER_OBJ_WINDOW)))

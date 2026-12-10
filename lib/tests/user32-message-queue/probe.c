@@ -17,6 +17,53 @@ static DWORD WINAPI verify_default_thread_dpi(void *baseline)
     return GetThreadDpiAwarenessContext()==baseline ? 7 : 8;
 }
 
+static const WCHAR clipboard_text[]=L"Win32 한";
+
+static int clipboard_peer(void)
+{
+    if (!OpenClipboard(NULL)) return 71;
+    HGLOBAL data=GetClipboardData(CF_UNICODETEXT);
+    const WCHAR *text=GlobalLock(data);
+    if (!text) return 72;
+    for (UINT i=0;i<sizeof(clipboard_text)/sizeof(*clipboard_text);i++) {
+        if (text[i]!=clipboard_text[i]) return 73;
+    }
+    GlobalUnlock(data);
+    return CloseClipboard() ? 70 : 74;
+}
+
+static DWORD WINAPI verify_clipboard_locked(void *unused)
+{
+    return !OpenClipboard(NULL) && GetLastError()==ERROR_ACCESS_DENIED ? 7 : 8;
+}
+
+static int check_clipboard(HWND hwnd)
+{
+    if (!OpenClipboard(hwnd) || !EmptyClipboard() || IsClipboardFormatAvailable(CF_UNICODETEXT)) return 62;
+    HANDLE contender=CreateThread(NULL,0,verify_clipboard_locked,NULL,0,NULL);
+    DWORD code=0;
+    if (!contender || WaitForSingleObject(contender,5000)!=WAIT_OBJECT_0 ||
+        !GetExitCodeThread(contender,&code) || code!=7 || !CloseHandle(contender)) return 63;
+    HGLOBAL data=GlobalAlloc(GMEM_MOVEABLE,sizeof(clipboard_text));
+    WCHAR *text=GlobalLock(data);
+    if (!text) return 64;
+    for (UINT i=0;i<sizeof(clipboard_text)/sizeof(*clipboard_text);i++) text[i]=clipboard_text[i];
+    GlobalUnlock(data);
+    if (SetClipboardData(CF_UNICODETEXT,data)!=data || GetClipboardData(CF_UNICODETEXT)!=data ||
+        !CloseClipboard() || !IsClipboardFormatAvailable(CF_UNICODETEXT)) return 65;
+    WCHAR command[]=L"peer";
+    STARTUPINFOW startup={.cb=sizeof(startup)};
+    PROCESS_INFORMATION process={0};
+    if (!CreateProcessW(L"C:\\Fixture\\message-probe.exe",command,NULL,NULL,FALSE,0,NULL,NULL,&startup,&process))
+        return 66;
+    if (WaitForSingleObject(process.hProcess,5000)!=WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(process.hProcess,&code) || code!=70 ||
+        !CloseHandle(process.hProcess) || !CloseHandle(process.hThread)) return 67;
+    if (!OpenClipboard(hwnd) || !EmptyClipboard() || IsClipboardFormatAvailable(CF_UNICODETEXT) ||
+        !CloseClipboard()) return 68;
+    return 0;
+}
+
 static LRESULT WINAPI probe_window(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (message == WM_SHOWWINDOW) {
@@ -164,6 +211,7 @@ static int check_mouse(HWND hwnd)
 
 int start(void)
 {
+    if (GetCommandLineW()[0]==L'p') return clipboard_peer();
     HINSTANCE module=GetModuleHandleW(NULL);
     const LPCWSTR icon_name=MAKEINTRESOURCEW(101);
     HICON shared=LoadIconW(module,icon_name);
@@ -202,6 +250,8 @@ int start(void)
     if (GetWindowDpiAwarenessContext(hwnd)!=thread_dpi || GetDpiForWindow(hwnd)!=96 ||
         SetThreadDpiAwarenessContext(previous)!=thread_dpi ||
         GetThreadDpiAwarenessContext()!=baseline || GetWindowDpiAwarenessContext(hwnd)!=thread_dpi) return 61;
+    const int clipboard_status=check_clipboard(hwnd);
+    if (clipboard_status) return clipboard_status;
     if (GetMenu(hwnd) != menu || GetSubMenu(menu, 0) != submenu || GetSubMenu(menu, 1)) return 19;
     if (ShowWindow(hwnd, SW_SHOWNOACTIVATE) || !IsWindowVisible(hwnd) || shown_count != 1 ||
         !ShowWindow(hwnd, SW_HIDE) || IsWindowVisible(hwnd) || hidden_count != 1) return 20;
