@@ -1258,13 +1258,7 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
         SendMessageW(cs->hwndParent,WM_PARENTNOTIFY,MAKEWPARAM(WM_CREATE,(UINT_PTR)cs->hMenu),(LPARAM)hwnd);
     if (!IsWindow(hwnd)) return NULL;
     if (!child && (cs->style&WS_VISIBLE) && !GetFocus()) focus_window(hwnd,proc);
-    if (GuiRequest(hwnd,GUI_INVALIDATE,0,NULL)) {
-        if (!message_only) {
-            unsigned event[]={EVENT_OBJECT_CREATE,OBJID_WINDOW,0};
-            GuiRequest(hwnd,GUI_WIN_EVENT,GUEST_WIN_EVENT_NOTIFY,event);
-        }
-        return hwnd;
-    }
+    if (GuiRequest(hwnd,GUI_INVALIDATE,message_only ? 0 : GUEST_INVALIDATE_CREATED,NULL)) return hwnd;
 fail:
     if (DisplayWindowDC(hwnd)) DisplayFreeDC(dc);
     GuiRequest(hwnd,GUI_RELEASE_WINDOW,0,NULL);

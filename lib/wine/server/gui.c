@@ -1284,6 +1284,8 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         return 1;
     }
     case GUI_INVALIDATE: {
+        if (arg&~GUEST_INVALIDATE_CREATED) return 0;
+        if (arg&GUEST_INVALIDATE_CREATED) queue_win_event(hwnd,EVENT_OBJECT_CREATE,OBJID_WINDOW,0);
         if (!(w->shared->info.style.ws & WS_VISIBLE)) return 1;
         struct region *r=create_empty_region();
         if (!r) return 0;

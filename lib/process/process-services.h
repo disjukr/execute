@@ -164,6 +164,10 @@ enum guest_win_event_action {
     GUEST_WIN_EVENT_UNREGISTER = 1,
     GUEST_WIN_EVENT_NOTIFY = 2
 };
+
+enum guest_invalidate_flags {
+    GUEST_INVALIDATE_CREATED = 1
+};
 enum guest_print_action {
     GUEST_PRINT_PROFILE = 0,
     GUEST_PRINT_START = 1,
