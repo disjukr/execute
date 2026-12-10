@@ -18,6 +18,11 @@ void start(void)
     if (!WriteFile(file, value, sizeof(value), &written, NULL) || written != sizeof(value)) ExitProcess(8);
     HMODULE kb = LoadLibraryW(L"kernelbase.dll");
     BOOL (WINAPI *set_eof)(HANDLE) = kb ? (void *)GetProcAddress(kb, "SetEndOfFile") : NULL;
+    DWORD (WINAPI *attributes)(LPCWSTR) = kb ? (void *)GetProcAddress(kb, "GetFileAttributesW") : NULL;
+    BOOL (WINAPI *exists)(LPCWSTR) = kb ? (void *)GetProcAddress(kb, "PathFileExistsW") : NULL;
+    if (!attributes || !exists || attributes(L"execute-write-proof.bin") != FILE_ATTRIBUTE_NORMAL ||
+        !exists(L"execute-write-proof.bin") || exists(L"missing.bin") || GetLastError() != ERROR_FILE_NOT_FOUND)
+        ExitProcess(12);
     if (!set_eof || !set_eof(file)) ExitProcess(10);
     if (set_eof(INVALID_HANDLE_VALUE) || GetLastError() != ERROR_INVALID_HANDLE) ExitProcess(11);
     if (!CloseHandle(file)) ExitProcess(9);

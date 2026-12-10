@@ -36,6 +36,13 @@ static const char *update(void)
             !WriteFile(f, data+2, 2, &count, NULL) || count != 2) return "Write failed";
     }
     if (!CloseHandle(f)) return "Close failed";
+#ifdef _WIN64
+    HMODULE kb = LoadLibraryW(L"kernelbase.dll");
+    DWORD (WINAPI *attributes)(LPCWSTR) = kb ? (void *)GetProcAddress(kb, "GetFileAttributesW") : NULL;
+    if (!attributes || attributes(L"save.dat") != FILE_ATTRIBUTE_NORMAL ||
+        attributes(L"unwritten.dat") != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND)
+        return "Attribute query failed";
+#endif
     return exists ? "Updated" : "Created";
 }
 

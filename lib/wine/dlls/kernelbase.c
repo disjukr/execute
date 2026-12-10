@@ -31,6 +31,24 @@ DWORD WINAPI GetCurrentDirectoryW(DWORD capacity,LPWSTR output)
     return result;
 }
 #include "kernelbase-full-path.h"
+#include "../../process/process-services.h"
+unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
+
+DWORD WINAPI GetFileAttributesW(LPCWSTR name)
+{
+    if (!name || !*name) { SetLastError(ERROR_PATH_NOT_FOUND); return INVALID_FILE_ATTRIBUTES; }
+    WCHAR path[MAX_PATH];
+    DWORD length=GetFullPathNameW(name,MAX_PATH,path,NULL);
+    if (!length) return INVALID_FILE_ATTRIBUTES;
+    if (length>=MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return INVALID_FILE_ATTRIBUTES; }
+    /* Query the same guest filesystem as CreateFileW. */
+    HRESULT attributes=(HRESULT)GuiRequest(NULL,GUI_SHELL_STAT,4,(unsigned *)path);
+    if (FAILED(attributes)) {
+        SetLastError(HRESULT_FACILITY(attributes)==FACILITY_WIN32 ? HRESULT_CODE(attributes) : ERROR_NOT_SUPPORTED);
+        return INVALID_FILE_ATTRIBUTES;
+    }
+    return (DWORD)attributes;
+}
 static size_t wide_length(const WCHAR *s) { const WCHAR *p=s; while (*p) ++p; return p-s; }
 static int wide_compare(const WCHAR *a,const WCHAR *b,size_t n)
 {

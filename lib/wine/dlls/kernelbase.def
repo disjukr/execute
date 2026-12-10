@@ -159,6 +159,8 @@ WakeConditionVariable=ntdll.RtlWakeConditionVariable @154
 GlobalReAlloc @155
 VerifyVersionInfoW @156
 SetEndOfFile @200
+GetFileAttributesW @201
+PathFileExistsW @202
 IsProcessorFeaturePresent @157
 GetModuleHandleA=kernel32.GetModuleHandleA @158
 DelayLoadFailureHook @159
