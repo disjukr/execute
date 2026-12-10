@@ -409,6 +409,52 @@ EXPORT("openWindow") unsigned open_window(unsigned tid,unsigned width,unsigned h
     link_window(w,WINPTR_TOP);
     return w->handle;
 }
+/* Ordinary canvas-backed child windows use the server's parent relation
+ * and store hMenu as a control ID. The compact renderer owns only the
+ * undecorated client surface. */
+EXPORT("openChildWindow") unsigned open_child_window(unsigned tid,user_handle_t parent,
+    unsigned width,unsigned height,unsigned length,atom_t atom,unsigned style,unsigned ex,
+    uint64_t id,int x,int y)
+{
+    current=get_ptid_entry(tid);
+    struct window *p=get_user_object(parent,NTUSER_OBJ_WINDOW);
+    const unsigned allowed=WS_CHILD|WS_VISIBLE|WS_DISABLED|WS_TABSTOP|WS_GROUP|
+        WS_CLIPSIBLINGS|WS_CLIPCHILDREN|0xffff;
+    if (!current || !display_desktop || !p || p->handle!=parent || !(style&WS_CHILD) ||
+        (style&~allowed) || (ex&~(WS_EX_NOPARENTNOTIFY|WS_EX_CONTROLPARENT)) ||
+        !width || !height || width>4096 || height>4096 || length>MAX_ATOM_LEN ||
+        x<INT_MIN+4096 || y<INT_MIN+4096 || x>INT_MAX-4096 || y>INT_MAX-4096)
+        return 0;
+    unsigned depth=0;
+    for (struct window *w=p; w!=display_desktop->top_window; w=w->parent) {
+        if (!w || ++depth>64 || w->thread!=current || w->in_destroy ||
+            !w->has_surface_geometry || !w->frame_recorded) return 0;
+    }
+    struct {struct window_info info; WCHAR name[MAX_ATOM_LEN];} data={0};
+    data.info.style=(struct window_style){.ws=style,.ex=ex};
+    data.info.id=id;
+    memcpy(data.name,class_request.name,length*sizeof(WCHAR));
+    current->req_data=&data;
+    current->req.request_header.request_size=sizeof(data.info)+length*sizeof(WCHAR);
+    struct create_window_reply reply={0};
+    clear_error();
+    req_create_window(&(struct create_window_request){.atom=atom,.parent=parent,
+        .dpi_context=thread_dpi_context(current),.dpi=GUEST_DESKTOP_DPI,.scale={1,1}},&reply);
+    current->req_data=NULL;
+    current->req.request_header.request_size=0;
+    struct window *w=get_user_object(reply.handle,NTUSER_OBJ_WINDOW);
+    if (!w) return 0;
+    if (w->parent!=p || w->thread!=current || w->shared->ansi || w->shared->extra_size) {
+        release_display_window(w);
+        return 0;
+    }
+    w->client_rect=w->surface_rect=w->visible_rect=(struct rectangle){0,0,width,height};
+    w->window_rect=(struct rectangle){x,y,x+(int)width,y+(int)height};
+    w->has_surface_geometry=true;
+    link_window(w,WINPTR_TOP);
+    return w->handle;
+}
+
 /* Explicit diagnostic child: same owner for all client ancestors, no
  * DPI mixing, popup ownership, or sibling restacking. */
 EXPORT("openVisibleChildFixture") unsigned open_visible_child_fixture(unsigned tid,user_handle_t parent,
@@ -1397,8 +1443,12 @@ static int send_pointer_input(unsigned tid,unsigned hwnd,int x,int y,unsigned bu
     if (get_error()) return 0;
     /* The browser sends canvas/client coordinates for message dispatch.
      * A desktop-position query instead uses the accepted surface origin. */
-    result[0]=(unsigned)x+(unsigned)w->window_rect.left+(unsigned)w->frame_left;
-    result[1]=(unsigned)y+(unsigned)w->window_rect.top+(unsigned)w->frame_top;
+    result[0]=(unsigned)x;
+    result[1]=(unsigned)y;
+    for (; w && w!=display_desktop->top_window; w=w->parent) {
+        result[0]+=(unsigned)w->window_rect.left+(unsigned)w->frame_left;
+        result[1]+=(unsigned)w->window_rect.top+(unsigned)w->frame_top;
+    }
     return 1;
 }
 

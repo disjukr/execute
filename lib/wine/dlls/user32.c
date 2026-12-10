@@ -1047,7 +1047,15 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
     if ((cs->style & WS_CHILD) && !message_only)
         return create_visible_child_fixture(cs,name,unicode,0);
 #endif
-    if ((cs->style & WS_CHILD) && cs->hwndParent && !message_only) return NULL;
+    const BOOL child=(cs->style&WS_CHILD) && !message_only;
+#ifdef _WIN64
+    if (child && (!unicode || !cs->hwndParent || (cs->style&WS_POPUP))) {
+        SetLastError(!cs->hwndParent ? ERROR_INVALID_WINDOW_HANDLE : ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+#else
+    if (child && cs->hwndParent) return NULL;
+#endif
     LPCWSTR title=cs->lpszName;
     WCHAR *converted=NULL;
     if (!unicode && title) {
@@ -1057,7 +1065,7 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
         title=converted;
     }
     DWORD style=cs->style;
-    const BOOL menu=cs->hMenu && (style&WS_CAPTION);
+    const BOOL menu=!child && cs->hMenu && (style&WS_CAPTION);
     if(style&WS_THICKFRAME) {cs->cx-=2*GUEST_FRAME_THICKNESS;cs->cy-=2*GUEST_FRAME_THICKNESS;}
     if((style&WS_CAPTION)==WS_CAPTION) cs->cy-=GUEST_FRAME_CAPTION;
     if(menu) cs->cy-=GUEST_FRAME_MENU;
@@ -1074,8 +1082,27 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
     }
     GuiRequest(hwnd,GUI_WINDOW_STYLE,style,NULL);
     if(message_only || !style) GuiRequest(hwnd,GUI_HIDE,0,NULL);
-    HDC dc=DisplayDC(hwnd,cs->cx,cs->cy,cs->hMenu);
+    HDC dc=DisplayDC(hwnd,cs->cx,cs->cy,child ? NULL : cs->hMenu);
     WNDPROC proc=window_procedure(hwnd);
+#ifdef _WIN64
+    if (!dc || !proc) goto fail;
+    const LRESULT created=proc(hwnd,WM_NCCREATE,0,(LPARAM)cs);
+    if (!IsWindow(hwnd)) return NULL;
+    if (!created || proc(hwnd,WM_CREATE,0,(LPARAM)cs)==-1) {
+        if (child && IsWindow(hwnd)) proc(hwnd,WM_NCDESTROY,0,0);
+        goto fail;
+    }
+    if (!IsWindow(hwnd)) return NULL;
+    if (child && !(cs->dwExStyle&WS_EX_NOPARENTNOTIFY))
+        SendMessageW(cs->hwndParent,WM_PARENTNOTIFY,MAKEWPARAM(WM_CREATE,(UINT_PTR)cs->hMenu),(LPARAM)hwnd);
+    if (!IsWindow(hwnd)) return NULL;
+    if (!child && (cs->style&WS_VISIBLE) && !GetFocus()) focus_window(hwnd,proc);
+    if (GuiRequest(hwnd,GUI_INVALIDATE,0,NULL)) return hwnd;
+fail:
+    if (DisplayWindowDC(hwnd)) DisplayFreeDC(dc);
+    GuiRequest(hwnd,GUI_RELEASE_WINDOW,0,NULL);
+    return NULL;
+#else
     if (!dc || !proc || !proc(hwnd,WM_NCCREATE,0,(LPARAM)cs) ||
         proc(hwnd,WM_CREATE,0,(LPARAM)cs)==-1) {
         if (DisplayWindowDC(hwnd)) DisplayFreeDC(dc);
@@ -1084,6 +1111,7 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
     }
     if ((cs->style&WS_VISIBLE) && !GetFocus()) focus_window(hwnd,proc);
     return GuiRequest(hwnd,GUI_INVALIDATE,0,NULL) ? hwnd : NULL;
+#endif
 }
 static const struct { HWND (*create_window)(CREATESTRUCTW *,LPCWSTR,HINSTANCE,BOOL); } wow_handlers={create_window};
 
@@ -1719,11 +1747,10 @@ BOOL WINAPI ExecuteEnterOwnerModalFixture(HWND popup)
 }
 #endif
 
-#ifdef EXECUTE_USER32_VISIBLE_CHILD_FIXTURE
+#ifdef _WIN64
 /* Wine has separate WM_DESTROY (parent first) and WM_NCDESTROY (descendants
- * first) traversals. Stop adding children as soon as any ancestor is marked.
- * Snapshot real sibling HWND generations before guest callbacks. */
-static BOOL notify_fixture_destroy_tree(HWND hwnd)
+ * first) traversals. The server rejects new children beneath marked windows. */
+static BOOL notify_guest_destroy_tree(HWND hwnd)
 {
     if (!DisplayWindowDC(hwnd) || !GuiRequest(hwnd,GUI_BEGIN_WINDOW_DESTROY,0,NULL)) return FALSE;
 #ifdef EXECUTE_USER32_OWNER_MODAL_FIXTURE
@@ -1740,36 +1767,15 @@ static BOOL notify_fixture_destroy_tree(HWND hwnd)
     if (!proc) return FALSE;
     proc(hwnd,WM_DESTROY,0,0);
 
-    const HWND first=GetWindow(hwnd,GW_CHILD);
-    if (!first) return TRUE;
-    ULONG count=16;
-    HWND *children;
-    for (;;) {
-        const ULONG capacity=count;
-        children=HeapAlloc(GetProcessHeap(),0,capacity*sizeof(*children));
-        if (!children) return FALSE;
-        const LONG status=BuildGuestHwndSiblings(first,capacity,children,&count);
-        if (!status) break;
-        HeapFree(GetProcessHeap(),0,children);
-        if ((ULONG)status!=0xc0000023 || count<=capacity || count>GUEST_WINDOW_SIBLING_LIMIT)
-            return FALSE;
-    }
-    BOOL result=TRUE;
-    for (ULONG i=0;i+1<count;i++) {
-        const HWND child=children[i];
-        if (IsWindow(child) && !IsWindowInDestroy(child) && !notify_fixture_destroy_tree(child)) {
-            result=FALSE;
-            break;
-        }
-    }
-    HeapFree(GetProcessHeap(),0,children);
-    return result;
+    for (HWND child=GetWindow(hwnd,GW_CHILD); child; child=GetWindow(child,GW_HWNDNEXT))
+        if (!IsWindowInDestroy(child) && !notify_guest_destroy_tree(child)) return FALSE;
+    return TRUE;
 }
-static BOOL retire_fixture_destroy_tree(HWND hwnd)
+static BOOL retire_guest_destroy_tree(HWND hwnd)
 {
     HWND child;
     while ((child=GetWindow(hwnd,GW_CHILD))) {
-        if (!IsWindowInDestroy(child) || !retire_fixture_destroy_tree(child)) return FALSE;
+        if (!IsWindowInDestroy(child) || !retire_guest_destroy_tree(child)) return FALSE;
     }
     const WNDPROC proc=window_procedure(hwnd);
     if (!proc) return FALSE;
@@ -1783,8 +1789,18 @@ static BOOL retire_fixture_destroy_tree(HWND hwnd)
 
 BOOL WINAPI DestroyWindow(HWND hwnd)
 {
-#ifdef EXECUTE_USER32_VISIBLE_CHILD_FIXTURE
-    return notify_fixture_destroy_tree(hwnd) && retire_fixture_destroy_tree(hwnd);
+#ifdef _WIN64
+    if (!notify_guest_destroy_tree(hwnd)) return FALSE;
+#ifndef EXECUTE_USER32_VISIBLE_CHILD_FIXTURE
+    if ((GetWindowLongW(hwnd,GWL_STYLE)&WS_CHILD) &&
+        !(GetWindowLongW(hwnd,GWL_EXSTYLE)&WS_EX_NOPARENTNOTIFY)) {
+        HWND parent=GetParent(hwnd);
+        if (parent && !IsWindowInDestroy(parent))
+            SendMessageW(parent,WM_PARENTNOTIFY,MAKEWPARAM(WM_DESTROY,GetDlgCtrlID(hwnd)),(LPARAM)hwnd);
+    }
+    if (!IsWindow(hwnd)) return TRUE;
+#endif
+    return retire_guest_destroy_tree(hwnd);
 #else
     HDC dc=DisplayWindowDC(hwnd);
     WNDPROC proc=window_procedure(hwnd);
