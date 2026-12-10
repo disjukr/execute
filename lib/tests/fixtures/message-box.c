@@ -22,6 +22,17 @@ void start(void)
     if (!GetLocaleInfoW(LOCALE_USER_DEFAULT,LOCALE_ILANGUAGE|LOCALE_RETURN_NUMBER,(WCHAR *)&locale,2) ||
         !locale || !keyboard_layout || (UINT_PTR)keyboard_layout(0)!=(DWORD)MAKELONG(locale,locale))
         ExitProcess(65);
+    BOOL (WINAPI *metrics)(UINT,UINT,void *,UINT,UINT)=
+        (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),"SystemParametersInfoForDpi");
+    static ICONMETRICSW low={.cbSize=sizeof(low)}, high={.cbSize=sizeof(high)};
+    static NONCLIENTMETRICSW frame={.cbSize=FIELD_OFFSET(NONCLIENTMETRICSW,iPaddedBorderWidth),
+        .iPaddedBorderWidth=12345};
+    if (!metrics || !metrics(SPI_GETICONMETRICS,0,&low,0,96) || !metrics(SPI_GETICONMETRICS,0,&high,0,192) ||
+        low.iHorzSpacing!=75 || high.iHorzSpacing!=150 || low.lfFont.lfHeight==0 ||
+        high.lfFont.lfHeight!=2*low.lfFont.lfHeight ||
+        !metrics(SPI_GETNONCLIENTMETRICS,0,&frame,0,96) || frame.iBorderWidth!=1 ||
+        frame.lfCaptionFont.lfWeight!=FW_BOLD || frame.iPaddedBorderWidth!=12345 ||
+        metrics(SPI_GETWORKAREA,0,&frame,0,96)) ExitProcess(67);
     INT (WINAPI *box)(HWND,LPCWSTR,LPCWSTR,UINT)=
         (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),"MessageBoxW");
     if (!box || box(owner,L"Choose a response.",L"Guest question",MB_YESNOCANCEL|MB_DEFBUTTON2)!=IDNO ||
