@@ -36,3 +36,16 @@ typedef struct winrt_exception_info {
 } while (0)
 #include "wine-ucrt-throw.inc"
 #undef RaiseException
+
+#include <unknwn.h>
+#define CXX_FRAME_MAGIC_VC8 0x19930522
+#define TRACE(...) ((void)0)
+#define TRACE_(channel) TRACE
+#define TRACE_ON(channel) 0
+#define DUMP_SCOPE_TABLE(...) ((void)0)
+#define IUnknown_Release(value) ((value)->lpVtbl->Release(value))
+typedef SCOPE_TABLE_AMD64 SCOPE_TABLE;
+typedef void (WINAPI *PTERMINATION_HANDLER)(BOOLEAN,void *);
+typedef LONG (WINAPI *PEXCEPTION_FILTER)(EXCEPTION_POINTERS *,void *);
+#define __C_specific_handler execute_c_specific_handler
+#include "wine-ucrt-handler.inc"
