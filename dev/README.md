@@ -103,6 +103,19 @@ occupying that slot when they differ from the Wine spec. Ordinal imports
 with a known mismatch in an Execute DLL count as missing. Unnamed PE
 exports still require a behavioral check to establish their identity.
 
+The System32 Notepad in Windows build 26100.9949 requests Common Controls
+6.0.0.0 in its executable manifest. Audit its ordinal imports with the v6
+Wine spec after building the default runtime:
+
+```powershell
+node dev/audit-wine-imports.mjs --registry --comctl32-v6 "$env:windir\System32\notepad.exe"
+```
+
+Here `comctl32!#345` is `TaskDialogIndirect` and `comctl32!#381` is
+`LoadIconWithScaleDown`. To test the window itself, use the Windows host
+test page described above with the same executable path. It reports the
+first unresolved import encountered by the browser loader.
+
 The [Notepad Wine review](notepad-wine-review.tsv) tracks the 138 direct
 imports marked `source-review` and missing for x64 Notepad 11.2609.11.0 at
 Execute commit `64515c0`. Each row identifies the import DLL, the host DLL
