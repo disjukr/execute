@@ -1243,6 +1243,17 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
         title=converted;
     }
     DWORD style=cs->style;
+#ifdef _WIN64
+    HMENU inherited_menu=NULL;
+    if (!child && !message_only && !cs->hMenu) {
+        HINSTANCE module;
+        LPCWSTR resource;
+        if (class_menu_resource(name,&module,&resource)) {
+            inherited_menu=LoadMenuW(module,resource);
+            cs->hMenu=inherited_menu;
+        }
+    }
+#endif
     const BOOL menu=!child && cs->hMenu && (style&WS_CAPTION);
     if(style&WS_THICKFRAME) {cs->cx-=2*GUEST_FRAME_THICKNESS;cs->cy-=2*GUEST_FRAME_THICKNESS;}
     if((style&WS_CAPTION)==WS_CAPTION) cs->cy-=GUEST_FRAME_CAPTION;
@@ -1253,9 +1264,17 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
     }
     HWND hwnd=(HWND)(UINT_PTR)SurfaceOpen(title,cs->cx,cs->cy,name,cs->hMenu,style,cs->dwExStyle,cs->hwndParent,cs->x,cs->y);
     if (converted) HeapFree(GetProcessHeap(),0,converted);
-    if (!hwnd) return NULL;
+    if (!hwnd) {
+#ifdef _WIN64
+        if (inherited_menu) DestroyMenu(inherited_menu);
+#endif
+        return NULL;
+    }
     if (!GuiRequest(hwnd,GUI_RECORD_WINDOW_FRAME,menu,NULL)) {
         GuiRequest(hwnd,GUI_RELEASE_WINDOW,0,NULL);
+#ifdef _WIN64
+        if (inherited_menu) DestroyMenu(inherited_menu);
+#endif
         return NULL;
     }
     GuiRequest(hwnd,GUI_WINDOW_STYLE,style,NULL);
@@ -1277,7 +1296,9 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
     if (!child && (cs->style&WS_VISIBLE) && !GetFocus()) focus_window(hwnd,proc);
     if (GuiRequest(hwnd,GUI_INVALIDATE,message_only ? 0 : GUEST_INVALIDATE_CREATED|GUEST_INVALIDATE_ERASE,NULL)) return hwnd;
 fail:
+    if (!IsWindow(hwnd)) return NULL; /* The creation callback already destroyed its attached menu. */
     if (DisplayWindowDC(hwnd)) DisplayFreeDC(dc);
+    if (inherited_menu) DestroyMenu(inherited_menu);
     GuiRequest(hwnd,GUI_RELEASE_WINDOW,0,NULL);
     return NULL;
 #else

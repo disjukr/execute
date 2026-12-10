@@ -3,6 +3,14 @@
 
 201 RCDATA "execute-metrics.ttf"
 
+207 MENU
+BEGIN
+    POPUP "File"
+    BEGIN
+        MENUITEM "Close", 208
+    END
+END
+
 203 DIALOGEX 6, 8, 85, 42
 STYLE 0x90c80040
 CAPTION "Resource modeless dialog"

@@ -21,6 +21,18 @@ static LRESULT CALLBACK child_probe_proc(HWND hwnd, UINT message, WPARAM wparam,
 
 static void check_production_child_windows(void)
 {
+    const HINSTANCE module=GetModuleHandleW(NULL);
+    WNDCLASSW with_menu={.lpfnWndProc=DefWindowProcW,.hInstance=module,
+        .lpszMenuName=MAKEINTRESOURCEW(207),.lpszClassName=L"Execute Class Menu"};
+    const ATOM menu_atom=RegisterClassW(&with_menu);
+    if (!menu_atom) ExitProcess(114);
+    HWND first=CreateWindowExW(0,with_menu.lpszClassName,L"",WS_OVERLAPPEDWINDOW,0,0,160,90,NULL,NULL,module,NULL);
+    HWND second=CreateWindowExW(0,MAKEINTRESOURCEW(menu_atom),L"",WS_OVERLAPPEDWINDOW,0,0,160,90,NULL,NULL,module,NULL);
+    HMENU a=GetMenu(first),b=GetMenu(second);
+    if (!first || !second || !a || !b || a==b || !GetSubMenu(a,0) || !GetSubMenu(b,0) ||
+        EnableMenuItem(GetSubMenu(a,0),208,MF_BYCOMMAND|MF_GRAYED)!=MF_ENABLED ||
+        !DestroyWindow(first) || EnableMenuItem(GetSubMenu(b,0),208,MF_BYCOMMAND|MF_ENABLED)!=MF_ENABLED ||
+        !DestroyWindow(second)) ExitProcess(115);
     static const WCHAR name[] = L"Execute Child Surface Probe";
     WNDCLASSW cls = {.lpfnWndProc = child_probe_proc, .lpszClassName = name};
     ATOM atom = RegisterClassW(&cls);
