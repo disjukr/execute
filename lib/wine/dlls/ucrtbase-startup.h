@@ -4,6 +4,9 @@ static int MSVCRT___argc;
 static char **MSVCRT___argv;
 static char **MSVCRT___initenv;
 static char **MSVCRT__environ;
+static WCHAR **MSVCRT___wargv;
+static WCHAR **MSVCRT___winitenv;
+static WCHAR **MSVCRT__wenviron;
 static CRITICAL_SECTION startup_lock = {NULL, -1, 0, NULL, NULL, 0};
 
 #define lstrlenW wcslen
@@ -59,7 +62,35 @@ int CDECL _initialize_narrow_environment(void)
     return ret;
 }
 
+int CDECL _initialize_wide_environment(void)
+{
+    EnterCriticalSection(&startup_lock);
+    int ret = env_init(TRUE, FALSE);
+    LeaveCriticalSection(&startup_lock);
+    return ret;
+}
+
 #include "wine-ucrt-startup.inc"
+
+int CDECL _configure_wide_argv(int mode)
+{
+    enum { no_arguments, unexpanded_arguments, expanded_arguments };
+    static WCHAR **initial;
+    static int initial_argc;
+    if (mode == expanded_arguments) return ENOSYS;
+    if (!MSVCRT_CHECK_PMT(mode == no_arguments || mode == unexpanded_arguments)) return EINVAL;
+
+    EnterCriticalSection(&startup_lock);
+    if (mode == unexpanded_arguments && !initial &&
+        !(initial = cmdline_to_argv(GetCommandLineW(), &initial_argc))) {
+        LeaveCriticalSection(&startup_lock);
+        return ENOMEM;
+    }
+    MSVCRT___argc = mode == unexpanded_arguments ? initial_argc : 0;
+    MSVCRT___wargv = mode == unexpanded_arguments ? initial : NULL;
+    LeaveCriticalSection(&startup_lock);
+    return 0;
+}
 
 /* Wine constructs unexpanded argv in msvcrt_init_args before its UCRT
  * configure callback runs. This guest initializes it on the startup call. */

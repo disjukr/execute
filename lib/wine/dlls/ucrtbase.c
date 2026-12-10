@@ -65,6 +65,16 @@ struct __std_exception_data {
 
 #include "ucrtbase-runtime.h"
 #include "wine-functions.inc"
+
+typedef ULONG __msvcrt_ulong;
+typedef unsigned (WINAPI *_beginthreadex_start_routine_t)(void *);
+typedef struct {
+    HANDLE thread;
+    _beginthreadex_start_routine_t start_address_ex;
+    void *arglist;
+} _beginthread_trampoline_t;
+#include "wine-ucrt-thread.inc"
+
 #include "ucrtbase-startup.h"
 #include "ucrtbase-locale.h"
 #include "ucrtbase-printf.h"

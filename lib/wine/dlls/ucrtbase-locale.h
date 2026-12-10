@@ -26,6 +26,7 @@
 #define _strtoui64_l crt_strtoui64_l
 #define _wcstoi64_l crt_wcstoi64_l
 #define _wcstol_l crt_wcstol_l
+#define _wtol_l crt_wtol_l
 #define _strtod_l crt_strtod_l
 #define _locale_t execute_crt_locale
 #define pthreadlocinfo execute_crt_locinfo_ptr

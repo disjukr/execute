@@ -8,6 +8,8 @@ LONG WINAPI RtlFlsSetValue(ULONG, void *);
 typedef void (CDECL *terminate_function)(void);
 typedef struct {
     int thread_errno;
+    ULONG thread_doserrno;
+    HANDLE handle;
     unsigned int random_seed;
     EXCEPTION_RECORD *exc_record;
     CONTEXT *ctx_record;

@@ -155,6 +155,64 @@ static void check_ucrtbase_startup(HMODULE module)
     REQUIRE(found && set_env(L"EXECUTE_UCRT_PROBE", NULL), 42);
 }
 
+static void check_ucrtbase_wide_startup(HMODULE module)
+{
+    int (*configure)(int) = (void *)GetProcAddress(module, "_o__configure_wide_argv");
+    WCHAR ***(*argv)(void) = (void *)GetProcAddress(module, "__p___wargv");
+    int *(*argc)(void) = (void *)GetProcAddress(module, "__p___argc");
+    WCHAR *(*tail)(void) = (void *)GetProcAddress(module, "_o__get_wide_winmain_command_line");
+    int (*init_env)(void) = (void *)GetProcAddress(module, "_o__initialize_wide_environment");
+    WCHAR **(*env)(void) = (void *)GetProcAddress(module, "_get_initial_wide_environment");
+    long (*to_long)(const WCHAR *) = (void *)GetProcAddress(module, "_o__wtol");
+    errno_fn error = (void *)GetProcAddress(module, "_o__errno");
+    wcompare_fn compare = (void *)GetProcAddress(module, "wcscmp");
+    REQUIRE(configure && argv && argc && tail && init_env && env && to_long && error && compare, 57);
+    REQUIRE(GetProcAddress(module, "_o_malloc") == GetProcAddress(module, "malloc") &&
+            GetProcAddress(module, "_o_free") == GetProcAddress(module, "free"), 58);
+    REQUIRE(!configure(1) && *argc() > 0 && *argv() && (**argv())[0] && !(*argv())[*argc()] && tail(), 59);
+    if (!compare(**argv(), L"C:\\test path\\crt.exe"))
+        REQUIRE(*argc() == 3 && !compare((*argv())[2], L"two words") &&
+                !compare(tail(), L"-flag \"two words\""), 60);
+    REQUIRE(!configure(0) && !*argc() && !*argv(), 61);
+    HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+    BOOL (WINAPI *set_env)(const WCHAR *, const WCHAR *) = (void *)GetProcAddress(kernel, "SetEnvironmentVariableW");
+    REQUIRE(set_env && set_env(L"EXECUTE_UCRT_WIDE_PROBE", L"\x03a9") && !init_env() && env(), 62);
+    BOOL found = FALSE;
+    for (WCHAR **item = env(); *item; item++) {
+        if (!compare(*item, L"EXECUTE_UCRT_WIDE_PROBE=\x03a9")) found = TRUE;
+        REQUIRE(**item != '=', 63);
+    }
+    REQUIRE(found && set_env(L"EXECUTE_UCRT_WIDE_PROBE", NULL) && to_long(L" -12!") == -12, 64);
+    *error() = 0;
+    REQUIRE(to_long(L"2147483648") == 2147483647 && *error() == 34, 65);
+}
+
+static unsigned WINAPI crt_thread_entry(void *context)
+{
+    errno_fn error = context;
+    if (*error()) return 1;
+    *error() = 94;
+    return 27;
+}
+
+static void check_ucrtbase_thread(HMODULE module)
+{
+    uintptr_t (*begin)(void *, unsigned, unsigned (WINAPI *)(void *), void *, unsigned, unsigned *) =
+        (void *)GetProcAddress(module, "_o__beginthreadex");
+    errno_fn error = (void *)GetProcAddress(module, "_o__errno");
+    HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+    DWORD (WINAPI *wait)(HANDLE, DWORD) = (void *)GetProcAddress(kernel, "WaitForSingleObject");
+    BOOL (WINAPI *code)(HANDLE, DWORD *) = (void *)GetProcAddress(kernel, "GetExitCodeThread");
+    BOOL (WINAPI *close)(HANDLE) = (void *)GetProcAddress(kernel, "CloseHandle");
+    REQUIRE(begin && error && wait && code && close, 66);
+    *error() = 31;
+    unsigned tid = 0;
+    HANDLE thread = (HANDLE)begin(NULL, 0, crt_thread_entry, error, 0, &tid);
+    DWORD result;
+    REQUIRE(thread && tid && wait(thread, INFINITE) == WAIT_OBJECT_0 &&
+            code(thread, &result) && result == 27 && close(thread) && *error() == 31, 67);
+}
+
 static void check_ucrtbase(void)
 {
     HMODULE module = LoadLibraryW(L"ucrtbase.dll");
@@ -210,6 +268,8 @@ static void check_ucrtbase(void)
     REQUIRE(scale(1, 1024) > 1 && *error() == 34, 20);
     check_ucrtbase_locale(module);
     check_ucrtbase_startup(module);
+    check_ucrtbase_wide_startup(module);
+    check_ucrtbase_thread(module);
     check_ucrtbase_formatting(module);
 }
 
