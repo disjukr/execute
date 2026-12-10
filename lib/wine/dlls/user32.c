@@ -1213,6 +1213,11 @@ LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
 #ifdef _WIN64
     if (is_caption_message(msg)) return default_caption(hwnd,msg,w,l,FALSE);
+    if (msg==WM_PAINT) {
+        PAINTSTRUCT paint;
+        if (BeginPaint(hwnd,&paint)) EndPaint(hwnd,&paint);
+        return 0;
+    }
 #endif
 #ifndef _WIN64
     if(msg==WM_WINDOWPOSCHANGED){handle_window_pos_changed(hwnd,(const WINDOWPOS *)l);return 0;}
@@ -1231,6 +1236,67 @@ BOOL WINAPI InvalidateRect(HWND hwnd,const RECT *area,BOOL erase)
 {
     return GuiRequest(hwnd,GUI_INVALIDATE,0,NULL);
 }
+#ifdef _WIN64
+static BOOL paint_pending_window(HWND hwnd)
+{
+    DWORD tid=GetWindowThreadProcessId(hwnd,NULL);
+    if (!tid) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if (tid!=GetCurrentThreadId()) {
+        SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+        return FALSE;
+    }
+    unsigned words[4];
+    if (!GuiRequest(hwnd,GUI_WINDOW_UPDATE_FLAGS,0,words)) return FALSE;
+    if (words[0]) {
+        WNDPROC proc=window_procedure(hwnd);
+        if (!proc) return FALSE;
+        CallWindowProcW(proc,hwnd,WM_PAINT,0,0);
+    }
+    return TRUE;
+}
+
+static BOOL CALLBACK paint_pending_child(HWND hwnd,LPARAM result)
+{
+    BOOL *ok=(BOOL *)result;
+    *ok=paint_pending_window(hwnd);
+    return *ok;
+}
+
+BOOL WINAPI RedrawWindow(HWND hwnd,const RECT *rect,HRGN region,UINT flags)
+{
+    const UINT allowed=RDW_INVALIDATE|RDW_UPDATENOW|RDW_NOCHILDREN|RDW_ALLCHILDREN;
+    if (!hwnd || rect || region || (flags&~allowed) ||
+        ((flags&RDW_INVALIDATE) && !(flags&RDW_NOCHILDREN)) ||
+        ((flags&RDW_ALLCHILDREN) && (flags&RDW_NOCHILDREN))) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    if (!IsWindow(hwnd)) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if ((flags&RDW_INVALIDATE) && !InvalidateRect(hwnd,NULL,FALSE)) return FALSE;
+    if (!(flags&RDW_UPDATENOW)) return TRUE;
+    if (!paint_pending_window(hwnd)) return FALSE;
+    if ((flags&RDW_NOCHILDREN) || !IsWindow(hwnd)) return TRUE;
+    if (!(flags&RDW_ALLCHILDREN) && (GetWindowLongW(hwnd,GWL_STYLE)&WS_CLIPCHILDREN)) return TRUE;
+    if (!GetWindow(hwnd,GW_CHILD)) return TRUE;
+    BOOL child_result=TRUE;
+    return EnumChildWindows(hwnd,paint_pending_child,(LPARAM)&child_result) && child_result;
+}
+
+BOOL WINAPI UpdateWindow(HWND hwnd)
+{
+    if (!hwnd) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    return RedrawWindow(hwnd,NULL,NULL,RDW_UPDATENOW|RDW_ALLCHILDREN);
+}
+#endif
 HDC WINAPI BeginPaint(HWND hwnd,PAINTSTRUCT *ps)
 {
     HDC display_dc=DisplayWindowDC(hwnd);

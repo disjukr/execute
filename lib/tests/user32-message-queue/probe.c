@@ -8,6 +8,7 @@ HRESULT WINAPI SHStrDupW(const WCHAR *source, WCHAR **copy);
 static UINT_PTR timer_id;
 static unsigned timer_hits;
 static unsigned shown_count, hidden_count;
+static unsigned paint_count;
 
 static LRESULT WINAPI probe_window(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
@@ -16,6 +17,7 @@ static LRESULT WINAPI probe_window(HWND hwnd, UINT message, WPARAM wparam, LPARA
         else ++hidden_count;
     }
     if (message == WM_APP + 4) return (LRESULT)(wparam ^ (WPARAM)lparam);
+    if (message == WM_PAINT) ++paint_count;
     return DefWindowProcW(hwnd, message, wparam, lparam);
 }
 
@@ -135,6 +137,11 @@ int start(void)
         !TranslateMessage(&msg) ||
         PeekMessageW(&msg, hwnd, WM_CHAR, WM_CHAR, PM_REMOVE)) return 26;
     ShowWindow(hwnd, SW_SHOW);
+    if (!RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_NOCHILDREN) || paint_count ||
+        !UpdateWindow(hwnd) || paint_count != 1 ||
+        !UpdateWindow(hwnd) || paint_count != 1 ||
+        !RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_NOCHILDREN | RDW_UPDATENOW) ||
+        paint_count != 2) return 31;
     if (SetFocus(hwnd) == NULL && GetFocus() != hwnd) return 27;
     unsigned keydowns = 0;
     for (;;) {

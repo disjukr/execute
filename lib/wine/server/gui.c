@@ -1220,6 +1220,10 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         result[0]=w->client_rect.right;
         result[1]=w->client_rect.bottom;
         return 1;
+    case GUI_WINDOW_UPDATE_FLAGS:
+        if (w->in_destroy) return 0;
+        result[0]=is_visible(w) && get_update_flags(w,UPDATE_PAINT|UPDATE_INTERNALPAINT);
+        return 1;
     case GUI_GET_WNDPROC:
         result[0]=(unsigned)w->shared->info.wndproc;
         result[1]=(unsigned)(w->shared->info.wndproc>>32);

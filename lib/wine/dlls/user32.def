@@ -139,3 +139,5 @@ RegisterWindowMessageW @136
 LoadAcceleratorsW @137
 RegisterClassExW @138
 TranslateMessage @139
+UpdateWindow @140
+RedrawWindow @141
