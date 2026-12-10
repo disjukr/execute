@@ -17,8 +17,19 @@ static BOOL geometry(HDC display)
            !clip.left && !clip.top && clip.right==EXPECT_WIDTH && clip.bottom==EXPECT_HEIGHT;
 }
 
+#ifdef SCREEN_DC
+static DWORD WINAPI release_from_peer(void *display)
+{
+    return ReleaseDC(NULL,display);
+}
+#endif
+
 void start(void)
 {
+#ifdef SCREEN_DC
+    CHECK(GetSystemMetrics(SM_CXSCREEN)==EXPECT_WIDTH && GetSystemMetrics(SM_CYSCREEN)==EXPECT_HEIGHT,14);
+    HDC display=GetDC(NULL);
+#else
     static const DEVMODEW mode={.dmSize=sizeof(mode)};
     CHECK(!CreateDCW(NULL,NULL,NULL,NULL),10);
     CHECK(!CreateDCW(L"WINSPOOL",L"Fixture Printer",NULL,NULL),11);
@@ -26,12 +37,21 @@ void start(void)
     CHECK(!CreateDCW(L"DISPLAY",NULL,NULL,&mode),13);
     CHECK(!CreateDCW(L"DISPLAY_extra",NULL,NULL,NULL),14);
     HDC display=CreateDCW(L"dIsPlAy",NULL,L"ignored",NULL);
+#endif
+#ifdef EXPECT_CREATE_DISPLAY_UNAVAILABLE
+    CHECK(!display,15);
+    ExitProcess(42);
+#endif
     if (!EXPECT_WIDTH || !EXPECT_HEIGHT) {
         CHECK(!display,15);
         ExitProcess(42);
     }
     CHECK(display && geometry(display),20);
+#ifdef SCREEN_DC
+    HDC second=GetDC(NULL);
+#else
     HDC second=CreateDCW(L"DISPLAY",NULL,NULL,NULL);
+#endif
     CHECK(second && second!=display && geometry(second),21);
 
     HDC memory=CreateCompatibleDC(display);
@@ -48,7 +68,18 @@ void start(void)
     CHECK(SetPixel(display,0,0,ink)==CLR_INVALID && GetPixel(display,0,0)==CLR_INVALID,27);
     CHECK(SelectObject(memory,previous)==dib && DeleteObject(dib) && DeleteDC(memory),26);
 
+#ifdef SCREEN_DC
+    DWORD worker_result=1;
+    HANDLE worker=CreateThread(NULL,0,release_from_peer,display,0,NULL);
+    CHECK(worker && WaitForSingleObject(worker,5000)==WAIT_OBJECT_0 &&
+          GetExitCodeThread(worker,&worker_result) && !worker_result && CloseHandle(worker),29);
+    CHECK(!DeleteDC(display) && !DeleteObject(display) && !ReleaseDC((HWND)1,display),30);
+    CHECK(geometry(display) && ReleaseDC(NULL,display)==1 && !ReleaseDC(NULL,display) &&
+          !GetDeviceCaps(display,HORZRES),31);
+    CHECK(geometry(second) && ReleaseDC(NULL,second)==1,32);
+#else
     CHECK(DeleteDC(display) && !DeleteDC(display),30);
     CHECK(geometry(second) && DeleteDC(second),31);
+#endif
     ExitProcess(42);
 }

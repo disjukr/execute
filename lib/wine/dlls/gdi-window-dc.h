@@ -2,7 +2,7 @@
  * shared with the window's painting DC and remains valid across releases. */
 HDC WINAPI ExecuteBorrowWindowDC(HWND hwnd)
 {
-    if (!hwnd) return NULL;
+    if (!hwnd) return create_display_metrics_dc(TRUE);
     DC *owner=get_dc_ptr(DisplayWindowDC(hwnd));
     if (!owner) return NULL;
     browser_device *surface=(browser_device *)owner->physDev;

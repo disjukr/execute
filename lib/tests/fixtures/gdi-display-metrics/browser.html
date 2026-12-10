@@ -13,6 +13,7 @@ try {
     "gdi32.dll":await read("/assets/gdi32.dll"),
     "kernelbase.dll":await read("/assets/kernelbase.dll"),
   };
+  if (new URLSearchParams(location.search).has("screen")) dlls["user32.dll"]=await read("/assets/user32.dll");
   const module=await WebAssembly.compileStreaming(fetch("/assets/process.wasm"));
   const results={};
   for (const [scenario,width,height] of [["base",617,339],["alternate",433,263],["empty",0,0]]) {

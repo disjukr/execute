@@ -123,9 +123,7 @@ typedef struct browser_device {
     dib_info dib;
     HBITMAP bitmap;
     INT dpi_scale;
-#ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
     BOOL display_metrics_only;
-#endif
     TEXTMETRICW selected_metrics;
     struct registered_font_resource *selected_face;
     UINT selected_scale;
@@ -1065,7 +1063,6 @@ HDC DisplayDC(HWND hwnd,int width,int height,HMENU menu)
 {
     return create_display_dc(hwnd,width,height,menu,1);
 }
-#include "gdi-window-dc.h"
 /* Named display drivers bypass the spooler, as in Wine gdi32/dc.c. */
 static BOOL device_name_is(LPCWSTR name, LPCWSTR token)
 {
@@ -1082,9 +1079,9 @@ static BOOL default_display_name(LPCWSTR name)
     return device_name_is(name, L"DISPLAY");
 }
 
-#ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
-/* The fixture supplies display metrics without modeling a screen raster. */
-static HDC create_display_metrics_dc(void)
+/* The browser desktop has per-window surfaces. The screen DC captures its
+ * current geometry, with no single display raster to draw into or sample. */
+static HDC create_display_metrics_dc(BOOL borrowed)
 {
     unsigned size[2];
     if (!GuiRequest(NULL,GUI_SCREEN_DIMENSION,SCREEN_DIMENSION_SNAPSHOT,size) ||
@@ -1093,11 +1090,16 @@ static HDC create_display_metrics_dc(void)
     DC *dc=alloc_dc_ptr(NTGDI_OBJ_DC);
     if (!dc) return NULL;
     browser_device *metrics=calloc(1,sizeof(*metrics));
-    if (!metrics) { free_dc_ptr(dc); return NULL; }
+    if (!metrics || !(dc->hFont=GDI_inc_ref_count(get_system_font()))) {
+        free(metrics);
+        free_dc_ptr(dc);
+        return NULL;
+    }
 
     dc->device_rect=dc->attr->vis_rect=(RECT){0,0,(INT)size[0],(INT)size[1]};
     metrics->dev=(struct gdi_physdev){&null_driver,dc->physDev,dc->hSelf};
     metrics->display_metrics_only=TRUE;
+    metrics->borrowed_window_dc=borrowed;
     metrics->dpi_scale=1;
     metrics->tid=GetCurrentThreadId();
     dc->physDev=&metrics->dev;
@@ -1105,14 +1107,14 @@ static HDC create_display_metrics_dc(void)
     release_dc_ptr(dc);
     return hdc;
 }
-#endif
+#include "gdi-window-dc.h"
 
 HDC WINAPI CreateDCW(LPCWSTR driver, LPCWSTR device, LPCWSTR port, const DEVMODEW *mode)
 {
     if (default_display_name(driver) || default_display_name(device)) {
 #ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
         if (default_display_name(driver) && !device && !mode)
-            return create_display_metrics_dc();
+            return create_display_metrics_dc(FALSE);
 #endif
         SetLastError(ERROR_NOT_SUPPORTED);
         return NULL;
@@ -1170,9 +1172,7 @@ BOOL DisplayResizeDC(HDC hdc,int width,int height)
     DC *dc=get_dc_ptr(hdc);
     if(!dc)return FALSE;
     browser_device *dev=(browser_device *)dc->physDev;
-#ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
     if (dev->display_metrics_only) { release_dc_ptr(dc); return FALSE; }
-#endif
     if (as_printer_device(dc)) { release_dc_ptr(dc); return FALSE; }
     if (dev->window_backing && dev->window_backing->refs!=1) {
         release_dc_ptr(dc);
@@ -1323,9 +1323,7 @@ static BOOL get_paint_target(DC *dc,paint_target *target)
     struct printer_device *printer=as_printer_device(dc);
     if (printer && (printer->base.tid!=GetCurrentThreadId() || !device->bitmap)) return FALSE;
     target->bitmap=NULL;
-#ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
     if (device->display_metrics_only) return FALSE;
-#endif
     if (device->hwnd) {
         target->dib=device->dib;
         return target->dib.bits.ptr!=NULL;
@@ -1925,7 +1923,8 @@ BOOL WINAPI DeleteDC(HDC h)
         if (abort) GuiRequest((HWND)h, GUI_GUEST_PRINT, GUEST_PRINT_ABORT, NULL);
         return TRUE;
     }
-    BOOL memory=((browser_device *)dc->physDev)->hwnd==NULL;
+    const browser_device *device=dc->physDev==&dc->nulldrv ? NULL : (browser_device *)dc->physDev;
+    BOOL memory=device && !device->hwnd && !device->borrowed_window_dc;
     release_dc_ptr(dc);
     if(memory) DisplayFreeDC(h);
     return memory;
@@ -2009,9 +2008,7 @@ HGDIOBJ WINAPI SelectObject(HDC h,HGDIOBJ obj)
         browser_device *device=(browser_device *)dc->physDev;
         if (dc->physDev!=&dc->nulldrv && !device->hwnd
             && !as_printer_device(dc)
-#ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
             && !device->display_metrics_only
-#endif
         ) {
             if (device->bitmap==obj) old=obj;
             else if (obj==stock_bitmap || !bitmap->header.selcount) {
@@ -2074,33 +2071,26 @@ static UINT color_table(HDC h,UINT start,UINT count,RGBQUAD *colors,BOOL set) {
 UINT WINAPI SetDIBColorTable(HDC h,UINT start,UINT count,const RGBQUAD *colors) {return color_table(h,start,count,(RGBQUAD *)colors,TRUE);}
 UINT WINAPI GetDIBColorTable(HDC h,UINT start,UINT count,RGBQUAD *colors) {return color_table(h,start,count,colors,FALSE);}
 int WINAPI GetDeviceCaps(HDC h,int index) {
-    DC *printer_dc=get_dc_ptr(h);
-    if (printer_dc) {
-        struct printer_device *printer=as_printer_device(printer_dc);
-        if (printer) {
-            INT result=printer_caps(printer,index);
-            release_dc_ptr(printer_dc);
-            return result;
-        }
-        release_dc_ptr(printer_dc);
-    }
-#ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
     DC *dc=get_dc_ptr(h);
-    if (dc) {
-        BOOL metrics=dc->physDev!=&dc->nulldrv && ((browser_device *)dc->physDev)->display_metrics_only;
-        RECT rect=dc->device_rect;
+    if (!dc) return 0;
+    struct printer_device *printer=as_printer_device(dc);
+    if (printer) {
+        INT result=printer_caps(printer,index);
         release_dc_ptr(dc);
-        if (metrics) {
-            switch (index) {
-            case TECHNOLOGY: return DT_RASDISPLAY;
-            case HORZRES: case DESKTOPHORZRES: return rect.right;
-            case VERTRES: case DESKTOPVERTRES: return rect.bottom;
-            case RASTERCAPS: return 0; /* No display raster operations. */
-            default: break;
-            }
+        return result;
+    }
+    BOOL metrics=dc->physDev!=&dc->nulldrv && ((browser_device *)dc->physDev)->display_metrics_only;
+    RECT rect=dc->device_rect;
+    release_dc_ptr(dc);
+    if (metrics) {
+        switch (index) {
+        case TECHNOLOGY: return DT_RASDISPLAY;
+        case HORZRES: case DESKTOPHORZRES: return rect.right;
+        case VERTRES: case DESKTOPVERTRES: return rect.bottom;
+        case RASTERCAPS: return 0;
+        default: break;
         }
     }
-#endif
     switch(index){case RASTERCAPS:return RC_BITBLT|RC_DIBTODEV|RC_STRETCHBLT|RC_STRETCHDIB;
     case BITSPIXEL:return 32;case PLANES:return 1;case LOGPIXELSX:case LOGPIXELSY:return 96;default:return 0;}
 }

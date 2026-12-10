@@ -1804,10 +1804,7 @@ __declspec(dllimport) BOOL WINAPI ExecuteReturnWindowDC(HWND,HDC);
 
 HDC WINAPI GetDC(HWND hwnd)
 {
-    if (!hwnd) {
-        SetLastError(ERROR_NOT_SUPPORTED);
-        return NULL;
-    }
+    if (!hwnd) return ExecuteBorrowWindowDC(NULL);
     if (GetWindowThreadProcessId(hwnd,NULL)!=GetCurrentThreadId()) {
         SetLastError(IsWindow(hwnd) ? ERROR_CALL_NOT_IMPLEMENTED : ERROR_INVALID_WINDOW_HANDLE);
         return NULL;
@@ -1818,6 +1815,7 @@ HDC WINAPI GetDC(HWND hwnd)
 INT WINAPI ReleaseDC(HWND hwnd,HDC hdc)
 {
     if (!ExecuteReturnWindowDC(hwnd,hdc)) return 0;
+    if (!hwnd) return 1;
 #ifndef EXECUTE_USER32_WINE_GDI_WINDOW_FIXTURE
     RECT client;
     HDC owner=DisplayWindowDC(hwnd);

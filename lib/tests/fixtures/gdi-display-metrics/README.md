@@ -1,7 +1,20 @@
 # AMD64 guest display metrics control
 
-Build and run this isolated Chromium fixture, with Zig and Chromium available
-as `ZIG` and `CHROME` if needed:
+Run the production screen DC test with Zig and Chromium available through
+`ZIG` and `CHROME`:
+
+```sh
+node lib/build.js --with-tests BUILD
+node lib/tests/fixtures/gdi-display-metrics/check.mjs BUILD BUILD/assets/gdi32.dll --screen
+```
+
+The guest verifies that each `GetDC(NULL)` lease reports the current desktop
+dimensions and clip bounds in two differently sized sessions. A compatible
+memory DC can draw into its selected bitmap. Screen pixel access fails because
+the browser uses individual window surfaces. The lease belongs to the acquiring
+thread and is released through `ReleaseDC(NULL, dc)`.
+
+The direct `CreateDCW` comparison uses the optional fixture build.
 
 ```sh
 node lib/build.js --with-tests --with-gdi-display-metrics-fixture BUILD
@@ -9,12 +22,6 @@ node lib/tests/fixtures/gdi-display-metrics/check.mjs BUILD BUILD/assets/gdi32.d
 node lib/tests/fixtures/gdi-display-metrics/check.mjs BUILD BUILD/assets/gdi32-display-metrics-fixture.dll
 ```
 
-The private build adds the real `CreateDCW` export to a separately named
-fixture DLL. An authored PE verifies the default guest display's canvas
-workspace dimensions in two differently sized sessions, display capabilities
-and clip bounds, and rejects a zero area, an unsupported device, an unknown
-driver, printer requests, and a caller-supplied mode. The unrelated compatible
-memory DC still draws into a selected DIB. Display drawing and readback fail:
-there is no guest desktop raster, no capture, and no host/printer backing.
-The fixture checks explicit `DeleteDC` only, not creator-thread teardown or
-resize of a live DC. The ordinary DLL still lacks the export.
+The separately named fixture DLL accepts the default display driver through
+`CreateDCW`. The guest checks rejection of an empty desktop, an unknown driver,
+an unsupported display device, a caller-supplied mode and an unconfigured printer.
