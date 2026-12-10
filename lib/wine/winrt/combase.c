@@ -40,7 +40,18 @@ static const WCHAR *string_find_unit(const WCHAR *text,WCHAR ch,SIZE_T count)
 
 #include "task-memory.h"
 #include "guid-text.h"
+
+static RPC_STATUS com_uuid_create(UUID *uuid)
+{
+    HMODULE rpc = GetModuleHandleW(L"rpcrt4.dll");
+    if (!rpc) rpc = LoadLibraryW(L"rpcrt4.dll");
+    RPC_STATUS (WINAPI *create)(UUID *) = rpc ? (void *)GetProcAddress(rpc, "UuidCreate") : NULL;
+    return create ? create(uuid) : RPC_S_OUT_OF_RESOURCES;
+}
+
+#define UuidCreate com_uuid_create
 #include "wine-com-create-guid.inc"
+#undef UuidCreate
 
 /* OleAut uses COM task memory itself. Resolve its ownership operations on
  * demand so the COMBASE loader has no eager dependency cycle. */

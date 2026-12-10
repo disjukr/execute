@@ -1,5 +1,39 @@
 #include <propidl.h>
 
+static void check_free_threaded_marshaler(HMODULE com)
+{
+    static const GUID unknown_iid = {0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+    static const GUID marshal_iid = {3,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+    HRESULT (WINAPI *create)(IUnknown *, IUnknown **) =
+        (void *)required(com, "CoCreateFreeThreadedMarshaler");
+    HMODULE shcore = LoadLibraryW(L"shcore.dll");
+    IStream *(WINAPI *create_stream)(const BYTE *,UINT) =
+        (void *)required(shcore, "SHCreateMemStream");
+    IUnknown *object = NULL, *unmarshaled = NULL;
+    IMarshal *marshal = NULL;
+    if (create(NULL, NULL) != E_INVALIDARG || create(NULL, &object) != S_OK ||
+        IUnknown_QueryInterface(object, &marshal_iid, (void **)&marshal) != S_OK)
+        ExitProcess(191);
+    DWORD size = 0;
+    CLSID clsid;
+    IStream *stream = create_stream(NULL, 0);
+    if (!stream || IMarshal_GetUnmarshalClass(marshal, &unknown_iid, object, MSHCTX_INPROC,
+        NULL, MSHLFLAGS_NORMAL, &clsid) != S_OK || clsid.Data1 != 0x33a ||
+        IMarshal_GetMarshalSizeMax(marshal, &unknown_iid, object, MSHCTX_INPROC, NULL,
+            MSHLFLAGS_NORMAL, &size) != S_OK || size != 28 ||
+        IMarshal_GetMarshalSizeMax(marshal, &unknown_iid, object, MSHCTX_LOCAL, NULL,
+            MSHLFLAGS_NORMAL, &size) != E_NOTIMPL)
+        ExitProcess(192);
+    LARGE_INTEGER origin = {0};
+    if (IMarshal_MarshalInterface(marshal, stream, &unknown_iid, object, MSHCTX_INPROC, NULL,
+            MSHLFLAGS_NORMAL) != S_OK || IStream_Seek(stream, origin, STREAM_SEEK_SET, NULL) != S_OK ||
+        IMarshal_UnmarshalInterface(marshal, stream, &unknown_iid, (void **)&unmarshaled) != S_OK ||
+        unmarshaled != object || IUnknown_Release(unmarshaled) != 2)
+        ExitProcess(193);
+    IStream_Release(stream);
+    if (IMarshal_Release(marshal) != 1 || IUnknown_Release(object) != 0) ExitProcess(194);
+}
+
 static void check_combase_runtime(void)
 {
     HMODULE com = LoadLibraryW(L"combase.dll");
@@ -59,4 +93,5 @@ static void check_combase_runtime(void)
     variant.vt = 0x7fff;
     if (clear(NULL) != S_OK || clear(&variant) != STG_E_INVALIDPARAMETER || variant.vt != VT_EMPTY)
         ExitProcess(188);
+    check_free_threaded_marshaler(com);
 }
