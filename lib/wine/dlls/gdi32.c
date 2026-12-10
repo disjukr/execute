@@ -94,6 +94,7 @@ struct cosmetic_pen {
     struct gdi_obj_header header;
     COLORREF color;
     BOOL invisible;
+    BOOL alternate;
 };
 struct dib_bitmap {
     struct gdi_obj_header header;
@@ -1916,16 +1917,25 @@ BOOL WINAPI DeleteObject(HGDIOBJ obj)
            obj!=hollow_brush && obj!=black_pen &&
            obj!=white_pen && obj!=null_pen && NtGdiDeleteObjectApp(obj);
 }
-HPEN WINAPI CreatePen(int style,int width,COLORREF color)
+static HPEN create_cosmetic_pen(int style,COLORREF color)
 {
-    if (style!=PS_NULL && (style!=PS_SOLID || width < -1 || width > 1)) return NULL;
     struct cosmetic_pen *pen=calloc(1,sizeof(*pen));
     if (!pen) return NULL;
     pen->color=color;
     pen->invisible=style==PS_NULL;
+    pen->alternate=style==PS_ALTERNATE;
     HPEN handle=alloc_gdi_handle(&pen->header,NTGDI_OBJ_PEN,NULL);
     if (!handle) free(pen);
     return handle;
+}
+HPEN WINAPI CreatePen(int style,int width,COLORREF color)
+{
+    if (style!=PS_NULL && (style!=PS_SOLID || width < -1 || width > 1)) return NULL;
+    return create_cosmetic_pen(style,color);
+}
+HPEN WINAPI ExecuteCreateFocusPen(void)
+{
+    return create_cosmetic_pen(PS_ALTERNATE,0);
 }
 static HPEN select_cosmetic_pen(HDC hdc,HPEN pen)
 {
@@ -2422,13 +2432,15 @@ static int cosmetic_octant(INT64 dx,INT64 dy)
     return dx>-dy ? 8 : 7;
 }
 static void stroke_cosmetic_line(DC *dc,const paint_target *target,const WINEREGION *clip,
-                                 copy_rop mode,POINT start,POINT end,DWORD pen)
+                                 copy_rop mode,POINT start,POINT end,DWORD pen,BOOL *alternate)
 {
     INT64 dx=(INT64)end.x-start.x, dy=(INT64)end.y-start.y;
     UINT64 ax=dx<0 ? -dx : dx, ay=dy<0 ? -dy : dy;
     if (!ax && !ay) return;
     BOOL x_major=ax>ay;
     UINT64 major=x_major ? ax : ay, minor=x_major ? ay : ax;
+    const BOOL gap=alternate && *alternate;
+    if (alternate && (major&1)) *alternate=!*alternate;
     int mx=x_major ? start.x : start.y;
     int my=x_major ? start.y : start.x;
     int sx=(x_major ? dx : dy)<0 ? -1 : 1;
@@ -2445,6 +2457,7 @@ static void stroke_cosmetic_line(DC *dc,const paint_target *target,const WINEREG
     unsigned bias=!!(octant&0xb4);
     UINT64 phase=(major-1+bias)/2;
     for (INT64 k=first;k<limit;k++) {
+        if (alternate && ((k&1)!=gap)) continue;
         INT64 displacement=((UINT64)k*minor+phase)/major;
         int along=(INT64)mx+sx*k, across=(INT64)my+sy*displacement;
         int x=x_major ? along : across, y=x_major ? across : along;
@@ -2495,11 +2508,12 @@ static BOOL stroke_paths(HDC hdc,const POINT *points,const DWORD *counts,DWORD g
                 const POINT *group=points;
                 for (DWORD i=0;i<groups;i++) {
                     POINT previous=from_position ? dc->attr->cur_pos : group[0];
+                    BOOL gap=FALSE;
                     if (mapped) map_point(dc,previous,&previous,FALSE);
                     for (DWORD j=from_position ? 0 : 1;j<counts[i];j++) {
                         POINT endpoint=group[j];
                         if (mapped) map_point(dc,endpoint,&endpoint,FALSE);
-                        stroke_cosmetic_line(dc,&target,clip,mode,previous,endpoint,pixel);
+                        stroke_cosmetic_line(dc,&target,clip,mode,previous,endpoint,pixel,pen->alternate ? &gap : NULL);
                         previous=endpoint;
                     }
                     group+=counts[i];
@@ -2565,8 +2579,10 @@ BOOL WINAPI Rectangle(HDC hdc,int left,int top,int right,int bottom)
                     {box.left,box.bottom},{box.right,box.bottom},
                 };
                 copy_rop mode=copy_rop_masks(rop-1);
+                BOOL gap=FALSE;
                 for (unsigned i=0;i<4;i++)
-                    stroke_cosmetic_line(dc,&target,clip,mode,corners[i],corners[(i+1)%4],outline);
+                    stroke_cosmetic_line(dc,&target,clip,mode,corners[i],corners[(i+1)%4],outline,
+                                         pen->alternate ? &gap : NULL);
                 box.left++;
                 box.top++;
             }

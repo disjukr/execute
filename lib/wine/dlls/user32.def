@@ -146,3 +146,4 @@ SetWindowPos @143
 MoveWindow @144
 GetDC @145
 ReleaseDC @146
+DrawFocusRect @147

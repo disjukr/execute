@@ -1208,6 +1208,29 @@ static LRESULT dlg_item_text_message(HWND dialog,INT id,UINT message,WPARAM wpar
 #undef SendDlgItemMessageW
 #include "user32-draw-text.h"
 #include "wine-user32-draw-text.inc"
+__declspec(dllimport) HPEN WINAPI ExecuteCreateFocusPen(void);
+
+/* Wine user32/uitools.c uses an alternate cosmetic pen and R2_NOT. */
+BOOL WINAPI DrawFocusRect(HDC dc,const RECT *rect)
+{
+    if (!rect) return FALSE;
+    HPEN pen=ExecuteCreateFocusPen();
+    if (!pen) return FALSE;
+    HBRUSH old_brush=SelectObject(dc,GetStockObject(NULL_BRUSH));
+    HPEN old_pen=old_brush ? SelectObject(dc,pen) : NULL;
+    BOOL painted=FALSE;
+    if (old_pen) {
+        const INT rop=SetROP2(dc,R2_NOT);
+        const INT background=SetBkMode(dc,TRANSPARENT);
+        if (rop && background) painted=Rectangle(dc,rect->left,rect->top,rect->right,rect->bottom);
+        if (background) SetBkMode(dc,background);
+        if (rop) SetROP2(dc,rop);
+        SelectObject(dc,old_pen);
+    }
+    if (old_brush) SelectObject(dc,old_brush);
+    DeleteObject(pen);
+    return painted;
+}
 #include "user32-accelerators.h"
 #define TRACE_(channel) TRACE
 #include "wine-user32-accelerators.inc"

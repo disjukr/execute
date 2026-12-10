@@ -80,8 +80,8 @@ static int check_brush(void)
     HDC dc = CreateCompatibleDC(NULL);
     BITMAPINFO info = {0};
     info.bmiHeader.biSize = sizeof(info.bmiHeader);
-    info.bmiHeader.biWidth = 2;
-    info.bmiHeader.biHeight = -2;
+    info.bmiHeader.biWidth = 8;
+    info.bmiHeader.biHeight = -8;
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     void *pixels;
@@ -91,6 +91,15 @@ static int check_brush(void)
     const RECT rect = {0, 0, 2, 2};
     if (!previous || !FillRect(dc, &rect, brush) ||
         GetPixel(dc, 0, 0) != GetSysColor(COLOR_HIGHLIGHT)) return 15;
+    const RECT focus={2,2,8,7};
+    const COLORREF top_right=GetPixel(dc,7,2), beside=GetPixel(dc,6,2), inside=GetPixel(dc,5,4);
+    const HGDIOBJ old_pen=GetCurrentObject(dc,OBJ_PEN),old_brush=GetCurrentObject(dc,OBJ_BRUSH);
+    const INT rop=GetROP2(dc),bk_mode=GetBkMode(dc);
+    if (!DrawFocusRect(dc,&focus) || GetPixel(dc,7,2)!=(top_right^0xffffff) ||
+        GetPixel(dc,6,2)!=beside || GetPixel(dc,5,4)!=inside ||
+        GetCurrentObject(dc,OBJ_PEN)!=old_pen || GetCurrentObject(dc,OBJ_BRUSH)!=old_brush ||
+        GetROP2(dc)!=rop || GetBkMode(dc)!=bk_mode ||
+        !DrawFocusRect(dc,&focus) || GetPixel(dc,7,2)!=top_right) return 36;
     if (!SelectObject(dc, previous) || !DeleteObject(bitmap) || !DeleteDC(dc)) return 16;
     return 0;
 }
