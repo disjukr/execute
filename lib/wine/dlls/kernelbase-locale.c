@@ -1,0 +1,97 @@
+/* Adapters for Wine's locale-data queries over the compact AMD64 guest. */
+#define _KERNEL32_
+#define __WINESRC__
+#define __fastfail execute_kernelbase_locale_header_fastfail
+#include "windef.h"
+#include "winbase.h"
+#include "winerror.h"
+#include "winnls.h"
+#include "winreg.h"
+#include "winternl.h"
+#undef __fastfail
+#include <limits.h>
+#include <stdarg.h>
+#include "../../process/layout.h"
+
+#define TRACE(...) ((void)0)
+#define FIXME(...) ((void)0)
+
+extern const BYTE execute_locale_table[];
+#include "wine-kernelbase-locale-data.inc"
+_Static_assert(EXECUTE_LOCALE_DATA_LCID==EXECUTE_DEFAULT_LCID,"guest default locale catalog");
+static const NLS_LOCALE_HEADER *const locale_table = (const void *)execute_locale_table;
+static const NLS_LOCALE_LCID_INDEX *const lcids_index = (const void *)(execute_locale_table+EXECUTE_LCID_OFFSET);
+static const NLS_LOCALE_LCNAME_INDEX *const lcnames_index = (const void *)(execute_locale_table+EXECUTE_LCNAME_OFFSET);
+static const WCHAR *const locale_strings = (const void *)(execute_locale_table+EXECUTE_LOCALE_STRINGS_OFFSET);
+static const NLS_LOCALE_DATA *const user_locale = (const void *)(execute_locale_table+EXECUTE_DEFAULT_LOCALE_OFFSET);
+#define system_locale user_locale
+#define user_ui_locale user_locale
+#define user_lcid ((LCID)EXECUTE_DEFAULT_LCID)
+#define system_lcid user_lcid
+#define user_ui_lcid user_lcid
+
+static void locale_copy(void *destination,const void *source,SIZE_T count)
+{
+    BYTE *out=destination;
+    const BYTE *in=source;
+    while (count--) *out++=*in++;
+}
+
+__declspec(dllimport) int __cdecl _vsnwprintf(WCHAR *,size_t,const WCHAR *,va_list);
+static int locale_printf(WCHAR *output,size_t capacity,const WCHAR *format,...)
+{
+    va_list args;
+    va_start(args,format);
+    int result=_vsnwprintf(output,capacity,format,args);
+    va_end(args);
+    return result>=0 && (size_t)result<capacity ? result : -1;
+}
+
+static WCHAR *locale_copy_limit(WCHAR *out,const WCHAR *source,int capacity)
+{
+    if (capacity>0) {
+        int i=0;
+        while (i<capacity-1 && source[i]) {out[i]=source[i]; ++i;}
+        out[i]=0;
+    }
+    return out;
+}
+
+static int locale_reg_signed(const WCHAR *text,WCHAR **end,int base)
+{
+    /* Wine parses International's numeric REG_SZ values as decimal. */
+    const WCHAR *original=text;
+    while (*text==L' ' || (*text>=L'\t' && *text<=L'\r')) ++text;
+    BOOL negative=*text==L'-';
+    if (negative || *text==L'+') ++text;
+    const WCHAR *start=text;
+    unsigned int value=0;
+    unsigned int max_value=(unsigned int)INT_MAX+negative;
+    while (*text>=L'0' && *text<=L'9') {
+        unsigned int digit=*text-L'0';
+        if (value>(max_value-digit)/10) value=max_value;
+        else value=value*10+digit;
+        ++text;
+    }
+    if (text==start) text=original;
+    *end=(WCHAR *)text;
+    return negative ? (int)(0u-value) : value;
+}
+
+static WCHAR *locale_format_buffer(const WCHAR *format,SIZE_T *capacity)
+{
+    SIZE_T length=0;
+    while (format[length]) ++length;
+    /* Each pattern element expands to a bounded locale field. Registry
+     * overrides are at most 80 characters and calendar fields fit MAX_PATH. */
+    if (length>=INT_MAX/MAX_PATH) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    *capacity=(length+1)*MAX_PATH;
+    WCHAR *result=HeapAlloc(GetProcessHeap(),0,*capacity*sizeof(WCHAR));
+    if (!result) SetLastError(ERROR_OUTOFMEMORY);
+    return result;
+}
+
+#include "wine-kernelbase-locale-functions.inc"
