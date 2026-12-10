@@ -44,6 +44,7 @@ static void dispose_window(struct object *obj)
 {
     struct window *w=(struct window *)obj;
     if (w->update_region) free_region(w->update_region);
+    free(w->scrollbars);
     destroy_properties(w);
     free(w->text);
     free_shared_object(w->shared);
@@ -71,6 +72,8 @@ static bool window_input_enabled(const struct window *w)
     }
     return false;
 }
+
+#include "gui-scrollbar.h"
 
 static void release_display_window(struct window *w)
 {
@@ -128,6 +131,7 @@ static int start_display(void)
     if (!desktop) return 0;
     desktop->shared=alloc_shared_object(sizeof(*desktop->shared));
     desktop->top_window=alloc_object(&window_ops);
+    if (desktop->top_window) desktop->top_window->scrollbars=NULL;
     if (!desktop->shared || !desktop->top_window) {
         if (desktop->top_window) release_object(desktop->top_window);
         free_shared_object(desktop->shared);

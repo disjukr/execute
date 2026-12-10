@@ -220,6 +220,38 @@ static int check_mouse(HWND hwnd)
     return 0;
 }
 
+static int check_scroll(HWND hwnd)
+{
+    SCROLLINFO horizontal={.cbSize=sizeof(horizontal),.fMask=SIF_RANGE|SIF_PAGE|SIF_POS,
+                           .nMin=3,.nMax=10,.nPage=2,.nPos=4};
+    if (SetScrollInfo(hwnd,SB_HORZ,&horizontal,TRUE)!=4 || GetScrollPos(hwnd,SB_HORZ)!=4) return 89;
+    SCROLLINFO info={.cbSize=sizeof(info),.fMask=SIF_RANGE|SIF_PAGE|SIF_POS,
+                     .nMin=-20,.nMax=100,.nPage=20,.nPos=100};
+    if (SetScrollInfo(hwnd,SB_VERT,&info,TRUE)!=81 ||
+        SetScrollPos(hwnd,SB_VERT,30,TRUE)!=81 || GetScrollPos(hwnd,SB_VERT)!=30) return 82;
+    info.fMask=SIF_ALL;
+    if (!GetScrollInfo(hwnd,SB_VERT,&info) || info.nMin!=-20 || info.nMax!=100 ||
+        info.nPage!=20 || info.nPos!=30 || info.nTrackPos!=30) return 83;
+    if (SetScrollPos(hwnd,SB_VERT,40,FALSE)!=30 || GetScrollPos(hwnd,SB_VERT)!=40) return 88;
+    MSG msg;
+    do {
+        if (GetMessageW(&msg,NULL,0,0)!=TRUE) return 84;
+        DispatchMessageW(&msg);
+    } while (msg.message!=WM_VSCROLL);
+    if (msg.hwnd!=hwnd || msg.wParam!=SB_LINEDOWN || msg.lParam || GetScrollPos(hwnd,SB_VERT)!=40)
+        return 85;
+    if (!PeekMessageW(&msg,hwnd,WM_VSCROLL,WM_VSCROLL,PM_REMOVE) || msg.wParam!=SB_ENDSCROLL)
+        return 86;
+    info.fMask=SIF_RANGE|SIF_PAGE;
+    info.nMin=10; info.nMax=5; info.nPage=20;
+    if (SetScrollInfo(hwnd,SB_VERT,&info,TRUE)!=0 || !GetScrollInfo(hwnd,SB_VERT,&info) ||
+        info.nMin || info.nMax || info.nPage!=1) return 87;
+    if (GetScrollPos(hwnd,SB_HORZ)!=4) return 90;
+    horizontal.nMax=3;
+    if (SetScrollInfo(hwnd,SB_HORZ,&horizontal,TRUE)!=3) return 91;
+    return 0;
+}
+
 int start(void)
 {
     if (GetCommandLineW()[0]==L'p') return clipboard_peer();
@@ -339,6 +371,8 @@ int start(void)
     if (!SetWindowPlacement(hwnd,&placement) || !GetWindowPlacement(hwnd,&placement) ||
         placement.showCmd!=SW_SHOWNORMAL || !GetWindowRect(hwnd,&window) ||
         window.left!=30 || window.top!=40 || window.right!=260 || window.bottom!=220) return 81;
+    const int scroll_status=check_scroll(hwnd);
+    if (scroll_status) return scroll_status;
     TRACKMOUSEEVENT outside={sizeof(outside),TME_LEAVE,hwnd,0};
     if (!TrackMouseEvent(&outside) || !PeekMessageW(&msg,hwnd,WM_MOUSELEAVE,WM_MOUSELEAVE,PM_REMOVE) ||
         msg.wParam || msg.lParam) return 47;

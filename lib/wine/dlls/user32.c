@@ -180,6 +180,7 @@ DPI_AWARENESS_CONTEXT WINAPI GetDpiAwarenessContextForProcess(HANDLE process)
 #include "wine-user32-dpi.inc"
 #undef system_dpi
 #include "user32-clipboard.h"
+#include "user32-scroll-state.h"
 
 DPI_AWARENESS_CONTEXT WINAPI GetThreadDpiAwarenessContext(void)
 {

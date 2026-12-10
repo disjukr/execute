@@ -166,3 +166,7 @@ EnableWindow @166
 SetActiveWindow @167
 GetWindowPlacement @168
 SetWindowPlacement @169
+SetScrollPos @170
+GetScrollPos @171
+SetScrollInfo @172
+GetScrollInfo @173
