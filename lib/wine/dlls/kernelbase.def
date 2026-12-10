@@ -177,3 +177,4 @@ FoldStringW @169
 SetCurrentDirectoryW @170
 GetLocalTime @171
 GetUserDefaultUILanguage @172
+FormatMessageW @173
