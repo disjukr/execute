@@ -908,6 +908,7 @@ extern unsigned rtl_create_unicode_ascii(uintptr_t, uintptr_t);
 #include "../wine/ntdll/rtl-gates.inc"
 #undef RTL_GATE_VOID
 #undef RTL_GATE_RETURN
+WINE_IMPORT("RtlSetHeapInformation") extern unsigned set_guest_heap_information(uintptr_t,unsigned,uintptr_t,size_t);
 WINE_IMPORT("execute_walk_unwind")
 extern uint32_t execute_walk_unwind(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t);
 WINE_IMPORT("execute_seh_unwind_static_v1")
@@ -2483,6 +2484,11 @@ static int step(int single_slice) {
         break;
     case NT_DELETE_REG_KEY:
         regs.gpr[0]=registry_extended(2,regs.gpr[1],0,0,0,0,0);
+        break;
+    case RTL_SET_HEAP_INFO:
+        if (!(unsigned)regs.gpr[2] && regs.gpr[9]>=4 && !guest_can_access(regs.gpr[8],4,READ))
+            regs.gpr[0]=0xc0000005; /* STATUS_ACCESS_VIOLATION */
+        else regs.gpr[0]=set_guest_heap_information(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
         break;
     case REG_CLOSE: regs.gpr[0]=registry_close(regs.gpr[1]); break;
     case REG_WRITE: {

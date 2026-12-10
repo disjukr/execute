@@ -193,3 +193,4 @@ GetTokenInformation=execute_GetTokenInformation @179
 RegEnumValueW=execute_RegEnumValueW @182
 RegQueryInfoKeyW=execute_RegQueryInfoKeyW @183
 RegDeleteKeyExW=execute_RegDeleteKeyExW @184
+HeapSetInformation @185

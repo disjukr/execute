@@ -184,7 +184,8 @@
     ["SetCurrentDirectoryW","kernelbase.SetCurrentDirectoryW"],
     ["FormatMessageW","kernelbase.FormatMessageW"],
     ["GetFileAttributesExW","kernelbase.GetFileAttributesExW"],
-    ["CreateDirectoryW","kernelbase.CreateDirectoryW"]
+    ["CreateDirectoryW","kernelbase.CreateDirectoryW"],
+    ["HeapSetInformation","kernelbase.HeapSetInformation"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -451,7 +452,8 @@
     ["NtQueryInformationToken","code"],
     ["NtEnumerateValueKey","code"],
     ["NtQueryKey","code"],
-    ["NtDeleteKey","code"]
+    ["NtDeleteKey","code"],
+    ["RtlSetHeapInformation","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
