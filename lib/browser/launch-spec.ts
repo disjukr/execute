@@ -4,6 +4,8 @@ export interface ExecuteWindowsPackageData {
   /** Concrete registered package identities, supplied by the workspace. */
   readonly packageFullName: string;
   readonly packageFamilyName: string;
+  /** Verified registered application identity, if unique for the executable. */
+  readonly applicationUserModelId?: string;
   /** Exactly the absolute executable path the workspace verified for this package. */
   readonly executablePath: string;
   /** Package-private paths resolved by the target Windows account. */
@@ -44,13 +46,20 @@ function packageDrivePath(input: string, limit = 260) {
 function preparePackageData(input: ExecuteWindowsPackageData, executablePath: string): ExecuteWindowsPackageData {
   const packageFullName = input.packageFullName;
   const packageFamilyName = input.packageFamilyName;
+  const applicationUserModelId = input.applicationUserModelId;
   const match = /^([A-Z0-9][A-Z0-9.-]{2,49})_\d+\.\d+\.\d+\.\d+_[A-Z0-9]+_[A-Z0-9.~-]*_([A-Z0-9]{13})$/i.exec(packageFullName);
   if (!match || (match[1] + "_" + match[2]).toLowerCase() !== packageFamilyName.toLowerCase())
     throw new Error("Mismatched registered Windows package identities.");
   if (packageDrivePath(input.executablePath, 2048).toLowerCase() !== executablePath.toLowerCase())
     throw new Error("Windows package data belongs to a different executable.");
+  if (applicationUserModelId !== undefined) {
+    const [family, relative, extra] = applicationUserModelId.split("!");
+    if (family.toLowerCase() !== packageFamilyName.toLowerCase() || extra !== undefined ||
+        !relative || !/^[a-z0-9.]{1,64}$/i.test(relative))
+      throw new Error("Invalid registered Windows application identity.");
+  }
   return Object.freeze({
-    packageFullName, packageFamilyName, executablePath,
+    packageFullName, packageFamilyName, applicationUserModelId, executablePath,
     localFolder: input.localFolder === undefined ? undefined : packageDrivePath(input.localFolder),
     roamingFolder: input.roamingFolder === undefined ? undefined : packageDrivePath(input.roamingFolder),
   });

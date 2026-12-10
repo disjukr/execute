@@ -126,12 +126,12 @@ public static class ExecuteTestRegistry {
 }
 '@
 
-function Test-RegisteredPackageExecutable($InstallPath, $Exe) {
+function Find-RegisteredPackageApplication($InstallPath, $Exe) {
     # The manifest is read only from the already verified package, and never
     # evaluate extension executables or dereference an external DTD.
     try {
         $manifest = [ExecuteTestPath]::Resolve([IO.Path]::Combine($InstallPath, 'AppxManifest.xml'))
-        if (!$manifest.StartsWith($InstallPath + '\', [StringComparison]::OrdinalIgnoreCase)) { return $false }
+        if (!$manifest.StartsWith($InstallPath + '\', [StringComparison]::OrdinalIgnoreCase)) { return $null }
         $settings = [System.Xml.XmlReaderSettings]::new()
         $settings.XmlResolver = $null
         $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
@@ -141,16 +141,19 @@ function Test-RegisteredPackageExecutable($InstallPath, $Exe) {
             $xml.XmlResolver = $null
             $xml.Load($reader)
         } finally { $reader.Dispose() }
+        $appIds = [System.Collections.Generic.List[string]]::new()
         foreach ($app in $xml.SelectNodes("/*[local-name()='Package']/*[local-name()='Applications']/*[local-name()='Application']")) {
             $relative = $app.GetAttribute('Executable').Replace('/', '\')
             if (!$relative -or [IO.Path]::IsPathRooted($relative) -or $relative -match '(^|\\)\.\.(\\|$)') { continue }
             try { $target = [ExecuteTestPath]::Resolve([IO.Path]::Combine($InstallPath, $relative)) }
             catch { continue }
             if ($target.StartsWith($InstallPath + '\', [StringComparison]::OrdinalIgnoreCase) -and
-                $target.Equals($Exe, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+                $target.Equals($Exe, [StringComparison]::OrdinalIgnoreCase)) { $appIds.Add($app.GetAttribute('Id')) }
         }
+        if ($appIds.Count -eq 1) { return @{ relativeId = $appIds[0] } }
+        if ($appIds.Count -gt 1) { return @{ relativeId = $null } }
     } catch { }
-    return $false
+    return $null
 }
 
 function Get-PackageLaunchInfo($Exe) {
@@ -187,8 +190,12 @@ function Get-PackageLaunchInfo($Exe) {
     }
 
     $result = @{ executablePath = $realExe; paths = $paths.ToArray() }
-    if (Test-RegisteredPackageExecutable $ownerPath $realExe) {
+    $registered = Find-RegisteredPackageApplication $ownerPath $realExe
+    if ($null -ne $registered) {
         $data = @{ packageFullName = $owner.Id.FullName; packageFamilyName = $owner.Id.FamilyName; executablePath = $realExe }
+        if ($registered.relativeId -cmatch '^[a-zA-Z0-9.]{1,64}$') {
+            $data.applicationUserModelId = $owner.Id.FamilyName + '!' + $registered.relativeId
+        }
         try {
             $appData = [Windows.Management.Core.ApplicationDataManager, Windows.Management.Core, ContentType=WindowsRuntime]::CreateForPackageFamily($owner.Id.FamilyName)
             try { if ($appData.LocalFolder.Path) { $data.localFolder = $appData.LocalFolder.Path } } catch { }

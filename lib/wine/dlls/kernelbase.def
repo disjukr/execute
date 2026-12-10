@@ -198,3 +198,6 @@ HeapSetInformation @185
 LocaleNameToLCID @186
 GetLocaleInfoEx @187
 FormatMessageA @188
+GetCurrentPackageFullName @189
+GetCurrentApplicationUserModelId @190
+ParseApplicationUserModelId @191

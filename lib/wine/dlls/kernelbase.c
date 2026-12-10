@@ -120,6 +120,77 @@ BOOL WINAPI GetFileAttributesExW(LPCWSTR name, GET_FILEEX_INFO_LEVELS level, voi
     return query_file_attributes(name, out)!=INVALID_FILE_ATTRIBUTES;
 }
 static size_t wide_length(const WCHAR *s) { const WCHAR *p=s; while (*p) ++p; return p-s; }
+static LONG current_package_name(UINT operation,UINT32 *length,WCHAR *output)
+{
+    if (!length) return ERROR_INVALID_PARAMETER;
+    WCHAR name[MAX_PATH];
+    LONG status=GuiRequest(NULL,GUI_SHELL_PACKAGE_FOLDER,operation,(unsigned *)name);
+    if (status) return status;
+    UINT32 required=wide_length(name)+1;
+    UINT32 capacity=*length;
+    if (capacity<required) {
+        *length=required;
+        return ERROR_INSUFFICIENT_BUFFER;
+    }
+    if (!output) return ERROR_INVALID_PARAMETER;
+    *length=required;
+    for (UINT32 i=0;i<required;++i) output[i]=name[i];
+    return ERROR_SUCCESS;
+}
+
+LONG WINAPI GetCurrentPackageFullName(UINT32 *length,WCHAR *output)
+{
+    return current_package_name(2,length,output);
+}
+
+LONG WINAPI GetCurrentApplicationUserModelId(UINT32 *length,WCHAR *output)
+{
+    return current_package_name(3,length,output);
+}
+
+static BOOL package_ascii_alphanumeric(WCHAR ch)
+{
+    ch=full_path_ascii_lower(ch);
+    return (ch>=L'a' && ch<=L'z') || (ch>=L'0' && ch<=L'9');
+}
+
+LONG WINAPI ParseApplicationUserModelId(const WCHAR *app,UINT32 *family_length,WCHAR *family,
+                                       UINT32 *relative_length,WCHAR *relative)
+{
+    if (!app || !family_length || !relative_length ||
+        (*family_length && !family) || (*relative_length && !relative)) return ERROR_INVALID_PARAMETER;
+    unsigned name=0;
+    while (app[name] && app[name]!=L'_') {
+        if (name==50 || (!package_ascii_alphanumeric(app[name]) && app[name]!=L'.' && app[name]!=L'-'))
+            return ERROR_INVALID_PARAMETER;
+        ++name;
+    }
+    if (name<3 || app[name]!=L'_' || app[name-1]==L'.' || full_path_legacy_device(app,name))
+        return ERROR_INVALID_PARAMETER;
+    for (unsigned i=name+1;i<name+14;++i) {
+        WCHAR ch=full_path_ascii_lower(app[i]);
+        if (!package_ascii_alphanumeric(ch) || ch==L'i' || ch==L'l' || ch==L'o' || ch==L'u')
+            return ERROR_INVALID_PARAMETER;
+    }
+    unsigned family_chars=name+14;
+    if (app[family_chars]!=L'!') return ERROR_INVALID_PARAMETER;
+    const WCHAR *app_id=app+family_chars+1;
+    unsigned relative_chars=0;
+    while (app_id[relative_chars]) {
+        if (relative_chars==64 || (!package_ascii_alphanumeric(app_id[relative_chars]) &&
+                                   app_id[relative_chars]!=L'.')) return ERROR_INVALID_PARAMETER;
+        ++relative_chars;
+    }
+    if (!relative_chars) return ERROR_INVALID_PARAMETER;
+    BOOL fits=*family_length>family_chars && *relative_length>relative_chars;
+    *family_length=family_chars+1;
+    *relative_length=relative_chars+1;
+    if (!fits) return ERROR_INSUFFICIENT_BUFFER;
+    for (unsigned i=0;i<family_chars;++i) family[i]=app[i];
+    family[family_chars]=0;
+    for (unsigned i=0;i<=relative_chars;++i) relative[i]=app_id[i];
+    return ERROR_SUCCESS;
+}
 static int wide_compare(const WCHAR *a,const WCHAR *b,size_t n)
 {
     for (size_t i=0;i<n;++i) {

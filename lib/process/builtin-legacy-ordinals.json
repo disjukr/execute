@@ -188,7 +188,10 @@
     ["HeapSetInformation","kernelbase.HeapSetInformation"],
     ["LocaleNameToLCID","kernelbase.LocaleNameToLCID"],
     ["GetLocaleInfoEx","kernelbase.GetLocaleInfoEx"],
-    ["FormatMessageA","kernelbase.FormatMessageA"]
+    ["FormatMessageA","kernelbase.FormatMessageA"],
+    ["GetCurrentPackageFullName","kernelbase.GetCurrentPackageFullName"],
+    ["GetCurrentApplicationUserModelId","kernelbase.GetCurrentApplicationUserModelId"],
+    ["ParseApplicationUserModelId","kernelbase.ParseApplicationUserModelId"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
