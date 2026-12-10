@@ -43,6 +43,7 @@ File writes create or replace files in the configured test directory. Registry
 writes create or replace raw values, including the default value, in the
 configured subtree of `HKEY_CURRENT_USER` (32-bit or 64-bit view). Prepare any
 keys you need beforehand; writing a value does not create or delete a key.
+Registry reads include value enumeration and key metadata in either view.
 Each provider remains read-only if its setting is absent. Do not use roots
 containing data you do not want the test app to modify.
 

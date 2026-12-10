@@ -1,7 +1,7 @@
 import { render } from "@solidjs/web";
 import { createSignal, onCleanup, onSettled, Show } from "solid-js";
 import {
-  ExecuteDesktop, type ExecuteDllSearch, type ExecuteFileSystem, type ExecuteRegistry, type LaunchSpec,
+  ExecuteDesktop, type ExecuteDllSearch, type ExecuteFileSystem, type ExecuteRegistry, type LaunchSpec, type RegistryKeyInfo,
 } from "@disjukr/execute";
 import "@disjukr/execute/style.css";
 import "../src/style.css";
@@ -100,6 +100,16 @@ function HostTest() {
           const response = await post("registry/value", JSON.stringify({ ...key, name }), signal);
           const data = await response!.json() as { type: number; bytes: string } | null;
           return data ? { type: data.type, bytes: Uint8Array.fromBase64(data.bytes) } : undefined;
+        },
+        async enumerateValue(key,index,signal) {
+          const response = await post("registry/enumerate-value",JSON.stringify({ ...key,index }),signal);
+          const value = await response!.json() as { name:string; type:number; bytes:string } | null;
+          return value ? { ...value,bytes:Uint8Array.fromBase64(value.bytes) } : undefined;
+        },
+        async queryKeyInfo(key,signal) {
+          const response = await post("registry/key-info",JSON.stringify(key),signal);
+          const data = await response!.json() as (Omit<RegistryKeyInfo,"lastWriteTime"> & { lastWriteTime:string }) | null;
+          return data ? { ...data,lastWriteTime:BigInt(data.lastWriteTime) } : undefined;
         },
       };
       if (registryWritable) registry.writeValue = async (key, name, value, signal) => {

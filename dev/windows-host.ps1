@@ -1,5 +1,4 @@
 $ErrorActionPreference = 'Stop'
-[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 Add-Type -TypeDefinition @'
 using System;
@@ -41,6 +40,54 @@ public static class ExecuteTestRegistry {
     [DllImport("advapi32.dll", CharSet=CharSet.Unicode)]
     static extern int RegSetValueEx(SafeRegistryHandle key, string name, int reserved,
                                     uint type, byte[] data, int size);
+
+    [DllImport("advapi32.dll", CharSet=CharSet.Unicode)]
+    static extern int RegEnumValue(SafeRegistryHandle key, uint index, StringBuilder name,
+                                   ref uint nameLength, IntPtr reserved, out uint type,
+                                   [Out] byte[] data, ref uint size);
+
+    [DllImport("advapi32.dll", CharSet=CharSet.Unicode)]
+    static extern int RegQueryInfoKey(SafeRegistryHandle key, StringBuilder className,
+                                     ref uint classLength, IntPtr reserved, out uint subkeys,
+                                     out uint maxSubkeyName, out uint maxSubkeyClass,
+                                     out uint values, out uint maxValueName, out uint maxValueData,
+                                     IntPtr securitySize, out long lastWrite);
+
+    public static object EnumerateValue(string hive, string path, int view, uint index) {
+        using (var root = RegistryKey.OpenBaseKey((RegistryHive)Enum.Parse(typeof(RegistryHive), hive),
+                                                  view == 32 ? RegistryView.Registry32 : RegistryView.Registry64))
+        using (var key = path.Length == 0 ? root : root.OpenSubKey(path, false)) {
+            if (key == null) return null;
+            var name = new StringBuilder(16384);
+            var data = new byte[65536];
+            uint nameLength = (uint)name.Capacity, size = (uint)data.Length, type;
+            int status = RegEnumValue(key.Handle, index, name, ref nameLength, IntPtr.Zero,
+                                      out type, data, ref size);
+            if (status == 259) return null;
+            if (status != 0) throw new Win32Exception(status);
+            return new { name = name.ToString(), type = type, bytes = Convert.ToBase64String(data, 0, (int)size) };
+        }
+    }
+
+    public static object QueryInfo(string hive, string path, int view) {
+        using (var root = RegistryKey.OpenBaseKey((RegistryHive)Enum.Parse(typeof(RegistryHive), hive),
+                                                  view == 32 ? RegistryView.Registry32 : RegistryView.Registry64))
+        using (var key = path.Length == 0 ? root : root.OpenSubKey(path, false)) {
+            if (key == null) return null;
+            var className = new StringBuilder(16384);
+            uint classLength = (uint)className.Capacity;
+            uint subkeys, maxSubkeyName, maxSubkeyClass, values, maxValueName, maxValueData;
+            long lastWrite;
+            int status = RegQueryInfoKey(key.Handle, className, ref classLength, IntPtr.Zero, out subkeys,
+                out maxSubkeyName, out maxSubkeyClass, out values, out maxValueName, out maxValueData,
+                IntPtr.Zero, out lastWrite);
+            if (status != 0) throw new Win32Exception(status);
+            return new { className = className.ToString(), subkeyCount = subkeys,
+                maxSubkeyNameLength = maxSubkeyName, maxSubkeyClassLength = maxSubkeyClass,
+                valueCount = values, maxValueNameLength = maxValueName, maxValueDataLength = maxValueData,
+                lastWriteTime = lastWrite.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+        }
+    }
 
     public static void Write(string hive, string path, int view, string name, uint type, string encoded) {
         byte[] data = Convert.FromBase64String(encoded);
@@ -158,6 +205,8 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         $message = ConvertFrom-Json -InputObject $line
         $result = switch ($message.operation) {
             'registry' { [ExecuteTestRegistry]::Query($message.hive, $message.path, $message.view, $message.name, $message.read) }
+            'registryEnumValue' { [ExecuteTestRegistry]::EnumerateValue($message.hive, $message.path, $message.view, $message.index) }
+            'registryQueryInfo' { [ExecuteTestRegistry]::QueryInfo($message.hive, $message.path, $message.view) }
             'registryWrite' { [ExecuteTestRegistry]::Write($message.hive, $message.path, $message.view, $message.name, $message.type, $message.bytes) }
             'packages' { Get-PackageLaunchInfo $message.exe }
             'temporaryAttribute' {

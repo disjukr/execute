@@ -77,8 +77,12 @@ function windowsHelper(script: string, systemRoot: string) {
   }
   function start() {
     const program = win32.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    // Keep the command line fixed-size. The first stdin line is the local
+    // helper source, followed by newline-delimited requests on the same pipe.
+    const bootstrap = "[Console]::InputEncoding=[Text.UTF8Encoding]::new($false);"+
+      "([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::ReadLine())))).Invoke()";
     const process = spawn(program, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand",
-      Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+      Buffer.from(bootstrap, "utf16le").toString("base64")], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     const failure = () => {
       if (child === process) stop(new Error("Windows host helper stopped"));
     };
@@ -98,6 +102,7 @@ function windowsHelper(script: string, systemRoot: string) {
         else request.resolve(reply.value);
       } catch { stop(new Error("Invalid Windows host helper reply")); }
     });
+    process.stdin.write(Buffer.from(script,"utf8").toString("base64")+"\n","ascii");
     return process;
   }
   return {
@@ -264,9 +269,9 @@ export function windowsHostPlugin(): Plugin {
               roamingFolder: pkg.roamingFolder ? drivePath(pkg.roamingFolder) : undefined,
             } : undefined,
           };
-        } else if (["registry/key", "registry/value", "registry/write"].includes(operation)) {
+        } else if (["registry/key", "registry/value", "registry/enumerate-value", "registry/key-info", "registry/write"].includes(operation)) {
           const write = operation === "registry/write";
-          const { hive, path, view, name, type, bytes } = await json(req, write ? 131072 : 65536);
+          const { hive, path, view, name, type, bytes, index } = await json(req, write ? 131072 : 65536);
           const mapped = typeof hive === "string" ? hives.get(hive) : undefined;
           if (!mapped || (view !== 32 && view !== 64)) throw new HttpError(400, "Invalid registry hive or view");
           const read = operation === "registry/value";
@@ -286,7 +291,13 @@ export function windowsHostPlugin(): Plugin {
             res.end();
             return;
           }
-          data = await helper.request({
+          if (operation === "registry/enumerate-value") {
+            if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index > 0xffffffff)
+              throw new HttpError(400, "Invalid registry value index");
+            data = await helper.request({ operation:"registryEnumValue", hive:mapped, path:key, view, index });
+          } else if (operation === "registry/key-info") {
+            data = await helper.request({ operation:"registryQueryInfo", hive:mapped, path:key, view });
+          } else data = await helper.request({
             operation: "registry", hive: mapped, path: key, view,
             read, name: read ? keyText(name) : "",
           });
