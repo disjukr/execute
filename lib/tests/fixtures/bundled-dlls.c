@@ -29,6 +29,7 @@ static FARPROC required(HMODULE module,const char *name)
 #include "user32-child-probe.h"
 #include "user32-dialog-resource-probe.h"
 #include "ucrtbase-probe.h"
+#include "trace-provider-probe.h"
 
 static int __cdecl stop_initializing(void) { return 17; }
 static int __cdecl unexpected_initializer(void) { ExitProcess(31); }
@@ -126,6 +127,7 @@ void start(void)
     check_dialog_resources();
     check_ucrtbase();
     check_wine_imports();
+    check_trace_provider();
     static const struct { const WCHAR *dll; const char *symbol; } exports[] = {
         {L"comctl32.dll", "ImageList_Create"}, {L"comdlg32.dll", "GetFileTitleW"},
         {L"propsys.dll", "PSGetPropertyDescription"}, {L"combase.dll", "WindowsCreateString"},

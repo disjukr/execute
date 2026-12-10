@@ -201,3 +201,7 @@ FormatMessageA @188
 GetCurrentPackageFullName @189
 GetCurrentApplicationUserModelId @190
 ParseApplicationUserModelId @191
+EventRegister=ntdll.EtwEventRegister @192
+EventSetInformation=ntdll.EtwEventSetInformation @193
+EventUnregister=ntdll.EtwEventUnregister @194
+EventWriteTransfer=ntdll.EtwEventWriteTransfer @195
