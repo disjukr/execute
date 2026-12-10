@@ -34,6 +34,13 @@ static void registry_zero(void *destination, SIZE_T size)
     while (size--) *out++ = 0;
 }
 
+static INT guest_wide_length(const WCHAR *text)
+{
+    const WCHAR *end = text;
+    while (*end) ++end;
+    return end - text;
+}
+
 static BOOL guest_version_guid_equal(const GUID *left,const GUID *right)
 {
     const BYTE *a=(const BYTE *)left,*b=(const BYTE *)right;
