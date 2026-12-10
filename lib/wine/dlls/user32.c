@@ -608,6 +608,9 @@ static WNDPROC window_procedure(HWND hwnd)
 #ifdef EXECUTE_USER32_CHILD_POSITION_FIXTURE
 #include "user32-child-position-fixture.h"
 #endif
+#ifdef _WIN64
+#include "user32-window-position.h"
+#endif
 #ifdef EXECUTE_USER32_MODELESS_DIALOG_FIXTURE
 static HWND create_visible_child_fixture(CREATESTRUCTW *,LPCWSTR,BOOL,UINT);
 #include "user32-modeless-dialog-fixture.h"
@@ -1226,6 +1229,12 @@ LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #ifdef EXECUTE_USER32_CHILD_POSITION_FIXTURE
     if (msg==WM_WINDOWPOSCHANGED && l) {
         child_position_default_changed(hwnd,(const WINDOWPOS *)l);
+        return 0;
+    }
+#endif
+#if defined(_WIN64) && !defined(EXECUTE_USER32_CHILD_POSITION_FIXTURE)
+    if (msg==WM_WINDOWPOSCHANGED && l) {
+        top_level_position_changed(hwnd,(const WINDOWPOS *)l);
         return 0;
     }
 #endif

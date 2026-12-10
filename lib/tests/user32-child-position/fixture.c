@@ -161,16 +161,26 @@ static LRESULT WINAPI parent_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 
 void start(void)
 {
-    const BOOL denied=GetCommandLineW()[0]==L'n';
+    const WCHAR mode=GetCommandLineW()[0];
     WNDCLASSW wc={0};
     wc.lpfnWndProc=parent_proc;
     wc.lpszClassName=L"PlacementParent";
     A(RegisterClassW(&wc),1);
     frame=CreateWindowExW(0,wc.lpszClassName,L"Placement parent",WS_VISIBLE,80,65,200,120,NULL,NULL,NULL,NULL);
+    if (mode==L'o') {
+        RECT before,after;
+        A(frame && GetWindowRect(frame,&before) &&
+          !SetWindowPos(frame,NULL,10,12,60,22,FLAGS|SWP_FRAMECHANGED) &&
+          GetLastError()==ERROR_NOT_SUPPORTED && GetWindowRect(frame,&after) &&
+          before.left==after.left && before.top==after.top &&
+          before.right==after.right && before.bottom==after.bottom,71);
+        _cputs("ordinary-scope\n");
+        ExitProcess(40);
+    }
     panel=CreateWindowExW(0,wc.lpszClassName,L"Nested clip",WS_VISIBLE|WS_CHILD,22,18,150,64,frame,(HMENU)1,NULL,NULL);
     edit=CreateWindowExW(0,L"Edit",L"ABC",WS_VISIBLE|WS_CHILD,-9,7,142,30,panel,(HMENU)0x482,NULL,NULL);
     A(frame && panel && edit && GetDlgItem(panel,0x482)==edit && rects(edit,panel,-9,7,142,30),2);
-    if (denied) {
+    if (mode==L'n') {
         A(!SetWindowPos(edit,NULL,55,33,82,20,FLAGS) && GetLastError()==ERROR_ACCESS_DENIED &&
           rects(edit,panel,-9,7,142,30),3);
         _cputs("scope-disabled\n");

@@ -142,3 +142,5 @@ TranslateMessage @139
 UpdateWindow @140
 RedrawWindow @141
 DrawTextW @142
+SetWindowPos @143
+MoveWindow @144

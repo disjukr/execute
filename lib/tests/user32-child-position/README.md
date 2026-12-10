@@ -1,6 +1,6 @@
 # Opt-in compact owned child placement
 
-`SetWindowPos` here is the ordinary window-placement API exported only by
+The child-window support for `SetWindowPos` is available through
 `user32-child-position-fixture.dll`. This AMD64 diagnostic also includes
 the already existing Unicode Edit and owner-modal fixture support, so both
 can be exercised without modifying their original assets or tests. It

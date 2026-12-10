@@ -1,0 +1,98 @@
+/* The top-level subset of Wine win32u/window.c NtUserSetWindowPos
+ * and NtUserMoveWindow. The host has no z-order or activation transaction. */
+#ifndef EXECUTE_USER32_WINE_GDI_WINDOW_FIXTURE
+__declspec(dllimport) BOOL DisplayResizeDC(HDC,int,int);
+#endif
+
+#define WINDOW_POSITION_REQUIRED (SWP_NOACTIVATE|SWP_NOZORDER)
+#define WINDOW_POSITION_ALLOWED (WINDOW_POSITION_REQUIRED|SWP_NOMOVE|SWP_NOSIZE|SWP_NOSENDCHANGING|SWP_NOREDRAW)
+#define WINDOW_POSITION_NOCLIENTSIZE 0x0800
+#define WINDOW_POSITION_NOCLIENTMOVE 0x1000
+
+#ifndef EXECUTE_USER32_CHILD_POSITION_FIXTURE
+static BOOL position_flags_supported(UINT flags)
+{
+    return (flags&WINDOW_POSITION_REQUIRED)==WINDOW_POSITION_REQUIRED && !(flags&~WINDOW_POSITION_ALLOWED);
+}
+
+static BOOL set_top_level_window_position(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,UINT flags)
+{
+    if (!position_flags_supported(flags)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    if (!hwnd || (UINT_PTR)hwnd>UINT32_MAX || GetWindowThreadProcessId(hwnd,NULL)!=GetCurrentThreadId() ||
+        !DisplayWindowDC(hwnd)) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if (GetWindowLongW(hwnd,GWL_STYLE)&WS_CHILD) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    WNDPROC proc=window_procedure(hwnd);
+    if (!proc) return FALSE;
+    WINDOWPOS pos={hwnd,after,x,y,cx,cy,flags};
+    if (!(flags&SWP_NOSENDCHANGING)) CallWindowProcW(proc,hwnd,WM_WINDOWPOSCHANGING,0,(LPARAM)&pos);
+    if (pos.hwnd!=hwnd || !position_flags_supported(pos.flags)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    RECT outer;
+    if (!GetWindowRect(hwnd,&outer)) return FALSE;
+    if (pos.flags&SWP_NOMOVE) { pos.x=outer.left; pos.y=outer.top; }
+    if (pos.flags&SWP_NOSIZE) { pos.cx=outer.right-outer.left; pos.cy=outer.bottom-outer.top; }
+    const BOOL move=pos.x!=outer.left || pos.y!=outer.top;
+    const BOOL resize=pos.cx!=outer.right-outer.left || pos.cy!=outer.bottom-outer.top;
+    if (resize && (pos.flags&SWP_NOREDRAW)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    unsigned geometry[4]={pos.x,pos.y,pos.cx,pos.cy};
+    if (!GuiRequest(hwnd,GUI_WINDOW_POSITION,WINDOW_POSITION_VALIDATE,geometry)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    if (!move && !resize) return TRUE;
+    if (resize && !DisplayResizeDC(DisplayWindowDC(hwnd),geometry[2],geometry[3])) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    /* The owning guest thread holds the only drawing context for this
+     * surface. No application callback runs between validation and commit. */
+    unsigned commit[4]={pos.x,pos.y,pos.cx,pos.cy};
+    if (!GuiRequest(hwnd,GUI_WINDOW_POSITION,WINDOW_POSITION_COMMIT,commit)) return FALSE;
+    if (!move) pos.flags|=SWP_NOMOVE|WINDOW_POSITION_NOCLIENTMOVE;
+    if (!resize) pos.flags|=SWP_NOSIZE|WINDOW_POSITION_NOCLIENTSIZE;
+    if (resize) InvalidateRect(hwnd,NULL,FALSE);
+    proc=window_procedure(hwnd);
+    if (proc) CallWindowProcW(proc,hwnd,WM_WINDOWPOSCHANGED,0,(LPARAM)&pos);
+    return TRUE;
+}
+
+BOOL WINAPI SetWindowPos(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,UINT flags)
+{
+    return set_top_level_window_position(hwnd,after,x,y,cx,cy,flags);
+}
+#endif
+
+BOOL WINAPI MoveWindow(HWND hwnd,INT x,INT y,INT cx,INT cy,BOOL repaint)
+{
+    const UINT flags=WINDOW_POSITION_REQUIRED|(repaint ? 0 : SWP_NOREDRAW);
+    return SetWindowPos(hwnd,NULL,x,y,cx,cy,flags);
+}
+
+#ifndef EXECUTE_USER32_CHILD_POSITION_FIXTURE
+static void top_level_position_changed(HWND hwnd,const WINDOWPOS *pos)
+{
+    if (pos->hwnd!=hwnd) return;
+    WNDPROC proc=window_procedure(hwnd);
+    POINT origin={0};
+    if (proc && !(pos->flags&WINDOW_POSITION_NOCLIENTMOVE) && ClientToScreen(hwnd,&origin))
+        CallWindowProcW(proc,hwnd,WM_MOVE,0,MAKELPARAM(origin.x,origin.y));
+    RECT rect;
+    if (!(pos->flags&WINDOW_POSITION_NOCLIENTSIZE) && (proc=window_procedure(hwnd)) &&
+        GetClientRect(hwnd,&rect))
+        CallWindowProcW(proc,hwnd,WM_SIZE,SIZE_RESTORED,MAKELPARAM(rect.right,rect.bottom));
+}
+#endif

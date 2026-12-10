@@ -112,6 +112,7 @@ enum window_service {
     GUI_WINDOW_PROCEDURE = 88,
     GUI_TRANSLATE_HOST_TEXT = 101,
     GUI_WINDOW_UPDATE_FLAGS = 102,
+    GUI_WINDOW_POSITION = 103,
     GUI_OPEN_VISIBLE_CHILD_FIXTURE = 89,
     GUI_UPDOWN_FIXTURE_SEND = 90,
     GUI_OWNER_MODAL_FIXTURE = 91,
@@ -136,6 +137,10 @@ enum guest_message_action {
     GUEST_MESSAGE_POST = 2,
     GUEST_MESSAGE_SET_TIMER = 3,
     GUEST_MESSAGE_KILL_TIMER = 4
+};
+enum window_position_action {
+    WINDOW_POSITION_VALIDATE = 0,
+    WINDOW_POSITION_COMMIT = 1
 };
 enum child_position_fixture_action {
     CHILD_POSITION_QUERY = 0,

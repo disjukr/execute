@@ -9,6 +9,7 @@ static UINT_PTR timer_id;
 static unsigned timer_hits;
 static unsigned shown_count, hidden_count;
 static unsigned paint_count;
+static unsigned moved_count, sized_count;
 
 static LRESULT WINAPI probe_window(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
@@ -18,6 +19,8 @@ static LRESULT WINAPI probe_window(HWND hwnd, UINT message, WPARAM wparam, LPARA
     }
     if (message == WM_APP + 4) return (LRESULT)(wparam ^ (WPARAM)lparam);
     if (message == WM_PAINT) ++paint_count;
+    if (message == WM_MOVE) ++moved_count;
+    if (message == WM_SIZE) ++sized_count;
     return DefWindowProcW(hwnd, message, wparam, lparam);
 }
 
@@ -142,6 +145,13 @@ int start(void)
         !UpdateWindow(hwnd) || paint_count != 1 ||
         !RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_NOCHILDREN | RDW_UPDATENOW) ||
         paint_count != 2) return 31;
+    RECT window, client;
+    const unsigned previous_move=moved_count, previous_size=sized_count;
+    if (!MoveWindow(hwnd, 30, 40, 230, 180, TRUE) ||
+        !GetWindowRect(hwnd, &window) || !GetClientRect(hwnd, &client) ||
+        window.left != 30 || window.top != 40 || window.right != 260 || window.bottom != 220 ||
+        client.right <= 0 || client.right >= 230 || client.bottom <= 0 || client.bottom >= 180 ||
+        moved_count != previous_move + 1 || sized_count != previous_size + 1) return 32;
     if (SetFocus(hwnd) == NULL && GetFocus() != hwnd) return 27;
     unsigned keydowns = 0;
     for (;;) {
