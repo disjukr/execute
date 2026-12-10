@@ -50,6 +50,10 @@ export interface ExecuteFileSystem {
   /** Create one directory atomically. Its parent must already exist. */
   createDirectory?(path: string): "created" | "exists" | "missingParent" |
     Promise<"created" | "exists" | "missingParent">;
+  /** Byte counts for the volume containing an existing guest directory.
+   * available and total reflect caller quotas; free counts all free bytes. */
+  diskSpace?(directory: string): Promise<{available: bigint; total: bigint; free: bigint} | undefined> |
+    {available: bigint; total: bigint; free: bigint} | undefined;
   /** Watch a guest directory. Resolve only once the watch and its initial
    * baseline are installed; reject rather than advertising a partial recursive
    * watch. Paths in events are absolute guest Windows paths. Only report

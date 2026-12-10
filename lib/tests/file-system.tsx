@@ -22,6 +22,10 @@ const saved = document.querySelector<HTMLOutputElement>("#saved")!;
 const fileSystem = {
   createDirectory: storage.createDirectory,
   stat: storage.stat,
+  diskSpace(path: string) {
+    return storage.stat(path)?.kind === "directory" ?
+      {available: 0x100000001n, total: 0x200000003n, free: 0x100000005n} : undefined;
+  },
   readFile(name: string) {
     if (name.toLowerCase() === path.toLowerCase()) {
       saved.dataset.exeReads = String(++exeReads);

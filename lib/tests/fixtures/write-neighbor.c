@@ -50,6 +50,14 @@ static const char *update(void)
         mkdir_guest(L"save.dat",NULL) || GetLastError()!=ERROR_ALREADY_EXISTS ||
         mkdir_guest(L"absent-parent\\child",NULL) || GetLastError()!=ERROR_PATH_NOT_FOUND)
         return "Create directory failed";
+    BOOL (WINAPI *space)(LPCWSTR,PULARGE_INTEGER,PULARGE_INTEGER,PULARGE_INTEGER) =
+        (void *)GetProcAddress(kb,"GetDiskFreeSpaceExW");
+    ULARGE_INTEGER available,total,free_bytes;
+    if (!space || !space(NULL,&available,&total,&free_bytes) || available.QuadPart!=0x100000001ULL ||
+        total.QuadPart!=0x200000003ULL || free_bytes.QuadPart!=0x100000005ULL ||
+        !space(L"Writer-cache",NULL,NULL,NULL) || space(L"unwritten.dat",NULL,&total,NULL) ||
+        GetLastError()!=ERROR_PATH_NOT_FOUND || total.QuadPart!=0x200000003ULL)
+        return "Disk space query failed";
     BOOL (WINAPI *extended)(LPCWSTR,GET_FILEEX_INFO_LEVELS,void *) =
         (void *)GetProcAddress(kb, "GetFileAttributesExW");
     WIN32_FILE_ATTRIBUTE_DATA info;

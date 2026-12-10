@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, readFile, realpath, rename, stat, unlink } from "node:fs/promises";
+import { mkdir, readFile, realpath, rename, stat, statfs, unlink } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join, win32 } from "node:path";
 import { createInterface } from "node:readline";
@@ -218,6 +218,15 @@ export function windowsHostPlugin(): Plugin {
           } finally { await unlink(tmp).catch(() => {}); }
           res.statusCode = 204;
           res.end();
+          return;
+        }
+        if (operation === "disk-space") {
+          const path = drivePath(url.searchParams.get("path"));
+          if (!(await stat(path)).isDirectory()) throw new HttpError(404, "Directory not found");
+          const fs = await statfs(path, { bigint: true });
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify({available: (fs.bavail * fs.bsize).toString(),
+            total: (fs.blocks * fs.bsize).toString(), free: (fs.bfree * fs.bsize).toString()}));
           return;
         }
         if (operation === "stat") {

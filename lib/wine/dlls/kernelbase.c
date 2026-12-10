@@ -72,6 +72,24 @@ BOOL WINAPI CreateDirectoryW(LPCWSTR name,LPSECURITY_ATTRIBUTES security)
     return !status;
 }
 
+BOOL WINAPI GetDiskFreeSpaceExW(LPCWSTR name,PULARGE_INTEGER available,PULARGE_INTEGER total,
+                                PULARGE_INTEGER free_bytes)
+{
+    WCHAR path[MAX_PATH];
+    /* Wine open_device_root uses the current drive root for a NULL name. */
+    DWORD length=GetFullPathNameW(name ? name : L"\\",MAX_PATH,path,NULL);
+    if (!length) { SetLastError(ERROR_PATH_NOT_FOUND); return FALSE; }
+    if (length>=MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return FALSE; }
+    while (length>3 && path[length-1]==L'\\') path[--length]=0;
+    struct { const WCHAR *path; ULONGLONG available,total,free_bytes; } query={path,0,0,0};
+    DWORD status=GuiRequest(NULL,GUI_DISK_SPACE,0,(unsigned *)&query);
+    if (status) { SetLastError(status); return FALSE; }
+    if (available) available->QuadPart=query.available;
+    if (total) total->QuadPart=query.total;
+    if (free_bytes) free_bytes->QuadPart=query.free_bytes;
+    return TRUE;
+}
+
 static DWORD query_file_attributes(LPCWSTR name, WIN32_FILE_ATTRIBUTE_DATA *info)
 {
     if (!name || !*name) { SetLastError(ERROR_PATH_NOT_FOUND); return INVALID_FILE_ATTRIBUTES; }

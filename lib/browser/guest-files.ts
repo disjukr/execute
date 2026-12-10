@@ -1,6 +1,7 @@
 import type { ExecuteFileSystem } from "./file-system";
 
 type Request =
+  | { op: "fileDiskSpace"; path: string; buffer: SharedArrayBuffer }
   | { op: "fileCreateDirectory"; path: string }
   | {
       op: "fileOpen";
@@ -71,7 +72,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
     if (!state.pending && !state.handles.size) volume.delete(key);
   }
   async function request(pid: number, q: Request): Promise<Reply> {
-    const byPath = q.op === "fileOpen" || q.op === "fileCreateDirectory";
+    const byPath = q.op === "fileOpen" || q.op === "fileCreateDirectory" || q.op === "fileDiskSpace";
     const file = byPath ? undefined : handles.get(q.handle);
     if (!byPath && file?.pid !== pid)
       return { status: INVALID_HANDLE };
@@ -87,6 +88,17 @@ export function guestFiles(fs: ExecuteFileSystem) {
     const result = state.tail
       .then(async (): Promise<Reply> => {
         if (disposed || exited.has(pid)) return { status: 6 };
+        if (q.op === "fileDiskSpace") {
+          if (!fs.diskSpace) return {status: 50};
+          const space = await fs.diskSpace(path);
+          if (!space) return {status: 3};
+          const counts = [space.available, space.total, space.free];
+          if (counts.some(n => typeof n !== "bigint" || n < 0n || n > 0xffffffffffffffffn) ||
+              space.available > space.free || space.available > space.total) return {status: 13};
+          const result = new DataView(q.buffer);
+          counts.forEach((bytes, i) => result.setBigUint64(i * 8, bytes, true));
+          return {status: 0};
+        }
         if (q.op === "fileCreateDirectory") {
           if (!fs.createDirectory) return { status: ACCESS_DENIED };
           const result = await fs.createDirectory(path);

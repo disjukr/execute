@@ -47,6 +47,12 @@ A custom file system implements `readFile(path)` and returns a `Blob`, `Uint8Arr
 
 Paths are absolute Windows drive paths. Implement case-insensitive lookup. The EXE starts in its containing directory unless `cwd` is supplied, and can use synchronous `CreateFileA/W`, `ReadFile`, `WriteFile`, and `CloseHandle`. Reuse the same `memoryFileSystem()` instance to retain changes between launches. To retain changes after a page reload, provide a persistent adapter. Windows file sharing checks apply to launches sharing the same adapter in this page.
 
+AMD64 guests can create directories through the optional `createDirectory(path)` provider.
+The in-memory filesystem implements this operation and exposes empty directories through
+`stat(path)`. For `GetDiskFreeSpaceExW`, supply `diskSpace(directory)` with the available,
+total and free byte counts as `bigint` values. The Windows development host reports the
+volume containing the directory and permits directory creation inside its configured write root.
+
 Serve the runtime assets from the same origin (`./execute-runtime/` by default) with the Wasm MIME type `application/wasm`. The browser requires WebAssembly memory64 and shared memory. Serve the page and Workers with these headers:
 
 ```http

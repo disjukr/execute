@@ -67,6 +67,12 @@ function HostTest() {
       const scope = new AbortController();
       processScope = scope;
       const fileSystem: ExecuteFileSystem = {
+        async diskSpace(path) {
+          const response = await post("disk-space?" + new URLSearchParams({path}), undefined, scope.signal, true);
+          if (!response) return undefined;
+          const {available, total, free} = await response.json();
+          return {available: BigInt(available), total: BigInt(total), free: BigInt(free)};
+        },
         async stat(path, fields) {
           if (wineGui && wineGuiNameFromPath(path)) return { kind: "file" };
           const query = new URLSearchParams({ path });

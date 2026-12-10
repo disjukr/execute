@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -83,6 +83,13 @@ try {
     assert.equal(await reply.json(), expected);
   }
   assert.ok((await stat(fixture("new directory"))).isDirectory());
+  const volumeURL = new URL("/__execute_windows_host/disk-space", host.origin);
+  volumeURL.searchParams.set("path", scratch);
+  const volume = await (await fetch(volumeURL, {method: "POST",
+    headers: {origin: host.origin, authorization: "Bearer " + host.hash.slice(1)}})).json();
+  const nativeVolume = await statfs(scratch, {bigint: true});
+  assert.equal(BigInt(volume.total), nativeVolume.blocks * nativeVolume.bsize);
+  assert.ok(BigInt(volume.available) <= BigInt(volume.free));
   const runtime = await fetch(new URL("/execute-runtime/process.wasm", url));
   assert.equal(runtime.headers.get("content-type"), "application/wasm", "Build the runtime before testing");
   await runtime.body?.cancel();
