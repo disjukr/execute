@@ -314,11 +314,18 @@ int start(void)
         paint_count != 2) return 31;
     RECT window, client;
     const unsigned previous_move=moved_count, previous_size=sized_count;
-    if (!MoveWindow(hwnd, 30, 40, 230, 180, TRUE) ||
+    WINDOWPLACEMENT placement={.length=sizeof(placement)};
+    if (!GetWindowPlacement(hwnd,&placement) || placement.showCmd!=SW_SHOWNORMAL ||
+        placement.ptMinPosition.x!=-1 || placement.ptMaxPosition.y!=-1) return 77;
+    placement.rcNormalPosition=(RECT){30,40,260,220};
+    placement.showCmd=SW_SHOWNOACTIVATE;
+    if (!SetWindowPlacement(hwnd,&placement) || !GetWindowPlacement(hwnd,&placement) ||
+        placement.rcNormalPosition.left!=30 || placement.rcNormalPosition.bottom!=220 ||
         !GetWindowRect(hwnd, &window) || !GetClientRect(hwnd, &client) ||
         window.left != 30 || window.top != 40 || window.right != 260 || window.bottom != 220 ||
         client.right <= 0 || client.right >= 230 || client.bottom <= 0 || client.bottom >= 180 ||
         moved_count != previous_move + 1 || sized_count != previous_size + 1) return 32;
+    if (!MoveWindow(hwnd,30,40,230,180,TRUE)) return 78;
     TRACKMOUSEEVENT outside={sizeof(outside),TME_LEAVE,hwnd,0};
     if (!TrackMouseEvent(&outside) || !PeekMessageW(&msg,hwnd,WM_MOUSELEAVE,WM_MOUSELEAVE,PM_REMOVE) ||
         msg.wParam || msg.lParam) return 47;

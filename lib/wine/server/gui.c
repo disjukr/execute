@@ -1290,9 +1290,27 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         w->frame_recorded=true;
         return 1;
     }
-    case GUI_RESIZE: {
+    case GUI_READ_NORMAL_PLACEMENT: {
+        if (!w->frame_recorded || w->in_destroy || w->parent!=display_desktop->top_window) return 0;
+        struct rectangle rect=w->window_rect;
+        if ((w->shared->info.style.ws&WS_MAXIMIZE) && w->normal_placement.right>w->normal_placement.left)
+            rect=w->normal_placement;
+        result[0]=rect.left; result[1]=rect.top;
+        result[2]=rect.right; result[3]=rect.bottom;
+        return 1;
+    }
+    case GUI_RESIZE:
+    case GUI_RESIZE_MAXIMIZED: {
         unsigned width=LOWORD(arg), height=HIWORD(arg);
         if (!width || !height || width>4096 || height>4096) return 0;
+        const bool maximized=!!(w->shared->info.style.ws&WS_MAXIMIZE);
+        if (op==GUI_RESIZE_MAXIMIZED) {
+            if (!maximized) w->normal_placement=w->window_rect;
+            w->window_rect.left=w->window_rect.top=0;
+        } else if (maximized && w->normal_placement.right>w->normal_placement.left) {
+            w->window_rect.left=w->normal_placement.left;
+            w->window_rect.top=w->normal_placement.top;
+        }
         w->client_rect=w->surface_rect=w->visible_rect=(struct rectangle){0,0,width,height};
         w->window_rect.right=w->window_rect.left+(int)width+w->frame_left+w->frame_right;
         w->window_rect.bottom=w->window_rect.top+(int)height+w->frame_top+w->frame_bottom;

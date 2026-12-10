@@ -859,6 +859,80 @@ BOOL WINAPI ShowWindow(HWND hwnd,INT command)
     return visible;
 }
 
+BOOL WINAPI GetWindowPlacement(HWND hwnd,WINDOWPLACEMENT *placement)
+{
+    if (!placement || placement->length!=sizeof(*placement)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    RECT rect;
+    if (!GetWindowRect(hwnd,&rect)) return FALSE;
+    const DWORD style=GetWindowLongW(hwnd,GWL_STYLE);
+    WINDOWPLACEMENT result={.length=sizeof(result),.showCmd=SW_SHOWNORMAL,
+        .ptMinPosition={-1,-1},.ptMaxPosition={-1,-1},.rcNormalPosition=rect};
+    if (style&WS_MAXIMIZE) {
+        unsigned normal[4];
+        if (!GuiRequest(hwnd,GUI_READ_NORMAL_PLACEMENT,0,normal)) return FALSE;
+        result.rcNormalPosition=(RECT){normal[0],normal[1],normal[2],normal[3]};
+        result.ptMaxPosition=(POINT){rect.left,rect.top};
+        result.showCmd=SW_SHOWMAXIMIZED;
+    } else if (style&WS_MINIMIZE) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    *placement=result;
+    return TRUE;
+}
+
+/* Wine win32u/window.c make_rect_onscreen only moves a normal placement
+ * when it entirely misses the work area. Execute has one zero-origin output. */
+static BOOL fit_window_placement(RECT *rect,INT *width,INT *height)
+{
+    const LONGLONG cx=(LONGLONG)rect->right-rect->left,cy=(LONGLONG)rect->bottom-rect->top;
+    if (cx<1 || cx>8192 || cy<1 || cy>8192) return FALSE;
+    MONITORINFO monitor={.cbSize=sizeof(monitor)};
+    HMONITOR handle=MonitorFromRect(rect,MONITOR_DEFAULTTONEAREST);
+    if (!handle || !GetMonitorInfoW(handle,&monitor)) return FALSE;
+    if (rect->right<=monitor.rcWork.left) rect->left=monitor.rcWork.left;
+    else if (rect->left>=monitor.rcWork.right) rect->left=monitor.rcWork.right-cx;
+    if (rect->bottom<=monitor.rcWork.top) rect->top=monitor.rcWork.top;
+    else if (rect->top>=monitor.rcWork.bottom) rect->top=monitor.rcWork.bottom-cy;
+    *width=cx;
+    *height=cy;
+    return TRUE;
+}
+
+BOOL WINAPI SetWindowPlacement(HWND hwnd,const WINDOWPLACEMENT *placement)
+{
+    if (!placement || placement->length!=sizeof(*placement)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!IsWindow(hwnd)) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    const DWORD style=GetWindowLongW(hwnd,GWL_STYLE);
+    if (placement->flags || (style&(WS_CHILD|WS_MINIMIZE|WS_MAXIMIZE)) ||
+        (placement->showCmd!=SW_HIDE && placement->showCmd!=SW_SHOWNORMAL &&
+         placement->showCmd!=SW_SHOW && placement->showCmd!=SW_SHOWNA &&
+         placement->showCmd!=SW_SHOWNOACTIVATE && placement->showCmd!=SW_RESTORE) ||
+        !((placement->ptMaxPosition.x==-1 && placement->ptMaxPosition.y==-1) ||
+          (!placement->ptMaxPosition.x && !placement->ptMaxPosition.y))) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    RECT rect=placement->rcNormalPosition;
+    INT width,height;
+    if (!fit_window_placement(&rect,&width,&height)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!SetWindowPos(hwnd,NULL,rect.left,rect.top,width,height,SWP_NOZORDER|SWP_NOACTIVATE)) return FALSE;
+    ShowWindow(hwnd,placement->showCmd==SW_RESTORE ? SW_SHOWNORMAL : placement->showCmd);
+    return IsWindow(hwnd) && IsWindowVisible(hwnd)==(placement->showCmd!=SW_HIDE);
+}
+
 /* Wine win32u/window.c toggles only WS_DISABLED, clears focus on disable,
  * and calls the owning window with cancel/enable notifications. */
 BOOL WINAPI EnableWindow(HWND hwnd,BOOL enable)
@@ -1195,8 +1269,9 @@ static LRESULT dispatch_message(const MSG *msg,BOOL ansi)
         __declspec(dllimport) BOOL DisplayResizeDC(HDC,int,int);
 #endif
         unsigned size=(unsigned)msg->lParam;
+        const unsigned resize=msg->wParam==SIZE_MAXIMIZED ? GUI_RESIZE_MAXIMIZED : GUI_RESIZE;
         if (!DisplayResizeDC(DisplayWindowDC(msg->hwnd),LOWORD(size),HIWORD(size)) ||
-            !GuiRequest(msg->hwnd,GUI_RESIZE,size,NULL)) return 0;
+            !GuiRequest(msg->hwnd,resize,size,NULL)) return 0;
         set_resize_state(msg);
         WNDPROC target=window_procedure(msg->hwnd);
         if (target) target(msg->hwnd,WM_SIZE,msg->wParam,size);
