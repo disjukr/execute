@@ -1,3 +1,6 @@
 LIBRARY shcore.dll
 EXPORTS
-SHCreateMemStream
+SHCreateMemStream @1
+SHStrDupW @2
+GetDpiForMonitor @3
+PathIsNetworkPathW=shlwapi.PathIsNetworkPathW @170 NONAME

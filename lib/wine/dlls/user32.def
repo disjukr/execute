@@ -131,3 +131,10 @@ PostMessageW @128
 SetTimer @129
 KillTimer @130
 GetSystemMetricsForDpi @131
+ShowWindow @132
+GetMenu @133
+GetSubMenu @134
+SendMessageW @135
+RegisterWindowMessageW @136
+LoadAcceleratorsW @137
+RegisterClassExW @138

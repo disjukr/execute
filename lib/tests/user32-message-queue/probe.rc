@@ -1,0 +1,5 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+17 ACCELERATORS
+BEGIN
+    65, 4001, VIRTKEY, CONTROL
+END

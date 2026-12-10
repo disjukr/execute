@@ -168,7 +168,7 @@ void start(void)
     send_notify=(send_notify_fn)GetProcAddress(GetModuleHandleW(L"user32.dll"),"SendMessageW");
     CHECK(first && send_notify && GetFocus()==root && IsWindowEnabled(root) && IsWindowVisible(first),4);
     const HMODULE provider=GetModuleHandleW(L"user32.dll");
-    CHECK(provider && !GetProcAddress(provider,"RegisterClassExW") && !GetProcAddress(provider,"CreateDialogIndirectParamW") &&
+    CHECK(provider && !GetProcAddress(provider,"CreateDialogIndirectParamW") &&
       !GetProcAddress(provider,"DefDlgProcW"),44);
     SetLastError(0);
     CHECK(!send_notify(first,WM_APP,0,0) && GetLastError()==ERROR_NOT_SUPPORTED,45);

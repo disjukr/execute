@@ -1,9 +1,23 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <shellscalingapi.h>
+
+HRESULT WINAPI SHStrDupW(const WCHAR *source, WCHAR **copy);
 
 static UINT_PTR timer_id;
 static unsigned timer_hits;
+static unsigned shown_count, hidden_count;
+
+static LRESULT WINAPI probe_window(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+{
+    if (message == WM_SHOWWINDOW) {
+        if (wparam) ++shown_count;
+        else ++hidden_count;
+    }
+    if (message == WM_APP + 4) return (LRESULT)(wparam ^ (WPARAM)lparam);
+    return DefWindowProcW(hwnd, message, wparam, lparam);
+}
 
 static void WINAPI timer_proc(HWND hwnd, UINT message, UINT_PTR id, DWORD ticks)
 {
@@ -78,13 +92,39 @@ static int check_brush(void)
 
 int start(void)
 {
-    WNDCLASSW cls = {0};
-    cls.lpfnWndProc = DefWindowProcW;
+    WNDCLASSEXW cls = {0};
+    cls.cbSize = sizeof(cls);
+    cls.style = CS_HREDRAW | CS_VREDRAW;
+    cls.lpfnWndProc = probe_window;
     cls.lpszClassName = L"ExecuteMessageProbe";
-    if (!RegisterClassW(&cls)) return 1;
+    if (!RegisterClassExW(&cls)) return 1;
+    HMENU menu = CreatePopupMenu();
+    HMENU submenu = CreatePopupMenu();
+    if (!menu || !submenu || !AppendMenuW(menu, MF_POPUP, (UINT_PTR)submenu, L"Popup")) return 18;
     HWND hwnd = CreateWindowExW(0, cls.lpszClassName, L"Message Probe", WS_OVERLAPPEDWINDOW,
-                                10, 10, 200, 150, NULL, NULL, NULL, NULL);
+                                10, 10, 200, 150, NULL, menu, NULL, NULL);
     if (!hwnd) return 2;
+    if (GetMenu(hwnd) != menu || GetSubMenu(menu, 0) != submenu || GetSubMenu(menu, 1)) return 19;
+    if (ShowWindow(hwnd, SW_SHOWNOACTIVATE) || !IsWindowVisible(hwnd) || shown_count != 1 ||
+        !ShowWindow(hwnd, SW_HIDE) || IsWindowVisible(hwnd) || hidden_count != 1) return 20;
+    if (SendMessageW(hwnd, WM_APP + 4, 0x9999888877776666ull, 0x12345678) !=
+        (LRESULT)(0x9999888877776666ull ^ 0x12345678)) return 21;
+    UINT x, y;
+    HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    if (!monitor || GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &x, &y) != S_OK ||
+        x != GetDpiForSystem() || y != x ||
+        GetDpiForMonitor(monitor, MDT_RAW_DPI, &x, &y) != HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED)) return 22;
+    UINT event = RegisterWindowMessageW(L"ExecuteMessageProbe.Event");
+    if (event < 0xc000 || RegisterWindowMessageW(L"executemessageprobe.event") != event) return 23;
+    HACCEL table = LoadAcceleratorsW(NULL, MAKEINTRESOURCEW(17));
+    ACCEL key;
+    if (!table || CopyAcceleratorTableW(table, &key, 1) != 1 ||
+        key.key != L'A' || key.cmd != 4001 ||
+        key.fVirt != (FVIRTKEY | FCONTROL) || !DestroyAcceleratorTable(table)) return 24;
+    WCHAR *copy;
+    if (SHStrDupW(L"DPI", &copy) != S_OK || !copy ||
+        copy[0] != L'D' || copy[1] != L'P' || copy[2] != L'I' || copy[3] ||
+        !HeapFree(GetProcessHeap(), 0, copy)) return 25;
     int status = check_messages(hwnd);
     if (!status) status = check_timer();
     if (!status) status = check_brush();

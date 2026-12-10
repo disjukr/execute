@@ -9,6 +9,7 @@
 #include <string.h>
 #include <initguid.h>
 #include <objidl.h>
+#include <shellscalingapi.h>
 
 #define TRACE(...) ((void)0)
 #define WARN(...) ((void)0)
@@ -40,3 +41,34 @@ static void *stream_recalloc(void *ptr, size_t count, size_t size)
 #define _recalloc stream_recalloc
 #include "wine-functions.inc"
 #include "wine-shcore-memory-stream.inc"
+
+static SIZE_T guest_wide_length(const WCHAR *source)
+{
+    const WCHAR *end = source;
+    while (*end) ++end;
+    return end - source;
+}
+
+static BOOL GetDpiForMonitorInternal(HMONITOR monitor, MONITOR_DPI_TYPE type, UINT *x, UINT *y)
+{
+    MONITORINFO info;
+    info.cbSize = sizeof(info);
+    if (!x || !y || (unsigned)type > MDT_RAW_DPI || !GetMonitorInfoW(monitor,&info)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (type != MDT_EFFECTIVE_DPI) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    /* The guest monitor has effective desktop DPI. No panel measurements
+     * enter the browser transport. */
+    *x = *y = GetDpiForSystem();
+    return TRUE;
+}
+
+#define lstrlenW guest_wide_length
+#define CoTaskMemAlloc(size) HeapAlloc(GetProcessHeap(),0,size)
+#include "wine-shcore-desktop.inc"
+#undef CoTaskMemAlloc
+#undef lstrlenW

@@ -218,6 +218,11 @@ UINT WINAPI RegisterClipboardFormatW(LPCWSTR name)
 {
     return RegisterUserAtom(name);
 }
+UINT WINAPI RegisterWindowMessageW(LPCWSTR name)
+{
+    /* Wine uses the same user atom table for both registered messages and clipboard formats. */
+    return RegisterUserAtom(name);
+}
 UINT WINAPI RegisterClipboardFormatA(LPCSTR name)
 {
     WCHAR wide[GUEST_USER_ATOM_NAME_MAX+1];
@@ -508,11 +513,31 @@ static ATOM register_window_class(LPCWSTR name,WNDPROC proc,HICON small,HICON la
     }
     return atom;
 }
-ATOM WINAPI RegisterClassExW(const WNDCLASSEXW *wc)
+static ATOM WINAPI register_class_ex_w(const WNDCLASSEXW *wc)
 {
     if (!wc || wc->cbSize!=sizeof(*wc) || !wc->lpfnWndProc || wc->cbClsExtra || wc->cbWndExtra) return 0;
     return register_window_class(wc->lpszClassName,wc->lpfnWndProc,wc->hIconSm,wc->hIcon,FALSE);
 }
+#ifdef _WIN64
+ATOM WINAPI RegisterClassExW(const WNDCLASSEXW *wc)
+{
+    if (!wc || wc->cbSize!=sizeof(*wc) || !wc->lpszClassName || !wc->lpfnWndProc) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    /* The ordinary server registers process-local class names and WndProcs.
+     * Its compact raster redraws the client on resize along either axis. */
+    if ((wc->hInstance && wc->hInstance!=GetModuleHandleW(NULL)) ||
+        (wc->style&~(CS_HREDRAW|CS_VREDRAW)) || wc->cbClsExtra || wc->cbWndExtra ||
+        wc->hCursor || wc->hbrBackground || wc->lpszMenuName) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return 0;
+    }
+    return register_class_ex_w(wc);
+}
+#else
+#define RegisterClassExW register_class_ex_w
+#endif
 ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
 {
     WCHAR name[256];
@@ -597,6 +622,52 @@ static void focus_window(HWND hwnd,WNDPROC proc)
         if (GetFocus()==hwnd) proc(hwnd,WM_SETFOCUS,(WPARAM)previous,0);
     }
 }
+#ifdef _WIN64
+BOOL WINAPI ShowWindow(HWND hwnd,INT command)
+{
+    const BOOL visible=IsWindowVisible(hwnd);
+    WNDPROC proc=window_procedure(hwnd);
+    if (!proc) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return FALSE; }
+    BOOL activate=FALSE,show=TRUE;
+    switch (command) {
+    case SW_HIDE: show=FALSE; break;
+    case SW_SHOWNA:
+    case SW_SHOWNOACTIVATE: break;
+    case SW_SHOW:
+    case SW_SHOWNORMAL:
+    case SW_SHOWDEFAULT: activate=TRUE; break;
+    default: SetLastError(ERROR_NOT_SUPPORTED); return visible;
+    }
+    if (show!=visible) {
+        proc(hwnd,WM_SHOWWINDOW,show,0);
+        if (!IsWindow(hwnd) || !GuiRequest(hwnd,show ? GUI_SHOW : GUI_HIDE,0,NULL)) return visible;
+        if (!show && (GetActiveWindow()==hwnd || GetFocus()==hwnd))
+            GuiRequest(hwnd,GUI_HOST_DEACTIVATE,0,NULL);
+    }
+    if (show) {
+        if (activate && IsWindowEnabled(hwnd)) {
+            proc=window_procedure(hwnd);
+            if (proc) focus_window(hwnd,proc);
+        }
+        InvalidateRect(hwnd,NULL,FALSE);
+    }
+    return visible;
+}
+
+HMENU WINAPI GetMenu(HWND hwnd)
+{
+    if (GetWindowLongPtrW(hwnd,GWL_STYLE)&WS_CHILD) return NULL;
+    HDC dc=DisplayWindowDC(hwnd);
+    return dc ? DisplayMenu(dc) : NULL;
+}
+
+HMENU WINAPI GetSubMenu(HMENU menu,INT position)
+{
+    if (position<0 || !menu || !HeapValidate(GetProcessHeap(),0,menu)) return NULL;
+    const struct display_menu_item *item=find_item(menu,position,MF_BYPOSITION);
+    return item ? item->submenu : NULL;
+}
+#endif
 #ifdef EXECUTE_USER32_VISIBLE_CHILD_FIXTURE
 /* Explicit first child profile: Unicode, owned, no nonclient decoration
  * or parent z-order controls. hMenu is the control ID, never an HMENU. */
@@ -846,7 +917,11 @@ HBRUSH WINAPI GetSysColorBrush(int index)
 #else
 HBRUSH WINAPI GetSysColorBrush(int index) { return NULL; }
 #endif
+#ifdef _WIN64
+#define RegisterClassExW register_class_ex_w
+#endif
 #include "wine-user32.inc"
+#undef RegisterClassExW
 
 static void set_resize_state(const MSG *msg)
 {
@@ -958,6 +1033,22 @@ static BOOL caption_target(HWND hwnd,WNDPROC *proc,BOOL *ansi,BOOL writing)
     *ansi=!!address[2];
     return *proc!=NULL;
 }
+#if !defined(EXECUTE_USER32_UPDOWN_FIXTURE) && !defined(EXECUTE_USER32_NOTIFY_FIXTURE) && !defined(EXECUTE_USER32_EDIT_FIXTURE)
+LRESULT WINAPI SendMessageW(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam)
+{
+    WNDPROC proc;
+    BOOL ansi;
+    if (hwnd==HWND_BROADCAST || hwnd==(HWND)(LONG_PTR)-1) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return 0;
+    }
+    /* The compact raw-procedure path shares a guest thread and an address
+     * space. Wine's ANSI conversion and cross-thread send queue are separate. */
+    if (!caption_target(hwnd,&proc,&ansi,TRUE)) return 0;
+    if (ansi) { SetLastError(ERROR_NOT_SUPPORTED); return 0; }
+    return CallWindowProcW(proc,hwnd,msg,wparam,lparam);
+}
+#endif
 static INT copy_caption(HWND hwnd,WNDPROC proc,BOOL source_ansi,BOOL output_ansi,void *out,INT cap)
 {
     if (out && cap<=0) return 0;
@@ -1114,6 +1205,9 @@ static LRESULT dlg_item_text_message(HWND dialog,INT id,UINT message,WPARAM wpar
 #undef SendDlgItemMessageW
 #include "user32-draw-text.h"
 #include "user32-accelerators.h"
+#define TRACE_(channel) TRACE
+#include "wine-user32-accelerators.inc"
+#undef TRACE_
 #endif
 LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
