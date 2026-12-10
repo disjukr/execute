@@ -117,9 +117,71 @@ static void report_error(DWORD error)
     _cputs(line);
 }
 
+static BOOL equal_restart_arg(const WCHAR *left,const WCHAR *right)
+{
+    while (*left && *left==*right) { ++left; ++right; }
+    return *left==*right;
+}
+
+static void check_restart(WCHAR mode)
+{
+    HMODULE kb=LoadLibraryW(L"kernelbase.dll");
+    HMODULE k32=GetModuleHandleW(L"kernel32.dll");
+    HRESULT (WINAPI *set)(PCWSTR,DWORD)=(void *)GetProcAddress(k32,"RegisterApplicationRestart");
+    HRESULT (WINAPI *query)(HANDLE,WCHAR *,DWORD *,DWORD *)=(void *)GetProcAddress(k32,"GetApplicationRestartSettings");
+    HRESULT (WINAPI *remove)(void)=(void *)GetProcAddress(k32,"UnregisterApplicationRestart");
+    if (!kb || !set || !query || !remove) ExitProcess(101);
+    const WCHAR args[]=L"/recover \"한글 notes.txt\"";
+    const DWORD count=sizeof(args)/sizeof(args[0]);
+    const HANDLE self=(HANDLE)-1;
+    const HRESULT missing=HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    DWORD length=0,flags=0;
+    if (query(self,NULL,&length,NULL)!=missing) ExitProcess(102);
+    if (mode==L'K') {
+        if (set(args,RESTART_NO_HANG)!=S_OK ||
+            WaitForSingleObject(GetCurrentThread(),1000)!=WAIT_TIMEOUT) ExitProcess(103);
+        ExitProcess(42);
+    }
+    if (set(args,RESTART_NO_CRASH|RESTART_NO_PATCH)!=S_OK || query(self,NULL,&length,&flags)!=S_OK ||
+        length!=count || flags!=(RESTART_NO_CRASH|RESTART_NO_PATCH)) ExitProcess(104);
+    WCHAR command[RESTART_MAX_CMD_LINE+2];
+    command[0]=L'X';
+    length=1;
+    if (query(self,command,&length,NULL)!=HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) ||
+        length!=count || command[0]!=L'X' || query(self,command,&length,NULL)!=S_OK ||
+        !equal_restart_arg(command,args) || set(L"invalid",16)!=E_INVALIDARG) ExitProcess(105);
+    for (unsigned i=0;i<RESTART_MAX_CMD_LINE+1;i++) command[i]=L'a';
+    command[RESTART_MAX_CMD_LINE+1]=0;
+    if (set(command,0)!=E_INVALIDARG || set(NULL,RESTART_NO_REBOOT)!=S_OK) ExitProcess(106);
+    STARTUPINFOW startup={.cb=sizeof(startup)};
+    PROCESS_INFORMATION child;
+    WCHAR child_command[]=L"K";
+    if (!CreateProcessW(L"C:\\Fixture\\attach-child.exe",child_command,NULL,NULL,FALSE,
+                        0,NULL,NULL,&startup,&child)) ExitProcess(107);
+    HRESULT result=missing;
+    for (unsigned i=0;i<1000 && result==missing;i++) {
+        length=sizeof(command)/sizeof(command[0]);
+        result=query(child.hProcess,command,&length,&flags);
+        if (result==missing) WaitForSingleObject(GetCurrentThread(),5);
+    }
+    if (result!=S_OK || !equal_restart_arg(command,args) || flags!=RESTART_NO_HANG)
+        ExitProcess(108);
+    if (WaitForSingleObject(child.hProcess,6000)!=WAIT_OBJECT_0) ExitProcess(109);
+    length=0;
+    if (query(child.hProcess,NULL,&length,NULL)!=missing || !CloseHandle(child.hThread) ||
+        !CloseHandle(child.hProcess)) ExitProcess(110);
+    if (query(self,NULL,&length,&flags)!=S_OK || length!=1 || flags!=RESTART_NO_REBOOT ||
+        remove()!=S_OK) ExitProcess(111);
+    length=0;
+    if (query(self,NULL,&length,NULL)!=missing || remove()!=S_OK) ExitProcess(112);
+    _cputs("restart:registration-query-isolation-and-removal\n");
+    ExitProcess(42);
+}
+
 void Start(void)
 {
     const WCHAR mode=*GetCommandLineW();
+    if (mode==L'T' || mode==L'K') check_restart(mode);
     if (mode==L'U') {
         static const WCHAR path[]=L"C:\\Fixture\\attach-control.dll";
         HMODULE kernelbase=LoadLibraryW(L"kernelbase.dll");

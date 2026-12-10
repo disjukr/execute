@@ -219,3 +219,6 @@ SetThreadpoolTimer @214
 WaitForThreadpoolTimerCallbacks @215
 CloseThreadpoolTimer @216
 SetThreadpoolTimerEx @217
+RegisterApplicationRestart @218
+GetApplicationRestartSettings @219
+UnregisterApplicationRestart @220

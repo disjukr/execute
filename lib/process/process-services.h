@@ -22,7 +22,8 @@ enum process_service {
     RPC_RELEASE_MUTANT = 20,
     RPC_RELEASE_SEMAPHORE = 21,
     RPC_DCOMP_QUERY_SHARED = 22,
-    RPC_DCOMP_DUP_SHARED = 23
+    RPC_DCOMP_DUP_SHARED = 23,
+    RPC_PROCESS_VM_READ_ID = 24
 };
 
 enum window_service {
@@ -136,6 +137,7 @@ enum window_service {
     GUI_MESSAGE_BEEP = 123,
     GUI_TASK_DIALOG = 124,
     GUI_WIN_EVENT = 125,
+    GUI_APPLICATION_RESTART = 128,
     GUI_OPEN_VISIBLE_CHILD_FIXTURE = 89,
     GUI_UPDOWN_FIXTURE_SEND = 90,
     GUI_OWNER_MODAL_FIXTURE = 91,
@@ -147,6 +149,14 @@ enum window_service {
     GUI_GUEST_MESSAGE = 99,
     GUI_GUEST_PRINT = 100,
     GUI_GUEST_RANDOM = 104
+};
+
+enum application_restart_operation {
+    APPLICATION_RESTART_SET = 0,
+    APPLICATION_RESTART_QUERY = 1,
+    APPLICATION_RESTART_REMOVE = 2,
+    APPLICATION_RESTART_COMMAND_LIMIT = 1024,
+    APPLICATION_RESTART_REPLY_BYTES = 2060
 };
 
 enum guest_win_event_action {

@@ -197,7 +197,19 @@
     ["SetThreadpoolTimer","kernelbase.SetThreadpoolTimer"],
     ["WaitForThreadpoolTimerCallbacks","kernelbase.WaitForThreadpoolTimerCallbacks"],
     ["CloseThreadpoolTimer","kernelbase.CloseThreadpoolTimer"],
-    ["SetThreadpoolTimerEx","kernelbase.SetThreadpoolTimerEx"]
+    ["SetThreadpoolTimerEx","kernelbase.SetThreadpoolTimerEx"],
+    ["RegisterApplicationRestart","kernelbase.RegisterApplicationRestart"],
+    ["GetApplicationRestartSettings","kernelbase.GetApplicationRestartSettings"],
+    ["UnregisterApplicationRestart","kernelbase.UnregisterApplicationRestart"],
+    ["FreeLibrary","kernelbase.FreeLibrary"],
+    ["OutputDebugStringW","kernelbase.OutputDebugStringW"],
+    ["DebugBreak","kernelbase.DebugBreak"],
+    ["DeleteFileW","kernelbase.DeleteFileW"],
+    ["GetFileInformationByHandle","kernelbase.GetFileInformationByHandle"],
+    ["FindFirstFileW","kernelbase.FindFirstFileW"],
+    ["FindNextFileW","kernelbase.FindNextFileW"],
+    ["FindClose","kernelbase.FindClose"],
+    ["GetDiskFreeSpaceExW","kernelbase.GetDiskFreeSpaceExW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

@@ -14,14 +14,15 @@ try {
   const cases=[["C","attach-control.dll"]];
   const query=new URL(location.href).searchParams;
   if (!query.has("control") && !query.has("unload")) cases.push(["R","attach-reject.dll"],["S","attach-control.dll"]);
-  if (query.has("unload")) cases.push(["U","attach-control.dll"],["B"],["F"]);
+  if (query.has("unload")) cases.push(["U","attach-control.dll"],["B"],["F"],["T","attach-control.dll"]);
   for (const [mode,dll] of cases) {
     const exe=dll ? "attach-fixture.exe" : "breakpoint.exe", image=await get(exe);
     const decoder=new TextDecoder();
     let output="";
     const files={ [folder+exe]:image };
     if (dll) files[folder+dll]=await get(dll);
-    if (!dll || mode==="U") files["kernelbase.dll"]=await get("assets/kernelbase.dll");
+    if (!dll || mode==="U" || mode==="T") files["kernelbase.dll"]=await get("assets/kernelbase.dll");
+    if (mode==="T") files[folder+"attach-child.exe"]=image;
     if (mode==="S") {
       files[folder+"attach-child.exe"]=image;
       files[folder+"attach-reject.dll"]=await get("attach-reject.dll");

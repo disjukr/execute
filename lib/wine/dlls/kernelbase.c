@@ -58,6 +58,7 @@ BOOL WINAPI SetCurrentDirectoryW(LPCWSTR input)
 #include "../../process/process-services.h"
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 #include "kernelbase-exact-find.h"
+#include "kernelbase-restart.h"
 
 __declspec(dllimport) NTSTATUS WINAPI LdrUnloadDll(HMODULE);
 

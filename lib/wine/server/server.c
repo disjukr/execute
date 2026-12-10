@@ -127,7 +127,9 @@ EXPORT("create") unsigned create(unsigned parent_tid)
     current = parent_tid ? get_ptid_entry(parent_tid) : NULL;
     clear_error();
     if (current) {
-        struct new_process_request request = {.machine=IMAGE_FILE_MACHINE_AMD64,.access=SYNCHRONIZE|QUERY};
+        struct new_process_request request = {
+            .machine=IMAGE_FILE_MACHINE_AMD64,.access=SYNCHRONIZE|QUERY|PROCESS_VM_READ
+        };
         struct new_process_reply child = {0};
         req_new_process(&request,&child);
         struct new_thread_reply initial = {0};
@@ -486,6 +488,13 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         struct get_process_info_reply reply = {0};
         req_get_process_info(&(struct get_process_info_request){.handle=handle}, &reply);
         result[0] = reply.exit_code;
+        break;
+    }
+    case RPC_PROCESS_VM_READ_ID: {
+        struct process *target=get_process_from_handle(handle,PROCESS_VM_READ);
+        if (!target) return get_error();
+        result[0]=get_process_id(target);
+        release_object(target);
         break;
     }
     case RPC_THREAD_EXIT_CODE: {
