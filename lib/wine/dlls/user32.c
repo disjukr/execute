@@ -545,6 +545,16 @@ ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
         !MultiByteToWideChar(CP_ACP,0,wc->lpszClassName,-1,name,ARRAY_SIZE(name))) return 0;
     return register_window_class(name,wc->lpfnWndProc,wc->hIconSm,wc->hIcon,TRUE);
 }
+static BOOL register_icon_image(HINSTANCE module,HRSRC image,const BYTE *entry,HICON icon,BOOL owned)
+{
+    const UINT_PTR bits=(UINT_PTR)LockResource(LoadResource(module,image));
+    const DWORD size=SizeofResource(module,image);
+    if (!bits || size<8) return FALSE;
+    const UINT64 handle=(UINT_PTR)icon;
+    unsigned fields[]={(unsigned)handle,(unsigned)(handle>>32),(unsigned)bits,(unsigned)((UINT64)bits>>32),
+        size,*(const DWORD *)entry,*(const DWORD *)(entry+4)};
+    return GuiRequest(NULL,GUI_ICON_RESOURCE,owned,fields);
+}
 static HICON resource_icon(HINSTANCE module,HRSRC group)
 {
     if (!group) return NULL;
@@ -553,13 +563,7 @@ static HICON resource_icon(HINSTANCE module,HRSRC group)
     if (!dir || size<20 || *(const WORD *)(dir+4)==0) return NULL;
     const BYTE *entry=dir+6;
     HRSRC image=FindResourceW(module,MAKEINTRESOURCEW(*(const WORD *)(entry+12)),MAKEINTRESOURCEW(3));
-    if(image) {
-        UINT_PTR bits=(UINT_PTR)LockResource(LoadResource(module,image));
-        UINT64 handle=(UINT_PTR)group;
-        unsigned fields[]={(unsigned)handle,(unsigned)(handle>>32),(unsigned)bits,(unsigned)((UINT64)bits>>32),
-            SizeofResource(module,image),*(const DWORD *)entry,*(const DWORD *)(entry+4)};
-        GuiRequest(NULL,GUI_ICON_RESOURCE,0,fields);
-    }
+    if (image) register_icon_image(module,image,entry,(HICON)group,FALSE);
     return (HICON)group;
 }
 HICON WINAPI LoadIconW(HINSTANCE mod,LPCWSTR name)
@@ -570,6 +574,63 @@ HICON WINAPI LoadIconA(HINSTANCE mod,LPCSTR name)
 {
     return mod ? resource_icon(mod,FindResourceA(mod,name,MAKEINTRESOURCEA(14))) : (HICON)name;
 }
+#ifdef _WIN64
+/* Wine cursoricon.c selects a group resource image by size and bit depth.
+ * Compact icons retain the decoded browser asset at a resource's native size. */
+HANDLE WINAPI LoadImageW(HINSTANCE module,LPCWSTR name,UINT type,INT width,INT height,UINT flags)
+{
+    if (!module || type!=IMAGE_ICON || width<0 || height<0 ||
+        (flags&~(LR_SHARED|LR_DEFAULTSIZE))) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    HRSRC group=FindResourceW(module,name,MAKEINTRESOURCEW(14));
+    if (!group) return NULL;
+    const BYTE *dir=LockResource(LoadResource(module,group));
+    const DWORD size=SizeofResource(module,group);
+    if (!dir || size<20 || *(const WORD *)dir || *(const WORD *)(dir+2)!=1) return NULL;
+    const UINT count=*(const WORD *)(dir+4);
+    if (!count || count>(size-6)/14) return NULL;
+    if (flags&LR_DEFAULTSIZE) {
+        if (!width) width=32;
+        if (!height) height=32;
+    }
+    if (!width) width=dir[6] ? dir[6] : 256;
+    if (!height) height=dir[7] ? dir[7] : 256;
+    const BYTE *best=NULL;
+    INT depth_diff=INT_MAX;
+    for (UINT i=0;i<count;i++) {
+        const BYTE *entry=dir+6+i*14;
+        if (width!=(entry[0] ? entry[0] : 256) || height!=(entry[1] ? entry[1] : 256)) continue;
+        const INT bits=*(const WORD *)(entry+6);
+        const INT difference=bits<=32 ? 32-bits : bits-32;
+        if (difference>=depth_diff) continue;
+        depth_diff=difference;
+        best=entry;
+    }
+    if (!best) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    HRSRC image=FindResourceW(module,MAKEINTRESOURCEW(*(const WORD *)(best+12)),MAKEINTRESOURCEW(3));
+    if (!image) return NULL;
+    const BOOL owned=!(flags&LR_SHARED);
+    HICON icon=owned ? HeapAlloc(GetProcessHeap(),0,1) : (HICON)image;
+    if (!icon || register_icon_image(module,image,best,icon,owned)) return icon;
+    if (owned) HeapFree(GetProcessHeap(),0,icon);
+    return NULL;
+}
+
+BOOL WINAPI DestroyIcon(HICON icon)
+{
+    if (!icon) return FALSE;
+    const UINT64 handle=(UINT_PTR)icon;
+    unsigned words[]={(unsigned)handle,(unsigned)(handle>>32)};
+    const unsigned kind=GuiRequest(NULL,GUI_ICON_DESTROY,0,words);
+    if (kind==2) return HeapFree(GetProcessHeap(),0,icon);
+    return kind==1;
+}
+#endif
 BOOL WINAPI GetCursorPos(POINT *point)
 {
     unsigned words[4];

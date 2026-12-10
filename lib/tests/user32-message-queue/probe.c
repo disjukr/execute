@@ -119,6 +119,18 @@ static int check_client_dc(HWND hwnd)
 
 int start(void)
 {
+    HINSTANCE module=GetModuleHandleW(NULL);
+    const LPCWSTR icon_name=MAKEINTRESOURCEW(101);
+    HICON shared=LoadIconW(module,icon_name);
+    HICON owned=LoadImageW(module,icon_name,IMAGE_ICON,0,0,LR_DEFAULTCOLOR);
+    HICON also_shared=LoadImageW(module,icon_name,IMAGE_ICON,0,0,LR_SHARED);
+    if (!shared || !owned || !also_shared) return !shared ? 37 : !owned ? 38 : 39;
+    if (owned==shared || owned==also_shared) return 40;
+    if (!DestroyIcon(owned)) return 43;
+    if (!DestroyIcon(shared)) return 41;
+    if (!DestroyIcon(shared)) return 45;
+    if (!DestroyIcon(also_shared)) return 46;
+    if (DestroyIcon(owned) || DestroyIcon((HICON)(ULONG_PTR)1)) return 44;
     WNDCLASSEXW cls = {0};
     cls.cbSize = sizeof(cls);
     cls.style = CS_HREDRAW | CS_VREDRAW;
