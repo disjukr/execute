@@ -6,7 +6,8 @@ import {memoryFileSystem} from "../browser/file-system.ts";
 const result = document.querySelector("#result");
 try {
   const mode = new URLSearchParams(location.search);
-  const filename = mode.has("throw") ? "ucrt-throw-probe.exe" : "bundled-dlls.exe";
+  const filename = mode.has("throw") ? "ucrt-throw-probe.exe" :
+    mode.has("message-box") ? "message-box.exe" : "bundled-dlls.exe";
   const path = "C:\\Apps\\" + filename;
   const image = await (await fetch("./" + filename)).blob();
   const webgl = !!new OffscreenCanvas(1,1).getContext("webgl2");

@@ -47,6 +47,8 @@ static void check_dialog_resources(void)
 {
     HMODULE user=GetModuleHandleW(L"user32.dll"), gdi=GetModuleHandleW(L"gdi32.dll"), exe=GetModuleHandleW(NULL);
     HWND (WINAPI *create)(HINSTANCE,LPCWSTR,HWND,DLGPROC,LPARAM)=(void *)required(user,"CreateDialogParamW");
+    HWND (WINAPI *indirect)(HINSTANCE,LPCDLGTEMPLATEW,HWND,DLGPROC,LPARAM)=
+        (void *)required(user,"CreateDialogIndirectParamW");
     INT_PTR (WINAPI *modal)(HINSTANCE,LPCWSTR,HWND,DLGPROC,LPARAM)=(void *)required(user,"DialogBoxParamW");
     resource_end_dialog=(void *)required(user,"EndDialog");
     HANDLE (WINAPI *add_font)(void *,DWORD,void *,DWORD *)=(void *)required(gdi,"AddFontMemResourceEx");
@@ -77,7 +79,18 @@ static void check_dialog_resources(void)
         IsWindow(resource_last_dialog) || !IsWindowEnabled(resource_owner) || resource_destroyed!=2)
         ExitProcess(229);
     if (modal(exe,L"ResourceModal",resource_owner,resource_dialog_proc,3)!=dialog_resource_result+1 ||
-        IsWindow(resource_last_dialog) || !IsWindowEnabled(resource_owner) || resource_destroyed!=3 ||
-        !DestroyWindow(resource_owner) || !remove_font(font))
+        IsWindow(resource_last_dialog) || !IsWindowEnabled(resource_owner) || resource_destroyed!=3)
         ExitProcess(230);
+    HRSRC template=FindResourceW(exe,MAKEINTRESOURCEW(203),MAKEINTRESOURCEW(5));
+    LPCDLGTEMPLATEW data=template ? LockResource(LoadResource(exe,template)) : NULL;
+    DWORD bytes=template ? SizeofResource(exe,template) : 0;
+    static DWORD template_copy[1024];
+    if (!data || !bytes || bytes>sizeof(template_copy) ||
+        indirect(exe,(LPCDLGTEMPLATEW)(UINT_PTR)4096,resource_owner,resource_dialog_proc,1) ||
+        indirect(exe,(LPCDLGTEMPLATEW)(UINT_PTR)1,resource_owner,resource_dialog_proc,1)) ExitProcess(235);
+    for (DWORD i=0;i<bytes;i++) ((BYTE *)template_copy)[i]=((const BYTE *)data)[i];
+    dialog=indirect(exe,(LPCDLGTEMPLATEW)template_copy,resource_owner,resource_dialog_proc,1);
+    if (!dialog || resource_initialized!=4 || !DestroyWindow(dialog) || resource_destroyed!=4 ||
+        !DestroyWindow(resource_owner) || !remove_font(font))
+        ExitProcess(236);
 }

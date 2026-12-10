@@ -1988,4 +1988,5 @@ LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #else
 #include "user32-dialog-runtime.h"
 #include "user32-dialog-window.h"
+#include "user32-message-box.h"
 #endif

@@ -12,6 +12,7 @@ struct guest_dialog_info {
     BOOL modal, ended, restore_owner, use_default_focus;
     INT_PTR result;
     HFONT font, owned_font;
+    BYTE *owned_template;
     UINT default_id;
     ULONG_PTR extra[3];
 };
@@ -22,6 +23,7 @@ static void dialog_release(struct guest_dialog_info *info)
 {
     if (InterlockedDecrement(&info->refs)) return;
     if (info->owned_font) DeleteObject(info->owned_font);
+    if (info->owned_template) HeapFree(GetProcessHeap(),0,info->owned_template);
     HeapFree(GetProcessHeap(),0,info);
 }
 
@@ -231,13 +233,10 @@ static BOOL dialog_create_controls(HWND hwnd, HINSTANCE module, struct dialog_re
     return TRUE;
 }
 
-static HWND dialog_create_resource(HINSTANCE module, LPCWSTR name, HWND owner, DLGPROC callback,
-                                  LPARAM param, BOOL modal, struct guest_dialog_info **retain)
+static HWND dialog_create_template(HINSTANCE module, const BYTE *bytes, DWORD size, HWND owner,
+                                  DLGPROC callback, LPARAM param, BOOL modal,
+                                  struct guest_dialog_info **retain)
 {
-    HRSRC entry=FindResourceW(module,name,MAKEINTRESOURCEW(5));
-    if (!entry) return NULL;
-    const BYTE *bytes=LockResource(LoadResource(module,entry));
-    DWORD size=SizeofResource(module,entry);
     struct dialog_reader items={bytes,size,0,bytes && size};
     struct dialog_resource resource={0};
     if (!read_dialog_resource(&items,&resource)) {
@@ -350,17 +349,45 @@ failure:
     return NULL;
 }
 
+static HWND dialog_create_resource(HINSTANCE module, LPCWSTR name, HWND owner, DLGPROC callback,
+                                  LPARAM param, BOOL modal, struct guest_dialog_info **retain)
+{
+    HRSRC entry=FindResourceW(module,name,MAKEINTRESOURCEW(5));
+    if (!entry) return NULL;
+    const BYTE *bytes=LockResource(LoadResource(module,entry));
+    return dialog_create_template(module,bytes,SizeofResource(module,entry),owner,callback,param,modal,retain);
+}
+
+static HWND dialog_create_indirect(HINSTANCE module, LPCDLGTEMPLATEW template, HWND owner,
+                                  DLGPROC callback, LPARAM param, BOOL modal, struct guest_dialog_info **retain)
+{
+    enum { snapshot_limit=65536 };
+    BYTE *bytes=HeapAlloc(GetProcessHeap(),0,snapshot_limit);
+    if (!bytes) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return NULL; }
+    struct { LPCDLGTEMPLATEW source; BYTE *target; } packet={template,bytes};
+    const DWORD size=GuiRequest(NULL,GUI_DIALOG_TEMPLATE_READ,snapshot_limit,(unsigned *)&packet);
+    HWND hwnd=dialog_create_template(module,bytes,size,owner,callback,param,modal,retain);
+    struct guest_dialog_info *info=dialog_lookup(hwnd);
+    if (info) {
+        info->owned_template=bytes;
+        dialog_release(info);
+    } else HeapFree(GetProcessHeap(),0,bytes);
+    return hwnd;
+}
+
 HWND WINAPI CreateDialogParamW(HINSTANCE module, LPCWSTR name, HWND owner, DLGPROC callback, LPARAM param)
 {
     return dialog_create_resource(module,name,owner,callback,param,FALSE,NULL);
 }
 
-INT_PTR WINAPI DialogBoxParamW(HINSTANCE module, LPCWSTR name, HWND owner, DLGPROC callback, LPARAM param)
+HWND WINAPI CreateDialogIndirectParamW(HINSTANCE module, LPCDLGTEMPLATEW template, HWND owner,
+                                     DLGPROC callback, LPARAM param)
 {
-    if (owner && !IsWindow(owner)) return 0;
-    struct guest_dialog_info *info;
-    HWND hwnd=dialog_create_resource(module,name,owner,callback,param,TRUE,&info);
-    if (!hwnd) return -1;
+    return dialog_create_indirect(module,template,owner,callback,param,FALSE,NULL);
+}
+
+static INT_PTR dialog_modal_loop(HWND hwnd, struct guest_dialog_info *info)
+{
     BOOL first_idle=TRUE;
     while (!info->ended && IsWindow(hwnd)) {
         MSG message;
@@ -398,6 +425,23 @@ INT_PTR WINAPI DialogBoxParamW(HINSTANCE module, LPCWSTR name, HWND owner, DLGPR
     dialog_restore_owner(info);
     dialog_release(info);
     return result;
+}
+
+INT_PTR WINAPI DialogBoxParamW(HINSTANCE module, LPCWSTR name, HWND owner, DLGPROC callback, LPARAM param)
+{
+    if (owner && !IsWindow(owner)) return 0;
+    struct guest_dialog_info *info;
+    HWND hwnd=dialog_create_resource(module,name,owner,callback,param,TRUE,&info);
+    return hwnd ? dialog_modal_loop(hwnd,info) : -1;
+}
+
+INT_PTR WINAPI DialogBoxIndirectParamW(HINSTANCE module, LPCDLGTEMPLATEW template, HWND owner,
+                                     DLGPROC callback, LPARAM param)
+{
+    if (owner && !IsWindow(owner)) return 0;
+    struct guest_dialog_info *info;
+    HWND hwnd=dialog_create_indirect(module,template,owner,callback,param,TRUE,&info);
+    return hwnd ? dialog_modal_loop(hwnd,info) : -1;
 }
 
 BOOL WINAPI EndDialog(HWND hwnd, INT_PTR result)

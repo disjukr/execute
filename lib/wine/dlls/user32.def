@@ -175,3 +175,7 @@ SetScrollInfo @172
 GetScrollInfo @173
 GetSystemMenu @174
 RemoveMenu @175
+MessageBoxW @176
+GetKeyboardLayout @177
+CreateDialogIndirectParamW @178
+DialogBoxIndirectParamW @179
