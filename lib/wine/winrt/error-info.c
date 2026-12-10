@@ -284,3 +284,18 @@ BOOL WINAPI RoOriginateErrorW(HRESULT error,UINT max_length,const WCHAR *message
     while (message && length<limit && message[length]) ++length;
     return originate_restricted_error(error,message,length);
 }
+
+HRESULT WINAPI RoGetMatchingRestrictedErrorInfo(HRESULT error,IRestrictedErrorInfo **info)
+{
+    if (!info) return E_INVALIDARG;
+    HRESULT status=GetRestrictedErrorInfo(info);
+    if (FAILED(status)) return status;
+    if (*info) {
+        if (((struct restricted_error *)*info)->code==error) return S_OK;
+        restricted_drop(*info);
+        *info=NULL;
+    }
+    if (SUCCEEDED(error)) return E_UNEXPECTED;
+    if (!originate_restricted_error(error,NULL,0)) return E_OUTOFMEMORY;
+    return GetRestrictedErrorInfo(info);
+}

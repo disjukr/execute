@@ -28,7 +28,8 @@ static void restricted_error_test(void)
     HRESULT (WINAPI *get)(IRestrictedErrorInfo **)=(void *)GetProcAddress(combase,"GetRestrictedErrorInfo");
     HRESULT (WINAPI *get_classic)(ULONG,IErrorInfo **)=(void *)GetProcAddress(combase,"GetErrorInfo");
     HRESULT (WINAPI *set_classic)(ULONG,IErrorInfo *)=(void *)GetProcAddress(combase,"SetErrorInfo");
-    check(originate && set && get && get_classic && set_classic,153);
+    HRESULT (WINAPI *matching)(HRESULT,IRestrictedErrorInfo **)=(void *)GetProcAddress(combase,"RoGetMatchingRestrictedErrorInfo");
+    check(originate && set && get && get_classic && set_classic && matching,153);
     IRestrictedErrorInfo *restricted=(void *)1;
     check(set(NULL)==S_OK && get(&restricted)==S_FALSE && !restricted,154);
     HSTRING message=NULL;
@@ -43,6 +44,14 @@ static void restricted_error_test(void)
     check(get(&restricted)==S_OK && restricted,158);
     restricted->lpVtbl->Release(restricted);
     check(get(&restricted)==S_FALSE && !restricted,159);
+    check(matching(E_ACCESSDENIED,&restricted)==S_OK && restricted && set(restricted)==S_OK,160);
+    IRestrictedErrorInfo *same=NULL;
+    check(matching(E_ACCESSDENIED,&same)==S_OK && same==restricted,161);
+    same->lpVtbl->Release(same);
+    check(set(restricted)==S_OK && matching(E_FAIL,&same)==S_OK && same && same!=restricted,162);
+    restricted->lpVtbl->Release(restricted);
+    same->lpVtbl->Release(same);
+    check(matching(S_OK,&same)==E_UNEXPECTED && !same && get(&same)==S_FALSE,163);
 }
 static void result(const WCHAR *name,HRESULT expected,unsigned code)
 {
