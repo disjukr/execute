@@ -93,6 +93,7 @@ static void top_level_position_changed(HWND hwnd,const WINDOWPOS *pos)
     RECT rect;
     if (!(pos->flags&WINDOW_POSITION_NOCLIENTSIZE) && (proc=window_procedure(hwnd)) &&
         GetClientRect(hwnd,&rect))
-        CallWindowProcW(proc,hwnd,WM_SIZE,SIZE_RESTORED,MAKELPARAM(rect.right,rect.bottom));
+        CallWindowProcW(proc,hwnd,WM_SIZE,(GetWindowLongW(hwnd,GWL_STYLE)&WS_MAXIMIZE) ? SIZE_MAXIMIZED : SIZE_RESTORED,
+                        MAKELPARAM(rect.right,rect.bottom));
 }
 #endif

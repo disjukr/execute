@@ -161,7 +161,11 @@ enum guest_clipboard_action {
 };
 enum window_position_action {
     WINDOW_POSITION_VALIDATE = 0,
-    WINDOW_POSITION_COMMIT = 1
+    WINDOW_POSITION_COMMIT = 1,
+    WINDOW_POSITION_VALIDATE_MAXIMIZE = 2,
+    WINDOW_POSITION_MAXIMIZE = 3,
+    WINDOW_POSITION_VALIDATE_RESTORE = 4,
+    WINDOW_POSITION_RESTORE = 5
 };
 enum child_position_fixture_action {
     CHILD_POSITION_QUERY = 0,

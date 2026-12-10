@@ -886,19 +886,42 @@ BOOL WINAPI GetWindowPlacement(HWND hwnd,WINDOWPLACEMENT *placement)
 
 /* Wine win32u/window.c make_rect_onscreen only moves a normal placement
  * when it entirely misses the work area. Execute has one zero-origin output. */
-static BOOL fit_window_placement(RECT *rect,INT *width,INT *height)
+static BOOL fit_window_placement(RECT *rect,INT *width,INT *height,RECT *work)
 {
     const LONGLONG cx=(LONGLONG)rect->right-rect->left,cy=(LONGLONG)rect->bottom-rect->top;
     if (cx<1 || cx>8192 || cy<1 || cy>8192) return FALSE;
     MONITORINFO monitor={.cbSize=sizeof(monitor)};
     HMONITOR handle=MonitorFromRect(rect,MONITOR_DEFAULTTONEAREST);
     if (!handle || !GetMonitorInfoW(handle,&monitor)) return FALSE;
+    *work=monitor.rcWork;
     if (rect->right<=monitor.rcWork.left) rect->left=monitor.rcWork.left;
     else if (rect->left>=monitor.rcWork.right) rect->left=monitor.rcWork.right-cx;
     if (rect->bottom<=monitor.rcWork.top) rect->top=monitor.rcWork.top;
     else if (rect->top>=monitor.rcWork.bottom) rect->top=monitor.rcWork.bottom-cy;
     *width=cx;
     *height=cy;
+    return TRUE;
+}
+
+static BOOL apply_placement_mode(HWND hwnd,INT x,INT y,INT width,INT height,BOOL maximize)
+{
+    const unsigned validate=maximize ? WINDOW_POSITION_VALIDATE_MAXIMIZE : WINDOW_POSITION_VALIDATE_RESTORE;
+    const unsigned commit=maximize ? WINDOW_POSITION_MAXIMIZE : WINDOW_POSITION_RESTORE;
+    unsigned geometry[]={x,y,width,height};
+    if (!GuiRequest(hwnd,GUI_WINDOW_POSITION,validate,geometry)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    if (!DisplayResizeDC(DisplayWindowDC(hwnd),geometry[2],geometry[3])) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    unsigned position[]={x,y,width,height};
+    if (!GuiRequest(hwnd,GUI_WINDOW_POSITION,commit,position)) return FALSE;
+    const WINDOWPOS changed={hwnd,NULL,x,y,width,height,SWP_NOACTIVATE|SWP_NOZORDER};
+    WNDPROC proc=window_procedure(hwnd);
+    if (proc) CallWindowProcW(proc,hwnd,WM_WINDOWPOSCHANGED,0,(LPARAM)&changed);
+    if (IsWindow(hwnd)) InvalidateRect(hwnd,NULL,FALSE);
     return TRUE;
 }
 
@@ -913,23 +936,33 @@ BOOL WINAPI SetWindowPlacement(HWND hwnd,const WINDOWPLACEMENT *placement)
         return FALSE;
     }
     const DWORD style=GetWindowLongW(hwnd,GWL_STYLE);
-    if (placement->flags || (style&(WS_CHILD|WS_MINIMIZE|WS_MAXIMIZE)) ||
+    const BOOL entering_max=placement->showCmd==SW_SHOWMAXIMIZED;
+    const BOOL was_max=!!(style&WS_MAXIMIZE);
+    if (placement->flags || (style&(WS_CHILD|WS_MINIMIZE)) || (entering_max && was_max) ||
+        (entering_max && !(style&WS_MAXIMIZEBOX)) ||
         (placement->showCmd!=SW_HIDE && placement->showCmd!=SW_SHOWNORMAL &&
          placement->showCmd!=SW_SHOW && placement->showCmd!=SW_SHOWNA &&
-         placement->showCmd!=SW_SHOWNOACTIVATE && placement->showCmd!=SW_RESTORE) ||
+         placement->showCmd!=SW_SHOWNOACTIVATE && placement->showCmd!=SW_RESTORE && !entering_max) ||
         !((placement->ptMaxPosition.x==-1 && placement->ptMaxPosition.y==-1) ||
           (!placement->ptMaxPosition.x && !placement->ptMaxPosition.y))) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
     }
     RECT rect=placement->rcNormalPosition;
+    RECT work;
     INT width,height;
-    if (!fit_window_placement(&rect,&width,&height)) {
+    if (!fit_window_placement(&rect,&width,&height,&work)) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    if (!SetWindowPos(hwnd,NULL,rect.left,rect.top,width,height,SWP_NOZORDER|SWP_NOACTIVATE)) return FALSE;
-    ShowWindow(hwnd,placement->showCmd==SW_RESTORE ? SW_SHOWNORMAL : placement->showCmd);
+    if (was_max) {
+        if (!apply_placement_mode(hwnd,rect.left,rect.top,width,height,FALSE)) return FALSE;
+    } else if (!SetWindowPos(hwnd,NULL,rect.left,rect.top,width,height,SWP_NOZORDER|SWP_NOACTIVATE))
+        return FALSE;
+    if (entering_max && !apply_placement_mode(hwnd,work.left,work.top,work.right-work.left,work.bottom-work.top,TRUE))
+        return FALSE;
+    const UINT command=entering_max ? SW_SHOW : placement->showCmd==SW_RESTORE ? SW_SHOWNORMAL : placement->showCmd;
+    ShowWindow(hwnd,command);
     return IsWindow(hwnd) && IsWindowVisible(hwnd)==(placement->showCmd!=SW_HIDE);
 }
 

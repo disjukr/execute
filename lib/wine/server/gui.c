@@ -547,16 +547,27 @@ EXPORT("windowPosition") int window_position(unsigned tid,unsigned hwnd,unsigned
     if (!current || !display_desktop || !w || w->thread!=current || w->handle!=hwnd ||
         w->parent!=display_desktop->top_window || !w->frame_recorded || !w->has_surface_geometry ||
         w->in_destroy || w->dwm_cloaked || w->shared->ansi || modal_input_blocked(w) ||
-        (w->shared->info.style.ws&(WS_CHILD|WS_MINIMIZE|WS_MAXIMIZE)) ||
-        (w->shared->info.style.ex&WS_EX_LAYERED) || action>WINDOW_POSITION_COMMIT) return 0;
+        (w->shared->info.style.ws&(WS_CHILD|WS_MINIMIZE)) ||
+        (w->shared->info.style.ex&WS_EX_LAYERED) || action>WINDOW_POSITION_RESTORE) return 0;
+    const unsigned style=w->shared->info.style.ws;
+    const bool maximize=action==WINDOW_POSITION_VALIDATE_MAXIMIZE || action==WINDOW_POSITION_MAXIMIZE;
+    const bool restore=action==WINDOW_POSITION_VALIDATE_RESTORE || action==WINDOW_POSITION_RESTORE;
+    if (restore!=!!(style&WS_MAXIMIZE) ||
+        ((maximize || restore) && !(style&WS_MAXIMIZEBOX))) return 0;
     if (x<SHRT_MIN || x>SHRT_MAX || y<SHRT_MIN || y>SHRT_MAX ||
         width<1 || width>8192 || height<1 || height>8192) return 0;
     const int client_width=width-w->frame_left-w->frame_right;
     const int client_height=height-w->frame_top-w->frame_bottom;
     if (client_width<1 || client_width>4096 || client_height<1 || client_height>4096) return 0;
-    if (action==WINDOW_POSITION_COMMIT) {
+    if (action==WINDOW_POSITION_COMMIT || action==WINDOW_POSITION_MAXIMIZE || action==WINDOW_POSITION_RESTORE) {
+        if (maximize) w->normal_placement=w->window_rect;
         w->window_rect=(struct rectangle){x,y,x+width,y+height};
         w->client_rect=w->surface_rect=w->visible_rect=(struct rectangle){0,0,client_width,client_height};
+        if (maximize || restore) {
+            SHARED_WRITE_BEGIN(w->shared,window_shm_t) {
+                shared->info.style.ws=maximize ? style|WS_MAXIMIZE : style&~WS_MAXIMIZE;
+            } SHARED_WRITE_END;
+        }
     }
     result[0]=x;
     result[1]=y;

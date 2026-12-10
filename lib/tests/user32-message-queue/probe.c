@@ -326,6 +326,19 @@ int start(void)
         client.right <= 0 || client.right >= 230 || client.bottom <= 0 || client.bottom >= 180 ||
         moved_count != previous_move + 1 || sized_count != previous_size + 1) return 32;
     if (!MoveWindow(hwnd,30,40,230,180,TRUE)) return 78;
+    placement.showCmd=SW_SHOWMAXIMIZED;
+    if (!SetWindowPlacement(hwnd,&placement) || !GetWindowPlacement(hwnd,&placement) ||
+        placement.showCmd!=SW_SHOWMAXIMIZED || placement.rcNormalPosition.left!=30 ||
+        placement.rcNormalPosition.bottom!=220 || !GetWindowRect(hwnd,&window) ||
+        window.left || window.top || window.right<=260) return 79;
+    do {
+        if (GetMessageW(&msg,NULL,0,0)!=TRUE) return 80;
+        DispatchMessageW(&msg);
+    } while (msg.message!=WM_KEYDOWN || msg.wParam!=VK_F2);
+    placement.showCmd=SW_RESTORE;
+    if (!SetWindowPlacement(hwnd,&placement) || !GetWindowPlacement(hwnd,&placement) ||
+        placement.showCmd!=SW_SHOWNORMAL || !GetWindowRect(hwnd,&window) ||
+        window.left!=30 || window.top!=40 || window.right!=260 || window.bottom!=220) return 81;
     TRACKMOUSEEVENT outside={sizeof(outside),TME_LEAVE,hwnd,0};
     if (!TrackMouseEvent(&outside) || !PeekMessageW(&msg,hwnd,WM_MOUSELEAVE,WM_MOUSELEAVE,PM_REMOVE) ||
         msg.wParam || msg.lParam) return 47;
