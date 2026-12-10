@@ -1653,10 +1653,14 @@ INT WINAPI InternalGetWindowText(HWND hwnd,LPWSTR text,INT capacity)
     return capacity>0 ? ReadWindowCaption(hwnd,text,capacity) : 0;
 }
 
-/* Use the Wine GetDlgItem -> synchronous SendMessageW route for the text
- * family only. No general message sends, marshaling or hook dispatch. */
+/* Use Wine's synchronous child dispatch for the supported text and button
+ * messages. The same-thread Unicode path does not need marshaling. */
 LRESULT WINAPI SendDlgItemMessageW(HWND dialog,INT id,UINT message,WPARAM wparam,LPARAM lparam)
 {
+    if (message==BM_SETCHECK || message==BM_GETCHECK) {
+        const HWND child=GetDlgItem(dialog,id);
+        return child ? SendMessageW(child,message,wparam,lparam) : 0;
+    }
     if (!is_caption_message(message)) {
         SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
         return 0;
@@ -1988,5 +1992,6 @@ LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #else
 #include "user32-dialog-runtime.h"
 #include "user32-dialog-window.h"
+#include "wine-user32-dialog-buttons.inc"
 #include "user32-message-box.h"
 #endif

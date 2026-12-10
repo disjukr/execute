@@ -1,6 +1,7 @@
 static HWND resource_owner, resource_last_dialog;
 static HFONT resource_control_font;
 static UINT resource_initialized, resource_destroyed;
+static UINT resource_button_state[2];
 static BOOL (WINAPI *resource_end_dialog)(HWND, INT_PTR);
 static const INT_PTR dialog_resource_result=0x1234567880001020LL;
 
@@ -11,6 +12,12 @@ static LRESULT CALLBACK resource_control_proc(HWND hwnd, UINT msg, WPARAM wp, LP
         return 0;
     }
     if (msg==WM_GETDLGCODE) return DLGC_BUTTON|DLGC_DEFPUSHBUTTON;
+    if (msg==BM_SETCHECK || msg==BM_GETCHECK) {
+        UINT *state=&resource_button_state[GetDlgCtrlID(hwnd)==206];
+        if (msg==BM_GETCHECK) return *state;
+        *state=wp;
+        return 0;
+    }
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
 
@@ -83,6 +90,9 @@ static void check_dialog_resources(void)
         ExitProcess(230);
     HRSRC template=FindResourceW(exe,MAKEINTRESOURCEW(203),MAKEINTRESOURCEW(5));
     LPCDLGTEMPLATEW data=template ? LockResource(LoadResource(exe,template)) : NULL;
+    BOOL (WINAPI *check)(HWND,int,UINT)=(void *)required(user,"CheckDlgButton");
+    UINT (WINAPI *checked)(HWND,int)=(void *)required(user,"IsDlgButtonChecked");
+    BOOL (WINAPI *radio)(HWND,int,int,int)=(void *)required(user,"CheckRadioButton");
     DWORD bytes=template ? SizeofResource(exe,template) : 0;
     static DWORD template_copy[1024];
     if (!data || !bytes || bytes>sizeof(template_copy) ||
@@ -90,7 +100,16 @@ static void check_dialog_resources(void)
         indirect(exe,(LPCDLGTEMPLATEW)(UINT_PTR)1,resource_owner,resource_dialog_proc,1)) ExitProcess(235);
     for (DWORD i=0;i<bytes;i++) ((BYTE *)template_copy)[i]=((const BYTE *)data)[i];
     dialog=indirect(exe,(LPCDLGTEMPLATEW)template_copy,resource_owner,resource_dialog_proc,1);
-    if (!dialog || resource_initialized!=4 || !DestroyWindow(dialog) || resource_destroyed!=4 ||
+    if (!dialog || resource_initialized!=4) ExitProcess(236);
+    HWND other=CreateWindowExW(0,MAKEINTRESOURCEW(atom),L"Second control",WS_CHILD,3,3,15,15,
+        dialog,(HMENU)206,exe,NULL);
+    if (!other) ExitProcess(237);
+    if (!check(dialog,205,BST_INDETERMINATE) || checked(dialog,205)!=BST_INDETERMINATE) ExitProcess(238);
+    if (!radio(dialog,205,206,206) || checked(dialog,205)!=BST_UNCHECKED || checked(dialog,206)!=BST_CHECKED)
+        ExitProcess(239);
+    if (!radio(dialog,205,205,205) || checked(dialog,205)!=BST_CHECKED || checked(dialog,206)!=BST_CHECKED)
+        ExitProcess(240);
+    if (!DestroyWindow(dialog) || resource_destroyed!=4 ||
         !DestroyWindow(resource_owner) || !remove_font(font))
         ExitProcess(236);
 }
