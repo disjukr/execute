@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -54,7 +54,7 @@ try {
       { find: /^@disjukr\/execute$/, replacement: join(root, "lib", "browser", "index.tsx") },
       { find: /^@disjukr\/execute\/style\.css$/, replacement: join(root, "lib", "browser", "style.css") },
     ] },
-    server: { port: 0 },
+    server: { port: 0, watch: null, hmr: false },
   });
   let url;
   const prefix = "Windows host test: ";
@@ -65,6 +65,15 @@ try {
   await server.listen();
   console.log = originalLog;
   assert.ok(url, "Vite should announce its authenticated development URL");
+  const host = new URL(url);
+  const metadataURL = new URL("/__execute_windows_host/stat", host.origin);
+  metadataURL.searchParams.set("path", fixture("success.exe"));
+  const reply = await fetch(metadataURL, {method: "POST",
+    headers: {origin: host.origin, authorization: "Bearer " + host.hash.slice(1)}});
+  assert.equal(reply.status, 200);
+  const metadata = await reply.json(), native = await stat(fixture("success.exe"), {bigint: true});
+  assert.equal(metadata.size, Number(native.size));
+  assert.equal(BigInt(metadata.lastWriteTime), (native.mtimeNs + 11644473600000000000n) / 100n);
   const runtime = await fetch(new URL("/execute-runtime/process.wasm", url));
   assert.equal(runtime.headers.get("content-type"), "application/wasm", "Build the runtime before testing");
   await runtime.body?.cancel();

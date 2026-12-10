@@ -208,7 +208,7 @@ export function windowsHostPlugin(): Plugin {
         }
         if (operation === "stat") {
           const path = drivePath(url.searchParams.get("path"));
-          const info = await stat(path).catch((error: NodeJS.ErrnoException) => {
+          const info = await stat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
             if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
             throw error;
           });
@@ -218,7 +218,12 @@ export function windowsHostPlugin(): Plugin {
           const kind = info.isDirectory() ? "directory" : "file";
           const temporary = url.searchParams.get("temporary") === "1"
             ? await helper.request({ operation: "temporaryAttribute", path }) : undefined;
-          res.end(JSON.stringify({ kind, temporary: typeof temporary === "boolean" ? temporary : undefined }));
+          // Keep FILETIME's 100 ns precision across the JSON bridge.
+          const fileTime = (unixNs: bigint) => ((unixNs + 11644473600000000000n) / 100n).toString();
+          res.end(JSON.stringify({ kind, temporary: typeof temporary === "boolean" ? temporary : undefined,
+            size: kind === "directory" ? 0 : Number(info.size),
+            creationTime: fileTime(info.birthtimeNs), lastAccessTime: fileTime(info.atimeNs),
+            lastWriteTime: fileTime(info.mtimeNs) }));
           return;
         }
         if (operation === "wine-gui") {
