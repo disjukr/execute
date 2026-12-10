@@ -2358,7 +2358,8 @@ static int step(int single_slice) {
         return 2;
     }
     if (slot < 2 || slot % 2 || slot > 2*IMPORT_COUNT) {
-        if (breakpoint_opcode!=0xcc || regs.is_compat) return -KW_EV_BREAKPOINT;
+        if (breakpoint_opcode!=0xcc || regs.is_compat || !single_slice || active->software_dispatching)
+            return -KW_EV_BREAKPOINT;
         dispatch_guest_breakpoint();
         return 0;
     }
