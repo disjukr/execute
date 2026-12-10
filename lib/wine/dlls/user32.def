@@ -186,3 +186,6 @@ MessageBeep @183
 ExecuteReadImageListIcon @184
 SystemParametersInfoForDpi @185
 ExecuteTaskDialogPanel @186
+SetWinEventHook @187
+UnhookWinEvent @188
+NotifyWinEvent @189

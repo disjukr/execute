@@ -18,5 +18,11 @@ static const struct object_ops thread_input_ops = {.size=sizeof(struct thread_in
 #define set_process_default_desktop(...) ((void)0)
 #define set_fd_events(...) __builtin_trap() /* browser session has no queue fd */
 
-/* This display profile has no synchronous sent messages. */
-#define receive_message(...) __builtin_trap()
+/* The only sent-message payload exposed by this display profile is the
+ * fixed-size, out-of-context WinEvent record. */
+static struct winevent_msg_data winevent_reply;
+static void receive_winevent_data(void *data,data_size_t size)
+{
+    memcpy(&winevent_reply,data,size);
+    free(data);
+}

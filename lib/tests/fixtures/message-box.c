@@ -1,6 +1,66 @@
 #include <windows.h>
 
 static unsigned transitions;
+static HWND event_window;
+static HWINEVENTHOOK event_hook;
+static DWORD event_owner,event_sender;
+static unsigned event_count;
+static void (WINAPI *notify_event)(DWORD,HWND,LONG,LONG);
+static BOOL (WINAPI *unhook_event)(HWINEVENTHOOK);
+
+static void CALLBACK event_callback(HWINEVENTHOOK hook,DWORD event,HWND hwnd,LONG object,LONG child,
+    DWORD thread,DWORD time)
+{
+    if (hook!=event_hook || hwnd!=event_window || event!=EVENT_OBJECT_VALUECHANGE ||
+        object!=OBJID_CLIENT || child!=(LONG)event_count+3 || thread!=event_sender ||
+        GetCurrentThreadId()!=event_owner) ExitProcess(68);
+    event_count++;
+    if (event_count==2 && !PostMessageW(event_window,WM_APP+35,0,0)) ExitProcess(70);
+}
+
+static DWORD WINAPI send_event(void *delay)
+{
+    if (unhook_event(event_hook)) ExitProcess(69);
+    if (WaitForSingleObject(delay,20)!=WAIT_TIMEOUT) ExitProcess(75);
+    event_sender=GetCurrentThreadId();
+    notify_event(EVENT_OBJECT_VALUECHANGE,event_window,OBJID_CLIENT,4);
+    return 0;
+}
+
+static void check_events(HWND owner)
+{
+    const HMODULE user=GetModuleHandleW(L"user32.dll");
+    HWINEVENTHOOK (WINAPI *set)(DWORD,DWORD,HMODULE,WINEVENTPROC,DWORD,DWORD,DWORD)=
+        (void *)GetProcAddress(user,"SetWinEventHook");
+    notify_event=(void *)GetProcAddress(user,"NotifyWinEvent");
+    unhook_event=(void *)GetProcAddress(user,"UnhookWinEvent");
+    if (!set || !notify_event || !unhook_event) ExitProcess(71);
+    event_window=owner;
+    event_owner=event_sender=GetCurrentThreadId();
+    event_hook=set(EVENT_OBJECT_VALUECHANGE,EVENT_OBJECT_VALUECHANGE,NULL,event_callback,
+        GetCurrentProcessId(),0,WINEVENT_OUTOFCONTEXT);
+    HWINEVENTHOOK skip=set(EVENT_OBJECT_VALUECHANGE,EVENT_OBJECT_VALUECHANGE,NULL,event_callback,
+        0,0,WINEVENT_SKIPOWNPROCESS|WINEVENT_SKIPOWNTHREAD);
+    if (!event_hook || !skip) ExitProcess(72);
+    notify_event(EVENT_OBJECT_NAMECHANGE,owner,OBJID_CLIENT,99);
+    notify_event(EVENT_OBJECT_VALUECHANGE,owner,OBJID_CLIENT,3);
+    if (event_count) ExitProcess(73);
+    MSG msg;
+    PeekMessageW(&msg,owner,WM_APP+35,WM_APP+35,PM_NOREMOVE);
+    if (event_count!=1) ExitProcess(74);
+    HANDLE delay=CreateEventW(NULL,FALSE,FALSE,NULL);
+    HANDLE worker=delay ? CreateThread(NULL,0,send_event,delay,0,NULL) : NULL;
+    if (!worker) ExitProcess(75);
+    do { if (GetMessageW(&msg,NULL,0,0)<=0) ExitProcess(76); }
+    while (msg.message!=WM_APP+35);
+    if (event_count!=2 || WaitForSingleObject(worker,5000)!=WAIT_OBJECT_0 ||
+        !CloseHandle(worker) || !CloseHandle(delay)) ExitProcess(77);
+    notify_event(EVENT_OBJECT_VALUECHANGE,owner,OBJID_CLIENT,99);
+    if (!unhook_event(event_hook) || !unhook_event(skip) || unhook_event(event_hook)) ExitProcess(78);
+    PeekMessageW(&msg,NULL,0,0,PM_REMOVE);
+    if (event_count!=2) ExitProcess(79);
+}
+
 static LRESULT CALLBACK owner_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
     if (msg==WM_ENABLE) {
@@ -17,6 +77,7 @@ void start(void)
     HWND owner=CreateWindowExW(0,MAKEINTRESOURCEW(atom),L"Owner",WS_POPUP|WS_VISIBLE,10,10,120,90,
         NULL,NULL,NULL,NULL);
     if (!owner) ExitProcess(62);
+    check_events(owner);
     HKL (WINAPI *keyboard_layout)(DWORD)=(void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),"GetKeyboardLayout");
     DWORD locale=0;
     if (!GetLocaleInfoW(LOCALE_USER_DEFAULT,LOCALE_ILANGUAGE|LOCALE_RETURN_NUMBER,(WCHAR *)&locale,2) ||

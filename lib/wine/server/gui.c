@@ -16,6 +16,7 @@ struct obj_locator get_shared_object_locator(volatile void *shm)
 }
 #include "wine-gui.inc"
 #include "gui-clipboard.h"
+#include "gui-win-event.h"
 
 struct desktop *get_thread_desktop(struct thread *thread, unsigned int access)
 {
@@ -36,6 +37,7 @@ static void dispose_queue(struct object *obj)
     LIST_FOR_EACH_ENTRY_SAFE(timer,next,&q->pending_timers,struct timer,entry) free_timer(q,timer);
     LIST_FOR_EACH_ENTRY_SAFE(timer,next,&q->expired_timers,struct timer,entry) free_timer(q,timer);
     empty_msg_list(&q->msg_list[POST_MESSAGE]);
+    empty_msg_list(&q->msg_list[SEND_MESSAGE]);
     free_shared_object(q->shared);
     if (q->sync) release_object(q->sync);
     release_object(q->input);
@@ -117,6 +119,7 @@ static void release_display_window(struct window *w)
 }
 static void gui_thread_cleanup(struct thread *thread)
 {
+    release_thread_win_events(thread);
     if (guest_clipboard.open_thread==thread) close_guest_clipboard();
     user_handle_t handle=0;
     struct window *w;
@@ -1706,6 +1709,15 @@ static unsigned read_message(unsigned tid,unsigned flags,unsigned hwnd,unsigned 
         req_get_message(&(struct get_message_request){.flags=flags,.get_win=hwnd,.get_first=first,.get_last=last,
                         .wake_mask=QS_ALLINPUT,.changed_mask=QS_ALLINPUT},&reply);
         if (get_error()) return 0;
+        if (reply.type==MSG_WINEVENT) {
+            /* An unhook cancels records already queued for that handle. */
+            struct guest_win_event *hook=get_user_object(winevent_reply.hook,NTUSER_OBJ_HOOK);
+            if (!hook || hook->owner!=current || hook->proc!=winevent_reply.hook_proc) continue;
+            result[0]=reply.win; result[1]=reply.msg; result[2]=reply.wparam; result[3]=reply.lparam;
+            result[4]=winevent_reply.tid; result[5]=reply.time; result[6]=winevent_reply.hook;
+            result[7]=winevent_reply.hook_proc; result[8]=winevent_reply.hook_proc>>32;
+            return 2;
+        }
         if (reply.type!=MSG_HARDWARE) break;
         /* Hardware already enqueued against an owner before modal entry can
          * never be returned to its now-disabled HWND, even from a PM_NOREMOVE

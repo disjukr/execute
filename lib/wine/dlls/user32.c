@@ -1312,11 +1312,20 @@ static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT fl
     unsigned result[9]={first,first || last ? last : UINT_MAX,flags};
     if (filter==(HWND)(LONG_PTR)-1) filter=(HWND)(UINT_PTR)UINT_MAX;
     do {
-        if (!GuiRequest(filter,GUI_GUEST_MESSAGE,action,result)) return FALSE;
-        *msg=(MSG){.hwnd=(HWND)(UINT_PTR)result[1],.message=result[0],
-            .wParam=(UINT64)result[4]<<32|result[2],.lParam=(UINT64)result[5]<<32|result[3],
-            .time=result[6],.pt={(LONG)result[7],(LONG)result[8]}};
-        if (!(flags&PM_REMOVE) || msg->message!=WM_LBUTTONDOWN || activate_mouse_window(msg->hwnd)) return TRUE;
+        const unsigned received=GuiRequest(filter,GUI_GUEST_MESSAGE,action,result);
+        if (!received) return FALSE;
+        /* Wine processes WinEvents like sent messages, even in a filtered
+         * PM_NOREMOVE peek. The ordinary caller never observes a WinEvent MSG. */
+        if (received==2) {
+            WINEVENTPROC proc=(WINEVENTPROC)((UINT64)result[8]<<32|result[7]);
+            proc((HWINEVENTHOOK)(UINT_PTR)result[6],result[1],(HWND)(UINT_PTR)result[0],
+                (LONG)result[2],(LONG)result[3],result[4],result[5]);
+        } else {
+            *msg=(MSG){.hwnd=(HWND)(UINT_PTR)result[1],.message=result[0],
+                .wParam=(UINT64)result[4]<<32|result[2],.lParam=(UINT64)result[5]<<32|result[3],
+                .time=result[6],.pt={(LONG)result[7],(LONG)result[8]}};
+            if (!(flags&PM_REMOVE) || msg->message!=WM_LBUTTONDOWN || activate_mouse_window(msg->hwnd)) return TRUE;
+        }
         result[0]=first;
         result[1]=first || last ? last : UINT_MAX;
         result[2]=flags;
@@ -2005,4 +2014,5 @@ LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #include "wine-user32-dialog-buttons.inc"
 #include "user32-message-box.h"
 #include "user32-system-parameters.h"
+#include "user32-win-event.h"
 #endif

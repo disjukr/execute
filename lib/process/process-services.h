@@ -132,6 +132,7 @@ enum window_service {
     GUI_DIALOG_TEMPLATE_READ = 119,
     GUI_MESSAGE_BEEP = 123,
     GUI_TASK_DIALOG = 124,
+    GUI_WIN_EVENT = 125,
     GUI_OPEN_VISIBLE_CHILD_FIXTURE = 89,
     GUI_UPDOWN_FIXTURE_SEND = 90,
     GUI_OWNER_MODAL_FIXTURE = 91,
@@ -143,6 +144,12 @@ enum window_service {
     GUI_GUEST_MESSAGE = 99,
     GUI_GUEST_PRINT = 100,
     GUI_GUEST_RANDOM = 104
+};
+
+enum guest_win_event_action {
+    GUEST_WIN_EVENT_REGISTER = 0,
+    GUEST_WIN_EVENT_UNREGISTER = 1,
+    GUEST_WIN_EVENT_NOTIFY = 2
 };
 enum guest_print_action {
     GUEST_PRINT_PROFILE = 0,
