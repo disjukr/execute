@@ -4,7 +4,9 @@
 #define INITGUID
 #include <windows.h>
 #include <oleauto.h>
+#include <winstring.h>
 #include <stdint.h>
+#include "restricted-error-abi.h"
 
 /* Use the same FLS cleanup path as the rest of the guest runtime. */
 static volatile LONG error_slot = FLS_OUT_OF_INDEXES;
@@ -106,4 +108,163 @@ HRESULT WINAPI SetErrorInfo(ULONG reserved, IErrorInfo *info)
     }
     release_error_info(prev);
     return S_OK;
+}
+
+static const IID restricted_error_id={0x82ba7092,0x4c88,0x427d,{0xa7,0xbc,0x16,0xdd,0x93,0xfe,0xb6,0x7e}};
+static const IRestrictedErrorInfoVtbl restricted_error_vtbl;
+static const IErrorInfoVtbl classic_restricted_vtbl;
+
+struct restricted_error {
+    IRestrictedErrorInfo iface;
+    IErrorInfo classic;
+    LONG refs;
+    HRESULT code;
+    UINT chars;
+    WCHAR generic[512];
+    WCHAR message[512];
+};
+
+static struct restricted_error *restricted_from_classic(IErrorInfo *classic)
+{
+    return CONTAINING_RECORD(classic,struct restricted_error,classic);
+}
+
+static HRESULT WINAPI restricted_query(IRestrictedErrorInfo *iface,REFIID iid,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    struct restricted_error *object=(struct restricted_error *)iface;
+    if (equal_iid(iid,&IID_IUnknown) || equal_iid(iid,&IID_IErrorInfo))
+        *out=&object->classic;
+    else if (equal_iid(iid,&restricted_error_id))
+        *out=iface;
+    else return E_NOINTERFACE;
+    InterlockedIncrement(&object->refs);
+    return S_OK;
+}
+
+static ULONG WINAPI restricted_add(IRestrictedErrorInfo *iface)
+{
+    return InterlockedIncrement(&((struct restricted_error *)iface)->refs);
+}
+
+static ULONG WINAPI restricted_drop(IRestrictedErrorInfo *iface)
+{
+    ULONG remaining=InterlockedDecrement(&((struct restricted_error *)iface)->refs);
+    if (!remaining) error_free(iface);
+    return remaining;
+}
+
+static HMODULE restricted_automation(void)
+{
+    HMODULE module=GetModuleHandleW(L"oleaut32.dll");
+    return module ? module : LoadLibraryW(L"oleaut32.dll");
+}
+
+static HRESULT WINAPI restricted_details(IRestrictedErrorInfo *iface,BSTR *description,HRESULT *code,
+                                         BSTR *message,BSTR *capability_sid)
+{
+    if (!description || !code || !message || !capability_sid) return E_POINTER;
+    struct restricted_error *object=(struct restricted_error *)iface;
+    *description=*message=*capability_sid=NULL;
+    *code=object->code;
+    HMODULE module=restricted_automation();
+    if (!module) return E_NOTIMPL;
+    BSTR (WINAPI *alloc)(LPCOLESTR,UINT)=(void *)GetProcAddress(module,"SysAllocStringLen");
+    void (WINAPI *release)(BSTR)=(void *)GetProcAddress(module,"SysFreeString");
+    if (!alloc || !release) return E_NOTIMPL;
+    BSTR generic=error_alloc_bstr(object->generic);
+    if (!generic) return E_OUTOFMEMORY;
+    BSTR text=alloc(object->message,object->chars);
+    if (!text) { release(generic); return E_OUTOFMEMORY; }
+    *description=generic;
+    *message=text;
+    return S_OK;
+}
+
+static HRESULT WINAPI restricted_reference(IRestrictedErrorInfo *iface,BSTR *reference)
+{
+    if (!reference) return E_POINTER;
+    *reference=NULL;
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI restricted_classic_query(IErrorInfo *iface,REFIID iid,void **out)
+{ return restricted_query(&restricted_from_classic(iface)->iface,iid,out); }
+static ULONG WINAPI restricted_classic_add(IErrorInfo *iface)
+{ return restricted_add(&restricted_from_classic(iface)->iface); }
+static ULONG WINAPI restricted_classic_drop(IErrorInfo *iface)
+{ return restricted_drop(&restricted_from_classic(iface)->iface); }
+static HRESULT WINAPI restricted_classic_guid(IErrorInfo *iface,GUID *guid)
+{
+    if (!guid) return E_POINTER;
+    *guid=(GUID){0};
+    return S_OK;
+}
+static HRESULT WINAPI restricted_classic_empty(IErrorInfo *iface,BSTR *out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    return S_OK;
+}
+static HRESULT WINAPI restricted_classic_description(IErrorInfo *iface,BSTR *out)
+{
+    if (!out) return E_POINTER;
+    *out=error_alloc_bstr(restricted_from_classic(iface)->generic);
+    return *out ? S_OK : E_OUTOFMEMORY;
+}
+static HRESULT WINAPI restricted_classic_context(IErrorInfo *iface,DWORD *context)
+{
+    if (!context) return E_POINTER;
+    *context=0;
+    return S_OK;
+}
+static const IRestrictedErrorInfoVtbl restricted_error_vtbl={
+    restricted_query,restricted_add,restricted_drop,restricted_details,restricted_reference,
+};
+static const IErrorInfoVtbl classic_restricted_vtbl={
+    restricted_classic_query,restricted_classic_add,restricted_classic_drop,restricted_classic_guid,
+    restricted_classic_empty,restricted_classic_description,restricted_classic_empty,restricted_classic_context,
+};
+
+HRESULT WINAPI SetRestrictedErrorInfo(IRestrictedErrorInfo *info)
+{
+    if (!info) return SetErrorInfo(0,NULL);
+    if (info->lpVtbl!=&restricted_error_vtbl) return E_INVALIDARG;
+    return SetErrorInfo(0,&((struct restricted_error *)info)->classic);
+}
+
+HRESULT WINAPI GetRestrictedErrorInfo(IRestrictedErrorInfo **info)
+{
+    if (!info) return E_INVALIDARG;
+    *info=NULL;
+    IErrorInfo *classic;
+    HRESULT status=GetErrorInfo(0,&classic);
+    if (status!=S_OK) return status;
+    if (classic->lpVtbl==&classic_restricted_vtbl) {
+        *info=&restricted_from_classic(classic)->iface;
+        return S_OK; /* Transfer the reference that GetErrorInfo returned. */
+    }
+    IErrorInfo_Release(classic);
+    return S_FALSE;
+}
+
+BOOL WINAPI RoOriginateError(HRESULT error,HSTRING message)
+{
+    if (SUCCEEDED(error)) return FALSE;
+    struct restricted_error *object=error_alloc(sizeof(*object));
+    if (!object) return FALSE;
+    object->iface.lpVtbl=&restricted_error_vtbl;
+    object->classic.lpVtbl=&classic_restricted_vtbl;
+    object->code=error;
+    object->refs=1;
+    DWORD flags=FORMAT_MESSAGE_FROM_SYSTEM|FORMAT_MESSAGE_IGNORE_INSERTS|FORMAT_MESSAGE_MAX_WIDTH_MASK;
+    UINT chars=FormatMessageW(flags,NULL,error,0,object->generic,ARRAYSIZE(object->generic),NULL);
+    if (!chars) chars=FormatMessageW(flags,NULL,E_FAIL,0,object->generic,ARRAYSIZE(object->generic),NULL);
+    const WCHAR *text=message ? WindowsGetStringRawBuffer(message,&chars) : object->generic;
+    object->chars=min(chars,ARRAYSIZE(object->message)-1);
+    for (UINT i=0;i<object->chars;++i) object->message[i]=text[i];
+    HRESULT status=SetRestrictedErrorInfo(&object->iface);
+    restricted_drop(&object->iface);
+    return SUCCEEDED(status);
 }

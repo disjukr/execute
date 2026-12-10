@@ -4,7 +4,9 @@
 #include <roapi.h>
 #include <winstring.h>
 #include <objbase.h>
+#include <oleauto.h>
 #include <stdint.h>
+#include "../../wine/winrt/restricted-error-abi.h"
 
 NTSYSAPI LONG NTAPI RtlCreateActivationContext(void **,const ACTCTXW *);
 NTSYSAPI LONG NTAPI RtlActivateActivationContext(ULONG,void *,ULONG_PTR *);
@@ -17,6 +19,31 @@ static const WCHAR class_name[]=L"Execute.Fixture.Counter", dll_name[]=L"execute
 
 static void check(BOOL value,unsigned code) { if (!value) ExitProcess(code); }
 static unsigned length(const WCHAR *p) { unsigned n=0; while (*p++) ++n; return n; }
+
+static void restricted_error_test(void)
+{
+    HMODULE combase=GetModuleHandleW(L"combase.dll");
+    BOOL (WINAPI *originate)(HRESULT,HSTRING)=(void *)GetProcAddress(combase,"RoOriginateError");
+    HRESULT (WINAPI *set)(IRestrictedErrorInfo *)=(void *)GetProcAddress(combase,"SetRestrictedErrorInfo");
+    HRESULT (WINAPI *get)(IRestrictedErrorInfo **)=(void *)GetProcAddress(combase,"GetRestrictedErrorInfo");
+    HRESULT (WINAPI *get_classic)(ULONG,IErrorInfo **)=(void *)GetProcAddress(combase,"GetErrorInfo");
+    HRESULT (WINAPI *set_classic)(ULONG,IErrorInfo *)=(void *)GetProcAddress(combase,"SetErrorInfo");
+    check(originate && set && get && get_classic && set_classic,153);
+    IRestrictedErrorInfo *restricted=(void *)1;
+    check(set(NULL)==S_OK && get(&restricted)==S_FALSE && !restricted,154);
+    HSTRING message=NULL;
+    check(WindowsCreateString(L"guest error",11,&message)==S_OK &&
+          !originate(S_OK,message) && originate(E_ACCESSDENIED,message) &&
+          WindowsDeleteString(message)==S_OK,155);
+    check(get(&restricted)==S_OK && restricted && set(restricted)==S_OK,156);
+    restricted->lpVtbl->Release(restricted);
+    IErrorInfo *classic=NULL;
+    check(get_classic(0,&classic)==S_OK && classic && set_classic(0,classic)==S_OK,157);
+    IErrorInfo_Release(classic);
+    check(get(&restricted)==S_OK && restricted,158);
+    restricted->lpVtbl->Release(restricted);
+    check(get(&restricted)==S_FALSE && !restricted,159);
+}
 static void result(const WCHAR *name,HRESULT expected,unsigned code)
 {
     HSTRING id=NULL;
@@ -253,6 +280,7 @@ void start(void)
     check(RoInitialize(RO_INIT_SINGLETHREADED)==S_FALSE,4);
     check(RoInitialize(RO_INIT_MULTITHREADED)==RPC_E_CHANGED_MODE,5);
     hstring_self_test();
+    restricted_error_test();
     hstring_text_ops();
     result(class_name,REGDB_E_CLASSNOTREG,6);
     check(!GetModuleHandleW(dll_name),7);
