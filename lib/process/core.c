@@ -435,6 +435,32 @@ EXPORT("process_call") unsigned process_call(unsigned op, unsigned handle, unsig
 }
 
 
+__attribute__((import_module("browser"),import_name("fileInformation")))
+unsigned browser_file_information(unsigned handle, unsigned set_eof, uint64_t *value);
+
+static unsigned file_information(int set_eof, uint64_t handle, uintptr_t iosb,
+                                 uintptr_t buffer, unsigned size, unsigned info_class)
+{
+    /* FilePositionInformation for a synchronous guest handle, FileEndOfFileInformation
+     * for a writable handle. Both structures contain one LARGE_INTEGER. */
+    if (info_class != (set_eof ? 20u : 14u)) return 0xc0000003;
+    if (handle > UINT32_MAX) return 0xc0000008;
+    if (size < sizeof(uint64_t)) return 0xc0000004;
+    if (!guest_can_access(iosb,16,WRITE) || !guest_can_access(buffer,8,set_eof ? READ : WRITE))
+        return 0xc0000005;
+    uint64_t value=0;
+    if (set_eof) guest_read(&value,buffer,8);
+    if ((int64_t)value < 0) return 0xc000000d;
+    unsigned status=browser_file_information((unsigned)handle,set_eof,&value);
+    uint64_t result[2]={status,0};
+    if (!status && !set_eof) {
+        guest_write(buffer,&value,8);
+        result[1]=8;
+    }
+    guest_write(iosb,result,sizeof(result));
+    return status;
+}
+
 /* AMD64 NtQueryObject for the guest Composition type. Follow the pinned
  * Wine NT layouts; other guest/host objects are not queried by this port. */
 static unsigned query_composition_object(uint64_t handle,unsigned cls,uintptr_t out,unsigned length,uintptr_t used)
@@ -2524,6 +2550,11 @@ static int step(int single_slice) {
     case NT_PROTECT:
         regs.gpr[0]=nt_memory_call(VM_PROTECT,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
                                    stack_argument(40),0);
+        break;
+    case NT_QUERY_FILE_INFO:
+    case NT_SET_FILE_INFO:
+        regs.gpr[0]=file_information(service == NT_SET_FILE_INFO, regs.gpr[1], regs.gpr[2],
+                                     regs.gpr[8], (unsigned)regs.gpr[9], stack_argument(40));
         break;
     case NT_QUERY_OBJECT:
         regs.gpr[0]=query_composition_object(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));

@@ -16,6 +16,10 @@ void start(void)
     HANDLE file = CreateFileW(L"execute-write-proof.bin", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     if (file == INVALID_HANDLE_VALUE) ExitProcess(7);
     if (!WriteFile(file, value, sizeof(value), &written, NULL) || written != sizeof(value)) ExitProcess(8);
+    HMODULE kb = LoadLibraryW(L"kernelbase.dll");
+    BOOL (WINAPI *set_eof)(HANDLE) = kb ? (void *)GetProcAddress(kb, "SetEndOfFile") : NULL;
+    if (!set_eof || !set_eof(file)) ExitProcess(10);
+    if (set_eof(INVALID_HANDLE_VALUE) || GetLastError() != ERROR_INVALID_HANDLE) ExitProcess(11);
     if (!CloseHandle(file)) ExitProcess(9);
     ExitProcess(42);
 }

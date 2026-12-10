@@ -10,7 +10,9 @@ type Request =
     }
   | { op: "fileBeginRead"; handle: number; count: number }
   | { op: "fileWrite"; handle: number; bytes: Uint8Array }
-  | { op: "fileClose"; handle: number };
+  | { op: "fileClose"; handle: number }
+  | { op: "fileGetPosition"; handle: number }
+  | { op: "fileSetEof"; handle: number; length: number };
 
 const CREATE_NEW = 1,
   CREATE_ALWAYS = 2,
@@ -153,10 +155,28 @@ export function guestFiles(fs: ExecuteFileSystem) {
           close(q.handle, file);
           return { status: 0 };
         }
-        if (!(file.access & (q.op === "fileWrite" ? 2 : 1)))
+        if (q.op === "fileGetPosition") {
+          return { status: 0, values: [file.offset >>> 0, Math.floor(file.offset / 0x100000000)] };
+        }
+        if (q.op === "fileSetEof" && file.appendOnly) return { status: ACCESS_DENIED };
+        if (!(file.access & (q.op === "fileBeginRead" ? 1 : 2)))
           return { status: ACCESS_DENIED };
         const contents = await fs.readFile(path);
         if (!contents) return { status: FILE_NOT_FOUND };
+        if (q.op === "fileSetEof") {
+          if (!Number.isSafeInteger(q.length) || q.length < 0) return { status: INVALID_PARAMETER };
+          const length = contents instanceof Blob ? contents.size : contents.length;
+          if (length === q.length) return { status: 0 };
+          let resized: Uint8Array;
+          try { resized = new Uint8Array(q.length); }
+          catch { return { status: 8 }; }
+          const prefix = contents instanceof Blob
+            ? new Uint8Array(await contents.slice(0, q.length).arrayBuffer())
+            : contents.subarray(0, q.length);
+          resized.set(prefix);
+          await fs.writeFile!(path, resized);
+          return { status: 0 };
+        }
         if (q.op === "fileBeginRead") {
           const end = file.offset + q.count;
           const chunk =

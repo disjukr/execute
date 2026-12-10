@@ -425,7 +425,9 @@
     ["RtlRunOnceComplete","code"],
     ["LdrAddRefDll","code"],
     ["LdrDisableThreadCalloutsForDll","code"],
-    ["ApiSetQueryApiSetPresenceEx","code"]
+    ["ApiSetQueryApiSetPresenceEx","code"],
+    ["NtQueryInformationFile","code"],
+    ["NtSetInformationFile","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
