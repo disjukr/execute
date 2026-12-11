@@ -82,6 +82,36 @@ static void check_alpc_wait_packet(HMODULE ntdll,HANDLE port,HANDLE packet,
         ExitProcess(529);
 }
 
+static void check_timer_wait_packet(HANDLE port,HANDLE packet,
+    LONG (WINAPI *associate)(HANDLE,HANDLE,HANDLE,ULONG_PTR,ULONG_PTR,LONG,ULONG_PTR,BOOLEAN *),
+    LONG (WINAPI *cancel)(HANDLE,BOOLEAN),
+    LONG (WINAPI *remove)(HANDLE,struct completion_record *,ULONG,ULONG *,LARGE_INTEGER *,BOOLEAN))
+{
+    HANDLE timer=CreateWaitableTimerW(NULL,FALSE,NULL);
+    BOOLEAN signaled=TRUE;
+    LARGE_INTEGER due={.QuadPart=-200000}, timeout={.QuadPart=-30000000}, poll={.QuadPart=0};
+    struct completion_record record={0};
+    ULONG count=0;
+    if (!timer || associate(packet,port,timer,1,2,0,3,&signaled) || signaled ||
+        cancel(packet,FALSE) || !SetWaitableTimer(timer,&due,0,NULL,NULL,FALSE) ||
+        WaitForSingleObject(timer,3000)!=WAIT_OBJECT_0 ||
+        remove(port,&record,1,&count,&poll,FALSE)!=0x102 || count)
+        ExitProcess(530);
+    signaled=TRUE;
+    if (associate(packet,port,timer,0x1234567800000053ull,17,(LONG)0xc000000d,19,&signaled) ||
+        signaled || !SetWaitableTimer(timer,&due,0,NULL,NULL,FALSE) ||
+        remove(port,&record,1,&count,&timeout,FALSE) || count!=1 ||
+        record.key!=0x1234567800000053ull || record.value!=17 ||
+        record.status!=(LONG)0xc000000d || record.information!=19 ||
+        WaitForSingleObject(timer,0)!=WAIT_TIMEOUT || cancel(packet,FALSE)!=(LONG)0xc0000120)
+        ExitProcess(531);
+    if (associate(packet,port,timer,1,2,0,3,NULL) || !CloseHandle(packet) ||
+        !SetWaitableTimer(timer,&due,0,NULL,NULL,FALSE) ||
+        WaitForSingleObject(timer,3000)!=WAIT_OBJECT_0 ||
+        remove(port,&record,1,&count,&poll,FALSE)!=0x102 || count || !CloseHandle(timer))
+        ExitProcess(532);
+}
+
 static void check_wait_packet(HMODULE ntdll,HANDLE port,
     LONG (WINAPI *remove)(HANDLE,struct completion_record *,ULONG,ULONG *,LARGE_INTEGER *,BOOLEAN))
 {
@@ -111,6 +141,9 @@ static void check_wait_packet(HMODULE ntdll,HANDLE port,
     if (associate(packet,port,event,1,2,0,3,NULL) || !CloseHandle(packet) ||
         !SetEvent(event) || remove(port,&record,1,&count,&timeout,FALSE)!=0x102 ||
         !CloseHandle(event)) ExitProcess(151);
+    packet=NULL;
+    if (create(&packet,GENERIC_ALL,NULL) || !packet) ExitProcess(530);
+    check_timer_wait_packet(port,packet,associate,cancel,remove);
 }
 
 static void check_io_completion(void)
