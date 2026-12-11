@@ -14,6 +14,25 @@
 #include <stdint.h>
 #include <string.h>
 #include <wchar.h>
+#include <wctype.h>
+BOOL automation_ctype(WCHAR ch, WORD mask);
+LCID automation_convert_locale(LCID lcid);
+int automation_wcsnicmp(const WCHAR *left, const WCHAR *right, SIZE_T count);
+int automation_swprintf(WCHAR *buffer, SIZE_T count, const WCHAR *format, ...);
+int WINAPI automation_number_format(LCID, DWORD, const WCHAR *, const NUMBERFMTW *, WCHAR *, int);
+int WINAPI automation_currency_format(LCID, DWORD, const WCHAR *, const CURRENCYFMTW *, WCHAR *, int);
+#undef iswspace
+#undef iswdigit
+#undef iswalpha
+#define iswspace(ch) automation_ctype((ch), C1_SPACE)
+#define iswdigit(ch) automation_ctype((ch), C1_DIGIT)
+#define iswalpha(ch) automation_ctype((ch), C1_ALPHA)
+#define ConvertDefaultLocale automation_convert_locale
+#define wcsicmp(left, right) automation_wcsnicmp((left), (right), (SIZE_T)-1)
+#define wcsnicmp automation_wcsnicmp
+#define lstrlenW wcslen
+#define GetNumberFormatW automation_number_format
+#define GetCurrencyFormatW automation_currency_format
 
 #define DECLSPEC_EXPORT __declspec(dllexport)
 #define WINE_NO_DEBUG_MSGS

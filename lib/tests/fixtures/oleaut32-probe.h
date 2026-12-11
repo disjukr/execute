@@ -13,6 +13,11 @@ static void check_oleaut32(void)
     HRESULT (WINAPI *get)(SAFEARRAY *, LONG *, void *) = (void *)required(oleaut, "SafeArrayGetElement");
     HRESULT (WINAPI *clear)(VARIANTARG *) = (void *)required(oleaut, "VariantClear");
     UINT (WINAPI *length)(BSTR) = (void *)required(oleaut, "SysStringLen");
+    HRESULT (WINAPI *parse_ui4)(LPCOLESTR, LCID, ULONG, ULONG *) =
+        (void *)required(oleaut, MAKEINTRESOURCEA(277));
+    HRESULT (WINAPI *change_type)(VARIANTARG *, const VARIANTARG *, USHORT, VARTYPE) =
+        (void *)required(oleaut, MAKEINTRESOURCEA(12));
+    ULONG numeric;
 
     VARIANT value, copy;
     V_VT(&value) = VT_I8;
@@ -32,6 +37,19 @@ static void check_oleaut32(void)
     if (V_VT(&copy) != VT_BSTR || length(V_BSTR(&copy)) != 4 ||
         V_BSTR(&copy)[0] != L't' || V_BSTR(&copy)[4] || clear(&copy) != S_OK)
         ExitProcess(75);
+
+    if (parse_ui4(L"42.5", 0x409, 0, &numeric) != S_OK || numeric != 42 ||
+        parse_ui4(L"4294967296", 0x409, 0, &numeric) != DISP_E_OVERFLOW || numeric != 42)
+        ExitProcess(430);
+    V_VT(&value) = VT_R8;
+    V_R8(&value) = -42.5;
+    if (change_type(&value, &value, 0, VT_I4) != S_OK ||
+        V_VT(&value) != VT_I4 || V_I4(&value) != -42)
+        ExitProcess(431);
+    if (change_type(&copy, &value, 0, VT_BSTR) != S_OK || V_VT(&copy) != VT_BSTR ||
+        length(V_BSTR(&copy)) != 3 || V_BSTR(&copy)[0] != L'-' ||
+        V_BSTR(&copy)[1] != L'4' || V_BSTR(&copy)[2] != L'2' || clear(&copy) != S_OK)
+        ExitProcess(432);
 }
 
 static DWORD WINAPI check_error_slot_isolation(void *arg)
