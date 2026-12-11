@@ -195,6 +195,17 @@ static uintptr_t effective_apartment_state(void)
 #define TRACE(...) ((void)0)
 #define WARN(...) ((void)0)
 #include "wine-api-information.inc"
+#define FIXME(...) ((void)0)
+#define memcpy string_copy
+#define malloc string_alloc
+#define calloc property_calloc
+#define free string_free
+#include "wine-application-languages.inc"
+#undef free
+#undef calloc
+#undef malloc
+#undef memcpy
+#undef FIXME
 #undef WARN
 #undef TRACE
 #undef IsEqualGUID
@@ -363,6 +374,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     if (runtime_name_is(classid,guid_helper_name)) return helper_query(NULL,iid,out);
     if (is_geographic_region(classid)) return region_query(&region_activation,iid,out);
     if (is_application_data(classid)) return settings_query(&settings_interfaces[settings_activation],iid,out);
+    if (runtime_name_is(classid,L"Windows.Globalization.ApplicationLanguages"))
+        return IActivationFactory_QueryInterface(&application_languages.IActivationFactory_iface,iid,out);
     if (runtime_name_is(classid,api_information_name))
         return IActivationFactory_QueryInterface(&api_information_statics.IActivationFactory_iface,iid,out);
 #endif

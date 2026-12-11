@@ -23,6 +23,7 @@ static const struct api_member api_guid_members[]={
     METHOD("CreateNewGuid",0), METHOD("Equals",2), READONLY("Empty")
 };
 static const struct api_member api_region_members[]={READONLY("CodeTwoLetter")};
+static const struct api_member api_languages_members[]={READONLY("Languages")};
 static const struct api_member api_data_members[]={READONLY("Current"),READONLY("Version"),READONLY("LocalSettings")};
 static const struct api_member api_data_statics_members[]={READONLY("Current")};
 static const struct api_member api_data_interface_members[]={READONLY("Version"),READONLY("LocalSettings")};
@@ -92,6 +93,8 @@ static const struct api_type *api_find_type(HSTRING type)
         TYPE(L"Windows.Foundation.PropertyType",api_property_types),
         TYPE(region_class_name,api_region_members),
         TYPE(L"Windows.Globalization.IGeographicRegion",api_region_members),
+        TYPE(L"Windows.Globalization.ApplicationLanguages",api_languages_members),
+        TYPE(L"Windows.Globalization.IApplicationLanguagesStatics",api_languages_members),
         TYPE(settings_data_name,api_data_members),
         TYPE(L"Windows.Storage.IApplicationDataStatics",api_data_statics_members),
         TYPE(L"Windows.Storage.IApplicationData",api_data_interface_members),

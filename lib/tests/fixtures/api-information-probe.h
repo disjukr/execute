@@ -1,7 +1,33 @@
 #include <roapi.h>
 
+static void check_application_languages(HMODULE com)
+{
+    static const IID id={0x75b40847,0xa4c,0x4a92,{0x95,0x65,0xfd,0x63,0xc9,0x5f,0x7a,0xed}};
+    static const WCHAR name[]=L"Windows.Globalization.ApplicationLanguages";
+    HRESULT (WINAPI *activate)(HSTRING,REFIID,void **)=(void *)required(com,"RoGetActivationFactory");
+    HRESULT (WINAPI *make)(LPCWSTR,UINT32,HSTRING *)=(void *)required(com,"WindowsCreateString");
+    HRESULT (WINAPI *drop)(HSTRING)=(void *)required(com,"WindowsDeleteString");
+    const WCHAR *(WINAPI *raw)(HSTRING,UINT32 *)=(void *)required(com,"WindowsGetStringRawBuffer");
+    HSTRING cls,language;
+    IInspectable *statics,*view;
+    if (make(name,ARRAYSIZE(name)-1,&cls) || activate(cls,&id,(void **)&statics)) ExitProcess(208);
+    drop(cls);
+    HRESULT (WINAPI *languages)(IInspectable *,IInspectable **)=(void *)((void **)statics->lpVtbl)[8];
+    if (languages(statics,&view)) ExitProcess(209);
+    statics->lpVtbl->Release(statics);
+    HRESULT (WINAPI *get)(IInspectable *,UINT32,HSTRING *)=(void *)((void **)view->lpVtbl)[6];
+    HRESULT (WINAPI *size)(IInspectable *,UINT32 *)=(void *)((void **)view->lpVtbl)[7];
+    UINT32 count,length;
+    if (size(view,&count) || !count || get(view,count,&language)!=E_BOUNDS || get(view,0,&language))
+        ExitProcess(210);
+    view->lpVtbl->Release(view);
+    if (!raw(language,&length) || !length) ExitProcess(211);
+    drop(language);
+}
+
 static void check_api_information(HMODULE com)
 {
+    check_application_languages(com);
     static const IID statics_id={0x997439fe,0xf681,0x4a11,{0xb4,0x16,0xc1,0x3a,0x47,0xe8,0xba,0x36}};
     static const IID activation_id={0x35,0,0,{0xc0,0,0,0,0,0,0,0x46}};
     static const IID unknown_id={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
