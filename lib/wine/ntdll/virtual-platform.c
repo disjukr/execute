@@ -649,6 +649,7 @@ struct guest_section {
     struct guest_section *next;
     void *frames;
     size_t size, refs, handles;
+    uintptr_t heap_base, heap_size;
     unsigned protection, chars;
     WCHAR name[MAX_PATH];
 };
@@ -899,6 +900,7 @@ uint32_t create_guest_section(uintptr_t output, uint32_t access, uintptr_t attri
     section->frames=frames;
     section->size=size;
     section->refs=section->handles=0;
+    section->heap_base=section->heap_size=0;
     section->protection=protect;
     section->chars=name.chars;
     status=publish_section_handle(section,access,output);
@@ -968,9 +970,59 @@ done:
     return status;
 }
 
-/* The caller of CreateDIBSection owns the handle, not the DIB's view.
- * An ordinary NT unmap cannot destroy a view that a selected bitmap uses. */
-static BOOL detach_section_view(uintptr_t address, BOOL dib_owned)
+uintptr_t claim_section_heap(uintptr_t base, uintptr_t size)
+{
+    /* Wine uses allocation-granularity addresses for heap block offsets and
+     * rounds initial commit to 0x400 pointer slots. */
+    const uintptr_t commit_alignment=0x400*sizeof(void *);
+    if (!base || (base&granularity_mask)) return 0;
+    begin_mapping();
+    uintptr_t claimed=0;
+    for (struct guest_section_view *link=guest_section_views;link;link=link->next) {
+        if ((uintptr_t)link->view->base!=base) continue;
+        struct guest_section *section=link->section;
+        const uintptr_t extent=size ? size : link->view->size;
+        if (!link->dib_owned && !section->heap_base && section->protection==PAGE_READWRITE &&
+            extent>=commit_alignment && extent<=0xffff0000 && !(extent&(commit_alignment-1)) &&
+            extent<=link->view->size && guest_can_access(base,extent,READ|WRITE)) {
+            section->heap_base=base;
+            section->heap_size=extent;
+            claimed=extent;
+        }
+        break;
+    }
+    end_mapping();
+    return claimed;
+}
+
+void release_section_heap(uintptr_t base)
+{
+    if (!base) return;
+    begin_mapping();
+    for (struct guest_section_view *link=guest_section_views;link;link=link->next) {
+        if ((uintptr_t)link->view->base!=base) continue;
+        if (link->section->heap_base==base) link->section->heap_base=link->section->heap_size=0;
+        break;
+    }
+    end_mapping();
+}
+
+/* Caller holds the mapping writer lease. Heap ranges are page aligned. */
+static BOOL overlaps_section_heap(uintptr_t address,size_t size)
+{
+    if (!size || address>=VA_LIMIT || size>VA_LIMIT-address) return FALSE;
+    for (const struct guest_section_view *link=guest_section_views;link;link=link->next) {
+        const struct guest_section *section=link->section;
+        if (section->heap_base==(uintptr_t)link->view->base &&
+            address<section->heap_base+section->heap_size && section->heap_base<address+size)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* The caller owns a heap's borrowed view and can unmap it again once the
+ * heap is destroyed. A selected bitmap likewise retains its DIB view. */
+static NTSTATUS detach_section_view(uintptr_t address, BOOL dib_owned)
 {
     struct guest_section_view **slot=&guest_section_views;
     for (; *slot; slot=&(*slot)->next) {
@@ -980,22 +1032,23 @@ static BOOL detach_section_view(uintptr_t address, BOOL dib_owned)
             address>=base && address-base<view->view->size)) break;
     }
     struct guest_section_view *link=*slot;
-    if (!link) return FALSE;
+    if (!link) return STATUS_NOT_MAPPED_VIEW;
+    if (link->section->heap_base==(uintptr_t)link->view->base) return STATUS_ACCESS_DENIED;
     *slot=link->next;
     set_page_vprot(link->view->base,link->view->size,0);
     delete_view(link->view);
     release_guest_section(link->section);
     vm_release_frames(link,PAGE);
-    return TRUE;
+    return STATUS_SUCCESS;
 }
 
 uint32_t unmap_guest_section(uint64_t process, uintptr_t address)
 {
     if (process!=UINT64_MAX) return STATUS_INVALID_HANDLE;
     begin_mapping();
-    BOOL removed=detach_section_view(address,FALSE);
+    NTSTATUS status=detach_section_view(address,FALSE);
     end_mapping();
-    return removed ? STATUS_SUCCESS : STATUS_NOT_MAPPED_VIEW;
+    return status;
 }
 
 /* Full Wine GDI calls only with validated pixel geometry and an owned DC.
@@ -1151,12 +1204,13 @@ uint32_t wine_vm_call(unsigned op, uintptr_t process, uintptr_t *addr, size_t *s
     case VM_ALLOC: return NtAllocateVirtualMemory((HANDLE)process,(void **)addr,zero_bits,size,flags,prot);
     case VM_FREE: return NtFreeVirtualMemory((HANDLE)process,(void **)addr,size,flags);
     default:
-        if (process==UINTPTR_MAX && (prot & 0xff)==PAGE_WRITECOPY) {
-            /* Our guest mappings have shared backing without copy-on-write faults.
-             * Keep read-only subsystem data immutable even through PAGE_WRITECOPY. */
+        if (process==UINTPTR_MAX && prot!=PAGE_READWRITE) {
+            /* Keep borrowed heaps writable while in use. Read-only subsystem
+             * data must also stay immutable without copy-on-write faults. */
             begin_mapping();
-            const struct file_view *view=find_view((void *)*addr,1);
-            const NTSTATUS status=(view && (view->protect & EXECUTE_VPROT_READONLY_DATA)) ?
+            const struct file_view *view=(prot&0xff)==PAGE_WRITECOPY ? find_view((void *)*addr,1) : NULL;
+            const NTSTATUS status=overlaps_section_heap(*addr,*size) ||
+                (view && (view->protect & EXECUTE_VPROT_READONLY_DATA)) ?
                 STATUS_INVALID_PAGE_PROTECTION : NtProtectVirtualMemory((HANDLE)process,(void **)addr,size,prot,old);
             end_mapping();
             return status;
