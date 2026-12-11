@@ -56,7 +56,19 @@
     ["wcstod","ucrtbase.wcstod"],
     ["wcstol","ucrtbase.wcstol"],
     ["_XcptFilter","ucrtbase._seh_filter_exe"],
-    ["?terminate@@YAXXZ","ucrtbase.terminate"]
+    ["?terminate@@YAXXZ","ucrtbase.terminate"],
+    ["__dllonexit","ucrtbase.__dllonexit"],
+    ["_onexit","ucrtbase._onexit"],
+    ["_lock","ucrtbase._lock"],
+    ["_unlock","ucrtbase._unlock"],
+    ["memcpy_s","ucrtbase.memcpy_s"],
+    ["memmove_s","ucrtbase.memmove_s"],
+    ["iswalpha","ucrtbase.iswalpha"],
+    ["_vsnprintf","ucrtbase._vsnprintf"],
+    ["_vsnwprintf","ucrtbase._vsnwprintf"],
+    ["_snprintf_s","ucrtbase._snprintf_s"],
+    ["swscanf_s","ucrtbase.swscanf_s"],
+    ["time","ucrtbase._time64"]
   ],
   "kernel32": [
     ["CloseHandle","code"],

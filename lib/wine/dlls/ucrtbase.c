@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later AND MIT */
 #define WIN32_LEAN_AND_MEAN
 #define _CRTBLD
+#define _SECIMP
 #include <windows.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -15,6 +16,7 @@
 #define TRACE(...) ((void)0)
 #define WARN(...) ((void)0)
 #define ERR(...) ((void)0)
+#define FIXME(...) ((void)0)
 #define _MSVCR_VER 140
 #define CXX_EXCEPTION 0xe06d7363u
 #define DECLSPEC_HOTPATCH
@@ -109,6 +111,7 @@ typedef struct {
 #include "ucrtbase-locale.h"
 #include "ucrtbase-printf.h"
 #include "ucrtbase-scanf.h"
+#include "wine-ucrt-legacy-scanf.inc"
 #include "ucrtbase-time.h"
 #include "ucrtbase-file.h"
 

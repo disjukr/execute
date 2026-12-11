@@ -1,5 +1,6 @@
 /* Wine calendar formatting in the compact C locale. */
 #include <time.h>
+#include "wine-ucrt-epoch-time.inc"
 #define STRFTIME_CHAR WCHAR
 #define STRFTIME_TD(td,name) ((td)->wstr.names.name)
 static const int MAX_SECONDS=60;

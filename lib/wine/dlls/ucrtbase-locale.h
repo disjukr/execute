@@ -17,6 +17,7 @@ typedef struct {
 #undef isspace
 #undef isxdigit
 #undef iswdigit
+#undef iswalpha
 #undef iswspace
 #undef iswalnum
 #undef iswxdigit
@@ -24,10 +25,12 @@ typedef struct {
 #undef toupper
 #undef _isspace_l
 #undef _iswdigit_l
+#undef _iswalpha_l
 #undef _iswspace_l
 #define _isctype_l crt_isctype_l
 #define _isspace_l crt_isspace_l
 #define _iswctype_l crt_iswctype_l
+#define _iswalpha_l crt_iswalpha_l
 #define _iswdigit_l crt_iswdigit_l
 #define _iswspace_l crt_iswspace_l
 #define _tolower_l crt_tolower_l

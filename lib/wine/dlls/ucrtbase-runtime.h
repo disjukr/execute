@@ -81,12 +81,11 @@ typedef void (WINAPI *_tls_callback_type)(void *, ULONG, void *);
 static _onexit_table_t MSVCRT_atexit_table;
 static _tls_callback_type tls_atexit_callback;
 static CRITICAL_SECTION MSVCRT_onexit_cs = { NULL, -1, 0, NULL, NULL, 0 };
-static CRITICAL_SECTION exit_lock = { NULL, -1, 0, NULL, NULL, 0 };
-static CRITICAL_SECTION heap_lock = { NULL, -1, 0, NULL, NULL, 0 };
-#define LOCK_EXIT EnterCriticalSection(&exit_lock)
-#define UNLOCK_EXIT LeaveCriticalSection(&exit_lock)
-#define LOCK_HEAP EnterCriticalSection(&heap_lock)
-#define UNLOCK_HEAP LeaveCriticalSection(&heap_lock)
+#include "wine-ucrt-locks.inc"
+#define LOCK_EXIT _lock(_EXIT_LOCK1)
+#define UNLOCK_EXIT _unlock(_EXIT_LOCK1)
+#define LOCK_HEAP _lock(_HEAP_LOCK)
+#define UNLOCK_HEAP _unlock(_HEAP_LOCK)
 
 typedef void (CDECL *__sighandler_t)(int);
 typedef void (CDECL *float_handler)(int, int);
