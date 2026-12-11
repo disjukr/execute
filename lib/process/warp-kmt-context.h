@@ -49,6 +49,33 @@ static uint32_t create_warp_context(uint64_t address)
     return 0;
 }
 
+/* Command 0 follows the per-context registration. There is no context
+ * handle in this escape. Identify its owner by the registered CPU view. */
+static uint32_t confirm_warp_device_view(uint32_t device,uintptr_t address)
+{
+    struct {
+        uint32_t command,flags;
+        uint64_t cookie,base;
+        uint32_t bytes,confirmed;
+        uint64_t reserved[3];
+    } request;
+    _Static_assert(sizeof(request)==56,"AMD64 WARP device view");
+    guest_read(&request,address,sizeof(request));
+    if (request.flags || !request.cookie || !request.base || request.bytes!=PAGE ||
+        request.reserved[0] || request.reserved[1] || request.reserved[2])
+        return WARP_INVALID_PARAMETER;
+    for (unsigned i=0;i<sizeof(warp_kmt_handles)/sizeof(warp_kmt_handles[0]);++i) {
+        const struct warp_kmt_handle *context=&warp_kmt_handles[i];
+        if (!context->id || context->kind!=WARP_CONTEXT || context->parent!=device ||
+            context->view_address!=request.base || !context->client_cookie) continue;
+        if (!guest_can_access(request.base,PAGE,READ|WRITE)) return WARP_ACCESS_VIOLATION;
+        const uint32_t confirmed=1;
+        guest_write(address+offsetof(typeof(request),confirmed),&confirmed,sizeof(confirmed));
+        return 0;
+    }
+    return WARP_INVALID_PARAMETER;
+}
+
 static uint32_t register_warp_context_view(uint32_t device,uint32_t handle,uintptr_t address,uint32_t size)
 {
     struct {

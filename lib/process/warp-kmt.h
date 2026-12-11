@@ -261,13 +261,15 @@ static uint32_t escape_warp_kmt_device(uint64_t address)
     if (!device || device->parent!=request.adapter || !find_warp_kmt_handle(request.adapter,WARP_ADAPTER))
         return WARP_INVALID_HANDLE;
     if (request.size!=2*sizeof(uint32_t) && request.size!=4*sizeof(uint32_t) &&
-        request.size!=6*sizeof(uint64_t)) return WARP_INVALID_PARAMETER;
+        request.size!=6*sizeof(uint64_t) && request.size!=7*sizeof(uint64_t)) return WARP_INVALID_PARAMETER;
     if (!guest_can_access(request.data,request.size,READ|WRITE)) return WARP_ACCESS_VIOLATION;
     uint32_t command;
     guest_read(&command,request.data,sizeof(command));
     if (command==7)
         return register_warp_context_view(request.device,request.context,request.data,request.size);
     if (request.context) return WARP_NOT_SUPPORTED;
+    if (!command && request.size==7*sizeof(uint64_t))
+        return confirm_warp_device_view(request.device,request.data);
     if (command==3 && request.size==2*sizeof(uint32_t)) {
         /* The guest implements WARP's revision 2 initialization protocol. */
         const uint32_t revision=2;

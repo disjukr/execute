@@ -234,6 +234,15 @@ void start_warp_kmt(void)
     registration[2]=cpu_address;
     packet.context=paging.queue;
     if (escape(&packet)!=invalid_handle) ExitProcess(69);
+    UINT64 activation[]={0,(UINT64)&device,cpu_address,context_length,0,0,0};
+    packet.data=activation;
+    packet.size=sizeof(activation);
+    packet.context=0;
+    if (escape(&packet) || activation[3]!=0x100001000ULL || activation[2]!=cpu_address ||
+        activation[4] || activation[5] || activation[6]) ExitProcess(101);
+    activation[2]=(UINT64)paging.value;
+    activation[3]=context_length;
+    if (escape(&packet)!=(LONG)0xc000000d || activation[3]!=context_length) ExitProcess(102);
     if (destroy_device(&device.device) ||
         destroy_context(&context.context)!=invalid_handle || destroy_device(&device.device)!=invalid_handle)
         ExitProcess(15);
