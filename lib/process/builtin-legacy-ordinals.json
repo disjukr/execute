@@ -804,7 +804,8 @@
     ["RtlSleepConditionVariableCS","code"],
     ["EtwEventWrite","code"],
     ["RtlDosPathNameToNtPathName_U_WithStatus","kernelbase.RtlDosPathNameToNtPathName_U_WithStatus"],
-    ["RtlNumberOfSetBitsUlongPtr","code"]
+    ["RtlNumberOfSetBitsUlongPtr","code"],
+    ["ZwQueryInformationFile","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
