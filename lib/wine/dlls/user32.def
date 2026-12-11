@@ -268,3 +268,5 @@ GetDisplayConfigBufferSizes @257
 QueryDisplayConfig @258
 ChangeWindowMessageFilter @259
 SendNotifyMessageW @260
+EnumDisplayMonitors @261
+GetAwarenessFromDpiAwarenessContext @262

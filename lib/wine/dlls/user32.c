@@ -204,6 +204,23 @@ DPI_AWARENESS_CONTEXT WINAPI GetDpiAwarenessContextForProcess(HANDLE process)
 #define system_dpi GUEST_DESKTOP_DPI
 #include "wine-user32-dpi.inc"
 #undef system_dpi
+
+/* Wine win32u/sysparams.c enumerates a snapshot and invokes callbacks
+ * after releasing its display lock. The browser desktop has one monitor.
+ * Its display DCs expose their visible region through GetClipBox. */
+BOOL WINAPI EnumDisplayMonitors(HDC dc,LPCRECT clip,MONITORENUMPROC proc,LPARAM data)
+{
+    RECT bounds;
+    if (!proc) return FALSE;
+    if (dc && GetClipBox(dc,&bounds)==ERROR) return FALSE;
+    HMONITOR monitor=MonitorFromPoint((POINT){0,0},MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO info={.cbSize=sizeof(info)};
+    if (!monitor || !GetMonitorInfoW(monitor,&info)) return FALSE;
+    if (!dc) bounds=info.rcMonitor;
+    else if (!IntersectRect(&bounds,&bounds,&info.rcMonitor)) return TRUE;
+    if (clip && !IntersectRect(&bounds,&bounds,clip)) return TRUE;
+    return proc(monitor,dc,&bounds,data);
+}
 #include "user32-clipboard.h"
 
 BOOL WINAPI ExecuteOleDropTransport(HWND hwnd, UINT action, unsigned *packet)
