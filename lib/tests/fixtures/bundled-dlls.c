@@ -277,6 +277,26 @@ static void check_wine_imports(void)
     check_idn();
     check_wnf_subscriptions();
     check_ui_settings(FALSE);
+    HMODULE shlwapi_search=LoadLibraryW(L"shlwapi.dll");
+    WCHAR *(WINAPI *first_char)(const WCHAR *,WCHAR)=(void *)GetProcAddress(shlwapi_search,"StrChrW");
+    WCHAR *(WINAPI *last_char)(const WCHAR *,const WCHAR *,WORD)=(void *)GetProcAddress(shlwapi_search,"StrRChrW");
+    const WCHAR sample[]=L"a.b.c";
+    if (!first_char || !last_char || first_char(sample,'.')!=sample+1 ||
+        first_char(sample,0)!=sample+5 || last_char(sample,NULL,'.')!=sample+3 ||
+        last_char(sample,sample+3,'.')!=sample+1 || last_char(sample,NULL,'x'))
+        ExitProcess(204);
+    WCHAR *(WINAPI *dup_string)(const WCHAR *)=(void *)GetProcAddress(shlwapi_search,"StrDupW");
+    WCHAR *(WINAPI *copy_string)(WCHAR *,const WCHAR *,int)=(void *)GetProcAddress(shlwapi_search,"StrCpyNW");
+    BOOL (WINAPI *parse32)(const WCHAR *,DWORD,int *)=(void *)GetProcAddress(shlwapi_search,"StrToIntExW");
+    BOOL (WINAPI *parse64)(const WCHAR *,DWORD,LONGLONG *)=(void *)GetProcAddress(shlwapi_search,"StrToInt64ExW");
+    WCHAR *duplicate=dup_string ? dup_string(sample) : NULL;
+    int small;
+    LONGLONG large;
+    if (!duplicate || duplicate==sample || duplicate[4]!='c' || duplicate[5] || !copy_string ||
+        copy_string(duplicate,L"abcd",3)!=duplicate || duplicate[1]!='b' || duplicate[2] ||
+        LocalFree(duplicate) || !parse32 || !parse32(L"-42",0,&small) || small!=-42 ||
+        !parse64 || !parse64(L"4294967296",0,&large) || large!=4294967296LL)
+        ExitProcess(205);
     BOOL (WINAPI *query_image)(HANDLE,DWORD,WCHAR *,DWORD *)=
         (void *)GetProcAddress(base,"QueryFullProcessImageNameW");
     WCHAR image[MAX_PATH],expected_image[MAX_PATH];

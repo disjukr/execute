@@ -81,4 +81,10 @@ UrlCreateFromPathW @1015
 UrlCanonicalizeW @1016
 UrlCombineW @1017
 PathRemoveFileSpecW=kernelbase.PathRemoveFileSpecW @1018
+StrChrW @1019
+StrRChrW @1020
+StrDupW @1021
+StrCpyNW @1022
+StrToIntExW=wine_StrToIntExW @1023
+StrToInt64ExW=wine_StrToInt64ExW @1024
 QISearch=kernelbase.QISearch @219
