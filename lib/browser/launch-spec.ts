@@ -19,6 +19,8 @@ export interface ExecuteWindowsPackageData {
     readonly flags?: number;
     /** PackageOrigin reported by the registration provider. */
     readonly origin?: number;
+    /** Packed 64-bit target OS version as sixteen hex digits, lossless across JSON. */
+    readonly maxVersionTested?: string;
   }[];
   /** WinRT in-process registrations verified for this executable and package graph. */
   readonly winrtCatalog?: Uint8Array;
@@ -99,8 +101,10 @@ function preparePackageData(input: ExecuteWindowsPackageData, executablePath: st
       throw new Error("Invalid package graph flags.");
     if (entry.origin !== undefined && (!Number.isInteger(entry.origin) || entry.origin < 0 || entry.origin > 6))
       throw new Error("Invalid package origin.");
+    if (entry.maxVersionTested !== undefined && !/^[0-9a-f]{16}$/i.test(entry.maxVersionTested))
+      throw new Error("Invalid package target OS version.");
     return Object.freeze({ fullName: entry.fullName, path, publisher: packagePublisherName(entry.publisher),
-      flags: entry.flags, origin: entry.origin });
+      flags: entry.flags, origin: entry.origin, maxVersionTested: entry.maxVersionTested });
   });
   return Object.freeze({
     packageFullName, packageFamilyName, applicationUserModelId, executablePath,

@@ -35,6 +35,15 @@ public static class ExecuteTestPath {
 public static class ExecuteTestPackage {
     [DllImport("kernelbase.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
     private static extern int GetStagedPackageOrigin(string fullName, out int origin);
+    [DllImport("kernelbase.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    private static extern int AppXGetOSMaxVersionTested(string fullName, out ulong version);
+
+    public static string MaxVersionTested(string fullName) {
+        ulong version;
+        try {
+            return AppXGetOSMaxVersionTested(fullName, out version) == 0 ? version.ToString("X16") : null;
+        } catch (EntryPointNotFoundException) { return null; }
+    }
 
     public static int? Origin(string fullName) {
         int origin;
@@ -245,6 +254,8 @@ function Get-PackageLaunchInfo($Exe) {
     $head = @{ fullName = $owner.Id.FullName; path = $ownerPath; publisher = $owner.Id.Publisher; flags = 0x10 }
     $origin = [ExecuteTestPackage]::Origin($owner.Id.FullName)
     if ($null -ne $origin) { $head.origin = $origin }
+    $version = [ExecuteTestPackage]::MaxVersionTested($owner.Id.FullName)
+    if ($version) { $head.maxVersionTested = $version }
     $directories.Add($head)
     $graph = [System.Collections.Generic.List[object]]::new()
     $graph.Add($owner)
@@ -277,6 +288,8 @@ function Get-PackageLaunchInfo($Exe) {
                         publisher = $dep.Id.Publisher; flags = $flags }
                     $origin = [ExecuteTestPackage]::Origin($dep.Id.FullName)
                     if ($null -ne $origin) { $entry.origin = $origin }
+                    $version = [ExecuteTestPackage]::MaxVersionTested($dep.Id.FullName)
+                    if ($version) { $entry.maxVersionTested = $version }
                     $directories.Add($entry)
                     $graph.Add($dep)
                 }

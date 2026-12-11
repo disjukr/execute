@@ -210,6 +210,16 @@ LONG WINAPI GetStagedPackagePathByFullName2(const WCHAR *full_name,UINT32 type,U
     return type==1 ? APPMODEL_ERROR_NO_MUTABLE_DIRECTORY : ERROR_NOT_FOUND;
 }
 
+HRESULT WINAPI AppXGetOSMaxVersionTested(const WCHAR *full_name,ULONGLONG *version)
+{
+    if (!full_name || !version) return E_INVALIDARG;
+    if (!*full_name) return HRESULT_FROM_WIN32(ERROR_MORE_DATA);
+    struct { const WCHAR *name; ULONGLONG version; } request={full_name,0};
+    LONG status=GuiRequest(NULL,GUI_SHELL_PACKAGE_FOLDER,8,(unsigned *)&request);
+    if (!status) *version=request.version;
+    return HRESULT_FROM_WIN32(status);
+}
+
 LONG WINAPI GetStagedPackageOrigin(const WCHAR *full_name,PackageOrigin *origin)
 {
     if (!origin) return ERROR_INVALID_PARAMETER;

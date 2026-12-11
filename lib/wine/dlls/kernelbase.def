@@ -363,3 +363,4 @@ CheckTokenMembership=execute_CheckTokenMembership @366
 EqualSid=execute_EqualSid @367
 IsValidSid=execute_IsValidSid @368
 GetLengthSid=execute_GetLengthSid @369
+AppXGetOSMaxVersionTested @376

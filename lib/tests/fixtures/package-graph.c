@@ -48,6 +48,11 @@ void start(void)
     if (info(0,&length,bytes,&count)!=ERROR_INSUFFICIENT_BUFFER || length!=needed ||
         count!=2 || bytes[0]!=0xa5 || info(0,&length,bytes,&count)) ExitProcess(8);
     const PACKAGE_INFO *graph=(void *)bytes;
+    HRESULT (WINAPI *target)(const WCHAR *,ULONGLONG *)=(void *)GetProcAddress(base,"AppXGetOSMaxVersionTested");
+    ULONGLONG version=0;
+    if (!target || target(graph[0].packageFullName,&version) || version!=0x000a000066720001ULL ||
+        target(graph[1].packageFullName,&version)!=HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ||
+        version!=0x000a000066720001ULL || target(NULL,&version)!=E_INVALIDARG) ExitProcess(20);
     if (graph[0].reserved || graph[0].flags!=PACKAGE_FILTER_HEAD ||
         !equal(graph[0].path,L"C:\\Apps\\Fixture") ||
         !equal(graph[0].packageFullName,L"Fixture.Package_1.2.3.4_x64__123456789abcd") ||
