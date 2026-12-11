@@ -45,3 +45,13 @@ wine_stub NtUserGetProp, WINE_GET_PROP_SERVICE
 wine_stub NtUserSetProp, WINE_SET_PROP_SERVICE
 wine_stub NtUserRemoveProp, WINE_REMOVE_PROP_SERVICE
 wine_stub NtUserCallTwoParam, WINE_CALL_TWO_PARAM_SERVICE
+
+/* Native guarded stub with an arbitrary immediate, dispatched by export PC. */
+.globl NtDxgkIsFeatureEnabled
+NtDxgkIsFeatureEnabled:
+    .byte 0x4c,0x8b,0xd1
+    movl $0x12345677, %eax
+    .byte 0xf6,0x04,0x25,0x08,0x03,0xfe,0x7f,0x01,0x75,0x03
+    syscall
+    ret
+    .byte 0xcd,0x2e,0xc3

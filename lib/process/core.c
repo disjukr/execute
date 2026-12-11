@@ -85,6 +85,7 @@ static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
 enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_CREATE_MUTANT, NATIVE_RELEASE_MUTANT, NATIVE_OPEN_SEMAPHORE, NATIVE_CREATE_SEMAPHORE, NATIVE_RELEASE_SEMAPHORE, NATIVE_UPDATE_WNF, NATIVE_QUERY_SYSTEM_EX, NATIVE_SET_VALUE_KEY, NATIVE_QUERY_OBJECT, NATIVE_ENUM_KEY, NATIVE_QUERY_SYSTEM, NATIVE_OPEN_SECTION, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
+static uint64_t native_dxgk_feature_pc;
 enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_REGISTER_WINDOW_MESSAGE, WINE_GET_CLIPBOARD_FORMAT_NAME, WINE_GET_PROCESS_DPI_CONTEXT, WINE_GET_CLASS_NAME, WINE_GET_FOREGROUND_WINDOW, WINE_GET_THREAD_STATE, WINE_GET_WINDOW_TEXT, WINE_MESSAGE_CALL, WINE_GET_WINDOW_ANCESTOR, WINE_GET_GUI_THREAD_INFO, WINE_CALL_NO_PARAM, WINE_GET_KEYBOARD_STATE, WINE_GET_KEY_STATE, WINE_SET_FOCUS, WINE_BUILD_HWND_LIST, WINE_QUERY_WINDOW, WINE_GET_ASYNC_KEY_STATE, WINE_GET_CURSOR_POS, WINE_GET_PROP, WINE_SET_PROP, WINE_REMOVE_PROP, WINE_CALL_TWO_PARAM, WINE_GDI_CREATE_COMPATIBLE_DC, WINE_GDI_DELETE_OBJECT_APP, WINE_GDI_CREATE_DIB_SECTION, WINE_GDI_SELECT_BITMAP, WINE_GDI_GET_DC_DWORD, WINE_GDI_GET_OBJECT, WINE_GDI_GET_DC_OBJECT, WINE_GDI_ADD_MEM_FONT, WINE_GDI_REMOVE_MEM_FONT, WINE_GDI_CREATE_FONT, WINE_GDI_SELECT_FONT, WINE_GDI_GET_TEXT_METRICS, WINE_GDI_GET_FONT_DATA, WINE_GDI_GET_GLYPH_INDICES, WINE_GDI_GET_GLYPH_OUTLINE, WINE_GDI_GET_TEXT_FACE, WINE_GDI_GET_TEXT_EXTENT, WINE_GDI_EXT_TEXT_OUT, WINE_GDI_GET_AND_SET_DC_DWORD, WINE_GDI_BITBLT, WINE_GDI_ALPHA_BLEND, WINE_WIN32U_COUNT };
 static uint64_t wine_win32u_pc[WINE_WIN32U_COUNT];
 static uintptr_t locale_view;
@@ -95,6 +96,27 @@ static uint32_t process_cookie;
 
 EXPORT("bindNativeSyscallPC") void bind_native_syscall_pc(unsigned kind, uint64_t pc) {
     if (kind < NATIVE_SYSCALL_COUNT && !native_syscall_pc[kind]) native_syscall_pc[kind] = pc;
+}
+
+EXPORT("bindNativeDxgkFeaturePC") void bind_native_dxgk_feature_pc(uint64_t pc)
+{
+    if (!native_dxgk_feature_pc) native_dxgk_feature_pc=pc;
+}
+
+static uint32_t query_guest_dxgk_feature(uint64_t address)
+{
+    struct { uint32_t adapter,feature; } query;
+    enum { DXGK_FEATURE_GPUVAIOMMU=0x10000000, DXGK_FEATURE_KNOWN=2 };
+    if (!guest_can_access(address,sizeof(query),READ)) return 0xc0000005;
+    guest_read(&query,address,sizeof(query));
+    /* The browser adapter does not expose a D3DKMT handle or WDDM IOMMU.
+     * The global query can still identify this capability as unavailable. */
+    if (query.adapter || query.feature<DXGK_FEATURE_GPUVAIOMMU) return 0xc000000d;
+    if (query.feature!=DXGK_FEATURE_GPUVAIOMMU) return 0xc00000bb;
+    const uint16_t result[]={0,DXGK_FEATURE_KNOWN};
+    if (!guest_can_access(address+sizeof(query),sizeof(result),WRITE)) return 0xc0000005;
+    guest_write(address+sizeof(query),result,sizeof(result));
+    return 0;
 }
 
 EXPORT("bindWineWin32uPC") void bind_wine_win32u_pc(unsigned kind, uint64_t pc) {
@@ -2189,6 +2211,10 @@ static int step(int allow_breakpoint_dispatch) {
         __atomic_store_n(&entry->busy,0,__ATOMIC_RELEASE);
         if (event == KW_EV_FAULT) guest_fault(detail.addr,1u << detail.access);
         if (event == KW_EV_SYSCALL && regs.rip) {
+            if (regs.rip==native_dxgk_feature_pc) {
+                regs.gpr[0]=query_guest_dxgk_feature(regs.gpr[10]);
+                return 0;
+            }
             // Wine's own NtUserCallHwnd export, not an arbitrary raw syscall.
             if (regs.rip == wine_win32u_pc[WINE_CALL_HWND] &&
                 (uint32_t)regs.gpr[0] == WINE_NTUSER_CALL_HWND_SERVICE) {

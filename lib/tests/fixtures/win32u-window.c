@@ -17,9 +17,30 @@ static unsigned hex(WCHAR **cmd)
     return value;
 }
 
+static void check_dxgk_feature(void)
+{
+    struct feature_query { DWORD adapter,feature; WORD version,flags; };
+    LONG (WINAPI *query)(struct feature_query *)=(void *)GetProcAddress(GetModuleHandleW(L"win32u.dll"),
+                                                                      "NtDxgkIsFeatureEnabled");
+    struct feature_query request={0,0x10000000,0xabcd,0xdead};
+    static const struct feature_query readonly={0,0x10000000,0xabcd,0xdead};
+    if (!query || query(&request) || request.adapter || request.feature!=0x10000000 ||
+        request.version || request.flags!=2) ExitProcess(9);
+    request.adapter=1;
+    request.flags=0xdead;
+    if (query(&request)!=(LONG)0xc000000d || request.flags!=0xdead ||
+        query((void *)&readonly)!=(LONG)0xc0000005 || query(NULL)!=(LONG)0xc0000005)
+        ExitProcess(10);
+    request.adapter=0;
+    request.feature=0x10000001;
+    if (query(&request)!=(LONG)0xc00000bb || request.flags!=0xdead) ExitProcess(11);
+    ExitProcess(42);
+}
+
 void start(void)
 {
     WCHAR *cmd = GetCommandLineW();
+    if (*cmd=='@') check_dxgk_feature();
     unsigned selector = WINE_NTUSER_IS_WINDOW_SELECTOR;
     if (*cmd == '!') {
         /* An unsupported selector on the bound Wine entry is not emulated. */
