@@ -457,6 +457,26 @@ static void check_ucrtbase_native_compiler_descriptors(HMODULE module)
     REQUIRE(stream && tell(stream)==0 && get_byte(stream)=='M' && tell(stream)==1 && !close_stream(stream), 201);
 }
 
+static void check_ucrtbase_dwm_imports(HMODULE module)
+{
+    short (*classify)(float)=(void *)GetProcAddress(module,"_o__fdclass");
+    int (*compare)(const WCHAR *,const WCHAR *,void *)=(void *)GetProcAddress(module,"_o__wcsicmp_l");
+    int (*print_line)(const char *)=(void *)GetProcAddress(module,"puts");
+    void *(*stream)(unsigned)=(void *)GetProcAddress(module,"__acrt_iob_func");
+    int (*flush)(void *)=(void *)GetProcAddress(module,"fflush");
+    REQUIRE(classify && compare && print_line && stream && flush &&
+        (FARPROC)classify==GetProcAddress(module,"_fdclass") &&
+        (FARPROC)compare==GetProcAddress(module,"_wcsicmp_l"),205);
+    REQUIRE(classify(0.0f)==0 && classify(1.0f)==-1 &&
+        !compare(L"Execute",L"eXECUTE",NULL) && compare(L"alpha",L"beta",NULL)<0,206);
+    HANDLE output=GetStdHandle(STD_OUTPUT_HANDLE);
+    if (!output || output==INVALID_HANDLE_VALUE) {
+        output=CreateFileW(L"CONOUT$",GENERIC_WRITE,FILE_SHARE_WRITE,NULL,OPEN_EXISTING,0,NULL);
+        REQUIRE(output!=INVALID_HANDLE_VALUE && SetStdHandle(STD_OUTPUT_HANDLE,output),207);
+    }
+    REQUIRE(print_line("UCRT puts probe")==0 && print_line("")==0 && !flush(stream(1)),208);
+}
+
 static void check_ucrtbase(void)
 {
     HMODULE module = LoadLibraryW(L"ucrtbase.dll");
@@ -520,6 +540,7 @@ static void check_ucrtbase(void)
     check_ucrtbase_native_compiler_imports(module);
     check_ucrtbase_native_compiler_paths(module);
     check_ucrtbase_native_compiler_descriptors(module);
+    check_ucrtbase_dwm_imports(module);
 }
 
 #undef REQUIRE

@@ -48,10 +48,12 @@ try {
     mode.has("fail-fast") ? ["--ro-fail-fast"] :
     mode.has("stowed-fail-fast") ? ["--ro-stowed-fail-fast"] :
     mode.get("pointer-devices") === "thread" ? ["--thread-pointer"] : webgl ? ["G"] : [];
-  let rootPid, rootExit;
+  let rootPid, rootExit, output = "";
+  const decoder = new TextDecoder();
   const exit = await runExecutable({path,args}, {
     assetsURL: "../assets/", display: document.querySelector("main"),
     fileSystem: files, printer,
+    onOutput(chunk) { output += decoder.decode(chunk, {stream: true}); },
     registry: {
       hasKey: key => hasMimeKey(key) || hasClassKey(key),
       readValue(key, name) {
@@ -71,6 +73,8 @@ try {
     },
   });
   if (rootExit !== exit) throw Error("Process close event did not report the guest exit code");
+  if (filename === "bundled-dlls.exe" && exit === 42 && !output.includes("UCRT puts probe\n\n"))
+    throw Error("UCRT puts did not deliver both lines to guest stdout");
   if (checkPrinting && exit === 42) {
     const bytes = await new Blob(printChunks).arrayBuffer();
     const pdf = new TextDecoder("latin1").decode(bytes);

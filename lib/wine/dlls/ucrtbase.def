@@ -555,3 +555,6 @@ _o_ftell=ftell @1468
 _o__close=_close @1469
 _o_getenv_s=getenv_s @1470
 _o_rand=rand @1471
+_o__fdclass=_fdclass @1472
+_o__wcsicmp_l=crt_wcsicmp_l @1473
+puts @1474

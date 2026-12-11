@@ -414,6 +414,8 @@ int CDECL fputs(const char *str,compact_file *file)
     return fwrite(str,1,length,file)==length ? 0 : CRT_EOF;
 }
 
+#include "wine-ucrt-puts.inc"
+
 wint_t CDECL fgetwc(compact_file *file)
 {
     WCHAR ch;
