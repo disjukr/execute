@@ -271,7 +271,11 @@
     ["LCMapStringEx","kernelbase.LCMapStringEx"],
     ["GetCurrentProcessorNumber","ntdll.NtGetCurrentProcessorNumber"],
     ["FlushProcessWriteBuffers","ntdll.NtFlushProcessWriteBuffers"],
-    ["RtlUnwind","ntdll.RtlUnwind"]
+    ["RtlUnwind","ntdll.RtlUnwind"],
+    ["OpenThread","kernelbase.OpenThread"],
+    ["GetThreadPriority","kernelbase.GetThreadPriority"],
+    ["SetThreadPriority","kernelbase.SetThreadPriority"],
+    ["GetHandleInformation","kernelbase.GetHandleInformation"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

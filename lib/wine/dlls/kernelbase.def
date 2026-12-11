@@ -288,3 +288,7 @@ GetCurrentProcessorNumber=ntdll.NtGetCurrentProcessorNumber @290
 FlushProcessWriteBuffers=ntdll.NtFlushProcessWriteBuffers @291
 RegEnumKeyW=execute_RegEnumKeyW @292
 RegEnumKeyExW=execute_RegEnumKeyExW @293
+OpenThread @294
+GetThreadPriority @295
+SetThreadPriority @296
+GetHandleInformation @297

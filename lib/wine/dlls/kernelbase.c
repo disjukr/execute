@@ -604,6 +604,45 @@ static BOOL set_ntstatus(NTSTATUS status)
     if (status) resource_error(RtlNtStatusToDosErrorNoTeb(status));
     return !status;
 }
+
+static NTSTATUS thread_handle_request(HANDLE handle, DWORD operation, DWORD argument, DWORD *result)
+{
+    if ((ULONG_PTR)handle>MAXDWORD && handle!=GetCurrentThread() && handle!=GetCurrentProcess())
+        return STATUS_INVALID_HANDLE;
+    unsigned request[2]={operation,0};
+    NTSTATUS status=GuiRequest((HWND)handle,GUI_THREAD_HANDLE,argument,request);
+    if (!status && result) *result=request[1];
+    return status;
+}
+
+HANDLE WINAPI OpenThread(DWORD access, BOOL inherit, DWORD id)
+{
+    DWORD handle=0;
+    NTSTATUS status=thread_handle_request((HANDLE)(ULONG_PTR)id,
+        inherit ? RPC_OPEN_INHERITABLE_THREAD : RPC_OPEN_THREAD,access,&handle);
+    if (status==STATUS_INVALID_CID) SetLastError(ERROR_INVALID_PARAMETER);
+    else set_ntstatus(status);
+    return (HANDLE)(ULONG_PTR)handle;
+}
+
+INT WINAPI GetThreadPriority(HANDLE thread)
+{
+    DWORD priority;
+    if (!set_ntstatus(thread_handle_request(thread,RPC_GET_THREAD_PRIORITY,0,&priority)))
+        return THREAD_PRIORITY_ERROR_RETURN;
+    return (INT)priority;
+}
+
+BOOL WINAPI SetThreadPriority(HANDLE thread, INT priority)
+{
+    return set_ntstatus(thread_handle_request(thread,RPC_SET_THREAD_PRIORITY,priority,NULL));
+}
+
+BOOL WINAPI GetHandleInformation(HANDLE handle, DWORD *flags)
+{
+    return set_ntstatus(thread_handle_request(handle,RPC_GET_HANDLE_FLAGS,0,flags));
+}
+
 BOOL WINAPI ExecuteGuestSetEnvironmentVariableW(LPCWSTR,LPCWSTR);
 BOOL WINAPI SetEnvironmentVariableW(LPCWSTR name,LPCWSTR value)
 {

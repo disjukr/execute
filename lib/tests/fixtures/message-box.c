@@ -16,6 +16,36 @@ static unsigned class_erasures;
 static void (WINAPI *notify_event)(DWORD,HWND,LONG,LONG);
 static BOOL (WINAPI *unhook_event)(HWINEVENTHOOK);
 
+static DWORD WINAPI thread_priority_probe(void *unused)
+{
+    return 0;
+}
+
+static void check_thread_handles(void)
+{
+    HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
+    HANDLE (WINAPI *open)(DWORD,BOOL,DWORD)=(void *)GetProcAddress(kernel,"OpenThread");
+    INT (WINAPI *get)(HANDLE)=(void *)GetProcAddress(kernel,"GetThreadPriority");
+    BOOL (WINAPI *set)(HANDLE,INT)=(void *)GetProcAddress(kernel,"SetThreadPriority");
+    BOOL (WINAPI *flags)(HANDLE,DWORD *)=(void *)GetProcAddress(kernel,"GetHandleInformation");
+    DWORD id,info=0;
+    HANDLE thread=CreateThread(NULL,0,thread_priority_probe,NULL,CREATE_SUSPENDED,&id);
+    if (!open || !get || !set || !flags || !thread) ExitProcess(178);
+    HANDLE read=open(THREAD_QUERY_LIMITED_INFORMATION,TRUE,id);
+    HANDLE write=open(THREAD_SET_INFORMATION,FALSE,id);
+    if (!read || !write || !flags(read,&info) || info!=HANDLE_FLAG_INHERIT ||
+        !flags(write,&info) || info || get(read)!=THREAD_PRIORITY_NORMAL) ExitProcess(179);
+    if (set(read,THREAD_PRIORITY_ABOVE_NORMAL) || GetLastError()!=ERROR_ACCESS_DENIED ||
+        get(write)!=THREAD_PRIORITY_ERROR_RETURN || GetLastError()!=ERROR_ACCESS_DENIED ||
+        !set(write,THREAD_PRIORITY_ABOVE_NORMAL) || get(read)!=THREAD_PRIORITY_ABOVE_NORMAL ||
+        set(write,125) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        get(read)!=THREAD_PRIORITY_ABOVE_NORMAL) ExitProcess(180);
+    if (open(THREAD_QUERY_INFORMATION,FALSE,0) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        !CloseHandle(read) || flags(read,&info) || GetLastError()!=ERROR_INVALID_HANDLE ||
+        !CloseHandle(write) || ResumeThread(thread)!=1 || WaitForSingleObject(thread,5000)!=WAIT_OBJECT_0 ||
+        !CloseHandle(thread)) ExitProcess(181);
+}
+
 static void check_alpc_attributes(void)
 {
     HMODULE ntdll=GetModuleHandleW(L"ntdll.dll");
@@ -266,6 +296,7 @@ void start(void)
     check_multiwait();
     check_alpc_port();
     check_alpc_transport();
+    check_thread_handles();
     check_class_background();
     WNDCLASSW cls={.lpfnWndProc=owner_proc,.lpszClassName=L"Wine MessageBox owner"};
     ATOM atom=RegisterClassW(&cls);

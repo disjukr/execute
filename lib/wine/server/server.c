@@ -681,10 +681,42 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         break;
     }
     case RPC_THREAD_EXIT_CODE:
-    case RPC_THREAD_QUERY_ID: {
+    case RPC_THREAD_QUERY_ID:
+    case RPC_GET_THREAD_PRIORITY: {
         struct get_thread_info_reply reply = {0};
         req_get_thread_info(&(struct get_thread_info_request){.handle=handle}, &reply);
-        result[0] = op==RPC_THREAD_QUERY_ID ? reply.tid : reply.exit_code;
+        if (op==RPC_THREAD_QUERY_ID) result[0]=reply.tid;
+        else if (op==RPC_GET_THREAD_PRIORITY) result[0]=reply.base_priority;
+        else result[0]=reply.exit_code;
+        break;
+    }
+    case RPC_OPEN_THREAD:
+    case RPC_OPEN_INHERITABLE_THREAD: {
+        struct thread *target=get_thread_from_id(handle);
+        if (!target) return get_error();
+        unsigned access=timeout;
+        if (access & (MAXIMUM_ALLOWED | GENERIC_ALL)) access=THREAD_ALL_ACCESS;
+        if (access & GENERIC_READ) access|=STANDARD_RIGHTS_READ|THREAD_QUERY_INFORMATION|THREAD_GET_CONTEXT;
+        if (access & GENERIC_WRITE) access|=STANDARD_RIGHTS_WRITE|THREAD_SET_INFORMATION|THREAD_SET_CONTEXT|
+            THREAD_SUSPEND_RESUME|THREAD_TERMINATE|0x04;
+        if (access & GENERIC_EXECUTE) access|=STANDARD_RIGHTS_EXECUTE|SYNCHRONIZE|THREAD_RESUME|
+            THREAD_QUERY_LIMITED_INFORMATION;
+        if (access & THREAD_QUERY_INFORMATION) access|=THREAD_QUERY_LIMITED_INFORMATION;
+        if (access & THREAD_SET_INFORMATION) access|=THREAD_SET_LIMITED_INFORMATION;
+        result[0]=alloc_handle_no_access_check(p,target,access&THREAD_ALL_ACCESS,
+                                               op==RPC_OPEN_INHERITABLE_THREAD ? OBJ_INHERIT : 0);
+        release_object(target);
+        break;
+    }
+    case RPC_SET_THREAD_PRIORITY: {
+        struct thread *target=get_thread_from_handle(handle,THREAD_SET_INFORMATION);
+        if (!target) return get_error();
+        unsigned status=set_thread_base_priority(target,(int)timeout);
+        release_object(target);
+        return status;
+    }
+    case RPC_GET_HANDLE_FLAGS: {
+        result[0]=set_handle_flags(p,handle,0,0);
         break;
     }
     case RPC_OBJECT_WAIT: return worker_wait(handle,1,timeout);
