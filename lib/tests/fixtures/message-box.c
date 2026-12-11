@@ -142,12 +142,20 @@ void start(void)
     if (!system_parameters || !system_parameters(SPI_GETBEEP,0,&beep_enabled,0) || !beep_enabled ||
         !system_parameters(SPI_GETWORKAREA,0,&work,0) || work.left || work.top ||
         work.right<=0 || work.bottom<=0 || system_parameters(SPI_SETBEEP,0,NULL,0)) ExitProcess(100);
-    HRESULT (WINAPI *theme_font)(HANDLE,int,LOGFONTW *)=
-        (void *)GetProcAddress(LoadLibraryW(L"uxtheme.dll"),"GetThemeSysFont");
+    HMODULE theme=LoadLibraryW(L"uxtheme.dll");
+    HRESULT (WINAPI *theme_font)(HANDLE,int,LOGFONTW *)=(void *)GetProcAddress(theme,"GetThemeSysFont");
     LOGFONTW font;
     if (!theme_font || theme_font(NULL,801,&font)!=S_OK || font.lfWeight!=FW_BOLD ||
         theme_font(NULL,806,&font)!=S_OK || !font.lfFaceName[0] || theme_font(NULL,799,&font)>=0 ||
         theme_font((HANDLE)(UINT_PTR)1,801,&font)!=E_HANDLE) ExitProcess(101);
+    HANDLE (WINAPI *theme_open)(HWND,LPCWSTR)=(void *)GetProcAddress(theme,"OpenThemeData");
+    HRESULT (WINAPI *theme_close)(HANDLE)=(void *)GetProcAddress(theme,"CloseThemeData");
+    HRESULT (WINAPI *theme_draw)(HANDLE,HDC,int,int,LPCWSTR,int,DWORD,RECT *,const void *)=
+        (void *)GetProcAddress(theme,"DrawThemeTextEx");
+    if (!theme_open || !theme_close || !theme_draw || theme_open(owner,L"Edit") ||
+        GetLastError()!=0x80070490 || theme_open(owner,NULL) || GetLastError()!=(DWORD)E_POINTER ||
+        theme_close(NULL)!=E_HANDLE || theme_draw(NULL,NULL,0,0,L"text",4,0,&work,NULL)!=E_HANDLE)
+        ExitProcess(102);
     BOOL (WINAPI *metrics)(UINT,UINT,void *,UINT,UINT)=
         (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),"SystemParametersInfoForDpi");
     static ICONMETRICSW low={.cbSize=sizeof(low)}, high={.cbSize=sizeof(high)};

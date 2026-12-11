@@ -1,3 +1,6 @@
 LIBRARY uxtheme.dll
 EXPORTS
 GetThemeSysFont @20
+OpenThemeData @21
+CloseThemeData @22
+DrawThemeTextEx @23
