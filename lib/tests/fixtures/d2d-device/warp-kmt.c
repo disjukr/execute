@@ -62,6 +62,18 @@ void start_warp_kmt(void)
     UINT display_caps=~0u;
     information=(struct query){opened.handle,22,&display_caps,sizeof(display_caps)};
     if (query(&information) || display_caps) ExitProcess(18);
+    WCHAR guid[40];
+    information=(struct query){opened.handle,60,guid,sizeof(guid)};
+    if (query(&information) || guid[0]!='{' || guid[37]!='}' || guid[38] || guid[39])
+        ExitProcess(29);
+    BYTE secure_container=0x5a;
+    information=(struct query){opened.handle,68,&secure_container,sizeof(secure_container)};
+    if (query(&information) || secure_container) ExitProcess(30);
+    UINT cross_adapter_tier=~0u;
+    information=(struct query){opened.handle,76,&cross_adapter_tier,sizeof(cross_adapter_tier)};
+    if (query(&information) || cross_adapter_tier) ExitProcess(31);
+    information.size--;
+    if (query(&information)!=(LONG)0xc000000d) ExitProcess(32);
 
     static struct {
         DISPLAYCONFIG_DEVICE_INFO_HEADER header;

@@ -109,6 +109,10 @@ static uint32_t query_warp_kmt_adapter(uint64_t address)
     const uint64_t segment_size[]={0,0,guest_memory/2};
     const uint32_t scheduler_caps[]={0,0,0};
     const uint32_t display_caps=0;
+    const uint32_t cross_adapter_tier=0;
+    const uint8_t secure_container=0;
+    /* UUIDv5 in the DNS namespace for execute.guest.graphics.warp. */
+    static const uint16_t adapter_guid[40]=u"{530be70b-23db-57ee-93f0-53b15baa8daa}";
     static const uint16_t name[]=u"d3d10warp.dll";
     const void *data;
     size_t size;
@@ -143,6 +147,9 @@ static uint32_t query_warp_kmt_adapter(uint64_t address)
         guest_write(request.data,software_ids,sizeof(software_ids));
         return 0;
     }
+    case 60: data=adapter_guid; size=sizeof(adapter_guid); break; /* QUERY_ADAPTER_UNIQUE_GUID */
+    case 68: data=&secure_container; size=sizeof(secure_container); break; /* PARAVIRTUALIZATION_RENDER */
+    case 76: data=&cross_adapter_tier; size=sizeof(cross_adapter_tier); break; /* CROSSADAPTERRESOURCE_SUPPORT */
     default: return WARP_NOT_SUPPORTED;
     }
     if (request.size!=size) return WARP_INVALID_PARAMETER;
