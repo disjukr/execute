@@ -6,6 +6,7 @@
 
 __declspec(dllimport) IStream *WINAPI SHCreateMemStream(const BYTE *, UINT);
 __declspec(dllimport) IStream *WINAPI ShlwapiCreateMemStream(const BYTE *, UINT);
+__declspec(dllimport) HRESULT WINAPI SHCreateStreamOnFileEx(const WCHAR *,DWORD,DWORD,BOOL,IStream *,IStream **);
 
 #define REQUIRE(condition, code) do { if (!(condition)) ExitProcess(code); } while (0)
 
@@ -37,5 +38,14 @@ void start(void)
     REQUIRE(IStream_Read(empty, output, 4, &count) == S_OK && count == 4 &&
             !(output[0] | output[1] | output[2] | output[3]), 10);
     REQUIRE(!IStream_Release(empty) && !IStream_Release(stream), 11);
+    REQUIRE(SHCreateStreamOnFileEx(L"sample.bin",STGM_READ,0,FALSE,NULL,&stream)==S_OK,12);
+    LARGE_INTEGER distance = {.QuadPart = -2};
+    ULARGE_INTEGER position;
+    REQUIRE(IStream_Seek(stream,distance,STREAM_SEEK_END,&position)==S_OK && position.QuadPart==2,13);
+    REQUIRE(IStream_Read(stream,output,2,&count)==S_OK && count==2 && output[0]==30 && output[1]==40,14);
+    distance.QuadPart = -5;
+    REQUIRE(FAILED(IStream_Seek(stream,distance,STREAM_SEEK_CUR,NULL)),15);
+    REQUIRE(IStream_Seek(stream,origin,STREAM_SEEK_CUR,&position)==S_OK && position.QuadPart==4,16);
+    REQUIRE(!IStream_Release(stream),17);
     ExitProcess(42);
 }

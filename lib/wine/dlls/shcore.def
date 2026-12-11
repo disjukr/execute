@@ -3,4 +3,5 @@ EXPORTS
 SHCreateMemStream @1
 SHStrDupW @2
 GetDpiForMonitor @3
+SHCreateStreamOnFileEx @4
 PathIsNetworkPathW=shlwapi.PathIsNetworkPathW @170 NONAME

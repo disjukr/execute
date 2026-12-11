@@ -70,5 +70,6 @@ static BOOL GetDpiForMonitorInternal(HMONITOR monitor, MONITOR_DPI_TYPE type, UI
 #define lstrlenW guest_wide_length
 #define CoTaskMemAlloc(size) HeapAlloc(GetProcessHeap(),0,size)
 #include "wine-shcore-desktop.inc"
+#include "wine-shcore-file-stream.inc"
 #undef CoTaskMemAlloc
 #undef lstrlenW

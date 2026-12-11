@@ -16,6 +16,8 @@ type Request =
   | { op: "fileWrite"; handle: number; bytes: Uint8Array }
   | { op: "fileClose"; handle: number }
   | { op: "fileGetPosition"; handle: number }
+  | { op: "fileSetPosition"; handle: number; length: number }
+  | { op: "fileGetSize"; handle: number }
   | { op: "fileSetEof"; handle: number; length: number };
 
 const CREATE_NEW = 1,
@@ -213,6 +215,19 @@ export function guestFiles(fs: ExecuteFileSystem) {
         }
         if (q.op === "fileGetPosition") {
           return { status: 0, values: [file.offset >>> 0, Math.floor(file.offset / 0x100000000)] };
+        }
+        if (q.op === "fileSetPosition") {
+          if (!Number.isSafeInteger(q.length) || q.length < 0) return { status: INVALID_PARAMETER };
+          file.offset = q.length;
+          return { status: 0 };
+        }
+        if (q.op === "fileGetSize") {
+          const info = await fs.stat?.(path);
+          const contents = info?.size === undefined ? await fs.readFile(path) : undefined;
+          const size = info?.size ?? (contents instanceof Blob ? contents.size : contents?.byteLength);
+          if (size === undefined) return { status: FILE_NOT_FOUND };
+          if (!Number.isSafeInteger(size) || size < 0) return { status: INVALID_PARAMETER };
+          return { status: 0, values: [size >>> 0, Math.floor(size / 0x100000000)] };
         }
         if (q.op === "fileSetEof" && file.appendOnly) return { status: ACCESS_DENIED };
         if (!(file.access & (q.op === "fileBeginRead" ? 1 : 2)))
