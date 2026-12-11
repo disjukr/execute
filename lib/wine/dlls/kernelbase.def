@@ -434,4 +434,5 @@ SetFileAttributesW @443
 CopyFile2 @444
 GetSystemTimePreciseAsFileTime @445
 InitializeConditionVariable=ntdll.RtlInitializeConditionVariable @450
+RtlRunOnceExecuteOnce=execute_run_once @451
 CheckIsMSIXPackage @446

@@ -792,7 +792,8 @@
     ["memcmp","code"],
     ["memcpy","code"],
     ["memmove","code"],
-    ["memset","code"]
+    ["memset","code"],
+    ["RtlRunOnceExecuteOnce","kernelbase.RtlRunOnceExecuteOnce"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
