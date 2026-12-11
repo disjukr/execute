@@ -93,6 +93,25 @@ void start_warp_kmt(void)
     UINT display_caps=~0u;
     information=(struct query){opened.handle,22,&display_caps,sizeof(display_caps)};
     if (query(&information) || display_caps) ExitProcess(18);
+    WORD node[39]={2};
+    struct query metadata={opened.handle,25,node,sizeof(node)};
+    if (query(&metadata) || node[0]!=2 || node[2]!=1 || node[38]!=0x100) ExitProcess(86);
+    static const WCHAR node_name[]=L"3DNode02";
+    for (UINT i=0;i<ARRAYSIZE(node_name);++i)
+        if (node[4+i]!=node_name[i]) ExitProcess(87);
+    node[0]=18;
+    if (query(&metadata) || node[10]!='1' || node[11]!='2') ExitProcess(88);
+    node[0]=19;
+    if (query(&metadata)!=(LONG)0xc000000d || node[0]!=19) ExitProcess(89);
+    node[0]=0;
+    node[1]=1;
+    if (query(&metadata)!=(LONG)0xc000000d) ExitProcess(90);
+    node[1]=0;
+    metadata.size=80;
+    if (query(&metadata)!=(LONG)0xc000000d) ExitProcess(91);
+    UINT xbox=~0u;
+    metadata=(struct query){opened.handle,27,&xbox,sizeof(xbox)};
+    if (query(&metadata) || xbox) ExitProcess(92);
     WCHAR guid[40];
     information=(struct query){opened.handle,60,guid,sizeof(guid)};
     if (query(&information) || guid[0]!='{' || guid[37]!='}' || guid[38] || guid[39])

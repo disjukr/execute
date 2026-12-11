@@ -17,5 +17,6 @@ Both Direct2D executables passed on native Windows. In Chromium, the geometry pr
 Run `node dev/windows-host-exit.test.mjs --guest-probe build/d2d-device/warp-kmt.exe 42`
 with the Windows host test environment. This guest-only probe expects Execute's
 software adapter and requires the local AMD64 System32 WARP driver. It checks
-adapter, device and context lifetimes, video memory counters, invalid handles
-and unavailable display duplication. It does not create a Direct2D render target.
+adapter, device, context and paging queue lifetimes, fence protection, WARP
+node metadata, video memory counters, invalid handles and unavailable display
+duplication. It does not create a Direct2D render target.

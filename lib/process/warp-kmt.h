@@ -152,6 +152,30 @@ static uint32_t query_warp_kmt_adapter(uint64_t address)
         if (!driver_version || driver_version==UINT64_MAX) return WARP_NOT_SUPPORTED;
         data=&driver_version; size=sizeof(driver_version); break;
     case 22: data=&display_caps; size=sizeof(display_caps); break; /* WDDM_1_3_CAPS */
+    case 25: { /* KMTQAITYPE_NODEMETADATA */
+        struct __attribute__((packed)) {
+            uint32_t ordinal,engine;
+            uint16_t name[32];
+            uint32_t flags;
+            uint8_t gpu_mmu,io_mmu;
+        } node={.engine=1,.name=u"3DNode00",.io_mmu=1};
+        _Static_assert(sizeof(node)==78,"D3DKMT_NODEMETADATA");
+        if (request.size!=sizeof(node)) return WARP_INVALID_PARAMETER;
+        if (!guest_can_access(request.data,sizeof(node),READ|WRITE)) return WARP_ACCESS_VIOLATION;
+        guest_read(&node.ordinal,request.data,4);
+        /* The WARP profile has 19 logical nodes on physical adapter zero.
+         * A nonzero high word selects a different physical adapter. */
+        if (node.ordinal>=19) return WARP_INVALID_PARAMETER;
+        static const char hex[]="0123456789ABCDEF";
+        node.name[6]=hex[node.ordinal>>4];
+        node.name[7]=hex[node.ordinal&15];
+        guest_write(request.data,&node,sizeof(node));
+        return 0;
+    }
+    case 27: { /* KMTQAITYPE_XBOX */
+        static const uint32_t is_xbox=0;
+        data=&is_xbox; size=sizeof(is_xbox); break;
+    }
     case 30: data=&element_count; size=sizeof(element_count); break; /* PHYSICALADAPTERCOUNT */
     case 31: { /* KMTQAITYPE_PHYSICALADAPTERDEVICEIDS */
         const uint32_t software_ids[]={0,EXECUTE_WARP_VENDOR_ID,EXECUTE_WARP_DEVICE_ID,0,0,0,3};
