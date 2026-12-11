@@ -1069,9 +1069,26 @@ ATOM WINAPI DeleteAtom(ATOM atom) { return remove_atom(TRUE,atom); }
 ATOM WINAPI GlobalAddAtomW(LPCWSTR name) { return string_atom(GUI_ADD_ATOM,FALSE,name); }
 ATOM WINAPI GlobalFindAtomW(LPCWSTR name) { return string_atom(GUI_FIND_ATOM,FALSE,name); }
 ATOM WINAPI GlobalDeleteAtom(ATOM atom) { return remove_atom(FALSE,atom); }
+#include <unknwn.h>
+typedef struct { const IID *piid; DWORD dwOffset; } QITAB;
+static const IID guest_unknown_iid={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+static BOOL guest_equal_iid(REFIID a,REFIID b)
+{
+    for (UINT i=0;i<sizeof(IID);i++) if (((const BYTE *)a)[i]!=((const BYTE *)b)[i]) return FALSE;
+    return TRUE;
+}
+#undef IsEqualIID
+#define IsEqualIID guest_equal_iid
+#define IID_IUnknown guest_unknown_iid
+#define IUnknown_AddRef(p) ((p)->lpVtbl->AddRef(p))
+#define WARN(...) ((void)0)
 #define NtAllocateLocallyUniqueId guest_allocate_luid
 #include "wine-functions.inc"
 #undef NtAllocateLocallyUniqueId
+#undef WARN
+#undef IUnknown_AddRef
+#undef IID_IUnknown
+#undef IsEqualIID
 #include "kernelbase-mui.h"
 
 UINT WINAPI GetACP(void) { return ANSI_CP; }

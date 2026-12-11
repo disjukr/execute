@@ -27,6 +27,30 @@ static void check_utf8_conversion(void)
         !used || bytes[0]!='A' || bytes[1]!='!' || bytes[2]!='!') ExitProcess(142);
 }
 
+static IUnknown *queried_interface;
+static ULONG WINAPI record_addref(IUnknown *iface)
+{
+    queried_interface=iface;
+    return 2;
+}
+
+static void check_qi_search(void)
+{
+    static const IID unknown={0,0,0,{0xc0,0,0,0,0,0,0,0x46}},first={1},second={2},missing={3};
+    const struct { const IID *iid; DWORD offset; } table[]={{&first,0},{&second,sizeof(IUnknown)},{NULL,0}};
+    IUnknownVtbl methods={.AddRef=record_addref};
+    IUnknown interfaces[]={{&methods},{&methods}};
+    HRESULT (WINAPI *search)(void *,const void *,REFIID,void **) =
+        (void *)GetProcAddress(GetModuleHandleW(L"kernelbase.dll"),"QISearch");
+    void *out=NULL;
+    if (!search || search(interfaces,table,&second,&out)!=S_OK || out!=interfaces+1 ||
+        queried_interface!=interfaces+1 || search(interfaces,table,&unknown,&out)!=S_OK ||
+        out!=interfaces || queried_interface!=interfaces) ExitProcess(143);
+    queried_interface=NULL;
+    if (search(interfaces,table,&missing,&out)!=E_NOINTERFACE || out || queried_interface ||
+        search(interfaces,table,&first,NULL)!=E_POINTER) ExitProcess(144);
+}
+
 static FARPROC required(HMODULE module,const char *name)
 {
     FARPROC proc=GetProcAddress(module,name);
@@ -225,6 +249,7 @@ static void check_wine_imports(void)
     HMODULE base=GetModuleHandleW(L"kernelbase.dll"), kernel32=GetModuleHandleW(L"kernel32.dll");
     check_ui_languages(base);
     check_utf8_conversion();
+    check_qi_search();
     check_geo_info(base);
     check_power_requests();
     check_nls_search();

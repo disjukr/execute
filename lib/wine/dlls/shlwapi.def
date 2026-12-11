@@ -81,3 +81,4 @@ UrlCreateFromPathW @1015
 UrlCanonicalizeW @1016
 UrlCombineW @1017
 PathRemoveFileSpecW=kernelbase.PathRemoveFileSpecW @1018
+QISearch=kernelbase.QISearch @219
