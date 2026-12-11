@@ -3106,6 +3106,18 @@ static int step(int allow_breakpoint_dispatch) {
         regs.gpr[0]=counter>=guest_counter_start ? (counter-guest_counter_start)/(EXECUTE_QPC_FREQUENCY/1000) : 0;
         break;
     }
+    case RTL_LOG_UNEXPECTED_CODEPATH: {
+        /* The native call supplies three DWORD identifiers. Publish only
+         * to the guest debug channel, without Windows telemetry or WER. */
+        uint32_t fields[3];
+        regs.gpr[0]=0xc0000005;
+        if (guest_can_access(regs.gpr[1],sizeof(fields),READ)) {
+            guest_read(fields,regs.gpr[1],sizeof(fields));
+            regs.gpr[0]=gui_request(fields[0],GUI_DEBUG_STRING,DEBUG_STRING_CODEPATH,
+                (uint64_t)fields[2]<<32 | fields[1]);
+        }
+        break;
+    }
     case RTL_QUERY_PERFORMANCE_COUNTER:
         regs.gpr[0]=regs.gpr[1] && !query_performance_counter(regs.gpr[1],0);
         break;

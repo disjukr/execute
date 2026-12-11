@@ -63,6 +63,13 @@ static void check_classic_trace(HMODULE adv, const GUID *provider)
 static void check_trace_provider(void)
 {
     HMODULE base=GetModuleHandleW(L"kernelbase.dll"), adv=LoadLibraryW(L"advapi32.dll");
+    HMODULE ntdll=LoadLibraryW(L"ntdll.dll");
+    LONG (WINAPI *log_codepath)(const DWORD *)=(void *)required(ntdll,"RtlLogUnexpectedCodepath");
+    const DWORD codepath[]={0x87654321,0x1234,0xabcdef};
+    SetLastError(123);
+    if (log_codepath(codepath) || log_codepath(NULL)!=(LONG)0xc0000005 || GetLastError()!=123)
+        ExitProcess(510);
+    FreeLibrary(ntdll);
     ULONG (WINAPI *reg)(const GUID *,void *,void *,ULONGLONG *)=(void *)required(base,"EventRegister");
     ULONG (WINAPI *drop)(ULONGLONG)=(void *)required(base,"EventUnregister");
     ULONG (WINAPI *set)(ULONGLONG,ULONG,void *,ULONG)=(void *)required(adv,"EventSetInformation");

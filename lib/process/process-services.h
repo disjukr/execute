@@ -39,6 +39,12 @@ enum process_service {
     RPC_DUP_LOCAL_OBJECT = 36
 };
 
+enum native_wait_mode {
+    NATIVE_WAIT_ANY = 0,
+    NATIVE_WAIT_ALL = 1,
+    NATIVE_WAIT_SIGNAL_AND_WAIT = 2
+};
+
 enum window_service {
     GUI_INVALIDATE = 0,
     GUI_BEGIN_PAINT = 1,
@@ -401,6 +407,9 @@ enum window_relation {
 enum dwm_chrome_query {
     DWM_CHROME_CAPTION_BUTTONS = 0,
     DWM_CHROME_VISIBLE_BORDER = 1
+};
+enum debug_string_payload {
+    DEBUG_STRING_CODEPATH = 2
 };
 enum {
     DCOMP_MAX_RECORDS = 16384,

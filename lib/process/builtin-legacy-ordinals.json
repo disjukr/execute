@@ -767,7 +767,8 @@
     ["RtlDeleteElementGenericTableAvl","code"],
     ["RtlEnumerateGenericTableWithoutSplayingAvl","code"],
     ["RtlNumberGenericTableElementsAvl","code"],
-    ["RtlIsGenericTableEmptyAvl","code"]
+    ["RtlIsGenericTableEmptyAvl","code"],
+    ["RtlLogUnexpectedCodepath","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
