@@ -53,6 +53,12 @@ static void dispose_window(struct object *obj)
     free_shared_object(w->shared);
 }
 static void release_foreground_keys(struct desktop *desktop);
+static unsigned foreground_grantee;
+
+static void update_foreground_grant(unsigned input_pid)
+{
+    if (foreground_grantee!=input_pid) foreground_grantee=0;
+}
 /* Only the explicitly opted initial GUI thread can ever record a packet.
  * No guest pointer or app-posted message constitutes an input witness. */
 static struct { unsigned tid,hwnd,lparam; } edit_packet_witness;
@@ -120,6 +126,8 @@ static void release_display_window(struct window *w)
 }
 static void gui_thread_cleanup(struct thread *thread)
 {
+    if (thread->process->running_threads==1 && foreground_grantee==thread->process->id)
+        foreground_grantee=0;
     release_thread_win_events(thread);
     if (guest_clipboard.open_thread==thread) close_guest_clipboard();
     user_handle_t handle=0;
@@ -1016,6 +1024,21 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
 {
     current=get_ptid_entry(tid);
     if (op==GUI_CHANGE_FOCUS) return change_guest_focus(hwnd,arg);
+    if (op==GUI_ALLOW_FOREGROUND_WINDOW) {
+        result[0]=ERROR_ACCESS_DENIED;
+        if (!current || hwnd || !start_display() || !is_current_process_foreground(display_desktop)) return 1;
+        if (arg!=UINT_MAX) {
+            struct process *grantee=get_process_from_id(arg);
+            result[0]=ERROR_INVALID_PARAMETER;
+            if (!grantee) return 1;
+            const bool running=grantee->running_threads>0;
+            release_object(grantee);
+            if (!running) return 1;
+        }
+        foreground_grantee=arg;
+        result[0]=0;
+        return 1;
+    }
     if (op==GUI_PREPARE_SET_PARENT || op==GUI_SET_PARENT) {
         struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
         struct window *parent=get_user_object(arg,NTUSER_OBJ_WINDOW);
@@ -1580,13 +1603,33 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         if (op==GUI_HOST_DEACTIVATE ? modal_input_blocked(w) : !window_input_enabled(w)) return 0;
         const unsigned target=op==GUI_HOST_DEACTIVATE ? 0 : hwnd;
         struct thread_input *old=w->desktop->foreground_input;
+        unsigned previous_active=0;
         if (op==GUI_SET_FOREGROUND_WINDOW) {
-            if (!is_visible(w) || (w->shared->info.style.ws&(WS_CHILD|WS_MINIMIZE)) ||
-                (old && old!=current->queue->input && old->shared->active)) return 0;
+            if (!is_visible(w) || (w->shared->info.style.ws&(WS_CHILD|WS_MINIMIZE))) return 0;
+            const bool another_queue=old && old!=current->queue->input && old->shared->active;
+            const bool granted=foreground_grantee==UINT_MAX || foreground_grantee==current->process->id;
+            if (another_queue && !granted && !is_current_process_foreground(w->desktop)) return 0;
+            if (another_queue) release_foreground_keys(w->desktop);
             struct set_foreground_window_reply foreground={0};
             clear_error();
-            req_set_foreground_window(&(struct set_foreground_window_request){.handle=target},&foreground);
+            req_set_foreground_window(&(struct set_foreground_window_request){.handle=target,.internal=granted},&foreground);
             if (get_error()) return 0;
+            previous_active=foreground.previous;
+            if (another_queue) {
+                struct window *old_active=get_user_object(previous_active,NTUSER_OBJ_WINDOW);
+                if (old_active && old_active->thread && old_active->thread->queue->input==old) {
+                    struct thread *caller=current;
+                    current=old_active->thread;
+                    struct set_active_window_reply deactivated={0};
+                    struct set_focus_window_reply defocused={0};
+                    req_set_active_window(&(struct set_active_window_request){0},&deactivated);
+                    req_set_focus_window(&(struct set_focus_window_request){0},&defocused);
+                    post_message(previous_active,WM_NCACTIVATE,FALSE,target);
+                    post_message(previous_active,WM_ACTIVATE,WA_INACTIVE,target);
+                    if (defocused.previous) post_message(defocused.previous,WM_KILLFOCUS,target,0);
+                    current=caller;
+                }
+            }
         }
         if (!target && current->queue->input->shared->focus!=hwnd &&
             current->queue->input->shared->active!=hwnd) return 1;
@@ -1616,6 +1659,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         }
         result[0]=focus.previous;
         result[1]=active.previous;
+        result[2]=previous_active;
         return !get_error();
     }
     case GUI_MENU_COMMAND:
@@ -1651,6 +1695,7 @@ static int send_pointer_input(unsigned tid,unsigned hwnd,int x,int y,unsigned bu
     clear_error();
     req_send_hardware_message(&req,&reply);
     if (get_error()) return 0;
+    if (buttons==MOUSEEVENTF_LEFTDOWN) update_foreground_grant(w->thread->process->id);
     /* The browser sends canvas/client coordinates for message dispatch.
      * A desktop-position query instead uses the accepted surface origin. */
     result[0]=(unsigned)x;
@@ -1792,6 +1837,7 @@ EXPORT("keyboardInput") int keyboard_input(unsigned vk,unsigned scan,unsigned fl
     const int sent=send_browser_key(0,vk,scan,flags,printable ? character : 0);
     current=saved;
     if (sent) {
+        if (!(flags&KEYEVENTF_KEYUP)) update_foreground_grant(focus->thread->process->id);
         const unsigned ext=!!(flags&KEYEVENTF_EXTENDEDKEY);
         browser_keys[vk][ext].held=!(flags&KEYEVENTF_KEYUP);
         browser_keys[vk][ext].scan=scan;

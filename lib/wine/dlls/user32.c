@@ -1116,15 +1116,30 @@ BOOL WINAPI SetForegroundWindow(HWND hwnd)
     if (!GuiRequest(hwnd,GUI_SET_FOREGROUND_WINDOW,0,result)) return FALSE;
     const HWND previous_focus=(HWND)(UINT_PTR)result[0];
     const HWND previous_active=(HWND)(UINT_PTR)result[1];
-    if (previous_active!=hwnd) {
-        send_activation(previous_active,FALSE,FALSE,hwnd);
-        if (GetActiveWindow()==hwnd) send_activation(hwnd,TRUE,TRUE,previous_active);
+    const HWND previous_foreground=(HWND)(UINT_PTR)result[2];
+    if (previous_active!=hwnd) send_activation(previous_active,FALSE,FALSE,hwnd);
+    if ((previous_active!=hwnd || previous_foreground!=hwnd) && GetActiveWindow()==hwnd) {
+        send_activation(hwnd,TRUE,TRUE,previous_foreground ? previous_foreground : previous_active);
     }
     if (previous_focus!=hwnd) {
         WNDPROC proc=previous_focus ? window_procedure(previous_focus) : NULL;
         if (proc) CallWindowProcW(proc,previous_focus,WM_KILLFOCUS,(WPARAM)hwnd,0);
         proc=GetFocus()==hwnd ? window_procedure(hwnd) : NULL;
         if (proc) CallWindowProcW(proc,hwnd,WM_SETFOCUS,(WPARAM)previous_focus,0);
+    }
+    return TRUE;
+}
+
+BOOL WINAPI AllowSetForegroundWindow(DWORD pid)
+{
+    unsigned result[4];
+    if (!GuiRequest(NULL,GUI_ALLOW_FOREGROUND_WINDOW,pid,result)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    if (result[0]) {
+        SetLastError(result[0]);
+        return FALSE;
     }
     return TRUE;
 }

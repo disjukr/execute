@@ -216,4 +216,5 @@ SetParent @213
 SetWindowsHookExW @214
 CallNextHookEx @215
 UnhookWindowsHookEx @216
+AllowSetForegroundWindow @217
 ExecuteTransformPointDpi @2557 NONAME
