@@ -99,10 +99,30 @@ __declspec(noinline) static void check_combined_ucrt_imports(void)
             !mode && n==sizeof(mode),214);
 }
 
+static void check_rtl_filter(void)
+{
+    HMODULE ntdll=GetModuleHandleW(L"ntdll.dll");
+    LONG (WINAPI *rtl_filter)(EXCEPTION_POINTERS *)=(void *)GetProcAddress(ntdll,"RtlUnhandledExceptionFilter");
+    EXCEPTION_RECORD record={.ExceptionCode=code};
+    CONTEXT context={0};
+    EXCEPTION_POINTERS pair={&record,&context};
+    REQUIRE(rtl_filter && swap_filter((ULONG_PTR)alternate_filter)==0 &&
+            rtl_filter(&pair)==EXCEPTION_CONTINUE_SEARCH,215);
+    record.ExceptionCode=EXCEPTION_ACCESS_VIOLATION;
+    REQUIRE(rtl_filter(&pair)==EXCEPTION_CONTINUE_SEARCH,216);
+    record.ExceptionCode=0xc0000194; /* STATUS_POSSIBLE_DEADLOCK */
+    REQUIRE(rtl_filter(&pair)==EXCEPTION_CONTINUE_EXECUTION &&
+            swap_filter(0)==(ULONG_PTR)alternate_filter,217);
+}
+
 unsigned start(void)
 {
-    check_combined_ucrt_imports();
     mode=GetCommandLineW()[0];
+    if (mode==L'D') {
+        check_rtl_filter();
+        return 42;
+    }
+    check_combined_ucrt_imports();
     origin=GetCurrentThreadId();
     HMODULE kernel=GetModuleHandleW(L"kernel32.dll"), base=GetModuleHandleW(L"kernelbase.dll");
     REQUIRE(kernel && base && GetProcAddress(kernel,"SetUnhandledExceptionFilter")==

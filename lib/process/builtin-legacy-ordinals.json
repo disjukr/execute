@@ -815,7 +815,8 @@
     ["ZwUnmapViewOfSection","code"],
     ["ZwEnumerateValueKey","code"],
     ["ZwQueryKey","code"],
-    ["RtlQueryPackageClaims","kernelbase.RtlQueryPackageClaims"]
+    ["RtlQueryPackageClaims","kernelbase.RtlQueryPackageClaims"],
+    ["RtlUnhandledExceptionFilter","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
