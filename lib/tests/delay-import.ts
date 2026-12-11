@@ -11,7 +11,8 @@ const shared = query.get("shared");
 const apiSet = query.get("apiSet");
 const schemaMode = query.get("schema");
 const apiOverride = schemaMode ? "override-" : "";
-const executable = stack ? (stack === "guard" ? "main-stack-guard.exe" : "main-stack.exe")
+const executable = stack ? (stack === "worker" ? "worker-loader-stack.exe" :
+  stack === "guard" ? "main-stack-guard.exe" : "main-stack.exe")
   : shared ? (shared === "write" ? "shared-user-data-write.exe" : "shared-user-data.exe")
   : bundled ? (bundled === "default-user" ? "gui-basics.exe" : "dll-precedence.exe")
   : apiSet ? `api-set-${apiOverride}${apiSet}.exe`
@@ -22,6 +23,12 @@ const path = (bundled === "root" ? "C:\\" : "C:\\apps\\") + executable;
 const mode = query.has("skip") ? "n" : query.has("hook") ? "h" : "";
 const files = memoryFileSystem();
 files.writeFile(path, await fetch("./" + executable).then(response => response.blob()));
+if (stack === "worker") {
+  const leaf = await fetch("./worker-loader-stack.dll").then(response => response.blob());
+  // The same image becomes a distinct load at each path in the attach chain.
+  for (let index = 0; index < 40; ++index)
+    files.writeFile("C:\\apps\\leaf" + String(index).padStart(2, "0") + ".dll", leaf);
+}
 if (query.has("dll") || search) {
   const name = "delay-parent.dll";
   files.writeFile("C:\\apps\\" + name, await fetch("./" + name).then(response => response.blob()));

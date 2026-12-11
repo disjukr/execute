@@ -64,7 +64,9 @@ static void init_x87(struct kw_x64_regs *context) {
 
 struct worker_thread {
     struct guest_thread state;
-    _Alignas(16) unsigned char native_stack[65536];
+    /* The main Wasm stack also reserves 1 MiB. A worker can traverse the
+     * same nested loader and guest callback paths, including TLS attach. */
+    _Alignas(16) unsigned char native_stack[1024*1024];
 };
 #define WORKER_BYTES ((sizeof(struct worker_thread) + PAGE-1) & ~(size_t)(PAGE-1))
 
