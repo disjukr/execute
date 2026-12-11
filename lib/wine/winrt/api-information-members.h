@@ -156,8 +156,9 @@ static HRESULT WINAPI api_information_statics_IsApiContractPresentByMajorAndMino
         HSTRING contract,UINT16 major,UINT16 minor,boolean *value)
 {
     if (!contract || !value) return E_INVALIDARG;
-    /* None of the complete Windows API contracts are in the guest catalog. */
-    *value=FALSE;
+    /* Wine publishes whole major versions. A later major also satisfies
+     * earlier minor revisions, but no revision beyond the last .0. */
+    *value=is_api_contract_present(contract,(unsigned)major + (minor!=0));
     return S_OK;
 }
 

@@ -65,7 +65,12 @@ static void check_api_information(HMODULE com)
         read_only(statics,ids[region],ids[code_three],&result) || result ||
         writeable(statics,ids[region],ids[code_two],&result) || result ||
         enum_present(statics,ids[property_type],ids[enum_value],&result) || !result ||
-        major(statics,ids[contract],1,&result) || result ||
+        major(statics,ids[contract],1,&result) || !result ||
+        major(statics,ids[contract],10,&result) || !result ||
+        major(statics,ids[contract],11,&result) || result ||
+        major(statics,ids[unknown_type],1,&result) || result ||
+        version(statics,ids[contract],10,0,&result) || !result ||
+        version(statics,ids[contract],10,1,&result) || result ||
         version(statics,ids[contract],99,1,&result) || result)
         ExitProcess(207);
     identity->lpVtbl->Release(identity);
