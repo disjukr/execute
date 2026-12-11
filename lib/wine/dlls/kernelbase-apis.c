@@ -26,6 +26,14 @@
 #define ERR(...) ((void)0)
 #define ARRAY_SIZE(a) (sizeof(a)/sizeof(*(a)))
 
+/* Wine falls back to opening the current-user hive when no thread SID
+ * is available. The registry broker already scopes HKCU to the guest. */
+LSTATUS WINAPI execute_RegOpenCurrentUser(REGSAM access,PHKEY result)
+{
+    if (!result) return ERROR_INVALID_PARAMETER;
+    return RegOpenKeyExW(HKEY_CURRENT_USER,L"",0,access,result);
+}
+
 static void registry_copy(void *destination, const void *source, SIZE_T size)
 {
     BYTE *out = destination;

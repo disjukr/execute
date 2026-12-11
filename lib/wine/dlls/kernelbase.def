@@ -344,3 +344,4 @@ GetCurrentPackageInfo @341
 GetCurrentPackageId @342
 GetPackagePathByFullName2 @354
 IsMrtResourceRedirectionEnabled @358
+RegOpenCurrentUser=execute_RegOpenCurrentUser @360
