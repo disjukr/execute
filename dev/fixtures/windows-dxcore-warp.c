@@ -18,6 +18,21 @@ void start(void)
     if (!warp) ExitProcess(0x01000000 | GetLastError());
     HMODULE core = load_system_library(L"dxcore.dll");
     if (!core) ExitProcess(0x02000000 | GetLastError());
+    /* DXGI looks these up by name on GDI32; the implementation belongs
+     * to the already loaded DXCore, including its notification state. */
+    HMODULE gdi = LoadLibraryW(L"gdi32.dll");
+    if (!gdi) ExitProcess(0x11000000);
+    static const struct { const char *name; WORD ordinal; } routes[] = {
+        { "D3DKMTCreateAllocation", 1 },
+        { "D3DKMTMakeResident", 101 },
+        { "D3DKMTRegisterTrimNotification", 133 },
+        { "D3DKMTUnregisterTrimNotification", 134 },
+    };
+    for (unsigned i = 0; i < ARRAYSIZE(routes); i++) {
+        FARPROC target = GetProcAddress(core, MAKEINTRESOURCEA(routes[i].ordinal));
+        if (!target || GetProcAddress(gdi, routes[i].name) != target)
+            ExitProcess(0x12000000 | routes[i].ordinal);
+    }
     create_adapter_factory_fn create = (void *)GetProcAddress(core, "DXCoreCreateAdapterFactory");
     if (!create) ExitProcess(0x03000000 | GetLastError());
 
