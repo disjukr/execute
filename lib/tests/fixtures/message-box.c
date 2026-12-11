@@ -56,6 +56,14 @@ static void check_thread_handles(void)
         !CloseHandle(thread)) ExitProcess(181);
 }
 
+static DWORD WINAPI release_thread_module(void *module)
+{
+    void (WINAPI *release)(HMODULE,DWORD)=(void *)GetProcAddress(
+        GetModuleHandleW(L"kernelbase.dll"),"FreeLibraryAndExitThread");
+    if (release) release(module,73);
+    return 1;
+}
+
 static void check_waitable_timers(void)
 {
     HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
@@ -66,8 +74,15 @@ static void check_waitable_timers(void)
     BOOL (WINAPI *set)(HANDLE,const LARGE_INTEGER *,LONG,PTIMERAPCROUTINE,LPVOID,BOOL)=
         (void *)GetProcAddress(kernel,"SetWaitableTimer");
     BOOL (WINAPI *cancel)(HANDLE)=(void *)GetProcAddress(kernel,"CancelWaitableTimer");
+    BOOL (WINAPI *set_ex)(HANDLE,const LARGE_INTEGER *,LONG,PTIMERAPCROUTINE,LPVOID,void *,ULONG)=
+        (void *)GetProcAddress(GetModuleHandleW(L"kernelbase.dll"),"SetWaitableTimerEx");
     static const WCHAR name[]=L"Local\\ExecuteWaitableTimer";
     if (!create || !create_legacy || !set || !cancel) ExitProcess(182);
+    HMODULE module=LoadLibraryW(L"kernelbase.dll");
+    HANDLE worker=module ? CreateThread(NULL,0,release_thread_module,module,0,NULL) : NULL;
+    DWORD code=0;
+    if (!worker || WaitForSingleObject(worker,5000)!=WAIT_OBJECT_0 ||
+        !GetExitCodeThread(worker,&code) || code!=73 || !CloseHandle(worker)) ExitProcess(182);
     HANDLE automatic=create_legacy(NULL,FALSE,name);
     HANDLE observer=create(NULL,name,CREATE_WAITABLE_TIMER_MANUAL_RESET,SYNCHRONIZE);
     if (!automatic || !observer || GetLastError()!=ERROR_ALREADY_EXISTS ||
@@ -85,7 +100,7 @@ static void check_waitable_timers(void)
         !CloseHandle(observer) || !CloseHandle(automatic)) ExitProcess(184);
 
     HANDLE manual=create_legacy(NULL,TRUE,NULL);
-    if (!manual || !set(manual,&due,0,NULL,NULL,FALSE) ||
+    if (!manual || !set_ex || !set_ex(manual,&due,0,NULL,NULL,NULL,10) ||
         WaitForSingleObject(manual,2000)!=WAIT_OBJECT_0 || !cancel(manual) ||
         WaitForSingleObject(manual,0)!=WAIT_OBJECT_0) ExitProcess(185);
     due.QuadPart=-10000000;
