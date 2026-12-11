@@ -62,6 +62,8 @@ BOOL WINAPI SetCurrentDirectoryW(LPCWSTR input)
 #include "../../process/process-services.h"
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 
+#include "kernelbase-power-request.h"
+
 LSTATUS WINAPI execute_RegNotifyChangeKeyValue(HKEY key,BOOL subtree,DWORD filter,HANDLE event,BOOL asynchronous)
 {
     const DWORD changes=REG_NOTIFY_CHANGE_NAME|REG_NOTIFY_CHANGE_ATTRIBUTES|

@@ -72,6 +72,25 @@ static void check_geo_info(HMODULE base)
         ExitProcess(2072);
 }
 
+static void check_power_requests(void)
+{
+    REASON_CONTEXT reason={
+        .Version=POWER_REQUEST_CONTEXT_VERSION,.Flags=POWER_REQUEST_CONTEXT_SIMPLE_STRING,
+        .Reason.SimpleReasonString=L"Guest power request fixture"
+    };
+    HANDLE request=PowerCreateRequest(&reason);
+    if (!request || request==INVALID_HANDLE_VALUE ||
+        !PowerSetRequest(request,PowerRequestDisplayRequired) ||
+        !PowerSetRequest(request,PowerRequestDisplayRequired) ||
+        !PowerSetRequest(request,PowerRequestSystemRequired) ||
+        !PowerClearRequest(request,PowerRequestDisplayRequired) ||
+        !PowerClearRequest(request,PowerRequestDisplayRequired) ||
+        PowerClearRequest(request,PowerRequestDisplayRequired) ||
+        !PowerClearRequest(request,PowerRequestSystemRequired) ||
+        !CloseHandle(request) || PowerSetRequest(request,PowerRequestDisplayRequired))
+        ExitProcess(2073);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -85,6 +104,7 @@ static void check_wine_imports(void)
         InterlockedPopEntrySList(&list)!=&first || QueryDepthSList(&list)) ExitProcess(69);
     HMODULE base=GetModuleHandleW(L"kernelbase.dll"), kernel32=GetModuleHandleW(L"kernel32.dll");
     check_geo_info(base);
+    check_power_requests();
     WCHAR mapped[32];
     if (ResolveLocaleName(L"en-US",mapped,32)!=6 || mapped[3]!='U' ||
         CompareStringEx(L"en-US",NORM_IGNORECASE,L"Az",-1,L"aZ",-1,NULL,NULL,0)!=CSTR_EQUAL ||

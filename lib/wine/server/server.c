@@ -441,6 +441,7 @@ static int mutant_name_equal(const WCHAR *a,const WCHAR *b,unsigned chars,int in
     return 1;
 }
 #include "alpc-port.h"
+#include "power-request.h"
 static unsigned create_guest_sync(unsigned tid, unsigned root, unsigned access, unsigned attrs,
                                   unsigned initial, unsigned max, unsigned chars,
                                   const struct object_ops *ops)
@@ -711,7 +712,8 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         int accepted=obj->ops==&event_ops || obj->ops==&process_ops || obj->ops==&thread_ops ||
             obj->ops==&base_directory_ops || obj->ops==&mutex_ops || obj->ops==&semaphore_ops ||
             obj->ops==&composition_ops || obj->ops==&completion_ops || obj->ops==&completion_reserve_ops ||
-            obj->ops==&wait_packet_ops || obj->ops==&alpc_port_ops || obj->ops==&timer_ops;
+            obj->ops==&wait_packet_ops || obj->ops==&alpc_port_ops || obj->ops==&timer_ops ||
+            obj->ops==&power_request_ops;
         release_object(obj);
         if (!accepted) return STATUS_INVALID_HANDLE;
         req_close_handle(&(struct close_handle_request){.handle=handle},NULL);

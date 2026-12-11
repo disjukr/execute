@@ -399,7 +399,10 @@
     ["CloseThreadpoolCleanupGroupMembers","kernelbase.CloseThreadpoolCleanupGroupMembers"],
     ["CloseThreadpoolCleanupGroup","kernelbase.CloseThreadpoolCleanupGroup"],
     ["GetDynamicTimeZoneInformation","kernelbase.GetDynamicTimeZoneInformation"],
-    ["GetThreadTimes","kernelbase.GetThreadTimes"]
+    ["GetThreadTimes","kernelbase.GetThreadTimes"],
+    ["PowerCreateRequest","kernelbase.PowerCreateRequest"],
+    ["PowerSetRequest","kernelbase.PowerSetRequest"],
+    ["PowerClearRequest","kernelbase.PowerClearRequest"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

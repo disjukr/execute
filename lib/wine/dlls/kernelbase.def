@@ -392,3 +392,6 @@ CloseThreadpoolCleanupGroupMembers @400
 CloseThreadpoolCleanupGroup @401
 GetDynamicTimeZoneInformation @404
 GetThreadTimes @405
+PowerCreateRequest @406
+PowerSetRequest @407
+PowerClearRequest @408
