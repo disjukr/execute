@@ -366,3 +366,5 @@ EqualSid=execute_EqualSid @367
 IsValidSid=execute_IsValidSid @368
 GetLengthSid=execute_GetLengthSid @369
 AppXGetOSMaxVersionTested @376
+CompareFileTime @377
+GetTempPath2W @378
