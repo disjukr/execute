@@ -78,6 +78,8 @@ static void check_threadpool_wait(HMODULE kernel)
 static void check_threadpool_timer(void)
 {
     HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
+    FARPROC unwind=GetProcAddress(kernel,"RtlUnwindEx");
+    if (!unwind || unwind!=GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"RtlUnwindEx")) ExitProcess(132);
     PTP_TIMER (WINAPI *create)(PTP_TIMER_CALLBACK,void *,PTP_CALLBACK_ENVIRON)=
         (void *)GetProcAddress(kernel,"CreateThreadpoolTimer");
     void (WINAPI *set)(PTP_TIMER,PFILETIME,DWORD,DWORD)=(void *)GetProcAddress(kernel,"SetThreadpoolTimer");

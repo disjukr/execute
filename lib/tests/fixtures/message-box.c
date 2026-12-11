@@ -184,6 +184,26 @@ void start(void)
         !allocate_luid(&first) || !allocate_luid(&second) ||
         (first.HighPart==second.HighPart && first.LowPart==second.LowPart)) ExitProcess(111);
     check_threadpool_timer();
+    HMODULE compact=GetModuleHandleW(L"kernelbase.dll");
+    LPVOID (WINAPI *vm_alloc)(LPVOID,SIZE_T,DWORD,DWORD)=(void *)GetProcAddress(compact,"VirtualAlloc");
+    BOOL (WINAPI *vm_free)(LPVOID,SIZE_T,DWORD)=(void *)GetProcAddress(kernel,"VirtualFree");
+    BOOL (WINAPI *codepage)(UINT,LPCPINFO)=(void *)GetProcAddress(kernel,"GetCPInfo");
+    UINT (WINAPI *oem)(void)=(void *)GetProcAddress(compact,"GetOEMCP");
+    BOOL (WINAPI *valid_codepage)(UINT)=(void *)GetProcAddress(compact,"IsValidCodePage");
+    CPINFO cp;
+    if (!vm_alloc || !vm_free || !codepage || !oem || !valid_codepage || oem()!=437 ||
+        !codepage(932,&cp) || cp.MaxCharSize!=2 || cp.LeadByte[0]!=0x81 || cp.LeadByte[1]!=0x9f ||
+        !codepage(CP_UTF8,&cp) || cp.MaxCharSize!=4 || !valid_codepage(CP_UTF8) || valid_codepage(CP_ACP) ||
+        codepage(50000,&cp) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(133);
+    volatile DWORD *page=vm_alloc(NULL,4096,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
+    if (!page || *page || vm_free((LPVOID)page,4096,MEM_RELEASE) || GetLastError()!=ERROR_INVALID_PARAMETER)
+        ExitProcess(134);
+    *page=42;
+    if (*page!=42 || !vm_free((LPVOID)page,0,MEM_RELEASE)) ExitProcess(135);
+    if (!GetProcAddress(compact,"FlsAlloc") || GetProcAddress(compact,"FlsAlloc")!=GetProcAddress(kernel,"FlsAlloc") ||
+        GetProcAddress(compact,"FlsSetValue")!=GetProcAddress(kernel,"FlsSetValue") ||
+        GetProcAddress(compact,"FlsGetValue")!=GetProcAddress(kernel,"FlsGetValue") ||
+        GetProcAddress(compact,"FlsFree")!=GetProcAddress(kernel,"FlsFree")) ExitProcess(136);
     check_class_background();
     WNDCLASSW cls={.lpfnWndProc=owner_proc,.lpszClassName=L"Wine MessageBox owner"};
     ATOM atom=RegisterClassW(&cls);

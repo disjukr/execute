@@ -233,7 +233,13 @@
     ["SetThreadpoolWait","kernelbase.SetThreadpoolWait"],
     ["SetThreadpoolWaitEx","kernelbase.SetThreadpoolWaitEx"],
     ["WaitForThreadpoolWaitCallbacks","kernelbase.WaitForThreadpoolWaitCallbacks"],
-    ["CloseThreadpoolWait","kernelbase.CloseThreadpoolWait"]
+    ["CloseThreadpoolWait","kernelbase.CloseThreadpoolWait"],
+    ["VirtualAlloc","kernelbase.VirtualAlloc"],
+    ["VirtualFree","kernelbase.VirtualFree"],
+    ["GetCPInfo","kernelbase.GetCPInfo"],
+    ["GetOEMCP","kernelbase.GetOEMCP"],
+    ["IsValidCodePage","kernelbase.IsValidCodePage"],
+    ["RtlUnwindEx","ntdll.RtlUnwindEx"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

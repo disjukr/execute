@@ -247,3 +247,12 @@ SetThreadpoolWait @231
 SetThreadpoolWaitEx @232
 WaitForThreadpoolWaitCallbacks @233
 CloseThreadpoolWait @234
+FlsAlloc=kernel32.FlsAlloc @251
+FlsFree=kernel32.FlsFree @252
+FlsGetValue=kernel32.FlsGetValue @253
+FlsSetValue=kernel32.FlsSetValue @254
+VirtualAlloc @255
+VirtualFree @256
+GetCPInfo @257
+GetOEMCP @258
+IsValidCodePage @259

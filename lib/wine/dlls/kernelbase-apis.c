@@ -250,7 +250,13 @@ static WCHAR *file_name_AtoW(const char *input, BOOL allocate)
     return NULL;
 }
 
+NTSTATUS WINAPI ExecuteGuestAllocateVirtualMemory(HANDLE,void **,ULONG_PTR,SIZE_T *,ULONG,ULONG);
+NTSTATUS WINAPI ExecuteGuestFreeVirtualMemory(HANDLE,void **,SIZE_T *,ULONG);
+#define NtAllocateVirtualMemory ExecuteGuestAllocateVirtualMemory
+#define NtFreeVirtualMemory ExecuteGuestFreeVirtualMemory
 #include "wine-kernelbase-apis.inc"
+#undef NtFreeVirtualMemory
+#undef NtAllocateVirtualMemory
 
 BOOL WINAPI GetModuleHandleExW(DWORD flags, LPCWSTR name, HMODULE *module)
 {

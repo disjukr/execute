@@ -557,6 +557,28 @@ ATOM WINAPI GlobalDeleteAtom(ATOM atom) { return remove_atom(FALSE,atom); }
 #include "kernelbase-mui.h"
 
 UINT WINAPI GetACP(void) { return ANSI_CP; }
+UINT WINAPI GetOEMCP(void) { return 437; }
+
+static const CPTABLEINFO *get_codepage_table(UINT codepage);
+#include "wine-kernelbase-codepage.inc"
+
+static const CPTABLEINFO *get_codepage_table(UINT codepage)
+{
+    static const CPTABLEINFO utf7={.CodePage=CP_UTF7,.MaximumCharacterSize=5,.DefaultChar='?'};
+    static const CPTABLEINFO utf8={.CodePage=CP_UTF8,.MaximumCharacterSize=4,.DefaultChar='?'};
+    switch (codepage) {
+    case CP_ACP:
+    case CP_THREAD_ACP: codepage=GetACP(); break;
+    case CP_OEMCP: codepage=GetOEMCP(); break;
+    case CP_MACCP: codepage=10000; break; /* Guest's en-US system locale. */
+    case CP_UTF7: return &utf7;
+    case CP_UTF8: return &utf8;
+    }
+    for (unsigned i=0;i<ARRAY_SIZE(codepage_catalog);++i)
+        if (codepage_catalog[i].CodePage==codepage) return &codepage_catalog[i];
+    return NULL;
+}
+
 int WINAPI MultiByteToWideChar(UINT cp,DWORD flags,LPCCH src,int len,LPWSTR dst,int capacity)
 {
     if ((cp!=CP_ACP && cp!=ANSI_CP) || flags || !src || !len || len < -1 || capacity<0 || (capacity && !dst)) {
