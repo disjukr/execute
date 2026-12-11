@@ -444,6 +444,14 @@ _o_qsort_s=qsort_s @1375
 _o_wcsncpy_s=wcsncpy_s @1376
 _get_errno @1377
 _o__get_errno=_get_errno @1378
+_wcslwr @1379
+iswctype @1380
+_o__itow_s=_itow_s @1381
+_o__wcslwr=_wcslwr @1382
+_o__wcstoi64=_wcstoi64 @1383
+_o__wtof=_wtof @1384
+_o_iswctype=iswctype @1385
+_o_memcpy_s=memcpy_s @1386
 _msize @1212
 _aligned_malloc @1213
 _aligned_offset_malloc @1214
