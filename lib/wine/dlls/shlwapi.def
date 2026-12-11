@@ -3,6 +3,7 @@ EXPORTS
 PathFindExtensionW @1
 PathIsFileSpecW @2
 SHCreateMemStream=shcore.SHCreateMemStream @12
+SHCreateThread=shcore.SHCreateThread @16
 AppendMenuWrapW=user32.AppendMenuW @36 NONAME
 CallWindowProcWrapW=user32.CallWindowProcW @37 NONAME
 CharNextWrapW=user32.CharNextW @40 NONAME
@@ -52,6 +53,7 @@ SetWindowLongWrapW=user32.SetWindowLongW @141 NONAME
 SetWindowTextWrapW=user32.SetWindowTextW @143 NONAME
 TranslateAcceleratorWrapW=user32.TranslateAcceleratorW @146 NONAME
 ExtTextOutWrapW=gdi32.ExtTextOutW @299 NONAME
+SHRegGetIntW=shcore.SHRegGetIntW @280
 DrawTextExWrapW=user32.DrawTextExW @301 NONAME
 ExpandEnvironmentStringsWrapW=kernel32.ExpandEnvironmentStringsW @306 NONAME
 LoadLibraryWrapW=kernel32.LoadLibraryW @309 NONAME

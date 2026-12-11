@@ -10,6 +10,8 @@
 #include <initguid.h>
 #include <objidl.h>
 #include <shellscalingapi.h>
+#define _SHLWAPI_
+#include <shlwapi.h>
 
 #define TRACE(...) ((void)0)
 #define WARN(...) ((void)0)
@@ -73,8 +75,31 @@ static BOOL GetDpiForMonitorInternal(HMONITOR monitor, MONITOR_DPI_TYPE type, UI
 #include "wine-shcore-desktop.inc"
 #undef FIXME
 #include "wine-shcore-file-stream.inc"
+#include "wine-shcore-registry.inc"
 #undef CoTaskMemAlloc
 #undef lstrlenW
+
+static INIT_ONCE thread_ref_once = INIT_ONCE_STATIC_INIT;
+static DWORD thread_ref_index = TLS_OUT_OF_INDEXES;
+static IUnknown *process_ref;
+
+static BOOL CALLBACK initialize_thread_ref(PINIT_ONCE once, PVOID parameter, PVOID *context)
+{
+    (void)once;
+    (void)parameter;
+    (void)context;
+    thread_ref_index = TlsAlloc();
+    return thread_ref_index != TLS_OUT_OF_INDEXES;
+}
+
+static DWORD thread_ref_tls(void)
+{
+    if (!InitOnceExecuteOnce(&thread_ref_once, initialize_thread_ref, NULL, NULL))
+        return TLS_OUT_OF_INDEXES;
+    return thread_ref_index;
+}
+
+#include "wine-shcore-thread.inc"
 
 /* The guest uses Wine's immutable default feature state. A subscription
  * owns its callback and context until cancelled, with no initial event. */

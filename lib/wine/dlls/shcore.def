@@ -8,4 +8,10 @@ GetFeatureEnabledState @5
 RecordFeatureUsage @6
 SubscribeFeatureStateChangeNotification @7
 UnsubscribeFeatureStateChangeNotification @8
+SHCreateThread @9
+SHRegGetIntW @10
+SHGetThreadRef @11
+SHSetThreadRef @12
+GetProcessReference @13
+SetProcessReference @14
 PathIsNetworkPathW=shlwapi.PathIsNetworkPathW @170 NONAME
