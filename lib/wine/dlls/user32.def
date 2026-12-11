@@ -189,3 +189,5 @@ ExecuteTaskDialogPanel @186
 SetWinEventHook @187
 UnhookWinEvent @188
 NotifyWinEvent @189
+GetKeyboardLayoutList @190
+SystemParametersInfoW @191

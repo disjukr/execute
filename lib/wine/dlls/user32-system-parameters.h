@@ -56,3 +56,31 @@ BOOL WINAPI SystemParametersInfoForDpi(UINT action, UINT val, void *out, UINT fl
     copy_system_parameter(metrics,&value,size);
     return TRUE;
 }
+
+/* Wine's per-DPI metrics also back these unscaled queries. The work area
+ * reflects the browser desktop, and the bell uses Wine's enabled default. */
+BOOL WINAPI SystemParametersInfoW(UINT action, UINT val, void *out, UINT flags)
+{
+    switch (action) {
+    case SPI_GETICONTITLELOGFONT:
+    case SPI_GETICONMETRICS:
+    case SPI_GETNONCLIENTMETRICS:
+        return SystemParametersInfoForDpi(action,val,out,flags,GetDpiForSystem());
+    case SPI_GETBEEP:
+        if (!out) break;
+        *(BOOL *)out=TRUE;
+        return TRUE;
+    case SPI_GETWORKAREA: {
+        if (!out) break;
+        MONITORINFO monitor={.cbSize=sizeof(monitor)};
+        if (!GetMonitorInfoW(MonitorFromPoint((POINT){0,0},MONITOR_DEFAULTTOPRIMARY),&monitor)) return FALSE;
+        *(RECT *)out=monitor.rcWork;
+        return TRUE;
+    }
+    default:
+        SetLastError(ERROR_INVALID_SPI_VALUE);
+        return FALSE;
+    }
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return FALSE;
+}

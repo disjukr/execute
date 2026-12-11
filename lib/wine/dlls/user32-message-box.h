@@ -50,6 +50,20 @@ HKL WINAPI GetKeyboardLayout(DWORD thread)
     return (HKL)(UINT_PTR)(DWORD)MAKELONG(layout,layout);
 }
 
+/* The compact driver exposes the active layout only. Wine consults the
+ * driver's list first and uses this same locale layout as its fallback. */
+INT WINAPI GetKeyboardLayoutList(INT count,HKL *layouts)
+{
+    if (count<0 || (count && !layouts)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    HKL layout=GetKeyboardLayout(0);
+    if (!layout) return 0;
+    if (count) *layouts=layout;
+    return 1;
+}
+
 /* Wine win32u/sysparams.c uses a single driver bell for every type. The
  * browser driver uses Wine's default enabled setting and the host volume. */
 BOOL WINAPI MessageBeep(UINT type)

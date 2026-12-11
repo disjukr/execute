@@ -130,6 +130,18 @@ void start(void)
     if (!GetLocaleInfoW(LOCALE_USER_DEFAULT,LOCALE_ILANGUAGE|LOCALE_RETURN_NUMBER,(WCHAR *)&locale,2) ||
         !locale || !keyboard_layout || (UINT_PTR)keyboard_layout(0)!=(DWORD)MAKELONG(locale,locale))
         ExitProcess(65);
+    INT (WINAPI *layout_list)(INT,HKL *)=
+        (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),"GetKeyboardLayoutList");
+    HKL layouts[]={NULL,(HKL)(UINT_PTR)99};
+    if (!layout_list || layout_list(0,NULL)!=1 || layout_list(2,layouts)!=1 ||
+        layouts[0]!=keyboard_layout(0) || layouts[1]!=(HKL)(UINT_PTR)99 || layout_list(-1,layouts)) ExitProcess(99);
+    BOOL (WINAPI *system_parameters)(UINT,UINT,void *,UINT)=
+        (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),"SystemParametersInfoW");
+    BOOL beep_enabled=FALSE;
+    RECT work;
+    if (!system_parameters || !system_parameters(SPI_GETBEEP,0,&beep_enabled,0) || !beep_enabled ||
+        !system_parameters(SPI_GETWORKAREA,0,&work,0) || work.left || work.top ||
+        work.right<=0 || work.bottom<=0 || system_parameters(SPI_SETBEEP,0,NULL,0)) ExitProcess(100);
     BOOL (WINAPI *metrics)(UINT,UINT,void *,UINT,UINT)=
         (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),"SystemParametersInfoForDpi");
     static ICONMETRICSW low={.cbSize=sizeof(low)}, high={.cbSize=sizeof(high)};
