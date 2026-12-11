@@ -251,6 +251,7 @@ struct registered_font_resource {
     WCHAR *path; /* NULL for private, never-enumerable memory registrations. */
     UINT path_length;
     DWORD flags;
+    DWORD byte_size;
     SIZE_T references;
     struct gdi_face_design face;
     BYTE bytes[];
@@ -286,6 +287,7 @@ HANDLE WINAPI AddFontMemResourceEx(PVOID bytes,DWORD size,PVOID reserved,DWORD *
     font->path=NULL;
     font->path_length=0;
     font->flags=FR_PRIVATE|FR_NOT_ENUM;
+    font->byte_size=size;
     font->references=1;
     font->next=registered_fonts;
     registered_fonts=font;
@@ -385,6 +387,7 @@ INT WINAPI AddFontResourceExW(const WCHAR *path,DWORD flags,void *reserved)
     region_memcpy(font->path,path,(SIZE_T)(path_length+1)*sizeof(*path));
     font->path_length=path_length;
     font->flags=flags;
+    font->byte_size=size;
     font->token=NULL;
     font->references=1;
     pthread_mutex_lock(&gdi_lock);
@@ -530,6 +533,66 @@ BOOL WINAPI GetTextMetricsW(HDC hdc,TEXTMETRICW *metrics)
     BOOL result=dc->physDev!=&dc->nulldrv && device->selected_face &&
                 dc->attr->map_mode==MM_TEXT;
     if (result) region_memcpy(metrics,&device->selected_metrics,sizeof(*metrics));
+    release_dc_ptr(dc);
+    return result;
+}
+
+/* Wine's font driver fetches file or table bytes from the selected face.
+ * This DC already retains the exact source of its registered TrueType face. */
+DWORD WINAPI GetFontData(HDC hdc,DWORD tag,DWORD offset,void *buffer,DWORD length)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return GDI_ERROR;
+    DWORD result=GDI_ERROR;
+    if (dc->physDev!=&dc->nulldrv) {
+        const struct registered_font_resource *font=((browser_device *)dc->physDev)->selected_face;
+        if (font) {
+            struct sfnt_view file={font->bytes,font->byte_size};
+            struct sfnt_view data=tag ? sfnt_table(file,sfnt_u16(file.bytes+4),
+                                                   __builtin_bswap32(tag)) : file;
+            if (data.bytes && offset<data.size) {
+                result=data.size;
+                if (buffer && length) {
+                    result=min(length,data.size-offset);
+                    region_memcpy(buffer,data.bytes+offset,result);
+                }
+            }
+        }
+    }
+    release_dc_ptr(dc);
+    return result;
+}
+
+/* Wine maps individual WCHARs and selects the font's default glyph for
+ * missing characters unless GGI_MARK_NONEXISTING_GLYPHS was requested. */
+DWORD WINAPI GetGlyphIndicesW(HDC hdc,const WCHAR *text,INT count,WORD *indices,DWORD flags)
+{
+    if (count<0 || (count && (!text || !indices))) return GDI_ERROR;
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return GDI_ERROR;
+    const struct registered_font_resource *font=dc->physDev!=&dc->nulldrv ?
+        ((browser_device *)dc->physDev)->selected_face : NULL;
+    DWORD result=GDI_ERROR;
+    if (font) {
+        const struct gdi_face_design *face=&font->face;
+        UINT fallback=0;
+        if (flags&GGI_MARK_NONEXISTING_GLYPHS) fallback=0xffff;
+        else if (face->os2.size>=92 && sfnt_u16(face->os2.bytes)>=2) {
+            UINT scalar=sfnt_u16(face->os2.bytes+90);
+            if (scalar) fallback=sfnt_glyph_index(face,scalar);
+            if (fallback>=face->glyph_count) fallback=0;
+        }
+        /* The output elements have the same width as the input. Traverse
+         * backward when a caller supplies overlapping higher addresses. */
+        const BOOL reverse=(UINT_PTR)indices>(UINT_PTR)text &&
+            (UINT_PTR)indices-(UINT_PTR)text<(SIZE_T)count*sizeof(*indices);
+        for (INT i=0;i<count;++i) {
+            INT entry=reverse ? count-1-i : i;
+            UINT glyph=sfnt_glyph_index(face,text[entry]);
+            indices[entry]=glyph && glyph<face->glyph_count ? glyph : fallback;
+        }
+        result=count;
+    }
     release_dc_ptr(dc);
     return result;
 }

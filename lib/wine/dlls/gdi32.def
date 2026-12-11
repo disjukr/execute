@@ -273,4 +273,6 @@ D3DKMTOpenResource2=ext-ms-win-dx-d3dkmt-dxcore-l1-1-5.#10 @287
 D3DKMTCreateAllocation2=ext-ms-win-dx-d3dkmt-dxcore-l1-1-5.#2 @288
 D3DKMTOpenResource=ext-ms-win-dx-d3dkmt-dxcore-l1-1-5.#9 @289
 D3DKMTCreateAllocation=ext-ms-win-dx-d3dkmt-dxcore-l1-1-5.#1 @290
+GetGlyphIndicesW @291
+GetFontData @292
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME
