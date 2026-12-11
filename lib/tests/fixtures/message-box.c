@@ -1,5 +1,6 @@
 #include <windows.h>
 #include "threadpool-timer-probe.h"
+#include "waitable-timer-deadline-probe.h"
 #include "io-completion-probe.h"
 #include "threadpool-work-probe.h"
 #include "threadpool-pool-probe.h"
@@ -381,6 +382,7 @@ void start(void)
     check_thread_handles();
     check_thread_suspend();
     check_waitable_timers();
+    check_extreme_waitable_timer_deadlines();
     check_class_background();
     WNDCLASSW cls={.lpfnWndProc=owner_proc,.lpszClassName=L"Wine MessageBox owner"};
     ATOM atom=RegisterClassW(&cls);
