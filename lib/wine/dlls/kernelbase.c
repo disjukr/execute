@@ -681,6 +681,25 @@ BOOL WINAPI CancelWaitableTimer(HANDLE handle)
     return set_ntstatus(GuiRequest((HWND)handle,GUI_WAITABLE_TIMER,WAITABLE_TIMER_CANCEL,NULL));
 }
 
+BOOL WINAPI SwitchToThread(void)
+{
+    /* Sleep(0) reaches the real broker checkpoint. The browser cannot
+     * report a discrete scheduler handoff between its concurrent workers. */
+    Sleep(0);
+    return FALSE;
+}
+
+void WINAPI RaiseFailFastException(EXCEPTION_RECORD *record,CONTEXT *context,DWORD flags)
+{
+    const DWORD status=record ? record->ExceptionCode : STATUS_FAIL_FAST_EXCEPTION;
+    if (record && (flags & FAIL_FAST_GENERATE_EXCEPTION_ADDRESS))
+        record->ExceptionAddress=__builtin_return_address(0);
+    /* Wine bypasses guest exception handlers by terminating the process.
+     * There is no guest debugger or system error reporting service. */
+    TerminateProcess(GetCurrentProcess(),status);
+    ExitProcess(status);
+}
+
 BOOL WINAPI ExecuteGuestSetEnvironmentVariableW(LPCWSTR,LPCWSTR);
 BOOL WINAPI SetEnvironmentVariableW(LPCWSTR name,LPCWSTR value)
 {

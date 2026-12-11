@@ -299,3 +299,5 @@ SetProcessPreferredUILanguages @311
 GetProcessPreferredUILanguages @312
 GetUserPreferredUILanguages @313
 GetUserDefaultLocaleName @314
+SwitchToThread @300
+RaiseFailFastException @301
