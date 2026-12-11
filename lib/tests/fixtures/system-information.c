@@ -385,13 +385,16 @@ unsigned start(void)
     if (NtQueryWnfStateData(&dx_database_wnf,0,0,&stamp,0,&state_size) || stamp || state_size) return 25;
     if (NtQueryWnfStateData((void *)1,0,0,&stamp,0,&state_size)!=0xc0000005 || stamp || state_size) return 25;
     uint64_t bno[3]={4,5,6};
+    unsigned privileges[4];
     void *token=(void *)0x5678;
     if (NtOpenProcessToken(current,8,&token) || !token || token==(void *)0x5678 ||
         NtQueryInformationToken(token,12,0,0,&used)!=0xc0000023 || used!=4 ||
         NtQueryInformationToken(token,29,&token_info,4,&used) || token_info || used!=4 ||
         NtQueryInformationToken(token,42,&token_info,4,0) || token_info ||
         NtQueryInformationToken(token,44,bno,sizeof(bno),&used) || used!=16 || bno[0] || bno[1] || bno[2]!=6 ||
-        NtQueryInformationToken(token,3,&token_info,4,&used)!=0xc00000bb ||
+        NtQueryInformationToken(token,3,&token_info,4,&used)!=0xc0000023 || used!=sizeof(privileges) ||
+        NtQueryInformationToken(token,3,privileges,sizeof(privileges),&used) || used!=sizeof(privileges) ||
+        privileges[0]!=1 || privileges[1]!=23 || privileges[2] || (privileges[3]&3)!=3 ||
         NtClose(token) || NtClose(token)!=0xc0000008 ||
         NtQueryInformationToken(token,12,&token_info,4,&used)!=0xc0000008 ||
         NtOpenProcessToken(current,0x28,&token)!=0xc0000022) return 26;
