@@ -415,7 +415,8 @@
     ["IdnToAscii","kernelbase.IdnToAscii"],
     ["IdnToUnicode","kernelbase.IdnToUnicode"],
     ["IdnToNameprepUnicode","kernelbase.IdnToNameprepUnicode"],
-    ["SignalObjectAndWait","kernelbase.SignalObjectAndWait"]
+    ["SignalObjectAndWait","kernelbase.SignalObjectAndWait"],
+    ["GlobalHandle","kernelbase.GlobalHandle"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -774,7 +775,11 @@
     ["NtSignalAndWaitForSingleObject","code"],
     ["DbgPrint","code"],
     ["DbgPrintEx","code"],
-    ["vDbgPrintEx","code"]
+    ["vDbgPrintEx","code"],
+    ["WinSqmAddToStream","code"],
+    ["WinSqmAddToAverageDWORD","code"],
+    ["WinSqmIncrementDWORD","code"],
+    ["WinSqmAddToStreamEx","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

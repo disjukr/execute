@@ -1392,6 +1392,24 @@ BOOL WINAPI LocalUnlock(HLOCAL handle)
     return unlock_global_block(handle, TRUE);
 }
 
+/* Wine's GlobalHandle resolves the user value of a live heap allocation.
+ * Guest movable allocations record that mapping in the shared local/global list. */
+HGLOBAL WINAPI GlobalHandle(const void *pointer)
+{
+    if (!pointer) {
+        resource_error(ERROR_INVALID_HANDLE);
+        return NULL;
+    }
+    EnterCriticalSection(&global_memory_cs);
+    const struct global_block *entry=global_blocks;
+    while (entry && entry->bytes!=pointer) entry=entry->next;
+    HGLOBAL result=entry ? entry->handle : NULL;
+    if (!result && HeapValidate(GetProcessHeap(),0,pointer)) result=(HGLOBAL)pointer;
+    LeaveCriticalSection(&global_memory_cs);
+    if (!result) resource_error(ERROR_INVALID_HANDLE);
+    return result;
+}
+
 SIZE_T WINAPI GlobalSize(HGLOBAL handle)
 {
     EnterCriticalSection(&global_memory_cs);
