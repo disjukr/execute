@@ -1,4 +1,4 @@
-import type { ExecuteFileSystem } from "./file-system";
+import type { ExecuteFileSystem, ExecuteFileTimes } from "./file-system";
 
 type Request =
   | { op: "fileDiskSpace"; path: string; buffer: SharedArrayBuffer }
@@ -9,6 +9,8 @@ type Request =
   | { op: "fileHandleStat"; handle: number; buffer: SharedArrayBuffer }
   | { op: "fileFinalPath"; handle: number; opened: boolean; buffer: SharedArrayBuffer }
   | { op: "fileFlush"; handle: number }
+  | { op: "fileSetTimes"; handle: number; times: ExecuteFileTimes }
+  | { op: "fileSetAttributes"; path: string; attributes: number }
   | { op: "fileLink"; path: string; target: string }
   | {
       op: "fileOpen";
@@ -55,6 +57,7 @@ interface OpenFile {
   openedPath: string;
   offset: number;
   access: number;
+  writeAttributes: boolean;
   share: number;
   appendOnly: boolean;
 }
@@ -141,7 +144,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
       });
     }
     const byPath = q.op === "fileOpen" || q.op === "fileCreateDirectory" || q.op === "fileDiskSpace" ||
-      q.op === "fileDelete" || q.op === "fileRemoveDirectory";
+      q.op === "fileDelete" || q.op === "fileRemoveDirectory" || q.op === "fileSetAttributes";
     const file = byPath ? undefined : handles.get(q.handle);
     if (!byPath && file?.pid !== pid)
       return { status: INVALID_HANDLE };
@@ -155,6 +158,13 @@ export function guestFiles(fs: ExecuteFileSystem) {
     return schedule([key],async (): Promise<Reply> => {
         const state=volume.get(key)!;
         if (disposed || exited.has(pid)) return { status: 6 };
+        if (q.op === "fileSetAttributes") {
+          if (!Number.isInteger(q.attributes) || q.attributes<0 || q.attributes>0xffffffff ||
+              (q.attributes & ~0x31b7)) return {status:INVALID_PARAMETER};
+          if (!fs.setFileAttributes) return {status:50};
+          const result=await fs.setFileAttributes(path,q.attributes & 0x3127);
+          return {status:result==="updated" ? 0 : result==="missing" ? FILE_NOT_FOUND : ACCESS_DENIED};
+        }
         if (q.op === "fileDiskSpace") {
           if (!fs.diskSpace) return {status: 50};
           const space = await fs.diskSpace(path);
@@ -211,6 +221,8 @@ export function guestFiles(fs: ExecuteFileSystem) {
               return { status: SHARING_VIOLATION };
           const contents = await fs.readFile(path);
           if (contents && q.mode === CREATE_NEW) return { status: FILE_EXISTS };
+          if (contents && (write || q.mode===CREATE_ALWAYS || q.mode===TRUNCATE_EXISTING) &&
+              (((await fs.stat?.(path))?.attributes ?? 0) & 1)) return {status:ACCESS_DENIED};
           if (
             !contents &&
             (q.mode === OPEN_EXISTING || q.mode === TRUNCATE_EXISTING)
@@ -233,6 +245,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
             openedPath:q.path,
             offset: 0,
             access,
+            writeAttributes:!!(q.access & (GENERIC_WRITE | GENERIC_ALL | 0x100)),
             share: q.share,
             appendOnly:
               !!(q.access & FILE_APPEND_DATA) &&
@@ -267,6 +280,20 @@ export function guestFiles(fs: ExecuteFileSystem) {
         // Each write awaits the provider. This queued request waits for all
         // earlier writes to the same path before it can complete.
         if (q.op === "fileFlush") return {status:file.access & 2 ? 0 : ACCESS_DENIED};
+        if (q.op === "fileSetTimes") {
+          if (!file.writeAttributes) return {status:ACCESS_DENIED};
+          if (!fs.setFileTimes) return {status:50};
+          const times: ExecuteFileTimes={};
+          for (const field of ["creationTime","lastAccessTime","lastWriteTime"] as const) {
+            const value=q.times[field];
+            if (value===undefined || value===0n || value===0xffffffffffffffffn) continue;
+            if (typeof value!=="bigint" || value<0n || value>0x7fffffffffffffffn)
+              return {status:INVALID_PARAMETER};
+            times[field]=value;
+          }
+          const result=await fs.setFileTimes(path,times);
+          return {status:result==="updated" ? 0 : result==="missing" ? FILE_NOT_FOUND : ACCESS_DENIED};
+        }
         if (q.op === "fileHandleStat") {
           if (!(q.buffer instanceof SharedArrayBuffer) || q.buffer.byteLength!==52) return {status:INVALID_PARAMETER};
           const info=fs.stat ? await fs.stat(path,{temporary:true}) : undefined;
@@ -275,7 +302,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
           const size=info?.size ?? (contents instanceof Blob ? contents.size : contents?.byteLength);
           if (size===undefined || !Number.isSafeInteger(size) || size<0) return {status:INVALID_PARAMETER};
           const data=new DataView(q.buffer);
-          data.setUint32(0,info?.temporary ? 0x100 : 0x80,true);
+          data.setUint32(0,((info?.attributes ?? 0)&0x3127) | (info?.temporary ? 0x100 : 0) || 0x80,true);
           const times=[info?.creationTime,info?.lastAccessTime,info?.lastWriteTime];
           times.forEach((time,i)=>data.setBigUint64(4+i*8,time ?? 0n,true));
           data.setUint32(28,identity.serial,true);

@@ -16,6 +16,41 @@ static int emit(FILE *file,const char *format,...)
     va_end(args);
     return result;
 }
+
+static ULONGLONG file_ticks(FILETIME value)
+{
+    return ((ULONGLONG)value.dwHighDateTime << 32) | value.dwLowDateTime;
+}
+
+static void check_metadata(void)
+{
+    const WCHAR *source=L"C:\\Fixture\\occupied.bin",*copy=L"C:\\Fixture\\copy.bin";
+    const FILETIME stamp={0x12345678,0x01da0042};
+    FILETIME saved,coarse,precise;
+    HANDLE file=CreateFileW(source,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    CHECK(file!=INVALID_HANDLE_VALUE && !SetFileTime(file,NULL,NULL,&stamp) &&
+          GetLastError()==ERROR_ACCESS_DENIED && CloseHandle(file),29);
+    file=CreateFileW(source,FILE_WRITE_ATTRIBUTES,0,NULL,OPEN_EXISTING,0,NULL);
+    CHECK(file!=INVALID_HANDLE_VALUE && SetFileTime(file,NULL,NULL,&stamp) && CloseHandle(file),30);
+    CHECK(SetFileAttributesW(source,FILE_ATTRIBUTE_READONLY|FILE_ATTRIBUTE_HIDDEN) &&
+          GetFileAttributesW(source)==(FILE_ATTRIBUTE_READONLY|FILE_ATTRIBUTE_HIDDEN),31);
+    CHECK(CreateFileW(source,GENERIC_WRITE,0,NULL,OPEN_EXISTING,0,NULL)==INVALID_HANDLE_VALUE &&
+          GetLastError()==ERROR_ACCESS_DENIED,32);
+    CHECK(!CopyFile2(source,copy,NULL),33);
+    CHECK(GetFileAttributesW(copy)==FILE_ATTRIBUTE_READONLY,34);
+    file=CreateFileW(copy,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    CHECK(file!=INVALID_HANDLE_VALUE && GetFileTime(file,NULL,NULL,&saved) &&
+          file_ticks(saved)==file_ticks(stamp) && CloseHandle(file),35);
+    COPYFILE2_EXTENDED_PARAMETERS parameters={.dwSize=sizeof(parameters),.dwCopyFlags=COPY_FILE_FAIL_IF_EXISTS};
+    CHECK(CopyFile2(source,copy,&parameters)==HRESULT_FROM_WIN32(ERROR_FILE_EXISTS),36);
+    CHECK(SetFileAttributesW(source,FILE_ATTRIBUTE_NORMAL) &&
+          GetFileAttributesW(source)==FILE_ATTRIBUTE_NORMAL,37);
+    GetSystemTimeAsFileTime(&coarse);
+    GetSystemTimePreciseAsFileTime(&precise);
+    CHECK(file_ticks(precise)+10000000>=file_ticks(coarse) &&
+          file_ticks(precise)<=file_ticks(coarse)+10000000,38);
+}
+
 void WINAPI start(void)
 {
     FILE *stream=_wfsopen(L"C:\\Fixture\\data.bin",L"wb+",_SH_DENYNO);
@@ -50,5 +85,6 @@ void WINAPI start(void)
     CHECK(_o__wrename(L"C:\\Fixture\\data.bin",L"C:\\Fixture\\unused.bin")==-1 && *_errno()==ENOENT,26);
     CHECK(!_o__wrmdir(L"C:\\Fixture\\empty") && _o__wrmdir(L"C:\\Fixture\\empty")==-1 && *_errno()==ENOENT,27);
     CHECK(_o__wrmdir(L"C:\\Fixture")==-1,28);
+    check_metadata();
     ExitProcess(42);
 }

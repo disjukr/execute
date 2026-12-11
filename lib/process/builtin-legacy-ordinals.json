@@ -416,7 +416,11 @@
     ["IdnToUnicode","kernelbase.IdnToUnicode"],
     ["IdnToNameprepUnicode","kernelbase.IdnToNameprepUnicode"],
     ["SignalObjectAndWait","kernelbase.SignalObjectAndWait"],
-    ["GlobalHandle","kernelbase.GlobalHandle"]
+    ["GlobalHandle","kernelbase.GlobalHandle"],
+    ["SetFileTime","kernelbase.SetFileTime"],
+    ["SetFileAttributesW","kernelbase.SetFileAttributesW"],
+    ["CopyFile2","kernelbase.CopyFile2"],
+    ["GetSystemTimePreciseAsFileTime","kernelbase.GetSystemTimePreciseAsFileTime"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

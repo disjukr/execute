@@ -1,4 +1,4 @@
-import { windowsPath } from "./windows-path";
+import { windowsPath } from "./windows-path.ts";
 
 export type FileContents = Blob | Uint8Array;
 
@@ -13,6 +13,8 @@ export interface ExecuteFileReveal {
 
 export interface ExecuteFileStat {
   kind: "file" | "directory";
+  /** Windows attributes, when provided. The directory bit follows kind. */
+  attributes?: number;
   /** The backing filesystem marks this entry FILE_ATTRIBUTE_TEMPORARY. */
   temporary?: boolean;
   /** Byte size, if available without reading the file. Directory sizes are zero. */
@@ -24,6 +26,9 @@ export interface ExecuteFileStat {
   /** Optional media type of this guest drive root, not the host's mount type. */
   driveType?: "removable" | "fixed" | "network" | "optical" | "ramdisk";
 }
+
+export type ExecuteFileTimes = Pick<ExecuteFileStat,"creationTime"|"lastAccessTime"|"lastWriteTime">;
+type ExecuteMetadataResult = "updated" | "missing" | "denied";
 
 /** A provider may emit rescan instead of an incomplete or ambiguous delta. */
 export type ExecuteDirectoryWatchEvent =
@@ -47,6 +52,9 @@ export interface ExecuteFileSystem {
   ): FileContents | undefined | Promise<FileContents | undefined>;
   /** Replace the entire file. Resolve after the new contents are available to readers. */
   writeFile?(path: string, contents: Uint8Array): void | Promise<void>;
+  /** Update metadata only inside the adapter's writable guest namespace. */
+  setFileTimes?(path: string, times: ExecuteFileTimes): ExecuteMetadataResult | Promise<ExecuteMetadataResult>;
+  setFileAttributes?(path: string, attributes: number): ExecuteMetadataResult | Promise<ExecuteMetadataResult>;
   /** Delete one file in this guest namespace. Directories must be rejected. */
   deleteFile?(path: string): "deleted" | "missing" | "denied" | Promise<"deleted" | "missing" | "denied">;
   /** Atomically rename one regular file on the same guest volume. */
@@ -85,6 +93,7 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
   const files = new Map<string, FileContents>();
   const links = new Map<string, string>();
   const directories = new Set<string>();
+  const metadata = new Map<string,ExecuteFileTimes & {attributes?: number; temporary?: boolean}>();
   const key = (path: string) => windowsPath(path).toLowerCase();
   function resolveFileLink(path: string) {
     let name=key(path);
@@ -124,8 +133,21 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
     },
     stat(path: string, _fields?: {temporary?: true; driveType?: true}): ExecuteFileStat | undefined {
       const name = key(resolveFileLink(path)), file = files.get(name);
-      if (file) return {kind: "file", size: file instanceof Blob ? file.size : file.length};
-      if (directories.has(name)) return {kind: "directory"};
+      if (file) return {kind: "file", size: file instanceof Blob ? file.size : file.length, ...metadata.get(name)};
+      if (directories.has(name)) return {kind: "directory", ...metadata.get(name)};
+    },
+    setFileTimes(path: string, times: ExecuteFileTimes): ExecuteMetadataResult {
+      const name=key(path);
+      if (!files.has(name)) return "missing";
+      metadata.set(name,{...metadata.get(name),...times});
+      return "updated";
+    },
+    setFileAttributes(path: string, attributes: number): ExecuteMetadataResult {
+      const name=key(path);
+      if (links.has(name)) return "denied";
+      if (!files.has(name) && !directories.has(name)) return "missing";
+      metadata.set(name,{...metadata.get(name),attributes,temporary:!!(attributes & 0x100)});
+      return "updated";
     },
     createDirectory(path: string): "created" | "exists" | "missingParent" {
       const name = key(path);
@@ -145,6 +167,7 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
       for (const entry of files.keys()) if (entry.startsWith(prefix)) return "notEmpty";
       for (const entry of links.keys()) if (entry.startsWith(prefix)) return "notEmpty";
       directories.delete(name);
+      metadata.delete(name);
       return "removed";
     },
     moveFile(source: string,destination: string,replaceExisting: boolean): ExecuteMoveFileResult {
@@ -160,6 +183,10 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
       if (!directories.has(parent)) return "missingParent";
       files.delete(to);
       links.delete(to);
+      metadata.delete(to);
+      const fields=metadata.get(from);
+      if (fields) metadata.set(to,fields);
+      metadata.delete(from);
       if (link) links.set(to,link);
       else files.set(to,contents!);
       links.delete(from);
@@ -170,10 +197,12 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
     writeFile: store,
     deleteFile(path: string): "deleted" | "missing" | "denied" {
       const name=key(path);
-      if (directories.has(name)) return "denied";
+      if (directories.has(name) || ((metadata.get(name)?.attributes ?? 0)&1)) return "denied";
+      metadata.delete(name);
       return links.delete(name) || files.delete(name) ? "deleted" : "missing";
     },
     removeFile(path: string) {
+      metadata.delete(key(path));
       links.delete(key(path));
       files.delete(key(path));
     },

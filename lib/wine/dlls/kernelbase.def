@@ -429,5 +429,9 @@ _initterm_e=ucrtbase._initterm_e @439
 _purecall=ucrtbase._purecall @440
 CompareStringW @441
 QISearch @456
+SetFileTime @442
+SetFileAttributesW @443
+CopyFile2 @444
+GetSystemTimePreciseAsFileTime @445
 InitializeConditionVariable=ntdll.RtlInitializeConditionVariable @450
 CheckIsMSIXPackage @446

@@ -370,9 +370,8 @@ BOOL WINAPI DeviceIoControl(HANDLE file,DWORD code,void *input,DWORD in_size,
     }
 }
 
-/* Wine kernelbase/file.c copies ordinary data in 64 KiB blocks. The scoped
- * file backend has no alternate streams or writable file metadata. */
-BOOL WINAPI CopyFileW(LPCWSTR source,LPCWSTR destination,BOOL fail_if_exists)
+/* Wine kernelbase/file.c copies ordinary data in 64 KiB blocks. */
+static BOOL copy_guest_file(LPCWSTR source,LPCWSTR destination,BOOL fail_if_exists,BOOL preserve_metadata)
 {
     if (!source || !destination) {
         SetLastError(ERROR_INVALID_PARAMETER);
@@ -410,11 +409,34 @@ BOOL WINAPI CopyFileW(LPCWSTR source,LPCWSTR destination,BOOL fail_if_exists)
             offset+=written;
         }
     }
+    DWORD attributes=0;
+    if (preserve_metadata && !error) {
+        BY_HANDLE_FILE_INFORMATION info;
+        if (GetFileInformationByHandle(input,&info)) {
+            SetFileTime(output,&info.ftCreationTime,&info.ftLastAccessTime,&info.ftLastWriteTime);
+            attributes=info.dwFileAttributes & FILE_ATTRIBUTE_READONLY;
+        }
+    }
+    if (attributes && !error) SetFileAttributesW(destination,attributes);
     if (output!=INVALID_HANDLE_VALUE && !CloseHandle(output) && !error) error=GetLastError();
     if (input!=INVALID_HANDLE_VALUE) CloseHandle(input);
     HeapFree(GetProcessHeap(),0,buffer);
     SetLastError(error);
     return !error;
+}
+
+BOOL WINAPI CopyFileW(LPCWSTR source,LPCWSTR destination,BOOL fail_if_exists)
+{
+    return copy_guest_file(source,destination,fail_if_exists,FALSE);
+}
+
+HRESULT WINAPI CopyFile2(LPCWSTR source,LPCWSTR destination,COPYFILE2_EXTENDED_PARAMETERS *params)
+{
+    if (params && params->dwSize!=sizeof(*params)) return E_INVALIDARG;
+    if (params && ((params->dwCopyFlags & ~COPY_FILE_FAIL_IF_EXISTS) ||
+        params->pProgressRoutine || params->pfCancel)) return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+    return copy_guest_file(source,destination,params && (params->dwCopyFlags & COPY_FILE_FAIL_IF_EXISTS),TRUE)
+        ? S_OK : HRESULT_FROM_WIN32(GetLastError());
 }
 
 /* The compact filesystem has no alternate DOS names. An existing path is
@@ -629,6 +651,43 @@ BOOL WINAPI GetFileAttributesExW(LPCWSTR name, GET_FILEEX_INFO_LEVELS level, voi
         return FALSE;
     }
     return query_file_attributes(name, out)!=INVALID_FILE_ATTRIBUTES;
+}
+
+BOOL WINAPI SetFileAttributesW(LPCWSTR name,DWORD attributes)
+{
+    if (!name || !*name) { SetLastError(ERROR_PATH_NOT_FOUND); return FALSE; }
+    WCHAR path[MAX_PATH];
+    DWORD length=GetFullPathNameW(name,MAX_PATH,path,NULL);
+    if (!length) return FALSE;
+    if (length>=MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return FALSE; }
+    struct { DWORD attributes; const WCHAR *path; } query={attributes,path};
+    DWORD status=GuiRequest(NULL,GUI_FILE_SET_METADATA,1,(unsigned *)&query);
+    if (status) SetLastError(status);
+    return !status;
+}
+
+/* Wine packs the non-null FILETIME arguments into FileBasicInformation. */
+BOOL WINAPI SetFileTime(HANDLE file,const FILETIME *creation,const FILETIME *access,const FILETIME *write)
+{
+    if ((ULONG_PTR)file>MAXDWORD) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+    struct { DWORD handle; ULONGLONG times[3]; } query={(DWORD)(ULONG_PTR)file,{0}};
+    const FILETIME *times[]={creation,access,write};
+    for (unsigned i=0;i<3;++i)
+        if (times[i]) query.times[i]=((ULONGLONG)times[i]->dwHighDateTime<<32)|times[i]->dwLowDateTime;
+    DWORD status=GuiRequest(NULL,GUI_FILE_SET_METADATA,2,(unsigned *)&query);
+    if (status) SetLastError(status);
+    return !status;
+}
+
+void WINAPI GetSystemTimePreciseAsFileTime(FILETIME *time)
+{
+    ULONGLONG ticks;
+    if (!GuiRequest(NULL,GUI_PRECISE_SYSTEM_TIME,0,(unsigned *)&ticks)) {
+        GetSystemTimeAsFileTime(time);
+        return;
+    }
+    time->dwLowDateTime=(DWORD)ticks;
+    time->dwHighDateTime=(DWORD)(ticks>>32);
 }
 static size_t wide_length(const WCHAR *s) { const WCHAR *p=s; while (*p) ++p; return p-s; }
 static LONG copy_package_string(const WCHAR *name,UINT32 *length,WCHAR *output)
