@@ -38,7 +38,11 @@ static DWORD WINAPI run_alpc_client(void *unused)
     if (exchange_alpc(client,0,&record,NULL,NULL,NULL,NULL,NULL)) ExitProcess(170);
     size=sizeof(record);
     if (exchange_alpc(client,0,NULL,NULL,&record,&size,NULL,&timeout) || size!=44 ||
-        record.type!=2 || record.data!=0x12345678 || !CloseHandle(client)) ExitProcess(171);
+        record.type!=2 || record.data!=0x12345678) ExitProcess(171);
+    record=(struct transport_message){.data_length=4,.total_length=44,.data=42};
+    size=sizeof(record);
+    if (exchange_alpc(client,0x20000,&record,NULL,&record,&size,NULL,&timeout) ||
+        size!=44 || record.type!=2 || record.data!=43 || !CloseHandle(client)) ExitProcess(171);
     return 0;
 }
 
@@ -76,7 +80,7 @@ static void check_alpc_transport(void)
     if (identify(listener,&record,NULL) || open_token(GetCurrentThread(),TOKEN_QUERY,TRUE,&token) || !token ||
         set_info(GetCurrentThread(),5,&empty,sizeof(empty)) || !CloseHandle(token) ||
         open_token(GetCurrentThread(),TOKEN_QUERY,TRUE,&token)!=(LONG)0xc000007c ||
-        accept(&server,listener,0,NULL,NULL,0,&record,NULL,TRUE) || !server ||
+        accept(&server,listener,0,NULL,NULL,0x123456789ULL,&record,NULL,TRUE) || !server ||
         !identify(listener,&record,NULL)) ExitProcess(174);
     size=40;
     if (exchange_alpc(server,0,NULL,NULL,&record,&size,NULL,&timeout)!=(LONG)0xc0000023 || size!=44)
@@ -85,7 +89,22 @@ static void check_alpc_transport(void)
     if (exchange_alpc(server,0,NULL,NULL,&record,&size,NULL,&timeout) ||
         size!=44 || record.type!=1 || record.data!=0xaabbccdd) ExitProcess(176);
     record.data=0x12345678;
-    if (exchange_alpc(server,0x10000,&record,NULL,NULL,NULL,NULL,NULL) ||
+    if (exchange_alpc(server,0x10000,&record,NULL,NULL,NULL,NULL,NULL)) ExitProcess(177);
+    struct {
+        ULONG allocated,valid;
+        ULONG_PTR port,message;
+        ULONG sequence,id,callback,pad;
+    } attrs_reply={0x20000000};
+    size=sizeof(record);
+    if (exchange_alpc(listener,0,NULL,NULL,&record,&size,&attrs_reply,&timeout) ||
+        size!=44 || record.data!=42 || attrs_reply.valid!=0x20000000 ||
+        attrs_reply.port!=0x123456789ULL || attrs_reply.id!=record.id ||
+        !attrs_reply.sequence || WaitForSingleObject(server,0)!=WAIT_TIMEOUT) ExitProcess(177);
+    struct transport_message wake={.total_length=40};
+    if (exchange_alpc(listener,0x10000,&wake,NULL,NULL,NULL,NULL,NULL)) ExitProcess(177);
+    record.data++;
+    if (exchange_alpc(listener,0x10000,&record,NULL,NULL,NULL,NULL,NULL) ||
+        exchange_alpc(listener,0,NULL,NULL,&wake,&size,NULL,&timeout) || wake.type!=3 ||
         WaitForSingleObject(thread,3000)!=WAIT_OBJECT_0 || !CloseHandle(thread) ||
         !CloseHandle(server) || !CloseHandle(listener)) ExitProcess(177);
 }

@@ -1038,17 +1038,36 @@ static uint32_t read_alpc_peer_settings(uintptr_t settings,uint64_t *maximum,uns
     return 0;
 }
 
+struct alpc_context {
+    uint64_t port,message;
+    uint32_t sequence,id,callback,pad;
+};
+
+static uintptr_t alpc_context_address(uintptr_t attrs,unsigned mask)
+{
+    /* AMD64 ALPC_SECURITY_ATTR and ALPC_VIEW_ATTR precede ALPC_CONTEXT_ATTR. */
+    return attrs+8+((mask&0x80000000u) ? 24 : 0)+((mask&0x40000000u) ? 32 : 0);
+}
+
 static uint32_t validate_alpc_message_attributes(uintptr_t send,uintptr_t receive)
 {
-    if (receive && !guest_can_access(receive+4,4,WRITE)) return 0xc0000005;
+    if (receive) {
+        uint32_t mask;
+        if (!guest_can_access(receive,8,READ|WRITE)) return 0xc0000005;
+        guest_read(&mask,receive,4);
+        if ((mask&0x20000000u) && !guest_can_access(alpc_context_address(receive,mask),
+                                                    sizeof(struct alpc_context),WRITE)) return 0xc0000005;
+    }
     if (send) {
         if (!guest_can_access(send,8,READ)) return 0xc0000005;
         uint32_t masks[2];
         guest_read(masks,send,8);
         if (masks[1]&~masks[0]) return 0xc000000d;
-        if (masks[1]) {
+        if (masks[1]&~0xa2000000u) return 0xc00000bb;
+        if ((masks[1]&0x20000000u) && !guest_can_access(alpc_context_address(send,masks[0]),
+                                                       sizeof(struct alpc_context),READ)) return 0xc0000005;
+        if (masks[1]&0x80000000u) {
             /* Only the default security context is meaningful in a single-identity guest. */
-            if (masks[1]!=0x80000000u) return 0xc00000bb;
             struct { uint32_t flags,pad; uint64_t qos,context; } security;
             if (!guest_can_access(send+8,sizeof(security),READ)) return 0xc0000005;
             guest_read(&security,send+8,sizeof(security));
@@ -1135,10 +1154,12 @@ static uint32_t send_receive_native_alpc_port(uint64_t handle,unsigned flags,uin
     uintptr_t receive,uintptr_t length,uintptr_t receive_attrs,uintptr_t timeout)
 {
     if (handle>UINT32_MAX) return 0xc0000008;
-    if (flags&~0x10000u) return 0xc00000bb;
+    /* The broker queues the request before waiting for the peer's reply. */
+    if (flags&~0x30000u) return 0xc00000bb;
+    if ((flags&0x20000u) && (!send || !receive || (flags&0x10000u))) return 0xc000000d;
     if ((!send && (!receive || flags)) || (!!receive!=!!length)) return 0xc000000d;
     unsigned char bytes[ALPC_MESSAGE_MAX];
-    unsigned capacity,size=0,result[2]={0},status;
+    unsigned capacity,size=0,result[4]={0},status;
     int64_t deadline;
     if ((status=validate_alpc_message_attributes(send_attrs,receive_attrs)) ||
         (status=get_alpc_length(length,&capacity)) ||
@@ -1150,7 +1171,17 @@ static uint32_t send_receive_native_alpc_port(uint64_t handle,unsigned flags,uin
         const uint64_t received=result[1];
         guest_write(length,&received,8);
         if (!status && received) guest_write(receive,bytes,received);
-        if (!status) clear_alpc_receive_attributes(receive_attrs);
+        if (!status && receive_attrs) {
+            uint32_t mask;
+            guest_read(&mask,receive_attrs,4);
+            const uint32_t valid=mask&0x20000000u;
+            if (valid) {
+                struct alpc_context context={.port=result[2]|((uint64_t)result[3]<<32),.sequence=result[0]};
+                guest_read(&context.id,receive+24,4);
+                guest_write(alpc_context_address(receive_attrs,mask),&context,sizeof(context));
+            }
+            guest_write(receive_attrs+4,&valid,4);
+        }
     }
     return status;
 }

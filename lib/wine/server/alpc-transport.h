@@ -15,17 +15,36 @@ struct queued_alpc_message {
 
 _Static_assert(sizeof(struct alpc_wire_header)==40,"AMD64 ALPC message header");
 
-enum { ALPC_REQUEST=1, ALPC_REPLY=2, ALPC_CONNECT_REQUEST=10, MAX_PORT_MESSAGES=64, ALPC_BUFFER_SIZE=65535 };
+enum { ALPC_REQUEST=1, ALPC_REPLY=2, ALPC_DATAGRAM=3, ALPC_CONNECT_REQUEST=10, MAX_PORT_MESSAGES=64, ALPC_BUFFER_SIZE=65535 };
 static unsigned next_alpc_message=1;
 static union { struct alpc_wire_header header; unsigned char bytes[ALPC_BUFFER_SIZE]; } alpc_buffer;
 EXPORT("alpcMessageBuffer") void *alpc_message_buffer(void) { return &alpc_buffer; }
+
+static struct alpc_port *alpc_message_source(struct alpc_port *port)
+{
+    if (port->message_count) return port;
+    struct alpc_port *child;
+    LIST_FOR_EACH_ENTRY(child,&port->children,struct alpc_port,child_entry)
+        if (child->message_count) return child;
+    return NULL;
+}
+
+static void unlink_alpc_child(struct alpc_port *port)
+{
+    struct alpc_port *parent=port->parent;
+    if (!parent) return;
+    list_remove(&port->child_entry);
+    port->parent=NULL;
+    if (!alpc_message_source(parent)) reset_sync(parent->ready);
+}
 
 static void erase_alpc_message(struct alpc_port *port,struct queued_alpc_message *message)
 {
     list_remove(&message->entry);
     --port->message_count;
     free(message);
-    if (!port->message_count) reset_sync(port->ready);
+    if (!alpc_message_source(port)) reset_sync(port->ready);
+    if (port->parent && !alpc_message_source(port->parent)) reset_sync(port->parent->ready);
 }
 
 static void drain_alpc_messages(struct alpc_port *port)
@@ -53,6 +72,9 @@ static void disconnect_connected_alpc_port(struct alpc_port *port)
 {
     if (!port->ready || port->status==DISCONNECTED) return;
     detach_alpc_connection(port);
+    unlink_alpc_child(port);
+    while (!list_empty(&port->children))
+        unlink_alpc_child(LIST_ENTRY(list_head(&port->children),struct alpc_port,child_entry));
     struct alpc_port *pending,*next;
     LIST_FOR_EACH_ENTRY_SAFE(pending,next,&port->pending,struct alpc_port,pending_entry) {
         detach_alpc_connection(pending);
@@ -61,6 +83,7 @@ static void disconnect_connected_alpc_port(struct alpc_port *port)
     }
     if (port->peer) {
         struct alpc_port *peer=port->peer;
+        unlink_alpc_child(peer);
         port->peer=peer->peer=NULL;
         peer->status=DISCONNECTED;
         drain_alpc_messages(peer);
@@ -76,6 +99,7 @@ static bool initialize_guest_alpc_port(struct object *object,const void *args)
     struct alpc_port *port=(struct alpc_port *)object;
     list_init(&port->messages);
     list_init(&port->pending);
+    list_init(&port->children);
     if (!alpc_port_init(object,args)) return false;
     return !!(port->ready=create_internal_sync(1,0));
 }
@@ -104,6 +128,7 @@ static unsigned queue_alpc_message(struct alpc_port *receiver,unsigned type,unsi
     list_add_tail(&receiver->messages,&message->entry);
     ++receiver->message_count;
     signal_sync(receiver->ready);
+    if (receiver->parent) signal_sync(receiver->parent->ready);
     return STATUS_SUCCESS;
 }
 
@@ -214,6 +239,8 @@ EXPORT("acceptAlpcPort") unsigned accept_alpc_port(unsigned tid,unsigned listene
                 port->peer=client;
                 client->status=port->status=CONNECTED;
                 port->context=context;
+                port->parent=listener;
+                list_add_tail(&listener->children,&port->child_entry);
                 signal_sync(client->ready);
             }
             release_object(port);
@@ -254,14 +281,27 @@ EXPORT("sendAlpcMessage") unsigned send_alpc_message(unsigned tid,unsigned handl
     struct alpc_port *port=(struct alpc_port *)get_handle_obj(current->process,handle,0,&alpc_port_ops);
     if (!port) return get_error();
     unsigned status;
-    if (!port->peer) status=STATUS_PORT_DISCONNECTED;
-    else if (flags&ALPC_MSGFLG_REPLY_MESSAGE) {
-        if (!port->reply_to || alpc_buffer.header.message_id!=port->reply_to) status=STATUS_REPLY_MESSAGE_MISMATCH;
-        else {
-            status=queue_alpc_message(port->peer,ALPC_REPLY,port->reply_to,length);
-            if (!status) port->reply_to=0;
+    if (port->type==CONNECTION_PORT && !alpc_buffer.header.message_id && !(flags&ALPC_MSGFLG_SYNC_REQUEST)) {
+        /* A listener can post a datagram to its own queue without a client id. */
+        status=queue_alpc_message(port,ALPC_DATAGRAM,next_alpc_message++,length);
+    } else if (flags&ALPC_MSGFLG_REPLY_MESSAGE) {
+        unsigned id=alpc_buffer.header.message_id;
+        struct alpc_port *sender=port;
+        if (port->type==CONNECTION_PORT) {
+            struct alpc_port *child;
+            LIST_FOR_EACH_ENTRY(child,&port->children,struct alpc_port,child_entry) {
+                if (child->reply_to==id) { sender=child; break; }
+            }
         }
-    } else status=queue_alpc_message(port->peer,ALPC_REQUEST,next_alpc_message++,length);
+        if (!sender->reply_to || id!=sender->reply_to)
+            status=STATUS_REPLY_MESSAGE_MISMATCH;
+        else if (!sender->peer) status=STATUS_PORT_DISCONNECTED;
+        else {
+            status=queue_alpc_message(sender->peer,ALPC_REPLY,sender->reply_to,length);
+            if (!status) sender->reply_to=0;
+        }
+    } else if (!port->peer) status=STATUS_PORT_DISCONNECTED;
+    else status=queue_alpc_message(port->peer,ALPC_REQUEST,next_alpc_message++,length);
     release_object(port);
     return status;
 }
@@ -275,19 +315,23 @@ EXPORT("receiveAlpcMessage") unsigned receive_alpc_message(unsigned tid,unsigned
     if (!port) return get_error();
     unsigned status=STATUS_PENDING;
     result[0]=0;
-    struct list *entry=list_head(&port->messages);
+    struct alpc_port *source=alpc_message_source(port);
     if (port->status==DISCONNECTED) status=STATUS_PORT_DISCONNECTED;
     else if (port->status==REFUSED) status=STATUS_PORT_CONNECTION_REFUSED;
-    else if (entry) {
-        struct queued_alpc_message *message=LIST_ENTRY(entry,struct queued_alpc_message,entry);
+    else if (source) {
+        struct queued_alpc_message *message=LIST_ENTRY(list_head(&source->messages),struct queued_alpc_message,entry);
         result[0]=message->header.total_length;
         if (capacity<result[0]) status=STATUS_BUFFER_TOO_SMALL;
         else {
             alpc_buffer.header=message->header;
             memcpy(alpc_buffer.bytes+sizeof(struct alpc_wire_header),message->data,message->header.data_length);
-            if (message->header.type==ALPC_REQUEST) port->reply_to=message->header.message_id;
-            ++port->sequence;
-            erase_alpc_message(port,message);
+            if (message->header.type==ALPC_REQUEST) {
+                source->reply_to=message->header.message_id;
+            }
+            result[1]=source->context;
+            result[2]=source->context>>32;
+            result[3]=++source->sequence;
+            erase_alpc_message(source,message);
             status=STATUS_SUCCESS;
         }
     }
