@@ -121,27 +121,33 @@ function windowsHelper(script: string, systemRoot: string) {
   };
 }
 
-// The current Windows schema routes package identity through kernel.appcore,
-// a forwarder with hundreds of unrelated imports. Use Wine's KernelBase host
-// for this contract, preserving explicit paths and importer-specific entries.
+// Use Wine's hosts for contracts backed by our KernelBase and GDI32.
+// Preserve explicit DLL paths and importer-specific entries.
 export function guestApiSet(schema: Buffer) {
-  const bytes = Buffer.from(prepareApiSetSchema(schema));
+  let bytes = Buffer.from(prepareApiSetSchema(schema));
   const u32 = (offset: number) => bytes.readUInt32LE(offset);
   const text = (field: number) => bytes.toString("utf16le", u32(field), u32(field) + u32(field + 4));
   for (let i = 0; i < u32(12); ++i) {
     const entry = u32(16) + i * 24;
-    if (!/^api-ms-win-appmodel-runtime-l1-1-\d+$/i.test(text(entry + 4)) || !u32(entry + 20)) continue;
+    if (!u32(entry + 20)) continue;
+    const contract = text(entry + 4).toLowerCase();
     const target = u32(entry + 16) + 12;
-    if (text(target).toLowerCase() !== "kernel.appcore.dll") continue;
+    const provider = text(target).toLowerCase();
+    let replacement: string;
+    if (/^api-ms-win-appmodel-runtime-l1-1-\d+$/.test(contract) && provider === "kernel.appcore.dll")
+      replacement = "kernelbase.dll";
+    else if (contract === "ext-ms-win-gdi-internal-uap-init-l1-1-0" && provider === "gdi32full.dll")
+      replacement = "gdi32.dll";
+    else continue;
     // Both the value table and the target string may be shared.
-    const host = Buffer.from("kernelbase.dll", "utf16le");
+    const host = Buffer.from(replacement, "utf16le");
     const offset = (bytes.length + 3) & ~3;
     const values = Buffer.from(bytes.subarray(target - 12, target - 12 + u32(entry + 20) * 20));
     values.writeUInt32LE(offset + values.length, 12);
     values.writeUInt32LE(host.length, 16);
     bytes.writeUInt32LE(offset, entry + 16);
     bytes.writeUInt32LE(offset + values.length + host.length, 4);
-    return Buffer.concat([bytes, Buffer.alloc(offset - bytes.length), values, host]);
+    bytes = Buffer.concat([bytes, Buffer.alloc(offset - bytes.length), values, host]);
   }
   return bytes;
 }

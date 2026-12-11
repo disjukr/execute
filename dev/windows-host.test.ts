@@ -27,6 +27,31 @@ test("package runtime uses Wine's host without changing shared API-set values", 
   assert.deepEqual(guestApiSet(result), result);
 });
 
+test("the GDI initialization contract uses Wine's GDI32 host", () => {
+  const name = "ext-ms-win-gdi-internal-uap-init-l1-1-0";
+  const original = Buffer.alloc(248);
+  const put = (offset: number, ...fields: number[]) =>
+    fields.forEach((field, i) => original.writeUInt32LE(field, offset + 4 * i));
+  const hashLength = name.lastIndexOf("-");
+  const hash = [...name.slice(0, hashLength)].reduce((v, c) => (Math.imul(v, 31) + c.charCodeAt(0)) >>> 0, 0);
+  put(0, 6, original.length, 0, 1, 28, 52, 31);
+  put(28, 0, 100, name.length * 2, hashLength * 2, 60, 2);
+  put(52, hash, 0);
+  put(60, 0, 0, 0, 184, 26);
+  put(80, 0, 216, 14, 184, 26);
+  original.write(name, 100, "utf16le");
+  original.write("gdi32full.dll", 184, "utf16le");
+  original.write("app.dll", 216, "utf16le");
+  const result = guestApiSet(original);
+  const values = result.readUInt32LE(44);
+  const target = result.readUInt32LE(values + 12);
+  assert.equal(result.toString("utf16le", target, target + result.readUInt32LE(values + 16)), "gdi32.dll");
+  assert.equal(result.readUInt32LE(values + 32), 184);
+  assert.deepEqual(result.subarray(60, 248), original.subarray(60));
+  assert.equal(original.readUInt32LE(44), 60);
+  assert.deepEqual(guestApiSet(result), result);
+});
+
 test("Windows paths keep real drive roots and reject devices, traversal, UNC, and alternate streams", () => {
   assert.equal(drivePath("c:/Windows/System32/kernel32.dll"), "c:\\Windows\\System32\\kernel32.dll");
   for (const path of ["C:relative", "\\\\server\\share", "\\\\?\\C:\\x", "C:\\x:stream",

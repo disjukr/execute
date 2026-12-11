@@ -10,10 +10,12 @@ Windows host file provider and Chromium. Each probe exits with code 42 on succes
   produces DXBC and malformed HLSL returns an error with a diagnostic blob.
 - `windows-warp-adapter` opens the system WARP driver through DXGI and verifies
   a software adapter remains usable after releasing the factory and library reference.
+- `windows-dxcore-warp` loads the native System32 WARP and DXCore DLLs, opens
+  the guest WARP adapter by LUID, and checks its reported identity and software
+  classification after releasing the factory.
 - `windows-d2d-wic` uses the native Direct2D factory to draw two colors into a
-  native WIC bitmap and checks exact BGRA pixels. On the tested Windows build
-  the guest reaches the WIC render target's D3D11 WARP creation, which
-  currently stops at DXDB helper ordinal 103.
+  native WIC bitmap and checks exact BGRA pixels. It also exercises the
+  WIC render target's D3D11 WARP device creation.
 
 Build the probes from the repository root with Zig and the Windows SDK. Set
 `$sdkLib` to the SDK's `um\x64` directory if it is installed elsewhere.
@@ -21,9 +23,9 @@ Build the probes from the repository root with Zig and the Windows SDK. Set
 ```powershell
 $sdkLib = "C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x64"
 New-Item -ItemType Directory -Force build/windows-host-probes | Out-Null
-foreach ($name in 'windows-wic-png', 'windows-d3dcompiler', 'windows-warp-adapter', 'windows-d2d-wic') {
+foreach ($name in 'windows-wic-png', 'windows-d3dcompiler', 'windows-warp-adapter', 'windows-dxcore-warp', 'windows-d2d-wic') {
     $out = "build/windows-host-probes/$name"
-    zig cc -target x86_64-windows-gnu -O2 -ffreestanding -c "dev/fixtures/$name.c" -o "$out.obj"
+    zig cc -target x86_64-windows-gnu -O2 -ffreestanding -idirafter vendor/wine/include -c "dev/fixtures/$name.c" -o "$out.obj"
     if ($LASTEXITCODE -ne 0) { throw "Couldn't compile $name" }
     zig lld-link /machine:x64 /subsystem:console /nodefaultlib /entry:start "/out:$out.exe" "$out.obj" "$sdkLib/kernel32.lib"
     if ($LASTEXITCODE -ne 0) { throw "Couldn't link $name" }
@@ -38,5 +40,6 @@ probe in the browser.
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-wic-png.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-d3dcompiler.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-warp-adapter.exe 42
+node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-dxcore-warp.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-d2d-wic.exe 42
 ```
