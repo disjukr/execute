@@ -126,6 +126,39 @@ static void check_urlmon_mime(void)
     free_string(value);
     if (IUri_Release(uri) || create(L"path", 0, 0, &uri) != E_INVALIDARG || uri)
         ExitProcess(121);
+    const WCHAR *uris[] = {L"ms-appx:///Assets/icon.png", L"https://example.com/doc"};
+    for (unsigned int i = 0; i < sizeof(uris) / sizeof(*uris); ++i)
+    {
+        DWORD ordinary_length, flagged_length;
+        BSTR ordinary;
+        if (create(uris[i], 0, 0, &uri) != S_OK ||
+            IUri_GetAbsoluteUri(uri, &ordinary) != S_OK ||
+            IUri_GetPropertyBSTR(uri, Uri_PROPERTY_ABSOLUTE_URI, &value, Uri_PUNYCODE_IDN_HOST) != S_OK ||
+            !mime_equal(value, ordinary) ||
+            IUri_GetPropertyLength(uri, Uri_PROPERTY_ABSOLUTE_URI, &ordinary_length, 0) != S_OK ||
+            IUri_GetPropertyLength(uri, Uri_PROPERTY_ABSOLUTE_URI, &flagged_length, Uri_PUNYCODE_IDN_HOST) != S_OK ||
+            ordinary_length != flagged_length)
+            ExitProcess(443);
+        free_string(ordinary);
+        free_string(value);
+        IUri_Release(uri);
+    }
+    if (create(L"https://b\u00fccher.example/doc", 0, 0, &uri) != S_OK)
+        ExitProcess(444);
+    DWORD length;
+    HRESULT hr = IUri_GetPropertyBSTR(uri, Uri_PROPERTY_HOST, &value, Uri_PUNYCODE_IDN_HOST);
+    if (GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "IdnToAscii"))
+    {
+        if (hr != S_OK || !mime_equal(value, L"xn--bcher-kva.example") ||
+            IUri_GetPropertyLength(uri, Uri_PROPERTY_HOST, &length, Uri_PUNYCODE_IDN_HOST) != S_OK ||
+            length != 21)
+            ExitProcess(445);
+        free_string(value);
+    }
+    else if (hr != E_NOTIMPL || value ||
+             IUri_GetPropertyLength(uri, Uri_PROPERTY_HOST, &length, Uri_PUNYCODE_IDN_HOST) != E_NOTIMPL || length)
+        ExitProcess(446);
+    IUri_Release(uri);
     HRESULT (WINAPI *find)(LPBC, LPCWSTR, void *, DWORD, LPCWSTR, DWORD, LPWSTR *, DWORD) =
         (void *)required(urlmon, "FindMimeFromData");
     void (WINAPI *release)(void *) = (void *)required(combase, "CoTaskMemFree");

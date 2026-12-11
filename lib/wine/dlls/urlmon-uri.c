@@ -52,6 +52,21 @@ static int uri_decode(DWORD flags, LPCWSTR input, int len, LPWSTR output, int si
     idn_proc decode = uri_idn("IdnToUnicode");
     return decode ? decode(flags, input, len, output, size) : 0;
 }
+static HRESULT uri_punycode_length(const WCHAR *host, UINT length, UINT *result)
+{
+    idn_proc convert = uri_idn("IdnToAscii");
+    int count;
+    DWORD error;
+    if (!convert) return E_NOTIMPL;
+    count = convert(0, host, length, NULL, 0);
+    if (!count)
+    {
+        error = GetLastError();
+        return HRESULT_FROM_WIN32(error ? error : ERROR_INVALID_NAME);
+    }
+    *result = count;
+    return S_OK;
+}
 #define IdnToUnicode uri_decode
 #define IdnToAscii uri_idn("IdnToAscii")
 #define swprintf(dest, size, format, value) uri_decimal(dest, value)
