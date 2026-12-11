@@ -194,3 +194,6 @@ SystemParametersInfoW @191
 MapVirtualKeyExW @192
 ToUnicodeEx @193
 GetClassInfoExW @194
+BeginDeferWindowPos @195
+DeferWindowPos @196
+EndDeferWindowPos @197

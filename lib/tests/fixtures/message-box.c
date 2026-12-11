@@ -120,7 +120,27 @@ static void check_class_background(void)
     if (!dc || !pixel || pixel(dc,13,13)!=GetSysColor(COLOR_WINDOW) || paint.fErase || class_erasures!=1 ||
         !EndPaint(hwnd,&paint)) ExitProcess(97);
     if (!InvalidateRect(hwnd,NULL,TRUE) || !BeginPaint(hwnd,&paint) || class_erasures!=2 || paint.fErase ||
-        !EndPaint(hwnd,&paint) || !DestroyWindow(hwnd)) ExitProcess(98);
+        !EndPaint(hwnd,&paint)) ExitProcess(98);
+
+    HMODULE user=GetModuleHandleW(L"user32.dll");
+    HDWP (WINAPI *begin)(INT)=(void *)GetProcAddress(user,"BeginDeferWindowPos");
+    HDWP (WINAPI *defer)(HDWP,HWND,HWND,INT,INT,INT,INT,UINT)=(void *)GetProcAddress(user,"DeferWindowPos");
+    BOOL (WINAPI *end)(HDWP)=(void *)GetProcAddress(user,"EndDeferWindowPos");
+    HWND second=CreateWindowExW(0,MAKEINTRESOURCEW(atom),L"Second deferred window",WS_POPUP,4,5,30,30,
+        NULL,NULL,wc.hInstance,NULL);
+    RECT first_rect,second_rect;
+    const UINT flags=SWP_NOACTIVATE|SWP_NOZORDER;
+    HDWP batch=begin ? begin(1) : NULL;
+    if (!defer || !end || !batch || !second || begin(-1) ||
+        !defer(batch,hwnd,NULL,40,41,0,0,flags|SWP_NOSIZE) ||
+        !defer(batch,hwnd,NULL,0,0,90,91,flags|SWP_NOMOVE) ||
+        !defer(batch,second,NULL,30,31,35,36,flags) ||
+        !GetWindowRect(hwnd,&first_rect) || first_rect.left!=3 ||
+        !end(batch) || end(batch) || GetLastError()!=ERROR_INVALID_DWP_HANDLE ||
+        !GetWindowRect(hwnd,&first_rect) || first_rect.left!=40 || first_rect.top!=41 ||
+        first_rect.right!=130 || first_rect.bottom!=132 || !GetWindowRect(second,&second_rect) ||
+        second_rect.left!=30 || second_rect.top!=31 || second_rect.right!=65 || second_rect.bottom!=67 ||
+        !DestroyWindow(second) || !DestroyWindow(hwnd)) ExitProcess(108);
 }
 
 void start(void)

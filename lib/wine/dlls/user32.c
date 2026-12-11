@@ -2124,4 +2124,5 @@ LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #include "user32-system-parameters.h"
 #include "user32-win-event.h"
 #include "user32-class-query.h"
+#include "user32-defer-window-pos.h"
 #endif
