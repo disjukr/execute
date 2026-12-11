@@ -38,6 +38,7 @@ static FARPROC required(HMODULE module,const char *name)
 #include "user32-draw-icon-probe.h"
 #include "user32-message-queue-probe.h"
 #include "user32-hooks-probe.h"
+#include "wait-address-probe.h"
 
 static int __cdecl stop_initializing(void) { return 17; }
 static int __cdecl unexpected_initializer(void) { ExitProcess(31); }
@@ -279,6 +280,7 @@ void start(void)
     check_production_child_windows();
     check_dialog_resources();
     check_ucrtbase();
+    check_wait_address();
     check_wine_imports();
     check_trace_provider();
     static const struct { const WCHAR *dll; const char *symbol; } exports[] = {

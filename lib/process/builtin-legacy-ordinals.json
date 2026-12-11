@@ -755,7 +755,10 @@
     ["RtlIdnToAscii","code"],
     ["RtlIdnToUnicode","code"],
     ["RtlIdnToNameprepUnicode","code"],
-    ["NtAlpcConnectPortEx","code"]
+    ["NtAlpcConnectPortEx","code"],
+    ["RtlWaitOnAddress","code"],
+    ["RtlWakeAddressSingle","code"],
+    ["RtlWakeAddressAll","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

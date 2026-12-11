@@ -14,6 +14,7 @@ ULONGLONG WINAPI ExecuteGuestGetTickCount64(void);
 typedef struct { ULONG_PTR Type, Name; WORD Language; } LDR_RESOURCE_INFO;
 __declspec(dllimport) void *WINAPI RtlGetCurrentPeb(void);
 __declspec(dllimport) ULONG WINAPI RtlNtStatusToDosErrorNoTeb(NTSTATUS);
+__declspec(dllimport) NTSTATUS WINAPI RtlWaitOnAddress(const void *,const void *,SIZE_T,const LARGE_INTEGER *);
 #include "kernelbase-utc-time.h"
 #include "kernelbase-filetime-to-systemtime.h"
 
