@@ -278,3 +278,9 @@ WaitForMultipleObjects @278
 WaitForMultipleObjectsEx @279
 GetThreadId @280
 TryEnterCriticalSection=ntdll.RtlTryEnterCriticalSection @281
+QueryDepthSList=ntdll.RtlQueryDepthSList @284
+InterlockedPopEntrySList=ntdll.RtlInterlockedPopEntrySList @285
+CompareStringEx @286
+ResolveLocaleName @287
+LCMapStringW @288
+LCMapStringEx @289

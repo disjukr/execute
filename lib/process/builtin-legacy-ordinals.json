@@ -262,7 +262,13 @@
     ["WaitForMultipleObjectsEx","kernelbase.WaitForMultipleObjectsEx"],
     ["GetThreadId","kernelbase.GetThreadId"],
     ["RtlRestoreContext","ntdll.RtlRestoreContext"],
-    ["TryEnterCriticalSection","ntdll.RtlTryEnterCriticalSection"]
+    ["TryEnterCriticalSection","ntdll.RtlTryEnterCriticalSection"],
+    ["QueryDepthSList","ntdll.RtlQueryDepthSList"],
+    ["InterlockedPopEntrySList","ntdll.RtlInterlockedPopEntrySList"],
+    ["CompareStringEx","kernelbase.CompareStringEx"],
+    ["ResolveLocaleName","kernelbase.ResolveLocaleName"],
+    ["LCMapStringW","kernelbase.LCMapStringW"],
+    ["LCMapStringEx","kernelbase.LCMapStringEx"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -557,7 +563,9 @@
     ["AlpcInitializeMessageAttribute","code"],
     ["NtWaitForMultipleObjects","code"],
     ["RtlRestoreContext","code"],
-    ["RtlTryEnterCriticalSection","code"]
+    ["RtlTryEnterCriticalSection","code"],
+    ["RtlQueryDepthSList","code"],
+    ["RtlInterlockedPopEntrySList","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

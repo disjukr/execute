@@ -53,7 +53,21 @@ static void check_icon_resource(void)
 
 static void check_wine_imports(void)
 {
+    SLIST_HEADER list;
+    SLIST_ENTRY first, second;
+    InitializeSListHead(&list);
+    if (QueryDepthSList(&list) || InterlockedPopEntrySList(&list) ||
+        InterlockedPushEntrySList(&list,&first) || InterlockedPushEntrySList(&list,&second)!=&first ||
+        QueryDepthSList(&list)!=2 || InterlockedPopEntrySList(&list)!=&second ||
+        InterlockedPopEntrySList(&list)!=&first || QueryDepthSList(&list)) ExitProcess(69);
     HMODULE base=GetModuleHandleW(L"kernelbase.dll"), kernel32=GetModuleHandleW(L"kernel32.dll");
+    WCHAR mapped[32];
+    if (ResolveLocaleName(L"en-US",mapped,32)!=6 || mapped[3]!='U' ||
+        CompareStringEx(L"en-US",NORM_IGNORECASE,L"Az",-1,L"aZ",-1,NULL,NULL,0)!=CSTR_EQUAL ||
+        LCMapStringW(0x409,LCMAP_UPPERCASE,L"az",-1,mapped,32)!=3 || mapped[0]!='A' || mapped[1]!='Z' || mapped[2] ||
+        LCMapStringEx(L"ja-JP",LCMAP_FULLWIDTH,L"A",1,mapped,32,NULL,NULL,0)!=1 || mapped[0]!=0xff21 ||
+        LCMapStringEx(L"en-US",NORM_IGNORENONSPACE,L"\x00e9",1,mapped,32,NULL,NULL,0)!=1 || mapped[0]!='e' ||
+        !LCMapStringW(0x409,LCMAP_SORTKEY,L"test",-1,NULL,0)) ExitProcess(68);
     static const char *forwarded[]={"GetFileAttributesW","SetEndOfFile","K32GetModuleFileNameExW",
         "GetUserDefaultUILanguage","GetLocaleInfoW","GetLocalTime","GetDateFormatW","GetTimeFormatW",
         "FindNLSString","SetCurrentDirectoryW","FormatMessageW","GetFileAttributesExW","CreateDirectoryW"};
