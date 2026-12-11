@@ -135,6 +135,21 @@ static void check_combase_runtime(void)
     if (initialize(NULL, COINIT_MULTITHREADED) != RPC_E_CHANGED_MODE) ExitProcess(182);
     uninitialize();
     if (initialize(NULL, COINIT_MULTITHREADED) != S_OK) ExitProcess(183);
+    HRESULT (WINAPI *lock)(IUnknown *,BOOL,BOOL) = (void *)required(com, "CoLockObjectExternal");
+    HRESULT (WINAPI *make)(IUnknown *,IUnknown **) = (void *)required(com, "CoCreateFreeThreadedMarshaler");
+    IUnknown *held = NULL;
+    if (make(NULL,&held)!=S_OK || lock(held,TRUE,FALSE)!=S_OK ||
+        lock(held,TRUE,FALSE)!=S_OK || IUnknown_Release(held)!=2 ||
+        lock(held,FALSE,FALSE)!=S_OK || lock(held,FALSE,TRUE)!=S_OK) ExitProcess(192);
+    ULONG flags=MSHCTX_INPROC;
+    ULONG (WINAPI *size)(ULONG *,ULONG,HICON *)=(void *)required(com,"HICON_UserSize");
+    BYTE *(WINAPI *put)(ULONG *,BYTE *,HICON *)=(void *)required(com,"HICON_UserMarshal");
+    BYTE *(WINAPI *get)(ULONG *,BYTE *,HICON *)=(void *)required(com,"HICON_UserUnmarshal");
+    DWORD wire[3]={0};
+    HICON original=(HICON)(UINT_PTR)0x1234, restored=NULL;
+    if (size(&flags,1,&original)!=12 || put(&flags,(BYTE *)wire+1,&original)!=(BYTE *)(wire+3) ||
+        get(&flags,(BYTE *)wire+1,&restored)!=(BYTE *)(wire+3) || restored!=original)
+        ExitProcess(193);
     check_guid_helper(com);
     check_api_information(com);
     check_classic_core_window(com);

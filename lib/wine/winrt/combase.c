@@ -221,6 +221,54 @@ static uintptr_t effective_apartment_state(void)
     return state ? state : guest_has_mta() ? 3 : 0;
 }
 
+/* Wine's stub manager holds external references by controlling IUnknown.
+ * The guest supports in-process objects only, with no remote connection
+ * to disconnect on the last unlock. Never call into an object under lock. */
+struct external_ref {
+    IUnknown *identity;
+    struct external_ref *next;
+};
+static SRWLOCK external_guard = SRWLOCK_INIT;
+static struct external_ref *external_refs;
+
+HRESULT WINAPI CoLockObjectExternal(IUnknown *object, BOOL lock, BOOL last_unlock_releases)
+{
+    static const IID unknown={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+    struct external_ref *entry;
+    IUnknown *identity;
+    if (!effective_apartment_state()) return CO_E_NOTINITIALIZED;
+    if (!object) return E_INVALIDARG;
+    HRESULT hr=IUnknown_QueryInterface(object,&unknown,(void **)&identity);
+    if (FAILED(hr)) return hr;
+    if (lock) {
+        if (!(entry=CoTaskMemAlloc(sizeof(*entry)))) {
+            IUnknown_Release(identity);
+            return E_OUTOFMEMORY;
+        }
+        entry->identity=identity;
+        AcquireSRWLockExclusive(&external_guard);
+        entry->next=external_refs;
+        external_refs=entry;
+        ReleaseSRWLockExclusive(&external_guard);
+    } else {
+        AcquireSRWLockExclusive(&external_guard);
+        struct external_ref **link=&external_refs;
+        while (*link && (*link)->identity!=identity) link=&(*link)->next;
+        if ((entry=*link)) *link=entry->next;
+        ReleaseSRWLockExclusive(&external_guard);
+        if (entry) {
+            IUnknown_Release(entry->identity);
+            CoTaskMemFree(entry);
+        }
+        IUnknown_Release(identity);
+    }
+    return S_OK;
+}
+
+/* No guest RPC proxy channel exists for a stubless method invocation. */
+HRESULT WINAPI ObjectStublessClient3(void) { return RPC_E_DISCONNECTED; }
+HRESULT WINAPI ObjectStublessClient4(void) { return RPC_E_DISCONNECTED; }
+
 #if !defined(EXECUTE_WINRT_APARTMENT_FIXTURE) && !defined(EXECUTE_WINRT_PACKAGE_CATALOG)
 #include "inproc-activation.h"
 #include "agile-reference.h"
