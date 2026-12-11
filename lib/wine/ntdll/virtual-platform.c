@@ -1,6 +1,7 @@
 /* Wine VM runs on the core side: addresses in a view are guest addresses,
  * while the view tree and NT syscall arguments are private Wasm objects. */
 #include "ntstatus.h"
+#include "winerror.h"
 #include "ddk/wdm.h"
 #include "wine/rbtree.h"
 #include "../../process/memory.h"
@@ -868,10 +869,34 @@ uint32_t wine_vm_call(unsigned op, uintptr_t process, uintptr_t *addr, size_t *s
     }
 }
 
+unsigned wine_vm_offer(uintptr_t address, size_t size, unsigned priority)
+{
+    void *base = (void *)address;
+    if (priority > 4 || !size || ((address | size) & page_mask) || !fits(base,size))
+        return ERROR_INVALID_PARAMETER;
+
+    struct file_view *view = find_view(base,size);
+    if (!view || !is_view_valloc(view) || (view->protect & SEC_NOCACHE))
+        return ERROR_INVALID_PARAMETER;
+
+    const BYTE writable = VPROT_COMMITTED | VPROT_READ | VPROT_WRITE;
+    const BYTE offered = writable | VPROT_OFFERED;
+    const BYTE expected = priority ? writable : offered;
+    for (size_t offset=0; offset<size; offset+=PAGE)
+        if (get_page_vprot((char *)base+offset) != expected) return ERROR_INVALID_PARAMETER;
+
+    /* The guest retains offered frames. Reclaim can restore access without
+     * losing data because this backend has no pressure-driven eviction. */
+    set_page_vprot(base,size,priority ? offered : writable);
+    return ERROR_SUCCESS;
+}
+
 static void discard_contents(void *addr, size_t size)
 {
     if (!fits(addr,size)) __builtin_trap();
     for (size_t off=0; off<size; off+=PAGE) {
+        /* MEM_RESET is advisory. Offered frames remain eligible for reclaim. */
+        if (get_page_vprot((char *)addr+off) & VPROT_OFFERED) continue;
         void *page = vm_host((uintptr_t)addr+off);
         if (page) __builtin_memset(page,0,PAGE);
     }

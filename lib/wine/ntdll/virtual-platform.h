@@ -1,6 +1,8 @@
 /* Platform bindings for the current-process, anonymous-memory Wine VM profile. */
 #define host_page_mask page_mask
 #define PROT_NONE 0
+/* Guest-only per-page flag. A committed offered page keeps its frame. */
+#define VPROT_OFFERED 0x80
 #define PROT_READ READ
 #define PROT_WRITE WRITE
 #define PROT_EXEC EXEC

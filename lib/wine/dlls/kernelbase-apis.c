@@ -517,3 +517,18 @@ UINT WINAPI GetWindowsDirectoryW(WCHAR *buffer, UINT capacity)
     for (UINT i = 0; i <= length; ++i) buffer[i] = root[i];
     return length;
 }
+
+DWORD WINAPI ExecuteGuestOfferMemory(void *, SIZE_T, ULONG);
+
+/* OFFER_PRIORITY in the Windows ABI is an enum with values 1 through 4. */
+DWORD WINAPI OfferVirtualMemory(void *address, SIZE_T size, ULONG priority)
+{
+    if (priority < 1 || priority > 4)
+        return ERROR_INVALID_PARAMETER;
+    return ExecuteGuestOfferMemory(address,size,priority);
+}
+
+DWORD WINAPI ReclaimVirtualMemory(void *address, SIZE_T size)
+{
+    return ExecuteGuestOfferMemory(address,size,0);
+}

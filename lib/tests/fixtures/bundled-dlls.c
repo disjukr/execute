@@ -110,6 +110,58 @@ static void check_nls_search(void)
         ExitProcess(2075);
 }
 
+static void check_offered_memory(void)
+{
+    const SIZE_T page=4096;
+    BYTE *mem=VirtualAlloc(NULL,3*page,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);
+    MEMORY_BASIC_INFORMATION info;
+    DWORD old;
+    if (!mem) ExitProcess(2076);
+    volatile BYTE *bytes=mem;
+    bytes[0]=12;
+    bytes[page]=34;
+    bytes[2*page]=56;
+
+    SetLastError(ERROR_ACCESS_DENIED);
+    if (ReclaimVirtualMemory(mem,page)!=ERROR_INVALID_PARAMETER ||
+        OfferVirtualMemory(mem+1,page,VmOfferPriorityNormal)!=ERROR_INVALID_PARAMETER ||
+        OfferVirtualMemory(mem,page-1,VmOfferPriorityNormal)!=ERROR_INVALID_PARAMETER ||
+        OfferVirtualMemory(mem,0,VmOfferPriorityNormal)!=ERROR_INVALID_PARAMETER ||
+        OfferVirtualMemory(mem,page,(OFFER_PRIORITY)0)!=ERROR_INVALID_PARAMETER ||
+        OfferVirtualMemory(mem,page,(OFFER_PRIORITY)5)!=ERROR_INVALID_PARAMETER ||
+        OfferVirtualMemory(mem+page,page,VmOfferPriorityLow) || GetLastError()!=ERROR_ACCESS_DENIED)
+        ExitProcess(2077);
+    if (OfferVirtualMemory(mem+page,page,VmOfferPriorityLow)!=ERROR_INVALID_PARAMETER ||
+        OfferVirtualMemory(mem,2*page,VmOfferPriorityLow)!=ERROR_INVALID_PARAMETER ||
+        ReclaimVirtualMemory(mem,2*page)!=ERROR_INVALID_PARAMETER)
+        ExitProcess(2078);
+    if (!VirtualQuery(mem,&info,sizeof(info)) || info.Protect!=PAGE_READWRITE || info.RegionSize!=page ||
+        !VirtualQuery(mem+page,&info,sizeof(info)) || info.BaseAddress!=mem+page ||
+        info.Protect!=PAGE_NOACCESS || info.State!=MEM_COMMIT || info.RegionSize!=page ||
+        ReclaimVirtualMemory(mem+page,page) || bytes[0]!=12 || bytes[page]!=34 || bytes[2*page]!=56)
+        ExitProcess(2079);
+    if (OfferVirtualMemory(mem,2*page,VmOfferPriorityNormal) ||
+        !VirtualProtect(mem,page,PAGE_READONLY,&old) || old!=PAGE_NOACCESS || bytes[0]!=12 ||
+        OfferVirtualMemory(mem,page,VmOfferPriorityNormal)!=ERROR_INVALID_PARAMETER ||
+        ReclaimVirtualMemory(mem,page)!=ERROR_INVALID_PARAMETER ||
+        VirtualAlloc(mem+page,page,MEM_RESET,PAGE_READWRITE)!=mem+page ||
+        ReclaimVirtualMemory(mem+page,page) || bytes[page]!=34)
+        ExitProcess(2080);
+    if (!VirtualProtect(mem,page,PAGE_READWRITE,&old) ||
+        OfferVirtualMemory(mem,2*page,VmOfferPriorityBelowNormal) ||
+        !VirtualFree(mem,page,MEM_DECOMMIT) || ReclaimVirtualMemory(mem,page)!=ERROR_INVALID_PARAMETER ||
+        VirtualAlloc(mem,page,MEM_COMMIT,PAGE_READWRITE)!=mem || bytes[0] ||
+        ReclaimVirtualMemory(mem,page)!=ERROR_INVALID_PARAMETER ||
+        VirtualAlloc(mem+page,page,MEM_COMMIT,PAGE_READWRITE)!=mem+page ||
+        ReclaimVirtualMemory(mem+page,page)!=ERROR_INVALID_PARAMETER || bytes[page]!=34)
+        ExitProcess(2081);
+    if (OfferVirtualMemory(mem,3*page,VmOfferPriorityVeryLow) || !VirtualFree(mem,0,MEM_RELEASE) ||
+        VirtualAlloc(mem,3*page,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE)!=mem ||
+        ReclaimVirtualMemory(mem,3*page)!=ERROR_INVALID_PARAMETER || bytes[page] ||
+        !VirtualFree(mem,0,MEM_RELEASE))
+        ExitProcess(2082);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -125,6 +177,7 @@ static void check_wine_imports(void)
     check_geo_info(base);
     check_power_requests();
     check_nls_search();
+    check_offered_memory();
     WCHAR mapped[32];
     if (ResolveLocaleName(L"en-US",mapped,32)!=6 || mapped[3]!='U' ||
         CompareStringEx(L"en-US",NORM_IGNORECASE,L"Az",-1,L"aZ",-1,NULL,NULL,0)!=CSTR_EQUAL ||

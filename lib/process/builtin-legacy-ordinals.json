@@ -408,7 +408,9 @@
     ["GetPriorityClass","kernelbase.GetPriorityClass"],
     ["SetPriorityClass","kernelbase.SetPriorityClass"],
     ["FindNLSStringEx","kernelbase.FindNLSStringEx"],
-    ["K32GetProcessMemoryInfo","kernelbase.K32GetProcessMemoryInfo"]
+    ["K32GetProcessMemoryInfo","kernelbase.K32GetProcessMemoryInfo"],
+    ["OfferVirtualMemory","kernelbase.OfferVirtualMemory"],
+    ["ReclaimVirtualMemory","kernelbase.ReclaimVirtualMemory"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
