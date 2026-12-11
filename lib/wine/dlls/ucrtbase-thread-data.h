@@ -14,6 +14,7 @@ typedef struct {
     struct _frame_info *frame_info_head;
     void (CDECL *se_translator)(unsigned int, EXCEPTION_POINTERS *);
     char *strerror_buffer;
+    struct tm *time_buffer;
     int handler4_try_level;
 } thread_data_t;
 

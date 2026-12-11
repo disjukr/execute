@@ -179,6 +179,21 @@ intptr_t CDECL _get_osfhandle(int fd)
     return (intptr_t)handle;
 }
 
+int CDECL _setmode(int fd,int mode)
+{
+    if (mode!=_O_BINARY && mode!=_O_TEXT && mode!=_O_WTEXT &&
+        mode!=_O_U16TEXT && mode!=_O_U8TEXT) {
+        *_errno()=EINVAL;
+        return -1;
+    }
+    if (_get_osfhandle(fd)==(intptr_t)INVALID_HANDLE_VALUE) return -1;
+    /* All compact streams use binary transfers. Wine's text modes require
+       CRLF and encoding translation before their flags can be accepted. */
+    if (mode==_O_BINARY) return _O_BINARY;
+    *_errno()=ENOSYS;
+    return -1;
+}
+
 void CDECL _lock_file(compact_file *file)
 {
     if (MSVCRT_CHECK_PMT(file)) EnterCriticalSection(&file->lock);

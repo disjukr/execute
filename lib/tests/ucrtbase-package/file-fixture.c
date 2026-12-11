@@ -4,12 +4,14 @@
 #include <stdarg.h>
 #include <wchar.h>
 #include <errno.h>
+#include <fcntl.h>
 #define CHECK(value,code) do { if (!(value)) ExitProcess(code); } while (0)
 extern int __cdecl _get_stream_buffer_pointers(FILE *,char ***,char ***,int **);
 __declspec(dllimport) int __cdecl _o__wrename(const WCHAR *,const WCHAR *);
 __declspec(dllimport) int __cdecl _o__wrmdir(const WCHAR *);
 __declspec(dllimport) int __cdecl _o__fileno(FILE *);
 __declspec(dllimport) intptr_t __cdecl _o__get_osfhandle(int);
+__declspec(dllimport) int __cdecl _o__setmode(int,int);
 static int emit(FILE *file,const char *format,...)
 {
     va_list args;
@@ -77,6 +79,9 @@ void WINAPI start(void)
     FILE_STANDARD_INFO descriptor_info;
     CHECK(fd>=3 && GetFileInformationByHandleEx((HANDLE)_o__get_osfhandle(fd),
           FileStandardInfo,&descriptor_info,sizeof(descriptor_info)) && descriptor_info.EndOfFile.QuadPart==0,44);
+    CHECK(_o__setmode(fd,_O_BINARY)==_O_BINARY && _o__setmode(fd,_O_TEXT)==-1 &&
+          *_errno()==ENOSYS && _o__setmode(fd,0)==-1 && *_errno()==EINVAL &&
+          _o__setmode(fd,_O_BINARY)==_O_BINARY,48);
     char staging[8]; char **base,**cursor; int *count;
     _lock_file(stream);
     CHECK(setvbuf(stream,staging,_IOFBF,sizeof(staging))==0 &&
@@ -94,6 +99,7 @@ void WINAPI start(void)
           fgetwc(stream)==0x03b3 && fgetwc(stream)==0x03b2,18);
     CHECK(!fclose(stream),19);
     CHECK(_o__get_osfhandle(fd)==-1 && *_errno()==EBADF,45);
+    CHECK(_o__setmode(fd,_O_BINARY)==-1 && *_errno()==EBADF,49);
 
     stream=_fsopen("C:\\Fixture\\data.bin","rb",_SH_DENYNO);
     char copied[6]={0};

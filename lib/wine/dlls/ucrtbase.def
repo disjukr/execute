@@ -515,3 +515,9 @@ _get_osfhandle @1428
 _o__get_osfhandle=_get_osfhandle @1429
 __intrinsic_setjmp=execute_crt_setjmp @1430
 longjmp=execute_crt_longjmp @1431
+_localtime64 @1432
+_o__localtime64=_localtime64 @1433
+_localtime64_s @1434
+_tzset @1435
+_setmode @1436
+_o__setmode=_setmode @1437

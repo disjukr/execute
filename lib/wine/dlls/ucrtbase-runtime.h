@@ -14,6 +14,7 @@ static void WINAPI free_thread_data(void *data)
 {
     thread_data_t *thread=data;
     if (thread && thread->strerror_buffer) HeapFree(GetProcessHeap(),0,thread->strerror_buffer);
+    if (thread && thread->time_buffer) HeapFree(GetProcessHeap(),0,thread->time_buffer);
     HeapFree(GetProcessHeap(), 0, data);
 }
 

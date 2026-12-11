@@ -273,11 +273,33 @@ static __attribute__((noinline)) void check_longjmp(int unwind)
     CHECK(reached==1 && code==(unwind ? 19 : 1),146+unwind);
 }
 
+__declspec(dllimport) struct tm *__cdecl _o__localtime64(const __time64_t *);
+
+static void check_localtime(int timezone)
+{
+    if (timezone) CHECK(SetEnvironmentVariableW(L"TZ",L"PST8PDT"),148);
+    _tzset();
+    const __time64_t summer=1719792000, winter=1704067200, invalid=-1;
+    struct tm *date=_o__localtime64(&summer);
+    CHECK(date && date->tm_hour==(timezone ? 17 : 0) && date->tm_isdst==timezone,152);
+    CHECK(date->tm_year==124 && date->tm_mon==(timezone ? 5 : 6) &&
+        date->tm_mday==(timezone ? 30 : 1) && date->tm_min==0,149);
+    CHECK(_o__localtime64(&winter)==date && date->tm_year==(timezone ? 123 : 124) &&
+        date->tm_mon==(timezone ? 11 : 0) && date->tm_hour==(timezone ? 16 : 0) && !date->tm_isdst,150);
+    struct tm bad;
+    CHECK(_localtime64_s(&bad,&invalid)==22 && *_errno()==22 && bad.tm_sec==-1 &&
+        bad.tm_year==-1 && bad.tm_isdst==-1,151);
+}
+
 void WINAPI start(void)
 {
     if (GetCommandLineW()[0]=='W') {
         _invoke_watson(NULL,NULL,NULL,0,0);
         ExitProcess(61);
+    }
+    if (GetCommandLineW()[0]=='T') {
+        check_localtime(1);
+        ExitProcess(42);
     }
     test_icu_crt();
     test_icu_math();
@@ -288,6 +310,7 @@ void WINAPI start(void)
     test_xaml_math();
     check_longjmp(0);
     check_longjmp(1);
+    check_localtime(0);
     CHECK(isalnum('a') && isalnum('7') && !isalnum('.') && !isalnum(0xe9),10);
     CHECK(isupper('A') && !isupper('a') && islower('a') && !islower('A'),11);
     CHECK(iswalnum(0xe9) && iswxdigit('B') && !iswxdigit('Y'),12);

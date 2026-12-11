@@ -9,6 +9,79 @@ static inline BOOL IsLeapYear(int year)
     return year%4==0 && (year%100!=0 || year%400==0);
 }
 
+typedef struct {
+    SHORT Year, Month, Day, Hour, Minute, Second, Milliseconds, Weekday;
+} TIME_FIELDS;
+__declspec(dllimport) void WINAPI RtlTimeToTimeFields(const LARGE_INTEGER *,TIME_FIELDS *);
+int CDECL _localtime64_s(struct tm *,const __time64_t *);
+
+static DWORD crt_guest_time_zone(TIME_ZONE_INFORMATION *info)
+{
+    DYNAMIC_TIME_ZONE_INFORMATION zone;
+    DWORD id=GetDynamicTimeZoneInformation(&zone);
+    if (id!=TIME_ZONE_ID_INVALID) {
+        info->Bias=zone.Bias;
+        info->StandardBias=zone.StandardBias;
+        info->DaylightBias=zone.DaylightBias;
+        memcpy(info->StandardName,zone.StandardName,sizeof(info->StandardName));
+        memcpy(info->DaylightName,zone.DaylightName,sizeof(info->DaylightName));
+        info->StandardDate=zone.StandardDate;
+        info->DaylightDate=zone.DaylightDate;
+    }
+    return id;
+}
+
+static void crt_copy_zone_name(char *dst,const char *src,size_t capacity)
+{
+    size_t count=min(strlen(src),capacity-1);
+    memcpy(dst,src,count);
+    dst[count]=0;
+}
+
+static char *crt_zone_env(char *out,DWORD capacity)
+{
+    /* The compact CRT has no writable private environment. Read the TZ
+       setting from the same guest process environment used at launch. */
+    WCHAR wide[128];
+    DWORD size=GetEnvironmentVariableW(L"TZ",wide,ARRAY_SIZE(wide));
+    if (!size || size>=ARRAY_SIZE(wide) || size>=capacity) return NULL;
+    for (DWORD i=0;i<size;++i) {
+        if (wide[i]>0x7f) return NULL;
+        out[i]=(char)wide[i];
+    }
+    out[size]=0;
+    return out;
+}
+
+static long crt_zone_part(const char *value,char **end,long max_value)
+{
+    long parsed=strtol(value,end,10);
+    return parsed<0 ? 0 : min(parsed,max_value);
+}
+
+/* Keep the initialization separate from Wine's subsequent field assignments.
+   The optimized CRT memset can lower to overlapping vector stores. */
+static __attribute__((noinline)) void crt_clear_time_zone(TIME_ZONE_INFORMATION *zone)
+{
+    *zone=(TIME_ZONE_INFORMATION){0};
+}
+
+static CRITICAL_SECTION crt_time_lock={.LockCount=-1};
+#define _lock(mode) EnterCriticalSection(&crt_time_lock)
+#define _unlock(mode) LeaveCriticalSection(&crt_time_lock)
+#include "wine-ucrt-localtime.inc"
+#undef _lock
+#undef _unlock
+
+int CDECL _localtime64_s(struct tm *result,const __time64_t *seconds)
+{
+    EnterCriticalSection(&crt_time_lock);
+    _tzset_init();
+    int error=crt_localtime(result,seconds);
+    LeaveCriticalSection(&crt_time_lock);
+    return error;
+}
+
 static int crt_bounded_wide_printf(WCHAR *buffer,SIZE_T size,const WCHAR *format,...)
 {
     va_list args;
