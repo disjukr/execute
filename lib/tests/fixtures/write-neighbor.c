@@ -148,10 +148,13 @@ static const char *update(void)
         !handle_info(f,&copy_info) || !move_file || !remove_dir ||
         move_file(copy_path,moved_path,0) || GetLastError()!=ERROR_SHARING_VIOLATION ||
         !CloseHandle(f)) return "Copied content failed";
+    WCHAR directory[MAX_PATH],other_drive[]=L"D:\\kernel-file-probe.tmp";
+    if (!GetCurrentDirectoryW(ARRAYSIZE(directory),directory)) return "Missing writer directory";
+    if (directory[0]==L'D' || directory[0]==L'd') other_drive[0]=L'E';
     if (remove_dir(L".") || GetLastError()!=ERROR_CURRENT_DIRECTORY ||
         remove_dir(L"Writer-cache") || GetLastError()!=ERROR_DIR_NOT_EMPTY ||
         !mkdir_guest(L"Writer-moved",NULL) ||
-        move_file(copy_path,L"D:\\kernel-file-probe.tmp",0) || GetLastError()!=ERROR_NOT_SAME_DEVICE ||
+        move_file(copy_path,other_drive,0) || GetLastError()!=ERROR_NOT_SAME_DEVICE ||
         !copy_file(L"kernel-file-probe.tmp",moved_path,TRUE) ||
         move_file(copy_path,moved_path,0) || GetLastError()!=ERROR_ALREADY_EXISTS ||
         !move_file(copy_path,moved_path,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH) ||
