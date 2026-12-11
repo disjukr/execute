@@ -9,10 +9,12 @@ enum warp_kmt_operation {
     WARP_SET_GAMMA, WARP_DEVICE_STATE, WARP_WAIT_VBLANK, WARP_ESCAPE,
     WARP_CREATE_PAGING_QUEUE, WARP_DESTROY_PAGING_QUEUE,
     WARP_CREATE_ALLOCATION, WARP_LOCK_ALLOCATION, WARP_UNLOCK_ALLOCATION, WARP_DESTROY_ALLOCATION,
+    WARP_CREATE_MONITORED_FENCE, WARP_DESTROY_MONITORED_FENCE, WARP_WAIT_FENCE, WARP_SIGNAL_FENCE,
     WARP_KMT_OPERATIONS
 };
 enum warp_kmt_kind {
     WARP_ADAPTER=1, WARP_DEVICE, WARP_CONTEXT, WARP_PAGING_QUEUE, WARP_FENCE, WARP_ALLOCATION,
+    WARP_MONITORED_FENCE,
 };
 enum {
     WARP_INVALID_PARAMETER=0xc000000d, WARP_INVALID_HANDLE=0xc0000008,
@@ -283,6 +285,7 @@ static uint32_t escape_warp_kmt_device(uint64_t address)
 }
 
 #include "warp-kmt-paging.h"
+#include "warp-kmt-fence.h"
 
 static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
 {
@@ -296,6 +299,9 @@ static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
     if (op==WARP_LOCK_ALLOCATION) return lock_warp_allocation(address);
     if (op==WARP_UNLOCK_ALLOCATION) return unlock_warp_allocation(address);
     if (op==WARP_DESTROY_ALLOCATION) return destroy_warp_allocation(address);
+    if (op==WARP_CREATE_MONITORED_FENCE) return create_warp_monitored_fence(address);
+    if (op==WARP_WAIT_FENCE) return wait_warp_monitored_fence(address);
+    if (op==WARP_SIGNAL_FENCE) return signal_warp_monitored_fence(address);
     uint32_t input[3];
     if (!guest_can_access(address,4,READ)) return WARP_ACCESS_VIOLATION;
     guest_read(input,address,4);
@@ -325,9 +331,11 @@ static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
     case WARP_CLOSE:
     case WARP_DESTROY_DEVICE:
     case WARP_DESTROY_PAGING_QUEUE:
+    case WARP_DESTROY_MONITORED_FENCE:
     case WARP_DESTROY_CONTEXT: {
         kind=op==WARP_CLOSE ? WARP_ADAPTER : op==WARP_DESTROY_DEVICE ? WARP_DEVICE :
-             op==WARP_DESTROY_PAGING_QUEUE ? WARP_PAGING_QUEUE : WARP_CONTEXT;
+             op==WARP_DESTROY_PAGING_QUEUE ? WARP_PAGING_QUEUE :
+             op==WARP_DESTROY_MONITORED_FENCE ? WARP_MONITORED_FENCE : WARP_CONTEXT;
         struct warp_kmt_handle *object=find_warp_kmt_handle(input[0],kind);
         if (!object) return WARP_INVALID_HANDLE;
         close_warp_kmt_handle(object);
@@ -368,6 +376,7 @@ static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
     guest_write(address+output_offset,&handle,4);
     return 0;
 }
+
 
 static uint32_t dispatch_warp_kmt(unsigned op,uint64_t address)
 {
