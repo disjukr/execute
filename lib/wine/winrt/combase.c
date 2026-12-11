@@ -183,6 +183,7 @@ static uintptr_t effective_apartment_state(void)
 #if !defined(EXECUTE_WINRT_APARTMENT_FIXTURE) && !defined(EXECUTE_WINRT_PACKAGE_CATALOG)
 #include "inproc-activation.h"
 #include "agile-reference.h"
+#include "guid-helper.h"
 #include "com-context.h"
 #include "ole-clipboard.h"
 #include "ole-drop.h"
@@ -336,6 +337,9 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
         if (FAILED(hr)) return hr;
     }
     uintptr_t apartment=effective_apartment_state();
+#if !defined(EXECUTE_WINRT_APARTMENT_FIXTURE) && !defined(EXECUTE_WINRT_PACKAGE_CATALOG)
+    if (is_guid_helper(classid)) return helper_query(NULL,iid,out);
+#endif
     const WCHAR *resolved;
     WCHAR library[MAX_PATH],fullpath[MAX_PATH];
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG

@@ -82,6 +82,31 @@ static void check_registered_com_class(HMODULE com)
     uninitialize();
 }
 
+static void check_guid_helper(HMODULE com)
+{
+    static const GUID iid={0x59c7966b,0xae52,0x5283,{0xad,0x7f,0xa1,0xb9,0xe9,0x67,0x8a,0xdd}};
+    static const WCHAR name[]=L"Windows.Foundation.GuidHelper";
+    HRESULT (WINAPI *make)(const WCHAR *,UINT,void **)=(void *)required(com,"WindowsCreateString");
+    HRESULT (WINAPI *drop)(void *)=(void *)required(com,"WindowsDeleteString");
+    HRESULT (WINAPI *factory)(void *,REFIID,void **)=(void *)required(com,"RoGetActivationFactory");
+    struct helper_methods {
+        IUnknownVtbl unknown;
+        FARPROC inspectable[3];
+        HRESULT (WINAPI *create)(void *,GUID *);
+        HRESULT (WINAPI *empty)(void *,GUID *);
+        HRESULT (WINAPI *equals)(void *,const GUID *,const GUID *,BOOLEAN *);
+    };
+    void *id=NULL;
+    const struct helper_methods **helper=NULL;
+    GUID created,empty,zero={0};
+    BOOLEAN equal;
+    if (make(name,ARRAYSIZE(name)-1,&id) || factory(id,&iid,(void **)&helper) || !helper ||
+        (*helper)->create(helper,&created) || (created.Data3>>12)!=4 ||
+        (*helper)->empty(helper,&empty) || (*helper)->equals(helper,&empty,&zero,&equal) || !equal ||
+        (*helper)->equals(helper,&empty,&created,&equal) || equal || drop(id)) ExitProcess(202);
+    IUnknown_Release((IUnknown *)helper);
+}
+
 static void check_combase_runtime(void)
 {
     HMODULE com = LoadLibraryW(L"combase.dll");
@@ -105,6 +130,7 @@ static void check_combase_runtime(void)
     if (initialize(NULL, COINIT_MULTITHREADED) != RPC_E_CHANGED_MODE) ExitProcess(182);
     uninitialize();
     if (initialize(NULL, COINIT_MULTITHREADED) != S_OK) ExitProcess(183);
+    check_guid_helper(com);
     check_wide_origination(com,automation);
     HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
     HANDLE (WINAPI *event_create)(void *,BOOL,BOOL,LPCWSTR) =
