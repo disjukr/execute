@@ -135,13 +135,15 @@ EXPORT("result") unsigned *get_result(void) { return result; }
 #include "wait-packet.h"
 
 /* One live host Worker holds one reference to its initial thread. */
-EXPORT("create") unsigned create(unsigned parent_tid)
+EXPORT("create") unsigned create(unsigned parent_tid,unsigned machine)
 {
+    if (!machine) machine=native_machine;
+    if (machine!=native_machine && machine!=IMAGE_FILE_MACHINE_I386) return STATUS_INVALID_PARAMETER;
     current = parent_tid ? get_ptid_entry(parent_tid) : NULL;
     clear_error();
     if (current) {
         struct new_process_request request = {
-            .machine=IMAGE_FILE_MACHINE_AMD64,.access=SYNCHRONIZE|QUERY|PROCESS_VM_READ
+            .machine=machine,.access=SYNCHRONIZE|QUERY|PROCESS_VM_READ
         };
         struct new_process_reply child = {0};
         req_new_process(&request,&child);
@@ -166,6 +168,7 @@ EXPORT("create") unsigned create(unsigned parent_tid)
     /* A root Worker has no Windows parent to issue a creation request. */
     struct process *p = create_process(-1,NULL,0,NULL,NULL,NULL,0,NULL);
     if (!p) return get_error();
+    p->machine=machine;
     struct thread *t = create_thread(-1,p,NULL);
     if (t) {
         add_process_thread(p,t);
@@ -722,6 +725,14 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         struct get_process_info_reply reply={0};
         req_get_process_info(&(struct get_process_info_request){.handle=handle},&reply);
         result[0]=reply.pid;
+        break;
+    }
+    case RPC_QUERY_PROCESS_MACHINE: {
+        struct process *target=get_process_from_handle(handle,PROCESS_QUERY_LIMITED_INFORMATION);
+        if (!target) return get_error();
+        result[0]=target->machine==native_machine ? IMAGE_FILE_MACHINE_UNKNOWN : target->machine;
+        result[1]=native_machine;
+        release_object(target);
         break;
     }
     case RPC_THREAD_EXIT_CODE:

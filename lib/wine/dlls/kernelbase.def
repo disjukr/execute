@@ -319,5 +319,12 @@ GetSystemWindowsDirectoryW @321
 LoadLibraryA=kernel32.LoadLibraryA @322
 CreateFileA=kernel32.CreateFileA @323
 VerQueryValueW=version.VerQueryValueW @324
+GetVersionExW @325
+InitOnceInitialize @326
+OutputDebugStringA @327
+IsWow64Process @328
+IsWow64Process2 @329
+Wow64DisableWow64FsRedirection @332
+Wow64RevertWow64FsRedirection @333
 WerRegisterMemoryBlock @330
 WerUnregisterMemoryBlock @331

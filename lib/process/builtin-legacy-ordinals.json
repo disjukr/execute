@@ -361,7 +361,14 @@
     ["GetFileSize","kernelbase.GetFileSize"],
     ["GetFileSizeEx","kernelbase.GetFileSizeEx"],
     ["GetFileTime","kernelbase.GetFileTime"],
-    ["GetTempFileNameW","kernelbase.GetTempFileNameW"]
+    ["GetTempFileNameW","kernelbase.GetTempFileNameW"],
+    ["GetVersionExW","kernelbase.GetVersionExW"],
+    ["InitOnceInitialize","kernelbase.InitOnceInitialize"],
+    ["OutputDebugStringA","kernelbase.OutputDebugStringA"],
+    ["IsWow64Process","kernelbase.IsWow64Process"],
+    ["IsWow64Process2","kernelbase.IsWow64Process2"],
+    ["Wow64DisableWow64FsRedirection","kernelbase.Wow64DisableWow64FsRedirection"],
+    ["Wow64RevertWow64FsRedirection","kernelbase.Wow64RevertWow64FsRedirection"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

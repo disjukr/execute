@@ -85,6 +85,21 @@ void WINAPI OutputDebugStringW(LPCWSTR text)
     SetLastError(error);
 }
 
+void WINAPI OutputDebugStringA(LPCSTR text)
+{
+    if (!text) return;
+    const DWORD error=GetLastError();
+    GuiRequest(NULL,GUI_DEBUG_STRING,1,(unsigned *)text);
+    SetLastError(error);
+}
+
+/* Wine's RtlRunOnceInitialize clears the same word read by the existing
+ * guest InitOnceBeginInitialize and InitOnceComplete implementations. */
+void WINAPI InitOnceInitialize(PINIT_ONCE once)
+{
+    once->Ptr=NULL;
+}
+
 BOOL WINAPI GetProcessMitigationPolicy(HANDLE process,PROCESS_MITIGATION_POLICY policy,
                                        void *buffer,SIZE_T length)
 {
@@ -490,6 +505,45 @@ DWORD WINAPI GetProcessId(HANDLE process)
     const NTSTATUS status=GuiRequest(NULL,GUI_PROCESS_QUERY_ID,(ULONG_PTR)process,&pid);
     if (status<0) { SetLastError(RtlNtStatusToDosErrorNoTeb(status)); return 0; }
     return pid;
+}
+
+BOOL WINAPI IsWow64Process2(HANDLE process,USHORT *machine,USHORT *native_machine)
+{
+    if ((ULONG_PTR)process>MAXDWORD && process!=GetCurrentProcess()) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    union { unsigned packet; USHORT machine[2]; } query;
+    NTSTATUS status=GuiRequest((HWND)process,GUI_QUERY_PROCESS_MACHINE,0,&query.packet);
+    if (status) {
+        SetLastError(RtlNtStatusToDosErrorNoTeb(status));
+        return FALSE;
+    }
+    if (machine) *machine=query.machine[0];
+    if (native_machine) *native_machine=query.machine[1];
+    return TRUE;
+}
+
+BOOL WINAPI IsWow64Process(HANDLE process,BOOL *wow64)
+{
+    USHORT machine;
+    if (!IsWow64Process2(process,&machine,NULL)) return FALSE;
+    *wow64=machine!=IMAGE_FILE_MACHINE_UNKNOWN;
+    return TRUE;
+}
+
+/* A native AMD64 thread has no WoW64 filesystem redirection state.
+ * Windows leaves the output cookie alone and reports ERROR_INVALID_FUNCTION. */
+BOOL WINAPI Wow64DisableWow64FsRedirection(void **old_value)
+{
+    SetLastError(ERROR_INVALID_FUNCTION);
+    return FALSE;
+}
+
+BOOL WINAPI Wow64RevertWow64FsRedirection(void *old_value)
+{
+    SetLastError(ERROR_INVALID_FUNCTION);
+    return FALSE;
 }
 
 SIZE_T WINAPI VirtualQuery(LPCVOID address, MEMORY_BASIC_INFORMATION *info, SIZE_T size)

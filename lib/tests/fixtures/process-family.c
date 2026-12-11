@@ -1,6 +1,45 @@
 #include <windows.h>
 __declspec(dllimport) int _cputs(const char *);
 
+static void check_startup_apis(void)
+{
+    HMODULE kernel=LoadLibraryW(L"kernelbase.dll");
+    BOOL (WINAPI *get_version)(OSVERSIONINFOW *)=(void *)GetProcAddress(kernel,"GetVersionExW");
+    void (WINAPI *init_once)(PINIT_ONCE)=(void *)GetProcAddress(kernel,"InitOnceInitialize");
+    void (WINAPI *debug)(LPCSTR)=(void *)GetProcAddress(kernel,"OutputDebugStringA");
+    BOOL (WINAPI *wow)(HANDLE,BOOL *)=(void *)GetProcAddress(kernel,"IsWow64Process");
+    BOOL (WINAPI *machines)(HANDLE,USHORT *,USHORT *)=(void *)GetProcAddress(kernel,"IsWow64Process2");
+    BOOL (WINAPI *disable)(void **)=(void *)GetProcAddress(kernel,"Wow64DisableWow64FsRedirection");
+    BOOL (WINAPI *revert)(void *)=(void *)GetProcAddress(kernel,"Wow64RevertWow64FsRedirection");
+    if (!get_version || !init_once || !debug || !wow || !machines || !disable || !revert) ExitProcess(18);
+    OSVERSIONINFOW version;
+    version.dwOSVersionInfoSize=sizeof(version);
+    if (!get_version(&version) || version.dwMajorVersion<6 || version.dwPlatformId!=VER_PLATFORM_WIN32_NT)
+        ExitProcess(19);
+    version.dwOSVersionInfoSize=1;
+    if (get_version(&version) || GetLastError()!=ERROR_INSUFFICIENT_BUFFER) ExitProcess(20);
+    INIT_ONCE once={.Ptr=(void *)1};
+    BOOL pending=FALSE;
+    void *context=NULL;
+    init_once(&once);
+    if (once.Ptr || !InitOnceBeginInitialize(&once,0,&pending,&context) || !pending ||
+        !InitOnceComplete(&once,0,(void *)0x1234) ||
+        !InitOnceBeginInitialize(&once,INIT_ONCE_CHECK_ONLY,&pending,&context) || pending ||
+        context!=(void *)0x1234) ExitProcess(21);
+    USHORT guest=1,native=0;
+    BOOL is_wow=TRUE;
+    if (!wow(GetCurrentProcess(),&is_wow) || is_wow ||
+        !machines(GetCurrentProcess(),&guest,&native) || guest!=IMAGE_FILE_MACHINE_UNKNOWN ||
+        native!=IMAGE_FILE_MACHINE_AMD64 || machines((HANDLE)0x123,&guest,&native) ||
+        GetLastError()!=ERROR_INVALID_HANDLE) ExitProcess(22);
+    void *cookie=(void *)0x123;
+    if (disable(&cookie) || GetLastError()!=ERROR_INVALID_FUNCTION || cookie!=(void *)0x123 ||
+        revert(cookie) || GetLastError()!=ERROR_INVALID_FUNCTION) ExitProcess(23);
+    SetLastError(123);
+    debug("Guest AMD64 startup debug output");
+    if (GetLastError()!=123) ExitProcess(24);
+}
+
 static void check_process_primary_token(void)
 {
     HMODULE advapi=LoadLibraryW(L"advapi32.dll");
@@ -66,6 +105,7 @@ void start(void)
     CloseHandle(child.hThread);
     CloseHandle(child.hProcess);
     check_process_primary_token();
+    check_startup_apis();
     _cputs("parent done\n");
     ExitProcess(code);
 }
