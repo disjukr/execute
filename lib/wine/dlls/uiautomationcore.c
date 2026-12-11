@@ -19,6 +19,99 @@ static void host_provider_free(void *value)
 }
 
 #define TRACE(...) ((void)0)
+#define WARN(...) ((void)0)
+#define FIXME(...) ((void)0)
+#define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
+#define UIA_RUNTIME_ID_PREFIX 42
 #define calloc host_provider_calloc
 #define free host_provider_free
 #include "wine-uia-hwnd-host.inc"
+
+/* The desktop currently exposes HWND-backed providers inside one guest.
+ * Never put a guest COM pointer into a cross-process WM_GETOBJECT result. */
+struct provider_node {
+    struct provider_node *next;
+    IRawElementProviderSimple *provider;
+    HWND hwnd;
+};
+static SRWLOCK nodes_lock = SRWLOCK_INIT;
+static struct provider_node *nodes;
+
+HRESULT WINAPI UiaNodeFromProvider(IRawElementProviderSimple *provider,HUIANODE *out)
+{
+    if (!out) return E_INVALIDARG;
+    *out=NULL;
+    if (!provider) return E_INVALIDARG;
+    enum ProviderOptions options;
+    HRESULT hr=IRawElementProviderSimple_get_ProviderOptions(provider,&options);
+    if (FAILED(hr)) return hr;
+    HWND hwnd=get_hwnd_from_provider(provider);
+    if (!hwnd) return E_NOTIMPL;
+    if (!IsWindow(hwnd)) return UIA_E_ELEMENTNOTAVAILABLE;
+    struct provider_node *node=calloc(1,sizeof(*node));
+    if (!node) return E_OUTOFMEMORY;
+    IRawElementProviderSimple_AddRef(provider);
+    node->provider=provider;
+    node->hwnd=hwnd;
+    AcquireSRWLockExclusive(&nodes_lock);
+    node->next=nodes;
+    nodes=node;
+    ReleaseSRWLockExclusive(&nodes_lock);
+    *out=(HUIANODE)node;
+    return S_OK;
+}
+
+BOOL WINAPI UiaNodeRelease(HUIANODE handle)
+{
+    AcquireSRWLockExclusive(&nodes_lock);
+    struct provider_node **slot=&nodes;
+    while (*slot && (HUIANODE)*slot!=handle) slot=&(*slot)->next;
+    struct provider_node *node=*slot;
+    if (node) *slot=node->next;
+    ReleaseSRWLockExclusive(&nodes_lock);
+    if (!node) return FALSE;
+    IRawElementProviderSimple_Release(node->provider);
+    free(node);
+    return TRUE;
+}
+
+HRESULT WINAPI UiaGetRuntimeId(HUIANODE handle,SAFEARRAY **id)
+{
+    if (!id) return E_INVALIDARG;
+    *id=NULL;
+    AcquireSRWLockShared(&nodes_lock);
+    struct provider_node *node=nodes;
+    while (node && (HUIANODE)node!=handle) node=node->next;
+    HWND hwnd=node ? node->hwnd : NULL;
+    ReleaseSRWLockShared(&nodes_lock);
+    if (!node) return E_INVALIDARG;
+    if (!hwnd || !IsWindow(hwnd)) return UIA_E_ELEMENTNOTAVAILABLE;
+    SAFEARRAY *array=SafeArrayCreateVector(VT_I4,0,2);
+    if (!array) return E_OUTOFMEMORY;
+    HRESULT hr=write_runtime_id_base(array,hwnd);
+    if (FAILED(hr)) SafeArrayDestroy(array);
+    else *id=array;
+    return hr;
+}
+
+HRESULT WINAPI UiaDisconnectProvider(IRawElementProviderSimple *provider)
+{
+    if (!provider) return E_INVALIDARG;
+    HWND hwnd=get_hwnd_from_provider(provider);
+    if (!hwnd) return E_INVALIDARG;
+    AcquireSRWLockExclusive(&nodes_lock);
+    for (struct provider_node *node=nodes;node;node=node->next)
+        if (node->hwnd==hwnd) node->hwnd=NULL;
+    ReleaseSRWLockExclusive(&nodes_lock);
+    return S_OK;
+}
+
+/* Wine releases the temporary node and returns zero when the provider
+ * thread cannot marshal an object to an accessibility client. */
+static LRESULT uia_lresult_from_node(HUIANODE node)
+{
+    UiaNodeRelease(node);
+    return 0;
+}
+#define create_uia_node_from_elprov(provider,out,hwnd,flags) UiaNodeFromProvider(provider,out)
+#include "wine-uia-return.inc"

@@ -1,5 +1,6 @@
 #include <oleauto.h>
 #include <uiautomationcore.h>
+#include <uiautomationcoreapi.h>
 #include <uiautomationclient.h>
 
 static void check_uia_host_provider(HWND hwnd)
@@ -25,6 +26,22 @@ static void check_uia_host_provider(HWND hwnd)
         V_VT(&property) != VT_BSTR || !V_BSTR(&property) || V_BSTR(&property)[0] != L'W')
         ExitProcess(87);
     HMODULE oleaut = GetModuleHandleW(L"oleaut32.dll");
+    HRESULT (WINAPI *node_from_provider)(IRawElementProviderSimple *,HUIANODE *) =
+        (void *)required(uia,"UiaNodeFromProvider");
+    HRESULT (WINAPI *runtime_id)(HUIANODE,SAFEARRAY **) = (void *)required(uia,"UiaGetRuntimeId");
+    HRESULT (WINAPI *disconnect)(IRawElementProviderSimple *) = (void *)required(uia,"UiaDisconnectProvider");
+    BOOL (WINAPI *release_node)(HUIANODE) = (void *)required(uia,"UiaNodeRelease");
+    LRESULT (WINAPI *return_provider)(HWND,WPARAM,LPARAM,IRawElementProviderSimple *) =
+        (void *)required(uia,"UiaReturnRawElementProvider");
+    HRESULT (WINAPI *destroy_array)(SAFEARRAY *) = (void *)required(oleaut,"SafeArrayDestroy");
+    HUIANODE node;
+    SAFEARRAY *id=NULL;
+    if (node_from_provider(provider,&node)!=S_OK || runtime_id(node,&id)!=S_OK ||
+        !id || id->cDims!=1 || id->rgsabound[0].cElements!=2 ||
+        ((DWORD *)id->pvData)[0]!=42 || ((DWORD *)id->pvData)[1]!=HandleToUlong(hwnd) ||
+        destroy_array(id)!=S_OK || return_provider(hwnd,0,0,NULL) ||
+        return_provider(hwnd,0,UiaRootObjectId,provider) || disconnect(provider)!=S_OK ||
+        runtime_id(node,&id)!=UIA_E_ELEMENTNOTAVAILABLE || id || !release_node(node)) ExitProcess(89);
     HRESULT (WINAPI *clear)(VARIANTARG *) = (void *)required(oleaut, "VariantClear");
     if (clear(&property) != S_OK || IRawElementProviderSimple_Release(provider))
         ExitProcess(88);
