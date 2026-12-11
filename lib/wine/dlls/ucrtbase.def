@@ -521,3 +521,8 @@ _localtime64_s @1434
 _tzset @1435
 _setmode @1436
 _o__setmode=_setmode @1437
+_o__strtoui64=_strtoui64 @1438
+wcsftime @1439
+_o_wcsftime=wcsftime @1440
+wcstombs_s @1441
+_o_wcstombs_s=wcstombs_s @1442

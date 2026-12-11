@@ -274,6 +274,9 @@ static __attribute__((noinline)) void check_longjmp(int unwind)
 }
 
 __declspec(dllimport) struct tm *__cdecl _o__localtime64(const __time64_t *);
+__declspec(dllimport) unsigned long long __cdecl _o__strtoui64(const char *,char **,int);
+__declspec(dllimport) size_t __cdecl _o_wcsftime(wchar_t *,size_t,const wchar_t *,const struct tm *);
+__declspec(dllimport) int __cdecl _o_wcstombs_s(size_t *,char *,size_t,const wchar_t *,size_t);
 
 static void check_localtime(int timezone)
 {
@@ -284,11 +287,28 @@ static void check_localtime(int timezone)
     CHECK(date && date->tm_hour==(timezone ? 17 : 0) && date->tm_isdst==timezone,152);
     CHECK(date->tm_year==124 && date->tm_mon==(timezone ? 5 : 6) &&
         date->tm_mday==(timezone ? 30 : 1) && date->tm_min==0,149);
+    WCHAR formatted[12];
+    CHECK(_o_wcsftime(formatted,12,L"%Y-%m-%d",date)==10 &&
+          formatted[5]==L'0' && formatted[6]==(timezone ? L'6' : L'7') && !formatted[10],153);
     CHECK(_o__localtime64(&winter)==date && date->tm_year==(timezone ? 123 : 124) &&
         date->tm_mon==(timezone ? 11 : 0) && date->tm_hour==(timezone ? 16 : 0) && !date->tm_isdst,150);
     struct tm bad;
     CHECK(_localtime64_s(&bad,&invalid)==22 && *_errno()==22 && bad.tm_sec==-1 &&
         bad.tm_year==-1 && bad.tm_isdst==-1,151);
+}
+
+static void check_dxgi_crt(void)
+{
+    char *end;
+    CHECK(_o__strtoui64("0x1234q",&end,0)==0x1234 && *end=='q',154);
+    *_errno()=0;
+    CHECK(_o__strtoui64("18446744073709551616",&end,10)==~0ull && !*end && *_errno()==34,155);
+    char text[4];
+    size_t count=0;
+    CHECK(!_o_wcstombs_s(&count,text,sizeof(text),L"\x00e9!",3) &&
+          count==3 && (unsigned char)text[0]==0xe9 && text[1]=='!' && !text[2],156);
+    CHECK(_o_wcstombs_s(&count,text,sizeof(text),L"\x0400",3)==EILSEQ && !count && !text[0],157);
+    CHECK(_o_wcstombs_s(&count,text,2,L"abc",(size_t)-1)==80 && count==2 && text[0]=='a' && !text[1],158);
 }
 
 void WINAPI start(void)
@@ -311,6 +331,7 @@ void WINAPI start(void)
     check_longjmp(0);
     check_longjmp(1);
     check_localtime(0);
+    check_dxgi_crt();
     CHECK(isalnum('a') && isalnum('7') && !isalnum('.') && !isalnum(0xe9),10);
     CHECK(isupper('A') && !isupper('a') && islower('a') && !islower('A'),11);
     CHECK(iswalnum(0xe9) && iswxdigit('B') && !iswxdigit('Y'),12);
