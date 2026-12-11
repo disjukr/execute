@@ -96,6 +96,17 @@ void start_warp_kmt(void)
     UINT display_caps=~0u;
     information=(struct query){opened.handle,22,&display_caps,sizeof(display_caps)};
     if (query(&information) || display_caps) ExitProcess(18);
+    display_caps=~0u;
+    information.type=24;
+    if (query(&information) || display_caps) ExitProcess(103);
+    display_caps=~0u;
+    information.type=77;
+    if (query(&information) || display_caps) ExitProcess(104);
+    information.type=15;
+    if (query(&information) || display_caps!=5) ExitProcess(105);
+    display_caps=~0u;
+    information.type=57;
+    if (query(&information) || display_caps!=5) ExitProcess(106);
     WORD node[39]={2};
     struct query metadata={opened.handle,25,node,sizeof(node)};
     if (query(&metadata) || node[0]!=2 || node[2]!=1 || node[38]!=0x100) ExitProcess(86);

@@ -153,12 +153,17 @@ static uint32_t query_warp_kmt_adapter(uint64_t address)
     case 65: /* DRIVER_DESCRIPTION */
     case 66: /* DRIVER_DESCRIPTION_RENDER */
         data=description; size=sizeof(description); break;
-    case 15: data=&adapter_type; size=sizeof(adapter_type); break; /* KMTQAITYPE_ADAPTERTYPE */
+    case 15: /* KMTQAITYPE_ADAPTERTYPE */
+    case 57: /* KMTQAITYPE_ADAPTERTYPE_RENDER */
+        data=&adapter_type; size=sizeof(adapter_type); break;
     case 17: data=scheduler_caps; size=sizeof(scheduler_caps); break; /* WDDM_1_2_CAPS */
     case 18:
         if (!driver_version || driver_version==UINT64_MAX) return WARP_NOT_SUPPORTED;
         data=&driver_version; size=sizeof(driver_version); break;
-    case 22: data=&display_caps; size=sizeof(display_caps); break; /* WDDM_1_3_CAPS */
+    case 22: /* WDDM_1_3_CAPS */
+    case 24: /* WDDM_2_0_CAPS: no GPU or I/O MMU, or display paths. */
+    case 77: /* WDDM_3_0_CAPS: no hardware flip queue or displayability. */
+        data=&display_caps; size=sizeof(display_caps); break;
     case 25: { /* KMTQAITYPE_NODEMETADATA */
         struct __attribute__((packed)) {
             uint32_t ordinal,engine;
