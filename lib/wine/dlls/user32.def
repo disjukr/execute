@@ -217,4 +217,7 @@ SetWindowsHookExW @214
 CallNextHookEx @215
 UnhookWindowsHookEx @216
 AllowSetForegroundWindow @217
+GetGestureInfo @218
+CloseGestureInfoHandle @219
+SetGestureConfig @220
 ExecuteTransformPointDpi @2557 NONAME

@@ -783,6 +783,7 @@ ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
 #include "user32-draw-icon.h"
 static WNDPROC window_procedure(HWND hwnd);
 #include "user32-hooks.h"
+#include "user32-gesture.h"
 
 DWORD WINAPI GetQueueStatus(UINT flags)
 {
@@ -2105,6 +2106,10 @@ BOOL WINAPI DrawFocusRect(HDC dc,const RECT *rect)
 LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
 #ifdef _WIN64
+    if (msg==WM_GESTURE) {
+        CloseGestureInfoHandle((HGESTUREINFO)l);
+        return 0;
+    }
     if (is_caption_message(msg)) return default_caption(hwnd,msg,w,l,FALSE);
     if (msg==WM_ERASEBKGND) {
         HBRUSH background=class_background_brush(hwnd);

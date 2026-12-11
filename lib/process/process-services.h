@@ -158,6 +158,7 @@ enum window_service {
     GUI_PREPARE_SET_PARENT = 138,
     GUI_SET_PARENT = 139,
     GUI_ALLOW_FOREGROUND_WINDOW = 140,
+    GUI_WINDOW_GESTURE = 141,
     GUEST_WINDOW_REGION_LIMIT = 2048,
     GUI_WAIT_PAIR = 143,
     GUI_OLE_TEXT_DROP = 148,
@@ -180,6 +181,12 @@ enum application_restart_operation {
     APPLICATION_RESTART_REMOVE = 2,
     APPLICATION_RESTART_COMMAND_LIMIT = 1024,
     APPLICATION_RESTART_REPLY_BYTES = 2060
+};
+
+enum window_gesture_operation {
+    GESTURE_CONFIGURE = 0,
+    GESTURE_READ = 1,
+    GESTURE_CLOSE = 2
 };
 
 enum guest_win_event_action {
