@@ -471,6 +471,7 @@ PrivilegeCheck=execute_PrivilegeCheck @468
 DuplicateToken=execute_DuplicateToken @469
 DuplicateTokenEx=execute_DuplicateTokenEx @470
 RtlQueryPackageClaims=execute_RtlQueryPackageClaims @471
+NtQueryInformationProcess=execute_query_process @482
 SetCriticalSectionSpinCount=ntdll.RtlSetCriticalSectionSpinCount @457
 SleepEx @458
 SleepConditionVariableCS @459

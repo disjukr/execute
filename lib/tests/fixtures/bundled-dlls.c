@@ -6,6 +6,34 @@
 #include <rpc.h>
 #include <wincrypt.h>
 
+static void check_process_parameters(void)
+{
+    LONG (WINAPI *query)(HANDLE,ULONG,void *,ULONG,ULONG *)=
+        (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"NtQueryInformationProcess");
+    HANDLE process=GetCurrentProcess();
+    struct { DWORD flags; WORD length; WCHAR title[260]; } window;
+    STARTUPINFOW startup;
+    GetStartupInfoW(&startup);
+    ULONG needed=0;
+    if (!query || query(process,50,NULL,0,&needed)!=(LONG)0xc0000004 ||
+        needed<6 || needed>sizeof(window) || query(process,50,&window,needed,NULL) ||
+        window.flags!=startup.dwFlags || needed!=6u+window.length) ExitProcess(211);
+    for (unsigned i=0;i<window.length/2;++i)
+        if (!startup.lpTitle || window.title[i]!=startup.lpTitle[i]) ExitProcess(212);
+    struct { USHORT length,capacity; WCHAR *buffer; WCHAR text[512]; } result;
+    WCHAR image[MAX_PATH];
+    GetModuleFileNameW(NULL,image,MAX_PATH);
+    for (ULONG cls=43;cls<=60;cls+=17) {
+        const WCHAR *expected=cls==43 ? image : GetCommandLineW();
+        if (query(process,cls,NULL,0,&needed)!=(LONG)0xc0000004 || needed>sizeof(result) ||
+            query(process,cls,&result,needed,NULL) || result.buffer!=result.text ||
+            result.capacity!=result.length+2 || needed!=16u+result.capacity ||
+            result.text[result.length/2]) ExitProcess(213);
+        for (unsigned i=0;i<=result.length/2;++i)
+            if (result.text[i]!=expected[i]) ExitProcess(214);
+    }
+}
+
 static void check_utf8_conversion(void)
 {
     const WCHAR text[]={'A',0xd83d,0xde00,0};
@@ -267,6 +295,7 @@ static void check_wine_imports(void)
     HMODULE base=GetModuleHandleW(L"kernelbase.dll"), kernel32=GetModuleHandleW(L"kernel32.dll");
     check_ui_languages(base);
     check_utf8_conversion();
+    check_process_parameters();
     check_qi_search();
     check_native_memory();
     check_geo_info(base);

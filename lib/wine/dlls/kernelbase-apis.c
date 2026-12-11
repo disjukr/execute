@@ -192,6 +192,47 @@ static void guest_query_ui_language(LANGID *language)
     *language = LANGIDFROMLCID(EXECUTE_DEFAULT_LCID);
 }
 
+/* ProcessWindowInformation is a counted title directly after the flags
+ * and byte count. The image and command-line classes instead use Wine's
+ * inline UNICODE_STRING layout (ntdll/unix/process.c). */
+NTSTATUS WINAPI execute_query_process(HANDLE process,PROCESSINFOCLASS cls,void *out,ULONG size,ULONG *returned)
+{
+    if (process!=GetCurrentProcess()) {
+        DWORD saved=GetLastError(),id=GetProcessId(process),error=GetLastError();
+        SetLastError(saved);
+        if (!id) return error==ERROR_ACCESS_DENIED ? STATUS_ACCESS_DENIED : STATUS_INVALID_HANDLE;
+        if (id!=GetCurrentProcessId()) return STATUS_NOT_SUPPORTED;
+    }
+    const RTL_USER_PROCESS_PARAMETERS *params=NtCurrentTeb()->Peb->ProcessParameters;
+    const UNICODE_STRING *text;
+    switch (cls) {
+    case ProcessWindowInformation: text=&params->WindowTitle; break;
+    case ProcessImageFileNameWin32: text=&params->ImagePathName; break;
+    case ProcessCommandLineInformation: text=&params->CommandLine; break;
+    default: return STATUS_INVALID_INFO_CLASS;
+    }
+    struct window_info { ULONG flags; USHORT length; WCHAR title[1]; };
+    ULONG needed=cls==ProcessWindowInformation ? FIELD_OFFSET(struct window_info,title)+text->Length :
+        sizeof(UNICODE_STRING)+text->Length+sizeof(WCHAR);
+    if (returned) *returned=needed;
+    if (size<needed) return STATUS_INFO_LENGTH_MISMATCH;
+    if (!out) return STATUS_ACCESS_VIOLATION;
+    if (cls==ProcessWindowInformation) {
+        struct window_info *window=out;
+        window->flags=params->dwFlags;
+        window->length=text->Length;
+        if (text->Length) registry_copy(window->title,text->Buffer,text->Length);
+    } else {
+        UNICODE_STRING *result=out;
+        result->Length=text->Length;
+        result->MaximumLength=text->Length+sizeof(WCHAR);
+        result->Buffer=(WCHAR *)(result+1);
+        if (text->Length) registry_copy(result->Buffer,text->Buffer,text->Length);
+        result->Buffer[text->Length/sizeof(WCHAR)]=0;
+    }
+    return STATUS_SUCCESS;
+}
+
 /* Wine kernelbase/debug.c, QueryFullProcessImageNameW. The guest PEB
  * already holds the process image string. There is no NT device map or
  * cross-process PEB reader in the guest. */
