@@ -32,6 +32,8 @@ export interface ExecuteWindowsPackageData {
     readonly maxVersionTested?: string;
     /** Registered package status flags for the launch account. */
     readonly registrationStatus?: number;
+    /** CheckIsMSIXPackage result from the launch registration provider. */
+    readonly isMsix?: boolean;
   }[];
   /** WinRT in-process registrations verified for this executable and package graph. */
   readonly winrtCatalog?: Uint8Array;
@@ -134,10 +136,12 @@ function preparePackageData(input: ExecuteWindowsPackageData, executablePath: st
       throw new Error("Invalid package target OS version.");
     if (entry.registrationStatus !== undefined && entry.registrationStatus !== (entry.registrationStatus >>> 0))
       throw new Error("Invalid registered package status.");
+    if (entry.isMsix !== undefined && typeof entry.isMsix !== "boolean")
+      throw new Error("Invalid registered package format.");
     return Object.freeze({ fullName: entry.fullName, path, publisher: packagePublisherName(entry.publisher),
       nameAliases: aliases && Object.freeze([...aliases]),
       flags: entry.flags, origin: entry.origin, maxVersionTested: entry.maxVersionTested,
-      registrationStatus: entry.registrationStatus });
+      registrationStatus: entry.registrationStatus, isMsix: entry.isMsix });
   });
   return Object.freeze({
     packageFullName, packageFamilyName, applicationUserModelId, executablePath,

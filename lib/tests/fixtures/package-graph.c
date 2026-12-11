@@ -17,6 +17,7 @@ void start(void)
     LONG (WINAPI *property)(const void *,UINT32,UINT32 *,void *)=(void *)GetProcAddress(base,"GetPackageGlobalizationProperty");
     LONG (WINAPI *open_settings)(ACCESS_MASK,void *,HKEY *)=(void *)GetProcAddress(base,"OpenGlobalizationUserSettingsKey");
     LONG (WINAPI *status_for_user)(HANDLE,PCWSTR,DWORD *)=(void *)GetProcAddress(base,"GetPackageStatusForUser");
+    HRESULT (WINAPI *is_msix)(PCWSTR,BOOL *)=(void *)GetProcAddress(base,"CheckIsMSIXPackage");
     BOOL (WINAPI *open_token)(HANDLE,DWORD,HANDLE *)=(void *)GetProcAddress(base,"OpenProcessToken");
     LSTATUS (WINAPI *open_key)(HKEY,LPCWSTR,DWORD,REGSAM,HKEY *)=(void *)GetProcAddress(base,"RegOpenKeyExW");
     LSTATUS (WINAPI *close_key)(HKEY)=(void *)GetProcAddress(base,"RegCloseKey");
@@ -27,6 +28,11 @@ void start(void)
         id(NULL,NULL)!=ERROR_INVALID_PARAMETER) ExitProcess(1);
     PCWSTR head=L"Fixture.Package_1.2.3.4_x64__123456789abcd";
     PCWSTR unknown=L"Fixture.Unknown_1.2.3.4_x64__123456789abcd";
+    BOOL format=7;
+    if (!is_msix || is_msix(NULL,&format)!=HRESULT_FROM_WIN32(ERROR_MORE_DATA) || format!=7 ||
+        is_msix(L"",&format)!=HRESULT_FROM_WIN32(ERROR_MORE_DATA) || format!=7 ||
+        is_msix(unknown,NULL)!=E_INVALIDARG || is_msix(unknown,&format) || format)
+        ExitProcess(25);
     DWORD flags=91;
     if (status_for_user(NULL,L"bad",&flags)!=ERROR_INVALID_PARAMETER || flags!=91 ||
         status_for_user(NULL,NULL,&flags)!=ERROR_INVALID_PARAMETER ||
@@ -46,6 +52,13 @@ void start(void)
     if (info3(0,16,&generation_length,&generation,NULL) || generation_length!=sizeof(generation) || generation)
         ExitProcess(15);
     LONG status=id(&length,NULL);
+    if (is_msix(L"fixture.package_1.2.3.4_X64__123456789abcd",&format) ||
+        format!=(status!=APPMODEL_ERROR_NO_PACKAGE)) ExitProcess(26);
+    if (is_msix(L"Fixture.Framework_1.0.0.0_x64__123456789abcd",&format) || format) ExitProcess(27);
+    format=7;
+    HRESULT resource_format=is_msix(L"Fixture.Package_1.2.3.4_neutral_split.language-en_123456789abcd",&format);
+    if (status==APPMODEL_ERROR_NO_PACKAGE ? (resource_format || format) :
+        (resource_format!=HRESULT_FROM_WIN32(ERROR_NOT_FOUND) || format!=7)) ExitProcess(28);
     const void *context=NULL;
     if (status==APPMODEL_ERROR_NO_PACKAGE) {
         if (length || info(0,&length,NULL,&count)!=APPMODEL_ERROR_NO_PACKAGE ||

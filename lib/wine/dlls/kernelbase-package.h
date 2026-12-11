@@ -1,6 +1,16 @@
 /* Package full-name parsing uses Wine kernelbase/version.c. */
 #include <appmodel.h>
 
+HRESULT WINAPI CheckIsMSIXPackage(PCWSTR full_name,BOOL *is_msix)
+{
+    if (!full_name || !*full_name) return HRESULT_FROM_WIN32(ERROR_MORE_DATA);
+    if (!is_msix) return E_INVALIDARG;
+    struct { PCWSTR name; BOOL is_msix; } request={full_name,FALSE};
+    LONG status=GuiRequest(NULL,GUI_PACKAGE_GRAPH,13,(unsigned *)&request);
+    if (!status) *is_msix=request.is_msix;
+    return HRESULT_FROM_WIN32(status);
+}
+
 /* Resource contexts are borrowed from the immutable launch registration. */
 static const DWORD resource_contexts[]={10,11};
 

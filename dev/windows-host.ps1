@@ -34,6 +34,16 @@ public static class ExecuteTestPath {
 
 public static class ExecuteTestPackage {
     [DllImport("kernelbase.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    private static extern int CheckIsMSIXPackage(string fullName, out int value);
+
+    public static bool? IsMsix(string fullName) {
+        try {
+            int value;
+            return CheckIsMSIXPackage(fullName, out value) == 0 ? (bool?)(value != 0) : null;
+        } catch (EntryPointNotFoundException) { return null; }
+    }
+
+    [DllImport("kernelbase.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
     private static extern int GetPackageStatusForUser(IntPtr token, string fullName, out uint flags);
 
     public static uint? StatusForCurrentUser(string fullName) {
@@ -328,6 +338,8 @@ function Get-PackageLaunchInfo($Exe) {
     if ($version) { $head.maxVersionTested = $version }
       $registrationStatus = [ExecuteTestPackage]::StatusForCurrentUser($owner.Id.FullName)
       if ($null -ne $registrationStatus) { $head.registrationStatus = $registrationStatus }
+    $isMsix = [ExecuteTestPackage]::IsMsix($owner.Id.FullName)
+    if ($null -ne $isMsix) { $head.isMsix = $isMsix }
     $directories.Add($head)
     $graph = [System.Collections.Generic.List[object]]::new()
     $graph.Add($owner)
@@ -364,6 +376,8 @@ function Get-PackageLaunchInfo($Exe) {
                     if ($version) { $entry.maxVersionTested = $version }
                     $registrationStatus = [ExecuteTestPackage]::StatusForCurrentUser($dep.Id.FullName)
                     if ($null -ne $registrationStatus) { $entry.registrationStatus = $registrationStatus }
+                    $isMsix = [ExecuteTestPackage]::IsMsix($dep.Id.FullName)
+                    if ($null -ne $isMsix) { $entry.isMsix = $isMsix }
                     $directories.Add($entry)
                     $graph.Add($dep)
                 }

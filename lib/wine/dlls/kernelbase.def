@@ -430,3 +430,4 @@ _purecall=ucrtbase._purecall @440
 CompareStringW @441
 QISearch @456
 InitializeConditionVariable=ntdll.RtlInitializeConditionVariable @450
+CheckIsMSIXPackage @446
