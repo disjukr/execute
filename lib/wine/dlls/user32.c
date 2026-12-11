@@ -71,6 +71,24 @@ BOOL WINAPI IsWindowInDestroy(HWND hwnd)
 }
 
 #ifdef _WIN64
+BOOL WINAPI GetProcessUIContextInformation(HANDLE process,DWORD *information)
+{
+    if (!process || ((LONG_PTR)process<0 && process!=GetCurrentProcess())) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!GetProcessId(process)) return FALSE;
+    if (!information) {
+        SetLastError(ERROR_NOACCESS);
+        return FALSE;
+    }
+    /* The guest USER server models desktop window stations and processes.
+     * The native desktop context and its flags are both zero. */
+    information[0]=0;
+    information[1]=0;
+    return TRUE;
+}
+
 BOOL WINAPI IsWindow(HWND hwnd)
 {
     if (!hwnd) return FALSE;
