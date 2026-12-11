@@ -526,3 +526,15 @@ wcsftime @1439
 _o_wcsftime=wcsftime @1440
 wcstombs_s @1441
 _o_wcstombs_s=wcstombs_s @1442
+__isascii @1443
+_clearfp @1444
+_controlfp @1445
+_o__memicmp=_memicmp @1446
+_o__strdup=_strdup @1447
+_o__strnicmp=_strnicmp @1448
+_o__wsplitpath_s=_wsplitpath_s @1449
+_o_atof=atof @1450
+_o_getenv=getenv @1451
+_o_strcat_s=strcat_s @1452
+_o_strncat_s=strncat_s @1453
+_o__atoi64=_atoi64 @1454

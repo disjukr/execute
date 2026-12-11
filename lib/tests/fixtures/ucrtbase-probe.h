@@ -354,6 +354,32 @@ static void check_aligned_heap(HMODULE module)
     REQUIRE(!allocate(8,7,0) && !allocate(8,8,8) && !allocate(SIZE_MAX,32,0),230);
 }
 
+static void check_ucrtbase_native_compiler_imports(HMODULE module)
+{
+    int (*is_ascii)(int)=(void *)GetProcAddress(module,"__isascii");
+    unsigned (*clear_fp)(void)=(void *)GetProcAddress(module,"_clearfp");
+    unsigned (*control_fp)(unsigned,unsigned)=(void *)GetProcAddress(module,"_controlfp");
+    int (*compare_memory)(const void *,const void *,size_t)=(void *)GetProcAddress(module,"_o__memicmp");
+    double (*to_double)(const char *)=(void *)GetProcAddress(module,"_o_atof");
+    LONGLONG (*to_integer)(const char *)=(void *)GetProcAddress(module,"_o__atoi64");
+    int (*concat)(char *,size_t,const char *)=(void *)GetProcAddress(module,"_o_strcat_s");
+    REQUIRE(is_ascii && clear_fp && control_fp && compare_memory && to_double && to_integer && concat, 190);
+    REQUIRE(is_ascii(0) && is_ascii(127) && !is_ascii(-1) && !is_ascii(128), 191);
+    unsigned csr,new_csr;
+    __asm__ volatile("stmxcsr %0":"=m"(csr));
+    new_csr=csr|0x20;
+    __asm__ volatile("ldmxcsr %0"::"m"(new_csr));
+    REQUIRE((clear_fp()&1) && !clear_fp(), 192);
+    REQUIRE((control_fp(0x200,0x300)&0x300)==0x200, 193);
+    __asm__ volatile("stmxcsr %0":"=m"(new_csr));
+    REQUIRE((new_csr&0x6000)==0x4000, 194);
+    __asm__ volatile("ldmxcsr %0"::"m"(csr));
+    char text[8]="cup";
+    REQUIRE(!compare_memory("TeST","test",4) && compare_memory("A","z",1)<0 &&
+        to_double("1.25")==1.25 && to_integer("-9223372036854775808")==INT64_MIN &&
+        !concat(text,sizeof(text),"oid") && text[3]=='o' && text[6]=='\0', 195);
+}
+
 static void check_ucrtbase(void)
 {
     HMODULE module = LoadLibraryW(L"ucrtbase.dll");
@@ -414,6 +440,7 @@ static void check_ucrtbase(void)
     check_ucrtbase_wide_startup(module);
     check_ucrtbase_thread(module);
     check_ucrtbase_formatting(module);
+    check_ucrtbase_native_compiler_imports(module);
 }
 
 #undef REQUIRE
