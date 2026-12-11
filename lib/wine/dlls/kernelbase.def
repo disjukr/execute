@@ -544,3 +544,5 @@ GetSystemPowerStatus @601
 SetDllDirectoryA @602
 ExecuteRtlGetFullPathNameUEx @620
 ExecuteLdrResSearchResource @621
+ExecuteRtlpEnsureBufferSize @622
+ExecuteRtlNtPathNameToDosPathName @623

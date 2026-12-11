@@ -224,4 +224,59 @@ NTSTATUS WINAPI ExecuteRtlGetFullPathNameUEx(const WCHAR *name,ULONG byte_capaci
     }
 }
 
+/* The AMD64 RTL_BUFFER keeps its original storage even after it grows. */
+struct guest_rtl_buffer {
+    BYTE *data,*initial;
+    SIZE_T size,capacity,reserved[2];
+};
+
+NTSTATUS WINAPI ExecuteRtlpEnsureBufferSize(ULONG flags,struct guest_rtl_buffer *buffer,SIZE_T needed)
+{
+    if (!buffer || (flags&~1u)) return STATUS_INVALID_PARAMETER;
+    if (needed<=buffer->size) return STATUS_SUCCESS;
+    if (buffer->data==buffer->initial && buffer->initial && needed<=buffer->capacity) {
+        buffer->size=needed;
+        return STATUS_SUCCESS;
+    }
+    if (!buffer->data && buffer->size && !(flags&1)) return STATUS_INVALID_PARAMETER;
+    HANDLE heap=GetProcessHeap();
+    BYTE *data=HeapAlloc(heap,0,needed);
+    if (!data) return STATUS_NO_MEMORY;
+    if (!(flags&1) && buffer->size) full_path_move(data,buffer->data,buffer->size);
+    if (buffer->data && buffer->data!=buffer->initial) HeapFree(heap,0,buffer->data);
+    buffer->data=data;
+    buffer->size=needed;
+    return STATUS_SUCCESS;
+}
+
+/* The counted UNICODE_STRING is the first member of RTL_UNICODE_STRING_BUFFER.
+ * Both supported conversions shorten it in place and retain MaximumLength. */
+struct guest_counted_path { USHORT Length,MaximumLength; WCHAR *Buffer; };
+NTSTATUS WINAPI ExecuteRtlNtPathNameToDosPathName(ULONG flags,struct guest_counted_path *path,ULONG *kind,WCHAR **part)
+{
+    if (kind) *kind=0;
+    if (flags || !path || path->Length>path->MaximumLength || (path->Length&1) ||
+        (path->Length && !path->Buffer)) return STATUS_INVALID_PARAMETER;
+    WCHAR *text=path->Buffer;
+    UINT count=path->Length/sizeof(WCHAR),remove=0,disposition=1;
+    if (count>=4 && full_path_matches_ascii(text,4,L"\\??\\")) {
+        if (count>=8 && full_path_matches_ascii(text+4,4,L"unc\\")) {
+            disposition=2;
+            remove=6;
+        } else {
+            disposition=3;
+            remove=4;
+        }
+        count-=remove;
+        full_path_move(text,text+remove,count*sizeof(WCHAR));
+        if (disposition==2) text[0]=L'\\';
+        text[count]=0;
+        path->Length=count*sizeof(WCHAR);
+        if (part && *part) *part=(WCHAR *)((ULONG_PTR)*part-remove*sizeof(WCHAR));
+    } else if ((count>=3 && full_path_is_drive(text[0]) && text[1]==L':' && IS_SEPARATOR(text[2])) ||
+               (count>=2 && IS_SEPARATOR(text[0]) && IS_SEPARATOR(text[1]))) disposition=4;
+    if (kind) *kind=disposition;
+    return STATUS_SUCCESS;
+}
+
 #undef IS_SEPARATOR

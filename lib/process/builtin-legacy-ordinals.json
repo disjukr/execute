@@ -908,7 +908,9 @@
     ["RtlGetFullPathName_UEx","kernelbase.ExecuteRtlGetFullPathNameUEx"],
     ["LdrResSearchResource","kernelbase.ExecuteLdrResSearchResource"],
     ["NtQueryDirectoryFile","code"],
-    ["ZwQueryDirectoryFile","code"]
+    ["ZwQueryDirectoryFile","code"],
+    ["RtlpEnsureBufferSize","kernelbase.ExecuteRtlpEnsureBufferSize"],
+    ["RtlNtPathNameToDosPathName","kernelbase.ExecuteRtlNtPathNameToDosPathName"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
