@@ -584,7 +584,8 @@ static uint32_t native_create_event(uintptr_t output, uint32_t access, uintptr_t
         if (!guest_can_access(attributes,sizeof(a),READ)) return 0xc0000005;
         guest_read(&a,attributes,sizeof(a));
         if ((uint32_t)a.size!=sizeof(a)) return 0xc000000d;
-        if (a.root || a.name || a.security || a.qos || ((uint32_t)a.flags & ~2u)) return 0xc00000bb;
+        if (a.name) return native_sync_object(3,output,access,attributes,type==0,!!initial);
+        if (a.root || a.security || a.qos || ((uint32_t)a.flags & ~2u)) return 0xc00000bb;
         if (a.flags & 2) flags|=4;
     }
     unsigned values[4]={0};
@@ -815,6 +816,16 @@ __attribute__((import_module("browser"),import_name("fileOpen"))) int file_open(
 __attribute__((import_module("browser"),import_name("fileWrite"))) int file_write(unsigned handle,uint64_t src,unsigned count,uint64_t written);
 __attribute__((import_module("browser"),import_name("fileRead"))) int file_read(unsigned handle,uint64_t dest,unsigned count,uint64_t bytes_read);
 __attribute__((import_module("browser"),import_name("fileClose"))) int file_close(unsigned handle);
+
+static uint32_t native_close_handle(uint64_t handle)
+{
+    if (is_registry_handle(handle)) return close_native_registry_key(handle & GUEST_REGISTRY_ID_MASK);
+    if ((handle & ~GUEST_SECTION_MASK)==GUEST_SECTION_TAG) return close_guest_section(handle);
+    if ((handle & ~GUEST_TOKEN_MASK)==GUEST_TOKEN_TAG) return close_guest_query_token(handle);
+    if (handle>UINT32_MAX) return 0xc0000008;
+    if ((handle & 0xc0000003u)==0x40000001u) return file_close(handle) ? 0xc0000008 : 0;
+    return process_call(RPC_NATIVE_OBJECT_CLOSE,handle,0,0,0,0);
+}
 __attribute__((import_module("browser"),import_name("registryOpen")))
 extern unsigned registry_open(unsigned key,uint64_t path,unsigned options,unsigned access,uint64_t result,
                               unsigned create,uint64_t disposition);
@@ -2271,8 +2282,8 @@ static int step(int single_slice) {
             }
             if (regs.rip == native_syscall_pc[NATIVE_QUERY_VALUE_KEY]) { query_registry_value(); return 0; }
             if (regs.rip == native_syscall_pc[NATIVE_SET_VALUE_KEY]) { set_registry_value(); return 0; }
-            if (regs.rip == native_syscall_pc[NATIVE_CLOSE] && is_registry_handle(regs.gpr[10])) {
-                regs.gpr[0]=close_native_registry_key(regs.gpr[10] & GUEST_REGISTRY_ID_MASK);
+            if (regs.rip == native_syscall_pc[NATIVE_CLOSE]) {
+                regs.gpr[0]=native_close_handle(regs.gpr[10]);
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_CREATE_EVENT]) {
@@ -2342,20 +2353,6 @@ static int step(int single_slice) {
             }
             if (regs.rip == native_syscall_pc[NATIVE_UNMAP_SECTION]) {
                 regs.gpr[0]=unmap_guest_section(regs.gpr[10],regs.gpr[2]);
-                return 0;
-            }
-            if (regs.rip == native_syscall_pc[NATIVE_CLOSE] &&
-                (regs.gpr[10] & ~GUEST_SECTION_MASK) == GUEST_SECTION_TAG) {
-                regs.gpr[0]=close_guest_section(regs.gpr[10]);
-                return 0;
-            }
-            if (regs.rip == native_syscall_pc[NATIVE_CLOSE] &&
-                (regs.gpr[10] & ~GUEST_TOKEN_MASK) == GUEST_TOKEN_TAG) {
-                regs.gpr[0]=close_guest_query_token(regs.gpr[10]);
-                return 0;
-            }
-            if (regs.rip == native_syscall_pc[NATIVE_CLOSE] && regs.gpr[10]<=UINT32_MAX) {
-                regs.gpr[0]=process_call(RPC_NATIVE_OBJECT_CLOSE,regs.gpr[10],0,0,0,0);
                 return 0;
             }
         }
@@ -2661,6 +2658,12 @@ static int step(int single_slice) {
         break;
     case NT_CREATE_EVENT:
         regs.gpr[0]=native_create_event(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
+        break;
+    case NT_OPEN_EVENT:
+        regs.gpr[0]=native_sync_object(4,regs.gpr[1],regs.gpr[2],regs.gpr[8],0,0);
+        break;
+    case NT_CLOSE:
+        regs.gpr[0]=native_close_handle(regs.gpr[1]);
         break;
     case NT_SET_EVENT:
     case NT_RESET_EVENT:

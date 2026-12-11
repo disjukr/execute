@@ -204,6 +204,22 @@ void start(void)
         GetProcAddress(compact,"FlsSetValue")!=GetProcAddress(kernel,"FlsSetValue") ||
         GetProcAddress(compact,"FlsGetValue")!=GetProcAddress(kernel,"FlsGetValue") ||
         GetProcAddress(compact,"FlsFree")!=GetProcAddress(kernel,"FlsFree")) ExitProcess(136);
+    HANDLE (WINAPI *open_event)(DWORD,BOOL,LPCWSTR)=(void *)GetProcAddress(kernel,"OpenEventW");
+    LONG (WINAPI *nt_close)(HANDLE)=(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"NtClose");
+    const WCHAR event_name[]=L"Local\\ExecuteNamedEventProbe";
+    if (!open_event || !nt_close || open_event(SYNCHRONIZE,FALSE,event_name) ||
+        GetLastError()!=ERROR_FILE_NOT_FOUND) ExitProcess(137);
+    HANDLE original=CreateEventW(NULL,FALSE,FALSE,event_name);
+    HANDLE existing=CreateEventW(NULL,TRUE,TRUE,event_name);
+    if (!original || !existing || GetLastError()!=ERROR_ALREADY_EXISTS) ExitProcess(138);
+    HANDLE opened=open_event(SYNCHRONIZE,FALSE,L"ExecuteNamedEventProbe");
+    if (!opened || SetEvent(opened) || GetLastError()!=ERROR_ACCESS_DENIED ||
+        WaitForSingleObject(opened,0)!=WAIT_TIMEOUT || !SetEvent(original) ||
+        WaitForSingleObject(opened,0)!=WAIT_OBJECT_0 || WaitForSingleObject(existing,0)!=WAIT_TIMEOUT)
+        ExitProcess(139);
+    if (nt_close(opened) || nt_close(opened)!=(LONG)0xc0000008 ||
+        !CloseHandle(original) || !CloseHandle(existing) ||
+        open_event(SYNCHRONIZE,FALSE,event_name) || GetLastError()!=ERROR_FILE_NOT_FOUND) ExitProcess(140);
     check_class_background();
     WNDCLASSW cls={.lpfnWndProc=owner_proc,.lpszClassName=L"Wine MessageBox owner"};
     ATOM atom=RegisterClassW(&cls);

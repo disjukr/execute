@@ -486,7 +486,7 @@ unsigned start(void)
         NtCreateEvent((void *)0x7ffe0000,0x1f0003,0,0,0)!=0xc0000005 ||
         NtCreateEvent(&event,0x1f0003,0,2,0)!=0xc000000d) return 60;
     event_attributes.name=1;
-    if (NtCreateEvent(&event,0x1f0003,&event_attributes,0,0)!=0xc00000bb) return 61;
+    if (NtCreateEvent(&event,0x1f0003,&event_attributes,0,0)!=0xc0000005) return 61;
     void *shared_section=0,*write_view=0,*read_view=0;
     uint64_t shared_section_size=1648;
     size_t write_size=0, read_size=0;

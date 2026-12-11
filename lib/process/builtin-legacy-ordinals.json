@@ -239,7 +239,8 @@
     ["GetCPInfo","kernelbase.GetCPInfo"],
     ["GetOEMCP","kernelbase.GetOEMCP"],
     ["IsValidCodePage","kernelbase.IsValidCodePage"],
-    ["RtlUnwindEx","ntdll.RtlUnwindEx"]
+    ["RtlUnwindEx","ntdll.RtlUnwindEx"],
+    ["OpenEventW","kernelbase.OpenEventW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -513,7 +514,9 @@
     ["EtwEventUnregister","code"],
     ["EtwEventWriteTransfer","code"],
     ["LdrUnloadDll","code"],
-    ["RtlUnwindEx","code"]
+    ["RtlUnwindEx","code"],
+    ["NtOpenEvent","code"],
+    ["NtClose","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

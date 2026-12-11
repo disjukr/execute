@@ -256,3 +256,4 @@ VirtualFree @256
 GetCPInfo @257
 GetOEMCP @258
 IsValidCodePage @259
+OpenEventW @260
