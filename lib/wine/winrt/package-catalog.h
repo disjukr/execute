@@ -1,4 +1,4 @@
-/* Private opt-in test wire. See stageWinRtPackageCatalog in package-classes.mjs. */
+/* Launch catalog wire format. See stageWinRtPackageCatalog in package-classes.mjs. */
 enum { PACKAGE_CATALOG_VERSION=1, PACKAGE_CATALOG_LIMIT=2*1024*1024, PACKAGE_CLASS_LIMIT=16384 };
 #define PACKAGE_CATALOG_MAGIC 0x43525745u
 static const HRESULT package_already_installed=HRESULT_FROM_WIN32(ERROR_ALREADY_INITIALIZED);
@@ -179,6 +179,7 @@ static HRESULT lookup_package_class(struct package_catalog *snapshot,HSTRING id,
     struct wire_text request;
     request.value=WindowsGetStringRawBuffer(id,&request.chars);
     if (!request.chars || request.chars>255) return REGDB_E_CLASSNOTREG;
+    for (unsigned i=0;i<request.chars;++i) if (!request.value[i]) return E_INVALIDARG;
     unsigned left=0,right=snapshot->count;
     while (left<right) {
         unsigned mid=left+(right-left)/2;

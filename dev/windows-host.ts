@@ -272,6 +272,7 @@ export function windowsHostPlugin(): Plugin {
           if (!/\.exe$/i.test(path) || !(await stat(path)).isFile()) throw new HttpError(404, "EXE not found");
           const packages = await helper.request({ operation: "packages", exe: path }) as {
             executablePath: string; paths: string[];
+            classSources?: unknown[];
             packageData?: { packageFullName: string; packageFamilyName: string; executablePath: string;
               applicationUserModelId?: string; localFolder?: string; roamingFolder?: string;
               packageDirectories?: { fullName: string; path: string }[] };
@@ -281,6 +282,7 @@ export function windowsHostPlugin(): Plugin {
           const pkg = packages.packageData;
           data = {
             path: executablePath, cwd: win32.dirname(executablePath), packagePaths: packages.paths.map(drivePath),
+            classSources: packages.classSources,
             packageData: pkg ? {
               packageFullName: pkg.packageFullName, packageFamilyName: pkg.packageFamilyName,
               applicationUserModelId: pkg.applicationUserModelId,

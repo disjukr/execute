@@ -10,6 +10,8 @@ export interface ExecuteWindowsPackageData {
   readonly executablePath: string;
   /** Registered installation directories in this application's package graph. */
   readonly packageDirectories?: readonly { readonly fullName: string; readonly path: string }[];
+  /** WinRT in-process registrations verified for this executable and package graph. */
+  readonly winrtCatalog?: Uint8Array;
   /** Package-private paths resolved by the target Windows account. */
   readonly localFolder?: string;
   readonly roamingFolder?: string;
@@ -62,6 +64,10 @@ function preparePackageData(input: ExecuteWindowsPackageData, executablePath: st
         !relative || !/^[a-z0-9.]{1,64}$/i.test(relative))
       throw new Error("Invalid registered Windows application identity.");
   }
+  const catalog = input.winrtCatalog;
+  if (catalog !== undefined && (!(catalog instanceof Uint8Array) ||
+      catalog.length < 20 || catalog.length > 2 * 1024 * 1024 || catalog.length % 2))
+    throw new Error("Invalid Windows package class catalog.");
   const seen = new Set<string>();
   const packageDirectories = input.packageDirectories?.map(entry => {
     const fullName = entry.fullName.toLowerCase();
@@ -78,6 +84,7 @@ function preparePackageData(input: ExecuteWindowsPackageData, executablePath: st
   return Object.freeze({
     packageFullName, packageFamilyName, applicationUserModelId, executablePath,
     packageDirectories: packageDirectories && Object.freeze(packageDirectories),
+    winrtCatalog: catalog && new Uint8Array(catalog),
     localFolder: input.localFolder === undefined ? undefined : packageDrivePath(input.localFolder),
     roamingFolder: input.roamingFolder === undefined ? undefined : packageDrivePath(input.roamingFolder),
   });

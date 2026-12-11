@@ -1,5 +1,5 @@
 /* Registration-free guest WinRT path adapted from pinned Wine roapi.c and
- * ntdll/actctx.c. The standard Execute runtime does not ship this capsule.
+ * ntdll/actctx.c, plus launch-scoped package registrations.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 #define COBJMACROS
 #define CONST_VTABLE
@@ -280,8 +280,26 @@ done:
     return hr;
 }
 
-#ifdef EXECUTE_WINRT_PACKAGE_CATALOG
+#if defined(EXECUTE_WINRT_PACKAGE_CATALOG) || defined(EXECUTE_WINRT_RUNTIME_CATALOG)
 #include "package-catalog.h"
+#endif
+
+#ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+#include "../../process/process-services.h"
+unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
+static HRESULT load_launch_catalog(void)
+{
+    if (current_package_catalog()) return S_OK;
+    unsigned size=GuiRequest(NULL,GUI_PACKAGE_CLASS_CATALOG,0,NULL);
+    if (!size) return S_FALSE;
+    if (size>PACKAGE_CATALOG_LIMIT) return E_INVALIDARG;
+    void *bytes=string_alloc(size);
+    if (!bytes) return E_OUTOFMEMORY;
+    HRESULT hr=GuiRequest(NULL,GUI_PACKAGE_CLASS_CATALOG,size,bytes)==size
+        ? ExecuteInstallWinRtPackageCatalog(bytes,size) : E_FAIL;
+    string_free(bytes);
+    return hr==package_already_installed ? S_OK : hr;
+}
 #endif
 
 HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
@@ -293,7 +311,11 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     const WCHAR *resolved;
     WCHAR library[MAX_PATH],fullpath[MAX_PATH];
     HRESULT hr;
-#ifdef EXECUTE_WINRT_PACKAGE_CATALOG
+#ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+    hr=load_launch_catalog();
+    if (FAILED(hr)) return hr;
+#endif
+#if defined(EXECUTE_WINRT_PACKAGE_CATALOG) || defined(EXECUTE_WINRT_RUNTIME_CATALOG)
     struct package_catalog *snapshot=current_package_catalog();
     if (snapshot) {
         /* The installed, launch-specific catalog is authoritative for this

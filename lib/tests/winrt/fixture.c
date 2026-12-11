@@ -6,6 +6,7 @@
 #include <objbase.h>
 #include <ctxtcall.h>
 #include <oleauto.h>
+#include <ole2.h>
 #include <stdint.h>
 #include "../../wine/winrt/restricted-error-abi.h"
 
@@ -20,6 +21,83 @@ static const WCHAR class_name[]=L"Execute.Fixture.Counter", dll_name[]=L"execute
 
 static void check(BOOL value,unsigned code) { if (!value) ExitProcess(code); }
 static unsigned length(const WCHAR *p) { unsigned n=0; while (*p++) ++n; return n; }
+
+struct convert_test_input {
+    OLESTREAM stream;
+    ILockBytes *bytes;
+    ULONG position, size;
+    DWORD header[7], presentation[2];
+};
+
+static DWORD CALLBACK convert_test_get(LPOLESTREAM input,void *output,DWORD size)
+{
+    struct convert_test_input *test=(void *)input;
+    BYTE *buffer=output;
+    ULONG position=test->position;
+    ULONG header=sizeof(test->header);
+    if (position<header && size<=header-position) {
+        for (ULONG i=0;i<size;++i) buffer[i]=((BYTE *)test->header)[position+i];
+    } else if (position>=header && position<header+test->size && size<=header+test->size-position) {
+        ULARGE_INTEGER offset={.QuadPart=position-header};
+        ULONG read=0;
+        if (FAILED(ILockBytes_ReadAt(test->bytes,offset,buffer,size,&read))) return 0;
+        size=read;
+    } else if (position>=header+test->size) {
+        position-=header+test->size;
+        if (position>sizeof(test->presentation) || size>sizeof(test->presentation)-position) return 0;
+        for (ULONG i=0;i<size;++i) buffer[i]=((BYTE *)test->presentation)[position+i];
+    } else return 0;
+    test->position+=size;
+    return size;
+}
+
+static void test_embedded_conversion(void)
+{
+    HMODULE ole=GetModuleHandleW(L"ole32.dll");
+    HRESULT (WINAPI *lock)(HGLOBAL,BOOL,ILockBytes **)=(void *)GetProcAddress(ole,"CreateILockBytesOnHGlobal");
+    HRESULT (WINAPI *create)(ILockBytes *,DWORD,DWORD,IStorage **)=(void *)GetProcAddress(ole,"StgCreateDocfileOnILockBytes");
+    HRESULT (WINAPI *convert)(LPOLESTREAM,LPSTORAGE,const DVTARGETDEVICE *)=
+        (void *)GetProcAddress(ole,"OleConvertOLESTREAMToIStorage");
+    check(lock && create && convert,190);
+    const DWORD mode=STGM_CREATE|STGM_READWRITE|STGM_SHARE_EXCLUSIVE;
+    ILockBytes *input,*output;
+    IStorage *source,*destination;
+    check(lock(NULL,TRUE,&input)==S_OK && create(input,mode,0,&source)==S_OK,191);
+    check(lock(NULL,TRUE,&output)==S_OK && create(output,mode,0,&destination)==S_OK,192);
+    IStream *stream;
+    check(IStorage_CreateStream(source,L"\1CompObj",mode,0,0,&stream)==S_OK,193);
+    check(IStream_Write(stream,"metadata",8,NULL)==S_OK,194);
+    IStream_Release(stream);
+    check(IStorage_CreateStream(source,L"Sample",mode,0,0,&stream)==S_OK,195);
+    check(IStream_Write(stream,"data",4,NULL)==S_OK,196);
+    IStream_Release(stream);
+    IStorage_Release(source);
+    STATSTG stat;
+    check(ILockBytes_Stat(input,&stat,STATFLAG_NONAME)==S_OK && stat.cbSize.HighPart==0,197);
+    OLESTREAMVTBL callbacks={convert_test_get,NULL};
+    struct convert_test_input fixture={
+        {&callbacks},input,0,stat.cbSize.LowPart,
+        {0x501,2,4,0x006a624f,0,0,stat.cbSize.LowPart},{0x501,0}
+    };
+    check(convert(NULL,destination,NULL)==E_INVALIDARG,198);
+    fixture.header[2]=256;
+    check(convert(&fixture.stream,destination,NULL)==CONVERT10_E_OLESTREAM_FMT,199);
+    fixture.header[2]=4;
+    fixture.position=0;
+    check(convert(&fixture.stream,destination,NULL)==S_OK,200);
+    check(IStorage_OpenStream(destination,L"Sample",NULL,STGM_READ|STGM_SHARE_EXCLUSIVE,0,&stream)==S_OK,201);
+    char text[4];
+    ULONG read;
+    check(IStream_Read(stream,text,4,&read)==S_OK && read==4 && text[0]=='d' && text[3]=='a',202);
+    IStream_Release(stream);
+    check(IStorage_OpenStream(destination,L"\2OlePres000",NULL,STGM_READ|STGM_SHARE_EXCLUSIVE,0,&stream)==S_OK,203);
+    IStream_Release(stream);
+    check(IStorage_OpenStream(destination,L"\1Ole",NULL,STGM_READ|STGM_SHARE_EXCLUSIVE,0,&stream)==S_OK,204);
+    IStream_Release(stream);
+    IStorage_Release(destination);
+    ILockBytes_Release(output);
+    ILockBytes_Release(input);
+}
 static ULONG language_refs=1;
 static HRESULT WINAPI language_test_query(IUnknown *object,REFIID iid,void **out)
 {
@@ -378,6 +456,7 @@ void start(void)
     check(release_medium!=NULL,179);
     release_medium(&medium);
     check(medium.tymed==TYMED_NULL,180);
+    test_embedded_conversion();
     test_guid_text();
     result(class_name,CO_E_NOTINITIALIZED,1);
     check(RoInitialize((RO_INIT_TYPE)77)==E_INVALIDARG,2);
@@ -390,10 +469,15 @@ void start(void)
     hstring_self_test();
     restricted_error_test();
     hstring_text_ops();
-    result(class_name,REGDB_E_CLASSNOTREG,6);
-    check(!GetModuleHandleW(dll_name),7);
     const WCHAR *cmd=GetCommandLineW();
     while (*cmd) ++cmd;
+    if (cmd[-1]==L'3') {
+        result(class_name,S_OK,181);
+        result(L"Execute.Fixture.Unregistered",REGDB_E_CLASSNOTREG,182);
+        ExitProcess(42);
+    }
+    result(class_name,REGDB_E_CLASSNOTREG,6);
+    check(!GetModuleHandleW(dll_name),7);
     if (cmd[-1]==L'0') ExitProcess(42);
 
     ACTCTXW spec={.cbSize=sizeof(spec),.dwFlags=ACTCTX_FLAG_HMODULE_VALID|ACTCTX_FLAG_RESOURCE_NAME_VALID,

@@ -156,6 +156,38 @@ function Find-RegisteredPackageApplication($InstallPath, $Exe) {
     return $null
 }
 
+function Get-PackageClassSource($Package, $Root, $Rank) {
+    $manifest = [IO.Path]::Combine($Root, 'AppxManifest.xml')
+    if ([ExecuteTestPath]::Resolve($manifest) -ine $manifest -or
+        [IO.FileInfo]::new($manifest).Length -gt 8MB) { throw 'Invalid package manifest path or size' }
+    $settings = [Xml.XmlReaderSettings]::new()
+    $settings.XmlResolver = $null
+    $settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
+    $reader = [Xml.XmlReader]::Create($manifest, $settings)
+    try {
+        $xml = [Xml.XmlDocument]::new()
+        $xml.XmlResolver = $null
+        $xml.Load($reader)
+    } finally { $reader.Dispose() }
+    $ns = [Xml.XmlNamespaceManager]::new($xml.NameTable)
+    $ns.AddNamespace('p', 'http://schemas.microsoft.com/appx/manifest/foundation/windows10')
+    $paths = [System.Collections.Generic.List[string]]::new()
+    $query = "/p:Package/p:Extensions/p:Extension[@Category='windows.activatableClass.inProcessServer']/p:InProcessServer/p:Path"
+    foreach ($entry in $xml.SelectNodes($query, $ns)) {
+        $relative = $entry.InnerText.Replace('/', '\')
+        if ($relative -notmatch '\.dll$' -or $relative -match '[:]|(^|\\)\.\.?(\\|$)' -or [IO.Path]::IsPathRooted($relative)) { continue }
+        try {
+            $path = [IO.Path]::Combine($Root, $relative)
+            if ([ExecuteTestPath]::Resolve($path) -ine $path) { continue }
+            $stream = [IO.File]::OpenRead($path)
+            $stream.Dispose()
+            $paths.Add($path)
+        } catch { continue }
+    }
+    return @{ packageFullName = $Package.Id.FullName; publisher = $Package.Id.Publisher
+        packageRoot = $Root; priority = $Rank; manifestText = $xml.OuterXml; readable = $paths.ToArray() }
+}
+
 function Get-PackageLaunchInfo($Exe) {
     $realExe = [ExecuteTestPath]::Resolve($Exe)
     $manager = [Windows.Management.Deployment.PackageManager, Windows.Management.Deployment, ContentType=WindowsRuntime]::new()
@@ -178,6 +210,8 @@ function Get-PackageLaunchInfo($Exe) {
     $paths.Add($ownerPath)
     $directories = [System.Collections.Generic.List[object]]::new()
     $directories.Add(@{ fullName = $owner.Id.FullName; path = $ownerPath })
+    $graph = [System.Collections.Generic.List[object]]::new()
+    $graph.Add($owner)
     # Dependencies are the resolved registrations, not a recursive disk scan.
     $pending = [System.Collections.Generic.Queue[object]]::new()
     $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -191,7 +225,10 @@ function Get-PackageLaunchInfo($Exe) {
             $paths.Add($dir)
             try {
                 $resolved = [ExecuteTestPath]::Resolve($dir).TrimEnd('\')
-                if ($resolved) { $directories.Add(@{ fullName = $dep.Id.FullName; path = $resolved }) }
+                if ($resolved) {
+                    $directories.Add(@{ fullName = $dep.Id.FullName; path = $resolved })
+                    $graph.Add($dep)
+                }
             } catch { }
         }
         foreach ($child in $dep.Dependencies) { $pending.Enqueue($child) }
@@ -200,6 +237,15 @@ function Get-PackageLaunchInfo($Exe) {
     $result = @{ executablePath = $realExe; paths = $paths.ToArray() }
     $registered = Find-RegisteredPackageApplication $ownerPath $realExe
     if ($null -ne $registered) {
+        if ($registered.relativeId) {
+            try {
+                $result.classSources = @(for ($i = 0; $i -lt $graph.Count; $i++) {
+                    if (!$graph[$i].IsResourcePackage) {
+                        Get-PackageClassSource $graph[$i] $directories[$i].path $i
+                    }
+                })
+            } catch { Write-Verbose "No WinRT class catalog: $_" }
+        }
         $data = @{ packageFullName = $owner.Id.FullName; packageFamilyName = $owner.Id.FamilyName; executablePath = $realExe; packageDirectories = $directories.ToArray() }
         if ($registered.relativeId -cmatch '^[a-zA-Z0-9.]{1,64}$') {
             $data.applicationUserModelId = $owner.Id.FamilyName + '!' + $registered.relativeId

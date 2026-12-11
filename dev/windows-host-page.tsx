@@ -6,12 +6,13 @@ import {
 import "@disjukr/execute/style.css";
 import "../src/style.css";
 import { wineGuiDllPath, wineGuiDlls, wineGuiNameFromPath } from "./windows-host-wine.ts";
+import { stageRegisteredClasses, type RegisteredSource } from "../lib/wine/winrt/package-classes.mjs";
 
 const endpoint = "/__execute_windows_host/";
 const tokenKey = "execute.localWindowsHostToken";
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 type HostConfig = { exe?: string; writable: boolean; registryWritable: boolean; wineGui: boolean };
-type HostLaunch = LaunchSpec & { packagePaths: string[] };
+type HostLaunch = LaunchSpec & { packagePaths: string[]; classSources?: RegisteredSource[] };
 
 function HostTest() {
   const [path, setPath] = createSignal("");
@@ -60,7 +61,9 @@ function HostTest() {
       if (!Array.isArray(argv) || !argv.every((item) => typeof item === "string"))
         throw Error("Arguments must be a JSON array of strings");
       const response = await post("launch", JSON.stringify({ exe: executableInput }));
-      const { path: executable, cwd, packagePaths, packageData } = await response!.json() as HostLaunch;
+      const { path: executable, cwd, packagePaths, packageData, classSources } = await response!.json() as HostLaunch;
+      const catalog = packageData && classSources?.length
+        ? await stageRegisteredClasses(packageData.packageFullName, executable, classSources) : undefined;
       setLaunch(undefined);
       setOutput("");
       processScope?.abort();
@@ -136,7 +139,9 @@ function HostTest() {
             ...packagePaths.map((directory) => directory.replace(/\\+$/, "") + "\\" + name),
           ] : [],
       };
-      setLaunch({ id, spec: { path: executable, cwd, args: argv, packageData }, fileSystem, registry, dllSearch, apiSetSchema });
+      const spec = { path: executable, cwd, args: argv,
+        packageData: packageData && catalog ? { ...packageData, winrtCatalog: catalog.bytes } : packageData };
+      setLaunch({ id, spec, fileSystem, registry, dllSearch, apiSetSchema });
     } catch (problem) { setError(errorMessage(problem)); }
     finally { setBusy(false); }
   }
