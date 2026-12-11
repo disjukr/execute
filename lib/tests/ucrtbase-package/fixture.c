@@ -9,6 +9,7 @@
 #include <errno.h>
 #undef iswalnum
 #undef iswxdigit
+#undef toupper
 #define CHECK(x, n) do { if (!(x)) ExitProcess(n); } while (0)
 __declspec(dllimport) int __cdecl isalnum(int),isupper(int),islower(int),iswalnum(WCHAR),iswxdigit(WCHAR);
 __declspec(dllimport) char *__cdecl setlocale(int,const char *);
@@ -19,6 +20,7 @@ __declspec(dllimport) void __cdecl _lock_locales(void),_unlock_locales(void);
 
 
 __declspec(dllimport) int *__cdecl _errno(void);
+__declspec(dllimport) int __cdecl toupper(int);
 __declspec(dllimport) int __cdecl __stdio_common_vsprintf_s(UINT64,char *,size_t,const char *,void *,va_list);
 __declspec(dllimport) int __cdecl rand_s(unsigned *);
 __declspec(dllimport) WCHAR *__cdecl _wgetcwd(WCHAR *,int);
@@ -52,6 +54,28 @@ static int format(char *buf,size_t length,const char *pattern,...)
     int result=__stdio_common_vsprintf_s(0,buf,length,pattern,NULL,arg);
     va_end(arg);
     return result;
+}
+
+static int format_wide_secure(WCHAR *buffer,size_t count,const WCHAR *format,...)
+{
+    va_list args;
+    va_start(args,format);
+    int result=__stdio_common_vswprintf_s(0,buffer,count,format,NULL,args);
+    va_end(args);
+    return result;
+}
+
+static void test_framework_crt(void)
+{
+    CHECK(!_set_errno(EDOM) && *_errno()==EDOM,109);
+    CHECK(toupper('z')=='Z' && toupper('Z')=='Z' && toupper(0xe9)==0xe9,110);
+    WCHAR padded[5]={1,1,1,1,1};
+    CHECK(wcsncpy(padded,L"\u03b2",4)==padded && padded[0]==0x03b2 && !padded[1] && !padded[3] && padded[4]==1,111);
+    WCHAR output[9];
+    CHECK(format_wide_secure(output,9,L"%ls:%d",L"\u03b2",21)==4 &&
+        output[0]==0x03b2 && output[3]=='1' && !output[4],112);
+    output[3]='x';
+    CHECK(format_wide_secure(output,3,L"four")==-1 && !output[0] && output[3]=='x',113);
 }
 static int compare(const void *a,const void *b)
 {
@@ -172,6 +196,7 @@ void WINAPI start(void)
     test_icu_math();
     test_icu_text_environment();
     test_scans();
+    test_framework_crt();
     CHECK(isalnum('a') && isalnum('7') && !isalnum('.') && !isalnum(0xe9),10);
     CHECK(isupper('A') && !isupper('a') && islower('a') && !islower('A'),11);
     CHECK(iswalnum(0xe9) && iswxdigit('B') && !iswxdigit('Y'),12);

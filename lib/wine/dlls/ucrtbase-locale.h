@@ -21,6 +21,7 @@ typedef struct {
 #undef iswalnum
 #undef iswxdigit
 #undef tolower
+#undef toupper
 #undef _isspace_l
 #undef _iswdigit_l
 #undef _iswspace_l

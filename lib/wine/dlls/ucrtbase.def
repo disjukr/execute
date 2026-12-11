@@ -344,6 +344,10 @@ __stdio_common_vsscanf @1275
 _o___stdio_common_vswscanf=__stdio_common_vswscanf @1276
 _o___stdio_common_vsscanf=__stdio_common_vsscanf @1277
 _o___stdio_common_vsprintf=__stdio_common_vsprintf @1278
+_set_errno @1279
+__stdio_common_vswprintf_s @1280
+toupper @1281
+wcsncpy @1282
 _msize @1212
 _aligned_malloc @1213
 _aligned_offset_malloc @1214
