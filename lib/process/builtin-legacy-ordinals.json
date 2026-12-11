@@ -452,7 +452,10 @@
     ["VirtualFreeEx","kernelbase.VirtualFreeEx"],
     ["VirtualQueryEx","kernelbase.VirtualQueryEx"],
     ["FlushInstructionCache","kernelbase.FlushInstructionCache"],
-    ["GetEnabledXStateFeatures","kernelbase.GetEnabledXStateFeatures"]
+    ["GetEnabledXStateFeatures","kernelbase.GetEnabledXStateFeatures"],
+    ["CreateProcessA","kernelbase.CreateProcessA"]
+    ["SetThreadInformation","kernelbase.SetThreadInformation"],
+    ["GetThreadInformation","kernelbase.GetThreadInformation"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

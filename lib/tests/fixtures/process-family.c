@@ -166,6 +166,28 @@ static void check_guest_impersonation(void)
         GetLastError()!=ERROR_BAD_IMPERSONATION_LEVEL) ExitProcess(39);
 }
 
+static void check_ansi_process_launch(void)
+{
+    STARTUPINFOA startup={sizeof(startup)};
+    PROCESS_INFORMATION child;
+    DWORD code;
+    char command[]="^\"one two\"";
+    if (CreateProcessA("family.exe",command,NULL,NULL,TRUE,0,NULL,NULL,&startup,&child) ||
+        GetLastError()!=ERROR_NOT_SUPPORTED) ExitProcess(561);
+    if (CreateProcessA("family.exe",command,NULL,NULL,FALSE,EXTENDED_STARTUPINFO_PRESENT,
+                       NULL,NULL,&startup,&child) || GetLastError()!=ERROR_NOT_SUPPORTED)
+        ExitProcess(562);
+    if (!CreateProcessA("family.exe",command,NULL,NULL,FALSE,CREATE_SUSPENDED,NULL,NULL,&startup,&child))
+        ExitProcess(563);
+    if (WaitForSingleObject(child.hProcess,5)!=WAIT_TIMEOUT || ResumeThread(child.hThread)!=1)
+        ExitProcess(565);
+    if (WaitForSingleObject(child.hProcess,5000)!=WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(child.hProcess,&code)) ExitProcess(566);
+    if (code!=43) ExitProcess(code);
+    CloseHandle(child.hThread);
+    CloseHandle(child.hProcess);
+}
+
 void start(void)
 {
     STARTUPINFOW si = {sizeof(si)};
@@ -173,6 +195,13 @@ void start(void)
     DWORD code;
     if (GetCommandLineW()[0] == L'@') ExitProcess(GetCurrentProcessId());
     if (GetCommandLineW()[0] == L'"') ExitProcess(GetCurrentThreadId());
+    if (GetCommandLineW()[0] == L'^') {
+        const WCHAR *expected=L"^\"one two\"";
+        const WCHAR *command=GetCommandLineW();
+        while (*expected && *command==*expected) { ++command; ++expected; }
+        if (*command!=*expected) ExitProcess(564);
+        ExitProcess(43);
+    }
     if (GetCommandLineW()[0] == L'!') {
         if (!GetCurrentProcessId() || !GetCurrentThreadId() ||
             GetCurrentProcessId() == GetCurrentThreadId()) ExitProcess(9);
@@ -211,6 +240,7 @@ void start(void)
     check_guest_impersonation();
     check_startup_apis();
     check_file_version();
+    check_ansi_process_launch();
     _cputs("parent done\n");
     ExitProcess(code);
 }
