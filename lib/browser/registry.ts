@@ -75,6 +75,8 @@ type Operation =
   | { op: "registryQueryInfo"; handle: number; buffer: SharedArrayBuffer }
   | { op: "registryDelete"; handle: number }
   | { op: "registryDeleteValue"; handle: number; name: string }
+  | { op: "registryNotify"; handle: number; filter: number; subtree: boolean; thread: number }
+  | { op: "registryNotifyWait"; subscription: number }
   | { op: "registryClose"; handle: number };
 
 const hives = new Map<number, RegistryHive>([
@@ -110,15 +112,61 @@ function writeFullKeyInfo(info: RegistryKeyInfo, buffer: SharedArrayBuffer) {
 
 export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
   type Handles = Map<number, { key: RegistryKey; access: number; deleted?: boolean }>;
+  type Watch = {
+    pid: number;
+    handle: number;
+    thread: number;
+    key: RegistryKey;
+    subtree: boolean;
+    filter: number;
+    completion: Promise<number>;
+    finish(status: number): void;
+  };
   const processes = new Map<number, Handles>();
+  const watches = new Map<number, Watch>();
+  const canNotify = !!(provider.createKey || provider.writeValue || provider.deleteKey || provider.deleteValue);
   let next = 1;
+  let nextWatch = 1;
   let mutationQueue = Promise.resolve();
+
+  function finishWatches(predicate: (watch: Watch) => boolean,status: number) {
+    for (const watch of watches.values()) if (predicate(watch)) watch.finish(status);
+  }
+  function changes(key: RegistryKey, filter: number) {
+    const path=key.path.toUpperCase();
+    finishWatches(watch => {
+      if (!(watch.filter&filter) || watch.key.view!==key.view || watch.key.hive!==key.hive) return false;
+      const watched=watch.key.path.toUpperCase();
+      return watched===path || (watch.subtree && (!watched || path.startsWith(watched+"\\")));
+    },0);
+  }
+  function keyNameChanged(key: RegistryKey) {
+    changes({...key,path:key.path.slice(0,Math.max(0,key.path.lastIndexOf("\\")))},1);
+  }
+  function release(pid?: number) {
+    for (const [id,watch] of watches) if (pid===undefined || watch.pid===pid) {
+      watch.finish(995);
+      watches.delete(id);
+    }
+    if (pid===undefined) processes.clear();
+    else processes.delete(pid);
+  }
+  signal.addEventListener("abort",()=>release(),{once:true});
+
   async function serve(pid: number, req: Operation, handles: Handles) {
     if (signal.aborted || processes.get(pid) !== handles) return failure(5);
+    if (req.op==="registryNotifyWait") {
+      const watch=watches.get(req.subscription);
+      if (watch?.pid!==pid) return failure(6);
+      const status=await watch.completion;
+      watches.delete(req.subscription);
+      return status ? failure(status) : ok();
+    }
     const hive = hives.get(req.handle);
     const opened = handles.get(req.handle);
     if (!hive && !opened) return failure(6);
     if (req.op === "registryClose") {
+      finishWatches(watch=>watch.pid===pid && watch.handle===req.handle,0);
       handles.delete(req.handle);
       return ok();
     }
@@ -127,6 +175,19 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
     const live = () => !signal.aborted && processes.get(pid) === handles &&
       handles.get(req.handle) === opened && !opened?.deleted;
     try {
+      if (req.op==="registryNotify") {
+        if (!canNotify) return failure(50);
+        if (opened && !(opened.access & 0x10)) return failure(5);
+        if (!uint32(req.filter) || !(req.filter&15) || (req.filter&~0x1000000f) ||
+          typeof req.subtree!=="boolean" || !uint32(req.thread) || !req.thread) return failure(87);
+        if (nextWatch>0xffffffff) return failure(8);
+        const id=nextWatch++;
+        let finish!: (status: number) => void;
+        const completion=new Promise<number>(resolve=>{finish=resolve;});
+        watches.set(id,{pid,handle:req.handle,thread:req.filter&0x10000000 ? 0: req.thread,
+          key:base,subtree:req.subtree,filter:req.filter,completion,finish});
+        return ok([id]);
+      }
       if (req.op === "registryOpen") {
         const flags = req.access & 0x300;
         const allowed = 0x20019 | (provider.writeValue ? 0x6 : 0) | (provider.createKey ? 0x4 : 0)
@@ -153,7 +214,19 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
           if (!req.create) return failure(2);
           if (!provider.createKey || (opened && !(opened.access & 4))) return failure(5);
           if (signal.aborted || processes.get(pid) !== handles) return failure(5);
+          const missing=[key];
+          if (watches.size) {
+            // Creating a deep key can also create ancestors. Check from the
+            // leaf upward so a non-recursive parent watch sees its new child.
+            for (let end=key.path.lastIndexOf("\\");end>0;end=key.path.lastIndexOf("\\",end-1)) {
+              const ancestor={...key,path:key.path.slice(0,end)};
+              if (await provider.hasKey(ancestor,signal)) break;
+              missing.push(ancestor);
+            }
+          }
+          if (signal.aborted || processes.get(pid) !== handles) return failure(5);
           disposition = await provider.createKey({ ...key }, signal) ? 1 : 2;
+          if (disposition===1) missing.forEach(keyNameChanged);
         }
         if (signal.aborted || processes.get(pid) !== handles) return failure(5);
         if (handles.size >= 4096 || next >= 0x20000000) return failure(8);
@@ -169,6 +242,9 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
         if (result === "hasSubkeys") return failure(1020);
         if (result !== "deleted") return failure(13);
         const path=base.path.toUpperCase();
+        finishWatches(watch=>watch.key.hive===base.hive && watch.key.view===base.view &&
+          watch.key.path.toUpperCase()===path,0);
+        keyNameChanged(base);
         for (const entries of processes.values()) for (const entry of entries.values())
           if (entry.key.hive === base.hive && entry.key.view === base.view &&
               entry.key.path.toUpperCase() === path) entry.deleted = true;
@@ -241,7 +317,9 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
       if (!validName(req.name)) return failure(87);
       if (req.op === "registryDeleteValue") {
         if (!provider.deleteValue || (opened && !(opened.access & 2))) return failure(5);
-        return await provider.deleteValue({ ...base }, req.name, signal) ? ok() : failure(2);
+        if (!await provider.deleteValue({ ...base }, req.name, signal)) return failure(2);
+        changes(base,4);
+        return ok();
       }
       if (req.op === "registryWrite") {
         if (!provider.writeValue || (opened && !(opened.access & 2))) return failure(5);
@@ -249,6 +327,7 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
             !(req.bytes instanceof Uint8Array)) return failure(87);
         if (req.bytes.byteLength > maxValueSize) return failure(223);
         await provider.writeValue({ ...base }, req.name, { type: req.type, bytes: req.bytes }, signal);
+        changes(base,4);
         return ok();
       }
       if (opened && !(opened.access & 1)) return failure(5);
@@ -271,8 +350,8 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
   function request(pid: number, req: Operation) {
     if (!processes.has(pid)) processes.set(pid,new Map());
     const handles=processes.get(pid)!;
-    if (!(provider.deleteKey || provider.deleteValue) ||
-        !["registryOpen","registryDelete","registryDeleteValue","registryWrite"].includes(req.op))
+    if (!canNotify ||
+        !["registryOpen","registryDelete","registryDeleteValue","registryWrite","registryNotify"].includes(req.op))
       return serve(pid,req,handles);
     // Complete guest handle invalidation before a concurrent open can observe
     // the replacement of a deleted key at the same provider path.
@@ -282,9 +361,9 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
   }
   return {
     request,
-    release(pid?: number) {
-      if (pid === undefined) processes.clear();
-      else processes.delete(pid);
+    release,
+    releaseThread(pid: number,tid: number) {
+      finishWatches(watch=>watch.pid===pid && watch.thread===tid,0);
     },
   };
 }

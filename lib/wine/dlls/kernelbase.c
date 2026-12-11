@@ -61,6 +61,23 @@ BOOL WINAPI SetCurrentDirectoryW(LPCWSTR input)
 }
 #include "../../process/process-services.h"
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
+
+LSTATUS WINAPI execute_RegNotifyChangeKeyValue(HKEY key,BOOL subtree,DWORD filter,HANDLE event,BOOL asynchronous)
+{
+    const DWORD changes=REG_NOTIFY_CHANGE_NAME|REG_NOTIFY_CHANGE_ATTRIBUTES|
+        REG_NOTIFY_CHANGE_LAST_SET|REG_NOTIFY_CHANGE_SECURITY;
+    const DWORD thread_agnostic=0x10000000; /* REG_NOTIFY_THREAD_AGNOSTIC */
+    if (!(filter&changes) || (filter&~(changes|thread_agnostic))) return ERROR_INVALID_PARAMETER;
+    if (!key || (asynchronous && !event)) return ERROR_INVALID_HANDLE;
+    /* Wine's RegNotifyChangeKeyValue uses NtNotifyChangeKey. The guest
+     * registry broker supplies the wait and signals the Wine event object. */
+    struct { HKEY key; HANDLE event; DWORD filter,subtree,asynchronous; } request={
+        key,asynchronous ? event : NULL,filter,!!subtree,!!asynchronous
+    };
+    NTSTATUS status=GuiRequest(NULL,GUI_REGISTRY_NOTIFY,0,(unsigned *)&request);
+    return status<0 ? RtlNtStatusToDosErrorNoTeb(status) : status;
+}
+
 #include "kernelbase-exact-find.h"
 #include "kernelbase-restart.h"
 #include "kernelbase-console.h"

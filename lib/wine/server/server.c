@@ -349,6 +349,31 @@ EXPORT("liveThread") int live_thread(unsigned pid, unsigned tid)
     struct thread *thread = get_ptid_entry(tid);
     return thread && thread->obj.ops == &thread_ops && thread->process->id == pid && thread->state == RUNNING;
 }
+
+EXPORT("retainRegistryEvent") unsigned retain_registry_event(unsigned tid,unsigned handle)
+{
+    current=get_ptid_entry(tid);
+    if (!current) return STATUS_INVALID_CID;
+    clear_error();
+    struct event *event=get_event_obj(current->process,handle,EVENT_MODIFY_STATE);
+    if (!event) return get_error();
+    result[0]=alloc_handle_no_access_check(current->process,event,EVENT_MODIFY_STATE,0);
+    release_object(event);
+    return get_error();
+}
+
+EXPORT("completeRegistryEvent") void complete_registry_event(unsigned pid,unsigned handle,unsigned signal)
+{
+    struct process *process=get_process_from_id(pid);
+    if (!process) return;
+    struct event *event=get_event_obj(process,handle,EVENT_MODIFY_STATE);
+    if (event) {
+        if (signal) set_event(event);
+        close_handle(process,handle);
+        release_object(event);
+    }
+    release_object(process);
+}
 /* Named mutexes live in the guest server only. Directory names are weak
  * references: keeping a name does not keep the object past its last handle. */
 struct guest_sync_name {
