@@ -331,7 +331,10 @@ static uint64_t token_serial;
 uint32_t open_guest_query_token(uint64_t process, unsigned access, uintptr_t output)
 {
     if (process!=UINT64_MAX) return STATUS_INVALID_HANDLE;
-    if (access != TOKEN_QUERY) return STATUS_ACCESS_DENIED;
+    /* MAXIMUM_ALLOWED selects the available rights on this guest object.
+     * Explicit requests for additional rights must still fail. */
+    if (access != TOKEN_QUERY && access != MAXIMUM_ALLOWED &&
+        access != (MAXIMUM_ALLOWED | TOKEN_QUERY)) return STATUS_ACCESS_DENIED;
     begin_mapping();
     NTSTATUS status=STATUS_ACCESS_VIOLATION;
     if (guest_can_access(output,8,WRITE)) {

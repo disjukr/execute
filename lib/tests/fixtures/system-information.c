@@ -385,6 +385,9 @@ unsigned start(void)
         NtQueryInformationToken(token,12,&token_info,4,&used)!=0xc0000008 ||
         NtOpenProcessToken(current,0x28,&token)!=0xc0000022) return 26;
     if (NtOpenProcessToken((void *)1,8,&token)!=0xc0000008) return 27;
+    if (NtOpenProcessToken(current,0x02000000,&token) ||
+        NtQueryInformationToken(token,12,&token_info,4,&used) || token_info || used!=4 ||
+        NtClose(token) || NtOpenProcessToken(current,0x02000028,&token)!=0xc0000022) return 28;
     static const uint16_t path[]=L"\\Registry\\Machine\\Software\\ExecuteProbe";
     static const uint16_t security[]=L"\\Registry\\Machine\\Security";
     static const uint16_t value[]=L"Sample";
