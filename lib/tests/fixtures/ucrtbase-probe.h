@@ -42,6 +42,8 @@ typedef int (*wide_format_fn)(uint64_t, wchar_t *, size_t, const wchar_t *, void
 static int exit_sequence;
 static void exit_first(void) { exit_sequence = 10 * exit_sequence + 1; }
 static void exit_second(void) { exit_sequence = 10 * exit_sequence + 2; }
+static int crt_init_first(void) {exit_first(); return 0;}
+static int crt_init_error(void) {exit_second(); return 73;}
 static int on_math_error(struct math_exception *error)
 {
     if (error->type != 3 || error->arg1 != 1.0 || error->arg2 != 1024) return 0;
@@ -50,6 +52,26 @@ static int on_math_error(struct math_exception *error)
 }
 
 #define REQUIRE(condition, code) do { if (!(condition)) ExitProcess(100 + (code)); } while (0)
+
+static void check_core_crt_initializers(HMODULE ucrt)
+{
+    HMODULE kernelbase=GetModuleHandleW(L"kernelbase.dll");
+    typedef int (*checked_init)(void);
+    void (*init)(exit_callback *,exit_callback *)=(void *)GetProcAddress(kernelbase,"_initterm");
+    int (*init_checked)(checked_init *,checked_init *)=(void *)GetProcAddress(kernelbase,"_initterm_e");
+    FARPROC purecall=GetProcAddress(kernelbase,"_purecall");
+    REQUIRE(init && (FARPROC)init==GetProcAddress(ucrt,"_initterm") &&
+            init_checked && (FARPROC)init_checked==GetProcAddress(ucrt,"_initterm_e") &&
+            purecall && purecall==GetProcAddress(ucrt,"_purecall"), 565);
+    exit_callback normal[]={NULL,exit_first,NULL,exit_second};
+    checked_init checked[]={NULL,crt_init_first,crt_init_error,crt_init_first};
+    exit_sequence=0;
+    init(normal,normal+ARRAYSIZE(normal));
+    REQUIRE(exit_sequence==12,566);
+    exit_sequence=0;
+    REQUIRE(init_checked(checked,checked+ARRAYSIZE(checked))==73 && exit_sequence==12,567);
+    exit_sequence=0;
+}
 
 static LONG WINAPI unexpected_crt_filter(EXCEPTION_POINTERS *pointers)
 {
@@ -163,6 +185,7 @@ static void check_ucrtbase_formatting(HMODULE module)
 
 static void check_ucrtbase_locale(HMODULE module)
 {
+    check_core_crt_initializers(module);
     ctype_fn alpha = (ctype_fn)GetProcAddress(module, "isalpha");
     ctype_fn lower = (ctype_fn)GetProcAddress(module, "tolower");
     wctype_fn digit = (wctype_fn)GetProcAddress(module, "iswdigit");
