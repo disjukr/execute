@@ -18,6 +18,7 @@ static FARPROC required(HMODULE module,const char *name)
 #include "sechost-sddl-probe.h"
 #include "version-query-probe.h"
 #include "urlmon-mime-probe.h"
+#include "els-language-probe.h"
 #include "network-path-probe.h"
 #include "ole32-lockbytes-probe.h"
 #include "ole32-compound-storage-probe.h"
@@ -121,6 +122,7 @@ void start(void)
     check_sechost_sddl();
     check_version_query();
     check_urlmon_mime();
+    check_language_detection();
     check_network_path();
     check_ole32_lockbytes();
     check_ole32_compound_storage();

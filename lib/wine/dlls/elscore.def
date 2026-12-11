@@ -1,0 +1,6 @@
+LIBRARY elscore.dll
+EXPORTS
+MappingGetServices
+MappingFreeServices
+MappingRecognizeText
+MappingFreePropertyBag
