@@ -17,7 +17,7 @@ static const IDWriteFactory7Vtbl factory_vtable={
     UNAVAILABLE(IDWriteFactory7Vtbl,CreateCustomRenderingParams,unsupported),
     UNAVAILABLE(IDWriteFactory7Vtbl,RegisterFontFileLoader,unsupported),
     UNAVAILABLE(IDWriteFactory7Vtbl,UnregisterFontFileLoader,unsupported),
-    UNAVAILABLE(IDWriteFactory7Vtbl,CreateTextFormat,unsupported),
+    .CreateTextFormat=create_factory_text_format,
     UNAVAILABLE(IDWriteFactory7Vtbl,CreateTypography,unsupported),
     UNAVAILABLE(IDWriteFactory7Vtbl,GetGdiInterop,unsupported),
     UNAVAILABLE(IDWriteFactory7Vtbl,CreateTextLayout,unsupported),

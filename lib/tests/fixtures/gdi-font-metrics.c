@@ -18,6 +18,39 @@ static BOOL name_is(const WCHAR *a,const WCHAR *b)
     while (*a && *a==*b) {a++;b++;}
     return *a==*b;
 }
+
+static void check_text_format(IDWriteFactory *factory)
+{
+    IDWriteTextFormat *format=NULL;
+    WCHAR name[32],locale[LOCALE_NAME_MAX_LENGTH];
+    if (IDWriteFactory_CreateTextFormat(factory,L"Segoe UI",NULL,DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,20.0f,L"EN-us",&format) ||
+        !format || IDWriteTextFormat_GetFontSize(format)!=20.0f ||
+        IDWriteTextFormat_GetFontWeight(format)!=DWRITE_FONT_WEIGHT_NORMAL ||
+        IDWriteTextFormat_GetIncrementalTabStop(format)!=80.0f ||
+        IDWriteTextFormat_GetFontFamilyNameLength(format)!=8 ||
+        IDWriteTextFormat_GetFontFamilyName(format,name,8)!=E_NOT_SUFFICIENT_BUFFER ||
+        IDWriteTextFormat_GetFontFamilyName(format,name,ARRAYSIZE(name)) || !name_is(name,L"Segoe UI") ||
+        IDWriteTextFormat_GetLocaleName(format,locale,ARRAYSIZE(locale)) || !name_is(locale,L"en-us"))
+        ExitProcess(41);
+    if (IDWriteTextFormat_SetTextAlignment(format,DWRITE_TEXT_ALIGNMENT_CENTER) ||
+        IDWriteTextFormat_SetParagraphAlignment(format,DWRITE_PARAGRAPH_ALIGNMENT_CENTER) ||
+        IDWriteTextFormat_GetTextAlignment(format)!=DWRITE_TEXT_ALIGNMENT_CENTER ||
+        IDWriteTextFormat_GetParagraphAlignment(format)!=DWRITE_PARAGRAPH_ALIGNMENT_CENTER ||
+        IDWriteTextFormat_SetTextAlignment(format,(DWRITE_TEXT_ALIGNMENT)-1)!=E_INVALIDARG ||
+        IDWriteTextFormat_SetLineSpacing(format,DWRITE_LINE_SPACING_METHOD_UNIFORM,20.0f,14.0f))
+        ExitProcess(43);
+    DWRITE_LINE_SPACING_METHOD method;
+    FLOAT height,baseline;
+    if (IDWriteTextFormat_GetLineSpacing(format,&method,&height,&baseline) ||
+        method!=DWRITE_LINE_SPACING_METHOD_UNIFORM || height!=20.0f || baseline!=14.0f ||
+        IDWriteTextFormat_Release(format))
+        ExitProcess(44);
+    if (IDWriteFactory_CreateTextFormat(factory,L"Lucida Console",NULL,DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,20.0f,L"",&format) ||
+        IDWriteTextFormat_GetLocaleNameLength(format) || IDWriteTextFormat_Release(format))
+        ExitProcess(45);
+}
 static INT CALLBACK count_face(const LOGFONTW *lf,const TEXTMETRICW *tm,DWORD type,LPARAM arg)
 {
     struct enum_test *test=(struct enum_test *)arg;
@@ -88,6 +121,7 @@ void start(void)
     if (!create || create(DWRITE_FACTORY_TYPE_ISOLATED,&IID_IDWriteFactory7,(IUnknown **)&factory) ||
         IDWriteFactory7_GetSystemFontSet(factory,FALSE,&fonts) || IDWriteFontSet2_GetFontCount(fonts)!=1 ||
         IDWriteFontSet2_CreateFontFace(fonts,0,&face)) ExitProcess(37);
+    check_text_format((IDWriteFactory *)factory);
     IDWriteFontSet2_Release(fonts);
     LOGFONTW filter={.lfCharSet=HANGEUL_CHARSET,.lfFaceName=L"테스트 sans"};
     if (EnumFontFamiliesExW(one,&filter,count_face,(LPARAM)&enumeration,0)!=7 ||

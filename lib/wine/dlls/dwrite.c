@@ -42,10 +42,19 @@ static SIZE_T wide_length(const WCHAR *text)
 }
 
 __declspec(dllimport) LONG WINAPI RtlCompareUnicodeStrings(const WCHAR *,SIZE_T,const WCHAR *,SIZE_T,BOOLEAN);
+__declspec(dllimport) WCHAR WINAPI RtlDowncaseUnicodeChar(WCHAR);
 
 static int compare_wide(const WCHAR *a,const WCHAR *b)
 {
     return RtlCompareUnicodeStrings(a,wide_length(a),b,wide_length(b),TRUE);
+}
+
+static WCHAR *duplicate_format_string(const WCHAR *source)
+{
+    SIZE_T length=wide_length(source);
+    if (length>=MAXDWORD) return NULL;
+    WCHAR *copy=allocate(length+1,sizeof(*copy));
+    return copy ? copy_wide(copy,source) : NULL;
 }
 
 #define calloc allocate
@@ -53,6 +62,19 @@ static int compare_wide(const WCHAR *a,const WCHAR *b)
 #define wcscpy copy_wide
 #define wcsicmp compare_wide
 #define wcslen wide_length
+#define WARN(...) ((void)0)
+
+#include "wine-dwrite-textformat.inc"
+
+static HRESULT WINAPI create_factory_text_format(IDWriteFactory7 *iface,const WCHAR *family_name,
+    IDWriteFontCollection *collection,DWRITE_FONT_WEIGHT weight,DWRITE_FONT_STYLE style,
+    DWRITE_FONT_STRETCH stretch,FLOAT size,const WCHAR *locale,IDWriteTextFormat **format)
+{
+    /* Standalone format state does not need to realize a face. A caller's
+     * collection is retained; the default collection projection is unavailable. */
+    return create_text_format(family_name,collection,weight,style,stretch,size,locale,
+        &IID_IDWriteTextFormat,(void **)format);
+}
 
 static UINT32 WINAPI get_localizedstrings_count(IDWriteLocalizedStrings *iface);
 #include "wine-dwrite-localizedstrings.inc"
