@@ -125,6 +125,7 @@ static FARPROC required(HMODULE module,const char *name)
 #include "local-memory-probe.h"
 #include "nt-directory-probe.h"
 #include "rtl-heap-probe.h"
+#include "rtl-section-heap-probe.h"
 #include "proc-thread-attributes-probe.h"
 #include "urlmon-mime-probe.h"
 #include <shlwapi.h>
@@ -579,6 +580,7 @@ void start(void)
     check_directory_query();
     check_guest_session();
     check_rtl_heap_lifecycle();
+    check_section_rtl_heap();
     check_proc_thread_attributes();
     check_urlmon_mime();
     check_association();
