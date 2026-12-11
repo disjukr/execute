@@ -30,6 +30,52 @@ static IDXGIAdapter1 *find_warp_adapter(HMODULE dxgi)
     }
 }
 
+#ifdef PROBE_READBACK
+static void check_readback(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    enum { width=7, height=3 };
+    static const FLOAT clear_color[]={1.0f,1.0f,0.0f,1.0f};
+    static const BYTE expected[]={0,255,255,255};
+    D3D11_TEXTURE2D_DESC desc={
+        .Width=width, .Height=height, .MipLevels=1, .ArraySize=1,
+        .Format=DXGI_FORMAT_B8G8R8A8_UNORM, .SampleDesc={.Count=1},
+        .Usage=D3D11_USAGE_DEFAULT, .BindFlags=D3D11_BIND_RENDER_TARGET,
+    };
+    ID3D11Texture2D *target=NULL, *staging=NULL;
+    ID3D11RenderTargetView *view=NULL;
+    HRESULT hr=ID3D11Device_CreateTexture2D(device,&desc,NULL,&target);
+    if (FAILED(hr)) ExitProcess(hr);
+    if (!target) ExitProcess(56);
+    hr=ID3D11Device_CreateRenderTargetView(device,(ID3D11Resource *)target,NULL,&view);
+    if (FAILED(hr)) ExitProcess(hr);
+    if (!view) ExitProcess(57);
+
+    desc.Usage=D3D11_USAGE_STAGING;
+    desc.BindFlags=0;
+    desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    hr=ID3D11Device_CreateTexture2D(device,&desc,NULL,&staging);
+    if (FAILED(hr)) ExitProcess(hr);
+    if (!staging) ExitProcess(58);
+
+    ID3D11DeviceContext_ClearRenderTargetView(context,view,clear_color);
+    ID3D11DeviceContext_CopyResource(context,(ID3D11Resource *)staging,(ID3D11Resource *)target);
+    D3D11_MAPPED_SUBRESOURCE map;
+    hr=ID3D11DeviceContext_Map(context,(ID3D11Resource *)staging,0,D3D11_MAP_READ,0,&map);
+    if (FAILED(hr)) ExitProcess(hr);
+    if (!map.pData || map.RowPitch<width*sizeof(expected)) ExitProcess(59);
+    for (UINT y=0;y<height;y++) {
+        const BYTE *row=(const BYTE *)map.pData+y*map.RowPitch;
+        for (UINT x=0;x<width;x++)
+            for (UINT channel=0;channel<sizeof(expected);channel++)
+                if (row[x*sizeof(expected)+channel]!=expected[channel]) ExitProcess(60);
+    }
+    ID3D11DeviceContext_Unmap(context,(ID3D11Resource *)staging,0);
+    ID3D11Texture2D_Release(staging);
+    ID3D11RenderTargetView_Release(view);
+    ID3D11Texture2D_Release(target);
+}
+#endif
+
 void start(void)
 {
     static const D3D_FEATURE_LEVEL levels[]={
@@ -58,6 +104,9 @@ void start(void)
     IDXGIAdapter1_Release(adapter);
     if (FAILED(hr)) ExitProcess(hr);
     if (!device || !context || ID3D11Device_GetFeatureLevel(device)!=level) ExitProcess(54);
+#ifdef PROBE_READBACK
+    check_readback(device,context);
+#endif
     ID3D11DeviceContext_Release(context);
     ID3D11Device_Release(device);
     FreeLibrary(d3d);
