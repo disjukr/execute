@@ -547,7 +547,7 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
     case RPC_PROCESS_TERMINATE: {
         struct terminate_process_reply reply = {0};
         req_terminate_process(&(struct terminate_process_request){.handle=handle,.exit_code=timeout}, &reply);
-        result[0] = op==RPC_THREAD_QUERY_ID ? reply.tid : reply.exit_code;
+        result[0] = reply.exit_code;
         break;
     }
     case RPC_EVENT_CREATE: {
@@ -683,7 +683,7 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
     case RPC_THREAD_QUERY_ID: {
         struct get_thread_info_reply reply = {0};
         req_get_thread_info(&(struct get_thread_info_request){.handle=handle}, &reply);
-        result[0] = reply.exit_code;
+        result[0] = op==RPC_THREAD_QUERY_ID ? reply.tid : reply.exit_code;
         break;
     }
     case RPC_OBJECT_WAIT: return worker_wait(handle,1,timeout);
