@@ -527,6 +527,13 @@ GlobalMemoryStatusEx @562
 OpenMutexW @563
 CompareObjectHandles @564
 SetKernelObjectSecurity=execute_SetKernelObjectSecurity @565
+HeapCreate=kernel32.HeapCreate @566
+HeapDestroy @567
+CreateFile2 @568
+GetFullPathNameA @569
+MapViewOfFileEx @570
+CreateFileMappingA @586
+lstrcmpiA @587
 CreateProcessA @542
 CreateThreadpool @533
 SetThreadpoolThreadMaximum @534

@@ -1,3 +1,29 @@
+static void check_compiler_files(void)
+{
+    HMODULE base=GetModuleHandleW(L"kernelbase.dll"),kernel=GetModuleHandleW(L"kernel32.dll");
+    HANDLE (WINAPI *heap_create)(DWORD,SIZE_T,SIZE_T)=(void *)required(base,"HeapCreate");
+    BOOL (WINAPI *heap_destroy)(HANDLE)=(void *)required(base,"HeapDestroy");
+    HANDLE (WINAPI *file2)(LPCWSTR,DWORD,DWORD,DWORD,void *)=(void *)required(base,"CreateFile2");
+    DWORD (WINAPI *full)(LPCSTR,DWORD,LPSTR,LPSTR *)=(void *)required(base,"GetFullPathNameA");
+    int (WINAPI *compare)(LPCSTR,LPCSTR)=(void *)required(kernel,"lstrcmpiA");
+    HANDLE (WINAPI *mapping)(HANDLE,void *,DWORD,DWORD,DWORD,LPCSTR)=(void *)required(kernel,"CreateFileMappingA");
+    void *(WINAPI *view)(HANDLE,DWORD,DWORD,DWORD,SIZE_T,void *)=(void *)required(base,"MapViewOfFileEx");
+    HANDLE heap=heap_create(0,0,0);
+    if (!heap || !HeapAlloc(heap,0,64) || !heap_destroy(heap)) ExitProcess(610);
+    char path[64],*part;
+    if (full("C:\\Apps\\.\\Gpu-A.dat",sizeof(path),path,&part)!=17 || part!=path+8 ||
+        compare(part,"gpu-a.DAT") || !compare("gpu","CPU")) ExitProcess(611);
+    HANDLE file=file2(L"C:\\Apps\\Gpu-A.dat",GENERIC_READ,FILE_SHARE_READ,OPEN_EXISTING,NULL);
+    if (file==INVALID_HANDLE_VALUE || !CloseHandle(file)) ExitProcess(612);
+    HANDLE section=mapping(INVALID_HANDLE_VALUE,NULL,PAGE_READWRITE,0,4096,"ExecuteCompilerMap");
+    DWORD *mapped=view(section,FILE_MAP_WRITE,0,0,4096,NULL);
+    if (!section || !mapped) ExitProcess(613);
+    *mapped=0x1234abcd;
+    DWORD *readback=view(section,FILE_MAP_READ,0,0,4096,NULL);
+    if (!readback || *readback!=*mapped || !UnmapViewOfFile(mapped) ||
+        !UnmapViewOfFile(readback) || !CloseHandle(section)) ExitProcess(614);
+}
+
 static void check_named_mutex(void)
 {
     HMODULE base=GetModuleHandleW(L"kernelbase.dll");
@@ -18,6 +44,7 @@ static void check_named_mutex(void)
 static void check_local_memory(void)
 {
     check_named_mutex();
+    check_compiler_files();
     HMODULE base=GetModuleHandleW(L"kernelbase.dll");
     BOOL (WINAPI *memory_status)(MEMORYSTATUSEX *)=(void *)required(base,"GlobalMemoryStatusEx");
     DWORD (WINAPI *get_env)(LPCSTR,LPSTR,DWORD)=(void *)required(base,"GetEnvironmentVariableA");

@@ -472,7 +472,13 @@
     ["GlobalMemoryStatusEx","kernelbase.GlobalMemoryStatusEx"],
     ["GlobalAddAtomA","kernelbase.GlobalAddAtomA"],
     ["GetSystemPowerStatus","kernelbase.GetSystemPowerStatus"],
-    ["SetDllDirectoryA","kernelbase.SetDllDirectoryA"]
+    ["SetDllDirectoryA","kernelbase.SetDllDirectoryA"],
+    ["HeapDestroy","kernelbase.HeapDestroy"],
+    ["CreateFile2","kernelbase.CreateFile2"],
+    ["GetFullPathNameA","kernelbase.GetFullPathNameA"],
+    ["MapViewOfFileEx","kernelbase.MapViewOfFileEx"],
+    ["CreateFileMappingA","kernelbase.CreateFileMappingA"],
+    ["lstrcmpiA","kernelbase.lstrcmpiA"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
