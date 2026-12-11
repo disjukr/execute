@@ -97,6 +97,7 @@ typedef struct {
 #include "ucrtbase-locale.h"
 #include "ucrtbase-printf.h"
 #include "ucrtbase-time.h"
+#include "ucrtbase-file.h"
 
 typedef void (CDECL *_purecall_handler)(void);
 static _purecall_handler purecall_handler;
