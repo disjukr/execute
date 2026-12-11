@@ -824,6 +824,22 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         }
         break;
     }
+    case RPC_SHELL_COUNTER: {
+        /* SHCore uses an index, unlike SHLWAPI's semaphore handles.
+         * The server serializes updates for this guest desktop. */
+        static unsigned counters[59], fallback;
+        unsigned index=handle>>2;
+        if (index>=59) result[0]=++fallback;
+        else {
+            switch (handle&3) {
+            case 1: ++counters[index]; break;
+            case 2: --counters[index]; break;
+            case 3: counters[index]=timeout; break;
+            }
+            result[0]=counters[index];
+        }
+        break;
+    }
     case RPC_THREAD_EXIT_CODE:
     case RPC_THREAD_QUERY_ID:
     case RPC_GET_THREAD_PRIORITY: {

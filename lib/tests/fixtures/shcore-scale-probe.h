@@ -38,6 +38,16 @@ static void check_shcore_scale(void)
     struct scale_probe_sink sink={{&vtbl},1};
     HMODULE shcore=LoadLibraryW(L"shcore.dll");
     if (!shcore) ExitProcess(2083);
+    LONG (WINAPI *get_counter)(UINT)=(void *)GetProcAddress(shcore,(LPCSTR)130);
+    LONG (WINAPI *increment)(UINT)=(void *)GetProcAddress(shcore,(LPCSTR)131);
+    LONG (WINAPI *decrement)(UINT)=(void *)GetProcAddress(shcore,(LPCSTR)132);
+    void (WINAPI *set_counter)(UINT,LONG)=(void *)GetProcAddress(shcore,(LPCSTR)133);
+    if (!get_counter || !increment || !decrement || !set_counter) ExitProcess(2091);
+    LONG original=get_counter(58),other=get_counter(57);
+    set_counter(58,-2);
+    if (increment(58)!=-1 || get_counter(58)!=-1 || decrement(58)!=-2 ||
+        get_counter(57)!=other) ExitProcess(2092);
+    set_counter(58,original);
     register_scale_sink_fn reg=(register_scale_sink_fn)GetProcAddress(shcore,(LPCSTR)240);
     revoke_scale_sink_fn revoke=(revoke_scale_sink_fn)GetProcAddress(shcore,(LPCSTR)246);
     if (!reg || !revoke || GetProcAddress(shcore,"RegisterScaleChangeSinkForWindow") ||

@@ -14,6 +14,31 @@
 #define IUnknown_AtomicRelease sdk_IUnknown_AtomicRelease
 #include <shlwapi.h>
 #undef IUnknown_AtomicRelease
+#include "../../process/process-services.h"
+
+unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
+
+static LONG shell_counter(unsigned index,unsigned action,LONG value)
+{
+    unsigned result;
+    if (index>=59) index=59;
+    if (GuiRequest((HWND)(ULONG_PTR)((index<<2)|action),GUI_SHELL_COUNTER,value,&result))
+        return result;
+    /* Standalone guests without a desktop server have one process. */
+    static LONG counters[59], fallback;
+    if (index>=59) return InterlockedIncrement(&fallback);
+    switch (action) {
+    case 1: return InterlockedIncrement(counters+index);
+    case 2: return InterlockedDecrement(counters+index);
+    case 3: return InterlockedExchange(counters+index,value);
+    default: return InterlockedCompareExchange(counters+index,0,0);
+    }
+}
+
+LONG WINAPI SHGlobalCounterGetValue(unsigned index) { return shell_counter(index,0,0); }
+LONG WINAPI SHGlobalCounterIncrement(unsigned index) { return shell_counter(index,1,0); }
+LONG WINAPI SHGlobalCounterDecrement(unsigned index) { return shell_counter(index,2,0); }
+void WINAPI SHGlobalCounterSetValue(unsigned index,LONG value) { shell_counter(index,3,value); }
 
 #define TRACE(...) ((void)0)
 #define WARN(...) ((void)0)
