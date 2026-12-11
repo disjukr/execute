@@ -48,6 +48,9 @@ export interface ExecuteFileSystem {
    * With driveType, the requested path is a drive root; omit the field when
    * its type is unknown. Reject on permission failure instead of reporting absence. */
   stat?(path: string, fields?: { temporary?: true; driveType?: true }): ExecuteFileStat | undefined | Promise<ExecuteFileStat | undefined>;
+  /** List immediate leaf names in an absolute guest directory, without dot entries.
+   * Return undefined for a missing path or a non-directory, and reject access failures. */
+  listDirectory?(path: string): string[] | undefined | Promise<string[] | undefined>;
   /** Read an absolute Windows path. Return undefined when it does not exist. */
   readFile(
     path: string,
@@ -104,8 +107,10 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
   let nextId=1;
   const links = new Map<string, string>();
   const directories = new Set<string>();
+  const entryNames = new Map<string, string>();
   const directoryMetadata = new Map<string,Metadata>();
   const key = (path: string) => windowsPath(path).toLowerCase();
+  const leaf = (path: string) => windowsPath(path).split("\\").at(-1)!;
   function resolveFileLink(path: string) {
     let name=key(path);
     if (!links.has(name)) return windowsPath(path);
@@ -119,24 +124,38 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
     return windowsPath(name);
   }
   function store(path: string, contents: FileContents) {
-    const name = key(resolveFileLink(path));
+    const resolved = resolveFileLink(path);
+    const name = key(resolved);
     if (name.length === 3 || directories.has(name)) throw Error("Path is a directory");
     for (let i = 3; i < name.length; i++) {
       if (name[i] === "\\" && (files.has(name.slice(0, i)) || links.has(name.slice(0, i))))
         throw Error("Parent is a file");
     }
     directories.add(name.slice(0, 3));
-    for (let i = 3; i < name.length; i++)
-      if (name[i] === "\\") directories.add(name.slice(0, i));
+    let parent = name.slice(0, 2);
+    for (const component of resolved.slice(3).split("\\").slice(0, -1)) {
+      parent += "\\" + component.toLowerCase();
+      if (!directories.has(parent)) {
+        directories.add(parent);
+        entryNames.set(parent, component);
+      }
+    }
     const file=files.get(name);
     if (file) file.contents=contents;
-    else files.set(name,{id:nextId++,contents,fields:{},links:1});
+    else {
+      files.set(name,{id:nextId++,contents,fields:{},links:1});
+      entryNames.set(name, leaf(resolved));
+    }
   }
   function unlink(name: string) {
-    if (links.delete(name)) return true;
+    if (links.delete(name)) {
+      entryNames.delete(name);
+      return true;
+    }
     const file=files.get(name);
     if (!file) return false;
     files.delete(name);
+    entryNames.delete(name);
     --file.links;
     return true;
   }
@@ -156,6 +175,7 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
       const parent=name.slice(0,Math.max(3,name.lastIndexOf("\\")));
       if (!directories.has(parent)) return "missingParent";
       files.set(name,file);
+      entryNames.set(name, leaf(path));
       ++file.links;
       return "created";
     },
@@ -166,6 +186,7 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
       if (!directories.has(parent)) return "missingParent";
       if (!target || !windowsPath(target,parent).startsWith(name[0].toUpperCase()+":")) return "denied";
       links.set(name,target);
+      entryNames.set(name, leaf(path));
       return "created";
     },
     stat(path: string, _fields?: {temporary?: true; driveType?: true}): ExecuteFileStat | undefined {
@@ -173,6 +194,16 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
       if (file) return {kind: "file", size: file.contents instanceof Blob ? file.contents.size : file.contents.length,
         ...file.fields, ...(file.links>1 ? {hardLinkCount:file.links} : {})};
       if (directories.has(name)) return {kind: "directory", ...directoryMetadata.get(name)};
+    },
+    listDirectory(path: string): string[] | undefined {
+      const name = key(path);
+      if (!directories.has(name)) return;
+      const prefix = name.endsWith("\\") ? name : name + "\\";
+      const children: string[] = [];
+      for (const [entry, child] of entryNames) {
+        if (entry.startsWith(prefix) && !entry.includes("\\", prefix.length)) children.push(child);
+      }
+      return children;
     },
     setFileTimes(path: string, times: ExecuteFileTimes): ExecuteMetadataResult {
       const name=key(path);
@@ -197,6 +228,7 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
       const parent = name.slice(0, Math.max(3, name.lastIndexOf("\\")));
       if (!directories.has(parent)) return "missingParent";
       directories.add(name);
+      entryNames.set(name, leaf(path));
       return "created";
     },
     removeDirectory(path: string): ExecuteRemoveDirectoryResult {
@@ -209,6 +241,7 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
       for (const entry of files.keys()) if (entry.startsWith(prefix)) return "notEmpty";
       for (const entry of links.keys()) if (entry.startsWith(prefix)) return "notEmpty";
       directories.delete(name);
+      entryNames.delete(name);
       directoryMetadata.delete(name);
       return "removed";
     },
@@ -219,7 +252,10 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
       const file=files.get(from);
       const link=links.get(from);
       if (!file && !link) return "missing";
-      if (from===to) return "moved";
+      if (from===to) {
+        entryNames.set(to, leaf(destination));
+        return "moved";
+      }
       if (!replaceExisting && (files.has(to) || links.has(to))) return "exists";
       const parent=to.slice(0,Math.max(3,to.lastIndexOf("\\")));
       if (!directories.has(parent)) return "missingParent";
@@ -232,6 +268,8 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
         files.set(to,file!);
         files.delete(from);
       }
+      entryNames.delete(from);
+      entryNames.set(to, leaf(destination));
       return "moved";
     },
     readFile: (path: string) => files.get(key(resolveFileLink(path)))?.contents,
