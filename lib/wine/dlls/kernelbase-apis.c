@@ -27,6 +27,8 @@
 #define ERR(...) ((void)0)
 #define ARRAY_SIZE(a) (sizeof(a)/sizeof(*(a)))
 
+NTSYSAPI NTSTATUS WINAPI NtDeleteValueKey(HANDLE,const UNICODE_STRING *);
+
 /* Wine falls back to opening the current-user hive when no thread SID
  * is available. The registry broker already scopes HKCU to the guest. */
 LSTATUS WINAPI execute_RegOpenCurrentUser(REGSAM access,PHKEY result)

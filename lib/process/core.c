@@ -2837,6 +2837,15 @@ static int step(int allow_breakpoint_dispatch) {
     case NT_DELETE_REG_KEY:
         regs.gpr[0]=registry_extended(2,regs.gpr[1],0,0,0,0,0);
         break;
+    case NT_DELETE_REG_VALUE: {
+        struct native_unicode_arg name;
+        uint64_t handle=regs.gpr[1];
+        if (is_registry_handle(handle)) handle &= GUEST_REGISTRY_ID_MASK;
+        if (handle>UINT32_MAX) regs.gpr[0]=0xc0000008; /* STATUS_INVALID_HANDLE */
+        else if (!read_native_unicode(regs.gpr[2],&name)) regs.gpr[0]=0xc0000005;
+        else regs.gpr[0]=registry_extended(4,handle,0,0,name.address,name.length/2,0);
+        break;
+    }
     case RTL_SET_HEAP_INFO:
         if (!(unsigned)regs.gpr[2] && regs.gpr[9]>=4 && !guest_can_access(regs.gpr[8],4,READ))
             regs.gpr[0]=0xc0000005; /* STATUS_ACCESS_VIOLATION */

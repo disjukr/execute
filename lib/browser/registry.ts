@@ -62,6 +62,8 @@ export interface ExecuteRegistry {
   queryKeyInfo?(key: RegistryKey, signal: AbortSignal): MaybePromise<RegistryKeyInfo | undefined>;
   /** Delete this key only. Reject keys that still contain subkeys. */
   deleteKey?(key: RegistryKey, signal: AbortSignal): MaybePromise<"deleted" | "missing" | "hasSubkeys">;
+  /** Delete one named value. An empty name denotes the default value. */
+  deleteValue?(key: RegistryKey, name: string, signal: AbortSignal): MaybePromise<boolean>;
 }
 
 type Operation =
@@ -72,6 +74,7 @@ type Operation =
   | { op: "registryEnumKey"; handle: number; index: number; infoClass: number; buffer: SharedArrayBuffer }
   | { op: "registryQueryInfo"; handle: number; buffer: SharedArrayBuffer }
   | { op: "registryDelete"; handle: number }
+  | { op: "registryDeleteValue"; handle: number; name: string }
   | { op: "registryClose"; handle: number };
 
 const hives = new Map<number, RegistryHive>([
@@ -127,6 +130,7 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
       if (req.op === "registryOpen") {
         const flags = req.access & 0x300;
         const allowed = 0x20019 | (provider.writeValue ? 0x6 : 0) | (provider.createKey ? 0x4 : 0)
+          | (provider.deleteValue ? 0x2 : 0)
           | (provider.deleteKey ? 0x10000 : 0);
         const requested = req.access & ~0x300;
         const access = req.create && requested === 0x02000000 // MAXIMUM_ALLOWED
@@ -234,7 +238,11 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
         if (classSize) writeText(view,header+nameSize,child.className);
         return ok([size]);
       }
-      if (req.name.length > 16383 || req.name.includes("\0")) return failure(87);
+      if (!validName(req.name)) return failure(87);
+      if (req.op === "registryDeleteValue") {
+        if (!provider.deleteValue || (opened && !(opened.access & 2))) return failure(5);
+        return await provider.deleteValue({ ...base }, req.name, signal) ? ok() : failure(2);
+      }
       if (req.op === "registryWrite") {
         if (!provider.writeValue || (opened && !(opened.access & 2))) return failure(5);
         if (!Number.isInteger(req.type) || req.type < 0 || req.type > 0xffffffff ||
@@ -263,7 +271,8 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
   function request(pid: number, req: Operation) {
     if (!processes.has(pid)) processes.set(pid,new Map());
     const handles=processes.get(pid)!;
-    if (!provider.deleteKey || !["registryOpen","registryDelete","registryWrite"].includes(req.op))
+    if (!(provider.deleteKey || provider.deleteValue) ||
+        !["registryOpen","registryDelete","registryDeleteValue","registryWrite"].includes(req.op))
       return serve(pid,req,handles);
     // Complete guest handle invalidation before a concurrent open can observe
     // the replacement of a deleted key at the same provider path.

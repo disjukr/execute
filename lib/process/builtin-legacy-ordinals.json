@@ -726,7 +726,8 @@
     ["EtwLogTraceEvent","code"],
     ["EtwGetTraceEnableFlags","code"],
     ["EtwGetTraceLoggerHandle","code"],
-    ["RtlCheckSandboxedToken","code"]
+    ["RtlCheckSandboxedToken","code"],
+    ["NtDeleteValueKey","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
