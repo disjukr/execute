@@ -307,29 +307,44 @@ int WINAPI GetClipboardFormatNameA(UINT format,LPSTR out,int capacity)
 
 ULONG_PTR WindowStyleLong(HWND hwnd,INT offset,ULONG_PTR value,UINT action);
 #ifdef _WIN64
+static BOOL extra_window_long(HWND,INT,ULONG_PTR *,UINT,BOOL);
 static BOOL dialog_window_long(HWND,INT,ULONG_PTR *,UINT,BOOL);
 #endif
 #ifdef EXECUTE_USER32_MODELESS_DIALOG_FIXTURE
 static LONG_PTR dialog_fixture_window_long(HWND,UINT,LONG_PTR,UINT,UINT);
 #endif
-LONG WINAPI GetWindowLongA(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
+LONG WINAPI GetWindowLongA(HWND hwnd,INT offset)
+{
+#ifdef _WIN64
+    if (offset>=0) return GetWindowLongW(hwnd,offset);
+#endif
+    return WindowStyleLong(hwnd,offset,0,FALSE);
+}
 LONG WINAPI GetWindowLongW(HWND hwnd,INT offset)
 {
 #ifdef _WIN64
     ULONG_PTR value=0;
-    if (offset>=0 && dialog_window_long(hwnd,offset,&value,sizeof(LONG),FALSE)) return (LONG)value;
+    if (offset>=0 && (dialog_window_long(hwnd,offset,&value,sizeof(LONG),FALSE) ||
+        extra_window_long(hwnd,offset,&value,sizeof(LONG),FALSE))) return (LONG)value;
 #endif
 #ifdef EXECUTE_USER32_MODELESS_DIALOG_FIXTURE
     if (offset>=0) return (LONG)dialog_fixture_window_long(hwnd,offset,0,sizeof(LONG),MODELESS_DIALOG_READ);
 #endif
     return WindowStyleLong(hwnd,offset,0,FALSE);
 }
-LONG_PTR WINAPI GetWindowLongPtrA(HWND hwnd,INT offset) { return WindowStyleLong(hwnd,offset,0,FALSE); }
+LONG_PTR WINAPI GetWindowLongPtrA(HWND hwnd,INT offset)
+{
+#ifdef _WIN64
+    if (offset>=0) return GetWindowLongPtrW(hwnd,offset);
+#endif
+    return WindowStyleLong(hwnd,offset,0,FALSE);
+}
 LONG_PTR WINAPI GetWindowLongPtrW(HWND hwnd,INT offset)
 {
 #ifdef _WIN64
     ULONG_PTR value=0;
-    if (offset>=0 && dialog_window_long(hwnd,offset,&value,sizeof(LONG_PTR),FALSE)) return value;
+    if (offset>=0 && (dialog_window_long(hwnd,offset,&value,sizeof(LONG_PTR),FALSE) ||
+        extra_window_long(hwnd,offset,&value,sizeof(LONG_PTR),FALSE))) return value;
 #endif
 #ifdef EXECUTE_USER32_MODELESS_DIALOG_FIXTURE
     if (offset>=0) return dialog_fixture_window_long(hwnd,offset,0,sizeof(LONG_PTR),MODELESS_DIALOG_READ);
@@ -420,24 +435,38 @@ HWND WINAPI GetDlgItem(HWND parent,INT id)
     HeapFree(GetProcessHeap(),0,list);
     return item;
 }
-LONG WINAPI SetWindowLongA(HWND hwnd,INT offset,LONG value) { return WindowStyleLong(hwnd,offset,value,TRUE); }
+LONG WINAPI SetWindowLongA(HWND hwnd,INT offset,LONG value)
+{
+#ifdef _WIN64
+    if (offset>=0) return SetWindowLongW(hwnd,offset,value);
+#endif
+    return WindowStyleLong(hwnd,offset,value,TRUE);
+}
 LONG WINAPI SetWindowLongW(HWND hwnd,INT offset,LONG value)
 {
 #ifdef _WIN64
     ULONG_PTR bits=(DWORD)value;
-    if (offset>=0 && dialog_window_long(hwnd,offset,&bits,sizeof(LONG),TRUE)) return (LONG)bits;
+    if (offset>=0 && (dialog_window_long(hwnd,offset,&bits,sizeof(LONG),TRUE) ||
+        extra_window_long(hwnd,offset,&bits,sizeof(LONG),TRUE))) return (LONG)bits;
 #endif
 #ifdef EXECUTE_USER32_MODELESS_DIALOG_FIXTURE
     if (offset>=0) return (LONG)dialog_fixture_window_long(hwnd,offset,value,sizeof(LONG),MODELESS_DIALOG_WRITE);
 #endif
     return WindowStyleLong(hwnd,offset,value,TRUE);
 }
-LONG_PTR WINAPI SetWindowLongPtrA(HWND hwnd,INT offset,LONG_PTR value) { return WindowStyleLong(hwnd,offset,value,TRUE); }
+LONG_PTR WINAPI SetWindowLongPtrA(HWND hwnd,INT offset,LONG_PTR value)
+{
+#ifdef _WIN64
+    if (offset>=0) return SetWindowLongPtrW(hwnd,offset,value);
+#endif
+    return WindowStyleLong(hwnd,offset,value,TRUE);
+}
 LONG_PTR WINAPI SetWindowLongPtrW(HWND hwnd,INT offset,LONG_PTR value)
 {
 #ifdef _WIN64
     ULONG_PTR bits=value;
-    if (offset>=0 && dialog_window_long(hwnd,offset,&bits,sizeof(LONG_PTR),TRUE)) return bits;
+    if (offset>=0 && (dialog_window_long(hwnd,offset,&bits,sizeof(LONG_PTR),TRUE) ||
+        extra_window_long(hwnd,offset,&bits,sizeof(LONG_PTR),TRUE))) return bits;
 #endif
 #ifdef EXECUTE_USER32_MODELESS_DIALOG_FIXTURE
     if (offset>=0) return dialog_fixture_window_long(hwnd,offset,value,sizeof(LONG_PTR),MODELESS_DIALOG_WRITE);
@@ -672,13 +701,21 @@ static ATOM register_window_class(LPCWSTR name,WNDPROC proc,HICON small,HICON la
 #ifdef _WIN64
 #include "user32-process-layout.h"
 #endif
+static BOOL valid_window_extra(INT size)
+{
+#ifdef _WIN64
+    return (UINT)size<=sizeof(LONG_PTR);
+#else
+    return !size;
+#endif
+}
 static ATOM WINAPI register_class_ex_w(const WNDCLASSEXW *wc)
 {
 #ifdef _WIN64
     DWORD layout;
     GetProcessDefaultLayout(&layout);
 #endif
-    if (!wc || wc->cbSize!=sizeof(*wc) || !wc->lpszClassName || !wc->lpfnWndProc || wc->cbClsExtra || wc->cbWndExtra) return 0;
+    if (!wc || wc->cbSize!=sizeof(*wc) || !wc->lpszClassName || !wc->lpfnWndProc || wc->cbClsExtra || !valid_window_extra(wc->cbWndExtra)) return 0;
 #ifdef _WIN64
     struct guest_class_resources *res=allocate_class_resources(wc);
     if (!res) {
@@ -757,7 +794,7 @@ ATOM WINAPI RegisterClassExW(const WNDCLASSEXW *wc)
     /* The ordinary server registers process-local class names and WndProcs.
      * Its compact raster redraws the client on resize along either axis. */
     const UINT cursor=system_cursor_id(wc->hCursor);
-    if ((wc->style&~(CS_HREDRAW|CS_VREDRAW)) || wc->cbClsExtra || wc->cbWndExtra ||
+    if ((wc->style&~(CS_HREDRAW|CS_VREDRAW)) || wc->cbClsExtra || !valid_window_extra(wc->cbWndExtra) ||
         (wc->hCursor && !cursor)) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return 0;
@@ -775,8 +812,21 @@ ATOM WINAPI RegisterClassExW(const WNDCLASSEXW *wc)
 ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
 {
     WCHAR name[256];
-    if (!wc || wc->cbSize!=sizeof(*wc) || !wc->lpfnWndProc || wc->cbClsExtra || wc->cbWndExtra ||
+    if (!wc || wc->cbSize!=sizeof(*wc) || !wc->lpfnWndProc || wc->cbClsExtra || !valid_window_extra(wc->cbWndExtra) ||
         !MultiByteToWideChar(CP_ACP,0,wc->lpszClassName,-1,name,ARRAY_SIZE(name))) return 0;
+#ifdef _WIN64
+    if (wc->cbWndExtra) {
+        if (!IS_INTRESOURCE(wc->lpszMenuName)) { SetLastError(ERROR_NOT_SUPPORTED); return 0; }
+        WNDCLASSEXW wide={sizeof(wide),wc->style,wc->lpfnWndProc,wc->cbClsExtra,wc->cbWndExtra,
+            wc->hInstance,wc->hIcon,wc->hCursor,wc->hbrBackground,(LPCWSTR)wc->lpszMenuName,name,wc->hIconSm};
+        struct guest_class_resources *res=allocate_class_resources(&wide);
+        if (!res) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return 0; }
+        ATOM atom=register_window_class(name,wc->lpfnWndProc,wc->hIconSm,wc->hIcon,TRUE);
+        if (atom) remember_class_resources(res,atom);
+        else HeapFree(GetProcessHeap(),0,res);
+        return atom;
+    }
+#endif
     return register_window_class(name,wc->lpfnWndProc,wc->hIconSm,wc->hIcon,TRUE);
 }
 #ifdef _WIN64
@@ -1574,7 +1624,7 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
     HDC dc=DisplayDC(hwnd,cs->cx,cs->cy,child ? NULL : cs->hMenu);
     WNDPROC proc=window_procedure(hwnd);
 #ifdef _WIN64
-    if (!dc || !proc) goto fail;
+    if (!dc || !proc || !allocate_window_extra(hwnd,name)) goto fail;
     const LRESULT created=proc(hwnd,WM_NCCREATE,0,(LPARAM)cs);
     if (!IsWindow(hwnd)) return NULL;
     if (!created || proc(hwnd,WM_CREATE,0,(LPARAM)cs)==-1) {
@@ -1589,6 +1639,7 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
     if (GuiRequest(hwnd,GUI_INVALIDATE,message_only ? 0 : GUEST_INVALIDATE_CREATED|GUEST_INVALIDATE_ERASE,NULL)) return hwnd;
 fail:
     if (!IsWindow(hwnd)) return NULL; /* The creation callback already destroyed its attached menu. */
+    free_window_extra(hwnd);
     if (DisplayWindowDC(hwnd)) DisplayFreeDC(dc);
     if (inherited_menu) DestroyMenu(inherited_menu);
     GuiRequest(hwnd,GUI_RELEASE_WINDOW,0,NULL);
@@ -2396,6 +2447,7 @@ static BOOL retire_guest_destroy_tree(HWND hwnd)
     const HDC dc=DisplayWindowDC(hwnd);
     const HMENU menu=dc ? DisplayFreeDC(dc) : NULL;
     proc(hwnd,WM_NCDESTROY,0,0);
+    free_window_extra(hwnd);
     window_scale_cleanup_fn cleanup=__atomic_load_n(&window_scale_cleanup,__ATOMIC_ACQUIRE);
     if (cleanup) cleanup(hwnd);
     if (menu) DestroyMenu(menu);

@@ -201,6 +201,10 @@ static LRESULT CALLBACK owner_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 
 static LRESULT CALLBACK background_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
+    if (msg==WM_NCCREATE) {
+        if (GetWindowLongPtrW(hwnd,0) || SetWindowLongPtrW(hwnd,0,(LONG_PTR)hwnd)) ExitProcess(121);
+    }
+    if (msg==WM_NCDESTROY && GetWindowLongPtrW(hwnd,0)!=(LONG_PTR)hwnd) ExitProcess(122);
     if (msg==WM_ERASEBKGND) class_erasures++;
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
@@ -208,6 +212,7 @@ static LRESULT CALLBACK background_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 static void check_class_background(void)
 {
     WNDCLASSEXW wc={.cbSize=sizeof(wc),.lpfnWndProc=background_proc,.lpszClassName=L"Class background",
+        .cbWndExtra=sizeof(LONG_PTR),
         .hInstance=GetModuleHandleW(NULL),.hbrBackground=(HBRUSH)(UINT_PTR)(COLOR_WINDOW+1),
         .hCursor=LoadCursorW(NULL,MAKEINTRESOURCEW(32513))};
     ATOM atom=RegisterClassExW(&wc);
@@ -244,6 +249,13 @@ static void check_class_background(void)
     BOOL (WINAPI *end)(HDWP)=(void *)GetProcAddress(user,"EndDeferWindowPos");
     HWND second=CreateWindowExW(0,MAKEINTRESOURCEW(atom),L"Second deferred window",WS_POPUP,4,5,30,30,
         NULL,NULL,wc.hInstance,NULL);
+    if (class_long(hwnd,GCL_CBWNDEXTRA)!=sizeof(LONG_PTR) || GetWindowLongPtrW(second,0)!=(LONG_PTR)second ||
+        SetWindowLongPtrW(hwnd,0,0x123456788abcdef0LL)!=(LONG_PTR)hwnd ||
+        GetWindowLongW(hwnd,4)!=0x12345678 || SetWindowLongW(hwnd,4,0)!=0x12345678 ||
+        SetWindowLongPtrW(hwnd,0,(LONG_PTR)hwnd)!=0x8abcdef0u || GetWindowLongPtrW(second,0)!=(LONG_PTR)second)
+        ExitProcess(123);
+    SetLastError(0);
+    if (SetWindowLongPtrW(hwnd,1,1) || GetLastError()!=ERROR_INVALID_INDEX) ExitProcess(124);
     HWND (WINAPI *find)(HWND,HWND,LPCWSTR,LPCWSTR)=(void *)GetProcAddress(user,"FindWindowExW");
     if (!find || !second || find(NULL,NULL,L"class background",L"background")!=hwnd ||
         find(NULL,NULL,MAKEINTRESOURCEW(atom),L"Second deferred window")!=second ||

@@ -65,6 +65,63 @@ static const struct guest_class_resources *find_class_resources(LPCWSTR name)
     return found;
 }
 
+/* Keep the class-sized bytes in the owning process from WM_NCCREATE
+ * through WM_NCDESTROY. Never hold the lock across a window callback. */
+struct window_extra {
+    struct window_extra *next;
+    HWND hwnd;
+    UINT size;
+    BYTE bytes[sizeof(LONG_PTR)];
+};
+static struct window_extra *window_extras;
+static SRWLOCK window_extra_lock;
+
+static BOOL allocate_window_extra(HWND hwnd,LPCWSTR name)
+{
+    const struct guest_class_resources *res=find_class_resources(name);
+    if (!res || !res->info.cbWndExtra) return TRUE;
+    struct window_extra *entry=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*entry));
+    if (!entry) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return FALSE; }
+    entry->hwnd=hwnd;
+    entry->size=res->info.cbWndExtra;
+    AcquireSRWLockExclusive(&window_extra_lock);
+    entry->next=window_extras;
+    window_extras=entry;
+    ReleaseSRWLockExclusive(&window_extra_lock);
+    return TRUE;
+}
+
+static void free_window_extra(HWND hwnd)
+{
+    AcquireSRWLockExclusive(&window_extra_lock);
+    struct window_extra **link=&window_extras;
+    while (*link && (*link)->hwnd!=hwnd) link=&(*link)->next;
+    struct window_extra *entry=*link;
+    if (entry) *link=entry->next;
+    ReleaseSRWLockExclusive(&window_extra_lock);
+    if (entry) HeapFree(GetProcessHeap(),0,entry);
+}
+
+static BOOL extra_window_long(HWND hwnd,INT offset,ULONG_PTR *value,UINT width,BOOL write)
+{
+    AcquireSRWLockExclusive(&window_extra_lock);
+    struct window_extra *entry=window_extras;
+    while (entry && entry->hwnd!=hwnd) entry=entry->next;
+    if (entry) {
+        ULONG_PTR previous=0;
+        if (width>entry->size || (UINT)offset>entry->size-width) SetLastError(ERROR_INVALID_INDEX);
+        else {
+            for (UINT i=0;i<width;i++) {
+                previous|=(ULONG_PTR)entry->bytes[offset+i]<<(8*i);
+                if (write) entry->bytes[offset+i]=(BYTE)(*value>>(8*i));
+            }
+        }
+        *value=previous;
+    }
+    ReleaseSRWLockExclusive(&window_extra_lock);
+    return entry!=NULL;
+}
+
 static BOOL class_menu_resource(LPCWSTR name,HINSTANCE *module,LPCWSTR *resource)
 {
     const struct guest_class_resources *res=find_class_resources(name);
