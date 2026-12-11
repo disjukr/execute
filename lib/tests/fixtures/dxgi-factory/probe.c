@@ -3,6 +3,7 @@
 #define INITGUID
 #include <windows.h>
 #include <dxgi1_6.h>
+#include <dxcore.h>
 #include <initguid.h>
 #include <stddef.h>
 
@@ -105,6 +106,38 @@ static void check_extended_adapter(IDXGIAdapter1 *adapter,const DXGI_ADAPTER_DES
             cookie==1234 &&
             IDXGIAdapter3_RegisterHardwareContentProtectionTeardownStatusEvent(adapter3,event,&cookie)==DXGI_ERROR_UNSUPPORTED &&
             cookie==1234,106);
+    IDXCoreAdapter *core;
+    require(IDXGIAdapter1_QueryInterface(adapter,&IID_IDXCoreAdapter,(void **)&core)==S_OK &&
+            IDXCoreAdapter_IsValid(core),122);
+    IUnknown *identity;
+    require(IDXCoreAdapter_QueryInterface(core,&IID_IUnknown,(void **)&identity)==S_OK &&
+            identity==(IUnknown *)adapter,123);
+    IUnknown_Release(identity);
+    LUID luid;
+    size_t bytes=0;
+    require(IDXCoreAdapter_IsPropertySupported(core,InstanceLuid) &&
+            IDXCoreAdapter_GetPropertySize(core,InstanceLuid,&bytes)==S_OK && bytes==sizeof(luid) &&
+            IDXCoreAdapter_GetProperty(core,InstanceLuid,bytes-1,&luid)==E_INVALIDARG &&
+            IDXCoreAdapter_GetProperty(core,InstanceLuid,bytes,&luid)==S_OK &&
+            luid.LowPart==basic->AdapterLuid.LowPart && luid.HighPart==basic->AdapterLuid.HighPart,124);
+    char description[64];
+    require(IDXCoreAdapter_GetPropertySize(core,DriverDescription,&bytes)==S_OK && bytes<=sizeof(description) &&
+            IDXCoreAdapter_GetProperty(core,DriverDescription,bytes,description)==S_OK &&
+            description[bytes-1]==0,125);
+    for (size_t i=0;i<bytes;++i) require(description[i]==basic->Description[i],126);
+    DWORD kmd=1000;
+    require(!IDXCoreAdapter_IsPropertySupported(core,KmdModelVersion) &&
+            IDXCoreAdapter_GetProperty(core,KmdModelVersion,sizeof(kmd),&kmd)==DXGI_ERROR_UNSUPPORTED &&
+            kmd==1000,127);
+    BYTE hardware=123;
+    if (basic->Flags&DXGI_ADAPTER_FLAG_SOFTWARE)
+        require(IDXCoreAdapter_IsPropertySupported(core,IsHardware) &&
+                IDXCoreAdapter_GetProperty(core,IsHardware,sizeof(hardware),&hardware)==S_OK && !hardware,128);
+    else
+        require(!IDXCoreAdapter_IsPropertySupported(core,IsHardware) &&
+                IDXCoreAdapter_GetProperty(core,IsHardware,sizeof(hardware),&hardware)==DXGI_ERROR_UNSUPPORTED &&
+                hardware==123,129);
+    IDXCoreAdapter_Release(core);
     IDXGIAdapter2_Release(adapter2);
     IDXGIAdapter3_Release(adapter3);
     IDXGIAdapter4_Release(adapter4);
@@ -195,6 +228,10 @@ void start(void)
     IDXGISwapChain *chain=(IDXGISwapChain *)1;
     require(IDXGIFactory1_CreateSwapChain(factory,NULL,NULL,&chain)==DXGI_ERROR_UNSUPPORTED && !chain,86);
     require(ExecuteDxgiSetAdapter(0,0,0)==S_OK && !IDXGIFactory1_IsCurrent(factory),87);
+    IDXCoreAdapter *stale;
+    require(IDXGIAdapter1_QueryInterface(adapter,&IID_IDXCoreAdapter,(void **)&stale)==S_OK &&
+            !IDXCoreAdapter_IsValid(stale),130);
+    IDXCoreAdapter_Release(stale);
     IDXGIFactory4 *factory4=NULL;
     require(IDXGIFactory1_QueryInterface(factory,&IID_IDXGIFactory4,(void **)&factory4)==S_OK,94);
     IDXGIAdapter1 *from_snapshot=NULL;

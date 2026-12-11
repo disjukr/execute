@@ -10,6 +10,7 @@
 #define INITGUID
 #include <windows.h>
 #include <dxgi1_6.h>
+#include <dxcore.h>
 #ifdef EXECUTE_D3D11_COM_FIXTURE
 #include <d3d11.h>
 #endif
@@ -75,6 +76,7 @@ struct dxgi_factory {
 };
 struct dxgi_adapter {
     IDXGIAdapter4 iface;
+    IDXCoreAdapter core_iface;
     LONG refcount;
     struct dxgi_factory *factory;
     struct wined3d_private_store private_store;
@@ -143,6 +145,12 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_QueryInterface(IDXGIAdapter4 *ifac
 {
     if (!out) return E_POINTER;
     *out=NULL;
+    if (IsEqualGUID(iid,&IID_IDXCoreAdapter))
+    {
+        IDXGIAdapter4_AddRef(iface);
+        *out=&dxgi_adapter_impl(iface)->core_iface;
+        return S_OK;
+    }
     if (!(IsEqualGUID(iid,&IID_IUnknown) || IsEqualGUID(iid,&IID_IDXGIObject) ||
           IsEqualGUID(iid,&IID_IDXGIAdapter) || IsEqualGUID(iid,&IID_IDXGIAdapter1) ||
           IsEqualGUID(iid,&IID_IDXGIAdapter2) || IsEqualGUID(iid,&IID_IDXGIAdapter3) ||
@@ -235,6 +243,9 @@ static const IDXGIAdapter4Vtbl adapter_vtbl={
     dxgi_adapter_GetDesc3,
 };
 
+static BOOL STDMETHODCALLTYPE dxgi_factory_IsCurrent(IDXGIFactory1 *iface);
+#include "adapter-dxcore.h"
+
 static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapters1(IDXGIFactory1 *iface,UINT idx,IDXGIAdapter1 **out)
 {
     if (!out) return DXGI_ERROR_INVALID_CALL;
@@ -243,6 +254,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapters1(IDXGIFactory1 *iface
     struct dxgi_adapter *adapter=heap_alloc(sizeof(*adapter));
     if (!adapter) return E_OUTOFMEMORY;
     adapter->iface.lpVtbl=&adapter_vtbl;
+    adapter->core_iface.lpVtbl=&core_adapter_vtbl;
     adapter->refcount=1;
     adapter->factory=impl_from_IDXGIFactory1(iface);
     wined3d_private_store_init(&adapter->private_store);
