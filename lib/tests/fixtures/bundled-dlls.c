@@ -265,6 +265,12 @@ void start(void)
     check_gdi_abort_proc();
     check_print_no_device();
     check_combase_runtime();
+    HMODULE imm=LoadLibraryW(L"imm32.dll");
+    BOOL (WINAPI *disable_legacy)(void)=(void *)required(imm,"ImmDisableLegacyIME");
+    HANDLE (WINAPI *input_context)(HWND)=(void *)required(imm,"ImmGetContext");
+    if (!disable_legacy() || input_context(NULL) || !GetProcAddress(imm,"ImmReleaseContext"))
+        ExitProcess(468);
+    FreeLibrary(imm);
     check_dialog_message_routing();
     check_production_child_windows();
     check_dialog_resources();

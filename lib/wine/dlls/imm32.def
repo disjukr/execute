@@ -1,0 +1,5 @@
+LIBRARY imm32.dll
+EXPORTS
+ImmDisableLegacyIME @55
+ImmGetContext @75
+ImmReleaseContext @115
