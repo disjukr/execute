@@ -118,7 +118,9 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_QueryInterface(IDXGIFactory1 *ifac
     if (!out) return E_POINTER;
     *out=NULL;
     if (!(IsEqualGUID(iid,&IID_IUnknown) || IsEqualGUID(iid,&IID_IDXGIObject) ||
-          IsEqualGUID(iid,&IID_IDXGIFactory) || (factory->extended && IsEqualGUID(iid,&IID_IDXGIFactory1))))
+          IsEqualGUID(iid,&IID_IDXGIFactory) || (factory->extended &&
+          (IsEqualGUID(iid,&IID_IDXGIFactory1) || IsEqualGUID(iid,&IID_IDXGIFactory2) ||
+           IsEqualGUID(iid,&IID_IDXGIFactory3) || IsEqualGUID(iid,&IID_IDXGIFactory4)))))
         return E_NOINTERFACE;
     IDXGIFactory1_AddRef(iface);
     *out=iface;
@@ -289,13 +291,97 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSoftwareAdapter(IDXGIFactory
     return DXGI_ERROR_UNSUPPORTED;
 }
 
-static const IDXGIFactory1Vtbl factory_vtbl={
-    dxgi_factory_QueryInterface,dxgi_factory_AddRef,dxgi_factory_Release,
-    dxgi_factory_SetPrivateData,dxgi_factory_SetPrivateDataInterface,dxgi_factory_GetPrivateData,
-    dxgi_factory_GetParent,dxgi_factory_EnumAdapters,dxgi_factory_MakeWindowAssociation,
-    dxgi_factory_GetWindowAssociation,dxgi_factory_CreateSwapChain,dxgi_factory_CreateSoftwareAdapter,
-    dxgi_factory_EnumAdapters1,dxgi_factory_IsCurrent,
+static BOOL STDMETHODCALLTYPE dxgi_factory_stereo_enabled(IDXGIFactory4 *iface)
+{
+    return FALSE;
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_factory_no_swapchain(IDXGISwapChain1 **out)
+{
+    if (!out) return DXGI_ERROR_INVALID_CALL;
+    *out=NULL;
+    return DXGI_ERROR_UNSUPPORTED;
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_factory_swapchain_hwnd(IDXGIFactory4 *iface,IUnknown *device,HWND hwnd,
+        const DXGI_SWAP_CHAIN_DESC1 *desc,const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen,
+        IDXGIOutput *output,IDXGISwapChain1 **out)
+{
+    return dxgi_factory_no_swapchain(out);
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_factory_swapchain_core(IDXGIFactory4 *iface,IUnknown *device,
+        IUnknown *window,const DXGI_SWAP_CHAIN_DESC1 *desc,IDXGIOutput *output,IDXGISwapChain1 **out)
+{
+    return dxgi_factory_no_swapchain(out);
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_factory_swapchain_composition(IDXGIFactory4 *iface,IUnknown *device,
+        const DXGI_SWAP_CHAIN_DESC1 *desc,IDXGIOutput *output,IDXGISwapChain1 **out)
+{
+    return dxgi_factory_no_swapchain(out);
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_factory_shared_luid(IDXGIFactory4 *iface,HANDLE resource,LUID *luid)
+{
+    if (!luid) return DXGI_ERROR_INVALID_CALL;
+    *luid=(LUID){0};
+    return DXGI_ERROR_UNSUPPORTED;
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_factory_register_window(IDXGIFactory4 *iface,HWND window,UINT msg,DWORD *cookie)
+{
+    if (!cookie) return DXGI_ERROR_INVALID_CALL;
+    *cookie=0;
+    return DXGI_ERROR_UNSUPPORTED;
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_factory_register_event(IDXGIFactory4 *iface,HANDLE event,DWORD *cookie)
+{
+    if (!cookie) return DXGI_ERROR_INVALID_CALL;
+    *cookie=0;
+    return DXGI_ERROR_UNSUPPORTED;
+}
+
+static void STDMETHODCALLTYPE dxgi_factory_unregister(IDXGIFactory4 *iface,DWORD cookie)
+{
+}
+
+static UINT STDMETHODCALLTYPE dxgi_factory_GetCreationFlags(IDXGIFactory4 *iface)
+{
+    return 0;
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_factory_enum_warp(IDXGIFactory4 *iface,REFIID iid,void **out)
+{
+    if (!out) return DXGI_ERROR_INVALID_CALL;
+    *out=NULL;
+    return DXGI_ERROR_NOT_FOUND;
+}
+
+#define PREFIX(method) .method=(__typeof__(((IDXGIFactory4Vtbl *)0)->method))dxgi_factory_##method
+static const IDXGIFactory4Vtbl factory_vtbl={
+    PREFIX(QueryInterface),PREFIX(AddRef),PREFIX(Release),
+    PREFIX(SetPrivateData),PREFIX(SetPrivateDataInterface),PREFIX(GetPrivateData),
+    PREFIX(GetParent),PREFIX(EnumAdapters),PREFIX(MakeWindowAssociation),
+    PREFIX(GetWindowAssociation),PREFIX(CreateSwapChain),PREFIX(CreateSoftwareAdapter),
+    PREFIX(EnumAdapters1),PREFIX(IsCurrent),
+    .IsWindowedStereoEnabled=dxgi_factory_stereo_enabled,
+    .CreateSwapChainForHwnd=dxgi_factory_swapchain_hwnd,
+    .CreateSwapChainForCoreWindow=dxgi_factory_swapchain_core,
+    .GetSharedResourceAdapterLuid=dxgi_factory_shared_luid,
+    .RegisterStereoStatusWindow=dxgi_factory_register_window,
+    .RegisterStereoStatusEvent=dxgi_factory_register_event,
+    .UnregisterStereoStatus=dxgi_factory_unregister,
+    .RegisterOcclusionStatusWindow=dxgi_factory_register_window,
+    .RegisterOcclusionStatusEvent=dxgi_factory_register_event,
+    .UnregisterOcclusionStatus=dxgi_factory_unregister,
+    .CreateSwapChainForComposition=dxgi_factory_swapchain_composition,
+    .GetCreationFlags=dxgi_factory_GetCreationFlags,
+    PREFIX(EnumAdapterByLuid),
+    .EnumWarpAdapter=dxgi_factory_enum_warp,
 };
+#undef PREFIX
 
 static HRESULT dxgi_factory_create(REFIID iid,void **out,BOOL extended)
 {
@@ -317,7 +403,7 @@ static HRESULT dxgi_factory_create(REFIID iid,void **out,BOOL extended)
 #endif
     struct dxgi_factory *factory=heap_alloc(sizeof(*factory));
     if (!factory) return E_OUTOFMEMORY;
-    factory->IDXGIFactory1_iface.lpVtbl=&factory_vtbl;
+    factory->IDXGIFactory1_iface.lpVtbl=(const IDXGIFactory1Vtbl *)&factory_vtbl;
     factory->refcount=1;
     factory->extended=extended;
     factory->snapshot=snapshot;

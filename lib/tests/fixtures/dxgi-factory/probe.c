@@ -117,11 +117,24 @@ void start(void)
     IDXGIFactory1 *factory;
     IDXGIAdapter1 *adapter=(void *)1;
     require(CreateDXGIFactory1(&IID_IDXGIFactory1,(void **)&factory)==S_OK,111);
-    IDXGIFactory1 *second=NULL;
-    require(CreateDXGIFactory2(0,&IID_IDXGIFactory1,(void **)&second)==S_OK &&
-            IDXGIFactory1_IsCurrent(second) && IDXGIFactory1_Release(second)==0,117);
-    IDXGIFactory2 *unsupported=(void *)1;
-    require(CreateDXGIFactory2(0,&IID_IDXGIFactory2,(void **)&unsupported)==E_NOINTERFACE && !unsupported,118);
+    IDXGIFactory4 *second=NULL;
+    require(CreateDXGIFactory2(0,&IID_IDXGIFactory4,(void **)&second)==S_OK &&
+            IDXGIFactory4_IsCurrent(second) && !IDXGIFactory4_GetCreationFlags(second) &&
+            !IDXGIFactory4_IsWindowedStereoEnabled(second),117);
+    IDXGIAdapter1 *by_luid=(void *)1;
+    const IID native_private_adapter={0x7abb6563,0x02bc,0x47c4,{0x8e,0xf9,0xac,0xc4,0x79,0x5e,0xdb,0xcf}};
+    require(IDXGIFactory4_EnumAdapterByLuid(second, ((LUID){1,1}),
+            &IID_IDXGIAdapter1, (void **)&by_luid)==DXGI_ERROR_NOT_FOUND && !by_luid,118);
+    if (kind)
+    {
+        require(IDXGIFactory4_EnumAdapterByLuid(second, ((LUID){1,0}),
+                &IID_IDXGIAdapter1, (void **)&by_luid)==S_OK,119);
+        IDXGIAdapter1_Release(by_luid);
+        require(IDXGIFactory4_EnumAdapterByLuid(second, ((LUID){1,0}),
+                &native_private_adapter, (void **)&by_luid)==E_NOINTERFACE && !by_luid,120);
+    }
+    require(IDXGIFactory4_EnumWarpAdapter(second,&IID_IDXGIAdapter1,(void **)&by_luid)==
+            DXGI_ERROR_NOT_FOUND && !by_luid && IDXGIFactory4_Release(second)==0,121);
     if (!kind)
         require(IDXGIFactory1_EnumAdapters1(factory,0,&adapter)==DXGI_ERROR_NOT_FOUND && !adapter,112);
     else
@@ -149,8 +162,8 @@ void start(void)
             IDXGIFactory_QueryInterface(plain,&IID_IDXGIFactory1,(void **)&legacy_extended)==E_NOINTERFACE &&
             !legacy_extended,64);
     require(IDXGIFactory_Release(plain)==0,65);
-    IDXGIFactory2 *future=(IDXGIFactory2 *)1;
-    require(IDXGIFactory1_QueryInterface(factory,&IID_IDXGIFactory2,(void **)&future)==E_NOINTERFACE && !future,67);
+    IDXGIFactory5 *future=(IDXGIFactory5 *)1;
+    require(IDXGIFactory1_QueryInterface(factory,&IID_IDXGIFactory5,(void **)&future)==E_NOINTERFACE && !future,67);
     IUnknown *unknown;
     require(IDXGIFactory1_QueryInterface(factory,&IID_IUnknown,(void **)&unknown)==S_OK &&
             unknown==(IUnknown *)factory,68);
@@ -182,6 +195,13 @@ void start(void)
     IDXGISwapChain *chain=(IDXGISwapChain *)1;
     require(IDXGIFactory1_CreateSwapChain(factory,NULL,NULL,&chain)==DXGI_ERROR_UNSUPPORTED && !chain,86);
     require(ExecuteDxgiSetAdapter(0,0,0)==S_OK && !IDXGIFactory1_IsCurrent(factory),87);
+    IDXGIFactory4 *factory4=NULL;
+    require(IDXGIFactory1_QueryInterface(factory,&IID_IDXGIFactory4,(void **)&factory4)==S_OK,94);
+    IDXGIAdapter1 *from_snapshot=NULL;
+    require(IDXGIFactory4_EnumAdapterByLuid(factory4,desc.AdapterLuid,
+            &IID_IDXGIAdapter1,(void **)&from_snapshot)==S_OK,95);
+    IDXGIAdapter1_Release(from_snapshot);
+    IDXGIFactory4_Release(factory4);
     require(IDXGIFactory1_Release(factory)==1,88); /* adapter owns the factory */
     require(IDXGIAdapter1_GetDesc1(adapter,&desc)==S_OK && desc.AdapterLuid.LowPart==low,89);
     require(IDXGIAdapter1_Release(adapter)==0 && test_refs==1,90);

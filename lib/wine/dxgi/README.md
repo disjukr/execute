@@ -11,9 +11,13 @@ On actual WebGPU fallback, DXGI reports `DXGI_ADAPTER_FLAG_SOFTWARE`.
 
 The Wine entry points `CreateDXGIFactory`, `CreateDXGIFactory1` and
 `CreateDXGIFactory2` share the browser snapshot. Factory interfaces extend
-through `IDXGIFactory1`, and adapter interfaces through `IDXGIAdapter4`:
+through `IDXGIFactory4` via the two newer creation functions, and adapter
+interfaces through `IDXGIAdapter4`:
 enumeration, descriptors, canonical IUnknown, factory parent and lifetime,
-private raw data and retained COM data, and generation-based `IsCurrent`.
+private raw data and retained COM data, generation-based `IsCurrent`, and
+`EnumAdapterByLuid` over the factory snapshot. A WebGPU software adapter is
+reported through normal enumeration. `EnumWarpAdapter` returns
+`DXGI_ERROR_NOT_FOUND` because the guest has no Windows WARP backend.
 Removing the active adapter invalidates old factory snapshots without
 releasing their adapters. The opt-in configuration hook is private and
 currently driven by the test; there is no automatic guest device-loss or
