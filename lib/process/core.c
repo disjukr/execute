@@ -43,6 +43,7 @@ struct guest_thread {
     uint64_t teb, stack_top, stack_limit, seh_root_entry;
     uint32_t pid, tid, return_value;
     uint32_t software_dispatching;
+    unsigned identification_level;
     uint64_t software_entry_pc, software_map_version;
     uint64_t icount, tsc_offset;
     unsigned wine_polls;
@@ -1023,7 +1024,7 @@ static uint32_t validate_alpc_attributes(uintptr_t attrs,unsigned *flags)
     return 0;
 }
 
-static uint32_t read_alpc_peer_settings(uintptr_t settings,uint64_t *maximum)
+static uint32_t read_alpc_peer_settings(uintptr_t settings,uint64_t *maximum,unsigned *identify)
 {
     if (!settings) return 0;
     struct { uint32_t flags,qos_length,level; uint8_t tracking,effective,padding[2]; uint64_t maximum; } peer;
@@ -1033,6 +1034,7 @@ static uint32_t read_alpc_peer_settings(uintptr_t settings,uint64_t *maximum)
     if ((peer.qos_length && peer.qos_length!=12) || peer.level>3 || peer.tracking>1 || peer.effective>1)
         return 0xc000000d;
     if (peer.maximum) *maximum=peer.maximum;
+    if (identify) *identify=(peer.flags&0x10000) && peer.level>=1;
     return 0;
 }
 
@@ -1084,7 +1086,8 @@ static uint32_t connect_native_alpc_port(uintptr_t output,uintptr_t name_ptr,uin
     uint32_t attrs,capacity,status;
     int64_t deadline;
     uint64_t maximum=ALPC_MESSAGE_MAX;
-    if ((status=read_alpc_peer_settings(settings,&maximum)) ||
+    unsigned identify=0;
+    if ((status=read_alpc_peer_settings(settings,&maximum,&identify)) ||
         (status=validate_alpc_attributes(attributes,&attrs)) ||
         (status=validate_alpc_message_attributes(send_attrs,receive_attrs)) ||
         (status=get_alpc_length(length,&capacity)) ||
@@ -1096,7 +1099,7 @@ static uint32_t connect_native_alpc_port(uintptr_t output,uintptr_t name_ptr,uin
         if (!guest_can_access(message,capacity,WRITE)) return 0xc0000005;
         if ((status=copy_alpc_message(message,bytes,capacity,&size))) return status;
     }
-    status=native_alpc_exchange(0,0,flags,attrs,name.address,name.length/2,0,maximum,deadline,bytes,size,capacity,result);
+    status=native_alpc_exchange(0,0,flags,attrs,name.address,name.length/2,identify,maximum,deadline,bytes,size,capacity,result);
     const uint64_t handle=status ? 0 : result[0];
     guest_write(output,&handle,8);
     if (!status && message) {
@@ -1117,7 +1120,7 @@ static uint32_t accept_native_alpc_port(uintptr_t output,uint64_t listener,unsig
     unsigned char bytes[ALPC_HEADER_SIZE];
     unsigned attrs,status,result[2]={0};
     uint64_t maximum=ALPC_MESSAGE_MAX;
-    if ((status=read_alpc_peer_settings(settings,&maximum)) ||
+    if ((status=read_alpc_peer_settings(settings,&maximum,NULL)) ||
         (status=validate_alpc_attributes(attributes,&attrs)) ||
         (status=validate_alpc_message_attributes(message_attrs,0))) return status;
     if (!guest_can_access(message,sizeof(bytes),READ)) return 0xc0000005;
@@ -3085,6 +3088,35 @@ static int step(int allow_breakpoint_dispatch) {
         regs.gpr[0]=wait_for_native_objects(regs.gpr[1],regs.gpr[2],regs.gpr[8],!!(uint8_t)regs.gpr[9],
                                             stack_argument(40));
         break;
+    case NT_ALPC_IDENTIFY_CLIENT: {
+        unsigned char header[ALPC_HEADER_SIZE];
+        unsigned result[2];
+        if (regs.gpr[1]>UINT32_MAX) regs.gpr[0]=0xc0000008;
+        else if (regs.gpr[8] || !regs.gpr[2]) regs.gpr[0]=0xc00000bb;
+        else if (!guest_can_access(regs.gpr[2],sizeof(header),READ)) regs.gpr[0]=0xc0000005;
+        else {
+            guest_read(header,regs.gpr[2],sizeof(header));
+            regs.gpr[0]=native_alpc_exchange(3,regs.gpr[1],0,0,0,0,0,0,0,header,sizeof(header),0,result);
+            if (!regs.gpr[0]) active->identification_level=1;
+        }
+        break;
+    }
+    case NT_OPEN_THREAD_TOKEN:
+        regs.gpr[0]=open_guest_thread_token(regs.gpr[1],regs.gpr[2],regs.gpr[9],active->identification_level);
+        break;
+    case NT_SET_THREAD_INFO: {
+        uint64_t handle;
+        if (regs.gpr[1]!=UINT64_MAX-1) regs.gpr[0]=0xc0000008;
+        else if ((unsigned)regs.gpr[2]!=5) regs.gpr[0]=0xc0000003;
+        else if ((unsigned)regs.gpr[9]!=sizeof(handle)) regs.gpr[0]=0xc0000004;
+        else if (!guest_can_access(regs.gpr[8],sizeof(handle),READ)) regs.gpr[0]=0xc0000005;
+        else {
+            guest_read(&handle,regs.gpr[8],sizeof(handle));
+            if (handle) regs.gpr[0]=0xc00000bb;
+            else { active->identification_level=0; regs.gpr[0]=0; }
+        }
+        break;
+    }
     case NT_ALPC_CREATE_PORT:
         regs.gpr[0]=create_native_alpc_port(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
         break;

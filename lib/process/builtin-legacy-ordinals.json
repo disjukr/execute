@@ -735,7 +735,10 @@
     ["EtwGetTraceEnableFlags","code"],
     ["EtwGetTraceLoggerHandle","code"],
     ["RtlCheckSandboxedToken","code"],
-    ["NtDeleteValueKey","code"]
+    ["NtDeleteValueKey","code"],
+    ["NtAlpcImpersonateClientOfPort","code"],
+    ["NtOpenThreadToken","code"],
+    ["NtSetInformationThread","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

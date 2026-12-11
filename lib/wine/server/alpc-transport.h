@@ -122,7 +122,8 @@ static struct alpc_port *new_alpc_peer(const struct alpc_port *listener,uint64_t
     return port;
 }
 
-EXPORT("connectAlpcPort") unsigned connect_alpc_port(unsigned tid,unsigned chars,unsigned attrs,unsigned length,uint64_t maximum)
+EXPORT("connectAlpcPort") unsigned connect_alpc_port(unsigned tid,unsigned chars,unsigned attrs,unsigned length,
+                                                    uint64_t maximum,unsigned identify)
 {
     current=get_ptid_entry(tid);
     if (!current) return STATUS_INVALID_CID;
@@ -143,6 +144,7 @@ EXPORT("connectAlpcPort") unsigned connect_alpc_port(unsigned tid,unsigned chars
     unsigned status=get_error();
     if (handle) {
         client->connection_id=next_alpc_message++;
+        client->allow_identification=identify;
         status=queue_alpc_message(listener,ALPC_CONNECT_REQUEST,client->connection_id,length);
         if (!status) {
             client->listener=listener;
@@ -151,6 +153,37 @@ EXPORT("connectAlpcPort") unsigned connect_alpc_port(unsigned tid,unsigned chars
     }
     result[0]=status ? 0 : handle;
     release_object(client);
+    return status;
+}
+
+static struct alpc_port *pending_alpc_client(struct alpc_port *listener)
+{
+    if (listener->type!=CONNECTION_PORT || listener->status==DISCONNECTED ||
+        alpc_buffer.header.type!=ALPC_CONNECT_REQUEST) return NULL;
+    struct alpc_port *candidate;
+    LIST_FOR_EACH_ENTRY(candidate,&listener->pending,struct alpc_port,pending_entry) {
+        if (candidate->connection_id==alpc_buffer.header.message_id &&
+            candidate->thread->process->id==alpc_buffer.header.process_id &&
+            candidate->thread->id==alpc_buffer.header.thread_id) return candidate;
+    }
+    return NULL;
+}
+
+/* The guest has one desktop identity. Only a pending connection from this
+ * process can supply its identification token to the receiving thread. */
+EXPORT("identifyAlpcClient") unsigned identify_alpc_client(unsigned tid,unsigned handle)
+{
+    current=get_ptid_entry(tid);
+    if (!current) return STATUS_INVALID_CID;
+    clear_error();
+    struct alpc_port *listener=(struct alpc_port *)get_handle_obj(current->process,handle,
+                                                                  ALPC_PORT_QUERY_STATE,&alpc_port_ops);
+    if (!listener) return get_error();
+    struct alpc_port *client=pending_alpc_client(listener);
+    unsigned status=STATUS_REPLY_MESSAGE_MISMATCH;
+    if (client) status=client->allow_identification && client->thread->process==current->process ?
+        STATUS_SUCCESS : STATUS_ACCESS_DENIED;
+    release_object(listener);
     return status;
 }
 
@@ -165,14 +198,8 @@ EXPORT("acceptAlpcPort") unsigned accept_alpc_port(unsigned tid,unsigned listene
     if (!listener) return get_error();
     unsigned status=STATUS_SUCCESS;
     obj_handle_t handle=0;
-    struct alpc_port *candidate,*client=NULL;
-    LIST_FOR_EACH_ENTRY(candidate,&listener->pending,struct alpc_port,pending_entry) {
-        if (candidate->connection_id==alpc_buffer.header.message_id &&
-            candidate->thread->process->id==alpc_buffer.header.process_id &&
-            candidate->thread->id==alpc_buffer.header.thread_id) { client=candidate; break; }
-    }
-    if (listener->type!=CONNECTION_PORT || listener->status==DISCONNECTED ||
-        !client || alpc_buffer.header.type!=ALPC_CONNECT_REQUEST) status=STATUS_INVALID_PARAMETER;
+    struct alpc_port *client=pending_alpc_client(listener);
+    if (!client) status=STATUS_INVALID_PARAMETER;
     else if (!accept) {
         detach_alpc_connection(client);
         client->status=REFUSED;
