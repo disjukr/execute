@@ -258,7 +258,8 @@ enum guest_message_action {
     GUEST_MESSAGE_POST = 2,
     GUEST_MESSAGE_SET_TIMER = 3,
     GUEST_MESSAGE_KILL_TIMER = 4,
-    GUEST_MESSAGE_NOTIFY = 5
+    GUEST_MESSAGE_NOTIFY = 5,
+    GUEST_MESSAGE_POST_THREAD = 6
 };
 enum guest_ole_text_drop {
     GUEST_OLE_TEXT_DROP_REGISTER = 0,

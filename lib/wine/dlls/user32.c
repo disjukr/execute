@@ -105,6 +105,13 @@ HWND ChangeGuestFocus(HWND hwnd);
 HWND WINAPI SetFocus(HWND hwnd) { return ChangeGuestFocus(hwnd); }
 BOOL WINAPI GetKeyboardState(BYTE *state) { return ReadGuestKeyboardState(state); }
 SHORT WINAPI GetKeyState(INT key) { return ReadGuestKeyState(key); }
+SHORT WINAPI GetAsyncKeyState(INT key)
+{
+    if ((UINT)key>=256) return 0;
+    unsigned state=GuiRequest(NULL,GUI_KEYBOARD_STATE,GUEST_ASYNC_KEYBOARD_BASE+key,NULL);
+    if (state>255) return 0;
+    return ((state&0x80)<<8)|((state&0x40)>>6);
+}
 HWND WINAPI GetDesktopWindow(void)
 {
     return (HWND)WindowQuery(NULL,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_DESKTOP);
@@ -1782,7 +1789,7 @@ BOOL WINAPI PeekMessageW(MSG *msg,HWND filter,UINT first,UINT last,UINT flags)
 }
 
 #include "wine-user32-pointer-messages.inc"
-BOOL WINAPI PostMessageW(HWND hwnd,UINT message,WPARAM wparam,LPARAM lparam)
+static BOOL post_guest_message(HWND target,unsigned action,UINT message,WPARAM wparam,LPARAM lparam)
 {
     if (message>0xffff) {
         SetLastError(ERROR_INVALID_PARAMETER);
@@ -1792,15 +1799,25 @@ BOOL WINAPI PostMessageW(HWND hwnd,UINT message,WPARAM wparam,LPARAM lparam)
         SetLastError(ERROR_MESSAGE_SYNC_ONLY);
         return FALSE;
     }
-    if (hwnd==HWND_BROADCAST || hwnd==(HWND)(LONG_PTR)-1) {
+    if (action==GUEST_MESSAGE_POST && (target==HWND_BROADCAST || target==(HWND)(LONG_PTR)-1)) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
     }
     unsigned args[]={message,(unsigned)wparam,(unsigned)((UINT64)wparam>>32),
         (unsigned)lparam,(unsigned)((UINT64)lparam>>32)};
-    unsigned error=GuiRequest(hwnd,GUI_GUEST_MESSAGE,GUEST_MESSAGE_POST,args);
+    unsigned error=GuiRequest(target,GUI_GUEST_MESSAGE,action,args);
     if (error) SetLastError(error>=0xc0000000 ? RtlNtStatusToDosError(error) : error);
     return !error;
+}
+
+BOOL WINAPI PostMessageW(HWND hwnd,UINT message,WPARAM wparam,LPARAM lparam)
+{
+    return post_guest_message(hwnd,GUEST_MESSAGE_POST,message,wparam,lparam);
+}
+
+BOOL WINAPI PostThreadMessageW(DWORD tid,UINT message,WPARAM wparam,LPARAM lparam)
+{
+    return post_guest_message((HWND)(ULONG_PTR)tid,GUEST_MESSAGE_POST_THREAD,message,wparam,lparam);
 }
 
 /* The Wine queue stores the guest TIMERPROC as the opaque WM_TIMER value.

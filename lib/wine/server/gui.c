@@ -2149,6 +2149,21 @@ EXPORT("postGuestMessage") unsigned post_guest_message(unsigned tid,unsigned hwn
     return get_error();
 }
 
+EXPORT("postGuestThreadMessage") unsigned post_guest_thread_message(unsigned tid,unsigned target_tid,
+                                                                   unsigned message,uint64_t wparam,uint64_t lparam)
+{
+    struct object *caller=get_ptid_entry(tid),*target=get_ptid_entry(target_tid);
+    if (!caller || caller->ops!=&thread_ops || !target || target->ops!=&thread_ops)
+        return ERROR_INVALID_THREAD_ID;
+    current=(struct thread *)caller;
+    struct thread *receiver=(struct thread *)target;
+    if (receiver->process!=current->process) return ERROR_ACCESS_DENIED;
+    if (!receiver->queue) return ERROR_INVALID_THREAD_ID;
+    clear_error();
+    post_guest_to_thread(receiver,0,message,wparam,lparam);
+    return get_error();
+}
+
 EXPORT("setGuestTimer") unsigned set_guest_timer(unsigned tid,unsigned hwnd,uint64_t id,unsigned rate,uint64_t callback)
 {
     current=get_ptid_entry(tid);

@@ -12,6 +12,17 @@ static void CALLBACK queue_probe_reply(HWND hwnd,UINT msg,ULONG_PTR data,LRESULT
     if (hwnd!=queue_probe_window || msg!=WM_APP || data!=0x12345678 || result!=700) ExitProcess(65);
     queue_callback_count++;
 }
+static DWORD WINAPI queue_probe_worker(void *ready)
+{
+    MSG message;
+    if (!IsGUIThread(TRUE) || !SetEvent(ready)) ExitProcess(73);
+    if (GetMessageW(&message,NULL,0,0)!=1 ||
+        message.hwnd || message.message!=WM_APP+4 ||
+        message.wParam!=(WPARAM)0x123456789abcdef0ULL || message.lParam!=(LPARAM)-0x123456789LL)
+        ExitProcess(74);
+    return 42;
+}
+
 static void check_user32_message_queue(void)
 {
     if (!IsGUIThread(TRUE) || !IsGUIThread(FALSE)) ExitProcess(60);
@@ -31,6 +42,24 @@ static void check_user32_message_queue(void)
         !CloseHandle(event)) ExitProcess(72);
     MSG message;
     if (!PeekMessageW(&message,NULL,WM_APP,WM_APP,PM_REMOVE) || GetQueueStatus(QS_POSTMESSAGE)) ExitProcess(66);
+    SetLastError(123);
+    if (GetAsyncKeyState(-1) || GetAsyncKeyState(256) || GetLastError()!=123 ||
+        !PostThreadMessageW(GetCurrentThreadId(),WM_APP+4,37,-42) ||
+        !PeekMessageW(&message,(HWND)(LONG_PTR)-1,WM_APP+4,WM_APP+4,PM_REMOVE) ||
+        message.hwnd || message.wParam!=37 || message.lParam!=-42 ||
+        PostThreadMessageW(GetCurrentThreadId(),WM_SETTEXT,0,(LPARAM)L"pointer") ||
+        GetLastError()!=ERROR_MESSAGE_SYNC_ONLY ||
+        PostThreadMessageW(~0u,WM_APP+4,0,0) || GetLastError()!=ERROR_INVALID_THREAD_ID)
+        ExitProcess(75);
+    HANDLE ready=CreateEventW(NULL,FALSE,FALSE,NULL);
+    DWORD tid,worker_result;
+    HANDLE worker=ready ? CreateThread(NULL,0,queue_probe_worker,ready,0,&tid) : NULL;
+    if (!worker || WaitForSingleObject(ready,3000)!=WAIT_OBJECT_0 ||
+        !PostThreadMessageW(tid,WM_APP+4,(WPARAM)0x123456789abcdef0ULL,(LPARAM)-0x123456789LL) ||
+        WaitForSingleObject(worker,3000)!=WAIT_OBJECT_0 ||
+        !GetExitCodeThread(worker,&worker_result) || worker_result!=42 ||
+        !CloseHandle(worker) || !CloseHandle(ready))
+        ExitProcess(76);
     WNDCLASSW cls={.lpfnWndProc=queue_probe_proc,.lpszClassName=L"Queue and callback"};
     if (!RegisterClassW(&cls)) ExitProcess(67);
     queue_probe_window=CreateWindowExW(0,cls.lpszClassName,L"",WS_POPUP,5,5,80,60,NULL,NULL,NULL,NULL);

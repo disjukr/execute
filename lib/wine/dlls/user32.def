@@ -254,6 +254,8 @@ GetPointerInputTransform=execute_GetPointerInputTransform @251
 GetPointerFrameInfoHistory @252
 GetRawPointerDeviceData @253
 GetRawInputDeviceList @254
+GetAsyncKeyState @255
+PostThreadMessageW @256
 GetProcessUIContextInformation @2521
 ExecuteTransformPointDpi @2557 NONAME
 ExecuteIsShellManagedWindow @2574 NONAME
