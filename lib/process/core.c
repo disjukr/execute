@@ -2799,6 +2799,9 @@ static int step(int allow_breakpoint_dispatch) {
     case NT_OPEN_QUERY_TOKEN:
         regs.gpr[0]=open_guest_query_token(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
         break;
+    case NT_CHECK_SANDBOXED_TOKEN:
+        regs.gpr[0]=check_guest_sandboxed_token(regs.gpr[1],regs.gpr[2]);
+        break;
     case NT_QUERY_TOKEN:
         regs.gpr[0]=query_guest_token(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
         break;

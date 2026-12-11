@@ -725,7 +725,8 @@
     ["EtwGetTraceEnableLevel","code"],
     ["EtwLogTraceEvent","code"],
     ["EtwGetTraceEnableFlags","code"],
-    ["EtwGetTraceLoggerHandle","code"]
+    ["EtwGetTraceLoggerHandle","code"],
+    ["RtlCheckSandboxedToken","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

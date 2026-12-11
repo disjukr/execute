@@ -383,18 +383,39 @@ static NTSTATUS guest_token_groups(uintptr_t output, unsigned capacity, uintptr_
     return STATUS_SUCCESS;
 }
 
+/* The desktop guest has a single unrestricted primary identity. The
+ * effective token is the same since guest threads cannot impersonate. */
+static NTSTATUS guest_token_query_access(uint64_t handle, unsigned kind)
+{
+    if (kind==TokenIsSandboxed && (handle==(uint64_t)-6 || handle==(uint64_t)-4)) return STATUS_SUCCESS;
+    if (handle==(uint64_t)-4) return STATUS_NOT_SUPPORTED;
+    for (const struct guest_query_token *token=guest_query_tokens;token;token=token->next)
+        if (token->handle==handle) return token->access&TOKEN_QUERY ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
+    return STATUS_INVALID_HANDLE;
+}
+
+uint32_t check_guest_sandboxed_token(uint64_t handle, uintptr_t output)
+{
+    begin_mapping();
+    NTSTATUS status=STATUS_ACCESS_VIOLATION;
+    if (guest_can_access(output,1,WRITE)) {
+        const BOOLEAN sandboxed=FALSE;
+        guest_write(output,&sandboxed,sizeof(sandboxed));
+        status=guest_token_query_access(handle ? handle : (uint64_t)-6,TokenIsSandboxed);
+    }
+    end_mapping();
+    return status;
+}
+
 uint32_t query_guest_token(uint64_t handle, unsigned kind, uintptr_t output, unsigned capacity, uintptr_t returned)
 {
     begin_mapping();
-    struct guest_query_token *token=guest_query_tokens;
-    while (token && token->handle!=handle) token=token->next;
-    NTSTATUS status=handle==(uint64_t)-4 ? STATUS_NOT_SUPPORTED : STATUS_INVALID_HANDLE;
-    if (token && !(token->access&TOKEN_QUERY)) status=STATUS_ACCESS_DENIED;
-    else if (token) {
+    NTSTATUS status=guest_token_query_access(handle,kind);
+    if (!status) {
         status=STATUS_NOT_SUPPORTED;
         if (kind==TokenGroups) status=guest_token_groups(output,capacity,returned);
         else if (kind==TokenSessionId || kind==TokenIsAppContainer || kind==TokenPrivateNameSpace ||
-            kind==TokenBnoIsolation) {
+            kind==TokenBnoIsolation || kind==TokenIsSandboxed) {
             const ULONG needed=kind==TokenBnoIsolation ? 16 : 4;
             /* No nested BNO isolation inside this isolated guest server. */
             const uint64_t metadata[2]={0,0};
