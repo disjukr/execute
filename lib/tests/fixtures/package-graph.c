@@ -96,6 +96,21 @@ void start(void)
         ExitProcess(15);
     LONG status=id(&length,NULL);
     check_package_claims(status!=APPMODEL_ERROR_NO_PACKAGE,head);
+    for (unsigned app=0;app<2;++app) {
+        LONG (WINAPI *name)(HANDLE,UINT32 *,WCHAR *)=(void *)GetProcAddress(base,
+            app ? "GetApplicationUserModelId" : "GetPackageFamilyName");
+        WCHAR result[128];
+        UINT32 n=0;
+        if (!name || name(NULL,&n,NULL)!=ERROR_INVALID_HANDLE ||
+            name(GetCurrentProcess(),NULL,NULL)!=ERROR_INVALID_PARAMETER) ExitProcess(36);
+        LONG code=name(GetCurrentProcess(),&n,NULL);
+        if (status==APPMODEL_ERROR_NO_PACKAGE) {
+            if (code!=(app ? APPMODEL_ERROR_NO_APPLICATION : APPMODEL_ERROR_NO_PACKAGE)) ExitProcess(37);
+        } else if (code!=ERROR_INSUFFICIENT_BUFFER || !n || n>ARRAYSIZE(result) ||
+            name(GetCurrentProcess(),&n,result) ||
+            !equal(result,app ? L"Fixture.Package_123456789abcd!Main" : L"Fixture.Package_123456789abcd"))
+            ExitProcess(38);
+    }
     if (is_msix(L"fixture.package_1.2.3.4_X64__123456789abcd",&format) ||
         format!=(status!=APPMODEL_ERROR_NO_PACKAGE)) ExitProcess(26);
     if (is_msix(L"Fixture.Framework_1.0.0.0_x64__123456789abcd",&format) || format) ExitProcess(27);

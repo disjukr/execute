@@ -457,6 +457,31 @@ LONG WINAPI GetCurrentPackageFamilyName(UINT32 *length,WCHAR *output)
     return current_package_name(6,length,output);
 }
 
+/* Launch identity belongs to this process. Never return it for another
+ * process whose package registration the guest cannot inspect. */
+static LONG process_package_name(HANDLE process,UINT operation,UINT32 *length,WCHAR *output)
+{
+    if (!length || (*length && !output)) return ERROR_INVALID_PARAMETER;
+    if (!process) return ERROR_INVALID_HANDLE;
+    if (process!=GetCurrentProcess()) {
+        DWORD saved=GetLastError(),id=GetProcessId(process),error=GetLastError();
+        SetLastError(saved);
+        if (!id) return error;
+        if (id!=GetCurrentProcessId()) return ERROR_NOT_SUPPORTED;
+    }
+    return current_package_name(operation,length,output);
+}
+
+LONG WINAPI GetApplicationUserModelId(HANDLE process,UINT32 *length,WCHAR *output)
+{
+    return process_package_name(process,3,length,output);
+}
+
+LONG WINAPI GetPackageFamilyName(HANDLE process,UINT32 *length,WCHAR *output)
+{
+    return process_package_name(process,6,length,output);
+}
+
 LSTATUS WINAPI execute_RegGetValueW(HKEY,LPCWSTR,LPCWSTR,DWORD,LPDWORD,LPVOID,LPDWORD);
 const WCHAR *kernelbase_system_root(void);
 

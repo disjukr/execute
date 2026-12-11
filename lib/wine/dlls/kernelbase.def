@@ -562,3 +562,5 @@ ExecuteRtlNtPathNameToDosPathName @623
 ExecuteRtlFormatCurrentUserKeyPath @624
 IsCharAlphaNumericA @630
 GetStringScripts @631
+GetApplicationUserModelId @632
+GetPackageFamilyName @633
