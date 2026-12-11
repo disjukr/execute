@@ -107,12 +107,13 @@ static unsigned queue_alpc_message(struct alpc_port *receiver,unsigned type,unsi
     return STATUS_SUCCESS;
 }
 
-static struct alpc_port *new_alpc_peer(const struct alpc_port *listener)
+static struct alpc_port *new_alpc_peer(const struct alpc_port *listener,uint64_t maximum)
 {
     struct alpc_port *port=alloc_object(&alpc_port_ops);
     if (!port) return NULL;
     const struct alpc_port_init_data args={
-        .type=COMMUNICATION_PORT,.flags=listener->flags,.max_msg_len=listener->max_msg_len,
+        .type=COMMUNICATION_PORT,.flags=listener->flags,
+        .max_msg_len=maximum<listener->max_msg_len ? maximum : listener->max_msg_len,
     };
     if (!initialize_guest_alpc_port(&port->obj,&args)) {
         release_object(port);
@@ -121,7 +122,7 @@ static struct alpc_port *new_alpc_peer(const struct alpc_port *listener)
     return port;
 }
 
-EXPORT("connectAlpcPort") unsigned connect_alpc_port(unsigned tid,unsigned chars,unsigned attrs,unsigned length)
+EXPORT("connectAlpcPort") unsigned connect_alpc_port(unsigned tid,unsigned chars,unsigned attrs,unsigned length,uint64_t maximum)
 {
     current=get_ptid_entry(tid);
     if (!current) return STATUS_INVALID_CID;
@@ -136,7 +137,7 @@ EXPORT("connectAlpcPort") unsigned connect_alpc_port(unsigned tid,unsigned chars
     }
     if (!listener) return STATUS_OBJECT_NAME_NOT_FOUND;
     if (listener->status==DISCONNECTED) return STATUS_PORT_DISCONNECTED;
-    struct alpc_port *client=new_alpc_peer(listener);
+    struct alpc_port *client=new_alpc_peer(listener,maximum);
     if (!client) return get_error();
     obj_handle_t handle=alloc_handle_no_access_check(current->process,client,ALPC_PORT_ALL_ACCESS,attrs&2);
     unsigned status=get_error();
@@ -154,7 +155,7 @@ EXPORT("connectAlpcPort") unsigned connect_alpc_port(unsigned tid,unsigned chars
 }
 
 EXPORT("acceptAlpcPort") unsigned accept_alpc_port(unsigned tid,unsigned listener_handle,
-                                                 unsigned attrs,unsigned accept,uint64_t context)
+                                                 unsigned attrs,unsigned accept,uint64_t context,uint64_t maximum)
 {
     current=get_ptid_entry(tid);
     if (!current) return STATUS_INVALID_CID;
@@ -177,7 +178,7 @@ EXPORT("acceptAlpcPort") unsigned accept_alpc_port(unsigned tid,unsigned listene
         client->status=REFUSED;
         signal_sync(client->ready);
     } else {
-        struct alpc_port *port=new_alpc_peer(listener);
+        struct alpc_port *port=new_alpc_peer(listener,maximum);
         if (port) {
             handle=alloc_handle_no_access_check(current->process,port,ALPC_PORT_ALL_ACCESS,attrs&2);
             if (handle) {

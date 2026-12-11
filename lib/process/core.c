@@ -985,7 +985,7 @@ static uint32_t query_native_alpc_port(uint64_t handle,unsigned kind,uintptr_t o
 enum { ALPC_HEADER_SIZE=40, ALPC_MESSAGE_MAX=65535 };
 __attribute__((import_module("browser"),import_name("nativeAlpcExchange")))
 unsigned native_alpc_exchange(unsigned operation,unsigned handle,unsigned flags,unsigned attrs,uint64_t name,
-    unsigned chars,uint64_t context,int64_t deadline,void *bytes,unsigned length,unsigned capacity,unsigned *result);
+    unsigned chars,uint64_t context,uint64_t maximum,int64_t deadline,void *bytes,unsigned length,unsigned capacity,unsigned *result);
 
 static uint32_t get_alpc_length(uintptr_t pointer,uint32_t *length)
 {
@@ -1023,14 +1023,35 @@ static uint32_t validate_alpc_attributes(uintptr_t attrs,unsigned *flags)
     return 0;
 }
 
+static uint32_t read_alpc_peer_settings(uintptr_t settings,uint64_t *maximum)
+{
+    if (!settings) return 0;
+    struct { uint32_t flags,qos_length,level; uint8_t tracking,effective,padding[2]; uint64_t maximum; } peer;
+    if (!guest_can_access(settings,72,READ)) return 0xc0000005;
+    guest_read(&peer,settings,sizeof(peer));
+    if (peer.flags&~0x70000u) return 0xc00000bb;
+    if ((peer.qos_length && peer.qos_length!=12) || peer.level>3 || peer.tracking>1 || peer.effective>1)
+        return 0xc000000d;
+    if (peer.maximum) *maximum=peer.maximum;
+    return 0;
+}
+
 static uint32_t validate_alpc_message_attributes(uintptr_t send,uintptr_t receive)
 {
     if (receive && !guest_can_access(receive+4,4,WRITE)) return 0xc0000005;
     if (send) {
         if (!guest_can_access(send,8,READ)) return 0xc0000005;
-        uint32_t valid;
-        guest_read(&valid,send+4,4);
-        if (valid) return 0xc00000bb;
+        uint32_t masks[2];
+        guest_read(masks,send,8);
+        if (masks[1]&~masks[0]) return 0xc000000d;
+        if (masks[1]) {
+            /* Only the default security context is meaningful in a single-identity guest. */
+            if (masks[1]!=0x80000000u) return 0xc00000bb;
+            struct { uint32_t flags,pad; uint64_t qos,context; } security;
+            if (!guest_can_access(send+8,sizeof(security),READ)) return 0xc0000005;
+            guest_read(&security,send+8,sizeof(security));
+            if (security.flags || security.qos || security.context!=UINT64_MAX-1) return 0xc00000bb;
+        }
     }
     return 0;
 }
@@ -1056,13 +1077,15 @@ static uint32_t connect_native_alpc_port(uintptr_t output,uintptr_t name_ptr,uin
     uintptr_t receive_attrs,uintptr_t timeout)
 {
     if (!guest_can_access(output,8,WRITE)) return 0xc0000005;
-    if (settings || required_sid || (flags&~0x20000u)) return 0xc00000bb;
+    if (required_sid || (flags&~0x20000u)) return 0xc00000bb;
     if (!!message!=!!length) return 0xc000000d;
     struct native_unicode_arg name;
     if (!read_native_unicode(name_ptr,&name)) return 0xc0000005;
     uint32_t attrs,capacity,status;
     int64_t deadline;
-    if ((status=validate_alpc_attributes(attributes,&attrs)) ||
+    uint64_t maximum=ALPC_MESSAGE_MAX;
+    if ((status=read_alpc_peer_settings(settings,&maximum)) ||
+        (status=validate_alpc_attributes(attributes,&attrs)) ||
         (status=validate_alpc_message_attributes(send_attrs,receive_attrs)) ||
         (status=get_alpc_length(length,&capacity)) ||
         (status=read_alpc_deadline(timeout,&deadline))) return status;
@@ -1073,7 +1096,7 @@ static uint32_t connect_native_alpc_port(uintptr_t output,uintptr_t name_ptr,uin
         if (!guest_can_access(message,capacity,WRITE)) return 0xc0000005;
         if ((status=copy_alpc_message(message,bytes,capacity,&size))) return status;
     }
-    status=native_alpc_exchange(0,0,flags,attrs,name.address,name.length/2,0,deadline,bytes,size,capacity,result);
+    status=native_alpc_exchange(0,0,flags,attrs,name.address,name.length/2,0,maximum,deadline,bytes,size,capacity,result);
     const uint64_t handle=status ? 0 : result[0];
     guest_write(output,&handle,8);
     if (!status && message) {
@@ -1090,14 +1113,16 @@ static uint32_t accept_native_alpc_port(uintptr_t output,uint64_t listener,unsig
 {
     if (listener>UINT32_MAX) return 0xc0000008;
     if (!guest_can_access(output,8,WRITE)) return 0xc0000005;
-    if (flags || settings) return 0xc00000bb;
+    if (flags) return 0xc00000bb;
     unsigned char bytes[ALPC_HEADER_SIZE];
     unsigned attrs,status,result[2]={0};
-    if ((status=validate_alpc_attributes(attributes,&attrs)) ||
+    uint64_t maximum=ALPC_MESSAGE_MAX;
+    if ((status=read_alpc_peer_settings(settings,&maximum)) ||
+        (status=validate_alpc_attributes(attributes,&attrs)) ||
         (status=validate_alpc_message_attributes(message_attrs,0))) return status;
     if (!guest_can_access(message,sizeof(bytes),READ)) return 0xc0000005;
     guest_read(bytes,message,sizeof(bytes));
-    status=native_alpc_exchange(1,listener,accept,attrs,0,0,context,0,bytes,sizeof(bytes),0,result);
+    status=native_alpc_exchange(1,listener,accept,attrs,0,0,context,maximum,0,bytes,sizeof(bytes),0,result);
     const uint64_t handle=status ? 0 : result[0];
     guest_write(output,&handle,8);
     return status;
@@ -1117,7 +1142,7 @@ static uint32_t send_receive_native_alpc_port(uint64_t handle,unsigned flags,uin
         (status=read_alpc_deadline(timeout,&deadline))) return status;
     if (receive && capacity && !guest_can_access(receive,capacity,WRITE)) return 0xc0000005;
     if (send && (status=copy_alpc_message(send,bytes,sizeof(bytes),&size))) return status;
-    status=native_alpc_exchange(2,handle,flags,!!receive,0,0,0,deadline,bytes,size,capacity,result);
+    status=native_alpc_exchange(2,handle,flags,!!receive,0,0,0,0,deadline,bytes,size,capacity,result);
     if (receive && (!status || status==0xc0000023)) {
         const uint64_t received=result[1];
         guest_write(length,&received,8);

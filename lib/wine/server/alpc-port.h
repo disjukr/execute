@@ -36,10 +36,13 @@ EXPORT("createAlpcPort") unsigned create_alpc_port(unsigned tid,unsigned attrs,u
         return STATUS_INVALID_PARAMETER;
     clear_error();
     if (chars) {
-        static const WCHAR prefix[]={'\\','R','P','C',' ','C','o','n','t','r','o','l','\\'};
-        const unsigned prefix_chars=sizeof(prefix)/sizeof(prefix[0]);
-        if (chars<=prefix_chars || !mutant_name_equal(guest_mutant_buffer,prefix,prefix_chars,attrs&0x40))
-            return STATUS_OBJECT_PATH_NOT_FOUND;
+        static const WCHAR rpc[]=L"\\RPC Control\\", base[]=L"\\BaseNamedObjects\\";
+        unsigned prefix_chars;
+        if (chars>ARRAY_SIZE(rpc)-1 && mutant_name_equal(guest_mutant_buffer,rpc,ARRAY_SIZE(rpc)-1,attrs&0x40))
+            prefix_chars=ARRAY_SIZE(rpc)-1;
+        else if (chars>ARRAY_SIZE(base)-1 && mutant_name_equal(guest_mutant_buffer,base,ARRAY_SIZE(base)-1,attrs&0x40))
+            prefix_chars=ARRAY_SIZE(base)-1;
+        else return STATUS_OBJECT_PATH_NOT_FOUND;
         for (unsigned i=prefix_chars;i<chars;++i)
             if (!guest_mutant_buffer[i] || guest_mutant_buffer[i]=='\\' || guest_mutant_buffer[i]=='/')
                 return STATUS_OBJECT_NAME_INVALID;

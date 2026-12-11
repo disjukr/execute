@@ -11,7 +11,7 @@ static LONG (WINAPI *connect_alpc)(HANDLE *,void *,void *,void *,DWORD,void *,
     struct transport_message *,SIZE_T *,void *,void *,LARGE_INTEGER *);
 static LONG (WINAPI *exchange_alpc)(HANDLE,DWORD,struct transport_message *,void *,
     struct transport_message *,SIZE_T *,void *,LARGE_INTEGER *);
-static const WCHAR transport_port_name[]=L"\\RPC Control\\ExecuteGuestAlpcTransport";
+static const WCHAR transport_port_name[]=L"\\BaseNamedObjects\\ExecuteGuestAlpcTransport";
 
 static DWORD WINAPI run_alpc_client(void *unused)
 {
@@ -20,7 +20,17 @@ static DWORD WINAPI run_alpc_client(void *unused)
     struct transport_message record={.total_length=40};
     HANDLE client=NULL;
     SIZE_T size=40;
-    if (connect_alpc(&client,&name,NULL,NULL,0,NULL,&record,&size,NULL,NULL,&timeout) ||
+    struct {
+        ULONG flags;
+        SECURITY_QUALITY_OF_SERVICE qos;
+        SIZE_T maximum,reserved[6];
+    } settings={0x70000,{sizeof(SECURITY_QUALITY_OF_SERVICE),SecurityIdentification},sizeof(record)};
+    struct {
+        ULONG allocated,valid,flags,padding;
+        void *qos;
+        HANDLE context;
+    } security={0x80000000,0x80000000,0,0,NULL,(HANDLE)-2};
+    if (connect_alpc(&client,&name,NULL,&settings,0x20000,NULL,&record,&size,&security,NULL,&timeout) ||
         !client || size!=40 || record.type!=2 || !record.id) ExitProcess(169);
     record=(struct transport_message){.data_length=4,.total_length=44,.data=0xaabbccdd};
     if (exchange_alpc(client,0,&record,NULL,NULL,NULL,NULL,NULL)) ExitProcess(170);
