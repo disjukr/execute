@@ -290,7 +290,8 @@
     ["GetCurrentPackageFamilyName","kernelbase.GetCurrentPackageFamilyName"],
     ["GetConsoleMode","kernelbase.GetConsoleMode"],
     ["GetConsoleOutputCP","kernelbase.GetConsoleOutputCP"],
-    ["WriteConsoleW","kernelbase.WriteConsoleW"]
+    ["WriteConsoleW","kernelbase.WriteConsoleW"],
+    ["CreateProcessAsUserW","code"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

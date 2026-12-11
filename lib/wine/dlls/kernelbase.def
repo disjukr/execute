@@ -308,3 +308,4 @@ PackageFamilyNameFromFullName @302
 PackageIdFromFullName @303
 GetCurrentPackageFamilyName @304
 GetSystemMetadataPathForPackage @308
+CreateProcessAsUserW=kernel32.CreateProcessAsUserW @309

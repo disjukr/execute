@@ -1,5 +1,30 @@
 #include <windows.h>
 __declspec(dllimport) int _cputs(const char *);
+
+static void check_process_primary_token(void)
+{
+    HMODULE advapi=LoadLibraryW(L"advapi32.dll");
+    BOOL (WINAPI *open_token)(HANDLE,DWORD,HANDLE *)=(void *)GetProcAddress(advapi,"OpenProcessToken");
+    BOOL (WINAPI *create)(HANDLE,LPCWSTR,LPWSTR,SECURITY_ATTRIBUTES *,SECURITY_ATTRIBUTES *,
+        BOOL,DWORD,void *,LPCWSTR,STARTUPINFOW *,PROCESS_INFORMATION *)=
+        (void *)GetProcAddress(advapi,"CreateProcessAsUserW");
+    HANDLE query,primary;
+    WCHAR command[]=L"@";
+    STARTUPINFOW startup={sizeof(startup)};
+    PROCESS_INFORMATION child;
+    if (!open_token || !create || !open_token(GetCurrentProcess(),TOKEN_QUERY,&query) ||
+        !open_token(GetCurrentProcess(),MAXIMUM_ALLOWED,&primary)) ExitProcess(13);
+    if (create(query,L"family.exe",command,NULL,NULL,FALSE,0,NULL,NULL,&startup,&child) ||
+        GetLastError()!=ERROR_ACCESS_DENIED || !CloseHandle(query)) ExitProcess(14);
+    if (create(query,L"family.exe",command,NULL,NULL,FALSE,0,NULL,NULL,&startup,&child) ||
+        GetLastError()!=ERROR_INVALID_HANDLE) ExitProcess(15);
+    if (!create(primary,L"family.exe",command,NULL,NULL,FALSE,0,NULL,NULL,&startup,&child) ||
+        !CloseHandle(primary) || WaitForSingleObject(child.hProcess,5000)!=WAIT_OBJECT_0) ExitProcess(16);
+    DWORD id=0;
+    if (!GetExitCodeProcess(child.hProcess,&id) || !id || id==GetCurrentProcessId() ||
+        id!=child.dwProcessId || !CloseHandle(child.hThread) || !CloseHandle(child.hProcess)) ExitProcess(17);
+}
+
 void start(void)
 {
     STARTUPINFOW si = {sizeof(si)};
@@ -40,6 +65,7 @@ void start(void)
         !GetExitCodeProcess(child.hProcess,&identity) || identity != child.dwThreadId) ExitProcess(12);
     CloseHandle(child.hThread);
     CloseHandle(child.hProcess);
+    check_process_primary_token();
     _cputs("parent done\n");
     ExitProcess(code);
 }

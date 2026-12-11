@@ -318,12 +318,14 @@ uint32_t connect_guest_base_server(uintptr_t peb, unsigned server, uintptr_t inp
     return STATUS_SUCCESS;
 }
 
-/* Query-only handles for this guest's default desktop identity. This profile
- * has one isolated guest session, no AppContainer or token-private directory
- * within that session, and does not expose credentials, SIDs or privileges. */
+/* Handles to the current guest primary identity live in this process's
+ * linear memory. Assignment is limited to child creation in the same guest
+ * session. The runtime exposes neither credentials nor a host token. */
+static const unsigned guest_primary_access=TOKEN_QUERY|TOKEN_DUPLICATE|TOKEN_ASSIGN_PRIMARY;
 struct guest_query_token {
     struct guest_query_token *next;
     uint64_t handle;
+    unsigned access;
 };
 static struct guest_query_token *guest_query_tokens;
 static uint64_t token_serial;
@@ -333,8 +335,8 @@ uint32_t open_guest_query_token(uint64_t process, unsigned access, uintptr_t out
     if (process!=UINT64_MAX) return STATUS_INVALID_HANDLE;
     /* MAXIMUM_ALLOWED selects the available rights on this guest object.
      * Explicit requests for additional rights must still fail. */
-    if (access != TOKEN_QUERY && access != MAXIMUM_ALLOWED &&
-        access != (MAXIMUM_ALLOWED | TOKEN_QUERY)) return STATUS_ACCESS_DENIED;
+    if (access & ~(MAXIMUM_ALLOWED|guest_primary_access)) return STATUS_ACCESS_DENIED;
+    if (access & MAXIMUM_ALLOWED) access=guest_primary_access;
     begin_mapping();
     NTSTATUS status=STATUS_ACCESS_VIOLATION;
     if (guest_can_access(output,8,WRITE)) {
@@ -342,7 +344,7 @@ uint32_t open_guest_query_token(uint64_t process, unsigned access, uintptr_t out
         struct guest_query_token *token=token_serial<GUEST_TOKEN_MASK ? vm_frames(PAGE) : NULL;
         if (token) {
             uint64_t handle=GUEST_TOKEN_TAG|++token_serial;
-            *token=(struct guest_query_token){guest_query_tokens,handle};
+            *token=(struct guest_query_token){guest_query_tokens,handle,access};
             guest_query_tokens=token;
             guest_write(output,&handle,8);
             status=STATUS_SUCCESS;
@@ -358,7 +360,8 @@ uint32_t query_guest_token(uint64_t handle, unsigned kind, uintptr_t output, uns
     struct guest_query_token *token=guest_query_tokens;
     while (token && token->handle!=handle) token=token->next;
     NTSTATUS status=handle==(uint64_t)-4 ? STATUS_NOT_SUPPORTED : STATUS_INVALID_HANDLE;
-    if (token) {
+    if (token && !(token->access&TOKEN_QUERY)) status=STATUS_ACCESS_DENIED;
+    else if (token) {
         status=STATUS_NOT_SUPPORTED;
         if (kind==TokenSessionId || kind==TokenIsAppContainer || kind==TokenPrivateNameSpace ||
             kind==TokenBnoIsolation) {
@@ -377,6 +380,18 @@ uint32_t query_guest_token(uint64_t handle, unsigned kind, uintptr_t output, uns
             }
         }
     }
+    end_mapping();
+    return status;
+}
+
+__attribute__((export_name("validate_guest_process_token")))
+uint32_t validate_guest_process_token(uint64_t handle)
+{
+    begin_mapping();
+    const struct guest_query_token *token=guest_query_tokens;
+    while (token && token->handle!=handle) token=token->next;
+    const NTSTATUS status=!token ? STATUS_INVALID_HANDLE :
+        (token->access&guest_primary_access)==guest_primary_access ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
     end_mapping();
     return status;
 }

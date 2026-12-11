@@ -414,6 +414,7 @@ WINE_IMPORT("RtlExitUserProcess") __attribute__((noreturn)) void exit_process(ui
 WINE_IMPORT("TerminateProcess") unsigned terminate_guest_process(uint64_t handle,unsigned status);
 
 WINE_IMPORT("CreateProcessW") int create_process(uint64_t,uint64_t,uint64_t,uint64_t,int,unsigned,uint64_t,uint64_t,uint64_t,uint64_t);
+WINE_IMPORT("CreateProcessAsUserW") int create_process_as_user(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,int,unsigned,uint64_t,uint64_t,uint64_t,uint64_t);
 WINE_IMPORT("kernelbase_GetCurrentProcessId") unsigned current_pid(void);
 WINE_IMPORT("kernelbase_GetCurrentThreadId") unsigned current_tid(void);
 WINE_IMPORT("ResumeThread") unsigned resume_thread(uint64_t);
@@ -2735,6 +2736,11 @@ static int step(int single_slice) {
     case CREATE_PROCESS:
         regs.gpr[0] = create_process(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40),
             stack_argument(48),stack_argument(56),stack_argument(64),stack_argument(72),stack_argument(80));
+        break;
+    case CREATE_PROCESS_AS_USER:
+        regs.gpr[0] = create_process_as_user(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+            stack_argument(40),stack_argument(48),stack_argument(56),stack_argument(64),
+            stack_argument(72),stack_argument(80),stack_argument(88));
         break;
     case CURRENT_PID: regs.gpr[0] = current_pid(); break;
     case CURRENT_TID: regs.gpr[0] = current_tid(); break;

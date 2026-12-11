@@ -38,20 +38,6 @@ static void sechost_free(void *value) { HeapFree(GetProcessHeap(), 0, value); }
 #include "wine-sechost-string.inc"
 #include "wine-sechost-sddl.inc"
 
-/* Guest tokens currently only grant TOKEN_QUERY. Only the documented
- * null-token case can use the caller's process context. */
-BOOL WINAPI CreateProcessAsUserW(HANDLE token, LPCWSTR app, LPWSTR command,
-    SECURITY_ATTRIBUTES *process_attr, SECURITY_ATTRIBUTES *thread_attr,
-    BOOL inherit, DWORD flags, void *env, LPCWSTR cwd, STARTUPINFOW *startup,
-    PROCESS_INFORMATION *info)
-{
-    if (token) {
-        SetLastError(ERROR_ACCESS_DENIED);
-        return FALSE;
-    }
-    return CreateProcessW(app,command,process_attr,thread_attr,inherit,flags,env,cwd,startup,info);
-}
-
 /* Execute's file provider exposes ordinary files, with no EFS metadata. */
 BOOL WINAPI DecryptFileW(LPCWSTR path, DWORD reserved)
 {

@@ -4,6 +4,7 @@
 #include "winerror.h"
 
 extern unsigned process_call(unsigned, unsigned, unsigned, const WCHAR *, const WCHAR *, unsigned *);
+extern unsigned validate_guest_process_token(ULONG_PTR handle);
 #define SetLastError RtlSetLastWin32Error
 #define GetLastError RtlGetLastWin32Error
 #define RtlNtStatusToDosError RtlNtStatusToDosErrorNoTeb
@@ -84,6 +85,13 @@ NTSTATUS WINAPI NtCreateUserProcess(HANDLE *ph,HANDLE *th,ACCESS_MASK pa,ACCESS_
     OBJECT_ATTRIBUTES *po,OBJECT_ATTRIBUTES *to,ULONG flags,ULONG tflags,RTL_USER_PROCESS_PARAMETERS *params,
     PS_CREATE_INFO *info,PS_ATTRIBUTE_LIST *attrs)
 {
+    for (SIZE_T i=0; offsetof(PS_ATTRIBUTE_LIST,Attributes[i+1]) <= attrs->TotalLength; ++i) {
+        const PS_ATTRIBUTE *attr=&attrs->Attributes[i];
+        if (attr->Attribute!=PS_ATTRIBUTE_TOKEN) continue;
+        if (attr->Size!=sizeof(HANDLE)) return STATUS_INVALID_PARAMETER;
+        NTSTATUS status=validate_guest_process_token(attr->Value);
+        if (status) return status;
+    }
     unsigned ids[4];
     NTSTATUS status = process_call(RPC_PROCESS_CREATE,0,0,params->ImagePathName.Buffer,params->CommandLine.Buffer,ids);
     if (status) return status;
