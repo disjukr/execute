@@ -5,3 +5,12 @@ CryptBinaryToStringW @2
 CryptStringToBinaryA @3
 CryptStringToBinaryW @4
 CreateFileU=kernel32.CreateFileW @1000
+CertFreeCertificateContext @1001
+CertFreeCertificateChain @1002
+CryptMsgClose @1003
+CryptQueryObject @1004
+CryptMsgGetParam @1005
+CertFindCertificateInStore @1006
+CertGetCertificateChain @1007
+CertVerifyCertificateChainPolicy @1008
+CertCloseStore @1009
