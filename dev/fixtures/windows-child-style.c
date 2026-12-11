@@ -57,6 +57,10 @@ static void check_hidden_position(HWND child,HWND parent,HWND sibling)
         GetWindow(parent,GW_CHILD)!=sibling || GetWindow(sibling,GW_HWNDNEXT)!=child ||
         GetWindow(child,GW_HWNDPREV)!=sibling || GetWindow(child,GW_HWNDNEXT))
         ExitProcess(11);
+    if (!SetWindowPos(child,HWND_BOTTOM,-4,6,10,12,SWP_HIDEWINDOW) ||
+        !child_geometry(child,parent,-4,6,10,12) ||
+        GetWindow(sibling,GW_HWNDNEXT)!=child || GetWindow(child,GW_HWNDPREV)!=sibling)
+        ExitProcess(13);
 }
 
 void start(void)
