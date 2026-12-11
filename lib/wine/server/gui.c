@@ -114,6 +114,7 @@ static void release_display_window(struct window *w)
     SHARED_WRITE_BEGIN(input->shared,input_shm_t) {
         if (shared->focus==w->handle) shared->focus=0;
         if (shared->active==w->handle) shared->active=0;
+        if (shared->capture==w->handle) shared->capture=0;
     } SHARED_WRITE_END;
     validate_whole_window(w);
     list_remove(&w->entry);
@@ -1078,6 +1079,40 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         result[3]=old.top+dy;
         return 1;
     }
+    if (op==GUI_POINTER_CAPTURE) {
+        if (!current || arg>1 || (arg && hwnd)) return 0;
+        if (arg) {
+            result[0]=0;
+            result[1]=current->queue ? current->queue->input->shared->capture : 0;
+            return 1;
+        }
+        if (!start_display() || !init_thread_queue(current)) {
+            result[0]=8;
+            return 1;
+        }
+        if (hwnd) {
+            const struct window *target=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+            if (!target || target->in_destroy || target->thread!=current || !target->has_surface_geometry) {
+                result[0]=1400;
+                return 1;
+            }
+        }
+        struct set_capture_window_reply reply;
+        clear_error();
+        req_set_capture_window(&(struct set_capture_window_request){.handle=hwnd},&reply);
+        if (get_error()) {
+            result[0]=5;
+            return 1;
+        }
+        if (reply.previous!=reply.full_handle) {
+            if (reply.previous) queue_win_event(reply.previous,EVENT_SYSTEM_CAPTUREEND,OBJID_WINDOW,0);
+            if (reply.full_handle) queue_win_event(reply.full_handle,EVENT_SYSTEM_CAPTURESTART,OBJID_WINDOW,0);
+        }
+        result[0]=0;
+        result[1]=reply.previous;
+        result[2]=reply.full_handle;
+        return 1;
+    }
     if (op==GUI_QUERY_GUI_THREAD) {
         if (!current || hwnd || arg>1) return 0;
         result[0]=arg ? (start_display() && init_thread_queue(current)) : current->queue!=NULL;
@@ -1441,6 +1476,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     case GUI_BEGIN_WINDOW_DESTROY:
         if (w->in_destroy) return 0;
         w->in_destroy=true;
+        result[0]=w->thread->queue && w->thread->queue->input->shared->capture==hwnd;
         queue_win_event(hwnd,EVENT_OBJECT_DESTROY,OBJID_WINDOW,0);
         return 1;
     case GUI_RELEASE_WINDOW: {
@@ -1679,12 +1715,45 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
 }
 /* Native drivers report an HWND for a pointer surface; keyboard events have
  * no target HWND. Wine routes them through the desktop foreground input. */
+static struct window *pointer_capture_target(const struct window *source)
+{
+    const struct thread_input *input=source->desktop->foreground_input;
+    if (!input || !input->shared->capture)
+        input=source->thread->queue ? source->thread->queue->input : NULL;
+    if (!input) return NULL;
+    struct window *target=get_user_object(input->shared->capture,NTUSER_OBJ_WINDOW);
+    return target && target->thread && !target->in_destroy && target->has_surface_geometry &&
+        is_visible(target) && window_input_enabled(target) ? target : NULL;
+}
+
+static void pointer_client_origin(const struct window *w,int64_t *x,int64_t *y)
+{
+    for (; w && w!=display_desktop->top_window; w=w->parent) {
+        *x+=(int64_t)w->window_rect.left+w->frame_left;
+        *y+=(int64_t)w->window_rect.top+w->frame_top;
+    }
+}
+
 static int send_pointer_input(unsigned tid,unsigned hwnd,int x,int y,unsigned buttons)
 {
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
-    if (!w || !w->thread || w->thread->id!=tid || !window_input_enabled(w)) return 0;
+    if (!w || !w->thread || w->thread->id!=tid) return 0;
+    struct window *captured=pointer_capture_target(w);
+    if (!captured && !window_input_enabled(w)) return 0;
+    int64_t screen_x=x,screen_y=y;
+    pointer_client_origin(w,&screen_x,&screen_y);
+    if (captured && captured!=w) {
+        int64_t origin_x=0,origin_y=0;
+        pointer_client_origin(captured,&origin_x,&origin_y);
+        int64_t local_x=screen_x-origin_x,local_y=screen_y-origin_y;
+        if (local_x<INT_MIN || local_x>INT_MAX || local_y<INT_MIN || local_y>INT_MAX) return 0;
+        x=local_x;
+        y=local_y;
+        w=captured;
+        hwnd=w->handle;
+    }
     int64_t left=(int64_t)x+w->frame_left, top=(int64_t)y+w->frame_top;
-    if (buttons!=MOUSEEVENTF_LEFTUP && w->win_region &&
+    if (!captured && buttons!=MOUSEEVENTF_LEFTUP && w->win_region &&
         (left<INT_MIN || left>INT_MAX || top<INT_MIN || top>INT_MAX ||
          !point_in_region(w->win_region,left,top))) return 0;
     current=w->thread;
@@ -1698,12 +1767,8 @@ static int send_pointer_input(unsigned tid,unsigned hwnd,int x,int y,unsigned bu
     if (buttons==MOUSEEVENTF_LEFTDOWN) update_foreground_grant(w->thread->process->id);
     /* The browser sends canvas/client coordinates for message dispatch.
      * A desktop-position query instead uses the accepted surface origin. */
-    result[0]=(unsigned)x;
-    result[1]=(unsigned)y;
-    for (; w && w!=display_desktop->top_window; w=w->parent) {
-        result[0]+=(unsigned)w->window_rect.left+(unsigned)w->frame_left;
-        result[1]+=(unsigned)w->window_rect.top+(unsigned)w->frame_top;
-    }
+    result[0]=(unsigned)screen_x;
+    result[1]=(unsigned)screen_y;
     return 1;
 }
 
@@ -1715,8 +1780,10 @@ EXPORT("pointerInput") int pointer_input(unsigned tid,unsigned hwnd,int x,int y,
 EXPORT("pointerMotion") int pointer_motion(unsigned tid,unsigned hwnd,int x,int y)
 {
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
-    if (!w || !w->thread || w->thread->id!=tid || !is_visible(w) || w->in_destroy ||
-        w->dwm_cloaked || x<0 || y<0 || x>=w->client_rect.right || y>=w->client_rect.bottom) return 0;
+    if (!w || !w->thread || w->thread->id!=tid || !is_visible(w) || w->in_destroy || w->dwm_cloaked)
+        return 0;
+    if ((x<0 || y<0 || x>=w->client_rect.right || y>=w->client_rect.bottom) && !pointer_capture_target(w))
+        return 0;
     return send_pointer_input(tid,hwnd,x,y,0);
 }
 

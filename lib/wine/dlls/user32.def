@@ -234,5 +234,8 @@ EnumDisplaySettingsExW @231
 SetMenuDefaultItem @232
 GetMenuDefaultItem @233
 SetMenuItemInfoW @234
+SetCapture @235
+ReleaseCapture @236
+GetCapture @237
 ExecuteTransformPointDpi @2557 NONAME
 ExecuteIsShellManagedWindow @2574 NONAME

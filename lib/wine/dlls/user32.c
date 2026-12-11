@@ -2343,7 +2343,9 @@ BOOL WINAPI ExecuteEnterOwnerModalFixture(HWND popup)
  * first) traversals. The server rejects new children beneath marked windows. */
 static BOOL notify_guest_destroy_tree(HWND hwnd)
 {
-    if (!GuiRequest(hwnd,GUI_BEGIN_WINDOW_DESTROY,0,NULL)) return FALSE;
+    unsigned state[4]={0};
+    if (!GuiRequest(hwnd,GUI_BEGIN_WINDOW_DESTROY,0,state)) return FALSE;
+    if (state[0]) ReleaseCapture();
 #ifdef EXECUTE_USER32_OWNER_MODAL_FIXTURE
     /* Pinned Wine destroys owned popups before the owner's destroy message.
      * The diagnostic asks the server for its tracked edge, not broad guest
@@ -2429,6 +2431,43 @@ LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #include "user32-defer-window-pos.h"
 #include "user32-display-enumeration.h"
 #include "user32-menu-items.h"
+static BOOL change_pointer_capture(HWND hwnd,HWND *previous)
+{
+    unsigned result[4];
+    if (!GuiRequest(hwnd,GUI_POINTER_CAPTURE,0,result)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    if (result[0]) {
+        SetLastError(result[0]);
+        return FALSE;
+    }
+    *previous=(HWND)(UINT_PTR)result[1];
+    if (result[1] && result[1]!=result[2])
+        SendMessageW(*previous,WM_CAPTURECHANGED,0,(LPARAM)(UINT_PTR)result[2]);
+    return TRUE;
+}
+
+HWND WINAPI SetCapture(HWND hwnd)
+{
+    HWND previous=NULL;
+    change_pointer_capture(hwnd,&previous);
+    return previous;
+}
+
+BOOL WINAPI ReleaseCapture(void)
+{
+    HWND previous;
+    return change_pointer_capture(NULL,&previous);
+}
+
+HWND WINAPI GetCapture(void)
+{
+    unsigned result[4];
+    return GuiRequest(NULL,GUI_POINTER_CAPTURE,1,result) && !result[0] ?
+        (HWND)(UINT_PTR)result[1] : NULL;
+}
+
 static struct { LONG timeout; } caret={500}; /* Wine's initial blink period. */
 #define NtUserGetThreadState(state) last_guest_message_time()
 #define NtUserMsgWaitForMultipleObjectsEx MsgWaitForMultipleObjectsEx
