@@ -471,3 +471,8 @@ _o__aligned_offset_realloc=_aligned_offset_realloc @1226
 _o__aligned_recalloc=_aligned_recalloc @1227
 _o__aligned_offset_recalloc=_aligned_offset_recalloc @1228
 _o__aligned_msize=_aligned_msize @1229
+_wtoi64 @1388
+wcstok_s @1389
+wcsspn @1390
+_o__wtoi64=_wtoi64 @1391
+_o_wcstok_s=wcstok_s @1392

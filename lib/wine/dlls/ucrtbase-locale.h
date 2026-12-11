@@ -45,6 +45,7 @@ typedef struct {
 #define _strtol_l crt_strtol_l
 #define _strtoul_l crt_strtoul_l
 #define _wcstoi64_l crt_wcstoi64_l
+#define _wtoi64_l crt_wtoi64_l
 #define _wcstol_l crt_wcstol_l
 #define _wcstoui64_l crt_wcstoui64_l
 #define _wcstoul_l crt_wcstoul_l

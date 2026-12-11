@@ -174,6 +174,25 @@ static void check_ucrtbase_locale(HMODULE module)
     REQUIRE(number("1e400!", &tail) > 1e300 && *tail == '!' && *error() == 34, 34);
 }
 
+static void check_ucrtbase_wide_text(HMODULE module)
+{
+    long long (*decimal)(const WCHAR *) = (void *)GetProcAddress(module, "_o__wtoi64");
+    WCHAR *(*token)(WCHAR *,const WCHAR *,WCHAR **) = (void *)GetProcAddress(module, "_o_wcstok_s");
+    size_t (*span)(const WCHAR *,const WCHAR *) = (void *)GetProcAddress(module, "wcsspn");
+    WCHAR list[] = L";;first;second,,third";
+    WCHAR *context = NULL;
+    REQUIRE(decimal && token && span &&
+            (FARPROC)decimal == GetProcAddress(module, "_wtoi64") &&
+            (FARPROC)token == GetProcAddress(module, "wcstok_s"), 490);
+    REQUIRE(decimal(L" \t-4294967296x") == -4294967296LL &&
+            decimal(L"+123x") == 123 && decimal(L"no digits") == 0, 491);
+    REQUIRE(span(L"abcbabd", L"abc") == 6 && span(L"ab", L"") == 0, 492);
+    REQUIRE(token(list, L";,", &context) == list + 2 && list[7] == 0 &&
+            token(NULL, L";,", &context) == list + 8 && list[14] == 0 &&
+            token(NULL, L";,", &context) == list + 16 &&
+            !token(NULL, L";,", &context) && context == list + 21, 493);
+}
+
 static void check_ucrtbase_startup(HMODULE module)
 {
     set_mode_fn configure = (set_mode_fn)GetProcAddress(module, "_configure_narrow_argv");
@@ -332,6 +351,7 @@ static void check_ucrtbase(void)
     *error() = 0;
     REQUIRE(scale(1, 1024) > 1 && *error() == 34, 20);
     check_ucrtbase_locale(module);
+    check_ucrtbase_wide_text(module);
     check_ucrtbase_startup(module);
     check_ucrtbase_wide_startup(module);
     check_ucrtbase_thread(module);
