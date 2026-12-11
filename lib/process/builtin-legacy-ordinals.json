@@ -674,7 +674,8 @@
     ["RtlGetDeviceFamilyInfoEnum","code"],
     ["RtlConvertDeviceFamilyInfoToString","code"],
     ["ApiSetQueryApiSetPresence","code"],
-    ["RtlSetBit","code"]
+    ["RtlSetBit","code"],
+    ["WinSqmIsOptedIn","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
