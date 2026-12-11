@@ -114,6 +114,25 @@ static FARPROC required(HMODULE module,const char *name)
 #include "rtl-heap-probe.h"
 #include "urlmon-mime-probe.h"
 #include <shlwapi.h>
+static void check_guest_session(void)
+{
+    HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
+    HANDLE query=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,GetCurrentProcessId());
+    HANDLE restricted=OpenProcess(SYNCHRONIZE,FALSE,GetCurrentProcessId());
+    BOOL (WINAPI *session)(DWORD,DWORD *)=(void *)required(kernel,"ProcessIdToSessionId");
+    LONG (WINAPI *query_process)(HANDLE,ULONG,void *,ULONG,ULONG *)=
+        (void *)required(GetModuleHandleW(L"ntdll.dll"),"NtQueryInformationProcess");
+    DWORD current_session=~0u,from_handle=~0u,bytes_returned=0;
+    if (!session(GetCurrentProcessId(),&current_session) || current_session!=0 ||
+        query_process(query,24,&from_handle,sizeof(from_handle),&bytes_returned) ||
+        bytes_returned!=sizeof(DWORD) || from_handle!=current_session ||
+        query_process(restricted,24,&from_handle,sizeof(from_handle),NULL)!=(LONG)0xc0000022 ||
+        query_process(query,24,&from_handle,1,NULL)!=(LONG)0xc0000004 ||
+        session(0xfffffff0,&from_handle)) ExitProcess(578);
+    CloseHandle(restricted);
+    CloseHandle(query);
+}
+
 static void check_legacy_runtime(void)
 {
     HMODULE legacy=LoadLibraryW(L"msvcrt.dll");
@@ -479,6 +498,7 @@ void start(void)
     check_avl_table();
     check_generic_table();
     check_service_sid();
+    check_guest_session();
     check_rtl_heap_lifecycle();
     check_urlmon_mime();
     check_association();

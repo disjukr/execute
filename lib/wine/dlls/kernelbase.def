@@ -491,3 +491,4 @@ ResetWriteWatch @484
 TerminateProcessOnMemoryExhaustion @485
 SetThreadDescription @516
 GetThreadDescription @517
+ProcessIdToSessionId @518

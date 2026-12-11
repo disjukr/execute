@@ -201,7 +201,16 @@ NTSTATUS WINAPI execute_query_process(HANDLE process,PROCESSINFOCLASS cls,void *
         DWORD saved=GetLastError(),id=GetProcessId(process),error=GetLastError();
         SetLastError(saved);
         if (!id) return error==ERROR_ACCESS_DENIED ? STATUS_ACCESS_DENIED : STATUS_INVALID_HANDLE;
-        if (id!=GetCurrentProcessId()) return STATUS_NOT_SUPPORTED;
+        if (id!=GetCurrentProcessId() && cls!=ProcessSessionInformation) return STATUS_NOT_SUPPORTED;
+    }
+    /* Every process known to this guest server shares one desktop session.
+     * GetProcessId above still checks the handle and query access. */
+    if (cls==ProcessSessionInformation) {
+        if (returned) *returned=sizeof(DWORD);
+        if (size!=sizeof(DWORD)) return STATUS_INFO_LENGTH_MISMATCH;
+        if (!out) return STATUS_ACCESS_VIOLATION;
+        *(DWORD *)out=NtCurrentTeb()->Peb->SessionId;
+        return STATUS_SUCCESS;
     }
     const RTL_USER_PROCESS_PARAMETERS *params=NtCurrentTeb()->Peb->ProcessParameters;
     const UNICODE_STRING *text;
