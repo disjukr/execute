@@ -10,6 +10,12 @@ import hostConfig from "./vite.config.ts";
 const root = resolve(import.meta.dirname, "..");
 const notepad = process.argv[2] === "--notepad" ? process.argv[3] ?? join(process.env.windir, "System32", "notepad.exe") : undefined;
 if (process.platform !== "win32") throw Error("This test uses the Windows host dev entry point");
+const probe = process.argv[2] === "--guest-probe";
+if (probe && !process.argv[3]) throw Error("--guest-probe requires an executable path");
+const target = probe ? resolve(process.argv[3]) : notepad;
+const expectedCode = probe ? Number(process.argv[4] ?? 42) : 0;
+if (!Number.isInteger(expectedCode) || expectedCode < 0 || expectedCode > 0xffffffff)
+  throw Error("Expected an unsigned guest exit code");
 const chromePath = process.env.EXECUTE_TEST_CHROME;
 if (!chromePath) throw Error("Set EXECUTE_TEST_CHROME to the Chrome executable");
 const zig = process.env.ZIG ?? "zig";
@@ -19,7 +25,7 @@ const missing = fixture("missing.exe");
 let server, chrome, ws;
 const originalLog = console.log;
 try {
-  if (!notepad) {
+  if (!target) {
     await writeFile(fixture("kernel32.def"), "LIBRARY kernel32.dll\nEXPORTS\nExitProcess\nGetCurrentThread\nWaitForSingleObject\n");
     await writeFile(fixture("msvcrt.def"), "LIBRARY msvcrt.dll\nEXPORTS\n_cputs\n");
     await writeFile(fixture("guest.c"), [
@@ -48,7 +54,7 @@ try {
   }
   for (const key of Object.keys(process.env))
     if (key.startsWith("EXECUTE_WINDOWS_")) delete process.env[key];
-  process.env.EXECUTE_WINDOWS_EXE = notepad ?? missing;
+  process.env.EXECUTE_WINDOWS_EXE = target ?? missing;
   process.env.EXECUTE_WINDOWS_WRITE_ROOT = scratch;
   server = await createServer({
     root,
@@ -73,7 +79,7 @@ try {
   await server.listen();
   console.log = originalLog;
   assert.ok(url, "Vite should announce its authenticated development URL");
-  if (!notepad) {
+  if (!target) {
     const host = new URL(url);
     const metadataURL = new URL("/__execute_windows_host/stat", host.origin);
     metadataURL.searchParams.set("path", fixture("success.exe"));
@@ -142,7 +148,14 @@ try {
       await call("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point });
   }
   await call("Runtime.enable");
-  if (!notepad) {
+  if (probe) {
+    await call("Page.navigate", { url });
+    const outcome = await poll("guest probe exit", async () =>
+      await copy("header [role=alert]") || await copy("header [role=status]"));
+    assert.equal(outcome, "Guest exited with code " + expectedCode + ".", target + " — " + outcome);
+    assert.deepEqual(exceptions, []);
+    console.log("Windows host probe passed", { target, expectedCode });
+  } else if (!notepad) {
     await call("Page.navigate", { url });
     await expectText("[role=alert]", "Windows host launch: Not found");
     await run(fixture("success.exe"));
