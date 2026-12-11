@@ -274,3 +274,6 @@ AreDpiAwarenessContextsEqual @263
 GetDpiFromDpiAwarenessContext @264
 IsValidDpiAwarenessContext @265
 ExecuteSetWindowDragDropCleanup @266
+GetDoubleClickTime @267
+GetMessagePos @268
+RegisterWindowMessageA @269

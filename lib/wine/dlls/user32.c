@@ -320,6 +320,35 @@ UINT WINAPI RegisterClipboardFormatA(LPCSTR name)
     }
     return RegisterUserAtom(wide);
 }
+UINT WINAPI RegisterWindowMessageA(LPCSTR name)
+{
+    return RegisterClipboardFormatA(name);
+}
+
+UINT WINAPI GetDoubleClickTime(void)
+{
+    /* Wine win32u/sysparams.c reads the unsigned DoubleClickSpeed entry
+     * and substitutes the desktop default for a missing or zero value. */
+    typedef LSTATUS (WINAPI *read_registry_fn)(HKEY,LPCWSTR,LPCWSTR,DWORD,LPDWORD,PVOID,LPDWORD);
+    const DWORD error=GetLastError();
+    HMODULE kernelbase=GetModuleHandleW(L"kernelbase.dll");
+    read_registry_fn read_registry=kernelbase ? (void *)GetProcAddress(kernelbase,"RegGetValueW") : NULL;
+    WCHAR value[12]={0};
+    DWORD size=sizeof(value);
+    const BOOL found=read_registry && !read_registry(HKEY_CURRENT_USER,L"Control Panel\\Mouse",
+        L"DoubleClickSpeed",RRF_RT_REG_SZ,NULL,value,&size);
+    SetLastError(error);
+    if (found && value[ARRAY_SIZE(value)-1]==0) {
+        UINT64 time=0;
+        for (const WCHAR *p=value;*p;++p) {
+            if (*p<L'0' || *p>L'9') return 500;
+            time=time*10+(*p-L'0');
+        }
+        if (time && time<=UINT_MAX) return (UINT)time;
+    }
+    return 500;
+}
+
 int WINAPI GetClipboardFormatNameW(UINT format,LPWSTR out,int capacity)
 {
     return GetUserFormatName(format,out,capacity);
@@ -1738,32 +1767,41 @@ static BOOL read_window_message(MSG *msg,UINT command,UINT flags)
 }
 #ifdef _WIN64
 #include "user32-mouse-pointer.h"
-static LONG message_time_tls;
+static LONG message_state_tls;
 
-static void remember_message_time(DWORD time)
+static void remember_message_state(const MSG *msg)
 {
     DWORD error=GetLastError();
-    LONG slot=InterlockedCompareExchange(&message_time_tls,0,0);
+    LONG slot=InterlockedCompareExchange(&message_state_tls,0,0);
     if (!slot) {
         DWORD index=TlsAlloc();
         if (index!=TLS_OUT_OF_INDEXES) {
-            slot=InterlockedCompareExchange(&message_time_tls,index+1,0);
+            slot=InterlockedCompareExchange(&message_state_tls,index+1,0);
             if (slot) TlsFree(index);
             else slot=index+1;
         }
     }
-    if (slot) TlsSetValue(slot-1,(void *)(ULONG_PTR)time);
+    if (slot) {
+        const DWORD position=MAKELONG(msg->pt.x,msg->pt.y);
+        const ULONG_PTR state=((UINT64)position<<32)|msg->time;
+        TlsSetValue(slot-1,(void *)state);
+    }
     SetLastError(error);
 }
 
-static ULONG_PTR last_guest_message_time(void)
+static ULONG_PTR last_guest_message_state(void)
 {
-    LONG slot=InterlockedCompareExchange(&message_time_tls,0,0);
+    LONG slot=InterlockedCompareExchange(&message_state_tls,0,0);
     if (!slot) return 0;
     DWORD error=GetLastError();
-    ULONG_PTR time=(ULONG_PTR)TlsGetValue(slot-1);
+    ULONG_PTR state=(ULONG_PTR)TlsGetValue(slot-1);
     SetLastError(error);
-    return time;
+    return state;
+}
+
+DWORD WINAPI GetMessagePos(void)
+{
+    return (DWORD)(last_guest_message_state()>>32);
 }
 
 static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT flags,UINT action)
@@ -1788,7 +1826,7 @@ static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT fl
                 .time=result[6],.pt={(LONG)result[7],(LONG)result[8]}};
             if (!(flags&PM_REMOVE) || msg->message!=WM_LBUTTONDOWN || activate_mouse_window(msg->hwnd)) {
                 if (received==3) dispatch_mouse_pointer(msg);
-                remember_message_time(msg->time);
+                remember_message_state(msg);
                 invoke_guest_hook_type(WH_GETMESSAGE,HC_ACTION,flags&PM_REMOVE,(LPARAM)msg);
                 return TRUE;
             }
@@ -2671,7 +2709,7 @@ HWND WINAPI GetCapture(void)
 }
 
 static struct { LONG timeout; } caret={500}; /* Wine's initial blink period. */
-#define NtUserGetThreadState(state) last_guest_message_time()
+#define NtUserGetThreadState(state) (DWORD)last_guest_message_state()
 #define NtUserMsgWaitForMultipleObjectsEx MsgWaitForMultipleObjectsEx
 #define NtUserMapVirtualKeyEx MapVirtualKeyExW
 #define NtUserGetKeyboardLayout GetKeyboardLayout
