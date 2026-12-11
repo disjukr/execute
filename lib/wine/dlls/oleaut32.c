@@ -12,6 +12,16 @@ WINE_DECLARE_DEBUG_CHANNEL(heap);
 #include "wine-bstr.inc"
 #include "wine-variant-lifetime.inc"
 
+static BOOL automation_iswspace(WCHAR ch)
+{
+    WORD type;
+    return GetStringTypeW(CT_CTYPE1, &ch, 1, &type) && (type & C1_SPACE);
+}
+
+#undef iswspace
+#define iswspace automation_iswspace
+#include "wine-variant-coercion.inc"
+
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
     if (reason == DLL_PROCESS_ATTACH)

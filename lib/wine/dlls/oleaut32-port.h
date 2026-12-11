@@ -4,15 +4,12 @@
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
 #define _OLEAUT32_
-/* Wine's source declarations add const to these input parameters. */
-#define VariantCopy mingw_VariantCopy
-#define VariantCopyInd mingw_VariantCopyInd
+/* Keep the pinned Automation prototypes (including const inputs). */
+#define _OLEAUTO_H_
 #include <windows.h>
-#include <oleauto.h>
-#undef VariantCopy
-#undef VariantCopyInd
-HRESULT WINAPI VariantCopy(VARIANTARG *, const VARIANTARG *);
-HRESULT WINAPI VariantCopyInd(VARIANT *, const VARIANTARG *);
+#define __WINE_DEALLOC(fn)
+#define __WINE_MALLOC
+#include "wine-oleauto.h"
 
 #include <stdint.h>
 #include <string.h>
