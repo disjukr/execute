@@ -22,7 +22,25 @@
 void terminate(void);
 int *CDECL __processing_throw(void);
 void **CDECL __current_exception(void);
+void **CDECL __current_exception_context(void);
 typedef void (CDECL *_se_translator_function)(unsigned int, EXCEPTION_POINTERS *);
 #define __CxxFrameHandler execute_cxx_frame_handler
 #include "wine-ucrt-frame.inc"
 #include "wine-ucrt-frame4.inc"
+
+EXCEPTION_DISPOSITION WINAPI execute_c_specific_handler(EXCEPTION_RECORD *, void *,
+    CONTEXT *, DISPATCHER_CONTEXT *);
+
+EXCEPTION_DISPOSITION WINAPI __C_specific_handler_noexcept(EXCEPTION_RECORD *record,
+    void *frame, CONTEXT *context, DISPATCHER_CONTEXT *dispatch)
+{
+    EXCEPTION_DISPOSITION result=execute_c_specific_handler(record,frame,context,dispatch);
+    if (!(record->ExceptionFlags & EXCEPTION_UNWIND) && record->ExceptionCode==CXX_EXCEPTION &&
+        result==ExceptionContinueSearch)
+    {
+        *__current_exception()=record;
+        *__current_exception_context()=context;
+        terminate();
+    }
+    return result;
+}
