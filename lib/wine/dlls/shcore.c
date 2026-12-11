@@ -133,6 +133,7 @@ static DWORD thread_ref_tls(void)
 }
 
 #include "wine-shcore-thread.inc"
+#include "shcore-scale.h"
 
 /* The guest uses Wine's immutable default feature state. A subscription
  * owns its callback and context until cancelled, with no initial event. */

@@ -15,5 +15,7 @@ SHSetThreadRef @12
 GetProcessReference @13
 SetProcessReference @14
 PathIsNetworkPathW=shlwapi.PathIsNetworkPathW @170 NONAME
+RegisterScaleChangeSinkForWindow @240 NONAME
+RevokeScaleChangeNotificationsForWindow @246 NONAME
 GetScaleFactorForCoreWindow @265 NONAME
 SHCreateMemoryStreamOnSharedBuffer @270 NONAME

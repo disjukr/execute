@@ -2354,6 +2354,14 @@ BOOL WINAPI ExecuteEnterOwnerModalFixture(HWND popup)
 #ifdef _WIN64
 /* Wine has separate WM_DESTROY (parent first) and WM_NCDESTROY (descendants
  * first) traversals. The server rejects new children beneath marked windows. */
+typedef void (WINAPI *window_scale_cleanup_fn)(HWND);
+static window_scale_cleanup_fn window_scale_cleanup;
+
+void WINAPI ExecuteSetWindowScaleCleanup(window_scale_cleanup_fn cleanup)
+{
+    __atomic_store_n(&window_scale_cleanup,cleanup,__ATOMIC_RELEASE);
+}
+
 static BOOL notify_guest_destroy_tree(HWND hwnd)
 {
     unsigned state[4]={0};
@@ -2388,6 +2396,8 @@ static BOOL retire_guest_destroy_tree(HWND hwnd)
     const HDC dc=DisplayWindowDC(hwnd);
     const HMENU menu=dc ? DisplayFreeDC(dc) : NULL;
     proc(hwnd,WM_NCDESTROY,0,0);
+    window_scale_cleanup_fn cleanup=__atomic_load_n(&window_scale_cleanup,__ATOMIC_ACQUIRE);
+    if (cleanup) cleanup(hwnd);
     if (menu) DestroyMenu(menu);
     HMENU system=lookup_system_menu(hwnd);
     if (system) DestroyMenu(system);

@@ -23,6 +23,7 @@ static FARPROC required(HMODULE module,const char *name)
 #include "network-path-probe.h"
 #include "ole32-lockbytes-probe.h"
 #include "ole32-compound-storage-probe.h"
+#include "shcore-scale-probe.h"
 #include "gdiplus-bitmap-probe.h"
 #include "gdi-abort-probe.h"
 #include "print-no-device-probe.h"
@@ -179,6 +180,7 @@ static void check_wine_imports(void)
     check_power_requests();
     check_nls_search();
     check_offered_memory();
+    check_shcore_scale();
     WCHAR mapped[32];
     if (ResolveLocaleName(L"en-US",mapped,32)!=6 || mapped[3]!='U' ||
         CompareStringEx(L"en-US",NORM_IGNORECASE,L"Az",-1,L"aZ",-1,NULL,NULL,0)!=CSTR_EQUAL ||
