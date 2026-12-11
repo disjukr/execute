@@ -843,6 +843,14 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         result[0] = reply.count;
         break;
     }
+    case RPC_THREAD_SUSPEND: {
+        /* A pre-start or server-parked worker cannot return until resumed.
+         * Running browser workers have no preemption or register rendezvous. */
+        struct suspend_thread_reply reply = {0};
+        req_suspend_thread(&(struct suspend_thread_request){.handle=handle}, &reply);
+        result[0] = reply.count;
+        break;
+    }
     case RPC_PROCESS_EXIT_CODE: {
         struct get_process_info_reply reply = {0};
         req_get_process_info(&(struct get_process_info_request){.handle=handle}, &reply);

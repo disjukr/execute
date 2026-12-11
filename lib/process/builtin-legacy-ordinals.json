@@ -481,7 +481,8 @@
     ["lstrcmpiA","kernelbase.lstrcmpiA"],
     ["SetThreadToken","kernelbase.SetThreadToken"],
     ["GetThreadContext","kernelbase.GetThreadContext"],
-    ["SetThreadContext","kernelbase.SetThreadContext"]
+    ["SetThreadContext","kernelbase.SetThreadContext"],
+    ["SuspendThread","code"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

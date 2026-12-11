@@ -7,6 +7,7 @@
 #include "threadpool-cleanup-probe.h"
 #include "thread-times-probe.h"
 #include "thread-description-probe.h"
+#include "thread-suspend-probe.h"
 #include "ansi-system-path-probe.h"
 #include "process-priority-probe.h"
 #include "process-memory-probe.h"
@@ -363,6 +364,7 @@ void start(void)
     check_alpc_port();
     check_alpc_transport();
     check_thread_handles();
+    check_thread_suspend();
     check_waitable_timers();
     check_class_background();
     WNDCLASSW cls={.lpfnWndProc=owner_proc,.lpszClassName=L"Wine MessageBox owner"};

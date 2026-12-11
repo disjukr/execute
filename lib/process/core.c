@@ -465,6 +465,7 @@ WINE_IMPORT("CreateProcessAsUserW") int create_process_as_user(uint64_t,uint64_t
 WINE_IMPORT("kernelbase_GetCurrentProcessId") unsigned current_pid(void);
 WINE_IMPORT("kernelbase_GetCurrentThreadId") unsigned current_tid(void);
 WINE_IMPORT("ResumeThread") unsigned resume_thread(uint64_t);
+WINE_IMPORT("SuspendThread") unsigned suspend_thread(uint64_t);
 WINE_IMPORT("WaitForSingleObject") unsigned wait_single(uint64_t,unsigned);
 WINE_IMPORT("WaitForSingleObjectEx") unsigned wait_single_ex(uint64_t,unsigned,unsigned);
 WINE_IMPORT("GetExitCodeProcess") int get_process_code(uint64_t,uint64_t);
@@ -3062,6 +3063,7 @@ static int step(int allow_breakpoint_dispatch) {
     case CURRENT_PID: regs.gpr[0] = current_pid(); break;
     case CURRENT_TID: regs.gpr[0] = current_tid(); break;
     case RESUME_THREAD: regs.gpr[0] = resume_thread(regs.gpr[1]); break;
+    case SUSPEND_THREAD: regs.gpr[0] = suspend_thread(regs.gpr[1]); break;
     case WAIT_SINGLE: regs.gpr[0] = wait_single(regs.gpr[1],regs.gpr[2]); break;
     case WAIT_SINGLE_EX: regs.gpr[0] = wait_single_ex(regs.gpr[1],regs.gpr[2],!!regs.gpr[8]); break;
     case GET_EXIT_CODE: regs.gpr[0] = get_process_code(regs.gpr[1],regs.gpr[2]); break;

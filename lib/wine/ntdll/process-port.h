@@ -18,6 +18,11 @@ NTSTATUS WINAPI NtResumeThread(HANDLE h, ULONG *previous)
 {
     return process_call(RPC_THREAD_RESUME,HandleToULong(h),0,NULL,NULL,previous);
 }
+NTSTATUS WINAPI NtSuspendThread(HANDLE h, ULONG *previous)
+{
+    if ((ULONG_PTR)h > 0xffffffffu && h != (HANDLE)(LONG_PTR)-2) return STATUS_INVALID_HANDLE;
+    return process_call(RPC_THREAD_SUSPEND,HandleToULong(h),0,NULL,NULL,previous);
+}
 NTSTATUS WINAPI NtWaitForSingleObject(HANDLE h, BOOLEAN alertable, const LARGE_INTEGER *timeout)
 {
     if (alertable || (timeout && timeout->QuadPart > 0)) return STATUS_NOT_SUPPORTED;
