@@ -9,3 +9,8 @@
 #undef FIXME_
 #undef TRACE_
 #undef ARRAY_SIZE
+
+SHORT WINAPI VkKeyScanExW(WCHAR character,HKL layout)
+{
+    return kbd_tables_wchar_to_vkey(&kbdus_tables,character);
+}

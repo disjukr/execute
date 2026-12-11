@@ -114,6 +114,13 @@ static void check_class_background(void)
     HWND hwnd=CreateWindowExW(0,MAKEINTRESOURCEW(atom),L"Background",WS_POPUP,3,3,30,30,
         NULL,NULL,wc.hInstance,NULL);
     if (!hwnd || ShowWindow(hwnd,SW_SHOWNOACTIVATE) || !IsWindowVisible(hwnd)) ExitProcess(97);
+    ULONG_PTR (WINAPI *class_long)(HWND,INT)=
+        (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),"GetClassLongPtrW");
+    SHORT (WINAPI *key_scan)(WCHAR,HKL)=(void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),"VkKeyScanExW");
+    if (!class_long || class_long(hwnd,GCW_ATOM)!=atom || class_long(hwnd,GCLP_HCURSOR)!=(ULONG_PTR)wc.hCursor ||
+        class_long(hwnd,GCLP_WNDPROC)!=(ULONG_PTR)wc.lpfnWndProc || class_long(hwnd,GCLP_HMODULE)!=(ULONG_PTR)wc.hInstance ||
+        class_long(hwnd,0) || GetLastError()!=ERROR_INVALID_INDEX || !key_scan ||
+        key_scan(L'@',NULL)!=MAKEWORD('2',1) || key_scan(L'a',NULL)!='A' || key_scan(0x03c0,NULL)!=-1) ExitProcess(109);
     COLORREF (WINAPI *pixel)(HDC,int,int)=(void *)GetProcAddress(GetModuleHandleW(L"gdi32.dll"),"GetPixel");
     PAINTSTRUCT paint;
     HDC dc=hwnd ? BeginPaint(hwnd,&paint) : NULL;

@@ -197,3 +197,5 @@ GetClassInfoExW @194
 BeginDeferWindowPos @195
 DeferWindowPos @196
 EndDeferWindowPos @197
+GetClassLongPtrW @198
+VkKeyScanExW @199
