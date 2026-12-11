@@ -442,6 +442,8 @@ _wassert @1373
 _o_isalpha=isalpha @1374
 _o_qsort_s=qsort_s @1375
 _o_wcsncpy_s=wcsncpy_s @1376
+_get_errno @1377
+_o__get_errno=_get_errno @1378
 _msize @1212
 _aligned_malloc @1213
 _aligned_offset_malloc @1214
