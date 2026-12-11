@@ -932,7 +932,14 @@
     ["NtSetInformationProcess","kernelbase.NtSetInformationProcess"],
     ["ZwSetInformationProcess","kernelbase.NtSetInformationProcess"],
     ["NtPulseEvent","code"],
-    ["__chkstk","code"]
+    ["__chkstk","code"],
+    ["strlen","code"],
+    ["strcmp","code"],
+    ["strcpy_s","code"],
+    ["_wcsicmp","code"],
+    ["wcslen","code"],
+    ["wcsncmp","code"],
+    ["iswspace","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
