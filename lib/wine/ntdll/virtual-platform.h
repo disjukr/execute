@@ -47,6 +47,7 @@ static void *try_map_free_area(void *, void *, ptrdiff_t, void *, size_t, int);
 static void *alloc_reserved_area(void *, void *, size_t, int, int, size_t);
 static NTSTATUS map_fixed_area(void *, size_t, int);
 static void set_page_vprot(void *, size_t, BYTE);
+static void set_view_page_vprot(const struct file_view *, void *, size_t, BYTE);
 static BOOL set_vprot(struct file_view *, void *, size_t, BYTE);
 static BYTE get_page_vprot(const void *);
 static SIZE_T get_vprot_range_size(char *, SIZE_T, BYTE, BYTE *);

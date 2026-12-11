@@ -5,6 +5,7 @@
 #include "threadpool-cleanup-probe.h"
 #include "thread-times-probe.h"
 #include "process-priority-probe.h"
+#include "process-memory-probe.h"
 #include "multiwait-probe.h"
 #include "alpc-port-probe.h"
 #include "alpc-transport-probe.h"
@@ -264,6 +265,7 @@ static void check_class_background(void)
 
 void start(void)
 {
+    check_process_memory();
     BOOL (WINAPI *allocate_luid)(PLUID) =
         (void *)GetProcAddress(GetModuleHandleW(L"kernelbase.dll"),"AllocateLocallyUniqueId");
     LUID first,second;

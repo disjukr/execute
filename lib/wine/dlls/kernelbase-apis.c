@@ -19,6 +19,7 @@
 #include "../../process/layout.h"
 #include "../../process/registry-handle.h"
 #include "../../process/process-services.h"
+#include "../../process/vm-usage.h"
 #undef __fastfail
 
 #define DECLSPEC_HOTPATCH
@@ -157,6 +158,31 @@ static NTSTATUS guest_set_process_priority(HANDLE process,UCHAR priority)
 {
     if ((ULONG_PTR)process>MAXDWORD && process!=GetCurrentProcess()) return STATUS_INVALID_HANDLE;
     return GuiRequest((HWND)process,GUI_PROCESS_PRIORITY_CLASS,priority,NULL);
+}
+
+struct process_memory_counters_ex {
+    PROCESS_MEMORY_COUNTERS base;
+    SIZE_T private_usage;
+};
+
+static NTSTATUS guest_query_process_memory(HANDLE process,VM_COUNTERS *counters)
+{
+    if (process!=GetCurrentProcess()) {
+        const DWORD id=GetProcessId(process);
+        if (!id) return GetLastError()==ERROR_ACCESS_DENIED ? STATUS_ACCESS_DENIED : STATUS_INVALID_HANDLE;
+        if (id!=GetCurrentProcessId()) return STATUS_NOT_SUPPORTED;
+    }
+    struct vm_usage usage;
+    const NTSTATUS status=GuiRequest(NULL,GUI_PROCESS_VM_USAGE,0,(unsigned *)&usage);
+    if (status) return status;
+    /* Resident pages stay mapped in the guest. Guest kernel pool and
+       demand paging are absent from the emulator's memory model. */
+    registry_zero(counters,sizeof(*counters));
+    counters->WorkingSetSize=usage.resident;
+    counters->PeakWorkingSetSize=usage.peak_resident;
+    counters->PagefileUsage=usage.private_commit;
+    counters->PeakPagefileUsage=usage.peak_private_commit;
+    return STATUS_SUCCESS;
 }
 
 static void guest_query_ui_language(LANGID *language)

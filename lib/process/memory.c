@@ -1,4 +1,5 @@
 #include "memory.h"
+#include "vm-usage.h"
 void *memcpy(void *, const void *, size_t);
 void *memset(void *, int, size_t);
 
@@ -69,7 +70,9 @@ void *vm_frames(size_t bytes) {
 }
 
 static _Alignas(PAGE) uint64_t root[512];
-struct leaf { uint64_t entries[512]; uint8_t protection[512], borrowed[512]; };
+struct leaf { uint64_t entries[512]; uint8_t protection[512], page_flags[512]; };
+enum { VM_BORROWED=1, VM_RESIDENT=2, VM_PRIVATE_COMMIT=4 };
+static struct vm_usage usage;
 _Static_assert(sizeof(struct leaf) <= 2*PAGE, "page-table leaf storage");
 uintptr_t vm_root(void) { return (uintptr_t)root; }
 static void *physical(uint64_t entry) { return (void *)((entry >> 10) << 12); }
@@ -171,15 +174,45 @@ int vm_attach_frames(uintptr_t va, void *frames, size_t size)
         unsigned i=(pos>>12)&511;
         if (leaf->entries[i]) __builtin_trap();
         leaf->entries[i]=encode((char *)frames+off);
-        leaf->borrowed[i]=1;
+        leaf->page_flags[i]=VM_BORROWED;
     }
     return 1;
 }
-void vm_install(uintptr_t va, unsigned prot, unsigned rights) {
+static void account_page(struct leaf *leaf,unsigned index,unsigned flags)
+{
+    const unsigned before=leaf->page_flags[index];
+    if ((before^flags)&VM_RESIDENT) {
+        if (flags&VM_RESIDENT) {
+            usage.resident+=PAGE;
+            if (usage.resident>usage.peak_resident) usage.peak_resident=usage.resident;
+        } else usage.resident-=PAGE;
+    }
+    if ((before^flags)&VM_PRIVATE_COMMIT) {
+        if (flags&VM_PRIVATE_COMMIT) {
+            usage.private_commit+=PAGE;
+            if (usage.private_commit>usage.peak_private_commit) usage.peak_private_commit=usage.private_commit;
+        } else usage.private_commit-=PAGE;
+    }
+    leaf->page_flags[index]=flags;
+}
+
+EXPORT("queryGuestVmUsage") uint32_t query_guest_vm_usage(uintptr_t output)
+{
+    begin_mapping();
+    const int writable=guest_can_access(output,sizeof(usage),WRITE);
+    if (writable) guest_write(output,&usage,sizeof(usage));
+    end_mapping();
+    return writable ? 0 : ACCESS_VIOLATION;
+}
+
+void vm_install(uintptr_t va, unsigned prot, unsigned rights, int committed, int private_view) {
     struct leaf *leaf=lookup(va,0);
     unsigned idx=(va>>12)&511;
     uint64_t frame=leaf->entries[idx] & ~UINT64_C(1023);
     if (!frame) __builtin_trap();
+    unsigned flags=leaf->page_flags[idx]&VM_BORROWED;
+    if (committed) flags|=VM_RESIDENT|(private_view ? VM_PRIVATE_COMMIT : 0);
+    account_page(leaf,idx,flags);
     leaf->entries[idx]=frame | (rights ? 0xd1 | (rights<<1) : 0);
     leaf->protection[idx]=prot;
 }
@@ -193,8 +226,8 @@ static void clear_table(uint64_t *table,unsigned shift,uintptr_t pos,uintptr_t e
             if (shift==12 && (!pending_only || !((struct leaf *)table)->protection[idx])) {
                 struct leaf *leaf=(struct leaf *)table;
                 leaf->protection[idx]=0;
-                if (!leaf->borrowed[idx]) vm_release_frames(child,PAGE);
-                leaf->borrowed[idx]=0;
+                if (!(leaf->page_flags[idx]&VM_BORROWED)) vm_release_frames(child,PAGE);
+                account_page(leaf,idx,0);
                 table[idx]=0;
             } else if (shift>12) {
                 clear_table(child,shift-9,pos,next,pending_only);

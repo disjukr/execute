@@ -407,7 +407,8 @@
     ["RevertToSelf","kernelbase.RevertToSelf"],
     ["GetPriorityClass","kernelbase.GetPriorityClass"],
     ["SetPriorityClass","kernelbase.SetPriorityClass"],
-    ["FindNLSStringEx","kernelbase.FindNLSStringEx"]
+    ["FindNLSStringEx","kernelbase.FindNLSStringEx"],
+    ["K32GetProcessMemoryInfo","kernelbase.K32GetProcessMemoryInfo"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

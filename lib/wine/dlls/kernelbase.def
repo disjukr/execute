@@ -400,3 +400,4 @@ RevertToSelf=execute_RevertToSelf @410
 GetPriorityClass @411
 SetPriorityClass @412
 FindNLSStringEx=guest_find_nls_string_ex @413
+K32GetProcessMemoryInfo @414

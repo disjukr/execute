@@ -57,7 +57,7 @@ static BYTE get_page_vprot(const void *addr)
     BYTE *slab = vm_protections(va >> 21);
     return slab ? slab[(va >> 12) & 511] : 0;
 }
-static void set_page_vprot(void *addr, size_t size, BYTE prot)
+static void set_view_page_vprot(const struct file_view *view,void *addr,size_t size,BYTE prot)
 {
     if (!size) return;
     if (!fits(addr,size) || ((uintptr_t)addr & page_mask)) __builtin_trap();
@@ -66,9 +66,15 @@ static void set_page_vprot(void *addr, size_t size, BYTE prot)
     if (!prot) vm_clear(start,size);
     else {
         unsigned rights=get_unix_prot(prot);
-        for (uintptr_t va=start; va<start+size; va+=PAGE) vm_install(va,prot,rights);
+        const int private_view=view && is_view_valloc(view);
+        for (uintptr_t va=start; va<start+size; va+=PAGE)
+            vm_install(va,prot,rights,prot&VPROT_COMMITTED,private_view);
     }
     invalidate_pages(start,start+size);
+}
+static void set_page_vprot(void *addr,size_t size,BYTE prot)
+{
+    set_view_page_vprot(prot && size ? find_view(addr,size) : NULL,addr,size,prot);
 }
 /* Section mapping uses the same Wine view tree and allocation search as private VM. */
 static uintptr_t reserve_view(uintptr_t addr, size_t size, unsigned type)
@@ -89,7 +95,7 @@ void map_page(uintptr_t va, unsigned rights)
     void *addr = (void *)va;
     struct file_view *view = find_view(addr,PAGE);
     if (!view || !(view->protect & SEC_FILE) || va%PAGE || rights>7) __builtin_trap();
-    set_page_vprot(addr,PAGE,rights | VPROT_COMMITTED);
+    set_view_page_vprot(view,addr,PAGE,rights | VPROT_COMMITTED);
 }
 
 /* Windows and Wine expose this per-process page at a fixed guest address.
@@ -551,7 +557,7 @@ static NTSTATUS attach_section_view(struct guest_section *section, uintptr_t *ba
     if (!status) {
         uintptr_t address=(uintptr_t)view->base;
         if (vm_attach_frames(address,(char *)section->frames+offset,size)) {
-            set_page_vprot(view->base,size,prot|VPROT_COMMITTED);
+            set_view_page_vprot(view,view->base,size,prot|VPROT_COMMITTED);
             ++section->refs;
             *link=(struct guest_section_view){guest_section_views,section,view,dib_owned};
             guest_section_views=link;
@@ -800,7 +806,7 @@ uintptr_t map_guest_gdi_view(size_t size, unsigned writable)
     if (!map_view(&view,NULL,size,0,SEC_FILE | rights,0,0,granularity_mask)) {
         if (vm_prepare_contiguous((uintptr_t)view->base,size)) {
             address = (uintptr_t)view->base;
-            set_page_vprot(view->base,size,rights | VPROT_COMMITTED);
+            set_view_page_vprot(view,view->base,size,rights | VPROT_COMMITTED);
         } else delete_view(view);
     }
     end_mapping();
@@ -883,7 +889,7 @@ static BOOL prepare_section(struct file_view *view, SIZE_T offset, SIZE_T size)
     for (SIZE_T p = 0; p < size; p += PAGE)
         if (get_page_vprot(addr + p) & VPROT_COMMITTED) return FALSE;
     if (!vm_prepare_contiguous((uintptr_t)addr,size)) return FALSE;
-    set_page_vprot(addr, size, VPROT_COMMITTED | VPROT_READ | VPROT_WRITE);
+    set_view_page_vprot(view,addr,size,VPROT_COMMITTED | VPROT_READ | VPROT_WRITE);
     return TRUE;
 }
 
