@@ -118,9 +118,9 @@ static uint32_t enumerate_guest_dxgk_adapters(uint64_t address)
     guest_read(&request,address,sizeof(request));
     if (request.filter & ~UINT64_C(7)) return STATUS_INVALID_PARAMETER;
     if (request.adapters && !request.count) return STATUS_BUFFER_TOO_SMALL;
-    const uint32_t count=0;
-    /* The guest has no WDDM adapter handles. Browser DXGI snapshots are
-     * independent of this namespace and cannot populate the output array. */
+    /* The Windows sizing query returns the maximum, independent of the filter.
+     * The guest has no WDDM adapter handles to return on the second call. */
+    const uint32_t count=request.adapters ? 0 : 34;
     if (!guest_can_access(address+8,sizeof(count),WRITE)) return STATUS_INVALID_PARAMETER;
     guest_write(address+8,&count,sizeof(count));
     return 0;

@@ -41,7 +41,7 @@ static void check_dxgk_feature(void)
     DWORD untouched=0xabcdef;
     struct enum_adapters list={7,11,0xfeed,NULL};
     static const struct enum_adapters readonly_list={0,1,0,NULL};
-    if (!enumerate || enumerate(&list) || list.count || list.padding!=0xfeed || list.filter!=7 ||
+    if (!enumerate || enumerate(&list) || list.count!=34 || list.padding!=0xfeed || list.filter!=7 ||
         enumerate(NULL)!=(LONG)0xc000000d || enumerate((void *)&readonly_list)!=(LONG)0xc000000d)
         ExitProcess(12);
     list.filter=8;
