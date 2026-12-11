@@ -918,6 +918,33 @@ __attribute__((import_module("browser"), import_name("compositionCommit"))) unsi
 __attribute__((import_module("browser"), import_name("surfacePresent"))) void surface_present(unsigned hwnd,uint64_t pixels,uint64_t size);
 WINE_IMPORT("RtlCreateHeap") uintptr_t create_heap(unsigned,uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t);
 WINE_IMPORT("ExecuteDestroyGuestHeap") uintptr_t destroy_guest_heap(uintptr_t);
+
+static uintptr_t create_rtl_heap(unsigned flags,uintptr_t base,uintptr_t reserve,uintptr_t commit,
+                                 uintptr_t lock,uintptr_t params)
+{
+    if(lock) return 0;
+    if(!base) return params ? 0 : create_heap(flags,0,reserve,commit,0,0);
+
+    /* Caller-backed sections are already committed. Keep Wine's fixed heap
+       inside the view and reject custom commit routines and tuning. */
+    if(flags & ~1u) return 0; /* HEAP_NO_SERIALIZE */
+    if(params) {
+        uint64_t p[12];
+        if(!guest_can_access(params,sizeof(p),READ)) return 0;
+        guest_read(p,params,sizeof(p));
+        if((uint32_t)p[0]!=sizeof(p) || p[1] || p[2] || p[3] || p[4] || p[5] || p[6] ||
+           p[9] || p[10] || p[11]) return 0;
+        if((commit && p[7] && commit!=p[7]) || (reserve && p[8] && reserve!=p[8])) return 0;
+        if(!commit) commit=p[7];
+        if(!reserve) reserve=p[8];
+    }
+    if(commit && reserve && commit!=reserve) return 0;
+    uintptr_t size=claim_section_heap(base,reserve ? reserve : commit);
+    if(!size) return 0;
+    uintptr_t heap=create_heap(flags,base,size,size,0,0);
+    if(!heap) release_section_heap(base);
+    return heap;
+}
 __attribute__((import_module("browser"),import_name("ticks"))) extern unsigned display_ticks(void);
 __attribute__((import_module("browser"),import_name("audioBuffer"))) extern unsigned display_audio(unsigned,uint64_t);
 WINE_IMPORT("RtlSetLastWin32Error") void set_error(unsigned);
@@ -3571,11 +3598,13 @@ static int step(int allow_breakpoint_dispatch) {
         break;
     case HEAP_CREATE: regs.gpr[0]=create_heap(regs.gpr[1] | (regs.gpr[8] ? 0 : 2),0,regs.gpr[8],regs.gpr[2],0,0); break;
     case RTL_CREATE_HEAP:
-        /* The guest provider owns its heap reservations and lock storage. */
-        regs.gpr[0]=!regs.gpr[2] && !stack_argument(40) && !stack_argument(48) ?
-            create_heap(regs.gpr[1],0,regs.gpr[8],regs.gpr[9],0,0) : 0;
+        regs.gpr[0]=create_rtl_heap(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+                                   stack_argument(40),stack_argument(48));
         break;
-    case RTL_DESTROY_HEAP: regs.gpr[0]=destroy_guest_heap(regs.gpr[1]); break;
+    case RTL_DESTROY_HEAP:
+        regs.gpr[0]=destroy_guest_heap(regs.gpr[1]);
+        if(!regs.gpr[0]) release_section_heap(regs.gpr[1]);
+        break;
     case DISPLAY_INDEXED: {
         struct { uintptr_t dst,src,palette; int w,h,dst_stride,src_stride,sw,sh; } copy;
         guest_read(&copy,regs.gpr[1],sizeof(copy));
