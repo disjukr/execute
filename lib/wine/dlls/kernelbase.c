@@ -1129,7 +1129,8 @@ HMODULE WINAPI LoadLibraryExW(LPCWSTR name, HANDLE reserved, DWORD flags)
     }
     const DWORD data_flags=LOAD_LIBRARY_AS_DATAFILE|LOAD_LIBRARY_AS_IMAGE_RESOURCE;
     BOOL resources=(flags&data_flags) && !(flags&~(data_flags|LOAD_WITH_ALTERED_SEARCH_PATH));
-    if (flags && !resources && flags != LOAD_LIBRARY_SEARCH_SYSTEM32 && flags != LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)
+    if (flags && !resources && flags != LOAD_WITH_ALTERED_SEARCH_PATH &&
+        flags != LOAD_LIBRARY_SEARCH_SYSTEM32 && flags != LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)
     {
         SetLastError(ERROR_NOT_SUPPORTED);
         return NULL;
@@ -1142,6 +1143,19 @@ HMODULE WINAPI LoadLibraryExW(LPCWSTR name, HANDLE reserved, DWORD flags)
         return NULL;
     }
     unsigned capacity = length + 1;
+    if (flags == LOAD_WITH_ALTERED_SEARCH_PATH)
+    {
+        /* A bare module name supplies no directory to substitute for the
+         * application directory. Keep the existing guest search order.
+         * A path needs its own dependency search scope, never discard it. */
+        for (unsigned i = 0; i < length; ++i)
+            if (name[i] == L'\\' || name[i] == L'/' || name[i] == L':')
+            {
+                SetLastError(ERROR_NOT_SUPPORTED);
+                return NULL;
+            }
+        flags = 0;
+    }
     while (length && name[length-1] == L' ') --length;
     if (!length)
     {

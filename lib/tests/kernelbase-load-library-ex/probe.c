@@ -132,7 +132,12 @@ void Start(void)
         ExitProcess(30);
 
     prev();
-    HMODULE app=LoadLibraryExW(L"Variant   ",NULL,0);
+    if (!deny(L"C:\\Fixture\\variant.dll",NULL,LOAD_WITH_ALTERED_SEARCH_PATH,
+              ERROR_NOT_SUPPORTED,STATUS_OBJECT_NAME_NOT_FOUND) ||
+        !deny(L"variant.dll",NULL,LOAD_WITH_ALTERED_SEARCH_PATH|LOAD_LIBRARY_SEARCH_SYSTEM32,
+              ERROR_NOT_SUPPORTED,STATUS_OBJECT_NAME_NOT_FOUND)) ExitProcess(43);
+    prev();
+    HMODULE app=LoadLibraryExW(L"Variant   ",NULL,LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!app || GetLastError()!=SENTINEL || RtlGetLastNtStatus()!=STATUS_OBJECT_NAME_NOT_FOUND ||
         !path_is(app,L"C:\\Fixture\\variant.dll") || observe(app,"Observe")!=10110)
         ExitProcess(4);

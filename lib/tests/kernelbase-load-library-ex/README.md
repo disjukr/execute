@@ -1,7 +1,8 @@
 # Guest KernelBase LoadLibraryExW
 
 This is a regular AMD64 PE entry supporting ordinary executable DLL loads
-with flags 0, basename-only `LOAD_LIBRARY_SEARCH_SYSTEM32`, and
+with flags 0, basename-only `LOAD_WITH_ALTERED_SEARCH_PATH`,
+basename-only `LOAD_LIBRARY_SEARCH_SYSTEM32`, and
 `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`. The default search includes absolute
 guest drive directories registered through `AddDllDirectory`. Each registration
 has a separate cookie, including repeated additions of the same path.
@@ -13,6 +14,9 @@ The restricted mode never attempts an app-directory substitute even if a
 same-named module is already registered. No Windows filesystem or unmanaged
 native provider is accessed by the fixture.
 
+For a bare name, the altered search has no directory to substitute and
+uses the regular guest search. Executable paths with that flag are rejected
+until the loader supports a separate directory scope for their dependencies.
 Other search modes and unsupported flag combinations
 are rejected explicitly. A non-NULL reserved file field is invalid. The
 guest loader's existing MAX_PATH name bound and trailing ASCII-space rule
