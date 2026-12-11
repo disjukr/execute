@@ -77,6 +77,14 @@ static void check_kmt_properties(HMODULE gdi)
     query.capacity=16;
     query.data=(void *)1;
     if (read(&query)!=(LONG)0xc000000d || GetLastError()!=0x421) ExitProcess(25);
+    LONG (WINAPI *write)(const struct properties *)=(void *)GetProcAddress(gdi,"D3DKMTSetProperties");
+    if (!write || write(NULL)!=(LONG)0xc000000d) ExitProcess(26);
+    query.data=data;
+    for (UINT i=0;i<16;i++) data[i]=0;
+    if (write(&query)) ExitProcess(27);
+    data[4]=0xff;
+    if (write(&query)!=(LONG)0xc00000bb || data[4]!=0xff || read(&query) || data[4] ||
+        GetLastError()!=0x421) ExitProcess(28);
 }
 
 void WINAPI start(void)

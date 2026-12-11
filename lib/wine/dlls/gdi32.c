@@ -3050,6 +3050,25 @@ LONG WINAPI D3DKMTGetProperties(const struct kmt_properties_query *query)
     return status;
 }
 
+LONG WINAPI D3DKMTSetProperties(const struct kmt_properties_query *query)
+{
+    const DWORD error=GetLastError();
+    LONG status=(LONG)0xc000000d; /* STATUS_INVALID_PARAMETER */
+    if (kmt_accessible(query,sizeof(*query),FALSE)) {
+        const struct kmt_properties_query request=*query;
+        if ((request.operation==1 || request.operation==2) &&
+            !request.reserved && request.capacity>=16 && kmt_accessible(request.data,16,FALSE)) {
+            /* DXDB clears cached preferred-adapter IDs with a zero record.
+             * There is no hybrid adapter override to clear in this guest. */
+            BYTE nonzero=0;
+            for (UINT i=0;i<16;i++) nonzero|=request.data[i];
+            status=nonzero ? (LONG)0xc00000bb : 0; /* STATUS_NOT_SUPPORTED */
+        }
+    }
+    SetLastError(error);
+    return status;
+}
+
 HMENU DisplayMenu(HDC h) {
     DC *dc=get_dc_ptr(h); if(!dc)return NULL;
     HMENU m=((browser_device *)dc->physDev)->menu; release_dc_ptr(dc);return m;
