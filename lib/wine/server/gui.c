@@ -46,6 +46,7 @@ static void dispose_window(struct object *obj)
 {
     struct window *w=(struct window *)obj;
     if (w->update_region) free_region(w->update_region);
+    if (w->win_region) free_region(w->win_region);
     free(w->scrollbars);
     destroy_properties(w);
     free(w->text);
@@ -169,6 +170,36 @@ static int start_display(void)
     list_init(&desktop->top_window->unlinked);
     display_desktop=desktop;
     return 1;
+}
+
+static struct rectangle requested_window_region[GUEST_WINDOW_REGION_LIMIT];
+EXPORT("windowRegionBuffer") uintptr_t window_region_buffer(void) { return (uintptr_t)requested_window_region; }
+
+EXPORT("setWindowRegion") unsigned set_guest_window_region(unsigned tid,unsigned hwnd,unsigned count,unsigned redraw)
+{
+    struct thread *thread=get_ptid_entry(tid);
+    struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (!thread || !w || !w->thread || w->desktop!=display_desktop || w->in_destroy)
+        return ERROR_INVALID_WINDOW_HANDLE;
+    if (w->thread!=thread) return ERROR_ACCESS_DENIED;
+    if (count>GUEST_WINDOW_REGION_LIMIT) return ERROR_INVALID_PARAMETER;
+    if (w->shared->info.style.ex&WS_EX_LAYOUTRTL) return ERROR_NOT_SUPPORTED;
+    current=thread;
+    clear_error();
+    struct region *region=count ?
+        create_region_from_req_data(requested_window_region,count*sizeof(*requested_window_region)) : NULL;
+    if (count && !region) return get_error()==STATUS_INVALID_PARAMETER ? ERROR_INVALID_PARAMETER : ERROR_NOT_ENOUGH_MEMORY;
+    if (w->win_region) free_region(w->win_region);
+    w->win_region=region;
+    if (redraw && is_visible(w)) {
+        struct region *update=create_empty_region();
+        if (update) {
+            set_region_rect(update,&w->client_rect);
+            set_update_region(w,update);
+            w->erase_background=true;
+        }
+    }
+    return 0;
 }
 /* Registered clipboard formats use Wine's shared USER atom namespace.
  * Retain one reference per name until the guest desktop session ends, not
@@ -1569,6 +1600,10 @@ static int send_pointer_input(unsigned tid,unsigned hwnd,int x,int y,unsigned bu
 {
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
     if (!w || !w->thread || w->thread->id!=tid || !window_input_enabled(w)) return 0;
+    int64_t left=(int64_t)x+w->frame_left, top=(int64_t)y+w->frame_top;
+    if (buttons!=MOUSEEVENTF_LEFTUP && w->win_region &&
+        (left<INT_MIN || left>INT_MAX || top<INT_MIN || top>INT_MAX ||
+         !point_in_region(w->win_region,left,top))) return 0;
     current=w->thread;
     struct send_hardware_message_request req={.win=hwnd,.input.type=INPUT_MOUSE};
     req.input.mouse.x=x; req.input.mouse.y=y;

@@ -850,6 +850,41 @@ BOOL WINAPI SetLayeredWindowAttributes(HWND hwnd,COLORREF key,BYTE alpha,DWORD f
     }
     return TRUE;
 }
+
+int WINAPI SetWindowRgn(HWND hwnd,HRGN region,BOOL redraw)
+{
+    /* Wine serializes a GDI region as normalized RECT bands. A single
+     * zero rectangle represents an empty region, zero bands removes it. */
+    unsigned empty_region[5]={1,0,0,0,0};
+    unsigned *payload=empty_region;
+    RGNDATA *data=NULL;
+    if (region) {
+        const DWORD size=GetRegionData(region,0,NULL);
+        if (!size) return 0;
+        if (size>FIELD_OFFSET(RGNDATA,Buffer)+GUEST_WINDOW_REGION_LIMIT*sizeof(RECT)) {
+            SetLastError(ERROR_NOT_SUPPORTED);
+            return 0;
+        }
+        data=HeapAlloc(GetProcessHeap(),0,size);
+        if (!data) return 0;
+        if (!GetRegionData(region,size,data)) {
+            HeapFree(GetProcessHeap(),0,data);
+            return 0;
+        }
+        if (data->rdh.nCount) {
+            payload=(unsigned *)data->Buffer-1;
+            payload[0]=data->rdh.nCount;
+        }
+    } else empty_region[0]=0;
+    const unsigned status=GuiRequest(hwnd,GUI_SET_WINDOW_REGION,!!redraw,payload);
+    if (data) HeapFree(GetProcessHeap(),0,data);
+    if (status) {
+        SetLastError(status);
+        return 0;
+    }
+    if (region) DeleteObject(region);
+    return TRUE;
+}
 #endif
 static BOOL register_icon_pixels(const BYTE *pixels,DWORD size,const BYTE *entry,HICON icon,BOOL owned)
 {
