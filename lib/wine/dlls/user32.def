@@ -241,5 +241,6 @@ EnableMouseInPointer @238
 IsMouseInPointerEnabled @239
 GetPointerType @240
 GetPointerInfo @241
+LoadStringA=kernelbase.LoadStringA @242
 ExecuteTransformPointDpi @2557 NONAME
 ExecuteIsShellManagedWindow @2574 NONAME
