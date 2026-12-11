@@ -4,6 +4,7 @@
 #define UuidToStringW SDK_UuidToStringW
 #include <windows.h>
 #include <rpc.h>
+#include <rpcasync.h>
 #undef UuidToStringW
 #include <stdarg.h>
 #include "../../process/process-services.h"
@@ -34,3 +35,4 @@ static int uuid_format(char *buffer, const char *format, ...)
 #include "wine-functions.inc"
 #define TRACE(...) ((void)0)
 #include "wine-uuid-create.inc"
+#include "rpcrt4-local-binding.h"

@@ -218,6 +218,7 @@ static void check_association(void)
 #include "nt-resource-search-probe.h"
 #include "d3dkmt-capability-probe.h"
 #include "transient-security-probe.h"
+#include "local-rpc-binding-probe.h"
 #include "user32-draw-icon-probe.h"
 #include "user32-message-queue-probe.h"
 #include "user32-hooks-probe.h"
@@ -504,6 +505,7 @@ static void check_wine_imports(void)
     HMODULE rpc=LoadLibraryW(L"rpcrt4.dll"), paths=LoadLibraryW(L"shlwapi.dll");
     HMODULE crt=LoadLibraryW(L"ucrtbase.dll"), crypt=LoadLibraryW(L"crypt32.dll");
     if (!rpc || !paths || !crt || !crypt) ExitProcess(32);
+    check_local_rpc_binding(rpc);
     RPC_STATUS (WINAPI *format)(const UUID *,RPC_WSTR *)=(void *)required(rpc,"UuidToStringW");
     RPC_STATUS (WINAPI *release)(RPC_WSTR *)=(void *)required(rpc,"RpcStringFreeW");
     const UUID id={0xf1234567,0x89ab,0xcdef,{1,2,3,4,5,6,7,8}};
