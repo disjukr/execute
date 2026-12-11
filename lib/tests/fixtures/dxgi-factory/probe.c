@@ -2,8 +2,9 @@
 #define CONST_VTABLE
 #define INITGUID
 #include <windows.h>
-#include <dxgi1_2.h>
+#include <dxgi1_6.h>
 #include <initguid.h>
+#include <stddef.h>
 
 __declspec(dllimport) HRESULT WINAPI ExecuteDxgiSetAdapter(DWORD low,LONG high,UINT kind);
 static const GUID raw_data={0x8a91aace,0xef3d,0x4f74,{0x81,0x53,0x17,0x12,0x24,0x43,0xdd,0x09}};
@@ -72,8 +73,63 @@ static void private_store(IDXGIFactory1 *factory,IDXGIAdapter1 *adapter)
     require(test_refs==2,80);
 }
 
+static void check_extended_adapter(IDXGIAdapter1 *adapter,const DXGI_ADAPTER_DESC1 *basic)
+{
+    IDXGIAdapter4 *adapter4;
+    IDXGIAdapter3 *adapter3;
+    IDXGIAdapter2 *adapter2;
+    require(IDXGIAdapter1_QueryInterface(adapter,&IID_IDXGIAdapter4,(void **)&adapter4)==S_OK &&
+            adapter4==(IDXGIAdapter4 *)adapter,100);
+    require(IDXGIAdapter4_QueryInterface(adapter4,&IID_IDXGIAdapter3,(void **)&adapter3)==S_OK &&
+            adapter3==(IDXGIAdapter3 *)adapter,101);
+    require(IDXGIAdapter4_QueryInterface(adapter4,&IID_IDXGIAdapter2,(void **)&adapter2)==S_OK &&
+            adapter2==(IDXGIAdapter2 *)adapter,102);
+    DXGI_ADAPTER_DESC2 desc2;
+    DXGI_ADAPTER_DESC3 desc3;
+    require(IDXGIAdapter4_GetDesc3(adapter4,NULL)==E_INVALIDARG &&
+            IDXGIAdapter2_GetDesc2(adapter2,NULL)==E_INVALIDARG,103);
+    require(IDXGIAdapter2_GetDesc2(adapter2,&desc2)==S_OK &&
+            IDXGIAdapter4_GetDesc3(adapter4,&desc3)==S_OK &&
+            !memcmp(basic,&desc2,offsetof(DXGI_ADAPTER_DESC2,GraphicsPreemptionGranularity)) &&
+            !memcmp(basic,&desc3,offsetof(DXGI_ADAPTER_DESC3,GraphicsPreemptionGranularity)) &&
+            !desc2.GraphicsPreemptionGranularity && !desc2.ComputePreemptionGranularity &&
+            !desc3.GraphicsPreemptionGranularity && !desc3.ComputePreemptionGranularity,104);
+    DXGI_QUERY_VIDEO_MEMORY_INFO memory={11,12,13,14};
+    DWORD cookie=1234;
+    HANDLE event=(HANDLE)(UINT_PTR)1;
+    require(IDXGIAdapter3_QueryVideoMemoryInfo(adapter3,0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&memory)==DXGI_ERROR_UNSUPPORTED &&
+            memory.Budget==11 && memory.CurrentUsage==12 && memory.AvailableForReservation==13 &&
+            memory.CurrentReservation==14 &&
+            IDXGIAdapter3_SetVideoMemoryReservation(adapter3,0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,4096)==DXGI_ERROR_UNSUPPORTED,105);
+    require(IDXGIAdapter3_RegisterVideoMemoryBudgetChangeNotificationEvent(adapter3,event,&cookie)==DXGI_ERROR_UNSUPPORTED &&
+            cookie==1234 &&
+            IDXGIAdapter3_RegisterHardwareContentProtectionTeardownStatusEvent(adapter3,event,&cookie)==DXGI_ERROR_UNSUPPORTED &&
+            cookie==1234,106);
+    IDXGIAdapter2_Release(adapter2);
+    IDXGIAdapter3_Release(adapter3);
+    IDXGIAdapter4_Release(adapter4);
+}
+
 void start(void)
 {
+#ifdef TEST_DXGI_RUNTIME
+    const unsigned kind=GetCommandLineW()[0]-L'0';
+    IDXGIFactory1 *factory;
+    IDXGIAdapter1 *adapter=(void *)1;
+    require(CreateDXGIFactory1(&IID_IDXGIFactory1,(void **)&factory)==S_OK,111);
+    if (!kind)
+        require(IDXGIFactory1_EnumAdapters1(factory,0,&adapter)==DXGI_ERROR_NOT_FOUND && !adapter,112);
+    else
+    {
+        DXGI_ADAPTER_DESC1 desc;
+        require(IDXGIFactory1_EnumAdapters1(factory,0,&adapter)==S_OK,113);
+        require(IDXGIAdapter1_GetDesc1(adapter,&desc)==S_OK && desc.AdapterLuid.LowPart==1 &&
+                !desc.AdapterLuid.HighPart && desc.Flags==(kind==2 ? DXGI_ADAPTER_FLAG_SOFTWARE : 0),114);
+        check_extended_adapter(adapter,&desc);
+        require(IDXGIAdapter1_Release(adapter)==0,115);
+    }
+    require(IDXGIFactory1_Release(factory)==0,116);
+#else
     const WCHAR *args=GetCommandLineW();
     DWORD low=read_word(args),high=read_word(args+8),kind=read_word(args+16);
     require(kind==1 || kind==2,59);
@@ -110,6 +166,7 @@ void start(void)
             desc.Flags==(kind==2 ? DXGI_ADAPTER_FLAG_SOFTWARE : 0),81);
     require(!desc.VendorId && !desc.DeviceId && !desc.SubSysId && !desc.Revision &&
             !desc.DedicatedVideoMemory && !desc.DedicatedSystemMemory && !desc.SharedSystemMemory,82);
+    check_extended_adapter(adapter,&desc);
     DXGI_ADAPTER_DESC base;
     require(IDXGIAdapter1_GetDesc(adapter,&base)==S_OK && base.AdapterLuid.LowPart==low,83);
     IDXGIOutput *output=(IDXGIOutput *)1;
@@ -124,5 +181,6 @@ void start(void)
     require(IDXGIAdapter1_GetDesc1(adapter,&desc)==S_OK && desc.AdapterLuid.LowPart==low,89);
     require(IDXGIAdapter1_Release(adapter)==0 && test_refs==1,90);
     require(CreateDXGIFactory1(&IID_IDXGIFactory1,(void **)&factory)==DXGI_ERROR_UNSUPPORTED && !factory,91);
+#endif
     ExitProcess(42);
 }

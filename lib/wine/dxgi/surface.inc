@@ -378,7 +378,7 @@ static HRESULT create_browser_device(IDXGIAdapter1 *adapter,IDXGIDevice **out,BO
     if (!out) return E_POINTER;
     *out=NULL;
     if (!adapter || adapter->lpVtbl!=&adapter_vtbl) return E_INVALIDARG;
-    if (!IDXGIFactory1_IsCurrent(&impl_from_IDXGIAdapter1(adapter)->factory->IDXGIFactory1_iface))
+    if (!IDXGIFactory1_IsCurrent(&dxgi_adapter_impl(adapter)->factory->IDXGIFactory1_iface))
         return DXGI_ERROR_DEVICE_REMOVED;
     struct browser_device *device=heap_alloc(sizeof(*device));
     if (!device) return E_OUTOFMEMORY;

@@ -168,7 +168,7 @@ static HRESULT create_window_swapchain(IDXGIFactory1 *factory,IUnknown *unknown,
         return DXGI_ERROR_INVALID_CALL;
     }
     struct browser_device *device=device_impl(dxgi);
-    if (!device->d3d_iface.lpVtbl || impl_from_IDXGIAdapter1(device->adapter)->factory!=impl_from_IDXGIFactory1(factory))
+    if (!device->d3d_iface.lpVtbl || dxgi_adapter_impl(device->adapter)->factory!=impl_from_IDXGIFactory1(factory))
     {
         IDXGIDevice_Release(dxgi);
         return DXGI_ERROR_INVALID_CALL;

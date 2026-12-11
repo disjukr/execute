@@ -9,7 +9,7 @@
 #define CONST_VTABLE
 #define INITGUID
 #include <windows.h>
-#include <dxgi.h>
+#include <dxgi1_6.h>
 #ifdef EXECUTE_D3D11_COM_FIXTURE
 #include <d3d11.h>
 #endif
@@ -73,7 +73,7 @@ struct dxgi_factory {
     struct wined3d_private_store private_store;
 };
 struct dxgi_adapter {
-    IDXGIAdapter1 IDXGIAdapter1_iface;
+    IDXGIAdapter4 iface;
     LONG refcount;
     struct dxgi_factory *factory;
     struct wined3d_private_store private_store;
@@ -82,13 +82,14 @@ static inline struct dxgi_factory *impl_from_IDXGIFactory1(IDXGIFactory1 *iface)
 {
     return CONTAINING_RECORD(iface,struct dxgi_factory,IDXGIFactory1_iface);
 }
-static inline struct dxgi_adapter *impl_from_IDXGIAdapter1(IDXGIAdapter1 *iface)
+static inline struct dxgi_adapter *dxgi_adapter_impl(void *iface)
 {
-    return CONTAINING_RECORD(iface,struct dxgi_adapter,IDXGIAdapter1_iface);
+    return CONTAINING_RECORD(iface,struct dxgi_adapter,iface);
 }
 
 static HRESULT dxgi_factory_create(REFIID iid,void **out,BOOL extended);
 static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapters1(IDXGIFactory1 *iface,UINT idx,IDXGIAdapter1 **out);
+static HRESULT dxgi_adapter_get_desc(struct dxgi_adapter *adapter,DXGI_ADAPTER_DESC3 *out);
 #include "wine-dxgi-com.inc"
 
 /* Private opt-in registration by the future Wine browser adapter seam. These
@@ -135,21 +136,23 @@ static ULONG STDMETHODCALLTYPE dxgi_factory_Release(IDXGIFactory1 *iface)
     return count;
 }
 
-static HRESULT STDMETHODCALLTYPE dxgi_adapter_QueryInterface(IDXGIAdapter1 *iface,REFIID iid,void **out)
+static HRESULT STDMETHODCALLTYPE dxgi_adapter_QueryInterface(IDXGIAdapter4 *iface,REFIID iid,void **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
     if (!(IsEqualGUID(iid,&IID_IUnknown) || IsEqualGUID(iid,&IID_IDXGIObject) ||
-          IsEqualGUID(iid,&IID_IDXGIAdapter) || IsEqualGUID(iid,&IID_IDXGIAdapter1)))
+          IsEqualGUID(iid,&IID_IDXGIAdapter) || IsEqualGUID(iid,&IID_IDXGIAdapter1) ||
+          IsEqualGUID(iid,&IID_IDXGIAdapter2) || IsEqualGUID(iid,&IID_IDXGIAdapter3) ||
+          IsEqualGUID(iid,&IID_IDXGIAdapter4)))
         return E_NOINTERFACE;
-    IDXGIAdapter1_AddRef(iface);
+    IDXGIAdapter4_AddRef(iface);
     *out=iface;
     return S_OK;
 }
 
-static ULONG STDMETHODCALLTYPE dxgi_adapter_Release(IDXGIAdapter1 *iface)
+static ULONG STDMETHODCALLTYPE dxgi_adapter_Release(IDXGIAdapter4 *iface)
 {
-    struct dxgi_adapter *adapter=impl_from_IDXGIAdapter1(iface);
+    struct dxgi_adapter *adapter=dxgi_adapter_impl(iface);
     ULONG count=InterlockedDecrement(&adapter->refcount);
     if (!count)
     {
@@ -160,24 +163,23 @@ static ULONG STDMETHODCALLTYPE dxgi_adapter_Release(IDXGIAdapter1 *iface)
     return count;
 }
 
-static HRESULT STDMETHODCALLTYPE dxgi_adapter_EnumOutputs(IDXGIAdapter1 *iface,UINT ordinal,IDXGIOutput **out)
+static HRESULT STDMETHODCALLTYPE dxgi_adapter_EnumOutputs(IDXGIAdapter4 *iface,UINT ordinal,IDXGIOutput **out)
 {
     if (!out) return E_INVALIDARG;
     *out=NULL;
     return DXGI_ERROR_NOT_FOUND; /* The browser backend has no DXGI monitor outputs. */
 }
 
-static HRESULT STDMETHODCALLTYPE dxgi_adapter_GetDesc1(IDXGIAdapter1 *iface,DXGI_ADAPTER_DESC1 *out)
+static HRESULT dxgi_adapter_get_desc(struct dxgi_adapter *adapter,DXGI_ADAPTER_DESC3 *out)
 {
-    if (!out) return E_INVALIDARG;
-    const struct adapter_snapshot *snapshot=&impl_from_IDXGIAdapter1(iface)->factory->snapshot;
+    const struct adapter_snapshot *snapshot=&adapter->factory->snapshot;
     memset(out,0,sizeof(*out));
     static const WCHAR software[]=L"Execute WebGPU (software)";
     static const WCHAR browser[]=L"Execute WebGPU";
     if (snapshot->kind==BROWSER_SOFTWARE)
     {
         memcpy(out->Description,software,sizeof(software));
-        out->Flags=DXGI_ADAPTER_FLAG_SOFTWARE;
+        out->Flags=DXGI_ADAPTER_FLAG3_SOFTWARE;
     }
     else memcpy(out->Description,browser,sizeof(browser));
     out->AdapterLuid=snapshot->luid;
@@ -185,25 +187,49 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_GetDesc1(IDXGIAdapter1 *iface,DXGI
     return S_OK;
 }
 
-static HRESULT STDMETHODCALLTYPE dxgi_adapter_GetDesc(IDXGIAdapter1 *iface,DXGI_ADAPTER_DESC *out)
-{
-    DXGI_ADAPTER_DESC1 desc;
-    if (!out) return E_INVALIDARG;
-    HRESULT hr=dxgi_adapter_GetDesc1(iface,&desc);
-    if (SUCCEEDED(hr)) memcpy(out,&desc,sizeof(*out));
-    return hr;
-}
-
-static HRESULT STDMETHODCALLTYPE dxgi_adapter_CheckInterfaceSupport(IDXGIAdapter1 *iface,REFGUID iid,LARGE_INTEGER *version)
+static HRESULT STDMETHODCALLTYPE dxgi_adapter_CheckInterfaceSupport(IDXGIAdapter4 *iface,REFGUID iid,LARGE_INTEGER *version)
 {
     return DXGI_ERROR_UNSUPPORTED; // No public D3D device/feature level is registered.
 }
 
-static const IDXGIAdapter1Vtbl adapter_vtbl={
+/* Browser adapters expose identity and kind. The provider has no DXGI
+ * residency budgets or hardware content protection notification service. */
+static HRESULT STDMETHODCALLTYPE dxgi_adapter_register_teardown(IDXGIAdapter4 *iface,HANDLE event,DWORD *cookie)
+{
+    return DXGI_ERROR_UNSUPPORTED;
+}
+
+static void STDMETHODCALLTYPE dxgi_adapter_unregister_notification(IDXGIAdapter4 *iface,DWORD cookie)
+{
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_adapter_query_memory(IDXGIAdapter4 *iface,UINT node,
+        DXGI_MEMORY_SEGMENT_GROUP group,DXGI_QUERY_VIDEO_MEMORY_INFO *info)
+{
+    return DXGI_ERROR_UNSUPPORTED;
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_adapter_reserve_memory(IDXGIAdapter4 *iface,UINT node,
+        DXGI_MEMORY_SEGMENT_GROUP group,UINT64 bytes)
+{
+    return DXGI_ERROR_UNSUPPORTED;
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_adapter_register_budget(IDXGIAdapter4 *iface,HANDLE event,DWORD *cookie)
+{
+    if (!event || !cookie) return DXGI_ERROR_INVALID_CALL;
+    return DXGI_ERROR_UNSUPPORTED;
+}
+
+static const IDXGIAdapter4Vtbl adapter_vtbl={
     dxgi_adapter_QueryInterface,dxgi_adapter_AddRef,dxgi_adapter_Release,
     dxgi_adapter_SetPrivateData,dxgi_adapter_SetPrivateDataInterface,dxgi_adapter_GetPrivateData,
     dxgi_adapter_GetParent,dxgi_adapter_EnumOutputs,dxgi_adapter_GetDesc,dxgi_adapter_CheckInterfaceSupport,
-    dxgi_adapter_GetDesc1,
+    dxgi_adapter_GetDesc1,dxgi_adapter_GetDesc2,
+    dxgi_adapter_register_teardown,dxgi_adapter_unregister_notification,
+    dxgi_adapter_query_memory,dxgi_adapter_reserve_memory,
+    dxgi_adapter_register_budget,dxgi_adapter_unregister_notification,
+    dxgi_adapter_GetDesc3,
 };
 
 static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapters1(IDXGIFactory1 *iface,UINT idx,IDXGIAdapter1 **out)
@@ -213,12 +239,12 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapters1(IDXGIFactory1 *iface
     if (idx || !impl_from_IDXGIFactory1(iface)->snapshot.kind) return DXGI_ERROR_NOT_FOUND;
     struct dxgi_adapter *adapter=heap_alloc(sizeof(*adapter));
     if (!adapter) return E_OUTOFMEMORY;
-    adapter->IDXGIAdapter1_iface.lpVtbl=&adapter_vtbl;
+    adapter->iface.lpVtbl=&adapter_vtbl;
     adapter->refcount=1;
     adapter->factory=impl_from_IDXGIFactory1(iface);
     wined3d_private_store_init(&adapter->private_store);
     IDXGIFactory1_AddRef(iface);
-    *out=&adapter->IDXGIAdapter1_iface;
+    *out=(IDXGIAdapter1 *)&adapter->iface;
     return S_OK;
 }
 
