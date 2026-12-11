@@ -11,6 +11,7 @@ struct guest_com_context {
     IComThreadingInfo threading;
     IContextCallback callback;
     IMessageFilter *filter;
+    IUnknown *call_state;
     GUID logical_thread;
     LONG refs;
     DWORD owner;
@@ -82,6 +83,35 @@ static struct guest_com_context *get_guest_context(void)
     }
     return object;
 }
+
+HRESULT WINAPI CoGetCallContext(REFIID iid,void **out)
+{
+    if (!out || !iid) return E_INVALIDARG;
+    *out=NULL;
+    DWORD slot=context_get_slot(FALSE);
+    struct guest_com_context *context=slot==FLS_OUT_OF_INDEXES ? NULL : FlsGetValue(slot);
+    if (!context || !context->call_state) return RPC_E_CALL_COMPLETE;
+    return IUnknown_QueryInterface(context->call_state,iid,out);
+}
+
+HRESULT WINAPI CoSwitchCallContext(IUnknown *context,IUnknown **previous)
+{
+    if (!previous) return E_POINTER;
+    *previous=NULL;
+    struct guest_com_context *state=get_guest_context();
+    if (!state) return E_OUTOFMEMORY;
+    /* The caller owns the lifetime of both context pointers, as in Wine. */
+    *previous=state->call_state;
+    state->call_state=context;
+    return S_OK;
+}
+
+static const IID context_server_security_id={0x13e,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+#define IID_IServerSecurity context_server_security_id
+#define TRACE(...) ((void)0)
+#include "wine-com-call-security.inc"
+#undef TRACE
+#undef IID_IServerSecurity
 
 static HRESULT context_query(struct guest_com_context *object,REFIID iid,void **out)
 {

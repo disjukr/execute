@@ -64,6 +64,7 @@ static void terminate_fail_fast(void)
 /* The browser guest has no debugger or system error dialog. Use Wine
  * KernelBase's fail-fast termination path in that environment. */
 #define FIXME(...) ((void)0)
+void report_captured_error(HRESULT error);
 #define RaiseFailFastException(record, context, flags) terminate_fail_fast()
 #include "wine-ro-fail-fast.inc"
 #undef RaiseFailFastException

@@ -309,6 +309,92 @@ static BOOL originate_restricted_error(HRESULT error,const WCHAR *text,UINT leng
     return originate_restricted_error_full(error,text,length,FALSE,NULL);
 }
 
+/* Keep the captured error and guest stack separate from the consumable
+ * GetErrorInfo slot. The browser reports it through its debug channel. */
+struct captured_error {
+    IErrorInfo *info;
+    HRESULT code;
+    USHORT frame_count;
+    void *frames[16];
+};
+static LONG captured_slot=FLS_OUT_OF_INDEXES;
+
+static void CALLBACK release_capture(void *value)
+{
+    struct captured_error *capture=value;
+    if (capture) {
+        release_error_info(capture->info);
+        error_free(capture);
+    }
+}
+
+static DWORD capture_slot(BOOL create)
+{
+    DWORD slot=InterlockedCompareExchange(&captured_slot,FLS_OUT_OF_INDEXES,FLS_OUT_OF_INDEXES);
+    if (slot==FLS_OUT_OF_INDEXES && create) {
+        DWORD candidate=FlsAlloc(release_capture);
+        if (candidate==FLS_OUT_OF_INDEXES) return candidate;
+        slot=InterlockedCompareExchange(&captured_slot,candidate,FLS_OUT_OF_INDEXES);
+        if (slot==FLS_OUT_OF_INDEXES) return candidate;
+        FlsFree(candidate);
+    }
+    return slot;
+}
+
+HRESULT WINAPI RoCaptureErrorContext(HRESULT error)
+{
+    if (SUCCEEDED(error)) return E_INVALIDARG;
+    DWORD slot=capture_slot(TRUE);
+    if (slot==FLS_OUT_OF_INDEXES) return E_OUTOFMEMORY;
+    struct captured_error *capture=error_alloc(sizeof(*capture));
+    if (!capture) return E_OUTOFMEMORY;
+    capture->code=error;
+    DWORD current_slot=get_error_slot(FALSE);
+    IErrorInfo *current=current_slot==FLS_OUT_OF_INDEXES ? NULL : FlsGetValue(current_slot);
+    if (current && current->lpVtbl==&classic_restricted_vtbl && restricted_from_classic(current)->code==error) {
+        capture->info=current;
+        IErrorInfo_AddRef(current);
+    }
+    capture->frame_count=RtlCaptureStackBackTrace(1,ARRAYSIZE(capture->frames),capture->frames,NULL);
+    if (!capture->frame_count) capture->frames[capture->frame_count++]=__builtin_return_address(0);
+    void *previous=FlsGetValue(slot);
+    if (!FlsSetValue(slot,capture)) {
+        release_capture(capture);
+        return E_OUTOFMEMORY;
+    }
+    release_capture(previous);
+    return S_OK;
+}
+
+static WCHAR *append_hex(WCHAR *buffer,UINT_PTR value,UINT digits)
+{
+    static const WCHAR hex[]=L"0123456789abcdef";
+    *buffer++=L'0';
+    *buffer++=L'x';
+    while (digits) *buffer++=hex[(value>>(--digits*4))&15];
+    return buffer;
+}
+
+void report_captured_error(HRESULT error)
+{
+    DWORD slot=capture_slot(FALSE);
+    struct captured_error *capture=slot==FLS_OUT_OF_INDEXES ? NULL : FlsGetValue(slot);
+    if (!capture || capture->code!=error) return;
+    WCHAR line[64+ARRAYSIZE(capture->frames)*(3+2*sizeof(UINT_PTR))];
+    WCHAR *end=line;
+    const WCHAR *prefix=L"WinRT error ";
+    while (*prefix) *end++=*prefix++;
+    end=append_hex(end,(DWORD)error,8);
+    prefix=L" captured guest stack:";
+    while (*prefix) *end++=*prefix++;
+    for (USHORT i=0;i<capture->frame_count;i++) {
+        *end++=L' ';
+        end=append_hex(end,(UINT_PTR)capture->frames[i],2*sizeof(UINT_PTR));
+    }
+    *end=0;
+    OutputDebugStringW(line);
+}
+
 BOOL WINAPI RoOriginateError(HRESULT error,HSTRING message)
 {
     if (SUCCEEDED(error)) return FALSE;
