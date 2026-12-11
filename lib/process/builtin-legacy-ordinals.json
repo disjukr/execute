@@ -457,7 +457,9 @@
     ["CancelIoEx","kernelbase.CancelIoEx"],
     ["GetOverlappedResult","kernelbase.GetOverlappedResult"],
     ["WaitNamedPipeW","kernelbase.WaitNamedPipeW"],
-    ["PeekNamedPipe","kernelbase.PeekNamedPipe"]
+    ["PeekNamedPipe","kernelbase.PeekNamedPipe"],
+    ["SetThreadInformation","kernelbase.SetThreadInformation"],
+    ["GetThreadInformation","kernelbase.GetThreadInformation"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

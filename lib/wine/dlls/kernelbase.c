@@ -893,6 +893,8 @@ static BOOL set_ntstatus(NTSTATUS status)
     return !status;
 }
 
+#include "kernelbase-thread-information.h"
+
 static NTSTATUS thread_handle_request(HANDLE handle, DWORD operation, DWORD argument, DWORD *result)
 {
     if ((ULONG_PTR)handle>MAXDWORD && handle!=GetCurrentThread() && handle!=GetCurrentProcess())

@@ -913,7 +913,7 @@ __attribute__((import_module("browser"),import_name("audioBuffer"))) extern unsi
 WINE_IMPORT("RtlSetLastWin32Error") void set_error(unsigned);
 __attribute__((import_module("browser"),import_name("fileOpen"))) int file_open(uint64_t path,int format,unsigned access,unsigned share,unsigned mode,unsigned *last_error);
 
-enum { THREAD_NAME_INFORMATION_CLASS=38 };
+enum { THREAD_NAME_INFORMATION_CLASS=38, THREAD_DYNAMIC_CODE_POLICY_CLASS=42 };
 struct guest_thread_name {
     uint16_t length, capacity;
     uint32_t padding;
@@ -923,6 +923,21 @@ struct guest_thread_name {
 static uint32_t query_thread_information(uint64_t handle, unsigned kind, uint64_t buffer,
                                         unsigned size, uint64_t returned)
 {
+    if (kind==THREAD_DYNAMIC_CODE_POLICY_CLASS) {
+        const uint32_t policy=0,required=sizeof(policy);
+        if (size!=required) return 0xc0000004; /* STATUS_INFO_LENGTH_MISMATCH */
+        if (!guest_can_access(buffer,required,WRITE) ||
+            (returned && !guest_can_access(returned,sizeof(required),WRITE))) return 0xc0000005;
+        if (handle!=UINT64_MAX-1) {
+            if (handle>UINT32_MAX) return 0xc0000008;
+            const unsigned status=gui_request(handle,GUI_VALIDATE_THREAD_POLICY_QUERY,0,0);
+            if (status) return status;
+        }
+        /* No guest process permits dynamic-code thread opt-out. */
+        guest_write(buffer,&policy,sizeof(policy));
+        if (returned) guest_write(returned,&required,sizeof(required));
+        return 0;
+    }
     if (kind!=THREAD_NAME_INFORMATION_CLASS)
         return query_guest_thread_information(handle,kind,buffer,size,returned,
                                              active->teb,active->pid,active->tid);
@@ -946,6 +961,15 @@ static uint32_t query_thread_information(uint64_t handle, unsigned kind, uint64_
 
 static uint32_t set_thread_information(uint64_t handle, unsigned kind, uint64_t buffer, unsigned size)
 {
+    if (kind==THREAD_DYNAMIC_CODE_POLICY_CLASS) {
+        uint32_t policy;
+        if (handle!=UINT64_MAX-1) return 0xc000000d; /* Requires the current-thread pseudohandle. */
+        if (size!=sizeof(policy)) return 0xc0000004;
+        if (!guest_can_access(buffer,sizeof(policy),READ)) return 0xc0000005;
+        guest_read(&policy,buffer,sizeof(policy));
+        if (policy>1) return 0xc000000d;
+        return policy ? 0xc0000022 : 0; /* Reset is idempotent. Opt-out is denied. */
+    }
     if (kind==THREAD_NAME_INFORMATION_CLASS) {
         struct guest_thread_name name;
         if (handle>UINT32_MAX && handle!=UINT64_MAX-1) return 0xc0000008;

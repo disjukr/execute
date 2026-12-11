@@ -517,3 +517,5 @@ CancelIoEx @538
 GetOverlappedResult @539
 WaitNamedPipeW @540
 PeekNamedPipe @541
+SetThreadInformation @547
+GetThreadInformation @548

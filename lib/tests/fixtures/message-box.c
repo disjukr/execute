@@ -3,6 +3,7 @@
 #include "io-completion-probe.h"
 #include "threadpool-work-probe.h"
 #include "threadpool-pool-probe.h"
+#include "thread-dynamic-policy-probe.h"
 #include "threadpool-cleanup-probe.h"
 #include "thread-times-probe.h"
 #include "thread-description-probe.h"
@@ -350,6 +351,7 @@ void start(void)
     check_temp_path();
     check_threadpool_work();
     check_threadpool_pool();
+    check_thread_dynamic_code_policy();
     check_threadpool_cleanup();
     check_thread_times();
     check_thread_description();
