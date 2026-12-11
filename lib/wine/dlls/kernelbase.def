@@ -567,3 +567,4 @@ GetPackageFamilyName @633
 SetWaitableTimerEx @634
 FreeLibraryAndExitThread @635
 PulseEvent @636
+GetSystemDefaultLCID @637

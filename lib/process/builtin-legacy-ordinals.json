@@ -484,7 +484,8 @@
     ["SetThreadContext","kernelbase.SetThreadContext"],
     ["SuspendThread","code"],
     ["GlobalReAlloc","kernelbase.GlobalReAlloc"],
-    ["PulseEvent","kernelbase.PulseEvent"]
+    ["PulseEvent","kernelbase.PulseEvent"],
+    ["GetSystemDefaultLCID","kernelbase.GetSystemDefaultLCID"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

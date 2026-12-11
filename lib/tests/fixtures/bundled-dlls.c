@@ -265,6 +265,10 @@ static void check_ui_languages(HMODULE base)
 {
     BOOL (WINAPI *enumerate)(UILANGUAGE_ENUMPROCW,DWORD,LONG_PTR)=(void *)required(base,"EnumUILanguagesW");
     BOOL (WINAPI *system)(DWORD,ULONG *,WCHAR *,ULONG *)=(void *)required(base,"GetSystemPreferredUILanguages");
+    LCID (WINAPI *system_lcid)(void)=(void *)required(base,"GetSystemDefaultLCID");
+    LANGID (WINAPI *system_language)(void)=(void *)required(base,"GetSystemDefaultUILanguage");
+    if (required(GetModuleHandleW(L"kernel32.dll"),"GetSystemDefaultLCID")!=(FARPROC)system_lcid ||
+        system_lcid()!=0x0409 || LANGIDFROMLCID(system_lcid())!=system_language()) ExitProcess(2119);
     UINT calls=0;
     ULONG count=0,size=0;
     WCHAR list[512];
