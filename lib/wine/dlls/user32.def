@@ -243,6 +243,17 @@ GetPointerType @240
 GetPointerInfo @241
 LoadStringA=kernelbase.LoadStringA @242
 ExecuteSetWindowScaleCleanup @243
+GetPointerTouchInfo @244
+GetPointerFrameTouchInfoHistory @245
+GetPointerFrameInfo @246
+GetPointerFramePenInfoHistory @247
+GetPointerPenInfo @248
+GetPointerDeviceProperties @249
+GetPointerDeviceRects @250
+GetPointerInputTransform=execute_GetPointerInputTransform @251
+GetPointerFrameInfoHistory @252
+GetRawPointerDeviceData @253
+GetRawInputDeviceList @254
 GetProcessUIContextInformation @2521
 ExecuteTransformPointDpi @2557 NONAME
 ExecuteIsShellManagedWindow @2574 NONAME

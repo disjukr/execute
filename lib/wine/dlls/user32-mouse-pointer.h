@@ -8,6 +8,7 @@ static LONG enable_mouse_in_pointer=-1;
 
 static SRWLOCK pointer_info_lock=SRWLOCK_INIT;
 static POINTER_INFO last_mouse_pointer;
+static DWORD last_mouse_pointer_thread;
 
 static void copy_pointer_info(POINTER_INFO *out,const POINTER_INFO *in)
 {
@@ -24,18 +25,140 @@ BOOL WINAPI GetPointerType(UINT32 id,POINTER_INPUT_TYPE *type)
     return TRUE;
 }
 
+/* Like Wine's NtUserGetPointerInfoList, use the same snapshot for a frame
+ * and its history. The browser mouse path publishes one sample per message. */
+static BOOL query_mouse_pointer(UINT32 id,POINTER_INPUT_TYPE type,POINTER_INFO *info)
+{
+    DWORD error=ERROR_INVALID_PARAMETER;
+    AcquireSRWLockShared(&pointer_info_lock);
+    if (id && last_mouse_pointer.pointerId==id) {
+        if (last_mouse_pointer_thread!=GetCurrentThreadId()) error=ERROR_ACCESS_DENIED;
+        else if (type!=PT_POINTER && type!=PT_MOUSE) error=ERROR_DATATYPE_MISMATCH;
+        else {
+            copy_pointer_info(info,&last_mouse_pointer);
+            error=ERROR_SUCCESS;
+        }
+    }
+    ReleaseSRWLockShared(&pointer_info_lock);
+    if (error) SetLastError(error);
+    return !error;
+}
+
 BOOL WINAPI GetPointerInfo(UINT32 id,POINTER_INFO *info)
 {
-    if (!info || id!=1) {
+    if (!info) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    AcquireSRWLockShared(&pointer_info_lock);
-    const BOOL present=last_mouse_pointer.pointerId==id;
-    if (present) copy_pointer_info(info,&last_mouse_pointer);
-    ReleaseSRWLockShared(&pointer_info_lock);
-    if (!present) SetLastError(ERROR_INVALID_PARAMETER);
-    return present;
+    return query_mouse_pointer(id,PT_POINTER,info);
+}
+
+BOOL WINAPI GetPointerFrameInfo(UINT32 id,UINT32 *count,POINTER_INFO *info)
+{
+    POINTER_INFO snapshot;
+    if (!count || (!info && *count)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!query_mouse_pointer(id,PT_POINTER,&snapshot)) return FALSE;
+    if (*count) copy_pointer_info(info,&snapshot);
+    *count=1;
+    return TRUE;
+}
+
+BOOL WINAPI GetPointerFrameInfoHistory(UINT32 id,UINT32 *entries,UINT32 *count,POINTER_INFO *info)
+{
+    POINTER_INFO snapshot;
+    if (!entries || !count || (!info && (*entries || *count))) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!query_mouse_pointer(id,PT_POINTER,&snapshot)) return FALSE;
+    if (*entries && *count) copy_pointer_info(info,&snapshot);
+    *entries=*count=1;
+    return TRUE;
+}
+
+BOOL WINAPI GetPointerTouchInfo(UINT32 id,POINTER_TOUCH_INFO *info)
+{
+    POINTER_INFO snapshot;
+    return query_mouse_pointer(id,PT_TOUCH,&snapshot);
+}
+
+BOOL WINAPI GetPointerPenInfo(UINT32 id,POINTER_PEN_INFO *info)
+{
+    POINTER_INFO snapshot;
+    return query_mouse_pointer(id,PT_PEN,&snapshot);
+}
+
+BOOL WINAPI GetPointerFrameTouchInfoHistory(UINT32 id,UINT32 *entries,UINT32 *count,POINTER_TOUCH_INFO *info)
+{
+    return GetPointerTouchInfo(id,info);
+}
+
+BOOL WINAPI GetPointerFramePenInfoHistory(UINT32 id,UINT32 *entries,UINT32 *count,POINTER_PEN_INFO *info)
+{
+    return GetPointerPenInfo(id,info);
+}
+
+BOOL WINAPI GetPointerDeviceRects(HANDLE device,RECT *device_rect,RECT *display_rect)
+{
+    if (device!=INVALID_HANDLE_VALUE || !device_rect || !display_rect) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    /* Wine represents the system mouse device as the virtual desktop. */
+    LONG width=GetSystemMetrics(SM_CXSCREEN),height=GetSystemMetrics(SM_CYSCREEN);
+    if (width<=0 || height<=0) {
+        SetLastError(ERROR_NO_DATA);
+        return FALSE;
+    }
+    *device_rect=(RECT){0,0,(LONGLONG)width*2540/GUEST_DESKTOP_DPI,(LONGLONG)height*2540/GUEST_DESKTOP_DPI};
+    *display_rect=(RECT){0,0,width,height};
+    return TRUE;
+}
+
+BOOL WINAPI GetPointerDeviceProperties(HANDLE device,UINT32 *count,POINTER_DEVICE_PROPERTY *properties)
+{
+    /* No guest pointer has a HID device handle. */
+    SetLastError(device && count ? ERROR_INVALID_HANDLE : ERROR_INVALID_PARAMETER);
+    return FALSE;
+}
+
+BOOL WINAPI execute_GetPointerInputTransform(UINT32 id,UINT32 history_count,void *transform)
+{
+    POINTER_INFO snapshot;
+    if (!transform || history_count!=1) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!query_mouse_pointer(id,PT_POINTER,&snapshot)) return FALSE;
+    /* The guest's promoted mouse samples carry display coordinates only. */
+    SetLastError(ERROR_NO_DATA);
+    return FALSE;
+}
+
+BOOL WINAPI GetRawPointerDeviceData(UINT32 id,UINT32 history_count,UINT32 property_count,
+                                   POINTER_DEVICE_PROPERTY *properties,LONG *values)
+{
+    /* Mouse promotion has no raw HID report or device properties. */
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return FALSE;
+}
+
+UINT WINAPI GetRawInputDeviceList(RAWINPUTDEVICELIST *devices,UINT *count,UINT size)
+{
+    /* Wine's raw input list contract with an empty inventory. */
+    if (size!=sizeof(*devices)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return ~0u;
+    }
+    if (!count) {
+        SetLastError(ERROR_NOACCESS);
+        return ~0u;
+    }
+    if (!devices) *count=0;
+    return 0;
 }
 
 static void dispatch_mouse_pointer(const MSG *msg)
@@ -93,6 +216,7 @@ static void dispatch_mouse_pointer(const MSG *msg)
         if (released&button) info.ButtonChangeType=POINTER_CHANGE_FIRSTBUTTON_UP+2*i;
     }
     copy_pointer_info(&last_mouse_pointer,&info);
+    last_mouse_pointer_thread=GetCurrentThreadId();
     ReleaseSRWLockExclusive(&pointer_info_lock);
     if (message==WM_POINTERWHEEL || message==WM_POINTERHWHEEL) flags=HIWORD(msg->wParam);
     SendMessageW(msg->hwnd,message,MAKEWPARAM(1,flags),MAKELPARAM(point.x,point.y));
