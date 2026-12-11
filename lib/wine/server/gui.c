@@ -1016,6 +1016,45 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
 {
     current=get_ptid_entry(tid);
     if (op==GUI_CHANGE_FOCUS) return change_guest_focus(hwnd,arg);
+    if (op==GUI_PREPARE_SET_PARENT || op==GUI_SET_PARENT) {
+        struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+        struct window *parent=get_user_object(arg,NTUSER_OBJ_WINDOW);
+        result[0]=ERROR_INVALID_WINDOW_HANDLE;
+        if (!current || !w || !parent || !w->thread || !parent->thread || w->in_destroy || parent->in_destroy)
+            return 1;
+        result[0]=ERROR_NOT_SUPPORTED;
+        if (w->thread!=current || parent->thread!=current || !is_child(w) ||
+            !w->frame_recorded || !parent->frame_recorded || w->modal_owner || w->modal_child ||
+            !is_dpi_awareness_compatible(w,parent) ||
+            ((w->shared->info.style.ex|parent->shared->info.style.ex)&WS_EX_LAYOUTRTL)) return 1;
+        int64_t dx=0,dy=0;
+        unsigned depth=0;
+        for (struct window *p=w->parent;p && p!=display_desktop->top_window;p=p->parent) {
+            if (++depth>8 || !p->frame_recorded) return 1;
+            dx+=(int64_t)p->window_rect.left+p->frame_left;
+            dy+=(int64_t)p->window_rect.top+p->frame_top;
+        }
+        depth=0;
+        for (struct window *p=parent;p && p!=display_desktop->top_window;p=p->parent) {
+            if (p==w) { result[0]=ERROR_INVALID_PARAMETER; return 1; }
+            if (++depth>8 || !p->frame_recorded || p->thread!=current) return 1;
+            dx-=(int64_t)p->window_rect.left+p->frame_left;
+            dy-=(int64_t)p->window_rect.top+p->frame_top;
+        }
+        const struct rectangle old=w->window_rect;
+        if (old.left+dx<INT_MIN || old.top+dy<INT_MIN || old.right+dx>INT_MAX || old.bottom+dy>INT_MAX)
+            return 1;
+        const unsigned old_parent=w->parent->handle;
+        if (op==GUI_SET_PARENT) {
+            if (!set_parent_window(w,parent)) return 1;
+            w->window_rect=(struct rectangle){old.left+dx,old.top+dy,old.right+dx,old.bottom+dy};
+        }
+        result[0]=0;
+        result[1]=old_parent;
+        result[2]=old.left+dx;
+        result[3]=old.top+dy;
+        return 1;
+    }
     if (op==GUI_QUERY_GUI_THREAD) {
         if (!current || hwnd || arg>1) return 0;
         result[0]=arg ? (start_display() && init_thread_queue(current)) : current->queue!=NULL;

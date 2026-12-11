@@ -1127,6 +1127,34 @@ BOOL WINAPI SetForegroundWindow(HWND hwnd)
     return TRUE;
 }
 
+HWND WINAPI SetParent(HWND hwnd,HWND parent)
+{
+    if (hwnd==HWND_BROADCAST || parent==HWND_BROADCAST || hwnd==parent) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    if (!parent || parent==HWND_MESSAGE) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    unsigned state[4];
+    if (!GuiRequest(hwnd,GUI_PREPARE_SET_PARENT,(UINT_PTR)parent,state)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    if (state[0]) { SetLastError(state[0]); return NULL; }
+    const BOOL visible=ShowWindow(hwnd,SW_HIDE);
+    const BOOL updated=GuiRequest(hwnd,GUI_SET_PARENT,(UINT_PTR)parent,state);
+    if (updated && !state[0]) {
+        WINDOWPOS pos={.hwnd=hwnd,.hwndInsertAfter=HWND_TOP,.x=state[2],.y=state[3],.flags=SWP_NOSIZE};
+        WNDPROC proc=window_procedure(hwnd);
+        if (proc) CallWindowProcW(proc,hwnd,WM_WINDOWPOSCHANGED,0,(LPARAM)&pos);
+    }
+    if (visible) ShowWindow(hwnd,SW_SHOWNA);
+    if (!updated || state[0]) { SetLastError(updated ? state[0] : ERROR_NOT_SUPPORTED); return NULL; }
+    return (HWND)(UINT_PTR)state[1];
+}
+
 HWND WINAPI SetActiveWindow(HWND hwnd)
 {
     if (hwnd && !IsWindow(hwnd)) {

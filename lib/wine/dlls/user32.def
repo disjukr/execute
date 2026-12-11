@@ -212,4 +212,5 @@ SetForegroundWindow @209
 GetProcessDefaultLayout @210
 SetProcessDefaultLayout @211
 SetWindowRgn @212
+SetParent @213
 ExecuteTransformPointDpi @2557 NONAME
