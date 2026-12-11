@@ -19,15 +19,15 @@ static DWORD WINAPI check_new_thread_activity(void *control)
     return ((trace_activity)control)(1, &id) || !same_activity(&id, &zero);
 }
 
-static void check_classic_trace(HMODULE adv, const GUID *provider)
+static void check_classic_trace(HMODULE module, const GUID *provider)
 {
-    trace_activity activity = (void *)required(adv, "EventActivityIdControl");
-    ULONG (WINAPI *flags)(ULONGLONG) = (void *)required(adv, "GetTraceEnableFlags");
-    UCHAR (WINAPI *level)(ULONGLONG) = (void *)required(adv, "GetTraceEnableLevel");
-    ULONGLONG (WINAPI *logger)(void *) = (void *)required(adv, "GetTraceLoggerHandle");
-    ULONG (WINAPI *event)(ULONGLONG, void *) = (void *)required(adv, "TraceEvent");
+    trace_activity activity = (void *)required(module, "EventActivityIdControl");
+    ULONG (WINAPI *flags)(ULONGLONG) = (void *)required(module, "GetTraceEnableFlags");
+    UCHAR (WINAPI *level)(ULONGLONG) = (void *)required(module, "GetTraceEnableLevel");
+    ULONGLONG (WINAPI *logger)(void *) = (void *)required(module, "GetTraceLoggerHandle");
+    ULONG (WINAPI *event)(ULONGLONG, void *) = (void *)required(module, "TraceEvent");
     ULONG (__cdecl *message)(ULONGLONG, ULONG, const GUID *, ULONG, ...) =
-        (void *)required(adv, "TraceMessage");
+        (void *)required(module, "TraceMessage");
     GUID original, id = *provider, next, current;
     if (activity(1, &original) || activity(2, &id) ||
         activity(3, &next) || activity(1, &current) || !same_activity(&current, provider) ||
@@ -84,12 +84,16 @@ static void check_trace_provider(void)
         drop(a)!=ERROR_INVALID_HANDLE || write(b,descriptor,NULL,NULL,0,NULL) || drop(b))
         ExitProcess(77);
     struct trace_class { const GUID *guid; HANDLE handle; } classes[2]={{&id,NULL},{&id,NULL}};
+    static const char *classic_exports[]={"RegisterTraceGuidsW","UnregisterTraceGuids","GetTraceLoggerHandle",
+        "GetTraceEnableLevel","GetTraceEnableFlags","TraceMessage","EventActivityIdControl","TraceEvent"};
+    for (unsigned i=0;i<ARRAYSIZE(classic_exports);++i)
+        if (required(base,classic_exports[i])!=required(adv,classic_exports[i])) ExitProcess(2115);
     ULONG (WINAPI *reg_classic)(__typeof__(&trace_request),void *,const GUID *,ULONG,
-        struct trace_class *,LPCWSTR,LPCWSTR,ULONGLONG *)=(void *)required(adv,"RegisterTraceGuidsW");
+        struct trace_class *,LPCWSTR,LPCWSTR,ULONGLONG *)=(void *)required(base,"RegisterTraceGuidsW");
     ULONG (WINAPI *drop_classic)(ULONGLONG)=(void *)required(adv,"UnregisterTraceGuids");
     if (reg_classic(trace_request,NULL,&id,2,classes,NULL,NULL,&a) || !a ||
         !classes[0].handle || !classes[1].handle || classes[0].handle==classes[1].handle ||
         drop(a)!=ERROR_INVALID_HANDLE || drop_classic(a) || drop_classic(a)!=ERROR_INVALID_HANDLE)
         ExitProcess(79);
-    check_classic_trace(adv, &id);
+    check_classic_trace(base, &id);
 }

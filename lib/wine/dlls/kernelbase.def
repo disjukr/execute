@@ -416,3 +416,11 @@ EnumUILanguagesW @426
 GetSystemPreferredUILanguages @427
 SignalObjectAndWait @428
 GlobalHandle @429
+RegisterTraceGuidsW=ntdll.EtwRegisterTraceGuidsW @430
+UnregisterTraceGuids=ntdll.EtwUnregisterTraceGuids @431
+GetTraceLoggerHandle=ntdll.EtwGetTraceLoggerHandle @432
+GetTraceEnableLevel=ntdll.EtwGetTraceEnableLevel @433
+GetTraceEnableFlags=ntdll.EtwGetTraceEnableFlags @434
+TraceMessage=ntdll.EtwTraceMessage @435
+EventActivityIdControl=ntdll.EtwEventActivityIdControl @436
+TraceEvent=ntdll.EtwLogTraceEvent @437
