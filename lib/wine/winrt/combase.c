@@ -119,6 +119,7 @@ C_ASSERT(ACTIVATION_CONTEXT_SECTION_WINRT_ACTIVATABLE_CLASSES==12);
 /* Per-thread nesting and mode, separate from broader COM apartment state.
  * One slot shared across guest threads, freed with the process. */
 static volatile LONG apartment_slot=-1;
+static volatile LONG main_sta_tid;
 
 static HRESULT enter_explicit_apartment(RO_INIT_TYPE mode)
 {
@@ -134,7 +135,10 @@ static HRESULT enter_explicit_apartment(RO_INIT_TYPE mode)
     uintptr_t state=(uintptr_t)TlsGetValue(slot);
     if (state && (state&1)!=(unsigned)mode) return RPC_E_CHANGED_MODE;
     if (state>UINTPTR_MAX-2) return E_OUTOFMEMORY;
-    return TlsSetValue(slot,(void *)(state ? state+2 : 2+(unsigned)mode)) ? (state ? S_FALSE : S_OK) : E_OUTOFMEMORY;
+    if (!TlsSetValue(slot,(void *)(state ? state+2 : 2+(unsigned)mode))) return E_OUTOFMEMORY;
+    if (!state && mode==RO_INIT_SINGLETHREADED)
+        InterlockedCompareExchange(&main_sta_tid,GetCurrentThreadId(),0);
+    return state ? S_FALSE : S_OK;
 }
 
 static void leave_explicit_apartment(void)
@@ -142,7 +146,8 @@ static void leave_explicit_apartment(void)
     LONG slot=InterlockedCompareExchange(&apartment_slot,-1,-1);
     if (slot==-1) return;
     uintptr_t state=(uintptr_t)TlsGetValue(slot);
-    if (state) TlsSetValue(slot,(void *)(state>=4 ? state-2 : 0));
+    if (state && TlsSetValue(slot,(void *)(state>=4 ? state-2 : 0)) && state==2)
+        InterlockedCompareExchange(&main_sta_tid,0,GetCurrentThreadId());
 }
 
 static uintptr_t explicit_apartment_state(void)
@@ -187,6 +192,17 @@ HRESULT WINAPI CoInitializeEx(void *reserved, DWORD model)
 void WINAPI CoUninitialize(void)
 {
     leave_explicit_apartment();
+}
+
+HRESULT WINAPI CoGetApartmentType(APTTYPE *type, APTTYPEQUALIFIER *qualifier)
+{
+    if (!type || !qualifier) return E_INVALIDARG;
+    const uintptr_t state=explicit_apartment_state();
+    const DWORD main_sta=(DWORD)InterlockedCompareExchange(&main_sta_tid,0,0);
+    *qualifier=APTTYPEQUALIFIER_NONE;
+    *type=!state ? APTTYPE_CURRENT : state&1 ? APTTYPE_MTA :
+        GetCurrentThreadId()==main_sta ? APTTYPE_MAINSTA : APTTYPE_STA;
+    return state ? S_OK : CO_E_NOTINITIALIZED;
 }
 #endif
 

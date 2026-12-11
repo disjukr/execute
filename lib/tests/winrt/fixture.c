@@ -24,6 +24,7 @@ static void restricted_error_test(void)
 {
     HMODULE combase=GetModuleHandleW(L"combase.dll");
     BOOL (WINAPI *originate)(HRESULT,HSTRING)=(void *)GetProcAddress(combase,"RoOriginateError");
+    BOOL (WINAPI *originate_w)(HRESULT,UINT,const WCHAR *)=(void *)GetProcAddress(combase,"RoOriginateErrorW");
     HRESULT (WINAPI *set)(IRestrictedErrorInfo *)=(void *)GetProcAddress(combase,"SetRestrictedErrorInfo");
     HRESULT (WINAPI *get)(IRestrictedErrorInfo **)=(void *)GetProcAddress(combase,"GetRestrictedErrorInfo");
     HRESULT (WINAPI *get_classic)(ULONG,IErrorInfo **)=(void *)GetProcAddress(combase,"GetErrorInfo");
@@ -52,6 +53,9 @@ static void restricted_error_test(void)
     restricted->lpVtbl->Release(restricted);
     same->lpVtbl->Release(same);
     check(matching(S_OK,&same)==E_UNEXPECTED && !same && get(&same)==S_FALSE,163);
+    check(originate_w && originate_w(E_FAIL,5,L"wide! rest") &&
+        matching(E_FAIL,&same)==S_OK && same,164);
+    same->lpVtbl->Release(same);
 }
 static void result(const WCHAR *name,HRESULT expected,unsigned code)
 {
@@ -282,10 +286,33 @@ static DWORD WINAPI fresh_thread(void *unused)
 void start(void)
 {
     test_task_memory(); /* Allocation does not require a COM apartment. */
+    HMODULE ole=GetModuleHandleW(L"ole32.dll");
+    HRESULT (WINAPI *new_stream)(HGLOBAL,BOOL,IStream **)=(void *)GetProcAddress(ole,"CreateStreamOnHGlobal");
+    HRESULT (WINAPI *apartment_type)(APTTYPE *,APTTYPEQUALIFIER *)=(void *)GetProcAddress(ole,"CoGetApartmentType");
+    void (WINAPI *release_medium)(STGMEDIUM *)=(void *)GetProcAddress(ole,"ReleaseStgMedium");
+    APTTYPE apartment;
+    APTTYPEQUALIFIER qualifier;
+    check(apartment_type && apartment_type(&apartment,&qualifier)==CO_E_NOTINITIALIZED,171);
+    IStream *stream=NULL,*clone=NULL;
+    ULONG copied=0;
+    BYTE buffer[4]={0};
+    check(new_stream && new_stream(NULL,TRUE,&stream)==S_OK && stream,172);
+    check(IStream_Write(stream,"MUI",3,&copied)==S_OK && copied==3,173);
+    check(IStream_Clone(stream,&clone)==S_OK && clone,174);
+    check(IStream_Seek(clone,(LARGE_INTEGER){.QuadPart=0},STREAM_SEEK_SET,NULL)==S_OK,175);
+    check(IStream_Read(clone,buffer,3,&copied)==S_OK && copied==3 && buffer[2]=='I',176);
+    check(IStream_Read(stream,buffer,1,&copied)==S_OK && !copied,177);
+    IStream_Release(clone);
+    STGMEDIUM medium={.tymed=TYMED_ISTREAM,.pstm=stream};
+    check(release_medium!=NULL,179);
+    release_medium(&medium);
+    check(medium.tymed==TYMED_NULL,180);
     test_guid_text();
     result(class_name,CO_E_NOTINITIALIZED,1);
     check(RoInitialize((RO_INIT_TYPE)77)==E_INVALIDARG,2);
     check(RoInitialize(RO_INIT_SINGLETHREADED)==S_OK,3);
+    check(apartment_type(&apartment,&qualifier)==S_OK && apartment==APTTYPE_MAINSTA &&
+        qualifier==APTTYPEQUALIFIER_NONE,178);
     check(RoInitialize(RO_INIT_SINGLETHREADED)==S_FALSE,4);
     check(RoInitialize(RO_INIT_MULTITHREADED)==RPC_E_CHANGED_MODE,5);
     hstring_self_test();
