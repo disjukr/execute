@@ -66,8 +66,12 @@ struct target {
     unsigned share_key, plane;
     visual *root;
 };
+typedef struct visual_private { vtbl vt; visual *owner; } visual_private;
+static const void *const visual_private_vt[];
 struct visual {
     vtbl vt;
+    visual_private priv;
+    float relative_width, relative_height;
     ULONG refs;
     device *dev;
     float x, y;
@@ -316,13 +320,16 @@ static ULONG WINAPI visual_release(visual *v)
     }
     return refs;
 }
+/* FrameworkUdk.System table 7 uses this separate visual interface for
+ * layout. Its factors are relative to the parent, not a content transform. */
+static const IID visual_private_iid = {0x2c4eef28,0x1bc0,0x4736,{0xb7,0xdd,0xb6,0x26,0x92,0xf9,0xbd,0x67}};
 static HRESULT WINAPI visual_query(visual *v, REFIID iid, void **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
-    if (!same_iid(iid,&unknown_iid) && !same_iid(iid,&visual_iid) && !same_iid(iid,&visual2_iid))
-        return E_NOINTERFACE;
-    *out=v;
+    if (same_iid(iid,&visual_private_iid)) *out=&v->priv;
+    else if (same_iid(iid,&unknown_iid) || same_iid(iid,&visual_iid) || same_iid(iid,&visual2_iid)) *out=v;
+    else return E_NOINTERFACE;
     visual_addref(v);
     return S_OK;
 }
@@ -330,6 +337,22 @@ static BOOL finite_float(float value)
 {
     union {float f; unsigned u;} bits={.f=value};
     return (bits.u & 0x7f800000)!=0x7f800000;
+}
+static HRESULT WINAPI private_query(visual_private *p, REFIID iid, void **out)
+{ return visual_query(p->owner,iid,out); }
+static ULONG WINAPI private_addref(visual_private *p) { return visual_addref(p->owner); }
+static ULONG WINAPI private_release(visual_private *p) { return visual_release(p->owner); }
+static HRESULT WINAPI relative_width(visual_private *p, float width)
+{
+    if (!finite_float(width)) return E_INVALIDARG;
+    p->owner->relative_width=width;
+    return S_OK;
+}
+static HRESULT WINAPI relative_height(visual_private *p, float height)
+{
+    if (!finite_float(height)) return E_INVALIDARG;
+    p->owner->relative_height=height;
+    return S_OK;
 }
 static HRESULT WINAPI visual_x(visual *v, float x)
 {
@@ -756,6 +779,7 @@ static HRESULT WINAPI create_visual(device_iface *iface, visual **out)
     visual *v=allocate(sizeof(*v));
     if (!v) return E_OUTOFMEMORY;
     v->vt=visual_vt;
+    v->priv=(visual_private){visual_private_vt,v};
     v->refs=1;
     v->opacity_mode=OPACITY_INHERIT;
     v->interpolation=UINT_MAX;
@@ -934,6 +958,12 @@ static HRESULT WINAPI device_valid(device_iface *iface, BOOL *out)
     return S_OK;
 }
 static HRESULT WINAPI not_implemented(void *iface) { return E_NOTIMPL; }
+static const void *const visual_private_vt[] = {
+    private_query, private_addref, private_release,
+    [3 ... 39]=not_implemented,
+    [40]=relative_width, [41]=relative_height,
+    [42 ... 63]=not_implemented
+};
 static HRESULT WINAPI no_factory(device_iface *iface, IUnknown *renderer, void **out)
 {
     if (!out) return E_POINTER;
