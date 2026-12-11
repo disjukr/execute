@@ -46,9 +46,11 @@ void WINAPI start(void)
     HMODULE gdi=LoadLibraryW(L"gdi32.dll");
     ULONG (WINAPI *generation)(void)=(void *)GetProcAddress(gdi,"GdiEntry13");
     FARPROC alias=GetProcAddress(gdi,"DdQueryDisplaySettingsUniqueness");
-    if (!generation || (FARPROC)generation!=alias) ExitProcess(15);
+    ULONG (WINAPI *config_generation)(void)=(void *)GetProcAddress(gdi,MAKEINTRESOURCEA(1004));
+    if (!generation || (FARPROC)generation!=alias || !config_generation) ExitProcess(15);
     const ULONG initial=generation();
-    if (!initial || (!mode && initial!=17) || generation()!=initial) ExitProcess(16);
+    if (!initial || (!mode && initial!=17) || generation()!=initial ||
+        config_generation()!=initial) ExitProcess(16);
     HMONITOR monitor=MonitorFromPoint((POINT){0,0},MONITOR_DEFAULTTONULL);
     if (mode==L'N') {
         MONITORINFO absent={.cbSize=sizeof(absent),.dwFlags=0x77665544};
@@ -103,7 +105,8 @@ void WINAPI start(void)
             !at(319,240,MONITOR_DEFAULTTONULL,NULL) || !at(639,479,MONITOR_DEFAULTTONEAREST,monitor) ||
             GetSystemMetrics(SM_CXSCREEN)!=320 || GetSystemMetrics(SM_CYSCREEN)!=240) ExitProcess(14);
         _cputs("guest monitor resized snapshot ready");
-        if (!await_display(monitor,640,480,generation,initial+2) || generation()!=initial+2)
+        if (!await_display(monitor,640,480,generation,initial+2) ||
+            generation()!=initial+2 || config_generation()!=initial+2)
             ExitProcess(17);
     }
     ExitProcess(42);
