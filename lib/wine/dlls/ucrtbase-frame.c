@@ -20,5 +20,9 @@
 #define __FINALLY_CTX(func,ctx) __finally { (func)(!AbnormalTermination(),ctx); }
 #define __ENDTRY
 void terminate(void);
+int *CDECL __processing_throw(void);
+void **CDECL __current_exception(void);
+typedef void (CDECL *_se_translator_function)(unsigned int, EXCEPTION_POINTERS *);
 #define __CxxFrameHandler execute_cxx_frame_handler
 #include "wine-ucrt-frame.inc"
+#include "wine-ucrt-frame4.inc"

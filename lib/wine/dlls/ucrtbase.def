@@ -379,6 +379,7 @@ exp @1310
 _isnan @1311
 log10f @1312
 _o_log10f=log10f @1313
+__CxxFrameHandler4 @1314
 _msize @1212
 _aligned_malloc @1213
 _aligned_offset_malloc @1214
