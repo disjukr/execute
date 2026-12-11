@@ -63,7 +63,19 @@ static void check_user32_message_queue(void)
     WNDCLASSW cls={.lpfnWndProc=queue_probe_proc,.lpszClassName=L"Queue and callback"};
     if (!RegisterClassW(&cls)) ExitProcess(67);
     queue_probe_window=CreateWindowExW(0,cls.lpszClassName,L"",WS_POPUP,5,5,80,60,NULL,NULL,NULL,NULL);
-    if (!queue_probe_window || !SendMessageCallbackW(queue_probe_window,WM_APP,601,99,queue_probe_reply,0x12345678) ||
+    HMODULE user32=GetModuleHandleW(L"user32.dll");
+    UINT_PTR (WINAPI *delegate)(HWND,void *,void *,void *,void *,void *)=
+        (void *)GetProcAddress(user32,(LPCSTR)2503);
+    BOOL (WINAPI *handle_delegated)(void *)=(void *)GetProcAddress(user32,(LPCSTR)2505);
+    BOOL (WINAPI *touchpad_capable)(BOOL)=(void *)GetProcAddress(user32,(LPCSTR)2546);
+    if (!queue_probe_window || !delegate || !handle_delegated || !touchpad_capable ||
+        delegate(NULL,NULL,NULL,NULL,NULL,NULL) || GetLastError()!=ERROR_INVALID_WINDOW_HANDLE ||
+        delegate(queue_probe_window,NULL,NULL,NULL,NULL,NULL) || GetLastError()!=ERROR_CALL_NOT_IMPLEMENTED ||
+        handle_delegated(NULL) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        touchpad_capable(FALSE) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        touchpad_capable(TRUE) || GetLastError()!=ERROR_CALL_NOT_IMPLEMENTED)
+        ExitProcess(77);
+    if (!SendMessageCallbackW(queue_probe_window,WM_APP,601,99,queue_probe_reply,0x12345678) ||
         queue_callback_count!=1 || SendMessageCallbackW(queue_probe_window,WM_SETTEXT,0,(LPARAM)L"ignored",queue_probe_reply,0) ||
         GetLastError()!=ERROR_MESSAGE_SYNC_ONLY) ExitProcess(68);
     if (!SendMessageCallbackW(queue_probe_window,WM_APP+1,37,-42,NULL,1) || queue_notify_count ||

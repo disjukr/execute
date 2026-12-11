@@ -256,6 +256,9 @@ GetRawPointerDeviceData @253
 GetRawInputDeviceList @254
 GetAsyncKeyState @255
 PostThreadMessageW @256
+DelegateInput @2503
+HandleDelegatedInput @2505
 GetProcessUIContextInformation @2521
+RegisterTouchPadCapable @2546 NONAME
 ExecuteTransformPointDpi @2557 NONAME
 ExecuteIsShellManagedWindow @2574 NONAME

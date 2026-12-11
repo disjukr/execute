@@ -1820,6 +1820,28 @@ BOOL WINAPI PostThreadMessageW(DWORD tid,UINT message,WPARAM wparam,LPARAM lpara
     return post_guest_message((HWND)(ULONG_PTR)tid,GUEST_MESSAGE_POST_THREAD,message,wparam,lparam);
 }
 
+/* These private entry points are required by the AMD64 input framework.
+ * The browser broker delivers mouse and keyboard input directly to HWND
+ * queues and does not provide delegated input or precision touchpads. */
+UINT_PTR WINAPI DelegateInput(HWND window,void *arg2,void *arg3,void *arg4,void *arg5,void *arg6)
+{
+    if (IsWindow(window)) SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+    else SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    return 0;
+}
+
+BOOL WINAPI HandleDelegatedInput(void *input)
+{
+    SetLastError(input ? ERROR_CALL_NOT_IMPLEMENTED : ERROR_INVALID_PARAMETER);
+    return FALSE;
+}
+
+BOOL WINAPI RegisterTouchPadCapable(BOOL capable)
+{
+    SetLastError(capable ? ERROR_CALL_NOT_IMPLEMENTED : ERROR_INVALID_PARAMETER);
+    return FALSE;
+}
+
 /* The Wine queue stores the guest TIMERPROC as the opaque WM_TIMER value.
  * DispatchMessage calls it in the guest address space. */
 UINT_PTR WINAPI SetTimer(HWND hwnd,UINT_PTR id,UINT period,TIMERPROC callback)
