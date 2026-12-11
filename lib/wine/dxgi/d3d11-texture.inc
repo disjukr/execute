@@ -50,7 +50,11 @@ static HRESULT validate_texture2d_leaf(const D3D11_TEXTURE2D_DESC *desc,
     const UINT max_mips=wined3d_log2i(max(desc->Width,desc->Height))+1;
     const UINT mips=desc->MipLevels ? desc->MipLevels : max_mips;
     if (mips>max_mips || (desc->SampleDesc.Count>1 && (mips!=1 || initial))) return E_INVALIDARG;
-    if (desc->Width>128 || desc->Height>128 || mips!=1 || desc->ArraySize!=1 ||
+    UINT max_edge=128;
+#ifdef EXECUTE_D3D11_RTV_FIXTURE
+    if (!initial && desc->BindFlags==D3D11_BIND_RENDER_TARGET) max_edge=GRAPHICS_RENDER_TARGET_MAX_EDGE;
+#endif
+    if (desc->Width>max_edge || desc->Height>max_edge || mips!=1 || desc->ArraySize!=1 ||
         desc->Format!=DXGI_FORMAT_B8G8R8A8_UNORM || desc->SampleDesc.Count!=1 ||
         desc->SampleDesc.Quality || desc->Usage!=D3D11_USAGE_DEFAULT ||
         desc->CPUAccessFlags || desc->MiscFlags ||

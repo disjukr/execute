@@ -244,12 +244,12 @@ before publishing COM outputs. Pinned Wine 11.23's factory negotiates
 adapter, driver type, feature-level order, initializes the DXGI aggregate,
 then queries the actual level and immediate context. Its WARP path falls
 back to another backend; that must not be exposed as browser WARP.
-Even the minimum [feature level 9_1] exceeds this fixture: 2048-size
-resources and the relevant typed usage/format combinations, vertex/pixel
-shader and input layout, buffer/resource bindings, fixed depth/blend/raster
-state and sampler functionality all need runtime conformance tests.
-The private fixture cannot advertise that level merely because it
-allocates a small BGRA8 texture and reports its loss correctly.
+Even the minimum [feature level 9_1] needs runtime conformance coverage
+across typed usage and format combinations, shader and input layouts,
+buffer and resource bindings, fixed depth/blend/raster state and samplers.
+The private RTV fixture supports allocation, clear and GPU copy of
+single-mip, single-sample BGRA8 render targets up to 2048 by 2048.
+CPU uploads, readback and presentation still use the 128-by-128 path.
 
 [SDK removal contract]: https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11device-getdeviceremovedreason
 [feature level 9_1]: https://learn.microsoft.com/en-us/windows/win32/direct3d11/overviews-direct3d-11-devices-downlevel-intro

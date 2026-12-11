@@ -16,8 +16,10 @@
 #endif
 #include <initguid.h>
 #include <stdint.h>
-#ifdef EXECUTE_DXGI_RUNTIME
+#if defined(EXECUTE_DXGI_RUNTIME) || defined(EXECUTE_D3D11_RTV_FIXTURE)
 #include "../../process/process-services.h"
+#endif
+#ifdef EXECUTE_DXGI_RUNTIME
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 #endif
 #include <wine/list.h>

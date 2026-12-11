@@ -447,6 +447,7 @@ enum {
     /* Test-provider raster: width, float height, float alpha flag, then padded BGRA. */
     DCOMP_SOURCE_RASTER = 26,
     DCOMP_SOURCE_BROWSER_SNAPSHOT = 27, /* opt-in renderer snapshot token */
-    DCOMP_RASTER_MAX_EDGE = 128
+    DCOMP_RASTER_MAX_EDGE = 128,
+    GRAPHICS_RENDER_TARGET_MAX_EDGE = 2048
 };
 #endif

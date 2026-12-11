@@ -776,6 +776,25 @@ static void stage_copy_region()
     // A null box is the entire 1x1 source, not the destination extent.
     context->CopySubresourceRegion(copy_dst,0,0,0,0,small,0,nullptr);
     require(source->Release()==0 && small->Release()==0,328);
+
+    desc.Width=desc.Height=2048;
+    ID3D11Texture2D *large_source=nullptr,*large_copy=nullptr;
+    auto too_wide=desc;
+    ++too_wide.Width;
+    require(d3d->CreateTexture2D(&too_wide,nullptr,&large_source)==DXGI_ERROR_UNSUPPORTED && !large_source &&
+            d3d->CreateTexture2D(&desc,&initial,&large_source)==DXGI_ERROR_UNSUPPORTED && !large_source,453);
+    require(d3d->CreateTexture2D(&desc,nullptr,nullptr)==S_FALSE &&
+            d3d->CreateTexture2D(&desc,nullptr,&large_source)==S_OK &&
+            d3d->CreateTexture2D(&desc,nullptr,&large_copy)==S_OK,454);
+    ID3D11RenderTargetView *large_view;
+    require(d3d->CreateRenderTargetView(large_source,nullptr,&large_view)==S_OK,455);
+    const FLOAT magenta[4]={1,0,1,1};
+    context->ClearRenderTargetView(large_view,magenta);
+    context->CopyResource(large_copy,large_source);
+    const D3D11_BOX far_corner={2047,2047,0,2048,2048,1};
+    context->CopySubresourceRegion(copy_dst,0,0,0,0,large_copy,0,&far_corner);
+    require(large_view->Release()==0 && large_source->Release()==0 && large_copy->Release()==0,456);
+
     require(surface->EndDraw()==S_OK,329);
     desc=target_desc();
     initial={fill,8,0};
