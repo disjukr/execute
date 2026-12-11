@@ -554,3 +554,5 @@ ExecuteRtlGetFullPathNameUEx @620
 ExecuteLdrResSearchResource @621
 ExecuteRtlpEnsureBufferSize @622
 ExecuteRtlNtPathNameToDosPathName @623
+IsCharAlphaNumericA @630
+GetStringScripts @631

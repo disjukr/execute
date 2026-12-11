@@ -10,6 +10,34 @@ static const WORD reference[65536][3]={
 static WCHAR input[65536];
 static WORD output[65536];
 
+static BOOL same_text(const WCHAR *a,const WCHAR *b)
+{
+    while (*a && *a==*b) { ++a; ++b; }
+    return *a==*b;
+}
+
+static void check_script_types(DWORD sentinel)
+{
+    HMODULE base=GetModuleHandleW(L"kernelbase.dll");
+    int (WINAPI *scripts)(DWORD,const WCHAR *,int,WCHAR *,int)=(void *)GetProcAddress(base,"GetStringScripts");
+    BOOL (WINAPI *alnum)(CHAR)=(void *)GetProcAddress(base,"IsCharAlphaNumericA");
+    CHECK(scripts && alnum && alnum('Q') && alnum('7') && !alnum('!') &&
+        (GetACP()!=1252 || alnum((CHAR)0xe9)),11);
+    WCHAR tags[32]=L"sentinel";
+    SetLastError(sentinel);
+    CHECK(scripts(0,L"a\x0416",2,NULL,0)==11 &&
+        scripts(0,L"a\x0416",2,tags,32)==11 && same_text(tags,L"Cyrl;Latn;") &&
+        GetLastError()==sentinel,12);
+    CHECK(scripts(1,L"a\x0303!\xf000",4,tags,32)==21 &&
+        same_text(tags,L"Zyyy;Qaai;Latn;Zzzz;"),13);
+    CHECK(scripts(0,L"\xd801\xdc00",2,tags,32)==6 && same_text(tags,L"Dsrt;"),14);
+    CHECK(scripts(0,L"a",1,tags,2)==0 && same_text(tags,L"L") &&
+        GetLastError()==ERROR_INSUFFICIENT_BUFFER,15);
+    CHECK(scripts(2,L"a",1,tags,32)==0 && GetLastError()==ERROR_INVALID_FLAGS &&
+        same_text(tags,L"L"),16);
+    CHECK(scripts(0,NULL,0,tags,32)==0 && GetLastError()==ERROR_INVALID_PARAMETER,17);
+}
+
 void start(void)
 {
     const DWORD sentinel=0xface17ab;
@@ -42,6 +70,7 @@ void start(void)
     CHECK(GetStringTypeW(CT_CTYPE3,surrogate_pair,2,types) &&
           types[0]==C3_HIGHSURROGATE && types[1]==C3_LOWSURROGATE && types[2]==0xffff,9);
     CHECK(GetStringTypeW(CT_CTYPE3,L"ـ",1,types) && (types[0]&C3_KASHIDA),10);
+    check_script_types(sentinel);
 
     const DWORD info[]={CT_CTYPE1,CT_CTYPE2,CT_CTYPE3};
     for (unsigned i=0;i<65536;++i) input[i]=(WCHAR)i;
