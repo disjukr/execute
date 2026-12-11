@@ -1,6 +1,8 @@
 import type { ExecuteFileSystem, ExecuteFileTimes } from "./file-system";
+import { queryDirectory, type DirectoryRequest, type DirectoryScan } from "./directory-query";
 
 type Request =
+  | DirectoryRequest
   | { op: "fileDiskSpace"; path: string; buffer: SharedArrayBuffer }
   | { op: "fileCreateDirectory"; path: string }
   | { op: "fileDelete"; path: string }
@@ -15,6 +17,7 @@ type Request =
   | { op: "fileHardLink"; path: string; existing: string }
   | {
       op: "fileOpen";
+      directory?: boolean;
       path: string;
       access: number;
       share: number;
@@ -53,6 +56,7 @@ interface Reply {
   bytes?: Uint8Array;
 }
 interface OpenFile {
+  directory?: DirectoryScan;
   pid: number;
   path: string;
   key: string;
@@ -254,7 +258,13 @@ export function guestFiles(fs: ExecuteFileSystem) {
           for (const other of state.handles)
             if (access & ~other.share || other.access & ~q.share)
               return { status: SHARING_VIOLATION };
-          const contents = await fs.readFile(path);
+          if (q.directory) {
+            if (q.mode!==OPEN_EXISTING || write) return {status:ACCESS_DENIED};
+            const info=await fs.stat?.(path);
+            if (!info) return {status:fs.stat ? FILE_NOT_FOUND : 50};
+            if (info.kind!=="directory") return {status:267};
+          }
+          const contents = q.directory ? new Uint8Array() : await fs.readFile(path);
           if (contents && q.mode === CREATE_NEW) return { status: FILE_EXISTS };
           if (contents && (write || q.mode===CREATE_ALWAYS || q.mode===TRUNCATE_EXISTING) &&
               (((await fs.stat?.(path))?.attributes ?? 0) & 1)) return {status:ACCESS_DENIED};
@@ -280,6 +290,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
             path,
             key:openedKey,
             openedPath:q.path,
+            directory:q.directory ? {index:0} : undefined,
             offset: 0,
             access,
             writeAttributes:!!(q.access & (GENERIC_WRITE | GENERIC_ALL | 0x100)),
@@ -306,6 +317,13 @@ export function guestFiles(fs: ExecuteFileSystem) {
           };
         }
         if (!file || !handles.has(q.handle)) return { status: INVALID_HANDLE };
+        if (q.op==="fileQueryDirectory") {
+          if (!file.directory) return {status:267};
+          if (!(file.access & FILE_READ_DATA)) return {status:ACCESS_DENIED};
+          return queryDirectory(fs,file.path,file.directory,q);
+        }
+        if (file.directory && q.op!=="fileClose" && q.op!=="fileFinalPath")
+          return {status:ACCESS_DENIED};
         if (q.op === "fileFinalPath") {
           const name=q.opened ? file.openedPath : file.path;
           if (!(q.buffer instanceof SharedArrayBuffer) || name.length*2>q.buffer.byteLength)

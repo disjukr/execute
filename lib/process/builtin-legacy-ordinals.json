@@ -906,7 +906,9 @@
     ["NtOpenMutant","code"],
     ["NtCompareObjects","code"],
     ["RtlGetFullPathName_UEx","kernelbase.ExecuteRtlGetFullPathNameUEx"],
-    ["LdrResSearchResource","kernelbase.ExecuteLdrResSearchResource"]
+    ["LdrResSearchResource","kernelbase.ExecuteLdrResSearchResource"],
+    ["NtQueryDirectoryFile","code"],
+    ["ZwQueryDirectoryFile","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

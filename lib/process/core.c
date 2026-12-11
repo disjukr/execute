@@ -1003,14 +1003,16 @@ static uint32_t native_create_file(uint64_t output,unsigned access,uint64_t attr
     if (!read_native_unicode(attr.object,&name)) return 0xc0000005;
     if (!name.length) return 0xc0000033;
     if (attr.root || attr.security || attr.quality || (attr.flags & ~0x40u) ||
-        allocation || ea || ea_size || !disposition || (options & ~0x70u) ||
+        allocation || ea || ea_size || !disposition || (options & ~0x71u) ||
         (disposition != 1 && (file_attributes & ~0x80u))) return 0xc00000bb;
     if ((options & 0x30u) == 0x30u || ((options & 0x30u) && !(access & 0x100000u)))
         return 0xc000000d;
 
     static const unsigned modes[] = { 0, 3, 1, 4, 5, 2 };
     unsigned last_error=0;
-    int result=file_open(name.address,name.length/2+2,access,share,modes[disposition],&last_error);
+    if ((options&1) && (options&0x40)) return 0xc000000d;
+    if ((options&1) && disposition!=1) return 0xc00000bb;
+    int result=file_open(name.address,name.length/2+2,access,share,modes[disposition] | ((options&1)<<8),&last_error);
     switch (result) {
     case -2: return 0xc0000034; /* STATUS_OBJECT_NAME_NOT_FOUND */
     case -3: return 0xc000003a; /* STATUS_OBJECT_PATH_NOT_FOUND */
@@ -1023,6 +1025,7 @@ static uint32_t native_create_file(uint64_t output,unsigned access,uint64_t attr
     case -80: case -183: return 0xc0000035; /* STATUS_OBJECT_NAME_COLLISION */
     case -87: return 0xc000000d; /* STATUS_INVALID_PARAMETER */
     case -123: return 0xc0000033; /* STATUS_OBJECT_NAME_INVALID */
+    case -267: return 0xc0000103; /* STATUS_NOT_A_DIRECTORY */
     }
     if (result <= 0) return 0xc0000001;
     handle=(unsigned)result;
@@ -3251,6 +3254,24 @@ static int step(int allow_breakpoint_dispatch) {
         regs.gpr[0]=nt_memory_call(VM_PROTECT,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
                                    stack_argument(40),0);
         break;
+    case NT_QUERY_DIRECTORY_FILE: {
+        const uint64_t iosb=stack_argument(40), buffer=stack_argument(48), mask=stack_argument(80);
+        const unsigned size=stack_argument(56), type=stack_argument(64);
+        struct native_unicode_arg name={0};
+        if (regs.gpr[2] || regs.gpr[8] || regs.gpr[9]) { regs.gpr[0]=0xc00000bb; break; }
+        if (regs.gpr[1]>UINT32_MAX) { regs.gpr[0]=0xc0000008; break; }
+        if (type!=1 && type!=2 && type!=3 && type!=12) { regs.gpr[0]=0xc0000003; break; }
+        if (size<(type==12 ? 16 : type==3 ? 96 : 72)) { regs.gpr[0]=0xc0000004; break; }
+        if (!guest_can_access(iosb,16,WRITE) || !guest_can_access(buffer,size,WRITE) ||
+            (mask && !read_native_unicode(mask,&name))) { regs.gpr[0]=0xc0000005; break; }
+        uint64_t args[]={buffer,size,type,(uint8_t)stack_argument(72),name.address,name.length/2,
+                         (uint8_t)stack_argument(88)};
+        unsigned status=browser_file_information(regs.gpr[1],5,args);
+        uint64_t io[]={status,args[0]};
+        guest_write(iosb,io,sizeof(io));
+        regs.gpr[0]=status;
+        break;
+    }
     case NT_OPEN_FILE:
         /* Wine's NtOpenFile passes FILE_OPEN with no allocation or EA. */
         regs.gpr[0]=native_create_file(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],0,0,

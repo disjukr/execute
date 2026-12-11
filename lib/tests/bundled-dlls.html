@@ -18,7 +18,8 @@ try {
   const hasClassKey = key => key.hive === "HKEY_CLASSES_ROOT" &&
     key.path.toLowerCase() === "clsid\\{dc1c5a9c-e88a-4dde-a5a1-60f82a20aef7}\\inprocserver32";
   const mimeType = "application/x-execute-probe";
-  const files = memoryFileSystem({[path]: image});
+  const files = memoryFileSystem({[path]: image,
+    "C:\\Apps\\Gpu-A.dat": new Uint8Array(3), "C:\\Apps\\Gpu-B.dat": new Uint8Array(4)});
   const checkPrinting = mode.has("print");
   const printChunks = [];
   let opened = 0, closed = 0, aborted = 0;
@@ -37,9 +38,11 @@ try {
       };
     },
   } : undefined;
+  const stat = files.stat;
   files.stat = (name, fields) => {
     if (fields?.driveType && name === "D:\\") return {kind: "directory", driveType: "network"};
     if (fields?.driveType && name === "C:\\") return {kind: "directory", driveType: "fixed"};
+    return stat?.(name, fields);
   };
   const args = mode.has("purecall") ? ["--ucrt-purecall"] :
     mode.has("fail-fast") ? ["--ro-fail-fast"] :

@@ -1,0 +1,94 @@
+import type { ExecuteFileSystem } from "./file-system";
+
+export interface DirectoryScan {
+  names?: string[];
+  mask?: string;
+  index: number;
+}
+
+export interface DirectoryRequest {
+  op: "fileQueryDirectory";
+  handle: number;
+  type: number;
+  single: boolean;
+  restart: boolean;
+  mask: string;
+  buffer: SharedArrayBuffer;
+}
+
+// Match ordinary NT wildcards without treating a guest expression as a regex.
+function matches(name: string, pattern: string) {
+  const text=name.toUpperCase();
+  let i=0, p=0, star=-1, retry=0;
+  while (i<text.length) {
+    if (pattern[p]==="*") { star=p++; retry=i; }
+    else if (pattern[p]==="?" || pattern[p]===text[i]) { p++; i++; }
+    else if (star>=0) { p=star+1; i=++retry; }
+    else return false;
+  }
+  while (pattern[p]==="*") p++;
+  return p===pattern.length;
+}
+
+// Like Wine ntdll/unix/file.c, pack counted names and align successive
+// entries on eight-byte boundaries. The first mask belongs to the handle.
+export async function queryDirectory(fs: ExecuteFileSystem, path: string, scan: DirectoryScan, q: DirectoryRequest) {
+  const offset=({1:64,2:68,3:94,12:12} as Record<number,number>)[q.type];
+  if (!offset || !(q.buffer instanceof SharedArrayBuffer) || q.buffer.byteLength<offset+2 ||
+      q.buffer.byteLength>65536 || typeof q.mask!=="string") return {status:87};
+  const first=!scan.names;
+  if (first || q.restart) {
+    const mask=scan.mask ?? (q.mask || "*");
+    if (mask.length>255 || /[\\/:<>"\0]/.test(mask)) return {status:50};
+    let entries: string[] | undefined;
+    if (fs.listDirectory) entries=await fs.listDirectory(path);
+    else if (fs.stat && !/[*?]/.test(mask) && mask!=="." && mask!=="..") {
+      // A provider that only exposes exact paths need not grant enumeration.
+      entries=await fs.stat(path+(path.endsWith("\\") ? "" : "\\")+mask) ? [mask] : [];
+    } else return {status:50};
+    if (!entries) return {status:2};
+    const pattern=mask.toUpperCase();
+    scan.names=entries.filter(name=>name && name!=="." && name!==".." &&
+      name.length<=255 && !/[\\/:\0]/.test(name) && matches(name,pattern));
+    scan.mask=mask;
+    scan.index=0;
+  }
+  const data=new DataView(q.buffer);
+  let end=0, previous=0;
+  const names=scan.names!;
+  while (scan.index<names.length) {
+    const name=names[scan.index];
+    const start=(end+7)&~7, bytes=name.length*2;
+    if (end && start+offset+bytes>data.byteLength) break;
+    const full=path+(path.endsWith("\\") ? "" : "\\")+name;
+    const info=q.type===12 ? undefined : await fs.stat?.(full);
+    if (q.type!==12 && !info) {
+      if (!fs.stat) return {status:50};
+      scan.index++;
+      continue;
+    }
+    if (end) data.setUint32(previous,start-previous,true);
+    previous=start;
+    new Uint8Array(q.buffer,end,start+offset-end).fill(0);
+    if (info) {
+      const directory=info.kind==="directory";
+      const size=BigInt(directory ? 0 : info.size ?? 0);
+      data.setBigUint64(start+8,info.creationTime ?? 0n,true);
+      data.setBigUint64(start+16,info.lastAccessTime ?? 0n,true);
+      data.setBigUint64(start+24,info.lastWriteTime ?? 0n,true);
+      data.setBigUint64(start+32,info.lastWriteTime ?? 0n,true);
+      data.setBigUint64(start+40,size,true);
+      data.setBigUint64(start+48,size,true);
+      const attributes=((info.attributes ?? 0)&~0x10)|(directory ? 0x10 : 0);
+      data.setUint32(start+56,attributes || 0x80,true);
+    }
+    data.setUint32(start+(q.type===12 ? 8 : 60),bytes,true);
+    const chars=Math.min(name.length,(data.byteLength-start-offset)>>1);
+    for (let i=0;i<chars;i++) data.setUint16(start+offset+i*2,name.charCodeAt(i),true);
+    end=start+offset+chars*2;
+    if (chars<name.length) return {status:234,values:[end]};
+    scan.index++;
+    if (q.single) break;
+  }
+  return end ? {status:0,values:[end]} : {status:first ? 2 : 259};
+}

@@ -112,6 +112,7 @@ static FARPROC required(HMODULE module,const char *name)
 #include "generic-table-probe.h"
 #include "service-sid-probe.h"
 #include "local-memory-probe.h"
+#include "nt-directory-probe.h"
 #include "rtl-heap-probe.h"
 #include "proc-thread-attributes-probe.h"
 #include "urlmon-mime-probe.h"
@@ -554,6 +555,7 @@ void start(void)
     check_generic_table();
     check_service_sid();
     check_local_memory();
+    check_directory_query();
     check_guest_session();
     check_rtl_heap_lifecycle();
     check_proc_thread_attributes();
