@@ -363,6 +363,7 @@ GetCurrentPackageInfo3 @371
 GetCurrentPackageGlobalizationContext @382
 GetPackageGlobalizationProperty @383
 OpenGlobalizationUserSettingsKey @384
+GetPackageStatusForUser @388
 CheckTokenMembershipEx @365
 CheckTokenMembership=execute_CheckTokenMembership @366
 EqualSid=execute_EqualSid @367

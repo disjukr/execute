@@ -30,6 +30,8 @@ export interface ExecuteWindowsPackageData {
     readonly nameAliases?: readonly string[];
     /** Packed 64-bit target OS version as sixteen hex digits, lossless across JSON. */
     readonly maxVersionTested?: string;
+    /** Registered package status flags for the launch account. */
+    readonly registrationStatus?: number;
   }[];
   /** WinRT in-process registrations verified for this executable and package graph. */
   readonly winrtCatalog?: Uint8Array;
@@ -130,9 +132,12 @@ function preparePackageData(input: ExecuteWindowsPackageData, executablePath: st
       throw new Error("Invalid package name aliases.");
     if (entry.maxVersionTested !== undefined && !/^[0-9a-f]{16}$/i.test(entry.maxVersionTested))
       throw new Error("Invalid package target OS version.");
+    if (entry.registrationStatus !== undefined && entry.registrationStatus !== (entry.registrationStatus >>> 0))
+      throw new Error("Invalid registered package status.");
     return Object.freeze({ fullName: entry.fullName, path, publisher: packagePublisherName(entry.publisher),
       nameAliases: aliases && Object.freeze([...aliases]),
-      flags: entry.flags, origin: entry.origin, maxVersionTested: entry.maxVersionTested });
+      flags: entry.flags, origin: entry.origin, maxVersionTested: entry.maxVersionTested,
+      registrationStatus: entry.registrationStatus });
   });
   return Object.freeze({
     packageFullName, packageFamilyName, applicationUserModelId, executablePath,

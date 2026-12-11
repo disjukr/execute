@@ -204,6 +204,28 @@ static BOOL valid_full_package_name(const WCHAR *full_name,BOOL allow_bundle_res
     return valid_package_publisher_id(publisher+1);
 }
 
+BOOL WINAPI execute_GetTokenInformation(HANDLE,TOKEN_INFORMATION_CLASS,void *,DWORD,DWORD *);
+
+LONG WINAPI GetPackageStatusForUser(HANDLE token,PCWSTR full_name,DWORD *flags)
+{
+    if (!full_name || !flags) return ERROR_INVALID_PARAMETER;
+    if (token && token!=(HANDLE)(LONG_PTR)-4) {
+        /* A live query token in the only guest session refers to this
+           desktop user. The native token service checks its access. */
+        DWORD session,size;
+        const DWORD last_error=GetLastError();
+        const BOOL known=execute_GetTokenInformation(token,TokenSessionId,&session,sizeof(session),&size);
+        const DWORD error=GetLastError();
+        SetLastError(last_error);
+        if (!known) return error;
+    }
+    if (!valid_full_package_name(full_name,TRUE)) return ERROR_INVALID_PARAMETER;
+    struct { PCWSTR name; DWORD flags; } request={full_name,0};
+    LONG status=GuiRequest(NULL,GUI_PACKAGE_GRAPH,12,(unsigned *)&request);
+    if (!status) *flags=request.flags;
+    return status;
+}
+
 #define lstrlenW wide_length
 #define wcsnicmp package_compare_insensitive
 #define wcschr package_find

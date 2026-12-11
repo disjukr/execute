@@ -16,12 +16,23 @@ void start(void)
     LONG (WINAPI *globalization)(UINT32,const void *,const void **)=(void *)GetProcAddress(base,"GetCurrentPackageGlobalizationContext");
     LONG (WINAPI *property)(const void *,UINT32,UINT32 *,void *)=(void *)GetProcAddress(base,"GetPackageGlobalizationProperty");
     LONG (WINAPI *open_settings)(ACCESS_MASK,void *,HKEY *)=(void *)GetProcAddress(base,"OpenGlobalizationUserSettingsKey");
+    LONG (WINAPI *status_for_user)(HANDLE,PCWSTR,DWORD *)=(void *)GetProcAddress(base,"GetPackageStatusForUser");
+    BOOL (WINAPI *open_token)(HANDLE,DWORD,HANDLE *)=(void *)GetProcAddress(base,"OpenProcessToken");
     LSTATUS (WINAPI *open_key)(HKEY,LPCWSTR,DWORD,REGSAM,HKEY *)=(void *)GetProcAddress(base,"RegOpenKeyExW");
     LSTATUS (WINAPI *close_key)(HKEY)=(void *)GetProcAddress(base,"RegCloseKey");
     LONG (WINAPI *nt_close)(HANDLE)=(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"NtClose");
     UINT32 length=0,count=93;
     if (!id || !info || !info2 || !info3 || !globalization || !property || !open_settings ||
-        !open_key || !close_key || !nt_close || id(NULL,NULL)!=ERROR_INVALID_PARAMETER) ExitProcess(1);
+        !open_key || !close_key || !nt_close || !status_for_user || !open_token ||
+        id(NULL,NULL)!=ERROR_INVALID_PARAMETER) ExitProcess(1);
+    PCWSTR head=L"Fixture.Package_1.2.3.4_x64__123456789abcd";
+    PCWSTR unknown=L"Fixture.Unknown_1.2.3.4_x64__123456789abcd";
+    DWORD flags=91;
+    if (status_for_user(NULL,L"bad",&flags)!=ERROR_INVALID_PARAMETER || flags!=91 ||
+        status_for_user(NULL,NULL,&flags)!=ERROR_INVALID_PARAMETER ||
+        status_for_user(NULL,unknown,NULL)!=ERROR_INVALID_PARAMETER ||
+        status_for_user((HANDLE)3,head,&flags)!=ERROR_INVALID_HANDLE || flags!=91 ||
+        status_for_user(NULL,unknown,&flags) || flags) ExitProcess(22);
     HKEY settings, child;
     if (open_settings(KEY_READ,NULL,NULL)!=(LONG)0xc000000d ||
         open_settings(KEY_READ,NULL,&settings) || open_key(settings,L"Control Panel\\International",0,KEY_READ,&child) ||
@@ -42,6 +53,7 @@ void start(void)
             info3(0,2,&length,NULL,&count)!=HRESULT_FROM_WIN32(APPMODEL_ERROR_NO_PACKAGE) || length || count!=93)
             ExitProcess(2);
         if (globalization(0,NULL,&context)!=APPMODEL_ERROR_NO_PACKAGE || context) ExitProcess(19);
+        if (status_for_user(NULL,head,&flags) || flags) ExitProcess(23);
         ExitProcess(42);
     }
     LONG (WINAPI *resources)(UINT32,const void *,const void **)=(void *)GetProcAddress(base,"GetCurrentPackageResourcesContext");
@@ -66,6 +78,12 @@ void start(void)
     if (property(context,1,&prop_size,properties) || prop_size!=4 ||
         properties[0]!=2 || properties[1] || property(context,3,&prop_size,properties)!=ERROR_INVALID_PARAMETER)
         ExitProcess(21);
+    HANDLE token;
+    if (status_for_user(NULL,head,&flags) || flags!=0x400 ||
+        status_for_user((HANDLE)(LONG_PTR)-4,L"fixture.framework_1.0.0.0_x64__123456789abcd",&flags) || flags!=1 ||
+        !open_token(GetCurrentProcess(),TOKEN_QUERY,&token) ||
+        status_for_user(token,head,&flags) || flags!=0x400 || nt_close(token) ||
+        status_for_user(token,head,&flags)!=ERROR_INVALID_HANDLE || flags!=0x400) ExitProcess(24);
     if (status!=ERROR_INSUFFICIENT_BUFFER || length<=sizeof(PACKAGE_ID) || length>1024) ExitProcess(3);
     BYTE *allocation=VirtualAlloc(NULL,8192,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
     if (!allocation) ExitProcess(4);

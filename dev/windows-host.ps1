@@ -33,6 +33,16 @@ public static class ExecuteTestPath {
 }
 
 public static class ExecuteTestPackage {
+    [DllImport("kernelbase.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    private static extern int GetPackageStatusForUser(IntPtr token, string fullName, out uint flags);
+
+    public static uint? StatusForCurrentUser(string fullName) {
+        try {
+            uint flags;
+            return GetPackageStatusForUser(IntPtr.Zero, fullName, out flags) == 0 ? (uint?)flags : null;
+        } catch (EntryPointNotFoundException) { return null; }
+    }
+
     [DllImport("kernelbase.dll", ExactSpelling=true)]
     private static extern int GetPackageResourcesContext(IntPtr reference, uint index, IntPtr reserved, out IntPtr context);
     [DllImport("kernelbase.dll", ExactSpelling=true)]
@@ -316,6 +326,8 @@ function Get-PackageLaunchInfo($Exe) {
     if ($null -ne $origin) { $head.origin = $origin }
     $version = [ExecuteTestPackage]::MaxVersionTested($owner.Id.FullName)
     if ($version) { $head.maxVersionTested = $version }
+      $registrationStatus = [ExecuteTestPackage]::StatusForCurrentUser($owner.Id.FullName)
+      if ($null -ne $registrationStatus) { $head.registrationStatus = $registrationStatus }
     $directories.Add($head)
     $graph = [System.Collections.Generic.List[object]]::new()
     $graph.Add($owner)
@@ -350,6 +362,8 @@ function Get-PackageLaunchInfo($Exe) {
                     if ($null -ne $origin) { $entry.origin = $origin }
                     $version = [ExecuteTestPackage]::MaxVersionTested($dep.Id.FullName)
                     if ($version) { $entry.maxVersionTested = $version }
+                    $registrationStatus = [ExecuteTestPackage]::StatusForCurrentUser($dep.Id.FullName)
+                    if ($null -ne $registrationStatus) { $entry.registrationStatus = $registrationStatus }
                     $directories.Add($entry)
                     $graph.Add($dep)
                 }

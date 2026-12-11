@@ -292,7 +292,7 @@ export function windowsHostPlugin(): Plugin {
               applicationUserModelId?: string; localFolder?: string; roamingFolder?: string; packagePublisher?: string;
               globalizationFlags?: number;
               packageDirectories?: { fullName: string; path: string; publisher?: string; flags?: number; origin?: number;
-                maxVersionTested?: string }[] };
+                maxVersionTested?: string; registrationStatus?: number }[] };
           };
           const executablePath = drivePath(packages.executablePath);
           if (!/\.exe$/i.test(executablePath)) throw new HttpError(404, "EXE not found");
