@@ -161,6 +161,7 @@ VerifyVersionInfoW @156
 SetEndOfFile @200
 SetFilePointerEx @240
 SetFilePointer @241
+AllocateLocallyUniqueId @242
 GetFileAttributesW @201
 PathFileExistsW @202
 GetFileAttributesExW @205

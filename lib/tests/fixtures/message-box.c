@@ -152,6 +152,12 @@ static void check_class_background(void)
 
 void start(void)
 {
+    BOOL (WINAPI *allocate_luid)(PLUID) =
+        (void *)GetProcAddress(GetModuleHandleW(L"kernelbase.dll"),"AllocateLocallyUniqueId");
+    LUID first,second;
+    if (!allocate_luid || allocate_luid(NULL) || GetLastError()!=ERROR_NOACCESS ||
+        !allocate_luid(&first) || !allocate_luid(&second) ||
+        (first.HighPart==second.HighPart && first.LowPart==second.LowPart)) ExitProcess(111);
     check_threadpool_timer();
     check_class_background();
     WNDCLASSW cls={.lpfnWndProc=owner_proc,.lpszClassName=L"Wine MessageBox owner"};

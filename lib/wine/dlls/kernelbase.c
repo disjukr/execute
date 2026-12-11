@@ -518,7 +518,13 @@ INT WINAPI MulDiv(INT a, INT b, INT divisor)
 }
 __declspec(dllimport) NTSTATUS WINAPI RtlWalkHeap(HANDLE, void *);
 #include "wine-heap-walk.inc"
+static NTSTATUS guest_allocate_luid(PLUID luid)
+{
+    return GuiRequest(NULL,GUI_ALLOCATE_LUID,0,(unsigned *)luid);
+}
+#define NtAllocateLocallyUniqueId guest_allocate_luid
 #include "wine-functions.inc"
+#undef NtAllocateLocallyUniqueId
 #include "kernelbase-mui.h"
 
 UINT WINAPI GetACP(void) { return ANSI_CP; }
