@@ -1,13 +1,14 @@
 /* UI language parsing and ordered de-duplication adapted from Wine ntdll/locale.c.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 #define MAX_PREFERRED_LANGUAGES 5
+#define MAX_MERGED_UI_LANGUAGES (MAX_PREFERRED_LANGUAGES * 16)
 static SRWLOCK preferred_ui_lock=SRWLOCK_INIT;
 static USHORT preferred_ui[MAX_PREFERRED_LANGUAGES];
 static ULONG preferred_ui_count;
 
-static void append_preferred_locale(USHORT *locales,ULONG *count,USHORT index)
+static void append_preferred_locale(USHORT *locales,ULONG *count,ULONG capacity,USHORT index)
 {
-    if (*count==MAX_PREFERRED_LANGUAGES) return;
+    if (*count==capacity) return;
     for (ULONG i=0;i<*count;++i) if (locales[i]==index) return;
     locales[(*count)++]=index;
 }
@@ -35,10 +36,10 @@ static void parse_preferred_languages(USHORT *locales,ULONG *count,LPCWSTR list,
                 else { id=0; break; }
             }
             const NLS_LOCALE_LCID_INDEX *entry=id ? find_lcid_entry(id) : NULL;
-            if (entry) append_preferred_locale(locales,count,entry->idx);
+            if (entry) append_preferred_locale(locales,count,MAX_PREFERRED_LANGUAGES,entry->idx);
         } else if (length<LOCALE_NAME_MAX_LENGTH) {
             const NLS_LOCALE_LCNAME_INDEX *entry=find_lcname_entry(list);
-            if (entry) append_preferred_locale(locales,count,entry->idx);
+            if (entry) append_preferred_locale(locales,count,MAX_PREFERRED_LANGUAGES,entry->idx);
         }
         list+=length+1;
     }
@@ -111,27 +112,36 @@ BOOL WINAPI GetProcessPreferredUILanguages(DWORD flags,ULONG *count,WCHAR *buffe
     return format_preferred_languages(flags,locales,length,count,buffer,size);
 }
 
-static ULONG read_user_preferred_languages(USHORT *locales)
+static ULONG read_registry_preferred_languages(const WCHAR *key,const WCHAR *value,USHORT *locales)
 {
     WCHAR list[MAX_PREFERRED_LANGUAGES*LOCALE_NAME_MAX_LENGTH+1];
     DWORD bytes=sizeof(list);
     ULONG length=0;
-    if (!execute_RegGetValueW(HKEY_CURRENT_USER,L"Control Panel\\Desktop",L"PreferredUILanguages",
+    if (!execute_RegGetValueW(HKEY_CURRENT_USER,key,value,
                               RRF_RT_REG_MULTI_SZ,NULL,list,&bytes) &&
         bytes>=2*sizeof(WCHAR) && bytes<=sizeof(list) && !(bytes%sizeof(WCHAR))) {
         ULONG units=bytes/sizeof(WCHAR);
         if (!list[units-1] && !list[units-2]) parse_preferred_languages(locales,&length,list,MUI_LANGUAGE_NAME);
     }
-    const NLS_LOCALE_LCID_INDEX *entry=find_lcid_entry(user_ui_lcid);
-    if (entry) append_preferred_locale(locales,&length,entry->idx);
+    return length;
+}
+
+static ULONG read_user_preferred_languages(USHORT *locales,BOOL include_default)
+{
+    ULONG length=read_registry_preferred_languages(L"Control Panel\\Desktop",L"PreferredUILanguages",locales);
+    if (include_default)
+    {
+        const NLS_LOCALE_LCID_INDEX *entry=find_lcid_entry(user_ui_lcid);
+        if (entry) append_preferred_locale(locales,&length,MAX_PREFERRED_LANGUAGES+1,entry->idx);
+    }
     return length;
 }
 
 BOOL WINAPI GetUserPreferredUILanguages(DWORD flags,ULONG *count,WCHAR *buffer,ULONG *size)
 {
     if (!preferred_language_flags(flags,MUI_MACHINE_LANGUAGE_SETTINGS)) return FALSE;
-    USHORT locales[MAX_PREFERRED_LANGUAGES];
-    ULONG length=read_user_preferred_languages(locales);
+    USHORT locales[MAX_PREFERRED_LANGUAGES+1];
+    ULONG length=read_user_preferred_languages(locales,TRUE);
     return format_preferred_languages(flags,locales,length,count,buffer,size);
 }
 
@@ -146,9 +156,70 @@ LANGID WINAPI GetThreadUILanguage(void)
     RtlReleaseSRWLockShared(&preferred_ui_lock);
     if (length) return get_locale_data(locale)->ilanguage;
 
-    USHORT user[MAX_PREFERRED_LANGUAGES];
-    length=read_user_preferred_languages(user);
+    USHORT user[MAX_PREFERRED_LANGUAGES+1];
+    length=read_user_preferred_languages(user,TRUE);
     return length ? get_locale_data(user[0])->ilanguage : GetSystemDefaultUILanguage();
+}
+
+static void append_thread_ui_languages(USHORT *merged,ULONG *merged_count,
+                                       const USHORT *locales,ULONG count,BOOL neutral)
+{
+    /* Wine follows each locale's parent chain and keeps the first occurrence. */
+    for (ULONG i=0;i<count;++i)
+    {
+        USHORT index=locales[i];
+        append_preferred_locale(merged,merged_count,MAX_MERGED_UI_LANGUAGES,index);
+        if (!neutral) continue;
+        const WCHAR *parent=locale_strings+get_locale_data(index)->sparent;
+        while (*parent)
+        {
+            const NLS_LOCALE_LCNAME_INDEX *entry=find_lcname_entry(parent+1);
+            if (!entry) break;
+            append_preferred_locale(merged,merged_count,MAX_MERGED_UI_LANGUAGES,entry->idx);
+            parent=locale_strings+get_locale_data(entry->idx)->sparent;
+        }
+    }
+}
+
+BOOL WINAPI GetThreadPreferredUILanguages(DWORD flags,ULONG *count,WCHAR *buffer,ULONG *size)
+{
+    const DWORD merge_mask=MUI_UI_FALLBACK|MUI_THREAD_LANGUAGES;
+    if (!preferred_language_flags(flags,merge_mask|MUI_CONSOLE_FILTER|MUI_COMPLEX_SCRIPT_FILTER))
+        return FALSE;
+    const DWORD merge=flags&merge_mask;
+    if ((merge&MUI_THREAD_LANGUAGES) && merge!=MUI_THREAD_LANGUAGES)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    USHORT merged[MAX_MERGED_UI_LANGUAGES];
+    ULONG length=0;
+    /* No independent thread-language store is exposed by this guest. */
+    if (merge!=MUI_THREAD_LANGUAGES)
+    {
+        const BOOL system_fallback=(merge&MUI_MERGE_SYSTEM_FALLBACK)!=0;
+        RtlAcquireSRWLockShared(&preferred_ui_lock);
+        append_thread_ui_languages(merged,&length,preferred_ui,preferred_ui_count,system_fallback);
+        RtlReleaseSRWLockShared(&preferred_ui_lock);
+
+        USHORT locales[MAX_PREFERRED_LANGUAGES+1];
+        ULONG entries;
+        if (merge!=MUI_MERGE_SYSTEM_FALLBACK)
+        {
+            entries=read_user_preferred_languages(locales,merge==(MUI_UI_FALLBACK));
+            append_thread_ui_languages(merged,&length,locales,entries,system_fallback);
+        }
+        entries=read_registry_preferred_languages(L"Control Panel\\Desktop\\MuiCached",
+                                                  L"MachinePreferredUILanguages",locales);
+        if (!system_fallback)
+        {
+            const NLS_LOCALE_LCID_INDEX *entry=find_lcid_entry(system_lcid);
+            if (entry) append_preferred_locale(locales,&entries,MAX_PREFERRED_LANGUAGES+1,entry->idx);
+        }
+        append_thread_ui_languages(merged,&length,locales,entries,TRUE);
+    }
+    return format_preferred_languages(flags,merged,length,count,buffer,size);
 }
 
 INT WINAPI GetUserDefaultLocaleName(WCHAR *name,INT capacity)

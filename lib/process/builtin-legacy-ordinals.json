@@ -389,7 +389,8 @@
     ["GetSystemDirectoryW","kernelbase.GetSystemDirectoryW"],
     ["K32GetModuleInformation","kernelbase.K32GetModuleInformation"],
     ["GetFinalPathNameByHandleW","kernelbase.GetFinalPathNameByHandleW"],
-    ["GetDriveTypeW","kernelbase.GetDriveTypeW"]
+    ["GetDriveTypeW","kernelbase.GetDriveTypeW"],
+    ["GetThreadPreferredUILanguages","kernelbase.GetThreadPreferredUILanguages"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
