@@ -276,3 +276,5 @@ CallbackMayRunLong @276
 FreeLibraryWhenCallbackReturns @277
 WaitForMultipleObjects @278
 WaitForMultipleObjectsEx @279
+GetThreadId @280
+TryEnterCriticalSection=ntdll.RtlTryEnterCriticalSection @281

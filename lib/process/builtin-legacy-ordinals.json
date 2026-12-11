@@ -259,7 +259,10 @@
     ["CallbackMayRunLong","kernelbase.CallbackMayRunLong"],
     ["FreeLibraryWhenCallbackReturns","kernelbase.FreeLibraryWhenCallbackReturns"],
     ["WaitForMultipleObjects","kernelbase.WaitForMultipleObjects"],
-    ["WaitForMultipleObjectsEx","kernelbase.WaitForMultipleObjectsEx"]
+    ["WaitForMultipleObjectsEx","kernelbase.WaitForMultipleObjectsEx"],
+    ["GetThreadId","kernelbase.GetThreadId"],
+    ["RtlRestoreContext","ntdll.RtlRestoreContext"],
+    ["TryEnterCriticalSection","ntdll.RtlTryEnterCriticalSection"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -552,7 +555,9 @@
     ["AlpcGetHeaderSize","code"],
     ["AlpcGetMessageAttribute","code"],
     ["AlpcInitializeMessageAttribute","code"],
-    ["NtWaitForMultipleObjects","code"]
+    ["NtWaitForMultipleObjects","code"],
+    ["RtlRestoreContext","code"],
+    ["RtlTryEnterCriticalSection","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

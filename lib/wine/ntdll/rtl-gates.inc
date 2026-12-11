@@ -203,3 +203,4 @@ RTL_GATE_RETURN(uint32_t, LdrAddRefDll, (uint32_t, uintptr_t), (regs.gpr[1], reg
 RTL_GATE_RETURN(uint32_t, LdrDisableThreadCalloutsForDll, (uintptr_t), (regs.gpr[1]))
 RTL_GATE_RETURN(uint32_t, ApiSetQueryApiSetPresenceEx, (uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
 RTL_GATE_RETURN(uint32_t, LdrUnloadDll, (uintptr_t), (regs.gpr[1]))
+RTL_GATE_RETURN(uint32_t, RtlTryEnterCriticalSection, (uintptr_t), (regs.gpr[1]))

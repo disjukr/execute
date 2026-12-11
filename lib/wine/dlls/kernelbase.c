@@ -375,6 +375,19 @@ void WINAPI Sleep(DWORD timeout)
     SetLastError(error);
 }
 
+DWORD WINAPI GetThreadId(HANDLE thread)
+{
+    if (thread==GetCurrentThread()) return GetCurrentThreadId();
+    if ((ULONG_PTR)thread>MAXDWORD) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return 0;
+    }
+    DWORD id=0;
+    NTSTATUS status=GuiRequest((HWND)thread,GUI_THREAD_QUERY_ID,0,(unsigned *)&id);
+    if (status<0) SetLastError(RtlNtStatusToDosErrorNoTeb(status));
+    return id;
+}
+
 HANDLE WINAPI OpenProcess(DWORD access, BOOL inherit, DWORD pid)
 {
     struct { DWORD access, inherit, handle; } request={access,inherit,0};
