@@ -46,9 +46,33 @@ static void check_signal_and_wait(HMODULE kernel,HMODULE ntdll,HANDLE *events)
         ExitProcess(551);
 }
 
+static DWORD WINAPI wait_for_pulse(void *arg)
+{
+    HANDLE *events=arg;
+    return SignalObjectAndWait(events[0],events[1],5000,FALSE);
+}
+
+static void check_event_pulse(HMODULE kernel,HMODULE ntdll)
+{
+    BOOL (WINAPI *pulse)(HANDLE)=(void *)GetProcAddress(kernel,"PulseEvent");
+    LONG (WINAPI *native)(HANDLE,LONG *)=(void *)GetProcAddress(ntdll,"NtPulseEvent");
+    HANDLE events[]={CreateEventW(NULL,FALSE,FALSE,NULL),CreateEventW(NULL,TRUE,TRUE,NULL)};
+    LONG previous=-1;
+    if (!pulse || !native || !events[0] || !events[1] || native(events[1],&previous) ||
+        previous!=1 || WaitForSingleObject(events[1],0)!=WAIT_TIMEOUT ||
+        pulse(NULL) || GetLastError()!=ERROR_INVALID_HANDLE) ExitProcess(552);
+    HANDLE thread=CreateThread(NULL,0,wait_for_pulse,events,0,NULL);
+    DWORD result;
+    if (!thread || WaitForSingleObject(events[0],5000)!=WAIT_OBJECT_0 || !pulse(events[1]) ||
+        WaitForSingleObject(thread,5000)!=WAIT_OBJECT_0 || !GetExitCodeThread(thread,&result) ||
+        result!=WAIT_OBJECT_0 || WaitForSingleObject(events[1],0)!=WAIT_TIMEOUT ||
+        !CloseHandle(thread) || !CloseHandle(events[0]) || !CloseHandle(events[1])) ExitProcess(553);
+}
+
 static void check_multiwait(void)
 {
     HMODULE kernel=GetModuleHandleW(L"kernel32.dll"), ntdll=GetModuleHandleW(L"ntdll.dll");
+    check_event_pulse(kernel,ntdll);
     DWORD (WINAPI *wait_many)(DWORD,const HANDLE *,BOOL,DWORD)=
         (void *)GetProcAddress(kernel,"WaitForMultipleObjects");
     DWORD (WINAPI *wait_many_ex)(DWORD,const HANDLE *,BOOL,DWORD,BOOL)=

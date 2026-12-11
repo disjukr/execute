@@ -739,12 +739,14 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         return get_error();
     }
     case RPC_EVENT_CHANGE: {
-        if (timeout > 1) return STATUS_INVALID_PARAMETER;
+        if (timeout > 2) return STATUS_INVALID_PARAMETER;
         struct event *event=get_event_obj(p,handle,EVENT_MODIFY_STATE);
         if (!event) return get_error();
         result[0]=((struct event_sync *)event->sync)->signaled;
+        /* Wine server/event.c pulses under the server lock. Only waiters
+         * already queued when set_event runs can observe the signal. */
         if (timeout) set_event(event);
-        else reset_event(event);
+        if (timeout!=1) reset_event(event);
         release_object(event);
         break;
     }

@@ -483,7 +483,8 @@
     ["GetThreadContext","kernelbase.GetThreadContext"],
     ["SetThreadContext","kernelbase.SetThreadContext"],
     ["SuspendThread","code"],
-    ["GlobalReAlloc","kernelbase.GlobalReAlloc"]
+    ["GlobalReAlloc","kernelbase.GlobalReAlloc"],
+    ["PulseEvent","kernelbase.PulseEvent"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -925,7 +926,8 @@
     ["ZwQueryInformationProcess","kernelbase.NtQueryInformationProcess"],
     ["RtlFormatCurrentUserKeyPath","kernelbase.ExecuteRtlFormatCurrentUserKeyPath"],
     ["NtSetInformationProcess","kernelbase.NtSetInformationProcess"],
-    ["ZwSetInformationProcess","kernelbase.NtSetInformationProcess"]
+    ["ZwSetInformationProcess","kernelbase.NtSetInformationProcess"],
+    ["NtPulseEvent","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

@@ -3509,6 +3509,9 @@ static int step(int allow_breakpoint_dispatch) {
         regs.gpr[0]=send_receive_native_alpc_port(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
             stack_argument(40),stack_argument(48),stack_argument(56),stack_argument(64));
         break;
+    case NT_PULSE_EVENT:
+        regs.gpr[0]=native_change_event(regs.gpr[1],regs.gpr[2],2);
+        break;
     case NT_SET_EVENT:
     case NT_RESET_EVENT:
         regs.gpr[0]=native_change_event(regs.gpr[1],regs.gpr[2],(slot-2)/2==NT_SET_EVENT);

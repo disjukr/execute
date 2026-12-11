@@ -566,3 +566,4 @@ GetApplicationUserModelId @632
 GetPackageFamilyName @633
 SetWaitableTimerEx @634
 FreeLibraryAndExitThread @635
+PulseEvent @636
