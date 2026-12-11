@@ -240,7 +240,8 @@
     ["GetOEMCP","kernelbase.GetOEMCP"],
     ["IsValidCodePage","kernelbase.IsValidCodePage"],
     ["RtlUnwindEx","ntdll.RtlUnwindEx"],
-    ["OpenEventW","kernelbase.OpenEventW"]
+    ["OpenEventW","kernelbase.OpenEventW"],
+    ["CopyFileW","kernelbase.CopyFileW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

@@ -142,6 +142,53 @@ BOOL WINAPI GetFileInformationByHandle(HANDLE file,BY_HANDLE_FILE_INFORMATION *i
     return !status;
 }
 
+/* Wine kernelbase/file.c copies ordinary data in 64 KiB blocks. The scoped
+ * file backend has no alternate streams or writable file metadata. */
+BOOL WINAPI CopyFileW(LPCWSTR source,LPCWSTR destination,BOOL fail_if_exists)
+{
+    if (!source || !destination) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    const DWORD capacity=65536;
+    BYTE *buffer=HeapAlloc(GetProcessHeap(),0,capacity);
+    if (!buffer) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    /* Deny writes to the source while copying. The shared provider checks
+     * the normalized path identity before opening or truncating the target. */
+    HANDLE input=CreateFileW(source,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    HANDLE output=INVALID_HANDLE_VALUE;
+    DWORD error=ERROR_SUCCESS;
+    if (input==INVALID_HANDLE_VALUE) error=GetLastError();
+    else {
+        output=CreateFileW(destination,GENERIC_WRITE,FILE_SHARE_READ,NULL,
+                           fail_if_exists ? CREATE_NEW : CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL);
+        if (output==INVALID_HANDLE_VALUE) error=GetLastError();
+    }
+    while (!error) {
+        DWORD count;
+        if (!ReadFile(input,buffer,capacity,&count,NULL)) { error=GetLastError(); break; }
+        if (!count) break;
+        DWORD offset=0;
+        while (offset<count) {
+            DWORD written;
+            if (!WriteFile(output,buffer+offset,count-offset,&written,NULL)) {
+                error=GetLastError();
+                break;
+            }
+            if (!written) { error=ERROR_WRITE_FAULT; break; }
+            offset+=written;
+        }
+    }
+    if (output!=INVALID_HANDLE_VALUE && !CloseHandle(output) && !error) error=GetLastError();
+    if (input!=INVALID_HANDLE_VALUE) CloseHandle(input);
+    HeapFree(GetProcessHeap(),0,buffer);
+    SetLastError(error);
+    return !error;
+}
+
 /* The compact filesystem has no alternate DOS names. An existing path is
  * already long, so retain the caller's relative/absolute spelling. */
 DWORD WINAPI GetLongPathNameW(LPCWSTR path,LPWSTR output,DWORD capacity)

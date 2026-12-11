@@ -114,6 +114,20 @@ static const char *update(void)
     if (!find_close || ex==INVALID_HANDLE_VALUE || found.nFileSizeLow!=4 || !find_close(ex) ||
         find_ex(L"kernel-file-probe.tmp",FindExInfoBasic,&found,FindExSearchLimitToDirectories,NULL,0)!=INVALID_HANDLE_VALUE)
         return "Extended find failed";
+    BOOL (WINAPI *copy_file)(LPCWSTR,LPCWSTR,BOOL)=(void *)GetProcAddress(kernel32,"CopyFileW");
+    const WCHAR copy_path[]=L"Writer-cache\\kernel-file-probe.tmp";
+    if (!copy_file || copy_file(L"kernel-file-probe.tmp",L".\\KERNEL-FILE-PROBE.TMP",FALSE) ||
+        GetLastError()!=ERROR_SHARING_VIOLATION ||
+        !copy_file(L"kernel-file-probe.tmp",copy_path,TRUE) ||
+        copy_file(L"kernel-file-probe.tmp",copy_path,TRUE) || GetLastError()!=ERROR_FILE_EXISTS ||
+        !copy_file(L"kernel-file-probe.tmp",copy_path,FALSE))
+        return "File copy failed";
+    f=CreateFileW(copy_path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    BYTE copied[4];
+    DWORD copied_size;
+    if (f==INVALID_HANDLE_VALUE || !ReadFile(f,copied,sizeof(copied),&copied_size,NULL) ||
+        copied_size!=sizeof(copied) || copied[0]!=data[0] || copied[1]!=2 || copied[2] || copied[3] ||
+        !CloseHandle(f) || !remove_file(copy_path)) return "Copied content failed";
     HANDLE search=find_file ? find_file(L"kernel-file-probe.tmp",&found) : INVALID_HANDLE_VALUE;
     if (!find_next || !find_close || search==INVALID_HANDLE_VALUE || found.cFileName[0]!=L'k' ||
         found.nFileSizeHigh || found.nFileSizeLow!=4 || find_next(search,&found) ||
