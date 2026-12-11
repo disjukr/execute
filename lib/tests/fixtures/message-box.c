@@ -4,6 +4,7 @@
 #include "threadpool-work-probe.h"
 #include "threadpool-cleanup-probe.h"
 #include "thread-times-probe.h"
+#include "thread-description-probe.h"
 #include "process-priority-probe.h"
 #include "process-memory-probe.h"
 #include "multiwait-probe.h"
@@ -348,6 +349,7 @@ void start(void)
     check_threadpool_work();
     check_threadpool_cleanup();
     check_thread_times();
+    check_thread_description();
     check_process_priority();
     check_multiwait();
     check_alpc_port();

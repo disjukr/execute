@@ -437,7 +437,9 @@
     ["ResetWriteWatch","kernelbase.ResetWriteWatch"],
     ["TerminateProcessOnMemoryExhaustion","kernelbase.TerminateProcessOnMemoryExhaustion"],
     ["WerRegisterMemoryBlock","kernelbase.WerRegisterMemoryBlock"],
-    ["WerUnregisterMemoryBlock","kernelbase.WerUnregisterMemoryBlock"]
+    ["WerUnregisterMemoryBlock","kernelbase.WerUnregisterMemoryBlock"],
+    ["SetThreadDescription","kernelbase.SetThreadDescription"],
+    ["GetThreadDescription","kernelbase.GetThreadDescription"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -849,7 +851,8 @@
     ["RtlGetElementGenericTable","code"],
     ["RtlLookupElementGenericTable","code"],
     ["RtlCreateHeap","code"],
-    ["RtlDestroyHeap","code"]
+    ["RtlDestroyHeap","code"],
+    ["NtQueryInformationThread","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

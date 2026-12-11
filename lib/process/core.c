@@ -913,6 +913,57 @@ __attribute__((import_module("browser"),import_name("audioBuffer"))) extern unsi
 WINE_IMPORT("RtlSetLastWin32Error") void set_error(unsigned);
 __attribute__((import_module("browser"),import_name("fileOpen"))) int file_open(uint64_t path,int format,unsigned access,unsigned share,unsigned mode,unsigned *last_error);
 
+enum { THREAD_NAME_INFORMATION_CLASS=38 };
+struct guest_thread_name {
+    uint16_t length, capacity;
+    uint32_t padding;
+    uint64_t buffer;
+};
+
+static uint32_t query_thread_information(uint64_t handle, unsigned kind, uint64_t buffer,
+                                        unsigned size, uint64_t returned)
+{
+    if (kind!=THREAD_NAME_INFORMATION_CLASS)
+        return query_guest_thread_information(handle,kind,buffer,size,returned,
+                                             active->teb,active->pid,active->tid);
+    if (handle>UINT32_MAX && handle!=UINT64_MAX-1) return 0xc0000008;
+    if (returned && !guest_can_access(returned,4,WRITE)) return 0xc0000005;
+    unsigned capacity=buffer && size>=sizeof(struct guest_thread_name) ?
+        (size-sizeof(struct guest_thread_name))&~1u : 0;
+    if (capacity>65534) capacity=65534;
+    if (buffer && size>=sizeof(struct guest_thread_name) &&
+        !guest_can_access(buffer,sizeof(struct guest_thread_name)+capacity,WRITE)) return 0xc0000005;
+    const unsigned length=gui_request(handle,GUI_THREAD_DESCRIPTION,capacity,
+                                       buffer ? buffer+sizeof(struct guest_thread_name) : 0);
+    if (length>65534) return length;
+    const unsigned required=sizeof(struct guest_thread_name)+length;
+    if (returned) guest_write(returned,&required,sizeof(required));
+    if (!buffer || size<required) return 0xc0000023;
+    struct guest_thread_name name={length,length,0,buffer+sizeof(name)};
+    guest_write(buffer,&name,sizeof(name));
+    return 0;
+}
+
+static uint32_t set_thread_information(uint64_t handle, unsigned kind, uint64_t buffer, unsigned size)
+{
+    if (kind==THREAD_NAME_INFORMATION_CLASS) {
+        struct guest_thread_name name;
+        if (handle>UINT32_MAX && handle!=UINT64_MAX-1) return 0xc0000008;
+        if (size!=sizeof(name)) return 0xc0000004;
+        if (!guest_can_access(buffer,sizeof(name),READ)) return 0xc0000005;
+        guest_read(&name,buffer,sizeof(name));
+        if ((name.length&1) || name.length>name.capacity) return 0xc000000d;
+        if (name.length && !guest_can_access(name.buffer,name.length,READ)) return 0xc0000005;
+        return gui_request(handle,GUI_THREAD_DESCRIPTION,0x80000000u|name.length,name.buffer);
+    }
+    if (handle!=UINT64_MAX-1) return 0xc0000008;
+    if (kind!=5) return 0xc0000003;
+    if (size!=sizeof(handle)) return 0xc0000004;
+    if (!guest_can_access(buffer,sizeof(handle),READ)) return 0xc0000005;
+    guest_read(&handle,buffer,sizeof(handle));
+    return assign_guest_thread_token(handle,&active->impersonation_level);
+}
+
 static uint32_t native_create_file(uint64_t output,unsigned access,uint64_t attributes,uint64_t iosb,
                                   uint64_t allocation,unsigned file_attributes,unsigned share,
                                   unsigned disposition,unsigned options,uint64_t ea,unsigned ea_size) {
@@ -2829,8 +2880,7 @@ static int step(int allow_breakpoint_dispatch) {
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_QUERY_THREAD]) {
-                regs.gpr[0]=query_guest_thread_information(regs.gpr[10],regs.gpr[2],regs.gpr[8],regs.gpr[9],
-                    stack_argument(40),active->teb,active->pid,active->tid);
+                regs.gpr[0]=query_thread_information(regs.gpr[10],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_QUERY_OBJECT]) {
@@ -3350,18 +3400,12 @@ static int step(int allow_breakpoint_dispatch) {
     case NT_PRIVILEGE_CHECK:
         regs.gpr[0]=check_guest_token_privileges(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
         break;
-    case NT_SET_THREAD_INFO: {
-        uint64_t handle;
-        if (regs.gpr[1]!=UINT64_MAX-1) regs.gpr[0]=0xc0000008;
-        else if ((unsigned)regs.gpr[2]!=5) regs.gpr[0]=0xc0000003;
-        else if ((unsigned)regs.gpr[9]!=sizeof(handle)) regs.gpr[0]=0xc0000004;
-        else if (!guest_can_access(regs.gpr[8],sizeof(handle),READ)) regs.gpr[0]=0xc0000005;
-        else {
-            guest_read(&handle,regs.gpr[8],sizeof(handle));
-            regs.gpr[0]=assign_guest_thread_token(handle,&active->impersonation_level);
-        }
+    case NT_SET_THREAD_INFO:
+        regs.gpr[0]=set_thread_information(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
         break;
-    }
+    case NT_QUERY_THREAD_INFO:
+        regs.gpr[0]=query_thread_information(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
+        break;
     case NT_ALPC_CREATE_PORT:
         regs.gpr[0]=create_native_alpc_port(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
         break;

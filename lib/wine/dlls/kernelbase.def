@@ -489,3 +489,5 @@ QuirkIsEnabled @481
 GetWriteWatch @483
 ResetWriteWatch @484
 TerminateProcessOnMemoryExhaustion @485
+SetThreadDescription @516
+GetThreadDescription @517

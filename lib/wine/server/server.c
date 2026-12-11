@@ -369,6 +369,37 @@ EXPORT("accountThreadTime") void account_thread_time(unsigned tid, unsigned low,
         thread->guest_user_time=((uint64_t)high << 32) | low;
 }
 
+static WCHAR thread_description_buffer[32767];
+EXPORT("threadDescriptionBuffer") WCHAR *get_thread_description_buffer(void)
+{
+    return thread_description_buffer;
+}
+
+EXPORT("threadDescription") unsigned thread_description(unsigned tid, unsigned handle, unsigned set, unsigned size)
+{
+    current=get_ptid_entry(tid);
+    if (!current) return STATUS_INVALID_CID;
+    if ((size & 1) || size>sizeof(thread_description_buffer)) return STATUS_INVALID_PARAMETER;
+    clear_error();
+    struct thread *thread=get_thread_from_handle(handle,set ? THREAD_SET_LIMITED_INFORMATION :
+                                                              THREAD_QUERY_LIMITED_INFORMATION);
+    if (!thread) return get_error();
+    if (set) {
+        WCHAR *description=size ? mem_alloc(size) : NULL;
+        if (!size || description) {
+            if (size) memcpy(description,thread_description_buffer,size);
+            free(thread->desc);
+            thread->desc=description;
+            thread->desc_len=size;
+        }
+    } else if (thread->desc_len) {
+        memcpy(thread_description_buffer,thread->desc,thread->desc_len);
+    }
+    result[0]=thread->desc_len;
+    release_object(thread);
+    return get_error();
+}
+
 EXPORT("retainRegistryEvent") unsigned retain_registry_event(unsigned tid,unsigned handle)
 {
     current=get_ptid_entry(tid);
@@ -617,7 +648,8 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
     if (op == RPC_THREAD_CREATE) {
         struct new_thread_reply reply = {0};
         clear_error();
-        req_new_thread(&(struct new_thread_request){.process=~0u,.access=SYNCHRONIZE|THREAD_QUERY|RESUME,
+        req_new_thread(&(struct new_thread_request){.process=~0u,.access=SYNCHRONIZE|THREAD_QUERY|
+            THREAD_SET_LIMITED_INFORMATION|RESUME,
             .flags=handle}, &reply);
         result[0]=reply.handle;
         result[1]=reply.tid;
