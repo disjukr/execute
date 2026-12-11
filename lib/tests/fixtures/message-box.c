@@ -12,6 +12,24 @@ static unsigned class_erasures;
 static void (WINAPI *notify_event)(DWORD,HWND,LONG,LONG);
 static BOOL (WINAPI *unhook_event)(HWINEVENTHOOK);
 
+static void check_alpc_attributes(void)
+{
+    HMODULE ntdll=GetModuleHandleW(L"ntdll.dll");
+    SIZE_T (WINAPI *size)(ULONG)=(void *)GetProcAddress(ntdll,"AlpcGetHeaderSize");
+    void *(WINAPI *get)(void *,ULONG)=(void *)GetProcAddress(ntdll,"AlpcGetMessageAttribute");
+    LONG (WINAPI *initialize)(ULONG,void *,SIZE_T,SIZE_T *)=
+        (void *)GetProcAddress(ntdll,"AlpcInitializeMessageAttribute");
+    const ULONG security=0x80000000,context=0x20000000,handle=0x10000000,flags=security|context;
+    ULONG buffer[32]={0xfeed,0xbeef};
+    SIZE_T required=0;
+    if (!size || !get || !initialize || size(0)!=8 || size(flags)<=size(security) ||
+        initialize(flags,buffer,8,&required)!=(LONG)0xc0000023 || required!=size(flags) ||
+        buffer[0]!=0xfeed || buffer[1]!=0xbeef || initialize(flags,buffer,sizeof(buffer),&required) ||
+        buffer[0]!=flags || buffer[1] || get(buffer,security)!=(BYTE *)buffer+8 ||
+        get(buffer,context)!=(BYTE *)buffer+size(security) || get(buffer,handle) || get(buffer,flags) ||
+        get(buffer,0)) ExitProcess(152);
+}
+
 static void CALLBACK lifecycle_callback(HWINEVENTHOOK hook,DWORD event,HWND hwnd,LONG object,LONG child,
     DWORD thread,DWORD time)
 {
@@ -222,6 +240,7 @@ void start(void)
         !CloseHandle(original) || !CloseHandle(existing) ||
         open_event(SYNCHRONIZE,FALSE,event_name) || GetLastError()!=ERROR_FILE_NOT_FOUND) ExitProcess(140);
     check_io_completion();
+    check_alpc_attributes();
     check_class_background();
     WNDCLASSW cls={.lpfnWndProc=owner_proc,.lpszClassName=L"Wine MessageBox owner"};
     ATOM atom=RegisterClassW(&cls);

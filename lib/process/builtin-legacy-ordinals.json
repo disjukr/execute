@@ -532,7 +532,10 @@
     ["NtRemoveIoCompletionEx","code"],
     ["NtCreateWaitCompletionPacket","code"],
     ["NtCancelWaitCompletionPacket","code"],
-    ["NtAssociateWaitCompletionPacket","code"]
+    ["NtAssociateWaitCompletionPacket","code"],
+    ["AlpcGetHeaderSize","code"],
+    ["AlpcGetMessageAttribute","code"],
+    ["AlpcInitializeMessageAttribute","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
