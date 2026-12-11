@@ -322,7 +322,8 @@ enum window_style_long_action {
 enum screen_dimension_query {
     SCREEN_DIMENSION_WIDTH = 0,
     SCREEN_DIMENSION_HEIGHT = 1,
-    SCREEN_DIMENSION_SNAPSHOT = 2
+    SCREEN_DIMENSION_SNAPSHOT = 2,
+    SCREEN_DIMENSION_GENERATION = 3
 };
 enum guest_monitor_query {
     GUEST_MONITOR_FROM_RECT = 0,

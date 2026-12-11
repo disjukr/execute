@@ -28,9 +28,27 @@ static BOOL ex_device_name(const WCHAR *name)
     return TRUE;
 }
 
+static BOOL await_display(HMONITOR monitor,LONG width,LONG height,
+                          ULONG (WINAPI *generation)(void),ULONG expected)
+{
+    MONITORINFO info={.cbSize=sizeof(info)};
+    for (UINT i=0;i<1000000;i++) {
+        if (!GetMonitorInfoW(monitor,&info)) return FALSE;
+        if (generation()==expected && rect_is(&info.rcMonitor,0,0,width,height) &&
+            rect_is(&info.rcWork,0,0,width,height)) return TRUE;
+    }
+    return FALSE;
+}
+
 void WINAPI start(void)
 {
     const WCHAR mode=GetCommandLineW()[0];
+    HMODULE gdi=LoadLibraryW(L"gdi32.dll");
+    ULONG (WINAPI *generation)(void)=(void *)GetProcAddress(gdi,"GdiEntry13");
+    FARPROC alias=GetProcAddress(gdi,"DdQueryDisplaySettingsUniqueness");
+    if (!generation || (FARPROC)generation!=alias) ExitProcess(15);
+    const ULONG initial=generation();
+    if (!initial || (!mode && initial!=17) || generation()!=initial) ExitProcess(16);
     HMONITOR monitor=MonitorFromPoint((POINT){0,0},MONITOR_DEFAULTTONULL);
     if (mode==L'N') {
         MONITORINFO absent={.cbSize=sizeof(absent),.dwFlags=0x77665544};
@@ -79,18 +97,14 @@ void WINAPI start(void)
 
     if (mode==L'R') {
         _cputs("guest monitor initial snapshot ready");
-        BOOL resized=FALSE;
-        for (UINT i=0;i<1000000;i++) {
-            if (!GetMonitorInfoW(monitor,&info)) ExitProcess(12);
-            if (info.rcMonitor.right==640 && info.rcMonitor.bottom==480) continue;
-            if (!rect_is(&info.rcMonitor,0,0,320,240) || !rect_is(&info.rcWork,0,0,320,240)) ExitProcess(13);
-            resized=TRUE;
-            break;
-        }
-        if (!resized || !at(0,0,MONITOR_DEFAULTTONULL,monitor) ||
+        if (!await_display(monitor,320,240,generation,initial+1) ||
+            !at(0,0,MONITOR_DEFAULTTONULL,monitor) ||
             !at(319,239,MONITOR_DEFAULTTONULL,monitor) || !at(320,239,MONITOR_DEFAULTTONULL,NULL) ||
             !at(319,240,MONITOR_DEFAULTTONULL,NULL) || !at(639,479,MONITOR_DEFAULTTONEAREST,monitor) ||
             GetSystemMetrics(SM_CXSCREEN)!=320 || GetSystemMetrics(SM_CYSCREEN)!=240) ExitProcess(14);
+        _cputs("guest monitor resized snapshot ready");
+        if (!await_display(monitor,640,480,generation,initial+2) || generation()!=initial+2)
+            ExitProcess(17);
     }
     ExitProcess(42);
 }

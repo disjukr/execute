@@ -2106,6 +2106,11 @@ static UINT color_table(HDC h,UINT start,UINT count,RGBQUAD *colors,BOOL set) {
 }
 UINT WINAPI SetDIBColorTable(HDC h,UINT start,UINT count,const RGBQUAD *colors) {return color_table(h,start,count,(RGBQUAD *)colors,TRUE);}
 UINT WINAPI GetDIBColorTable(HDC h,UINT start,UINT count,RGBQUAD *colors) {return color_table(h,start,count,colors,FALSE);}
+ULONG WINAPI DdQueryDisplaySettingsUniqueness(void)
+{
+    return GuiRequest(NULL,GUI_SCREEN_DIMENSION,SCREEN_DIMENSION_GENERATION,NULL);
+}
+
 int WINAPI GetDeviceCaps(HDC h,int index) {
     DC *dc=get_dc_ptr(h);
     if (!dc) return 0;

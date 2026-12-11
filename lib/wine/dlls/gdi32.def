@@ -147,3 +147,5 @@ ExecuteBlendImageListIcon @146
 ExecuteSnapshotFontSet @147
 StretchDIBits @148
 SetDIBitsToDevice @149
+GdiEntry13=DdQueryDisplaySettingsUniqueness @150
+DdQueryDisplaySettingsUniqueness @151
