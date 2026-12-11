@@ -539,6 +539,7 @@ GetThreadContext @589
 SetThreadContext @590
 SuspendThread=kernel32.SuspendThread @591
 ResumeThread=kernel32.ResumeThread @592
+NtSetInformationProcess=execute_set_process @593
 CreateProcessA @542
 CreateThreadpool @533
 SetThreadpoolThreadMaximum @534

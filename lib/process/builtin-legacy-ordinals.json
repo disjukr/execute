@@ -923,7 +923,9 @@
     ["RtlpEnsureBufferSize","kernelbase.ExecuteRtlpEnsureBufferSize"],
     ["RtlNtPathNameToDosPathName","kernelbase.ExecuteRtlNtPathNameToDosPathName"],
     ["ZwQueryInformationProcess","kernelbase.NtQueryInformationProcess"],
-    ["RtlFormatCurrentUserKeyPath","kernelbase.ExecuteRtlFormatCurrentUserKeyPath"]
+    ["RtlFormatCurrentUserKeyPath","kernelbase.ExecuteRtlFormatCurrentUserKeyPath"],
+    ["NtSetInformationProcess","kernelbase.NtSetInformationProcess"],
+    ["ZwSetInformationProcess","kernelbase.NtSetInformationProcess"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

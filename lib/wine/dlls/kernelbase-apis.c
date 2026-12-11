@@ -203,6 +203,33 @@ static void guest_query_ui_language(LANGID *language)
     *language = LANGIDFROMLCID(EXECUTE_DEFAULT_LCID);
 }
 
+static BOOL local_data_range(const void *base,SIZE_T size,BOOL write);
+
+static BOOL process_mode_buffer(const void *buffer,SIZE_T size,BOOL write)
+{
+    const DWORD saved=GetLastError();
+    const BOOL available=buffer && local_data_range(buffer,size,write);
+    SetLastError(saved);
+    return available;
+}
+
+NTSTATUS WINAPI execute_set_process(HANDLE process,PROCESSINFOCLASS cls,const void *info,ULONG size)
+{
+    if (cls!=ProcessDefaultHardErrorMode) return STATUS_NOT_IMPLEMENTED;
+    if (process!=GetCurrentProcess()) {
+        const DWORD saved=GetLastError(),id=GetProcessId(process),error=GetLastError();
+        SetLastError(saved);
+        if (!id) return error==ERROR_ACCESS_DENIED ? STATUS_ACCESS_DENIED : STATUS_INVALID_HANDLE;
+        return STATUS_NOT_SUPPORTED;
+    }
+    if (size!=sizeof(UINT)) return STATUS_INVALID_PARAMETER;
+    if (!process_mode_buffer(info,size,FALSE)) return STATUS_ACCESS_VIOLATION;
+    UINT mode;
+    registry_copy(&mode,info,sizeof(mode));
+    SetErrorMode(mode);
+    return STATUS_SUCCESS;
+}
+
 /* ProcessWindowInformation is a counted title directly after the flags
  * and byte count. The image and command-line classes instead use Wine's
  * inline UNICODE_STRING layout (ntdll/unix/process.c). */
@@ -220,6 +247,16 @@ NTSTATUS WINAPI execute_query_process(HANDLE process,PROCESSINFOCLASS cls,void *
         SetLastError(saved);
         if (!id) return error==ERROR_ACCESS_DENIED ? STATUS_ACCESS_DENIED : STATUS_INVALID_HANDLE;
         if (id!=GetCurrentProcessId() && cls!=ProcessSessionInformation) return STATUS_NOT_SUPPORTED;
+    }
+    if (cls==ProcessDefaultHardErrorMode) {
+        if (size!=sizeof(UINT)) return STATUS_INFO_LENGTH_MISMATCH;
+        if (!process_mode_buffer(out,size,TRUE) ||
+            (returned && !process_mode_buffer(returned,sizeof(*returned),TRUE)))
+            return STATUS_ACCESS_VIOLATION;
+        const UINT mode=GetErrorMode();
+        registry_copy(out,&mode,sizeof(mode));
+        if (returned) *returned=sizeof(mode);
+        return STATUS_SUCCESS;
     }
     /* Every process known to this guest server shares one desktop session.
      * GetProcessId above still checks the handle and query access. */

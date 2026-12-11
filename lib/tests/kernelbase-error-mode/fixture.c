@@ -1,5 +1,30 @@
 #include <windows.h>
 
+static void check_native_error_mode(HMODULE base)
+{
+    enum { hard_error_mode=12, process_priority=18 };
+    HMODULE ntdll=GetModuleHandleW(L"ntdll.dll");
+    LONG (WINAPI *set)(HANDLE,ULONG,const void *,ULONG)=(void *)GetProcAddress(ntdll,"NtSetInformationProcess");
+    FARPROC zw_set=GetProcAddress(ntdll,"ZwSetInformationProcess");
+    LONG (WINAPI *query)(HANDLE,ULONG,void *,ULONG,ULONG *)=
+        (void *)GetProcAddress(ntdll,"ZwQueryInformationProcess");
+    HANDLE process=GetCurrentProcess();
+    if (!set || (FARPROC)set!=zw_set || zw_set!=GetProcAddress(base,"NtSetInformationProcess") || !query)
+        ExitProcess(17);
+    ULONG result=0,length=0;
+    if (query(process,hard_error_mode,&result,sizeof(result),&length) ||
+        result!=0x12348001 || length!=sizeof(result)) ExitProcess(18);
+    const ULONG mode=0x80000004;
+    if (set(process,hard_error_mode,&mode,sizeof(mode)) || GetErrorMode()!=mode ||
+        SetErrorMode(result)!=mode) ExitProcess(19);
+    if (set(process,hard_error_mode,&mode,1)!=(LONG)0xc000000d ||
+        set(process,hard_error_mode,(const void *)1,sizeof(mode))!=(LONG)0xc0000005 ||
+        set(NULL,hard_error_mode,&mode,sizeof(mode))!=(LONG)0xc0000008 ||
+        set(process,process_priority,&mode,sizeof(mode))!=(LONG)0xc0000002 ||
+        query(process,hard_error_mode,(void *)1,sizeof(result),NULL)!=(LONG)0xc0000005 ||
+        GetErrorMode()!=result || GetLastError()!=0xdecaf002) ExitProcess(20);
+}
+
 static DWORD WINAPI observer(void *main_tid)
 {
     if (GetCurrentThreadId() == (ULONG_PTR)main_tid) return 1;
@@ -25,6 +50,7 @@ void start(void)
     getter get = (getter)GetProcAddress(mod, "GetErrorMode");
     if (!set || !get || set(0x12348001) || GetErrorMode() != 0x12348001 ||
         get() != 0x12348001) ExitProcess(11);
+    check_native_error_mode(mod);
     if (action != L'P') ExitProcess(42);
 
     DWORD code;
