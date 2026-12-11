@@ -164,4 +164,22 @@ D3DKMTCreateDevice @163
 D3DKMTDestroyDevice @164
 D3DKMTCreateContextVirtual @165
 D3DKMTDestroyContext @166
+D3DKMTSetVidPnSourceOwner1 @190
+D3DKMTCreateDCFromMemory @191
+D3DKMTDestroyDCFromMemory @192
+D3DKMTCheckVidPnExclusiveOwnership @193
+D3DKMTCheckMonitorPowerState @194
+D3DKMTCheckSharedResourceAccess @195
+D3DKMTCreateOutputDupl @196
+D3DKMTDestroyOutputDupl @197
+D3DKMTOutputDuplGetFrameInfo @198
+D3DKMTOutputDuplGetMetaData @199
+D3DKMTOutputDuplGetPointerShapeData @200
+D3DKMTOutputDuplReleaseFrame @201
+D3DKMTWaitForVerticalBlankEvent2 @202
+D3DKMTGetDWMVerticalBlankEvent @203
+D3DKMTSetSyncRefreshCountWaitTarget @204
+D3DKMTQueryVideoMemoryInfo @205
+D3DKMTChangeVideoMemoryReservation @206
+GdiDllInitializeWrapper @207
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME

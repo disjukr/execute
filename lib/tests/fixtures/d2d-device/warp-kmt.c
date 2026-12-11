@@ -22,6 +22,8 @@ static kmt_operation require(HMODULE module,const char *name)
     return call;
 }
 
+#include "warp-display.h"
+
 void start_warp_kmt(void)
 {
     HMODULE driver=LoadLibraryW(L"d3d10warp.dll");
@@ -48,6 +50,7 @@ void start_warp_kmt(void)
     if (open(&opened) || opened.handle==adapter.handle || !opened.handle) ExitProcess(7);
     const LONG invalid_handle=(LONG)0xc0000008;
     if (close(&adapter.handle) || close(&adapter.handle)!=invalid_handle) ExitProcess(8);
+    check_warp_display(opened.handle,adapter.handle);
     UINT caps[3]={0};
     struct query information={opened.handle,0,caps,sizeof(caps)};
     if (query(&information) || caps[0]!=2 || caps[1]!=0x3200 || caps[2]!=1) ExitProcess(9);

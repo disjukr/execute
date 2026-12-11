@@ -3105,6 +3105,8 @@ LONG WINAPI D3DKMTSetProperties(const struct kmt_properties_query *query)
     return status;
 }
 
+#include "gdi32-warp-display.h"
+
 HMENU DisplayMenu(HDC h) {
     DC *dc=get_dc_ptr(h); if(!dc)return NULL;
     HMENU m=((browser_device *)dc->physDev)->menu; release_dc_ptr(dc);return m;
