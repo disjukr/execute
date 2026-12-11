@@ -6,6 +6,8 @@
 #include <windows.h>
 #include <shlwapi.h>
 #include <intshcut.h>
+#include <wininet.h>
+#include <stdbool.h>
 #include <string.h>
 #define TRACE(...) ((void)0)
 #define WARN(...) ((void)0)
@@ -13,6 +15,7 @@
 #define ARRAY_SIZE(value) (sizeof(value) / sizeof((value)[0]))
 #define lstrlenW wcslen
 #define lstrcpyW wcscpy
+#define lstrcatW wcscat
 #define wcsnicmp _wcsnicmp
 #define StrToInt64ExW wine_StrToInt64ExW
 #define StrToIntExW wine_StrToIntExW
@@ -43,5 +46,23 @@ static int url_alnum(WCHAR ch)
 #define iswalnum url_alnum
 #include "wine-shlwapi-url-data.inc"
 #include "wine-functions.inc"
+
+NTSYSAPI WCHAR WINAPI RtlDowncaseUnicodeChar(WCHAR ch);
+
+static int ascii_tolower(int ch)
+{
+    return ascii_alpha(ch) ? ch | 0x20 : ch;
+}
+
+static const WCHAR *url_find_char(const WCHAR *str, WCHAR ch, size_t count)
+{
+    while (count--) if (*str++ == ch) return str - 1;
+    return NULL;
+}
+
+#undef tolower
+#define tolower ascii_tolower
+#define wmemchr url_find_char
+#include "wine-shlwapi-url-combine.inc"
 
 #include "wine-shlwapi-network-path.inc"

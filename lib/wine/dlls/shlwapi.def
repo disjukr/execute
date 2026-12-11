@@ -75,3 +75,7 @@ PathCreateFromUrlAlloc @1011
 PathIsNetworkPathW @1012
 PathFileExistsW=kernelbase.PathFileExistsW @1013
 SHCreateStreamOnFileEx=shcore.SHCreateStreamOnFileEx @1014
+UrlCreateFromPathW @1015
+UrlCanonicalizeW @1016
+UrlCombineW @1017
+PathRemoveFileSpecW=kernelbase.PathRemoveFileSpecW @1018
