@@ -17,4 +17,20 @@ static void check_service_sid(void)
             if (storage[i+2]!=expected[i]) ExitProcess(581);
         name[0]=L't';
     }
+    HMODULE base=GetModuleHandleW(L"kernelbase.dll");
+    BOOL (WINAPI *initialize)(PACL,DWORD,DWORD)=(void *)required(base,"InitializeAcl");
+    BOOL (WINAPI *add)(PACL,DWORD,DWORD,PSID)=(void *)required(base,"AddAccessAllowedAce");
+    BOOLEAN (WINAPI *valid)(PACL)=(void *)required(GetModuleHandleW(L"ntdll.dll"),"RtlValidAcl");
+    struct { ACL acl; ACE_HEADER header; DWORD mask,sid[8]; } entry;
+    if (!initialize(&entry.acl,sizeof(entry),ACL_REVISION) || !valid(&entry.acl) ||
+        !add(&entry.acl,ACL_REVISION,GENERIC_READ,storage) || !valid(&entry.acl) ||
+        entry.acl.AceCount!=1 || entry.header.AceType!=ACCESS_ALLOWED_ACE_TYPE ||
+        entry.header.AceSize!=sizeof(entry)-sizeof(ACL) || entry.mask!=GENERIC_READ)
+        ExitProcess(585);
+    for (unsigned i=0;i<ARRAYSIZE(storage);i++) if (entry.sid[i]!=storage[i]) ExitProcess(586);
+    if (add(&entry.acl,ACL_REVISION,GENERIC_WRITE,storage) ||
+        GetLastError()!=ERROR_ALLOTTED_SPACE_EXCEEDED || entry.acl.AceCount!=1) ExitProcess(587);
+    entry.header.AceSize=0;
+    if (valid(&entry.acl) || add(&entry.acl,ACL_REVISION,GENERIC_WRITE,storage) ||
+        GetLastError()!=ERROR_INVALID_ACL) ExitProcess(588);
 }

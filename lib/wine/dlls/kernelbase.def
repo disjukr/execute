@@ -506,6 +506,8 @@ VirtualQueryEx @530
 FlushInstructionCache @531
 GetEnabledXStateFeatures @532
 GetNumaHighestNodeNumber @537
+InitializeAcl=execute_InitializeAcl @545
+AddAccessAllowedAce=execute_AddAccessAllowedAce @546
 CreateThreadpool @533
 SetThreadpoolThreadMaximum @534
 SetThreadpoolThreadMinimum @535

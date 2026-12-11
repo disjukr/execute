@@ -866,7 +866,12 @@
     ["RtlCreateHeap","code"],
     ["RtlDestroyHeap","code"],
     ["NtQueryInformationThread","code"],
-    ["RtlCreateServiceSid","bcrypt.ExecuteCreateServiceSid"]
+    ["RtlCreateServiceSid","bcrypt.ExecuteCreateServiceSid"],
+    ["RtlCreateAcl","code"],
+    ["RtlValidAcl","code"],
+    ["RtlFirstFreeAce","code"],
+    ["RtlAddAccessAllowedAce","code"],
+    ["RtlAddAccessAllowedAceEx","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

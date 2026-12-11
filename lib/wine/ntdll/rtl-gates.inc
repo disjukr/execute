@@ -225,3 +225,8 @@ RTL_GATE_RETURN(uint32_t, RtlSetCriticalSectionSpinCount, (uintptr_t, uint32_t),
 RTL_GATE_RETURN(uint32_t, RtlSleepConditionVariableCS, (uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
 RTL_GATE_RETURN(uint64_t, RtlNumberOfSetBitsUlongPtr, (uint64_t), (regs.gpr[1]))
 RTL_GATE_RETURN(uint32_t, NtTerminateProcess, (uintptr_t, int32_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_RETURN(uint32_t, RtlCreateAcl, (uintptr_t, uint32_t, uint32_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_RETURN(uint8_t, RtlValidAcl, (uintptr_t), (regs.gpr[1]))
+RTL_GATE_RETURN(uint8_t, RtlFirstFreeAce, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_RETURN(uint32_t, RtlAddAccessAllowedAce, (uintptr_t, uint32_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
+RTL_GATE_RETURN(uint32_t, RtlAddAccessAllowedAceEx, (uintptr_t, uint32_t, uint32_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40)))
