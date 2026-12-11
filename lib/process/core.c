@@ -831,7 +831,7 @@ __attribute__((import_module("browser"),import_name("nativeIoCompletion")))
 unsigned native_io_completion(unsigned op,unsigned handle,unsigned second,unsigned flags,
     uint64_t key,uint64_t value,uint64_t info,int64_t timeout,void *entries,unsigned count,unsigned *result);
 
-static uint32_t create_native_io_object(unsigned reserve,uintptr_t output,unsigned access,
+static uint32_t create_native_io_object(unsigned operation,uintptr_t output,unsigned access,
                                         uintptr_t attributes,unsigned threads)
 {
     if (!guest_can_access(output,8,WRITE)) return 0xc0000005;
@@ -845,7 +845,7 @@ static uint32_t create_native_io_object(unsigned reserve,uintptr_t output,unsign
         flags=a.flags;
     }
     unsigned value=0;
-    unsigned status=native_io_completion(reserve ? 1 : 0,access,threads,flags,0,0,0,0,NULL,0,&value);
+    unsigned status=native_io_completion(operation,access,threads,flags,0,0,0,0,NULL,0,&value);
     uint64_t handle=status ? 0 : value;
     guest_write(output,&handle,8);
     return status;
@@ -878,6 +878,20 @@ static uint32_t remove_native_io_completion(uint64_t handle,uintptr_t output,uns
     if (!status && removed && removed<=count) guest_write(output,entries,removed*sizeof(entries[0]));
     guest_write(written,&removed,4);
     return status;
+}
+
+static uint32_t associate_native_wait_packet(uint64_t handle,uint64_t port,uint64_t target,
+    uint64_t key,uint64_t value,unsigned status,uint64_t information,uintptr_t signaled)
+{
+    if (handle>UINT32_MAX || port>UINT32_MAX || target>UINT32_MAX) return 0xc0000008;
+    if (signaled && !guest_can_access(signaled,1,WRITE)) return 0xc0000005;
+    unsigned result=0;
+    uint32_t code=native_io_completion(6,handle,target,port,key,value,information,status,NULL,0,&result);
+    if (!code && signaled) {
+        uint8_t value=!!result;
+        guest_write(signaled,&value,1);
+    }
+    return code;
 }
 __attribute__((import_module("browser"),import_name("registryOpen")))
 extern unsigned registry_open(unsigned key,uint64_t path,unsigned options,unsigned access,uint64_t result,
@@ -2735,6 +2749,19 @@ static int step(int single_slice) {
     case NT_REMOVE_IO_COMPLETION_EX:
         regs.gpr[0]=remove_native_io_completion(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
                                                 stack_argument(40),!!(uint8_t)stack_argument(48));
+        break;
+    case NT_CREATE_WAIT_PACKET:
+        regs.gpr[0]=create_native_io_object(4,regs.gpr[1],regs.gpr[2],regs.gpr[8],0);
+        break;
+    case NT_CANCEL_WAIT_PACKET: {
+        unsigned unused;
+        regs.gpr[0]=regs.gpr[1]>UINT32_MAX ? 0xc0000008 :
+            native_io_completion(5,regs.gpr[1],0,!!(uint8_t)regs.gpr[2],0,0,0,0,NULL,0,&unused);
+        break;
+    }
+    case NT_ASSOCIATE_WAIT_PACKET:
+        regs.gpr[0]=associate_native_wait_packet(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+            stack_argument(40),stack_argument(48),stack_argument(56),stack_argument(64));
         break;
     case NT_SET_EVENT:
     case NT_RESET_EVENT:

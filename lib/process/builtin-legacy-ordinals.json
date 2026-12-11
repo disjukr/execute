@@ -529,7 +529,10 @@
     ["NtAllocateReserveObject","code"],
     ["NtSetIoCompletion","code"],
     ["NtSetIoCompletionEx","code"],
-    ["NtRemoveIoCompletionEx","code"]
+    ["NtRemoveIoCompletionEx","code"],
+    ["NtCreateWaitCompletionPacket","code"],
+    ["NtCancelWaitCompletionPacket","code"],
+    ["NtAssociateWaitCompletionPacket","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

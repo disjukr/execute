@@ -116,6 +116,12 @@ static int send_thread_wakeup(struct thread *t, client_ptr_t cookie, int status)
     if (cookie) transport_wake(t->id,status);
     return 0;
 }
+struct comp_msg;
+struct completion;
+static void dispose_completion_message(struct comp_msg *);
+static void mark_completion_dequeued(struct comp_msg *);
+static void cancel_port_wait_packets(struct completion *);
+static void notify_wait_packets(struct object *);
 #include "wine-server.inc"
 
 static const struct object_ops process_ops = {.size=sizeof(struct process), .type=&process_type, .get_sync=process_get_sync, .destroy=process_destroy};
@@ -125,6 +131,7 @@ struct type_descr process_type, thread_type;
 static unsigned result[9];
 #include "gui.c"
 EXPORT("result") unsigned *get_result(void) { return result; }
+#include "wait-packet.h"
 
 /* One live host Worker holds one reference to its initial thread. */
 EXPORT("create") unsigned create(unsigned parent_tid)
@@ -605,7 +612,8 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         if (!obj) return get_error();
         int accepted=obj->ops==&event_ops || obj->ops==&process_ops || obj->ops==&thread_ops ||
             obj->ops==&base_directory_ops || obj->ops==&mutex_ops || obj->ops==&semaphore_ops ||
-            obj->ops==&composition_ops || obj->ops==&completion_ops || obj->ops==&completion_reserve_ops;
+            obj->ops==&composition_ops || obj->ops==&completion_ops || obj->ops==&completion_reserve_ops ||
+            obj->ops==&wait_packet_ops;
         release_object(obj);
         if (!accepted) return STATUS_INVALID_HANDLE;
         req_close_handle(&(struct close_handle_request){.handle=handle},NULL);

@@ -13,6 +13,36 @@ static DWORD WINAPI deliver_completion(void *port)
     return post_completion(port,0x9876543210123456ull,7,0,15) ? 1 : 0;
 }
 
+static void check_wait_packet(HMODULE ntdll,HANDLE port,
+    LONG (WINAPI *remove)(HANDLE,struct completion_record *,ULONG,ULONG *,LARGE_INTEGER *,BOOLEAN))
+{
+    LONG (WINAPI *create)(HANDLE *,DWORD,void *)=(void *)GetProcAddress(ntdll,"NtCreateWaitCompletionPacket");
+    LONG (WINAPI *associate)(HANDLE,HANDLE,HANDLE,ULONG_PTR,ULONG_PTR,LONG,ULONG_PTR,BOOLEAN *)=
+        (void *)GetProcAddress(ntdll,"NtAssociateWaitCompletionPacket");
+    LONG (WINAPI *cancel)(HANDLE,BOOLEAN)=(void *)GetProcAddress(ntdll,"NtCancelWaitCompletionPacket");
+    HANDLE event=CreateEventW(NULL,FALSE,FALSE,NULL), packet=NULL;
+    if (!create || !associate || !cancel || !event || create(&packet,GENERIC_ALL,NULL) ||
+        cancel(packet,TRUE)!=(LONG)0xc0000120) ExitProcess(146);
+    BOOLEAN signaled=TRUE;
+    if (associate(packet,port,event,1,2,0,3,&signaled) || signaled ||
+        associate(packet,port,event,1,2,0,3,NULL)!=(LONG)0xc00000ef ||
+        cancel(packet,FALSE) || cancel(packet,TRUE)!=(LONG)0xc0000120) ExitProcess(147);
+    if (!SetEvent(event) || associate(packet,port,event,1,2,0,3,&signaled) || !signaled ||
+        WaitForSingleObject(event,0)!=WAIT_TIMEOUT ||
+        cancel(packet,FALSE)!=0x103 || cancel(packet,TRUE)) ExitProcess(148);
+    struct completion_record record={0};
+    LARGE_INTEGER timeout={.QuadPart=0};
+    ULONG count=0;
+    if (remove(port,&record,1,&count,&timeout,FALSE)!=0x102 || count) ExitProcess(149);
+    if (associate(packet,port,event,0xabcdef0000000042ull,17,(LONG)0xc000000d,19,NULL) ||
+        !SetEvent(event) || remove(port,&record,1,&count,&timeout,FALSE) || count!=1 ||
+        record.key!=0xabcdef0000000042ull || record.value!=17 || record.status!=(LONG)0xc000000d ||
+        record.information!=19 || cancel(packet,FALSE)!=(LONG)0xc0000120) ExitProcess(150);
+    if (associate(packet,port,event,1,2,0,3,NULL) || !CloseHandle(packet) ||
+        !SetEvent(event) || remove(port,&record,1,&count,&timeout,FALSE)!=0x102 ||
+        !CloseHandle(event)) ExitProcess(151);
+}
+
 static void check_io_completion(void)
 {
     HMODULE ntdll=GetModuleHandleW(L"ntdll.dll");
@@ -44,5 +74,7 @@ static void check_io_completion(void)
     if (!thread || remove(port,records,3,&removed,&timeout,TRUE) || removed!=1 ||
         records[0].key!=0x9876543210123456ull || records[0].value!=7 || records[0].information!=15 ||
         WaitForSingleObject(thread,3000)!=WAIT_OBJECT_0 || !CloseHandle(thread) ||
-        !CloseHandle(reserve) || !CloseHandle(port)) ExitProcess(145);
+        !CloseHandle(reserve)) ExitProcess(145);
+    check_wait_packet(ntdll,port,remove);
+    if (!CloseHandle(port)) ExitProcess(145);
 }
