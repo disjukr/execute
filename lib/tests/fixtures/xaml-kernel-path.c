@@ -7,6 +7,14 @@ static DWORD CALLBACK unexpected_device_event(HCMNOTIFICATION notification, void
     ExitProcess(8);
 }
 
+static void check_local_profile(void)
+{
+    HMODULE userenv=LoadLibraryW(L"userenv.dll");
+    BOOL (WINAPI *profile_type)(DWORD *)=userenv ? (void *)GetProcAddress(userenv,"GetProfileType") : NULL;
+    DWORD flags=~0u;
+    if (!profile_type || !profile_type(&flags) || flags || !FreeLibrary(userenv)) ExitProcess(7);
+}
+
 static void check_device_registration(void)
 {
     typedef CONFIGRET (WINAPI *register_fn)(CM_NOTIFY_FILTER *,void *,PCM_NOTIFY_CALLBACK,HCMNOTIFICATION *);
@@ -78,6 +86,7 @@ void start(void)
         GetLastError()!=ERROR_FILE_NOT_FOUND ||
         SearchPathW(NULL,L"   ",NULL,MAX_PATH,output,&part) ||
         GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(7);
+    check_local_profile();
     check_device_registration();
     ExitProcess(42);
 }
