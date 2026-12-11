@@ -8,6 +8,7 @@
 #include <winternl.h>
 #include <winstring.h>
 #include <roapi.h>
+#include <weakreference.h>
 #include <activation.h>
 #include <propidl.h>
 #include <rpc.h>
@@ -203,6 +204,13 @@ static uintptr_t effective_apartment_state(void)
 #include "wine-application-languages.inc"
 #include "wine-core-window.inc"
 #include "wine-design-mode.inc"
+#define IID_IWeakReference ui_settings_weak
+#define IID_IWeakReferenceSource ui_settings_weak_source
+static const IID ui_settings_weak={0x37,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+static const IID ui_settings_weak_source={0x38,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+#include "wine-ui-settings.inc"
+#undef IID_IWeakReferenceSource
+#undef IID_IWeakReference
 #include "core-application.h"
 #undef free
 #undef calloc
@@ -385,6 +393,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
         return IActivationFactory_QueryInterface(&corewindow_statics.IActivationFactory_iface,iid,out);
     if (runtime_name_is(classid,design_mode_name))
         return IActivationFactory_QueryInterface(&design_mode_statics.IActivationFactory_iface,iid,out);
+    if (runtime_name_is(classid,ui_settings_name))
+        return IActivationFactory_QueryInterface(uisettings_factory,iid,out);
     if (runtime_name_is(classid,core_app_name))
         return IActivationFactory_QueryInterface(&core_app_factory.IActivationFactory_iface,iid,out);
 #endif
