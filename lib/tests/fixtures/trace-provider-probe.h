@@ -69,20 +69,25 @@ static void check_trace_provider(void)
     SetLastError(123);
     if (log_codepath(codepath) || log_codepath(NULL)!=(LONG)0xc0000005 || GetLastError()!=123)
         ExitProcess(510);
-    FreeLibrary(ntdll);
     ULONG (WINAPI *reg)(const GUID *,void *,void *,ULONGLONG *)=(void *)required(base,"EventRegister");
     ULONG (WINAPI *drop)(ULONGLONG)=(void *)required(base,"EventUnregister");
     ULONG (WINAPI *set)(ULONGLONG,ULONG,void *,ULONG)=(void *)required(adv,"EventSetInformation");
     ULONG (WINAPI *write)(ULONGLONG,const void *,const GUID *,const GUID *,ULONG,void *)=
         (void *)required(adv,"EventWriteTransfer");
+    ULONG (WINAPI *event_write)(ULONGLONG,const void *,ULONG,void *)=
+        (void *)required(base,"EventWrite");
+    if ((FARPROC)event_write!=required(ntdll,"EtwEventWrite")) ExitProcess(549);
     GUID id={0x2591a730,0x8119,0x4007,{0x98,0xbb,1,2,3,4,5,6}};
     ULONGLONG a=0,b=0;
     BYTE traits[]={5,0,'p','1',0}, descriptor[16]={0};
     if (reg(&id,NULL,NULL,&a) || reg(&id,NULL,NULL,&b) || !a || !b || a==b ||
-        set(a,2,traits,sizeof(traits)) || write(a,descriptor,NULL,NULL,0,NULL) ||
-        drop(a) || write(a,descriptor,NULL,NULL,0,NULL)!=ERROR_INVALID_HANDLE ||
+        set(a,2,traits,sizeof(traits)) || write(a,descriptor,NULL,NULL,0,NULL) || event_write(a,descriptor,1,NULL) ||
+        event_write(a,NULL,0,NULL)!=ERROR_INVALID_PARAMETER || drop(a) ||
+        event_write(a,descriptor,0,NULL)!=ERROR_INVALID_HANDLE ||
+        write(a,descriptor,NULL,NULL,0,NULL)!=ERROR_INVALID_HANDLE ||
         drop(a)!=ERROR_INVALID_HANDLE || write(b,descriptor,NULL,NULL,0,NULL) || drop(b))
         ExitProcess(77);
+    FreeLibrary(ntdll);
     struct trace_class { const GUID *guid; HANDLE handle; } classes[2]={{&id,NULL},{&id,NULL}};
     static const char *classic_exports[]={"RegisterTraceGuidsW","UnregisterTraceGuids","GetTraceLoggerHandle",
         "GetTraceEnableLevel","GetTraceEnableFlags","TraceMessage","EventActivityIdControl","TraceEvent"};

@@ -189,6 +189,13 @@ ULONG WINAPI EtwEventWriteTransfer(REGHANDLE handle, PCEVENT_DESCRIPTOR descript
     return registered ? ERROR_SUCCESS : ERROR_INVALID_HANDLE;
 }
 
+ULONG WINAPI EtwEventWrite(REGHANDLE handle, PCEVENT_DESCRIPTOR descriptor, ULONG count,
+                           PEVENT_DATA_DESCRIPTOR data)
+{
+    if (!descriptor) return ERROR_INVALID_PARAMETER;
+    return EtwEventWriteTransfer(handle,descriptor,NULL,NULL,count,data);
+}
+
 ULONG WINAPI EtwEventSetInformation(REGHANDLE handle, EVENT_INFO_CLASS info_class, void *info, ULONG size)
 {
     /* Windows uses class 2 for provider traits and 3 for descriptor type. */

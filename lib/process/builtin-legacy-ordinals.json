@@ -801,7 +801,8 @@
     ["memset","code"],
     ["RtlRunOnceExecuteOnce","kernelbase.RtlRunOnceExecuteOnce"],
     ["RtlSetCriticalSectionSpinCount","code"],
-    ["RtlSleepConditionVariableCS","code"]
+    ["RtlSleepConditionVariableCS","code"],
+    ["EtwEventWrite","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
@@ -841,6 +842,7 @@
     ["GetTraceEnableFlags","ntdll.EtwGetTraceEnableFlags"],
     ["GetTraceLoggerHandle","ntdll.EtwGetTraceLoggerHandle"],
     ["OpenThreadToken","kernelbase.OpenThreadToken"],
-    ["RevertToSelf","kernelbase.RevertToSelf"]
+    ["RevertToSelf","kernelbase.RevertToSelf"],
+    ["ConvertSidToStringSidW","sechost.ConvertSidToStringSidW"]
   ]
 }

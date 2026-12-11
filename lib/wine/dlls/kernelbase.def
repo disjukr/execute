@@ -442,3 +442,4 @@ SleepEx @458
 SleepConditionVariableCS @459
 CreateEventA @460
 CreateEventExA @461
+EventWrite=ntdll.EtwEventWrite @463
