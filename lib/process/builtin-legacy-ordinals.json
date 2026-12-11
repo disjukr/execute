@@ -591,7 +591,8 @@
     ["NtAlpcAcceptConnectPort","code"],
     ["NtAlpcSendWaitReceivePort","code"],
     ["NtEnumerateKey","code"],
-    ["RtlUnwind","code"]
+    ["RtlUnwind","code"],
+    ["RtlGetDeviceFamilyInfoEnum","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

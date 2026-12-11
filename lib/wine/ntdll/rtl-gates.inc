@@ -208,3 +208,4 @@ RTL_GATE_RETURN(uintptr_t, RtlInterlockedPopEntrySList, (uintptr_t), (regs.gpr[1
 RTL_GATE_RETURN(uint32_t, RtlTryEnterCriticalSection, (uintptr_t), (regs.gpr[1]))
 RTL_GATE_RETURN(uintptr_t, RtlActivateActivationContextUnsafeFast, (uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
 RTL_GATE_VOID(RtlDeactivateActivationContextUnsafeFast, (uintptr_t), (regs.gpr[1]))
+RTL_GATE_VOID(RtlGetDeviceFamilyInfoEnum, (uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
