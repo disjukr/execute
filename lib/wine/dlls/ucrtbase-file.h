@@ -21,6 +21,7 @@ typedef struct compact_file {
     BOOL unbuffered;
     BOOL append;
     BOOL standard;
+    BOOL descriptor_only;
 } compact_file;
 
 enum { crt_can_read=1, crt_can_write=2, crt_file_eof=8, crt_file_error=16 };
@@ -177,6 +178,126 @@ intptr_t CDECL _get_osfhandle(int fd)
         return (intptr_t)INVALID_HANDLE_VALUE;
     }
     return (intptr_t)handle;
+}
+
+/* Borrow a descriptor while both its namespace entry and handle stay alive. */
+static compact_file *crt_lock_descriptor(int fd)
+{
+    if (fd>=0 && fd<3) {
+        compact_file *file=&crt_standard[fd];
+        EnterCriticalSection(&file->lock);
+        return file;
+    }
+    if (fd>=3) {
+        EnterCriticalSection(&crt_file_list_lock);
+        for (compact_file *file=crt_files;file;file=file->next) {
+            if (file->_file==fd) {
+                EnterCriticalSection(&file->lock);
+                return file;
+            }
+        }
+        LeaveCriticalSection(&crt_file_list_lock);
+    }
+    *_errno()=EBADF;
+    return NULL;
+}
+
+static void crt_unlock_descriptor(compact_file *file)
+{
+    LeaveCriticalSection(&file->lock);
+    if (!file->standard) LeaveCriticalSection(&crt_file_list_lock);
+}
+
+int CDECL _open_osfhandle(intptr_t value,int flags)
+{
+    HANDLE handle=(HANDLE)value;
+    if (flags&(_O_TEXT|_O_WTEXT|_O_U16TEXT|_O_U8TEXT)) {
+        *_errno()=ENOSYS;
+        return -1;
+    }
+    SetLastError(ERROR_SUCCESS);
+    if (GetFileType(handle)==FILE_TYPE_UNKNOWN) {
+        msvcrt_set_errno(GetLastError() ? GetLastError() : ERROR_INVALID_HANDLE);
+        return -1;
+    }
+    compact_file *file=calloc(1,sizeof(*file));
+    if (!file) return -1;
+    file->handle=handle;
+    file->descriptor_only=TRUE;
+    file->lock.LockCount=-1;
+    EnterCriticalSection(&crt_file_list_lock);
+    if (crt_next_fd>INT_MAX) {
+        LeaveCriticalSection(&crt_file_list_lock);
+        free(file);
+        *_errno()=EMFILE;
+        return -1;
+    }
+    const int fd=file->_file=(int)crt_next_fd++;
+    file->next=crt_files;
+    crt_files=file;
+    LeaveCriticalSection(&crt_file_list_lock);
+    return fd;
+}
+
+LONGLONG CDECL _lseeki64(int fd,LONGLONG offset,int origin)
+{
+    compact_file *file=crt_lock_descriptor(fd);
+    if (!file) return -1;
+    LONGLONG position=-1;
+    if (origin<FILE_BEGIN || origin>FILE_END) *_errno()=EINVAL;
+    else if (crt_file_position(file,offset,origin,&position)) file->_flag&=~crt_file_eof;
+    crt_unlock_descriptor(file);
+    return position;
+}
+
+LONGLONG CDECL _filelengthi64(int fd)
+{
+    compact_file *file=crt_lock_descriptor(fd);
+    if (!file) return -1;
+    LARGE_INTEGER size;
+    if (!GetFileSizeEx(crt_file_handle(file),&size)) {
+        msvcrt_set_errno(GetLastError());
+        size.QuadPart=-1;
+    }
+    crt_unlock_descriptor(file);
+    return size.QuadPart;
+}
+
+int CDECL _read(int fd,void *buffer,unsigned count)
+{
+    compact_file *file=crt_lock_descriptor(fd);
+    if (!file) return -1;
+    DWORD bytes=0;
+    const HANDLE handle=crt_file_handle(file);
+    int result=-1;
+    if (!handle || handle==INVALID_HANDLE_VALUE) *_errno()=EBADF;
+    else if (MSVCRT_CHECK_PMT(count<=INT_MAX && (buffer || !count))) {
+        if (!count || ReadFile(handle,buffer,count,&bytes,NULL)) result=(int)bytes;
+        else if (GetLastError()==ERROR_BROKEN_PIPE) result=0;
+        else msvcrt_set_errno(GetLastError());
+    }
+    crt_unlock_descriptor(file);
+    return result;
+}
+
+int CDECL _close(int fd)
+{
+    compact_file *file=crt_lock_descriptor(fd);
+    if (!file) return -1;
+    const HANDLE handle=crt_file_handle(file);
+    const BOOL closed=handle && handle!=INVALID_HANDLE_VALUE && CloseHandle(handle);
+    if (!closed) msvcrt_set_errno(handle && handle!=INVALID_HANDLE_VALUE ? GetLastError() : ERROR_INVALID_HANDLE);
+    file->handle=INVALID_HANDLE_VALUE;
+    file->_file=-1;
+    const BOOL descriptor_only=file->descriptor_only;
+    if (descriptor_only) {
+        compact_file **link=&crt_files;
+        while (*link!=file) link=&(*link)->next;
+        *link=file->next;
+    }
+    crt_unlock_descriptor(file);
+    if (descriptor_only) free(file);
+    return closed ? 0 : -1;
 }
 
 int CDECL _setmode(int fd,int mode)
@@ -397,6 +518,15 @@ static LONGLONG crt_file_tell(compact_file *file)
     if (file->direction==crt_reading) return position-file->_cnt;
     if (file->direction==crt_writing && file->_base) return position+(file->_ptr-file->_base);
     return position;
+}
+
+LONG CDECL ftell(compact_file *file)
+{
+    if (!MSVCRT_CHECK_PMT(file)) return -1;
+    _lock_file(file);
+    LONGLONG position=crt_file_tell(file);
+    _unlock_file(file);
+    return (LONG)position;
 }
 
 int CDECL _fseeki64(compact_file *file,LONGLONG offset,int whence)

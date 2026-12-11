@@ -109,9 +109,9 @@ typedef struct {
 #include "wine-ucrt-thread.inc"
 
 #include "ucrtbase-startup.h"
-#include "wine-ucrt-path.inc"
 #include "wine-ucrt-recalloc.inc"
 #include "ucrtbase-locale.h"
+#include "wine-ucrt-path.inc"
 #include "ucrtbase-printf.h"
 #include "ucrtbase-scanf.h"
 #include "wine-ucrt-legacy-scanf.inc"

@@ -37,6 +37,8 @@ typedef struct {
 #define _iswspace_l crt_iswspace_l
 #define _tolower_l crt_tolower_l
 #define _memicmp_l crt_memicmp_l
+#define _mbscmp_l crt_mbscmp_l
+#define _mbstrlen_l crt_mbstrlen_l
 #define _towlower_l crt_towlower_l
 #define _towupper_l crt_towupper_l
 #define _wcsicmp_l crt_wcsicmp_l

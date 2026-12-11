@@ -303,6 +303,16 @@ static void check_ucrtbase_wide_startup(HMODULE module)
     HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
     BOOL (WINAPI *set_env)(const WCHAR *, const WCHAR *) = (void *)GetProcAddress(kernel, "SetEnvironmentVariableW");
     REQUIRE(set_env && set_env(L"EXECUTE_UCRT_WIDE_PROBE", L"\x03a9") && !init_env() && env(), 62);
+    WCHAR *(*get_wenv)(const WCHAR *)=(void *)GetProcAddress(module,"_o__wgetenv");
+    int (*dup_wenv)(WCHAR **,size_t *,const WCHAR *)=(void *)GetProcAddress(module,"_o__wdupenv_s");
+    free_fn release=(void *)GetProcAddress(module,"free");
+    WCHAR *copy=NULL;
+    size_t length=0;
+    REQUIRE(get_wenv && dup_wenv && release && get_wenv(L"execute_ucrt_wide_probe") &&
+        !compare(get_wenv(L"execute_ucrt_wide_probe"),L"\x03a9"), 184);
+    REQUIRE(!dup_wenv(&copy,&length,L"execute_ucrt_wide_probe") && copy && length==2 &&
+        !compare(copy,L"\x03a9"), 185);
+    release(copy);
     BOOL found = FALSE;
     for (WCHAR **item = env(); *item; item++) {
         if (!compare(*item, L"EXECUTE_UCRT_WIDE_PROBE=\x03a9")) found = TRUE;
@@ -380,6 +390,63 @@ static void check_ucrtbase_native_compiler_imports(HMODULE module)
         !concat(text,sizeof(text),"oid") && text[3]=='o' && text[6]=='\0', 195);
 }
 
+static void check_ucrtbase_native_compiler_paths(HMODULE module)
+{
+    char *(*fullpath)(char *,const char *,size_t)=(void *)GetProcAddress(module,"_o__fullpath");
+    WCHAR *(*wide_path)(WCHAR *,const WCHAR *,size_t)=(void *)GetProcAddress(module,"_o__wfullpath");
+    int (*makepath)(WCHAR *,size_t,const WCHAR *,const WCHAR *,const WCHAR *,const WCHAR *)=
+        (void *)GetProcAddress(module,"_o__wmakepath_s");
+    int (*mbcompare)(const unsigned char *,const unsigned char *)=(void *)GetProcAddress(module,"_o__mbscmp");
+    size_t (*mblength)(const char *)=(void *)GetProcAddress(module,"_o__mbstrlen");
+    char *(*demangle)(char *,const char *,int,void *(*)(size_t),free_fn,unsigned short)=
+        (void *)GetProcAddress(module,"__unDName");
+    void *(*allocate)(size_t)=(void *)GetProcAddress(module,"malloc");
+    free_fn release=(void *)GetProcAddress(module,"free");
+    text_compare_fn compare=(void *)GetProcAddress(module,"strcmp");
+    wcompare_fn wide_compare=(void *)GetProcAddress(module,"wcscmp");
+    REQUIRE(fullpath && wide_path && makepath && mbcompare && mblength && demangle &&
+        allocate && release && compare && wide_compare, 186);
+    char path[64];
+    WCHAR wide[64];
+    REQUIRE(fullpath(path,"C:\\a\\..\\main.hlsl",sizeof(path))==path &&
+        !compare(path,"C:\\main.hlsl") &&
+        wide_path(wide,L"C:\\a\\..\\main.hlsl",64)==wide &&
+        !wide_compare(wide,L"C:\\main.hlsl"), 187);
+    REQUIRE(!makepath(wide,64,L"C:",L"\\shaders",L"main",L"hlsl") &&
+        !wide_compare(wide,L"C:\\shaders\\main.hlsl") &&
+        mbcompare((const unsigned char *)"Ab",(const unsigned char *)"ab")<0 &&
+        mblength("\x81\xa0")==2, 188);
+    REQUIRE(demangle(path,"?shader@@YAXXZ",sizeof(path),allocate,release,0)==path &&
+        !compare(path,"void __cdecl shader(void)"), 189);
+}
+
+static void check_ucrtbase_native_compiler_descriptors(HMODULE module)
+{
+    int (*open_fd)(intptr_t,int)=(void *)GetProcAddress(module,"_o__open_osfhandle");
+    LONGLONG (*file_length)(int)=(void *)GetProcAddress(module,"_o__filelengthi64");
+    LONGLONG (*seek)(int,LONGLONG,int)=(void *)GetProcAddress(module,"_o__lseeki64");
+    int (*read_fd)(int,void *,unsigned)=(void *)GetProcAddress(module,"_o__read");
+    int (*close_fd)(int)=(void *)GetProcAddress(module,"_o__close");
+    LONG (*tell)(void *)=(void *)GetProcAddress(module,"_o_ftell");
+    void *(*open_stream)(const WCHAR *,const WCHAR *,int)=(void *)GetProcAddress(module,"_wfsopen");
+    int (*get_byte)(void *)=(void *)GetProcAddress(module,"fgetc");
+    int (*close_stream)(void *)=(void *)GetProcAddress(module,"fclose");
+    REQUIRE(open_fd && file_length && seek && read_fd && close_fd &&
+        tell && open_stream && get_byte && close_stream, 196);
+    WCHAR filename[MAX_PATH];
+    REQUIRE(GetModuleFileNameW(NULL,filename,MAX_PATH)>0,197);
+    HANDLE handle=CreateFileW(filename,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    REQUIRE(handle!=INVALID_HANDLE_VALUE,198);
+    char signature[2];
+    int fd=open_fd((intptr_t)handle,0x8000);
+    REQUIRE(fd>=3 && seek(fd,1,FILE_BEGIN)==1 && file_length(fd)>32 &&
+        seek(fd,0,FILE_CURRENT)==1 && seek(fd,0,FILE_BEGIN)==0 &&
+        read_fd(fd,signature,sizeof(signature))==2 && signature[0]=='M' && signature[1]=='Z', 199);
+    REQUIRE(!close_fd(fd) && !CloseHandle(handle) && seek(fd,0,FILE_BEGIN)==-1, 200);
+    void *stream=open_stream(filename,L"rb",0x40);
+    REQUIRE(stream && tell(stream)==0 && get_byte(stream)=='M' && tell(stream)==1 && !close_stream(stream), 201);
+}
+
 static void check_ucrtbase(void)
 {
     HMODULE module = LoadLibraryW(L"ucrtbase.dll");
@@ -441,6 +508,8 @@ static void check_ucrtbase(void)
     check_ucrtbase_thread(module);
     check_ucrtbase_formatting(module);
     check_ucrtbase_native_compiler_imports(module);
+    check_ucrtbase_native_compiler_paths(module);
+    check_ucrtbase_native_compiler_descriptors(module);
 }
 
 #undef REQUIRE

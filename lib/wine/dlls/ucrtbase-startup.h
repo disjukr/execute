@@ -41,6 +41,7 @@ static char *narrow_environment(void)
 #include "wine-ucrt-env.inc"
 
 int CDECL _strnicmp(const char *,const char *,size_t);
+int CDECL _wcsnicmp(const WCHAR *,const WCHAR *,size_t);
 #define _lock(mode) EnterCriticalSection(&startup_lock)
 #define _unlock(mode) LeaveCriticalSection(&startup_lock)
 #include "wine-ucrt-getenv.inc"
