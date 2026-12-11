@@ -546,6 +546,42 @@ static WCHAR *file_name_AtoW(const char *input, BOOL allocate)
     return NULL;
 }
 
+/* Keep the Unicode lookup in Wine's process environment. Measure the
+ * converted bytes before writing, including the terminator on short reads. */
+DWORD WINAPI GetEnvironmentVariableA(const char *name,char *value,DWORD capacity)
+{
+    WCHAR *key=file_name_AtoW(name,TRUE);
+    if (!key) return 0;
+    DWORD result=0, error=GetLastError();
+    WCHAR *text=NULL;
+    DWORD count=GetEnvironmentVariableW(key,NULL,0);
+    if (!count) error=GetLastError();
+    while (count) {
+        text=HeapAlloc(GetProcessHeap(),0,(SIZE_T)count*sizeof(*text));
+        if (!text) { error=ERROR_NOT_ENOUGH_MEMORY; break; }
+        SetLastError(ERROR_SUCCESS);
+        DWORD length=GetEnvironmentVariableW(key,text,count);
+        if (!length && GetLastError()) { error=GetLastError(); break; }
+        if (length>=count) {
+            HeapFree(GetProcessHeap(),0,text);
+            text=NULL;
+            count=length;
+            continue;
+        }
+        DWORD bytes=WideCharToMultiByte(CP_ACP,0,text,length+1,NULL,0,NULL,NULL);
+        if (!bytes) error=GetLastError();
+        else if (bytes>capacity) result=bytes;
+        else if (!value) error=ERROR_INVALID_PARAMETER;
+        else if (!WideCharToMultiByte(CP_ACP,0,text,length+1,value,bytes,NULL,NULL)) error=GetLastError();
+        else { result=bytes-1; if (!result) error=ERROR_SUCCESS; }
+        break;
+    }
+    if (text) HeapFree(GetProcessHeap(),0,text);
+    HeapFree(GetProcessHeap(),0,key);
+    SetLastError(error);
+    return result;
+}
+
 static DWORD registry_ansi_size(const WCHAR *text,DWORD bytes)
 {
     return bytes>=sizeof(WCHAR) ? WideCharToMultiByte(CP_ACP,0,text,bytes/sizeof(WCHAR),NULL,0,NULL,NULL) : 0;

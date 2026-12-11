@@ -1,6 +1,21 @@
 static void check_local_memory(void)
 {
     HMODULE base=GetModuleHandleW(L"kernelbase.dll");
+    BOOL (WINAPI *memory_status)(MEMORYSTATUSEX *)=(void *)required(base,"GlobalMemoryStatusEx");
+    DWORD (WINAPI *get_env)(LPCSTR,LPSTR,DWORD)=(void *)required(base,"GetEnvironmentVariableA");
+    MEMORYSTATUSEX stats={0};
+    if (memory_status(&stats) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(596);
+    stats.dwLength=sizeof(stats);
+    if (!memory_status(&stats) || !stats.ullTotalPhys || stats.dwMemoryLoad>100 ||
+        stats.ullAvailPhys>=stats.ullTotalPhys || stats.ullAvailPageFile>stats.ullTotalPageFile ||
+        stats.ullAvailVirtual>=stats.ullTotalVirtual || stats.ullAvailExtendedVirtual) ExitProcess(597);
+    char value[8]={'!'};
+    if (!SetEnvironmentVariableW(L"ExecuteDxgiProbe",L"render") ||
+        get_env("executedxgiprobe",NULL,0)!=7 || get_env("ExecuteDxgiProbe",value,6)!=7 ||
+        value[0]!='!' || get_env("ExecuteDxgiProbe",value,7)!=6 || value[0]!='r' || value[5]!='r' ||
+        value[6] || !SetEnvironmentVariableW(L"ExecuteDxgiProbe",NULL) ||
+        get_env("ExecuteDxgiProbe",value,sizeof(value)) || GetLastError()!=ERROR_ENVVAR_NOT_FOUND)
+        ExitProcess(598);
     BOOL (WINAPI *read_data)(HANDLE,const void *,void *,SIZE_T,SIZE_T *)=(void *)required(base,"ReadProcessMemory");
     BOOL (WINAPI *write_data)(HANDLE,void *,const void *,SIZE_T,SIZE_T *)=(void *)required(base,"WriteProcessMemory");
     BOOL (WINAPI *targets)(HANDLE,void *,SIZE_T,ULONG,void *)=(void *)required(base,"SetProcessValidCallTargets");

@@ -467,7 +467,9 @@
     ["SetProcessValidCallTargets","kernelbase.SetProcessValidCallTargets"],
     ["lstrcmpA","kernelbase.lstrcmpA"],
     ["lstrcmpW","kernelbase.lstrcmpW"],
-    ["CreateWaitableTimerW","kernelbase.CreateWaitableTimerW"]
+    ["CreateWaitableTimerW","kernelbase.CreateWaitableTimerW"],
+    ["GetEnvironmentVariableA","kernelbase.GetEnvironmentVariableA"],
+    ["GlobalMemoryStatusEx","kernelbase.GlobalMemoryStatusEx"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

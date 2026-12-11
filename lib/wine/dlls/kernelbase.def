@@ -522,6 +522,8 @@ lstrcmpA @557
 lstrcmpW @558
 StrRStrIW @559
 ChrCmpIW @560
+GetEnvironmentVariableA @561
+GlobalMemoryStatusEx @562
 CreateProcessA @542
 CreateThreadpool @533
 SetThreadpoolThreadMaximum @534
