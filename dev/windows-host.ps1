@@ -176,6 +176,8 @@ function Get-PackageLaunchInfo($Exe) {
 
     $paths = [System.Collections.Generic.List[string]]::new()
     $paths.Add($ownerPath)
+    $directories = [System.Collections.Generic.List[object]]::new()
+    $directories.Add(@{ fullName = $owner.Id.FullName; path = $ownerPath })
     # Dependencies are the resolved registrations, not a recursive disk scan.
     $pending = [System.Collections.Generic.Queue[object]]::new()
     $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -185,14 +187,20 @@ function Get-PackageLaunchInfo($Exe) {
         $dep = $pending.Dequeue()
         if (-not $seen.Add($dep.Id.FullName)) { continue }
         $dir = $dep.InstalledLocation.Path
-        if ($dir) { $paths.Add($dir) }
+        if ($dir) {
+            $paths.Add($dir)
+            try {
+                $resolved = [ExecuteTestPath]::Resolve($dir).TrimEnd('\')
+                if ($resolved) { $directories.Add(@{ fullName = $dep.Id.FullName; path = $resolved }) }
+            } catch { }
+        }
         foreach ($child in $dep.Dependencies) { $pending.Enqueue($child) }
     }
 
     $result = @{ executablePath = $realExe; paths = $paths.ToArray() }
     $registered = Find-RegisteredPackageApplication $ownerPath $realExe
     if ($null -ne $registered) {
-        $data = @{ packageFullName = $owner.Id.FullName; packageFamilyName = $owner.Id.FamilyName; executablePath = $realExe }
+        $data = @{ packageFullName = $owner.Id.FullName; packageFamilyName = $owner.Id.FamilyName; executablePath = $realExe; packageDirectories = $directories.ToArray() }
         if ($registered.relativeId -cmatch '^[a-zA-Z0-9.]{1,64}$') {
             $data.applicationUserModelId = $owner.Id.FamilyName + '!' + $registered.relativeId
         }

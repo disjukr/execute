@@ -241,7 +241,9 @@
     ["IsValidCodePage","kernelbase.IsValidCodePage"],
     ["RtlUnwindEx","ntdll.RtlUnwindEx"],
     ["OpenEventW","kernelbase.OpenEventW"],
-    ["CopyFileW","kernelbase.CopyFileW"]
+    ["CopyFileW","kernelbase.CopyFileW"],
+    ["GetPackagePathByFullName","kernelbase.GetPackagePathByFullName"],
+    ["GetCurrentPackagePath","kernelbase.GetCurrentPackagePath"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

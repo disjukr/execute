@@ -258,3 +258,5 @@ GetOEMCP @258
 IsValidCodePage @259
 OpenEventW @260
 CopyFileW @261
+GetPackagePathByFullName @262
+GetCurrentPackagePath @263

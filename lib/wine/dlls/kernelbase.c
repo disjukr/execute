@@ -340,12 +340,8 @@ BOOL WINAPI GetFileAttributesExW(LPCWSTR name, GET_FILEEX_INFO_LEVELS level, voi
     return query_file_attributes(name, out)!=INVALID_FILE_ATTRIBUTES;
 }
 static size_t wide_length(const WCHAR *s) { const WCHAR *p=s; while (*p) ++p; return p-s; }
-static LONG current_package_name(UINT operation,UINT32 *length,WCHAR *output)
+static LONG copy_package_string(const WCHAR *name,UINT32 *length,WCHAR *output)
 {
-    if (!length) return ERROR_INVALID_PARAMETER;
-    WCHAR name[MAX_PATH];
-    LONG status=GuiRequest(NULL,GUI_SHELL_PACKAGE_FOLDER,operation,(unsigned *)name);
-    if (status) return status;
     UINT32 required=wide_length(name)+1;
     UINT32 capacity=*length;
     if (capacity<required) {
@@ -358,6 +354,14 @@ static LONG current_package_name(UINT operation,UINT32 *length,WCHAR *output)
     return ERROR_SUCCESS;
 }
 
+static LONG current_package_name(UINT operation,UINT32 *length,WCHAR *output)
+{
+    if (!length) return ERROR_INVALID_PARAMETER;
+    WCHAR name[MAX_PATH];
+    LONG status=GuiRequest(NULL,GUI_SHELL_PACKAGE_FOLDER,operation,(unsigned *)name);
+    return status ? status : copy_package_string(name,length,output);
+}
+
 LONG WINAPI GetCurrentPackageFullName(UINT32 *length,WCHAR *output)
 {
     return current_package_name(2,length,output);
@@ -366,6 +370,26 @@ LONG WINAPI GetCurrentPackageFullName(UINT32 *length,WCHAR *output)
 LONG WINAPI GetCurrentApplicationUserModelId(UINT32 *length,WCHAR *output)
 {
     return current_package_name(3,length,output);
+}
+
+LONG WINAPI GetPackagePathByFullName(PCWSTR full_name,UINT32 *length,WCHAR *output)
+{
+    if (!full_name || !length) return ERROR_INVALID_PARAMETER;
+    WCHAR path[MAX_PATH];
+    unsigned count=0;
+    while (count<ARRAY_SIZE(path)-1 && full_name[count]) {
+        path[count]=full_name[count];
+        ++count;
+    }
+    if (full_name[count]) return ERROR_INVALID_PARAMETER;
+    path[count]=0;
+    LONG status=GuiRequest(NULL,GUI_SHELL_PACKAGE_FOLDER,4,(unsigned *)path);
+    return status ? status : copy_package_string(path,length,output);
+}
+
+LONG WINAPI GetCurrentPackagePath(UINT32 *length,WCHAR *output)
+{
+    return current_package_name(5,length,output);
 }
 
 static BOOL package_ascii_alphanumeric(WCHAR ch)

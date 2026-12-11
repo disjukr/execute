@@ -113,6 +113,24 @@ static void check_package_binding(void)
     for (UINT i=0;i<sizeof(local)/sizeof(*local);++i)
         if (path[i]!=local[i]) ExitProcess(21);
     if (!HeapFree(GetProcessHeap(),0,path)) ExitProcess(22);
+    HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
+    LONG (WINAPI *current_path)(UINT32 *,PWSTR)=(void *)GetProcAddress(kernel,"GetCurrentPackagePath");
+    LONG (WINAPI *name_path)(PCWSTR,UINT32 *,PWSTR)=(void *)GetProcAddress(kernel,"GetPackagePathByFullName");
+    static const WCHAR own_root[]=L"C:\\GuestFixture";
+    static const WCHAR dep_root[]=L"D:\\Frameworks\\Fixture Dependency";
+    static const WCHAR dep_name[]=L"fixture.dependency_2.0.0.0_X64__76543210abcde";
+    WCHAR buffer[MAX_PATH];
+    UINT32 size=0;
+    if (!current_path || !name_path || current_path(&size,NULL)!=ERROR_INSUFFICIENT_BUFFER ||
+        size!=ARRAYSIZE(own_root) || current_path(&size,buffer) ||
+        CompareStringOrdinal(buffer,-1,own_root,-1,FALSE)!=CSTR_EQUAL) ExitProcess(24);
+    size=1;
+    buffer[0]=L'!';
+    if (name_path(dep_name,&size,buffer)!=ERROR_INSUFFICIENT_BUFFER || size!=ARRAYSIZE(dep_root) ||
+        buffer[0]!=L'!' || name_path(dep_name,&size,buffer) ||
+        CompareStringOrdinal(buffer,-1,dep_root,-1,FALSE)!=CSTR_EQUAL) ExitProcess(25);
+    if (name_path(L"Missing.Dependency_2.0.0.0_x64__76543210abcde",&size,buffer)!=ERROR_NOT_FOUND ||
+        name_path(L"..\\bad",&size,buffer)!=ERROR_INVALID_PARAMETER) ExitProcess(26);
 }
 
 static void assert_picker_alias_inactive(const CLSID *alias,void *baseline)

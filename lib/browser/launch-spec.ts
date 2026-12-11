@@ -8,6 +8,8 @@ export interface ExecuteWindowsPackageData {
   readonly applicationUserModelId?: string;
   /** Exactly the absolute executable path the workspace verified for this package. */
   readonly executablePath: string;
+  /** Registered installation directories in this application's package graph. */
+  readonly packageDirectories?: readonly { readonly fullName: string; readonly path: string }[];
   /** Package-private paths resolved by the target Windows account. */
   readonly localFolder?: string;
   readonly roamingFolder?: string;
@@ -43,11 +45,13 @@ function packageDrivePath(input: string, limit = 260) {
   return path;
 }
 
+const packageFullNamePattern = /^([A-Z0-9][A-Z0-9.-]{2,49})_\d+\.\d+\.\d+\.\d+_[A-Z0-9]+_[A-Z0-9.~-]*_([A-Z0-9]{13})$/i;
+
 function preparePackageData(input: ExecuteWindowsPackageData, executablePath: string): ExecuteWindowsPackageData {
   const packageFullName = input.packageFullName;
   const packageFamilyName = input.packageFamilyName;
   const applicationUserModelId = input.applicationUserModelId;
-  const match = /^([A-Z0-9][A-Z0-9.-]{2,49})_\d+\.\d+\.\d+\.\d+_[A-Z0-9]+_[A-Z0-9.~-]*_([A-Z0-9]{13})$/i.exec(packageFullName);
+  const match = packageFullNamePattern.exec(packageFullName);
   if (!match || (match[1] + "_" + match[2]).toLowerCase() !== packageFamilyName.toLowerCase())
     throw new Error("Mismatched registered Windows package identities.");
   if (packageDrivePath(input.executablePath, 2048).toLowerCase() !== executablePath.toLowerCase())
@@ -58,8 +62,22 @@ function preparePackageData(input: ExecuteWindowsPackageData, executablePath: st
         !relative || !/^[a-z0-9.]{1,64}$/i.test(relative))
       throw new Error("Invalid registered Windows application identity.");
   }
+  const seen = new Set<string>();
+  const packageDirectories = input.packageDirectories?.map(entry => {
+    const fullName = entry.fullName.toLowerCase();
+    if (!packageFullNamePattern.test(entry.fullName) || seen.has(fullName))
+      throw new Error("Invalid package graph identity.");
+    seen.add(fullName);
+    const path = packageDrivePath(entry.path);
+    if (path.length === 3 ||
+        (fullName === packageFullName.toLowerCase() &&
+          !executablePath.toLowerCase().startsWith(path.toLowerCase() + "\\")))
+      throw new Error("Invalid package installation directory.");
+    return Object.freeze({ fullName, path });
+  });
   return Object.freeze({
     packageFullName, packageFamilyName, applicationUserModelId, executablePath,
+    packageDirectories: packageDirectories && Object.freeze(packageDirectories),
     localFolder: input.localFolder === undefined ? undefined : packageDrivePath(input.localFolder),
     roamingFolder: input.roamingFolder === undefined ? undefined : packageDrivePath(input.roamingFolder),
   });
