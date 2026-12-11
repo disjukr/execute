@@ -239,7 +239,7 @@ static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODU
         }
     }
 
-    if (system_only)
+    if (search==SEARCH_SYSTEM)
     {
         if (explicit || !(n=prefix_system_dll(normalized,n))) return STATUS_NOT_SUPPORTED;
         explicit = TRUE;

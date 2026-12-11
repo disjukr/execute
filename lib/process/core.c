@@ -1158,7 +1158,7 @@ WINE_IMPORT("RtlFlsAlloc") extern unsigned fls_alloc(uintptr_t callback, uintptr
 WINE_IMPORT("RtlFlsFree") extern unsigned fls_free(unsigned index);
 WINE_IMPORT("RtlFlsGetValue") extern unsigned fls_get(unsigned index, uintptr_t out);
 WINE_IMPORT("RtlFlsSetValue") extern unsigned fls_set(unsigned index, uintptr_t value);
-WINE_IMPORT("mapped_load_counted") extern unsigned ldr_load(uintptr_t name, unsigned chars, uintptr_t output, int system_only);
+WINE_IMPORT("mapped_load_counted") extern unsigned ldr_load(uintptr_t name, unsigned chars, uintptr_t output, int search);
 WINE_IMPORT("mapped_query_image") extern unsigned query_mapped_image(uintptr_t address, uintptr_t output);
 WINE_IMPORT("mapped_find_procedure") extern unsigned find_procedure(uintptr_t module, uintptr_t name, unsigned length, unsigned ordinal, uintptr_t address);
 WINE_IMPORT("RtlFindActivationContextSectionString") extern unsigned actctx_find_string(unsigned,uintptr_t,unsigned,uintptr_t,uintptr_t);
@@ -3142,6 +3142,7 @@ static int step(int single_slice) {
             regs.gpr[0]=0xc00000bb;
             break;
         }
+        /* The two allowed search bits become loader-port.c's search_policy. */
         regs.gpr[0]=ldr_load(name.address,name.length/2,output,path>>11);
         break;
     }
