@@ -817,7 +817,8 @@
     ["ZwQueryKey","code"],
     ["RtlQueryPackageClaims","kernelbase.RtlQueryPackageClaims"],
     ["RtlUnhandledExceptionFilter","code"],
-    ["NtQueryInformationProcess","kernelbase.NtQueryInformationProcess"]
+    ["NtQueryInformationProcess","kernelbase.NtQueryInformationProcess"],
+    ["NtTerminateProcess","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
