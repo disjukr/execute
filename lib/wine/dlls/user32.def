@@ -191,3 +191,5 @@ UnhookWinEvent @188
 NotifyWinEvent @189
 GetKeyboardLayoutList @190
 SystemParametersInfoW @191
+MapVirtualKeyExW @192
+ToUnicodeEx @193

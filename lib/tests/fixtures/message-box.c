@@ -135,6 +135,24 @@ void start(void)
     HKL layouts[]={NULL,(HKL)(UINT_PTR)99};
     if (!layout_list || layout_list(0,NULL)!=1 || layout_list(2,layouts)!=1 ||
         layouts[0]!=keyboard_layout(0) || layouts[1]!=(HKL)(UINT_PTR)99 || layout_list(-1,layouts)) ExitProcess(99);
+    HMODULE user=GetModuleHandleW(L"user32.dll");
+    UINT (WINAPI *map_key)(UINT,UINT,HKL)=(void *)GetProcAddress(user,"MapVirtualKeyExW");
+    INT (WINAPI *unicode_key)(UINT,UINT,const BYTE *,LPWSTR,INT,UINT,HKL)=
+        (void *)GetProcAddress(user,"ToUnicodeEx");
+    if (!map_key || !unicode_key || map_key('A',MAPVK_VK_TO_VSC,layouts[0])!=0x1e ||
+        map_key(0xe01d,MAPVK_VSC_TO_VK_EX,layouts[0])!=VK_RCONTROL ||
+        map_key(0xe01d,MAPVK_VSC_TO_VK,layouts[0])!=VK_CONTROL ||
+        map_key('A',MAPVK_VK_TO_CHAR,layouts[0])!='A') ExitProcess(103);
+    static BYTE key_state[256];
+    WCHAR character[2];
+    if (unicode_key('A',0x1e,key_state,character,2,0,layouts[0])!=1 || character[0]!=L'a' || character[1])
+        ExitProcess(104);
+    key_state[VK_SHIFT]=0x80;
+    if (unicode_key('A',0x1e,key_state,character,2,0,layouts[0])!=1 || character[0]!=L'A') ExitProcess(105);
+    key_state[VK_SHIFT]=0;
+    key_state[VK_CAPITAL]=1;
+    if (unicode_key('A',0x1e,key_state,character,2,0,layouts[0])!=1 || character[0]!=L'A' ||
+        unicode_key('A',0x1e,key_state,character,-1,0,layouts[0])) ExitProcess(106);
     BOOL (WINAPI *system_parameters)(UINT,UINT,void *,UINT)=
         (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),"SystemParametersInfoW");
     BOOL beep_enabled=FALSE;

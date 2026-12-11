@@ -2121,6 +2121,7 @@ LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #include "user32-dialog-window.h"
 #include "wine-user32-dialog-buttons.inc"
 #include "user32-message-box.h"
+#include "user32-keyboard.h"
 #include "user32-system-parameters.h"
 #include "user32-win-event.h"
 #endif
