@@ -886,7 +886,13 @@
     ["RtlFirstFreeAce","code"],
     ["RtlAddAccessAllowedAce","code"],
     ["RtlAddAccessAllowedAceEx","code"],
-    ["RtlAddMandatoryAce","code"]
+    ["RtlAddMandatoryAce","code"],
+    ["RtlIsCriticalSectionLockedByThread","code"],
+    ["VerSetConditionMask","kernelbase.VerSetConditionMask"],
+    ["RtlAnsiStringToUnicodeSize","code"],
+    ["RtlxAnsiStringToUnicodeSize","code"],
+    ["NtOpenFile","code"],
+    ["ZwOpenFile","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

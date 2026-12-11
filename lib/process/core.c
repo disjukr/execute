@@ -3251,6 +3251,11 @@ static int step(int allow_breakpoint_dispatch) {
         regs.gpr[0]=nt_memory_call(VM_PROTECT,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
                                    stack_argument(40),0);
         break;
+    case NT_OPEN_FILE:
+        /* Wine's NtOpenFile passes FILE_OPEN with no allocation or EA. */
+        regs.gpr[0]=native_create_file(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],0,0,
+                                     stack_argument(40),1,stack_argument(48),0,0);
+        break;
     case NT_CREATE_FILE:
         regs.gpr[0]=native_create_file(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40),
                                      stack_argument(48),stack_argument(56),stack_argument(64),
