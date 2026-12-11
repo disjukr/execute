@@ -276,6 +276,15 @@ static void check_ucrtbase_startup(HMODULE module)
     size_t env_size=0;
     REQUIRE(getenv_s && GetProcAddress(module,"rand") &&
         GetProcAddress(module,"_o_rand")==GetProcAddress(module,"rand"), 202);
+    /* The system text renderer imports these private CRT aliases. */
+    static const char *const text_aliases[]={
+        "_o__ultow_s","_o_atan2f","_o_cosf","_o_expf","_o_iswalpha","_o_sinf","_o_strerror","_o_tanf"
+    };
+    for (unsigned i=0;i<sizeof(text_aliases)/sizeof(*text_aliases);++i) {
+        const char *name=text_aliases[i];
+        REQUIRE(GetProcAddress(module,name) &&
+            GetProcAddress(module,name)==GetProcAddress(module,name+3), 238);
+    }
     REQUIRE(!getenv_s(&env_size,NULL,0,"execute_ucrt_probe") && env_size==sizeof(env_value) &&
         !getenv_s(&env_size,env_value,sizeof(env_value),"execute_ucrt_probe") &&
         !compare(env_value,"Mixed value"), 203);

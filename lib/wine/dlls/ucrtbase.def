@@ -558,3 +558,11 @@ _o_rand=rand @1471
 _o__fdclass=_fdclass @1472
 _o__wcsicmp_l=crt_wcsicmp_l @1473
 puts @1474
+_o__ultow_s=_ultow_s @1475
+_o_atan2f=atan2f @1476
+_o_cosf=cosf @1477
+_o_expf=expf @1478
+_o_iswalpha=iswalpha @1479
+_o_sinf=sinf @1480
+_o_strerror=strerror @1481
+_o_tanf=tanf @1482
