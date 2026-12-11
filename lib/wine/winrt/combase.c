@@ -183,6 +183,7 @@ static uintptr_t effective_apartment_state(void)
 #if !defined(EXECUTE_WINRT_APARTMENT_FIXTURE) && !defined(EXECUTE_WINRT_PACKAGE_CATALOG)
 #include "inproc-activation.h"
 #include "agile-reference.h"
+#include "property-value.h"
 #include "guid-helper.h"
 #include "geographic-region.h"
 #include "com-context.h"
@@ -339,7 +340,9 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     }
     uintptr_t apartment=effective_apartment_state();
 #if !defined(EXECUTE_WINRT_APARTMENT_FIXTURE) && !defined(EXECUTE_WINRT_PACKAGE_CATALOG)
-    if (is_guid_helper(classid)) return helper_query(NULL,iid,out);
+    if (runtime_name_is(classid,L"Windows.Foundation.PropertyValue"))
+        return IActivationFactory_QueryInterface(&property_value_statics.IActivationFactory_iface,iid,out);
+    if (runtime_name_is(classid,guid_helper_name)) return helper_query(NULL,iid,out);
     if (is_geographic_region(classid)) return region_query(&region_activation,iid,out);
 #endif
     const WCHAR *resolved;

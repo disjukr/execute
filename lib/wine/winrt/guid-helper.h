@@ -81,11 +81,10 @@ static const struct {
 static IInspectable guid_statics={&helper_methods.base};
 static IActivationFactory guid_factory={(const IActivationFactoryVtbl *)&helper_factory_methods};
 
-static BOOL is_guid_helper(HSTRING id)
+static BOOL runtime_name_is(HSTRING id,const WCHAR *expected)
 {
     UINT32 length;
     const WCHAR *name=WindowsGetStringRawBuffer(id,&length);
-    if (length!=ARRAYSIZE(guid_helper_name)-1) return FALSE;
-    for (unsigned i=0;i<length;++i) if (name[i]!=guid_helper_name[i]) return FALSE;
-    return TRUE;
+    for (unsigned i=0;i<length;++i) if (!expected[i] || name[i]!=expected[i]) return FALSE;
+    return !expected[length];
 }
