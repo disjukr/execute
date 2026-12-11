@@ -109,6 +109,37 @@ HRESULT WINAPI GetScaleFactorForCoreWindow(IUnknown *window, DEVICE_SCALE_FACTOR
 
 #include "wine-shcore-file-stream.inc"
 #include "wine-shcore-registry.inc"
+
+/* Wine RegGetValueW implements the common type, expansion and clearing
+ * flags. Only missing keys/values fall through to the machine hive. */
+LSTATUS WINAPI SHRegGetValueFromHKCUHKLM(LPCWSTR path,LPCWSTR name,SRRF flags,DWORD *type,void *data,DWORD *size)
+{
+    DWORD capacity=size ? *size : 0;
+    if (flags&~(SRRF_RT_ANY|SRRF_NOEXPAND|SRRF_ZEROONFAILURE|SRRF_RM_NORMAL)) return ERROR_NOT_SUPPORTED;
+    flags&=~SRRF_RM_NORMAL;
+    LSTATUS status=RegGetValueW(HKEY_CURRENT_USER,path,name,flags,type,data,size);
+    if (status!=ERROR_FILE_NOT_FOUND && status!=ERROR_PATH_NOT_FOUND) return status;
+    if (size) *size=capacity;
+    return RegGetValueW(HKEY_LOCAL_MACHINE,path,name,flags,type,data,size);
+}
+
+BOOL WINAPI SHRegGetBoolValueFromHKCUHKLM(LPCWSTR path,LPCWSTR name,BOOL fallback)
+{
+    union { WCHAR text[MAX_PATH+1]; DWORD dword; ULONGLONG qword; } data;
+    DWORD type=0,size=MAX_PATH*sizeof(WCHAR);
+    if (!SHRegGetValueFromHKCUHKLM(path,name,SRRF_RT_ANY,&type,&data,&size)) {
+        if (type==REG_DWORD && size==sizeof(DWORD)) return !!data.dword;
+        if (type==REG_QWORD && size==sizeof(ULONGLONG)) return !!data.qword;
+        if (type==REG_BINARY && size>=sizeof(DWORD)) return !!data.dword;
+        if ((type==REG_SZ || type==REG_EXPAND_SZ) && !(size%sizeof(WCHAR)) && size<=MAX_PATH*sizeof(WCHAR)) {
+            static const WCHAR *const values[]={L"yes",L"true",L"1",L"no",L"false",L"0"};
+            data.text[size/sizeof(WCHAR)]=0;
+            for (UINT j=0;j<6;j++)
+                if (CompareStringOrdinal(data.text,-1,values[j],-1,TRUE)==CSTR_EQUAL) return j<3;
+        }
+    }
+    return fallback;
+}
 #undef CoTaskMemAlloc
 #undef lstrlenW
 

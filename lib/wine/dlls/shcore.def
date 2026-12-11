@@ -14,6 +14,8 @@ SHGetThreadRef @11
 SHSetThreadRef @12
 GetProcessReference @13
 SetProcessReference @14
+SHRegGetValueFromHKCUHKLM @122
+SHRegGetBoolValueFromHKCUHKLM @123 NONAME
 PathIsNetworkPathW=shlwapi.PathIsNetworkPathW @170 NONAME
 RegisterScaleChangeSinkForWindow @240 NONAME
 RevokeScaleChangeNotificationsForWindow @246 NONAME

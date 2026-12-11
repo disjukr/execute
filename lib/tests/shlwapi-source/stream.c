@@ -19,8 +19,18 @@ __declspec(dllimport) HRESULT WINAPI SHCreateStreamOnFileEx(const WCHAR *,DWORD,
 
 #include "shared-buffer.h"
 
+__declspec(dllimport) LONG WINAPI ReadSetting(LPCWSTR,LPCWSTR,DWORD,DWORD *,void *,DWORD *);
+__declspec(dllimport) BOOL WINAPI ReadBool(LPCWSTR,LPCWSTR,BOOL);
+
 void start(void)
 {
+    const WCHAR *key=L"Software\\ExecuteStream";
+    DWORD kind=0,value=0,capacity=sizeof(value);
+    REQUIRE(!ReadSetting(key,L"machine",0x10,&kind,&value,&capacity) && kind==REG_DWORD &&
+            capacity==4 && value==1,91);
+    REQUIRE(!ReadBool(key,L"user",TRUE) && ReadBool(key,L"machine",FALSE) &&
+            ReadBool(key,L"string",FALSE) && ReadBool(key,L"missing",TRUE) &&
+            !ReadBool(key,L"missing",FALSE),92);
     check_shared_buffer_stream();
     FEATURE_STATE_CHANGE_SUBSCRIPTION a, b;
     SubscribeFeatureStateChangeNotification(&a,unexpected_change,NULL);
