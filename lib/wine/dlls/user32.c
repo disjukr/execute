@@ -770,6 +770,56 @@ ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
 #include "user32-icon-pixels.h"
 #include "user32-draw-icon.h"
 
+DWORD WINAPI GetQueueStatus(UINT flags)
+{
+    unsigned result[4];
+    /* Wine also accepts the internal QS_SMRESULT bit. */
+    if (flags&~(QS_ALLINPUT|QS_ALLPOSTMESSAGE|0x8000)) {
+        SetLastError(ERROR_INVALID_FLAGS);
+        return 0;
+    }
+    return GuiRequest(NULL,GUI_QUERY_MESSAGE_QUEUE,flags,result) ? result[0] : 0;
+}
+
+BOOL WINAPI IsGUIThread(BOOL convert)
+{
+    unsigned result[4];
+    return GuiRequest(NULL,GUI_QUERY_GUI_THREAD,!!convert,result) && result[0];
+}
+
+DWORD WINAPI MsgWaitForMultipleObjectsEx(DWORD count,const HANDLE *handles,DWORD timeout,DWORD mask,DWORD flags)
+{
+    if (count>=MAXIMUM_WAIT_OBJECTS || (count && !handles) ||
+        (flags&~(MWMO_WAITALL|MWMO_ALERTABLE|MWMO_INPUTAVAILABLE))) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return WAIT_FAILED;
+    }
+    if (flags&MWMO_ALERTABLE) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return WAIT_FAILED;
+    }
+    unsigned words[3+MAXIMUM_WAIT_OBJECTS-1];
+    words[0]=timeout;
+    words[1]=mask;
+    words[2]=flags;
+    for (DWORD i=0;i<count;i++) {
+        UINT_PTR handle=(UINT_PTR)handles[i];
+        if (handle==(UINT_PTR)(INT_PTR)(LONG)STD_INPUT_HANDLE ||
+            handle==(UINT_PTR)(INT_PTR)(LONG)STD_OUTPUT_HANDLE ||
+            handle==(UINT_PTR)(INT_PTR)(LONG)STD_ERROR_HANDLE)
+            handle=(UINT_PTR)GetStdHandle((DWORD)handle);
+        if (handle>UINT32_MAX) {
+            SetLastError(ERROR_INVALID_HANDLE);
+            return WAIT_FAILED;
+        }
+        words[3+i]=handle;
+    }
+    const unsigned status=GuiRequest(NULL,GUI_WAIT_MESSAGE_OBJECTS,count,words);
+    if (status<0x80000000) return status;
+    SetLastError(RtlNtStatusToDosError(status));
+    return WAIT_FAILED;
+}
+
 BOOL WINAPI SetLayeredWindowAttributes(HWND hwnd,COLORREF key,BYTE alpha,DWORD flags)
 {
     unsigned result[4];
@@ -1715,6 +1765,28 @@ LRESULT WINAPI SendMessageW(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam)
     return CallWindowProcW(proc,hwnd,msg,wparam,lparam);
 }
 #endif
+BOOL WINAPI SendMessageCallbackW(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam,SENDASYNCPROC callback,
+                                ULONG_PTR data)
+{
+    WNDPROC proc;
+    BOOL ansi;
+    if (is_pointer_message(msg,wparam)) {
+        SetLastError(ERROR_MESSAGE_SYNC_ONLY);
+        return FALSE;
+    }
+    if (hwnd==HWND_BROADCAST || hwnd==(HWND)(LONG_PTR)-1 || (!callback && data==1)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    if (!caption_target(hwnd,&proc,&ansi,TRUE)) return FALSE;
+    if (ansi) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    const LRESULT result=CallWindowProcW(proc,hwnd,msg,wparam,lparam);
+    if (callback) callback(hwnd,msg,data,result);
+    return TRUE;
+}
 static INT copy_caption(HWND hwnd,WNDPROC proc,BOOL source_ansi,BOOL output_ansi,void *out,INT cap)
 {
     if (out && cap<=0) return 0;

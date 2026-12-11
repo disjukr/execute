@@ -984,6 +984,19 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
 {
     current=get_ptid_entry(tid);
     if (op==GUI_CHANGE_FOCUS) return change_guest_focus(hwnd,arg);
+    if (op==GUI_QUERY_GUI_THREAD) {
+        if (!current || hwnd || arg>1) return 0;
+        result[0]=arg ? (start_display() && init_thread_queue(current)) : current->queue!=NULL;
+        return 1;
+    }
+    if (op==GUI_QUERY_MESSAGE_QUEUE) {
+        if (!current || hwnd || (arg&~(QS_ALLINPUT|QS_ALLPOSTMESSAGE|QS_SMRESULT)) ||
+            !start_display() || !init_thread_queue(current)) return 0;
+        struct get_queue_status_reply reply={0};
+        req_get_queue_status(&(struct get_queue_status_request){.clear_bits=arg},&reply);
+        result[0]=MAKELONG(reply.changed_bits&arg,reply.wake_bits&arg);
+        return 1;
+    }
     if (op==GUI_SET_ACTIVE_WINDOW) {
         const struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
         if (!current || !current->queue || !current->queue->input) return 0;
@@ -1864,6 +1877,35 @@ EXPORT("waitMessage") unsigned wait_message(unsigned tid)
     if (!handle) return get_error();
     unsigned status=worker_wait(handle,1,INFINITE);
     close_handle(current->process,handle);
+    return status;
+}
+
+static obj_handle_t message_wait_handles[MAXIMUM_WAIT_OBJECTS-1];
+EXPORT("messageWaitHandles") uintptr_t message_wait_buffer(void) { return (uintptr_t)message_wait_handles; }
+
+EXPORT("waitMessageObjects") unsigned wait_message_objects(unsigned tid,unsigned count,unsigned timeout,
+                                                           unsigned mask,unsigned flags)
+{
+    current=get_ptid_entry(tid);
+    if (!current || count>=MAXIMUM_WAIT_OBJECTS || flags&~(MWMO_WAITALL|MWMO_INPUTAVAILABLE))
+        return STATUS_INVALID_PARAMETER;
+    clear_error();
+    if (!start_display() || !init_thread_queue(current))
+        return get_error() ? get_error() : STATUS_NO_MEMORY;
+    obj_handle_t queue=alloc_handle_no_access_check(current->process,current->queue,SYNCHRONIZE,0);
+    if (!queue) return get_error();
+    struct set_queue_mask_reply reply={0};
+    req_set_queue_mask(&(struct set_queue_mask_request){
+        .wake_mask=flags&MWMO_INPUTAVAILABLE ? mask : 0,
+        .changed_mask=mask,
+    },&reply);
+    union select_op op={.wait={.op=flags&MWMO_WAITALL ? SELECT_WAIT_ALL : SELECT_WAIT}};
+    for (unsigned i=0;i<count;i++) op.wait.handles[i]=message_wait_handles[i];
+    op.wait.handles[count++]=queue;
+    const abstime_t deadline=timeout==INFINITE ? TIMEOUT_INFINITE : timeout_to_abstime(-(timeout_t)timeout*10000);
+    select_on(&op,offsetof(union select_op,wait.handles)+count*sizeof(obj_handle_t),1,0,deadline);
+    const unsigned status=get_error();
+    close_handle(current->process,queue);
     return status;
 }
 

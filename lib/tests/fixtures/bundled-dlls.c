@@ -31,6 +31,7 @@ static FARPROC required(HMODULE module,const char *name)
 #include "ucrtbase-probe.h"
 #include "trace-provider-probe.h"
 #include "user32-draw-icon-probe.h"
+#include "user32-message-queue-probe.h"
 
 static int __cdecl stop_initializing(void) { return 17; }
 static int __cdecl unexpected_initializer(void) { ExitProcess(31); }
@@ -112,6 +113,7 @@ static void check_wine_imports(void)
 void start(void)
 {
     check_ucrtbase_exception_mode();
+    check_user32_message_queue();
     check_oleaut32();
     check_com_error_info();
     check_sechost_sddl();
