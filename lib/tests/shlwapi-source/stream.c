@@ -3,6 +3,13 @@
 #define COBJMACROS
 #include <windows.h>
 #include <objidl.h>
+#include "../../../vendor/wine/include/featurestagingapi.h"
+
+__declspec(dllimport) FEATURE_ENABLED_STATE WINAPI GetFeatureEnabledState(UINT32, FEATURE_CHANGE_TIME);
+__declspec(dllimport) void WINAPI SubscribeFeatureStateChangeNotification(
+    FEATURE_STATE_CHANGE_SUBSCRIPTION *, FEATURE_STATE_CHANGE_CALLBACK *, void *);
+__declspec(dllimport) void WINAPI UnsubscribeFeatureStateChangeNotification(FEATURE_STATE_CHANGE_SUBSCRIPTION);
+static void WINAPI unexpected_change(void *context) { ExitProcess(18); }
 
 __declspec(dllimport) IStream *WINAPI SHCreateMemStream(const BYTE *, UINT);
 __declspec(dllimport) IStream *WINAPI ShlwapiCreateMemStream(const BYTE *, UINT);
@@ -12,6 +19,14 @@ __declspec(dllimport) HRESULT WINAPI SHCreateStreamOnFileEx(const WCHAR *,DWORD,
 
 void start(void)
 {
+    FEATURE_STATE_CHANGE_SUBSCRIPTION a, b;
+    SubscribeFeatureStateChangeNotification(&a,unexpected_change,NULL);
+    SubscribeFeatureStateChangeNotification(&b,unexpected_change,NULL);
+    REQUIRE(a && b && a!=b,19);
+    REQUIRE(GetFeatureEnabledState(31,FEATURE_CHANGE_TIME_READ)==FEATURE_ENABLED_STATE_DEFAULT,20);
+    RecordFeatureUsage(31,1,1,NULL);
+    UnsubscribeFeatureStateChangeNotification(a);
+    UnsubscribeFeatureStateChangeNotification(b);
     const BYTE initial[] = {1, 2, 3};
     IStream *stream = ShlwapiCreateMemStream(initial, sizeof(initial));
     IStream *empty = SHCreateMemStream(NULL, 0);

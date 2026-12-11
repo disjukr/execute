@@ -69,7 +69,34 @@ static BOOL GetDpiForMonitorInternal(HMONITOR monitor, MONITOR_DPI_TYPE type, UI
 
 #define lstrlenW guest_wide_length
 #define CoTaskMemAlloc(size) HeapAlloc(GetProcessHeap(),0,size)
+#define FIXME(...) ((void)0)
 #include "wine-shcore-desktop.inc"
+#undef FIXME
 #include "wine-shcore-file-stream.inc"
 #undef CoTaskMemAlloc
 #undef lstrlenW
+
+/* The guest uses Wine's immutable default feature state. A subscription
+ * owns its callback and context until cancelled, with no initial event. */
+struct feature_subscription {
+    FEATURE_STATE_CHANGE_CALLBACK *callback;
+    void *context;
+};
+
+void WINAPI SubscribeFeatureStateChangeNotification(FEATURE_STATE_CHANGE_SUBSCRIPTION *out,
+    FEATURE_STATE_CHANGE_CALLBACK *callback, void *context)
+{
+    if (!out) return;
+    *out = NULL;
+    if (!callback) return;
+    struct feature_subscription *entry = stream_alloc(sizeof(*entry));
+    if (!entry) return;
+    entry->callback = callback;
+    entry->context = context;
+    *out = (FEATURE_STATE_CHANGE_SUBSCRIPTION)entry;
+}
+
+void WINAPI UnsubscribeFeatureStateChangeNotification(FEATURE_STATE_CHANGE_SUBSCRIPTION subscription)
+{
+    stream_free(subscription);
+}
