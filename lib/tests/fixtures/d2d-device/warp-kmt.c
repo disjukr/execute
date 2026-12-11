@@ -120,6 +120,20 @@ void start_warp_kmt(void)
 
     struct device device={.adapter=opened.handle,.flags=2};
     if (create_device(&device) || !device.device || device.device==opened.handle) ExitProcess(12);
+    kmt_operation escape=require(win32u,"NtGdiDdDDIEscape");
+    UINT private_data[]={3,0,0,0};
+    struct { UINT adapter,device,type,flags; void *data; UINT size,context; }
+        packet={opened.handle,device.device,0,0,private_data,2*sizeof(UINT),0};
+    if (escape(&packet) || private_data[0]!=3 || private_data[1]!=2) ExitProcess(38);
+    private_data[0]=1;
+    packet.size=sizeof(private_data);
+    if (escape(&packet) || private_data[0]!=1 || private_data[1] || private_data[2]!=2 || private_data[3]!=1)
+        ExitProcess(39);
+    packet.adapter=adapter.handle;
+    if (escape(&packet)!=invalid_handle) ExitProcess(40);
+    packet.adapter=opened.handle;
+    private_data[0]=2;
+    if (escape(&packet)!=(LONG)0xc00000bb) ExitProcess(41);
     kmt_operation get_state=require(win32u,"NtGdiDdDDIGetDeviceState");
     UINT state[]={device.device,1,0};
     if (get_state(state) || state[2]!=1) ExitProcess(24);
