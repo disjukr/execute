@@ -9,6 +9,12 @@ static HIMC NtUserGetWindowInputContext(HWND hwnd)
     return NULL;
 }
 
+HRESULT WINAPI CtfImmLastEnabledWndDestroy(HWND hwnd)
+{
+    /* There is no active legacy text service or input context to stop. */
+    return S_OK;
+}
+
 #define TRACE(...) ((void)0)
 #define FIXME(...) ((void)0)
 #include "wine-functions.inc"

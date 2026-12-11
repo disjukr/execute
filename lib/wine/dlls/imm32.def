@@ -1,5 +1,6 @@
 LIBRARY imm32.dll
 EXPORTS
+CtfImmLastEnabledWndDestroy @33
 ImmDisableLegacyIME @55
 ImmGetContext @75
 ImmReleaseContext @115

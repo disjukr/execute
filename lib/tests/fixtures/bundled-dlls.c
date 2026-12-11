@@ -581,6 +581,10 @@ void start(void)
     HANDLE (WINAPI *input_context)(HWND)=(void *)required(imm,"ImmGetContext");
     if (!disable_legacy() || input_context(NULL) || !GetProcAddress(imm,"ImmReleaseContext"))
         ExitProcess(468);
+    HRESULT (WINAPI *last_ime_window_destroyed)(HWND)=(void *)required(imm,"CtfImmLastEnabledWndDestroy");
+    if (last_ime_window_destroyed(NULL)!=S_OK ||
+        (FARPROC)last_ime_window_destroyed!=GetProcAddress(imm,MAKEINTRESOURCEA(33)))
+        ExitProcess(468);
     FreeLibrary(imm);
     check_dialog_message_routing();
     check_production_child_windows();
