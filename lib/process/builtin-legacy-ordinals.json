@@ -758,7 +758,9 @@
     ["NtAlpcConnectPortEx","code"],
     ["RtlWaitOnAddress","code"],
     ["RtlWakeAddressSingle","code"],
-    ["RtlWakeAddressAll","code"]
+    ["RtlWakeAddressAll","code"],
+    ["RtlGetVersion","code"],
+    ["RtlVerifyVersionInfo","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

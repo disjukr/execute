@@ -1,7 +1,37 @@
 #include <winver.h>
 
+static void check_native_version(void)
+{
+    HMODULE ntdll=GetModuleHandleW(L"ntdll.dll");
+    LONG (WINAPI *get)(OSVERSIONINFOEXW *)=(void *)required(ntdll,"RtlGetVersion");
+    LONG (WINAPI *verify)(const OSVERSIONINFOEXW *,DWORD,ULONGLONG)=
+        (void *)required(ntdll,"RtlVerifyVersionInfo");
+    OSVERSIONINFOEXW native;
+    native.dwOSVersionInfoSize=sizeof(native);
+    if (get(&native) || native.dwOSVersionInfoSize!=sizeof(native) ||
+        native.dwMajorVersion!=10 || native.dwMinorVersion || native.dwBuildNumber!=19045 ||
+        native.dwPlatformId!=VER_PLATFORM_WIN32_NT || native.szCSDVersion[0] ||
+        native.wServicePackMajor || native.wServicePackMinor ||
+        native.wSuiteMask!=VER_SUITE_SINGLEUSERTS || native.wProductType!=VER_NT_WORKSTATION)
+        ExitProcess(530);
+    OSVERSIONINFOEXW base;
+    base.dwOSVersionInfoSize=sizeof(OSVERSIONINFOW);
+    base.wServicePackMajor=0x1234;
+    if (get(&base) || base.dwOSVersionInfoSize!=sizeof(OSVERSIONINFOW) ||
+        base.dwBuildNumber!=native.dwBuildNumber || base.wServicePackMajor!=0x1234)
+        ExitProcess(531);
+    ULONGLONG condition=VerSetConditionMask(0,VER_MAJORVERSION,VER_EQUAL);
+    condition=VerSetConditionMask(condition,VER_BUILDNUMBER,VER_GREATER_EQUAL);
+    if (verify(&native,VER_MAJORVERSION|VER_BUILDNUMBER,condition) ||
+        verify(&native,0,condition)!=(LONG)0xc000000d) ExitProcess(532);
+    ++native.dwBuildNumber;
+    if (verify(&native,VER_MAJORVERSION|VER_BUILDNUMBER,condition)!=(LONG)0xc0000059)
+        ExitProcess(533);
+}
+
 static void check_version_query(void)
 {
+    check_native_version();
     HMODULE version = LoadLibraryW(L"version.dll");
     if (!version) ExitProcess(110);
     BOOL (WINAPI *query)(LPCVOID, LPCWSTR, LPVOID *, PUINT) = (void *)required(version, "VerQueryValueW");
