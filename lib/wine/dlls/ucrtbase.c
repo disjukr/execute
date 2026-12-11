@@ -92,6 +92,8 @@ static BOOL crt_random(void *output,ULONG bytes)
 #undef strerror_s
 #undef RtlGenRandom
 
+#include "ucrtbase-type-info.h"
+
 int CDECL __uncaught_exceptions(void)
 {
     return *__processing_throw();
