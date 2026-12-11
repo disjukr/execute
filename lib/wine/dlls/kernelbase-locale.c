@@ -19,6 +19,7 @@
 #define ERR(...) ((void)0)
 
 extern const BYTE execute_locale_table[];
+extern const BYTE execute_geo_table[];
 #include "wine-kernelbase-locale-data.inc"
 _Static_assert(EXECUTE_LOCALE_DATA_LCID==EXECUTE_DEFAULT_LCID,"guest default locale catalog");
 static const NLS_LOCALE_HEADER *const locale_table = (const void *)execute_locale_table;
@@ -118,6 +119,7 @@ static WCHAR *locale_format_buffer(const WCHAR *format,SIZE_T *capacity)
 }
 
 #include "wine-kernelbase-locale-functions.inc"
+#include "wine-kernelbase-geo.inc"
 #include "wine-kernelbase-sort-functions.inc"
 #include "kernelbase-preferred-ui.h"
 

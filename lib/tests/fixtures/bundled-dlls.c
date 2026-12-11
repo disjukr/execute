@@ -51,6 +51,27 @@ static void check_icon_resource(void)
     check_icon_rendering();
 }
 
+static void check_geo_info(HMODULE base)
+{
+    INT (WINAPI *geo_info)(GEOID,GEOTYPE,WCHAR *,INT,LANGID)=(void *)required(base,"GetGeoInfoW");
+    GEOID (WINAPI *user_geo)(GEOCLASS)=(void *)required(base,"GetUserGeoID");
+    DWORD locale_geo;
+    if (!GetLocaleInfoW(LOCALE_USER_DEFAULT,LOCALE_IGEOID|LOCALE_RETURN_NUMBER,(WCHAR *)&locale_geo,2) ||
+        user_geo(GEOCLASS_NATION)!=(GEOID)locale_geo || user_geo(GEOCLASS_REGION)!=39070 ||
+        user_geo(0)!=GEOID_NOT_AVAILABLE) ExitProcess(2071);
+    WCHAR output[32]={L'!'};
+    if (geo_info(134,GEO_ISO2,NULL,0,0)!=3 || geo_info(134,GEO_ISO2,output,2,0) ||
+        GetLastError()!=ERROR_INSUFFICIENT_BUFFER || output[0]!=L'!' ||
+        geo_info(134,GEO_ISO2,output,ARRAYSIZE(output),0)!=3 ||
+        CompareStringOrdinal(output,-1,L"KR",-1,FALSE)!=CSTR_EQUAL ||
+        geo_info(134,GEO_RFC1766,output,ARRAYSIZE(output),0x409)!=6 ||
+        CompareStringOrdinal(output,-1,L"en-kr",-1,FALSE)!=CSTR_EQUAL ||
+        geo_info(244,GEO_CURRENCYCODE,output,ARRAYSIZE(output),0)!=4 ||
+        CompareStringOrdinal(output,-1,L"USD",-1,FALSE)!=CSTR_EQUAL ||
+        geo_info(-1,GEO_ISO2,output,ARRAYSIZE(output),0) || GetLastError()!=ERROR_INVALID_PARAMETER)
+        ExitProcess(2072);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -63,6 +84,7 @@ static void check_wine_imports(void)
         QueryDepthSList(&list)!=2 || InterlockedPopEntrySList(&list)!=&second ||
         InterlockedPopEntrySList(&list)!=&first || QueryDepthSList(&list)) ExitProcess(69);
     HMODULE base=GetModuleHandleW(L"kernelbase.dll"), kernel32=GetModuleHandleW(L"kernel32.dll");
+    check_geo_info(base);
     WCHAR mapped[32];
     if (ResolveLocaleName(L"en-US",mapped,32)!=6 || mapped[3]!='U' ||
         CompareStringEx(L"en-US",NORM_IGNORECASE,L"Az",-1,L"aZ",-1,NULL,NULL,0)!=CSTR_EQUAL ||
