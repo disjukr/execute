@@ -47,6 +47,14 @@ static void check_ansi_registry(HKEY key)
     if (query(nested,"Counter",NULL,&type,(BYTE *)&numeric,&size) ||
         numeric!=0x12345678 || type!=REG_DWORD || size!=4 || RegCloseKey(nested)) ExitProcess(36);
 }
+static void check_locale_sort_cache(void)
+{
+    for (unsigned i=0;i<64;++i) {
+        if (CompareStringEx(LOCALE_NAME_INVARIANT,NORM_IGNORECASE,L"Latin",-1,L"LATIN",-1,NULL,NULL,0)!=CSTR_EQUAL ||
+            CompareStringEx(L"en-US",NORM_IGNORECASE,L"Latin",-1,L"LATIN",-1,NULL,NULL,0)!=CSTR_EQUAL)
+            ExitProcess(37);
+    }
+}
 #endif
 
 void start(void)
@@ -107,6 +115,7 @@ void start(void)
     if(RegCloseKey(nested) || RegCloseKey(key) || RegCloseKey(nested)!=ERROR_INVALID_HANDLE) ExitProcess(16);
     if(RegOpenKeyExW(HKEY_LOCAL_MACHINE,L"Software\\ExecuteRegistryFixture",0,
                      KEY_SET_VALUE,&key)!=ERROR_ACCESS_DENIED) ExitProcess(17);
+    check_locale_sort_cache();
     ExitProcess(42);
 #endif
 }

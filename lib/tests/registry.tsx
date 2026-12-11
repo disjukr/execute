@@ -3,8 +3,15 @@ import { memoryFileSystem } from "../browser/file-system";
 import type { ExecuteRegistry, RegistryKey } from "../browser/registry";
 
 const expected = /^(?:Software\\ExecuteRegistryFixture)(?:\\Nested)?$/i;
+const sortPath = /^System\\CurrentControlSet\\Control\\Nls\\Sorting\\Ids$/i;
+const sortGuid = "{00000001-57ee-1e5c-00b4-d0000bb1e11e}\0";
+const sortValue = {type:1,bytes:Uint8Array.from(Array.from(sortGuid,ch=>[ch.charCodeAt(0),0]).flat())};
+const sortReads = new Map<string,number>();
 const counter = { type: 4, bytes: Uint8Array.from([0x78, 0x56, 0x34, 0x12]) };
 let nestedExists = true;
+function sortKey(key: RegistryKey) {
+  return key.hive === "HKEY_LOCAL_MACHINE" && key.view === 64 && sortPath.test(key.path);
+}
 function validKey(key: RegistryKey, signal: AbortSignal) {
   signal.throwIfAborted();
   return key.hive === "HKEY_LOCAL_MACHINE" && key.view === 32 && expected.test(key.path) &&
@@ -13,10 +20,16 @@ function validKey(key: RegistryKey, signal: AbortSignal) {
 const registry: ExecuteRegistry = {
   async hasKey(key, signal) {
     await new Promise(resolve => setTimeout(resolve, 1));
-    return validKey(key, signal);
+    return sortKey(key) || validKey(key, signal);
   },
   async readValue(key, name, signal) {
     await new Promise(resolve => setTimeout(resolve, 1));
+    if (sortKey(key)) {
+      signal.throwIfAborted();
+      const id=name.toLowerCase();
+      sortReads.set(id,(sortReads.get(id) ?? 0)+1);
+      return sortValue;
+    }
     if (!validKey(key, signal) || !/\\Nested$/i.test(key.path)) return;
     if (name === "Counter") return counter;
     if (name === "Label") return {type: 1, bytes: Uint8Array.of(0x42, 0x30, 0, 0)};
@@ -43,6 +56,7 @@ const registry: ExecuteRegistry = {
 };
 export async function launchWithRegistry(query: URLSearchParams) {
   nestedExists=true;
+  sortReads.clear();
   const name = query.has("x86") ? "registry32.exe" : "registry.exe";
   const path = "C:\\" + name;
   const exe = await fetch("./" + name).then(response => response.blob());
@@ -58,7 +72,12 @@ export async function launchWithRegistry(query: URLSearchParams) {
 
 const result = document.querySelector<HTMLOutputElement>("#result")!;
 try {
-  result.value = "Exit code " + await launchWithRegistry(new URLSearchParams(location.search));
+  const query = new URLSearchParams(location.search);
+  const exit = await launchWithRegistry(query);
+  if (exit===42 && !query.has("absent") && !query.has("x86") &&
+      (sortReads.get("")!==1 || sortReads.get("en-us")!==1))
+    throw Error("Sort lookup counts: "+JSON.stringify(Object.fromEntries(sortReads)));
+  result.value = "Exit code " + exit;
 } catch (error) {
   result.value = String(error);
 }
