@@ -783,7 +783,8 @@
     ["RtlSubscribeWnfStateChangeNotification","code"],
     ["RtlUnsubscribeWnfStateChangeNotification","code"],
     ["NtCreateFile","code"],
-    ["ZwCreateFile","code"]
+    ["ZwCreateFile","code"],
+    ["RtlInitializeConditionVariable","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
