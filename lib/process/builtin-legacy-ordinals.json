@@ -660,7 +660,9 @@
     ["NtEnumerateKey","code"],
     ["RtlUnwind","code"],
     ["RtlGetDeviceFamilyInfoEnum","code"],
-    ["RtlConvertDeviceFamilyInfoToString","code"]
+    ["RtlConvertDeviceFamilyInfoToString","code"],
+    ["ApiSetQueryApiSetPresence","code"],
+    ["RtlSetBit","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

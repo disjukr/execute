@@ -10,6 +10,7 @@ IMPORT(void) RtlInitializeBitMap(RTL_BITMAP *, ULONG *, ULONG);
 IMPORT(void) RtlSetAllBits(RTL_BITMAP *);
 IMPORT(void) RtlClearAllBits(RTL_BITMAP *);
 IMPORT(void) RtlSetBits(RTL_BITMAP *, ULONG, ULONG);
+IMPORT(void) RtlSetBit(RTL_BITMAP *, ULONG);
 IMPORT(void) RtlClearBits(RTL_BITMAP *, ULONG, ULONG);
 IMPORT(BOOLEAN) RtlAreBitsSet(const RTL_BITMAP *, ULONG, ULONG);
 IMPORT(BOOLEAN) RtlAreBitsClear(const RTL_BITMAP *, ULONG, ULONG);
@@ -43,6 +44,9 @@ void start(void)
         words[3] != guard_pattern) ExitProcess(3);
 
     /* Cross a word boundary and end in a partial last word. */
+    RtlSetBit(&bitmap, 69);
+    RtlSetBit(&bitmap, 70);
+    if (words[2] != 32 || words[3] != guard_pattern) ExitProcess(30);
     RtlSetBits(&bitmap, 29, 7);
     RtlSetBits(&bitmap, 64, 6);
     if (words[0] != 0xe0000000u || words[1] != 15 || words[2] != 63 ||
