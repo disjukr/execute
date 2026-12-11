@@ -524,7 +524,12 @@
     ["RtlDeleteResource","code"],
     ["RtlAcquireResourceExclusive","code"],
     ["RtlAcquireResourceShared","code"],
-    ["RtlReleaseResource","code"]
+    ["RtlReleaseResource","code"],
+    ["NtCreateIoCompletion","code"],
+    ["NtAllocateReserveObject","code"],
+    ["NtSetIoCompletion","code"],
+    ["NtSetIoCompletionEx","code"],
+    ["NtRemoveIoCompletionEx","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

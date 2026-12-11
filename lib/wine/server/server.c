@@ -79,7 +79,12 @@ static struct timeout_user *shutdown_timeout;
 /* Browser endpoints replace Unix descriptors. Console devices, jobs and APCs are outside this profile. */
 #define cancel_terminating_thread_asyncs(t) ((void)0)
 static void gui_thread_cleanup(struct thread *);
-#define cleanup_thread(t) gui_thread_cleanup(t)
+static void cleanup_guest_thread(struct thread *thread)
+{
+    cleanup_thread_completion(thread);
+    gui_thread_cleanup(thread);
+}
+#define cleanup_thread(t) cleanup_guest_thread(t)
 #define kill_console_processes(t,c) ((void)0)
 void abandon_mutexes(struct thread *);
 static void destroy_guest_mutant(struct object *);
@@ -169,6 +174,85 @@ static unsigned worker_wait(unsigned handle, unsigned count, unsigned ms)
     union select_op op = {.wait={.op=SELECT_WAIT_ALL,.handles={handle}}};
     abstime_t deadline = ms == INFINITE ? TIMEOUT_INFINITE : timeout_to_abstime(-(timeout_t)ms * 10000);
     select_on(&op,offsetof(union select_op,wait.handles) + count*sizeof(obj_handle_t),1,0,deadline);
+    return get_error();
+}
+
+/* The broker copies each response before servicing another guest request. */
+struct guest_completion_entry { uint64_t key,value; uint32_t status,pad; uint64_t information; };
+static struct guest_completion_entry completion_entries[64];
+
+EXPORT("completionEntries") void *get_completion_entries(void) { return completion_entries; }
+
+EXPORT("createIoObject") unsigned create_io_object(unsigned tid,unsigned reserve,unsigned access,
+                                                   unsigned attrs,unsigned threads)
+{
+    current=get_ptid_entry(tid);
+    if (!current) return STATUS_INVALID_CID;
+    clear_error();
+    const struct object_ops *ops=reserve ? &completion_reserve_ops : &completion_ops;
+    if (reserve) access=ops->type->valid_access;
+    const unsigned generic=GENERIC_READ|GENERIC_WRITE|GENERIC_EXECUTE|GENERIC_ALL|MAXIMUM_ALLOWED;
+    if (access&~(ops->type->valid_access|generic)) return STATUS_ACCESS_DENIED;
+    struct object *object=alloc_object(ops);
+    if (!object) return get_error();
+    const struct reserve_init_data reservation={.type=MemoryReserveObjectTypeIoCompletion};
+    const struct completion_init_data completion={.concurrent=threads};
+    result[0]=0;
+    if (ops->init(object,reserve ? (const void *)&reservation : (const void *)&completion))
+        result[0]=alloc_handle_no_access_check(current->process,object,access,attrs);
+    release_object(object);
+    return get_error();
+}
+
+EXPORT("postIoCompletion") unsigned post_io_completion(unsigned tid,unsigned handle,unsigned reserve,
+                                                       uint64_t key,uint64_t value,unsigned status,uint64_t info)
+{
+    current=get_ptid_entry(tid);
+    if (!current) return STATUS_INVALID_CID;
+    clear_error();
+    req_add_completion(&(struct add_completion_request){.handle=handle,.reserve_handle=reserve,.ckey=key,
+        .cvalue=value,.status=status,.information=info},NULL);
+    return get_error();
+}
+
+EXPORT("takeIoCompletion") unsigned take_io_completion(unsigned tid,unsigned handle,unsigned count,unsigned alertable)
+{
+    current=get_ptid_entry(tid);
+    if (!current) return STATUS_INVALID_CID;
+    if (!count || count>sizeof(completion_entries)/sizeof(completion_entries[0])) return STATUS_INVALID_PARAMETER;
+    clear_error();
+    unsigned i=0;
+    struct remove_completion_reply reply={0};
+    for (;i<count;++i) {
+        req_remove_completion(&(struct remove_completion_request){.handle=handle,.alertable=alertable},&reply);
+        if (get_error()) break;
+        completion_entries[i]=(struct guest_completion_entry){reply.ckey,reply.cvalue,reply.status,0,reply.information};
+    }
+    result[0]=i;
+    result[1]=reply.wait_handle;
+    return i ? STATUS_SUCCESS : get_error();
+}
+
+EXPORT("waitIoCompletion") unsigned wait_io_completion(unsigned tid,unsigned handle,timeout_t timeout,unsigned alertable)
+{
+    current=get_ptid_entry(tid);
+    if (!current) return STATUS_INVALID_CID;
+    clear_error();
+    union select_op op={.wait={.op=SELECT_WAIT_ALL,.handles={handle}}};
+    const abstime_t deadline=timeout==TIMEOUT_INFINITE ? TIMEOUT_INFINITE : timeout_to_abstime(timeout);
+    select_on(&op,offsetof(union select_op,wait.handles)+sizeof(obj_handle_t),1,alertable ? SELECT_ALERTABLE : 0,deadline);
+    return get_error();
+}
+
+EXPORT("takeThreadIoCompletion") unsigned take_thread_io_completion(unsigned tid)
+{
+    current=get_ptid_entry(tid);
+    if (!current) return STATUS_INVALID_CID;
+    clear_error();
+    struct get_thread_completion_reply reply={0};
+    req_get_thread_completion(NULL,&reply);
+    if (!get_error()) completion_entries[0]=(struct guest_completion_entry){
+        reply.ckey,reply.cvalue,reply.status,0,reply.information};
     return get_error();
 }
 
@@ -521,7 +605,7 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         if (!obj) return get_error();
         int accepted=obj->ops==&event_ops || obj->ops==&process_ops || obj->ops==&thread_ops ||
             obj->ops==&base_directory_ops || obj->ops==&mutex_ops || obj->ops==&semaphore_ops ||
-            obj->ops==&composition_ops;
+            obj->ops==&composition_ops || obj->ops==&completion_ops || obj->ops==&completion_reserve_ops;
         release_object(obj);
         if (!accepted) return STATUS_INVALID_HANDLE;
         req_close_handle(&(struct close_handle_request){.handle=handle},NULL);

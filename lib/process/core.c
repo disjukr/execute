@@ -826,6 +826,59 @@ static uint32_t native_close_handle(uint64_t handle)
     if ((handle & 0xc0000003u)==0x40000001u) return file_close(handle) ? 0xc0000008 : 0;
     return process_call(RPC_NATIVE_OBJECT_CLOSE,handle,0,0,0,0);
 }
+
+__attribute__((import_module("browser"),import_name("nativeIoCompletion")))
+unsigned native_io_completion(unsigned op,unsigned handle,unsigned second,unsigned flags,
+    uint64_t key,uint64_t value,uint64_t info,int64_t timeout,void *entries,unsigned count,unsigned *result);
+
+static uint32_t create_native_io_object(unsigned reserve,uintptr_t output,unsigned access,
+                                        uintptr_t attributes,unsigned threads)
+{
+    if (!guest_can_access(output,8,WRITE)) return 0xc0000005;
+    unsigned flags=0;
+    if (attributes) {
+        struct { uint32_t length,pad; uint64_t root,name; uint32_t flags,padding; uint64_t security,qos; } a;
+        if (!guest_can_access(attributes,sizeof(a),READ)) return 0xc0000005;
+        guest_read(&a,attributes,sizeof(a));
+        if (a.length!=sizeof(a)) return 0xc000000d;
+        if (a.root || a.name || a.security || a.qos || (a.flags&~2u)) return 0xc00000bb;
+        flags=a.flags;
+    }
+    unsigned value=0;
+    unsigned status=native_io_completion(reserve ? 1 : 0,access,threads,flags,0,0,0,0,NULL,0,&value);
+    uint64_t handle=status ? 0 : value;
+    guest_write(output,&handle,8);
+    return status;
+}
+
+static uint32_t post_native_io_completion(uint64_t handle,uint64_t reserve,unsigned require_reserve,
+                                          uint64_t key,uint64_t value,unsigned status,uint64_t info)
+{
+    if (handle>UINT32_MAX || reserve>UINT32_MAX || (require_reserve && !reserve)) return 0xc0000008;
+    unsigned unused;
+    return native_io_completion(2,handle,reserve,status,key,value,info,0,NULL,0,&unused);
+}
+
+static uint32_t remove_native_io_completion(uint64_t handle,uintptr_t output,unsigned count,
+                                            uintptr_t written,uintptr_t timeout,unsigned alertable)
+{
+    struct { uint64_t key,value; uint32_t status,pad; uint64_t info; } entries[64];
+    if (handle>UINT32_MAX) return 0xc0000008;
+    if (!count) return 0xc000000d;
+    if (!guest_can_access(output,(uint64_t)count*sizeof(entries[0]),WRITE) ||
+        !guest_can_access(written,4,WRITE)) return 0xc0000005;
+    int64_t deadline=INT64_MAX;
+    if (timeout) {
+        if (!guest_can_access(timeout,8,READ)) return 0xc0000005;
+        guest_read(&deadline,timeout,8);
+    }
+    if (count>64) count=64;
+    unsigned removed=0;
+    uint32_t status=native_io_completion(3,handle,0,alertable,0,0,0,deadline,entries,count,&removed);
+    if (!status && removed && removed<=count) guest_write(output,entries,removed*sizeof(entries[0]));
+    guest_write(written,&removed,4);
+    return status;
+}
 __attribute__((import_module("browser"),import_name("registryOpen")))
 extern unsigned registry_open(unsigned key,uint64_t path,unsigned options,unsigned access,uint64_t result,
                               unsigned create,uint64_t disposition);
@@ -2664,6 +2717,24 @@ static int step(int single_slice) {
         break;
     case NT_CLOSE:
         regs.gpr[0]=native_close_handle(regs.gpr[1]);
+        break;
+    case NT_CREATE_IO_COMPLETION:
+        regs.gpr[0]=create_native_io_object(0,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
+        break;
+    case NT_ALLOCATE_IO_RESERVE:
+        if ((uint32_t)regs.gpr[8]==1) regs.gpr[0]=create_native_io_object(1,regs.gpr[1],0,regs.gpr[2],0);
+        else regs.gpr[0]=(uint32_t)regs.gpr[8] ? 0xc000000d : 0xc00000bb;
+        break;
+    case NT_SET_IO_COMPLETION:
+        regs.gpr[0]=post_native_io_completion(regs.gpr[1],0,0,regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
+        break;
+    case NT_SET_IO_COMPLETION_EX:
+        regs.gpr[0]=post_native_io_completion(regs.gpr[1],regs.gpr[2],1,regs.gpr[8],regs.gpr[9],
+                                              stack_argument(40),stack_argument(48));
+        break;
+    case NT_REMOVE_IO_COMPLETION_EX:
+        regs.gpr[0]=remove_native_io_completion(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+                                                stack_argument(40),!!(uint8_t)stack_argument(48));
         break;
     case NT_SET_EVENT:
     case NT_RESET_EVENT:

@@ -1,5 +1,6 @@
 #include <windows.h>
 #include "threadpool-timer-probe.h"
+#include "io-completion-probe.h"
 
 static unsigned transitions;
 static HWND event_window;
@@ -220,6 +221,7 @@ void start(void)
     if (nt_close(opened) || nt_close(opened)!=(LONG)0xc0000008 ||
         !CloseHandle(original) || !CloseHandle(existing) ||
         open_event(SYNCHRONIZE,FALSE,event_name) || GetLastError()!=ERROR_FILE_NOT_FOUND) ExitProcess(140);
+    check_io_completion();
     check_class_background();
     WNDCLASSW cls={.lpfnWndProc=owner_proc,.lpszClassName=L"Wine MessageBox owner"};
     ATOM atom=RegisterClassW(&cls);
