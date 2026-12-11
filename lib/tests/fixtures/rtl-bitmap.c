@@ -20,6 +20,7 @@ IMPORT(ULONG) RtlFindSetBitsAndClear(RTL_BITMAP *, ULONG, ULONG);
 IMPORT(ULONG) RtlFindClearBitsAndSet(RTL_BITMAP *, ULONG, ULONG);
 IMPORT(ULONG) RtlNumberOfSetBits(const RTL_BITMAP *);
 IMPORT(ULONG) RtlNumberOfClearBits(const RTL_BITMAP *);
+IMPORT(ULONGLONG) RtlNumberOfSetBitsUlongPtr(ULONGLONG);
 IMPORT(CCHAR) RtlFindMostSignificantBit(ULONGLONG);
 IMPORT(CCHAR) RtlFindLeastSignificantBit(ULONGLONG);
 IMPORT(ULONG) RtlFindNextForwardRunSet(const RTL_BITMAP *, ULONG, ULONG *);
@@ -77,6 +78,9 @@ void start(void)
         RtlFindMostSignificantBit(0) != -1 || RtlFindLeastSignificantBit(0) != -1)
         ExitProcess(13);
     if (words[3] != guard_pattern) ExitProcess(14);
+    if (RtlNumberOfSetBitsUlongPtr(0) || RtlNumberOfSetBitsUlongPtr(~0ull)!=64 ||
+        RtlNumberOfSetBitsUlongPtr(0x8000000100000000ull)!=2 ||
+        RtlNumberOfSetBitsUlongPtr(0xffffffff00000001ull)!=33) ExitProcess(15);
     ExitProcess(42);
 }
 
