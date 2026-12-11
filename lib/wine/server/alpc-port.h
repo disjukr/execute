@@ -1,5 +1,8 @@
 /* Registered ALPC listener names are scoped to this Wine server. */
 static struct list alpc_ports=LIST_INIT(alpc_ports);
+static bool initialize_guest_alpc_port(struct object *,const void *);
+static struct object *get_alpc_port_sync(struct object *);
+static void disconnect_connected_alpc_port(struct alpc_port *);
 
 static void unlink_alpc_port(struct alpc_port *port)
 {
@@ -14,12 +17,14 @@ static void destroy_guest_alpc_port(struct object *object)
 {
     struct alpc_port *port=(struct alpc_port *)object;
     unlink_alpc_port(port);
+    disconnect_connected_alpc_port(port);
+    if (port->ready) release_object(port->ready);
     if (port->thread) release_object(port->thread);
 }
 
 static const struct object_ops alpc_port_ops={
     .size=sizeof(struct alpc_port),.type=&alpc_port_type,
-    .init=alpc_port_init,.destroy=destroy_guest_alpc_port,
+    .init=initialize_guest_alpc_port,.get_sync=get_alpc_port_sync,.destroy=destroy_guest_alpc_port,
 };
 
 EXPORT("createAlpcPort") unsigned create_alpc_port(unsigned tid,unsigned attrs,unsigned flags,
@@ -46,9 +51,9 @@ EXPORT("createAlpcPort") unsigned create_alpc_port(unsigned tid,unsigned attrs,u
     struct alpc_port *port=alloc_object(&alpc_port_ops);
     if (!port) return get_error();
     const struct alpc_port_init_data data={
-        .type=CONNECTION_PORT,.flags=flags,.max_msg_len=max_message,
+        .type=CONNECTION_PORT,.flags=flags,.max_msg_len=max_message ? max_message : 65535,
     };
-    if (!alpc_port_init(&port->obj,&data)) { release_object(port); return get_error(); }
+    if (!initialize_guest_alpc_port(&port->obj,&data)) { release_object(port); return get_error(); }
     if (chars) {
         port->name=mem_alloc(chars*sizeof(WCHAR));
         if (!port->name) { release_object(port); return get_error(); }
@@ -70,7 +75,7 @@ EXPORT("disconnectAlpcPort") unsigned disconnect_alpc_port(unsigned tid,unsigned
     struct alpc_port *port=(struct alpc_port *)get_handle_obj(current->process,handle,DELETE,&alpc_port_ops);
     if (!port) return get_error();
     const unsigned status=port->status==DISCONNECTED ? STATUS_PORT_DISCONNECTED : STATUS_SUCCESS;
-    if (!status) port->status=DISCONNECTED;
+    if (!status) disconnect_connected_alpc_port(port);
     release_object(port);
     return status;
 }
@@ -82,7 +87,12 @@ EXPORT("queryAlpcPort") unsigned query_alpc_port(unsigned tid,unsigned handle)
     clear_error();
     struct alpc_port *port=(struct alpc_port *)get_handle_obj(current->process,handle,ALPC_PORT_QUERY_STATE,&alpc_port_ops);
     if (!port) return get_error();
-    result[0]=port->flags|0x20000; /* Windows includes the listener type bit. */
+    result[0]=port->flags|(port->type==CONNECTION_PORT ? 0x20000 : 0);
+    result[1]=port->sequence;
+    result[2]=port->context;
+    result[3]=port->context>>32;
     release_object(port);
     return STATUS_SUCCESS;
 }
+
+#include "alpc-transport.h"

@@ -1,0 +1,66 @@
+struct transport_name { USHORT length,capacity; const WCHAR *text; };
+struct transport_message {
+    USHORT data_length,total_length,type,data_offset;
+    ULONG_PTR process,thread;
+    ULONG id,padding;
+    ULONG_PTR view;
+    DWORD data;
+};
+
+static LONG (WINAPI *connect_alpc)(HANDLE *,void *,void *,void *,DWORD,void *,
+    struct transport_message *,SIZE_T *,void *,void *,LARGE_INTEGER *);
+static LONG (WINAPI *exchange_alpc)(HANDLE,DWORD,struct transport_message *,void *,
+    struct transport_message *,SIZE_T *,void *,LARGE_INTEGER *);
+static const WCHAR transport_port_name[]=L"\\RPC Control\\ExecuteGuestAlpcTransport";
+
+static DWORD WINAPI run_alpc_client(void *unused)
+{
+    struct transport_name name={sizeof(transport_port_name)-2,sizeof(transport_port_name),transport_port_name};
+    LARGE_INTEGER timeout={.QuadPart=-30000000};
+    struct transport_message record={.total_length=40};
+    HANDLE client=NULL;
+    SIZE_T size=40;
+    if (connect_alpc(&client,&name,NULL,NULL,0,NULL,&record,&size,NULL,NULL,&timeout) ||
+        !client || size!=40 || record.type!=2 || !record.id) ExitProcess(169);
+    record=(struct transport_message){.data_length=4,.total_length=44,.data=0xaabbccdd};
+    if (exchange_alpc(client,0,&record,NULL,NULL,NULL,NULL,NULL)) ExitProcess(170);
+    size=sizeof(record);
+    if (exchange_alpc(client,0,NULL,NULL,&record,&size,NULL,&timeout) || size!=44 ||
+        record.type!=2 || record.data!=0x12345678 || !CloseHandle(client)) ExitProcess(171);
+    return 0;
+}
+
+static void check_alpc_transport(void)
+{
+    HMODULE ntdll=GetModuleHandleW(L"ntdll.dll");
+    LONG (WINAPI *create)(HANDLE *,void *,void *)=(void *)GetProcAddress(ntdll,"NtAlpcCreatePort");
+    LONG (WINAPI *accept)(HANDLE *,HANDLE,DWORD,void *,void *,ULONG_PTR,struct transport_message *,void *,BOOLEAN)=
+        (void *)GetProcAddress(ntdll,"NtAlpcAcceptConnectPort");
+    connect_alpc=(void *)GetProcAddress(ntdll,"NtAlpcConnectPort");
+    exchange_alpc=(void *)GetProcAddress(ntdll,"NtAlpcSendWaitReceivePort");
+    struct transport_name name={sizeof(transport_port_name)-2,sizeof(transport_port_name),transport_port_name};
+    struct { ULONG size; HANDLE root; const void *name; ULONG flags; void *security,*qos; } attrs={
+        sizeof(attrs),NULL,&name,0x40,NULL,NULL
+    };
+    HANDLE listener=NULL,server=NULL;
+    if (!create || !accept || !connect_alpc || !exchange_alpc || create(&listener,&attrs,NULL) || !listener)
+        ExitProcess(172);
+    HANDLE thread=CreateThread(NULL,0,run_alpc_client,NULL,0,NULL);
+    if (!thread) ExitProcess(173);
+    LARGE_INTEGER timeout={.QuadPart=-30000000};
+    struct transport_message record={0};
+    SIZE_T size=sizeof(record);
+    if (exchange_alpc(listener,0,NULL,NULL,&record,&size,NULL,&timeout) || size!=40 || record.type!=10 ||
+        !record.id || record.process!=GetCurrentProcessId() || record.thread==GetCurrentThreadId() ||
+        accept(&server,listener,0,NULL,NULL,0,&record,NULL,TRUE) || !server) ExitProcess(174);
+    size=40;
+    if (exchange_alpc(server,0,NULL,NULL,&record,&size,NULL,&timeout)!=(LONG)0xc0000023 || size!=44)
+        ExitProcess(175);
+    size=sizeof(record);
+    if (exchange_alpc(server,0,NULL,NULL,&record,&size,NULL,&timeout) ||
+        size!=44 || record.type!=1 || record.data!=0xaabbccdd) ExitProcess(176);
+    record.data=0x12345678;
+    if (exchange_alpc(server,0x10000,&record,NULL,NULL,NULL,NULL,NULL) ||
+        WaitForSingleObject(thread,3000)!=WAIT_OBJECT_0 || !CloseHandle(thread) ||
+        !CloseHandle(server) || !CloseHandle(listener)) ExitProcess(177);
+}

@@ -4,6 +4,7 @@
 #include "threadpool-work-probe.h"
 #include "multiwait-probe.h"
 #include "alpc-port-probe.h"
+#include "alpc-transport-probe.h"
 
 static unsigned transitions;
 static HWND event_window;
@@ -264,6 +265,7 @@ void start(void)
     check_threadpool_work();
     check_multiwait();
     check_alpc_port();
+    check_alpc_transport();
     check_class_background();
     WNDCLASSW cls={.lpfnWndProc=owner_proc,.lpszClassName=L"Wine MessageBox owner"};
     ATOM atom=RegisterClassW(&cls);

@@ -959,13 +959,160 @@ static uint32_t query_native_alpc_port(uint64_t handle,unsigned kind,uintptr_t o
     if (capacity<sizeof(value)) return 0xc0000004;
     if (!guest_can_access(output,sizeof(value),WRITE) || (used && !guest_can_access(used,4,WRITE)))
         return 0xc0000005;
-    unsigned flags=0;
-    uint32_t status=native_alpc_port(2,handle,0,0,0,0,0,&flags);
+    uint32_t result[4]={0};
+    uint32_t status=native_alpc_port(2,handle,0,0,0,0,0,result);
     if (!status) {
-        value.flags=flags;
+        value.flags=result[0];
+        value.sequence=result[1];
+        value.context=(uint64_t)result[3]<<32|result[2];
         const uint32_t length=sizeof(value);
         guest_write(output,&value,sizeof(value));
         if (used) guest_write(used,&length,4);
+    }
+    return status;
+}
+
+enum { ALPC_HEADER_SIZE=40, ALPC_MESSAGE_MAX=65535 };
+__attribute__((import_module("browser"),import_name("nativeAlpcExchange")))
+unsigned native_alpc_exchange(unsigned operation,unsigned handle,unsigned flags,unsigned attrs,uint64_t name,
+    unsigned chars,uint64_t context,int64_t deadline,void *bytes,unsigned length,unsigned capacity,unsigned *result);
+
+static uint32_t get_alpc_length(uintptr_t pointer,uint32_t *length)
+{
+    uint64_t value=0;
+    if (pointer) {
+        if (!guest_can_access(pointer,8,READ|WRITE)) return 0xc0000005;
+        guest_read(&value,pointer,8);
+    }
+    *length=value>ALPC_MESSAGE_MAX ? ALPC_MESSAGE_MAX : value;
+    return 0;
+}
+
+static uint32_t copy_alpc_message(uintptr_t message,void *data,unsigned capacity,unsigned *bytes)
+{
+    uint16_t header[4];
+    if (!guest_can_access(message,sizeof(header),READ)) return 0xc0000005;
+    guest_read(header,message,sizeof(header));
+    if (header[1]<ALPC_HEADER_SIZE || header[1]>capacity || header[0]!=header[1]-ALPC_HEADER_SIZE || header[3])
+        return 0xc000000d;
+    if (!guest_can_access(message,header[1],READ)) return 0xc0000005;
+    guest_read(data,message,header[1]);
+    *bytes=header[1];
+    return 0;
+}
+
+static uint32_t validate_alpc_attributes(uintptr_t attrs,unsigned *flags)
+{
+    if (!attrs) { *flags=0; return 0; }
+    struct { uint32_t length,pad; uint64_t root,name; uint32_t flags,padding; uint64_t security,qos; } a;
+    if (!guest_can_access(attrs,sizeof(a),READ)) return 0xc0000005;
+    guest_read(&a,attrs,sizeof(a));
+    if (a.length!=sizeof(a)) return 0xc000000d;
+    if (a.root || a.name || a.security || a.qos || (a.flags&~0x42u)) return 0xc00000bb;
+    *flags=a.flags;
+    return 0;
+}
+
+static uint32_t validate_alpc_message_attributes(uintptr_t send,uintptr_t receive)
+{
+    if (receive && !guest_can_access(receive+4,4,WRITE)) return 0xc0000005;
+    if (send) {
+        if (!guest_can_access(send,8,READ)) return 0xc0000005;
+        uint32_t valid;
+        guest_read(&valid,send+4,4);
+        if (valid) return 0xc00000bb;
+    }
+    return 0;
+}
+
+static void clear_alpc_receive_attributes(uintptr_t attributes)
+{
+    const uint32_t valid=0;
+    if (attributes) guest_write(attributes+4,&valid,4);
+}
+
+static uint32_t read_alpc_deadline(uintptr_t input,int64_t *deadline)
+{
+    *deadline=INT64_MAX;
+    if (input) {
+        if (!guest_can_access(input,8,READ)) return 0xc0000005;
+        guest_read(deadline,input,8);
+    }
+    return 0;
+}
+
+static uint32_t connect_native_alpc_port(uintptr_t output,uintptr_t name_ptr,uintptr_t attributes,uintptr_t settings,
+    unsigned flags,uintptr_t required_sid,uintptr_t message,uintptr_t length,uintptr_t send_attrs,
+    uintptr_t receive_attrs,uintptr_t timeout)
+{
+    if (!guest_can_access(output,8,WRITE)) return 0xc0000005;
+    if (settings || required_sid || (flags&~0x20000u)) return 0xc00000bb;
+    if (!!message!=!!length) return 0xc000000d;
+    struct native_unicode_arg name;
+    if (!read_native_unicode(name_ptr,&name)) return 0xc0000005;
+    uint32_t attrs,capacity,status;
+    int64_t deadline;
+    if ((status=validate_alpc_attributes(attributes,&attrs)) ||
+        (status=validate_alpc_message_attributes(send_attrs,receive_attrs)) ||
+        (status=get_alpc_length(length,&capacity)) ||
+        (status=read_alpc_deadline(timeout,&deadline))) return status;
+    unsigned char bytes[ALPC_MESSAGE_MAX]={0,0,ALPC_HEADER_SIZE};
+    unsigned size=ALPC_HEADER_SIZE,result[2]={0};
+    if (message) {
+        if (capacity<ALPC_HEADER_SIZE) return 0xc0000023;
+        if (!guest_can_access(message,capacity,WRITE)) return 0xc0000005;
+        if ((status=copy_alpc_message(message,bytes,capacity,&size))) return status;
+    }
+    status=native_alpc_exchange(0,0,flags,attrs,name.address,name.length/2,0,deadline,bytes,size,capacity,result);
+    const uint64_t handle=status ? 0 : result[0];
+    guest_write(output,&handle,8);
+    if (!status && message) {
+        const uint64_t size=result[1];
+        guest_write(message,bytes,size);
+        guest_write(length,&size,8);
+    }
+    if (!status) clear_alpc_receive_attributes(receive_attrs);
+    return status;
+}
+
+static uint32_t accept_native_alpc_port(uintptr_t output,uint64_t listener,unsigned flags,uintptr_t attributes,
+    uintptr_t settings,uint64_t context,uintptr_t message,uintptr_t message_attrs,unsigned accept)
+{
+    if (listener>UINT32_MAX) return 0xc0000008;
+    if (!guest_can_access(output,8,WRITE)) return 0xc0000005;
+    if (flags || settings) return 0xc00000bb;
+    unsigned char bytes[ALPC_HEADER_SIZE];
+    unsigned attrs,status,result[2]={0};
+    if ((status=validate_alpc_attributes(attributes,&attrs)) ||
+        (status=validate_alpc_message_attributes(message_attrs,0))) return status;
+    if (!guest_can_access(message,sizeof(bytes),READ)) return 0xc0000005;
+    guest_read(bytes,message,sizeof(bytes));
+    status=native_alpc_exchange(1,listener,accept,attrs,0,0,context,0,bytes,sizeof(bytes),0,result);
+    const uint64_t handle=status ? 0 : result[0];
+    guest_write(output,&handle,8);
+    return status;
+}
+
+static uint32_t send_receive_native_alpc_port(uint64_t handle,unsigned flags,uintptr_t send,uintptr_t send_attrs,
+    uintptr_t receive,uintptr_t length,uintptr_t receive_attrs,uintptr_t timeout)
+{
+    if (handle>UINT32_MAX) return 0xc0000008;
+    if (flags&~0x10000u) return 0xc00000bb;
+    if ((!send && (!receive || flags)) || (!!receive!=!!length)) return 0xc000000d;
+    unsigned char bytes[ALPC_MESSAGE_MAX];
+    unsigned capacity,size=0,result[2]={0},status;
+    int64_t deadline;
+    if ((status=validate_alpc_message_attributes(send_attrs,receive_attrs)) ||
+        (status=get_alpc_length(length,&capacity)) ||
+        (status=read_alpc_deadline(timeout,&deadline))) return status;
+    if (receive && capacity && !guest_can_access(receive,capacity,WRITE)) return 0xc0000005;
+    if (send && (status=copy_alpc_message(send,bytes,sizeof(bytes),&size))) return status;
+    status=native_alpc_exchange(2,handle,flags,!!receive,0,0,0,deadline,bytes,size,capacity,result);
+    if (receive && (!status || status==0xc0000023)) {
+        const uint64_t received=result[1];
+        guest_write(length,&received,8);
+        if (!status && received) guest_write(receive,bytes,received);
+        if (!status) clear_alpc_receive_attributes(receive_attrs);
     }
     return status;
 }
@@ -2867,6 +3014,19 @@ static int step(int single_slice) {
     }
     case NT_ALPC_QUERY_PORT:
         regs.gpr[0]=query_native_alpc_port(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
+        break;
+    case NT_ALPC_CONNECT_PORT:
+        regs.gpr[0]=connect_native_alpc_port(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+            stack_argument(40),stack_argument(48),stack_argument(56),stack_argument(64),
+            stack_argument(72),stack_argument(80),stack_argument(88));
+        break;
+    case NT_ALPC_ACCEPT_PORT:
+        regs.gpr[0]=accept_native_alpc_port(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+            stack_argument(40),stack_argument(48),stack_argument(56),stack_argument(64),!!(uint8_t)stack_argument(72));
+        break;
+    case NT_ALPC_SEND_RECEIVE:
+        regs.gpr[0]=send_receive_native_alpc_port(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+            stack_argument(40),stack_argument(48),stack_argument(56),stack_argument(64));
         break;
     case NT_SET_EVENT:
     case NT_RESET_EVENT:

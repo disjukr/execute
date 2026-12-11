@@ -574,7 +574,10 @@
     ["RtlActivateActivationContextUnsafeFast","code"],
     ["RtlDeactivateActivationContextUnsafeFast","code"],
     ["NtGetCurrentProcessorNumber","code"],
-    ["NtFlushProcessWriteBuffers","code"]
+    ["NtFlushProcessWriteBuffers","code"],
+    ["NtAlpcConnectPort","code"],
+    ["NtAlpcAcceptConnectPort","code"],
+    ["NtAlpcSendWaitReceivePort","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
