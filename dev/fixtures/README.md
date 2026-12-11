@@ -1,4 +1,4 @@
-# Windows host graphics probes
+# Windows host graphics and windowing probes
 
 These opt-in probes exercise the native Windows DLLs inside Execute using the
 Windows host file provider and Chromium. Each probe exits with code 42 on success.
@@ -33,6 +33,9 @@ Windows host file provider and Chromium. Each probe exits with code 42 on succes
   native WIC bitmap and checks exact BGRA pixels. It also exercises the
   WIC render target's D3D11 WARP device creation. `windows-d2d-wic-system`
   runs the same pixel checks after explicitly loading System32 WARP and DXGI.
+- `windows-reparent-window` converts a hidden top-level window into a child
+  and checks both style callbacks, the window's screen rectangle, visibility,
+  and destruction with its new parent.
 
 Build the probes from the repository root with Zig and the Windows SDK. Set
 `$sdkLib` to the SDK's `um\x64` directory if it is installed elsewhere.
@@ -40,10 +43,14 @@ Build the probes from the repository root with Zig and the Windows SDK. Set
 ```powershell
 $sdkLib = "C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x64"
 New-Item -ItemType Directory -Force build/windows-host-probes | Out-Null
-foreach ($name in 'windows-wic-png', 'windows-d3dcompiler', 'windows-warp-adapter', 'windows-warp-memory-dc', 'windows-warp-trim', 'windows-xaml-d3d11', 'windows-xaml-d3d11-readback', 'windows-xaml-d2d-text', 'windows-dxcore-warp', 'windows-d2d-wic', 'windows-d2d-wic-system') {
+foreach ($name in 'windows-wic-png', 'windows-d3dcompiler', 'windows-warp-adapter', 'windows-warp-memory-dc', 'windows-warp-trim', 'windows-xaml-d3d11', 'windows-xaml-d3d11-readback', 'windows-xaml-d2d-text', 'windows-dxcore-warp', 'windows-d2d-wic', 'windows-d2d-wic-system', 'windows-reparent-window') {
     $out = "build/windows-host-probes/$name"
     $source = $name
     $defines = @()
+    $imports = @("$sdkLib/kernel32.lib")
+    if ($name -eq 'windows-reparent-window') {
+        $imports += @("$sdkLib/user32.lib", "$sdkLib/gdi32.lib")
+    }
     if ($name -eq 'windows-d2d-wic-system') {
         $source = 'windows-d2d-wic'
         $defines = @('-DEXECUTE_PROBE_SYSTEM_DXGI')
@@ -58,7 +65,7 @@ foreach ($name in 'windows-wic-png', 'windows-d3dcompiler', 'windows-warp-adapte
     }
     zig cc -target x86_64-windows-gnu -O2 -ffreestanding -idirafter vendor/wine/include @defines -c "dev/fixtures/$source.c" -o "$out.obj"
     if ($LASTEXITCODE -ne 0) { throw "Couldn't compile $name" }
-    zig lld-link /machine:x64 /subsystem:console /nodefaultlib /entry:start "/out:$out.exe" "$out.obj" "$sdkLib/kernel32.lib"
+    zig lld-link /machine:x64 /subsystem:console /nodefaultlib /entry:start "/out:$out.exe" "$out.obj" @imports
     if ($LASTEXITCODE -ne 0) { throw "Couldn't link $name" }
 }
 ```
@@ -81,6 +88,7 @@ Remove-Item Env:EXECUTE_TEST_GUEST_TIMEOUT_MS
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-dxcore-warp.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-d2d-wic.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-d2d-wic-system.exe 42
+node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-reparent-window.exe 42
 ```
 
 `EXECUTE_TEST_GUEST_TIMEOUT_MS` overrides the 40-second timeout for each guest

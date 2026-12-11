@@ -1021,6 +1021,14 @@ EXPORT("queryWindowSiblings") unsigned query_window_siblings(unsigned tid,unsign
     return count>capacity ? STATUS_BUFFER_TOO_SMALL : STATUS_SUCCESS;
 }
 
+static bool can_reparent_top_level(const struct window *w)
+{
+    return w->has_surface_geometry && w->frame_recorded && !w->owner &&
+           !w->modal_owner && !w->modal_child &&
+           !w->frame_left && !w->frame_top && !w->frame_right && !w->frame_bottom &&
+           !(w->shared->info.style.ws & (WS_VISIBLE|WS_MINIMIZE|WS_MAXIMIZE));
+}
+
 EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned op,unsigned arg)
 {
     current=get_ptid_entry(tid);
@@ -1044,24 +1052,29 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
         struct window *parent=get_user_object(arg,NTUSER_OBJ_WINDOW);
         result[0]=ERROR_INVALID_WINDOW_HANDLE;
-        if (!current || !w || !parent || !w->thread || !parent->thread || w->in_destroy || parent->in_destroy)
+        if (!current || !display_desktop || !w || !parent || !w->parent || !w->thread ||
+            w->desktop!=display_desktop || parent->desktop!=display_desktop || w->in_destroy || parent->in_destroy)
             return 1;
         result[0]=ERROR_NOT_SUPPORTED;
+        /* A child canvas cannot yet be remounted as a top-level shell. */
+        if (parent==display_desktop->top_window) return 1;
+        if (!parent->thread) { result[0]=ERROR_INVALID_WINDOW_HANDLE; return 1; }
         if (w->thread!=current || parent->thread!=current || !is_child(w) ||
             !w->frame_recorded || !parent->frame_recorded || w->modal_owner || w->modal_child ||
             !is_dpi_awareness_compatible(w,parent) ||
             ((w->shared->info.style.ex|parent->shared->info.style.ex)&WS_EX_LAYOUTRTL)) return 1;
+        if (w->parent==display_desktop->top_window && !can_reparent_top_level(w)) return 1;
         int64_t dx=0,dy=0;
         unsigned depth=0;
         for (struct window *p=w->parent;p && p!=display_desktop->top_window;p=p->parent) {
-            if (++depth>8 || !p->frame_recorded) return 1;
+            if (++depth>8 || !p->frame_recorded || p->thread!=current || p->in_destroy) return 1;
             dx+=(int64_t)p->window_rect.left+p->frame_left;
             dy+=(int64_t)p->window_rect.top+p->frame_top;
         }
         depth=0;
         for (struct window *p=parent;p && p!=display_desktop->top_window;p=p->parent) {
             if (p==w) { result[0]=ERROR_INVALID_PARAMETER; return 1; }
-            if (++depth>8 || !p->frame_recorded || p->thread!=current) return 1;
+            if (++depth>8 || !p->frame_recorded || p->thread!=current || p->in_destroy) return 1;
             dx-=(int64_t)p->window_rect.left+p->frame_left;
             dy-=(int64_t)p->window_rect.top+p->frame_top;
         }
@@ -1308,7 +1321,8 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         } else result[1]=query_window_relation(w,arg);
         return 1;
     }
-    if (op==GUI_READ_WINDOW_STYLE || op==GUI_PREPARE_WINDOW_EXSTYLE || op==GUI_WRITE_WINDOW_EXSTYLE) {
+    if (op==GUI_READ_WINDOW_STYLE || op==GUI_PREPARE_WINDOW_EXSTYLE || op==GUI_WRITE_WINDOW_EXSTYLE ||
+        op==GUI_PREPARE_WINDOW_STYLE || op==GUI_WRITE_WINDOW_STYLE) {
         /* Result word 0 holds the Win32 error; zero is also a valid style. */
         result[0]=1400; /* ERROR_INVALID_WINDOW_HANDLE */
         result[1]=result[2]=result[3]=0;
@@ -1326,21 +1340,37 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
             }
             return 1;
         }
+        if (w->in_destroy) return 1;
         if (w->thread!=current) {
             /* No synchronous inter-thread WndProc transport yet. */
             result[0]=w->thread->process==current->process ? 120 : 5;
             return 1;
         }
+        const bool normal=op==GUI_PREPARE_WINDOW_STYLE || op==GUI_WRITE_WINDOW_STYLE;
+        const unsigned previous=normal ? w->shared->info.style.ws : w->shared->info.style.ex;
+        if (op==GUI_WRITE_WINDOW_STYLE && ((previous^arg)&WS_CHILD)) {
+            if (w->parent!=display_desktop->top_window || !can_reparent_top_level(w) ||
+                ((arg&WS_CHILD) && (arg&(WS_POPUP|WS_VISIBLE)))) {
+                result[0]=ERROR_NOT_SUPPORTED;
+                return 1;
+            }
+        }
         result[0]=0;
-        result[1]=w->shared->info.style.ex;
-        if (op==GUI_PREPARE_WINDOW_EXSTYLE) {
+        result[1]=previous;
+        if (op==GUI_PREPARE_WINDOW_EXSTYLE || op==GUI_PREPARE_WINDOW_STYLE) {
             result[2]=(unsigned)w->shared->info.wndproc;
             result[3]=(unsigned)(w->shared->info.wndproc>>32);
         } else {
             SHARED_WRITE_BEGIN(w->shared,window_shm_t) {
-                set_window_ex_style(w,shared,arg);
+                if (normal) {
+                    /* Wine win32u preserves these bits when setting GWL_STYLE. */
+                    if (w->parent==display_desktop->top_window) arg|=WS_CLIPSIBLINGS;
+                    arg|=previous&WS_MINIMIZE;
+                    shared->info.style.ws=arg;
+                    w->paint_flags|=PAINT_NONCLIENT;
+                } else set_window_ex_style(w,shared,arg);
                 fix_window_ex_style(shared);
-                result[2]=shared->info.style.ex;
+                result[2]=normal ? shared->info.style.ws : shared->info.style.ex;
             } SHARED_WRITE_END;
         }
         return 1;
