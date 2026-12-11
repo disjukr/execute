@@ -117,6 +117,11 @@ void start(void)
     IDXGIFactory1 *factory;
     IDXGIAdapter1 *adapter=(void *)1;
     require(CreateDXGIFactory1(&IID_IDXGIFactory1,(void **)&factory)==S_OK,111);
+    IDXGIFactory1 *second=NULL;
+    require(CreateDXGIFactory2(0,&IID_IDXGIFactory1,(void **)&second)==S_OK &&
+            IDXGIFactory1_IsCurrent(second) && IDXGIFactory1_Release(second)==0,117);
+    IDXGIFactory2 *unsupported=(void *)1;
+    require(CreateDXGIFactory2(0,&IID_IDXGIFactory2,(void **)&unsupported)==E_NOINTERFACE && !unsupported,118);
     if (!kind)
         require(IDXGIFactory1_EnumAdapters1(factory,0,&adapter)==DXGI_ERROR_NOT_FOUND && !adapter,112);
     else

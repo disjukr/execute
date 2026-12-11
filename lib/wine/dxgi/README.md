@@ -9,8 +9,9 @@ generated LUID are used. No raw GPU adapter identifier, PCI IDs, driver
 version, physical monitor, or memory quantities are inferred or exposed.
 On actual WebGPU fallback, DXGI reports `DXGI_ADAPTER_FLAG_SOFTWARE`.
 
-The implemented interface boundary is `CreateDXGIFactory` /
-`CreateDXGIFactory1`, `IDXGIFactory[1]` and `IDXGIAdapter[1]`:
+The Wine entry points `CreateDXGIFactory`, `CreateDXGIFactory1` and
+`CreateDXGIFactory2` share the browser snapshot. Factory interfaces extend
+through `IDXGIFactory1`, and adapter interfaces through `IDXGIAdapter4`:
 enumeration, descriptors, canonical IUnknown, factory parent and lifetime,
 private raw data and retained COM data, and generation-based `IsCurrent`.
 Removing the active adapter invalidates old factory snapshots without
