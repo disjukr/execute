@@ -135,6 +135,10 @@ static void check_class_background(void)
     BOOL (WINAPI *end)(HDWP)=(void *)GetProcAddress(user,"EndDeferWindowPos");
     HWND second=CreateWindowExW(0,MAKEINTRESOURCEW(atom),L"Second deferred window",WS_POPUP,4,5,30,30,
         NULL,NULL,wc.hInstance,NULL);
+    HWND (WINAPI *find)(HWND,HWND,LPCWSTR,LPCWSTR)=(void *)GetProcAddress(user,"FindWindowExW");
+    if (!find || !second || find(NULL,NULL,L"class background",L"background")!=hwnd ||
+        find(NULL,NULL,MAKEINTRESOURCEW(atom),L"Second deferred window")!=second ||
+        find(NULL,NULL,L"",NULL) || find(hwnd,second,NULL,NULL) || find(NULL,NULL,NULL,L"Backgroun")) ExitProcess(110);
     RECT first_rect,second_rect;
     const UINT flags=SWP_NOACTIVATE|SWP_NOZORDER;
     HDWP batch=begin ? begin(1) : NULL;
@@ -155,6 +159,27 @@ void start(void)
     BOOL (WINAPI *allocate_luid)(PLUID) =
         (void *)GetProcAddress(GetModuleHandleW(L"kernelbase.dll"),"AllocateLocallyUniqueId");
     LUID first,second;
+    HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
+    ATOM (WINAPI *add)(LPCWSTR)=(void *)GetProcAddress(kernel,"AddAtomW");
+    ATOM (WINAPI *find)(LPCWSTR)=(void *)GetProcAddress(kernel,"FindAtomW");
+    ATOM (WINAPI *drop)(ATOM)=(void *)GetProcAddress(kernel,"DeleteAtom");
+    ATOM (WINAPI *global_add)(LPCWSTR)=(void *)GetProcAddress(kernel,"GlobalAddAtomW");
+    ATOM (WINAPI *global_find)(LPCWSTR)=(void *)GetProcAddress(kernel,"GlobalFindAtomW");
+    ATOM (WINAPI *global_drop)(ATOM)=(void *)GetProcAddress(kernel,"GlobalDeleteAtom");
+    if (!add || !find || !drop || !global_add || !global_find || !global_drop) ExitProcess(112);
+    ATOM shared=global_add(L"GuestAtom");
+    if (shared<0xc000 || global_add(L"GUESTATOM")!=shared || find(L"GuestAtom") ||
+        global_drop(shared) || global_find(L"guestatom")!=shared) ExitProcess(113);
+    ATOM local=add(L"GuestAtom");
+    if (local<0xc000 || global_drop(shared) || global_find(L"guestatom") ||
+        find(L"guestatom")!=local || drop(local) || find(L"GuestAtom") ||
+        global_add(L"#101")!=101 || global_drop(101)) ExitProcess(114);
+    SYSTEM_INFO system;
+    void (WINAPI *query)(SYSTEM_INFO *)=(void *)GetProcAddress(kernel,"GetSystemInfo");
+    if (!query) ExitProcess(115);
+    query(&system);
+    if (system.wProcessorArchitecture!=PROCESSOR_ARCHITECTURE_AMD64 || !system.dwNumberOfProcessors ||
+        system.dwPageSize!=4096 || system.dwAllocationGranularity!=65536) ExitProcess(116);
     if (!allocate_luid || allocate_luid(NULL) || GetLastError()!=ERROR_NOACCESS ||
         !allocate_luid(&first) || !allocate_luid(&second) ||
         (first.HighPart==second.HighPart && first.LowPart==second.LowPart)) ExitProcess(111);

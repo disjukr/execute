@@ -49,3 +49,50 @@ ULONG_PTR WINAPI GetClassLongPtrW(HWND hwnd,INT offset)
     default: SetLastError(ERROR_INVALID_INDEX); return 0;
     }
 }
+
+/* Wine searches direct siblings and compares the server's stored caption,
+ * so a custom WM_GETTEXT callback cannot change the match. */
+static BOOL CALLBACK first_guest_top_window(HWND hwnd,LPARAM output)
+{
+    *(HWND *)output=hwnd;
+    return FALSE;
+}
+
+HWND WINAPI FindWindowExW(HWND parent,HWND after,LPCWSTR class_name,LPCWSTR title)
+{
+    if (parent==HWND_MESSAGE) { SetLastError(ERROR_NOT_SUPPORTED); return NULL; }
+    const HWND desktop=GetDesktopWindow();
+    if (!parent) parent=desktop;
+    if (!parent || (after && GetAncestor(after,GA_PARENT)!=parent)) return NULL;
+    if (class_name && !IS_INTRESOURCE(class_name) && !*class_name) return NULL;
+
+    const UINT title_length=title ? class_resource_length(title,GUEST_WINDOW_CAPTION_MAX+1) : 0;
+    if (title_length>GUEST_WINDOW_CAPTION_MAX) return NULL;
+    WCHAR *caption=title ? HeapAlloc(GetProcessHeap(),0,(title_length+2)*sizeof(WCHAR)) : NULL;
+    if (title && !caption) return NULL;
+
+    HWND found=NULL;
+    HWND hwnd=NULL;
+    if (after) hwnd=GetWindow(after,GW_HWNDNEXT);
+    else if (parent==desktop) EnumWindows(first_guest_top_window,(LPARAM)&hwnd);
+    else hwnd=GetWindow(parent,GW_CHILD);
+    for (UINT i=0;hwnd && i<GUEST_WINDOW_SIBLING_LIMIT;i++,hwnd=GetWindow(hwnd,GW_HWNDNEXT)) {
+        if (class_name) {
+            WCHAR name[256];
+            if (!GetClassNameW(hwnd,name,ARRAYSIZE(name))) continue;
+            if (IS_INTRESOURCE(class_name)) {
+                const struct guest_class_resources *res=find_class_resources(name);
+                if (!res || res->atom!=(ATOM)(UINT_PTR)class_name) continue;
+            } else if (CompareStringOrdinal(name,-1,class_name,-1,TRUE)!=CSTR_EQUAL) continue;
+        }
+        if (title) {
+            const INT length=ReadWindowCaption(hwnd,caption,title_length+2);
+            if (length!=(INT)title_length || (length && CompareStringOrdinal(caption,length,title,length,TRUE)!=CSTR_EQUAL))
+                continue;
+        }
+        found=hwnd;
+        break;
+    }
+    if (caption) HeapFree(GetProcessHeap(),0,caption);
+    return found;
+}
