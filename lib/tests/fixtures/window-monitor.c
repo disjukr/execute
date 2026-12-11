@@ -56,11 +56,35 @@ static void check_kmt_adapter_inventory(HMODULE gdi)
     if (enumerate(&list) || list.count || adapter[0]!=0x12345678) ExitProcess(20);
 }
 
+static void check_kmt_properties(HMODULE gdi)
+{
+    struct properties { UINT operation,capacity; ULONG_PTR reserved; BYTE *data; UINT64 parameters[2]; };
+    LONG (WINAPI *read)(const struct properties *)=(void *)GetProcAddress(gdi,"D3DKMTGetProperties");
+    BYTE data[32];
+    struct properties query={1,sizeof(data),0,data,{0,0}};
+    SetLastError(0x421);
+    if (!read || read(NULL)!=(LONG)0xc000000d || GetLastError()!=0x421) ExitProcess(21);
+    for (UINT op=0;op<3;op++) {
+        for (UINT i=0;i<sizeof(data);i++) data[i]=0xa5;
+        query.operation=op;
+        if (read(&query)) ExitProcess(22);
+        for (UINT i=0;i<sizeof(data);i++)
+            if (data[i]!=(i<(op ? 16 : 1) ? 0 : 0xa5)) ExitProcess(23);
+    }
+    query.capacity=15;
+    data[0]=0xa5;
+    if (read(&query)!=(LONG)0xc000000d || data[0]!=0xa5) ExitProcess(24);
+    query.capacity=16;
+    query.data=(void *)1;
+    if (read(&query)!=(LONG)0xc000000d || GetLastError()!=0x421) ExitProcess(25);
+}
+
 void WINAPI start(void)
 {
     const WCHAR mode=GetCommandLineW()[0];
     HMODULE gdi=LoadLibraryW(L"gdi32.dll");
     check_kmt_adapter_inventory(gdi);
+    check_kmt_properties(gdi);
     ULONG (WINAPI *generation)(void)=(void *)GetProcAddress(gdi,"GdiEntry13");
     FARPROC alias=GetProcAddress(gdi,"DdQueryDisplaySettingsUniqueness");
     ULONG (WINAPI *config_generation)(void)=(void *)GetProcAddress(gdi,MAKEINTRESOURCEA(1004));

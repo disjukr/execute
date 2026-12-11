@@ -3006,6 +3006,50 @@ LONG WINAPI D3DKMTEnumAdapters2(struct enumerate_kmt_adapters *request)
     return 0;
 }
 
+struct kmt_properties_query {
+    UINT operation,capacity;
+    ULONG_PTR reserved;
+    BYTE *data;
+    UINT64 parameters[2];
+};
+
+static BOOL kmt_accessible(const void *address,SIZE_T size,BOOL writing)
+{
+    ULONG_PTR start=(ULONG_PTR)address, end=start+size;
+    if (!start || end<start) return FALSE;
+    while (start<end) {
+        MEMORY_BASIC_INFORMATION info;
+        if (!VirtualQuery((const void *)start,&info,sizeof(info)) || info.State!=MEM_COMMIT ||
+            (info.Protect & PAGE_GUARD)) return FALSE;
+        const DWORD read=PAGE_READONLY|PAGE_EXECUTE_READ;
+        const DWORD write=PAGE_READWRITE|PAGE_WRITECOPY|PAGE_EXECUTE_READWRITE|PAGE_EXECUTE_WRITECOPY;
+        if (!(info.Protect & (writing ? write : read|write))) return FALSE;
+        const ULONG_PTR next=(ULONG_PTR)info.BaseAddress+info.RegionSize;
+        if (next<=start) return FALSE;
+        start=next;
+    }
+    return TRUE;
+}
+
+LONG WINAPI D3DKMTGetProperties(const struct kmt_properties_query *query)
+{
+    const DWORD error=GetLastError();
+    LONG status=(LONG)0xc000000d; /* STATUS_INVALID_PARAMETER */
+    if (kmt_accessible(query,sizeof(*query),FALSE)) {
+        const struct kmt_properties_query request=*query;
+        if (request.operation<=2 && !request.reserved && request.capacity>=16 &&
+            kmt_accessible(request.data,request.operation ? 16 : 1,TRUE)) {
+            /* No hybrid graphics policy overrides exist in the guest. The
+             * Windows ABI reports one flag byte or a 16-byte override record. */
+            const UINT bytes=request.operation ? 16 : 1;
+            for (UINT i=0;i<bytes;i++) request.data[i]=0;
+            status=0;
+        }
+    }
+    SetLastError(error);
+    return status;
+}
+
 HMENU DisplayMenu(HDC h) {
     DC *dc=get_dc_ptr(h); if(!dc)return NULL;
     HMENU m=((browser_device *)dc->physDev)->menu; release_dc_ptr(dc);return m;
