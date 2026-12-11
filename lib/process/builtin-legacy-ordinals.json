@@ -440,7 +440,10 @@
     ["WerUnregisterMemoryBlock","kernelbase.WerUnregisterMemoryBlock"],
     ["SetThreadDescription","kernelbase.SetThreadDescription"],
     ["GetThreadDescription","kernelbase.GetThreadDescription"],
-    ["ProcessIdToSessionId","kernelbase.ProcessIdToSessionId"]
+    ["ProcessIdToSessionId","kernelbase.ProcessIdToSessionId"],
+    ["InitializeProcThreadAttributeList","kernelbase.InitializeProcThreadAttributeList"],
+    ["UpdateProcThreadAttribute","kernelbase.UpdateProcThreadAttribute"],
+    ["DeleteProcThreadAttributeList","kernelbase.DeleteProcThreadAttributeList"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

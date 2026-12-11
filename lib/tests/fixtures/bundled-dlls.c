@@ -112,6 +112,7 @@ static FARPROC required(HMODULE module,const char *name)
 #include "generic-table-probe.h"
 #include "service-sid-probe.h"
 #include "rtl-heap-probe.h"
+#include "proc-thread-attributes-probe.h"
 #include "urlmon-mime-probe.h"
 #include <shlwapi.h>
 static void check_guest_session(void)
@@ -513,6 +514,7 @@ void start(void)
     check_combase_runtime();
     HMODULE imm=LoadLibraryW(L"imm32.dll");
     BOOL (WINAPI *disable_legacy)(void)=(void *)required(imm,"ImmDisableLegacyIME");
+    check_proc_thread_attributes();
     HANDLE (WINAPI *input_context)(HWND)=(void *)required(imm,"ImmGetContext");
     if (!disable_legacy() || input_context(NULL) || !GetProcAddress(imm,"ImmReleaseContext"))
         ExitProcess(468);
