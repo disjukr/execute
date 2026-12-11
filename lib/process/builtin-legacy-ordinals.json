@@ -682,7 +682,9 @@
     ["RtlConvertDeviceFamilyInfoToString","code"],
     ["ApiSetQueryApiSetPresence","code"],
     ["RtlSetBit","code"],
-    ["WinSqmIsOptedIn","code"]
+    ["WinSqmIsOptedIn","code"],
+    ["EtwRegisterTraceGuidsW","code"],
+    ["EtwUnregisterTraceGuids","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
@@ -712,6 +714,8 @@
     ["DuplicateEncryptionInfoFile","sechost.DuplicateEncryptionInfoFile"],
     ["AllocateLocallyUniqueId","kernelbase.AllocateLocallyUniqueId"],
     ["RegEnumKeyW","kernelbase.RegEnumKeyW"],
-    ["RegEnumKeyExW","kernelbase.RegEnumKeyExW"]
+    ["RegEnumKeyExW","kernelbase.RegEnumKeyExW"],
+    ["RegisterTraceGuidsW","ntdll.EtwRegisterTraceGuidsW"],
+    ["UnregisterTraceGuids","ntdll.EtwUnregisterTraceGuids"]
   ]
 }

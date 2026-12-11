@@ -1,3 +1,8 @@
+static ULONG WINAPI trace_request(ULONG code,void *context,ULONG *size,void *buffer)
+{
+    ExitProcess(78);
+}
+
 static void check_trace_provider(void)
 {
     HMODULE base=GetModuleHandleW(L"kernelbase.dll"), adv=LoadLibraryW(L"advapi32.dll");
@@ -14,4 +19,12 @@ static void check_trace_provider(void)
         drop(a) || write(a,descriptor,NULL,NULL,0,NULL)!=ERROR_INVALID_HANDLE ||
         drop(a)!=ERROR_INVALID_HANDLE || write(b,descriptor,NULL,NULL,0,NULL) || drop(b))
         ExitProcess(77);
+    struct trace_class { const GUID *guid; HANDLE handle; } classes[2]={{&id,NULL},{&id,NULL}};
+    ULONG (WINAPI *reg_classic)(__typeof__(&trace_request),void *,const GUID *,ULONG,
+        struct trace_class *,LPCWSTR,LPCWSTR,ULONGLONG *)=(void *)required(adv,"RegisterTraceGuidsW");
+    ULONG (WINAPI *drop_classic)(ULONGLONG)=(void *)required(adv,"UnregisterTraceGuids");
+    if (reg_classic(trace_request,NULL,&id,2,classes,NULL,NULL,&a) || !a ||
+        !classes[0].handle || !classes[1].handle || classes[0].handle==classes[1].handle ||
+        drop(a)!=ERROR_INVALID_HANDLE || drop_classic(a) || drop_classic(a)!=ERROR_INVALID_HANDLE)
+        ExitProcess(79);
 }
