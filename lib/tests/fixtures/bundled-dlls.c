@@ -30,6 +30,7 @@ static FARPROC required(HMODULE module,const char *name)
 #include "user32-dialog-resource-probe.h"
 #include "ucrtbase-probe.h"
 #include "trace-provider-probe.h"
+#include "user32-draw-icon-probe.h"
 
 static int __cdecl stop_initializing(void) { return 17; }
 static int __cdecl unexpected_initializer(void) { ExitProcess(31); }
@@ -44,6 +45,7 @@ static void check_icon_resource(void)
         load_icon(NULL,NULL,0,0,&icon)!=E_INVALIDARG || icon) ExitProcess(47);
     if (load_icon(GetModuleHandleW(NULL),MAKEINTRESOURCEW(101),0,0,&icon)!=S_OK ||
         !icon || !destroy_icon(icon)) ExitProcess(48);
+    check_icon_rendering();
 }
 
 static void check_wine_imports(void)

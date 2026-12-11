@@ -200,3 +200,5 @@ EndDeferWindowPos @197
 GetClassLongPtrW @198
 VkKeyScanExW @199
 FindWindowExW @200
+DrawIconEx @201
+ExecuteTransformPointDpi @2557 NONAME

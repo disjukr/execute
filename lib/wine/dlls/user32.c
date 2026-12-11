@@ -204,6 +204,25 @@ UINT WINAPI GetDpiForSystem(void)
     return GUEST_DESKTOP_DPI;
 }
 
+/* Windows USER32 ordinal 2557 normalizes both DPI contexts before mapping
+ * the point. The guest has one work area at one DPI, including monitor-aware
+ * contexts whose descriptor carries no fixed DPI. */
+BOOL WINAPI ExecuteTransformPointDpi(POINT *point,DPI_AWARENESS_CONTEXT from,DPI_AWARENESS_CONTEXT to)
+{
+    const UINT from_value=get_ntuser_dpi_context(from), to_value=get_ntuser_dpi_context(to);
+    if (!point || !is_valid_dpi_awareness_context(from_value,GUEST_DESKTOP_DPI) ||
+        !is_valid_dpi_awareness_context(to_value,GUEST_DESKTOP_DPI)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    UINT source=NTUSER_DPI_CONTEXT_GET_DPI(from_value), target=NTUSER_DPI_CONTEXT_GET_DPI(to_value);
+    if (!source) source=GUEST_DESKTOP_DPI;
+    if (!target) target=GUEST_DESKTOP_DPI;
+    if (source==target) return TRUE;
+    SetLastError(ERROR_NOT_SUPPORTED);
+    return FALSE;
+}
+
 int GetUserClassName(HWND hwnd,WCHAR *output,int capacity);
 __declspec(dllimport) LONG WINAPI RtlUnicodeToMultiByteN(char *,ULONG,ULONG *,const WCHAR *,ULONG);
 
@@ -749,6 +768,7 @@ ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
 }
 #ifdef _WIN64
 #include "user32-icon-pixels.h"
+#include "user32-draw-icon.h"
 #endif
 static BOOL register_icon_image(HINSTANCE module,HRSRC image,const BYTE *entry,HICON icon,BOOL owned)
 {
