@@ -25,7 +25,8 @@ Windows host file provider and Chromium. Each probe exits with code 42 on succes
   classification after releasing the factory.
 - `windows-d2d-wic` uses the native Direct2D factory to draw two colors into a
   native WIC bitmap and checks exact BGRA pixels. It also exercises the
-  WIC render target's D3D11 WARP device creation.
+  WIC render target's D3D11 WARP device creation. `windows-d2d-wic-system`
+  runs the same pixel checks after explicitly loading System32 WARP and DXGI.
 
 Build the probes from the repository root with Zig and the Windows SDK. Set
 `$sdkLib` to the SDK's `um\x64` directory if it is installed elsewhere.
@@ -33,9 +34,15 @@ Build the probes from the repository root with Zig and the Windows SDK. Set
 ```powershell
 $sdkLib = "C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x64"
 New-Item -ItemType Directory -Force build/windows-host-probes | Out-Null
-foreach ($name in 'windows-wic-png', 'windows-d3dcompiler', 'windows-warp-adapter', 'windows-warp-memory-dc', 'windows-warp-trim', 'windows-xaml-d3d11', 'windows-dxcore-warp', 'windows-d2d-wic') {
+foreach ($name in 'windows-wic-png', 'windows-d3dcompiler', 'windows-warp-adapter', 'windows-warp-memory-dc', 'windows-warp-trim', 'windows-xaml-d3d11', 'windows-dxcore-warp', 'windows-d2d-wic', 'windows-d2d-wic-system') {
     $out = "build/windows-host-probes/$name"
-    zig cc -target x86_64-windows-gnu -O2 -ffreestanding -idirafter vendor/wine/include -c "dev/fixtures/$name.c" -o "$out.obj"
+    $source = $name
+    $defines = @()
+    if ($name -eq 'windows-d2d-wic-system') {
+        $source = 'windows-d2d-wic'
+        $defines = @('-DEXECUTE_PROBE_SYSTEM_DXGI')
+    }
+    zig cc -target x86_64-windows-gnu -O2 -ffreestanding -idirafter vendor/wine/include @defines -c "dev/fixtures/$source.c" -o "$out.obj"
     if ($LASTEXITCODE -ne 0) { throw "Couldn't compile $name" }
     zig lld-link /machine:x64 /subsystem:console /nodefaultlib /entry:start "/out:$out.exe" "$out.obj" "$sdkLib/kernel32.lib"
     if ($LASTEXITCODE -ne 0) { throw "Couldn't link $name" }
@@ -55,4 +62,5 @@ node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/wind
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-xaml-d3d11.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-dxcore-warp.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-d2d-wic.exe 42
+node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-d2d-wic-system.exe 42
 ```

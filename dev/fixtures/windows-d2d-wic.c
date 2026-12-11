@@ -15,6 +15,12 @@ static void require_success(HRESULT result, DWORD phase)
 
 void start(void)
 {
+#ifdef EXECUTE_PROBE_SYSTEM_DXGI
+    HMODULE warp=load_system_library(L"d3d10warp.dll");
+    if (!warp) ExitProcess(0x0b000000|GetLastError());
+    HMODULE dxgi=load_system_library(L"dxgi.dll");
+    if (!dxgi) ExitProcess(0x0c000000|GetLastError());
+#endif
     HMODULE codec=load_system_library(L"WindowsCodecs.dll"), d2d=load_system_library(L"d2d1.dll");
     if (!codec || !d2d) ExitProcess(0x01000000|GetLastError());
     imaging_factory_fn get_imaging=(void *)GetProcAddress(codec,"WICCreateImagingFactory_Proxy");
@@ -58,5 +64,9 @@ void start(void)
     IWICImagingFactory_Release(imaging);
     FreeLibrary(d2d);
     FreeLibrary(codec);
+#ifdef EXECUTE_PROBE_SYSTEM_DXGI
+    FreeLibrary(dxgi);
+    FreeLibrary(warp);
+#endif
     ExitProcess(42);
 }
