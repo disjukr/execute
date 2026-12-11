@@ -6,6 +6,35 @@ static LONG enable_mouse_in_pointer=-1;
 #undef ReadNoFence
 #undef RtlSetLastWin32Error
 
+/* Thread promotion does not change IsMouseInPointerEnabled's process flag. */
+static LONG thread_mouse_in_pointer_tls;
+
+BOOL WINAPI EnableMouseInPointerForThread(void)
+{
+    DWORD error=GetLastError();
+    LONG slot=InterlockedCompareExchange(&thread_mouse_in_pointer_tls,0,0);
+    if (!slot) {
+        DWORD index=TlsAlloc();
+        if (index==TLS_OUT_OF_INDEXES) return FALSE;
+        slot=InterlockedCompareExchange(&thread_mouse_in_pointer_tls,index+1,0);
+        if (slot) TlsFree(index);
+        else slot=index+1;
+    }
+    if (!TlsSetValue(slot-1,(void *)1)) return FALSE;
+    SetLastError(error);
+    return TRUE;
+}
+
+static BOOL thread_mouse_in_pointer_enabled(void)
+{
+    LONG slot=InterlockedCompareExchange(&thread_mouse_in_pointer_tls,0,0);
+    if (!slot) return FALSE;
+    DWORD error=GetLastError();
+    BOOL enabled=TlsGetValue(slot-1)!=NULL;
+    SetLastError(error);
+    return enabled;
+}
+
 static SRWLOCK pointer_info_lock=SRWLOCK_INIT;
 static POINTER_INFO last_mouse_pointer;
 static DWORD last_mouse_pointer_thread;
@@ -163,7 +192,7 @@ UINT WINAPI GetRawInputDeviceList(RAWINPUTDEVICELIST *devices,UINT *count,UINT s
 
 static void dispatch_mouse_pointer(const MSG *msg)
 {
-    if (!IsMouseInPointerEnabled()) return;
+    if (!IsMouseInPointerEnabled() && !thread_mouse_in_pointer_enabled()) return;
     WORD flags=POINTER_MESSAGE_FLAG_INRANGE;
     const WORD buttons=pointer_buttons_from_mouse_buttons(LOWORD(msg->wParam));
     if (buttons) flags|=buttons|POINTER_MESSAGE_FLAG_INCONTACT;

@@ -73,8 +73,25 @@ void start(void)
     POINTER_INPUT_TYPE type;
     POINTER_INFO info;
     if (IsMouseInPointerEnabled() || !GetPointerType(1,&type) || type!=PT_MOUSE || GetPointerInfo(1,&info)) ExitProcess(1);
-    if (!EnableMouseInPointer(TRUE) || !IsMouseInPointerEnabled() || !EnableMouseInPointer(TRUE)) ExitProcess(2);
-    if (EnableMouseInPointer(FALSE) || GetLastError()!=ERROR_ACCESS_DENIED) ExitProcess(3);
+    const WCHAR *command=GetCommandLineW();
+    const WCHAR flag[]=L" --thread-pointer";
+    UINT length=0;
+    while (command[length]) ++length;
+    BOOL thread=length>=ARRAYSIZE(flag)-1;
+    if (thread) {
+        const WCHAR *tail=command+length-(ARRAYSIZE(flag)-1);
+        for (UINT i=0;i<ARRAYSIZE(flag)-1;++i) if (tail[i]!=flag[i]) thread=FALSE;
+    }
+    if (thread) {
+        BOOL (WINAPI *enable_thread)(void)=(void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),(LPCSTR)2561);
+        if (!EnableMouseInPointer(FALSE) || !enable_thread) ExitProcess(14);
+        SetLastError(123);
+        if (!enable_thread() || IsMouseInPointerEnabled() || !enable_thread() || GetLastError()!=123)
+            ExitProcess(15);
+    } else {
+        if (!EnableMouseInPointer(TRUE) || !IsMouseInPointerEnabled() || !EnableMouseInPointer(TRUE)) ExitProcess(2);
+        if (EnableMouseInPointer(FALSE) || GetLastError()!=ERROR_ACCESS_DENIED) ExitProcess(3);
+    }
     HINSTANCE inst=GetModuleHandleW(NULL);
     WNDCLASSW class={.lpfnWndProc=proc,.hInstance=inst,.lpszClassName=L"MousePromotion"};
     if (!RegisterClassW(&class)) ExitProcess(4);

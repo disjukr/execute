@@ -46,7 +46,8 @@ try {
   };
   const args = mode.has("purecall") ? ["--ucrt-purecall"] :
     mode.has("fail-fast") ? ["--ro-fail-fast"] :
-    mode.has("stowed-fail-fast") ? ["--ro-stowed-fail-fast"] : webgl ? ["G"] : [];
+    mode.has("stowed-fail-fast") ? ["--ro-stowed-fail-fast"] :
+    mode.get("pointer-devices") === "thread" ? ["--thread-pointer"] : webgl ? ["G"] : [];
   let rootPid, rootExit;
   const exit = await runExecutable({path,args}, {
     assetsURL: "../assets/", display: document.querySelector("main"),
