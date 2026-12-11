@@ -1078,6 +1078,7 @@ UINT WINAPI GetACP(void) { return ANSI_CP; }
 UINT WINAPI GetOEMCP(void) { return 437; }
 
 static const CPTABLEINFO *get_codepage_table(UINT codepage);
+__declspec(dllimport) NTSTATUS WINAPI RtlUTF8ToUnicodeN(WCHAR *,DWORD,DWORD *,const char *,DWORD);
 #include "wine-kernelbase-codepage.inc"
 
 static const CPTABLEINFO *get_codepage_table(UINT codepage)
@@ -1099,10 +1100,14 @@ static const CPTABLEINFO *get_codepage_table(UINT codepage)
 
 int WINAPI MultiByteToWideChar(UINT cp,DWORD flags,LPCCH src,int len,LPWSTR dst,int capacity)
 {
-    if ((cp!=CP_ACP && cp!=ANSI_CP) || flags || !src || !len || len < -1 || capacity<0 || (capacity && !dst)) {
+    if ((cp!=CP_ACP && cp!=ANSI_CP && cp!=CP_UTF8) || !src || !len || len < -1 || capacity<0 || (capacity && !dst)) {
         resource_error(ERROR_INVALID_PARAMETER); return 0;
     }
+    if (flags & ~(cp==CP_UTF8 ? MB_ERR_INVALID_CHARS : 0)) {
+        resource_error(ERROR_INVALID_FLAGS); return 0;
+    }
     if (len==-1) { len=1; while (src[len-1]) ++len; }
+    if (cp==CP_UTF8) return mbstowcs_utf8(flags,src,len,dst,capacity);
     CPTABLEINFO info;
     init_codepage_table(ansi_table,&info);
     unsigned need=cp_mbstowcs_size(&info,src,len);
@@ -1222,17 +1227,18 @@ void *memcpy(void *dst,const void *src,size_t n)
 int WINAPI WideCharToMultiByte(UINT cp,DWORD flags,LPCWCH src,int len,LPSTR dst,int capacity,
                                LPCCH fallback,LPBOOL used)
 {
-    if ((cp && cp!=ANSI_CP) || flags || !src || !len || len < -1 || capacity<0 || (capacity && !dst) || fallback) {
+    if ((cp && cp!=ANSI_CP && cp!=CP_UTF8) || !src || !len || len < -1 || capacity<0 ||
+        (capacity && !dst) || (cp==CP_UTF8 && (fallback || used))) {
         resource_error(ERROR_INVALID_PARAMETER); return 0;
     }
+    if (flags & ~(cp==CP_UTF8 ? WC_ERR_INVALID_CHARS : WC_NO_BEST_FIT_CHARS)) {
+        resource_error(ERROR_INVALID_FLAGS); return 0;
+    }
     if (len==-1) len=wide_length(src)+1;
+    if (cp==CP_UTF8) return wcstombs_utf8(flags,src,len,dst,capacity,NULL,NULL);
     CPTABLEINFO info;
     init_codepage_table(ansi_table,&info);
-    unsigned need=cp_wcstombs_size(&info,src,len);
-    if (!capacity) return need;
-    if ((unsigned)capacity<need) { resource_error(ERROR_INSUFFICIENT_BUFFER); return 0; }
-    if (used) *used=FALSE;
-    return cp_wcstombs(&info,dst,capacity,src,len);
+    return wcstombs_codepage(&info,flags,src,len,dst,capacity,fallback,used);
 }
 
 LPSTR WINAPI GetCommandLineA(void)

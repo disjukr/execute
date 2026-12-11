@@ -6,6 +6,27 @@
 #include <rpc.h>
 #include <wincrypt.h>
 
+static void check_utf8_conversion(void)
+{
+    const WCHAR text[]={'A',0xd83d,0xde00,0};
+    WCHAR result[4];
+    char bytes[6];
+    BOOL used=FALSE;
+    if (WideCharToMultiByte(CP_UTF8,WC_NO_BEST_FIT_CHARS,text,-1,NULL,0,NULL,NULL) ||
+        GetLastError()!=ERROR_INVALID_FLAGS ||
+        WideCharToMultiByte(CP_UTF8,0,text,-1,NULL,0,NULL,NULL)!=6 ||
+        WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text,-1,bytes,6,NULL,NULL)!=6 ||
+        bytes[0]!='A' || (BYTE)bytes[1]!=0xf0 || (BYTE)bytes[4]!=0x80 || bytes[5] ||
+        MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,bytes,-1,result,4)!=4 ||
+        result[0]!='A' || result[1]!=text[1] || result[2]!=text[2] || result[3]) ExitProcess(140);
+    if (WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text+1,1,NULL,0,NULL,NULL) ||
+        GetLastError()!=ERROR_NO_UNICODE_TRANSLATION ||
+        MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,"\xc0",1,NULL,0) ||
+        GetLastError()!=ERROR_NO_UNICODE_TRANSLATION) ExitProcess(141);
+    if (WideCharToMultiByte(CP_ACP,WC_NO_BEST_FIT_CHARS,text,3,bytes,6,"!",&used)!=3 ||
+        !used || bytes[0]!='A' || bytes[1]!='!' || bytes[2]!='!') ExitProcess(142);
+}
+
 static FARPROC required(HMODULE module,const char *name)
 {
     FARPROC proc=GetProcAddress(module,name);
@@ -203,6 +224,7 @@ static void check_wine_imports(void)
         InterlockedPopEntrySList(&list)!=&first || QueryDepthSList(&list)) ExitProcess(69);
     HMODULE base=GetModuleHandleW(L"kernelbase.dll"), kernel32=GetModuleHandleW(L"kernel32.dll");
     check_ui_languages(base);
+    check_utf8_conversion();
     check_geo_info(base);
     check_power_requests();
     check_nls_search();
