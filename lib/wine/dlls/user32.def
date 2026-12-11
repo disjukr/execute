@@ -267,3 +267,4 @@ ScheduleDispatchNotification=NtUserScheduleDispatchNotification @2582 NONAME
 GetDisplayConfigBufferSizes @257
 QueryDisplayConfig @258
 ChangeWindowMessageFilter @259
+SendNotifyMessageW @260
