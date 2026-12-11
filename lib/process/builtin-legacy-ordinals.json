@@ -414,7 +414,8 @@
     ["OpenFileMappingW","kernelbase.OpenFileMappingW"],
     ["IdnToAscii","kernelbase.IdnToAscii"],
     ["IdnToUnicode","kernelbase.IdnToUnicode"],
-    ["IdnToNameprepUnicode","kernelbase.IdnToNameprepUnicode"]
+    ["IdnToNameprepUnicode","kernelbase.IdnToNameprepUnicode"],
+    ["SignalObjectAndWait","kernelbase.SignalObjectAndWait"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -769,7 +770,8 @@
     ["RtlNumberGenericTableElementsAvl","code"],
     ["RtlIsGenericTableEmptyAvl","code"],
     ["RtlLogUnexpectedCodepath","code"],
-    ["NtQueryWnfStateData","code"]
+    ["NtQueryWnfStateData","code"],
+    ["NtSignalAndWaitForSingleObject","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

@@ -4,6 +4,48 @@ static DWORD WINAPI signal_wait_target(void *event)
     return SetEvent(event) ? 0 : 1;
 }
 
+static DWORD WINAPI wait_and_reply(void *context)
+{
+    const HANDLE *events=context;
+    return WaitForSingleObject(events[0],3000)==WAIT_OBJECT_0 && SetEvent(events[1]) ? 0 : 1;
+}
+
+static void check_signal_and_wait(HMODULE kernel,HMODULE ntdll,HANDLE *events)
+{
+    DWORD (WINAPI *signal_wait)(HANDLE,HANDLE,DWORD,BOOL)=
+        (void *)GetProcAddress(kernel,"SignalObjectAndWait");
+    LONG (WINAPI *native_signal_wait)(HANDLE,HANDLE,BOOLEAN,const LARGE_INTEGER *)=
+        (void *)GetProcAddress(ntdll,"NtSignalAndWaitForSingleObject");
+    if (!signal_wait || !native_signal_wait) ExitProcess(546);
+    if (signal_wait(events[0],NULL,0,FALSE)!=WAIT_FAILED || GetLastError()!=ERROR_INVALID_HANDLE ||
+        WaitForSingleObject(events[0],0)!=WAIT_TIMEOUT ||
+        signal_wait(NULL,events[0],0,FALSE)!=WAIT_FAILED || GetLastError()!=ERROR_INVALID_HANDLE)
+        ExitProcess(547);
+
+    SetLastError(0x1234);
+    if (signal_wait(events[0],events[0],0,FALSE)!=WAIT_OBJECT_0 || GetLastError()!=0x1234 ||
+        WaitForSingleObject(events[0],0)!=WAIT_TIMEOUT)
+        ExitProcess(548);
+    if (signal_wait(events[0],events[1],0,FALSE)!=WAIT_TIMEOUT ||
+        WaitForSingleObject(events[0],0)!=WAIT_OBJECT_0)
+        ExitProcess(549);
+
+    HANDLE thread=CreateThread(NULL,0,wait_and_reply,events,0,NULL);
+    DWORD code=1;
+    LARGE_INTEGER deadline={.QuadPart=-30000000};
+    if (!thread || native_signal_wait(events[0],events[1],TRUE,&deadline)!=WAIT_OBJECT_0 ||
+        WaitForSingleObject(thread,3000)!=WAIT_OBJECT_0 || !GetExitCodeThread(thread,&code) || code ||
+        WaitForSingleObject(events[0],0)!=WAIT_TIMEOUT || WaitForSingleObject(events[1],0)!=WAIT_TIMEOUT ||
+        !CloseHandle(thread))
+        ExitProcess(550);
+
+    HANDLE semaphore=CreateSemaphoreExW(NULL,1,1,NULL,0,SEMAPHORE_ALL_ACCESS);
+    if (!semaphore || !SetEvent(events[1]) ||
+        signal_wait(semaphore,events[1],0,FALSE)!=WAIT_FAILED || GetLastError()!=ERROR_TOO_MANY_POSTS ||
+        WaitForSingleObject(events[1],0)!=WAIT_OBJECT_0 || !CloseHandle(semaphore))
+        ExitProcess(551);
+}
+
 static void check_multiwait(void)
 {
     HMODULE kernel=GetModuleHandleW(L"kernel32.dll"), ntdll=GetModuleHandleW(L"ntdll.dll");
@@ -27,6 +69,7 @@ static void check_multiwait(void)
     const LARGE_INTEGER immediate={.QuadPart=0};
     const HANDLE pseudo=GetCurrentThread();
     if (wait_native(1,&pseudo,1,FALSE,&immediate)!=(LONG)0xc0000008 ||
-        wait_native(ARRAYSIZE(handles),handles,1,FALSE,&immediate)!=WAIT_TIMEOUT ||
-        !CloseHandle(handles[0]) || !CloseHandle(handles[1])) ExitProcess(166);
+        wait_native(ARRAYSIZE(handles),handles,1,FALSE,&immediate)!=WAIT_TIMEOUT) ExitProcess(166);
+    check_signal_and_wait(kernel,ntdll,handles);
+    if (!CloseHandle(handles[0]) || !CloseHandle(handles[1])) ExitProcess(166);
 }

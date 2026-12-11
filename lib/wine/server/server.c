@@ -290,18 +290,30 @@ EXPORT("waitPair") unsigned wait_pair(unsigned tid, unsigned changed, unsigned o
 static obj_handle_t multiple_wait_handles[MAXIMUM_WAIT_OBJECTS];
 EXPORT("multipleWaitHandles") obj_handle_t *get_multiple_wait_handles(void) { return multiple_wait_handles; }
 
-EXPORT("waitMultiple") unsigned wait_multiple(unsigned tid,unsigned count,unsigned all,
+EXPORT("waitMultiple") unsigned wait_multiple(unsigned tid,unsigned count,unsigned mode,
                                              unsigned alertable,timeout_t timeout)
 {
     current=get_ptid_entry(tid);
     if (!current) return STATUS_INVALID_CID;
     if (!count || count>MAXIMUM_WAIT_OBJECTS) return STATUS_INVALID_PARAMETER_1;
+    if (mode>NATIVE_WAIT_SIGNAL_AND_WAIT ||
+        (mode==NATIVE_WAIT_SIGNAL_AND_WAIT && count!=2)) return STATUS_INVALID_PARAMETER;
     clear_error();
-    union select_op op={.wait={.op=all ? SELECT_WAIT_ALL : SELECT_WAIT}};
-    memcpy(op.wait.handles,multiple_wait_handles,count*sizeof(obj_handle_t));
+    union select_op op;
+    data_size_t size;
+    if (mode==NATIVE_WAIT_SIGNAL_AND_WAIT) {
+        if (!multiple_wait_handles[0]) return STATUS_INVALID_HANDLE;
+        op.signal_and_wait.op=SELECT_SIGNAL_AND_WAIT;
+        op.signal_and_wait.signal=multiple_wait_handles[0];
+        op.signal_and_wait.wait=multiple_wait_handles[1];
+        size=sizeof(op.signal_and_wait);
+    } else {
+        op.wait.op=mode==NATIVE_WAIT_ALL ? SELECT_WAIT_ALL : SELECT_WAIT;
+        memcpy(op.wait.handles,multiple_wait_handles,count*sizeof(obj_handle_t));
+        size=offsetof(union select_op,wait.handles)+count*sizeof(obj_handle_t);
+    }
     const abstime_t deadline=timeout==TIMEOUT_INFINITE ? TIMEOUT_INFINITE : timeout_to_abstime(timeout);
-    select_on(&op,offsetof(union select_op,wait.handles)+count*sizeof(obj_handle_t),1,
-              SELECT_INTERRUPTIBLE|(alertable ? SELECT_ALERTABLE : 0),deadline);
+    select_on(&op,size,1,SELECT_INTERRUPTIBLE|(alertable ? SELECT_ALERTABLE : 0),deadline);
     return get_error();
 }
 EXPORT("waitStartup") unsigned wait_startup(unsigned parent, unsigned handle)

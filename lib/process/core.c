@@ -642,7 +642,18 @@ static uint32_t native_wait_single(uint64_t handle, uint8_t alertable, uintptr_t
 }
 
 __attribute__((import_module("browser"),import_name("nativeWaitMultiple")))
-unsigned native_wait_multiple(unsigned count,const uint32_t *handles,unsigned wait_all,unsigned alertable,int64_t timeout);
+unsigned native_wait_multiple(unsigned count,const uint32_t *handles,unsigned mode,unsigned alertable,int64_t timeout);
+
+static uint32_t wait_on_native_handles(unsigned count,const uint32_t *objects,unsigned mode,
+                                      unsigned alertable,uintptr_t timeout)
+{
+    int64_t deadline=INT64_MAX;
+    if (timeout) {
+        if (!guest_can_access(timeout,8,READ)) return 0xc0000005;
+        guest_read(&deadline,timeout,8);
+    }
+    return native_wait_multiple(count,objects,mode,alertable,deadline);
+}
 
 static uint32_t wait_for_native_objects(unsigned count,uintptr_t handles,unsigned type,unsigned alertable,
                                         uintptr_t timeout)
@@ -657,12 +668,15 @@ static uint32_t wait_for_native_objects(unsigned count,uintptr_t handles,unsigne
         if (guest_handles[i]>=0xfffffffau) return 0xc0000008;
         objects[i]=guest_handles[i];
     }
-    int64_t deadline=INT64_MAX;
-    if (timeout) {
-        if (!guest_can_access(timeout,8,READ)) return 0xc0000005;
-        guest_read(&deadline,timeout,8);
-    }
-    return native_wait_multiple(count,objects,type==0,alertable,deadline);
+    return wait_on_native_handles(count,objects,type==0 ? NATIVE_WAIT_ALL : NATIVE_WAIT_ANY,alertable,timeout);
+}
+
+static uint32_t signal_and_wait_for_native_object(uint64_t signal,uint64_t wait,unsigned alertable,uintptr_t timeout)
+{
+    if (!signal || signal>UINT32_MAX || (wait>UINT32_MAX && wait<UINT64_MAX-1))
+        return 0xc0000008;
+    const uint32_t objects[]={signal,wait};
+    return wait_on_native_handles(2,objects,NATIVE_WAIT_SIGNAL_AND_WAIT,alertable,timeout);
 }
 WINE_IMPORT("RtlEnterCriticalSection") unsigned enter_cs(uintptr_t);
 WINE_IMPORT("RtlLeaveCriticalSection") unsigned leave_cs(uintptr_t);
@@ -3182,6 +3196,9 @@ static int step(int allow_breakpoint_dispatch) {
     case NT_WAIT_MULTIPLE:
         regs.gpr[0]=wait_for_native_objects(regs.gpr[1],regs.gpr[2],regs.gpr[8],!!(uint8_t)regs.gpr[9],
                                             stack_argument(40));
+        break;
+    case NT_SIGNAL_AND_WAIT:
+        regs.gpr[0]=signal_and_wait_for_native_object(regs.gpr[1],regs.gpr[2],!!(uint8_t)regs.gpr[8],regs.gpr[9]);
         break;
     case NT_ALPC_IDENTIFY_CLIENT: {
         unsigned char header[ALPC_HEADER_SIZE];

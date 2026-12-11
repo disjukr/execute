@@ -414,3 +414,4 @@ FindPackagesByPackageFamily @424
 GetStagedPackagePathByFullName @425
 EnumUILanguagesW @426
 GetSystemPreferredUILanguages @427
+SignalObjectAndWait @428
