@@ -107,6 +107,7 @@ try {
   const fontFixture = fontMetricsFixture || name === 'gdi-logical-font.exe';
   if (browserFixture || fontFixture) {
     const dlls = fontFixture ? ['gdi32.dll'] : ['kernelbase.dll', 'user32.dll', 'gdi32.dll', 'dwmapi.dll', 'dcomp.dll'];
+    if (fontMetricsFixture) dlls.push('kernelbase.dll','dwrite.dll');
     if (dragFixture || shellChangeFixture) dlls.push('shell32.dll');
     await Promise.all(dlls.map(async name => {
       files[name] = new Uint8Array(await (await fetch(new URL(name, baseURL))).arrayBuffer());

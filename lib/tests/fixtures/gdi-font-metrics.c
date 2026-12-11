@@ -1,4 +1,7 @@
+#define COBJMACROS
+#define INITGUID
 #include <windows.h>
+#include <dwrite_3.h>
 
 static BYTE font_bytes[4096];
 
@@ -76,6 +79,16 @@ void start(void)
     if (AddFontResourceExW(file_font,FR_PRIVATE|FR_NOT_ENUM,NULL)!=1 ||
         EnumFontFamiliesExW(one,NULL,count_face,(LPARAM)&enumeration,0)!=1 || enumeration.callbacks ||
         AddFontResourceExW(file_font,FR_PRIVATE,NULL)!=1) ExitProcess(32);
+    HMODULE dwrite=LoadLibraryW(L"dwrite.dll");
+    HRESULT (WINAPI *create)(DWRITE_FACTORY_TYPE,REFIID,IUnknown **) =
+        (void *)GetProcAddress(dwrite,"DWriteCreateFactory");
+    IDWriteFactory7 *factory=NULL;
+    IDWriteFontSet2 *fonts=NULL;
+    IDWriteFontFace5 *face=NULL;
+    if (!create || create(DWRITE_FACTORY_TYPE_ISOLATED,&IID_IDWriteFactory7,(IUnknown **)&factory) ||
+        IDWriteFactory7_GetSystemFontSet(factory,FALSE,&fonts) || IDWriteFontSet2_GetFontCount(fonts)!=1 ||
+        IDWriteFontSet2_CreateFontFace(fonts,0,&face)) ExitProcess(37);
+    IDWriteFontSet2_Release(fonts);
     LOGFONTW filter={.lfCharSet=HANGEUL_CHARSET,.lfFaceName=L"테스트 sans"};
     if (EnumFontFamiliesExW(one,&filter,count_face,(LPARAM)&enumeration,0)!=7 ||
         enumeration.callbacks!=1 || enumeration.charsets!=2) ExitProcess(33);
@@ -100,6 +113,19 @@ void start(void)
         SelectObject(one,first)!=first || GetTextMetricsW(one,&tm) ||
         SelectObject(two,system)!=first || GetTextMetricsW(two,&tm))
         ExitProcess(29);
+    static const UINT32 points[]={0x41,0x42,0xd55c,0x1f600,0x1f601,0x110000};
+    UINT16 glyphs[ARRAYSIZE(points)];
+    if (IDWriteFontFace5_GetGlyphIndices(face,points,ARRAYSIZE(points),glyphs) ||
+        glyphs[0]!=2 || glyphs[1]!=5 || glyphs[2]!=4 || glyphs[3]!=6 || glyphs[4] || glyphs[5] ||
+        !IDWriteFontFace5_HasCharacter(face,0x1f600) || IDWriteFontFace5_HasCharacter(face,0x1f601) ||
+        IDWriteFontFace5_GetGlyphIndices(face,NULL,ARRAYSIZE(points),glyphs)!=E_INVALIDARG)
+        ExitProcess(38);
+    for (UINT i=0;i<ARRAYSIZE(points);++i) if (glyphs[i]) ExitProcess(39);
+    if (IDWriteFontFace5_Release(face) || IDWriteFactory7_GetSystemFontSet(factory,FALSE,&fonts) ||
+        IDWriteFontSet2_GetFontCount(fonts)) ExitProcess(40);
+    IDWriteFontSet2_Release(fonts);
+    IDWriteFactory7_Release(factory);
+    FreeLibrary(dwrite);
 
     HANDLE file=CreateFileW(L"C:\\Fixture\\ExecuteMetrics.ttf",GENERIC_READ,FILE_SHARE_READ,
                             NULL,OPEN_EXISTING,0,NULL);

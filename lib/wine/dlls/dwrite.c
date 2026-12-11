@@ -90,8 +90,8 @@ static HRESULT create_name(const WCHAR *name,LANGID language,IDWriteLocalizedStr
 }
 
 struct dwritefactory { IDWriteFactory7 IDWriteFactory7_iface; LONG refcount; };
-struct font_set { IDWriteFontSet2 iface; LONG refs; struct dwrite_font_snapshot *rows; UINT count; };
-struct font_face { IDWriteFontFace5 iface; LONG refs; struct dwrite_font_snapshot row; };
+struct font_set { IDWriteFontSet2 iface; LONG refs; struct dwrite_font_entry *rows; UINT count; };
+struct font_face { IDWriteFontFace5 iface; LONG refs; struct font_set *set; const struct dwrite_font_entry *row; };
 static IDWriteFactory7 *shared_factory;
 static const IDWriteFactory7Vtbl factory_vtable;
 static const IDWriteFontSet2Vtbl set_vtable;
@@ -119,7 +119,9 @@ static ULONG WINAPI factory_release(IDWriteFactory7 *iface)
 
 #include "wine-dwrite-factory.inc"
 
-__declspec(dllimport) HRESULT WINAPI ExecuteSnapshotFontSet(struct dwrite_font_snapshot **,UINT *);
+__declspec(dllimport) HRESULT WINAPI ExecuteRetainFontSet(struct dwrite_font_entry **,UINT *);
+__declspec(dllimport) void WINAPI ExecuteReleaseFontSet(struct dwrite_font_entry *,UINT);
+__declspec(dllimport) UINT16 WINAPI ExecuteFontGlyphIndex(const struct registered_font_resource *,UINT32);
 
 static ULONG WINAPI set_addref(IDWriteFontSet2 *iface)
 {
@@ -130,7 +132,7 @@ static ULONG WINAPI set_release(IDWriteFontSet2 *iface)
     struct font_set *set=(void *)iface;
     ULONG refs=InterlockedDecrement(&set->refs);
     if (!refs) {
-        release(set->rows);
+        ExecuteReleaseFontSet(set->rows,set->count);
         release(set);
     }
     return refs;
@@ -159,9 +161,10 @@ static HRESULT WINAPI select_face(IDWriteFontSet2 *iface,UINT32 index,IDWriteFon
     if (!face) return E_OUTOFMEMORY;
     face->iface.lpVtbl=&face_vtable;
     face->refs=1;
-    const BYTE *source=(const BYTE *)&set->rows[index];
-    BYTE *destination=(BYTE *)&face->row;
-    for (UINT i=0;i<sizeof(face->row);i++) destination[i]=source[i];
+    /* The set holds the immutable registration across RemoveFontResourceExW. */
+    face->set=set;
+    face->row=&set->rows[index];
+    set_addref(iface);
     *out=&face->iface;
     return S_OK;
 }
@@ -171,8 +174,13 @@ static ULONG WINAPI face_addref(IDWriteFontFace5 *iface)
 }
 static ULONG WINAPI face_release(IDWriteFontFace5 *iface)
 {
-    ULONG refs=InterlockedDecrement(&((struct font_face *)iface)->refs);
-    if (!refs) release(iface);
+    struct font_face *face=(void *)iface;
+    ULONG refs=InterlockedDecrement(&face->refs);
+    if (!refs)
+    {
+        set_release(&face->set->iface);
+        release(face);
+    }
     return refs;
 }
 static HRESULT WINAPI face_query(IDWriteFontFace5 *iface,REFIID iid,void **out)
@@ -188,12 +196,12 @@ static HRESULT WINAPI face_query(IDWriteFontFace5 *iface,REFIID iid,void **out)
 }
 static HRESULT WINAPI family_names(IDWriteFontFace5 *iface,IDWriteLocalizedStrings **names)
 {
-    const struct dwrite_font_snapshot *row=&((struct font_face *)iface)->row;
+    const struct dwrite_font_snapshot *row=&((struct font_face *)iface)->row->metadata;
     return create_name(row->family,row->family_language,names);
 }
 static HRESULT WINAPI face_names(IDWriteFontFace5 *iface,IDWriteLocalizedStrings **names)
 {
-    const struct dwrite_font_snapshot *row=&((struct font_face *)iface)->row;
+    const struct dwrite_font_snapshot *row=&((struct font_face *)iface)->row->metadata;
     return create_name(row->style,row->style_language,names);
 }
 static DWRITE_FONT_FACE_TYPE WINAPI face_type(IDWriteFontFace5 *iface)
@@ -202,19 +210,19 @@ static DWRITE_FONT_FACE_TYPE WINAPI face_type(IDWriteFontFace5 *iface)
 }
 static UINT16 WINAPI face_glyph_count(IDWriteFontFace5 *iface)
 {
-    return ((struct font_face *)iface)->row.glyph_count;
+    return ((struct font_face *)iface)->row->metadata.glyph_count;
 }
 static DWRITE_FONT_WEIGHT WINAPI face_weight(IDWriteFontFace5 *iface)
 {
-    return ((struct font_face *)iface)->row.weight;
+    return ((struct font_face *)iface)->row->metadata.weight;
 }
 static DWRITE_FONT_STRETCH WINAPI face_stretch(IDWriteFontFace5 *iface)
 {
-    return ((struct font_face *)iface)->row.stretch;
+    return ((struct font_face *)iface)->row->metadata.stretch;
 }
 static DWRITE_FONT_STYLE WINAPI face_style(IDWriteFontFace5 *iface)
 {
-    return ((struct font_face *)iface)->row.italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
+    return ((struct font_face *)iface)->row->metadata.italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
 }
 
 static HRESULT create_system_fontset(IDWriteFactory7 *iface,REFIID iid,void **out)
@@ -223,7 +231,7 @@ static HRESULT create_system_fontset(IDWriteFactory7 *iface,REFIID iid,void **ou
     *out=NULL;
     struct font_set *set=allocate(1,sizeof(*set));
     if (!set) return E_OUTOFMEMORY;
-    HRESULT hr=ExecuteSnapshotFontSet(&set->rows,&set->count);
+    HRESULT hr=ExecuteRetainFontSet(&set->rows,&set->count);
     if (FAILED(hr)) {
         release(set);
         return hr;
@@ -243,10 +251,11 @@ static HRESULT WINAPI factory_system_set1(IDWriteFactory7 *iface,BOOL remote,IDW
     return create_system_fontset(iface,&IID_IDWriteFontSet1,(void **)out);
 }
 
-/* The compact factory supports the local font inventory and face names.
+/* The compact factory supports local font inventory, face names and cmap lookup.
  * Unsupported HRESULT methods fail without entering unavailable backends. */
 static HRESULT WINAPI unsupported(void *iface) { return E_NOTIMPL; }
 static ULONG_PTR WINAPI no_value(void *iface) { return 0; }
 static void WINAPI no_output(void *iface) {}
 
+#include "wine-dwrite-fontface.inc"
 #include "dwrite-vtables.h"
