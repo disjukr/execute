@@ -2789,6 +2789,10 @@ static int step(int single_slice) {
         regs.gpr[0]=query_registry_data(0,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
                                       stack_argument(40),stack_argument(48));
         break;
+    case NT_ENUM_REG_KEY:
+        regs.gpr[0]=query_registry_data(3,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+                                      stack_argument(40),stack_argument(48));
+        break;
     case NT_QUERY_REG_KEY:
         regs.gpr[0]=query_registry_data(1,regs.gpr[1],0,regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
         break;

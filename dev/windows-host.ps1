@@ -47,6 +47,11 @@ public static class ExecuteTestRegistry {
                                    [Out] byte[] data, ref uint size);
 
     [DllImport("advapi32.dll", CharSet=CharSet.Unicode)]
+    static extern int RegEnumKeyEx(SafeRegistryHandle key, uint index, StringBuilder name,
+                                    ref uint nameLength, IntPtr reserved, StringBuilder className,
+                                    ref uint classLength, out long lastWrite);
+
+    [DllImport("advapi32.dll", CharSet=CharSet.Unicode)]
     static extern int RegQueryInfoKey(SafeRegistryHandle key, StringBuilder className,
                                      ref uint classLength, IntPtr reserved, out uint subkeys,
                                      out uint maxSubkeyName, out uint maxSubkeyClass,
@@ -66,6 +71,24 @@ public static class ExecuteTestRegistry {
             if (status == 259) return null;
             if (status != 0) throw new Win32Exception(status);
             return new { name = name.ToString(), type = type, bytes = Convert.ToBase64String(data, 0, (int)size) };
+        }
+    }
+
+    public static object EnumerateKey(string hive, string path, int view, uint index) {
+        using (var root = RegistryKey.OpenBaseKey((RegistryHive)Enum.Parse(typeof(RegistryHive), hive),
+                                                  view == 32 ? RegistryView.Registry32 : RegistryView.Registry64))
+        using (var key = path.Length == 0 ? root : root.OpenSubKey(path, false)) {
+            if (key == null) return null;
+            var name = new StringBuilder(16384);
+            var className = new StringBuilder(16384);
+            uint nameLength = (uint)name.Capacity, classLength = (uint)className.Capacity;
+            long lastWrite;
+            int status = RegEnumKeyEx(key.Handle, index, name, ref nameLength, IntPtr.Zero,
+                                      className, ref classLength, out lastWrite);
+            if (status == 259) return null;
+            if (status != 0) throw new Win32Exception(status);
+            return new { name = name.ToString(), className = className.ToString(),
+                lastWriteTime = lastWrite.ToString(System.Globalization.CultureInfo.InvariantCulture) };
         }
     }
 
@@ -267,6 +290,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         $result = switch ($message.operation) {
             'registry' { [ExecuteTestRegistry]::Query($message.hive, $message.path, $message.view, $message.name, $message.read) }
             'registryEnumValue' { [ExecuteTestRegistry]::EnumerateValue($message.hive, $message.path, $message.view, $message.index) }
+            'registryEnumKey' { [ExecuteTestRegistry]::EnumerateKey($message.hive, $message.path, $message.view, $message.index) }
             'registryQueryInfo' { [ExecuteTestRegistry]::QueryInfo($message.hive, $message.path, $message.view) }
             'registryWrite' { [ExecuteTestRegistry]::Write($message.hive, $message.path, $message.view, $message.name, $message.type, $message.bytes) }
             'packages' { Get-PackageLaunchInfo $message.exe }

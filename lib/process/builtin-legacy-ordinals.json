@@ -577,7 +577,8 @@
     ["NtFlushProcessWriteBuffers","code"],
     ["NtAlpcConnectPort","code"],
     ["NtAlpcAcceptConnectPort","code"],
-    ["NtAlpcSendWaitReceivePort","code"]
+    ["NtAlpcSendWaitReceivePort","code"],
+    ["NtEnumerateKey","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
@@ -605,6 +606,8 @@
     ["CreateProcessAsUserW","sechost.CreateProcessAsUserW"],
     ["DecryptFileW","sechost.DecryptFileW"],
     ["DuplicateEncryptionInfoFile","sechost.DuplicateEncryptionInfoFile"],
-    ["AllocateLocallyUniqueId","kernelbase.AllocateLocallyUniqueId"]
+    ["AllocateLocallyUniqueId","kernelbase.AllocateLocallyUniqueId"],
+    ["RegEnumKeyW","kernelbase.RegEnumKeyW"],
+    ["RegEnumKeyExW","kernelbase.RegEnumKeyExW"]
   ]
 }

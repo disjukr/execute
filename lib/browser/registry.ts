@@ -33,6 +33,13 @@ export interface RegistryKeyInfo {
 
 type MaybePromise<T> = T | Promise<T>;
 
+export interface RegistrySubkey {
+  name: string;
+  className: string;
+  /** Native FILETIME in 100-nanosecond units. */
+  lastWriteTime: bigint;
+}
+
 export interface ExecuteRegistry {
   /** The provider decides which keys are visible. Windows names are case-insensitive. */
   hasKey(key: RegistryKey, signal: AbortSignal): MaybePromise<boolean>;
@@ -49,6 +56,8 @@ export interface ExecuteRegistry {
   writeValue?(key: RegistryKey, name: string, value: RegistryValue, signal: AbortSignal): MaybePromise<void>;
   /** Return the named value at this zero-based enumeration index. */
   enumerateValue?(key: RegistryKey, index: number, signal: AbortSignal): MaybePromise<(RegistryValue & { name: string }) | undefined>;
+  /** Return the immediate child key at a zero-based enumeration index. */
+  enumerateKey?(key: RegistryKey, index: number, signal: AbortSignal): MaybePromise<RegistrySubkey | undefined>;
   /** Return metadata for this key. String lengths use UTF-16 units, data lengths use bytes. */
   queryKeyInfo?(key: RegistryKey, signal: AbortSignal): MaybePromise<RegistryKeyInfo | undefined>;
   /** Delete this key only. Reject keys that still contain subkeys. */
@@ -60,6 +69,7 @@ type Operation =
   | { op: "registryQuery"; handle: number; name: string; capacity: number; buffer?: SharedArrayBuffer }
   | { op: "registryWrite"; handle: number; name: string; type: number; bytes: Uint8Array }
   | { op: "registryEnumValue"; handle: number; index: number; buffer: SharedArrayBuffer }
+  | { op: "registryEnumKey"; handle: number; index: number; infoClass: number; buffer: SharedArrayBuffer }
   | { op: "registryQueryInfo"; handle: number; buffer: SharedArrayBuffer }
   | { op: "registryDelete"; handle: number }
   | { op: "registryClose"; handle: number };
@@ -76,8 +86,23 @@ const failure = (status: number) => ({ status, values: [] as number[] });
 const maxValueSize = 65536;
 const uint32 = (value: number) => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
 const validName = (name: string) => typeof name === "string" && name.length <= 16383 && !name.includes("\0");
+const validFileTime = (time: bigint) => typeof time === "bigint" && time>=0n && time<=0x7fffffffffffffffn;
 function writeText(view: DataView, offset: number, text: string) {
   for (let i=0;i<text.length;++i) view.setUint16(offset+2*i,text.charCodeAt(i),true);
+}
+
+function writeFullKeyInfo(info: RegistryKeyInfo, buffer: SharedArrayBuffer) {
+  if (!validName(info.className) || !validFileTime(info.lastWriteTime)) return failure(13);
+  const size = 44+2*info.className.length;
+  const values = [0,44,2*info.className.length,info.subkeyCount,2*info.maxSubkeyNameLength,
+    2*info.maxSubkeyClassLength,info.valueCount,2*info.maxValueNameLength,info.maxValueDataLength];
+  if (!values.every(uint32)) return failure(13);
+  if (size > buffer.byteLength) return failure(122);
+  const view = new DataView(buffer,0,size);
+  view.setBigUint64(0,info.lastWriteTime,true);
+  values.forEach((n,i)=>view.setUint32(8+i*4,n,true));
+  writeText(view,44,info.className);
+  return ok([size]);
 }
 
 export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
@@ -172,17 +197,41 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
         const info = await provider.queryKeyInfo({ ...base }, signal);
         if (!live()) return failure(5);
         if (!info) return failure(2);
-        if (!validName(info.className) || typeof info.lastWriteTime !== "bigint" ||
-            info.lastWriteTime < 0n || info.lastWriteTime > 0x7fffffffffffffffn) return failure(13);
-        const size = 44+2*info.className.length;
-        const values = [0,44,2*info.className.length,info.subkeyCount,2*info.maxSubkeyNameLength,
-          2*info.maxSubkeyClassLength,info.valueCount,2*info.maxValueNameLength,info.maxValueDataLength];
-        if (!values.every(uint32)) return failure(13);
-        if (size > req.buffer.byteLength) return failure(122);
-        const view = new DataView(req.buffer,0,size);
-        view.setBigUint64(0,info.lastWriteTime,true);
-        values.forEach((n,i)=>view.setUint32(8+i*4,n,true));
-        writeText(view,44,info.className);
+        return writeFullKeyInfo(info,req.buffer);
+      }
+      if (req.op === "registryEnumKey") {
+        if (!provider.enumerateKey) return failure(50);
+        if (opened && !(opened.access & 8)) return failure(5); // KEY_ENUMERATE_SUB_KEYS
+        if (!uint32(req.index) || ![0,1,2].includes(req.infoClass)) return failure(87);
+        if (req.index>0x7fffffff) return failure(259);
+        const child=await provider.enumerateKey({ ...base },req.index,signal);
+        if (!live()) return failure(5);
+        if (!child) return failure(259);
+        if (!validName(child.name) || !child.name || child.name.includes("\\") ||
+            !validName(child.className) || !validFileTime(child.lastWriteTime)) return failure(13);
+        if (req.infoClass===2) {
+          if (!provider.queryKeyInfo) return failure(50);
+          const path=[base.path,child.name].filter(Boolean).join("\\");
+          if (path.length>16383) return failure(87);
+          const info=await provider.queryKeyInfo({...base,path},signal);
+          if (!live()) return failure(5);
+          return info ? writeFullKeyInfo(info,req.buffer) : failure(2);
+        }
+        const node=req.infoClass===1;
+        const header=node ? 24 : 16;
+        const nameSize=2*child.name.length,classSize=node ? 2*child.className.length : 0;
+        const size=header+nameSize+classSize;
+        if (size>req.buffer.byteLength) return failure(122);
+        const view=new DataView(req.buffer,0,size);
+        view.setBigUint64(0,child.lastWriteTime,true);
+        view.setUint32(8,0,true);
+        if (node) {
+          view.setUint32(12,classSize ? header+nameSize : 0xffffffff,true);
+          view.setUint32(16,classSize,true);
+        }
+        view.setUint32(header-4,nameSize,true);
+        writeText(view,header,child.name);
+        if (classSize) writeText(view,header+nameSize,child.className);
         return ok([size]);
       }
       if (req.name.length > 16383 || req.name.includes("\0")) return failure(87);

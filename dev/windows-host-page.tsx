@@ -1,7 +1,8 @@
 import { render } from "@solidjs/web";
 import { createSignal, onCleanup, onSettled, Show } from "solid-js";
 import {
-  ExecuteDesktop, type ExecuteDllSearch, type ExecuteFileSystem, type ExecuteRegistry, type LaunchSpec, type RegistryKeyInfo,
+  ExecuteDesktop, type ExecuteDllSearch, type ExecuteFileSystem, type ExecuteRegistry, type LaunchSpec,
+  type RegistryKeyInfo, type RegistrySubkey,
 } from "@disjukr/execute";
 import "@disjukr/execute/style.css";
 import "../src/style.css";
@@ -119,6 +120,11 @@ function HostTest() {
           const response = await post("registry/enumerate-value",JSON.stringify({ ...key,index }),signal);
           const value = await response!.json() as { name:string; type:number; bytes:string } | null;
           return value ? { ...value,bytes:Uint8Array.fromBase64(value.bytes) } : undefined;
+        },
+        async enumerateKey(key,index,signal) {
+          const response = await post("registry/enumerate-key",JSON.stringify({ ...key,index }),signal);
+          const data = await response!.json() as (Omit<RegistrySubkey,"lastWriteTime"> & { lastWriteTime:string }) | null;
+          return data ? { ...data,lastWriteTime:BigInt(data.lastWriteTime) } : undefined;
         },
         async queryKeyInfo(key,signal) {
           const response = await post("registry/key-info",JSON.stringify(key),signal);

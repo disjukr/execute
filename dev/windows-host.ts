@@ -292,7 +292,7 @@ export function windowsHostPlugin(): Plugin {
               roamingFolder: pkg.roamingFolder ? drivePath(pkg.roamingFolder) : undefined,
             } : undefined,
           };
-        } else if (["registry/key", "registry/value", "registry/enumerate-value", "registry/key-info", "registry/write"].includes(operation)) {
+        } else if (["registry/key", "registry/value", "registry/enumerate-value", "registry/enumerate-key", "registry/key-info", "registry/write"].includes(operation)) {
           const write = operation === "registry/write";
           const { hive, path, view, name, type, bytes, index } = await json(req, write ? 131072 : 65536);
           const mapped = typeof hive === "string" ? hives.get(hive) : undefined;
@@ -314,10 +314,13 @@ export function windowsHostPlugin(): Plugin {
             res.end();
             return;
           }
-          if (operation === "registry/enumerate-value") {
+          if (operation === "registry/enumerate-value" || operation === "registry/enumerate-key") {
             if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index > 0xffffffff)
-              throw new HttpError(400, "Invalid registry value index");
-            data = await helper.request({ operation:"registryEnumValue", hive:mapped, path:key, view, index });
+              throw new HttpError(400, "Invalid registry enumeration index");
+            data = await helper.request({
+              operation:operation === "registry/enumerate-key" ? "registryEnumKey" : "registryEnumValue",
+              hive:mapped, path:key, view, index,
+            });
           } else if (operation === "registry/key-info") {
             data = await helper.request({ operation:"registryQueryInfo", hive:mapped, path:key, view });
           } else data = await helper.request({

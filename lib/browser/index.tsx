@@ -29,7 +29,7 @@ import type { ExecuteDllSearch } from "./dll-search";
 export type { DllSearchRequest, ExecuteDllSearch } from "./dll-search";
 import type { ExecuteNetwork } from "./network";
 import type { ExecuteRegistry } from "./registry";
-export type { ExecuteRegistry, RegistryHive, RegistryKey, RegistryKeyInfo, RegistryValue } from "./registry";
+export type { ExecuteRegistry, RegistryHive, RegistryKey, RegistryKeyInfo, RegistrySubkey, RegistryValue } from "./registry";
 export {
   memoryFileSystem,
   type ExecuteFileSystem,
