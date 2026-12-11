@@ -4,7 +4,17 @@
 #define _SHLWAPI_
 #define _CRTBLD
 #include <windows.h>
+#define StrChrNW sdk_StrChrNW
+#define StrStrNIW sdk_StrStrNIW
+#define StrCmpNCW sdk_StrCmpNCW
+#define StrCmpNICW sdk_StrCmpNICW
+#define StrCmpICW sdk_StrCmpICW
 #include <shlwapi.h>
+#undef StrChrNW
+#undef StrStrNIW
+#undef StrCmpNCW
+#undef StrCmpNICW
+#undef StrCmpICW
 #include <intshcut.h>
 #include <wininet.h>
 #include <stdbool.h>
@@ -45,7 +55,14 @@ static int url_alnum(WCHAR ch)
 #undef iswalnum
 #define iswalnum url_alnum
 #include "wine-shlwapi-url-data.inc"
+/* The guest has one locale per process. Use the same NT Unicode
+ * upcase table as the guest filesystem and registry. */
+NTSYSAPI WCHAR WINAPI RtlUpcaseUnicodeChar(WCHAR);
+#define towupper RtlUpcaseUnicodeChar
+#define GetThreadLocale GetUserDefaultLCID
 #include "wine-functions.inc"
+#undef GetThreadLocale
+#undef towupper
 
 NTSYSAPI WCHAR WINAPI RtlDowncaseUnicodeChar(WCHAR ch);
 

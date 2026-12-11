@@ -277,6 +277,17 @@ static void check_wine_imports(void)
     check_idn();
     check_wnf_subscriptions();
     check_ui_settings(FALSE);
+    const WCHAR mixed[]=L"aBc.BC";
+    WCHAR *(WINAPI *find_i)(const WCHAR *,const WCHAR *)=(void *)GetProcAddress(base,"StrStrIW");
+    WCHAR *(WINAPI *find_n)(const WCHAR *,WCHAR,UINT)=(void *)GetProcAddress(base,"StrChrNW");
+    BOOL (WINAPI *trim)(WCHAR *,const WCHAR *)=(void *)GetProcAddress(base,"StrTrimW");
+    int (WINAPI *compare_n)(const WCHAR *,const WCHAR *,int)=(void *)GetProcAddress(base,"StrCmpNICW");
+    WCHAR trimmed[]=L"  Abc  ";
+    if (!find_i || !find_n || !trim || !compare_n ||
+        find_i(mixed,L"bc")!=mixed+1 || find_n(mixed,'.',3) || find_n(mixed,'.',4)!=mixed+3 ||
+        !trim(trimmed,L" ") || trimmed[0]!='A' || trimmed[3] ||
+        compare_n(mixed,L"ABC",3) || compare_n(mixed,L"ABD",3)>=0)
+        ExitProcess(206);
     HMODULE shlwapi_search=LoadLibraryW(L"shlwapi.dll");
     WCHAR *(WINAPI *first_char)(const WCHAR *,WCHAR)=(void *)GetProcAddress(shlwapi_search,"StrChrW");
     WCHAR *(WINAPI *last_char)(const WCHAR *,const WCHAR *,WORD)=(void *)GetProcAddress(shlwapi_search,"StrRChrW");

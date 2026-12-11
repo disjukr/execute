@@ -87,4 +87,21 @@ StrDupW @1021
 StrCpyNW @1022
 StrToIntExW=wine_StrToIntExW @1023
 StrToInt64ExW=wine_StrToInt64ExW @1024
+StrChrIW @1025
+StrChrNW @1026
+StrStrW @1027
+StrPBrkW @1028
+StrCSpnW @1029
+StrTrimW @1030
+StrCmpNW @1031
+StrCmpNIW @1032
+StrCmpW @1033
+StrCmpIW @1034
+StrStrIW @1035
+StrStrNIW @1036
+StrCpyNXW @400 NONAME
+StrToIntW @1038
+StrCmpNCW @152 NONAME
+StrCmpNICW @154 NONAME
+StrCmpICW @158 NONAME
 QISearch=kernelbase.QISearch @219
