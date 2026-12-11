@@ -120,6 +120,20 @@ static WCHAR *locale_format_buffer(const WCHAR *format,SIZE_T *capacity)
 
 #include "wine-kernelbase-locale-functions.inc"
 #include "wine-kernelbase-geo.inc"
+static int locale_ansi_length(const char *text)
+{
+    int length=0;
+    while (text[length]) ++length;
+    return length;
+}
+
+static size_t locale_bounded_length(const WCHAR *text,size_t limit)
+{
+    size_t length=0;
+    while (length<limit && text[length]) ++length;
+    return length;
+}
+
 #include "wine-kernelbase-sort-functions.inc"
 #include "kernelbase-preferred-ui.h"
 

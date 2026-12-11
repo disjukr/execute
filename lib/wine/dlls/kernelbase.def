@@ -518,6 +518,10 @@ InitializeSecurityDescriptor=execute_InitializeSecurityDescriptor @553
 SetSecurityDescriptorDacl=execute_SetSecurityDescriptorDacl @554
 SetSecurityDescriptorSacl=execute_SetSecurityDescriptorSacl @555
 AddMandatoryAce=execute_AddMandatoryAce @556
+lstrcmpA @557
+lstrcmpW @558
+StrRStrIW @559
+ChrCmpIW @560
 CreateProcessA @542
 CreateThreadpool @533
 SetThreadpoolThreadMaximum @534

@@ -464,7 +464,9 @@
     ["SetConsoleTextAttribute","kernelbase.SetConsoleTextAttribute"],
     ["ReadProcessMemory","kernelbase.ReadProcessMemory"],
     ["WriteProcessMemory","kernelbase.WriteProcessMemory"],
-    ["SetProcessValidCallTargets","kernelbase.SetProcessValidCallTargets"]
+    ["SetProcessValidCallTargets","kernelbase.SetProcessValidCallTargets"],
+    ["lstrcmpA","kernelbase.lstrcmpA"],
+    ["lstrcmpW","kernelbase.lstrcmpW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

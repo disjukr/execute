@@ -150,6 +150,19 @@ static void check_guest_session(void)
 
 static void check_legacy_runtime(void)
 {
+    HMODULE strings=GetModuleHandleW(L"kernelbase.dll");
+    HMODULE kernel_strings=GetModuleHandleW(L"kernel32.dll");
+    int (WINAPI *cmp_a)(LPCSTR,LPCSTR)=(void *)required(kernel_strings,"lstrcmpA");
+    int (WINAPI *cmp_w)(LPCWSTR,LPCWSTR)=(void *)required(kernel_strings,"lstrcmpW");
+    WCHAR *(WINAPI *reverse)(LPCWSTR,LPCWSTR,LPCWSTR)=(void *)required(strings,"StrRStrIW");
+    const WCHAR *text=L"Gpu-a-GPU";
+    char large[160];
+    for (int i=0;i<159;i++) large[i]='x';
+    large[159]=0;
+    if (cmp_a(NULL,"")!=-1 || cmp_w(L"",NULL)!=1 || cmp_a(large,large) ||
+        cmp_a("dev","device")>=0 || cmp_w(L"device",L"dev")<=0 ||
+        reverse(text,NULL,L"gpU")!=text+6 || reverse(text,text+4,L"gPu")!=text ||
+        reverse(text,NULL,L"")) ExitProcess(595);
     HMODULE legacy=LoadLibraryW(L"msvcrt.dll");
     struct { void *vtable; const char *name; int owned; } object={NULL,"old",1};
     void *(__cdecl *ctor)(void *)=(void *)GetProcAddress(legacy,"??0exception@@QEAA@XZ");
