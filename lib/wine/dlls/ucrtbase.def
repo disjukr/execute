@@ -452,6 +452,7 @@ _o__wcstoi64=_wcstoi64 @1383
 _o__wtof=_wtof @1384
 _o_iswctype=iswctype @1385
 _o_memcpy_s=memcpy_s @1386
+_o_wcstoll=_wcstoi64 @1387
 _msize @1212
 _aligned_malloc @1213
 _aligned_offset_malloc @1214

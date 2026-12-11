@@ -147,6 +147,7 @@ static void check_ucrtbase_locale(HMODULE module)
     strtoull_fn unsigned_number = (strtoull_fn)GetProcAddress(module, "strtoull");
     wcstol_fn wide_long = (wcstol_fn)GetProcAddress(module, "wcstol");
     wcstoll_fn wide_number = (wcstoll_fn)GetProcAddress(module, "wcstoll");
+    wcstoll_fn isolated_wide_number = (wcstoll_fn)GetProcAddress(module, "_o_wcstoll");
     localeconv_fn conventions = (localeconv_fn)GetProcAddress(module, "localeconv");
     set_mode_fn thread_locale = (set_mode_fn)GetProcAddress(module, "_configthreadlocale");
     errno_fn error = (errno_fn)GetProcAddress(module, "_errno");
@@ -161,6 +162,8 @@ static void check_ucrtbase_locale(HMODULE module)
     REQUIRE(unsigned_number("0x1234!", &tail, 0) == 0x1234 && *tail == '!', 26);
     REQUIRE(wide_long(L"0x100000000!", &wtail, 0) == 2147483647 && *wtail == L'!', 27);
     REQUIRE(wide_number(L"\x0663\x0664!", &wtail, 10) == 34 && *wtail == L'!', 28);
+    REQUIRE(isolated_wide_number == wide_number &&
+            isolated_wide_number(L" -0x100000000!", &wtail, 0) == -4294967296LL && *wtail == L'!', 49);
     REQUIRE(number("  112.5e-2!", &tail) == 1.125 && *tail == '!', 29);
     REQUIRE(number("0x1.8p+2!", &tail) == 6 && *tail == '!', 30);
     REQUIRE(conventions()->decimal_point[0] == '.' && !conventions()->thousands_sep[0], 31);
