@@ -7,6 +7,7 @@ type Request =
   | { op: "fileRemoveDirectory"; path: string }
   | { op: "fileMove"; source: string; destination: string; replaceExisting: boolean }
   | { op: "fileHandleStat"; handle: number; buffer: SharedArrayBuffer }
+  | { op: "fileFinalPath"; handle: number; opened: boolean; buffer: SharedArrayBuffer }
   | { op: "fileFlush"; handle: number }
   | { op: "fileLink"; path: string; target: string }
   | {
@@ -51,6 +52,7 @@ interface Reply {
 interface OpenFile {
   pid: number;
   path: string;
+  openedPath: string;
   offset: number;
   access: number;
   share: number;
@@ -228,6 +230,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
           const opened = {
             pid,
             path,
+            openedPath:q.path,
             offset: 0,
             access,
             share: q.share,
@@ -253,6 +256,14 @@ export function guestFiles(fs: ExecuteFileSystem) {
           };
         }
         if (!file || !handles.has(q.handle)) return { status: INVALID_HANDLE };
+        if (q.op === "fileFinalPath") {
+          const name=q.opened ? file.openedPath : file.path;
+          if (!(q.buffer instanceof SharedArrayBuffer) || name.length*2>q.buffer.byteLength)
+            return {status:INVALID_PARAMETER};
+          const output=new Uint16Array(q.buffer);
+          for (let i=0;i<name.length;++i) output[i]=name.charCodeAt(i);
+          return {status:0,values:[name.length]};
+        }
         // Each write awaits the provider. This queued request waits for all
         // earlier writes to the same path before it can complete.
         if (q.op === "fileFlush") return {status:file.access & 2 ? 0 : ACCESS_DENIED};

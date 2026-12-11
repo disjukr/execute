@@ -387,7 +387,9 @@
     ["GetCurrentPackageId","kernelbase.GetCurrentPackageId"],
     ["GetSystemWindowsDirectoryW","kernelbase.GetSystemWindowsDirectoryW"],
     ["GetSystemDirectoryW","kernelbase.GetSystemDirectoryW"],
-    ["K32GetModuleInformation","kernelbase.K32GetModuleInformation"]
+    ["K32GetModuleInformation","kernelbase.K32GetModuleInformation"],
+    ["GetFinalPathNameByHandleW","kernelbase.GetFinalPathNameByHandleW"],
+    ["GetDriveTypeW","kernelbase.GetDriveTypeW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

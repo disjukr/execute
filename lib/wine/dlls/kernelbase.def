@@ -345,3 +345,5 @@ GetCurrentPackageId @342
 GetPackagePathByFullName2 @354
 IsMrtResourceRedirectionEnabled @358
 RegOpenCurrentUser=execute_RegOpenCurrentUser @360
+GetFinalPathNameByHandleW @356
+GetDriveTypeW @357

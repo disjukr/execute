@@ -231,6 +231,18 @@ export function windowsHostPlugin(): Plugin {
         }
         if (operation === "stat") {
           const path = drivePath(url.searchParams.get("path"));
+          if (url.searchParams.get("driveType") === "1") {
+            if (!/^[A-Z]:\\$/i.test(path)) throw new HttpError(400, "Drive root required");
+            const nativeType = await helper.request({ operation: "driveType", path });
+            if (nativeType === "NoRootDirectory") throw new HttpError(404, "Drive not found");
+            const driveTypes = new Map<unknown, string>([
+              ["Removable", "removable"], ["Fixed", "fixed"], ["Network", "network"],
+              ["CDRom", "optical"], ["Ram", "ramdisk"],
+            ]);
+            res.setHeader("Content-Type", "application/json");
+            res.end(JSON.stringify({kind:"directory",driveType:driveTypes.get(nativeType)}));
+            return;
+          }
           const info = await stat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
             if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
             throw error;

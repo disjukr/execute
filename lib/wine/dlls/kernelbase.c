@@ -413,6 +413,8 @@ __declspec(dllimport) NTSTATUS WINAPI NtQueryInformationFile(HANDLE,void *,void 
 __declspec(dllimport) NTSTATUS WINAPI NtSetInformationFile(HANDLE,void *,void *,ULONG,ULONG);
 enum { guest_file_standard_information=5, guest_file_end_of_file_information=20 };
 
+#include "kernelbase-final-path.h"
+
 BOOL WINAPI GetFileInformationByHandleEx(HANDLE file,FILE_INFO_BY_HANDLE_CLASS kind,void *output,DWORD size)
 {
     DWORD required;
