@@ -18,6 +18,9 @@ static void check_wnf_subscriptions(void)
 {
     const UINT64 dx=0x41c61629a3bd0075ull,energy=0x41c6013da3bc2075ull,uncatalogued=0x41c6013da3bc2875ull;
     HMODULE ntdll=GetModuleHandleW(L"ntdll.dll");
+    const UINT64 removal=0x41c61629a3bc60b5ull;
+    LONG (NTAPI *query)(const UINT64 *,const GUID *,const void *,ULONG *,void *,ULONG *)=
+        (void *)required(ntdll,"NtQueryWnfStateData");
     wnf_probe_subscribe subscribe=(void *)required(ntdll,"RtlSubscribeWnfStateChangeNotification");
     wnf_probe_unsubscribe unsubscribe=(void *)required(ntdll,"RtlUnsubscribeWnfStateChangeNotification");
     wnf_probe_unsubscribe unsubscribe_wait=(void *)required(ntdll,"RtlUnsubscribeWnfNotificationWaitForCompletion");
@@ -32,6 +35,12 @@ static void check_wnf_subscriptions(void)
         publish(0,NULL,NULL,0,NULL)!=(LONG)0xc000000d)
         ExitProcess(2115);
     void *first=NULL,*second=NULL,*fresh=NULL,*bad=(void *)1;
+    ULONG stamp=MAXDWORD, size=0;
+    void *registration=NULL;
+    if (query(&removal,NULL,NULL,&stamp,NULL,&size) || stamp || size ||
+        subscribe(&registration,removal,stamp,unexpected_wnf_callback,NULL,NULL,0,0) ||
+        !registration || unsubscribe(registration))
+        ExitProcess(2117);
     if (subscribe(&first,dx,0,unexpected_wnf_callback,(void *)1,NULL,0,0) || !first ||
         subscribe(&second,dx,0,unexpected_wnf_callback,(void *)1,NULL,0,0) || !second || first==second)
         ExitProcess(2111);

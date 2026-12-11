@@ -13,6 +13,9 @@ static const struct guest_wnf_state *find_guest_wnf_state(uint64_t name)
         /* Native DXCore subscribes to trim requests through this state.
          * The guest software adapter has no VidMm residency pressure events. */
         {UINT64_C(0x41c61629a3bc30b5),0,0,{0}},
+        /* D3D11 watches for device removal. The guest software adapter has
+         * no published removal event. */
+        {UINT64_C(0x41c61629a3bc60b5),0,0,{0}},
     };
     for (unsigned i=0;i<sizeof(states)/sizeof(*states);++i)
         if (states[i].name==name) return &states[i];
