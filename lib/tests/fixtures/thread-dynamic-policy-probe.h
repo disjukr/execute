@@ -10,7 +10,7 @@ static void check_thread_dynamic_code_policy(void)
     HANDLE self=GetCurrentThread();
     BOOL (WINAPI *read_context)(HANDLE,CONTEXT *)=(void *)GetProcAddress(kernel,"GetThreadContext");
     BOOL (WINAPI *write_context)(HANDLE,const CONTEXT *)=(void *)GetProcAddress(kernel,"SetThreadContext");
-    CONTEXT context={0};
+    static CONTEXT context;
     context.ContextFlags=CONTEXT_CONTROL;
     context.Rip=0x1234;
     if (!read_context || !write_context || read_context(NULL,&context) ||
