@@ -119,6 +119,53 @@ static void check_sid_adapters(void)
     if (format(&target,&text) || GetLastError()!=ERROR_INVALID_SID) ExitProcess(32);
 }
 
+static void check_guest_impersonation(void)
+{
+    HMODULE kernel=LoadLibraryW(L"kernelbase.dll");
+    BOOL (WINAPI *open_process)(HANDLE,DWORD,HANDLE *)=(void *)GetProcAddress(kernel,"OpenProcessToken");
+    BOOL (WINAPI *open_thread)(HANDLE,DWORD,BOOL,HANDLE *)=(void *)GetProcAddress(kernel,"OpenThreadToken");
+    BOOL (WINAPI *query)(HANDLE,TOKEN_INFORMATION_CLASS,void *,DWORD,DWORD *)=
+        (void *)GetProcAddress(kernel,"GetTokenInformation");
+    BOOL (WINAPI *impersonate)(HANDLE)=(void *)GetProcAddress(kernel,"ImpersonateLoggedOnUser");
+    BOOL (WINAPI *self)(SECURITY_IMPERSONATION_LEVEL)=(void *)GetProcAddress(kernel,"ImpersonateSelf");
+    BOOL (WINAPI *privilege_check)(HANDLE,PRIVILEGE_SET *,BOOL *)=(void *)GetProcAddress(kernel,"PrivilegeCheck");
+    BOOL (WINAPI *revert)(void)=(void *)GetProcAddress(kernel,"RevertToSelf");
+    if (!open_process || !open_thread || !query || !impersonate || !self || !privilege_check || !revert)
+        ExitProcess(33);
+    HANDLE process,thread;
+    if (open_thread(GetCurrentThread(),TOKEN_QUERY,TRUE,&thread) || GetLastError()!=ERROR_NO_TOKEN ||
+        !open_process(GetCurrentProcess(),TOKEN_QUERY,&process) || impersonate(process) ||
+        GetLastError()!=ERROR_ACCESS_DENIED || !CloseHandle(process)) ExitProcess(34);
+    if (!open_process(GetCurrentProcess(),TOKEN_QUERY|TOKEN_DUPLICATE,&process) ||
+        !impersonate(process) || !CloseHandle(process) ||
+        !open_thread(GetCurrentThread(),TOKEN_QUERY,TRUE,&thread)) ExitProcess(35);
+
+    DWORD size;
+    TOKEN_TYPE type;
+    SECURITY_IMPERSONATION_LEVEL level;
+    if (!query(thread,TokenType,&type,sizeof(type),&size) || type!=TokenImpersonation ||
+        !query(thread,TokenImpersonationLevel,&level,sizeof(level),&size) || level!=SecurityImpersonation)
+        ExitProcess(36);
+    TOKEN_PRIVILEGES privileges;
+    PRIVILEGE_SET check={1,PRIVILEGE_SET_ALL_NECESSARY,{{{23,0},0}}};
+    BOOL enabled=FALSE;
+    if (!query(thread,TokenPrivileges,&privileges,sizeof(privileges),&size) ||
+        privileges.PrivilegeCount!=1 || privileges.Privileges[0].Luid.LowPart!=23 ||
+        !privilege_check(thread,&check,&enabled) || !enabled ||
+        !(check.Privilege[0].Attributes&SE_PRIVILEGE_USED_FOR_ACCESS)) ExitProcess(37);
+    check.Privilege[0].Luid.LowPart=20;
+    check.Privilege[0].Attributes=0;
+    if (!privilege_check(thread,&check,&enabled) || enabled || check.Privilege[0].Attributes ||
+        !CloseHandle(thread) || !revert() ||
+        open_thread(GetCurrentThread(),TOKEN_QUERY,FALSE,&thread) || GetLastError()!=ERROR_NO_TOKEN)
+        ExitProcess(38);
+    if (!self(SecurityIdentification) || !open_thread(GetCurrentThread(),TOKEN_QUERY,TRUE,&thread) ||
+        !query(thread,TokenImpersonationLevel,&level,sizeof(level),&size) || level!=SecurityIdentification ||
+        impersonate(thread) || GetLastError()!=ERROR_BAD_IMPERSONATION_LEVEL ||
+        !CloseHandle(thread) || !revert() || self(SecurityDelegation) ||
+        GetLastError()!=ERROR_BAD_IMPERSONATION_LEVEL) ExitProcess(39);
+}
+
 void start(void)
 {
     STARTUPINFOW si = {sizeof(si)};
@@ -161,6 +208,7 @@ void start(void)
     CloseHandle(child.hProcess);
     check_process_primary_token();
     check_sid_adapters();
+    check_guest_impersonation();
     check_startup_apis();
     check_file_version();
     _cputs("parent done\n");

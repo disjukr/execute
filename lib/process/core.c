@@ -45,7 +45,7 @@ struct guest_thread {
     uint64_t teb, stack_top, stack_limit, seh_root_entry;
     uint32_t pid, tid, return_value;
     uint32_t software_dispatching;
-    unsigned identification_level;
+    unsigned impersonation_level;
     uint64_t software_entry_pc, software_map_version;
     uint64_t icount, tsc_offset;
     unsigned wine_polls;
@@ -3325,12 +3325,18 @@ static int step(int allow_breakpoint_dispatch) {
         else {
             guest_read(header,regs.gpr[2],sizeof(header));
             regs.gpr[0]=native_alpc_exchange(3,regs.gpr[1],0,0,0,0,0,0,0,header,sizeof(header),0,result);
-            if (!regs.gpr[0]) active->identification_level=1;
+            if (!regs.gpr[0]) active->impersonation_level=GUEST_IDENTIFICATION_LEVEL;
         }
         break;
     }
     case NT_OPEN_THREAD_TOKEN:
-        regs.gpr[0]=open_guest_thread_token(regs.gpr[1],regs.gpr[2],regs.gpr[9],active->identification_level);
+        regs.gpr[0]=open_guest_thread_token(regs.gpr[1],regs.gpr[2],regs.gpr[9],active->impersonation_level);
+        break;
+    case NT_DUP_TOKEN:
+        regs.gpr[0]=duplicate_guest_token(regs.gpr[1],regs.gpr[2],regs.gpr[8],stack_argument(40),stack_argument(48));
+        break;
+    case NT_PRIVILEGE_CHECK:
+        regs.gpr[0]=check_guest_token_privileges(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
         break;
     case NT_SET_THREAD_INFO: {
         uint64_t handle;
@@ -3340,8 +3346,7 @@ static int step(int allow_breakpoint_dispatch) {
         else if (!guest_can_access(regs.gpr[8],sizeof(handle),READ)) regs.gpr[0]=0xc0000005;
         else {
             guest_read(&handle,regs.gpr[8],sizeof(handle));
-            if (handle) regs.gpr[0]=0xc00000bb;
-            else { active->identification_level=0; regs.gpr[0]=0; }
+            regs.gpr[0]=assign_guest_thread_token(handle,&active->impersonation_level);
         }
         break;
     }

@@ -325,9 +325,10 @@ uint32_t connect_guest_base_server(uintptr_t peb, unsigned server, uintptr_t inp
     return STATUS_SUCCESS;
 }
 
-/* Handles share Wine's local guest identity. Only the primary token can be
- * assigned to child creation. Impersonation handles are read-only snapshots. */
+/* Handles share Wine's local guest identity. Encoded level zero denotes a
+ * primary token, and the impersonation levels start at one. */
 static const unsigned guest_primary_access=TOKEN_QUERY|TOKEN_DUPLICATE|TOKEN_ASSIGN_PRIMARY;
+static const unsigned guest_impersonation_access=TOKEN_QUERY|TOKEN_DUPLICATE|TOKEN_IMPERSONATE;
 struct guest_query_token {
     struct guest_query_token *next;
     uint64_t handle;
@@ -337,41 +338,103 @@ struct guest_query_token {
 static struct guest_query_token *guest_query_tokens;
 static uint64_t token_serial;
 
-static uint32_t open_token(unsigned access, unsigned available, uintptr_t output, unsigned level)
+static const struct guest_query_token *find_guest_token(uint64_t handle)
+{
+    const struct guest_query_token *token=guest_query_tokens;
+    while (token && token->handle!=handle) token=token->next;
+    return token;
+}
+
+static NTSTATUS open_token_locked(unsigned access, unsigned available, uintptr_t output, unsigned level)
 {
     /* MAXIMUM_ALLOWED selects the available rights on this guest object.
      * Explicit requests for additional rights must still fail. */
     if (access & ~(MAXIMUM_ALLOWED|available)) return STATUS_ACCESS_DENIED;
     if (access & MAXIMUM_ALLOWED) access=available;
-    begin_mapping();
-    NTSTATUS status=STATUS_ACCESS_VIOLATION;
-    if (guest_can_access(output,8,WRITE)) {
-        status=STATUS_NO_MEMORY;
-        struct guest_query_token *token=token_serial<GUEST_TOKEN_MASK ? vm_frames(PAGE) : NULL;
-        if (token) {
-            uint64_t handle=GUEST_TOKEN_TAG|++token_serial;
-            *token=(struct guest_query_token){guest_query_tokens,handle,access,level};
-            guest_query_tokens=token;
-            guest_write(output,&handle,8);
-            status=STATUS_SUCCESS;
-        }
-    }
-    end_mapping();
-    return status;
+    if (!guest_can_access(output,8,WRITE)) return STATUS_ACCESS_VIOLATION;
+    struct guest_query_token *token=token_serial<GUEST_TOKEN_MASK ? vm_frames(PAGE) : NULL;
+    if (!token) return STATUS_NO_MEMORY;
+    uint64_t handle=GUEST_TOKEN_TAG|++token_serial;
+    *token=(struct guest_query_token){guest_query_tokens,handle,access,level};
+    guest_query_tokens=token;
+    guest_write(output,&handle,8);
+    return STATUS_SUCCESS;
 }
 
 uint32_t open_guest_query_token(uint64_t process, unsigned access, uintptr_t output)
 {
     if (process!=UINT64_MAX) return STATUS_INVALID_HANDLE;
-    return open_token(access,guest_primary_access,output,0);
+    begin_mapping();
+    const NTSTATUS status=open_token_locked(access,guest_primary_access,output,0);
+    end_mapping();
+    return status;
 }
 
 uint32_t open_guest_thread_token(uint64_t thread, unsigned access, uintptr_t output, unsigned level)
 {
     if (thread!=UINT64_MAX-1) return STATUS_INVALID_HANDLE;
     if (!level) return STATUS_NO_TOKEN;
-    if (level!=SecurityIdentification) return STATUS_BAD_IMPERSONATION_LEVEL;
-    return open_token(access,TOKEN_QUERY,output,level);
+    if (level==SecurityAnonymous+1) return STATUS_CANT_OPEN_ANONYMOUS;
+    begin_mapping();
+    const unsigned available=level==SecurityIdentification+1 ? TOKEN_QUERY : guest_impersonation_access;
+    const NTSTATUS status=open_token_locked(access,available,output,level);
+    end_mapping();
+    return status;
+}
+
+uint32_t duplicate_guest_token(uint64_t handle, unsigned access, uintptr_t attributes,
+                               unsigned type, uintptr_t output)
+{
+    if (type!=TokenPrimary && type!=TokenImpersonation) return STATUS_INVALID_PARAMETER;
+    begin_mapping();
+    NTSTATUS status;
+    const struct guest_query_token *source=find_guest_token(handle);
+    if (!source) { status=STATUS_INVALID_HANDLE; goto done; }
+    if (!(source->access&TOKEN_DUPLICATE)) { status=STATUS_ACCESS_DENIED; goto done; }
+    unsigned level=source->level ? source->level-1 : SecurityImpersonation;
+    if (attributes) {
+        OBJECT_ATTRIBUTES attr;
+        status=STATUS_ACCESS_VIOLATION;
+        if (!guest_can_access(attributes,sizeof(attr),READ)) goto done;
+        guest_read(&attr,attributes,sizeof(attr));
+        status=STATUS_INVALID_PARAMETER;
+        if (attr.Length!=sizeof(attr) || attr.RootDirectory || attr.ObjectName ||
+            attr.Attributes || attr.SecurityDescriptor) goto done;
+        if (attr.SecurityQualityOfService) {
+            SECURITY_QUALITY_OF_SERVICE qos;
+            const uintptr_t address=(uintptr_t)attr.SecurityQualityOfService;
+            status=STATUS_ACCESS_VIOLATION;
+            if (!guest_can_access(address,sizeof(qos),READ)) goto done;
+            guest_read(&qos,address,sizeof(qos));
+            status=STATUS_INVALID_PARAMETER;
+            if (qos.Length!=sizeof(qos) || qos.ContextTrackingMode>SECURITY_DYNAMIC_TRACKING) goto done;
+            level=qos.ImpersonationLevel;
+        }
+    }
+    status=STATUS_BAD_IMPERSONATION_LEVEL;
+    if (level<SecurityIdentification || level>SecurityImpersonation || (source->level && (level>=source->level ||
+        (type==TokenPrimary && source->level<=SecurityIdentification+1)))) goto done;
+    const unsigned available=type==TokenPrimary ? guest_primary_access : guest_impersonation_access;
+    status=open_token_locked(access ? access : source->access&available,available,output,
+                             type==TokenPrimary ? 0 : level+1);
+done:
+    end_mapping();
+    return status;
+}
+
+uint32_t assign_guest_thread_token(uint64_t handle, unsigned *level)
+{
+    if (!handle) { *level=0; return STATUS_SUCCESS; }
+    begin_mapping();
+    const struct guest_query_token *source=find_guest_token(handle);
+    NTSTATUS status=STATUS_INVALID_HANDLE;
+    if (source) {
+        if (!(source->access&TOKEN_IMPERSONATE)) status=STATUS_ACCESS_DENIED;
+        else if (!source->level) status=STATUS_BAD_TOKEN_TYPE;
+        else { *level=source->level; status=STATUS_SUCCESS; }
+    }
+    end_mapping();
+    return status;
 }
 
 static NTSTATUS guest_token_copy(uintptr_t output, unsigned capacity, uintptr_t returned,
@@ -433,12 +496,49 @@ static NTSTATUS guest_token_query_access(uint64_t handle, unsigned kind, unsigne
 {
     if (kind==TokenIsSandboxed && (handle==(uint64_t)-6 || handle==(uint64_t)-4)) return STATUS_SUCCESS;
     if (handle==(uint64_t)-4) return STATUS_NOT_SUPPORTED;
-    for (const struct guest_query_token *token=guest_query_tokens;token;token=token->next)
-        if (token->handle==handle) {
-            if (level) *level=token->level;
-            return token->access&TOKEN_QUERY ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
+    const struct guest_query_token *token=find_guest_token(handle);
+    if (!token) return STATUS_INVALID_HANDLE;
+    if (level) *level=token->level;
+    return token->access&TOKEN_QUERY ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
+}
+
+/* Wine enables SeChangeNotifyPrivilege. The browser guest can traverse its
+ * scoped namespace and has no administrative or host-wide privileges. */
+static const TOKEN_PRIVILEGES guest_privileges={1,{{{23,0},SE_PRIVILEGE_ENABLED|SE_PRIVILEGE_ENABLED_BY_DEFAULT}}};
+
+uint32_t check_guest_token_privileges(uint64_t handle, uintptr_t privileges, uintptr_t result)
+{
+    begin_mapping();
+    NTSTATUS status=guest_token_query_access(handle,TokenPrivileges,NULL);
+    if (status) goto done;
+    const size_t header_size=offsetof(PRIVILEGE_SET,Privilege);
+    struct { DWORD count, control; } request;
+    status=STATUS_ACCESS_VIOLATION;
+    if (!guest_can_access(privileges,header_size,READ) ||
+        !guest_can_access(result,sizeof(BOOLEAN),WRITE)) goto done;
+    guest_read(&request,privileges,header_size);
+    status=STATUS_INVALID_PARAMETER;
+    if (request.count>256 || (request.control&~PRIVILEGE_SET_ALL_NECESSARY)) goto done;
+    status=STATUS_ACCESS_VIOLATION;
+    const uintptr_t entries=privileges+header_size;
+    if (request.count && !guest_can_access(entries,request.count*sizeof(LUID_AND_ATTRIBUTES),READ|WRITE)) goto done;
+    unsigned enabled=0;
+    for (unsigned i=0;i<request.count;++i) {
+        const uintptr_t entry=entries+i*sizeof(LUID_AND_ATTRIBUTES);
+        LUID_AND_ATTRIBUTES privilege;
+        guest_read(&privilege,entry,sizeof(privilege));
+        if (privilege.Luid.LowPart==guest_privileges.Privileges[0].Luid.LowPart && !privilege.Luid.HighPart) {
+            privilege.Attributes|=SE_PRIVILEGE_USED_FOR_ACCESS;
+            guest_write(entry,&privilege,sizeof(privilege));
+            ++enabled;
         }
-    return STATUS_INVALID_HANDLE;
+    }
+    const BOOLEAN allowed=request.control&PRIVILEGE_SET_ALL_NECESSARY ? enabled==request.count : enabled!=0;
+    guest_write(result,&allowed,sizeof(allowed));
+    status=STATUS_SUCCESS;
+done:
+    end_mapping();
+    return status;
 }
 
 uint32_t check_guest_sandboxed_token(uint64_t handle, uintptr_t output)
@@ -463,11 +563,16 @@ uint32_t query_guest_token(uint64_t handle, unsigned kind, uintptr_t output, uns
         status=STATUS_NOT_SUPPORTED;
         if (kind==TokenGroups) status=guest_token_groups(output,capacity,returned);
         else if (kind==TokenUser) status=guest_token_user(output,capacity,returned);
+        else if (kind==TokenPrivileges) status=guest_token_copy(output,capacity,returned,&guest_privileges,sizeof(guest_privileges));
         else if (kind==TokenType) {
             const TOKEN_TYPE type=level ? TokenImpersonation : TokenPrimary;
             status=guest_token_copy(output,capacity,returned,&type,sizeof(type));
-        } else if (kind==TokenImpersonationLevel)
-            status=level ? guest_token_copy(output,capacity,returned,&level,sizeof(level)) : STATUS_INVALID_PARAMETER;
+        } else if (kind==TokenImpersonationLevel) {
+            if (level) {
+                --level;
+                status=guest_token_copy(output,capacity,returned,&level,sizeof(level));
+            } else status=STATUS_INVALID_PARAMETER;
+        }
         else if (kind==TokenSessionId || kind==TokenIsAppContainer || kind==TokenPrivateNameSpace ||
             kind==TokenBnoIsolation || kind==TokenIsSandboxed) {
             const ULONG needed=kind==TokenBnoIsolation ? 16 : 4;
@@ -493,8 +598,7 @@ __attribute__((export_name("validate_guest_process_token")))
 uint32_t validate_guest_process_token(uint64_t handle)
 {
     begin_mapping();
-    const struct guest_query_token *token=guest_query_tokens;
-    while (token && token->handle!=handle) token=token->next;
+    const struct guest_query_token *token=find_guest_token(handle);
     const NTSTATUS status=!token ? STATUS_INVALID_HANDLE :
         (!token->level && (token->access&guest_primary_access)==guest_primary_access ?
          STATUS_SUCCESS : STATUS_ACCESS_DENIED);

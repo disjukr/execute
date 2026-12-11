@@ -48,12 +48,17 @@ void *vm_host(uintptr_t va);
 int guest_can_access(uintptr_t va, size_t size, unsigned rights);
 #define GUEST_TOKEN_TAG UINT64_C(0x20000000)
 #define GUEST_TOKEN_MASK UINT64_C(0x1fffffff)
+#define GUEST_IDENTIFICATION_LEVEL 2
 uint32_t open_guest_query_token(uint64_t process, unsigned access, uintptr_t output);
 uint32_t open_guest_thread_token(uint64_t thread, unsigned access, uintptr_t output, unsigned level);
 uint32_t check_guest_sandboxed_token(uint64_t handle, uintptr_t output);
 uint32_t query_guest_token(uint64_t handle, unsigned kind, uintptr_t output, unsigned capacity, uintptr_t returned);
 uint32_t close_guest_query_token(uint64_t handle);
 uint32_t validate_guest_process_token(uint64_t handle);
+uint32_t duplicate_guest_token(uint64_t handle, unsigned access, uintptr_t attributes,
+                               unsigned type, uintptr_t output);
+uint32_t assign_guest_thread_token(uint64_t handle, unsigned *level);
+uint32_t check_guest_token_privileges(uint64_t handle, uintptr_t privileges, uintptr_t result);
 /* File handles occupy the same high range with low bits 01. */
 #define GUEST_SECTION_TAG UINT64_C(0x40000002)
 #define GUEST_SECTION_MASK UINT64_C(0x1ffffffc)

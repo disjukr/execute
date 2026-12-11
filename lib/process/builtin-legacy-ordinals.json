@@ -805,7 +805,9 @@
     ["EtwEventWrite","code"],
     ["RtlDosPathNameToNtPathName_U_WithStatus","kernelbase.RtlDosPathNameToNtPathName_U_WithStatus"],
     ["RtlNumberOfSetBitsUlongPtr","code"],
-    ["ZwQueryInformationFile","code"]
+    ["ZwQueryInformationFile","code"],
+    ["NtDuplicateToken","code"],
+    ["NtPrivilegeCheck","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
@@ -846,6 +848,11 @@
     ["GetTraceLoggerHandle","ntdll.EtwGetTraceLoggerHandle"],
     ["OpenThreadToken","kernelbase.OpenThreadToken"],
     ["RevertToSelf","kernelbase.RevertToSelf"],
-    ["ConvertSidToStringSidW","sechost.ConvertSidToStringSidW"]
+    ["ConvertSidToStringSidW","sechost.ConvertSidToStringSidW"],
+    ["ImpersonateLoggedOnUser","kernelbase.ImpersonateLoggedOnUser"],
+    ["ImpersonateSelf","kernelbase.ImpersonateSelf"],
+    ["PrivilegeCheck","kernelbase.PrivilegeCheck"],
+    ["DuplicateToken","kernelbase.DuplicateToken"],
+    ["DuplicateTokenEx","kernelbase.DuplicateTokenEx"]
   ]
 }

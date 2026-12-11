@@ -442,6 +442,11 @@ CheckIsMSIXPackage @446
 CreateHardLinkW @462
 CopySid=execute_CopySid @464
 GetSecurityDescriptorOwner=execute_GetSecurityDescriptorOwner @465
+ImpersonateLoggedOnUser=execute_ImpersonateLoggedOnUser @466
+ImpersonateSelf=execute_ImpersonateSelf @467
+PrivilegeCheck=execute_PrivilegeCheck @468
+DuplicateToken=execute_DuplicateToken @469
+DuplicateTokenEx=execute_DuplicateTokenEx @470
 SetCriticalSectionSpinCount=ntdll.RtlSetCriticalSectionSpinCount @457
 SleepEx @458
 SleepConditionVariableCS @459
