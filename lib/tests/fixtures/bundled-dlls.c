@@ -18,6 +18,7 @@ static FARPROC required(HMODULE module,const char *name)
 #include "uia-hwnd-probe.h"
 #include "sechost-sddl-probe.h"
 #include "version-query-probe.h"
+#include "avl-table-probe.h"
 #include "urlmon-mime-probe.h"
 #include "els-language-probe.h"
 #include "network-path-probe.h"
@@ -261,6 +262,7 @@ void start(void)
     check_com_error_info();
     check_sechost_sddl();
     check_version_query();
+    check_avl_table();
     check_urlmon_mime();
     check_language_detection();
     check_network_path();

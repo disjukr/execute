@@ -760,7 +760,14 @@
     ["RtlWakeAddressSingle","code"],
     ["RtlWakeAddressAll","code"],
     ["RtlGetVersion","code"],
-    ["RtlVerifyVersionInfo","code"]
+    ["RtlVerifyVersionInfo","code"],
+    ["RtlInitializeGenericTableAvl","code"],
+    ["RtlInsertElementGenericTableAvl","code"],
+    ["RtlLookupElementGenericTableAvl","code"],
+    ["RtlDeleteElementGenericTableAvl","code"],
+    ["RtlEnumerateGenericTableWithoutSplayingAvl","code"],
+    ["RtlNumberGenericTableElementsAvl","code"],
+    ["RtlIsGenericTableEmptyAvl","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
