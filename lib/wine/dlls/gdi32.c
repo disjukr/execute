@@ -2991,6 +2991,21 @@ LONG WINAPI D3DKMTSetStereoEnabled(const void *parameters)
     return parameters ? (LONG)0xc00000bb : (LONG)0xc000000d;
 }
 
+struct enumerate_kmt_adapters {
+    ULONG count;
+    void *adapters;
+};
+
+LONG WINAPI D3DKMTEnumAdapters2(struct enumerate_kmt_adapters *request)
+{
+    if (!request) return (LONG)0xc000000d; /* STATUS_INVALID_PARAMETER */
+    if (request->adapters && !request->count) return (LONG)0xc0000023; /* STATUS_BUFFER_TOO_SMALL */
+    /* Wine win32u and Windows return 34 slots on sizing. There are no
+     * guest WDDM handles to publish; browser adapters use the DXGI backend. */
+    request->count=request->adapters ? 0 : 34;
+    return 0;
+}
+
 HMENU DisplayMenu(HDC h) {
     DC *dc=get_dc_ptr(h); if(!dc)return NULL;
     HMENU m=((browser_device *)dc->physDev)->menu; release_dc_ptr(dc);return m;

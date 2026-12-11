@@ -40,10 +40,26 @@ static BOOL await_display(HMONITOR monitor,LONG width,LONG height,
     return FALSE;
 }
 
+static void check_kmt_adapter_inventory(HMODULE gdi)
+{
+    struct adapter_list { ULONG count; void *adapters; };
+    LONG (WINAPI *enumerate)(struct adapter_list *)=(void *)GetProcAddress(gdi,"D3DKMTEnumAdapters2");
+    struct adapter_list list={77,NULL};
+    if (!enumerate || enumerate(NULL)!=(LONG)0xc000000d ||
+        enumerate(&list) || list.count!=34) ExitProcess(18);
+    ULONG adapter[5]={0x12345678};
+    list=(struct adapter_list){0,adapter};
+    if (enumerate(&list)!=(LONG)0xc0000023 || list.count || adapter[0]!=0x12345678)
+        ExitProcess(19);
+    list.count=1;
+    if (enumerate(&list) || list.count || adapter[0]!=0x12345678) ExitProcess(20);
+}
+
 void WINAPI start(void)
 {
     const WCHAR mode=GetCommandLineW()[0];
     HMODULE gdi=LoadLibraryW(L"gdi32.dll");
+    check_kmt_adapter_inventory(gdi);
     ULONG (WINAPI *generation)(void)=(void *)GetProcAddress(gdi,"GdiEntry13");
     FARPROC alias=GetProcAddress(gdi,"DdQueryDisplaySettingsUniqueness");
     ULONG (WINAPI *config_generation)(void)=(void *)GetProcAddress(gdi,MAKEINTRESOURCEA(1004));

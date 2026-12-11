@@ -154,4 +154,5 @@ ExecuteReleaseFontSet @153
 ExecuteFontGlyphIndex @154
 D3DKMTGetSharedResourceAdapterLuid @155
 D3DKMTSetStereoEnabled @156
+D3DKMTEnumAdapters2 @157
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME
