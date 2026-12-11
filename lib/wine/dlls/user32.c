@@ -2426,6 +2426,7 @@ LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #include "user32-win-event.h"
 #include "user32-class-query.h"
 #include "user32-defer-window-pos.h"
+#include "user32-display-enumeration.h"
 static struct { LONG timeout; } caret={500}; /* Wine's initial blink period. */
 #define NtUserGetThreadState(state) last_guest_message_time()
 #define NtUserMsgWaitForMultipleObjectsEx MsgWaitForMultipleObjectsEx
