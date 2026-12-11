@@ -784,6 +784,7 @@ ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
 static WNDPROC window_procedure(HWND hwnd);
 #include "user32-hooks.h"
 #include "user32-gesture.h"
+#include "user32-display-config.h"
 
 DWORD WINAPI GetQueueStatus(UINT flags)
 {

@@ -220,4 +220,7 @@ AllowSetForegroundWindow @217
 GetGestureInfo @218
 CloseGestureInfoHandle @219
 SetGestureConfig @220
+DisplayConfigGetDeviceInfo @221
+SetWindowCompositionAttribute @222
 ExecuteTransformPointDpi @2557 NONAME
+ExecuteIsShellManagedWindow @2574 NONAME
