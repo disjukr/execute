@@ -219,7 +219,21 @@
     ["VirtualQuery","kernelbase.VirtualQuery"],
     ["SetFileInformationByHandle","kernelbase.SetFileInformationByHandle"],
     ["SetFilePointerEx","kernelbase.SetFilePointerEx"],
-    ["SetFilePointer","kernelbase.SetFilePointer"]
+    ["SetFilePointer","kernelbase.SetFilePointer"],
+    ["GetSystemInfo","kernelbase.GetSystemInfo"],
+    ["GetNativeSystemInfo","kernelbase.GetNativeSystemInfo"],
+    ["AddAtomW","kernelbase.AddAtomW"],
+    ["FindAtomW","kernelbase.FindAtomW"],
+    ["DeleteAtom","kernelbase.DeleteAtom"],
+    ["GlobalAddAtomW","kernelbase.GlobalAddAtomW"],
+    ["GlobalFindAtomW","kernelbase.GlobalFindAtomW"],
+    ["GlobalDeleteAtom","kernelbase.GlobalDeleteAtom"],
+    ["TrySubmitThreadpoolCallback","kernelbase.TrySubmitThreadpoolCallback"],
+    ["CreateThreadpoolWait","kernelbase.CreateThreadpoolWait"],
+    ["SetThreadpoolWait","kernelbase.SetThreadpoolWait"],
+    ["SetThreadpoolWaitEx","kernelbase.SetThreadpoolWaitEx"],
+    ["WaitForThreadpoolWaitCallbacks","kernelbase.WaitForThreadpoolWaitCallbacks"],
+    ["CloseThreadpoolWait","kernelbase.CloseThreadpoolWait"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

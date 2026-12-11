@@ -162,6 +162,14 @@ SetEndOfFile @200
 SetFilePointerEx @240
 SetFilePointer @241
 AllocateLocallyUniqueId @242
+GetSystemInfo @243
+GetNativeSystemInfo=GetSystemInfo @244
+AddAtomW @245
+FindAtomW @246
+DeleteAtom @247
+GlobalAddAtomW @248
+GlobalFindAtomW @249
+GlobalDeleteAtom @250
 GetFileAttributesW @201
 PathFileExistsW @202
 GetFileAttributesExW @205
@@ -233,3 +241,9 @@ OpenProcess @225
 GetProcessId @226
 VirtualQuery @227
 SetFileInformationByHandle @228
+TrySubmitThreadpoolCallback @229
+CreateThreadpoolWait @230
+SetThreadpoolWait @231
+SetThreadpoolWaitEx @232
+WaitForThreadpoolWaitCallbacks @233
+CloseThreadpoolWait @234

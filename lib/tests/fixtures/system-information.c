@@ -310,6 +310,10 @@ unsigned start(void)
     if (ZwQuerySystemInformation(0, info, 1, &required) != 0xc0000004 || required != 64) return 2;
     if (ZwQuerySystemInformation(0, (void *)0x7ffe0000, 64, 0) != 0xc0000005) return 3;
     if (ZwQuerySystemInformation(123, info, 64, 0) != 0xc0000003) return 4;
+    uint16_t cpu[6] = {0};
+    if (ZwQuerySystemInformation(1, cpu, sizeof(cpu)-1, &required)!=0xc0000004 ||
+        required!=sizeof(cpu) || ZwQuerySystemInformation(1, cpu, sizeof(cpu), &required) ||
+        cpu[0]!=9 || cpu[1]!=6 || cpu[3]!=(info[14]&255)) return 104;
     unsigned cookie=0, second=0;
     void *current = (void *)-1;
     if (NtQueryInformationProcess(current,36,&cookie,4,&required) ||

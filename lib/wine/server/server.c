@@ -90,7 +90,6 @@ static void destroy_guest_semaphore(struct object *);
 #define cancel_terminating_process_asyncs(p) ((void)0)
 
 #define free_mapped_views(p) ((void)0)
-#define free_process_user_handles(p) ((void)0)
 #define remove_process_locks(p) ((void)0)
 #define finish_process_tracing(p) ((void)0)
 #define release_job_process(p) ((void)0)
@@ -168,6 +167,26 @@ static unsigned worker_wait(unsigned handle, unsigned count, unsigned ms)
 {
     union select_op op = {.wait={.op=SELECT_WAIT_ALL,.handles={handle}}};
     abstime_t deadline = ms == INFINITE ? TIMEOUT_INFINITE : timeout_to_abstime(-(timeout_t)ms * 10000);
+    select_on(&op,offsetof(union select_op,wait.handles) + count*sizeof(obj_handle_t),1,0,deadline);
+    return get_error();
+}
+
+EXPORT("waitPair") unsigned wait_pair(unsigned tid, unsigned changed, unsigned object,
+                                      timeout_t timeout)
+{
+    current = get_ptid_entry(tid);
+    if (!current) return STATUS_INVALID_CID;
+    clear_error();
+    if (object) {
+        struct object *target=get_handle_obj(current->process,object,SYNCHRONIZE,NULL);
+        if (!target) return get_error();
+        const int mutex=target->ops==&mutex_ops;
+        release_object(target);
+        if (mutex) return STATUS_INVALID_PARAMETER_3;
+    }
+    union select_op op = {.wait={.op=SELECT_WAIT,.handles={changed,object}}};
+    unsigned count = object ? 2 : 1;
+    abstime_t deadline = timeout == TIMEOUT_INFINITE ? TIMEOUT_INFINITE : timeout_to_abstime(timeout);
     select_on(&op,offsetof(union select_op,wait.handles) + count*sizeof(obj_handle_t),1,0,deadline);
     return get_error();
 }

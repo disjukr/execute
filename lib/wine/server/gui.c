@@ -177,6 +177,55 @@ _Static_assert(GUEST_USER_ATOM_NAME_MAX==MAX_ATOM_LEN,"Wine USER atom name lengt
 static WCHAR user_atom_name[MAX_ATOM_LEN+1];
 static unsigned char retained_user_atoms[ARRAY_SIZE(atoms.atoms)/8];
 EXPORT("userAtomNameBuffer") WCHAR *user_atom_name_buffer(void) { return user_atom_name; }
+/* Window properties share Wine's global table. Process-local string atoms
+ * have an independent lifetime and namespace, even for identical strings. */
+struct local_atoms {
+    struct local_atoms *next;
+    struct process *owner;
+    struct atom_table table;
+};
+static struct local_atoms *local_tables;
+
+void free_process_user_handles(struct process *process)
+{
+    struct local_atoms **link=&local_tables;
+    while (*link && (*link)->owner!=process) link=&(*link)->next;
+    if (!*link) return;
+    struct local_atoms *entry=*link;
+    *link=entry->next;
+    for (int i=1;i<entry->table.count;i++) free(entry->table.atoms[i]);
+    free(entry);
+}
+
+EXPORT("processAtom") unsigned process_atom(unsigned tid,unsigned op,unsigned local,unsigned value)
+{
+    current=get_ptid_entry(tid);
+    result[0]=0;
+    if (!current || (op!=GUI_ADD_ATOM && op!=GUI_FIND_ATOM && op!=GUI_DELETE_ATOM))
+        return STATUS_INVALID_PARAMETER;
+    if (op!=GUI_DELETE_ATOM && value>MAX_ATOM_LEN) return STATUS_INVALID_PARAMETER;
+    clear_error();
+    struct atom_table *table=get_global_atom_table();
+    if (local) {
+        struct local_atoms *entry=local_tables;
+        while (entry && entry->owner!=current->process) entry=entry->next;
+        if (!entry) {
+            entry=mem_alloc(sizeof(*entry));
+            if (!entry) return STATUS_NO_MEMORY;
+            entry->owner=current->process;
+            entry->table.count=1;
+            entry->next=local_tables;
+            local_tables=entry;
+        }
+        table=&entry->table;
+    }
+    if (op==GUI_DELETE_ATOM) delete_atom(table,value,0);
+    else {
+        struct unicode_str name={user_atom_name,value*sizeof(WCHAR)};
+        result[0]=op==GUI_ADD_ATOM ? add_atom(table,name) : find_atom(table,name);
+    }
+    return get_error();
+}
 EXPORT("registerUserAtom") unsigned register_user_atom(unsigned tid,unsigned chars)
 {
     current=get_ptid_entry(tid);

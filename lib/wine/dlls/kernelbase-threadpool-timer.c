@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <ntstatus.h>
 #include <wine/list.h>
+#include "../../process/process-services.h"
 
 __declspec(dllimport) NTSTATUS WINAPI NtQuerySystemTime(LARGE_INTEGER *);
 __declspec(dllimport) NTSTATUS WINAPI NtQueryPerformanceCounter(LARGE_INTEGER *,LARGE_INTEGER *);
@@ -18,14 +19,19 @@ __declspec(dllimport) BOOL WINAPI close_timer_thread(HANDLE) __asm__("CloseHandl
 __declspec(dllimport) HANDLE WINAPI timer_process_heap(void) __asm__("GetProcessHeap");
 __declspec(dllimport) LPVOID WINAPI timer_heap_alloc(HANDLE,DWORD,SIZE_T) __asm__("HeapAlloc");
 __declspec(dllimport) BOOL WINAPI timer_heap_free(HANDLE,DWORD,LPVOID) __asm__("HeapFree");
+unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 
 #define TRACE(...) ((void)0)
 #define assert(expression) do { if (!(expression)) __builtin_trap(); } while (0)
-enum { TP_OBJECT_TYPE_TIMER, MAX_TIMER_WORKERS=32 };
+enum { TP_OBJECT_TYPE_TIMER, TP_OBJECT_TYPE_SIMPLE, TP_OBJECT_TYPE_WAIT, MAX_TIMER_WORKERS=32 };
 
 struct threadpool_object {
     struct list live_entry;
-    PTP_TIMER_CALLBACK callback;
+    union {
+        PTP_TIMER_CALLBACK callback;
+        PTP_SIMPLE_CALLBACK simple_callback;
+        PTP_WAIT_CALLBACK wait_callback;
+    };
     PTP_SIMPLE_CALLBACK finalizer;
     PVOID userdata;
     unsigned references,pending,running,type;
@@ -38,12 +44,19 @@ struct threadpool_object {
             DWORD period,window_length;
             BOOL timer_pending,timer_set;
         } timer;
+        struct {
+            HANDLE changed, object, replacement;
+            LONGLONG deadline, replacement_deadline;
+            CONDITION_VARIABLE ack;
+            BOOL *cancel_result;
+        } wait;
     } u;
 };
 
 struct timer_work {
     struct list entry;
     struct threadpool_object *timer;
+    TP_WAIT_RESULT result;
 };
 
 static struct {
@@ -108,7 +121,10 @@ static DWORD WINAPI run_timer_work(void *unused)
          * This guest instance is distinct for every concurrent invocation. */
         struct { struct threadpool_object *object; } instance={timer};
         PTP_CALLBACK_INSTANCE callback_instance=(PTP_CALLBACK_INSTANCE)&instance;
-        timer->callback(callback_instance,timer->userdata,(PTP_TIMER)timer);
+        if (timer->type==TP_OBJECT_TYPE_SIMPLE) timer->simple_callback(callback_instance,timer->userdata);
+        else if (timer->type==TP_OBJECT_TYPE_WAIT)
+            timer->wait_callback(callback_instance,timer->userdata,(PTP_WAIT)timer,work->result);
+        else timer->callback(callback_instance,timer->userdata,(PTP_TIMER)timer);
         if (timer->finalizer) timer->finalizer(callback_instance,timer->userdata);
 
         timer_lock();
@@ -130,21 +146,28 @@ static BOOL start_timer_worker(void)
 
 /* Like Wine's tp_object_submit, keep the object referenced until the queued
  * callback is run or explicitly canceled by a waiter. */
-static void tp_object_submit(struct threadpool_object *timer,BOOL unused)
+static BOOL queue_threadpool_callback(struct threadpool_object *timer,TP_WAIT_RESULT result)
 {
     struct timer_work *work=timer_heap_alloc(timer_process_heap(),0,sizeof(*work));
-    if (!work) return;
+    if (!work) return FALSE;
     if (timerqueue.workers<MAX_TIMER_WORKERS && timerqueue.queued_work>=timerqueue.idle_workers &&
         !start_timer_worker() && !timerqueue.workers) {
         timer_heap_free(timer_process_heap(),0,work);
-        return;
+        return FALSE;
     }
     work->timer=timer;
+    work->result=result;
     timer->references++;
     timer->pending++;
     timerqueue.queued_work++;
     list_add_tail(&timerqueue.work,&work->entry);
     RtlWakeConditionVariable(&timerqueue.work_available);
+    return TRUE;
+}
+
+static void tp_object_submit(struct threadpool_object *timer,BOOL unused)
+{
+    queue_threadpool_callback(timer,0);
 }
 
 #include "wine-threadpool-timer.inc"
@@ -180,17 +203,43 @@ static DWORD WINAPI timer_dispatcher(void *unused)
     return 0;
 }
 
-PTP_TIMER WINAPI CreateThreadpoolTimer(PTP_TIMER_CALLBACK callback,PVOID userdata,PTP_CALLBACK_ENVIRON environment)
+static BOOL validate_callback_environment(BOOL has_callback,PTP_CALLBACK_ENVIRON environment)
 {
-    if (!callback || (environment && environment->Version!=1 && environment->Version!=3)) {
+    if (!has_callback || (environment && environment->Version!=1 && environment->Version!=3)) {
         SetLastError(ERROR_INVALID_PARAMETER);
-        return NULL;
+        return FALSE;
     }
     if (environment && (environment->Pool || environment->CleanupGroup || environment->RaceDll ||
         environment->ActivationContext || (environment->u.Flags&~1u))) {
         SetLastError(ERROR_NOT_SUPPORTED);
-        return NULL;
+        return FALSE;
     }
+    return TRUE;
+}
+
+BOOL WINAPI TrySubmitThreadpoolCallback(PTP_SIMPLE_CALLBACK callback,PVOID userdata,
+                                       PTP_CALLBACK_ENVIRON environment)
+{
+    if (!validate_callback_environment(callback!=NULL,environment)) return FALSE;
+
+    struct threadpool_object *object=timer_heap_alloc(timer_process_heap(),HEAP_ZERO_MEMORY,sizeof(*object));
+    if (!object) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return FALSE; }
+    object->type=TP_OBJECT_TYPE_SIMPLE;
+    object->simple_callback=callback;
+    object->userdata=userdata;
+    object->finalizer=environment ? environment->FinalizationCallback : NULL;
+    object->references=1;
+    timer_lock();
+    BOOL queued=queue_threadpool_callback(object,0);
+    release_timer(object);
+    timer_unlock();
+    if (!queued) SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+    return queued;
+}
+
+PTP_TIMER WINAPI CreateThreadpoolTimer(PTP_TIMER_CALLBACK callback,PVOID userdata,PTP_CALLBACK_ENVIRON environment)
+{
+    if (!validate_callback_environment(callback!=NULL,environment)) return NULL;
     struct threadpool_object *timer=timer_heap_alloc(timer_process_heap(),HEAP_ZERO_MEMORY,sizeof(*timer));
     if (!timer) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return NULL; }
     timer->callback=callback;
@@ -225,9 +274,8 @@ void WINAPI SetThreadpoolTimer(PTP_TIMER timer,PFILETIME due,DWORD period,DWORD 
     SetThreadpoolTimerEx(timer,due,period,window);
 }
 
-void WINAPI WaitForThreadpoolTimerCallbacks(PTP_TIMER handle,BOOL cancel_pending)
+static void wait_for_threadpool_callbacks(struct threadpool_object *timer,BOOL cancel_pending)
 {
-    struct threadpool_object *timer=impl_from_TP_TIMER(handle);
     timer_lock();
     timer->references++;
     if (cancel_pending && timer->pending) {
@@ -248,6 +296,11 @@ void WINAPI WaitForThreadpoolTimerCallbacks(PTP_TIMER handle,BOOL cancel_pending
     timer_unlock();
 }
 
+void WINAPI WaitForThreadpoolTimerCallbacks(PTP_TIMER handle,BOOL cancel_pending)
+{
+    wait_for_threadpool_callbacks(impl_from_TP_TIMER(handle),cancel_pending);
+}
+
 void WINAPI CloseThreadpoolTimer(PTP_TIMER handle)
 {
     struct threadpool_object *timer=impl_from_TP_TIMER(handle);
@@ -260,5 +313,114 @@ void WINAPI CloseThreadpoolTimer(PTP_TIMER handle)
     list_remove(&timer->live_entry);
     release_timer(timer);
     update_timers(0);
+    timer_unlock();
+}
+
+/* Wine waits on the subscription and its update event together so changing
+ * the subscription does not poll or consume a signal from the old handle. */
+static DWORD WINAPI threadpool_wait_dispatcher(void *argument)
+{
+    struct threadpool_object *wait=argument;
+    timer_lock();
+    while (!wait->shutdown) {
+        if (wait->u.wait.cancel_result) {
+            *wait->u.wait.cancel_result=wait->u.wait.object!=NULL;
+            wait->u.wait.cancel_result=NULL;
+            wait->u.wait.object=wait->u.wait.replacement;
+            wait->u.wait.deadline=wait->u.wait.replacement_deadline;
+            ResetEvent(wait->u.wait.changed);
+            RtlWakeAllConditionVariable(&wait->u.wait.ack);
+        }
+        struct { DWORD object,pad; LONGLONG deadline; } request={
+            .object=wait->u.wait.deadline ? (ULONG_PTR)wait->u.wait.object : 0,
+            .deadline=wait->u.wait.object ? wait->u.wait.deadline : MAXLONGLONG
+        };
+        timer_unlock();
+        NTSTATUS status=GuiRequest(NULL,GUI_WAIT_PAIR,(ULONG_PTR)wait->u.wait.changed,(unsigned *)&request);
+        timer_lock();
+        if (wait->u.wait.object && status!=STATUS_WAIT_0) {
+            wait->u.wait.object=NULL;
+            if (status==STATUS_WAIT_0+1 || status==STATUS_TIMEOUT)
+                queue_threadpool_callback(wait,status==STATUS_WAIT_0+1 ? WAIT_OBJECT_0 : WAIT_TIMEOUT);
+        }
+    }
+    close_timer_thread(wait->u.wait.changed);
+    release_timer(wait);
+    timer_unlock();
+    return 0;
+}
+
+PTP_WAIT WINAPI CreateThreadpoolWait(PTP_WAIT_CALLBACK callback,PVOID userdata,PTP_CALLBACK_ENVIRON environment)
+{
+    if (!validate_callback_environment(callback!=NULL,environment)) return NULL;
+    if (GuiRequest(NULL,GUI_WAIT_PAIR,0,NULL)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    struct threadpool_object *wait=timer_heap_alloc(timer_process_heap(),HEAP_ZERO_MEMORY,sizeof(*wait));
+    if (!wait) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return NULL; }
+    wait->type=TP_OBJECT_TYPE_WAIT;
+    wait->wait_callback=callback;
+    wait->userdata=userdata;
+    wait->finalizer=environment ? environment->FinalizationCallback : NULL;
+    wait->references=2;
+    wait->u.wait.changed=CreateEventW(NULL,FALSE,FALSE,NULL);
+    if (wait->u.wait.changed) {
+        HANDLE thread=start_timer_thread(NULL,0,threadpool_wait_dispatcher,wait,0,NULL);
+        if (thread) {
+            close_timer_thread(thread);
+            return (PTP_WAIT)wait;
+        }
+    }
+    DWORD error=GetLastError();
+    if (wait->u.wait.changed) close_timer_thread(wait->u.wait.changed);
+    timer_heap_free(timer_process_heap(),0,wait);
+    SetLastError(error);
+    return NULL;
+}
+
+BOOL WINAPI SetThreadpoolWaitEx(PTP_WAIT handle,HANDLE object,PFILETIME due,PVOID reserved)
+{
+    if (reserved) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    LONGLONG deadline=MAXLONGLONG;
+    if (due) {
+        deadline=(ULONGLONG)due->dwHighDateTime<<32|due->dwLowDateTime;
+    }
+    struct threadpool_object *wait=(struct threadpool_object *)handle;
+    BOOL canceled=FALSE;
+    timer_lock();
+    while (wait->u.wait.cancel_result)
+        RtlSleepConditionVariableSRW(&wait->u.wait.ack,&timerqueue.lock,NULL,0);
+    wait->u.wait.cancel_result=&canceled;
+    wait->u.wait.replacement=object;
+    wait->u.wait.replacement_deadline=deadline;
+    SetEvent(wait->u.wait.changed);
+    while (wait->u.wait.cancel_result==&canceled)
+        RtlSleepConditionVariableSRW(&wait->u.wait.ack,&timerqueue.lock,NULL,0);
+    timer_unlock();
+    return canceled;
+}
+
+void WINAPI SetThreadpoolWait(PTP_WAIT wait,HANDLE object,PFILETIME due)
+{
+    SetThreadpoolWaitEx(wait,object,due,NULL);
+}
+
+void WINAPI WaitForThreadpoolWaitCallbacks(PTP_WAIT handle,BOOL cancel_pending)
+{
+    wait_for_threadpool_callbacks((struct threadpool_object *)handle,cancel_pending);
+}
+
+void WINAPI CloseThreadpoolWait(PTP_WAIT handle)
+{
+    struct threadpool_object *wait=(struct threadpool_object *)handle;
+    SetThreadpoolWaitEx(handle,NULL,NULL,NULL);
+    timer_lock();
+    wait->shutdown=TRUE;
+    SetEvent(wait->u.wait.changed);
+    release_timer(wait);
     timer_unlock();
 }

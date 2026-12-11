@@ -522,6 +522,35 @@ static NTSTATUS guest_allocate_luid(PLUID luid)
 {
     return GuiRequest(NULL,GUI_ALLOCATE_LUID,0,(unsigned *)luid);
 }
+static ATOM string_atom(unsigned operation,BOOL local,LPCWSTR name)
+{
+    if ((ULONG_PTR)name<=0xffff) {
+        if ((ULONG_PTR)name<MAXINTATOM) return (ATOM)(ULONG_PTR)name;
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    for (unsigned i=0;i<=GUEST_USER_ATOM_NAME_MAX;i++) {
+        if (!name[i]) {
+            NTSTATUS value=GuiRequest(NULL,operation,local,(unsigned *)name);
+            return set_ntstatus(value<0 ? value : 0) ? (ATOM)value : 0;
+        }
+    }
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return 0;
+}
+
+static ATOM remove_atom(BOOL local,ATOM atom)
+{
+    if (atom<MAXINTATOM) return 0;
+    return set_ntstatus(GuiRequest((HWND)(ULONG_PTR)atom,GUI_DELETE_ATOM,local,NULL)) ? 0 : atom;
+}
+
+ATOM WINAPI AddAtomW(LPCWSTR name) { return string_atom(GUI_ADD_ATOM,TRUE,name); }
+ATOM WINAPI FindAtomW(LPCWSTR name) { return string_atom(GUI_FIND_ATOM,TRUE,name); }
+ATOM WINAPI DeleteAtom(ATOM atom) { return remove_atom(TRUE,atom); }
+ATOM WINAPI GlobalAddAtomW(LPCWSTR name) { return string_atom(GUI_ADD_ATOM,FALSE,name); }
+ATOM WINAPI GlobalFindAtomW(LPCWSTR name) { return string_atom(GUI_FIND_ATOM,FALSE,name); }
+ATOM WINAPI GlobalDeleteAtom(ATOM atom) { return remove_atom(FALSE,atom); }
 #define NtAllocateLocallyUniqueId guest_allocate_luid
 #include "wine-functions.inc"
 #undef NtAllocateLocallyUniqueId

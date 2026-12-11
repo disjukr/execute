@@ -17,6 +17,64 @@ static FILETIME timer_filetime(ULONGLONG value)
     return (FILETIME){(DWORD)value,(DWORD)(value>>32)};
 }
 
+static PTP_WAIT expected_wait;
+static volatile LONG wait_calls;
+static volatile DWORD wait_reason;
+
+static void CALLBACK simple_callback(PTP_CALLBACK_INSTANCE instance,void *context)
+{
+    if (!instance || context!=timer_signal || GetCurrentThreadId()==initiating_thread || !SetEvent(context))
+        ExitProcess(120);
+}
+
+static void CALLBACK wait_callback(PTP_CALLBACK_INSTANCE instance,void *context,PTP_WAIT wait,TP_WAIT_RESULT result)
+{
+    if (!instance || context!=timer_signal || wait!=expected_wait || GetCurrentThreadId()==initiating_thread)
+        ExitProcess(121);
+    InterlockedIncrement(&wait_calls);
+    wait_reason=result;
+    if (!SetEvent(context)) ExitProcess(122);
+}
+
+static void check_threadpool_wait(HMODULE kernel)
+{
+    BOOL (WINAPI *submit)(PTP_SIMPLE_CALLBACK,void *,PTP_CALLBACK_ENVIRON)=
+        (void *)GetProcAddress(kernel,"TrySubmitThreadpoolCallback");
+    PTP_WAIT (WINAPI *create)(PTP_WAIT_CALLBACK,void *,PTP_CALLBACK_ENVIRON)=
+        (void *)GetProcAddress(kernel,"CreateThreadpoolWait");
+    void (WINAPI *set)(PTP_WAIT,HANDLE,PFILETIME)=(void *)GetProcAddress(kernel,"SetThreadpoolWait");
+    BOOL (WINAPI *set_ex)(PTP_WAIT,HANDLE,PFILETIME,PVOID)=(void *)GetProcAddress(kernel,"SetThreadpoolWaitEx");
+    void (WINAPI *drain)(PTP_WAIT,BOOL)=(void *)GetProcAddress(kernel,"WaitForThreadpoolWaitCallbacks");
+    void (WINAPI *close)(PTP_WAIT)=(void *)GetProcAddress(kernel,"CloseThreadpoolWait");
+    if (!submit || !create || !set || !set_ex || !drain || !close) ExitProcess(123);
+    if (!submit(simple_callback,timer_signal,NULL) || WaitForSingleObject(timer_signal,5000)!=WAIT_OBJECT_0)
+        ExitProcess(124);
+    expected_wait=create(wait_callback,timer_signal,NULL);
+    if (!expected_wait) ExitProcess(125);
+
+    set(expected_wait,timer_delay,NULL);
+    if (!SetEvent(timer_delay) || WaitForSingleObject(timer_signal,5000)!=WAIT_OBJECT_0) ExitProcess(126);
+    drain(expected_wait,FALSE);
+    if (wait_calls!=1 || wait_reason!=WAIT_OBJECT_0 || WaitForSingleObject(timer_delay,0)!=WAIT_TIMEOUT)
+        ExitProcess(127);
+
+    FILETIME due=timer_filetime((ULONGLONG)-400000);
+    set(expected_wait,timer_delay,&due);
+    if (WaitForSingleObject(timer_signal,5000)!=WAIT_OBJECT_0) ExitProcess(128);
+    drain(expected_wait,FALSE);
+    if (wait_calls!=2 || wait_reason!=WAIT_TIMEOUT) ExitProcess(129);
+
+    set(expected_wait,timer_delay,NULL);
+    if (!set_ex(expected_wait,NULL,NULL,NULL) || set_ex(expected_wait,NULL,NULL,NULL) ||
+        !SetEvent(timer_delay) || WaitForSingleObject(timer_delay,0)!=WAIT_OBJECT_0)
+        ExitProcess(130);
+    drain(expected_wait,TRUE);
+    set(expected_wait,timer_delay,NULL);
+    close(expected_wait);
+    if (!SetEvent(timer_delay) || WaitForSingleObject(timer_signal,100)!=WAIT_TIMEOUT || wait_calls!=2)
+        ExitProcess(131);
+}
+
 static void check_threadpool_timer(void)
 {
     HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
@@ -58,5 +116,7 @@ static void check_threadpool_timer(void)
     set(expected_timer,&due,0,0);
     close(expected_timer);
     if (WaitForSingleObject(timer_delay,250)!=WAIT_TIMEOUT || timer_calls!=count ||
-        !CloseHandle(timer_signal) || !CloseHandle(timer_delay)) ExitProcess(94);
+        !timer_signal || !timer_delay) ExitProcess(94);
+    check_threadpool_wait(kernel);
+    if (!CloseHandle(timer_signal) || !CloseHandle(timer_delay)) ExitProcess(94);
 }

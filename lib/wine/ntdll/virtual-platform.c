@@ -178,8 +178,8 @@ uint32_t query_guest_system_information_ex(unsigned kind,uintptr_t input,unsigne
 uint32_t query_guest_system_information(unsigned kind, uintptr_t buffer, unsigned size, uintptr_t length)
 {
     if (kind==SystemLogicalProcessorInformation) return query_guest_processor_topology(buffer,size,length);
-    if (kind != SystemBasicInformation) return STATUS_INVALID_INFO_CLASS;
-    const ULONG needed = sizeof(SYSTEM_BASIC_INFORMATION);
+    if (kind != SystemBasicInformation && kind != SystemCpuInformation) return STATUS_INVALID_INFO_CLASS;
+    const ULONG needed = kind == SystemCpuInformation ? sizeof(SYSTEM_CPU_INFORMATION) : sizeof(SYSTEM_BASIC_INFORMATION);
     if (length && !guest_can_access(length, sizeof(needed), WRITE)) return STATUS_ACCESS_VIOLATION;
     if (size != needed)
     {
@@ -189,6 +189,16 @@ uint32_t query_guest_system_information(unsigned kind, uintptr_t buffer, unsigne
     if (!guest_can_access(buffer, needed, WRITE)) return STATUS_ACCESS_VIOLATION;
     const KUSER_SHARED_DATA *shared = vm_host(EXECUTE_SHARED_USER_DATA);
     const unsigned processors = shared->ActiveProcessorCount;
+    if (kind == SystemCpuInformation)
+    {
+        SYSTEM_CPU_INFORMATION cpu = {0};
+        cpu.ProcessorArchitecture = shared->NativeProcessorArchitecture;
+        cpu.ProcessorLevel = 6; /* AMD64 guest CPU family */
+        cpu.MaximumProcessors = processors;
+        guest_write(buffer, &cpu, sizeof(cpu));
+        if (length) guest_write(length, &needed, sizeof(needed));
+        return STATUS_SUCCESS;
+    }
     const ULONG pages = __builtin_wasm_memory_size(0) * (65536 / PAGE);
     SYSTEM_BASIC_INFORMATION basic = {0};
     C_ASSERT(sizeof(SYSTEM_BASIC_INFORMATION) == 64);
