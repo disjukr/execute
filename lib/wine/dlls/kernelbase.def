@@ -513,3 +513,7 @@ CreateThreadpool @533
 SetThreadpoolThreadMaximum @534
 SetThreadpoolThreadMinimum @535
 CloseThreadpool @536
+CancelIoEx @538
+GetOverlappedResult @539
+WaitNamedPipeW @540
+PeekNamedPipe @541

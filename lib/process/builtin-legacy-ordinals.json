@@ -453,7 +453,11 @@
     ["VirtualQueryEx","kernelbase.VirtualQueryEx"],
     ["FlushInstructionCache","kernelbase.FlushInstructionCache"],
     ["GetEnabledXStateFeatures","kernelbase.GetEnabledXStateFeatures"],
-    ["CreateProcessA","kernelbase.CreateProcessA"]
+    ["CreateProcessA","kernelbase.CreateProcessA"],
+    ["CancelIoEx","kernelbase.CancelIoEx"],
+    ["GetOverlappedResult","kernelbase.GetOverlappedResult"],
+    ["WaitNamedPipeW","kernelbase.WaitNamedPipeW"],
+    ["PeekNamedPipe","kernelbase.PeekNamedPipe"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

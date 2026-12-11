@@ -13,6 +13,47 @@ static BOOL same(const BYTE *a,const BYTE *b,unsigned size)
     return TRUE;
 }
 
+static DWORD WINAPI finish_transfer(void *context)
+{
+    OVERLAPPED *operation=context;
+    Sleep(20);
+    operation->InternalHigh=4;
+    InterlockedExchange((LONG *)&operation->Internal,0);
+    return SetEvent(operation->hEvent) ? 0 : 1;
+}
+
+static unsigned test_file_device_queries(HMODULE module,HANDLE file)
+{
+    BOOL (WINAPI *cancel)(HANDLE,LPOVERLAPPED)=(void *)GetProcAddress(module,"CancelIoEx");
+    BOOL (WINAPI *complete)(HANDLE,LPOVERLAPPED,LPDWORD,BOOL)=(void *)GetProcAddress(module,"GetOverlappedResult");
+    BOOL (WINAPI *wait_pipe)(LPCWSTR,DWORD)=(void *)GetProcAddress(module,"WaitNamedPipeW");
+    BOOL (WINAPI *peek)(HANDLE,void *,DWORD,DWORD *,DWORD *,DWORD *)=(void *)GetProcAddress(module,"PeekNamedPipe");
+    if (!cancel || !complete || !wait_pipe || !peek) return 20;
+    OVERLAPPED operation={.Internal=0x103,.InternalHigh=1};
+    DWORD transferred=77;
+    if (cancel(file,NULL) || GetLastError()!=ERROR_NOT_FOUND ||
+        cancel(file,&operation) || GetLastError()!=ERROR_NOT_FOUND) return 21;
+    if (peek(file,NULL,0,&transferred,NULL,NULL) || GetLastError()!=ERROR_INVALID_FUNCTION || transferred!=77 ||
+        peek(INVALID_HANDLE_VALUE,NULL,0,NULL,NULL,NULL) || GetLastError()!=ERROR_INVALID_HANDLE) return 22;
+    if (wait_pipe(L"\\\\.\\pIpE\\warp",INFINITE) || GetLastError()!=ERROR_FILE_NOT_FOUND ||
+        wait_pipe(L"//./pipe/warp",0) || GetLastError()!=ERROR_FILE_NOT_FOUND ||
+        wait_pipe(L"\\\\.\\pipe\\",0) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        wait_pipe(L"\\\\?\\pipe\\warp",0) || GetLastError()!=ERROR_BAD_PATHNAME ||
+        wait_pipe(L"ordinary.file",0) || GetLastError()!=ERROR_BAD_PATHNAME) return 23;
+    if (complete(file,&operation,&transferred,FALSE) || GetLastError()!=ERROR_IO_INCOMPLETE ||
+        transferred!=77) return 24;
+    operation.Internal=0xc0000120;
+    if (complete(file,&operation,&transferred,FALSE) || GetLastError()!=ERROR_OPERATION_ABORTED ||
+        transferred!=1) return 25;
+    operation.Internal=0x103;
+    operation.hEvent=CreateEventW(NULL,TRUE,FALSE,NULL);
+    if (!operation.hEvent || cancel(operation.hEvent,&operation) || GetLastError()!=ERROR_INVALID_HANDLE) return 26;
+    HANDLE thread=CreateThread(NULL,0,finish_transfer,&operation,0,NULL);
+    if (!thread || !complete(file,&operation,&transferred,TRUE) || transferred!=4 || GetLastError() ||
+        WaitForSingleObject(thread,5000)!=WAIT_OBJECT_0 || !CloseHandle(thread) || !CloseHandle(operation.hEvent)) return 27;
+    return 0;
+}
+
 unsigned start(void)
 {
     HMODULE kernel32=GetModuleHandleW(L"kernel32.dll");
@@ -39,6 +80,8 @@ unsigned start(void)
         GetLastError()!=ERROR_FILE_NOT_FOUND) return 3;
     HANDLE input=CreateFileW(seed,GENERIC_READ,0,NULL,OPEN_EXISTING,0,NULL);
     if (input==INVALID_HANDLE_VALUE) return 4;
+    const unsigned device_error=test_file_device_queries(kernel32,input);
+    if (device_error) return device_error;
     if (CreateFileW(seed,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL)!=INVALID_HANDLE_VALUE ||
         GetLastError()!=ERROR_SHARING_VIOLATION) return 5;
     SetLastError(0x2002);

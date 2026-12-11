@@ -103,6 +103,8 @@ static BOOL set_ntstatus(NTSTATUS status)
     return !status;
 }
 
+#include "kernelbase-file-overlap.h"
+
 static LONGLONG guest_time_zone_bias(void)
 {
     /* Wine's conversion subtracts the active bias. The compact guest keeps
