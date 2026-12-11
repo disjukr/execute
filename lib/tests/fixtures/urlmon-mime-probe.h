@@ -7,6 +7,108 @@ static BOOL mime_equal(const WCHAR *actual, const WCHAR *expected)
     return *actual == *expected;
 }
 
+typedef struct { IBindStatusCallback iface; ULONG references, progress; } urlmon_test_callback;
+
+static ULONG WINAPI urlmon_test_addref(IBindStatusCallback *iface)
+{
+    return ++((urlmon_test_callback *)iface)->references;
+}
+
+static ULONG WINAPI urlmon_test_release(IBindStatusCallback *iface)
+{
+    return --((urlmon_test_callback *)iface)->references;
+}
+
+static HRESULT WINAPI urlmon_test_query(IBindStatusCallback *iface, REFIID iid, void **out)
+{
+    static const IID unknown = {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}};
+    static const IID callback = {0x79eac9c1, 0xbaf9, 0x11ce, {0x8c, 0x82, 0, 0xaa, 0, 0x4b, 0xa9, 0x0b}};
+    *out = NULL;
+    if (!InlineIsEqualGUID(iid, &unknown) && !InlineIsEqualGUID(iid, &callback)) return E_NOINTERFACE;
+    urlmon_test_addref(iface);
+    *out = iface;
+    return S_OK;
+}
+
+static HRESULT WINAPI urlmon_test_progress(IBindStatusCallback *iface, ULONG current, ULONG total,
+                                           ULONG status, LPCWSTR text)
+{
+    ((urlmon_test_callback *)iface)->progress = current;
+    return S_OK;
+}
+
+static void check_urlmon_binding(HMODULE urlmon, void (WINAPI *free_string)(BSTR),
+                                 void (WINAPI *free_task_memory)(void *))
+{
+    static IBindStatusCallbackVtbl callback_vtable = {
+        .QueryInterface = urlmon_test_query, .AddRef = urlmon_test_addref,
+        .Release = urlmon_test_release, .OnProgress = urlmon_test_progress,
+    };
+    static const IID stream_iid = {0xc, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}};
+    HRESULT (WINAPI *create_uri)(LPCWSTR, DWORD, DWORD_PTR, IUri **) =
+        (void *)required(urlmon, "CreateUri");
+    HRESULT (WINAPI *make_builder)(IUri *, DWORD, DWORD_PTR, IUriBuilder **) =
+        (void *)required(urlmon, "CreateIUriBuilder");
+    HRESULT (WINAPI *make_context)(DWORD, IBindCtx **) =
+        (void *)required(LoadLibraryW(L"ole32.dll"), "CreateBindCtx");
+    HRESULT (WINAPI *register_callback)(IBindCtx *, IBindStatusCallback *, IBindStatusCallback **, DWORD) =
+        (void *)required(urlmon, "RegisterBindStatusCallback");
+    HRESULT (WINAPI *revoke_callback)(IBindCtx *, IBindStatusCallback *) =
+        (void *)required(urlmon, "RevokeBindStatusCallback");
+    HRESULT (WINAPI *make_moniker)(IMoniker *, LPCWSTR, IMoniker **, DWORD) =
+        (void *)required(urlmon, "CreateURLMonikerEx");
+    IUri *uri, *new_uri;
+    IUriBuilder *builder;
+    BSTR host;
+    if (create_uri(L"https://example.test/a", 0, 0, &uri) ||
+        make_builder(uri, 0, 0, &builder) || IUriBuilder_SetHost(builder, L"other.test") ||
+        IUriBuilder_CreateUriSimple(builder, 0, 0, &new_uri) ||
+        IUri_GetHost(new_uri, &host) || !mime_equal(host, L"other.test"))
+        ExitProcess(437);
+    free_string(host);
+    IUri_Release(new_uri);
+    IUriBuilder_Release(builder);
+    IUri_Release(uri);
+
+    IBindCtx *context;
+    IBindStatusCallback *holder, *previous;
+    urlmon_test_callback first = {{&callback_vtable}, 1, 0}, second = {{&callback_vtable}, 1, 0};
+    if (make_context(0, &context) || register_callback(context, &first.iface, &previous, 0) ||
+        previous || IBindCtx_GetObjectParam(context, L"_BSCB_Holder_", (IUnknown **)&holder) ||
+        IBindStatusCallback_OnProgress(holder, 5, 10, 0, NULL) || first.progress != 5 ||
+        register_callback(context, &second.iface, &previous, 0) || previous != &first.iface ||
+        IBindStatusCallback_OnProgress(holder, 7, 10, 0, NULL) || second.progress != 7)
+        ExitProcess(438);
+    IBindStatusCallback_Release(previous);
+    IBindStatusCallback_Release(holder);
+    if (revoke_callback(context, &second.iface) || first.references != 1 || second.references != 1)
+        ExitProcess(439);
+
+    IMoniker *base, *relative;
+    LPWSTR display;
+    if (make_moniker(NULL, L"https://example.test/dir/base", &base, URL_MK_UNIFORM) ||
+        make_moniker(base, L"../new", &relative, URL_MK_UNIFORM) ||
+        IMoniker_GetDisplayName(relative, context, NULL, &display) ||
+        !mime_equal(display, L"https://example.test/new"))
+        ExitProcess(440);
+    free_task_memory(display);
+    IMoniker_Release(relative);
+    IMoniker_Release(base);
+
+    IStream *stream;
+    BYTE signature[2];
+    ULONG count;
+    if (make_moniker(NULL, L"file:///C:/Apps/bundled-dlls.exe", &base, URL_MK_UNIFORM) ||
+        IMoniker_BindToStorage(base, context, NULL, &stream_iid, (void **)&stream))
+        ExitProcess(441);
+    IMoniker_Release(base);
+    if (IStream_Read(stream, signature, sizeof(signature), &count) || count != 2 ||
+        signature[0] != 'M' || signature[1] != 'Z')
+        ExitProcess(442);
+    IStream_Release(stream);
+    IBindCtx_Release(context);
+}
+
 static void check_urlmon_mime(void)
 {
     HMODULE urlmon = LoadLibraryW(L"urlmon.dll");
@@ -44,4 +146,5 @@ static void check_urlmon_mime(void)
     if (find(NULL, NULL, NULL, 0, NULL, 0, &mime, 0) != E_INVALIDARG ||
         find(NULL, L"file:///sample.unknown", NULL, 0, NULL, 0, &mime, 0) != HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND))
         ExitProcess(119);
+    check_urlmon_binding(urlmon, free_string, release);
 }

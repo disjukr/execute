@@ -65,4 +65,11 @@ static int uri_decode(DWORD flags, LPCWSTR input, int len, LPWSTR output, int si
 #define iswcntrl(ch) uri_type(ch, C1_CNTRL)
 #define iswupper(ch) uri_type(ch, C1_UPPER)
 #define towlower RtlDowncaseUnicodeChar
+static const WCHAR *wmemchr(const WCHAR *text, WCHAR value, SIZE_T count)
+{
+    for (; count; --count, ++text)
+        if (*text == value) return text;
+    return NULL;
+}
+
 #include "wine-urlmon-uri.inc"
