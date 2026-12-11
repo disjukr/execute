@@ -796,6 +796,18 @@ static struct guest_section_handle *find_guest_section(uint64_t handle)
     return entry;
 }
 
+uint32_t duplicate_guest_section(uint64_t handle, uintptr_t output)
+{
+    begin_mapping();
+    struct guest_section_handle *entry=find_guest_section(handle);
+    NTSTATUS status;
+    if (!guest_can_access(output,8,WRITE)) status=STATUS_ACCESS_VIOLATION;
+    else if (!entry) status=STATUS_INVALID_HANDLE;
+    else status=publish_section_handle(entry->section,entry->access,output);
+    end_mapping();
+    return status;
+}
+
 uint32_t open_guest_section(uintptr_t output,uint32_t access,uintptr_t attributes)
 {
     if (access & ~(SECTION_ALL_ACCESS|MAXIMUM_ALLOWED)) return STATUS_ACCESS_DENIED;

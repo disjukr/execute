@@ -558,6 +558,10 @@ static unsigned duplicate_guest_object(uint64_t source_process,uint64_t source,u
 {
     if (source_process!=UINT64_MAX || target_process!=UINT64_MAX) return 0xc0000008;
     if ((options&~2u) || (attributes&~2u)) return 0xc00000bb;
+    if ((source&~GUEST_SECTION_MASK)==GUEST_SECTION_TAG) {
+        if (options!=2 || attributes) return 0xc00000bb;
+        return duplicate_guest_section(source,output);
+    }
     const unsigned self=source==UINT64_MAX;
     const unsigned thread=source==UINT64_MAX-1;
     if (!self && !thread && (source>UINT32_MAX || options!=2)) return 0xc00000bb;
