@@ -1656,7 +1656,7 @@ done:
  * All callbacks execute in the owning emulated thread, not the host worker. */
 static uint64_t window_style_long(uint32_t hwnd,int32_t index,uint32_t value,int write) {
     const int32_t exstyle=-20, style=-16, id=-12;
-    if (index!=exstyle && (write || (index!=style && index!=id))) {
+    if (index!=exstyle && index!=style && (write || index!=id)) {
         set_last_error(1413); /* ERROR_INVALID_INDEX outside this slice */
         return 0;
     }
@@ -1669,7 +1669,8 @@ static uint64_t window_style_long(uint32_t hwnd,int32_t index,uint32_t value,int
         set_last_error(998); /* ERROR_NOACCESS */
         return 0;
     }
-    unsigned op=write ? GUI_PREPARE_WINDOW_EXSTYLE : GUI_READ_WINDOW_STYLE;
+    unsigned op=!write ? GUI_READ_WINDOW_STYLE :
+        index==style ? GUI_PREPARE_WINDOW_STYLE : GUI_PREPARE_WINDOW_EXSTYLE;
     if (!gui_request(hwnd,op,(uint32_t)index,scratch)) {
         set_last_error(1400);
         return 0;
@@ -1688,12 +1689,13 @@ static uint64_t window_style_long(uint32_t hwnd,int32_t index,uint32_t value,int
         return 0;
     }
     guest_write(scratch,styles,sizeof(styles));
-    enter_guest_callback(proc,hwnd,0x007c,(uint64_t)(int64_t)exstyle,scratch); /* WM_STYLECHANGING */
+    enter_guest_callback(proc,hwnd,0x007c,(uint64_t)(int64_t)index,scratch); /* WM_STYLECHANGING */
     guest_read(styles,scratch,sizeof(styles));
 
     /* Callback may change styleNew or destroy/re-create the window. The server
      * revalidates both the generation and owner before committing styleNew. */
-    if (!gui_request(hwnd,GUI_WRITE_WINDOW_EXSTYLE,styles[1],scratch)) {
+    op=index==style ? GUI_WRITE_WINDOW_STYLE : GUI_WRITE_WINDOW_EXSTYLE;
+    if (!gui_request(hwnd,op,styles[1],scratch)) {
         set_last_error(1400);
         return 0;
     }
@@ -1704,7 +1706,7 @@ static uint64_t window_style_long(uint32_t hwnd,int32_t index,uint32_t value,int
     }
     styles[0]=words[1]; styles[1]=words[2];
     guest_write(scratch,styles,sizeof(styles));
-    enter_guest_callback(proc,hwnd,0x007d,(uint64_t)(int64_t)exstyle,scratch); /* WM_STYLECHANGED */
+    enter_guest_callback(proc,hwnd,0x007d,(uint64_t)(int64_t)index,scratch); /* WM_STYLECHANGED */
     return words[1];
 }
 
@@ -2487,12 +2489,12 @@ static int step(int allow_breakpoint_dispatch) {
                     }
                 }
             }
-            if ((int32_t)regs.gpr[2] == -20 &&
+            if (((int32_t)regs.gpr[2] == -20 || (int32_t)regs.gpr[2] == -16) &&
                 ((regs.rip == wine_win32u_pc[WINE_SET_WINDOW_LONG] &&
                   (uint32_t)regs.gpr[0] == WINE_NTUSER_SET_WINDOW_LONG_SERVICE) ||
                  (regs.rip == wine_win32u_pc[WINE_SET_WINDOW_LONG_PTR] &&
                   (uint32_t)regs.gpr[0] == WINE_NTUSER_SET_WINDOW_LONG_PTR_SERVICE))) {
-                regs.gpr[0]=window_style_long(regs.gpr[10],-20,regs.gpr[8],1);
+                regs.gpr[0]=window_style_long(regs.gpr[10],regs.gpr[2],regs.gpr[8],1);
                 return 0;
             }
             if (regs.rip == wine_win32u_pc[WINE_REGISTER_WINDOW_MESSAGE] &&
