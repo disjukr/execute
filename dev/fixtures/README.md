@@ -10,6 +10,9 @@ Windows host file provider and Chromium. Each probe exits with code 42 on succes
   produces DXBC and malformed HLSL returns an error with a diagnostic blob.
 - `windows-warp-adapter` opens the system WARP driver through DXGI and verifies
   a software adapter remains usable after releasing the factory and library reference.
+- `windows-warp-memory-dc` checks that the guest GDI32 paints directly into
+  caller-owned 32-bit pixels, preserves row padding, and releases only the
+  DC and bitmap handles.
 - `windows-dxcore-warp` loads the native System32 WARP and DXCore DLLs, opens
   the guest WARP adapter by LUID, and checks its reported identity and software
   classification after releasing the factory.
@@ -23,7 +26,7 @@ Build the probes from the repository root with Zig and the Windows SDK. Set
 ```powershell
 $sdkLib = "C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x64"
 New-Item -ItemType Directory -Force build/windows-host-probes | Out-Null
-foreach ($name in 'windows-wic-png', 'windows-d3dcompiler', 'windows-warp-adapter', 'windows-dxcore-warp', 'windows-d2d-wic') {
+foreach ($name in 'windows-wic-png', 'windows-d3dcompiler', 'windows-warp-adapter', 'windows-warp-memory-dc', 'windows-dxcore-warp', 'windows-d2d-wic') {
     $out = "build/windows-host-probes/$name"
     zig cc -target x86_64-windows-gnu -O2 -ffreestanding -idirafter vendor/wine/include -c "dev/fixtures/$name.c" -o "$out.obj"
     if ($LASTEXITCODE -ne 0) { throw "Couldn't compile $name" }
@@ -40,6 +43,7 @@ probe in the browser.
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-wic-png.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-d3dcompiler.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-warp-adapter.exe 42
+node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-warp-memory-dc.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-dxcore-warp.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-d2d-wic.exe 42
 ```
