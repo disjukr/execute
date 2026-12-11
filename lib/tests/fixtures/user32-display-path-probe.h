@@ -1,6 +1,3 @@
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-
 static int check_display_paths(void)
 {
     UINT32 paths_count=0, modes_count=0;

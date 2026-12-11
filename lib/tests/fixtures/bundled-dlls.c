@@ -223,7 +223,6 @@ static void check_association(void)
 #include "user32-message-queue-probe.h"
 #include "user32-hooks-probe.h"
 #include "wait-address-probe.h"
-#include "user32-display-path-probe.h"
 #include "win32-sync-probe.h"
 #include "write-watch-probe.h"
 #include "d2d-compat-probe.h"
@@ -591,8 +590,6 @@ void start(void)
     check_win32_sync();
     check_write_watch();
     check_d2d_dependencies();
-    const int display_problem=check_display_paths();
-    if (display_problem) ExitProcess(700+display_problem);
     check_wine_imports();
     check_trace_provider();
     static const struct { const WCHAR *dll; const char *symbol; } exports[] = {

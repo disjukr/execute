@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <stdint.h>
 #include <limits.h>
+#include "user32-display-path-probe.h"
 
 __declspec(dllimport) int _cputs(const char *);
 
@@ -76,6 +77,8 @@ void WINAPI start(void)
             absent.dwFlags!=0x77665544) ExitProcess(2);
         ExitProcess(42);
     }
+    const int display_problem=check_display_paths();
+    if (display_problem) ExitProcess(700+display_problem);
     if (!monitor || !at(0,0,MONITOR_DEFAULTTOPRIMARY,monitor) ||
         !at(639,479,MONITOR_DEFAULTTONULL,monitor) || !at(640,479,MONITOR_DEFAULTTONULL,NULL) ||
         !at(639,480,MONITOR_DEFAULTTONULL,NULL) || !at(-1,0,MONITOR_DEFAULTTONULL,NULL) ||
