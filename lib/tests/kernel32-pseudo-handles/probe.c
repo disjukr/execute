@@ -2,6 +2,9 @@
 
 __declspec(dllimport) LONG WINAPI NtQueryInformationProcess(HANDLE, DWORD, void *, DWORD, DWORD *);
 __declspec(dllimport) LONG WINAPI NtQueryInformationThread(HANDLE, DWORD, void *, DWORD, DWORD *);
+__declspec(dllimport) LONG WINAPI NtDuplicateObject(HANDLE, HANDLE, HANDLE, HANDLE *, DWORD, DWORD, DWORD);
+__declspec(dllimport) LONG WINAPI NtWaitForSingleObject(HANDLE, BOOLEAN, const LONGLONG *);
+__declspec(dllimport) LONG WINAPI NtClose(HANDLE);
 
 struct thread_info {
     LONG status;
@@ -37,6 +40,13 @@ static DWORD WINAPI worker(void *opaque)
     if (tid == initial->parent || GetCurrentProcessId() != initial->process ||
         !read_identity(&cookie, initial->process, tid) || cookie != initial->cookie)
         return 3;
+    HANDLE copy = NULL;
+    const LONGLONG zero = 0;
+    if (NtDuplicateObject(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(),
+                          &copy, 0, 0, DUPLICATE_SAME_ACCESS) ||
+        !copy || copy == GetCurrentThread() ||
+        NtWaitForSingleObject(copy, FALSE, &zero) != WAIT_TIMEOUT || NtClose(copy))
+        return 4;
     return 42;
 }
 
