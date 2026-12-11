@@ -158,3 +158,18 @@ DWORD WINAPI DuplicateEncryptionInfoFile(LPCWSTR source, LPCWSTR destination,
     if (source_attributes==INVALID_FILE_ATTRIBUTES) return GetLastError();
     return source_attributes & FILE_ATTRIBUTE_ENCRYPTED ? ERROR_NO_EFS : ERROR_FILE_NOT_ENCRYPTED;
 }
+
+/* The transient policy namespace is separate from kernel-object security.
+ * This guest has no configured transient security descriptors. Report the
+ * missing named entry so callers can apply the ordinary object defaults. */
+NTSTATUS WINAPI QueryTransientObjectSecurityDescriptor(ULONG category,const WCHAR *name,
+                                                       PSECURITY_DESCRIPTOR *descriptor)
+{
+    if (category>12 || category==7 || !name || !descriptor) return STATUS_INVALID_PARAMETER;
+    return STATUS_OBJECT_NAME_NOT_FOUND;
+}
+
+void WINAPI FreeTransientObjectSecurityDescriptor(PSECURITY_DESCRIPTOR descriptor)
+{
+    if (descriptor) sechost_free(descriptor);
+}
