@@ -341,6 +341,10 @@ LCIDToLocaleName @353
 PathCchRenameExtension @355
 GetThreadPreferredUILanguages @359
 PathRemoveFileSpecW @361
+PackageFamilyNameFromId @372
+PackageNameAndPublisherIdFromFamilyName @373
+GetStagedPackagePathByFullName2 @374
+GetStagedPackageOrigin @375
 AppPolicyGetWindowingModel @340
 GetCurrentPackageInfo @341
 GetCurrentPackageId @342

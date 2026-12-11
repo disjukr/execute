@@ -32,6 +32,16 @@ public static class ExecuteTestPath {
     }
 }
 
+public static class ExecuteTestPackage {
+    [DllImport("kernelbase.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    private static extern int GetStagedPackageOrigin(string fullName, out int origin);
+
+    public static int? Origin(string fullName) {
+        int origin;
+        return GetStagedPackageOrigin(fullName, out origin) == 0 ? (int?)origin : null;
+    }
+}
+
 public static class ExecuteTestRegistry {
     [DllImport("advapi32.dll", CharSet=CharSet.Unicode)]
     static extern int RegQueryValueEx(SafeRegistryHandle key, string name, IntPtr reserved,
@@ -232,7 +242,10 @@ function Get-PackageLaunchInfo($Exe) {
     $paths = [System.Collections.Generic.List[string]]::new()
     $paths.Add($ownerPath)
     $directories = [System.Collections.Generic.List[object]]::new()
-    $directories.Add(@{ fullName = $owner.Id.FullName; path = $ownerPath; publisher = $owner.Id.Publisher; flags = 0x10 })
+    $head = @{ fullName = $owner.Id.FullName; path = $ownerPath; publisher = $owner.Id.Publisher; flags = 0x10 }
+    $origin = [ExecuteTestPackage]::Origin($owner.Id.FullName)
+    if ($null -ne $origin) { $head.origin = $origin }
+    $directories.Add($head)
     $graph = [System.Collections.Generic.List[object]]::new()
     $graph.Add($owner)
     # Dependencies are the resolved registrations, not a recursive disk scan.
@@ -260,8 +273,11 @@ function Get-PackageLaunchInfo($Exe) {
                     elseif ($direct.Contains($dep.Id.FullName)) { $flags = $flags -bor 0x20 }
                     if ($dep.IsOptional) { $flags = $flags -bor 0x8 }
                     if ($dep.IsDevelopmentMode) { $flags = $flags -bor 0x10000 }
-                    $directories.Add(@{ fullName = $dep.Id.FullName; path = $resolved
-                        publisher = $dep.Id.Publisher; flags = $flags })
+                    $entry = @{ fullName = $dep.Id.FullName; path = $resolved
+                        publisher = $dep.Id.Publisher; flags = $flags }
+                    $origin = [ExecuteTestPackage]::Origin($dep.Id.FullName)
+                    if ($null -ne $origin) { $entry.origin = $origin }
+                    $directories.Add($entry)
                     $graph.Add($dep)
                 }
             } catch { }

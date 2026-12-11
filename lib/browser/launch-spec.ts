@@ -17,6 +17,8 @@ export interface ExecuteWindowsPackageData {
     readonly publisher?: string;
     /** PACKAGE_INFO properties and the package's position in the static graph. */
     readonly flags?: number;
+    /** PackageOrigin reported by the registration provider. */
+    readonly origin?: number;
   }[];
   /** WinRT in-process registrations verified for this executable and package graph. */
   readonly winrtCatalog?: Uint8Array;
@@ -95,8 +97,10 @@ function preparePackageData(input: ExecuteWindowsPackageData, executablePath: st
       throw new Error("Invalid package installation directory.");
     if (entry.flags !== undefined && entry.flags !== (entry.flags >>> 0))
       throw new Error("Invalid package graph flags.");
+    if (entry.origin !== undefined && (!Number.isInteger(entry.origin) || entry.origin < 0 || entry.origin > 6))
+      throw new Error("Invalid package origin.");
     return Object.freeze({ fullName: entry.fullName, path, publisher: packagePublisherName(entry.publisher),
-      flags: entry.flags });
+      flags: entry.flags, origin: entry.origin });
   });
   return Object.freeze({
     packageFullName, packageFamilyName, applicationUserModelId, executablePath,

@@ -86,6 +86,16 @@ static BOOL valid_package_version(const WCHAR *start,const WCHAR *end)
     return FALSE;
 }
 
+static BOOL valid_package_publisher_id(const WCHAR *publisher)
+{
+    if (!publisher) return FALSE;
+    for (unsigned i=0;i<13;++i) {
+        WCHAR ch=full_path_ascii_lower(publisher[i]);
+        if (!package_ascii_alphanumeric(ch) || ch==L'i' || ch==L'l' || ch==L'o' || ch==L'u') return FALSE;
+    }
+    return publisher[13]==0;
+}
+
 static BOOL valid_full_package_name(const WCHAR *full_name,BOOL allow_bundle_resource)
 {
     if (!full_name) return FALSE;
@@ -99,12 +109,7 @@ static BOOL valid_full_package_name(const WCHAR *full_name,BOOL allow_bundle_res
     if (!publisher) return FALSE;
     if (!(allow_bundle_resource && publisher==resource+2 && resource[1]==L'~') &&
         !valid_package_component(resource+1,publisher-resource-1,FALSE)) return FALSE;
-    ++publisher;
-    for (unsigned i=0;i<13;++i) {
-        WCHAR ch=full_path_ascii_lower(publisher[i]);
-        if (!package_ascii_alphanumeric(ch) || ch==L'i' || ch==L'l' || ch==L'o' || ch==L'u') return FALSE;
-    }
-    return publisher[13]==0;
+    return valid_package_publisher_id(publisher+1);
 }
 
 #define lstrlenW wide_length
@@ -123,6 +128,40 @@ static BOOL valid_full_package_name(const WCHAR *full_name,BOOL allow_bundle_res
 #undef wcsnicmp
 #undef lstrlenW
 
+LONG WINAPI PackageFamilyNameFromId(const PACKAGE_ID *id,UINT32 *length,WCHAR *output)
+{
+    if (!id || !id->name || !length || (*length && !output) ||
+        !valid_package_publisher_id(id->publisherId)) return ERROR_INVALID_PARAMETER;
+    SIZE_T name=wide_length(id->name);
+    if (!valid_package_component(id->name,name,TRUE)) return ERROR_INVALID_PARAMETER;
+    WCHAR family[50+1+13+1];
+    package_copy(family,id->name,name*sizeof(WCHAR));
+    family[name++]=L'_';
+    package_copy(family+name,id->publisherId,14*sizeof(WCHAR));
+    return copy_package_string(family,length,output);
+}
+
+LONG WINAPI PackageNameAndPublisherIdFromFamilyName(const WCHAR *family,UINT32 *name_length,WCHAR *name,
+                                                   UINT32 *publisher_length,WCHAR *publisher)
+{
+    if (!family || !name_length || !publisher_length || (*name_length && !name) ||
+        (*publisher_length && !publisher)) return ERROR_INVALID_PARAMETER;
+    const WCHAR *separator=package_find(family,L'_');
+    if (!separator || !valid_package_component(family,separator-family,TRUE) ||
+        !valid_package_publisher_id(separator+1)) return ERROR_INVALID_PARAMETER;
+    UINT32 needed=separator-family+1;
+    BOOL fits=*name_length>=needed && *publisher_length>=14;
+    *name_length=needed;
+    *publisher_length=14;
+    if (!fits) return ERROR_INSUFFICIENT_BUFFER;
+    WCHAR identity[50+1+13+1];
+    package_copy(identity,family,(needed+14)*sizeof(WCHAR));
+    identity[needed-1]=0;
+    package_copy(name,identity,needed*sizeof(WCHAR));
+    package_copy(publisher,identity+needed,14*sizeof(WCHAR));
+    return ERROR_SUCCESS;
+}
+
 LONG WINAPI PackageFamilyNameFromFullName(const WCHAR *full_name,UINT32 *length,WCHAR *output)
 {
     if (!length || (*length && !output)) return ERROR_INVALID_PARAMETER;
@@ -133,12 +172,31 @@ LONG WINAPI PackageFamilyNameFromFullName(const WCHAR *full_name,UINT32 *length,
     UINT32 size=sizeof(parsed.bytes);
     LONG error=PackageIdFromFullName(full_name,PACKAGE_INFORMATION_BASIC,&size,parsed.bytes);
     if (error) return error;
-    WCHAR family[50+1+13+1];
-    SIZE_T name=wide_length(parsed.id.name);
-    package_copy(family,parsed.id.name,name*sizeof(WCHAR));
-    family[name++]=L'_';
-    package_copy(family+name,parsed.id.publisherId,14*sizeof(WCHAR));
-    return copy_package_string(family,length,output);
+    return PackageFamilyNameFromId(&parsed.id,length,output);
+}
+
+LONG WINAPI GetStagedPackagePathByFullName2(const WCHAR *full_name,UINT32 type,UINT32 *length,WCHAR *output)
+{
+    if (!length || (*length && !output) || !valid_full_package_name(full_name,TRUE))
+        return ERROR_INVALID_PARAMETER;
+    const WCHAR *arch=package_find(package_find(full_name,L'_')+1,L'_')+1;
+    if (processor_arch_from_string(arch,package_find(arch,L'_')-arch)==~0u) return ERROR_INVALID_PARAMETER;
+    if (type==0 || type==2) return GetPackagePathByFullName(full_name,length,output);
+    UINT32 required=0;
+    LONG status=GetPackagePathByFullName(full_name,&required,NULL);
+    if (status!=ERROR_INSUFFICIENT_BUFFER) return status;
+    if (type>5) return ERROR_INVALID_PARAMETER;
+    return type==1 ? APPMODEL_ERROR_NO_MUTABLE_DIRECTORY : ERROR_NOT_FOUND;
+}
+
+LONG WINAPI GetStagedPackageOrigin(const WCHAR *full_name,PackageOrigin *origin)
+{
+    if (!origin) return ERROR_INVALID_PARAMETER;
+    if (!full_name || !*full_name) return ERROR_MORE_DATA;
+    struct { const WCHAR *name; DWORD origin; } request={full_name,0};
+    LONG status=GuiRequest(NULL,GUI_SHELL_PACKAGE_FOLDER,7,(unsigned *)&request);
+    if (!status) *origin=(PackageOrigin)request.origin;
+    return status;
 }
 
 LONG WINAPI GetCurrentPackageFamilyName(UINT32 *length,WCHAR *output)
