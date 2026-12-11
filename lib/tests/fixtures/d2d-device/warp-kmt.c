@@ -213,14 +213,33 @@ void start_warp_kmt(void)
     paging.priority=-1;
     if (create_paging_queue(&paging) || !paging.value || *paging.value) ExitProcess(64);
     context.node=2;
-    context.size=16;
     context.hint=11; /* D3DKMT_CLIENTHINT_DX11, used by native WARP. */
-    if (create_context(&context) || !context.context || destroy_device(&device.device) ||
+    UINT64 cpu_address=0,context_length=8;
+    UINT64 *context_outputs[]={&cpu_address,&context_length};
+    context.data=context_outputs;
+    context.size=sizeof(context_outputs);
+    if (create_context(&context) || !context.context || !cpu_address || context_length!=0x1000 ||
+        !VirtualQuery((void *)cpu_address,&fence_info,sizeof(fence_info)) ||
+        fence_info.State!=MEM_COMMIT || fence_info.Protect!=PAGE_READWRITE ||
+        *(UINT64 *)cpu_address) ExitProcess(66);
+    UINT64 registration[]={7,(UINT64)&context,cpu_address,context_length,0,0};
+    packet.data=registration;
+    packet.size=sizeof(registration);
+    packet.context=context.context;
+    if (escape(&packet) || registration[5]!=((UINT64)0x1000<<32)) ExitProcess(67);
+    registration[2]=(UINT64)paging.value;
+    if (escape(&packet)!=(LONG)0xc000000d) ExitProcess(68);
+    registration[2]=cpu_address;
+    packet.context=paging.queue;
+    if (escape(&packet)!=invalid_handle) ExitProcess(69);
+    if (destroy_device(&device.device) ||
         destroy_context(&context.context)!=invalid_handle || destroy_device(&device.device)!=invalid_handle)
         ExitProcess(15);
     if (destroy_paging_queue(&paging.queue)!=invalid_handle ||
         !VirtualQuery(paging.value,&fence_info,sizeof(fence_info)) || fence_info.State!=MEM_FREE)
         ExitProcess(65);
+    if (!VirtualQuery((void *)cpu_address,&fence_info,sizeof(fence_info)) || fence_info.State!=MEM_FREE)
+        ExitProcess(70);
     if (close(&opened.handle) || create_device(&device)!=invalid_handle) ExitProcess(16);
 
     HMODULE gdi=LoadLibraryW(L"gdi32.dll");

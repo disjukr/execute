@@ -22,7 +22,7 @@ static uint32_t warp_kmt_next=0x40000000;
 static struct warp_kmt_handle {
     uint32_t id, parent;
     enum warp_kmt_kind kind;
-    uintptr_t fence_address;
+    uintptr_t view_address,client_cookie;
     int32_t priority;
 } warp_kmt_handles[256];
 
@@ -75,7 +75,7 @@ static void close_warp_kmt_handle(struct warp_kmt_handle *object)
             struct warp_kmt_handle *child=&warp_kmt_handles[i];
             if (child->id && child->parent==object->id) close_warp_kmt_handle(child);
         }
-    if (object->fence_address) discard_guest_data_view(object->fence_address);
+    if (object->view_address) discard_guest_data_view(object->view_address);
     object->id=0;
 }
 
@@ -240,6 +240,8 @@ static uint32_t query_warp_kmt_device_state(uint64_t address,uint32_t device)
     return 0;
 }
 
+#include "warp-kmt-context.h"
+
 static uint32_t escape_warp_kmt_device(uint64_t address)
 {
     struct {
@@ -249,14 +251,18 @@ static uint32_t escape_warp_kmt_device(uint64_t address)
     } request;
     if (!guest_can_access(address,sizeof(request),READ)) return WARP_ACCESS_VIOLATION;
     guest_read(&request,address,sizeof(request));
-    if (request.type || request.flags || request.context) return WARP_NOT_SUPPORTED;
+    if (request.type || request.flags) return WARP_NOT_SUPPORTED;
     struct warp_kmt_handle *device=find_warp_kmt_handle(request.device,WARP_DEVICE);
     if (!device || device->parent!=request.adapter || !find_warp_kmt_handle(request.adapter,WARP_ADAPTER))
         return WARP_INVALID_HANDLE;
-    if (request.size!=2*sizeof(uint32_t) && request.size!=4*sizeof(uint32_t)) return WARP_INVALID_PARAMETER;
+    if (request.size!=2*sizeof(uint32_t) && request.size!=4*sizeof(uint32_t) &&
+        request.size!=6*sizeof(uint64_t)) return WARP_INVALID_PARAMETER;
     if (!guest_can_access(request.data,request.size,READ|WRITE)) return WARP_ACCESS_VIOLATION;
     uint32_t command;
     guest_read(&command,request.data,sizeof(command));
+    if (command==7)
+        return register_warp_context_view(request.device,request.context,request.data,request.size);
+    if (request.context) return WARP_NOT_SUPPORTED;
     if (command==3 && request.size==2*sizeof(uint32_t)) {
         /* The guest implements WARP's revision 2 initialization protocol. */
         const uint32_t revision=2;
@@ -278,6 +284,7 @@ static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
     if (op==WARP_OPEN_NAME) return open_warp_kmt_by_name(address);
     if (op==WARP_ESCAPE) return escape_warp_kmt_device(address);
     if (op==WARP_CREATE_PAGING_QUEUE) return create_warp_paging_queue(address);
+    if (op==WARP_CREATE_CONTEXT) return create_warp_context(address);
     uint32_t input[3];
     if (!guest_can_access(address,4,READ)) return WARP_ACCESS_VIOLATION;
     guest_read(input,address,4);
@@ -336,26 +343,6 @@ static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
         if (request.flags & ~6u) return WARP_NOT_SUPPORTED;
         legacy_size=sizeof(request.legacy);
         output_offset=12; parent=request.adapter; kind=WARP_DEVICE;
-        break;
-    }
-    case WARP_CREATE_CONTEXT: {
-        struct {
-            uint32_t device,node,affinity,flags;
-            uint64_t driver_data;
-            uint32_t driver_size,client_hint,context,pad;
-        } request;
-        if (!guest_can_access(address,sizeof(request),READ) || !guest_can_access(address+32,4,WRITE))
-            return WARP_ACCESS_VIOLATION;
-        guest_read(&request,address,sizeof(request));
-        if (!find_warp_kmt_handle(request.device,WARP_DEVICE)) return WARP_INVALID_HANDLE;
-        const uint32_t dx11_client=11, glon12_client=16;
-        if (request.flags || request.affinity!=1 || request.node>=64 ||
-            (request.client_hint!=dx11_client && request.client_hint!=glon12_client))
-            return WARP_NOT_SUPPORTED;
-        if (request.driver_size>4096) return WARP_NOT_SUPPORTED;
-        if (request.driver_size && !guest_can_access(request.driver_data,request.driver_size,READ))
-            return WARP_ACCESS_VIOLATION;
-        output_offset=32; parent=request.device; kind=WARP_CONTEXT;
         break;
     }
     default: return WARP_NOT_SUPPORTED;

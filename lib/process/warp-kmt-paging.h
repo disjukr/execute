@@ -26,7 +26,7 @@ static uint32_t create_warp_paging_queue(uint64_t address)
         close_warp_kmt_handle(queue);
         return WARP_NO_MEMORY;
     }
-    queue->fence_address=request.fence_address=map_guest_data_view(PAGE,0);
+    queue->view_address=request.fence_address=map_guest_data_view(PAGE,0);
     if (!request.fence_address) {
         close_warp_kmt_handle(queue);
         return WARP_NO_MEMORY;
