@@ -380,6 +380,78 @@ LONG WINAPI GetStagedPackageOrigin(const WCHAR *full_name,PackageOrigin *origin)
     return status;
 }
 
+__declspec(dllimport) NTSTATUS WINAPI NtQueryInformationToken(HANDLE,TOKEN_INFORMATION_CLASS,void *,ULONG,ULONG *);
+__declspec(dllimport) NTSTATUS WINAPI NtOpenThreadToken(HANDLE,ACCESS_MASK,BOOLEAN,HANDLE *);
+__declspec(dllimport) NTSTATUS WINAPI NtClose(HANDLE);
+
+static NTSTATUS package_claim_token(HANDLE token)
+{
+    if (token==(HANDLE)(LONG_PTR)-4 || token==(HANDLE)(LONG_PTR)-6)
+        return STATUS_SUCCESS;
+    if (token==(HANDLE)(LONG_PTR)-5) {
+        HANDLE thread_token;
+        NTSTATUS status=NtOpenThreadToken(GetCurrentThread(),TOKEN_QUERY,TRUE,&thread_token);
+        if (!status) NtClose(thread_token);
+        return status;
+    }
+    TOKEN_TYPE type;
+    ULONG size;
+    return NtQueryInformationToken(token,TokenType,&type,sizeof(type),&size);
+}
+
+static NTSTATUS copy_package_claim_text(WCHAR *output,SIZE_T *bytes,const WCHAR *text)
+{
+    if (!output) return STATUS_SUCCESS;
+    const SIZE_T capacity=*bytes/sizeof(WCHAR);
+    if (!capacity || capacity>0x7fffffffu) return STATUS_INVALID_PARAMETER;
+    const SIZE_T length=wide_length(text);
+    const SIZE_T copied=length<capacity ? length : capacity-1;
+    for (SIZE_T i=0;i<copied;++i) output[i]=text[i];
+    output[copied]=0;
+    if (copied!=length) return STATUS_BUFFER_OVERFLOW;
+    *bytes=(length+1)*sizeof(WCHAR);
+    return STATUS_SUCCESS;
+}
+
+typedef struct { ULONG flags,origin; } guest_package_claim;
+
+NTSTATUS WINAPI execute_RtlQueryPackageClaims(HANDLE token,WCHAR *package_name,SIZE_T *package_bytes,
+                                             WCHAR *app_id,SIZE_T *app_bytes,GUID *dynamic_id,
+                                             guest_package_claim *claim,ULONGLONG *attributes)
+{
+    if (attributes) *attributes=0;
+    NTSTATUS status=package_claim_token(token);
+    if (status) return status;
+    WCHAR full_name[260];
+    UINT32 length=ARRAY_SIZE(full_name);
+    if (GetCurrentPackageFullName(&length,full_name)) return STATUS_NOT_FOUND;
+    if (!!package_name!=!!package_bytes || !!app_id!=!!app_bytes) return STATUS_INVALID_PARAMETER;
+
+    WCHAR aumid[260];
+    length=ARRAY_SIZE(aumid);
+    const WCHAR *relative=NULL;
+    if (!GetCurrentApplicationUserModelId(&length,aumid)) {
+        const WCHAR *separator=aumid;
+        while (*separator && *separator!=L'!') ++separator;
+        if (*separator && separator[1]) relative=separator+1;
+    }
+    if (claim) {
+        /* The modeled packaged desktop process runs outside an AppContainer. */
+        enum { PACKAGED_APPLICATION=1, FULL_TRUST=4 };
+        PackageOrigin origin=0;
+        GetStagedPackageOrigin(full_name,&origin);
+        claim->flags=FULL_TRUST|(relative ? PACKAGED_APPLICATION : 0);
+        claim->origin=origin;
+    }
+    if (attributes) *attributes=3; /* WIN://SYSAPPID and WIN://PKG */
+    status=copy_package_claim_text(package_name,package_bytes,full_name);
+    if (status) return status;
+    if (app_id && !relative) return STATUS_NOT_FOUND;
+    status=copy_package_claim_text(app_id,app_bytes,relative);
+    if (!status && dynamic_id) *dynamic_id=(GUID){0};
+    return status;
+}
+
 LONG WINAPI GetCurrentPackageFamilyName(UINT32 *length,WCHAR *output)
 {
     return current_package_name(6,length,output);

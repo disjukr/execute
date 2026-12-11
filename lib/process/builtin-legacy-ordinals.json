@@ -814,7 +814,8 @@
     ["ZwMapViewOfSection","code"],
     ["ZwUnmapViewOfSection","code"],
     ["ZwEnumerateValueKey","code"],
-    ["ZwQueryKey","code"]
+    ["ZwQueryKey","code"],
+    ["RtlQueryPackageClaims","kernelbase.RtlQueryPackageClaims"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

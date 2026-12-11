@@ -6,6 +6,49 @@ static BOOL equal(LPCWSTR left,LPCWSTR right)
     return left && right && CompareStringOrdinal(left,-1,right,-1,FALSE)==CSTR_EQUAL;
 }
 
+static void check_package_claims(BOOL packaged,PCWSTR expected)
+{
+    struct package_claim { ULONG flags,origin; } claim={0,0};
+    LONG (WINAPI *query)(HANDLE,WCHAR *,SIZE_T *,WCHAR *,SIZE_T *,GUID *,struct package_claim *,ULONGLONG *)=
+        (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"RtlQueryPackageClaims");
+    if (!query) ExitProcess(31);
+    ULONG_PTR current_process_token=(ULONG_PTR)-4;
+    WCHAR full[128],app[64];
+    SIZE_T full_bytes=sizeof(full),app_bytes=sizeof(app);
+    ULONGLONG attributes=99;
+    GUID dynamic={1,2,3,{4}};
+    BOOL (WINAPI *open_process)(HANDLE,DWORD,HANDLE *)=
+        (void *)GetProcAddress(GetModuleHandleW(L"kernelbase.dll"),"OpenProcessToken");
+    HANDLE token;
+    if (!open_process || !open_process(GetCurrentProcess(),TOKEN_DUPLICATE,&token) ||
+        query(token,NULL,NULL,NULL,NULL,NULL,NULL,NULL)!=(LONG)0xc0000022 || !CloseHandle(token))
+        ExitProcess(32);
+    if (!open_process(GetCurrentProcess(),TOKEN_QUERY,&token) ||
+        query(token,NULL,NULL,NULL,NULL,NULL,NULL,NULL)!=(packaged ? 0 : (LONG)0xc0000225) ||
+        !CloseHandle(token)) ExitProcess(32);
+    if (query((HANDLE)3,NULL,NULL,NULL,NULL,NULL,NULL,&attributes)!=(LONG)0xc0000008 || attributes ||
+        query((HANDLE)(LONG_PTR)-5,NULL,NULL,NULL,NULL,NULL,NULL,NULL)!=(LONG)0xc000007c)
+        ExitProcess(32);
+    LONG status=query((HANDLE)current_process_token,full,&full_bytes,app,&app_bytes,&dynamic,&claim,&attributes);
+    if (!packaged) {
+        if (status!=(LONG)0xc0000225 || attributes || full_bytes!=sizeof(full) || claim.flags ||
+            dynamic.Data1!=1) ExitProcess(33);
+        return;
+    }
+    const WCHAR *end=expected;
+    while (*end) ++end;
+    if (status || !equal(full,expected) || !equal(app,L"Main") ||
+        full_bytes!=(SIZE_T)(end-expected+1)*sizeof(WCHAR) || app_bytes!=sizeof(L"Main") ||
+        dynamic.Data1 || dynamic.Data2 || dynamic.Data3 || dynamic.Data4[0] ||
+        attributes!=3 || claim.flags!=5 || claim.origin!=3) ExitProcess(34);
+    full_bytes=sizeof(WCHAR);
+    full[0]=L'?';
+    if (query((HANDLE)current_process_token,full,&full_bytes,NULL,NULL,NULL,NULL,NULL)!=(LONG)0x80000005 ||
+        full[0] || full_bytes!=sizeof(WCHAR) ||
+        query((HANDLE)current_process_token,full,NULL,NULL,NULL,NULL,NULL,NULL)!=(LONG)0xc000000d)
+        ExitProcess(35);
+}
+
 void start(void)
 {
     HMODULE base=LoadLibraryW(L"kernelbase.dll");
@@ -52,6 +95,7 @@ void start(void)
     if (info3(0,16,&generation_length,&generation,NULL) || generation_length!=sizeof(generation) || generation)
         ExitProcess(15);
     LONG status=id(&length,NULL);
+    check_package_claims(status!=APPMODEL_ERROR_NO_PACKAGE,head);
     if (is_msix(L"fixture.package_1.2.3.4_X64__123456789abcd",&format) ||
         format!=(status!=APPMODEL_ERROR_NO_PACKAGE)) ExitProcess(26);
     if (is_msix(L"Fixture.Framework_1.0.0.0_x64__123456789abcd",&format) || format) ExitProcess(27);
