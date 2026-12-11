@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { amd64Libraries } from "../lib/browser/amd64-libraries.js";
+import { amd64DeferredLibraries, amd64Libraries } from "../lib/browser/amd64-libraries.js";
 import { builtinExports } from "../lib/process/builtins-pe.js";
 
 const {values, positionals} = parseArgs({allowPositionals:true, options:{
@@ -67,6 +67,8 @@ function image(file) {
 const catalog=new Map();
 for (const dll of amd64Libraries)
   catalog.set(dll,{source:"bundle",...image(join(assets,dll))});
+for (const dll of amd64DeferredLibraries)
+  if (existsSync(join(assets,dll))) catalog.set(dll,{source:"bundle",...image(join(assets,dll))});
 const pinned=JSON.parse(readFileSync(join(root,"lib/process/builtin-legacy-ordinals.json"),"utf8"));
 // Registry capability affects calls, never whether the AMD64 DLL exports resolve.
 for (const name of ["ntdll","kernel32","msvcrt","advapi32"]) {
