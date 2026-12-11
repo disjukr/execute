@@ -139,6 +139,7 @@ static ULONG WINAPI factory_release(IDWriteFactory7 *iface)
     return refs;
 }
 
+#include "dwrite-analyzer.h"
 #include "wine-dwrite-factory.inc"
 
 __declspec(dllimport) HRESULT WINAPI ExecuteRetainFontSet(struct dwrite_font_entry **,UINT *);

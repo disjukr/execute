@@ -23,7 +23,7 @@ static const IDWriteFactory7Vtbl factory_vtable={
     UNAVAILABLE(IDWriteFactory7Vtbl,CreateTextLayout,unsupported),
     UNAVAILABLE(IDWriteFactory7Vtbl,CreateGdiCompatibleTextLayout,unsupported),
     UNAVAILABLE(IDWriteFactory7Vtbl,CreateEllipsisTrimmingSign,unsupported),
-    UNAVAILABLE(IDWriteFactory7Vtbl,CreateTextAnalyzer,unsupported),
+    .CreateTextAnalyzer=dwritefactory_CreateTextAnalyzer,
     UNAVAILABLE(IDWriteFactory7Vtbl,CreateNumberSubstitution,unsupported),
     UNAVAILABLE(IDWriteFactory7Vtbl,CreateGlyphRunAnalysis,unsupported),
     UNAVAILABLE(IDWriteFactory7Vtbl,GetEudcFontCollection,unsupported),

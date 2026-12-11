@@ -2,6 +2,7 @@
 #define INITGUID
 #include <windows.h>
 #include <dwrite_3.h>
+#include "dwrite-analyzer-probe.h"
 
 static BYTE font_bytes[4096];
 
@@ -122,6 +123,10 @@ void start(void)
         IDWriteFactory7_GetSystemFontSet(factory,FALSE,&fonts) || IDWriteFontSet2_GetFontCount(fonts)!=1 ||
         IDWriteFontSet2_CreateFontFace(fonts,0,&face)) ExitProcess(37);
     check_text_format((IDWriteFactory *)factory);
+    IDWriteFactory6 *analysis_factory=NULL;
+    if (IDWriteFactory7_QueryInterface(factory,&IID_IDWriteFactory6,(void **)&analysis_factory)) ExitProcess(49);
+    check_text_analyzer((IDWriteFactory *)analysis_factory);
+    IDWriteFactory6_Release(analysis_factory);
     IDWriteFontSet2_Release(fonts);
     LOGFONTW filter={.lfCharSet=HANGEUL_CHARSET,.lfFaceName=L"테스트 sans"};
     if (EnumFontFamiliesExW(one,&filter,count_face,(LPARAM)&enumeration,0)!=7 ||
