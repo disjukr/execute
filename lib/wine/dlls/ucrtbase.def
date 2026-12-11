@@ -480,3 +480,17 @@ __initialize_lconv_for_unsigned_char=__lconv_init @1393
 __std_type_info_name @1394
 _o___std_type_info_name=__std_type_info_name @1395
 __GetPlatformExceptionInfo @1396
+_o_acos=acos @1397
+_o_ceil=ceil @1398
+_o_cos=cos @1399
+_o_exp=exp @1400
+_o_floor=floor @1401
+_o_floorf=floorf @1402
+_o_fmod=fmod @1403
+_o_modf=modf @1404
+_o_powf=powf @1405
+_o_roundf=roundf @1406
+_o_sin=sin @1407
+_o_sqrtf=sqrtf @1408
+_o_strcpy_s=strcpy_s @1409
+_o_tan=tan @1410

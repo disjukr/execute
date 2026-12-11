@@ -35,6 +35,11 @@ __declspec(dllimport) long __cdecl _o_strtol(const char *,char **,int);
 __declspec(dllimport) short __cdecl _o__dsign(double);
 __declspec(dllimport) void *__cdecl _o_realloc(void *,size_t);
 __declspec(dllimport) double __cdecl _o_pow(double,double);
+__declspec(dllimport) double __cdecl _o_acos(double),_o_ceil(double),_o_cos(double),_o_exp(double);
+__declspec(dllimport) double __cdecl _o_floor(double),_o_fmod(double,double),_o_modf(double,double *);
+__declspec(dllimport) double __cdecl _o_sin(double),_o_tan(double);
+__declspec(dllimport) float __cdecl _o_floorf(float),_o_powf(float,float),_o_roundf(float),_o_sqrtf(float);
+__declspec(dllimport) int __cdecl _o_strcpy_s(char *,size_t,const char *);
 __declspec(dllimport) float __cdecl _o_log10f(float);
 __declspec(dllimport) int *__cdecl __sys_nerr(void);
 __declspec(dllimport) _invalid_parameter_handler __cdecl
@@ -111,6 +116,13 @@ static void test_icu_math(void)
     double integral;
     CHECK(modf(-2.5,&integral)==-0.5 && integral==-2.0 && round(-2.5)==-3.0,88);
     CHECK(pow(1.5,3.0)==3.375 && _o_pow(2.0,-3.0)==0.125 && sqrt(144.0)==12.0,89);
+    double whole_part;
+    char copied[4];
+    CHECK(_o_acos(1)==0 && _o_ceil(-1.25)==-1 && _o_cos(0)==1 && _o_exp(0)==1 &&
+        _o_floor(-1.25)==-2 && _o_floorf(1.25f)==1 && _o_fmod(7,2)==1 &&
+        _o_modf(2.5,&whole_part)==0.5 && whole_part==2 && _o_powf(2,3)==8 &&
+        _o_roundf(-1.5f)==-2 && _o_sin(0)==0 && _o_sqrtf(16)==4 && _o_tan(0)==0 &&
+        !_o_strcpy_s(copied,sizeof(copied),"abc") && copied[2]=='c' && !copied[3],138);
     CHECK(acos(1.0)==0.0 && asin(0.0)==0.0 && atan(0.0)==0.0 &&
         atan2(1.0,1.0)>0.785 && atan2(1.0,1.0)<0.786,90);
     CHECK(tanhf(1.0f)>0.761f && tanhf(1.0f)<0.762f && tanhf(-1.0f)<-0.761f,91);
