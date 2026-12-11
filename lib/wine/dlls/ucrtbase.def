@@ -553,3 +553,5 @@ _o__open_osfhandle=_open_osfhandle @1466
 _o__read=_read @1467
 _o_ftell=ftell @1468
 _o__close=_close @1469
+_o_getenv_s=getenv_s @1470
+_o_rand=rand @1471

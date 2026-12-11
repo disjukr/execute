@@ -271,6 +271,16 @@ static void check_ucrtbase_startup(HMODULE module)
     BOOL (WINAPI *set_env)(const WCHAR *, const WCHAR *) =
         (void *)GetProcAddress(kernel, "SetEnvironmentVariableW");
     REQUIRE(set_env && set_env(L"EXECUTE_UCRT_PROBE", L"Mixed value"), 40);
+    int (*getenv_s)(size_t *,char *,size_t,const char *)=(void *)GetProcAddress(module,"_o_getenv_s");
+    char env_value[12];
+    size_t env_size=0;
+    REQUIRE(getenv_s && GetProcAddress(module,"rand") &&
+        GetProcAddress(module,"_o_rand")==GetProcAddress(module,"rand"), 202);
+    REQUIRE(!getenv_s(&env_size,NULL,0,"execute_ucrt_probe") && env_size==sizeof(env_value) &&
+        !getenv_s(&env_size,env_value,sizeof(env_value),"execute_ucrt_probe") &&
+        !compare(env_value,"Mixed value"), 203);
+    REQUIRE(getenv_s(&env_size,env_value,1,"execute_ucrt_probe")==34 &&
+        env_size==sizeof(env_value) && !env_value[0], 204);
     REQUIRE(!init_env() && environment(), 40);
     BOOL found = FALSE;
     for (char **item = environment(); *item; item++)
