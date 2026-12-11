@@ -33,4 +33,26 @@ static void check_service_sid(void)
     entry.header.AceSize=0;
     if (valid(&entry.acl) || add(&entry.acl,ACL_REVISION,GENERIC_WRITE,storage) ||
         GetLastError()!=ERROR_INVALID_ACL) ExitProcess(588);
+
+    BOOL (WINAPI *init_sid)(PSID,PSID_IDENTIFIER_AUTHORITY,BYTE)=(void *)required(base,"InitializeSid");
+    BOOL (WINAPI *init_sd)(PSECURITY_DESCRIPTOR,DWORD)=(void *)required(base,"InitializeSecurityDescriptor");
+    BOOL (WINAPI *dacl)(PSECURITY_DESCRIPTOR,BOOL,PACL,BOOL)=(void *)required(base,"SetSecurityDescriptorDacl");
+    BOOL (WINAPI *sacl)(PSECURITY_DESCRIPTOR,BOOL,PACL,BOOL)=(void *)required(base,"SetSecurityDescriptorSacl");
+    BOOL (WINAPI *label)(PACL,DWORD,DWORD,DWORD,PSID)=(void *)required(base,"AddMandatoryAce");
+    SID_IDENTIFIER_AUTHORITY authority=SECURITY_MANDATORY_LABEL_AUTHORITY;
+    SID sid;
+    SECURITY_DESCRIPTOR sd;
+    if (!init_sid(&sid,&authority,1) || sid.Revision!=SID_REVISION || sid.SubAuthorityCount!=1 ||
+        sid.IdentifierAuthority.Value[5]!=16 || !initialize(&entry.acl,sizeof(entry),ACL_REVISION))
+        ExitProcess(592);
+    sid.SubAuthority[0]=SECURITY_MANDATORY_MEDIUM_RID;
+    if (label(&entry.acl,ACL_REVISION,0,0x80,&sid) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        entry.acl.AceCount || !label(&entry.acl,ACL_REVISION,0,SYSTEM_MANDATORY_LABEL_NO_WRITE_UP,&sid) ||
+        !valid(&entry.acl) || entry.acl.AceCount!=1 || entry.header.AceType!=SYSTEM_MANDATORY_LABEL_ACE_TYPE ||
+        entry.mask!=SYSTEM_MANDATORY_LABEL_NO_WRITE_UP || entry.sid[2]!=SECURITY_MANDATORY_MEDIUM_RID)
+        ExitProcess(593);
+    if (!init_sd(&sd,SECURITY_DESCRIPTOR_REVISION) || sd.Control || sd.Sacl || sd.Dacl ||
+        !sacl(&sd,TRUE,&entry.acl,FALSE) || !dacl(&sd,TRUE,NULL,TRUE) || sd.Sacl!=&entry.acl ||
+        sd.Dacl || sd.Control!=(SE_SACL_PRESENT|SE_DACL_PRESENT|SE_DACL_DEFAULTED) ||
+        !sacl(&sd,FALSE,NULL,FALSE) || (sd.Control&SE_SACL_PRESENT)) ExitProcess(594);
 }

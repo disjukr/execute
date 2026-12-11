@@ -513,6 +513,11 @@ SetConsoleTextAttribute @544
 ReadProcessMemory @549
 WriteProcessMemory @550
 SetProcessValidCallTargets @551
+InitializeSid=execute_InitializeSid @552
+InitializeSecurityDescriptor=execute_InitializeSecurityDescriptor @553
+SetSecurityDescriptorDacl=execute_SetSecurityDescriptorDacl @554
+SetSecurityDescriptorSacl=execute_SetSecurityDescriptorSacl @555
+AddMandatoryAce=execute_AddMandatoryAce @556
 CreateProcessA @542
 CreateThreadpool @533
 SetThreadpoolThreadMaximum @534

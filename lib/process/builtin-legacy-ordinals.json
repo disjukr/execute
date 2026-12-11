@@ -883,7 +883,8 @@
     ["RtlValidAcl","code"],
     ["RtlFirstFreeAce","code"],
     ["RtlAddAccessAllowedAce","code"],
-    ["RtlAddAccessAllowedAceEx","code"]
+    ["RtlAddAccessAllowedAceEx","code"],
+    ["RtlAddMandatoryAce","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
