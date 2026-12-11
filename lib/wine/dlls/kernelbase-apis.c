@@ -105,6 +105,14 @@ static BOOL set_ntstatus(NTSTATUS status)
 
 #include "kernelbase-file-overlap.h"
 
+unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
+static BOOL guest_set_dll_directory(const WCHAR *path)
+{
+    DWORD result=GuiRequest(NULL,GUI_SET_DLL_DIRECTORY,0,(unsigned *)path);
+    if (result) SetLastError(result);
+    return !result;
+}
+
 static LONGLONG guest_time_zone_bias(void)
 {
     /* Wine's conversion subtracts the active bias. The compact guest keeps

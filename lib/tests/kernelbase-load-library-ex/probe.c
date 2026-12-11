@@ -41,8 +41,54 @@ static unsigned observe(HMODULE module,const char *name)
     return fn ? fn() : 0;
 }
 
+static void test_legacy_dll_directory(void)
+{
+    HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
+    BOOL (WINAPI *set_dir)(LPCSTR)=(void *)GetProcAddress(kernel,"SetDllDirectoryA");
+    BOOL (WINAPI *power)(LPSYSTEM_POWER_STATUS)=(void *)GetProcAddress(kernel,"GetSystemPowerStatus");
+    ATOM (WINAPI *atom_a)(LPCSTR)=(void *)GetProcAddress(kernel,"GlobalAddAtomA");
+    SYSTEM_POWER_STATUS state;
+    if (!set_dir || !power || !atom_a || !power(&state) ||
+        state.ACLineStatus!=255 || state.BatteryFlag!=255 || state.BatteryLifePercent!=255 ||
+        state.SystemStatusFlag!=0 || state.BatteryLifeTime!=MAXDWORD ||
+        state.BatteryFullLifeTime!=MAXDWORD) ExitProcess(31);
+    ATOM atom=atom_a("Guest-DXGI-Atom");
+    if (!atom || atom!=GlobalFindAtomW(L"GUEST-DXGI-ATOM") ||
+        GlobalDeleteAtom(atom) || atom_a((const char *)(ULONG_PTR)7)!=7) ExitProcess(32);
+    if (!set_dir("") ||
+        !deny(L"legacy-cwd.dll",NULL,0,ERROR_MOD_NOT_FOUND,STATUS_DLL_NOT_FOUND)) ExitProcess(33);
+    if (!set_dir("..\\user") ||
+        !path_is(LoadLibraryExW(L"legacy-normal.dll",NULL,0),L"D:\\user\\legacy-normal.dll") ||
+        !path_is(LoadLibraryExW(L"legacy-search.dll",NULL,LOAD_LIBRARY_SEARCH_DEFAULT_DIRS),L"D:\\user\\legacy-search.dll") ||
+        !path_is(LoadLibraryExW(L"legacy-both.dll",NULL,0),L"C:\\Fixture\\legacy-both.dll")) ExitProcess(34);
+
+    if (!set_dir("D:\\user")) ExitProcess(35);
+    STARTUPINFOW startup={.cb=sizeof(startup)};
+    PROCESS_INFORMATION process={0};
+    WCHAR command[]=L"child";
+    DWORD result;
+    if (!CreateProcessW(L"C:\\Fixture\\probe.exe",command,NULL,NULL,FALSE,0,NULL,NULL,&startup,&process))
+        ExitProcess(0x10000 | GetLastError());
+    DWORD wait=WaitForSingleObject(process.hProcess,10000);
+    if (wait!=WAIT_OBJECT_0) ExitProcess(0x20000 | (wait & 0xffff));
+    if (!GetExitCodeProcess(process.hProcess,&result)) ExitProcess(0x30000 | GetLastError());
+    if (result!=42) ExitProcess(0x40000 | (result & 0xffff));
+    if (!CloseHandle(process.hThread) || !CloseHandle(process.hProcess)) ExitProcess(35);
+    if (!set_dir(NULL) ||
+        !path_is(LoadLibraryExW(L"legacy-cwd.dll",NULL,0),L"D:\\Working\\legacy-cwd.dll")) ExitProcess(36);
+}
+
 void Start(void)
 {
+    const WCHAR *command=GetCommandLineW();
+    if (command[0]==L'c' && command[1]==L'h') {
+        ExitProcess(path_is(LoadLibraryExW(L"legacy-child.dll",NULL,0),
+                            L"D:\\user\\legacy-child.dll") ? 42 : 37);
+    }
+    if (command[0]==L'X') {
+        test_legacy_dll_directory();
+        ExitProcess(42);
+    }
     if (!deny(NULL,NULL,0,ERROR_INVALID_PARAMETER,STATUS_OBJECT_NAME_NOT_FOUND) ||
         !deny(L"variant.dll",(HANDLE)1,0,ERROR_INVALID_PARAMETER,STATUS_OBJECT_NAME_NOT_FOUND))
         ExitProcess(1);

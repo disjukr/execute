@@ -539,3 +539,6 @@ PeekNamedPipe @541
 SetThreadInformation @547
 GetThreadInformation @548
 CreateWaitableTimerW @571
+GlobalAddAtomA @600
+GetSystemPowerStatus @601
+SetDllDirectoryA @602

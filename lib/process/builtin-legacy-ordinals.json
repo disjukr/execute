@@ -469,7 +469,10 @@
     ["lstrcmpW","kernelbase.lstrcmpW"],
     ["CreateWaitableTimerW","kernelbase.CreateWaitableTimerW"],
     ["GetEnvironmentVariableA","kernelbase.GetEnvironmentVariableA"],
-    ["GlobalMemoryStatusEx","kernelbase.GlobalMemoryStatusEx"]
+    ["GlobalMemoryStatusEx","kernelbase.GlobalMemoryStatusEx"],
+    ["GlobalAddAtomA","kernelbase.GlobalAddAtomA"],
+    ["GetSystemPowerStatus","kernelbase.GetSystemPowerStatus"],
+    ["SetDllDirectoryA","kernelbase.SetDllDirectoryA"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

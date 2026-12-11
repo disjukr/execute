@@ -1202,6 +1202,24 @@ ATOM WINAPI AddAtomW(LPCWSTR name) { return string_atom(GUI_ADD_ATOM,TRUE,name);
 ATOM WINAPI FindAtomW(LPCWSTR name) { return string_atom(GUI_FIND_ATOM,TRUE,name); }
 ATOM WINAPI DeleteAtom(ATOM atom) { return remove_atom(TRUE,atom); }
 ATOM WINAPI GlobalAddAtomW(LPCWSTR name) { return string_atom(GUI_ADD_ATOM,FALSE,name); }
+ATOM WINAPI GlobalAddAtomA(LPCSTR name)
+{
+    if ((ULONG_PTR)name<=0xffff) return GlobalAddAtomW((LPCWSTR)name);
+    /* ACP can use up to four bytes per UTF-16 code unit. Wine's atom
+       table limit applies after conversion, not to the source bytes. */
+    enum { max_source=4*GUEST_USER_ATOM_NAME_MAX };
+    WCHAR wide[GUEST_USER_ATOM_NAME_MAX+1];
+    int length=0;
+    while (length<=max_source && name[length]) ++length;
+    int chars=length && length<=max_source ?
+        MultiByteToWideChar(CP_ACP,0,name,length,wide,GUEST_USER_ATOM_NAME_MAX) : 0;
+    if (!chars) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    wide[chars]=0;
+    return GlobalAddAtomW(wide);
+}
 ATOM WINAPI GlobalFindAtomW(LPCWSTR name) { return string_atom(GUI_FIND_ATOM,FALSE,name); }
 ATOM WINAPI GlobalDeleteAtom(ATOM atom) { return remove_atom(FALSE,atom); }
 #include <unknwn.h>
