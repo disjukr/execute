@@ -5,6 +5,44 @@ static ULONG WINAPI trace_request(ULONG code,void *context,ULONG *size,void *buf
 
 typedef ULONG (WINAPI *trace_activity)(ULONG, GUID *);
 
+static const ULONGLONG energy_saver_state=0x41c6013da3bc2075ull;
+static const ULONGLONG dx_database_state=0x41c61629a3bd0075ull;
+static const GUID query_state_type={0x93f8ef06,0xca4e,0x47be,{0x90,0xd3,0x61,0x95,0x5e,0x3f,0xaf,0x80}};
+
+struct query_state_result
+{
+    ULONG stamp,calls;
+};
+
+static LONG WINAPI query_state_callback(ULONGLONG name,ULONG stamp,const GUID *type,void *context,
+                                         const void *data,ULONG size)
+{
+    struct query_state_result *result=context;
+    if (type!=&query_state_type || result->stamp!=stamp || !data) ExitProcess(560);
+    if (name==energy_saver_state) {
+        const ULONG *values=data;
+        if (stamp!=1 || size!=8 || values[0]!=1 || values[1]!=~0u) ExitProcess(561);
+    } else if (name!=dx_database_state || stamp || size) ExitProcess(562);
+    ++result->calls;
+    return (LONG)0xc000000d;
+}
+
+static void check_query_wnf(HMODULE ntdll)
+{
+    LONG (WINAPI *query)(ULONG *,ULONGLONG,__typeof__(&query_state_callback),void *,const GUID *)=
+        (void *)required(ntdll,"RtlQueryWnfStateData");
+    LONG (WINAPI *scoped)(ULONG *,ULONGLONG,const void *,__typeof__(&query_state_callback),void *,const GUID *)=
+        (void *)required(ntdll,"RtlQueryWnfStateDataWithExplicitScope");
+    struct query_state_result result={11,0};
+    if (query(&result.stamp,energy_saver_state,query_state_callback,&result,&query_state_type)!=(LONG)0xc000000d ||
+        result.stamp!=1 || result.calls!=1) ExitProcess(563);
+    if (scoped(&result.stamp,dx_database_state,NULL,query_state_callback,&result,&query_state_type)!=(LONG)0xc000000d ||
+        result.stamp || result.calls!=2) ExitProcess(564);
+    if (scoped(&result.stamp,energy_saver_state,&result,query_state_callback,&result,&query_state_type)!=(LONG)0xc00000bb ||
+        query(&result.stamp,energy_saver_state+1,query_state_callback,&result,&query_state_type)!=(LONG)0xc00000bb ||
+        result.stamp || result.calls!=2) ExitProcess(565);
+}
+
 static BOOL same_activity(const GUID *left, const GUID *right)
 {
     const BYTE *a = (const BYTE *)left, *b = (const BYTE *)right;
@@ -87,6 +125,7 @@ static void check_trace_provider(void)
         write(a,descriptor,NULL,NULL,0,NULL)!=ERROR_INVALID_HANDLE ||
         drop(a)!=ERROR_INVALID_HANDLE || write(b,descriptor,NULL,NULL,0,NULL) || drop(b))
         ExitProcess(77);
+    check_query_wnf(ntdll);
     FreeLibrary(ntdll);
     struct trace_class { const GUID *guid; HANDLE handle; } classes[2]={{&id,NULL},{&id,NULL}};
     static const char *classic_exports[]={"RegisterTraceGuidsW","UnregisterTraceGuids","GetTraceLoggerHandle",

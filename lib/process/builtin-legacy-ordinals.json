@@ -807,7 +807,9 @@
     ["RtlNumberOfSetBitsUlongPtr","code"],
     ["ZwQueryInformationFile","code"],
     ["NtDuplicateToken","code"],
-    ["NtPrivilegeCheck","code"]
+    ["NtPrivilegeCheck","code"],
+    ["RtlQueryWnfStateData","code"],
+    ["RtlQueryWnfStateDataWithExplicitScope","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
