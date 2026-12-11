@@ -1,0 +1,5 @@
+LIBRARY coremessaging.dll
+EXPORTS
+CoreUICreate @11
+CoreUICreateEx @13
+CoreUIOpenExisting @15
