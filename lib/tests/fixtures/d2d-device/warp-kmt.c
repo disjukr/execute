@@ -54,6 +54,22 @@ void start_warp_kmt(void)
     UINT caps[3]={0};
     struct query information={opened.handle,0,caps,sizeof(caps)};
     if (query(&information) || caps[0]!=2 || caps[1]!=0x3200 || caps[2]!=1) ExitProcess(9);
+    static WCHAR description[4096];
+    static const WCHAR expected[]=L"Microsoft Basic Render Driver";
+    for (UINT render=0;render<2;++render) {
+        UINT version=0;
+        struct query q={opened.handle,render ? 56 : 13,&version,sizeof(version)};
+        if (query(&q) || version!=3200) ExitProcess(81);
+        q.size=8;
+        if (query(&q)!=(LONG)0xc000000d || version!=3200) ExitProcess(82);
+        description[0]=description[4095]=0x5555;
+        q=(struct query){opened.handle,render ? 66 : 65,description,520};
+        if (query(&q)!=(LONG)0xc000000d || description[0]!=0x5555) ExitProcess(83);
+        q.size=sizeof(description);
+        if (query(&q) || description[4095]) ExitProcess(84);
+        for (UINT i=0;i<ARRAYSIZE(expected);i++)
+            if (description[i]!=expected[i]) ExitProcess(85);
+    }
     BOOL updating=TRUE;
     information=(struct query){opened.handle,11,&updating,sizeof(updating)};
     if (query(&information) || updating) ExitProcess(33);

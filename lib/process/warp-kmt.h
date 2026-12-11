@@ -110,6 +110,8 @@ static uint32_t query_warp_kmt_adapter(uint64_t address)
     const uint32_t scheduler_caps[]={0,0,0};
     const uint32_t display_caps=0;
     const uint32_t driver_update_pending=0;
+    const uint32_t render_version=3200; /* KMT_DRIVERVERSION_WDDM_3_2 */
+    static const uint16_t description[4096]=u"Microsoft Basic Render Driver";
     const uint32_t cross_adapter_tier=0;
     const uint8_t secure_container=0;
     /* UUIDv5 in the DNS namespace for execute.guest.graphics.warp. */
@@ -134,6 +136,12 @@ static uint32_t query_warp_kmt_adapter(uint64_t address)
     case 3: data=segment_size; size=sizeof(segment_size); break; /* GETSEGMENTSIZE */
     case 11: /* CHECKDRIVERUPDATESTATUS: the guest WARP image stays fixed. */
         data=&driver_update_pending; size=sizeof(driver_update_pending); break;
+    case 13: /* DRIVERVERSION */
+    case 56: /* DRIVERVERSION_RENDER */
+        data=&render_version; size=sizeof(render_version); break;
+    case 65: /* DRIVER_DESCRIPTION */
+    case 66: /* DRIVER_DESCRIPTION_RENDER */
+        data=description; size=sizeof(description); break;
     case 15: data=&adapter_type; size=sizeof(adapter_type); break; /* KMTQAITYPE_ADAPTERTYPE */
     case 17: data=scheduler_caps; size=sizeof(scheduler_caps); break; /* WDDM_1_2_CAPS */
     case 18:
