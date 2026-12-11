@@ -299,15 +299,16 @@ uint8_t *translate(uint64_t va, unsigned access) {
 }
 uint32_t nt_memory_call(unsigned op, uint64_t process, uint64_t ap, uint64_t a3,
                         uint64_t a4, uint64_t a5, uint64_t a6) {
-    uintptr_t sp=op==VM_ALLOC ? a4 : a3;
+    int allocating=op==VM_ALLOC || op==VM_GUEST_ALLOC;
+    uintptr_t sp=allocating ? a4 : a3;
     if (!has_access(ap,8,READ|WRITE) || !has_access(sp,8,READ|WRITE) ||
         (op==VM_PROTECT && !has_access(a5,4,WRITE))) return ACCESS_VIOLATION;
     uintptr_t addr, size;
     guest_read(&addr,ap,8);
     guest_read(&size,sp,8);
     unsigned old=~0u;
-    unsigned status=wine_vm_call(op,process,&addr,&size,a3,op==VM_ALLOC ? a5 : a4,
-                                 op==VM_ALLOC ? a6 : a4,&old);
+    unsigned status=wine_vm_call(op,process,&addr,&size,a3,allocating ? a5 : a4,
+                                 allocating ? a6 : a4,&old);
     /* Wine may return PAGE_NOACCESS through old even when protection fails.
      * A successful call may also have revoked write access to its own outputs. */
     if (!status) {

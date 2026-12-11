@@ -26,7 +26,7 @@ uint32_t query_guest_vm_usage(uintptr_t output);
 void guest_read(void *out, uintptr_t va, size_t size);
 void guest_write(uintptr_t va, const void *in, size_t size);
 enum { READ = 1, WRITE = 2, EXEC = 4 };
-enum { VM_ALLOC, VM_FREE, VM_PROTECT };
+enum { VM_ALLOC, VM_FREE, VM_PROTECT, VM_GUEST_ALLOC };
 uintptr_t reserve_startup(uintptr_t va, size_t bytes);
 void map_page(uintptr_t va, unsigned rights);
 void wine_vm_init(uintptr_t start);
@@ -78,8 +78,8 @@ uint32_t map_guest_section(uint64_t section, uint64_t process, uintptr_t address
                            uint32_t flags, uint32_t protect);
 uint32_t unmap_guest_section(uint64_t process, uintptr_t address);
 uint32_t close_guest_section(uint64_t handle);
-uintptr_t claim_section_heap(uintptr_t base, uintptr_t size);
-void release_section_heap(uintptr_t base);
+uintptr_t claim_borrowed_heap(uintptr_t base, uintptr_t size);
+void release_borrowed_heap(uintptr_t base);
 size_t map_guest_dib_section_view(uint64_t handle, size_t offset, size_t bytes,
                                   size_t budget, uintptr_t *base, uintptr_t *bits);
 void unmap_guest_dib_section_view(uintptr_t base);

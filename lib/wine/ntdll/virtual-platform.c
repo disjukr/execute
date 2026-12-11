@@ -970,7 +970,12 @@ done:
     return status;
 }
 
-uintptr_t claim_section_heap(uintptr_t base, uintptr_t size)
+/* View-only flags. Neither the process stack nor Wine's own allocations
+ * originate in the PE NtAllocateVirtualMemory entry point. */
+#define EXECUTE_VPROT_GUEST_ALLOC 0x2000
+#define EXECUTE_VPROT_HEAP_IN_USE 0x4000
+
+uintptr_t claim_borrowed_heap(uintptr_t base, uintptr_t size)
 {
     /* Wine uses allocation-granularity addresses for heap block offsets and
      * rounds initial commit to 0x400 pointer slots. */
@@ -978,6 +983,16 @@ uintptr_t claim_section_heap(uintptr_t base, uintptr_t size)
     if (!base || (base&granularity_mask)) return 0;
     begin_mapping();
     uintptr_t claimed=0;
+    struct file_view *view=find_view((void *)base,1);
+    if (view && view->base==(void *)base && is_view_valloc(view) &&
+        (view->protect&EXECUTE_VPROT_GUEST_ALLOC) && !(view->protect&EXECUTE_VPROT_HEAP_IN_USE)) {
+        uintptr_t extent=size ? size : view->size;
+        if (extent==view->size && extent>=commit_alignment && extent<=0xffff0000 &&
+            !(extent&(commit_alignment-1)) && guest_can_access(base,extent,READ|WRITE)) {
+            view->protect|=EXECUTE_VPROT_HEAP_IN_USE;
+            claimed=extent;
+        }
+    }
     for (struct guest_section_view *link=guest_section_views;link;link=link->next) {
         if ((uintptr_t)link->view->base!=base) continue;
         struct guest_section *section=link->section;
@@ -995,10 +1010,12 @@ uintptr_t claim_section_heap(uintptr_t base, uintptr_t size)
     return claimed;
 }
 
-void release_section_heap(uintptr_t base)
+void release_borrowed_heap(uintptr_t base)
 {
     if (!base) return;
     begin_mapping();
+    struct file_view *view=find_view((void *)base,1);
+    if (view && view->base==(void *)base) view->protect&=~EXECUTE_VPROT_HEAP_IN_USE;
     for (struct guest_section_view *link=guest_section_views;link;link=link->next) {
         if ((uintptr_t)link->view->base!=base) continue;
         if (link->section->heap_base==base) link->section->heap_base=link->section->heap_size=0;
@@ -1008,9 +1025,11 @@ void release_section_heap(uintptr_t base)
 }
 
 /* Caller holds the mapping writer lease. Heap ranges are page aligned. */
-static BOOL overlaps_section_heap(uintptr_t address,size_t size)
+static BOOL overlaps_borrowed_heap(uintptr_t address,size_t size)
 {
     if (!size || address>=VA_LIMIT || size>VA_LIMIT-address) return FALSE;
+    const struct file_view *view=find_view((void *)address,1);
+    if (view && (view->protect&EXECUTE_VPROT_HEAP_IN_USE)) return TRUE;
     for (const struct guest_section_view *link=guest_section_views;link;link=link->next) {
         const struct guest_section *section=link->section;
         if (section->heap_base==(uintptr_t)link->view->base &&
@@ -1196,20 +1215,44 @@ uint32_t wine_vm_call(unsigned op, uintptr_t process, uintptr_t *addr, size_t *s
 {
     if (op == VM_PROTECT && (*addr & ~(uintptr_t)(PAGE - 1)) == EXECUTE_SHARED_USER_DATA &&
         prot != PAGE_READONLY) return STATUS_INVALID_PAGE_PROTECTION;
+    if (op==VM_GUEST_ALLOC) {
+        /* Only tag a new reservation. Committing pages in an existing one
+         * must never transfer ownership of an internal Wine allocation. */
+        BOOL fresh=(!*addr || (flags&MEM_RESERVE)) &&
+            !(flags&~(MEM_RESERVE|MEM_COMMIT|MEM_TOP_DOWN));
+        begin_mapping();
+        /* Recommitting can change page protection and MEM_RESET discards data. */
+        NTSTATUS status=(*addr && overlaps_borrowed_heap(*addr,*size)) ?
+            STATUS_INVALID_PARAMETER : wine_vm_call(VM_ALLOC,process,addr,size,zero_bits,flags,prot,old);
+        if (fresh && !status) {
+            struct file_view *view=find_view((void *)*addr,1);
+            if (view && view->base==(void *)*addr && is_view_valloc(view))
+                view->protect|=EXECUTE_VPROT_GUEST_ALLOC;
+        }
+        end_mapping();
+        return status;
+    }
     /* Features requiring additional page-fault or host facilities are unavailable here. */
     if ((op != VM_FREE && (prot & PAGE_GUARD)) ||
         (op == VM_ALLOC && (flags & MEM_PHYSICAL))) return STATUS_NOT_SUPPORTED;
     if (op==VM_ALLOC && (flags&MEM_WRITE_WATCH) && !(flags&MEM_RESERVE)) return STATUS_INVALID_PARAMETER;
     switch (op) {
     case VM_ALLOC: return NtAllocateVirtualMemory((HANDLE)process,(void **)addr,zero_bits,size,flags,prot);
-    case VM_FREE: return NtFreeVirtualMemory((HANDLE)process,(void **)addr,size,flags);
+    case VM_FREE: {
+        begin_mapping();
+        const struct file_view *view=find_view((void *)*addr,1);
+        NTSTATUS status=view && (view->protect&EXECUTE_VPROT_HEAP_IN_USE) ?
+            STATUS_INVALID_PARAMETER : NtFreeVirtualMemory((HANDLE)process,(void **)addr,size,flags);
+        end_mapping();
+        return status;
+    }
     default:
         if (process==UINTPTR_MAX && prot!=PAGE_READWRITE) {
             /* Keep borrowed heaps writable while in use. Read-only subsystem
              * data must also stay immutable without copy-on-write faults. */
             begin_mapping();
             const struct file_view *view=(prot&0xff)==PAGE_WRITECOPY ? find_view((void *)*addr,1) : NULL;
-            const NTSTATUS status=overlaps_section_heap(*addr,*size) ||
+            const NTSTATUS status=overlaps_borrowed_heap(*addr,*size) ||
                 (view && (view->protect & EXECUTE_VPROT_READONLY_DATA)) ?
                 STATUS_INVALID_PAGE_PROTECTION : NtProtectVirtualMemory((HANDLE)process,(void **)addr,size,prot,old);
             end_mapping();
@@ -1290,7 +1333,7 @@ unsigned wine_vm_offer(uintptr_t address, size_t size, unsigned priority)
         return ERROR_INVALID_PARAMETER;
 
     struct file_view *view = find_view(base,size);
-    if (!view || !is_view_valloc(view) || (view->protect & SEC_NOCACHE))
+    if (!view || !is_view_valloc(view) || (view->protect & (SEC_NOCACHE|EXECUTE_VPROT_HEAP_IN_USE)))
         return ERROR_INVALID_PARAMETER;
 
     const BYTE writable = VPROT_COMMITTED | VPROT_READ | VPROT_WRITE;

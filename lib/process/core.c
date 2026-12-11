@@ -925,7 +925,7 @@ static uintptr_t create_rtl_heap(unsigned flags,uintptr_t base,uintptr_t reserve
     if(lock) return 0;
     if(!base) return params ? 0 : create_heap(flags,0,reserve,commit,0,0);
 
-    /* Caller-backed sections are already committed. Keep Wine's fixed heap
+    /* Caller-backed regions are already committed. Keep Wine's fixed heap
        inside the view and reject custom commit routines and tuning. */
     if(flags & ~1u) return 0; /* HEAP_NO_SERIALIZE */
     if(params) {
@@ -939,10 +939,10 @@ static uintptr_t create_rtl_heap(unsigned flags,uintptr_t base,uintptr_t reserve
         if(!reserve) reserve=p[8];
     }
     if(commit && reserve && commit!=reserve) return 0;
-    uintptr_t size=claim_section_heap(base,reserve ? reserve : commit);
+    uintptr_t size=claim_borrowed_heap(base,reserve ? reserve : commit);
     if(!size) return 0;
     uintptr_t heap=create_heap(flags,base,size,size,0,0);
-    if(!heap) release_section_heap(base);
+    if(!heap) release_borrowed_heap(base);
     return heap;
 }
 __attribute__((import_module("browser"),import_name("ticks"))) extern unsigned display_ticks(void);
@@ -3293,7 +3293,7 @@ static int step(int allow_breakpoint_dispatch) {
     case RTL_CREATE_UNICODE_ASCII: regs.gpr[0]=rtl_create_unicode_ascii(regs.gpr[1],regs.gpr[2]); break;
     case GET_CMDLINE: regs.gpr[0] = command_line(); break;
     case NT_ALLOC:
-        regs.gpr[0]=nt_memory_call(VM_ALLOC,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+        regs.gpr[0]=nt_memory_call(VM_GUEST_ALLOC,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
                                    stack_argument(40),stack_argument(48));
         break;
     case NT_PROTECT:
@@ -3603,7 +3603,7 @@ static int step(int allow_breakpoint_dispatch) {
         break;
     case RTL_DESTROY_HEAP:
         regs.gpr[0]=destroy_guest_heap(regs.gpr[1]);
-        if(!regs.gpr[0]) release_section_heap(regs.gpr[1]);
+        if(!regs.gpr[0]) release_borrowed_heap(regs.gpr[1]);
         break;
     case DISPLAY_INDEXED: {
         struct { uintptr_t dst,src,palette; int w,h,dst_stride,src_stride,sw,sh; } copy;
