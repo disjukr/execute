@@ -1998,7 +1998,8 @@ EXPORT("translateEditPacket") int translate_edit_packet(unsigned tid,unsigned hw
     return !get_error();
 }
 
-static unsigned read_message(unsigned tid,unsigned flags,unsigned hwnd,unsigned first,unsigned last)
+static unsigned read_message(unsigned tid,unsigned flags,unsigned hwnd,unsigned first,unsigned last,
+                             bool identify_mouse)
 {
     current=get_ptid_entry(tid);
     if (!current || !current->queue) return 0;
@@ -2054,7 +2055,7 @@ static unsigned read_message(unsigned tid,unsigned flags,unsigned hwnd,unsigned 
         }
         if (reply.msg>=WM_MOUSEFIRST && reply.msg<=WM_MOUSELAST) {
             reply.lparam=MAKELONG(reply.x,reply.y);
-            if (hardware_reply.source.device==IMDT_MOUSE && hardware_reply.source.origin==IMO_HARDWARE)
+            if (identify_mouse && hardware_reply.source.device==IMDT_MOUSE && hardware_reply.source.origin==IMO_HARDWARE)
                 kind=3;
         }
         break;
@@ -2112,11 +2113,11 @@ EXPORT("waitMessageObjects") unsigned wait_message_objects(unsigned tid,unsigned
     return status;
 }
 
-EXPORT("nextMessage") unsigned next_message(unsigned tid) { return read_message(tid,PM_REMOVE,0,0,~0u); }
-EXPORT("peekMessage") unsigned peek_message(unsigned tid,unsigned flags) { return read_message(tid,flags&PM_REMOVE,0,0,~0u); }
+EXPORT("nextMessage") unsigned next_message(unsigned tid) { return read_message(tid,PM_REMOVE,0,0,~0u,false); }
+EXPORT("peekMessage") unsigned peek_message(unsigned tid,unsigned flags) { return read_message(tid,flags&PM_REMOVE,0,0,~0u,false); }
 EXPORT("peekGuestMessage") unsigned peek_guest_message(unsigned tid,unsigned hwnd,unsigned first,unsigned last,unsigned flags)
 {
-    return read_message(tid,flags,hwnd,first,last);
+    return read_message(tid,flags,hwnd,first,last,true);
 }
 EXPORT("postGuestMessage") unsigned post_guest_message(unsigned tid,unsigned hwnd,unsigned message,uint64_t wparam,uint64_t lparam)
 {
