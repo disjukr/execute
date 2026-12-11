@@ -56,6 +56,8 @@ static void check_wine_imports(void)
     SLIST_HEADER list;
     SLIST_ENTRY first, second;
     InitializeSListHead(&list);
+    FlushProcessWriteBuffers();
+    if (GetCurrentProcessorNumber()!=0) ExitProcess(67);
     if (QueryDepthSList(&list) || InterlockedPopEntrySList(&list) ||
         InterlockedPushEntrySList(&list,&first) || InterlockedPushEntrySList(&list,&second)!=&first ||
         QueryDepthSList(&list)!=2 || InterlockedPopEntrySList(&list)!=&second ||

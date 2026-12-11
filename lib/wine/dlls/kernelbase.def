@@ -284,3 +284,5 @@ CompareStringEx @286
 ResolveLocaleName @287
 LCMapStringW @288
 LCMapStringEx @289
+GetCurrentProcessorNumber=ntdll.NtGetCurrentProcessorNumber @290
+FlushProcessWriteBuffers=ntdll.NtFlushProcessWriteBuffers @291

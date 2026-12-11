@@ -268,7 +268,9 @@
     ["CompareStringEx","kernelbase.CompareStringEx"],
     ["ResolveLocaleName","kernelbase.ResolveLocaleName"],
     ["LCMapStringW","kernelbase.LCMapStringW"],
-    ["LCMapStringEx","kernelbase.LCMapStringEx"]
+    ["LCMapStringEx","kernelbase.LCMapStringEx"],
+    ["GetCurrentProcessorNumber","ntdll.NtGetCurrentProcessorNumber"],
+    ["FlushProcessWriteBuffers","ntdll.NtFlushProcessWriteBuffers"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -568,7 +570,10 @@
     ["RtlInterlockedPopEntrySList","code"],
     ["NtAlpcCreatePort","code"],
     ["NtAlpcDisconnectPort","code"],
-    ["NtAlpcQueryInformation","code"]
+    ["RtlActivateActivationContextUnsafeFast","code"],
+    ["RtlDeactivateActivationContextUnsafeFast","code"],
+    ["NtGetCurrentProcessorNumber","code"],
+    ["NtFlushProcessWriteBuffers","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

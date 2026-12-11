@@ -16,6 +16,14 @@ NTSYSAPI LONG NTAPI RtlActivateActivationContext(ULONG, void *, ULONG_PTR *);
 NTSYSAPI void NTAPI RtlDeactivateActivationContext(ULONG, ULONG_PTR);
 NTSYSAPI LONG NTAPI RtlGetActiveActivationContext(void **);
 NTSYSAPI void NTAPI RtlReleaseActivationContext(void *);
+struct caller_frame {
+    SIZE_T size;
+    ULONG format;
+    struct { void *previous, *context; ULONG flags; } frame;
+    void *extra[4];
+};
+NTSYSAPI void *NTAPI RtlActivateActivationContextUnsafeFast(struct caller_frame *,void *);
+NTSYSAPI void NTAPI RtlDeactivateActivationContextUnsafeFast(struct caller_frame *);
 
 static LONG find(const WCHAR *name, USHORT length, ACTCTX_SECTION_KEYED_DATA *data)
 {
@@ -116,6 +124,15 @@ void start(void)
     void *context = 0;
     ULONG_PTR cookie = 0;
     if (RtlCreateActivationContext(&context, &spec) || !context) ExitProcess(4);
+    struct caller_frame outer={sizeof(outer),1}, inner={sizeof(inner),1};
+    if (RtlActivateActivationContextUnsafeFast(&outer,context)!=&outer.frame ||
+        RtlActivateActivationContextUnsafeFast(&inner,context)!=&inner.frame ||
+        inner.frame.previous!=&outer.frame || inner.frame.context!=context) ExitProcess(31);
+    RtlDeactivateActivationContextUnsafeFast(&inner);
+    if (RtlGetActiveActivationContext(&active) || active!=context) ExitProcess(32);
+    RtlReleaseActivationContext(active);
+    RtlDeactivateActivationContextUnsafeFast(&outer);
+    if (RtlGetActiveActivationContext(&active) || active) ExitProcess(33);
     if (RtlActivateActivationContext(0, context, &cookie) || !cookie) ExitProcess(5);
     RtlReleaseActivationContext(context);
     if (RtlGetActiveActivationContext(&active) || active != context) ExitProcess(6);

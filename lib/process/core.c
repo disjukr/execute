@@ -2779,6 +2779,19 @@ static int step(int single_slice) {
     case NT_QUERY_SYSTEM_TIME:
         regs.gpr[0]=query_guest_utc_time(regs.gpr[1]);
         break;
+    case NT_CURRENT_PROCESSOR:
+        /* Wine's fallback selects the first CPU in the affinity mask.
+         * All guest threads currently have the full processor mask. */
+        regs.gpr[0]=0;
+        break;
+    case NT_FLUSH_PROCESS_WRITES:
+        /* Exclusive mapping ownership makes every other running worker
+         * cross the process-wide atomic checkpoint before we resume. */
+        begin_mapping();
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        end_mapping();
+        regs.gpr[0]=0;
+        break;
     case NT_QUERY_PERFORMANCE_COUNTER:
         regs.gpr[0]=regs.gpr[1] ? query_performance_counter(regs.gpr[1],regs.gpr[2]) : 0xc0000005;
         break;
