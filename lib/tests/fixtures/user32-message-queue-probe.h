@@ -26,6 +26,11 @@ static DWORD WINAPI queue_probe_worker(void *ready)
 static void check_user32_message_queue(void)
 {
     if (!IsGUIThread(TRUE) || !IsGUIThread(FALSE)) ExitProcess(60);
+    if (ChangeWindowMessageFilter(0x10000,MSGFLT_ADD) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        ChangeWindowMessageFilter(WM_APP,0) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        ChangeWindowMessageFilter(WM_APP,MSGFLT_ADD) || GetLastError()!=ERROR_NOT_SUPPORTED ||
+        ChangeWindowMessageFilter(WM_APP,MSGFLT_REMOVE) || GetLastError()!=ERROR_NOT_SUPPORTED)
+        ExitProcess(59);
     if (GetQueueStatus(0x40000000) || GetLastError()!=ERROR_INVALID_FLAGS) ExitProcess(61);
     if (GetQueueStatus(QS_POSTMESSAGE)) ExitProcess(62);
     if (!PostMessageW(NULL,WM_APP,0,0)) ExitProcess(63);

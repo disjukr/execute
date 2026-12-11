@@ -1820,6 +1820,16 @@ BOOL WINAPI PostThreadMessageW(DWORD tid,UINT message,WPARAM wparam,LPARAM lpara
     return post_guest_message((HWND)(ULONG_PTR)tid,GUEST_MESSAGE_POST_THREAD,message,wparam,lparam);
 }
 
+BOOL WINAPI ChangeWindowMessageFilter(UINT message,DWORD action)
+{
+    if (message>0xffff || (action!=MSGFLT_ADD && action!=MSGFLT_REMOVE))
+        SetLastError(ERROR_INVALID_PARAMETER);
+    else
+        /* The compact guest has no UIPI policy to change. */
+        SetLastError(ERROR_NOT_SUPPORTED);
+    return FALSE;
+}
+
 /* These private entry points are required by the AMD64 input framework.
  * The browser broker delivers mouse and keyboard input directly to HWND
  * queues and does not provide delegated input or precision touchpads. */

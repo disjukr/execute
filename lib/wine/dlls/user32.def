@@ -265,3 +265,4 @@ EnableMouseInPointerForThread @2561 NONAME
 ExecuteIsShellManagedWindow @2574 NONAME
 GetDisplayConfigBufferSizes @257
 QueryDisplayConfig @258
+ChangeWindowMessageFilter @259
