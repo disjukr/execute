@@ -6,6 +6,8 @@ export interface ExecuteWindowsPackageData {
   readonly packageFamilyName: string;
   /** Publisher distinguished name from the package registration, if available. */
   readonly packagePublisher?: string;
+  /** Globalization properties reported for the registered startup package. */
+  readonly globalizationFlags?: number;
   /** Verified registered application identity, if unique for the executable. */
   readonly applicationUserModelId?: string;
   /** Exactly the absolute executable path the workspace verified for this package. */
@@ -83,6 +85,8 @@ function preparePackageData(input: ExecuteWindowsPackageData, executablePath: st
       throw new Error("Invalid registered Windows application identity.");
   }
   const catalog = input.winrtCatalog;
+  if (input.globalizationFlags !== undefined && input.globalizationFlags !== (input.globalizationFlags >>> 0))
+    throw new Error("Invalid Windows package globalization flags.");
   if (catalog !== undefined && (!(catalog instanceof Uint8Array) ||
       catalog.length < 20 || catalog.length > 2 * 1024 * 1024 || catalog.length % 2))
     throw new Error("Invalid Windows package class catalog.");
@@ -109,6 +113,7 @@ function preparePackageData(input: ExecuteWindowsPackageData, executablePath: st
   return Object.freeze({
     packageFullName, packageFamilyName, applicationUserModelId, executablePath,
     packagePublisher: packagePublisherName(input.packagePublisher),
+    globalizationFlags: input.globalizationFlags,
     packageDirectories: packageDirectories && Object.freeze(packageDirectories),
     winrtCatalog: catalog && new Uint8Array(catalog),
     localFolder: input.localFolder === undefined ? undefined : packageDrivePath(input.localFolder),

@@ -46,6 +46,34 @@ HRESULT WINAPI GetCurrentPackageInfo3(UINT32 flags,UINT32 type,UINT32 *length,vo
     return S_OK;
 }
 
+static volatile LONG package_globalization_flags;
+static void package_fill(void *,int,SIZE_T);
+
+LONG WINAPI GetCurrentPackageGlobalizationContext(UINT32 index,const void *reserved,const void **context)
+{
+    if (!context) return ERROR_INVALID_PARAMETER;
+    DWORD flags=0;
+    LONG status=GuiRequest(NULL,GUI_PACKAGE_GRAPH,9,(unsigned *)&flags);
+    if (status) return status;
+    if (index) return ERROR_NOT_FOUND;
+    _InterlockedExchange(&package_globalization_flags,(LONG)flags);
+    *context=(const void *)&package_globalization_flags;
+    return ERROR_SUCCESS;
+}
+
+LONG WINAPI GetPackageGlobalizationProperty(const void *context,UINT32 property,UINT32 *length,void *buffer)
+{
+    if (context!=(const void *)&package_globalization_flags || !length || (*length && !buffer) ||
+        (property!=1 && property!=2)) return ERROR_INVALID_PARAMETER;
+    const UINT32 capacity=*length;
+    *length=sizeof(DWORD);
+    if (capacity<sizeof(DWORD)) return ERROR_INSUFFICIENT_BUFFER;
+    const DWORD flags=(DWORD)_InterlockedCompareExchange(&package_globalization_flags,0,0);
+    package_fill(buffer,0,capacity);
+    *(DWORD *)buffer=property==1 ? flags : (flags>>1)&1;
+    return ERROR_SUCCESS;
+}
+
 static const WCHAR *package_find(const WCHAR *text,WCHAR separator)
 {
     while (*text && *text!=separator) ++text;

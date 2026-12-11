@@ -287,6 +287,7 @@ export function windowsHostPlugin(): Plugin {
             classSources?: unknown[];
             packageData?: { packageFullName: string; packageFamilyName: string; executablePath: string;
               applicationUserModelId?: string; localFolder?: string; roamingFolder?: string; packagePublisher?: string;
+              globalizationFlags?: number;
               packageDirectories?: { fullName: string; path: string; publisher?: string; flags?: number; origin?: number;
                 maxVersionTested?: string }[] };
           };
@@ -301,6 +302,7 @@ export function windowsHostPlugin(): Plugin {
               applicationUserModelId: pkg.applicationUserModelId,
               executablePath: drivePath(pkg.executablePath),
               packagePublisher: pkg.packagePublisher,
+              globalizationFlags: pkg.globalizationFlags,
               packageDirectories: pkg.packageDirectories?.map(entry=>({...entry,path:drivePath(entry.path)})),
               localFolder: pkg.localFolder ? drivePath(pkg.localFolder) : undefined,
               roamingFolder: pkg.roamingFolder ? drivePath(pkg.roamingFolder) : undefined,

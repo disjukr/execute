@@ -37,6 +37,30 @@ public static class ExecuteTestPackage {
     private static extern int GetStagedPackageOrigin(string fullName, out int origin);
     [DllImport("kernelbase.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
     private static extern int AppXGetOSMaxVersionTested(string fullName, out ulong version);
+    [DllImport("kernelbase.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    private static extern int OpenPackageInfoByFullName(string fullName, uint flags, out IntPtr reference);
+    [DllImport("kernelbase.dll", ExactSpelling=true)]
+    private static extern int ClosePackageInfo(IntPtr reference);
+    [DllImport("kernelbase.dll", ExactSpelling=true)]
+    private static extern int GetPackageGlobalizationContext(IntPtr reference, uint index, IntPtr reserved, out IntPtr context);
+    [DllImport("kernelbase.dll", ExactSpelling=true)]
+    private static extern int GetPackageGlobalizationProperty(IntPtr context, uint property, ref uint size, out uint value);
+
+    public static uint? GlobalizationFlags(string fullName) {
+        try {
+            IntPtr reference;
+            if (OpenPackageInfoByFullName(fullName, 0, out reference) != 0) return null;
+            try {
+                IntPtr context;
+                if (GetPackageGlobalizationContext(reference, 0, IntPtr.Zero, out context) != 0) return null;
+                uint size = sizeof(uint), flags;
+                return GetPackageGlobalizationProperty(context, 1, ref size, out flags) == 0 &&
+                       size == sizeof(uint) ? (uint?)flags : null;
+            } finally {
+                ClosePackageInfo(reference);
+            }
+        } catch (EntryPointNotFoundException) { return null; }
+    }
 
     public static string MaxVersionTested(string fullName) {
         ulong version;
@@ -312,6 +336,8 @@ function Get-PackageLaunchInfo($Exe) {
         }
         $data = @{ packageFullName = $owner.Id.FullName; packageFamilyName = $owner.Id.FamilyName
             packagePublisher = $owner.Id.Publisher; executablePath = $realExe; packageDirectories = $directories.ToArray() }
+        $globalization = [ExecuteTestPackage]::GlobalizationFlags($owner.Id.FullName)
+        if ($null -ne $globalization) { $data.globalizationFlags = $globalization }
         if ($registered.relativeId -cmatch '^[a-zA-Z0-9.]{1,64}$') {
             $data.applicationUserModelId = $owner.Id.FamilyName + '!' + $registered.relativeId
         }

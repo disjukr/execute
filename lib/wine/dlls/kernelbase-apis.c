@@ -17,6 +17,7 @@
 #include <limits.h>
 #include <stdarg.h>
 #include "../../process/layout.h"
+#include "../../process/registry-handle.h"
 #undef __fastfail
 
 #define DECLSPEC_HOTPATCH
@@ -32,6 +33,32 @@ LSTATUS WINAPI execute_RegOpenCurrentUser(REGSAM access,PHKEY result)
 {
     if (!result) return ERROR_INVALID_PARAMETER;
     return RegOpenKeyExW(HKEY_CURRENT_USER,L"",0,access,result);
+}
+
+NTSTATUS WINAPI OpenGlobalizationUserSettingsKey(ACCESS_MASK access,void *user,HKEY *result)
+{
+    if (!result) return STATUS_INVALID_PARAMETER;
+    /* The desktop guest has one current user and no session user selector. */
+    HKEY key;
+    const LSTATUS status=execute_RegOpenCurrentUser(access,&key);
+    switch (status) {
+    case ERROR_SUCCESS: {
+        const ULONG_PTR id=(ULONG_PTR)key;
+        if (!id || id>GUEST_REGISTRY_ID_MASK) {
+            RegCloseKey(key);
+            return STATUS_INVALID_HANDLE;
+        }
+        *result=(HKEY)(ULONG_PTR)(GUEST_REGISTRY_HANDLE|id);
+        return STATUS_SUCCESS;
+    }
+    case ERROR_FILE_NOT_FOUND:
+    case ERROR_PATH_NOT_FOUND:
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    case ERROR_ACCESS_DENIED: return STATUS_ACCESS_DENIED;
+    case ERROR_INVALID_HANDLE: return STATUS_INVALID_HANDLE;
+    case ERROR_INVALID_PARAMETER: return STATUS_INVALID_PARAMETER;
+    default: return STATUS_UNSUCCESSFUL;
+    }
 }
 
 static void registry_copy(void *destination, const void *source, SIZE_T size)

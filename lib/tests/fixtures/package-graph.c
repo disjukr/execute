@@ -13,8 +13,21 @@ void start(void)
     LONG (WINAPI *info)(UINT32,UINT32 *,BYTE *,UINT32 *)=(void *)GetProcAddress(base,"GetCurrentPackageInfo");
     LONG (WINAPI *info2)(UINT32,UINT32,UINT32 *,BYTE *,UINT32 *)=(void *)GetProcAddress(base,"GetCurrentPackageInfo2");
     HRESULT (WINAPI *info3)(UINT32,UINT32,UINT32 *,void *,UINT32 *)=(void *)GetProcAddress(base,"GetCurrentPackageInfo3");
+    LONG (WINAPI *globalization)(UINT32,const void *,const void **)=(void *)GetProcAddress(base,"GetCurrentPackageGlobalizationContext");
+    LONG (WINAPI *property)(const void *,UINT32,UINT32 *,void *)=(void *)GetProcAddress(base,"GetPackageGlobalizationProperty");
+    LONG (WINAPI *open_settings)(ACCESS_MASK,void *,HKEY *)=(void *)GetProcAddress(base,"OpenGlobalizationUserSettingsKey");
+    LSTATUS (WINAPI *open_key)(HKEY,LPCWSTR,DWORD,REGSAM,HKEY *)=(void *)GetProcAddress(base,"RegOpenKeyExW");
+    LSTATUS (WINAPI *close_key)(HKEY)=(void *)GetProcAddress(base,"RegCloseKey");
+    LONG (WINAPI *nt_close)(HANDLE)=(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"NtClose");
     UINT32 length=0,count=93;
-    if (!id || !info || !info2 || !info3 || id(NULL,NULL)!=ERROR_INVALID_PARAMETER) ExitProcess(1);
+    if (!id || !info || !info2 || !info3 || !globalization || !property || !open_settings ||
+        !open_key || !close_key || !nt_close || id(NULL,NULL)!=ERROR_INVALID_PARAMETER) ExitProcess(1);
+    HKEY settings, child;
+    if (open_settings(KEY_READ,NULL,NULL)!=(LONG)0xc000000d ||
+        open_settings(KEY_READ,NULL,&settings) || open_key(settings,L"Control Panel\\International",0,KEY_READ,&child) ||
+        close_key(child) || nt_close(settings) ||
+        open_key(settings,L"Control Panel\\International",0,KEY_READ,&child)!=ERROR_INVALID_HANDLE)
+        ExitProcess(18);
     UINT32 generation=99, generation_length=0, generation_count=99;
     if (info3(0,16,&generation_length,NULL,&generation_count)!=HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) ||
         generation_length || generation_count) ExitProcess(14);
@@ -22,13 +35,26 @@ void start(void)
     if (info3(0,16,&generation_length,&generation,NULL) || generation_length!=sizeof(generation) || generation)
         ExitProcess(15);
     LONG status=id(&length,NULL);
+    const void *context=NULL;
     if (status==APPMODEL_ERROR_NO_PACKAGE) {
         if (length || info(0,&length,NULL,&count)!=APPMODEL_ERROR_NO_PACKAGE ||
             info2(0,2,&length,NULL,&count)!=APPMODEL_ERROR_NO_PACKAGE ||
             info3(0,2,&length,NULL,&count)!=HRESULT_FROM_WIN32(APPMODEL_ERROR_NO_PACKAGE) || length || count!=93)
             ExitProcess(2);
+        if (globalization(0,NULL,&context)!=APPMODEL_ERROR_NO_PACKAGE || context) ExitProcess(19);
         ExitProcess(42);
     }
+    UINT32 properties[2]={0,99}, prop_size=0;
+    const void *again=NULL;
+    if (globalization(1,NULL,&context)!=ERROR_NOT_FOUND || context ||
+        globalization(0,NULL,&context) || !context || globalization(0,NULL,&again) || again!=context ||
+        property(context,2,&prop_size,NULL)!=ERROR_INSUFFICIENT_BUFFER || prop_size!=4 ||
+        property(context,2,&prop_size,properties) || properties[0]!=1 || properties[1]!=99)
+        ExitProcess(20);
+    prop_size=sizeof(properties);
+    if (property(context,1,&prop_size,properties) || prop_size!=4 ||
+        properties[0]!=2 || properties[1] || property(context,3,&prop_size,properties)!=ERROR_INVALID_PARAMETER)
+        ExitProcess(21);
     if (status!=ERROR_INSUFFICIENT_BUFFER || length<=sizeof(PACKAGE_ID) || length>1024) ExitProcess(3);
     BYTE *allocation=VirtualAlloc(NULL,8192,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
     if (!allocation) ExitProcess(4);

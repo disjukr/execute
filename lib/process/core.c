@@ -140,8 +140,7 @@ static void get_nls_section(void) {
     regs.gpr[0]=0;
 }
 
-#define GUEST_REGISTRY_HANDLE UINT64_C(0x60000000)
-#define GUEST_REGISTRY_ID_MASK UINT64_C(0x1fffffff)
+#include "registry-handle.h"
 static int is_registry_handle(uint64_t handle) {
     return (handle & ~GUEST_REGISTRY_ID_MASK) == GUEST_REGISTRY_HANDLE &&
         (handle & GUEST_REGISTRY_ID_MASK) != 0;
