@@ -31,6 +31,7 @@ __declspec(dllimport) int __cdecl _o_atoi(const char *);
 __declspec(dllimport) long __cdecl _o_strtol(const char *,char **,int);
 __declspec(dllimport) short __cdecl _o__dsign(double);
 __declspec(dllimport) void *__cdecl _o_realloc(void *,size_t);
+__declspec(dllimport) double __cdecl _o_pow(double,double);
 __declspec(dllimport) void __cdecl _o_qsort(void *,size_t,size_t,int (__cdecl *)(const void *,const void *));
 __declspec(dllimport) WCHAR *__cdecl _W_Getdays(void);
 __declspec(dllimport) char *__cdecl _Getmonths(void);
@@ -73,6 +74,18 @@ static void test_icu_crt(void)
     _o__free_base(memory);
 }
 
+static void test_icu_math(void)
+{
+    double integral;
+    CHECK(modf(-2.5,&integral)==-0.5 && integral==-2.0 && round(-2.5)==-3.0,88);
+    CHECK(pow(1.5,3.0)==3.375 && _o_pow(2.0,-3.0)==0.125 && sqrt(144.0)==12.0,89);
+    CHECK(acos(1.0)==0.0 && asin(0.0)==0.0 && atan(0.0)==0.0 &&
+        atan2(1.0,1.0)>0.785 && atan2(1.0,1.0)<0.786,90);
+    CHECK(tanhf(1.0f)>0.761f && tanhf(1.0f)<0.762f && tanhf(-1.0f)<-0.761f,91);
+    *_errno()=0;
+    CHECK(isnan(asin(2.0)) && *_errno()==EDOM,92);
+}
+
 void WINAPI start(void)
 {
     if (GetCommandLineW()[0]=='W') {
@@ -80,6 +93,7 @@ void WINAPI start(void)
         ExitProcess(61);
     }
     test_icu_crt();
+    test_icu_math();
     CHECK(isalnum('a') && isalnum('7') && !isalnum('.') && !isalnum(0xe9),10);
     CHECK(isupper('A') && !isupper('a') && islower('a') && !islower('A'),11);
     CHECK(iswalnum(0xe9) && iswxdigit('B') && !iswxdigit('Y'),12);
