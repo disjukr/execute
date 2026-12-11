@@ -1,0 +1,8 @@
+LIBRARY cryptsp.dll
+EXPORTS
+CryptAcquireContextW=guest_acquire
+CryptReleaseContext=guest_release
+CryptCreateHash=guest_create_hash
+CryptDestroyHash=guest_destroy_hash
+CryptHashData=guest_hash_data
+CryptGetHashParam=guest_hash_param

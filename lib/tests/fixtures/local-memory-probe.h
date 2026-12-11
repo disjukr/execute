@@ -1,5 +1,8 @@
+#include "cryptsp-hash-probe.h"
+
 static void check_compiler_files(void)
 {
+    check_compiler_hash();
     HMODULE base=GetModuleHandleW(L"kernelbase.dll"),kernel=GetModuleHandleW(L"kernel32.dll");
     HANDLE (WINAPI *heap_create)(DWORD,SIZE_T,SIZE_T)=(void *)required(base,"HeapCreate");
     BOOL (WINAPI *heap_destroy)(HANDLE)=(void *)required(base,"HeapDestroy");
