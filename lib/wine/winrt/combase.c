@@ -187,6 +187,23 @@ static uintptr_t effective_apartment_state(void)
 #include "guid-helper.h"
 #include "geographic-region.h"
 #include "application-data.h"
+#define IID_IInspectable property_inspectable
+#define IID_IActivationFactory property_factory
+#define IID_IUnknown agile_unknown
+#define IID_IAgileObject agile_marker
+#define IsEqualGUID agile_same_guid
+#define TRACE(...) ((void)0)
+#define WARN(...) ((void)0)
+#include "wine-api-information.inc"
+#undef WARN
+#undef TRACE
+#undef IsEqualGUID
+#undef IID_IAgileObject
+#undef IID_IUnknown
+#undef IID_IActivationFactory
+#undef IID_IInspectable
+#undef DEFINE_IINSPECTABLE_
+#undef DEFINE_IINSPECTABLE
 #include "com-context.h"
 #include "ole-clipboard.h"
 #include "ole-drop.h"
@@ -346,6 +363,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     if (runtime_name_is(classid,guid_helper_name)) return helper_query(NULL,iid,out);
     if (is_geographic_region(classid)) return region_query(&region_activation,iid,out);
     if (is_application_data(classid)) return settings_query(&settings_interfaces[settings_activation],iid,out);
+    if (runtime_name_is(classid,api_information_name))
+        return IActivationFactory_QueryInterface(&api_information_statics.IActivationFactory_iface,iid,out);
 #endif
     const WCHAR *resolved;
     WCHAR library[MAX_PATH],fullpath[MAX_PATH];
