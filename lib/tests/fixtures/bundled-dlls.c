@@ -26,6 +26,7 @@ static FARPROC required(HMODULE module,const char *name)
 #include "ole32-compound-storage-probe.h"
 #include "shcore-scale-probe.h"
 #include "idn-probe.h"
+#include "wnf-subscription-probe.h"
 #include "ui-settings-probe.h"
 #include "gdiplus-bitmap-probe.h"
 #include "gdi-abort-probe.h"
@@ -208,6 +209,7 @@ static void check_wine_imports(void)
     check_offered_memory();
     check_shcore_scale();
     check_idn();
+    check_wnf_subscriptions();
     check_ui_settings(FALSE);
     WCHAR mapped[32];
     if (ResolveLocaleName(L"en-US",mapped,32)!=6 || mapped[3]!='U' ||

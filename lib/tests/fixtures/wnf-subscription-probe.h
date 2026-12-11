@@ -1,0 +1,39 @@
+typedef LONG (NTAPI *wnf_probe_callback)(UINT64,ULONG,const GUID *,void *,const void *,ULONG);
+typedef LONG (NTAPI *wnf_probe_subscribe)(void **,UINT64,ULONG,wnf_probe_callback,void *,const GUID *,ULONG,ULONG);
+typedef LONG (NTAPI *wnf_probe_unsubscribe)(void *);
+
+static LONG NTAPI unexpected_wnf_callback(UINT64 state,ULONG stamp,const GUID *type,
+                                         void *context,const void *data,ULONG size)
+{
+    (void)state;
+    (void)stamp;
+    (void)type;
+    (void)context;
+    (void)data;
+    (void)size;
+    ExitProcess(2110);
+}
+
+static void check_wnf_subscriptions(void)
+{
+    const UINT64 dx=0x41c61629a3bd0075ull,energy=0x41c6013da3bc2075ull,uncatalogued=0x41c6013da3bc2875ull;
+    HMODULE ntdll=GetModuleHandleW(L"ntdll.dll");
+    wnf_probe_subscribe subscribe=(void *)required(ntdll,"RtlSubscribeWnfStateChangeNotification");
+    wnf_probe_unsubscribe unsubscribe=(void *)required(ntdll,"RtlUnsubscribeWnfStateChangeNotification");
+    void *first=NULL,*second=NULL,*fresh=NULL,*bad=(void *)1;
+    if (subscribe(&first,dx,0,unexpected_wnf_callback,(void *)1,NULL,0,0) || !first ||
+        subscribe(&second,dx,0,unexpected_wnf_callback,(void *)1,NULL,0,0) || !second || first==second)
+        ExitProcess(2111);
+    if (subscribe(&bad,energy,0,unexpected_wnf_callback,NULL,NULL,0,0)!=(LONG)0xc00000bb || bad ||
+        subscribe(&bad,uncatalogued,0,unexpected_wnf_callback,NULL,NULL,0,0)!=(LONG)0xc00000bb || bad ||
+        subscribe(&bad,dx,0,(wnf_probe_callback)1,NULL,NULL,0,0)!=(LONG)0xc0000005 || bad ||
+        subscribe((void **)1,dx,0,unexpected_wnf_callback,NULL,NULL,0,0)!=(LONG)0xc0000005)
+        ExitProcess(2112);
+    if (unsubscribe(first) || unsubscribe(first)!=(LONG)0xc0000008 ||
+        subscribe(&fresh,energy,1,unexpected_wnf_callback,NULL,NULL,0,0) ||
+        !fresh || fresh==first || fresh==second)
+        ExitProcess(2113);
+    if (unsubscribe((void *)1)!=(LONG)0xc0000008 ||
+        unsubscribe(fresh) || unsubscribe(second) || unsubscribe(second)!=(LONG)0xc0000008)
+        ExitProcess(2114);
+}

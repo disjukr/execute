@@ -8,6 +8,7 @@
 #define EXPORT(n) __attribute__((export_name(n)))
 #include "memory.h"
 #include "wnf-query.h"
+#include "wnf-subscription.h"
 #include "static-unwind.h"
 #include "software-terminal.h"
 #include "cwd-layout.h"
@@ -3089,6 +3090,13 @@ static int step(int allow_breakpoint_dispatch) {
     case NT_QUERY_WNF:
         regs.gpr[0]=query_guest_wnf_state(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
                                          stack_argument(40),stack_argument(48));
+        break;
+    case RTL_SUBSCRIBE_WNF:
+        regs.gpr[0]=subscribe_guest_wnf(active->pid,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+                                        stack_argument(40),stack_argument(48),stack_argument(56),stack_argument(64));
+        break;
+    case RTL_UNSUBSCRIBE_WNF:
+        regs.gpr[0]=unsubscribe_guest_wnf(regs.gpr[1]);
         break;
     case NT_CURRENT_PROCESSOR:
         /* Wine's fallback selects the first CPU in the affinity mask.

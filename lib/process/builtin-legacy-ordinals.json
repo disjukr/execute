@@ -779,7 +779,9 @@
     ["WinSqmAddToStream","code"],
     ["WinSqmAddToAverageDWORD","code"],
     ["WinSqmIncrementDWORD","code"],
-    ["WinSqmAddToStreamEx","code"]
+    ["WinSqmAddToStreamEx","code"],
+    ["RtlSubscribeWnfStateChangeNotification","code"],
+    ["RtlUnsubscribeWnfStateChangeNotification","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
