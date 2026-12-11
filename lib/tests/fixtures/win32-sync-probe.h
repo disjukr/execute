@@ -19,6 +19,46 @@ static DWORD WINAPI sync_probe_thread(void *argument)
     return 0;
 }
 
+static void check_object_attributes(void)
+{
+    struct object_name { USHORT length,capacity; WCHAR *buffer; };
+    struct object_attributes {
+        ULONG length;
+        HANDLE root;
+        struct object_name *name;
+        ULONG flags;
+        void *security,*qos;
+    };
+    HMODULE base=GetModuleHandleW(L"kernelbase.dll"), ntdll=GetModuleHandleW(L"ntdll.dll");
+    LONG (WINAPI *format)(struct object_attributes *,const SECURITY_ATTRIBUTES *,struct object_name *,
+                          struct object_attributes **)=
+        (void *)required(base,"BaseFormatObjectAttributes");
+    LONG (WINAPI *create)(HANDLE *,ULONG,struct object_attributes *,ULONG,BOOLEAN)=
+        (void *)required(ntdll,"NtCreateEvent");
+    BOOL (WINAPI *quirk)(DWORD)=(void *)required(base,"QuirkIsEnabled");
+    struct object_attributes attributes={0};
+    struct object_attributes *result=&attributes;
+    if (format(NULL,NULL,NULL,&result) || result || quirk(0x100005)) ExitProcess(550);
+
+    SECURITY_ATTRIBUTES security={sizeof(security),NULL,TRUE};
+    if (format(&attributes,&security,NULL,&result) || result!=&attributes ||
+        attributes.length!=sizeof(attributes) || attributes.root || attributes.name ||
+        attributes.flags!=2 || attributes.security || attributes.qos) ExitProcess(551);
+
+    WCHAR text[]=L"Execute.NativeSyncProbe";
+    struct object_name name={sizeof(text)-sizeof(WCHAR),sizeof(text),text};
+    if (format(&attributes,NULL,&name,&result) || result!=&attributes || !attributes.root ||
+        attributes.name!=&name || attributes.flags!=0x80) ExitProcess(552);
+    HANDLE native=NULL;
+    if (create(&native,EVENT_ALL_ACCESS,result,0,TRUE) || !native) ExitProcess(553);
+    HANDLE win32=CreateEventW(NULL,TRUE,FALSE,text);
+    if (!win32 || GetLastError()!=ERROR_ALREADY_EXISTS ||
+        WaitForSingleObject(win32,0)!=WAIT_OBJECT_0 || !ResetEvent(native) ||
+        WaitForSingleObject(win32,0)!=WAIT_TIMEOUT) ExitProcess(554);
+    CloseHandle(win32);
+    CloseHandle(native);
+}
+
 static void check_win32_sync(void)
 {
     HMODULE module=GetModuleHandleW(L"kernel32.dll");
@@ -61,4 +101,5 @@ static void check_win32_sync(void)
         WaitForSingleObject(event,0)!=WAIT_TIMEOUT) ExitProcess(548);
     CloseHandle(other);
     CloseHandle(event);
+    check_object_attributes();
 }

@@ -456,3 +456,5 @@ EventWrite=ntdll.EtwEventWrite @463
 RegOpenKeyExA=execute_RegOpenKeyExA @477
 RegQueryValueExA=execute_RegQueryValueExA @478
 RegEnumKeyExA=execute_RegEnumKeyExA @479
+BaseFormatObjectAttributes @480
+QuirkIsEnabled @481

@@ -385,6 +385,26 @@ static NTSTATUS BaseGetNamedObjectDirectory(HANDLE *output)
     return STATUS_SUCCESS;
 }
 
+NTSTATUS WINAPI BaseFormatObjectAttributes(OBJECT_ATTRIBUTES *attributes,const SECURITY_ATTRIBUTES *security,
+                                            UNICODE_STRING *name,OBJECT_ATTRIBUTES **output)
+{
+    if (!output) return STATUS_INVALID_PARAMETER;
+    *output=NULL;
+    if (!security && !name) return STATUS_SUCCESS;
+    if (!attributes) return STATUS_INVALID_PARAMETER;
+
+    HANDLE root=NULL;
+    ULONG flags=security && security->bInheritHandle ? OBJ_INHERIT : 0;
+    if (name) {
+        NTSTATUS status=BaseGetNamedObjectDirectory(&root);
+        if (status) return status;
+        flags|=OBJ_OPENIF;
+    }
+    InitializeObjectAttributes(attributes,name,flags,root,security ? security->lpSecurityDescriptor : NULL);
+    *output=attributes;
+    return STATUS_SUCCESS;
+}
+
 static int file_name_WtoA(const WCHAR *input, int length, char *output, int capacity)
 {
     /* Convert on character boundaries when the ANSI representation truncates. */
