@@ -1,4 +1,5 @@
 #include <urlmon.h>
+#include <roapi.h>
 
 static BOOL mime_equal(const WCHAR *actual, const WCHAR *expected)
 {
@@ -109,11 +110,41 @@ static void check_urlmon_binding(HMODULE urlmon, void (WINAPI *free_string)(BSTR
     IBindCtx_Release(context);
 }
 
+static void check_runtime_uri(HMODULE combase)
+{
+    static const IID factory_iid={0x44a9796f,0x723e,0x4fdf,{0xa2,0x18,0x03,0x3e,0x75,0xb0,0xc0,0x84}};
+    static const WCHAR name[]=L"Windows.Foundation.Uri", text[]=L"ms-appx:///Assets/icon.png";
+    HRESULT (WINAPI *initialize)(DWORD)=(void *)required(combase,"RoInitialize");
+    void (WINAPI *uninitialize)(void)=(void *)required(combase,"RoUninitialize");
+    HRESULT (WINAPI *activate)(HSTRING,REFIID,void **)=(void *)required(combase,"RoGetActivationFactory");
+    HRESULT (WINAPI *make)(LPCWSTR,UINT32,HSTRING *)=(void *)required(combase,"WindowsCreateString");
+    HRESULT (WINAPI *drop)(HSTRING)=(void *)required(combase,"WindowsDeleteString");
+    LPCWSTR (WINAPI *raw)(HSTRING,UINT32 *)=(void *)required(combase,"WindowsGetStringRawBuffer");
+    HSTRING cls,input,value;
+    IInspectable *factory,*uri;
+    if (FAILED(initialize(1)) || make(name,ARRAYSIZE(name)-1,&cls) ||
+        activate(cls,&factory_iid,(void **)&factory) || make(text,ARRAYSIZE(text)-1,&input)) ExitProcess(477);
+    HRESULT (WINAPI *create)(IInspectable *,HSTRING,IInspectable **)=(void *)((void **)factory->lpVtbl)[6];
+    if (create(factory,input,&uri) || !uri) ExitProcess(478);
+    drop(input);
+    drop(cls);
+    factory->lpVtbl->Release(factory);
+    HRESULT (WINAPI *absolute)(IInspectable *,HSTRING *)=(void *)((void **)uri->lpVtbl)[6];
+    HRESULT (WINAPI *path)(IInspectable *,HSTRING *)=(void *)((void **)uri->lpVtbl)[13];
+    if (absolute(uri,&value) || !mime_equal(raw(value,NULL),text)) ExitProcess(479);
+    drop(value);
+    if (path(uri,&value) || !mime_equal(raw(value,NULL),L"/Assets/icon.png")) ExitProcess(480);
+    drop(value);
+    uri->lpVtbl->Release(uri);
+    uninitialize();
+}
+
 static void check_urlmon_mime(void)
 {
     HMODULE urlmon = LoadLibraryW(L"urlmon.dll");
     HMODULE combase = GetModuleHandleW(L"combase.dll");
     if (!urlmon || !combase) ExitProcess(115);
+    check_runtime_uri(combase);
     HRESULT (WINAPI *create)(LPCWSTR, DWORD, DWORD_PTR, IUri **) =
         (void *)required(urlmon, "CreateUri");
     void (WINAPI *free_string)(BSTR) =

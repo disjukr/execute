@@ -421,7 +421,9 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG
     /* System resource classes are platform registrations, separate from
      * the manifest classes in the package dependency graph. */
-    if (snapshot && (runtime_name_is(classid,L"Windows.ApplicationModel.Resources.Core.ResourceManager") ||
+    if (runtime_name_is(classid,L"Windows.Foundation.Uri")) {
+        resolved=snapshot ? L"C:\\Windows\\System32\\urlmon.dll" : L"urlmon.dll";
+    } else if (snapshot && (runtime_name_is(classid,L"Windows.ApplicationModel.Resources.Core.ResourceManager") ||
                      runtime_name_is(classid,L"Windows.ApplicationModel.Resources.Core.ResourceContext") ||
                      runtime_name_is(classid,L"Windows.ApplicationModel.Resources.ResourceLoader"))) {
         resolved=L"C:\\Windows\\System32\\MrmCoreR.dll";
