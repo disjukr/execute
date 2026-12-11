@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, readFile, realpath, rename, stat, statfs, unlink } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, stat, statfs, unlink } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join, win32 } from "node:path";
 import { createInterface } from "node:readline";
@@ -158,6 +158,7 @@ export function windowsHostPlugin(): Plugin {
       const systemRoot = drivePath(process.env.SystemRoot);
       const writeRoot = process.env.EXECUTE_WINDOWS_WRITE_ROOT
         ? await realpath(drivePath(process.env.EXECUTE_WINDOWS_WRITE_ROOT)) : undefined;
+      const packageDataFolders = new Map<string, Promise<{ localFolder: string; roamingFolder: string }>>();
       if (writeRoot && (!(await stat(writeRoot)).isDirectory() || win32.parse(writeRoot).root === writeRoot))
         throw Error("EXECUTE_WINDOWS_WRITE_ROOT must be a non-root test directory");
       const registryRoot = process.env.EXECUTE_WINDOWS_REGISTRY_WRITE_ROOT;
@@ -297,6 +298,22 @@ export function windowsHostPlugin(): Plugin {
           const executablePath = drivePath(packages.executablePath);
           if (!/\.exe$/i.test(executablePath)) throw new HttpError(404, "EXE not found");
           const pkg = packages.packageData;
+          let guestFolders;
+          if (pkg && writeRoot) {
+            const family = pkg.packageFamilyName.toLowerCase();
+            let folders = packageDataFolders.get(family);
+            if (!folders) {
+              folders = (async () => {
+                const root = await mkdtemp(win32.join(writeRoot, "execute-package-"));
+                const localFolder = win32.join(root, "LocalState");
+                const roamingFolder = win32.join(root, "RoamingState");
+                await Promise.all([mkdir(localFolder), mkdir(roamingFolder)]);
+                return { localFolder, roamingFolder };
+              })();
+              packageDataFolders.set(family, folders);
+            }
+            guestFolders = await folders;
+          }
           data = {
             path: executablePath, cwd: win32.dirname(executablePath), packagePaths: packages.paths.map(drivePath),
             classSources: packages.classSources,
@@ -309,8 +326,8 @@ export function windowsHostPlugin(): Plugin {
               packagePublisher: pkg.packagePublisher,
               globalizationFlags: pkg.globalizationFlags,
               packageDirectories: pkg.packageDirectories?.map(entry=>({...entry,path:drivePath(entry.path)})),
-              localFolder: pkg.localFolder ? drivePath(pkg.localFolder) : undefined,
-              roamingFolder: pkg.roamingFolder ? drivePath(pkg.roamingFolder) : undefined,
+              localFolder: guestFolders?.localFolder ?? (pkg.localFolder ? drivePath(pkg.localFolder) : undefined),
+              roamingFolder: guestFolders?.roamingFolder ?? (pkg.roamingFolder ? drivePath(pkg.roamingFolder) : undefined),
             } : undefined,
           };
         } else if (["registry/key", "registry/value", "registry/enumerate-value", "registry/enumerate-key", "registry/key-info", "registry/write"].includes(operation)) {
