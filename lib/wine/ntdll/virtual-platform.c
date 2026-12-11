@@ -178,6 +178,17 @@ uint32_t query_guest_system_information_ex(unsigned kind,uintptr_t input,unsigne
 uint32_t query_guest_system_information(unsigned kind, uintptr_t buffer, unsigned size, uintptr_t length)
 {
     if (kind==SystemLogicalProcessorInformation) return query_guest_processor_topology(buffer,size,length);
+    if (kind==SystemRecommendedSharedDataAlignment)
+    {
+        /* Wine ntdll/unix/system.c uses a cache line for the AMD64 target. */
+        const DWORD alignment=64, bytes=sizeof(alignment);
+        if (length && !guest_can_access(length,bytes,WRITE)) return STATUS_ACCESS_VIOLATION;
+        if (length) guest_write(length,&bytes,sizeof(bytes));
+        if (size<bytes) return STATUS_INFO_LENGTH_MISMATCH;
+        if (!guest_can_access(buffer,bytes,WRITE)) return STATUS_ACCESS_VIOLATION;
+        guest_write(buffer,&alignment,bytes);
+        return STATUS_SUCCESS;
+    }
     if (kind != SystemBasicInformation && kind != SystemCpuInformation) return STATUS_INVALID_INFO_CLASS;
     const ULONG needed = kind == SystemCpuInformation ? sizeof(SYSTEM_CPU_INFORMATION) : sizeof(SYSTEM_BASIC_INFORMATION);
     if (length && !guest_can_access(length, sizeof(needed), WRITE)) return STATUS_ACCESS_VIOLATION;

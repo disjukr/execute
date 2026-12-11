@@ -310,6 +310,11 @@ unsigned start(void)
     if (ZwQuerySystemInformation(0, info, 1, &required) != 0xc0000004 || required != 64) return 2;
     if (ZwQuerySystemInformation(0, (void *)0x7ffe0000, 64, 0) != 0xc0000005) return 3;
     if (ZwQuerySystemInformation(123, info, 64, 0) != 0xc0000003) return 4;
+    unsigned alignment[2]={0,42};
+    if (ZwQuerySystemInformation(58,alignment,3,&required)!=0xc0000004 || required!=4 ||
+        ZwQuerySystemInformation(58,0,4,0)!=0xc0000005 ||
+        ZwQuerySystemInformation(58,alignment,sizeof(alignment),&required) ||
+        required!=4 || alignment[0]!=64 || alignment[1]!=42) return 105;
     uint16_t cpu[6] = {0};
     if (ZwQuerySystemInformation(1, cpu, sizeof(cpu)-1, &required)!=0xc0000004 ||
         required!=sizeof(cpu) || ZwQuerySystemInformation(1, cpu, sizeof(cpu), &required) ||
