@@ -1,3 +1,5 @@
+#include "thread-token-probe.h"
+
 struct transport_name { USHORT length,capacity; const WCHAR *text; };
 struct transport_message {
     USHORT data_length,total_length,type,data_offset;
@@ -46,6 +48,9 @@ static void check_alpc_transport(void)
     LONG (WINAPI *create)(HANDLE *,void *,void *)=(void *)GetProcAddress(ntdll,"NtAlpcCreatePort");
     LONG (WINAPI *accept)(HANDLE *,HANDLE,DWORD,void *,void *,ULONG_PTR,struct transport_message *,void *,BOOLEAN)=
         (void *)GetProcAddress(ntdll,"NtAlpcAcceptConnectPort");
+    LONG (WINAPI *identify)(HANDLE,void *,void *)=(void *)GetProcAddress(ntdll,"NtAlpcImpersonateClientOfPort");
+    LONG (WINAPI *open_token)(HANDLE,DWORD,BOOLEAN,HANDLE *)=(void *)GetProcAddress(ntdll,"NtOpenThreadToken");
+    LONG (WINAPI *set_info)(HANDLE,DWORD,void *,DWORD)=(void *)GetProcAddress(ntdll,"NtSetInformationThread");
     connect_alpc=(void *)GetProcAddress(ntdll,"NtAlpcConnectPort");
     exchange_alpc=(void *)GetProcAddress(ntdll,"NtAlpcSendWaitReceivePort");
     struct transport_name name={sizeof(transport_port_name)-2,sizeof(transport_port_name),transport_port_name};
@@ -53,7 +58,8 @@ static void check_alpc_transport(void)
         sizeof(attrs),NULL,&name,0x40,NULL,NULL
     };
     HANDLE listener=NULL,server=NULL;
-    if (!create || !accept || !connect_alpc || !exchange_alpc || create(&listener,&attrs,NULL) || !listener)
+    if (!create || !accept || !identify || !open_token || !set_info || !connect_alpc || !exchange_alpc ||
+        create(&listener,&attrs,NULL) || !listener)
         ExitProcess(172);
     HANDLE thread=CreateThread(NULL,0,run_alpc_client,NULL,0,NULL);
     if (!thread) ExitProcess(173);
@@ -61,8 +67,17 @@ static void check_alpc_transport(void)
     struct transport_message record={0};
     SIZE_T size=sizeof(record);
     if (exchange_alpc(listener,0,NULL,NULL,&record,&size,NULL,&timeout) || size!=40 || record.type!=10 ||
-        !record.id || record.process!=GetCurrentProcessId() || record.thread==GetCurrentThreadId() ||
-        accept(&server,listener,0,NULL,NULL,0,&record,NULL,TRUE) || !server) ExitProcess(174);
+        !record.id || record.process!=GetCurrentProcessId() || record.thread==GetCurrentThreadId()) ExitProcess(174);
+    HANDLE token=NULL,empty=NULL;
+    struct transport_message wrong=record;
+    wrong.id++;
+    if (!identify(listener,&wrong,NULL) || identify(listener,&record,NULL)) ExitProcess(174);
+    check_identification_token();
+    if (identify(listener,&record,NULL) || open_token(GetCurrentThread(),TOKEN_QUERY,TRUE,&token) || !token ||
+        set_info(GetCurrentThread(),5,&empty,sizeof(empty)) || !CloseHandle(token) ||
+        open_token(GetCurrentThread(),TOKEN_QUERY,TRUE,&token)!=(LONG)0xc000007c ||
+        accept(&server,listener,0,NULL,NULL,0,&record,NULL,TRUE) || !server ||
+        !identify(listener,&record,NULL)) ExitProcess(174);
     size=40;
     if (exchange_alpc(server,0,NULL,NULL,&record,&size,NULL,&timeout)!=(LONG)0xc0000023 || size!=44)
         ExitProcess(175);

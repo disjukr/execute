@@ -395,3 +395,5 @@ GetThreadTimes @405
 PowerCreateRequest @406
 PowerSetRequest @407
 PowerClearRequest @408
+OpenThreadToken=execute_OpenThreadToken @409
+RevertToSelf=execute_RevertToSelf @410

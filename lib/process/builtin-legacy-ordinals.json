@@ -402,7 +402,9 @@
     ["GetThreadTimes","kernelbase.GetThreadTimes"],
     ["PowerCreateRequest","kernelbase.PowerCreateRequest"],
     ["PowerSetRequest","kernelbase.PowerSetRequest"],
-    ["PowerClearRequest","kernelbase.PowerClearRequest"]
+    ["PowerClearRequest","kernelbase.PowerClearRequest"],
+    ["OpenThreadToken","kernelbase.OpenThreadToken"],
+    ["RevertToSelf","kernelbase.RevertToSelf"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -776,6 +778,8 @@
     ["GetTraceEnableLevel","ntdll.EtwGetTraceEnableLevel"],
     ["TraceEvent","ntdll.EtwLogTraceEvent"],
     ["GetTraceEnableFlags","ntdll.EtwGetTraceEnableFlags"],
-    ["GetTraceLoggerHandle","ntdll.EtwGetTraceLoggerHandle"]
+    ["GetTraceLoggerHandle","ntdll.EtwGetTraceLoggerHandle"],
+    ["OpenThreadToken","kernelbase.OpenThreadToken"],
+    ["RevertToSelf","kernelbase.RevertToSelf"]
   ]
 }

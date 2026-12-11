@@ -47,6 +47,7 @@ int guest_can_access(uintptr_t va, size_t size, unsigned rights);
 #define GUEST_TOKEN_TAG UINT64_C(0x20000000)
 #define GUEST_TOKEN_MASK UINT64_C(0x1fffffff)
 uint32_t open_guest_query_token(uint64_t process, unsigned access, uintptr_t output);
+uint32_t open_guest_thread_token(uint64_t thread, unsigned access, uintptr_t output, unsigned level);
 uint32_t check_guest_sandboxed_token(uint64_t handle, uintptr_t output);
 uint32_t query_guest_token(uint64_t handle, unsigned kind, uintptr_t output, unsigned capacity, uintptr_t returned);
 uint32_t close_guest_query_token(uint64_t handle);
