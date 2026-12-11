@@ -711,7 +711,15 @@
     ["WinSqmIsOptedIn","code"],
     ["EtwRegisterTraceGuidsW","code"],
     ["EtwUnregisterTraceGuids","code"],
-    ["RtlDllShutdownInProgress","code"]
+    ["RtlDllShutdownInProgress","code"],
+    ["NtOpenKey","code"],
+    ["NtQueryValueKey","code"],
+    ["ZwEnumerateKey","code"],
+    ["ZwClose","code"],
+    ["ZwQuerySystemInformation","code"],
+    ["ZwOpenKey","code"],
+    ["ZwQueryValueKey","code"],
+    ["RtlGetNativeSystemInformation","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

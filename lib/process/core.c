@@ -80,7 +80,7 @@ EXPORT("jitVersions") uint64_t *jit_versions(void) { return active->jit_versions
 static uint8_t *ram;
 static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
-enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_CREATE_MUTANT, NATIVE_RELEASE_MUTANT, NATIVE_OPEN_SEMAPHORE, NATIVE_CREATE_SEMAPHORE, NATIVE_RELEASE_SEMAPHORE, NATIVE_UPDATE_WNF, NATIVE_QUERY_SYSTEM_EX, NATIVE_SET_VALUE_KEY, NATIVE_QUERY_OBJECT, NATIVE_SYSCALL_COUNT };
+enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_CREATE_MUTANT, NATIVE_RELEASE_MUTANT, NATIVE_OPEN_SEMAPHORE, NATIVE_CREATE_SEMAPHORE, NATIVE_RELEASE_SEMAPHORE, NATIVE_UPDATE_WNF, NATIVE_QUERY_SYSTEM_EX, NATIVE_SET_VALUE_KEY, NATIVE_QUERY_OBJECT, NATIVE_ENUM_KEY, NATIVE_QUERY_SYSTEM, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
 enum { WINE_CALL_HWND, WINE_CALL_HWND_PARAM, WINE_SET_WINDOW_LONG, WINE_SET_WINDOW_LONG_PTR, WINE_REGISTER_WINDOW_MESSAGE, WINE_GET_CLIPBOARD_FORMAT_NAME, WINE_GET_PROCESS_DPI_CONTEXT, WINE_GET_CLASS_NAME, WINE_GET_FOREGROUND_WINDOW, WINE_GET_THREAD_STATE, WINE_GET_WINDOW_TEXT, WINE_MESSAGE_CALL, WINE_GET_WINDOW_ANCESTOR, WINE_GET_GUI_THREAD_INFO, WINE_CALL_NO_PARAM, WINE_GET_KEYBOARD_STATE, WINE_GET_KEY_STATE, WINE_SET_FOCUS, WINE_BUILD_HWND_LIST, WINE_QUERY_WINDOW, WINE_GET_ASYNC_KEY_STATE, WINE_GET_CURSOR_POS, WINE_GET_PROP, WINE_SET_PROP, WINE_REMOVE_PROP, WINE_CALL_TWO_PARAM, WINE_GDI_CREATE_COMPATIBLE_DC, WINE_GDI_DELETE_OBJECT_APP, WINE_GDI_CREATE_DIB_SECTION, WINE_GDI_SELECT_BITMAP, WINE_GDI_GET_DC_DWORD, WINE_GDI_GET_OBJECT, WINE_GDI_GET_DC_OBJECT, WINE_GDI_ADD_MEM_FONT, WINE_GDI_REMOVE_MEM_FONT, WINE_GDI_CREATE_FONT, WINE_GDI_SELECT_FONT, WINE_GDI_GET_TEXT_METRICS, WINE_GDI_GET_FONT_DATA, WINE_GDI_GET_GLYPH_INDICES, WINE_GDI_GET_GLYPH_OUTLINE, WINE_GDI_GET_TEXT_FACE, WINE_GDI_GET_TEXT_EXTENT, WINE_GDI_EXT_TEXT_OUT, WINE_GDI_GET_AND_SET_DC_DWORD, WINE_GDI_BITBLT, WINE_GDI_ALPHA_BLEND, WINE_WIN32U_COUNT };
 static uint64_t wine_win32u_pc[WINE_WIN32U_COUNT];
@@ -164,22 +164,21 @@ __attribute__((import_module("browser"),import_name("writeNativeRegistryValue"))
 extern unsigned write_native_registry_value(unsigned handle,uint64_t name,unsigned chars,
         unsigned type,uint64_t buffer,unsigned size);
 
-static void open_registry_key(void) {
+static uint32_t open_registry_key(uint64_t output, unsigned access, uint64_t attributes) {
     struct { uint32_t length, pad; uint64_t root, object; uint32_t attributes, pad2; uint64_t security, quality; } attr;
     struct native_unicode_arg key;
-    uint64_t output=regs.gpr[10], attributes=regs.gpr[8];
     if (!guest_can_access(output,8,WRITE) || !guest_can_access(attributes,sizeof(attr),READ)) {
-        regs.gpr[0]=0xc0000005; return;
+        return 0xc0000005;
     }
     guest_read(&attr,attributes,sizeof(attr));
     if (attr.length!=sizeof(attr) || (attr.attributes & ~0x40u) || attr.security || attr.quality) {
-        regs.gpr[0]=0xc000000d; return;
+        return 0xc000000d;
     }
-    if (attr.root && !is_registry_handle(attr.root)) { regs.gpr[0]=0xc0000008; return; }
-    if (!read_native_unicode(attr.object,&key)) { regs.gpr[0]=0xc0000005; return; }
+    if (attr.root && !is_registry_handle(attr.root)) { return 0xc0000008; }
+    if (!read_native_unicode(attr.object,&key)) { return 0xc0000005; }
     unsigned handle=0;
     uint32_t status=open_native_registry_key(attr.root & GUEST_REGISTRY_ID_MASK,
-        key.address,key.length/2,regs.gpr[2],&handle);
+        key.address,key.length/2,access,&handle);
     if (!status) {
         if (!handle || handle>GUEST_REGISTRY_ID_MASK) status=0xc0000008;
         else {
@@ -187,22 +186,21 @@ static void open_registry_key(void) {
             guest_write(output,&tagged,sizeof(tagged));
         }
     }
-    regs.gpr[0]=status;
+    return status;
 }
 
-static void query_registry_value(void) {
-    uint64_t handle=regs.gpr[10], buffer=regs.gpr[9];
-    if (!is_registry_handle(handle)) { regs.gpr[0]=0xc0000008; return; }
+static uint32_t query_registry_value(uint64_t handle, uint64_t name, unsigned kind,
+                                     uint64_t buffer, unsigned size, uint64_t length) {
+    if (!is_registry_handle(handle)) { return 0xc0000008; }
     struct native_unicode_arg key;
-    uint64_t length=stack_argument(48);
-    unsigned size=stack_argument(40), required=0, kind=regs.gpr[8];
-    if (kind!=2) { regs.gpr[0]=0xc0000003; return; } /* KeyValuePartialInformation */
+    unsigned required=0;
+    if (kind!=0 && kind!=1 && kind!=2 && kind!=4) return 0xc000000d;
     if (!guest_can_access(length,4,WRITE) || (size && !guest_can_access(buffer,size,WRITE)) ||
-        !read_native_unicode(regs.gpr[2],&key)) { regs.gpr[0]=0xc0000005; return; }
+        !read_native_unicode(name,&key)) { return 0xc0000005; }
     unsigned status=read_native_registry_value(handle & GUEST_REGISTRY_ID_MASK,key.address,key.length/2,
         kind,buffer,size,&required);
-    if (!status || status==0xc0000023) guest_write(length,&required,sizeof(required));
-    regs.gpr[0]=status;
+    if (!status || status==0xc0000023 || status==0x80000005) guest_write(length,&required,sizeof(required));
+    return status;
 }
 
 static void set_registry_value(void) {
@@ -1135,11 +1133,13 @@ extern unsigned registry_extended(unsigned op,unsigned key,unsigned index,unsign
                                   uint64_t out,unsigned size,uint64_t returned);
 __attribute__((import_module("browser"),import_name("registryWrite")))
 extern unsigned registry_write(unsigned key,uint64_t name,unsigned reserved,unsigned type,uint64_t bytes,unsigned size);
-static unsigned query_registry_data(unsigned op,unsigned key,unsigned index,unsigned info_class,
+static unsigned query_registry_data(unsigned op,uint64_t key,unsigned index,unsigned info_class,
                                     uint64_t out,unsigned size,uint64_t returned)
 {
     if ((returned && !guest_can_access(returned,4,WRITE)) ||
         (size && !guest_can_access(out,size,WRITE))) return 0xc0000005; /* STATUS_ACCESS_VIOLATION */
+    if (is_registry_handle(key)) key &= GUEST_REGISTRY_ID_MASK;
+    if (key>UINT32_MAX) return 0xc0000008; /* STATUS_INVALID_HANDLE */
     return registry_extended(op,key,index,info_class,out,size,returned);
 }
 WINE_IMPORT("LdrResolveDelayLoadedAPI")
@@ -2533,10 +2533,13 @@ static int step(int allow_breakpoint_dispatch) {
                 regs.gpr[0]=0xc00000bb;
                 return 0;
             }
-            if (regs.rip == native_syscall_pc[NATIVE_OPEN_KEY]) { open_registry_key(); return 0; }
+            if (regs.rip == native_syscall_pc[NATIVE_OPEN_KEY]) {
+                regs.gpr[0]=open_registry_key(regs.gpr[10],regs.gpr[2],regs.gpr[8]);
+                return 0;
+            }
             if (regs.rip == native_syscall_pc[NATIVE_OPEN_KEY_EX]) {
                 if ((uint32_t)regs.gpr[9]) regs.gpr[0]=0xc00000bb;
-                else open_registry_key();
+                else regs.gpr[0]=open_registry_key(regs.gpr[10],regs.gpr[2],regs.gpr[8]);
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_QUERY_PERF_COUNTER]) {
@@ -2577,7 +2580,20 @@ static int step(int allow_breakpoint_dispatch) {
                                            stack_argument(40),0);
                 return 0;
             }
-            if (regs.rip == native_syscall_pc[NATIVE_QUERY_VALUE_KEY]) { query_registry_value(); return 0; }
+            if (regs.rip == native_syscall_pc[NATIVE_QUERY_VALUE_KEY]) {
+                regs.gpr[0]=query_registry_value(regs.gpr[10],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+                                                stack_argument(40),stack_argument(48));
+                return 0;
+            }
+            if (regs.rip == native_syscall_pc[NATIVE_ENUM_KEY]) {
+                regs.gpr[0]=query_registry_data(3,regs.gpr[10],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+                                               stack_argument(40),stack_argument(48));
+                return 0;
+            }
+            if (regs.rip == native_syscall_pc[NATIVE_QUERY_SYSTEM]) {
+                regs.gpr[0]=query_guest_system_information(regs.gpr[10],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
+                return 0;
+            }
             if (regs.rip == native_syscall_pc[NATIVE_SET_VALUE_KEY]) { set_registry_value(); return 0; }
             if (regs.rip == native_syscall_pc[NATIVE_CLOSE]) {
                 regs.gpr[0]=native_close_handle(regs.gpr[10]);
@@ -2798,6 +2814,13 @@ static int step(int allow_breakpoint_dispatch) {
         break;
     }
     case REG_QUERY: regs.gpr[0]=registry_query(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40),stack_argument(48)); break;
+    case NT_OPEN_REG_KEY:
+        regs.gpr[0]=open_registry_key(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
+        break;
+    case NT_QUERY_REG_VALUE:
+        regs.gpr[0]=query_registry_value(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+                                        stack_argument(40),stack_argument(48));
+        break;
     case NT_ENUM_REG_VALUE:
         regs.gpr[0]=query_registry_data(0,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
                                       stack_argument(40),stack_argument(48));
