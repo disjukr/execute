@@ -9,7 +9,7 @@ C_ASSERT(FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS,CurrentDirectory)==GUEST_PARAM
 C_ASSERT(FIELD_OFFSET(CURDIR,DosPath)==0 && FIELD_OFFSET(UNICODE_STRING,Buffer)==8);
 C_ASSERT(GUEST_CWD_CAPACITY==MAX_PATH);
 
-WINE_MODREF *register_image(HMODULE base, const WCHAR *path)
+WINE_MODREF *register_image(HMODULE base, const WCHAR *path, BOOL package_image)
 {
     WCHAR name[264] = L"\\??\\";
     size_t n = wcslen(path);
@@ -17,7 +17,9 @@ WINE_MODREF *register_image(HMODULE base, const WCHAR *path)
     memcpy(name + 4, path, (n + 1) * sizeof(WCHAR));
     UNICODE_STRING nt_name;
     RtlInitUnicodeString(&nt_name, name);
-    return alloc_module(base, &nt_name, FALSE);
+    WINE_MODREF *module = alloc_module(base, &nt_name, FALSE);
+    if (module) module->package_image = package_image;
+    return module;
 }
 
 extern ULONG_PTR system_information_gate(void);
@@ -111,7 +113,7 @@ const WCHAR *missing_target(void) { return failed_target; }
  * Package frameworks import optional system APIs even on paths that never
  * invoke them. Give each such import a distinct address in the unmapped
  * guard page, so the emulator can report the exact import on access.
- * Startup images and their import strings live until process teardown. */
+ * This also applies to framework images activated later through WinRT. */
 struct deferred_import
 {
     const char *dll, *symbol;
@@ -317,8 +319,11 @@ static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODU
         failed_library = failed_symbol = NULL;
         failed_importer = failed_target = NULL;
         enum search_policy previous_search=import_search;
+        BOOL previous_binding=binding_package;
+        binding_package=wm->package_image;
         if (search!=SEARCH_NORMAL) import_search=search;
         status = fixup_imports(wm, NULL);
+        binding_package=previous_binding;
         import_search=previous_search;
         if (!status && failed_library) status = STATUS_PROCEDURE_NOT_FOUND;
         failed_library = prior_library;
