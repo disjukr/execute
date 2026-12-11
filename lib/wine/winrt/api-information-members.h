@@ -24,6 +24,7 @@ static const struct api_member api_guid_members[]={
 };
 static const struct api_member api_region_members[]={READONLY("CodeTwoLetter")};
 static const struct api_member api_languages_members[]={READONLY("Languages")};
+static const struct api_member api_core_window_members[]={METHOD("GetForCurrentThread",0)};
 static const struct api_member api_data_members[]={READONLY("Current"),READONLY("Version"),READONLY("LocalSettings")};
 static const struct api_member api_data_statics_members[]={READONLY("Current")};
 static const struct api_member api_data_interface_members[]={READONLY("Version"),READONLY("LocalSettings")};
@@ -83,6 +84,8 @@ static const struct api_type *api_find_type(HSTRING type)
 {
 #define TYPE(name,members) {name,members,ARRAYSIZE(members)}
     static const struct api_type types[]={
+        TYPE(L"Windows.UI.Core.CoreWindow",api_core_window_members),
+        TYPE(L"Windows.UI.Core.ICoreWindowStatic",api_core_window_members),
         TYPE(api_information_name,api_information_members),
         TYPE(L"Windows.Foundation.Metadata.IApiInformationStatics",api_information_members),
         TYPE(guid_helper_name,api_guid_members),
