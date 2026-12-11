@@ -374,3 +374,10 @@ GetTempPath2W @378
 GetCurrentPackageResourcesContext @385
 GetCurrentPackageApplicationResourcesContext @386
 GetPackageResourcesProperty @387
+CreateWellKnownSid=execute_CreateWellKnownSid @389
+IsWellKnownSid=execute_IsWellKnownSid @390
+AllocateAndInitializeSid=execute_AllocateAndInitializeSid @391
+FreeSid=execute_FreeSid @392
+GetSidLengthRequired=execute_GetSidLengthRequired @393
+GetSidSubAuthority=execute_GetSidSubAuthority @394
+GetSidSubAuthorityCount=execute_GetSidSubAuthorityCount @395
