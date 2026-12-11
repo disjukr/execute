@@ -420,6 +420,83 @@ void report_captured_error(HRESULT error)
     OutputDebugStringW(line);
 }
 
+typedef BOOL (WINAPI *winrt_stowed_reader)(void *,const void *,SIZE_T);
+
+/* The WinRT ABI passes an array of guest pointers to SE02 records. Only the
+ * fixed fields and frame words are needed for a local diagnostic. */
+struct stowed_exception_prefix {
+    DWORD size,signature;
+    HRESULT result;
+    DWORD form_and_thread;
+    UINT_PTR address;
+    ULONG word_size,word_count;
+    UINT_PTR stack;
+};
+_Static_assert(sizeof(struct stowed_exception_prefix)==40,"AMD64 stowed exception prefix");
+
+static WCHAR *append_error_text(WCHAR *end,const WCHAR *text)
+{
+    while (*text) *end++=*text++;
+    return end;
+}
+
+void report_stowed_error(HRESULT error,ULONG count,const void *const *entries,winrt_stowed_reader read)
+{
+    enum { max_entries=8,max_frames=16,se02=0x53453032 };
+    WCHAR line[128+max_frames*(3+2*sizeof(UINT_PTR))];
+    WCHAR *end=append_error_text(line,L"WinRT fail-fast HRESULT ");
+    end=append_hex(end,(DWORD)error,8);
+    end=append_error_text(end,L" stowed records ");
+    end=append_hex(end,count,8);
+    *end=0;
+    OutputDebugStringW(line);
+    report_captured_error(error);
+
+    BOOL has_frames=FALSE;
+    const UINT_PTR array=(UINT_PTR)entries;
+    for (ULONG i=0;read && array && i<count && i<max_entries;++i) {
+        UINT_PTR slot,entry;
+        struct stowed_exception_prefix record;
+        if (__builtin_add_overflow(array,i*sizeof(entry),&slot) ||
+            !read(&entry,(const void *)slot,sizeof(entry))) break;
+        if (!read(&record,(const void *)entry,sizeof(record)) ||
+            record.size<56 || record.signature!=se02) continue;
+        const DWORD form=record.form_and_thread&3;
+        if (form!=1 && form!=2) continue;
+        end=append_error_text(line,L"WinRT stowed HRESULT ");
+        end=append_hex(end,(DWORD)record.result,8);
+        if (form==1) {
+            end=append_error_text(end,L" at ");
+            end=append_hex(end,record.address,2*sizeof(UINT_PTR));
+            end=append_error_text(end,L" guest stack:");
+            if (record.word_size==4 || record.word_size==8) {
+                for (ULONG j=0;j<record.word_count && j<max_frames;++j) {
+                    UINT_PTR location,frame=0;
+                    if (__builtin_add_overflow(record.stack,(SIZE_T)j*record.word_size,&location) ||
+                        !read(&frame,(const void *)location,record.word_size)) break;
+                    *end++=L' ';
+                    end=append_hex(end,frame,2*sizeof(UINT_PTR));
+                    has_frames=TRUE;
+                }
+            }
+        }
+        *end=0;
+        OutputDebugStringW(line);
+    }
+    if (!has_frames) {
+        void *frames[max_frames];
+        USHORT frame_count=RtlCaptureStackBackTrace(1,ARRAYSIZE(frames),frames,NULL);
+        if (!frame_count) frames[frame_count++]=__builtin_return_address(0);
+        end=append_error_text(line,L"WinRT fail-fast guest stack:");
+        for (USHORT i=0;i<frame_count;++i) {
+            *end++=L' ';
+            end=append_hex(end,(UINT_PTR)frames[i],2*sizeof(UINT_PTR));
+        }
+        *end=0;
+        OutputDebugStringW(line);
+    }
+}
+
 HRESULT WINAPI RoReportUnhandledError(IRestrictedErrorInfo *info)
 {
     if (!info) return E_INVALIDARG;

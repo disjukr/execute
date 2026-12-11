@@ -66,9 +66,18 @@ static void terminate_fail_fast(void)
  * KernelBase's fail-fast termination path in that environment. */
 #define FIXME(...) ((void)0)
 void report_captured_error(HRESULT error);
+typedef BOOL (WINAPI *winrt_stowed_reader)(void *,const void *,SIZE_T);
+void report_stowed_error(HRESULT error,ULONG count,const void *const *entries,winrt_stowed_reader read);
+#ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+BOOL WINAPI ExecuteReadWinRtError(void *,const void *,SIZE_T);
+#define WINRT_STOWED_READER ExecuteReadWinRtError
+#else
+#define WINRT_STOWED_READER NULL
+#endif
 #define RaiseFailFastException(record, context, flags) terminate_fail_fast()
 #include "wine-ro-fail-fast.inc"
 #undef RaiseFailFastException
+#undef WINRT_STOWED_READER
 #undef FIXME
 
 /* OleAut uses COM task memory itself. Resolve its ownership operations on

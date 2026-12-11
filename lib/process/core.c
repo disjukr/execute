@@ -3088,6 +3088,19 @@ static int step(int allow_breakpoint_dispatch) {
         regs.gpr[0]=wine_vm_offer(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
         end_mapping();
         break;
+    case GUEST_READ_WINRT_ERROR: {
+        const uintptr_t destination=regs.gpr[1], source=regs.gpr[2];
+        const size_t size=regs.gpr[8];
+        unsigned char copy[128];
+        regs.gpr[0]=0;
+        if (size && size<=sizeof(copy) && guest_can_access(source,size,READ) &&
+            guest_can_access(destination,size,WRITE)) {
+            guest_read(copy,source,size);
+            guest_write(destination,copy,size);
+            regs.gpr[0]=1;
+        }
+        break;
+    }
     case GUEST_GET_TICK_COUNT_64: {
         uint64_t counter=performance_counter();
         regs.gpr[0]=counter>=guest_counter_start ? (counter-guest_counter_start)/(EXECUTE_QPC_FREQUENCY/1000) : 0;

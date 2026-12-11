@@ -69,13 +69,40 @@ static BOOL has_crt_mode(const WCHAR *command, const WCHAR *option, SIZE_T optio
 
 static void purecall_callback(void) { ExitProcess(44); }
 
+static void check_stowed_fail_fast(HMODULE kernel)
+{
+    LPTOP_LEVEL_EXCEPTION_FILTER (WINAPI *set_filter)(LPTOP_LEVEL_EXCEPTION_FILTER) =
+        (void *)required(kernel,"SetUnhandledExceptionFilter");
+    void (WINAPI *fail_fast)(HRESULT,ULONG,const void *const *) = (void *)required(
+        LoadLibraryW(L"combase.dll"),"RoFailFastWithErrorContextInternal2");
+    const UINT_PTR frames[]={(UINT_PTR)check_stowed_fail_fast,(UINT_PTR)unexpected_crt_filter};
+    const struct {
+        DWORD size,signature;
+        HRESULT result;
+        DWORD form;
+        UINT_PTR address;
+        ULONG word_size,word_count;
+        const UINT_PTR *stack;
+        ULONG nested_type;
+        const void *nested;
+    } record={56,0x53453032,E_INVALIDARG,1,(UINT_PTR)check_stowed_fail_fast,
+              sizeof(*frames),ARRAYSIZE(frames),frames,0,NULL};
+    const void *entries[]={&record,(const void *)1};
+    set_filter(unexpected_crt_filter);
+    fail_fast(E_FAIL,ARRAYSIZE(entries),entries);
+    ExitProcess(203);
+}
+
 static void check_ucrtbase_exception_mode(void)
 {
     static const WCHAR purecall_option[] = L" --ucrt-purecall";
     static const WCHAR fail_fast_option[] = L" --ro-fail-fast";
+    static const WCHAR stowed_option[] = L" --ro-stowed-fail-fast";
     HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
     WCHAR *(WINAPI *command_line)(void) = (void *)required(kernel, "GetCommandLineW");
     const WCHAR *command = command_line();
+    if (has_crt_mode(command,stowed_option,ARRAYSIZE(stowed_option)-1))
+        check_stowed_fail_fast(kernel);
     if (has_crt_mode(command, fail_fast_option, ARRAYSIZE(fail_fast_option) - 1)) {
         LPTOP_LEVEL_EXCEPTION_FILTER (WINAPI *set_filter)(LPTOP_LEVEL_EXCEPTION_FILTER) =
             (void *)required(kernel, "SetUnhandledExceptionFilter");
