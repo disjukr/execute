@@ -4,6 +4,8 @@ struct wait_completion_packet {
     struct object obj;
     struct list entry;
     struct object *target;
+    /* The sync object alone cannot keep a pending Wine timer scheduled. */
+    struct object *timer;
     struct completion *port;
     struct comp_msg *message;
     int queued;
@@ -25,6 +27,8 @@ static void cancel_waiting_packet(struct wait_completion_packet *packet)
     list_remove(&packet->entry);
     struct object *target=packet->target;
     struct completion *port=packet->port;
+    if (packet->timer) release_object(packet->timer);
+    packet->timer=NULL;
     free(packet->message);
     packet->target=NULL;
     packet->port=NULL;
@@ -64,6 +68,8 @@ static void dispose_completion_message(struct comp_msg *message)
         packet->port=NULL;
         packet->message=NULL;
         packet->queued=0;
+        if (packet->timer) release_object(packet->timer);
+        packet->timer=NULL;
         release_object(packet);
     }
     free(message);
@@ -126,13 +132,12 @@ EXPORT("associateWaitPacket") unsigned associate_wait_packet(unsigned tid,unsign
         const unsigned alpc_waitable_port=0x40000;
         const int waitable_alpc=object->ops==&alpc_port_ops &&
             (((struct alpc_port *)object)->flags&alpc_waitable_port);
-        if (object->ops==&event_ops || object->ops==&semaphore_ops ||
+        if (object->ops==&event_ops || object->ops==&semaphore_ops || object->ops==&timer_ops ||
             object->ops==&process_ops || object->ops==&thread_ops || waitable_alpc)
             target=get_obj_sync(object);
         else set_error(STATUS_NOT_SUPPORTED);
     }
     if (object && !target && !get_error()) set_error(STATUS_INVALID_HANDLE);
-    if (object) release_object(object);
     if (target && target->ops!=&event_sync_ops && target->ops!=&semaphore_sync_ops) {
         release_object(target);
         target=NULL;
@@ -146,6 +151,7 @@ EXPORT("associateWaitPacket") unsigned associate_wait_packet(unsigned tid,unsign
         message->information=info;
         packet->port=port;
         packet->target=target;
+        packet->timer=object->ops==&timer_ops ? grab_object(object) : NULL;
         packet->message=message;
         list_add_tail(&wait_packets,&packet->entry);
         result[0]=!!target->ops->signaled(target,NULL);
@@ -154,6 +160,7 @@ EXPORT("associateWaitPacket") unsigned associate_wait_packet(unsigned tid,unsign
         if (target) release_object(target);
         release_object(port);
     }
+    if (object) release_object(object);
     release_object(packet);
     return get_error();
 }
