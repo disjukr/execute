@@ -802,7 +802,8 @@
     ["RtlRunOnceExecuteOnce","kernelbase.RtlRunOnceExecuteOnce"],
     ["RtlSetCriticalSectionSpinCount","code"],
     ["RtlSleepConditionVariableCS","code"],
-    ["EtwEventWrite","code"]
+    ["EtwEventWrite","code"],
+    ["RtlDosPathNameToNtPathName_U_WithStatus","kernelbase.RtlDosPathNameToNtPathName_U_WithStatus"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

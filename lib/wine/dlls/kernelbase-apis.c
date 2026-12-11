@@ -405,6 +405,7 @@ BOOL WINAPI CheckTokenMembershipEx(HANDLE token,PSID sid,DWORD flags,BOOL *membe
     return execute_CheckTokenMembership(token,sid,member);
 }
 #include "kernelbase-search-path.h"
+#include "kernelbase-dos-to-nt-path.h"
 
 BOOL WINAPI GetProcessAffinityMask(HANDLE process,DWORD_PTR *process_mask,DWORD_PTR *system_mask)
 {

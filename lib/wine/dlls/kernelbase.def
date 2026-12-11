@@ -436,6 +436,7 @@ CopyFile2 @444
 GetSystemTimePreciseAsFileTime @445
 InitializeConditionVariable=ntdll.RtlInitializeConditionVariable @450
 RtlRunOnceExecuteOnce=execute_run_once @451
+RtlDosPathNameToNtPathName_U_WithStatus=execute_dos_to_nt_path @452
 CheckIsMSIXPackage @446
 CreateHardLinkW @462
 CopySid=execute_CopySid @464
