@@ -54,7 +54,12 @@ void start_warp_kmt(void)
     UINT caps[3]={0};
     struct query information={opened.handle,0,caps,sizeof(caps)};
     if (query(&information) || caps[0]!=2 || caps[1]!=0x3200 || caps[2]!=1) ExitProcess(9);
-    information.type=17; /* WDDM 1.2 scheduler and display capabilities. */
+    BOOL updating=TRUE;
+    information=(struct query){opened.handle,11,&updating,sizeof(updating)};
+    if (query(&information) || updating) ExitProcess(33);
+    information.size--;
+    if (query(&information)!=(LONG)0xc000000d || updating) ExitProcess(34);
+    information=(struct query){opened.handle,17,caps,sizeof(caps)}; /* WDDM 1.2 scheduler and display capabilities. */
     if (query(&information) || caps[0] || caps[1] || caps[2]) ExitProcess(10);
     UINT64 driver_version=0;
     information=(struct query){opened.handle,18,&driver_version,sizeof(driver_version)};
