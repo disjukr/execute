@@ -8,7 +8,10 @@ GdipCloneImage @50
 GdipCreateBitmapFromScan0 @73
 GdipDisposeImage @143
 GdipFree @225
+GdipGetImageEncoders @272
+GdipGetImageEncodersSize @273
 GdipGetStringFormatFlags @375
+GdipSaveImageToFile @477
 GdipStringFormatGetGenericDefault @582
 GdipStringFormatGetGenericTypographic @583
 GdiplusShutdown=GdiplusShutdown_wrapper @608

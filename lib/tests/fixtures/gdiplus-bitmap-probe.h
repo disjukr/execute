@@ -84,5 +84,33 @@ static void check_gdiplus_bitmap(void)
         ((DWORD *)data.Scan0)[0] != 0xff987654 || ((DWORD *)data.Scan0)[1] != 0xff00ff00 ||
         unlock((GpBitmap *)copied, &data) != Ok || dispose(copied) != Ok)
         ExitProcess(139);
+
+    GpStatus (WINAPI *encoder_sizes)(UINT *,UINT *)=(void *)required(graphics,MAKEINTRESOURCEA(273));
+    GpStatus (WINAPI *encoders)(UINT,UINT,ImageCodecInfo *)=(void *)required(graphics,MAKEINTRESOURCEA(272));
+    GpStatus (WINAPI *save)(GpImage *,const WCHAR *,const CLSID *,const EncoderParameters *)=
+        (void *)required(graphics,MAKEINTRESOURCEA(477));
+    UINT count,bytes;
+    ImageCodecInfo encoder;
+    if (encoder_sizes(NULL,&bytes)!=InvalidParameter || encoder_sizes(&count,&bytes)!=Ok ||
+        count!=1 || bytes!=sizeof(encoder) || encoders(count,bytes,&encoder)!=Ok ||
+        encoder.Clsid.Data1!=0x557cf400 || encoder.SigPattern[0]!='B' || encoder.SigPattern[1]!='M' ||
+        encoders(count,bytes-1,&encoder)!=GenericError) ExitProcess(146);
+    DWORD image[4]={0x80ff0000,0xff00ff00,0xff0000ff,0xa0123456};
+    if (create(2,2,8,PixelFormat32bppARGB,(BYTE *)image,&bitmap)!=Ok ||
+        resolution(bitmap,120,144)!=Ok) ExitProcess(147);
+    static const WCHAR file_path[]=L"C:\\Apps\\execute-bitmap-probe.bmp";
+    CLSID missing={0};
+    if (save((GpImage *)bitmap,file_path,&missing,NULL)!=UnknownImageFormat ||
+        save((GpImage *)bitmap,file_path,&encoder.Clsid,NULL)!=Ok || dispose((GpImage *)bitmap)!=Ok)
+        ExitProcess(148);
+    HANDLE file=CreateFileW(file_path,GENERIC_READ,0,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+    struct __attribute__((packed)) { BITMAPFILEHEADER file; BITMAPV4HEADER dib; DWORD sample[4]; } bmp;
+    DWORD read;
+    if (file==INVALID_HANDLE_VALUE || !ReadFile(file,&bmp,sizeof(bmp),&read,NULL) ||
+        !CloseHandle(file) || read!=sizeof(bmp) || bmp.file.bfType!=0x4d42 || bmp.file.bfSize!=sizeof(bmp) ||
+        bmp.file.bfOffBits!=FIELD_OFFSET(typeof(bmp),sample) || bmp.dib.bV4Width!=2 || bmp.dib.bV4Height!=2 ||
+        bmp.dib.bV4AlphaMask!=0xff000000 || bmp.dib.bV4XPelsPerMeter!=4724 || bmp.dib.bV4YPelsPerMeter!=5669 ||
+        bmp.sample[0]!=image[2] || bmp.sample[1]!=image[3] || bmp.sample[2]!=image[0] || bmp.sample[3]!=image[1])
+        ExitProcess(149);
     shutdown(token);
 }
