@@ -1,4 +1,5 @@
 #include <roapi.h>
+#include "language-probe.h"
 
 static void check_application_languages(HMODULE com)
 {
@@ -27,6 +28,7 @@ static void check_application_languages(HMODULE com)
 
 static void check_api_information(HMODULE com)
 {
+    check_winrt_language(com);
     check_application_languages(com);
     static const IID statics_id={0x997439fe,0xf681,0x4a11,{0xb4,0x16,0xc1,0x3a,0x47,0xe8,0xba,0x36}};
     static const IID activation_id={0x35,0,0,{0xc0,0,0,0,0,0,0,0x46}};

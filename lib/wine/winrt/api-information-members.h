@@ -24,6 +24,14 @@ static const struct api_member api_guid_members[]={
 };
 static const struct api_member api_region_members[]={READONLY("CodeTwoLetter")};
 static const struct api_member api_languages_members[]={READONLY("Languages")};
+static const struct api_member api_language_instance_members[]={
+    READONLY("LanguageTag"),READONLY("DisplayName"),READONLY("NativeName"),READONLY("Script")
+};
+static const struct api_member api_language_class_members[]={
+    READONLY("LanguageTag"),READONLY("DisplayName"),READONLY("NativeName"),READONLY("Script"),READONLY("LayoutDirection")
+};
+static const struct api_member api_language_layout_members[]={READONLY("LayoutDirection")};
+static const struct api_member api_language_factory_members[]={METHOD("CreateLanguage",1)};
 static const struct api_member api_core_window_members[]={METHOD("GetForCurrentThread",0)};
 static const struct api_member api_data_members[]={READONLY("Current"),READONLY("Version"),READONLY("LocalSettings")};
 static const struct api_member api_data_statics_members[]={READONLY("Current")};
@@ -98,6 +106,10 @@ static const struct api_type *api_find_type(HSTRING type)
         TYPE(L"Windows.Globalization.IGeographicRegion",api_region_members),
         TYPE(L"Windows.Globalization.ApplicationLanguages",api_languages_members),
         TYPE(L"Windows.Globalization.IApplicationLanguagesStatics",api_languages_members),
+        TYPE(L"Windows.Globalization.Language",api_language_class_members),
+        TYPE(L"Windows.Globalization.ILanguage",api_language_instance_members),
+        TYPE(L"Windows.Globalization.ILanguage2",api_language_layout_members),
+        TYPE(L"Windows.Globalization.ILanguageFactory",api_language_factory_members),
         TYPE(settings_data_name,api_data_members),
         TYPE(L"Windows.Storage.IApplicationDataStatics",api_data_statics_members),
         TYPE(L"Windows.Storage.IApplicationData",api_data_interface_members),

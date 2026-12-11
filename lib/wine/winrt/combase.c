@@ -211,6 +211,7 @@ static uintptr_t effective_apartment_state(void)
 #define calloc property_calloc
 #define free string_free
 #include "wine-application-languages.inc"
+#include "wine-language.inc"
 #include "wine-core-window.inc"
 #include "wine-design-mode.inc"
 #define IID_IWeakReference ui_settings_weak
@@ -396,6 +397,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     if (is_application_data(classid)) return settings_query(&settings_interfaces[settings_activation],iid,out);
     if (runtime_name_is(classid,L"Windows.Globalization.ApplicationLanguages"))
         return IActivationFactory_QueryInterface(&application_languages.IActivationFactory_iface,iid,out);
+    if (runtime_name_is(classid,language_name))
+        return IActivationFactory_QueryInterface(&language_factory.IActivationFactory_iface,iid,out);
     if (runtime_name_is(classid,api_information_name))
         return IActivationFactory_QueryInterface(&api_information_statics.IActivationFactory_iface,iid,out);
     if (runtime_name_is(classid,core_window_name))
