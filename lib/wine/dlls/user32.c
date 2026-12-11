@@ -2562,6 +2562,7 @@ LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #include "user32-class-query.h"
 #include "user32-defer-window-pos.h"
 #include "user32-display-enumeration.h"
+#include "user32-display-paths.h"
 #include "user32-menu-items.h"
 static BOOL change_pointer_capture(HWND hwnd,HWND *previous)
 {
