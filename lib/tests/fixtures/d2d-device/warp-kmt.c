@@ -226,7 +226,7 @@ void start_warp_kmt(void)
     packet.data=registration;
     packet.size=sizeof(registration);
     packet.context=context.context;
-    if (escape(&packet) || registration[5]!=((UINT64)0x1000<<32)) ExitProcess(67);
+    if (escape(&packet) || registration[5]!=0x1000) ExitProcess(67);
     registration[2]=(UINT64)paging.value;
     if (escape(&packet)!=(LONG)0xc000000d) ExitProcess(68);
     registration[2]=cpu_address;

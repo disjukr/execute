@@ -54,7 +54,7 @@ static uint32_t register_warp_context_view(uint32_t device,uint32_t handle,uintp
     struct {
         uint32_t command,flags;
         uint64_t cookie,base;
-        uint32_t bytes,reserved[3],result,length;
+        uint32_t bytes,reserved[3],allocation_bytes,flags_out;
     } request;
     _Static_assert(sizeof(request)==48,"AMD64 WARP context view registration");
     if (size!=sizeof(request)) return WARP_INVALID_PARAMETER;
@@ -69,7 +69,7 @@ static uint32_t register_warp_context_view(uint32_t device,uint32_t handle,uintp
     if (!guest_can_access(request.base,request.bytes,READ|WRITE)) return WARP_ACCESS_VIOLATION;
     if (context->client_cookie && context->client_cookie!=request.cookie) return WARP_INVALID_PARAMETER;
     context->client_cookie=request.cookie;
-    const uint32_t result[]={0,PAGE};
-    guest_write(address+offsetof(typeof(request),result),result,sizeof(result));
+    const uint32_t result[]={PAGE,0};
+    guest_write(address+offsetof(typeof(request),allocation_bytes),result,sizeof(result));
     return 0;
 }
