@@ -330,3 +330,7 @@ _o__aligned_offset_realloc=_aligned_offset_realloc @1226
 _o__aligned_recalloc=_aligned_recalloc @1227
 _o__aligned_offset_recalloc=_aligned_offset_recalloc @1228
 _o__aligned_msize=_aligned_msize @1229
+_wrename @1247
+_wrmdir @1248
+_o__wrename=_wrename @1249
+_o__wrmdir=_wrmdir @1250

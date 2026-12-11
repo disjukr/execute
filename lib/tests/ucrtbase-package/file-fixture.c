@@ -3,8 +3,11 @@
 #include <share.h>
 #include <stdarg.h>
 #include <wchar.h>
+#include <errno.h>
 #define CHECK(value,code) do { if (!(value)) ExitProcess(code); } while (0)
 extern int __cdecl _get_stream_buffer_pointers(FILE *,char ***,char ***,int **);
+__declspec(dllimport) int __cdecl _o__wrename(const WCHAR *,const WCHAR *);
+__declspec(dllimport) int __cdecl _o__wrmdir(const WCHAR *);
 static int emit(FILE *file,const char *format,...)
 {
     va_list args;
@@ -42,5 +45,10 @@ void WINAPI start(void)
     CHECK(raw!=INVALID_HANDLE_VALUE && SetStdHandle(STD_INPUT_HANDLE,raw),22);
     stream=__acrt_iob_func(0);
     CHECK(stream && stream==__acrt_iob_func(0) && fgetc(stream)=='a' && !fclose(stream),23);
+    CHECK(_o__wrename(L"C:\\Fixture\\data.bin",L"C:\\Fixture\\occupied.bin")==-1 && *_errno()==EEXIST,24);
+    CHECK(!_o__wrename(L"C:\\Fixture\\data.bin",L"C:\\Fixture\\renamed.bin"),25);
+    CHECK(_o__wrename(L"C:\\Fixture\\data.bin",L"C:\\Fixture\\unused.bin")==-1 && *_errno()==ENOENT,26);
+    CHECK(!_o__wrmdir(L"C:\\Fixture\\empty") && _o__wrmdir(L"C:\\Fixture\\empty")==-1 && *_errno()==ENOENT,27);
+    CHECK(_o__wrmdir(L"C:\\Fixture")==-1,28);
     ExitProcess(42);
 }
