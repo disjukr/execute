@@ -992,6 +992,9 @@
     ["ImpersonateSelf","kernelbase.ImpersonateSelf"],
     ["PrivilegeCheck","kernelbase.PrivilegeCheck"],
     ["DuplicateToken","kernelbase.DuplicateToken"],
-    ["DuplicateTokenEx","kernelbase.DuplicateTokenEx"]
+    ["DuplicateTokenEx","kernelbase.DuplicateTokenEx"],
+    ["RegOpenKeyExA","kernelbase.RegOpenKeyExA"],
+    ["RegQueryValueExA","kernelbase.RegQueryValueExA"],
+    ["RegEnumKeyExA","kernelbase.RegEnumKeyExA"]
   ]
 }

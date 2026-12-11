@@ -19,7 +19,11 @@ static void check_ansi_registry(HKEY key)
         (void *)GetProcAddress(base,"RegQueryValueExA");
     LSTATUS (WINAPI *enumerate)(HKEY,DWORD,LPSTR,DWORD *,DWORD *,LPSTR,DWORD *,FILETIME *)=
         (void *)GetProcAddress(base,"RegEnumKeyExA");
-    if (!open || !query || !enumerate) ExitProcess(29);
+    HMODULE advapi=GetModuleHandleW(L"advapi32.dll");
+    if (!open || !query || !enumerate || !advapi ||
+        GetProcAddress(advapi,"RegOpenKeyExA")!=(FARPROC)open ||
+        GetProcAddress(advapi,"RegQueryValueExA")!=(FARPROC)query ||
+        GetProcAddress(advapi,"RegEnumKeyExA")!=(FARPROC)enumerate) ExitProcess(29);
     HKEY nested=NULL;
     CHAR name[16]={0},class_name[16]={0};
     DWORD chars=2,class_chars=16;
