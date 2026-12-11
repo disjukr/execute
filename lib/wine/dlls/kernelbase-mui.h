@@ -11,6 +11,7 @@ struct mui_satellite {
     UINT section_count;
     const BYTE *directory;
     DWORD directory_size;
+    BOOL image_layout;
 };
 
 static struct mui_satellite *mui_satellites;
@@ -27,7 +28,7 @@ static const void *mui_rva(const struct mui_satellite *view, DWORD rva, DWORD le
         if (rva<section->VirtualAddress) continue;
         DWORD delta=rva-section->VirtualAddress;
         DWORD size=section->SizeOfRawData;
-        DWORD file_offset=section->PointerToRawData;
+        DWORD file_offset=view->image_layout ? section->VirtualAddress : section->PointerToRawData;
         if (delta>=size) continue;
         if (size>MAXDWORD-section->VirtualAddress || length>size-delta ||
             file_offset>view->file_size || size>view->file_size-file_offset) return NULL;
@@ -267,7 +268,55 @@ static const void *mui_find_resource(HMODULE module, const LDR_RESOURCE_INFO *in
 
 /* Wine's load_library_as_datafile uses a read-only file view with bit zero
  * set. Keep these mappings out of the executable loader and its import graph. */
-static HMODULE load_datafile(LPCWSTR name)
+static BOOL map_resource_image(struct mui_satellite *view)
+{
+    /* Wine's SEC_IMAGE path uses virtual section addresses. Reproduce
+     * the layout without resolving imports or executing an entry point. */
+    const IMAGE_DOS_HEADER *dos=(const void *)view->file;
+    const IMAGE_NT_HEADERS *nt=(const void *)(view->file+dos->e_lfanew);
+    const SIZE_T table=(const BYTE *)view->sections-view->file;
+    /* SizeOfImage and SizeOfHeaders have identical offsets in PE32 and PE32+. */
+    DWORD size=nt->OptionalHeader.SizeOfImage,headers=nt->OptionalHeader.SizeOfHeaders;
+    if (headers<table+view->section_count*sizeof(IMAGE_SECTION_HEADER) ||
+        headers>view->file_size || size<headers) return FALSE;
+    DWORD end=headers;
+    for (UINT i=0;i<view->section_count;i++) {
+        const IMAGE_SECTION_HEADER *section=view->sections+i;
+        DWORD start=section->VirtualAddress,raw=section->SizeOfRawData;
+        if (start<end || start>size || raw>size-start || section->Misc.VirtualSize>size-start ||
+            (raw && (section->PointerToRawData>view->file_size ||
+                raw>view->file_size-section->PointerToRawData))) return FALSE;
+        end=start+max(raw,section->Misc.VirtualSize);
+    }
+    BYTE *image=VirtualAlloc(NULL,size,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
+    if (!image) return FALSE;
+    memcpy(image,view->file,headers);
+    for (UINT i=0;i<view->section_count;i++) {
+        const IMAGE_SECTION_HEADER *section=view->sections+i;
+        if (section->SizeOfRawData)
+            memcpy(image+section->VirtualAddress,view->file+section->PointerToRawData,section->SizeOfRawData);
+    }
+    DWORD previous;
+    if (!VirtualProtect(image,size,PAGE_READONLY,&previous)) {
+        VirtualFree(image,0,MEM_RELEASE);
+        return FALSE;
+    }
+    struct mui_satellite mapped={.file=image,.file_size=size,.image_layout=TRUE};
+    if (!parse_resource_file(&mapped,FALSE)) {
+        VirtualFree(image,0,MEM_RELEASE);
+        return FALSE;
+    }
+    UnmapViewOfFile(view->file);
+    *view=mapped;
+    return TRUE;
+}
+
+static HMODULE datafile_handle(const struct mui_satellite *view)
+{
+    return (HMODULE)((ULONG_PTR)view->file|(view->image_layout ? 2 : 1));
+}
+
+static HMODULE load_datafile(LPCWSTR name,BOOL image)
 {
     HMODULE loaded;
     if (GetModuleHandleExW(0,name,&loaded)) return loaded;
@@ -289,7 +338,7 @@ static HMODULE load_datafile(LPCWSTR name)
     if (!view) { UnmapViewOfFile(bytes); SetLastError(ERROR_NOT_ENOUGH_MEMORY); return NULL; }
     view->file=bytes;
     view->file_size=size.LowPart;
-    if (!parse_resource_file(view,FALSE)) {
+    if (!parse_resource_file(view,FALSE) || (image && !map_resource_image(view))) {
         UnmapViewOfFile(bytes);
         HeapFree(GetProcessHeap(),0,view);
         SetLastError(ERROR_BAD_EXE_FORMAT);
@@ -299,13 +348,13 @@ static HMODULE load_datafile(LPCWSTR name)
     view->next=datafiles;
     datafiles=view;
     LeaveCriticalSection(&mui_lock);
-    return (HMODULE)((ULONG_PTR)bytes|1);
+    return datafile_handle(view);
 }
 
 static struct mui_satellite **datafile_slot(HMODULE module)
 {
     struct mui_satellite **slot=&datafiles;
-    while (*slot && ((ULONG_PTR)(*slot)->file|1)!=(ULONG_PTR)module) slot=&(*slot)->next;
+    while (*slot && datafile_handle(*slot)!=module) slot=&(*slot)->next;
     return slot;
 }
 
@@ -317,7 +366,7 @@ static BOOL free_datafile(HMODULE module)
     if (view) *slot=view->next;
     LeaveCriticalSection(&mui_lock);
     if (!view) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
-    BOOL result=UnmapViewOfFile(view->file);
+    BOOL result=view->image_layout ? VirtualFree(view->file,0,MEM_RELEASE) : UnmapViewOfFile(view->file);
     HeapFree(GetProcessHeap(),0,view);
     return result;
 }
@@ -325,7 +374,8 @@ static BOOL free_datafile(HMODULE module)
 static NTSTATUS find_datafile_resource(HMODULE module,const LDR_RESOURCE_INFO *info,const void **entry)
 {
     EnterCriticalSection(&mui_lock);
-    NTSTATUS status=*datafile_slot(module) ? find_entry(module,info,3,entry,FALSE) : STATUS_INVALID_HANDLE;
+    struct mui_satellite *view=*datafile_slot(module);
+    NTSTATUS status=view ? find_entry(view->image_layout ? (HMODULE)view->file : module,info,3,entry,FALSE) : STATUS_INVALID_HANDLE;
     LeaveCriticalSection(&mui_lock);
     return status;
 }
@@ -334,7 +384,7 @@ static NTSTATUS mui_access_resource(HMODULE module, const IMAGE_RESOURCE_DATA_EN
 {
     const ULONG_PTR address=(ULONG_PTR)entry;
     EnterCriticalSection(&mui_lock);
-    BOOL tagged=(ULONG_PTR)module&1;
+    BOOL tagged=(ULONG_PTR)module&3;
     NTSTATUS status=tagged ? STATUS_RESOURCE_DATA_NOT_FOUND : STATUS_NOT_FOUND;
     for (const struct mui_satellite *view=tagged ? *datafile_slot(module) : mui_satellites;
          view;view=tagged ? NULL : view->next) {

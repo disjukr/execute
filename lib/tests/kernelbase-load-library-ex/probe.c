@@ -72,6 +72,18 @@ void Start(void)
     if (!data || data[0]!=0x1234 || data[1]!=0xabcd || data[2]!=0x5678)
         ExitProcess(25);
     if (!FreeLibrary(resource) || GetModuleHandleW(L"datafile.dll")) ExitProcess(26);
+    resource=LoadLibraryExW(L"C:\\Fixture\\datafile.dll",NULL,
+        LOAD_LIBRARY_AS_IMAGE_RESOURCE|LOAD_LIBRARY_AS_DATAFILE|LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (((ULONG_PTR)resource&3)!=2 || GetModuleHandleW(L"datafile.dll") ||
+        GetModuleHandleW(L"support.dll")) ExitProcess(27);
+    entry=FindResourceW(resource,MAKEINTRESOURCEW(101),RT_RCDATA);
+    if (!entry || SizeofResource(resource,entry)!=6) ExitProcess(28);
+    data=LockResource(LoadResource(resource,entry));
+    if (!data || data[0]!=0x1234 || data[2]!=0x5678 ||
+        (const BYTE *)data!=(const BYTE *)resource-2+((IMAGE_RESOURCE_DATA_ENTRY *)entry)->OffsetToData)
+        ExitProcess(29);
+    if (!FreeLibrary(resource) || FreeLibrary(resource) || GetLastError()!=ERROR_INVALID_HANDLE)
+        ExitProcess(30);
 
     prev();
     HMODULE app=LoadLibraryExW(L"Variant   ",NULL,0);
