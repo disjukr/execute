@@ -232,14 +232,18 @@ function Get-PackageLaunchInfo($Exe) {
     $paths = [System.Collections.Generic.List[string]]::new()
     $paths.Add($ownerPath)
     $directories = [System.Collections.Generic.List[object]]::new()
-    $directories.Add(@{ fullName = $owner.Id.FullName; path = $ownerPath })
+    $directories.Add(@{ fullName = $owner.Id.FullName; path = $ownerPath; publisher = $owner.Id.Publisher; flags = 0x10 })
     $graph = [System.Collections.Generic.List[object]]::new()
     $graph.Add($owner)
     # Dependencies are the resolved registrations, not a recursive disk scan.
     $pending = [System.Collections.Generic.Queue[object]]::new()
     $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $direct = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     [void] $seen.Add($owner.Id.FullName)
-    foreach ($dep in $owner.Dependencies) { $pending.Enqueue($dep) }
+    foreach ($dep in $owner.Dependencies) {
+        [void] $direct.Add($dep.Id.FullName)
+        $pending.Enqueue($dep)
+    }
     while ($pending.Count) {
         $dep = $pending.Dequeue()
         if (-not $seen.Add($dep.Id.FullName)) { continue }
@@ -249,7 +253,15 @@ function Get-PackageLaunchInfo($Exe) {
             try {
                 $resolved = [ExecuteTestPath]::Resolve($dir).TrimEnd('\')
                 if ($resolved) {
-                    $directories.Add(@{ fullName = $dep.Id.FullName; path = $resolved })
+                    $flags = 0
+                    if ($dep.IsFramework) { $flags = $flags -bor 0x1 }
+                    if ($dep.IsResourcePackage) { $flags = $flags -bor 0x2 }
+                    elseif ($dep.IsBundle) { $flags = $flags -bor 0x4 }
+                    elseif ($direct.Contains($dep.Id.FullName)) { $flags = $flags -bor 0x20 }
+                    if ($dep.IsOptional) { $flags = $flags -bor 0x8 }
+                    if ($dep.IsDevelopmentMode) { $flags = $flags -bor 0x10000 }
+                    $directories.Add(@{ fullName = $dep.Id.FullName; path = $resolved
+                        publisher = $dep.Id.Publisher; flags = $flags })
                     $graph.Add($dep)
                 }
             } catch { }
@@ -269,7 +281,8 @@ function Get-PackageLaunchInfo($Exe) {
                 })
             } catch { Write-Verbose "No WinRT class catalog: $_" }
         }
-        $data = @{ packageFullName = $owner.Id.FullName; packageFamilyName = $owner.Id.FamilyName; executablePath = $realExe; packageDirectories = $directories.ToArray() }
+        $data = @{ packageFullName = $owner.Id.FullName; packageFamilyName = $owner.Id.FamilyName
+            packagePublisher = $owner.Id.Publisher; executablePath = $realExe; packageDirectories = $directories.ToArray() }
         if ($registered.relativeId -cmatch '^[a-zA-Z0-9.]{1,64}$') {
             $data.applicationUserModelId = $owner.Id.FamilyName + '!' + $registered.relativeId
         }

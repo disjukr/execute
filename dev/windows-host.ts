@@ -274,8 +274,8 @@ export function windowsHostPlugin(): Plugin {
             executablePath: string; paths: string[];
             classSources?: unknown[];
             packageData?: { packageFullName: string; packageFamilyName: string; executablePath: string;
-              applicationUserModelId?: string; localFolder?: string; roamingFolder?: string;
-              packageDirectories?: { fullName: string; path: string }[] };
+              applicationUserModelId?: string; localFolder?: string; roamingFolder?: string; packagePublisher?: string;
+              packageDirectories?: { fullName: string; path: string; publisher?: string; flags?: number }[] };
           };
           const executablePath = drivePath(packages.executablePath);
           if (!/\.exe$/i.test(executablePath)) throw new HttpError(404, "EXE not found");
@@ -287,7 +287,8 @@ export function windowsHostPlugin(): Plugin {
               packageFullName: pkg.packageFullName, packageFamilyName: pkg.packageFamilyName,
               applicationUserModelId: pkg.applicationUserModelId,
               executablePath: drivePath(pkg.executablePath),
-              packageDirectories: pkg.packageDirectories?.map(entry=>({fullName:entry.fullName,path:drivePath(entry.path)})),
+              packagePublisher: pkg.packagePublisher,
+              packageDirectories: pkg.packageDirectories?.map(entry=>({...entry,path:drivePath(entry.path)})),
               localFolder: pkg.localFolder ? drivePath(pkg.localFolder) : undefined,
               roamingFolder: pkg.roamingFolder ? drivePath(pkg.roamingFolder) : undefined,
             } : undefined,

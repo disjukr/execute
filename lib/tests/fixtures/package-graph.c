@@ -1,0 +1,59 @@
+#include <windows.h>
+#include <appmodel.h>
+
+static BOOL equal(LPCWSTR left,LPCWSTR right)
+{
+    return left && right && CompareStringOrdinal(left,-1,right,-1,FALSE)==CSTR_EQUAL;
+}
+
+void start(void)
+{
+    HMODULE base=LoadLibraryW(L"kernelbase.dll");
+    LONG (WINAPI *id)(UINT32 *,BYTE *)=(void *)GetProcAddress(base,"GetCurrentPackageId");
+    LONG (WINAPI *info)(UINT32,UINT32 *,BYTE *,UINT32 *)=(void *)GetProcAddress(base,"GetCurrentPackageInfo");
+    UINT32 length=0,count=93;
+    if (!id || !info || id(NULL,NULL)!=ERROR_INVALID_PARAMETER) ExitProcess(1);
+    LONG status=id(&length,NULL);
+    if (status==APPMODEL_ERROR_NO_PACKAGE) {
+        if (length || info(0,&length,NULL,&count)!=APPMODEL_ERROR_NO_PACKAGE || length || count!=93)
+            ExitProcess(2);
+        ExitProcess(42);
+    }
+    if (status!=ERROR_INSUFFICIENT_BUFFER || length<=sizeof(PACKAGE_ID) || length>1024) ExitProcess(3);
+    BYTE *allocation=VirtualAlloc(NULL,8192,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
+    if (!allocation) ExitProcess(4);
+    BYTE *bytes=allocation+4092;
+    if (id(&length,bytes)) ExitProcess(5);
+    const PACKAGE_ID *identity=(void *)bytes;
+    if (identity->reserved || identity->processorArchitecture!=PROCESSOR_ARCHITECTURE_AMD64 ||
+        identity->version.Version!=0x0001000200030004ULL || identity->resourceId ||
+        !equal(identity->name,L"Fixture.Package") || !equal(identity->publisher,L"CN=Fixture Publisher") ||
+        !equal(identity->publisherId,L"123456789abcd")) ExitProcess(6);
+
+    length=0;
+    if (info(0,&length,NULL,&count)!=ERROR_INSUFFICIENT_BUFFER || count!=2 || length>4096) ExitProcess(7);
+    const UINT32 needed=length;
+    --length;
+    bytes[0]=0xa5;
+    if (info(0,&length,bytes,&count)!=ERROR_INSUFFICIENT_BUFFER || length!=needed ||
+        count!=2 || bytes[0]!=0xa5 || info(0,&length,bytes,&count)) ExitProcess(8);
+    const PACKAGE_INFO *graph=(void *)bytes;
+    if (graph[0].reserved || graph[0].flags!=PACKAGE_FILTER_HEAD ||
+        !equal(graph[0].path,L"C:\\Apps\\Fixture") ||
+        !equal(graph[0].packageFullName,L"Fixture.Package_1.2.3.4_x64__123456789abcd") ||
+        !equal(graph[0].packageFamilyName,L"Fixture.Package_123456789abcd") ||
+        graph[1].flags!=(PACKAGE_FILTER_DIRECT|PACKAGE_PROPERTY_FRAMEWORK) ||
+        !equal(graph[1].packageId.name,L"Fixture.Framework")) ExitProcess(9);
+
+    length=4096;
+    if (info(PACKAGE_FILTER_RESOURCE,&length,bytes,&count) || count!=1 ||
+        graph[0].flags!=PACKAGE_PROPERTY_RESOURCE ||
+        !equal(graph[0].packageId.resourceId,L"split.language-en") ||
+        graph[0].packageId.processorArchitecture!=PROCESSOR_ARCHITECTURE_NEUTRAL) ExitProcess(10);
+    length=0;
+    if (info(PACKAGE_FILTER_BUNDLE,&length,NULL,&count) || count || length) ExitProcess(11);
+    count=77;
+    if (info(PACKAGE_FILTER_DYNAMIC,&length,NULL,&count) || count!=77 || length ||
+        !VirtualFree(allocation,0,MEM_RELEASE)) ExitProcess(12);
+    ExitProcess(42);
+}

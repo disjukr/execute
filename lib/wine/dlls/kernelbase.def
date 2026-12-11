@@ -339,3 +339,5 @@ GetSystemDefaultUILanguage @351
 GetUserDefaultLCID @352
 LCIDToLocaleName @353
 AppPolicyGetWindowingModel @340
+GetCurrentPackageInfo @341
+GetCurrentPackageId @342

@@ -382,7 +382,9 @@
     ["GetThreadUILanguage","kernelbase.GetThreadUILanguage"],
     ["GetSystemDefaultUILanguage","kernelbase.GetSystemDefaultUILanguage"],
     ["GetUserDefaultLCID","kernelbase.GetUserDefaultLCID"],
-    ["LCIDToLocaleName","kernelbase.LCIDToLocaleName"]
+    ["LCIDToLocaleName","kernelbase.LCIDToLocaleName"],
+    ["GetCurrentPackageInfo","kernelbase.GetCurrentPackageInfo"],
+    ["GetCurrentPackageId","kernelbase.GetCurrentPackageId"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

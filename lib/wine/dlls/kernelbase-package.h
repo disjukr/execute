@@ -1,6 +1,30 @@
 /* Package full-name parsing uses Wine kernelbase/version.c. */
 #include <appmodel.h>
 
+static LONG query_current_package(UINT32 operation,UINT32 flags,UINT32 *length,BYTE *buffer,UINT32 *count)
+{
+    if (!length || (*length && !buffer)) return ERROR_INVALID_PARAMETER;
+    struct { BYTE *buffer; UINT32 capacity,flags,needed,count; } request={
+        buffer,*length,flags,0,MAXDWORD
+    };
+    LONG status=GuiRequest(NULL,GUI_PACKAGE_GRAPH,operation,(unsigned *)&request);
+    if (!status || status==ERROR_INSUFFICIENT_BUFFER) {
+        *length=request.needed;
+        if (count && request.count!=MAXDWORD) *count=request.count;
+    }
+    return status;
+}
+
+LONG WINAPI GetCurrentPackageId(UINT32 *length,BYTE *buffer)
+{
+    return query_current_package(0,0,length,buffer,NULL);
+}
+
+LONG WINAPI GetCurrentPackageInfo(UINT32 flags,UINT32 *length,BYTE *buffer,UINT32 *count)
+{
+    return query_current_package(1,flags,length,buffer,count);
+}
+
 static const WCHAR *package_find(const WCHAR *text,WCHAR separator)
 {
     while (*text && *text!=separator) ++text;

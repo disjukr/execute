@@ -1,15 +1,23 @@
-import { windowsPath } from "./windows-path";
+import { windowsPath } from "./windows-path.ts";
 
 export interface ExecuteWindowsPackageData {
   /** Concrete registered package identities, supplied by the workspace. */
   readonly packageFullName: string;
   readonly packageFamilyName: string;
+  /** Publisher distinguished name from the package registration, if available. */
+  readonly packagePublisher?: string;
   /** Verified registered application identity, if unique for the executable. */
   readonly applicationUserModelId?: string;
   /** Exactly the absolute executable path the workspace verified for this package. */
   readonly executablePath: string;
   /** Registered installation directories in this application's package graph. */
-  readonly packageDirectories?: readonly { readonly fullName: string; readonly path: string }[];
+  readonly packageDirectories?: readonly {
+    readonly fullName: string;
+    readonly path: string;
+    readonly publisher?: string;
+    /** PACKAGE_INFO properties and the package's position in the static graph. */
+    readonly flags?: number;
+  }[];
   /** WinRT in-process registrations verified for this executable and package graph. */
   readonly winrtCatalog?: Uint8Array;
   /** Package-private paths resolved by the target Windows account. */
@@ -49,6 +57,12 @@ function packageDrivePath(input: string, limit = 260) {
 
 const packageFullNamePattern = /^([A-Z0-9][A-Z0-9.-]{2,49})_\d+\.\d+\.\d+\.\d+_[A-Z0-9]+_[A-Z0-9.~-]*_([A-Z0-9]{13})$/i;
 
+function packagePublisherName(name?: string) {
+  if (name !== undefined && (typeof name !== "string" || name.length > 8192 || name.includes("\0")))
+    throw new Error("Invalid Windows package publisher.");
+  return name;
+}
+
 function preparePackageData(input: ExecuteWindowsPackageData, executablePath: string): ExecuteWindowsPackageData {
   const packageFullName = input.packageFullName;
   const packageFamilyName = input.packageFamilyName;
@@ -79,10 +93,14 @@ function preparePackageData(input: ExecuteWindowsPackageData, executablePath: st
         (fullName === packageFullName.toLowerCase() &&
           !executablePath.toLowerCase().startsWith(path.toLowerCase() + "\\")))
       throw new Error("Invalid package installation directory.");
-    return Object.freeze({ fullName, path });
+    if (entry.flags !== undefined && entry.flags !== (entry.flags >>> 0))
+      throw new Error("Invalid package graph flags.");
+    return Object.freeze({ fullName: entry.fullName, path, publisher: packagePublisherName(entry.publisher),
+      flags: entry.flags });
   });
   return Object.freeze({
     packageFullName, packageFamilyName, applicationUserModelId, executablePath,
+    packagePublisher: packagePublisherName(input.packagePublisher),
     packageDirectories: packageDirectories && Object.freeze(packageDirectories),
     winrtCatalog: catalog && new Uint8Array(catalog),
     localFolder: input.localFolder === undefined ? undefined : packageDrivePath(input.localFolder),
