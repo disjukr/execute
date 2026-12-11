@@ -247,9 +247,12 @@ function Find-RegisteredPackageApplication($InstallPath, $Exe) {
             try { $target = [ExecuteTestPath]::Resolve([IO.Path]::Combine($InstallPath, $relative)) }
             catch { continue }
             if ($target.StartsWith($InstallPath + '\', [StringComparison]::OrdinalIgnoreCase) -and
-                $target.Equals($Exe, [StringComparison]::OrdinalIgnoreCase)) { $appIds.Add($app.GetAttribute('Id')) }
+                $target.Equals($Exe, [StringComparison]::OrdinalIgnoreCase)) {
+                $appIds.Add($app.GetAttribute('Id'))
+                $matchedIndex = $index
+            }
         }
-        if ($appIds.Count -eq 1) { return @{ relativeId = $appIds[0] } }
+        if ($appIds.Count -eq 1) { return @{ relativeId = $appIds[0]; appIndex = $matchedIndex } }
         if ($appIds.Count -gt 1) { return @{ relativeId = $null } }
     } catch { }
     return $null
