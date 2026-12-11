@@ -18,6 +18,13 @@ capture:
     pushq %r14
     pushq %r15
     subq $56, %rsp
+    /* A compiler-generated large-frame prologue consumes RAX unchanged. */
+    movq $0x2100, %rax
+    call *__imp___chkstk(%rip)
+    cmpq $0x2100, %rax
+    je 1f
+    int3
+1:
     stmxcsr 32(%rsp)
     movdqu %xmm15, 40(%rsp)
     ldmxcsr capture_mxcsr(%rip)

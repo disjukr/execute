@@ -931,7 +931,8 @@
     ["RtlFormatCurrentUserKeyPath","kernelbase.ExecuteRtlFormatCurrentUserKeyPath"],
     ["NtSetInformationProcess","kernelbase.NtSetInformationProcess"],
     ["ZwSetInformationProcess","kernelbase.NtSetInformationProcess"],
-    ["NtPulseEvent","code"]
+    ["NtPulseEvent","code"],
+    ["__chkstk","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
