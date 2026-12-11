@@ -13,11 +13,13 @@ The restricted mode never attempts an app-directory substitute even if a
 same-named module is already registered. No Windows filesystem or unmanaged
 native provider is accessed by the fixture.
 
-Other search modes, data/resource mappings, and unsupported flag combinations
+Other search modes and unsupported flag combinations
 are rejected explicitly. A non-NULL reserved file field is invalid. The
 guest loader's existing MAX_PATH name bound and trailing ASCII-space rule
-apply. This does not add FreeLibrary or GetModuleHandleExW, support
-unloading registered images, or claim that a newer Windows process starts.
+apply. A fixture DLL loaded with `LOAD_LIBRARY_AS_DATAFILE` exposes its
+embedded resource through a tagged handle that is released with `FreeLibrary`.
+The probe checks that the DLL and its dependency stay out of the executable
+module list and that its exported function cannot be resolved.
 
 The two authored AMD64 EXEs import through actual KernelBase and the
 libraryloader API set. The same basename resolves to two distinct guest

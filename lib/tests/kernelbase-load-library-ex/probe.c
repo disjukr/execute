@@ -1,3 +1,4 @@
+#define UNICODE
 #include <windows.h>
 #include <ntstatus.h>
 
@@ -45,8 +46,7 @@ void Start(void)
     if (!deny(NULL,NULL,0,ERROR_INVALID_PARAMETER,STATUS_OBJECT_NAME_NOT_FOUND) ||
         !deny(L"variant.dll",(HANDLE)1,0,ERROR_INVALID_PARAMETER,STATUS_OBJECT_NAME_NOT_FOUND))
         ExitProcess(1);
-    if (!deny(L"variant.dll",NULL,LOAD_LIBRARY_AS_DATAFILE,ERROR_NOT_SUPPORTED,STATUS_OBJECT_NAME_NOT_FOUND) ||
-        !deny(L"variant.dll",NULL,DONT_RESOLVE_DLL_REFERENCES,ERROR_NOT_SUPPORTED,STATUS_OBJECT_NAME_NOT_FOUND) ||
+    if (!deny(L"variant.dll",NULL,DONT_RESOLVE_DLL_REFERENCES,ERROR_NOT_SUPPORTED,STATUS_OBJECT_NAME_NOT_FOUND) ||
         !deny(L"variant.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32|LOAD_LIBRARY_SEARCH_USER_DIRS,
              ERROR_NOT_SUPPORTED,STATUS_OBJECT_NAME_NOT_FOUND) ||
         !deny(L"variant.dll",NULL,0x80000000u,ERROR_NOT_SUPPORTED,STATUS_OBJECT_NAME_NOT_FOUND))
@@ -57,6 +57,21 @@ void Start(void)
     if (!deny(longName,NULL,0,ERROR_FILENAME_EXCED_RANGE,STATUS_OBJECT_NAME_NOT_FOUND) ||
         !deny(L"   ",NULL,0,ERROR_MOD_NOT_FOUND,STATUS_DLL_NOT_FOUND))
         ExitProcess(3);
+
+    HMODULE resource=LoadLibraryExW(L"datafile.dll",NULL,LOAD_LIBRARY_AS_DATAFILE);
+    if (!resource || !((ULONG_PTR)resource&1))
+        ExitProcess(21);
+    if (GetModuleHandleW(L"datafile.dll") || GetModuleHandleW(L"support.dll") ||
+        GetProcAddress(resource,"Observe"))
+        ExitProcess(22);
+    HRSRC entry=FindResourceW(resource,MAKEINTRESOURCEW(101),RT_RCDATA);
+    if (!entry || SizeofResource(resource,entry)!=6) ExitProcess(23);
+    if (FindResourceW(resource,MAKEINTRESOURCEW(102),RT_RCDATA)) ExitProcess(24);
+    HGLOBAL loaded=LoadResource(resource,entry);
+    const WORD *data=loaded ? LockResource(loaded) : NULL;
+    if (!data || data[0]!=0x1234 || data[1]!=0xabcd || data[2]!=0x5678)
+        ExitProcess(25);
+    if (!FreeLibrary(resource) || GetModuleHandleW(L"datafile.dll")) ExitProcess(26);
 
     prev();
     HMODULE app=LoadLibraryExW(L"Variant   ",NULL,0);

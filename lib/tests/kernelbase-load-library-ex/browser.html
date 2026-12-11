@@ -12,7 +12,7 @@ const bytes=async name=>{
 try {
   const module=await WebAssembly.compileStreaming(fetch(new URL("process.wasm",baseURL)));
   const source=[
-    ...["variant.dll","support.dll","useronly.dll"].map(name=>["app/"+name,"C:\\Fixture\\"+name]),
+    ...["variant.dll","support.dll","useronly.dll","datafile.dll"].map(name=>["app/"+name,"C:\\Fixture\\"+name]),
     ...["variant.dll","support.dll","broken.dll"].map(name=>["sys/"+name,"C:\\Windows\\System32\\"+name]),
   ];
   const files=Object.fromEntries(await Promise.all(source.map(async ([local,guest])=>[guest,await bytes(local)])));
