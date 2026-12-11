@@ -270,7 +270,8 @@
     ["LCMapStringW","kernelbase.LCMapStringW"],
     ["LCMapStringEx","kernelbase.LCMapStringEx"],
     ["GetCurrentProcessorNumber","ntdll.NtGetCurrentProcessorNumber"],
-    ["FlushProcessWriteBuffers","ntdll.NtFlushProcessWriteBuffers"]
+    ["FlushProcessWriteBuffers","ntdll.NtFlushProcessWriteBuffers"],
+    ["RtlUnwind","ntdll.RtlUnwind"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -578,7 +579,8 @@
     ["NtAlpcConnectPort","code"],
     ["NtAlpcAcceptConnectPort","code"],
     ["NtAlpcSendWaitReceivePort","code"],
-    ["NtEnumerateKey","code"]
+    ["NtEnumerateKey","code"],
+    ["RtlUnwind","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

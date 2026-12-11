@@ -8,7 +8,8 @@ __declspec(noinline) void walk_with_cleanup(void *frame, void *target)
 {
     __try {
         record.ExceptionCode = 0xe06d7363; /* MSVC C++ exception */
-        RtlUnwindEx(frame,target,&record,(void *)0x2a,&context,NULL);
+        if (GetCommandLineW()[0]=='u') RtlUnwind(frame,target,&record,(void *)0x2a);
+        else RtlUnwindEx(frame,target,&record,(void *)0x2a,&context,NULL);
     } __finally {
         if (AbnormalTermination()) ++finally_count;
     }
