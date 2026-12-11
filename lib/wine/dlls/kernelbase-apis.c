@@ -297,6 +297,15 @@ NTSTATUS WINAPI ExecuteGuestWaitMultiple(DWORD,const HANDLE *,WAIT_TYPE,BOOLEAN,
 #undef NtOpenEvent
 #undef NtFreeVirtualMemory
 #undef NtAllocateVirtualMemory
+BOOL WINAPI CheckTokenMembershipEx(HANDLE token,PSID sid,DWORD flags,BOOL *member)
+{
+    /* CTMF_INCLUDE_APPCONTAINER has no extra SIDs on a desktop token. */
+    if (!member || (flags & ~1u) || !execute_IsValidSid(sid)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    return execute_CheckTokenMembership(token,sid,member);
+}
 #include "kernelbase-search-path.h"
 
 BOOL WINAPI GetProcessAffinityMask(HANDLE process,DWORD_PTR *process_mask,DWORD_PTR *system_mask)

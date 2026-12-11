@@ -352,3 +352,8 @@ GetDriveTypeW @357
 CreateMutexW @362
 GetProcessAffinityMask @363
 SearchPathW @364
+CheckTokenMembershipEx @365
+CheckTokenMembership=execute_CheckTokenMembership @366
+EqualSid=execute_EqualSid @367
+IsValidSid=execute_IsValidSid @368
+GetLengthSid=execute_GetLengthSid @369

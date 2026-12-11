@@ -354,6 +354,35 @@ uint32_t open_guest_query_token(uint64_t process, unsigned access, uintptr_t out
     return status;
 }
 
+/* Group pointers in TOKEN_GROUPS must address the caller's copy, not the
+ * Wasm stack. The desktop guest is an ordinary interactive user. */
+static NTSTATUS guest_token_groups(uintptr_t output, unsigned capacity, uintptr_t returned)
+{
+    struct {
+        DWORD count;
+        SID_AND_ATTRIBUTES groups[3];
+        SID everyone, interactive;
+        struct { SID sid; DWORD users; } builtin;
+    } info = {0};
+    const ULONG needed = sizeof(info);
+    if (returned && !guest_can_access(returned,4,WRITE)) return STATUS_ACCESS_VIOLATION;
+    if (returned) guest_write(returned,&needed,4);
+    if (capacity < needed) return STATUS_BUFFER_TOO_SMALL;
+    if (!guest_can_access(output,needed,WRITE)) return STATUS_ACCESS_VIOLATION;
+    info.count = 3;
+    info.everyone = (SID){SID_REVISION,1,SECURITY_WORLD_SID_AUTHORITY,{SECURITY_WORLD_RID}};
+    info.interactive = (SID){SID_REVISION,1,SECURITY_NT_AUTHORITY,{SECURITY_INTERACTIVE_RID}};
+    info.builtin.sid = (SID){SID_REVISION,2,SECURITY_NT_AUTHORITY,{SECURITY_BUILTIN_DOMAIN_RID}};
+    info.builtin.users = DOMAIN_ALIAS_RID_USERS;
+    info.groups[0].Sid = (void *)(output + offsetof(typeof(info),everyone));
+    info.groups[1].Sid = (void *)(output + offsetof(typeof(info),interactive));
+    info.groups[2].Sid = (void *)(output + offsetof(typeof(info),builtin));
+    for (unsigned i=0; i<info.count; ++i)
+        info.groups[i].Attributes = SE_GROUP_MANDATORY | SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_ENABLED;
+    guest_write(output,&info,needed);
+    return STATUS_SUCCESS;
+}
+
 uint32_t query_guest_token(uint64_t handle, unsigned kind, uintptr_t output, unsigned capacity, uintptr_t returned)
 {
     begin_mapping();
@@ -363,7 +392,8 @@ uint32_t query_guest_token(uint64_t handle, unsigned kind, uintptr_t output, uns
     if (token && !(token->access&TOKEN_QUERY)) status=STATUS_ACCESS_DENIED;
     else if (token) {
         status=STATUS_NOT_SUPPORTED;
-        if (kind==TokenSessionId || kind==TokenIsAppContainer || kind==TokenPrivateNameSpace ||
+        if (kind==TokenGroups) status=guest_token_groups(output,capacity,returned);
+        else if (kind==TokenSessionId || kind==TokenIsAppContainer || kind==TokenPrivateNameSpace ||
             kind==TokenBnoIsolation) {
             const ULONG needed=kind==TokenBnoIsolation ? 16 : 4;
             /* No nested BNO isolation inside this isolated guest server. */
