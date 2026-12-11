@@ -13,6 +13,75 @@ static DWORD WINAPI deliver_completion(void *port)
     return post_completion(port,0x9876543210123456ull,7,0,15) ? 1 : 0;
 }
 
+static const WCHAR wait_packet_listener_name[]=L"\\BaseNamedObjects\\ExecuteWaitPacketListener";
+
+struct wait_packet_port_name { USHORT length,capacity; const WCHAR *text; };
+struct wait_packet_message {
+    USHORT data_length,total_length,type,data_offset;
+    ULONG_PTR process,thread;
+    ULONG id,padding;
+    ULONG_PTR view;
+};
+
+static DWORD WINAPI connect_wait_packet_listener(void *unused)
+{
+    struct wait_packet_port_name name={
+        sizeof(wait_packet_listener_name)-sizeof(WCHAR),sizeof(wait_packet_listener_name),wait_packet_listener_name
+    };
+    HMODULE ntdll=GetModuleHandleW(L"ntdll.dll");
+    LONG (WINAPI *connect)(HANDLE *,void *,void *,void *,DWORD,void *,void *,SIZE_T *,void *,void *,LARGE_INTEGER *)=
+        (void *)GetProcAddress(ntdll,"NtAlpcConnectPort");
+    struct wait_packet_message request={.total_length=sizeof(request)};
+    SIZE_T size=sizeof(request);
+    LARGE_INTEGER timeout={.QuadPart=-30000000};
+    HANDLE port=NULL;
+    /* The listener refuses the request after proving its delivery. */
+    return !connect || connect(&port,&name,NULL,NULL,0,NULL,&request,&size,NULL,NULL,&timeout)!=(LONG)0xc0000041;
+}
+
+static void check_alpc_wait_packet(HMODULE ntdll,HANDLE port,HANDLE packet,
+    LONG (WINAPI *associate)(HANDLE,HANDLE,HANDLE,ULONG_PTR,ULONG_PTR,LONG,ULONG_PTR,BOOLEAN *),
+    LONG (WINAPI *take)(HANDLE,struct completion_record *,ULONG,ULONG *,LARGE_INTEGER *,BOOLEAN))
+{
+    LONG (WINAPI *create)(HANDLE *,void *,void *)=(void *)GetProcAddress(ntdll,"NtAlpcCreatePort");
+    LONG (WINAPI *exchange)(HANDLE,DWORD,void *,void *,void *,SIZE_T *,void *,LARGE_INTEGER *)=
+        (void *)GetProcAddress(ntdll,"NtAlpcSendWaitReceivePort");
+    LONG (WINAPI *accept)(HANDLE *,HANDLE,DWORD,void *,void *,ULONG_PTR,void *,void *,BOOLEAN)=
+        (void *)GetProcAddress(ntdll,"NtAlpcAcceptConnectPort");
+    struct wait_packet_port_name name={
+        sizeof(wait_packet_listener_name)-sizeof(WCHAR),sizeof(wait_packet_listener_name),wait_packet_listener_name
+    };
+    struct { ULONG size; HANDLE root; const void *name; ULONG flags; void *security,*qos; } attrs={
+        sizeof(attrs),NULL,&name,0x40,NULL,NULL
+    };
+    struct { ULONG flags; SECURITY_QUALITY_OF_SERVICE qos; SIZE_T maximum,reserved[6]; } settings={
+        0x70000,{sizeof(SECURITY_QUALITY_OF_SERVICE),SecurityIdentification},sizeof(struct wait_packet_message)
+    };
+    HANDLE listener=NULL;
+    BOOLEAN signaled=TRUE;
+    if (!create || !exchange || !accept || create(&listener,&attrs,&settings) || !listener ||
+        associate(packet,port,listener,0x1234567800000042ull,7,0,0,&signaled) || signaled)
+        ExitProcess(527);
+    HANDLE thread=CreateThread(NULL,0,connect_wait_packet_listener,NULL,0,NULL);
+    LARGE_INTEGER timeout={.QuadPart=-30000000};
+    struct completion_record completed;
+    ULONG count=0;
+    if (!thread || take(port,&completed,1,&count,&timeout,FALSE) || count!=1 ||
+        completed.key!=0x1234567800000042ull || completed.value!=7 || completed.status || completed.information ||
+        WaitForSingleObject(listener,0)!=WAIT_OBJECT_0)
+        ExitProcess(528);
+    struct wait_packet_message request;
+    SIZE_T size=sizeof(request);
+    HANDLE ignored=NULL;
+    DWORD exit=1;
+    if (exchange(listener,0,NULL,NULL,&request,&size,NULL,&timeout) || size!=sizeof(request) ||
+        request.type!=10 || !request.id || WaitForSingleObject(listener,0)!=WAIT_TIMEOUT ||
+        accept(&ignored,listener,0,NULL,NULL,0,&request,NULL,FALSE) || ignored ||
+        WaitForSingleObject(thread,3000)!=WAIT_OBJECT_0 || !GetExitCodeThread(thread,&exit) || exit ||
+        !CloseHandle(thread) || !CloseHandle(listener))
+        ExitProcess(529);
+}
+
 static void check_wait_packet(HMODULE ntdll,HANDLE port,
     LONG (WINAPI *remove)(HANDLE,struct completion_record *,ULONG,ULONG *,LARGE_INTEGER *,BOOLEAN))
 {
@@ -38,6 +107,7 @@ static void check_wait_packet(HMODULE ntdll,HANDLE port,
         !SetEvent(event) || remove(port,&record,1,&count,&timeout,FALSE) || count!=1 ||
         record.key!=0xabcdef0000000042ull || record.value!=17 || record.status!=(LONG)0xc000000d ||
         record.information!=19 || cancel(packet,FALSE)!=(LONG)0xc0000120) ExitProcess(150);
+    check_alpc_wait_packet(ntdll,port,packet,associate,remove);
     if (associate(packet,port,event,1,2,0,3,NULL) || !CloseHandle(packet) ||
         !SetEvent(event) || remove(port,&record,1,&count,&timeout,FALSE)!=0x102 ||
         !CloseHandle(event)) ExitProcess(151);

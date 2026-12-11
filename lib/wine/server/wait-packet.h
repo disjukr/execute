@@ -10,6 +10,7 @@ struct wait_completion_packet {
 };
 
 static struct list wait_packets=LIST_INIT(wait_packets);
+static const struct object_ops alpc_port_ops;
 static const WCHAR wait_packet_name[]={'W','a','i','t','C','o','m','p','l','e','t','i','o','n','P','a','c','k','e','t'};
 #define WAIT_PACKET_MODIFY_STATE 1u
 #define WAIT_PACKET_ALL_ACCESS (STANDARD_RIGHTS_REQUIRED|SYNCHRONIZE|3u)
@@ -120,7 +121,13 @@ EXPORT("associateWaitPacket") unsigned associate_wait_packet(unsigned tid,unsign
     struct object *object=get_handle_obj(current->process,target_handle,SYNCHRONIZE,NULL);
     struct object *target=NULL;
     if (object) {
-        if (object->ops==&event_ops || object->ops==&semaphore_ops || object->ops==&process_ops || object->ops==&thread_ops)
+        /* Waitable ALPC ports expose their receive readiness through the
+         * same Wine auto/manual event sync as other supported wait targets. */
+        const unsigned alpc_waitable_port=0x40000;
+        const int waitable_alpc=object->ops==&alpc_port_ops &&
+            (((struct alpc_port *)object)->flags&alpc_waitable_port);
+        if (object->ops==&event_ops || object->ops==&semaphore_ops ||
+            object->ops==&process_ops || object->ops==&thread_ops || waitable_alpc)
             target=get_obj_sync(object);
         else set_error(STATUS_NOT_SUPPORTED);
     }
