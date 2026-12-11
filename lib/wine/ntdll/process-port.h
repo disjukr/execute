@@ -85,15 +85,17 @@ NTSTATUS WINAPI NtCreateUserProcess(HANDLE *ph,HANDLE *th,ACCESS_MASK pa,ACCESS_
     OBJECT_ATTRIBUTES *po,OBJECT_ATTRIBUTES *to,ULONG flags,ULONG tflags,RTL_USER_PROCESS_PARAMETERS *params,
     PS_CREATE_INFO *info,PS_ATTRIBUTE_LIST *attrs)
 {
+    BOOL primary_identity=FALSE;
     for (SIZE_T i=0; offsetof(PS_ATTRIBUTE_LIST,Attributes[i+1]) <= attrs->TotalLength; ++i) {
         const PS_ATTRIBUTE *attr=&attrs->Attributes[i];
         if (attr->Attribute!=PS_ATTRIBUTE_TOKEN) continue;
         if (attr->Size!=sizeof(HANDLE)) return STATUS_INVALID_PARAMETER;
         NTSTATUS status=validate_guest_process_token(attr->Value);
         if (status) return status;
+        primary_identity=TRUE;
     }
     unsigned ids[4];
-    NTSTATUS status = process_call(RPC_PROCESS_CREATE,0,0,params->ImagePathName.Buffer,params->CommandLine.Buffer,ids);
+    NTSTATUS status = process_call(RPC_PROCESS_CREATE,primary_identity,0,params->ImagePathName.Buffer,params->CommandLine.Buffer,ids);
     if (status) return status;
     *ph = ULongToHandle(ids[0]);
     *th = ULongToHandle(ids[1]);
