@@ -1,9 +1,41 @@
 #include <sddl.h>
+#include <ntsecapi.h>
+
+static void check_lookup_policy(HMODULE sechost)
+{
+    NTSTATUS (WINAPI *open)(LSA_OBJECT_ATTRIBUTES *,ACCESS_MASK,LSA_HANDLE *)=
+        (void *)required(sechost,"LsaLookupOpenLocalPolicy");
+    NTSTATUS (WINAPI *query)(LSA_HANDLE,POLICY_INFORMATION_CLASS,void **)=
+        (void *)required(sechost,"LsaLookupGetDomainInfo");
+    NTSTATUS (WINAPI *close)(LSA_HANDLE)=(void *)required(sechost,"LsaLookupClose");
+    NTSTATUS (WINAPI *release)(void *)=(void *)required(sechost,"LsaLookupFreeMemory");
+    LSA_OBJECT_ATTRIBUTES attributes={0};
+    LSA_HANDLE policy=NULL,lookup_only=NULL;
+    void *result=NULL;
+    if (open(&attributes,POLICY_CREATE_SECRET,&policy)!=(NTSTATUS)0xc0000022 || policy ||
+        open(&attributes,POLICY_LOOKUP_NAMES,&lookup_only) ||
+        query(lookup_only,PolicyAccountDomainInformation,&result)!=(NTSTATUS)0xc0000022 ||
+        close(lookup_only) ||
+        open(&attributes,POLICY_VIEW_LOCAL_INFORMATION,&policy) || !policy || policy==lookup_only ||
+        query(policy,PolicyDnsDomainInformation,&result)!=(NTSTATUS)0xc0000003 ||
+        query(policy,PolicyAccountDomainInformation,&result) || !result) ExitProcess(102);
+    POLICY_ACCOUNT_DOMAIN_INFO *domain=result;
+    SID *sid=domain->DomainSid;
+    if (!sid || sid->Revision!=SID_REVISION || sid->SubAuthorityCount!=4 ||
+        sid->IdentifierAuthority.Value[5]!=5 || sid->SubAuthority[0]!=SECURITY_NT_NON_UNIQUE ||
+        domain->DomainName.Length!=sizeof(L"EXECUTE")-sizeof(WCHAR) ||
+        domain->DomainName.MaximumLength!=sizeof(L"EXECUTE") ||
+        CompareStringOrdinal(domain->DomainName.Buffer,-1,L"EXECUTE",-1,FALSE)!=CSTR_EQUAL ||
+        close(policy) || close(policy)!=(NTSTATUS)0xc0000008 ||
+        sid->SubAuthority[0]!=SECURITY_NT_NON_UNIQUE || release(domain) || release(NULL))
+        ExitProcess(103);
+}
 
 static void check_sechost_sddl(void)
 {
     HMODULE sechost = LoadLibraryW(L"sechost.dll");
     if (!sechost) ExitProcess(90);
+    check_lookup_policy(sechost);
     BOOL (WINAPI *convert)(LPCWSTR, DWORD, PSECURITY_DESCRIPTOR *, PULONG) =
         (void *)required(sechost, "ConvertStringSecurityDescriptorToSecurityDescriptorW");
     BOOL (WINAPI *convert_sid)(LPCWSTR, PSID *) =
