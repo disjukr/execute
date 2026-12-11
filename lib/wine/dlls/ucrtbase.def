@@ -476,3 +476,4 @@ wcstok_s @1389
 wcsspn @1390
 _o__wtoi64=_wtoi64 @1391
 _o_wcstok_s=wcstok_s @1392
+__initialize_lconv_for_unsigned_char=__lconv_init @1393

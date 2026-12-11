@@ -194,6 +194,14 @@ static void check_ucrtbase_locale(HMODULE module)
     REQUIRE(number("  112.5e-2!", &tail) == 1.125 && *tail == '!', 29);
     REQUIRE(number("0x1.8p+2!", &tail) == 6 && *tail == '!', 30);
     REQUIRE(conventions()->decimal_point[0] == '.' && !conventions()->thousands_sep[0], 31);
+    int (*init_unsigned_lconv)(void)=(void *)GetProcAddress(module,"__initialize_lconv_for_unsigned_char");
+    struct lconv *lconv=conventions();
+    REQUIRE(init_unsigned_lconv && !init_unsigned_lconv() && conventions()==lconv, 563);
+    REQUIRE((unsigned char)lconv->int_frac_digits==255 && (unsigned char)lconv->frac_digits==255 &&
+            (unsigned char)lconv->p_cs_precedes==255 && (unsigned char)lconv->p_sep_by_space==255 &&
+            (unsigned char)lconv->n_cs_precedes==255 && (unsigned char)lconv->n_sep_by_space==255 &&
+            (unsigned char)lconv->p_sign_posn==255 && (unsigned char)lconv->n_sign_posn==255 &&
+            lconv->decimal_point[0]=='.' && !lconv->thousands_sep[0] && !init_unsigned_lconv(), 564);
     REQUIRE(thread_locale(0) == 2 && thread_locale(1) == 2 && thread_locale(0) == 1 && thread_locale(2) == 1, 32);
     *error() = 0;
     REQUIRE(signed_number("9223372036854775808!", &tail, 10) == INT64_MAX && *tail == '!' && *error() == 34, 33);
