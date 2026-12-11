@@ -282,6 +282,24 @@ EXPORT("waitPair") unsigned wait_pair(unsigned tid, unsigned changed, unsigned o
     select_on(&op,offsetof(union select_op,wait.handles) + count*sizeof(obj_handle_t),1,0,deadline);
     return get_error();
 }
+
+static obj_handle_t multiple_wait_handles[MAXIMUM_WAIT_OBJECTS];
+EXPORT("multipleWaitHandles") obj_handle_t *get_multiple_wait_handles(void) { return multiple_wait_handles; }
+
+EXPORT("waitMultiple") unsigned wait_multiple(unsigned tid,unsigned count,unsigned all,
+                                             unsigned alertable,timeout_t timeout)
+{
+    current=get_ptid_entry(tid);
+    if (!current) return STATUS_INVALID_CID;
+    if (!count || count>MAXIMUM_WAIT_OBJECTS) return STATUS_INVALID_PARAMETER_1;
+    clear_error();
+    union select_op op={.wait={.op=all ? SELECT_WAIT_ALL : SELECT_WAIT}};
+    memcpy(op.wait.handles,multiple_wait_handles,count*sizeof(obj_handle_t));
+    const abstime_t deadline=timeout==TIMEOUT_INFINITE ? TIMEOUT_INFINITE : timeout_to_abstime(timeout);
+    select_on(&op,offsetof(union select_op,wait.handles)+count*sizeof(obj_handle_t),1,
+              SELECT_INTERRUPTIBLE|(alertable ? SELECT_ALERTABLE : 0),deadline);
+    return get_error();
+}
 EXPORT("waitStartup") unsigned wait_startup(unsigned parent, unsigned handle)
 {
     current = get_ptid_entry(parent);

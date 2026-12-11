@@ -268,3 +268,11 @@ FlushFileBuffers @268
 GetTempPathW @269
 CreateSymbolicLinkW @270
 GetCommandLineA @271
+CreateThreadpoolWork @272
+SubmitThreadpoolWork @273
+WaitForThreadpoolWorkCallbacks @274
+CloseThreadpoolWork @275
+CallbackMayRunLong @276
+FreeLibraryWhenCallbackReturns @277
+WaitForMultipleObjects @278
+WaitForMultipleObjectsEx @279

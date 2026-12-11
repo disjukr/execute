@@ -253,10 +253,13 @@ static WCHAR *file_name_AtoW(const char *input, BOOL allocate)
 NTSTATUS WINAPI ExecuteGuestAllocateVirtualMemory(HANDLE,void **,ULONG_PTR,SIZE_T *,ULONG,ULONG);
 NTSTATUS WINAPI ExecuteGuestFreeVirtualMemory(HANDLE,void **,SIZE_T *,ULONG);
 NTSTATUS WINAPI ExecuteGuestOpenEvent(HANDLE *,ACCESS_MASK,const OBJECT_ATTRIBUTES *);
+NTSTATUS WINAPI ExecuteGuestWaitMultiple(DWORD,const HANDLE *,WAIT_TYPE,BOOLEAN,const LARGE_INTEGER *);
 #define NtAllocateVirtualMemory ExecuteGuestAllocateVirtualMemory
 #define NtFreeVirtualMemory ExecuteGuestFreeVirtualMemory
 #define NtOpenEvent ExecuteGuestOpenEvent
+#define NtWaitForMultipleObjects ExecuteGuestWaitMultiple
 #include "wine-kernelbase-apis.inc"
+#undef NtWaitForMultipleObjects
 #undef NtOpenEvent
 #undef NtFreeVirtualMemory
 #undef NtAllocateVirtualMemory

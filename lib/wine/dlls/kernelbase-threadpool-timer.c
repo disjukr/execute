@@ -23,7 +23,7 @@ unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 
 #define TRACE(...) ((void)0)
 #define assert(expression) do { if (!(expression)) __builtin_trap(); } while (0)
-enum { TP_OBJECT_TYPE_TIMER, TP_OBJECT_TYPE_SIMPLE, TP_OBJECT_TYPE_WAIT, MAX_TIMER_WORKERS=32 };
+enum { TP_OBJECT_TYPE_TIMER, TP_OBJECT_TYPE_SIMPLE, TP_OBJECT_TYPE_WAIT, TP_OBJECT_TYPE_WORK, MAX_TIMER_WORKERS=32 };
 
 struct threadpool_object {
     struct list live_entry;
@@ -31,6 +31,7 @@ struct threadpool_object {
         PTP_TIMER_CALLBACK callback;
         PTP_SIMPLE_CALLBACK simple_callback;
         PTP_WAIT_CALLBACK wait_callback;
+        PTP_WORK_CALLBACK work_callback;
     };
     PTP_SIMPLE_CALLBACK finalizer;
     PVOID userdata;
@@ -63,7 +64,7 @@ static struct {
     SRWLOCK lock;
     CONDITION_VARIABLE changed,work_available;
     struct list abs_timers,rel_timers,live_timers,work;
-    unsigned workers,idle_workers,queued_work;
+    unsigned workers,busy_workers,idle_workers,queued_work;
     BOOL scheduler;
 } timerqueue={.abs_timers=LIST_INIT(timerqueue.abs_timers),.rel_timers=LIST_INIT(timerqueue.rel_timers),
     .live_timers=LIST_INIT(timerqueue.live_timers),.work=LIST_INIT(timerqueue.work)};
@@ -94,6 +95,12 @@ static void release_timer(struct threadpool_object *timer)
     if (!--timer->references) timer_heap_free(timer_process_heap(),0,timer);
 }
 
+struct callback_instance {
+    HMODULE library;
+    DWORD thread_id;
+    BOOL may_run_long;
+};
+
 static DWORD WINAPI run_timer_work(void *unused)
 {
     timer_lock();
@@ -115,19 +122,24 @@ static DWORD WINAPI run_timer_work(void *unused)
         timerqueue.queued_work--;
         timer->pending--;
         timer->running++;
+        timerqueue.busy_workers++;
         timer_unlock();
 
         /* Callback-instance actions belong to the broader threadpool API.
          * This guest instance is distinct for every concurrent invocation. */
-        struct { struct threadpool_object *object; } instance={timer};
+        struct callback_instance instance={.thread_id=GetCurrentThreadId()};
         PTP_CALLBACK_INSTANCE callback_instance=(PTP_CALLBACK_INSTANCE)&instance;
         if (timer->type==TP_OBJECT_TYPE_SIMPLE) timer->simple_callback(callback_instance,timer->userdata);
         else if (timer->type==TP_OBJECT_TYPE_WAIT)
             timer->wait_callback(callback_instance,timer->userdata,(PTP_WAIT)timer,work->result);
+        else if (timer->type==TP_OBJECT_TYPE_WORK)
+            timer->work_callback(callback_instance,timer->userdata,(PTP_WORK)timer);
         else timer->callback(callback_instance,timer->userdata,(PTP_TIMER)timer);
         if (timer->finalizer) timer->finalizer(callback_instance,timer->userdata);
+        if (instance.library) FreeLibrary(instance.library);
 
         timer_lock();
+        timerqueue.busy_workers--;
         timer->running--;
         if (!timer->pending && !timer->running) RtlWakeAllConditionVariable(&timer->finished);
         release_timer(timer);
@@ -142,6 +154,33 @@ static BOOL start_timer_worker(void)
     timerqueue.workers++;
     close_timer_thread(thread);
     return TRUE;
+}
+
+BOOL WINAPI CallbackMayRunLong(PTP_CALLBACK_INSTANCE handle)
+{
+    struct callback_instance *instance=(struct callback_instance *)handle;
+    if (!instance || instance->thread_id!=GetCurrentThreadId()) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (instance->may_run_long) return TRUE;
+    BOOL ready=TRUE;
+    timer_lock();
+    if (timerqueue.busy_workers==timerqueue.workers) {
+        if (timerqueue.workers==MAX_TIMER_WORKERS) {
+            SetLastError(ERROR_MAX_THRDS_REACHED);
+            ready=FALSE;
+        } else ready=start_timer_worker();
+    }
+    instance->may_run_long=TRUE;
+    timer_unlock();
+    return ready;
+}
+
+void WINAPI FreeLibraryWhenCallbackReturns(PTP_CALLBACK_INSTANCE handle,HMODULE library)
+{
+    struct callback_instance *instance=(struct callback_instance *)handle;
+    if (instance && !instance->library) instance->library=library;
 }
 
 /* Like Wine's tp_object_submit, keep the object referenced until the queued
@@ -293,6 +332,41 @@ static void wait_for_threadpool_callbacks(struct threadpool_object *timer,BOOL c
     while (timer->pending || timer->running)
         RtlSleepConditionVariableSRW(&timer->finished,&timerqueue.lock,NULL,0);
     release_timer(timer);
+    timer_unlock();
+}
+
+PTP_WORK WINAPI CreateThreadpoolWork(PTP_WORK_CALLBACK callback,PVOID userdata,PTP_CALLBACK_ENVIRON environment)
+{
+    if (!validate_callback_environment(callback!=NULL,environment)) return NULL;
+    struct threadpool_object *work=timer_heap_alloc(timer_process_heap(),HEAP_ZERO_MEMORY,sizeof(*work));
+    if (!work) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return NULL; }
+    work->type=TP_OBJECT_TYPE_WORK;
+    work->work_callback=callback;
+    work->userdata=userdata;
+    work->finalizer=environment ? environment->FinalizationCallback : NULL;
+    work->references=1;
+    return (PTP_WORK)work;
+}
+
+void WINAPI SubmitThreadpoolWork(PTP_WORK handle)
+{
+    struct threadpool_object *work=(struct threadpool_object *)handle;
+    timer_lock();
+    if (!queue_threadpool_callback(work,0)) SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+    timer_unlock();
+}
+
+void WINAPI WaitForThreadpoolWorkCallbacks(PTP_WORK handle,BOOL cancel_pending)
+{
+    wait_for_threadpool_callbacks((struct threadpool_object *)handle,cancel_pending);
+}
+
+void WINAPI CloseThreadpoolWork(PTP_WORK handle)
+{
+    struct threadpool_object *work=(struct threadpool_object *)handle;
+    timer_lock();
+    work->shutdown=TRUE;
+    release_timer(work);
     timer_unlock();
 }
 

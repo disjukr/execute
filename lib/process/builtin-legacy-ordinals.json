@@ -251,7 +251,15 @@
     ["FlushFileBuffers","kernelbase.FlushFileBuffers"],
     ["GetTempPathW","kernelbase.GetTempPathW"],
     ["CreateSymbolicLinkW","kernelbase.CreateSymbolicLinkW"],
-    ["GetCommandLineA","kernelbase.GetCommandLineA"]
+    ["GetCommandLineA","kernelbase.GetCommandLineA"],
+    ["CreateThreadpoolWork","kernelbase.CreateThreadpoolWork"],
+    ["SubmitThreadpoolWork","kernelbase.SubmitThreadpoolWork"],
+    ["WaitForThreadpoolWorkCallbacks","kernelbase.WaitForThreadpoolWorkCallbacks"],
+    ["CloseThreadpoolWork","kernelbase.CloseThreadpoolWork"],
+    ["CallbackMayRunLong","kernelbase.CallbackMayRunLong"],
+    ["FreeLibraryWhenCallbackReturns","kernelbase.FreeLibraryWhenCallbackReturns"],
+    ["WaitForMultipleObjects","kernelbase.WaitForMultipleObjects"],
+    ["WaitForMultipleObjectsEx","kernelbase.WaitForMultipleObjectsEx"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -543,7 +551,8 @@
     ["NtAssociateWaitCompletionPacket","code"],
     ["AlpcGetHeaderSize","code"],
     ["AlpcGetMessageAttribute","code"],
-    ["AlpcInitializeMessageAttribute","code"]
+    ["AlpcInitializeMessageAttribute","code"],
+    ["NtWaitForMultipleObjects","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

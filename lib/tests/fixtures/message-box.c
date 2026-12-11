@@ -1,6 +1,8 @@
 #include <windows.h>
 #include "threadpool-timer-probe.h"
 #include "io-completion-probe.h"
+#include "threadpool-work-probe.h"
+#include "multiwait-probe.h"
 
 static unsigned transitions;
 static HWND event_window;
@@ -258,6 +260,8 @@ void start(void)
     check_io_completion();
     check_alpc_attributes();
     check_temp_path();
+    check_threadpool_work();
+    check_multiwait();
     check_class_background();
     WNDCLASSW cls={.lpfnWndProc=owner_proc,.lpszClassName=L"Wine MessageBox owner"};
     ATOM atom=RegisterClassW(&cls);
