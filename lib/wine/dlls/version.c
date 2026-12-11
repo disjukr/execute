@@ -46,3 +46,4 @@ static BOOL version_root_valid(const void *data)
 }
 
 #include "wine-version-query.inc"
+#include "version-file.h"

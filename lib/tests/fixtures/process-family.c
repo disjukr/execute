@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <winver.h>
 __declspec(dllimport) int _cputs(const char *);
 
 static void check_startup_apis(void)
@@ -38,6 +39,30 @@ static void check_startup_apis(void)
     SetLastError(123);
     debug("Guest AMD64 startup debug output");
     if (GetLastError()!=123) ExitProcess(24);
+}
+
+static void check_file_version(void)
+{
+    HMODULE kernel=LoadLibraryW(L"kernelbase.dll");
+    HMODULE version=LoadLibraryW(L"version.dll");
+    DWORD (WINAPI *size_ex)(DWORD,LPCWSTR,DWORD *)=(void *)GetProcAddress(kernel,"GetFileVersionInfoSizeExW");
+    DWORD (WINAPI *size)(LPCWSTR,DWORD *)=(void *)GetProcAddress(kernel,"GetFileVersionInfoSizeW");
+    BOOL (WINAPI *read_ex)(DWORD,LPCWSTR,DWORD,DWORD,void *)=(void *)GetProcAddress(kernel,"GetFileVersionInfoExW");
+    BOOL (WINAPI *read)(LPCWSTR,DWORD,DWORD,void *)=(void *)GetProcAddress(kernel,"GetFileVersionInfoW");
+    BOOL (WINAPI *query)(const void *,LPCWSTR,void **,UINT *)=(void *)GetProcAddress(version,"VerQueryValueW");
+    DWORD legacy=123;
+    if (!size_ex || !size || !read_ex || !read || !query) ExitProcess(25);
+    const DWORD length=size_ex(FILE_VER_GET_LOCALISED,L"family.exe",&legacy);
+    if (!length || legacy || size(L"family.exe",NULL)!=length ||
+        size(L"broken.exe",NULL) || GetLastError()!=ERROR_RESOURCE_DATA_NOT_FOUND) ExitProcess(26);
+    void *buffer=HeapAlloc(GetProcessHeap(),0,length);
+    VS_FIXEDFILEINFO *info=NULL;
+    UINT info_size=0;
+    if (!buffer || !read(L"family.exe",0,length,buffer) ||
+        !read_ex(FILE_VER_GET_NEUTRAL,L"family.exe",0,length,buffer) ||
+        !query(buffer,L"\\",(void **)&info,&info_size) || info_size!=sizeof(*info) ||
+        info->dwSignature!=VS_FFI_SIGNATURE || info->dwFileVersionMS!=MAKELONG(11,7) ||
+        info->dwFileVersionLS!=MAKELONG(17,13) || !HeapFree(GetProcessHeap(),0,buffer)) ExitProcess(27);
 }
 
 static void check_process_primary_token(void)
@@ -106,6 +131,7 @@ void start(void)
     CloseHandle(child.hProcess);
     check_process_primary_token();
     check_startup_apis();
+    check_file_version();
     _cputs("parent done\n");
     ExitProcess(code);
 }

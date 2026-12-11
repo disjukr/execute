@@ -326,5 +326,9 @@ IsWow64Process @328
 IsWow64Process2 @329
 Wow64DisableWow64FsRedirection @332
 Wow64RevertWow64FsRedirection @333
+GetFileVersionInfoSizeExW=version.GetFileVersionInfoSizeExW @336
+GetFileVersionInfoExW=version.GetFileVersionInfoExW @337
+GetFileVersionInfoSizeW=version.GetFileVersionInfoSizeW @338
+GetFileVersionInfoW=version.GetFileVersionInfoW @339
 WerRegisterMemoryBlock @330
 WerUnregisterMemoryBlock @331

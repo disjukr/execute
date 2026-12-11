@@ -50,7 +50,7 @@ try {
   const errorModeFixture = name === 'api-set-error-mode.exe';
   if (errorModeFixture)
     files['kernelbase.dll'] = new Uint8Array(await (await fetch(new URL('kernelbase.dll', baseURL))).arrayBuffer());
-  if (name === 'family.exe') await Promise.all(['kernelbase.dll','sechost.dll'].map(async name => {
+  if (name === 'family.exe') await Promise.all(['kernelbase.dll','sechost.dll','version.dll'].map(async name => {
     files[name]=new Uint8Array(await (await fetch(new URL(name,baseURL))).arrayBuffer());
   }));
   if (name.startsWith('static-tls')) files['static-tls.dll'] = new Uint8Array(await (await fetch('static-tls.dll')).arrayBuffer());
