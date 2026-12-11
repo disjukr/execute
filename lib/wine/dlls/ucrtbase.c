@@ -11,6 +11,7 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <signal.h>
+#include "../../process/process-services.h"
 #define TRACE(...) ((void)0)
 #define WARN(...) ((void)0)
 #define ERR(...) ((void)0)
@@ -33,6 +34,14 @@ enum { FP_SUBNORMAL = -2, FP_NORMAL, FP_ZERO, FP_INFINITE, FP_NAN };
 
 int CDECL _callnewh(size_t);
 void CDECL _invalid_parameter_noinfo(void);
+/* The strict invalid-argument entry point terminates even if the application
+ * has installed a recoverable invalid-parameter handler. */
+void CDECL execute_invoke_watson(const WCHAR *expression,const WCHAR *function,
+    const WCHAR *file,UINT line,uintptr_t reserved)
+{
+    TerminateProcess(GetCurrentProcess(),0xc0000409u); /* STATUS_STACK_BUFFER_OVERRUN */
+    __builtin_unreachable();
+}
 char *CDECL _strdup(const char *);
 static int crt_check(int valid, int error);
 #define MSVCRT_CHECK_PMT(expr) crt_check(!!(expr), EINVAL)
@@ -64,7 +73,15 @@ struct __std_exception_data {
 };
 
 #include "ucrtbase-runtime.h"
+
+unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
+static BOOL crt_random(void *output,ULONG bytes)
+{
+    return GuiRequest(NULL,GUI_GUEST_RANDOM,bytes,output)!=0;
+}
+#define RtlGenRandom crt_random
 #include "wine-functions.inc"
+#undef RtlGenRandom
 
 typedef ULONG __msvcrt_ulong;
 typedef unsigned (WINAPI *_beginthreadex_start_routine_t)(void *);
@@ -76,8 +93,10 @@ typedef struct {
 #include "wine-ucrt-thread.inc"
 
 #include "ucrtbase-startup.h"
+#include "wine-ucrt-path.inc"
 #include "ucrtbase-locale.h"
 #include "ucrtbase-printf.h"
+#include "ucrtbase-time.h"
 
 typedef void (CDECL *_purecall_handler)(void);
 static _purecall_handler purecall_handler;

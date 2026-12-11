@@ -1,0 +1,78 @@
+#include <windows.h>
+#include <stddef.h>
+#include <stdarg.h>
+#include <time.h>
+#include <math.h>
+#undef iswalnum
+#undef iswxdigit
+#define CHECK(x, n) do { if (!(x)) ExitProcess(n); } while (0)
+__declspec(dllimport) int __cdecl isalnum(int),isupper(int),islower(int),iswalnum(WCHAR),iswxdigit(WCHAR);
+__declspec(dllimport) char *__cdecl setlocale(int,const char *);
+__declspec(dllimport) int __cdecl ___mb_cur_max_func(void),___lc_collate_cp_func(void);
+__declspec(dllimport) const WORD *__cdecl __pctype_func(void);
+__declspec(dllimport) WCHAR **__cdecl ___lc_locale_name_func(void);
+__declspec(dllimport) void __cdecl _lock_locales(void),_unlock_locales(void);
+__declspec(dllimport) WCHAR __cdecl btowc(int);
+
+
+__declspec(dllimport) int *__cdecl _errno(void);
+__declspec(dllimport) int __cdecl __stdio_common_vsprintf_s(UINT64,char *,size_t,const char *,void *,va_list);
+__declspec(dllimport) int __cdecl rand_s(unsigned *);
+__declspec(dllimport) WCHAR *__cdecl _wgetcwd(WCHAR *,int);
+__declspec(dllimport) void __cdecl _invoke_watson(const WCHAR *,const WCHAR *,const WCHAR *,UINT,ULONG_PTR);
+__declspec(dllimport) WCHAR *__cdecl _W_Getdays(void);
+__declspec(dllimport) char *__cdecl _Getmonths(void);
+__declspec(dllimport) void *__cdecl _Gettnames(void);
+__declspec(dllimport) size_t __cdecl _Strftime(char *,size_t,const char *,const struct tm *,void *);
+__declspec(dllimport) size_t __cdecl _Wcsftime(WCHAR *,size_t,const WCHAR *,const struct tm *,void *);
+static int format(char *buf,size_t length,const char *pattern,...)
+{
+    va_list arg;
+    va_start(arg,pattern);
+    int result=__stdio_common_vsprintf_s(0,buf,length,pattern,NULL,arg);
+    va_end(arg);
+    return result;
+}
+void WINAPI start(void)
+{
+    if (GetCommandLineW()[0]=='W') {
+        _invoke_watson(NULL,NULL,NULL,0,0);
+        ExitProcess(61);
+    }
+    CHECK(isalnum('a') && isalnum('7') && !isalnum('.') && !isalnum(0xe9),10);
+    CHECK(isupper('A') && !isupper('a') && islower('a') && !islower('A'),11);
+    CHECK(iswalnum(0xe9) && iswxdigit('B') && !iswxdigit('Y'),12);
+    CHECK(setlocale(0,NULL)[0]=='C' && setlocale(0,"C")[0]=='C' && !setlocale(0,"fr-FR"),13);
+    _lock_locales();
+    CHECK(___mb_cur_max_func()==1 && !___lc_collate_cp_func() &&
+         ___lc_locale_name_func() && !___lc_locale_name_func()[1] &&
+         (__pctype_func()['A']&1),14);
+    _unlock_locales();
+    CHECK(btowc(-1)==0xffff && btowc(0xe9)==0xe9,15);
+    char *end;
+    const float value=strtof("2.5x",&end);
+    CHECK(value==2.5f && *end=='x',16);
+    CHECK(atol("-18X")==-18 && atol("2147483648")==2147483647 && *_errno()==34,17);
+    char text[12];
+    CHECK(format(text,sizeof(text),"%s:%d","go",42)==5 && text[0]=='g' && text[4]=='2' && !text[5],18);
+    CHECK(format(text,3,"%s","long")==-1 && !text[0],19);
+    unsigned first=0,second=0;
+    CHECK(!rand_s(&first) && !rand_s(&second) && first!=second && rand_s(NULL)==22,20);
+    WCHAR cwd[MAX_PATH];
+    CHECK(_wgetcwd(cwd,MAX_PATH)==cwd && cwd[0]=='C' && cwd[1]==':',21);
+    WCHAR *days=_W_Getdays();
+    char *months=_Getmonths();
+    void *calendar=_Gettnames();
+    CHECK(days && days[0]==':' && days[1]=='S' && months && months[1]=='J' && calendar,22);
+    struct tm leap={.tm_year=124,.tm_mon=1,.tm_mday=29,.tm_wday=4,.tm_yday=59};
+    WCHAR date[24];
+    char date_a[24];
+    CHECK(_Wcsftime(date,24,L"%Y-%m-%d %a",&leap,calendar)==14 && date[0]=='2' &&
+        date[10]==' ' && date[11]=='T',23);
+    CHECK(_Strftime(date_a,24,"%Y-%m-%d",&leap,calendar)==10 && date_a[9]=='9',24);
+    CHECK(!_Wcsftime(date,24,L"%Z",&leap,calendar) && !date[0],25);
+    const double log2=log(2.0);
+    const float log2f=logf(2.0f);
+    CHECK(log2>0.69314718 && log2<0.69314719 && log2f>0.693147f && log2f<0.693148f,26);
+    ExitProcess(42);
+}

@@ -4,11 +4,16 @@
 #include <locale.h>
 
 #undef isalpha
+#undef isalnum
+#undef isupper
+#undef islower
 #undef isdigit
 #undef isspace
 #undef isxdigit
 #undef iswdigit
 #undef iswspace
+#undef iswalnum
+#undef iswxdigit
 #undef tolower
 #undef _isspace_l
 #undef _iswdigit_l
@@ -28,6 +33,8 @@
 #define _wcstol_l crt_wcstol_l
 #define _wtol_l crt_wtol_l
 #define _strtod_l crt_strtod_l
+#define _strtof_l crt_strtof_l
+#define _atol_l crt_atol_l
 #define _locale_t execute_crt_locale
 #define pthreadlocinfo execute_crt_locinfo_ptr
 #define I64_MAX INT64_MAX
@@ -44,6 +51,10 @@ typedef struct {
     unsigned short *pctype;
     struct lconv *lconv;
     unsigned int lc_codepage;
+    unsigned int lc_collate_cp;
+    unsigned int mb_cur_max;
+    WCHAR *lc_name[LC_MAX+1];
+    __lc_time_data *lc_time_curr;
 } execute_crt_locinfo;
 typedef execute_crt_locinfo *execute_crt_locinfo_ptr;
 typedef LONG __msvcrt_long;
@@ -57,6 +68,8 @@ static pthreadlocinfo get_locinfo(void)
     static execute_crt_locinfo c_locale = {
         .pctype = MSVCRT__ctype + 1,
         .lconv = &cloc_lconv,
+        .mb_cur_max = 1,
+        .lc_time_curr = &cloc_time_data,
     };
     return &c_locale;
 }
@@ -72,4 +85,20 @@ static WORD *const MSVCRT__pwctype = MSVCRT__wctype + 1;
 #define assert(condition) do { if (!(condition)) __builtin_trap(); } while (0)
 #include "wine-ucrt-bnum.h"
 #undef assert
+static CRITICAL_SECTION crt_locale_lock={.LockCount=-1};
+#define _lock(mode) EnterCriticalSection(&crt_locale_lock)
+#define _unlock(mode) LeaveCriticalSection(&crt_locale_lock)
+#define EOF (-1)
 #include "wine-ucrt-locale.inc"
+#undef EOF
+#undef _lock
+#undef _unlock
+
+char *CDECL setlocale(int category,const char *locale)
+{
+    static char c_name[]="C";
+    if (category<LC_MIN || category>LC_MAX) return NULL;
+    if (!locale || (locale[0]=='C' && !locale[1])) return c_name;
+    /* The compact locale only publishes Wine's initial C tables. */
+    return NULL;
+}
