@@ -292,3 +292,6 @@ OpenThread @294
 GetThreadPriority @295
 SetThreadPriority @296
 GetHandleInformation @297
+CreateWaitableTimerExW @298
+SetWaitableTimer @299
+CancelWaitableTimer @310

@@ -46,6 +46,41 @@ static void check_thread_handles(void)
         !CloseHandle(thread)) ExitProcess(181);
 }
 
+static void check_waitable_timers(void)
+{
+    HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
+    HANDLE (WINAPI *create)(SECURITY_ATTRIBUTES *,LPCWSTR,DWORD,DWORD)=
+        (void *)GetProcAddress(kernel,"CreateWaitableTimerExW");
+    BOOL (WINAPI *set)(HANDLE,const LARGE_INTEGER *,LONG,PTIMERAPCROUTINE,LPVOID,BOOL)=
+        (void *)GetProcAddress(kernel,"SetWaitableTimer");
+    BOOL (WINAPI *cancel)(HANDLE)=(void *)GetProcAddress(kernel,"CancelWaitableTimer");
+    static const WCHAR name[]=L"Local\\ExecuteWaitableTimer";
+    if (!create || !set || !cancel) ExitProcess(182);
+    HANDLE automatic=create(NULL,name,0,TIMER_ALL_ACCESS);
+    HANDLE observer=create(NULL,name,CREATE_WAITABLE_TIMER_MANUAL_RESET,SYNCHRONIZE);
+    if (!automatic || !observer || GetLastError()!=ERROR_ALREADY_EXISTS ||
+        WaitForSingleObject(observer,0)!=WAIT_TIMEOUT) ExitProcess(183);
+    LARGE_INTEGER due={.QuadPart=-200000};
+    if (set(observer,&due,0,NULL,NULL,FALSE) || GetLastError()!=ERROR_ACCESS_DENIED ||
+        !set(automatic,&due,0,NULL,NULL,FALSE) || WaitForSingleObject(observer,2000)!=WAIT_OBJECT_0 ||
+        WaitForSingleObject(automatic,0)!=WAIT_TIMEOUT) ExitProcess(184);
+    union { FILETIME file_time; LARGE_INTEGER ticks; } absolute;
+    GetSystemTimeAsFileTime(&absolute.file_time);
+    absolute.ticks.QuadPart+=200000;
+    if (!set(automatic,&absolute.ticks,20,NULL,NULL,FALSE) ||
+        WaitForSingleObject(observer,2000)!=WAIT_OBJECT_0 ||
+        WaitForSingleObject(observer,2000)!=WAIT_OBJECT_0 || !cancel(automatic) ||
+        !CloseHandle(observer) || !CloseHandle(automatic)) ExitProcess(184);
+
+    HANDLE manual=create(NULL,NULL,CREATE_WAITABLE_TIMER_MANUAL_RESET,TIMER_ALL_ACCESS);
+    if (!manual || !set(manual,&due,0,NULL,NULL,FALSE) ||
+        WaitForSingleObject(manual,2000)!=WAIT_OBJECT_0 || !cancel(manual) ||
+        WaitForSingleObject(manual,0)!=WAIT_OBJECT_0) ExitProcess(185);
+    due.QuadPart=-10000000;
+    if (!set(manual,&due,0,NULL,NULL,FALSE) || !cancel(manual) ||
+        WaitForSingleObject(manual,20)!=WAIT_TIMEOUT || !CloseHandle(manual)) ExitProcess(186);
+}
+
 static void check_alpc_attributes(void)
 {
     HMODULE ntdll=GetModuleHandleW(L"ntdll.dll");
@@ -297,6 +332,7 @@ void start(void)
     check_alpc_port();
     check_alpc_transport();
     check_thread_handles();
+    check_waitable_timers();
     check_class_background();
     WNDCLASSW cls={.lpfnWndProc=owner_proc,.lpszClassName=L"Wine MessageBox owner"};
     ATOM atom=RegisterClassW(&cls);

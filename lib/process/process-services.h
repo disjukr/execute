@@ -174,6 +174,7 @@ enum window_service {
     GUI_OLE_TEXT_DROP = 148,
     GUI_THREAD_QUERY_ID = 153,
     GUI_THREAD_HANDLE = 154,
+    GUI_WAITABLE_TIMER = 155,
     GUI_OPEN_VISIBLE_CHILD_FIXTURE = 89,
     GUI_UPDOWN_FIXTURE_SEND = 90,
     GUI_OWNER_MODAL_FIXTURE = 91,
@@ -185,6 +186,12 @@ enum window_service {
     GUI_GUEST_MESSAGE = 99,
     GUI_GUEST_PRINT = 100,
     GUI_GUEST_RANDOM = 104
+};
+
+enum waitable_timer_operation {
+    WAITABLE_TIMER_CREATE = 0,
+    WAITABLE_TIMER_SET = 1,
+    WAITABLE_TIMER_CANCEL = 2
 };
 
 enum application_restart_operation {

@@ -275,7 +275,10 @@
     ["OpenThread","kernelbase.OpenThread"],
     ["GetThreadPriority","kernelbase.GetThreadPriority"],
     ["SetThreadPriority","kernelbase.SetThreadPriority"],
-    ["GetHandleInformation","kernelbase.GetHandleInformation"]
+    ["GetHandleInformation","kernelbase.GetHandleInformation"],
+    ["CreateWaitableTimerExW","kernelbase.CreateWaitableTimerExW"],
+    ["SetWaitableTimer","kernelbase.SetWaitableTimer"],
+    ["CancelWaitableTimer","kernelbase.CancelWaitableTimer"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

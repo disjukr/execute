@@ -90,6 +90,7 @@ void abandon_mutexes(struct thread *);
 static void destroy_guest_mutant(struct object *);
 static void destroy_guest_semaphore(struct object *);
 static void destroy_guest_event(struct object *);
+static void destroy_guest_timer(struct object *);
 #define abandon_inproc_mutexes(t) ((void)0)
 #define send_thread_signal(t,s) ((void)0)
 #define close_process_desktop(p) ((void)0)
@@ -386,6 +387,12 @@ static void destroy_guest_event(struct object *object)
     event_destroy(object);
 }
 
+static void destroy_guest_timer(struct object *object)
+{
+    forget_guest_sync_name(object);
+    timer_destroy(object);
+}
+
 static int mutant_name_equal(const WCHAR *a,const WCHAR *b,unsigned chars,int insensitive)
 {
     for (unsigned i=0;i<chars;++i) {
@@ -442,8 +449,10 @@ static unsigned create_guest_sync(unsigned tid, unsigned root, unsigned access, 
         const struct mutex_init_data m={.owned=0};
         const struct semaphore_init_data sem={.initial=initial,.max=max};
         const struct event_init_data evt={.manual_reset=initial,.initial_state=max};
+        const struct timer_init_data timer={.manual=initial};
         const void *data=ops==&mutex_ops ? (const void *)&m :
-                         ops==&event_ops ? (const void *)&evt : (const void *)&sem;
+                         ops==&event_ops ? (const void *)&evt :
+                         ops==&timer_ops ? (const void *)&timer : (const void *)&sem;
         if (ops->init(mutex,data))
             result[0]=alloc_handle_no_access_check(current->process,mutex,access,attrs&2);
         if (result[0]) {
@@ -515,6 +524,41 @@ EXPORT("openEvent") unsigned open_guest_event(unsigned tid,unsigned root,unsigne
                                               unsigned attrs,unsigned chars)
 {
     return open_guest_sync(tid,root,access,attrs,chars,&event_ops);
+}
+
+EXPORT("createWaitableTimer") unsigned create_waitable_timer(unsigned tid,unsigned access,unsigned inherit,
+                                                             unsigned manual,unsigned chars)
+{
+    unsigned root=0;
+    if (chars) {
+        current=get_ptid_entry(tid);
+        if (!current) return STATUS_INVALID_CID;
+        clear_error();
+        if (!base_directory && !(base_directory=alloc_object(&base_directory_ops))) return get_error();
+        root=alloc_handle_no_access_check(current->process,base_directory,DIRECTORY_CREATE_OBJECT,0);
+        if (!root) return get_error();
+    }
+    const struct generic_map *mapping=&timer_type.mapping;
+    access=access&MAXIMUM_ALLOWED ? TIMER_ALL_ACCESS : map_access(access,mapping);
+    unsigned status=create_guest_sync(tid,root,access,OBJ_OPENIF|(inherit ? OBJ_INHERIT : 0),manual,0,chars,&timer_ops);
+    if (root) close_handle(current->process,root);
+    return status;
+}
+
+EXPORT("changeWaitableTimer") unsigned change_waitable_timer(unsigned tid,unsigned handle,
+                                                             unsigned cancel,int64_t expire,unsigned period)
+{
+    current=get_ptid_entry(tid);
+    if (!current) return STATUS_INVALID_CID;
+    if (!cancel && (period>INT_MAX || expire<=INT64_MIN+monotonic_time+(int64_t)period*10000))
+        return STATUS_INVALID_PARAMETER;
+    clear_error();
+    struct waitable_timer *timer=(struct waitable_timer *)get_handle_obj(current->process,handle,TIMER_MODIFY_STATE,&timer_ops);
+    if (!timer) return get_error();
+    if (cancel) waitable_cancel_timer(timer);
+    else waitable_set_timer(timer,expire,period,0,0);
+    release_object(timer);
+    return get_error();
 }
 
 EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigned timeout)
@@ -632,7 +676,7 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         int accepted=obj->ops==&event_ops || obj->ops==&process_ops || obj->ops==&thread_ops ||
             obj->ops==&base_directory_ops || obj->ops==&mutex_ops || obj->ops==&semaphore_ops ||
             obj->ops==&composition_ops || obj->ops==&completion_ops || obj->ops==&completion_reserve_ops ||
-            obj->ops==&wait_packet_ops || obj->ops==&alpc_port_ops;
+            obj->ops==&wait_packet_ops || obj->ops==&alpc_port_ops || obj->ops==&timer_ops;
         release_object(obj);
         if (!accepted) return STATUS_INVALID_HANDLE;
         req_close_handle(&(struct close_handle_request){.handle=handle},NULL);

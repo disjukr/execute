@@ -643,6 +643,44 @@ BOOL WINAPI GetHandleInformation(HANDLE handle, DWORD *flags)
     return set_ntstatus(thread_handle_request(handle,RPC_GET_HANDLE_FLAGS,0,flags));
 }
 
+HANDLE WINAPI CreateWaitableTimerExW(SECURITY_ATTRIBUTES *security, LPCWSTR name,DWORD flags,DWORD access)
+{
+    /* The guest broker supports ordinary waitable timers and its default
+     * object namespace. A custom DACL or requested high-resolution clock
+     * needs facilities outside that scope. */
+    const DWORD valid_flags=CREATE_WAITABLE_TIMER_MANUAL_RESET|CREATE_WAITABLE_TIMER_HIGH_RESOLUTION;
+    if (flags & ~valid_flags) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
+    if ((flags & CREATE_WAITABLE_TIMER_HIGH_RESOLUTION) || (security && security->lpSecurityDescriptor)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    struct { LPCWSTR name; DWORD access,inherit,manual,handle; } request={
+        name,access,security && security->bInheritHandle,
+        flags & CREATE_WAITABLE_TIMER_MANUAL_RESET,0
+    };
+    NTSTATUS status=GuiRequest(NULL,GUI_WAITABLE_TIMER,WAITABLE_TIMER_CREATE,(unsigned *)&request);
+    SetLastError(status==STATUS_OBJECT_NAME_EXISTS ? ERROR_ALREADY_EXISTS : RtlNtStatusToDosErrorNoTeb(status));
+    return (HANDLE)(ULONG_PTR)request.handle;
+}
+
+BOOL WINAPI SetWaitableTimer(HANDLE handle,const LARGE_INTEGER *due,LONG period,
+                            PTIMERAPCROUTINE callback,LPVOID argument,BOOL resume)
+{
+    if ((ULONG_PTR)handle>MAXDWORD) return set_ntstatus(STATUS_INVALID_HANDLE);
+    if (!due || period<0) return set_ntstatus(STATUS_INVALID_PARAMETER);
+    if (callback) return set_ntstatus(STATUS_NOT_SUPPORTED);
+    struct { LONGLONG due; LONG period; } request={due->QuadPart,period};
+    NTSTATUS status=GuiRequest((HWND)handle,GUI_WAITABLE_TIMER,WAITABLE_TIMER_SET,(unsigned *)&request);
+    if (!status && resume) SetLastError(ERROR_NOT_SUPPORTED);
+    return set_ntstatus(status);
+}
+
+BOOL WINAPI CancelWaitableTimer(HANDLE handle)
+{
+    if ((ULONG_PTR)handle>MAXDWORD) return set_ntstatus(STATUS_INVALID_HANDLE);
+    return set_ntstatus(GuiRequest((HWND)handle,GUI_WAITABLE_TIMER,WAITABLE_TIMER_CANCEL,NULL));
+}
+
 BOOL WINAPI ExecuteGuestSetEnvironmentVariableW(LPCWSTR,LPCWSTR);
 BOOL WINAPI SetEnvironmentVariableW(LPCWSTR name,LPCWSTR value)
 {
