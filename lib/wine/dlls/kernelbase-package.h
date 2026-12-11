@@ -69,9 +69,16 @@ LONG WINAPI GetCurrentPackageInfo2(UINT32 flags,PackagePathType type,UINT32 *len
 
 HRESULT WINAPI GetCurrentPackageInfo3(UINT32 flags,UINT32 type,UINT32 *length,void *buffer,UINT32 *count)
 {
-    enum { PackageInfoGeneration=16 };
-    if (type!=PackageInfoGeneration)
-        return HRESULT_FROM_WIN32(GetCurrentPackageInfo2(flags,(PackagePathType)type,length,buffer,count));
+    enum { PackageInfoGeneration=16, PackageInfoNameAliases=17 };
+    if (type==PackageInfoNameAliases) {
+        if (buffer && !count) return E_INVALIDARG;
+        LONG status=query_current_package(8,flags,length,buffer,count);
+        return HRESULT_FROM_WIN32(status);
+    }
+    if (type!=PackageInfoGeneration) {
+        LONG status=GetCurrentPackageInfo2(flags,(PackagePathType)type,length,buffer,count);
+        return HRESULT_FROM_WIN32(status);
+    }
     if (!length || (*length && !buffer)) return E_INVALIDARG;
     if (count) *count=0;
     if (*length<sizeof(UINT32)) return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);

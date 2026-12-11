@@ -26,6 +26,8 @@ export interface ExecuteWindowsPackageData {
     readonly flags?: number;
     /** PackageOrigin reported by the registration provider. */
     readonly origin?: number;
+    /** Package name aliases installed in the process graph at launch. */
+    readonly nameAliases?: readonly string[];
     /** Packed 64-bit target OS version as sixteen hex digits, lossless across JSON. */
     readonly maxVersionTested?: string;
   }[];
@@ -122,9 +124,14 @@ function preparePackageData(input: ExecuteWindowsPackageData, executablePath: st
       throw new Error("Invalid package graph flags.");
     if (entry.origin !== undefined && (!Number.isInteger(entry.origin) || entry.origin < 0 || entry.origin > 6))
       throw new Error("Invalid package origin.");
+    const aliases=entry.nameAliases;
+    if (aliases !== undefined && (!Array.isArray(aliases) ||
+      aliases.some(alias=>typeof alias!=="string" || !alias.length || alias.includes("\0"))))
+      throw new Error("Invalid package name aliases.");
     if (entry.maxVersionTested !== undefined && !/^[0-9a-f]{16}$/i.test(entry.maxVersionTested))
       throw new Error("Invalid package target OS version.");
     return Object.freeze({ fullName: entry.fullName, path, publisher: packagePublisherName(entry.publisher),
+      nameAliases: aliases && Object.freeze([...aliases]),
       flags: entry.flags, origin: entry.origin, maxVersionTested: entry.maxVersionTested });
   });
   return Object.freeze({
