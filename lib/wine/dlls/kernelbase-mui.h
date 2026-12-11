@@ -14,6 +14,7 @@ struct mui_satellite {
 };
 
 static struct mui_satellite *mui_satellites;
+static struct mui_satellite *datafiles;
 static RTL_CRITICAL_SECTION mui_lock={.LockCount=-1};
 BOOL kernelbase_mui_locale_name(LANGID,WCHAR *,INT);
 
@@ -71,7 +72,7 @@ static BOOL mui_validate_directory(const struct mui_satellite *view, DWORD offse
     return TRUE;
 }
 
-static BOOL mui_parse_satellite(struct mui_satellite *view)
+static BOOL parse_resource_file(struct mui_satellite *view, BOOL satellite)
 {
     const DWORD length=view->file_size;
     if (length<sizeof(IMAGE_DOS_HEADER)) return FALSE;
@@ -87,13 +88,13 @@ static BOOL mui_parse_satellite(struct mui_satellite *view)
     const IMAGE_DATA_DIRECTORY *resource;
     if (nt->OptionalHeader.Magic==IMAGE_NT_OPTIONAL_HDR32_MAGIC && size>=sizeof(IMAGE_OPTIONAL_HEADER32)) {
         const IMAGE_OPTIONAL_HEADER32 *header=(const void *)&nt->OptionalHeader;
-        if (header->AddressOfEntryPoint || header->NumberOfRvaAndSizes<=IMAGE_DIRECTORY_ENTRY_RESOURCE)
+        if ((satellite && header->AddressOfEntryPoint) || header->NumberOfRvaAndSizes<=IMAGE_DIRECTORY_ENTRY_RESOURCE)
             return FALSE;
         resource=&header->DataDirectory[IMAGE_DIRECTORY_ENTRY_RESOURCE];
         if (resource->VirtualAddress<header->SizeOfHeaders) return FALSE;
     } else if (nt->OptionalHeader.Magic==IMAGE_NT_OPTIONAL_HDR64_MAGIC && size>=sizeof(IMAGE_OPTIONAL_HEADER64)) {
         const IMAGE_OPTIONAL_HEADER64 *header=&nt->OptionalHeader;
-        if (header->AddressOfEntryPoint || header->NumberOfRvaAndSizes<=IMAGE_DIRECTORY_ENTRY_RESOURCE)
+        if ((satellite && header->AddressOfEntryPoint) || header->NumberOfRvaAndSizes<=IMAGE_DIRECTORY_ENTRY_RESOURCE)
             return FALSE;
         resource=&header->DataDirectory[IMAGE_DIRECTORY_ENTRY_RESOURCE];
         if (resource->VirtualAddress<header->SizeOfHeaders) return FALSE;
@@ -194,7 +195,7 @@ static struct mui_satellite *mui_read_satellite(const WCHAR *locale, const struc
     if (!view) return NULL;
     view->file=(BYTE *)(view+1);
     view->file_size=total;
-    if (!complete || !mui_parse_satellite(view)) {
+    if (!complete || !parse_resource_file(view,TRUE)) {
         HeapFree(GetProcessHeap(),0,view);
         return NULL;
     }
@@ -264,17 +265,84 @@ static const void *mui_find_resource(HMODULE module, const LDR_RESOURCE_INFO *in
     return NULL;
 }
 
+/* Wine's load_library_as_datafile uses a read-only file view with bit zero
+ * set. Keep these mappings out of the executable loader and its import graph. */
+static HMODULE load_datafile(LPCWSTR name)
+{
+    HMODULE loaded;
+    if (GetModuleHandleExW(0,name,&loaded)) return loaded;
+    WCHAR path[MAX_PATH];
+    DWORD length=SearchPathW(NULL,name,L".dll",ARRAY_SIZE(path),path,NULL);
+    if (!length || length>=ARRAY_SIZE(path)) { SetLastError(ERROR_MOD_NOT_FOUND); return NULL; }
+    HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,NULL,OPEN_EXISTING,0,NULL);
+    if (file==INVALID_HANDLE_VALUE) return NULL;
+    LARGE_INTEGER size;
+    HANDLE mapping=NULL;
+    if (GetFileSizeEx(file,&size) && size.QuadPart>0 && size.QuadPart<=MAXDWORD)
+        mapping=CreateFileMappingW(file,NULL,PAGE_READONLY,0,0,NULL);
+    CloseHandle(file);
+    if (!mapping) return NULL;
+    BYTE *bytes=MapViewOfFile(mapping,FILE_MAP_READ,0,0,0);
+    CloseHandle(mapping);
+    if (!bytes) return NULL;
+    struct mui_satellite *view=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*view));
+    if (!view) { UnmapViewOfFile(bytes); SetLastError(ERROR_NOT_ENOUGH_MEMORY); return NULL; }
+    view->file=bytes;
+    view->file_size=size.LowPart;
+    if (!parse_resource_file(view,FALSE)) {
+        UnmapViewOfFile(bytes);
+        HeapFree(GetProcessHeap(),0,view);
+        SetLastError(ERROR_BAD_EXE_FORMAT);
+        return NULL;
+    }
+    EnterCriticalSection(&mui_lock);
+    view->next=datafiles;
+    datafiles=view;
+    LeaveCriticalSection(&mui_lock);
+    return (HMODULE)((ULONG_PTR)bytes|1);
+}
+
+static struct mui_satellite **datafile_slot(HMODULE module)
+{
+    struct mui_satellite **slot=&datafiles;
+    while (*slot && ((ULONG_PTR)(*slot)->file|1)!=(ULONG_PTR)module) slot=&(*slot)->next;
+    return slot;
+}
+
+static BOOL free_datafile(HMODULE module)
+{
+    EnterCriticalSection(&mui_lock);
+    struct mui_satellite **slot=datafile_slot(module);
+    struct mui_satellite *view=*slot;
+    if (view) *slot=view->next;
+    LeaveCriticalSection(&mui_lock);
+    if (!view) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+    BOOL result=UnmapViewOfFile(view->file);
+    HeapFree(GetProcessHeap(),0,view);
+    return result;
+}
+
+static NTSTATUS find_datafile_resource(HMODULE module,const LDR_RESOURCE_INFO *info,const void **entry)
+{
+    EnterCriticalSection(&mui_lock);
+    NTSTATUS status=*datafile_slot(module) ? find_entry(module,info,3,entry,FALSE) : STATUS_INVALID_HANDLE;
+    LeaveCriticalSection(&mui_lock);
+    return status;
+}
+
 static NTSTATUS mui_access_resource(HMODULE module, const IMAGE_RESOURCE_DATA_ENTRY *entry, void **data, ULONG *size)
 {
     const ULONG_PTR address=(ULONG_PTR)entry;
     EnterCriticalSection(&mui_lock);
-    NTSTATUS status=STATUS_NOT_FOUND;
-    for (const struct mui_satellite *view=mui_satellites;view;view=view->next) {
+    BOOL tagged=(ULONG_PTR)module&1;
+    NTSTATUS status=tagged ? STATUS_RESOURCE_DATA_NOT_FOUND : STATUS_NOT_FOUND;
+    for (const struct mui_satellite *view=tagged ? *datafile_slot(module) : mui_satellites;
+         view;view=tagged ? NULL : view->next) {
         const ULONG_PTR base=(ULONG_PTR)view->directory;
         if (view->directory_size<sizeof(*entry) || address<base ||
             address-base>view->directory_size-sizeof(*entry)) continue;
         status=STATUS_RESOURCE_DATA_NOT_FOUND;
-        const void *bytes=module==main_image() ? mui_rva(view,entry->OffsetToData,entry->Size) : NULL;
+        const void *bytes=(tagged || module==main_image()) ? mui_rva(view,entry->OffsetToData,entry->Size) : NULL;
         if (bytes) {
             if (data) *data=(void *)bytes;
             if (size) *size=entry->Size;

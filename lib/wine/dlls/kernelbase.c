@@ -86,9 +86,12 @@ LSTATUS WINAPI execute_RegNotifyChangeKeyValue(HKEY key,BOOL subtree,DWORD filte
 #include "kernelbase-console.h"
 
 __declspec(dllimport) NTSTATUS WINAPI LdrUnloadDll(HMODULE);
+static BOOL free_datafile(HMODULE);
+static HMODULE load_datafile(LPCWSTR);
 
 BOOL WINAPI FreeLibrary(HMODULE module)
 {
+    if (((ULONG_PTR)module&3)==1) return free_datafile(module);
     if (!module || ((ULONG_PTR)module&3)) {
         SetLastError(ERROR_INVALID_HANDLE);
         return FALSE;
@@ -972,7 +975,7 @@ HMODULE WINAPI LoadLibraryExW(LPCWSTR name, HANDLE reserved, DWORD flags)
         SetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
-    if (flags && flags != LOAD_LIBRARY_SEARCH_SYSTEM32 && flags != LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)
+    if (flags && flags != LOAD_LIBRARY_AS_DATAFILE && flags != LOAD_LIBRARY_SEARCH_SYSTEM32 && flags != LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)
     {
         SetLastError(ERROR_NOT_SUPPORTED);
         return NULL;
@@ -990,6 +993,12 @@ HMODULE WINAPI LoadLibraryExW(LPCWSTR name, HANDLE reserved, DWORD flags)
     {
         RtlSetLastWin32ErrorAndNtStatusFromNtStatus(STATUS_DLL_NOT_FOUND);
         return NULL;
+    }
+    if (flags==LOAD_LIBRARY_AS_DATAFILE) {
+        WCHAR trimmed[MAX_PATH];
+        for (unsigned i=0;i<length;i++) trimmed[i]=name[i];
+        trimmed[length]=0;
+        return load_datafile(trimmed);
     }
     const struct execute_loader_name counted = {
         length * sizeof(*name), capacity * sizeof(*name), name
@@ -1126,8 +1135,10 @@ static HRSRC find_resource(HMODULE module,const void *type,const void *name,WORD
     const void *entry=NULL;
     LDR_RESOURCE_INFO info={(ULONG_PTR)t,(ULONG_PTR)n,lang};
     HMODULE image=module ? module : main_image();
-    NTSTATUS status=find_entry(image,&info,3,&entry,FALSE);
-    if (status) {
+    NTSTATUS status;
+    if ((ULONG_PTR)image&1) status=find_datafile_resource(image,&info,&entry);
+    else status=find_entry(image,&info,3,&entry,FALSE);
+    if (status && !((ULONG_PTR)image&1)) {
         const DWORD error=GetLastError();
         if ((entry=mui_find_resource(image,&info))) {
             status=STATUS_SUCCESS;
