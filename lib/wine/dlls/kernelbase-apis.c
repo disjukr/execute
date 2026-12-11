@@ -197,6 +197,13 @@ static void guest_query_ui_language(LANGID *language)
  * inline UNICODE_STRING layout (ntdll/unix/process.c). */
 NTSTATUS WINAPI execute_query_process(HANDLE process,PROCESSINFOCLASS cls,void *out,ULONG size,ULONG *returned)
 {
+    if (cls==ProcessTimes) {
+        if ((ULONG_PTR)process>MAXDWORD && process!=GetCurrentProcess()) return STATUS_INVALID_HANDLE;
+        if (returned) *returned=sizeof(KERNEL_USER_TIMES);
+        if (size!=sizeof(KERNEL_USER_TIMES)) return STATUS_INFO_LENGTH_MISMATCH;
+        if (!out) return STATUS_ACCESS_VIOLATION;
+        return GuiRequest((HWND)process,GUI_THREAD_TIMES,1,out);
+    }
     if (process!=GetCurrentProcess()) {
         DWORD saved=GetLastError(),id=GetProcessId(process),error=GetLastError();
         SetLastError(saved);

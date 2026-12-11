@@ -443,7 +443,8 @@
     ["ProcessIdToSessionId","kernelbase.ProcessIdToSessionId"],
     ["InitializeProcThreadAttributeList","kernelbase.InitializeProcThreadAttributeList"],
     ["UpdateProcThreadAttribute","kernelbase.UpdateProcThreadAttribute"],
-    ["DeleteProcThreadAttributeList","kernelbase.DeleteProcThreadAttributeList"]
+    ["DeleteProcThreadAttributeList","kernelbase.DeleteProcThreadAttributeList"],
+    ["GetProcessTimes","kernelbase.GetProcessTimes"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

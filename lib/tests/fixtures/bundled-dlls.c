@@ -124,6 +124,19 @@ static void check_guest_session(void)
     LONG (WINAPI *query_process)(HANDLE,ULONG,void *,ULONG,ULONG *)=
         (void *)required(GetModuleHandleW(L"ntdll.dll"),"NtQueryInformationProcess");
     DWORD current_session=~0u,from_handle=~0u,bytes_returned=0;
+    BOOL (WINAPI *times)(HANDLE,FILETIME *,FILETIME *,FILETIME *,FILETIME *)=
+        (void *)required(kernel,"GetProcessTimes");
+    FILETIME created,ended,cpu,user;
+    LARGE_INTEGER snapshot[4];
+    if (!times(GetCurrentProcess(),&created,&ended,&cpu,&user) ||
+        !created.dwHighDateTime || ended.dwLowDateTime || ended.dwHighDateTime ||
+        cpu.dwLowDateTime || cpu.dwHighDateTime ||
+        query_process(query,4,snapshot,sizeof(snapshot),&bytes_returned) ||
+        bytes_returned!=sizeof(snapshot) || snapshot[0].LowPart!=created.dwLowDateTime ||
+        snapshot[0].HighPart!=created.dwHighDateTime || snapshot[1].QuadPart || snapshot[2].QuadPart ||
+        (ULONGLONG)snapshot[3].QuadPart<(((ULONGLONG)user.dwHighDateTime<<32)|user.dwLowDateTime) ||
+        times(restricted,&created,&ended,&cpu,&user) || GetLastError()!=ERROR_ACCESS_DENIED)
+        ExitProcess(582);
     if (!session(GetCurrentProcessId(),&current_session) || current_session!=0 ||
         query_process(query,24,&from_handle,sizeof(from_handle),&bytes_returned) ||
         bytes_returned!=sizeof(DWORD) || from_handle!=current_session ||

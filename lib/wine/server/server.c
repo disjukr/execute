@@ -123,9 +123,13 @@ static void dispose_completion_message(struct comp_msg *);
 static void mark_completion_dequeued(struct comp_msg *);
 static void cancel_port_wait_packets(struct completion *);
 static void notify_wait_packets(struct object *);
+struct guest_process {
+    struct process process;
+    uint64_t retired_user_time;
+};
 #include "wine-server.inc"
 
-static const struct object_ops process_ops = {.size=sizeof(struct process), .type=&process_type, .get_sync=process_get_sync, .destroy=process_destroy};
+static const struct object_ops process_ops = {.size=sizeof(struct guest_process), .type=&process_type, .get_sync=process_get_sync, .destroy=process_destroy};
 static const struct object_ops thread_ops = {.size=sizeof(struct thread), .type=&thread_type, .get_sync=thread_get_sync, .destroy=thread_destroy};
 static const struct object_ops startup_info_ops = {.size=sizeof(struct startup_info), .type=&no_type, .get_sync=startup_info_get_sync, .destroy=startup_info_destroy};
 struct type_descr process_type, thread_type;
@@ -365,8 +369,12 @@ EXPORT("liveThread") int live_thread(unsigned pid, unsigned tid)
 EXPORT("accountThreadTime") void account_thread_time(unsigned tid, unsigned low, unsigned high)
 {
     struct thread *thread=get_ptid_entry(tid);
-    if (thread && thread->obj.ops==&thread_ops)
-        thread->guest_user_time=((uint64_t)high << 32) | low;
+    if (thread && thread->obj.ops==&thread_ops) {
+        uint64_t time=((uint64_t)high << 32) | low;
+        struct guest_process *owner=(struct guest_process *)thread->process;
+        owner->retired_user_time+=time-thread->guest_user_time;
+        thread->guest_user_time=time;
+    }
 }
 
 static WCHAR thread_description_buffer[32767];
@@ -829,6 +837,21 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         break;
     }
     case RPC_THREAD_TIMES: {
+        if (timeout==1) {
+            struct process *target=get_process_from_handle(handle,PROCESS_QUERY_LIMITED_INFORMATION);
+            if (!target) return get_error();
+            const uint64_t retired=((struct guest_process *)target)->retired_user_time;
+            result[0]=(unsigned)target->start_time;
+            result[1]=(uint64_t)target->start_time >> 32;
+            result[2]=(unsigned)target->end_time;
+            result[3]=(uint64_t)target->end_time >> 32;
+            result[4]=0;
+            result[5]=get_process_id(target);
+            result[6]=(unsigned)retired;
+            result[7]=retired >> 32;
+            release_object(target);
+            break;
+        }
         struct thread *target=get_thread_from_handle(handle,THREAD_QUERY_LIMITED_INFORMATION);
         if (!target) return get_error();
         result[0]=(unsigned)target->creation_time;
