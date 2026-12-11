@@ -5,7 +5,7 @@ __declspec(dllimport) BOOL DisplayResizeDC(HDC,int,int);
 #endif
 
 #define WINDOW_POSITION_REQUIRED (SWP_NOACTIVATE|SWP_NOZORDER)
-#define WINDOW_POSITION_ALLOWED (WINDOW_POSITION_REQUIRED|SWP_NOMOVE|SWP_NOSIZE|SWP_NOSENDCHANGING|SWP_NOREDRAW)
+#define WINDOW_POSITION_ALLOWED (WINDOW_POSITION_REQUIRED|SWP_NOMOVE|SWP_NOSIZE|SWP_NOSENDCHANGING|SWP_NOREDRAW|SWP_SHOWWINDOW|SWP_NOCOPYBITS)
 #define WINDOW_POSITION_NOCLIENTSIZE 0x0800
 #define WINDOW_POSITION_NOCLIENTMOVE 0x1000
 
@@ -66,7 +66,8 @@ static BOOL set_window_position(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,U
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
     }
-    if (!move && !resize && !hide) return TRUE;
+    const BOOL show=(pos.flags&SWP_SHOWWINDOW) && !(GetWindowLongW(hwnd,GWL_STYLE)&WS_VISIBLE);
+    if (!move && !resize && !hide && !show) return TRUE;
     /* Keep the existing backing while the hidden client is empty. A later
      * nonempty resize replaces it before the next presentation. */
     if (resize && geometry[2] && geometry[3] &&
@@ -79,9 +80,13 @@ static BOOL set_window_position(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,U
     unsigned commit[4]={pos.x,pos.y,pos.cx,pos.cy};
     const UINT action=hide ? WINDOW_POSITION_COMMIT_HIDE_BOTTOM : WINDOW_POSITION_COMMIT;
     if (!GuiRequest(hwnd,GUI_WINDOW_POSITION,action,commit)) return FALSE;
+    /* SetWindowPos changes visibility without ShowWindow's activation or
+     * WM_SHOWWINDOW. WM_WINDOWPOSCHANGED observes the new visibility. */
+    if (show && !GuiRequest(hwnd,GUI_SHOW,0,NULL)) return FALSE;
     if (!move) pos.flags|=SWP_NOMOVE|WINDOW_POSITION_NOCLIENTMOVE;
     if (!resize) pos.flags|=SWP_NOSIZE|WINDOW_POSITION_NOCLIENTSIZE;
-    if (resize && !hide && !(pos.flags&SWP_NOREDRAW)) InvalidateRect(hwnd,NULL,FALSE);
+    if ((resize || show || (pos.flags&SWP_NOCOPYBITS)) && !hide && !(pos.flags&SWP_NOREDRAW))
+        InvalidateRect(hwnd,NULL,FALSE);
     proc=window_procedure(hwnd);
     if (proc) CallWindowProcW(proc,hwnd,WM_WINDOWPOSCHANGED,0,(LPARAM)&pos);
     return TRUE;
