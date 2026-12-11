@@ -270,3 +270,6 @@ ChangeWindowMessageFilter @259
 SendNotifyMessageW @260
 EnumDisplayMonitors @261
 GetAwarenessFromDpiAwarenessContext @262
+AreDpiAwarenessContextsEqual @263
+GetDpiFromDpiAwarenessContext @264
+IsValidDpiAwarenessContext @265

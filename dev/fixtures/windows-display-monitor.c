@@ -24,5 +24,12 @@ void start(void)
         GetAwarenessFromDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)!=DPI_AWARENESS_PER_MONITOR_AWARE ||
         GetAwarenessFromDpiAwarenessContext(GetThreadDpiAwarenessContext())==DPI_AWARENESS_INVALID)
         ExitProcess(6);
+    DPI_AWARENESS_CONTEXT thread=GetThreadDpiAwarenessContext();
+    if (!IsValidDpiAwarenessContext(thread) || IsValidDpiAwarenessContext(NULL) ||
+        !AreDpiAwarenessContextsEqual(thread,GetDpiAwarenessContextForProcess(GetCurrentProcess())) ||
+        AreDpiAwarenessContextsEqual(NULL,NULL) ||
+        AreDpiAwarenessContextsEqual(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE,
+                                     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) ||
+        GetDpiFromDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE)!=96) ExitProcess(7);
     ExitProcess(42);
 }
