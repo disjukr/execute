@@ -385,3 +385,6 @@ GetSidSubAuthorityCount=execute_GetSidSubAuthorityCount @395
 QueryUnbiasedInterruptTime @396
 RegDeleteTreeW=execute_RegDeleteTreeW @397
 RegDeleteValueW=execute_RegDeleteValueW @398
+CreateThreadpoolCleanupGroup @399
+CloseThreadpoolCleanupGroupMembers @400
+CloseThreadpoolCleanupGroup @401

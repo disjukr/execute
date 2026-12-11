@@ -394,7 +394,10 @@
     ["CreateMutexW","kernelbase.CreateMutexW"],
     ["GetProcessAffinityMask","kernelbase.GetProcessAffinityMask"],
     ["SearchPathW","kernelbase.SearchPathW"],
-    ["GetCurrentPackageInfo2","kernelbase.GetCurrentPackageInfo2"]
+    ["GetCurrentPackageInfo2","kernelbase.GetCurrentPackageInfo2"],
+    ["CreateThreadpoolCleanupGroup","kernelbase.CreateThreadpoolCleanupGroup"],
+    ["CloseThreadpoolCleanupGroupMembers","kernelbase.CloseThreadpoolCleanupGroupMembers"],
+    ["CloseThreadpoolCleanupGroup","kernelbase.CloseThreadpoolCleanupGroup"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
