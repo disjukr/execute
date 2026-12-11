@@ -1,0 +1,34 @@
+# Windows host graphics probes
+
+These opt-in probes exercise the native Windows DLLs inside Execute using the
+Windows host file provider and Chromium. Both probes exit with code 42 on success.
+
+- `windows-wic-png` calls `WICCreateImagingFactory_Proxy`, the entry point DWM
+  imports. It decodes an in-memory PNG and checks the frame count, size, and
+  exact BGRA pixels, including translucent alpha.
+- `windows-d3dcompiler` loads `d3dcompiler_47.dll` and checks that valid HLSL
+  produces DXBC and malformed HLSL returns an error with a diagnostic blob.
+
+Build the probes from the repository root with Zig and the Windows SDK. Set
+`$sdkLib` to the SDK's `um\x64` directory if it is installed elsewhere.
+
+```powershell
+$sdkLib = "C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x64"
+New-Item -ItemType Directory -Force build/windows-host-probes | Out-Null
+foreach ($name in 'windows-wic-png', 'windows-d3dcompiler') {
+    $out = "build/windows-host-probes/$name"
+    zig cc -target x86_64-windows-gnu -O2 -ffreestanding -c "dev/fixtures/$name.c" -o "$out.obj"
+    if ($LASTEXITCODE -ne 0) { throw "Couldn't compile $name" }
+    zig lld-link /machine:x64 /subsystem:console /nodefaultlib /entry:start "/out:$out.exe" "$out.obj" "$sdkLib/kernel32.lib"
+    if ($LASTEXITCODE -ne 0) { throw "Couldn't link $name" }
+}
+```
+
+With the Windows host test prerequisites and built runtime described in
+[the development README](../README.md), set `EXECUTE_TEST_CHROME` and run each
+probe in the browser.
+
+```powershell
+node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-wic-png.exe 42
+node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-d3dcompiler.exe 42
+```
