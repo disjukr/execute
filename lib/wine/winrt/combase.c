@@ -387,6 +387,15 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
 #endif
 #if defined(EXECUTE_WINRT_PACKAGE_CATALOG) || defined(EXECUTE_WINRT_RUNTIME_CATALOG)
     struct package_catalog *snapshot=current_package_catalog();
+#ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+    /* System resource classes are platform registrations, separate from
+     * the manifest classes in the package dependency graph. */
+    if (snapshot && (runtime_name_is(classid,L"Windows.ApplicationModel.Resources.Core.ResourceManager") ||
+                     runtime_name_is(classid,L"Windows.ApplicationModel.Resources.Core.ResourceContext") ||
+                     runtime_name_is(classid,L"Windows.ApplicationModel.Resources.ResourceLoader"))) {
+        resolved=L"C:\\Windows\\System32\\MrmCoreR.dll";
+    } else
+#endif
     if (snapshot) {
         /* The installed, launch-specific catalog is authoritative for this
          * process. Unknown/blocked classes have no registry or SxS fallback. */
