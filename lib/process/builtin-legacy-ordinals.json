@@ -768,7 +768,8 @@
     ["RtlEnumerateGenericTableWithoutSplayingAvl","code"],
     ["RtlNumberGenericTableElementsAvl","code"],
     ["RtlIsGenericTableEmptyAvl","code"],
-    ["RtlLogUnexpectedCodepath","code"]
+    ["RtlLogUnexpectedCodepath","code"],
+    ["NtQueryWnfStateData","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

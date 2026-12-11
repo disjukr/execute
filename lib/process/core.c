@@ -7,6 +7,7 @@
 
 #define EXPORT(n) __attribute__((export_name(n)))
 #include "memory.h"
+#include "wnf-query.h"
 #include "static-unwind.h"
 #include "software-terminal.h"
 #include "cwd-layout.h"
@@ -2600,11 +2601,15 @@ static int step(int allow_breakpoint_dispatch) {
                 regs.gpr[0]=0xc00000bb;
                 return 0;
             }
-            if (regs.rip == native_syscall_pc[NATIVE_QUERY_WNF] ||
-                regs.rip == native_syscall_pc[NATIVE_QUERY_WNF_NAME] ||
+            if (regs.rip == native_syscall_pc[NATIVE_QUERY_WNF]) {
+                regs.gpr[0]=query_guest_wnf_state(regs.gpr[10],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+                                                 stack_argument(40),stack_argument(48));
+                return 0;
+            }
+            if (regs.rip == native_syscall_pc[NATIVE_QUERY_WNF_NAME] ||
                 regs.rip == native_syscall_pc[NATIVE_UPDATE_WNF]) {
-                /* This guest has no Windows notification facility. Return
-                 * the failure without claiming or changing any host state. */
+                /* The guest models selected read views. General WNF
+                 * state metadata and publishing are unavailable. */
                 regs.gpr[0] = 0xc00000bb;
                 return 0;
             }
@@ -3066,6 +3071,10 @@ static int step(int allow_breakpoint_dispatch) {
         break;
     case NT_QUERY_SYSTEM_TIME:
         regs.gpr[0]=query_guest_utc_time(regs.gpr[1]);
+        break;
+    case NT_QUERY_WNF:
+        regs.gpr[0]=query_guest_wnf_state(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+                                         stack_argument(40),stack_argument(48));
         break;
     case NT_CURRENT_PROCESSOR:
         /* Wine's fallback selects the first CPU in the affinity mask.

@@ -371,8 +371,19 @@ unsigned start(void)
         token_info!=0x12345678 || used!=99) return 23;
     if (NtQueryInformationToken((void *)1,29,&token_info,4,&used)!=0xc0000008) return 24;
     unsigned stamp=12, state_size=sizeof(token_info);
-    if (NtQueryWnfStateData(0,0,0,&stamp,&token_info,&state_size)!=0xc00000bb ||
+    const uint64_t unmodeled_wnf=UINT64_C(0x41c6013da3bc2875);
+    if (NtQueryWnfStateData(&unmodeled_wnf,0,0,&stamp,&token_info,&state_size)!=0xc00000bb ||
         stamp!=12 || token_info!=0x12345678 || state_size!=sizeof(token_info)) return 25;
+    const uint64_t energy_saver_wnf=UINT64_C(0x41c6013da3bc2075);
+    const uint64_t dx_database_wnf=UINT64_C(0x41c61629a3bd0075);
+    if (NtQueryWnfStateData(&energy_saver_wnf,0,0,&stamp,&token_info,&state_size)!=0xc0000023 ||
+        stamp!=1 || token_info!=0x12345678 || state_size!=8) return 25;
+    unsigned saver[2]={0};
+    if (NtQueryWnfStateData(&energy_saver_wnf,0,0,&stamp,saver,&state_size) ||
+        stamp!=1 || state_size!=sizeof(saver) || saver[0]!=1 || saver[1]!=UINT32_MAX) return 25;
+    state_size=0;
+    if (NtQueryWnfStateData(&dx_database_wnf,0,0,&stamp,0,&state_size) || stamp || state_size) return 25;
+    if (NtQueryWnfStateData((void *)1,0,0,&stamp,0,&state_size)!=0xc0000005 || stamp || state_size) return 25;
     uint64_t bno[3]={4,5,6};
     void *token=(void *)0x5678;
     if (NtOpenProcessToken(current,8,&token) || !token || token==(void *)0x5678 ||
