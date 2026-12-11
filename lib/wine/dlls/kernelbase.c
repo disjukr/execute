@@ -133,6 +133,51 @@ BOOL WINAPI DeleteFileW(LPCWSTR name)
     return !status;
 }
 
+BOOL WINAPI MoveFileExW(LPCWSTR source,LPCWSTR destination,DWORD flags)
+{
+    if (!source || !*source || !destination || !*destination) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (flags&~(MOVEFILE_REPLACE_EXISTING|MOVEFILE_COPY_ALLOWED|MOVEFILE_WRITE_THROUGH)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    WCHAR paths[2][MAX_PATH];
+    DWORD from=GetFullPathNameW(source,MAX_PATH,paths[0],NULL);
+    if (!from) return FALSE;
+    DWORD to=GetFullPathNameW(destination,MAX_PATH,paths[1],NULL);
+    if (!to) return FALSE;
+    if (from>=MAX_PATH || to>=MAX_PATH) {
+        SetLastError(ERROR_FILENAME_EXCED_RANGE);
+        return FALSE;
+    }
+    DWORD status=GuiRequest(NULL,GUI_FILE_MOVE,!!(flags&MOVEFILE_REPLACE_EXISTING),(unsigned *)paths);
+    if (status) SetLastError(status);
+    return !status;
+}
+
+BOOL WINAPI RemoveDirectoryW(LPCWSTR name)
+{
+    if (!name || !*name) { SetLastError(ERROR_PATH_NOT_FOUND); return FALSE; }
+    WCHAR path[MAX_PATH],cwd[MAX_PATH];
+    DWORD length=GetFullPathNameW(name,MAX_PATH,path,NULL);
+    if (!length) return FALSE;
+    if (length>=MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return FALSE; }
+    while (length>3 && path[length-1]==L'\\') path[--length]=0;
+    DWORD current=GetCurrentDirectoryW(MAX_PATH,cwd);
+    if (current && current<MAX_PATH) {
+        while (current>3 && cwd[current-1]==L'\\') --current;
+        if (CompareStringOrdinal(path,length,cwd,current,TRUE)==CSTR_EQUAL) {
+            SetLastError(ERROR_CURRENT_DIRECTORY);
+            return FALSE;
+        }
+    }
+    DWORD status=GuiRequest(NULL,GUI_REMOVE_DIRECTORY,0,(unsigned *)path);
+    if (status) SetLastError(status);
+    return !status;
+}
+
 BOOL WINAPI GetFileInformationByHandle(HANDLE file,BY_HANDLE_FILE_INFORMATION *info)
 {
     if (!info) { SetLastError(ERROR_NOACCESS); return FALSE; }

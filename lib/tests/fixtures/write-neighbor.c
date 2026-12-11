@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <winioctl.h>
 
 static void save_command_line(void)
 {
@@ -101,6 +102,19 @@ static const char *update(void)
         !handle_ex(f,FileStandardInfo,&standard,sizeof(standard)) || standard.EndOfFile.QuadPart!=4 ||
         remove_file(L"kernel-file-probe.tmp") || GetLastError()!=ERROR_SHARING_VIOLATION ||
         standard.NumberOfLinks!=1) return "Handle metadata failed";
+    BOOL (WINAPI *control)(HANDLE,DWORD,void *,DWORD,void *,DWORD,DWORD *,OVERLAPPED *) =
+        (void *)GetProcAddress(kernel32,"DeviceIoControl");
+    DWORD (WINAPI *file_type)(HANDLE)=(void *)GetProcAddress(kernel32,"GetFileType");
+    BOOL (WINAPI *flush)(HANDLE)=(void *)GetProcAddress(kernel32,"FlushFileBuffers");
+    FILE_ALLOCATED_RANGE_BUFFER request={.FileOffset.QuadPart=1,.Length.QuadPart=10},range;
+    USHORT compression=1;
+    if (!control || !file_type || !flush || file_type(f)!=FILE_TYPE_DISK || !flush(f) ||
+        !control(f,FSCTL_GET_COMPRESSION,NULL,0,&compression,sizeof(compression),&count,NULL) ||
+        count!=sizeof(compression) || compression ||
+        !control(f,FSCTL_QUERY_ALLOCATED_RANGES,&request,sizeof(request),&range,sizeof(range),&count,NULL) ||
+        count!=sizeof(range) || range.FileOffset.QuadPart!=1 || range.Length.QuadPart!=3 ||
+        control(f,FSCTL_GET_REPARSE_POINT,NULL,0,NULL,0,&count,NULL) ||
+        GetLastError()!=ERROR_NOT_A_REPARSE_POINT) return "File control failed";
     FILE_END_OF_FILE_INFO end;
     end.EndOfFile.QuadPart=2;
     if (!set_handle(f,FileEndOfFileInfo,&end,sizeof(end)) ||
@@ -125,9 +139,28 @@ static const char *update(void)
     f=CreateFileW(copy_path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
     BYTE copied[4];
     DWORD copied_size;
+    BY_HANDLE_FILE_INFORMATION copy_info;
+    BOOL (WINAPI *move_file)(LPCWSTR,LPCWSTR,DWORD)=(void *)GetProcAddress(kernel32,"MoveFileExW");
+    BOOL (WINAPI *remove_dir)(LPCWSTR)=(void *)GetProcAddress(kernel32,"RemoveDirectoryW");
+    const WCHAR moved_path[]=L"Writer-moved\\kernel-file-probe.tmp";
     if (f==INVALID_HANDLE_VALUE || !ReadFile(f,copied,sizeof(copied),&copied_size,NULL) ||
         copied_size!=sizeof(copied) || copied[0]!=data[0] || copied[1]!=2 || copied[2] || copied[3] ||
-        !CloseHandle(f) || !remove_file(copy_path)) return "Copied content failed";
+        !handle_info(f,&copy_info) || !move_file || !remove_dir ||
+        move_file(copy_path,moved_path,0) || GetLastError()!=ERROR_SHARING_VIOLATION ||
+        !CloseHandle(f)) return "Copied content failed";
+    if (remove_dir(L".") || GetLastError()!=ERROR_CURRENT_DIRECTORY ||
+        remove_dir(L"Writer-cache") || GetLastError()!=ERROR_DIR_NOT_EMPTY ||
+        !mkdir_guest(L"Writer-moved",NULL) ||
+        move_file(copy_path,L"D:\\kernel-file-probe.tmp",0) || GetLastError()!=ERROR_NOT_SAME_DEVICE ||
+        !copy_file(L"kernel-file-probe.tmp",moved_path,TRUE) ||
+        move_file(copy_path,moved_path,0) || GetLastError()!=ERROR_ALREADY_EXISTS ||
+        !move_file(copy_path,moved_path,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH) ||
+        attributes(copy_path)!=INVALID_FILE_ATTRIBUTES || !remove_dir(L"Writer-cache\\"))
+        return "File move or directory removal failed";
+    f=CreateFileW(moved_path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    if (f==INVALID_HANDLE_VALUE || !handle_info(f,&metadata) || metadata.nFileIndexLow!=copy_info.nFileIndexLow ||
+        !CloseHandle(f) || !remove_file(moved_path) || !remove_dir(L"Writer-moved"))
+        return "Moved content identity failed";
     HANDLE search=find_file ? find_file(L"kernel-file-probe.tmp",&found) : INVALID_HANDLE_VALUE;
     if (!find_next || !find_close || search==INVALID_HANDLE_VALUE || found.cFileName[0]!=L'k' ||
         found.nFileSizeHigh || found.nFileSizeLow!=4 || find_next(search,&found) ||

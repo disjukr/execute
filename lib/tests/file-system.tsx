@@ -22,6 +22,8 @@ const saved = document.querySelector<HTMLOutputElement>("#saved")!;
 const fileSystem = {
   createDirectory: storage.createDirectory,
   deleteFile: storage.deleteFile,
+  moveFile: storage.moveFile,
+  removeDirectory: storage.removeDirectory,
   stat: storage.stat,
   diskSpace(path: string) {
     return storage.stat(path)?.kind === "directory" ?

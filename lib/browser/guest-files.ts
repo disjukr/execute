@@ -4,6 +4,8 @@ type Request =
   | { op: "fileDiskSpace"; path: string; buffer: SharedArrayBuffer }
   | { op: "fileCreateDirectory"; path: string }
   | { op: "fileDelete"; path: string }
+  | { op: "fileRemoveDirectory"; path: string }
+  | { op: "fileMove"; source: string; destination: string; replaceExisting: boolean }
   | { op: "fileHandleStat"; handle: number; buffer: SharedArrayBuffer }
   | {
       op: "fileOpen";
@@ -79,22 +81,61 @@ export function guestFiles(fs: ExecuteFileSystem) {
     state.handles.delete(file);
     if (!state.pending && !state.handles.size) volume.delete(key);
   }
+  function stateFor(key: string) {
+    const state = volume.get(key) ?? {tail: Promise.resolve(), pending: 0, handles: new Set<OpenFile>()};
+    volume.set(key,state);
+    return state;
+  }
+
+  function schedule(keys: string[], operation: () => Promise<Reply>) {
+    const states=keys.map(stateFor);
+    states.forEach(state=>{++state.pending;});
+    const result=Promise.all(states.map(state=>state.tail)).then(operation)
+      .catch((): Reply=>({status:ACCESS_DENIED}));
+    const tail=result.then(()=>{});
+    states.forEach(state=>{state.tail=tail;});
+    return result.finally(()=>{
+      states.forEach((state,index)=>{
+        if (!--state.pending && !state.handles.size) volume.delete(keys[index]);
+      });
+    });
+  }
+
+  function moveFile(pid: number,q: Extract<Request,{op:"fileMove"}>) {
+    const from=q.source.toLowerCase(), to=q.destination.toLowerCase();
+    return schedule(from===to ? [from] : [from,to],async ()=>{
+      if (disposed || exited.has(pid)) return {status:INVALID_HANDLE};
+      if (!fs.moveFile) return {status:50};
+      // The adapter represents open handles by path, so it cannot rename
+      // an open file and preserve that handle's object identity.
+      if (volume.get(from)?.handles.size || volume.get(to)?.handles.size)
+        return {status:SHARING_VIOLATION};
+      const moved=await fs.moveFile(q.source,q.destination,q.replaceExisting);
+      if (moved!=="moved") {
+        return {status:moved==="missing" ? FILE_NOT_FOUND : moved==="missingParent" ? 3 :
+          moved==="exists" ? ALREADY_EXISTS : moved==="notSameDevice" ? 17 : ACCESS_DENIED};
+      }
+      if (from!==to) {
+        const id=identity.files.get(from);
+        identity.files.delete(from);
+        if (id===undefined) identity.files.delete(to);
+        else identity.files.set(to,id);
+      }
+      return {status:0};
+    });
+  }
+
   async function request(pid: number, q: Request): Promise<Reply> {
-    const byPath = q.op === "fileOpen" || q.op === "fileCreateDirectory" || q.op === "fileDiskSpace" || q.op === "fileDelete";
+    if (q.op==="fileMove") return moveFile(pid,q);
+    const byPath = q.op === "fileOpen" || q.op === "fileCreateDirectory" || q.op === "fileDiskSpace" ||
+      q.op === "fileDelete" || q.op === "fileRemoveDirectory";
     const file = byPath ? undefined : handles.get(q.handle);
     if (!byPath && file?.pid !== pid)
       return { status: INVALID_HANDLE };
     const path = byPath ? q.path : file!.path;
     const key = path.toLowerCase();
-    const state = volume.get(key) ?? {
-      tail: Promise.resolve(),
-      pending: 0,
-      handles: new Set<OpenFile>(),
-    };
-    volume.set(key, state);
-    ++state.pending;
-    const result = state.tail
-      .then(async (): Promise<Reply> => {
+    return schedule([key],async (): Promise<Reply> => {
+        const state=volume.get(key)!;
         if (disposed || exited.has(pid)) return { status: 6 };
         if (q.op === "fileDiskSpace") {
           if (!fs.diskSpace) return {status: 50};
@@ -120,6 +161,12 @@ export function guestFiles(fs: ExecuteFileSystem) {
           const result=await fs.deleteFile(path);
           if (result==="deleted") identity.files.delete(key);
           return {status:result==="deleted" ? 0 : result==="missing" ? FILE_NOT_FOUND : ACCESS_DENIED};
+        }
+        if (q.op==="fileRemoveDirectory") {
+          if (!fs.removeDirectory) return {status:50};
+          const result=await fs.removeDirectory(path);
+          return {status:result==="removed" ? 0 : result==="missing" ? 3 :
+            result==="notEmpty" ? 145 : result==="notDirectory" ? 267 : ACCESS_DENIED};
         }
         if (q.op === "fileOpen") {
           const read = !!(
@@ -273,14 +320,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
         await fs.writeFile!(path, updated);
         file.offset = offset + q.bytes.length;
         return { status: 0, values: [q.bytes.length] };
-      })
-      .catch((): Reply => ({ status: ACCESS_DENIED }));
-    state.tail = result.then(() => {});
-    try {
-      return await result;
-    } finally {
-      if (!--state.pending && !state.handles.size) volume.delete(key);
-    }
+    });
   }
   return {
     request,

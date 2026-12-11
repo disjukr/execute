@@ -243,7 +243,9 @@
     ["OpenEventW","kernelbase.OpenEventW"],
     ["CopyFileW","kernelbase.CopyFileW"],
     ["GetPackagePathByFullName","kernelbase.GetPackagePathByFullName"],
-    ["GetCurrentPackagePath","kernelbase.GetCurrentPackagePath"]
+    ["GetCurrentPackagePath","kernelbase.GetCurrentPackagePath"],
+    ["MoveFileExW","kernelbase.MoveFileExW"],
+    ["RemoveDirectoryW","kernelbase.RemoveDirectoryW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

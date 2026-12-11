@@ -260,3 +260,5 @@ OpenEventW @260
 CopyFileW @261
 GetPackagePathByFullName @262
 GetCurrentPackagePath @263
+MoveFileExW @264
+RemoveDirectoryW @265

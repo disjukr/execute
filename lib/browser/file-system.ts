@@ -49,9 +49,14 @@ export interface ExecuteFileSystem {
   writeFile?(path: string, contents: Uint8Array): void | Promise<void>;
   /** Delete one file in this guest namespace. Directories must be rejected. */
   deleteFile?(path: string): "deleted" | "missing" | "denied" | Promise<"deleted" | "missing" | "denied">;
+  /** Atomically rename one regular file on the same guest volume. */
+  moveFile?(source: string, destination: string, replaceExisting: boolean):
+    ExecuteMoveFileResult | Promise<ExecuteMoveFileResult>;
   /** Create one directory atomically. Its parent must already exist. */
   createDirectory?(path: string): "created" | "exists" | "missingParent" |
     Promise<"created" | "exists" | "missingParent">;
+  /** Atomically remove an empty guest directory. */
+  removeDirectory?(path: string): ExecuteRemoveDirectoryResult | Promise<ExecuteRemoveDirectoryResult>;
   /** Byte counts for the volume containing an existing guest directory.
    * available and total reflect caller quotas; free counts all free bytes. */
   diskSpace?(directory: string): Promise<{available: bigint; total: bigint; free: bigint} | undefined> |
@@ -68,6 +73,9 @@ export interface ExecuteFileSystem {
    * Never launch a native host file manager to fulfill this request. */
   revealFiles?(request: ExecuteFileReveal): boolean | Promise<boolean>;
 }
+
+type ExecuteMoveFileResult = "moved" | "missing" | "missingParent" | "exists" | "notSameDevice" | "denied";
+type ExecuteRemoveDirectoryResult = "removed" | "missing" | "notEmpty" | "notDirectory" | "denied";
 
 export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
   const files = new Map<string, FileContents>();
@@ -98,6 +106,31 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
       if (!directories.has(parent)) return "missingParent";
       directories.add(name);
       return "created";
+    },
+    removeDirectory(path: string): ExecuteRemoveDirectoryResult {
+      const name=key(path);
+      if (name.length===3) return "denied";
+      if (files.has(name)) return "notDirectory";
+      if (!directories.has(name)) return "missing";
+      const prefix=name+"\\";
+      for (const entry of directories) if (entry.startsWith(prefix)) return "notEmpty";
+      for (const entry of files.keys()) if (entry.startsWith(prefix)) return "notEmpty";
+      directories.delete(name);
+      return "removed";
+    },
+    moveFile(source: string,destination: string,replaceExisting: boolean): ExecuteMoveFileResult {
+      const from=key(source), to=key(destination);
+      if (from[0]!==to[0]) return "notSameDevice";
+      if (directories.has(from) || directories.has(to) || to.length===3) return "denied";
+      const contents=files.get(from);
+      if (!contents) return "missing";
+      if (from===to) return "moved";
+      if (!replaceExisting && files.has(to)) return "exists";
+      const parent=to.slice(0,Math.max(3,to.lastIndexOf("\\")));
+      if (!directories.has(parent)) return "missingParent";
+      files.set(to,contents);
+      files.delete(from);
+      return "moved";
     },
     readFile: (path: string) => files.get(key(path)),
     writeFile: store,
