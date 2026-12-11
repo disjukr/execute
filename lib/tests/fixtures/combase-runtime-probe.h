@@ -164,7 +164,17 @@ static void check_combase_runtime(void)
         if (((BYTE *)&first)[i] != ((BYTE *)&second)[i]) identical = FALSE;
     if (identical) ExitProcess(185);
 
-    PROPVARIANT variant = {0};
+    HRESULT (WINAPI *parse_iid)(LPCOLESTR, IID *) = (void *)required(com, "IIDFromString");
+    HRESULT (WINAPI *copy)(PROPVARIANT *,const PROPVARIANT *) = (void *)required(com, "PropVariantCopy");
+    if (parse_iid(L"invalid", &first) != E_INVALIDARG ||
+        parse_iid(L"{01234567-89AB-CDEF-0102-030405060708}", &first) != S_OK ||
+        first.Data1 != 0x01234567 || first.Data4[7] != 8) ExitProcess(186);
+    PROPVARIANT variant = {0}, source = {0};
+    source.vt = VT_LPWSTR;
+    source.pwszVal = L"metadata";
+    if (copy(&variant,&source) != S_OK || variant.vt != VT_LPWSTR ||
+        !variant.pwszVal || variant.pwszVal == source.pwszVal || variant.pwszVal[7] != 'a' ||
+        variant.pwszVal[8] || clear(&variant) != S_OK) ExitProcess(186);
     variant.vt = VT_ARRAY | VT_I4;
     variant.parray = array_create(VT_I4, -1, 2);
     if (!variant.parray || clear(&variant) != S_OK || variant.vt != VT_EMPTY || variant.parray)

@@ -102,6 +102,18 @@ static HRESULT variant_destroy_safearray(SAFEARRAY *array)
     return destroy ? destroy(array) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
 }
 
+static BSTR variant_alloc_string(const OLECHAR *str)
+{
+    BSTR (WINAPI *alloc)(const OLECHAR *) = (void *)oleaut_lifetime_proc("SysAllocString");
+    return alloc ? alloc(str) : NULL;
+}
+
+static HRESULT variant_copy_array(SAFEARRAY *array, SAFEARRAY **out)
+{
+    HRESULT (WINAPI *copy)(SAFEARRAY *, SAFEARRAY **) = (void *)oleaut_lifetime_proc("SafeArrayCopy");
+    return copy ? copy(array,out) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+}
+
 static void *variant_zero(void *dst, int value, SIZE_T count)
 {
     for (SIZE_T i = 0; i < count; i++) ((BYTE *)dst)[i] = value;
@@ -113,7 +125,26 @@ static void *variant_zero(void *dst, int value, SIZE_T count)
 #define SysFreeString variant_free_string
 #define SafeArrayDestroy variant_destroy_safearray
 #define memset variant_zero
+static SIZE_T variant_len_a(const char *s) { SIZE_T n=0; while (s[n]) ++n; return n; }
+static SIZE_T variant_len_w(const WCHAR *s) { SIZE_T n=0; while (s[n]) ++n; return n; }
+#define lstrlenA variant_len_a
+#define lstrlenW variant_len_w
+#define CHARS_IN_GUID GUID_TEXT_UNITS
+#include "wine-iid.inc"
+#undef CHARS_IN_GUID
+#define FIXME(...) ((void)0)
+#define SysAllocString variant_alloc_string
+#define SafeArrayCopy variant_copy_array
+#define strlen lstrlenA
+#define memcpy string_copy
 #include "wine-propvariant-clear.inc"
+#undef memcpy
+#undef strlen
+#undef lstrlenW
+#undef lstrlenA
+#undef SafeArrayCopy
+#undef SysAllocString
+#undef FIXME
 #undef memset
 #undef SafeArrayDestroy
 #undef SysFreeString
