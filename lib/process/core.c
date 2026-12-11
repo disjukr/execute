@@ -887,7 +887,57 @@ WINE_IMPORT("RtlCreateHeap") uintptr_t create_heap(unsigned,uintptr_t,uintptr_t,
 __attribute__((import_module("browser"),import_name("ticks"))) extern unsigned display_ticks(void);
 __attribute__((import_module("browser"),import_name("audioBuffer"))) extern unsigned display_audio(unsigned,uint64_t);
 WINE_IMPORT("RtlSetLastWin32Error") void set_error(unsigned);
-__attribute__((import_module("browser"),import_name("fileOpen"))) int file_open(uint64_t path,int wide,unsigned access,unsigned share,unsigned mode,unsigned *last_error);
+__attribute__((import_module("browser"),import_name("fileOpen"))) int file_open(uint64_t path,int format,unsigned access,unsigned share,unsigned mode,unsigned *last_error);
+
+static uint32_t native_create_file(uint64_t output,unsigned access,uint64_t attributes,uint64_t iosb,
+                                  uint64_t allocation,unsigned file_attributes,unsigned share,
+                                  unsigned disposition,unsigned options,uint64_t ea,unsigned ea_size) {
+    struct { uint32_t length, pad; uint64_t root, object; uint32_t flags, pad2; uint64_t security, quality; } attr;
+    struct native_unicode_arg name;
+    uint64_t handle=0;
+    struct { uint64_t status, information; } io={0};
+    if (!guest_can_access(output,sizeof(handle),WRITE) || !guest_can_access(iosb,sizeof(io),WRITE) ||
+        !guest_can_access(attributes,sizeof(attr),READ)) return 0xc0000005;
+    guest_read(&attr,attributes,sizeof(attr));
+    guest_write(output,&handle,sizeof(handle));
+    if (attr.length != sizeof(attr) || share > 7 || disposition > 5) return 0xc000000d;
+    if (!read_native_unicode(attr.object,&name)) return 0xc0000005;
+    if (!name.length) return 0xc0000033;
+    if (attr.root || attr.security || attr.quality || (attr.flags & ~0x40u) ||
+        allocation || ea || ea_size || !disposition || (options & ~0x70u) ||
+        (disposition != 1 && (file_attributes & ~0x80u))) return 0xc00000bb;
+    if ((options & 0x30u) == 0x30u || ((options & 0x30u) && !(access & 0x100000u)))
+        return 0xc000000d;
+
+    static const unsigned modes[] = { 0, 3, 1, 4, 5, 2 };
+    unsigned last_error=0;
+    int result=file_open(name.address,name.length/2+2,access,share,modes[disposition],&last_error);
+    switch (result) {
+    case -2: return 0xc0000034; /* STATUS_OBJECT_NAME_NOT_FOUND */
+    case -3: return 0xc000003a; /* STATUS_OBJECT_PATH_NOT_FOUND */
+    case -4: return 0xc000011f; /* STATUS_TOO_MANY_OPENED_FILES */
+    case -5: return 0xc0000022; /* STATUS_ACCESS_DENIED */
+    case -6: return 0xc0000008; /* STATUS_INVALID_HANDLE */
+    case -8: return 0xc0000017; /* STATUS_NO_MEMORY */
+    case -32: return 0xc0000043; /* STATUS_SHARING_VIOLATION */
+    case -50: return 0xc00000bb; /* STATUS_NOT_SUPPORTED */
+    case -80: case -183: return 0xc0000035; /* STATUS_OBJECT_NAME_COLLISION */
+    case -87: return 0xc000000d; /* STATUS_INVALID_PARAMETER */
+    case -123: return 0xc0000033; /* STATUS_OBJECT_NAME_INVALID */
+    }
+    if (result <= 0) return 0xc0000001;
+    handle=(unsigned)result;
+    switch (disposition) {
+    case 1: io.information=1; break; /* FILE_OPENED */
+    case 2: io.information=2; break; /* FILE_CREATED */
+    case 3: io.information=last_error == 183 ? 1 : 2; break;
+    case 4: io.information=3; break; /* FILE_OVERWRITTEN */
+    case 5: io.information=last_error == 183 ? 3 : 2; break;
+    }
+    guest_write(iosb,&io,sizeof(io));
+    guest_write(output,&handle,sizeof(handle));
+    return 0;
+}
 __attribute__((import_module("browser"),import_name("fileWrite"))) int file_write(unsigned handle,uint64_t src,unsigned count,uint64_t written);
 __attribute__((import_module("browser"),import_name("fileRead"))) int file_read(unsigned handle,uint64_t dest,unsigned count,uint64_t bytes_read);
 __attribute__((import_module("browser"),import_name("fileClose"))) int file_close(unsigned handle);
@@ -3094,6 +3144,11 @@ static int step(int allow_breakpoint_dispatch) {
     case NT_PROTECT:
         regs.gpr[0]=nt_memory_call(VM_PROTECT,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
                                    stack_argument(40),0);
+        break;
+    case NT_CREATE_FILE:
+        regs.gpr[0]=native_create_file(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40),
+                                     stack_argument(48),stack_argument(56),stack_argument(64),
+                                     stack_argument(72),stack_argument(80),stack_argument(88));
         break;
     case NT_QUERY_FILE_INFO:
     case NT_SET_FILE_INFO:

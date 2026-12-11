@@ -781,7 +781,9 @@
     ["WinSqmIncrementDWORD","code"],
     ["WinSqmAddToStreamEx","code"],
     ["RtlSubscribeWnfStateChangeNotification","code"],
-    ["RtlUnsubscribeWnfStateChangeNotification","code"]
+    ["RtlUnsubscribeWnfStateChangeNotification","code"],
+    ["NtCreateFile","code"],
+    ["ZwCreateFile","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
