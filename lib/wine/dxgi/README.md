@@ -17,7 +17,13 @@ enumeration, descriptors, canonical IUnknown, factory parent and lifetime,
 private raw data and retained COM data, generation-based `IsCurrent`, and
 `EnumAdapterByLuid` over the factory snapshot. A WebGPU software adapter is
 reported through normal enumeration. `EnumWarpAdapter` returns
-`DXGI_ERROR_NOT_FOUND` because the guest has no Windows WARP backend.
+`DXGI_ERROR_NOT_FOUND` because the browser inventory has no built-in WARP device.
+When a guest explicitly loads Windows `d3d10warp.dll`, the runtime's
+`CreateSoftwareAdapter` calls its `OpenAdapter10_2`, queries supported
+versions, and retains the driver until the last adapter release. This
+explicit adapter has a separate guest-local LUID. It does not expose
+the browser's DXCore facet or a D3D11 device. The guest driver receives
+`E_NOTIMPL` for kernel-private data queries.
 Changing the active adapter invalidates old factory snapshots and signals
 registered guest events without releasing their adapters. Registrations own
 a duplicate handle until unregistered or the factory is released. GPU

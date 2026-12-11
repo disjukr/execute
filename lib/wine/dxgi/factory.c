@@ -85,12 +85,18 @@ struct dxgi_factory {
     struct adapter_snapshot snapshot;
     struct wined3d_private_store private_store;
 };
+#ifdef EXECUTE_DXGI_RUNTIME
+#include "software-adapter.h"
+#endif
 struct dxgi_adapter {
     IDXGIAdapter4 iface;
     IDXCoreAdapter core_iface;
     LONG refcount;
     struct dxgi_factory *factory;
     struct wined3d_private_store private_store;
+#ifdef EXECUTE_DXGI_RUNTIME
+    struct software_adapter *software;
+#endif
 };
 static inline struct dxgi_factory *impl_from_IDXGIFactory1(IDXGIFactory1 *iface)
 {
@@ -178,6 +184,9 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_QueryInterface(IDXGIAdapter4 *ifac
     *out=NULL;
     if (IsEqualGUID(iid,&IID_IDXCoreAdapter))
     {
+#ifdef EXECUTE_DXGI_RUNTIME
+        if (dxgi_adapter_impl(iface)->software) return E_NOINTERFACE;
+#endif
         IDXGIAdapter4_AddRef(iface);
         *out=&dxgi_adapter_impl(iface)->core_iface;
         return S_OK;
@@ -199,6 +208,9 @@ static ULONG STDMETHODCALLTYPE dxgi_adapter_Release(IDXGIAdapter4 *iface)
     if (!count)
     {
         wined3d_private_store_cleanup(&adapter->private_store);
+#ifdef EXECUTE_DXGI_RUNTIME
+        if (adapter->software) software_close(adapter->software);
+#endif
         IDXGIFactory1_Release(&adapter->factory->IDXGIFactory1_iface);
         heap_free(adapter);
     }
@@ -218,6 +230,16 @@ static HRESULT dxgi_adapter_get_desc(struct dxgi_adapter *adapter,DXGI_ADAPTER_D
     memset(out,0,sizeof(*out));
     static const WCHAR software[]=L"Execute WebGPU (software)";
     static const WCHAR browser[]=L"Execute WebGPU";
+#ifdef EXECUTE_DXGI_RUNTIME
+    if (adapter->software)
+    {
+        static const WCHAR warp[]=L"Microsoft Basic Render Driver";
+        memcpy(out->Description,warp,sizeof(warp));
+        out->Flags=DXGI_ADAPTER_FLAG3_SOFTWARE;
+        out->AdapterLuid.LowPart=0x57415250; /* Guest-local WARP identifier. */
+        return S_OK;
+    }
+#endif
     if (snapshot->kind==BROWSER_SOFTWARE)
     {
         memcpy(out->Description,software,sizeof(software));
@@ -277,13 +299,13 @@ static const IDXGIAdapter4Vtbl adapter_vtbl={
 static BOOL STDMETHODCALLTYPE dxgi_factory_IsCurrent(IDXGIFactory1 *iface);
 #include "adapter-dxcore.h"
 
-static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapters1(IDXGIFactory1 *iface,UINT idx,IDXGIAdapter1 **out)
+static HRESULT create_adapter(IDXGIFactory1 *iface,IDXGIAdapter1 **out)
 {
-    if (!out) return DXGI_ERROR_INVALID_CALL;
-    *out=NULL;
-    if (idx || !impl_from_IDXGIFactory1(iface)->snapshot.kind) return DXGI_ERROR_NOT_FOUND;
     struct dxgi_adapter *adapter=heap_alloc(sizeof(*adapter));
     if (!adapter) return E_OUTOFMEMORY;
+#ifdef EXECUTE_DXGI_RUNTIME
+    adapter->software=NULL;
+#endif
     adapter->iface.lpVtbl=&adapter_vtbl;
     adapter->core_iface.lpVtbl=&core_adapter_vtbl;
     adapter->refcount=1;
@@ -292,6 +314,14 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapters1(IDXGIFactory1 *iface
     IDXGIFactory1_AddRef(iface);
     *out=(IDXGIAdapter1 *)&adapter->iface;
     return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapters1(IDXGIFactory1 *iface,UINT idx,IDXGIAdapter1 **out)
+{
+    if (!out) return DXGI_ERROR_INVALID_CALL;
+    *out=NULL;
+    if (idx || !impl_from_IDXGIFactory1(iface)->snapshot.kind) return DXGI_ERROR_NOT_FOUND;
+    return create_adapter(iface,out);
 }
 
 static BOOL STDMETHODCALLTYPE dxgi_factory_IsCurrent(IDXGIFactory1 *iface)
@@ -331,7 +361,22 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSoftwareAdapter(IDXGIFactory
 {
     if (!out) return DXGI_ERROR_INVALID_CALL;
     *out=NULL;
+#ifdef EXECUTE_DXGI_RUNTIME
+    struct software_adapter *software;
+    HRESULT hr=software_open(driver,&software);
+    if (FAILED(hr)) return hr;
+    IDXGIAdapter1 *adapter;
+    if (FAILED(hr=create_adapter(iface,&adapter)))
+    {
+        software_close(software);
+        return hr;
+    }
+    dxgi_adapter_impl(adapter)->software=software;
+    *out=(IDXGIAdapter *)adapter;
+    return S_OK;
+#else
     return DXGI_ERROR_UNSUPPORTED;
+#endif
 }
 
 static BOOL STDMETHODCALLTYPE dxgi_factory_stereo_enabled(IDXGIFactory4 *iface)
