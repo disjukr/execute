@@ -917,6 +917,58 @@ static uint32_t associate_native_wait_packet(uint64_t handle,uint64_t port,uint6
     }
     return code;
 }
+
+__attribute__((import_module("browser"),import_name("nativeAlpcPort")))
+unsigned native_alpc_port(unsigned op,unsigned handle,unsigned flags,unsigned attrs,
+                          uint64_t name,unsigned chars,uint64_t maximum,unsigned *result);
+
+static uint32_t create_native_alpc_port(uintptr_t output,uintptr_t attributes,uintptr_t settings)
+{
+    if (!guest_can_access(output,8,WRITE)) return 0xc0000005;
+    struct native_unicode_arg name={0};
+    unsigned attrs=0,flags=0;
+    uint64_t maximum=65535;
+    if (attributes) {
+        struct { uint32_t length,pad; uint64_t root,name; uint32_t flags,padding; uint64_t security,qos; } a;
+        if (!guest_can_access(attributes,sizeof(a),READ)) return 0xc0000005;
+        guest_read(&a,attributes,sizeof(a));
+        if (a.length!=sizeof(a)) return 0xc000000d;
+        if (a.root || a.security || a.qos || (a.flags&~0x42u)) return 0xc00000bb;
+        if (a.name && !read_native_unicode(a.name,&name)) return 0xc0000005;
+        attrs=a.flags;
+    }
+    if (settings) {
+        struct { uint32_t flags,qos[3]; uint64_t maximum; } guest;
+        if (!guest_can_access(settings,72,READ)) return 0xc0000005;
+        guest_read(&guest,settings,sizeof(guest));
+        flags=guest.flags;
+        maximum=guest.maximum;
+    }
+    unsigned result=0;
+    uint32_t status=native_alpc_port(0,0,flags,attrs,name.address,name.length/2,maximum,&result);
+    const uint64_t handle=status ? 0 : result;
+    guest_write(output,&handle,8);
+    return status;
+}
+
+static uint32_t query_native_alpc_port(uint64_t handle,unsigned kind,uintptr_t output,unsigned capacity,uintptr_t used)
+{
+    struct { uint32_t flags,sequence; uint64_t context; } value={0};
+    if (handle>UINT32_MAX) return 0xc0000008;
+    if (kind) return 0xc0000003;
+    if (capacity<sizeof(value)) return 0xc0000004;
+    if (!guest_can_access(output,sizeof(value),WRITE) || (used && !guest_can_access(used,4,WRITE)))
+        return 0xc0000005;
+    unsigned flags=0;
+    uint32_t status=native_alpc_port(2,handle,0,0,0,0,0,&flags);
+    if (!status) {
+        value.flags=flags;
+        const uint32_t length=sizeof(value);
+        guest_write(output,&value,sizeof(value));
+        if (used) guest_write(used,&length,4);
+    }
+    return status;
+}
 __attribute__((import_module("browser"),import_name("registryOpen")))
 extern unsigned registry_open(unsigned key,uint64_t path,unsigned options,unsigned access,uint64_t result,
                               unsigned create,uint64_t disposition);
@@ -2790,6 +2842,18 @@ static int step(int single_slice) {
     case NT_WAIT_MULTIPLE:
         regs.gpr[0]=wait_for_native_objects(regs.gpr[1],regs.gpr[2],regs.gpr[8],!!(uint8_t)regs.gpr[9],
                                             stack_argument(40));
+        break;
+    case NT_ALPC_CREATE_PORT:
+        regs.gpr[0]=create_native_alpc_port(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
+        break;
+    case NT_ALPC_DISCONNECT_PORT: {
+        unsigned unused;
+        regs.gpr[0]=regs.gpr[1]>UINT32_MAX ? 0xc0000008 :
+            native_alpc_port(1,regs.gpr[1],regs.gpr[2],0,0,0,0,&unused);
+        break;
+    }
+    case NT_ALPC_QUERY_PORT:
+        regs.gpr[0]=query_native_alpc_port(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
         break;
     case NT_SET_EVENT:
     case NT_RESET_EVENT:

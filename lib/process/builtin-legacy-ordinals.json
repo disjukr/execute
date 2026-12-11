@@ -565,7 +565,10 @@
     ["RtlRestoreContext","code"],
     ["RtlTryEnterCriticalSection","code"],
     ["RtlQueryDepthSList","code"],
-    ["RtlInterlockedPopEntrySList","code"]
+    ["RtlInterlockedPopEntrySList","code"],
+    ["NtAlpcCreatePort","code"],
+    ["NtAlpcDisconnectPort","code"],
+    ["NtAlpcQueryInformation","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
