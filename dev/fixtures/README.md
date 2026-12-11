@@ -75,8 +75,13 @@ node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/wind
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-warp-trim.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-xaml-d3d11.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-xaml-d3d11-readback.exe 42
+$env:EXECUTE_TEST_GUEST_TIMEOUT_MS = '180000' # Cold DirectWrite font discovery can exceed 40 seconds.
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-xaml-d2d-text.exe 42
+Remove-Item Env:EXECUTE_TEST_GUEST_TIMEOUT_MS
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-dxcore-warp.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-d2d-wic.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-d2d-wic-system.exe 42
 ```
+
+`EXECUTE_TEST_GUEST_TIMEOUT_MS` overrides the 40-second timeout for each guest
+wait in `--guest-probe` and `--notepad` runs. It accepts 1 to 600000 milliseconds.

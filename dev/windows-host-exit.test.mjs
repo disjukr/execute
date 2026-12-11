@@ -16,6 +16,13 @@ const target = probe ? resolve(process.argv[3]) : notepad;
 const expectedCode = probe ? Number(process.argv[4] ?? 42) : 0;
 if (!Number.isInteger(expectedCode) || expectedCode < 0 || expectedCode > 0xffffffff)
   throw Error("Expected an unsigned guest exit code");
+const defaultTimeoutMs = 40_000;
+const maxGuestTimeoutMs = 600_000;
+const configuredTimeout = process.env.EXECUTE_TEST_GUEST_TIMEOUT_MS;
+const guestTimeoutMs = configuredTimeout === undefined ? defaultTimeoutMs : Number(configuredTimeout);
+if ((probe || notepad) && configuredTimeout !== undefined &&
+    (!/^\d+$/.test(configuredTimeout) || guestTimeoutMs < 1 || guestTimeoutMs > maxGuestTimeoutMs))
+  throw Error(`EXECUTE_TEST_GUEST_TIMEOUT_MS must be an integer from 1 to ${maxGuestTimeoutMs}`);
 const chromePath = process.env.EXECUTE_TEST_CHROME;
 if (!chromePath) throw Error("Set EXECUTE_TEST_CHROME to the Chrome executable");
 const zig = process.env.ZIG ?? "zig";
@@ -165,7 +172,7 @@ try {
   if (probe) {
     await call("Page.navigate", { url });
     const outcome = await poll("guest probe exit", async () =>
-      await copy("header [role=alert]") || await copy("header [role=status]"));
+      await copy("header [role=alert]") || await copy("header [role=status]"), guestTimeoutMs);
     assert.equal(outcome, "Guest exited with code " + expectedCode + ".", target + " — " + outcome);
     assert.deepEqual(exceptions, []);
     console.log("Windows host probe passed", { target, expectedCode });
@@ -198,7 +205,7 @@ try {
   } else {
     const { checkNotepad } = await import("./windows-host-notepad.mjs");
     await call("Target.setAutoAttach", observeWorkers);
-    await checkNotepad(notepad, { call, evaluate, url, poll });
+    await checkNotepad(notepad, { call, evaluate, url, poll: (label, callback) => poll(label, callback, guestTimeoutMs) });
     assert.deepEqual(exceptions, []);
   }
 } finally {
@@ -214,11 +221,22 @@ try {
   await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
-async function poll(label, callback) {
-  for (let i = 0; i < 160; i++) {
-    const result = await callback();
-    if (result) return result;
-    await sleep(250);
+async function poll(label, callback, timeoutMs = defaultTimeoutMs) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  async function check() {
+    while (!signal.aborted) {
+      const result = await callback();
+      if (result) return result;
+      await sleep(250, undefined, { signal });
+    }
   }
-  throw Error("Timed out waiting for " + label);
+  const deadline = sleep(timeoutMs, undefined, { signal }).then(() => {
+    throw Error(`Timed out after ${timeoutMs} ms waiting for ${label}`);
+  });
+  try {
+    return await Promise.race([check(), deadline]);
+  } finally {
+    controller.abort();
+  }
 }
