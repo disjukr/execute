@@ -2,6 +2,7 @@
  * ntdll/actctx.c. The standard Execute runtime does not ship this capsule.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 #define COBJMACROS
+#define CONST_VTABLE
 #define _OLE32_
 #include <windows.h>
 #include <winternl.h>
@@ -158,6 +159,7 @@ static uintptr_t explicit_apartment_state(void)
 
 #if !defined(EXECUTE_WINRT_APARTMENT_FIXTURE) && !defined(EXECUTE_WINRT_PACKAGE_CATALOG)
 #include "inproc-activation.h"
+#include "agile-reference.h"
 #endif
 
 /* Wine's non-STA wait delegates to the kernel wait and translates its

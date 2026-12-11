@@ -111,12 +111,17 @@ HRESULT WINAPI SetErrorInfo(ULONG reserved, IErrorInfo *info)
 }
 
 static const IID restricted_error_id={0x82ba7092,0x4c88,0x427d,{0xa7,0xbc,0x16,0xdd,0x93,0xfe,0xb6,0x7e}};
+static const IID language_error_id={0x04a2dbf3,0xdf83,0x116c,{0x09,0x46,0x08,0x12,0xab,0xf6,0xe0,0x7d}};
+static const IID agile_object_id={0x94ea2b94,0xe9cc,0x49e0,{0xc0,0xff,0xee,0x64,0xca,0x8f,0x5b,0x90}};
 static const IRestrictedErrorInfoVtbl restricted_error_vtbl;
 static const IErrorInfoVtbl classic_restricted_vtbl;
+static const ILanguageExceptionErrorInfoVtbl language_error_vtbl;
 
 struct restricted_error {
     IRestrictedErrorInfo iface;
     IErrorInfo classic;
+    ILanguageExceptionErrorInfo language;
+    IUnknown *exception;
     LONG refs;
     HRESULT code;
     UINT chars;
@@ -138,6 +143,8 @@ static HRESULT WINAPI restricted_query(IRestrictedErrorInfo *iface,REFIID iid,vo
         *out=&object->classic;
     else if (equal_iid(iid,&restricted_error_id))
         *out=iface;
+    else if (object->language.lpVtbl && equal_iid(iid,&language_error_id))
+        *out=&object->language;
     else return E_NOINTERFACE;
     InterlockedIncrement(&object->refs);
     return S_OK;
@@ -150,8 +157,12 @@ static ULONG WINAPI restricted_add(IRestrictedErrorInfo *iface)
 
 static ULONG WINAPI restricted_drop(IRestrictedErrorInfo *iface)
 {
-    ULONG remaining=InterlockedDecrement(&((struct restricted_error *)iface)->refs);
-    if (!remaining) error_free(iface);
+    struct restricted_error *object=(struct restricted_error *)iface;
+    ULONG remaining=InterlockedDecrement(&object->refs);
+    if (!remaining) {
+        if (object->exception) IUnknown_Release(object->exception);
+        error_free(object);
+    }
     return remaining;
 }
 
@@ -227,6 +238,25 @@ static const IErrorInfoVtbl classic_restricted_vtbl={
     restricted_classic_empty,restricted_classic_description,restricted_classic_empty,restricted_classic_context,
 };
 
+static struct restricted_error *restricted_from_language(ILanguageExceptionErrorInfo *iface)
+{ return CONTAINING_RECORD(iface,struct restricted_error,language); }
+static HRESULT WINAPI language_query(ILanguageExceptionErrorInfo *iface,REFIID iid,void **out)
+{ return restricted_query(&restricted_from_language(iface)->iface,iid,out); }
+static ULONG WINAPI language_add(ILanguageExceptionErrorInfo *iface)
+{ return restricted_add(&restricted_from_language(iface)->iface); }
+static ULONG WINAPI language_drop(ILanguageExceptionErrorInfo *iface)
+{ return restricted_drop(&restricted_from_language(iface)->iface); }
+static HRESULT WINAPI language_exception(ILanguageExceptionErrorInfo *iface,IUnknown **out)
+{
+    if (!out) return E_POINTER;
+    *out=restricted_from_language(iface)->exception;
+    if (*out) IUnknown_AddRef(*out);
+    return S_OK;
+}
+static const ILanguageExceptionErrorInfoVtbl language_error_vtbl={
+    language_query,language_add,language_drop,language_exception,
+};
+
 HRESULT WINAPI SetRestrictedErrorInfo(IRestrictedErrorInfo *info)
 {
     if (!info) return SetErrorInfo(0,NULL);
@@ -249,7 +279,8 @@ HRESULT WINAPI GetRestrictedErrorInfo(IRestrictedErrorInfo **info)
     return S_FALSE;
 }
 
-static BOOL originate_restricted_error(HRESULT error,const WCHAR *text,UINT length)
+static BOOL originate_restricted_error_full(HRESULT error,const WCHAR *text,UINT length,
+                                            BOOL language,IUnknown *exception)
 {
     struct restricted_error *object=error_alloc(sizeof(*object));
     if (!object) return FALSE;
@@ -257,6 +288,11 @@ static BOOL originate_restricted_error(HRESULT error,const WCHAR *text,UINT leng
     object->classic.lpVtbl=&classic_restricted_vtbl;
     object->code=error;
     object->refs=1;
+    if (language) object->language.lpVtbl=&language_error_vtbl;
+    if (exception) {
+        IUnknown_AddRef(exception);
+        object->exception=exception;
+    }
     DWORD flags=FORMAT_MESSAGE_FROM_SYSTEM|FORMAT_MESSAGE_IGNORE_INSERTS|FORMAT_MESSAGE_MAX_WIDTH_MASK;
     UINT chars=FormatMessageW(flags,NULL,error,0,object->generic,ARRAYSIZE(object->generic),NULL);
     if (!chars) chars=FormatMessageW(flags,NULL,E_FAIL,0,object->generic,ARRAYSIZE(object->generic),NULL);
@@ -266,6 +302,11 @@ static BOOL originate_restricted_error(HRESULT error,const WCHAR *text,UINT leng
     HRESULT status=SetRestrictedErrorInfo(&object->iface);
     restricted_drop(&object->iface);
     return SUCCEEDED(status);
+}
+
+static BOOL originate_restricted_error(HRESULT error,const WCHAR *text,UINT length)
+{
+    return originate_restricted_error_full(error,text,length,FALSE,NULL);
 }
 
 BOOL WINAPI RoOriginateError(HRESULT error,HSTRING message)
@@ -283,6 +324,31 @@ BOOL WINAPI RoOriginateErrorW(HRESULT error,UINT max_length,const WCHAR *message
     if (max_length && max_length<limit) limit=max_length;
     while (message && length<limit && message[length]) ++length;
     return originate_restricted_error(error,message,length);
+}
+
+BOOL WINAPI RoOriginateLanguageException(HRESULT error,HSTRING message,IUnknown *exception)
+{
+    if (SUCCEEDED(error)) return FALSE;
+    if (exception) {
+        IUnknown *agile=NULL;
+        if (FAILED(IUnknown_QueryInterface(exception,&agile_object_id,(void **)&agile)) || !agile)
+            return FALSE;
+        IUnknown_Release(agile);
+    }
+    UINT length=0;
+    const WCHAR *text=message ? WindowsGetStringRawBuffer(message,&length) : NULL;
+    for (UINT i=0;i<length;++i) if (!text[i]) { length=i; break; }
+    return originate_restricted_error_full(error,text,length,TRUE,exception);
+}
+
+BOOL WINAPI RoTransformError(HRESULT original,HRESULT changed,HSTRING message)
+{
+    if (original==changed || (SUCCEEDED(original) && SUCCEEDED(changed))) return FALSE;
+    if (SUCCEEDED(changed)) return SUCCEEDED(SetRestrictedErrorInfo(NULL));
+    UINT length=0;
+    const WCHAR *text=message ? WindowsGetStringRawBuffer(message,&length) : NULL;
+    for (UINT i=0;i<length;++i) if (!text[i]) { length=i; break; }
+    return originate_restricted_error(changed,text,length);
 }
 
 HRESULT WINAPI RoGetMatchingRestrictedErrorInfo(HRESULT error,IRestrictedErrorInfo **info)

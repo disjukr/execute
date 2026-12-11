@@ -19,6 +19,18 @@ static const WCHAR class_name[]=L"Execute.Fixture.Counter", dll_name[]=L"execute
 
 static void check(BOOL value,unsigned code) { if (!value) ExitProcess(code); }
 static unsigned length(const WCHAR *p) { unsigned n=0; while (*p++) ++n; return n; }
+static ULONG language_refs=1;
+static HRESULT WINAPI language_test_query(IUnknown *object,REFIID iid,void **out)
+{
+    if (iid->Data1!=0x94ea2b94) return E_NOINTERFACE;
+    *out=object;
+    ++language_refs;
+    return S_OK;
+}
+static ULONG WINAPI language_test_add(IUnknown *object) { return ++language_refs; }
+static ULONG WINAPI language_test_drop(IUnknown *object) { return --language_refs; }
+static IUnknownVtbl language_test_vtbl={language_test_query,language_test_add,language_test_drop};
+static IUnknown language_test_object={&language_test_vtbl};
 
 static void restricted_error_test(void)
 {
@@ -30,6 +42,10 @@ static void restricted_error_test(void)
     HRESULT (WINAPI *get_classic)(ULONG,IErrorInfo **)=(void *)GetProcAddress(combase,"GetErrorInfo");
     HRESULT (WINAPI *set_classic)(ULONG,IErrorInfo *)=(void *)GetProcAddress(combase,"SetErrorInfo");
     HRESULT (WINAPI *matching)(HRESULT,IRestrictedErrorInfo **)=(void *)GetProcAddress(combase,"RoGetMatchingRestrictedErrorInfo");
+    HRESULT (WINAPI *get_agile)(enum AgileReferenceOptions,REFIID,IUnknown *,IAgileReference **)=
+        (void *)GetProcAddress(combase,"RoGetAgileReference");
+    BOOL (WINAPI *transform)(HRESULT,HRESULT,HSTRING)=(void *)GetProcAddress(combase,"RoTransformError");
+    BOOL (WINAPI *originate_language)(HRESULT,HSTRING,IUnknown *)=(void *)GetProcAddress(combase,"RoOriginateLanguageException");
     check(originate && set && get && get_classic && set_classic && matching,153);
     IRestrictedErrorInfo *restricted=(void *)1;
     check(set(NULL)==S_OK && get(&restricted)==S_FALSE && !restricted,154);
@@ -56,6 +72,37 @@ static void restricted_error_test(void)
     check(originate_w && originate_w(E_FAIL,5,L"wide! rest") &&
         matching(E_FAIL,&same)==S_OK && same,164);
     same->lpVtbl->Release(same);
+    check(transform && !transform(E_FAIL,E_FAIL,NULL) && transform(E_FAIL,E_ACCESSDENIED,NULL),165);
+    check(matching(E_ACCESSDENIED,&same)==S_OK && same,166);
+    same->lpVtbl->Release(same);
+    check(transform(E_FAIL,S_OK,NULL) && get(&same)==S_FALSE,167);
+    check(originate_language && originate_language(E_FAIL,NULL,NULL) &&
+        get(&same)==S_OK && same,168);
+    const IID language_id={0x04a2dbf3,0xdf83,0x116c,{0x09,0x46,0x08,0x12,0xab,0xf6,0xe0,0x7d}};
+    ILanguageExceptionErrorInfo *language=NULL;
+    IUnknown *exception=(void *)1;
+    check(same->lpVtbl->QueryInterface(same,&language_id,(void **)&language)==S_OK && language &&
+        language->lpVtbl->GetLanguageException(language,&exception)==S_OK && !exception,169);
+    language->lpVtbl->Release(language);
+    same->lpVtbl->Release(same);
+    check(originate_language(E_FAIL,NULL,&language_test_object) && language_refs==2 &&
+        get(&same)==S_OK && same,181);
+    check(same->lpVtbl->QueryInterface(same,&language_id,(void **)&language)==S_OK &&
+        language->lpVtbl->GetLanguageException(language,&exception)==S_OK &&
+        exception==&language_test_object && language_refs==3,182);
+    IUnknown_Release(exception);
+    language->lpVtbl->Release(language);
+    same->lpVtbl->Release(same);
+    check(language_refs==1,183);
+    const IID agile_marker={0x94ea2b94,0xe9cc,0x49e0,{0xc0,0xff,0xee,0x64,0xca,0x8f,0x5b,0x90}};
+    IAgileReference *reference=NULL;
+    check(get_agile && get_agile(AGILEREFERENCE_DEFAULT,&agile_marker,&language_test_object,&reference)==S_OK &&
+        reference && language_refs==2,184);
+    check(IAgileReference_Resolve(reference,&agile_marker,(void **)&exception)==S_OK &&
+        exception==&language_test_object && language_refs==3,185);
+    IUnknown_Release(exception);
+    IAgileReference_Release(reference);
+    check(language_refs==1,186);
 }
 static void result(const WCHAR *name,HRESULT expected,unsigned code)
 {
