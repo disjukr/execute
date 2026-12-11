@@ -25,6 +25,7 @@ static kmt_operation require(HMODULE module,const char *name)
 #include "warp-display.h"
 #include "warp-fence-probe.h"
 #include "warp-allocation.h"
+#include "warp-submit-probe.h"
 
 void start_warp_kmt(void)
 {
@@ -245,6 +246,7 @@ void start_warp_kmt(void)
     activation[3]=context_length;
     if (escape(&packet)!=(LONG)0xc000000d || activation[3]!=context_length) ExitProcess(102);
     check_warp_monitored_fence(win32u,device.device,context.context);
+    check_warp_submit(win32u,context.context);
     if (destroy_device(&device.device) ||
         destroy_context(&context.context)!=invalid_handle || destroy_device(&device.device)!=invalid_handle)
         ExitProcess(15);

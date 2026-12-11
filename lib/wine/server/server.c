@@ -750,6 +750,14 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         release_object(event);
         break;
     }
+    case RPC_WARP_VALIDATE_SUBMIT_EVENT: {
+        if (timeout) return STATUS_INVALID_PARAMETER;
+        struct event *event=get_event_obj(p,handle,EVENT_MODIFY_STATE);
+        if (!event) return get_error();
+        int manual=((struct event_sync *)event->sync)->manual;
+        release_object(event);
+        return manual ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+    }
     case RPC_RELEASE_SEMAPHORE: {
         if (!timeout || timeout>INT_MAX) return STATUS_INVALID_PARAMETER;
         struct semaphore *sem=(struct semaphore *)get_handle_obj(p,handle,SEMAPHORE_MODIFY_STATE,&semaphore_ops);

@@ -39,7 +39,8 @@ enum process_service {
     RPC_DUP_LOCAL_OBJECT = 36,
     RPC_SHELL_COUNTER = 37,
     RPC_COMPARE_OBJECTS = 38,
-    RPC_THREAD_SUSPEND = 39
+    RPC_THREAD_SUSPEND = 39,
+    RPC_WARP_VALIDATE_SUBMIT_EVENT = 40
 };
 
 enum native_wait_mode {

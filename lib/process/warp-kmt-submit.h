@@ -1,0 +1,75 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+struct warp_submit_command {
+    uint64_t commands;
+    uint32_t length, flags;
+    uint64_t present_token;
+    uint32_t context_count, contexts[64];
+    uint64_t private_data;
+    uint32_t private_size, primary_count, primaries[16], history_count;
+    uint64_t history;
+};
+_Static_assert(sizeof(struct warp_submit_command)==384, "AMD64 D3DKMT_SUBMITCOMMAND size");
+_Static_assert(offsetof(struct warp_submit_command,private_data)==288, "AMD64 D3DKMT_SUBMITCOMMAND private data");
+
+struct warp_submit_sync {
+    uint64_t reserved[35];
+    uint32_t tag, size;
+    uint64_t wait_event, event;
+};
+_Static_assert(sizeof(struct warp_submit_sync)==0x130, "WARP SYNC submission size");
+
+static uint32_t read_warp_submit_event(uint64_t address,uint32_t *event)
+{
+    struct warp_submit_command request;
+    struct warp_submit_sync sync;
+    if (!guest_can_access(address,sizeof(request),READ)) return WARP_ACCESS_VIOLATION;
+    guest_read(&request,address,sizeof(request));
+    if (!request.context_count || request.context_count>sizeof(request.contexts)/sizeof(request.contexts[0]))
+        return WARP_INVALID_PARAMETER;
+    if (request.flags || request.present_token || request.context_count!=1 ||
+        request.primary_count || request.history_count || request.length!=PAGE ||
+        request.private_size!=sizeof(sync) || (request.commands & (PAGE-1)))
+        return WARP_NOT_SUPPORTED;
+
+    const struct warp_kmt_handle *context=find_warp_kmt_handle(request.contexts[0],WARP_CONTEXT);
+    if (!context || !find_warp_kmt_handle(context->parent,WARP_DEVICE))
+        return WARP_INVALID_HANDLE;
+    if (!context->client_cookie) return WARP_NOT_SUPPORTED;
+    if (!guest_can_access(request.private_data,sizeof(sync),READ) ||
+        !guest_can_access(request.commands,PAGE,READ)) return WARP_ACCESS_VIOLATION;
+
+    guest_read(&sync,request.private_data,sizeof(sync));
+    /* Little-endian fourcc SYNC. Only the software path with no prerequisite
+     * event and no private graphics work is supported. */
+    if (sync.tag!=0x434e5953 || sync.size!=0x18 || sync.wait_event)
+        return WARP_NOT_SUPPORTED;
+    for (unsigned i=0;i<sizeof(sync.reserved)/sizeof(sync.reserved[0]);i++)
+        if (sync.reserved[i]) return WARP_NOT_SUPPORTED;
+    if (!sync.event || sync.event>UINT32_MAX)
+        return WARP_INVALID_HANDLE;
+
+    uint64_t commands[32];
+    for (unsigned offset=0;offset<PAGE;offset+=sizeof(commands)) {
+        guest_read(commands,request.commands+offset,sizeof(commands));
+        for (unsigned i=0;i<sizeof(commands)/sizeof(commands[0]);i++)
+            if (commands[i]) return WARP_NOT_SUPPORTED;
+    }
+    *event=sync.event;
+    return 0;
+}
+
+unsigned process_call(unsigned,unsigned,unsigned,uintptr_t,uintptr_t,uintptr_t);
+
+static uint32_t submit_warp_command(uint64_t address)
+{
+    uint32_t event;
+    begin_mapping();
+    const uint32_t status=read_warp_submit_event(address,&event);
+    end_mapping();
+    if (status) return status;
+
+    /* The WARP UMD executes its software work and sets this event after
+     * its submit callback returns. An empty batch needs no KMD work. */
+    return process_call(RPC_WARP_VALIDATE_SUBMIT_EVENT,event,0,0,0,0);
+}

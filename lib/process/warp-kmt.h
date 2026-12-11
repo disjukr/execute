@@ -10,6 +10,7 @@ enum warp_kmt_operation {
     WARP_CREATE_PAGING_QUEUE, WARP_DESTROY_PAGING_QUEUE,
     WARP_CREATE_ALLOCATION, WARP_LOCK_ALLOCATION, WARP_UNLOCK_ALLOCATION, WARP_DESTROY_ALLOCATION,
     WARP_CREATE_MONITORED_FENCE, WARP_DESTROY_MONITORED_FENCE, WARP_WAIT_FENCE, WARP_SIGNAL_FENCE,
+    WARP_SUBMIT_COMMAND,
     WARP_KMT_OPERATIONS
 };
 enum warp_kmt_kind {
@@ -377,9 +378,11 @@ static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
     return 0;
 }
 
+#include "warp-kmt-submit.h"
 
 static uint32_t dispatch_warp_kmt(unsigned op,uint64_t address)
 {
+    if (op==WARP_SUBMIT_COMMAND) return submit_warp_command(address);
     begin_mapping();
     uint32_t status=dispatch_warp_kmt_locked(op,address);
     end_mapping();
