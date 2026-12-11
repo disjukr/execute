@@ -101,6 +101,8 @@ struct dib_bitmap {
     LONG width,height;
     UINT stride,bpp,colors_used,colors_important;
     BOOL dib_section;
+    BYTE *external_bits;
+    HDC memory_dc;
     RGBQUAD colors[256];
     BYTE bits[];
 };
@@ -1309,9 +1311,13 @@ static int bitmap_height(const struct dib_bitmap *b)
 {
     return b->height<0 ? -b->height : b->height;
 }
+static BYTE *bitmap_bits(struct dib_bitmap *b)
+{
+    return b->external_bits ? b->external_bits : b->bits;
+}
 static BYTE *bitmap_scanline(struct dib_bitmap *b,int y)
 {
-    return b->bits+(b->height<0 ? y : b->height-1-y)*b->stride;
+    return bitmap_bits(b)+(SIZE_T)(b->height<0 ? y : b->height-1-y)*b->stride;
 }
 /* As in Wine's copy_bitmap(), a pattern owns its source pixels and palette:
  * editing or deleting the original HBITMAP must not affect the brush. */
@@ -1327,7 +1333,9 @@ static BOOL store_brush_pattern(const LOGBRUSH *brush,struct brush_pattern *patt
     if (!bitmap) return FALSE;
     if (bitmap->bpp==8 || bitmap->bpp==32) {
         unsigned colors=bitmap->bpp==8 ? 256 : 0;
-        SIZE_T size=(SIZE_T)bitmap->stride*bitmap_height(bitmap);
+        UINT stride=(bitmap->width*(bitmap->bpp/8)+3)&~3u;
+        UINT height=bitmap_height(bitmap);
+        SIZE_T size=(SIZE_T)stride*height;
         BITMAPINFO *info=malloc(sizeof(BITMAPINFOHEADER)+colors*sizeof(RGBQUAD)+size);
         if (info) {
             info->bmiHeader=(BITMAPINFOHEADER){
@@ -1338,7 +1346,9 @@ static BOOL store_brush_pattern(const LOGBRUSH *brush,struct brush_pattern *patt
             region_memcpy(info->bmiColors,bitmap->colors,colors*sizeof(RGBQUAD));
             pattern->info=info;
             pattern->bits.ptr=(BYTE *)info+sizeof(BITMAPINFOHEADER)+colors*sizeof(RGBQUAD);
-            region_memcpy(pattern->bits.ptr,bitmap->bits,size);
+            for (UINT row=0;row<height;row++)
+                region_memcpy((BYTE *)pattern->bits.ptr+(SIZE_T)row*stride,
+                              bitmap_bits(bitmap)+(SIZE_T)row*bitmap->stride,stride);
             pattern->usage=DIB_RGB_COLORS;
         }
     }
@@ -1853,7 +1863,7 @@ static INT get_bitmap_object(HGDIOBJ handle,int bytes,void *out)
         BITMAP info={.bmWidth=bitmap->width,.bmHeight=bitmap_height(bitmap),
                      .bmWidthBytes=bitmap->bpp ? bitmap->stride : 2,
                      .bmPlanes=1,.bmBitsPixel=bitmap->bpp ? bitmap->bpp : 1,
-                     .bmBits=bitmap->dib_section ? bitmap->bits : NULL};
+                     .bmBits=bitmap->dib_section ? bitmap_bits(bitmap) : NULL};
         if (bitmap->dib_section && bytes>=(int)sizeof(DIBSECTION)) {
             DIBSECTION section={
                 .dsBm=info,
@@ -1921,7 +1931,7 @@ INT WINAPI GetDIBits(HDC hdc,HBITMAP handle,UINT first,UINT lines,void *bits,BIT
         unsigned pixel_bytes=depth/8, row_bytes=width*pixel_bytes, stride=(row_bytes+3)&~3u;
         if (transfer) {
             UINT count=min(lines,height-first);
-            UINT_PTR output=(UINT_PTR)bits, backing=(UINT_PTR)bmp->bits;
+            UINT_PTR output=(UINT_PTR)bits, backing=(UINT_PTR)bitmap_bits(bmp);
             if (output<=backing ? backing-output<(SIZE_T)count*stride
                                 : output-backing<(SIZE_T)src_height*bmp->stride)
                 goto done; /* Partial self-export would overwrite source rows. */
@@ -2079,6 +2089,7 @@ HGDIOBJ WINAPI SelectObject(HDC h,HGDIOBJ obj)
         if (dc->physDev!=&dc->nulldrv && !device->hwnd
             && !as_printer_device(dc)
             && !device->display_metrics_only
+            && (!bitmap->memory_dc || bitmap->memory_dc==h)
         ) {
             if (device->bitmap==obj) old=obj;
             else if (obj==stock_bitmap || !bitmap->header.selcount) {
