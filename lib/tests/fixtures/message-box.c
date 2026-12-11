@@ -423,6 +423,14 @@ void start(void)
     if (!system_parameters || !system_parameters(SPI_GETBEEP,0,&beep_enabled,0) || !beep_enabled ||
         !system_parameters(SPI_GETWORKAREA,0,&work,0) || work.left || work.top ||
         work.right<=0 || work.bottom<=0 || system_parameters(SPI_SETBEEP,0,NULL,0)) ExitProcess(100);
+    BOOL smooth=FALSE;
+    UINT smooth_type=0, contrast=MAXDWORD, orientation=MAXDWORD;
+    if (!system_parameters(SPI_GETFONTSMOOTHING,0,&smooth,0) || !smooth ||
+        !system_parameters(SPI_GETFONTSMOOTHINGTYPE,0,&smooth_type,0) || smooth_type!=FE_FONTSMOOTHINGSTANDARD ||
+        !system_parameters(SPI_GETFONTSMOOTHINGCONTRAST,0,&contrast,0) || contrast ||
+        !system_parameters(SPI_GETFONTSMOOTHINGORIENTATION,0,&orientation,0) || orientation!=FE_FONTSMOOTHINGORIENTATIONRGB ||
+        system_parameters(SPI_GETFONTSMOOTHING,0,NULL,0) || GetLastError()!=ERROR_INVALID_PARAMETER)
+        ExitProcess(100);
     HMODULE theme=LoadLibraryW(L"uxtheme.dll");
     HRESULT (WINAPI *theme_font)(HANDLE,int,LOGFONTW *)=(void *)GetProcAddress(theme,"GetThemeSysFont");
     LOGFONTW font;

@@ -74,9 +74,23 @@ BOOL WINAPI SystemParametersInfoW(UINT action, UINT val, void *out, UINT flags)
     case SPI_GETICONMETRICS:
     case SPI_GETNONCLIENTMETRICS:
         return SystemParametersInfoForDpi(action,val,out,flags,GetDpiForSystem());
+    /* Wine win32u/sysparams.c defaults for the compact grayscale desktop. */
     case SPI_GETBEEP:
+    case SPI_GETFONTSMOOTHING:
         if (!out) break;
         *(BOOL *)out=TRUE;
+        return TRUE;
+    case SPI_GETFONTSMOOTHINGTYPE:
+        if (!out) break;
+        *(UINT *)out=FE_FONTSMOOTHINGSTANDARD;
+        return TRUE;
+    case SPI_GETFONTSMOOTHINGCONTRAST:
+        if (!out) break;
+        *(UINT *)out=0;
+        return TRUE;
+    case SPI_GETFONTSMOOTHINGORIENTATION:
+        if (!out) break;
+        *(UINT *)out=FE_FONTSMOOTHINGORIENTATIONRGB;
         return TRUE;
     case SPI_GETWORKAREA: {
         if (!out) break;
