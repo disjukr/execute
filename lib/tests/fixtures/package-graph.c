@@ -45,6 +45,18 @@ void start(void)
         graph[1].flags!=(PACKAGE_FILTER_DIRECT|PACKAGE_PROPERTY_FRAMEWORK) ||
         !equal(graph[1].packageId.name,L"Fixture.Framework")) ExitProcess(9);
 
+    LONG (WINAPI *path2)(PCWSTR,UINT32,UINT32 *,WCHAR *)=(void *)GetProcAddress(base,"GetPackagePathByFullName2");
+    HRESULT (WINAPI *redirect)(PCWSTR,BOOL *)=(void *)GetProcAddress(base,"IsMrtResourceRedirectionEnabled");
+    WCHAR path[MAX_PATH];
+    BOOL enabled=TRUE;
+    length=0;
+    if (!path2 || !redirect || path2(graph[0].packageFullName,0,&length,NULL)!=ERROR_INSUFFICIENT_BUFFER ||
+        length>MAX_PATH || path2(graph[0].packageFullName,2,&length,path) || !equal(path,graph[0].path) ||
+        path2(graph[0].packageFullName,1,&length,path)!=15707 ||
+        path2(graph[0].packageFullName,5,&length,path)!=ERROR_NOT_FOUND ||
+        path2(graph[0].packageFullName,6,&length,path)!=ERROR_INVALID_PARAMETER ||
+        redirect(graph[0].packageFullName,&enabled) || enabled) ExitProcess(13);
+
     length=4096;
     if (info(PACKAGE_FILTER_RESOURCE,&length,bytes,&count) || count!=1 ||
         graph[0].flags!=PACKAGE_PROPERTY_RESOURCE ||

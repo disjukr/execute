@@ -657,6 +657,30 @@ LONG WINAPI GetCurrentPackagePath(UINT32 *length,WCHAR *output)
     return current_package_name(5,length,output);
 }
 
+/* The launch catalog contains installed, immutable packages. Their
+ * effective directory is the installation directory. */
+#ifndef APPMODEL_ERROR_NO_MUTABLE_DIRECTORY
+#define APPMODEL_ERROR_NO_MUTABLE_DIRECTORY 15707L
+#endif
+LONG WINAPI GetPackagePathByFullName2(PCWSTR full_name,UINT32 type,UINT32 *length,WCHAR *output)
+{
+    if (!length || (*length && !output) || type>5) return ERROR_INVALID_PARAMETER;
+    if (type==0 || type==2) return GetPackagePathByFullName(full_name,length,output);
+    UINT32 required=0;
+    LONG status=GetPackagePathByFullName(full_name,&required,NULL);
+    if (status!=ERROR_INSUFFICIENT_BUFFER) return status;
+    return type==1 ? APPMODEL_ERROR_NO_MUTABLE_DIRECTORY : ERROR_NOT_FOUND;
+}
+
+HRESULT WINAPI IsMrtResourceRedirectionEnabled(PCWSTR package,BOOL *enabled)
+{
+    if (!enabled) return E_POINTER;
+    /* The guest resolves PRI files in the installed package graph and
+     * has no per-package MRT redirection overrides. */
+    *enabled=FALSE;
+    return S_OK;
+}
+
 static BOOL package_ascii_alphanumeric(WCHAR ch)
 {
     ch=full_path_ascii_lower(ch);
