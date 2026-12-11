@@ -16,6 +16,10 @@ Windows host file provider and Chromium. Each probe exits with code 42 on succes
 - `windows-warp-trim` verifies distinct native DXCore trim registrations,
   removal by handle and callback, and re-registration on the guest
   render-only adapter.
+- `windows-xaml-d3d11` opens the System32 DXGI factory, selects the WARP
+  adapter by its enumerated identity, and requests a BGRA device with
+  WinUI's seven feature levels. The tested guest currently reaches native
+  `NtGdiDdDDIEscape` during creation.
 - `windows-dxcore-warp` loads the native System32 WARP and DXCore DLLs, opens
   the guest WARP adapter by LUID, and checks its reported identity and software
   classification after releasing the factory.
@@ -29,7 +33,7 @@ Build the probes from the repository root with Zig and the Windows SDK. Set
 ```powershell
 $sdkLib = "C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x64"
 New-Item -ItemType Directory -Force build/windows-host-probes | Out-Null
-foreach ($name in 'windows-wic-png', 'windows-d3dcompiler', 'windows-warp-adapter', 'windows-warp-memory-dc', 'windows-warp-trim', 'windows-dxcore-warp', 'windows-d2d-wic') {
+foreach ($name in 'windows-wic-png', 'windows-d3dcompiler', 'windows-warp-adapter', 'windows-warp-memory-dc', 'windows-warp-trim', 'windows-xaml-d3d11', 'windows-dxcore-warp', 'windows-d2d-wic') {
     $out = "build/windows-host-probes/$name"
     zig cc -target x86_64-windows-gnu -O2 -ffreestanding -idirafter vendor/wine/include -c "dev/fixtures/$name.c" -o "$out.obj"
     if ($LASTEXITCODE -ne 0) { throw "Couldn't compile $name" }
@@ -48,6 +52,7 @@ node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/wind
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-warp-adapter.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-warp-memory-dc.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-warp-trim.exe 42
+node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-xaml-d3d11.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-dxcore-warp.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-d2d-wic.exe 42
 ```
