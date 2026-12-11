@@ -31,7 +31,16 @@ struct cleanup_group {
     BOOL closed;
 };
 
+struct callback_pool {
+    struct list live_entry,work;
+    CONDITION_VARIABLE work_available;
+    DWORD min_workers,max_workers;
+    unsigned references,workers,busy_workers,idle_workers,queued_work;
+    BOOL closed;
+};
+
 struct threadpool_object {
+    struct callback_pool *pool;
     struct list live_entry;
     struct list group_entry;
     struct cleanup_group *group;
@@ -72,12 +81,14 @@ struct timer_work {
 
 static struct {
     SRWLOCK lock;
-    CONDITION_VARIABLE changed,work_available;
-    struct list abs_timers,rel_timers,live_timers,work;
-    unsigned workers,busy_workers,idle_workers,queued_work;
+    CONDITION_VARIABLE changed;
+    struct list abs_timers,rel_timers,live_timers;
     BOOL scheduler;
 } timerqueue={.abs_timers=LIST_INIT(timerqueue.abs_timers),.rel_timers=LIST_INIT(timerqueue.rel_timers),
-    .live_timers=LIST_INIT(timerqueue.live_timers),.work=LIST_INIT(timerqueue.work)};
+    .live_timers=LIST_INIT(timerqueue.live_timers)};
+
+static struct callback_pool default_pool={.work=LIST_INIT(default_pool.work),.max_workers=MAX_TIMER_WORKERS};
+static struct list live_pools=LIST_INIT(live_pools);
 
 static void timer_lock(void) { RtlAcquireSRWLockExclusive(&timerqueue.lock); }
 static void timer_unlock(void) { RtlReleaseSRWLockExclusive(&timerqueue.lock); }
@@ -105,6 +116,11 @@ static void release_group(struct cleanup_group *group)
     if (!--group->references) timer_heap_free(timer_process_heap(),0,group);
 }
 
+static void release_pool(struct callback_pool *pool)
+{
+    if (pool!=&default_pool && !--pool->references) timer_heap_free(timer_process_heap(),0,pool);
+}
+
 static void release_timer(struct threadpool_object *timer)
 {
     if (--timer->references) return;
@@ -112,42 +128,45 @@ static void release_timer(struct threadpool_object *timer)
         list_remove(&timer->group_entry);
         release_group(timer->group);
     }
+    if (timer->pool) release_pool(timer->pool);
     timer_heap_free(timer_process_heap(),0,timer);
 }
 
 struct callback_instance {
+    struct callback_pool *pool;
     HMODULE library;
     DWORD thread_id;
     BOOL may_run_long;
 };
 
-static DWORD WINAPI run_timer_work(void *unused)
+static DWORD WINAPI run_timer_work(void *argument)
 {
+    struct callback_pool *pool=argument;
     timer_lock();
     for (;;) {
-        while (list_empty(&timerqueue.work)) {
+        if (pool->workers>pool->max_workers) break;
+        if (list_empty(&pool->work)) {
+            if (pool->closed) break;
             LARGE_INTEGER idle={.QuadPart=-50000000};
-            timerqueue.idle_workers++;
-            NTSTATUS status=RtlSleepConditionVariableSRW(&timerqueue.work_available,&timerqueue.lock,&idle,0);
-            timerqueue.idle_workers--;
-            if (status && list_empty(&timerqueue.work)) {
-                timerqueue.workers--;
-                timer_unlock();
-                return 0;
-            }
+            pool->idle_workers++;
+            NTSTATUS status=RtlSleepConditionVariableSRW(&pool->work_available,&timerqueue.lock,
+                pool->workers>pool->min_workers ? &idle : NULL,0);
+            pool->idle_workers--;
+            if (status==STATUS_TIMEOUT && list_empty(&pool->work) && pool->workers>pool->min_workers) break;
+            continue;
         }
-        struct timer_work *work=LIST_ENTRY(list_head(&timerqueue.work),struct timer_work,entry);
+        struct timer_work *work=LIST_ENTRY(list_head(&pool->work),struct timer_work,entry);
         struct threadpool_object *timer=work->timer;
         list_remove(&work->entry);
-        timerqueue.queued_work--;
+        pool->queued_work--;
         timer->pending--;
         timer->running++;
-        timerqueue.busy_workers++;
+        pool->busy_workers++;
         timer_unlock();
 
         /* Callback-instance actions belong to the broader threadpool API.
          * This guest instance is distinct for every concurrent invocation. */
-        struct callback_instance instance={.thread_id=GetCurrentThreadId()};
+        struct callback_instance instance={.pool=pool,.thread_id=GetCurrentThreadId()};
         PTP_CALLBACK_INSTANCE callback_instance=(PTP_CALLBACK_INSTANCE)&instance;
         if (timer->type==TP_OBJECT_TYPE_SIMPLE) timer->simple_callback(callback_instance,timer->userdata);
         else if (timer->type==TP_OBJECT_TYPE_WAIT)
@@ -159,22 +178,29 @@ static DWORD WINAPI run_timer_work(void *unused)
         if (instance.library) FreeLibrary(instance.library);
 
         timer_lock();
-        timerqueue.busy_workers--;
+        pool->busy_workers--;
         timer->running--;
         if (!timer->pending && !timer->running) RtlWakeAllConditionVariable(&timer->finished);
         release_timer(timer);
         timer_heap_free(timer_process_heap(),0,work);
     }
+    pool->workers--;
+    release_pool(pool);
+    timer_unlock();
+    return 0;
 }
 
-static BOOL start_timer_worker(void)
+static BOOL start_timer_worker(struct callback_pool *pool)
 {
-    HANDLE thread=start_timer_thread(NULL,0,run_timer_work,NULL,0,NULL);
+    HANDLE thread=start_timer_thread(NULL,0,run_timer_work,pool,0,NULL);
     if (!thread) return FALSE;
-    timerqueue.workers++;
+    if (pool!=&default_pool) pool->references++;
+    pool->workers++;
     close_timer_thread(thread);
     return TRUE;
 }
+
+#include "kernelbase-threadpool-pool.h"
 
 BOOL WINAPI CallbackMayRunLong(PTP_CALLBACK_INSTANCE handle)
 {
@@ -186,11 +212,12 @@ BOOL WINAPI CallbackMayRunLong(PTP_CALLBACK_INSTANCE handle)
     if (instance->may_run_long) return TRUE;
     BOOL ready=TRUE;
     timer_lock();
-    if (timerqueue.busy_workers==timerqueue.workers) {
-        if (timerqueue.workers==MAX_TIMER_WORKERS) {
+    struct callback_pool *pool=instance->pool;
+    if (pool->busy_workers==pool->workers) {
+        if (pool->closed || pool->workers>=pool->max_workers) {
             SetLastError(ERROR_MAX_THRDS_REACHED);
             ready=FALSE;
-        } else ready=start_timer_worker();
+        } else ready=start_timer_worker(pool);
     }
     instance->may_run_long=TRUE;
     timer_unlock();
@@ -207,10 +234,12 @@ void WINAPI FreeLibraryWhenCallbackReturns(PTP_CALLBACK_INSTANCE handle,HMODULE 
  * callback is run or explicitly canceled by a waiter. */
 static BOOL queue_threadpool_callback(struct threadpool_object *timer,TP_WAIT_RESULT result)
 {
+    struct callback_pool *pool=timer->pool;
+    if (pool->closed) return FALSE;
     struct timer_work *work=timer_heap_alloc(timer_process_heap(),0,sizeof(*work));
     if (!work) return FALSE;
-    if (timerqueue.workers<MAX_TIMER_WORKERS && timerqueue.queued_work>=timerqueue.idle_workers &&
-        !start_timer_worker() && !timerqueue.workers) {
+    if (pool->workers<pool->max_workers && pool->queued_work>=pool->idle_workers &&
+        !start_timer_worker(pool) && !pool->workers) {
         timer_heap_free(timer_process_heap(),0,work);
         return FALSE;
     }
@@ -218,9 +247,9 @@ static BOOL queue_threadpool_callback(struct threadpool_object *timer,TP_WAIT_RE
     work->result=result;
     timer->references++;
     timer->pending++;
-    timerqueue.queued_work++;
-    list_add_tail(&timerqueue.work,&work->entry);
-    RtlWakeConditionVariable(&timerqueue.work_available);
+    pool->queued_work++;
+    list_add_tail(&pool->work,&work->entry);
+    RtlWakeConditionVariable(&pool->work_available);
     return TRUE;
 }
 
@@ -268,7 +297,7 @@ static BOOL validate_callback_environment(BOOL has_callback,PTP_CALLBACK_ENVIRON
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    if (environment && (environment->Pool || environment->RaceDll ||
+    if (environment && (environment->RaceDll ||
         environment->ActivationContext || (environment->u.Flags&~1u))) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
@@ -276,8 +305,9 @@ static BOOL validate_callback_environment(BOOL has_callback,PTP_CALLBACK_ENVIRON
     return TRUE;
 }
 
-static BOOL bind_cleanup_group(struct threadpool_object *object,PTP_CALLBACK_ENVIRON environment)
+static BOOL bind_callback_environment(struct threadpool_object *object,PTP_CALLBACK_ENVIRON environment)
 {
+    if (!bind_callback_pool(object,environment)) return FALSE;
     if (!environment || !environment->CleanupGroup) return TRUE;
     struct cleanup_group *group=(struct cleanup_group *)environment->CleanupGroup;
     if (group->closed) {
@@ -324,7 +354,7 @@ BOOL WINAPI TrySubmitThreadpoolCallback(PTP_SIMPLE_CALLBACK callback,PVOID userd
     object->finalizer=environment ? environment->FinalizationCallback : NULL;
     object->references=1;
     timer_lock();
-    if (!bind_cleanup_group(object,environment)) {
+    if (!bind_callback_environment(object,environment)) {
         release_timer(object);
         timer_unlock();
         return FALSE;
@@ -347,7 +377,7 @@ PTP_TIMER WINAPI CreateThreadpoolTimer(PTP_TIMER_CALLBACK callback,PVOID userdat
     timer->type=TP_OBJECT_TYPE_TIMER;
     timer->references=1;
     timer_lock();
-    if (!bind_cleanup_group(timer,environment)) { release_timer(timer); timer_unlock(); return NULL; }
+    if (!bind_callback_environment(timer,environment)) { release_timer(timer); timer_unlock(); return NULL; }
     if (!timerqueue.scheduler) {
         HANDLE thread=start_timer_thread(NULL,0,timer_dispatcher,NULL,0,NULL);
         if (!thread) { release_timer(timer); timer_unlock(); return NULL; }
@@ -378,10 +408,10 @@ static void cancel_threadpool_callbacks(struct threadpool_object *timer)
 {
     if (timer->pending) {
         struct timer_work *work,*next;
-        LIST_FOR_EACH_ENTRY_SAFE(work,next,&timerqueue.work,struct timer_work,entry) {
+        LIST_FOR_EACH_ENTRY_SAFE(work,next,&timer->pool->work,struct timer_work,entry) {
             if (work->timer!=timer) continue;
             list_remove(&work->entry);
-            timerqueue.queued_work--;
+            timer->pool->queued_work--;
             timer->pending--;
             release_timer(timer);
             timer_heap_free(timer_process_heap(),0,work);
@@ -412,7 +442,7 @@ PTP_WORK WINAPI CreateThreadpoolWork(PTP_WORK_CALLBACK callback,PVOID userdata,P
     work->finalizer=environment ? environment->FinalizationCallback : NULL;
     work->references=1;
     timer_lock();
-    BOOL bound=bind_cleanup_group(work,environment);
+    BOOL bound=bind_callback_environment(work,environment);
     if (!bound) release_timer(work);
     timer_unlock();
     if (!bound) return NULL;
@@ -568,7 +598,7 @@ PTP_WAIT WINAPI CreateThreadpoolWait(PTP_WAIT_CALLBACK callback,PVOID userdata,P
     wait->u.wait.changed=CreateEventW(NULL,FALSE,FALSE,NULL);
     if (wait->u.wait.changed) {
         timer_lock();
-        HANDLE thread=bind_cleanup_group(wait,environment) ?
+        HANDLE thread=bind_callback_environment(wait,environment) ?
             start_timer_thread(NULL,0,threadpool_wait_dispatcher,wait,0,NULL) : NULL;
         if (thread) {
             wait->references++;
