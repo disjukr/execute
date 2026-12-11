@@ -36,7 +36,8 @@ static struct sfnt_view sfnt_table(struct sfnt_view font,UINT count,DWORD tag)
     return result;
 }
 
-static BOOL sfnt_name(struct sfnt_view name,UINT primary,UINT preferred,WCHAR *name_out,UINT capacity)
+static BOOL sfnt_name_with_language(struct sfnt_view name,UINT primary,UINT preferred,
+                                    WCHAR *name_out,UINT capacity,unsigned short *language)
 {
     if (name.size<6 || sfnt_u16(name.bytes)>1) return FALSE;
     UINT count=sfnt_u16(name.bytes+2),storage=sfnt_u16(name.bytes+4),rank=0;
@@ -58,9 +59,15 @@ static BOOL sfnt_name(struct sfnt_view name,UINT primary,UINT preferred,WCHAR *n
         if (j!=bytes/2) continue;
         for (j=0;j<bytes/2;j++) name_out[j]=sfnt_u16(first+2*j);
         for (;j<capacity;j++) name_out[j]=0;
+        if (language) *language=platform==3 ? sfnt_u16(row+4) : 0;
         rank=score;
     }
     return rank!=0;
+}
+
+static BOOL sfnt_name(struct sfnt_view name,UINT primary,UINT preferred,WCHAR *name_out,UINT capacity)
+{
+    return sfnt_name_with_language(name,primary,preferred,name_out,capacity,NULL);
 }
 
 /* Only Unicode cmaps 4 (segmented BMP) and 12 (Unicode groups). Validate

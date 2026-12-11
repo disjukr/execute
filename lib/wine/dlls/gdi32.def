@@ -144,3 +144,4 @@ ExecuteReturnWindowDC @143
 ExecuteCreateFocusPen @144
 GdiGetCharDimensions @145
 ExecuteBlendImageListIcon @146
+ExecuteSnapshotFontSet @147

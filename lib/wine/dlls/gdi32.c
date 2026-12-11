@@ -421,6 +421,42 @@ static UINT face_name_length(const WCHAR name[LF_FACESIZE])
 }
 
 #include "gdi-font-enum.h"
+#include "dwrite-font-snapshot.h"
+
+HRESULT WINAPI ExecuteSnapshotFontSet(struct dwrite_font_snapshot **result,UINT *count)
+{
+    *result=NULL;
+    *count=0;
+    SIZE_T capacity=0;
+    pthread_mutex_lock(&gdi_lock);
+    for (const struct registered_font_resource *font=registered_fonts;font;font=font->next)
+        if (font->path && !(font->flags&FR_NOT_ENUM)) ++capacity;
+    if (capacity>UINT_MAX || capacity>~(SIZE_T)0/sizeof(**result)) {
+        pthread_mutex_unlock(&gdi_lock);
+        return E_OUTOFMEMORY;
+    }
+    struct dwrite_font_snapshot *rows=NULL;
+    if (capacity) rows=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,capacity*sizeof(*rows));
+    if (capacity && !rows) {
+        pthread_mutex_unlock(&gdi_lock);
+        return E_OUTOFMEMORY;
+    }
+    for (const struct registered_font_resource *font=registered_fonts;font;font=font->next) {
+        if (!font->path || (font->flags&FR_NOT_ENUM)) continue;
+        const struct gdi_face_design *face=&font->face;
+        struct dwrite_font_snapshot *row=&rows[*count];
+        if (!sfnt_name_with_language(face->names,1,16,row->family,ARRAYSIZE(row->family),&row->family_language) ||
+            !sfnt_name_with_language(face->names,2,17,row->style,ARRAYSIZE(row->style),&row->style_language)) continue;
+        row->glyph_count=face->glyph_count;
+        row->weight=face->weight;
+        row->stretch=sfnt_u16(face->os2.bytes+6);
+        row->italic=face->italic;
+        ++*count;
+    }
+    pthread_mutex_unlock(&gdi_lock);
+    *result=rows;
+    return S_OK;
+}
 
 /* Called while holding the GDI registry/selection lock. */
 static struct registered_font_resource *realize_gdi_face(const LOGFONTW *request,
