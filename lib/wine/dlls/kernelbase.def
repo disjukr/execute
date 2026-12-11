@@ -427,3 +427,4 @@ TraceEvent=ntdll.EtwLogTraceEvent @437
 _initterm=ucrtbase._initterm @438
 _initterm_e=ucrtbase._initterm_e @439
 _purecall=ucrtbase._purecall @440
+CompareStringW @441

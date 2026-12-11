@@ -212,7 +212,10 @@ static void check_wine_imports(void)
     check_wnf_subscriptions();
     check_ui_settings(FALSE);
     WCHAR mapped[32];
-    if (ResolveLocaleName(L"en-US",mapped,32)!=6 || mapped[3]!='U' ||
+    int (WINAPI *compare_w)(LCID,DWORD,LPCWSTR,int,LPCWSTR,int)=(void *)GetProcAddress(base,"CompareStringW");
+    if (!compare_w || compare_w(0x409,NORM_IGNORECASE,L"Az",-1,L"aZ",-1)!=CSTR_EQUAL ||
+        compare_w(0x409,0,L"ab",2,L"ac",2)!=CSTR_LESS_THAN ||
+        ResolveLocaleName(L"en-US",mapped,32)!=6 || mapped[3]!='U' ||
         CompareStringEx(L"en-US",NORM_IGNORECASE,L"Az",-1,L"aZ",-1,NULL,NULL,0)!=CSTR_EQUAL ||
         LCMapStringW(0x409,LCMAP_UPPERCASE,L"az",-1,mapped,32)!=3 || mapped[0]!='A' || mapped[1]!='Z' || mapped[2] ||
         LCMapStringEx(L"ja-JP",LCMAP_FULLWIDTH,L"A",1,mapped,32,NULL,NULL,0)!=1 || mapped[0]!=0xff21 ||
