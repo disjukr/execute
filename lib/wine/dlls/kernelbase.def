@@ -437,3 +437,8 @@ InitializeConditionVariable=ntdll.RtlInitializeConditionVariable @450
 RtlRunOnceExecuteOnce=execute_run_once @451
 CheckIsMSIXPackage @446
 CreateHardLinkW @462
+SetCriticalSectionSpinCount=ntdll.RtlSetCriticalSectionSpinCount @457
+SleepEx @458
+SleepConditionVariableCS @459
+CreateEventA @460
+CreateEventExA @461

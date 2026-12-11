@@ -421,7 +421,12 @@
     ["SetFileAttributesW","kernelbase.SetFileAttributesW"],
     ["CopyFile2","kernelbase.CopyFile2"],
     ["GetSystemTimePreciseAsFileTime","kernelbase.GetSystemTimePreciseAsFileTime"],
-    ["CreateHardLinkW","kernelbase.CreateHardLinkW"]
+    ["CreateHardLinkW","kernelbase.CreateHardLinkW"],
+    ["SleepEx","kernelbase.SleepEx"],
+    ["SleepConditionVariableCS","kernelbase.SleepConditionVariableCS"],
+    ["CreateEventA","kernelbase.CreateEventA"],
+    ["CreateEventExA","kernelbase.CreateEventExA"],
+    ["SetCriticalSectionSpinCount","ntdll.RtlSetCriticalSectionSpinCount"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -794,7 +799,9 @@
     ["memcpy","code"],
     ["memmove","code"],
     ["memset","code"],
-    ["RtlRunOnceExecuteOnce","kernelbase.RtlRunOnceExecuteOnce"]
+    ["RtlRunOnceExecuteOnce","kernelbase.RtlRunOnceExecuteOnce"],
+    ["RtlSetCriticalSectionSpinCount","code"],
+    ["RtlSleepConditionVariableCS","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

@@ -534,11 +534,21 @@ BOOL WINAPI SetFileInformationByHandle(HANDLE file,FILE_INFO_BY_HANDLE_CLASS kin
 
 /* Wine's finite Sleep uses an NT relative delay. Waiting on the live current
  * thread reaches that same scheduler deadline without consuming a CPU. */
-void WINAPI Sleep(DWORD timeout)
+DWORD WINAPI SleepEx(DWORD timeout,BOOL alertable)
 {
     DWORD error=GetLastError();
-    WaitForSingleObject(GetCurrentThread(),timeout);
+    DWORD result=WaitForSingleObjectEx(GetCurrentThread(),timeout,alertable);
+    /* User APC delivery is unavailable on the current guest broker. Retain
+     * the requested delay when that broker rejects the alertable wait. */
+    if (alertable && result==WAIT_FAILED && GetLastError()==ERROR_NOT_SUPPORTED)
+        result=WaitForSingleObject(GetCurrentThread(),timeout);
     SetLastError(error);
+    return result==WAIT_IO_COMPLETION ? WAIT_IO_COMPLETION : 0;
+}
+
+void WINAPI Sleep(DWORD timeout)
+{
+    SleepEx(timeout,FALSE);
 }
 
 DWORD WINAPI GetThreadId(HANDLE thread)

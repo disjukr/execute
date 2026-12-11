@@ -103,6 +103,7 @@ static FARPROC required(HMODULE module,const char *name)
 #include "user32-message-queue-probe.h"
 #include "user32-hooks-probe.h"
 #include "wait-address-probe.h"
+#include "win32-sync-probe.h"
 #include "d2d-compat-probe.h"
 
 static int __cdecl stop_initializing(void) { return 17; }
@@ -375,6 +376,7 @@ void start(void)
     check_dialog_resources();
     check_ucrtbase();
     check_wait_address();
+    check_win32_sync();
     check_d2d_dependencies();
     check_wine_imports();
     check_trace_provider();

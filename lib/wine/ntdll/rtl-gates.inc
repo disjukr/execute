@@ -221,3 +221,5 @@ RTL_GATE_RETURN(uint32_t, RtlWaitOnAddress, (uintptr_t, uintptr_t, size_t, uintp
 RTL_GATE_VOID(RtlWakeAddressSingle, (uintptr_t), (regs.gpr[1]))
 RTL_GATE_VOID(RtlWakeAddressAll, (uintptr_t), (regs.gpr[1]))
 RTL_GATE_VOID(RtlInitializeConditionVariable, (uintptr_t), (regs.gpr[1]))
+RTL_GATE_RETURN(uint32_t, RtlSetCriticalSectionSpinCount, (uintptr_t, uint32_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_RETURN(uint32_t, RtlSleepConditionVariableCS, (uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
