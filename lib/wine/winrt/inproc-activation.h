@@ -58,7 +58,7 @@ HRESULT WINAPI CoCreateInstance(REFCLSID id, IUnknown *outer, DWORD context, REF
     if (!object) return E_POINTER;
     *object = NULL;
     if (!id || !iid) return E_INVALIDARG;
-    uintptr_t apartment = explicit_apartment_state();
+    uintptr_t apartment = effective_apartment_state();
     if (!apartment) return CO_E_NOTINITIALIZED;
     if (!(context & CLSCTX_INPROC_SERVER)) return E_NOTIMPL;
 

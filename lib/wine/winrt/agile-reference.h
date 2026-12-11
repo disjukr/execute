@@ -41,7 +41,7 @@ HRESULT WINAPI RoGetAgileReference(enum AgileReferenceOptions options,REFIID iid
     *out=NULL;
     if (!iid || !object || (options!=AGILEREFERENCE_DEFAULT && options!=AGILEREFERENCE_DELAYEDMARSHAL))
         return E_INVALIDARG;
-    if (!explicit_apartment_state()) return CO_E_NOTINITIALIZED;
+    if (!effective_apartment_state()) return CO_E_NOTINITIALIZED;
     if (!object_has_interface(object,iid)) return E_NOINTERFACE;
     if (object_has_interface(object,&agile_no_marshal)) return CO_E_NOT_SUPPORTED;
     if (!object_has_interface(object,&agile_marker)) return E_NOTIMPL;

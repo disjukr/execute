@@ -122,6 +122,7 @@ C_ASSERT(ACTIVATION_CONTEXT_SECTION_WINRT_ACTIVATABLE_CLASSES==12);
  * One slot shared across guest threads, freed with the process. */
 static volatile LONG apartment_slot=-1;
 static volatile LONG main_sta_tid;
+#include "mta-usage.h"
 #if !defined(EXECUTE_WINRT_APARTMENT_FIXTURE) && !defined(EXECUTE_WINRT_PACKAGE_CATALOG)
 static void clear_guest_context(void);
 #endif
@@ -140,7 +141,15 @@ static HRESULT enter_explicit_apartment(RO_INIT_TYPE mode)
     uintptr_t state=(uintptr_t)TlsGetValue(slot);
     if (state && (state&1)!=(unsigned)mode) return RPC_E_CHANGED_MODE;
     if (state>UINTPTR_MAX-2) return E_OUTOFMEMORY;
-    if (!TlsSetValue(slot,(void *)(state ? state+2 : 2+(unsigned)mode))) return E_OUTOFMEMORY;
+    const BOOL new_mta=!state && mode==RO_INIT_MULTITHREADED;
+    if (new_mta) {
+        HRESULT status=guest_mta_thread_hold(MTA_HOLD_EXPLICIT,FALSE);
+        if (FAILED(status)) return status;
+    }
+    if (!TlsSetValue(slot,(void *)(state ? state+2 : 2+(unsigned)mode))) {
+        if (new_mta) guest_clear_mta_thread_holds(MTA_HOLD_EXPLICIT);
+        return E_OUTOFMEMORY;
+    }
     if (!state && mode==RO_INIT_SINGLETHREADED)
         InterlockedCompareExchange(&main_sta_tid,GetCurrentThreadId(),0);
     return state ? S_FALSE : S_OK;
@@ -152,6 +161,7 @@ static void leave_explicit_apartment(void)
     if (slot==-1) return;
     uintptr_t state=(uintptr_t)TlsGetValue(slot);
     if (!state || !TlsSetValue(slot,(void *)(state>=4 ? state-2 : 0)) || state>=4) return;
+    guest_clear_mta_thread_holds(MTA_HOLD_EXPLICIT|MTA_HOLD_IMPLICIT);
     if (state==2) InterlockedCompareExchange(&main_sta_tid,0,GetCurrentThreadId());
 #if !defined(EXECUTE_WINRT_APARTMENT_FIXTURE) && !defined(EXECUTE_WINRT_PACKAGE_CATALOG)
     clear_guest_context();
@@ -162,6 +172,12 @@ static uintptr_t explicit_apartment_state(void)
 {
     LONG slot=InterlockedCompareExchange(&apartment_slot,-1,-1);
     return slot<0 ? 0 : (uintptr_t)TlsGetValue(slot);
+}
+
+static uintptr_t effective_apartment_state(void)
+{
+    uintptr_t state=explicit_apartment_state();
+    return state ? state : guest_has_mta() ? 3 : 0;
 }
 
 #if !defined(EXECUTE_WINRT_APARTMENT_FIXTURE) && !defined(EXECUTE_WINRT_PACKAGE_CATALOG)
@@ -212,6 +228,11 @@ HRESULT WINAPI CoGetApartmentType(APTTYPE *type, APTTYPEQUALIFIER *qualifier)
     const uintptr_t state=explicit_apartment_state();
     const DWORD main_sta=(DWORD)InterlockedCompareExchange(&main_sta_tid,0,0);
     *qualifier=APTTYPEQUALIFIER_NONE;
+    if (!state && guest_has_mta()) {
+        *type=APTTYPE_MTA;
+        *qualifier=APTTYPEQUALIFIER_IMPLICIT_MTA;
+        return S_OK;
+    }
     *type=!state ? APTTYPE_CURRENT : state&1 ? APTTYPE_MTA :
         GetCurrentThreadId()==main_sta ? APTTYPE_MAINSTA : APTTYPE_STA;
     return state ? S_OK : CO_E_NOTINITIALIZED;
@@ -307,11 +328,16 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
 {
     if (out) *out=NULL;
     if (!iid || !out) return E_INVALIDARG;
-    uintptr_t apartment=explicit_apartment_state();
-    if (!apartment) return CO_E_NOTINITIALIZED;
+    const uintptr_t explicit=explicit_apartment_state();
+    HRESULT hr;
+    if (!(explicit&1)) {
+        if (!explicit && !guest_has_mta()) return CO_E_NOTINITIALIZED;
+        hr=guest_mta_thread_hold(MTA_HOLD_IMPLICIT,!explicit);
+        if (FAILED(hr)) return hr;
+    }
+    uintptr_t apartment=effective_apartment_state();
     const WCHAR *resolved;
     WCHAR library[MAX_PATH],fullpath[MAX_PATH];
-    HRESULT hr;
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG
     hr=load_launch_catalog();
     if (FAILED(hr)) return hr;
