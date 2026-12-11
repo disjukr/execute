@@ -629,6 +629,12 @@ static unsigned open_guest_sync(unsigned tid,unsigned root,unsigned access,unsig
     return STATUS_OBJECT_NAME_NOT_FOUND;
 }
 
+EXPORT("openMutant") unsigned open_guest_mutant(unsigned tid,unsigned root,unsigned access,
+                                              unsigned attrs,unsigned chars)
+{
+    return open_guest_sync(tid,root,access,attrs,chars,&mutex_ops);
+}
+
 EXPORT("openSemaphore") unsigned open_guest_semaphore(unsigned tid,unsigned root,
                                                       unsigned access,unsigned attrs,unsigned chars)
 {
@@ -777,6 +783,12 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         if ((handle & ~PROCESS_ALL_ACCESS) || (timeout & ~OBJ_INHERIT)) return STATUS_ACCESS_DENIED;
         result[0]=alloc_handle_no_access_check(p,p,handle,timeout);
         return get_error();
+    case RPC_COMPARE_OBJECTS: {
+        struct compare_objects_request req={.first=handle,.second=timeout};
+        struct compare_objects_reply reply;
+        req_compare_objects(&req,&reply);
+        return get_error();
+    }
     case RPC_DUP_LOCAL_OBJECT: {
         /* Wine duplicate_handle's same-process, same-access branch. */
         if (timeout&~OBJ_INHERIT) return STATUS_INVALID_PARAMETER;

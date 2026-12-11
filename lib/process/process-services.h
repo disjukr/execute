@@ -37,7 +37,8 @@ enum process_service {
     RPC_THREAD_TIMES = 34,
     RPC_PROCESS_PRIORITY_CLASS = 35,
     RPC_DUP_LOCAL_OBJECT = 36,
-    RPC_SHELL_COUNTER = 37
+    RPC_SHELL_COUNTER = 37,
+    RPC_COMPARE_OBJECTS = 38
 };
 
 enum native_wait_mode {

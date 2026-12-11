@@ -3374,6 +3374,14 @@ static int step(int allow_breakpoint_dispatch) {
     case NT_CREATE_EVENT:
         regs.gpr[0]=native_create_event(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
         break;
+    case NT_OPEN_MUTANT:
+        regs.gpr[0]=native_sync_object(5,regs.gpr[1],regs.gpr[2],regs.gpr[8],0,0);
+        break;
+    case NT_COMPARE_OBJECTS: {
+        unsigned values[4]={0};
+        regs.gpr[0]=process_request(RPC_COMPARE_OBJECTS,regs.gpr[1],regs.gpr[2],NULL,NULL,values);
+        break;
+    }
     case NT_OPEN_EVENT:
         regs.gpr[0]=native_sync_object(4,regs.gpr[1],regs.gpr[2],regs.gpr[8],0,0);
         break;

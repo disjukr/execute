@@ -899,7 +899,9 @@
     ["RtlUnsubscribeWnfNotificationWaitForCompletion","code"],
     ["RtlPublishWnfStateData","code"],
     ["RtlIsMultiSessionSku","code"],
-    ["EtwEventWriteNoRegistration","code"]
+    ["EtwEventWriteNoRegistration","code"],
+    ["NtOpenMutant","code"],
+    ["NtCompareObjects","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

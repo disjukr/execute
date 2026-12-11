@@ -1,5 +1,23 @@
+static void check_named_mutex(void)
+{
+    HMODULE base=GetModuleHandleW(L"kernelbase.dll");
+    HANDLE (WINAPI *open_mutex)(DWORD,BOOL,LPCWSTR)=(void *)required(base,"OpenMutexW");
+    BOOL (WINAPI *same)(HANDLE,HANDLE)=(void *)required(base,"CompareObjectHandles");
+    const WCHAR *name=L"Local\\ExecuteDxgiMutex";
+    if (open_mutex(SYNCHRONIZE,FALSE,name) || GetLastError()!=ERROR_FILE_NOT_FOUND) ExitProcess(599);
+    HANDLE first=CreateMutexW(NULL,TRUE,name);
+    HANDLE second=open_mutex(MUTEX_ALL_ACCESS,FALSE,name);
+    HANDLE other=CreateMutexW(NULL,FALSE,NULL);
+    if (!first || !second || !other || first==second || !same(first,second) ||
+        same(first,other) || !ReleaseMutex(second) || !CloseHandle(second) ||
+        same(first,second) || GetLastError()!=ERROR_INVALID_HANDLE) ExitProcess(600);
+    if (!CloseHandle(first) || !CloseHandle(other) || open_mutex(SYNCHRONIZE,FALSE,name) ||
+        GetLastError()!=ERROR_FILE_NOT_FOUND) ExitProcess(601);
+}
+
 static void check_local_memory(void)
 {
+    check_named_mutex();
     HMODULE base=GetModuleHandleW(L"kernelbase.dll");
     BOOL (WINAPI *memory_status)(MEMORYSTATUSEX *)=(void *)required(base,"GlobalMemoryStatusEx");
     DWORD (WINAPI *get_env)(LPCSTR,LPSTR,DWORD)=(void *)required(base,"GetEnvironmentVariableA");
