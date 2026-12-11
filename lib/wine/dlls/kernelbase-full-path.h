@@ -199,4 +199,29 @@ DWORD WINAPI GetFullPathNameW(const WCHAR *input,DWORD capacity,
     return result;
 }
 
+/* Native UEx wraps the byte-oriented Wine path operation in NTSTATUS
+ * and returns the byte count through the final argument. */
+NTSTATUS WINAPI ExecuteRtlGetFullPathNameUEx(const WCHAR *name,ULONG byte_capacity,WCHAR *buffer,
+                                           WCHAR **part,ULONG *bytes)
+{
+    if (bytes) *bytes=0;
+    if (part) *part=NULL;
+    DWORD saved=GetLastError();
+    SetLastError(ERROR_SUCCESS);
+    const DWORD length=GetFullPathNameW(name,byte_capacity/sizeof(WCHAR),buffer,part);
+    const DWORD error=GetLastError();
+    SetLastError(saved);
+    if (length) {
+        if (bytes) *bytes=length*sizeof(WCHAR);
+        return STATUS_SUCCESS;
+    }
+    switch (error) {
+    case ERROR_NOT_SUPPORTED: return STATUS_NOT_SUPPORTED;
+    case ERROR_NOT_ENOUGH_MEMORY: return STATUS_NO_MEMORY;
+    case ERROR_FILENAME_EXCED_RANGE: return (NTSTATUS)0xc0000106; /* STATUS_NAME_TOO_LONG */
+    case ERROR_INVALID_PARAMETER: return STATUS_INVALID_PARAMETER;
+    default: return (NTSTATUS)0xc0000033; /* STATUS_OBJECT_NAME_INVALID */
+    }
+}
+
 #undef IS_SEPARATOR

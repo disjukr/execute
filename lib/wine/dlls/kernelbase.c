@@ -1327,6 +1327,35 @@ static HRSRC find_resource(HMODULE module,const void *type,const void *name,WORD
 HRSRC WINAPI FindResourceExA(HMODULE m,LPCSTR t,LPCSTR n,WORD lang) { return find_resource(m,t,n,lang,TRUE); }
 HRSRC WINAPI FindResourceExW(HMODULE m,LPCWSTR t,LPCWSTR n,WORD lang) { return find_resource(m,t,n,lang,FALSE); }
 
+/* The default native search uses the same PE resource tree and locale
+ * fallback as Wine. Other mapping modes and culture outputs are separate. */
+NTSTATUS WINAPI ExecuteLdrResSearchResource(HMODULE image,const ULONG_PTR *path,ULONG count,ULONG flags,
+                                           void **data,SIZE_T *length,WCHAR *culture,ULONG *culture_length)
+{
+    if (count!=3) return (NTSTATUS)0xc00000f1; /* STATUS_INVALID_PARAMETER_3 */
+    if (!path || !image) return STATUS_INVALID_PARAMETER;
+    if ((flags && (flags!=0x200 || !((ULONG_PTR)image&3))) || culture || culture_length)
+        return STATUS_NOT_SUPPORTED;
+    LDR_RESOURCE_INFO info={path[0],path[1],path[2]};
+    const void *entry=NULL;
+    NTSTATUS status;
+    if ((ULONG_PTR)image&3) status=find_datafile_resource(image,&info,&entry);
+    else {
+        status=find_entry(image,&info,3,&entry,FALSE);
+        if (status) {
+            DWORD error=GetLastError();
+            entry=mui_find_resource(image,&info);
+            SetLastError(error);
+            if (entry) status=STATUS_SUCCESS;
+        }
+    }
+    if (status) return status;
+    ULONG size;
+    status=LdrAccessResource(image,entry,data,&size);
+    if (!status && length) *length=size;
+    return status;
+}
+
 /* Wine stores each string block as sixteen counted, contiguous UTF-16 strings. */
 static const WCHAR *string_resource(HINSTANCE instance, UINT id, UINT *length)
 {

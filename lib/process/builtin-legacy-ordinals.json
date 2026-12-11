@@ -904,7 +904,9 @@
     ["RtlIsMultiSessionSku","code"],
     ["EtwEventWriteNoRegistration","code"],
     ["NtOpenMutant","code"],
-    ["NtCompareObjects","code"]
+    ["NtCompareObjects","code"],
+    ["RtlGetFullPathName_UEx","kernelbase.ExecuteRtlGetFullPathNameUEx"],
+    ["LdrResSearchResource","kernelbase.ExecuteLdrResSearchResource"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

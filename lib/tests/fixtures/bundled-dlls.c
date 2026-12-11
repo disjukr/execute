@@ -214,6 +214,7 @@ static void check_association(void)
 #include "user32-dialog-resource-probe.h"
 #include "ucrtbase-probe.h"
 #include "trace-provider-probe.h"
+#include "nt-resource-search-probe.h"
 #include "user32-draw-icon-probe.h"
 #include "user32-message-queue-probe.h"
 #include "user32-hooks-probe.h"
@@ -542,6 +543,7 @@ void start(void)
 {
     check_ucrtbase_exception_mode();
     check_user32_message_queue();
+    check_nt_resource_search();
     check_user32_message_hooks();
     check_oleaut32();
     check_named_section();

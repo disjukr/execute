@@ -542,3 +542,5 @@ CreateWaitableTimerW @571
 GlobalAddAtomA @600
 GetSystemPowerStatus @601
 SetDllDirectoryA @602
+ExecuteRtlGetFullPathNameUEx @620
+ExecuteLdrResSearchResource @621
