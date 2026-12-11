@@ -371,3 +371,6 @@ GetLengthSid=execute_GetLengthSid @369
 AppXGetOSMaxVersionTested @376
 CompareFileTime @377
 GetTempPath2W @378
+GetCurrentPackageResourcesContext @385
+GetCurrentPackageApplicationResourcesContext @386
+GetPackageResourcesProperty @387

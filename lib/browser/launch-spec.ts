@@ -1,6 +1,11 @@
 import { windowsPath } from "./windows-path.ts";
 
+type ResourceProperties = readonly ({ readonly kind: number; readonly bytes: string } | null)[];
+
 export interface ExecuteWindowsPackageData {
+  /** Registered resource properties in native property ID order, starting at one. */
+  readonly packageResources?: ResourceProperties;
+  readonly applicationResources?: ResourceProperties;
   /** Concrete registered package identities, supplied by the workspace. */
   readonly packageFullName: string;
   readonly packageFamilyName: string;
@@ -69,6 +74,18 @@ function packagePublisherName(name?: string) {
   return name;
 }
 
+function resourceProperties(values?: ResourceProperties) {
+  if (values === undefined) return undefined;
+  if (!Array.isArray(values) || values.length !== 6) throw new Error("Invalid package resource table.");
+  return Object.freeze(values.map(value => {
+    if (value === null) return null;
+    if (value.kind !== (value.kind >>> 0) || typeof value.bytes !== "string" ||
+        value.bytes.length > 87380 || atob(value.bytes).length > 65535)
+      throw new Error("Invalid package resource property.");
+    return Object.freeze({kind:value.kind,bytes:value.bytes});
+  }));
+}
+
 function preparePackageData(input: ExecuteWindowsPackageData, executablePath: string): ExecuteWindowsPackageData {
   const packageFullName = input.packageFullName;
   const packageFamilyName = input.packageFamilyName;
@@ -116,6 +133,8 @@ function preparePackageData(input: ExecuteWindowsPackageData, executablePath: st
     globalizationFlags: input.globalizationFlags,
     packageDirectories: packageDirectories && Object.freeze(packageDirectories),
     winrtCatalog: catalog && new Uint8Array(catalog),
+    packageResources: resourceProperties(input.packageResources),
+    applicationResources: resourceProperties(input.applicationResources),
     localFolder: input.localFolder === undefined ? undefined : packageDrivePath(input.localFolder),
     roamingFolder: input.roamingFolder === undefined ? undefined : packageDrivePath(input.roamingFolder),
   });

@@ -7,6 +7,7 @@ import { join, win32 } from "node:path";
 import { createInterface } from "node:readline";
 import { pipeline } from "node:stream/promises";
 import type { Plugin } from "vite";
+import type { ExecuteWindowsPackageData } from "../lib/browser/launch-spec.ts";
 import { wineGuiDllName, wineGuiDlls } from "./windows-host-wine.ts";
 
 const endpoint = "/__execute_windows_host";
@@ -286,6 +287,8 @@ export function windowsHostPlugin(): Plugin {
             executablePath: string; paths: string[];
             classSources?: unknown[];
             packageData?: { packageFullName: string; packageFamilyName: string; executablePath: string;
+              packageResources?: ExecuteWindowsPackageData["packageResources"];
+              applicationResources?: ExecuteWindowsPackageData["applicationResources"];
               applicationUserModelId?: string; localFolder?: string; roamingFolder?: string; packagePublisher?: string;
               globalizationFlags?: number;
               packageDirectories?: { fullName: string; path: string; publisher?: string; flags?: number; origin?: number;
@@ -299,6 +302,8 @@ export function windowsHostPlugin(): Plugin {
             classSources: packages.classSources,
             packageData: pkg ? {
               packageFullName: pkg.packageFullName, packageFamilyName: pkg.packageFamilyName,
+              packageResources: pkg.packageResources ?? undefined,
+              applicationResources: pkg.applicationResources ?? undefined,
               applicationUserModelId: pkg.applicationUserModelId,
               executablePath: drivePath(pkg.executablePath),
               packagePublisher: pkg.packagePublisher,

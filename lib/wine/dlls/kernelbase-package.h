@@ -1,6 +1,42 @@
 /* Package full-name parsing uses Wine kernelbase/version.c. */
 #include <appmodel.h>
 
+/* Resource contexts are borrowed from the immutable launch registration. */
+static const DWORD resource_contexts[]={10,11};
+
+static LONG current_resources_context(unsigned slot,UINT32 index,const void **context)
+{
+    if (!context) return ERROR_INVALID_PARAMETER;
+    LONG status=GuiRequest(NULL,GUI_PACKAGE_GRAPH,resource_contexts[slot],NULL);
+    if (status) return status;
+    if (index) return ERROR_NOT_FOUND;
+    *context=&resource_contexts[slot];
+    return ERROR_SUCCESS;
+}
+
+LONG WINAPI GetCurrentPackageResourcesContext(UINT32 index,const void *reserved,const void **context)
+{
+    return current_resources_context(0,index,context);
+}
+
+LONG WINAPI GetCurrentPackageApplicationResourcesContext(UINT32 index,const void *reserved,const void **context)
+{
+    return current_resources_context(1,index,context);
+}
+
+LONG WINAPI GetPackageResourcesProperty(const void *context,UINT32 id,UINT32 *size,void *data,UINT32 *kind)
+{
+    if ((context!=&resource_contexts[0] && context!=&resource_contexts[1]) ||
+        !size || (*size && !data) || !id || id>6) return ERROR_INVALID_PARAMETER;
+    struct { void *data; UINT32 id,size,kind; } request={data,id,*size,0};
+    LONG status=GuiRequest(NULL,GUI_PACKAGE_GRAPH,*(const DWORD *)context,(unsigned *)&request);
+    if (!status || status==ERROR_INSUFFICIENT_BUFFER) {
+        *size=request.size;
+        if (kind) *kind=request.kind;
+    }
+    return status;
+}
+
 static LONG query_current_package(UINT32 operation,UINT32 flags,UINT32 *length,BYTE *buffer,UINT32 *count)
 {
     if (!length || (*length && !buffer)) return ERROR_INVALID_PARAMETER;

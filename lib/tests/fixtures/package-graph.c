@@ -44,6 +44,17 @@ void start(void)
         if (globalization(0,NULL,&context)!=APPMODEL_ERROR_NO_PACKAGE || context) ExitProcess(19);
         ExitProcess(42);
     }
+    LONG (WINAPI *resources)(UINT32,const void *,const void **)=(void *)GetProcAddress(base,"GetCurrentPackageResourcesContext");
+    LONG (WINAPI *app_resources)(UINT32,const void *,const void **)=(void *)GetProcAddress(base,"GetCurrentPackageApplicationResourcesContext");
+    LONG (WINAPI *resource)(const void *,UINT32,UINT32 *,void *,UINT32 *)=(void *)GetProcAddress(base,"GetPackageResourcesProperty");
+    const void *table=NULL,*app_table=NULL;
+    UINT32 value=0,kind=0,size=0;
+    if (!resources || !app_resources || !resource || resources(0,NULL,&table) ||
+        app_resources(0,NULL,&app_table) || table==app_table ||
+        resource(table,1,&size,NULL,&kind)!=ERROR_INSUFFICIENT_BUFFER || size!=4 || kind!=1 ||
+        resource(table,1,&size,&value,NULL) || value!=0x04030201 ||
+        resource(app_table,1,&size,&value,NULL)!=ERROR_NOT_FOUND ||
+        resource(app_table,2,&size,&value,&kind) || value!=0x08070605 || kind) ExitProcess(27);
     UINT32 properties[2]={0,99}, prop_size=0;
     const void *again=NULL;
     if (globalization(1,NULL,&context)!=ERROR_NOT_FOUND || context ||

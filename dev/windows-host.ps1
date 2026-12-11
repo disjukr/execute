@@ -33,6 +33,37 @@ public static class ExecuteTestPath {
 }
 
 public static class ExecuteTestPackage {
+    [DllImport("kernelbase.dll", ExactSpelling=true)]
+    private static extern int GetPackageResourcesContext(IntPtr reference, uint index, IntPtr reserved, out IntPtr context);
+    [DllImport("kernelbase.dll", ExactSpelling=true)]
+    private static extern int GetPackageApplicationResourcesContext(IntPtr reference, uint index, IntPtr reserved, out IntPtr context);
+    [DllImport("kernelbase.dll", ExactSpelling=true)]
+    private static extern int GetPackageResourcesProperty(IntPtr context, uint key, ref uint size, [Out] byte[] data, out uint kind);
+
+    public static object[] Resources(string fullName, int appIndex) {
+        try {
+            IntPtr reference;
+            if (OpenPackageInfoByFullName(fullName, 0, out reference) != 0) return null;
+            try {
+                IntPtr context;
+                int result = appIndex < 0
+                    ? GetPackageResourcesContext(reference, 0, IntPtr.Zero, out context)
+                    : GetPackageApplicationResourcesContext(reference, (uint)appIndex, IntPtr.Zero, out context);
+                if (result != 0) return null;
+                var properties = new object[6];
+                for (uint key = 1; key <= properties.Length; key++) {
+                    uint size = 0, kind;
+                    int status = GetPackageResourcesProperty(context, key, ref size, null, out kind);
+                    if ((status != 122 && status != 0) || size > 65535) continue;
+                    var data = new byte[size];
+                    if (GetPackageResourcesProperty(context, key, ref size, data, out kind) == 0)
+                        properties[key - 1] = new { kind, bytes = Convert.ToBase64String(data, 0, (int)size) };
+                }
+                return properties;
+            } finally { ClosePackageInfo(reference); }
+        } catch (EntryPointNotFoundException) { return null; }
+    }
+
     [DllImport("kernelbase.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
     private static extern int GetStagedPackageOrigin(string fullName, out int origin);
     [DllImport("kernelbase.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
@@ -208,7 +239,9 @@ function Find-RegisteredPackageApplication($InstallPath, $Exe) {
             $xml.Load($reader)
         } finally { $reader.Dispose() }
         $appIds = [System.Collections.Generic.List[string]]::new()
+        $index = -1
         foreach ($app in $xml.SelectNodes("/*[local-name()='Package']/*[local-name()='Applications']/*[local-name()='Application']")) {
+            $index++
             $relative = $app.GetAttribute('Executable').Replace('/', '\')
             if (!$relative -or [IO.Path]::IsPathRooted($relative) -or $relative -match '(^|\\)\.\.(\\|$)') { continue }
             try { $target = [ExecuteTestPath]::Resolve([IO.Path]::Combine($InstallPath, $relative)) }
@@ -340,7 +373,9 @@ function Get-PackageLaunchInfo($Exe) {
         if ($null -ne $globalization) { $data.globalizationFlags = $globalization }
         if ($registered.relativeId -cmatch '^[a-zA-Z0-9.]{1,64}$') {
             $data.applicationUserModelId = $owner.Id.FamilyName + '!' + $registered.relativeId
+            $data.applicationResources = [ExecuteTestPackage]::Resources($owner.Id.FullName, $registered.appIndex)
         }
+        $data.packageResources = [ExecuteTestPackage]::Resources($owner.Id.FullName, -1)
         try {
             $appData = [Windows.Management.Core.ApplicationDataManager, Windows.Management.Core, ContentType=WindowsRuntime]::CreateForPackageFamily($owner.Id.FamilyName)
             try { if ($appData.LocalFolder.Path) { $data.localFolder = $appData.LocalFolder.Path } } catch { }
