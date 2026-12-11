@@ -434,7 +434,8 @@
     ["CreateEventExA","kernelbase.CreateEventExA"],
     ["SetCriticalSectionSpinCount","ntdll.RtlSetCriticalSectionSpinCount"],
     ["GetWriteWatch","kernelbase.GetWriteWatch"],
-    ["ResetWriteWatch","kernelbase.ResetWriteWatch"]
+    ["ResetWriteWatch","kernelbase.ResetWriteWatch"],
+    ["TerminateProcessOnMemoryExhaustion","kernelbase.TerminateProcessOnMemoryExhaustion"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -844,7 +845,9 @@
     ["RtlEnumerateGenericTable","code"],
     ["RtlNumberGenericTableElements","code"],
     ["RtlGetElementGenericTable","code"],
-    ["RtlLookupElementGenericTable","code"]
+    ["RtlLookupElementGenericTable","code"],
+    ["RtlCreateHeap","code"],
+    ["RtlDestroyHeap","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

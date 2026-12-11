@@ -907,6 +907,7 @@ __attribute__((import_module("browser"), import_name("guiRequest"))) unsigned gu
 __attribute__((import_module("browser"), import_name("compositionCommit"))) unsigned composition_commit(uint64_t records,unsigned count);
 __attribute__((import_module("browser"), import_name("surfacePresent"))) void surface_present(unsigned hwnd,uint64_t pixels,uint64_t size);
 WINE_IMPORT("RtlCreateHeap") uintptr_t create_heap(unsigned,uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t);
+WINE_IMPORT("ExecuteDestroyGuestHeap") uintptr_t destroy_guest_heap(uintptr_t);
 __attribute__((import_module("browser"),import_name("ticks"))) extern unsigned display_ticks(void);
 __attribute__((import_module("browser"),import_name("audioBuffer"))) extern unsigned display_audio(unsigned,uint64_t);
 WINE_IMPORT("RtlSetLastWin32Error") void set_error(unsigned);
@@ -3434,6 +3435,12 @@ static int step(int allow_breakpoint_dispatch) {
         regs.gpr[0]=nt_memory_call(VM_FREE,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],0,0);
         break;
     case HEAP_CREATE: regs.gpr[0]=create_heap(regs.gpr[1] | (regs.gpr[8] ? 0 : 2),0,regs.gpr[8],regs.gpr[2],0,0); break;
+    case RTL_CREATE_HEAP:
+        /* The guest provider owns its heap reservations and lock storage. */
+        regs.gpr[0]=!regs.gpr[2] && !stack_argument(40) && !stack_argument(48) ?
+            create_heap(regs.gpr[1],0,regs.gpr[8],regs.gpr[9],0,0) : 0;
+        break;
+    case RTL_DESTROY_HEAP: regs.gpr[0]=destroy_guest_heap(regs.gpr[1]); break;
     case DISPLAY_INDEXED: {
         struct { uintptr_t dst,src,palette; int w,h,dst_stride,src_stride,sw,sh; } copy;
         guest_read(&copy,regs.gpr[1],sizeof(copy));
