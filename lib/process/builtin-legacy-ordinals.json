@@ -706,7 +706,8 @@
     ["RtlSetBit","code"],
     ["WinSqmIsOptedIn","code"],
     ["EtwRegisterTraceGuidsW","code"],
-    ["EtwUnregisterTraceGuids","code"]
+    ["EtwUnregisterTraceGuids","code"],
+    ["RtlDllShutdownInProgress","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
