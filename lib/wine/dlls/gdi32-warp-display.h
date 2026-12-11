@@ -54,12 +54,7 @@ LONG WINAPI D3DKMTCheckVidPnExclusiveOwnership(const UINT *request)
  * are available from this adapter. Never claim ownership or signal a wait. */
 #define NO_WARP_DISPLAY(name) LONG WINAPI D3DKMT##name(void *request) \
     { return request ? (LONG)0xc00000bb : (LONG)0xc000000d; }
-#if __has_include("gdi32-warp-dc.h")
 #include "gdi32-warp-dc.h"
-#else
-NO_WARP_DISPLAY(CreateDCFromMemory)
-NO_WARP_DISPLAY(DestroyDCFromMemory)
-#endif
 NO_WARP_DISPLAY(SetVidPnSourceOwner1)
 NO_WARP_DISPLAY(CheckMonitorPowerState)
 NO_WARP_DISPLAY(CheckSharedResourceAccess)
