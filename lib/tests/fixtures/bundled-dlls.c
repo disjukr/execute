@@ -277,6 +277,20 @@ static void check_wine_imports(void)
     check_idn();
     check_wnf_subscriptions();
     check_ui_settings(FALSE);
+    BOOL (WINAPI *query_image)(HANDLE,DWORD,WCHAR *,DWORD *)=
+        (void *)GetProcAddress(base,"QueryFullProcessImageNameW");
+    WCHAR image[MAX_PATH],expected_image[MAX_PATH];
+    DWORD chars=GetModuleFileNameW(NULL,expected_image,MAX_PATH),capacity=chars;
+    image[0]='!';
+    if (!query_image || !chars || chars>=MAX_PATH ||
+        query_image(GetCurrentProcess(),0,image,&capacity) ||
+        GetLastError()!=ERROR_INSUFFICIENT_BUFFER || capacity!=chars || image[0]!='!')
+        ExitProcess(201);
+    ++capacity;
+    if (!query_image(GetCurrentProcess(),0,image,&capacity) || capacity!=chars)
+        ExitProcess(202);
+    for (DWORD i=0;i<=chars;++i)
+        if (image[i]!=expected_image[i]) ExitProcess(203);
     WCHAR mapped[32];
     int (WINAPI *compare_w)(LCID,DWORD,LPCWSTR,int,LPCWSTR,int)=(void *)GetProcAddress(base,"CompareStringW");
     if (!compare_w || compare_w(0x409,NORM_IGNORECASE,L"Az",-1,L"aZ",-1)!=CSTR_EQUAL ||

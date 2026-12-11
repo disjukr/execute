@@ -192,6 +192,38 @@ static void guest_query_ui_language(LANGID *language)
     *language = LANGIDFROMLCID(EXECUTE_DEFAULT_LCID);
 }
 
+/* Wine kernelbase/debug.c, QueryFullProcessImageNameW. The guest PEB
+ * already holds the process image string. There is no NT device map or
+ * cross-process PEB reader in the guest. */
+BOOL WINAPI QueryFullProcessImageNameW(HANDLE process,DWORD flags,WCHAR *name,DWORD *size)
+{
+    if (process!=GetCurrentProcess()) {
+        DWORD id=GetProcessId(process);
+        if (!id) return FALSE;
+        if (id!=GetCurrentProcessId()) {
+            SetLastError(ERROR_NOT_SUPPORTED);
+            return FALSE;
+        }
+    }
+    const UNICODE_STRING *result=&NtCurrentTeb()->Peb->ProcessParameters->ImagePathName;
+    if (flags & PROCESS_NAME_NATIVE) {
+        SetLastError(ERROR_NO_SUCH_DEVICE);
+        return FALSE;
+    }
+    if (!size || !name) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (result->Length/sizeof(WCHAR)+1>*size) {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
+    *size=result->Length/sizeof(WCHAR);
+    registry_copy(name,result->Buffer,result->Length);
+    name[*size]=0;
+    return TRUE;
+}
+
 DWORD WINAPI K32GetModuleFileNameExW(HANDLE process,HMODULE module,WCHAR *output,DWORD size)
 {
     if (!size) return 0;
