@@ -121,6 +121,9 @@ C_ASSERT(ACTIVATION_CONTEXT_SECTION_WINRT_ACTIVATABLE_CLASSES==12);
  * One slot shared across guest threads, freed with the process. */
 static volatile LONG apartment_slot=-1;
 static volatile LONG main_sta_tid;
+#if !defined(EXECUTE_WINRT_APARTMENT_FIXTURE) && !defined(EXECUTE_WINRT_PACKAGE_CATALOG)
+static void clear_guest_context(void);
+#endif
 
 static HRESULT enter_explicit_apartment(RO_INIT_TYPE mode)
 {
@@ -147,8 +150,11 @@ static void leave_explicit_apartment(void)
     LONG slot=InterlockedCompareExchange(&apartment_slot,-1,-1);
     if (slot==-1) return;
     uintptr_t state=(uintptr_t)TlsGetValue(slot);
-    if (state && TlsSetValue(slot,(void *)(state>=4 ? state-2 : 0)) && state==2)
-        InterlockedCompareExchange(&main_sta_tid,0,GetCurrentThreadId());
+    if (!state || !TlsSetValue(slot,(void *)(state>=4 ? state-2 : 0)) || state>=4) return;
+    if (state==2) InterlockedCompareExchange(&main_sta_tid,0,GetCurrentThreadId());
+#if !defined(EXECUTE_WINRT_APARTMENT_FIXTURE) && !defined(EXECUTE_WINRT_PACKAGE_CATALOG)
+    clear_guest_context();
+#endif
 }
 
 static uintptr_t explicit_apartment_state(void)
@@ -160,6 +166,8 @@ static uintptr_t explicit_apartment_state(void)
 #if !defined(EXECUTE_WINRT_APARTMENT_FIXTURE) && !defined(EXECUTE_WINRT_PACKAGE_CATALOG)
 #include "inproc-activation.h"
 #include "agile-reference.h"
+#include "com-context.h"
+#include "ole-clipboard.h"
 #endif
 
 /* Wine's non-STA wait delegates to the kernel wait and translates its

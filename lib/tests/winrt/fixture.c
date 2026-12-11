@@ -4,6 +4,7 @@
 #include <roapi.h>
 #include <winstring.h>
 #include <objbase.h>
+#include <ctxtcall.h>
 #include <oleauto.h>
 #include <stdint.h>
 #include "../../wine/winrt/restricted-error-abi.h"
@@ -31,6 +32,29 @@ static ULONG WINAPI language_test_add(IUnknown *object) { return ++language_refs
 static ULONG WINAPI language_test_drop(IUnknown *object) { return --language_refs; }
 static IUnknownVtbl language_test_vtbl={language_test_query,language_test_add,language_test_drop};
 static IUnknown language_test_object={&language_test_vtbl};
+
+static HRESULT WINAPI test_context_callback(ComCallData *call)
+{
+    ++*(unsigned *)call->pUserDefined;
+    return S_FALSE;
+}
+
+static void test_com_context(void)
+{
+    static const IID callback_id={0x1da,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+    HMODULE ole=GetModuleHandleW(L"ole32.dll");
+    HRESULT (WINAPI *get)(REFIID,void **)=(void *)GetProcAddress(ole,"CoGetObjectContext");
+    HRESULT (WINAPI *register_filter)(IMessageFilter *,IMessageFilter **)=(void *)GetProcAddress(ole,"CoRegisterMessageFilter");
+    IContextCallback *context=NULL;
+    check(get && get(&callback_id,(void **)&context)==S_OK && context,187);
+    unsigned calls=0;
+    ComCallData call={.pUserDefined=&calls};
+    check(IContextCallback_ContextCallback(context,test_context_callback,&call,&callback_id,0,NULL)==S_FALSE &&
+        calls==1,188);
+    IContextCallback_Release(context);
+    IMessageFilter *previous=(void *)1;
+    check(register_filter && register_filter(NULL,&previous)==S_OK && !previous,189);
+}
 
 static void restricted_error_test(void)
 {
@@ -361,6 +385,7 @@ void start(void)
     check(apartment_type(&apartment,&qualifier)==S_OK && apartment==APTTYPE_MAINSTA &&
         qualifier==APTTYPEQUALIFIER_NONE,178);
     check(RoInitialize(RO_INIT_SINGLETHREADED)==S_FALSE,4);
+    test_com_context();
     check(RoInitialize(RO_INIT_MULTITHREADED)==RPC_E_CHANGED_MODE,5);
     hstring_self_test();
     restricted_error_test();
