@@ -117,7 +117,8 @@ static HRESULT WINAPI d3d_device_CreateTexture2D(ID3D11Device *iface,const D3D11
         if (!desc->Width || !desc->Height || desc->BindFlags || !desc->CPUAccessFlags || initial ||
             !desc->SampleDesc.Count || !desc->ArraySize) return E_INVALIDARG;
         if (desc->Width>128 || desc->Height>128 || desc->MipLevels!=1 || desc->ArraySize!=1 ||
-            desc->Format!=DXGI_FORMAT_B8G8R8A8_UNORM || desc->SampleDesc.Count!=1 || desc->SampleDesc.Quality ||
+            (desc->Format!=DXGI_FORMAT_B8G8R8A8_UNORM && desc->Format!=DXGI_FORMAT_R8G8B8A8_UNORM) ||
+            desc->SampleDesc.Count!=1 || desc->SampleDesc.Quality ||
             desc->MiscFlags || desc->CPUAccessFlags!=D3D11_CPU_ACCESS_READ) return DXGI_ERROR_UNSUPPORTED;
         if (!out) return S_FALSE;
         const DXGI_SURFACE_DESC native_desc={desc->Width,desc->Height,desc->Format,desc->SampleDesc};
@@ -169,8 +170,8 @@ static BOOL retain_copy_surface_locked(struct browser_surface *surface)
 #endif
 }
 
-/* Only the two distinct live, single-subresource BGRA8 render targets
- * issued by this fixture. Invalid void calls do not change either resource.
+/* Copy between distinct, compatible single-subresource resources from
+ * this fixture. Invalid void calls do not change either resource.
  * Look up issued COM pointers without dereferencing foreign interfaces. */
 struct fixture_copy_region { UINT src_x,src_y,width,height,dst_x,dst_y; };
 _Static_assert(sizeof(struct fixture_copy_region)==24,"test graphics v2 copy box");
@@ -190,7 +191,7 @@ static void d3d_context_copy(ID3D11DeviceContext *iface,ID3D11Resource *destinat
             if (source==(ID3D11Resource *)&s->texture_iface) src=s;
             if (destination==(ID3D11Resource *)&s->texture_iface) dst=s;
         }
-    if (!src || !dst || src->readback || (dst->readback && !full_resource) || (full_resource &&
+    if (!src || !dst || src->desc.Format!=dst->desc.Format || src->readback || (dst->readback && !full_resource) || (full_resource &&
         (src->desc.Width!=dst->desc.Width || src->desc.Height!=dst->desc.Height)) ||
         !retain_copy_surface_locked(src))
     {

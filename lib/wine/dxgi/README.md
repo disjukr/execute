@@ -247,9 +247,10 @@ back to another backend; that must not be exposed as browser WARP.
 Even the minimum [feature level 9_1] needs runtime conformance coverage
 across typed usage and format combinations, shader and input layouts,
 buffer and resource bindings, fixed depth/blend/raster state and samplers.
-The private RTV fixture supports allocation, clear and GPU copy of
-single-mip, single-sample BGRA8 render targets up to 2048 by 2048.
-CPU uploads, readback and presentation still use the 128-by-128 path.
+The private RTV fixture supports allocation, clear and same-format GPU copy of
+single-mip, single-sample BGRA8 and RGBA8 render targets up to 2048 by 2048.
+CPU uploads and readback use the 128-by-128 path. The fixture's presentation
+and draw pipeline still uses BGRA8.
 
 [SDK removal contract]: https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11device-getdeviceremovedreason
 [feature level 9_1]: https://learn.microsoft.com/en-us/windows/win32/direct3d11/overviews-direct3d-11-devices-downlevel-intro

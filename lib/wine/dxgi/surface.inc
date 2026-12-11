@@ -327,7 +327,9 @@ static HRESULT create_surface_texture(IDXGIDevice *iface,const DXGI_SURFACE_DESC
         return E_OUTOFMEMORY;
     }
     const UINT resource=gfx_call((struct gfx_request){.command=readback ? GFX_ALLOCATE_READBACK :
-        render_target ? GFX_ALLOCATE_TARGET : GFX_ALLOCATE,.width=desc->Width,.height=desc->Height});
+        render_target ? GFX_ALLOCATE_TARGET : GFX_ALLOCATE,.width=desc->Width,.height=desc->Height,
+        /* Allocation carries a typed color selector in the pitch word. */
+        .pitch=desc->Format==DXGI_FORMAT_R8G8B8A8_UNORM ? DXGI_FORMAT_R8G8B8A8_UNORM : 0});
     if (!resource || resource>0x7fffffffu)
     {
         heap_free(surface->staging);

@@ -969,6 +969,38 @@ static void finish_readback(ID3D11Texture2D *stage,ID3D11DeviceContext *context)
     require(d3d->Release()==1 && device->Release()==0,342);
     ExitProcess(42);
 }
+
+static void test_rgba_readback(ID3D11DeviceContext *context,ID3D11Texture2D *bgra_stage)
+{
+    D3D11_TEXTURE2D_DESC desc=target_desc();
+    desc.Width=3;
+    desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
+    ID3D11Texture2D *target,*stage;
+    require(d3d->CreateTexture2D(&desc,nullptr,&target)==S_OK && target,457);
+    desc.Usage=D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    desc.BindFlags=0;
+    require(d3d->CreateTexture2D(&desc,nullptr,&stage)==S_OK && stage,458);
+    D3D11_RENDER_TARGET_VIEW_DESC wrong={DXGI_FORMAT_B8G8R8A8_UNORM,D3D11_RTV_DIMENSION_TEXTURE2D,{0}};
+    ID3D11RenderTargetView *view=(ID3D11RenderTargetView *)1;
+    require(d3d->CreateRenderTargetView(target,&wrong,&view)==E_INVALIDARG && !view,459);
+    require(d3d->CreateRenderTargetView(target,nullptr,&view)==S_OK && view,460);
+    view->GetDesc(&wrong);
+    require(wrong.Format==DXGI_FORMAT_R8G8B8A8_UNORM,461);
+    const FLOAT red[4]={1,0,0,1};
+    context->ClearRenderTargetView(view,red);
+    context->CopyResource(bgra_stage,target);
+    context->CopyResource(stage,target);
+    D3D11_MAPPED_SUBRESOURCE map={};
+    require(context->Map(stage,0,D3D11_MAP_READ,0,&map)==S_OK && map.RowPitch==12 && map.DepthPitch==24,462);
+    const BYTE *pixels=(const BYTE *)map.pData;
+    for (UINT i=0;i<6;++i)
+        require(pixels[i*4]==255 && !pixels[i*4+1] && !pixels[i*4+2] && pixels[i*4+3]==255,463);
+    context->Unmap(stage,0);
+    require(view->Release()==0 && target->Release()==0 && stage->Release()==0,464);
+    _cputs("RGBA8 render target bytes verified\n");
+}
+
 static void test_readback(WCHAR mode)
 {
     auto rd=typed_desc();
@@ -984,7 +1016,7 @@ static void test_readback(WCHAR mode)
     require(d3d->CreateTexture2D(&rd,nullptr,nullptr)==S_FALSE &&
         d3d->CreateTexture2D(&rd,nullptr,&stage)==S_OK && stage,344);
     auto bad=rd;
-    bad.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
+    bad.Format=DXGI_FORMAT_A8_UNORM;
     ID3D11Texture2D *wrong=(ID3D11Texture2D *)1;
     require(d3d->CreateTexture2D(&bad,nullptr,&wrong)==DXGI_ERROR_UNSUPPORTED && !wrong,345);
     bad=rd; bad.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
@@ -1064,6 +1096,7 @@ static void test_readback(WCHAR mode)
     pixels=(const UINT *)map.pData;
     for (UINT i=0;i<6;++i) require(pixels[i]==0xff00ffff,369);
     context->Unmap(stage,0);
+    test_rgba_readback(context,stage);
     UINT scratch[7]={};
     auto stale=raw;
     stale.address=reinterpret_cast<UINT_PTR>(scratch);
