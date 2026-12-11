@@ -1,7 +1,9 @@
 static HWND queue_probe_window;
 static int queue_callback_count;
+static int queue_notify_count;
 static LRESULT CALLBACK queue_probe_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
+    if (msg==WM_APP+1 && w==37 && l==-42) queue_notify_count++;
     if (msg==WM_APP) return w+(LRESULT)l;
     return DefWindowProcW(hwnd,msg,w,l);
 }
@@ -34,5 +36,9 @@ static void check_user32_message_queue(void)
     queue_probe_window=CreateWindowExW(0,cls.lpszClassName,L"",WS_POPUP,5,5,80,60,NULL,NULL,NULL,NULL);
     if (!queue_probe_window || !SendMessageCallbackW(queue_probe_window,WM_APP,601,99,queue_probe_reply,0x12345678) ||
         queue_callback_count!=1 || SendMessageCallbackW(queue_probe_window,WM_SETTEXT,0,(LPARAM)L"ignored",queue_probe_reply,0) ||
-        GetLastError()!=ERROR_MESSAGE_SYNC_ONLY || !DestroyWindow(queue_probe_window)) ExitProcess(68);
+        GetLastError()!=ERROR_MESSAGE_SYNC_ONLY) ExitProcess(68);
+    if (!SendMessageCallbackW(queue_probe_window,WM_APP+1,37,-42,NULL,1) || queue_notify_count ||
+        !(HIWORD(GetQueueStatus(QS_SENDMESSAGE))&QS_SENDMESSAGE) ||
+        PeekMessageW(&message,NULL,WM_APP,WM_APP,PM_NOREMOVE) || queue_notify_count!=1 ||
+        HIWORD(GetQueueStatus(QS_SENDMESSAGE)) || !DestroyWindow(queue_probe_window)) ExitProcess(69);
 }

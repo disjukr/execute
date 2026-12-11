@@ -2021,6 +2021,7 @@ static unsigned read_message(unsigned tid,unsigned flags,unsigned hwnd,unsigned 
             result[7]=winevent_reply.hook_proc; result[8]=winevent_reply.hook_proc>>32;
             return 2;
         }
+        if (reply.type==MSG_NOTIFY) kind=4;
         if (reply.type!=MSG_HARDWARE) break;
         /* Hardware already enqueued against an owner before modal entry can
          * never be returned to its now-disabled HWND, even from a PM_NOREMOVE
@@ -2119,6 +2120,18 @@ EXPORT("peekGuestMessage") unsigned peek_guest_message(unsigned tid,unsigned hwn
 {
     return read_message(tid,flags,hwnd,first,last,true);
 }
+EXPORT("notifyGuestWindow") unsigned notify_guest_window(unsigned tid,unsigned hwnd,unsigned message,uint64_t wparam,uint64_t lparam)
+{
+    current=get_ptid_entry(tid);
+    if (!current) return ERROR_INVALID_THREAD_ID;
+    struct window *window=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (!window || !window->thread) return ERROR_INVALID_WINDOW_HANDLE;
+    if (window->thread->process!=current->process) return ERROR_ACCESS_DENIED;
+    clear_error();
+    send_notify_message(hwnd,message,wparam,lparam);
+    return get_error();
+}
+
 EXPORT("postGuestMessage") unsigned post_guest_message(unsigned tid,unsigned hwnd,unsigned message,uint64_t wparam,uint64_t lparam)
 {
     current=get_ptid_entry(tid);

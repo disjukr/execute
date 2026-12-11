@@ -1682,7 +1682,10 @@ static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT fl
         if (!received) return FALSE;
         /* Wine processes WinEvents like sent messages, even in a filtered
          * PM_NOREMOVE peek. The ordinary caller never observes a WinEvent MSG. */
-        if (received==2) {
+        if (received==4) {
+            SendMessageW((HWND)(UINT_PTR)result[1],result[0],
+                         (UINT64)result[4]<<32|result[2],(UINT64)result[5]<<32|result[3]);
+        } else if (received==2) {
             WINEVENTPROC proc=(WINEVENTPROC)((UINT64)result[8]<<32|result[7]);
             proc((HWINEVENTHOOK)(UINT_PTR)result[6],result[1],(HWND)(UINT_PTR)result[0],
                 (LONG)result[2],(LONG)result[3],result[4],result[5]);
@@ -1930,9 +1933,17 @@ BOOL WINAPI SendMessageCallbackW(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam,
         SetLastError(ERROR_MESSAGE_SYNC_ONLY);
         return FALSE;
     }
-    if (hwnd==HWND_BROADCAST || hwnd==(HWND)(LONG_PTR)-1 || (!callback && data==1)) {
+    if (hwnd==HWND_BROADCAST || hwnd==(HWND)(LONG_PTR)-1) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
+    }
+    /* Wine queues this callback form even on the destination's own thread. */
+    if (!callback && (data==1 || GetWindowThreadProcessId(hwnd,NULL)!=GetCurrentThreadId())) {
+        unsigned args[]={msg,(unsigned)wparam,(unsigned)((UINT64)wparam>>32),
+            (unsigned)lparam,(unsigned)((UINT64)lparam>>32)};
+        unsigned error=GuiRequest(hwnd,GUI_GUEST_MESSAGE,GUEST_MESSAGE_NOTIFY,args);
+        if (error) SetLastError(error>=0xc0000000 ? RtlNtStatusToDosError(error) : error);
+        return !error;
     }
     if (!caption_target(hwnd,&proc,&ansi,TRUE)) return FALSE;
     if (ansi) {
