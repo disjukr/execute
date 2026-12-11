@@ -15,6 +15,7 @@ try {
     : location.search === '?char-upper' ? 'user32-char-upper.exe'
     : location.search === '?kernel32-fls' ? 'kernel32-fls.exe'
     : location.search === '?kernelbase-error-mode' ? 'api-set-error-mode.exe'
+    : location.search === '?file-section' ? 'file-section.exe'
     : location.search === '?gdi-region' ? 'gdi-region-window.exe'
     : location.search === '?gdi-font' ? 'gdi-logical-font.exe'
     : location.search === '?gdi-font-metrics' ? 'gdi-font-metrics.exe'
@@ -50,6 +51,10 @@ try {
   const errorModeFixture = name === 'api-set-error-mode.exe';
   if (errorModeFixture)
     files['kernelbase.dll'] = new Uint8Array(await (await fetch(new URL('kernelbase.dll', baseURL))).arrayBuffer());
+  if (name === 'file-section.exe') {
+    files['kernelbase.dll'] = new Uint8Array(await (await fetch(new URL('kernelbase.dll', baseURL))).arrayBuffer());
+    files[directory+'section-source.bin']=Uint8Array.from({length:70001},(_,i)=>i*7+3);
+  }
   if (name === 'family.exe') await Promise.all(['kernelbase.dll','sechost.dll','version.dll'].map(async name => {
     files[name]=new Uint8Array(await (await fetch(new URL(name,baseURL))).arrayBuffer());
   }));

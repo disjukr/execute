@@ -409,8 +409,13 @@ uint32_t close_guest_query_token(uint64_t handle)
     end_mapping();
     return token ? STATUS_SUCCESS : STATUS_INVALID_HANDLE;
 }
-/* Anonymous committed sections are process-local. Their frames live until
- * both the creating handle and every mapped view have been released. */
+/* Committed sections are process-local. Their frames live until both the
+ * creating handle and every mapped view have been released. */
+__attribute__((import_module("browser"),import_name("fileInformation")))
+extern unsigned browser_file_information(unsigned handle,unsigned operation,uint64_t *value);
+__attribute__((import_module("browser"),import_name("fileReadSection")))
+extern unsigned browser_read_file_section(unsigned handle,void *frames,uint64_t length);
+
 struct guest_section {
     struct guest_section *next;
     uint64_t handle;
@@ -471,10 +476,11 @@ static struct guest_section *find_guest_section(uint64_t handle)
 uint32_t create_guest_section(uintptr_t output, uint32_t access, uintptr_t attributes,
                               uintptr_t maximum, uint32_t protect, uint32_t flags, uint64_t file)
 {
-    if (file || flags != SEC_COMMIT || (protect != PAGE_READONLY && protect != PAGE_READWRITE))
+    if (flags!=SEC_COMMIT || (protect!=PAGE_READONLY && (file || protect!=PAGE_READWRITE)))
         return STATUS_NOT_SUPPORTED;
     if (access & ~SECTION_ALL_ACCESS) return STATUS_ACCESS_DENIED;
-    if (!guest_can_access(output,8,WRITE) || !guest_can_access(maximum,8,READ)) return STATUS_ACCESS_VIOLATION;
+    if (!guest_can_access(output,8,WRITE) ||
+        ((!file || maximum) && !guest_can_access(maximum,8,READ))) return STATUS_ACCESS_VIOLATION;
     if (attributes) {
         OBJECT_ATTRIBUTES attr;
         if (!guest_can_access(attributes,sizeof(attr),READ)) return STATUS_ACCESS_VIOLATION;
@@ -483,8 +489,17 @@ uint32_t create_guest_section(uintptr_t output, uint32_t access, uintptr_t attri
         if (attr.RootDirectory || attr.ObjectName || attr.SecurityDescriptor || attr.SecurityQualityOfService ||
             (attr.Attributes & ~OBJ_INHERIT)) return STATUS_NOT_SUPPORTED;
     }
-    uint64_t length;
-    guest_read(&length,maximum,8);
+    uint64_t length=0;
+    if (maximum) guest_read(&length,maximum,8);
+    if (file) {
+        if ((file & ~GUEST_SECTION_MASK)!=UINT64_C(0x40000001)) return STATUS_INVALID_HANDLE;
+        uint64_t file_size;
+        NTSTATUS status=browser_file_information((unsigned)file,3,&file_size);
+        if (status) return status;
+        if (!length) length=file_size;
+        if (!length) return STATUS_MAPPED_FILE_SIZE_ZERO;
+        if (length>file_size) return STATUS_SECTION_TOO_BIG;
+    }
     if (!length || length>=VA_LIMIT) return STATUS_INVALID_PARAMETER;
     size_t size=ROUND_SIZE(0,length,page_mask);
     begin_mapping();
@@ -498,6 +513,22 @@ uint32_t create_guest_section(uintptr_t output, uint32_t access, uintptr_t attri
         if (section) vm_release_frames(section,PAGE);
         end_mapping();
         return STATUS_NO_MEMORY;
+    }
+    if (file) {
+        /* Host reads release the worker's reader lease. Keep the allocated
+         * frames private until the copy has succeeded and the writer can
+         * publish both the section handle and its output atomically. */
+        end_mapping();
+        NTSTATUS status=browser_read_file_section((unsigned)file,frames,length);
+        begin_mapping();
+        if (!status && !guest_can_access(output,8,WRITE)) status=STATUS_ACCESS_VIOLATION;
+        if (!status && section_serial>=(GUEST_SECTION_MASK>>2)) status=STATUS_NO_MEMORY;
+        if (status) {
+            vm_release_frames(frames,size);
+            vm_release_frames(section,PAGE);
+            end_mapping();
+            return status;
+        }
     }
     uint64_t handle=GUEST_SECTION_TAG | (++section_serial << 2);
     *section=(struct guest_section){guest_sections,handle,frames,size,1,access,protect};

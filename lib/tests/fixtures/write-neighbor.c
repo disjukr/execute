@@ -148,6 +148,16 @@ static const char *update(void)
     end.EndOfFile.QuadPart=4;
     if (!set_handle(f,FileEndOfFileInfo,&end,sizeof(end)) || !CloseHandle(f))
         return "Handle extend failed";
+    HANDLE source=CreateFileW(L"kernel-file-probe.tmp",GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    LARGE_INTEGER seek={.QuadPart=2},zero={0},position;
+    if (source==INVALID_HANDLE_VALUE || !SetFilePointerEx(source,seek,NULL,FILE_BEGIN))
+        return "Mapping source failed";
+    HANDLE section=CreateFileMappingW(source,NULL,PAGE_READONLY,0,0,NULL);
+    if (!section || !SetFilePointerEx(source,zero,&position,FILE_CURRENT) || position.QuadPart!=2 ||
+        !CloseHandle(source)) return "Read-only section failed";
+    const BYTE *map=MapViewOfFile(section,FILE_MAP_READ,0,0,0);
+    if (!map || !CloseHandle(section) || map[0]!=data[0] || map[1]!=data[1] ||
+        map[2] || map[3] || !UnmapViewOfFile(map)) return "Mapped file contents failed";
     WIN32_FIND_DATAW found;
     HANDLE ex=find_ex(L"kernel-file-probe.tmp",FindExInfoBasic,&found,FindExSearchNameMatch,NULL,FIND_FIRST_EX_LARGE_FETCH);
     if (!find_close || ex==INVALID_HANDLE_VALUE || found.nFileSizeLow!=4 || !find_close(ex) ||

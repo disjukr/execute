@@ -17,7 +17,7 @@ type Request =
       share: number;
       mode: number;
     }
-  | { op: "fileBeginRead"; handle: number; count: number }
+  | { op: "fileBeginRead"; handle: number; count: number; offset?: number }
   | { op: "fileWrite"; handle: number; bytes: Uint8Array }
   | { op: "fileClose"; handle: number }
   | { op: "fileGetPosition"; handle: number }
@@ -329,14 +329,17 @@ export function guestFiles(fs: ExecuteFileSystem) {
           return { status: 0 };
         }
         if (q.op === "fileBeginRead") {
-          const end = file.offset + q.count;
+          const start = q.offset ?? file.offset;
+          if (!Number.isSafeInteger(start) || start < 0 || q.count !== (q.count >>> 0))
+            return { status: INVALID_PARAMETER };
+          const end = start + q.count;
           const chunk =
             contents instanceof Blob
               ? new Uint8Array(
-                  await contents.slice(file.offset, end).arrayBuffer(),
+                  await contents.slice(start, end).arrayBuffer(),
                 )
-              : new Uint8Array(contents.subarray(file.offset, end));
-          file.offset += chunk.length;
+              : new Uint8Array(contents.subarray(start, end));
+          if (q.offset === undefined) file.offset += chunk.length;
           return { status: 0, bytes: chunk };
         }
         if (!q.bytes.length) return { status: 0, values: [0] };

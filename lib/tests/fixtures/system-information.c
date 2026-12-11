@@ -517,7 +517,7 @@ unsigned start(void)
         NtUnmapViewOfSection(current,read_view)!=0xc0000019) return 64;
     if (NtCreateSection(&shared_section,4,0,&shared_section_size,2,0x08000000,0) ||
         NtMapViewOfSection(shared_section,current,&closed_view,0,0,0,&closed_size,2,0,4)!=0xc0000022 ||
-        NtClose(shared_section) || NtCreateSection(&shared_section,4,0,&shared_section_size,2,0x08000000,(void *)1)!=0xc00000bb)
+        NtClose(shared_section) || NtCreateSection(&shared_section,4,0,&shared_section_size,2,0x08000000,(void *)1)!=0xc0000008)
         return 65;
     void *duplicated=0;
     if (NtDuplicateObject(current,current,current,&duplicated,0x00100000,2,0) ||
