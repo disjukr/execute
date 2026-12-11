@@ -60,6 +60,7 @@ BOOL WINAPI SetCurrentDirectoryW(LPCWSTR input)
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 #include "kernelbase-exact-find.h"
 #include "kernelbase-restart.h"
+#include "kernelbase-console.h"
 
 __declspec(dllimport) NTSTATUS WINAPI LdrUnloadDll(HMODULE);
 
@@ -211,6 +212,12 @@ BOOLEAN WINAPI CreateSymbolicLinkW(LPCWSTR link,LPCWSTR target,DWORD flags)
 
 DWORD WINAPI GetFileType(HANDLE file)
 {
+    if (is_console_output(file)) {
+        DWORD status=GuiRequest(NULL,GUI_CONSOLE_OUTPUT,(ULONG_PTR)file,NULL);
+        if (!status || status==ERROR_ACCESS_DENIED) return FILE_TYPE_CHAR;
+        SetLastError(status);
+        return FILE_TYPE_UNKNOWN;
+    }
     FILE_STANDARD_INFO info;
     return GetFileInformationByHandleEx(file,FileStandardInfo,&info,sizeof(info))
         ? FILE_TYPE_DISK : FILE_TYPE_UNKNOWN;

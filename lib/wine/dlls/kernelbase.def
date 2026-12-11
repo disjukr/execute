@@ -299,6 +299,9 @@ SetProcessPreferredUILanguages @311
 GetProcessPreferredUILanguages @312
 GetUserPreferredUILanguages @313
 GetUserDefaultLocaleName @314
+GetConsoleMode @305
+GetConsoleOutputCP @306
+WriteConsoleW @307
 SwitchToThread @300
 RaiseFailFastException @301
 PackageFamilyNameFromFullName @302

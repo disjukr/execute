@@ -841,13 +841,19 @@ __attribute__((import_module("browser"),import_name("fileWrite"))) int file_writ
 __attribute__((import_module("browser"),import_name("fileRead"))) int file_read(unsigned handle,uint64_t dest,unsigned count,uint64_t bytes_read);
 __attribute__((import_module("browser"),import_name("fileClose"))) int file_close(unsigned handle);
 
+static int guest_file_or_console(uint64_t handle)
+{
+    return handle<=UINT32_MAX && ((handle & 0xc0000003u)==0x40000001u ||
+                                 (handle & 0xe0000003u)==0x40000003u);
+}
+
 static uint32_t native_close_handle(uint64_t handle)
 {
     if (is_registry_handle(handle)) return close_native_registry_key(handle & GUEST_REGISTRY_ID_MASK);
     if ((handle & ~GUEST_SECTION_MASK)==GUEST_SECTION_TAG) return close_guest_section(handle);
     if ((handle & ~GUEST_TOKEN_MASK)==GUEST_TOKEN_TAG) return close_guest_query_token(handle);
     if (handle>UINT32_MAX) return 0xc0000008;
-    if ((handle & 0xc0000003u)==0x40000001u) return file_close(handle) ? 0xc0000008 : 0;
+    if (guest_file_or_console(handle)) return file_close(handle) ? 0xc0000008 : 0;
     return process_call(RPC_NATIVE_OBJECT_CLOSE,handle,0,0,0,0);
 }
 
@@ -2753,7 +2759,7 @@ static int step(int single_slice) {
         break;
     }
     case CLOSE_HANDLE:
-        if ((regs.gpr[1] & 0xc0000003u)==0x40000001u) {
+        if (guest_file_or_console(regs.gpr[1])) {
             int error=file_close(regs.gpr[1]);
             if(error) set_error(error);
             regs.gpr[0]=!error;

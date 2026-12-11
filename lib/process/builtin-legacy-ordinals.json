@@ -287,7 +287,10 @@
     ["RaiseFailFastException","kernelbase.RaiseFailFastException"],
     ["PackageFamilyNameFromFullName","kernelbase.PackageFamilyNameFromFullName"],
     ["PackageIdFromFullName","kernelbase.PackageIdFromFullName"],
-    ["GetCurrentPackageFamilyName","kernelbase.GetCurrentPackageFamilyName"]
+    ["GetCurrentPackageFamilyName","kernelbase.GetCurrentPackageFamilyName"],
+    ["GetConsoleMode","kernelbase.GetConsoleMode"],
+    ["GetConsoleOutputCP","kernelbase.GetConsoleOutputCP"],
+    ["WriteConsoleW","kernelbase.WriteConsoleW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
