@@ -350,6 +350,13 @@ EXPORT("liveThread") int live_thread(unsigned pid, unsigned tid)
     return thread && thread->obj.ops == &thread_ops && thread->process->id == pid && thread->state == RUNNING;
 }
 
+EXPORT("accountThreadTime") void account_thread_time(unsigned tid, unsigned low, unsigned high)
+{
+    struct thread *thread=get_ptid_entry(tid);
+    if (thread && thread->obj.ops==&thread_ops)
+        thread->guest_user_time=((uint64_t)high << 32) | low;
+}
+
 EXPORT("retainRegistryEvent") unsigned retain_registry_event(unsigned tid,unsigned handle)
 {
     current=get_ptid_entry(tid);
@@ -757,6 +764,20 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         if (!target) return get_error();
         result[0]=target->machine==native_machine ? IMAGE_FILE_MACHINE_UNKNOWN : target->machine;
         result[1]=native_machine;
+        release_object(target);
+        break;
+    }
+    case RPC_THREAD_TIMES: {
+        struct thread *target=get_thread_from_handle(handle,THREAD_QUERY_LIMITED_INFORMATION);
+        if (!target) return get_error();
+        result[0]=(unsigned)target->creation_time;
+        result[1]=(uint64_t)target->creation_time >> 32;
+        result[2]=(unsigned)target->exit_time;
+        result[3]=(uint64_t)target->exit_time >> 32;
+        result[4]=get_thread_id(target);
+        result[5]=get_process_id(target->process);
+        result[6]=(unsigned)target->guest_user_time;
+        result[7]=(uint64_t)target->guest_user_time >> 32;
         release_object(target);
         break;
     }

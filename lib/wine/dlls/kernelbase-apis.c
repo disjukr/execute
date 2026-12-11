@@ -18,6 +18,7 @@
 #include <stdarg.h>
 #include "../../process/layout.h"
 #include "../../process/registry-handle.h"
+#include "../../process/process-services.h"
 #undef __fastfail
 
 #define DECLSPEC_HOTPATCH
@@ -101,7 +102,7 @@ static BOOL set_ntstatus(NTSTATUS status)
     return !status;
 }
 
-static void guest_system_time_to_local(const LARGE_INTEGER *system, LARGE_INTEGER *local)
+static LONGLONG guest_time_zone_bias(void)
 {
     /* Wine's conversion subtracts the active bias. The compact guest keeps
      * its own UTC zone in shared data and does not consult the desktop zone. */
@@ -113,7 +114,34 @@ static void guest_system_time_to_local(const LARGE_INTEGER *system, LARGE_INTEGE
         high = bias->High1Time;
         low = bias->LowPart;
     } while (bias->High2Time != high);
-    local->QuadPart = system->QuadPart - (LONGLONG)(((ULONGLONG)(ULONG)high << 32) | low);
+    return (LONGLONG)(((ULONGLONG)(ULONG)high << 32) | low);
+}
+
+static void guest_system_time_to_local(const LARGE_INTEGER *system, LARGE_INTEGER *local)
+{
+    local->QuadPart=system->QuadPart-guest_time_zone_bias();
+}
+
+DWORD WINAPI GetDynamicTimeZoneInformation(DYNAMIC_TIME_ZONE_INFORMATION *info)
+{
+    if (!info) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return TIME_ZONE_ID_INVALID;
+    }
+    DYNAMIC_TIME_ZONE_INFORMATION utc={0};
+    utc.Bias=guest_time_zone_bias()/600000000;
+    guest_version_wide_copy(utc.StandardName,L"Coordinated Universal Time");
+    guest_version_wide_copy(utc.DaylightName,L"Coordinated Universal Time");
+    guest_version_wide_copy(utc.TimeZoneKeyName,L"UTC");
+    registry_copy(info,&utc,sizeof(utc));
+    return TIME_ZONE_ID_UNKNOWN;
+}
+
+unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
+static NTSTATUS guest_query_thread_times(HANDLE thread,KERNEL_USER_TIMES *times)
+{
+    if ((ULONG_PTR)thread>MAXDWORD && thread!=GetCurrentThread()) return STATUS_INVALID_HANDLE;
+    return GuiRequest((HWND)thread,GUI_THREAD_TIMES,0,(unsigned *)times);
 }
 
 static void guest_query_ui_language(LANGID *language)

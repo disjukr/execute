@@ -397,7 +397,9 @@
     ["GetCurrentPackageInfo2","kernelbase.GetCurrentPackageInfo2"],
     ["CreateThreadpoolCleanupGroup","kernelbase.CreateThreadpoolCleanupGroup"],
     ["CloseThreadpoolCleanupGroupMembers","kernelbase.CloseThreadpoolCleanupGroupMembers"],
-    ["CloseThreadpoolCleanupGroup","kernelbase.CloseThreadpoolCleanupGroup"]
+    ["CloseThreadpoolCleanupGroup","kernelbase.CloseThreadpoolCleanupGroup"],
+    ["GetDynamicTimeZoneInformation","kernelbase.GetDynamicTimeZoneInformation"],
+    ["GetThreadTimes","kernelbase.GetThreadTimes"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

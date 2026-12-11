@@ -390,3 +390,5 @@ RegNotifyChangeKeyValue=execute_RegNotifyChangeKeyValue @403
 CreateThreadpoolCleanupGroup @399
 CloseThreadpoolCleanupGroupMembers @400
 CloseThreadpoolCleanupGroup @401
+GetDynamicTimeZoneInformation @404
+GetThreadTimes @405
