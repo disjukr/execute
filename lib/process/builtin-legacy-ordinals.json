@@ -809,7 +809,12 @@
     ["NtDuplicateToken","code"],
     ["NtPrivilegeCheck","code"],
     ["RtlQueryWnfStateData","code"],
-    ["RtlQueryWnfStateDataWithExplicitScope","code"]
+    ["RtlQueryWnfStateDataWithExplicitScope","code"],
+    ["ZwCreateSection","code"],
+    ["ZwMapViewOfSection","code"],
+    ["ZwUnmapViewOfSection","code"],
+    ["ZwEnumerateValueKey","code"],
+    ["ZwQueryKey","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
