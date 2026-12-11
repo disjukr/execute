@@ -435,7 +435,9 @@
     ["SetCriticalSectionSpinCount","ntdll.RtlSetCriticalSectionSpinCount"],
     ["GetWriteWatch","kernelbase.GetWriteWatch"],
     ["ResetWriteWatch","kernelbase.ResetWriteWatch"],
-    ["TerminateProcessOnMemoryExhaustion","kernelbase.TerminateProcessOnMemoryExhaustion"]
+    ["TerminateProcessOnMemoryExhaustion","kernelbase.TerminateProcessOnMemoryExhaustion"],
+    ["WerRegisterMemoryBlock","kernelbase.WerRegisterMemoryBlock"],
+    ["WerUnregisterMemoryBlock","kernelbase.WerUnregisterMemoryBlock"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

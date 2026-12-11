@@ -333,6 +333,12 @@ static void check_wine_imports(void)
         QueryDepthSList(&list)!=2 || InterlockedPopEntrySList(&list)!=&second ||
         InterlockedPopEntrySList(&list)!=&first || QueryDepthSList(&list)) ExitProcess(69);
     HMODULE base=GetModuleHandleW(L"kernelbase.dll"), kernel32=GetModuleHandleW(L"kernel32.dll");
+    /* Both aliases must reach Wine's no-collector implementation. */
+    HRESULT (WINAPI *wer_register)(void *,DWORD)=(void *)required(kernel32,"WerRegisterMemoryBlock");
+    HRESULT (WINAPI *wer_unregister)(void *)=(void *)required(kernel32,"WerUnregisterMemoryBlock");
+    if ((FARPROC)wer_register!=required(base,"WerRegisterMemoryBlock") ||
+        (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
+        wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_ui_languages(base);
     check_utf8_conversion();
     check_process_parameters();
