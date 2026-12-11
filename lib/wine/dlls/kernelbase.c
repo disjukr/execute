@@ -1,6 +1,7 @@
 #define _KERNEL32_
 #define DECLSPEC_HOTPATCH
 #include <windows.h>
+#include <winioctl.h>
 #include <ntstatus.h>
 #include <intrin.h>
 #include <limits.h>
@@ -185,6 +186,54 @@ BOOL WINAPI GetFileInformationByHandle(HANDLE file,BY_HANDLE_FILE_INFORMATION *i
     const DWORD status=GuiRequest(NULL,GUI_FILE_HANDLE_STAT,(ULONG_PTR)file,(unsigned *)info);
     if (status) SetLastError(status);
     return !status;
+}
+
+DWORD WINAPI GetFileType(HANDLE file)
+{
+    FILE_STANDARD_INFO info;
+    return GetFileInformationByHandleEx(file,FileStandardInfo,&info,sizeof(info))
+        ? FILE_TYPE_DISK : FILE_TYPE_UNKNOWN;
+}
+
+BOOL WINAPI FlushFileBuffers(HANDLE file)
+{
+    DWORD error=(ULONG_PTR)file>MAXDWORD ? ERROR_INVALID_HANDLE :
+        GuiRequest(NULL,GUI_FILE_FLUSH,(ULONG_PTR)file,NULL);
+    if (error) SetLastError(error);
+    return !error;
+}
+
+/* The scoped filesystem stores ordinary, uncompressed, non-sparse files. */
+BOOL WINAPI DeviceIoControl(HANDLE file,DWORD code,void *input,DWORD in_size,
+                            void *output,DWORD out_size,DWORD *returned,OVERLAPPED *overlapped)
+{
+    if (returned) *returned=0;
+    if (overlapped) { SetLastError(ERROR_NOT_SUPPORTED); return FALSE; }
+    FILE_STANDARD_INFO info;
+    if (!GetFileInformationByHandleEx(file,FileStandardInfo,&info,sizeof(info))) return FALSE;
+    switch (code) {
+    case FSCTL_GET_COMPRESSION:
+        if (!output || out_size<sizeof(USHORT)) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return FALSE; }
+        *(USHORT *)output=COMPRESSION_FORMAT_NONE;
+        if (returned) *returned=sizeof(USHORT);
+        return TRUE;
+    case FSCTL_QUERY_ALLOCATED_RANGES: {
+        FILE_ALLOCATED_RANGE_BUFFER *range=input, *result=output;
+        if (!input || in_size<sizeof(*range) || range->FileOffset.QuadPart<0 || range->Length.QuadPart<0) {
+            SetLastError(ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
+        LONGLONG start=range->FileOffset.QuadPart, length=range->Length.QuadPart;
+        if (!length || start>=info.EndOfFile.QuadPart) return TRUE;
+        if (!result || out_size<sizeof(*result)) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return FALSE; }
+        result->FileOffset.QuadPart=start;
+        result->Length.QuadPart=min(length,info.EndOfFile.QuadPart-start);
+        if (returned) *returned=sizeof(*result);
+        return TRUE;
+    }
+    case FSCTL_GET_REPARSE_POINT: SetLastError(ERROR_NOT_A_REPARSE_POINT); return FALSE;
+    default: SetLastError(ERROR_INVALID_FUNCTION); return FALSE;
+    }
 }
 
 /* Wine kernelbase/file.c copies ordinary data in 64 KiB blocks. The scoped

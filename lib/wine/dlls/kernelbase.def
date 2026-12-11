@@ -262,3 +262,6 @@ GetPackagePathByFullName @262
 GetCurrentPackagePath @263
 MoveFileExW @264
 RemoveDirectoryW @265
+DeviceIoControl @266
+GetFileType @267
+FlushFileBuffers @268

@@ -7,6 +7,7 @@ type Request =
   | { op: "fileRemoveDirectory"; path: string }
   | { op: "fileMove"; source: string; destination: string; replaceExisting: boolean }
   | { op: "fileHandleStat"; handle: number; buffer: SharedArrayBuffer }
+  | { op: "fileFlush"; handle: number }
   | {
       op: "fileOpen";
       path: string;
@@ -234,6 +235,9 @@ export function guestFiles(fs: ExecuteFileSystem) {
           };
         }
         if (!file || !handles.has(q.handle)) return { status: INVALID_HANDLE };
+        // Each write awaits the provider. This queued request waits for all
+        // earlier writes to the same path before it can complete.
+        if (q.op === "fileFlush") return {status:file.access & 2 ? 0 : ACCESS_DENIED};
         if (q.op === "fileHandleStat") {
           if (!(q.buffer instanceof SharedArrayBuffer) || q.buffer.byteLength!==52) return {status:INVALID_PARAMETER};
           const info=fs.stat ? await fs.stat(path,{temporary:true}) : undefined;

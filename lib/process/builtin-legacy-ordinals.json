@@ -245,7 +245,10 @@
     ["GetPackagePathByFullName","kernelbase.GetPackagePathByFullName"],
     ["GetCurrentPackagePath","kernelbase.GetCurrentPackagePath"],
     ["MoveFileExW","kernelbase.MoveFileExW"],
-    ["RemoveDirectoryW","kernelbase.RemoveDirectoryW"]
+    ["RemoveDirectoryW","kernelbase.RemoveDirectoryW"],
+    ["DeviceIoControl","kernelbase.DeviceIoControl"],
+    ["GetFileType","kernelbase.GetFileType"],
+    ["FlushFileBuffers","kernelbase.FlushFileBuffers"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
