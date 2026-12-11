@@ -304,3 +304,4 @@ RaiseFailFastException @301
 PackageFamilyNameFromFullName @302
 PackageIdFromFullName @303
 GetCurrentPackageFamilyName @304
+GetSystemMetadataPathForPackage @308

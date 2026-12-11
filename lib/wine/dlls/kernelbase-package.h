@@ -62,7 +62,7 @@ static BOOL valid_package_version(const WCHAR *start,const WCHAR *end)
     return FALSE;
 }
 
-static BOOL valid_full_package_name(const WCHAR *full_name)
+static BOOL valid_full_package_name(const WCHAR *full_name,BOOL allow_bundle_resource)
 {
     if (!full_name) return FALSE;
     const WCHAR *version=package_find(full_name,L'_');
@@ -72,7 +72,9 @@ static BOOL valid_full_package_name(const WCHAR *full_name)
     const WCHAR *resource=package_find(arch+1,L'_');
     if (!resource || resource==arch+1) return FALSE;
     const WCHAR *publisher=package_find(resource+1,L'_');
-    if (!publisher || !valid_package_component(resource+1,publisher-resource-1,FALSE)) return FALSE;
+    if (!publisher) return FALSE;
+    if (!(allow_bundle_resource && publisher==resource+2 && resource[1]==L'~') &&
+        !valid_package_component(resource+1,publisher-resource-1,FALSE)) return FALSE;
     ++publisher;
     for (unsigned i=0;i<13;++i) {
         WCHAR ch=full_path_ascii_lower(publisher[i]);
@@ -118,4 +120,39 @@ LONG WINAPI PackageFamilyNameFromFullName(const WCHAR *full_name,UINT32 *length,
 LONG WINAPI GetCurrentPackageFamilyName(UINT32 *length,WCHAR *output)
 {
     return current_package_name(6,length,output);
+}
+
+LSTATUS WINAPI execute_RegGetValueW(HKEY,LPCWSTR,LPCWSTR,DWORD,LPDWORD,LPVOID,LPDWORD);
+const WCHAR *kernelbase_system_root(void);
+
+LONG WINAPI GetSystemMetadataPathForPackage(const WCHAR *full_name,UINT32 *length,WCHAR *output)
+{
+    if (!length || (*length && !output) || !valid_full_package_name(full_name,TRUE))
+        return ERROR_INVALID_PARAMETER;
+    const WCHAR *arch=package_find(package_find(full_name,L'_')+1,L'_')+1;
+    if (processor_arch_from_string(arch,package_find(arch,L'_')-arch)==~0u) return ERROR_INVALID_PARAMETER;
+    WCHAR path[MAX_PATH+128];
+    DWORD bytes=MAX_PATH*sizeof(WCHAR);
+    LONG status=execute_RegGetValueW(HKEY_LOCAL_MACHINE,
+        L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders",L"Common AppData",
+        RRF_RT_REG_SZ,NULL,path,&bytes);
+    if (status) {
+        if (status!=ERROR_FILE_NOT_FOUND && status!=ERROR_INVALID_HANDLE) return status;
+        const WCHAR *root=kernelbase_system_root();
+        if (!full_path_is_drive(root[0]) || root[1]!=L':' || root[2]!=L'\\') return ERROR_PATH_NOT_FOUND;
+        static const WCHAR program_data[]=L"\\ProgramData";
+        path[0]=root[0];
+        path[1]=L':';
+        package_copy(path+2,program_data,sizeof(program_data));
+    } else if (bytes<4*sizeof(WCHAR) || bytes>MAX_PATH*sizeof(WCHAR) || bytes%sizeof(WCHAR) ||
+               path[bytes/sizeof(WCHAR)-1]) return ERROR_INVALID_DATA;
+    if (!full_path_is_drive(path[0]) || path[1]!=L':' || path[2]!=L'\\') return ERROR_INVALID_DATA;
+    SIZE_T used=wide_length(path);
+    while (used>2 && path[used-1]==L'\\') --used;
+    static const WCHAR suffix[]=L"\\Microsoft\\Windows\\AppRepository\\Packages\\";
+    SIZE_T name=wide_length(full_name);
+    if (used+ARRAY_SIZE(suffix)+name>ARRAY_SIZE(path)) return ERROR_FILENAME_EXCED_RANGE;
+    package_copy(path+used,suffix,sizeof(suffix)-sizeof(WCHAR));
+    package_copy(path+used+ARRAY_SIZE(suffix)-1,full_name,(name+1)*sizeof(WCHAR));
+    return copy_package_string(path,length,output);
 }

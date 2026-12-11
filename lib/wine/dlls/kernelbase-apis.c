@@ -343,9 +343,14 @@ ULONGLONG WINAPI ExecuteGuestGetTickCount64(void);
 ULONGLONG WINAPI GetTickCount64(void) { return ExecuteGuestGetTickCount64(); }
 DWORD WINAPI GetTickCount(void) { return GetTickCount64(); }
 
+const WCHAR *kernelbase_system_root(void)
+{
+    return ((const KUSER_SHARED_DATA *)0x7ffe0000)->NtSystemRoot;
+}
+
 UINT WINAPI GetWindowsDirectoryW(WCHAR *buffer, UINT capacity)
 {
-    const WCHAR *root = ((const KUSER_SHARED_DATA *)0x7ffe0000)->NtSystemRoot;
+    const WCHAR *root = kernelbase_system_root();
     UINT length = 0;
     while (root[length]) ++length;
     if (capacity <= length) return length + 1;
