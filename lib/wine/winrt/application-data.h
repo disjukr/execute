@@ -190,7 +190,9 @@ static HRESULT WINAPI settings_lookup(IInspectable *self,HSTRING key,IInspectabl
     struct settings_entry *entry=*settings_find(key);
     if (entry) InterlockedIncrement(&entry->refs);
     ReleaseSRWLockShared(&settings_lock);
-    if (!entry) return E_BOUNDS;
+    /* ApplicationDataContainerSettings consumers test the returned object
+     * for null before unboxing an optional setting. */
+    if (!entry) return S_OK;
     IInspectable_AddRef(entry->value);
     *out=entry->value;
     settings_entry_release(entry);
