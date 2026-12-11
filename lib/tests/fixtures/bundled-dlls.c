@@ -111,6 +111,25 @@ static FARPROC required(HMODULE module,const char *name)
 #include "avl-table-probe.h"
 #include "urlmon-mime-probe.h"
 #include <shlwapi.h>
+static void check_legacy_runtime(void)
+{
+    HMODULE legacy=LoadLibraryW(L"msvcrt.dll");
+    struct { void *vtable; const char *name; int owned; } object={NULL,"old",1};
+    void *(__cdecl *ctor)(void *)=(void *)GetProcAddress(legacy,"??0exception@@QEAA@XZ");
+    const char *(__cdecl *what)(void *)=(void *)GetProcAddress(legacy,"?what@exception@@UEBAPEBDXZ");
+    void (__cdecl *dtor)(void *)=(void *)GetProcAddress(legacy,"??1exception@@UEAA@XZ");
+    SIZE_T (__cdecl *span)(const WCHAR *,const WCHAR *)=(void *)GetProcAddress(legacy,"wcscspn");
+    if (!ctor || !what || !dtor || ctor(&object)!=&object || !object.vtable || object.name ||
+        object.owned || what(&object)[0]!='U' || !span || span(L"abc.txt",L".:")!=3)
+        ExitProcess(217);
+    dtor(&object);
+    HMODULE crt=LoadLibraryW(L"ucrtbase.dll");
+    if (required(legacy,"??3@YAXPEAX@Z")!=required(crt,"free") ||
+        required(legacy,"??_V@YAXPEAX@Z")!=required(crt,"free") ||
+        required(legacy,"atan2")!=required(crt,"atan2") || required(legacy,"fmod")!=required(crt,"fmod"))
+        ExitProcess(218);
+}
+
 static void check_association(void)
 {
     static const GUID cls={0xa07034fd,0x6caa,0x4954,{0xac,0x3f,0x97,0xa2,0x72,0x16,0xf9,0x8a}};
@@ -450,6 +469,7 @@ void start(void)
     check_avl_table();
     check_urlmon_mime();
     check_association();
+    check_legacy_runtime();
     check_language_detection();
     check_network_path();
     check_ole32_lockbytes();

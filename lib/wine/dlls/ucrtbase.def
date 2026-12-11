@@ -494,3 +494,5 @@ _o_sin=sin @1407
 _o_sqrtf=sqrtf @1408
 _o_strcpy_s=strcpy_s @1409
 _o_tan=tan @1410
+wine_legacy_exception_default_ctor=exception_default_ctor @1411
+wcscspn @1412
