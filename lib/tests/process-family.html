@@ -58,6 +58,7 @@ try {
   }
   if (name === 'xaml-kernel-path.exe') {
     files['kernelbase.dll'] = new Uint8Array(await (await fetch(new URL('kernelbase.dll', baseURL))).arrayBuffer());
+    files['cfgmgr32.dll'] = new Uint8Array(await (await fetch(new URL('cfgmgr32.dll', baseURL))).arrayBuffer());
     files['C:\\other\\startup.bin']=Uint8Array.of(42);
   }
   if (name === 'family.exe') await Promise.all(['kernelbase.dll','sechost.dll','version.dll'].map(async name => {

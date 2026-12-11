@@ -1,0 +1,7 @@
+LIBRARY cfgmgr32.dll
+EXPORTS
+    CM_Get_Device_Interface_ListW @119
+    CM_Get_Device_Interface_List_SizeW @123
+    CM_MapCrToWin32Err @176
+    CM_Register_Notification @212
+    CM_Unregister_Notification @256

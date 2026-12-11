@@ -1,4 +1,46 @@
 #include <windows.h>
+#include <cfgmgr32.h>
+
+static DWORD CALLBACK unexpected_device_event(HCMNOTIFICATION notification, void *context, CM_NOTIFY_ACTION action,
+                                              CM_NOTIFY_EVENT_DATA *data, DWORD size)
+{
+    ExitProcess(8);
+}
+
+static void check_device_registration(void)
+{
+    typedef CONFIGRET (WINAPI *register_fn)(CM_NOTIFY_FILTER *,void *,PCM_NOTIFY_CALLBACK,HCMNOTIFICATION *);
+    typedef CONFIGRET (WINAPI *unregister_fn)(HCMNOTIFICATION);
+    typedef CONFIGRET (WINAPI *list_size_fn)(ULONG *,GUID *,DEVINSTID_W,ULONG);
+    typedef CONFIGRET (WINAPI *list_fn)(GUID *,DEVINSTID_W,WCHAR *,ULONG,ULONG);
+    HMODULE cfg=LoadLibraryW(L"cfgmgr32.dll");
+    if (!cfg) ExitProcess(9);
+    register_fn register_notification=(register_fn)GetProcAddress(cfg,"CM_Register_Notification");
+    unregister_fn unregister_notification=(unregister_fn)GetProcAddress(cfg,"CM_Unregister_Notification");
+    list_size_fn list_size=(list_size_fn)GetProcAddress(cfg,"CM_Get_Device_Interface_List_SizeW");
+    list_fn list=(list_fn)GetProcAddress(cfg,"CM_Get_Device_Interface_ListW");
+    if (!register_notification || !unregister_notification || !list_size || !list) ExitProcess(10);
+
+    static CM_NOTIFY_FILTER filter={.cbSize=sizeof(filter),.FilterType=CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE,
+        .u.DeviceInterface.ClassGuid={0x1024e4c9,0x47c9,0x48d3,{0xb4,0xa8,0xf9,0xdf,0x78,0x52,0x3b,0x53}}};
+    HCMNOTIFICATION first=NULL,second=NULL;
+    if (register_notification(&filter,NULL,unexpected_device_event,&first) || !first) ExitProcess(11);
+    filter.Flags=CM_NOTIFY_FILTER_FLAG_ALL_INTERFACE_CLASSES;
+    if (register_notification(&filter,NULL,unexpected_device_event,&second)!=CR_INVALID_DATA || second)
+        ExitProcess(12);
+    filter.Flags=0;
+    if (register_notification(&filter,NULL,unexpected_device_event,&second) || !second || first==second ||
+        unregister_notification(first) || unregister_notification(first)!=CR_FAILURE ||
+        unregister_notification(second)) ExitProcess(13);
+    ULONG length=0;
+    WCHAR links[1]={L'?'};
+    GUID *class=&filter.u.DeviceInterface.ClassGuid;
+    if (list_size(&length,class,NULL,0) || length!=1 ||
+        list(class,NULL,links,0,0)!=CR_BUFFER_SMALL || list(class,NULL,links,length,0) || links[0])
+        ExitProcess(14);
+    if (register_notification(&filter,NULL,unexpected_device_event,&first) || !FreeLibrary(cfg))
+        ExitProcess(15);
+}
 
 void start(void)
 {
@@ -36,5 +78,6 @@ void start(void)
         GetLastError()!=ERROR_FILE_NOT_FOUND ||
         SearchPathW(NULL,L"   ",NULL,MAX_PATH,output,&part) ||
         GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(7);
+    check_device_registration();
     ExitProcess(42);
 }
