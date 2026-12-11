@@ -406,7 +406,8 @@
     ["OpenThreadToken","kernelbase.OpenThreadToken"],
     ["RevertToSelf","kernelbase.RevertToSelf"],
     ["GetPriorityClass","kernelbase.GetPriorityClass"],
-    ["SetPriorityClass","kernelbase.SetPriorityClass"]
+    ["SetPriorityClass","kernelbase.SetPriorityClass"],
+    ["FindNLSStringEx","kernelbase.FindNLSStringEx"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

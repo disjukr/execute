@@ -91,6 +91,25 @@ static void check_power_requests(void)
         ExitProcess(2073);
 }
 
+static void check_nls_search(void)
+{
+    INT found=93;
+    if (FindNLSStringEx(L"en-US",NORM_IGNORECASE,L"x AA aa",7,L"aa",2,&found,NULL,NULL,0)!=2 || found!=2 ||
+        FindNLSStringEx(L"en-US",FIND_FROMEND|NORM_IGNORECASE,L"x AA aa",7,L"aa",2,&found,NULL,NULL,0)!=5 ||
+        found!=2 ||
+        FindNLSStringEx(L"en-US",FIND_FROMSTART,L"\x1e69ource",-1,L"s\x0323\x0307ource",-1,
+                        &found,NULL,NULL,0) || found!=6 ||
+        FindNLSStringEx(L"en-US",FIND_ENDSWITH,L"abc",3,L"",-1,&found,NULL,NULL,0)!=3 || found)
+        ExitProcess(2074);
+    found=93;
+    SetLastError(ERROR_ACCESS_DENIED);
+    if (FindNLSStringEx(L"en-US",FIND_FROMSTART,L"abc",3,L"bcd",3,&found,NULL,NULL,0)!=-1 ||
+        found!=93 || GetLastError()!=ERROR_SUCCESS ||
+        FindNLSStringEx(L"en-US",FIND_FROMSTART|FIND_FROMEND,L"abc",3,L"b",1,&found,NULL,NULL,0)!=-1 ||
+        GetLastError()!=ERROR_INVALID_FLAGS)
+        ExitProcess(2075);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -105,6 +124,7 @@ static void check_wine_imports(void)
     HMODULE base=GetModuleHandleW(L"kernelbase.dll"), kernel32=GetModuleHandleW(L"kernel32.dll");
     check_geo_info(base);
     check_power_requests();
+    check_nls_search();
     WCHAR mapped[32];
     if (ResolveLocaleName(L"en-US",mapped,32)!=6 || mapped[3]!='U' ||
         CompareStringEx(L"en-US",NORM_IGNORECASE,L"Az",-1,L"aZ",-1,NULL,NULL,0)!=CSTR_EQUAL ||
