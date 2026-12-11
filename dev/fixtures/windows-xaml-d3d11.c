@@ -2,6 +2,7 @@
 #define COBJMACROS
 #include "windows-graphics-probe.h"
 #include <d3d11.h>
+#include <d3d11_4.h>
 #include <dxgi1_2.h>
 
 static IDXGIAdapter1 *find_warp_adapter(HMODULE dxgi)
@@ -104,9 +105,28 @@ void start(void)
     IDXGIAdapter1_Release(adapter);
     if (FAILED(hr)) ExitProcess(hr);
     if (!device || !context || ID3D11Device_GetFeatureLevel(device)!=level) ExitProcess(54);
+
+    static const IID device4_iid={0x8992ab71,0x02e6,0x4b8d,{0xba,0x48,0xb0,0x56,0xdc,0xda,0x42,0xc4}};
+    ID3D11Device4 *device4=NULL;
+    hr=ID3D11Device_QueryInterface(device,&device4_iid,(void **)&device4);
+    if (FAILED(hr)) ExitProcess(hr);
+    if (!device4) ExitProcess(61);
+    HANDLE removed=CreateEventW(NULL,FALSE,FALSE,NULL);
+    if (!removed) ExitProcess(62);
+    DWORD cookie=MAXDWORD;
+    hr=ID3D11Device4_RegisterDeviceRemovedEvent(device4,removed,&cookie);
+    if (FAILED(hr)) ExitProcess(hr);
+    if (cookie==MAXDWORD || WaitForSingleObject(removed,0)!=WAIT_TIMEOUT) ExitProcess(63);
+
 #ifdef PROBE_READBACK
     check_readback(device,context);
 #endif
+    if (ID3D11Device_GetDeviceRemovedReason(device)!=S_OK ||
+        WaitForSingleObject(removed,0)!=WAIT_TIMEOUT) ExitProcess(64);
+    ID3D11Device4_UnregisterDeviceRemoved(device4,cookie);
+    ID3D11Device4_Release(device4);
+    if (!SetEvent(removed) || WaitForSingleObject(removed,0)!=WAIT_OBJECT_0 || !CloseHandle(removed))
+        ExitProcess(65);
     ID3D11DeviceContext_Release(context);
     ID3D11Device_Release(device);
     FreeLibrary(d3d);

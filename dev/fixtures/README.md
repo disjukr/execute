@@ -19,7 +19,8 @@ Windows host file provider and Chromium. Each probe exits with code 42 on succes
 - `windows-xaml-d3d11` opens the System32 DXGI factory, selects the WARP
   adapter by its enumerated identity, and requests a BGRA device with
   WinUI's seven feature levels. Success requires a device, its immediate
-  context and a negotiated feature level from the requested list.
+  context, a negotiated feature level from the requested list, and a
+  device-removal event that stays unsignaled while the device is healthy.
   `windows-xaml-d3d11-readback` also clears a render target and checks every
   BGRA pixel through a CPU-readable staging texture.
 - `windows-dxcore-warp` loads the native System32 WARP and DXCore DLLs, opens
