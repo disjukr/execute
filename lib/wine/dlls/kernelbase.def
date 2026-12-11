@@ -533,3 +533,4 @@ WaitNamedPipeW @540
 PeekNamedPipe @541
 SetThreadInformation @547
 GetThreadInformation @548
+CreateWaitableTimerW @571

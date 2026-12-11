@@ -60,12 +60,14 @@ static void check_waitable_timers(void)
     HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
     HANDLE (WINAPI *create)(SECURITY_ATTRIBUTES *,LPCWSTR,DWORD,DWORD)=
         (void *)GetProcAddress(kernel,"CreateWaitableTimerExW");
+    HANDLE (WINAPI *create_legacy)(SECURITY_ATTRIBUTES *,BOOL,LPCWSTR)=
+        (void *)GetProcAddress(kernel,"CreateWaitableTimerW");
     BOOL (WINAPI *set)(HANDLE,const LARGE_INTEGER *,LONG,PTIMERAPCROUTINE,LPVOID,BOOL)=
         (void *)GetProcAddress(kernel,"SetWaitableTimer");
     BOOL (WINAPI *cancel)(HANDLE)=(void *)GetProcAddress(kernel,"CancelWaitableTimer");
     static const WCHAR name[]=L"Local\\ExecuteWaitableTimer";
-    if (!create || !set || !cancel) ExitProcess(182);
-    HANDLE automatic=create(NULL,name,0,TIMER_ALL_ACCESS);
+    if (!create || !create_legacy || !set || !cancel) ExitProcess(182);
+    HANDLE automatic=create_legacy(NULL,FALSE,name);
     HANDLE observer=create(NULL,name,CREATE_WAITABLE_TIMER_MANUAL_RESET,SYNCHRONIZE);
     if (!automatic || !observer || GetLastError()!=ERROR_ALREADY_EXISTS ||
         WaitForSingleObject(observer,0)!=WAIT_TIMEOUT) ExitProcess(183);
@@ -81,7 +83,7 @@ static void check_waitable_timers(void)
         WaitForSingleObject(observer,2000)!=WAIT_OBJECT_0 || !cancel(automatic) ||
         !CloseHandle(observer) || !CloseHandle(automatic)) ExitProcess(184);
 
-    HANDLE manual=create(NULL,NULL,CREATE_WAITABLE_TIMER_MANUAL_RESET,TIMER_ALL_ACCESS);
+    HANDLE manual=create_legacy(NULL,TRUE,NULL);
     if (!manual || !set(manual,&due,0,NULL,NULL,FALSE) ||
         WaitForSingleObject(manual,2000)!=WAIT_OBJECT_0 || !cancel(manual) ||
         WaitForSingleObject(manual,0)!=WAIT_OBJECT_0) ExitProcess(185);
