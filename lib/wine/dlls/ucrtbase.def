@@ -439,6 +439,9 @@ wine_legacy_exception_what=exception_what @1370
 wine_legacy_type_info_dtor=type_info_dtor @1371
 _amsg_exit @1372
 _wassert @1373
+_o_isalpha=isalpha @1374
+_o_qsort_s=qsort_s @1375
+_o_wcsncpy_s=wcsncpy_s @1376
 _msize @1212
 _aligned_malloc @1213
 _aligned_offset_malloc @1214

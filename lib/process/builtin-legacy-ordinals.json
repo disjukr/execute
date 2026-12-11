@@ -384,7 +384,10 @@
     ["GetUserDefaultLCID","kernelbase.GetUserDefaultLCID"],
     ["LCIDToLocaleName","kernelbase.LCIDToLocaleName"],
     ["GetCurrentPackageInfo","kernelbase.GetCurrentPackageInfo"],
-    ["GetCurrentPackageId","kernelbase.GetCurrentPackageId"]
+    ["GetCurrentPackageId","kernelbase.GetCurrentPackageId"],
+    ["GetSystemWindowsDirectoryW","kernelbase.GetSystemWindowsDirectoryW"],
+    ["GetSystemDirectoryW","kernelbase.GetSystemDirectoryW"],
+    ["K32GetModuleInformation","kernelbase.K32GetModuleInformation"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
