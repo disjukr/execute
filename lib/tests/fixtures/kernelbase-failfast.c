@@ -17,6 +17,13 @@ void start(void)
         terminate(GetCurrentProcess(),0x2468ace0);
         ExitProcess(5);
     }
+    if (GetCommandLineW()[0]=='m') {
+        void (WINAPI *exhausted)(SIZE_T)=(void *)GetProcAddress(GetModuleHandleW(L"kernelbase.dll"),
+                                                              "TerminateProcessOnMemoryExhaustion");
+        if (!exhausted) ExitProcess(6);
+        exhausted((SIZE_T)1<<40);
+        ExitProcess(7);
+    }
     if (GetCommandLineW()[0]=='c') {
         EXCEPTION_RECORD record={.ExceptionCode=0xc0000022,.ExceptionFlags=EXCEPTION_NONCONTINUABLE};
         RaiseFailFastException(&record,NULL,FAIL_FAST_GENERATE_EXCEPTION_ADDRESS);

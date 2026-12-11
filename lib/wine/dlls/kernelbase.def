@@ -488,3 +488,4 @@ BaseFormatObjectAttributes @480
 QuirkIsEnabled @481
 GetWriteWatch @483
 ResetWriteWatch @484
+TerminateProcessOnMemoryExhaustion @485

@@ -978,6 +978,21 @@ void WINAPI RaiseFailFastException(EXCEPTION_RECORD *record,CONTEXT *context,DWO
     ExitProcess(status);
 }
 
+void WINAPI TerminateProcessOnMemoryExhaustion(SIZE_T allocation_size)
+{
+    EXCEPTION_RECORD record;
+    /* The guest has no system commit, job, or memory-tier accounting.
+     * Preserve the requested size and leave unavailable fields zero. */
+    record.ExceptionCode=0xc00001ad; /* STATUS_FATAL_MEMORY_EXHAUSTION */
+    record.ExceptionFlags=0;
+    record.ExceptionRecord=NULL;
+    record.ExceptionAddress=__builtin_return_address(0);
+    record.NumberParameters=5;
+    record.ExceptionInformation[0]=allocation_size;
+    for (unsigned i=1;i<EXCEPTION_MAXIMUM_PARAMETERS;i++) record.ExceptionInformation[i]=0;
+    RaiseFailFastException(&record,NULL,0);
+}
+
 BOOL WINAPI ExecuteGuestSetEnvironmentVariableW(LPCWSTR,LPCWSTR);
 BOOL WINAPI SetEnvironmentVariableW(LPCWSTR name,LPCWSTR value)
 {
