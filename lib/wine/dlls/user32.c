@@ -769,11 +769,29 @@ ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
 #ifdef _WIN64
 #include "user32-icon-pixels.h"
 #include "user32-draw-icon.h"
-#endif
-static BOOL register_icon_image(HINSTANCE module,HRSRC image,const BYTE *entry,HICON icon,BOOL owned)
+
+BOOL WINAPI SetLayeredWindowAttributes(HWND hwnd,COLORREF key,BYTE alpha,DWORD flags)
 {
-    const UINT_PTR bits=(UINT_PTR)LockResource(LoadResource(module,image));
-    const DWORD size=SizeofResource(module,image);
+    unsigned result[4];
+    (void)key;
+    if (flags!=LWA_ALPHA) {
+        SetLastError(flags&LWA_COLORKEY ? ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!GuiRequest(hwnd,GUI_SET_LAYERED_ALPHA,alpha,result)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    if (result[0]) {
+        SetLastError(result[0]);
+        return FALSE;
+    }
+    return TRUE;
+}
+#endif
+static BOOL register_icon_pixels(const BYTE *pixels,DWORD size,const BYTE *entry,HICON icon,BOOL owned)
+{
+    const UINT_PTR bits=(UINT_PTR)pixels;
     if (!bits || size<8) return FALSE;
     const UINT64 handle=(UINT_PTR)icon;
     unsigned fields[]={(unsigned)handle,(unsigned)(handle>>32),(unsigned)bits,(unsigned)((UINT64)bits>>32),
@@ -783,6 +801,10 @@ static BOOL register_icon_image(HINSTANCE module,HRSRC image,const BYTE *entry,H
     if (registered) remember_compact_icon(icon,entry,(const BYTE *)bits,size);
 #endif
     return registered;
+}
+static BOOL register_icon_image(HINSTANCE module,HRSRC image,const BYTE *entry,HICON icon,BOOL owned)
+{
+    return register_icon_pixels(LockResource(LoadResource(module,image)),SizeofResource(module,image),entry,icon,owned);
 }
 static HICON resource_icon(HINSTANCE module,HRSRC group)
 {
@@ -865,6 +887,36 @@ BOOL WINAPI DestroyIcon(HICON icon)
         return HeapFree(GetProcessHeap(),0,icon);
     }
     return kind==1;
+}
+
+HANDLE WINAPI CopyImage(HANDLE image,UINT type,INT width,INT height,UINT flags)
+{
+    /* Wine makes an independent icon even with LR_COPYRETURNORG. Native-size
+     * compact images already retain the two planes needed by that copy path. */
+    if (type!=IMAGE_ICON || (flags&~(LR_COPYRETURNORG|LR_COPYDELETEORG|LR_DEFAULTSIZE))) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    if (width<0 || height<0) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    BYTE *buffer=HeapAlloc(GetProcessHeap(),0,22+40+32*32*4+32*4);
+    if (!buffer) return NULL;
+    const UINT size=ExecuteReadImageListIcon(image,buffer,22+40+32*32*4+32*4);
+    if (!width) width=(flags&LR_DEFAULTSIZE) ? 32 : size ? buffer[6] : 0;
+    if (!height) height=(flags&LR_DEFAULTSIZE) ? 32 : size ? buffer[7] : 0;
+    HICON copy=NULL;
+    if (size && width==buffer[6] && height==buffer[7]) {
+        copy=HeapAlloc(GetProcessHeap(),0,1);
+        if (copy && !register_icon_pixels(buffer+22,size-22,buffer+6,copy,TRUE)) {
+            HeapFree(GetProcessHeap(),0,copy);
+            copy=NULL;
+        }
+    } else SetLastError(ERROR_NOT_SUPPORTED);
+    HeapFree(GetProcessHeap(),0,buffer);
+    if (copy && (flags&LR_COPYDELETEORG)) DestroyIcon(image);
+    return copy;
 }
 #endif
 BOOL WINAPI GetCursorPos(POINT *point)

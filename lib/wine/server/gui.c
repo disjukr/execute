@@ -1313,6 +1313,20 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         if (op==GUI_DWM_CORNER_PREFERENCE) w->dwm_corner=arg;
         return 1;
     }
+    if (op==GUI_SET_LAYERED_ALPHA) {
+        result[0]=1400; /* ERROR_INVALID_WINDOW_HANDLE */
+        if (!current || !w || !w->thread || w->in_destroy || w->desktop!=display_desktop) return 1;
+        result[0]=5; /* ERROR_ACCESS_DENIED */
+        if (w->thread->process!=current->process) return 1;
+        result[0]=87; /* ERROR_INVALID_PARAMETER */
+        if (!(w->shared->info.style.ex&WS_EX_LAYERED) || arg>255) return 1;
+        w->alpha=arg;
+        w->color_key=0;
+        w->layered_flags=LWA_ALPHA;
+        w->is_layered=1;
+        result[0]=0;
+        return 1;
+    }
     if (!current || !w || w->thread!=current) return 0;
     switch (op) {
     case GUI_OWNER_MODAL_FIXTURE:
