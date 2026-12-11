@@ -3,9 +3,11 @@
 #include "io-completion-probe.h"
 #include "threadpool-work-probe.h"
 #include "threadpool-cleanup-probe.h"
+#include "thread-times-probe.h"
 #include "multiwait-probe.h"
 #include "alpc-port-probe.h"
 #include "alpc-transport-probe.h"
+#include "uxtheme-animation-probe.h"
 
 static unsigned transitions;
 static HWND event_window;
@@ -330,6 +332,7 @@ void start(void)
     check_temp_path();
     check_threadpool_work();
     check_threadpool_cleanup();
+    check_thread_times();
     check_multiwait();
     check_alpc_port();
     check_alpc_transport();
@@ -391,6 +394,7 @@ void start(void)
         GetLastError()!=0x80070490 || theme_open(owner,NULL) || GetLastError()!=(DWORD)E_POINTER ||
         theme_close(NULL)!=E_HANDLE || theme_draw(NULL,NULL,0,0,L"text",4,0,&work,NULL)!=E_HANDLE)
         ExitProcess(102);
+    check_classic_theme_animation(theme);
     BOOL (WINAPI *metrics)(UINT,UINT,void *,UINT,UINT)=
         (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),"SystemParametersInfoForDpi");
     static ICONMETRICSW low={.cbSize=sizeof(low)}, high={.cbSize=sizeof(high)};

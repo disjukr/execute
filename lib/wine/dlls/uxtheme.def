@@ -4,3 +4,6 @@ GetThemeSysFont @20
 OpenThemeData @21
 CloseThemeData @22
 DrawThemeTextEx @23
+GetThemeTimingFunction @24
+GetThemeAnimationTransform @25
+GetThemeAnimationProperty @26

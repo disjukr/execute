@@ -26,3 +26,28 @@ HRESULT WINAPI DrawThemeTextEx(HTHEME theme,HDC dc,int part,int state,LPCWSTR te
 {
     return E_HANDLE; /* Wine draw.c rejects an absent theme before drawing. */
 }
+
+/* Animation queries require an open visual style. In classic mode, null
+ * and stale handles fail before the output buffers are inspected. */
+static HRESULT animation_query_status(HTHEME theme)
+{
+    return theme ? E_HANDLE : E_INVALIDARG;
+}
+
+HRESULT WINAPI GetThemeTimingFunction(HTHEME theme, int timing, TA_TIMINGFUNCTION *function,
+                                      DWORD size, DWORD *written)
+{
+    return animation_query_status(theme);
+}
+
+HRESULT WINAPI GetThemeAnimationTransform(HTHEME theme, int storyboard, int target, DWORD index,
+                                          TA_TRANSFORM *transform, DWORD size, DWORD *written)
+{
+    return animation_query_status(theme);
+}
+
+HRESULT WINAPI GetThemeAnimationProperty(HTHEME theme, int storyboard, int target, TA_PROPERTY property,
+                                         void *value, DWORD size, DWORD *written)
+{
+    return animation_query_status(theme);
+}
