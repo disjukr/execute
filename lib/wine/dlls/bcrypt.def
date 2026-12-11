@@ -6,3 +6,4 @@ BCryptCreateHash
 BCryptHashData
 BCryptFinishHash
 BCryptDestroyHash
+ExecuteCreateServiceSid=RtlCreateServiceSid

@@ -36,3 +36,8 @@ void free(void *ptr)
 
 #include "wine-bcrypt-memory.inc"
 #include "wine-bcrypt-hash.inc"
+
+#include <winternl.h>
+ULONG WINAPI RtlLengthRequiredSid(ULONG);
+NTSTATUS WINAPI RtlUpcaseUnicodeString(UNICODE_STRING *,const UNICODE_STRING *,BOOLEAN);
+#include "wine-service-sid.inc"

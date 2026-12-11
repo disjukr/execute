@@ -852,7 +852,8 @@
     ["RtlLookupElementGenericTable","code"],
     ["RtlCreateHeap","code"],
     ["RtlDestroyHeap","code"],
-    ["NtQueryInformationThread","code"]
+    ["NtQueryInformationThread","code"],
+    ["RtlCreateServiceSid","bcrypt.ExecuteCreateServiceSid"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

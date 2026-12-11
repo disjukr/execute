@@ -110,6 +110,7 @@ static FARPROC required(HMODULE module,const char *name)
 #include "version-query-probe.h"
 #include "avl-table-probe.h"
 #include "generic-table-probe.h"
+#include "service-sid-probe.h"
 #include "rtl-heap-probe.h"
 #include "urlmon-mime-probe.h"
 #include <shlwapi.h>
@@ -477,6 +478,7 @@ void start(void)
     check_version_query();
     check_avl_table();
     check_generic_table();
+    check_service_sid();
     check_rtl_heap_lifecycle();
     check_urlmon_mime();
     check_association();
