@@ -319,3 +319,5 @@ GetSystemWindowsDirectoryW @321
 LoadLibraryA=kernel32.LoadLibraryA @322
 CreateFileA=kernel32.CreateFileA @323
 VerQueryValueW=version.VerQueryValueW @324
+WerRegisterMemoryBlock @330
+WerUnregisterMemoryBlock @331
