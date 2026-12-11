@@ -111,6 +111,7 @@ static FARPROC required(HMODULE module,const char *name)
 #include "avl-table-probe.h"
 #include "generic-table-probe.h"
 #include "service-sid-probe.h"
+#include "local-memory-probe.h"
 #include "rtl-heap-probe.h"
 #include "proc-thread-attributes-probe.h"
 #include "urlmon-mime-probe.h"
@@ -537,8 +538,10 @@ void start(void)
     check_avl_table();
     check_generic_table();
     check_service_sid();
+    check_local_memory();
     check_guest_session();
     check_rtl_heap_lifecycle();
+    check_proc_thread_attributes();
     check_urlmon_mime();
     check_association();
     check_legacy_runtime();
@@ -552,7 +555,6 @@ void start(void)
     check_combase_runtime();
     HMODULE imm=LoadLibraryW(L"imm32.dll");
     BOOL (WINAPI *disable_legacy)(void)=(void *)required(imm,"ImmDisableLegacyIME");
-    check_proc_thread_attributes();
     HANDLE (WINAPI *input_context)(HWND)=(void *)required(imm,"ImmGetContext");
     if (!disable_legacy() || input_context(NULL) || !GetProcAddress(imm,"ImmReleaseContext"))
         ExitProcess(468);

@@ -347,6 +347,47 @@ static void message_move(void *destination, const void *source, SIZE_T size)
     }
 }
 
+/* Wine's in-process NtReadVirtualMemory branch uses memmove under SEH.
+ * Probe each guest region up front. The compact runtime only copies data
+ * inside the caller and never changes a page's protection for a copy. */
+static BOOL local_data_range(const void *base,SIZE_T size,BOOL write)
+{
+    ULONG_PTR address=(ULONG_PTR)base;
+    if (size>~(ULONG_PTR)0-address) return FALSE;
+    while (size) {
+        MEMORY_BASIC_INFORMATION info;
+        if (!VirtualQuery((const void *)address,&info,sizeof(info)) || info.State!=MEM_COMMIT ||
+            (info.Protect & PAGE_GUARD)) return FALSE;
+        DWORD mode=info.Protect & 0xff;
+        if (mode!=PAGE_READWRITE && mode!=PAGE_WRITECOPY &&
+            (write || (mode!=PAGE_READONLY && mode!=PAGE_EXECUTE_READ &&
+                       mode!=PAGE_EXECUTE_READWRITE && mode!=PAGE_EXECUTE_WRITECOPY))) return FALSE;
+        SIZE_T offset=address-(ULONG_PTR)info.BaseAddress;
+        if (offset>=info.RegionSize) return FALSE;
+        SIZE_T part=min(size,info.RegionSize-offset);
+        address+=part;
+        size-=part;
+    }
+    return TRUE;
+}
+
+static NTSTATUS guest_read_memory(HANDLE process,const void *source,void *dest,SIZE_T size,SIZE_T *copied)
+{
+    NTSTATUS status=STATUS_SUCCESS;
+    if (copied && !local_data_range(copied,sizeof(*copied),TRUE)) return STATUS_ACCESS_VIOLATION;
+    if (process!=GetCurrentProcess()) status=process ? STATUS_NOT_SUPPORTED : STATUS_INVALID_HANDLE;
+    else if (!local_data_range(dest,size,TRUE)) status=STATUS_ACCESS_VIOLATION;
+    else if (!local_data_range(source,size,FALSE)) status=STATUS_PARTIAL_COPY;
+    else message_move(dest,source,size);
+    if (copied) *copied=status ? 0 : size;
+    return status;
+}
+
+BOOL WINAPI WriteProcessMemory(HANDLE process,void *dest,const void *source,SIZE_T size,SIZE_T *copied)
+{
+    return set_ntstatus(guest_read_memory(process,source,dest,size,copied));
+}
+
 __declspec(dllimport) int __cdecl _vsnwprintf(WCHAR *,size_t,const WCHAR *,va_list);
 static int message_snwprintf(WCHAR *output,size_t capacity,size_t count,const WCHAR *format,...)
 {

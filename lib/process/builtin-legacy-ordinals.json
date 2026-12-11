@@ -459,7 +459,12 @@
     ["WaitNamedPipeW","kernelbase.WaitNamedPipeW"],
     ["PeekNamedPipe","kernelbase.PeekNamedPipe"],
     ["SetThreadInformation","kernelbase.SetThreadInformation"],
-    ["GetThreadInformation","kernelbase.GetThreadInformation"]
+    ["GetThreadInformation","kernelbase.GetThreadInformation"],
+    ["GetConsoleScreenBufferInfo","kernelbase.GetConsoleScreenBufferInfo"],
+    ["SetConsoleTextAttribute","kernelbase.SetConsoleTextAttribute"],
+    ["ReadProcessMemory","kernelbase.ReadProcessMemory"],
+    ["WriteProcessMemory","kernelbase.WriteProcessMemory"],
+    ["SetProcessValidCallTargets","kernelbase.SetProcessValidCallTargets"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

@@ -508,6 +508,11 @@ GetEnabledXStateFeatures @532
 GetNumaHighestNodeNumber @537
 InitializeAcl=execute_InitializeAcl @545
 AddAccessAllowedAce=execute_AddAccessAllowedAce @546
+GetConsoleScreenBufferInfo @543
+SetConsoleTextAttribute @544
+ReadProcessMemory @549
+WriteProcessMemory @550
+SetProcessValidCallTargets @551
 CreateProcessA @542
 CreateThreadpool @533
 SetThreadpoolThreadMaximum @534

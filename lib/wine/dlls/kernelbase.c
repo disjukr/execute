@@ -85,6 +85,16 @@ LSTATUS WINAPI execute_RegNotifyChangeKeyValue(HKEY key,BOOL subtree,DWORD filte
 #include "kernelbase-restart.h"
 #include "kernelbase-console.h"
 
+/* The guest has no dynamic CFG target registry. Never report a policy
+ * update or mark any caller-supplied entry as processed. */
+BOOL WINAPI SetProcessValidCallTargets(HANDLE process,void *address,SIZE_T length,
+                                       ULONG count,PCFG_CALL_TARGET_INFO targets)
+{
+    SetLastError(!process ? ERROR_INVALID_HANDLE :
+        (!address || !length || !count || !targets) ? ERROR_INVALID_PARAMETER : ERROR_NOT_SUPPORTED);
+    return FALSE;
+}
+
 __declspec(dllimport) NTSTATUS WINAPI LdrUnloadDll(HMODULE);
 static BOOL free_datafile(HMODULE);
 static HMODULE load_datafile(LPCWSTR,BOOL);

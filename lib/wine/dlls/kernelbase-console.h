@@ -50,3 +50,24 @@ static BOOL console_ioctl(HANDLE handle, DWORD code, void *in, DWORD units,
 }
 
 #include "wine-console-output.inc"
+
+/* CONOUT$ is a write stream. No screen buffer or color cells are attached.
+ * Check the broker's live handle and access mask before reporting that. */
+static BOOL console_screen_request(HANDLE handle,BOOL write)
+{
+    DWORD error=ERROR_INVALID_HANDLE;
+    if (is_console_output(handle))
+        error=GuiRequest((HWND)(ULONG_PTR)write,GUI_CONSOLE_OUTPUT,(ULONG_PTR)handle,NULL);
+    SetLastError(error ? error : ERROR_NOT_SUPPORTED);
+    return FALSE;
+}
+
+BOOL WINAPI GetConsoleScreenBufferInfo(HANDLE handle,CONSOLE_SCREEN_BUFFER_INFO *info)
+{
+    return console_screen_request(handle,FALSE);
+}
+
+BOOL WINAPI SetConsoleTextAttribute(HANDLE handle,WORD attributes)
+{
+    return console_screen_request(handle,TRUE);
+}
