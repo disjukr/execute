@@ -305,11 +305,36 @@ static void check_nls_search(void)
 
 static void check_offered_memory(void)
 {
+    HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
+    void *(WINAPI *allocate)(HANDLE,void *,SIZE_T,DWORD,DWORD)=(void *)required(kernel,"VirtualAllocEx");
+    BOOL (WINAPI *protect)(HANDLE,void *,SIZE_T,DWORD,DWORD *)=(void *)required(kernel,"VirtualProtectEx");
+    BOOL (WINAPI *release)(HANDLE,void *,SIZE_T,DWORD)=(void *)required(kernel,"VirtualFreeEx");
+    SIZE_T (WINAPI *query)(HANDLE,const void *,MEMORY_BASIC_INFORMATION *,SIZE_T)=(void *)required(kernel,"VirtualQueryEx");
+    BOOL (WINAPI *flush)(HANDLE,const void *,SIZE_T)=(void *)required(kernel,"FlushInstructionCache");
+    DWORD64 (WINAPI *features)(void)=(void *)required(kernel,"GetEnabledXStateFeatures");
+    BOOL (WINAPI *highest_node)(ULONG *)=(void *)required(GetModuleHandleW(L"kernelbase.dll"),"GetNumaHighestNodeNumber");
+    LONG (WINAPI *system_info)(ULONG,void *,ULONG,ULONG *)=
+        (void *)required(GetModuleHandleW(L"ntdll.dll"),"NtQuerySystemInformation");
+    struct { ULONG highest,reserved; GROUP_AFFINITY affinity; } map;
+    ULONG node=~0u,needed=0;
+    SYSTEM_INFO cpu;
+    GetSystemInfo(&cpu);
+    if (!highest_node(&node) || node || system_info(55,NULL,0,&needed)!=(LONG)0xc0000004 ||
+        needed!=sizeof(ULONG) || system_info(55,&map,sizeof(map),&needed) || needed!=sizeof(map) ||
+        map.highest || map.affinity.Group || !map.affinity.Mask || map.affinity.Mask!=cpu.dwActiveProcessorMask)
+        ExitProcess(584);
+    HANDLE process=GetCurrentProcess();
     const SIZE_T page=4096;
-    BYTE *mem=VirtualAlloc(NULL,3*page,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);
+    BYTE *mem=allocate(process,NULL,3*page,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);
     MEMORY_BASIC_INFORMATION info;
     DWORD old;
     if (!mem) ExitProcess(2076);
+    if (features() || !flush(process,mem,page) ||
+        !protect(process,mem,page,PAGE_READONLY,&old) || old!=PAGE_READWRITE ||
+        query(process,mem,&info,sizeof(info))!=sizeof(info) || info.Protect!=PAGE_READONLY ||
+        !protect(process,mem,page,PAGE_READWRITE,&old) || old!=PAGE_READONLY ||
+        release(process,mem,page,MEM_RELEASE) || GetLastError()!=ERROR_INVALID_PARAMETER)
+        ExitProcess(583);
     volatile BYTE *bytes=mem;
     bytes[0]=12;
     bytes[page]=34;

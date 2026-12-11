@@ -187,6 +187,23 @@ uint32_t query_guest_system_information_ex(unsigned kind,uintptr_t input,unsigne
 uint32_t query_guest_system_information(unsigned kind, uintptr_t buffer, unsigned size, uintptr_t length)
 {
     if (kind==SystemLogicalProcessorInformation) return query_guest_processor_topology(buffer,size,length);
+    if (kind==SystemNumaProcessorMap)
+    {
+        /* Wine returns just HighestNodeNumber for a short query. The
+         * guest topology above places all virtual CPUs in group/node 0. */
+        const ULONG full=FIELD_OFFSET(SYSTEM_NUMA_INFORMATION,ActiveProcessorsGroupAffinity[1]);
+        const ULONG needed=size<full ? sizeof(ULONG) : full;
+        if (length && !guest_can_access(length,sizeof(needed),WRITE)) return STATUS_ACCESS_VIOLATION;
+        if (length) guest_write(length,&needed,sizeof(needed));
+        if (size<needed) return STATUS_INFO_LENGTH_MISMATCH;
+        if (!guest_can_access(buffer,needed,WRITE)) return STATUS_ACCESS_VIOLATION;
+        const KUSER_SHARED_DATA *shared=vm_host(EXECUTE_SHARED_USER_DATA);
+        const unsigned cpus=min(shared->ActiveProcessorCount,64);
+        SYSTEM_NUMA_INFORMATION info={0};
+        info.ActiveProcessorsGroupAffinity[0].Mask=cpus==64 ? ~(ULONG_PTR)0 : ((ULONG_PTR)1<<cpus)-1;
+        guest_write(buffer,&info,needed);
+        return STATUS_SUCCESS;
+    }
     if (kind==SystemRecommendedSharedDataAlignment)
     {
         /* Wine ntdll/unix/system.c uses a cache line for the AMD64 target. */

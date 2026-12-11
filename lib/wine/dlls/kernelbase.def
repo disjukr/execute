@@ -499,3 +499,10 @@ GetSystemDirectoryA @522
 GetSystemWow64Directory2A @523
 K32GetModuleFileNameExA @524
 GetProcessTimes @526
+VirtualProtectEx @527
+VirtualAllocEx @528
+VirtualFreeEx @529
+VirtualQueryEx @530
+FlushInstructionCache @531
+GetEnabledXStateFeatures @532
+GetNumaHighestNodeNumber @537

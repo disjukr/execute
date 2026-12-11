@@ -635,6 +635,16 @@ SIZE_T WINAPI VirtualQuery(LPCVOID address, MEMORY_BASIC_INFORMATION *info, SIZE
     return sizeof(*info);
 }
 
+SIZE_T WINAPI VirtualQueryEx(HANDLE process,LPCVOID address,MEMORY_BASIC_INFORMATION *info,SIZE_T size)
+{
+    if (process!=GetCurrentProcess()) {
+        DWORD id=GetProcessId(process);
+        if (!id) return 0;
+        if (id!=GetCurrentProcessId()) { SetLastError(ERROR_NOT_SUPPORTED); return 0; }
+    }
+    return VirtualQuery(address,info,size);
+}
+
 BOOL WINAPI GetDiskFreeSpaceExW(LPCWSTR name,PULARGE_INTEGER available,PULARGE_INTEGER total,
                                 PULARGE_INTEGER free_bytes)
 {
