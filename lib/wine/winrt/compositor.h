@@ -1,0 +1,171 @@
+/* Windows.UI.Composition.Compositor. ABI from Wine windows.ui.composition.idl.
+ * SPDX-License-Identifier: LGPL-2.1-or-later */
+#ifndef RO_E_CLOSED
+#define RO_E_CLOSED ((HRESULT)0x80000013)
+#endif
+static const WCHAR compositor_name[]=L"Windows.UI.Composition.Compositor";
+static const IID compositor_iid={0xb403ca50,0x7f8c,0x4e83,{0x98,0x5f,0xcc,0x45,6,0,0x36,0xd8}};
+static const IID compositor_close_iid={0x30d5a829,0x7fa4,0x4026,{0x83,0xbb,0xd7,0x5b,0xae,0x4e,0xa9,0x9e}};
+static IInspectable compositor_factory;
+typedef struct { FLOAT x,y; } composition_point;
+typedef struct {
+    IInspectable main,closable;
+    LONG refs;
+    IUnknown *device;
+} guest_compositor;
+
+static HRESULT WINAPI compositor_close(IInspectable *iface);
+static const struct compositor_close_table {
+    IInspectableVtbl base;
+    HRESULT (WINAPI *close)(IInspectable *);
+} compositor_close_vtbl;
+
+static guest_compositor *compositor_object(IInspectable *iface)
+{
+    return iface->lpVtbl==&compositor_close_vtbl.base ?
+        CONTAINING_RECORD(iface,guest_compositor,closable) : CONTAINING_RECORD(iface,guest_compositor,main);
+}
+
+static ULONG WINAPI compositor_addref(IInspectable *iface)
+{
+    return iface==&compositor_factory ? 2 : InterlockedIncrement(&compositor_object(iface)->refs);
+}
+
+static HRESULT WINAPI compositor_close(IInspectable *iface)
+{
+    IUnknown *device=InterlockedExchangePointer((void **)&compositor_object(iface)->device,NULL);
+    if (device) IUnknown_Release(device);
+    return S_OK;
+}
+
+static BOOL compositor_closed(IInspectable *iface)
+{
+    return !InterlockedCompareExchangePointer((void **)&compositor_object(iface)->device,NULL,NULL);
+}
+
+static ULONG WINAPI compositor_release(IInspectable *iface)
+{
+    if (iface==&compositor_factory) return 1;
+    guest_compositor *obj=compositor_object(iface);
+    ULONG refs=InterlockedDecrement(&obj->refs);
+    if (!refs) {
+        compositor_close(iface);
+        string_free(obj);
+    }
+    return refs;
+}
+
+static HRESULT WINAPI compositor_query(IInspectable *iface,REFIID iid,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!iid) return E_INVALIDARG;
+    BOOL factory=iface==&compositor_factory;
+    if (agile_same_guid(iid,&agile_unknown) || agile_same_guid(iid,&property_inspectable) ||
+        agile_same_guid(iid,&agile_marker) || agile_same_guid(iid,factory ? &property_factory : &compositor_iid))
+        *out=factory ? iface : &compositor_object(iface)->main;
+    else if (!factory && agile_same_guid(iid,&compositor_close_iid))
+        *out=&compositor_object(iface)->closable;
+    if (!*out) return E_NOINTERFACE;
+    compositor_addref(iface);
+    return S_OK;
+}
+
+static HRESULT WINAPI compositor_iids(IInspectable *iface,ULONG *count,IID **out)
+{
+    if (!count || !out) return E_POINTER;
+    *count=0;
+    BOOL factory=iface==&compositor_factory;
+    *out=CoTaskMemAlloc((factory ? 1 : 2)*sizeof(IID));
+    if (!*out) return E_OUTOFMEMORY;
+    (*out)[0]=factory ? property_factory : compositor_iid;
+    if (!factory) (*out)[1]=compositor_close_iid;
+    *count=factory ? 1 : 2;
+    return S_OK;
+}
+
+static HRESULT WINAPI compositor_class(IInspectable *iface,HSTRING *out)
+{
+    return WindowsCreateString(compositor_name,ARRAYSIZE(compositor_name)-1,out);
+}
+
+static HRESULT WINAPI compositor_trust(IInspectable *iface,TrustLevel *level)
+{
+    if (!level) return E_POINTER;
+    *level=BaseTrust;
+    return S_OK;
+}
+
+static HRESULT WINAPI compositor_unsupported(IInspectable *iface,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    return compositor_closed(iface) ? RO_E_CLOSED : E_NOTIMPL;
+}
+static HRESULT WINAPI compositor_enum(IInspectable *iface,UINT32 value,IInspectable **out)
+{ return compositor_unsupported(iface,out); }
+static HRESULT WINAPI compositor_arg(IInspectable *iface,void *arg,IInspectable **out)
+{ return compositor_unsupported(iface,out); }
+static HRESULT WINAPI compositor_args(IInspectable *iface,void *a,void *b,IInspectable **out)
+{ return compositor_unsupported(iface,out); }
+static HRESULT WINAPI compositor_insets(IInspectable *iface,FLOAT l,FLOAT t,FLOAT r,FLOAT b,IInspectable **out)
+{ return compositor_unsupported(iface,out); }
+
+#include "composition-easing.h"
+
+#define COMPOSITOR_BASE {compositor_query,compositor_addref,compositor_release,compositor_iids,compositor_class,compositor_trust}
+static const struct compositor_close_table compositor_close_vtbl={COMPOSITOR_BASE,compositor_close};
+typedef HRESULT (WINAPI *composition_create)(IInspectable *,IInspectable **);
+static const struct {
+    IInspectableVtbl base;
+    composition_create color_animation,color_brush;
+    HRESULT (WINAPI *color)(IInspectable *,UINT32,IInspectable **);
+    composition_create container;
+    HRESULT (WINAPI *bezier)(IInspectable *,composition_point,composition_point,IInspectable **);
+    HRESULT (WINAPI *effect)(IInspectable *,void *,IInspectable **);
+    HRESULT (WINAPI *effects)(IInspectable *,void *,void *,IInspectable **);
+    composition_create expression;
+    HRESULT (WINAPI *expression_string)(IInspectable *,void *,IInspectable **);
+    composition_create clip;
+    HRESULT (WINAPI *insets)(IInspectable *,FLOAT,FLOAT,FLOAT,FLOAT,IInspectable **);
+    composition_create linear,properties,quaternion,scalar;
+    HRESULT (WINAPI *batch)(IInspectable *,UINT32,IInspectable **);
+    composition_create sprite,surface;
+    HRESULT (WINAPI *surface_brush)(IInspectable *,void *,IInspectable **);
+    composition_create target,vector2,vector3,vector4;
+    HRESULT (WINAPI *commit_batch)(IInspectable *,UINT32,IInspectable **);
+} compositor_vtbl={
+    COMPOSITOR_BASE,compositor_unsupported,compositor_unsupported,compositor_enum,compositor_unsupported,
+    compositor_bezier,compositor_arg,compositor_args,compositor_unsupported,compositor_arg,
+    compositor_unsupported,compositor_insets,compositor_linear,compositor_unsupported,compositor_unsupported,
+    compositor_unsupported,compositor_enum,compositor_unsupported,compositor_unsupported,compositor_arg,
+    compositor_unsupported,compositor_unsupported,compositor_unsupported,compositor_unsupported,compositor_enum
+};
+
+static HRESULT WINAPI compositor_activate(IInspectable *iface,IInspectable **out)
+{
+    static const IID device_iid={0xc37ea93a,0xe7aa,0x450d,{0xb1,0x6f,0x97,0x46,0xcb,4,7,0xf3}};
+    if (!out) return E_POINTER;
+    *out=NULL;
+    HMODULE mod=GetModuleHandleW(L"dcomp.dll");
+    if (!mod) mod=LoadLibraryW(L"dcomp.dll");
+    if (!mod) return HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND);
+    HRESULT (WINAPI *create)(IUnknown *,REFIID,void **)=(void *)GetProcAddress(mod,"DCompositionCreateDevice");
+    if (!create) return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+    guest_compositor *obj=string_alloc(sizeof(*obj));
+    if (!obj) return E_OUTOFMEMORY;
+    HRESULT hr=create(NULL,&device_iid,(void **)&obj->device);
+    if (FAILED(hr)) { string_free(obj); return hr; }
+    obj->main.lpVtbl=&compositor_vtbl.base;
+    obj->closable.lpVtbl=&compositor_close_vtbl.base;
+    obj->refs=1;
+    *out=&obj->main;
+    return S_OK;
+}
+
+static const struct {
+    IInspectableVtbl base;
+    composition_create activate;
+} compositor_factory_vtbl={COMPOSITOR_BASE,compositor_activate};
+static IInspectable compositor_factory={&compositor_factory_vtbl.base};
+#undef COMPOSITOR_BASE

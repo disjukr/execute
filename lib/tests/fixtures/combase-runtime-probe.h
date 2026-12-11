@@ -4,6 +4,7 @@
 #include "winrt-type-error-probe.h"
 #include "core-window-probe.h"
 #include "design-mode-probe.h"
+#include "compositor-probe.h"
 
 static void check_wide_origination(HMODULE com,HMODULE automation)
 {
@@ -138,6 +139,7 @@ static void check_combase_runtime(void)
     check_api_information(com);
     check_classic_core_window(com);
     check_design_mode(com);
+    check_compositor(com);
     check_winrt_type_and_error_reporting(com);
     check_wide_origination(com,automation);
     HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
