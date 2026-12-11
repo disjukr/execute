@@ -231,5 +231,8 @@ MapVirtualKeyW @228
 EnumDisplayDevicesW @229
 EnumDisplaySettingsW @230
 EnumDisplaySettingsExW @231
+SetMenuDefaultItem @232
+GetMenuDefaultItem @233
+SetMenuItemInfoW @234
 ExecuteTransformPointDpi @2557 NONAME
 ExecuteIsShellManagedWindow @2574 NONAME

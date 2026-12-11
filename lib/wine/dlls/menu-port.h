@@ -4,6 +4,10 @@ struct display_menu_item {
     HMENU submenu;
     WCHAR *text;
     UINT id, flags;
+#ifdef _WIN64
+    WCHAR *replacement_text;
+    ULONG_PTR data;
+#endif
 };
 struct display_menu {
     struct display_menu_item *first, *last;
@@ -36,6 +40,9 @@ static BOOL NtUserDestroyMenu(HMENU handle)
     while (item) {
         struct display_menu_item *next=item->next;
         if (item->submenu) NtUserDestroyMenu(item->submenu);
+#ifdef _WIN64
+        if (item->replacement_text) HeapFree(GetProcessHeap(),0,item->replacement_text);
+#endif
         HeapFree(GetProcessHeap(),0,item);
         item=next;
     }

@@ -604,6 +604,7 @@ BOOL WINAPI RemoveMenu(HMENU handle,UINT item,UINT flags)
         if ((flags&MF_BYPOSITION) ? position==item : (!entry->submenu && entry->id==item)) {
             *link=entry->next;
             if (entry==menu->last) menu->last=previous;
+            if (entry->replacement_text) HeapFree(GetProcessHeap(),0,entry->replacement_text);
             HeapFree(GetProcessHeap(),0,entry);
             publish_system_menu(menu);
             return TRUE;
@@ -2427,6 +2428,7 @@ LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #include "user32-class-query.h"
 #include "user32-defer-window-pos.h"
 #include "user32-display-enumeration.h"
+#include "user32-menu-items.h"
 static struct { LONG timeout; } caret={500}; /* Wine's initial blink period. */
 #define NtUserGetThreadState(state) last_guest_message_time()
 #define NtUserMsgWaitForMultipleObjectsEx MsgWaitForMultipleObjectsEx
