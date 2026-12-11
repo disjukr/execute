@@ -1,0 +1,8 @@
+LIBRARY powrprof.dll
+EXPORTS
+PowerDeterminePlatformRole @38
+PowerDeterminePlatformRoleEx @39
+PowerRegisterSuspendResumeNotification @85
+PowerSettingRegisterNotification @105
+PowerSettingUnregisterNotification @107
+PowerUnregisterSuspendResumeNotification @109
