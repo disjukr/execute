@@ -443,6 +443,7 @@ done:
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 #include "app-data-paths.h"
 #include "compositor.h"
+#include "dataexchange.h"
 static HRESULT load_launch_catalog(void)
 {
     if (current_package_catalog()) return S_OK;
@@ -473,6 +474,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG
     if (runtime_name_is(classid,app_data_paths_name)) return app_data_paths_query(&app_data_paths_factory,iid,out);
     if (runtime_name_is(classid,compositor_name)) return compositor_query(&compositor_factory,iid,out);
+    if (runtime_name_is(classid,dragdrop_name))
+        return guest_dragdrop_factory(iid,out);
 #endif
 #if !defined(EXECUTE_WINRT_APARTMENT_FIXTURE) && !defined(EXECUTE_WINRT_PACKAGE_CATALOG)
     if (runtime_name_is(classid,L"Windows.Foundation.PropertyValue"))

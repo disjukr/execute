@@ -273,3 +273,4 @@ GetAwarenessFromDpiAwarenessContext @262
 AreDpiAwarenessContextsEqual @263
 GetDpiFromDpiAwarenessContext @264
 IsValidDpiAwarenessContext @265
+ExecuteSetWindowDragDropCleanup @266
