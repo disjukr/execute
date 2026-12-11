@@ -4,7 +4,8 @@
 
 enum settings_interface {
     settings_activation, settings_statics, settings_data, settings_container,
-    settings_property_set, settings_map, settings_view, lifetime_map, lifetime_view, settings_interface_count
+    settings_property_set, settings_map, settings_view, lifetime_map, lifetime_view,
+    core_property_set, core_property_map, core_property_view, settings_interface_count
 };
 static const IID settings_iids[settings_interface_count]={
     {0x35,0,0,{0xc0,0,0,0,0,0,0,0x46}},
@@ -14,6 +15,9 @@ static const IID settings_iids[settings_interface_count]={
     {0x8a43ed9f,0xf4e6,0x4421,{0xac,0xf9,0x1d,0xab,0x29,0x86,0x82,0x0c}},
     {0x1b0d3570,0x0877,0x5ec2,{0x8a,0x2c,0x3b,0x95,0x39,0x50,0x6a,0xca}},
     {0xbb78502a,0xf79d,0x54fa,{0x92,0xc9,0x90,0xc5,0x03,0x9f,0xdf,0x7e}},
+    {0x1b0d3570,0x0877,0x5ec2,{0x8a,0x2c,0x3b,0x95,0x39,0x50,0x6a,0xca}},
+    {0xbb78502a,0xf79d,0x54fa,{0x92,0xc9,0x90,0xc5,0x03,0x9f,0xdf,0x7e}},
+    {0x8a43ed9f,0xf4e6,0x4421,{0xac,0xf9,0x1d,0xab,0x29,0x86,0x82,0x0c}},
     {0x1b0d3570,0x0877,0x5ec2,{0x8a,0x2c,0x3b,0x95,0x39,0x50,0x6a,0xca}},
     {0xbb78502a,0xf79d,0x54fa,{0x92,0xc9,0x90,0xc5,0x03,0x9f,0xdf,0x7e}}
 };
@@ -25,10 +29,11 @@ static const WCHAR settings_set_name[]=L"Windows.Foundation.Collections.Property
 
 static IInspectable settings_interfaces[settings_interface_count];
 /* COM identity and reference count are shared between interfaces on each object. */
-static LONG settings_refs[7]={1,1,1,1,1,1,1};
+static LONG settings_refs[9]={1,1,1,1,1,1,1,1,1};
 static const unsigned settings_identity[]={settings_activation,settings_activation,settings_data,
-    settings_container,settings_property_set,settings_property_set,settings_view,lifetime_map,lifetime_view};
-static const unsigned settings_ref_index[]={0,0,1,2,3,3,4,5,6};
+    settings_container,settings_property_set,settings_property_set,settings_view,lifetime_map,lifetime_view,
+    core_property_set,core_property_set,core_property_view};
+static const unsigned settings_ref_index[]={0,0,1,2,3,3,4,5,6,7,7,8};
 
 static ULONG WINAPI settings_add(IInspectable *self)
 {
@@ -167,10 +172,11 @@ static struct property_store {
     SRWLOCK lock;
     struct settings_entry *entries;
     UINT32 size;
-} local_settings, static_factories;
+} local_settings, static_factories, core_properties;
 
 static struct property_store *property_store_for(IInspectable *self)
 {
+    if (self>=&settings_interfaces[core_property_set]) return &core_properties;
     return self>=&settings_interfaces[lifetime_map] ? &static_factories : &local_settings;
 }
 
@@ -230,6 +236,7 @@ static HRESULT WINAPI settings_has_key(IInspectable *self,HSTRING key,BOOLEAN *o
 }
 static HRESULT WINAPI settings_get_view(IInspectable *self,IInspectable **out)
 {
+    if (self==&settings_interfaces[core_property_map]) return settings_get_interface(core_property_view,out);
     return settings_get_interface(property_store_for(self)==&static_factories ? lifetime_view : settings_view,out);
 }
 static HRESULT WINAPI settings_split(IInspectable *self,IInspectable **left,IInspectable **right)
@@ -361,7 +368,8 @@ static const struct {
 static IInspectable settings_interfaces[settings_interface_count]={
     {&settings_activation_methods.base},{&settings_statics_methods.base},{&settings_data_methods.base},
     {&settings_container_methods.base},{&settings_set_methods},{&settings_map_methods.base},{&settings_view_methods.base},
-    {&settings_map_methods.base},{&settings_view_methods.base}
+    {&settings_map_methods.base},{&settings_view_methods.base},
+    {&settings_set_methods},{&settings_map_methods.base},{&settings_view_methods.base}
 };
 
 static BOOL is_application_data(HSTRING id)

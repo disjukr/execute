@@ -96,6 +96,7 @@ static void check_factory_cache_isolation(HMODULE combase,IInspectable *map,HSTR
 
 static void check_core_application_lifetime(HMODULE combase,IInspectable *window_statics)
 {
+    static const IID app_id={0x0aacf7a4,0x5e1d,0x49df,{0x80,0x34,0xfb,0x6a,0x68,0xbc,0x5e,0xd1}};
     static const IID lifetime_id={0x17b0e613,0x942a,0x422d,{0x90,0x4c,0xf9,0x0d,0xc7,0x1a,0x7d,0xae}};
     static const IID map_id={0x1b0d3570,0x0877,0x5ec2,{0x8a,0x2c,0x3b,0x95,0x39,0x50,0x6a,0xca}};
     static const WCHAR class_name[]=L"Windows.ApplicationModel.Core.CoreApplication";
@@ -110,6 +111,15 @@ static void check_core_application_lifetime(HMODULE combase,IInspectable *window
     if (make(class_name,ARRAYSIZE(class_name)-1,&cls) ||
         activate(cls,&lifetime_id,(void **)&factory) || !factory)
         ExitProcess(456);
+    IInspectable *app,*lifetime,*properties,*property_map;
+    if (activate(cls,&app_id,(void **)&app) ||
+        app->lpVtbl->QueryInterface(app,&lifetime_id,(void **)&lifetime) || lifetime!=factory) ExitProcess(474);
+    lifetime->lpVtbl->Release(lifetime);
+    HRESULT (WINAPI *get_properties)(IInspectable *,IInspectable **)=(void *)((void **)app->lpVtbl)[11];
+    if (get_properties(app,&properties) ||
+        properties->lpVtbl->QueryInterface(properties,&map_id,(void **)&property_map)) ExitProcess(475);
+    properties->lpVtbl->Release(properties);
+    app->lpVtbl->Release(app);
     drop(cls);
     HRESULT (WINAPI *get_collection)(IInspectable *,IInspectable **)=(void *)((void **)factory->lpVtbl)[7];
     if (get_collection(factory,&collection) || !collection ||
@@ -121,6 +131,9 @@ static void check_core_application_lifetime(HMODULE combase,IInspectable *window
 
     if (make(key_name,ARRAYSIZE(key_name)-1,&key) || lookup(map,key,&value)!=E_BOUNDS ||
         insert(map,key,window_statics,&replaced) || replaced) ExitProcess(458);
+    if (lookup(property_map,key,&value)!=E_BOUNDS || insert(property_map,key,factory,&replaced) || replaced ||
+        remove(property_map,key)) ExitProcess(476);
+    property_map->lpVtbl->Release(property_map);
     drop(key);
     map->lpVtbl->Release(map);
 
