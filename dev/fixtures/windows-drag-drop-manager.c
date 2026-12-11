@@ -85,7 +85,7 @@ void start(void)
     if (!RegisterClassW(&cls)) ExitProcess(2);
     HWND hwnd=create_window(cls.lpszClassName,instance);
     HWND other_hwnd=create_window(cls.lpszClassName,instance);
-    struct manager *manager=NULL,*other=NULL;
+    struct manager *manager=NULL,*same=NULL,*other=NULL;
     if (!hwnd || !other_hwnd) ExitProcess(2);
 
     struct manager *invalid=(void *)1;
@@ -96,14 +96,21 @@ void start(void)
         ExitProcess(3);
     if (interop->vtable->get_for_window(interop,hwnd,&missing_iid,(void **)&invalid)!=E_NOINTERFACE ||
         invalid || interop->vtable->get_for_window(interop,hwnd,&manager_iid,(void **)&manager)!=S_OK ||
-        !manager || interop->vtable->get_for_window(interop,other_hwnd,&manager_iid,(void **)&other)!=S_OK ||
+        !manager || interop->vtable->get_for_window(interop,hwnd,&manager_iid,(void **)&same)!=S_OK ||
+        !same || interop->vtable->get_for_window(interop,other_hwnd,&manager_iid,(void **)&other)!=S_OK ||
         !other)
         ExitProcess(4);
+    IUnknown *identity=NULL,*same_identity=NULL;
+    if (manager->vtable->query(manager,&unknown_iid,(void **)&identity)!=S_OK || !identity ||
+        same->vtable->query(same,&unknown_iid,(void **)&same_identity)!=S_OK || identity!=same_identity)
+        ExitProcess(12);
+    identity->lpVtbl->Release(identity);
+    same_identity->lpVtbl->Release(same_identity);
 
     BYTE enabled=1;
     if (manager->vtable->get_concurrent(manager,&enabled)!=S_OK || enabled ||
         manager->vtable->put_concurrent(manager,1)!=S_OK ||
-        manager->vtable->get_concurrent(manager,&enabled)!=S_OK || enabled!=1 ||
+        same->vtable->get_concurrent(same,&enabled)!=S_OK || enabled!=1 ||
         other->vtable->get_concurrent(other,&enabled)!=S_OK || enabled)
         ExitProcess(5);
     if (manager->vtable->put_concurrent(manager,0)!=S_OK ||
@@ -122,9 +129,24 @@ void start(void)
         manager->vtable->remove_requested(manager,second)!=S_OK || handler.refs!=1)
         ExitProcess(8);
 
-    other->vtable->release(other);
+    INT64 retained=0;
+    if (manager->vtable->add_requested(manager,&handler,&retained)!=S_OK || !retained ||
+        handler.refs!=2)
+        ExitProcess(13);
+    same->vtable->release(same);
     manager->vtable->release(manager);
-    if (!DestroyWindow(hwnd) || !DestroyWindow(other_hwnd) ||
+    if (handler.refs!=2 || !DestroyWindow(hwnd) || handler.refs!=1)
+        ExitProcess(14);
+
+    struct handler kept={&handler_vtable,1};
+    retained=0;
+    if (other->vtable->add_requested(other,&kept,&retained)!=S_OK || !retained ||
+        other->vtable->put_concurrent(other,1)!=S_OK ||
+        !DestroyWindow(other_hwnd) || kept.refs!=2 ||
+        other->vtable->get_concurrent(other,&enabled)!=S_OK || enabled!=1)
+        ExitProcess(15);
+    other->vtable->release(other);
+    if (kept.refs!=1 ||
         interop->vtable->get_for_window(interop,hwnd,&manager_iid,(void **)&invalid)!=
             HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE) || invalid)
         ExitProcess(9);
