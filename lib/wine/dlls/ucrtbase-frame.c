@@ -28,6 +28,28 @@ typedef void (CDECL *_se_translator_function)(unsigned int, EXCEPTION_POINTERS *
 #include "wine-ucrt-frame.inc"
 #include "wine-ucrt-frame4.inc"
 
+/* The VC++ projection stores the WinRT exception metadata immediately
+ * before the interface pointer. For ordinary C++ throws, match all catchable
+ * base classes with the same Wine helper used by the frame handler. */
+void *CDECL __GetPlatformExceptionInfo(int *bad_alloc)
+{
+    static const type_info allocation_error={.mangled=".?AVbad_alloc@std@@"};
+    EXCEPTION_RECORD *record=*__current_exception();
+    *bad_alloc=0;
+    if (!record || record->ExceptionCode!=CXX_EXCEPTION ||
+        record->NumberParameters!=CXX_EXCEPTION_PARAMS) return NULL;
+    cxx_exception_type *type=(void *)record->ExceptionInformation[2];
+    if (!type) return NULL;
+    if (type->flags&TYPE_FLAG_WINRT) {
+        void ***object=(void *)record->ExceptionInformation[1];
+        return object && *object ? (*object)[-1] : NULL;
+    }
+    if (type->type_info_table)
+        *bad_alloc=find_caught_type(type,record->ExceptionInformation[3],&allocation_error,
+                                    TYPE_FLAG_CONST|TYPE_FLAG_VOLATILE)!=NULL;
+    return NULL;
+}
+
 EXCEPTION_DISPOSITION WINAPI execute_c_specific_handler(EXCEPTION_RECORD *, void *,
     CONTEXT *, DISPATCHER_CONTEXT *);
 
