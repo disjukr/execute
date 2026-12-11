@@ -55,4 +55,11 @@ static void check_service_sid(void)
         !sacl(&sd,TRUE,&entry.acl,FALSE) || !dacl(&sd,TRUE,NULL,TRUE) || sd.Sacl!=&entry.acl ||
         sd.Dacl || sd.Control!=(SE_SACL_PRESENT|SE_DACL_PRESENT|SE_DACL_DEFAULTED) ||
         !sacl(&sd,FALSE,NULL,FALSE) || (sd.Control&SE_SACL_PRESENT)) ExitProcess(594);
+    BOOL (WINAPI *apply)(HANDLE,SECURITY_INFORMATION,PSECURITY_DESCRIPTOR)=
+        (void *)required(base,"SetKernelObjectSecurity");
+    HANDLE event=CreateEventW(NULL,FALSE,FALSE,NULL);
+    if (!event || apply(event,OWNER_SECURITY_INFORMATION,&sd) || GetLastError()!=ERROR_INVALID_SECURITY_DESCR ||
+        apply(event,DACL_SECURITY_INFORMATION,&sd) || GetLastError()!=ERROR_NOT_SUPPORTED ||
+        !SetEvent(event) || !CloseHandle(event) || apply(event,DACL_SECURITY_INFORMATION,&sd) ||
+        GetLastError()!=ERROR_INVALID_HANDLE) ExitProcess(602);
 }

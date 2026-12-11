@@ -526,6 +526,7 @@ GetEnvironmentVariableA @561
 GlobalMemoryStatusEx @562
 OpenMutexW @563
 CompareObjectHandles @564
+SetKernelObjectSecurity=execute_SetKernelObjectSecurity @565
 CreateProcessA @542
 CreateThreadpool @533
 SetThreadpoolThreadMaximum @534

@@ -371,6 +371,26 @@ static BOOL local_data_range(const void *base,SIZE_T size,BOOL write)
     return TRUE;
 }
 
+/* The server creates objects with its default security and does not
+ * persist custom descriptors. Reject updates without changing access. */
+static NTSTATUS guest_set_object_security(HANDLE handle,SECURITY_INFORMATION info,PSECURITY_DESCRIPTOR sd)
+{
+    if (!local_data_range(sd,sizeof(SECURITY_DESCRIPTOR_RELATIVE),FALSE)) return STATUS_ACCESS_VIOLATION;
+    if (!RtlValidSecurityDescriptor(sd)) return STATUS_INVALID_SECURITY_DESCR;
+    if (!(((SECURITY_DESCRIPTOR *)sd)->Control & SE_SELF_RELATIVE) &&
+        !local_data_range(sd,sizeof(SECURITY_DESCRIPTOR),FALSE)) return STATUS_ACCESS_VIOLATION;
+    PSID sid;
+    BOOLEAN defaulted;
+    if ((info & OWNER_SECURITY_INFORMATION) &&
+        (RtlGetOwnerSecurityDescriptor(sd,&sid,&defaulted) || !sid)) return STATUS_INVALID_SECURITY_DESCR;
+    if ((info & GROUP_SECURITY_INFORMATION) &&
+        (RtlGetGroupSecurityDescriptor(sd,&sid,&defaulted) || !sid)) return STATUS_INVALID_SECURITY_DESCR;
+    DWORD flags;
+    if (handle!=GetCurrentProcess() && handle!=GetCurrentThread() && !GetHandleInformation(handle,&flags))
+        return STATUS_INVALID_HANDLE;
+    return STATUS_NOT_SUPPORTED;
+}
+
 static NTSTATUS guest_read_memory(HANDLE process,const void *source,void *dest,SIZE_T size,SIZE_T *copied)
 {
     NTSTATUS status=STATUS_SUCCESS;
