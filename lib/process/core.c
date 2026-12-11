@@ -2246,6 +2246,14 @@ static int step(int single_slice) {
                 uintptr_t output=regs.gpr[9], result_size=stack_argument(48);
                 uint64_t size=24; /* AMD64 MEMORY_IMAGE_INFORMATION */
                 if (regs.gpr[10]!=UINT64_MAX) regs.gpr[0]=0xc0000008;
+                else if (!(uint32_t)regs.gpr[8]) {
+                    size=48; /* AMD64 MEMORY_BASIC_INFORMATION */
+                    if (result_size && !guest_can_access(result_size,8,WRITE)) regs.gpr[0]=0xc0000005;
+                    else {
+                        regs.gpr[0]=query_virtual_memory_basic(regs.gpr[2],output,stack_argument(40));
+                        if (!regs.gpr[0] && result_size) guest_write(result_size,&size,sizeof(size));
+                    }
+                }
                 else if ((uint32_t)regs.gpr[8]!=6) regs.gpr[0]=0xc0000003;
                 else if (stack_argument(40)<size) regs.gpr[0]=0xc0000004;
                 else if (!guest_can_access(output,size,WRITE) ||
@@ -2382,7 +2390,9 @@ static int step(int single_slice) {
     case SURFACE_OPEN32:
     case SURFACE_OPEN: regs.gpr[0]=surface_open(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40), (slot-2)/2 == SURFACE_OPEN32 ? 4 : 8,stack_argument(48),stack_argument(56),stack_argument(64),stack_argument(72),stack_argument(80)); break;
     case GUI_REQUEST:
-        if ((uint32_t)regs.gpr[2]==GUI_UPDOWN_FIXTURE_SEND)
+        if ((uint32_t)regs.gpr[2]==GUI_VIRTUAL_QUERY)
+            regs.gpr[0]=query_virtual_memory_basic(regs.gpr[1],regs.gpr[9],(uint32_t)regs.gpr[8]);
+        else if ((uint32_t)regs.gpr[2]==GUI_UPDOWN_FIXTURE_SEND)
             regs.gpr[0]=prepare_updown_fixture_send(regs.gpr[1],regs.gpr[8],regs.gpr[9]);
         else regs.gpr[0]=(uint32_t)regs.gpr[2]==GUI_WINDOW_PROCEDURE ? 0 :
             gui_request(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);

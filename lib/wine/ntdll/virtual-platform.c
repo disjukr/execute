@@ -6,6 +6,17 @@
 #include "../../process/memory.h"
 #include "wine-virtual.inc"
 
+uint32_t query_virtual_memory_basic(uintptr_t address,uintptr_t output,size_t bytes)
+{
+    MEMORY_BASIC_INFORMATION info={0};
+    C_ASSERT(sizeof(info)==48);
+    if (bytes<sizeof(info)) return STATUS_INFO_LENGTH_MISMATCH;
+    if (!guest_can_access(output,sizeof(info),WRITE)) return STATUS_ACCESS_VIOLATION;
+    const NTSTATUS status=fill_basic_memory_info((const void *)address,&info);
+    if (!status) guest_write(output,&info,sizeof(info));
+    return status;
+}
+
 void wine_vm_init(uintptr_t start)
 {
     address_space_start = (void *)start;

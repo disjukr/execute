@@ -13,10 +13,22 @@ static struct exact_search **exact_search_slot(HANDLE handle)
     return slot;
 }
 
-HANDLE WINAPI FindFirstFileW(LPCWSTR name,WIN32_FIND_DATAW *data)
+HANDLE WINAPI FindFirstFileExW(LPCWSTR name,FINDEX_INFO_LEVELS level,void *buffer,
+                              FINDEX_SEARCH_OPS search_op,void *filter,DWORD flags)
 {
+    WIN32_FIND_DATAW *data=buffer;
     if (!name || !*name || !data) {
         SetLastError(ERROR_INVALID_PARAMETER);
+        return INVALID_HANDLE_VALUE;
+    }
+    if ((level!=FindExInfoStandard && level!=FindExInfoBasic) ||
+        (search_op!=FindExSearchNameMatch && search_op!=FindExSearchLimitToDirectories) ||
+        filter || flags&~(FIND_FIRST_EX_CASE_SENSITIVE|FIND_FIRST_EX_LARGE_FETCH)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return INVALID_HANDLE_VALUE;
+    }
+    if (flags&FIND_FIRST_EX_CASE_SENSITIVE) {
+        SetLastError(ERROR_NOT_SUPPORTED);
         return INVALID_HANDLE_VALUE;
     }
     WCHAR path[MAX_PATH],*leaf=NULL;
@@ -32,6 +44,10 @@ HANDLE WINAPI FindFirstFileW(LPCWSTR name,WIN32_FIND_DATAW *data)
     }
     WIN32_FILE_ATTRIBUTE_DATA attrs;
     if (!GetFileAttributesExW(path,GetFileExInfoStandard,&attrs)) return INVALID_HANDLE_VALUE;
+    if (search_op==FindExSearchLimitToDirectories && !(attrs.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)) {
+        SetLastError(ERROR_FILE_NOT_FOUND);
+        return INVALID_HANDLE_VALUE;
+    }
     struct exact_search *search=HeapAlloc(GetProcessHeap(),0,sizeof(*search));
     if (!search) {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
@@ -53,6 +69,11 @@ HANDLE WINAPI FindFirstFileW(LPCWSTR name,WIN32_FIND_DATAW *data)
     exact_searches=search;
     LeaveCriticalSection(&exact_search_lock);
     return search;
+}
+
+HANDLE WINAPI FindFirstFileW(LPCWSTR name,WIN32_FIND_DATAW *data)
+{
+    return FindFirstFileExW(name,FindExInfoStandard,data,FindExSearchNameMatch,NULL,0);
 }
 
 BOOL WINAPI FindNextFileW(HANDLE handle,WIN32_FIND_DATAW *data)

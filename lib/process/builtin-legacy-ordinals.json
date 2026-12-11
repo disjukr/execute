@@ -209,7 +209,17 @@
     ["FindFirstFileW","kernelbase.FindFirstFileW"],
     ["FindNextFileW","kernelbase.FindNextFileW"],
     ["FindClose","kernelbase.FindClose"],
-    ["GetDiskFreeSpaceExW","kernelbase.GetDiskFreeSpaceExW"]
+    ["GetDiskFreeSpaceExW","kernelbase.GetDiskFreeSpaceExW"],
+    ["FindFirstFileExW","kernelbase.FindFirstFileExW"],
+    ["GetLongPathNameW","kernelbase.GetLongPathNameW"],
+    ["GetFileInformationByHandleEx","kernelbase.GetFileInformationByHandleEx"],
+    ["Sleep","kernelbase.Sleep"],
+    ["OpenProcess","kernelbase.OpenProcess"],
+    ["GetProcessId","kernelbase.GetProcessId"],
+    ["VirtualQuery","kernelbase.VirtualQuery"],
+    ["SetFileInformationByHandle","kernelbase.SetFileInformationByHandle"],
+    ["SetFilePointerEx","kernelbase.SetFilePointerEx"],
+    ["SetFilePointer","kernelbase.SetFilePointer"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

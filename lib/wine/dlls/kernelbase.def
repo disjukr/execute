@@ -159,6 +159,8 @@ WakeConditionVariable=ntdll.RtlWakeConditionVariable @154
 GlobalReAlloc @155
 VerifyVersionInfoW @156
 SetEndOfFile @200
+SetFilePointerEx @240
+SetFilePointer @241
 GetFileAttributesW @201
 PathFileExistsW @202
 GetFileAttributesExW @205
@@ -222,3 +224,11 @@ SetThreadpoolTimerEx @217
 RegisterApplicationRestart @218
 GetApplicationRestartSettings @219
 UnregisterApplicationRestart @220
+FindFirstFileExW @221
+GetLongPathNameW @222
+GetFileInformationByHandleEx @223
+Sleep @224
+OpenProcess @225
+GetProcessId @226
+VirtualQuery @227
+SetFileInformationByHandle @228

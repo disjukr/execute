@@ -497,6 +497,26 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         release_object(target);
         break;
     }
+    case RPC_OPEN_PROCESS:
+    case RPC_OPEN_INHERITABLE_PROCESS: {
+        struct process *target=get_process_from_id(handle);
+        if (!target) return get_error();
+        /* This object table contains only guest processes. Keep access bits
+         * on the Wine handle so later operations can enforce them. */
+        unsigned access=timeout;
+        if (access&(PROCESS_QUERY_INFORMATION|MAXIMUM_ALLOWED|GENERIC_ALL))
+            access|=PROCESS_QUERY_LIMITED_INFORMATION;
+        result[0]=alloc_handle_no_access_check(p,target,access,
+                                                op==RPC_OPEN_INHERITABLE_PROCESS ? OBJ_INHERIT : 0);
+        release_object(target);
+        break;
+    }
+    case RPC_PROCESS_QUERY_ID: {
+        struct get_process_info_reply reply={0};
+        req_get_process_info(&(struct get_process_info_request){.handle=handle},&reply);
+        result[0]=reply.pid;
+        break;
+    }
     case RPC_THREAD_EXIT_CODE: {
         struct get_thread_info_reply reply = {0};
         req_get_thread_info(&(struct get_thread_info_request){.handle=handle}, &reply);

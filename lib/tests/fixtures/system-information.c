@@ -456,7 +456,7 @@ unsigned start(void)
         NtQueryVirtualMemory(current,&start,6,&image,sizeof(image),(void *)0x7ffe0000)!=0xc0000005 ||
         NtQueryVirtualMemory(current,(void *)0x100,6,&image,sizeof(image),0)!=0xc0000141 ||
         NtQueryVirtualMemory(0,&start,6,&image,sizeof(image),0)!=0xc0000008 ||
-        NtQueryVirtualMemory(current,&start,0,&image,sizeof(image),0)!=0xc0000003) return 56;
+        NtQueryVirtualMemory(current,&start,0,&image,sizeof(image),0)!=0xc0000004) return 56;
     uint64_t fault_info=0x12345;
     if (NtSetInformationProcess(current,63,&fault_info,sizeof(fault_info))!=0xc0000003 ||
         fault_info!=0x12345 || NtSetInformationProcess(0,63,&fault_info,8)!=0xc0000008)

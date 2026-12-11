@@ -72,15 +72,48 @@ static const char *update(void)
     HANDLE (WINAPI *find_file)(LPCWSTR,WIN32_FIND_DATAW *) = (void *)GetProcAddress(kb,"FindFirstFileW");
     BOOL (WINAPI *find_next)(HANDLE,WIN32_FIND_DATAW *) = (void *)GetProcAddress(kb,"FindNextFileW");
     BOOL (WINAPI *find_close)(HANDLE) = (void *)GetProcAddress(kb,"FindClose");
+    HMODULE kernel32=GetModuleHandleW(L"kernel32.dll");
+    HANDLE (WINAPI *find_ex)(LPCWSTR,FINDEX_INFO_LEVELS,void *,FINDEX_SEARCH_OPS,void *,DWORD) =
+        (void *)GetProcAddress(kernel32,"FindFirstFileExW");
+    DWORD (WINAPI *long_path)(LPCWSTR,LPWSTR,DWORD) = (void *)GetProcAddress(kernel32,"GetLongPathNameW");
+    BOOL (WINAPI *handle_ex)(HANDLE,FILE_INFO_BY_HANDLE_CLASS,void *,DWORD) =
+        (void *)GetProcAddress(kernel32,"GetFileInformationByHandleEx");
+    BOOL (WINAPI *set_handle)(HANDLE,FILE_INFO_BY_HANDLE_CLASS,void *,DWORD) =
+        (void *)GetProcAddress(kernel32,"SetFileInformationByHandle");
+    void (WINAPI *delay)(DWORD) = (void *)GetProcAddress(kernel32,"Sleep");
+    if (!find_ex || !long_path || !handle_ex || !set_handle || !delay) return "Extended file exports failed";
+    if (long_path(L"save.dat",NULL,0)!=9) return "Long path length failed";
+    WCHAR long_name[9];
+    if (long_path(L"save.dat",long_name,9)!=8 || long_name[7]!=L't' || long_name[8])
+        return "Long path lookup failed";
     f=CreateFileW(L"kernel-file-probe.tmp",GENERIC_READ|GENERIC_WRITE,0,NULL,CREATE_ALWAYS,0,NULL);
     BY_HANDLE_FILE_INFORMATION metadata;
+    FILE_ATTRIBUTE_TAG_INFO tag;
+    FILE_ID_INFO id;
+    FILE_STANDARD_INFO standard;
     if (!handle_info || !remove_file || f==INVALID_HANDLE_VALUE ||
         !WriteFile(f,data,4,&count,NULL) || count!=4 ||
         !handle_info(f,&metadata) || metadata.nFileSizeHigh || metadata.nFileSizeLow!=4 ||
         metadata.dwFileAttributes!=FILE_ATTRIBUTE_NORMAL || !metadata.nFileIndexLow ||
+        !handle_ex(f,FileAttributeTagInfo,&tag,sizeof(tag)) || tag.FileAttributes!=metadata.dwFileAttributes || tag.ReparseTag ||
+        !handle_ex(f,FileIdInfo,&id,sizeof(id)) || id.VolumeSerialNumber!=metadata.dwVolumeSerialNumber ||
+        id.FileId.Identifier[0]!=(BYTE)metadata.nFileIndexLow ||
+        !handle_ex(f,FileStandardInfo,&standard,sizeof(standard)) || standard.EndOfFile.QuadPart!=4 ||
         remove_file(L"kernel-file-probe.tmp") || GetLastError()!=ERROR_SHARING_VIOLATION ||
-        !CloseHandle(f)) return "Handle metadata failed";
+        standard.NumberOfLinks!=1) return "Handle metadata failed";
+    FILE_END_OF_FILE_INFO end;
+    end.EndOfFile.QuadPart=2;
+    if (!set_handle(f,FileEndOfFileInfo,&end,sizeof(end)) ||
+        !handle_ex(f,FileStandardInfo,&standard,sizeof(standard)) || standard.EndOfFile.QuadPart!=2)
+        return "Handle truncate failed";
+    end.EndOfFile.QuadPart=4;
+    if (!set_handle(f,FileEndOfFileInfo,&end,sizeof(end)) || !CloseHandle(f))
+        return "Handle extend failed";
     WIN32_FIND_DATAW found;
+    HANDLE ex=find_ex(L"kernel-file-probe.tmp",FindExInfoBasic,&found,FindExSearchNameMatch,NULL,FIND_FIRST_EX_LARGE_FETCH);
+    if (!find_close || ex==INVALID_HANDLE_VALUE || found.nFileSizeLow!=4 || !find_close(ex) ||
+        find_ex(L"kernel-file-probe.tmp",FindExInfoBasic,&found,FindExSearchLimitToDirectories,NULL,0)!=INVALID_HANDLE_VALUE)
+        return "Extended find failed";
     HANDLE search=find_file ? find_file(L"kernel-file-probe.tmp",&found) : INVALID_HANDLE_VALUE;
     if (!find_next || !find_close || search==INVALID_HANDLE_VALUE || found.cFileName[0]!=L'k' ||
         found.nFileSizeHigh || found.nFileSizeLow!=4 || find_next(search,&found) ||
@@ -88,6 +121,10 @@ static const char *update(void)
         GetLastError()!=ERROR_INVALID_HANDLE || !remove_file(L"kernel-file-probe.tmp") ||
         attributes(L"kernel-file-probe.tmp")!=INVALID_FILE_ATTRIBUTES || GetLastError()!=ERROR_FILE_NOT_FOUND)
         return "Find and delete failed";
+    const ULONGLONG before=GetTickCount64();
+    const DWORD saved_error=GetLastError();
+    delay(20);
+    if (GetTickCount64()-before<10 || GetLastError()!=saved_error) return "Guest sleep failed";
 #endif
     return exists ? "Updated" : "Created";
 }

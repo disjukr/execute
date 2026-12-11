@@ -130,10 +130,15 @@ static void check_restart(WCHAR mode)
     HRESULT (WINAPI *set)(PCWSTR,DWORD)=(void *)GetProcAddress(k32,"RegisterApplicationRestart");
     HRESULT (WINAPI *query)(HANDLE,WCHAR *,DWORD *,DWORD *)=(void *)GetProcAddress(k32,"GetApplicationRestartSettings");
     HRESULT (WINAPI *remove)(void)=(void *)GetProcAddress(k32,"UnregisterApplicationRestart");
-    if (!kb || !set || !query || !remove) ExitProcess(101);
+    HANDLE (WINAPI *open_process)(DWORD,BOOL,DWORD)=(void *)GetProcAddress(k32,"OpenProcess");
+    DWORD (WINAPI *process_id)(HANDLE)=(void *)GetProcAddress(k32,"GetProcessId");
+    DWORD (WINAPI *current_id)(void)=(void *)GetProcAddress(k32,"GetCurrentProcessId");
+    if (!kb || !set || !query || !remove || !open_process || !process_id || !current_id) ExitProcess(101);
     const WCHAR args[]=L"/recover \"한글 notes.txt\"";
     const DWORD count=sizeof(args)/sizeof(args[0]);
     const HANDLE self=(HANDLE)-1;
+    if (process_id(self)!=current_id() || open_process(PROCESS_QUERY_INFORMATION,FALSE,0) ||
+        GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(120);
     const HRESULT missing=HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
     DWORD length=0,flags=0;
     if (query(self,NULL,&length,NULL)!=missing) ExitProcess(102);
@@ -158,6 +163,11 @@ static void check_restart(WCHAR mode)
     WCHAR child_command[]=L"K";
     if (!CreateProcessW(L"C:\\Fixture\\attach-child.exe",child_command,NULL,NULL,FALSE,
                         0,NULL,NULL,&startup,&child)) ExitProcess(107);
+    HANDLE read_process=open_process(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,child.dwProcessId);
+    HANDLE sync_process=open_process(SYNCHRONIZE,FALSE,child.dwProcessId);
+    if (!read_process || !sync_process || process_id(read_process)!=child.dwProcessId ||
+        process_id(sync_process) || GetLastError()!=ERROR_ACCESS_DENIED || !CloseHandle(read_process) ||
+        !CloseHandle(sync_process)) ExitProcess(121);
     HRESULT result=missing;
     for (unsigned i=0;i<1000 && result==missing;i++) {
         length=sizeof(command)/sizeof(command[0]);
@@ -178,6 +188,38 @@ static void check_restart(WCHAR mode)
     ExitProcess(42);
 }
 
+static void check_virtual_query(void)
+{
+    HMODULE k32=GetModuleHandleW(L"kernel32.dll");
+    HMODULE ntdll=GetModuleHandleW(L"ntdll.dll");
+    SIZE_T (WINAPI *query)(LPCVOID,MEMORY_BASIC_INFORMATION *,SIZE_T)=(void *)GetProcAddress(k32,"VirtualQuery");
+    LONG (WINAPI *alloc)(HANDLE,void **,ULONG_PTR,SIZE_T *,DWORD,DWORD)=(void *)GetProcAddress(ntdll,"NtAllocateVirtualMemory");
+    LONG (WINAPI *release)(HANDLE,void **,SIZE_T *,DWORD)=(void *)GetProcAddress(ntdll,"NtFreeVirtualMemory");
+    if (!query || !alloc || !release) ExitProcess(122);
+    MEMORY_BASIC_INFORMATION info;
+    const HANDLE self=(HANDLE)-1;
+    SIZE_T size=12288;
+    void *address=NULL;
+    if (alloc(self,&address,0,&size,MEM_RESERVE,PAGE_READWRITE) || !address) ExitProcess(123);
+    BYTE *base=address;
+    address=base+4096;
+    size=4096;
+    if (alloc(self,&address,0,&size,MEM_COMMIT,PAGE_READONLY) || address!=base+4096) ExitProcess(123);
+    if (query(base+20,&info,sizeof(info))!=sizeof(info) || info.BaseAddress!=base ||
+        info.AllocationBase!=base || info.State!=MEM_RESERVE || info.RegionSize!=4096 ||
+        info.AllocationProtect!=PAGE_READWRITE || info.Type!=MEM_PRIVATE) ExitProcess(124);
+    if (query(base+4097,&info,sizeof(info))!=sizeof(info) || info.BaseAddress!=base+4096 ||
+        info.AllocationBase!=base || info.State!=MEM_COMMIT || info.RegionSize!=4096 ||
+        info.Protect!=PAGE_READONLY) ExitProcess(125);
+    address=base;
+    size=0;
+    if (release(self,&address,&size,MEM_RELEASE)) ExitProcess(125);
+    if (query(base,&info,sizeof(info))!=sizeof(info) || info.State!=MEM_FREE ||
+        info.AllocationBase || info.RegionSize<12288 ||
+        query((void *)check_virtual_query,&info,sizeof(info))!=sizeof(info) ||
+        info.Type!=MEM_IMAGE || info.State!=MEM_COMMIT) ExitProcess(126);
+}
+
 void Start(void)
 {
     const WCHAR mode=*GetCommandLineW();
@@ -185,6 +227,7 @@ void Start(void)
     if (mode==L'U') {
         static const WCHAR path[]=L"C:\\Fixture\\attach-control.dll";
         HMODULE kernelbase=LoadLibraryW(L"kernelbase.dll");
+        check_virtual_query();
         BOOL (WINAPI *free_library)(HMODULE)=(void *)GetProcAddress(kernelbase,"FreeLibrary");
         HMODULE first=LoadLibraryW(path),second=LoadLibraryW(path);
         if (!free_library || !first || first!=second) ExitProcess(71);

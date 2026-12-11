@@ -142,6 +142,109 @@ BOOL WINAPI GetFileInformationByHandle(HANDLE file,BY_HANDLE_FILE_INFORMATION *i
     return !status;
 }
 
+/* The compact filesystem has no alternate DOS names. An existing path is
+ * already long, so retain the caller's relative/absolute spelling. */
+DWORD WINAPI GetLongPathNameW(LPCWSTR path,LPWSTR output,DWORD capacity)
+{
+    if (!path || (!output && capacity)) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
+    DWORD length=0;
+    for (;path[length];++length) {
+        if (path[length]==L'*' || path[length]==L'?') { SetLastError(ERROR_INVALID_NAME); return 0; }
+        if (length>=MAX_PATH-1) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return 0; }
+    }
+    if (GetFileAttributesW(path)==INVALID_FILE_ATTRIBUTES) return 0;
+    if (capacity<=length) return length+1;
+    for (DWORD i=0;i<=length;i++) output[i]=path[i];
+    return length;
+}
+
+__declspec(dllimport) NTSTATUS WINAPI NtQueryInformationFile(HANDLE,void *,void *,ULONG,ULONG);
+__declspec(dllimport) NTSTATUS WINAPI NtSetInformationFile(HANDLE,void *,void *,ULONG,ULONG);
+enum { guest_file_standard_information=5, guest_file_end_of_file_information=20 };
+
+BOOL WINAPI GetFileInformationByHandleEx(HANDLE file,FILE_INFO_BY_HANDLE_CLASS kind,void *output,DWORD size)
+{
+    DWORD required;
+    switch (kind) {
+    case FileAttributeTagInfo: required=sizeof(FILE_ATTRIBUTE_TAG_INFO); break;
+    case FileIdInfo: required=sizeof(FILE_ID_INFO); break;
+    case FileStandardInfo: required=sizeof(FILE_STANDARD_INFO); break;
+    default: SetLastError(ERROR_NOT_SUPPORTED); return FALSE;
+    }
+    if (!output || size<required) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    if (kind==FileStandardInfo) {
+        ULONG_PTR io[2];
+        const NTSTATUS status=NtQueryInformationFile(file,io,output,size,guest_file_standard_information);
+        if (status<0) SetLastError(RtlNtStatusToDosErrorNoTeb(status));
+        return status>=0;
+    }
+    BY_HANDLE_FILE_INFORMATION info;
+    if (!GetFileInformationByHandle(file,&info)) return FALSE;
+    if (kind==FileAttributeTagInfo) {
+        FILE_ATTRIBUTE_TAG_INFO *tag=output;
+        tag->FileAttributes=info.dwFileAttributes;
+        tag->ReparseTag=0; /* The provider exposes ordinary files only. */
+    } else {
+        FILE_ID_INFO *id=output;
+        id->VolumeSerialNumber=info.dwVolumeSerialNumber;
+        const ULONGLONG index=(ULONGLONG)info.nFileIndexHigh<<32|info.nFileIndexLow;
+        for (unsigned i=0;i<sizeof(id->FileId.Identifier);++i)
+            id->FileId.Identifier[i]=i<8 ? index>>(i*8) : 0;
+    }
+    return TRUE;
+}
+
+BOOL WINAPI SetFileInformationByHandle(HANDLE file,FILE_INFO_BY_HANDLE_CLASS kind,void *info,DWORD size)
+{
+    if (kind!=FileEndOfFileInfo) { SetLastError(ERROR_NOT_SUPPORTED); return FALSE; }
+    if (!info || size<sizeof(FILE_END_OF_FILE_INFO)) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    ULONG_PTR io[2];
+    const NTSTATUS status=NtSetInformationFile(file,io,info,size,guest_file_end_of_file_information);
+    if (status<0) SetLastError(RtlNtStatusToDosErrorNoTeb(status));
+    return status>=0;
+}
+
+/* Wine's finite Sleep uses an NT relative delay. Waiting on the live current
+ * thread reaches that same scheduler deadline without consuming a CPU. */
+void WINAPI Sleep(DWORD timeout)
+{
+    DWORD error=GetLastError();
+    WaitForSingleObject(GetCurrentThread(),timeout);
+    SetLastError(error);
+}
+
+HANDLE WINAPI OpenProcess(DWORD access, BOOL inherit, DWORD pid)
+{
+    struct { DWORD access, inherit, handle; } request={access,inherit,0};
+    const NTSTATUS status=GuiRequest(NULL,GUI_OPEN_PROCESS,pid,(unsigned *)&request);
+    if (status<0) {
+        SetLastError(status==STATUS_INVALID_CID ? ERROR_INVALID_PARAMETER : RtlNtStatusToDosErrorNoTeb(status));
+        return NULL;
+    }
+    return (HANDLE)(ULONG_PTR)request.handle;
+}
+
+DWORD WINAPI GetProcessId(HANDLE process)
+{
+    if (process==GetCurrentProcess()) return GetCurrentProcessId();
+    if ((ULONG_PTR)process>MAXDWORD) { SetLastError(ERROR_INVALID_HANDLE); return 0; }
+    unsigned pid;
+    const NTSTATUS status=GuiRequest(NULL,GUI_PROCESS_QUERY_ID,(ULONG_PTR)process,&pid);
+    if (status<0) { SetLastError(RtlNtStatusToDosErrorNoTeb(status)); return 0; }
+    return pid;
+}
+
+SIZE_T WINAPI VirtualQuery(LPCVOID address, MEMORY_BASIC_INFORMATION *info, SIZE_T size)
+{
+    const NTSTATUS status=GuiRequest((HWND)address,GUI_VIRTUAL_QUERY,
+        (DWORD)min(size,sizeof(*info)),(unsigned *)info);
+    if (status<0) {
+        SetLastError(RtlNtStatusToDosErrorNoTeb(status));
+        return 0;
+    }
+    return sizeof(*info);
+}
+
 BOOL WINAPI GetDiskFreeSpaceExW(LPCWSTR name,PULARGE_INTEGER available,PULARGE_INTEGER total,
                                 PULARGE_INTEGER free_bytes)
 {
