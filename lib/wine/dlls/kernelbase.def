@@ -313,3 +313,9 @@ GetFileSize @315
 GetFileSizeEx @316
 GetFileTime @317
 GetTempFileNameW @318
+K32GetModuleInformation @319
+GetSystemDirectoryW @320
+GetSystemWindowsDirectoryW @321
+LoadLibraryA=kernel32.LoadLibraryA @322
+CreateFileA=kernel32.CreateFileA @323
+VerQueryValueW=version.VerQueryValueW @324
