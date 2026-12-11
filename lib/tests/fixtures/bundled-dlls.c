@@ -51,6 +51,23 @@ static void check_qi_search(void)
         search(interfaces,table,&first,NULL)!=E_POINTER) ExitProcess(144);
 }
 
+static void check_native_memory(void)
+{
+    HMODULE nt=GetModuleHandleW(L"ntdll.dll");
+    void *(__cdecl *fill)(void *,int,SIZE_T)=(void *)GetProcAddress(nt,"memset");
+    void *(__cdecl *copy)(void *,const void *,SIZE_T)=(void *)GetProcAddress(nt,"memcpy");
+    void *(__cdecl *move)(void *,const void *,SIZE_T)=(void *)GetProcAddress(nt,"memmove");
+    int (__cdecl *compare)(const void *,const void *,SIZE_T)=(void *)GetProcAddress(nt,"memcmp");
+    BYTE buffer[99];
+    buffer[0]=buffer[98]=17;
+    if (!fill || !copy || !move || !compare || fill(buffer+1,0x1a5,97)!=buffer+1 ||
+        buffer[0]!=17 || buffer[98]!=17) ExitProcess(145);
+    for (UINT i=1;i<98;i++) if (buffer[i]!=0xa5) ExitProcess(146);
+    if (copy(buffer,"abcdef",6)!=buffer || move(buffer+1,buffer,5)!=buffer+1 ||
+        compare(buffer,"aabcde",6) || compare(buffer,"aabcdf",6)>=0 ||
+        compare(buffer+6,"a",1)<=0 || fill(buffer,0,0)!=buffer || buffer[0]!='a') ExitProcess(147);
+}
+
 static FARPROC required(HMODULE module,const char *name)
 {
     FARPROC proc=GetProcAddress(module,name);
@@ -250,6 +267,7 @@ static void check_wine_imports(void)
     check_ui_languages(base);
     check_utf8_conversion();
     check_qi_search();
+    check_native_memory();
     check_geo_info(base);
     check_power_requests();
     check_nls_search();
