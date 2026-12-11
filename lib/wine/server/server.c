@@ -691,8 +691,9 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
     if (op == RPC_THREAD_CREATE) {
         struct new_thread_reply reply = {0};
         clear_error();
+        /* The caller may configure a thread it just created before resuming it. */
         req_new_thread(&(struct new_thread_request){.process=~0u,.access=SYNCHRONIZE|THREAD_QUERY|
-            THREAD_SET_LIMITED_INFORMATION|RESUME,
+            THREAD_SET_INFORMATION|THREAD_SET_LIMITED_INFORMATION|RESUME,
             .flags=handle}, &reply);
         result[0]=reply.handle;
         result[1]=reply.tid;

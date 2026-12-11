@@ -30,6 +30,10 @@ static void check_thread_description(void)
     if (!thread) ExitProcess(525);
     HANDLE query=OpenThread(THREAD_QUERY_LIMITED_INFORMATION,FALSE,id);
     if (!query) ExitProcess(526);
+    if (SetThreadPriority(query,THREAD_PRIORITY_HIGHEST) || GetLastError()!=ERROR_ACCESS_DENIED)
+        ExitProcess(534);
+    if (!SetThreadPriority(thread,THREAD_PRIORITY_HIGHEST) || GetThreadPriority(query)!=THREAD_PRIORITY_HIGHEST)
+        ExitProcess(535);
     if (set(query,L"denied")!=HRESULT_FROM_NT(0xc0000022)) ExitProcess(531);
     if (FAILED(set(thread,L"render"))) ExitProcess(532);
     if (FAILED(get(query,&description)) ||
