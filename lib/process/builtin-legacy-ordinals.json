@@ -842,7 +842,6 @@
     ["GetTraceEnableFlags","ntdll.EtwGetTraceEnableFlags"],
     ["GetTraceLoggerHandle","ntdll.EtwGetTraceLoggerHandle"],
     ["OpenThreadToken","kernelbase.OpenThreadToken"],
-    ["RevertToSelf","kernelbase.RevertToSelf"],
-    ["ConvertSidToStringSidW","sechost.ConvertSidToStringSidW"]
+    ["RevertToSelf","kernelbase.RevertToSelf"]
   ]
 }
