@@ -486,3 +486,5 @@ RegQueryValueExA=execute_RegQueryValueExA @478
 RegEnumKeyExA=execute_RegEnumKeyExA @479
 BaseFormatObjectAttributes @480
 QuirkIsEnabled @481
+GetWriteWatch @483
+ResetWriteWatch @484

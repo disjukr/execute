@@ -432,7 +432,9 @@
     ["SleepConditionVariableCS","kernelbase.SleepConditionVariableCS"],
     ["CreateEventA","kernelbase.CreateEventA"],
     ["CreateEventExA","kernelbase.CreateEventExA"],
-    ["SetCriticalSectionSpinCount","ntdll.RtlSetCriticalSectionSpinCount"]
+    ["SetCriticalSectionSpinCount","ntdll.RtlSetCriticalSectionSpinCount"],
+    ["GetWriteWatch","kernelbase.GetWriteWatch"],
+    ["ResetWriteWatch","kernelbase.ResetWriteWatch"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -824,7 +826,9 @@
     ["RtlQueryPackageClaims","kernelbase.RtlQueryPackageClaims"],
     ["RtlUnhandledExceptionFilter","code"],
     ["NtQueryInformationProcess","kernelbase.NtQueryInformationProcess"],
-    ["NtTerminateProcess","code"]
+    ["NtTerminateProcess","code"],
+    ["NtGetWriteWatch","code"],
+    ["NtResetWriteWatch","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

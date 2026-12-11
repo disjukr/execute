@@ -2282,7 +2282,11 @@ static int step(int allow_breakpoint_dispatch) {
         struct kw_event detail = cpu->ev;
         if (event==KW_EV_BREAKPOINT) breakpoint_opcode=detail.insn;
         __atomic_store_n(&entry->busy,0,__ATOMIC_RELEASE);
-        if (event == KW_EV_FAULT) guest_fault(detail.addr,1u << detail.access);
+        if (event == KW_EV_FAULT) {
+            const unsigned access=1u << detail.access;
+            if (access==WRITE && mark_guest_write_watch(detail.addr)) return 0;
+            guest_fault(detail.addr,access);
+        }
         if (event == KW_EV_SYSCALL && regs.rip) {
             if (regs.rip==native_dxgk_feature_pc) {
                 regs.gpr[0]=query_guest_dxgk_feature(regs.gpr[10]);
@@ -3198,6 +3202,13 @@ static int step(int allow_breakpoint_dispatch) {
     case NT_QUERY_WNF:
         regs.gpr[0]=query_guest_wnf_state(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
                                          stack_argument(40),stack_argument(48));
+        break;
+    case NT_GET_WRITE_WATCH:
+        regs.gpr[0]=query_guest_write_watch(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+                                           stack_argument(40),stack_argument(48),stack_argument(56));
+        break;
+    case NT_RESET_WRITE_WATCH:
+        regs.gpr[0]=reset_guest_write_watch(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
         break;
     case RTL_SUBSCRIBE_WNF:
         regs.gpr[0]=subscribe_guest_wnf(active->pid,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],

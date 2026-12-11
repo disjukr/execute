@@ -66,10 +66,12 @@ static void set_view_page_vprot(const struct file_view *view,void *addr,size_t s
     uintptr_t start=(uintptr_t)addr;
     if (!prot) vm_clear(start,size);
     else {
+        const int write_watch=view && (view->protect&VPROT_WRITEWATCH);
+        prot &= ~VPROT_WRITEWATCH;
         unsigned rights=get_unix_prot(prot);
         const int private_view=view && is_view_valloc(view);
         for (uintptr_t va=start; va<start+size; va+=PAGE)
-            vm_install(va,prot,rights,prot&VPROT_COMMITTED,private_view);
+            vm_install(va,prot,rights,prot&VPROT_COMMITTED,private_view,write_watch);
     }
     invalidate_pages(start,start+size);
 }
@@ -1110,12 +1112,77 @@ uint32_t wine_vm_call(unsigned op, uintptr_t process, uintptr_t *addr, size_t *s
         prot != PAGE_READONLY) return STATUS_INVALID_PAGE_PROTECTION;
     /* Features requiring additional page-fault or host facilities are unavailable here. */
     if ((op != VM_FREE && (prot & PAGE_GUARD)) ||
-        (op == VM_ALLOC && (flags & (MEM_WRITE_WATCH | MEM_PHYSICAL)))) return STATUS_NOT_SUPPORTED;
+        (op == VM_ALLOC && (flags & MEM_PHYSICAL))) return STATUS_NOT_SUPPORTED;
+    if (op==VM_ALLOC && (flags&MEM_WRITE_WATCH) && !(flags&MEM_RESERVE)) return STATUS_INVALID_PARAMETER;
     switch (op) {
     case VM_ALLOC: return NtAllocateVirtualMemory((HANDLE)process,(void **)addr,zero_bits,size,flags,prot);
     case VM_FREE: return NtFreeVirtualMemory((HANDLE)process,(void **)addr,size,flags);
     default: return NtProtectVirtualMemory((HANDLE)process,(void **)addr,size,prot,old);
     }
+}
+
+static BOOL write_watch_range(uintptr_t *start,uintptr_t *end,size_t size)
+{
+    if (!size || !fits((void *)*start,size)) return FALSE;
+    *end=(*start+size+PAGE-1)&~(uintptr_t)(PAGE-1);
+    *start&=~(uintptr_t)(PAGE-1);
+    const struct file_view *view=find_view((void *)*start,*end-*start);
+    return view && (view->protect&VPROT_WRITEWATCH);
+}
+
+uint32_t reset_guest_write_watch(uintptr_t process,uintptr_t start,size_t size)
+{
+    if (process!=(uintptr_t)NtCurrentProcess()) return STATUS_INVALID_HANDLE;
+    uintptr_t end;
+    begin_mapping();
+    NTSTATUS status=STATUS_INVALID_PARAMETER;
+    if (write_watch_range(&start,&end,size)) {
+        clear_guest_write_watch(start,end);
+        status=STATUS_SUCCESS;
+    }
+    end_mapping();
+    return status;
+}
+
+uint32_t query_guest_write_watch(uintptr_t process,uint32_t flags,uintptr_t start,size_t size,
+                                 uintptr_t addresses,uintptr_t count,uintptr_t granularity)
+{
+    if (process!=(uintptr_t)NtCurrentProcess()) return STATUS_INVALID_HANDLE;
+    if (flags & ~WRITE_WATCH_FLAG_RESET) return STATUS_INVALID_PARAMETER;
+    uintptr_t end,limit,capacity;
+    size_t found=0,buffer_size=0;
+    uintptr_t local[16],*values=local;
+    const ULONG page_size=PAGE;
+    NTSTATUS status=STATUS_ACCESS_VIOLATION;
+    begin_mapping();
+    if (!addresses || !guest_can_access(count,sizeof(capacity),READ|WRITE) ||
+        !guest_can_access(granularity,sizeof(page_size),WRITE)) goto done;
+    guest_read(&capacity,count,sizeof(capacity));
+    status=STATUS_INVALID_PARAMETER;
+    if (!capacity || !write_watch_range(&start,&end,size)) goto done;
+    for (limit=start;limit<end && found<capacity;limit+=PAGE)
+        if (guest_write_watch_dirty(limit)) ++found;
+    const size_t bytes=found*sizeof(*values);
+    status=STATUS_ACCESS_VIOLATION;
+    if (bytes && !guest_can_access(addresses,bytes,WRITE)) goto done;
+    if (found>sizeof(local)/sizeof(*local)) {
+        buffer_size=(bytes+PAGE-1)&~(size_t)(PAGE-1);
+        values=vm_frames(buffer_size);
+        status=STATUS_NO_MEMORY;
+        if (!values) goto done;
+    }
+    size_t pos=0;
+    for (uintptr_t va=start;va<limit;va+=PAGE)
+        if (guest_write_watch_dirty(va)) values[pos++]=va;
+    if (flags&WRITE_WATCH_FLAG_RESET) clear_guest_write_watch(start,limit);
+    if (bytes) guest_write(addresses,values,bytes);
+    guest_write(count,&found,sizeof(found));
+    guest_write(granularity,&page_size,sizeof(page_size));
+    status=STATUS_SUCCESS;
+done:
+    if (buffer_size && values) vm_release_frames(values,buffer_size);
+    end_mapping();
+    return status;
 }
 
 unsigned wine_vm_offer(uintptr_t address, size_t size, unsigned priority)

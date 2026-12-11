@@ -14,7 +14,13 @@ int vm_prepare_contiguous(uintptr_t va, size_t size);
 int vm_prepare(uintptr_t va, size_t size);
 uint8_t *vm_protections(uintptr_t slab);
 int vm_attach_frames(uintptr_t va, void *frames, size_t size);
-void vm_install(uintptr_t va, unsigned prot, unsigned rights, int committed, int private_view);
+void vm_install(uintptr_t va, unsigned prot, unsigned rights, int committed, int private_view, int write_watch);
+int mark_guest_write_watch(uintptr_t va);
+int guest_write_watch_dirty(uintptr_t va);
+void clear_guest_write_watch(uintptr_t start,uintptr_t end);
+uint32_t query_guest_write_watch(uintptr_t process,uint32_t flags,uintptr_t start,size_t size,
+                                 uintptr_t addresses,uintptr_t count,uintptr_t granularity);
+uint32_t reset_guest_write_watch(uintptr_t process,uintptr_t start,size_t size);
 void vm_clear(uintptr_t va, size_t size);
 uint32_t query_guest_vm_usage(uintptr_t output);
 void guest_read(void *out, uintptr_t va, size_t size);

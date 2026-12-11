@@ -71,7 +71,8 @@ void *vm_frames(size_t bytes) {
 
 static _Alignas(PAGE) uint64_t root[512];
 struct leaf { uint64_t entries[512]; uint8_t protection[512], page_flags[512]; };
-enum { VM_BORROWED=1, VM_RESIDENT=2, VM_PRIVATE_COMMIT=4 };
+enum { VM_BORROWED=1, VM_RESIDENT=2, VM_PRIVATE_COMMIT=4, VM_WRITE_WATCH=8 };
+enum { PTE_DIRTY=0x80 };
 static struct vm_usage usage;
 _Static_assert(sizeof(struct leaf) <= 2*PAGE, "page-table leaf storage");
 uintptr_t vm_root(void) { return (uintptr_t)root; }
@@ -103,7 +104,8 @@ static uint64_t *pte(uintptr_t va) {
 }
 void *vm_host(uintptr_t va) {
     uint64_t *p = pte(va);
-    return p && *p ? (char *)physical(*p)+(va%PAGE) : NULL;
+    uint64_t state=p ? __atomic_load_n(p,__ATOMIC_RELAXED) : 0;
+    return state ? (char *)physical(state)+(va%PAGE) : NULL;
 }
 static void clear_table(uint64_t *,unsigned,uintptr_t,uintptr_t,int);
 
@@ -205,16 +207,54 @@ EXPORT("queryGuestVmUsage") uint32_t query_guest_vm_usage(uintptr_t output)
     return writable ? 0 : ACCESS_VIOLATION;
 }
 
-void vm_install(uintptr_t va, unsigned prot, unsigned rights, int committed, int private_view) {
+void vm_install(uintptr_t va, unsigned prot, unsigned rights, int committed, int private_view, int write_watch) {
     struct leaf *leaf=lookup(va,0);
     unsigned idx=(va>>12)&511;
     uint64_t frame=leaf->entries[idx] & ~UINT64_C(1023);
     if (!frame) __builtin_trap();
     unsigned flags=leaf->page_flags[idx]&VM_BORROWED;
     if (committed) flags|=VM_RESIDENT|(private_view ? VM_PRIVATE_COMMIT : 0);
+    unsigned dirty=PTE_DIRTY;
+    if (write_watch && committed) {
+        /* The emulator faults on D=0 for a write while leaving W available
+         * for permission checks. Keep prior writes across protection changes. */
+        dirty=(leaf->page_flags[idx]&VM_WRITE_WATCH) ? leaf->entries[idx]&PTE_DIRTY : 0;
+        flags|=VM_WRITE_WATCH;
+    }
     account_page(leaf,idx,flags);
-    leaf->entries[idx]=frame | (rights ? 0xd1 | (rights<<1) : 0);
+    leaf->entries[idx]=frame | (rights ? 0x51 | (rights<<1) : 0) |
+        ((rights || (flags&VM_WRITE_WATCH)) ? dirty : 0);
     leaf->protection[idx]=prot;
+}
+
+int mark_guest_write_watch(uintptr_t va)
+{
+    struct leaf *leaf=lookup(va,0);
+    const unsigned index=(va>>12)&511;
+    if (!leaf || !(leaf->page_flags[index]&VM_WRITE_WATCH)) return 0;
+    uint64_t *entry=&leaf->entries[index];
+    const uint64_t state=__atomic_load_n(entry,__ATOMIC_RELAXED);
+    if (!(state & (WRITE<<1))) return 0;
+    /* Mapping readers can race to mark the page. Reset holds the writer lock. */
+    if (!(state&PTE_DIRTY)) __atomic_fetch_or(entry,PTE_DIRTY,__ATOMIC_RELAXED);
+    return 1;
+}
+
+int guest_write_watch_dirty(uintptr_t va)
+{
+    struct leaf *leaf=lookup(va,0);
+    const unsigned index=(va>>12)&511;
+    return leaf && (leaf->page_flags[index]&VM_WRITE_WATCH) && (leaf->entries[index]&PTE_DIRTY);
+}
+
+void clear_guest_write_watch(uintptr_t start,uintptr_t end)
+{
+    for (uintptr_t va=start;va<end;va+=PAGE) {
+        struct leaf *leaf=lookup(va,0);
+        const unsigned index=(va>>12)&511;
+        if (leaf && (leaf->page_flags[index]&VM_WRITE_WATCH)) leaf->entries[index]&=~(uint64_t)PTE_DIRTY;
+    }
+    if (start<end) invalidate_pages(start,end);
 }
 static void clear_table(uint64_t *table,unsigned shift,uintptr_t pos,uintptr_t end,int pending_only) {
     while (pos < end) {
@@ -246,14 +286,16 @@ static int has_access(uintptr_t va,size_t bytes,unsigned rights) {
     uintptr_t last=(va+bytes-1)/PAGE;
     for (uintptr_t page=va/PAGE; page<=last; ++page) {
         uint64_t *e=pte(page*PAGE);
-        if (!e || ((*e>>1)&rights)!=rights) return 0;
+        if (!e || ((__atomic_load_n(e,__ATOMIC_RELAXED)>>1)&rights)!=rights) return 0;
     }
     return 1;
 }
 uint8_t *translate(uint64_t va, unsigned access) {
     uint64_t *e=pte(va);
-    if (!e || ((*e>>1)&access)!=access) guest_fault(va,access);
-    return (uint8_t *)physical(*e)+va%PAGE;
+    uint64_t state=e ? __atomic_load_n(e,__ATOMIC_RELAXED) : 0;
+    if (!e || ((state>>1)&access)!=access) guest_fault(va,access);
+    if ((access&WRITE) && !(state&PTE_DIRTY)) mark_guest_write_watch(va);
+    return (uint8_t *)physical(state)+va%PAGE;
 }
 uint32_t nt_memory_call(unsigned op, uint64_t process, uint64_t ap, uint64_t a3,
                         uint64_t a4, uint64_t a5, uint64_t a6) {
@@ -294,8 +336,9 @@ int execute_unwind_guest_range(uintptr_t va,size_t size,unsigned want,unsigned d
     const uintptr_t last=(va+size-1)&~(uintptr_t)(PAGE-1);
     for (uintptr_t page=va&~(uintptr_t)(PAGE-1);;page+=PAGE) {
         const uint64_t *entry=pte(page);
-        if (!entry || !*entry) return 0;
-        unsigned rights=(*entry>>1)&7;
+        uint64_t state=entry ? __atomic_load_n(entry,__ATOMIC_RELAXED) : 0;
+        if (!state) return 0;
+        unsigned rights=(state>>1)&7;
         if ((rights&want)!=want || (rights&deny)) return 0;
         if (page==last) return 1;
     }
@@ -319,7 +362,7 @@ void guest_write(uintptr_t va,const void *in,size_t size) {
     validate(va,size,WRITE);
     for (size_t n; size; va+=n,size-=n) {
         n=chunk(va,size);
-        memcpy(vm_host(va),in,n);
+        memcpy(translate(va,WRITE),in,n);
         in=(const char *)in+n;
     }
 }
@@ -340,13 +383,17 @@ EXPORT("guestSpan") void *guest_span(uintptr_t address,uintptr_t offset,size_t s
     uint8_t *first=vm_host(va);
     for (size_t n=PAGE-va%PAGE; n<size; n+=PAGE)
         if (vm_host(va+n)!=first+n) guest_fault(va+n,access);
+    if (size && (access&WRITE)) {
+        mark_guest_write_watch(va);
+        for (size_t n=PAGE-va%PAGE; n<size; n+=PAGE) mark_guest_write_watch(va+n);
+    }
     return first;
 }
 EXPORT("memset") uintptr_t heap_memset(uintptr_t va,int value,size_t size) {
     validate(va,size,WRITE);
     for (size_t i=0,n; i<size; i+=n) {
         n=chunk(va+i,size-i);
-        memset(vm_host(va+i),value,n);
+        memset(translate(va+i,WRITE),value,n);
     }
     return va;
 }
@@ -368,7 +415,7 @@ EXPORT("memcpy") uintptr_t guest_memcpy(uintptr_t dst, uintptr_t src, size_t siz
     validate(src,size,READ);
     for (size_t i=0,n; i<size; i+=n) {
         n=chunk(dst+i,chunk(src+i,size-i));
-        memcpy(vm_host(dst+i),vm_host(src+i),n);
+        memcpy(translate(dst+i,WRITE),vm_host(src+i),n);
     }
     return dst;
 }

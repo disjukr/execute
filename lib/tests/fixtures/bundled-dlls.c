@@ -169,6 +169,7 @@ static void check_association(void)
 #include "user32-hooks-probe.h"
 #include "wait-address-probe.h"
 #include "win32-sync-probe.h"
+#include "write-watch-probe.h"
 #include "d2d-compat-probe.h"
 
 static int __cdecl stop_initializing(void) { return 17; }
@@ -490,6 +491,7 @@ void start(void)
     check_ucrtbase();
     check_wait_address();
     check_win32_sync();
+    check_write_watch();
     check_d2d_dependencies();
     check_wine_imports();
     check_trace_provider();
