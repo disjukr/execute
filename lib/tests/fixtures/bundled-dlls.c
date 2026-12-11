@@ -14,6 +14,7 @@ static FARPROC required(HMODULE module,const char *name)
 }
 
 #include "oleaut32-probe.h"
+#include "named-section-probe.h"
 #include "uia-hwnd-probe.h"
 #include "sechost-sddl-probe.h"
 #include "version-query-probe.h"
@@ -249,6 +250,7 @@ void start(void)
     check_user32_message_queue();
     check_user32_message_hooks();
     check_oleaut32();
+    check_named_section();
     check_com_error_info();
     check_sechost_sddl();
     check_version_query();

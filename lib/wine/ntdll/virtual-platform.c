@@ -515,8 +515,8 @@ uint32_t close_guest_query_token(uint64_t handle)
     end_mapping();
     return token ? STATUS_SUCCESS : STATUS_INVALID_HANDLE;
 }
-/* Committed sections are process-local. Their frames live until both the
- * creating handle and every mapped view have been released. */
+/* Section names and handles are local to this guest process. A name is
+ * removed when its last handle closes; mapped views still own the frames. */
 __attribute__((import_module("browser"),import_name("fileInformation")))
 extern unsigned browser_file_information(unsigned handle,unsigned operation,uint64_t *value);
 __attribute__((import_module("browser"),import_name("fileReadSection")))
@@ -524,10 +524,16 @@ extern unsigned browser_read_file_section(unsigned handle,void *frames,uint64_t 
 
 struct guest_section {
     struct guest_section *next;
-    uint64_t handle;
     void *frames;
-    size_t size, refs;
-    unsigned access, protection;
+    size_t size, refs, handles;
+    unsigned protection, chars;
+    WCHAR name[MAX_PATH];
+};
+struct guest_section_handle {
+    struct guest_section_handle *next;
+    struct guest_section *section;
+    uint64_t handle;
+    unsigned access;
 };
 struct guest_section_view {
     struct guest_section_view *next;
@@ -536,8 +542,96 @@ struct guest_section_view {
     BOOL dib_owned;
 };
 static struct guest_section *guest_sections;
+static struct guest_section_handle *guest_section_handles;
 static struct guest_section_view *guest_section_views;
 static uint64_t section_serial;
+
+struct guest_section_name {
+    WCHAR text[MAX_PATH];
+    unsigned chars, flags;
+};
+
+WINE_IMPORT("RtlUpcaseUnicodeChar") uint16_t guest_section_upcase(uint16_t);
+
+static BOOL section_name_equal(const WCHAR *a,const WCHAR *b,unsigned chars,BOOL insensitive)
+{
+    for (unsigned i=0;i<chars;i++) {
+        if (a[i]==b[i]) continue;
+        if (!insensitive || guest_section_upcase(a[i])!=guest_section_upcase(b[i])) return FALSE;
+    }
+    return TRUE;
+}
+
+/* As for the compact named synchronization objects, the only namespace
+ * rooted in a handle is the guest's validated BaseNamedObjects directory. */
+static NTSTATUS read_section_name(uintptr_t attributes,BOOL creating,struct guest_section_name *name)
+{
+    name->chars=name->flags=0;
+    if (!attributes) return creating ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+    OBJECT_ATTRIBUTES attr;
+    if (!guest_can_access(attributes,sizeof(attr),READ)) return STATUS_ACCESS_VIOLATION;
+    guest_read(&attr,attributes,sizeof(attr));
+    if (attr.Length!=sizeof(attr)) return STATUS_INVALID_PARAMETER;
+    if (attr.SecurityDescriptor || attr.SecurityQualityOfService ||
+        (attr.Attributes & ~(OBJ_INHERIT|OBJ_CASE_INSENSITIVE|(creating ? OBJ_OPENIF : 0))))
+        return STATUS_NOT_SUPPORTED;
+    name->flags=attr.Attributes;
+    if (!attr.ObjectName) return creating && !attr.RootDirectory ? STATUS_SUCCESS : STATUS_OBJECT_NAME_INVALID;
+    UNICODE_STRING text;
+    if (!guest_can_access((uintptr_t)attr.ObjectName,sizeof(text),READ)) return STATUS_ACCESS_VIOLATION;
+    guest_read(&text,(uintptr_t)attr.ObjectName,sizeof(text));
+    if (!text.Length || text.Length%sizeof(WCHAR) || text.Length>text.MaximumLength ||
+        text.Length>sizeof(name->text)) return STATUS_OBJECT_NAME_INVALID;
+    if (!guest_can_access((uintptr_t)text.Buffer,text.Length,READ)) return STATUS_ACCESS_VIOLATION;
+    guest_read(name->text,(uintptr_t)text.Buffer,text.Length);
+    unsigned chars=text.Length/sizeof(WCHAR), start=0;
+    BOOL insensitive=!!(attr.Attributes&OBJ_CASE_INSENSITIVE);
+    if (attr.RootDirectory) {
+        NTSTATUS status=validate_guest_section_directory((uintptr_t)attr.RootDirectory,creating);
+        if (status) return status;
+    } else {
+        static const WCHAR base[]=L"\\BaseNamedObjects\\";
+        start=ARRAY_SIZE(base)-1;
+        if (chars<=start || !section_name_equal(name->text,base,start,insensitive))
+            return STATUS_OBJECT_PATH_NOT_FOUND;
+    }
+    static const WCHAR local[]=L"Local\\";
+    if (chars-start>=ARRAY_SIZE(local)-1 &&
+        section_name_equal(name->text+start,local,ARRAY_SIZE(local)-1,insensitive))
+        start+=ARRAY_SIZE(local)-1;
+    if (start==chars) return STATUS_OBJECT_NAME_INVALID;
+    for (unsigned i=start;i<chars;i++) {
+        WCHAR ch=name->text[i];
+        if (!ch || ch=='\\' || ch=='/') return STATUS_OBJECT_NAME_INVALID;
+        name->text[i-start]=ch;
+    }
+    name->chars=chars-start;
+    return STATUS_SUCCESS;
+}
+
+static struct guest_section *find_named_section(const struct guest_section_name *name)
+{
+    if (!name->chars) return NULL;
+    for (struct guest_section *section=guest_sections;section;section=section->next)
+        if (section->chars==name->chars &&
+            section_name_equal(section->name,name->text,name->chars,!!(name->flags&OBJ_CASE_INSENSITIVE)))
+            return section;
+    return NULL;
+}
+
+/* Caller owns the mapping writer lease and checked the output address. */
+static NTSTATUS publish_section_handle(struct guest_section *section,unsigned access,uintptr_t output)
+{
+    struct guest_section_handle *entry=section_serial<(GUEST_SECTION_MASK>>2) ? vm_frames(PAGE) : NULL;
+    if (!entry) return STATUS_NO_MEMORY;
+    uint64_t handle=GUEST_SECTION_TAG | (++section_serial << 2);
+    *entry=(struct guest_section_handle){guest_section_handles,section,handle,access};
+    guest_section_handles=entry;
+    ++section->handles;
+    ++section->refs;
+    guest_write(output,&handle,sizeof(handle));
+    return STATUS_SUCCESS;
+}
 
 static void release_guest_section(struct guest_section *section)
 {
@@ -572,11 +666,27 @@ static NTSTATUS attach_section_view(struct guest_section *section, uintptr_t *ba
     return status;
 }
 
-static struct guest_section *find_guest_section(uint64_t handle)
+static struct guest_section_handle *find_guest_section(uint64_t handle)
 {
-    struct guest_section *section=guest_sections;
-    while (section && section->handle!=handle) section=section->next;
-    return section;
+    struct guest_section_handle *entry=guest_section_handles;
+    while (entry && entry->handle!=handle) entry=entry->next;
+    return entry;
+}
+
+uint32_t open_guest_section(uintptr_t output,uint32_t access,uintptr_t attributes)
+{
+    if (access & ~(SECTION_ALL_ACCESS|MAXIMUM_ALLOWED)) return STATUS_ACCESS_DENIED;
+    if (access&MAXIMUM_ALLOWED) access=SECTION_ALL_ACCESS;
+    struct guest_section_name name;
+    NTSTATUS status=read_section_name(attributes,FALSE,&name);
+    if (status) return status;
+    begin_mapping();
+    struct guest_section *section=find_named_section(&name);
+    if (!guest_can_access(output,8,WRITE)) status=STATUS_ACCESS_VIOLATION;
+    else if (!section) status=STATUS_OBJECT_NAME_NOT_FOUND;
+    else status=publish_section_handle(section,access,output);
+    end_mapping();
+    return status;
 }
 
 uint32_t create_guest_section(uintptr_t output, uint32_t access, uintptr_t attributes,
@@ -587,14 +697,9 @@ uint32_t create_guest_section(uintptr_t output, uint32_t access, uintptr_t attri
     if (access & ~SECTION_ALL_ACCESS) return STATUS_ACCESS_DENIED;
     if (!guest_can_access(output,8,WRITE) ||
         ((!file || maximum) && !guest_can_access(maximum,8,READ))) return STATUS_ACCESS_VIOLATION;
-    if (attributes) {
-        OBJECT_ATTRIBUTES attr;
-        if (!guest_can_access(attributes,sizeof(attr),READ)) return STATUS_ACCESS_VIOLATION;
-        guest_read(&attr,attributes,sizeof(attr));
-        if (attr.Length!=sizeof(attr)) return STATUS_INVALID_PARAMETER;
-        if (attr.RootDirectory || attr.ObjectName || attr.SecurityDescriptor || attr.SecurityQualityOfService ||
-            (attr.Attributes & ~OBJ_INHERIT)) return STATUS_NOT_SUPPORTED;
-    }
+    struct guest_section_name name;
+    NTSTATUS status=read_section_name(attributes,TRUE,&name);
+    if (status) return status;
     uint64_t length=0;
     if (maximum) guest_read(&length,maximum,8);
     if (file) {
@@ -613,7 +718,17 @@ uint32_t create_guest_section(uintptr_t output, uint32_t access, uintptr_t attri
         end_mapping();
         return STATUS_ACCESS_VIOLATION;
     }
-    struct guest_section *section=section_serial < (GUEST_SECTION_MASK >> 2) ? vm_frames(PAGE) : NULL;
+    struct guest_section *section=find_named_section(&name);
+    if (section) {
+        status=STATUS_OBJECT_NAME_COLLISION;
+        if (name.flags&OBJ_OPENIF) {
+            status=publish_section_handle(section,access,output);
+            if (!status) status=STATUS_OBJECT_NAME_EXISTS;
+        }
+        end_mapping();
+        return status;
+    }
+    section=section_serial < (GUEST_SECTION_MASK >> 2) ? vm_frames(PAGE) : NULL;
     void *frames=section ? vm_frames(size) : NULL;
     if (!frames) {
         if (section) vm_release_frames(section,PAGE);
@@ -625,10 +740,20 @@ uint32_t create_guest_section(uintptr_t output, uint32_t access, uintptr_t attri
          * frames private until the copy has succeeded and the writer can
          * publish both the section handle and its output atomically. */
         end_mapping();
-        NTSTATUS status=browser_read_file_section((unsigned)file,frames,length);
+        status=browser_read_file_section((unsigned)file,frames,length);
         begin_mapping();
         if (!status && !guest_can_access(output,8,WRITE)) status=STATUS_ACCESS_VIOLATION;
         if (!status && section_serial>=(GUEST_SECTION_MASK>>2)) status=STATUS_NO_MEMORY;
+        if (!status) {
+            struct guest_section *existing=find_named_section(&name);
+            if (existing) {
+                status=STATUS_OBJECT_NAME_COLLISION;
+                if (name.flags&OBJ_OPENIF) {
+                    status=publish_section_handle(existing,access,output);
+                    if (!status) status=STATUS_OBJECT_NAME_EXISTS;
+                }
+            }
+        }
         if (status) {
             vm_release_frames(frames,size);
             vm_release_frames(section,PAGE);
@@ -636,12 +761,22 @@ uint32_t create_guest_section(uintptr_t output, uint32_t access, uintptr_t attri
             return status;
         }
     }
-    uint64_t handle=GUEST_SECTION_TAG | (++section_serial << 2);
-    *section=(struct guest_section){guest_sections,handle,frames,size,1,access,protect};
-    guest_sections=section;
-    guest_write(output,&handle,sizeof(handle));
+    section->frames=frames;
+    section->size=size;
+    section->refs=section->handles=0;
+    section->protection=protect;
+    section->chars=name.chars;
+    status=publish_section_handle(section,access,output);
+    if (status) {
+        vm_release_frames(frames,size);
+        vm_release_frames(section,PAGE);
+    } else if (name.chars) {
+        memcpy(section->name,name.text,name.chars*sizeof(WCHAR));
+        section->next=guest_sections;
+        guest_sections=section;
+    }
     end_mapping();
-    return STATUS_SUCCESS;
+    return status;
 }
 
 uint32_t map_guest_section(uint64_t handle, uint64_t process, uintptr_t address, uint64_t zero_bits,
@@ -663,13 +798,14 @@ uint32_t map_guest_section(uint64_t handle, uint64_t process, uintptr_t address,
     guest_read(&base,address,8);
     guest_read(&size,size_arg,8);
     if (offset_arg) guest_read(&offset,offset_arg,8);
-    struct guest_section *section=find_guest_section(handle);
-    if (!section) {
+    struct guest_section_handle *entry=find_guest_section(handle);
+    if (!entry) {
         status=STATUS_INVALID_HANDLE;
         goto done;
     }
+    struct guest_section *section=entry->section;
     unsigned required=protect==PAGE_READWRITE ? SECTION_MAP_WRITE : SECTION_MAP_READ;
-    if (!(section->access & required) || (protect==PAGE_READWRITE && section->protection!=PAGE_READWRITE)) {
+    if (!(entry->access & required) || (protect==PAGE_READWRITE && section->protection!=PAGE_READWRITE)) {
         status=STATUS_ACCESS_DENIED;
         goto done;
     }
@@ -736,8 +872,10 @@ size_t map_guest_dib_section_view(uint64_t handle, size_t offset, size_t bytes,
     if (!bytes || (offset&3)) return 0;
     begin_mapping();
     size_t mapped=0;
-    struct guest_section *section=find_guest_section(handle);
-    if (!section || !(section->access&SECTION_MAP_WRITE) || section->protection!=PAGE_READWRITE ||
+    struct guest_section_handle *entry=find_guest_section(handle);
+    if (!entry || !(entry->access&SECTION_MAP_WRITE)) goto done;
+    struct guest_section *section=entry->section;
+    if (section->protection!=PAGE_READWRITE ||
         offset>=section->size || bytes>section->size-offset) goto done;
     size_t aligned=offset&~(size_t)granularity_mask, delta=offset-aligned;
     size_t size=ROUND_SIZE(0,bytes+delta,page_mask);
@@ -760,15 +898,22 @@ void unmap_guest_dib_section_view(uintptr_t base)
 uint32_t close_guest_section(uint64_t handle)
 {
     begin_mapping();
-    struct guest_section **slot=&guest_sections;
+    struct guest_section_handle **slot=&guest_section_handles;
     while (*slot && (*slot)->handle!=handle) slot=&(*slot)->next;
-    struct guest_section *section=*slot;
-    if (section) {
-        *slot=section->next;
+    struct guest_section_handle *entry=*slot;
+    if (entry) {
+        struct guest_section *section=entry->section;
+        *slot=entry->next;
+        if (!--section->handles && section->chars) {
+            struct guest_section **named=&guest_sections;
+            while (*named!=section) named=&(*named)->next;
+            *named=section->next;
+        }
         release_guest_section(section);
+        vm_release_frames(entry,PAGE);
     }
     end_mapping();
-    return section ? STATUS_SUCCESS : STATUS_INVALID_HANDLE;
+    return entry ? STATUS_SUCCESS : STATUS_INVALID_HANDLE;
 }
 __attribute__((export_name("mapLocaleNls"))) uintptr_t map_locale_nls(unsigned bytes)
 {

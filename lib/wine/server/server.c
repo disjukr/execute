@@ -672,6 +672,13 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         break;
     }
     case RPC_OPEN_BASE_DIRECTORY:
+        if (timeout==1 || timeout==2) {
+            unsigned access=timeout==1 ? DIRECTORY_CREATE_OBJECT : DIRECTORY_TRAVERSE;
+            struct object *directory=get_handle_obj(p,handle,access,&base_directory_ops);
+            if (!directory) return get_error();
+            release_object(directory);
+            return STATUS_SUCCESS;
+        }
         if ((handle & ~DIRECTORY_ALL_ACCESS) || timeout) return STATUS_ACCESS_DENIED;
         if (!base_directory && !(base_directory=alloc_object(&base_directory_ops))) return get_error();
         result[0]=alloc_handle_no_access_check(p,base_directory,handle,0);

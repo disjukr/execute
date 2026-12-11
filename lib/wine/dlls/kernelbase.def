@@ -403,3 +403,4 @@ FindNLSStringEx=guest_find_nls_string_ex @413
 OfferVirtualMemory @415
 ReclaimVirtualMemory @416
 K32GetProcessMemoryInfo @414
+OpenFileMappingW @417

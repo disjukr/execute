@@ -59,6 +59,8 @@ uint32_t validate_guest_process_token(uint64_t handle);
 #define GUEST_SECTION_MASK UINT64_C(0x1ffffffc)
 uint32_t create_guest_section(uintptr_t output, uint32_t access, uintptr_t attributes,
                               uintptr_t maximum, uint32_t protect, uint32_t flags, uint64_t file);
+uint32_t open_guest_section(uintptr_t output, uint32_t access, uintptr_t attributes);
+uint32_t validate_guest_section_directory(uint64_t root, unsigned creating);
 uint32_t map_guest_section(uint64_t section, uint64_t process, uintptr_t address, uint64_t zero_bits,
                            uint64_t commit, uintptr_t offset, uintptr_t size, uint32_t inherit,
                            uint32_t flags, uint32_t protect);

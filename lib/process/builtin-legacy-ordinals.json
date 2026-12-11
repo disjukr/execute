@@ -410,7 +410,8 @@
     ["FindNLSStringEx","kernelbase.FindNLSStringEx"],
     ["K32GetProcessMemoryInfo","kernelbase.K32GetProcessMemoryInfo"],
     ["OfferVirtualMemory","kernelbase.OfferVirtualMemory"],
-    ["ReclaimVirtualMemory","kernelbase.ReclaimVirtualMemory"]
+    ["ReclaimVirtualMemory","kernelbase.ReclaimVirtualMemory"],
+    ["OpenFileMappingW","kernelbase.OpenFileMappingW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -746,7 +747,8 @@
     ["NtDeleteValueKey","code"],
     ["NtAlpcImpersonateClientOfPort","code"],
     ["NtOpenThreadToken","code"],
-    ["NtSetInformationThread","code"]
+    ["NtSetInformationThread","code"],
+    ["NtOpenSection","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
