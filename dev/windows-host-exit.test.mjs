@@ -5,8 +5,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createServer } from "vite";
+import hostConfig from "./vite.config.ts";
 
 const root = resolve(import.meta.dirname, "..");
+const notepad = process.argv[2] === "--notepad" ? process.argv[3] ?? join(process.env.windir, "System32", "notepad.exe") : undefined;
 if (process.platform !== "win32") throw Error("This test uses the Windows host dev entry point");
 const chromePath = process.env.EXECUTE_TEST_CHROME;
 if (!chromePath) throw Error("Set EXECUTE_TEST_CHROME to the Chrome executable");
@@ -17,45 +19,50 @@ const missing = fixture("missing.exe");
 let server, chrome, ws;
 const originalLog = console.log;
 try {
-  await writeFile(fixture("kernel32.def"), "LIBRARY kernel32.dll\nEXPORTS\nExitProcess\nGetCurrentThread\nWaitForSingleObject\n");
-  await writeFile(fixture("msvcrt.def"), "LIBRARY msvcrt.dll\nEXPORTS\n_cputs\n");
-  await writeFile(fixture("guest.c"), [
-    "__declspec(dllimport) void ExitProcess(unsigned);",
-    "__declspec(dllimport) void *GetCurrentThread(void);",
-    "__declspec(dllimport) unsigned WaitForSingleObject(void *, unsigned);",
-    "__declspec(dllimport) int _cputs(const char *);",
-    "void entry(void) {",
-    "#if WAIT_TIME",
-    '  _cputs("stale probe ready");',
-    "  WaitForSingleObject(GetCurrentThread(), WAIT_TIME);",
-    "#endif",
-    "  ExitProcess(TEST_CODE);",
-    "}",
-  ].join("\n"));
-  const build = (args) => execFileSync(zig, args, { cwd: scratch, stdio: "inherit", windowsHide: true });
-  build(["dlltool", "-m", "i386:x86-64", "-d", "kernel32.def", "-l", "kernel32.lib"]);
-  build(["dlltool", "-m", "i386:x86-64", "-d", "msvcrt.def", "-l", "msvcrt.lib"]);
-  for (const [name, code, delay] of [["success", 0, 0], ["failure", 37, 0], ["slow", 73, 2500]]) {
-    build(["cc", "-target", "x86_64-windows-gnu", "-Os", "-ffreestanding", "-fno-stack-protector",
-      "-DTEST_CODE=" + code, "-DWAIT_TIME=" + delay, "-c", "guest.c", "-o", "guest.obj"]);
-    build(["lld-link", "/machine:x64", "/subsystem:console", "/nodefaultlib", "/fixed",
-      "/entry:entry", "/timestamp:0", "guest.obj", "kernel32.lib", "msvcrt.lib", "/out:" + name + ".exe"]);
+  if (!notepad) {
+    await writeFile(fixture("kernel32.def"), "LIBRARY kernel32.dll\nEXPORTS\nExitProcess\nGetCurrentThread\nWaitForSingleObject\n");
+    await writeFile(fixture("msvcrt.def"), "LIBRARY msvcrt.dll\nEXPORTS\n_cputs\n");
+    await writeFile(fixture("guest.c"), [
+      "__declspec(dllimport) void ExitProcess(unsigned);",
+      "__declspec(dllimport) void *GetCurrentThread(void);",
+      "__declspec(dllimport) unsigned WaitForSingleObject(void *, unsigned);",
+      "__declspec(dllimport) int _cputs(const char *);",
+      "void entry(void) {",
+      "#if WAIT_TIME",
+      '  _cputs("stale probe ready");',
+      "  WaitForSingleObject(GetCurrentThread(), WAIT_TIME);",
+      "#endif",
+      "  ExitProcess(TEST_CODE);",
+      "}",
+    ].join("\n"));
+    const build = (args) => execFileSync(zig, args, { cwd: scratch, stdio: "inherit", windowsHide: true });
+    build(["dlltool", "-m", "i386:x86-64", "-d", "kernel32.def", "-l", "kernel32.lib"]);
+    build(["dlltool", "-m", "i386:x86-64", "-d", "msvcrt.def", "-l", "msvcrt.lib"]);
+    for (const [name, code, delay] of [["success", 0, 0], ["failure", 37, 0], ["slow", 73, 2500]]) {
+      build(["cc", "-target", "x86_64-windows-gnu", "-Os", "-ffreestanding", "-fno-stack-protector",
+        "-DTEST_CODE=" + code, "-DWAIT_TIME=" + delay, "-c", "guest.c", "-o", "guest.obj"]);
+      build(["lld-link", "/machine:x64", "/subsystem:console", "/nodefaultlib", "/fixed",
+        "/entry:entry", "/timestamp:0", "guest.obj", "kernel32.lib", "msvcrt.lib", "/out:" + name + ".exe"]);
+    }
+    await writeFile(fixture("malformed.exe"), "Test text, not a PE image.");
   }
-  await writeFile(fixture("malformed.exe"), "Test text, not a PE image.");
   for (const key of Object.keys(process.env))
     if (key.startsWith("EXECUTE_WINDOWS_")) delete process.env[key];
-  process.env.EXECUTE_WINDOWS_EXE = missing;
+  process.env.EXECUTE_WINDOWS_EXE = notepad ?? missing;
   process.env.EXECUTE_WINDOWS_WRITE_ROOT = scratch;
   server = await createServer({
     root,
-    configFile: join(root, "dev", "vite.config.ts"),
+    ...hostConfig,
+    configFile: false,
+    ...(process.env.EXECUTE_TEST_PUBLIC_DIR ? {publicDir: resolve(process.env.EXECUTE_TEST_PUBLIC_DIR)} : {}),
     mode: "windows-host",
-    cacheDir: fixture("vite-cache"),
+    cacheDir: join(root, "build", "windows-host-test-vite"),
+    optimizeDeps: { entries: ["dev/windows-host.html"] },
     resolve: { alias: [
       { find: /^@disjukr\/execute$/, replacement: join(root, "lib", "browser", "index.tsx") },
       { find: /^@disjukr\/execute\/style\.css$/, replacement: join(root, "lib", "browser", "style.css") },
     ] },
-    server: { port: 0, watch: null, hmr: false },
+    server: { ...hostConfig.server, port: 0, watch: null, hmr: false },
   });
   let url;
   const prefix = "Windows host test: ";
@@ -66,30 +73,32 @@ try {
   await server.listen();
   console.log = originalLog;
   assert.ok(url, "Vite should announce its authenticated development URL");
-  const host = new URL(url);
-  const metadataURL = new URL("/__execute_windows_host/stat", host.origin);
-  metadataURL.searchParams.set("path", fixture("success.exe"));
-  const reply = await fetch(metadataURL, {method: "POST",
-    headers: {origin: host.origin, authorization: "Bearer " + host.hash.slice(1)}});
-  assert.equal(reply.status, 200);
-  const metadata = await reply.json(), native = await stat(fixture("success.exe"), {bigint: true});
-  assert.equal(metadata.size, Number(native.size));
-  assert.equal(BigInt(metadata.lastWriteTime), (native.mtimeNs + 11644473600000000000n) / 100n);
-  const directoryURL = new URL("/__execute_windows_host/mkdir", host.origin);
-  directoryURL.searchParams.set("path", fixture("new directory"));
-  for (const expected of ["created", "exists"]) {
-    const reply = await fetch(directoryURL, {method: "POST",
+  if (!notepad) {
+    const host = new URL(url);
+    const metadataURL = new URL("/__execute_windows_host/stat", host.origin);
+    metadataURL.searchParams.set("path", fixture("success.exe"));
+    const reply = await fetch(metadataURL, {method: "POST",
       headers: {origin: host.origin, authorization: "Bearer " + host.hash.slice(1)}});
-    assert.equal(await reply.json(), expected);
+    assert.equal(reply.status, 200);
+    const metadata = await reply.json(), native = await stat(fixture("success.exe"), {bigint: true});
+    assert.equal(metadata.size, Number(native.size));
+    assert.equal(BigInt(metadata.lastWriteTime), (native.mtimeNs + 11644473600000000000n) / 100n);
+    const directoryURL = new URL("/__execute_windows_host/mkdir", host.origin);
+    directoryURL.searchParams.set("path", fixture("new directory"));
+    for (const expected of ["created", "exists"]) {
+      const reply = await fetch(directoryURL, {method: "POST",
+        headers: {origin: host.origin, authorization: "Bearer " + host.hash.slice(1)}});
+      assert.equal(await reply.json(), expected);
+    }
+    assert.ok((await stat(fixture("new directory"))).isDirectory());
+    const volumeURL = new URL("/__execute_windows_host/disk-space", host.origin);
+    volumeURL.searchParams.set("path", scratch);
+    const volume = await (await fetch(volumeURL, {method: "POST",
+      headers: {origin: host.origin, authorization: "Bearer " + host.hash.slice(1)}})).json();
+    const nativeVolume = await statfs(scratch, {bigint: true});
+    assert.equal(BigInt(volume.total), nativeVolume.blocks * nativeVolume.bsize);
+    assert.ok(BigInt(volume.available) <= BigInt(volume.free));
   }
-  assert.ok((await stat(fixture("new directory"))).isDirectory());
-  const volumeURL = new URL("/__execute_windows_host/disk-space", host.origin);
-  volumeURL.searchParams.set("path", scratch);
-  const volume = await (await fetch(volumeURL, {method: "POST",
-    headers: {origin: host.origin, authorization: "Bearer " + host.hash.slice(1)}})).json();
-  const nativeVolume = await statfs(scratch, {bigint: true});
-  assert.equal(BigInt(volume.total), nativeVolume.blocks * nativeVolume.bsize);
-  assert.ok(BigInt(volume.available) <= BigInt(volume.free));
   const runtime = await fetch(new URL("/execute-runtime/process.wasm", url));
   assert.equal(runtime.headers.get("content-type"), "application/wasm", "Build the runtime before testing");
   await runtime.body?.cancel();
@@ -133,31 +142,37 @@ try {
       await call("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point });
   }
   await call("Runtime.enable");
-  await call("Page.navigate", { url });
-  await expectText("[role=alert]", "Windows host launch: Not found");
-  await run(fixture("success.exe"));
-  await expectText("[role=status]", "Guest exited with code 0.");
-  assert.equal(await copy("[role=alert]"), "", "Exit zero is not a launch error");
-  assert.equal(await copy("[data-testid=guest-output]"), "");
-  assert.equal(await evaluate('document.querySelectorAll("canvas").length'), 0);
-  await run(fixture("failure.exe"));
-  await expectText("[role=alert]", "Guest exited with code 37.");
-  assert.equal(await copy("[role=status]"), "", "Previous run status is cleared");
-  assert.equal(await copy("[data-testid=guest-output]"), "");
-  assert.equal(await evaluate('document.querySelectorAll("canvas").length'), 0);
-  await run(fixture("malformed.exe"));
-  await expectText("[role=alert]", "Error: Missing DOS header");
-  assert.equal(await copy("[role=status]"), "", "Thrown errors do not report normal exit");
-  await run(fixture("slow.exe"));
-  await poll("old guest begins waiting", async () => (await copy("[data-testid=guest-output]")).includes("stale probe ready"));
-  await run(missing);
-  await expectText("[role=alert]", "Windows host launch: Not found");
-  // The earlier desktop remains mounted when prepare fails. Let its guest reach ExitProcess.
-  await sleep(3500);
-  assert.equal(await copy("[role=alert]"), "Windows host launch: Not found");
-  assert.equal(await evaluate('document.querySelectorAll("[role=alert], [role=status]").length'), 1);
-  assert.deepEqual(exceptions, []);
-  console.log("Windows host exit test passed: 0/nonzero outcomes, startup exception, and stale run.");
+  if (!notepad) {
+    await call("Page.navigate", { url });
+    await expectText("[role=alert]", "Windows host launch: Not found");
+    await run(fixture("success.exe"));
+    await expectText("[role=status]", "Guest exited with code 0.");
+    assert.equal(await copy("[role=alert]"), "", "Exit zero is not a launch error");
+    assert.equal(await copy("[data-testid=guest-output]"), "");
+    assert.equal(await evaluate('document.querySelectorAll("canvas").length'), 0);
+    await run(fixture("failure.exe"));
+    await expectText("[role=alert]", "Guest exited with code 37.");
+    assert.equal(await copy("[role=status]"), "", "Previous run status is cleared");
+    assert.equal(await copy("[data-testid=guest-output]"), "");
+    assert.equal(await evaluate('document.querySelectorAll("canvas").length'), 0);
+    await run(fixture("malformed.exe"));
+    await expectText("[role=alert]", "Error: Missing DOS header");
+    assert.equal(await copy("[role=status]"), "", "Thrown errors do not report normal exit");
+    await run(fixture("slow.exe"));
+    await poll("old guest begins waiting", async () => (await copy("[data-testid=guest-output]")).includes("stale probe ready"));
+    await run(missing);
+    await expectText("[role=alert]", "Windows host launch: Not found");
+    // The earlier desktop remains mounted when prepare fails. Let its guest reach ExitProcess.
+    await sleep(3500);
+    assert.equal(await copy("[role=alert]"), "Windows host launch: Not found");
+    assert.equal(await evaluate('document.querySelectorAll("[role=alert], [role=status]").length'), 1);
+    assert.deepEqual(exceptions, []);
+    console.log("Windows host exit test passed: 0/nonzero outcomes, startup exception, and stale run.");
+  } else {
+    const { checkNotepad } = await import("./windows-host-notepad.mjs");
+    await checkNotepad(notepad, { call, evaluate, url, poll });
+    assert.deepEqual(exceptions, []);
+  }
 } finally {
   console.log = originalLog;
   if (ws?.readyState === WebSocket.OPEN)
