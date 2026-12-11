@@ -519,7 +519,12 @@
     ["LdrUnloadDll","code"],
     ["RtlUnwindEx","code"],
     ["NtOpenEvent","code"],
-    ["NtClose","code"]
+    ["NtClose","code"],
+    ["RtlInitializeResource","code"],
+    ["RtlDeleteResource","code"],
+    ["RtlAcquireResourceExclusive","code"],
+    ["RtlAcquireResourceShared","code"],
+    ["RtlReleaseResource","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
