@@ -38,7 +38,8 @@ export type SurfaceOpen = {
 export type ShellEvent =
   | SurfaceOpen
   | { kind: "processStarted"; pid: number; path: string }
-  | { kind: "processClosed"; pid: number }
+  /** Includes child exits even when the launcher returns success. */
+  | { kind: "processClosed"; pid: number; code: number; error?: string }
   | { kind: "surfaceClosed" | "surfaceHidden" | "surfaceShown"; hwnd: number }
   | { kind: "dwmPeekPolicy"; hwnd: number; disabled: boolean }
   | { kind: "dwmCloak"; hwnd: number; cloaked: boolean }

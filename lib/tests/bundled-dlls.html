@@ -44,6 +44,7 @@ try {
   const args = mode.has("purecall") ? ["--ucrt-purecall"] :
     mode.has("fail-fast") ? ["--ro-fail-fast"] :
     mode.has("stowed-fail-fast") ? ["--ro-stowed-fail-fast"] : webgl ? ["G"] : [];
+  let rootPid, rootExit;
   const exit = await runExecutable({path,args}, {
     assetsURL: "../assets/", display: document.querySelector("main"),
     fileSystem: files, printer,
@@ -59,8 +60,13 @@ try {
         }
       },
     },
-    signal: new AbortController().signal, onShellEvent() {},
+    signal: new AbortController().signal,
+    onShellEvent(event) {
+      if (event.kind === "processStarted") rootPid ??= event.pid;
+      if (event.kind === "processClosed" && event.pid === rootPid) rootExit = event.code;
+    },
   });
+  if (rootExit !== exit) throw Error("Process close event did not report the guest exit code");
   if (checkPrinting && exit === 42) {
     const bytes = await new Blob(printChunks).arrayBuffer();
     const pdf = new TextDecoder("latin1").decode(bytes);
