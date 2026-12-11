@@ -4,6 +4,11 @@
 #include <d3d11.h>
 #include <d3d11_4.h>
 #include <dxgi1_2.h>
+#ifdef PROBE_D2D_TEXT
+#undef DrawText
+#include <d2d1_1.h>
+#include <dwrite.h>
+#endif
 
 static IDXGIAdapter1 *find_warp_adapter(HMODULE dxgi)
 {
@@ -31,49 +36,133 @@ static IDXGIAdapter1 *find_warp_adapter(HMODULE dxgi)
     }
 }
 
-#ifdef PROBE_READBACK
-static void check_readback(ID3D11Device *device, ID3D11DeviceContext *context)
+#if defined(PROBE_READBACK) || defined(PROBE_D2D_TEXT)
+static ID3D11Texture2D *create_target(ID3D11Device *device,UINT width,UINT height)
 {
-    enum { width=7, height=3 };
-    static const FLOAT clear_color[]={1.0f,1.0f,0.0f,1.0f};
-    static const BYTE expected[]={0,255,255,255};
     D3D11_TEXTURE2D_DESC desc={
         .Width=width, .Height=height, .MipLevels=1, .ArraySize=1,
         .Format=DXGI_FORMAT_B8G8R8A8_UNORM, .SampleDesc={.Count=1},
         .Usage=D3D11_USAGE_DEFAULT, .BindFlags=D3D11_BIND_RENDER_TARGET,
     };
-    ID3D11Texture2D *target=NULL, *staging=NULL;
-    ID3D11RenderTargetView *view=NULL;
+    ID3D11Texture2D *target=NULL;
     HRESULT hr=ID3D11Device_CreateTexture2D(device,&desc,NULL,&target);
     if (FAILED(hr)) ExitProcess(hr);
     if (!target) ExitProcess(56);
-    hr=ID3D11Device_CreateRenderTargetView(device,(ID3D11Resource *)target,NULL,&view);
-    if (FAILED(hr)) ExitProcess(hr);
-    if (!view) ExitProcess(57);
+    return target;
+}
 
+static void check_pixels(ID3D11Device *device,ID3D11DeviceContext *context,ID3D11Texture2D *target,
+                         const BYTE expected[4])
+{
+    D3D11_TEXTURE2D_DESC desc;
+    ID3D11Texture2D_GetDesc(target,&desc);
     desc.Usage=D3D11_USAGE_STAGING;
     desc.BindFlags=0;
     desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
-    hr=ID3D11Device_CreateTexture2D(device,&desc,NULL,&staging);
+    ID3D11Texture2D *staging=NULL;
+    HRESULT hr=ID3D11Device_CreateTexture2D(device,&desc,NULL,&staging);
     if (FAILED(hr)) ExitProcess(hr);
     if (!staging) ExitProcess(58);
 
-    ID3D11DeviceContext_ClearRenderTargetView(context,view,clear_color);
     ID3D11DeviceContext_CopyResource(context,(ID3D11Resource *)staging,(ID3D11Resource *)target);
     D3D11_MAPPED_SUBRESOURCE map;
     hr=ID3D11DeviceContext_Map(context,(ID3D11Resource *)staging,0,D3D11_MAP_READ,0,&map);
     if (FAILED(hr)) ExitProcess(hr);
-    if (!map.pData || map.RowPitch<width*sizeof(expected)) ExitProcess(59);
-    for (UINT y=0;y<height;y++) {
+    if (!map.pData || map.RowPitch<desc.Width*4) ExitProcess(59);
+    UINT ink=0,background=0;
+    for (UINT y=0;y<desc.Height;y++) {
         const BYTE *row=(const BYTE *)map.pData+y*map.RowPitch;
-        for (UINT x=0;x<width;x++)
-            for (UINT channel=0;channel<sizeof(expected);channel++)
-                if (row[x*sizeof(expected)+channel]!=expected[channel]) ExitProcess(60);
+        for (UINT x=0;x<desc.Width;x++) {
+            const BYTE *pixel=row+x*4;
+            if (expected) {
+                for (UINT channel=0;channel<4;channel++)
+                    if (pixel[channel]!=expected[channel]) ExitProcess(60);
+            } else {
+                if (pixel[0]!=pixel[1] || pixel[1]!=pixel[2] || pixel[3]!=255) ExitProcess(71);
+                if (pixel[0]) ink++;
+                else background++;
+            }
+        }
     }
+    if (!expected && (!ink || !background)) ExitProcess(72);
     ID3D11DeviceContext_Unmap(context,(ID3D11Resource *)staging,0);
     ID3D11Texture2D_Release(staging);
+}
+#endif
+
+#ifdef PROBE_READBACK
+static void check_readback(ID3D11Device *device,ID3D11DeviceContext *context)
+{
+    static const FLOAT clear_color[]={1.0f,1.0f,0.0f,1.0f};
+    static const BYTE expected[]={0,255,255,255};
+    ID3D11Texture2D *target=create_target(device,7,3);
+    ID3D11RenderTargetView *view=NULL;
+    HRESULT hr=ID3D11Device_CreateRenderTargetView(device,(ID3D11Resource *)target,NULL,&view);
+    if (FAILED(hr)) ExitProcess(hr);
+    if (!view) ExitProcess(57);
+
+    ID3D11DeviceContext_ClearRenderTargetView(context,view,clear_color);
+    check_pixels(device,context,target,expected);
     ID3D11RenderTargetView_Release(view);
     ID3D11Texture2D_Release(target);
+}
+#endif
+
+#ifdef PROBE_D2D_TEXT
+static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
+{
+    static const IID surface_iid={0xcafcb56c,0x6ac3,0x4889,{0xbf,0x47,0x9e,0x23,0xbb,0xd2,0x60,0xec}};
+    static const IID write_iid={0xb859ee5a,0xd838,0x4b5b,{0xa2,0xe8,0x1a,0xdc,0x7d,0x93,0xdb,0x48}};
+    HMODULE d2d=load_system_library(L"d2d1.dll");
+    HMODULE write=load_system_library(L"dwrite.dll");
+    if (!d2d || !write) ExitProcess(66);
+    HRESULT (WINAPI *create_context)(IDXGISurface *,const D2D1_CREATION_PROPERTIES *,ID2D1DeviceContext **)=
+        (void *)GetProcAddress(d2d,"D2D1CreateDeviceContext");
+    HRESULT (WINAPI *create_write)(DWRITE_FACTORY_TYPE,REFIID,IUnknown **)=
+        (void *)GetProcAddress(write,"DWriteCreateFactory");
+    if (!create_context || !create_write) ExitProcess(67);
+
+    ID3D11Texture2D *target=create_target(device,64,48);
+    IDXGISurface *surface=NULL;
+    HRESULT hr=ID3D11Texture2D_QueryInterface(target,&surface_iid,(void **)&surface);
+    if (FAILED(hr)) ExitProcess(hr);
+    if (!surface) ExitProcess(68);
+    ID2D1DeviceContext *context=NULL;
+    hr=create_context(surface,NULL,&context);
+    if (FAILED(hr)) ExitProcess(hr);
+    IDWriteFactory *factory=NULL;
+    hr=create_write(DWRITE_FACTORY_TYPE_SHARED,&write_iid,(IUnknown **)&factory);
+    if (FAILED(hr)) ExitProcess(hr);
+    if (!context || !factory) ExitProcess(68);
+    ID2D1RenderTarget *render=(ID2D1RenderTarget *)context;
+
+    IDWriteTextFormat *format=NULL;
+    hr=IDWriteFactory_CreateTextFormat(factory,L"Arial",NULL,DWRITE_FONT_WEIGHT_NORMAL,
+        DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,32.0f,L"en-US",&format);
+    if (FAILED(hr)) ExitProcess(hr);
+    const D2D1_COLOR_F black={0,0,0,1},white={1,1,1,1};
+    const D2D1_RECT_F box={2,2,62,46};
+    ID2D1SolidColorBrush *brush=NULL;
+    hr=ID2D1RenderTarget_CreateSolidColorBrush(render,&white,NULL,&brush);
+    if (FAILED(hr)) ExitProcess(hr);
+    if (!format || !brush) ExitProcess(69);
+    ID2D1RenderTarget_SetTextAntialiasMode(render,D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    ID2D1RenderTarget_BeginDraw(render);
+    ID2D1RenderTarget_Clear(render,&black);
+    ID2D1RenderTarget_DrawText(render,L"A",1,format,&box,(ID2D1Brush *)brush,
+                              D2D1_DRAW_TEXT_OPTIONS_NONE,DWRITE_MEASURING_MODE_NATURAL);
+    hr=ID2D1RenderTarget_EndDraw(render,NULL,NULL);
+    if (hr!=S_OK) ExitProcess(hr);
+    check_pixels(device,immediate,target,NULL);
+
+    ID2D1SolidColorBrush_Release(brush);
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+    ID2D1RenderTarget_Release(render);
+    IDXGISurface_Release(surface);
+    ID3D11Texture2D_Release(target);
+    FreeLibrary(write);
+    FreeLibrary(d2d);
 }
 #endif
 
@@ -120,6 +209,9 @@ void start(void)
 
 #ifdef PROBE_READBACK
     check_readback(device,context);
+#endif
+#ifdef PROBE_D2D_TEXT
+    check_d2d_text(device,context);
 #endif
     if (ID3D11Device_GetDeviceRemovedReason(device)!=S_OK ||
         WaitForSingleObject(removed,0)!=WAIT_TIMEOUT) ExitProcess(64);

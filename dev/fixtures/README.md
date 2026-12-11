@@ -23,6 +23,9 @@ Windows host file provider and Chromium. Each probe exits with code 42 on succes
   device-removal event that stays unsignaled while the device is healthy.
   `windows-xaml-d3d11-readback` also clears a render target and checks every
   BGRA pixel through a CPU-readable staging texture.
+- `windows-xaml-d2d-text` draws `A` with System32 Direct2D and DirectWrite on
+  the WARP device. It requires a successful `EndDraw` and reads back the
+  glyph and unchanged background pixels from the BGRA target.
 - `windows-dxcore-warp` loads the native System32 WARP and DXCore DLLs, opens
   the guest WARP adapter by LUID, and checks its reported identity and software
   classification after releasing the factory.
@@ -37,7 +40,7 @@ Build the probes from the repository root with Zig and the Windows SDK. Set
 ```powershell
 $sdkLib = "C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x64"
 New-Item -ItemType Directory -Force build/windows-host-probes | Out-Null
-foreach ($name in 'windows-wic-png', 'windows-d3dcompiler', 'windows-warp-adapter', 'windows-warp-memory-dc', 'windows-warp-trim', 'windows-xaml-d3d11', 'windows-xaml-d3d11-readback', 'windows-dxcore-warp', 'windows-d2d-wic', 'windows-d2d-wic-system') {
+foreach ($name in 'windows-wic-png', 'windows-d3dcompiler', 'windows-warp-adapter', 'windows-warp-memory-dc', 'windows-warp-trim', 'windows-xaml-d3d11', 'windows-xaml-d3d11-readback', 'windows-xaml-d2d-text', 'windows-dxcore-warp', 'windows-d2d-wic', 'windows-d2d-wic-system') {
     $out = "build/windows-host-probes/$name"
     $source = $name
     $defines = @()
@@ -48,6 +51,10 @@ foreach ($name in 'windows-wic-png', 'windows-d3dcompiler', 'windows-warp-adapte
     if ($name -eq 'windows-xaml-d3d11-readback') {
         $source = 'windows-xaml-d3d11'
         $defines = @('-DPROBE_READBACK')
+    }
+    if ($name -eq 'windows-xaml-d2d-text') {
+        $source = 'windows-xaml-d3d11'
+        $defines = @('-DPROBE_D2D_TEXT')
     }
     zig cc -target x86_64-windows-gnu -O2 -ffreestanding -idirafter vendor/wine/include @defines -c "dev/fixtures/$source.c" -o "$out.obj"
     if ($LASTEXITCODE -ne 0) { throw "Couldn't compile $name" }
@@ -68,6 +75,7 @@ node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/wind
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-warp-trim.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-xaml-d3d11.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-xaml-d3d11-readback.exe 42
+node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-xaml-d2d-text.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-dxcore-warp.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-d2d-wic.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-d2d-wic-system.exe 42
