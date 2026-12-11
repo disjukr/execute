@@ -102,6 +102,11 @@ static void test_extensions(void)
           PathCchRemoveExtension(out,0)==E_INVALIDARG &&
           PathCchRemoveExtension(out,PATHCCH_MAX_CCH+1)==E_INVALIDARG,37);
     WCHAR no_nul[4]={'a','.','b','c'};
+    const WCHAR *ext=NULL;
+    const WCHAR nested[]=L"a.b\\메모.txt";
+    CHECK(PathCchFindExtension(nested,ARRAY_SIZE(nested),&ext)==S_OK && ext==nested+6,143);
+    CHECK(PathCchFindExtension(out,ARRAY_SIZE(out),&ext)==S_OK && ext==out+base-1,144);
+    CHECK(PathCchFindExtension(no_nul,ARRAY_SIZE(no_nul),&ext)==E_INVALIDARG && !ext,145);
     CHECK(PathCchRemoveExtension(no_nul,ARRAY_SIZE(no_nul))==E_INVALIDARG &&
           PathCchAddExtension(no_nul,ARRAY_SIZE(no_nul),L"x")==E_INVALIDARG &&
           no_nul[1]=='.' && no_nul[3]=='c',38);

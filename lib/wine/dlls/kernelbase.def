@@ -429,6 +429,7 @@ _initterm_e=ucrtbase._initterm_e @439
 _purecall=ucrtbase._purecall @440
 CompareStringW @441
 QISearch @456
+PathCchFindExtension @475
 SetFileTime @442
 SetFileAttributesW @443
 CopyFile2 @444

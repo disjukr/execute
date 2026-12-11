@@ -121,6 +121,12 @@ BOOL WINAPI wine_is_unc_ex(const WCHAR *,const WCHAR **);
 #undef PathCchFindExtension
 #undef PathCchAddBackslashEx
 
+HRESULT WINAPI PathCchFindExtension(const WCHAR *path,SIZE_T capacity,const WCHAR **extension)
+{
+    if (!extension) return E_INVALIDARG;
+    return wine_find_extension(path,capacity,extension);
+}
+
 HRESULT WINAPI PathCchAddBackslashEx(WCHAR *path,SIZE_T capacity,WCHAR **end,SIZE_T *remaining)
 {
     if (!terminated_path(path,capacity)) {
