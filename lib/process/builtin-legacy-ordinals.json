@@ -390,7 +390,10 @@
     ["K32GetModuleInformation","kernelbase.K32GetModuleInformation"],
     ["GetFinalPathNameByHandleW","kernelbase.GetFinalPathNameByHandleW"],
     ["GetDriveTypeW","kernelbase.GetDriveTypeW"],
-    ["GetThreadPreferredUILanguages","kernelbase.GetThreadPreferredUILanguages"]
+    ["GetThreadPreferredUILanguages","kernelbase.GetThreadPreferredUILanguages"],
+    ["CreateMutexW","kernelbase.CreateMutexW"],
+    ["GetProcessAffinityMask","kernelbase.GetProcessAffinityMask"],
+    ["SearchPathW","kernelbase.SearchPathW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

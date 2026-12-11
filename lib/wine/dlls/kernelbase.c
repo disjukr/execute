@@ -34,6 +34,7 @@ DWORD WINAPI GetCurrentDirectoryW(DWORD capacity,LPWSTR output)
     return result;
 }
 #include "kernelbase-full-path.h"
+int guest_search_path_type(const WCHAR *path) { return full_path_dos_type(path); }
 BOOL WINAPI SetCurrentDirectoryW(LPCWSTR input)
 {
     WCHAR path[GUEST_CWD_CAPACITY];

@@ -349,3 +349,6 @@ IsMrtResourceRedirectionEnabled @358
 RegOpenCurrentUser=execute_RegOpenCurrentUser @360
 GetFinalPathNameByHandleW @356
 GetDriveTypeW @357
+CreateMutexW @362
+GetProcessAffinityMask @363
+SearchPathW @364

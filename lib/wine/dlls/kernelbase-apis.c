@@ -297,6 +297,20 @@ NTSTATUS WINAPI ExecuteGuestWaitMultiple(DWORD,const HANDLE *,WAIT_TYPE,BOOLEAN,
 #undef NtOpenEvent
 #undef NtFreeVirtualMemory
 #undef NtAllocateVirtualMemory
+#include "kernelbase-search-path.h"
+
+BOOL WINAPI GetProcessAffinityMask(HANDLE process,DWORD_PTR *process_mask,DWORD_PTR *system_mask)
+{
+    if (process_mask && !GetProcessId(process)) return FALSE;
+    if (process_mask || system_mask) {
+        SYSTEM_INFO system;
+        GetSystemInfo(&system);
+        /* All guest processes may run on every configured guest processor. */
+        if (process_mask) *process_mask=system.dwActiveProcessorMask;
+        if (system_mask) *system_mask=system.dwActiveProcessorMask;
+    }
+    return TRUE;
+}
 
 BOOL WINAPI GetModuleHandleExW(DWORD flags, LPCWSTR name, HMODULE *module)
 {
