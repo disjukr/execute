@@ -291,7 +291,8 @@
     ["GetConsoleMode","kernelbase.GetConsoleMode"],
     ["GetConsoleOutputCP","kernelbase.GetConsoleOutputCP"],
     ["WriteConsoleW","kernelbase.WriteConsoleW"],
-    ["CreateProcessAsUserW","code"]
+    ["CreateProcessAsUserW","code"],
+    ["DelayLoadFailureHook","kernelbase.DelayLoadFailureHook"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -601,7 +602,8 @@
     ["NtAlpcSendWaitReceivePort","code"],
     ["NtEnumerateKey","code"],
     ["RtlUnwind","code"],
-    ["RtlGetDeviceFamilyInfoEnum","code"]
+    ["RtlGetDeviceFamilyInfoEnum","code"],
+    ["RtlConvertDeviceFamilyInfoToString","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
