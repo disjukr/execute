@@ -10,14 +10,23 @@ __declspec(dllimport) BOOL DisplayResizeDC(HDC,int,int);
 #define WINDOW_POSITION_NOCLIENTMOVE 0x1000
 
 #ifndef EXECUTE_USER32_CHILD_POSITION_FIXTURE
-static BOOL position_flags_supported(UINT flags)
+static BOOL hide_at_bottom(HWND after,UINT flags)
 {
+    /* Hiding a child never activates it. The server verifies the parent
+     * and moves the HWND to the bottom of that sibling list atomically. */
+    return after==HWND_BOTTOM && (flags&SWP_HIDEWINDOW) &&
+        !(flags&~(SWP_HIDEWINDOW|SWP_NOACTIVATE|SWP_NOSENDCHANGING|SWP_NOMOVE|SWP_NOSIZE|SWP_NOREDRAW));
+}
+
+static BOOL position_flags_supported(HWND after,UINT flags)
+{
+    if (hide_at_bottom(after,flags)) return TRUE;
     return (flags&WINDOW_POSITION_REQUIRED)==WINDOW_POSITION_REQUIRED && !(flags&~WINDOW_POSITION_ALLOWED);
 }
 
 static BOOL set_window_position(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,UINT flags)
 {
-    if (!position_flags_supported(flags)) {
+    if (!position_flags_supported(after,flags)) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
     }
@@ -30,7 +39,7 @@ static BOOL set_window_position(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,U
     if (!proc) return FALSE;
     WINDOWPOS pos={hwnd,after,x,y,cx,cy,flags};
     if (!(flags&SWP_NOSENDCHANGING)) CallWindowProcW(proc,hwnd,WM_WINDOWPOSCHANGING,0,(LPARAM)&pos);
-    if (pos.hwnd!=hwnd || !position_flags_supported(pos.flags)) {
+    if (pos.hwnd!=hwnd || !position_flags_supported(pos.hwndInsertAfter,pos.flags)) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
     }
@@ -46,27 +55,33 @@ static BOOL set_window_position(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,U
     if (pos.flags&SWP_NOSIZE) { pos.cx=outer.right-outer.left; pos.cy=outer.bottom-outer.top; }
     const BOOL move=pos.x!=outer.left || pos.y!=outer.top;
     const BOOL resize=pos.cx!=outer.right-outer.left || pos.cy!=outer.bottom-outer.top;
-    if (resize && (pos.flags&SWP_NOREDRAW)) {
+    const BOOL hide=hide_at_bottom(pos.hwndInsertAfter,pos.flags);
+    if (!hide && resize && (pos.flags&SWP_NOREDRAW) && (GetWindowLongW(hwnd,GWL_STYLE)&WS_VISIBLE)) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
     }
     unsigned geometry[4]={pos.x,pos.y,pos.cx,pos.cy};
-    if (!GuiRequest(hwnd,GUI_WINDOW_POSITION,WINDOW_POSITION_VALIDATE,geometry)) {
+    const UINT validate=hide ? WINDOW_POSITION_VALIDATE_HIDE_BOTTOM : WINDOW_POSITION_VALIDATE;
+    if (!GuiRequest(hwnd,GUI_WINDOW_POSITION,validate,geometry)) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
     }
-    if (!move && !resize) return TRUE;
-    if (resize && !DisplayResizeDC(DisplayWindowDC(hwnd),geometry[2],geometry[3])) {
+    if (!move && !resize && !hide) return TRUE;
+    /* Keep the existing backing while the hidden client is empty. A later
+     * nonempty resize replaces it before the next presentation. */
+    if (resize && geometry[2] && geometry[3] &&
+        !DisplayResizeDC(DisplayWindowDC(hwnd),geometry[2],geometry[3])) {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return FALSE;
     }
     /* The owning guest thread holds the only drawing context for this
      * surface. No application callback runs between validation and commit. */
     unsigned commit[4]={pos.x,pos.y,pos.cx,pos.cy};
-    if (!GuiRequest(hwnd,GUI_WINDOW_POSITION,WINDOW_POSITION_COMMIT,commit)) return FALSE;
+    const UINT action=hide ? WINDOW_POSITION_COMMIT_HIDE_BOTTOM : WINDOW_POSITION_COMMIT;
+    if (!GuiRequest(hwnd,GUI_WINDOW_POSITION,action,commit)) return FALSE;
     if (!move) pos.flags|=SWP_NOMOVE|WINDOW_POSITION_NOCLIENTMOVE;
     if (!resize) pos.flags|=SWP_NOSIZE|WINDOW_POSITION_NOCLIENTSIZE;
-    if (resize) InvalidateRect(hwnd,NULL,FALSE);
+    if (resize && !hide && !(pos.flags&SWP_NOREDRAW)) InvalidateRect(hwnd,NULL,FALSE);
     proc=window_procedure(hwnd);
     if (proc) CallWindowProcW(proc,hwnd,WM_WINDOWPOSCHANGED,0,(LPARAM)&pos);
     return TRUE;
