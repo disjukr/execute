@@ -137,6 +137,25 @@ static ULONG read_user_preferred_languages(USHORT *locales,BOOL include_default)
     return length;
 }
 
+static ULONG read_system_preferred_languages(USHORT *locales,BOOL include_default)
+{
+    ULONG length=read_registry_preferred_languages(L"Control Panel\\Desktop\\MuiCached",
+                                                  L"MachinePreferredUILanguages",locales);
+    if (include_default) {
+        const NLS_LOCALE_LCID_INDEX *entry=find_lcid_entry(system_lcid);
+        if (entry) append_preferred_locale(locales,&length,MAX_PREFERRED_LANGUAGES+1,entry->idx);
+    }
+    return length;
+}
+
+BOOL WINAPI GetSystemPreferredUILanguages(DWORD flags,ULONG *count,WCHAR *buffer,ULONG *size)
+{
+    if (!preferred_language_flags(flags,MUI_MACHINE_LANGUAGE_SETTINGS)) return FALSE;
+    USHORT locales[MAX_PREFERRED_LANGUAGES+1];
+    ULONG length=read_system_preferred_languages(locales,TRUE);
+    return format_preferred_languages(flags,locales,length,count,buffer,size);
+}
+
 BOOL WINAPI GetUserPreferredUILanguages(DWORD flags,ULONG *count,WCHAR *buffer,ULONG *size)
 {
     if (!preferred_language_flags(flags,MUI_MACHINE_LANGUAGE_SETTINGS)) return FALSE;
@@ -210,13 +229,7 @@ BOOL WINAPI GetThreadPreferredUILanguages(DWORD flags,ULONG *count,WCHAR *buffer
             entries=read_user_preferred_languages(locales,merge==(MUI_UI_FALLBACK));
             append_thread_ui_languages(merged,&length,locales,entries,system_fallback);
         }
-        entries=read_registry_preferred_languages(L"Control Panel\\Desktop\\MuiCached",
-                                                  L"MachinePreferredUILanguages",locales);
-        if (!system_fallback)
-        {
-            const NLS_LOCALE_LCID_INDEX *entry=find_lcid_entry(system_lcid);
-            if (entry) append_preferred_locale(locales,&entries,MAX_PREFERRED_LANGUAGES+1,entry->idx);
-        }
+        entries=read_system_preferred_languages(locales,!system_fallback);
         append_thread_ui_languages(merged,&length,locales,entries,TRUE);
     }
     return format_preferred_languages(flags,merged,length,count,buffer,size);

@@ -57,6 +57,26 @@ static void check_icon_resource(void)
     check_icon_rendering();
 }
 
+static BOOL CALLBACK first_ui_language(WCHAR *name,LONG_PTR param)
+{
+    UINT *count=(UINT *)param;
+    if (!name || !*name || ++*count!=1) ExitProcess(2075);
+    return FALSE;
+}
+
+static void check_ui_languages(HMODULE base)
+{
+    BOOL (WINAPI *enumerate)(UILANGUAGE_ENUMPROCW,DWORD,LONG_PTR)=(void *)required(base,"EnumUILanguagesW");
+    BOOL (WINAPI *system)(DWORD,ULONG *,WCHAR *,ULONG *)=(void *)required(base,"GetSystemPreferredUILanguages");
+    UINT calls=0;
+    ULONG count=0,size=0;
+    WCHAR list[512];
+    if (!enumerate(first_ui_language,MUI_LANGUAGE_NAME,(LONG_PTR)&calls) || calls!=1 ||
+        enumerate(NULL,0,0) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        !system(MUI_LANGUAGE_ID,&count,NULL,&size) || !count || size!=count*5+1 || size>512 ||
+        !system(MUI_LANGUAGE_ID,&count,list,&size) || !list[0] || list[4] || list[size-1]) ExitProcess(2076);
+}
+
 static void check_geo_info(HMODULE base)
 {
     INT (WINAPI *geo_info)(GEOID,GEOTYPE,WCHAR *,INT,LANGID)=(void *)required(base,"GetGeoInfoW");
@@ -180,6 +200,7 @@ static void check_wine_imports(void)
         QueryDepthSList(&list)!=2 || InterlockedPopEntrySList(&list)!=&second ||
         InterlockedPopEntrySList(&list)!=&first || QueryDepthSList(&list)) ExitProcess(69);
     HMODULE base=GetModuleHandleW(L"kernelbase.dll"), kernel32=GetModuleHandleW(L"kernel32.dll");
+    check_ui_languages(base);
     check_geo_info(base);
     check_power_requests();
     check_nls_search();

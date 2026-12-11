@@ -412,3 +412,5 @@ WakeByAddressSingle=ntdll.RtlWakeAddressSingle @422
 WakeByAddressAll=ntdll.RtlWakeAddressAll @423
 FindPackagesByPackageFamily @424
 GetStagedPackagePathByFullName @425
+EnumUILanguagesW @426
+GetSystemPreferredUILanguages @427
