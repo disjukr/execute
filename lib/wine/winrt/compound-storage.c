@@ -9,3 +9,4 @@
 #define CoTaskMemRealloc storage_task_realloc
 #include "task-memory.h"
 #include "wine-ole32-storage.inc"
+#include "ole-convert.h"
