@@ -284,7 +284,10 @@
     ["GetUserPreferredUILanguages","kernelbase.GetUserPreferredUILanguages"],
     ["GetUserDefaultLocaleName","kernelbase.GetUserDefaultLocaleName"],
     ["SwitchToThread","kernelbase.SwitchToThread"],
-    ["RaiseFailFastException","kernelbase.RaiseFailFastException"]
+    ["RaiseFailFastException","kernelbase.RaiseFailFastException"],
+    ["PackageFamilyNameFromFullName","kernelbase.PackageFamilyNameFromFullName"],
+    ["PackageIdFromFullName","kernelbase.PackageIdFromFullName"],
+    ["GetCurrentPackageFamilyName","kernelbase.GetCurrentPackageFamilyName"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

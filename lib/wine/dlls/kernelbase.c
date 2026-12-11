@@ -526,6 +526,8 @@ static BOOL package_ascii_alphanumeric(WCHAR ch)
     return (ch>=L'a' && ch<=L'z') || (ch>=L'0' && ch<=L'9');
 }
 
+#include "kernelbase-package.h"
+
 LONG WINAPI ParseApplicationUserModelId(const WCHAR *app,UINT32 *family_length,WCHAR *family,
                                        UINT32 *relative_length,WCHAR *relative)
 {
