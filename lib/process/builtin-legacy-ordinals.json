@@ -378,7 +378,11 @@
     ["Wow64RevertWow64FsRedirection","kernelbase.Wow64RevertWow64FsRedirection"],
     ["AddDllDirectory","kernelbase.AddDllDirectory"],
     ["RemoveDllDirectory","kernelbase.RemoveDllDirectory"],
-    ["AppPolicyGetWindowingModel","kernelbase.AppPolicyGetWindowingModel"]
+    ["AppPolicyGetWindowingModel","kernelbase.AppPolicyGetWindowingModel"],
+    ["GetThreadUILanguage","kernelbase.GetThreadUILanguage"],
+    ["GetSystemDefaultUILanguage","kernelbase.GetSystemDefaultUILanguage"],
+    ["GetUserDefaultLCID","kernelbase.GetUserDefaultLCID"],
+    ["LCIDToLocaleName","kernelbase.LCIDToLocaleName"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

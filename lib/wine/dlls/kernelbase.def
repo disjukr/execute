@@ -334,4 +334,8 @@ WerRegisterMemoryBlock @330
 WerUnregisterMemoryBlock @331
 AddDllDirectory @334
 RemoveDllDirectory @335
+GetThreadUILanguage @350
+GetSystemDefaultUILanguage @351
+GetUserDefaultLCID @352
+LCIDToLocaleName @353
 AppPolicyGetWindowingModel @340
