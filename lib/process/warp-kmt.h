@@ -124,7 +124,8 @@ static uint32_t query_warp_kmt_adapter(uint64_t address)
         if (request.size!=524) return WARP_INVALID_PARAMETER;
         if (!guest_can_access(request.data,request.size,READ|WRITE)) return WARP_ACCESS_VIOLATION;
         guest_read(&version,request.data,4);
-        if (version!=1 && version!=2) return WARP_NOT_SUPPORTED;
+        /* The inspected WARP driver supplies the DX9 through DX12 UMDs. */
+        if (version>3) return WARP_INVALID_PARAMETER;
         uint16_t driver_name[260]={0};
         for (unsigned i=0;i<sizeof(name)/sizeof(name[0]);i++) driver_name[i]=name[i];
         guest_write(request.data+4,driver_name,sizeof(driver_name));

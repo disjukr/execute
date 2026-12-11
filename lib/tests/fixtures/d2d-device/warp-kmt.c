@@ -59,6 +59,16 @@ void start_warp_kmt(void)
     if (query(&information) || updating) ExitProcess(33);
     information.size--;
     if (query(&information)!=(LONG)0xc000000d || updating) ExitProcess(34);
+    static const WCHAR warp_name[]=L"d3d10warp.dll";
+    struct { UINT version; WCHAR path[MAX_PATH]; } umd;
+    information=(struct query){opened.handle,1,&umd,sizeof(umd)};
+    for (umd.version=0;umd.version<4;umd.version++) {
+        umd.path[0]=0;
+        if (query(&information)) ExitProcess(35);
+        for (unsigned i=0;i<ARRAYSIZE(warp_name);i++)
+            if (umd.path[i]!=warp_name[i]) ExitProcess(36);
+    }
+    if (query(&information)!=(LONG)0xc000000d) ExitProcess(37);
     information=(struct query){opened.handle,17,caps,sizeof(caps)}; /* WDDM 1.2 scheduler and display capabilities. */
     if (query(&information) || caps[0] || caps[1] || caps[2]) ExitProcess(10);
     UINT64 driver_version=0;
