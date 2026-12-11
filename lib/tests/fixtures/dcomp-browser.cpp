@@ -3,6 +3,8 @@
 #include <winternl.h>
 
 static HWND target_hwnd, upper_hwnd, lower_hwnd;
+static HWND child_target_hwnd;
+static IDCompositionTarget *child_target;
 static IDCompositionDesktopDevice *device;
 static IDCompositionVisual2 *root, *upper, *lower;
 static IDCompositionTarget *target;
@@ -64,6 +66,12 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
     if (message==WM_KEYDOWN && hwnd==target_hwnd) {
         switch (w) {
         case 'A':
+            if (child_target_hwnd) {
+                require(DestroyWindow(child_target_hwnd),218);
+                child_target_hwnd=nullptr;
+                require(child_target->Release()==0,219);
+                child_target=nullptr;
+            }
             if (group_translate) {
                 const union {UINT32 bits;float value;} nan={0x7fc00000};
                 require(SUCCEEDED(group_translate->SetOffsetX(6.0f)) &&
@@ -851,7 +859,19 @@ extern "C" void start(void)
     wrapper->Release();
     require(SUCCEEDED(device->CreateSurfaceFromHwnd(lower_hwnd,&wrapper)),25);
     require(SUCCEEDED(lower->SetContent(wrapper)),26);
+    child_target_hwnd=CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP,wc.lpszClassName,L"Composition child target",
+        WS_VISIBLE|WS_CHILD,2,2,8,8,target_hwnd,nullptr,nullptr,nullptr);
+    require(child_target_hwnd!=nullptr,211);
+    require(SUCCEEDED(device->CreateTargetForHwnd(child_target_hwnd,FALSE,&child_target)),212);
+    IDCompositionVisual2 *child_visual=nullptr;
+    require(SUCCEEDED(device->CreateVisual(&child_visual)) &&
+            SUCCEEDED(child_visual->SetContent(wrapper)) &&
+            SUCCEEDED(child_target->SetRoot(child_visual)),213);
     wrapper->Release();
+    child_visual->Release();
+    wrapper=reinterpret_cast<IUnknown*>(1);
+    require(FAILED(device->CreateSurfaceFromHwnd(child_target_hwnd,&wrapper)) && !wrapper,214);
+    require(SUCCEEDED(device->Commit()),215);
     MSG msg;
     while (GetMessageW(&msg,nullptr,0,0)>0) DispatchMessageW(&msg);
     ExitProcess(27);
