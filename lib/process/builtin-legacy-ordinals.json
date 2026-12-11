@@ -377,7 +377,8 @@
     ["Wow64DisableWow64FsRedirection","kernelbase.Wow64DisableWow64FsRedirection"],
     ["Wow64RevertWow64FsRedirection","kernelbase.Wow64RevertWow64FsRedirection"],
     ["AddDllDirectory","kernelbase.AddDllDirectory"],
-    ["RemoveDllDirectory","kernelbase.RemoveDllDirectory"]
+    ["RemoveDllDirectory","kernelbase.RemoveDllDirectory"],
+    ["AppPolicyGetWindowingModel","kernelbase.AppPolicyGetWindowingModel"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

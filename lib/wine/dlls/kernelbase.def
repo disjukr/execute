@@ -334,3 +334,4 @@ WerRegisterMemoryBlock @330
 WerUnregisterMemoryBlock @331
 AddDllDirectory @334
 RemoveDllDirectory @335
+AppPolicyGetWindowingModel @340
