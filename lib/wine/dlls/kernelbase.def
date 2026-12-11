@@ -265,3 +265,4 @@ RemoveDirectoryW @265
 DeviceIoControl @266
 GetFileType @267
 FlushFileBuffers @268
+GetTempPathW @269

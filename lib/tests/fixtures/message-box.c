@@ -30,6 +30,22 @@ static void check_alpc_attributes(void)
         get(buffer,0)) ExitProcess(152);
 }
 
+static void check_temp_path(void)
+{
+    HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
+    DWORD (WINAPI *temp_path)(DWORD,LPWSTR)=(void *)GetProcAddress(kernel,"GetTempPathW");
+    static const WCHAR expected[]=L"C:\\Temp\\Folder\\";
+    WCHAR original[512],path[32];
+    DWORD old_size=GetEnvironmentVariableW(L"TMP",original,ARRAYSIZE(original));
+    if (!temp_path || old_size>=ARRAYSIZE(original) ||
+        !SetEnvironmentVariableW(L"TMP",L"C:\\Temp\\Folder\\.")) ExitProcess(153);
+    for (unsigned i=0;i<ARRAYSIZE(path);++i) path[i]=L'!';
+    if (temp_path(0,NULL)!=ARRAYSIZE(expected) || temp_path(2,path)!=ARRAYSIZE(expected) || path[0] || path[1] ||
+        temp_path(ARRAYSIZE(path),path)!=ARRAYSIZE(expected)-1 ||
+        CompareStringOrdinal(path,-1,expected,-1,FALSE)!=CSTR_EQUAL || path[ARRAYSIZE(expected)] ||
+        !SetEnvironmentVariableW(L"TMP",old_size ? original : NULL)) ExitProcess(154);
+}
+
 static void CALLBACK lifecycle_callback(HWINEVENTHOOK hook,DWORD event,HWND hwnd,LONG object,LONG child,
     DWORD thread,DWORD time)
 {
@@ -241,6 +257,7 @@ void start(void)
         open_event(SYNCHRONIZE,FALSE,event_name) || GetLastError()!=ERROR_FILE_NOT_FOUND) ExitProcess(140);
     check_io_completion();
     check_alpc_attributes();
+    check_temp_path();
     check_class_background();
     WNDCLASSW cls={.lpfnWndProc=owner_proc,.lpszClassName=L"Wine MessageBox owner"};
     ATOM atom=RegisterClassW(&cls);
