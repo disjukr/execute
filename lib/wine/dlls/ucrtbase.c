@@ -27,6 +27,8 @@
 typedef double double_t;
 /* The runtime's filter declarations use unsigned 32-bit exception codes. */
 typedef DWORD NTSTATUS;
+typedef LONG __msvcrt_long;
+typedef ULONG __msvcrt_ulong;
 typedef void (CDECL *_INITTERMFUN)(void);
 typedef int (CDECL *_INITTERM_E_FN)(void);
 /* Windows CRT classification values from Wine include/msvcrt/math.h. */
@@ -93,7 +95,6 @@ int CDECL __uncaught_exceptions(void)
     return *__processing_throw();
 }
 
-typedef ULONG __msvcrt_ulong;
 typedef unsigned (WINAPI *_beginthreadex_start_routine_t)(void *);
 typedef struct {
     HANDLE thread;
@@ -104,6 +105,7 @@ typedef struct {
 
 #include "ucrtbase-startup.h"
 #include "wine-ucrt-path.inc"
+#include "wine-ucrt-recalloc.inc"
 #include "ucrtbase-locale.h"
 #include "ucrtbase-printf.h"
 #include "ucrtbase-scanf.h"

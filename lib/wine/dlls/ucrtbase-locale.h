@@ -45,6 +45,8 @@ typedef struct {
 #define _wcstod_l crt_wcstod_l
 #define _wcstof_l crt_wcstof_l
 #define _wtol_l crt_wtol_l
+#define _wtoi_l crt_wtoi_l
+#define _wcsnicmp_l crt_wcsnicmp_l
 #define _strtod_l crt_strtod_l
 #define _strtof_l crt_strtof_l
 #define _atol_l crt_atol_l
@@ -71,7 +73,6 @@ typedef struct {
     __lc_time_data *lc_time_curr;
 } execute_crt_locinfo;
 typedef execute_crt_locinfo *execute_crt_locinfo_ptr;
-typedef LONG __msvcrt_long;
 
 typedef struct {
     pthreadlocinfo locinfo;
@@ -103,6 +104,7 @@ static CRITICAL_SECTION crt_locale_lock={.LockCount=-1};
 #define _lock(mode) EnterCriticalSection(&crt_locale_lock)
 #define _unlock(mode) LeaveCriticalSection(&crt_locale_lock)
 #define EOF (-1)
+float CDECL roundf(float);
 #include "wine-ucrt-locale.inc"
 #undef EOF
 #undef _lock

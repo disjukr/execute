@@ -35,6 +35,7 @@ __declspec(dllimport) long __cdecl _o_strtol(const char *,char **,int);
 __declspec(dllimport) short __cdecl _o__dsign(double);
 __declspec(dllimport) void *__cdecl _o_realloc(void *,size_t);
 __declspec(dllimport) double __cdecl _o_pow(double,double);
+__declspec(dllimport) float __cdecl _o_log10f(float);
 __declspec(dllimport) int *__cdecl __sys_nerr(void);
 __declspec(dllimport) _invalid_parameter_handler __cdecl
     _set_thread_local_invalid_parameter_handler(_invalid_parameter_handler);
@@ -186,6 +187,40 @@ static void test_scans(void)
     CHECK(scan_narrow("7",1,"%d%",&number)==1 && number==7 && scan_narrow("A",1,"%[",narrow)==0,108);
 }
 
+static void test_xaml_crt(void)
+{
+    CHECK(towlower(L'Z')=='z' && towlower(0x00c9)==0x00c9 &&
+        !_wcsnicmp(L"AbCd",L"aBX",2) && _wcsnicmp(L"AbCd",L"aBX",3)<0,114);
+    WCHAR drive[3],directory[14],stem[10],ext[8];
+    CHECK(!_wsplitpath_s(L"C:\\Folder\\View.xaml",drive,3,directory,14,stem,10,ext,8) &&
+        drive[0]=='C' && drive[1]==':' && directory[0]=='\\' && directory[7]=='\\' &&
+        stem[0]=='V' && !stem[4] && ext[0]=='.' && ext[1]=='x',115);
+    CHECK(_wsplitpath_s(L"C:\\Folder\\View.xaml",drive,3,directory,14,stem,1,ext,8)==ERANGE &&
+        !drive[0] && !directory[0] && !stem[0] && !ext[0],116);
+    WCHAR number[20],*end;
+    CHECK(!_itow_s(INT_MIN,number,20,10) && number[0]=='-' && number[10]=='8' && !number[11],117);
+    CHECK(!_ultow_s(0xffffffffUL,number,20,16) && number[0]=='f' && number[7]=='f' && !number[8],118);
+    CHECK(_wtoi(L" -421end")==-421 && _wcstoi64(L"0x100000000x",&end,0)==0x100000000LL && *end=='x',119);
+    char *data=_recalloc(NULL,4,1);
+    CHECK(data && !data[0] && !data[3],120);
+    data[3]='Z';
+    CHECK(!_recalloc(data,(size_t)-1,2) && *_errno()==ENOMEM && data[3]=='Z',121);
+    data=_recalloc(data,65,1);
+    CHECK(data && data[3]=='Z' && !data[4] && !data[64],122);
+    _o__free_base(data);
+}
+
+static void test_xaml_math(void)
+{
+    CHECK(lroundf(-2.5f)==-3 && lroundf(0x1p31f)==0 && *_errno()==EDOM && roundf(1.5f)==2.0f,123);
+    CHECK(_finite(0.5) && !_finite(INFINITY) && !_isnan(INFINITY) && _isnan(NAN),124);
+    CHECK(sin(0.5)>0.479 && sin(0.5)<0.480 && sinf(0.5f)>0.479f && sinf(0.5f)<0.480f,125);
+    CHECK(cos(0.5)>0.877 && cos(0.5)<0.878 && cosf(0.5f)>0.877f && cosf(0.5f)<0.878f,126);
+    CHECK(tanf(0.5f)>0.546f && tanf(0.5f)<0.547f && atan2f(1,1)>0.785f && atan2f(1,1)<0.786f,127);
+    CHECK(floor(-1.5)==-2 && ceil(-1.5)==-1 && powf(2.0f,-3.0f)==0.125f && sqrtf(81)==9,128);
+    CHECK(exp(1)>2.718 && exp(1)<2.719 && _o_log10f(100.0f)==2.0f,129);
+}
+
 void WINAPI start(void)
 {
     if (GetCommandLineW()[0]=='W') {
@@ -197,6 +232,8 @@ void WINAPI start(void)
     test_icu_text_environment();
     test_scans();
     test_framework_crt();
+    test_xaml_crt();
+    test_xaml_math();
     CHECK(isalnum('a') && isalnum('7') && !isalnum('.') && !isalnum(0xe9),10);
     CHECK(isupper('A') && !isupper('a') && islower('a') && !islower('A'),11);
     CHECK(iswalnum(0xe9) && iswxdigit('B') && !iswxdigit('Y'),12);
