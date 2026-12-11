@@ -1,8 +1,43 @@
+#include "../../process/warp-kmt-abi.h"
+
+__declspec(dllimport) LONG WINAPI D3DKMTOpenAdapterFromLuid(void *);
+__declspec(dllimport) LONG WINAPI D3DKMTCloseAdapter(void *);
+
+static LONG warp_display_adapter_info(DISPLAYCONFIG_DEVICE_INFO_HEADER *packet)
+{
+    enum { adapter_info_size=0x808, adapter_metadata_size=0x32c };
+    if (packet->size!=adapter_info_size || packet->id!=UINT_MAX) return ERROR_INVALID_PARAMETER;
+    if (packet->adapterId.LowPart!=EXECUTE_WARP_LUID || packet->adapterId.HighPart)
+        return ERROR_GEN_FAILURE;
+    struct execute_warp_open_adapter opened={EXECUTE_WARP_LUID,0,0};
+    if (D3DKMTOpenAdapterFromLuid(&opened) || D3DKMTCloseAdapter(&opened.handle))
+        return ERROR_GEN_FAILURE;
+
+    /* Native DXGI requests separate display and render descriptors even
+     * for the render-only adapter. Software WARP has no display device
+     * interface path and the browser output remains a separate object. */
+    BYTE *data=(BYTE *)(packet+1);
+    for (UINT i=0;i<adapter_info_size-sizeof(*packet);i++) data[i]=0;
+    static const WCHAR description[]=L"Microsoft Basic Render Driver";
+    for (UINT i=0;i<2;i++) {
+        BYTE *record=data+i*adapter_metadata_size;
+        DWORD *attributes=(DWORD *)record;
+        attributes[0]=3; /* Render-only software bus type. */
+        attributes[1]=EXECUTE_WARP_VENDOR_ID;
+        attributes[2]=EXECUTE_WARP_DEVICE_ID;
+        attributes[6]=3200; /* WARP adapter driver metadata version. */
+        WCHAR *name=(WCHAR *)(record+28);
+        for (UINT j=0;j<ARRAYSIZE(description);j++) name[j]=description[j];
+    }
+    return ERROR_SUCCESS;
+}
+
 /* The browser exposes one SDR output. Match the nonzero LUID assigned by
  * the compact DXGI factory and source zero's existing monitor name. */
 LONG WINAPI DisplayConfigGetDeviceInfo(DISPLAYCONFIG_DEVICE_INFO_HEADER *packet)
 {
     if (!packet || packet->size<sizeof(*packet)) return ERROR_GEN_FAILURE;
+    if ((LONG)packet->type==-21) return warp_display_adapter_info(packet);
     const BOOL source=packet->type==DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
     const BOOL target=packet->type==DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
     const BOOL advanced=packet->type==DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;

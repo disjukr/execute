@@ -1,0 +1,233 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "warp-kmt-abi.h"
+
+/* Guest-local KMT handles for a verified Windows WARP software driver. */
+enum warp_kmt_operation {
+    WARP_ENUM2, WARP_OPEN, WARP_CLOSE, WARP_QUERY,
+    WARP_CREATE_DEVICE, WARP_DESTROY_DEVICE, WARP_CREATE_CONTEXT, WARP_DESTROY_CONTEXT,
+    WARP_KMT_OPERATIONS
+};
+enum warp_kmt_kind { WARP_ADAPTER=1, WARP_DEVICE, WARP_CONTEXT };
+enum {
+    WARP_INVALID_PARAMETER=0xc000000d, WARP_INVALID_HANDLE=0xc0000008,
+    WARP_NO_MEMORY=0xc0000017, WARP_ACCESS_VIOLATION=0xc0000005,
+    WARP_NOT_SUPPORTED=0xc00000bb, WARP_BUFFER_TOO_SMALL=0xc0000023,
+};
+static uint64_t warp_kmt_pcs[WARP_KMT_OPERATIONS];
+static uint64_t warp_kmt_driver;
+static uint32_t warp_kmt_next=0x40000000;
+static struct warp_kmt_handle {
+    uint32_t id, parent;
+    enum warp_kmt_kind kind;
+} warp_kmt_handles[256];
+
+EXPORT("bindWarpKmtPC") void bind_warp_kmt_pc(unsigned op,uint64_t pc)
+{
+    uint64_t unset=0;
+    if (op<WARP_KMT_OPERATIONS && pc)
+        __atomic_compare_exchange_n(&warp_kmt_pcs[op],&unset,pc,0,__ATOMIC_RELEASE,__ATOMIC_RELAXED);
+}
+
+EXPORT("enableGuestWarpKmt") void enable_guest_warp_kmt(uint64_t version)
+{
+    uint64_t unset=0;
+    /* Zero is the disabled state. The trusted browser may know the DLL
+     * is available before it has readable version metadata. */
+    __atomic_compare_exchange_n(&warp_kmt_driver,&unset,version ? version : UINT64_MAX,
+                                0,__ATOMIC_RELEASE,__ATOMIC_RELAXED);
+}
+
+static uint64_t warp_kmt_profile(void)
+{
+    return __atomic_load_n(&warp_kmt_driver,__ATOMIC_ACQUIRE);
+}
+
+static struct warp_kmt_handle *find_warp_kmt_handle(uint32_t id,enum warp_kmt_kind kind)
+{
+    if (id) for (unsigned i=0;i<sizeof(warp_kmt_handles)/sizeof(warp_kmt_handles[0]);i++) {
+        struct warp_kmt_handle *object=&warp_kmt_handles[i];
+        if (object->id==id && object->kind==kind) return object;
+    }
+    return 0;
+}
+
+static uint32_t create_warp_kmt_handle(enum warp_kmt_kind kind,uint32_t parent)
+{
+    for (unsigned i=0;i<sizeof(warp_kmt_handles)/sizeof(warp_kmt_handles[0]);i++) {
+        struct warp_kmt_handle *object=&warp_kmt_handles[i];
+        if (!object->id && warp_kmt_next<0x7fffffffu) {
+            *object=(struct warp_kmt_handle){++warp_kmt_next,parent,kind};
+            return object->id;
+        }
+    }
+    return 0;
+}
+
+static void close_warp_kmt_handle(struct warp_kmt_handle *object)
+{
+    if (object->kind!=WARP_CONTEXT)
+        for (unsigned i=0;i<sizeof(warp_kmt_handles)/sizeof(warp_kmt_handles[0]);i++) {
+            struct warp_kmt_handle *child=&warp_kmt_handles[i];
+            if (child->id && child->parent==object->id) close_warp_kmt_handle(child);
+        }
+    object->id=0;
+}
+
+static uint32_t enumerate_warp_kmt_adapters(uint64_t counts)
+{
+    struct { uint32_t count,pad; uint64_t entries; } request;
+    if (!guest_can_access(counts,sizeof(request),READ) || !guest_can_access(counts,4,WRITE))
+        return WARP_INVALID_PARAMETER;
+    guest_read(&request,counts,sizeof(request));
+    if (request.entries && !request.count) return WARP_BUFFER_TOO_SMALL;
+    uint32_t count=request.entries ? 0 : 34;
+    if (request.entries && warp_kmt_profile()) {
+        struct { uint32_t handle,luid_low,luid_high,sources,precise; } adapter={0,EXECUTE_WARP_LUID,0,0,0};
+        if (!guest_can_access(request.entries,sizeof(adapter),WRITE)) return WARP_ACCESS_VIOLATION;
+        adapter.handle=create_warp_kmt_handle(WARP_ADAPTER,0);
+        if (!adapter.handle) return WARP_NO_MEMORY;
+        count=1;
+        guest_write(request.entries,&adapter,sizeof(adapter));
+    }
+    guest_write(counts,&count,sizeof(count));
+    return 0;
+}
+
+static uint32_t query_warp_kmt_adapter(uint64_t address)
+{
+    struct { uint32_t handle,type; uint64_t data; uint32_t size,pad; } request;
+    if (!guest_can_access(address,sizeof(request),READ)) return WARP_ACCESS_VIOLATION;
+    guest_read(&request,address,sizeof(request));
+    if (!find_warp_kmt_handle(request.handle,WARP_ADAPTER)) return WARP_INVALID_HANDLE;
+    uint32_t caps[]={2,0x3200,1};
+    const uint32_t adapter_type=5; /* RenderSupported | SoftwareDevice */
+    const uint32_t element_count=1;
+    const uint64_t driver_version=warp_kmt_profile();
+    const uint64_t guest_memory=__builtin_wasm_memory_size(0)*UINT64_C(65536)-PAGE;
+    const uint64_t segment_size[]={0,0,guest_memory/2};
+    const uint32_t scheduler_caps[]={0,0,0};
+    const uint32_t display_caps=0;
+    static const uint16_t name[]=u"d3d10warp.dll";
+    const void *data;
+    size_t size;
+    switch (request.type) {
+    case 0: data=caps; size=sizeof(caps); break; /* UMD driver private query */
+    case 1: { /* KMTQAITYPE_UMDRIVERNAME */
+        uint32_t version;
+        if (request.size!=524) return WARP_INVALID_PARAMETER;
+        if (!guest_can_access(request.data,request.size,READ|WRITE)) return WARP_ACCESS_VIOLATION;
+        guest_read(&version,request.data,4);
+        if (version!=1 && version!=2) return WARP_NOT_SUPPORTED;
+        uint16_t driver_name[260]={0};
+        for (unsigned i=0;i<sizeof(name)/sizeof(name[0]);i++) driver_name[i]=name[i];
+        guest_write(request.data+4,driver_name,sizeof(driver_name));
+        return 0;
+    }
+    case 3: data=segment_size; size=sizeof(segment_size); break; /* GETSEGMENTSIZE */
+    case 15: data=&adapter_type; size=sizeof(adapter_type); break; /* KMTQAITYPE_ADAPTERTYPE */
+    case 17: data=scheduler_caps; size=sizeof(scheduler_caps); break; /* WDDM_1_2_CAPS */
+    case 18:
+        if (!driver_version || driver_version==UINT64_MAX) return WARP_NOT_SUPPORTED;
+        data=&driver_version; size=sizeof(driver_version); break;
+    case 22: data=&display_caps; size=sizeof(display_caps); break; /* WDDM_1_3_CAPS */
+    case 30: data=&element_count; size=sizeof(element_count); break; /* PHYSICALADAPTERCOUNT */
+    case 31: { /* KMTQAITYPE_PHYSICALADAPTERDEVICEIDS */
+        const uint32_t software_ids[]={0,EXECUTE_WARP_VENDOR_ID,EXECUTE_WARP_DEVICE_ID,0,0,0,3};
+        uint32_t index;
+        if (request.size!=sizeof(software_ids)) return WARP_INVALID_PARAMETER;
+        if (!guest_can_access(request.data,sizeof(software_ids),READ|WRITE)) return WARP_ACCESS_VIOLATION;
+        guest_read(&index,request.data,4);
+        if (index) return WARP_INVALID_PARAMETER;
+        guest_write(request.data,software_ids,sizeof(software_ids));
+        return 0;
+    }
+    default: return WARP_NOT_SUPPORTED;
+    }
+    if (request.size!=size) return WARP_INVALID_PARAMETER;
+    if (!guest_can_access(request.data,size,WRITE)) return WARP_ACCESS_VIOLATION;
+    guest_write(request.data,data,size);
+    return 0;
+}
+
+static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
+{
+    if (op==WARP_ENUM2) return enumerate_warp_kmt_adapters(address);
+    if (op==WARP_QUERY) return query_warp_kmt_adapter(address);
+    uint32_t input[3];
+    if (!guest_can_access(address,4,READ)) return WARP_ACCESS_VIOLATION;
+    guest_read(input,address,4);
+    uint32_t output_offset;
+    unsigned legacy_size=0;
+    uint32_t parent;
+    enum warp_kmt_kind kind;
+    switch (op) {
+    case WARP_CLOSE:
+    case WARP_DESTROY_DEVICE:
+    case WARP_DESTROY_CONTEXT: {
+        kind=op==WARP_CLOSE ? WARP_ADAPTER : op==WARP_DESTROY_DEVICE ? WARP_DEVICE : WARP_CONTEXT;
+        struct warp_kmt_handle *object=find_warp_kmt_handle(input[0],kind);
+        if (!object) return WARP_INVALID_HANDLE;
+        close_warp_kmt_handle(object);
+        return 0;
+    }
+    case WARP_OPEN:
+        if (!guest_can_access(address,offsetof(struct execute_warp_open_adapter,handle),READ))
+            return WARP_ACCESS_VIOLATION;
+        guest_read(input,address,offsetof(struct execute_warp_open_adapter,handle));
+        if (!warp_kmt_profile() || input[0]!=EXECUTE_WARP_LUID || input[1])
+            return WARP_INVALID_PARAMETER;
+        output_offset=offsetof(struct execute_warp_open_adapter,handle);
+        parent=0;
+        kind=WARP_ADAPTER;
+        break;
+    case WARP_CREATE_DEVICE: {
+        struct {
+            uint32_t adapter,pad,flags,device;
+            uint8_t legacy[48];
+        } request;
+        if (!guest_can_access(address,sizeof(request),READ|WRITE)) return WARP_ACCESS_VIOLATION;
+        guest_read(&request,address,16);
+        if (!find_warp_kmt_handle(request.adapter,WARP_ADAPTER)) return WARP_INVALID_HANDLE;
+        if (request.flags & ~6u) return WARP_NOT_SUPPORTED;
+        legacy_size=sizeof(request.legacy);
+        output_offset=12; parent=request.adapter; kind=WARP_DEVICE;
+        break;
+    }
+    case WARP_CREATE_CONTEXT: {
+        struct {
+            uint32_t device,node,affinity,flags;
+            uint64_t driver_data;
+            uint32_t driver_size,client_hint,context,pad;
+        } request;
+        if (!guest_can_access(address,sizeof(request),READ) || !guest_can_access(address+32,4,WRITE))
+            return WARP_ACCESS_VIOLATION;
+        guest_read(&request,address,sizeof(request));
+        if (!find_warp_kmt_handle(request.device,WARP_DEVICE)) return WARP_INVALID_HANDLE;
+        if (request.flags || request.affinity!=1 || request.node>=64 || request.client_hint!=16)
+            return WARP_NOT_SUPPORTED;
+        if (request.driver_size>4096) return WARP_NOT_SUPPORTED;
+        if (request.driver_size && !guest_can_access(request.driver_data,request.driver_size,READ))
+            return WARP_ACCESS_VIOLATION;
+        output_offset=32; parent=request.device; kind=WARP_CONTEXT;
+        break;
+    }
+    default: return WARP_NOT_SUPPORTED;
+    }
+    if (!guest_can_access(address+output_offset,4,WRITE)) return WARP_ACCESS_VIOLATION;
+    const uint32_t handle=create_warp_kmt_handle(kind,parent);
+    if (!handle) return WARP_NO_MEMORY;
+    if (legacy_size) {
+        static const uint8_t absent_legacy_buffers[48];
+        guest_write(address+16,absent_legacy_buffers,legacy_size);
+    }
+    guest_write(address+output_offset,&handle,4);
+    return 0;
+}
+
+static uint32_t dispatch_warp_kmt(unsigned op,uint64_t address)
+{
+    begin_mapping();
+    uint32_t status=dispatch_warp_kmt_locked(op,address);
+    end_mapping();
+    return status;
+}

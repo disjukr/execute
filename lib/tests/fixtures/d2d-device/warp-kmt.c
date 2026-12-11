@@ -1,0 +1,90 @@
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+#include "../../../process/warp-kmt-abi.h"
+
+typedef LONG (WINAPI *kmt_operation)(void *);
+
+struct adapter {
+    UINT handle;
+    LUID luid;
+    UINT sources,precise;
+};
+struct adapter_list { UINT count; struct adapter *entries; };
+struct device { UINT adapter,padding,flags,device; BYTE legacy[48]; };
+struct context { UINT device,node,affinity,flags; void *data; UINT size,hint,context,padding; };
+struct query { UINT handle,type; void *data; UINT size; };
+
+static kmt_operation require(HMODULE module,const char *name)
+{
+    kmt_operation call=(void *)GetProcAddress(module,name);
+    if (!call) ExitProcess(2);
+    return call;
+}
+
+void start_warp_kmt(void)
+{
+    HMODULE driver=LoadLibraryW(L"d3d10warp.dll");
+    if (!driver || !GetProcAddress(driver,"OpenAdapter10_2")) ExitProcess(3);
+    HMODULE win32u=LoadLibraryW(L"win32u.dll");
+    if (!win32u) ExitProcess(4);
+    kmt_operation enumerate=require(win32u,"NtGdiDdDDIEnumAdapters2");
+    kmt_operation open=require(win32u,"NtGdiDdDDIOpenAdapterFromLuid");
+    kmt_operation close=require(win32u,"NtGdiDdDDICloseAdapter");
+    kmt_operation query=require(win32u,"NtGdiDdDDIQueryAdapterInfo");
+    kmt_operation create_device=require(win32u,"NtGdiDdDDICreateDevice");
+    kmt_operation destroy_device=require(win32u,"NtGdiDdDDIDestroyDevice");
+    kmt_operation create_context=require(win32u,"NtGdiDdDDICreateContextVirtual");
+    kmt_operation destroy_context=require(win32u,"NtGdiDdDDIDestroyContext");
+
+    struct adapter_list list={0};
+    if (enumerate(&list) || list.count!=34) ExitProcess(5);
+    struct adapter adapter={0};
+    list=(struct adapter_list){1,&adapter};
+    if (enumerate(&list) || list.count!=1 || !adapter.handle || adapter.sources ||
+        adapter.luid.LowPart!=EXECUTE_WARP_LUID || adapter.luid.HighPart) ExitProcess(6);
+
+    struct execute_warp_open_adapter opened={adapter.luid.LowPart,adapter.luid.HighPart,0};
+    if (open(&opened) || opened.handle==adapter.handle || !opened.handle) ExitProcess(7);
+    const LONG invalid_handle=(LONG)0xc0000008;
+    if (close(&adapter.handle) || close(&adapter.handle)!=invalid_handle) ExitProcess(8);
+    UINT caps[3]={0};
+    struct query information={opened.handle,0,caps,sizeof(caps)};
+    if (query(&information) || caps[0]!=2 || caps[1]!=0x3200 || caps[2]!=1) ExitProcess(9);
+    information.type=17; /* WDDM 1.2 scheduler and display capabilities. */
+    if (query(&information) || caps[0] || caps[1] || caps[2]) ExitProcess(10);
+    UINT64 driver_version=0;
+    information=(struct query){opened.handle,18,&driver_version,sizeof(driver_version)};
+    if (query(&information) || !driver_version) ExitProcess(17);
+    UINT display_caps=~0u;
+    information=(struct query){opened.handle,22,&display_caps,sizeof(display_caps)};
+    if (query(&information) || display_caps) ExitProcess(18);
+
+    static struct {
+        DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+        BYTE fields[0x808-sizeof(DISPLAYCONFIG_DEVICE_INFO_HEADER)];
+    } display={.header={
+        .type=(DISPLAYCONFIG_DEVICE_INFO_TYPE)-21,
+        .size=0x808,
+        .adapterId={EXECUTE_WARP_LUID,0},
+        .id=~0u,
+    }};
+    HMODULE user=LoadLibraryW(L"user32.dll");
+    if (!user || require(user,"DisplayConfigGetDeviceInfo")(&display) ||
+        display.fields[4]!=0x14 || display.fields[5]!=0x14 ||
+        display.fields[8]!=0x8c || display.fields[28]!='M') ExitProcess(11);
+
+    struct device device={.adapter=opened.handle,.flags=2};
+    if (create_device(&device) || !device.device || device.device==opened.handle) ExitProcess(12);
+    BYTE data[62]={0};
+    struct context context={.device=device.device,.node=13,.affinity=1,.data=data,
+                            .size=sizeof(data),.hint=16};
+    if (create_context(&context) || !context.context || context.context==device.device) ExitProcess(13);
+    if (destroy_context(&context.context) || destroy_context(&context.context)!=invalid_handle)
+        ExitProcess(14);
+    if (create_context(&context) || !context.context || destroy_device(&device.device) ||
+        destroy_context(&context.context)!=invalid_handle || destroy_device(&device.device)!=invalid_handle)
+        ExitProcess(15);
+    if (close(&opened.handle) || create_device(&device)!=invalid_handle) ExitProcess(16);
+    ExitProcess(42);
+}

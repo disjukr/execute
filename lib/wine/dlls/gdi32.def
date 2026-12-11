@@ -157,4 +157,11 @@ D3DKMTSetStereoEnabled @156
 D3DKMTEnumAdapters2 @157
 D3DKMTGetProperties @158
 D3DKMTSetProperties @159
+D3DKMTOpenAdapterFromLuid @160
+D3DKMTCloseAdapter @161
+D3DKMTQueryAdapterInfo @162
+D3DKMTCreateDevice @163
+D3DKMTDestroyDevice @164
+D3DKMTCreateContextVirtual @165
+D3DKMTDestroyContext @166
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME

@@ -2996,9 +2996,45 @@ struct enumerate_kmt_adapters {
     void *adapters;
 };
 
+static LONG call_native_kmt(const char *symbol,void *request)
+{
+    const DWORD error=GetLastError();
+    HMODULE win32u=GetModuleHandleW(L"win32u.dll");
+    LONG (WINAPI *syscall)(void *)=win32u ? (void *)GetProcAddress(win32u,symbol) : NULL;
+    SetLastError(error);
+    /* A Wine win32u image has a different syscall thunk and uses the Wine
+     * service table. Keep that path out of the native guest KMT bridge. */
+    static const BYTE native_tail[]={
+        0xf6,0x04,0x25,0x08,0x03,0xfe,0x7f,0x01,
+        0x75,0x03,0x0f,0x05,0xc3,0xcd,0x2e,0xc3,
+    };
+    const BYTE *code=(const void *)syscall;
+    if (!code || code[0]!=0x4c || code[1]!=0x8b || code[2]!=0xd1 || code[3]!=0xb8)
+        return (LONG)0xc00000bb;
+    for (UINT i=0;i<sizeof(native_tail);i++) {
+        if (code[8+i]!=native_tail[i]) return (LONG)0xc00000bb;
+    }
+    return syscall(request);
+}
+
+/* Wine gdi32 forwards these operations to win32u. When the trusted native
+ * guest Win32U is present the emulator binds its validated syscall stubs. */
+#define KMT_ENTRY(name) LONG WINAPI D3DKMT##name(void *request) \
+    { return call_native_kmt("NtGdiDdDDI" #name,request); }
+KMT_ENTRY(OpenAdapterFromLuid)
+KMT_ENTRY(CloseAdapter)
+KMT_ENTRY(QueryAdapterInfo)
+KMT_ENTRY(CreateDevice)
+KMT_ENTRY(DestroyDevice)
+KMT_ENTRY(CreateContextVirtual)
+KMT_ENTRY(DestroyContext)
+#undef KMT_ENTRY
+
 LONG WINAPI D3DKMTEnumAdapters2(struct enumerate_kmt_adapters *request)
 {
     if (!request) return (LONG)0xc000000d; /* STATUS_INVALID_PARAMETER */
+    const LONG status=call_native_kmt("NtGdiDdDDIEnumAdapters2",request);
+    if (status!=(LONG)0xc00000bb) return status;
     if (request->adapters && !request->count) return (LONG)0xc0000023; /* STATUS_BUFFER_TOO_SMALL */
     /* Wine win32u and Windows return 34 slots on sizing. There are no
      * guest WDDM handles to publish; browser adapters use the DXGI backend. */

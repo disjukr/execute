@@ -106,6 +106,8 @@ EXPORT("bindNativeDxgkFeaturePC") void bind_native_dxgk_feature_pc(uint64_t pc)
     if (!native_dxgk_feature_pc) native_dxgk_feature_pc=pc;
 }
 
+#include "warp-kmt.h"
+
 EXPORT("bindNativeDxgkEnumAdaptersPC") void bind_native_dxgk_enum_adapters_pc(uint64_t pc)
 {
     if (!native_dxgk_enum_adapters_pc) native_dxgk_enum_adapters_pc=pc;
@@ -119,6 +121,7 @@ static uint32_t enumerate_guest_dxgk_adapters(uint64_t address)
         return STATUS_INVALID_PARAMETER;
     guest_read(&request,address,sizeof(request));
     if (request.filter & ~UINT64_C(7)) return STATUS_INVALID_PARAMETER;
+    if (warp_kmt_profile()) return dispatch_warp_kmt(WARP_ENUM2,address+8);
     if (request.adapters && !request.count) return STATUS_BUFFER_TOO_SMALL;
     /* The Windows sizing query returns the maximum, independent of the filter.
      * The guest has no WDDM adapter handles to return on the second call. */
@@ -2381,6 +2384,12 @@ static int step(int allow_breakpoint_dispatch) {
             if (regs.rip==native_dxgk_enum_adapters_pc) {
                 regs.gpr[0]=enumerate_guest_dxgk_adapters(regs.gpr[10]);
                 return 0;
+            }
+            for (unsigned op=0;op<WARP_KMT_OPERATIONS;op++) {
+                if (regs.rip==__atomic_load_n(&warp_kmt_pcs[op],__ATOMIC_ACQUIRE)) {
+                    regs.gpr[0]=dispatch_warp_kmt(op,regs.gpr[10]);
+                    return 0;
+                }
             }
             // Wine's own NtUserCallHwnd export, not an arbitrary raw syscall.
             if (regs.rip == wine_win32u_pc[WINE_CALL_HWND] &&
