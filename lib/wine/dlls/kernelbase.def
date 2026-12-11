@@ -571,3 +571,5 @@ GetSystemDefaultLCID @637
 FindFirstChangeNotificationW @638
 FindNextChangeNotification @639
 FindCloseChangeNotification @640
+GetSystemDefaultLangID @641
+GetThreadLocale @642

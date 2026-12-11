@@ -488,7 +488,10 @@
     ["GetSystemDefaultLCID","kernelbase.GetSystemDefaultLCID"],
     ["FindFirstChangeNotificationW","kernelbase.FindFirstChangeNotificationW"],
     ["FindNextChangeNotification","kernelbase.FindNextChangeNotification"],
-    ["FindCloseChangeNotification","kernelbase.FindCloseChangeNotification"]
+    ["FindCloseChangeNotification","kernelbase.FindCloseChangeNotification"],
+    ["GetSystemDefaultLangID","kernelbase.GetSystemDefaultLangID"],
+    ["GetThreadLocale","kernelbase.GetThreadLocale"],
+    ["CompareStringW","kernelbase.CompareStringW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
