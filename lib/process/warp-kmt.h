@@ -324,7 +324,9 @@ static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
             return WARP_ACCESS_VIOLATION;
         guest_read(&request,address,sizeof(request));
         if (!find_warp_kmt_handle(request.device,WARP_DEVICE)) return WARP_INVALID_HANDLE;
-        if (request.flags || request.affinity!=1 || request.node>=64 || request.client_hint!=16)
+        const uint32_t dx11_client=11, glon12_client=16;
+        if (request.flags || request.affinity!=1 || request.node>=64 ||
+            (request.client_hint!=dx11_client && request.client_hint!=glon12_client))
             return WARP_NOT_SUPPORTED;
         if (request.driver_size>4096) return WARP_NOT_SUPPORTED;
         if (request.driver_size && !guest_can_access(request.driver_data,request.driver_size,READ))

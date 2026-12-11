@@ -193,6 +193,9 @@ void start_warp_kmt(void)
     if (create_paging_queue(&paging)!=(LONG)0xc000000d) ExitProcess(63);
     paging.priority=-1;
     if (create_paging_queue(&paging) || !paging.value || *paging.value) ExitProcess(64);
+    context.node=2;
+    context.size=16;
+    context.hint=11; /* D3DKMT_CLIENTHINT_DX11, used by native WARP. */
     if (create_context(&context) || !context.context || destroy_device(&device.device) ||
         destroy_context(&context.context)!=invalid_handle || destroy_device(&device.device)!=invalid_handle)
         ExitProcess(15);
