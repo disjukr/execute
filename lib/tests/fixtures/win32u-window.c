@@ -34,6 +34,23 @@ static void check_dxgk_feature(void)
     request.adapter=0;
     request.feature=0x10000001;
     if (query(&request)!=(LONG)0xc00000bb || request.flags!=0xdead) ExitProcess(11);
+
+    struct enum_adapters { ULONGLONG filter; DWORD count,padding; void *adapters; };
+    LONG (WINAPI *enumerate)(struct enum_adapters *)=(void *)GetProcAddress(GetModuleHandleW(L"win32u.dll"),
+                                                                         "NtDxgkEnumAdapters3");
+    DWORD untouched=0xabcdef;
+    struct enum_adapters list={7,11,0xfeed,NULL};
+    static const struct enum_adapters readonly_list={0,1,0,NULL};
+    if (!enumerate || enumerate(&list) || list.count || list.padding!=0xfeed || list.filter!=7 ||
+        enumerate(NULL)!=(LONG)0xc000000d || enumerate((void *)&readonly_list)!=(LONG)0xc000000d)
+        ExitProcess(12);
+    list.filter=8;
+    list.count=11;
+    if (enumerate(&list)!=(LONG)0xc000000d || list.count!=11) ExitProcess(13);
+    list=(struct enum_adapters){0,0,0,&untouched};
+    if (enumerate(&list)!=(LONG)0xc0000023 || untouched!=0xabcdef) ExitProcess(14);
+    list.count=1;
+    if (enumerate(&list) || list.count || untouched!=0xabcdef) ExitProcess(15);
     ExitProcess(42);
 }
 
