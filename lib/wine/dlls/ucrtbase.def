@@ -513,3 +513,5 @@ _fileno @1426
 _o__fileno=_fileno @1427
 _get_osfhandle @1428
 _o__get_osfhandle=_get_osfhandle @1429
+__intrinsic_setjmp=execute_crt_setjmp @1430
+longjmp=execute_crt_longjmp @1431

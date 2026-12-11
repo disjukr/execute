@@ -258,6 +258,21 @@ static void test_xaml_math(void)
         converted_count==2 && converted[0]==L'a' && !converted[1],145);
 }
 
+#include <setjmp.h>
+__declspec(dllimport) int __cdecl __attribute__((returns_twice)) __intrinsic_setjmp(jmp_buf,void *);
+
+static __attribute__((noinline)) void check_longjmp(int unwind)
+{
+    jmp_buf buffer;
+    volatile int reached=0;
+    int code=__intrinsic_setjmp(buffer,unwind ? __builtin_frame_address(0) : NULL);
+    if (!code) {
+        reached=1;
+        longjmp(buffer,unwind ? 19 : 0);
+    }
+    CHECK(reached==1 && code==(unwind ? 19 : 1),146+unwind);
+}
+
 void WINAPI start(void)
 {
     if (GetCommandLineW()[0]=='W') {
@@ -271,6 +286,8 @@ void WINAPI start(void)
     test_framework_crt();
     test_xaml_crt();
     test_xaml_math();
+    check_longjmp(0);
+    check_longjmp(1);
     CHECK(isalnum('a') && isalnum('7') && !isalnum('.') && !isalnum(0xe9),10);
     CHECK(isupper('A') && !isupper('a') && islower('a') && !islower('A'),11);
     CHECK(iswalnum(0xe9) && iswxdigit('B') && !iswxdigit('Y'),12);
