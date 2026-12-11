@@ -40,6 +40,18 @@ static void sechost_free(void *value) { HeapFree(GetProcessHeap(), 0, value); }
 #include "wine-sechost-string.inc"
 #include "wine-sechost-sddl.inc"
 
+static void print_sid_decimal(DWORD value,WCHAR **out,ULONG *length)
+{
+    WCHAR digits[10],*end=digits+ARRAY_SIZE(digits),*start=end;
+    do {
+        *--start=L'0'+value%10;
+        value/=10;
+    } while (value);
+    print_string(start,end-start,out,length);
+}
+
+#include "wine-sechost-print-sid.inc"
+
 struct lookup_policy {
     struct lookup_policy *next;
     ULONG_PTR handle;

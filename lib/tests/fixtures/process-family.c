@@ -89,6 +89,36 @@ static void check_process_primary_token(void)
         id!=child.dwProcessId || !CloseHandle(child.hThread) || !CloseHandle(child.hProcess)) ExitProcess(17);
 }
 
+static void check_sid_adapters(void)
+{
+    HMODULE kernel=LoadLibraryW(L"kernelbase.dll");
+    HMODULE sechost=LoadLibraryW(L"sechost.dll");
+    BOOL (WINAPI *copy)(DWORD,PSID,PSID)=(void *)GetProcAddress(kernel,"CopySid");
+    BOOL (WINAPI *owner)(PSECURITY_DESCRIPTOR,PSID *,BOOL *)=
+        (void *)GetProcAddress(kernel,"GetSecurityDescriptorOwner");
+    BOOL (WINAPI *format)(PSID,WCHAR **)=(void *)GetProcAddress(sechost,"ConvertSidToStringSidW");
+    if (!copy || !owner || !format) ExitProcess(28);
+    struct { SECURITY_DESCRIPTOR_RELATIVE descriptor; SID sid; } security={
+        {SECURITY_DESCRIPTOR_REVISION,0,SE_SELF_RELATIVE|SE_OWNER_DEFAULTED,sizeof(SECURITY_DESCRIPTOR_RELATIVE),0,0,0},
+        {SID_REVISION,1,SECURITY_NT_AUTHORITY,{0xffffffff}},
+    };
+    SID target={0};
+    PSID found=NULL;
+    BOOL defaulted=FALSE;
+    SetLastError(0);
+    if (copy(sizeof(target)-1,&target,&security.sid) || GetLastError()!=ERROR_INSUFFICIENT_BUFFER ||
+        target.Revision || !copy(sizeof(target),&target,&security.sid) || target.Revision!=SID_REVISION ||
+        target.SubAuthority[0]!=0xffffffff) ExitProcess(29);
+    if (!owner(&security.descriptor,&found,&defaulted) || found!=&security.sid || !defaulted ||
+        !owner(&security.descriptor,&found,NULL)) ExitProcess(30);
+    WCHAR *text=NULL;
+    if (!format(found,&text) || !text ||
+        CompareStringOrdinal(text,-1,L"S-1-5-4294967295",-1,FALSE)!=CSTR_EQUAL ||
+        LocalFree(text)) ExitProcess(31);
+    target.Revision=0;
+    if (format(&target,&text) || GetLastError()!=ERROR_INVALID_SID) ExitProcess(32);
+}
+
 void start(void)
 {
     STARTUPINFOW si = {sizeof(si)};
@@ -130,6 +160,7 @@ void start(void)
     CloseHandle(child.hThread);
     CloseHandle(child.hProcess);
     check_process_primary_token();
+    check_sid_adapters();
     check_startup_apis();
     check_file_version();
     _cputs("parent done\n");
