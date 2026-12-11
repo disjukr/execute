@@ -629,6 +629,30 @@ NTSTATUS WINAPI ExecuteGuestWaitMultiple(DWORD,const HANDLE *,WAIT_TYPE,BOOLEAN,
 #define NtFreeVirtualMemory ExecuteGuestFreeVirtualMemory
 #define NtOpenEvent ExecuteGuestOpenEvent
 #define NtWaitForMultipleObjects ExecuteGuestWaitMultiple
+/* The token broker exposes explicit guest handles. Query the thread first,
+ * and fall back to the process only when there is no thread token. */
+static NTSTATUS guest_effective_user(void *buffer,ULONG size,ULONG *needed)
+{
+    HANDLE token;
+    NTSTATUS status=NtOpenThreadToken(GetCurrentThread(),TOKEN_QUERY,TRUE,&token);
+    if (status==STATUS_NO_TOKEN)
+        status=NtOpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token);
+    if (status) return status;
+    status=NtQueryInformationToken(token,TokenUser,buffer,size,needed);
+    NtClose(token);
+    return status;
+}
+
+static unsigned guest_sid_field(WCHAR *out,DWORD number)
+{
+    WCHAR digits[10];
+    unsigned n=0;
+    do { digits[n++]=L'0'+number%10; number/=10; } while (number);
+    out[0]=L'-';
+    for (unsigned i=0;i<n;i++) out[i+1]=digits[n-i-1];
+    return n+1;
+}
+
 #include "wine-kernelbase-apis.inc"
 #undef NtWaitForMultipleObjects
 #undef NtOpenEvent

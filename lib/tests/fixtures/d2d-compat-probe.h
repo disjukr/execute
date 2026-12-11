@@ -6,6 +6,7 @@ static void check_d2d_dependencies(void)
     HMODULE base=GetModuleHandleW(L"kernelbase.dll");
     HGLOBAL (WINAPI *handle_for)(const void *)=(void *)required(kernel,"GlobalHandle");
     HGLOBAL (WINAPI *resize)(HGLOBAL,SIZE_T,UINT)=(void *)required(base,"GlobalReAlloc");
+    if ((FARPROC)resize!=required(kernel,"GlobalReAlloc")) ExitProcess(216);
     BOOL (WINAPI *opted_in)(void)=(void *)required(ntdll,"WinSqmIsOptedIn");
     void (WINAPI *increment)(DWORD,DWORD,DWORD)=(void *)required(ntdll,"WinSqmIncrementDWORD");
 

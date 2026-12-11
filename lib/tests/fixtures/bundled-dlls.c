@@ -11,6 +11,17 @@ static void check_process_parameters(void)
     LONG (WINAPI *query)(HANDLE,ULONG,void *,ULONG,ULONG *)=
         (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"NtQueryInformationProcess");
     HANDLE process=GetCurrentProcess();
+    HMODULE nt=GetModuleHandleW(L"ntdll.dll");
+    if ((FARPROC)query!=GetProcAddress(nt,"ZwQueryInformationProcess")) ExitProcess(210);
+    struct registry_path { WORD length,capacity; WCHAR *buffer; } path={0};
+    LONG (WINAPI *format)(struct registry_path *)=(void *)GetProcAddress(nt,"RtlFormatCurrentUserKeyPath");
+    void (WINAPI *release)(struct registry_path *)=(void *)GetProcAddress(nt,"RtlFreeUnicodeString");
+    static const WCHAR user[]=L"\\Registry\\User\\S-1-5-21-0-0-0-1000";
+    if (!format || !release || format(&path) || path.length!=sizeof(user)-2 ||
+        path.capacity!=sizeof(user) || !path.buffer) ExitProcess(211);
+    for (unsigned i=0;i<sizeof(user)/sizeof(*user);i++)
+        if (path.buffer[i]!=user[i]) ExitProcess(211);
+    release(&path);
     struct { DWORD flags; WORD length; WCHAR title[260]; } window;
     STARTUPINFOW startup;
     GetStartupInfoW(&startup);

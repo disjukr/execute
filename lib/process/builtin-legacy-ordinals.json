@@ -482,7 +482,8 @@
     ["SetThreadToken","kernelbase.SetThreadToken"],
     ["GetThreadContext","kernelbase.GetThreadContext"],
     ["SetThreadContext","kernelbase.SetThreadContext"],
-    ["SuspendThread","code"]
+    ["SuspendThread","code"],
+    ["GlobalReAlloc","kernelbase.GlobalReAlloc"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -920,7 +921,9 @@
     ["NtQueryDirectoryFile","code"],
     ["ZwQueryDirectoryFile","code"],
     ["RtlpEnsureBufferSize","kernelbase.ExecuteRtlpEnsureBufferSize"],
-    ["RtlNtPathNameToDosPathName","kernelbase.ExecuteRtlNtPathNameToDosPathName"]
+    ["RtlNtPathNameToDosPathName","kernelbase.ExecuteRtlNtPathNameToDosPathName"],
+    ["ZwQueryInformationProcess","kernelbase.NtQueryInformationProcess"],
+    ["RtlFormatCurrentUserKeyPath","kernelbase.ExecuteRtlFormatCurrentUserKeyPath"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
