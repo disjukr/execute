@@ -39,6 +39,27 @@ static FARPROC guest_system_export(const struct import_context *context, DWORD o
     WINE_MODREF *module = get_modref(context->module);
     if (!module) return proc;
     const DWORD *functions = get_rva(context->module, context->exports->AddressOfFunctions);
+    /* App SDK's in-process dispatcher has no Windows diagnostics registrar.
+     * Keep the package's UDK for all other calls. The guest-only forwarders
+     * are available when the App Runtime CoreMessaging bridge is installed. */
+    static const WCHAR udk[]=L"Microsoft.Internal.FrameworkUdk.dll";
+    if (module->package_image && context->importer &&
+        !wcsnicmp(module->ldr.BaseDllName.Buffer,udk,ARRAY_SIZE(udk))) {
+        static const char * const ports[]={
+            "coremessaging.VisualDiagnosticsPort_Register",
+            "coremessaging.VisualDiagnosticsPort_Unregister"
+        };
+        for (unsigned i=0;i<ARRAY_SIZE(ports);++i) {
+            int index=find_name_in_exports(context->module,context->exports,strchr(ports[i],'.')+1);
+            if (index>=0 && (DWORD)index<context->exports->NumberOfFunctions &&
+                functions[index]==functions[ordinal]) {
+                FARPROC target;
+                if (!find_forwarded_export(context,ports[i],&target)) return target;
+                break;
+            }
+        }
+        return proc;
+    }
     if (!wcsnicmp(module->ldr.BaseDllName.Buffer,L"kernelbase.dll",15) ||
         !wcsnicmp(module->ldr.BaseDllName.Buffer,L"kernel32.dll",13)) {
         static const char * const tls[]={"TlsAlloc","TlsFree","TlsGetValue","TlsSetValue"};

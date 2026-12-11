@@ -3,3 +3,5 @@ EXPORTS
 CoreUICreate @11
 CoreUICreateEx @13
 CoreUIOpenExisting @15
+VisualDiagnosticsPort_Register @32
+VisualDiagnosticsPort_Unregister @33
