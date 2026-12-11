@@ -202,6 +202,7 @@ static uintptr_t effective_apartment_state(void)
 #define free string_free
 #include "wine-application-languages.inc"
 #include "wine-core-window.inc"
+#include "core-application.h"
 #undef free
 #undef calloc
 #undef malloc
@@ -381,6 +382,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
         return IActivationFactory_QueryInterface(&api_information_statics.IActivationFactory_iface,iid,out);
     if (runtime_name_is(classid,core_window_name))
         return IActivationFactory_QueryInterface(&corewindow_statics.IActivationFactory_iface,iid,out);
+    if (runtime_name_is(classid,core_app_name))
+        return IActivationFactory_QueryInterface(&core_app_factory.IActivationFactory_iface,iid,out);
 #endif
     const WCHAR *resolved;
     WCHAR library[MAX_PATH],fullpath[MAX_PATH];

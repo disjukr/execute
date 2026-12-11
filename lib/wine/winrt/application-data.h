@@ -4,7 +4,7 @@
 
 enum settings_interface {
     settings_activation, settings_statics, settings_data, settings_container,
-    settings_property_set, settings_map, settings_view, settings_interface_count
+    settings_property_set, settings_map, settings_view, lifetime_map, lifetime_view, settings_interface_count
 };
 static const IID settings_iids[settings_interface_count]={
     {0x35,0,0,{0xc0,0,0,0,0,0,0,0x46}},
@@ -12,6 +12,8 @@ static const IID settings_iids[settings_interface_count]={
     {0xc3da6fb7,0xb744,0x4b45,{0xb0,0xb8,0x22,0x3a,9,0x38,0xd0,0xdc}},
     {0xc5aefd1e,0xf467,0x40ba,{0x85,0x66,0xab,0x64,0x0a,0x44,0x1e,0x1d}},
     {0x8a43ed9f,0xf4e6,0x4421,{0xac,0xf9,0x1d,0xab,0x29,0x86,0x82,0x0c}},
+    {0x1b0d3570,0x0877,0x5ec2,{0x8a,0x2c,0x3b,0x95,0x39,0x50,0x6a,0xca}},
+    {0xbb78502a,0xf79d,0x54fa,{0x92,0xc9,0x90,0xc5,0x03,0x9f,0xdf,0x7e}},
     {0x1b0d3570,0x0877,0x5ec2,{0x8a,0x2c,0x3b,0x95,0x39,0x50,0x6a,0xca}},
     {0xbb78502a,0xf79d,0x54fa,{0x92,0xc9,0x90,0xc5,0x03,0x9f,0xdf,0x7e}}
 };
@@ -23,10 +25,10 @@ static const WCHAR settings_set_name[]=L"Windows.Foundation.Collections.Property
 
 static IInspectable settings_interfaces[settings_interface_count];
 /* COM identity and reference count are shared between interfaces on each object. */
-static LONG settings_refs[5]={1,1,1,1,1};
+static LONG settings_refs[7]={1,1,1,1,1,1,1};
 static const unsigned settings_identity[]={settings_activation,settings_activation,settings_data,
-    settings_container,settings_property_set,settings_property_set,settings_view};
-static const unsigned settings_ref_index[]={0,0,1,2,3,3,4};
+    settings_container,settings_property_set,settings_property_set,settings_view,lifetime_map,lifetime_view};
+static const unsigned settings_ref_index[]={0,0,1,2,3,3,4,5,6};
 
 static ULONG WINAPI settings_add(IInspectable *self)
 {
@@ -73,7 +75,7 @@ static HRESULT WINAPI settings_class(IInspectable *self,HSTRING *out)
     unsigned identity=settings_identity[self-settings_interfaces];
     if (identity==settings_container)
         return WindowsCreateString(settings_container_name,ARRAYSIZE(settings_container_name)-1,out);
-    if (identity==settings_property_set || identity==settings_view)
+    if (identity>=settings_property_set)
         return WindowsCreateString(settings_set_name,ARRAYSIZE(settings_set_name)-1,out);
     return WindowsCreateString(settings_data_name,ARRAYSIZE(settings_data_name)-1,out);
 }
@@ -159,9 +161,18 @@ struct settings_entry {
     IInspectable *value;
 };
 
-static SRWLOCK settings_lock=SRWLOCK_INIT;
-static struct settings_entry *settings_entries;
-static UINT32 settings_size;
+/* The C++/WinRT static factory cache accepts arbitrary inspectables. It has
+ * process lifetime and must not expose or overwrite LocalSettings entries. */
+static struct property_store {
+    SRWLOCK lock;
+    struct settings_entry *entries;
+    UINT32 size;
+} local_settings, static_factories;
+
+static struct property_store *property_store_for(IInspectable *self)
+{
+    return self>=&settings_interfaces[lifetime_map] ? &static_factories : &local_settings;
+}
 
 static void settings_entry_release(struct settings_entry *entry)
 {
@@ -171,9 +182,9 @@ static void settings_entry_release(struct settings_entry *entry)
     string_free(entry);
 }
 
-static struct settings_entry **settings_find(HSTRING key)
+static struct settings_entry **settings_find(struct property_store *store,HSTRING key)
 {
-    struct settings_entry **entry=&settings_entries;
+    struct settings_entry **entry=&store->entries;
     while (*entry) {
         INT32 order;
         if (SUCCEEDED(WindowsCompareStringOrdinal(key,(*entry)->key,&order)) && !order) break;
@@ -186,13 +197,14 @@ static HRESULT WINAPI settings_lookup(IInspectable *self,HSTRING key,IInspectabl
 {
     if (!out) return E_POINTER;
     *out=NULL;
-    AcquireSRWLockShared(&settings_lock);
-    struct settings_entry *entry=*settings_find(key);
+    struct property_store *store=property_store_for(self);
+    AcquireSRWLockShared(&store->lock);
+    struct settings_entry *entry=*settings_find(store,key);
     if (entry) InterlockedIncrement(&entry->refs);
-    ReleaseSRWLockShared(&settings_lock);
+    ReleaseSRWLockShared(&store->lock);
     /* ApplicationDataContainerSettings consumers test the returned object
      * for null before unboxing an optional setting. */
-    if (!entry) return S_OK;
+    if (!entry) return store==&local_settings ? S_OK : E_BOUNDS;
     IInspectable_AddRef(entry->value);
     *out=entry->value;
     settings_entry_release(entry);
@@ -201,22 +213,24 @@ static HRESULT WINAPI settings_lookup(IInspectable *self,HSTRING key,IInspectabl
 static HRESULT WINAPI settings_count(IInspectable *self,UINT32 *out)
 {
     if (!out) return E_POINTER;
-    AcquireSRWLockShared(&settings_lock);
-    *out=settings_size;
-    ReleaseSRWLockShared(&settings_lock);
+    struct property_store *store=property_store_for(self);
+    AcquireSRWLockShared(&store->lock);
+    *out=store->size;
+    ReleaseSRWLockShared(&store->lock);
     return S_OK;
 }
 static HRESULT WINAPI settings_has_key(IInspectable *self,HSTRING key,BOOLEAN *out)
 {
     if (!out) return E_POINTER;
-    AcquireSRWLockShared(&settings_lock);
-    *out=*settings_find(key)!=NULL;
-    ReleaseSRWLockShared(&settings_lock);
+    struct property_store *store=property_store_for(self);
+    AcquireSRWLockShared(&store->lock);
+    *out=*settings_find(store,key)!=NULL;
+    ReleaseSRWLockShared(&store->lock);
     return S_OK;
 }
 static HRESULT WINAPI settings_get_view(IInspectable *self,IInspectable **out)
 {
-    return settings_get_interface(settings_view,out);
+    return settings_get_interface(property_store_for(self)==&static_factories ? lifetime_view : settings_view,out);
 }
 static HRESULT WINAPI settings_split(IInspectable *self,IInspectable **left,IInspectable **right)
 {
@@ -229,14 +243,16 @@ static HRESULT WINAPI settings_insert(IInspectable *self,HSTRING key,IInspectabl
 {
     if (!replaced) return E_POINTER;
     *replaced=FALSE;
-    if (!value || WindowsGetStringLen(key)>255) return E_INVALIDARG;
-    IInspectable *property;
-    HRESULT hr=IInspectable_QueryInterface(value,&settings_value_iid,(void **)&property);
-    if (FAILED(hr)) return E_INVALIDARG;
-    IInspectable_Release(property);
+    if (!value) return E_INVALIDARG;
+    if (property_store_for(self)==&local_settings) {
+        IInspectable *property;
+        if (WindowsGetStringLen(key)>255 ||
+            FAILED(IInspectable_QueryInterface(value,&settings_value_iid,(void **)&property))) return E_INVALIDARG;
+        IInspectable_Release(property);
+    }
     struct settings_entry *entry=string_alloc(sizeof(*entry));
     if (!entry) return E_OUTOFMEMORY;
-    hr=WindowsDuplicateString(key,&entry->key);
+    HRESULT hr=WindowsDuplicateString(key,&entry->key);
     if (FAILED(hr)) {
         string_free(entry);
         return hr;
@@ -244,36 +260,39 @@ static HRESULT WINAPI settings_insert(IInspectable *self,HSTRING key,IInspectabl
     entry->value=value;
     entry->refs=1;
     IInspectable_AddRef(value);
-    AcquireSRWLockExclusive(&settings_lock);
-    struct settings_entry **slot=settings_find(key),*old=*slot;
+    struct property_store *store=property_store_for(self);
+    AcquireSRWLockExclusive(&store->lock);
+    struct settings_entry **slot=settings_find(store,key),*old=*slot;
     *replaced=old!=NULL;
     entry->next=old ? old->next : NULL;
     *slot=entry;
-    if (!old) ++settings_size;
-    ReleaseSRWLockExclusive(&settings_lock);
+    if (!old) ++store->size;
+    ReleaseSRWLockExclusive(&store->lock);
     settings_entry_release(old);
     return S_OK;
 }
 static HRESULT WINAPI settings_remove(IInspectable *self,HSTRING key)
 {
-    AcquireSRWLockExclusive(&settings_lock);
-    struct settings_entry **slot=settings_find(key),*old=*slot;
+    struct property_store *store=property_store_for(self);
+    AcquireSRWLockExclusive(&store->lock);
+    struct settings_entry **slot=settings_find(store,key),*old=*slot;
     if (old) {
         *slot=old->next;
-        --settings_size;
+        --store->size;
     }
-    ReleaseSRWLockExclusive(&settings_lock);
+    ReleaseSRWLockExclusive(&store->lock);
     if (!old) return E_BOUNDS;
     settings_entry_release(old);
     return S_OK;
 }
 static HRESULT WINAPI settings_clear(IInspectable *self)
 {
-    AcquireSRWLockExclusive(&settings_lock);
-    struct settings_entry *entry=settings_entries;
-    settings_entries=NULL;
-    settings_size=0;
-    ReleaseSRWLockExclusive(&settings_lock);
+    struct property_store *store=property_store_for(self);
+    AcquireSRWLockExclusive(&store->lock);
+    struct settings_entry *entry=store->entries;
+    store->entries=NULL;
+    store->size=0;
+    ReleaseSRWLockExclusive(&store->lock);
     while (entry) {
         struct settings_entry *next=entry->next;
         settings_entry_release(entry);
@@ -341,7 +360,8 @@ static const struct {
 #undef SETTINGS_INSPECTABLE
 static IInspectable settings_interfaces[settings_interface_count]={
     {&settings_activation_methods.base},{&settings_statics_methods.base},{&settings_data_methods.base},
-    {&settings_container_methods.base},{&settings_set_methods},{&settings_map_methods.base},{&settings_view_methods.base}
+    {&settings_container_methods.base},{&settings_set_methods},{&settings_map_methods.base},{&settings_view_methods.base},
+    {&settings_map_methods.base},{&settings_view_methods.base}
 };
 
 static BOOL is_application_data(HSTRING id)
