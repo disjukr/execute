@@ -1,7 +1,31 @@
 import assert from "node:assert/strict";
 import type { IncomingMessage } from "node:http";
 import { test } from "node:test";
-import { authorized, drivePath, extractApiSet, registryPathInRoot } from "./windows-host.ts";
+import { authorized, drivePath, extractApiSet, guestApiSet, registryPathInRoot } from "./windows-host.ts";
+
+test("package runtime uses Wine's host without changing shared API-set values", () => {
+  const name = "api-ms-win-appmodel-runtime-l1-1-7";
+  const original = Buffer.alloc(240);
+  const put = (offset: number, ...fields: number[]) =>
+    fields.forEach((field, i) => original.writeUInt32LE(field, offset + 4 * i));
+  const hashLength = name.lastIndexOf("-");
+  const hash = [...name.slice(0, hashLength)].reduce((v, c) => (Math.imul(v, 31) + c.charCodeAt(0)) >>> 0, 0);
+  put(0, 6, original.length, 0, 1, 28, 52, 31);
+  put(28, 0, 100, name.length * 2, hashLength * 2, 60, 2);
+  put(52, hash, 0);
+  put(60, 0, 0, 0, 180, 36);
+  put(80, 0, 216, 14, 180, 36);
+  original.write(name, 100, "utf16le");
+  original.write("kernel.appcore.dll", 180, "utf16le");
+  original.write("app.dll", 216, "utf16le");
+  const result = guestApiSet(original);
+  const values = result.readUInt32LE(44);
+  assert.equal(result.toString("utf16le", result.readUInt32LE(values + 12)), "kernelbase.dll");
+  assert.equal(result.readUInt32LE(values + 32), 180);
+  assert.deepEqual(result.subarray(60, 240), original.subarray(60));
+  assert.equal(original.readUInt32LE(44), 60);
+  assert.deepEqual(guestApiSet(result), result);
+});
 
 test("Windows paths keep real drive roots and reject devices, traversal, UNC, and alternate streams", () => {
   assert.equal(drivePath("c:/Windows/System32/kernel32.dll"), "c:\\Windows\\System32\\kernel32.dll");

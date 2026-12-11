@@ -17,7 +17,10 @@ start it as a Windows process.
 
 The test page injects the real Windows filesystem and registry,
 registered package dependency paths, and the System32 API-set schema into
-the public props of `@disjukr/execute`. The page, Vite config, HTTP bridge,
+the public props of `@disjukr/execute`. For the public AppModel runtime
+contract, the guest copy of the schema uses Wine's KernelBase mapping when
+Windows delegates to kernel.appcore. Explicit DLL paths and importer-specific
+overrides retain their usual resolution. The page, Vite config, HTTP bridge,
 and PowerShell helper all live here. The library only handles guest I/O
 through those provider interfaces. This works without a Rieul daemon or a deployed
 preview. After editing the runtime, run `pnpm build:runtime` and reload
