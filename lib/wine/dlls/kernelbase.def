@@ -495,4 +495,7 @@ ProcessIdToSessionId @518
 InitializeProcThreadAttributeList @519
 UpdateProcThreadAttribute @520
 DeleteProcThreadAttributeList @521
+GetSystemDirectoryA @522
+GetSystemWow64Directory2A @523
+K32GetModuleFileNameExA @524
 GetProcessTimes @526

@@ -2,9 +2,11 @@
 #include "threadpool-timer-probe.h"
 #include "io-completion-probe.h"
 #include "threadpool-work-probe.h"
+#include "threadpool-pool-probe.h"
 #include "threadpool-cleanup-probe.h"
 #include "thread-times-probe.h"
 #include "thread-description-probe.h"
+#include "ansi-system-path-probe.h"
 #include "process-priority-probe.h"
 #include "process-memory-probe.h"
 #include "multiwait-probe.h"
@@ -347,9 +349,11 @@ void start(void)
     check_alpc_attributes();
     check_temp_path();
     check_threadpool_work();
+    check_threadpool_pool();
     check_threadpool_cleanup();
     check_thread_times();
     check_thread_description();
+    check_ansi_system_paths();
     check_process_priority();
     check_multiwait();
     check_alpc_port();

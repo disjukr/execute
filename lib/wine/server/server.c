@@ -138,13 +138,39 @@ static unsigned result[9];
 EXPORT("result") unsigned *get_result(void) { return result; }
 #include "wait-packet.h"
 
+static WCHAR process_image_name_buffer[32767];
+EXPORT("processImageNameBuffer") WCHAR *get_process_image_name_buffer(void)
+{
+    return process_image_name_buffer;
+}
+
+EXPORT("queryProcessImageName") unsigned query_process_image_name(unsigned tid,unsigned handle,unsigned capacity)
+{
+    current=get_ptid_entry(tid);
+    if (!current) return STATUS_INVALID_CID;
+    if ((capacity&1) || capacity>sizeof(process_image_name_buffer)) return STATUS_INVALID_PARAMETER;
+    clear_error();
+    struct process *process=get_process_from_handle(handle,PROCESS_QUERY_LIMITED_INFORMATION);
+    if (!process) return get_error();
+    result[0]=process->imagelen;
+    unsigned count=process->imagelen < capacity ? process->imagelen : capacity;
+    if (count) memcpy(process_image_name_buffer,process->image,count);
+    unsigned status=process->image ? STATUS_SUCCESS : STATUS_INVALID_HANDLE;
+    release_object(process);
+    return status;
+}
+
 /* One live host Worker holds one reference to its initial thread. */
-EXPORT("create") unsigned create(unsigned parent_tid,unsigned machine)
+EXPORT("create") unsigned create(unsigned parent_tid,unsigned machine,unsigned image_length)
 {
     if (!machine) machine=native_machine;
     if (machine!=native_machine && machine!=IMAGE_FILE_MACHINE_I386) return STATUS_INVALID_PARAMETER;
+    if ((image_length&1) || image_length>sizeof(process_image_name_buffer)) return STATUS_INVALID_PARAMETER;
     current = parent_tid ? get_ptid_entry(parent_tid) : NULL;
     clear_error();
+    WCHAR *image=image_length ? mem_alloc(image_length) : NULL;
+    if (image_length && !image) return get_error();
+    if (image) memcpy(image,process_image_name_buffer,image_length);
     if (current) {
         struct new_process_request request = {
             .machine=machine,.access=SYNCHRONIZE|QUERY|PROCESS_VM_READ
@@ -157,6 +183,7 @@ EXPORT("create") unsigned create(unsigned parent_tid,unsigned machine)
                 .flags=THREAD_CREATE_FLAGS_CREATE_SUSPENDED},&initial);
         if (get_error()) {
             unsigned status = get_error();
+            free(image);
             if (child.pid) {
                 struct process *p = get_ptid_entry(child.pid);
                 if (p) set_process_startup_state(p,STARTUP_ABORTED);
@@ -165,13 +192,21 @@ EXPORT("create") unsigned create(unsigned parent_tid,unsigned machine)
             if (child.handle) close_handle(current->process,child.handle);
             return status;
         }
+        struct process *p=get_ptid_entry(child.pid);
+        p->image=image;
+        p->imagelen=image_length;
         result[0]=child.handle; result[1]=initial.handle; result[2]=child.pid; result[3]=initial.tid; result[4]=child.info;
         return 0;
     }
 
     /* A root Worker has no Windows parent to issue a creation request. */
     struct process *p = create_process(-1,NULL,0,NULL,NULL,NULL,0,NULL);
-    if (!p) return get_error();
+    if (!p) {
+        free(image);
+        return get_error();
+    }
+    p->image=image;
+    p->imagelen=image_length;
     p->machine=machine;
     struct thread *t = create_thread(-1,p,NULL);
     if (t) {

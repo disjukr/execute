@@ -444,7 +444,9 @@
     ["InitializeProcThreadAttributeList","kernelbase.InitializeProcThreadAttributeList"],
     ["UpdateProcThreadAttribute","kernelbase.UpdateProcThreadAttribute"],
     ["DeleteProcThreadAttributeList","kernelbase.DeleteProcThreadAttributeList"],
-    ["GetProcessTimes","kernelbase.GetProcessTimes"]
+    ["GetProcessTimes","kernelbase.GetProcessTimes"],
+    ["GetSystemDirectoryA","kernelbase.GetSystemDirectoryA"],
+    ["K32GetModuleFileNameExA","kernelbase.K32GetModuleFileNameExA"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

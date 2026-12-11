@@ -284,12 +284,24 @@ BOOL WINAPI QueryFullProcessImageNameW(HANDLE process,DWORD flags,WCHAR *name,DW
 DWORD WINAPI K32GetModuleFileNameExW(HANDLE process,HMODULE module,WCHAR *output,DWORD size)
 {
     if (!size) return 0;
-    /* Wine reads the target PEB's FullDllName. The compact loader already
-     * exposes the same names for this guest. Other guests have distinct
-     * address spaces and there is no cross-process memory read capability. */
     if (process!=GetCurrentProcess()) {
-        SetLastError(process ? ERROR_NOT_SUPPORTED : ERROR_INVALID_HANDLE);
-        return 0;
+        if (!process || (ULONG_PTR)process>MAXDWORD) {
+            SetLastError(ERROR_INVALID_HANDLE);
+            return 0;
+        }
+        if (!module) {
+            /* Wine queries the server's main image name for a NULL module. */
+            DWORD result=GuiRequest((HWND)process,GUI_PROCESS_IMAGE_NAME,size,(unsigned *)output);
+            if (!(result&0x80000000)) return result;
+            SetLastError(RtlNtStatusToDosError(result));
+            return 0;
+        }
+        DWORD pid=GetProcessId(process);
+        if (!pid) return 0;
+        if (pid!=GetCurrentProcessId()) {
+            SetLastError(ERROR_NOT_SUPPORTED);
+            return 0;
+        }
     }
     DWORD error=GetLastError();
     DWORD length=GetModuleFileNameW(module,output,size);
