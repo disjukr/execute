@@ -139,11 +139,16 @@ function HostTest() {
           ...key, name, type: value.type, bytes: value.bytes.toBase64(),
         }), signal);
       };
+      // Packaged WinUI uses private interfaces shared by the matching
+      // Windows DXGI and D3D11 libraries. Other launches keep bundled DXGI.
+      const systemGraphics = !wineGui && packageData?.packageDirectories?.some(
+        entry => /^Microsoft\.WindowsAppRuntime[._]/i.test(entry.fullName));
       const dllSearch: ExecuteDllSearch = {
-        filesystemFirst: wineGui ? wineGuiDlls : undefined,
+        filesystemFirst: wineGui ? wineGuiDlls : systemGraphics ? ["dxgi.dll"] : undefined,
         packageCandidates: ({ name, executablePath }) => executablePath.toLowerCase() === executable.toLowerCase()
           ? [
             ...(wineGui && wineGuiDllPath(name) ? [wineGuiDllPath(name)!] : []),
+            ...(systemGraphics && name.toLowerCase() === "dxgi.dll" ? ["C:\\Windows\\System32\\dxgi.dll"] : []),
             ...packagePaths.map((directory) => directory.replace(/\\+$/, "") + "\\" + name),
           ] : [],
       };

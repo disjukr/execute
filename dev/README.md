@@ -30,6 +30,14 @@ and produces no output. A startup failure is shown separately.
 Network/Winsock is not enabled by this test harness. Run
 `pnpm test:windows-host` to check the bridge validation and PE parser.
 
+For a package graph containing Microsoft.WindowsAppRuntime, the default
+host page looks for System32 DXGI first so that DXGI and D3D11 share the
+same private interfaces. Other apps keep the bundled DXGI preference.
+The guest can enumerate a software adapter when the provider supplies an
+AMD64 System32 D3D10Warp image with a valid driver entry point and version.
+The adapter belongs to the emulated process. Enumeration alone does not
+establish that D3D11 can create a device or render a frame.
+
 With the runtime built and `zig` on PATH, set `EXECUTE_TEST_CHROME` to the
 Chrome executable and run `node dev/windows-host-exit.test.mjs` to verify
 this behavior using temporary guest EXEs and a fresh browser profile.
