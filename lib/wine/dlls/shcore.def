@@ -15,3 +15,4 @@ SHSetThreadRef @12
 GetProcessReference @13
 SetProcessReference @14
 PathIsNetworkPathW=shlwapi.PathIsNetworkPathW @170 NONAME
+GetScaleFactorForCoreWindow @265 NONAME

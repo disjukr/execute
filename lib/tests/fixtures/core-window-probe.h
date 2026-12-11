@@ -30,5 +30,12 @@ static void check_classic_core_window(HMODULE combase)
     for (unsigned i=0;i<=length;i++) if (text[i]!=name[i]) ExitProcess(454);
     drop(returned);
     free_memory(iids);
+    HMODULE shcore=LoadLibraryW(L"shcore.dll");
+    HRESULT (WINAPI *get_scale)(IUnknown *,int *)=(void *)GetProcAddress(shcore,MAKEINTRESOURCEA(265));
+    int scale=0;
+    if (!get_scale || get_scale(NULL,&scale)!=S_OK || scale!=100 ||
+        get_scale(NULL,NULL)!=E_POINTER || get_scale((IUnknown *)statics,&scale)!=E_NOINTERFACE)
+        ExitProcess(455);
+    FreeLibrary(shcore);
     statics->lpVtbl->Release(statics);
 }

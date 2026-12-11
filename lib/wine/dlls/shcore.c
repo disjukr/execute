@@ -74,6 +74,38 @@ static BOOL GetDpiForMonitorInternal(HMONITOR monitor, MONITOR_DPI_TYPE type, UI
 #define FIXME(...) ((void)0)
 #include "wine-shcore-desktop.inc"
 #undef FIXME
+
+/* SHCore ordinal 265 obtains the HWND through ICoreWindowInterop. The
+ * resource manager also asks for the desktop scale before a window exists. */
+struct core_window_interop {
+    const struct {
+        HRESULT (WINAPI *query)(void *,REFIID,void **);
+        ULONG (WINAPI *add_ref)(void *);
+        ULONG (WINAPI *release)(void *);
+        HRESULT (WINAPI *get_window)(void *,HWND *);
+    } *vtbl;
+};
+
+HRESULT WINAPI GetScaleFactorForCoreWindow(IUnknown *window, DEVICE_SCALE_FACTOR *scale)
+{
+    static const GUID iid={0x45d64a29,0xa63e,0x4cb6,{0xb4,0x98,0x57,0x81,0xd2,0x98,0xcb,0x4f}};
+    HWND hwnd=NULL;
+    if (!scale) return E_POINTER;
+    *scale=SCALE_100_PERCENT;
+    if (window) {
+        struct core_window_interop *interop;
+        HRESULT hr=IUnknown_QueryInterface(window,&iid,(void **)&interop);
+        if (FAILED(hr)) return hr;
+        hr=interop->vtbl->get_window(interop,&hwnd);
+        interop->vtbl->release(interop);
+        if (FAILED(hr)) return hr;
+    }
+    UINT dpi=hwnd ? GetDpiForWindow(hwnd) : GetDpiForSystem();
+    if (!dpi) return HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE);
+    *scale=(DEVICE_SCALE_FACTOR)((dpi*100+48)/96);
+    return S_OK;
+}
+
 #include "wine-shcore-file-stream.inc"
 #include "wine-shcore-registry.inc"
 #undef CoTaskMemAlloc
