@@ -119,9 +119,20 @@ static WCHAR *locale_format_buffer(const WCHAR *format,SIZE_T *capacity)
 
 #include "wine-kernelbase-locale-functions.inc"
 #include "wine-kernelbase-sort-functions.inc"
+#include "kernelbase-preferred-ui.h"
 
 BOOL kernelbase_mui_locale_name(LANGID language,WCHAR *name,INT capacity)
 {
-    LCID lcid=PRIMARYLANGID(language)==LANG_NEUTRAL ? user_ui_lcid : MAKELCID(language,SORT_DEFAULT);
+    if (PRIMARYLANGID(language)==LANG_NEUTRAL) {
+        RtlAcquireSRWLockShared(&preferred_ui_lock);
+        const NLS_LOCALE_DATA *locale=preferred_ui_count ?
+            get_locale_data(preferred_ui[0]) : user_ui_locale;
+        RtlReleaseSRWLockShared(&preferred_ui_lock);
+        const WCHAR *locale_name=locale_strings+locale->sname;
+        if (capacity<=*locale_name) return FALSE;
+        locale_copy(name,locale_name+1,(*locale_name+1)*sizeof(*name));
+        return *locale_name!=0;
+    }
+    LCID lcid=MAKELCID(language,SORT_DEFAULT);
     return GetLocaleInfoW(lcid,LOCALE_SNAME,name,capacity)>1;
 }

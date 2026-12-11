@@ -295,3 +295,7 @@ GetHandleInformation @297
 CreateWaitableTimerExW @298
 SetWaitableTimer @299
 CancelWaitableTimer @310
+SetProcessPreferredUILanguages @311
+GetProcessPreferredUILanguages @312
+GetUserPreferredUILanguages @313
+GetUserDefaultLocaleName @314

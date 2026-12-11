@@ -278,7 +278,11 @@
     ["GetHandleInformation","kernelbase.GetHandleInformation"],
     ["CreateWaitableTimerExW","kernelbase.CreateWaitableTimerExW"],
     ["SetWaitableTimer","kernelbase.SetWaitableTimer"],
-    ["CancelWaitableTimer","kernelbase.CancelWaitableTimer"]
+    ["CancelWaitableTimer","kernelbase.CancelWaitableTimer"],
+    ["SetProcessPreferredUILanguages","kernelbase.SetProcessPreferredUILanguages"],
+    ["GetProcessPreferredUILanguages","kernelbase.GetProcessPreferredUILanguages"],
+    ["GetUserPreferredUILanguages","kernelbase.GetUserPreferredUILanguages"],
+    ["GetUserDefaultLocaleName","kernelbase.GetUserDefaultLocaleName"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

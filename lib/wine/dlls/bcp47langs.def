@@ -1,0 +1,6 @@
+LIBRARY bcp47langs.dll
+EXPORTS
+GetApplicationLanguages @34
+GetFontFallbackLanguageList @40
+GetUserLanguages @51
+LanguageListAsMuiForm @56

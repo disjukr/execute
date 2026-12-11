@@ -1,0 +1,135 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later */
+#include <windows.h>
+#include <appmodel.h>
+#include <winstring.h>
+#include <stddef.h>
+
+static SIZE_T language_length(const WCHAR *text)
+{
+    const WCHAR *p=text;
+    while (*p) ++p;
+    return p-text;
+}
+
+static void language_copy(void *destination,const void *source,SIZE_T size)
+{
+    BYTE *out=destination;
+    const BYTE *in=source;
+    while (size--) *out++=*in++;
+}
+
+#define FIXME(...) ((void)0)
+#define wcslen language_length
+#define memcpy language_copy
+#include "wine-bcp47-font-fallback.inc"
+#undef memcpy
+#undef wcslen
+#undef FIXME
+
+HRESULT WINAPI GetUserLanguages(WCHAR delimiter,HSTRING *out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    WCHAR languages[6*LOCALE_NAME_MAX_LENGTH];
+    ULONG capacity=ARRAYSIZE(languages), count;
+    if (!GetUserPreferredUILanguages(MUI_LANGUAGE_NAME,&count,languages,&capacity))
+        return HRESULT_FROM_WIN32(GetLastError());
+
+    for (ULONG i=0;i+2<capacity;++i)
+        if (!languages[i]) languages[i]=delimiter;
+    return WindowsCreateString(languages,capacity-2,out);
+}
+
+HRESULT WINAPI GetApplicationLanguages(const WCHAR *application,WCHAR delimiter,HSTRING *out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!application) {
+        UINT32 size=0;
+        LONG error=GetCurrentPackageFullName(&size,NULL);
+        if (error!=ERROR_INSUFFICIENT_BUFFER) return HRESULT_FROM_WIN32(APPMODEL_ERROR_NO_APPLICATION);
+    }
+    return GetUserLanguages(delimiter,out);
+}
+
+static WCHAR language_lower(WCHAR ch)
+{
+    return ch>=L'A' && ch<=L'Z' ? ch+('a'-'A') : ch;
+}
+
+static BOOL language_equal(const WCHAR *a,const WCHAR *b,SIZE_T length)
+{
+    for (SIZE_T i=0;i<length;++i) if (language_lower(a[i])!=language_lower(b[i])) return FALSE;
+    return !b[length];
+}
+
+static BOOL private_language(const WCHAR *tag)
+{
+    WCHAR first=language_lower(tag[0]);
+    if (first==L'x' && tag[1]==L'-') return tag[2]!=0;
+    if (first!=L'q' || !tag[1] || !tag[2]) return FALSE;
+    WCHAR middle=language_lower(tag[1]),last=language_lower(tag[2]);
+    return middle>=L'a' && middle<=L't' && last>=L'a' && last<=L'z' &&
+           (!tag[3] || tag[3]==L'-');
+}
+
+static int resolve_mui_name(const WCHAR *tag,SIZE_T length,WCHAR *resolved)
+{
+    /* The MUI naming convention uses the region aliases for neutral Chinese scripts. */
+    const WCHAR *alias=length==7 && language_equal(tag,L"zh-Hant",length) ? L"zh-TW" :
+                       length==7 && language_equal(tag,L"zh-Hans",length) ? L"zh-CN" : NULL;
+    if (alias) {
+        language_copy(resolved,alias,6*sizeof(WCHAR));
+        return 6;
+    }
+    return ResolveLocaleName(tag,resolved,LOCALE_NAME_MAX_LENGTH);
+}
+
+HRESULT WINAPI LanguageListAsMuiForm(WCHAR input_separator,HSTRING input,WCHAR output_separator,HSTRING *out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!input) return E_POINTER;
+    UINT32 length;
+    const WCHAR *text=WindowsGetStringRawBuffer(input,&length);
+    SIZE_T entries=1;
+    for (UINT32 i=0;i<length;++i) if (text[i]==input_separator) ++entries;
+    if (entries>UINT_MAX/LOCALE_NAME_MAX_LENGTH) return E_OUTOFMEMORY;
+    SIZE_T capacity=entries*LOCALE_NAME_MAX_LENGTH;
+    WCHAR *names=HeapAlloc(GetProcessHeap(),0,capacity*sizeof(WCHAR));
+    if (!names) return E_OUTOFMEMORY;
+    UINT32 start=0, used=0;
+    for (UINT32 i=0;i<=length;++i) {
+        if (i<length && text[i]!=input_separator) continue;
+        UINT32 units=i-start;
+        if (units && units<LOCALE_NAME_MAX_LENGTH) {
+            WCHAR tag[LOCALE_NAME_MAX_LENGTH], resolved[LOCALE_NAME_MAX_LENGTH];
+            language_copy(tag,text+start,units*sizeof(WCHAR));
+            tag[units]=0;
+            BOOL valid=language_length(tag)==units;
+            int size=valid ? resolve_mui_name(tag,units,resolved) : 0;
+            if (valid && size<=1 && private_language(tag)) {
+                language_copy(resolved,tag,(units+1)*sizeof(WCHAR));
+                size=units+1;
+            }
+            if (size>1) {
+                BOOL duplicate=FALSE;
+                for (UINT32 j=0;j<used;j+=(UINT32)language_length(names+j)+1) {
+                    if (language_equal(resolved,names+j,size-1)) {duplicate=TRUE; break;}
+                }
+                if (!duplicate) {
+                    language_copy(names+used,resolved,size*sizeof(WCHAR));
+                    used+=size;
+                }
+            }
+        }
+        start=i+1;
+    }
+    HRESULT result=E_INVALIDARG;
+    if (used) {
+        for (UINT32 i=0;i+1<used;++i) if (!names[i]) names[i]=output_separator;
+        result=WindowsCreateString(names,used-1,out);
+    }
+    HeapFree(GetProcessHeap(),0,names);
+    return result;
+}
