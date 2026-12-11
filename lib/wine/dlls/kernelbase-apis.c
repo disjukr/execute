@@ -414,6 +414,16 @@ static WCHAR *file_name_AtoW(const char *input, BOOL allocate)
     return NULL;
 }
 
+static DWORD registry_ansi_size(const WCHAR *text,DWORD bytes)
+{
+    return bytes>=sizeof(WCHAR) ? WideCharToMultiByte(CP_ACP,0,text,bytes/sizeof(WCHAR),NULL,0,NULL,NULL) : 0;
+}
+
+static void registry_ansi_copy(char *output,DWORD capacity,const WCHAR *text,DWORD bytes)
+{
+    if (capacity) WideCharToMultiByte(CP_ACP,0,text,bytes/sizeof(WCHAR),output,capacity,NULL,NULL);
+}
+
 NTSTATUS WINAPI ExecuteGuestAllocateVirtualMemory(HANDLE,void **,ULONG_PTR,SIZE_T *,ULONG,ULONG);
 NTSTATUS WINAPI ExecuteGuestFreeVirtualMemory(HANDLE,void **,SIZE_T *,ULONG);
 NTSTATUS WINAPI ExecuteGuestOpenEvent(HANDLE *,ACCESS_MASK,const OBJECT_ATTRIBUTES *);
@@ -427,6 +437,73 @@ NTSTATUS WINAPI ExecuteGuestWaitMultiple(DWORD,const HANDLE *,WAIT_TYPE,BOOLEAN,
 #undef NtOpenEvent
 #undef NtFreeVirtualMemory
 #undef NtAllocateVirtualMemory
+
+/* Keep Wine's ANSI conversion over the guest's existing Win32 registry
+ * provider, which accepts both predefined hives and opened handles. */
+static LSTATUS registry_wide_name(LPCSTR name,WCHAR **wide)
+{
+    *wide=NULL;
+    if (!name) return ERROR_SUCCESS;
+    const DWORD saved=GetLastError();
+    *wide=file_name_AtoW(name,TRUE);
+    const DWORD error=*wide ? ERROR_SUCCESS : GetLastError();
+    SetLastError(saved);
+    return error;
+}
+
+LSTATUS WINAPI execute_RegOpenKeyExA(HKEY key,LPCSTR name,DWORD options,REGSAM access,PHKEY result)
+{
+    if (!name || !*name) return RegOpenKeyExW(key,NULL,options,access,result);
+    if (key==HKEY_CLASSES_ROOT && *name=='\\') ++name;
+    WCHAR *wide;
+    LSTATUS error=registry_wide_name(name,&wide);
+    if (error) return error;
+    error=RegOpenKeyExW(key,wide,options,access,result);
+    HeapFree(GetProcessHeap(),0,wide);
+    return error;
+}
+
+LSTATUS WINAPI execute_RegQueryValueExA(HKEY key,LPCSTR name,DWORD *reserved,DWORD *type,BYTE *data,DWORD *count)
+{
+    if (reserved || (data && !count)) return ERROR_INVALID_PARAMETER;
+    DWORD capacity=data ? *count : 0;
+    if (!data && count) *count=0;
+    if (type) *type=REG_NONE;
+
+    WCHAR *wide;
+    LSTATUS error=registry_wide_name(name,&wide);
+    if (error) return error;
+    DWORD needed=0,kind=REG_NONE;
+    error=RegQueryValueExW(key,wide,NULL,&kind,NULL,&needed);
+    BYTE *buffer=NULL;
+    if (!error && (data || (count && is_string(kind))) && needed) {
+        do {
+            HeapFree(GetProcessHeap(),0,buffer);
+            buffer=HeapAlloc(GetProcessHeap(),0,needed);
+            if (!buffer) { error=ERROR_NOT_ENOUGH_MEMORY; break; }
+            DWORD length=needed;
+            error=RegQueryValueExW(key,wide,NULL,&kind,buffer,&needed);
+            if (error==ERROR_MORE_DATA && needed<=length) break;
+        } while (error==ERROR_MORE_DATA);
+    }
+    if (!error) {
+        if (is_string(kind) && buffer && needed) {
+            const DWORD wide_bytes=needed;
+            needed=registry_ansi_size((WCHAR *)buffer,wide_bytes);
+            if (data && needed && needed<=capacity) {
+                registry_ansi_copy((char *)data,needed,(WCHAR *)buffer,wide_bytes);
+                if (needed<capacity && data[needed-1]) data[needed]=0;
+            }
+        } else if (buffer && data && needed<=capacity) registry_copy(data,buffer,needed);
+        if (type) *type=kind;
+        if (count) *count=needed;
+        if (data && needed>capacity) error=ERROR_MORE_DATA;
+    }
+    HeapFree(GetProcessHeap(),0,buffer);
+    HeapFree(GetProcessHeap(),0,wide);
+    return error;
+}
+
 BOOL WINAPI CheckTokenMembershipEx(HANDLE token,PSID sid,DWORD flags,BOOL *member)
 {
     /* CTMF_INCLUDE_APPCONTAINER has no extra SIDs on a desktop token. */

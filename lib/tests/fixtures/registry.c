@@ -10,6 +10,43 @@ static BOOL expect_absent_provider(void)
         if (last[i]!=expected[i]) return FALSE;
     return TRUE;
 }
+
+static void check_ansi_registry(HKEY key)
+{
+    HMODULE base=GetModuleHandleW(L"kernelbase.dll");
+    LSTATUS (WINAPI *open)(HKEY,LPCSTR,DWORD,REGSAM,PHKEY)=(void *)GetProcAddress(base,"RegOpenKeyExA");
+    LSTATUS (WINAPI *query)(HKEY,LPCSTR,DWORD *,DWORD *,BYTE *,DWORD *)=
+        (void *)GetProcAddress(base,"RegQueryValueExA");
+    LSTATUS (WINAPI *enumerate)(HKEY,DWORD,LPSTR,DWORD *,DWORD *,LPSTR,DWORD *,FILETIME *)=
+        (void *)GetProcAddress(base,"RegEnumKeyExA");
+    if (!open || !query || !enumerate) ExitProcess(29);
+    HKEY nested=NULL;
+    CHAR name[16]={0},class_name[16]={0};
+    DWORD chars=2,class_chars=16;
+    FILETIME time;
+    if (open(key,"Nested",0,KEY_QUERY_VALUE,&nested) || !nested ||
+        enumerate(key,0,name,&chars,NULL,class_name,&class_chars,&time)!=ERROR_MORE_DATA ||
+        chars!=2 || name[0] || time.dwLowDateTime!=0x6789abcd) ExitProcess(30);
+    chars=16;
+    if (enumerate(key,0,name,&chars,NULL,class_name,&class_chars,&time) ||
+        chars!=6 || name[0]!='N' || name[5]!='d' || name[6] ||
+        class_chars!=9 || class_name[0]!='T' || class_name[9]) ExitProcess(31);
+    DWORD type=0,size=0;
+    WCHAR text[]={0x3042,0};
+    CHAR expected[8]={0},data[8]={0};
+    INT bytes=WideCharToMultiByte(CP_ACP,0,text,2,expected,sizeof(expected),NULL,NULL);
+    if (!bytes || query(nested,"Label",NULL,&type,NULL,&size) || type!=REG_SZ || size!=(DWORD)bytes)
+        ExitProcess(32);
+    size=1;
+    if (query(nested,"Label",NULL,&type,(BYTE *)data,&size)!=ERROR_MORE_DATA ||
+        size!=(DWORD)bytes || data[0]) ExitProcess(33);
+    if (query(nested,"Label",NULL,&type,(BYTE *)data,&size) || size!=(DWORD)bytes) ExitProcess(34);
+    for (INT i=0;i<bytes;++i) if (expected[i]!=data[i]) ExitProcess(35);
+    DWORD numeric=0;
+    size=sizeof(numeric);
+    if (query(nested,"Counter",NULL,&type,(BYTE *)&numeric,&size) ||
+        numeric!=0x12345678 || type!=REG_DWORD || size!=4 || RegCloseKey(nested)) ExitProcess(36);
+}
 #endif
 
 void start(void)
@@ -38,6 +75,7 @@ void start(void)
         ExitProcess(42);
     }
     if(err || !key) ExitProcess(10);
+    check_ansi_registry(key);
     if(RegOpenKeyExW(key,L"Nested",0,KEY_QUERY_VALUE,&nested) || !nested) ExitProcess(11);
     if(RegQueryValueExW(nested,L"Counter",0,&type,NULL,&bytes) || type!=REG_DWORD || bytes!=4) ExitProcess(12);
     bytes=2;

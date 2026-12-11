@@ -453,3 +453,6 @@ SleepConditionVariableCS @459
 CreateEventA @460
 CreateEventExA @461
 EventWrite=ntdll.EtwEventWrite @463
+RegOpenKeyExA=execute_RegOpenKeyExA @477
+RegQueryValueExA=execute_RegQueryValueExA @478
+RegEnumKeyExA=execute_RegEnumKeyExA @479

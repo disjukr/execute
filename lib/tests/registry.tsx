@@ -17,8 +17,13 @@ const registry: ExecuteRegistry = {
   },
   async readValue(key, name, signal) {
     await new Promise(resolve => setTimeout(resolve, 1));
-    if (!validKey(key, signal) || !/\\Nested$/i.test(key.path) || name !== "Counter") return;
-    return counter;
+    if (!validKey(key, signal) || !/\\Nested$/i.test(key.path)) return;
+    if (name === "Counter") return counter;
+    if (name === "Label") return {type: 1, bytes: Uint8Array.of(0x42, 0x30, 0, 0)};
+  },
+  enumerateKey(key,index,signal) {
+    if (validKey(key,signal) && !/\\Nested$/i.test(key.path) && index===0)
+      return {name:"Nested",className:"TestClass",lastWriteTime:0x123456789abcdn};
   },
   enumerateValue(key,index,signal) {
     if (validKey(key,signal) && /\\Nested$/i.test(key.path) && index===0)
