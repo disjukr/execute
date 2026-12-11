@@ -2748,8 +2748,8 @@ static BOOL clip_matching_blit_spans(RECT *dst,RECT *src,const blit_span *d,cons
  * NtGdiStretchBlt and DIB driver. The source DC's app clip is not a paint
  * mask. Use a stable copy of the sampled source area for aliased transfers,
  * including stretched copies and clips split into disjoint rectangles. */
-static BOOL copy_dib(DC *dst,DC *src,const paint_target *target,const paint_target *source,
-                     const blit_span *d,const blit_span *s,BOOL mapped,unsigned opcode,
+static BOOL copy_dib(DC *dst,const RECT *source_bounds,const paint_target *target,const dib_info *source,
+                     enum copy_format src_format,const blit_span *d,const blit_span *s,BOOL mapped,unsigned opcode,
                      const raster_brush *brush)
 {
     int x=d->x,y=d->y,w=d->w,h=d->h,sx=s->x,sy=s->y,sw=s->w,sh=s->h;
@@ -2761,7 +2761,7 @@ static BOOL copy_dib(DC *dst,DC *src,const paint_target *target,const paint_targ
     BOOL trivial_samples=!wine_samples || !scaled;
     copy_rop low=copy_rop_masks(opcode&15), high=copy_rop_masks(opcode>>4);
     RECT dst_area=copy_visible_rect(&dst->device_rect,x,y,w,h);
-    RECT src_area=copy_visible_rect(&src->device_rect,sx,sy,sw,sh);
+    RECT src_area=copy_visible_rect(source_bounds,sx,sy,sw,sh);
     if (clip_rect_empty(&dst_area) || clip_rect_empty(&src_area)) return TRUE;
     /* Only COLORONCOLOR has verified scan deletion. The previous
      * identity BLACKONWHITE path is unchanged; don't substitute that
@@ -2784,17 +2784,17 @@ static BOOL copy_dib(DC *dst,DC *src,const paint_target *target,const paint_targ
     WINEREGION *clip=clip_handle ? GDI_GetObjPtr(clip_handle,NTGDI_OBJ_REGION) : NULL;
     if (clip_handle && !clip) return FALSE;
 
-    enum copy_format src_format=copy_format(source), dst_format=copy_format(target);
+    enum copy_format dst_format=copy_format(target);
     BOOL raw=src_format==dst_format &&
-             (src_format!=COPY_INDEX8 || copy_same_palette(source->dib.color_table,target->dib.color_table));
+             (src_format!=COPY_INDEX8 || copy_same_palette(source->color_table,target->dib.color_table));
     int src_bytes=src_format==COPY_INDEX8 ? 1 : 4;
     int dst_bytes=dst_format==COPY_INDEX8 ? 1 : 4;
-    dib_info samples=source->dib;
+    dib_info samples=*source;
     BYTE *snapshot=NULL;
     int origin_x=0, origin_y=0;
     RECT overlap;
     BOOL ok=FALSE;
-    if (source->dib.bits.ptr==target->dib.bits.ptr &&
+    if (source->bits.ptr==target->dib.bits.ptr &&
         intersect_rect(&overlap,&src_area,&dst_area) && (!clip || clip->numRects)) {
         SIZE_T row_bytes=(SIZE_T)(src_area.right-src_area.left)*src_bytes;
         snapshot=malloc(row_bytes*(src_area.bottom-src_area.top));
@@ -2914,7 +2914,8 @@ BOOL WINAPI StretchBlt(HDC dst,int x,int y,int w,int h,HDC src,int sx,int sy,int
                     /* No exact transparent-hatch ternary decomposition yet.
                      * Opaque hatch ROP3 and transparent PatBlt/fills are real. */
                     if (!use_brush || (!brush.hollow && (!brush.hatch || !brush.hatch_transparent)))
-                        ok=copy_dib(dst_dc,src_dc,&target,&source,&d,&s,mapped,opcode,use_brush ? &brush : NULL);
+                        ok=copy_dib(dst_dc,&src_dc->device_rect,&target,&source.dib,copy_format(&source),
+                                    &d,&s,mapped,opcode,use_brush ? &brush : NULL);
                     if (use_brush && brush.handle) GDI_ReleaseObj(brush.handle);
                 }
                 release_paint_target(&source);
@@ -2930,6 +2931,7 @@ BOOL WINAPI BitBlt(HDC dst,int x,int y,int w,int h,HDC src,int sx,int sy,DWORD r
 {
     return StretchBlt(dst,x,y,w,h,src,sx,sy,w,h,rop);
 }
+#include "gdi-upload-dib.h"
 HMENU DisplayMenu(HDC h) {
     DC *dc=get_dc_ptr(h); if(!dc)return NULL;
     HMENU m=((browser_device *)dc->physDev)->menu; release_dc_ptr(dc);return m;

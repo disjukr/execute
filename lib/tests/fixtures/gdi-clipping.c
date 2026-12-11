@@ -843,6 +843,45 @@ static void verify_partial_mapped_blits(void)
             DeleteObject(in) && DeleteObject(out) && DeleteObject(clip) &&
             DeleteDC(src) && DeleteDC(dst),189);
 }
+static void verify_dib_upload(void)
+{
+    DWORD *pixels;
+    BITMAPINFO destination={{sizeof(BITMAPINFOHEADER),6,-6,1,32,BI_RGB}};
+    HDC dc=CreateCompatibleDC(NULL);
+    HBITMAP image=CreateDIBSection(dc,&destination,DIB_RGB_COLORS,(void **)&pixels,NULL,0);
+    require(dc && image && pixels,460);
+    HGDIOBJ old=SelectObject(dc,image);
+    require(old && SetStretchBltMode(dc,COLORONCOLOR)>0,461);
+
+    static const BYTE rgb24[]={255,0,0,255,255,255,0,0, 0,0,255,0,255,0,0,0};
+    BITMAPINFO source={{sizeof(BITMAPINFOHEADER),2,2,1,24,BI_RGB}};
+    require(StretchDIBits(dc,0,0,4,4,0,0,2,2,rgb24,&source,DIB_RGB_COLORS,SRCCOPY)==2 &&
+            pixels[0]==0xff0000 && pixels[3]==0x00ff00 && pixels[18]==0x0000ff && pixels[21]==0xffffff,462);
+    require(SetDIBitsToDevice(dc,4,0,2,2,0,0,1,1,rgb24+8,&source,DIB_RGB_COLORS)==1 &&
+            pixels[4]==0xff0000 && pixels[5]==0x00ff00 && !pixels[10] && !pixels[11],463);
+    require(SetDIBitsToDevice(dc,4,0,2,2,0,0,0,1,rgb24,&source,DIB_RGB_COLORS)==1 &&
+            pixels[10]==0x0000ff && pixels[11]==0xffffff,464);
+
+    struct { BITMAPINFOHEADER header; DWORD masks[3]; } bitfields={
+        {sizeof(BITMAPINFOHEADER),2,-1,1,16,BI_BITFIELDS}, {0xf800,0x07e0,0x001f}
+    };
+    const WORD rgb16[]={0xf800,0x07e0};
+    require(StretchDIBits(dc,0,4,2,1,0,0,2,1,rgb16,(BITMAPINFO *)&bitfields,DIB_RGB_COLORS,SRCCOPY)==1 &&
+            pixels[24]==0xff0000 && pixels[25]==0x00ff00,465);
+    struct { BITMAPINFOHEADER header; RGBQUAD colors[2]; } indexed={
+        {sizeof(BITMAPINFOHEADER),2,-1,1,1,BI_RGB}, {{0x22,0x11,0x77,0},{0x99,0x88,0x33,0}}
+    };
+    const BYTE indices[]={0x40,0,0,0};
+    require(IntersectClipRect(dc,1,5,2,6)!=ERROR &&
+            SetDIBitsToDevice(dc,0,5,2,1,0,0,0,1,indices,(BITMAPINFO *)&indexed,DIB_RGB_COLORS)==1 &&
+            !pixels[30] && pixels[31]==0x338899,466);
+    SelectClipRgn(dc,NULL);
+    require(!SetDIBitsToDevice(dc,0,0,2,2,0,0,2,1,rgb24,&source,DIB_RGB_COLORS) &&
+            !StretchDIBits(dc,0,0,2,2,0,0,2,2,rgb24,&source,DIB_PAL_COLORS,SRCCOPY) &&
+            GetLastError()==ERROR_INVALID_PARAMETER,467);
+    require(SelectObject(dc,old)==image && DeleteObject(image) && DeleteDC(dc),468);
+}
+
 static void verify_dib_readback(void)
 {
     HDC display=DisplayDC((HWND)2,8,8,NULL),dc=CreateCompatibleDC(display);
@@ -1078,6 +1117,7 @@ void start(void)
     verify_scan_deletion(32);
     verify_partial_mapped_blits();
     verify_dib_readback();
+    verify_dib_upload();
     verify_background_mode();
     verify_dc_dpi_scale();
     verify_graphics_mode();
