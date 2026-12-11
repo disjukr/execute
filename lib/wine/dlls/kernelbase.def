@@ -397,3 +397,5 @@ PowerSetRequest @407
 PowerClearRequest @408
 OpenThreadToken=execute_OpenThreadToken @409
 RevertToSelf=execute_RevertToSelf @410
+GetPriorityClass @411
+SetPriorityClass @412

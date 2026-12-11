@@ -783,6 +783,20 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         release_object(target);
         break;
     }
+    case RPC_PROCESS_PRIORITY_CLASS: {
+        if (!timeout) {
+            struct get_process_info_reply reply={0};
+            req_get_process_info(&(struct get_process_info_request){.handle=handle},&reply);
+            result[0]=reply.priority;
+        } else {
+            if (timeout>PROCESS_PRIOCLASS_ABOVE_NORMAL) return STATUS_INVALID_PARAMETER;
+            struct process *target=get_process_from_handle(handle,PROCESS_SET_INFORMATION);
+            if (!target) return get_error();
+            set_process_priority(target,timeout);
+            release_object(target);
+        }
+        break;
+    }
     case RPC_THREAD_EXIT_CODE:
     case RPC_THREAD_QUERY_ID:
     case RPC_GET_THREAD_PRIORITY: {

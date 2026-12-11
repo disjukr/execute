@@ -404,7 +404,9 @@
     ["PowerSetRequest","kernelbase.PowerSetRequest"],
     ["PowerClearRequest","kernelbase.PowerClearRequest"],
     ["OpenThreadToken","kernelbase.OpenThreadToken"],
-    ["RevertToSelf","kernelbase.RevertToSelf"]
+    ["RevertToSelf","kernelbase.RevertToSelf"],
+    ["GetPriorityClass","kernelbase.GetPriorityClass"],
+    ["SetPriorityClass","kernelbase.SetPriorityClass"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

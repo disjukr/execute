@@ -144,6 +144,21 @@ static NTSTATUS guest_query_thread_times(HANDLE thread,KERNEL_USER_TIMES *times)
     return GuiRequest((HWND)thread,GUI_THREAD_TIMES,0,(unsigned *)times);
 }
 
+static NTSTATUS guest_query_process_priority(HANDLE process,PROCESS_PRIORITY_CLASS *priority)
+{
+    if ((ULONG_PTR)process>MAXDWORD && process!=GetCurrentProcess()) return STATUS_INVALID_HANDLE;
+    unsigned value=0;
+    const NTSTATUS status=GuiRequest((HWND)process,GUI_PROCESS_PRIORITY_CLASS,0,&value);
+    if (!status) *priority=(PROCESS_PRIORITY_CLASS){FALSE,(UCHAR)value};
+    return status;
+}
+
+static NTSTATUS guest_set_process_priority(HANDLE process,UCHAR priority)
+{
+    if ((ULONG_PTR)process>MAXDWORD && process!=GetCurrentProcess()) return STATUS_INVALID_HANDLE;
+    return GuiRequest((HWND)process,GUI_PROCESS_PRIORITY_CLASS,priority,NULL);
+}
+
 static void guest_query_ui_language(LANGID *language)
 {
     /* The same guest default feeds NtInitializeNlsFiles. This profile has
