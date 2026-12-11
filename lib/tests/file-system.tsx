@@ -26,7 +26,12 @@ const fileSystem = {
   createFileLink: storage.createFileLink,
   resolveFileLink: storage.resolveFileLink,
   removeDirectory: storage.removeDirectory,
-  stat: storage.stat,
+  stat(path: string, fields?: Parameters<typeof storage.stat>[1]) {
+    const info = storage.stat(path, fields);
+    if (info?.kind !== "file" || !path.toLowerCase().endsWith("\\kernel-file-probe.tmp")) return info;
+    return {...info, creationTime:0x01da000100000001n, lastAccessTime:0x01da000200000002n,
+      lastWriteTime:0x01da000300000003n};
+  },
   diskSpace(path: string) {
     return storage.stat(path)?.kind === "directory" ?
       {available: 0x100000001n, total: 0x200000003n, free: 0x100000005n} : undefined;
@@ -42,7 +47,7 @@ const fileSystem = {
     storage.writeFile(path, bytes);
     if (path.toLowerCase().endsWith("\\command-line.dat")) {
       saved.dataset.commandLine = new TextDecoder("utf-16le").decode(bytes);
-    } else if (!path.toLowerCase().endsWith("\\kernel-file-probe.tmp")) {
+    } else if (path.toLowerCase().endsWith("\\save.dat")) {
       saved.value = JSON.stringify({ path, bytes: Array.from(bytes) });
     }
   },

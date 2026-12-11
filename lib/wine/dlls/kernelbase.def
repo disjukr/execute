@@ -309,3 +309,7 @@ PackageIdFromFullName @303
 GetCurrentPackageFamilyName @304
 GetSystemMetadataPathForPackage @308
 CreateProcessAsUserW=kernel32.CreateProcessAsUserW @309
+GetFileSize @315
+GetFileSizeEx @316
+GetFileTime @317
+GetTempFileNameW @318

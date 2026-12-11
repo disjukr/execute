@@ -74,6 +74,16 @@ static const char *update(void)
     BOOL (WINAPI *find_next)(HANDLE,WIN32_FIND_DATAW *) = (void *)GetProcAddress(kb,"FindNextFileW");
     BOOL (WINAPI *find_close)(HANDLE) = (void *)GetProcAddress(kb,"FindClose");
     HMODULE kernel32=GetModuleHandleW(L"kernel32.dll");
+    UINT (WINAPI *temp_file)(LPCWSTR,LPCWSTR,UINT,LPWSTR)=(void *)GetProcAddress(kernel32,"GetTempFileNameW");
+    WCHAR temp[MAX_PATH],second[MAX_PATH];
+    if (!temp_file || !remove_file || temp_file(L"save.dat",L"Xaml",0,temp) || GetLastError()!=ERROR_DIRECTORY ||
+        temp_file(L"Writer-cache",L"Xaml",0x1002a,temp)!=0x2a ||
+        CompareStringOrdinal(temp,-1,L"Writer-cache\\Xam2A.tmp",-1,FALSE)!=CSTR_EQUAL ||
+        attributes(temp)!=INVALID_FILE_ATTRIBUTES || !temp_file(L"Writer-cache",L"Xaml",0,temp) ||
+        !temp_file(L"Writer-cache",L"Xaml",0,second) ||
+        CompareStringOrdinal(temp,-1,second,-1,TRUE)==CSTR_EQUAL ||
+        attributes(temp)!=FILE_ATTRIBUTE_NORMAL || attributes(second)!=FILE_ATTRIBUTE_NORMAL ||
+        !remove_file(temp) || !remove_file(second)) return "Temporary file query failed";
     HANDLE (WINAPI *find_ex)(LPCWSTR,FINDEX_INFO_LEVELS,void *,FINDEX_SEARCH_OPS,void *,DWORD) =
         (void *)GetProcAddress(kernel32,"FindFirstFileExW");
     DWORD (WINAPI *long_path)(LPCWSTR,LPWSTR,DWORD) = (void *)GetProcAddress(kernel32,"GetLongPathNameW");
@@ -102,6 +112,21 @@ static const char *update(void)
         !handle_ex(f,FileStandardInfo,&standard,sizeof(standard)) || standard.EndOfFile.QuadPart!=4 ||
         remove_file(L"kernel-file-probe.tmp") || GetLastError()!=ERROR_SHARING_VIOLATION ||
         standard.NumberOfLinks!=1) return "Handle metadata failed";
+    DWORD (WINAPI *file_size)(HANDLE,DWORD *)=(void *)GetProcAddress(kernel32,"GetFileSize");
+    BOOL (WINAPI *file_size_ex)(HANDLE,LARGE_INTEGER *)=(void *)GetProcAddress(kernel32,"GetFileSizeEx");
+    BOOL (WINAPI *file_time)(HANDLE,FILETIME *,FILETIME *,FILETIME *)=(void *)GetProcAddress(kernel32,"GetFileTime");
+    LARGE_INTEGER bytes;
+    DWORD high=123;
+    FILETIME created,accessed,written;
+    if (!file_size || !file_size_ex || !file_time || file_size(f,&high)!=4 || high ||
+        !file_size_ex(f,&bytes) || bytes.QuadPart!=4 ||
+        !file_time(f,&created,&accessed,&written) ||
+        created.dwLowDateTime!=1 || created.dwHighDateTime!=0x01da0001 ||
+        accessed.dwLowDateTime!=2 || accessed.dwHighDateTime!=0x01da0002 ||
+        written.dwLowDateTime!=3 || written.dwHighDateTime!=0x01da0003 ||
+        file_size(INVALID_HANDLE_VALUE,NULL)!=INVALID_FILE_SIZE || GetLastError()!=ERROR_INVALID_HANDLE ||
+        file_time(INVALID_HANDLE_VALUE,NULL,NULL,NULL) || GetLastError()!=ERROR_INVALID_HANDLE)
+        return "File size or time query failed";
     BOOL (WINAPI *control)(HANDLE,DWORD,void *,DWORD,void *,DWORD,DWORD *,OVERLAPPED *) =
         (void *)GetProcAddress(kernel32,"DeviceIoControl");
     DWORD (WINAPI *file_type)(HANDLE)=(void *)GetProcAddress(kernel32,"GetFileType");

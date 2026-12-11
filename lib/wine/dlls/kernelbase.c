@@ -9,6 +9,8 @@
 
 #define TRACE(...) ((void)0)
 #define ARRAY_SIZE(a) (sizeof(a)/sizeof(*(a)))
+static size_t wide_length(const WCHAR *);
+ULONGLONG WINAPI ExecuteGuestGetTickCount64(void);
 typedef struct { ULONG_PTR Type, Name; WORD Language; } LDR_RESOURCE_INFO;
 __declspec(dllimport) void *WINAPI RtlGetCurrentPeb(void);
 __declspec(dllimport) ULONG WINAPI RtlNtStatusToDosErrorNoTeb(NTSTATUS);
@@ -189,6 +191,71 @@ BOOL WINAPI GetFileInformationByHandle(HANDLE file,BY_HANDLE_FILE_INFORMATION *i
     return !status;
 }
 
+BOOL WINAPI GetFileTime(HANDLE file,FILETIME *creation,FILETIME *access,FILETIME *write)
+{
+    BY_HANDLE_FILE_INFORMATION info;
+    if (!GetFileInformationByHandle(file,&info)) return FALSE;
+    if (creation) *creation=info.ftCreationTime;
+    if (access) *access=info.ftLastAccessTime;
+    if (write) *write=info.ftLastWriteTime;
+    return TRUE;
+}
+
+static void format_temp_leaf(WCHAR *leaf,UINT unique)
+{
+    static const WCHAR digits[]=L"0123456789ABCDEF";
+    WCHAR hexadecimal[4];
+    unsigned count=0;
+    do {
+        hexadecimal[count++]=digits[unique&15];
+        unique>>=4;
+    } while (unique);
+    while (count) *leaf++=hexadecimal[--count];
+    memcpy(leaf,L".tmp",sizeof(L".tmp"));
+}
+
+UINT WINAPI GetTempFileNameW(LPCWSTR path,LPCWSTR prefix,UINT unique,LPWSTR output)
+{
+    if (!path || !output) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
+    const size_t length=wide_length(path);
+    if (length>MAX_PATH-14) { SetLastError(ERROR_BUFFER_OVERFLOW); return 0; }
+    const DWORD attrs=GetFileAttributesW(path);
+    if (attrs==INVALID_FILE_ATTRIBUTES || !(attrs&FILE_ATTRIBUTE_DIRECTORY)) {
+        SetLastError(ERROR_DIRECTORY);
+        return 0;
+    }
+
+    WCHAR candidate[MAX_PATH];
+    memcpy(candidate,path,length*sizeof(*path));
+    WCHAR *leaf=candidate+length;
+    if (leaf==candidate || leaf[-1]!=L'\\') *leaf++=L'\\';
+    if (prefix) for (unsigned i=0;i<3 && prefix[i];++i) *leaf++=prefix[i];
+
+    unique &= 0xffff;
+    if (!unique) {
+        unique=ExecuteGuestGetTickCount64()&0xffff;
+        if (!unique) unique=1;
+        const UINT first=unique;
+        do {
+            format_temp_leaf(leaf,unique);
+            HANDLE file=CreateFileW(candidate,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+            if (file!=INVALID_HANDLE_VALUE) {
+                if (!CloseHandle(file)) return 0;
+                memcpy(output,candidate,(wide_length(candidate)+1)*sizeof(*output));
+                return unique;
+            }
+            const DWORD error=GetLastError();
+            if (error!=ERROR_FILE_EXISTS && error!=ERROR_ALREADY_EXISTS && error!=ERROR_SHARING_VIOLATION) return 0;
+            if (++unique>0xffff) unique=1;
+        } while (unique!=first);
+        SetLastError(ERROR_FILE_EXISTS);
+        return 0;
+    }
+    format_temp_leaf(leaf,unique);
+    memcpy(output,candidate,(wide_length(candidate)+1)*sizeof(*output));
+    return unique;
+}
+
 BOOLEAN WINAPI CreateSymbolicLinkW(LPCWSTR link,LPCWSTR target,DWORD flags)
 {
     if (!link || !*link || !target || !*target || (flags&~3u)) {
@@ -360,6 +427,15 @@ BOOL WINAPI GetFileInformationByHandleEx(HANDLE file,FILE_INFO_BY_HANDLE_CLASS k
         for (unsigned i=0;i<sizeof(id->FileId.Identifier);++i)
             id->FileId.Identifier[i]=i<8 ? index>>(i*8) : 0;
     }
+    return TRUE;
+}
+
+BOOL WINAPI GetFileSizeEx(HANDLE file,LARGE_INTEGER *size)
+{
+    if (!size) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    FILE_STANDARD_INFO info;
+    if (!GetFileInformationByHandleEx(file,FileStandardInfo,&info,sizeof(info))) return FALSE;
+    *size=info.EndOfFile;
     return TRUE;
 }
 
