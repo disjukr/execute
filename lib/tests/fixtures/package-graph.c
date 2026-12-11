@@ -118,6 +118,22 @@ void start(void)
     LONG (WINAPI *path2)(PCWSTR,UINT32,UINT32 *,WCHAR *)=(void *)GetProcAddress(base,"GetPackagePathByFullName2");
     HRESULT (WINAPI *redirect)(PCWSTR,BOOL *)=(void *)GetProcAddress(base,"IsMrtResourceRedirectionEnabled");
     WCHAR path[MAX_PATH];
+    LONG (WINAPI *find_family)(PCWSTR,UINT32,UINT32 *,PWSTR *,UINT32 *,PWSTR,UINT32 *)=
+        (void *)GetProcAddress(base,"FindPackagesByPackageFamily");
+    LONG (WINAPI *staged)(PCWSTR,UINT32 *,PWSTR)=(void *)GetProcAddress(base,"GetStagedPackagePathByFullName");
+    UINT32 matches=0,chars=0,family_properties=0;
+    WCHAR *found=NULL;
+    if (!find_family || !staged ||
+        find_family(graph[1].packageFamilyName,PACKAGE_FILTER_DIRECT,&matches,NULL,&chars,NULL,NULL)!=ERROR_INSUFFICIENT_BUFFER ||
+        matches!=1 || !chars || chars>MAX_PATH) ExitProcess(28);
+    path[0]='!';
+    --chars;
+    if (find_family(graph[1].packageFamilyName,PACKAGE_FILTER_DIRECT,&matches,&found,&chars,path,&family_properties)!=ERROR_INSUFFICIENT_BUFFER ||
+        found || path[0]!='!' || find_family(graph[1].packageFamilyName,PACKAGE_FILTER_DIRECT,&matches,&found,&chars,path,&family_properties) ||
+        found!=path || !equal(found,graph[1].packageFullName) || family_properties!=PACKAGE_PROPERTY_FRAMEWORK) ExitProcess(29);
+    if (find_family(graph[1].packageFamilyName,PACKAGE_FILTER_HEAD,&matches,&found,&chars,path,NULL) ||
+        matches || chars || staged(graph[0].packageFullName,&chars,NULL)!=ERROR_INSUFFICIENT_BUFFER ||
+        chars>MAX_PATH || staged(graph[0].packageFullName,&chars,path) || !equal(path,graph[0].path)) ExitProcess(30);
     BOOL enabled=TRUE;
     length=0;
     if (!path2 || !redirect || path2(graph[0].packageFullName,0,&length,NULL)!=ERROR_INSUFFICIENT_BUFFER ||

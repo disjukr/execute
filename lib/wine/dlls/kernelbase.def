@@ -410,3 +410,5 @@ IdnToNameprepUnicode=guest_IdnToNameprepUnicode @420
 WaitOnAddress @421
 WakeByAddressSingle=ntdll.RtlWakeAddressSingle @422
 WakeByAddressAll=ntdll.RtlWakeAddressAll @423
+FindPackagesByPackageFamily @424
+GetStagedPackagePathByFullName @425

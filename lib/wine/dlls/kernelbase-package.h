@@ -289,6 +289,48 @@ LONG WINAPI PackageFamilyNameFromFullName(const WCHAR *full_name,UINT32 *length,
     return PackageFamilyNameFromId(&parsed.id,length,output);
 }
 
+/* The launch graph is the guest's set of registered packages. Keep all output
+ * pointers in the caller's buffer, even when several resources share a family. */
+LONG WINAPI FindPackagesByPackageFamily(PCWSTR family,UINT32 filters,UINT32 *count,PWSTR *names,
+                                       UINT32 *length,WCHAR *buffer,UINT32 *properties)
+{
+    if (!family || !count || !length || (*count && !names) || (*length && !buffer))
+        return ERROR_INVALID_PARAMETER;
+    UINT32 name_size=0,publisher_size=0;
+    LONG status=PackageNameAndPublisherIdFromFamilyName(family,&name_size,NULL,&publisher_size,NULL);
+    if (status!=ERROR_INSUFFICIENT_BUFFER) return status;
+    UINT32 size=0,entries=0;
+    status=GetCurrentPackageInfo(filters,&size,NULL,&entries);
+    if (status==APPMODEL_ERROR_NO_PACKAGE || (!status && !entries)) {
+        *count=*length=0;
+        return ERROR_SUCCESS;
+    }
+    if (status!=ERROR_INSUFFICIENT_BUFFER) return status;
+    PACKAGE_INFO *graph=HeapAlloc(GetProcessHeap(),0,size);
+    if (!graph) return ERROR_OUTOFMEMORY;
+    status=GetCurrentPackageInfo(filters,&size,(BYTE *)graph,&entries);
+    if (!status) {
+        UINT32 matches=0,required=0;
+        for (UINT32 i=0;i<entries;i++) {
+            if (package_compare_insensitive(graph[i].packageFamilyName,family,name_size+publisher_size)) continue;
+            required+=wide_length(graph[i].packageFullName)+1;
+            graph[matches++]=graph[i];
+        }
+        if (*count<matches || *length<required) status=ERROR_INSUFFICIENT_BUFFER;
+        else for (UINT32 i=0;i<matches;i++) {
+            SIZE_T chars=wide_length(graph[i].packageFullName)+1;
+            package_copy(buffer,graph[i].packageFullName,chars*sizeof(WCHAR));
+            names[i]=buffer;
+            if (properties) properties[i]=graph[i].flags & ~(PACKAGE_FILTER_HEAD|PACKAGE_FILTER_DIRECT);
+            buffer+=chars;
+        }
+        *count=matches;
+        *length=required;
+    }
+    HeapFree(GetProcessHeap(),0,graph);
+    return status;
+}
+
 LONG WINAPI GetStagedPackagePathByFullName2(const WCHAR *full_name,UINT32 type,UINT32 *length,WCHAR *output)
 {
     if (!length || (*length && !output) || !valid_full_package_name(full_name,TRUE))
@@ -301,6 +343,11 @@ LONG WINAPI GetStagedPackagePathByFullName2(const WCHAR *full_name,UINT32 type,U
     if (status!=ERROR_INSUFFICIENT_BUFFER) return status;
     if (type>5) return ERROR_INVALID_PARAMETER;
     return type==1 ? APPMODEL_ERROR_NO_MUTABLE_DIRECTORY : ERROR_NOT_FOUND;
+}
+
+LONG WINAPI GetStagedPackagePathByFullName(PCWSTR full_name,UINT32 *length,PWSTR output)
+{
+    return GetStagedPackagePathByFullName2(full_name,0,length,output);
 }
 
 HRESULT WINAPI AppXGetOSMaxVersionTested(const WCHAR *full_name,ULONGLONG *version)
