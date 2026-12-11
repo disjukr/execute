@@ -2060,7 +2060,7 @@ static unsigned build_guest_hwnd_list(uint32_t first,unsigned count,uint64_t out
 enum { EXECUTE_SOFTWARE_STALE_ENTRY = -4096 };
 static void dispatch_guest_breakpoint(void);
 
-static int step(int single_slice) {
+static int step(int allow_breakpoint_dispatch) {
     mapping_checkpoint();
     if (active->software_entry_pc) {
         const uint64_t pc=active->software_entry_pc;
@@ -2072,7 +2072,7 @@ static int step(int single_slice) {
     }
     unsigned event;
     uint64_t breakpoint_opcode=0;
-    for (;;) {
+    {
         struct execution_cpu *entry = acquire_cpu();
         struct kw_cpu *cpu = (struct kw_cpu *)entry->storage;
         if (entry->translation_version != mapping_version) {
@@ -2653,9 +2653,10 @@ static int step(int single_slice) {
                 return 0;
             }
         }
-        if (event != KW_EV_BUDGET) break;
-        yield_cpu();
-        if (single_slice) return 0;
+        if (event == KW_EV_BUDGET) {
+            yield_cpu();
+            return 0;
+        }
     }
 
     if (event != KW_EV_BREAKPOINT) return -(int)event;
@@ -2665,7 +2666,7 @@ static int step(int single_slice) {
         return 2;
     }
     if (slot < 2 || slot % 2 || slot > 2*IMPORT_COUNT) {
-        if (breakpoint_opcode!=0xcc || regs.is_compat || !single_slice || active->software_dispatching)
+        if (breakpoint_opcode!=0xcc || regs.is_compat || !allow_breakpoint_dispatch || active->software_dispatching)
             return -KW_EV_BREAKPOINT;
         dispatch_guest_breakpoint();
         return 0;
@@ -3256,7 +3257,10 @@ static uint64_t enter_guest_callback(uint64_t pc, uint64_t arg1, uint64_t arg2, 
     regs.gpr[2] = arg2;
     regs.gpr[8] = arg3;
     regs.gpr[9] = arg4;
-    for (unsigned i=0;i<1000;++i) {
+    /* Service calls end a slice early. Count retired guest instructions
+     * so API-heavy DLL initializers get the same budget as other callbacks. */
+    const uint64_t started=active->icount;
+    while (active->icount-started < 50000000) {
         int result=step(0);
         if (result==2) {
             uint64_t value=regs.gpr[0];

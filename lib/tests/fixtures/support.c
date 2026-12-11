@@ -10,6 +10,11 @@ int DllMain(void *instance, unsigned reason, void *reserved) {
         if (!instance || !reserved || !*GetCommandLineW() || relocated != &attached) return 0;
         if (*GetCommandLineW() == '@') ExitProcess(17);
         if (*GetCommandLineW() == '>') __asm__ volatile("int3");
+        /* Short calls into the runtime used to exhaust the callback's
+         * 1,000-slice limit before DllMain could return. */
+        unsigned short *command = GetCommandLineW();
+        for (unsigned i=0;i<1024;i++)
+            if (GetCommandLineW()!=command) return 0;
         *relocated = 42;
     }
     if (reason == 2) ++thread_attaches;
