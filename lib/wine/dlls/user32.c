@@ -1911,12 +1911,13 @@ HBRUSH WINAPI GetSysColorBrush(int index) { return NULL; }
 #endif
 #ifdef _WIN64
 #define RegisterClassExW register_class_ex_w
-#endif
 #define is_window IsWindow
 #define FIXME(...) ((void)0)
-#include "wine-user32.inc"
+#include "wine-user32-dispatch.inc"
 #undef FIXME
 #undef is_window
+#endif
+#include "wine-user32.inc"
 #undef RegisterClassExW
 
 static void set_resize_state(const MSG *msg)
