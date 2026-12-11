@@ -2971,6 +2971,26 @@ BOOL WINAPI BitBlt(HDC dst,int x,int y,int w,int h,HDC src,int sx,int sy,DWORD r
     return StretchBlt(dst,x,y,w,h,src,sx,sy,w,h,rop);
 }
 #include "gdi-upload-dib.h"
+struct shared_resource_luid {
+    UINT global_share;
+    HANDLE nt_handle;
+    LUID adapter;
+};
+
+LONG WINAPI D3DKMTGetSharedResourceAdapterLuid(struct shared_resource_luid *resource)
+{
+    if (!resource || (!resource->global_share && !resource->nt_handle))
+        return (LONG)0xc000000d; /* STATUS_INVALID_PARAMETER */
+    /* Guest textures have no Win32 global-share or NT resource handles. */
+    return (LONG)0xc0000008; /* STATUS_INVALID_HANDLE */
+}
+
+LONG WINAPI D3DKMTSetStereoEnabled(const void *parameters)
+{
+    /* The browser profile exposes no stereo display configuration. */
+    return parameters ? (LONG)0xc00000bb : (LONG)0xc000000d;
+}
+
 HMENU DisplayMenu(HDC h) {
     DC *dc=get_dc_ptr(h); if(!dc)return NULL;
     HMENU m=((browser_device *)dc->physDev)->menu; release_dc_ptr(dc);return m;
