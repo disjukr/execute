@@ -2135,7 +2135,9 @@ EXPORT("notifyGuestWindow") unsigned notify_guest_window(unsigned tid,unsigned h
 EXPORT("postGuestMessage") unsigned post_guest_message(unsigned tid,unsigned hwnd,unsigned message,uint64_t wparam,uint64_t lparam)
 {
     current=get_ptid_entry(tid);
-    if (!current || !current->queue) return ERROR_INVALID_THREAD_ID;
+    if (!current) return ERROR_INVALID_THREAD_ID;
+    /* Only the destination needs a queue. A worker may post to an HWND
+       without having called any other USER function on its own thread. */
     struct thread *receiver=current;
     if (hwnd) {
         struct window *window=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
