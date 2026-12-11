@@ -97,6 +97,15 @@ void Start(void)
         ExitProcess(14);
     if (!deny(L"cwd-only.dll",NULL,LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,ERROR_MOD_NOT_FOUND,STATUS_DLL_NOT_FOUND))
         ExitProcess(15);
+    if (AddDllDirectory(L"relative") || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(17);
+    DLL_DIRECTORY_COOKIE first=AddDllDirectory(L"D:\\Working");
+    DLL_DIRECTORY_COOKIE second=AddDllDirectory(L"D:\\Working");
+    if (!first || !second || first==second || !RemoveDllDirectory(first) ||
+        RemoveDllDirectory(first) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(18);
+    if (observe(LoadLibraryExW(L"added.dll",NULL,LOAD_LIBRARY_SEARCH_DEFAULT_DIRS),"HelperValue")!=50 ||
+        !RemoveDllDirectory(second)) ExitProcess(19);
+    if (!deny(L"cwd-only.dll",NULL,LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,ERROR_MOD_NOT_FOUND,STATUS_DLL_NOT_FOUND))
+        ExitProcess(20);
     if (observe(LoadLibraryExW(L"cwd-only.dll",NULL,0),"HelperValue")!=50) ExitProcess(16);
     ExitProcess(42);
 }

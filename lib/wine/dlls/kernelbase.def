@@ -332,3 +332,5 @@ GetFileVersionInfoSizeW=version.GetFileVersionInfoSizeW @338
 GetFileVersionInfoW=version.GetFileVersionInfoW @339
 WerRegisterMemoryBlock @330
 WerUnregisterMemoryBlock @331
+AddDllDirectory @334
+RemoveDllDirectory @335

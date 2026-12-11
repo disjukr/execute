@@ -1,7 +1,11 @@
 # Guest KernelBase LoadLibraryExW
 
 This is a regular AMD64 PE entry supporting ordinary executable DLL loads
-with flags 0 and basename-only `LOAD_LIBRARY_SEARCH_SYSTEM32`. It uses the
+with flags 0, basename-only `LOAD_LIBRARY_SEARCH_SYSTEM32`, and
+`LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`. The default search includes absolute
+guest drive directories registered through `AddDllDirectory`. Each registration
+has a separate cookie, including repeated additions of the same path.
+Removing the final cookie excludes that directory from later searches. It uses the
 existing guest Wine-backed loader, relocations, dependency policy, and
 module references. The native counted-name request uses Wine's tagged
 search flags, including the tracked strict System32 dependency mode.

@@ -889,6 +889,35 @@ struct execute_loader_name { USHORT length, capacity; const WCHAR *buffer; };
 _Static_assert(sizeof(struct execute_loader_name) == 16, "AMD64 UNICODE_STRING");
 __declspec(dllimport) NTSTATUS WINAPI LdrLoadDll(const WCHAR *, ULONG *, const struct execute_loader_name *, HMODULE *);
 
+/* Wine's per-process search list lives with the browser file broker so
+ * worker threads see the same directories and cookie lifetimes. */
+DLL_DIRECTORY_COOKIE WINAPI AddDllDirectory(LPCWSTR path)
+{
+    if (!path || !path[0] || path[1]!=':' || (path[2]!='\\' && path[2]!='/')) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    DWORD attributes=GetFileAttributesW(path);
+    if (attributes==INVALID_FILE_ATTRIBUTES) return NULL;
+    if (!(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        SetLastError(ERROR_DIRECTORY);
+        return NULL;
+    }
+    ULONG_PTR packet=(ULONG_PTR)path;
+    DWORD error=GuiRequest(NULL,GUI_DLL_DIRECTORY,0,(unsigned *)&packet);
+    if (error) SetLastError(error);
+    return error ? NULL : (DLL_DIRECTORY_COOKIE)packet;
+}
+
+BOOL WINAPI RemoveDllDirectory(DLL_DIRECTORY_COOKIE cookie)
+{
+    ULONG_PTR id=(ULONG_PTR)cookie;
+    DWORD error=!id || id>MAXDWORD ? ERROR_INVALID_PARAMETER :
+        GuiRequest(NULL,GUI_DLL_DIRECTORY,(DWORD)id,NULL);
+    if (error) SetLastError(error);
+    return !error;
+}
+
 HMODULE WINAPI LoadLibraryExW(LPCWSTR name, HANDLE reserved, DWORD flags)
 {
     if (!name || reserved)
