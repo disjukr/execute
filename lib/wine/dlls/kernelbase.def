@@ -382,3 +382,4 @@ FreeSid=execute_FreeSid @392
 GetSidLengthRequired=execute_GetSidLengthRequired @393
 GetSidSubAuthority=execute_GetSidSubAuthority @394
 GetSidSubAuthorityCount=execute_GetSidSubAuthorityCount @395
+QueryUnbiasedInterruptTime @396
