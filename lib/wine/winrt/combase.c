@@ -186,6 +186,7 @@ static uintptr_t effective_apartment_state(void)
 #include "property-value.h"
 #include "guid-helper.h"
 #include "geographic-region.h"
+#include "application-data.h"
 #include "com-context.h"
 #include "ole-clipboard.h"
 #include "ole-drop.h"
@@ -344,6 +345,7 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
         return IActivationFactory_QueryInterface(&property_value_statics.IActivationFactory_iface,iid,out);
     if (runtime_name_is(classid,guid_helper_name)) return helper_query(NULL,iid,out);
     if (is_geographic_region(classid)) return region_query(&region_activation,iid,out);
+    if (is_application_data(classid)) return settings_query(&settings_interfaces[settings_activation],iid,out);
 #endif
     const WCHAR *resolved;
     WCHAR library[MAX_PATH],fullpath[MAX_PATH];
