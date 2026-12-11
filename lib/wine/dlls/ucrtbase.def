@@ -339,6 +339,11 @@ mbrtowc @1270
 wcrtomb @1271
 getenv @1272
 div @1273
+__stdio_common_vswscanf @1274
+__stdio_common_vsscanf @1275
+_o___stdio_common_vswscanf=__stdio_common_vswscanf @1276
+_o___stdio_common_vsscanf=__stdio_common_vsscanf @1277
+_o___stdio_common_vsprintf=__stdio_common_vsprintf @1278
 _msize @1212
 _aligned_malloc @1213
 _aligned_offset_malloc @1214

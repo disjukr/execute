@@ -106,6 +106,7 @@ typedef struct {
 #include "wine-ucrt-path.inc"
 #include "ucrtbase-locale.h"
 #include "ucrtbase-printf.h"
+#include "ucrtbase-scanf.h"
 #include "ucrtbase-time.h"
 #include "ucrtbase-file.h"
 

@@ -34,6 +34,11 @@ __declspec(dllimport) short __cdecl _o__dsign(double);
 __declspec(dllimport) void *__cdecl _o_realloc(void *,size_t);
 __declspec(dllimport) double __cdecl _o_pow(double,double);
 __declspec(dllimport) int *__cdecl __sys_nerr(void);
+__declspec(dllimport) _invalid_parameter_handler __cdecl
+    _set_thread_local_invalid_parameter_handler(_invalid_parameter_handler);
+typedef int (__cdecl *scan_w_fn)(UINT64,const WCHAR *,size_t,const WCHAR *,_locale_t,va_list);
+__declspec(dllimport) int __cdecl _o___stdio_common_vswscanf(UINT64,const WCHAR *,size_t,const WCHAR *,_locale_t,va_list);
+__declspec(dllimport) int __cdecl _o___stdio_common_vsscanf(UINT64,const char *,size_t,const char *,_locale_t,va_list);
 __declspec(dllimport) void __cdecl _o_qsort(void *,size_t,size_t,int (__cdecl *)(const void *,const void *));
 __declspec(dllimport) WCHAR *__cdecl _W_Getdays(void);
 __declspec(dllimport) char *__cdecl _Getmonths(void);
@@ -104,6 +109,59 @@ static void test_icu_text_environment(void)
     CHECK(parts.quot==-3 && parts.rem==-2,99);
 }
 
+static int scan_wide(scan_w_fn scan,UINT64 options,const WCHAR *input,size_t limit,const WCHAR *format,...)
+{
+    va_list args;
+    va_start(args,format);
+    int result=scan(options,input,limit,format,NULL,args);
+    va_end(args);
+    return result;
+}
+
+static int scan_narrow(const char *input,size_t limit,const char *format,...)
+{
+    va_list args;
+    va_start(args,format);
+    int result=_o___stdio_common_vsscanf(0,input,limit,format,NULL,args);
+    va_end(args);
+    return result;
+}
+
+static unsigned invalid_count;
+static void invalid_scan(const WCHAR *expression,const WCHAR *function,const WCHAR *file,unsigned line,uintptr_t reserved)
+{
+    ++invalid_count;
+}
+
+static void test_scans(void)
+{
+    const WCHAR bounded[]={'4','2',' ','a','b','c','x'};
+    WCHAR wide[5]={0};
+    int number=0;
+    CHECK(scan_wide(__stdio_common_vswscanf,2,bounded,6,L"%d %[a-z]",&number,wide)==2 &&
+        number==42 && wide[0]=='a' && wide[2]=='c' && !wide[3],100);
+    char narrow[6]={0};
+    CHECK(scan_wide(__stdio_common_vswscanf,0,L"AB",2,L"%[AB]",narrow)==1 &&
+        narrow[0]=='A' && narrow[1]=='B' && !narrow[2],101);
+    CHECK(scan_wide(__stdio_common_vswscanf,0,L"AB",2,L"%s",narrow)==1 &&
+        narrow[0]=='A' && narrow[1]=='B' && !narrow[2],102);
+    CHECK(scan_wide(__stdio_common_vswscanf,2,L"\u03b2\u6f22",2,L"%s",wide)==1 &&
+        wide[0]==0x03b2 && wide[1]==0x6f22 && !wide[2],103);
+    wide[0]='x'; wide[1]='x';
+    CHECK(scan_wide(_o___stdio_common_vswscanf,3,L"AB",2,L"%s",wide,1)==0 && !wide[0] && wide[1]=='x',104);
+    wide[0]='x';
+    _invalid_parameter_handler previous=_set_thread_local_invalid_parameter_handler(invalid_scan);
+    CHECK(scan_wide(_o___stdio_common_vswscanf,3,L"AB",2,L"%s",wide,0)==0 &&
+        wide[0]=='x' && invalid_count==1 && *_errno()==EINVAL,105);
+    _set_thread_local_invalid_parameter_handler(previous);
+    const WCHAR fixed[]={'2','.','5','0','x'};
+    double decimal;
+    CHECK(scan_wide(__stdio_common_vswscanf,0,fixed,3,L"%lf",&decimal)==1 && decimal==2.5,106);
+    const char bytes[]={'a','b',' ','1','2','x'};
+    CHECK(scan_narrow(bytes,5,"%[a-z] %d",narrow,&number)==2 && !narrow[2] && number==12,107);
+    CHECK(scan_narrow("7",1,"%d%",&number)==1 && number==7 && scan_narrow("A",1,"%[",narrow)==0,108);
+}
+
 void WINAPI start(void)
 {
     if (GetCommandLineW()[0]=='W') {
@@ -113,6 +171,7 @@ void WINAPI start(void)
     test_icu_crt();
     test_icu_math();
     test_icu_text_environment();
+    test_scans();
     CHECK(isalnum('a') && isalnum('7') && !isalnum('.') && !isalnum(0xe9),10);
     CHECK(isupper('A') && !isupper('a') && islower('a') && !islower('A'),11);
     CHECK(iswalnum(0xe9) && iswxdigit('B') && !iswxdigit('Y'),12);
