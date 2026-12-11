@@ -693,8 +693,14 @@ EXPORT("changeWaitableTimer") unsigned change_waitable_timer(unsigned tid,unsign
 {
     current=get_ptid_entry(tid);
     if (!current) return STATUS_INVALID_CID;
-    if (!cancel && (period>INT_MAX || expire<=INT64_MIN+monotonic_time+(int64_t)period*10000))
-        return STATUS_INVALID_PARAMETER;
+    if (!cancel && period>INT_MAX) return STATUS_INVALID_PARAMETER;
+    if (!cancel && expire<0) {
+        /* Wine stores relative timers as negative absolute monotonic ticks.
+         * Keep that timestamp representable, including the scheduler's
+         * millisecond rounding and the next tick of a periodic timer. */
+        int64_t earliest=monotonic_time-INT64_MAX+9999+(int64_t)period*10000;
+        if (expire<earliest) expire=earliest;
+    }
     clear_error();
     struct waitable_timer *timer=(struct waitable_timer *)get_handle_obj(current->process,handle,TIMER_MODIFY_STATE,&timer_ops);
     if (!timer) return get_error();
