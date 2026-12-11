@@ -4,6 +4,8 @@
 #include <stdarg.h>
 #include <time.h>
 #include <math.h>
+#include <stdlib.h>
+#include <wchar.h>
 #undef iswalnum
 #undef iswxdigit
 #define CHECK(x, n) do { if (!(x)) ExitProcess(n); } while (0)
@@ -13,7 +15,6 @@ __declspec(dllimport) int __cdecl ___mb_cur_max_func(void),___lc_collate_cp_func
 __declspec(dllimport) const WORD *__cdecl __pctype_func(void);
 __declspec(dllimport) WCHAR **__cdecl ___lc_locale_name_func(void);
 __declspec(dllimport) void __cdecl _lock_locales(void),_unlock_locales(void);
-__declspec(dllimport) WCHAR __cdecl btowc(int);
 
 
 __declspec(dllimport) int *__cdecl _errno(void);
@@ -26,6 +27,11 @@ __declspec(dllimport) void *__cdecl _o__realloc_base(void *,size_t);
 __declspec(dllimport) void __cdecl _o__free_base(void *);
 __declspec(dllimport) int __cdecl __uncaught_exceptions(void);
 __declspec(dllimport) void *__cdecl __AdjustPointer(void *,const int *);
+__declspec(dllimport) int __cdecl _o_atoi(const char *);
+__declspec(dllimport) long __cdecl _o_strtol(const char *,char **,int);
+__declspec(dllimport) short __cdecl _o__dsign(double);
+__declspec(dllimport) void *__cdecl _o_realloc(void *,size_t);
+__declspec(dllimport) void __cdecl _o_qsort(void *,size_t,size_t,int (__cdecl *)(const void *,const void *));
 __declspec(dllimport) WCHAR *__cdecl _W_Getdays(void);
 __declspec(dllimport) char *__cdecl _Getmonths(void);
 __declspec(dllimport) void *__cdecl _Gettnames(void);
@@ -39,12 +45,41 @@ static int format(char *buf,size_t length,const char *pattern,...)
     va_end(arg);
     return result;
 }
+static int compare(const void *a,const void *b)
+{
+    return *(const int *)a-*(const int *)b;
+}
+
+static void test_icu_crt(void)
+{
+    char *end,text[9]="=";
+    CHECK(_o_atoi(" -21x")==-21 && _o_strtol("  -0x2fg",&end,0)==-47 && *end=='g',80);
+    CHECK(strtoul("4294967296!",&end,10)==0xffffffffUL && *end=='!' && *_errno()==34,81);
+    CHECK(strncpy(text+1,"baab",6)==text+1 && text[6]==0 && strrchr(text,'b')==text+4 &&
+        strcat(text,"z")==text && text[5]=='z' && !text[6],82);
+    WCHAR *last;
+    CHECK(wcstod(L" -0x1.8p2x",&last)==-6.0 && *last=='x' &&
+        wcstof(L" 2.5y",&last)==2.5f && *last=='y',83);
+    CHECK(wcstoul(L"4294967296x",&last,10)==0xffffffffUL && *last=='x' && *_errno()==34 &&
+        wcstoull(L"0x100000000z",&last,0)==0x100000000ULL && *last=='z',84);
+    int values[]={3,1,2};
+    _o_qsort(values,3,sizeof(int),compare);
+    CHECK(values[0]==1 && values[1]==2 && values[2]==3 && _o__dsign(-0.0)!=0 && !_o__dsign(0.0),85);
+    char *memory=_o_realloc(NULL,8);
+    CHECK(memory,86);
+    memory[0]='A';
+    memory=_o_realloc(memory,16);
+    CHECK(memory && memory[0]=='A',87);
+    _o__free_base(memory);
+}
+
 void WINAPI start(void)
 {
     if (GetCommandLineW()[0]=='W') {
         _invoke_watson(NULL,NULL,NULL,0,0);
         ExitProcess(61);
     }
+    test_icu_crt();
     CHECK(isalnum('a') && isalnum('7') && !isalnum('.') && !isalnum(0xe9),10);
     CHECK(isupper('A') && !isupper('a') && islower('a') && !islower('A'),11);
     CHECK(iswalnum(0xe9) && iswxdigit('B') && !iswxdigit('Y'),12);

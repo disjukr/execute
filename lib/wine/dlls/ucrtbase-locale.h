@@ -29,12 +29,19 @@
 #define _strnicmp_l crt_strnicmp_l
 #define _strtoi64_l crt_strtoi64_l
 #define _strtoui64_l crt_strtoui64_l
+#define _strtol_l crt_strtol_l
+#define _strtoul_l crt_strtoul_l
 #define _wcstoi64_l crt_wcstoi64_l
 #define _wcstol_l crt_wcstol_l
+#define _wcstoui64_l crt_wcstoui64_l
+#define _wcstoul_l crt_wcstoul_l
+#define _wcstod_l crt_wcstod_l
+#define _wcstof_l crt_wcstof_l
 #define _wtol_l crt_wtol_l
 #define _strtod_l crt_strtod_l
 #define _strtof_l crt_strtof_l
 #define _atol_l crt_atol_l
+#define _atoi_l crt_atoi_l
 #define _locale_t execute_crt_locale
 #define pthreadlocinfo execute_crt_locinfo_ptr
 #define I64_MAX INT64_MAX
@@ -93,6 +100,11 @@ static CRITICAL_SECTION crt_locale_lock={.LockCount=-1};
 #undef EOF
 #undef _lock
 #undef _unlock
+
+int CDECL atoi(const char *string)
+{
+    return _atoi_l(string,NULL);
+}
 
 char *CDECL setlocale(int category,const char *locale)
 {
