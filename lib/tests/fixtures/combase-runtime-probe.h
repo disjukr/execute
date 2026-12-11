@@ -62,6 +62,16 @@ static void check_free_threaded_marshaler(HMODULE com)
         unmarshaled != object || IUnknown_Release(unmarshaled) != 2)
         ExitProcess(193);
     IStream_Release(stream);
+    HRESULT (WINAPI *pack)(REFIID,IUnknown *,IStream **) =
+        (void *)required(com,"CoMarshalInterThreadInterfaceInStream");
+    HRESULT (WINAPI *unpack)(IStream *,REFIID,void **) =
+        (void *)required(com,"CoGetInterfaceAndReleaseStream");
+    stream=NULL;
+    unmarshaled=NULL;
+    if (unpack(NULL,&unknown_iid,(void **)&unmarshaled)!=E_INVALIDARG ||
+        pack(&unknown_iid,object,&stream)!=S_OK || !stream || IStream_AddRef(stream)!=2 ||
+        unpack(stream,&unknown_iid,(void **)&unmarshaled)!=S_OK || unmarshaled!=object ||
+        IStream_Release(stream)!=0 || IUnknown_Release(unmarshaled)!=2) ExitProcess(194);
     if (IMarshal_Release(marshal) != 1 || IUnknown_Release(object) != 0) ExitProcess(194);
 }
 

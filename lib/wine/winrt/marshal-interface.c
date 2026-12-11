@@ -115,3 +115,6 @@ HRESULT WINAPI CoUnmarshalInterface(IStream *stream,REFIID requested,void **out)
     IUnknown_Release(object);
     return status;
 }
+
+#define TRACE(...) ((void)0)
+#include "wine-marshal-stream.inc"
