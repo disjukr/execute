@@ -80,6 +80,7 @@ typedef struct { int this_offset,vbase_descr,vbase_offset; } this_ptr_offsets;
 #include "ucrtbase-runtime.h"
 #include "wine-ucrt-error-text.inc"
 #include "wine-ucrt-div.inc"
+#include "wine-ucrt-fpclass.inc"
 
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 static BOOL crt_random(void *output,ULONG bytes)

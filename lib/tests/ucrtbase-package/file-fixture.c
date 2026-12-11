@@ -8,6 +8,8 @@
 extern int __cdecl _get_stream_buffer_pointers(FILE *,char ***,char ***,int **);
 __declspec(dllimport) int __cdecl _o__wrename(const WCHAR *,const WCHAR *);
 __declspec(dllimport) int __cdecl _o__wrmdir(const WCHAR *);
+__declspec(dllimport) int __cdecl _o__fileno(FILE *);
+__declspec(dllimport) intptr_t __cdecl _o__get_osfhandle(int);
 static int emit(FILE *file,const char *format,...)
 {
     va_list args;
@@ -71,6 +73,10 @@ void WINAPI start(void)
 {
     FILE *stream=_wfsopen(L"C:\\Fixture\\data.bin",L"wb+",_SH_DENYNO);
     CHECK(stream,10);
+    const int fd=_o__fileno(stream);
+    FILE_STANDARD_INFO descriptor_info;
+    CHECK(fd>=3 && GetFileInformationByHandleEx((HANDLE)_o__get_osfhandle(fd),
+          FileStandardInfo,&descriptor_info,sizeof(descriptor_info)) && descriptor_info.EndOfFile.QuadPart==0,44);
     char staging[8]; char **base,**cursor; int *count;
     _lock_file(stream);
     CHECK(setvbuf(stream,staging,_IOFBF,sizeof(staging))==0 &&
@@ -87,6 +93,7 @@ void WINAPI start(void)
     CHECK(!fsetpos(stream,&position) && fgetwc(stream)==0x03b1 && ungetwc(0x03b3,stream)==0x03b3 &&
           fgetwc(stream)==0x03b3 && fgetwc(stream)==0x03b2,18);
     CHECK(!fclose(stream),19);
+    CHECK(_o__get_osfhandle(fd)==-1 && *_errno()==EBADF,45);
 
     stream=_fsopen("C:\\Fixture\\data.bin","rb",_SH_DENYNO);
     char copied[6]={0};
@@ -95,7 +102,9 @@ void WINAPI start(void)
     HANDLE raw=CreateFileW(L"C:\\Fixture\\data.bin",GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
     CHECK(raw!=INVALID_HANDLE_VALUE && SetStdHandle(STD_INPUT_HANDLE,raw),22);
     stream=__acrt_iob_func(0);
+    CHECK(_o__fileno(stream)==0 && (HANDLE)_o__get_osfhandle(0)==raw,46);
     CHECK(stream && stream==__acrt_iob_func(0) && fgetc(stream)=='a' && !fclose(stream),23);
+    CHECK(_o__fileno(stream)==-1 && _o__get_osfhandle(0)==-1 && *_errno()==EBADF,47);
     CHECK(_o__wrename(L"C:\\Fixture\\data.bin",L"C:\\Fixture\\occupied.bin")==-1 && *_errno()==EEXIST,24);
     CHECK(!_o__wrename(L"C:\\Fixture\\data.bin",L"C:\\Fixture\\renamed.bin"),25);
     CHECK(_o__wrename(L"C:\\Fixture\\data.bin",L"C:\\Fixture\\unused.bin")==-1 && *_errno()==ENOENT,26);

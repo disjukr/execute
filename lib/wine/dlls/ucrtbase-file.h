@@ -27,6 +27,7 @@ enum { crt_can_read=1, crt_can_write=2, crt_file_eof=8, crt_file_error=16 };
 enum { crt_idle, crt_reading, crt_writing };
 static CRITICAL_SECTION crt_file_list_lock={.LockCount=-1};
 static compact_file *crt_files;
+static unsigned crt_next_fd=3;
 static compact_file crt_standard[3]={
     {._file=0,.lock={.LockCount=-1},.mode=crt_can_read,.standard=TRUE},
     {._file=1,.lock={.LockCount=-1},.mode=crt_can_write,.standard=TRUE},
@@ -143,6 +144,39 @@ static BOOL crt_file_buffer(compact_file *file)
 compact_file *CDECL __acrt_iob_func(unsigned index)
 {
     return index<ARRAY_SIZE(crt_standard) ? &crt_standard[index] : NULL;
+}
+
+int CDECL _fileno(compact_file *file)
+{
+    if (!MSVCRT_CHECK_PMT(file)) return -1;
+    EnterCriticalSection(&file->lock);
+    int fd=file->_file;
+    LeaveCriticalSection(&file->lock);
+    return fd;
+}
+
+intptr_t CDECL _get_osfhandle(int fd)
+{
+    HANDLE handle=NULL;
+    if (fd>=0 && (unsigned)fd<ARRAY_SIZE(crt_standard)) {
+        compact_file *file=&crt_standard[fd];
+        EnterCriticalSection(&file->lock);
+        handle=crt_file_handle(file);
+        LeaveCriticalSection(&file->lock);
+    } else if (fd>=0) {
+        EnterCriticalSection(&crt_file_list_lock);
+        for (compact_file *file=crt_files;file;file=file->next) {
+            if (file->_file!=fd) continue;
+            handle=file->handle;
+            break;
+        }
+        LeaveCriticalSection(&crt_file_list_lock);
+    }
+    if (!handle || handle==INVALID_HANDLE_VALUE) {
+        *_errno()=EBADF;
+        return (intptr_t)INVALID_HANDLE_VALUE;
+    }
+    return (intptr_t)handle;
 }
 
 void CDECL _lock_file(compact_file *file)
@@ -443,6 +477,14 @@ compact_file *CDECL _wfsopen(const WCHAR *filename,const WCHAR *mode,int share)
         return NULL;
     }
     EnterCriticalSection(&crt_file_list_lock);
+    if (crt_next_fd>INT_MAX) {
+        LeaveCriticalSection(&crt_file_list_lock);
+        CloseHandle(file->handle);
+        free(file);
+        *_errno()=EMFILE;
+        return NULL;
+    }
+    file->_file=(int)crt_next_fd++;
     file->next=crt_files;
     crt_files=file;
     LeaveCriticalSection(&crt_file_list_lock);

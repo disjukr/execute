@@ -38,6 +38,11 @@ __declspec(dllimport) double __cdecl _o_pow(double,double);
 __declspec(dllimport) double __cdecl _o_acos(double),_o_ceil(double),_o_cos(double),_o_exp(double);
 __declspec(dllimport) double __cdecl _o_floor(double),_o_fmod(double,double),_o_modf(double,double *);
 __declspec(dllimport) double __cdecl _o_sin(double),_o_tan(double);
+__declspec(dllimport) double __cdecl _o_cosh(double),_o_exp2(double),_o_fabs(double);
+__declspec(dllimport) double __cdecl _o_log10(double),_o_log2(double),_o_sinh(double),_o_tanh(double);
+__declspec(dllimport) int __cdecl _o_isprint(int),_o__fpclass(double);
+__declspec(dllimport) int __cdecl _o__splitpath_s(const char *,char *,size_t,char *,size_t,char *,size_t,char *,size_t);
+__declspec(dllimport) int __cdecl _o_mbstowcs_s(size_t *,wchar_t *,size_t,const char *,size_t);
 __declspec(dllimport) float __cdecl _o_floorf(float),_o_powf(float,float),_o_roundf(float),_o_sqrtf(float);
 __declspec(dllimport) int __cdecl _o_strcpy_s(char *,size_t,const char *);
 __declspec(dllimport) float __cdecl _o_log10f(float);
@@ -231,6 +236,26 @@ static void test_xaml_math(void)
     CHECK(tanf(0.5f)>0.546f && tanf(0.5f)<0.547f && atan2f(1,1)>0.785f && atan2f(1,1)<0.786f,127);
     CHECK(floor(-1.5)==-2 && ceil(-1.5)==-1 && powf(2.0f,-3.0f)==0.125f && sqrtf(81)==9,128);
     CHECK(exp(1)>2.718 && exp(1)<2.719 && _o_log10f(100.0f)==2.0f,129);
+    CHECK(_o_exp2(-3)==0.125 && _o_fabs(-1.5)==1.5 && _o_log10(1000)==3 &&
+        _o_log2(32)==5 && _o_cosh(0)==1 && _o_sinh(0)==0 && _o_tanh(0)==0,139);
+    CHECK(_o_cosh(1)>1.543 && _o_cosh(1)<1.544 && _o_sinh(-1)<-1.175 && _o_sinh(-1)>-1.176 &&
+        _o_tanh(1)>0.761 && _o_tanh(1)<0.762,140);
+    CHECK(_o_isprint(' ') && _o_isprint('!') && !_o_isprint('\t') && !_o_isprint(0xe9) &&
+        _o__fpclass(-0.0)==0x20 && _o__fpclass(0.0)==0x40 && _o__fpclass(-1.0)==8 &&
+        _o__fpclass(1.0)==0x100,141);
+    char drive[4], directory[8], name[8], extension[6];
+    CHECK(!_o__splitpath_s("D:\\dir\\test.txt",drive,sizeof(drive),directory,sizeof(directory),
+        name,sizeof(name),extension,sizeof(extension)) && drive[0]=='D' && drive[1]==':' && !drive[2] &&
+        directory[4]=='\\' && !directory[5] && name[3]=='t' && !name[4] && extension[3]=='t' && !extension[4],142);
+    CHECK(_o__splitpath_s("D:\\dir\\test.txt",drive,1,directory,sizeof(directory),
+        name,sizeof(name),extension,sizeof(extension))==34 && !drive[0] && !directory[0] && !name[0] && !extension[0],143);
+    wchar_t converted[4];
+    size_t converted_count=0;
+    CHECK(!_o_mbstowcs_s(&converted_count,NULL,0,"\xe9!",2) && converted_count==3 &&
+        !_o_mbstowcs_s(&converted_count,converted,4,"\xe9!",2) &&
+        converted_count==3 && converted[0]==0xe9 && converted[1]==L'!' && !converted[2],144);
+    CHECK(_o_mbstowcs_s(&converted_count,converted,2,"abc",(size_t)-1)==80 &&
+        converted_count==2 && converted[0]==L'a' && !converted[1],145);
 }
 
 void WINAPI start(void)

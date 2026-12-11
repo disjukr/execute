@@ -58,6 +58,8 @@ typedef struct {
 #define _strtof_l crt_strtof_l
 #define _atol_l crt_atol_l
 #define _atoi_l crt_atoi_l
+#define _mbstowcs_l crt_mbstowcs_l
+#define _mbstowcs_s_l crt_mbstowcs_s_l
 #define _locale_t execute_crt_locale
 #define pthreadlocinfo execute_crt_locinfo_ptr
 #define I64_MAX INT64_MAX
