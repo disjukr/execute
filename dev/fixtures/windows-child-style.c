@@ -26,12 +26,12 @@ static LRESULT CALLBACK window_proc(HWND hwnd,UINT message,WPARAM wparam,LPARAM 
     return DefWindowProcW(hwnd,message,wparam,lparam);
 }
 
-static BOOL child_geometry(HWND child,HWND parent,INT x,INT y,INT width,INT height)
+static BOOL child_geometry(HWND child,HWND parent,INT x,INT y,INT width,INT height,BOOL visible)
 {
     POINT screen={x,y};
     RECT client,window;
     return ClientToScreen(parent,&screen) && GetParent(child)==parent &&
-        !IsWindowVisible(child) && !(GetWindowLongW(child,GWL_STYLE)&WS_VISIBLE) &&
+        !IsWindowVisible(child) && !!(GetWindowLongW(child,GWL_STYLE)&WS_VISIBLE)==visible &&
         GetClientRect(child,&client) && !client.left && !client.top &&
         client.right==width && client.bottom==height &&
         GetWindowRect(child,&window) && window.left==screen.x && window.top==screen.y &&
@@ -46,19 +46,32 @@ static void check_hidden_position(HWND child,HWND parent,HWND sibling)
     SetLastError(0);
     if (!SetWindowPos(child,HWND_BOTTOM,0,0,0,0,SWP_HIDEWINDOW))
         ExitProcess(0x30000|GetLastError());
-    if (!child_geometry(child,parent,0,0,0,0) ||
+    if (!child_geometry(child,parent,0,0,0,0,FALSE) ||
         GetWindow(parent,GW_CHILD)!=sibling || GetWindow(sibling,GW_HWNDNEXT)!=child ||
         GetWindow(child,GW_HWNDPREV)!=sibling || GetWindow(child,GW_HWNDNEXT))
         ExitProcess(10);
 
     SetLastError(0);
     if (!MoveWindow(child,2,3,12,14,FALSE)) ExitProcess(0x40000|GetLastError());
-    if (!child_geometry(child,parent,2,3,12,14) ||
+    if (!child_geometry(child,parent,2,3,12,14,FALSE) ||
         GetWindow(parent,GW_CHILD)!=sibling || GetWindow(sibling,GW_HWNDNEXT)!=child ||
         GetWindow(child,GW_HWNDPREV)!=sibling || GetWindow(child,GW_HWNDNEXT))
         ExitProcess(11);
+
+    RECT client;
+    if (!GetClientRect(child,&client) ||
+        !SetWindowPos(child,NULL,0,0,client.right,client.bottom,
+                      SWP_NOZORDER|SWP_NOACTIVATE|SWP_SHOWWINDOW|SWP_NOCOPYBITS) ||
+        !child_geometry(child,parent,0,0,12,14,TRUE) ||
+        GetWindow(parent,GW_CHILD)!=sibling || GetWindow(sibling,GW_HWNDNEXT)!=child ||
+        GetWindow(child,GW_HWNDPREV)!=sibling)
+        ExitProcess(14);
+    if (!SetWindowPos(child,HWND_BOTTOM,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_HIDEWINDOW) ||
+        !child_geometry(child,parent,0,0,12,14,FALSE))
+        ExitProcess(15);
+
     if (!SetWindowPos(child,HWND_BOTTOM,-4,6,10,12,SWP_HIDEWINDOW) ||
-        !child_geometry(child,parent,-4,6,10,12) ||
+        !child_geometry(child,parent,-4,6,10,12,FALSE) ||
         GetWindow(sibling,GW_HWNDNEXT)!=child || GetWindow(child,GW_HWNDPREV)!=sibling)
         ExitProcess(13);
 }
