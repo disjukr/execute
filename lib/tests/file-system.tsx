@@ -23,6 +23,8 @@ const fileSystem = {
   createDirectory: storage.createDirectory,
   deleteFile: storage.deleteFile,
   moveFile: storage.moveFile,
+  createFileLink: storage.createFileLink,
+  resolveFileLink: storage.resolveFileLink,
   removeDirectory: storage.removeDirectory,
   stat: storage.stat,
   diskSpace(path: string) {

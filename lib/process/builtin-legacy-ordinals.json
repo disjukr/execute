@@ -249,7 +249,9 @@
     ["DeviceIoControl","kernelbase.DeviceIoControl"],
     ["GetFileType","kernelbase.GetFileType"],
     ["FlushFileBuffers","kernelbase.FlushFileBuffers"],
-    ["GetTempPathW","kernelbase.GetTempPathW"]
+    ["GetTempPathW","kernelbase.GetTempPathW"],
+    ["CreateSymbolicLinkW","kernelbase.CreateSymbolicLinkW"],
+    ["GetCommandLineA","kernelbase.GetCommandLineA"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

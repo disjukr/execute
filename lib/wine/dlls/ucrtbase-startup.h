@@ -35,23 +35,9 @@ static char *narrow_environment(void)
     return narrow;
 }
 
-static char *narrow_command(void)
-{
-    static char *command;
-    EnterCriticalSection(&startup_lock);
-    if (!command)
-    {
-        const WCHAR *wide = GetCommandLineW();
-        if (wide) command = narrow_copy(wide, wcslen(wide) + 1);
-    }
-    LeaveCriticalSection(&startup_lock);
-    return command;
-}
-
 #undef GetEnvironmentStringsA
 #define GetEnvironmentStringsA narrow_environment
 #define FreeEnvironmentStringsA free
-#define GetCommandLineA narrow_command
 #include "wine-ucrt-env.inc"
 
 int CDECL _initialize_narrow_environment(void)
@@ -125,4 +111,3 @@ int CDECL _configure_narrow_argv(int mode)
 
 #undef GetEnvironmentStringsA
 #undef FreeEnvironmentStringsA
-#undef GetCommandLineA

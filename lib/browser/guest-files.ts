@@ -8,6 +8,7 @@ type Request =
   | { op: "fileMove"; source: string; destination: string; replaceExisting: boolean }
   | { op: "fileHandleStat"; handle: number; buffer: SharedArrayBuffer }
   | { op: "fileFlush"; handle: number }
+  | { op: "fileLink"; path: string; target: string }
   | {
       op: "fileOpen";
       path: string;
@@ -128,12 +129,26 @@ export function guestFiles(fs: ExecuteFileSystem) {
 
   async function request(pid: number, q: Request): Promise<Reply> {
     if (q.op==="fileMove") return moveFile(pid,q);
+    if (q.op==="fileLink") {
+      if (!fs.createFileLink || !fs.resolveFileLink) return {status:50};
+      return schedule([q.path.toLowerCase()],async ()=>{
+        if (disposed || exited.has(pid)) return {status:INVALID_HANDLE};
+        const result=fs.createFileLink!(q.path,q.target);
+        return {status:result==="created" ? 0 : result==="exists" ? ALREADY_EXISTS :
+          result==="missingParent" ? 3 : ACCESS_DENIED};
+      });
+    }
     const byPath = q.op === "fileOpen" || q.op === "fileCreateDirectory" || q.op === "fileDiskSpace" ||
       q.op === "fileDelete" || q.op === "fileRemoveDirectory";
     const file = byPath ? undefined : handles.get(q.handle);
     if (!byPath && file?.pid !== pid)
       return { status: INVALID_HANDLE };
-    const path = byPath ? q.path : file!.path;
+    let path = byPath ? q.path : file!.path;
+    if (q.op==="fileOpen" && fs.resolveFileLink) {
+      try { path=fs.resolveFileLink(path); }
+      catch { return {status:1921}; } // ERROR_CANT_RESOLVE_FILENAME
+      if (q.mode===CREATE_NEW && path.toLowerCase()!==q.path.toLowerCase()) return {status:FILE_EXISTS};
+    }
     const key = path.toLowerCase();
     return schedule([key],async (): Promise<Reply> => {
         const state=volume.get(key)!;
@@ -170,6 +185,9 @@ export function guestFiles(fs: ExecuteFileSystem) {
             result==="notEmpty" ? 145 : result==="notDirectory" ? 267 : ACCESS_DENIED};
         }
         if (q.op === "fileOpen") {
+          // A queued link change must never open a different file using the
+          // previous target's sharing state.
+          if (fs.resolveFileLink && fs.resolveFileLink(q.path).toLowerCase()!==key) return {status:1237};
           const read = !!(
             q.access &
             (GENERIC_READ | GENERIC_ALL | FILE_READ_DATA)

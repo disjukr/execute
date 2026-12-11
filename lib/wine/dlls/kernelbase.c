@@ -188,6 +188,27 @@ BOOL WINAPI GetFileInformationByHandle(HANDLE file,BY_HANDLE_FILE_INFORMATION *i
     return !status;
 }
 
+BOOLEAN WINAPI CreateSymbolicLinkW(LPCWSTR link,LPCWSTR target,DWORD flags)
+{
+    if (!link || !*link || !target || !*target || (flags&~3u)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (flags&SYMBOLIC_LINK_FLAG_DIRECTORY) { SetLastError(ERROR_NOT_SUPPORTED); return FALSE; }
+    WCHAR paths[2][MAX_PATH];
+    DWORD length=GetFullPathNameW(link,MAX_PATH,paths[0],NULL);
+    if (!length) return FALSE;
+    if (length>=MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return FALSE; }
+    /* A relative target belongs to the link directory, even after a rename. */
+    unsigned i=0;
+    while (i<MAX_PATH && target[i]) { paths[1][i]=target[i]; ++i; }
+    if (i==MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return FALSE; }
+    paths[1][i]=0;
+    DWORD status=GuiRequest(NULL,GUI_FILE_LINK,0,(unsigned *)paths);
+    if (status) SetLastError(status);
+    return !status;
+}
+
 DWORD WINAPI GetFileType(HANDLE file)
 {
     FILE_STANDARD_INFO info;
@@ -878,6 +899,28 @@ int WINAPI WideCharToMultiByte(UINT cp,DWORD flags,LPCWCH src,int len,LPSTR dst,
     if ((unsigned)capacity<need) { resource_error(ERROR_INSUFFICIENT_BUFFER); return 0; }
     if (used) *used=FALSE;
     return cp_wcstombs(&info,dst,capacity,src,len);
+}
+
+LPSTR WINAPI GetCommandLineA(void)
+{
+    /* Wine retains command_lineA for the lifetime of the process. Construct
+     * it on demand after the guest PEB and ANSI code page are available. */
+    static void *volatile command;
+    char *existing=InterlockedCompareExchangePointer(&command,NULL,NULL);
+    if (existing) return existing;
+    const WCHAR *wide=GetCommandLineW();
+    int size=WideCharToMultiByte(CP_ACP,0,wide,-1,NULL,0,NULL,NULL);
+    if (!size) return NULL;
+    char *copy=HeapAlloc(GetProcessHeap(),0,size);
+    if (!copy) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return NULL; }
+    if (!WideCharToMultiByte(CP_ACP,0,wide,-1,copy,size,NULL,NULL)) {
+        HeapFree(GetProcessHeap(),0,copy);
+        return NULL;
+    }
+    existing=InterlockedCompareExchangePointer(&command,copy,NULL);
+    if (!existing) return copy;
+    HeapFree(GetProcessHeap(),0,copy);
+    return existing;
 }
 
 /* Adapt Wine kernelbase/memory.c and kernel32/heap.c's shared heap and

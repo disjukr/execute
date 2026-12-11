@@ -164,6 +164,18 @@ static const char *update(void)
     if (f==INVALID_HANDLE_VALUE || !handle_info(f,&metadata) || metadata.nFileIndexLow!=copy_info.nFileIndexLow ||
         !CloseHandle(f) || !remove_file(moved_path) || !remove_dir(L"Writer-moved"))
         return "Moved content identity failed";
+    BOOLEAN (WINAPI *symlink)(LPCWSTR,LPCWSTR,DWORD)=(void *)GetProcAddress(kernel32,"CreateSymbolicLinkW");
+    const WCHAR alias[]=L"Writer-cache\\sample-link";
+    if (!symlink || !mkdir_guest(L"Writer-cache",NULL) || !symlink(alias,L"..\\kernel-file-probe.tmp",0) ||
+        symlink(alias,L"missing",0) || GetLastError()!=ERROR_ALREADY_EXISTS) return "Link creation failed";
+    HANDLE linked=CreateFileW(alias,GENERIC_READ,0,NULL,OPEN_EXISTING,0,NULL);
+    BYTE probe[4];
+    if (linked==INVALID_HANDLE_VALUE || !ReadFile(linked,probe,sizeof(probe),&count,NULL) ||
+        count!=4 || probe[0]!=data[0] || probe[1]!=data[1] ||
+        CreateFileW(L"kernel-file-probe.tmp",GENERIC_READ,0,NULL,OPEN_EXISTING,0,NULL)!=INVALID_HANDLE_VALUE ||
+        GetLastError()!=ERROR_SHARING_VIOLATION || !CloseHandle(linked) || !remove_file(alias) ||
+        !remove_dir(L"Writer-cache"))
+        return "Link resolution failed";
     HANDLE search=find_file ? find_file(L"kernel-file-probe.tmp",&found) : INVALID_HANDLE_VALUE;
     if (!find_next || !find_close || search==INVALID_HANDLE_VALUE || found.cFileName[0]!=L'k' ||
         found.nFileSizeHigh || found.nFileSizeLow!=4 || find_next(search,&found) ||

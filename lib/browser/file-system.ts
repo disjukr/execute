@@ -52,6 +52,10 @@ export interface ExecuteFileSystem {
   /** Atomically rename one regular file on the same guest volume. */
   moveFile?(source: string, destination: string, replaceExisting: boolean):
     ExecuteMoveFileResult | Promise<ExecuteMoveFileResult>;
+  /** Create a file link inside the guest volume. Relative targets use the link's directory. */
+  createFileLink?(path: string, target: string): "created" | "exists" | "missingParent" | "denied";
+  /** Resolve a file link before opening it, so sharing and writes use the target identity. */
+  resolveFileLink?(path: string): string;
   /** Create one directory atomically. Its parent must already exist. */
   createDirectory?(path: string): "created" | "exists" | "missingParent" |
     Promise<"created" | "exists" | "missingParent">;
@@ -79,13 +83,27 @@ type ExecuteRemoveDirectoryResult = "removed" | "missing" | "notEmpty" | "notDir
 
 export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
   const files = new Map<string, FileContents>();
+  const links = new Map<string, string>();
   const directories = new Set<string>();
   const key = (path: string) => windowsPath(path).toLowerCase();
+  function resolveFileLink(path: string) {
+    let name=key(path);
+    if (!links.has(name)) return windowsPath(path);
+    const seen=new Set<string>();
+    while (links.has(name)) {
+      if (seen.has(name) || seen.size>=32) throw Error("Unresolvable guest file link");
+      seen.add(name);
+      const parent=name.slice(0,Math.max(3,name.lastIndexOf("\\")));
+      name=windowsPath(links.get(name)!,parent).toLowerCase();
+    }
+    return windowsPath(name);
+  }
   function store(path: string, contents: FileContents) {
-    const name = key(path);
+    const name = key(resolveFileLink(path));
     if (name.length === 3 || directories.has(name)) throw Error("Path is a directory");
     for (let i = 3; i < name.length; i++) {
-      if (name[i] === "\\" && files.has(name.slice(0, i))) throw Error("Parent is a file");
+      if (name[i] === "\\" && (files.has(name.slice(0, i)) || links.has(name.slice(0, i))))
+        throw Error("Parent is a file");
     }
     directories.add(name.slice(0, 3));
     for (let i = 3; i < name.length; i++)
@@ -94,14 +112,24 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
   }
   for (const [path, contents] of Object.entries(initial)) store(path, contents);
   return {
+    resolveFileLink,
+    createFileLink(path: string, target: string): "created" | "exists" | "missingParent" | "denied" {
+      const name=key(path);
+      if (directories.has(name) || files.has(name) || links.has(name)) return "exists";
+      const parent=name.slice(0,Math.max(3,name.lastIndexOf("\\")));
+      if (!directories.has(parent)) return "missingParent";
+      if (!target || !windowsPath(target,parent).startsWith(name[0].toUpperCase()+":")) return "denied";
+      links.set(name,target);
+      return "created";
+    },
     stat(path: string, _fields?: {temporary?: true; driveType?: true}): ExecuteFileStat | undefined {
-      const name = key(path), file = files.get(name);
+      const name = key(resolveFileLink(path)), file = files.get(name);
       if (file) return {kind: "file", size: file instanceof Blob ? file.size : file.length};
       if (directories.has(name)) return {kind: "directory"};
     },
     createDirectory(path: string): "created" | "exists" | "missingParent" {
       const name = key(path);
-      if (directories.has(name) || files.has(name)) return "exists";
+      if (directories.has(name) || files.has(name) || links.has(name)) return "exists";
       const parent = name.slice(0, Math.max(3, name.lastIndexOf("\\")));
       if (!directories.has(parent)) return "missingParent";
       directories.add(name);
@@ -110,11 +138,12 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
     removeDirectory(path: string): ExecuteRemoveDirectoryResult {
       const name=key(path);
       if (name.length===3) return "denied";
-      if (files.has(name)) return "notDirectory";
+      if (files.has(name) || links.has(name)) return "notDirectory";
       if (!directories.has(name)) return "missing";
       const prefix=name+"\\";
       for (const entry of directories) if (entry.startsWith(prefix)) return "notEmpty";
       for (const entry of files.keys()) if (entry.startsWith(prefix)) return "notEmpty";
+      for (const entry of links.keys()) if (entry.startsWith(prefix)) return "notEmpty";
       directories.delete(name);
       return "removed";
     },
@@ -123,23 +152,29 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
       if (from[0]!==to[0]) return "notSameDevice";
       if (directories.has(from) || directories.has(to) || to.length===3) return "denied";
       const contents=files.get(from);
-      if (!contents) return "missing";
+      const link=links.get(from);
+      if (!contents && !link) return "missing";
       if (from===to) return "moved";
-      if (!replaceExisting && files.has(to)) return "exists";
+      if (!replaceExisting && (files.has(to) || links.has(to))) return "exists";
       const parent=to.slice(0,Math.max(3,to.lastIndexOf("\\")));
       if (!directories.has(parent)) return "missingParent";
-      files.set(to,contents);
+      files.delete(to);
+      links.delete(to);
+      if (link) links.set(to,link);
+      else files.set(to,contents!);
+      links.delete(from);
       files.delete(from);
       return "moved";
     },
-    readFile: (path: string) => files.get(key(path)),
+    readFile: (path: string) => files.get(key(resolveFileLink(path))),
     writeFile: store,
     deleteFile(path: string): "deleted" | "missing" | "denied" {
       const name=key(path);
       if (directories.has(name)) return "denied";
-      return files.delete(name) ? "deleted" : "missing";
+      return links.delete(name) || files.delete(name) ? "deleted" : "missing";
     },
     removeFile(path: string) {
+      links.delete(key(path));
       files.delete(key(path));
     },
   };
