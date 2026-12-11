@@ -11,7 +11,9 @@
 #include <objidl.h>
 #include <shellscalingapi.h>
 #define _SHLWAPI_
+#define IUnknown_AtomicRelease sdk_IUnknown_AtomicRelease
 #include <shlwapi.h>
+#undef IUnknown_AtomicRelease
 
 #define TRACE(...) ((void)0)
 #define WARN(...) ((void)0)

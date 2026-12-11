@@ -46,8 +46,10 @@ static void check_shared_buffer_stream(void)
     ULARGE_INTEGER size = {.QuadPart = 3}, position;
 
     REQUIRE(SHCreateMemoryStreamOnSharedBuffer(&buffer, 3, &stream) == S_OK && buffer.refs == 2, 21);
-    REQUIRE(IStream_Stat(stream, &stat, STATFLAG_NONAME) == S_OK &&
-            stat.cbSize.QuadPart == 3 && stat.type == STGTY_STREAM && stat.grfMode == STGM_READ, 22);
+    REQUIRE(IStream_Stat(stream, &stat, STATFLAG_NONAME) == S_OK, 22);
+    REQUIRE(stat.cbSize.QuadPart == 3, 96);
+    REQUIRE(stat.type == STGTY_STREAM, 97);
+    REQUIRE(stat.grfMode == STGM_READ, 98);
     REQUIRE(IStream_Write(stream, "x", 1, &count) == STG_E_ACCESSDENIED && !count, 23);
     REQUIRE(IStream_SetSize(stream, size) == STG_E_ACCESSDENIED && IStream_Commit(stream, 0) == S_OK, 24);
     REQUIRE(IStream_Seek(stream, offset, STREAM_SEEK_SET, NULL) == S_OK, 25);

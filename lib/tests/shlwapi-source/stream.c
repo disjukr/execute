@@ -21,6 +21,12 @@ __declspec(dllimport) HRESULT WINAPI SHCreateStreamOnFileEx(const WCHAR *,DWORD,
 
 __declspec(dllimport) LONG WINAPI ReadSetting(LPCWSTR,LPCWSTR,DWORD,DWORD *,void *,DWORD *);
 __declspec(dllimport) BOOL WINAPI ReadBool(LPCWSTR,LPCWSTR,BOOL);
+__declspec(dllimport) HRESULT WINAPI ReadExactly(IStream *,void *,ULONG);
+__declspec(dllimport) HRESULT WINAPI IStream_Reset(IStream *);
+__declspec(dllimport) HRESULT WINAPI IStream_Size(IStream *,ULARGE_INTEGER *);
+__declspec(dllimport) void WINAPI IUnknown_Set(IUnknown **,IUnknown *);
+__declspec(dllimport) void WINAPI IUnknown_AtomicRelease(IUnknown **);
+__declspec(dllimport) DWORD WINAPI SHGetValueW(HKEY,LPCWSTR,LPCWSTR,DWORD *,void *,DWORD *);
 
 void start(void)
 {
@@ -31,6 +37,7 @@ void start(void)
     REQUIRE(!ReadBool(key,L"user",TRUE) && ReadBool(key,L"machine",FALSE) &&
             ReadBool(key,L"string",FALSE) && ReadBool(key,L"missing",TRUE) &&
             !ReadBool(key,L"missing",FALSE),92);
+    REQUIRE(!SHGetValueW(HKEY_CURRENT_USER,key,L"user",&kind,&value,&capacity) && value==0,93);
     check_shared_buffer_stream();
     FEATURE_STATE_CHANGE_SUBSCRIPTION a, b;
     SubscribeFeatureStateChangeNotification(&a,unexpected_change,NULL);
@@ -47,6 +54,13 @@ void start(void)
 
     ULONG count;
     BYTE output[4];
+    ULARGE_INTEGER measured;
+    IUnknown *ref=NULL;
+    IUnknown_Set(&ref,(IUnknown *)stream);
+    REQUIRE(ref==(IUnknown *)stream && IStream_Size(stream,&measured)==S_OK && measured.QuadPart==3,94);
+    IUnknown_AtomicRelease(&ref);
+    REQUIRE(!ref && ReadExactly(stream,output,2)==S_OK && output[1]==2 &&
+            ReadExactly(stream,output,2)==E_FAIL && !IStream_Reset(stream),95);
     REQUIRE(IStream_Read(stream, output, 4, &count) == S_OK &&
             count == 3 && output[0] == 1 && output[2] == 3, 2);
     REQUIRE(IStream_Read(stream, output, 1, &count) == S_FALSE && !count, 3);

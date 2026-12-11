@@ -14,6 +14,15 @@ SHGetThreadRef @11
 SHSetThreadRef @12
 GetProcessReference @13
 SetProcessReference @14
+IStream_Read=_IStream_Read @19
+IStream_Reset @21
+IStream_Size @22
+IStream_Write=_IStream_Write @23
+IUnknown_AtomicRelease @25
+IUnknown_QueryService @27
+IUnknown_Set @28
+SHGetValueW @61
+SHSetValueW @81
 SHRegGetValueFromHKCUHKLM @122
 SHRegGetBoolValueFromHKCUHKLM @123 NONAME
 PathIsNetworkPathW=shlwapi.PathIsNetworkPathW @170 NONAME
