@@ -754,7 +754,8 @@
     ["NtOpenSection","code"],
     ["RtlIdnToAscii","code"],
     ["RtlIdnToUnicode","code"],
-    ["RtlIdnToNameprepUnicode","code"]
+    ["RtlIdnToNameprepUnicode","code"],
+    ["NtAlpcConnectPortEx","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

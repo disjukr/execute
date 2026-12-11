@@ -15,7 +15,7 @@ static LONG (WINAPI *exchange_alpc)(HANDLE,DWORD,struct transport_message *,void
     struct transport_message *,SIZE_T *,void *,LARGE_INTEGER *);
 static const WCHAR transport_port_name[]=L"\\BaseNamedObjects\\ExecuteGuestAlpcTransport";
 
-static DWORD WINAPI run_alpc_client(void *unused)
+static DWORD WINAPI run_alpc_client(void *port_attributes)
 {
     struct transport_name name={sizeof(transport_port_name)-2,sizeof(transport_port_name),transport_port_name};
     LARGE_INTEGER timeout={.QuadPart=-30000000};
@@ -32,7 +32,7 @@ static DWORD WINAPI run_alpc_client(void *unused)
         void *qos;
         HANDLE context;
     } security={0x80000000,0x80000000,0,0,NULL,(HANDLE)-2};
-    if (connect_alpc(&client,&name,NULL,&settings,0x20000,NULL,&record,&size,&security,NULL,&timeout) ||
+    if (connect_alpc(&client,port_attributes ? port_attributes : &name,NULL,&settings,0x20000,NULL,&record,&size,&security,NULL,&timeout) ||
         !client || size!=40 || record.type!=2 || !record.id) ExitProcess(169);
     record=(struct transport_message){.data_length=4,.total_length=44,.data=0xaabbccdd};
     if (exchange_alpc(client,0,&record,NULL,NULL,NULL,NULL,NULL)) ExitProcess(170);
@@ -46,7 +46,7 @@ static DWORD WINAPI run_alpc_client(void *unused)
     return 0;
 }
 
-static void check_alpc_transport(void)
+static void check_alpc_connection(BOOL extended)
 {
     HMODULE ntdll=GetModuleHandleW(L"ntdll.dll");
     LONG (WINAPI *create)(HANDLE *,void *,void *)=(void *)GetProcAddress(ntdll,"NtAlpcCreatePort");
@@ -55,7 +55,7 @@ static void check_alpc_transport(void)
     LONG (WINAPI *identify)(HANDLE,void *,void *)=(void *)GetProcAddress(ntdll,"NtAlpcImpersonateClientOfPort");
     LONG (WINAPI *open_token)(HANDLE,DWORD,BOOLEAN,HANDLE *)=(void *)GetProcAddress(ntdll,"NtOpenThreadToken");
     LONG (WINAPI *set_info)(HANDLE,DWORD,void *,DWORD)=(void *)GetProcAddress(ntdll,"NtSetInformationThread");
-    connect_alpc=(void *)GetProcAddress(ntdll,"NtAlpcConnectPort");
+    connect_alpc=(void *)GetProcAddress(ntdll,extended ? "NtAlpcConnectPortEx" : "NtAlpcConnectPort");
     exchange_alpc=(void *)GetProcAddress(ntdll,"NtAlpcSendWaitReceivePort");
     struct transport_name name={sizeof(transport_port_name)-2,sizeof(transport_port_name),transport_port_name};
     struct { ULONG size; HANDLE root; const void *name; ULONG flags; void *security,*qos; } attrs={
@@ -65,7 +65,14 @@ static void check_alpc_transport(void)
     if (!create || !accept || !identify || !open_token || !set_info || !connect_alpc || !exchange_alpc ||
         create(&listener,&attrs,NULL) || !listener)
         ExitProcess(172);
-    HANDLE thread=CreateThread(NULL,0,run_alpc_client,NULL,0,NULL);
+    if (extended) {
+        SECURITY_DESCRIPTOR_RELATIVE descriptor={.Revision=1,.Control=SE_SELF_RELATIVE|SE_DACL_PRESENT};
+        HANDLE denied=NULL;
+        LARGE_INTEGER zero={0};
+        if (connect_alpc(&denied,&attrs,NULL,NULL,0,&descriptor,NULL,NULL,NULL,NULL,&zero)!=(LONG)0xc00000bb ||
+            denied || WaitForSingleObject(listener,0)!=WAIT_TIMEOUT) ExitProcess(172);
+    }
+    HANDLE thread=CreateThread(NULL,0,run_alpc_client,extended ? &attrs : NULL,0,NULL);
     if (!thread) ExitProcess(173);
     LARGE_INTEGER timeout={.QuadPart=-30000000};
     struct transport_message record={0};
@@ -107,4 +114,10 @@ static void check_alpc_transport(void)
         exchange_alpc(listener,0,NULL,NULL,&wake,&size,NULL,&timeout) || wake.type!=3 ||
         WaitForSingleObject(thread,3000)!=WAIT_OBJECT_0 || !CloseHandle(thread) ||
         !CloseHandle(server) || !CloseHandle(listener)) ExitProcess(177);
+}
+
+static void check_alpc_transport(void)
+{
+    check_alpc_connection(FALSE);
+    check_alpc_connection(TRUE);
 }

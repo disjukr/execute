@@ -1102,11 +1102,22 @@ static uint32_t read_alpc_deadline(uintptr_t input,int64_t *deadline)
 }
 
 static uint32_t connect_native_alpc_port(uintptr_t output,uintptr_t name_ptr,uintptr_t attributes,uintptr_t settings,
-    unsigned flags,uintptr_t required_sid,uintptr_t message,uintptr_t length,uintptr_t send_attrs,
-    uintptr_t receive_attrs,uintptr_t timeout)
+    unsigned flags,uintptr_t server_identity,uintptr_t message,uintptr_t length,uintptr_t send_attrs,
+    uintptr_t receive_attrs,uintptr_t timeout,int extended)
 {
     if (!guest_can_access(output,8,WRITE)) return 0xc0000005;
-    if (required_sid || (flags&~0x20000u)) return 0xc00000bb;
+    if ((!extended && server_identity) || (flags&~0x20000u)) return 0xc00000bb;
+    unsigned lookup=0;
+    if (extended) {
+        struct { uint32_t length,pad; uint64_t root,name; uint32_t flags,padding; uint64_t security,qos; } port;
+        if (!guest_can_access(name_ptr,sizeof(port),READ)) return 0xc0000005;
+        guest_read(&port,name_ptr,sizeof(port));
+        if (port.length!=sizeof(port) || !port.name) return 0xc000000d;
+        if (port.root || port.security || port.qos || (port.flags&~0x40u)) return 0xc00000bb;
+        if (server_identity && !guest_can_access(server_identity,20,READ)) return 0xc0000005;
+        lookup=port.flags;
+        name_ptr=port.name;
+    }
     if (!!message!=!!length) return 0xc000000d;
     struct native_unicode_arg name;
     if (!read_native_unicode(name_ptr,&name)) return 0xc0000005;
@@ -1126,7 +1137,9 @@ static uint32_t connect_native_alpc_port(uintptr_t output,uintptr_t name_ptr,uin
         if (!guest_can_access(message,capacity,WRITE)) return 0xc0000005;
         if ((status=copy_alpc_message(message,bytes,capacity,&size))) return status;
     }
-    status=native_alpc_exchange(0,0,flags,attrs,name.address,name.length/2,identify,maximum,deadline,bytes,size,capacity,result);
+    if (extended) attrs=(attrs&2)|lookup;
+    status=native_alpc_exchange(0,0,flags,attrs,name.address,name.length/2,identify|(server_identity ? 2 : 0),
+                                maximum,deadline,bytes,size,capacity,result);
     const uint64_t handle=status ? 0 : result[0];
     guest_write(output,&handle,8);
     if (!status && message) {
@@ -3178,9 +3191,10 @@ static int step(int allow_breakpoint_dispatch) {
         regs.gpr[0]=query_native_alpc_port(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
         break;
     case NT_ALPC_CONNECT_PORT:
+    case NT_ALPC_CONNECT_PORT_EX:
         regs.gpr[0]=connect_native_alpc_port(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
             stack_argument(40),stack_argument(48),stack_argument(56),stack_argument(64),
-            stack_argument(72),stack_argument(80),stack_argument(88));
+            stack_argument(72),stack_argument(80),stack_argument(88),(slot-2)/2==NT_ALPC_CONNECT_PORT_EX);
         break;
     case NT_ALPC_ACCEPT_PORT:
         regs.gpr[0]=accept_native_alpc_port(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],

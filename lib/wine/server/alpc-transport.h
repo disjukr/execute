@@ -162,6 +162,9 @@ EXPORT("connectAlpcPort") unsigned connect_alpc_port(unsigned tid,unsigned chars
         }
     }
     if (!listener) return STATUS_OBJECT_NAME_NOT_FOUND;
+    /* Resolve a missing name before checking the server identity. Guest
+     * listeners cannot satisfy a requested server security descriptor. */
+    if (identify&2) return STATUS_NOT_SUPPORTED;
     if (listener->status==DISCONNECTED) return STATUS_PORT_DISCONNECTED;
     struct alpc_port *client=new_alpc_peer(listener,maximum);
     if (!client) return get_error();
