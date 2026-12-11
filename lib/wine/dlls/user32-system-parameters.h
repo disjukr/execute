@@ -84,6 +84,7 @@ BOOL WINAPI SystemParametersInfoW(UINT action, UINT val, void *out, UINT flags)
         if (!out) break;
         *(UINT *)out=FE_FONTSMOOTHINGSTANDARD;
         return TRUE;
+    case SPI_GETMENUDROPALIGNMENT: /* Wine's left-aligned desktop default */
     case SPI_GETFONTSMOOTHINGCONTRAST:
         if (!out) break;
         *(UINT *)out=0;

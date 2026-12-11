@@ -419,8 +419,10 @@ void start(void)
     BOOL (WINAPI *system_parameters)(UINT,UINT,void *,UINT)=
         (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),"SystemParametersInfoW");
     BOOL beep_enabled=FALSE;
+    UINT menu_alignment=MAXDWORD;
     RECT work;
     if (!system_parameters || !system_parameters(SPI_GETBEEP,0,&beep_enabled,0) || !beep_enabled ||
+        !system_parameters(SPI_GETMENUDROPALIGNMENT,0,&menu_alignment,0) || menu_alignment ||
         !system_parameters(SPI_GETWORKAREA,0,&work,0) || work.left || work.top ||
         work.right<=0 || work.bottom<=0 || system_parameters(SPI_SETBEEP,0,NULL,0)) ExitProcess(100);
     BOOL smooth=FALSE;
