@@ -180,6 +180,11 @@ DPI_AWARENESS_CONTEXT WINAPI GetDpiAwarenessContextForProcess(HANDLE process)
 #include "wine-user32-dpi.inc"
 #undef system_dpi
 #include "user32-clipboard.h"
+
+BOOL WINAPI ExecuteOleDropTransport(HWND hwnd, UINT action, unsigned *packet)
+{
+    return GuiRequest(hwnd,GUI_OLE_TEXT_DROP,action,packet)!=0;
+}
 #include "user32-scroll-state.h"
 
 DPI_AWARENESS_CONTEXT WINAPI GetThreadDpiAwarenessContext(void)

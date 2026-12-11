@@ -168,6 +168,7 @@ static uintptr_t explicit_apartment_state(void)
 #include "agile-reference.h"
 #include "com-context.h"
 #include "ole-clipboard.h"
+#include "ole-drop.h"
 #endif
 
 /* Wine's non-STA wait delegates to the kernel wait and translates its
