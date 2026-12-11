@@ -1264,9 +1264,9 @@ ATOM WINAPI AddAtomW(LPCWSTR name) { return string_atom(GUI_ADD_ATOM,TRUE,name);
 ATOM WINAPI FindAtomW(LPCWSTR name) { return string_atom(GUI_FIND_ATOM,TRUE,name); }
 ATOM WINAPI DeleteAtom(ATOM atom) { return remove_atom(TRUE,atom); }
 ATOM WINAPI GlobalAddAtomW(LPCWSTR name) { return string_atom(GUI_ADD_ATOM,FALSE,name); }
-ATOM WINAPI GlobalAddAtomA(LPCSTR name)
+static ATOM ansi_string_atom(UINT operation,BOOL local,LPCSTR name)
 {
-    if ((ULONG_PTR)name<=0xffff) return GlobalAddAtomW((LPCWSTR)name);
+    if ((ULONG_PTR)name<=0xffff) return string_atom(operation,local,(LPCWSTR)name);
     /* ACP can use up to four bytes per UTF-16 code unit. Wine's atom
        table limit applies after conversion, not to the source bytes. */
     enum { max_source=4*GUEST_USER_ATOM_NAME_MAX };
@@ -1280,8 +1280,10 @@ ATOM WINAPI GlobalAddAtomA(LPCSTR name)
         return 0;
     }
     wide[chars]=0;
-    return GlobalAddAtomW(wide);
+    return string_atom(operation,local,wide);
 }
+ATOM WINAPI GlobalAddAtomA(LPCSTR name) { return ansi_string_atom(GUI_ADD_ATOM,FALSE,name); }
+ATOM WINAPI FindAtomA(LPCSTR name) { return ansi_string_atom(GUI_FIND_ATOM,TRUE,name); }
 ATOM WINAPI GlobalFindAtomW(LPCWSTR name) { return string_atom(GUI_FIND_ATOM,FALSE,name); }
 ATOM WINAPI GlobalDeleteAtom(ATOM atom) { return remove_atom(FALSE,atom); }
 #include <unknwn.h>
@@ -1534,6 +1536,7 @@ struct global_block
     HGLOBAL handle;
     void *bytes;
     SIZE_T size;
+    UINT flags;
     BYTE locks;
     BOOL movable;
 };
@@ -1562,6 +1565,7 @@ static HGLOBAL global_alloc(UINT flags, SIZE_T size, UINT allowed)
     entry->movable = !!(flags & GMEM_MOVEABLE);
     entry->bytes = NULL;
     entry->size = size;
+    entry->flags = flags & (GMEM_DISCARDABLE | GMEM_DDESHARE);
     entry->locks = 0;
     if (!entry->movable || size) {
         entry->bytes = HeapAlloc(heap, flags & GMEM_ZEROINIT ? HEAP_ZERO_MEMORY : 0, size ? size : 1);
@@ -1688,6 +1692,23 @@ HGLOBAL WINAPI GlobalHandle(const void *pointer)
     return result;
 }
 
+/* Wine reports allocation attributes and the current movable-block lock count. */
+UINT WINAPI GlobalFlags(HGLOBAL handle)
+{
+    UINT flags=0;
+    EnterCriticalSection(&global_memory_cs);
+    const struct global_block *entry=*global_slot(handle);
+    if (entry && entry->movable) {
+        flags=entry->flags | entry->locks;
+        if (!entry->bytes) flags|=GMEM_DISCARDED;
+    } else if (!entry && (!handle || !HeapValidate(GetProcessHeap(),0,handle))) {
+        flags=GMEM_INVALID_HANDLE;
+    }
+    LeaveCriticalSection(&global_memory_cs);
+    if (flags==GMEM_INVALID_HANDLE) SetLastError(ERROR_INVALID_HANDLE);
+    return flags;
+}
+
 SIZE_T WINAPI GlobalSize(HGLOBAL handle)
 {
     EnterCriticalSection(&global_memory_cs);
@@ -1740,6 +1761,7 @@ static HGLOBAL reallocate_global_block(HGLOBAL handle, SIZE_T size, UINT flags, 
             entry->handle = &entry->handle;
             handle = entry->handle;
         }
+        if (entry && entry->movable) entry->flags |= flags & GMEM_DISCARDABLE;
         result = handle;
         goto done;
     }

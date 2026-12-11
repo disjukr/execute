@@ -573,3 +573,7 @@ FindNextChangeNotification @639
 FindCloseChangeNotification @640
 GetSystemDefaultLangID @641
 GetThreadLocale @642
+FindAtomA @643
+GlobalFlags @644
+GetPackageFullName @645
+QueueUserWorkItem @646

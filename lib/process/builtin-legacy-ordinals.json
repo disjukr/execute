@@ -491,7 +491,11 @@
     ["FindCloseChangeNotification","kernelbase.FindCloseChangeNotification"],
     ["GetSystemDefaultLangID","kernelbase.GetSystemDefaultLangID"],
     ["GetThreadLocale","kernelbase.GetThreadLocale"],
-    ["CompareStringW","kernelbase.CompareStringW"]
+    ["CompareStringW","kernelbase.CompareStringW"],
+    ["FindAtomA","kernelbase.FindAtomA"],
+    ["GlobalFlags","kernelbase.GlobalFlags"],
+    ["GetPackageFullName","kernelbase.GetPackageFullName"],
+    ["QueueUserWorkItem","kernelbase.QueueUserWorkItem"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

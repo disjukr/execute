@@ -482,6 +482,11 @@ LONG WINAPI GetPackageFamilyName(HANDLE process,UINT32 *length,WCHAR *output)
     return process_package_name(process,6,length,output);
 }
 
+LONG WINAPI GetPackageFullName(HANDLE process,UINT32 *length,WCHAR *output)
+{
+    return process_package_name(process,2,length,output);
+}
+
 LSTATUS WINAPI execute_RegGetValueW(HKEY,LPCWSTR,LPCWSTR,DWORD,LPDWORD,LPVOID,LPDWORD);
 const WCHAR *kernelbase_system_root(void);
 

@@ -38,6 +38,9 @@ Windows host file provider and Chromium. Each probe exits with code 42 on succes
   zero-size placement at the bottom of its sibling stack, and destruction with
   its new parent. With command line `1`, successive Space presses in the
   parent attach, hide, restore, and destroy the child.
+- `windows-rich-edit-kernel` checks the Kernel32 exports used by packaged
+  RichEdit and WinUIEdit, including local atoms, movable global memory,
+  locale-aware comparison, package identity, and a guest threadpool callback.
 
 Build the probes from the repository root with Zig and the Windows SDK. Set
 `$sdkLib` to the SDK's `um\x64` directory if it is installed elsewhere.
@@ -45,7 +48,7 @@ Build the probes from the repository root with Zig and the Windows SDK. Set
 ```powershell
 $sdkLib = "C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x64"
 New-Item -ItemType Directory -Force build/windows-host-probes | Out-Null
-foreach ($name in 'windows-wic-png', 'windows-d3dcompiler', 'windows-warp-adapter', 'windows-warp-memory-dc', 'windows-warp-trim', 'windows-xaml-d3d11', 'windows-xaml-d3d11-readback', 'windows-xaml-d2d-text', 'windows-dxcore-warp', 'windows-d2d-wic', 'windows-d2d-wic-system', 'windows-reparent-window') {
+foreach ($name in 'windows-wic-png', 'windows-d3dcompiler', 'windows-warp-adapter', 'windows-warp-memory-dc', 'windows-warp-trim', 'windows-xaml-d3d11', 'windows-xaml-d3d11-readback', 'windows-xaml-d2d-text', 'windows-dxcore-warp', 'windows-d2d-wic', 'windows-d2d-wic-system', 'windows-reparent-window', 'windows-rich-edit-kernel') {
     $out = "build/windows-host-probes/$name"
     $source = $name
     $defines = @()
@@ -91,6 +94,7 @@ node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/wind
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-d2d-wic.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-d2d-wic-system.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-reparent-window.exe 42
+node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-rich-edit-kernel.exe 42
 ```
 
 `EXECUTE_TEST_GUEST_TIMEOUT_MS` overrides the 40-second timeout for each guest

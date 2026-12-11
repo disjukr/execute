@@ -366,6 +366,48 @@ BOOL WINAPI TrySubmitThreadpoolCallback(PTP_SIMPLE_CALLBACK callback,PVOID userd
     return queued;
 }
 
+/* Wine RtlQueueWorkItem adapts the legacy callback to a simple pool callback. */
+struct legacy_work_item {
+    LPTHREAD_START_ROUTINE callback;
+    void *context;
+};
+
+static void CALLBACK process_legacy_work_item(PTP_CALLBACK_INSTANCE instance,void *userdata)
+{
+    struct legacy_work_item *item=userdata;
+    item->callback(item->context);
+    timer_heap_free(timer_process_heap(),0,item);
+}
+
+BOOL WINAPI QueueUserWorkItem(LPTHREAD_START_ROUTINE callback,void *context,ULONG flags)
+{
+    if (!callback) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (flags & ~WT_EXECUTELONGFUNCTION) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+
+    HANDLE heap=timer_process_heap();
+    struct legacy_work_item *item=timer_heap_alloc(heap,0,sizeof(*item));
+    if (!item) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    item->callback=callback;
+    item->context=context;
+    TP_CALLBACK_ENVIRON environment={.Version=1};
+    environment.u.Flags=(flags & WT_EXECUTELONGFUNCTION)!=0;
+    if (TrySubmitThreadpoolCallback(process_legacy_work_item,item,&environment)) return TRUE;
+
+    DWORD error=GetLastError();
+    timer_heap_free(heap,0,item);
+    SetLastError(error);
+    return FALSE;
+}
+
 PTP_TIMER WINAPI CreateThreadpoolTimer(PTP_TIMER_CALLBACK callback,PVOID userdata,PTP_CALLBACK_ENVIRON environment)
 {
     if (!validate_callback_environment(callback!=NULL,environment)) return NULL;
