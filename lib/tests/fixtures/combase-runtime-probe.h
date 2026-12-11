@@ -1,6 +1,7 @@
 #include <propidl.h>
 #include "../../wine/winrt/restricted-error-abi.h"
 #include "api-information-probe.h"
+#include "winrt-type-error-probe.h"
 
 static void check_wide_origination(HMODULE com,HMODULE automation)
 {
@@ -133,6 +134,7 @@ static void check_combase_runtime(void)
     if (initialize(NULL, COINIT_MULTITHREADED) != S_OK) ExitProcess(183);
     check_guid_helper(com);
     check_api_information(com);
+    check_winrt_type_and_error_reporting(com);
     check_wide_origination(com,automation);
     HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
     HANDLE (WINAPI *event_create)(void *,BOOL,BOOL,LPCWSTR) =

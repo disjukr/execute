@@ -8,6 +8,29 @@
 #include <stdint.h>
 #include "restricted-error-abi.h"
 
+enum {
+    error_suppress_exceptions=1, error_force_exceptions=2,
+    error_use_seterrorinfo=4, error_suppress_seterrorinfo=8,
+};
+static LONG error_reporting_flags=error_use_seterrorinfo;
+
+HRESULT WINAPI RoGetErrorReportingFlags(UINT32 *flags)
+{
+    if (!flags) return E_POINTER;
+    *flags=InterlockedCompareExchange(&error_reporting_flags,0,0);
+    return S_OK;
+}
+
+HRESULT WINAPI RoSetErrorReportingFlags(UINT32 flags)
+{
+    if (flags & ~(error_suppress_exceptions|error_force_exceptions|
+                  error_use_seterrorinfo|error_suppress_seterrorinfo))
+        return E_INVALIDARG;
+    if (flags & error_force_exceptions) return E_NOTIMPL;
+    InterlockedExchange(&error_reporting_flags,flags);
+    return S_OK;
+}
+
 /* Use the same FLS cleanup path as the rest of the guest runtime. */
 static volatile LONG error_slot = FLS_OUT_OF_INDEXES;
 
@@ -282,6 +305,8 @@ HRESULT WINAPI GetRestrictedErrorInfo(IRestrictedErrorInfo **info)
 static BOOL originate_restricted_error_full(HRESULT error,const WCHAR *text,UINT length,
                                             BOOL language,IUnknown *exception)
 {
+    const LONG reporting=InterlockedCompareExchange(&error_reporting_flags,0,0);
+    if (!(reporting & error_use_seterrorinfo) || (reporting & error_suppress_seterrorinfo)) return TRUE;
     struct restricted_error *object=error_alloc(sizeof(*object));
     if (!object) return FALSE;
     object->iface.lpVtbl=&restricted_error_vtbl;
@@ -393,6 +418,36 @@ void report_captured_error(HRESULT error)
     }
     *end=0;
     OutputDebugStringW(line);
+}
+
+HRESULT WINAPI RoReportUnhandledError(IRestrictedErrorInfo *info)
+{
+    if (!info) return E_INVALIDARG;
+    HMODULE automation=restricted_automation();
+    void (WINAPI *release)(BSTR)=automation ? (void *)GetProcAddress(automation,"SysFreeString") : NULL;
+    if (!release) return E_NOTIMPL;
+    BSTR description=NULL,message=NULL,sid=NULL;
+    HRESULT error=E_FAIL;
+    HRESULT result=info->lpVtbl->GetErrorDetails(info,&description,&error,&message,&sid);
+    if (SUCCEEDED(result)) {
+        WCHAR line[640],*end=line;
+        const WCHAR *prefix=L"Unhandled WinRT error ";
+        const WCHAR *text=message && *message ? message : description;
+        while (*prefix) *end++=*prefix++;
+        end=append_hex(end,(DWORD)error,8);
+        if (text && *text) {
+            *end++=L':';
+            *end++=L' ';
+            while (*text && end<line+ARRAYSIZE(line)-1) *end++=*text++;
+        }
+        *end=0;
+        OutputDebugStringW(line);
+        report_captured_error(error);
+    }
+    release(description);
+    release(message);
+    release(sid);
+    return SUCCEEDED(result) ? S_OK : result;
 }
 
 BOOL WINAPI RoOriginateError(HRESULT error,HSTRING message)
