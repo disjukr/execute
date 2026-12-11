@@ -31,8 +31,9 @@ Network/Winsock is not enabled by this test harness. Run
 `pnpm test:windows-host` to check the bridge validation and PE parser.
 
 For a package graph containing Microsoft.WindowsAppRuntime, the default
-host page looks for System32 DXGI first so that DXGI and D3D11 share the
-same private interfaces. Other apps keep the bundled DXGI preference.
+host page looks for System32 DXGI and DirectWrite first. This keeps DXGI
+paired with D3D11 and lets Direct2D use the system text layout implementation
+for WinUI's first DrawText call. Other apps keep the bundled providers.
 The guest can enumerate a software adapter when the provider supplies an
 AMD64 System32 D3D10Warp image with a valid driver entry point and version.
 The adapter belongs to the emulated process. Enumeration alone does not
