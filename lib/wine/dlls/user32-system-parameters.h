@@ -62,6 +62,14 @@ BOOL WINAPI SystemParametersInfoForDpi(UINT action, UINT val, void *out, UINT fl
 BOOL WINAPI SystemParametersInfoW(UINT action, UINT val, void *out, UINT flags)
 {
     switch (action) {
+    case SPI_GETHIGHCONTRAST: {
+        /* Wine win32u/sysparams.c exposes a desktop without a contrast scheme. */
+        HIGHCONTRASTW *contrast=out;
+        if (!contrast || contrast->cbSize!=sizeof(*contrast)) break;
+        contrast->dwFlags=0;
+        contrast->lpszDefaultScheme=NULL;
+        return TRUE;
+    }
     case SPI_GETICONTITLELOGFONT:
     case SPI_GETICONMETRICS:
     case SPI_GETNONCLIENTMETRICS:

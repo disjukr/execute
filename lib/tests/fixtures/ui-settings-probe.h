@@ -104,6 +104,22 @@ static void check_ui_settings(BOOL custom_theme)
     if (handler.refs!=1 || IWeakReference_Resolve(weak,&color_iid,&colors) || colors)
         ExitProcess(2103);
     IWeakReference_Release(weak);
+    static const IID contrast_iid={0xfe0e8147,0xc4c0,0x4562,{0xb9,0x62,0x13,0x27,0xb5,0x2a,0xd5,0xb9}};
+    const WCHAR contrast_class[]=L"Windows.UI.ViewManagement.AccessibilitySettings";
+    IInspectable *contrast;
+    if (new_string(contrast_class,ARRAYSIZE(contrast_class)-1,&name) ||
+        factory_for(name,&factory_iid,(void **)&factory) || IActivationFactory_ActivateInstance(factory,&instance) ||
+        IInspectable_QueryInterface(instance,&contrast_iid,(void **)&contrast)) ExitProcess(2106);
+    delete_string(name);
+    IActivationFactory_Release(factory);
+    IInspectable_Release(instance);
+    BOOLEAN enabled=TRUE;
+    HRESULT (WINAPI *high_contrast)(IInspectable *,BOOLEAN *)=(void *)((void **)contrast->lpVtbl)[6];
+    HRESULT (WINAPI *subscribe)(IInspectable *,IUnknown *,struct ui_probe_token *)=(void *)((void **)contrast->lpVtbl)[8];
+    if (high_contrast(contrast,NULL)!=E_POINTER || high_contrast(contrast,&enabled) || enabled ||
+        subscribe(contrast,&handler.iface,&first) || handler.refs!=2) ExitProcess(2107);
+    IInspectable_Release(contrast);
+    if (handler.refs!=1) ExitProcess(2108);
     uninitialize();
     FreeLibrary(combase);
 }

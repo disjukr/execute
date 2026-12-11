@@ -23,6 +23,14 @@ static const struct api_member api_guid_members[]={
     METHOD("CreateNewGuid",0), METHOD("Equals",2), READONLY("Empty")
 };
 static const struct api_member api_region_members[]={READONLY("CodeTwoLetter")};
+static const struct api_member api_contrast_members[]={READONLY("HighContrast")};
+static const struct api_member api_core_application_members[]={READONLY("Id"),READONLY("Properties")};
+static const struct api_member api_uri_members[]={
+    READONLY("AbsoluteUri"),READONLY("DisplayUri"),READONLY("Domain"),READONLY("Extension"),
+    READONLY("Fragment"),READONLY("Host"),READONLY("Password"),READONLY("Path"),READONLY("Query"),
+    READONLY("RawUri"),READONLY("SchemeName"),READONLY("UserName"),READONLY("Port")
+};
+static const struct api_member api_uri_factory_members[]={METHOD("CreateUri",1)};
 static const struct api_member api_languages_members[]={READONLY("Languages")};
 static const struct api_member api_language_instance_members[]={
     READONLY("LanguageTag"),READONLY("DisplayName"),READONLY("NativeName"),READONLY("Script")
@@ -92,6 +100,13 @@ static const struct api_type *api_find_type(HSTRING type)
 {
 #define TYPE(name,members) {name,members,ARRAYSIZE(members)}
     static const struct api_type types[]={
+        TYPE(L"Windows.UI.ViewManagement.AccessibilitySettings",api_contrast_members),
+        TYPE(L"Windows.UI.ViewManagement.IAccessibilitySettings",api_contrast_members),
+        TYPE(L"Windows.ApplicationModel.Core.CoreApplication",api_core_application_members),
+        TYPE(L"Windows.ApplicationModel.Core.ICoreApplication",api_core_application_members),
+        TYPE(L"Windows.Foundation.Uri",api_uri_members),
+        TYPE(L"Windows.Foundation.IUriRuntimeClass",api_uri_members),
+        TYPE(L"Windows.Foundation.IUriRuntimeClassFactory",api_uri_factory_members),
         TYPE(L"Windows.UI.Core.CoreWindow",api_core_window_members),
         TYPE(L"Windows.UI.Core.ICoreWindowStatic",api_core_window_members),
         TYPE(api_information_name,api_information_members),

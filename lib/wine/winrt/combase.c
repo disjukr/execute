@@ -407,6 +407,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
         return IActivationFactory_QueryInterface(&design_mode_statics.IActivationFactory_iface,iid,out);
     if (runtime_name_is(classid,ui_settings_name))
         return IActivationFactory_QueryInterface(uisettings_factory,iid,out);
+    if (runtime_name_is(classid,contrast_name))
+        return IActivationFactory_QueryInterface(accessibilitysettings_factory,iid,out);
     if (runtime_name_is(classid,core_app_name))
         return IActivationFactory_QueryInterface(&core_app_factory.IActivationFactory_iface,iid,out);
 #endif
