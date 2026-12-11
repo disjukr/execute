@@ -3,7 +3,7 @@
 static HWND moving, discard;
 static DWORD original_style, observed_style;
 static unsigned before, after;
-static BOOL ready;
+static unsigned phase;
 
 static BOOL same_rect(const RECT *left,const RECT *right)
 {
@@ -27,7 +27,21 @@ static void attach_child(HWND parent)
     ShowWindow(moving,SW_SHOW);
     if (!IsWindowVisible(moving) || !InvalidateRect(moving,NULL,FALSE)) ExitProcess(7);
     UpdateWindow(moving);
-    ready=TRUE;
+}
+
+static void hide_child(void)
+{
+    RECT rect;
+    if (!SetWindowPos(moving,HWND_BOTTOM,0,0,0,0,SWP_HIDEWINDOW) || IsWindowVisible(moving) ||
+        !GetClientRect(moving,&rect) || rect.right || rect.bottom) ExitProcess(16);
+}
+
+static void restore_child(void)
+{
+    if (!SetWindowPos(moving,NULL,27,31,80,40,SWP_NOACTIVATE|SWP_NOZORDER)) ExitProcess(17);
+    ShowWindow(moving,SW_SHOW);
+    if (!IsWindowVisible(moving) || !InvalidateRect(moving,NULL,FALSE)) ExitProcess(18);
+    UpdateWindow(moving);
 }
 
 static LRESULT CALLBACK window_proc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lparam)
@@ -58,8 +72,11 @@ static LRESULT CALLBACK window_proc(HWND hwnd,UINT message,WPARAM wparam,LPARAM 
         return 0;
     }
     if (hwnd!=moving && message==WM_KEYDOWN && wparam==VK_SPACE) {
-        if (!ready) attach_child(hwnd);
-        else {
+        switch (phase++) {
+        case 0: attach_child(hwnd); break;
+        case 1: hide_child(); break;
+        case 2: restore_child(); break;
+        default:
             if (!DestroyWindow(hwnd) || IsWindow(moving)) ExitProcess(11);
             ExitProcess(42);
         }
@@ -77,7 +94,9 @@ void start(void)
                                64,48,240,160,NULL,NULL,instance,NULL);
     moving=CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP,cls.lpszClassName,L"Reparent child",WS_POPUP,
                           91,79,80,40,NULL,NULL,instance,NULL);
-    if (!parent || !moving) ExitProcess(2);
+    HWND sibling=CreateWindowExW(0,cls.lpszClassName,L"Reparent sibling",WS_CHILD|WS_VISIBLE,
+                               38,45,70,32,parent,NULL,instance,NULL);
+    if (!parent || !moving || !sibling) ExitProcess(2);
 
     const WCHAR *args=GetCommandLineW();
     while (*args) ++args;
@@ -91,6 +110,8 @@ void start(void)
     if (!discard || SetWindowLongW(discard,GWL_STYLE,WS_POPUP|WS_CLIPSIBLINGS) ||
         GetLastError()!=ERROR_INVALID_WINDOW_HANDLE || IsWindow(discard)) ExitProcess(15);
     attach_child(parent);
+    hide_child();
+    restore_child();
     if (!DestroyWindow(parent) || IsWindow(moving)) ExitProcess(11);
     ExitProcess(42);
 }

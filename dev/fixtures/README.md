@@ -35,7 +35,9 @@ Windows host file provider and Chromium. Each probe exits with code 42 on succes
   runs the same pixel checks after explicitly loading System32 WARP and DXGI.
 - `windows-reparent-window` converts a hidden top-level window into a child
   and checks both style callbacks, the window's screen rectangle, visibility,
-  and destruction with its new parent.
+  zero-size placement at the bottom of its sibling stack, and destruction with
+  its new parent. With command line `1`, successive Space presses in the
+  parent attach, hide, restore, and destroy the child.
 
 Build the probes from the repository root with Zig and the Windows SDK. Set
 `$sdkLib` to the SDK's `um\x64` directory if it is installed elsewhere.
