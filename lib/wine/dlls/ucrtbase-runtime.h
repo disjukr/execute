@@ -12,6 +12,8 @@ static _invalid_parameter_handler invalid_parameter_handler;
 
 static void WINAPI free_thread_data(void *data)
 {
+    thread_data_t *thread=data;
+    if (thread && thread->strerror_buffer) HeapFree(GetProcessHeap(),0,thread->strerror_buffer);
     HeapFree(GetProcessHeap(), 0, data);
 }
 

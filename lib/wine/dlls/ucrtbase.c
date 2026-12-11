@@ -74,6 +74,8 @@ struct __std_exception_data {
 typedef struct { int this_offset,vbase_descr,vbase_offset; } this_ptr_offsets;
 
 #include "ucrtbase-runtime.h"
+#include "wine-ucrt-error-text.inc"
+#include "wine-ucrt-div.inc"
 
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 static BOOL crt_random(void *output,ULONG bytes)
@@ -81,7 +83,9 @@ static BOOL crt_random(void *output,ULONG bytes)
     return GuiRequest(NULL,GUI_GUEST_RANDOM,bytes,output)!=0;
 }
 #define RtlGenRandom crt_random
+#define strerror_s execute_strerror_s
 #include "wine-functions.inc"
+#undef strerror_s
 #undef RtlGenRandom
 
 int CDECL __uncaught_exceptions(void)

@@ -40,6 +40,13 @@ static char *narrow_environment(void)
 #define FreeEnvironmentStringsA free
 #include "wine-ucrt-env.inc"
 
+int CDECL _strnicmp(const char *,const char *,size_t);
+#define _lock(mode) EnterCriticalSection(&startup_lock)
+#define _unlock(mode) LeaveCriticalSection(&startup_lock)
+#include "wine-ucrt-getenv.inc"
+#undef _lock
+#undef _unlock
+
 int CDECL _initialize_narrow_environment(void)
 {
     EnterCriticalSection(&startup_lock);

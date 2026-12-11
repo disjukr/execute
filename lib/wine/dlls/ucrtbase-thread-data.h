@@ -13,6 +13,7 @@ typedef struct {
     terminate_function terminate_handler;
     struct _frame_info *frame_info_head;
     void (CDECL *se_translator)(unsigned int, EXCEPTION_POINTERS *);
+    char *strerror_buffer;
 } thread_data_t;
 
 thread_data_t *msvcrt_get_thread_data(void);

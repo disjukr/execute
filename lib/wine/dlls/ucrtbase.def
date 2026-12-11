@@ -332,6 +332,13 @@ _o_sqrt=sqrt @1263
 _o_tanhf=tanhf @1264
 round @1265
 _o_round=round @1266
+__sys_nerr @1267
+strerror @1268
+strerror_s=execute_strerror_s @1269
+mbrtowc @1270
+wcrtomb @1271
+getenv @1272
+div @1273
 _msize @1212
 _aligned_malloc @1213
 _aligned_offset_malloc @1214

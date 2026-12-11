@@ -3,6 +3,12 @@
 #include <ctype.h>
 #include <locale.h>
 
+/* UCRT's mbstate_t layout for the two public conversion APIs. */
+typedef struct {
+    ULONG character;
+    USHORT byte, state;
+} mbstate_t;
+
 #undef isalpha
 #undef isalnum
 #undef isupper

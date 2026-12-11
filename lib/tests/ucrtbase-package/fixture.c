@@ -6,6 +6,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <wchar.h>
+#include <errno.h>
 #undef iswalnum
 #undef iswxdigit
 #define CHECK(x, n) do { if (!(x)) ExitProcess(n); } while (0)
@@ -32,6 +33,7 @@ __declspec(dllimport) long __cdecl _o_strtol(const char *,char **,int);
 __declspec(dllimport) short __cdecl _o__dsign(double);
 __declspec(dllimport) void *__cdecl _o_realloc(void *,size_t);
 __declspec(dllimport) double __cdecl _o_pow(double,double);
+__declspec(dllimport) int *__cdecl __sys_nerr(void);
 __declspec(dllimport) void __cdecl _o_qsort(void *,size_t,size_t,int (__cdecl *)(const void *,const void *));
 __declspec(dllimport) WCHAR *__cdecl _W_Getdays(void);
 __declspec(dllimport) char *__cdecl _Getmonths(void);
@@ -86,6 +88,22 @@ static void test_icu_math(void)
     CHECK(isnan(asin(2.0)) && *_errno()==EDOM,92);
 }
 
+static void test_icu_text_environment(void)
+{
+    CHECK(SetEnvironmentVariableW(L"Execute_Icu",L"present"),93);
+    const char *value=getenv("execute_icu");
+    CHECK(value && value[0]=='p' && value[6]=='t' && !value[7] && !getenv("missing_Execute_Icu"),94);
+    CHECK(__sys_nerr() && *__sys_nerr()>=ERANGE && strerror(ENOENT)[0]=='N',95);
+    char buffer[4];
+    CHECK(!strerror_s(buffer,sizeof(buffer),-1) && buffer[0]=='U' && !buffer[3],96);
+    mbstate_t state={0};
+    WCHAR wide;
+    CHECK(mbrtowc(&wide,"A",1,&state)==1 && wide=='A' && wcrtomb(buffer,L'B',&state)==1 && buffer[0]=='B',97);
+    CHECK(wcrtomb(buffer,0x03b2,&state)==(size_t)-1 && *_errno()==EILSEQ,98);
+    div_t parts=div(-17,5);
+    CHECK(parts.quot==-3 && parts.rem==-2,99);
+}
+
 void WINAPI start(void)
 {
     if (GetCommandLineW()[0]=='W') {
@@ -94,6 +112,7 @@ void WINAPI start(void)
     }
     test_icu_crt();
     test_icu_math();
+    test_icu_text_environment();
     CHECK(isalnum('a') && isalnum('7') && !isalnum('.') && !isalnum(0xe9),10);
     CHECK(isupper('A') && !isupper('a') && islower('a') && !islower('A'),11);
     CHECK(iswalnum(0xe9) && iswxdigit('B') && !iswxdigit('Y'),12);
