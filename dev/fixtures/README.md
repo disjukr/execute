@@ -95,3 +95,28 @@ node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/wind
 
 `EXECUTE_TEST_GUEST_TIMEOUT_MS` overrides the 40-second timeout for each guest
 wait in `--guest-probe` and `--notepad` runs. It accepts 1 to 600000 milliseconds.
+
+## WinUI startup regressions
+
+Run the following probes from the repository root with the same Chromium
+and runtime settings. They cover the NTDLL strings used by WinUI, message
+delivery from worker threads, DPI and monitor queries, hidden child window
+placement, and DirectComposition target and visual lifetimes. A probe failure
+stops the loop. To verify the editor itself, use the separate `--notepad`
+test with the path to the installed package executable.
+
+```powershell
+$sdkLib = "C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x64"
+New-Item -ItemType Directory -Force build/windows-host-probes | Out-Null
+foreach ($probe in 'windows-ntdll-strings.c', 'windows-post-message-only.c',
+         'windows-send-notify-message.c', 'windows-display-monitor.c',
+         'windows-child-style.c', 'windows-hidden-child.cpp', 'windows-dcomp-visual-relative-size.cpp') {
+    $out = "build/windows-host-probes/" + [IO.Path]::GetFileNameWithoutExtension($probe)
+    zig cc -target x86_64-windows-gnu -O2 -ffreestanding -fno-stack-protector -c "dev/fixtures/$probe" -o "$out.obj"
+    if ($LASTEXITCODE) { throw "Couldn't compile $probe" }
+    zig lld-link /machine:x64 /subsystem:console /nodefaultlib /entry:start "/out:$out.exe" "$out.obj" "$sdkLib/kernel32.lib" "$sdkLib/user32.lib"
+    if ($LASTEXITCODE) { throw "Couldn't link $probe" }
+    node dev/windows-host-exit.test.mjs --guest-probe "$out.exe" 42
+    if ($LASTEXITCODE) { throw "Failed $probe" }
+}
+```
