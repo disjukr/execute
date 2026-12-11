@@ -263,6 +263,7 @@ RegisterTouchPadCapable @2546 NONAME
 ExecuteTransformPointDpi @2557 NONAME
 EnableMouseInPointerForThread @2561 NONAME
 ExecuteIsShellManagedWindow @2574 NONAME
+ScheduleDispatchNotification=NtUserScheduleDispatchNotification @2582 NONAME
 GetDisplayConfigBufferSizes @257
 QueryDisplayConfig @258
 ChangeWindowMessageFilter @259

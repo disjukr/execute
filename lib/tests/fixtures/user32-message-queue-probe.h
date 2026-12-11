@@ -73,6 +73,9 @@ static void check_user32_message_queue(void)
         (void *)GetProcAddress(user32,(LPCSTR)2503);
     BOOL (WINAPI *handle_delegated)(void *)=(void *)GetProcAddress(user32,(LPCSTR)2505);
     BOOL (WINAPI *touchpad_capable)(BOOL)=(void *)GetProcAddress(user32,(LPCSTR)2546);
+    INT (WINAPI *schedule_dispatch)(HWND)=(void *)GetProcAddress(user32,(LPCSTR)2582);
+    if (!schedule_dispatch || schedule_dispatch(NULL) || schedule_dispatch(queue_probe_window)!=2)
+        ExitProcess(78);
     if (!queue_probe_window || !delegate || !handle_delegated || !touchpad_capable ||
         delegate(NULL,NULL,NULL,NULL,NULL,NULL) || GetLastError()!=ERROR_INVALID_WINDOW_HANDLE ||
         delegate(queue_probe_window,NULL,NULL,NULL,NULL,NULL) || GetLastError()!=ERROR_CALL_NOT_IMPLEMENTED ||
@@ -87,4 +90,5 @@ static void check_user32_message_queue(void)
         !(HIWORD(GetQueueStatus(QS_SENDMESSAGE))&QS_SENDMESSAGE) ||
         PeekMessageW(&message,NULL,WM_APP,WM_APP,PM_NOREMOVE) || queue_notify_count!=1 ||
         HIWORD(GetQueueStatus(QS_SENDMESSAGE)) || !DestroyWindow(queue_probe_window)) ExitProcess(69);
+    if (schedule_dispatch(queue_probe_window)) ExitProcess(79);
 }
