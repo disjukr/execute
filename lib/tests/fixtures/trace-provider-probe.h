@@ -3,6 +3,63 @@ static ULONG WINAPI trace_request(ULONG code,void *context,ULONG *size,void *buf
     ExitProcess(78);
 }
 
+typedef ULONG (WINAPI *trace_activity)(ULONG, GUID *);
+
+static BOOL same_activity(const GUID *left, const GUID *right)
+{
+    const BYTE *a = (const BYTE *)left, *b = (const BYTE *)right;
+    for (unsigned i = 0; i < sizeof(*left); i++)
+        if (a[i] != b[i]) return FALSE;
+    return TRUE;
+}
+
+static DWORD WINAPI check_new_thread_activity(void *control)
+{
+    GUID id, zero = {0};
+    return ((trace_activity)control)(1, &id) || !same_activity(&id, &zero);
+}
+
+static void check_classic_trace(HMODULE adv, const GUID *provider)
+{
+    trace_activity activity = (void *)required(adv, "EventActivityIdControl");
+    ULONG (WINAPI *flags)(ULONGLONG) = (void *)required(adv, "GetTraceEnableFlags");
+    UCHAR (WINAPI *level)(ULONGLONG) = (void *)required(adv, "GetTraceEnableLevel");
+    ULONGLONG (WINAPI *logger)(void *) = (void *)required(adv, "GetTraceLoggerHandle");
+    ULONG (WINAPI *event)(ULONGLONG, void *) = (void *)required(adv, "TraceEvent");
+    ULONG (__cdecl *message)(ULONGLONG, ULONG, const GUID *, ULONG, ...) =
+        (void *)required(adv, "TraceMessage");
+    GUID original, id = *provider, next, current;
+    if (activity(1, &original) || activity(2, &id) ||
+        activity(3, &next) || activity(1, &current) || !same_activity(&current, provider) ||
+        same_activity(&next, provider) || (next.Data3 & 0xf000) != 0x4000 ||
+        (next.Data4[0] & 0xc0) != 0x80)
+        ExitProcess(433);
+    id = next;
+    if (activity(4, &id) || !same_activity(&id, provider) ||
+        activity(5, &id) || !same_activity(&id, &next) ||
+        activity(1, &current) || same_activity(&current, &next) ||
+        activity(6, &id) != ERROR_INVALID_PARAMETER)
+        ExitProcess(434);
+    HANDLE thread = CreateThread(NULL, 0, check_new_thread_activity, (void *)activity, 0, NULL);
+    DWORD result;
+    if (!thread || WaitForSingleObject(thread, INFINITE) != WAIT_OBJECT_0 ||
+        !GetExitCodeThread(thread, &result) || result || activity(1, &id) ||
+        !same_activity(&id, &current) || activity(2, &original))
+        ExitProcess(435);
+    CloseHandle(thread);
+    struct {
+        ULONG size, provider;
+        ULONGLONG context;
+        BYTE rest[32];
+    } callback = {sizeof(callback), 0, 0x1234567800050001ULL, {0}};
+    if (logger(&callback) != callback.context || flags(callback.context) != 0x12345678 ||
+        level(callback.context) != 5 || logger(NULL) != ~(ULONGLONG)0 ||
+        GetLastError() != ERROR_INVALID_PARAMETER || event(0, NULL) != ERROR_INVALID_PARAMETER ||
+        event(0, &callback) != ERROR_INVALID_HANDLE ||
+        message(0, 0, provider, 0, NULL) != ERROR_INVALID_HANDLE)
+        ExitProcess(436);
+}
+
 static void check_trace_provider(void)
 {
     HMODULE base=GetModuleHandleW(L"kernelbase.dll"), adv=LoadLibraryW(L"advapi32.dll");
@@ -27,4 +84,5 @@ static void check_trace_provider(void)
         !classes[0].handle || !classes[1].handle || classes[0].handle==classes[1].handle ||
         drop(a)!=ERROR_INVALID_HANDLE || drop_classic(a) || drop_classic(a)!=ERROR_INVALID_HANDLE)
         ExitProcess(79);
+    check_classic_trace(adv, &id);
 }

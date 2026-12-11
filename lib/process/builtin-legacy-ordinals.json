@@ -719,7 +719,13 @@
     ["ZwQuerySystemInformation","code"],
     ["ZwOpenKey","code"],
     ["ZwQueryValueKey","code"],
-    ["RtlGetNativeSystemInformation","code"]
+    ["RtlGetNativeSystemInformation","code"],
+    ["EtwEventActivityIdControl","code"],
+    ["EtwTraceMessage","code"],
+    ["EtwGetTraceEnableLevel","code"],
+    ["EtwLogTraceEvent","code"],
+    ["EtwGetTraceEnableFlags","code"],
+    ["EtwGetTraceLoggerHandle","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
@@ -751,6 +757,12 @@
     ["RegEnumKeyW","kernelbase.RegEnumKeyW"],
     ["RegEnumKeyExW","kernelbase.RegEnumKeyExW"],
     ["RegisterTraceGuidsW","ntdll.EtwRegisterTraceGuidsW"],
-    ["UnregisterTraceGuids","ntdll.EtwUnregisterTraceGuids"]
+    ["UnregisterTraceGuids","ntdll.EtwUnregisterTraceGuids"],
+    ["EventActivityIdControl","ntdll.EtwEventActivityIdControl"],
+    ["TraceMessage","ntdll.EtwTraceMessage"],
+    ["GetTraceEnableLevel","ntdll.EtwGetTraceEnableLevel"],
+    ["TraceEvent","ntdll.EtwLogTraceEvent"],
+    ["GetTraceEnableFlags","ntdll.EtwGetTraceEnableFlags"],
+    ["GetTraceLoggerHandle","ntdll.EtwGetTraceLoggerHandle"]
   ]
 }

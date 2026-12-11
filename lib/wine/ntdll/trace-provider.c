@@ -7,6 +7,85 @@
 #include "evntprov.h"
 #include "wmistr.h"
 #include "evntrace.h"
+#include "../../process/process-services.h"
+
+unsigned TraceGuestRequest(HWND, unsigned, unsigned, void *);
+
+ULONG WINAPI EtwEventActivityIdControl(ULONG code, GUID *guid)
+{
+    enum { get_id = 1, set_id, create_id, get_set_id, create_set_id };
+    GUID *activity = &NtCurrentTeb()->ActivityId;
+    GUID next;
+
+    if (!guid) return ERROR_INVALID_PARAMETER;
+    switch (code)
+    {
+    case get_id:
+        *guid = *activity;
+        break;
+    case set_id:
+        *activity = *guid;
+        break;
+    case get_set_id:
+        next = *guid;
+        *guid = *activity;
+        *activity = next;
+        break;
+    case create_id:
+    case create_set_id:
+        if (!TraceGuestRequest(NULL, GUI_GUEST_RANDOM, sizeof(next), &next))
+            return ERROR_GEN_FAILURE;
+        /* RFC 4122 version 4 and variant bits, as in Wine's UuidCreate. */
+        next.Data3 = (next.Data3 & 0x0fff) | 0x4000;
+        next.Data4[0] = (next.Data4[0] & 0x3f) | 0x80;
+        if (code == create_set_id)
+        {
+            *guid = *activity;
+            *activity = next;
+        }
+        else *guid = next;
+        break;
+    default:
+        return ERROR_INVALID_PARAMETER;
+    }
+    return ERROR_SUCCESS;
+}
+
+/* The callback carries enable flags and level in its classic logger handle.
+ * This is metadata extraction, independent of whether a sink is available. */
+ULONG WINAPI EtwGetTraceEnableFlags(TRACEHANDLE handle)
+{
+    if (!handle) NtCurrentTeb()->LastErrorValue = ERROR_INVALID_HANDLE;
+    if ((handle & 0xff000000) && handle != INVALID_PROCESSTRACE_HANDLE) return 0;
+    return handle >> 32;
+}
+
+UCHAR WINAPI EtwGetTraceEnableLevel(TRACEHANDLE handle)
+{
+    if (!handle) NtCurrentTeb()->LastErrorValue = ERROR_INVALID_HANDLE;
+    if ((handle & 0xff000000) && handle != INVALID_PROCESSTRACE_HANDLE) return 0;
+    return handle >> 16;
+}
+
+TRACEHANDLE WINAPI EtwGetTraceLoggerHandle(void *buffer)
+{
+    if (!buffer)
+    {
+        NtCurrentTeb()->LastErrorValue = ERROR_INVALID_PARAMETER;
+        return INVALID_PROCESSTRACE_HANDLE;
+    }
+    return ((WNODE_HEADER *)buffer)->HistoricalContext;
+}
+
+ULONG WINAPI EtwLogTraceEvent(TRACEHANDLE handle, PEVENT_TRACE_HEADER event)
+{
+    return event ? ERROR_INVALID_HANDLE : ERROR_INVALID_PARAMETER;
+}
+
+ULONG WINAPIV EtwTraceMessage(TRACEHANDLE handle, ULONG flags, LPGUID guid, ULONG number, ...)
+{
+    return ERROR_INVALID_HANDLE;
+}
 
 struct trace_provider
 {
