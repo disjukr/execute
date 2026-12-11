@@ -1356,10 +1356,13 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         return 1;
     }
     if (op==GUI_DCOMP_TARGET || op==GUI_DCOMP_SOURCE) {
-        /* This composition path only uses canvas-backed top-level windows
-         * from this guest process. Do not expose another app's raster. */
         if (!current || !w || !w->thread || w->thread->process!=current->process ||
-            w->desktop!=display_desktop || (w->shared->info.style.ws & WS_CHILD)) return 0;
+            w->desktop!=display_desktop) return 0;
+        /* XAML hosts composition in an unredirected child HWND. Allow its
+         * own target without granting access to a child window's raster. */
+        if (w->shared->info.style.ws & WS_CHILD)
+            return op==GUI_DCOMP_TARGET && w->has_surface_geometry && !w->in_destroy &&
+                   (w->shared->info.style.ex & WS_EX_NOREDIRECTIONBITMAP);
         return op==GUI_DCOMP_TARGET || (w->shared->info.style.ex & WS_EX_LAYERED);
     }
     if (op==GUI_DWM_GET_CHROME) {
