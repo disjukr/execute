@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdarg.h>
 #include <time.h>
 #include <math.h>
@@ -20,6 +21,11 @@ __declspec(dllimport) int __cdecl __stdio_common_vsprintf_s(UINT64,char *,size_t
 __declspec(dllimport) int __cdecl rand_s(unsigned *);
 __declspec(dllimport) WCHAR *__cdecl _wgetcwd(WCHAR *,int);
 __declspec(dllimport) void __cdecl _invoke_watson(const WCHAR *,const WCHAR *,const WCHAR *,UINT,ULONG_PTR);
+__declspec(dllimport) void *__cdecl _o_calloc(size_t,size_t),*_o__calloc_base(size_t,size_t);
+__declspec(dllimport) void *__cdecl _o__realloc_base(void *,size_t);
+__declspec(dllimport) void __cdecl _o__free_base(void *);
+__declspec(dllimport) int __cdecl __uncaught_exceptions(void);
+__declspec(dllimport) void *__cdecl __AdjustPointer(void *,const int *);
 __declspec(dllimport) WCHAR *__cdecl _W_Getdays(void);
 __declspec(dllimport) char *__cdecl _Getmonths(void);
 __declspec(dllimport) void *__cdecl _Gettnames(void);
@@ -74,5 +80,15 @@ void WINAPI start(void)
     const double log2=log(2.0);
     const float log2f=logf(2.0f);
     CHECK(log2>0.69314718 && log2<0.69314719 && log2f>0.693147f && log2f<0.693148f,26);
+    BYTE *first_allocation=_o_calloc(2,4), *second_allocation=_o__calloc_base(4,8);
+    CHECK(first_allocation && second_allocation && !first_allocation[7] && !second_allocation[31],27);
+    CHECK(!_o__calloc_base(SIZE_MAX,2),28);
+    first_allocation[0]=42;
+    first_allocation=_o__realloc_base(first_allocation,16);
+    CHECK(first_allocation && first_allocation[0]==42,29);
+    int offsets[]={3,-1,0};
+    CHECK(__AdjustPointer(first_allocation,offsets)==first_allocation+3 && !__uncaught_exceptions(),30);
+    _o__free_base(first_allocation);
+    _o__free_base(second_allocation);
     ExitProcess(42);
 }

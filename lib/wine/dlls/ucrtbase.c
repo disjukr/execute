@@ -71,6 +71,7 @@ struct __std_exception_data {
     char *what;
     char dofree;
 };
+typedef struct { int this_offset,vbase_descr,vbase_offset; } this_ptr_offsets;
 
 #include "ucrtbase-runtime.h"
 
@@ -82,6 +83,11 @@ static BOOL crt_random(void *output,ULONG bytes)
 #define RtlGenRandom crt_random
 #include "wine-functions.inc"
 #undef RtlGenRandom
+
+int CDECL __uncaught_exceptions(void)
+{
+    return *__processing_throw();
+}
 
 typedef ULONG __msvcrt_ulong;
 typedef unsigned (WINAPI *_beginthreadex_start_routine_t)(void *);
