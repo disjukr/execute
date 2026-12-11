@@ -7,9 +7,10 @@ enum warp_kmt_operation {
     WARP_CREATE_DEVICE, WARP_DESTROY_DEVICE, WARP_CREATE_CONTEXT, WARP_DESTROY_CONTEXT,
     WARP_OPEN_NAME, WARP_DISPLAY_MODES, WARP_SET_VIDPN_OWNER, WARP_SET_DISPLAY_MODE,
     WARP_SET_GAMMA, WARP_DEVICE_STATE, WARP_WAIT_VBLANK, WARP_ESCAPE,
+    WARP_CREATE_PAGING_QUEUE, WARP_DESTROY_PAGING_QUEUE,
     WARP_KMT_OPERATIONS
 };
-enum warp_kmt_kind { WARP_ADAPTER=1, WARP_DEVICE, WARP_CONTEXT };
+enum warp_kmt_kind { WARP_ADAPTER=1, WARP_DEVICE, WARP_CONTEXT, WARP_PAGING_QUEUE, WARP_FENCE };
 enum {
     WARP_INVALID_PARAMETER=0xc000000d, WARP_INVALID_HANDLE=0xc0000008,
     WARP_NO_MEMORY=0xc0000017, WARP_ACCESS_VIOLATION=0xc0000005,
@@ -21,6 +22,8 @@ static uint32_t warp_kmt_next=0x40000000;
 static struct warp_kmt_handle {
     uint32_t id, parent;
     enum warp_kmt_kind kind;
+    uintptr_t fence_address;
+    int32_t priority;
 } warp_kmt_handles[256];
 
 EXPORT("bindWarpKmtPC") void bind_warp_kmt_pc(unsigned op,uint64_t pc)
@@ -67,11 +70,12 @@ static uint32_t create_warp_kmt_handle(enum warp_kmt_kind kind,uint32_t parent)
 
 static void close_warp_kmt_handle(struct warp_kmt_handle *object)
 {
-    if (object->kind!=WARP_CONTEXT)
+    if (object->kind!=WARP_CONTEXT && object->kind!=WARP_FENCE)
         for (unsigned i=0;i<sizeof(warp_kmt_handles)/sizeof(warp_kmt_handles[0]);i++) {
             struct warp_kmt_handle *child=&warp_kmt_handles[i];
             if (child->id && child->parent==object->id) close_warp_kmt_handle(child);
         }
+    if (object->fence_address) discard_guest_data_view(object->fence_address);
     object->id=0;
 }
 
@@ -241,12 +245,15 @@ static uint32_t escape_warp_kmt_device(uint64_t address)
     return 0;
 }
 
+#include "warp-kmt-paging.h"
+
 static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
 {
     if (op==WARP_ENUM2) return enumerate_warp_kmt_adapters(address);
     if (op==WARP_QUERY) return query_warp_kmt_adapter(address);
     if (op==WARP_OPEN_NAME) return open_warp_kmt_by_name(address);
     if (op==WARP_ESCAPE) return escape_warp_kmt_device(address);
+    if (op==WARP_CREATE_PAGING_QUEUE) return create_warp_paging_queue(address);
     uint32_t input[3];
     if (!guest_can_access(address,4,READ)) return WARP_ACCESS_VIOLATION;
     guest_read(input,address,4);
@@ -275,8 +282,10 @@ static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
     }
     case WARP_CLOSE:
     case WARP_DESTROY_DEVICE:
+    case WARP_DESTROY_PAGING_QUEUE:
     case WARP_DESTROY_CONTEXT: {
-        kind=op==WARP_CLOSE ? WARP_ADAPTER : op==WARP_DESTROY_DEVICE ? WARP_DEVICE : WARP_CONTEXT;
+        kind=op==WARP_CLOSE ? WARP_ADAPTER : op==WARP_DESTROY_DEVICE ? WARP_DEVICE :
+             op==WARP_DESTROY_PAGING_QUEUE ? WARP_PAGING_QUEUE : WARP_CONTEXT;
         struct warp_kmt_handle *object=find_warp_kmt_handle(input[0],kind);
         if (!object) return WARP_INVALID_HANDLE;
         close_warp_kmt_handle(object);

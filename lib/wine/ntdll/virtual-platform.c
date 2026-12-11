@@ -1075,16 +1075,20 @@ void set_guest_nls_peb(uintptr_t peb, uintptr_t ansi, uintptr_t oem, uintptr_t c
     guest_write(peb+offsetof(PEB,UnicodeCaseTableData),&cases,sizeof(cases));
 }
 
-/* The opted-in GDI backend owns these views. Guest code may update DC_ATTR
- * but cannot upgrade the separate handle-table section to writable. */
-uintptr_t map_guest_gdi_view(size_t size, unsigned writable)
+/* This protection is private to views exposing subsystem data to the guest. */
+#define EXECUTE_VPROT_READONLY_DATA 0x1000
+
+/* Subsystems own the mapping lifetime. A writable view can store DC_ATTR
+ * while a read-only view can publish a GDI handle table or paging fence. */
+uintptr_t map_guest_data_view(size_t size, unsigned writable)
 {
     if (!size || size % PAGE) return 0;
     struct file_view *view;
     const unsigned rights = VPROT_READ | (writable ? VPROT_WRITE : 0);
     uintptr_t address = 0;
     begin_mapping();
-    if (!map_view(&view,NULL,size,0,SEC_FILE | rights,0,0,granularity_mask)) {
+    const unsigned flags=SEC_FILE | rights | (writable ? 0 : EXECUTE_VPROT_READONLY_DATA);
+    if (!map_view(&view,NULL,size,0,flags,0,0,granularity_mask)) {
         if (vm_prepare_contiguous((uintptr_t)view->base,size)) {
             address = (uintptr_t)view->base;
             set_view_page_vprot(view,view->base,size,rights | VPROT_COMMITTED);
@@ -1094,7 +1098,7 @@ uintptr_t map_guest_gdi_view(size_t size, unsigned writable)
     return address;
 }
 
-void discard_guest_nls_view(uintptr_t address)
+void discard_guest_data_view(uintptr_t address)
 {
     begin_mapping();
     struct file_view *view = find_view((void *)address,PAGE);
@@ -1131,7 +1135,7 @@ __attribute__((export_name("loadWineNormalization"))) unsigned load_wine_normali
 
 __attribute__((export_name("discardWineNormalization"))) void discard_wine_normalization(uintptr_t address)
 {
-    discard_guest_nls_view(address);
+    discard_guest_data_view(address);
 }
 
 uint32_t wine_vm_call(unsigned op, uintptr_t process, uintptr_t *addr, size_t *size,
@@ -1146,7 +1150,18 @@ uint32_t wine_vm_call(unsigned op, uintptr_t process, uintptr_t *addr, size_t *s
     switch (op) {
     case VM_ALLOC: return NtAllocateVirtualMemory((HANDLE)process,(void **)addr,zero_bits,size,flags,prot);
     case VM_FREE: return NtFreeVirtualMemory((HANDLE)process,(void **)addr,size,flags);
-    default: return NtProtectVirtualMemory((HANDLE)process,(void **)addr,size,prot,old);
+    default:
+        if (process==UINTPTR_MAX && (prot & 0xff)==PAGE_WRITECOPY) {
+            /* Our guest mappings have shared backing without copy-on-write faults.
+             * Keep read-only subsystem data immutable even through PAGE_WRITECOPY. */
+            begin_mapping();
+            const struct file_view *view=find_view((void *)*addr,1);
+            const NTSTATUS status=(view && (view->protect & EXECUTE_VPROT_READONLY_DATA)) ?
+                STATUS_INVALID_PAGE_PROTECTION : NtProtectVirtualMemory((HANDLE)process,(void **)addr,size,prot,old);
+            end_mapping();
+            return status;
+        }
+        return NtProtectVirtualMemory((HANDLE)process,(void **)addr,size,prot,old);
     }
 }
 

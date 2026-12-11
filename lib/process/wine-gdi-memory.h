@@ -17,7 +17,6 @@ _Static_assert(offsetof(DC_ATTR,map_mode)==60, "Pinned Wine AMD64 DC_ATTR layout
 _Static_assert(WINE_GDI_STOCK_BITMAP_INDEX < WINE_GDI_DYNAMIC_FIRST, "GDI stock reservation");
 _Static_assert(WINE_GDI_DYNAMIC_FIRST + WINE_GDI_MAX_NAMESPACE * WINE_GDI_OBJECT_LIMIT <= GDI_MAX_HANDLE_COUNT,
                "GDI namespace partition");
-uintptr_t map_guest_gdi_view(size_t size, unsigned writable);
 
 /* Wine AMD64 bitmap/DIBSECTION layouts, not host structure layouts. */
 struct wine_gdi_bitmap_info {
@@ -105,11 +104,11 @@ EXPORT("prepareWineGdiMemory") int prepare_wine_gdi_memory(unsigned namespace_id
     uintptr_t existing;
     guest_read(&existing,peb+WINE_GDI_PEB_TABLE_OFFSET,8);
     if (existing) return 0; /* Do not attach to or overwrite another GDI plane. */
-    uintptr_t table=map_guest_gdi_view(GDI_MAX_HANDLE_COUNT*sizeof(_GDI_HANDLE_ENTRY),0);
+    uintptr_t table=map_guest_data_view(GDI_MAX_HANDLE_COUNT*sizeof(_GDI_HANDLE_ENTRY),0);
     if (!table) return 0;
-    uintptr_t attrs=map_guest_gdi_view(WINE_GDI_ROUND_PAGES(WINE_GDI_OBJECT_LIMIT*sizeof(DC_ATTR)),1);
+    uintptr_t attrs=map_guest_data_view(WINE_GDI_ROUND_PAGES(WINE_GDI_OBJECT_LIMIT*sizeof(DC_ATTR)),1);
     if (!attrs) {
-        discard_guest_nls_view(table);
+        discard_guest_data_view(table);
         return 0;
     }
     wine_gdi_memory.peb=peb;
@@ -156,7 +155,7 @@ static int wine_gdi_memory_owned(void)
 static void wine_gdi_release_view(const struct wine_gdi_dib *dib)
 {
     if (dib->section) unmap_guest_dib_section_view(dib->view_base);
-    else discard_guest_nls_view(dib->view_base);
+    else discard_guest_data_view(dib->view_base);
 }
 
 EXPORT("closeWineGdiMemory") void close_wine_gdi_memory(void)
@@ -174,8 +173,8 @@ EXPORT("closeWineGdiMemory") void close_wine_gdi_memory(void)
     }
     wine_gdi_dispose_fonts();
     __builtin_memset(&wine_gdi_memory,0,sizeof(wine_gdi_memory));
-    discard_guest_nls_view(table);
-    discard_guest_nls_view(attrs);
+    discard_guest_data_view(table);
+    discard_guest_data_view(attrs);
 }
 
 static struct wine_gdi_memory_object *wine_gdi_object(uint64_t handle)
@@ -258,7 +257,7 @@ static uint32_t wine_gdi_create_bitmap_locked(const struct wine_gdi_bitmap_info 
     } else {
         mapped=WINE_GDI_ROUND_PAGES(bytes);
         if (mapped>budget) return 0;
-        base=pixels=map_guest_gdi_view(mapped,1);
+        base=pixels=map_guest_data_view(mapped,1);
         if (!pixels) return 0;
     }
     const uint32_t handle=wine_gdi_alloc_handle(slot,NTGDI_OBJ_BITMAP);

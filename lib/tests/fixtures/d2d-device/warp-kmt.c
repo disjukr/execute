@@ -173,9 +173,32 @@ void start_warp_kmt(void)
     if (create_context(&context) || !context.context || context.context==device.device) ExitProcess(13);
     if (destroy_context(&context.context) || destroy_context(&context.context)!=invalid_handle)
         ExitProcess(14);
+    kmt_operation create_paging_queue=require(win32u,"NtGdiDdDDICreatePagingQueue");
+    kmt_operation destroy_paging_queue=require(win32u,"NtGdiDdDDIDestroyPagingQueue");
+    struct { UINT device; INT priority; UINT queue,sync; const UINT64 *value; UINT adapter; }
+        paging={.device=device.device};
+    MEMORY_BASIC_INFORMATION fence_info;
+    if (create_paging_queue(&paging) || !paging.queue || !paging.sync || paging.queue==paging.sync ||
+        !paging.value || *paging.value || !VirtualQuery(paging.value,&fence_info,sizeof(fence_info)) ||
+        fence_info.State!=MEM_COMMIT || fence_info.Protect!=PAGE_READONLY) ExitProcess(60);
+    DWORD old_protect;
+    if (VirtualProtect((void *)paging.value,sizeof(*paging.value),PAGE_READWRITE,&old_protect) ||
+        VirtualProtect((void *)paging.value,sizeof(*paging.value),PAGE_WRITECOPY,&old_protect))
+        ExitProcess(61);
+    if (destroy_paging_queue(&paging.sync)!=invalid_handle ||
+        destroy_paging_queue(&paging.queue) || destroy_paging_queue(&paging.queue)!=invalid_handle ||
+        !VirtualQuery(paging.value,&fence_info,sizeof(fence_info)) || fence_info.State!=MEM_FREE)
+        ExitProcess(62);
+    paging.priority=2;
+    if (create_paging_queue(&paging)!=(LONG)0xc000000d) ExitProcess(63);
+    paging.priority=-1;
+    if (create_paging_queue(&paging) || !paging.value || *paging.value) ExitProcess(64);
     if (create_context(&context) || !context.context || destroy_device(&device.device) ||
         destroy_context(&context.context)!=invalid_handle || destroy_device(&device.device)!=invalid_handle)
         ExitProcess(15);
+    if (destroy_paging_queue(&paging.queue)!=invalid_handle ||
+        !VirtualQuery(paging.value,&fence_info,sizeof(fence_info)) || fence_info.State!=MEM_FREE)
+        ExitProcess(65);
     if (close(&opened.handle) || create_device(&device)!=invalid_handle) ExitProcess(16);
 
     HMODULE gdi=LoadLibraryW(L"gdi32.dll");

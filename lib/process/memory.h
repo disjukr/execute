@@ -81,7 +81,8 @@ uint32_t close_guest_section(uint64_t handle);
 size_t map_guest_dib_section_view(uint64_t handle, size_t offset, size_t bytes,
                                   size_t budget, uintptr_t *base, uintptr_t *bits);
 void unmap_guest_dib_section_view(uintptr_t base);
-void discard_guest_nls_view(uintptr_t address);
+uintptr_t map_guest_data_view(size_t size, unsigned writable);
+void discard_guest_data_view(uintptr_t address);
 void set_guest_nls_peb(uintptr_t peb, uintptr_t ansi, uintptr_t oem, uintptr_t cases);
 uint32_t query_guest_thread_information(uint64_t handle, unsigned kind, uintptr_t buffer,
                                        unsigned size, uintptr_t returned, uintptr_t teb,

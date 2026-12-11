@@ -164,7 +164,7 @@ static void init_nls_files(void) {
         if (candidate) {
             if (__atomic_compare_exchange_n(&locale_view,&view,candidate,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
                 view = candidate;
-            else discard_guest_nls_view(candidate);
+            else discard_guest_data_view(candidate);
         } else view = __atomic_load_n(&locale_view,__ATOMIC_ACQUIRE);
     }
     if (!view) {
