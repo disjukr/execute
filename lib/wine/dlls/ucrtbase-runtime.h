@@ -61,6 +61,13 @@ static BOOL msvcrt_heap_free(void *block)
     return !block || HeapFree(GetProcessHeap(), 0, block);
 }
 
+static size_t msvcrt_heap_size(void *block)
+{
+    return HeapSize(GetProcessHeap(), 0, block);
+}
+
+#include "wine-aligned-heap.inc"
+
 typedef void (CDECL *_PVFV)(void);
 typedef struct {
     _PVFV *_first;

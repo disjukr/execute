@@ -259,10 +259,26 @@ static void check_ucrtbase_thread(HMODULE module)
             code(thread, &result) && result == 27 && close(thread) && *error() == 31, 67);
 }
 
+static void check_aligned_heap(HMODULE module)
+{
+    void *(*allocate)(size_t,size_t,size_t)=(void *)required(module,"_o__aligned_offset_malloc");
+    void *(*resize)(void *,size_t,size_t,size_t,size_t)=(void *)required(module,"_aligned_offset_recalloc");
+    size_t (*size)(void *,size_t,size_t)=(void *)required(module,"_aligned_msize");
+    void (*release)(void *)=(void *)required(module,"_o__aligned_free");
+    unsigned char *p=allocate(13,64,3);
+    REQUIRE(p && !(((uintptr_t)p+3)%64) && size(p,64,3)==13,228);
+    p[12]=93;
+    p=resize(p,2,24,64,3);
+    REQUIRE(p && !(((uintptr_t)p+3)%64) && p[12]==93 && !p[13] && !p[47],229);
+    release(p);
+    REQUIRE(!allocate(8,7,0) && !allocate(8,8,8) && !allocate(SIZE_MAX,32,0),230);
+}
+
 static void check_ucrtbase(void)
 {
     HMODULE module = LoadLibraryW(L"ucrtbase.dll");
     REQUIRE(module, 1);
+    check_aligned_heap(module);
     secure_copy copy = (secure_copy)GetProcAddress(module, "wcsncpy_s");
     calloc_fn allocate = (calloc_fn)GetProcAddress(module, "calloc");
     realloc_fn resize = (realloc_fn)GetProcAddress(module, "realloc");
