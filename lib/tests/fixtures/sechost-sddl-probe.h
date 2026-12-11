@@ -49,6 +49,17 @@ static void check_sechost_sddl(void)
     if (!convert_sid(L"S-1-16-0x1000", &numeric) || !numeric ||
         ((SID *)numeric)->SubAuthority[0] != SECURITY_MANDATORY_LOW_RID)
         ExitProcess(95);
+    PDWORD (WINAPI *sub)(PSID,DWORD)=(void *)required(advapi,"GetSidSubAuthority");
+    PUCHAR (WINAPI *count)(PSID)=(void *)required(advapi,"GetSidSubAuthorityCount");
+    LSTATUS (WINAPI *open)(HKEY,LPCWSTR,PHKEY)=(void *)required(advapi,"RegOpenKeyW");
+    HKEY alias=NULL;
+    if (sub(numeric,0)!=&((SID *)numeric)->SubAuthority[0] || *count(numeric)!=1 ||
+        open(HKEY_CURRENT_USER,L"",&alias) || alias!=HKEY_CURRENT_USER) ExitProcess(100);
+    BOOL (WINAPI *decrypt)(LPCWSTR,DWORD)=(void *)required(advapi,"DecryptFileW");
+    DWORD (WINAPI *duplicate)(LPCWSTR,LPCWSTR,DWORD,DWORD,LPSECURITY_ATTRIBUTES)=
+        (void *)required(advapi,"DuplicateEncryptionInfoFile");
+    if (decrypt(NULL,0) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        duplicate(NULL,NULL,0,0,NULL)!=ERROR_INVALID_PARAMETER) ExitProcess(101);
     LocalFree(numeric);
     if (convert(L"D:(A;;GR;;;ZZ)", SDDL_REVISION_1, &descriptor, NULL) ||
         GetLastError() != ERROR_INVALID_ACL ||

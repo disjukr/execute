@@ -528,6 +528,13 @@
     ["EventRegister","ntdll.EtwEventRegister"],
     ["EventSetInformation","ntdll.EtwEventSetInformation"],
     ["EventUnregister","ntdll.EtwEventUnregister"],
-    ["EventWriteTransfer","ntdll.EtwEventWriteTransfer"]
+    ["EventWriteTransfer","ntdll.EtwEventWriteTransfer"],
+    ["GetSidSubAuthority","sechost.GetSidSubAuthority"],
+    ["GetSidSubAuthorityCount","sechost.GetSidSubAuthorityCount"],
+    ["RegOpenKeyW","sechost.RegOpenKeyW"],
+    ["CreateProcessAsUserW","sechost.CreateProcessAsUserW"],
+    ["DecryptFileW","sechost.DecryptFileW"],
+    ["DuplicateEncryptionInfoFile","sechost.DuplicateEncryptionInfoFile"],
+    ["AllocateLocallyUniqueId","kernelbase.AllocateLocallyUniqueId"]
   ]
 }
