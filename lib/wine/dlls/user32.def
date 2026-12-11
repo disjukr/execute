@@ -222,5 +222,11 @@ CloseGestureInfoHandle @219
 SetGestureConfig @220
 DisplayConfigGetDeviceInfo @221
 SetWindowCompositionAttribute @222
+GetMessageTime @223
+GetCaretBlinkTime @224
+SetCaretBlinkTime @225
+MsgWaitForMultipleObjects @226
+FindWindowW @227
+MapVirtualKeyW @228
 ExecuteTransformPointDpi @2557 NONAME
 ExecuteIsShellManagedWindow @2574 NONAME

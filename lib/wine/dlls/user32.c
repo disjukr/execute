@@ -1643,6 +1643,34 @@ static BOOL read_window_message(MSG *msg,UINT command,UINT flags)
     return TRUE;
 }
 #ifdef _WIN64
+static LONG message_time_tls;
+
+static void remember_message_time(DWORD time)
+{
+    DWORD error=GetLastError();
+    LONG slot=InterlockedCompareExchange(&message_time_tls,0,0);
+    if (!slot) {
+        DWORD index=TlsAlloc();
+        if (index!=TLS_OUT_OF_INDEXES) {
+            slot=InterlockedCompareExchange(&message_time_tls,index+1,0);
+            if (slot) TlsFree(index);
+            else slot=index+1;
+        }
+    }
+    if (slot) TlsSetValue(slot-1,(void *)(ULONG_PTR)time);
+    SetLastError(error);
+}
+
+static ULONG_PTR last_guest_message_time(void)
+{
+    LONG slot=InterlockedCompareExchange(&message_time_tls,0,0);
+    if (!slot) return 0;
+    DWORD error=GetLastError();
+    ULONG_PTR time=(ULONG_PTR)TlsGetValue(slot-1);
+    SetLastError(error);
+    return time;
+}
+
 static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT flags,UINT action)
 {
     unsigned result[9]={first,first || last ? last : UINT_MAX,flags};
@@ -1661,6 +1689,7 @@ static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT fl
                 .wParam=(UINT64)result[4]<<32|result[2],.lParam=(UINT64)result[5]<<32|result[3],
                 .time=result[6],.pt={(LONG)result[7],(LONG)result[8]}};
             if (!(flags&PM_REMOVE) || msg->message!=WM_LBUTTONDOWN || activate_mouse_window(msg->hwnd)) {
+                remember_message_time(msg->time);
                 invoke_guest_hook_type(WH_GETMESSAGE,HC_ACTION,flags&PM_REMOVE,(LPARAM)msg);
                 return TRUE;
             }
@@ -2397,4 +2426,14 @@ LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #include "user32-win-event.h"
 #include "user32-class-query.h"
 #include "user32-defer-window-pos.h"
+static struct { LONG timeout; } caret={500}; /* Wine's initial blink period. */
+#define NtUserGetThreadState(state) last_guest_message_time()
+#define NtUserMsgWaitForMultipleObjectsEx MsgWaitForMultipleObjectsEx
+#define NtUserMapVirtualKeyEx MapVirtualKeyExW
+#define NtUserGetKeyboardLayout GetKeyboardLayout
+#include "wine-user32-xaml-input.inc"
+#undef NtUserGetKeyboardLayout
+#undef NtUserMapVirtualKeyEx
+#undef NtUserMsgWaitForMultipleObjectsEx
+#undef NtUserGetThreadState
 #endif
