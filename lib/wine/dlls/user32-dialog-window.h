@@ -196,7 +196,11 @@ static ATOM dialog_class_atom(void)
 {
     static ATOM atom;
     EnterCriticalSection(&guest_dialog_lock);
-    if (!atom) atom=RegisterDisplayClass(L"#32770",guest_dialog_proc);
+    if (!atom) {
+        const WNDCLASSEXW info={.cbSize=sizeof(info),.lpfnWndProc=guest_dialog_proc,
+            .hInstance=GetModuleHandleW(L"user32.dll"),.lpszClassName=L"#32770"};
+        atom=register_class_ex_w(&info);
+    }
     ATOM result=atom;
     LeaveCriticalSection(&guest_dialog_lock);
     return result;

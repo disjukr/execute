@@ -193,3 +193,4 @@ GetKeyboardLayoutList @190
 SystemParametersInfoW @191
 MapVirtualKeyExW @192
 ToUnicodeEx @193
+GetClassInfoExW @194

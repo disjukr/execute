@@ -3,14 +3,13 @@
 struct guest_class_resources {
     struct guest_class_resources *next;
     ATOM atom;
-    HINSTANCE module;
-    LPCWSTR menu;
-    HBRUSH background;
+    WNDCLASSEXW info;
     WCHAR name[];
 };
 
 static SRWLOCK class_resource_lock;
 static struct guest_class_resources *class_resource_list;
+static BOOL class_backgrounds;
 
 static UINT class_resource_length(LPCWSTR text,UINT capacity)
 {
@@ -30,14 +29,13 @@ static struct guest_class_resources *allocate_class_resources(const WNDCLASSEXW 
     struct guest_class_resources *res=HeapAlloc(GetProcessHeap(),0,sizeof(*res)+
         (name_length+menu_length+2)*sizeof(WCHAR));
     if (!res) return NULL;
-    res->module=wc->hInstance;
-    res->menu=wc->lpszMenuName;
-    res->background=wc->hbrBackground;
+    res->info=*wc;
+    res->info.lpszClassName=res->name;
     for (UINT i=0;i<=name_length;i++) res->name[i]=wc->lpszClassName[i];
     if (string_menu) {
         WCHAR *menu=res->name+name_length+1;
         for (UINT i=0;i<=menu_length;i++) menu[i]=wc->lpszMenuName[i];
-        res->menu=menu;
+        res->info.lpszMenuName=menu;
     }
     return res;
 }
@@ -48,6 +46,7 @@ static void remember_class_resources(struct guest_class_resources *res,ATOM atom
     AcquireSRWLockExclusive(&class_resource_lock);
     res->next=class_resource_list;
     class_resource_list=res;
+    if (res->info.hbrBackground) class_backgrounds=TRUE;
     ReleaseSRWLockExclusive(&class_resource_lock);
 }
 
@@ -69,21 +68,21 @@ static const struct guest_class_resources *find_class_resources(LPCWSTR name)
 static BOOL class_menu_resource(LPCWSTR name,HINSTANCE *module,LPCWSTR *resource)
 {
     const struct guest_class_resources *res=find_class_resources(name);
-    if (!res || !res->menu) return FALSE;
-    *module=res->module;
-    *resource=res->menu;
+    if (!res || !res->info.lpszMenuName) return FALSE;
+    *module=res->info.hInstance;
+    *resource=res->info.lpszMenuName;
     return TRUE;
 }
 
 static HBRUSH class_background_brush(HWND hwnd)
 {
     AcquireSRWLockShared(&class_resource_lock);
-    const BOOL any=class_resource_list!=NULL;
+    const BOOL any=class_backgrounds;
     ReleaseSRWLockShared(&class_resource_lock);
     WCHAR name[256];
     if (!any || !GetClassNameW(hwnd,name,ARRAY_SIZE(name))) return NULL;
     const struct guest_class_resources *res=find_class_resources(name);
-    if (!res || !res->background) return NULL;
-    const UINT_PTR background=(UINT_PTR)res->background;
-    return background<=COLOR_MENUBAR+1 ? GetSysColorBrush(background-1) : res->background;
+    if (!res || !res->info.hbrBackground) return NULL;
+    const UINT_PTR background=(UINT_PTR)res->info.hbrBackground;
+    return background<=COLOR_MENUBAR+1 ? GetSysColorBrush(background-1) : res->info.hbrBackground;
 }

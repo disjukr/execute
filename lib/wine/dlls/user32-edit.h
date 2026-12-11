@@ -615,8 +615,11 @@ static LPCWSTR production_edit_class(LPCWSTR name)
     if (!name || IS_INTRESOURCE(name) || CompareStringOrdinal(name,-1,L"Edit",-1,TRUE)!=CSTR_EQUAL)
         return name;
     EnterCriticalSection(&edit_class_lock);
-    if (!production_edit_atom)
-        production_edit_atom=register_window_class(L"Edit",production_edit_proc,NULL,NULL,FALSE);
+    if (!production_edit_atom) {
+        const WNDCLASSEXW info={.cbSize=sizeof(info),.lpfnWndProc=production_edit_proc,
+            .hInstance=GetModuleHandleW(L"user32.dll"),.lpszClassName=L"Edit"};
+        production_edit_atom=register_class_ex_w(&info);
+    }
     const ATOM atom=production_edit_atom;
     LeaveCriticalSection(&edit_class_lock);
     return atom ? MAKEINTRESOURCEW(atom) : name;

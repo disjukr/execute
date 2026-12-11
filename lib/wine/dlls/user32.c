@@ -648,8 +648,8 @@ static ATOM WINAPI register_class_ex_w(const WNDCLASSEXW *wc)
 {
     if (!wc || wc->cbSize!=sizeof(*wc) || !wc->lpszClassName || !wc->lpfnWndProc || wc->cbClsExtra || wc->cbWndExtra) return 0;
 #ifdef _WIN64
-    struct guest_class_resources *res=NULL;
-    if ((wc->lpszMenuName || wc->hbrBackground) && !(res=allocate_class_resources(wc))) {
+    struct guest_class_resources *res=allocate_class_resources(wc);
+    if (!res) {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return 0;
     }
@@ -725,8 +725,7 @@ ATOM WINAPI RegisterClassExW(const WNDCLASSEXW *wc)
     /* The ordinary server registers process-local class names and WndProcs.
      * Its compact raster redraws the client on resize along either axis. */
     const UINT cursor=system_cursor_id(wc->hCursor);
-    if ((wc->hInstance && wc->hInstance!=GetModuleHandleW(NULL)) ||
-        (wc->style&~(CS_HREDRAW|CS_VREDRAW)) || wc->cbClsExtra || wc->cbWndExtra ||
+    if ((wc->style&~(CS_HREDRAW|CS_VREDRAW)) || wc->cbClsExtra || wc->cbWndExtra ||
         (wc->hCursor && !cursor)) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return 0;
@@ -2124,4 +2123,5 @@ LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #include "user32-keyboard.h"
 #include "user32-system-parameters.h"
 #include "user32-win-event.h"
+#include "user32-class-query.h"
 #endif

@@ -103,6 +103,14 @@ static void check_class_background(void)
         .hCursor=LoadCursorW(NULL,MAKEINTRESOURCEW(32513))};
     ATOM atom=RegisterClassExW(&wc);
     if (!atom || !wc.hCursor) ExitProcess(96);
+    BOOL (WINAPI *class_info)(HINSTANCE,LPCWSTR,WNDCLASSEXW *)=
+        (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),"GetClassInfoExW");
+    WNDCLASSEXW found;
+    if (!class_info || class_info(wc.hInstance,L"Class Background",&found)!=atom ||
+        found.lpfnWndProc!=wc.lpfnWndProc || found.hCursor!=wc.hCursor || found.hbrBackground!=wc.hbrBackground ||
+        class_info(wc.hInstance,MAKEINTRESOURCEW(atom),&found)!=atom || found.lpszClassName!=MAKEINTRESOURCEW(atom) ||
+        class_info(NULL,L"Class Background",&found) || !class_info(NULL,L"EDIT",&found) ||
+        !class_info(NULL,MAKEINTRESOURCEW(32770),&found) || !found.lpfnWndProc) ExitProcess(107);
     HWND hwnd=CreateWindowExW(0,MAKEINTRESOURCEW(atom),L"Background",WS_POPUP,3,3,30,30,
         NULL,NULL,wc.hInstance,NULL);
     if (!hwnd || ShowWindow(hwnd,SW_SHOWNOACTIVATE) || !IsWindowVisible(hwnd)) ExitProcess(97);
