@@ -431,6 +431,9 @@ CompareStringW @441
 QISearch @456
 PathCchFindExtension @475
 QueryFullProcessImageNameW @476
+CharUpperBuffW=user32.CharUpperBuffW @513
+CharUpperW=user32.CharUpperW @514
+CharNextW=user32.CharNextW @515
 StrChrW=shlwapi.StrChrW @490
 StrRChrW=shlwapi.StrRChrW @491
 StrDupW=shlwapi.StrDupW @492
