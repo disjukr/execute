@@ -63,7 +63,8 @@ void Start(void)
     if (!app || GetLastError()!=SENTINEL || RtlGetLastNtStatus()!=STATUS_OBJECT_NAME_NOT_FOUND ||
         !path_is(app,L"C:\\Fixture\\variant.dll") || observe(app,"Observe")!=10110)
         ExitProcess(4);
-    if (LoadLibraryExW(L"C:\\Fixture\\variant.dll",NULL,0)!=app ||
+    if (LoadLibraryExW(L"variant.dll",NULL,LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)!=app ||
+        LoadLibraryExW(L"C:\\Fixture\\variant.dll",NULL,0)!=app ||
         LoadLibraryExW(L"variant.dll ",NULL,0)!=app || observe(app,"Observe")!=10110) ExitProcess(5);
     HMODULE apphelper=LoadLibraryExW(L"support.dll",NULL,0);
     if (!apphelper || !path_is(apphelper,L"C:\\Fixture\\support.dll") ||
@@ -94,5 +95,8 @@ void Start(void)
         ExitProcess(13);
     if (observe(only,"HelperValue")!=50 || observe(sys,"Observe")!=10220 || observe(app,"Observe")!=10110)
         ExitProcess(14);
+    if (!deny(L"cwd-only.dll",NULL,LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,ERROR_MOD_NOT_FOUND,STATUS_DLL_NOT_FOUND))
+        ExitProcess(15);
+    if (observe(LoadLibraryExW(L"cwd-only.dll",NULL,0),"HelperValue")!=50) ExitProcess(16);
     ExitProcess(42);
 }

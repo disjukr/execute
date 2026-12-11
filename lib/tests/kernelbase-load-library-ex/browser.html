@@ -17,11 +17,12 @@ try {
   ];
   const files=Object.fromEntries(await Promise.all(source.map(async ([local,guest])=>[guest,await bytes(local)])));
   files["C:\\Windows\\System32\\kernelbase.dll"]=await bytes("kernelbase.dll");
+  files["D:\\Working\\cwd-only.dll"]=await bytes("app/useronly.dll");
   const result=[];
   const stock=new URL(location.href).searchParams.has("stock");
   for(const launch of ["direct","api-set"]) {
     const app="C:\\Fixture\\probe.exe";
-    const code=await runProcessGroup(module,{...files,[app]:await bytes(launch+".exe")},app,()=>{},{baseURL})
+    const code=await runProcessGroup(module,{...files,[app]:await bytes(launch+".exe")},app,()=>{},{baseURL,cwd:"D:\\Working\\"})
       .catch(error=>String(error));
     if(stock?!/Missing export LoadLibraryExW in (?:kernelbase\.dll|api-ms-win-core-libraryloader-l1-1-0\.dll \(loaded from (?:[^)]*\\)?kernelbase\.dll\))/i.test(code):code!==42)
       throw Error(launch+": "+code);

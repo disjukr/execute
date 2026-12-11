@@ -3138,11 +3138,11 @@ static int step(int single_slice) {
         if (flags) guest_read(&characteristics,flags,sizeof(characteristics));
         /* This signature also accepts an encoded LoadLibraryEx search mask
          * in place of a path. Don't widen an unsupported restricted lookup. */
-        if (characteristics || (path > 1 && path != 0x801)) {
+        if (characteristics || (path > 1 && path != 0x801 && path != 0x1001)) {
             regs.gpr[0]=0xc00000bb;
             break;
         }
-        regs.gpr[0]=ldr_load(name.address,name.length/2,output,path==0x801);
+        regs.gpr[0]=ldr_load(name.address,name.length/2,output,path>>11);
         break;
     }
     case GET_DLL_HANDLE: {

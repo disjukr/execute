@@ -122,7 +122,8 @@ static ULONG_PTR missing_import(WINE_MODREF *importer, WINE_MODREF *target, cons
 extern WINE_MODREF *map_library(const WCHAR *, BOOL, const WCHAR *);
 
 /* Only used during recursive fixup while holding the loader lock. */
-static BOOL system_imports_only;
+enum search_policy { SEARCH_NORMAL, SEARCH_SYSTEM, SEARCH_DEFAULT_DIRS };
+static enum search_policy import_search;
 
 static unsigned prefix_system_dll(WCHAR *path, unsigned length)
 {
@@ -150,7 +151,7 @@ static WINE_MODREF *find_absolute_module(const WCHAR *path)
 static NTSTATUS mapped_dll(const WCHAR *name, WINE_MODREF *importer, WINE_MODREF **out)
 {
     WCHAR restricted[MAX_PATH];
-    if (system_imports_only)
+    if (import_search==SEARCH_SYSTEM)
     {
         unsigned length=wcslen(name);
         if (length>=ARRAY_SIZE(restricted)) return STATUS_DLL_NOT_FOUND;
@@ -161,7 +162,7 @@ static NTSTATUS mapped_dll(const WCHAR *name, WINE_MODREF *importer, WINE_MODREF
     }
     else *out=find_basename_module(name);
     if (!*out) {
-        if (!(*out = map_library(name, system_imports_only, importer ? importer->ldr.FullDllName.Buffer : NULL)))
+        if (!(*out = map_library(name, import_search, importer ? importer->ldr.FullDllName.Buffer : NULL)))
             return STATUS_DLL_NOT_FOUND;
     } else if ((*out)->ldr.LoadCount != -1) ++(*out)->ldr.LoadCount;
     return fixup_imports(*out, NULL);
@@ -193,7 +194,7 @@ static NTSTATUS start_guest_tls(void)
 enum mapped_module_mode { MAPPED_LOAD, MAPPED_FIND_INTERNAL, MAPPED_FIND_PUBLIC };
 
 static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODULE *handle,
-                                 enum mapped_module_mode mode, BOOL system_only)
+                                 enum mapped_module_mode mode, enum search_policy search)
 {
     WCHAR wide[MAX_PATH + 4] = L"\\??\\";
     WCHAR *normalized = wide + 4;
@@ -267,7 +268,8 @@ static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODU
     NTSTATUS status = STATUS_SUCCESS;
     if (wm) {
         if (wm->ldr.LoadCount != -1) ++wm->ldr.LoadCount;
-    } else if (!(wm = map_library(normalized, TRUE, importer ? importer->ldr.FullDllName.Buffer : NULL))) {
+    } else if (!(wm = map_library(normalized, search==SEARCH_DEFAULT_DIRS ? 2 : 1,
+                                  importer ? importer->ldr.FullDllName.Buffer : NULL))) {
         status = STATUS_DLL_NOT_FOUND;
     }
     if (!status && wm->ldr.DdagNode->State == LdrModulesSnapError)
@@ -281,10 +283,10 @@ static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODU
         const WCHAR *prior_importer = failed_importer, *prior_target = failed_target;
         failed_library = failed_symbol = NULL;
         failed_importer = failed_target = NULL;
-        BOOL previous_system_imports = system_imports_only;
-        system_imports_only = system_only || previous_system_imports;
+        enum search_policy previous_search=import_search;
+        if (search!=SEARCH_NORMAL) import_search=search;
         status = fixup_imports(wm, NULL);
-        system_imports_only = previous_system_imports;
+        import_search=previous_search;
         if (!status && failed_library) status = STATUS_PROCEDURE_NOT_FOUND;
         failed_library = prior_library;
         failed_symbol = prior_symbol;
@@ -331,7 +333,7 @@ HMODULE mapped_load_library_a(const char *name)
     return handle;
 }
 
-NTSTATUS mapped_load_counted(const WCHAR *name, unsigned count, HMODULE *output, BOOL system_only)
+NTSTATUS mapped_load_counted(const WCHAR *name, unsigned count, HMODULE *output, enum search_policy search)
 {
     WCHAR wide[MAX_PATH];
     if (!count || count>=ARRAY_SIZE(wide)) return STATUS_INVALID_PARAMETER;
@@ -339,7 +341,7 @@ NTSTATUS mapped_load_counted(const WCHAR *name, unsigned count, HMODULE *output,
         if (!(wide[i] = name[i])) return STATUS_INVALID_PARAMETER;
     wide[count] = 0;
     HMODULE handle = NULL;
-    NTSTATUS status = mapped_load_wide(wide,NULL,&handle,MAPPED_LOAD,system_only);
+    NTSTATUS status = mapped_load_wide(wide,NULL,&handle,MAPPED_LOAD,search);
     if (!status) *output = handle;
     return status;
 }

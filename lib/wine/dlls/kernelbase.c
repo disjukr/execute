@@ -648,9 +648,8 @@ SIZE_T WINAPI HeapCompact(HANDLE heap, DWORD flags)
     if (!compact.largest) SetLastError(ERROR_SUCCESS);
     return compact.largest;
 }
-/* Counted AMD64 LdrLoadDll ABI. The guest dispatcher already admits only
- * default and System32 search policy; do not turn unsupported modes into
- * a default lookup. Keeping Length separate allows trimming without copying. */
+/* Counted AMD64 LdrLoadDll ABI. Keeping Length separate allows trimming
+ * without copying. Restricted searches retain their policy in the loader. */
 struct execute_loader_name { USHORT length, capacity; const WCHAR *buffer; };
 _Static_assert(sizeof(struct execute_loader_name) == 16, "AMD64 UNICODE_STRING");
 __declspec(dllimport) NTSTATUS WINAPI LdrLoadDll(const WCHAR *, ULONG *, const struct execute_loader_name *, HMODULE *);
@@ -662,7 +661,7 @@ HMODULE WINAPI LoadLibraryExW(LPCWSTR name, HANDLE reserved, DWORD flags)
         SetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
-    if (flags && flags != LOAD_LIBRARY_SEARCH_SYSTEM32)
+    if (flags && flags != LOAD_LIBRARY_SEARCH_SYSTEM32 && flags != LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)
     {
         SetLastError(ERROR_NOT_SUPPORTED);
         return NULL;
