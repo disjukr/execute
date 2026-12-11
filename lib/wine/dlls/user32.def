@@ -237,5 +237,9 @@ SetMenuItemInfoW @234
 SetCapture @235
 ReleaseCapture @236
 GetCapture @237
+EnableMouseInPointer @238
+IsMouseInPointerEnabled @239
+GetPointerType @240
+GetPointerInfo @241
 ExecuteTransformPointDpi @2557 NONAME
 ExecuteIsShellManagedWindow @2574 NONAME

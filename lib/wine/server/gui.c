@@ -2004,6 +2004,7 @@ static unsigned read_message(unsigned tid,unsigned flags,unsigned hwnd,unsigned 
     if (!current || !current->queue) return 0;
     if (flags&PM_REMOVE) revoke_removed_key(tid);
     struct get_message_reply reply;
+    unsigned kind=1;
     for (;;) {
         reply=(struct get_message_reply){0};
         clear_error();
@@ -2051,15 +2052,18 @@ static unsigned read_message(unsigned tid,unsigned flags,unsigned hwnd,unsigned 
             host_text_witness.time=reply.time;
             host_text_witness.character=(unsigned)hardware_reply.info;
         }
-        if (reply.msg>=WM_MOUSEFIRST && reply.msg<=WM_MOUSELAST)
+        if (reply.msg>=WM_MOUSEFIRST && reply.msg<=WM_MOUSELAST) {
             reply.lparam=MAKELONG(reply.x,reply.y);
+            if (hardware_reply.source.device==IMDT_MOUSE && hardware_reply.source.origin==IMO_HARDWARE)
+                kind=3;
+        }
         break;
     }
     result[0]=reply.msg; result[1]=reply.win; result[2]=reply.wparam; result[3]=reply.lparam;
     result[4]=(uint64_t)reply.wparam >> 32;
     result[5]=(uint64_t)reply.lparam >> 32;
     result[6]=reply.time; result[7]=reply.x; result[8]=reply.y;
-    return 1;
+    return kind;
 }
 
 

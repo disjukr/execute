@@ -1644,6 +1644,7 @@ static BOOL read_window_message(MSG *msg,UINT command,UINT flags)
     return TRUE;
 }
 #ifdef _WIN64
+#include "user32-mouse-pointer.h"
 static LONG message_time_tls;
 
 static void remember_message_time(DWORD time)
@@ -1690,6 +1691,7 @@ static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT fl
                 .wParam=(UINT64)result[4]<<32|result[2],.lParam=(UINT64)result[5]<<32|result[3],
                 .time=result[6],.pt={(LONG)result[7],(LONG)result[8]}};
             if (!(flags&PM_REMOVE) || msg->message!=WM_LBUTTONDOWN || activate_mouse_window(msg->hwnd)) {
+                if (received==3) dispatch_mouse_pointer(msg);
                 remember_message_time(msg->time);
                 invoke_guest_hook_type(WH_GETMESSAGE,HC_ACTION,flags&PM_REMOVE,(LPARAM)msg);
                 return TRUE;
