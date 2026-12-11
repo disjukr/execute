@@ -534,6 +534,7 @@ GetFullPathNameA @569
 MapViewOfFileEx @570
 CreateFileMappingA @586
 lstrcmpiA @587
+SetThreadToken=guest_SetThreadToken @588
 CreateProcessA @542
 CreateThreadpool @533
 SetThreadpoolThreadMaximum @534

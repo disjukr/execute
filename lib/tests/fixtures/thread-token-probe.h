@@ -6,6 +6,7 @@ static void check_identification_token(void)
     BOOL (WINAPI *query_token)(HANDLE, TOKEN_INFORMATION_CLASS, void *, DWORD, DWORD *) =
         (void *)GetProcAddress(kernel, "GetTokenInformation");
     BOOL (WINAPI *revert)(void) = (void *)GetProcAddress(advapi, "RevertToSelf");
+    BOOL (WINAPI *set_token)(HANDLE *, HANDLE) = (void *)GetProcAddress(kernel, "SetThreadToken");
     HANDLE token = NULL, rejected = NULL;
     DWORD level = 0, type = 0, size;
     union {
@@ -35,7 +36,8 @@ static void check_identification_token(void)
         sub[0] != 21 || sub[1] || sub[2] || sub[3] || sub[4] != 1000)
         ExitProcess(449);
 
-    if (!revert() || open_token(GetCurrentThread(), TOKEN_QUERY, TRUE, &rejected) ||
+    if (!set_token || !set_token(NULL, NULL) || !revert() ||
+        open_token(GetCurrentThread(), TOKEN_QUERY, TRUE, &rejected) ||
         GetLastError() != ERROR_NO_TOKEN || rejected ||
         !query_token(token, TokenType, &type, sizeof(type), &size) ||
         type != TokenImpersonation || !CloseHandle(token))

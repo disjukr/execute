@@ -478,7 +478,8 @@
     ["GetFullPathNameA","kernelbase.GetFullPathNameA"],
     ["MapViewOfFileEx","kernelbase.MapViewOfFileEx"],
     ["CreateFileMappingA","kernelbase.CreateFileMappingA"],
-    ["lstrcmpiA","kernelbase.lstrcmpiA"]
+    ["lstrcmpiA","kernelbase.lstrcmpiA"],
+    ["SetThreadToken","kernelbase.SetThreadToken"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
