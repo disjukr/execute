@@ -43,6 +43,7 @@ static void *stream_recalloc(void *ptr, size_t count, size_t size)
 #define _recalloc stream_recalloc
 #include "wine-functions.inc"
 #include "wine-shcore-memory-stream.inc"
+#include "shcore-shared-buffer-stream.h"
 
 static SIZE_T guest_wide_length(const WCHAR *source)
 {

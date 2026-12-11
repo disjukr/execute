@@ -17,8 +17,11 @@ __declspec(dllimport) HRESULT WINAPI SHCreateStreamOnFileEx(const WCHAR *,DWORD,
 
 #define REQUIRE(condition, code) do { if (!(condition)) ExitProcess(code); } while (0)
 
+#include "shared-buffer.h"
+
 void start(void)
 {
+    check_shared_buffer_stream();
     FEATURE_STATE_CHANGE_SUBSCRIPTION a, b;
     SubscribeFeatureStateChangeNotification(&a,unexpected_change,NULL);
     SubscribeFeatureStateChangeNotification(&b,unexpected_change,NULL);
