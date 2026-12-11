@@ -11,11 +11,21 @@ void start(void)
     HMODULE base=LoadLibraryW(L"kernelbase.dll");
     LONG (WINAPI *id)(UINT32 *,BYTE *)=(void *)GetProcAddress(base,"GetCurrentPackageId");
     LONG (WINAPI *info)(UINT32,UINT32 *,BYTE *,UINT32 *)=(void *)GetProcAddress(base,"GetCurrentPackageInfo");
+    LONG (WINAPI *info2)(UINT32,UINT32,UINT32 *,BYTE *,UINT32 *)=(void *)GetProcAddress(base,"GetCurrentPackageInfo2");
+    HRESULT (WINAPI *info3)(UINT32,UINT32,UINT32 *,void *,UINT32 *)=(void *)GetProcAddress(base,"GetCurrentPackageInfo3");
     UINT32 length=0,count=93;
-    if (!id || !info || id(NULL,NULL)!=ERROR_INVALID_PARAMETER) ExitProcess(1);
+    if (!id || !info || !info2 || !info3 || id(NULL,NULL)!=ERROR_INVALID_PARAMETER) ExitProcess(1);
+    UINT32 generation=99, generation_length=0, generation_count=99;
+    if (info3(0,16,&generation_length,NULL,&generation_count)!=HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) ||
+        generation_length || generation_count) ExitProcess(14);
+    generation_length=sizeof(generation);
+    if (info3(0,16,&generation_length,&generation,NULL) || generation_length!=sizeof(generation) || generation)
+        ExitProcess(15);
     LONG status=id(&length,NULL);
     if (status==APPMODEL_ERROR_NO_PACKAGE) {
-        if (length || info(0,&length,NULL,&count)!=APPMODEL_ERROR_NO_PACKAGE || length || count!=93)
+        if (length || info(0,&length,NULL,&count)!=APPMODEL_ERROR_NO_PACKAGE ||
+            info2(0,2,&length,NULL,&count)!=APPMODEL_ERROR_NO_PACKAGE ||
+            info3(0,2,&length,NULL,&count)!=HRESULT_FROM_WIN32(APPMODEL_ERROR_NO_PACKAGE) || length || count!=93)
             ExitProcess(2);
         ExitProcess(42);
     }
@@ -56,6 +66,19 @@ void start(void)
         path2(graph[0].packageFullName,5,&length,path)!=ERROR_NOT_FOUND ||
         path2(graph[0].packageFullName,6,&length,path)!=ERROR_INVALID_PARAMETER ||
         redirect(graph[0].packageFullName,&enabled) || enabled) ExitProcess(13);
+
+    length=0;
+    if (info2(0,2,&length,NULL,&count)!=ERROR_INSUFFICIENT_BUFFER || length!=needed || count!=2 ||
+        info2(0,2,&length,bytes,&count) || !equal(graph[0].path,L"C:\\Apps\\Fixture") ||
+        !equal(graph[1].path,L"D:\\Fixture Framework") ||
+        info2(0,1,&length,bytes,&count)!=15707 || length!=needed ||
+        info2(0,6,&length,bytes,&count)!=ERROR_INVALID_PARAMETER) ExitProcess(16);
+    for (UINT32 type=3;type<=5;++type) {
+        length=4096;
+        if (info3(0,type,&length,bytes,&count) || count!=2 || length>=needed ||
+            graph[0].path || graph[1].path ||
+            !equal(graph[1].packageId.name,L"Fixture.Framework")) ExitProcess(17);
+    }
 
     length=4096;
     if (info(PACKAGE_FILTER_RESOURCE,&length,bytes,&count) || count!=1 ||

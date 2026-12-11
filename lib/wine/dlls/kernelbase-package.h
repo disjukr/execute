@@ -25,6 +25,27 @@ LONG WINAPI GetCurrentPackageInfo(UINT32 flags,UINT32 *length,BYTE *buffer,UINT3
     return query_current_package(1,flags,length,buffer,count);
 }
 
+LONG WINAPI GetCurrentPackageInfo2(UINT32 flags,PackagePathType type,UINT32 *length,BYTE *buffer,UINT32 *count)
+{
+    if ((UINT32)type>5 || (buffer && !count)) return ERROR_INVALID_PARAMETER;
+    return query_current_package(2+(UINT32)type,flags,length,buffer,count);
+}
+
+HRESULT WINAPI GetCurrentPackageInfo3(UINT32 flags,UINT32 type,UINT32 *length,void *buffer,UINT32 *count)
+{
+    enum { PackageInfoGeneration=16 };
+    if (type!=PackageInfoGeneration)
+        return HRESULT_FROM_WIN32(GetCurrentPackageInfo2(flags,(PackagePathType)type,length,buffer,count));
+    if (!length || (*length && !buffer)) return E_INVALIDARG;
+    if (count) *count=0;
+    if (*length<sizeof(UINT32)) return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+    /* This process has an immutable launch-time package graph. Its
+       generation remains at the initial value for the process lifetime. */
+    *(UINT32 *)buffer=0;
+    *length=sizeof(UINT32);
+    return S_OK;
+}
+
 static const WCHAR *package_find(const WCHAR *text,WCHAR separator)
 {
     while (*text && *text!=separator) ++text;

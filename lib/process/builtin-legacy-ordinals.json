@@ -393,7 +393,8 @@
     ["GetThreadPreferredUILanguages","kernelbase.GetThreadPreferredUILanguages"],
     ["CreateMutexW","kernelbase.CreateMutexW"],
     ["GetProcessAffinityMask","kernelbase.GetProcessAffinityMask"],
-    ["SearchPathW","kernelbase.SearchPathW"]
+    ["SearchPathW","kernelbase.SearchPathW"],
+    ["GetCurrentPackageInfo2","kernelbase.GetCurrentPackageInfo2"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
