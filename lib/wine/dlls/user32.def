@@ -207,4 +207,7 @@ GetQueueStatus @204
 IsGUIThread @205
 SendMessageCallbackW @206
 MsgWaitForMultipleObjectsEx @207
+SetForegroundWindow @209
+GetProcessDefaultLayout @210
+SetProcessDefaultLayout @211
 ExecuteTransformPointDpi @2557 NONAME

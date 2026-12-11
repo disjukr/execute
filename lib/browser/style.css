@@ -291,7 +291,8 @@
 }
 /* The DWM flag mirrors only the non-client caption. Canvas and guest menus
  * keep their coordinate system and text direction. */
-.execute-window[data-dwm-nonclient-rtl] > .execute-caption {
+.execute-window[data-dwm-nonclient-rtl] > .execute-caption,
+.execute-window[data-window-layout-rtl] > .execute-caption {
   direction: rtl;
 }
 .execute-window[data-active] > .execute-caption {

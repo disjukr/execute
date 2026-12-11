@@ -663,8 +663,15 @@ static ATOM register_window_class(LPCWSTR name,WNDPROC proc,HICON small,HICON la
 #ifdef _WIN64
 #include "user32-class-resources.h"
 #endif
+#ifdef _WIN64
+#include "user32-process-layout.h"
+#endif
 static ATOM WINAPI register_class_ex_w(const WNDCLASSEXW *wc)
 {
+#ifdef _WIN64
+    DWORD layout;
+    GetProcessDefaultLayout(&layout);
+#endif
     if (!wc || wc->cbSize!=sizeof(*wc) || !wc->lpszClassName || !wc->lpfnWndProc || wc->cbClsExtra || wc->cbWndExtra) return 0;
 #ifdef _WIN64
     struct guest_class_resources *res=allocate_class_resources(wc);
@@ -1061,6 +1068,25 @@ static void send_activation(HWND hwnd,BOOL active,BOOL foreground,HWND other)
     if (proc) CallWindowProcW(proc,hwnd,WM_ACTIVATE,active ? WA_ACTIVE : WA_INACTIVE,(LPARAM)other);
 }
 
+BOOL WINAPI SetForegroundWindow(HWND hwnd)
+{
+    unsigned result[4];
+    if (!GuiRequest(hwnd,GUI_SET_FOREGROUND_WINDOW,0,result)) return FALSE;
+    const HWND previous_focus=(HWND)(UINT_PTR)result[0];
+    const HWND previous_active=(HWND)(UINT_PTR)result[1];
+    if (previous_active!=hwnd) {
+        send_activation(previous_active,FALSE,FALSE,hwnd);
+        if (GetActiveWindow()==hwnd) send_activation(hwnd,TRUE,TRUE,previous_active);
+    }
+    if (previous_focus!=hwnd) {
+        WNDPROC proc=previous_focus ? window_procedure(previous_focus) : NULL;
+        if (proc) CallWindowProcW(proc,previous_focus,WM_KILLFOCUS,(WPARAM)hwnd,0);
+        proc=GetFocus()==hwnd ? window_procedure(hwnd) : NULL;
+        if (proc) CallWindowProcW(proc,hwnd,WM_SETFOCUS,(WPARAM)previous_focus,0);
+    }
+    return TRUE;
+}
+
 HWND WINAPI SetActiveWindow(HWND hwnd)
 {
     if (hwnd && !IsWindow(hwnd)) {
@@ -1415,6 +1441,14 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
     DWORD style=cs->style;
 #ifdef _WIN64
     HMENU inherited_menu=NULL;
+    if (child) {
+        const DWORD parent_style=GetWindowLongW(cs->hwndParent,GWL_EXSTYLE);
+        if ((parent_style&(WS_EX_LAYOUTRTL|WS_EX_NOINHERITLAYOUT))==WS_EX_LAYOUTRTL)
+            cs->dwExStyle|=WS_EX_LAYOUTRTL;
+    } else if (!message_only && !cs->hwndParent) {
+        const DWORD layout=InterlockedCompareExchange(&process_layout,0,0);
+        if (layout!=UINT_MAX && (layout&LAYOUT_RTL)) cs->dwExStyle|=WS_EX_LAYOUTRTL;
+    }
     if (!child && !message_only && !cs->hMenu) {
         HINSTANCE module;
         LPCWSTR resource;

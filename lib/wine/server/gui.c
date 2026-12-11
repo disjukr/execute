@@ -477,7 +477,8 @@ EXPORT("openChildWindow") unsigned open_child_window(unsigned tid,user_handle_t 
     const unsigned allowed=WS_CHILD|WS_VISIBLE|WS_DISABLED|WS_TABSTOP|WS_GROUP|WS_BORDER|WS_VSCROLL|WS_HSCROLL|
         WS_CLIPSIBLINGS|WS_CLIPCHILDREN|0xffff;
     if (!current || !display_desktop || !p || p->handle!=parent || !(style&WS_CHILD) ||
-        (style&~allowed) || (ex&~(WS_EX_NOPARENTNOTIFY|WS_EX_CONTROLPARENT|WS_EX_CLIENTEDGE)) ||
+        (style&~allowed) || (ex&~(WS_EX_NOPARENTNOTIFY|WS_EX_CONTROLPARENT|WS_EX_CLIENTEDGE|
+                                  WS_EX_LAYOUTRTL|WS_EX_NOINHERITLAYOUT)) ||
         !width || !height || width>4096 || height>4096 || length>MAX_ATOM_LEN ||
         x<INT_MIN+4096 || y<INT_MIN+4096 || x>INT_MAX-4096 || y>INT_MAX-4096)
         return 0;
@@ -1503,11 +1504,20 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         result[3]=0;
         return 1;
     case GUI_ACTIVATE:
+    case GUI_SET_FOREGROUND_WINDOW:
     case GUI_HOST_ACTIVATE:
     case GUI_HOST_DEACTIVATE: {
         if (op==GUI_HOST_DEACTIVATE ? modal_input_blocked(w) : !window_input_enabled(w)) return 0;
         const unsigned target=op==GUI_HOST_DEACTIVATE ? 0 : hwnd;
         struct thread_input *old=w->desktop->foreground_input;
+        if (op==GUI_SET_FOREGROUND_WINDOW) {
+            if (!is_visible(w) || (w->shared->info.style.ws&(WS_CHILD|WS_MINIMIZE)) ||
+                (old && old!=current->queue->input && old->shared->active)) return 0;
+            struct set_foreground_window_reply foreground={0};
+            clear_error();
+            req_set_foreground_window(&(struct set_foreground_window_request){.handle=target},&foreground);
+            if (get_error()) return 0;
+        }
         if (!target && current->queue->input->shared->focus!=hwnd &&
             current->queue->input->shared->active!=hwnd) return 1;
         if (old && ((op==GUI_HOST_ACTIVATE && old->shared->active!=hwnd) ||
@@ -1517,14 +1527,15 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         struct set_active_window_reply active={0};
         struct set_focus_window_reply focus={0};
         clear_error();
-        if (target) set_foreground_input(w->desktop,current->process,current->queue->input);
+        if (target && op!=GUI_SET_FOREGROUND_WINDOW)
+            set_foreground_input(w->desktop,current->process,current->queue->input);
         req_set_active_window(&(struct set_active_window_request){.handle=target},&active);
         req_set_focus_window(&(struct set_focus_window_request){.handle=target},&focus);
-        if (!get_error() && op!=GUI_ACTIVATE && active.previous!=target) {
+        if (!get_error() && op!=GUI_ACTIVATE && op!=GUI_SET_FOREGROUND_WINDOW && active.previous!=target) {
             if (active.previous) post_message(active.previous,WM_ACTIVATE,WA_INACTIVE,target);
             if (target) post_message(target,WM_ACTIVATE,WA_ACTIVE,active.previous);
         }
-        if (!get_error() && op!=GUI_ACTIVATE && focus.previous!=target) {
+        if (!get_error() && op!=GUI_ACTIVATE && op!=GUI_SET_FOREGROUND_WINDOW && focus.previous!=target) {
             if (focus.previous) post_message(focus.previous,WM_KILLFOCUS,target,0);
             if (target) post_message(target,WM_SETFOCUS,focus.previous,0);
         }
@@ -1534,6 +1545,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
             if (focus.previous!=target) queue_win_event(target,EVENT_OBJECT_FOCUS,OBJID_CLIENT,0);
         }
         result[0]=focus.previous;
+        result[1]=active.previous;
         return !get_error();
     }
     case GUI_MENU_COMMAND:
