@@ -771,7 +771,10 @@
     ["RtlIsGenericTableEmptyAvl","code"],
     ["RtlLogUnexpectedCodepath","code"],
     ["NtQueryWnfStateData","code"],
-    ["NtSignalAndWaitForSingleObject","code"]
+    ["NtSignalAndWaitForSingleObject","code"],
+    ["DbgPrint","code"],
+    ["DbgPrintEx","code"],
+    ["vDbgPrintEx","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

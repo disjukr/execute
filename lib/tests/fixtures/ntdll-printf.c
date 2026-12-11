@@ -4,6 +4,9 @@
 typedef unsigned short WCHAR;
 __declspec(dllimport) int __cdecl _vsnprintf(char *, size_t, const char *, va_list);
 __declspec(dllimport) int __cdecl _vsnwprintf(WCHAR *, size_t, const WCHAR *, va_list);
+__declspec(dllimport) long __cdecl DbgPrint(const char *, ...);
+__declspec(dllimport) long __cdecl DbgPrintEx(unsigned long,unsigned long,const char *, ...);
+__declspec(dllimport) long __stdcall vDbgPrintEx(unsigned long,unsigned long,const char *,va_list);
 __declspec(dllimport) void __stdcall ExitProcess(unsigned);
 
 static int ansi(char *out, size_t capacity, const char *format, ...)
@@ -24,6 +27,15 @@ static int wide(WCHAR *out, size_t capacity, const WCHAR *format, ...)
     result = _vsnwprintf(out, capacity, format, args);
     va_end(args);
     return result;
+}
+
+static long debug_print(unsigned long component, unsigned long level, const char *format, ...)
+{
+    va_list args;
+    va_start(args,format);
+    long status=vDbgPrintEx(component,level,format,args);
+    va_end(args);
+    return status;
 }
 
 void start(void)
@@ -54,5 +66,12 @@ void start(void)
     for (unsigned i = 0; i < sizeof(pointer); i++) if (out[i] != pointer[i]) ExitProcess(10);
     if (ansi(truncated, 4, "%s", "abcd") != 4 || truncated[3] != 'd' || truncated[4] != '!')
         ExitProcess(11);
+    static const WCHAR wide_debug[] = {'Z', 0};
+    if (DbgPrint("debug %s %d", "hello", -7) ||
+        DbgPrintEx(0x4501,31,"[%*.*s]:%I64x:%ls",5,2,"sample",0x1122334455667788LL,wide_debug) ||
+        debug_print(9,0x10000004,"%s %u","direct",42) ||
+        DbgPrint("%02000d",1) ||
+        DbgPrint(NULL)!=(long)0xc000000d)
+        ExitProcess(12);
     ExitProcess(42);
 }
