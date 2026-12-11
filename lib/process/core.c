@@ -490,21 +490,21 @@ static unsigned file_information(int setting, uint64_t handle, uintptr_t iosb,
     unsigned operation;
     if (info_class == 14) operation = setting ? 2 : 0; /* FilePositionInformation */
     else if (setting && info_class == 20) operation = 1; /* FileEndOfFileInformation */
-    else if (!setting && info_class == 5) operation = 3; /* FileStandardInformation */
+    else if (!setting && info_class == 5) operation = 4; /* FileStandardInformation */
     else return 0xc0000003;
-    unsigned bytes = operation == 3 ? 24 : 8;
+    unsigned bytes = operation == 4 ? 24 : 8;
     if (handle > UINT32_MAX) return 0xc0000008;
     if (size < bytes) return 0xc0000004;
     if (!guest_can_access(iosb,16,WRITE) || !guest_can_access(buffer,bytes,setting ? READ : WRITE))
         return 0xc0000005;
-    uint64_t value=0;
-    if (setting) guest_read(&value,buffer,8);
-    if ((int64_t)value < 0) return 0xc000000d;
-    unsigned status=browser_file_information((unsigned)handle,operation,&value);
+    uint64_t value[2]={0};
+    if (setting) guest_read(value,buffer,8);
+    if ((int64_t)value[0] < 0) return 0xc000000d;
+    unsigned status=browser_file_information((unsigned)handle,operation,value);
     uint64_t result[2]={status,0};
     if (!status && !setting) {
-        /* Guest files have exact byte allocation and one directory entry. */
-        uint64_t info[3]={value,value,1};
+        /* Guest files have exact byte allocation. */
+        uint64_t info[3]={value[0],value[0],(uint32_t)value[1]};
         guest_write(buffer,info,bytes);
         result[1]=bytes;
     }

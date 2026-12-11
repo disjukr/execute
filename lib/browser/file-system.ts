@@ -19,6 +19,8 @@ export interface ExecuteFileStat {
   temporary?: boolean;
   /** Byte size, if available without reading the file. Directory sizes are zero. */
   size?: number;
+  /** Number of directory entries for this file; defaults to one. */
+  hardLinkCount?: number;
   /** Windows FILETIME values in 100 ns since 1601. Unavailable times read as zero. */
   creationTime?: bigint;
   lastAccessTime?: bigint;
@@ -62,6 +64,11 @@ export interface ExecuteFileSystem {
     ExecuteMoveFileResult | Promise<ExecuteMoveFileResult>;
   /** Create a file link inside the guest volume. Relative targets use the link's directory. */
   createFileLink?(path: string, target: string): "created" | "exists" | "missingParent" | "denied";
+  /** Add a directory entry for the same regular file on the same guest volume. */
+  createHardLink?(path: string, existing: string): ExecuteHardLinkResult | Promise<ExecuteHardLinkResult>;
+  /** Stable per-adapter identity for a regular file, shared by its hard links.
+   * Do not resolve symbolic links. IDs are never reused during this adapter's lifetime. */
+  fileIdentity?(path: string): number | undefined;
   /** Resolve a file link before opening it, so sharing and writes use the target identity. */
   resolveFileLink?(path: string): string;
   /** Create one directory atomically. Its parent must already exist. */
@@ -87,13 +94,17 @@ export interface ExecuteFileSystem {
 }
 
 type ExecuteMoveFileResult = "moved" | "missing" | "missingParent" | "exists" | "notSameDevice" | "denied";
+type ExecuteHardLinkResult = "created" | "missing" | "missingParent" | "exists" | "notSameDevice" | "denied";
 type ExecuteRemoveDirectoryResult = "removed" | "missing" | "notEmpty" | "notDirectory" | "denied";
 
 export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
-  const files = new Map<string, FileContents>();
+  type Metadata = ExecuteFileTimes & {attributes?: number; temporary?: boolean};
+  type StoredFile = {id: number; contents: FileContents; fields: Metadata; links: number};
+  const files = new Map<string, StoredFile>();
+  let nextId=1;
   const links = new Map<string, string>();
   const directories = new Set<string>();
-  const metadata = new Map<string,ExecuteFileTimes & {attributes?: number; temporary?: boolean}>();
+  const directoryMetadata = new Map<string,Metadata>();
   const key = (path: string) => windowsPath(path).toLowerCase();
   function resolveFileLink(path: string) {
     let name=key(path);
@@ -117,11 +128,37 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
     directories.add(name.slice(0, 3));
     for (let i = 3; i < name.length; i++)
       if (name[i] === "\\") directories.add(name.slice(0, i));
-    files.set(name, contents);
+    const file=files.get(name);
+    if (file) file.contents=contents;
+    else files.set(name,{id:nextId++,contents,fields:{},links:1});
+  }
+  function unlink(name: string) {
+    if (links.delete(name)) return true;
+    const file=files.get(name);
+    if (!file) return false;
+    files.delete(name);
+    --file.links;
+    return true;
   }
   for (const [path, contents] of Object.entries(initial)) store(path, contents);
   return {
     resolveFileLink,
+    fileIdentity(path: string) {
+      return files.get(key(path))?.id;
+    },
+    createHardLink(path: string, existing: string): ExecuteHardLinkResult {
+      const name=key(path), target=key(existing);
+      if (name[0]!==target[0]) return "notSameDevice";
+      if (directories.has(name) || files.has(name) || links.has(name)) return "exists";
+      if (directories.has(target) || links.has(target)) return "denied";
+      const file=files.get(target);
+      if (!file) return "missing";
+      const parent=name.slice(0,Math.max(3,name.lastIndexOf("\\")));
+      if (!directories.has(parent)) return "missingParent";
+      files.set(name,file);
+      ++file.links;
+      return "created";
+    },
     createFileLink(path: string, target: string): "created" | "exists" | "missingParent" | "denied" {
       const name=key(path);
       if (directories.has(name) || files.has(name) || links.has(name)) return "exists";
@@ -133,20 +170,25 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
     },
     stat(path: string, _fields?: {temporary?: true; driveType?: true}): ExecuteFileStat | undefined {
       const name = key(resolveFileLink(path)), file = files.get(name);
-      if (file) return {kind: "file", size: file instanceof Blob ? file.size : file.length, ...metadata.get(name)};
-      if (directories.has(name)) return {kind: "directory", ...metadata.get(name)};
+      if (file) return {kind: "file", size: file.contents instanceof Blob ? file.contents.size : file.contents.length,
+        ...file.fields, ...(file.links>1 ? {hardLinkCount:file.links} : {})};
+      if (directories.has(name)) return {kind: "directory", ...directoryMetadata.get(name)};
     },
     setFileTimes(path: string, times: ExecuteFileTimes): ExecuteMetadataResult {
       const name=key(path);
-      if (!files.has(name)) return "missing";
-      metadata.set(name,{...metadata.get(name),...times});
+      const file=files.get(name);
+      if (!file) return "missing";
+      Object.assign(file.fields,times);
       return "updated";
     },
     setFileAttributes(path: string, attributes: number): ExecuteMetadataResult {
       const name=key(path);
       if (links.has(name)) return "denied";
-      if (!files.has(name) && !directories.has(name)) return "missing";
-      metadata.set(name,{...metadata.get(name),attributes,temporary:!!(attributes & 0x100)});
+      const fields={attributes,temporary:!!(attributes & 0x100)};
+      const file=files.get(name);
+      if (file) Object.assign(file.fields,fields);
+      else if (directories.has(name)) directoryMetadata.set(name,{...directoryMetadata.get(name),...fields});
+      else return "missing";
       return "updated";
     },
     createDirectory(path: string): "created" | "exists" | "missingParent" {
@@ -167,44 +209,40 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
       for (const entry of files.keys()) if (entry.startsWith(prefix)) return "notEmpty";
       for (const entry of links.keys()) if (entry.startsWith(prefix)) return "notEmpty";
       directories.delete(name);
-      metadata.delete(name);
+      directoryMetadata.delete(name);
       return "removed";
     },
     moveFile(source: string,destination: string,replaceExisting: boolean): ExecuteMoveFileResult {
       const from=key(source), to=key(destination);
       if (from[0]!==to[0]) return "notSameDevice";
       if (directories.has(from) || directories.has(to) || to.length===3) return "denied";
-      const contents=files.get(from);
+      const file=files.get(from);
       const link=links.get(from);
-      if (!contents && !link) return "missing";
+      if (!file && !link) return "missing";
       if (from===to) return "moved";
       if (!replaceExisting && (files.has(to) || links.has(to))) return "exists";
       const parent=to.slice(0,Math.max(3,to.lastIndexOf("\\")));
       if (!directories.has(parent)) return "missingParent";
-      files.delete(to);
-      links.delete(to);
-      metadata.delete(to);
-      const fields=metadata.get(from);
-      if (fields) metadata.set(to,fields);
-      metadata.delete(from);
-      if (link) links.set(to,link);
-      else files.set(to,contents!);
-      links.delete(from);
-      files.delete(from);
+      if (file && files.get(to)===file) return "moved";
+      unlink(to);
+      if (link) {
+        links.set(to,link);
+        links.delete(from);
+      } else {
+        files.set(to,file!);
+        files.delete(from);
+      }
       return "moved";
     },
-    readFile: (path: string) => files.get(key(resolveFileLink(path))),
+    readFile: (path: string) => files.get(key(resolveFileLink(path)))?.contents,
     writeFile: store,
     deleteFile(path: string): "deleted" | "missing" | "denied" {
       const name=key(path);
-      if (directories.has(name) || ((metadata.get(name)?.attributes ?? 0)&1)) return "denied";
-      metadata.delete(name);
-      return links.delete(name) || files.delete(name) ? "deleted" : "missing";
+      if (directories.has(name) || ((files.get(name)?.fields.attributes ?? 0)&1)) return "denied";
+      return unlink(name) ? "deleted" : "missing";
     },
     removeFile(path: string) {
-      metadata.delete(key(path));
-      links.delete(key(path));
-      files.delete(key(path));
+      unlink(key(path));
     },
   };
 }

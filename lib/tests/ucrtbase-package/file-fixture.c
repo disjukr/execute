@@ -49,6 +49,22 @@ static void check_metadata(void)
     GetSystemTimePreciseAsFileTime(&precise);
     CHECK(file_ticks(precise)+10000000>=file_ticks(coarse) &&
           file_ticks(precise)<=file_ticks(coarse)+10000000,38);
+    const WCHAR *alias=L"C:\\Fixture\\alias.bin";
+    CHECK(CreateHardLinkW(alias,source,NULL),39);
+    HANDLE first=CreateFileW(source,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    CHECK(first!=INVALID_HANDLE_VALUE &&
+          CreateFileW(alias,GENERIC_WRITE,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL)==INVALID_HANDLE_VALUE &&
+          GetLastError()==ERROR_SHARING_VIOLATION,40);
+    HANDLE second=CreateFileW(alias,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    BY_HANDLE_FILE_INFORMATION a,b;
+    FILE_STANDARD_INFO standard;
+    CHECK(second!=INVALID_HANDLE_VALUE && GetFileInformationByHandle(first,&a) &&
+          GetFileInformationByHandle(second,&b) && a.nNumberOfLinks==2 && b.nNumberOfLinks==2 &&
+          a.dwVolumeSerialNumber==b.dwVolumeSerialNumber && a.nFileIndexHigh==b.nFileIndexHigh &&
+          a.nFileIndexLow==b.nFileIndexLow && GetFileInformationByHandleEx(second,FileStandardInfo,&standard,sizeof(standard)) &&
+          standard.NumberOfLinks==2 && CloseHandle(second) && CloseHandle(first),41);
+    CHECK(DeleteFileW(alias) && GetFileAttributesW(source)==FILE_ATTRIBUTE_NORMAL &&
+          GetFileAttributesW(alias)==INVALID_FILE_ATTRIBUTES,43);
 }
 
 void WINAPI start(void)

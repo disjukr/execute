@@ -420,7 +420,8 @@
     ["SetFileTime","kernelbase.SetFileTime"],
     ["SetFileAttributesW","kernelbase.SetFileAttributesW"],
     ["CopyFile2","kernelbase.CopyFile2"],
-    ["GetSystemTimePreciseAsFileTime","kernelbase.GetSystemTimePreciseAsFileTime"]
+    ["GetSystemTimePreciseAsFileTime","kernelbase.GetSystemTimePreciseAsFileTime"],
+    ["CreateHardLinkW","kernelbase.CreateHardLinkW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

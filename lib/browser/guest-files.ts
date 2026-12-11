@@ -12,6 +12,7 @@ type Request =
   | { op: "fileSetTimes"; handle: number; times: ExecuteFileTimes }
   | { op: "fileSetAttributes"; path: string; attributes: number }
   | { op: "fileLink"; path: string; target: string }
+  | { op: "fileHardLink"; path: string; existing: string }
   | {
       op: "fileOpen";
       path: string;
@@ -24,7 +25,7 @@ type Request =
   | { op: "fileClose"; handle: number }
   | { op: "fileGetPosition"; handle: number }
   | { op: "fileSetPosition"; handle: number; length: number }
-  | { op: "fileGetSize"; handle: number }
+  | { op: "fileGetSize"; handle: number; withLinkCount?: boolean }
   | { op: "fileSetEof"; handle: number; length: number };
 
 const CREATE_NEW = 1,
@@ -54,6 +55,7 @@ interface Reply {
 interface OpenFile {
   pid: number;
   path: string;
+  key: string;
   openedPath: string;
   offset: number;
   access: number;
@@ -83,7 +85,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
   let next = 0x40000001;
   function close(id: number, file: OpenFile) {
     handles.delete(id);
-    const key = file.path.toLowerCase();
+    const key = file.key;
     const state = volume.get(key)!;
     state.handles.delete(file);
     if (!state.pending && !state.handles.size) volume.delete(key);
@@ -108,25 +110,45 @@ export function guestFiles(fs: ExecuteFileSystem) {
     });
   }
 
+  function objectKey(path: string) {
+    const identity=fs.fileIdentity?.(path);
+    return identity===undefined ? path.toLowerCase() : `\0${identity}`;
+  }
+
+  // Take name locks before object locks. Look up identities after the names
+  // settle, so simultaneous rename/link requests cannot race a stale lookup.
+  function scheduleFiles(paths: string[], operation: () => Promise<Reply>, openKey?: string) {
+    const names=[...new Set(paths.map(path=>path.toLowerCase()))];
+    return schedule(names,()=>{
+      const objects=[...new Set([...paths.map(objectKey),openKey].filter(
+        (key): key is string => key!==undefined && key.startsWith("\0")))];
+      return objects.length ? schedule(objects,operation) : operation();
+    });
+  }
+
   function moveFile(pid: number,q: Extract<Request,{op:"fileMove"}>) {
     const from=q.source.toLowerCase(), to=q.destination.toLowerCase();
-    return schedule(from===to ? [from] : [from,to],async ()=>{
+    return scheduleFiles([q.source,q.destination],async ()=>{
       if (disposed || exited.has(pid)) return {status:INVALID_HANDLE};
       if (!fs.moveFile) return {status:50};
+      const sourceKey=objectKey(q.source), destinationKey=objectKey(q.destination);
       // The adapter represents open handles by path, so it cannot rename
       // an open file and preserve that handle's object identity.
-      if (volume.get(from)?.handles.size || volume.get(to)?.handles.size)
+      if (volume.get(sourceKey)?.handles.size || volume.get(destinationKey)?.handles.size)
         return {status:SHARING_VIOLATION};
+      const destinationCount=destinationKey!==to && destinationKey!==sourceKey ?
+        (await fs.stat?.(q.destination))?.hardLinkCount : undefined;
       const moved=await fs.moveFile(q.source,q.destination,q.replaceExisting);
       if (moved!=="moved") {
         return {status:moved==="missing" ? FILE_NOT_FOUND : moved==="missingParent" ? 3 :
           moved==="exists" ? ALREADY_EXISTS : moved==="notSameDevice" ? 17 : ACCESS_DENIED};
       }
       if (from!==to) {
-        const id=identity.files.get(from);
+        const id=identity.files.get(sourceKey);
         identity.files.delete(from);
-        if (id===undefined) identity.files.delete(to);
-        else identity.files.set(to,id);
+        if (destinationKey!==sourceKey && (destinationCount ?? 1)===1)
+          identity.files.delete(destinationKey);
+        if (sourceKey===from && id!==undefined) identity.files.set(to,id);
       }
       return {status:0};
     });
@@ -134,6 +156,16 @@ export function guestFiles(fs: ExecuteFileSystem) {
 
   async function request(pid: number, q: Request): Promise<Reply> {
     if (q.op==="fileMove") return moveFile(pid,q);
+    if (q.op==="fileHardLink") {
+      if (!fs.createHardLink || !fs.fileIdentity) return {status:50};
+      return scheduleFiles([q.path,q.existing],async ()=>{
+        if (disposed || exited.has(pid)) return {status:INVALID_HANDLE};
+        const result=await fs.createHardLink!(q.path,q.existing);
+        return {status:result==="created" ? 0 : result==="exists" ? ALREADY_EXISTS :
+          result==="missing" ? FILE_NOT_FOUND : result==="missingParent" ? 3 :
+          result==="notSameDevice" ? 17 : ACCESS_DENIED};
+      });
+    }
     if (q.op==="fileLink") {
       if (!fs.createFileLink || !fs.resolveFileLink) return {status:50};
       return schedule([q.path.toLowerCase()],async ()=>{
@@ -154,10 +186,11 @@ export function guestFiles(fs: ExecuteFileSystem) {
       catch { return {status:1921}; } // ERROR_CANT_RESOLVE_FILENAME
       if (q.mode===CREATE_NEW && path.toLowerCase()!==q.path.toLowerCase()) return {status:FILE_EXISTS};
     }
-    const key = path.toLowerCase();
-    return schedule([key],async (): Promise<Reply> => {
+    return scheduleFiles([path],async (): Promise<Reply> => {
+        const key=objectKey(path);
         const state=volume.get(key)!;
         if (disposed || exited.has(pid)) return { status: 6 };
+        if (file && q.op!=="fileClose" && file.key!==key) return {status:INVALID_HANDLE};
         if (q.op === "fileSetAttributes") {
           if (!Number.isInteger(q.attributes) || q.attributes<0 || q.attributes>0xffffffff ||
               (q.attributes & ~0x31b7)) return {status:INVALID_PARAMETER};
@@ -186,8 +219,9 @@ export function guestFiles(fs: ExecuteFileSystem) {
           if (!fs.deleteFile) return {status:ACCESS_DENIED};
           // The path provider has no open-handle delete-pending objects.
           if (state.handles.size) return {status:SHARING_VIOLATION};
+          const linkCount=key.startsWith("\0") ? (await fs.stat?.(path))?.hardLinkCount : undefined;
           const result=await fs.deleteFile(path);
-          if (result==="deleted") identity.files.delete(key);
+          if (result==="deleted" && (linkCount ?? 1)===1) identity.files.delete(key);
           return {status:result==="deleted" ? 0 : result==="missing" ? FILE_NOT_FOUND : ACCESS_DENIED};
         }
         if (q.op==="fileRemoveDirectory") {
@@ -199,7 +233,8 @@ export function guestFiles(fs: ExecuteFileSystem) {
         if (q.op === "fileOpen") {
           // A queued link change must never open a different file using the
           // previous target's sharing state.
-          if (fs.resolveFileLink && fs.resolveFileLink(q.path).toLowerCase()!==key) return {status:1237};
+          if (fs.resolveFileLink && fs.resolveFileLink(q.path).toLowerCase()!==path.toLowerCase())
+            return {status:1237};
           const read = !!(
             q.access &
             (GENERIC_READ | GENERIC_ALL | FILE_READ_DATA)
@@ -239,9 +274,11 @@ export function guestFiles(fs: ExecuteFileSystem) {
           if (disposed || exited.has(pid)) return { status: INVALID_HANDLE };
           const id = next;
           next += 4;
+          const openedKey=objectKey(path);
           const opened = {
             pid,
             path,
+            key:openedKey,
             openedPath:q.path,
             offset: 0,
             access,
@@ -252,7 +289,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
               !(q.access & (GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_DATA)),
           };
           handles.set(id, opened);
-          state.handles.add(opened);
+          stateFor(openedKey).handles.add(opened);
           return {
             status: 0,
             values: [
@@ -309,7 +346,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
           const size64=BigInt(size);
           data.setUint32(32,Number(size64>>32n),true);
           data.setUint32(36,Number(size64&0xffffffffn),true);
-          data.setUint32(40,1,true);
+          data.setUint32(40,info?.hardLinkCount ?? 1,true);
           let id=identity.files.get(key);
           if (id===undefined) identity.files.set(key,id=identity.next++);
           data.setUint32(44,Number(id>>32n),true);
@@ -334,7 +371,9 @@ export function guestFiles(fs: ExecuteFileSystem) {
           const size = info?.size ?? (contents instanceof Blob ? contents.size : contents?.byteLength);
           if (size === undefined) return { status: FILE_NOT_FOUND };
           if (!Number.isSafeInteger(size) || size < 0) return { status: INVALID_PARAMETER };
-          return { status: 0, values: [size >>> 0, Math.floor(size / 0x100000000)] };
+          const values=[size >>> 0, Math.floor(size / 0x100000000)];
+          if (q.withLinkCount) values.push(info?.hardLinkCount ?? 1);
+          return {status:0,values};
         }
         if (q.op === "fileSetEof" && file.appendOnly) return { status: ACCESS_DENIED };
         if (!(file.access & (q.op === "fileBeginRead" ? 1 : 2)))
@@ -383,7 +422,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
         await fs.writeFile!(path, updated);
         file.offset = offset + q.bytes.length;
         return { status: 0, values: [q.bytes.length] };
-    });
+    },file?.key);
   }
   return {
     request,

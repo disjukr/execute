@@ -200,6 +200,26 @@ BOOL WINAPI MoveFileExW(LPCWSTR source,LPCWSTR destination,DWORD flags)
     return !status;
 }
 
+/* Wine CreateHardLinkW sets FileLinkInformation on the existing file. The
+ * browser provider links the existing file object under the requested name. */
+BOOL WINAPI CreateHardLinkW(LPCWSTR name,LPCWSTR existing,LPSECURITY_ATTRIBUTES security)
+{
+    if (!name || !*name || !existing || !*existing) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    if (security) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    WCHAR paths[2][MAX_PATH];
+    DWORD link_length=GetFullPathNameW(name,MAX_PATH,paths[0],NULL);
+    if (!link_length) return FALSE;
+    DWORD target_length=GetFullPathNameW(existing,MAX_PATH,paths[1],NULL);
+    if (!target_length) return FALSE;
+    if (link_length>=MAX_PATH || target_length>=MAX_PATH) {
+        SetLastError(ERROR_FILENAME_EXCED_RANGE);
+        return FALSE;
+    }
+    DWORD status=GuiRequest(NULL,GUI_FILE_HARD_LINK,0,(unsigned *)paths);
+    if (status) SetLastError(status);
+    return !status;
+}
+
 BOOL WINAPI RemoveDirectoryW(LPCWSTR name)
 {
     if (!name || !*name) { SetLastError(ERROR_PATH_NOT_FOUND); return FALSE; }

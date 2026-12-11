@@ -436,3 +436,4 @@ GetSystemTimePreciseAsFileTime @445
 InitializeConditionVariable=ntdll.RtlInitializeConditionVariable @450
 RtlRunOnceExecuteOnce=execute_run_once @451
 CheckIsMSIXPackage @446
+CreateHardLinkW @462
