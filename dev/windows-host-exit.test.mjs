@@ -119,8 +119,22 @@ try {
   let next = 0;
   const calls = new Map();
   const exceptions = [];
+  const observeWorkers = { autoAttach: true, waitForDebuggerOnStart: false, flatten: true,
+    filter: [{ type: "worker" }, { exclude: true }] };
   ws.onmessage = ({ data }) => {
     const msg = JSON.parse(data);
+    if (notepad && msg.method === "Target.attachedToTarget") {
+      // Guest threads live in nested workers. Collect existing WinRT errors
+      // without pausing execution or changing the runtime being tested.
+      const { sessionId } = msg.params;
+      for (const [method, params] of [["Runtime.enable", {}], ["Target.setAutoAttach", observeWorkers]])
+        ws.send(JSON.stringify({ id: ++next, sessionId, method, params }));
+    }
+    if (notepad && msg.sessionId && msg.method === "Runtime.consoleAPICalled") {
+      const [prefix, line] = msg.params.args;
+      if (prefix?.value === "[Win32 debug]" && /^WinRT (?:fail-fast|stowed) HRESULT /.test(line?.value))
+        console.error(line.value.slice(0, 512));
+    }
     if (msg.method === "Runtime.exceptionThrown") exceptions.push(msg.params.exceptionDetails.text);
     const listeners = calls.get(msg.id);
     if (!listeners) return;
@@ -183,6 +197,7 @@ try {
     console.log("Windows host exit test passed: 0/nonzero outcomes, startup exception, and stale run.");
   } else {
     const { checkNotepad } = await import("./windows-host-notepad.mjs");
+    await call("Target.setAutoAttach", observeWorkers);
     await checkNotepad(notepad, { call, evaluate, url, poll });
     assert.deepEqual(exceptions, []);
   }

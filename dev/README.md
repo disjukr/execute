@@ -44,7 +44,8 @@ this behavior using temporary guest EXEs and a fresh browser profile.
 
 On Windows, append `--notepad` to test the installed System32 editor in a fresh
 profile, or `--notepad "C:\Program Files\WindowsApps\…\Notepad\Notepad.exe"`
-to test an installed package. The probe reports child exit codes and requires
+to test an installed package. The probe reports child exit codes and WinRT
+fail-fast and stowed HRESULTs from guest workers. It requires
 an editor canvas that visibly responds to typing. It does not save a document.
 
 To enable persistent writes, set either or both roots before starting Vite:
