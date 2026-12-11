@@ -69,6 +69,15 @@ static void heap_free(void *data) { if(data) HeapFree(GetProcessHeap(),0,data); 
 enum adapter_kind { NO_ADAPTER=0, BROWSER_ADAPTER=1, BROWSER_SOFTWARE=2 };
 struct adapter_snapshot { LUID luid; enum adapter_kind kind; UINT64 generation; };
 static struct adapter_snapshot current;
+struct adapter_registration {
+    struct list entry;
+    struct dxgi_factory *factory;
+    HANDLE event;
+    DWORD cookie;
+};
+static struct list adapter_registrations=LIST_INIT(adapter_registrations);
+static DWORD last_adapter_cookie;
+
 struct dxgi_factory {
     IDXGIFactory1 IDXGIFactory1_iface;
     LONG refcount;
@@ -104,6 +113,11 @@ HRESULT WINAPI ExecuteDxgiSetAdapter(DWORD low,LONG high,UINT kind)
 {
     if (kind>BROWSER_SOFTWARE || (kind==NO_ADAPTER)!=(low==0 && high==0)) return E_INVALIDARG;
     wined3d_mutex_lock();
+    if (current.kind==kind && current.luid.LowPart==low && current.luid.HighPart==high)
+    {
+        wined3d_mutex_unlock();
+        return S_OK;
+    }
     if (current.generation==UINT64_MAX)
     {
         wined3d_mutex_unlock();
@@ -112,6 +126,9 @@ HRESULT WINAPI ExecuteDxgiSetAdapter(DWORD low,LONG high,UINT kind)
     current.luid=(LUID){low,high};
     current.kind=kind;
     ++current.generation;
+    struct adapter_registration *registration;
+    LIST_FOR_EACH_ENTRY(registration,&adapter_registrations,struct adapter_registration,entry)
+        SetEvent(registration->event);
     wined3d_mutex_unlock();
     return S_OK;
 }
@@ -124,7 +141,9 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_QueryInterface(IDXGIFactory1 *ifac
     if (!(IsEqualGUID(iid,&IID_IUnknown) || IsEqualGUID(iid,&IID_IDXGIObject) ||
           IsEqualGUID(iid,&IID_IDXGIFactory) || (factory->extended &&
           (IsEqualGUID(iid,&IID_IDXGIFactory1) || IsEqualGUID(iid,&IID_IDXGIFactory2) ||
-           IsEqualGUID(iid,&IID_IDXGIFactory3) || IsEqualGUID(iid,&IID_IDXGIFactory4)))))
+           IsEqualGUID(iid,&IID_IDXGIFactory3) || IsEqualGUID(iid,&IID_IDXGIFactory4) ||
+           IsEqualGUID(iid,&IID_IDXGIFactory5) || IsEqualGUID(iid,&IID_IDXGIFactory6) ||
+           IsEqualGUID(iid,&IID_IDXGIFactory7)))))
         return E_NOINTERFACE;
     IDXGIFactory1_AddRef(iface);
     *out=iface;
@@ -137,6 +156,16 @@ static ULONG STDMETHODCALLTYPE dxgi_factory_Release(IDXGIFactory1 *iface)
     ULONG count=InterlockedDecrement(&factory->refcount);
     if (!count)
     {
+        struct adapter_registration *registration,*next;
+        wined3d_mutex_lock();
+        LIST_FOR_EACH_ENTRY_SAFE(registration,next,&adapter_registrations,struct adapter_registration,entry)
+        {
+            if (registration->factory!=factory) continue;
+            list_remove(&registration->entry);
+            CloseHandle(registration->event);
+            heap_free(registration);
+        }
+        wined3d_mutex_unlock();
         wined3d_private_store_cleanup(&factory->private_store);
         heap_free(factory);
     }
@@ -373,29 +402,110 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_enum_warp(IDXGIFactory4 *iface,REF
     return DXGI_ERROR_NOT_FOUND;
 }
 
-#define PREFIX(method) .method=(__typeof__(((IDXGIFactory4Vtbl *)0)->method))dxgi_factory_##method
-static const IDXGIFactory4Vtbl factory_vtbl={
+static HRESULT STDMETHODCALLTYPE dxgi_factory_CheckFeatureSupport(IDXGIFactory7 *iface,
+        DXGI_FEATURE feature,void *data,UINT size)
+{
+    if (feature!=DXGI_FEATURE_PRESENT_ALLOW_TEARING || !data || size!=sizeof(BOOL))
+        return DXGI_ERROR_INVALID_CALL;
+    *(BOOL *)data=FALSE;
+    return S_OK;
+}
+
+/* With a single adapter, all valid sort orders produce the same enumeration. */
+static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapterByGpuPreference(IDXGIFactory7 *iface,
+        UINT index,DXGI_GPU_PREFERENCE preference,REFIID iid,void **out)
+{
+    IDXGIAdapter1 *adapter;
+    HRESULT hr;
+    if (!out) return DXGI_ERROR_INVALID_CALL;
+    *out=NULL;
+    if (preference<DXGI_GPU_PREFERENCE_UNSPECIFIED || preference>DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE)
+        return DXGI_ERROR_INVALID_CALL;
+    if (FAILED(hr=dxgi_factory_EnumAdapters1((IDXGIFactory1 *)iface,index,&adapter))) return hr;
+    hr=IDXGIAdapter1_QueryInterface(adapter,iid,out);
+    IDXGIAdapter1_Release(adapter);
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterAdaptersChangedEvent(IDXGIFactory7 *iface,
+        HANDLE event,DWORD *cookie)
+{
+    struct dxgi_factory *factory=impl_from_IDXGIFactory1((IDXGIFactory1 *)iface);
+    struct adapter_registration *registration;
+    const HANDLE process=(HANDLE)(LONG_PTR)-1;
+    HANDLE duplicate;
+
+    if (!cookie || !event) return DXGI_ERROR_INVALID_CALL;
+    /* Native DXGI retains a duplicate with the caller's granted access. */
+    if (!DuplicateHandle(process,event,process,&duplicate,0,FALSE,DUPLICATE_SAME_ACCESS))
+        return DXGI_ERROR_INVALID_CALL;
+    if (!(registration=heap_alloc(sizeof(*registration))))
+    {
+        CloseHandle(duplicate);
+        return E_OUTOFMEMORY;
+    }
+
+    wined3d_mutex_lock();
+    if (last_adapter_cookie==MAXDWORD)
+    {
+        wined3d_mutex_unlock();
+        CloseHandle(duplicate);
+        heap_free(registration);
+        return E_OUTOFMEMORY;
+    }
+    registration->factory=factory;
+    registration->event=duplicate;
+    *cookie=registration->cookie=++last_adapter_cookie;
+    list_add_tail(&adapter_registrations,&registration->entry);
+    wined3d_mutex_unlock();
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_factory_UnregisterAdaptersChangedEvent(IDXGIFactory7 *iface,DWORD cookie)
+{
+    struct dxgi_factory *factory=impl_from_IDXGIFactory1((IDXGIFactory1 *)iface);
+    struct adapter_registration *registration;
+    wined3d_mutex_lock();
+    LIST_FOR_EACH_ENTRY(registration,&adapter_registrations,struct adapter_registration,entry)
+    {
+        if (registration->factory!=factory || registration->cookie!=cookie) continue;
+        list_remove(&registration->entry);
+        CloseHandle(registration->event);
+        heap_free(registration);
+        wined3d_mutex_unlock();
+        return S_OK;
+    }
+    wined3d_mutex_unlock();
+    return DXGI_ERROR_NOT_FOUND;
+}
+
+#define VTABLE_CAST(method,fn) .method=(__typeof__(((IDXGIFactory7Vtbl *)0)->method))fn
+#define PREFIX(method) VTABLE_CAST(method,dxgi_factory_##method)
+static const IDXGIFactory7Vtbl factory_vtbl={
     PREFIX(QueryInterface),PREFIX(AddRef),PREFIX(Release),
     PREFIX(SetPrivateData),PREFIX(SetPrivateDataInterface),PREFIX(GetPrivateData),
     PREFIX(GetParent),PREFIX(EnumAdapters),PREFIX(MakeWindowAssociation),
     PREFIX(GetWindowAssociation),PREFIX(CreateSwapChain),PREFIX(CreateSoftwareAdapter),
     PREFIX(EnumAdapters1),PREFIX(IsCurrent),
-    .IsWindowedStereoEnabled=dxgi_factory_stereo_enabled,
-    .CreateSwapChainForHwnd=dxgi_factory_swapchain_hwnd,
-    .CreateSwapChainForCoreWindow=dxgi_factory_swapchain_core,
-    .GetSharedResourceAdapterLuid=dxgi_factory_shared_luid,
-    .RegisterStereoStatusWindow=dxgi_factory_register_window,
-    .RegisterStereoStatusEvent=dxgi_factory_register_event,
-    .UnregisterStereoStatus=dxgi_factory_unregister,
-    .RegisterOcclusionStatusWindow=dxgi_factory_register_window,
-    .RegisterOcclusionStatusEvent=dxgi_factory_register_event,
-    .UnregisterOcclusionStatus=dxgi_factory_unregister,
-    .CreateSwapChainForComposition=dxgi_factory_swapchain_composition,
-    .GetCreationFlags=dxgi_factory_GetCreationFlags,
+    VTABLE_CAST(IsWindowedStereoEnabled,dxgi_factory_stereo_enabled),
+    VTABLE_CAST(CreateSwapChainForHwnd,dxgi_factory_swapchain_hwnd),
+    VTABLE_CAST(CreateSwapChainForCoreWindow,dxgi_factory_swapchain_core),
+    VTABLE_CAST(GetSharedResourceAdapterLuid,dxgi_factory_shared_luid),
+    VTABLE_CAST(RegisterStereoStatusWindow,dxgi_factory_register_window),
+    VTABLE_CAST(RegisterStereoStatusEvent,dxgi_factory_register_event),
+    VTABLE_CAST(UnregisterStereoStatus,dxgi_factory_unregister),
+    VTABLE_CAST(RegisterOcclusionStatusWindow,dxgi_factory_register_window),
+    VTABLE_CAST(RegisterOcclusionStatusEvent,dxgi_factory_register_event),
+    VTABLE_CAST(UnregisterOcclusionStatus,dxgi_factory_unregister),
+    VTABLE_CAST(CreateSwapChainForComposition,dxgi_factory_swapchain_composition),
+    VTABLE_CAST(GetCreationFlags,dxgi_factory_GetCreationFlags),
     PREFIX(EnumAdapterByLuid),
-    .EnumWarpAdapter=dxgi_factory_enum_warp,
+    VTABLE_CAST(EnumWarpAdapter,dxgi_factory_enum_warp),
+    PREFIX(CheckFeatureSupport),PREFIX(EnumAdapterByGpuPreference),
+    PREFIX(RegisterAdaptersChangedEvent),PREFIX(UnregisterAdaptersChangedEvent),
 };
 #undef PREFIX
+#undef VTABLE_CAST
 
 static HRESULT dxgi_factory_create(REFIID iid,void **out,BOOL extended)
 {

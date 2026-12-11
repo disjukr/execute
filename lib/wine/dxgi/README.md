@@ -11,19 +11,20 @@ On actual WebGPU fallback, DXGI reports `DXGI_ADAPTER_FLAG_SOFTWARE`.
 
 The Wine entry points `CreateDXGIFactory`, `CreateDXGIFactory1` and
 `CreateDXGIFactory2` share the browser snapshot. Factory interfaces extend
-through `IDXGIFactory4` via the two newer creation functions, and adapter
+through `IDXGIFactory7` via the two newer creation functions, and adapter
 interfaces through `IDXGIAdapter4`:
 enumeration, descriptors, canonical IUnknown, factory parent and lifetime,
 private raw data and retained COM data, generation-based `IsCurrent`, and
 `EnumAdapterByLuid` over the factory snapshot. A WebGPU software adapter is
 reported through normal enumeration. `EnumWarpAdapter` returns
 `DXGI_ERROR_NOT_FOUND` because the guest has no Windows WARP backend.
-Removing the active adapter invalidates old factory snapshots without
-releasing their adapters. The opt-in configuration hook is private and
-currently driven by the test; there is no automatic guest device-loss or
-hot-plug notification. Newer factory/adapter interfaces, swapchain, DXGI
-device, feature levels, output and window association are not advertised.
-Unsupported operations return errors, not fabricated successful objects.
+Changing the active adapter invalidates old factory snapshots and signals
+registered guest events without releasing their adapters. Registrations own
+a duplicate handle until unregistered or the factory is released. GPU
+preference uses the same single-adapter snapshot and tearing is reported as
+unavailable. The test configuration hook can change the inventory at runtime.
+The production browser initializes the inventory once per process and does
+not feed host hot-plug changes into it.
 
 ## Source and dependencies
 

@@ -195,8 +195,30 @@ void start(void)
             IDXGIFactory_QueryInterface(plain,&IID_IDXGIFactory1,(void **)&legacy_extended)==E_NOINTERFACE &&
             !legacy_extended,64);
     require(IDXGIFactory_Release(plain)==0,65);
-    IDXGIFactory5 *future=(IDXGIFactory5 *)1;
-    require(IDXGIFactory1_QueryInterface(factory,&IID_IDXGIFactory5,(void **)&future)==E_NOINTERFACE && !future,67);
+    IDXGIFactory7 *extended=NULL;
+    require(CreateDXGIFactory1(&IID_IDXGIFactory7,(void **)&extended)==S_OK &&
+            IDXGIFactory7_IsCurrent(extended),67);
+    BOOL tearing=TRUE;
+    require(IDXGIFactory7_CheckFeatureSupport(extended,DXGI_FEATURE_PRESENT_ALLOW_TEARING,
+            &tearing,sizeof(tearing))==S_OK && !tearing,131);
+    IDXGIAdapter1 *preferred=NULL;
+    require(IDXGIFactory7_EnumAdapterByGpuPreference(extended,0,DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+            &IID_IDXGIAdapter1,(void **)&preferred)==S_OK && preferred,132);
+    IDXGIAdapter1_Release(preferred);
+
+    HANDLE event=CreateEventW(NULL,TRUE,FALSE,NULL);
+    HANDLE observer=NULL;
+    DWORD active=0,removed=0,rejected=1;
+    require(event && DuplicateHandle((HANDLE)(LONG_PTR)-1,event,(HANDLE)(LONG_PTR)-1,&observer,
+            0,FALSE,DUPLICATE_SAME_ACCESS),133);
+    require(IDXGIFactory7_RegisterAdaptersChangedEvent(extended,NULL,&rejected)==DXGI_ERROR_INVALID_CALL &&
+            rejected==1,134);
+    require(IDXGIFactory7_RegisterAdaptersChangedEvent(extended,event,&active)==S_OK && active &&
+            IDXGIFactory7_RegisterAdaptersChangedEvent(extended,event,&removed)==S_OK && removed!=active,135);
+    require(IDXGIFactory7_UnregisterAdaptersChangedEvent(extended,removed)==S_OK &&
+            IDXGIFactory7_UnregisterAdaptersChangedEvent(extended,removed)==DXGI_ERROR_NOT_FOUND &&
+            CloseHandle(event) && ExecuteDxgiSetAdapter(low,(LONG)high,kind)==S_OK &&
+            IDXGIFactory7_IsCurrent(extended) && WaitForSingleObject(observer,0)==WAIT_TIMEOUT,136);
     IUnknown *unknown;
     require(IDXGIFactory1_QueryInterface(factory,&IID_IUnknown,(void **)&unknown)==S_OK &&
             unknown==(IUnknown *)factory,68);
@@ -228,6 +250,12 @@ void start(void)
     IDXGISwapChain *chain=(IDXGISwapChain *)1;
     require(IDXGIFactory1_CreateSwapChain(factory,NULL,NULL,&chain)==DXGI_ERROR_UNSUPPORTED && !chain,86);
     require(ExecuteDxgiSetAdapter(0,0,0)==S_OK && !IDXGIFactory1_IsCurrent(factory),87);
+    require(!IDXGIFactory7_IsCurrent(extended) && WaitForSingleObject(observer,0)==WAIT_OBJECT_0 &&
+            ResetEvent(observer),137);
+    require(IDXGIFactory7_Release(extended)==0 &&
+            ExecuteDxgiSetAdapter(low,(LONG)high,kind)==S_OK &&
+            WaitForSingleObject(observer,0)==WAIT_TIMEOUT && CloseHandle(observer),138);
+    require(ExecuteDxgiSetAdapter(0,0,0)==S_OK,139);
     IDXCoreAdapter *stale;
     require(IDXGIAdapter1_QueryInterface(adapter,&IID_IDXCoreAdapter,(void **)&stale)==S_OK &&
             !IDXCoreAdapter_IsValid(stale),130);
