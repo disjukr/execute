@@ -518,7 +518,8 @@ EXPORT("openChildWindow") unsigned open_child_window(unsigned tid,user_handle_t 
         WS_CLIPSIBLINGS|WS_CLIPCHILDREN|0xffff;
     if (!current || !display_desktop || !p || p->handle!=parent || !(style&WS_CHILD) ||
         (style&~allowed) || (ex&~(WS_EX_NOPARENTNOTIFY|WS_EX_CONTROLPARENT|WS_EX_CLIENTEDGE|
-                                  WS_EX_LAYOUTRTL|WS_EX_NOINHERITLAYOUT|WS_EX_NOREDIRECTIONBITMAP)) ||
+                                  WS_EX_LAYOUTRTL|WS_EX_NOINHERITLAYOUT|WS_EX_NOREDIRECTIONBITMAP|
+                                  WS_EX_LAYERED)) ||
         !width || !height || width>4096 || height>4096 || length>MAX_ATOM_LEN ||
         x<INT_MIN+4096 || y<INT_MIN+4096 || x>INT_MAX-4096 || y>INT_MAX-4096)
         return 0;
@@ -645,7 +646,8 @@ EXPORT("windowPosition") int window_position(unsigned tid,unsigned hwnd,unsigned
         !w->parent || !w->frame_recorded || !w->has_surface_geometry ||
         w->in_destroy || w->dwm_cloaked || w->shared->ansi || modal_input_blocked(w) ||
         (w->shared->info.style.ws&WS_MINIMIZE) ||
-        (w->shared->info.style.ex&WS_EX_LAYERED) || action>WINDOW_POSITION_COMMIT_HIDE_BOTTOM) return 0;
+        ((w->shared->info.style.ex&WS_EX_LAYERED) && !(w->shared->info.style.ws&WS_CHILD)) ||
+        action>WINDOW_POSITION_COMMIT_HIDE_BOTTOM) return 0;
     const unsigned style=w->shared->info.style.ws;
     const bool hide_bottom=action==WINDOW_POSITION_VALIDATE_HIDE_BOTTOM ||
         action==WINDOW_POSITION_COMMIT_HIDE_BOTTOM;
