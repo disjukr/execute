@@ -33,6 +33,49 @@ static ULONG_PTR get(HWND h,INT i,DWORD selector)
 static unsigned changing,changed,mode;
 static DWORD transition_old,transition_new;
 
+#ifndef TEST_WINE_WIN32U
+static HWND alpha_parent,alpha_child,alpha_grandchild;
+static unsigned alpha_phase;
+
+static LRESULT CALLBACK alpha_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
+{
+    if (msg==WM_LBUTTONUP) {
+        switch (alpha_phase++) {
+        case 0:
+            if (hwnd!=alpha_grandchild || !SetLayeredWindowAttributes(alpha_child,0,0,LWA_ALPHA))
+                ExitProcess(21);
+            break;
+        case 1:
+            if (hwnd!=alpha_parent || !SetLayeredWindowAttributes(alpha_child,0,255,LWA_ALPHA))
+                ExitProcess(22);
+            break;
+        default:
+            ExitProcess(hwnd==alpha_grandchild ? 42 : 23);
+        }
+        return 0;
+    }
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+
+static void test_layered_child(void)
+{
+    static const WCHAR name[]=L"LayeredChildFixture";
+    WNDCLASSW cls={.lpszClassName=name,.lpfnWndProc=alpha_proc};
+    if (!RegisterClassW(&cls)) ExitProcess(24);
+    alpha_parent=CreateWindowExW(0,name,L"Layered parent",WS_POPUP|WS_VISIBLE,
+                                  40,40,180,120,NULL,NULL,NULL,NULL);
+    alpha_child=CreateWindowExW(WS_EX_LAYERED|WS_EX_NOREDIRECTIONBITMAP,name,L"Layered child",
+                                 WS_CHILD|WS_VISIBLE,20,20,70,55,alpha_parent,NULL,NULL,NULL);
+    alpha_grandchild=CreateWindowExW(0,name,L"Layered grandchild",WS_CHILD|WS_VISIBLE,
+                                      8,7,35,26,alpha_child,NULL,NULL,NULL);
+    if (!alpha_parent || !alpha_child || !alpha_grandchild ||
+        !SetLayeredWindowAttributes(alpha_child,0,128,LWA_ALPHA)) ExitProcess(25);
+    MSG msg;
+    while (GetMessageW(&msg,NULL,0,0)>0) DispatchMessageW(&msg);
+    ExitProcess(26);
+}
+#endif
+
 /* WM_STYLECHANGING may edit the proposed style, and no UI state changes
  * until the callback returns. WM_STYLECHANGED sees the real committed value. */
 static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
@@ -55,6 +98,9 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 }
 void start(void)
 {
+#ifndef TEST_WINE_WIN32U
+    if (*GetCommandLineW()==L'L') test_layered_child();
+#endif
 #ifdef TEST_WINE_WIN32U
     if (*GetCommandLineW()=='!') {
         NtUserCallHwndParam(NULL,GWL_EXSTYLE,~0u);

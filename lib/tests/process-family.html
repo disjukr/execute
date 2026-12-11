@@ -27,7 +27,7 @@ try {
     : location.search === '?dwm' ? 'dwm-browser.exe'
     : location.search === '?dcomp' ? 'dcomp-browser.exe'
     : location.search === '?dialog-control-text' ? 'dialog-control-text.exe'
-    : location.search === '?window-style' ? 'window-style-compact.exe'
+    : ['?window-style','?layered-child'].includes(location.search) ? 'window-style-compact.exe'
     : location.search === '?window-monitor-compact' ? 'window-monitor-compact.exe'
     : ['?window-monitor-wine','?window-monitor-pinned'].includes(location.search) ? 'window-monitor-wine.exe'
     : location.search === '?window-properties-compact' ? 'window-properties-compact.exe'
@@ -248,7 +248,7 @@ try {
       },
       commandLine:errorModeFixture ? "P" : monitorFixture ? "R" : name==='shell-watch-notify.exe' ? (watches ? "1" : "0") : sharedCode ? "&" : name==='clipboard-formats-compact.exe' ? "!" :
         location.search==='?keyboard-state' ? "*" : siblingFixture ? "S" : location.search==='?window-enumeration' ? "E" :
-        location.search==='?dialog-tabs' ? "B" :
+        location.search==='?dialog-tabs' ? "B" : location.search==='?layered-child' ? "L" :
         location.search==='?window-state' ? "Y" : undefined});
   if (watches) {
     const until=Date.now()+2000;
