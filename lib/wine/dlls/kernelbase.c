@@ -574,6 +574,25 @@ DWORD WINAPI GetThreadId(HANDLE thread)
     return id;
 }
 
+/* Workers own their register files. A thread ID alone cannot provide a
+ * synchronized CONTEXT snapshot or install a new register set. */
+static BOOL thread_context_unavailable(HANDLE thread,const CONTEXT *context)
+{
+    if (!GetThreadId(thread)) return FALSE;
+    SetLastError(context ? ERROR_NOT_SUPPORTED : ERROR_NOACCESS);
+    return FALSE;
+}
+
+BOOL WINAPI GetThreadContext(HANDLE thread,CONTEXT *context)
+{
+    return thread_context_unavailable(thread,context);
+}
+
+BOOL WINAPI SetThreadContext(HANDLE thread,const CONTEXT *context)
+{
+    return thread_context_unavailable(thread,context);
+}
+
 HANDLE WINAPI OpenProcess(DWORD access, BOOL inherit, DWORD pid)
 {
     struct { DWORD access, inherit, handle; } request={access,inherit,0};

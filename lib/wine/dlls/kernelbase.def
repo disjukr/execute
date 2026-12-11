@@ -535,6 +535,10 @@ MapViewOfFileEx @570
 CreateFileMappingA @586
 lstrcmpiA @587
 SetThreadToken=guest_SetThreadToken @588
+GetThreadContext @589
+SetThreadContext @590
+SuspendThread=kernel32.SuspendThread @591
+ResumeThread=kernel32.ResumeThread @592
 CreateProcessA @542
 CreateThreadpool @533
 SetThreadpoolThreadMaximum @534

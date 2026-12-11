@@ -8,6 +8,15 @@ static void check_thread_dynamic_code_policy(void)
     if (!query || !set) ExitProcess(204);
 
     HANDLE self=GetCurrentThread();
+    BOOL (WINAPI *read_context)(HANDLE,CONTEXT *)=(void *)GetProcAddress(kernel,"GetThreadContext");
+    BOOL (WINAPI *write_context)(HANDLE,const CONTEXT *)=(void *)GetProcAddress(kernel,"SetThreadContext");
+    CONTEXT context={0};
+    context.ContextFlags=CONTEXT_CONTROL;
+    context.Rip=0x1234;
+    if (!read_context || !write_context || read_context(NULL,&context) ||
+        GetLastError()!=ERROR_INVALID_HANDLE || read_context(self,&context) ||
+        GetLastError()!=ERROR_NOT_SUPPORTED || context.Rip!=0x1234 ||
+        write_context(self,&context) || GetLastError()!=ERROR_NOT_SUPPORTED) ExitProcess(204);
     DWORD flags=0xaaaaaaaa;
     SetLastError(253);
     if (!query(self,ThreadDynamicCodePolicy,&flags,sizeof(flags)) ||

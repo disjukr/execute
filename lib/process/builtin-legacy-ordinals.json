@@ -479,7 +479,9 @@
     ["MapViewOfFileEx","kernelbase.MapViewOfFileEx"],
     ["CreateFileMappingA","kernelbase.CreateFileMappingA"],
     ["lstrcmpiA","kernelbase.lstrcmpiA"],
-    ["SetThreadToken","kernelbase.SetThreadToken"]
+    ["SetThreadToken","kernelbase.SetThreadToken"],
+    ["GetThreadContext","kernelbase.GetThreadContext"],
+    ["SetThreadContext","kernelbase.SetThreadContext"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
