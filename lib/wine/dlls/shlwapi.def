@@ -87,6 +87,9 @@ StrDupW @1021
 StrCpyNW @1022
 StrToIntExW=wine_StrToIntExW @1023
 StrToInt64ExW=wine_StrToInt64ExW @1024
+AssocCreate @1042
+PathStripPathW @1043
+PathRemoveExtensionW @1044
 StrChrIW @1025
 StrChrNW @1026
 StrStrW @1027

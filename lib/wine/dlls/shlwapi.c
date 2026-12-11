@@ -1,9 +1,14 @@
 /* Path and URL operations from Wine KernelBase.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 #define WIN32_LEAN_AND_MEAN
+#define COBJMACROS
+#define CONST_VTABLE
 #define _SHLWAPI_
 #define _CRTBLD
 #include <windows.h>
+#include <initguid.h>
+#include <objbase.h>
+#include <shlguid.h>
 #define StrChrNW sdk_StrChrNW
 #define StrStrNIW sdk_StrStrNIW
 #define StrCmpNCW sdk_StrCmpNCW
@@ -83,3 +88,4 @@ static const WCHAR *url_find_char(const WCHAR *str, WCHAR ch, size_t count)
 #include "wine-shlwapi-url-combine.inc"
 
 #include "wine-shlwapi-network-path.inc"
+#include "shlwapi-assoc.h"

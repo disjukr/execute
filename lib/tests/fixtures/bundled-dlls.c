@@ -110,6 +110,24 @@ static FARPROC required(HMODULE module,const char *name)
 #include "version-query-probe.h"
 #include "avl-table-probe.h"
 #include "urlmon-mime-probe.h"
+#include <shlwapi.h>
+static void check_association(void)
+{
+    static const GUID cls={0xa07034fd,0x6caa,0x4954,{0xac,0x3f,0x97,0xa2,0x72,0x16,0xf9,0x8a}};
+    static const GUID iid={0xc46ca590,0x3c3f,0x11d2,{0xbe,0xe6,0,0,0xf8,5,0xca,0x57}};
+    HMODULE shell=LoadLibraryW(L"shlwapi.dll");
+    HRESULT (WINAPI *create)(CLSID,REFIID,void **)=(void *)GetProcAddress(shell,"AssocCreate");
+    IQueryAssociations *query=(void *)1;
+    if (!create || create(iid,&iid,(void **)&query)!=CLASS_E_CLASSNOTAVAILABLE || query ||
+        create(cls,&iid,(void **)&query)!=S_OK || !query ||
+        query->lpVtbl->Init(query,0,L".execmime",NULL,NULL)!=S_OK) ExitProcess(215);
+    WCHAR mime[64];
+    DWORD size=ARRAYSIZE(mime);
+    if (query->lpVtbl->GetString(query,0,ASSOCSTR_CONTENTTYPE,NULL,mime,&size)!=S_OK ||
+        !mime_equal(mime,L"application/x-execute-probe") || query->lpVtbl->Release(query))
+        ExitProcess(216);
+}
+
 #include "els-language-probe.h"
 #include "network-path-probe.h"
 #include "ole32-lockbytes-probe.h"
@@ -431,6 +449,7 @@ void start(void)
     check_version_query();
     check_avl_table();
     check_urlmon_mime();
+    check_association();
     check_language_detection();
     check_network_path();
     check_ole32_lockbytes();
