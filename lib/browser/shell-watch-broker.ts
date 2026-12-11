@@ -40,8 +40,7 @@ function notification(path:string, change:ExecuteDirectoryWatchEvent):Notificati
     (folder ? 0x10 : 0x4), paths:[change.path],folder};
 }
 
-export function shellWatchBroker(port:MessagePort, server:WatchServer) {
-  const client=createDirectoryWatchClient(port);
+export function shellWatchBroker(port:MessagePort, server:WatchServer, client=createDirectoryWatchClient(port)) {
   const watches=new Map<number,Watch>();
   // Also retains *metadata only* for an already-posted message that was
   // canceled before it could be dequeued. Repeated open/close cannot
@@ -170,3 +169,5 @@ export function shellWatchBroker(port:MessagePort, server:WatchServer) {
 
 // The unbundled process-family fixture uses the same private host port.
 export { attachDirectoryWatchHost } from "./directory-watch-transport.ts";
+export { createDirectoryWatchClient };
+export { directoryChangeBroker } from "./directory-change-broker.ts";

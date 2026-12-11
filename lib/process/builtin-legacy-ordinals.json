@@ -485,7 +485,10 @@
     ["SuspendThread","code"],
     ["GlobalReAlloc","kernelbase.GlobalReAlloc"],
     ["PulseEvent","kernelbase.PulseEvent"],
-    ["GetSystemDefaultLCID","kernelbase.GetSystemDefaultLCID"]
+    ["GetSystemDefaultLCID","kernelbase.GetSystemDefaultLCID"],
+    ["FindFirstChangeNotificationW","kernelbase.FindFirstChangeNotificationW"],
+    ["FindNextChangeNotification","kernelbase.FindNextChangeNotification"],
+    ["FindCloseChangeNotification","kernelbase.FindCloseChangeNotification"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

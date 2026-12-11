@@ -467,6 +467,21 @@ EXPORT("completeRegistryEvent") void complete_registry_event(unsigned pid,unsign
     }
     release_object(process);
 }
+
+EXPORT("setDirectoryWatchEvent") unsigned set_directory_watch_event(unsigned pid,unsigned handle,unsigned signal)
+{
+    struct process *process=get_process_from_id(pid);
+    if (!process) return STATUS_INVALID_CID;
+    clear_error();
+    struct event *event=get_event_obj(process,handle,EVENT_MODIFY_STATE);
+    if (event) {
+        if (signal) set_event(event);
+        else reset_event(event);
+        release_object(event);
+    }
+    release_object(process);
+    return get_error();
+}
 /* Named mutexes live in the guest server only. Directory names are weak
  * references: keeping a name does not keep the object past its last handle. */
 struct guest_sync_name {

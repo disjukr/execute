@@ -96,6 +96,8 @@ void start(void)
         SHChangeNotify(SHCNE_UPDATEDIR,SHCNF_PATHW,directory,NULL);
         SHChangeNotify(SHCNE_CREATE,SHCNF_PATHW,file,NULL);
         if (item_events || view_events || !DestroyWindow(window)) ExitProcess(14);
+        if (FindFirstChangeNotificationW(directory,FALSE,FILE_NOTIFY_CHANGE_FILE_NAME)!=INVALID_HANDLE_VALUE ||
+            GetLastError()!=ERROR_NOT_SUPPORTED) ExitProcess(20);
         ExitProcess(42);
     }
 
@@ -119,5 +121,15 @@ void start(void)
     ILFree(root);
     if (!destroyed || !DestroyWindow(window)) ExitProcess(19);
     _cputs("COMDLG directory watch window destroyed");
+
+    HANDLE changes=FindFirstChangeNotificationW(directory,FALSE,FILE_NOTIFY_CHANGE_FILE_NAME);
+    if (changes==INVALID_HANDLE_VALUE || WaitForSingleObject(changes,0)!=WAIT_TIMEOUT) ExitProcess(21);
+    _cputs("Waitable directory watch ready");
+    if (WaitForSingleObject(changes,2000)!=WAIT_OBJECT_0 ||
+        WaitForSingleObject(changes,0)!=WAIT_OBJECT_0 || !FindNextChangeNotification(changes) ||
+        WaitForSingleObject(changes,0)!=WAIT_TIMEOUT) ExitProcess(22);
+    _cputs("Waitable directory watch rearmed");
+    if (WaitForSingleObject(changes,2000)!=WAIT_OBJECT_0 || !FindCloseChangeNotification(changes) ||
+        FindNextChangeNotification(changes) || GetLastError()!=ERROR_INVALID_HANDLE) ExitProcess(23);
     ExitProcess(42);
 }

@@ -197,7 +197,7 @@ try {
       },
     });
   }
-  let reported=false, destroyed=false;
+  let reported=false, destroyed=false, waitableReady=false, waitableRearmed=false;
   const output=chunk=>{
     const stdout=document.querySelector('#stdout');
     stdout.append(new TextDecoder().decode(chunk));
@@ -212,7 +212,15 @@ try {
       }
     }
     if (watches && !destroyed && stdout.textContent.includes('COMDLG directory watch window destroyed')) {
-      destroyed=watches.length===3 && watches.every(stream=>stream.ready);
+      destroyed=watches.length>=3 && watches.slice(0,3).every(stream=>stream.ready);
+    }
+    if (watches && !waitableReady && stdout.textContent.includes('Waitable directory watch ready')) {
+      waitableReady=watches.length===4 && watches[3].ready;
+      if (waitableReady) watches[3].send({kind:'added',entryKind:'file',path:'C:\\Watch\\new.txt'});
+    }
+    if (watches && !waitableRearmed && stdout.textContent.includes('Waitable directory watch rearmed')) {
+      waitableRearmed=waitableReady;
+      if (waitableRearmed) watches[3].send({kind:'removed',entryKind:'file',path:'C:\\Watch\\new.txt'});
     }
   };
   if (fontMetricsFixture || fontRenderFixture) window.fontFileRequests=[];
@@ -247,7 +255,8 @@ try {
     while (watches.some(stream=>!stream.stopped) && Date.now()<until)
       await new Promise(resolve=>setTimeout(resolve,10));
     status.dataset.watchCleanup=JSON.stringify(watches.map(({path,ready,stopped})=>({path,ready,stopped})));
-    if (!reported || !destroyed || watches.some(stream=>!stream.stopped)) throw Error('Directory watcher leaked or never started');
+    if (!reported || !destroyed || !waitableReady || !waitableRearmed || watches.some(stream=>!stream.stopped))
+      throw Error('Directory watcher leaked or never started');
   }
   if (pidlFixture) status.dataset.pidlStats=JSON.stringify(pidlStats);
   status.textContent = 'Exit code ' + code;

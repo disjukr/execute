@@ -173,6 +173,35 @@ BOOL WINAPI CreateDirectoryW(LPCWSTR name,LPSECURITY_ATTRIBUTES security)
     return !status;
 }
 
+/* The guest broker installs the directory subscription before returning the
+ * notification handle. Its manual-reset event is rearmed by FindNext. */
+HANDLE WINAPI FindFirstChangeNotificationW(LPCWSTR name,BOOL subtree,DWORD filter)
+{
+    struct { DWORD filter, subtree; WCHAR path[MAX_PATH]; } request;
+    if (!name || !*name) { SetLastError(ERROR_PATH_NOT_FOUND); return INVALID_HANDLE_VALUE; }
+    DWORD length=GetFullPathNameW(name,MAX_PATH,request.path,NULL);
+    if (!length) return INVALID_HANDLE_VALUE;
+    if (length>=MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return INVALID_HANDLE_VALUE; }
+    while (length>3 && request.path[length-1]==L'\\') request.path[--length]=0;
+    request.filter=filter;
+    request.subtree=!!subtree;
+    HANDLE event=CreateEventW(NULL,TRUE,FALSE,NULL);
+    if (!event) return INVALID_HANDLE_VALUE;
+    DWORD status=GuiRequest(event,GUI_FIND_DIRECTORY_CHANGES,0,(unsigned *)&request);
+    if (!status) return event;
+    CloseHandle(event);
+    SetLastError(status);
+    return INVALID_HANDLE_VALUE;
+}
+
+BOOL WINAPI FindNextChangeNotification(HANDLE event)
+{
+    if ((ULONG_PTR)event>MAXDWORD || !event) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+    DWORD status=GuiRequest(event,GUI_FIND_DIRECTORY_CHANGES,1,NULL);
+    if (status) SetLastError(status);
+    return !status;
+}
+
 BOOL WINAPI DeleteFileW(LPCWSTR name)
 {
     if (!name || !*name) { SetLastError(ERROR_PATH_NOT_FOUND); return FALSE; }

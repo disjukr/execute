@@ -568,3 +568,6 @@ SetWaitableTimerEx @634
 FreeLibraryAndExitThread @635
 PulseEvent @636
 GetSystemDefaultLCID @637
+FindFirstChangeNotificationW @638
+FindNextChangeNotification @639
+FindCloseChangeNotification @640
