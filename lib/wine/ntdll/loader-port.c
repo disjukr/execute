@@ -2,6 +2,7 @@
 #include "wine-command.inc"
 #include "wine-api-set.inc"
 #include "../../process/cwd-layout.h"
+#include "../../process/layout.h"
 C_ASSERT(FIELD_OFFSET(PEB,ProcessParameters)==GUEST_PEB_PROCESS_PARAMETERS);
 C_ASSERT(FIELD_OFFSET(PEB,FastPebLock)==GUEST_PEB_FAST_LOCK);
 C_ASSERT(FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS,CurrentDirectory)==GUEST_PARAMETERS_CURRENT_DIRECTORY);
@@ -106,8 +107,40 @@ const char *missing_symbol(void) { return failed_symbol; }
 const WCHAR *missing_importer(void) { return failed_importer; }
 const WCHAR *missing_target(void) { return failed_target; }
 
+/* Wine's allocate_stub defers an unavailable entry point until first use.
+ * Package frameworks import optional system APIs even on paths that never
+ * invoke them. Give each such import a distinct address in the unmapped
+ * guard page, so the emulator can report the exact import on access.
+ * Startup images and their import strings live until process teardown. */
+struct deferred_import
+{
+    const char *dll, *symbol;
+    const WCHAR *importer, *target;
+};
+static struct deferred_import *deferred;
+static unsigned deferred_count;
+static BOOL binding_package;
+#define IMPORT_TRAP_BASE (EXECUTE_STARTUP_BASE + EXECUTE_WINE_DATA_GUARD)
+
+const struct deferred_import *deferred_import_at(ULONG_PTR address)
+{
+    ULONG_PTR index = address - IMPORT_TRAP_BASE;
+    return index < deferred_count ? &deferred[index] : NULL;
+}
+
 static ULONG_PTR missing_import(WINE_MODREF *importer, WINE_MODREF *target, const char *dll, const char *name)
 {
+    if (binding_package && deferred_count < EXECUTE_PAGE_SIZE)
+    {
+        if (!deferred)
+            deferred = RtlAllocateHeap(GetProcessHeap(), 0, EXECUTE_PAGE_SIZE * sizeof(*deferred));
+        if (deferred)
+        {
+            deferred[deferred_count] = (struct deferred_import){dll, name,
+                importer->ldr.FullDllName.Buffer, target->ldr.FullDllName.Buffer};
+            return IMPORT_TRAP_BASE + deferred_count++;
+        }
+    }
     /* Keep the first failure, even when more than one IAT entry is missing. */
     if (!failed_library)
     {
@@ -551,11 +584,13 @@ NTSTATUS mapped_query_image(const void *address, MEMORY_IMAGE_INFORMATION *outpu
     return status ? STATUS_INVALID_ADDRESS : STATUS_SUCCESS;
 }
 
-NTSTATUS bind_image(WINE_MODREF *exe)
+NTSTATUS bind_image(WINE_MODREF *exe, BOOL packaged)
 {
     RtlEnterCriticalSection(&loader_section);
     actctx_init();
+    binding_package = packaged;
     NTSTATUS status = fixup_imports(exe, NULL);
+    binding_package = FALSE;
     RtlLeaveCriticalSection(&loader_section);
     return failed_library ? STATUS_PROCEDURE_NOT_FOUND : status;
 }
