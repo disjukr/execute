@@ -431,6 +431,14 @@ _vsnprintf @1362
 _vsnwprintf @1363
 _snprintf_s @1364
 swscanf_s @1365
+wine_legacy_exception_ctor=exception_ctor @1366
+wine_legacy_exception_ctor_noalloc=exception_ctor_noalloc @1367
+wine_legacy_exception_copy_ctor=exception_copy_ctor @1368
+wine_legacy_exception_dtor=exception_dtor @1369
+wine_legacy_exception_what=exception_what @1370
+wine_legacy_type_info_dtor=type_info_dtor @1371
+_amsg_exit @1372
+_wassert @1373
 _msize @1212
 _aligned_malloc @1213
 _aligned_offset_malloc @1214

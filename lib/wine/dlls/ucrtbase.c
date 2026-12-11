@@ -131,3 +131,38 @@ static void purecall_fatal(void)
 #define _amsg_exit(error) purecall_fatal()
 #include "wine-ucrt-purecall.inc"
 #undef _amsg_exit
+
+static void crt_report_diagnostic(const WCHAR *title,const WCHAR *text)
+{
+    if (MSVCRT_app_type==2)
+    {
+        HMODULE user32=GetModuleHandleW(L"user32.dll");
+        if (user32)
+        {
+            typedef int (WINAPI *show_message)(HWND,LPCWSTR,LPCWSTR,UINT);
+            show_message show=(show_message)GetProcAddress(user32,"MessageBoxW");
+            if (show) { show(NULL,text,title,MB_OK|MB_ICONERROR); return; }
+        }
+    }
+    char utf8[2304];
+    DWORD written;
+    int bytes=WideCharToMultiByte(CP_UTF8,0,text,-1,utf8,sizeof(utf8),NULL,NULL);
+    if (bytes>1) WriteFile(GetStdHandle(STD_ERROR_HANDLE),utf8,bytes-1,&written,NULL);
+}
+
+void CDECL _amsg_exit(int code)
+{
+    WCHAR text[80];
+    crt_bounded_wide_printf(text,ARRAY_SIZE(text),L"\nruntime error R60%d\n",code);
+    crt_report_diagnostic(L"Runtime error",text);
+    _exit(255);
+}
+
+void DECLSPEC_NORETURN CDECL _wassert(const WCHAR *expression,const WCHAR *file,unsigned int line)
+{
+    WCHAR text[768];
+    crt_bounded_wide_printf(text,ARRAY_SIZE(text),L"Assertion failed: %ls, file %ls, line %u\n\n",
+                            expression,file,line);
+    crt_report_diagnostic(L"Assertion failed",text);
+    abort();
+}

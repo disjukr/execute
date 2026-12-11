@@ -9,7 +9,7 @@ static inline BOOL IsLeapYear(int year)
     return year%4==0 && (year%100!=0 || year%400==0);
 }
 
-static int crt_time_printf(WCHAR *buffer,SIZE_T size,const WCHAR *format,...)
+static int crt_bounded_wide_printf(WCHAR *buffer,SIZE_T size,const WCHAR *format,...)
 {
     va_list args;
     va_start(args,format);
@@ -18,7 +18,7 @@ static int crt_time_printf(WCHAR *buffer,SIZE_T size,const WCHAR *format,...)
     va_end(args);
     return result>=0 && (SIZE_T)result<size ? result : -1;
 }
-#define _snwprintf crt_time_printf
+#define _snwprintf crt_bounded_wide_printf
 #define _isleadbyte_l(ch,loc) FALSE
 #include "wine-ucrt-time.inc"
 #undef _isleadbyte_l
