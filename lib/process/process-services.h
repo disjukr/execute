@@ -35,7 +35,8 @@ enum process_service {
     RPC_GET_HANDLE_FLAGS = 32,
     RPC_QUERY_PROCESS_MACHINE = 33,
     RPC_THREAD_TIMES = 34,
-    RPC_PROCESS_PRIORITY_CLASS = 35
+    RPC_PROCESS_PRIORITY_CLASS = 35,
+    RPC_DUP_LOCAL_OBJECT = 36
 };
 
 enum window_service {

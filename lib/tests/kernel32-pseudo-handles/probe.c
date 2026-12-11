@@ -40,12 +40,15 @@ static DWORD WINAPI worker(void *opaque)
     if (tid == initial->parent || GetCurrentProcessId() != initial->process ||
         !read_identity(&cookie, initial->process, tid) || cookie != initial->cookie)
         return 3;
-    HANDLE copy = NULL;
+    HANDLE copy = NULL, second = NULL;
     const LONGLONG zero = 0;
     if (NtDuplicateObject(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(),
                           &copy, 0, 0, DUPLICATE_SAME_ACCESS) ||
         !copy || copy == GetCurrentThread() ||
-        NtWaitForSingleObject(copy, FALSE, &zero) != WAIT_TIMEOUT || NtClose(copy))
+        NtDuplicateObject(GetCurrentProcess(), copy, GetCurrentProcess(),
+                          &second, 0, 0, DUPLICATE_SAME_ACCESS) ||
+        !second || second == copy || NtClose(copy) ||
+        NtWaitForSingleObject(second, FALSE, &zero) != WAIT_TIMEOUT || NtClose(second))
         return 4;
     return 42;
 }

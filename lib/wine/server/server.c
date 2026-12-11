@@ -682,6 +682,14 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         if ((handle & ~PROCESS_ALL_ACCESS) || (timeout & ~OBJ_INHERIT)) return STATUS_ACCESS_DENIED;
         result[0]=alloc_handle_no_access_check(p,p,handle,timeout);
         return get_error();
+    case RPC_DUP_LOCAL_OBJECT: {
+        /* Wine duplicate_handle's same-process, same-access branch. */
+        if (timeout&~OBJ_INHERIT) return STATUS_INVALID_PARAMETER;
+        struct handle_entry *entry=get_handle(p,handle);
+        if (!entry) return STATUS_INVALID_HANDLE;
+        result[0]=alloc_handle_entry(p,entry->ptr,entry->access&~RESERVED_ALL,timeout);
+        return get_error();
+    }
     case RPC_DCOMP_QUERY_SHARED:
     case RPC_DCOMP_DUP_SHARED: {
         struct object *obj=get_handle_obj(p,handle,0,NULL);

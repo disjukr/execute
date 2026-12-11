@@ -510,10 +510,10 @@ static unsigned duplicate_guest_object(uint64_t source_process,uint64_t source,u
                                       uintptr_t output,unsigned access,unsigned attributes,unsigned options)
 {
     if (source_process!=UINT64_MAX || target_process!=UINT64_MAX) return 0xc0000008;
-    const unsigned self=source==UINT64_MAX && !options;
-    const unsigned thread=source==UINT64_MAX-1 && !(options & ~2u) && !(attributes & ~2u);
-    const unsigned composition=source<=UINT32_MAX && !attributes && options==2;
-    if (!self && !thread && !composition) return 0xc00000bb;
+    if ((options&~2u) || (attributes&~2u)) return 0xc00000bb;
+    const unsigned self=source==UINT64_MAX;
+    const unsigned thread=source==UINT64_MAX-1;
+    if (!self && !thread && (source>UINT32_MAX || options!=2)) return 0xc00000bb;
     if (!guest_can_access(output,8,WRITE)) return 0xc0000005;
     unsigned values[4]={0};
     unsigned status;
@@ -521,8 +521,9 @@ static unsigned duplicate_guest_object(uint64_t source_process,uint64_t source,u
         /* DUPLICATE_SAME_ACCESS on the calling thread's pseudo-handle grants THREAD_ALL_ACCESS. */
         unsigned op=attributes ? RPC_OPEN_INHERITABLE_THREAD : RPC_OPEN_THREAD;
         status=process_request(op,active->tid,options ? 0x10000000u : access,NULL,NULL,values);
-    } else if (self) status=process_request(RPC_DUP_PROCESS_SELF,access,attributes,NULL,NULL,values);
-    else status=process_request(RPC_DCOMP_DUP_SHARED,source,0,NULL,NULL,values);
+    } else if (self) {
+        status=process_request(RPC_DUP_PROCESS_SELF,options ? 0x1fffffu : access,attributes,NULL,NULL,values);
+    } else status=process_request(RPC_DUP_LOCAL_OBJECT,source,attributes,NULL,NULL,values);
     uint64_t handle=values[0];
     if (!status) guest_write(output,&handle,8);
     return status;
