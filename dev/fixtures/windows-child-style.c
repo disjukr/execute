@@ -26,18 +26,54 @@ static LRESULT CALLBACK window_proc(HWND hwnd,UINT message,WPARAM wparam,LPARAM 
     return DefWindowProcW(hwnd,message,wparam,lparam);
 }
 
+static BOOL child_geometry(HWND child,HWND parent,INT x,INT y,INT width,INT height)
+{
+    POINT screen={x,y};
+    RECT client,window;
+    return ClientToScreen(parent,&screen) && GetParent(child)==parent &&
+        !IsWindowVisible(child) && !(GetWindowLongW(child,GWL_STYLE)&WS_VISIBLE) &&
+        GetClientRect(child,&client) && !client.left && !client.top &&
+        client.right==width && client.bottom==height &&
+        GetWindowRect(child,&window) && window.left==screen.x && window.top==screen.y &&
+        window.right==screen.x+width && window.bottom==screen.y+height;
+}
+
+static void check_hidden_position(HWND child,HWND parent,HWND sibling)
+{
+    if (GetWindow(parent,GW_CHILD)!=child || GetWindow(child,GW_HWNDNEXT)!=sibling ||
+        GetWindow(sibling,GW_HWNDPREV)!=child)
+        ExitProcess(9);
+    SetLastError(0);
+    if (!SetWindowPos(child,HWND_BOTTOM,0,0,0,0,SWP_HIDEWINDOW))
+        ExitProcess(0x30000|GetLastError());
+    if (!child_geometry(child,parent,0,0,0,0) ||
+        GetWindow(parent,GW_CHILD)!=sibling || GetWindow(sibling,GW_HWNDNEXT)!=child ||
+        GetWindow(child,GW_HWNDPREV)!=sibling || GetWindow(child,GW_HWNDNEXT))
+        ExitProcess(10);
+
+    SetLastError(0);
+    if (!MoveWindow(child,2,3,12,14,FALSE)) ExitProcess(0x40000|GetLastError());
+    if (!child_geometry(child,parent,2,3,12,14) ||
+        GetWindow(parent,GW_CHILD)!=sibling || GetWindow(sibling,GW_HWNDNEXT)!=child ||
+        GetWindow(child,GW_HWNDPREV)!=sibling || GetWindow(child,GW_HWNDNEXT))
+        ExitProcess(11);
+}
+
 void start(void)
 {
     HINSTANCE instance=GetModuleHandleW(NULL);
     const WNDCLASSW cls={.lpfnWndProc=window_proc,.hInstance=instance,
                          .lpszClassName=L"Execute child style probe"};
     if (!RegisterClassW(&cls)) ExitProcess(1);
-    HWND parent=CreateWindowExW(0,cls.lpszClassName,L"",WS_POPUP,0,0,40,40,
+    HWND parent=CreateWindowExW(0,cls.lpszClassName,L"",WS_POPUP,7,9,40,40,
                                 NULL,NULL,instance,NULL);
     edited_window=CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP,cls.lpszClassName,L"",WS_POPUP,
                                   0,0,1,1,NULL,NULL,instance,NULL);
     if (!parent || !edited_window || GetParent(edited_window) || IsWindowVisible(edited_window))
         ExitProcess(2);
+    HWND sibling=CreateWindowExW(0,cls.lpszClassName,L"",WS_CHILD,2,2,3,3,
+                                 parent,NULL,instance,NULL);
+    if (!sibling) ExitProcess(12);
 
     previous_style=(DWORD)GetWindowLongW(edited_window,GWL_STYLE);
     proposed_style=(previous_style&~WS_POPUP)|WS_CHILD;
@@ -66,6 +102,7 @@ void start(void)
         !(GetWindowLongW(edited_window,GWL_EXSTYLE)&WS_EX_NOREDIRECTIONBITMAP) ||
         changing!=2 || changed!=2)
         ExitProcess(7);
+    check_hidden_position(edited_window,parent,sibling);
     if (!DestroyWindow(edited_window) || IsWindow(edited_window) || !DestroyWindow(parent))
         ExitProcess(8);
     ExitProcess(42);
