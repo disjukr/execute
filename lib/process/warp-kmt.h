@@ -5,6 +5,8 @@
 enum warp_kmt_operation {
     WARP_ENUM2, WARP_OPEN, WARP_CLOSE, WARP_QUERY,
     WARP_CREATE_DEVICE, WARP_DESTROY_DEVICE, WARP_CREATE_CONTEXT, WARP_DESTROY_CONTEXT,
+    WARP_OPEN_NAME, WARP_DISPLAY_MODES, WARP_SET_VIDPN_OWNER, WARP_SET_DISPLAY_MODE,
+    WARP_SET_GAMMA, WARP_DEVICE_STATE, WARP_WAIT_VBLANK,
     WARP_KMT_OPERATIONS
 };
 enum warp_kmt_kind { WARP_ADAPTER=1, WARP_DEVICE, WARP_CONTEXT };
@@ -149,10 +151,53 @@ static uint32_t query_warp_kmt_adapter(uint64_t address)
     return 0;
 }
 
+static int warp_device_name_matches(uint64_t address)
+{
+    static const uint16_t expected[]=u"" EXECUTE_WARP_DEVICE_NAME;
+    if (!address || !guest_can_access(address,sizeof(expected),READ)) return 0;
+    uint16_t actual[sizeof(expected)/sizeof(expected[0])];
+    guest_read(actual,address,sizeof(actual));
+    for (unsigned i=0;i<sizeof(expected)/sizeof(expected[0]);i++) {
+        uint16_t x=actual[i], y=expected[i];
+        if (x>='A' && x<='Z') x+='a'-'A';
+        if (y>='A' && y<='Z') y+='a'-'A';
+        if (x!=y) return 0;
+    }
+    return 1;
+}
+
+static uint32_t open_warp_kmt_by_name(uint64_t address)
+{
+    struct { uint64_t name; uint32_t handle,luid_low,luid_high,pad; } request;
+    if (!warp_kmt_profile() || !guest_can_access(address,sizeof(request),READ|WRITE))
+        return WARP_INVALID_PARAMETER;
+    guest_read(&request,address,sizeof(request));
+    if (!warp_device_name_matches(request.name)) return WARP_INVALID_PARAMETER;
+    const uint32_t handle=create_warp_kmt_handle(WARP_ADAPTER,0);
+    if (!handle) return WARP_NO_MEMORY;
+    const uint32_t result[]={handle,EXECUTE_WARP_LUID,0};
+    guest_write(address+8,result,sizeof(result));
+    return 0;
+}
+
+static uint32_t query_warp_kmt_device_state(uint64_t address,uint32_t device)
+{
+    if (!find_warp_kmt_handle(device,WARP_DEVICE)) return WARP_INVALID_HANDLE;
+    if (!guest_can_access(address+4,4,READ) || !guest_can_access(address+8,4,WRITE))
+        return WARP_ACCESS_VIOLATION;
+    uint32_t type;
+    guest_read(&type,address+4,4);
+    if (type!=1 && type!=3) return WARP_INVALID_PARAMETER;
+    const uint32_t state=type==1; /* Active device, no reset since creation. */
+    guest_write(address+8,&state,4);
+    return 0;
+}
+
 static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
 {
     if (op==WARP_ENUM2) return enumerate_warp_kmt_adapters(address);
     if (op==WARP_QUERY) return query_warp_kmt_adapter(address);
+    if (op==WARP_OPEN_NAME) return open_warp_kmt_by_name(address);
     uint32_t input[3];
     if (!guest_can_access(address,4,READ)) return WARP_ACCESS_VIOLATION;
     guest_read(input,address,4);
@@ -161,6 +206,24 @@ static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
     uint32_t parent;
     enum warp_kmt_kind kind;
     switch (op) {
+    case WARP_DISPLAY_MODES:
+    case WARP_WAIT_VBLANK:
+        return find_warp_kmt_handle(input[0],WARP_ADAPTER) ? WARP_NOT_SUPPORTED : WARP_INVALID_HANDLE;
+    case WARP_SET_DISPLAY_MODE:
+    case WARP_SET_GAMMA:
+        return find_warp_kmt_handle(input[0],WARP_DEVICE) ? WARP_NOT_SUPPORTED : WARP_INVALID_HANDLE;
+    case WARP_DEVICE_STATE:
+        return query_warp_kmt_device_state(address,input[0]);
+    case WARP_SET_VIDPN_OWNER: {
+        struct { uint32_t device,pad; uint64_t types,sources; uint32_t count; } request;
+        if (!guest_can_access(address,sizeof(request),READ)) return WARP_ACCESS_VIOLATION;
+        guest_read(&request,address,sizeof(request));
+        if (!request.device || (request.count && (!request.types || !request.sources)))
+            return WARP_INVALID_PARAMETER;
+        if (!find_warp_kmt_handle(request.device,WARP_DEVICE)) return WARP_INVALID_HANDLE;
+        /* Clearing the ownership list is valid for a render-only device. */
+        return request.count ? WARP_NOT_SUPPORTED : 0;
+    }
     case WARP_CLOSE:
     case WARP_DESTROY_DEVICE:
     case WARP_DESTROY_CONTEXT: {

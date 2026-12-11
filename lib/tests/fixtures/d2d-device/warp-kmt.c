@@ -76,9 +76,40 @@ void start_warp_kmt(void)
     if (!user || require(user,"DisplayConfigGetDeviceInfo")(&display) ||
         display.fields[4]!=0x14 || display.fields[5]!=0x14 ||
         display.fields[8]!=0x8c || display.fields[28]!='M') ExitProcess(11);
+    kmt_operation open_by_name=require(win32u,"NtGdiDdDDIOpenAdapterFromDeviceName");
+    struct { const WCHAR *name; UINT handle; LUID luid; } named={
+        (const WCHAR *)(display.fields+0x11c),0,{0},
+    };
+    if (open_by_name(&named) || named.luid.LowPart!=EXECUTE_WARP_LUID ||
+        !named.handle || named.handle==opened.handle || close(&named.handle)) ExitProcess(20);
+    named.name=L"\\\\?\\missing";
+    if (open_by_name(&named)!=(LONG)0xc000000d) ExitProcess(21);
+    struct { UINT adapter,source; void *modes; UINT count; } modes={opened.handle,0,NULL,0};
+    if (require(win32u,"NtGdiDdDDIGetDisplayModeList")(&modes)!=(LONG)0xc00000bb)
+        ExitProcess(22);
+    UINT blank[]={opened.handle,0,~0u};
+    if (require(win32u,"NtGdiDdDDIWaitForVerticalBlankEvent")(blank)!=(LONG)0xc00000bb)
+        ExitProcess(23);
 
     struct device device={.adapter=opened.handle,.flags=2};
     if (create_device(&device) || !device.device || device.device==opened.handle) ExitProcess(12);
+    kmt_operation get_state=require(win32u,"NtGdiDdDDIGetDeviceState");
+    UINT state[]={device.device,1,0};
+    if (get_state(state) || state[2]!=1) ExitProcess(24);
+    state[1]=3;
+    if (get_state(state) || state[2]) ExitProcess(25);
+    struct { UINT device; const UINT *types,*sources; UINT count; } owners={device.device,NULL,NULL,0};
+    kmt_operation set_owners=require(win32u,"NtGdiDdDDISetVidPnSourceOwner");
+    if (set_owners(&owners)) ExitProcess(26);
+    const UINT source=0, exclusive=2;
+    owners.types=&exclusive;
+    owners.sources=&source;
+    owners.count=1;
+    if (set_owners(&owners)!=(LONG)0xc00000bb) ExitProcess(27);
+    UINT no_display_request[8]={device.device};
+    if (require(win32u,"NtGdiDdDDISetDisplayMode")(no_display_request)!=(LONG)0xc00000bb ||
+        require(win32u,"NtGdiDdDDISetGammaRamp")(no_display_request)!=(LONG)0xc00000bb)
+        ExitProcess(28);
     BYTE data[62]={0};
     struct context context={.device=device.device,.node=13,.affinity=1,.data=data,
                             .size=sizeof(data),.hint=16};
@@ -89,5 +120,15 @@ void start_warp_kmt(void)
         destroy_context(&context.context)!=invalid_handle || destroy_device(&device.device)!=invalid_handle)
         ExitProcess(15);
     if (close(&opened.handle) || create_device(&device)!=invalid_handle) ExitProcess(16);
+
+    HMODULE gdi=LoadLibraryW(L"gdi32.dll");
+    struct {
+        WCHAR name[32];
+        UINT adapter;
+        LUID luid;
+        UINT source;
+    } display_open={.name=L"\\\\.\\DISPLAY1",.adapter=0x12345678};
+    if (!gdi || require(gdi,"D3DKMTOpenAdapterFromGdiDisplayName")(&display_open)!=(LONG)0xc0000001 ||
+        display_open.adapter!=0x12345678) ExitProcess(19);
     ExitProcess(42);
 }

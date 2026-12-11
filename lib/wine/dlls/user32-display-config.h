@@ -14,11 +14,12 @@ static LONG warp_display_adapter_info(DISPLAYCONFIG_DEVICE_INFO_HEADER *packet)
         return ERROR_GEN_FAILURE;
 
     /* Native DXGI requests separate display and render descriptors even
-     * for the render-only adapter. Software WARP has no display device
-     * interface path and the browser output remains a separate object. */
+     * for the render-only adapter. The name resolves only in the guest
+     * KMT adapter namespace and does not attach the browser output. */
     BYTE *data=(BYTE *)(packet+1);
     for (UINT i=0;i<adapter_info_size-sizeof(*packet);i++) data[i]=0;
     static const WCHAR description[]=L"Microsoft Basic Render Driver";
+    static const WCHAR device_name[]=L"" EXECUTE_WARP_DEVICE_NAME;
     for (UINT i=0;i<2;i++) {
         BYTE *record=data+i*adapter_metadata_size;
         DWORD *attributes=(DWORD *)record;
@@ -28,6 +29,8 @@ static LONG warp_display_adapter_info(DISPLAYCONFIG_DEVICE_INFO_HEADER *packet)
         attributes[6]=3200; /* WARP adapter driver metadata version. */
         WCHAR *name=(WCHAR *)(record+28);
         for (UINT j=0;j<ARRAYSIZE(description);j++) name[j]=description[j];
+        WCHAR *path=(WCHAR *)(record+0x11c);
+        for (UINT j=0;j<ARRAYSIZE(device_name);j++) path[j]=device_name[j];
     }
     return ERROR_SUCCESS;
 }

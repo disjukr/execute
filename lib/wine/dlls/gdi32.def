@@ -164,6 +164,14 @@ D3DKMTCreateDevice @163
 D3DKMTDestroyDevice @164
 D3DKMTCreateContextVirtual @165
 D3DKMTDestroyContext @166
+D3DKMTOpenAdapterFromGdiDisplayName @167
+D3DKMTOpenAdapterFromDeviceName @168
+D3DKMTGetDisplayModeList @169
+D3DKMTSetVidPnSourceOwner @170
+D3DKMTSetDisplayMode @171
+D3DKMTSetGammaRamp @172
+D3DKMTGetDeviceState @173
+D3DKMTWaitForVerticalBlankEvent @174
 D3DKMTSetVidPnSourceOwner1 @190
 D3DKMTCreateDCFromMemory @191
 D3DKMTDestroyDCFromMemory @192

@@ -3039,7 +3039,22 @@ KMT_ENTRY(CreateDevice)
 KMT_ENTRY(DestroyDevice)
 KMT_ENTRY(CreateContextVirtual)
 KMT_ENTRY(DestroyContext)
+KMT_ENTRY(OpenAdapterFromDeviceName)
+KMT_ENTRY(GetDisplayModeList)
+KMT_ENTRY(SetVidPnSourceOwner)
+KMT_ENTRY(SetDisplayMode)
+KMT_ENTRY(SetGammaRamp)
+KMT_ENTRY(GetDeviceState)
+KMT_ENTRY(WaitForVerticalBlankEvent)
 #undef KMT_ENTRY
+
+LONG WINAPI D3DKMTOpenAdapterFromGdiDisplayName(void *request)
+{
+    (void)request;
+    /* Wine returns STATUS_UNSUCCESSFUL when no display source can bind
+     * to a KMT adapter. The browser output has no KMT display source. */
+    return (LONG)0xc0000001;
+}
 
 LONG WINAPI D3DKMTEnumAdapters2(struct enumerate_kmt_adapters *request)
 {
