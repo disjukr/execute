@@ -1,5 +1,4 @@
-/* Query the guest's disabled energy saver and unpublished DX database
- * notification state without opening the host WNF namespace. */
+/* Query guest graphics and energy states without opening the host WNF namespace. */
 struct guest_wnf_state {
     uint64_t name;
     uint32_t stamp,size,data[2];
@@ -11,6 +10,9 @@ static const struct guest_wnf_state *find_guest_wnf_state(uint64_t name)
         /* Saver mode bit 1 is clear on the guest desktop. */
         {UINT64_C(0x41c6013da3bc2075),1,8,{1,UINT32_MAX}},
         {UINT64_C(0x41c61629a3bd0075),0,0,{0}},
+        /* Native DXCore subscribes to trim requests through this state.
+         * The guest software adapter has no VidMm residency pressure events. */
+        {UINT64_C(0x41c61629a3bc30b5),0,0,{0}},
     };
     for (unsigned i=0;i<sizeof(states)/sizeof(*states);++i)
         if (states[i].name==name) return &states[i];
