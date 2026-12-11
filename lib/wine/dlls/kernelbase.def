@@ -404,3 +404,6 @@ OfferVirtualMemory @415
 ReclaimVirtualMemory @416
 K32GetProcessMemoryInfo @414
 OpenFileMappingW @417
+IdnToAscii=guest_IdnToAscii @418
+IdnToUnicode=guest_IdnToUnicode @419
+IdnToNameprepUnicode=guest_IdnToNameprepUnicode @420

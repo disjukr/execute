@@ -411,7 +411,10 @@
     ["K32GetProcessMemoryInfo","kernelbase.K32GetProcessMemoryInfo"],
     ["OfferVirtualMemory","kernelbase.OfferVirtualMemory"],
     ["ReclaimVirtualMemory","kernelbase.ReclaimVirtualMemory"],
-    ["OpenFileMappingW","kernelbase.OpenFileMappingW"]
+    ["OpenFileMappingW","kernelbase.OpenFileMappingW"],
+    ["IdnToAscii","kernelbase.IdnToAscii"],
+    ["IdnToUnicode","kernelbase.IdnToUnicode"],
+    ["IdnToNameprepUnicode","kernelbase.IdnToNameprepUnicode"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -748,7 +751,10 @@
     ["NtAlpcImpersonateClientOfPort","code"],
     ["NtOpenThreadToken","code"],
     ["NtSetInformationThread","code"],
-    ["NtOpenSection","code"]
+    ["NtOpenSection","code"],
+    ["RtlIdnToAscii","code"],
+    ["RtlIdnToUnicode","code"],
+    ["RtlIdnToNameprepUnicode","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

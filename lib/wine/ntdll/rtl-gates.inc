@@ -214,3 +214,6 @@ RTL_GATE_RETURN(uint32_t, ApiSetQueryApiSetPresence, (uintptr_t, uintptr_t), (re
 RTL_GATE_VOID(RtlSetBit, (uintptr_t, uint32_t), (regs.gpr[1], regs.gpr[2]))
 RTL_GATE_RETURN(uint32_t, WinSqmIsOptedIn, (void), ())
 RTL_GATE_RETURN(uint8_t, RtlDllShutdownInProgress, (void), ())
+RTL_GATE_RETURN(uint32_t, RtlIdnToAscii, (uint32_t, uintptr_t, int32_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40)))
+RTL_GATE_RETURN(uint32_t, RtlIdnToUnicode, (uint32_t, uintptr_t, int32_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40)))
+RTL_GATE_RETURN(uint32_t, RtlIdnToNameprepUnicode, (uint32_t, uintptr_t, int32_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40)))
