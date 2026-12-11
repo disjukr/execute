@@ -17,6 +17,18 @@ static const struct guest_wnf_state *find_guest_wnf_state(uint64_t name)
     return NULL;
 }
 
+/* These built-in states are read-only views of guest policy. Publishing
+ * must neither overwrite those views nor escape into the host namespace. */
+static uint32_t publish_guest_wnf_state(uint64_t name,uintptr_t type,uintptr_t buffer,
+                                       uint32_t size,uintptr_t scope)
+{
+    if (!name) return 0xc000000d; /* STATUS_INVALID_PARAMETER */
+    if (scope || !find_guest_wnf_state(name)) return 0xc00000bb; /* STATUS_NOT_SUPPORTED */
+    if ((type && !guest_can_access(type,16,READ)) ||
+        (size && !guest_can_access(buffer,size,READ))) return 0xc0000005;
+    return 0xc0000022; /* STATUS_ACCESS_DENIED */
+}
+
 static uint32_t query_guest_wnf_state(uintptr_t name,uintptr_t type,uintptr_t scope,
                                       uintptr_t stamp_out,uintptr_t buffer,uintptr_t size_out)
 {

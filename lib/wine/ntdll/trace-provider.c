@@ -196,6 +196,15 @@ ULONG WINAPI EtwEventWrite(REGHANDLE handle, PCEVENT_DESCRIPTOR descriptor, ULON
     return EtwEventWriteTransfer(handle,descriptor,NULL,NULL,count,data);
 }
 
+/* This call searches for an enabled trace session by provider GUID,
+ * independently of the process registration table. No guest trace session
+ * stores such a GUID. Match the native unregistered-provider result. */
+ULONG WINAPI EtwEventWriteNoRegistration(LPCGUID provider,PCEVENT_DESCRIPTOR descriptor,ULONG count,
+                                         PEVENT_DATA_DESCRIPTOR data)
+{
+    return provider && descriptor ? ERROR_WMI_GUID_NOT_FOUND : ERROR_INVALID_PARAMETER;
+}
+
 ULONG WINAPI EtwEventSetInformation(REGHANDLE handle, EVENT_INFO_CLASS info_class, void *info, ULONG size)
 {
     /* Windows uses class 2 for provider traits and 3 for descriptor type. */

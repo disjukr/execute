@@ -116,6 +116,12 @@ static void check_trace_provider(void)
         (void *)required(base,"EventWrite");
     if ((FARPROC)event_write!=required(ntdll,"EtwEventWrite")) ExitProcess(549);
     GUID id={0x2591a730,0x8119,0x4007,{0x98,0xbb,1,2,3,4,5,6}};
+    ULONG (WINAPI *write_unregistered)(const GUID *,const void *,ULONG,const void *)=
+        (void *)required(ntdll,"EtwEventWriteNoRegistration");
+    BYTE event_descriptor[16]={0};
+    if (write_unregistered(&id,event_descriptor,0,NULL)!=ERROR_WMI_GUID_NOT_FOUND ||
+        write_unregistered(&id,NULL,0,NULL)!=ERROR_INVALID_PARAMETER)
+        ExitProcess(550);
     ULONGLONG a=0,b=0;
     BYTE traits[]={5,0,'p','1',0}, descriptor[16]={0};
     if (reg(&id,NULL,NULL,&a) || reg(&id,NULL,NULL,&b) || !a || !b || a==b ||

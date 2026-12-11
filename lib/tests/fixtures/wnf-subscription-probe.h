@@ -20,6 +20,17 @@ static void check_wnf_subscriptions(void)
     HMODULE ntdll=GetModuleHandleW(L"ntdll.dll");
     wnf_probe_subscribe subscribe=(void *)required(ntdll,"RtlSubscribeWnfStateChangeNotification");
     wnf_probe_unsubscribe unsubscribe=(void *)required(ntdll,"RtlUnsubscribeWnfStateChangeNotification");
+    wnf_probe_unsubscribe unsubscribe_wait=(void *)required(ntdll,"RtlUnsubscribeWnfNotificationWaitForCompletion");
+    LONG (NTAPI *publish)(UINT64,const GUID *,const void *,ULONG,const void *)=
+        (void *)required(ntdll,"RtlPublishWnfStateData");
+    BOOLEAN (NTAPI *is_multi_session)(void)=(void *)required(ntdll,"RtlIsMultiSessionSku");
+    if (is_multi_session()) ExitProcess(2116);
+    DWORD sample=42;
+    if (publish(dx,NULL,&sample,sizeof(sample),NULL)!=(LONG)0xc0000022 ||
+        publish(uncatalogued,NULL,&sample,sizeof(sample),NULL)!=(LONG)0xc00000bb ||
+        publish(dx,NULL,NULL,sizeof(sample),NULL)!=(LONG)0xc0000005 ||
+        publish(0,NULL,NULL,0,NULL)!=(LONG)0xc000000d)
+        ExitProcess(2115);
     void *first=NULL,*second=NULL,*fresh=NULL,*bad=(void *)1;
     if (subscribe(&first,dx,0,unexpected_wnf_callback,(void *)1,NULL,0,0) || !first ||
         subscribe(&second,dx,0,unexpected_wnf_callback,(void *)1,NULL,0,0) || !second || first==second)
@@ -34,6 +45,6 @@ static void check_wnf_subscriptions(void)
         !fresh || fresh==first || fresh==second)
         ExitProcess(2113);
     if (unsubscribe((void *)1)!=(LONG)0xc0000008 ||
-        unsubscribe(fresh) || unsubscribe(second) || unsubscribe(second)!=(LONG)0xc0000008)
+        unsubscribe_wait(fresh) || unsubscribe_wait(second) || unsubscribe(second)!=(LONG)0xc0000008)
         ExitProcess(2114);
 }

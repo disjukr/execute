@@ -895,7 +895,11 @@
     ["RtlAnsiStringToUnicodeSize","code"],
     ["RtlxAnsiStringToUnicodeSize","code"],
     ["NtOpenFile","code"],
-    ["ZwOpenFile","code"]
+    ["ZwOpenFile","code"],
+    ["RtlUnsubscribeWnfNotificationWaitForCompletion","code"],
+    ["RtlPublishWnfStateData","code"],
+    ["RtlIsMultiSessionSku","code"],
+    ["EtwEventWriteNoRegistration","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

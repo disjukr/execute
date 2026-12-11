@@ -3290,6 +3290,17 @@ static int step(int allow_breakpoint_dispatch) {
     case NT_RESET_WRITE_WATCH:
         regs.gpr[0]=reset_guest_write_watch(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
         break;
+    case RTL_IS_MULTISESSION_SKU: {
+        /* The NT shared page is seeded by the guest platform, never the host. */
+        uint32_t shared_flags;
+        guest_read(&shared_flags,EXECUTE_SHARED_USER_DATA+0x2f0,sizeof(shared_flags));
+        regs.gpr[0]=(shared_flags>>8)&1; /* KUSER_SHARED_DATA.DbgMultiSessionSku */
+        break;
+    }
+    case RTL_PUBLISH_WNF:
+        regs.gpr[0]=publish_guest_wnf_state(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+                                          stack_argument(40));
+        break;
     case RTL_SUBSCRIBE_WNF:
         regs.gpr[0]=subscribe_guest_wnf(active->pid,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
                                         stack_argument(40),stack_argument(48),stack_argument(56),stack_argument(64));
