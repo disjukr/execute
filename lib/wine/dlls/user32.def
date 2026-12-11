@@ -213,4 +213,7 @@ GetProcessDefaultLayout @210
 SetProcessDefaultLayout @211
 SetWindowRgn @212
 SetParent @213
+SetWindowsHookExW @214
+CallNextHookEx @215
+UnhookWindowsHookEx @216
 ExecuteTransformPointDpi @2557 NONAME

@@ -781,6 +781,8 @@ ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
 #ifdef _WIN64
 #include "user32-icon-pixels.h"
 #include "user32-draw-icon.h"
+static WNDPROC window_procedure(HWND hwnd);
+#include "user32-hooks.h"
 
 DWORD WINAPI GetQueueStatus(UINT flags)
 {
@@ -1641,7 +1643,10 @@ static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT fl
             *msg=(MSG){.hwnd=(HWND)(UINT_PTR)result[1],.message=result[0],
                 .wParam=(UINT64)result[4]<<32|result[2],.lParam=(UINT64)result[5]<<32|result[3],
                 .time=result[6],.pt={(LONG)result[7],(LONG)result[8]}};
-            if (!(flags&PM_REMOVE) || msg->message!=WM_LBUTTONDOWN || activate_mouse_window(msg->hwnd)) return TRUE;
+            if (!(flags&PM_REMOVE) || msg->message!=WM_LBUTTONDOWN || activate_mouse_window(msg->hwnd)) {
+                invoke_guest_hook_type(WH_GETMESSAGE,HC_ACTION,flags&PM_REMOVE,(LPARAM)msg);
+                return TRUE;
+            }
         }
         result[0]=first;
         result[1]=first || last ? last : UINT_MAX;
@@ -1864,7 +1869,7 @@ LRESULT WINAPI SendMessageW(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam)
      * space. Wine's ANSI conversion and cross-thread send queue are separate. */
     if (!caption_target(hwnd,&proc,&ansi,TRUE)) return 0;
     if (ansi) { SetLastError(ERROR_NOT_SUPPORTED); return 0; }
-    return CallWindowProcW(proc,hwnd,msg,wparam,lparam);
+    return send_hooked_window_message(proc,hwnd,msg,wparam,lparam);
 }
 #endif
 BOOL WINAPI SendMessageCallbackW(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam,SENDASYNCPROC callback,
@@ -1885,7 +1890,7 @@ BOOL WINAPI SendMessageCallbackW(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam,
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
     }
-    const LRESULT result=CallWindowProcW(proc,hwnd,msg,wparam,lparam);
+    const LRESULT result=send_hooked_window_message(proc,hwnd,msg,wparam,lparam);
     if (callback) callback(hwnd,msg,data,result);
     return TRUE;
 }
