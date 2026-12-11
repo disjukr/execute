@@ -23,6 +23,7 @@ static kmt_operation require(HMODULE module,const char *name)
 }
 
 #include "warp-display.h"
+#include "warp-allocation.h"
 
 void start_warp_kmt(void)
 {
@@ -155,6 +156,7 @@ void start_warp_kmt(void)
 
     struct device device={.adapter=opened.handle,.flags=2};
     if (create_device(&device) || !device.device || device.device==opened.handle) ExitProcess(12);
+    check_warp_allocation(win32u,device.device,opened.handle);
     kmt_operation escape=require(win32u,"NtGdiDdDDIEscape");
     UINT private_data[]={3,0,0,0};
     struct { UINT adapter,device,type,flags; void *data; UINT size,context; }

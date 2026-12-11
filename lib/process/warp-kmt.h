@@ -8,9 +8,12 @@ enum warp_kmt_operation {
     WARP_OPEN_NAME, WARP_DISPLAY_MODES, WARP_SET_VIDPN_OWNER, WARP_SET_DISPLAY_MODE,
     WARP_SET_GAMMA, WARP_DEVICE_STATE, WARP_WAIT_VBLANK, WARP_ESCAPE,
     WARP_CREATE_PAGING_QUEUE, WARP_DESTROY_PAGING_QUEUE,
+    WARP_CREATE_ALLOCATION, WARP_LOCK_ALLOCATION, WARP_UNLOCK_ALLOCATION, WARP_DESTROY_ALLOCATION,
     WARP_KMT_OPERATIONS
 };
-enum warp_kmt_kind { WARP_ADAPTER=1, WARP_DEVICE, WARP_CONTEXT, WARP_PAGING_QUEUE, WARP_FENCE };
+enum warp_kmt_kind {
+    WARP_ADAPTER=1, WARP_DEVICE, WARP_CONTEXT, WARP_PAGING_QUEUE, WARP_FENCE, WARP_ALLOCATION,
+};
 enum {
     WARP_INVALID_PARAMETER=0xc000000d, WARP_INVALID_HANDLE=0xc0000008,
     WARP_NO_MEMORY=0xc0000017, WARP_ACCESS_VIOLATION=0xc0000005,
@@ -24,6 +27,7 @@ static struct warp_kmt_handle {
     enum warp_kmt_kind kind;
     uintptr_t view_address,client_cookie;
     int32_t priority;
+    uint32_t allocation_bytes,locks;
 } warp_kmt_handles[256];
 
 EXPORT("bindWarpKmtPC") void bind_warp_kmt_pc(unsigned op,uint64_t pc)
@@ -241,6 +245,7 @@ static uint32_t query_warp_kmt_device_state(uint64_t address,uint32_t device)
 }
 
 #include "warp-kmt-context.h"
+#include "warp-kmt-allocation.h"
 
 static uint32_t escape_warp_kmt_device(uint64_t address)
 {
@@ -285,6 +290,10 @@ static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
     if (op==WARP_ESCAPE) return escape_warp_kmt_device(address);
     if (op==WARP_CREATE_PAGING_QUEUE) return create_warp_paging_queue(address);
     if (op==WARP_CREATE_CONTEXT) return create_warp_context(address);
+    if (op==WARP_CREATE_ALLOCATION) return create_warp_allocation(address);
+    if (op==WARP_LOCK_ALLOCATION) return lock_warp_allocation(address);
+    if (op==WARP_UNLOCK_ALLOCATION) return unlock_warp_allocation(address);
+    if (op==WARP_DESTROY_ALLOCATION) return destroy_warp_allocation(address);
     uint32_t input[3];
     if (!guest_can_access(address,4,READ)) return WARP_ACCESS_VIOLATION;
     guest_read(input,address,4);
