@@ -372,6 +372,15 @@ HRESULT WINAPI CoGetApartmentType(APTTYPE *type, APTTYPEQUALIFIER *qualifier)
 }
 #endif
 
+/* Execute runs the application, never a XAML designer host. Both private
+ * combase queries write a four-byte BOOL, unlike IDesignModeStatics. */
+HRESULT WINAPI RoGetDesignMode(BOOL *enabled)
+{
+    if (!enabled) return E_INVALIDARG;
+    *enabled=FALSE;
+    return S_OK;
+}
+
 HRESULT WINAPI RoInitialize(RO_INIT_TYPE mode)
 {
 #ifdef EXECUTE_WINRT_APARTMENT_FIXTURE
@@ -504,7 +513,7 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
         return IActivationFactory_QueryInterface(uisettings_factory,iid,out);
     if (runtime_name_is(classid,contrast_name))
         return IActivationFactory_QueryInterface(accessibilitysettings_factory,iid,out);
-    if (runtime_name_is(classid,core_app_name))
+    if (runtime_name_is(classid,core_app_name) && !GetModuleHandleW(L"Windows.UI.Xaml.dll"))
         return IActivationFactory_QueryInterface(&core_app_factory.IActivationFactory_iface,iid,out);
 #endif
     const WCHAR *resolved;
@@ -518,7 +527,18 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG
     /* System resource classes are platform registrations, separate from
      * the manifest classes in the package dependency graph. */
-    if (runtime_name_is(classid,L"Windows.Foundation.Uri")) {
+    if (snapshot && (runtime_name_is(classid,L"Windows.Foundation.Collections.PropertySet") ||
+                     runtime_name_is(classid,L"Windows.Foundation.Collections.ValueSet") ||
+                     runtime_name_is(classid,L"Windows.Foundation.Collections.StringMap"))) {
+        resolved=L"C:\\Windows\\System32\\WinTypes.dll";
+    } else if (snapshot && runtime_name_is(classid,core_app_name)) {
+        resolved=L"C:\\Windows\\System32\\twinapi.appcore.dll";
+    } else if (snapshot && runtime_name_is(classid,L"Windows.System.MemoryManager")) {
+        resolved=L"C:\\Windows\\System32\\rmclient.dll";
+    } else if (snapshot && (runtime_name_is(classid,L"Windows.UI.Xaml.Application") ||
+                            runtime_name_is(classid,L"Windows.UI.Xaml.FrameworkViewSource"))) {
+        resolved=L"C:\\Windows\\System32\\Windows.UI.Xaml.dll";
+    } else if (runtime_name_is(classid,L"Windows.Foundation.Uri")) {
         resolved=snapshot ? L"C:\\Windows\\System32\\urlmon.dll" : L"urlmon.dll";
     } else if (runtime_name_is(classid,L"Windows.Globalization.Spelling.Internal.Facility") ||
                runtime_name_is(classid,L"Windows.Internal.Spelling.RoamingDictionary") ||

@@ -143,13 +143,15 @@ function HostTest() {
       // interfaces, including text layout during the first DrawText call.
       const systemGraphics = !wineGui && packageData?.packageDirectories?.some(
         entry => /^Microsoft\.WindowsAppRuntime[._]/i.test(entry.fullName));
-      const graphicsDlls = systemGraphics ? ["dxgi.dll", "dwrite.dll"] : undefined;
+      // The UWP calculator needs the OS WinTypes PropertySet activation factory.
+      const systemDlls = systemGraphics ? ["dxgi.dll", "dwrite.dll"] :
+        packageData?.packageFamilyName === "Microsoft.WindowsCalculator_8wekyb3d8bbwe" ? ["wintypes.dll"] : undefined;
       const dllSearch: ExecuteDllSearch = {
-        filesystemFirst: wineGui ? wineGuiDlls : graphicsDlls,
+        filesystemFirst: wineGui ? wineGuiDlls : systemDlls,
         packageCandidates: ({ name, executablePath }) => executablePath.toLowerCase() === executable.toLowerCase()
           ? [
             ...(wineGui && wineGuiDllPath(name) ? [wineGuiDllPath(name)!] : []),
-            ...(graphicsDlls?.includes(name.toLowerCase()) ? ["C:\\Windows\\System32\\" + name] : []),
+            ...(systemDlls?.includes(name.toLowerCase()) ? ["C:\\Windows\\System32\\" + name] : []),
             ...packagePaths.map((directory) => directory.replace(/\\+$/, "") + "\\" + name),
           ] : [],
       };

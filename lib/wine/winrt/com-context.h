@@ -5,16 +5,23 @@
 static const IID context_unknown={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 static const IID context_threading_id={0x1ce,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 static const IID context_callback_id={0x1da,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+static volatile LONG next_apartment_id=1;
 static volatile LONG context_slot=FLS_OUT_OF_INDEXES;
 
+struct apartment_registration {
+    IApartmentShutdown *callback;
+    struct apartment_registration *next;
+};
 struct guest_com_context {
     IComThreadingInfo threading;
+    struct apartment_registration *registrations;
     IContextCallback callback;
     IMessageFilter *filter;
     IUnknown *call_state;
     GUID logical_thread;
     LONG refs;
     DWORD owner;
+    UINT64 apartment_id;
     volatile LONG active;
     BOOL has_logical_thread;
     UINT ole_refs;
@@ -48,6 +55,13 @@ static void WINAPI release_guest_context(void *value)
     struct guest_com_context *object=value;
     if (object) {
         InterlockedExchange(&object->active,FALSE);
+        while (object->registrations) {
+            struct apartment_registration *entry=object->registrations;
+            object->registrations=entry->next;
+            IApartmentShutdown_OnUninitialize(entry->callback,object->apartment_id);
+            IApartmentShutdown_Release(entry->callback);
+            HeapFree(GetProcessHeap(),0,entry);
+        }
         if (object->filter) {
             IMessageFilter *filter=object->filter;
             object->filter=NULL;
@@ -76,6 +90,7 @@ static struct guest_com_context *get_guest_context(void)
     object->threading.lpVtbl=&context_threading_vtbl;
     object->callback.lpVtbl=&context_callback_vtbl;
     object->owner=GetCurrentThreadId();
+    object->apartment_id=(effective_apartment_state()&1) ? 1 : (DWORD)InterlockedIncrement(&next_apartment_id);
     object->active=TRUE;
     object->refs=1;
     if (!FlsSetValue(slot,object)) {
@@ -243,4 +258,53 @@ HRESULT WINAPI CoGetContextToken(ULONG_PTR *token)
     /* Borrow the controlling IUnknown for the lifetime of the apartment. */
     *token=(ULONG_PTR)&object->threading;
     return S_OK;
+}
+
+HRESULT WINAPI RoGetApartmentIdentifier(UINT64 *id)
+{
+    if (!id) return E_INVALIDARG;
+    *id=0;
+    if (!effective_apartment_state()) return CO_E_NOTINITIALIZED;
+    struct guest_com_context *object=get_guest_context();
+    if (!object) return E_OUTOFMEMORY;
+    *id=object->apartment_id;
+    return S_OK;
+}
+
+HRESULT WINAPI RoRegisterForApartmentShutdown(IApartmentShutdown *callback,UINT64 *id,
+                                              APARTMENT_SHUTDOWN_REGISTRATION_COOKIE *cookie)
+{
+    if (!callback || !cookie || !id) return E_INVALIDARG;
+    *cookie=NULL;
+    HRESULT hr=RoGetApartmentIdentifier(id);
+    if (FAILED(hr)) return hr;
+    struct guest_com_context *context=get_guest_context();
+    if (!context) return E_OUTOFMEMORY;
+    struct apartment_registration *entry=HeapAlloc(GetProcessHeap(),0,sizeof(*entry));
+    if (!entry) return E_OUTOFMEMORY;
+    IApartmentShutdown_AddRef(callback);
+    entry->callback=callback;
+    entry->next=context->registrations;
+    context->registrations=entry;
+    *cookie=(APARTMENT_SHUTDOWN_REGISTRATION_COOKIE)entry;
+    return S_OK;
+}
+
+HRESULT WINAPI RoUnregisterForApartmentShutdown(APARTMENT_SHUTDOWN_REGISTRATION_COOKIE cookie)
+{
+    DWORD slot=context_get_slot(FALSE);
+    struct guest_com_context *context=slot==FLS_OUT_OF_INDEXES ? NULL : FlsGetValue(slot);
+    if (!context || !cookie) return E_INVALIDARG;
+    struct apartment_registration **p=&context->registrations;
+    while (*p) {
+        struct apartment_registration *entry=*p;
+        if ((void *)entry==(void *)cookie) {
+            *p=entry->next;
+            IApartmentShutdown_Release(entry->callback);
+            HeapFree(GetProcessHeap(),0,entry);
+            return S_OK;
+        }
+        p=&entry->next;
+    }
+    return E_INVALIDARG;
 }

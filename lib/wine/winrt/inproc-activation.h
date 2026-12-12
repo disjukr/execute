@@ -1,5 +1,20 @@
 /* Registered in-process branch of Wine combase/combase.c and apartment.c.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
+#include "wine-list.h"
+static const IID guest_git_iid={0x146,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+static const CLSID guest_git_class={0x323,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+#define TRACE(...) ((void)0)
+#define FIXME(...) ((void)0)
+#define WARN(...) ((void)0)
+#define malloc string_alloc
+#define free string_free
+#include "wine-global-interface-table.inc"
+#undef free
+#undef malloc
+#undef WARN
+#undef FIXME
+#undef TRACE
+
 typedef struct {
     LSTATUS (WINAPI *open)(HKEY,LPCWSTR,DWORD,REGSAM,PHKEY);
     LSTATUS (WINAPI *query)(HKEY,LPCWSTR,LPDWORD,LPDWORD,LPBYTE,LPDWORD);
@@ -146,6 +161,10 @@ HRESULT WINAPI CoCreateInstance(REFCLSID id, IUnknown *outer, DWORD context, REF
     uintptr_t apartment = effective_apartment_state();
     if (!apartment) return CO_E_NOTINITIALIZED;
     if (!(context & CLSCTX_INPROC_SERVER)) return E_NOTIMPL;
+
+    if (agile_same_guid(id,&guest_git_class))
+        return outer ? CLASS_E_NOAGGREGATION :
+            GlobalInterfaceTable_CreateInstance(NULL,NULL,iid,object);
 
     HMODULE advapi = GetModuleHandleW(L"advapi32.dll");
     if (!advapi) advapi = LoadLibraryW(L"advapi32.dll");
