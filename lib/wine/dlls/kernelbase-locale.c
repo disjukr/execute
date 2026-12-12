@@ -134,7 +134,15 @@ static size_t locale_bounded_length(const WCHAR *text,size_t limit)
     return length;
 }
 
+/* Wine releases eight optional buffers per sort key. Most short strings
+ * fit on the stack, so avoid up to sixteen guest transitions per compare. */
+static inline BOOLEAN free_sort_buffer(HANDLE heap,ULONG flags,void *buffer)
+{
+    return !buffer || RtlFreeHeap(heap,flags,buffer);
+}
+#define RtlFreeHeap free_sort_buffer
 #include "wine-kernelbase-sort-functions.inc"
+#undef RtlFreeHeap
 #include "kernelbase-preferred-ui.h"
 
 BOOL kernelbase_mui_locale_name(LANGID language,WCHAR *name,INT capacity)
