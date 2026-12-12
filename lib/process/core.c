@@ -3800,6 +3800,11 @@ static int step(int allow_breakpoint_dispatch) {
 EXPORT("step") int worker_step(void) { return step(1); }
 EXPORT("exitCode") uint32_t get_exit_code(void) { return active->return_value; }
 EXPORT("pc") uint64_t get_pc(void) { return regs.rip; }
+/* Same virtual counter as kwemu's RDTSC. */
+EXPORT("threadCycles") uint64_t get_thread_cycles(void)
+{
+    return active ? active->icount*10+active->tsc_offset : 0;
+}
 
 __attribute__((import_module("browser"),import_name("callbackFault"),noreturn))
 extern void callback_fault(int event, uint64_t callback, uint64_t pc);

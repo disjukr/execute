@@ -157,6 +157,16 @@ static NTSTATUS guest_query_thread_times(HANDLE thread,KERNEL_USER_TIMES *times)
     return GuiRequest((HWND)thread,GUI_THREAD_TIMES,0,(unsigned *)times);
 }
 
+BOOL WINAPI QueryThreadCycleTime(HANDLE thread,ULONG64 *cycles)
+{
+    if (!cycles) return set_ntstatus(STATUS_INVALID_PARAMETER);
+    if ((ULONG_PTR)thread>MAXDWORD && thread!=GetCurrentThread()) return set_ntstatus(STATUS_INVALID_HANDLE);
+    ULONG64 value;
+    if (!set_ntstatus(GuiRequest((HWND)thread,GUI_THREAD_TIMES,2,(unsigned *)&value))) return FALSE;
+    *cycles=value;
+    return TRUE;
+}
+
 static NTSTATUS guest_query_process_priority(HANDLE process,PROCESS_PRIORITY_CLASS *priority)
 {
     if ((ULONG_PTR)process>MAXDWORD && process!=GetCurrentProcess()) return STATUS_INVALID_HANDLE;

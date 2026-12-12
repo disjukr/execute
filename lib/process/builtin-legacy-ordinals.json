@@ -503,7 +503,8 @@
     ["LockFile","kernelbase.LockFile"],
     ["UnlockFile","kernelbase.UnlockFile"],
     ["CreateTimerQueueTimer","kernelbase.CreateTimerQueueTimer"],
-    ["DeleteTimerQueueTimer","kernelbase.DeleteTimerQueueTimer"]
+    ["DeleteTimerQueueTimer","kernelbase.DeleteTimerQueueTimer"],
+    ["QueryThreadCycleTime","kernelbase.QueryThreadCycleTime"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

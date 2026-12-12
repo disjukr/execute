@@ -589,3 +589,4 @@ LockFile @655
 UnlockFile @656
 CreateTimerQueueTimer @657
 DeleteTimerQueueTimer @658
+QueryThreadCycleTime @659

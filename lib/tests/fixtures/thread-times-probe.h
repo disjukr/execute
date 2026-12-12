@@ -23,7 +23,8 @@ static void check_thread_times(void)
         (void *)GetProcAddress(kernel,"GetDynamicTimeZoneInformation");
     BOOL (WINAPI *times)(HANDLE,LPFILETIME,LPFILETIME,LPFILETIME,LPFILETIME)=
         (void *)GetProcAddress(kernel,"GetThreadTimes");
-    if (!timezone || !times) ExitProcess(176);
+    BOOL (WINAPI *cycles)(HANDLE,ULONG64 *)=(void *)GetProcAddress(kernel,"QueryThreadCycleTime");
+    if (!timezone || !times || !cycles) ExitProcess(176);
     DYNAMIC_TIME_ZONE_INFORMATION zone;
     if (timezone(&zone)!=TIME_ZONE_ID_UNKNOWN || zone.Bias || zone.StandardBias || zone.DaylightBias ||
         zone.StandardDate.wMonth || zone.DaylightDate.wMonth ||
@@ -48,13 +49,23 @@ static void check_thread_times(void)
         timing_ticks(create)<timing_ticks(own_create) || timing_ticks(exit) || timing_ticks(kernel_time))
         ExitProcess(179);
     const ULONGLONG live_user=timing_ticks(user);
+    ULONG64 before=0,after=0,final=0,denied=123;
+    restricted=OpenThread(SYNCHRONIZE,FALSE,tid);
+    if (!cycles(GetCurrentThread(),&before) || !before ||
+        cycles(GetCurrentThread(),NULL) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        !restricted || cycles(restricted,&denied) || GetLastError()!=ERROR_ACCESS_DENIED ||
+        denied!=123 || !CloseHandle(restricted) ||
+        !cycles(thread,&before) || !before) ExitProcess(182);
     Sleep(300);
+    if (!cycles(thread,&after) || before!=after) ExitProcess(183);
     if (!SetEvent(timing_resume) || WaitForSingleObject(thread,5000)!=WAIT_OBJECT_0 ||
         !times(thread,&create,&exit,&kernel_time,&user) ||
         timing_ticks(exit)<timing_ticks(create) || timing_ticks(exit)-timing_ticks(create)<3000000 ||
         timing_ticks(kernel_time) || timing_ticks(user)<=live_user ||
         timing_ticks(user)-live_user>=2000000)
         ExitProcess(180);
+    if (!cycles(thread,&after) || after<=before || !cycles(thread,&final) ||
+        final!=after) ExitProcess(184);
     CloseHandle(thread);
     CloseHandle(timing_ready);
     CloseHandle(timing_resume);

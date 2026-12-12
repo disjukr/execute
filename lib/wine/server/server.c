@@ -406,7 +406,8 @@ EXPORT("liveThread") int live_thread(unsigned pid, unsigned tid)
     return thread && thread->obj.ops == &thread_ops && thread->process->id == pid && thread->state == RUNNING;
 }
 
-EXPORT("accountThreadTime") void account_thread_time(unsigned tid, unsigned low, unsigned high)
+EXPORT("accountThreadTime") void account_thread_time(unsigned tid, unsigned low, unsigned high,
+                                                   unsigned cycles_low, unsigned cycles_high)
 {
     struct thread *thread=get_ptid_entry(tid);
     if (thread && thread->obj.ops==&thread_ops) {
@@ -414,6 +415,7 @@ EXPORT("accountThreadTime") void account_thread_time(unsigned tid, unsigned low,
         struct guest_process *owner=(struct guest_process *)thread->process;
         owner->retired_user_time+=time-thread->guest_user_time;
         thread->guest_user_time=time;
+        thread->guest_cycles=((uint64_t)cycles_high << 32) | cycles_low;
     }
 }
 
@@ -997,8 +999,9 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         result[3]=(uint64_t)target->exit_time >> 32;
         result[4]=get_thread_id(target);
         result[5]=get_process_id(target->process);
-        result[6]=(unsigned)target->guest_user_time;
-        result[7]=(uint64_t)target->guest_user_time >> 32;
+        const uint64_t count=timeout==2 ? target->guest_cycles : target->guest_user_time;
+        result[6]=(unsigned)count;
+        result[7]=count >> 32;
         release_object(target);
         break;
     }
