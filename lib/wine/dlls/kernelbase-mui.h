@@ -4,7 +4,9 @@
 
 struct mui_satellite {
     struct mui_satellite *next;
-    WCHAR locale[LOCALE_NAME_MAX_LENGTH];
+    HMODULE owner;
+    WCHAR path[MAX_PATH];
+    const struct mui_resource *metadata;
     BYTE *file;
     DWORD file_size;
     const IMAGE_SECTION_HEADER *sections;
@@ -148,11 +150,9 @@ static BOOL mui_same_checksums(const struct mui_resource *neutral, const struct 
     return TRUE;
 }
 
-static BOOL mui_satellite_path(const WCHAR *locale, WCHAR path[MAX_PATH])
+static BOOL mui_satellite_path(HMODULE module, const WCHAR *locale, WCHAR path[MAX_PATH])
 {
-    /* GetModuleHandleW is compiled as main_image() for the Wine resource
-     * helpers. The module filename provider supplies the actual launch path. */
-    DWORD actual=GetModuleFileNameW(main_image(),path,MAX_PATH);
+    DWORD actual=GetModuleFileNameW(module,path,MAX_PATH);
     if (actual<3 || actual>=MAX_PATH || path[1]!=L':' || path[2]!=L'\\') return FALSE;
     DWORD base=actual;
     while (base && path[base-1]!=L'\\') --base;
@@ -166,11 +166,9 @@ static BOOL mui_satellite_path(const WCHAR *locale, WCHAR path[MAX_PATH])
     return TRUE;
 }
 
-static struct mui_satellite *mui_read_satellite(const WCHAR *locale, const struct mui_resource *neutral)
+static struct mui_satellite *mui_read_satellite(const WCHAR *path, const WCHAR *locale, const struct mui_resource *neutral)
 {
     enum { limit=4*1024*1024 };
-    WCHAR path[MAX_PATH];
-    if (!mui_satellite_path(locale,path)) return NULL;
     HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,NULL,OPEN_EXISTING,0,NULL);
     if (file==INVALID_HANDLE_VALUE) return NULL;
     DWORD capacity=16384, total=0;
@@ -208,27 +206,33 @@ static struct mui_satellite *mui_read_satellite(const WCHAR *locale, const struc
         HeapFree(GetProcessHeap(),0,view);
         return NULL;
     }
-    for (UINT i=0;(view->locale[i]=locale[i]);++i) {}
+    view->metadata=metadata;
+    for (UINT i=0;(view->path[i]=path[i]);++i) {}
     return view;
 }
 
-static struct mui_satellite *mui_find_satellite(const WCHAR *locale)
+static struct mui_satellite *mui_find_satellite(HMODULE module, const WCHAR *path, const struct mui_resource *neutral)
 {
+    /* A DLL base can be reused after unload. Check the file and version too. */
     for (struct mui_satellite *view=mui_satellites;view;view=view->next)
-        if (CompareStringOrdinal(locale,-1,view->locale,-1,TRUE)==CSTR_EQUAL) return view;
+        if (view->owner==module && mui_same_checksums(neutral,view->metadata) &&
+            CompareStringOrdinal(path,-1,view->path,-1,TRUE)==CSTR_EQUAL) return view;
     return NULL;
 }
 
-static struct mui_satellite *mui_get_satellite(const WCHAR *locale, const struct mui_resource *neutral)
+static struct mui_satellite *mui_get_satellite(HMODULE module, const WCHAR *locale, const struct mui_resource *neutral)
 {
+    WCHAR path[MAX_PATH];
+    if (!mui_satellite_path(module,locale,path)) return NULL;
     EnterCriticalSection(&mui_lock);
-    struct mui_satellite *view=mui_find_satellite(locale);
+    struct mui_satellite *view=mui_find_satellite(module,path,neutral);
     LeaveCriticalSection(&mui_lock);
     if (view) return view;
-    struct mui_satellite *loaded=mui_read_satellite(locale,neutral);
+    struct mui_satellite *loaded=mui_read_satellite(path,locale,neutral);
     if (!loaded) return NULL;
+    loaded->owner=module;
     EnterCriticalSection(&mui_lock);
-    view=mui_find_satellite(locale);
+    view=mui_find_satellite(module,path,neutral);
     if (!view) {
         view=loaded;
         loaded=NULL;
@@ -242,7 +246,7 @@ static struct mui_satellite *mui_get_satellite(const WCHAR *locale, const struct
 
 static const void *mui_find_resource(HMODULE module, const LDR_RESOURCE_INFO *info)
 {
-    if (module!=main_image() || !IS_INTRESOURCE(info->Type) ||
+    if (!IS_INTRESOURCE(info->Type) ||
         (info->Type!=4 && info->Type!=5 && info->Type!=6 && info->Type!=9)) return NULL;
     const struct mui_resource *neutral=mui_metadata(module,NULL);
     if (!neutral || neutral->file_type!=0x11) return NULL;
@@ -254,7 +258,7 @@ static const void *mui_find_resource(HMODULE module, const LDR_RESOURCE_INFO *in
     for (UINT i=0;i<ARRAY_SIZE(paths);++i) {
         if (!paths[i] || (i && paths[0] &&
             CompareStringOrdinal(paths[0],-1,paths[i],-1,TRUE)==CSTR_EQUAL)) continue;
-        const struct mui_satellite *view=mui_get_satellite(paths[i],neutral);
+        const struct mui_satellite *view=mui_get_satellite(module,paths[i],neutral);
         if (!view) continue;
         /* Metadata already associates the fallback file with its locale. */
         LDR_RESOURCE_INFO query=*info;
@@ -392,7 +396,7 @@ static NTSTATUS mui_access_resource(HMODULE module, const IMAGE_RESOURCE_DATA_EN
         if (view->directory_size<sizeof(*entry) || address<base ||
             address-base>view->directory_size-sizeof(*entry)) continue;
         status=STATUS_RESOURCE_DATA_NOT_FOUND;
-        const void *bytes=(tagged || module==main_image()) ? mui_rva(view,entry->OffsetToData,entry->Size) : NULL;
+        const void *bytes=(tagged || module==view->owner) ? mui_rva(view,entry->OffsetToData,entry->Size) : NULL;
         if (bytes) {
             if (data) *data=(void *)bytes;
             if (size) *size=entry->Size;
