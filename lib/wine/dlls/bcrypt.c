@@ -13,6 +13,7 @@
 #include "symcrypt.h"
 
 #define TRACE(...) ((void)0)
+#define WARN(...) ((void)0)
 #define FIXME(...) ((void)0)
 #define ARRAY_SIZE(value) (sizeof(value) / sizeof((value)[0]))
 SYMCRYPT_ENVIRONMENT_DEFS(WindowsUsermodeWin8_1nLater);
@@ -35,6 +36,10 @@ void free(void *ptr)
 }
 
 #include "wine-bcrypt-memory.inc"
+#include "../../process/process-services.h"
+unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
+#undef RtlGenRandom
+#define RtlGenRandom(buffer,count) GuiRequest(NULL,GUI_GUEST_RANDOM,count,(unsigned *)(buffer))
 #include "wine-bcrypt-hash.inc"
 
 #include <winternl.h>
