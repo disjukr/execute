@@ -2207,7 +2207,7 @@ static unsigned read_message(unsigned tid,unsigned flags,unsigned hwnd,unsigned 
         reply=(struct get_message_reply){0};
         clear_error();
         req_get_message(&(struct get_message_request){.flags=flags,.get_win=hwnd,.get_first=first,.get_last=last,
-                        .wake_mask=QS_ALLINPUT,.changed_mask=QS_ALLINPUT},&reply);
+                        .wake_mask=QS_SENDMESSAGE,.changed_mask=QS_ALLINPUT},&reply);
         if (get_error()) return 0;
         if (reply.type==MSG_WINEVENT) {
             /* An unhook cancels records already queued for that handle. */
@@ -2275,7 +2275,11 @@ static unsigned wait_queue_mask(unsigned tid,unsigned mask)
     current=get_ptid_entry(tid);
     if (!current || !current->queue) return STATUS_INVALID_HANDLE;
     struct set_queue_mask_reply reply;
-    req_set_queue_mask(&(struct set_queue_mask_request){.wake_mask=mask,.changed_mask=mask},&reply);
+    /* Match Wine win32u/message.c. A hidden child can keep QS_PAINT set
+     * without a retrievable WM_PAINT. Recheck ordinary input on change,
+     * but always wake for a pending send or its synchronous result. */
+    req_set_queue_mask(&(struct set_queue_mask_request){
+        .wake_mask=mask&(QS_SENDMESSAGE|QS_SMRESULT),.changed_mask=mask},&reply);
     obj_handle_t handle=alloc_handle_no_access_check(current->process,current->queue,SYNCHRONIZE,0);
     if (!handle) return get_error();
     unsigned status=worker_wait(handle,1,INFINITE);

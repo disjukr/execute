@@ -28,12 +28,19 @@ static DWORD WINAPI queue_probe_worker(void *ready)
     MSG message;
     queue_secondary=CreateWindowExW(0,L"Queue and callback",L"",WS_POPUP,5,5,80,60,NULL,NULL,NULL,NULL);
     if (!queue_secondary) ExitProcess(183);
+    /* A dirty child beneath a hidden parent keeps QS_PAINT set without
+     * yielding a WM_PAINT. GetMessage must still wake for the next send. */
+    HWND child=CreateWindowExW(0,L"Queue and callback",L"",WS_CHILD|WS_VISIBLE,
+                                0,0,40,20,queue_secondary,NULL,NULL,NULL);
+    if (!child || !InvalidateRect(child,NULL,FALSE) ||
+        !(HIWORD(GetQueueStatus(QS_PAINT))&QS_PAINT) ||
+        PeekMessageW(&message,NULL,WM_PAINT,WM_PAINT,PM_NOREMOVE)) ExitProcess(185);
     if (!IsGUIThread(TRUE) || !SetEvent(ready)) ExitProcess(73);
     if (GetMessageW(&message,NULL,0,0)!=1 ||
         message.hwnd || message.message!=WM_APP+4 ||
         message.wParam!=(WPARAM)0x123456789abcdef0ULL || message.lParam!=(LPARAM)-0x123456789LL)
         ExitProcess(74);
-    if (!DestroyWindow(queue_secondary)) ExitProcess(184);
+    if (!DestroyWindow(child) || !DestroyWindow(queue_secondary)) ExitProcess(184);
     return 42;
 }
 
@@ -80,6 +87,7 @@ static void check_user32_message_queue(void)
     if (!worker || WaitForSingleObject(ready,3000)!=WAIT_OBJECT_0 ||
         SendMessageW(queue_secondary,WM_APP+5,0x123456789abcdef0ULL,-0x123456789LL)!=
             (LRESULT)(0x123456789abcdef0ULL-0x123456789LL) ||
+        SendMessageW(queue_secondary,WM_APP,600,100)!=700 ||
         !PostThreadMessageW(tid,WM_APP+4,(WPARAM)0x123456789abcdef0ULL,(LPARAM)-0x123456789LL) ||
         WaitForSingleObject(worker,3000)!=WAIT_OBJECT_0 ||
         !GetExitCodeThread(worker,&worker_result) || worker_result!=42 ||
