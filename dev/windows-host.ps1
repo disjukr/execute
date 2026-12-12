@@ -310,6 +310,23 @@ function Get-PackageClassSource($Package, $Root, $Rank) {
         packageRoot = $Root; priority = $Rank; manifestText = $xml.OuterXml; readable = $paths.ToArray() }
 }
 
+# Resolve only the registered Calculator package. Never invoke the host shell.
+function Get-CalculatorExecutable {
+    $manager = [Windows.Management.Deployment.PackageManager, Windows.Management.Deployment, ContentType=WindowsRuntime]::new()
+    foreach ($package in $manager.FindPackagesForUser('')) {
+        if ($package.Id.FamilyName -ne 'Microsoft.WindowsCalculator_8wekyb3d8bbwe' -or $package.IsResourcePackage) { continue }
+        $root = $package.InstalledLocation.Path
+        $manifest = [xml][IO.File]::ReadAllText([IO.Path]::Combine($root, 'AppxManifest.xml'))
+        foreach ($app in $manifest.Package.Applications.Application) {
+            if ($app.SelectSingleNode(".//*[local-name()='Protocol' and @Name='ms-calculator']") -and
+                $app.Executable -eq 'CalculatorApp.exe') {
+                return [IO.Path]::Combine($root, $app.Executable)
+            }
+        }
+    }
+    throw 'No installed guest application for ms-calculator:'
+}
+
 function Get-PackageLaunchInfo($Exe) {
     $realExe = [ExecuteTestPath]::Resolve($Exe)
     $manager = [Windows.Management.Deployment.PackageManager, Windows.Management.Deployment, ContentType=WindowsRuntime]::new()
@@ -427,6 +444,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             'registryEnumKey' { [ExecuteTestRegistry]::EnumerateKey($message.hive, $message.path, $message.view, $message.index) }
             'registryQueryInfo' { [ExecuteTestRegistry]::QueryInfo($message.hive, $message.path, $message.view) }
             'registryWrite' { [ExecuteTestRegistry]::Write($message.hive, $message.path, $message.view, $message.name, $message.type, $message.bytes) }
+            'calculator' { Get-CalculatorExecutable }
             'packages' { Get-PackageLaunchInfo $message.exe }
             'temporaryAttribute' {
                 ([IO.File]::GetAttributes([string]$message.path) -band [IO.FileAttributes]::Temporary) -ne 0

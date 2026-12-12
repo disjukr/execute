@@ -82,6 +82,8 @@ export interface ExecuteDesktopProps {
   desktopMenuItems?: readonly { label: string; onSelect: () => void }[];
   onOutput?: (chunk: Uint8Array) => void;
   /** Observe the root guest's exit code. Launch errors and aborted runs use no exit callback. */
+  /** Resolve untrusted shell URIs to guest apps only. Unhandled by default. */
+  openGuestUri?: (uri: string) => boolean | Promise<boolean>;
   onExit?: (code: number) => void;
   onError?: (error: Error) => void;
 }
@@ -927,6 +929,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       display: area,
       onOutput: props.onOutput,
       signal: controller.signal,
+      openGuestUri: props.openGuestUri,
       onShellEvent: events,
     })
       .then((code) => {

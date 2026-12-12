@@ -82,6 +82,7 @@ export interface ExecutePrinter {
 }
 
 interface LaunchOptions {
+  openGuestUri?: (uri: string) => boolean | Promise<boolean>;
   printer?: ExecutePrinter;
   display: HTMLElement;
   assetsURL?: string | URL;
@@ -113,6 +114,7 @@ export async function runExecutable(
     dllSearch,
     apiSetSchema,
     signal,
+    openGuestUri,
     onShellEvent,
     updateRecentDocuments,
     onOutput = () => {},
@@ -200,6 +202,7 @@ export async function runExecutable(
       guestFiles: guestFiles(fileSystem),
       directoryWatchPort: watchChannel?.port2,
       directoryWatchHost: watchHost,
+      openGuestUri,
       revealFiles: fileSystem.revealFiles?.bind(fileSystem),
       statFile: fileSystem.stat?.bind(fileSystem),
       dllSearch,

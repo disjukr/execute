@@ -1,6 +1,6 @@
 /* Wine shell32/shlexec.c ultimately starts an executable using the Windows
- * process API. This port implements only that direct guest path: there is
- * no host shell, elevation, file class registry, DDE, URI or URL handling. */
+ * process API. Protocol activation is opt-in via the embedding guest
+ * desktop. No host shell, elevation, file class registry or DDE. */
 static BOOL shell_exec_device(LPCWSTR start, LPCWSTR end)
 {
     WCHAR base[8];
@@ -114,6 +114,21 @@ BOOL WINAPI ShellExecuteExW(SHELLEXECUTEINFOW *info)
 
     WCHAR executable[MAX_PATH];
     if (!info->lpFile || !*info->lpFile) return shell_exec_fail(info,ERROR_FILE_NOT_FOUND);
+    LPCWSTR scheme = info->lpFile;
+    while ((*scheme >= 'a' && *scheme <= 'z') || (*scheme >= 'A' && *scheme <= 'Z') ||
+           (*scheme >= '0' && *scheme <= '9') || *scheme == '+' || *scheme == '-' || *scheme == '.') {
+        if (scheme - info->lpFile >= 2048) return shell_exec_fail(info,ERROR_FILENAME_EXCED_RANGE);
+        ++scheme;
+    }
+    if (scheme - info->lpFile > 1 && *scheme == ':' && !scheme[1]) {
+        if ((info->lpParameters && *info->lpParameters) || (info->lpDirectory && *info->lpDirectory))
+            return shell_exec_fail(info,ERROR_NOT_SUPPORTED);
+        if (scheme - info->lpFile >= 2048) return shell_exec_fail(info,ERROR_FILENAME_EXCED_RANGE);
+        DWORD error = GuiRequest(NULL,GUI_SHELL_OPEN_URI,0,(unsigned *)info->lpFile);
+        if (error) return shell_exec_fail(info,error);
+        info->hInstApp = (HINSTANCE)(UINT_PTR)33;
+        return TRUE;
+    }
     if (!shell_exec_path(info->lpFile,executable,TRUE)) return shell_exec_fail(info,ERROR_INVALID_NAME);
     UINT length = shell_path_length(executable);
     if (length < 7 || !shell_case_equal(executable+length-4,L".exe"))

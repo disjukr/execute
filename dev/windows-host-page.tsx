@@ -58,7 +58,7 @@ function HostTest() {
     setError("");
     setExitCode(undefined);
     try {
-      const argv: unknown = JSON.parse(args());
+      const argv: unknown = executableInput === 'ms-calculator:' ? [] : JSON.parse(args());
       if (!Array.isArray(argv) || !argv.every((item) => typeof item === "string"))
         throw Error("Arguments must be a JSON array of strings");
       const response = await post("launch", JSON.stringify({ exe: executableInput }));
@@ -189,14 +189,27 @@ function HostTest() {
       </Show>
       <Show when={output()}><pre data-testid="guest-output" style={{ "white-space": "pre-wrap" }}>{output()}</pre></Show>
     </header>
-    <main>
+    <main data-guest-package={launch()?.spec.packageData?.packageFamilyName}>
       <Show when={launch()} keyed>{(run) => {
         const decoder = new TextDecoder();
+        let activation: string | undefined;
         return <ExecuteDesktop
           fileSystem={run.fileSystem} registry={run.registry} dllSearch={run.dllSearch}
           assetsURL="/execute-runtime/" apiSetSchema={run.apiSetSchema} autoRun={run.spec} shortcuts={[]}
           onError={(problem) => { if (run.id === attempt) setError(errorMessage(problem)); }}
-          onExit={(code) => { if (run.id === attempt) setExitCode(code); }}
+          openGuestUri={(uri) => {
+            if (run.id !== attempt || activation || uri.toLowerCase() !== "ms-calculator:" ||
+                !/^[a-z]:\\windows\\system32\\calc\.exe$/i.test(run.spec.path)) return false;
+            activation = uri.toLowerCase();
+            return true;
+          }}
+          onExit={(code) => {
+            if (run.id !== attempt) return;
+            // The test desktop has a single active process group. Wait for
+            // the launcher to exit before replacing it with the package.
+            if (activation && code === 0) void start(activation);
+            else setExitCode(code);
+          }}
           onOutput={(bytes) => {
             if (run.id === attempt)
               setOutput((previous) => (previous + decoder.decode(bytes, { stream: true })).slice(-8192));

@@ -11,8 +11,9 @@ const root = resolve(import.meta.dirname, "..");
 const notepad = process.argv[2] === "--notepad" ? process.argv[3] ?? join(process.env.windir, "System32", "notepad.exe") : undefined;
 if (process.platform !== "win32") throw Error("This test uses the Windows host dev entry point");
 const spelling = process.argv[2] === "--spelling";
-const probe = spelling || process.argv[2] === "--guest-probe";
-if (probe && !spelling && !process.argv[3]) throw Error("--guest-probe requires an executable path");
+const calculatorHandoff = process.argv[2] === "--calculator-handoff";
+const probe = calculatorHandoff || spelling || process.argv[2] === "--guest-probe";
+if (probe && !calculatorHandoff && !spelling && !process.argv[3]) throw Error("--guest-probe requires an executable path");
 const expectedCode = probe ? Number(process.argv[4] ?? 42) : 0;
 if (!Number.isInteger(expectedCode) || expectedCode < 0 || expectedCode > 0xffffffff)
   throw Error("Expected an unsigned guest exit code");
@@ -28,7 +29,7 @@ if (!chromePath) throw Error("Set EXECUTE_TEST_CHROME to the Chrome executable")
 const zig = process.env.ZIG ?? "zig";
 const scratch = await mkdtemp(join(tmpdir(), "execute-dev-exit-"));
 const fixture = name => join(scratch, name);
-const target = spelling ? fixture("spelling.exe") : probe ? resolve(process.argv[3]) : notepad;
+const target = calculatorHandoff ? join(process.env.windir, "System32", "calc.exe") : spelling ? fixture("spelling.exe") : probe ? resolve(process.argv[3]) : notepad;
 const missing = fixture("missing.exe");
 let server, chrome, ws;
 const originalLog = console.log;
@@ -184,7 +185,15 @@ try {
       await call("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point });
   }
   await call("Runtime.enable");
-  if (probe) {
+  if (calculatorHandoff) {
+    await call("Page.navigate", { url });
+    const family = await poll("calculator package activation", async () =>
+      await evaluate("document.querySelector('main')?.dataset.guestPackage") ||
+      await copy("header [role=alert]") || await copy("header [role=status]"), guestTimeoutMs);
+    assert.equal(family, "Microsoft.WindowsCalculator_8wekyb3d8bbwe");
+    assert.deepEqual(exceptions, []);
+    console.log("System32 calc guest package handoff passed", { family });
+  } else if (probe) {
     await call("Page.navigate", { url });
     const outcome = await poll("guest probe exit", async () =>
       await copy("header [role=alert]") || await copy("header [role=status]"), guestTimeoutMs);

@@ -316,7 +316,7 @@ export function windowsHostPlugin(): Plugin {
           data = { exe: process.env.EXECUTE_WINDOWS_EXE, writable: !!writeRoot, registryWritable: !!registryRoot, wineGui: wineGui.size > 0 };
         } else if (operation === "launch") {
           const { exe } = await json(req);
-          const path = drivePath(exe);
+          const path = drivePath(exe === 'ms-calculator:' ? await helper.request({ operation: 'calculator' }) : exe);
           if (!/\.exe$/i.test(path) || !(await stat(path)).isFile()) throw new HttpError(404, "EXE not found");
           const packages = await helper.request({ operation: "packages", exe: path }) as {
             executablePath: string; paths: string[];

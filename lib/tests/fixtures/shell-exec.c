@@ -48,7 +48,8 @@ void start(void)
     if (ShellExecuteExW(&info) || GetLastError()!=ERROR_INVALID_PARAMETER ||
         info.hProcess!=(HANDLE)(UINT_PTR)1 || info.hInstApp!=(HINSTANCE)(UINT_PTR)999) ExitProcess(2);
 
-    if (!rejected(L"https://example.invalid/app.exe",NULL,NULL,0,SW_SHOWDEFAULT,ERROR_INVALID_NAME,SE_ERR_FNF) ||
+    if (!rejected(L"ms-calculator:",NULL,NULL,0,SW_SHOWDEFAULT,ERROR_NO_ASSOCIATION,SE_ERR_NOASSOC) ||
+        !rejected(L"https://example.invalid/app.exe",NULL,NULL,0,SW_SHOWDEFAULT,ERROR_INVALID_NAME,SE_ERR_FNF) ||
         !rejected(L"\\\\server\\shares\\app.exe",NULL,NULL,0,SW_SHOWNORMAL,ERROR_INVALID_NAME,SE_ERR_FNF) ||
         !rejected(L"\\\\?\\C:\\app.exe",NULL,NULL,0,SW_SHOWNORMAL,ERROR_INVALID_NAME,SE_ERR_FNF) ||
         !rejected(L"C:\\Guest Apps\\..\\else.exe",NULL,NULL,0,SW_SHOWNORMAL,ERROR_INVALID_NAME,SE_ERR_FNF) ||
