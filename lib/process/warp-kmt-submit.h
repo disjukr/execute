@@ -19,7 +19,7 @@ struct warp_submit_sync {
 };
 _Static_assert(sizeof(struct warp_submit_sync)==0x130, "WARP SYNC submission size");
 
-static uint32_t read_warp_submit_event(uint64_t address,uint32_t *event)
+static uint32_t read_warp_submit_events(uint64_t address,uint32_t *event,uint32_t *start)
 {
     struct warp_submit_command request;
     struct warp_submit_sync sync;
@@ -40,13 +40,13 @@ static uint32_t read_warp_submit_event(uint64_t address,uint32_t *event)
         !guest_can_access(request.commands,PAGE,READ)) return WARP_ACCESS_VIOLATION;
 
     guest_read(&sync,request.private_data,sizeof(sync));
-    /* Little-endian fourcc SYNC. Only the software path with no prerequisite
-     * event and no private graphics work is supported. */
-    if (sync.tag!=0x434e5953 || sync.size!=0x18 || sync.wait_event)
+    /* Little-endian fourcc SYNC. The UMD optionally waits for permission
+     * to start its CPU work, then signals the separate completion event. */
+    if (sync.tag!=0x434e5953 || sync.size!=0x18)
         return WARP_NOT_SUPPORTED;
     for (unsigned i=0;i<sizeof(sync.reserved)/sizeof(sync.reserved[0]);i++)
         if (sync.reserved[i]) return WARP_NOT_SUPPORTED;
-    if (!sync.event || sync.event>UINT32_MAX)
+    if (!sync.event || sync.event>UINT32_MAX || sync.wait_event>UINT32_MAX)
         return WARP_INVALID_HANDLE;
 
     uint64_t commands[32];
@@ -56,6 +56,7 @@ static uint32_t read_warp_submit_event(uint64_t address,uint32_t *event)
             if (commands[i]) return WARP_NOT_SUPPORTED;
     }
     *event=sync.event;
+    *start=sync.wait_event;
     return 0;
 }
 
@@ -63,13 +64,12 @@ unsigned process_call(unsigned,unsigned,unsigned,uintptr_t,uintptr_t,uintptr_t);
 
 static uint32_t submit_warp_command(uint64_t address)
 {
-    uint32_t event;
+    uint32_t event,start;
     begin_mapping();
-    const uint32_t status=read_warp_submit_event(address,&event);
+    const uint32_t status=read_warp_submit_events(address,&event,&start);
     end_mapping();
     if (status) return status;
 
-    /* The WARP UMD executes its software work and sets this event after
-     * its submit callback returns. An empty batch needs no KMD work. */
-    return process_call(RPC_WARP_VALIDATE_SUBMIT_EVENT,event,0,0,0,0);
+    /* No GPU work precedes the software batch in this empty command page. */
+    return process_call(RPC_WARP_VALIDATE_SUBMIT_EVENT,event,start,0,0,0);
 }

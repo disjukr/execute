@@ -795,12 +795,24 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         break;
     }
     case RPC_WARP_VALIDATE_SUBMIT_EVENT: {
-        if (timeout) return STATUS_INVALID_PARAMETER;
         struct event *event=get_event_obj(p,handle,EVENT_MODIFY_STATE);
         if (!event) return get_error();
-        int manual=((struct event_sync *)event->sync)->manual;
+        unsigned status=((struct event_sync *)event->sync)->manual ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+        /* The second RPC argument is the optional WARP start gate. Compare
+         * the objects themselves so a duplicated completion handle cannot
+         * cause an early completion signal. */
+        if (!status && timeout) {
+            struct event *start=get_event_obj(p,timeout,EVENT_MODIFY_STATE);
+            if (!start) status=get_error();
+            else {
+                if (start==event || !((struct event_sync *)start->sync)->manual)
+                    status=STATUS_NOT_SUPPORTED;
+                else set_event(start);
+                release_object(start);
+            }
+        }
         release_object(event);
-        return manual ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+        return status;
     }
     case RPC_RELEASE_SEMAPHORE: {
         if (!timeout || timeout>INT_MAX) return STATUS_INVALID_PARAMETER;
