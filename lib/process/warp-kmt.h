@@ -11,7 +11,7 @@ enum warp_kmt_operation {
     WARP_CREATE_ALLOCATION, WARP_LOCK_ALLOCATION, WARP_UNLOCK_ALLOCATION, WARP_DESTROY_ALLOCATION,
     WARP_CREATE_MONITORED_FENCE, WARP_DESTROY_MONITORED_FENCE, WARP_WAIT_FENCE, WARP_SIGNAL_FENCE,
     WARP_SUBMIT_COMMAND, WARP_SHARE_OBJECTS, WARP_QUERY_NT_RESOURCE, WARP_OPEN_NT_RESOURCE,
-    WARP_QUEUED_LIMIT, WARP_KMT_OPERATIONS
+    WARP_QUEUED_LIMIT, WARP_SET_CONTEXT_PRIORITY, WARP_GET_CONTEXT_PRIORITY, WARP_KMT_OPERATIONS
 };
 enum warp_kmt_kind {
     WARP_ADAPTER=1, WARP_DEVICE, WARP_CONTEXT, WARP_PAGING_QUEUE, WARP_FENCE, WARP_ALLOCATION,
@@ -330,6 +330,17 @@ static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
         return find_warp_kmt_handle(input[0],WARP_DEVICE) ? WARP_NOT_SUPPORTED : WARP_INVALID_HANDLE;
     case WARP_DEVICE_STATE:
         return query_warp_kmt_device_state(address,input[0]);
+    case WARP_SET_CONTEXT_PRIORITY:
+    case WARP_GET_CONTEXT_PRIORITY: {
+        struct warp_kmt_handle *context=find_warp_kmt_handle(input[0],WARP_CONTEXT);
+        if (!context) return WARP_INVALID_HANDLE;
+        /* WARP executes synchronously. Retain the scheduling hint per context. */
+        int set=op==WARP_SET_CONTEXT_PRIORITY;
+        if (!guest_can_access(address+4,4,set ? READ : WRITE)) return WARP_ACCESS_VIOLATION;
+        if (set) guest_read(&context->priority,address+4,4);
+        else guest_write(address+4,&context->priority,4);
+        return 0;
+    }
     case WARP_QUEUED_LIMIT: {
         struct { uint32_t device,type,limit; } request;
         if (!guest_can_access(address,sizeof(request),READ)) return WARP_ACCESS_VIOLATION;
