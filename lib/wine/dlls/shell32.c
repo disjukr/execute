@@ -546,6 +546,7 @@ DWORD WINAPI SHRestricted(RESTRICTIONS restriction)
 #include "shell-known-folders.h"
 #include "shell-execute.h"
 #include "shell-items.h"
+#include "shell-storage-folder.h"
 #include "shell-fileinfo-metadata.h"
 #include "shell-pidl-equal.h"
 #include "shell-fs-folder.h"

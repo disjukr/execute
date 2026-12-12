@@ -302,6 +302,15 @@ static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODU
                 }
             }
             if (status) return status;
+            /* Desktop Windows splits the shell namespace out of Shell32.
+             * Execute's filesystem shell items live in the guest Shell32. */
+            static const UNICODE_STRING shell_namespace = RTL_CONSTANT_STRING(L"api-ms-win-shell-namespace-l1-1-0.dll");
+            static const UNICODE_STRING storage = RTL_CONSTANT_STRING(L"windows.storage.dll");
+            UNICODE_STRING contract;
+            RtlInitUnicodeString(&contract,normalized);
+            if (RtlEqualUnicodeString(&contract,&shell_namespace,TRUE) &&
+                RtlEqualUnicodeString(&target,&storage,TRUE))
+                RtlInitUnicodeString(&target,L"shell32.dll");
             if (target.Length >= MAX_PATH * sizeof(WCHAR)) return STATUS_DLL_NOT_FOUND;
             n = target.Length / sizeof(WCHAR);
             memcpy( normalized, target.Buffer, target.Length );

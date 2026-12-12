@@ -3,6 +3,7 @@
 #include <roapi.h>
 #include <winstring.h>
 #include <bcrypt.h>
+#include <shobjidl.h>
 
 __declspec(dllimport) HRESULT WINAPI Bcp47IsWellFormed(HSTRING,BOOL *);
 __declspec(dllimport) HRESULT WINAPI Bcp47GetIsoScriptCode(HSTRING,HSTRING *);
@@ -51,6 +52,44 @@ __declspec(dllimport) char WINAPI RtlSetThreadPlaceholderCompatibilityMode(char)
 __declspec(dllimport) BOOL WINAPI PathIsRootW(const WCHAR *);
 __declspec(dllimport) void WINAPI PathQuoteSpacesW(WCHAR *);
 __declspec(dllimport) void WINAPI PathUnquoteSpacesW(WCHAR *);
+
+__declspec(dllimport) HRESULT WINAPI CreateStorageItemFromShellItem_FullTrustCaller_ForPackage(
+    IShellItem *,DWORD,const void *,REFIID,void **);
+
+static void check_storage_folder(void)
+{
+    static const IID shell={0x43826d1e,0xe718,0x42ee,{0xbc,0x55,0xa1,0xe2,0x61,0xc3,0x7b,0xfe}};
+    static const IID folder={0x72d1cb78,0xb3ef,0x4f75,{0xa8,0xb,0x6f,0xd9,0xda,0xe2,0x94,0x4b}};
+    static const IID item={0x4207a996,0xca2f,0x42f7,{0xbd,0xe8,0x8b,0x10,0x45,0x7a,0x7f,0x30}};
+    static const WCHAR path[]=L"C:\\Windows\\System32";
+    IShellItem *source=NULL;
+    IInspectable *view=NULL,*storage=NULL;
+    if (FAILED(SHCreateItemFromParsingName(path,NULL,&shell,(void **)&source))) ExitProcess(45);
+    if (FAILED(CreateStorageItemFromShellItem_FullTrustCaller_ForPackage(
+        source,0,NULL,&folder,(void **)&view))) ExitProcess(46);
+    IShellItem_Release(source);
+    if (FAILED(IInspectable_QueryInterface(view,&item,(void **)&storage))) ExitProcess(47);
+    IInspectable_Release(view);
+    struct item_methods {
+        IInspectableVtbl base;
+        void *operations[5];
+        HRESULT (WINAPI *name)(IInspectable *,HSTRING *);
+        HRESULT (WINAPI *path)(IInspectable *,HSTRING *);
+    };
+    const struct item_methods *methods=(const struct item_methods *)storage->lpVtbl;
+    HSTRING value=NULL;
+    UINT32 length=0;
+    if (FAILED(methods->path(storage,&value))) ExitProcess(48);
+    const WCHAR *text=WindowsGetStringRawBuffer(value,&length);
+    if (length!=ARRAYSIZE(path)-1) ExitProcess(49);
+    for (unsigned i=0;i<length;i++) if (text[i]!=path[i]) ExitProcess(50);
+    WindowsDeleteString(value);
+    if (FAILED(methods->name(storage,&value))) ExitProcess(51);
+    text=WindowsGetStringRawBuffer(value,&length);
+    if (length!=8 || text[0]!='S' || text[7]!='2') ExitProcess(52);
+    WindowsDeleteString(value);
+    if (IInspectable_Release(storage)) ExitProcess(53);
+}
 
 static void check_storage_paths(void)
 {
@@ -138,6 +177,7 @@ void start(void) {
     if (SUCCEEDED(RoGetActivationFactory(name,&iid,&object)) || requested!=1) ExitProcess(16);
     WindowsDeleteString(name);
     check_language_tags();
+    check_storage_folder();
     RoUninitialize();
     ExitProcess(0);
 }

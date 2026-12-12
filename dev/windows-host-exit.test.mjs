@@ -47,6 +47,7 @@ try {
           "GetLogicalDrives","GetLogicalDriveStringsW","GetVolumeNameForVolumeMountPointW","GetVolumePathNamesForVolumeNameW","CharLowerBuffW","CharLowerW","CharPrevW",
           "PathIsRootW","PathQuoteSpacesW","PathUnquoteSpacesW"]],
         ["ntdll",["RtlIsDosDeviceName_U","RtlQueryThreadPlaceholderCompatibilityMode","RtlSetThreadPlaceholderCompatibilityMode"]],
+        ["shell32",["SHCreateItemFromParsingName","CreateStorageItemFromShellItem_FullTrustCaller_ForPackage"]],
         ["bcrypt", ["BCryptGenRandom","BCryptGetProperty"]],
         ["bcp47langs", ["Bcp47IsWellFormed","Bcp47GetIsoScriptCode"]],
         ["combase", ["RoInitialize","RoUninitialize","RoGetApartmentIdentifier","CoCreateInstance",
