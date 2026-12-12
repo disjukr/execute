@@ -14,6 +14,12 @@ enum {
 };
 static LONG error_reporting_flags=error_use_seterrorinfo;
 
+BOOL WINAPI IsErrorPropagationEnabled(void)
+{
+    LONG flags=InterlockedCompareExchange(&error_reporting_flags,0,0);
+    return (flags & error_use_seterrorinfo) && !(flags & error_suppress_seterrorinfo);
+}
+
 HRESULT WINAPI RoGetErrorReportingFlags(UINT32 *flags)
 {
     if (!flags) return E_POINTER;
@@ -305,8 +311,7 @@ HRESULT WINAPI GetRestrictedErrorInfo(IRestrictedErrorInfo **info)
 static BOOL originate_restricted_error_full(HRESULT error,const WCHAR *text,UINT length,
                                             BOOL language,IUnknown *exception)
 {
-    const LONG reporting=InterlockedCompareExchange(&error_reporting_flags,0,0);
-    if (!(reporting & error_use_seterrorinfo) || (reporting & error_suppress_seterrorinfo)) return TRUE;
+    if (!IsErrorPropagationEnabled()) return TRUE;
     struct restricted_error *object=error_alloc(sizeof(*object));
     if (!object) return FALSE;
     object->iface.lpVtbl=&restricted_error_vtbl;
@@ -495,6 +500,15 @@ void report_stowed_error(HRESULT error,ULONG count,const void *const *entries,wi
         *end=0;
         OutputDebugStringW(line);
     }
+}
+
+HRESULT WINAPI RoReportUnhandledError(IRestrictedErrorInfo *info);
+
+/* Delegate failures use the same guest diagnostic sink as unhandled errors. */
+HRESULT WINAPI RoReportFailedDelegate(IUnknown *delegate,IRestrictedErrorInfo *info)
+{
+    if (!delegate || !info) return E_INVALIDARG;
+    return RoReportUnhandledError(info);
 }
 
 HRESULT WINAPI RoReportUnhandledError(IRestrictedErrorInfo *info)

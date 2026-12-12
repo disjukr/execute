@@ -85,6 +85,12 @@ static void check_registered_com_class(HMODULE com)
     HRESULT (WINAPI *initialize)(void *, DWORD) = (void *)required(com, "CoInitializeEx");
     void (WINAPI *uninitialize)(void) = (void *)required(com, "CoUninitialize");
     IUnknown *dialog = (IUnknown *)1;
+    HRESULT (WINAPI *enable)(void *)=(void *)required(com,"CoEnableCallCancellation");
+    HRESULT (WINAPI *disable)(void *)=(void *)required(com,"CoDisableCallCancellation");
+    HRESULT (WINAPI *cancel)(DWORD,ULONG)=(void *)required(com,"CoCancelCall");
+    if (disable(NULL)!=CO_E_CANCEL_DISABLED || enable(NULL) || enable(NULL) ||
+        cancel(0,0)!=RPC_E_CALL_COMPLETE || disable(NULL) || disable(NULL) ||
+        disable(NULL)!=CO_E_CANCEL_DISABLED) ExitProcess(203);
     if (create(&file_open, NULL, CLSCTX_INPROC_SERVER, &unknown_iid, (void **)&dialog) != CO_E_NOTINITIALIZED ||
         dialog || initialize(NULL, COINIT_MULTITHREADED) != S_OK ||
         create(&file_open, NULL, CLSCTX_INPROC_SERVER, &unknown_iid, (void **)&dialog) != E_NOTIMPL ||

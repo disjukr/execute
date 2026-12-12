@@ -18,6 +18,7 @@ struct guest_com_context {
     volatile LONG active;
     BOOL has_logical_thread;
     UINT ole_refs;
+    struct tlsdata { ULONG cancelcount; } calls;
 };
 static const IComThreadingInfoVtbl context_threading_vtbl;
 static const IContextCallbackVtbl context_callback_vtbl;
@@ -104,6 +105,20 @@ HRESULT WINAPI CoSwitchCallContext(IUnknown *context,IUnknown **previous)
     *previous=state->call_state;
     state->call_state=context;
     return S_OK;
+}
+
+static HRESULT com_get_tlsdata(struct tlsdata **data)
+{
+    struct guest_com_context *state=get_guest_context();
+    if (!state) return E_OUTOFMEMORY;
+    *data=&state->calls;
+    return S_OK;
+}
+
+/* Guest calls are in-process. No outbound RPC call can be pending. */
+HRESULT WINAPI CoCancelCall(DWORD thread, ULONG timeout)
+{
+    return RPC_E_CALL_COMPLETE;
 }
 
 static const IID context_server_security_id={0x13e,0,0,{0xc0,0,0,0,0,0,0,0x46}};

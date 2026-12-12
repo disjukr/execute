@@ -39,14 +39,17 @@ static void check_winrt_type_and_error_reporting(HMODULE com)
     BOOL (WINAPI *originate)(HRESULT,UINT,LPCWSTR)=(void *)required(com,"RoOriginateErrorW");
     HRESULT (WINAPI *restricted)(IRestrictedErrorInfo **)=(void *)required(com,"GetRestrictedErrorInfo");
     HRESULT (WINAPI *report)(IRestrictedErrorInfo *)=(void *)required(com,"RoReportUnhandledError");
+    BOOL (WINAPI *enabled)(void)=(void *)required(com,"IsErrorPropagationEnabled");
+    HRESULT (WINAPI *delegate)(IUnknown *,IRestrictedErrorInfo *)=(void *)required(com,"RoReportFailedDelegate");
     UINT32 flags;
     IRestrictedErrorInfo *info=NULL;
     if (get_flags(NULL)!=E_POINTER || get_flags(&flags) || flags!=4 || set_flags(0x10)!=E_INVALIDARG ||
-        set_flags(8) || get_flags(&flags) || flags!=8 ||
+        !enabled() || set_flags(8) || get_flags(&flags) || flags!=8 || enabled() ||
         !originate(E_FAIL,0,L"Suppressed probe") || restricted(&info)!=S_FALSE || info)
         ExitProcess(265);
     if (set_flags(4) || !originate(E_FAIL,0,L"Guest report probe") ||
-        restricted(&info)!=S_OK || !info || report(info)!=S_OK)
+        restricted(&info)!=S_OK || !info || report(info)!=S_OK ||
+        delegate(NULL,info)!=E_INVALIDARG || delegate((IUnknown *)info,info)!=S_OK)
         ExitProcess(266);
     info->lpVtbl->Release(info);
 }
