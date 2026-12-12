@@ -1,0 +1,120 @@
+/* ICoreApplicationView3 and ICoreApplicationViewTitleBar for a single
+ * popup CoreWindow. There are no system caption buttons over the client. */
+static const IID titlebar_iid={0x006d35e3,0xe1f1,0x431b,{0x95,0x08,0x29,0xb9,0x69,0x26,0xac,0x53}};
+static IInspectable core_titlebar;
+static BYTE titlebar_extended;
+static HRESULT WINAPI titlebar_query(IInspectable *self,REFIID iid,void **out)
+{
+    if (!out || !iid) return E_POINTER;
+    *out=NULL;
+    if (!agile_same_guid(iid,&agile_unknown) && !agile_same_guid(iid,&settings_inspectable_iid) &&
+        !agile_same_guid(iid,&titlebar_iid)) return E_NOINTERFACE;
+    *out=self;
+    view_add(self);
+    return S_OK;
+}
+static HRESULT WINAPI titlebar_ids(IInspectable *self,ULONG *count,IID **ids)
+{
+    if (!count || !ids) return E_POINTER;
+    *count=0;
+    if (!(*ids=CoTaskMemAlloc(sizeof(IID)))) return E_OUTOFMEMORY;
+    **ids=titlebar_iid;
+    *count=1;
+    return S_OK;
+}
+static HRESULT WINAPI titlebar_name(IInspectable *self,HSTRING *name)
+{
+    static const WCHAR value[]=L"Windows.ApplicationModel.Core.CoreApplicationViewTitleBar";
+    return WindowsCreateString(value,ARRAYSIZE(value)-1,name);
+}
+static HRESULT WINAPI view_titlebar(IInspectable *self,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=&core_titlebar;
+    view_add(*out);
+    return S_OK;
+}
+static HRESULT WINAPI titlebar_get(IInspectable *self,BYTE *out)
+{
+    if (!out) return E_POINTER;
+    *out=titlebar_extended;
+    return S_OK;
+}
+static HRESULT WINAPI titlebar_set(IInspectable *self,BYTE value)
+{
+    titlebar_extended=!!value;
+    return S_OK;
+}
+static HRESULT WINAPI titlebar_zero(IInspectable *self,double *out)
+{
+    if (!out) return E_POINTER;
+    *out=0;
+    return S_OK;
+}
+struct view_event_methods {
+    HRESULT (WINAPI *add)(IInspectable *,IUnknown *,struct lifetime_token *);
+    HRESULT (WINAPI *remove)(IInspectable *,struct lifetime_token);
+};
+static struct list host_closing=LIST_INIT(host_closing);
+static HRESULT WINAPI host_closing_add(IInspectable *self,IUnknown *handler,struct lifetime_token *token)
+{
+    if (!handler || !token) return E_INVALIDARG;
+    return typed_event_handlers_append(&host_closing,handler,token);
+}
+static HRESULT WINAPI host_closing_remove(IInspectable *self,struct lifetime_token token)
+{
+    return typed_event_handlers_remove(&host_closing,&token);
+}
+static struct list title_layout=LIST_INIT(title_layout);
+static HRESULT WINAPI title_layout_add(IInspectable *self,IUnknown *handler,struct lifetime_token *token)
+{
+    if (!handler || !token) return E_INVALIDARG;
+    return typed_event_handlers_append(&title_layout,handler,token);
+}
+static HRESULT WINAPI title_layout_remove(IInspectable *self,struct lifetime_token token)
+{
+    return typed_event_handlers_remove(&title_layout,&token);
+}
+static struct list title_visible=LIST_INIT(title_visible);
+static HRESULT WINAPI title_visible_add(IInspectable *self,IUnknown *handler,struct lifetime_token *token)
+{
+    if (!handler || !token) return E_INVALIDARG;
+    return typed_event_handlers_append(&title_visible,handler,token);
+}
+static HRESULT WINAPI title_visible_remove(IInspectable *self,struct lifetime_token token)
+{
+    return typed_event_handlers_remove(&title_visible,&token);
+}
+static const struct {
+    IInspectableVtbl base;
+    HRESULT (WINAPI *set)(IInspectable *,BYTE);
+    HRESULT (WINAPI *get)(IInspectable *,BYTE *);
+    HRESULT (WINAPI *left)(IInspectable *,double *);
+    HRESULT (WINAPI *right)(IInspectable *,double *);
+    HRESULT (WINAPI *height)(IInspectable *,double *);
+    struct view_event_methods layout;
+    HRESULT (WINAPI *visible)(IInspectable *,BYTE *);
+    struct view_event_methods visibility;
+} titlebar_methods={
+    {titlebar_query,view_add,view_release,titlebar_ids,titlebar_name,settings_trust},
+    titlebar_set,titlebar_get,titlebar_zero,titlebar_zero,titlebar_zero,
+    {title_layout_add,title_layout_remove},view_hosted,{title_visible_add,title_visible_remove}
+};
+static IInspectable core_titlebar={&titlebar_methods.base};
+static const struct {
+    IInspectableVtbl base;
+    HRESULT (WINAPI *component)(IInspectable *,BYTE *);
+    HRESULT (WINAPI *titlebar)(IInspectable *,IInspectable **);
+    struct view_event_methods closing;
+} view3_methods={
+    {view_query,view_add,view_release,view_iids,view_name,settings_trust},
+    view_hosted,view_titlebar,{host_closing_add,host_closing_remove}
+};
+static IInspectable main_view3={&view3_methods.base};
+static void titlebar_cleanup(void)
+{
+    release_typed_handlers(&title_layout);
+    release_typed_handlers(&title_visible);
+    release_typed_handlers(&host_closing);
+    titlebar_extended=FALSE;
+}
