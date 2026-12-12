@@ -282,7 +282,18 @@ static void check_volume_and_case(void)
         CharPrevW(text,text+2)!=text+1) ExitProcess(34);
 }
 
+static void check_managed_group(void)
+{
+    struct { SID sid; DWORD rid; } group;
+    DWORD bytes=sizeof(group);
+    if (!CreateWellKnownSid(WinBuiltinDefaultSystemManagedGroupSid,NULL,&group,&bytes) ||
+        bytes!=16 || group.sid.SubAuthorityCount!=2 || group.sid.IdentifierAuthority.Value[5]!=5 ||
+        group.sid.SubAuthority[0]!=32 || group.rid!=581 ||
+        !IsWellKnownSid(&group,WinBuiltinDefaultSystemManagedGroupSid)) ExitProcess(78);
+}
+
 void start(void) {
+    check_managed_group();
     check_storage_paths();
     check_volume_and_case();
     DWORD bytes=0;
