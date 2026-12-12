@@ -6,7 +6,7 @@ struct software_surface {
     ULONG refs;
     device *dev;
     UINT width,height;
-    BOOL opaque, initialized;
+    BOOL opaque, initialized, rgba;
 #ifndef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
     ID3D11Device *renderer;
 #endif
@@ -54,7 +54,14 @@ static void copy_pixels(software_surface *s,const BYTE *bits,UINT pitch)
     for (LONG y=r.top;y<r.bottom;++y) {
         const BYTE *from=bits+(y-r.top)*pitch;
         BYTE *to=s->pixels+((UINT)y*s->width+r.left)*4;
-        for (UINT i=0;i<(UINT)(r.right-r.left)*4;++i) to[i]=from[i];
+        if (s->rgba) {
+            /* The composition wire format is always BGRA. */
+            for (LONG x=r.left;x<r.right;++x,from+=4,to+=4) {
+                to[0]=from[2]; to[1]=from[1]; to[2]=from[0]; to[3]=from[3];
+            }
+        } else {
+            for (UINT i=0;i<(UINT)(r.right-r.left)*4;++i) to[i]=from[i];
+        }
     }
 }
 #ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
@@ -107,17 +114,19 @@ static HRESULT WINAPI create_raster_surface(device_iface *iface,UINT width,UINT 
     if (!iface->owner->renderer) return no_surface(iface,width,height,format,alpha,out);
     device *owner=iface->owner;
     const UINT limit=DCOMP_RASTER_MAX_EDGE;
+    const BOOL rgba=FALSE;
 #else
 static HRESULT WINAPI create_raster_surface(surface_factory *factory,UINT width,UINT height,
                                              unsigned format,unsigned alpha,void **out)
 {
     device *owner=factory->dev;
     const UINT limit=DCOMP_D3D11_MAX_EDGE;
+    const BOOL rgba=format==DXGI_FORMAT_R8G8B8A8_UNORM;
 #endif
     if (!out) return E_POINTER;
     *out=NULL;
     if (!width || !height) return E_INVALIDARG;
-    if (width>limit || height>limit || format!=DXGI_FORMAT_B8G8R8A8_UNORM ||
+    if (width>limit || height>limit || (!rgba && format!=DXGI_FORMAT_B8G8R8A8_UNORM) ||
         (alpha!=DXGI_ALPHA_MODE_PREMULTIPLIED && alpha!=DXGI_ALPHA_MODE_IGNORE &&
          alpha!=DXGI_ALPHA_MODE_UNSPECIFIED)) return E_NOTIMPL;
     software_surface *s=allocate(sizeof(*s)+(SIZE_T)width*height*4);
@@ -129,6 +138,7 @@ static HRESULT WINAPI create_raster_surface(surface_factory *factory,UINT width,
     s->renderer=factory->renderer;
     ID3D11Device_AddRef(s->renderer);
 #endif
+    s->rgba=rgba;
     s->width=width;
     s->height=height;
     s->opaque=alpha!=DXGI_ALPHA_MODE_PREMULTIPLIED;

@@ -3,7 +3,7 @@
 static HRESULT allocate_update(software_surface *s,RECT r)
 {
     const D3D11_TEXTURE2D_DESC desc={.Width=r.right-r.left,.Height=r.bottom-r.top,
-        .MipLevels=1,.ArraySize=1,.Format=DXGI_FORMAT_B8G8R8A8_UNORM,.SampleDesc={1,0},
+        .MipLevels=1,.ArraySize=1,.Format=s->rgba ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM,.SampleDesc={1,0},
         .BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE};
     ID3D11Texture2D *texture;
     HRESULT hr=ID3D11Device_CreateTexture2D(s->renderer,&desc,NULL,&texture);
