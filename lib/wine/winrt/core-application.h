@@ -3,7 +3,8 @@
 static const IID static_lifetime_iid={0x17b0e613,0x942a,0x422d,{0x90,0x4c,0xf9,0x0d,0xc7,0x1a,0x7d,0xae}};
 static const WCHAR core_app_name[]=L"Windows.ApplicationModel.Core.CoreApplication";
 static const IID core_application_iid={0x0aacf7a4,0x5e1d,0x49df,{0x80,0x34,0xfb,0x6a,0x68,0xbc,0x5e,0xd1}};
-static IInspectable static_lifetime,core_application;
+static const IID core_application2_iid={0x998681fb,0x1ab6,0x4b7f,{0xbe,0x4a,0x9a,0x06,0x45,0x22,0x4c,0x04}};
+static IInspectable static_lifetime,core_application,core_application2;
 #include "wine-core-application.inc"
 
 static HRESULT WINAPI lifetime_query(IInspectable *self,REFIID iid,void **out)
@@ -79,26 +80,21 @@ static HRESULT WINAPI core_application_properties(IInspectable *self,IInspectabl
     return settings_get_interface(core_property_set,out);
 }
 #include "framework-view.h"
-static struct list suspend_handlers=LIST_INIT(suspend_handlers);
-static HRESULT WINAPI suspend_register(IInspectable *self,IUnknown *handler,struct lifetime_token *token)
-{
-    if (!handler || !token) return E_INVALIDARG;
-    return typed_event_handlers_append(&suspend_handlers,handler,token);
-}
-static HRESULT WINAPI suspend_revoke(IInspectable *self,struct lifetime_token token)
-{
-    return typed_event_handlers_remove(&suspend_handlers,&token);
-}
-static struct list resume_handlers=LIST_INIT(resume_handlers);
-static HRESULT WINAPI resume_register(IInspectable *self,IUnknown *handler,struct lifetime_token *token)
-{
-    if (!handler || !token) return E_INVALIDARG;
-    return typed_event_handlers_append(&resume_handlers,handler,token);
-}
-static HRESULT WINAPI resume_revoke(IInspectable *self,struct lifetime_token token)
-{
-    return typed_event_handlers_remove(&resume_handlers,&token);
-}
+#define CORE_EVENT(name) \
+static struct list name##_handlers=LIST_INIT(name##_handlers); \
+static HRESULT WINAPI name##_register(IInspectable *self,IUnknown *handler,struct lifetime_token *token) \
+{ \
+    if (!handler || !token) return E_INVALIDARG; \
+    return typed_event_handlers_append(&name##_handlers,handler,token); \
+} \
+static HRESULT WINAPI name##_revoke(IInspectable *self,struct lifetime_token token) \
+{ return typed_event_handlers_remove(&name##_handlers,&token); }
+CORE_EVENT(suspend)
+CORE_EVENT(resume)
+CORE_EVENT(background_activated)
+CORE_EVENT(leaving_background)
+CORE_EVENT(entered_background)
+#undef CORE_EVENT
 
 static HRESULT WINAPI core_application_view(IInspectable *self,IInspectable **out)
 {
@@ -127,3 +123,26 @@ static const struct {
     core_application_properties,core_application_view,core_run,lifetime_reserved
 };
 static IInspectable core_application={&core_application_methods.base};
+
+/* The guest has no prelaunch service. Remember the opt-in for this process. */
+static LONG prelaunch_enabled;
+static HRESULT WINAPI core_prelaunch(IInspectable *self,BYTE value)
+{
+    InterlockedExchange(&prelaunch_enabled,!!value);
+    return S_OK;
+}
+static const struct {
+    IInspectableVtbl base;
+    struct {
+        HRESULT (WINAPI *add)(IInspectable *,IUnknown *,struct lifetime_token *);
+        HRESULT (WINAPI *remove)(IInspectable *,struct lifetime_token);
+    } events[3];
+    HRESULT (WINAPI *enable_prelaunch)(IInspectable *,BYTE);
+} core_application2_methods={
+    {lifetime_query,lifetime_add,lifetime_release,lifetime_iids,lifetime_name,settings_trust},
+    {{background_activated_register,background_activated_revoke},
+     {leaving_background_register,leaving_background_revoke},
+     {entered_background_register,entered_background_revoke}},
+    core_prelaunch
+};
+static IInspectable core_application2={&core_application2_methods.base};
