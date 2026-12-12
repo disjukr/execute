@@ -88,3 +88,12 @@ static BOOL runtime_name_is(HSTRING id,const WCHAR *expected)
     for (unsigned i=0;i<length;++i) if (!expected[i] || name[i]!=expected[i]) return FALSE;
     return !expected[length];
 }
+
+static BOOL runtime_namespace_is(HSTRING id,const WCHAR *prefix)
+{
+    UINT32 length;
+    const WCHAR *name=WindowsGetStringRawBuffer(id,&length);
+    UINT32 i=0;
+    while (prefix[i] && i<length && name[i]==prefix[i]) ++i;
+    return !prefix[i] && i<length;
+}

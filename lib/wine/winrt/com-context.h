@@ -18,6 +18,7 @@ struct guest_com_context {
     IContextCallback callback;
     IMessageFilter *filter;
     IUnknown *call_state;
+    IUnknown *dispatcher;
     GUID logical_thread;
     LONG refs;
     DWORD owner;
@@ -66,6 +67,11 @@ static void WINAPI release_guest_context(void *value)
             IMessageFilter *filter=object->filter;
             object->filter=NULL;
             IMessageFilter_Release(filter);
+        }
+        if (object->dispatcher) {
+            IUnknown *dispatcher=object->dispatcher;
+            object->dispatcher=NULL;
+            IUnknown_Release(dispatcher);
         }
         context_release(object);
     }

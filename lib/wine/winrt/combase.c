@@ -301,6 +301,10 @@ static const IID ui_settings_weak_source={0x38,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 #include "wine-ui-settings.inc"
 #undef IID_IWeakReferenceSource
 #undef IID_IWeakReference
+#ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+#include "../../process/process-services.h"
+unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
+#endif
 #include "core-application.h"
 #undef free
 #undef calloc
@@ -449,13 +453,12 @@ done:
 #endif
 
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG
-#include "../../process/process-services.h"
-unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 #include "app-data-paths.h"
 #include "compositor.h"
 #include "dataexchange.h"
 #include "web-account.h"
 #include "input-site.h"
+#include "activation-controller.h"
 static HRESULT load_launch_catalog(void)
 {
     if (current_package_catalog()) return S_OK;
@@ -497,9 +500,17 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     uintptr_t apartment=effective_apartment_state();
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG
     if (runtime_name_is(classid,app_data_paths_name)) return app_data_paths_query(&app_data_paths_factory,iid,out);
+    if (runtime_name_is(classid,delegation_name)) return controller_query(&delegation_factory,iid,out);
+    if (runtime_name_is(classid,delivery_name)) return controller_query(&delivery_factory,iid,out);
+    if (runtime_name_is(classid,controller_name)) return controller_query(&controller_factory,iid,out);
     if (runtime_name_is(classid,compositor_name)) return compositor_query(&compositor_factory,iid,out);
-    if (runtime_name_is(classid,input_site_name)) return input_site_query(&input_site_factory,iid,out);
-    if (runtime_name_is(classid,input_config_name)) return input_site_query(&input_config_factory,iid,out);
+    /* Once system InputHost owns the window, its controller and its sites
+     * must share the same implementation and private interface layout. */
+    if (runtime_name_is(classid,input_site_name) || runtime_name_is(classid,input_config_name)) {
+        if (!GetModuleHandleW(L"InputHost.dll"))
+            return input_site_query(runtime_name_is(classid,input_site_name) ?
+                                    &input_site_factory : &input_config_factory,iid,out);
+    }
     if (runtime_name_is(classid,dragdrop_name))
         return guest_dragdrop_factory(iid,out);
     if (runtime_name_is(classid,web_account_manager_name))
@@ -539,12 +550,6 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
 #if defined(EXECUTE_WINRT_PACKAGE_CATALOG) || defined(EXECUTE_WINRT_RUNTIME_CATALOG)
     struct package_catalog *snapshot=current_package_catalog();
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG
-    static const WCHAR xaml_prefix[]=L"Windows.UI.Xaml.";
-    UINT32 class_length=0;
-    const WCHAR *class_name=WindowsGetStringRawBuffer(classid,&class_length);
-    UINT32 prefix_length=0;
-    while (prefix_length<ARRAYSIZE(xaml_prefix)-1 && prefix_length<class_length &&
-           class_name[prefix_length]==xaml_prefix[prefix_length]) prefix_length++;
     /* System resource classes are platform registrations, separate from
      * the manifest classes in the package dependency graph. */
     if (snapshot && (runtime_name_is(classid,L"Windows.Foundation.Collections.Detail.Vector") ||
@@ -553,9 +558,22 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
                      runtime_name_is(classid,L"Windows.Foundation.Collections.ValueSet") ||
                      runtime_name_is(classid,L"Windows.Foundation.Collections.StringMap"))) {
         resolved=L"C:\\Windows\\System32\\WinTypes.dll";
+    } else if (snapshot && runtime_name_is(classid,L"Windows.UI.ViewManagement.ApplicationView")) {
+        resolved=L"C:\\Windows\\System32\\twinapi.appcore.dll";
+    } else if (snapshot && (runtime_name_is(classid,L"Windows.UI.Core.CoreWindowResizeManager") ||
+                            runtime_name_is(classid,L"Windows.UI.Core.CoreCursor") ||
+                            runtime_name_is(classid,L"Windows.UI.Core.CoreDispatcher"))) {
+        resolved=L"C:\\Windows\\System32\\Windows.UI.dll";
+    } else if (snapshot && runtime_namespace_is(classid,L"Windows.UI.Internal.Input.")) {
+        if (runtime_name_is(classid,L"Windows.UI.Internal.Input.InteractiveObjectDeviceManager"))
+            resolved=L"C:\\Windows\\System32\\Windows.UI.dll";
+        else if (runtime_name_is(classid,L"Windows.UI.Internal.Input.EyeControlApp") ||
+                 runtime_name_is(classid,L"Windows.UI.Internal.Input.EyeControlUI"))
+            resolved=L"C:\\Windows\\System32\\Windows.UI.Core.TextInput.dll";
+        else resolved=L"C:\\Windows\\System32\\InputHost.dll";
     } else if (snapshot && runtime_name_is(classid,L"Windows.System.MemoryManager")) {
         resolved=L"C:\\Windows\\System32\\rmclient.dll";
-    } else if (snapshot && ((prefix_length==ARRAYSIZE(xaml_prefix)-1 && class_length>prefix_length) ||
+    } else if (snapshot && (runtime_namespace_is(classid,L"Windows.UI.Xaml.") ||
                             runtime_name_is(classid,L"Windows.UI.ColorHelper") ||
                             runtime_name_is(classid,L"Windows.UI.Colors") ||
                             runtime_name_is(classid,L"Windows.UI.Text.FontWeights"))) {
@@ -604,6 +622,15 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     if (!get) return E_FAIL;
     IActivationFactory *factory=NULL;
     hr=get(classid,&factory);
+#ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+    if (hr==CLASS_E_CLASSNOTAVAILABLE && snapshot && runtime_namespace_is(classid,L"Windows.UI.Xaml.")) {
+        /* XAML splits its namespace among several platform factories. */
+        HMODULE controls=LoadLibraryW(L"C:\\Windows\\System32\\Windows.UI.Xaml.Controls.dll");
+        PFNGETACTIVATIONFACTORY fallback=controls ?
+            (PFNGETACTIVATIONFACTORY)GetProcAddress(controls,"DllGetActivationFactory") : NULL;
+        if (fallback) hr=fallback(classid,&factory);
+    }
+#endif
     if (FAILED(hr)) return hr;
     if (!factory) return E_UNEXPECTED;
     hr=IActivationFactory_QueryInterface(factory,iid,out);
@@ -626,4 +653,23 @@ HRESULT WINAPI RoActivateInstance(HSTRING classid,IInspectable **out)
         else if (!*out) return E_UNEXPECTED;
     }
     return hr;
+}
+
+/* COMBASE ordinal 110. Windows.UI installs the dispatcher on its STA. */
+HRESULT WINAPI CoSetMessageDispatcher(IUnknown *dispatcher)
+{
+#if defined(EXECUTE_WINRT_APARTMENT_FIXTURE) || defined(EXECUTE_WINRT_PACKAGE_CATALOG)
+    return E_NOTIMPL;
+#else
+    uintptr_t state=explicit_apartment_state();
+    if (!state) return CO_E_NOTINITIALIZED;
+    if (state&1) return RPC_E_WRONG_THREAD;
+    struct guest_com_context *context=get_guest_context();
+    if (!context) return E_OUTOFMEMORY;
+    if (dispatcher) IUnknown_AddRef(dispatcher);
+    IUnknown *previous=context->dispatcher;
+    context->dispatcher=dispatcher;
+    if (previous) IUnknown_Release(previous);
+    return S_OK;
+#endif
 }

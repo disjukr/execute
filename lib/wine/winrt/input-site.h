@@ -12,6 +12,7 @@ struct guest_input_site {
     IInspectable iface;
     LONG refs;
     IUnknown *sink;
+    HWND hwnd;
     IInspectable config;
     LONG properties[2];
 };
@@ -38,7 +39,7 @@ static ULONG WINAPI input_site_release(IInspectable *self)
     struct guest_input_site *site=input_site_owner(self);
     ULONG refs=InterlockedDecrement(&site->refs);
     if (!refs) {
-        IUnknown_Release(site->sink);
+        if (site->sink) IUnknown_Release(site->sink);
         string_free(site);
     }
     return refs;
@@ -112,6 +113,19 @@ static HRESULT WINAPI input_config_for_site(IInspectable *self,IInspectable *sit
     input_site_add(site);
     return S_OK;
 }
+static HRESULT input_site_create(HWND hwnd,IUnknown *retained,IInspectable **out)
+{
+    struct guest_input_site *site=string_alloc(sizeof(*site));
+    if (!site) { if (retained) IUnknown_Release(retained); return E_OUTOFMEMORY; }
+    site->iface.lpVtbl=&input_site_vt;
+    site->config.lpVtbl=&input_config_vt.base;
+    site->properties[0]=site->properties[1]=0;
+    site->refs=1;
+    site->hwnd=hwnd;
+    site->sink=retained;
+    *out=&site->iface;
+    return S_OK;
+}
 static HRESULT WINAPI input_site_for_sink(IInspectable *self,IUnknown *sink,IInspectable **out)
 {
     if (!out) return E_POINTER;
@@ -120,20 +134,20 @@ static HRESULT WINAPI input_site_for_sink(IInspectable *self,IUnknown *sink,IIns
     IUnknown *retained=NULL;
     HRESULT hr=IUnknown_QueryInterface(sink,&input_sink_iid,(void **)&retained);
     if (FAILED(hr)) return hr;
-    struct guest_input_site *site=string_alloc(sizeof(*site));
-    if (!site) { IUnknown_Release(retained); return E_OUTOFMEMORY; }
-    site->iface.lpVtbl=&input_site_vt;
-    site->config.lpVtbl=&input_config_vt.base;
-    site->properties[0]=site->properties[1]=0;
-    site->refs=1;
-    site->sink=retained;
-    *out=&site->iface;
-    return S_OK;
+    return input_site_create(NULL,retained,out);
+}
+static HRESULT WINAPI input_site_for_hwnd(IInspectable *self,HWND hwnd,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!GuiRequest(hwnd,GUI_IS_WINDOW,0,NULL)) return HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE);
+    return input_site_create(hwnd,NULL,out);
 }
 static const struct {
     IInspectableVtbl base;
     HRESULT (WINAPI *for_sink)(IInspectable *,IUnknown *,IInspectable **);
-} input_site_factory_vt={INPUT_SITE_BASE,input_site_for_sink};
+    HRESULT (WINAPI *for_hwnd)(IInspectable *,HWND,IInspectable **);
+} input_site_factory_vt={INPUT_SITE_BASE,input_site_for_sink,input_site_for_hwnd};
 static IInspectable input_site_factory={&input_site_factory_vt.base};
 static const struct {
     IInspectableVtbl base;
