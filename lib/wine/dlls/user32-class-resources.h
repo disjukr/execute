@@ -71,7 +71,7 @@ struct window_extra {
     struct window_extra *next;
     HWND hwnd;
     UINT size;
-    BYTE bytes[sizeof(LONG_PTR)];
+    BYTE bytes[];
 };
 static struct window_extra *window_extras;
 static SRWLOCK window_extra_lock;
@@ -80,7 +80,7 @@ static BOOL allocate_window_extra(HWND hwnd,LPCWSTR name)
 {
     const struct guest_class_resources *res=find_class_resources(name);
     if (!res || !res->info.cbWndExtra) return TRUE;
-    struct window_extra *entry=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*entry));
+    struct window_extra *entry=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*entry)+res->info.cbWndExtra);
     if (!entry) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return FALSE; }
     entry->hwnd=hwnd;
     entry->size=res->info.cbWndExtra;

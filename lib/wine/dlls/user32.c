@@ -839,7 +839,7 @@ static ATOM register_window_class(LPCWSTR name,WNDPROC proc,HICON small,HICON la
 static BOOL valid_window_extra(INT size)
 {
 #ifdef _WIN64
-    return (UINT)size<=sizeof(LONG_PTR);
+    return (UINT)size<=4096; /* Wine server/class.c create_class limit */
 #else
     return !size;
 #endif
@@ -2855,4 +2855,46 @@ HWND WINAPI CreateWindowInBandEx(DWORD ex,LPCWSTR cls,LPCWSTR title,DWORD style,
                                 HINSTANCE instance,void *param,DWORD band,DWORD flags)
 {
     return CreateWindowInBand(ex,cls,title,style,x,y,width,height,parent,menu,instance,param,band);
+}
+
+BOOL WINAPI UnregisterClassW(LPCWSTR name,HINSTANCE instance)
+{
+#ifdef _WIN64
+    const struct guest_class_resources *res=find_class_resources(name);
+    if (!res || (instance && res->info.hInstance && res->info.hInstance!=instance)) {
+        SetLastError(ERROR_CLASS_DOES_NOT_EXIST);
+        return FALSE;
+    }
+    DWORD error=GuiRequest(NULL,GUI_UNREGISTER_CLASS,res->atom,NULL);
+    if (error) {
+        SetLastError(error);
+        return FALSE;
+    }
+    AcquireSRWLockExclusive(&class_resource_lock);
+    struct guest_class_resources **link=&class_resource_list;
+    while (*link && *link!=res) link=&(*link)->next;
+    /* Existing readers retain the immutable descriptor across callbacks. */
+    if (*link) *link=(*link)->next;
+    ReleaseSRWLockExclusive(&class_resource_lock);
+    return TRUE;
+#else
+    SetLastError(ERROR_NOT_SUPPORTED);
+    return FALSE;
+#endif
+}
+
+/* Immersive windows request process-scoped classes after registration.
+ * The Wine server already stores classes on the creating process. */
+BOOL WINAPI SetClassScope(LPCWSTR name,HINSTANCE instance,DWORD scope)
+{
+#ifdef _WIN64
+    const struct guest_class_resources *res=find_class_resources(name);
+    if (!res || (instance && res->info.hInstance && res->info.hInstance!=instance)) {
+        SetLastError(ERROR_CLASS_DOES_NOT_EXIST);
+        return FALSE;
+    }
+    if (scope==2) return TRUE;
+#endif
+    SetLastError(ERROR_NOT_SUPPORTED);
+    return FALSE;
 }

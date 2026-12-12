@@ -289,6 +289,18 @@ static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODU
         {
             NTSTATUS status = get_apiset_target( map, entry,
                 importer ? importer->ldr.BaseDllName.Buffer : NULL, &target );
+            /* Desktop schema entries may have no platform host. Keep an
+             * explicit host mapping intact when the supplied schema has one. */
+            if (status == STATUS_DLL_NOT_FOUND)
+            {
+                static const UNICODE_STRING scope = RTL_CONSTANT_STRING(L"ext-ms-win-rtcore-minuser-private-ext-l1-1-0.dll");
+                UNICODE_STRING requested;
+                RtlInitUnicodeString(&requested,normalized);
+                if (RtlEqualUnicodeString(&requested,&scope,TRUE)) {
+                    RtlInitUnicodeString(&target,L"user32.dll");
+                    status=STATUS_SUCCESS;
+                }
+            }
             if (status) return status;
             if (target.Length >= MAX_PATH * sizeof(WCHAR)) return STATUS_DLL_NOT_FOUND;
             n = target.Length / sizeof(WCHAR);

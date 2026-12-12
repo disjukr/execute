@@ -495,6 +495,15 @@ EXPORT("registerClass") unsigned register_class(unsigned tid,unsigned length,cli
     current->req.request_header.request_size=0;
     return reply.atom;
 }
+EXPORT("unregisterClass") unsigned unregister_class(unsigned tid,unsigned atom)
+{
+    current=get_ptid_entry(tid);
+    if (!current || !atom || atom>0xffff) return 1411;
+    struct destroy_class_reply reply={0};
+    clear_error();
+    req_destroy_class(&(struct destroy_class_request){.atom=atom},&reply);
+    return get_error();
+}
 _Static_assert(GUEST_DPI_UNAWARE_CONTEXT==NTUSER_DPI_UNAWARE,"Wine unaware DPI context ABI");
 static unsigned thread_dpi_context(const struct thread *thread)
 {
