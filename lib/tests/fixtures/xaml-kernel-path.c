@@ -46,6 +46,16 @@ static void check_device_registration(void)
     if (list_size(&length,class,NULL,0) || length!=1 ||
         list(class,NULL,links,0,0)!=CR_BUFFER_SMALL || list(class,NULL,links,length,0) || links[0])
         ExitProcess(14);
+    CONFIGRET (WINAPI *size_ex)(ULONG *,GUID *,DEVINSTID_W,ULONG,HMACHINE)=
+        (void *)GetProcAddress(cfg,"CM_Get_Device_Interface_List_Size_ExW");
+    CONFIGRET (WINAPI *list_ex)(GUID *,DEVINSTID_W,WCHAR *,ULONG,ULONG,HMACHINE)=
+        (void *)GetProcAddress(cfg,"CM_Get_Device_Interface_List_ExW");
+    length=0;
+    links[0]='?';
+    if (!size_ex || !list_ex || size_ex(&length,class,NULL,0,NULL) || length!=1 ||
+        list_ex(class,NULL,links,0,0,NULL)!=CR_BUFFER_SMALL ||
+        list_ex(class,NULL,links,length,0,NULL) || links[0] ||
+        size_ex(&length,class,NULL,0,(HMACHINE)1)!=CR_MACHINE_UNAVAILABLE) ExitProcess(16);
     if (register_notification(&filter,NULL,unexpected_device_event,&first) || !FreeLibrary(cfg))
         ExitProcess(15);
 }

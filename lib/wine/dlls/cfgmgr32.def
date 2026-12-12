@@ -5,3 +5,5 @@ EXPORTS
     CM_MapCrToWin32Err @176
     CM_Register_Notification @212
     CM_Unregister_Notification @256
+    CM_Get_Device_Interface_List_ExW @121
+    CM_Get_Device_Interface_List_Size_ExW @125

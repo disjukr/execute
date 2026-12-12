@@ -99,3 +99,18 @@ CONFIGRET WINAPI CM_Get_Device_Interface_ListW(GUID *class, DEVINSTID_W instance
 }
 
 #include "wine-functions.inc"
+
+/* Only the local virtual device namespace exists in this guest. */
+CONFIGRET WINAPI CM_Get_Device_Interface_List_Size_ExW(ULONG *len,GUID *class,DEVINSTID_W instance,
+                                                      ULONG flags,HMACHINE machine)
+{
+    if (machine) return CR_MACHINE_UNAVAILABLE;
+    return CM_Get_Device_Interface_List_SizeW(len,class,instance,flags);
+}
+
+CONFIGRET WINAPI CM_Get_Device_Interface_List_ExW(GUID *class,DEVINSTID_W instance,WCHAR *buffer,
+                                                 ULONG len,ULONG flags,HMACHINE machine)
+{
+    if (machine) return CR_MACHINE_UNAVAILABLE;
+    return CM_Get_Device_Interface_ListW(class,instance,buffer,len,flags);
+}
