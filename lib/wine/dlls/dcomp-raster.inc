@@ -74,7 +74,11 @@ static HRESULT WINAPI raster_begin(software_surface *s,const RECT *rect,REFIID i
 {
     if (!out || !offset) return E_POINTER;
     *out=NULL;
-    if (!same_iid(iid,&IID_IDXGISurface)) return E_NOINTERFACE;
+    BOOL supported=same_iid(iid,&IID_IDXGISurface);
+#ifndef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
+    supported|=same_iid(iid,&IID_ID3D11Texture2D);
+#endif
+    if (!supported) return E_NOINTERFACE;
     if (s->dev->drawing) return SURFACE_IN_DRAW;
     RECT r=rect ? *rect : (RECT){0,0,s->width,s->height};
     if (r.left<0 || r.top<0 || r.right<=r.left || r.bottom<=r.top ||
@@ -83,10 +87,13 @@ static HRESULT WINAPI raster_begin(software_surface *s,const RECT *rect,REFIID i
         return E_INVALIDARG;
     HRESULT hr=allocate_update(s,r);
     if (FAILED(hr)) return hr;
+    hr=IDXGISurface_QueryInterface(s->update,iid,out);
+    if (FAILED(hr)) {
+        release_update(s);
+        return hr;
+    }
     s->rect=r;
     s->dev->drawing=s;
-    IDXGISurface_AddRef(s->update);
-    *out=s->update;
     *offset=(POINT){0,0}; /* Dedicated dirty-rectangle texture, not an atlas. */
     return S_OK;
 }
@@ -120,7 +127,7 @@ static HRESULT WINAPI create_raster_surface(surface_factory *factory,UINT width,
                                              unsigned format,unsigned alpha,void **out)
 {
     device *owner=factory->dev;
-    const UINT limit=DCOMP_D3D11_MAX_EDGE;
+    const UINT limit=DCOMP_INLINE_RASTER_MAX_EDGE;
     const BOOL rgba=format==DXGI_FORMAT_R8G8B8A8_UNORM;
 #endif
     if (!out) return E_POINTER;

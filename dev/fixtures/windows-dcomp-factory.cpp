@@ -39,10 +39,15 @@ extern "C" void check_surface_factory(ID3D11Device *device,ID3D11DeviceContext *
         if (surface->BeginDraw(&dirty,__uuidof(IDXGISurface),(void **)&update,&offset)!=E_INVALIDARG)
             ExitProcess(71);
         for (int i=0;i<2;i++) {
-            check(surface->BeginDraw(i ? &dirty : nullptr,__uuidof(IDXGISurface),(void **)&update,&offset));
             ID3D11Texture2D *texture;
-            check(update->QueryInterface(__uuidof(ID3D11Texture2D),(void **)&texture));
-            update->Release();
+            const RECT *rect=i ? &dirty : nullptr;
+            if (format==DXGI_FORMAT_R8G8B8A8_UNORM) {
+                check(surface->BeginDraw(rect,__uuidof(ID3D11Texture2D),(void **)&texture,&offset));
+            } else {
+                check(surface->BeginDraw(rect,__uuidof(IDXGISurface),(void **)&update,&offset));
+                check(update->QueryInterface(__uuidof(ID3D11Texture2D),(void **)&texture));
+                update->Release();
+            }
             D3D11_TEXTURE2D_DESC desc;
             texture->GetDesc(&desc);
             if (desc.Format!=format) ExitProcess(74);
