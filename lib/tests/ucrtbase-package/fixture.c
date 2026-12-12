@@ -251,6 +251,7 @@ static void test_xaml_math(void)
     CHECK(tanf(0.5f)>0.546f && tanf(0.5f)<0.547f && atan2f(1,1)>0.785f && atan2f(1,1)<0.786f,127);
     CHECK(floor(-1.5)==-2 && ceil(-1.5)==-1 && powf(2.0f,-3.0f)==0.125f && sqrtf(81)==9,128);
     CHECK(exp(1)>2.718 && exp(1)<2.719 && _o_log10f(100.0f)==2.0f,129);
+    CHECK(log10(1000)==3 && log2(32)==5,159);
     CHECK(_o_exp2(-3)==0.125 && _o_fabs(-1.5)==1.5 && _o_log10(1000)==3 &&
         _o_log2(32)==5 && _o_cosh(0)==1 && _o_sinh(0)==0 && _o_tanh(0)==0,139);
     CHECK(_o_cosh(1)>1.543 && _o_cosh(1)<1.544 && _o_sinh(-1)<-1.175 && _o_sinh(-1)>-1.176 &&

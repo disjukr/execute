@@ -589,3 +589,5 @@ _wcslwr_s @1502
 iswascii @1503
 iswcntrl @1504
 iswpunct @1505
+log10 @1506
+log2 @1507
