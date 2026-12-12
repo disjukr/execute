@@ -50,6 +50,21 @@ static const IID ps_factory={0xd5f569d0,0x593b,0x101a,{0xb5,0x69,8,0,0x2b,0x2d,0
 #undef IsEqualGUID
 #define IsEqualGUID(a,b) InlineIsEqualGUID(a,b)
 typedef IPSFactoryBuffer *LPPSFACTORYBUFFER;
+/* Some system MIDL tables use -1 in place of an IID lookup routine. */
+static BOOL lookup_proxy_iid(const ProxyFileInfo *file,REFIID iid,int *index)
+{
+    if (file->pIIDLookupRtn && file->pIIDLookupRtn!=(PIIDLookup)(INT_PTR)-1)
+        return file->pIIDLookupRtn(iid,index);
+    if (!file->pStubVtblList) return FALSE;
+    for (unsigned i=0;i<file->TableSize;i++) {
+        const CInterfaceStubVtbl *stub=file->pStubVtblList[i];
+        if (stub && stub->header.piid && IsEqualGUID(stub->header.piid,iid)) {
+            *index=i;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
 #include "wine-psfactory.inc"
 
 static HRESULT WINAPI create_proxy(IPSFactoryBuffer *factory,IUnknown *outer,REFIID iid,
