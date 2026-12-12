@@ -9,7 +9,7 @@
 #include "evntrace.h"
 #include "../../process/process-services.h"
 
-unsigned TraceGuestRequest(HWND, unsigned, unsigned, void *);
+unsigned NtdllGuestRequest(HWND, unsigned, unsigned, void *);
 
 ULONG WINAPI EtwEventActivityIdControl(ULONG code, GUID *guid)
 {
@@ -33,7 +33,7 @@ ULONG WINAPI EtwEventActivityIdControl(ULONG code, GUID *guid)
         break;
     case create_id:
     case create_set_id:
-        if (!TraceGuestRequest(NULL, GUI_GUEST_RANDOM, sizeof(next), &next))
+        if (!NtdllGuestRequest(NULL, GUI_GUEST_RANDOM, sizeof(next), &next))
             return ERROR_GEN_FAILURE;
         /* RFC 4122 version 4 and variant bits, as in Wine's UuidCreate. */
         next.Data3 = (next.Data3 & 0x0fff) | 0x4000;

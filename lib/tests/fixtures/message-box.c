@@ -303,7 +303,10 @@ void start(void)
     check_process_memory();
     BOOL (WINAPI *allocate_luid)(PLUID) =
         (void *)GetProcAddress(GetModuleHandleW(L"kernelbase.dll"),"AllocateLocallyUniqueId");
-    LUID first,second;
+    HMODULE ntdll=GetModuleHandleW(L"ntdll.dll");
+    LONG (WINAPI *nt_luid)(PLUID)=(void *)GetProcAddress(ntdll,"NtAllocateLocallyUniqueId");
+    LONG (WINAPI *zw_luid)(PLUID)=(void *)GetProcAddress(ntdll,"ZwAllocateLocallyUniqueId");
+    LUID first,second,third;
     HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
     ATOM (WINAPI *add)(LPCWSTR)=(void *)GetProcAddress(kernel,"AddAtomW");
     ATOM (WINAPI *find)(LPCWSTR)=(void *)GetProcAddress(kernel,"FindAtomW");
@@ -326,8 +329,11 @@ void start(void)
     if (system.wProcessorArchitecture!=PROCESSOR_ARCHITECTURE_AMD64 || !system.dwNumberOfProcessors ||
         system.dwPageSize!=4096 || system.dwAllocationGranularity!=65536) ExitProcess(116);
     if (!allocate_luid || allocate_luid(NULL) || GetLastError()!=ERROR_NOACCESS ||
-        !allocate_luid(&first) || !allocate_luid(&second) ||
-        (first.HighPart==second.HighPart && first.LowPart==second.LowPart)) ExitProcess(111);
+        !nt_luid || nt_luid!=zw_luid || (DWORD)nt_luid(NULL)!=0xc0000005 ||
+        !allocate_luid(&first) || nt_luid(&second) || zw_luid(&third) ||
+        (first.HighPart==second.HighPart && first.LowPart==second.LowPart) ||
+        (first.HighPart==third.HighPart && first.LowPart==third.LowPart) ||
+        (second.HighPart==third.HighPart && second.LowPart==third.LowPart)) ExitProcess(111);
     check_threadpool_timer();
     HMODULE compact=GetModuleHandleW(L"kernelbase.dll");
     LPVOID (WINAPI *vm_alloc)(LPVOID,SIZE_T,DWORD,DWORD)=(void *)GetProcAddress(compact,"VirtualAlloc");

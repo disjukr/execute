@@ -960,7 +960,9 @@
     ["SbSelectProcedure","code"],
     ["RtlIsMultiUsersInSessionSku","code"],
     ["wcscspn","code"],
-    ["wcsstr","code"]
+    ["wcsstr","code"],
+    ["NtAllocateLocallyUniqueId","code"],
+    ["ZwAllocateLocallyUniqueId","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
