@@ -566,3 +566,7 @@ _o_iswalpha=iswalpha @1479
 _o_sinf=sinf @1480
 _o_strerror=strerror @1481
 _o_tanf=tanf @1482
+cosh @1483
+_copysign=copysign @1484
+tanh @1485
+qsort_s @1486

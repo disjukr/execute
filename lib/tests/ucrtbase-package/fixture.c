@@ -53,6 +53,7 @@ typedef int (__cdecl *scan_w_fn)(UINT64,const WCHAR *,size_t,const WCHAR *,_loca
 __declspec(dllimport) int __cdecl _o___stdio_common_vswscanf(UINT64,const WCHAR *,size_t,const WCHAR *,_locale_t,va_list);
 __declspec(dllimport) int __cdecl _o___stdio_common_vsscanf(UINT64,const char *,size_t,const char *,_locale_t,va_list);
 __declspec(dllimport) void __cdecl _o_qsort(void *,size_t,size_t,int (__cdecl *)(const void *,const void *));
+__declspec(dllimport) void __cdecl qsort_s(void *,size_t,size_t,int (__cdecl *)(void *,const void *,const void *),void *);
 __declspec(dllimport) WCHAR *__cdecl _W_Getdays(void);
 __declspec(dllimport) char *__cdecl _Getmonths(void);
 __declspec(dllimport) void *__cdecl _Gettnames(void);
@@ -93,6 +94,11 @@ static int compare(const void *a,const void *b)
     return *(const int *)a-*(const int *)b;
 }
 
+static int compare_with_direction(void *context,const void *a,const void *b)
+{
+    return *(const int *)context*compare(a,b);
+}
+
 static void test_icu_crt(void)
 {
     char *end,text[9]="=";
@@ -108,6 +114,9 @@ static void test_icu_crt(void)
     int values[]={3,1,2};
     _o_qsort(values,3,sizeof(int),compare);
     CHECK(values[0]==1 && values[1]==2 && values[2]==3 && _o__dsign(-0.0)!=0 && !_o__dsign(0.0),85);
+    int descending=-1;
+    qsort_s(values,3,sizeof(int),compare_with_direction,&descending);
+    CHECK(values[0]==3 && values[1]==2 && values[2]==1,160);
     char *memory=_o_realloc(NULL,8);
     CHECK(memory,86);
     memory[0]='A';
@@ -118,6 +127,9 @@ static void test_icu_crt(void)
 
 static void test_icu_math(void)
 {
+    CHECK(cosh(-1.0)>1.543 && cosh(-1.0)<1.544,161);
+    CHECK(tanh(-1.0)<-0.761 && tanh(-1.0)>-0.762,162);
+    CHECK(_copysign(2.0,-0.0)==-2.0 && _copysign(-2.0,0.0)==2.0,163);
     double integral;
     CHECK(modf(-2.5,&integral)==-0.5 && integral==-2.0 && round(-2.5)==-3.0,88);
     CHECK(pow(1.5,3.0)==3.375 && _o_pow(2.0,-3.0)==0.125 && sqrt(144.0)==12.0,89);
