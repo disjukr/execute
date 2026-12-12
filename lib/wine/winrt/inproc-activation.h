@@ -52,9 +52,92 @@ static BOOL class_library_path(com_registry *registry, HKEY key, WCHAR path[MAX_
     return *path != 0;
 }
 
-HRESULT WINAPI CoCreateInstance(REFCLSID id, IUnknown *outer, DWORD context, REFIID iid, void **object)
+static HRESULT create_in_apartment(LPCWSTR path, REFCLSID clsid, IUnknown *outer, REFIID iid, void **object)
 {
     static const GUID factory_iid = {1,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+    HMODULE module = LoadLibraryW(path); /* Guest modules stay resident for the process lifetime. */
+    HRESULT (WINAPI *get_factory)(REFCLSID,REFIID,void **) =
+        module ? (void *)GetProcAddress(module, "DllGetClassObject") : NULL;
+    if (!get_factory) return E_ACCESSDENIED;
+    IClassFactory *factory = NULL;
+    HRESULT status = get_factory(clsid, &factory_iid, (void **)&factory);
+    if (FAILED(status)) return status;
+    if (!factory) return E_UNEXPECTED;
+    status = IClassFactory_CreateInstance(factory, outer, iid, object);
+    IClassFactory_Release(factory);
+    return status;
+}
+
+/* Wine hosts Free servers in the MTA. Transfer only marshaled interfaces
+ * to the STA. The caller's implicit hold keeps the MTA alive after exit. */
+struct mta_activation {
+    WCHAR path[MAX_PATH];
+    CLSID clsid;
+    IID iid;
+    HRESULT status;
+    IStream *stream;
+    LONG refs;
+};
+
+static void release_activation(struct mta_activation *request)
+{
+    if (InterlockedDecrement(&request->refs)) return;
+    if (request->stream) {
+        CoReleaseMarshalData(request->stream);
+        IStream_Release(request->stream);
+    }
+    HeapFree(GetProcessHeap(), 0, request);
+}
+
+static DWORD WINAPI activate_in_mta(void *arg)
+{
+    struct mta_activation *request = arg;
+    HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    if (SUCCEEDED(hr)) {
+        IUnknown *instance = NULL;
+        hr = create_in_apartment(request->path, &request->clsid, NULL, &request->iid, (void **)&instance);
+        if (SUCCEEDED(hr)) {
+            hr = instance ? CoMarshalInterThreadInterfaceInStream(&request->iid, instance, &request->stream) : E_UNEXPECTED;
+            if (instance) IUnknown_Release(instance);
+        }
+        CoUninitialize();
+    }
+    request->status = hr;
+    release_activation(request);
+    return 0;
+}
+
+static HRESULT host_free_server(LPCWSTR path, REFCLSID clsid, REFIID iid, void **object)
+{
+    HRESULT hr = guest_mta_thread_hold(MTA_HOLD_IMPLICIT, FALSE);
+    if (FAILED(hr)) return hr;
+    struct mta_activation *request = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*request));
+    if (!request) return E_OUTOFMEMORY;
+    for (DWORD i = 0; (request->path[i] = path[i]); i++);
+    request->clsid = *clsid;
+    request->iid = *iid;
+    request->status = E_UNEXPECTED;
+    request->refs = 2;
+    HANDLE worker = CreateThread(NULL, 0, activate_in_mta, request, 0, NULL);
+    if (!worker) {
+        hr = HRESULT_FROM_WIN32(GetLastError());
+        release_activation(request);
+    } else {
+        if (WaitForSingleObject(worker, INFINITE) == WAIT_OBJECT_0) {
+            hr = request->status;
+            if (SUCCEEDED(hr)) {
+                hr = CoGetInterfaceAndReleaseStream(request->stream, iid, object);
+                request->stream = NULL;
+            }
+        } else hr = HRESULT_FROM_WIN32(GetLastError());
+        CloseHandle(worker);
+    }
+    release_activation(request);
+    return hr;
+}
+
+HRESULT WINAPI CoCreateInstance(REFCLSID id, IUnknown *outer, DWORD context, REFIID iid, void **object)
+{
     if (!object) return E_POINTER;
     *object = NULL;
     if (!id || !iid) return E_INVALIDARG;
@@ -92,20 +175,13 @@ HRESULT WINAPI CoCreateInstance(REFCLSID id, IUnknown *outer, DWORD context, REF
     registry.close(key);
     if (!have_path) return REGDB_E_CLASSNOTREG;
     BOOL mta = apartment & 1;
+    if (!mta && !(context & CLSCTX_PS_DLL) && have_model &&
+        CompareStringOrdinal(model, -1, L"Free", -1, TRUE) == CSTR_EQUAL)
+        return outer ? CLASS_E_NOAGGREGATION : host_free_server(path, &clsid, iid, object);
     if (!(context & CLSCTX_PS_DLL) &&
         (!have_model || (CompareStringOrdinal(model, -1, L"Both", -1, TRUE) != CSTR_EQUAL &&
         CompareStringOrdinal(model, -1, mta ? L"Free" : L"Apartment", -1, TRUE) != CSTR_EQUAL)))
         return E_NOTIMPL;
 
-    HMODULE module = LoadLibraryW(path); /* Guest modules stay resident for the process lifetime. */
-    HRESULT (WINAPI *get_factory)(REFCLSID,REFIID,void **) =
-        module ? (void *)GetProcAddress(module, "DllGetClassObject") : NULL;
-    if (!get_factory) return E_ACCESSDENIED;
-    IClassFactory *factory = NULL;
-    HRESULT status = get_factory(&clsid, &factory_iid, (void **)&factory);
-    if (FAILED(status)) return status;
-    if (!factory) return E_UNEXPECTED;
-    status = IClassFactory_CreateInstance(factory, outer, iid, object);
-    IClassFactory_Release(factory);
-    return status;
+    return create_in_apartment(path, &clsid, outer, iid, object);
 }
