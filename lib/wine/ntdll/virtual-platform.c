@@ -514,6 +514,9 @@ static NTSTATUS guest_token_groups(uintptr_t output, unsigned capacity, uintptr_
 static NTSTATUS guest_token_query_access(uint64_t handle, unsigned kind, unsigned *level)
 {
     if (kind==TokenIsSandboxed && (handle==(uint64_t)-6 || handle==(uint64_t)-4)) return STATUS_SUCCESS;
+    /* Package identity and AppContainer isolation are separate. The process
+     * pseudo-handle reports the same guest metadata as an opened handle. */
+    if (handle==(uint64_t)-4 && kind==TokenIsAppContainer) return STATUS_SUCCESS;
     if (handle==(uint64_t)-4) return STATUS_NOT_SUPPORTED;
     const struct guest_query_token *token=find_guest_token(handle);
     if (!token) return STATUS_INVALID_HANDLE;

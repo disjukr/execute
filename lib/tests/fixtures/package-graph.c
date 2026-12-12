@@ -13,6 +13,11 @@ static void check_package_claims(BOOL packaged,PCWSTR expected)
         (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"RtlQueryPackageClaims");
     if (!query) ExitProcess(31);
     ULONG_PTR current_process_token=(ULONG_PTR)-4;
+    LONG (WINAPI *information)(HANDLE,TOKEN_INFORMATION_CLASS,void *,ULONG,ULONG *)=
+        (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"NtQueryInformationToken");
+    ULONG isolated=1,used=0;
+    if (!information || information((HANDLE)current_process_token,TokenIsAppContainer,&isolated,sizeof(isolated),&used) ||
+        isolated || used!=sizeof(isolated)) ExitProcess(68);
     WCHAR full[128],app[64];
     SIZE_T full_bytes=sizeof(full),app_bytes=sizeof(app);
     ULONGLONG attributes=99;
