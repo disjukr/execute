@@ -258,3 +258,22 @@ void WINAPI UnsubscribeFeatureStateChangeNotification(FEATURE_STATE_CHANGE_SUBSC
 {
     stream_free(subscription);
 }
+
+/* The virtual desktop has no GUID-indexed shell policy provider. Named
+ * registry policy lookups are handled separately by SHRestrictionLookup. */
+DWORD WINAPI SHWindowsPolicy(const GUID *policy)
+{
+    return 0;
+}
+
+HRESULT WINAPI SHWindowsPolicyGetValue(const GUID *policy,void *value,DWORD *bytes)
+{
+    if (!policy || !bytes) return E_INVALIDARG;
+    return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+}
+
+/* No per-application compatibility layers are installed in the guest. */
+BOOL WINAPI IsAppCompatModeEnabled(UINT mode)
+{
+    return FALSE;
+}
