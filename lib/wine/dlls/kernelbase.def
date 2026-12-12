@@ -577,3 +577,7 @@ FindAtomA @643
 GlobalFlags @644
 GetPackageFullName @645
 QueueUserWorkItem @646
+PathStripPathW @647
+PathAppendW @648
+PathIsPrefixW @649
+PathCombineW @650

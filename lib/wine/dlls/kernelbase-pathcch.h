@@ -42,6 +42,15 @@ static WCHAR *path_cat(WCHAR *destination,const WCHAR *source)
     path_copy(destination+wide_length(destination),source);
     return destination;
 }
+static void path_copy_bounded(WCHAR *destination,const WCHAR *source,SIZE_T capacity)
+{
+    SIZE_T length=0;
+    while (length+1<capacity && source[length]) {
+        destination[length]=source[length];
+        ++length;
+    }
+    destination[length]=0;
+}
 static void *path_move(void *destination,const void *source,SIZE_T bytes)
 {
     BYTE *dst=destination;
@@ -79,6 +88,7 @@ HRESULT WINAPI wine_canonicalize_ex(WCHAR *,SIZE_T,const WCHAR *,DWORD);
 HRESULT WINAPI wine_strip_prefix(WCHAR *,SIZE_T);
 HRESULT WINAPI wine_strip_to_root(WCHAR *,SIZE_T);
 BOOL WINAPI wine_is_unc_ex(const WCHAR *,const WCHAR **);
+NTSYSAPI WCHAR WINAPI RtlUpcaseUnicodeChar(WCHAR);
 #define PathCchAddBackslashEx wine_add_backslash_ex
 #define PathCchFindExtension wine_find_extension
 #define PathCchAppendEx wine_append_ex
@@ -93,7 +103,10 @@ BOOL WINAPI wine_is_unc_ex(const WCHAR *,const WCHAR **);
 #define wcsnicmp path_ascii_compare
 #define lstrlenW path_unbounded_length
 #define lstrcpyW path_copy
+#define lstrcpynW path_copy_bounded
 #define lstrcatW path_cat
+#define towupper RtlUpcaseUnicodeChar
+#define memcpy path_move
 #define memmove path_move
 #define StrRChrW path_find_last_char
 #define StrChrW path_find_char_api
@@ -105,7 +118,10 @@ BOOL WINAPI wine_is_unc_ex(const WCHAR *,const WCHAR **);
 #undef StrChrW
 #undef StrRChrW
 #undef memmove
+#undef memcpy
+#undef towupper
 #undef lstrcatW
+#undef lstrcpynW
 #undef lstrcpyW
 #undef lstrlenW
 #undef wcsnicmp
