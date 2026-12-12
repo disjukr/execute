@@ -34,3 +34,4 @@ RegisterScaleChangeSinkForWindow @240 NONAME
 RevokeScaleChangeNotificationsForWindow @246 NONAME
 GetScaleFactorForCoreWindow @265 NONAME
 SHCreateMemoryStreamOnSharedBuffer @270 NONAME
+CommandLineToArgvW=shell32.CommandLineToArgvW @271
