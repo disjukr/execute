@@ -14,7 +14,7 @@ static void check_warp_allocation(HMODULE win32u,UINT device,UINT unrelated_hand
     } info={.private_data=description,.private_size=sizeof(description)};
     struct {
         UINT device,resource,share,pad;
-        void *runtime_data;
+        const void *runtime_data;
         UINT runtime_size,pad2;
         void *driver_data;
         UINT driver_size,count;
@@ -51,4 +51,31 @@ static void check_warp_allocation(HMODULE win32u,UINT device,UINT unrelated_hand
     MEMORY_BASIC_INFORMATION view;
     if (destroy(&deleted) || destroy(&deleted)!=invalid_handle || lock(&locked)!=invalid_handle ||
         !VirtualQuery(locked.data,&view,sizeof(view)) || view.State!=MEM_FREE) ExitProcess(82);
+
+    static const BYTE runtime_data[104]={0};
+    UINT shared_description[24]={3,32,32,1,65,32,1024,1,1,0,40,1,[22]=0x280080};
+    info.handle=0;
+    info.private_data=shared_description;
+    request.runtime_data=runtime_data;
+    request.runtime_size=sizeof(runtime_data);
+    request.flags=0x43; /* CreateResource | CreateShared | NtSecuritySharing */
+    if (allocate(&request) || !info.handle || !request.resource || info.handle==request.resource ||
+        request.share || request.flags!=0x4043) ExitProcess(107);
+
+    locked.allocation=info.handle;
+    locked.data=NULL;
+    if (lock(&locked) || !locked.data || locked.gpu_address || locked.data[0] || locked.data[1023])
+        ExitProcess(108);
+    deleted.resource=request.resource;
+    deleted.allocations=NULL;
+    deleted.count=0;
+    deleted.flags=0;
+    if (destroy(&deleted)!=invalid_parameter || unlock(&release)) ExitProcess(109);
+
+    const BYTE *shared_view=locked.data;
+    locked.data=NULL;
+    if (destroy(&deleted) || destroy(&deleted)!=invalid_handle ||
+        lock(&locked)!=invalid_handle || locked.data || unlock(&release)!=invalid_handle ||
+        !VirtualQuery(shared_view,&view,sizeof(view)) || view.State!=MEM_FREE)
+        ExitProcess(110);
 }

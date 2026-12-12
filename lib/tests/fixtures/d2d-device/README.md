@@ -19,4 +19,10 @@ with the Windows host test environment. This guest-only probe expects Execute's
 software adapter and requires the local AMD64 System32 WARP driver. It checks
 adapter, device, context and paging queue lifetimes, fence protection, WARP
 node metadata, video memory counters, invalid handles and unavailable display
-duplication. It does not create a Direct2D render target.
+duplication. It also creates a software allocation with the WARP resource and
+NT security sharing flags. The probe checks distinct allocation and resource
+handles, the zeroed-allocation flag, and a zero share handle. It locks through
+the allocation handle, verifies that resource destruction is blocked while
+locked, then unlocks and destroys the resource. Both handles become invalid
+and the guest memory is released. This probe does not create a Direct2D render
+target.
