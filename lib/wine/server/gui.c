@@ -48,6 +48,9 @@ static void dispose_queue(struct object *obj)
     LIST_FOR_EACH_ENTRY_SAFE(timer,next,&q->expired_timers,struct timer,entry) free_timer(q,timer);
     empty_msg_list(&q->msg_list[POST_MESSAGE]);
     empty_msg_list(&q->msg_list[SEND_MESSAGE]);
+    while (!list_empty(&q->send_result))
+        remove_result_from_sender(LIST_ENTRY(list_head(&q->send_result),struct message_result,sender_entry));
+    while (q->recv_result) reply_message(q,0,STATUS_ACCESS_DENIED,1,NULL,0);
     free_shared_object(q->shared);
     if (q->sync) release_object(q->sync);
     release_object(q->input);
@@ -2216,6 +2219,7 @@ static unsigned read_message(unsigned tid,unsigned flags,unsigned hwnd,unsigned 
             return 2;
         }
         if (reply.type==MSG_NOTIFY) kind=4;
+        if (reply.type==MSG_UNICODE) kind=5;
         if (reply.type!=MSG_HARDWARE) break;
         /* Hardware already enqueued against an owner before modal entry can
          * never be returned to its now-disabled HWND, even from a PM_NOREMOVE
@@ -2266,17 +2270,64 @@ static unsigned read_message(unsigned tid,unsigned flags,unsigned hwnd,unsigned 
 /* Block the calling Windows thread on its Wine message queue. The existing
  * server wait transport delivers the completion to the worker mailbox. */
 static unsigned worker_wait(unsigned handle,unsigned count,unsigned ms);
-EXPORT("waitMessage") unsigned wait_message(unsigned tid)
+static unsigned wait_queue_mask(unsigned tid,unsigned mask)
 {
     current=get_ptid_entry(tid);
     if (!current || !current->queue) return STATUS_INVALID_HANDLE;
     struct set_queue_mask_reply reply;
-    req_set_queue_mask(&(struct set_queue_mask_request){.wake_mask=QS_ALLINPUT,.changed_mask=QS_ALLINPUT},&reply);
+    req_set_queue_mask(&(struct set_queue_mask_request){.wake_mask=mask,.changed_mask=mask},&reply);
     obj_handle_t handle=alloc_handle_no_access_check(current->process,current->queue,SYNCHRONIZE,0);
     if (!handle) return get_error();
     unsigned status=worker_wait(handle,1,INFINITE);
     close_handle(current->process,handle);
     return status;
+}
+
+EXPORT("waitMessage") unsigned wait_message(unsigned tid)
+{
+    return wait_queue_mask(tid,QS_ALLINPUT);
+}
+
+EXPORT("sendGuestWindow") unsigned send_guest_window(unsigned tid,unsigned hwnd,unsigned message,
+                                                     uint64_t wp,uint64_t lp)
+{
+    current=get_ptid_entry(tid);
+    if (!current || message>0xffff) return STATUS_INVALID_PARAMETER;
+    struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (!w || !w->thread || w->thread==current) return ERROR_INVALID_WINDOW_HANDLE;
+    if (w->thread->process!=current->process) return ERROR_ACCESS_DENIED;
+    if (w->shared->ansi) return ERROR_NOT_SUPPORTED;
+    clear_error();
+    if (!init_thread_queue(current)) return STATUS_NO_MEMORY;
+    req_send_message(&(struct send_message_request){.id=w->thread->id,.type=MSG_UNICODE,
+        .win=hwnd,.msg=message,.wparam=wp,.lparam=lp,.timeout=TIMEOUT_INFINITE},NULL);
+    return get_error();
+}
+
+EXPORT("replyGuestWindow") unsigned reply_guest_window(unsigned tid,uint64_t value)
+{
+    current=get_ptid_entry(tid);
+    if (!current || !current->queue || !current->queue->recv_result) return STATUS_INVALID_PARAMETER;
+    reply_message(current->queue,value,0,1,NULL,0);
+    return 0;
+}
+
+EXPORT("guestWindowResult") unsigned guest_window_result(unsigned tid)
+{
+    current=get_ptid_entry(tid);
+    if (!current || !current->queue || list_empty(&current->queue->send_result)) return STATUS_INVALID_PARAMETER;
+    clear_error();
+    struct get_message_reply_reply reply={0};
+    req_get_message_reply(&(struct get_message_reply_request){0},&reply);
+    if (get_error()) return get_error();
+    result[0]=reply.result;
+    result[1]=(uint64_t)reply.result>>32;
+    return 0;
+}
+
+EXPORT("waitGuestReply") unsigned wait_guest_reply(unsigned tid)
+{
+    return wait_queue_mask(tid,QS_SMRESULT|QS_SENDMESSAGE);
 }
 
 static obj_handle_t message_wait_handles[MAXIMUM_WAIT_OBJECTS-1];

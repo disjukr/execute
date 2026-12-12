@@ -1879,7 +1879,12 @@ static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT fl
         if (!received) return FALSE;
         /* Wine processes WinEvents like sent messages, even in a filtered
          * PM_NOREMOVE peek. The ordinary caller never observes a WinEvent MSG. */
-        if (received==4) {
+        if (received==5) {
+            const LRESULT value=SendMessageW((HWND)(UINT_PTR)result[1],result[0],
+                (UINT64)result[4]<<32|result[2],(UINT64)result[5]<<32|result[3]);
+            unsigned answer[]={(UINT)value,(UINT)((UINT64)value>>32)};
+            GuiRequest(NULL,GUI_GUEST_MESSAGE,GUEST_MESSAGE_REPLY,answer);
+        } else if (received==4) {
             const HWND target=(HWND)(UINT_PTR)result[1];
             if (result[0]==GUEST_DESTROY_ORPHAN_MESSAGE) destroy_guest_window(target,TRUE);
             else SendMessageW(target,result[0],
@@ -2145,8 +2150,7 @@ static char *caption_to_ansi(LPCWSTR text)
 }
 
 /* Only the calling GUI thread can directly call its own WndProc.
- * Foreign processes return their caption without sending WM_GETTEXT; no
- * synchronous cross-thread message transport exists in the compact desktop. */
+ * Foreign processes return their caption without sending WM_GETTEXT. */
 static BOOL caption_target(HWND hwnd,WNDPROC *proc,BOOL *ansi,BOOL writing)
 {
     DWORD pid=0,tid=GetWindowThreadProcessId(hwnd,&pid);
@@ -2179,8 +2183,23 @@ LRESULT WINAPI SendMessageW(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam)
         SetLastError(ERROR_NOT_SUPPORTED);
         return 0;
     }
-    /* The compact raw-procedure path shares a guest thread and an address
-     * space. Wine's ANSI conversion and cross-thread send queue are separate. */
+#ifdef _WIN64
+    DWORD pid=0,tid=GetWindowThreadProcessId(hwnd,&pid);
+    if (tid && tid!=GetCurrentThreadId() && pid==GetCurrentProcessId()) {
+        unsigned args[]={msg,(UINT)wparam,(UINT)(wparam>>32),(UINT)lparam,(UINT)((UINT64)lparam>>32)};
+        unsigned status=GuiRequest(hwnd,GUI_GUEST_MESSAGE,GUEST_MESSAGE_SEND,args);
+        while (status==0x103) { /* STATUS_PENDING */
+            MSG nested;
+            read_guest_message(&nested,NULL,0,0,PM_QS_SENDMESSAGE,GUEST_MESSAGE_PEEK);
+            status=GuiRequest(NULL,GUI_GUEST_MESSAGE,GUEST_MESSAGE_RESULT,args);
+        }
+        if (status) {
+            SetLastError(status>=0xc0000000 ? RtlNtStatusToDosError(status) : status);
+            return 0;
+        }
+        return (UINT64)args[1]<<32|args[0];
+    }
+#endif
     if (!caption_target(hwnd,&proc,&ansi,TRUE)) return 0;
     if (ansi) { SetLastError(ERROR_NOT_SUPPORTED); return 0; }
     return send_hooked_window_message(proc,hwnd,msg,wparam,lparam);

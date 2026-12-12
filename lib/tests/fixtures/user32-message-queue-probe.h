@@ -1,8 +1,19 @@
 static HWND queue_probe_window;
+static HWND queue_secondary;
+static DWORD queue_main_tid;
 static int queue_callback_count;
 static int queue_notify_count;
 static LRESULT CALLBACK queue_probe_proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
+    if (msg==WM_APP+5) {
+        if (hwnd!=queue_secondary || GetCurrentThreadId()==queue_main_tid ||
+            w!=0x123456789abcdef0ULL || l!=-0x123456789LL) ExitProcess(181);
+        return SendMessageW(queue_probe_window,WM_APP+6,w,l);
+    }
+    if (msg==WM_APP+6) {
+        if (hwnd!=queue_probe_window || GetCurrentThreadId()!=queue_main_tid) ExitProcess(182);
+        return (LRESULT)(w+l);
+    }
     if (msg==WM_APP+1 && w==37 && l==-42) queue_notify_count++;
     if (msg==WM_APP) return w+(LRESULT)l;
     return DefWindowProcW(hwnd,msg,w,l);
@@ -15,11 +26,14 @@ static void CALLBACK queue_probe_reply(HWND hwnd,UINT msg,ULONG_PTR data,LRESULT
 static DWORD WINAPI queue_probe_worker(void *ready)
 {
     MSG message;
+    queue_secondary=CreateWindowExW(0,L"Queue and callback",L"",WS_POPUP,5,5,80,60,NULL,NULL,NULL,NULL);
+    if (!queue_secondary) ExitProcess(183);
     if (!IsGUIThread(TRUE) || !SetEvent(ready)) ExitProcess(73);
     if (GetMessageW(&message,NULL,0,0)!=1 ||
         message.hwnd || message.message!=WM_APP+4 ||
         message.wParam!=(WPARAM)0x123456789abcdef0ULL || message.lParam!=(LPARAM)-0x123456789LL)
         ExitProcess(74);
+    if (!DestroyWindow(queue_secondary)) ExitProcess(184);
     return 42;
 }
 
@@ -56,18 +70,21 @@ static void check_user32_message_queue(void)
         GetLastError()!=ERROR_MESSAGE_SYNC_ONLY ||
         PostThreadMessageW(~0u,WM_APP+4,0,0) || GetLastError()!=ERROR_INVALID_THREAD_ID)
         ExitProcess(75);
+    WNDCLASSW cls={.lpfnWndProc=queue_probe_proc,.lpszClassName=L"Queue and callback"};
+    if (!RegisterClassW(&cls)) ExitProcess(67);
+    queue_main_tid=GetCurrentThreadId();
+    queue_probe_window=CreateWindowExW(0,cls.lpszClassName,L"",WS_POPUP,5,5,80,60,NULL,NULL,NULL,NULL);
     HANDLE ready=CreateEventW(NULL,FALSE,FALSE,NULL);
     DWORD tid,worker_result;
     HANDLE worker=ready ? CreateThread(NULL,0,queue_probe_worker,ready,0,&tid) : NULL;
     if (!worker || WaitForSingleObject(ready,3000)!=WAIT_OBJECT_0 ||
+        SendMessageW(queue_secondary,WM_APP+5,0x123456789abcdef0ULL,-0x123456789LL)!=
+            (LRESULT)(0x123456789abcdef0ULL-0x123456789LL) ||
         !PostThreadMessageW(tid,WM_APP+4,(WPARAM)0x123456789abcdef0ULL,(LPARAM)-0x123456789LL) ||
         WaitForSingleObject(worker,3000)!=WAIT_OBJECT_0 ||
         !GetExitCodeThread(worker,&worker_result) || worker_result!=42 ||
         !CloseHandle(worker) || !CloseHandle(ready))
         ExitProcess(76);
-    WNDCLASSW cls={.lpfnWndProc=queue_probe_proc,.lpszClassName=L"Queue and callback"};
-    if (!RegisterClassW(&cls)) ExitProcess(67);
-    queue_probe_window=CreateWindowExW(0,cls.lpszClassName,L"",WS_POPUP,5,5,80,60,NULL,NULL,NULL,NULL);
     HMODULE user32=GetModuleHandleW(L"user32.dll");
     UINT_PTR (WINAPI *delegate)(HWND,void *,void *,void *,void *,void *)=
         (void *)GetProcAddress(user32,(LPCSTR)2503);

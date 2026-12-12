@@ -15,7 +15,7 @@ static const struct object_ops msg_queue_ops = {.size=sizeof(struct msg_queue),.
 static const struct object_ops thread_input_ops = {.size=sizeof(struct thread_input),.type=&no_type,.destroy=dispose_input};
 #define add_desktop_hook_count(d,t,i) ((void)0)
 #define get_current_queue() (current->queue)
-#define store_message_result(...) __builtin_trap() /* no synchronous sent messages */
+static void store_message_result(struct message_result *,lparam_t,unsigned int);
 #define set_reply_data_ptr(...) __builtin_trap() /* fixed-size posted messages */
 #define attach_parent_thread(w,a) ((void)0) /* top-level windows */
 #define set_process_default_desktop(...) ((void)0)
