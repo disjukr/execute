@@ -204,6 +204,36 @@ static DWORD thread_ref_tls(void)
 #include "wine-shcore-thread.inc"
 #include "shcore-scale.h"
 
+/* IComPoolTask submissions without a cancellation handle. Wine's shell
+ * worker supplies the COM apartment and owns the work until Run returns. */
+struct shell_pool_task {
+    struct {
+        IUnknownVtbl base;
+        HRESULT (WINAPI *run)(struct shell_pool_task *);
+    } const *vtbl;
+};
+
+static DWORD WINAPI run_shell_task(void *context)
+{
+    struct shell_pool_task *task=context;
+    HRESULT hr=task->vtbl->run(task);
+    IUnknown_Release((IUnknown *)task);
+    return hr;
+}
+
+HRESULT WINAPI SHTaskPoolQueueTask(DWORD pool,DWORD apartment,DWORD priority,DWORD flags,
+                                   struct shell_pool_task *task,void **ticket)
+{
+    if (!task) return E_INVALIDARG;
+    if (ticket) *ticket=NULL;
+    if (ticket || flags || pool!=3 || apartment!=2) return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+    IUnknown_AddRef((IUnknown *)task);
+    if (SHCreateThread(run_shell_task,task,CTF_COINIT,NULL)) return S_OK;
+    DWORD error=GetLastError();
+    IUnknown_Release((IUnknown *)task);
+    return error ? HRESULT_FROM_WIN32(error) : E_FAIL;
+}
+
 /* The guest uses Wine's immutable default feature state. A subscription
  * owns its callback and context until cancelled, with no initial event. */
 struct feature_subscription {
