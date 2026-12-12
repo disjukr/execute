@@ -42,7 +42,7 @@ try {
       ["kernel32",["ExitProcess",...(nativeRuntime ? ["CreateEventW","SetEvent","WaitForSingleObject",
         "RegisterWaitForSingleObject","UnregisterWaitEx"] : [])]],
       ...(spelling ? [["combase",["CoInitializeEx","CoCreateInstance","CoGetApartmentType","CoUninitialize","CoTaskMemFree"]]] : [
-        ["kernelbase", ["CreateWellKnownSid","IsWellKnownSid","GetLogicalProcessorInformation","GetLastError","CreateMemoryResourceNotification","CloseHandle",
+        ["kernelbase", ["EnumSystemGeoID","CreateWellKnownSid","IsWellKnownSid","GetLogicalProcessorInformation","GetLastError","CreateMemoryResourceNotification","CloseHandle",
           "AddVectoredExceptionHandler","RaiseException","RemoveVectoredExceptionHandler",
           "GetLogicalDrives","GetLogicalDriveStringsW","GetVolumeNameForVolumeMountPointW","GetVolumePathNamesForVolumeNameW","CharLowerBuffW","CharLowerW","CharPrevW",
           "PathIsRootW","PathQuoteSpacesW","PathUnquoteSpacesW"]],

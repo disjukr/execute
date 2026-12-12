@@ -324,6 +324,13 @@ static void check_volume_and_case(void)
         CharPrevW(text,text+2)!=text+1) ExitProcess(34);
 }
 
+static unsigned nations;
+static BOOL CALLBACK visit_nation(GEOID id)
+{
+    ++nations;
+    return id!=134;
+}
+
 static void check_managed_group(void)
 {
     struct { SID sid; DWORD rid; } group;
@@ -336,6 +343,8 @@ static void check_managed_group(void)
 
 void start(void) {
     check_managed_group();
+    if (!EnumSystemGeoID(GEOCLASS_NATION,0,visit_nation) || !nations ||
+        EnumSystemGeoID(0xffff,0,visit_nation) || GetLastError()!=ERROR_INVALID_FLAGS) ExitProcess(86);
     check_storage_paths();
     check_volume_and_case();
     DWORD bytes=0;
