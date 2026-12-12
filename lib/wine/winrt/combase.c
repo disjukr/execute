@@ -706,6 +706,16 @@ DWORD WINAPI CoMsgWaitInProcessEvents(struct process_events_frame *frame,DWORD c
     return result;
 }
 
-/* The guest has no out-of-process COM priority queue. */
-BOOL WINAPI RoIsASTAWorkScheduledAtPriorityOrHigher(INT priority) { return FALSE; }
-void WINAPI CoHandlePriorityEventsFromMessagePump(void) {}
+/* Drain main-view launch on its dispatcher before the first blocking wait.
+ * Consume it before invoking handlers so that a nested pump cannot repeat it. */
+BOOL WINAPI RoIsASTAWorkScheduledAtPriorityOrHigher(INT priority)
+{
+    return (DWORD)InterlockedCompareExchange(&view_owner,0,0)==GetCurrentThreadId() &&
+           InterlockedCompareExchange(&launch_pending,0,0);
+}
+void WINAPI CoHandlePriorityEventsFromMessagePump(void)
+{
+    if ((DWORD)InterlockedCompareExchange(&view_owner,0,0)==GetCurrentThreadId() &&
+        InterlockedExchange(&launch_pending,0))
+        typed_event_handlers_notify(&view_handlers,&main_view,&launch_objects[0]);
+}

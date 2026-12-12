@@ -139,6 +139,8 @@ static const struct {
 };
 static IInspectable main_view2={&view2_methods.base};
 
+#include "launch-activation.h"
+
 static HRESULT WINAPI core_run(IInspectable *self,struct framework_source *source)
 {
     if (!source) return E_INVALIDARG;
@@ -156,7 +158,11 @@ static HRESULT WINAPI core_run(IInspectable *self,struct framework_source *sourc
             if (SUCCEEDED(hr)) hr=view->vtbl->set_window(view,window);
             if (window) IInspectable_Release(window);
             if (SUCCEEDED(hr)) hr=view->vtbl->load(view,NULL);
-            if (SUCCEEDED(hr)) hr=view->vtbl->run(view);
+            if (SUCCEEDED(hr)) {
+                InterlockedExchange(&launch_pending,1);
+                hr=view->vtbl->run(view);
+                InterlockedExchange(&launch_pending,0);
+            }
             HRESULT cleanup=view->vtbl->uninitialize(view);
             if (SUCCEEDED(hr)) hr=cleanup;
         }
