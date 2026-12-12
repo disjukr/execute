@@ -50,6 +50,15 @@ export async function checkNotepad(path, { call, evaluate, url, poll }) {
     if (!editor) await reportExit();
     return editor;
   });
+  assert.ok(await evaluate(`(() => {
+    const frame = window.notepadEditor.closest(".execute-window");
+    const caption = frame.querySelector(".execute-caption").getBoundingClientRect();
+    const menu = frame.querySelector("nav").getBoundingClientRect();
+    const edit = window.notepadEditor.getBoundingClientRect();
+    return caption.height > 0 && menu.height > 0 && menu.top >= caption.bottom &&
+      edit.top >= menu.bottom - 1 && document.elementFromPoint(caption.x+20,caption.y+10)
+        ?.closest(".execute-caption") !== null;
+  })()`), "Notepad's editor must leave the title bar and menu visible");
   for (const type of ["mousePressed","mouseReleased"])
     await call("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point });
   const ink = () => evaluate(`(() => {
