@@ -306,3 +306,4 @@ GetWindowFeedbackSetting @294
 EnableResizeLayoutSynchronization @2615 NONAME
 IsResizeLayoutSynchronizationEnabled @2617 NONAME
 GetResizeDCompositionSynchronizationObject @2614 NONAME
+RegisterTouchHitTestingWindow @295

@@ -2921,3 +2921,14 @@ HANDLE WINAPI GetResizeDCompositionSynchronizationObject(HWND hwnd)
     if (!IsWindow(hwnd)) SetLastError(ERROR_INVALID_WINDOW_HANDLE);
     return NULL;
 }
+
+/* Retain the per-window touch policy even on a mouse-only desktop. */
+BOOL WINAPI RegisterTouchHitTestingWindow(HWND hwnd,ULONG value)
+{
+    static const WCHAR name[]=L"Execute.TouchHitTesting";
+    if (!IsWindow(hwnd)) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return FALSE; }
+    if (value>TOUCH_HIT_TESTING_NONE) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    if (value!=TOUCH_HIT_TESTING_DEFAULT) return SetPropW(hwnd,name,(HANDLE)(ULONG_PTR)value);
+    RemovePropW(hwnd,name);
+    return TRUE;
+}
