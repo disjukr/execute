@@ -12,9 +12,10 @@ const notepad = process.argv[2] === "--notepad" ? process.argv[3] ?? join(proces
 if (process.platform !== "win32") throw Error("This test uses the Windows host dev entry point");
 const spelling = process.argv[2] === "--spelling";
 const calculatorHandoff = process.argv[2] === "--calculator-handoff";
-const probe = calculatorHandoff || spelling || process.argv[2] === "--guest-probe";
-if (probe && !calculatorHandoff && !spelling && !process.argv[3]) throw Error("--guest-probe requires an executable path");
-const expectedCode = probe ? Number(process.argv[4] ?? 42) : 0;
+const nativeRuntime = process.argv[2] === "--native-runtime";
+const probe = nativeRuntime || calculatorHandoff || spelling || process.argv[2] === "--guest-probe";
+if (probe && !nativeRuntime && !calculatorHandoff && !spelling && !process.argv[3]) throw Error("--guest-probe requires an executable path");
+const expectedCode = probe && !nativeRuntime ? Number(process.argv[4] ?? 42) : 0;
 if (!Number.isInteger(expectedCode) || expectedCode < 0 || expectedCode > 0xffffffff)
   throw Error("Expected an unsigned guest exit code");
 const defaultTimeoutMs = 40_000;
@@ -29,24 +30,30 @@ if (!chromePath) throw Error("Set EXECUTE_TEST_CHROME to the Chrome executable")
 const zig = process.env.ZIG ?? "zig";
 const scratch = await mkdtemp(join(tmpdir(), "execute-dev-exit-"));
 const fixture = name => join(scratch, name);
-const target = calculatorHandoff ? join(process.env.windir, "System32", "calc.exe") : spelling ? fixture("spelling.exe") : probe ? resolve(process.argv[3]) : notepad;
+const target = calculatorHandoff ? join(process.env.windir, "System32", "calc.exe") : nativeRuntime ? fixture("native-runtime.exe") : spelling ? fixture("spelling.exe") : probe ? resolve(process.argv[3]) : notepad;
 const missing = fixture("missing.exe");
 let server, chrome, ws;
 const originalLog = console.log;
 try {
-  if (spelling) {
+  if (spelling || nativeRuntime) {
+    const stem = spelling ? "spelling" : "native-runtime";
     const build = args => execFileSync(zig, args, {cwd:scratch, stdio:"inherit", windowsHide:true});
-    for (const [dll,names] of [
+    const libraries = [
       ["kernel32",["ExitProcess"]],
-      ["combase",["CoInitializeEx","CoCreateInstance","CoGetApartmentType","CoUninitialize","CoTaskMemFree"]],
-    ]) {
+      ...(spelling ? [["combase",["CoInitializeEx","CoCreateInstance","CoGetApartmentType","CoUninitialize","CoTaskMemFree"]]] : [
+        ["kernelbase", ["GetLogicalProcessorInformation","GetLastError","CreateMemoryResourceNotification","CloseHandle",
+          "AddVectoredExceptionHandler","RaiseException","RemoveVectoredExceptionHandler"]],
+        ["bcrypt", ["BCryptGenRandom","BCryptGetProperty"]],
+      ]),
+    ];
+    for (const [dll,names] of libraries) {
       await writeFile(fixture(dll+".def"),"LIBRARY "+dll+".dll\nEXPORTS\n"+names.join("\n")+"\n");
       build(["dlltool","-m","i386:x86-64","-d",dll+".def","-l",dll+".lib"]);
     }
     build(["cc","-target","x86_64-windows-gnu","-Os","-ffreestanding","-fno-stack-protector",
-      "-c",join(import.meta.dirname,"windows-host-spelling.c"),"-o","spelling.obj"]);
+      "-c",join(import.meta.dirname,"windows-host-"+stem+".c"),"-o",stem+".obj"]);
     build(["lld-link","/machine:x64","/subsystem:console","/nodefaultlib","/entry:start",
-      "spelling.obj","kernel32.lib","combase.lib","/out:spelling.exe"]);
+      stem+".obj",...libraries.map(([name]) => name+".lib"),"/out:"+stem+".exe"]);
   }
   if (!target) {
     await writeFile(fixture("kernel32.def"), "LIBRARY kernel32.dll\nEXPORTS\nExitProcess\nGetCurrentThread\nWaitForSingleObject\n");
