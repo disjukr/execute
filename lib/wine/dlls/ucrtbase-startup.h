@@ -8,6 +8,13 @@ static WCHAR **MSVCRT___wargv;
 static WCHAR **MSVCRT___winitenv;
 static WCHAR **MSVCRT__wenviron;
 static CRITICAL_SECTION startup_lock = {NULL, -1, 0, NULL, NULL, 0};
+WCHAR *MSVCRT__wcmdln;
+
+BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
+{
+    if (reason == DLL_PROCESS_ATTACH) MSVCRT__wcmdln = GetCommandLineW();
+    return TRUE;
+}
 
 #define lstrlenW wcslen
 #include "wine-ucrt-env-length.inc"
@@ -84,6 +91,24 @@ int CDECL _configure_wide_argv(int mode)
     MSVCRT___wargv = mode == unexpanded_arguments ? initial : NULL;
     LeaveCriticalSection(&startup_lock);
     return 0;
+}
+
+/* Wine msvcrt/data.c __wgetmainargs, using the same argument and
+ * environment storage as the guest UCRT startup entry points. */
+int CDECL __wgetmainargs(int *argc, WCHAR ***argv, WCHAR ***envp, int expand, int *new_mode)
+{
+    if (!argc || !argv || !envp) return EINVAL;
+    EnterCriticalSection(&startup_lock);
+    int err = _configure_wide_argv(expand ? 2 : 1);
+    if (!err) err = env_init(TRUE, FALSE);
+    if (!err) {
+        *argc = MSVCRT___argc;
+        *argv = MSVCRT___wargv;
+        *envp = MSVCRT__wenviron;
+        if (new_mode) _set_new_mode(*new_mode);
+    }
+    LeaveCriticalSection(&startup_lock);
+    return err;
 }
 
 /* Wine constructs unexpanded argv in msvcrt_init_args before its UCRT

@@ -81,7 +81,16 @@
     ["??0exception@@QEAA@XZ","ucrtbase.wine_legacy_exception_default_ctor"],
     ["wcscspn","ucrtbase.wcscspn"],
     ["atan2","ucrtbase.atan2"],
-    ["fmod","ucrtbase.fmod"]
+    ["fmod","ucrtbase.fmod"],
+    ["__setusermatherr","ucrtbase.__setusermatherr"],
+    ["__wgetmainargs","ucrtbase.__wgetmainargs"],
+    ["_wcmdln","ucrtbase._wcmdln"],
+    ["_fmode","ucrtbase._fmode"],
+    ["_commode","ucrtbase._commode"],
+    ["_exit","ucrtbase._exit"],
+    ["exit","ucrtbase.exit"],
+    ["_cexit","ucrtbase._cexit"],
+    ["__set_app_type","ucrtbase._set_app_type"]
   ],
   "kernel32": [
     ["CloseHandle","code"],

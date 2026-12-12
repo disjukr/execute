@@ -577,3 +577,7 @@ _o__wfopen_s=_wfopen_s @1490
 _o_iswupper=iswupper @1491
 _o_wmemmove_s=wmemmove_s @1492
 _wcstoui64 @1493
+__wgetmainargs @1494
+_wcmdln=MSVCRT__wcmdln @1495 DATA
+_fmode=MSVCRT__fmode @1496 DATA
+_commode=MSVCRT__commode @1497 DATA
