@@ -2,6 +2,17 @@
  * Unicode Edit for ordinary guest children. Use Wine's selection and limit
  * entry points and the desktop USER/GDI input, focus and paint paths.
  */
+/* Windows 10 edit messages missing from the bundled MinGW commctrl.h. */
+#ifndef EM_SETCARETINDEX
+#define EM_SETCARETINDEX  0x1511
+#define EM_GETCARETINDEX  0x1512
+#define EM_FILELINEFROMCHAR 0x1513
+#define EM_FILELINEINDEX  0x1514
+#define EM_FILELINELENGTH 0x1515
+#define EM_GETFILELINE    0x1516
+#define EM_GETFILELINECOUNT 0x1517
+#endif
+
 typedef struct compact_edit_state {
     HWND hwnd;
     DWORD style, ex_style;
@@ -178,13 +189,23 @@ static void edit_scroll_caret(EDITSTATE *es)
     else if (line-es->first_line>=visible) es->first_line=line-visible+1;
 }
 
+/* Compact Edit paints its own insertion point, so it must also deliver
+ * the location event normally emitted by the system caret. */
+static void edit_caret_changed(EDITSTATE *es, UINT previous)
+{
+    if (previous!=es->selection_end && GetFocus()==es->hwnd)
+        NotifyWinEvent(EVENT_OBJECT_LOCATIONCHANGE,es->hwnd,OBJID_CARET,CHILDID_SELF);
+}
+
 static void edit_select(EDITSTATE *es, UINT start, UINT end)
 {
+    UINT previous=es->selection_end;
     if (start==UINT_MAX) start=end=es->selection_end;
     es->selection_start=min(start,es->length);
     es->selection_end=min(end,es->length);
     edit_scroll_caret(es);
     InvalidateRect(es->hwnd,NULL,FALSE);
+    edit_caret_changed(es,previous);
 }
 
 static BOOL edit_replace(EDITSTATE *es, UINT first, UINT last, const WCHAR *text, UINT inserted,
@@ -220,11 +241,13 @@ static BOOL edit_replace(EDITSTATE *es, UINT first, UINT last, const WCHAR *text
         es->undo_last=first+inserted;
         es->undo_length=last-first;
     }
+    UINT previous=es->selection_end;
     es->modified=notify;
     es->selection_start=es->selection_end=notify ? first+inserted : 0;
     if (!notify) es->first_line=0;
     edit_scroll_caret(es);
     InvalidateRect(hwnd,NULL,FALSE);
+    edit_caret_changed(es,previous);
     if (notify) {
         edit_notify(hwnd,EN_UPDATE);
         if (edit_state(hwnd)==es) edit_notify(hwnd,EN_CHANGE);
@@ -500,6 +523,8 @@ static LRESULT CALLBACK production_edit_proc(HWND hwnd, UINT message, WPARAM wp,
         }
         return result;
     }
+    case EM_GETCARETINDEX: return es->selection_end;
+    case EM_SETCARETINDEX: edit_select(es,min(wp,es->length),min(wp,es->length)); return TRUE;
     case EM_GETSEL: return EDIT_EM_GetSel(es,(UINT *)wp,(UINT *)lp);
     case EM_SETSEL: edit_select(es,(UINT)wp,(UINT)lp); return 0;
     case EM_REPLACESEL:
@@ -517,19 +542,25 @@ static LRESULT CALLBACK production_edit_proc(HWND hwnd, UINT message, WPARAM wp,
     case EM_EMPTYUNDOBUFFER: edit_clear_undo(es); return 0;
     case EM_UNDO:
     case WM_UNDO: return edit_undo(es);
+    /* This control currently stores physical lines without soft wrapping. */
+    case EM_GETFILELINECOUNT:
     case EM_GETLINECOUNT: return es->style&ES_MULTILINE ? edit_index_line(es,es->length)+1 : 1;
+    case EM_FILELINEINDEX:
     case EM_LINEINDEX: {
         UINT line=(INT)wp<0 ? edit_index_line(es,es->selection_end) : (UINT)wp;
         UINT index=edit_line_index(es,line);
         return index==UINT_MAX ? -1 : (LRESULT)index;
     }
+    case EM_FILELINEFROMCHAR:
     case EM_LINEFROMCHAR:
         return edit_index_line(es,(INT)wp<0 ? min(es->selection_start,es->selection_end) : min(wp,es->length));
+    case EM_FILELINELENGTH:
     case EM_LINELENGTH: {
         UINT line=(INT)wp<0 ? edit_index_line(es,es->selection_end) : edit_index_line(es,min(wp,es->length));
         UINT start=edit_line_index(es,line);
         return edit_line_end(es,start)-start;
     }
+    case EM_GETFILELINE:
     case EM_GETLINE: {
         UINT start=edit_line_index(es,(UINT)wp);
         if (start==UINT_MAX || !lp) return 0;

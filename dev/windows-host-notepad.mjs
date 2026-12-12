@@ -56,8 +56,8 @@ export async function checkNotepad(path, { call, evaluate, url, poll }) {
     const menu = frame.querySelector("nav").getBoundingClientRect();
     const edit = window.notepadEditor.getBoundingClientRect();
     return caption.height > 0 && menu.height > 0 && menu.top >= caption.bottom &&
-      edit.top >= menu.bottom - 1 && document.elementFromPoint(caption.x+20,caption.y+10)
-        ?.closest(".execute-caption") !== null;
+      edit.top >= menu.bottom - 1 && !!document.elementFromPoint(caption.x+20,caption.y+10)
+        ?.closest(".execute-caption");
   })()`), "Notepad's editor must leave the title bar and menu visible");
   for (const type of ["mousePressed","mouseReleased"])
     await call("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point });
@@ -71,6 +71,22 @@ export async function checkNotepad(path, { call, evaluate, url, poll }) {
     return count;
   })()`);
   await sleep(750);
+  // The classic status bar can be turned off. When present, its text is
+  // localized, so compare the rendered glyphs instead of assuming English.
+  const statusInk = () => evaluate(`(() => {
+    const editor = window.notepadEditor;
+    const bar = [...editor.closest(".execute-window").querySelectorAll(".execute-child canvas")]
+      .find(c => c !== editor && c.width === editor.width && c.height <= 32 &&
+        c.getBoundingClientRect().height > 0);
+    if (!bar) return null;
+    const {data} = bar.getContext("2d").getImageData(0, 0, bar.width, bar.height);
+    let hash = 0;
+    for (let i=0; i<data.length; i+=4)
+      if (data[i]<120 && data[i+1]<120 && data[i+2]<120 && data[i+3]>150)
+        hash = (Math.imul(hash,31) + i) | 0;
+    return hash;
+  })()`);
+  const initialStatus = await statusInk();
   const before = await ink();
   assert.ok(before >= 0, "Editor closed before typing");
   const text = "execute42";
@@ -86,6 +102,14 @@ export async function checkNotepad(path, { call, evaluate, url, poll }) {
     const count = await ink();
     return count > before + 50 && count;
   });
+  if (initialStatus !== null) {
+    assert.notEqual(initialStatus, 0, "Notepad status bar has no text");
+    await poll("Notepad caret position update", async () => {
+      await reportExit();
+      const current = await statusInk();
+      return current && current !== initialStatus;
+    });
+  }
   console.log("Notepad editor accepted input", { path, text, before, after });
 }
 
