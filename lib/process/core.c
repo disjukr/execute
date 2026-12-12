@@ -106,6 +106,9 @@ EXPORT("bindNativeDxgkFeaturePC") void bind_native_dxgk_feature_pc(uint64_t pc)
     if (!native_dxgk_feature_pc) native_dxgk_feature_pc=pc;
 }
 
+__attribute__((import_module("browser"),import_name("processRequest")))
+extern unsigned process_request(unsigned op, unsigned handle, unsigned timeout, const void *path,
+                                const void *command, unsigned *values);
 #include "warp-kmt.h"
 
 EXPORT("bindNativeDxgkEnumAdaptersPC") void bind_native_dxgk_enum_adapters_pc(uint64_t pc)
@@ -474,9 +477,6 @@ WINE_IMPORT("WaitForSingleObjectEx") unsigned wait_single_ex(uint64_t,unsigned,u
 WINE_IMPORT("GetExitCodeProcess") int get_process_code(uint64_t,uint64_t);
 WINE_IMPORT("CloseHandle") int close_handle(uint64_t);
 WINE_IMPORT("RtlGetLastWin32Error") unsigned last_error(void);
-__attribute__((import_module("browser"),import_name("processRequest")))
-extern unsigned process_request(unsigned op, unsigned handle, unsigned timeout, const void *path,
-                                const void *command, unsigned *values);
 EXPORT("process_call") unsigned process_call(unsigned op, unsigned handle, unsigned timeout,
                                              uintptr_t path, uintptr_t command, uintptr_t result) {
     unsigned values[4] = {0};

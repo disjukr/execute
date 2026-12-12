@@ -10,12 +10,12 @@ enum warp_kmt_operation {
     WARP_CREATE_PAGING_QUEUE, WARP_DESTROY_PAGING_QUEUE,
     WARP_CREATE_ALLOCATION, WARP_LOCK_ALLOCATION, WARP_UNLOCK_ALLOCATION, WARP_DESTROY_ALLOCATION,
     WARP_CREATE_MONITORED_FENCE, WARP_DESTROY_MONITORED_FENCE, WARP_WAIT_FENCE, WARP_SIGNAL_FENCE,
-    WARP_SUBMIT_COMMAND,
+    WARP_SUBMIT_COMMAND, WARP_SHARE_OBJECTS, WARP_QUERY_NT_RESOURCE, WARP_OPEN_NT_RESOURCE,
     WARP_KMT_OPERATIONS
 };
 enum warp_kmt_kind {
     WARP_ADAPTER=1, WARP_DEVICE, WARP_CONTEXT, WARP_PAGING_QUEUE, WARP_FENCE, WARP_ALLOCATION,
-    WARP_MONITORED_FENCE, WARP_RESOURCE,
+    WARP_MONITORED_FENCE, WARP_RESOURCE, WARP_BACKING,
 };
 enum {
     WARP_INVALID_PARAMETER=0xc000000d, WARP_INVALID_HANDLE=0xc0000008,
@@ -30,7 +30,7 @@ static struct warp_kmt_handle {
     enum warp_kmt_kind kind;
     uintptr_t view_address,client_cookie;
     int32_t priority;
-    uint32_t allocation_bytes,locks;
+    uint32_t allocation_bytes,locks,backing;
     /* WARP's single-allocation NT resource owns its two private descriptors.
      * The caller's buffers are only valid for the duration of creation. */
     uint8_t runtime_data[104], allocation_data[96];
@@ -85,7 +85,7 @@ static void close_warp_kmt_handle(struct warp_kmt_handle *object)
             struct warp_kmt_handle *child=&warp_kmt_handles[i];
             if (child->id && child->parent==object->id) close_warp_kmt_handle(child);
         }
-    if (object->view_address) discard_guest_data_view(object->view_address);
+    if (object->view_address && !object->backing) discard_guest_data_view(object->view_address);
     object->id=0;
 }
 
@@ -257,6 +257,7 @@ static uint32_t query_warp_kmt_device_state(uint64_t address,uint32_t device)
 
 #include "warp-kmt-context.h"
 #include "warp-kmt-allocation.h"
+#include "warp-kmt-sharing.h"
 
 static uint32_t escape_warp_kmt_device(uint64_t address)
 {
@@ -305,6 +306,9 @@ static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
     if (op==WARP_CREATE_PAGING_QUEUE) return create_warp_paging_queue(address);
     if (op==WARP_CREATE_CONTEXT) return create_warp_context(address);
     if (op==WARP_CREATE_ALLOCATION) return create_warp_allocation(address);
+    if (op==WARP_SHARE_OBJECTS) return share_warp_resource(address);
+    if (op==WARP_QUERY_NT_RESOURCE || op==WARP_OPEN_NT_RESOURCE)
+        return access_warp_resource(address,op==WARP_OPEN_NT_RESOURCE);
     if (op==WARP_LOCK_ALLOCATION) return lock_warp_allocation(address);
     if (op==WARP_UNLOCK_ALLOCATION) return unlock_warp_allocation(address);
     if (op==WARP_DESTROY_ALLOCATION) return destroy_warp_allocation(address);
@@ -393,6 +397,8 @@ static uint32_t dispatch_warp_kmt(unsigned op,uint64_t address)
     if (op==WARP_SUBMIT_COMMAND) return submit_warp_command(address);
     begin_mapping();
     uint32_t status=dispatch_warp_kmt_locked(op,address);
+    if (op==WARP_DESTROY_ALLOCATION || op==WARP_DESTROY_DEVICE || op==WARP_CLOSE)
+        collect_warp_backings();
     end_mapping();
     return status;
 }
