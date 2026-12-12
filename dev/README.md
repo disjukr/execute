@@ -55,8 +55,16 @@ guest System32 launcher selects the installed Calculator package.
 `--calculator-model` continues into the package and checks all ten display
 values for 6 × 7 and 2 + 3. This builds a test-only COM module in a temporary
 copy of the runtime, using the standard view model interface from Calculator
-11.2607. It calls the model on the guest UI thread after launch dispatch.
-It does not check XAML painting, pointer input or keyboard routing.
+11.2607. After launch dispatch the probe activates a separate instance of
+the installed StandardCalculatorViewModel on the guest UI thread. It reads
+DisplayValue after each command. This test does not interact with the window's
+own model or check XAML painting, pointer input or keyboard routing.
+
+To reproduce the remaining rendering failure, launch System32 calc.exe
+without the model probe. On the tested Windows 11 build, DCompositionCreateSurfaceHandle
+reaches NtCreateCompositionSurfaceHandle after WARP resource configuration.
+The guest still needs composition surface handles and processing of nonempty
+DirectComposition command batches before the window can present its contents.
 
 Use `--spelling` to exercise the installed Windows spelling factory from
 a guest STA. The probe enumerates languages, checks language support and
