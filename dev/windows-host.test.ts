@@ -27,8 +27,10 @@ test("package runtime uses Wine's host without changing shared API-set values", 
   assert.deepEqual(guestApiSet(result), result);
 });
 
-test("the GDI initialization contract uses Wine's GDI32 host", () => {
-  const name = "ext-ms-win-gdi-internal-uap-init-l1-1-0";
+for (const [name,provider,guest] of [
+  ["ext-ms-win-gdi-internal-uap-init-l1-1-0","gdi32full.dll","gdi32.dll"],
+  ["ext-ms-win-shell32-shellfolders-l1-1-1","windows.storage.dll","shell32.dll"],
+]) test(`${name} uses ${guest} and preserves importer overrides`, () => {
   const original = Buffer.alloc(248);
   const put = (offset: number, ...fields: number[]) =>
     fields.forEach((field, i) => original.writeUInt32LE(field, offset + 4 * i));
@@ -37,15 +39,15 @@ test("the GDI initialization contract uses Wine's GDI32 host", () => {
   put(0, 6, original.length, 0, 1, 28, 52, 31);
   put(28, 0, 100, name.length * 2, hashLength * 2, 60, 2);
   put(52, hash, 0);
-  put(60, 0, 0, 0, 184, 26);
-  put(80, 0, 216, 14, 184, 26);
+  put(60, 0, 0, 0, 184, provider.length*2);
+  put(80, 0, 224, 14, 184, provider.length*2);
   original.write(name, 100, "utf16le");
-  original.write("gdi32full.dll", 184, "utf16le");
-  original.write("app.dll", 216, "utf16le");
+  original.write(provider, 184, "utf16le");
+  original.write("app.dll", 224, "utf16le");
   const result = guestApiSet(original);
   const values = result.readUInt32LE(44);
   const target = result.readUInt32LE(values + 12);
-  assert.equal(result.toString("utf16le", target, target + result.readUInt32LE(values + 16)), "gdi32.dll");
+  assert.equal(result.toString("utf16le", target, target + result.readUInt32LE(values + 16)), guest);
   assert.equal(result.readUInt32LE(values + 32), 184);
   assert.deepEqual(result.subarray(60, 248), original.subarray(60));
   assert.equal(original.readUInt32LE(44), 60);

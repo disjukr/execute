@@ -121,7 +121,7 @@ function windowsHelper(script: string, systemRoot: string) {
   };
 }
 
-// Use Wine's hosts for contracts backed by our KernelBase and GDI32.
+// Route contracts to their guest implementations in KernelBase, GDI32 and Shell32.
 // Preserve explicit DLL paths and importer-specific entries.
 export function guestApiSet(schema: Buffer) {
   let bytes = Buffer.from(prepareApiSetSchema(schema));
@@ -138,6 +138,8 @@ export function guestApiSet(schema: Buffer) {
       replacement = "kernelbase.dll";
     else if (contract === "ext-ms-win-gdi-internal-uap-init-l1-1-0" && provider === "gdi32full.dll")
       replacement = "gdi32.dll";
+    else if (/^ext-ms-win-shell32-shellfolders-l1-1-\d+$/.test(contract) && provider === "windows.storage.dll")
+      replacement = "shell32.dll";
     else continue;
     // Both the value table and the target string may be shared.
     const host = Buffer.from(replacement, "utf16le");

@@ -513,6 +513,10 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
      * the manifest classes in the package dependency graph. */
     if (runtime_name_is(classid,L"Windows.Foundation.Uri")) {
         resolved=snapshot ? L"C:\\Windows\\System32\\urlmon.dll" : L"urlmon.dll";
+    } else if (runtime_name_is(classid,L"Windows.Globalization.Spelling.Internal.Facility") ||
+               runtime_name_is(classid,L"Windows.Internal.Spelling.RoamingDictionary") ||
+               runtime_name_is(classid,L"Windows.Internal.Spelling.RoamingDictionaryManager")) {
+        resolved=L"C:\\Windows\\System32\\MsSpellCheckingFacility.dll";
     } else if (snapshot && runtime_name_is(classid,L"WindowsUdk.Foundation.Metadata.ApiInformation")) {
         resolved=L"C:\\Windows\\System32\\windowsudk.shellcommon.dll";
     } else if (snapshot && (runtime_name_is(classid,L"Windows.ApplicationModel.Resources.Core.ResourceManager") ||
