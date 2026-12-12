@@ -517,6 +517,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
         return IActivationFactory_QueryInterface(&language_factory.IActivationFactory_iface,iid,out);
     if (runtime_name_is(classid,api_information_name))
         return IActivationFactory_QueryInterface(&api_information_statics.IActivationFactory_iface,iid,out);
+    if (runtime_name_is(classid,dispatcher_queue_name))
+        return IActivationFactory_QueryInterface(&dispatcherqueue_statics.IActivationFactory_iface,iid,out);
     if (runtime_name_is(classid,core_window_name))
         return IActivationFactory_QueryInterface(&corewindow_statics.IActivationFactory_iface,iid,out);
     if (runtime_name_is(classid,design_mode_name))
@@ -553,7 +555,10 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
         resolved=L"C:\\Windows\\System32\\WinTypes.dll";
     } else if (snapshot && runtime_name_is(classid,L"Windows.System.MemoryManager")) {
         resolved=L"C:\\Windows\\System32\\rmclient.dll";
-    } else if (snapshot && prefix_length==ARRAYSIZE(xaml_prefix)-1 && class_length>prefix_length) {
+    } else if (snapshot && ((prefix_length==ARRAYSIZE(xaml_prefix)-1 && class_length>prefix_length) ||
+                            runtime_name_is(classid,L"Windows.UI.ColorHelper") ||
+                            runtime_name_is(classid,L"Windows.UI.Colors") ||
+                            runtime_name_is(classid,L"Windows.UI.Text.FontWeights"))) {
         resolved=L"C:\\Windows\\System32\\Windows.UI.Xaml.dll";
     } else if (runtime_name_is(classid,L"Windows.Foundation.Uri")) {
         resolved=snapshot ? L"C:\\Windows\\System32\\urlmon.dll" : L"urlmon.dll";
