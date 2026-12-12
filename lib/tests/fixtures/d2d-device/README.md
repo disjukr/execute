@@ -23,6 +23,11 @@ duplication. It also creates a software allocation with the WARP resource and
 NT security sharing flags. The probe checks distinct allocation and resource
 handles, the zeroed-allocation flag, and a zero share handle. It locks through
 the allocation handle, verifies that resource destruction is blocked while
-locked, then unlocks and destroys the resource. Both handles become invalid
-and the guest memory is released. This probe does not create a Direct2D render
-target.
+locked, and exports an NT handle after unlocking. The probe queries and opens
+the shared resource and checks its 104 bytes of runtime data and 96 bytes of
+allocation data. It opens the resource again after destroying the original,
+checks that the reopened allocation retains the bytes written through the
+original allocation, then closes the NT handle and verifies that further
+queries and opens fail. Destroying the final resource invalidates its
+allocation handle and releases the guest memory. This probe does not create a
+Direct2D render target.

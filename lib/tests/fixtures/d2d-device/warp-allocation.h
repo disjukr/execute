@@ -52,7 +52,7 @@ static void check_warp_allocation(HMODULE win32u,UINT device,UINT unrelated_hand
     if (destroy(&deleted) || destroy(&deleted)!=invalid_handle || lock(&locked)!=invalid_handle ||
         !VirtualQuery(locked.data,&view,sizeof(view)) || view.State!=MEM_FREE) ExitProcess(82);
 
-    static const BYTE runtime_data[104]={0};
+    static const BYTE runtime_data[104]={0x25,[103]=0x52};
     UINT shared_description[24]={3,32,32,1,65,32,1024,1,1,0,40,1,[22]=0x280080};
     info.handle=0;
     info.private_data=shared_description;
@@ -66,16 +66,103 @@ static void check_warp_allocation(HMODULE win32u,UINT device,UINT unrelated_hand
     locked.data=NULL;
     if (lock(&locked) || !locked.data || locked.gpu_address || locked.data[0] || locked.data[1023])
         ExitProcess(108);
+    locked.data[0]=0x39;
+    locked.data[1023]=0x93;
     deleted.resource=request.resource;
     deleted.allocations=NULL;
     deleted.count=0;
     deleted.flags=0;
     if (destroy(&deleted)!=invalid_parameter || unlock(&release)) ExitProcess(109);
 
+    LONG (WINAPI *share)(UINT,const UINT *,void *,DWORD,HANDLE *)=
+        (void *)require(win32u,"NtGdiDdDDIShareObjects");
+    kmt_operation query=require(win32u,"NtGdiDdDDIQueryResourceInfoFromNtHandle");
+    kmt_operation open=require(win32u,"NtGdiDdDDIOpenResourceFromNtHandle");
+    BOOL (WINAPI *close_handle)(HANDLE)=(void *)GetProcAddress(LoadLibraryW(L"kernel32.dll"),"CloseHandle");
+    HANDLE nt_handle=NULL;
+    if (!close_handle || share(1,&request.resource,NULL,GENERIC_ALL,&nt_handle) || !nt_handle)
+        ExitProcess(111);
+
+    struct {
+        UINT device;
+        HANDLE handle;
+        void *runtime_data;
+        UINT runtime_size,total_size,resource_size,count;
+    } queried={.device=device,.handle=nt_handle};
+    if (query(&queried) || queried.count!=1 || queried.resource_size ||
+        queried.runtime_size!=sizeof(runtime_data) || queried.total_size!=sizeof(shared_description))
+        ExitProcess(112);
+    BYTE runtime_copy[sizeof(runtime_data)]={0};
+    queried.runtime_data=runtime_copy;
+    if (query(&queried) || queried.runtime_size!=sizeof(runtime_data)) ExitProcess(113);
+    for (unsigned i=0;i<sizeof(runtime_data);++i)
+        if (runtime_copy[i]!=runtime_data[i]) ExitProcess(113);
+
+    struct {
+        UINT handle;
+        const void *private_data;
+        UINT private_size;
+        UINT64 gpu_address,reserved[6];
+    } opened_allocation={0};
+    UINT driver_copy[ARRAYSIZE(shared_description)]={0};
+    struct {
+        UINT device;
+        HANDLE handle;
+        UINT count;
+        void *allocations;
+        UINT runtime_size;
+        void *runtime_data;
+        UINT resource_size;
+        void *resource_data;
+        UINT total_size;
+        void *total_data;
+        UINT resource,mutex;
+        void *mutex_data;
+        UINT mutex_size,sync;
+    } opened={.device=device,.handle=nt_handle,.count=1,.allocations=&opened_allocation,
+              .runtime_size=sizeof(runtime_copy),.runtime_data=runtime_copy,
+              .total_size=sizeof(driver_copy),.total_data=driver_copy};
+    _Static_assert(sizeof(queried)==40 && sizeof(opened)==104 && sizeof(opened_allocation)==80,
+                   "AMD64 WARP NT resource descriptors");
+
+    for (unsigned attempt=0;attempt<2;++attempt) {
+        runtime_copy[0]=0;
+        driver_copy[0]=0;
+        opened.resource=opened_allocation.handle=0;
+        if (open(&opened) || !opened.resource || !opened_allocation.handle ||
+            opened.resource==request.resource || opened_allocation.handle==info.handle ||
+            opened.resource==opened_allocation.handle || opened.mutex || opened.sync ||
+            opened.total_size!=sizeof(driver_copy) || opened_allocation.private_data!=driver_copy ||
+            opened_allocation.private_size!=sizeof(driver_copy) || opened_allocation.gpu_address)
+            ExitProcess(114);
+        for (unsigned i=0;i<sizeof(runtime_data);++i)
+            if (runtime_copy[i]!=runtime_data[i]) ExitProcess(115);
+        for (unsigned i=0;i<ARRAYSIZE(driver_copy);++i)
+            if (driver_copy[i]!=shared_description[i]) ExitProcess(116);
+        deleted.resource=opened.resource;
+        if (!attempt) {
+            if (destroy(&deleted)) ExitProcess(117);
+            deleted.resource=request.resource;
+            locked.data=NULL;
+            if (destroy(&deleted) || destroy(&deleted)!=invalid_handle ||
+                lock(&locked)!=invalid_handle || locked.data || unlock(&release)!=invalid_handle)
+                ExitProcess(110);
+        }
+    }
+
+    locked.allocation=opened_allocation.handle;
+    release.allocations=&opened_allocation.handle;
+    if (lock(&locked) || !locked.data || locked.data[0]!=0x39 || locked.data[1023]!=0x93 ||
+        unlock(&release)) ExitProcess(118);
     const BYTE *shared_view=locked.data;
+    if (!close_handle(nt_handle) || query(&queried)!=invalid_handle ||
+        open(&opened)!=invalid_handle) ExitProcess(119);
+    locked.data=NULL;
+    if (lock(&locked) || !locked.data || locked.data[0]!=0x39 || locked.data[1023]!=0x93 ||
+        unlock(&release)) ExitProcess(121);
     locked.data=NULL;
     if (destroy(&deleted) || destroy(&deleted)!=invalid_handle ||
         lock(&locked)!=invalid_handle || locked.data || unlock(&release)!=invalid_handle ||
         !VirtualQuery(shared_view,&view,sizeof(view)) || view.State!=MEM_FREE)
-        ExitProcess(110);
+        ExitProcess(120);
 }
