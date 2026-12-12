@@ -1,5 +1,13 @@
 LIBRARY coremessaging.dll
 EXPORTS
+CoreUICallComputeMaximumMessageSize=CoreMessagingXP.CoreUICallComputeMaximumMessageSize @1
+CoreUICallCreateConversationHost=CoreMessagingXP.CoreUICallCreateConversationHost @2
+CoreUICallCreateEndpointHost=CoreMessagingXP.CoreUICallCreateEndpointHost @3
+CoreUICallCreateEndpointHostWithSendPriority=CoreMessagingXP.CoreUICallCreateEndpointHostWithSendPriority @4
+CoreUICallGetAddressOfParameterInBuffer=CoreMessagingXP.CoreUICallGetAddressOfParameterInBuffer @5
+CoreUICallReceive=CoreMessagingXP.CoreUICallReceive @6
+CoreUICallSend=CoreMessagingXP.CoreUICallSend @7
+CoreUICallSendVaList=CoreMessagingXP.CoreUICallSendVaList @8
 CoreUICreate @11
 CoreUICreateEx @13
 CoreUIOpenExisting @15
