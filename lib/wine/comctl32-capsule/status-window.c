@@ -1,18 +1,61 @@
 #include <windows.h>
 #include <commctrl.h>
 
+enum { STATUS_HEIGHT = 22, STATUS_TOP = 2, STATUS_GAP = 2, STATUS_GRIP = 18 };
+
 struct status_window {
     UINT count;
     BOOL simple;
     BOOL positioning;
     INT parent_width, parent_height;
     HFONT font;
+    HFONT default_font;
+    HANDLE registration;
     INT edges[256];
     WCHAR *text[257];
     UINT type[257];
 };
 
 static const WCHAR state_property[] = L"ExecuteStatusWindow";
+
+/* The stock System font is only a logical descriptor in compact GDI. Use
+ * the same embedded face as the edit control when no usable font was set. */
+static HGDIOBJ select_status_font(HDC dc, struct status_window *state)
+{
+    if (state->font) {
+        HGDIOBJ old = SelectObject(dc, state->font);
+        if (old && old != HGDI_ERROR) {
+            TEXTMETRICW metrics;
+            if (GetTextMetricsW(dc, &metrics)) return old;
+            SelectObject(dc, old);
+        }
+    }
+    if (!state->default_font) {
+        HMODULE user = GetModuleHandleW(L"user32.dll");
+        HRSRC resource = FindResourceW(user, MAKEINTRESOURCEW(17201), MAKEINTRESOURCEW(10));
+        DWORD installed = 0;
+        if (resource && !state->registration)
+            state->registration = AddFontMemResourceEx(LockResource(LoadResource(user, resource)),
+                                                       SizeofResource(user, resource), NULL, &installed);
+        LOGFONTW request = {.lfHeight = -12, .lfWeight = FW_NORMAL,
+                            .lfCharSet = DEFAULT_CHARSET, .lfFaceName = L"Tahoma"};
+        state->default_font = CreateFontIndirectW(&request);
+    }
+    return state->default_font ? SelectObject(dc, state->default_font) : NULL;
+}
+
+static BOOL part_rect(HWND window, struct status_window *state, UINT index, RECT *rect)
+{
+    if (!rect || (index >= state->count && index != 256) || !GetClientRect(window, rect)) return FALSE;
+    rect->top = STATUS_TOP;
+    if (index && index != 256) {
+        INT previous = state->edges[index - 1];
+        rect->left = previous < 0 || previous >= rect->right ? rect->right : previous + STATUS_GAP;
+    }
+    if (index != 256 && state->edges[index] != -1) rect->right = state->edges[index];
+    else if (GetWindowLongPtrW(window, GWL_STYLE) & SBARS_SIZEGRIP) rect->right -= STATUS_GRIP;
+    return TRUE;
+}
 
 static BOOL set_text(struct status_window *state, UINT part, UINT type, const WCHAR *text)
 {
@@ -44,8 +87,8 @@ static void dock_status(HWND window, struct status_window *state)
     if (state->positioning || !GetClientRect(GetParent(window), &parent)) return;
     if (parent.right == state->parent_width && parent.bottom == state->parent_height) return;
     state->positioning = TRUE;
-    if (SetWindowPos(window, NULL, 0, parent.bottom > 20 ? parent.bottom - 20 : 0,
-                     parent.right, 20, SWP_NOACTIVATE | SWP_NOZORDER)) {
+    if (SetWindowPos(window, NULL, 0, parent.bottom > STATUS_HEIGHT ? parent.bottom - STATUS_HEIGHT : 0,
+                     parent.right, STATUS_HEIGHT, SWP_NOACTIVATE | SWP_NOZORDER)) {
         state->parent_width = parent.right;
         state->parent_height = parent.bottom;
     }
@@ -80,6 +123,8 @@ static LRESULT CALLBACK status_proc(HWND window, UINT message, WPARAM wparam, LP
     switch (message) {
     case WM_NCDESTROY:
         RemovePropW(window, state_property);
+        if (state->default_font) DeleteObject(state->default_font);
+        if (state->registration) RemoveFontMemResourceEx(state->registration);
         for (UINT i = 0; i <= 256; ++i) set_text(state, i, 0, NULL);
         HeapFree(GetProcessHeap(), 0, state);
         break;
@@ -125,6 +170,14 @@ static LRESULT CALLBACK status_proc(HWND window, UINT message, WPARAM wparam, LP
         }
         return MAKELRESULT(length, state->type[part]);
     }
+    case SB_GETBORDERS:
+        if (!lparam) return FALSE;
+        ((INT *)lparam)[0] = 0;
+        ((INT *)lparam)[1] = STATUS_TOP;
+        ((INT *)lparam)[2] = STATUS_GAP;
+        return TRUE;
+    case SB_GETRECT:
+        return part_rect(window, state, part, (RECT *)lparam);
     case SB_SETPARTS:
         if (!wparam || wparam > 255 || !lparam) return FALSE;
         for (UINT i = wparam; i < state->count; ++i) set_text(state, i, 0, NULL);
@@ -148,18 +201,39 @@ static LRESULT CALLBACK status_proc(HWND window, UINT message, WPARAM wparam, LP
         if (!dc) return 0;
         RECT client;
         if (GetClientRect(window, &client)) {
-            HGDIOBJ old_font = state->font ? SelectObject(dc, state->font) : NULL;
-            FillRect(dc, &client, GetSysColorBrush(COLOR_BTNFACE));
-            INT left = 0;
+            HGDIOBJ old_font = select_status_font(dc, state);
+            INT old_mode = SetBkMode(dc, TRANSPARENT);
+            HBRUSH face = CreateSolidBrush(RGB(240,240,240));
+            HBRUSH line = CreateSolidBrush(RGB(215,215,215));
+            FillRect(dc, &client, face ? face : GetSysColorBrush(COLOR_BTNFACE));
             for (UINT i = 0; i < (state->simple ? 1 : state->count); ++i) {
-                INT right = state->simple || state->edges[i] == -1 ? client.right : state->edges[i];
                 UINT index = state->simple ? 256 : i;
-                RECT bounds = {left + 3, client.top, right - 3, client.bottom};
+                RECT bounds;
+                if (!part_rect(window, state, index, &bounds)) continue;
+                if (line && i && bounds.left > 0 && bounds.left < client.right &&
+                    !(state->type[index] & SBT_NOBORDERS)) {
+                    RECT edge = {bounds.left - 1, bounds.top, bounds.left, bounds.bottom};
+                    FillRect(dc, &edge, line);
+                }
+                if (bounds.right <= bounds.left || bounds.left >= client.right) continue;
+                bounds.left += 3;
+                bounds.right -= 3;
                 if (bounds.right > bounds.left && state->text[index])
                     DrawTextW(dc, state->text[index], -1, &bounds,
-                              DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
-                left = right;
+                              DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
             }
+            if (line && (GetWindowLongPtrW(window, GWL_STYLE) & SBARS_SIZEGRIP)) {
+                for (INT row = 0; row < 3; ++row) {
+                    for (INT col = 0; col < 3 - row; ++col) {
+                        INT x = client.right - 5 - col * 4, y = client.bottom - 5 - row * 4;
+                        RECT dot = {x, y, x + 2, y + 2};
+                        FillRect(dc, &dot, line);
+                    }
+                }
+            }
+            if (line) DeleteObject(line);
+            if (face) DeleteObject(face);
+            if (old_mode) SetBkMode(dc, old_mode);
             if (old_font && old_font != HGDI_ERROR) SelectObject(dc, old_font);
         }
         EndPaint(window, &paint);

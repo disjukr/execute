@@ -13,7 +13,7 @@ void WINAPI start(void)
     CHECK(status, 12);
     CHECK(GetParent(status)==parent, 13);
     RECT rect;
-    CHECK(GetClientRect(status,&rect) && rect.right==480 && rect.bottom==20, 14);
+    CHECK(GetClientRect(status,&rect) && rect.right==480 && rect.bottom==22, 14);
     WCHAR scratch[32];
     CHECK(SendMessageW(status,SB_GETTEXTW,0,(LPARAM)scratch)==5 && scratch[0]=='R', 15);
     INT edges[]={60,-1}, output[2]={0};
@@ -21,6 +21,12 @@ void WINAPI start(void)
     CHECK(SendMessageW(status,SB_GETPARTS,2,(LPARAM)output)==2 && output[0]==60 && output[1]==-1, 17);
     CHECK(SendMessageW(status,SB_SETTEXTW,1,(LPARAM)L"UTF \x03b1"), 18);
     CHECK(SendMessageW(status,SB_GETTEXTW,1,(LPARAM)scratch)==5 && scratch[4]==0x03b1, 19);
+    INT borders[3];
+    CHECK(SendMessageW(status,SB_GETBORDERS,0,(LPARAM)borders) &&
+          !borders[0] && borders[1]==2 && borders[2]==2, 50);
+    CHECK(SendMessageW(status,SB_GETRECT,1,(LPARAM)&rect) &&
+          rect.left==62 && rect.top==2 && rect.right==480 && rect.bottom==22, 51);
+    CHECK(!SendMessageW(status,SB_GETRECT,2,(LPARAM)&rect), 52);
 
     HICON icon=LoadImageW(GetModuleHandleW(NULL),MAKEINTRESOURCEW(101),IMAGE_ICON,16,16,0);
     CHECK(icon, 30);
