@@ -116,7 +116,11 @@
     ["wcsrchr","ucrtbase.wcsrchr"],
     ["wcsstr","ucrtbase.wcsstr"],
     ["wcstok_s","ucrtbase.wcstok_s"],
-    ["wcstoul","ucrtbase.wcstoul"]
+    ["wcstoul","ucrtbase.wcstoul"],
+    ["_wcslwr_s","ucrtbase._wcslwr_s"],
+    ["iswascii","ucrtbase.iswascii"],
+    ["iswcntrl","ucrtbase.iswcntrl"],
+    ["iswpunct","ucrtbase.iswpunct"]
   ],
   "kernel32": [
     ["CloseHandle","code"],

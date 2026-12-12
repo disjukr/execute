@@ -585,3 +585,7 @@ mbstowcs_s=_mbstowcs_s @1498
 _o_lroundf=lroundf @1499
 _o_fmodf=fmodf @1500
 _o_wcstoull=_wcstoui64 @1501
+_wcslwr_s @1502
+iswascii @1503
+iswcntrl @1504
+iswpunct @1505

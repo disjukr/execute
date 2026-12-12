@@ -16,6 +16,13 @@ typedef struct {
 #undef isdigit
 #undef isspace
 #undef isxdigit
+#undef iswascii
+#undef iswcntrl
+#undef iswpunct
+#undef _iswcntrl_l
+#undef _iswpunct_l
+#define _iswcntrl_l crt_iswcntrl_l
+#define _iswpunct_l crt_iswpunct_l
 #undef iswctype
 #undef iswupper
 #undef iswdigit

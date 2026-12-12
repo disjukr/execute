@@ -9,9 +9,12 @@
 #include <errno.h>
 #undef iswalnum
 #undef iswxdigit
+#undef iswascii
+#undef iswcntrl
+#undef iswpunct
 #undef toupper
 #define CHECK(x, n) do { if (!(x)) ExitProcess(n); } while (0)
-__declspec(dllimport) int __cdecl isalnum(int),isupper(int),islower(int),iswalnum(WCHAR),iswxdigit(WCHAR);
+__declspec(dllimport) int __cdecl isalnum(int),isupper(int),islower(int),iswalnum(WCHAR),iswxdigit(WCHAR),iswascii(WCHAR),iswcntrl(WCHAR),iswpunct(WCHAR);
 __declspec(dllimport) char *__cdecl setlocale(int,const char *);
 __declspec(dllimport) int __cdecl ___mb_cur_max_func(void),___lc_collate_cp_func(void);
 __declspec(dllimport) const WORD *__cdecl __pctype_func(void);
@@ -346,6 +349,9 @@ void WINAPI start(void)
     check_dxgi_crt();
     CHECK(isalnum('a') && isalnum('7') && !isalnum('.') && !isalnum(0xe9),10);
     CHECK(isupper('A') && !isupper('a') && islower('a') && !islower('A'),11);
+    WCHAR lower_test[]=L"Ab!";
+    CHECK(!_wcslwr_s(lower_test,4) && lower_test[0]=='a' && lower_test[2]=='!',12);
+    CHECK(iswascii(127) && !iswascii(128) && iswcntrl(9) && !iswcntrl('a') && iswpunct('!') && !iswpunct('9'),12);
     CHECK(iswalnum(0xe9) && iswxdigit('B') && !iswxdigit('Y'),12);
     CHECK(setlocale(0,NULL)[0]=='C' && setlocale(0,"C")[0]=='C' && !setlocale(0,"fr-FR"),13);
     _lock_locales();
