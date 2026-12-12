@@ -206,6 +206,13 @@ void start(void)
     if (find_family(graph[1].packageFamilyName,PACKAGE_FILTER_HEAD,&matches,&found,&chars,path,NULL) ||
         matches || chars || staged(graph[0].packageFullName,&chars,NULL)!=ERROR_INSUFFICIENT_BUFFER ||
         chars>MAX_PATH || staged(graph[0].packageFullName,&chars,path) || !equal(path,graph[0].path)) ExitProcess(30);
+    LONG (WINAPI *current_path2)(UINT32,UINT32 *,WCHAR *)=(void *)GetProcAddress(base,"GetCurrentPackagePath2");
+    length=0;
+    if (!current_path2 || current_path2(0,&length,NULL)!=ERROR_INSUFFICIENT_BUFFER ||
+        length>MAX_PATH || current_path2(2,&length,path) || !equal(path,graph[0].path) ||
+        current_path2(1,&length,path)!=15707 || current_path2(5,&length,path)!=ERROR_NOT_FOUND ||
+        current_path2(6,&length,path)!=ERROR_INVALID_PARAMETER) ExitProcess(67);
+
     BOOL enabled=TRUE;
     length=0;
     if (!path2 || !redirect || path2(graph[0].packageFullName,0,&length,NULL)!=ERROR_INSUFFICIENT_BUFFER ||

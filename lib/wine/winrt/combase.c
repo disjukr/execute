@@ -566,6 +566,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
         resolved=L"C:\\Windows\\System32\\WinTypes.dll";
     } else if (snapshot && runtime_name_is(classid,L"Windows.UI.ViewManagement.ApplicationView")) {
         resolved=L"C:\\Windows\\System32\\twinapi.appcore.dll";
+    } else if (snapshot && runtime_name_is(classid,L"Windows.ApplicationModel.Package")) {
+        resolved=L"C:\\Windows\\System32\\Windows.ApplicationModel.dll";
     } else if (snapshot && runtime_name_is(classid,L"Windows.Management.Policies.NamedPolicy")) {
         resolved=L"C:\\Windows\\System32\\Windows.Management.Workplace.dll";
     } else if (snapshot && runtime_name_is(classid,L"Windows.Globalization.Fonts.LanguageFontGroup")) {

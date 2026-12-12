@@ -864,6 +864,16 @@ LONG WINAPI GetCurrentPackagePath(UINT32 *length,WCHAR *output)
 #ifndef APPMODEL_ERROR_NO_MUTABLE_DIRECTORY
 #define APPMODEL_ERROR_NO_MUTABLE_DIRECTORY 15707L
 #endif
+LONG WINAPI GetCurrentPackagePath2(UINT32 type,UINT32 *length,WCHAR *output)
+{
+    if (!length || (*length && !output) || type>5) return ERROR_INVALID_PARAMETER;
+    if (type==0 || type==2) return GetCurrentPackagePath(length,output);
+    UINT32 required=0;
+    LONG status=GetCurrentPackagePath(&required,NULL);
+    if (status!=ERROR_INSUFFICIENT_BUFFER) return status;
+    return type==1 ? APPMODEL_ERROR_NO_MUTABLE_DIRECTORY : ERROR_NOT_FOUND;
+}
+
 LONG WINAPI GetPackagePathByFullName2(PCWSTR full_name,UINT32 type,UINT32 *length,WCHAR *output)
 {
     if (!length || (*length && !output) || type>5) return ERROR_INVALID_PARAMETER;

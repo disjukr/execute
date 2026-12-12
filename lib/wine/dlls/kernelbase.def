@@ -615,3 +615,4 @@ UrlCombineW=shlwapi.UrlCombineW @681
 ParseURLW=shlwapi.ParseURLW @682
 RtlLoadString @683
 RegQueryMultipleValuesW @684
+GetCurrentPackagePath2 @685
