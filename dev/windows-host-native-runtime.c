@@ -215,6 +215,15 @@ void start(void) {
     IGlobalInterfaceTable *git=NULL;
     if (FAILED(CoCreateInstance(&table,NULL,CLSCTX_INPROC_SERVER,&iid,(void **)&git)) || !git)
         ExitProcess(12);
+    DWORD token=0;
+    IGlobalInterfaceTable *roundtrip=NULL;
+    if (IGlobalInterfaceTable_RegisterInterfaceInGlobal(git,(IUnknown *)git,&iid,&token)!=S_OK ||
+        IGlobalInterfaceTable_GetInterfaceFromGlobal(git,token,&iid,(void **)&roundtrip)!=S_OK ||
+        roundtrip!=git) ExitProcess(61);
+    IGlobalInterfaceTable_Release(roundtrip);
+    if (IGlobalInterfaceTable_RevokeInterfaceFromGlobal(git,token)!=S_OK ||
+        IGlobalInterfaceTable_GetInterfaceFromGlobal(git,token,&iid,(void **)&roundtrip)!=E_INVALIDARG)
+        ExitProcess(62);
     IGlobalInterfaceTable_Release(git);
     HSTRING name=NULL;
     if (FAILED(WindowsCreateString(L"Test.Factory",12,&name))) ExitProcess(13);
