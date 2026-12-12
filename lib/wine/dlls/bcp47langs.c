@@ -176,6 +176,36 @@ HRESULT WINAPI Bcp47IsWellFormed(HSTRING tag,BOOL *out)
     return S_OK;
 }
 
+HRESULT WINAPI Bcp47GetExtensionSubstring(HSTRING tag,WCHAR key,HSTRING *out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    UINT32 length;
+    const WCHAR *s=WindowsGetStringRawBuffer(tag,&length),*script=NULL;
+    if (!tag_parts(s,length,&script)) return E_INVALIDARG;
+    key=language_lower(key);
+    UINT32 start=0,end=length;
+    for (UINT32 i=0;i<length;) {
+        UINT32 first=i;
+        while (i<length && s[i]!='-') ++i;
+        if (i-first==1) {
+            if (start) {end=first-1;break;}
+            WCHAR singleton=language_lower(s[first]);
+            if (singleton==key) start=i+1;
+            /* Private-use subtags can contain one-character components. */
+            if (singleton=='x') break;
+        }
+        if (i<length) ++i;
+    }
+    if (!start) return S_OK;
+    WCHAR *part=HeapAlloc(GetProcessHeap(),0,(SIZE_T)(end-start)*sizeof(WCHAR));
+    if (!part) return E_OUTOFMEMORY;
+    for (UINT32 i=start;i<end;++i) part[i-start]=language_lower(s[i]);
+    HRESULT hr=WindowsCreateString(part,end-start,out);
+    HeapFree(GetProcessHeap(),0,part);
+    return hr;
+}
+
 HRESULT WINAPI Bcp47GetIsoScriptCode(HSTRING tag,HSTRING *out)
 {
     if (!out) return E_POINTER;

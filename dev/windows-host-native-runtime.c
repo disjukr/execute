@@ -6,6 +6,7 @@
 #include <shobjidl.h>
 #include <urlmon.h>
 
+__declspec(dllimport) HRESULT WINAPI Bcp47GetExtensionSubstring(HSTRING,WCHAR,HSTRING *);
 __declspec(dllimport) HRESULT WINAPI Bcp47IsWellFormed(HSTRING,BOOL *);
 __declspec(dllimport) HRESULT WINAPI Bcp47GetIsoScriptCode(HSTRING,HSTRING *);
 
@@ -45,6 +46,19 @@ static void check_language_tags(void)
     UINT32 length=0;
     const WCHAR *text=WindowsGetStringRawBuffer(script,&length);
     if (length!=4 || text[0]!='H' || text[1]!='a' || text[2]!='n' || text[3]!='t') ExitProcess(22);
+    WindowsDeleteString(script);
+    if (Bcp47GetExtensionSubstring(tag,'u',&script)!=S_OK || script) ExitProcess(82);
+    WindowsDeleteString(tag);
+    const WCHAR extended[]=L"ko-KR-U-NU-Kore-x-a-b";
+    if (FAILED(WindowsCreateString(extended,ARRAYSIZE(extended)-1,&tag)) ||
+        Bcp47GetExtensionSubstring(tag,'U',&script)!=S_OK) ExitProcess(83);
+    text=WindowsGetStringRawBuffer(script,&length);
+    if (length!=7) ExitProcess(84);
+    for (UINT32 i=0;i<length;++i) if (text[i]!=L"nu-kore"[i]) ExitProcess(84);
+    WindowsDeleteString(script);
+    if (Bcp47GetExtensionSubstring(tag,'x',&script)!=S_OK) ExitProcess(85);
+    text=WindowsGetStringRawBuffer(script,&length);
+    if (length!=3 || text[0]!='a' || text[1]!='-' || text[2]!='b') ExitProcess(85);
     WindowsDeleteString(script);
     WindowsDeleteString(tag);
     if (FAILED(WindowsCreateString(L"en--US",6,&tag)) ||

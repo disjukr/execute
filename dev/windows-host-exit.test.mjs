@@ -53,7 +53,7 @@ try {
         ["oleaut32",["SysFreeString"]],
         ["shell32",["SHCreateItemFromParsingName","CreateStorageItemFromShellItem_FullTrustCaller_ForPackage"]],
         ["bcrypt", ["BCryptGenRandom","BCryptGetProperty"]],
-        ["bcp47langs", ["Bcp47IsWellFormed","Bcp47GetIsoScriptCode"]],
+        ["bcp47langs", ["Bcp47IsWellFormed","Bcp47GetIsoScriptCode","Bcp47GetExtensionSubstring"]],
         ["combase", ["CreateStreamOnHGlobal","CoGetMarshalSizeMax","CoMarshalInterface","CoUnmarshalInterface","CoReleaseMarshalData",
           "RoInitialize","RoUninitialize","CoRegisterInitializeSpy","CoRevokeInitializeSpy","RoGetApartmentIdentifier","CoCreateInstance",
           "WindowsCreateString","WindowsDeleteString","WindowsGetStringRawBuffer","RoRegisterActivationFactories","RoGetActivationFactory",
