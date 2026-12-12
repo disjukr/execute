@@ -640,3 +640,8 @@ ExecuteRtlIsDosDeviceNameU @706
 ExecuteRtlQueryThreadPlaceholderCompatibilityMode @707
 ExecuteRtlSetThreadPlaceholderCompatibilityMode @708
 GetIntegratedDisplaySize @709
+ExecuteTpAllocPool @710
+ExecuteTpAllocWork @711
+ExecuteTpAllocWait @712
+ExecuteTpAllocTimer @713
+ExecuteTpSetPoolThreadBasePriority @714

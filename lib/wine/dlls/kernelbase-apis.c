@@ -938,6 +938,44 @@ void *WINAPI VirtualAllocFromApp(void *addr, SIZE_T size, DWORD type, DWORD prot
     return VirtualAlloc(addr,size,type,protect);
 }
 
+/* The guest scheduler backs both layers. NT callers receive NTSTATUS and
+ * keep their thread last-error value across the Win32 allocation adapters. */
+static NTSTATUS threadpool_allocation_status(void *object,DWORD previous)
+{
+    DWORD error=GetLastError();
+    SetLastError(previous);
+    if (object) return STATUS_SUCCESS;
+    if (error==ERROR_INVALID_PARAMETER) return STATUS_INVALID_PARAMETER;
+    if (error==ERROR_NOT_SUPPORTED) return STATUS_NOT_SUPPORTED;
+    return STATUS_NO_MEMORY;
+}
+NTSTATUS WINAPI ExecuteTpAllocPool(TP_POOL **out,void *reserved)
+{
+    if (!out) return STATUS_INVALID_PARAMETER;
+    DWORD previous=GetLastError();
+    *out=CreateThreadpool(reserved);
+    return threadpool_allocation_status(*out,previous);
+}
+#define GUEST_TP_ALLOC(name,type) \
+NTSTATUS WINAPI ExecuteTpAlloc##name(TP_##type **out,PTP_##type##_CALLBACK callback, \
+                                     void *context,TP_CALLBACK_ENVIRON *environment) \
+{ \
+    if (!out) return STATUS_INVALID_PARAMETER; \
+    DWORD previous=GetLastError(); \
+    *out=CreateThreadpool##name(callback,context,environment); \
+    return threadpool_allocation_status(*out,previous); \
+}
+GUEST_TP_ALLOC(Work,WORK)
+GUEST_TP_ALLOC(Wait,WAIT)
+GUEST_TP_ALLOC(Timer,TIMER)
+#undef GUEST_TP_ALLOC
+
+NTSTATUS WINAPI ExecuteTpSetPoolThreadBasePriority(TP_POOL *pool,LONG priority)
+{
+    /* The browser worker scheduler has no native thread priority control. */
+    return priority==0 ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+}
+
 /* A browser viewport has no integrated panel or physical diagonal. */
 HRESULT WINAPI GetIntegratedDisplaySize(double *inches)
 {

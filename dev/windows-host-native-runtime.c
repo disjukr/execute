@@ -39,6 +39,29 @@ static void CALLBACK signal_wait(void *context, BOOLEAN timed_out)
     if (!timed_out) SetEvent((HANDLE)context);
 }
 
+__declspec(dllimport) LONG WINAPI TpAllocWork(PTP_WORK *,PTP_WORK_CALLBACK,void *,PTP_CALLBACK_ENVIRON);
+__declspec(dllimport) void WINAPI TpPostWork(PTP_WORK);
+__declspec(dllimport) void WINAPI TpWaitForWork(PTP_WORK,BOOL);
+__declspec(dllimport) void WINAPI TpReleaseWork(PTP_WORK);
+
+static void CALLBACK native_work(PTP_CALLBACK_INSTANCE instance,void *context,PTP_WORK work)
+{
+    SetEvent((HANDLE)context);
+}
+
+static void check_native_work(void)
+{
+    HANDLE done=CreateEventW(NULL,FALSE,FALSE,NULL);
+    PTP_WORK work=NULL;
+    if (!done || TpAllocWork(&work,native_work,done,NULL)!=0 || !work) ExitProcess(63);
+    TpPostWork(work);
+    if (WaitForSingleObject(done,5000)!=WAIT_OBJECT_0) ExitProcess(64);
+    TpWaitForWork(work,FALSE);
+    TpReleaseWork(work);
+    CloseHandle(done);
+    if ((DWORD)TpAllocWork(&work,NULL,NULL,NULL)!=0xc000000d || work) ExitProcess(65);
+}
+
 static int requested;
 static HRESULT WINAPI requested_factory(HSTRING name,IActivationFactory **out)
 {
@@ -236,6 +259,7 @@ void start(void) {
     if (SUCCEEDED(RoGetActivationFactory(name,&iid,&object)) || requested!=1) ExitProcess(16);
     WindowsDeleteString(name);
     check_language_tags();
+    check_native_work();
     check_resource_uri();
     check_storage_folder();
     RoUninitialize();
