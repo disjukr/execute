@@ -126,6 +126,7 @@ static void notify_wait_packets(struct object *);
 struct guest_process {
     struct process process;
     uint64_t retired_user_time;
+    uint64_t warp_resource_owner;
 };
 #include "wine-server.inc"
 
@@ -137,6 +138,7 @@ static unsigned result[9];
 #include "gui.c"
 EXPORT("result") unsigned *get_result(void) { return result; }
 #include "wait-packet.h"
+#include "warp-resource.h"
 
 static WCHAR process_image_name_buffer[32767];
 EXPORT("processImageNameBuffer") WCHAR *get_process_image_name_buffer(void)
@@ -828,6 +830,13 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         result[0]=alloc_handle_entry(p,entry->ptr,entry->access&~RESERVED_ALL,timeout);
         return get_error();
     }
+    case RPC_WARP_SHARE_RESOURCE:
+        return share_warp_resource((struct guest_process *)p,handle,timeout);
+    case RPC_WARP_QUERY_RESOURCE:
+        return query_warp_resource((struct guest_process *)p,handle);
+    case RPC_WARP_RESOURCE_LIVE:
+        result[0]=warp_resource_live((struct guest_process *)p,handle);
+        return STATUS_SUCCESS;
     case RPC_DCOMP_QUERY_SHARED:
     case RPC_DCOMP_DUP_SHARED: {
         struct object *obj=get_handle_obj(p,handle,0,NULL);
@@ -859,7 +868,7 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
             obj->ops==&base_directory_ops || obj->ops==&mutex_ops || obj->ops==&semaphore_ops ||
             obj->ops==&composition_ops || obj->ops==&completion_ops || obj->ops==&completion_reserve_ops ||
             obj->ops==&wait_packet_ops || obj->ops==&alpc_port_ops || obj->ops==&timer_ops ||
-            obj->ops==&power_request_ops;
+            obj->ops==&power_request_ops || obj->ops==&warp_resource_ops;
         release_object(obj);
         if (!accepted) return STATUS_INVALID_HANDLE;
         req_close_handle(&(struct close_handle_request){.handle=handle},NULL);
