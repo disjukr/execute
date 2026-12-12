@@ -93,6 +93,7 @@ static bool window_input_enabled(const struct window *w)
 }
 
 #include "gui-scrollbar.h"
+#include "gui-paint.h"
 
 static void release_display_window(struct window *w)
 {

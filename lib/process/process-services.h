@@ -216,6 +216,7 @@ enum window_service {
     GUI_WRITE_WINDOW_STYLE = 180,
     GUI_THREAD_DESKTOP = 181,
     GUI_CARET = 182,
+    GUI_UPDATE_RECT = 184,
     GUI_FILE_RANGE_LOCK = 183,
     GUI_OPEN_VISIBLE_CHILD_FIXTURE = 89,
     GUI_UPDOWN_FIXTURE_SEND = 90,
@@ -275,6 +276,18 @@ enum guest_win_event_action {
 enum guest_invalidate_flags {
     GUEST_INVALIDATE_CREATED = 1,
     GUEST_INVALIDATE_ERASE = 2
+};
+enum guest_update_rect {
+    UPDATE_RECT_QUERY = 0,
+    UPDATE_RECT_INVALIDATE = 1,
+    UPDATE_RECT_VALIDATE = 2,
+    UPDATE_RECT_RESTORE_ERASE = 3,
+    UPDATE_RECT_OPERATION_MASK = 3,
+    UPDATE_RECT_HAS_RECT = 4,
+    UPDATE_RECT_ERASE = 8,
+    UPDATE_RECT_OK = 1,
+    UPDATE_RECT_PENDING = 2,
+    UPDATE_RECT_NEEDS_ERASE = 4
 };
 enum guest_print_action {
     GUEST_PRINT_PROFILE = 0,

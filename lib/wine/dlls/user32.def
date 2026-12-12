@@ -290,3 +290,5 @@ GetScrollRange @279
 ShowScrollBar @280
 EnableScrollBar @281
 SetCoalescableTimer @282
+ValidateRect @283
+GetUpdateRect @284

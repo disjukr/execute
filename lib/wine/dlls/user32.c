@@ -2478,10 +2478,7 @@ LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #endif
     return msg==WM_NCCREATE;
 }
-BOOL WINAPI InvalidateRect(HWND hwnd,const RECT *area,BOOL erase)
-{
-    return GuiRequest(hwnd,GUI_INVALIDATE,erase ? GUEST_INVALIDATE_ERASE : 0,NULL);
-}
+#include "user32-paint.h"
 #ifdef _WIN64
 __declspec(dllimport) HDC WINAPI ExecuteBorrowWindowDC(HWND);
 __declspec(dllimport) BOOL WINAPI ExecuteReturnWindowDC(HWND,HDC);
