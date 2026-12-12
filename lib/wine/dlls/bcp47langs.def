@@ -1,5 +1,6 @@
 LIBRARY bcp47langs.dll
 EXPORTS
+Bcp47GetDistance @12
 GetApplicationLanguages @34
 GetFontFallbackLanguageList @40
 GetUserLanguages @51

@@ -85,6 +85,42 @@ static int resolve_mui_name(const WCHAR *tag,SIZE_T length,WCHAR *resolved)
     return ResolveLocaleName(tag,resolved,LOCALE_NAME_MAX_LENGTH);
 }
 
+/* Wine has no distance tables for this export. Use its locale resolver
+ * for aliases and likely regions, then compare primary language and script.
+ * This covers exact and regional spelling dictionary matches, without
+ * guessing affinities between different languages. */
+HRESULT WINAPI Bcp47GetDistance(HSTRING desired,HSTRING supported,UINT32 *distance)
+{
+    if (!distance) return E_POINTER;
+    UINT32 a_len,b_len;
+    const WCHAR *a=WindowsGetStringRawBuffer(desired,&a_len);
+    const WCHAR *b=WindowsGetStringRawBuffer(supported,&b_len);
+    if (!a_len || !b_len || language_length(a)!=a_len || language_length(b)!=b_len)
+        return E_INVALIDARG;
+    if (a_len==b_len && language_equal(a,b,a_len)) {
+        *distance=0;
+        return S_OK;
+    }
+    *distance=100;
+    WCHAR left[LOCALE_NAME_MAX_LENGTH],right[LOCALE_NAME_MAX_LENGTH];
+    int n=resolve_mui_name(a,a_len,left);
+    int m=resolve_mui_name(b,b_len,right);
+    if (n<=1 || m<=1) return S_OK;
+    if (n==m && language_equal(left,right,n-1)) {
+        *distance=0;
+        return S_OK;
+    }
+    WCHAR first[LOCALE_NAME_MAX_LENGTH],second[LOCALE_NAME_MAX_LENGTH];
+    const LCTYPE fields[]={LOCALE_SISO639LANGNAME,LOCALE_SSCRIPTS};
+    for (unsigned i=0;i<ARRAYSIZE(fields);++i) {
+        n=GetLocaleInfoEx(left,fields[i],first,ARRAYSIZE(first));
+        m=GetLocaleInfoEx(right,fields[i],second,ARRAYSIZE(second));
+        if (n<=1 || n!=m || !language_equal(first,second,n-1)) return S_OK;
+    }
+    *distance=4; /* Default regional distance for the same language and script. */
+    return S_OK;
+}
+
 HRESULT WINAPI LanguageListAsMuiForm(WCHAR input_separator,HSTRING input,WCHAR output_separator,HSTRING *out)
 {
     if (!out) return E_POINTER;
