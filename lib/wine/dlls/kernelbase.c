@@ -1176,7 +1176,12 @@ HMODULE WINAPI LoadLibraryExW(LPCWSTR name, HANDLE reserved, DWORD flags)
         return NULL;
     }
     const DWORD data_flags=LOAD_LIBRARY_AS_DATAFILE|LOAD_LIBRARY_AS_IMAGE_RESOURCE;
-    BOOL resources=(flags&data_flags) && !(flags&~(data_flags|LOAD_WITH_ALTERED_SEARCH_PATH));
+    BOOL resources=(flags&data_flags) &&
+        !(flags&~(data_flags|LOAD_WITH_ALTERED_SEARCH_PATH|LOAD_LIBRARY_SEARCH_SYSTEM32));
+    if ((flags&LOAD_LIBRARY_SEARCH_SYSTEM32) && (flags&LOAD_WITH_ALTERED_SEARCH_PATH)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
     if (flags && !resources && flags != LOAD_WITH_ALTERED_SEARCH_PATH &&
         flags != LOAD_LIBRARY_SEARCH_SYSTEM32 && flags != LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)
     {
@@ -1214,8 +1219,21 @@ HMODULE WINAPI LoadLibraryExW(LPCWSTR name, HANDLE reserved, DWORD flags)
     }
     if (resources) {
         WCHAR trimmed[MAX_PATH];
-        for (unsigned i=0;i<length;i++) trimmed[i]=name[i];
-        trimmed[length]=0;
+        unsigned start=0;
+        if ((flags&LOAD_LIBRARY_SEARCH_SYSTEM32) &&
+            !(length>2 && name[1]==':' && (name[2]=='\\' || name[2]=='/'))) {
+            static const WCHAR system_dir[]=L"C:\\Windows\\System32\\";
+            for (unsigned i=0;i<length;i++)
+                if (name[i]=='\\' || name[i]=='/' || name[i]==':') {
+                    SetLastError(ERROR_INVALID_PARAMETER);
+                    return NULL;
+                }
+            start=ARRAY_SIZE(system_dir)-1;
+            if (start+length>=MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return NULL; }
+            for (unsigned i=0;i<start;i++) trimmed[i]=system_dir[i];
+        }
+        for (unsigned i=0;i<length;i++) trimmed[start+i]=name[i];
+        trimmed[start+length]=0;
         return load_datafile(trimmed,flags&LOAD_LIBRARY_AS_IMAGE_RESOURCE);
     }
     const struct execute_loader_name counted = {
