@@ -24,9 +24,24 @@ static void check_batch_queries(HMODULE dcomp,IDCompositionDesktopDevice *device
     if (!create_share || create_share(&share)!=S_OK ||
         reinterpret_cast<Open>(slots[29])(partner,share,target_iid,(void **)&target)!=S_OK ||
         !target || !CloseHandle(share)) ExitProcess(8);
+    const IID notification_iid={0x6b556968,0x2d25,0x11e2,{0x99,0xf6,0x8b,0xc3,0x60,0x88,0x70,0x9b}};
+    IUnknown *notification=nullptr;
+    if (device->QueryInterface(notification_iid,(void **)&notification)!=S_OK || !notification)
+        ExitProcess(10);
+    using SetCompletion=HRESULT (WINAPI *)(IUnknown *,HANDLE);
+    auto set_completion=reinterpret_cast<SetCompletion>((*reinterpret_cast<void ***>(notification))[8]);
+    HANDLE event=CreateEventW(nullptr,TRUE,FALSE,nullptr),alias=nullptr;
+    if (!event || !DuplicateHandle(GetCurrentProcess(),event,GetCurrentProcess(),&alias,0,FALSE,DUPLICATE_SAME_ACCESS) ||
+        set_completion(notification,alias)!=S_OK || !CloseHandle(alias) ||
+        SUCCEEDED(set_completion(notification,alias)) || WaitForSingleObject(event,0)!=WAIT_TIMEOUT)
+        ExitProcess(11);
     UINT next=0;
     if (device->Commit()!=S_OK || submitted(partner,&next)!=S_OK || next!=first+1 ||
-        processed(partner,&last)!=S_OK || last!=next) ExitProcess(9);
+        processed(partner,&last)!=S_OK || last!=next || WaitForSingleObject(event,0)!=WAIT_OBJECT_0)
+        ExitProcess(9);
+    if (!ResetEvent(event) || set_completion(notification,nullptr)!=S_OK || device->Commit()!=S_OK ||
+        WaitForSingleObject(event,0)!=WAIT_TIMEOUT || !CloseHandle(event)) ExitProcess(12);
+    notification->Release();
     target->Release();
     partner->Release();
 }

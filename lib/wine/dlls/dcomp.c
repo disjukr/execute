@@ -44,7 +44,8 @@ static const struct affine identity_affine={{1,0,0,1,0,0}};
 struct clip_rect { float left,top,right,bottom; };
 typedef struct device_iface { vtbl vt; device *owner; } device_iface;
 struct device {
-    device_iface v1, v2, v3, desktop;
+    device_iface v1, v2, v3, desktop, notification;
+    HANDLE commit_event;
     ULONG refs;
     ULONGLONG commit_generation;
     UINT completed_batch;
@@ -154,6 +155,7 @@ static const IID desktop_iid = {0x5f4633fe,0x1e08,0x4cb8,{0x8c,0x75,0xce,0x24,0x
 /* Wine staging b70caa17 patches 0024/0026 (native differential ABI). */
 static const IID partner_iid = {0xd14b6158,0xc3fa,0x4bce,{0x9c,0x1f,0xb6,0x1d,0x86,0x65,0xea,0xb0}};
 static const IID batch_partner_iid = {0x28d6ad3d,0xee2a,0x4bcd,{0x94,0x19,0x7d,0x54,0x80,0x04,0x35,0xb1}};
+static const IID notification_iid = {0x6b556968,0x2d25,0x11e2,{0x99,0xf6,0x8b,0xc3,0x60,0x88,0x70,0x9b}};
 static const IID target_iid = {0xeacdd04c,0x117e,0x4e17,{0x88,0xf4,0xd1,0xb1,0x2b,0x0e,0x3d,0x89}};
 static const IID visual_iid = {0x4d93059d,0x097b,0x4651,{0x9a,0x60,0xf0,0xf2,0x51,0x16,0xe2,0xf3}};
 static const IID visual2_iid = {0xe8de1639,0x4331,0x4b26,{0xbc,0x5f,0x6a,0x32,0x1d,0x34,0x7a,0x85}};
@@ -172,6 +174,7 @@ static ULONG drop(device *d)
 {
     ULONG refs=--d->refs;
     if (!refs) {
+        if (d->commit_event) CloseHandle(d->commit_event);
 #if defined(EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE) || defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
         if (d->renderer) IDXGIDevice_Release(d->renderer);
 #endif
@@ -188,6 +191,7 @@ static HRESULT WINAPI device_query(device_iface *iface, REFIID iid, void **out)
     *out=NULL;
     if (same_iid(iid,&unknown_iid) || same_iid(iid,&device_iid)) *out=&d->v1;
     else if (same_iid(iid,&device2_iid)) *out=&d->v2;
+    else if (same_iid(iid,&notification_iid)) *out=&d->notification;
     else if (d->v3.vt && same_iid(iid,&device3_iid)) *out=&d->v3;
     else if (same_iid(iid,&desktop_iid) || same_iid(iid,&partner_iid) ||
              same_iid(iid,&batch_partner_iid)) *out=&d->desktop;
@@ -952,7 +956,10 @@ static HRESULT WINAPI commit(device_iface *iface)
     }
     BOOL ok=CompositionCommit(layers,count);
     dispose(layers);
-    if (ok) ++d->completed_batch;
+    if (ok) {
+        ++d->completed_batch;
+        if (d->commit_event) SetEvent(d->commit_event);
+    }
     return ok ? S_OK : E_FAIL;
 }
 /* FrameworkUdk's batch query forwards the submitted and processed batch
@@ -962,6 +969,22 @@ static HRESULT WINAPI query_batch(device_iface *iface,UINT *out)
 {
     if (!out) return E_INVALIDARG;
     *out=iface->owner->completed_batch;
+    return S_OK;
+}
+
+static HRESULT WINAPI set_commit_event(device_iface *iface,HANDLE event)
+{
+    device *d=iface->owner;
+    HANDLE retained=NULL;
+    if (event) {
+        unsigned reply[4];
+        if ((UINT_PTR)event>UINT_MAX) return E_INVALIDARG;
+        if (!GuiRequest((HWND)event,GUI_DCOMP_RETAIN_SHARED_TARGET,1,reply)) return E_NOTIMPL;
+        if (reply[0]) return HRESULT_FROM_NT(reply[0]);
+        retained=(HANDLE)(UINT_PTR)reply[1];
+    }
+    if (d->commit_event) CloseHandle(d->commit_event);
+    d->commit_event=retained;
     return S_OK;
 }
 static HRESULT WINAPI device_valid(device_iface *iface, BOOL *out)
@@ -1075,6 +1098,12 @@ static const void *const desktop_vt[] = {
     query_batch,query_batch
 };
 _Static_assert(sizeof(desktop_vt)/sizeof(*desktop_vt)==47,"Desktop partner batch query ABI");
+/* FrameworkUdk DCompPrivates_SetCommitCompletionEvent uses slot 8. */
+static const void *const notification_vt[] = {
+    device_query,device_addref,device_release,
+    not_implemented,not_implemented,not_implemented,not_implemented,not_implemented,
+    set_commit_event,not_implemented,not_implemented,not_implemented,not_implemented
+};
 static const void *const target_vt[] = {target_query,target_addref,target_release,target_set_root};
 static const void *const source_vt[] = {source_query,source_addref,source_release};
 static const void *const visual_vt[] = {
@@ -1156,6 +1185,7 @@ static HRESULT make_device(IUnknown *renderer, REFIID iid, void **out, BOOL vers
     d->v2=(device_iface){device2_vt,d};
     if (version3) d->v3=(device_iface){device3_vt,d};
     d->desktop=(device_iface){desktop_vt,d};
+    d->notification=(device_iface){notification_vt,d};
     d->refs=1;
     HRESULT hr=device_query(&d->v1,iid,out);
     drop(d);
