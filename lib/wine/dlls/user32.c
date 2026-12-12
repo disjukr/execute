@@ -2933,4 +2933,14 @@ BOOL WINAPI RegisterTouchHitTestingWindow(HWND hwnd,ULONG value)
     RemovePropW(hwnd,name);
     return TRUE;
 }
+
+/* CoreWindow releases pointer confinement on resize and focus changes.
+ * There is no persistent browser pointer lock to release. */
+BOOL WINAPI InternalClipCursor(HWND hwnd,UINT mode,const RECT *bounds)
+{
+    if (hwnd && !IsWindow(hwnd)) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return FALSE; }
+    if (!mode && !bounds) return TRUE;
+    SetLastError(ERROR_NOT_SUPPORTED);
+    return FALSE;
+}
 #endif
