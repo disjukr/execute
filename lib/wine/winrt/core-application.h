@@ -5,6 +5,8 @@ static const WCHAR core_app_name[]=L"Windows.ApplicationModel.Core.CoreApplicati
 static const IID core_application_iid={0x0aacf7a4,0x5e1d,0x49df,{0x80,0x34,0xfb,0x6a,0x68,0xbc,0x5e,0xd1}};
 static const IID core_application2_iid={0x998681fb,0x1ab6,0x4b7f,{0xbe,0x4a,0x9a,0x06,0x45,0x22,0x4c,0x04}};
 static IInspectable static_lifetime,core_application,core_application2;
+static const IID immersive_iid={0x1ada0e3e,0xe4a2,0x4123,{0xb4,0x51,0xdc,0x96,0xbf,0x80,0x04,0x19}};
+static IInspectable immersive_app;
 #include "wine-core-application.inc"
 
 static HRESULT WINAPI lifetime_query(IInspectable *self,REFIID iid,void **out)
@@ -146,3 +148,32 @@ static const struct {
     core_prelaunch
 };
 static IInspectable core_application2={&core_application2_methods.base};
+
+/* ICoreImmersiveApplication exposes the single view across apartments. */
+static HRESULT WINAPI immersive_main(IInspectable *self,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!InterlockedCompareExchange(&view_owner,0,0)) return S_OK;
+    return view_query(&main_view,&main_view_iid,(void **)out);
+}
+static HRESULT WINAPI immersive_views(IInspectable *self,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    return E_NOTIMPL;
+}
+static HRESULT WINAPI immersive_create(IInspectable *self,HSTRING type,HSTRING entry,IInspectable **out)
+{
+    return immersive_views(self,out);
+}
+static const struct {
+    IInspectableVtbl base;
+    HRESULT (WINAPI *views)(IInspectable *,IInspectable **);
+    HRESULT (WINAPI *create)(IInspectable *,HSTRING,HSTRING,IInspectable **);
+    HRESULT (WINAPI *main)(IInspectable *,IInspectable **);
+} immersive_methods={
+    {lifetime_query,lifetime_add,lifetime_release,lifetime_iids,lifetime_name,settings_trust},
+    immersive_views,immersive_create,immersive_main
+};
+static IInspectable immersive_app={&immersive_methods.base};
