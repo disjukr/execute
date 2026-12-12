@@ -434,9 +434,18 @@ function Get-PackageLaunchInfo($Exe) {
         # A classic UWP process uses the App SDK's in-process dispatcher in
         # Execute. Keep this single runtime asset outside the package graph.
         if ($owner.Id.FamilyName -eq 'Microsoft.WindowsCalculator_8wekyb3d8bbwe') {
-            foreach ($runtime in $manager.FindPackagesForUser('')) {
-                if ($runtime.Id.FamilyName -ne 'Microsoft.WindowsAppRuntime.2_8wekyb3d8bbwe' -or
-                    $runtime.Id.Architecture.ToString() -ne 'X64') { continue }
+            # Older side-by-side runtimes lack the composition session interface.
+            $runtimes = $manager.FindPackagesForUser('') | Where-Object {
+                $_.Id.FamilyName -eq 'Microsoft.WindowsAppRuntime.2_8wekyb3d8bbwe' -and
+                    $_.Id.Architecture.ToString() -eq 'X64'
+            } | Sort-Object -Descending -Property {
+                # Prefer a standalone dispatcher over one requiring FrameworkUdk.
+                $_.Id.Version.Minor -lt 6
+            }, {
+                $v = $_.Id.Version
+                [version]::new($v.Major,$v.Minor,$v.Build,$v.Revision)
+            }
+            foreach ($runtime in $runtimes) {
                 $dispatcher = [IO.Path]::Combine($runtime.InstalledLocation.Path,'CoreMessagingXP.dll')
                 if ([IO.File]::Exists($dispatcher)) {
                     $result.dispatcher = [ExecuteTestPath]::Resolve($dispatcher)

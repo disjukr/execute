@@ -246,6 +246,45 @@ HRESULT WINAPI CreateDispatcherQueueController(struct dispatcher_options options
     return create ? create(options,out) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
 }
 
+/* Windows.System.DispatcherQueue and the App SDK queue have the same
+ * dispatch ABI but use different identifiers for the session accessor. */
+static BOOL queue_iid_equal(REFIID a,REFIID b)
+{
+    for (unsigned i=0;i<sizeof(IID);++i) if (((BYTE *)a)[i]!=((BYTE *)b)[i]) return FALSE;
+    return TRUE;
+}
+static HRESULT WINAPI queue_query(struct local_message *obj,REFIID iid,void **out)
+{
+    static const IID system_queue={0x603e88e4,0xa338,0x4ffe,{0xa4,0x57,0xa5,0xcf,0xb9,0xce,0xb8,0x99}};
+    static const IID inspectable={0xaf86e2e0,0xb12d,0x4c6a,{0x9c,0x5a,0xd7,0xaa,0x65,0x10,0x1e,0x90}};
+    static const IID system_partner={0x1574672c,0xd483,0x40de,{0xa9,0x0a,0x83,0x92,0x38,0x81,0xcb,0x6e}};
+    static const IID sdk_partner={0x383ce5be,0xa662,0x4f84,{0xb0,0xc5,0xc9,0xc8,0xea,0xdf,0x05,0x95}};
+    if (!iid || !out) return E_POINTER;
+    if (queue_iid_equal(iid,&system_queue) || queue_iid_equal(iid,&inspectable)) {
+        *out=obj;
+        local_add(obj);
+        return S_OK;
+    }
+    return local_query(obj,queue_iid_equal(iid,&system_partner) ? &sdk_partner : iid,out);
+}
+#define QUEUE_METHOD(index) \
+static HRESULT WINAPI queue_method_##index(struct local_message *obj,ULONG_PTR a,ULONG_PTR b,ULONG_PTR c) \
+{ \
+    typedef HRESULT (WINAPI *method)(IUnknown *,ULONG_PTR,ULONG_PTR,ULONG_PTR); \
+    return ((method *)obj->dispatcher->lpVtbl)[index](obj->dispatcher,a,b,c); \
+}
+QUEUE_METHOD(3)
+QUEUE_METHOD(4)
+QUEUE_METHOD(5)
+QUEUE_METHOD(6)
+QUEUE_METHOD(7)
+QUEUE_METHOD(8)
+QUEUE_METHOD(9)
+QUEUE_METHOD(10)
+QUEUE_METHOD(11)
+QUEUE_METHOD(12)
+#undef QUEUE_METHOD
+
 HRESULT WINAPI GetDispatcherQueueForCurrentThread(IUnknown **out)
 {
     if (!out) return E_POINTER;
@@ -254,5 +293,19 @@ HRESULT WINAPI GetDispatcherQueueForCurrentThread(IUnknown **out)
     if (!runtime) return S_OK;
     typedef HRESULT (WINAPI *get_fn)(IUnknown **);
     get_fn get=(get_fn)GetProcAddress(runtime,"WinUIGetDispatcherQueueForCurrentThread");
-    return get ? get(out) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+    if (!get) return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+    HRESULT hr=get(out);
+    if (FAILED(hr) || !*out || !InterlockedCompareExchange(&desktop_session,0,0)) return hr;
+    static const FARPROC methods[]={
+        (FARPROC)queue_query,(FARPROC)local_add,(FARPROC)local_release,
+        (FARPROC)queue_method_3,(FARPROC)queue_method_4,(FARPROC)queue_method_5,
+        (FARPROC)queue_method_6,(FARPROC)queue_method_7,(FARPROC)queue_method_8,
+        (FARPROC)queue_method_9,(FARPROC)queue_method_10,(FARPROC)queue_method_11,(FARPROC)queue_method_12
+    };
+    struct local_message *wrapper;
+    hr=local_new(methods,&wrapper);
+    if (FAILED(hr)) { (*out)->lpVtbl->Release(*out); *out=NULL; return hr; }
+    wrapper->dispatcher=*out;
+    *out=(IUnknown *)wrapper;
+    return S_OK;
 }
