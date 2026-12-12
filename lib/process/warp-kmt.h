@@ -15,7 +15,7 @@ enum warp_kmt_operation {
 };
 enum warp_kmt_kind {
     WARP_ADAPTER=1, WARP_DEVICE, WARP_CONTEXT, WARP_PAGING_QUEUE, WARP_FENCE, WARP_ALLOCATION,
-    WARP_MONITORED_FENCE,
+    WARP_MONITORED_FENCE, WARP_RESOURCE,
 };
 enum {
     WARP_INVALID_PARAMETER=0xc000000d, WARP_INVALID_HANDLE=0xc0000008,
@@ -31,6 +31,9 @@ static struct warp_kmt_handle {
     uintptr_t view_address,client_cookie;
     int32_t priority;
     uint32_t allocation_bytes,locks;
+    /* WARP's single-allocation NT resource owns its two private descriptors.
+     * The caller's buffers are only valid for the duration of creation. */
+    uint8_t runtime_data[104], allocation_data[96];
 } warp_kmt_handles[256];
 
 EXPORT("bindWarpKmtPC") void bind_warp_kmt_pc(unsigned op,uint64_t pc)
