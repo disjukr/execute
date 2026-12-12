@@ -616,3 +616,10 @@ ParseURLW=shlwapi.ParseURLW @682
 RtlLoadString @683
 RegQueryMultipleValuesW @684
 GetCurrentPackagePath2 @685
+GetVolumeNameForVolumeMountPointW @686
+CharLowerBuffW @687
+CharLowerW @688
+CharPrevW @689
+GetVolumePathNamesForVolumeNameW @690
+GetLogicalDrives @691
+GetLogicalDriveStringsW @692

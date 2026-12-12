@@ -1349,7 +1349,15 @@ static BOOL guest_equal_iid(REFIID a,REFIID b)
 #define IUnknown_AddRef(p) ((p)->lpVtbl->AddRef(p))
 #define WARN(...) ((void)0)
 #define NtAllocateLocallyUniqueId guest_allocate_luid
+#define GetLogicalDriveStringsW wine_drive_strings
+#define lstrlenW wide_length
 #include "wine-functions.inc"
+#undef GetLogicalDriveStringsW
+DWORD WINAPI GetLogicalDriveStringsW(DWORD len,WCHAR *buffer)
+{
+    return wine_drive_strings(len,buffer);
+}
+#undef lstrlenW
 #undef NtAllocateLocallyUniqueId
 #undef WARN
 #undef IUnknown_AddRef

@@ -43,7 +43,8 @@ try {
         "RegisterWaitForSingleObject","UnregisterWaitEx"] : [])]],
       ...(spelling ? [["combase",["CoInitializeEx","CoCreateInstance","CoGetApartmentType","CoUninitialize","CoTaskMemFree"]]] : [
         ["kernelbase", ["GetLogicalProcessorInformation","GetLastError","CreateMemoryResourceNotification","CloseHandle",
-          "AddVectoredExceptionHandler","RaiseException","RemoveVectoredExceptionHandler"]],
+          "AddVectoredExceptionHandler","RaiseException","RemoveVectoredExceptionHandler",
+          "GetLogicalDrives","GetLogicalDriveStringsW","GetVolumeNameForVolumeMountPointW","GetVolumePathNamesForVolumeNameW","CharLowerBuffW","CharLowerW","CharPrevW"]],
         ["bcrypt", ["BCryptGenRandom","BCryptGetProperty"]],
         ["bcp47langs", ["Bcp47IsWellFormed","Bcp47GetIsoScriptCode"]],
         ["combase", ["RoInitialize","RoUninitialize","RoGetApartmentIdentifier","CoCreateInstance",

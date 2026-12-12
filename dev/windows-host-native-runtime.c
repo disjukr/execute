@@ -45,7 +45,33 @@ static HRESULT WINAPI requested_factory(HSTRING name,IActivationFactory **out)
     return E_ABORT;
 }
 
+static void check_volume_and_case(void)
+{
+    WCHAR drives[105];
+    DWORD mask=GetLogicalDrives();
+    if (!(mask&4)) ExitProcess(35);
+    DWORD count=GetLogicalDriveStringsW(105,drives);
+    if (!count || count>104 || count%4 || drives[count]) ExitProcess(36);
+    for (unsigned i=0;i<count;i+=4) {
+        if (drives[i]<'A' || drives[i]>'Z' || drives[i+3]) ExitProcess(37);
+        mask&=~(1u<<(drives[i]-'A'));
+    }
+    if (mask) ExitProcess(38);
+    WCHAR volume[50],paths[5],text[]={L'Z',0,L'B',0};
+    DWORD needed=0;
+    if (!GetVolumeNameForVolumeMountPointW(L"c:\\",volume,50) || volume[48]!='\\' || volume[49])
+        ExitProcess(31);
+    if (GetVolumePathNamesForVolumeNameW(volume,NULL,0,&needed) || needed!=5 || GetLastError()!=ERROR_MORE_DATA)
+        ExitProcess(32);
+    if (!GetVolumePathNamesForVolumeNameW(volume,paths,5,&needed) || paths[0]!='C' ||
+        paths[1]!=':' || paths[2]!='\\' || paths[3] || paths[4]) ExitProcess(33);
+    if (CharLowerBuffW(text,3)!=3 || text[0]!='z' || text[2]!='b' ||
+        CharLowerW((LPWSTR)(ULONG_PTR)'A')!=(LPWSTR)(ULONG_PTR)'a' ||
+        CharPrevW(text,text+2)!=text+1) ExitProcess(34);
+}
+
 void start(void) {
+    check_volume_and_case();
     DWORD bytes=0;
     if(GetLogicalProcessorInformation(NULL,&bytes)||!bytes||GetLastError()!=ERROR_INSUFFICIENT_BUFFER) ExitProcess(1);
     HANDLE h=CreateMemoryResourceNotification(LowMemoryResourceNotification);

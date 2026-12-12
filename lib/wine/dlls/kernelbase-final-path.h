@@ -49,3 +49,66 @@ UINT WINAPI GetDriveTypeW(const WCHAR *root)
     UINT type=GuiRequest(NULL,GUI_SHELL_STAT,3,(unsigned *)drive);
     return type<=DRIVE_RAMDISK ? type : DRIVE_UNKNOWN;
 }
+
+/* The guest has drive roots rather than a mount manager. Give each mounted
+ * local drive a stable guest-only volume name, independent of host disks. */
+BOOL WINAPI GetVolumeNameForVolumeMountPointW(LPCWSTR root,LPWSTR output,DWORD capacity)
+{
+    WCHAR name[]=L"\\\\?\\Volume{bc657ab0-7036-4f92-9dd5-e3d220240000}\\";
+    static const WCHAR hex[]=L"0123456789abcdef";
+    if (!root || !output) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    if (root[0]=='\\' && root[1]=='\\' && root[2]=='?' && root[3]=='\\') root+=4;
+    unsigned n=0;
+    while (root[n]) n++;
+    if (!n || root[n-1]!='\\') { SetLastError(ERROR_INVALID_NAME); return FALSE; }
+    if (capacity<ARRAY_SIZE(name)) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return FALSE; }
+    if (n>3) { SetLastError(ERROR_NOT_A_REPARSE_POINT); return FALSE; }
+    UINT type=GetDriveTypeW(root);
+    if (n!=3 || !full_path_is_drive(root[0]) || root[1]!=':' || type<=DRIVE_NO_ROOT_DIR || type==DRIVE_REMOTE) {
+        SetLastError(ERROR_PATH_NOT_FOUND);
+        return FALSE;
+    }
+    unsigned drive=full_path_ascii_lower(root[0])-'a'+1;
+    name[ARRAY_SIZE(name)-5]=hex[drive>>4];
+    name[ARRAY_SIZE(name)-4]=hex[drive&15];
+    memcpy(output,name,sizeof(name));
+    return TRUE;
+}
+
+BOOL WINAPI GetVolumePathNamesForVolumeNameW(LPCWSTR volume,LPWSTR paths,DWORD capacity,LPDWORD needed)
+{
+    if (!volume || !needed || (!paths && capacity)) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    unsigned length=0;
+    while (length<50 && volume[length]) length++;
+    if (length!=49) { SetLastError(ERROR_INVALID_NAME); return FALSE; }
+    WCHAR root[]=L"A:\\";
+    WCHAR name[50];
+    /* Decode only our two-digit drive suffix, then validate the entire
+     * name and mount against the guest drive provider in one query. */
+    WCHAR low=full_path_ascii_lower(volume[46]);
+    unsigned digit=low>='0' && low<='9' ? low-'0' : low>='a' && low<='f' ? low-'a'+10 : 16;
+    unsigned drive=(volume[45]-'0')*16u+digit;
+    if (digit>=16 || drive<1 || drive>26) goto missing;
+    root[0]+=(WCHAR)(drive-1);
+    if (!GetVolumeNameForVolumeMountPointW(root,name,ARRAY_SIZE(name))) goto missing;
+    for (unsigned j=0;j<49;j++)
+        if (full_path_ascii_lower(volume[j])!=full_path_ascii_lower(name[j])) goto missing;
+    *needed=5;
+    if (capacity<5) { SetLastError(ERROR_MORE_DATA); return FALSE; }
+    memcpy(paths,root,sizeof(root));
+    paths[4]=0;
+    return TRUE;
+missing:
+    SetLastError(ERROR_FILE_NOT_FOUND);
+    return FALSE;
+}
+
+DWORD WINAPI GetLogicalDrives(void)
+{
+    DWORD mask=0;
+    WCHAR root[]=L"A:\\";
+    for (;root[0]<='Z';root[0]++)
+        if (GetDriveTypeW(root)>DRIVE_NO_ROOT_DIR) mask|=1u<<(root[0]-'A');
+    if (!mask) SetLastError(ERROR_NOT_READY);
+    return mask;
+}

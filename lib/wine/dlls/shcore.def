@@ -49,3 +49,7 @@ SHEnumValueW @58
 SHQueryInfoKeyW @67
 SHRegGetValueW=advapi32.RegGetValueW @75
 IUnknown_RemoveBackReferences @141 NONAME
+PathBuildRootW @172 NONAME
+PathBuildRootA @173 NONAME
+DriveType=shell32.DriveType @174 NONAME
+SHQueueUserWorkItem @162 NONAME
