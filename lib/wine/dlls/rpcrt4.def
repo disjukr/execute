@@ -6,3 +6,5 @@ UuidCreate @3
 RpcBindingCreateW @4
 RpcBindingBind @5
 RpcBindingFree @6
+NdrDllGetClassObject @7
+NdrDllCanUnloadNow @8

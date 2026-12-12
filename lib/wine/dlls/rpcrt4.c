@@ -2,7 +2,9 @@
 #define _RPCRT4_
 /* Wine's input UUID is non-const in its definition; the PE ABI is identical. */
 #define UuidToStringW SDK_UuidToStringW
+#define COBJMACROS
 #include <windows.h>
+#include <rpcproxy.h>
 #include <rpc.h>
 #include <rpcasync.h>
 #undef UuidToStringW
@@ -36,3 +38,37 @@ static int uuid_format(char *buffer, const char *format, ...)
 #define TRACE(...) ((void)0)
 #include "wine-uuid-create.inc"
 #include "rpcrt4-local-binding.h"
+
+/* Resolve in-process proxy class requests with Wine's factory. The guest
+ * does not yet marshal interfaces through generated NDR proxy/stub pairs. */
+static void init_psfactory(CStdPSFactoryBuffer *,const ProxyFileInfo **);
+static const IID ps_unknown={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+static const IID ps_factory={0xd5f569d0,0x593b,0x101a,{0xb5,0x69,8,0,0x2b,0x2d,0xbf,0x7a}};
+#define IID_IUnknown ps_unknown
+#define IID_IPSFactoryBuffer ps_factory
+#define WARN(...) ((void)0)
+#undef IsEqualGUID
+#define IsEqualGUID(a,b) InlineIsEqualGUID(a,b)
+typedef IPSFactoryBuffer *LPPSFACTORYBUFFER;
+#include "wine-psfactory.inc"
+
+static HRESULT WINAPI create_proxy(IPSFactoryBuffer *factory,IUnknown *outer,REFIID iid,
+                                   IRpcProxyBuffer **proxy,void **out)
+{
+    if (proxy) *proxy=NULL;
+    if (out) *out=NULL;
+    return E_NOTIMPL;
+}
+static HRESULT WINAPI create_stub(IPSFactoryBuffer *factory,REFIID iid,IUnknown *server,IRpcStubBuffer **out)
+{
+    if (out) *out=NULL;
+    return E_NOTIMPL;
+}
+static void init_psfactory(CStdPSFactoryBuffer *factory,const ProxyFileInfo **files)
+{
+    static const IPSFactoryBufferVtbl methods={
+        CStdPSFactory_QueryInterface,CStdPSFactory_AddRef,CStdPSFactory_Release,create_proxy,create_stub
+    };
+    factory->pProxyFileList=files;
+    factory->lpVtbl=&methods;
+}
