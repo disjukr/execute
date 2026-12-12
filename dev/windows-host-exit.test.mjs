@@ -45,8 +45,9 @@ try {
         ["kernelbase", ["GetLogicalProcessorInformation","GetLastError","CreateMemoryResourceNotification","CloseHandle",
           "AddVectoredExceptionHandler","RaiseException","RemoveVectoredExceptionHandler"]],
         ["bcrypt", ["BCryptGenRandom","BCryptGetProperty"]],
+        ["bcp47langs", ["Bcp47IsWellFormed","Bcp47GetIsoScriptCode"]],
         ["combase", ["RoInitialize","RoUninitialize","RoGetApartmentIdentifier","CoCreateInstance",
-          "WindowsCreateString","WindowsDeleteString","RoRegisterActivationFactories","RoGetActivationFactory",
+          "WindowsCreateString","WindowsDeleteString","WindowsGetStringRawBuffer","RoRegisterActivationFactories","RoGetActivationFactory",
           "RoRevokeActivationFactories"]],
       ]),
     ];

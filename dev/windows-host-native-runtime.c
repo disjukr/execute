@@ -4,6 +4,26 @@
 #include <winstring.h>
 #include <bcrypt.h>
 
+__declspec(dllimport) HRESULT WINAPI Bcp47IsWellFormed(HSTRING,BOOL *);
+__declspec(dllimport) HRESULT WINAPI Bcp47GetIsoScriptCode(HSTRING,HSTRING *);
+
+static void check_language_tags(void)
+{
+    HSTRING tag=NULL,script=NULL;
+    BOOL well_formed=FALSE;
+    if (FAILED(WindowsCreateString(L"zh-hant-TW",10,&tag)) ||
+        FAILED(Bcp47IsWellFormed(tag,&well_formed)) || !well_formed ||
+        FAILED(Bcp47GetIsoScriptCode(tag,&script))) ExitProcess(21);
+    UINT32 length=0;
+    const WCHAR *text=WindowsGetStringRawBuffer(script,&length);
+    if (length!=4 || text[0]!='H' || text[1]!='a' || text[2]!='n' || text[3]!='t') ExitProcess(22);
+    WindowsDeleteString(script);
+    WindowsDeleteString(tag);
+    if (FAILED(WindowsCreateString(L"en--US",6,&tag)) ||
+        FAILED(Bcp47IsWellFormed(tag,&well_formed)) || well_formed) ExitProcess(23);
+    WindowsDeleteString(tag);
+}
+
 /* The native framework queries topology before starting the managed app. */
 static volatile int hits;
 static LONG WINAPI handler(EXCEPTION_POINTERS *p) {
@@ -67,6 +87,7 @@ void start(void) {
     RoRevokeActivationFactories(cookie);
     if (SUCCEEDED(RoGetActivationFactory(name,&iid,&object)) || requested!=1) ExitProcess(16);
     WindowsDeleteString(name);
+    check_language_tags();
     RoUninitialize();
     ExitProcess(0);
 }
