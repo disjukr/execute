@@ -407,6 +407,26 @@ EXPORT("windowProcedure") unsigned window_procedure(unsigned tid,user_handle_t h
     result[1]=(uint32_t)(old>>32);
     return STATUS_SUCCESS;
 }
+/* Wine set_window_info stores GWLP_USERDATA in the shared window, not
+ * in the property atom table or in per-thread callback state. */
+EXPORT("windowUserData") unsigned window_user_data(unsigned tid,user_handle_t hwnd,unsigned write,uint64_t data)
+{
+    current=get_ptid_entry(tid);
+    struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (!current || !w || w->handle!=hwnd || !w->thread || w->desktop!=display_desktop)
+        return STATUS_INVALID_HANDLE;
+    if (w->thread->process!=current->process) return STATUS_ACCESS_DENIED;
+    if (write>1 || (!write && data)) return STATUS_INVALID_PARAMETER;
+    uint64_t old=w->shared->info.user_data;
+    if (write) {
+        SHARED_WRITE_BEGIN(w->shared,window_shm_t) {
+            shared->info.user_data=data;
+        } SHARED_WRITE_END;
+    }
+    result[0]=(uint32_t)old;
+    result[1]=(uint32_t)(old>>32);
+    return STATUS_SUCCESS;
+}
 static WCHAR window_property_name[MAX_ATOM_LEN];
 EXPORT("windowPropertyNameBuffer") WCHAR *window_property_name_buffer(void) { return window_property_name; }
 

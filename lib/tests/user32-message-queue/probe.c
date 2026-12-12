@@ -69,6 +69,12 @@ static int check_clipboard(HWND hwnd)
 
 static LRESULT WINAPI probe_window(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
+    if (message==WM_CREATE) {
+        CREATESTRUCTW *create=(CREATESTRUCTW *)lparam;
+        SetWindowLongPtrW(hwnd,GWLP_USERDATA,(LONG_PTR)create->lpCreateParams);
+        return 0;
+    }
+    if (message==WM_COMMAND) return GetWindowLongPtrW(hwnd,GWLP_USERDATA);
     if (message == WM_SHOWWINDOW) {
         if (wparam) ++shown_count;
         else ++hidden_count;
@@ -321,8 +327,15 @@ int start(void)
     if (!thread || WaitForSingleObject(thread,5000)!=WAIT_OBJECT_0 ||
         !GetExitCodeThread(thread,&thread_code) || thread_code!=7 || !CloseHandle(thread)) return 60;
     HWND hwnd = CreateWindowExW(0, cls.lpszClassName, L"Message Probe", WS_OVERLAPPEDWINDOW,
-                                10, 10, 200, 150, NULL, menu, NULL, NULL);
+                                10, 10, 200, 150, NULL, menu, NULL, &cls);
     if (!hwnd) return 2;
+    const LONG_PTR data=(LONG_PTR)0xfedcba9876543210ull;
+    if (GetWindowLongPtrW(hwnd,GWLP_USERDATA)!=(LONG_PTR)&cls) return 62;
+    if (SendMessageW(hwnd,WM_COMMAND,0,0)!=(LONG_PTR)&cls) return 63;
+    if (SetWindowLongPtrW(hwnd,GWLP_USERDATA,data)!=(LONG_PTR)&cls) return 64;
+    if (GetWindowLongPtrW(hwnd,GWLP_USERDATA)!=data) return 65;
+    if (SetWindowLongPtrW(hwnd,GWLP_USERDATA,0)!=data) return 66;
+    if (GetWindowLongPtrW(hwnd,GWLP_USERDATA)) return 67;
     if (GetWindowDpiAwarenessContext(hwnd)!=thread_dpi || GetDpiForWindow(hwnd)!=96 ||
         SetThreadDpiAwarenessContext(previous)!=thread_dpi ||
         GetThreadDpiAwarenessContext()!=baseline || GetWindowDpiAwarenessContext(hwnd)!=thread_dpi) return 61;

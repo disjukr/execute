@@ -1605,25 +1605,25 @@ uint32_t execute_guest_software_terminal(uintptr_t,uintptr_t,unsigned);
 int32_t execute_direct_unhandled_filter(uintptr_t);
 static uint64_t enter_guest_callback(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 
-/* Compact AMD64 Unicode pointer API. The broker owns the HWND and its
- * selected procedure. Only this checked gate may submit a replacement PC. */
-static uint64_t window_procedure_long(uint64_t hwnd,uint64_t candidate,unsigned op,int for_send)
+/* The broker owns both window fields. Only a procedure replacement needs
+ * executable memory. User data is a pointer-sized value, never a guest PC. */
+static uint64_t window_pointer_long(uint64_t hwnd,uint64_t candidate,unsigned command,unsigned op,int for_send)
 {
     if (!hwnd || hwnd>UINT32_MAX) {
         set_last_error(1400); /* ERROR_INVALID_WINDOW_HANDLE */
         return 0;
     }
-    if (op==WINDOW_PROCEDURE_GET) candidate=0;
+    if (!op) candidate=0;
     const uint64_t scratch=(regs.gpr[4]-8)&~UINT64_C(15);
     uint64_t old=0;
     unsigned status=0;
     begin_mapping();
     if (!guest_can_access(scratch,sizeof(candidate),READ|WRITE)) status=0xc0000005;
-    else if (op==WINDOW_PROCEDURE_SWAP && (!candidate || candidate>=VA_LIMIT ||
+    else if (command==GUI_WINDOW_PROCEDURE && op==WINDOW_PROCEDURE_SWAP && (!candidate || candidate>=VA_LIMIT ||
              !guest_can_access(candidate,1,EXEC))) status=0xc000000d;
     else {
         guest_write(scratch,&candidate,sizeof(candidate));
-        status=gui_request(hwnd,GUI_WINDOW_PROCEDURE,op,scratch);
+        status=gui_request(hwnd,command,op,scratch);
         if (!status) {
             guest_read(&old,scratch,sizeof(old));
             if (for_send && (!old || old>=VA_LIMIT || !guest_can_access(old,1,EXEC)))
@@ -1689,7 +1689,9 @@ done:
 
 /* The compact PE and Wine Win32u entry points share the same USER state.
  * All callbacks execute in the owning emulated thread, not the host worker. */
-static uint64_t window_style_long(uint32_t hwnd,int32_t index,uint32_t value,int write) {
+static uint64_t window_style_long(uint32_t hwnd,int32_t index,uint64_t value,int write) {
+    if (index==-21) /* GWLP_USERDATA is opaque, including zero and high-bit values. */
+        return window_pointer_long(hwnd,value,GUI_WINDOW_USER_DATA,!!write,0);
     const int32_t exstyle=-20, style=-16, id=-12;
     if (index!=exstyle && index!=style && (write || index!=id)) {
         set_last_error(1413); /* ERROR_INVALID_INDEX outside this slice */
@@ -2518,13 +2520,13 @@ static int step(int allow_breakpoint_dispatch) {
                 if (selector==WINE_GET_WINDOW_LONG_A || selector==WINE_GET_WINDOW_LONG_W ||
                     selector==WINE_GET_WINDOW_LONG_PTR_A || selector==WINE_GET_WINDOW_LONG_PTR_W) {
                     const int32_t offset = regs.gpr[2];
-                    if (offset == -20 || offset == -16 || offset == -12) {
+                    if (offset == -21 || offset == -20 || offset == -16 || offset == -12) {
                         regs.gpr[0]=window_style_long(regs.gpr[10],offset,0,0);
                         return 0;
                     }
                 }
             }
-            if (((int32_t)regs.gpr[2] == -20 || (int32_t)regs.gpr[2] == -16) &&
+            if (((int32_t)regs.gpr[2] == -21 || (int32_t)regs.gpr[2] == -20 || (int32_t)regs.gpr[2] == -16) &&
                 ((regs.rip == wine_win32u_pc[WINE_SET_WINDOW_LONG] &&
                   (uint32_t)regs.gpr[0] == WINE_NTUSER_SET_WINDOW_LONG_SERVICE) ||
                  (regs.rip == wine_win32u_pc[WINE_SET_WINDOW_LONG_PTR] &&
@@ -3059,7 +3061,7 @@ static int step(int allow_breakpoint_dispatch) {
         const unsigned action=regs.gpr[9];
         if ((int32_t)regs.gpr[2]==-4 && (action==WINDOW_LONG_READ_PROC_W ||
             action==WINDOW_LONG_SWAP_PROC_W || action==WINDOW_LONG_SEND_NOTIFY_PROC_W))
-            regs.gpr[0]=window_procedure_long(regs.gpr[1],regs.gpr[8],
+                regs.gpr[0]=window_pointer_long(regs.gpr[1],regs.gpr[8],GUI_WINDOW_PROCEDURE,
                 action==WINDOW_LONG_SWAP_PROC_W ? WINDOW_PROCEDURE_SWAP : WINDOW_PROCEDURE_GET,
                 action==WINDOW_LONG_SEND_NOTIFY_PROC_W);
         else regs.gpr[0]=window_style_long(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
