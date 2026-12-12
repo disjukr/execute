@@ -496,6 +496,27 @@ static struct guest_sync_name *guest_sync_names;
 static WCHAR guest_mutant_buffer[32767];
 EXPORT("mutantNameBuffer") WCHAR *mutant_name_buffer(void) { return guest_mutant_buffer; }
 
+EXPORT("querySyncName") unsigned query_sync_name(unsigned tid,unsigned handle)
+{
+    current=get_ptid_entry(tid);
+    if (!current) return STATUS_INVALID_PARAMETER;
+    clear_error();
+    struct object *obj=get_handle_obj(current->process,handle,0,NULL);
+    if (!obj) return get_error();
+    unsigned status=STATUS_SUCCESS;
+    result[0]=0;
+    if (obj->ops!=&event_ops && obj->ops!=&mutex_ops && obj->ops!=&semaphore_ops && obj->ops!=&timer_ops)
+        status=STATUS_NOT_SUPPORTED;
+    else for (struct guest_sync_name *entry=guest_sync_names;entry;entry=entry->next) {
+        if (entry->object!=obj) continue;
+        result[0]=entry->chars;
+        memcpy(guest_mutant_buffer,entry->value,entry->chars*sizeof(WCHAR));
+        break;
+    }
+    release_object(obj);
+    return status;
+}
+
 static void forget_guest_sync_name(struct object *object)
 {
     struct guest_sync_name **slot=&guest_sync_names;

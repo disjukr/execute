@@ -526,11 +526,46 @@ static unsigned file_information(int setting, uint64_t handle, uintptr_t iosb,
     return status;
 }
 
-/* AMD64 NtQueryObject for the guest Composition type. Follow the pinned
- * Wine NT layouts; other guest/host objects are not queried by this port. */
-static unsigned query_composition_object(uint64_t handle,unsigned cls,uintptr_t out,unsigned length,uintptr_t used)
+__attribute__((import_module("browser"),import_name("nativeSyncObject")))
+extern unsigned request_native_sync(unsigned kind,unsigned root,unsigned access,unsigned flags,unsigned initial,unsigned max,
+                                      uintptr_t name,unsigned chars,unsigned *values);
+
+/* Wine ntdll/unix/file.c ObjectNameInformation, with the guest's single
+ * BaseNamedObjects directory and a 64-bit UNICODE_STRING in guest memory. */
+static unsigned query_sync_name(unsigned handle,uintptr_t out,unsigned length,uintptr_t used)
+{
+    static const uint16_t prefix[]=u"\\BaseNamedObjects\\";
+    const unsigned start=sizeof(prefix)/2-1;
+    uint16_t name[32767];
+    unsigned values[4]={0};
+    unsigned status=request_native_sync(6,handle,0,0,0,0,(uintptr_t)name,0,values);
+    if (status) return status;
+    unsigned chars=values[0];
+    if (chars>32766-start) return 0xc0000106;
+    struct native_unicode_arg info={0};
+    if (chars) {
+        info.length=2*(start+chars);
+        info.capacity=info.length+2;
+        info.address=out+sizeof(info);
+    }
+    unsigned required=sizeof(info)+info.capacity;
+    if (used && !guest_can_access(used,sizeof(required),WRITE)) return 0xc0000005;
+    if (used) guest_write(used,&required,sizeof(required));
+    if (length<required) return 0xc0000004;
+    if (!guest_can_access(out,required,WRITE)) return 0xc0000005;
+    if (chars) {
+        guest_write(info.address,prefix,2*start);
+        name[chars]=0;
+        guest_write(info.address+2*start,name,2*(chars+1));
+    }
+    guest_write(out,&info,sizeof(info));
+    return 0;
+}
+
+static unsigned query_guest_object(uint64_t handle,unsigned cls,uintptr_t out,unsigned length,uintptr_t used)
 {
     if (handle>UINT32_MAX) return 0xc0000008;
+    if (cls==1) return query_sync_name(handle,out,length,used);
     if (cls!=0 && cls!=2) return 0xc0000003;
     unsigned values[4]={0};
     unsigned status=process_request(RPC_DCOMP_QUERY_SHARED,handle,cls,NULL,NULL,values);
@@ -593,10 +628,6 @@ static unsigned duplicate_guest_object(uint64_t source_process,uint64_t source,u
     if (!status) guest_write(output,&handle,8);
     return status;
 }
-
-__attribute__((import_module("browser"),import_name("nativeSyncObject")))
-extern unsigned request_native_sync(unsigned kind,unsigned root,unsigned access,unsigned flags,unsigned initial,unsigned max,
-                                      uintptr_t name,unsigned chars,unsigned *values);
 
 static uint32_t native_sync_object(unsigned kind,uintptr_t output,unsigned access,uintptr_t attributes,unsigned initial,unsigned max)
 {
@@ -2966,7 +2997,7 @@ static int step(int allow_breakpoint_dispatch) {
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_QUERY_OBJECT]) {
-                regs.gpr[0]=query_composition_object(regs.gpr[10],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
+                regs.gpr[0]=query_guest_object(regs.gpr[10],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_DUP_OBJECT]) {
@@ -3344,7 +3375,7 @@ static int step(int allow_breakpoint_dispatch) {
                                      regs.gpr[8], (unsigned)regs.gpr[9], stack_argument(40));
         break;
     case NT_QUERY_OBJECT:
-        regs.gpr[0]=query_composition_object(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
+        regs.gpr[0]=query_guest_object(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
         break;
     case NT_DUP_OBJECT:
         regs.gpr[0]=duplicate_guest_object(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
