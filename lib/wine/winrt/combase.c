@@ -446,6 +446,7 @@ unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 #include "compositor.h"
 #include "dataexchange.h"
 #include "web-account.h"
+#include "input-site.h"
 static HRESULT load_launch_catalog(void)
 {
     if (current_package_catalog()) return S_OK;
@@ -476,6 +477,7 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG
     if (runtime_name_is(classid,app_data_paths_name)) return app_data_paths_query(&app_data_paths_factory,iid,out);
     if (runtime_name_is(classid,compositor_name)) return compositor_query(&compositor_factory,iid,out);
+    if (runtime_name_is(classid,input_site_name)) return input_site_query(&input_site_factory,iid,out);
     if (runtime_name_is(classid,dragdrop_name))
         return guest_dragdrop_factory(iid,out);
     if (runtime_name_is(classid,web_account_manager_name))
