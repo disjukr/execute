@@ -4,6 +4,7 @@ static HWND edited_window;
 static DWORD previous_style, proposed_style, amended_style, committed_style;
 static unsigned changing, changed;
 static BOOL tracking_position;
+static BOOL preserve_order;
 static unsigned position_messages;
 
 static BOOL child_geometry(HWND child,HWND parent,INT x,INT y,INT width,INT height);
@@ -14,7 +15,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd,UINT message,WPARAM wparam,LPARAM 
         if (message==WM_SHOWWINDOW || message==WM_SETFOCUS) ExitProcess(16);
         if (message==WM_CHILDACTIVATE || message==WM_WINDOWPOSCHANGED) {
             HWND parent=GetParent(hwnd);
-            if (!IsWindowVisible(hwnd) || GetWindow(parent,GW_CHILD)!=hwnd ||
+            if (!IsWindowVisible(hwnd) || (GetWindow(parent,GW_CHILD)==hwnd)==preserve_order ||
                 !child_geometry(hwnd,parent,0,0,565,258))
                 ExitProcess(21);
         }
@@ -26,7 +27,8 @@ static LRESULT CALLBACK window_proc(HWND hwnd,UINT message,WPARAM wparam,LPARAM 
                 position->hwndInsertAfter!=HWND_TOP || position->x || position->y ||
                 position->cx!=565 || position->cy!=258 ||
                 !(position->flags&SWP_SHOWWINDOW) ||
-                (position->flags&(SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE)))
+                !!(position->flags&SWP_NOZORDER)!=preserve_order ||
+                (position->flags&(SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE)))
                 ExitProcess(18);
         }
     }
@@ -114,6 +116,14 @@ static void check_hidden_position(HWND child,HWND parent,HWND sibling)
         GetFocus()!=sibling || GetWindow(parent,GW_CHILD)!=sibling)
         ExitProcess(19);
 
+    preserve_order=tracking_position=TRUE;
+    if (!SetWindowPos(child,HWND_TOP,0,0,565,258,SWP_SHOWWINDOW|SWP_NOZORDER|SWP_NOCOPYBITS))
+        ExitProcess(0x60000|GetLastError());
+    preserve_order=tracking_position=FALSE;
+    if (position_messages!=2 || GetFocus()!=sibling || GetWindow(parent,GW_CHILD)!=sibling ||
+        GetWindow(sibling,GW_HWNDNEXT)!=child) ExitProcess(22);
+    if (!SetWindowPos(child,HWND_BOTTOM,-4,6,10,12,SWP_HIDEWINDOW)) ExitProcess(23);
+    position_messages=0;
     tracking_position=TRUE;
     if (!SetWindowPos(child,HWND_TOP,0,0,565,258,SWP_SHOWWINDOW))
         ExitProcess(0x50000|GetLastError());

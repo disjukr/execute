@@ -24,15 +24,18 @@ static BOOL show_at_top(HWND after,UINT flags)
            !(flags&~WINDOW_POSITION_ALLOWED);
 }
 
-static BOOL position_flags_supported(HWND after,UINT flags)
+static BOOL position_flags_supported(HWND hwnd,HWND after,UINT flags)
 {
     if (hide_at_bottom(after,flags) || show_at_top(after,flags)) return TRUE;
+    if ((flags&(SWP_NOZORDER|SWP_SHOWWINDOW|SWP_NOACTIVATE))==(SWP_NOZORDER|SWP_SHOWWINDOW) &&
+        !(flags&~WINDOW_POSITION_ALLOWED))
+        return (GetWindowLongW(hwnd,GWL_STYLE)&(WS_CHILD|WS_POPUP))==WS_CHILD;
     return (flags&WINDOW_POSITION_REQUIRED)==WINDOW_POSITION_REQUIRED && !(flags&~WINDOW_POSITION_ALLOWED);
 }
 
 static BOOL set_window_position(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,UINT flags)
 {
-    if (!position_flags_supported(after,flags)) {
+    if (!position_flags_supported(hwnd,after,flags)) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
     }
@@ -45,7 +48,7 @@ static BOOL set_window_position(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,U
     if (!proc) return FALSE;
     WINDOWPOS pos={hwnd,after,x,y,cx,cy,flags};
     if (!(flags&SWP_NOSENDCHANGING)) CallWindowProcW(proc,hwnd,WM_WINDOWPOSCHANGING,0,(LPARAM)&pos);
-    if (pos.hwnd!=hwnd || !position_flags_supported(pos.hwndInsertAfter,pos.flags)) {
+    if (pos.hwnd!=hwnd || !position_flags_supported(hwnd,pos.hwndInsertAfter,pos.flags)) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
     }
@@ -94,7 +97,7 @@ static BOOL set_window_position(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,U
     if (show && !raise && !GuiRequest(hwnd,GUI_SHOW,0,NULL)) return FALSE;
     /* Wine win32u/window.c activates the child by notification, without
      * switching the foreground window or moving keyboard focus. */
-    if (raise && !(pos.flags&SWP_NOACTIVATE)) {
+    if ((raise || show) && !(pos.flags&SWP_NOACTIVATE)) {
         proc=window_procedure(hwnd);
         if (proc) CallWindowProcW(proc,hwnd,WM_CHILDACTIVATE,0,0);
         if (!IsWindow(hwnd)) return TRUE;
