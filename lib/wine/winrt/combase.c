@@ -457,6 +457,7 @@ done:
 #include "compositor.h"
 #include "dataexchange.h"
 #include "application-view.h"
+#include "user-statics.h"
 #include "web-account.h"
 #include "input-site.h"
 #include "activation-controller.h"
@@ -500,6 +501,7 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     }
     uintptr_t apartment=effective_apartment_state();
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+    if (runtime_name_is(classid,L"Windows.System.User")) return user_factory_query(&user_factory,iid,out);
     if (runtime_name_is(classid,app_data_paths_name)) return app_data_paths_query(&app_data_paths_factory,iid,out);
     if (runtime_name_is(classid,delegation_name)) return controller_query(&delegation_factory,iid,out);
     if (runtime_name_is(classid,delivery_name)) return controller_query(&delivery_factory,iid,out);
@@ -563,6 +565,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
         resolved=L"C:\\Windows\\System32\\WinTypes.dll";
     } else if (snapshot && runtime_name_is(classid,L"Windows.UI.ViewManagement.ApplicationView")) {
         resolved=L"C:\\Windows\\System32\\twinapi.appcore.dll";
+    } else if (snapshot && runtime_name_is(classid,L"Windows.Management.Policies.NamedPolicy")) {
+        resolved=L"C:\\Windows\\System32\\Windows.Management.Workplace.dll";
     } else if (snapshot && (runtime_name_is(classid,L"Windows.UI.Core.CoreWindowResizeManager") ||
                             runtime_name_is(classid,L"Windows.UI.Core.CoreCursor") ||
                             runtime_name_is(classid,L"Windows.UI.Core.CoreDispatcher"))) {
