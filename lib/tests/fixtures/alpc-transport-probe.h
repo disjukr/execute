@@ -42,7 +42,12 @@ static DWORD WINAPI run_alpc_client(void *port_attributes)
     record=(struct transport_message){.data_length=4,.total_length=44,.data=42};
     size=sizeof(record);
     if (exchange_alpc(client,0x20000,&record,NULL,&record,&size,NULL,&timeout) ||
-        size!=44 || record.type!=2 || record.data!=43 || !CloseHandle(client)) ExitProcess(171);
+        size!=44 || record.type!=2 || record.data!=43) ExitProcess(171);
+    /* The independent request sent before our reply stays on the port. */
+    size=sizeof(record);
+    if (WaitForSingleObject(client,0)!=WAIT_OBJECT_0 ||
+        exchange_alpc(client,0,NULL,NULL,&record,&size,NULL,&timeout) ||
+        size!=44 || record.type!=1 || record.data!=81 || !CloseHandle(client)) ExitProcess(178);
     return 0;
 }
 
@@ -109,6 +114,8 @@ static void check_alpc_connection(BOOL extended)
         !attrs_reply.sequence || WaitForSingleObject(server,0)!=WAIT_TIMEOUT) ExitProcess(177);
     struct transport_message wake={.total_length=40};
     if (exchange_alpc(listener,0x10000,&wake,NULL,NULL,NULL,NULL,NULL)) ExitProcess(177);
+    struct transport_message independent={.data_length=4,.total_length=44,.data=81};
+    if (exchange_alpc(server,0,&independent,NULL,NULL,NULL,NULL,NULL)) ExitProcess(178);
     record.data++;
     if (exchange_alpc(listener,0x10000,&record,NULL,NULL,NULL,NULL,NULL) ||
         exchange_alpc(listener,0,NULL,NULL,&wake,&size,NULL,&timeout) || wake.type!=3 ||
