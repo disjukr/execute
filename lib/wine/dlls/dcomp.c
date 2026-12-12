@@ -47,6 +47,7 @@ struct device {
     device_iface v1, v2, v3, desktop;
     ULONG refs;
     ULONGLONG commit_generation;
+    UINT completed_batch;
     target *targets;
 #ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
     IDXGIDevice *renderer;
@@ -152,6 +153,7 @@ static const IID gaussian_iid = {0x45d4d0b7,0x1bd4,0x454e,{0x88,0x94,0x2b,0xfa,0
 static const IID desktop_iid = {0x5f4633fe,0x1e08,0x4cb8,{0x8c,0x75,0xce,0x24,0x33,0x3f,0x56,2}};
 /* Wine staging b70caa17 patches 0024/0026 (native differential ABI). */
 static const IID partner_iid = {0xd14b6158,0xc3fa,0x4bce,{0x9c,0x1f,0xb6,0x1d,0x86,0x65,0xea,0xb0}};
+static const IID batch_partner_iid = {0x28d6ad3d,0xee2a,0x4bcd,{0x94,0x19,0x7d,0x54,0x80,0x04,0x35,0xb1}};
 static const IID target_iid = {0xeacdd04c,0x117e,0x4e17,{0x88,0xf4,0xd1,0xb1,0x2b,0x0e,0x3d,0x89}};
 static const IID visual_iid = {0x4d93059d,0x097b,0x4651,{0x9a,0x60,0xf0,0xf2,0x51,0x16,0xe2,0xf3}};
 static const IID visual2_iid = {0xe8de1639,0x4331,0x4b26,{0xbc,0x5f,0x6a,0x32,0x1d,0x34,0x7a,0x85}};
@@ -187,7 +189,8 @@ static HRESULT WINAPI device_query(device_iface *iface, REFIID iid, void **out)
     if (same_iid(iid,&unknown_iid) || same_iid(iid,&device_iid)) *out=&d->v1;
     else if (same_iid(iid,&device2_iid)) *out=&d->v2;
     else if (d->v3.vt && same_iid(iid,&device3_iid)) *out=&d->v3;
-    else if (same_iid(iid,&desktop_iid) || same_iid(iid,&partner_iid)) *out=&d->desktop;
+    else if (same_iid(iid,&desktop_iid) || same_iid(iid,&partner_iid) ||
+             same_iid(iid,&batch_partner_iid)) *out=&d->desktop;
     else return E_NOINTERFACE;
     retain(d);
     return S_OK;
@@ -949,7 +952,17 @@ static HRESULT WINAPI commit(device_iface *iface)
     }
     BOOL ok=CompositionCommit(layers,count);
     dispose(layers);
+    if (ok) ++d->completed_batch;
     return ok ? S_OK : E_FAIL;
+}
+/* FrameworkUdk's batch query forwards the submitted and processed batch
+ * IDs to partner slots 45 and 46. CompositionCommit is synchronous here.
+ * Failed validation and empty commits never submit a batch. */
+static HRESULT WINAPI query_batch(device_iface *iface,UINT *out)
+{
+    if (!out) return E_INVALIDARG;
+    *out=iface->owner->completed_batch;
+    return S_OK;
 }
 static HRESULT WINAPI device_valid(device_iface *iface, BOOL *out)
 {
@@ -1055,8 +1068,13 @@ static const void *const device3_vt[] = {
 };
 static const void *const desktop_vt[] = {
     DEVICE2_PREFIX,create_target,no_handle_surface,create_source,
-    no_shared_resource,no_resource_handle,from_shared_visual
+    no_shared_resource,no_resource_handle,from_shared_visual,
+    not_implemented,not_implemented,not_implemented,not_implemented,not_implemented,
+    not_implemented,not_implemented,not_implemented,not_implemented,not_implemented,
+    not_implemented,not_implemented,not_implemented,not_implemented,not_implemented,
+    query_batch,query_batch
 };
+_Static_assert(sizeof(desktop_vt)/sizeof(*desktop_vt)==47,"Desktop partner batch query ABI");
 static const void *const target_vt[] = {target_query,target_addref,target_release,target_set_root};
 static const void *const source_vt[] = {source_query,source_addref,source_release};
 static const void *const visual_vt[] = {
@@ -1107,7 +1125,8 @@ static HRESULT make_device(IUnknown *renderer, REFIID iid, void **out, BOOL vers
     if (renderer) return E_NOTIMPL; /* Requires real DXGI/D2D interop. */
 #endif
     if (!same_iid(iid,&unknown_iid) && !same_iid(iid,&device_iid) &&
-        !same_iid(iid,&device2_iid) && !same_iid(iid,&desktop_iid) && !same_iid(iid,&partner_iid)) return E_NOINTERFACE;
+        !same_iid(iid,&device2_iid) && !same_iid(iid,&desktop_iid) &&
+        !same_iid(iid,&partner_iid) && !same_iid(iid,&batch_partner_iid)) return E_NOINTERFACE;
     device *d=allocate(sizeof(*d));
     if (!d) return E_OUTOFMEMORY;
 #ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE

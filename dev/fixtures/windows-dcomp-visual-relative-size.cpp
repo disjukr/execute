@@ -4,6 +4,33 @@
 static const IID visual_relative_size_iid =
     {0x2c4eef28,0x1bc0,0x4736,{0xb7,0xdd,0xb6,0x26,0x92,0xf9,0xbd,0x67}};
 
+static void check_batch_queries(HMODULE dcomp,IDCompositionDesktopDevice *device)
+{
+    const IID batch_iid={0x28d6ad3d,0xee2a,0x4bcd,{0x94,0x19,0x7d,0x54,0x80,0x04,0x35,0xb1}};
+    const IID target_iid={0xeacdd04c,0x117e,0x4e17,{0x88,0xf4,0xd1,0xb1,0x2b,0x0e,0x3d,0x89}};
+    IUnknown *partner=nullptr;
+    if (device->QueryInterface(batch_iid,(void **)&partner)!=S_OK || !partner) ExitProcess(6);
+    auto slots=*reinterpret_cast<void ***>(partner);
+    using Query=HRESULT (WINAPI *)(IUnknown *,UINT *);
+    auto submitted=reinterpret_cast<Query>(slots[45]),processed=reinterpret_cast<Query>(slots[46]);
+    UINT first=0,last=0;
+    if (submitted(partner,nullptr)!=E_INVALIDARG || processed(partner,nullptr)!=E_INVALIDARG ||
+        submitted(partner,&first)!=S_OK || processed(partner,&last)!=S_OK || first!=last)
+        ExitProcess(7);
+    auto create_share=(HRESULT (WINAPI *)(HANDLE *))GetProcAddress(dcomp,MAKEINTRESOURCEA(1040));
+    using Open=HRESULT (WINAPI *)(IUnknown *,HANDLE,REFIID,void **);
+    HANDLE share=nullptr;
+    IDCompositionTarget *target=nullptr;
+    if (!create_share || create_share(&share)!=S_OK ||
+        reinterpret_cast<Open>(slots[29])(partner,share,target_iid,(void **)&target)!=S_OK ||
+        !target || !CloseHandle(share)) ExitProcess(8);
+    UINT next=0;
+    if (device->Commit()!=S_OK || submitted(partner,&next)!=S_OK || next!=first+1 ||
+        processed(partner,&last)!=S_OK || last!=next) ExitProcess(9);
+    target->Release();
+    partner->Release();
+}
+
 extern "C" void start(void)
 {
     HMODULE dcomp=LoadLibraryW(L"dcomp.dll");
@@ -37,6 +64,7 @@ extern "C" void start(void)
         set_height(facet,infinity.value)!=E_INVALIDARG ||
         set_width(facet,0.0f)!=S_OK || set_height(facet,0.0f)!=S_OK)
         ExitProcess(4);
+    check_batch_queries(dcomp,device);
     if (device->Commit()!=S_OK || facet->Release()!=0 || device->Release()!=0 || !FreeLibrary(dcomp))
         ExitProcess(5);
     ExitProcess(42);
