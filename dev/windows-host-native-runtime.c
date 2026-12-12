@@ -9,9 +9,35 @@
 __declspec(dllimport) HRESULT WINAPI Bcp47IsWellFormed(HSTRING,BOOL *);
 __declspec(dllimport) HRESULT WINAPI Bcp47GetIsoScriptCode(HSTRING,HSTRING *);
 
+static IUnknown *language_service(const WCHAR *name,REFIID iid)
+{
+    UINT32 n=0;
+    while (name[n]) ++n;
+    HSTRING id=NULL;
+    IUnknown *object=NULL;
+    if (FAILED(WindowsCreateString(name,n,&id)) ||
+        FAILED(RoGetActivationFactory(id,iid,(void **)&object)) || !object) ExitProcess(79);
+    WindowsDeleteString(id);
+    return object;
+}
+
 static void check_language_tags(void)
 {
     HSTRING tag=NULL,script=NULL;
+    static const IID statics={0xb23cd557,0x0865,0x46d4,{0x89,0xb8,0xd5,0x9b,0xe8,0x99,0x0f,0x0d}};
+    static const IID prefs={0x01bf4326,0xed37,0x4e96,{0xb0,0xe9,0xc1,0x34,0x0d,0x1e,0xa1,0x58}};
+    IUnknown *lang=language_service(L"Windows.Globalization.Language",&statics);
+    IUnknown *profile=language_service(L"Windows.System.UserProfile.GlobalizationPreferences",&prefs);
+    HRESULT (WINAPI *valid)(IUnknown *,HSTRING,BOOLEAN *)=((void **)lang->lpVtbl)[6];
+    HRESULT (WINAPI *languages)(IUnknown *,IUnknown **)=((void **)profile->lpVtbl)[9];
+    IUnknown *list=NULL;
+    if (FAILED(languages(profile,&list)) || !list) ExitProcess(80);
+    HRESULT (WINAPI *first)(IUnknown *,UINT32,HSTRING *)=((void **)list->lpVtbl)[6];
+    BOOLEAN accepted=FALSE;
+    if (FAILED(first(list,0,&tag)) || FAILED(valid(lang,tag,&accepted)) || !accepted) ExitProcess(81);
+    WindowsDeleteString(tag);
+    IUnknown_Release(list);
+    IUnknown_Release(profile);
     BOOL well_formed=FALSE;
     if (FAILED(WindowsCreateString(L"zh-hant-TW",10,&tag)) ||
         FAILED(Bcp47IsWellFormed(tag,&well_formed)) || !well_formed ||
@@ -22,7 +48,9 @@ static void check_language_tags(void)
     WindowsDeleteString(script);
     WindowsDeleteString(tag);
     if (FAILED(WindowsCreateString(L"en--US",6,&tag)) ||
-        FAILED(Bcp47IsWellFormed(tag,&well_formed)) || well_formed) ExitProcess(23);
+        FAILED(Bcp47IsWellFormed(tag,&well_formed)) || well_formed ||
+        FAILED(valid(lang,tag,&accepted)) || accepted) ExitProcess(23);
+    IUnknown_Release(lang);
     WindowsDeleteString(tag);
 }
 

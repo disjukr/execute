@@ -556,6 +556,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     if (is_application_data(classid)) return settings_query(&settings_interfaces[settings_activation],iid,out);
     if (runtime_name_is(classid,L"Windows.Globalization.ApplicationLanguages"))
         return IActivationFactory_QueryInterface(&application_languages.IActivationFactory_iface,iid,out);
+    if (runtime_name_is(classid,L"Windows.System.UserProfile.GlobalizationPreferences"))
+        return IActivationFactory_QueryInterface(&userprofile_preferences.IActivationFactory_iface,iid,out);
     if (runtime_name_is(classid,language_name))
         return IActivationFactory_QueryInterface(&language_factory.IActivationFactory_iface,iid,out);
     if (runtime_name_is(classid,api_information_name))
@@ -602,6 +604,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
         resolved=L"C:\\Windows\\System32\\Windows.ApplicationModel.dll";
     } else if (snapshot && runtime_name_is(classid,L"Windows.Management.Policies.NamedPolicy")) {
         resolved=L"C:\\Windows\\System32\\Windows.Management.Workplace.dll";
+    } else if (snapshot && runtime_name_is(classid,L"Windows.Globalization.NumberFormatting.DecimalFormatter")) {
+        resolved=L"C:\\Windows\\System32\\Windows.Globalization.dll";
     } else if (snapshot && runtime_name_is(classid,L"Windows.Globalization.Fonts.LanguageFontGroup")) {
         resolved=L"C:\\Windows\\System32\\Windows.Globalization.Fontgroups.dll";
     } else if (snapshot && runtime_name_is(classid,L"Windows.UI.StartScreen.JumpList")) {

@@ -1,14 +1,17 @@
+static ILanguageStatics language_statics;
 static const WCHAR language_name[]=L"Windows.Globalization.Language";
 
 static HRESULT language_metadata_iids(ULONG *count,IID **ids,const IID *base,const IID *extra)
 {
     if (!count || !ids) return E_POINTER;
     *count=0;
-    *ids=CoTaskMemAlloc(2*sizeof(**ids));
+    ULONG size=base==&IID_IActivationFactory ? 3 : 2;
+    *ids=CoTaskMemAlloc(size*sizeof(**ids));
     if (!*ids) return E_OUTOFMEMORY;
     (*ids)[0]=*base;
     (*ids)[1]=*extra;
-    *count=2;
+    if (size==3) (*ids)[2]=IID_ILanguageStatics;
+    *count=size;
     return S_OK;
 }
 
