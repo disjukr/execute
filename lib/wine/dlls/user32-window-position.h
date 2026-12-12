@@ -18,9 +18,15 @@ static BOOL hide_at_bottom(HWND after,UINT flags)
         !(flags&~(SWP_HIDEWINDOW|SWP_NOACTIVATE|SWP_NOSENDCHANGING|SWP_NOMOVE|SWP_NOSIZE|SWP_NOREDRAW));
 }
 
+static BOOL show_at_top(HWND after,UINT flags)
+{
+    return after==HWND_TOP && (flags&SWP_SHOWWINDOW) && !(flags&SWP_NOZORDER) &&
+           !(flags&~WINDOW_POSITION_ALLOWED);
+}
+
 static BOOL position_flags_supported(HWND after,UINT flags)
 {
-    if (hide_at_bottom(after,flags)) return TRUE;
+    if (hide_at_bottom(after,flags) || show_at_top(after,flags)) return TRUE;
     return (flags&WINDOW_POSITION_REQUIRED)==WINDOW_POSITION_REQUIRED && !(flags&~WINDOW_POSITION_ALLOWED);
 }
 
@@ -56,18 +62,20 @@ static BOOL set_window_position(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,U
     const BOOL move=pos.x!=outer.left || pos.y!=outer.top;
     const BOOL resize=pos.cx!=outer.right-outer.left || pos.cy!=outer.bottom-outer.top;
     const BOOL hide=hide_at_bottom(pos.hwndInsertAfter,pos.flags);
+    const BOOL raise=show_at_top(pos.hwndInsertAfter,pos.flags);
     if (!hide && resize && (pos.flags&SWP_NOREDRAW) && (GetWindowLongW(hwnd,GWL_STYLE)&WS_VISIBLE)) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
     }
     unsigned geometry[4]={pos.x,pos.y,pos.cx,pos.cy};
-    const UINT validate=hide ? WINDOW_POSITION_VALIDATE_HIDE_BOTTOM : WINDOW_POSITION_VALIDATE;
+    const UINT validate=hide ? WINDOW_POSITION_VALIDATE_HIDE_BOTTOM :
+                        raise ? WINDOW_POSITION_VALIDATE_SHOW_TOP : WINDOW_POSITION_VALIDATE;
     if (!GuiRequest(hwnd,GUI_WINDOW_POSITION,validate,geometry)) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
     }
     const BOOL show=(pos.flags&SWP_SHOWWINDOW) && !(GetWindowLongW(hwnd,GWL_STYLE)&WS_VISIBLE);
-    if (!move && !resize && !hide && !show) return TRUE;
+    if (!move && !resize && !hide && !show && !raise) return TRUE;
     /* Keep the existing backing while the hidden client is empty. A later
      * nonempty resize replaces it before the next presentation. */
     if (resize && geometry[2] && geometry[3] &&
@@ -78,11 +86,19 @@ static BOOL set_window_position(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,U
     /* The owning guest thread holds the only drawing context for this
      * surface. No application callback runs between validation and commit. */
     unsigned commit[4]={pos.x,pos.y,pos.cx,pos.cy};
-    const UINT action=hide ? WINDOW_POSITION_COMMIT_HIDE_BOTTOM : WINDOW_POSITION_COMMIT;
+    const UINT action=hide ? WINDOW_POSITION_COMMIT_HIDE_BOTTOM :
+                      raise ? WINDOW_POSITION_COMMIT_SHOW_TOP : WINDOW_POSITION_COMMIT;
     if (!GuiRequest(hwnd,GUI_WINDOW_POSITION,action,commit)) return FALSE;
     /* SetWindowPos changes visibility without ShowWindow's activation or
      * WM_SHOWWINDOW. WM_WINDOWPOSCHANGED observes the new visibility. */
-    if (show && !GuiRequest(hwnd,GUI_SHOW,0,NULL)) return FALSE;
+    if (show && !raise && !GuiRequest(hwnd,GUI_SHOW,0,NULL)) return FALSE;
+    /* Wine win32u/window.c activates the child by notification, without
+     * switching the foreground window or moving keyboard focus. */
+    if (raise && !(pos.flags&SWP_NOACTIVATE)) {
+        proc=window_procedure(hwnd);
+        if (proc) CallWindowProcW(proc,hwnd,WM_CHILDACTIVATE,0,0);
+        if (!IsWindow(hwnd)) return TRUE;
+    }
     if (!move) pos.flags|=SWP_NOMOVE|WINDOW_POSITION_NOCLIENTMOVE;
     if (!resize) pos.flags|=SWP_NOSIZE|WINDOW_POSITION_NOCLIENTSIZE;
     if ((resize || show || (pos.flags&SWP_NOCOPYBITS)) && !hide && !(pos.flags&SWP_NOREDRAW))
