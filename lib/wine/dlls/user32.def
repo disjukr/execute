@@ -301,3 +301,5 @@ CreateWindowInBandEx @290
 UnregisterClassW @291
 SetClassScope @292
 EnableMouseInPointerForWindow @2656 NONAME
+SetWindowFeedbackSetting @293
+GetWindowFeedbackSetting @294

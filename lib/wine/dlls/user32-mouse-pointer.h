@@ -263,3 +263,40 @@ static void dispatch_mouse_pointer(const MSG *msg)
     if (message==WM_POINTERWHEEL || message==WM_POINTERHWHEEL) flags=HIWORD(msg->wParam);
     SendMessageW(msg->hwnd,message,MAKEWPARAM(1,flags),MAKELPARAM(point.x,point.y));
 }
+
+/* Window properties follow HWND lifetime and keep overrides independent.
+ * The browser currently renders no native touch or pen feedback. */
+static LPCWSTR feedback_property(HWND hwnd,FEEDBACK_TYPE type,DWORD flags,WCHAR *name)
+{
+    static const WCHAR prefix[]=L"Execute.Feedback.";
+    if (!IsWindow(hwnd)) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return NULL; }
+    if (flags || type<FEEDBACK_TOUCH_CONTACTVISUALIZATION || type>FEEDBACK_GESTURE_PRESSANDTAP) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    for (UINT i=0;i<ARRAYSIZE(prefix)-1;i++) name[i]=prefix[i];
+    name[ARRAYSIZE(prefix)-1]=L'A'+type;
+    name[ARRAYSIZE(prefix)]=0;
+    return name;
+}
+
+BOOL WINAPI SetWindowFeedbackSetting(HWND hwnd,FEEDBACK_TYPE type,DWORD flags,UINT32 bytes,const void *config)
+{
+    WCHAR name[32];
+    if (!feedback_property(hwnd,type,flags,name)) return FALSE;
+    if (!config && !bytes) { RemovePropW(hwnd,name); return TRUE; }
+    if (!config || bytes!=sizeof(BOOL)) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    return SetPropW(hwnd,name,(HANDLE)(ULONG_PTR)(*(const BOOL *)config ? 2 : 1));
+}
+
+BOOL WINAPI GetWindowFeedbackSetting(HWND hwnd,FEEDBACK_TYPE type,DWORD flags,UINT32 *bytes,void *config)
+{
+    WCHAR name[32];
+    if (!feedback_property(hwnd,type,flags,name)) return FALSE;
+    if (!bytes) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    UINT32 capacity=*bytes;
+    *bytes=sizeof(BOOL);
+    if (!config || capacity<sizeof(BOOL)) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return FALSE; }
+    *(BOOL *)config=GetPropW(hwnd,name)==(HANDLE)2;
+    return TRUE;
+}
