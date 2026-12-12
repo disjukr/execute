@@ -1147,6 +1147,10 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
 {
     current=get_ptid_entry(tid);
     if (op==GUI_CHANGE_FOCUS) return change_guest_focus(hwnd,arg);
+    if (op==GUI_LAST_INPUT_TIME && current && !hwnd) {
+        result[0]=last_input_time;
+        return 1;
+    }
     if (op==GUI_ALLOW_FOREGROUND_WINDOW) {
         result[0]=ERROR_ACCESS_DENIED;
         if (!current || hwnd || !start_display() || !is_current_process_foreground(display_desktop)) return 1;

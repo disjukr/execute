@@ -2795,6 +2795,11 @@ static struct { LONG timeout; } caret={500}; /* Wine's initial blink period. */
 #define NtUserMsgWaitForMultipleObjectsEx MsgWaitForMultipleObjectsEx
 #define NtUserMapVirtualKeyEx MapVirtualKeyExW
 #define NtUserGetKeyboardLayout GetKeyboardLayout
+static DWORD NtUserGetLastInputTime(void)
+{
+    unsigned result[4];
+    return GuiRequest(NULL,GUI_LAST_INPUT_TIME,0,result) ? result[0] : 0;
+}
 #include "wine-user32-xaml-input.inc"
 #undef NtUserGetKeyboardLayout
 #undef NtUserMapVirtualKeyEx

@@ -294,3 +294,4 @@ ValidateRect @283
 GetUpdateRect @284
 GetKeyboardLayoutNameW @285
 ActivateKeyboardLayout @286
+GetLastInputInfo @287
