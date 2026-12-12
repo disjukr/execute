@@ -21,6 +21,13 @@ HRESULT WINAPI DwmIsCompositionEnabled(BOOL *enabled)
     return S_OK;
 }
 
+/* Same no-op as Wine dlls/dwmapi/dwmapi_main.c. The browser desktop
+ * doesn't draw a separate DWM pointer-contact indicator. */
+HRESULT WINAPI DwmShowContact(DWORD pointer_id, enum DWM_SHOWCONTACT showcontact)
+{
+    return S_OK;
+}
+
 HRESULT WINAPI DwmGetCompositionTimingInfo(HWND hwnd, DWM_TIMING_INFO *info)
 {
     unsigned sample[4];

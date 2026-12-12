@@ -181,6 +181,8 @@ void start(void)
     BOOL enabled = FALSE;
     if (DwmIsCompositionEnabled(&enabled) != S_OK || !enabled ||
         DwmIsCompositionEnabled(NULL) != E_INVALIDARG) ExitProcess(1);
+    if (DwmShowContact(1, DWMSC_DOWN) != S_OK ||
+        DwmShowContact(1, DWMSC_NONE) != S_OK) ExitProcess(23);
     RECT rect = {0};
     if (DwmGetWindowAttribute(live, DWMWA_EXTENDED_FRAME_BOUNDS, &rect, sizeof(rect)) != S_OK ||
         rect.left != -17 || rect.top != 26 || rect.right != 223 || rect.bottom != 186) ExitProcess(2);
