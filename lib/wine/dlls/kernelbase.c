@@ -1442,9 +1442,9 @@ NTSTATUS WINAPI ExecuteLdrResSearchResource(HMODULE image,const ULONG_PTR *path,
 }
 
 /* Wine stores each string block as sixteen counted, contiguous UTF-16 strings. */
-static const WCHAR *string_resource(HINSTANCE instance, UINT id, UINT *length)
+static const WCHAR *string_resource_lang(HINSTANCE instance, UINT id, WORD lang, UINT *length)
 {
-    HRSRC resource = FindResourceW(instance, MAKEINTRESOURCEW((LOWORD(id) >> 4) + 1), RT_STRING);
+    HRSRC resource = FindResourceExW(instance, (LPCWSTR)RT_STRING, MAKEINTRESOURCEW((LOWORD(id) >> 4) + 1), lang);
     if (!resource) return NULL;
     DWORD remaining = SizeofResource(instance, resource) / sizeof(WCHAR);
     const WCHAR *entry = LockResource(LoadResource(instance, resource));
@@ -1466,6 +1466,32 @@ static const WCHAR *string_resource(HINSTANCE instance, UINT id, UINT *length)
         entry += count;
     }
     return NULL;
+}
+
+static const WCHAR *string_resource(HINSTANCE instance, UINT id, UINT *length)
+{
+    return string_resource_lang(instance,id,0,length);
+}
+
+/* Return a borrowed counted string in the mapped RT_STRING block. */
+NTSTATUS WINAPI RtlLoadString(HINSTANCE instance,UINT id,LPCWSTR locale,DWORD flags,
+                              const WCHAR **out,USHORT *length,WCHAR *language,ULONG *language_size)
+{
+    if (!instance || !out || (flags & ~1u)) return (NTSTATUS)0xc000000d;
+    *out=NULL;
+    if (flags) return (NTSTATUS)0xc00000bb;
+    WORD lang=LOWORD((ULONG_PTR)locale);
+    if (!IS_INTRESOURCE(locale)) {
+        LCID lcid=*locale ? LocaleNameToLCID(locale,LOCALE_ALLOW_NEUTRAL_NAMES) : 0;
+        if (!lcid && *locale) return (NTSTATUS)0xc000000d;
+        lang=LANGIDFROMLCID(lcid);
+    }
+    UINT count;
+    const WCHAR *entry=string_resource_lang(instance,id,lang,&count);
+    if (!entry) return (NTSTATUS)0xc000008b;
+    *out=entry;
+    if (length) *length=(USHORT)count;
+    return 0;
 }
 
 INT WINAPI LoadStringW(HINSTANCE instance, UINT id, WCHAR *buffer, INT capacity)

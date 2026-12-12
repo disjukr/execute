@@ -613,3 +613,4 @@ UrlCreateFromPathW=shlwapi.UrlCreateFromPathW @679
 UrlCanonicalizeW=shlwapi.UrlCanonicalizeW @680
 UrlCombineW=shlwapi.UrlCombineW @681
 ParseURLW=shlwapi.ParseURLW @682
+RtlLoadString @683

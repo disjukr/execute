@@ -1005,7 +1005,8 @@
     ["EtwEventEnabled","code"],
     ["EtwEventProviderEnabled","code"],
     ["RtlGetSuiteMask","code"],
-    ["RtlImageNtHeaderEx","code"]
+    ["RtlImageNtHeaderEx","code"],
+    ["RtlLoadString","kernelbase.RtlLoadString"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
