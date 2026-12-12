@@ -3,9 +3,12 @@
 /* NT handles live in the Wine server. Only the process that owns the WARP
  * memory can resolve their opaque backing IDs. No guest pointer crosses RPC.
  * All operations here hold the mapping lock, including the nonblocking RPCs. */
+static unsigned warp_waiting_for_close;
+
 static void collect_warp_backings(void)
 {
     const unsigned count=sizeof(warp_kmt_handles)/sizeof(*warp_kmt_handles);
+    unsigned pending=0;
     for (unsigned i=0;i<count;i++) {
         struct warp_kmt_handle *backing=&warp_kmt_handles[i];
         if (!backing->id || backing->kind!=WARP_BACKING) continue;
@@ -15,7 +18,9 @@ static void collect_warp_backings(void)
         unsigned values[4]={0};
         if (!process_request(RPC_WARP_RESOURCE_LIVE,backing->id,0,NULL,NULL,values) && !values[0])
             close_warp_kmt_handle(backing);
+        else pending=1;
     }
+    __atomic_store_n(&warp_waiting_for_close,pending,__ATOMIC_RELEASE);
 }
 
 static uint32_t share_warp_resource(uint64_t count)

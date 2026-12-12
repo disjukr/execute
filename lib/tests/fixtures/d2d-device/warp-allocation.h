@@ -165,4 +165,16 @@ static void check_warp_allocation(HMODULE win32u,UINT device,UINT unrelated_hand
         lock(&locked)!=invalid_handle || locked.data || unlock(&release)!=invalid_handle ||
         !VirtualQuery(shared_view,&view,sizeof(view)) || view.State!=MEM_FREE)
         ExitProcess(120);
+
+    /* Reverse the release order. The last NT close now owns cleanup. */
+    request.resource=info.handle=0;
+    request.flags=0x43;
+    if (allocate(&request) || share(1,&request.resource,NULL,GENERIC_ALL,&nt_handle)) ExitProcess(122);
+    locked.allocation=info.handle;
+    release.allocations=&info.handle;
+    deleted.resource=request.resource;
+    if (lock(&locked) || unlock(&release) || destroy(&deleted) ||
+        !VirtualQuery(locked.data,&view,sizeof(view)) || view.State==MEM_FREE ||
+        !close_handle(nt_handle) || !VirtualQuery(locked.data,&view,sizeof(view)) ||
+        view.State!=MEM_FREE) ExitProcess(123);
 }

@@ -482,6 +482,14 @@ EXPORT("process_call") unsigned process_call(unsigned op, unsigned handle, unsig
     unsigned values[4] = {0};
     unsigned bytes = op == RPC_PROCESS_CREATE ? 16 : 4;
     unsigned status = process_request(op,handle,timeout,(void *)path,(void *)command,values);
+    /* A texture can outlive its final allocation through a shared NT handle.
+     * Reclaim the view on the last close even if the guest never draws again. */
+    if (!status && (op==RPC_OBJECT_CLOSE || op==RPC_NATIVE_OBJECT_CLOSE) &&
+        __atomic_load_n(&warp_waiting_for_close,__ATOMIC_ACQUIRE)) {
+        begin_mapping();
+        collect_warp_backings();
+        end_mapping();
+    }
     if (!status && result) guest_write(result,values,bytes);
     return status;
 }
