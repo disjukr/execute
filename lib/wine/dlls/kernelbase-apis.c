@@ -1,5 +1,6 @@
 /* Win32 adapters for Execute's compact Wine-backed kernel. */
 #define _KERNEL32_
+#define _NORMALIZE_
 #define __fastfail execute_kernelbase_header_fastfail
 #include "ntstatus.h"
 #include "windef.h"

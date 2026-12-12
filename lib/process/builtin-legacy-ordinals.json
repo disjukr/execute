@@ -495,7 +495,15 @@
     ["FindAtomA","kernelbase.FindAtomA"],
     ["GlobalFlags","kernelbase.GlobalFlags"],
     ["GetPackageFullName","kernelbase.GetPackageFullName"],
-    ["QueueUserWorkItem","kernelbase.QueueUserWorkItem"]
+    ["QueueUserWorkItem","kernelbase.QueueUserWorkItem"],
+    ["SetThreadLocale","kernelbase.SetThreadLocale"],
+    ["OpenEventA","kernelbase.OpenEventA"],
+    ["NormalizeString","kernelbase.NormalizeString"],
+    ["MoveFileW","kernelbase.MoveFileW"],
+    ["LockFile","kernelbase.LockFile"],
+    ["UnlockFile","kernelbase.UnlockFile"],
+    ["CreateTimerQueueTimer","kernelbase.CreateTimerQueueTimer"],
+    ["DeleteTimerQueueTimer","kernelbase.DeleteTimerQueueTimer"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

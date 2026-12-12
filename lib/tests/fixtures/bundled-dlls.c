@@ -6,6 +6,35 @@
 #include <rpc.h>
 #include <wincrypt.h>
 
+static void check_kernelbase_services(void)
+{
+    HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
+    LCID (WINAPI *get_locale)(void)=(void *)GetProcAddress(kernel,"GetThreadLocale");
+    BOOL (WINAPI *set_locale)(LCID)=(void *)GetProcAddress(kernel,"SetThreadLocale");
+    INT (WINAPI *normalize)(NORM_FORM,LPCWSTR,INT,LPWSTR,INT)=(void *)GetProcAddress(kernel,"NormalizeString");
+    HANDLE (WINAPI *open_event)(DWORD,BOOL,LPCSTR)=(void *)GetProcAddress(kernel,"OpenEventA");
+    BOOL (WINAPI *move)(LPCWSTR,LPCWSTR)=(void *)GetProcAddress(kernel,"MoveFileW");
+    if (!get_locale || !set_locale || !normalize || !open_event || !move) ExitProcess(311);
+    LCID original=get_locale();
+    WCHAR text[4];
+    if (!set_locale(0x407) || get_locale()!=0x407 || set_locale(0xffffffff) ||
+        get_locale()!=0x407 || !set_locale(original)) ExitProcess(312);
+    if (normalize(NormalizationC,L"e\x0301",-1,text,4)!=2 || text[0]!=0xe9 || text[1])
+        ExitProcess(313);
+    if (open_event(SYNCHRONIZE,FALSE,"ExecuteAbsentEvent") || move(NULL,NULL))
+        ExitProcess(314);
+    BOOL (WINAPI *lock)(HANDLE,DWORD,DWORD,DWORD,DWORD)=(void *)GetProcAddress(kernel,"LockFile");
+    BOOL (WINAPI *unlock)(HANDLE,DWORD,DWORD,DWORD,DWORD)=(void *)GetProcAddress(kernel,"UnlockFile");
+    HANDLE (WINAPI *open)(LPCWSTR,DWORD,DWORD,LPSECURITY_ATTRIBUTES,DWORD,DWORD,HANDLE)=
+        (void *)GetProcAddress(kernel,"CreateFileW");
+    if (!lock || !unlock || !open) ExitProcess(315);
+    HANDLE a=open(L"C:\\Apps\\Gpu-A.dat",GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    HANDLE b=open(L"C:\\Apps\\Gpu-A.dat",GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    if (!lock(a,1,1,3,0) || lock(b,2,1,2,0) || GetLastError()!=ERROR_LOCK_VIOLATION ||
+        !unlock(a,1,1,3,0) || !lock(b,2,1,2,0) || !CloseHandle(b) ||
+        !lock(a,2,1,2,0) || !CloseHandle(a)) ExitProcess(316);
+}
+
 static void check_process_parameters(void)
 {
     LONG (WINAPI *query)(HANDLE,ULONG,void *,ULONG,ULONG *)=
@@ -435,6 +464,7 @@ static void check_wine_imports(void)
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_ui_languages(base);
     check_utf8_conversion();
+    check_kernelbase_services();
     check_process_parameters();
     check_qi_search();
     check_native_memory();

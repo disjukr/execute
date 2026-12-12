@@ -280,6 +280,25 @@ BOOL WINAPI RemoveDirectoryW(LPCWSTR name)
     return !status;
 }
 
+static BOOL file_range_lock(HANDLE file,DWORD low,DWORD high,DWORD size_low,DWORD size_high,BOOL unlock)
+{
+    if ((ULONG_PTR)file>MAXDWORD) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+    unsigned range[]={low,high,size_low,size_high,unlock};
+    DWORD status=GuiRequest(NULL,GUI_FILE_RANGE_LOCK,(ULONG_PTR)file,range);
+    if (status) SetLastError(status);
+    return !status;
+}
+
+BOOL WINAPI LockFile(HANDLE file,DWORD low,DWORD high,DWORD size_low,DWORD size_high)
+{
+    return file_range_lock(file,low,high,size_low,size_high,FALSE);
+}
+
+BOOL WINAPI UnlockFile(HANDLE file,DWORD low,DWORD high,DWORD size_low,DWORD size_high)
+{
+    return file_range_lock(file,low,high,size_low,size_high,TRUE);
+}
+
 BOOL WINAPI GetFileInformationByHandle(HANDLE file,BY_HANDLE_FILE_INFORMATION *info)
 {
     if (!info) { SetLastError(ERROR_NOACCESS); return FALSE; }

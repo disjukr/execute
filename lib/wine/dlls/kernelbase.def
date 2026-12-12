@@ -581,3 +581,11 @@ PathStripPathW @647
 PathAppendW @648
 PathIsPrefixW @649
 PathCombineW @650
+SetThreadLocale @651
+OpenEventA @652
+NormalizeString @653
+MoveFileW @654
+LockFile @655
+UnlockFile @656
+CreateTimerQueueTimer @657
+DeleteTimerQueueTimer @658

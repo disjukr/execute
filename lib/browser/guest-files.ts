@@ -1,5 +1,5 @@
 import type { ExecuteFileSystem, ExecuteFileTimes } from "./file-system";
-import { queryDirectory, type DirectoryRequest, type DirectoryScan } from "./directory-query";
+import { queryDirectory, type DirectoryRequest, type DirectoryScan } from "./directory-query.ts";
 
 type Request =
   | DirectoryRequest
@@ -9,6 +9,7 @@ type Request =
   | { op: "fileRemoveDirectory"; path: string }
   | { op: "fileMove"; source: string; destination: string; replaceExisting: boolean }
   | { op: "fileHandleStat"; handle: number; buffer: SharedArrayBuffer }
+  | { op: "fileRangeLock"; handle: number; start: bigint; length: bigint; unlock: boolean }
   | { op: "fileFinalPath"; handle: number; opened: boolean; buffer: SharedArrayBuffer }
   | { op: "fileFlush"; handle: number }
   | { op: "fileSetTimes"; handle: number; times: ExecuteFileTimes }
@@ -66,11 +67,19 @@ interface OpenFile {
   writeAttributes: boolean;
   share: number;
   appendOnly: boolean;
+  locks?: {start: bigint; end: bigint}[];
 }
 interface FileState {
   tail: Promise<void>;
   pending: number;
   handles: Set<OpenFile>;
+}
+
+function conflicts(state: FileState, owner: OpenFile | undefined, start: bigint, end: bigint) {
+  if (start===end) return false;
+  for (const file of state.handles)
+    if (file!==owner && file.locks?.some(lock=>lock.start<end && start<lock.end)) return true;
+  return false;
 }
 
 // Separate launches can share the same adapter. Serialize each path's read-modify-write
@@ -324,6 +333,22 @@ export function guestFiles(fs: ExecuteFileSystem) {
         }
         if (file.directory && q.op!=="fileClose" && q.op!=="fileFinalPath")
           return {status:ACCESS_DENIED};
+        if (q.op==="fileRangeLock") {
+          if (!(file.access & 3)) return {status:ACCESS_DENIED};
+          const {start,length}=q;
+          if (typeof start!=="bigint" || typeof length!=="bigint" || start<0n || length<=0n ||
+              start+length>0x8000000000000000n) return {status:INVALID_PARAMETER};
+          const end=start+length;
+          if (q.unlock) {
+            const index=file.locks?.findIndex(lock=>lock.start===start && lock.end===end) ?? -1;
+            if (index<0) return {status:158}; // ERROR_NOT_LOCKED
+            file.locks!.splice(index,1);
+          } else {
+            if (conflicts(state,undefined,start,end)) return {status:33}; // ERROR_LOCK_VIOLATION
+            (file.locks??=[]).push({start,end});
+          }
+          return {status:0};
+        }
         if (q.op === "fileFinalPath") {
           const name=q.opened ? file.openedPath : file.path;
           if (!(q.buffer instanceof SharedArrayBuffer) || name.length*2>q.buffer.byteLength)
@@ -417,6 +442,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
           if (!Number.isSafeInteger(start) || start < 0 || q.count !== (q.count >>> 0))
             return { status: INVALID_PARAMETER };
           const end = start + q.count;
+          if (conflicts(state,file,BigInt(start),BigInt(start)+BigInt(q.count))) return {status:33};
           const chunk =
             contents instanceof Blob
               ? new Uint8Array(
@@ -432,6 +458,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
             ? new Uint8Array(await contents.arrayBuffer())
             : contents;
         const offset = file.appendOnly ? bytes.length : file.offset;
+        if (conflicts(state,file,BigInt(offset),BigInt(offset)+BigInt(q.bytes.length))) return {status:33};
         const updated = new Uint8Array(
           Math.max(bytes.length, offset + q.bytes.length),
         );
