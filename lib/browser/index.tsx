@@ -1069,6 +1069,9 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
             {(slot) => {
               const app = slot.app;
               const entry = () => applications().get(app);
+              const taskIcon = createMemo(() =>
+                slot.icon.src ?? entry()?.windows.find((w) => w.captionURL)?.captionURL,
+              );
               const leaving = () => !entry()?.windows.length;
               return (
                 <div
@@ -1119,7 +1122,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
                     onClick={(e) => showTask(app, e)}
                   >
                     <span class="execute-task-plates" aria-hidden="true" />
-                    {createAppIcon(slot.icon.src)}
+                    {createAppIcon(taskIcon())}
                   </button>
                 </div>
               );
