@@ -288,6 +288,8 @@ static uint32_t query_performance_counter(uintptr_t counter, uintptr_t frequency
     return 0;
 }
 
+#include "composition.h"
+
 static void query_process_information(void) {
     uint32_t status = 0xc0000003; /* STATUS_INVALID_INFO_CLASS */
     if (regs.gpr[10] != UINT64_MAX) status = 0xc0000008; /* STATUS_INVALID_HANDLE */
@@ -2448,6 +2450,18 @@ static int step(int allow_breakpoint_dispatch) {
             guest_fault(detail.addr,access);
         }
         if (event == KW_EV_SYSCALL && regs.rip) {
+            if (regs.rip==composition_pc[COMPOSITION_FRAME_STATISTICS]) {
+                regs.gpr[0]=composition_statistics(regs.gpr[10]);
+                return 0;
+            }
+            if (regs.rip==composition_pc[COMPOSITION_CREATE_CHANNEL]) {
+                regs.gpr[0]=composition_create_channel(regs.gpr[10],regs.gpr[2],regs.gpr[8]);
+                return 0;
+            }
+            if (regs.rip==composition_pc[COMPOSITION_DESTROY_CHANNEL]) {
+                regs.gpr[0]=composition_destroy_channel(regs.gpr[10]);
+                return 0;
+            }
             if (regs.rip==composition_input_pc[0] || regs.rip==composition_input_pc[1]) {
                 regs.gpr[0]=composition_input_request(regs.rip==composition_input_pc[1],regs.gpr[10],regs.gpr[2]);
                 return 0;
