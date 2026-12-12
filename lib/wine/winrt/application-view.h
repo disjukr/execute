@@ -5,10 +5,11 @@ static const IID app_view_iid={0x010a6306,0xc433,0x44e5,{0xa9,0xf2,0xbd,0x84,0xd
 static const IID app_view_statics2_iid={0xaf338ae5,0xcf64,0x423c,{0x85,0xe5,0xf3,0xe7,0x24,0x48,0xfb,0x23}};
 static const IID app_view_interfaces[]={
     {0xd222d519,0x4361,0x451e,{0x96,0xc4,0x60,0xf4,0xf9,0x74,0x2d,0xb0}},
+    {0xe876b196,0xa545,0x40dc,{0xb5,0x94,0x45,0x0c,0xba,0x68,0xcc,0x00}},
     {0x903c9ce5,0x793a,0x4fdf,{0xa2,0xb2,0xaf,0x1a,0xc2,0x1e,0x31,0x08}}
 };
-static IInspectable app_view_statics,app_view_statics2,app_view,app_view3;
-static BOOL app_view_is_instance(IInspectable *self) { return self==&app_view || self==&app_view3; }
+static IInspectable app_view_statics,app_view_statics2,app_view,app_view2,app_view3;
+static BOOL app_view_is_instance(IInspectable *self) { return self==&app_view || self==&app_view2 || self==&app_view3; }
 static HRESULT WINAPI app_view_query(IInspectable *self,REFIID iid,void **out)
 {
     if (!out || !iid) return E_POINTER;
@@ -17,7 +18,8 @@ static HRESULT WINAPI app_view_query(IInspectable *self,REFIID iid,void **out)
     if (agile_same_guid(iid,&agile_unknown) || agile_same_guid(iid,&property_inspectable) ||
         agile_same_guid(iid,&agile_marker)) *out=instance ? &app_view : &app_view_statics;
     else if (instance && agile_same_guid(iid,&app_view_interfaces[0])) *out=&app_view;
-    else if (instance && agile_same_guid(iid,&app_view_interfaces[1])) *out=&app_view3;
+    else if (instance && agile_same_guid(iid,&app_view_interfaces[1])) *out=&app_view2;
+    else if (instance && agile_same_guid(iid,&app_view_interfaces[2])) *out=&app_view3;
     else if (!instance && agile_same_guid(iid,&app_view_iid)) *out=&app_view_statics;
     else if (!instance && agile_same_guid(iid,&app_view_statics2_iid)) *out=&app_view_statics2;
     else return E_NOINTERFACE;
@@ -29,24 +31,33 @@ static ULONG WINAPI app_view_release(IInspectable *self) { return 1; }
 static HRESULT WINAPI app_view_ids(IInspectable *self,ULONG *count,IID **ids)
 {
     const IID statics[]={app_view_iid,app_view_statics2_iid};
-    return dragdrop_copy_iids(app_view_is_instance(self) ? app_view_interfaces : statics,2,count,ids);
+    return dragdrop_copy_iids(app_view_is_instance(self) ? app_view_interfaces : statics,
+                              app_view_is_instance(self) ? ARRAYSIZE(app_view_interfaces) : ARRAYSIZE(statics),count,ids);
 }
 static HRESULT WINAPI app_view_class(IInspectable *self,HSTRING *name)
 {
     return WindowsCreateString(app_view_name,ARRAYSIZE(app_view_name)-1,name);
 }
-static HRESULT WINAPI app_view_state(IInspectable *self,INT *out)
+static HRESULT WINAPI app_view_bounds(IInspectable *self,Rect *out)
 {
     if (!out) return E_POINTER;
     IInspectable *window=NULL;
     HRESULT hr=view_window(&main_view,&window);
     if (FAILED(hr)) return hr;
     if (!window) return E_UNEXPECTED;
-    struct view_rect { float x,y,width,height; } bounds;
-    typedef HRESULT (WINAPI *get_bounds)(IInspectable *,struct view_rect *);
-    hr=((get_bounds *)window->lpVtbl)[7](window,&bounds);
+    typedef HRESULT (WINAPI *get_bounds)(IInspectable *,Rect *);
+    hr=((get_bounds *)window->lpVtbl)[7](window,out);
     IInspectable_Release(window);
-    if (SUCCEEDED(hr)) *out=bounds.width>=bounds.height ? 0 : 3;
+    /* Popup CoreWindows occupy the full client area, with no system insets. */
+    if (SUCCEEDED(hr)) out->X=out->Y=0;
+    return hr;
+}
+static HRESULT WINAPI app_view_state(IInspectable *self,INT *out)
+{
+    if (!out) return E_POINTER;
+    Rect bounds;
+    HRESULT hr=app_view_bounds(self,&bounds);
+    if (SUCCEEDED(hr)) *out=bounds.Width>=bounds.Height ? 0 : 3;
     return hr;
 }
 static HRESULT WINAPI app_view_unsnap(IInspectable *self,BYTE *out)
@@ -164,6 +175,57 @@ static const struct {
     app_view_capture,app_view_set_title,app_view_get_title,app_view_id,app_view_register,app_view_revoke
 };
 static IInspectable app_view={&app_view_instance_methods.base};
+static BYTE app_view_suppressed;
+static INT app_view_mode;
+static struct list bounds_handlers=LIST_INIT(bounds_handlers);
+static HRESULT WINAPI app_view_get_suppressed(IInspectable *self,BYTE *out)
+{
+    if (!out) return E_POINTER;
+    *out=app_view_suppressed;
+    return S_OK;
+}
+static HRESULT WINAPI app_view_set_suppressed(IInspectable *self,BYTE value)
+{
+    app_view_suppressed=!!value;
+    return S_OK;
+}
+static HRESULT WINAPI app_view_bounds_add(IInspectable *self,IUnknown *handler,struct lifetime_token *token)
+{
+    if (!handler || !token) return E_INVALIDARG;
+    return typed_event_handlers_append(&bounds_handlers,handler,token);
+}
+static HRESULT WINAPI app_view_bounds_remove(IInspectable *self,struct lifetime_token token)
+{
+    return typed_event_handlers_remove(&bounds_handlers,&token);
+}
+static HRESULT WINAPI app_view_set_mode(IInspectable *self,INT mode,BYTE *success)
+{
+    if (!success) return E_POINTER;
+    *success=FALSE;
+    if (mode!=0 && mode!=1) return E_INVALIDARG;
+    app_view_mode=mode;
+    *success=TRUE;
+    return S_OK;
+}
+static HRESULT WINAPI app_view_get_mode(IInspectable *self,INT *out)
+{
+    if (!out) return E_POINTER;
+    *out=app_view_mode;
+    return S_OK;
+}
+static const struct {
+    IInspectableVtbl base;
+    HRESULT (WINAPI *get_suppressed)(IInspectable *,BYTE *);
+    HRESULT (WINAPI *set_suppressed)(IInspectable *,BYTE);
+    HRESULT (WINAPI *bounds)(IInspectable *,Rect *);
+    struct view_event_methods changed;
+    HRESULT (WINAPI *set_mode)(IInspectable *,INT,BYTE *);
+    HRESULT (WINAPI *get_mode)(IInspectable *,INT *);
+} app_view2_methods={
+    APP_VIEW_BASE,app_view_get_suppressed,app_view_set_suppressed,app_view_bounds,
+    {app_view_bounds_add,app_view_bounds_remove},app_view_set_mode,app_view_get_mode
+};
+static IInspectable app_view2={&app_view2_methods.base};
 static Size app_view_min;
 static HRESULT WINAPI app_view_minimum(IInspectable *self,Size size)
 {
@@ -191,8 +253,13 @@ static HRESULT WINAPI app_view_resize(IInspectable *self,Size size,BYTE *success
     if (!dpi || !resize) return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
     float scale=dpi(hwnd)/96.f;
     if (!(scale>0)) return HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE);
+    Rect before,after;
+    BOOL tracked=!list_empty(&bounds_handlers) && SUCCEEDED(app_view_bounds(self,&before));
     *success=!!resize(hwnd,NULL,0,0,(int)(size.Width*scale+.5f),(int)(size.Height*scale+.5f),
                       SWP_NOMOVE|SWP_NOACTIVATE|SWP_NOZORDER);
+    if (*success && tracked && SUCCEEDED(app_view_bounds(self,&after)) &&
+        (before.Width!=after.Width || before.Height!=after.Height))
+        typed_event_handlers_notify(&bounds_handlers,&app_view,NULL);
     return S_OK;
 }
 static HRESULT WINAPI app_view_overlay(IInspectable *self,INT mode) { return E_NOTIMPL; }
@@ -217,6 +284,9 @@ static IInspectable app_view3={&app_view3_methods.base};
 static void app_view_cleanup(void)
 {
     release_typed_handlers(&consolidated_handlers);
+    release_typed_handlers(&bounds_handlers);
+    app_view_mode=0;
+    app_view_suppressed=FALSE;
     WindowsDeleteString(app_view_title);
     app_view_title=NULL;
     app_view_min=(Size){0};
