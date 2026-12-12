@@ -192,7 +192,7 @@ export function windowsHostPlugin(): Plugin {
       const systemRoot = drivePath(process.env.SystemRoot);
       const writeRoot = process.env.EXECUTE_WINDOWS_WRITE_ROOT
         ? await realpath(drivePath(process.env.EXECUTE_WINDOWS_WRITE_ROOT)) : undefined;
-      const packageDataFolders = new Map<string, Promise<{ localFolder: string; roamingFolder: string }>>();
+      const packageDataFolders = new Map<string, Promise<{ localFolder: string; roamingFolder: string; temporaryFolder: string }>>();
       if (writeRoot && (!(await stat(writeRoot)).isDirectory() || win32.parse(writeRoot).root === writeRoot))
         throw Error("EXECUTE_WINDOWS_WRITE_ROOT must be a non-root test directory");
       const registryRoot = process.env.EXECUTE_WINDOWS_REGISTRY_WRITE_ROOT;
@@ -319,12 +319,12 @@ export function windowsHostPlugin(): Plugin {
           const path = drivePath(exe === 'ms-calculator:' ? await helper.request({ operation: 'calculator' }) : exe);
           if (!/\.exe$/i.test(path) || !(await stat(path)).isFile()) throw new HttpError(404, "EXE not found");
           const packages = await helper.request({ operation: "packages", exe: path }) as {
-            executablePath: string; paths: string[];
+            executablePath: string; paths: string[]; dispatcher?: string;
             classSources?: unknown[];
             packageData?: { packageFullName: string; packageFamilyName: string; executablePath: string;
               packageResources?: ExecuteWindowsPackageData["packageResources"];
               applicationResources?: ExecuteWindowsPackageData["applicationResources"];
-              applicationUserModelId?: string; localFolder?: string; roamingFolder?: string; packagePublisher?: string;
+              applicationUserModelId?: string; localFolder?: string; roamingFolder?: string; temporaryFolder?: string; packagePublisher?: string;
               globalizationFlags?: number;
               packageDirectories?: { fullName: string; path: string; publisher?: string; flags?: number; origin?: number;
                 maxVersionTested?: string; registrationStatus?: number; isMsix?: boolean }[] };
@@ -341,8 +341,9 @@ export function windowsHostPlugin(): Plugin {
                 const root = await mkdtemp(win32.join(writeRoot, "execute-package-"));
                 const localFolder = win32.join(root, "LocalState");
                 const roamingFolder = win32.join(root, "RoamingState");
-                await Promise.all([mkdir(localFolder), mkdir(roamingFolder)]);
-                return { localFolder, roamingFolder };
+                const temporaryFolder = win32.join(root, "TempState");
+                await Promise.all([mkdir(localFolder), mkdir(roamingFolder), mkdir(temporaryFolder)]);
+                return { localFolder, roamingFolder, temporaryFolder };
               })();
               packageDataFolders.set(family, folders);
             }
@@ -350,6 +351,7 @@ export function windowsHostPlugin(): Plugin {
           }
           data = {
             path: executablePath, cwd: win32.dirname(executablePath), packagePaths: packages.paths.map(drivePath),
+            dispatcher: packages.dispatcher && drivePath(packages.dispatcher),
             classSources: packages.classSources,
             packageData: pkg ? {
               packageFullName: pkg.packageFullName, packageFamilyName: pkg.packageFamilyName,
@@ -361,6 +363,7 @@ export function windowsHostPlugin(): Plugin {
               globalizationFlags: pkg.globalizationFlags,
               packageDirectories: pkg.packageDirectories?.map(entry=>({...entry,path:drivePath(entry.path)})),
               localFolder: guestFolders?.localFolder ?? (pkg.localFolder ? drivePath(pkg.localFolder) : undefined),
+              temporaryFolder: guestFolders?.temporaryFolder ?? (pkg.temporaryFolder ? drivePath(pkg.temporaryFolder) : undefined),
               roamingFolder: guestFolders?.roamingFolder ?? (pkg.roamingFolder ? drivePath(pkg.roamingFolder) : undefined),
             } : undefined,
           };

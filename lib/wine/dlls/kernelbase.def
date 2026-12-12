@@ -601,3 +601,15 @@ VirtualAllocFromApp @667
 RegisterWaitForSingleObject @668
 UnregisterWait @669
 UnregisterWaitEx @670
+OpenState @671
+GetStateFolder @672
+CloseState @673
+PathAddBackslashW @674
+UrlEscapeW=shlwapi.UrlEscapeW @675
+UrlUnescapeW=shlwapi.UrlUnescapeW @676
+PathCreateFromUrlW=shlwapi.PathCreateFromUrlW @677
+PathCreateFromUrlAlloc=shlwapi.PathCreateFromUrlAlloc @678
+UrlCreateFromPathW=shlwapi.UrlCreateFromPathW @679
+UrlCanonicalizeW=shlwapi.UrlCanonicalizeW @680
+UrlCombineW=shlwapi.UrlCombineW @681
+ParseURLW=shlwapi.ParseURLW @682

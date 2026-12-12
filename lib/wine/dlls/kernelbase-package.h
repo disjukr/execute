@@ -1,5 +1,6 @@
 /* Package full-name parsing uses Wine kernelbase/version.c. */
 #include <appmodel.h>
+#include "kernelbase-state.h"
 
 HRESULT WINAPI CheckIsMSIXPackage(PCWSTR full_name,BOOL *is_msix)
 {

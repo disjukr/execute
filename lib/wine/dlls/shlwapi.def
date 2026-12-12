@@ -93,6 +93,7 @@ PathRemoveExtensionW @1044
 PathAppendW=kernelbase.PathAppendW @1045
 PathIsPrefixW=kernelbase.PathIsPrefixW @1046
 PathCombineW=kernelbase.PathCombineW @1047
+PathAddBackslashW=kernelbase.PathAddBackslashW
 StrChrIW @1025
 StrChrNW @1026
 StrStrW @1027

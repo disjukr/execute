@@ -427,9 +427,23 @@ function Get-PackageLaunchInfo($Exe) {
         try {
             $appData = [Windows.Management.Core.ApplicationDataManager, Windows.Management.Core, ContentType=WindowsRuntime]::CreateForPackageFamily($owner.Id.FamilyName)
             try { if ($appData.LocalFolder.Path) { $data.localFolder = $appData.LocalFolder.Path } } catch { }
+            try { if ($appData.TemporaryFolder.Path) { $data.temporaryFolder = $appData.TemporaryFolder.Path } } catch { }
             try { if ($appData.RoamingFolder.Path) { $data.roamingFolder = $appData.RoamingFolder.Path } } catch { }
         } catch { } # No generic AppData fallback if Windows cannot expose this store.
         $result.packageData = $data
+        # A classic UWP process uses the App SDK's in-process dispatcher in
+        # Execute. Keep this single runtime asset outside the package graph.
+        if ($owner.Id.FamilyName -eq 'Microsoft.WindowsCalculator_8wekyb3d8bbwe') {
+            foreach ($runtime in $manager.FindPackagesForUser('')) {
+                if ($runtime.Id.FamilyName -ne 'Microsoft.WindowsAppRuntime.2_8wekyb3d8bbwe' -or
+                    $runtime.Id.Architecture.ToString() -ne 'X64') { continue }
+                $dispatcher = [IO.Path]::Combine($runtime.InstalledLocation.Path,'CoreMessagingXP.dll')
+                if ([IO.File]::Exists($dispatcher)) {
+                    $result.dispatcher = [ExecuteTestPath]::Resolve($dispatcher)
+                    break
+                }
+            }
+        }
     }
     return $result
 }

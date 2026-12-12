@@ -40,6 +40,7 @@ export interface ExecuteWindowsPackageData {
   /** Package-private paths resolved by the target Windows account. */
   readonly localFolder?: string;
   readonly roamingFolder?: string;
+  readonly temporaryFolder?: string;
 }
 
 export interface LaunchSpec {
@@ -152,6 +153,7 @@ function preparePackageData(input: ExecuteWindowsPackageData, executablePath: st
     packageResources: resourceProperties(input.packageResources),
     applicationResources: resourceProperties(input.applicationResources),
     localFolder: input.localFolder === undefined ? undefined : packageDrivePath(input.localFolder),
+    temporaryFolder: input.temporaryFolder === undefined ? undefined : packageDrivePath(input.temporaryFolder),
     roamingFolder: input.roamingFolder === undefined ? undefined : packageDrivePath(input.roamingFolder),
   });
 }
