@@ -946,7 +946,13 @@
     ["_wcsicmp","code"],
     ["wcslen","code"],
     ["wcsncmp","code"],
-    ["iswspace","code"]
+    ["iswspace","code"],
+    ["wcsrchr","code"],
+    ["wcschr","code"],
+    ["SbSelectProcedure","code"],
+    ["RtlIsMultiUsersInSessionSku","code"],
+    ["wcscspn","code"],
+    ["wcsstr","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
