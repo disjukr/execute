@@ -13,7 +13,7 @@ const endpoint = "/__execute_windows_host/";
 const tokenKey = "execute.localWindowsHostToken";
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 type HostConfig = { exe?: string; writable: boolean; registryWritable: boolean; wineGui: boolean };
-type HostLaunch = LaunchSpec & { packagePaths: string[]; classSources?: RegisteredSource[] };
+type HostLaunch = LaunchSpec & { packagePaths: string[]; dispatcher?: string; classSources?: RegisteredSource[] };
 
 function HostTest() {
   const [path, setPath] = createSignal("");
@@ -62,7 +62,7 @@ function HostTest() {
       if (!Array.isArray(argv) || !argv.every((item) => typeof item === "string"))
         throw Error("Arguments must be a JSON array of strings");
       const response = await post("launch", JSON.stringify({ exe: executableInput }));
-      const { path: executable, cwd, packagePaths, packageData, classSources } = await response!.json() as HostLaunch;
+      const { path: executable, cwd, packagePaths, packageData, classSources, dispatcher } = await response!.json() as HostLaunch;
       const catalog = packageData && classSources?.length
         ? await stageRegisteredClasses(packageData.packageFullName, executable, classSources) : undefined;
       setLaunch(undefined);
@@ -143,15 +143,17 @@ function HostTest() {
       // interfaces, including text layout during the first DrawText call.
       const systemGraphics = !wineGui && packageData?.packageDirectories?.some(
         entry => /^Microsoft\.WindowsAppRuntime[._]/i.test(entry.fullName));
-      // The UWP calculator needs the OS WinTypes PropertySet activation factory.
+      // UWP XAML also needs WinTypes collection factories and immersive theme colors.
       const systemDlls = systemGraphics ? ["dxgi.dll", "dwrite.dll"] :
-        packageData?.packageFamilyName === "Microsoft.WindowsCalculator_8wekyb3d8bbwe" ? ["wintypes.dll"] : undefined;
+        packageData?.packageFamilyName === "Microsoft.WindowsCalculator_8wekyb3d8bbwe" ? ["wintypes.dll", "uxtheme.dll", "dxgi.dll", "dwrite.dll"] : undefined;
       const dllSearch: ExecuteDllSearch = {
+        useAppSdkDispatcher: !!dispatcher,
         filesystemFirst: wineGui ? wineGuiDlls : systemDlls,
         packageCandidates: ({ name, executablePath }) => executablePath.toLowerCase() === executable.toLowerCase()
           ? [
             ...(wineGui && wineGuiDllPath(name) ? [wineGuiDllPath(name)!] : []),
             ...(systemDlls?.includes(name.toLowerCase()) ? ["C:\\Windows\\System32\\" + name] : []),
+            ...(dispatcher && name.toLowerCase() === "coremessagingxp.dll" ? [dispatcher] : []),
             ...packagePaths.map((directory) => directory.replace(/\\+$/, "") + "\\" + name),
           ] : [],
       };

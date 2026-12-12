@@ -141,9 +141,9 @@ export async function runExecutable(
     "dwmapi.dll",
     "shell32.dll",
   ] : [...amd64Libraries];
-  if (!isI386(image) && packageData?.packageDirectories?.some(
+  if (!isI386(image) && (dllSearch?.useAppSdkDispatcher || packageData?.packageDirectories?.some(
     entry => /^Microsoft\.WindowsAppRuntime\./i.test(entry.fullName),
-  )) libraries.push("coremessaging.dll");
+  ))) libraries.push("coremessaging.dll");
   if (isI386(image)) {
     libraries.push(
       "wow64host.exe",

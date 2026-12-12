@@ -9,6 +9,9 @@ export interface DllSearchRequest {
 }
 
 export interface ExecuteDllSearch {
+  /** Use the in-process CoreMessaging bridge when the workspace supplies CoreMessagingXP.dll. */
+  useAppSdkDispatcher?: boolean;
+
   /**
    * Opt a named module out of bundled-first lookup, e.g. to test a specific
    * replacement DLL. A genuine filesystem miss still falls back to the bundle.

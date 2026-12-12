@@ -4,20 +4,27 @@
 #include <windows.h>
 #include <winternl.h>
 
+static LONG desktop_session;
 HRESULT WINAPI CoreUICreateEx(DWORD flags,IUnknown **session)
 {
     if (!session) return E_POINTER;
     *session=NULL;
     if ((flags&~7u) || (flags&6)==6) return E_INVALIDARG;
     HMODULE runtime=GetModuleHandleW(L"CoreMessagingXP.dll");
+    if (!runtime) {
+        runtime=LoadLibraryW(L"CoreMessagingXP.dll");
+        if (runtime) InterlockedExchange(&desktop_session,1);
+    }
     if (!runtime) return HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND);
     HRESULT (WINAPI *create)(DWORD,IUnknown **)=(void *)GetProcAddress(runtime,"CoreMsgCreateSession");
     return create ? create(flags,session) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
 }
 
+static HRESULT wrap_session(IUnknown **);
 HRESULT WINAPI CoreUICreate(IUnknown **session)
 {
-    return CoreUICreateEx(0,session);
+    HRESULT hr=CoreUICreateEx(0,session);
+    return SUCCEEDED(hr) && InterlockedCompareExchange(&desktop_session,0,0) ? wrap_session(session) : hr;
 }
 
 HRESULT WINAPI CoreUIOpenExisting(IUnknown **session)
@@ -94,5 +101,130 @@ HRESULT WINAPI VisualDiagnosticsPort_Unregister(void)
     if (!port) return S_FALSE;
     if (!FlsSetValue(port_slot,NULL)) return HRESULT_FROM_WIN32(GetLastError());
     release_port(port);
+    return S_OK;
+}
+
+/* The system XAML runtime uses IExportMessageSession to create a local
+ * diagnostics endpoint. App SDK sessions lack the desktop port methods.
+ * Keep the real dispatcher alive and delegate other interface queries. */
+struct local_message {
+    const FARPROC *methods;
+    LONG refs;
+    IUnknown *dispatcher;
+    struct local_message *port;
+    FARPROC callback;
+    void *context;
+    BOOL registered;
+};
+
+static ULONG WINAPI local_add(struct local_message *obj)
+{
+    return InterlockedIncrement(&obj->refs);
+}
+static ULONG WINAPI local_release(struct local_message *obj)
+{
+    ULONG refs=InterlockedDecrement(&obj->refs);
+    if (!refs) {
+        if (obj->registered) VisualDiagnosticsPort_Unregister();
+        if (obj->port) local_release(obj->port);
+        if (obj->dispatcher) obj->dispatcher->lpVtbl->Release(obj->dispatcher);
+        HeapFree(GetProcessHeap(),0,obj);
+    }
+    return refs;
+}
+static HRESULT WINAPI local_query(struct local_message *obj,REFIID iid,void **out)
+{
+    static const IID unknown={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+    if (!iid || !out) return E_POINTER;
+    *out=NULL;
+    unsigned int i=0;
+    while (i<sizeof(unknown) && ((const BYTE *)iid)[i]==((const BYTE *)&unknown)[i]) i++;
+    if (i==sizeof(unknown)) {
+        local_add(obj);
+        *out=obj;
+        return S_OK;
+    }
+    if (!obj->dispatcher) return E_NOINTERFACE;
+    return obj->dispatcher->lpVtbl->QueryInterface(obj->dispatcher,iid,out);
+}
+static HRESULT WINAPI local_unsupported(struct local_message *obj) { return E_NOTIMPL; }
+#define LOCAL_BASE (FARPROC)local_query,(FARPROC)local_add,(FARPROC)local_release
+#define LOCAL_UNUSED (FARPROC)local_unsupported
+static HRESULT local_new(const FARPROC *methods,struct local_message **out)
+{
+    if (!out) return E_POINTER;
+    struct local_message *obj=*out=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*obj));
+    if (!obj) return E_OUTOFMEMORY;
+    obj->methods=methods;
+    obj->refs=1;
+    return S_OK;
+}
+static HRESULT WINAPI local_port(struct local_message *session,void *security,struct local_message **out)
+{
+    static const FARPROC methods[]={LOCAL_BASE,LOCAL_UNUSED,LOCAL_UNUSED,LOCAL_UNUSED};
+    return local_new(methods,out);
+}
+static HRESULT WINAPI local_endpoint(struct local_message *session,FARPROC callback,void *context,
+                                     struct local_message *port,struct local_message **out)
+{
+    static const FARPROC methods[]={LOCAL_BASE,LOCAL_UNUSED,LOCAL_UNUSED,LOCAL_UNUSED};
+    if (!callback || !port) return E_INVALIDARG;
+    HRESULT hr=local_new(methods,out);
+    if (SUCCEEDED(hr)) {
+        local_add(port);
+        (*out)->port=port;
+        (*out)->callback=callback;
+        (*out)->context=context;
+    }
+    return hr;
+}
+static HRESULT WINAPI local_register(struct local_message *registrar,const WCHAR *name,
+                                     struct local_message *endpoint,DWORD flags)
+{
+    if (!endpoint || !endpoint->port) return E_INVALIDARG;
+    HRESULT hr=VisualDiagnosticsPort_Register(name,endpoint->callback,endpoint->context);
+    if (SUCCEEDED(hr)) registrar->registered=TRUE;
+    return hr;
+}
+static HRESULT WINAPI local_unregister(struct local_message *registrar,const WCHAR *name)
+{
+    if (!registrar->registered) return S_FALSE;
+    registrar->registered=FALSE;
+    return VisualDiagnosticsPort_Unregister();
+}
+static HRESULT WINAPI local_registrar(struct local_message *session,struct local_message **out)
+{
+    static const FARPROC methods[]={LOCAL_BASE,LOCAL_UNUSED,LOCAL_UNUSED,
+                                    (FARPROC)local_register,(FARPROC)local_unregister};
+    return local_new(methods,out);
+}
+static HRESULT WINAPI local_group(struct local_message *session,void **out)
+{
+    typedef HRESULT (WINAPI *create_group)(IUnknown *,void **);
+    IUnknown *inner=session->dispatcher;
+    return ((create_group *)inner->lpVtbl)[5](inner,out);
+}
+static HRESULT WINAPI local_timer(struct local_message *session,FARPROC callback,void *context,void **out)
+{
+    typedef HRESULT (WINAPI *create_timer)(IUnknown *,FARPROC,void *,void **);
+    IUnknown *inner=session->dispatcher;
+    return ((create_timer *)inner->lpVtbl)[18](inner,callback,context,out);
+}
+static HRESULT wrap_session(IUnknown **session)
+{
+    static const FARPROC methods[]={
+        LOCAL_BASE,(FARPROC)local_registrar,LOCAL_UNUSED,(FARPROC)local_group,LOCAL_UNUSED,LOCAL_UNUSED,
+        (FARPROC)local_port,LOCAL_UNUSED,LOCAL_UNUSED,LOCAL_UNUSED,LOCAL_UNUSED,(FARPROC)local_endpoint,
+        LOCAL_UNUSED,LOCAL_UNUSED,LOCAL_UNUSED,LOCAL_UNUSED,(FARPROC)local_timer,LOCAL_UNUSED
+    };
+    struct local_message *obj;
+    HRESULT hr=local_new(methods,&obj);
+    if (FAILED(hr)) {
+        (*session)->lpVtbl->Release(*session);
+        *session=NULL;
+        return hr;
+    }
+    obj->dispatcher=*session;
+    *session=(IUnknown *)obj;
     return S_OK;
 }
