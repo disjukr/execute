@@ -938,6 +938,14 @@ void *WINAPI VirtualAllocFromApp(void *addr, SIZE_T size, DWORD type, DWORD prot
     return VirtualAlloc(addr,size,type,protect);
 }
 
+/* A browser viewport has no integrated panel or physical diagonal. */
+HRESULT WINAPI GetIntegratedDisplaySize(double *inches)
+{
+    if (!inches) return E_INVALIDARG;
+    *inches=0;
+    return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+}
+
 /* Per-thread override in Wine's TEB. Guest files are fully materialized. */
 char WINAPI ExecuteRtlQueryThreadPlaceholderCompatibilityMode(void)
 {

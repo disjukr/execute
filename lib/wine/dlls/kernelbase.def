@@ -639,3 +639,4 @@ PathRemoveExtensionW=shlwapi.PathRemoveExtensionW @705
 ExecuteRtlIsDosDeviceNameU @706
 ExecuteRtlQueryThreadPlaceholderCompatibilityMode @707
 ExecuteRtlSetThreadPlaceholderCompatibilityMode @708
+GetIntegratedDisplaySize @709
