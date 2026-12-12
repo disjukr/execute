@@ -1132,8 +1132,14 @@ HBRUSH WINAPI ExecuteSystemColorBrush(UINT index,COLORREF color)
     pthread_mutex_unlock(&gdi_lock);
     return brush;
 }
+#include "gdi-dc-state.h"
 static void free_dc_ptr(DC *dc)
 {
+    while (dc->saved_dc) {
+        DC *saved=dc->saved_dc;
+        dc->saved_dc=saved->saved_dc;
+        free_dc_state(saved);
+    }
     if (dc->hClipRgn) NtGdiDeleteObjectApp(dc->hClipRgn);
     GDI_dec_ref_count(dc->hBrush);
     GDI_dec_ref_count(dc->hPen);
