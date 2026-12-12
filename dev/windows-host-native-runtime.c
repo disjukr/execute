@@ -5,6 +5,9 @@
 #include <bcrypt.h>
 #include <shobjidl.h>
 #include <sddl.h>
+#ifndef RO_E_CLOSED
+#define RO_E_CLOSED ((HRESULT)0x80000013)
+#endif
 #include <urlmon.h>
 
 __declspec(dllimport) HRESULT WINAPI Bcp47GetExtensionSubstring(HSTRING,WCHAR,HSTRING *);
@@ -419,6 +422,14 @@ static void check_memory_stream(void)
     IUnknown_Release(copy);
     IUnknown_Release(operation);
     if (IUnknown_Release(buffer)) ExitProcess(102);
+    static const IID close_id={0x30d5a829,0x7fa4,0x4026,{0x83,0xbb,0xd7,0x5b,0xae,0x4e,0xa9,0x9e}};
+    IUnknown *close=NULL;
+    typedef HRESULT (WINAPI *close_fn)(IUnknown *);
+    if (FAILED(IUnknown_QueryInterface(writer,&close_id,(void **)&close)) ||
+        FAILED(((close_fn *)close->lpVtbl)[6](close)) || FAILED(((close_fn *)close->lpVtbl)[6](close)) ||
+        ((write_fn *)writer->lpVtbl)[12](writer,1,bytes)!=RO_E_CLOSED ||
+        ((seek_fn *)stream->lpVtbl)[11](stream,0)!=RO_E_CLOSED) ExitProcess(104);
+    IUnknown_Release(close);
     IUnknown_Release(writer);
     IUnknown_Release(writer_factory);
     IUnknown_Release(buffer_factory);
