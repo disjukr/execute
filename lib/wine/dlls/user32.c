@@ -140,6 +140,44 @@ BOOL WINAPI GetGUIThreadInfo(DWORD tid,GUITHREADINFO *info)
 {
     return QueryGuiThreadInfo(tid,info);
 }
+
+static BOOL caret_request(HWND hwnd,unsigned op,int x,int y,POINT *position)
+{
+    unsigned packet[4]={(unsigned)x,(unsigned)y};
+    if (!GuiRequest(hwnd,GUI_CARET,op,packet)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    if (packet[0]) {
+        SetLastError(packet[0]);
+        return FALSE;
+    }
+    if (position) *position=(POINT){(LONG)packet[1],(LONG)packet[2]};
+    return TRUE;
+}
+
+BOOL WINAPI CreateCaret(HWND hwnd,HBITMAP bitmap,int width,int height)
+{
+    if (bitmap && bitmap!=(HBITMAP)1) {
+        BITMAP details;
+        if (GetObjectW(bitmap,sizeof(details),&details)!=sizeof(details)) return FALSE;
+        width=details.bmWidth;
+        height=details.bmHeight;
+    }
+    return caret_request(hwnd,CARET_CREATE,width ? width : 1,height ? height : 1,NULL);
+}
+
+BOOL WINAPI DestroyCaret(void) { return caret_request(NULL,CARET_DESTROY,0,0,NULL); }
+BOOL WINAPI ShowCaret(HWND hwnd) { return caret_request(hwnd,CARET_SHOW,0,0,NULL); }
+BOOL WINAPI HideCaret(HWND hwnd) { return caret_request(hwnd,CARET_HIDE,0,0,NULL); }
+BOOL WINAPI SetCaretPos(int x,int y) { return caret_request(NULL,CARET_SET_POSITION,x,y,NULL); }
+BOOL WINAPI GetCaretPos(POINT *position)
+{
+    if (position) return caret_request(NULL,CARET_GET_POSITION,0,0,position);
+    SetLastError(ERROR_NOACCESS);
+    return FALSE;
+}
+
 DWORD WINAPI GetWindowThreadProcessId(HWND hwnd,DWORD *pid)
 {
     return WindowQuery(hwnd,GUI_QUERY_WINDOW_THREAD,(ULONG_PTR)pid);

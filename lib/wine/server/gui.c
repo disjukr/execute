@@ -125,6 +125,7 @@ static void release_display_window(struct window *w)
         if (shared->focus==w->handle) shared->focus=0;
         if (shared->active==w->handle) shared->active=0;
         if (shared->capture==w->handle) shared->capture=0;
+        if (shared->caret==w->handle) set_caret_window(input,shared,0);
     } SHARED_WRITE_END;
     validate_whole_window(w);
     list_remove(&w->entry);
@@ -1064,6 +1065,54 @@ static bool can_reparent_top_level(const struct window *w)
            !w->modal_owner && !w->modal_child &&
            !w->frame_left && !w->frame_top && !w->frame_right && !w->frame_bottom &&
            !(w->shared->info.style.ws & (WS_VISIBLE|WS_MINIMIZE|WS_MAXIMIZE));
+}
+
+EXPORT("caret") unsigned guest_caret(unsigned tid,unsigned hwnd,unsigned action,int x,int y)
+{
+    struct object *thread=get_ptid_entry(tid);
+    if (!thread || thread->ops!=&thread_ops || action>CARET_SET_POSITION ||
+        (hwnd && (action==CARET_DESTROY || action>=CARET_GET_POSITION))) return ERROR_INVALID_PARAMETER;
+    current=(struct thread *)thread;
+    if (action==CARET_CREATE) {
+        const struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+        if (!w || w->in_destroy) return ERROR_INVALID_WINDOW_HANDLE;
+        if (w->thread!=current) return ERROR_ACCESS_DENIED;
+        if (x<1 || y<1) return ERROR_INVALID_PARAMETER;
+    }
+    if (!current->queue && (!start_display() || !init_thread_queue(current))) return ERROR_NOT_ENOUGH_MEMORY;
+
+    struct thread_input *input=current->queue->input;
+    input_shm_t *state=input->shared;
+    if (action==CARET_CREATE || action==CARET_DESTROY) {
+        const bool create=action==CARET_CREATE;
+        const int left=create && state->caret==hwnd ? state->caret_rect.left : 0;
+        const int top=create && state->caret==hwnd ? state->caret_rect.top : 0;
+        if (create && ((int64_t)left+x>INT_MAX || (int64_t)top+y>INT_MAX)) return ERROR_INVALID_PARAMETER;
+        SHARED_WRITE_BEGIN(state,input_shm_t) {
+            set_caret_window(input,shared,create ? hwnd : 0);
+            if (create) {
+                shared->caret_rect.right=left+x;
+                shared->caret_rect.bottom=top+y;
+            }
+        } SHARED_WRITE_END;
+    } else if (action==CARET_GET_POSITION) {
+        result[0]=state->caret_rect.left;
+        result[1]=state->caret_rect.top;
+    } else if (action==CARET_SET_POSITION) {
+        const struct rectangle old=state->caret_rect;
+        const int64_t right=(int64_t)x+old.right-old.left, bottom=(int64_t)y+old.bottom-old.top;
+        if (right>INT_MAX || bottom>INT_MAX) return ERROR_INVALID_PARAMETER;
+        SHARED_WRITE_BEGIN(state,input_shm_t) {
+            shared->caret_rect=(struct rectangle){x,y,right,bottom};
+        } SHARED_WRITE_END;
+        if (x!=old.left || y!=old.top) input->caret_state=1;
+    } else {
+        if (hwnd && hwnd!=state->caret) return ERROR_ACCESS_DENIED;
+        if (action==CARET_SHOW && input->caret_hide>0) --input->caret_hide;
+        if (action==CARET_HIDE && input->caret_hide<INT_MAX) ++input->caret_hide;
+        input->caret_state=action==CARET_SHOW && !input->caret_hide;
+    }
+    return ERROR_SUCCESS;
 }
 
 EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned op,unsigned arg)

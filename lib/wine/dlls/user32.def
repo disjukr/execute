@@ -279,3 +279,9 @@ GetMessagePos @268
 RegisterWindowMessageA @269
 GetThreadDesktop @270
 SetThreadDesktop @271
+CreateCaret @272
+DestroyCaret @273
+ShowCaret @274
+HideCaret @275
+GetCaretPos @276
+SetCaretPos @277

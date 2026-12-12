@@ -212,6 +212,7 @@ enum window_service {
     GUI_PREPARE_WINDOW_STYLE = 179,
     GUI_WRITE_WINDOW_STYLE = 180,
     GUI_THREAD_DESKTOP = 181,
+    GUI_CARET = 182,
     GUI_OPEN_VISIBLE_CHILD_FIXTURE = 89,
     GUI_UPDOWN_FIXTURE_SEND = 90,
     GUI_OWNER_MODAL_FIXTURE = 91,
@@ -223,6 +224,15 @@ enum window_service {
     GUI_GUEST_MESSAGE = 99,
     GUI_GUEST_PRINT = 100,
     GUI_GUEST_RANDOM = 104
+};
+
+enum caret_operation {
+    CARET_CREATE = 0,
+    CARET_DESTROY = 1,
+    CARET_SHOW = 2,
+    CARET_HIDE = 3,
+    CARET_GET_POSITION = 4,
+    CARET_SET_POSITION = 5
 };
 
 enum waitable_timer_operation {
