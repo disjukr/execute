@@ -578,6 +578,9 @@ int WINAPI GetSystemMetrics(int index)
     case SM_CXSCREEN:
     case SM_CYSCREEN:
         return GuiRequest(NULL,GUI_SCREEN_DIMENSION,index==SM_CYSCREEN,NULL);
+    case SM_CXEDGE:
+    case SM_CYEDGE: return 2;
+    case SM_CXPADDEDBORDER: return 0; /* Guest windows have no separate padded border. */
     case SM_CXFRAME:
     case SM_CYFRAME: return GUEST_FRAME_THICKNESS;
     case SM_CYCAPTION: return GUEST_FRAME_CAPTION;
@@ -596,6 +599,9 @@ int WINAPI GetSystemMetricsForDpi(int index,UINT dpi)
     switch (index) {
     case SM_CXSCREEN:
     case SM_CYSCREEN:
+    case SM_CXEDGE:
+    case SM_CYEDGE:
+    case SM_CXPADDEDBORDER:
         return GetSystemMetrics(index);
     case SM_CXFRAME:
     case SM_CYFRAME:

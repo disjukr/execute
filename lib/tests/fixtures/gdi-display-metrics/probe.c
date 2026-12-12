@@ -51,6 +51,12 @@ void start(void)
 {
 #ifdef SCREEN_DC
     CHECK(GetSystemMetrics(SM_CXSCREEN)==EXPECT_WIDTH && GetSystemMetrics(SM_CYSCREEN)==EXPECT_HEIGHT,14);
+    CHECK(GetSystemMetrics(SM_CXEDGE)==2 && GetSystemMetrics(SM_CYEDGE)==2,39);
+    CHECK(GetSystemMetricsForDpi(SM_CXEDGE,96)==2 && GetSystemMetricsForDpi(SM_CYEDGE,96)==2,40);
+    CHECK(GetSystemMetricsForDpi(SM_CXEDGE,192)==2 && GetSystemMetricsForDpi(SM_CYEDGE,192)==2,41);
+    SetLastError(ERROR_SUCCESS);
+    CHECK(!GetSystemMetrics(SM_CXPADDEDBORDER) && !GetSystemMetricsForDpi(SM_CXPADDEDBORDER,192) &&
+          GetLastError()==ERROR_SUCCESS,43);
     HDC display=GetDC(NULL);
 #else
     static const DEVMODEW mode={.dmSize=sizeof(mode)};
