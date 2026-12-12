@@ -1,7 +1,7 @@
 # Guest KernelBase LoadLibraryExW
 
 This is a regular AMD64 PE entry supporting ordinary executable DLL loads
-with flags 0, basename-only `LOAD_WITH_ALTERED_SEARCH_PATH`,
+with flags 0, `LOAD_WITH_ALTERED_SEARCH_PATH` for bare names and absolute drive paths,
 basename-only `LOAD_LIBRARY_SEARCH_SYSTEM32`, and
 `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`. The default search includes absolute
 guest drive directories registered through `AddDllDirectory`. Each registration
@@ -15,8 +15,10 @@ same-named module is already registered. No Windows filesystem or unmanaged
 native provider is accessed by the fixture.
 
 For a bare name, the altered search has no directory to substitute and
-uses the regular guest search. Executable paths with that flag are rejected
-until the loader supports a separate directory scope for their dependencies.
+uses the regular guest search. For an absolute drive path, the explicitly
+loaded DLL's directory takes the place of the application directory when
+resolving its static dependencies. Relative paths containing directory
+separators remain unsupported with this flag.
 Other search modes and unsupported flag combinations
 are rejected explicitly. A non-NULL reserved file field is invalid. The
 guest loader's existing MAX_PATH name bound and trailing ASCII-space rule
@@ -28,6 +30,8 @@ module list and that its exported function cannot be resolved.
 The two authored AMD64 EXEs import through actual KernelBase and the
 libraryloader API set. The same basename resolves to two distinct guest
 libraries, each linked to same-named but different helper implementations.
+An absolute altered-search-path load binds a fresh static dependency to the
+copy next to the explicitly loaded DLL, ahead of a competing app-directory copy.
 The fixtures ensure DllMain has run exactly once for a shared module identity,
 validate errors and NTSTATUS, and insert a real restricted dependency miss
 after its user-directory counterpart is loaded; it must remain a miss.
