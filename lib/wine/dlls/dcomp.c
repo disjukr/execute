@@ -596,6 +596,13 @@ static HRESULT WINAPI visual_opacity_mode(visual *v, unsigned mode)
     v->opacity_mode=mode==UINT_MAX ? OPACITY_INHERIT : mode;
     return S_OK;
 }
+static HRESULT WINAPI visual_backface_visibility(visual *v, unsigned visibility)
+{
+    /* The desktop compositor draws both faces. Inheritance resolves to
+     * visible because a hidden back face is not yet supported. */
+    if (visibility==0 || visibility==UINT_MAX) return S_OK;
+    return visibility==1 ? E_NOTIMPL : E_INVALIDARG;
+}
 static HRESULT WINAPI create_effect_group(device_iface *iface, effect_group **out)
 {
     if (!out) return E_POINTER;
@@ -1114,7 +1121,7 @@ static const void *const visual_vt[] = {
     visual_clip_object,visual_clip_rect, /* clip object and rectangle */
     visual_set_content,visual_insert,visual_remove,visual_clear,
     not_implemented, /* composite mode */
-    visual_opacity_mode,not_implemented /* Visual2: opacity mode, backface visibility */
+    visual_opacity_mode,visual_backface_visibility
 };
 static const void *const matrix_vt[] = {
     transform_query,transform_addref,transform_release,

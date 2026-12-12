@@ -854,6 +854,9 @@ extern "C" void start(void)
     require(FAILED(device->CreateSurfaceFromHwnd(target_hwnd,&wrapper)) && !wrapper,9);
     require(SUCCEEDED(device->CreateVisual(&root)) && SUCCEEDED(device->CreateVisual(&upper)) &&
             SUCCEEDED(device->CreateVisual(&lower)),22);
+    require(root->SetBackFaceVisibility(DCOMPOSITION_BACKFACE_VISIBILITY_VISIBLE)==S_OK &&
+            root->SetBackFaceVisibility(DCOMPOSITION_BACKFACE_VISIBILITY_INHERIT)==S_OK &&
+            root->SetBackFaceVisibility(static_cast<DCOMPOSITION_BACKFACE_VISIBILITY>(27))==E_INVALIDARG,219);
     require(SUCCEEDED(device->CreateSurfaceFromHwnd(upper_hwnd,&wrapper)),23);
     require(SUCCEEDED(upper->SetContent(wrapper)),24);
     wrapper->Release();
