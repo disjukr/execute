@@ -323,6 +323,7 @@ unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 #undef DEFINE_IINSPECTABLE_
 #undef DEFINE_IINSPECTABLE
 #include "com-context.h"
+#include "initialize-spy.h"
 #include "ole-clipboard.h"
 #include "ole-drop.h"
 #endif
@@ -352,13 +353,26 @@ HRESULT WINAPI CoWaitForMultipleHandles(DWORD flags, DWORD timeout, ULONG count,
 HRESULT WINAPI CoInitializeEx(void *reserved, DWORD model)
 {
     (void)reserved;
-    return enter_explicit_apartment(model & COINIT_APARTMENTTHREADED ?
+#ifndef EXECUTE_WINRT_PACKAGE_CATALOG
+    notify_spies(before_init,model,S_OK);
+#endif
+    HRESULT hr=enter_explicit_apartment(model & COINIT_APARTMENTTHREADED ?
         RO_INIT_SINGLETHREADED : RO_INIT_MULTITHREADED);
+#ifndef EXECUTE_WINRT_PACKAGE_CATALOG
+    hr=notify_spies(after_init,model,hr);
+#endif
+    return hr;
 }
 
 void WINAPI CoUninitialize(void)
 {
+#ifndef EXECUTE_WINRT_PACKAGE_CATALOG
+    notify_spies(before_uninit,0,S_OK);
+#endif
     leave_explicit_apartment();
+#ifndef EXECUTE_WINRT_PACKAGE_CATALOG
+    notify_spies(after_uninit,0,S_OK);
+#endif
 }
 
 HRESULT WINAPI CoGetApartmentType(APTTYPE *type, APTTYPEQUALIFIER *qualifier)
@@ -392,6 +406,10 @@ HRESULT WINAPI RoInitialize(RO_INIT_TYPE mode)
 #ifdef EXECUTE_WINRT_APARTMENT_FIXTURE
     if (!apartment_fixture_is_owner()) return E_NOTIMPL;
 #endif
+#if !defined(EXECUTE_WINRT_APARTMENT_FIXTURE) && !defined(EXECUTE_WINRT_PACKAGE_CATALOG)
+    if (mode==RO_INIT_SINGLETHREADED || mode==RO_INIT_MULTITHREADED)
+        return CoInitializeEx(NULL,mode==RO_INIT_SINGLETHREADED ? COINIT_APARTMENTTHREADED : COINIT_MULTITHREADED);
+#endif
     return enter_explicit_apartment(mode);
 }
 
@@ -400,7 +418,11 @@ void WINAPI RoUninitialize(void)
 #ifdef EXECUTE_WINRT_APARTMENT_FIXTURE
     if (!apartment_fixture_is_owner()) return;
 #endif
+#if !defined(EXECUTE_WINRT_APARTMENT_FIXTURE) && !defined(EXECUTE_WINRT_PACKAGE_CATALOG)
+    CoUninitialize();
+#else
     leave_explicit_apartment();
+#endif
 }
 
 static HRESULT resolve_class(HSTRING classid, uintptr_t apartment, WCHAR path[MAX_PATH])
@@ -568,8 +590,14 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
                      runtime_name_is(classid,L"Windows.Foundation.Collections.ValueSet") ||
                      runtime_name_is(classid,L"Windows.Foundation.Collections.StringMap"))) {
         resolved=L"C:\\Windows\\System32\\WinTypes.dll";
-    } else if (snapshot && runtime_name_is(classid,L"Windows.UI.ViewManagement.ApplicationView")) {
+    } else if (snapshot && (runtime_name_is(classid,L"Windows.UI.ViewManagement.ApplicationView") ||
+                            runtime_name_is(classid,L"Windows.UI.MaterialProperties"))) {
         resolved=L"C:\\Windows\\System32\\twinapi.appcore.dll";
+    } else if (snapshot && (runtime_name_is(classid,L"Windows.System.Threading.ThreadPool") ||
+                            runtime_name_is(classid,L"Windows.System.Threading.ThreadPoolTimer") ||
+                            runtime_name_is(classid,L"Windows.System.Threading.Core.PreallocatedWorkItem") ||
+                            runtime_name_is(classid,L"Windows.System.Threading.Core.SignalNotifier"))) {
+        resolved=L"C:\\Windows\\System32\\threadpoolwinrt.dll";
     } else if (snapshot && runtime_name_is(classid,L"Windows.ApplicationModel.Package")) {
         resolved=L"C:\\Windows\\System32\\Windows.ApplicationModel.dll";
     } else if (snapshot && runtime_name_is(classid,L"Windows.Management.Policies.NamedPolicy")) {

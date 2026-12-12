@@ -54,7 +54,7 @@ try {
         ["shell32",["SHCreateItemFromParsingName","CreateStorageItemFromShellItem_FullTrustCaller_ForPackage"]],
         ["bcrypt", ["BCryptGenRandom","BCryptGetProperty"]],
         ["bcp47langs", ["Bcp47IsWellFormed","Bcp47GetIsoScriptCode"]],
-        ["combase", ["RoInitialize","RoUninitialize","RoGetApartmentIdentifier","CoCreateInstance",
+        ["combase", ["RoInitialize","RoUninitialize","CoRegisterInitializeSpy","CoRevokeInitializeSpy","RoGetApartmentIdentifier","CoCreateInstance",
           "WindowsCreateString","WindowsDeleteString","WindowsGetStringRawBuffer","RoRegisterActivationFactories","RoGetActivationFactory",
           "RoRevokeActivationFactories"]],
       ]),

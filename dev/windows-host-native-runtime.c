@@ -62,6 +62,54 @@ static void check_native_work(void)
     if ((DWORD)TpAllocWork(&work,NULL,NULL,NULL)!=0xc000000d || work) ExitProcess(65);
 }
 
+static ULONG observer_refs=1;
+static unsigned notifications;
+static ULARGE_INTEGER registration;
+static ULONG WINAPI observer_add(IInitializeSpy *self) { return ++observer_refs; }
+static ULONG WINAPI observer_release(IInitializeSpy *self) { return --observer_refs; }
+static HRESULT WINAPI observer_query(IInitializeSpy *self,REFIID id,void **out)
+{
+    *out=NULL;
+    if (id->Data1 && id->Data1!=0x34) return E_NOINTERFACE;
+    *out=self;
+    observer_add(self);
+    return S_OK;
+}
+static HRESULT WINAPI observer_before(IInitializeSpy *self,DWORD model,DWORD refs)
+{
+    if (refs!=1 || !(model&COINIT_APARTMENTTHREADED)) ExitProcess(66);
+    notifications=1;
+    return S_OK;
+}
+static HRESULT WINAPI observer_after(IInitializeSpy *self,HRESULT hr,DWORD model,DWORD refs)
+{
+    if (notifications!=1 || refs!=2 || hr!=S_FALSE) ExitProcess(67);
+    notifications=2;
+    return hr;
+}
+static HRESULT WINAPI observer_leaving(IInitializeSpy *self,DWORD refs)
+{
+    if (notifications!=2 || refs!=2) ExitProcess(68);
+    notifications=3;
+    return S_OK;
+}
+static HRESULT WINAPI observer_left(IInitializeSpy *self,DWORD refs)
+{
+    if (notifications!=3 || refs!=1 || CoRevokeInitializeSpy(registration)!=S_OK) ExitProcess(69);
+    notifications=4;
+    return S_OK;
+}
+static void check_apartment_observer(void)
+{
+    static IInitializeSpyVtbl methods={observer_query,observer_add,observer_release,observer_before,
+        observer_after,observer_leaving,observer_left};
+    static IInitializeSpy observer={&methods};
+    if (CoRegisterInitializeSpy(&observer,&registration)!=S_OK) ExitProcess(70);
+    if (RoInitialize(RO_INIT_SINGLETHREADED)!=S_FALSE) ExitProcess(71);
+    RoUninitialize();
+    if (notifications!=4 || observer_refs!=1) ExitProcess(72);
+}
+
 static int requested;
 static HRESULT WINAPI requested_factory(HSTRING name,IActivationFactory **out)
 {
@@ -259,6 +307,7 @@ void start(void) {
     if (SUCCEEDED(RoGetActivationFactory(name,&iid,&object)) || requested!=1) ExitProcess(16);
     WindowsDeleteString(name);
     check_language_tags();
+    check_apartment_observer();
     check_native_work();
     check_resource_uri();
     check_storage_folder();
