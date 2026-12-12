@@ -62,6 +62,9 @@ struct threadpool_object {
             ULONGLONG timeout;
             DWORD period,window_length;
             BOOL timer_pending,timer_set;
+            WAITORTIMERCALLBACK legacy_callback;
+            HANDLE legacy_completion;
+            BOOL legacy_long;
         } timer;
         struct {
             HANDLE changed, object, replacement;
@@ -129,7 +132,9 @@ static void release_timer(struct threadpool_object *timer)
         release_group(timer->group);
     }
     if (timer->pool) release_pool(timer->pool);
+    HANDLE completion=timer->type==TP_OBJECT_TYPE_TIMER ? timer->u.timer.legacy_completion : NULL;
     timer_heap_free(timer_process_heap(),0,timer);
+    if (completion) SetEvent(completion);
 }
 
 struct callback_instance {
@@ -580,6 +585,74 @@ void WINAPI WaitForThreadpoolTimerCallbacks(PTP_TIMER handle,BOOL cancel_pending
 void WINAPI CloseThreadpoolTimer(PTP_TIMER handle)
 {
     close_threadpool_object(impl_from_TP_TIMER(handle));
+}
+
+static void CALLBACK run_legacy_queue_timer(PTP_CALLBACK_INSTANCE instance,void *context,PTP_TIMER handle)
+{
+    struct threadpool_object *timer=impl_from_TP_TIMER(handle);
+    if (timer->u.timer.legacy_long) CallbackMayRunLong(instance);
+    timer->u.timer.legacy_callback(context,TRUE);
+}
+
+BOOL WINAPI CreateTimerQueueTimer(PHANDLE out,HANDLE queue,WAITORTIMERCALLBACK callback,
+                                 void *context,DWORD when,DWORD period,ULONG flags)
+{
+    if (!out || !callback) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (queue) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    if (flags&~(WT_EXECUTEONLYONCE|WT_EXECUTELONGFUNCTION)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+
+    PTP_TIMER handle=CreateThreadpoolTimer(run_legacy_queue_timer,context,NULL);
+    if (!handle) return FALSE;
+    struct threadpool_object *timer=impl_from_TP_TIMER(handle);
+    timer->u.timer.legacy_callback=callback;
+    timer->u.timer.legacy_long=(flags&WT_EXECUTELONGFUNCTION)!=0;
+    LARGE_INTEGER deadline={.QuadPart=-(LONGLONG)when*10000};
+    /* As in Wine's legacy queue, the period controls rearming. */
+    tp_set_timer(handle,&deadline,period,0);
+    *out=handle;
+    return TRUE;
+}
+
+BOOL WINAPI DeleteTimerQueueTimer(HANDLE queue,HANDLE handle,HANDLE completion)
+{
+    timer_lock();
+    struct threadpool_object *timer=NULL,*candidate;
+    if (!queue && handle) {
+        LIST_FOR_EACH_ENTRY(candidate,&timerqueue.live_timers,struct threadpool_object,live_entry) {
+            if ((HANDLE)candidate==handle && candidate->u.timer.legacy_callback) {
+                timer=candidate;
+                break;
+            }
+        }
+    }
+    if (!timer) {
+        timer_unlock();
+        SetLastError(queue || handle ? ERROR_INVALID_HANDLE : ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    /* Stop new expirations. Work already handed to the pool retains its
+       reference and completes before the event or synchronous deletion. */
+    prepare_threadpool_shutdown(timer);
+    BOOL pending=timer->pending || timer->running;
+    if (completion==INVALID_HANDLE_VALUE) {
+        while (timer->pending || timer->running)
+            RtlSleepConditionVariableSRW(&timer->finished,&timerqueue.lock,NULL,0);
+        pending=FALSE;
+    } else timer->u.timer.legacy_completion=completion;
+    release_timer(timer);
+    timer_unlock();
+    if (pending) SetLastError(ERROR_IO_PENDING);
+    return !pending;
 }
 
 /* Wine waits on the subscription and its update event together so changing
