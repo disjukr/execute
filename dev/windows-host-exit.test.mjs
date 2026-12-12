@@ -54,6 +54,8 @@ try {
       ["kernel32",["ExitProcess",...(nativeRuntime ? ["CreateEventW","SetEvent","WaitForSingleObject",
         "RegisterWaitForSingleObject","UnregisterWaitEx"] : [])]],
       ...(spelling ? [["combase",["CoInitializeEx","CoCreateInstance","CoGetApartmentType","CoUninitialize","CoTaskMemFree"]]] : [
+        ["user32", ["RegisterClassW","CreateWindowExW","DefWindowProcW","DestroyWindow",
+          "SetWindowServicesDestroyCallback @2536 NONAME"]],
         ["sechost", ["ConvertStringSecurityDescriptorToSecurityDescriptorW"]],
         ["kernelbase", ["CreateFileMappingW","OpenFileMappingW","LocalFree","EnumSystemGeoID","CreateWellKnownSid","IsWellKnownSid","GetLogicalProcessorInformation","GetLastError","CreateMemoryResourceNotification","CloseHandle",
           "AddVectoredExceptionHandler","RaiseException","RemoveVectoredExceptionHandler",

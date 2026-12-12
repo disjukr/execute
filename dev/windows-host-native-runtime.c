@@ -343,6 +343,28 @@ static BOOL CALLBACK visit_nation(GEOID id)
     return id!=134;
 }
 
+typedef void (WINAPI *service_cleanup)(HWND);
+__declspec(dllimport) BOOL WINAPI SetWindowServicesDestroyCallback(HWND,service_cleanup);
+static HWND retired;
+static unsigned calls;
+static void WINAPI cleanup_service(HWND hwnd) { retired=hwnd; ++calls; }
+static void WINAPI unexpected_cleanup(HWND hwnd) { ExitProcess(94); }
+
+static void check_window_services(void)
+{
+    WNDCLASSW cls={.lpfnWndProc=DefWindowProcW,.lpszClassName=L"ViewServiceTest"};
+    if (!RegisterClassW(&cls)) ExitProcess(95);
+    HWND first=CreateWindowExW(0,cls.lpszClassName,L"",WS_POPUP,0,0,32,32,NULL,NULL,NULL,NULL);
+    HWND second=CreateWindowExW(0,cls.lpszClassName,L"",WS_POPUP,0,0,32,32,NULL,NULL,NULL,NULL);
+    if (!first || !second || !SetWindowServicesDestroyCallback(first,cleanup_service) ||
+        !SetWindowServicesDestroyCallback(first,cleanup_service) ||
+        SetWindowServicesDestroyCallback(second,unexpected_cleanup) ||
+        !SetWindowServicesDestroyCallback(second,cleanup_service) ||
+        !SetWindowServicesDestroyCallback(second,NULL)) ExitProcess(96);
+    if (!DestroyWindow(second) || calls || !DestroyWindow(first) || calls!=1 || retired!=first)
+        ExitProcess(97);
+}
+
 static void check_view_section(void)
 {
     SECURITY_ATTRIBUTES sa={sizeof(sa),NULL,FALSE};
@@ -376,6 +398,7 @@ static void check_managed_group(void)
 void start(void) {
     check_managed_group();
     check_view_section();
+    check_window_services();
     if (!EnumSystemGeoID(GEOCLASS_NATION,0,visit_nation) || !nations ||
         EnumSystemGeoID(0xffff,0,visit_nation) || GetLastError()!=ERROR_INVALID_FLAGS) ExitProcess(86);
     check_storage_paths();

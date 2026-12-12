@@ -2665,6 +2665,53 @@ typedef void (WINAPI *window_cleanup_fn)(HWND);
 static window_cleanup_fn window_scale_cleanup;
 static window_cleanup_fn window_dragdrop_cleanup;
 
+/* USER32 shares one window-services callback across all registered HWNDs.
+ * Detach the window before calling out, so cleanup can register other views. */
+static SRWLOCK service_lock=SRWLOCK_INIT;
+static struct service_window {
+    struct service_window *next;
+    HWND hwnd;
+} *service_windows;
+static window_cleanup_fn service_destroy;
+
+static window_cleanup_fn detach_service_window(HWND hwnd)
+{
+    struct service_window **link=&service_windows;
+    while (*link && (*link)->hwnd!=hwnd) link=&(*link)->next;
+    if (!*link) return NULL;
+    struct service_window *entry=*link;
+    *link=entry->next;
+    HeapFree(GetProcessHeap(),0,entry);
+    window_cleanup_fn cleanup=service_destroy;
+    if (!service_windows) service_destroy=NULL;
+    return cleanup;
+}
+
+BOOL WINAPI SetWindowServicesDestroyCallback(HWND hwnd,window_cleanup_fn callback)
+{
+    DWORD error=0;
+    AcquireSRWLockExclusive(&service_lock);
+    if (!IsWindow(hwnd) || (callback && IsWindowInDestroy(hwnd)) ||
+        (callback && service_destroy && callback!=service_destroy)) error=ERROR_INVALID_PARAMETER;
+    else if (!callback) detach_service_window(hwnd);
+    else {
+        struct service_window *entry=service_windows;
+        while (entry && entry->hwnd!=hwnd) entry=entry->next;
+        if (!entry) {
+            entry=HeapAlloc(GetProcessHeap(),0,sizeof(*entry));
+            if (!entry) error=ERROR_NOT_ENOUGH_MEMORY;
+            else {
+                *entry=(struct service_window){service_windows,hwnd};
+                service_windows=entry;
+                service_destroy=callback;
+            }
+        }
+    }
+    ReleaseSRWLockExclusive(&service_lock);
+    if (error) SetLastError(error);
+    return !error;
+}
+
 void WINAPI ExecuteSetWindowScaleCleanup(window_cleanup_fn cleanup)
 {
     __atomic_store_n(&window_scale_cleanup,cleanup,__ATOMIC_RELEASE);
@@ -2714,8 +2761,12 @@ static BOOL retire_guest_destroy_tree(HWND hwnd)
     const HDC dc=DisplayWindowDC(hwnd);
     const HMENU menu=dc ? DisplayFreeDC(dc) : NULL;
     proc(hwnd,WM_NCDESTROY,0,0);
+    AcquireSRWLockExclusive(&service_lock);
+    window_cleanup_fn cleanup=detach_service_window(hwnd);
+    ReleaseSRWLockExclusive(&service_lock);
+    if (cleanup) cleanup(hwnd);
     free_window_extra(hwnd);
-    window_cleanup_fn cleanup=__atomic_load_n(&window_scale_cleanup,__ATOMIC_ACQUIRE);
+    cleanup=__atomic_load_n(&window_scale_cleanup,__ATOMIC_ACQUIRE);
     if (cleanup) cleanup(hwnd);
     cleanup=__atomic_load_n(&window_dragdrop_cleanup,__ATOMIC_ACQUIRE);
     if (cleanup) cleanup(hwnd);

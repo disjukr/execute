@@ -308,4 +308,5 @@ IsResizeLayoutSynchronizationEnabled @2617 NONAME
 GetResizeDCompositionSynchronizationObject @2614 NONAME
 RegisterTouchHitTestingWindow @295
 InternalClipCursor @2534 NONAME
+SetWindowServicesDestroyCallback @2536 NONAME
 InitDManipHookEx @2587 NONAME
