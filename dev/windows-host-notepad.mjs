@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 // Observe the browser's ordinary process messages. A packaged launcher can
@@ -30,6 +32,10 @@ export async function checkNotepad(path, { call, evaluate, url, poll }) {
       throw Error("Editor unavailable for " + path + " " + (status || error));
     }
   };
+  if (/(?:^|[\\/])WindowsApps[\\/]Microsoft\.WindowsNotepad_[^\\/]+[\\/]/i.test(path)) {
+    await checkPackagedEditor(path, { call, evaluate, poll, reportExit });
+    return;
+  }
   const point = await poll("visible Notepad editor", async () => {
     const editor = await evaluate(`(() => {
       const candidates = [...document.querySelectorAll(".execute-child canvas")]
@@ -72,4 +78,141 @@ export async function checkNotepad(path, { call, evaluate, url, poll }) {
     return count > before + 50 && count;
   });
   console.log("Notepad editor accepted input", { path, text, before, after });
+}
+
+async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
+  const artifacts = process.env.EXECUTE_TEST_NOTEPAD_SCREENSHOTS;
+  if (artifacts) await mkdir(artifacts, {recursive: true});
+  const save = async (name, frame) => {
+    if (artifacts) await writeFile(join(artifacts, name + ".png"), Buffer.from(frame.data, "base64"));
+  };
+  const findClient = () => poll("visible packaged Notepad client", async () => {
+    await reportExit();
+    return evaluate(`(() => {
+      const clients = Array.from(document.querySelectorAll(".execute-window > canvas"))
+        .filter(canvas => {
+          const title = canvas.closest(".execute-window").querySelector(".execute-title")?.textContent;
+          const box = canvas.getBoundingClientRect();
+          return /Notepad/i.test(title) && canvas.checkVisibility() &&
+            box.left >= 0 && box.top >= 0 && box.width >= 300 && box.height >= 240;
+        });
+      if (clients.length !== 1) return null;
+      window.notepadEditor = clients[0];
+      const box = clients[0].getBoundingClientRect();
+      return {x: Math.ceil(box.left), y: Math.ceil(box.top)};
+    })()`);
+  });
+  const rect = await findClient().catch(async error => {
+    if (artifacts) await save("desktop", await call("Page.captureScreenshot", {format: "png"}));
+    throw error;
+  });
+  const point = {x: rect.x + 52, y: rect.y + 185};
+  assert.ok(await evaluate(`window.notepadEditor.parentElement.contains(
+    document.elementFromPoint(${point.x}, ${point.y}))`), "Packaged editor client is occluded");
+
+  // Capture the compositor output, including the XAML island and translucent
+  // input children. The main canvas backing store alone misses those layers.
+  const clip = {x: rect.x + 6, y: rect.y + 40, width: 285, height: 168, scale: 1};
+  const snapshot = async () => {
+    await reportExit();
+    assert.ok(await evaluate(`(() => {
+      const canvas = window.notepadEditor;
+      if (!canvas?.isConnected || !canvas.checkVisibility()) return false;
+      const box = canvas.getBoundingClientRect();
+      return Math.ceil(box.left) === ${rect.x} && Math.ceil(box.top) === ${rect.y};
+    })()`), "Packaged editor moved or closed during input verification");
+    const {data} = await call("Page.captureScreenshot", {format: "png", clip});
+    const reply = await call("Runtime.evaluate", {awaitPromise: true, returnByValue: true,
+      expression: `(async () => {
+        const img = new Image();
+        img.src = 'data:image/png;base64,${data}';
+        await img.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = ${clip.width};
+        canvas.height = ${clip.height};
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const rgba = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        const luminance = [];
+        for (let i=0; i<rgba.length; i+=4)
+          luminance.push((rgba[i]+2*rgba[i+1]+rgba[i+2])>>2);
+        return luminance;
+      })()`});
+    if (reply.exceptionDetails) throw Error("Cannot decode packaged editor screenshot");
+    return {data, pixels: reply.result.value};
+  };
+  function difference({pixels: before}, {pixels: after}) {
+    let count = 0, left = clip.width, top = clip.height, right = -1, bottom = -1;
+    for (let i=0; i<before.length; ++i) {
+      if (Math.abs(before[i]-after[i]) < 45) continue;
+      const x = i % clip.width, y = Math.floor(i / clip.width);
+      ++count;
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+    }
+    return {count, width: right-left+1, height: bottom-top+1};
+  }
+  const press = async (key, code, windowsVirtualKeyCode, text) => {
+    for (const type of ["keyDown", "keyUp"])
+      await call("Input.dispatchKeyEvent", {type, key, code, windowsVirtualKeyCode,
+        ...(type === "keyDown" && text ? {text} : {})});
+  };
+  const text = "execute42";
+  let waiting;
+  try {
+    await poll("packaged Notepad client paints its content", async () => {
+      waiting = await snapshot();
+      const background = waiting.pixels.at(-1);
+      return waiting.pixels.some(value => Math.abs(value - background) >= 45);
+    });
+  } finally {
+    if (waiting) await save("client", waiting);
+  }
+  for (const type of ["mousePressed", "mouseReleased"])
+    await call("Input.dispatchMouseEvent", {type, button: "left", clickCount: 1, ...point});
+  // Require a settled compositor first and allow one blinking caret during
+  // the test. A repaint, title change, or moving cursor cannot explain a
+  // line of glyphs that disappears after deleting precisely the typed text.
+  let previous = await snapshot();
+  const before = await poll("settled packaged editor pixels", async () => {
+    const current = await snapshot();
+    const {count} = difference(previous, current);
+    previous = current;
+    return count <= 45 && current;
+  });
+  await save("before", before);
+  for (const key of text) {
+    const upper = key.toUpperCase();
+    await press(key, /[a-z]/.test(key) ? "Key"+upper : "Digit"+key, upper.charCodeAt(0), key);
+  }
+  let afterFrame;
+  let after;
+  try {
+    after = await poll("composed packaged editor text", async () => {
+      afterFrame = await snapshot();
+      const change = difference(before, afterFrame);
+      return change.count >= 100 && change.width >= 35 && change.width <= 200 &&
+        change.height >= 6 && change.height <= 30 && change;
+    });
+  } catch (error) {
+    if (artifacts) await save("desktop", await call("Page.captureScreenshot", {format: "png"}));
+    throw error;
+  } finally {
+    if (afterFrame) await save("typed", afterFrame);
+  }
+  for (let i=0; i<text.length; ++i) await press("Backspace", "Backspace", 8);
+  let restoredFrame;
+  let restored;
+  try {
+    restored = await poll("packaged editor restored after deleting marker", async () => {
+      restoredFrame = await snapshot();
+      const change = difference(before, restoredFrame);
+      return change.count <= 45 && change;
+    });
+  } finally {
+    if (restoredFrame) await save("deleted", restoredFrame);
+  }
+  console.log("Packaged Notepad editor accepted and deleted input", {path, text, after, restored});
 }
