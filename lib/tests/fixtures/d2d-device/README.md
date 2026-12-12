@@ -29,5 +29,9 @@ allocation data. It opens the resource again after destroying the original,
 checks that the reopened allocation retains the bytes written through the
 original allocation, then closes the NT handle and verifies that further
 queries and opens fail. Destroying the final resource invalidates its
-allocation handle and releases the guest memory. This probe does not create a
-Direct2D render target.
+allocation handle and releases the guest memory. The empty software submit
+signals the start-permission event while leaving the completion event
+untouched. The probe rejects invalid handles, auto-reset events and two
+handles to the same event, including duplicates. It verifies that an invalid
+completion event leaves the start-permission event unsignaled. This probe does
+not create a Direct2D render target.

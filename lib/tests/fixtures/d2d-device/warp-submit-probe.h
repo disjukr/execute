@@ -10,16 +10,21 @@ static void check_warp_submit(HMODULE win32u,UINT context)
     GET_KERNEL(CreateEventW);
     GET_KERNEL(WaitForSingleObject);
     GET_KERNEL(SetEvent);
+    GET_KERNEL(ResetEvent);
     GET_KERNEL(CloseHandle);
+    GET_KERNEL(GetCurrentProcess);
+    GET_KERNEL(DuplicateHandle);
     GET_KERNEL(VirtualAlloc);
     GET_KERNEL(VirtualFree);
 #undef GET_KERNEL
-    if (!pCreateEventW || !pWaitForSingleObject || !pSetEvent || !pCloseHandle || !pVirtualAlloc || !pVirtualFree)
+    if (!pCreateEventW || !pWaitForSingleObject || !pSetEvent || !pResetEvent || !pCloseHandle ||
+        !pGetCurrentProcess || !pDuplicateHandle || !pVirtualAlloc || !pVirtualFree)
         ExitProcess(130);
     HANDLE event=pCreateEventW(NULL,TRUE,FALSE,NULL);
+    HANDLE start_event=pCreateEventW(NULL,TRUE,FALSE,NULL);
     HANDLE auto_event=pCreateEventW(NULL,FALSE,FALSE,NULL);
     BYTE *commands=pVirtualAlloc(NULL,4096,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
-    if (!event || !auto_event || !commands) ExitProcess(131);
+    if (!event || !start_event || !auto_event || !commands) ExitProcess(131);
 
     static struct { UINT64 reserved[35]; UINT tag,size; HANDLE wait,event; }
         sync={.tag=0x434e5953,.size=0x18};
@@ -41,7 +46,8 @@ static void check_warp_submit(HMODULE win32u,UINT context)
     if (submit(&request)!=unsupported || pWaitForSingleObject(event,0)!=WAIT_TIMEOUT) ExitProcess(133);
     commands[4095]=0;
     sync.wait=event;
-    if (submit(&request)!=unsupported) ExitProcess(134);
+    if (submit(&request)!=unsupported || pWaitForSingleObject(event,0)!=WAIT_TIMEOUT)
+        ExitProcess(134);
     sync.wait=NULL;
     sync.event=auto_event;
     if (submit(&request)!=unsupported || pWaitForSingleObject(auto_event,0)!=WAIT_TIMEOUT) ExitProcess(135);
@@ -57,8 +63,43 @@ static void check_warp_submit(HMODULE win32u,UINT context)
     request.commands=(void *)4096;
     if (submit(&request)!=access_violation) ExitProcess(139);
     request.commands=commands;
+
+    sync.wait=start_event;
+    if (pWaitForSingleObject(start_event,0)!=WAIT_TIMEOUT || submit(&request) ||
+        pWaitForSingleObject(start_event,0)!=WAIT_OBJECT_0 ||
+        pWaitForSingleObject(start_event,0)!=WAIT_OBJECT_0 ||
+        pWaitForSingleObject(event,0)!=WAIT_TIMEOUT || !pResetEvent(start_event))
+        ExitProcess(142);
+
+    HANDLE self=pGetCurrentProcess(),alias=NULL;
+    if (!pDuplicateHandle(self,start_event,self,&alias,0,FALSE,DUPLICATE_SAME_ACCESS) ||
+        !alias || alias==start_event)
+        ExitProcess(143);
+    sync.event=alias;
+    if (submit(&request)!=unsupported || pWaitForSingleObject(start_event,0)!=WAIT_TIMEOUT ||
+        !pCloseHandle(alias))
+        ExitProcess(144);
+
+    sync.event=(HANDLE)(UINT_PTR)1;
+    if (submit(&request)!=invalid_handle || pWaitForSingleObject(start_event,0)!=WAIT_TIMEOUT)
+        ExitProcess(145);
+    sync.event=auto_event;
+    if (submit(&request)!=unsupported || pWaitForSingleObject(start_event,0)!=WAIT_TIMEOUT ||
+        pWaitForSingleObject(auto_event,0)!=WAIT_TIMEOUT)
+        ExitProcess(146);
+    sync.event=event;
+    sync.wait=(HANDLE)(UINT_PTR)1;
+    if (submit(&request)!=invalid_handle || pWaitForSingleObject(event,0)!=WAIT_TIMEOUT)
+        ExitProcess(147);
+    sync.wait=auto_event;
+    if (submit(&request)!=unsupported || pWaitForSingleObject(auto_event,0)!=WAIT_TIMEOUT ||
+        pWaitForSingleObject(event,0)!=WAIT_TIMEOUT)
+        ExitProcess(148);
+
+    sync.wait=NULL;
     if (submit(&request) || !pSetEvent(event) || pWaitForSingleObject(event,0)!=WAIT_OBJECT_0)
         ExitProcess(140);
-    if (!pVirtualFree(commands,0,MEM_RELEASE) || !pCloseHandle(auto_event) || !pCloseHandle(event))
+    if (!pVirtualFree(commands,0,MEM_RELEASE) || !pCloseHandle(auto_event) ||
+        !pCloseHandle(start_event) || !pCloseHandle(event))
         ExitProcess(141);
 }
