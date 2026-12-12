@@ -117,7 +117,8 @@ foreach ($probe in 'windows-ntdll-strings.c', 'windows-post-message-only.c',
          'windows-object-name.c',
          'windows-send-notify-message.c', 'windows-timer-queue.c', 'windows-display-monitor.c',
          'windows-keyboard-layout.c',
-         'windows-child-style.c', 'windows-hidden-child.cpp', 'windows-dcomp-visual-relative-size.cpp') {
+         'windows-child-style.c', 'windows-hidden-child.cpp', 'windows-dcomp-visual-relative-size.cpp',
+         'windows-composition-input.c') {
     $out = "build/windows-host-probes/" + [IO.Path]::GetFileNameWithoutExtension($probe)
     zig cc -target x86_64-windows-gnu -O2 -ffreestanding -fno-stack-protector -c "dev/fixtures/$probe" -o "$out.obj"
     if ($LASTEXITCODE) { throw "Couldn't compile $probe" }

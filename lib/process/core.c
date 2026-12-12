@@ -110,6 +110,7 @@ __attribute__((import_module("browser"),import_name("processRequest")))
 extern unsigned process_request(unsigned op, unsigned handle, unsigned timeout, const void *path,
                                 const void *command, unsigned *values);
 #include "warp-kmt.h"
+#include "composition-input.h"
 
 EXPORT("bindNativeDxgkEnumAdaptersPC") void bind_native_dxgk_enum_adapters_pc(uint64_t pc)
 {
@@ -2447,6 +2448,10 @@ static int step(int allow_breakpoint_dispatch) {
             guest_fault(detail.addr,access);
         }
         if (event == KW_EV_SYSCALL && regs.rip) {
+            if (regs.rip==composition_input_pc[0] || regs.rip==composition_input_pc[1]) {
+                regs.gpr[0]=composition_input_request(regs.rip==composition_input_pc[1],regs.gpr[10],regs.gpr[2]);
+                return 0;
+            }
             if (regs.rip==native_dxgk_feature_pc) {
                 regs.gpr[0]=query_guest_dxgk_feature(regs.gpr[10]);
                 return 0;

@@ -48,14 +48,21 @@ struct shared_composition {
     struct object obj;
     unsigned owner_pid, key;
 };
+struct type_descr no_type;
 static unsigned next_composition_key=1;
+struct composition_input_sink {
+    struct object obj;
+    unsigned hwnd;
+};
+static const struct object_ops composition_input_ops = {
+    .size=sizeof(struct composition_input_sink), .type=&no_type,
+};
 static const struct object_ops composition_ops = {
     .size=sizeof(struct shared_composition), .type=&composition_type,
     .map_access=default_map_access,
 };
 static struct list process_list = LIST_INIT(process_list), thread_list = LIST_INIT(thread_list);
 static struct list object_list = LIST_INIT(object_list);
-struct type_descr no_type;
 struct thread *current;
 unsigned global_error;
 static unsigned running_processes, user_processes;
@@ -768,6 +775,24 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
     }
     clear_error();
     switch (op) {
+    case RPC_COMPOSITION_INPUT_CREATE: {
+        struct window *window=get_user_object(handle,NTUSER_OBJ_WINDOW);
+        if (!window || window->handle!=handle || window->thread!=current || window->in_destroy)
+            return STATUS_INVALID_HANDLE;
+        struct composition_input_sink *sink=alloc_object(&composition_input_ops);
+        if (!sink) return get_error();
+        sink->hwnd=handle;
+        result[0]=alloc_handle_no_access_check(p,sink,1,0);
+        release_object(sink);
+        return get_error();
+    }
+    case RPC_COMPOSITION_INPUT_CLOSE: {
+        struct object *sink=get_handle_obj(p,handle,0,&composition_input_ops);
+        if (!sink) return get_error();
+        release_object(sink);
+        close_handle(p,handle);
+        return get_error();
+    }
     case RPC_PROCESS_TERMINATE: {
         struct terminate_process_reply reply = {0};
         req_terminate_process(&(struct terminate_process_request){.handle=handle,.exit_code=timeout}, &reply);
