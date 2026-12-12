@@ -49,6 +49,11 @@ to test an installed package. The probe reports child exit codes and WinRT
 fail-fast and stowed HRESULTs from guest workers. It requires
 an editor canvas that visibly responds to typing. It does not save a document.
 
+Use `--spelling` to exercise the installed Windows spelling factory from
+a guest STA. The probe enumerates languages, checks language support and
+verifies the calling apartment after releasing both interfaces. An empty
+dictionary list is valid. This does not test spelling corrections.
+
 To enable persistent writes, set either or both roots before starting Vite:
 
 ```powershell

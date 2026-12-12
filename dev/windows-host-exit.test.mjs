@@ -10,9 +10,9 @@ import hostConfig from "./vite.config.ts";
 const root = resolve(import.meta.dirname, "..");
 const notepad = process.argv[2] === "--notepad" ? process.argv[3] ?? join(process.env.windir, "System32", "notepad.exe") : undefined;
 if (process.platform !== "win32") throw Error("This test uses the Windows host dev entry point");
-const probe = process.argv[2] === "--guest-probe";
-if (probe && !process.argv[3]) throw Error("--guest-probe requires an executable path");
-const target = probe ? resolve(process.argv[3]) : notepad;
+const spelling = process.argv[2] === "--spelling";
+const probe = spelling || process.argv[2] === "--guest-probe";
+if (probe && !spelling && !process.argv[3]) throw Error("--guest-probe requires an executable path");
 const expectedCode = probe ? Number(process.argv[4] ?? 42) : 0;
 if (!Number.isInteger(expectedCode) || expectedCode < 0 || expectedCode > 0xffffffff)
   throw Error("Expected an unsigned guest exit code");
@@ -28,10 +28,25 @@ if (!chromePath) throw Error("Set EXECUTE_TEST_CHROME to the Chrome executable")
 const zig = process.env.ZIG ?? "zig";
 const scratch = await mkdtemp(join(tmpdir(), "execute-dev-exit-"));
 const fixture = name => join(scratch, name);
+const target = spelling ? fixture("spelling.exe") : probe ? resolve(process.argv[3]) : notepad;
 const missing = fixture("missing.exe");
 let server, chrome, ws;
 const originalLog = console.log;
 try {
+  if (spelling) {
+    const build = args => execFileSync(zig, args, {cwd:scratch, stdio:"inherit", windowsHide:true});
+    for (const [dll,names] of [
+      ["kernel32",["ExitProcess"]],
+      ["combase",["CoInitializeEx","CoCreateInstance","CoGetApartmentType","CoUninitialize","CoTaskMemFree"]],
+    ]) {
+      await writeFile(fixture(dll+".def"),"LIBRARY "+dll+".dll\nEXPORTS\n"+names.join("\n")+"\n");
+      build(["dlltool","-m","i386:x86-64","-d",dll+".def","-l",dll+".lib"]);
+    }
+    build(["cc","-target","x86_64-windows-gnu","-Os","-ffreestanding","-fno-stack-protector",
+      "-c",join(import.meta.dirname,"windows-host-spelling.c"),"-o","spelling.obj"]);
+    build(["lld-link","/machine:x64","/subsystem:console","/nodefaultlib","/entry:start",
+      "spelling.obj","kernel32.lib","combase.lib","/out:spelling.exe"]);
+  }
   if (!target) {
     await writeFile(fixture("kernel32.def"), "LIBRARY kernel32.dll\nEXPORTS\nExitProcess\nGetCurrentThread\nWaitForSingleObject\n");
     await writeFile(fixture("msvcrt.def"), "LIBRARY msvcrt.dll\nEXPORTS\n_cputs\n");

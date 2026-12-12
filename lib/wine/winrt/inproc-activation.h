@@ -98,6 +98,8 @@ static DWORD WINAPI activate_in_mta(void *arg)
         hr = create_in_apartment(request->path, &request->clsid, NULL, &request->iid, (void **)&instance);
         if (SUCCEEDED(hr)) {
             hr = instance ? CoMarshalInterThreadInterfaceInStream(&request->iid, instance, &request->stream) : E_UNEXPECTED;
+            if (hr == E_NOTIMPL && agile_same_guid(&request->iid, &spell_factory_iid))
+                hr = marshal_spell_factory(instance, &request->stream);
             if (instance) IUnknown_Release(instance);
         }
         CoUninitialize();

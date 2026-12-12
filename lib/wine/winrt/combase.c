@@ -270,8 +270,9 @@ HRESULT WINAPI ObjectStublessClient3(void) { return RPC_E_DISCONNECTED; }
 HRESULT WINAPI ObjectStublessClient4(void) { return RPC_E_DISCONNECTED; }
 
 #if !defined(EXECUTE_WINRT_APARTMENT_FIXTURE) && !defined(EXECUTE_WINRT_PACKAGE_CATALOG)
-#include "inproc-activation.h"
 #include "agile-reference.h"
+#include "mta-spelling.h"
+#include "inproc-activation.h"
 #include "property-value.h"
 #include "guid-helper.h"
 #include "geographic-region.h"
