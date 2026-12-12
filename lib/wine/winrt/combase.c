@@ -485,6 +485,7 @@ done:
 #include "activity-request.h"
 #include "user-statics.h"
 #include "web-account.h"
+#include "wine-memory-stream.inc"
 #include "input-site.h"
 #include "activation-controller.h"
 static HRESULT load_launch_catalog(void)
@@ -527,6 +528,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     }
     uintptr_t apartment=effective_apartment_state();
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+    if (runtime_name_is(classid,L"Windows.Storage.Streams.InMemoryRandomAccessStream"))
+        return IActivationFactory_QueryInterface(memory_stream_activation_factory,iid,out);
     if (runtime_name_is(classid,L"Windows.System.User")) return user_factory_query(&user_factory,iid,out);
     if (runtime_name_is(classid,app_data_paths_name)) return app_data_paths_query(&app_data_paths_factory,iid,out);
     if (runtime_name_is(classid,delegation_name)) return controller_query(&delegation_factory,iid,out);

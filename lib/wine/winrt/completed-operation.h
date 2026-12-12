@@ -25,6 +25,8 @@ struct completed_operation {
     ULONG id;
     HRESULT error;
     IInspectable *result;
+    const IID *result_type;
+    UINT32 count;
 };
 
 struct completed_handler;
@@ -47,7 +49,7 @@ static HRESULT completed_async_query(struct completed_operation *operation,REFII
     *out=NULL;
     if (!iid) return E_INVALIDARG;
     if (completed_guid(iid,&completed_info_iid)) *out=&operation->info;
-    else if (completed_guid(iid,&completed_result_iid) || completed_guid(iid,&completed_inspectable) ||
+    else if (completed_guid(iid,operation->result_type) || completed_guid(iid,&completed_inspectable) ||
              completed_guid(iid,&completed_unknown) || completed_guid(iid,&completed_marker))
         *out=&operation->operation;
     else return E_NOINTERFACE;
@@ -91,14 +93,23 @@ static ULONG WINAPI completed_info_release(IInspectable *self)
     return completed_operation_release(&CONTAINING_RECORD(self,struct completed_operation,info)->operation);
 }
 
+static struct completed_operation *completed_from_interface(IInspectable *self)
+{
+    return self->lpVtbl->QueryInterface==completed_info_query ?
+        CONTAINING_RECORD(self,struct completed_operation,info) : (struct completed_operation *)self;
+}
+
 static HRESULT WINAPI completed_async_iids(IInspectable *self,ULONG *count,IID **ids)
 {
-    const IID supported[]={completed_result_iid,completed_info_iid};
+    const IID supported[]={*completed_from_interface(self)->result_type,completed_info_iid};
     return completed_copy_iids(supported,ARRAYSIZE(supported),count,ids);
 }
 
 static HRESULT WINAPI completed_async_class(IInspectable *self,HSTRING *name)
 {
+    if (!name) return E_POINTER;
+    *name=NULL;
+    if (completed_from_interface(self)->result_type!=&completed_result_iid) return E_NOTIMPL;
     return completed_class_name(name);
 }
 
@@ -219,6 +230,8 @@ static HRESULT completed_async_create(HRESULT error,IInspectable *result,IInspec
     operation->info.lpVtbl=&completed_async_info_vtable.base;
     operation->error=error;
     operation->result=result;
+    operation->result_type=&completed_result_iid;
+    operation->count=0;
     if (result) IInspectable_AddRef(result);
     operation->refs=1;
     operation->state=0;

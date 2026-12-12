@@ -70,7 +70,7 @@ try {
         ["bcrypt", ["BCryptGenRandom","BCryptGetProperty"]],
         ["bcp47langs", ["Bcp47IsWellFormed","Bcp47Normalize","Bcp47GetIsoLanguageCode","Bcp47GetIsoScriptCode","Bcp47GetExtensionSubstring"]],
         ["combase", ["CreateStreamOnHGlobal","CoGetMarshalSizeMax","CoMarshalInterface","CoUnmarshalInterface","CoReleaseMarshalData",
-          "RoInitialize","RoUninitialize","CoRegisterInitializeSpy","CoRevokeInitializeSpy","RoGetApartmentIdentifier","CoCreateInstance",
+          "RoInitialize","RoUninitialize","RoActivateInstance","CoRegisterInitializeSpy","CoRevokeInitializeSpy","RoGetApartmentIdentifier","CoCreateInstance",
           "WindowsCreateString","WindowsDeleteString","WindowsGetStringRawBuffer","RoRegisterActivationFactories","RoGetActivationFactory",
           "RoRevokeActivationFactories"]],
       ]),

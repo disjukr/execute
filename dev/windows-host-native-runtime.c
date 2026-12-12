@@ -365,6 +365,70 @@ static void check_window_services(void)
         ExitProcess(97);
 }
 
+/* Minimal IBuffer and IBufferByteAccess test doubles for the guest stream. */
+static ULONG buffer_refs=1;
+static UINT32 buffer_size=0;
+static BYTE buffer_data[16];
+static HRESULT WINAPI buffer_pointer(IUnknown *self,BYTE **out) { *out=buffer_data; return S_OK; }
+static ULONG WINAPI buffer_add(IUnknown *self) { return ++buffer_refs; }
+static ULONG WINAPI buffer_drop(IUnknown *self) { return --buffer_refs; }
+static HRESULT WINAPI buffer_query(IUnknown *self,REFIID iid,void **out)
+{
+    static void *access[]={buffer_query,buffer_add,buffer_drop,buffer_pointer};
+    static void *vt=access;
+    *out=NULL;
+    if (iid->Data1!=0x905a0fef) return E_NOINTERFACE;
+    *out=&vt;
+    ++buffer_refs;
+    return S_OK;
+}
+static HRESULT WINAPI buffer_capacity(IUnknown *self,UINT32 *out) { *out=sizeof(buffer_data);return S_OK; }
+static HRESULT WINAPI buffer_length(IUnknown *self,UINT32 *out) { *out=buffer_size;return S_OK; }
+static HRESULT WINAPI buffer_resize(IUnknown *self,UINT32 n) { buffer_size=n;return S_OK; }
+
+static void check_memory_stream(void)
+{
+    static const IID random_id={0x905a0fe1,0xbc53,0x11df,{0x8c,0x49,0,0x1e,0x4f,0xc6,0x86,0xda}};
+    IID input_id=random_id,output_id=random_id;
+    input_id.Data1=0x905a0fe2;
+    output_id.Data1=0x905a0fe6;
+    HSTRING id=NULL;
+    static const WCHAR name[]=L"Windows.Storage.Streams.InMemoryRandomAccessStream";
+    IInspectable *instance=NULL;
+    IUnknown *stream=NULL,*input=NULL,*output=NULL,*operation=NULL,*copy=NULL;
+    if (FAILED(WindowsCreateString(name,ARRAYSIZE(name)-1,&id)) ||
+        FAILED(RoActivateInstance(id,&instance)) ||
+        FAILED(IInspectable_QueryInterface(instance,&random_id,(void **)&stream)) ||
+        FAILED(IInspectable_QueryInterface(instance,&input_id,(void **)&input)) ||
+        FAILED(IInspectable_QueryInterface(instance,&output_id,(void **)&output))) ExitProcess(98);
+    static void *methods[]={buffer_query,buffer_add,buffer_drop,NULL,NULL,NULL,buffer_capacity,buffer_length,buffer_resize};
+    void *buffer=methods;
+    buffer_size=3;
+    buffer_data[0]=2; buffer_data[1]=3; buffer_data[2]=5;
+    typedef HRESULT (WINAPI *write_fn)(IUnknown *,void *,IUnknown **);
+    typedef HRESULT (WINAPI *read_fn)(IUnknown *,void *,UINT32,int,IUnknown **);
+    typedef HRESULT (WINAPI *result_fn)(IUnknown *,void *);
+    typedef HRESULT (WINAPI *seek_fn)(IUnknown *,UINT64);
+    UINT32 written=0;
+    if (FAILED(((write_fn *)output->lpVtbl)[6](output,&buffer,&operation)) ||
+        FAILED(((result_fn *)operation->lpVtbl)[10](operation,&written)) || written!=3) ExitProcess(99);
+    IUnknown_Release(operation);
+    buffer_size=0;
+    buffer_data[0]=buffer_data[1]=buffer_data[2]=0;
+    if (FAILED(((seek_fn *)stream->lpVtbl)[11](stream,0)) ||
+        FAILED(((read_fn *)input->lpVtbl)[6](input,&buffer,8,0,&operation)) ||
+        FAILED(((result_fn *)operation->lpVtbl)[10](operation,&copy)) || copy!=(IUnknown *)&buffer ||
+        buffer_size!=3 || buffer_data[0]!=2 || buffer_data[1]!=3 || buffer_data[2]!=5) ExitProcess(100);
+    IUnknown_Release(copy);
+    IUnknown_Release(operation);
+    if (buffer_refs!=1) ExitProcess(101);
+    IUnknown_Release(input);
+    IUnknown_Release(output);
+    IUnknown_Release(stream);
+    IInspectable_Release(instance);
+    WindowsDeleteString(id);
+}
+
 static void check_view_section(void)
 {
     SECURITY_ATTRIBUTES sa={sizeof(sa),NULL,FALSE};
@@ -455,6 +519,7 @@ void start(void) {
     if (SUCCEEDED(RoGetActivationFactory(name,&iid,&object)) || requested!=1) ExitProcess(16);
     WindowsDeleteString(name);
     check_language_tags();
+    check_memory_stream();
     check_apartment_observer();
     check_native_work();
     check_resource_uri();
