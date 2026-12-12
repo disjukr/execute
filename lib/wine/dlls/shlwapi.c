@@ -14,7 +14,11 @@
 #define StrCmpNCW sdk_StrCmpNCW
 #define StrCmpNICW sdk_StrCmpNICW
 #define StrCmpICW sdk_StrCmpICW
+#define SHAnsiToUnicode sdk_SHAnsiToUnicode
+#define SHUnicodeToAnsi sdk_SHUnicodeToAnsi
 #include <shlwapi.h>
+#undef SHUnicodeToAnsi
+#undef SHAnsiToUnicode
 #undef StrChrNW
 #undef StrStrNIW
 #undef StrCmpNCW

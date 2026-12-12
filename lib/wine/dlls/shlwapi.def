@@ -116,4 +116,5 @@ SHRestrictionLookup @266 NONAME
 SHWeakQueryInterface @267 NONAME
 SHWeakReleaseInterface @268 NONAME
 SHGetRestriction @271 NONAME
+DoesStringRoundTripW @365 NONAME
 SHStringFromGUIDW=combase.StringFromGUID2 @24 NONAME
