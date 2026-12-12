@@ -79,6 +79,17 @@ static SIZE_T guest_wide_length(const WCHAR *source)
     return end - source;
 }
 
+static BOOL GetProcessDpiAwarenessInternal(HANDLE process,DPI_AWARENESS *value)
+{
+    if (!value) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    DPI_AWARENESS_CONTEXT context=GetDpiAwarenessContextForProcess(process ? process : GetCurrentProcess());
+    if (!context) return FALSE;
+    *value=GetAwarenessFromDpiAwarenessContext(context);
+    if (*value!=DPI_AWARENESS_INVALID) return TRUE;
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return FALSE;
+}
+
 static BOOL GetDpiForMonitorInternal(HMONITOR monitor, MONITOR_DPI_TYPE type, UINT *x, UINT *y)
 {
     MONITORINFO info;

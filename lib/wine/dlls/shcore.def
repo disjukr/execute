@@ -35,3 +35,4 @@ RevokeScaleChangeNotificationsForWindow @246 NONAME
 GetScaleFactorForCoreWindow @265 NONAME
 SHCreateMemoryStreamOnSharedBuffer @270 NONAME
 CommandLineToArgvW=shell32.CommandLineToArgvW @271
+GetProcessDpiAwareness @272
