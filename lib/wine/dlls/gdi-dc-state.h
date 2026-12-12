@@ -1,6 +1,13 @@
 /* Compact device adapter for Wine's win32u/dc.c. The live DC owns its
  * visible rectangle, backing and device. Each snapshot owns a separate
  * application clip and keeps its selected GDI objects alive. */
+static BOOL dc_has_saved_bitmap(const DC *dc,HBITMAP bitmap)
+{
+    for (const DC *saved=dc->saved_dc;saved;saved=saved->saved_dc)
+        if (saved->hBitmap==bitmap) return TRUE;
+    return FALSE;
+}
+
 static void free_dc_state(DC *saved)
 {
     if (saved->hClipRgn) NtGdiDeleteObjectApp(saved->hClipRgn);
@@ -30,8 +37,7 @@ static void restore_device_state(DC *dc,DC *saved)
     dc->hClipRgn=saved->hClipRgn;
     saved->hClipRgn=NULL;
     if (saved->hBitmap) {
-        /* Transfer the retained selection. SelectObject would reject a
-         * bitmap with a nonzero selection count, including this snapshot. */
+        /* Transfer the retained bitmap reference to the live DC. */
         browser_device *device=(browser_device *)dc->physDev;
         if (device->bitmap) GDI_dec_ref_count(device->bitmap);
         device->bitmap=saved->hBitmap;

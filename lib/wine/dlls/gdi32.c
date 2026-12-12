@@ -2161,7 +2161,8 @@ HGDIOBJ WINAPI SelectObject(HDC h,HGDIOBJ obj)
             && (!bitmap->memory_dc || bitmap->memory_dc==h)
         ) {
             if (device->bitmap==obj) old=obj;
-            else if (obj==stock_bitmap || !bitmap->header.selcount) {
+            /* A saved bitmap remains reserved to the DC that saved it. */
+            else if (obj==stock_bitmap || !bitmap->header.selcount || dc_has_saved_bitmap(dc,obj)) {
                 old=device->bitmap;
                 device->bitmap=GDI_inc_ref_count(obj);
                 dc->attr->vis_rect=dc->device_rect=(RECT){0,0,bitmap->width,bitmap_height(bitmap)};

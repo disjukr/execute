@@ -62,6 +62,11 @@ void start(void)
 
     /* A saved app clip must survive mutation and deletion of its source HRGN. */
     CHECK(SetRectRgn(states[1].clip,5,6,7,8) && DeleteObject(states[1].clip),14);
+    HDC peer=CreateCompatibleDC(NULL);
+    CHECK(peer && !SelectObject(peer,states[0].bitmap),25);
+    CHECK(SelectObject(dc,states[0].bitmap)==states[2].bitmap &&
+          GetCurrentObject(dc,OBJ_BITMAP)==states[0].bitmap &&
+          SelectObject(dc,states[2].bitmap)==states[0].bitmap,26);
     CHECK(SetTextColor(dc,states[0].ink)==states[2].ink,15);
     CHECK(!RestoreDC(dc,0) && !RestoreDC(dc,4) && !RestoreDC(dc,-4) &&
           !RestoreDC(dc,INT_MIN) && SetTextColor(dc,states[2].ink)==states[0].ink &&
@@ -69,6 +74,8 @@ void start(void)
     CHECK(RestoreDC(dc,-2) && has_state(dc,scratch,&states[1]),17);
     CHECK(!RestoreDC(dc,2) && has_state(dc,scratch,&states[1]),18);
     CHECK(RestoreDC(dc,1) && has_state(dc,scratch,&states[0]),19);
+    CHECK(SelectObject(peer,states[1].bitmap) && !SelectObject(peer,states[0].bitmap) &&
+          GetCurrentObject(peer,OBJ_BITMAP)==states[1].bitmap && DeleteDC(peer),27);
     CHECK(!RestoreDC(dc,-1) && SaveDC(dc)==1,20);
     CHECK(apply_state(dc,&states[2]) && RestoreDC(dc,-1) && has_state(dc,scratch,&states[0]),21);
 
