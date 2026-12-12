@@ -54,10 +54,16 @@ export async function checkNotepad(path, { call, evaluate, url, poll }) {
     const frame = window.notepadEditor.closest(".execute-window");
     const caption = frame.querySelector(".execute-caption").getBoundingClientRect();
     const menu = frame.querySelector("nav");
+    const layer = frame.querySelector(":scope > .execute-child-clip");
+    const radius = parseFloat(getComputedStyle(frame).borderBottomLeftRadius);
+    const expected = Math.max(0, radius - frame.clientLeft);
+    if (getComputedStyle(layer).overflow !== "hidden" ||
+        parseFloat(getComputedStyle(layer).borderBottomLeftRadius) !== expected ||
+        parseFloat(getComputedStyle(layer).borderBottomRightRadius) !== expected) return false;
     const aligned = () => {
       const bar = menu.getBoundingClientRect();
       const client = frame.querySelector(":scope > canvas").getBoundingClientRect();
-      const clip = frame.querySelector(":scope > .execute-child-clip").getBoundingClientRect();
+      const clip = layer.getBoundingClientRect();
       const edit = window.notepadEditor.getBoundingClientRect();
       return bar.height > 0 && bar.top >= caption.bottom && edit.top >= bar.bottom - 1 &&
         ["left","top","width","height"].every(k => Math.abs(client[k]-clip[k]) < 0.5);
