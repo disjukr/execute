@@ -28,8 +28,12 @@ static void check_package_claims(BOOL packaged,PCWSTR expected)
     if (!open_process || !open_process(GetCurrentProcess(),TOKEN_DUPLICATE,&token) ||
         query(token,NULL,NULL,NULL,NULL,NULL,NULL,NULL)!=(LONG)0xc0000022 || !CloseHandle(token))
         ExitProcess(32);
+    struct { TOKEN_OWNER owner; SID sid; DWORD sub[4]; } owner;
     struct { TOKEN_MANDATORY_LABEL label; SID sid; } integrity;
     if (!open_process(GetCurrentProcess(),TOKEN_QUERY,&token) ||
+        information(token,TokenOwner,&owner,sizeof(owner),&used) || used!=sizeof(TOKEN_OWNER)+28 ||
+        owner.owner.Owner!=&owner.sid || owner.sid.SubAuthorityCount!=5 ||
+        owner.sid.SubAuthority[0]!=SECURITY_NT_NON_UNIQUE || owner.sub[3]!=1000 ||
         information(token,TokenIntegrityLevel,NULL,0,&used)!=(LONG)0xc0000023 ||
         used!=sizeof(TOKEN_MANDATORY_LABEL)+sizeof(SID) ||
         information(token,TokenIntegrityLevel,&integrity,used,&used) ||

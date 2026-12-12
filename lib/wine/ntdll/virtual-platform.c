@@ -480,19 +480,22 @@ static NTSTATUS guest_token_integrity(uintptr_t output, unsigned capacity, uintp
     return guest_token_copy(output,capacity,returned,&info,offsetof(typeof(info),sid)+sizeof(SID));
 }
 
-static NTSTATUS guest_token_user(uintptr_t output, unsigned capacity, uintptr_t returned)
+static NTSTATUS guest_token_user(BOOL owner, uintptr_t output, unsigned capacity, uintptr_t returned)
 {
     /* local_user_sid from Wine's server/token.c, also the guest registry SID. */
-    struct {
-        TOKEN_USER user;
-        SID sid;
-        DWORD subauthorities[4];
-    } info = {0};
-    const ULONG needed=offsetof(typeof(info),subauthorities)+sizeof(info.subauthorities);
-    info.user.User.Sid=(void *)(output+offsetof(typeof(info),sid));
-    info.sid=(SID){SID_REVISION,5,SECURITY_NT_AUTHORITY,{SECURITY_NT_NON_UNIQUE}};
-    info.subauthorities[3]=1000;
-    return guest_token_copy(output,capacity,returned,&info,needed);
+    struct { SID sid; DWORD subauthorities[4]; } user_sid={
+        {SID_REVISION,5,SECURITY_NT_AUTHORITY,{SECURITY_NT_NON_UNIQUE}}, {0,0,0,1000}
+    };
+    if (owner) {
+        struct { TOKEN_OWNER owner; typeof(user_sid) sid; } info={
+            {(void *)(output+sizeof(TOKEN_OWNER))},user_sid
+        };
+        return guest_token_copy(output,capacity,returned,&info,sizeof(TOKEN_OWNER)+sizeof(user_sid));
+    }
+    struct { TOKEN_USER user; typeof(user_sid) sid; } info={
+        {{(void *)(output+sizeof(TOKEN_USER)),0}},user_sid
+    };
+    return guest_token_copy(output,capacity,returned,&info,sizeof(TOKEN_USER)+sizeof(user_sid));
 }
 
 /* Group pointers in TOKEN_GROUPS must address the caller's copy, not the
@@ -598,7 +601,7 @@ uint32_t query_guest_token(uint64_t handle, unsigned kind, uintptr_t output, uns
         status=STATUS_NOT_SUPPORTED;
         if (kind==TokenGroups) status=guest_token_groups(output,capacity,returned);
         else if (kind==TokenIntegrityLevel) status=guest_token_integrity(output,capacity,returned);
-        else if (kind==TokenUser) status=guest_token_user(output,capacity,returned);
+        else if (kind==TokenUser || kind==TokenOwner) status=guest_token_user(kind==TokenOwner,output,capacity,returned);
         else if (kind==TokenPrivileges) status=guest_token_copy(output,capacity,returned,&guest_privileges,sizeof(guest_privileges));
         else if (kind==TokenType) {
             const TOKEN_TYPE type=level ? TokenImpersonation : TokenPrimary;
