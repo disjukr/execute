@@ -26,6 +26,7 @@ struct shared_stream
 {
     struct shstream stream;
     struct shared_stream_backing *backing;
+    IUnknown buffer_view;
 };
 
 static ULONG WINAPI shared_stream_release(IStream *iface)
@@ -84,14 +85,50 @@ static HRESULT WINAPI shared_stream_clone(IStream *iface, IStream **out)
     clone->stream.u.mem.length = stream->stream.u.mem.length;
     clone->stream.u.mem.position = stream->stream.u.mem.position;
     clone->backing = stream->backing;
+    clone->buffer_view.lpVtbl = stream->buffer_view.lpVtbl;
     InterlockedIncrement(&clone->backing->refcount);
     *out = &clone->stream.IStream_iface;
     return S_OK;
 }
 
+/* Windows.UI.Xaml consumes compiled markup through this read-only view.
+ * Each clone owns its interface identity while sharing the buffer lifetime. */
+static HRESULT WINAPI shared_query(IStream *iface,REFIID iid,void **out)
+{
+    static const IID buffer_iid={0xed3071e9,0xf556,0x4c46,{0x92,0x94,0x66,0x40,0xc8,0xc7,0x52,0x81}};
+    if (!out || !iid) return E_POINTER;
+    if (memcmp(iid,&buffer_iid,sizeof(*iid))) return shstream_QueryInterface(iface,iid,out);
+    struct shared_stream *stream=(struct shared_stream *)impl_from_IStream(iface);
+    *out=&stream->buffer_view;
+    shstream_AddRef(iface);
+    return S_OK;
+}
+static IStream *view_stream(IUnknown *view)
+{
+    return &CONTAINING_RECORD(view,struct shared_stream,buffer_view)->stream.IStream_iface;
+}
+static HRESULT WINAPI buffer_query(IUnknown *view,REFIID iid,void **out)
+{
+    return shared_query(view_stream(view),iid,out);
+}
+static ULONG WINAPI buffer_add(IUnknown *view) { return shstream_AddRef(view_stream(view)); }
+static ULONG WINAPI buffer_release(IUnknown *view) { return shared_stream_release(view_stream(view)); }
+static HRESULT WINAPI buffer_data(IUnknown *view,UINT *length,BYTE **data)
+{
+    if (!length || !data) return E_POINTER;
+    struct shstream *stream=impl_from_IStream(view_stream(view));
+    *length=stream->u.mem.length;
+    *data=stream->u.mem.buffer;
+    return S_OK;
+}
+static const struct {
+    IUnknownVtbl base;
+    HRESULT (WINAPI *data)(IUnknown *,UINT *,BYTE **);
+} buffer_methods={{buffer_query,buffer_add,buffer_release},buffer_data};
+
 static const IStreamVtbl shared_stream_vtable =
 {
-    shstream_QueryInterface,
+    shared_query,
     shstream_AddRef,
     shared_stream_release,
     memstream_Read,
@@ -135,6 +172,7 @@ HRESULT WINAPI SHCreateMemoryStreamOnSharedBuffer(shared_buffer *owner, UINT len
     backing->owner = owner;
     backing->refcount = 1;
     stream->backing = backing;
+    stream->buffer_view.lpVtbl = &buffer_methods.base;
     stream->stream.IStream_iface.lpVtbl = &shared_stream_vtable;
     stream->stream.refcount = 1;
     stream->stream.u.mem.buffer = data;
