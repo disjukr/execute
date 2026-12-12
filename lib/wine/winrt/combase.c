@@ -457,6 +457,7 @@ done:
 #include "compositor.h"
 #include "dataexchange.h"
 #include "application-view.h"
+#include "power-manager.h"
 #include "user-statics.h"
 #include "web-account.h"
 #include "input-site.h"
@@ -513,6 +514,7 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
             return input_site_query(runtime_name_is(classid,input_site_name) ?
                                     &input_site_factory : &input_config_factory,iid,out);
     }
+    if (runtime_name_is(classid,power_name)) return power_query(&power_statics,iid,out);
     if (runtime_name_is(classid,app_view_name) && (agile_same_guid(iid,&app_view_iid) || agile_same_guid(iid,&app_view_statics2_iid)))
         return app_view_query(&app_view_statics,iid,out);
     if (runtime_name_is(classid,dragdrop_name))
@@ -572,7 +574,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
         resolved=L"C:\\Windows\\System32\\twinapi.appcore.dll";
     } else if (snapshot && runtime_name_is(classid,L"Windows.Foundation.Diagnostics.LoggingFields")) {
         resolved=L"C:\\Windows\\System32\\WinRtTracing.dll";
-    } else if (runtime_name_is(classid,compositor_name)) {
+    } else if (runtime_name_is(classid,compositor_name) ||
+               (snapshot && runtime_namespace_is(classid,L"Windows.UI.Composition."))) {
         resolved=L"dcomp.dll";
     } else if (snapshot && (runtime_name_is(classid,L"Windows.UI.Core.CoreWindowResizeManager") ||
                             runtime_name_is(classid,L"Windows.UI.Core.CoreCursor") ||
