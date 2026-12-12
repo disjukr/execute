@@ -2840,3 +2840,19 @@ BOOL WINAPI IsOneCoreTransformMode(void)
 {
     return FALSE;
 }
+
+/* The browser desktop has a single application band. All guest windows
+ * participate in its normal HWND ordering, including immersive CoreWindows. */
+HWND WINAPI CreateWindowInBand(DWORD ex,LPCWSTR cls,LPCWSTR title,DWORD style,
+                              int x,int y,int width,int height,HWND parent,HMENU menu,
+                              HINSTANCE instance,void *param,DWORD band)
+{
+    return CreateWindowExW(ex,cls,title,style,x,y,width,height,parent,menu,instance,param);
+}
+
+HWND WINAPI CreateWindowInBandEx(DWORD ex,LPCWSTR cls,LPCWSTR title,DWORD style,
+                                int x,int y,int width,int height,HWND parent,HMENU menu,
+                                HINSTANCE instance,void *param,DWORD band,DWORD flags)
+{
+    return CreateWindowInBand(ex,cls,title,style,x,y,width,height,parent,menu,instance,param,band);
+}

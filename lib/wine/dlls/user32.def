@@ -296,3 +296,5 @@ GetKeyboardLayoutNameW @285
 ActivateKeyboardLayout @286
 GetLastInputInfo @287
 IsOneCoreTransformMode @288
+CreateWindowInBand @289
+CreateWindowInBandEx @290

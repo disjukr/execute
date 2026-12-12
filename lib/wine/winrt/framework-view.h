@@ -19,7 +19,8 @@ struct framework_view {
 };
 
 static const IID main_view_iid={0x638bb2db,0x451d,0x4661,{0xb0,0x99,0x41,0x4f,0x34,0xff,0xb9,0xf1}};
-static IInspectable main_view;
+static const IID main_view2_iid={0x68eb7adf,0x917f,0x48eb,{0x9a,0xeb,0x7d,0xe5,0x3e,0x08,0x6a,0xb1}};
+static IInspectable main_view,main_view2;
 static LONG view_refs=1;
 static void release_typed_handlers(struct list *handlers);
 static struct list view_handlers=LIST_INIT(view_handlers);
@@ -31,8 +32,8 @@ static HRESULT WINAPI view_query(IInspectable *self,REFIID iid,void **out)
     if (!out || !iid) return E_POINTER;
     *out=NULL;
     if (!agile_same_guid(iid,&agile_unknown) && !agile_same_guid(iid,&settings_inspectable_iid) &&
-        !agile_same_guid(iid,&main_view_iid)) return E_NOINTERFACE;
-    *out=self;
+        !agile_same_guid(iid,&main_view_iid) && !agile_same_guid(iid,&main_view2_iid)) return E_NOINTERFACE;
+    *out=agile_same_guid(iid,&main_view2_iid) ? &main_view2 : &main_view;
     view_add(self);
     return S_OK;
 }
@@ -40,10 +41,11 @@ static HRESULT WINAPI view_iids(IInspectable *self,ULONG *count,IID **ids)
 {
     if (!count || !ids) return E_POINTER;
     *count=0;
-    *ids=CoTaskMemAlloc(sizeof(IID));
+    *ids=CoTaskMemAlloc(2*sizeof(IID));
     if (!*ids) return E_OUTOFMEMORY;
     **ids=main_view_iid;
-    *count=1;
+    (*ids)[1]=main_view2_iid;
+    *count=2;
     return S_OK;
 }
 static HRESULT WINAPI view_name(IInspectable *self,HSTRING *name)
@@ -96,6 +98,7 @@ static IInspectable main_view={&view_methods.base};
  * Request an immersive application window in the same guest apartment. */
 static HRESULT create_main_window(void)
 {
+    if (guest_core_window) return S_OK;
     static const IID window_iid={0x79b9d5f2,0x879e,0x4b89,{0xb7,0x98,0x79,0xe4,0x75,0x98,3,0x0c}};
     typedef HRESULT (WINAPI *create_fn)(int,const WCHAR *,int,int,UINT,UINT,DWORD,HWND,REFIID,void **);
     HMODULE ui=LoadLibraryW(L"C:\\Windows\\System32\\Windows.UI.dll");
@@ -105,6 +108,26 @@ static HRESULT create_main_window(void)
     return create(0,L"",CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,0,NULL,
                   &window_iid,(void **)&guest_core_window);
 }
+
+static HRESULT WINAPI view_dispatcher(IInspectable *self,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if ((DWORD)InterlockedCompareExchange(&view_owner,0,0)!=GetCurrentThreadId()) return RPC_E_WRONG_THREAD;
+    HRESULT hr=create_main_window();
+    if (FAILED(hr)) return hr;
+    if (!guest_core_window) return E_UNEXPECTED;
+    /* ICoreWindow::get_Dispatcher follows AutomationHostProvider, Bounds and CustomProperties. */
+    typedef HRESULT (WINAPI *get_dispatcher)(IInspectable *,IInspectable **);
+    return ((get_dispatcher *)guest_core_window->lpVtbl)[9](guest_core_window,out);
+}
+static const struct {
+    IInspectableVtbl base;
+    HRESULT (WINAPI *dispatcher)(IInspectable *,IInspectable **);
+} view2_methods={
+    {view_query,view_add,view_release,view_iids,view_name,settings_trust},view_dispatcher
+};
+static IInspectable main_view2={&view2_methods.base};
 
 static HRESULT WINAPI core_run(IInspectable *self,struct framework_source *source)
 {
