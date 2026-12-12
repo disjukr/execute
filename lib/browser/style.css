@@ -256,7 +256,9 @@
 }
 .execute-window {
   position: relative;
-  display: block;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   width: calc(var(--client-width) + 2px);
   box-sizing: border-box;
   border: 1px solid var(--dwm-border, #969faa);
@@ -275,6 +277,20 @@
 }
 .execute-window[hidden] {
   display: none;
+}
+/* Keep client overlays in the canvas's grid area, even when a hidden
+ * ancestor prevents layout or the menu changes height after creation. */
+.execute-window > .execute-caption {
+  grid-area: 1 / 1;
+}
+.execute-window > nav {
+  grid-area: 2 / 1;
+}
+.execute-window > canvas,
+.execute-window > .execute-child-clip,
+.execute-window > .execute-visible-child-clip-fixture,
+.execute-window > .execute-guest-scrollbar {
+  grid-area: 3 / 1;
 }
 .execute-caption {
   --caption-corner: max(0px, calc(var(--dwm-corners, 9px) - 1px));
@@ -420,6 +436,8 @@
 .execute-window > [data-resize-edge] {
   display: none;
   position: absolute;
+  /* Child canvases are appended after the frame's resize handles. */
+  z-index: 3;
   touch-action: none;
 }
 .execute-window[data-resizable]:not([data-maximized]) > [data-resize-edge] {
@@ -524,12 +542,10 @@
 .execute-workarea > .execute-window[data-maximized]:not([hidden]) {
   inset: 0;
   width: auto;
-  display: flex;
-  flex-direction: column;
   border-radius: 0;
 }
 .execute-window[data-maximized] > canvas {
-  flex: 1;
+  height: 100%;
   min-height: 0;
   width: 100%;
   border-radius: 0;
@@ -676,13 +692,11 @@
   opacity: 0;
 }
 .execute-workarea > .execute-window[data-peek][hidden] {
-  display: block;
+  display: grid;
 }
 .execute-workarea > .execute-window[data-peek][hidden][data-maximized] {
-  display: flex;
   inset: 0;
   width: auto;
-  flex-direction: column;
   border-radius: 0;
 }
 .execute-previews {

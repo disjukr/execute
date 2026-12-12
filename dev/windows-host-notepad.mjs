@@ -53,12 +53,26 @@ export async function checkNotepad(path, { call, evaluate, url, poll }) {
   assert.ok(await evaluate(`(() => {
     const frame = window.notepadEditor.closest(".execute-window");
     const caption = frame.querySelector(".execute-caption").getBoundingClientRect();
-    const menu = frame.querySelector("nav").getBoundingClientRect();
-    const edit = window.notepadEditor.getBoundingClientRect();
-    return caption.height > 0 && menu.height > 0 && menu.top >= caption.bottom &&
-      edit.top >= menu.bottom - 1 && !!document.elementFromPoint(caption.x+20,caption.y+10)
-        ?.closest(".execute-caption");
-  })()`), "Notepad's editor must leave the title bar and menu visible");
+    const menu = frame.querySelector("nav");
+    const aligned = () => {
+      const bar = menu.getBoundingClientRect();
+      const client = frame.querySelector(":scope > canvas").getBoundingClientRect();
+      const clip = frame.querySelector(":scope > .execute-child-clip").getBoundingClientRect();
+      const edit = window.notepadEditor.getBoundingClientRect();
+      return bar.height > 0 && bar.top >= caption.bottom && edit.top >= bar.bottom - 1 &&
+        ["left","top","width","height"].every(k => Math.abs(client[k]-clip[k]) < 0.5);
+    };
+    if (!caption.height || !aligned() || !document.elementFromPoint(caption.x+20,caption.y+10)
+        ?.closest(".execute-caption")) return false;
+    // A host tab can change its inherited styles without a guest WM_SIZE.
+    const padding = menu.style.paddingBlock;
+    try {
+      menu.style.paddingBlock = "8px";
+      return aligned();
+    } finally {
+      menu.style.paddingBlock = padding;
+    }
+  })()`), "Notepad's child layer must follow the client bounds when the menu reflows");
   for (const type of ["mousePressed","mouseReleased"])
     await call("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point });
   const ink = () => evaluate(`(() => {
