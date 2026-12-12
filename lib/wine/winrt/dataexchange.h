@@ -35,6 +35,23 @@ static HRESULT guest_dragdrop_validate_window(HWND *window)
     return S_OK;
 }
 
+static HRESULT guest_main_hwnd(HWND *hwnd)
+{
+    static const IID interop={0x45d64a29,0xa63e,0x4cb6,{0xb4,0x98,0x57,0x81,0xd2,0x98,0xcb,0x4f}};
+    IUnknown *access=NULL;
+    HRESULT hr;
+    *hwnd=NULL;
+    if ((DWORD)InterlockedCompareExchange(&view_owner,0,0)!=GetCurrentThreadId() || !guest_core_window)
+        return E_NOTIMPL;
+    hr=IInspectable_QueryInterface(guest_core_window,&interop,(void **)&access);
+    if (FAILED(hr)) return hr;
+    /* ICoreWindowInterop::get_WindowHandle */
+    typedef HRESULT (WINAPI *get_handle)(IUnknown *,HWND *);
+    hr=((get_handle *)access->lpVtbl)[3](access,hwnd);
+    IUnknown_Release(access);
+    return hr;
+}
+
 #include "wine-dataexchange.inc"
 
 static HRESULT guest_dragdrop_factory(REFIID iid,void **out)

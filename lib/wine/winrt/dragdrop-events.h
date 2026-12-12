@@ -42,24 +42,6 @@ static HRESULT dragdrop_set_concurrency(struct dragdrop_event_state *state,boole
     return S_OK;
 }
 
-static void release_typed_handlers(struct list *handlers)
-{
-    struct list entries=LIST_INIT(entries);
-    struct typed_event_handler_entry *entry,*next;
-
-    AcquireSRWLockExclusive(&handlers_cs);
-    list_move_tail(&entries,handlers);
-    ReleaseSRWLockExclusive(&handlers_cs);
-
-    /* Delegates can call guest code while releasing their last reference. */
-    LIST_FOR_EACH_ENTRY_SAFE(entry,next,&entries,struct typed_event_handler_entry,entry)
-    {
-        list_remove(&entry->entry);
-        IUnknown_Release(entry->handler);
-        string_free(entry);
-    }
-}
-
 static void dragdrop_events_cleanup(struct dragdrop_event_state *state)
 {
     release_typed_handlers(&state->handlers);

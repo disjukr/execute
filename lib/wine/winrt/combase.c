@@ -506,7 +506,6 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     if (runtime_name_is(classid,delegation_name)) return controller_query(&delegation_factory,iid,out);
     if (runtime_name_is(classid,delivery_name)) return controller_query(&delivery_factory,iid,out);
     if (runtime_name_is(classid,controller_name)) return controller_query(&controller_factory,iid,out);
-    if (runtime_name_is(classid,compositor_name)) return compositor_query(&compositor_factory,iid,out);
     /* Once system InputHost owns the window, its controller and its sites
      * must share the same implementation and private interface layout. */
     if (runtime_name_is(classid,input_site_name) || runtime_name_is(classid,input_config_name)) {
@@ -514,7 +513,7 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
             return input_site_query(runtime_name_is(classid,input_site_name) ?
                                     &input_site_factory : &input_config_factory,iid,out);
     }
-    if (runtime_name_is(classid,app_view_name) && agile_same_guid(iid,&app_view_iid))
+    if (runtime_name_is(classid,app_view_name) && (agile_same_guid(iid,&app_view_iid) || agile_same_guid(iid,&app_view_statics2_iid)))
         return app_view_query(&app_view_statics,iid,out);
     if (runtime_name_is(classid,dragdrop_name))
         return guest_dragdrop_factory(iid,out);
@@ -567,6 +566,14 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
         resolved=L"C:\\Windows\\System32\\twinapi.appcore.dll";
     } else if (snapshot && runtime_name_is(classid,L"Windows.Management.Policies.NamedPolicy")) {
         resolved=L"C:\\Windows\\System32\\Windows.Management.Workplace.dll";
+    } else if (snapshot && runtime_name_is(classid,L"Windows.Globalization.Fonts.LanguageFontGroup")) {
+        resolved=L"C:\\Windows\\System32\\Windows.Globalization.Fontgroups.dll";
+    } else if (snapshot && runtime_name_is(classid,L"Windows.UI.StartScreen.JumpList")) {
+        resolved=L"C:\\Windows\\System32\\twinapi.appcore.dll";
+    } else if (snapshot && runtime_name_is(classid,L"Windows.Foundation.Diagnostics.LoggingFields")) {
+        resolved=L"C:\\Windows\\System32\\WinRtTracing.dll";
+    } else if (runtime_name_is(classid,compositor_name)) {
+        resolved=L"dcomp.dll";
     } else if (snapshot && (runtime_name_is(classid,L"Windows.UI.Core.CoreWindowResizeManager") ||
                             runtime_name_is(classid,L"Windows.UI.Core.CoreCursor") ||
                             runtime_name_is(classid,L"Windows.UI.Core.CoreDispatcher"))) {
@@ -624,8 +631,13 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     }
     /* Modules remain mapped for the lifetime of the guest process. */
     HMODULE module=LoadLibraryW(resolved);
+    PFNGETACTIVATIONFACTORY get=module ?
+        (PFNGETACTIVATIONFACTORY)GetProcAddress(module,"DllGetActivationFactory") : NULL;
+#ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+    if (!get && runtime_name_is(classid,compositor_name))
+        return compositor_query(&compositor_factory,iid,out);
+#endif
     if (!module) return HRESULT_FROM_WIN32(GetLastError());
-    PFNGETACTIVATIONFACTORY get=(PFNGETACTIVATIONFACTORY)GetProcAddress(module,"DllGetActivationFactory");
     if (!get) return E_FAIL;
     IActivationFactory *factory=NULL;
     hr=get(classid,&factory);
@@ -710,6 +722,7 @@ DWORD WINAPI CoMsgWaitInProcessEvents(struct process_events_frame *frame,DWORD c
     return result;
 }
 
+#if !defined(EXECUTE_WINRT_APARTMENT_FIXTURE) && !defined(EXECUTE_WINRT_PACKAGE_CATALOG)
 /* Drain main-view launch on its dispatcher before the first blocking wait.
  * Consume it before invoking handlers so that a nested pump cannot repeat it. */
 BOOL WINAPI RoIsASTAWorkScheduledAtPriorityOrHigher(INT priority)
@@ -726,3 +739,4 @@ void WINAPI CoHandlePriorityEventsFromMessagePump(void)
         release_typed_handlers(&splash_handlers);
     }
 }
+#endif

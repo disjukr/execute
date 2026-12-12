@@ -22,7 +22,27 @@ static const IID main_view_iid={0x638bb2db,0x451d,0x4661,{0xb0,0x99,0x41,0x4f,0x
 static const IID main_view2_iid={0x68eb7adf,0x917f,0x48eb,{0x9a,0xeb,0x7d,0xe5,0x3e,0x08,0x6a,0xb1}};
 static IInspectable main_view,main_view2;
 static LONG view_refs=1;
-static void release_typed_handlers(struct list *handlers);
+static void release_typed_handlers(struct list *handlers)
+{
+    struct list entries=LIST_INIT(entries);
+    struct typed_event_handler_entry *entry,*next;
+
+    AcquireSRWLockExclusive(&handlers_cs);
+    list_move_tail(&entries,handlers);
+    ReleaseSRWLockExclusive(&handlers_cs);
+
+    /* Delegates can call guest code while releasing their last reference. */
+    LIST_FOR_EACH_ENTRY_SAFE(entry,next,&entries,struct typed_event_handler_entry,entry)
+    {
+        list_remove(&entry->entry);
+        IUnknown_Release(entry->handler);
+        string_free(entry);
+    }
+}
+
+#ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+static void app_view_cleanup(void);
+#endif
 static struct list view_handlers=LIST_INIT(view_handlers);
 
 static ULONG WINAPI view_add(IInspectable *self) { return InterlockedIncrement(&view_refs); }
@@ -168,6 +188,9 @@ static HRESULT WINAPI core_run(IInspectable *self,struct framework_source *sourc
         }
         IInspectable_Release((IInspectable *)view);
     }
+#ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+    app_view_cleanup();
+#endif
     release_typed_handlers(&view_handlers);
     IInspectable *old=guest_core_window;
     guest_core_window=NULL;

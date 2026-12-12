@@ -2,13 +2,25 @@
  * has no immersive shell to negotiate snapped/filled layouts. */
 static const WCHAR app_view_name[]=L"Windows.UI.ViewManagement.ApplicationView";
 static const IID app_view_iid={0x010a6306,0xc433,0x44e5,{0xa9,0xf2,0xbd,0x84,0xd4,0x03,0x0a,0x95}};
+static const IID app_view_statics2_iid={0xaf338ae5,0xcf64,0x423c,{0x85,0xe5,0xf3,0xe7,0x24,0x48,0xfb,0x23}};
+static const IID app_view_interfaces[]={
+    {0xd222d519,0x4361,0x451e,{0x96,0xc4,0x60,0xf4,0xf9,0x74,0x2d,0xb0}},
+    {0x903c9ce5,0x793a,0x4fdf,{0xa2,0xb2,0xaf,0x1a,0xc2,0x1e,0x31,0x08}}
+};
+static IInspectable app_view_statics,app_view_statics2,app_view,app_view3;
+static BOOL app_view_is_instance(IInspectable *self) { return self==&app_view || self==&app_view3; }
 static HRESULT WINAPI app_view_query(IInspectable *self,REFIID iid,void **out)
 {
     if (!out || !iid) return E_POINTER;
     *out=NULL;
-    if (!agile_same_guid(iid,&agile_unknown) && !agile_same_guid(iid,&property_inspectable) &&
-        !agile_same_guid(iid,&agile_marker) && !agile_same_guid(iid,&app_view_iid)) return E_NOINTERFACE;
-    *out=self;
+    BOOL instance=app_view_is_instance(self);
+    if (agile_same_guid(iid,&agile_unknown) || agile_same_guid(iid,&property_inspectable) ||
+        agile_same_guid(iid,&agile_marker)) *out=instance ? &app_view : &app_view_statics;
+    else if (instance && agile_same_guid(iid,&app_view_interfaces[0])) *out=&app_view;
+    else if (instance && agile_same_guid(iid,&app_view_interfaces[1])) *out=&app_view3;
+    else if (!instance && agile_same_guid(iid,&app_view_iid)) *out=&app_view_statics;
+    else if (!instance && agile_same_guid(iid,&app_view_statics2_iid)) *out=&app_view_statics2;
+    else return E_NOINTERFACE;
     IInspectable_AddRef(self);
     return S_OK;
 }
@@ -16,7 +28,8 @@ static ULONG WINAPI app_view_add(IInspectable *self) { return 2; }
 static ULONG WINAPI app_view_release(IInspectable *self) { return 1; }
 static HRESULT WINAPI app_view_ids(IInspectable *self,ULONG *count,IID **ids)
 {
-    return dragdrop_copy_iids(&app_view_iid,1,count,ids);
+    const IID statics[]={app_view_iid,app_view_statics2_iid};
+    return dragdrop_copy_iids(app_view_is_instance(self) ? app_view_interfaces : statics,2,count,ids);
 }
 static HRESULT WINAPI app_view_class(IInspectable *self,HSTRING *name)
 {
@@ -51,3 +64,160 @@ static const struct {
     app_view_state,app_view_unsnap
 };
 static IInspectable app_view_statics={&app_view_methods.base};
+
+#define APP_VIEW_BASE {app_view_query,app_view_add,app_view_release,app_view_ids,app_view_class,settings_trust}
+static LONG terminate_on_close=1;
+static HRESULT WINAPI app_view_current(IInspectable *self,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if ((DWORD)InterlockedCompareExchange(&view_owner,0,0)!=GetCurrentThreadId() || !guest_core_window)
+        return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    return app_view_query(&app_view,&app_view_interfaces[0],(void **)out);
+}
+static HRESULT WINAPI app_view_terminate(IInspectable *self,BYTE *value)
+{
+    if (!value) return E_POINTER;
+    *value=InterlockedCompareExchange(&terminate_on_close,0,0);
+    return S_OK;
+}
+static HRESULT WINAPI app_view_set_terminate(IInspectable *self,BYTE value)
+{
+    InterlockedExchange(&terminate_on_close,!!value);
+    return S_OK;
+}
+static const struct {
+    IInspectableVtbl base;
+    HRESULT (WINAPI *current)(IInspectable *,IInspectable **);
+    HRESULT (WINAPI *get)(IInspectable *,BYTE *);
+    HRESULT (WINAPI *set)(IInspectable *,BYTE);
+} app_view2_statics_methods={APP_VIEW_BASE,app_view_current,app_view_terminate,app_view_set_terminate};
+static IInspectable app_view_statics2={&app_view2_statics_methods.base};
+
+static HRESULT WINAPI app_view_orientation(IInspectable *self,INT *out)
+{
+    HRESULT hr=app_view_state(self,out);
+    if (SUCCEEDED(hr)) *out=(*out==3);
+    return hr;
+}
+static HRESULT WINAPI app_view_false(IInspectable *self,BYTE *out)
+{
+    if (!out) return E_POINTER;
+    *out=FALSE;
+    return S_OK;
+}
+static HRESULT WINAPI app_view_capture(IInspectable *self,BYTE value) { return value ? S_OK : E_NOTIMPL; }
+static HSTRING app_view_title;
+static HRESULT WINAPI app_view_set_title(IInspectable *self,HSTRING value)
+{
+    HWND hwnd;
+    HRESULT hr=guest_main_hwnd(&hwnd);
+    if (FAILED(hr)) return hr;
+    typedef BOOL (WINAPI *set_text_fn)(HWND,const WCHAR *);
+    set_text_fn set=(set_text_fn)GetProcAddress(GetModuleHandleW(L"user32.dll"),"SetWindowTextW");
+    if (!set) return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+    HSTRING copy=NULL;
+    hr=WindowsDuplicateString(value,&copy);
+    if (FAILED(hr)) return hr;
+    if (!set(hwnd,WindowsGetStringRawBuffer(copy,NULL))) {
+        WindowsDeleteString(copy);
+        return E_FAIL;
+    }
+    WindowsDeleteString(app_view_title);
+    app_view_title=copy;
+    return S_OK;
+}
+static HRESULT WINAPI app_view_get_title(IInspectable *self,HSTRING *out)
+{
+    if ((DWORD)InterlockedCompareExchange(&view_owner,0,0)!=GetCurrentThreadId()) return RPC_E_WRONG_THREAD;
+    return WindowsDuplicateString(app_view_title,out);
+}
+static HRESULT WINAPI app_view_id(IInspectable *self,INT *out)
+{
+    if (!out) return E_POINTER;
+    *out=1;
+    return S_OK;
+}
+static struct list consolidated_handlers=LIST_INIT(consolidated_handlers);
+static HRESULT WINAPI app_view_register(IInspectable *self,IUnknown *handler,struct lifetime_token *token)
+{
+    if (!handler || !token) return E_INVALIDARG;
+    return typed_event_handlers_append(&consolidated_handlers,handler,token);
+}
+static HRESULT WINAPI app_view_revoke(IInspectable *self,struct lifetime_token token)
+{
+    return typed_event_handlers_remove(&consolidated_handlers,&token);
+}
+static const struct {
+    IInspectableVtbl base;
+    HRESULT (WINAPI *orientation)(IInspectable *,INT *);
+    HRESULT (WINAPI *flags[5])(IInspectable *,BYTE *);
+    HRESULT (WINAPI *set_capture)(IInspectable *,BYTE);
+    HRESULT (WINAPI *set_title)(IInspectable *,HSTRING);
+    HRESULT (WINAPI *title)(IInspectable *,HSTRING *);
+    HRESULT (WINAPI *id)(IInspectable *,INT *);
+    HRESULT (WINAPI *add)(IInspectable *,IUnknown *,struct lifetime_token *);
+    HRESULT (WINAPI *remove)(IInspectable *,struct lifetime_token);
+} app_view_instance_methods={
+    APP_VIEW_BASE,app_view_orientation,
+    {app_view_false,app_view_false,app_view_false,app_view_false,app_view_unsnap},
+    app_view_capture,app_view_set_title,app_view_get_title,app_view_id,app_view_register,app_view_revoke
+};
+static IInspectable app_view={&app_view_instance_methods.base};
+static Size app_view_min;
+static HRESULT WINAPI app_view_minimum(IInspectable *self,Size size)
+{
+    if (!(size.Width>=0 && size.Height>=0 && size.Width<32768 && size.Height<32768))
+        return E_INVALIDARG;
+    if ((DWORD)InterlockedCompareExchange(&view_owner,0,0)!=GetCurrentThreadId()) return RPC_E_WRONG_THREAD;
+    app_view_min=size;
+    return S_OK;
+}
+static HRESULT WINAPI app_view_resize(IInspectable *self,Size size,BYTE *success)
+{
+    if (!success) return E_POINTER;
+    *success=FALSE;
+    HWND hwnd;
+    HRESULT hr=guest_main_hwnd(&hwnd);
+    if (FAILED(hr)) return hr;
+    if (!(size.Width>0 && size.Height>0 && size.Width<32768 && size.Height<32768)) return E_INVALIDARG;
+    if (size.Width<app_view_min.Width || size.Height<app_view_min.Height) return S_OK;
+    HMODULE user=GetModuleHandleW(L"user32.dll");
+    if (!user) return HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND);
+    typedef UINT (WINAPI *get_dpi_fn)(HWND);
+    typedef BOOL (WINAPI *set_pos_fn)(HWND,HWND,INT,INT,INT,INT,UINT);
+    get_dpi_fn dpi=(get_dpi_fn)GetProcAddress(user,"GetDpiForWindow");
+    set_pos_fn resize=(set_pos_fn)GetProcAddress(user,"SetWindowPos");
+    if (!dpi || !resize) return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+    float scale=dpi(hwnd)/96.f;
+    if (!(scale>0)) return HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE);
+    *success=!!resize(hwnd,NULL,0,0,(int)(size.Width*scale+.5f),(int)(size.Height*scale+.5f),
+                      SWP_NOMOVE|SWP_NOACTIVATE|SWP_NOZORDER);
+    return S_OK;
+}
+static HRESULT WINAPI app_view_overlay(IInspectable *self,INT mode) { return E_NOTIMPL; }
+static const struct {
+    IInspectableVtbl base;
+    HRESULT (WINAPI *titlebar)(IInspectable *,IInspectable **);
+    HRESULT (WINAPI *overlay)(IInspectable *,INT *);
+    HRESULT (WINAPI *set_overlay)(IInspectable *,INT);
+    HRESULT (WINAPI *full)(IInspectable *,BYTE *);
+    HRESULT (WINAPI *enter)(IInspectable *,BYTE *);
+    HRESULT (WINAPI *exit)(IInspectable *);
+    HRESULT (WINAPI *show)(IInspectable *);
+    HRESULT (WINAPI *resize)(IInspectable *,Size,BYTE *);
+    HRESULT (WINAPI *minimum)(IInspectable *,Size);
+} app_view3_methods={
+    APP_VIEW_BASE,launch_absent,launch_zero,app_view_overlay,app_view_false,app_view_false,
+    lifetime_reserved,lifetime_reserved,app_view_resize,app_view_minimum
+};
+static IInspectable app_view3={&app_view3_methods.base};
+#undef APP_VIEW_BASE
+
+static void app_view_cleanup(void)
+{
+    release_typed_handlers(&consolidated_handlers);
+    WindowsDeleteString(app_view_title);
+    app_view_title=NULL;
+    app_view_min=(Size){0};
+}

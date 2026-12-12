@@ -145,7 +145,7 @@ function HostTest() {
         entry => /^Microsoft\.WindowsAppRuntime[._]/i.test(entry.fullName));
       // UWP XAML also needs WinTypes collection factories and immersive theme colors.
       const systemDlls = systemGraphics ? ["dxgi.dll", "dwrite.dll"] :
-        packageData?.packageFamilyName === "Microsoft.WindowsCalculator_8wekyb3d8bbwe" ? ["wintypes.dll", "uxtheme.dll", "dxgi.dll", "dwrite.dll"] : undefined;
+        packageData?.packageFamilyName === "Microsoft.WindowsCalculator_8wekyb3d8bbwe" ? ["wintypes.dll", "uxtheme.dll", "dxgi.dll", "dwrite.dll", "dcomp.dll"] : undefined;
       const dllSearch: ExecuteDllSearch = {
         useAppSdkDispatcher: !!dispatcher,
         filesystemFirst: wineGui ? wineGuiDlls : systemDlls,
@@ -153,7 +153,8 @@ function HostTest() {
           ? [
             ...(wineGui && wineGuiDllPath(name) ? [wineGuiDllPath(name)!] : []),
             ...(systemDlls?.includes(name.toLowerCase()) ? ["C:\\Windows\\System32\\" + name] : []),
-            ...(dispatcher && name.toLowerCase() === "coremessagingxp.dll" ? [dispatcher] : []),
+            ...(dispatcher && ["coremessagingxp.dll", "microsoft.internal.frameworkudk.dll"].includes(name.toLowerCase())
+              ? [dispatcher.replace(/coremessagingxp[.]dll$/i, name)] : []),
             ...packagePaths.map((directory) => directory.replace(/\\+$/, "") + "\\" + name),
           ] : [],
       };
