@@ -1,4 +1,4 @@
-static void check_warp_allocation(HMODULE win32u,UINT device,UINT unrelated_handle)
+static void check_warp_allocation(HMODULE win32u,UINT device,UINT unrelated_handle,UINT sharing_flags)
 {
     kmt_operation allocate=require(win32u,"NtGdiDdDDICreateAllocation");
     kmt_operation lock=require(win32u,"NtGdiDdDDILock");
@@ -58,9 +58,9 @@ static void check_warp_allocation(HMODULE win32u,UINT device,UINT unrelated_hand
     info.private_data=shared_description;
     request.runtime_data=runtime_data;
     request.runtime_size=sizeof(runtime_data);
-    request.flags=0x43; /* CreateResource | CreateShared | NtSecuritySharing */
+    request.flags=sharing_flags;
     if (allocate(&request) || !info.handle || !request.resource || info.handle==request.resource ||
-        request.share || request.flags!=0x4043) ExitProcess(107);
+        request.share || request.flags!=(sharing_flags|0x4000)) ExitProcess(107);
 
     locked.allocation=info.handle;
     locked.data=NULL;
@@ -168,7 +168,7 @@ static void check_warp_allocation(HMODULE win32u,UINT device,UINT unrelated_hand
 
     /* Reverse the release order. The last NT close now owns cleanup. */
     request.resource=info.handle=0;
-    request.flags=0x43;
+    request.flags=sharing_flags;
     if (allocate(&request) || share(1,&request.resource,NULL,GENERIC_ALL,&nt_handle)) ExitProcess(122);
     locked.allocation=info.handle;
     release.allocations=&info.handle;

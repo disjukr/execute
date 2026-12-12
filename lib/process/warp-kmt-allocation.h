@@ -38,7 +38,9 @@ static uint32_t create_warp_allocation(uint64_t address)
     if (!find_warp_kmt_handle(request.device,WARP_DEVICE)) return WARP_INVALID_HANDLE;
     /* CreateResource | CreateShared | NtSecuritySharing. NT sharing uses
      * a resource handle, never a legacy global share ID. */
-    const int shared=request.flags==0x43;
+    /* DComp also requests NonSecure | RestrictSharedAccess. Both forms
+     * remain process-local and require an explicit NT handle to reopen. */
+    const int shared=request.flags==0x43 || request.flags==0x57;
     if (request.resource || request.share || request.driver_data || request.driver_size ||
         request.count!=1 || (!shared && (request.runtime_data || request.runtime_size || request.flags)))
         return WARP_NOT_SUPPORTED;
