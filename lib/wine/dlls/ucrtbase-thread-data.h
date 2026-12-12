@@ -16,6 +16,7 @@ typedef struct {
     char *strerror_buffer;
     struct tm *time_buffer;
     int handler4_try_level;
+    int utf8_locale;
 } thread_data_t;
 
 thread_data_t *msvcrt_get_thread_data(void);

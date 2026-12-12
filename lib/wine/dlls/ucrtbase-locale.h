@@ -94,6 +94,14 @@ typedef struct {
     pthreadlocinfo locinfo;
 } *execute_crt_locale;
 
+static LONG global_utf8_locale;
+static BOOL using_utf8_locale(void)
+{
+    thread_data_t *data=msvcrt_get_thread_data();
+    return (data->locale_flags & LOCALE_THREAD) ? data->utf8_locale :
+        InterlockedCompareExchange(&global_utf8_locale,0,0);
+}
+
 static pthreadlocinfo get_locinfo(void)
 {
     static execute_crt_locinfo c_locale = {
@@ -102,7 +110,19 @@ static pthreadlocinfo get_locinfo(void)
         .mb_cur_max = 1,
         .lc_time_curr = &cloc_time_data,
     };
-    return &c_locale;
+    /* The bundled English time and decimal tables are also used for
+     * the guest's UTF-8 English locale. Keep its NLS identity separate. */
+    static WCHAR english[]=L"en-US";
+    static execute_crt_locinfo utf8_locale = {
+        .pctype = MSVCRT__ctype + 1,
+        .lconv = &cloc_lconv,
+        .lc_codepage = CP_UTF8,
+        .lc_collate_cp = CP_UTF8,
+        .mb_cur_max = 4,
+        .lc_name = {NULL,english,english,english,english,english},
+        .lc_time_curr = &cloc_time_data,
+    };
+    return using_utf8_locale() ? &utf8_locale : &c_locale;
 }
 
 static int _tolower_l(int c, execute_crt_locale locale)
@@ -135,7 +155,14 @@ char *CDECL setlocale(int category,const char *locale)
 {
     static char c_name[]="C";
     if (category<LC_MIN || category>LC_MAX) return NULL;
-    if (!locale || (locale[0]=='C' && !locale[1])) return c_name;
-    /* The compact locale only publishes Wine's initial C tables. */
-    return NULL;
+    static char utf8_name[]="en-US.UTF8";
+    if (!locale) return using_utf8_locale() ? utf8_name : c_name;
+    BOOL utf8=!(locale[0]=='C' && !locale[1]);
+    if (utf8 && *locale && _stricmp(locale,"en-US.UTF8") && _stricmp(locale,"en-US.UTF-8") &&
+        _stricmp(locale,".UTF8") && _stricmp(locale,".UTF-8")) return NULL;
+    if (category!=LC_ALL && utf8!=using_utf8_locale()) return NULL;
+    thread_data_t *data=msvcrt_get_thread_data();
+    if (data->locale_flags & LOCALE_THREAD) data->utf8_locale=utf8;
+    else InterlockedExchange(&global_utf8_locale,utf8);
+    return utf8 ? utf8_name : c_name;
 }

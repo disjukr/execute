@@ -352,6 +352,11 @@ void WINAPI start(void)
     CHECK(___mb_cur_max_func()==1 && !___lc_collate_cp_func() &&
          ___lc_locale_name_func() && !___lc_locale_name_func()[1] &&
          (__pctype_func()['A']&1),14);
+    CHECK(setlocale(0,"en-US.UTF8") && ___mb_cur_max_func()==4 &&
+          ___lc_collate_cp_func()==65001 && ___lc_locale_name_func()[1] &&
+          ___lc_locale_name_func()[1][0]=='e',201);
+    CHECK(!setlocale(0,"not-a-locale") && setlocale(0,NULL)[0]=='e',202);
+    CHECK(setlocale(0,"C") && ___mb_cur_max_func()==1 && !___lc_locale_name_func()[1],203);
     _unlock_locales();
     CHECK(btowc(-1)==0xffff && btowc(0xe9)==0xe9,15);
     char *end;
