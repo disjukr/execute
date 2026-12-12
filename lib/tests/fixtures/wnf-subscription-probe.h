@@ -41,6 +41,18 @@ static void check_wnf_subscriptions(void)
         subscribe(&registration,removal,stamp,unexpected_wnf_callback,NULL,NULL,0,0) ||
         !registration || unsubscribe(registration))
         ExitProcess(2117);
+    static const UINT64 adapters[]={0x41c61629a3bc8075ull,0x41c61629a3bc8875ull,0x41c61629a3bcb835ull,
+                                   0x41c61629a3bcc035ull,0x41c61629a3bc5835ull};
+    void *changes[ARRAYSIZE(adapters)]={0};
+    for (unsigned i=0;i<ARRAYSIZE(adapters);++i) {
+        stamp=MAXDWORD;
+        size=0;
+        if (query(&adapters[i],NULL,NULL,&stamp,NULL,&size) || stamp || size ||
+            subscribe(&changes[i],adapters[i],stamp,unexpected_wnf_callback,NULL,NULL,0,0) ||
+            !changes[i]) ExitProcess(2118);
+    }
+    for (unsigned i=0;i<ARRAYSIZE(adapters);++i)
+        if (unsubscribe_wait(changes[i])) ExitProcess(2119);
     if (subscribe(&first,dx,0,unexpected_wnf_callback,(void *)1,NULL,0,0) || !first ||
         subscribe(&second,dx,0,unexpected_wnf_callback,(void *)1,NULL,0,0) || !second || first==second)
         ExitProcess(2111);

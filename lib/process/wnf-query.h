@@ -16,6 +16,13 @@ static const struct guest_wnf_state *find_guest_wnf_state(uint64_t name)
         /* D3D11 watches for device removal. The guest software adapter has
          * no published removal event. */
         {UINT64_C(0x41c61629a3bc60b5),0,0,{0}},
+        /* IDXGIFactory7::RegisterAdaptersChangedEvent queries and then
+         * subscribes to these five states. The guest adapter set is fixed. */
+        {UINT64_C(0x41c61629a3bc8075),0,0,{0}},
+        {UINT64_C(0x41c61629a3bc8875),0,0,{0}},
+        {UINT64_C(0x41c61629a3bcb835),0,0,{0}},
+        {UINT64_C(0x41c61629a3bcc035),0,0,{0}},
+        {UINT64_C(0x41c61629a3bc5835),0,0,{0}},
     };
     for (unsigned i=0;i<sizeof(states)/sizeof(*states);++i)
         if (states[i].name==name) return &states[i];
