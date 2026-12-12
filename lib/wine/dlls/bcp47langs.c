@@ -176,6 +176,66 @@ HRESULT WINAPI Bcp47IsWellFormed(HSTRING tag,BOOL *out)
     return S_OK;
 }
 
+/* Canonical subtag casing and singleton order. Keep the entire private-use
+ * suffix together, regardless of the length of its components. */
+static HRESULT normalized_tag(HSTRING tag,BOOL language_only,HSTRING *out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    UINT32 length;
+    const WCHAR *s=WindowsGetStringRawBuffer(tag,&length),*script=NULL;
+    if (!tag_parts(s,length,&script)) return E_INVALIDARG;
+    WCHAR *text=HeapAlloc(GetProcessHeap(),0,(SIZE_T)length*sizeof(WCHAR));
+    if (!text) return E_OUTOFMEMORY;
+    UINT32 used=0;
+    struct { UINT32 start,end; } extensions[37];
+    ULONGLONG present=0;
+    for (UINT32 i=0;i<length;) {
+        UINT32 first=i;
+        while (i<length && s[i]!='-') ++i;
+        if (i-first==1) {
+            if (language_only) break;
+            WCHAR key=language_lower(s[first]);
+            unsigned slot=key=='x' ? 36 : key<='9' ? key-'0' : key-'a'+10;
+            if (key=='x') i=length;
+            while (i<length && !(i+2<length && s[i+2]=='-')) {
+                ++i;
+                while (i<length && s[i]!='-') ++i;
+            }
+            present|=1ull<<slot;
+            extensions[slot].start=first;
+            extensions[slot].end=i;
+        } else {
+            if (used) text[used++]='-';
+            for (UINT32 j=first;j<i;++j) {
+                WCHAR c=language_lower(s[j]);
+                if ((first && i-first==2) || (s+j==script)) c-='a'-'A';
+                text[used++]=c;
+            }
+            if (language_only) break;
+        }
+        if (i<length) ++i;
+    }
+    for (unsigned k=0;k<ARRAYSIZE(extensions);++k) {
+        if (!(present & (1ull<<k))) continue;
+        if (used) text[used++]='-';
+        for (UINT32 j=extensions[k].start;j<extensions[k].end;++j) text[used++]=language_lower(s[j]);
+    }
+    HRESULT hr=WindowsCreateString(text,used,out);
+    HeapFree(GetProcessHeap(),0,text);
+    return hr;
+}
+
+HRESULT WINAPI Bcp47Normalize(HSTRING tag,HSTRING *out)
+{
+    return normalized_tag(tag,FALSE,out);
+}
+
+HRESULT WINAPI Bcp47GetIsoLanguageCode(HSTRING tag,HSTRING *out)
+{
+    return normalized_tag(tag,TRUE,out);
+}
+
 HRESULT WINAPI Bcp47GetExtensionSubstring(HSTRING tag,WCHAR key,HSTRING *out)
 {
     if (!out) return E_POINTER;

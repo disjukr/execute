@@ -7,6 +7,8 @@
 #include <urlmon.h>
 
 __declspec(dllimport) HRESULT WINAPI Bcp47GetExtensionSubstring(HSTRING,WCHAR,HSTRING *);
+__declspec(dllimport) HRESULT WINAPI Bcp47Normalize(HSTRING,HSTRING *);
+__declspec(dllimport) HRESULT WINAPI Bcp47GetIsoLanguageCode(HSTRING,HSTRING *);
 __declspec(dllimport) HRESULT WINAPI Bcp47IsWellFormed(HSTRING,BOOL *);
 __declspec(dllimport) HRESULT WINAPI Bcp47GetIsoScriptCode(HSTRING,HSTRING *);
 
@@ -55,6 +57,15 @@ static void check_language_tags(void)
     text=WindowsGetStringRawBuffer(script,&length);
     if (length!=7) ExitProcess(84);
     for (UINT32 i=0;i<length;++i) if (text[i]!=L"nu-kore"[i]) ExitProcess(84);
+    WindowsDeleteString(script);
+    if (Bcp47Normalize(tag,&script)!=S_OK) ExitProcess(87);
+    text=WindowsGetStringRawBuffer(script,&length);
+    if (length!=ARRAYSIZE(extended)-1) ExitProcess(87);
+    for (UINT32 i=0;i<length;++i) if (text[i]!=L"ko-KR-u-nu-kore-x-a-b"[i]) ExitProcess(87);
+    WindowsDeleteString(script);
+    if (Bcp47GetIsoLanguageCode(tag,&script)!=S_OK) ExitProcess(88);
+    text=WindowsGetStringRawBuffer(script,&length);
+    if (length!=2 || text[0]!='k' || text[1]!='o') ExitProcess(88);
     WindowsDeleteString(script);
     if (Bcp47GetExtensionSubstring(tag,'x',&script)!=S_OK) ExitProcess(85);
     text=WindowsGetStringRawBuffer(script,&length);

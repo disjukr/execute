@@ -6,5 +6,7 @@ GetApplicationLanguages @34
 GetFontFallbackLanguageList @40
 GetUserLanguages @51
 LanguageListAsMuiForm @56
+Bcp47GetIsoLanguageCode @15
 Bcp47GetIsoScriptCode @16
+Bcp47Normalize @24
 Bcp47IsWellFormed @23
