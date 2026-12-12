@@ -3,8 +3,10 @@
 #include <share.h>
 #include <stdarg.h>
 #include <wchar.h>
+#include <wctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdlib.h>
 #define CHECK(value,code) do { if (!(value)) ExitProcess(code); } while (0)
 extern int __cdecl _get_stream_buffer_pointers(FILE *,char ***,char ***,int **);
 __declspec(dllimport) int __cdecl _o__wrename(const WCHAR *,const WCHAR *);
@@ -12,6 +14,41 @@ __declspec(dllimport) int __cdecl _o__wrmdir(const WCHAR *);
 __declspec(dllimport) int __cdecl _o__fileno(FILE *);
 __declspec(dllimport) intptr_t __cdecl _o__get_osfhandle(int);
 __declspec(dllimport) int __cdecl _o__setmode(int,int);
+__declspec(dllimport) int __cdecl _o__isctype(int,int);
+__declspec(dllimport) int __cdecl _o__resetstkoflw(void);
+__declspec(dllimport) int __cdecl _o__wfopen_s(FILE **,const WCHAR *,const WCHAR *);
+__declspec(dllimport) int __cdecl _o_iswupper(wint_t);
+__declspec(dllimport) int __cdecl _o_wmemmove_s(wchar_t *,size_t,const wchar_t *,size_t);
+
+static unsigned invalid_parameters;
+static void __cdecl invalid_parameter(const WCHAR *expression,const WCHAR *function,
+                                     const WCHAR *file,unsigned line,uintptr_t reserved)
+{
+    ++invalid_parameters;
+}
+
+static void check_spell_exports(void)
+{
+    CHECK(wctype("upper")==_UPPER && wctype("digit")==_DIGIT && !wctype("bogus") &&
+          _o__isctype('F',_HEX)==_HEX && !_o__isctype('g',_HEX) &&
+          _o_iswupper(L'A') && _o_iswupper(L'\x03a9') && !_o_iswupper(L'\x03c9') &&
+          !_o_iswupper(WEOF),50);
+    WCHAR text[]=L"abcd";
+    CHECK(!_o_wmemmove_s(text+1,4,text,3) && text[1]==L'a' && text[2]==L'b' &&
+          text[3]==L'c' && !text[4] && !_o_wmemmove_s(NULL,0,NULL,0),51);
+    _invalid_parameter_handler previous=_set_invalid_parameter_handler(invalid_parameter);
+    CHECK(_o_wmemmove_s(text,1,text+1,2)==ERANGE && *_errno()==ERANGE &&
+          invalid_parameters==1 && text[0]==L'a' && text[3]==L'c',52);
+    _set_invalid_parameter_handler(previous);
+    SetLastError(0);
+    /* The guest VM currently rejects guard page protection. */
+    CHECK(!_o__resetstkoflw() && GetLastError()==ERROR_NOT_SUPPORTED,53);
+    FILE *wide=NULL;
+    CHECK(!_o__wfopen_s(&wide,L"C:\\Fixture\\data.bin",L"rb") &&
+          wide && fgetc(wide)=='a' && !fclose(wide),54);
+    wide=(FILE *)1;
+    CHECK(_o__wfopen_s(&wide,L"C:\\Fixture\\missing.bin",L"rb")==ENOENT && !wide,55);
+}
 static int emit(FILE *file,const char *format,...)
 {
     va_list args;
@@ -104,6 +141,7 @@ void WINAPI start(void)
     stream=_fsopen("C:\\Fixture\\data.bin","rb",_SH_DENYNO);
     char copied[6]={0};
     CHECK(stream && fread(copied,1,5,stream)==5 && copied[4]=='2' && !fclose(stream),20);
+    check_spell_exports();
     CHECK(!_fsopen("C:\\Fixture\\data.bin","rt",_SH_DENYNO),21);
     HANDLE raw=CreateFileW(L"C:\\Fixture\\data.bin",GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
     CHECK(raw!=INVALID_HANDLE_VALUE && SetStdHandle(STD_INPUT_HANDLE,raw),22);

@@ -650,6 +650,13 @@ compact_file *CDECL _fsopen(const char *filename,const char *mode,int share)
     return _wfsopen(path,wide_mode,share);
 }
 
+int CDECL _wfopen_s(compact_file **out,const WCHAR *filename,const WCHAR *mode)
+{
+    if (!MSVCRT_CHECK_PMT(out && filename && mode)) return EINVAL;
+    *out=_wfsopen(filename,mode,_SH_DENYNO);
+    return *out ? 0 : *_errno();
+}
+
 int CDECL fclose(compact_file *file)
 {
     if (!MSVCRT_CHECK_PMT(file)) return CRT_EOF;

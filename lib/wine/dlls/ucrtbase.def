@@ -570,3 +570,9 @@ cosh @1483
 _copysign=copysign @1484
 tanh @1485
 qsort_s @1486
+wctype @1487
+_o__isctype=_isctype @1488
+_o__resetstkoflw=_resetstkoflw @1489
+_o__wfopen_s=_wfopen_s @1490
+_o_iswupper=iswupper @1491
+_o_wmemmove_s=wmemmove_s @1492
