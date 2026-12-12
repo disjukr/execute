@@ -83,6 +83,14 @@ static void check_user32_message_queue(void)
         touchpad_capable(FALSE) || GetLastError()!=ERROR_INVALID_PARAMETER ||
         touchpad_capable(TRUE) || GetLastError()!=ERROR_CALL_NOT_IMPLEMENTED)
         ExitProcess(77);
+#ifdef _WIN64
+    /* AMD64 callers pass the final two arguments as DWORDs in stack slots. */
+    HWND delegate_tid=(HWND)(UINT_PTR)GetCurrentThreadId();
+    if (!delegate(delegate_tid,(void *)DefWindowProcW,queue_probe_window,NULL,
+                  (void *)(UINT_PTR)(0x100000000ull|QS_POINTER),(void *)0x100000000ull) ||
+        delegate(delegate_tid,(void *)DefWindowProcW,queue_probe_window,NULL,(void *)QS_KEY,NULL))
+        ExitProcess(177);
+#endif
     if (!SendMessageCallbackW(queue_probe_window,WM_APP,601,99,queue_probe_reply,0x12345678) ||
         queue_callback_count!=1 || SendMessageCallbackW(queue_probe_window,WM_SETTEXT,0,(LPARAM)L"ignored",queue_probe_reply,0) ||
         GetLastError()!=ERROR_MESSAGE_SYNC_ONLY) ExitProcess(68);

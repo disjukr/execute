@@ -1953,11 +1953,20 @@ BOOL WINAPI ChangeWindowMessageFilter(UINT message,DWORD action)
     return FALSE;
 }
 
-/* These private entry points are required by the AMD64 input framework.
- * The browser broker delivers mouse and keyboard input directly to HWND
- * queues and does not provide delegated input or precision touchpads. */
+#ifdef _WIN64
+UINT_PTR WINAPI wine_delegate_input(void *,void *,void *,void *,void *,void *);
+#endif
+/* InputStateManager registers a thread and a callback for QS_POINTER.
+ * Use Wine's registration stub only for this class of packets, which the
+ * browser does not produce. Mouse and keyboard still use the HWND queues. */
 UINT_PTR WINAPI DelegateInput(HWND window,void *arg2,void *arg3,void *arg4,void *arg5,void *arg6)
 {
+#ifdef _WIN64
+    if (window && (UINT_PTR)window<=UINT32_MAX && arg2 && arg3 &&
+        (DWORD)(UINT_PTR)arg5==QS_POINTER && !(DWORD)(UINT_PTR)arg6 &&
+        GetThreadDesktop((DWORD)(UINT_PTR)window))
+        return wine_delegate_input(window,arg2,arg3,arg4,arg5,arg6);
+#endif
     if (IsWindow(window)) SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
     else SetLastError(ERROR_INVALID_WINDOW_HANDLE);
     return 0;
