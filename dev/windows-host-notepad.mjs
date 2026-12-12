@@ -80,6 +80,24 @@ export async function checkNotepad(path, { call, evaluate, url, poll }) {
   console.log("Notepad editor accepted input", { path, text, before, after });
 }
 
+// The first client frames can be black and white horizontal bands, followed
+// by an empty rounded panel. Wait for several rows with glyph-like detail
+// before sending input. The typing and deletion checks remain independent.
+export function hasPackagedContent(pixels, width) {
+  if (!Number.isInteger(width) || width <= 0 || pixels.length % width) return false;
+  let detailed = 0;
+  for (let row = 0; row < pixels.length; row += width) {
+    let edges = 0;
+    for (let x = 1; x < width; ++x) {
+      if (Math.abs(pixels[row + x] - pixels[row + x - 1]) >= 45 && ++edges === 6) {
+        if (++detailed === 4) return true;
+        break;
+      }
+    }
+  }
+  return false;
+}
+
 async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
   const artifacts = process.env.EXECUTE_TEST_NOTEPAD_SCREENSHOTS;
   if (artifacts) await mkdir(artifacts, {recursive: true});
@@ -164,8 +182,7 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
   try {
     await poll("packaged Notepad client paints its content", async () => {
       waiting = await snapshot();
-      const background = waiting.pixels.at(-1);
-      return waiting.pixels.some(value => Math.abs(value - background) >= 45);
+      return hasPackagedContent(waiting.pixels, clip.width);
     });
   } finally {
     if (waiting) await save("client", waiting);
