@@ -72,6 +72,9 @@ struct threadpool_object {
             CONDITION_VARIABLE ack;
             BOOL *cancel_result;
             BOOL dispatcher_running;
+            WAITORTIMERCALLBACK legacy_callback;
+            HANDLE legacy_object,legacy_completion;
+            DWORD legacy_timeout,legacy_flags;
         } wait;
     } u;
 };
@@ -132,7 +135,8 @@ static void release_timer(struct threadpool_object *timer)
         release_group(timer->group);
     }
     if (timer->pool) release_pool(timer->pool);
-    HANDLE completion=timer->type==TP_OBJECT_TYPE_TIMER ? timer->u.timer.legacy_completion : NULL;
+    HANDLE completion=timer->type==TP_OBJECT_TYPE_TIMER ? timer->u.timer.legacy_completion :
+                      timer->type==TP_OBJECT_TYPE_WAIT ? timer->u.wait.legacy_completion : NULL;
     timer_heap_free(timer_process_heap(),0,timer);
     if (completion) SetEvent(completion);
 }
@@ -780,4 +784,72 @@ void WINAPI WaitForThreadpoolWaitCallbacks(PTP_WAIT handle,BOOL cancel_pending)
 void WINAPI CloseThreadpoolWait(PTP_WAIT handle)
 {
     close_threadpool_object((struct threadpool_object *)handle);
+}
+
+/* RegisterWaitForSingleObject uses the same pair-wait dispatcher as TP_WAIT.
+ * The pool owns a reference until the callback returns, even if it unregisters
+ * itself. Serialize repeated notifications for a permanently signaled object. */
+static struct list legacy_waits=LIST_INIT(legacy_waits);
+
+static void arm_legacy_wait(struct threadpool_object *wait)
+{
+    LARGE_INTEGER deadline={.QuadPart=-(LONGLONG)wait->u.wait.legacy_timeout*10000};
+    SetThreadpoolWait((PTP_WAIT)wait,wait->u.wait.legacy_object,
+                      wait->u.wait.legacy_timeout==INFINITE ? NULL : (FILETIME *)&deadline);
+}
+
+static void CALLBACK run_legacy_wait(PTP_CALLBACK_INSTANCE instance,void *data,PTP_WAIT handle,TP_WAIT_RESULT result)
+{
+    struct threadpool_object *wait=(struct threadpool_object *)handle;
+    wait->u.wait.legacy_callback(data,result==WAIT_TIMEOUT);
+    if (!(wait->u.wait.legacy_flags&WT_EXECUTEONLYONCE)) arm_legacy_wait(wait);
+}
+
+BOOL WINAPI RegisterWaitForSingleObject(HANDLE *out,HANDLE object,WAITORTIMERCALLBACK callback,
+                                       void *data,DWORD timeout,DWORD flags)
+{
+    if (!out || !object || !callback) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    if (flags&~(WT_EXECUTEONLYONCE|WT_EXECUTELONGFUNCTION|WT_EXECUTEINWAITTHREAD)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    PTP_WAIT handle=CreateThreadpoolWait(run_legacy_wait,data,NULL);
+    if (!handle) return FALSE;
+    struct threadpool_object *wait=(struct threadpool_object *)handle;
+    wait->u.wait.legacy_callback=callback;
+    wait->u.wait.legacy_object=object;
+    wait->u.wait.legacy_timeout=timeout;
+    wait->u.wait.legacy_flags=flags;
+    timer_lock();
+    list_add_tail(&legacy_waits,&wait->live_entry);
+    *out=(HANDLE)wait;
+    timer_unlock();
+    arm_legacy_wait(wait);
+    return TRUE;
+}
+
+BOOL WINAPI UnregisterWaitEx(HANDLE handle,HANDLE completion)
+{
+    struct threadpool_object *candidate,*wait=NULL;
+    timer_lock();
+    LIST_FOR_EACH_ENTRY(candidate,&legacy_waits,struct threadpool_object,live_entry)
+        if ((HANDLE)candidate==handle) { wait=candidate; break; }
+    if (!wait) { timer_unlock(); SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+    list_remove(&wait->live_entry);
+    prepare_threadpool_shutdown(wait);
+    BOOL pending=wait->pending || wait->running;
+    if (completion==INVALID_HANDLE_VALUE) {
+        while (wait->pending || wait->running || wait->u.wait.dispatcher_running)
+            RtlSleepConditionVariableSRW(&wait->finished,&timerqueue.lock,NULL,0);
+        pending=FALSE;
+    } else wait->u.wait.legacy_completion=completion;
+    release_timer(wait);
+    timer_unlock();
+    if (pending) SetLastError(ERROR_IO_PENDING);
+    return !pending;
+}
+
+BOOL WINAPI UnregisterWait(HANDLE handle)
+{
+    return UnregisterWaitEx(handle,NULL);
 }

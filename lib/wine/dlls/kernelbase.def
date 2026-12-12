@@ -598,3 +598,6 @@ AddVectoredExceptionHandler @664
 RemoveVectoredExceptionHandler @665
 IsValidLocaleName @666
 VirtualAllocFromApp @667
+RegisterWaitForSingleObject @668
+UnregisterWait @669
+UnregisterWaitEx @670

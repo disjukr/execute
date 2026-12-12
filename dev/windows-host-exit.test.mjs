@@ -39,11 +39,13 @@ try {
     const stem = spelling ? "spelling" : "native-runtime";
     const build = args => execFileSync(zig, args, {cwd:scratch, stdio:"inherit", windowsHide:true});
     const libraries = [
-      ["kernel32",["ExitProcess"]],
+      ["kernel32",["ExitProcess",...(nativeRuntime ? ["CreateEventW","SetEvent","WaitForSingleObject",
+        "RegisterWaitForSingleObject","UnregisterWaitEx"] : [])]],
       ...(spelling ? [["combase",["CoInitializeEx","CoCreateInstance","CoGetApartmentType","CoUninitialize","CoTaskMemFree"]]] : [
         ["kernelbase", ["GetLogicalProcessorInformation","GetLastError","CreateMemoryResourceNotification","CloseHandle",
           "AddVectoredExceptionHandler","RaiseException","RemoveVectoredExceptionHandler"]],
         ["bcrypt", ["BCryptGenRandom","BCryptGetProperty"]],
+        ["combase", ["RoInitialize","RoUninitialize","RoGetApartmentIdentifier","CoCreateInstance"]],
       ]),
     ];
     for (const [dll,names] of libraries) {

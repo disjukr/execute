@@ -513,7 +513,10 @@
     ["UnlockFile","kernelbase.UnlockFile"],
     ["CreateTimerQueueTimer","kernelbase.CreateTimerQueueTimer"],
     ["DeleteTimerQueueTimer","kernelbase.DeleteTimerQueueTimer"],
-    ["QueryThreadCycleTime","kernelbase.QueryThreadCycleTime"]
+    ["QueryThreadCycleTime","kernelbase.QueryThreadCycleTime"],
+    ["RegisterWaitForSingleObject","kernelbase.RegisterWaitForSingleObject"],
+    ["UnregisterWait","kernelbase.UnregisterWait"],
+    ["UnregisterWaitEx","kernelbase.UnregisterWaitEx"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

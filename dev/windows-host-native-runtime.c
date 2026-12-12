@@ -1,4 +1,6 @@
+#define COBJMACROS
 #include <windows.h>
+#include <roapi.h>
 #include <bcrypt.h>
 
 /* The native framework queries topology before starting the managed app. */
@@ -7,6 +9,11 @@ static LONG WINAPI handler(EXCEPTION_POINTERS *p) {
     if(p->ExceptionRecord->ExceptionCode!=0xe0000001) return EXCEPTION_CONTINUE_SEARCH;
     ++hits;
     return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static void CALLBACK signal_wait(void *context, BOOLEAN timed_out)
+{
+    if (!timed_out) SetEvent((HANDLE)context);
 }
 
 void start(void) {
@@ -22,5 +29,25 @@ void start(void) {
     if (BCryptGenRandom(NULL,data,sizeof(data),BCRYPT_USE_SYSTEM_PREFERRED_RNG)) ExitProcess(5);
     ULONG len=0,size=0;
     if (BCryptGetProperty(BCRYPT_SHA256_ALG_HANDLE,BCRYPT_HASH_LENGTH,(PUCHAR)&len,4,&size,0)||size!=4||len!=32) ExitProcess(6);
+    HANDLE ready=CreateEventW(NULL,FALSE,FALSE,NULL);
+    HANDLE done=CreateEventW(NULL,FALSE,FALSE,NULL);
+    HANDLE wait=NULL;
+    if (!ready || !done || !RegisterWaitForSingleObject(&wait,ready,signal_wait,done,
+                                                        INFINITE,WT_EXECUTEONLYONCE)) ExitProcess(7);
+    if (!SetEvent(ready) || WaitForSingleObject(done,5000)!=WAIT_OBJECT_0) ExitProcess(8);
+    if (!UnregisterWaitEx(wait,INVALID_HANDLE_VALUE)) ExitProcess(9);
+    CloseHandle(ready);
+    CloseHandle(done);
+    if (FAILED(RoInitialize(RO_INIT_SINGLETHREADED))) ExitProcess(10);
+    UINT64 id=0,other=0;
+    if (FAILED(RoGetApartmentIdentifier(&id)) || !id ||
+        FAILED(RoGetApartmentIdentifier(&other)) || id!=other) ExitProcess(11);
+    const CLSID table={0x323,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+    const IID iid={0x146,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+    IGlobalInterfaceTable *git=NULL;
+    if (FAILED(CoCreateInstance(&table,NULL,CLSCTX_INPROC_SERVER,&iid,(void **)&git)) || !git)
+        ExitProcess(12);
+    IGlobalInterfaceTable_Release(git);
+    RoUninitialize();
     ExitProcess(0);
 }
