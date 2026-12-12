@@ -403,6 +403,11 @@ static void check_memory_stream(void)
         FAILED(((result_fn *)writer->lpVtbl)[29](writer,&operation)) ||
         FAILED(((result_fn *)operation->lpVtbl)[8](operation,&written)) || written!=160) ExitProcess(99);
     IUnknown_Release(operation);
+    BYTE flushed[4]={0,2,3,4};
+    if (FAILED(((result_fn *)writer->lpVtbl)[30](writer,&operation)) ||
+        FAILED(((result_fn *)operation->lpVtbl)[8](operation,flushed)) ||
+        !flushed[0] || flushed[1]!=2 || flushed[2]!=3 || flushed[3]!=4) ExitProcess(103);
+    IUnknown_Release(operation);
     if (FAILED(((seek_fn *)stream->lpVtbl)[11](stream,0)) ||
         FAILED(((read_fn *)input->lpVtbl)[6](input,buffer,200,0,&operation)) ||
         FAILED(((result_fn *)operation->lpVtbl)[10](operation,&copy)) || copy!=buffer ||

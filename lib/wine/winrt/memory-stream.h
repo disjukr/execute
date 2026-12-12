@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
  * Run Wine's in-memory callbacks synchronously. The returned operation is
  * already complete, including when the callback produced an error. */
+static const IID flush_iid={0xcdb5efb3,0x5788,0x509d,{0x9b,0xe1,0x71,0xcc,0xb8,0xa3,0x36,0x2a}};
 static const IID stream_read_iid={0xd26b2819,0x897f,0x5c7d,{0x84,0xd6,0x56,0xd7,0x96,0x56,0x14,0x31}};
 static const IID stream_write_iid={0xeccb574a,0xc684,0x5572,{0xa6,0x79,0x6b,0x08,0x42,0xcf,0xb5,0x7f}};
 static const IID IID_IBufferByteAccess={0x905a0fef,0xbc53,0x11df,{0x8c,0x49,0,0x1e,0x4f,0xc6,0x86,0xda}};
@@ -30,7 +31,8 @@ static HRESULT WINAPI stream_results(IInspectable *self,void *out)
     if (!out) return E_POINTER;
     if (op->result_type==&stream_read_iid) return completed_get_results(self,out);
     if (completed_async_state(op)&COMPLETED_CLOSED) return E_ILLEGAL_METHOD_CALL;
-    *(UINT32 *)out=op->count;
+    if (op->result_type==&flush_iid) *(BOOLEAN *)out=SUCCEEDED(op->error);
+    else *(UINT32 *)out=op->count;
     return op->error;
 }
 
@@ -101,3 +103,27 @@ static HRESULT stream_operation(IUnknown *invoker,IUnknown *params,stream_callba
 #define realloc(p,n) ((p) ? HeapReAlloc(GetProcessHeap(),0,p,n) : string_alloc(n))
 #define memset variant_zero
 #define memcpy string_copy
+/* The guest memory stream completes writes before returning. Adapt the
+ * inner progress operation to the writer's IAsyncOperation<UInt32>. */
+static const IID store_iid={0xef60385f,0xbe78,0x584b,{0xaa,0xef,0x78,0x29,0xad,0xa2,0xb0,0xde}};
+static const struct {
+    IInspectableVtbl base;
+    HRESULT (WINAPI *put_Completed)(IInspectable *,struct completed_handler *);
+    HRESULT (WINAPI *get_Completed)(IInspectable *,struct completed_handler **);
+    HRESULT (WINAPI *GetResults)(IInspectable *,void *);
+} store_vtable={
+    {completed_operation_query,completed_operation_add,completed_operation_release,
+     completed_async_iids,completed_async_class,completed_trust},
+    completed_put_completed,completed_get_completed,stream_results
+};
+
+/* Stream writes have already reached the in-memory backing store. */
+static HRESULT stream_flush(IInspectable **out)
+{
+    HRESULT hr=completed_async_create(S_OK,NULL,out);
+    if (FAILED(hr)) return hr;
+    struct completed_operation *op=(struct completed_operation *)*out;
+    op->operation.lpVtbl=&store_vtable.base;
+    op->result_type=&flush_iid;
+    return S_OK;
+}
