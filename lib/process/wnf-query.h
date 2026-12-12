@@ -10,6 +10,9 @@ static const struct guest_wnf_state *find_guest_wnf_state(uint64_t name)
         /* WNF_DWM_COMPOSITIONCAPABILITIES. No hardware capability updates
          * are published for the guest software compositor. */
         {UINT64_C(0x418b1929a3bc2835),0,0,{0}},
+        /* WNF_IMSN_TRANSPARENCYPOLICY. The guest shell has no published
+         * transparency override. Let XAML use its default policy. */
+        {UINT64_C(0x0f950324a3bc4035),0,0,{0}},
         /* Saver mode bit 1 is clear on the guest desktop. */
         {UINT64_C(0x41c6013da3bc2075),1,8,{1,UINT32_MAX}},
         {UINT64_C(0x41c61629a3bd0075),0,0,{0}},
