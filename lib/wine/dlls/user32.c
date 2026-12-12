@@ -2834,3 +2834,9 @@ static DWORD NtUserGetLastInputTime(void)
 #undef NtUserMsgWaitForMultipleObjectsEx
 #undef NtUserGetThreadState
 #endif
+
+/* Guest HWNDs use desktop coordinates, with no OneCore visual transform. */
+BOOL WINAPI IsOneCoreTransformMode(void)
+{
+    return FALSE;
+}
