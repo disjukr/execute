@@ -2899,6 +2899,7 @@ BOOL WINAPI SetClassScope(LPCWSTR name,HINSTANCE instance,DWORD scope)
     return FALSE;
 }
 
+#ifdef _WIN64
 /* The guest surface applies resize geometry synchronously. Track the
  * CoreWindow layout notification opt-in independently for each window. */
 static const WCHAR resize_sync[]=L"Execute.ResizeLayoutSynchronization";
@@ -2932,3 +2933,4 @@ BOOL WINAPI RegisterTouchHitTestingWindow(HWND hwnd,ULONG value)
     RemovePropW(hwnd,name);
     return TRUE;
 }
+#endif
