@@ -78,11 +78,34 @@ static HRESULT WINAPI core_application_properties(IInspectable *self,IInspectabl
 {
     return settings_get_interface(core_property_set,out);
 }
+#include "framework-view.h"
+static struct list suspend_handlers=LIST_INIT(suspend_handlers);
+static HRESULT WINAPI suspend_register(IInspectable *self,IUnknown *handler,struct lifetime_token *token)
+{
+    if (!handler || !token) return E_INVALIDARG;
+    return typed_event_handlers_append(&suspend_handlers,handler,token);
+}
+static HRESULT WINAPI suspend_revoke(IInspectable *self,struct lifetime_token token)
+{
+    return typed_event_handlers_remove(&suspend_handlers,&token);
+}
+static struct list resume_handlers=LIST_INIT(resume_handlers);
+static HRESULT WINAPI resume_register(IInspectable *self,IUnknown *handler,struct lifetime_token *token)
+{
+    if (!handler || !token) return E_INVALIDARG;
+    return typed_event_handlers_append(&resume_handlers,handler,token);
+}
+static HRESULT WINAPI resume_revoke(IInspectable *self,struct lifetime_token token)
+{
+    return typed_event_handlers_remove(&resume_handlers,&token);
+}
+
 static HRESULT WINAPI core_application_view(IInspectable *self,IInspectable **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
-    return E_NOTIMPL;
+    if ((DWORD)InterlockedCompareExchange(&view_owner,0,0)!=GetCurrentThreadId()) return E_NOTIMPL;
+    return view_query(&main_view,&main_view_iid,(void **)out);
 }
 
 /* ICoreApplication and IStaticLifetime share the Wine activation factory.
@@ -90,13 +113,17 @@ static HRESULT WINAPI core_application_view(IInspectable *self,IInspectable **ou
 static const struct {
     IInspectableVtbl base;
     HRESULT (WINAPI *get_id)(IInspectable *,HSTRING *);
-    HRESULT (WINAPI *events[4])(IInspectable *);
+    HRESULT (WINAPI *add_suspend)(IInspectable *,IUnknown *,struct lifetime_token *);
+    HRESULT (WINAPI *remove_suspend)(IInspectable *,struct lifetime_token);
+    HRESULT (WINAPI *add_resume)(IInspectable *,IUnknown *,struct lifetime_token *);
+    HRESULT (WINAPI *remove_resume)(IInspectable *,struct lifetime_token);
     HRESULT (WINAPI *get_properties)(IInspectable *,IInspectable **);
     HRESULT (WINAPI *get_current_view)(IInspectable *,IInspectable **);
-    HRESULT (WINAPI *run[2])(IInspectable *);
+    HRESULT (WINAPI *run)(IInspectable *,struct framework_source *);
+    HRESULT (WINAPI *run_with_factories)(IInspectable *);
 } core_application_methods={
     {lifetime_query,lifetime_add,lifetime_release,lifetime_iids,lifetime_name,settings_trust},
-    core_application_id,{lifetime_reserved,lifetime_reserved,lifetime_reserved,lifetime_reserved},
-    core_application_properties,core_application_view,{lifetime_reserved,lifetime_reserved}
+    core_application_id,suspend_register,suspend_revoke,resume_register,resume_revoke,
+    core_application_properties,core_application_view,core_run,lifetime_reserved
 };
 static IInspectable core_application={&core_application_methods.base};

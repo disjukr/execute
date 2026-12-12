@@ -525,7 +525,7 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
         return IActivationFactory_QueryInterface(uisettings_factory,iid,out);
     if (runtime_name_is(classid,contrast_name))
         return IActivationFactory_QueryInterface(accessibilitysettings_factory,iid,out);
-    if (runtime_name_is(classid,core_app_name) && !GetModuleHandleW(L"Windows.UI.Xaml.dll"))
+    if (runtime_name_is(classid,core_app_name))
         return IActivationFactory_QueryInterface(&core_app_factory.IActivationFactory_iface,iid,out);
 #endif
     const WCHAR *resolved;
@@ -539,15 +539,16 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG
     /* System resource classes are platform registrations, separate from
      * the manifest classes in the package dependency graph. */
-    if (snapshot && (runtime_name_is(classid,L"Windows.Foundation.Collections.PropertySet") ||
+    if (snapshot && (runtime_name_is(classid,L"Windows.Foundation.Collections.Detail.Vector") ||
+                     runtime_name_is(classid,L"Windows.Foundation.Collections.Detail.MarshalByValueValueSet") ||
+                     runtime_name_is(classid,L"Windows.Foundation.Collections.PropertySet") ||
                      runtime_name_is(classid,L"Windows.Foundation.Collections.ValueSet") ||
                      runtime_name_is(classid,L"Windows.Foundation.Collections.StringMap"))) {
         resolved=L"C:\\Windows\\System32\\WinTypes.dll";
-    } else if (snapshot && runtime_name_is(classid,core_app_name)) {
-        resolved=L"C:\\Windows\\System32\\twinapi.appcore.dll";
     } else if (snapshot && runtime_name_is(classid,L"Windows.System.MemoryManager")) {
         resolved=L"C:\\Windows\\System32\\rmclient.dll";
     } else if (snapshot && (runtime_name_is(classid,L"Windows.UI.Xaml.Application") ||
+                            runtime_name_is(classid,L"Windows.UI.Xaml.FrameworkView") ||
                             runtime_name_is(classid,L"Windows.UI.Xaml.FrameworkViewSource"))) {
         resolved=L"C:\\Windows\\System32\\Windows.UI.Xaml.dll";
     } else if (runtime_name_is(classid,L"Windows.Foundation.Uri")) {
