@@ -30,5 +30,16 @@ void WINAPI start(void)
     HMENU first=loaded ? GetSubMenu(loaded,0) : NULL;
     CHECK(first && GetMenuItemID(first,0)==1,18);
     CHECK(LoadAcceleratorsW(NULL,L"GLOBALACC") && LoadAcceleratorsW(NULL,L"MAINACC"),19);
+
+    HMODULE first_dll=LoadLibraryW(L"C:\\MUI\\first\\first.dll");
+    HMODULE second_dll=LoadLibraryW(L"C:\\MUI\\second\\second.dll");
+    CHECK(first_dll && second_dll && first_dll!=second_dll,20);
+    HRSRC first_resource=FindResourceExW(first_dll,RT_STRING,MAKEINTRESOURCEW(1),0x0409);
+    HRSRC second_resource=FindResourceExW(second_dll,RT_STRING,MAKEINTRESOURCEW(1),0x0409);
+    CHECK(first_resource && second_resource && first_resource!=second_resource,21);
+    CHECK(SizeofResource(first_dll,first_resource) && SizeofResource(second_dll,second_resource),22);
+    CHECK(LoadStringW(second_dll,4,text,ARRAYSIZE(text))==6 && text[0]==L'S' && text[5]==L'd',23);
+    CHECK(LoadStringW(first_dll,4,text,ARRAYSIZE(text))==5 && text[0]==L'F' && text[4]==L't',24);
+    CHECK(LoadStringW(NULL,4,text,ARRAYSIZE(text))==8 && text[0]==L'U' && text[7]==L'd',25);
     ExitProcess(42);
 }

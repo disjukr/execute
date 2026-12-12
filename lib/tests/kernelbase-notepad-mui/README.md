@@ -10,6 +10,9 @@ ZIG=zig CHROME=chromium node lib/tests/kernelbase-notepad-mui/check.mjs BUILD
 ```
 
 The guest loads the original menu, accelerators and string tables through
-the production resource APIs. A second run rejects a satellite with a
-changed checksum. A third run validates fallback using a changed locale tag
-in a scratch copy of the neutral resource configuration.
+the production resource APIs. It also loads two DLLs with identical neutral
+MUI metadata and distinct en-US string tables to verify satellite lookup
+uses each DLL's path and keeps the three same-locale satellites independent.
+A second run rejects a satellite with a changed checksum. A third run
+validates fallback using a changed locale tag in a scratch copy of the
+neutral resource configuration.
