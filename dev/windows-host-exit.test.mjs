@@ -45,7 +45,9 @@ try {
         ["kernelbase", ["GetLogicalProcessorInformation","GetLastError","CreateMemoryResourceNotification","CloseHandle",
           "AddVectoredExceptionHandler","RaiseException","RemoveVectoredExceptionHandler"]],
         ["bcrypt", ["BCryptGenRandom","BCryptGetProperty"]],
-        ["combase", ["RoInitialize","RoUninitialize","RoGetApartmentIdentifier","CoCreateInstance"]],
+        ["combase", ["RoInitialize","RoUninitialize","RoGetApartmentIdentifier","CoCreateInstance",
+          "WindowsCreateString","WindowsDeleteString","RoRegisterActivationFactories","RoGetActivationFactory",
+          "RoRevokeActivationFactories"]],
       ]),
     ];
     for (const [dll,names] of libraries) {
@@ -204,8 +206,17 @@ try {
     console.log("System32 calc guest package handoff passed", { family });
   } else if (probe) {
     await call("Page.navigate", { url });
-    const outcome = await poll("guest probe exit", async () =>
-      await copy("header [role=alert]") || await copy("header [role=status]"), guestTimeoutMs);
+    const screenshot = process.env.EXECUTE_TEST_GUEST_SCREENSHOT;
+    let nextCapture = Date.now()+3000;
+    const outcome = await poll("guest probe exit", async () => {
+      const result = await copy("header [role=alert]") || await copy("header [role=status]");
+      if (!result && screenshot && Date.now()>=nextCapture) {
+        const frame = await call("Page.captureScreenshot", {format: "png"});
+        await writeFile(screenshot, Buffer.from(frame.data, "base64"));
+        nextCapture=Date.now()+3000;
+      }
+      return result;
+    }, guestTimeoutMs);
     assert.equal(outcome, "Guest exited with code " + expectedCode + ".", target + " — " + outcome);
     assert.deepEqual(exceptions, []);
     console.log("Windows host probe passed", { target, expectedCode });

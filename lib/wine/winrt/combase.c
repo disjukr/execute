@@ -471,6 +471,8 @@ static HRESULT load_launch_catalog(void)
 }
 #endif
 
+#include "activation-registration.h"
+
 HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
 {
     if (out) *out=NULL;
@@ -481,6 +483,16 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
         if (!explicit && !guest_has_mta()) return CO_E_NOTINITIALIZED;
         hr=guest_mta_thread_hold(MTA_HOLD_IMPLICIT,!explicit);
         if (FAILED(hr)) return hr;
+    }
+    PFNGETACTIVATIONFACTORY callback=guest_factory_callback(classid);
+    if (callback) {
+        IActivationFactory *factory=NULL;
+        hr=callback(classid,&factory);
+        if (FAILED(hr)) return hr;
+        if (!factory) return E_UNEXPECTED;
+        hr=IActivationFactory_QueryInterface(factory,iid,out);
+        IActivationFactory_Release(factory);
+        return hr;
     }
     uintptr_t apartment=effective_apartment_state();
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG

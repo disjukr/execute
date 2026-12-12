@@ -1,6 +1,7 @@
 #define COBJMACROS
 #include <windows.h>
 #include <roapi.h>
+#include <winstring.h>
 #include <bcrypt.h>
 
 /* The native framework queries topology before starting the managed app. */
@@ -14,6 +15,14 @@ static LONG WINAPI handler(EXCEPTION_POINTERS *p) {
 static void CALLBACK signal_wait(void *context, BOOLEAN timed_out)
 {
     if (!timed_out) SetEvent((HANDLE)context);
+}
+
+static int requested;
+static HRESULT WINAPI requested_factory(HSTRING name,IActivationFactory **out)
+{
+    ++requested;
+    *out=NULL;
+    return E_ABORT;
 }
 
 void start(void) {
@@ -48,6 +57,16 @@ void start(void) {
     if (FAILED(CoCreateInstance(&table,NULL,CLSCTX_INPROC_SERVER,&iid,(void **)&git)) || !git)
         ExitProcess(12);
     IGlobalInterfaceTable_Release(git);
+    HSTRING name=NULL;
+    if (FAILED(WindowsCreateString(L"Test.Factory",12,&name))) ExitProcess(13);
+    PFNGETACTIVATIONFACTORY callback=requested_factory;
+    RO_REGISTRATION_COOKIE cookie=NULL;
+    if (FAILED(RoRegisterActivationFactories(&name,&callback,1,&cookie)) || !cookie) ExitProcess(14);
+    void *object=NULL;
+    if (RoGetActivationFactory(name,&iid,&object)!=E_ABORT || requested!=1) ExitProcess(15);
+    RoRevokeActivationFactories(cookie);
+    if (SUCCEEDED(RoGetActivationFactory(name,&iid,&object)) || requested!=1) ExitProcess(16);
+    WindowsDeleteString(name);
     RoUninitialize();
     ExitProcess(0);
 }

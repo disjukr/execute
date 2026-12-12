@@ -15,6 +15,15 @@ static const CLSID guest_git_class={0x323,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 #undef FIXME
 #undef TRACE
 
+/* Windows can defer GIT publication. Wine publishes synchronously under
+ * git_section, so synchronizing with writers completes outstanding inserts. */
+HRESULT WINAPI CoSignalPendingGitRegistrationWaits(void)
+{
+    AcquireSRWLockShared(&git_section);
+    ReleaseSRWLockShared(&git_section);
+    return S_OK;
+}
+
 typedef struct {
     LSTATUS (WINAPI *open)(HKEY,LPCWSTR,DWORD,REGSAM,PHKEY);
     LSTATUS (WINAPI *query)(HKEY,LPCWSTR,LPDWORD,LPDWORD,LPBYTE,LPDWORD);
