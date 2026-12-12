@@ -238,6 +238,13 @@ enum caret_operation {
     CARET_SET_POSITION = 5
 };
 
+enum scroll_state_operation {
+    SCROLL_STATE_GET = 0,
+    SCROLL_STATE_SET = 1,
+    SCROLL_STATE_SHOW = 2,
+    SCROLL_STATE_ENABLE = 3
+};
+
 enum waitable_timer_operation {
     WAITABLE_TIMER_CREATE = 0,
     WAITABLE_TIMER_SET = 1,

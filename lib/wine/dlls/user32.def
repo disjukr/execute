@@ -285,3 +285,7 @@ ShowCaret @274
 HideCaret @275
 GetCaretPos @276
 SetCaretPos @277
+SetScrollRange @278
+GetScrollRange @279
+ShowScrollBar @280
+EnableScrollBar @281

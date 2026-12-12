@@ -23,7 +23,7 @@ static BOOL request_scroll_state(HWND hwnd,INT bar,SCROLLINFO *info,BOOL write,B
         if (info->fMask&SIF_PAGE) args[4]=info->nPage;
         if (info->fMask&SIF_POS) args[5]=info->nPos;
     }
-    const DWORD status=GuiRequest(hwnd,GUI_SCROLL_STATE,write,args);
+    const DWORD status=GuiRequest(hwnd,GUI_SCROLL_STATE,write ? SCROLL_STATE_SET : SCROLL_STATE_GET,args);
     if (status) {
         SetLastError(status);
         return FALSE;
@@ -60,4 +60,51 @@ INT WINAPI SetScrollPos(HWND hwnd,INT bar,INT position,BOOL redraw)
 {
     const SCROLLINFO info={.cbSize=sizeof(info),.fMask=SIF_POS|SIF_RETURNPREV,.nPos=position};
     return SetScrollInfo(hwnd,bar,&info,redraw);
+}
+
+BOOL WINAPI SetScrollRange(HWND hwnd,INT bar,INT min,INT max,BOOL redraw)
+{
+    const SCROLLINFO info={.cbSize=sizeof(info),.fMask=SIF_RANGE,.nMin=min,.nMax=max};
+    SetScrollInfo(hwnd,bar,&info,redraw);
+    return TRUE;
+}
+
+BOOL WINAPI GetScrollRange(HWND hwnd,INT bar,INT *min,INT *max)
+{
+    if (bar==SB_CTL) {
+        SendMessageW(hwnd,SBM_GETRANGE,(WPARAM)min,(LPARAM)max);
+        return TRUE;
+    }
+    SCROLLINFO info={.cbSize=sizeof(info),.fMask=SIF_RANGE};
+    GetScrollInfo(hwnd,bar,&info);
+    if (min) *min=info.nMin;
+    if (max) *max=info.nMax;
+    return TRUE;
+}
+
+static BOOL control_window_scrollbars(HWND hwnd,UINT bar,unsigned action,unsigned value)
+{
+    if (bar!=SB_HORZ && bar!=SB_VERT && bar!=SB_BOTH) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    if ((UINT_PTR)hwnd>UINT32_MAX) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    unsigned args[7]={bar,value};
+    const DWORD status=GuiRequest(hwnd,GUI_SCROLL_STATE,action,args);
+    if (!status) return action==SCROLL_STATE_SHOW || args[0];
+    SetLastError(status);
+    return FALSE;
+}
+
+BOOL WINAPI ShowScrollBar(HWND hwnd,INT bar,BOOL show)
+{
+    return control_window_scrollbars(hwnd,bar,SCROLL_STATE_SHOW,!!show);
+}
+
+BOOL WINAPI EnableScrollBar(HWND hwnd,UINT bar,UINT flags)
+{
+    return control_window_scrollbars(hwnd,bar,SCROLL_STATE_ENABLE,flags&ESB_DISABLE_BOTH);
 }
