@@ -233,3 +233,14 @@ HRESULT WINAPI CoRegisterMessageFilter(IMessageFilter *filter,IMessageFilter **o
     else if (previous) IMessageFilter_Release(previous);
     return S_OK;
 }
+
+HRESULT WINAPI CoGetContextToken(ULONG_PTR *token)
+{
+    if (!token) return E_POINTER;
+    if (!explicit_apartment_state()) return CO_E_NOTINITIALIZED;
+    struct guest_com_context *object=get_guest_context();
+    if (!object) return E_OUTOFMEMORY;
+    /* Borrow the controlling IUnknown for the lifetime of the apartment. */
+    *token=(ULONG_PTR)&object->threading;
+    return S_OK;
+}

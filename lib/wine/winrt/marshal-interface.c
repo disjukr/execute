@@ -35,9 +35,10 @@ static HRESULT create_local_marshaler(IMarshal **marshal)
     return status;
 }
 
-HRESULT WINAPI CoMarshalInterface(IStream *stream,REFIID iid,IUnknown *object,DWORD context,void *reserved,DWORD flags)
+static HRESULT prepare_custom_marshal(REFIID iid,IUnknown *object,DWORD context,void *reserved,
+                                      DWORD flags,IMarshal **out,struct custom_object_reference *reference)
 {
-    if (!stream || !iid || !object) return E_INVALIDARG;
+    if (!iid || !object) return E_INVALIDARG;
     IMarshal *marshal=NULL;
     HRESULT status=IUnknown_QueryInterface(object,&IID_IMarshal,(void **)&marshal);
     if (status!=S_OK && (context==MSHCTX_INPROC || context==MSHCTX_CROSSCTX)) {
@@ -55,7 +56,36 @@ HRESULT WINAPI CoMarshalInterface(IStream *stream,REFIID iid,IUnknown *object,DW
     status=IMarshal_GetUnmarshalClass(marshal,iid,object,context,reserved,flags,&header.custom.clsid);
     if (status==S_OK && same_iid(&header.custom.clsid,&standard_clsid)) status=E_NOTIMPL;
     if (status==S_OK) status=IMarshal_GetMarshalSizeMax(marshal,iid,object,context,reserved,flags,&header.custom.size);
-    if (status==S_OK) {
+    if (status!=S_OK) {
+        IMarshal_Release(marshal);
+        return status;
+    }
+    *reference=header;
+    *out=marshal;
+    return S_OK;
+}
+
+HRESULT WINAPI CoGetMarshalSizeMax(ULONG *size,REFIID iid,IUnknown *object,DWORD context,void *reserved,DWORD flags)
+{
+    if (!size) return E_POINTER;
+    struct custom_object_reference header;
+    IMarshal *marshal;
+    HRESULT status=prepare_custom_marshal(iid,object,context,reserved,flags,&marshal,&header);
+    if (status!=S_OK) return status;
+    IMarshal_Release(marshal);
+    if (header.custom.size>0xffffffffu-sizeof(header)) return E_OUTOFMEMORY;
+    *size=sizeof(header)+header.custom.size;
+    return S_OK;
+}
+
+HRESULT WINAPI CoMarshalInterface(IStream *stream,REFIID iid,IUnknown *object,DWORD context,void *reserved,DWORD flags)
+{
+    if (!stream || !iid || !object) return E_INVALIDARG;
+    struct custom_object_reference header;
+    IMarshal *marshal;
+    HRESULT status=prepare_custom_marshal(iid,object,context,reserved,flags,&marshal,&header);
+    if (status!=S_OK) return status;
+    {
         ULONG written=0;
         status=IStream_Write(stream,&header,sizeof(header),&written);
         if (SUCCEEDED(status) && written!=sizeof(header)) status=STG_E_MEDIUMFULL;

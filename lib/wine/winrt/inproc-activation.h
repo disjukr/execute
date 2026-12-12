@@ -187,3 +187,23 @@ HRESULT WINAPI CoCreateInstance(REFCLSID id, IUnknown *outer, DWORD context, REF
 
     return create_in_apartment(path, &clsid, outer, iid, object);
 }
+
+HRESULT WINAPI CoCreateInstanceFromApp(REFCLSID id,IUnknown *outer,DWORD context,
+                                       void *server,ULONG count,MULTI_QI *results)
+{
+    if (!id || !count || !results) return E_INVALIDARG;
+    if (server) return E_NOTIMPL;
+    for (ULONG i=0;i<count;++i)
+        if (!results[i].pIID || results[i].pItf) return E_INVALIDARG;
+    IUnknown *object=NULL;
+    HRESULT status=CoCreateInstance(id,outer,context | CLSCTX_APPCONTAINER,&IID_IUnknown,(void **)&object);
+    ULONG obtained=0;
+    for (ULONG i=0;i<count;++i) {
+        results[i].hr=FAILED(status) ? status :
+            IUnknown_QueryInterface(object,results[i].pIID,(void **)&results[i].pItf);
+        if (SUCCEEDED(results[i].hr)) ++obtained;
+    }
+    if (object) IUnknown_Release(object);
+    if (FAILED(status)) return status;
+    return obtained==count ? S_OK : obtained ? CO_S_NOTALLINTERFACES : E_NOINTERFACE;
+}
