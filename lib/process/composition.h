@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-enum composition_operation { COMPOSITION_FRAME_STATISTICS, COMPOSITION_CREATE_CHANNEL, COMPOSITION_DESTROY_CHANNEL, COMPOSITION_OPERATION_COUNT };
+enum composition_operation { COMPOSITION_FRAME_STATISTICS, COMPOSITION_CREATE_CHANNEL, COMPOSITION_DESTROY_CHANNEL,
+    COMPOSITION_CONNECT, COMPOSITION_SUBMIT, COMPOSITION_BATCH,
+    COMPOSITION_BATCH_ID, COMPOSITION_RELEASE_ALL, COMPOSITION_WAIT, COMPOSITION_OPERATION_COUNT };
 static uint64_t composition_pc[COMPOSITION_OPERATION_COUNT];
 EXPORT("bindCompositionPC") void bind_composition_pc(unsigned op,uint64_t pc)
 {
@@ -28,7 +30,8 @@ static uint32_t composition_statistics(uint64_t out)
 /* Each channel owns one page-aligned guest command buffer. */
 static struct composition_channel {
     uint32_t id,size;
-    uint64_t address;
+    uint64_t address,connection;
+    uint32_t endpoint,commits;
 } composition_channels[64];
 static uint32_t composition_serial=0x5c000000;
 
@@ -54,14 +57,53 @@ static uint32_t composition_create_channel(uint64_t handle,uint64_t size,uint64_
     return 0xc0000017;
 }
 
-static uint32_t composition_destroy_channel(uint32_t id)
+static struct composition_channel *composition_channel_for(uint32_t id)
 {
     if (id) for (unsigned i=0;i<sizeof(composition_channels)/sizeof(*composition_channels);i++) {
         struct composition_channel *channel=&composition_channels[i];
         if (channel->id!=id) continue;
+        return channel;
+    }
+    return NULL;
+}
+
+static uint32_t composition_request(unsigned op,uint64_t first,uint64_t second,uint64_t third)
+{
+    if (op==COMPOSITION_FRAME_STATISTICS) return composition_statistics(first);
+    if (op==COMPOSITION_CREATE_CHANNEL) return composition_create_channel(first,second,third);
+    struct composition_channel *channel=composition_channel_for(first);
+    if (!channel) return 0xc0000008;
+    switch (op) {
+    case COMPOSITION_DESTROY_CHANNEL:
         discard_guest_data_view(channel->address);
         *channel=(struct composition_channel){0};
         return 0;
+    case COMPOSITION_CONNECT:
+        channel->endpoint=second;
+        channel->connection=third;
+        return 0;
+    case COMPOSITION_SUBMIT: {
+        uint32_t sequence=channel->commits+1;
+        uint8_t rejected=0;
+        if (!guest_can_access(second,4,WRITE) || !guest_can_access(third,1,WRITE)) return 0xc0000005;
+        channel->commits=sequence;
+        guest_write(second,&sequence,4);
+        guest_write(third,&rejected,1);
+        return 0;
     }
-    return 0xc0000008;
+    case COMPOSITION_BATCH_ID:
+        if (second>2) return 0xc000000d;
+        if (!guest_can_access(third,4,WRITE)) return 0xc0000005;
+        guest_write(third,&channel->commits,4);
+        return 0;
+    case COMPOSITION_RELEASE_ALL:
+    case COMPOSITION_WAIT:
+        /* Empty channels have neither live resources nor asynchronous work. */
+        return 0;
+    case COMPOSITION_BATCH:
+        if (second>channel->size || second%4) return 0xc000000d;
+        return 0xc00000bb;
+    default:
+        return 0xc00000bb;
+    }
 }

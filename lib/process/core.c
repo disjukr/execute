@@ -2450,16 +2450,8 @@ static int step(int allow_breakpoint_dispatch) {
             guest_fault(detail.addr,access);
         }
         if (event == KW_EV_SYSCALL && regs.rip) {
-            if (regs.rip==composition_pc[COMPOSITION_FRAME_STATISTICS]) {
-                regs.gpr[0]=composition_statistics(regs.gpr[10]);
-                return 0;
-            }
-            if (regs.rip==composition_pc[COMPOSITION_CREATE_CHANNEL]) {
-                regs.gpr[0]=composition_create_channel(regs.gpr[10],regs.gpr[2],regs.gpr[8]);
-                return 0;
-            }
-            if (regs.rip==composition_pc[COMPOSITION_DESTROY_CHANNEL]) {
-                regs.gpr[0]=composition_destroy_channel(regs.gpr[10]);
+            for (unsigned op=0;op<COMPOSITION_OPERATION_COUNT;op++) if (regs.rip==composition_pc[op]) {
+                regs.gpr[0]=composition_request(op,regs.gpr[10],regs.gpr[2],regs.gpr[8]);
                 return 0;
             }
             if (regs.rip==composition_input_pc[0] || regs.rip==composition_input_pc[1]) {
