@@ -576,3 +576,4 @@ _o__resetstkoflw=_resetstkoflw @1489
 _o__wfopen_s=_wfopen_s @1490
 _o_iswupper=iswupper @1491
 _o_wmemmove_s=wmemmove_s @1492
+_wcstoui64 @1493
