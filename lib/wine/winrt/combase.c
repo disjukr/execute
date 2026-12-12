@@ -445,6 +445,7 @@ unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 #include "app-data-paths.h"
 #include "compositor.h"
 #include "dataexchange.h"
+#include "web-account.h"
 static HRESULT load_launch_catalog(void)
 {
     if (current_package_catalog()) return S_OK;
@@ -477,6 +478,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     if (runtime_name_is(classid,compositor_name)) return compositor_query(&compositor_factory,iid,out);
     if (runtime_name_is(classid,dragdrop_name))
         return guest_dragdrop_factory(iid,out);
+    if (runtime_name_is(classid,web_account_manager_name))
+        return IActivationFactory_QueryInterface(&web_account_factory,iid,out);
 #endif
 #if !defined(EXECUTE_WINRT_APARTMENT_FIXTURE) && !defined(EXECUTE_WINRT_PACKAGE_CATALOG)
     if (runtime_name_is(classid,L"Windows.Foundation.PropertyValue"))
