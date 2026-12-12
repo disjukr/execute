@@ -528,6 +528,10 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     }
     uintptr_t apartment=effective_apartment_state();
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+    if (runtime_name_is(classid,L"Windows.Storage.Streams.DataWriter"))
+        return IActivationFactory_QueryInterface(data_writer_activation_factory,iid,out);
+    if (runtime_name_is(classid,L"Windows.Storage.Streams.Buffer"))
+        return IActivationFactory_QueryInterface(buffer_activation_factory,iid,out);
     if (runtime_name_is(classid,L"Windows.Storage.Streams.InMemoryRandomAccessStream"))
         return IActivationFactory_QueryInterface(memory_stream_activation_factory,iid,out);
     if (runtime_name_is(classid,L"Windows.System.User")) return user_factory_query(&user_factory,iid,out);

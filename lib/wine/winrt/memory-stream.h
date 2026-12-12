@@ -4,7 +4,13 @@
 static const IID stream_read_iid={0xd26b2819,0x897f,0x5c7d,{0x84,0xd6,0x56,0xd7,0x96,0x56,0x14,0x31}};
 static const IID stream_write_iid={0xeccb574a,0xc684,0x5572,{0xa6,0x79,0x6b,0x08,0x42,0xcf,0xb5,0x7f}};
 static const IID IID_IBufferByteAccess={0x905a0fef,0xbc53,0x11df,{0x8c,0x49,0,0x1e,0x4f,0xc6,0x86,0xda}};
-typedef IUnknown IBufferByteAccess;
+typedef struct IBufferByteAccess { const struct IBufferByteAccessVtbl *lpVtbl; } IBufferByteAccess;
+struct IBufferByteAccessVtbl {
+    HRESULT (WINAPI *QueryInterface)(IBufferByteAccess *,REFIID,void **);
+    ULONG (WINAPI *AddRef)(IBufferByteAccess *);
+    ULONG (WINAPI *Release)(IBufferByteAccess *);
+    HRESULT (WINAPI *Buffer)(IBufferByteAccess *,BYTE **);
+};
 
 static HRESULT WINAPI stream_put_progress(IInspectable *self,IUnknown *progress)
 {
@@ -62,8 +68,19 @@ static HRESULT stream_operation(IUnknown *invoker,IUnknown *params,stream_callba
 #define IRandomAccessStream_Release(p) IUnknown_Release((IUnknown *)(p))
 #define IRandomAccessStream_QueryInterface(p,i,o) IUnknown_QueryInterface((IUnknown *)(p),i,o)
 #define IBuffer_QueryInterface(p,i,o) IUnknown_QueryInterface((IUnknown *)(p),i,o)
-#define IBufferByteAccess_Buffer(p,out) (((HRESULT (WINAPI **)(IUnknown *,BYTE **))(p)->lpVtbl)[3](p,out))
-#define IBufferByteAccess_Release IUnknown_Release
+#define IBufferByteAccess_Buffer(p,out) ((p)->lpVtbl->Buffer(p,out))
+#define IBufferByteAccess_Release(p) ((p)->lpVtbl->Release(p))
+#define IBufferFactory_Create(p,n,out) ((p)->lpVtbl->Create(p,n,out))
+#define IBufferFactory_Release(p) ((p)->lpVtbl->Release(p))
+#define IOutputStream_QueryInterface(p,i,o) ((p)->lpVtbl->QueryInterface(p,i,o))
+#define IOutputStream_Release(p) ((p)->lpVtbl->Release(p))
+#define IOutputStream_WriteAsync(p,b,o) ((p)->lpVtbl->WriteAsync(p,b,o))
+#define IClosable_Close(p) ((p)->lpVtbl->Close(p))
+#define IClosable_Release(p) ((p)->lpVtbl->Release(p))
+#define IDataWriter_QueryInterface(p,i,o) ((p)->lpVtbl->QueryInterface(p,i,o))
+#define IDataWriter_Release(p) ((p)->lpVtbl->Release(p))
+#define IAsyncOperationWithProgress_UINT32_UINT32_Release IInspectable_Release
+#define malloc string_alloc
 #define IBuffer_put_Length(p,n) ((p)->lpVtbl->put_Length(p,n))
 #define IBuffer_get_Length(p,n) ((p)->lpVtbl->get_Length(p,n))
 #define IBuffer_get_Capacity(p,n) ((p)->lpVtbl->get_Capacity(p,n))

@@ -13,7 +13,7 @@ __declspec(dllimport) HRESULT WINAPI Bcp47GetIsoLanguageCode(HSTRING,HSTRING *);
 __declspec(dllimport) HRESULT WINAPI Bcp47IsWellFormed(HSTRING,BOOL *);
 __declspec(dllimport) HRESULT WINAPI Bcp47GetIsoScriptCode(HSTRING,HSTRING *);
 
-static IUnknown *language_service(const WCHAR *name,REFIID iid)
+static IUnknown *activation_service(const WCHAR *name,REFIID iid)
 {
     UINT32 n=0;
     while (name[n]) ++n;
@@ -30,8 +30,8 @@ static void check_language_tags(void)
     HSTRING tag=NULL,script=NULL;
     static const IID statics={0xb23cd557,0x0865,0x46d4,{0x89,0xb8,0xd5,0x9b,0xe8,0x99,0x0f,0x0d}};
     static const IID prefs={0x01bf4326,0xed37,0x4e96,{0xb0,0xe9,0xc1,0x34,0x0d,0x1e,0xa1,0x58}};
-    IUnknown *lang=language_service(L"Windows.Globalization.Language",&statics);
-    IUnknown *profile=language_service(L"Windows.System.UserProfile.GlobalizationPreferences",&prefs);
+    IUnknown *lang=activation_service(L"Windows.Globalization.Language",&statics);
+    IUnknown *profile=activation_service(L"Windows.System.UserProfile.GlobalizationPreferences",&prefs);
     HRESULT (WINAPI *valid)(IUnknown *,HSTRING,BOOLEAN *)=((void **)lang->lpVtbl)[6];
     HRESULT (WINAPI *languages)(IUnknown *,IUnknown **)=((void **)profile->lpVtbl)[9];
     IUnknown *list=NULL;
@@ -365,27 +365,6 @@ static void check_window_services(void)
         ExitProcess(97);
 }
 
-/* Minimal IBuffer and IBufferByteAccess test doubles for the guest stream. */
-static ULONG buffer_refs=1;
-static UINT32 buffer_size=0;
-static BYTE buffer_data[16];
-static HRESULT WINAPI buffer_pointer(IUnknown *self,BYTE **out) { *out=buffer_data; return S_OK; }
-static ULONG WINAPI buffer_add(IUnknown *self) { return ++buffer_refs; }
-static ULONG WINAPI buffer_drop(IUnknown *self) { return --buffer_refs; }
-static HRESULT WINAPI buffer_query(IUnknown *self,REFIID iid,void **out)
-{
-    static void *access[]={buffer_query,buffer_add,buffer_drop,buffer_pointer};
-    static void *vt=access;
-    *out=NULL;
-    if (iid->Data1!=0x905a0fef) return E_NOINTERFACE;
-    *out=&vt;
-    ++buffer_refs;
-    return S_OK;
-}
-static HRESULT WINAPI buffer_capacity(IUnknown *self,UINT32 *out) { *out=sizeof(buffer_data);return S_OK; }
-static HRESULT WINAPI buffer_length(IUnknown *self,UINT32 *out) { *out=buffer_size;return S_OK; }
-static HRESULT WINAPI buffer_resize(IUnknown *self,UINT32 n) { buffer_size=n;return S_OK; }
-
 static void check_memory_stream(void)
 {
     static const IID random_id={0x905a0fe1,0xbc53,0x11df,{0x8c,0x49,0,0x1e,0x4f,0xc6,0x86,0xda}};
@@ -401,27 +380,43 @@ static void check_memory_stream(void)
         FAILED(IInspectable_QueryInterface(instance,&random_id,(void **)&stream)) ||
         FAILED(IInspectable_QueryInterface(instance,&input_id,(void **)&input)) ||
         FAILED(IInspectable_QueryInterface(instance,&output_id,(void **)&output))) ExitProcess(98);
-    static void *methods[]={buffer_query,buffer_add,buffer_drop,NULL,NULL,NULL,buffer_capacity,buffer_length,buffer_resize};
-    void *buffer=methods;
-    buffer_size=3;
-    buffer_data[0]=2; buffer_data[1]=3; buffer_data[2]=5;
-    typedef HRESULT (WINAPI *write_fn)(IUnknown *,void *,IUnknown **);
-    typedef HRESULT (WINAPI *read_fn)(IUnknown *,void *,UINT32,int,IUnknown **);
+    static const IID writer_factory_id={0x338c67c2,0x8b84,0x4c2b,{0x9c,0x50,0x7b,0x87,0x67,0x84,0x7a,0x1f}};
+    static const IID buffer_factory_id={0x71af914d,0xc10f,0x484b,{0xbc,0x50,0x14,0xbc,0x62,0x3b,0x3a,0x27}};
+    static const IID byte_access_id={0x905a0fef,0xbc53,0x11df,{0x8c,0x49,0,0x1e,0x4f,0xc6,0x86,0xda}};
+    IUnknown *writer_factory=activation_service(L"Windows.Storage.Streams.DataWriter",&writer_factory_id);
+    IUnknown *buffer_factory=activation_service(L"Windows.Storage.Streams.Buffer",&buffer_factory_id);
+    IUnknown *writer=NULL,*buffer=NULL,*access=NULL;
+    typedef HRESULT (WINAPI *writer_fn)(IUnknown *,IUnknown *,IUnknown **);
+    typedef HRESULT (WINAPI *buffer_fn)(IUnknown *,UINT32,IUnknown **);
+    typedef HRESULT (WINAPI *write_fn)(IUnknown *,UINT32,BYTE *);
+    typedef HRESULT (WINAPI *read_fn)(IUnknown *,IUnknown *,UINT32,int,IUnknown **);
     typedef HRESULT (WINAPI *result_fn)(IUnknown *,void *);
     typedef HRESULT (WINAPI *seek_fn)(IUnknown *,UINT64);
-    UINT32 written=0;
-    if (FAILED(((write_fn *)output->lpVtbl)[6](output,&buffer,&operation)) ||
-        FAILED(((result_fn *)operation->lpVtbl)[10](operation,&written)) || written!=3) ExitProcess(99);
+    BYTE bytes[160],*data=NULL;
+    for (unsigned i=0;i<sizeof(bytes);++i) bytes[i]=(BYTE)i;
+    UINT32 written=0,length=0;
+    /* Two writes force the Wine buffer to grow beyond its initial capacity. */
+    if (FAILED(((writer_fn *)writer_factory->lpVtbl)[6](writer_factory,output,&writer)) ||
+        FAILED(((buffer_fn *)buffer_factory->lpVtbl)[6](buffer_factory,200,&buffer)) ||
+        FAILED(((write_fn *)writer->lpVtbl)[12](writer,100,bytes)) ||
+        FAILED(((write_fn *)writer->lpVtbl)[12](writer,60,bytes+100)) ||
+        FAILED(((result_fn *)writer->lpVtbl)[29](writer,&operation)) ||
+        FAILED(((result_fn *)operation->lpVtbl)[8](operation,&written)) || written!=160) ExitProcess(99);
     IUnknown_Release(operation);
-    buffer_size=0;
-    buffer_data[0]=buffer_data[1]=buffer_data[2]=0;
     if (FAILED(((seek_fn *)stream->lpVtbl)[11](stream,0)) ||
-        FAILED(((read_fn *)input->lpVtbl)[6](input,&buffer,8,0,&operation)) ||
-        FAILED(((result_fn *)operation->lpVtbl)[10](operation,&copy)) || copy!=(IUnknown *)&buffer ||
-        buffer_size!=3 || buffer_data[0]!=2 || buffer_data[1]!=3 || buffer_data[2]!=5) ExitProcess(100);
+        FAILED(((read_fn *)input->lpVtbl)[6](input,buffer,200,0,&operation)) ||
+        FAILED(((result_fn *)operation->lpVtbl)[10](operation,&copy)) || copy!=buffer ||
+        FAILED(((result_fn *)buffer->lpVtbl)[7](buffer,&length)) || length!=written ||
+        FAILED(IUnknown_QueryInterface(buffer,&byte_access_id,(void **)&access)) ||
+        FAILED(((result_fn *)access->lpVtbl)[3](access,&data))) ExitProcess(100);
+    for (unsigned i=0;i<length;++i) if (data[i]!=bytes[i]) ExitProcess(101);
+    IUnknown_Release(access);
     IUnknown_Release(copy);
     IUnknown_Release(operation);
-    if (buffer_refs!=1) ExitProcess(101);
+    if (IUnknown_Release(buffer)) ExitProcess(102);
+    IUnknown_Release(writer);
+    IUnknown_Release(writer_factory);
+    IUnknown_Release(buffer_factory);
     IUnknown_Release(input);
     IUnknown_Release(output);
     IUnknown_Release(stream);
