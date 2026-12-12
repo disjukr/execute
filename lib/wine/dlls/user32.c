@@ -2934,6 +2934,28 @@ BOOL WINAPI RegisterTouchHitTestingWindow(HWND hwnd,ULONG value)
     return TRUE;
 }
 
+/* DirectManipulation registers process-local callbacks. Mouse input goes
+ * through the ordinary Win32 path. No host touch service is involved. */
+static SRWLOCK manipulation_lock=SRWLOCK_INIT;
+static FARPROC manipulation_callbacks[2];
+BOOL WINAPI InitDManipHookEx(BOOL enable,FARPROC first,FARPROC second)
+{
+    if (enable && (!first || !second)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    AcquireSRWLockExclusive(&manipulation_lock);
+    if (manipulation_callbacks[0] && (manipulation_callbacks[0]!=first || manipulation_callbacks[1]!=second)) {
+        ReleaseSRWLockExclusive(&manipulation_lock);
+        SetLastError(ERROR_ALREADY_ASSIGNED);
+        return FALSE;
+    }
+    manipulation_callbacks[0]=enable ? first : NULL;
+    manipulation_callbacks[1]=enable ? second : NULL;
+    ReleaseSRWLockExclusive(&manipulation_lock);
+    return TRUE;
+}
+
 /* CoreWindow releases pointer confinement on resize and focus changes.
  * There is no persistent browser pointer lock to release. */
 BOOL WINAPI InternalClipCursor(HWND hwnd,UINT mode,const RECT *bounds)
