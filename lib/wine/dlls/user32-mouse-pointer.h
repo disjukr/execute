@@ -190,9 +190,20 @@ UINT WINAPI GetRawInputDeviceList(RAWINPUTDEVICELIST *devices,UINT *count,UINT s
     return 0;
 }
 
+static const WCHAR mouse_in_pointer_property[]=L"Execute.MouseInPointer";
+BOOL WINAPI EnableMouseInPointerForWindow(HWND hwnd,BOOL enabled)
+{
+    if (!IsWindow(hwnd)) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if (enabled) return SetPropW(hwnd,mouse_in_pointer_property,(HANDLE)1);
+    RemovePropW(hwnd,mouse_in_pointer_property);
+    return TRUE;
+}
+
 static void dispatch_mouse_pointer(const MSG *msg)
 {
-    if (!IsMouseInPointerEnabled() && !thread_mouse_in_pointer_enabled()) return;
     WORD flags=POINTER_MESSAGE_FLAG_INRANGE;
     const WORD buttons=pointer_buttons_from_mouse_buttons(LOWORD(msg->wParam));
     if (buttons) flags|=buttons|POINTER_MESSAGE_FLAG_INCONTACT;
@@ -215,6 +226,8 @@ static void dispatch_mouse_pointer(const MSG *msg)
         break;
     default: return;
     }
+    if (!IsMouseInPointerEnabled() && !thread_mouse_in_pointer_enabled() &&
+        !GetPropW(msg->hwnd,mouse_in_pointer_property)) return;
     if (!ClientToScreen(msg->hwnd,&point)) return;
     LARGE_INTEGER performance;
     QueryPerformanceCounter(&performance);
