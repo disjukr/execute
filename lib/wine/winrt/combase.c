@@ -676,3 +676,36 @@ HRESULT WINAPI CoSetMessageDispatcher(IUnknown *dispatcher)
     return S_OK;
 #endif
 }
+
+/* COMBASE ordinals 86-88. Windows.UI supplies separate opaque storage
+ * for nested dispatcher loops. No external COM call queue is attached. */
+struct process_events_frame { DWORD thread; };
+void WINAPI CoBeginProcessEvents(struct process_events_frame *frame)
+{
+    frame->thread=GetCurrentThreadId();
+}
+void WINAPI CoEndProcessEvents(struct process_events_frame *frame)
+{
+    frame->thread=0;
+}
+DWORD WINAPI CoMsgWaitInProcessEvents(struct process_events_frame *frame,DWORD count,
+                                      const HANDLE *handles,DWORD timeout,DWORD mask,DWORD flags)
+{
+    if (!frame || frame->thread!=GetCurrentThreadId()) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return WAIT_FAILED;
+    }
+    HMODULE user=GetModuleHandleW(L"user32.dll");
+    typedef DWORD (WINAPI *wait_fn)(DWORD,const HANDLE *,DWORD,DWORD,DWORD);
+    wait_fn wait=user ? (wait_fn)GetProcAddress(user,"MsgWaitForMultipleObjectsEx") : NULL;
+    if (!wait) { SetLastError(ERROR_PROC_NOT_FOUND); return WAIT_FAILED; }
+    DWORD result=wait(count,handles,timeout,mask,flags);
+    /* Guest USER does not yet provide APC delivery during a message wait. */
+    if (result==WAIT_FAILED && (flags&MWMO_ALERTABLE) && GetLastError()==ERROR_NOT_SUPPORTED)
+        result=wait(count,handles,timeout,mask,flags&~MWMO_ALERTABLE);
+    return result;
+}
+
+/* The guest has no out-of-process COM priority queue. */
+BOOL WINAPI RoIsASTAWorkScheduledAtPriorityOrHigher(INT priority) { return FALSE; }
+void WINAPI CoHandlePriorityEventsFromMessagePump(void) {}
