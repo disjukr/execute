@@ -128,6 +128,7 @@ static int check_timer(void)
     MSG msg;
     timer_id = SetTimer(NULL, 0, 20, timer_proc);
     if (!timer_id) return 10;
+    if (SetCoalescableTimer(NULL, timer_id, 20, timer_proc, 5) != timer_id) return 13;
     if (GetMessageW(&msg, NULL, 0, 0) != TRUE || msg.message != WM_TIMER ||
         msg.wParam != timer_id || msg.lParam != (LPARAM)timer_proc) return 11;
     DispatchMessageW(&msg);

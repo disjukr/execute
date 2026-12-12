@@ -1988,6 +1988,13 @@ UINT_PTR WINAPI SetTimer(HWND hwnd,UINT_PTR id,UINT period,TIMERPROC callback)
     return result ? result : TRUE;
 }
 
+UINT_PTR WINAPI SetCoalescableTimer(HWND hwnd,UINT_PTR id,UINT period,TIMERPROC callback,ULONG tolerance)
+{
+    /* Wine NtUserSetTimer schedules the requested period without applying
+     * optional coalescing slack. Both entry points share IDs and WM_TIMER. */
+    return SetTimer(hwnd,id,period,callback);
+}
+
 BOOL WINAPI KillTimer(HWND hwnd,UINT_PTR id)
 {
     unsigned args[]={(unsigned)id,(unsigned)(id>>32),0,0,0};

@@ -289,3 +289,4 @@ SetScrollRange @278
 GetScrollRange @279
 ShowScrollBar @280
 EnableScrollBar @281
+SetCoalescableTimer @282
