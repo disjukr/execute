@@ -1,5 +1,8 @@
 LIBRARY imm32.dll
 EXPORTS
+CtfImmGetTMAEFlags @26
+CtfImmIsCiceroStartedInThread @29
+CtfImmSetCiceroStartInThread @38
 CtfImmLastEnabledWndDestroy @33
 ImmDisableLegacyIME @55
 ImmGetContext @75

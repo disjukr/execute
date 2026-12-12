@@ -596,6 +596,12 @@ void start(void)
     check_combase_runtime();
     HMODULE imm=LoadLibraryW(L"imm32.dll");
     BOOL (WINAPI *disable_legacy)(void)=(void *)required(imm,"ImmDisableLegacyIME");
+    DWORD (WINAPI *tm_flags)(void)=(void *)required(imm,"CtfImmGetTMAEFlags");
+    BOOL (WINAPI *started)(void)=(void *)required(imm,"CtfImmIsCiceroStartedInThread");
+    HRESULT (WINAPI *set_started)(BOOL)=(void *)required(imm,"CtfImmSetCiceroStartInThread");
+    if (tm_flags() || started() || set_started(TRUE)!=S_OK || !started() ||
+        tm_flags() || set_started(FALSE)!=S_OK || started() ||
+        (FARPROC)tm_flags!=GetProcAddress(imm,MAKEINTRESOURCEA(26))) ExitProcess(468);
     HANDLE (WINAPI *input_context)(HWND)=(void *)required(imm,"ImmGetContext");
     if (!disable_legacy() || input_context(NULL) || !GetProcAddress(imm,"ImmReleaseContext"))
         ExitProcess(468);

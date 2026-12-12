@@ -2,6 +2,32 @@
 #include <windows.h>
 #include <imm.h>
 
+/* AMD64 TEB.Win32ClientInfo[0] is shared with the guest text services.
+ * Keep the thread-manager bit separate from the legacy input context. */
+static ULONG_PTR *client_flags(void)
+{
+    return (ULONG_PTR *)((BYTE *)NtCurrentTeb()+0x800);
+}
+
+DWORD WINAPI CtfImmGetTMAEFlags(void)
+{
+    /* No legacy IME profile, remote keyboard or protected text service is
+     * installed by the browser. Preserve the per-thread activation flag. */
+    return (*client_flags() & 0x2000) ? 8 : 0;
+}
+
+BOOL WINAPI CtfImmIsCiceroStartedInThread(void)
+{
+    return !!(*client_flags() & 0x200);
+}
+
+HRESULT WINAPI CtfImmSetCiceroStartInThread(BOOL started)
+{
+    if (started) *client_flags() |= 0x200;
+    else *client_flags() &= ~(ULONG_PTR)0x200;
+    return S_OK;
+}
+
 /* The browser owns composition and sends committed text through the guest
  * input queue. No guest HWND has a legacy input context associated with it. */
 static HIMC NtUserGetWindowInputContext(HWND hwnd)
