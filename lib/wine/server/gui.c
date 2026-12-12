@@ -22,6 +22,16 @@ struct desktop *get_thread_desktop(struct thread *thread, unsigned int access)
 {
     return display_desktop ? (struct desktop *)grab_object(display_desktop) : NULL;
 }
+
+/* Like Wine, a process default or a handle assigned to a thread is borrowed. */
+static int desktop_close_handle(struct object *obj,struct process *process,obj_handle_t handle)
+{
+    struct thread *thread;
+    if (process->desktop==handle) return 0;
+    LIST_FOR_EACH_ENTRY(thread,&process->thread_list,struct thread,proc_entry)
+        if (thread->desktop==handle) return 0;
+    return 1;
+}
 static void dispose_input(struct object *obj)
 {
     struct thread_input *in=(struct thread_input *)obj;
@@ -1156,6 +1166,44 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     if (op==GUI_QUERY_GUI_THREAD) {
         if (!current || hwnd || arg>1) return 0;
         result[0]=arg ? (start_display() && init_thread_queue(current)) : current->queue!=NULL;
+        return 1;
+    }
+    if (op==GUI_THREAD_DESKTOP) {
+        if (!current) return 0;
+        if (hwnd) {
+            /* Validate the process handle and object type before assigning it.
+             * Every supported thread desktop is the same display object. */
+            struct object *obj=get_handle_obj(current->process,hwnd,0,&desktop_ops);
+            result[0]=ERROR_INVALID_HANDLE;
+            if (obj) {
+                if (obj==&display_desktop->obj) {
+                    current->desktop=hwnd;
+                    result[0]=ERROR_SUCCESS;
+                }
+                release_object(obj);
+            }
+            return 1;
+        }
+
+        struct thread *target=get_thread_from_id(arg);
+        if (!target || target->state==TERMINATED) {
+            if (target) release_object(target);
+            result[0]=ERROR_INVALID_PARAMETER;
+            return 1;
+        }
+        struct process *process=current->process;
+        /* Handle values are local to a process. For a foreign thread on
+         * this desktop, return the caller's handle for the same object. */
+        obj_handle_t handle=target->process==process ? target->desktop : 0;
+        release_object(target);
+        if (!handle) {
+            if (!process->desktop && start_display())
+                process->desktop=alloc_handle_no_access_check(process,display_desktop,
+                    DESKTOP_READOBJECTS|DESKTOP_WRITEOBJECTS,0);
+            handle=process->desktop;
+        }
+        result[0]=handle ? ERROR_SUCCESS : ERROR_NOT_ENOUGH_MEMORY;
+        result[1]=handle;
         return 1;
     }
     if (op==GUI_QUERY_MESSAGE_QUEUE) {

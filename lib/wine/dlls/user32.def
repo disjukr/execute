@@ -277,3 +277,5 @@ ExecuteSetWindowDragDropCleanup @266
 GetDoubleClickTime @267
 GetMessagePos @268
 RegisterWindowMessageA @269
+GetThreadDesktop @270
+SetThreadDesktop @271

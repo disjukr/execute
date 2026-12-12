@@ -116,6 +116,26 @@ HWND WINAPI GetDesktopWindow(void)
 {
     return (HWND)WindowQuery(NULL,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_DESKTOP);
 }
+HDESK WINAPI GetThreadDesktop(DWORD tid)
+{
+    unsigned reply[4];
+    DWORD error=GuiRequest(NULL,GUI_THREAD_DESKTOP,tid,reply) ? reply[0] : ERROR_NOT_SUPPORTED;
+    if (!error) return (HDESK)(ULONG_PTR)reply[1];
+    SetLastError(error);
+    return NULL;
+}
+BOOL WINAPI SetThreadDesktop(HDESK desktop)
+{
+    unsigned reply[4];
+    if (!desktop || (ULONG_PTR)desktop>UINT_MAX) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    DWORD error=GuiRequest((HWND)desktop,GUI_THREAD_DESKTOP,0,reply) ? reply[0] : ERROR_NOT_SUPPORTED;
+    if (!error) return TRUE;
+    SetLastError(error);
+    return FALSE;
+}
 BOOL WINAPI GetGUIThreadInfo(DWORD tid,GUITHREADINFO *info)
 {
     return QueryGuiThreadInfo(tid,info);

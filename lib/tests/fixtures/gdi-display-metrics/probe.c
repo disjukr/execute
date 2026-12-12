@@ -18,8 +18,11 @@ static BOOL geometry(HDC display)
 }
 
 #ifdef SCREEN_DC
+static HDESK desktop;
+
 static DWORD WINAPI release_from_peer(void *display)
 {
+    CHECK(GetThreadDesktop(GetCurrentThreadId())==desktop && SetThreadDesktop(desktop),45);
     return ReleaseDC(NULL,display);
 }
 
@@ -37,6 +40,7 @@ static void check_default_window_sizes(void)
         CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,NULL,NULL,NULL,NULL);
     RECT rect;
     CHECK(window,34);
+    CHECK(SetThreadDesktop(desktop) && GetThreadDesktop(GetCurrentThreadId())==desktop,46);
     CHECK(GetWindowRect(window,&rect) && rect.left==0 && rect.top==0,36);
     CHECK(rect.right==EXPECT_WIDTH*3/4 && rect.bottom==EXPECT_HEIGHT*3/4,37);
     CHECK(DestroyWindow(window),38);
@@ -57,6 +61,13 @@ void start(void)
     SetLastError(ERROR_SUCCESS);
     CHECK(!GetSystemMetrics(SM_CXPADDEDBORDER) && !GetSystemMetricsForDpi(SM_CXPADDEDBORDER,192) &&
           GetLastError()==ERROR_SUCCESS,43);
+    desktop=GetThreadDesktop(GetCurrentThreadId());
+    HWND desktop_window=GetDesktopWindow();
+    CHECK(desktop && desktop_window && desktop!=(HDESK)desktop_window &&
+          GetThreadDesktop(GetCurrentThreadId())==desktop && SetThreadDesktop(desktop),44);
+    CHECK(!GetThreadDesktop(0) && GetLastError()==ERROR_INVALID_PARAMETER,47);
+    CHECK(!SetThreadDesktop((HDESK)desktop_window) && GetLastError()==ERROR_INVALID_HANDLE,48);
+    CHECK(!SetThreadDesktop(NULL) && GetLastError()==ERROR_INVALID_HANDLE,49);
     HDC display=GetDC(NULL);
 #else
     static const DEVMODEW mode={.dmSize=sizeof(mode)};
@@ -99,9 +110,13 @@ void start(void)
 
 #ifdef SCREEN_DC
     DWORD worker_result=1;
-    HANDLE worker=CreateThread(NULL,0,release_from_peer,display,0,NULL);
+    DWORD peer_tid;
+    HANDLE worker=CreateThread(NULL,0,release_from_peer,display,CREATE_SUSPENDED,&peer_tid);
+    CHECK(worker && GetThreadDesktop(peer_tid)==desktop,50);
+    CHECK(!SetThreadDesktop((HDESK)worker) && GetLastError()==ERROR_INVALID_HANDLE && ResumeThread(worker)==1,51);
     CHECK(worker && WaitForSingleObject(worker,5000)==WAIT_OBJECT_0 &&
-          GetExitCodeThread(worker,&worker_result) && !worker_result && CloseHandle(worker),29);
+          GetExitCodeThread(worker,&worker_result) && !worker_result,29);
+    CHECK(!GetThreadDesktop(peer_tid) && GetLastError()==ERROR_INVALID_PARAMETER && CloseHandle(worker),52);
     CHECK(!DeleteDC(display) && !DeleteObject(display) && !ReleaseDC((HWND)1,display),30);
     CHECK(geometry(display) && ReleaseDC(NULL,display)==1 && !ReleaseDC(NULL,display) &&
           !GetDeviceCaps(display,HORZRES),31);
