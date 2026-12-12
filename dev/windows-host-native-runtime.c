@@ -110,6 +110,35 @@ static void check_apartment_observer(void)
     if (notifications!=4 || observer_refs!=1) ExitProcess(72);
 }
 
+static void check_local_service(IGlobalInterfaceTable *service)
+{
+    static const IID unknown={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+    IStream *stream=NULL;
+    LARGE_INTEGER start={0};
+    ULONG size=0,read=0;
+    DWORD prefix[2];
+    if (CoGetMarshalSizeMax(&size,&unknown,(IUnknown *)service,MSHCTX_LOCAL,NULL,MSHLFLAGS_TABLESTRONG)!=S_OK ||
+        size!=68 || CreateStreamOnHGlobal(NULL,TRUE,&stream)!=S_OK ||
+        CoMarshalInterface(stream,&unknown,(IUnknown *)service,MSHCTX_LOCAL,NULL,MSHLFLAGS_TABLESTRONG)!=S_OK)
+        ExitProcess(73);
+    if (IStream_Seek(stream,start,STREAM_SEEK_SET,NULL)!=S_OK ||
+        IStream_Read(stream,prefix,sizeof(prefix),&read)!=S_OK || read!=sizeof(prefix) ||
+        prefix[0]!=0x574f454d || prefix[1]!=1) ExitProcess(77);
+    for (unsigned i=0;i<2;++i) {
+        IUnknown *copy=NULL;
+        if (IStream_Seek(stream,start,STREAM_SEEK_SET,NULL)!=S_OK ||
+            CoUnmarshalInterface(stream,&unknown,(void **)&copy)!=S_OK ||
+            copy!=(IUnknown *)service) ExitProcess(74);
+        IUnknown_Release(copy);
+    }
+    if (IStream_Seek(stream,start,STREAM_SEEK_SET,NULL)!=S_OK ||
+        CoReleaseMarshalData(stream)!=S_OK) ExitProcess(75);
+    IUnknown *stale=NULL;
+    if (IStream_Seek(stream,start,STREAM_SEEK_SET,NULL)!=S_OK ||
+        CoUnmarshalInterface(stream,&unknown,(void **)&stale)!=RPC_E_INVALID_OBJREF || stale) ExitProcess(76);
+    IStream_Release(stream);
+}
+
 static int requested;
 static HRESULT WINAPI requested_factory(HSTRING name,IActivationFactory **out)
 {
@@ -295,6 +324,7 @@ void start(void) {
     if (IGlobalInterfaceTable_RevokeInterfaceFromGlobal(git,token)!=S_OK ||
         IGlobalInterfaceTable_GetInterfaceFromGlobal(git,token,&iid,(void **)&roundtrip)!=E_INVALIDARG)
         ExitProcess(62);
+    check_local_service(git);
     IGlobalInterfaceTable_Release(git);
     HSTRING name=NULL;
     if (FAILED(WindowsCreateString(L"Test.Factory",12,&name))) ExitProcess(13);
