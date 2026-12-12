@@ -189,6 +189,14 @@ void start_warp_kmt(void)
     if (get_state(state) || state[2]!=1) ExitProcess(24);
     state[1]=3;
     if (get_state(state) || state[2]) ExitProcess(25);
+    kmt_operation queued=require(win32u,"NtGdiDdDDISetQueuedLimit");
+    UINT limit[]={device.device,1,16};
+    if (queued(limit)) ExitProcess(60);
+    limit[1]=2;
+    limit[2]=0;
+    if (queued(limit) || limit[2]!=16) ExitProcess(61);
+    limit[1]=3;
+    if (queued(limit)!=(LONG)0xc000000d) ExitProcess(62);
     struct { UINT device; const UINT *types,*sources; UINT count; } owners={device.device,NULL,NULL,0};
     kmt_operation set_owners=require(win32u,"NtGdiDdDDISetVidPnSourceOwner");
     if (set_owners(&owners)) ExitProcess(26);

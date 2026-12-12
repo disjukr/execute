@@ -11,7 +11,7 @@ enum warp_kmt_operation {
     WARP_CREATE_ALLOCATION, WARP_LOCK_ALLOCATION, WARP_UNLOCK_ALLOCATION, WARP_DESTROY_ALLOCATION,
     WARP_CREATE_MONITORED_FENCE, WARP_DESTROY_MONITORED_FENCE, WARP_WAIT_FENCE, WARP_SIGNAL_FENCE,
     WARP_SUBMIT_COMMAND, WARP_SHARE_OBJECTS, WARP_QUERY_NT_RESOURCE, WARP_OPEN_NT_RESOURCE,
-    WARP_KMT_OPERATIONS
+    WARP_QUEUED_LIMIT, WARP_KMT_OPERATIONS
 };
 enum warp_kmt_kind {
     WARP_ADAPTER=1, WARP_DEVICE, WARP_CONTEXT, WARP_PAGING_QUEUE, WARP_FENCE, WARP_ALLOCATION,
@@ -30,7 +30,7 @@ static struct warp_kmt_handle {
     enum warp_kmt_kind kind;
     uintptr_t view_address,client_cookie;
     int32_t priority;
-    uint32_t allocation_bytes,locks,backing,submission;
+    uint32_t allocation_bytes,locks,backing,submission,queued_limit;
     /* WARP's single-allocation NT resource owns its two private descriptors.
      * The caller's buffers are only valid for the duration of creation. */
     uint8_t runtime_data[104], allocation_data[96];
@@ -330,6 +330,24 @@ static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
         return find_warp_kmt_handle(input[0],WARP_DEVICE) ? WARP_NOT_SUPPORTED : WARP_INVALID_HANDLE;
     case WARP_DEVICE_STATE:
         return query_warp_kmt_device_state(address,input[0]);
+    case WARP_QUEUED_LIMIT: {
+        struct { uint32_t device,type,limit; } request;
+        if (!guest_can_access(address,sizeof(request),READ)) return WARP_ACCESS_VIOLATION;
+        guest_read(&request,address,sizeof(request));
+        struct warp_kmt_handle *device=find_warp_kmt_handle(request.device,WARP_DEVICE);
+        if (!device) return WARP_INVALID_HANDLE;
+        /* WARP completes submissions synchronously. Keep the presentation
+         * limit per device for callers that query or restore it. */
+        if (request.type==1) {
+            if (!request.limit || request.limit>16) return WARP_INVALID_PARAMETER;
+            device->queued_limit=request.limit;
+        } else if (request.type==2) {
+            if (!guest_can_access(address+8,4,WRITE)) return WARP_ACCESS_VIOLATION;
+            request.limit=device->queued_limit ? device->queued_limit : 3;
+            guest_write(address+8,&request.limit,4);
+        } else return WARP_INVALID_PARAMETER;
+        return 0;
+    }
     case WARP_SET_VIDPN_OWNER: {
         struct { uint32_t device,pad; uint64_t types,sources; uint32_t count; } request;
         if (!guest_can_access(address,sizeof(request),READ)) return WARP_ACCESS_VIOLATION;
