@@ -122,9 +122,16 @@ static void check_trace_provider(void)
     if (write_unregistered(&id,event_descriptor,0,NULL)!=ERROR_WMI_GUID_NOT_FOUND ||
         write_unregistered(&id,NULL,0,NULL)!=ERROR_INVALID_PARAMETER)
         ExitProcess(550);
+    BOOLEAN (WINAPI *enabled)(ULONGLONG,const void *)=(void *)required(base,"EventEnabled");
+    BOOLEAN (WINAPI *provider_enabled)(ULONGLONG,BYTE,ULONGLONG)=(void *)required(adv,"EventProviderEnabled");
+    if ((FARPROC)enabled!=required(ntdll,"EtwEventEnabled") ||
+        (FARPROC)enabled!=required(adv,"EventEnabled") ||
+        (FARPROC)provider_enabled!=required(ntdll,"EtwEventProviderEnabled") ||
+        (FARPROC)provider_enabled!=required(base,"EventProviderEnabled")) ExitProcess(551);
     ULONGLONG a=0,b=0;
     BYTE traits[]={5,0,'p','1',0}, descriptor[16]={0};
     if (reg(&id,NULL,NULL,&a) || reg(&id,NULL,NULL,&b) || !a || !b || a==b ||
+        enabled(a,descriptor) || provider_enabled(a,4,1) ||
         set(a,2,traits,sizeof(traits)) || write(a,descriptor,NULL,NULL,0,NULL) || event_write(a,descriptor,1,NULL) ||
         event_write(a,NULL,0,NULL)!=ERROR_INVALID_PARAMETER || drop(a) ||
         event_write(a,descriptor,0,NULL)!=ERROR_INVALID_HANDLE ||

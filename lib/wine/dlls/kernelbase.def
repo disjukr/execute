@@ -590,3 +590,5 @@ UnlockFile @656
 CreateTimerQueueTimer @657
 DeleteTimerQueueTimer @658
 QueryThreadCycleTime @659
+EventEnabled=ntdll.EtwEventEnabled @660
+EventProviderEnabled=ntdll.EtwEventProviderEnabled @661

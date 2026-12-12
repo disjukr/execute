@@ -963,7 +963,9 @@
     ["wcscspn","code"],
     ["wcsstr","code"],
     ["NtAllocateLocallyUniqueId","code"],
-    ["ZwAllocateLocallyUniqueId","code"]
+    ["ZwAllocateLocallyUniqueId","code"],
+    ["EtwEventEnabled","code"],
+    ["EtwEventProviderEnabled","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
@@ -1012,6 +1014,8 @@
     ["DuplicateTokenEx","kernelbase.DuplicateTokenEx"],
     ["RegOpenKeyExA","kernelbase.RegOpenKeyExA"],
     ["RegQueryValueExA","kernelbase.RegQueryValueExA"],
-    ["RegEnumKeyExA","kernelbase.RegEnumKeyExA"]
+    ["RegEnumKeyExA","kernelbase.RegEnumKeyExA"],
+    ["EventEnabled","ntdll.EtwEventEnabled"],
+    ["EventProviderEnabled","ntdll.EtwEventProviderEnabled"]
   ]
 }

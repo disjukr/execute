@@ -177,6 +177,18 @@ ULONG WINAPI EtwUnregisterTraceGuids(TRACEHANDLE handle)
     return handle ? unregister_provider(handle, TRUE) : ERROR_INVALID_PARAMETER;
 }
 
+/* Wine dlls/ntdll/misc.c, without debug logging. Registration alone does
+ * not enable a provider. Execute has no guest ETW consumer sessions. */
+BOOLEAN WINAPI EtwEventEnabled( REGHANDLE handle, const EVENT_DESCRIPTOR *descriptor )
+{
+    return FALSE;
+}
+
+BOOLEAN WINAPI EtwEventProviderEnabled( REGHANDLE handle, UCHAR level, ULONGLONG keyword )
+{
+    return FALSE;
+}
+
 ULONG WINAPI EtwEventWriteTransfer(REGHANDLE handle, PCEVENT_DESCRIPTOR descriptor, LPCGUID activity,
                                    LPCGUID related, ULONG count, PEVENT_DATA_DESCRIPTOR data)
 {
