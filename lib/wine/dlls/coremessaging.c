@@ -215,7 +215,9 @@ static HRESULT wrap_session(IUnknown **session)
     static const FARPROC methods[]={
         LOCAL_BASE,(FARPROC)local_registrar,LOCAL_UNUSED,(FARPROC)local_group,LOCAL_UNUSED,LOCAL_UNUSED,
         (FARPROC)local_port,LOCAL_UNUSED,LOCAL_UNUSED,LOCAL_UNUSED,LOCAL_UNUSED,(FARPROC)local_endpoint,
-        LOCAL_UNUSED,LOCAL_UNUSED,LOCAL_UNUSED,LOCAL_UNUSED,(FARPROC)local_timer,LOCAL_UNUSED
+        LOCAL_UNUSED,LOCAL_UNUSED,LOCAL_UNUSED,LOCAL_UNUSED,(FARPROC)local_timer,LOCAL_UNUSED,
+        /* Desktop session extensions include cross-process conversation setup. */
+        [20 ... 63]=LOCAL_UNUSED
     };
     struct local_message *obj;
     HRESULT hr=local_new(methods,&obj);
@@ -227,4 +229,30 @@ static HRESULT wrap_session(IUnknown **session)
     obj->dispatcher=*session;
     *session=(IUnknown *)obj;
     return S_OK;
+}
+
+/* Share the same thread queue with the in-process dispatcher. */
+struct dispatcher_options { DWORD size,thread,apartment; };
+
+HRESULT WINAPI CreateDispatcherQueueController(struct dispatcher_options options,IUnknown **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (options.size!=sizeof(options)) return E_INVALIDARG;
+    HMODULE runtime=GetModuleHandleW(L"CoreMessagingXP.dll");
+    if (!runtime) return HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND);
+    typedef HRESULT (WINAPI *create_fn)(struct dispatcher_options,IUnknown **);
+    create_fn create=(create_fn)GetProcAddress(runtime,"WinUICreateDispatcherQueueController");
+    return create ? create(options,out) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+}
+
+HRESULT WINAPI GetDispatcherQueueForCurrentThread(IUnknown **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    HMODULE runtime=GetModuleHandleW(L"CoreMessagingXP.dll");
+    if (!runtime) return S_OK;
+    typedef HRESULT (WINAPI *get_fn)(IUnknown **);
+    get_fn get=(get_fn)GetProcAddress(runtime,"WinUIGetDispatcherQueueForCurrentThread");
+    return get ? get(out) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
 }

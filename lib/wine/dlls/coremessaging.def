@@ -5,3 +5,5 @@ CoreUICreateEx @13
 CoreUIOpenExisting @15
 VisualDiagnosticsPort_Register @32
 VisualDiagnosticsPort_Unregister @33
+GetDispatcherQueueForCurrentThread @23
+CreateDispatcherQueueController @18
