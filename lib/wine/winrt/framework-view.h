@@ -105,7 +105,17 @@ static HRESULT create_main_window(void)
     if (!ui) return HRESULT_FROM_WIN32(GetLastError());
     create_fn create=(void *)GetProcAddress(ui,(LPCSTR)(ULONG_PTR)1500);
     if (!create) return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
-    return create(0,L"",CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,0,NULL,
+    /* A CoreWindow is a popup, so USER's overlapped-window default size
+     * does not apply. Start with a centered region of the guest desktop. */
+#ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+    unsigned screen[2]={0};
+    if (!GuiRequest(NULL,GUI_SCREEN_DIMENSION,SCREEN_DIMENSION_SNAPSHOT,screen))
+        return HRESULT_FROM_WIN32(ERROR_NOT_READY);
+#else
+    unsigned screen[2]={1024,768};
+#endif
+    UINT width=screen[0]-screen[0]/4,height=screen[1]-screen[1]/4;
+    return create(0,L"",(screen[0]-width)/2,(screen[1]-height)/2,width,height,0,NULL,
                   &window_iid,(void **)&guest_core_window);
 }
 
