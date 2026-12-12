@@ -1,3 +1,5 @@
 LIBRARY profapi.dll
 EXPORTS
+DestroyProfileEnvironment @102 NONAME
 GetProfileFolderPath @104 NONAME
+OpenAppContainerRegistryKey @114 NONAME
