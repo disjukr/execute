@@ -28,7 +28,16 @@ static void check_package_claims(BOOL packaged,PCWSTR expected)
     if (!open_process || !open_process(GetCurrentProcess(),TOKEN_DUPLICATE,&token) ||
         query(token,NULL,NULL,NULL,NULL,NULL,NULL,NULL)!=(LONG)0xc0000022 || !CloseHandle(token))
         ExitProcess(32);
+    struct { TOKEN_MANDATORY_LABEL label; SID sid; } integrity;
     if (!open_process(GetCurrentProcess(),TOKEN_QUERY,&token) ||
+        information(token,TokenIntegrityLevel,NULL,0,&used)!=(LONG)0xc0000023 ||
+        used!=sizeof(TOKEN_MANDATORY_LABEL)+sizeof(SID) ||
+        information(token,TokenIntegrityLevel,&integrity,used,&used) ||
+        integrity.label.Label.Sid!=&integrity.sid ||
+        integrity.label.Label.Attributes!=(SE_GROUP_INTEGRITY|SE_GROUP_INTEGRITY_ENABLED) ||
+        integrity.sid.Revision!=1 || integrity.sid.SubAuthorityCount!=1 ||
+        integrity.sid.IdentifierAuthority.Value[5]!=16 ||
+        integrity.sid.SubAuthority[0]!=SECURITY_MANDATORY_MEDIUM_RID ||
         query(token,NULL,NULL,NULL,NULL,NULL,NULL,NULL)!=(packaged ? 0 : (LONG)0xc0000225) ||
         !CloseHandle(token)) ExitProcess(32);
     if (query((HANDLE)3,NULL,NULL,NULL,NULL,NULL,NULL,&attributes)!=(LONG)0xc0000008 || attributes ||

@@ -467,6 +467,19 @@ static NTSTATUS guest_token_copy(uintptr_t output, unsigned capacity, uintptr_t 
     return STATUS_SUCCESS;
 }
 
+/* The virtual desktop runs as a non-elevated interactive user. */
+static NTSTATUS guest_token_integrity(uintptr_t output, unsigned capacity, uintptr_t returned)
+{
+    struct {
+        SID_AND_ATTRIBUTES label;
+        SID sid;
+    } info={0};
+    info.label.Sid=(void *)(output+offsetof(typeof(info),sid));
+    info.label.Attributes=SE_GROUP_INTEGRITY|SE_GROUP_INTEGRITY_ENABLED;
+    info.sid=(SID){SID_REVISION,1,SECURITY_MANDATORY_LABEL_AUTHORITY,{SECURITY_MANDATORY_MEDIUM_RID}};
+    return guest_token_copy(output,capacity,returned,&info,offsetof(typeof(info),sid)+sizeof(SID));
+}
+
 static NTSTATUS guest_token_user(uintptr_t output, unsigned capacity, uintptr_t returned)
 {
     /* local_user_sid from Wine's server/token.c, also the guest registry SID. */
@@ -584,6 +597,7 @@ uint32_t query_guest_token(uint64_t handle, unsigned kind, uintptr_t output, uns
     if (!status) {
         status=STATUS_NOT_SUPPORTED;
         if (kind==TokenGroups) status=guest_token_groups(output,capacity,returned);
+        else if (kind==TokenIntegrityLevel) status=guest_token_integrity(output,capacity,returned);
         else if (kind==TokenUser) status=guest_token_user(output,capacity,returned);
         else if (kind==TokenPrivileges) status=guest_token_copy(output,capacity,returned,&guest_privileges,sizeof(guest_privileges));
         else if (kind==TokenType) {
