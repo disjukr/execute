@@ -56,6 +56,34 @@ __declspec(dllimport) void WINAPI PathUnquoteSpacesW(WCHAR *);
 __declspec(dllimport) HRESULT WINAPI CreateStorageItemFromShellItem_FullTrustCaller_ForPackage(
     IShellItem *,DWORD,const void *,REFIID,void **);
 
+static void check_child_lookup(IInspectable *folder,const WCHAR *name,UINT32 length,HRESULT expected)
+{
+    struct folder_methods {
+        IInspectableVtbl base;
+        void *operations[6];
+        HRESULT (WINAPI *get_item)(IInspectable *,HSTRING,IInspectable **);
+    };
+    struct async_methods {
+        IInspectableVtbl base;
+        void *put_completed,*get_completed;
+        HRESULT (WINAPI *results)(IInspectable *,IInspectable **);
+    };
+    IInspectable *op=NULL,*child=NULL;
+    HSTRING value=NULL;
+    if (FAILED(WindowsCreateString(name,length,&value))) ExitProcess(54);
+    HRESULT hr=((const struct folder_methods *)folder->lpVtbl)->get_item(folder,value,&op);
+    WindowsDeleteString(value);
+    if (expected==E_INVALIDARG) {
+        if (hr!=expected || op) ExitProcess(55);
+        return;
+    }
+    if (FAILED(hr) || !op) ExitProcess(56);
+    hr=((const struct async_methods *)op->lpVtbl)->results(op,&child);
+    IInspectable_Release(op);
+    if (hr!=expected || (!!child)!=SUCCEEDED(hr)) ExitProcess(57);
+    if (child) IInspectable_Release(child);
+}
+
 static void check_storage_folder(void)
 {
     static const IID shell={0x43826d1e,0xe718,0x42ee,{0xbc,0x55,0xa1,0xe2,0x61,0xc3,0x7b,0xfe}};
@@ -68,6 +96,9 @@ static void check_storage_folder(void)
     if (FAILED(CreateStorageItemFromShellItem_FullTrustCaller_ForPackage(
         source,0,NULL,&folder,(void **)&view))) ExitProcess(46);
     IShellItem_Release(source);
+    check_child_lookup(view,L"calc.exe",8,S_OK);
+    check_child_lookup(view,L"execute-missing.file",20,HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND));
+    check_child_lookup(view,L"..\\Test",7,E_INVALIDARG);
     if (FAILED(IInspectable_QueryInterface(view,&item,(void **)&storage))) ExitProcess(47);
     IInspectable_Release(view);
     struct item_methods {
