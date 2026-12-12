@@ -693,7 +693,8 @@ EXPORT("windowPosition") int window_position(unsigned tid,unsigned hwnd,unsigned
     const bool hide_bottom=action==WINDOW_POSITION_VALIDATE_HIDE_BOTTOM ||
         action==WINDOW_POSITION_COMMIT_HIDE_BOTTOM;
     if (style&WS_CHILD) {
-        if (w->parent==display_desktop->top_window || w->parent->thread!=current ||
+        if (w->parent==display_desktop->top_window || !w->parent->thread ||
+            w->parent->thread->process!=current->process ||
             w->parent->in_destroy || (!hide_bottom && !show_top && action>WINDOW_POSITION_COMMIT)) return 0;
     } else if (w->parent!=display_desktop->top_window) return 0;
     if ((hide_bottom || show_top) && (!is_child(w) || !w->is_linked)) return 0;
