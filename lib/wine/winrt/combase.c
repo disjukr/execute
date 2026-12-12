@@ -604,7 +604,22 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
         resolved=L"C:\\Windows\\System32\\Windows.ApplicationModel.dll";
     } else if (snapshot && runtime_name_is(classid,L"Windows.Management.Policies.NamedPolicy")) {
         resolved=L"C:\\Windows\\System32\\Windows.Management.Workplace.dll";
-    } else if (snapshot && runtime_name_is(classid,L"Windows.Globalization.NumberFormatting.DecimalFormatter")) {
+    } else if (snapshot && (runtime_name_is(classid,L"Windows.Globalization.Calendar") ||
+                            runtime_name_is(classid,L"Windows.Globalization.CalendarIdentifiers") ||
+                            runtime_name_is(classid,L"Windows.Globalization.ClockIdentifiers") ||
+                            runtime_name_is(classid,L"Windows.Globalization.Collation.CharacterGroupings") ||
+                            runtime_name_is(classid,L"Windows.Globalization.CurrencyAmount") ||
+                            runtime_name_is(classid,L"Windows.Globalization.CurrencyIdentifiers") ||
+                            runtime_name_is(classid,L"Windows.Globalization.DateTimeFormatting.DateTimeFormatter") ||
+                            runtime_name_is(classid,L"Windows.Globalization.GeographicRegion") ||
+                            runtime_name_is(classid,L"Windows.Globalization.NumberFormatting.CurrencyFormatter") ||
+                            runtime_name_is(classid,L"Windows.Globalization.NumberFormatting.DecimalFormatter") ||
+                            runtime_name_is(classid,L"Windows.Globalization.NumberFormatting.IncrementNumberRounder") ||
+                            runtime_name_is(classid,L"Windows.Globalization.NumberFormatting.NumeralSystemTranslator") ||
+                            runtime_name_is(classid,L"Windows.Globalization.NumberFormatting.PercentFormatter") ||
+                            runtime_name_is(classid,L"Windows.Globalization.NumberFormatting.PermilleFormatter") ||
+                            runtime_name_is(classid,L"Windows.Globalization.NumberFormatting.SignificantDigitsNumberRounder") ||
+                            runtime_name_is(classid,L"Windows.Globalization.NumeralSystemIdentifiers"))) {
         resolved=L"C:\\Windows\\System32\\Windows.Globalization.dll";
     } else if (snapshot && runtime_name_is(classid,L"Windows.Globalization.Fonts.LanguageFontGroup")) {
         resolved=L"C:\\Windows\\System32\\Windows.Globalization.Fontgroups.dll";
