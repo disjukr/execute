@@ -706,6 +706,62 @@ static BOOL section_name_equal(const WCHAR *a,const WCHAR *b,unsigned chars,BOOL
     return TRUE;
 }
 
+/* Named sections are confined to this guest process and its single desktop
+ * identity. Accept a self-relative descriptor only when every supported
+ * re-open by that identity is allowed. Reject unmodelled restrictions. */
+static NTSTATUS section_acl(uintptr_t address,BOOL mandatory)
+{
+    ACL acl;
+    if (!guest_can_access(address,sizeof(acl),READ)) return STATUS_ACCESS_VIOLATION;
+    guest_read(&acl,address,sizeof(acl));
+    if (acl.AclRevision!=ACL_REVISION || acl.AclSize<sizeof(acl)) return STATUS_INVALID_ACL;
+    if (!guest_can_access(address,acl.AclSize,READ)) return STATUS_ACCESS_VIOLATION;
+    unsigned offset=sizeof(acl);
+    BOOL allowed=mandatory;
+    for (unsigned i=0;i<acl.AceCount;i++) {
+        struct { ACE_HEADER header; DWORD mask; SID sid; } ace;
+        if (acl.AclSize-offset<sizeof(ace)) return STATUS_INVALID_ACL;
+        guest_read(&ace,address+offset,sizeof(ace));
+        if (ace.header.AceSize>acl.AclSize-offset || ace.sid.Revision!=SID_REVISION ||
+            !ace.sid.SubAuthorityCount || ace.sid.SubAuthorityCount>SID_MAX_SUB_AUTHORITIES ||
+            ace.header.AceSize!=16+4*ace.sid.SubAuthorityCount) return STATUS_INVALID_ACL;
+        const BYTE *authority=ace.sid.IdentifierAuthority.Value;
+        if (authority[0] || authority[1] || authority[2] || authority[3] || authority[4])
+            return STATUS_NOT_SUPPORTED;
+        if (mandatory) {
+            if (ace.header.AceType!=SYSTEM_MANDATORY_LABEL_ACE_TYPE || authority[5]!=16 ||
+                ace.sid.SubAuthorityCount!=1 || ace.sid.SubAuthority[0]>SECURITY_MANDATORY_MEDIUM_RID)
+                return STATUS_NOT_SUPPORTED;
+        } else {
+            if (ace.header.AceType!=ACCESS_ALLOWED_ACE_TYPE) return STATUS_NOT_SUPPORTED;
+            if (authority[5]==5 && ace.sid.SubAuthorityCount==5 &&
+                ace.sid.SubAuthority[0]==SECURITY_NT_NON_UNIQUE &&
+                !(ace.header.AceFlags&INHERIT_ONLY_ACE) && (ace.mask&GENERIC_ALL)) {
+                DWORD tail[4];
+                guest_read(tail,address+offset+sizeof(ace),sizeof(tail));
+                if (!tail[0] && !tail[1] && !tail[2] && tail[3]==1000) allowed=TRUE;
+            }
+        }
+        offset+=ace.header.AceSize;
+    }
+    return allowed ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
+}
+
+static NTSTATUS section_descriptor(uintptr_t address)
+{
+    SECURITY_DESCRIPTOR_RELATIVE sd;
+    if (!guest_can_access(address,sizeof(sd),READ)) return STATUS_ACCESS_VIOLATION;
+    guest_read(&sd,address,sizeof(sd));
+    if (sd.Revision!=SECURITY_DESCRIPTOR_REVISION || !(sd.Control&SE_SELF_RELATIVE) ||
+        sd.Owner || sd.Group || !(sd.Control&SE_DACL_PRESENT) || !sd.Dacl)
+        return STATUS_NOT_SUPPORTED;
+    if ((sd.Control&SE_SACL_PRESENT) && sd.Sacl) {
+        NTSTATUS status=section_acl(address+sd.Sacl,TRUE);
+        if (status) return status;
+    }
+    return section_acl(address+sd.Dacl,FALSE);
+}
+
 /* As for the compact named synchronization objects, the only namespace
  * rooted in a handle is the guest's validated BaseNamedObjects directory. */
 static NTSTATUS read_section_name(uintptr_t attributes,BOOL creating,struct guest_section_name *name)
@@ -716,7 +772,12 @@ static NTSTATUS read_section_name(uintptr_t attributes,BOOL creating,struct gues
     if (!guest_can_access(attributes,sizeof(attr),READ)) return STATUS_ACCESS_VIOLATION;
     guest_read(&attr,attributes,sizeof(attr));
     if (attr.Length!=sizeof(attr)) return STATUS_INVALID_PARAMETER;
-    if (attr.SecurityDescriptor || attr.SecurityQualityOfService ||
+    if (attr.SecurityDescriptor) {
+        if (!creating) return STATUS_NOT_SUPPORTED;
+        NTSTATUS status=section_descriptor((uintptr_t)attr.SecurityDescriptor);
+        if (status) return status;
+    }
+    if (attr.SecurityQualityOfService ||
         (attr.Attributes & ~(OBJ_INHERIT|OBJ_CASE_INSENSITIVE|(creating ? OBJ_OPENIF : 0))))
         return STATUS_NOT_SUPPORTED;
     name->flags=attr.Attributes;

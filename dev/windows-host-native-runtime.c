@@ -4,6 +4,7 @@
 #include <winstring.h>
 #include <bcrypt.h>
 #include <shobjidl.h>
+#include <sddl.h>
 #include <urlmon.h>
 
 __declspec(dllimport) HRESULT WINAPI Bcp47GetExtensionSubstring(HSTRING,WCHAR,HSTRING *);
@@ -342,6 +343,26 @@ static BOOL CALLBACK visit_nation(GEOID id)
     return id!=134;
 }
 
+static void check_view_section(void)
+{
+    SECURITY_ATTRIBUTES sa={sizeof(sa),NULL,FALSE};
+    const WCHAR name[]=L"Local\\GuestViewService";
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"S:(ML;CIOI;NXNWNR;;;S-1-16-8192)D:(A;;GA;;;S-1-5-21-0-0-0-1000)",
+            SDDL_REVISION_1,&sa.lpSecurityDescriptor,NULL)) ExitProcess(89);
+    HANDLE section=CreateFileMappingW(INVALID_HANDLE_VALUE,&sa,PAGE_READWRITE,0,2048,name);
+    LocalFree(sa.lpSecurityDescriptor);
+    if (!section) ExitProcess(90);
+    HANDLE copy=OpenFileMappingW(FILE_MAP_READ,FALSE,name);
+    if (!copy || !CloseHandle(copy) || !CloseHandle(section)) ExitProcess(91);
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:(A;;GA;;;S-1-5-21-0-0-0-1001)",SDDL_REVISION_1,&sa.lpSecurityDescriptor,NULL))
+        ExitProcess(92);
+    if (CreateFileMappingW(INVALID_HANDLE_VALUE,&sa,PAGE_READWRITE,0,2048,name) ||
+        GetLastError()!=ERROR_ACCESS_DENIED) ExitProcess(93);
+    LocalFree(sa.lpSecurityDescriptor);
+}
+
 static void check_managed_group(void)
 {
     struct { SID sid; DWORD rid; } group;
@@ -354,6 +375,7 @@ static void check_managed_group(void)
 
 void start(void) {
     check_managed_group();
+    check_view_section();
     if (!EnumSystemGeoID(GEOCLASS_NATION,0,visit_nation) || !nations ||
         EnumSystemGeoID(0xffff,0,visit_nation) || GetLastError()!=ERROR_INVALID_FLAGS) ExitProcess(86);
     check_storage_paths();
