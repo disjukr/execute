@@ -62,7 +62,16 @@ static void check_shared_buffer_stream(void)
     REQUIRE(IStream_Read(clone, out, sizeof(out), &count) == S_OK &&
             count == 2 && out[0] == 60 && out[1] == 30, 30);
     REQUIRE(IStream_Read(clone, out, 1, &count) == S_FALSE && !count, 31);
-    REQUIRE(!IStream_Release(clone) && buffer.refs == 1, 32);
+    static const IID view_id={0xed3071e9,0xf556,0x4c46,{0x92,0x94,0x66,0x40,0xc8,0xc7,0x52,0x81}};
+    IUnknown *view=NULL;
+    REQUIRE(IStream_QueryInterface(clone,&view_id,(void **)&view)==S_OK && view, 110);
+    REQUIRE(IStream_Release(clone)==1 && buffer.refs==2, 111);
+    typedef HRESULT (WINAPI *view_data)(IUnknown *,UINT *,BYTE **);
+    BYTE *data=NULL;
+    UINT length=0;
+    REQUIRE(((view_data *)view->lpVtbl)[3](view,&length,&data)==S_OK, 112);
+    REQUIRE(length==3 && data==buffer.bytes && data[1]==60, 113);
+    REQUIRE(!IUnknown_Release(view) && buffer.refs == 1, 32);
     buffer.status = E_ACCESSDENIED;
     stream = (IStream *)&buffer;
     REQUIRE(SHCreateMemoryStreamOnSharedBuffer(&buffer, 3, &stream) == E_ACCESSDENIED &&
