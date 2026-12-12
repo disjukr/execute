@@ -456,6 +456,7 @@ done:
 #include "app-data-paths.h"
 #include "compositor.h"
 #include "dataexchange.h"
+#include "application-view.h"
 #include "web-account.h"
 #include "input-site.h"
 #include "activation-controller.h"
@@ -511,6 +512,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
             return input_site_query(runtime_name_is(classid,input_site_name) ?
                                     &input_site_factory : &input_config_factory,iid,out);
     }
+    if (runtime_name_is(classid,app_view_name) && agile_same_guid(iid,&app_view_iid))
+        return app_view_query(&app_view_statics,iid,out);
     if (runtime_name_is(classid,dragdrop_name))
         return guest_dragdrop_factory(iid,out);
     if (runtime_name_is(classid,web_account_manager_name))

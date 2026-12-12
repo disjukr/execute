@@ -2913,3 +2913,11 @@ BOOL WINAPI IsResizeLayoutSynchronizationEnabled(HWND hwnd)
 {
     return GetPropW(hwnd,resize_sync)!=NULL;
 }
+
+/* The browser compositor commits synchronously. There is no kernel
+ * DirectComposition fence associated with a guest resize. */
+HANDLE WINAPI GetResizeDCompositionSynchronizationObject(HWND hwnd)
+{
+    if (!IsWindow(hwnd)) SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    return NULL;
+}
