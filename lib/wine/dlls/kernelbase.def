@@ -592,3 +592,9 @@ DeleteTimerQueueTimer @658
 QueryThreadCycleTime @659
 EventEnabled=ntdll.EtwEventEnabled @660
 EventProviderEnabled=ntdll.EtwEventProviderEnabled @661
+GetLogicalProcessorInformation @662
+CreateMemoryResourceNotification @663
+AddVectoredExceptionHandler @664
+RemoveVectoredExceptionHandler @665
+IsValidLocaleName @666
+VirtualAllocFromApp @667

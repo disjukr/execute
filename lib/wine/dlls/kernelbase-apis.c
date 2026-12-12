@@ -911,3 +911,29 @@ DWORD WINAPI ReclaimVirtualMemory(void *address, SIZE_T size)
 {
     return ExecuteGuestOfferMemory(address,size,0);
 }
+
+/* The virtual platform reports a fixed memory budget. Represent its initial
+ * pressure with a waitable manual-reset event, independent of host pressure. */
+HANDLE WINAPI CreateMemoryResourceNotification(MEMORY_RESOURCE_NOTIFICATION_TYPE type)
+{
+    MEMORYSTATUSEX memory = { sizeof(memory) };
+    if (type != LowMemoryResourceNotification && type != HighMemoryResourceNotification) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    if (!GlobalMemoryStatusEx(&memory)) return NULL;
+    BOOL ready = type == LowMemoryResourceNotification ? memory.dwMemoryLoad >= 95 : memory.dwMemoryLoad < 90;
+    return CreateEventW(NULL,TRUE,ready,NULL);
+}
+
+#include "kernelbase-vectored.h"
+
+// Follow Wine's VirtualAllocFromApp protection check before guest allocation.
+void *WINAPI VirtualAllocFromApp(void *addr, SIZE_T size, DWORD type, DWORD protect)
+{
+    if (protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    return VirtualAlloc(addr,size,type,protect);
+}

@@ -581,3 +581,4 @@ __wgetmainargs @1494
 _wcmdln=MSVCRT__wcmdln @1495 DATA
 _fmode=MSVCRT__fmode @1496 DATA
 _commode=MSVCRT__commode @1497 DATA
+mbstowcs_s=_mbstowcs_s @1498
