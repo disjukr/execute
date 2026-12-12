@@ -123,14 +123,17 @@ static void dispose_completion_message(struct comp_msg *);
 static void mark_completion_dequeued(struct comp_msg *);
 static void cancel_port_wait_packets(struct completion *);
 static void notify_wait_packets(struct object *);
+static void complete_warp_batches(struct object *);
 struct guest_process {
     struct process process;
     uint64_t retired_user_time;
     uint64_t warp_resource_owner;
+    unsigned warp_serial;
 };
 #include "wine-server.inc"
 
-static const struct object_ops process_ops = {.size=sizeof(struct guest_process), .type=&process_type, .get_sync=process_get_sync, .destroy=process_destroy};
+#include "warp-batch.h"
+static const struct object_ops process_ops = {.size=sizeof(struct guest_process), .type=&process_type, .get_sync=process_get_sync, .destroy=destroy_guest_process};
 static const struct object_ops thread_ops = {.size=sizeof(struct thread), .type=&thread_type, .get_sync=thread_get_sync, .destroy=thread_destroy};
 static const struct object_ops startup_info_ops = {.size=sizeof(struct startup_info), .type=&no_type, .get_sync=startup_info_get_sync, .destroy=startup_info_destroy};
 struct type_descr process_type, thread_type;
@@ -801,19 +804,24 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         /* The second RPC argument is the optional WARP start gate. Compare
          * the objects themselves so a duplicated completion handle cannot
          * cause an early completion signal. */
-        if (!status && timeout) {
+        if (!status && !timeout)
+            status=track_warp_batch((struct guest_process *)p,event,&result[0]);
+        else if (!status) {
             struct event *start=get_event_obj(p,timeout,EVENT_MODIFY_STATE);
             if (!start) status=get_error();
             else {
                 if (start==event || !((struct event_sync *)start->sync)->manual)
                     status=STATUS_NOT_SUPPORTED;
-                else set_event(start);
+                else if (!(status=track_warp_batch((struct guest_process *)p,event,&result[0])))
+                    set_event(start);
                 release_object(start);
             }
         }
         release_object(event);
         return status;
     }
+    case RPC_WARP_ENQUEUE_CPU_EVENT:
+        return enqueue_warp_event(p,handle,timeout);
     case RPC_RELEASE_SEMAPHORE: {
         if (!timeout || timeout>INT_MAX) return STATUS_INVALID_PARAMETER;
         struct semaphore *sem=(struct semaphore *)get_handle_obj(p,handle,SEMAPHORE_MODIFY_STATE,&semaphore_ops);

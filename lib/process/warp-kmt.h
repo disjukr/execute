@@ -30,7 +30,7 @@ static struct warp_kmt_handle {
     enum warp_kmt_kind kind;
     uintptr_t view_address,client_cookie;
     int32_t priority;
-    uint32_t allocation_bytes,locks,backing;
+    uint32_t allocation_bytes,locks,backing,submission;
     /* WARP's single-allocation NT resource owns its two private descriptors.
      * The caller's buffers are only valid for the duration of creation. */
     uint8_t runtime_data[104], allocation_data[96];
@@ -314,7 +314,6 @@ static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
     if (op==WARP_DESTROY_ALLOCATION) return destroy_warp_allocation(address);
     if (op==WARP_CREATE_MONITORED_FENCE) return create_warp_monitored_fence(address);
     if (op==WARP_WAIT_FENCE) return wait_warp_monitored_fence(address);
-    if (op==WARP_SIGNAL_FENCE) return signal_warp_monitored_fence(address);
     uint32_t input[3];
     if (!guest_can_access(address,4,READ)) return WARP_ACCESS_VIOLATION;
     guest_read(input,address,4);
@@ -395,6 +394,7 @@ static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
 static uint32_t dispatch_warp_kmt(unsigned op,uint64_t address)
 {
     if (op==WARP_SUBMIT_COMMAND) return submit_warp_command(address);
+    if (op==WARP_SIGNAL_FENCE) return signal_warp_fence(address);
     begin_mapping();
     uint32_t status=dispatch_warp_kmt_locked(op,address);
     if (op==WARP_DESTROY_ALLOCATION || op==WARP_DESTROY_DEVICE || op==WARP_CLOSE)

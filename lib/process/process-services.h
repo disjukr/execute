@@ -43,7 +43,8 @@ enum process_service {
     RPC_WARP_VALIDATE_SUBMIT_EVENT = 40,
     RPC_WARP_SHARE_RESOURCE = 41,
     RPC_WARP_QUERY_RESOURCE = 42,
-    RPC_WARP_RESOURCE_LIVE = 43
+    RPC_WARP_RESOURCE_LIVE = 43,
+    RPC_WARP_ENQUEUE_CPU_EVENT = 44
 };
 
 enum native_wait_mode {

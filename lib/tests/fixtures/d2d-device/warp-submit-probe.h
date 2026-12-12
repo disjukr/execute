@@ -4,6 +4,7 @@ static void check_warp_submit(HMODULE win32u,UINT context)
     const LONG unsupported=(LONG)0xc00000bb, invalid=(LONG)0xc000000d;
     const LONG access_violation=(LONG)0xc0000005, invalid_handle=(LONG)0xc0000008;
     kmt_operation submit=require(win32u,"NtGdiDdDDISubmitCommand");
+    kmt_operation signal=require(win32u,"NtGdiDdDDISignalSynchronizationObjectFromGpu2");
     HMODULE kernel=LoadLibraryW(L"kernel32.dll");
     if (!kernel) ExitProcess(130);
 #define GET_KERNEL(name) __typeof__(&name) p##name=(void *)GetProcAddress(kernel,#name)
@@ -72,6 +73,29 @@ static void check_warp_submit(HMODULE win32u,UINT context)
         ExitProcess(142);
 
     HANDLE self=pGetCurrentProcess(),alias=NULL;
+    struct {
+        UINT count,pad;
+        const UINT *handles;
+        UINT flags,contexts;
+        const UINT *context_list;
+        HANDLE event;
+        UINT64 reserved[7];
+    } notification={0,0,NULL,2,1,&context,(HANDLE)(UINT_PTR)1,{0}};
+    if (signal(&notification)!=invalid_handle) ExitProcess(149);
+    if (!pDuplicateHandle(self,auto_event,self,&alias,0,FALSE,DUPLICATE_SAME_ACCESS))
+        ExitProcess(150);
+    notification.event=alias;
+    if (signal(&notification)) ExitProcess(151);
+    if (!pCloseHandle(alias)) ExitProcess(153);
+    if (pWaitForSingleObject(auto_event,0)!=WAIT_TIMEOUT) ExitProcess(154);
+    if (!pSetEvent(event)) ExitProcess(155);
+    if (pWaitForSingleObject(auto_event,0)!=WAIT_OBJECT_0) ExitProcess(156);
+    if (pWaitForSingleObject(auto_event,0)!=WAIT_TIMEOUT || !pResetEvent(event)) ExitProcess(157);
+    /* A late notification still observes completion after the UMD resets its event. */
+    notification.event=auto_event;
+    if (signal(&notification) || pWaitForSingleObject(auto_event,0)!=WAIT_OBJECT_0)
+        ExitProcess(152);
+    alias=NULL;
     if (!pDuplicateHandle(self,start_event,self,&alias,0,FALSE,DUPLICATE_SAME_ACCESS) ||
         !alias || alias==start_event)
         ExitProcess(143);

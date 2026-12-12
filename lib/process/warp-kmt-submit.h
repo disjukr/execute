@@ -19,7 +19,7 @@ struct warp_submit_sync {
 };
 _Static_assert(sizeof(struct warp_submit_sync)==0x130, "WARP SYNC submission size");
 
-static uint32_t read_warp_submit_events(uint64_t address,uint32_t *event,uint32_t *start)
+static uint32_t read_warp_submit_events(uint64_t address,uint32_t *event,uint32_t *start,uint32_t *id)
 {
     struct warp_submit_command request;
     struct warp_submit_sync sync;
@@ -56,20 +56,26 @@ static uint32_t read_warp_submit_events(uint64_t address,uint32_t *event,uint32_
             if (commands[i]) return WARP_NOT_SUPPORTED;
     }
     *event=sync.event;
+    *id=context->id;
     *start=sync.wait_event;
     return 0;
 }
 
-unsigned process_call(unsigned,unsigned,unsigned,uintptr_t,uintptr_t,uintptr_t);
-
 static uint32_t submit_warp_command(uint64_t address)
 {
-    uint32_t event,start;
+    uint32_t event,start,id,values[4]={0};
     begin_mapping();
-    const uint32_t status=read_warp_submit_events(address,&event,&start);
+    uint32_t status=read_warp_submit_events(address,&event,&start,&id);
     end_mapping();
     if (status) return status;
 
     /* No GPU work precedes the software batch in this empty command page. */
-    return process_call(RPC_WARP_VALIDATE_SUBMIT_EVENT,event,start,0,0,0);
+    status=process_request(RPC_WARP_VALIDATE_SUBMIT_EVENT,event,start,NULL,NULL,values);
+    if (!status) {
+        begin_mapping();
+        struct warp_kmt_handle *context=find_warp_kmt_handle(id,WARP_CONTEXT);
+        if (context && context->submission<values[0]) context->submission=values[0];
+        end_mapping();
+    }
+    return status;
 }

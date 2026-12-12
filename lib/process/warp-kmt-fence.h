@@ -58,7 +58,7 @@ static uint32_t wait_warp_monitored_fence(uintptr_t address)
     return value>=goal ? 0 : WARP_NOT_SUPPORTED;
 }
 
-static uint32_t signal_warp_monitored_fence(uintptr_t address)
+static uint32_t read_warp_signal(uintptr_t address,uint32_t *event,uint32_t *submission)
 {
     struct {
         uint32_t count,pad;
@@ -69,6 +69,18 @@ static uint32_t signal_warp_monitored_fence(uintptr_t address)
     } request;
     if (!guest_can_access(address,sizeof(request),READ)) return WARP_ACCESS_VIOLATION;
     guest_read(&request,address,sizeof(request));
+    if (request.flags==2 && !request.count && request.context_count==1) {
+        /* EnqueueCpuEvent uses the union's event handle instead of a value array. */
+        if (!request.values || request.values>UINT32_MAX) return WARP_INVALID_HANDLE;
+        if (!guest_can_access(request.contexts,4,READ)) return WARP_ACCESS_VIOLATION;
+        uint32_t id;
+        guest_read(&id,request.contexts,4);
+        struct warp_kmt_handle *context=find_warp_kmt_handle(id,WARP_CONTEXT);
+        if (!context) return WARP_INVALID_HANDLE;
+        *event=request.values;
+        *submission=context->submission;
+        return 0;
+    }
     if (request.flags || request.context_count!=1 || request.count!=1) return WARP_NOT_SUPPORTED;
     if (!guest_can_access(request.handles,4,READ) || !guest_can_access(request.contexts,4,READ) ||
         !guest_can_access(request.values,8,READ)) return WARP_ACCESS_VIOLATION;
@@ -84,4 +96,14 @@ static uint32_t signal_warp_monitored_fence(uintptr_t address)
     if (goal<__atomic_load_n(value,__ATOMIC_RELAXED)) return WARP_INVALID_PARAMETER;
     __atomic_store_n(value,goal,__ATOMIC_RELEASE);
     return 0;
+}
+
+static uint32_t signal_warp_fence(uintptr_t address)
+{
+    uint32_t event=0,submission=0,values[4]={0};
+    begin_mapping();
+    uint32_t status=read_warp_signal(address,&event,&submission);
+    end_mapping();
+    if (status || !event) return status;
+    return process_request(RPC_WARP_ENQUEUE_CPU_EVENT,event,submission,NULL,NULL,values);
 }
