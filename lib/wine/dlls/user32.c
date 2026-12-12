@@ -1868,6 +1868,8 @@ DWORD WINAPI GetMessagePos(void)
     return (DWORD)(last_guest_message_state()>>32);
 }
 
+static BOOL destroy_guest_window(HWND hwnd,BOOL orphan);
+
 static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT flags,UINT action)
 {
     unsigned result[9]={first,first || last ? last : UINT_MAX,flags};
@@ -1878,7 +1880,9 @@ static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT fl
         /* Wine processes WinEvents like sent messages, even in a filtered
          * PM_NOREMOVE peek. The ordinary caller never observes a WinEvent MSG. */
         if (received==4) {
-            SendMessageW((HWND)(UINT_PTR)result[1],result[0],
+            const HWND target=(HWND)(UINT_PTR)result[1];
+            if (result[0]==GUEST_DESTROY_ORPHAN_MESSAGE) destroy_guest_window(target,TRUE);
+            else SendMessageW(target,result[0],
                          (UINT64)result[4]<<32|result[2],(UINT64)result[5]<<32|result[3]);
         } else if (received==2) {
             WINEVENTPROC proc=(WINEVENTPROC)((UINT64)result[8]<<32|result[7]);
@@ -2643,10 +2647,10 @@ void WINAPI ExecuteSetWindowDragDropCleanup(window_cleanup_fn cleanup)
     __atomic_store_n(&window_dragdrop_cleanup,cleanup,__ATOMIC_RELEASE);
 }
 
-static BOOL notify_guest_destroy_tree(HWND hwnd)
+static BOOL notify_guest_destroy_tree(HWND hwnd,BOOL orphan)
 {
     unsigned state[4]={0};
-    if (!GuiRequest(hwnd,GUI_BEGIN_WINDOW_DESTROY,0,state)) return FALSE;
+    if (!GuiRequest(hwnd,GUI_BEGIN_WINDOW_DESTROY,orphan,state)) return FALSE;
     if (state[0]) ReleaseCapture();
 #ifdef EXECUTE_USER32_OWNER_MODAL_FIXTURE
     /* Pinned Wine destroys owned popups before the owner's destroy message.
@@ -2662,14 +2666,19 @@ static BOOL notify_guest_destroy_tree(HWND hwnd)
     if (!proc) return FALSE;
     proc(hwnd,WM_DESTROY,0,0);
 
+    const DWORD tid=GetCurrentThreadId();
     for (HWND child=GetWindow(hwnd,GW_CHILD); child; child=GetWindow(child,GW_HWNDNEXT))
-        if (!IsWindowInDestroy(child) && !notify_guest_destroy_tree(child)) return FALSE;
+        if (GetWindowThreadProcessId(child,NULL)==tid && !IsWindowInDestroy(child) &&
+            !notify_guest_destroy_tree(child,FALSE)) return FALSE;
     return TRUE;
 }
 static BOOL retire_guest_destroy_tree(HWND hwnd)
 {
-    HWND child;
-    while ((child=GetWindow(hwnd,GW_CHILD))) {
+    const DWORD tid=GetCurrentThreadId();
+    for (;;) {
+        HWND child=GetWindow(hwnd,GW_CHILD);
+        while (child && GetWindowThreadProcessId(child,NULL)!=tid) child=GetWindow(child,GW_HWNDNEXT);
+        if (!child) break;
         if (!IsWindowInDestroy(child) || !retire_guest_destroy_tree(child)) return FALSE;
     }
     const WNDPROC proc=window_procedure(hwnd);
@@ -2687,12 +2696,9 @@ static BOOL retire_guest_destroy_tree(HWND hwnd)
     if (system) DestroyMenu(system);
     return GuiRequest(hwnd,GUI_RELEASE_WINDOW,0,NULL);
 }
-#endif
-
-BOOL WINAPI DestroyWindow(HWND hwnd)
+static BOOL destroy_guest_window(HWND hwnd,BOOL orphan)
 {
-#ifdef _WIN64
-    if (!notify_guest_destroy_tree(hwnd)) return FALSE;
+    if (!notify_guest_destroy_tree(hwnd,orphan)) return FALSE;
 #ifndef EXECUTE_USER32_VISIBLE_CHILD_FIXTURE
     if ((GetWindowLongW(hwnd,GWL_STYLE)&WS_CHILD) &&
         !(GetWindowLongW(hwnd,GWL_EXSTYLE)&WS_EX_NOPARENTNOTIFY)) {
@@ -2703,6 +2709,13 @@ BOOL WINAPI DestroyWindow(HWND hwnd)
     if (!IsWindow(hwnd)) return TRUE;
 #endif
     return retire_guest_destroy_tree(hwnd);
+}
+#endif
+
+BOOL WINAPI DestroyWindow(HWND hwnd)
+{
+#ifdef _WIN64
+    return destroy_guest_window(hwnd,FALSE);
 #else
     HDC dc=DisplayWindowDC(hwnd);
     WNDPROC proc=window_procedure(hwnd);

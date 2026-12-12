@@ -105,8 +105,15 @@ static void release_display_window(struct window *w)
     if (foreground && (foreground->shared->focus==w->handle ||
         (!foreground->shared->focus && foreground->shared->active==w->handle)))
         release_foreground_keys(w->desktop);
-    while(!list_empty(&w->children))
-        release_display_window(LIST_ENTRY(w->children.next,struct window,entry));
+    while (!list_empty(&w->children)) {
+        struct window *child=LIST_ENTRY(w->children.next,struct window,entry);
+        if (w->in_destroy && child->thread!=w->thread && child->thread->state!=TERMINATED &&
+            child->thread->process==w->thread->process) {
+            /* Keep the original owning thread responsible for its WndProc and DC. */
+            set_parent_window(child,NULL);
+            send_notify_message(child->handle,GUEST_DESTROY_ORPHAN_MESSAGE,0,0);
+        } else release_display_window(child);
+    }
     struct message *msg,*next;
     struct msg_queue *q=w->thread->queue;
     struct timer *timer,*next_timer;
@@ -1166,22 +1173,24 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         /* A child canvas cannot yet be remounted as a top-level shell. */
         if (parent==display_desktop->top_window) return 1;
         if (!parent->thread) { result[0]=ERROR_INVALID_WINDOW_HANDLE; return 1; }
-        if (w->thread!=current || parent->thread!=current || !is_child(w) ||
+        if (w->thread!=current || parent->thread->process!=current->process || !is_child(w) ||
             !w->frame_recorded || !parent->frame_recorded || w->modal_owner || w->modal_child ||
-            !is_dpi_awareness_compatible(w,parent) ||
+            w->is_orphan || parent->is_orphan || !is_dpi_awareness_compatible(w,parent) ||
             ((w->shared->info.style.ex|parent->shared->info.style.ex)&WS_EX_LAYOUTRTL)) return 1;
         if (w->parent==display_desktop->top_window && !can_reparent_top_level(w)) return 1;
         int64_t dx=0,dy=0;
         unsigned depth=0;
         for (struct window *p=w->parent;p && p!=display_desktop->top_window;p=p->parent) {
-            if (++depth>8 || !p->frame_recorded || p->thread!=current || p->in_destroy) return 1;
+            if (++depth>8 || !p->frame_recorded || !p->thread ||
+                p->thread->process!=current->process || p->in_destroy) return 1;
             dx+=(int64_t)p->window_rect.left+p->frame_left;
             dy+=(int64_t)p->window_rect.top+p->frame_top;
         }
         depth=0;
         for (struct window *p=parent;p && p!=display_desktop->top_window;p=p->parent) {
             if (p==w) { result[0]=ERROR_INVALID_PARAMETER; return 1; }
-            if (++depth>8 || !p->frame_recorded || p->thread!=current || p->in_destroy) return 1;
+            if (++depth>8 || !p->frame_recorded || !p->thread ||
+                p->thread->process!=current->process || p->in_destroy) return 1;
             dx-=(int64_t)p->window_rect.left+p->frame_left;
             dy-=(int64_t)p->window_rect.top+p->frame_top;
         }
@@ -1652,7 +1661,8 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     case GUI_OWNER_MODAL_FIXTURE:
         return w->handle==hwnd && owner_modal(w,arg);
     case GUI_BEGIN_WINDOW_DESTROY:
-        if (w->in_destroy) return 0;
+        if (w->in_destroy || (arg && (arg!=1 || !w->is_orphan || !w->parent || !w->parent->in_destroy)))
+            return 0;
         w->in_destroy=true;
         result[0]=w->thread->queue && w->thread->queue->input->shared->capture==hwnd;
         queue_win_event(hwnd,EVENT_OBJECT_DESTROY,OBJID_WINDOW,0);
