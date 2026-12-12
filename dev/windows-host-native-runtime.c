@@ -4,6 +4,7 @@
 #include <winstring.h>
 #include <bcrypt.h>
 #include <shobjidl.h>
+#include <urlmon.h>
 
 __declspec(dllimport) HRESULT WINAPI Bcp47IsWellFormed(HSTRING,BOOL *);
 __declspec(dllimport) HRESULT WINAPI Bcp47GetIsoScriptCode(HSTRING,HSTRING *);
@@ -82,6 +83,24 @@ static void check_child_lookup(IInspectable *folder,const WCHAR *name,UINT32 len
     IInspectable_Release(op);
     if (hr!=expected || (!!child)!=SUCCEEDED(hr)) ExitProcess(57);
     if (child) IInspectable_Release(child);
+}
+
+__declspec(dllimport) HRESULT WINAPI PrivateCoInternetCombineIUri(IUri *,IUri *,DWORD,IUri **,DWORD_PTR);
+
+static void check_resource_uri(void)
+{
+    IUri *base=NULL,*relative=NULL,*result=NULL;
+    static const WCHAR expected[]=L"ms-resource:///Resources/AppName";
+    BSTR absolute=NULL;
+    if (FAILED(CreateUri(L"ms-resource:///Resources/",Uri_CREATE_CRACK_UNKNOWN_SCHEMES,0,&base)) ||
+        FAILED(CreateUri(L"AppName",Uri_CREATE_ALLOW_RELATIVE,0,&relative)) ||
+        FAILED(PrivateCoInternetCombineIUri(base,relative,0,&result,0))) ExitProcess(58);
+    IUri_Release(relative);
+    IUri_Release(base);
+    if (IUri_GetAbsoluteUri(result,&absolute)!=S_OK || !absolute) ExitProcess(59);
+    for (unsigned i=0;i<ARRAYSIZE(expected);i++) if (absolute[i]!=expected[i]) ExitProcess(60);
+    SysFreeString(absolute);
+    IUri_Release(result);
 }
 
 static void check_storage_folder(void)
@@ -208,6 +227,7 @@ void start(void) {
     if (SUCCEEDED(RoGetActivationFactory(name,&iid,&object)) || requested!=1) ExitProcess(16);
     WindowsDeleteString(name);
     check_language_tags();
+    check_resource_uri();
     check_storage_folder();
     RoUninitialize();
     ExitProcess(0);
