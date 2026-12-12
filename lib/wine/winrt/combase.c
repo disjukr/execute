@@ -720,6 +720,9 @@ BOOL WINAPI RoIsASTAWorkScheduledAtPriorityOrHigher(INT priority)
 void WINAPI CoHandlePriorityEventsFromMessagePump(void)
 {
     if ((DWORD)InterlockedCompareExchange(&view_owner,0,0)==GetCurrentThreadId() &&
-        InterlockedExchange(&launch_pending,0))
+        InterlockedExchange(&launch_pending,0)) {
         typed_event_handlers_notify(&view_handlers,&main_view,&launch_objects[0]);
+        typed_event_handlers_notify(&splash_handlers,&splash_screen,NULL);
+        release_typed_handlers(&splash_handlers);
+    }
 }

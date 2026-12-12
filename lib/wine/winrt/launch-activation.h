@@ -75,13 +75,75 @@ static HRESULT WINAPI launch_prelaunch(IInspectable *self,BYTE *out)
     *out=FALSE;
     return S_OK;
 }
+/* The desktop host does not paint a separate splash image. Its launch
+ * surface lasts until control returns from the initial activation. */
+static const IID splash_iid={0xca4d975c,0xd4d6,0x43f0,{0x97,0xc0,0x08,0x33,0xc6,0x39,0x1c,0x24}};
+static struct list splash_handlers=LIST_INIT(splash_handlers);
+static HRESULT WINAPI splash_query(IInspectable *self,REFIID iid,void **out)
+{
+    if (!out || !iid) return E_POINTER;
+    *out=NULL;
+    if (!agile_same_guid(iid,&agile_unknown) && !agile_same_guid(iid,&property_inspectable) &&
+        !agile_same_guid(iid,&agile_marker) && !agile_same_guid(iid,&splash_iid)) return E_NOINTERFACE;
+    *out=self;
+    launch_add(self);
+    return S_OK;
+}
+static HRESULT WINAPI splash_iids(IInspectable *self,ULONG *count,IID **ids)
+{
+    if (!count || !ids) return E_POINTER;
+    *count=0;
+    *ids=CoTaskMemAlloc(sizeof(splash_iid));
+    if (!*ids) return E_OUTOFMEMORY;
+    **ids=splash_iid;
+    *count=1;
+    return S_OK;
+}
+static HRESULT WINAPI splash_name(IInspectable *self,HSTRING *out)
+{
+    static const WCHAR name[]=L"Windows.ApplicationModel.Activation.SplashScreen";
+    return WindowsCreateString(name,ARRAYSIZE(name)-1,out);
+}
+struct splash_rect { float x,y,width,height; };
+static HRESULT WINAPI splash_location(IInspectable *self,struct splash_rect *out)
+{
+    if (!out) return E_POINTER;
+    *out=(struct splash_rect){0};
+    return S_OK;
+}
+static HRESULT WINAPI splash_register(IInspectable *self,IUnknown *handler,struct lifetime_token *token)
+{
+    if (!handler || !token) return E_INVALIDARG;
+    return typed_event_handlers_append(&splash_handlers,handler,token);
+}
+static HRESULT WINAPI splash_revoke(IInspectable *self,struct lifetime_token token)
+{
+    return typed_event_handlers_remove(&splash_handlers,&token);
+}
+static const struct {
+    IInspectableVtbl base;
+    HRESULT (WINAPI *location)(IInspectable *,struct splash_rect *);
+    HRESULT (WINAPI *add)(IInspectable *,IUnknown *,struct lifetime_token *);
+    HRESULT (WINAPI *remove)(IInspectable *,struct lifetime_token);
+} splash_methods={
+    {splash_query,launch_add,launch_release,splash_iids,splash_name,settings_trust},
+    splash_location,splash_register,splash_revoke
+};
+static IInspectable splash_screen={&splash_methods.base};
+static HRESULT WINAPI launch_splash(IInspectable *self,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=&splash_screen;
+    IInspectable_AddRef(*out);
+    return S_OK;
+}
 #define LAUNCH_BASE {launch_query,launch_add,launch_release,launch_iids,launch_name,settings_trust}
 static const struct {
     IInspectableVtbl base;
     HRESULT (WINAPI *kind)(IInspectable *,INT *);
     HRESULT (WINAPI *previous)(IInspectable *,INT *);
     HRESULT (WINAPI *splash)(IInspectable *,IInspectable **);
-} activated_methods={LAUNCH_BASE,launch_zero,launch_zero,launch_absent};
+} activated_methods={LAUNCH_BASE,launch_zero,launch_zero,launch_splash};
 static const struct {
     IInspectableVtbl base;
     HRESULT (WINAPI *arguments)(IInspectable *,HSTRING *);
