@@ -11,7 +11,8 @@ enum warp_kmt_operation {
     WARP_CREATE_ALLOCATION, WARP_LOCK_ALLOCATION, WARP_UNLOCK_ALLOCATION, WARP_DESTROY_ALLOCATION,
     WARP_CREATE_MONITORED_FENCE, WARP_DESTROY_MONITORED_FENCE, WARP_WAIT_FENCE, WARP_SIGNAL_FENCE,
     WARP_SUBMIT_COMMAND, WARP_SHARE_OBJECTS, WARP_QUERY_NT_RESOURCE, WARP_OPEN_NT_RESOURCE,
-    WARP_QUEUED_LIMIT, WARP_SET_CONTEXT_PRIORITY, WARP_GET_CONTEXT_PRIORITY, WARP_KMT_OPERATIONS
+    WARP_QUEUED_LIMIT, WARP_SET_CONTEXT_PRIORITY, WARP_GET_CONTEXT_PRIORITY,
+    WARP_CONFIGURE_SHARED_RESOURCE, WARP_KMT_OPERATIONS
 };
 enum warp_kmt_kind {
     WARP_ADAPTER=1, WARP_DEVICE, WARP_CONTEXT, WARP_PAGING_QUEUE, WARP_FENCE, WARP_ALLOCATION,
@@ -30,6 +31,7 @@ static struct warp_kmt_handle {
     enum warp_kmt_kind kind;
     uintptr_t view_address,client_cookie;
     int32_t priority;
+    uint8_t dwm_access;
     uint32_t allocation_bytes,locks,backing,submission,queued_limit;
     /* WARP's single-allocation NT resource owns its two private descriptors.
      * The caller's buffers are only valid for the duration of creation. */
@@ -306,6 +308,7 @@ static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
     if (op==WARP_CREATE_PAGING_QUEUE) return create_warp_paging_queue(address);
     if (op==WARP_CREATE_CONTEXT) return create_warp_context(address);
     if (op==WARP_CREATE_ALLOCATION) return create_warp_allocation(address);
+    if (op==WARP_CONFIGURE_SHARED_RESOURCE) return configure_warp_resource(address);
     if (op==WARP_SHARE_OBJECTS) return share_warp_resource(address);
     if (op==WARP_QUERY_NT_RESOURCE || op==WARP_OPEN_NT_RESOURCE)
         return access_warp_resource(address,op==WARP_OPEN_NT_RESOURCE);

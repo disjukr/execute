@@ -62,6 +62,18 @@ static void check_warp_allocation(HMODULE win32u,UINT device,UINT unrelated_hand
     if (allocate(&request) || !info.handle || !request.resource || info.handle==request.resource ||
         request.share || request.flags!=(sharing_flags|0x4000)) ExitProcess(107);
 
+    kmt_operation configure=require(win32u,"NtGdiDdDDIConfigureSharedResource");
+    struct { UINT device,resource; BYTE dwm; HANDLE process; BYTE allow; }
+        access={unrelated_handle,request.resource,1,NULL,1};
+    if (configure(&access)!=invalid_handle) ExitProcess(124);
+    access.device=device;
+    if (configure(&access)) ExitProcess(125);
+    access.dwm=0;
+    access.process=(HANDLE)(INT_PTR)-1;
+    if (configure(&access)!=(LONG)0xc00000bb) ExitProcess(126);
+    access.dwm=1;
+    access.process=NULL;
+
     locked.allocation=info.handle;
     locked.data=NULL;
     if (lock(&locked) || !locked.data || locked.gpu_address || locked.data[0] || locked.data[1023])
@@ -150,6 +162,9 @@ static void check_warp_allocation(HMODULE win32u,UINT device,UINT unrelated_hand
         }
     }
 
+    access.allow=0;
+    access.resource=opened.resource;
+    if (configure(&access)) ExitProcess(127);
     locked.allocation=opened_allocation.handle;
     release.allocations=&opened_allocation.handle;
     if (lock(&locked) || !locked.data || locked.data[0]!=0x39 || locked.data[1023]!=0x93 ||

@@ -23,6 +23,37 @@ static void collect_warp_backings(void)
     __atomic_store_n(&warp_waiting_for_close,pending,__ATOMIC_RELEASE);
 }
 
+static struct warp_kmt_handle *warp_resource_allocation(uint32_t id)
+{
+    for (unsigned i=0;i<sizeof(warp_kmt_handles)/sizeof(*warp_kmt_handles);i++) {
+        struct warp_kmt_handle *h=&warp_kmt_handles[i];
+        if (h->id && h->kind==WARP_ALLOCATION && h->parent==id) return h;
+    }
+    return NULL;
+}
+
+static uint32_t configure_warp_resource(uint64_t address)
+{
+    struct {
+        uint32_t device,resource;
+        uint8_t dwm,pad[7];
+        uint64_t process;
+        uint8_t allow,pad2[7];
+    } request;
+    _Static_assert(sizeof(request)==32,"AMD64 D3DKMT_CONFIGURESHAREDRESOURCE");
+    if (!guest_can_access(address,sizeof(request),READ)) return WARP_ACCESS_VIOLATION;
+    guest_read(&request,address,sizeof(request));
+    struct warp_kmt_handle *resource=find_warp_kmt_handle(request.resource,WARP_RESOURCE);
+    if (!resource || resource->parent!=request.device) return WARP_INVALID_HANDLE;
+    /* The guest compositor is local. Never grant another process access. */
+    if (!request.dwm || request.process) return WARP_NOT_SUPPORTED;
+    struct warp_kmt_handle *h=warp_resource_allocation(request.resource);
+    if (h && h->backing) h=find_warp_kmt_handle(h->backing,WARP_BACKING);
+    if (!h) return WARP_INVALID_HANDLE;
+    h->dwm_access=!!request.allow;
+    return 0;
+}
+
 static uint32_t share_warp_resource(uint64_t count)
 {
     uint64_t handles=regs.gpr[2],attr=regs.gpr[8],out=stack_argument(40);
@@ -39,11 +70,7 @@ static uint32_t share_warp_resource(uint64_t count)
     guest_read(&id,handles,4);
     struct warp_kmt_handle *resource=find_warp_kmt_handle(id,WARP_RESOURCE);
     if (!resource) return WARP_INVALID_HANDLE;
-    struct warp_kmt_handle *allocation=NULL;
-    for (unsigned i=0;i<sizeof(warp_kmt_handles)/sizeof(*warp_kmt_handles);i++) {
-        struct warp_kmt_handle *h=&warp_kmt_handles[i];
-        if (h->id && h->kind==WARP_ALLOCATION && h->parent==id) { allocation=h; break; }
-    }
+    struct warp_kmt_handle *allocation=warp_resource_allocation(id);
     if (!allocation) return WARP_INVALID_HANDLE;
     uint32_t key=allocation->backing;
     if (!key) {
@@ -60,6 +87,7 @@ static uint32_t share_warp_resource(uint64_t count)
         return status;
     }
     if (!allocation->backing) {
+        backing->dwm_access=allocation->dwm_access;
         backing->view_address=allocation->view_address;
         backing->allocation_bytes=allocation->allocation_bytes;
         __builtin_memcpy(backing->runtime_data,resource->runtime_data,sizeof(backing->runtime_data));
