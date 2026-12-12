@@ -118,7 +118,8 @@ Both opt-in COMBASE variants expose the allocator family from the no-spy
 path in pinned Wine's `dlls/combase/malloc.c`: `CoTaskMemAlloc`,
 `CoTaskMemFree`, and `CoTaskMemRealloc`. They use the same real process heap
 regardless of the call route and do not require an initialized apartment.
-`CoGetMalloc`, allocator spies and broader OLE32/COM registration are not
+COMBASE also exposes `CoGetMalloc(MEMCTX_TASK)` over that heap.
+Allocator spies and broader OLE32/COM registration are not
 provided here. The build's test-only `ole32.dll` contains PE forwarders;
 it is not an OLE32 replacement or a standard Execute runtime asset.
 

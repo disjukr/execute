@@ -345,6 +345,17 @@ static void test_task_memory(void)
     Alloc direct_alloc=(Alloc)GetProcAddress(module,"CoTaskMemAlloc");
     Free direct_free=(Free)GetProcAddress(module,"CoTaskMemFree");
     check(direct_alloc && direct_free,102);
+    HRESULT (WINAPI *get_malloc)(DWORD,IMalloc **)=(void *)GetProcAddress(module,"CoGetMalloc");
+    IMalloc *allocator=NULL;
+    check(get_malloc && get_malloc(0,&allocator)==E_INVALIDARG && !allocator,102);
+    check(get_malloc(MEMCTX_TASK,&allocator)==S_OK && allocator,102);
+    void *owned=IMalloc_Alloc(allocator,23);
+    check(owned && IMalloc_GetSize(allocator,owned)==23 && IMalloc_DidAlloc(allocator,owned),102);
+    direct_free(owned);
+    owned=IMalloc_Realloc(allocator,direct_alloc(5),29);
+    check(owned && IMalloc_GetSize(allocator,owned)==29,102);
+    IMalloc_Free(allocator,owned);
+    IMalloc_Release(allocator);
     BYTE *a=CoTaskMemAlloc(0), *b=CoTaskMemRealloc(NULL,0), *c=direct_alloc(17);
     check(a && b && c && a!=b && b!=c && a!=c,103);
     check(!((uintptr_t)a&15) && !((uintptr_t)b&15) && !((uintptr_t)c&15),104);

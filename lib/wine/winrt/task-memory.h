@@ -20,3 +20,35 @@ void *WINAPI CoTaskMemRealloc(void *mem,SIZE_T size)
     HeapFree(GetProcessHeap(),0,mem);
     return NULL;
 }
+
+/* Wine's process-wide task allocator, without IMallocSpy dispatch. */
+static HRESULT WINAPI task_query(IMalloc *iface,REFIID iid,void **out)
+{
+    if (!iid || !out) return E_POINTER;
+    *out=NULL;
+    if ((iid->Data1!=0 && iid->Data1!=2) || iid->Data2 || iid->Data3 ||
+        iid->Data4[0]!=0xc0 || iid->Data4[7]!=0x46) return E_NOINTERFACE;
+    for (unsigned i=1;i<7;i++) if (iid->Data4[i]) return E_NOINTERFACE;
+    *out=iface;
+    return S_OK;
+}
+static ULONG WINAPI task_add(IMalloc *iface) { return 2; }
+static ULONG WINAPI task_release(IMalloc *iface) { return 1; }
+static void *WINAPI task_alloc(IMalloc *iface,SIZE_T size) { return CoTaskMemAlloc(size); }
+static void *WINAPI task_realloc(IMalloc *iface,void *mem,SIZE_T size) { return CoTaskMemRealloc(mem,size); }
+static void WINAPI task_free(IMalloc *iface,void *mem) { CoTaskMemFree(mem); }
+static SIZE_T WINAPI task_size(IMalloc *iface,void *mem) { return HeapSize(GetProcessHeap(),0,mem); }
+static INT WINAPI task_did_alloc(IMalloc *iface,void *mem) { return HeapValidate(GetProcessHeap(),0,mem); }
+static void WINAPI task_minimize(IMalloc *iface) {}
+static const IMallocVtbl task_methods={
+    task_query,task_add,task_release,task_alloc,task_realloc,task_free,task_size,task_did_alloc,task_minimize
+};
+static IMalloc task_allocator={&task_methods};
+HRESULT WINAPI CoGetMalloc(DWORD context,IMalloc **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (context!=MEMCTX_TASK) return E_INVALIDARG;
+    *out=&task_allocator;
+    return S_OK;
+}

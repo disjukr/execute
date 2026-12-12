@@ -62,6 +62,7 @@ static void terminate_fail_fast(void)
     ExitProcess(status);
 }
 
+#ifndef EXECUTE_WINRT_APARTMENT_FIXTURE
 /* The browser guest has no debugger or system error dialog. Use Wine
  * KernelBase's fail-fast termination path in that environment. */
 #define FIXME(...) ((void)0)
@@ -79,6 +80,7 @@ BOOL WINAPI ExecuteReadWinRtError(void *,const void *,SIZE_T);
 #undef RaiseFailFastException
 #undef WINRT_STOWED_READER
 #undef FIXME
+#endif
 
 /* OleAut uses COM task memory itself. Resolve its ownership operations on
  * demand so the COMBASE loader has no eager dependency cycle. */
@@ -574,7 +576,9 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
         resolved=L"C:\\Windows\\System32\\Windows.Globalization.Fontgroups.dll";
     } else if (snapshot && runtime_name_is(classid,L"Windows.UI.StartScreen.JumpList")) {
         resolved=L"C:\\Windows\\System32\\twinapi.appcore.dll";
-    } else if (snapshot && runtime_name_is(classid,L"Windows.Foundation.Diagnostics.LoggingFields")) {
+    } else if (snapshot && (runtime_name_is(classid,L"Windows.Foundation.Diagnostics.LoggingFields") ||
+                            runtime_name_is(classid,L"Windows.Foundation.Diagnostics.LoggingChannel") ||
+                            runtime_name_is(classid,L"Windows.Foundation.Diagnostics.LoggingChannelOptions"))) {
         resolved=L"C:\\Windows\\System32\\WinRtTracing.dll";
     } else if (runtime_name_is(classid,compositor_name) ||
                (snapshot && runtime_namespace_is(classid,L"Windows.UI.Composition."))) {
