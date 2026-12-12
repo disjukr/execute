@@ -1355,16 +1355,18 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         return 1;
     }
     if (op==GUI_DCOMP_RETAIN_SHARED_TARGET) {
-        if (!current || !hwnd || (arg!=0 && arg!=1)) return 0;
+        if (!current || !hwnd || arg>2) return 0;
         clear_error();
         result[1]=result[2]=result[3]=0;
         /* The wire carries a handle from the calling guest process, not an
          * HWND, host NT handle or pointer. Keep rights exactly as granted. */
         struct process *process=current->process;
-        /* A commit notification requires a writable event. */
-        struct object *obj=get_handle_obj(process,hwnd,arg ? EVENT_MODIFY_STATE : 0,arg ? &event_ops : NULL);
+        /* A commit notification requires a writable event. A visual's
+         * input binding retains only a guest composition input sink. */
+        struct object *obj=get_handle_obj(process,hwnd,arg==1 ? EVENT_MODIFY_STATE : 0,
+            arg==2 ? &composition_input_ops : arg==1 ? &event_ops : NULL);
         if (obj) {
-            if (obj->ops==&composition_ops || obj->ops==&event_ops)
+            if (arg==2 || obj->ops==&composition_ops || obj->ops==&event_ops)
                 result[1]=alloc_handle_no_access_check(process,obj,get_handle_access(process,hwnd),0);
             else set_error(STATUS_NOT_SUPPORTED);
             release_object(obj);

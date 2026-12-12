@@ -5,6 +5,25 @@ struct sink_description {
     struct { UINT64 kind; HWND hwnd; UINT64 reserved[5]; } route[4];
 };
 
+static void check_visual_input(HANDLE sink,HANDLE event,LONG (WINAPI *close_sink)(HANDLE))
+{
+    const IID desktop={0x5f4633fe,0x1e08,0x4cb8,{0x8c,0x75,0xce,0x24,0x33,0x3f,0x56,2}};
+    const IID private_visual={0x2c4eef28,0x1bc0,0x4736,{0xb7,0xdd,0xb6,0x26,0x92,0xf9,0xbd,0x67}};
+    HMODULE dcomp=LoadLibraryW(L"dcomp.dll");
+    HRESULT (WINAPI *create)(IUnknown *,REFIID,void **)=(void *)GetProcAddress(dcomp,"DCompositionCreateDevice2");
+    IUnknown *device=NULL,*visual=NULL,*facet=NULL;
+    if (!create || create(NULL,&desktop,(void **)&device)!=S_OK) ExitProcess(9);
+    HRESULT (WINAPI *create_visual)(IUnknown *,IUnknown **)=(void *)((void **)device->lpVtbl)[6];
+    if (create_visual(device,&visual)!=S_OK ||
+        visual->lpVtbl->QueryInterface(visual,&private_visual,(void **)&facet)!=S_OK) ExitProcess(10);
+    HRESULT (WINAPI *bind)(IUnknown *,HANDLE)=(void *)((void **)facet->lpVtbl)[35];
+    if (bind(facet,sink)!=S_OK || SUCCEEDED(bind(facet,event)) || close_sink(sink) ||
+        !close_sink(sink) || bind(facet,NULL)!=S_OK) ExitProcess(11);
+    facet->lpVtbl->Release(facet);
+    visual->lpVtbl->Release(visual);
+    device->lpVtbl->Release(device);
+}
+
 void start(void)
 {
     HMODULE module=LoadLibraryW(L"win32u.dll");
@@ -25,8 +44,9 @@ void start(void)
     HANDLE sink=NULL;
     if (create(&desc,&sink) || !sink) ExitProcess(4);
     HANDLE event=CreateEventW(NULL,TRUE,FALSE,NULL);
-    if (!event || !close_sink(event) || !SetEvent(event) || !CloseHandle(event)) ExitProcess(5);
-    if (close_sink(sink) || !close_sink(sink)) ExitProcess(6);
+    if (!event || !close_sink(event)) ExitProcess(5);
+    check_visual_input(sink,event,close_sink);
+    if (!SetEvent(event) || !CloseHandle(event)) ExitProcess(6);
     sink=NULL;
     desc.route[2].kind=0;
     if (!create(&desc,&sink) || sink) ExitProcess(7);

@@ -73,6 +73,7 @@ static const void *const visual_private_vt[];
 struct visual {
     vtbl vt;
     visual_private priv;
+    HANDLE input_sink;
     float relative_width, relative_height;
     ULONG refs;
     device *dev;
@@ -322,6 +323,7 @@ static ULONG WINAPI visual_release(visual *v)
         if (v->clip) clip_release(v->clip);
         if (v->transform) transform_release(v->transform);
         if (v->retained_share) CloseHandle(v->retained_share);
+        if (v->input_sink) CloseHandle(v->input_sink);
         drop(v->dev);
         dispose(v);
     }
@@ -349,6 +351,22 @@ static HRESULT WINAPI private_query(visual_private *p, REFIID iid, void **out)
 { return visual_query(p->owner,iid,out); }
 static ULONG WINAPI private_addref(visual_private *p) { return visual_addref(p->owner); }
 static ULONG WINAPI private_release(visual_private *p) { return visual_release(p->owner); }
+/* FrameworkUdk DCompPrivates_SetVisualInput uses private visual slot 35.
+ * Keep the old input route alive until the replacement has been validated. */
+static HRESULT WINAPI visual_input(visual_private *p, HANDLE sink)
+{
+    HANDLE retained=NULL;
+    if (sink) {
+        unsigned reply[4];
+        if ((UINT_PTR)sink>UINT_MAX) return E_INVALIDARG;
+        if (!GuiRequest((HWND)sink,GUI_DCOMP_RETAIN_SHARED_TARGET,2,reply)) return E_NOTIMPL;
+        if (reply[0]) return HRESULT_FROM_NT(reply[0]);
+        retained=(HANDLE)(UINT_PTR)reply[1];
+    }
+    if (p->owner->input_sink) CloseHandle(p->owner->input_sink);
+    p->owner->input_sink=retained;
+    return S_OK;
+}
 static HRESULT WINAPI relative_width(visual_private *p, float width)
 {
     if (!finite_float(width)) return E_INVALIDARG;
@@ -1003,7 +1021,9 @@ static HRESULT WINAPI device_valid(device_iface *iface, BOOL *out)
 static HRESULT WINAPI not_implemented(void *iface) { return E_NOTIMPL; }
 static const void *const visual_private_vt[] = {
     private_query, private_addref, private_release,
-    [3 ... 39]=not_implemented,
+    [3 ... 34]=not_implemented,
+    [35]=visual_input,
+    [36 ... 39]=not_implemented,
     [40]=relative_width, [41]=relative_height,
     [42 ... 63]=not_implemented
 };
