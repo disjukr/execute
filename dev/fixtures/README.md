@@ -105,7 +105,8 @@ wait in `--guest-probe` and `--notepad` runs. It accepts 1 to 600000 millisecond
 Run the following probes from the repository root with the same Chromium
 and runtime settings. They cover the NTDLL strings used by WinUI, message
 delivery from worker threads, default timer queue callbacks and deletion, DPI
-and monitor queries, hidden child window placement, and DirectComposition
+and monitor queries, per-thread keyboard layout changes, hidden child window
+placement, and DirectComposition
 target and visual lifetimes. A probe failure
 stops the loop. To verify the editor itself, use the separate `--notepad`
 test with the path to the installed package executable.
@@ -115,6 +116,7 @@ $sdkLib = "C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x64"
 New-Item -ItemType Directory -Force build/windows-host-probes | Out-Null
 foreach ($probe in 'windows-ntdll-strings.c', 'windows-post-message-only.c',
          'windows-send-notify-message.c', 'windows-timer-queue.c', 'windows-display-monitor.c',
+         'windows-keyboard-layout.c',
          'windows-child-style.c', 'windows-hidden-child.cpp', 'windows-dcomp-visual-relative-size.cpp') {
     $out = "build/windows-host-probes/" + [IO.Path]::GetFileNameWithoutExtension($probe)
     zig cc -target x86_64-windows-gnu -O2 -ffreestanding -fno-stack-protector -c "dev/fixtures/$probe" -o "$out.obj"
