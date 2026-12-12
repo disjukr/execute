@@ -537,6 +537,12 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
 #if defined(EXECUTE_WINRT_PACKAGE_CATALOG) || defined(EXECUTE_WINRT_RUNTIME_CATALOG)
     struct package_catalog *snapshot=current_package_catalog();
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+    static const WCHAR xaml_prefix[]=L"Windows.UI.Xaml.";
+    UINT32 class_length=0;
+    const WCHAR *class_name=WindowsGetStringRawBuffer(classid,&class_length);
+    UINT32 prefix_length=0;
+    while (prefix_length<ARRAYSIZE(xaml_prefix)-1 && prefix_length<class_length &&
+           class_name[prefix_length]==xaml_prefix[prefix_length]) prefix_length++;
     /* System resource classes are platform registrations, separate from
      * the manifest classes in the package dependency graph. */
     if (snapshot && (runtime_name_is(classid,L"Windows.Foundation.Collections.Detail.Vector") ||
@@ -547,9 +553,7 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
         resolved=L"C:\\Windows\\System32\\WinTypes.dll";
     } else if (snapshot && runtime_name_is(classid,L"Windows.System.MemoryManager")) {
         resolved=L"C:\\Windows\\System32\\rmclient.dll";
-    } else if (snapshot && (runtime_name_is(classid,L"Windows.UI.Xaml.Application") ||
-                            runtime_name_is(classid,L"Windows.UI.Xaml.FrameworkView") ||
-                            runtime_name_is(classid,L"Windows.UI.Xaml.FrameworkViewSource"))) {
+    } else if (snapshot && prefix_length==ARRAYSIZE(xaml_prefix)-1 && class_length>prefix_length) {
         resolved=L"C:\\Windows\\System32\\Windows.UI.Xaml.dll";
     } else if (runtime_name_is(classid,L"Windows.Foundation.Uri")) {
         resolved=snapshot ? L"C:\\Windows\\System32\\urlmon.dll" : L"urlmon.dll";
