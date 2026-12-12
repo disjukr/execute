@@ -2898,3 +2898,18 @@ BOOL WINAPI SetClassScope(LPCWSTR name,HINSTANCE instance,DWORD scope)
     SetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
 }
+
+/* The guest surface applies resize geometry synchronously. Track the
+ * CoreWindow layout notification opt-in independently for each window. */
+static const WCHAR resize_sync[]=L"Execute.ResizeLayoutSynchronization";
+BOOL WINAPI EnableResizeLayoutSynchronization(HWND hwnd,BOOL enabled)
+{
+    if (!IsWindow(hwnd)) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return FALSE; }
+    if (enabled) return SetPropW(hwnd,resize_sync,(HANDLE)1);
+    RemovePropW(hwnd,resize_sync);
+    return TRUE;
+}
+BOOL WINAPI IsResizeLayoutSynchronizationEnabled(HWND hwnd)
+{
+    return GetPropW(hwnd,resize_sync)!=NULL;
+}

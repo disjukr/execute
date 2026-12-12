@@ -303,3 +303,5 @@ SetClassScope @292
 EnableMouseInPointerForWindow @2656 NONAME
 SetWindowFeedbackSetting @293
 GetWindowFeedbackSetting @294
+EnableResizeLayoutSynchronization @2615 NONAME
+IsResizeLayoutSynchronizationEnabled @2617 NONAME
