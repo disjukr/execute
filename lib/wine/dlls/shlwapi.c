@@ -66,6 +66,7 @@ NTSYSAPI WCHAR WINAPI RtlUpcaseUnicodeChar(WCHAR);
 #define towupper RtlUpcaseUnicodeChar
 #define GetThreadLocale GetUserDefaultLCID
 #include "wine-functions.inc"
+#include "wine-shlwapi-policy.inc"
 #undef GetThreadLocale
 #undef towupper
 

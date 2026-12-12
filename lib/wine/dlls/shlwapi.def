@@ -112,3 +112,8 @@ StrCmpNCW @152 NONAME
 StrCmpNICW @154 NONAME
 StrCmpICW @158 NONAME
 QISearch=kernelbase.QISearch @219
+SHRestrictionLookup @266 NONAME
+SHWeakQueryInterface @267 NONAME
+SHWeakReleaseInterface @268 NONAME
+SHGetRestriction @271 NONAME
+SHStringFromGUIDW=combase.StringFromGUID2 @24 NONAME

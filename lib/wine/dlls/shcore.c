@@ -9,6 +9,7 @@
 #include <string.h>
 #include <initguid.h>
 #include <objidl.h>
+#include <shobjidl.h>
 #include <shellscalingapi.h>
 #define _SHLWAPI_
 #define IUnknown_AtomicRelease sdk_IUnknown_AtomicRelease
@@ -276,4 +277,43 @@ HRESULT WINAPI SHWindowsPolicyGetValue(const GUID *policy,void *value,DWORD *byt
 BOOL WINAPI IsAppCompatModeEnabled(UINT mode)
 {
     return FALSE;
+}
+
+/* The SHCore variant of Wine's SHRegGetCLSIDKeyW takes a separate access
+ * mask. Only per-user shell registrations use the Explorer prefix. */
+HRESULT WINAPI SHRegGetCLSIDKey(REFGUID id,LPCWSTR subkey,BOOL user,BOOL create,REGSAM access,HKEY *out)
+{
+    static const WCHAR user_root[]=L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CLSID\\";
+    static const WCHAR classes_root[]=L"CLSID\\";
+    WCHAR key[300];
+    if (!out || !id) return E_INVALIDARG;
+    *out=NULL;
+    unsigned n=user ? ARRAYSIZE(user_root)-1 : ARRAYSIZE(classes_root)-1;
+    memcpy(key,user ? user_root : classes_root,n*sizeof(WCHAR));
+    if (StringFromGUID2(id,key+n,39)!=39) return E_INVALIDARG;
+    n+=38;
+    if (subkey) {
+        key[n++]=L'\\';
+        while (*subkey) {
+            if (n>=ARRAYSIZE(key)-1) return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+            key[n++]=*subkey++;
+        }
+        key[n]=0;
+    }
+    HKEY root=user ? HKEY_CURRENT_USER : HKEY_CLASSES_ROOT;
+    LONG status=create ? RegCreateKeyExW(root,key,0,NULL,0,access,NULL,out,NULL)
+                       : RegOpenKeyExW(root,key,0,access,out);
+    return HRESULT_FROM_WIN32(status);
+}
+
+HRESULT WINAPI IUnknown_RemoveBackReferences(IUnknown *object)
+{
+    IObjectWithBackReferences *refs=NULL;
+    if (!object) return E_FAIL;
+    HRESULT hr=IUnknown_QueryInterface(object,&IID_IObjectWithBackReferences,(void **)&refs);
+    if (SUCCEEDED(hr)) {
+        hr=IObjectWithBackReferences_RemoveBackReferences(refs);
+        IObjectWithBackReferences_Release(refs);
+    }
+    return hr;
 }

@@ -40,3 +40,12 @@ SHTaskPoolQueueTask @88
 SHWindowsPolicy @190 NONAME
 SHWindowsPolicyGetValue @191 NONAME
 IsAppCompatModeEnabled @192 NONAME
+IUnknown_GetClassID @142 NONAME
+GUIDFromStringW @200 NONAME
+SHRegGetCLSIDKey @120 NONAME
+SHQueryValueExW @69
+SHEnumKeyExW @56
+SHEnumValueW @58
+SHQueryInfoKeyW @67
+SHRegGetValueW=advapi32.RegGetValueW @75
+IUnknown_RemoveBackReferences @141 NONAME
