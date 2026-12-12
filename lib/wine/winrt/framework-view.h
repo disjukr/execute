@@ -45,6 +45,7 @@ static void release_typed_handlers(struct list *handlers)
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG
 static void app_view_cleanup(void);
 static void power_cleanup(void);
+static void activity_cleanup(void);
 #endif
 static struct list view_handlers=LIST_INIT(view_handlers);
 
@@ -210,6 +211,7 @@ static HRESULT WINAPI core_run(IInspectable *self,struct framework_source *sourc
         IInspectable_Release((IInspectable *)view);
     }
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+    activity_cleanup();
     power_cleanup();
     app_view_cleanup();
 #endif
