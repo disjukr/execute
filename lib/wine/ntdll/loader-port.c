@@ -175,11 +175,12 @@ static ULONG_PTR missing_import(WINE_MODREF *importer, WINE_MODREF *target, cons
     return 0;
 }
 
-extern WINE_MODREF *map_library(const WCHAR *, BOOL, const WCHAR *);
+extern WINE_MODREF *map_library(const WCHAR *, int, const WCHAR *, const WCHAR *);
 
 /* Only used during recursive fixup while holding the loader lock. */
-enum search_policy { SEARCH_NORMAL, SEARCH_SYSTEM, SEARCH_DEFAULT_DIRS };
+enum search_policy { SEARCH_NORMAL, SEARCH_SYSTEM, SEARCH_DEFAULT_DIRS, SEARCH_ALTERED };
 static enum search_policy import_search;
+static const WCHAR *altered_path;
 
 static unsigned prefix_system_dll(WCHAR *path, unsigned length)
 {
@@ -218,7 +219,8 @@ static NTSTATUS mapped_dll(const WCHAR *name, WINE_MODREF *importer, WINE_MODREF
     }
     else *out=find_basename_module(name);
     if (!*out) {
-        if (!(*out = map_library(name, import_search, importer ? importer->ldr.FullDllName.Buffer : NULL)))
+        if (!(*out = map_library(name, import_search, importer ? importer->ldr.FullDllName.Buffer : NULL,
+                                 altered_path)))
             return STATUS_DLL_NOT_FOUND;
     } else if ((*out)->ldr.LoadCount != -1) ++(*out)->ldr.LoadCount;
     return fixup_imports(*out, NULL);
@@ -295,6 +297,8 @@ static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODU
         }
     }
 
+    if (search==SEARCH_ALTERED && (n<3 || normalized[1]!=':' || normalized[2]!='\\'))
+        return STATUS_NOT_SUPPORTED;
     if (search==SEARCH_SYSTEM)
     {
         if (explicit || !(n=prefix_system_dll(normalized,n))) return STATUS_NOT_SUPPORTED;
@@ -325,7 +329,7 @@ static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODU
     if (wm) {
         if (wm->ldr.LoadCount != -1) ++wm->ldr.LoadCount;
     } else if (!(wm = map_library(normalized, search==SEARCH_DEFAULT_DIRS ? 2 : 1,
-                                  importer ? importer->ldr.FullDllName.Buffer : NULL))) {
+                                  importer ? importer->ldr.FullDllName.Buffer : NULL, NULL))) {
         status = STATUS_DLL_NOT_FOUND;
     }
     if (!status && wm->ldr.DdagNode->State == LdrModulesSnapError)
@@ -340,12 +344,19 @@ static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODU
         failed_library = failed_symbol = NULL;
         failed_importer = failed_target = NULL;
         enum search_policy previous_search=import_search;
+        const WCHAR *previous_path=altered_path;
         BOOL previous_binding=binding_package;
         binding_package=wm->package_image;
-        if (search!=SEARCH_NORMAL) import_search=search;
+        /* Keep the original DLL directory throughout recursive import fixups.
+         * Restore the caller's scope before invoking any attach callbacks. */
+        if (search!=SEARCH_NORMAL) {
+            import_search=search;
+            altered_path=search==SEARCH_ALTERED ? normalized : NULL;
+        }
         status = fixup_imports(wm, NULL);
         binding_package=previous_binding;
         import_search=previous_search;
+        altered_path=previous_path;
         if (!status && failed_library) status = STATUS_PROCEDURE_NOT_FOUND;
         failed_library = prior_library;
         failed_symbol = prior_symbol;

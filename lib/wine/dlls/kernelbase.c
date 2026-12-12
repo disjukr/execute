@@ -1174,16 +1174,18 @@ HMODULE WINAPI LoadLibraryExW(LPCWSTR name, HANDLE reserved, DWORD flags)
     unsigned capacity = length + 1;
     if (flags == LOAD_WITH_ALTERED_SEARCH_PATH)
     {
-        /* A bare module name supplies no directory to substitute for the
-         * application directory. Keep the existing guest search order.
-         * A path needs its own dependency search scope, never discard it. */
-        for (unsigned i = 0; i < length; ++i)
-            if (name[i] == L'\\' || name[i] == L'/' || name[i] == L':')
-            {
-                SetLastError(ERROR_NOT_SUPPORTED);
-                return NULL;
-            }
-        flags = 0;
+        /* A bare name supplies no directory to substitute. Only a fully
+         * qualified DOS path can establish an alternate search directory. */
+        unsigned i = 0;
+        while (i < length && name[i] != L'\\' && name[i] != L'/' && name[i] != L':') ++i;
+        if (i == length) flags = 0;
+        else if (i != 1 || length < 4 || name[1] != L':' ||
+                 (name[2] != L'\\' && name[2] != L'/') ||
+                 (unsigned)((name[0] | 32) - L'a') > 25)
+        {
+            SetLastError(ERROR_NOT_SUPPORTED);
+            return NULL;
+        }
     }
     while (length && name[length-1] == L' ') --length;
     if (!length)
