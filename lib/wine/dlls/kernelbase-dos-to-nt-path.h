@@ -29,6 +29,11 @@ static BOOL guest_path_is_directory(const WCHAR *path)
 
 #include "wine-dos-to-nt-path.inc"
 
+ULONG WINAPI ExecuteRtlIsDosDeviceNameU(PCWSTR name)
+{
+    return guest_dos_device(name);
+}
+
 NTSTATUS WINAPI execute_dos_to_nt_path(const WCHAR *dos,UNICODE_STRING *out,WCHAR **file_part,CURDIR *relative)
 {
     if (!out) return STATUS_INVALID_PARAMETER;

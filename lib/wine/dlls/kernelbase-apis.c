@@ -937,3 +937,17 @@ void *WINAPI VirtualAllocFromApp(void *addr, SIZE_T size, DWORD type, DWORD prot
     }
     return VirtualAlloc(addr,size,type,protect);
 }
+
+/* Per-thread override in Wine's TEB. Guest files are fully materialized. */
+char WINAPI ExecuteRtlQueryThreadPlaceholderCompatibilityMode(void)
+{
+    return NtCurrentTeb()->PlaceholderCompatibilityMode;
+}
+
+char WINAPI ExecuteRtlSetThreadPlaceholderCompatibilityMode(char mode)
+{
+    if ((unsigned char)mode>3) return -1;
+    char previous=NtCurrentTeb()->PlaceholderCompatibilityMode;
+    NtCurrentTeb()->PlaceholderCompatibilityMode=mode;
+    return previous;
+}

@@ -13,7 +13,11 @@
 #include <shellscalingapi.h>
 #define _SHLWAPI_
 #define IUnknown_AtomicRelease sdk_IUnknown_AtomicRelease
+#define SHAnsiToUnicode sdk_SHAnsiToUnicode
+#define SHUnicodeToAnsi sdk_SHUnicodeToAnsi
 #include <shlwapi.h>
+#undef SHUnicodeToAnsi
+#undef SHAnsiToUnicode
 #undef IUnknown_AtomicRelease
 #include "../../process/process-services.h"
 

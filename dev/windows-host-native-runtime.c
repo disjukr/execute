@@ -45,6 +45,29 @@ static HRESULT WINAPI requested_factory(HSTRING name,IActivationFactory **out)
     return E_ABORT;
 }
 
+__declspec(dllimport) ULONG WINAPI RtlIsDosDeviceName_U(const WCHAR *);
+__declspec(dllimport) char WINAPI RtlQueryThreadPlaceholderCompatibilityMode(void);
+__declspec(dllimport) char WINAPI RtlSetThreadPlaceholderCompatibilityMode(char);
+__declspec(dllimport) BOOL WINAPI PathIsRootW(const WCHAR *);
+__declspec(dllimport) void WINAPI PathQuoteSpacesW(WCHAR *);
+__declspec(dllimport) void WINAPI PathUnquoteSpacesW(WCHAR *);
+
+static void check_storage_paths(void)
+{
+    static WCHAR path[MAX_PATH]=L"C:\\Program Files";
+    if (!PathIsRootW(L"C:\\") || PathIsRootW(path)) ExitProcess(40);
+    PathQuoteSpacesW(path);
+    if (path[0]!='"' || path[17]!='"') ExitProcess(41);
+    PathUnquoteSpacesW(path);
+    if (path[0]!='C' || path[16]) ExitProcess(42);
+    if (RtlIsDosDeviceName_U(path) || RtlIsDosDeviceName_U(L"C:\\NUL")!=0x60006) ExitProcess(43);
+    char old=RtlQueryThreadPlaceholderCompatibilityMode();
+    if (RtlSetThreadPlaceholderCompatibilityMode(2)!=old ||
+        RtlQueryThreadPlaceholderCompatibilityMode()!=2 ||
+        RtlSetThreadPlaceholderCompatibilityMode(4)!=-1 ||
+        RtlSetThreadPlaceholderCompatibilityMode(old)!=2) ExitProcess(44);
+}
+
 static void check_volume_and_case(void)
 {
     WCHAR drives[105];
@@ -71,6 +94,7 @@ static void check_volume_and_case(void)
 }
 
 void start(void) {
+    check_storage_paths();
     check_volume_and_case();
     DWORD bytes=0;
     if(GetLogicalProcessorInformation(NULL,&bytes)||!bytes||GetLastError()!=ERROR_INSUFFICIENT_BUFFER) ExitProcess(1);

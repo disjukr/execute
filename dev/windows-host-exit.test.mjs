@@ -44,7 +44,9 @@ try {
       ...(spelling ? [["combase",["CoInitializeEx","CoCreateInstance","CoGetApartmentType","CoUninitialize","CoTaskMemFree"]]] : [
         ["kernelbase", ["GetLogicalProcessorInformation","GetLastError","CreateMemoryResourceNotification","CloseHandle",
           "AddVectoredExceptionHandler","RaiseException","RemoveVectoredExceptionHandler",
-          "GetLogicalDrives","GetLogicalDriveStringsW","GetVolumeNameForVolumeMountPointW","GetVolumePathNamesForVolumeNameW","CharLowerBuffW","CharLowerW","CharPrevW"]],
+          "GetLogicalDrives","GetLogicalDriveStringsW","GetVolumeNameForVolumeMountPointW","GetVolumePathNamesForVolumeNameW","CharLowerBuffW","CharLowerW","CharPrevW",
+          "PathIsRootW","PathQuoteSpacesW","PathUnquoteSpacesW"]],
+        ["ntdll",["RtlIsDosDeviceName_U","RtlQueryThreadPlaceholderCompatibilityMode","RtlSetThreadPlaceholderCompatibilityMode"]],
         ["bcrypt", ["BCryptGenRandom","BCryptGetProperty"]],
         ["bcp47langs", ["Bcp47IsWellFormed","Bcp47GetIsoScriptCode"]],
         ["combase", ["RoInitialize","RoUninitialize","RoGetApartmentIdentifier","CoCreateInstance",

@@ -1010,7 +1010,10 @@
     ["EtwEventProviderEnabled","code"],
     ["RtlGetSuiteMask","code"],
     ["RtlImageNtHeaderEx","code"],
-    ["RtlLoadString","kernelbase.RtlLoadString"]
+    ["RtlLoadString","kernelbase.RtlLoadString"],
+    ["RtlIsDosDeviceName_U","kernelbase.ExecuteRtlIsDosDeviceNameU"],
+    ["RtlQueryThreadPlaceholderCompatibilityMode","kernelbase.ExecuteRtlQueryThreadPlaceholderCompatibilityMode"],
+    ["RtlSetThreadPlaceholderCompatibilityMode","kernelbase.ExecuteRtlSetThreadPlaceholderCompatibilityMode"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
