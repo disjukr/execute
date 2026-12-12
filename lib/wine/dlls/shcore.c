@@ -211,6 +211,17 @@ static DWORD thread_ref_tls(void)
 #include "wine-shcore-thread.inc"
 #include "shcore-scale.h"
 
+static LONG shell_context_id;
+DWORD WINAPI SHTaskPoolGetUniqueContext(void)
+{
+    return InterlockedIncrement(&shell_context_id);
+}
+
+/* Reuse is optional. Guest shell tasks run in independent apartments. */
+void WINAPI SHTaskPoolAllowThreadReuse(void)
+{
+}
+
 /* IComPoolTask submissions without a cancellation handle. Wine's shell
  * worker supplies the COM apartment and owns the work until Run returns. */
 struct shell_pool_task {

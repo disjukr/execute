@@ -9,6 +9,13 @@ static ULONG_PTR *client_flags(void)
     return (ULONG_PTR *)((BYTE *)NtCurrentTeb()+0x800);
 }
 
+void WINAPI CtfImmCoUninitialize(void)
+{
+    /* Clear only the thread's IMM COM initialization bit. The browser
+     * input path owns no CoInitialize reference to release. */
+    *client_flags() &= ~(ULONG_PTR)0x80;
+}
+
 DWORD WINAPI CtfImmGetTMAEFlags(void)
 {
     /* No legacy IME profile, remote keyboard or protected text service is
