@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, stat, statfs, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -11,14 +11,15 @@ const root = resolve(import.meta.dirname, "..");
 const notepad = process.argv[2] === "--notepad" ? process.argv[3] ?? join(process.env.windir, "System32", "notepad.exe") : undefined;
 if (process.platform !== "win32") throw Error("This test uses the Windows host dev entry point");
 const spelling = process.argv[2] === "--spelling";
-const calculatorHandoff = process.argv[2] === "--calculator-handoff";
+const calculatorModel = process.argv[2] === "--calculator-model";
+const calculatorHandoff = calculatorModel || process.argv[2] === "--calculator-handoff";
 const nativeRuntime = process.argv[2] === "--native-runtime";
 const probe = nativeRuntime || calculatorHandoff || spelling || process.argv[2] === "--guest-probe";
 if (probe && !nativeRuntime && !calculatorHandoff && !spelling && !process.argv[3]) throw Error("--guest-probe requires an executable path");
 const expectedCode = probe && !nativeRuntime ? Number(process.argv[4] ?? 42) : 0;
 if (!Number.isInteger(expectedCode) || expectedCode < 0 || expectedCode > 0xffffffff)
   throw Error("Expected an unsigned guest exit code");
-const defaultTimeoutMs = 40_000;
+const defaultTimeoutMs = calculatorModel ? 180_000 : 40_000;
 const maxGuestTimeoutMs = 600_000;
 const configuredTimeout = process.env.EXECUTE_TEST_GUEST_TIMEOUT_MS;
 const guestTimeoutMs = configuredTimeout === undefined ? defaultTimeoutMs : Number(configuredTimeout);
@@ -35,6 +36,17 @@ const missing = fixture("missing.exe");
 let server, chrome, ws;
 const originalLog = console.log;
 try {
+  if (calculatorModel) {
+    // Keep the diagnostic COM module and its output entirely in the test directory.
+    const { buildBuiltins } = await import("../lib/process/builtins-pe.js");
+    const assets = fixture("public/execute-runtime");
+    await cp(resolve(root, process.env.EXECUTE_TEST_PUBLIC_DIR ?? hostConfig.publicDir ?? "public", "execute-runtime"),
+      assets, { recursive: true });
+    buildBuiltins(zig,join(root,"vendor/wine"),scratch,{gatesOnly:true});
+    execFileSync(process.execPath, [join(root,"lib/wine/winrt/build.js"), assets, "--runtime-only",
+      fixture("guest-gui.obj"), "--calculator-model-test"], {stdio:"inherit",windowsHide:true});
+    process.env.EXECUTE_TEST_PUBLIC_DIR = fixture("public");
+  }
   if (spelling || nativeRuntime) {
     const stem = spelling ? "spelling" : "native-runtime";
     const build = args => execFileSync(zig, args, {cwd:scratch, stdio:"inherit", windowsHide:true});
@@ -163,19 +175,22 @@ try {
   let next = 0;
   const calls = new Map();
   const exceptions = [];
+  const displays = [];
   const observeWorkers = { autoAttach: true, waitForDebuggerOnStart: false, flatten: true,
     filter: [{ type: "worker" }, { exclude: true }] };
   ws.onmessage = ({ data }) => {
     const msg = JSON.parse(data);
-    if (notepad && msg.method === "Target.attachedToTarget") {
+    if ((notepad || calculatorModel) && msg.method === "Target.attachedToTarget") {
       // Guest threads live in nested workers. Collect existing WinRT errors
       // without pausing execution or changing the runtime being tested.
       const { sessionId } = msg.params;
       for (const [method, params] of [["Runtime.enable", {}], ["Target.setAutoAttach", observeWorkers]])
         ws.send(JSON.stringify({ id: ++next, sessionId, method, params }));
     }
-    if (notepad && msg.sessionId && msg.method === "Runtime.consoleAPICalled") {
+    if ((notepad || calculatorModel) && msg.sessionId && msg.method === "Runtime.consoleAPICalled") {
       const [prefix, line] = msg.params.args;
+      if (calculatorModel && prefix?.value === "[Win32 debug]" && line?.value?.startsWith?.("Calculator display "))
+        displays.push(line.value.slice("Calculator display ".length));
       if (prefix?.value === "[Win32 debug]" && /^WinRT (?:fail-fast|stowed) HRESULT /.test(line?.value))
         console.error(line.value.slice(0, 512));
     }
@@ -207,11 +222,19 @@ try {
   }
   await call("Runtime.enable");
   if (calculatorHandoff) {
+    if (calculatorModel) await call("Target.setAutoAttach", observeWorkers);
     await call("Page.navigate", { url });
     const family = await poll("calculator package activation", async () =>
       await evaluate("document.querySelector('main')?.dataset.guestPackage") ||
       await copy("header [role=alert]") || await copy("header [role=status]"), guestTimeoutMs);
     assert.equal(family, "Microsoft.WindowsCalculator_8wekyb3d8bbwe");
+    if (calculatorModel) {
+      const outcome = await poll("calculator model display values", async () =>
+        displays.length >= 10 || await copy("header [role=alert]") || await copy("header [role=status]"), guestTimeoutMs);
+      assert.equal(outcome,true);
+      assert.deepEqual(displays,["0","6","6","7","42","0","2","2","3","5"]);
+      console.log("Guest calculator model passed", { displays });
+    }
     assert.deepEqual(exceptions, []);
     console.log("System32 calc guest package handoff passed", { family });
   } else if (probe) {

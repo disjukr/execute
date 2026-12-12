@@ -49,6 +49,15 @@ to test an installed package. The probe reports child exit codes and WinRT
 fail-fast and stowed HRESULTs from guest workers. It requires
 an editor canvas that visibly responds to typing. It does not save a document.
 
+On Windows 11 with Calculator installed, run
+`node dev/windows-host-exit.test.mjs --calculator-handoff` to check that the
+guest System32 launcher selects the installed Calculator package.
+`--calculator-model` continues into the package and checks all ten display
+values for 6 × 7 and 2 + 3. This builds a test-only COM module in a temporary
+copy of the runtime, using the standard view model interface from Calculator
+11.2607. It calls the model on the guest UI thread after launch dispatch.
+It does not check XAML painting, pointer input or keyboard routing.
+
 Use `--spelling` to exercise the installed Windows spelling factory from
 a guest STA. The probe enumerates languages, checks language support and
 verifies the calling apartment after releasing both interfaces. An empty
