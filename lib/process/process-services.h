@@ -503,10 +503,12 @@ enum {
     DCOMP_CLIP_RADIUS_BL = 23,
     DCOMP_BEGIN_BORDER = 24,
     DCOMP_END_BORDER = 25,
-    /* Test-provider raster: width, float height, float alpha flag, then padded BGRA. */
+    /* Inline raster: width, float height, float alpha flag, then padded BGRA. */
     DCOMP_SOURCE_RASTER = 26,
     DCOMP_SOURCE_BROWSER_SNAPSHOT = 27, /* opt-in renderer snapshot token */
-    DCOMP_RASTER_MAX_EDGE = 128,
+    DCOMP_RASTER_MAX_EDGE = 128, /* opt-in providers */
+    DCOMP_D3D11_MAX_EDGE = 2048,
+    DCOMP_MAX_PIXEL_SLOTS = 1048576, /* 16 MiB per commit */
     GRAPHICS_RENDER_TARGET_MAX_EDGE = 2048,
     GRAPHICS_FORMAT_RGBA = 28 /* DXGI_FORMAT_R8G8B8A8_UNORM */
 };

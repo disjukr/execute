@@ -210,6 +210,10 @@ void start(void)
 #ifdef PROBE_READBACK
     check_readback(device,context);
 #endif
+#ifdef PROBE_DCOMP_FACTORY
+    extern void check_surface_factory(ID3D11Device *,ID3D11DeviceContext *);
+    check_surface_factory(device,context);
+#endif
 #ifdef PROBE_D2D_TEXT
     check_d2d_text(device,context);
 #endif

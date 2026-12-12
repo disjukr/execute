@@ -15,6 +15,11 @@
 #include <d3d11.h>
 #endif
 #include <initguid.h>
+#else
+#define COBJMACROS
+#define INITGUID
+#include <d3d11.h>
+#include <dxgi1_2.h>
 #endif
 #include <windows.h>
 #include "../../process/process-services.h"
@@ -29,7 +34,7 @@ typedef struct device device;
 typedef struct target target;
 typedef struct visual visual;
 typedef struct source source;
-#ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
+#ifndef EXECUTE_TEST_DCOMP_BROWSER_TEXTURE
 typedef struct software_surface software_surface;
 #elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
 typedef struct browser_raster browser_raster;
@@ -56,6 +61,8 @@ struct device {
 #elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
     IDXGIDevice *renderer;
     browser_raster *browser_drawing;
+#else
+    software_surface *drawing;
 #endif
 };
 struct target {
@@ -84,7 +91,7 @@ struct visual {
     target *root_of;
     visual *parent, *children, *next, *prev;
     source *content;
-#ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
+#ifndef EXECUTE_TEST_DCOMP_BROWSER_TEXTURE
     software_surface *raster;
 #elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
     browser_raster *browser_raster;
@@ -300,10 +307,10 @@ static HRESULT WINAPI transform_query(transform *m, REFIID iid, void **out)
     *out=m;
     return S_OK;
 }
-#ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
-#include "dcomp-software-test.inc"
-#elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
+#ifdef EXECUTE_TEST_DCOMP_BROWSER_TEXTURE
 #include "dcomp-browser-test.inc"
+#else
+#include "dcomp-raster.inc"
 #endif
 static ULONG WINAPI visual_addref(visual *v) { return ++v->refs; }
 static HRESULT WINAPI visual_clear(visual *);
@@ -313,7 +320,7 @@ static ULONG WINAPI visual_release(visual *v)
     if (!refs) {
         visual_clear(v);
         if (v->content) source_release(v->content);
-#ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
+#ifndef EXECUTE_TEST_DCOMP_BROWSER_TEXTURE
         if (v->raster) raster_release(v->raster);
 #elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
         if (v->browser_raster) browser_raster_release(v->browser_raster);
@@ -669,7 +676,7 @@ static HRESULT WINAPI gaussian_border(gaussian *effect, unsigned mode)
 }
 static HRESULT WINAPI visual_set_content(visual *v, source *s)
 {
-#ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
+#ifndef EXECUTE_TEST_DCOMP_BROWSER_TEXTURE
     software_surface *raster=s && s->vt==raster_vt ? (software_surface *)s : NULL;
     if (raster) {
         if (raster->dev!=v->dev) return E_INVALIDARG;
@@ -683,7 +690,7 @@ static HRESULT WINAPI visual_set_content(visual *v, source *s)
     }
 #endif
     if (s && (s->vt!=source_vt || s->dev!=v->dev)) return E_INVALIDARG;
-#ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
+#ifndef EXECUTE_TEST_DCOMP_BROWSER_TEXTURE
     if (raster) raster_retain(raster);
     if (v->raster) raster_release(v->raster);
     v->raster=raster;
@@ -889,7 +896,7 @@ static HRESULT WINAPI commit(device_iface *iface)
 {
     device *d=iface->owner;
     const ULONGLONG generation=++d->commit_generation;
-    unsigned count=0, index=0;
+    unsigned count=0, index=0, pixels=0;
     for (target *t=d->targets;t;t=t->next) {
         if (++count>DCOMP_MAX_RECORDS) return E_OUTOFMEMORY;
         for (visual *v=t->root;v;v=next_visual(v)) {
@@ -898,8 +905,10 @@ static HRESULT WINAPI commit(device_iface *iface)
                 if (!nonoverlapping_corners(v->clip)) return E_NOTIMPL;
                 if ((count+=4)>DCOMP_MAX_RECORDS) return E_OUTOFMEMORY;
             }
-#ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
-            if ((count+=raster_records(v->raster))>DCOMP_MAX_RECORDS) return E_OUTOFMEMORY;
+#ifndef EXECUTE_TEST_DCOMP_BROWSER_TEXTURE
+            unsigned records=raster_records(v->raster);
+            if (records && (++count>DCOMP_MAX_RECORDS ||
+                (pixels+=records-1)>DCOMP_MAX_PIXEL_SLOTS)) return E_OUTOFMEMORY;
 #elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
             if (v->browser_raster && v->browser_raster->snapshot && ++count>DCOMP_MAX_RECORDS) return E_OUTOFMEMORY;
 #endif
@@ -915,6 +924,7 @@ static HRESULT WINAPI commit(device_iface *iface)
         }
     }
     if (!count) return S_OK;
+    count+=pixels;
     struct layer *layers=allocate(sizeof(*layers)*count);
     if (!layers) return E_OUTOFMEMORY;
     for (target *t=d->targets;t;t=t->next) {
@@ -954,7 +964,7 @@ static HRESULT WINAPI commit(device_iface *iface)
                 layers[index++]=(struct layer){(UINT_PTR)v->retained_share,0,0,DCOMP_SOURCE_SHARE};
             if (v->content)
                 layers[index++]=(struct layer){(UINT_PTR)v->content->hwnd,0,0,DCOMP_SOURCE_HWND};
-#ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
+#ifndef EXECUTE_TEST_DCOMP_BROWSER_TEXTURE
             index+=write_raster_records(v->raster,layers+index);
 #elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
             if (v->browser_raster && v->browser_raster->snapshot)
@@ -1027,12 +1037,14 @@ static const void *const visual_private_vt[] = {
     [40]=relative_width, [41]=relative_height,
     [42 ... 63]=not_implemented
 };
-static HRESULT WINAPI no_factory(device_iface *iface, IUnknown *renderer, void **out)
+#if defined(EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE) || defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
+static HRESULT WINAPI create_factory(device_iface *iface, IUnknown *renderer, void **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
     return E_NOTIMPL;
 }
+#endif
 static HRESULT WINAPI no_surface(device_iface *iface, UINT width, UINT height, unsigned format, unsigned alpha, void **out)
 {
     if (!out) return E_POINTER;
@@ -1105,7 +1117,7 @@ static HRESULT WINAPI from_shared_visual(device_iface *iface, HANDLE handle, REF
 #else
 #define CREATE_SURFACE no_surface
 #endif
-#define DEVICE2_PREFIX DEVICE_PREFIX,create_visual,no_factory,CREATE_SURFACE,no_surface,TRANSFORMS
+#define DEVICE2_PREFIX DEVICE_PREFIX,create_visual,create_factory,CREATE_SURFACE,no_surface,TRANSFORMS
 static const void *const device1_vt[] = {
     DEVICE_PREFIX,create_target,create_visual,CREATE_SURFACE,no_surface,no_handle_surface,create_source,
     TRANSFORMS,device_valid

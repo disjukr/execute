@@ -23,6 +23,8 @@ Windows host file provider and Chromium. Each probe exits with code 42 on succes
   device-removal event that stays unsignaled while the device is healthy.
   `windows-xaml-d3d11-readback` also clears a render target and checks every
   BGRA pixel through a CPU-readable staging texture.
+  `windows-dcomp-factory` attaches a 321×225 WARP surface to a window,
+  rejects a partial first draw, then commits a full draw and a dirty rectangle.
 - `windows-xaml-d2d-text` draws `A` with System32 Direct2D and DirectWrite on
   the WARP device. It requires a successful `EndDraw` and reads back the
   glyph and unchanged background pixels from the BGRA target.
@@ -48,7 +50,7 @@ Build the probes from the repository root with Zig and the Windows SDK. Set
 ```powershell
 $sdkLib = "C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x64"
 New-Item -ItemType Directory -Force build/windows-host-probes | Out-Null
-foreach ($name in 'windows-wic-png', 'windows-d3dcompiler', 'windows-warp-adapter', 'windows-warp-memory-dc', 'windows-warp-trim', 'windows-xaml-d3d11', 'windows-xaml-d3d11-readback', 'windows-xaml-d2d-text', 'windows-dxcore-warp', 'windows-d2d-wic', 'windows-d2d-wic-system', 'windows-reparent-window', 'windows-rich-edit-kernel') {
+foreach ($name in 'windows-wic-png', 'windows-d3dcompiler', 'windows-warp-adapter', 'windows-warp-memory-dc', 'windows-warp-trim', 'windows-xaml-d3d11', 'windows-xaml-d3d11-readback', 'windows-dcomp-factory', 'windows-xaml-d2d-text', 'windows-dxcore-warp', 'windows-d2d-wic', 'windows-d2d-wic-system', 'windows-reparent-window', 'windows-rich-edit-kernel') {
     $out = "build/windows-host-probes/$name"
     $source = $name
     $defines = @()
@@ -63,6 +65,13 @@ foreach ($name in 'windows-wic-png', 'windows-d3dcompiler', 'windows-warp-adapte
     if ($name -eq 'windows-xaml-d3d11-readback') {
         $source = 'windows-xaml-d3d11'
         $defines = @('-DPROBE_READBACK')
+    }
+    if ($name -eq 'windows-dcomp-factory') {
+        $source = 'windows-xaml-d3d11'
+        $defines = @('-DPROBE_DCOMP_FACTORY')
+        zig c++ -target x86_64-windows-gnu -O2 -ffreestanding -fno-exceptions -fno-rtti -c dev/fixtures/windows-dcomp-factory.cpp -o "$out.cpp.obj"
+        if ($LASTEXITCODE -ne 0) { throw "Couldn't compile $name" }
+        $imports += @("$out.cpp.obj", "$sdkLib/user32.lib", "$sdkLib/dcomp.lib")
     }
     if ($name -eq 'windows-xaml-d2d-text') {
         $source = 'windows-xaml-d3d11'
@@ -87,6 +96,7 @@ node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/wind
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-warp-trim.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-xaml-d3d11.exe 42
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-xaml-d3d11-readback.exe 42
+node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-dcomp-factory.exe 42
 $env:EXECUTE_TEST_GUEST_TIMEOUT_MS = '180000' # Cold DirectWrite font discovery can exceed 40 seconds.
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-xaml-d2d-text.exe 42
 Remove-Item Env:EXECUTE_TEST_GUEST_TIMEOUT_MS
