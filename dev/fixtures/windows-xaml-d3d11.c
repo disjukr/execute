@@ -366,6 +366,10 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
     if (current!=(struct ID2D1Image *)bitmap) ExitProcess(147);
     IUnknown_Release((IUnknown *)current);
     IUnknown_Release((IUnknown *)bitmap);
+    const D2D1_RECT_F full_clip={0,0,64,48};
+    ID2D1RenderTarget_PushAxisAlignedClip(render,&full_clip,D2D1_ANTIALIAS_MODE_ALIASED);
+    ID2D1RenderTarget_Clear(render,NULL);
+    ID2D1RenderTarget_PopAxisAlignedClip(render);
 #endif
     ID2D1RenderTarget_Clear(render,&black);
 #ifdef PROBE_BROWSER

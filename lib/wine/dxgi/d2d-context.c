@@ -216,6 +216,12 @@ static void WINAPI clear(ID2D1RenderTarget *rt,const D2D1_COLOR_F *v)
     if (c->depth) {
         D2D1_RECT_F r=c->clips[c->depth-1];
         if (r.right<=r.left || r.bottom<=r.top) return;
+        DXGI_SURFACE_DESC desc;
+        if (c->surface && r.left<=0 && r.top<=0 && SUCCEEDED(IDXGISurface_GetDesc(c->surface,&desc)) &&
+            r.right>=desc.Width && r.bottom>=desc.Height) {
+            c->error=ExecuteDxgiPaint(c->surface,&color,sizeof(color));
+            return;
+        }
         if (color.a!=1) { c->error=E_NOTIMPL;return; }
         struct packet p={r.left,r.top,r.right-r.left,r.bottom-r.top,color};
         c->error=ExecuteDxgiPaint(c->surface,&p,sizeof(p));
