@@ -105,6 +105,22 @@ export async function checkCalculator({ call, evaluate, poll, guestTimeoutMs }) 
     const screenshot = await call("Page.captureScreenshot", { format: "png" });
     await writeFile(path + ".menu.png", Buffer.from(screenshot.data, "base64"));
   }
+  if (process.env.EXECUTE_TEST_WEBGPU === "loss") {
+    await poll("GPU acrylic submission", () => evaluate('window.framesGPU["Execute acrylic"] > 0'), 5000);
+    await evaluate(`(() => {
+      const canvas = document.querySelector(".execute-window[data-application-frame] canvas");
+      const ctx = canvas.getContext("2d");
+      const draw = ctx.drawImage;
+      ctx.drawImage = function(source, ...args) {
+        if (source instanceof OffscreenCanvas && source.getContext("2d")) window.canvasRecovered = true;
+        return draw.call(this, source, ...args);
+      };
+      window.compositionDevice.destroy();
+    })()`);
+    await poll("Canvas repaint after WebGPU device loss", async () =>
+      await evaluate("window.canvasRecovered") && (await navigation())?.acrylic, 5000);
+    console.log("Canvas recovery passed");
+  }
   await click(24, 56);
   await poll("closed navigation pane", async () => {
     const state = await navigation();
