@@ -6,10 +6,11 @@ static const IID app_view_statics2_iid={0xaf338ae5,0xcf64,0x423c,{0x85,0xe5,0xf3
 static const IID app_view_interfaces[]={
     {0xd222d519,0x4361,0x451e,{0x96,0xc4,0x60,0xf4,0xf9,0x74,0x2d,0xb0}},
     {0xe876b196,0xa545,0x40dc,{0xb5,0x94,0x45,0x0c,0xba,0x68,0xcc,0x00}},
-    {0x903c9ce5,0x793a,0x4fdf,{0xa2,0xb2,0xaf,0x1a,0xc2,0x1e,0x31,0x08}}
+    {0x903c9ce5,0x793a,0x4fdf,{0xa2,0xb2,0xaf,0x1a,0xc2,0x1e,0x31,0x08}},
+    {0x15e5cbec,0x9e0f,0x46b5,{0xbc,0x3f,0x9b,0xf6,0x53,0xe7,0x4b,0x5e}}
 };
-static IInspectable app_view_statics,app_view_statics2,app_view,app_view2,app_view3;
-static BOOL app_view_is_instance(IInspectable *self) { return self==&app_view || self==&app_view2 || self==&app_view3; }
+static IInspectable app_view_statics,app_view_statics2,app_view,app_view2,app_view3,app_view4;
+static BOOL app_view_is_instance(IInspectable *self) { return self==&app_view || self==&app_view2 || self==&app_view3 || self==&app_view4; }
 static HRESULT WINAPI app_view_query(IInspectable *self,REFIID iid,void **out)
 {
     if (!out || !iid) return E_POINTER;
@@ -20,6 +21,7 @@ static HRESULT WINAPI app_view_query(IInspectable *self,REFIID iid,void **out)
     else if (instance && agile_same_guid(iid,&app_view_interfaces[0])) *out=&app_view;
     else if (instance && agile_same_guid(iid,&app_view_interfaces[1])) *out=&app_view2;
     else if (instance && agile_same_guid(iid,&app_view_interfaces[2])) *out=&app_view3;
+    else if (instance && agile_same_guid(iid,&app_view_interfaces[3])) *out=&app_view4;
     else if (!instance && agile_same_guid(iid,&app_view_iid)) *out=&app_view_statics;
     else if (!instance && agile_same_guid(iid,&app_view_statics2_iid)) *out=&app_view_statics2;
     else return E_NOINTERFACE;
@@ -279,6 +281,45 @@ static const struct {
     lifetime_reserved,lifetime_reserved,app_view_resize,app_view_minimum
 };
 static IInspectable app_view3={&app_view3_methods.base};
+
+/* The browser window is a normal view. CompactOverlay requires shell
+ * support for a persistent floating window above other applications. */
+static HRESULT WINAPI app_view_supports_mode(IInspectable *self,INT mode,BYTE *out)
+{
+    if (!out) return E_POINTER;
+    *out=mode==0;
+    return S_OK;
+}
+
+static HRESULT WINAPI app_view_async_unavailable(IInspectable *self,IInspectable **operation)
+{
+    if (!operation) return E_POINTER;
+    *operation=NULL;
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI app_view_enter_mode(IInspectable *self,INT mode,IInspectable **operation)
+{
+    return app_view_async_unavailable(self,operation);
+}
+
+static HRESULT WINAPI app_view_enter_preferences(IInspectable *self,INT mode,IInspectable *preferences,
+                                                  IInspectable **operation)
+{
+    return app_view_enter_mode(self,mode,operation);
+}
+
+static const struct {
+    IInspectableVtbl base;
+    HRESULT (WINAPI *mode)(IInspectable *,INT *);
+    HRESULT (WINAPI *supports)(IInspectable *,INT,BYTE *);
+    HRESULT (WINAPI *enter)(IInspectable *,INT,IInspectable **);
+    HRESULT (WINAPI *enter_preferences)(IInspectable *,INT,IInspectable *,IInspectable **);
+    HRESULT (WINAPI *consolidate)(IInspectable *,IInspectable **);
+} app_view4_methods={
+    APP_VIEW_BASE,launch_zero,app_view_supports_mode,app_view_enter_mode,app_view_enter_preferences,app_view_async_unavailable
+};
+static IInspectable app_view4={&app_view4_methods.base};
 #undef APP_VIEW_BASE
 
 static void app_view_cleanup(void)
