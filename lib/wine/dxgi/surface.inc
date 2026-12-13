@@ -63,7 +63,9 @@ struct fixture_context {
     DXGI_FORMAT index_format;
     D3D11_RENDER_TARGET_BLEND_DESC blend;
     FLOAT blend_factor[4];
-    struct browser_surface *sampled;
+    struct browser_surface *sampled,*mask,*compositor_target;
+    BOOL linear_mask;
+    RECT compositor_clip;
     D3D11_RECT scissor;
     BOOL scissoring,point_clamp;
     UINT stencil_ref;

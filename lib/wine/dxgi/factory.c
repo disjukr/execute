@@ -623,6 +623,33 @@ static HRESULT submit_paint(IDXGISurface *iface,const void *bytes,UINT size,UINT
     InterlockedExchange(&surface->busy,0);
     return bridge_status(status);
 }
+struct compositor_renderer {
+    const struct {
+        IUnknownVtbl base;
+        HRESULT (WINAPI *render)(struct compositor_renderer *);
+    } *lpVtbl;
+};
+HRESULT WINAPI ExecuteDxgiComposite(IDXGISurface *iface,struct compositor_renderer *renderer,const FLOAT *clip)
+{
+#ifdef EXECUTE_ATLAS_DRAW
+    if (!iface || iface->lpVtbl!=&surface_vtbl || !renderer || !clip) return E_INVALIDARG;
+    struct browser_surface *s=surface_impl(iface);
+    struct fixture_context *c=&s->device->immediate;
+    IDXGISurface_AddRef(iface);
+    struct browser_surface *previous=c->compositor_target;
+    RECT previous_clip=c->compositor_clip;
+    c->compositor_clip=(RECT){max(0,min(s->desc.Width,clip[0])),max(0,min(s->desc.Height,clip[1])),
+        max(0,min(s->desc.Width,clip[2])),max(0,min(s->desc.Height,clip[3]))};
+    c->compositor_target=s;
+    HRESULT hr=renderer->lpVtbl->render(renderer);
+    c->compositor_target=previous;
+    c->compositor_clip=previous_clip;
+    IDXGISurface_Release(iface);
+    return hr;
+#else
+    return E_NOTIMPL;
+#endif
+}
 HRESULT WINAPI ExecuteDxgiPaint(IDXGISurface *iface,const void *bytes,UINT size)
 {
     return submit_paint(iface,bytes,size,size==16 ? GFX_CLEAR_TARGET : 22);

@@ -23,7 +23,12 @@ static void WINAPI d3d_context_IASetVertexBuffers(ID3D11DeviceContext *iface,UIN
     UINT admitted=0,offset=0;
     if (candidate)
     {
-        if (!strides || *strides!=16 || !offsets || (*offsets&3u)) return;
+        if (!strides || !offsets || (*offsets&3u)) return;
+#ifdef EXECUTE_ATLAS_DRAW
+        if (!*strides || *strides>2048) return;
+#else
+        if (*strides!=16) return;
+#endif
         offset=*offsets;
         wined3d_mutex_lock();
         struct fixture_buffer *buffer=find_vertex_locked(context,candidate,offset);
@@ -52,7 +57,7 @@ static void WINAPI d3d_context_IASetVertexBuffers(ID3D11DeviceContext *iface,UIN
             destroy=buffer_can_retire_locked(old);
         }
     }
-    context->vertex_stride=next ? 16 : 0;
+    context->vertex_stride=next ? *strides : 0;
     context->vertex_offset=offset;
     wined3d_mutex_unlock();
     if (destroy) buffer_destroy(old);
@@ -177,7 +182,9 @@ static void clear_bound_io(struct fixture_context *context)
 #ifdef EXECUTE_D3D11_DRAW_FIXTURE
 #ifdef EXECUTE_ATLAS_DRAW
     struct browser_surface *sampled=context->sampled;
-    context->sampled=NULL;
+    struct browser_surface *mask=context->mask;
+    context->mask=context->sampled=NULL;
+    context->linear_mask=FALSE;
     context->scissoring=context->point_clamp=FALSE;
     context->scissor=(D3D11_RECT){0};
     context->stencil_ref=0;
@@ -199,6 +206,7 @@ static void clear_bound_io(struct fixture_context *context)
     wined3d_mutex_unlock();
 #ifdef EXECUTE_ATLAS_DRAW
     if (sampled) surface_unpin(sampled);
+    if (mask) surface_unpin(mask);
 #endif
     if (destroy_vertex) buffer_destroy(vertex);
     if (destroy_view) target_destroy(view);

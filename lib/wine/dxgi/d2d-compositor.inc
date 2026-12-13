@@ -52,6 +52,7 @@ struct compositor_renderer {
         HRESULT (WINAPI *render)(struct compositor_renderer *);
     } *lpVtbl;
 };
+HRESULT WINAPI ExecuteDxgiComposite(IDXGISurface *,struct compositor_renderer *,const D2D1_RECT_F *);
 /* The local compositor supplies a synchronous D3D draw callback. */
 static void WINAPI compositor_draw(IUnknown *i,struct compositor_renderer *renderer)
 {
@@ -59,7 +60,12 @@ static void WINAPI compositor_draw(IUnknown *i,struct compositor_renderer *rende
     if (FAILED(c->error)) return;
     if (!c->drawing || !c->surface) { c->error=D2DERR_WRONG_STATE; return; }
     if (!renderer) { c->error=E_INVALIDARG; return; }
-    HRESULT hr=renderer->lpVtbl->render(renderer);
+    D2D1_RECT_F clip=c->primitive?c->primitive_rect:(D2D1_RECT_F){0,0,65536,65536};
+    if (c->guarded) {
+        clip.left=max(clip.left,c->guard.left); clip.top=max(clip.top,c->guard.top);
+        clip.right=min(clip.right,c->guard.right); clip.bottom=min(clip.bottom,c->guard.bottom);
+    }
+    HRESULT hr=ExecuteDxgiComposite(c->surface,renderer,&clip);
     if (FAILED(hr)) c->error=hr;
 }
 typedef HRESULT (WINAPI *unsupported_compositor_op)(IUnknown *,...);

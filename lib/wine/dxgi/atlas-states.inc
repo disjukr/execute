@@ -50,7 +50,7 @@ static BOOL blend_supports(const D3D11_BLEND_DESC *desc)
 }
 static BOOL sampler_supports(const D3D11_SAMPLER_DESC *d)
 {
-    return d->Filter==D3D11_FILTER_MIN_MAG_MIP_POINT && d->AddressU==D3D11_TEXTURE_ADDRESS_CLAMP &&
+    return (d->Filter==D3D11_FILTER_MIN_MAG_MIP_POINT || d->Filter==D3D11_FILTER_MIN_MAG_MIP_LINEAR) && d->AddressU==D3D11_TEXTURE_ADDRESS_CLAMP &&
         d->AddressV==D3D11_TEXTURE_ADDRESS_CLAMP && d->AddressW==D3D11_TEXTURE_ADDRESS_CLAMP;
 }
 static BOOL raster_supports(const D3D11_RASTERIZER_DESC *d)
@@ -82,10 +82,14 @@ static void WINAPI d3d_context_OMSetBlendState(ID3D11DeviceContext *i,ID3D11Blen
 static void WINAPI d3d_context_PSSetSamplers(ID3D11DeviceContext *i,UINT start,UINT count,
         ID3D11SamplerState *const *states)
 {
-    if (start || count!=1 || !states) return;
+    if (start>=2 || !states) return;
     struct fixture_context *c=d3d_context_impl(i);
-    if (!*states || ((*states)->lpVtbl==&sampler_vt && sampler_impl(*states)->device==&c->device->d3d_iface))
-        c->point_clamp=!!*states;
+    for (UINT j=0;j<count && j+start<2;j++) {
+        ID3D11SamplerState *s=states[j];
+        if (s && (s->lpVtbl!=&sampler_vt || sampler_impl(s)->device!=&c->device->d3d_iface)) continue;
+        if (j+start) c->linear_mask=s && sampler_impl(s)->desc.Filter==D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        else c->point_clamp=s && sampler_impl(s)->desc.Filter==D3D11_FILTER_MIN_MAG_MIP_POINT;
+    }
 }
 static void WINAPI d3d_context_RSSetState(ID3D11DeviceContext *i,ID3D11RasterizerState *state)
 {
@@ -106,7 +110,8 @@ static void WINAPI d3d_context_OMSetDepthStencilState(ID3D11DeviceContext *i,ID3
 static void WINAPI d3d_context_PSSetShaderResources(ID3D11DeviceContext *i,UINT start,UINT count,
         ID3D11ShaderResourceView *const *views)
 {
-    if (start || count!=1 || !views) return;
+    if (!count || start>=2 || !views) return;
+    if (count>1 && !start) d3d_context_PSSetShaderResources(i,1,1,views+1);
     struct fixture_context *c=d3d_context_impl(i);
     struct browser_surface *s=NULL;
     if (*views) {
@@ -116,8 +121,9 @@ static void WINAPI d3d_context_PSSetShaderResources(ID3D11DeviceContext *i,UINT 
     }
     wined3d_mutex_lock();
     if (s) ++s->pins;
-    struct browser_surface *old=c->sampled;
-    c->sampled=s;
+    struct browser_surface **slot=start?&c->mask:&c->sampled;
+    struct browser_surface *old=*slot;
+    *slot=s;
     wined3d_mutex_unlock();
     if (old) surface_unpin(old);
 }

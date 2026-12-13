@@ -5,6 +5,7 @@
  */
 #ifdef EXECUTE_ATLAS_DRAW
 #include "atlas-draw.inc"
+#include "atlas-indexed.inc"
 #define VIEW_LIMIT 2048
 #else
 #define VIEW_LIMIT 128
