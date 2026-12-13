@@ -167,6 +167,9 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
 #endif
 
 #ifdef PROBE_BROWSER
+#ifdef PROBE_DRAW
+#include "browser-d3d11-draw.h"
+#endif
 void start(void)
 {
     ID3D11Device *device=NULL;
@@ -177,6 +180,9 @@ void start(void)
     if (FAILED(hr)) ExitProcess(hr);
     if (!device || !context) ExitProcess(80);
     check_readback(device,context);
+#ifdef PROBE_DRAW
+    check_draw(device,context);
+#endif
     ID3D11DeviceContext_Release(context);
     ID3D11Device_Release(device);
     ExitProcess(42);
