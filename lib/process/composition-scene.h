@@ -403,6 +403,61 @@ static int scene_shapes(struct composition_scene *s,struct composition_resources
     return 1;
 }
 
+/* The desktop channel can host visuals rendered by a separate local
+ * compositor. A shared visual has a distinct resource ID in each channel. */
+static struct composition_resource *scene_shared_root(struct composition_resources **state,
+                                                       struct composition_resource *visual)
+{
+    if (!visual->share_key) return NULL;
+    for (unsigned i=0;i<COMPOSITION_CHANNEL_LIMIT;i++) {
+        struct composition_resources *other=composition_channels[i].resources;
+        if (!other) continue;
+        for (unsigned j=1;j<COMPOSITION_RESOURCE_LIMIT;j++) {
+            struct composition_resource *alias=composition_find(other,j);
+            if (!alias || alias==visual || alias->type!=visual->type || alias->share_key!=visual->share_key) continue;
+            struct composition_resource *root=scene_ref(other,alias,0x34);
+            if (root) { *state=other; return root; }
+        }
+    }
+    return NULL;
+}
+
+/* The local compositor publishes a front buffer and its logical bounds.
+ * Copy just the visible BGRA rectangle, excluding allocation padding. */
+static int scene_front_buffer(struct composition_scene *s,struct composition_resources *state,
+                              struct composition_resource *content,float x,float y)
+{
+    if (!content || content->type!=0x74) return 1;
+    const uint32_t *buffers=scene_property(content,0x11,0,8);
+    const uint32_t *bounds=scene_property(content,0xf,6,16);
+    /* Initial presents supply paired source and destination rectangles. */
+    if (!bounds) bounds=scene_property(content,0xf,5,32);
+    if (!buffers || buffers[0]!=1 || !bounds) return 1;
+    struct composition_resource *surface=composition_find(state,buffers[1]);
+    if (!surface || surface->type!=0x29 || !surface->binding) return 1;
+    struct browser_atlas *a=browser_atlas_for(surface->backing);
+    if (!a || a->binding!=surface->binding || (a->format!=87 && a->format!=28)) return 1;
+    float rect[4];
+    __builtin_memcpy(rect,bounds,sizeof(rect));
+    if (rect[0] || rect[1] || !(rect[2]>=1 && rect[2]<=a->width && rect[3]>=1 && rect[3]<=a->height)) return 1;
+    unsigned w=rect[2],h=rect[3],slots=(w*h+3)/4;
+    if (!guest_can_access(a->address,((h-1)*a->width+w)*4,READ)) return 1;
+    struct scene_record *out=scene_reserve(s,slots+3);
+    if (!out) return 0;
+    out[0]=(struct scene_record){0,x,y,DCOMP_BEGIN_TRANSLATION};
+    out[1]=(struct scene_record){w,h,0,DCOMP_SOURCE_RASTER};
+    out[slots+1]=(struct scene_record){0};
+    for (unsigned j=0;j<h;j++) {
+        uint8_t *row=(uint8_t *)(out+2)+j*w*4;
+        guest_read(row,a->address+j*a->width*4,w*4);
+        if (a->format==28) for (unsigned i=0;i<w*4;i+=4) {
+            uint8_t red=row[i]; row[i]=row[i+2]; row[i+2]=red;
+        }
+    }
+    out[slots+2]=(struct scene_record){0,0,0,DCOMP_END_TRANSFORM};
+    return 1;
+}
+
 static int scene_walk(struct composition_scene *s,struct composition_resources *state,
                       struct composition_resource *r,float x,float y,float sx,float sy,unsigned depth)
 {
@@ -453,6 +508,12 @@ static int scene_walk(struct composition_scene *s,struct composition_resources *
         out[0]=(struct scene_record){0,x,y,DCOMP_BEGIN_CLIP};
         out[1]=(struct scene_record){0,x+dims[0],y+dims[1]-bottom,DCOMP_CLIP_BOUNDS};
     }
+    if (r->type==0xb4) {
+        struct composition_resources *owner=state;
+        struct composition_resource *root=scene_shared_root(&owner,r);
+        if (root && !scene_walk(s,owner,root,x,y,sx,sy,depth+1)) return 0;
+        if (!scene_front_buffer(s,state,scene_ref(state,r,0xb),x,y)) return 0;
+    }
     if (r->type==0xa4 && !scene_sprite(s,state,r,x,y)) return 0;
     for (unsigned i=0;i<r->child_count;i++)
         if (!scene_walk(s,state,composition_find(state,r->children[i]),x,y,sx,sy,depth+1)) return 0;
@@ -464,16 +525,42 @@ static int scene_walk(struct composition_scene *s,struct composition_resources *
     return 1;
 }
 
-static int composition_snapshot(struct composition_scene *s,struct composition_resources *state)
+static int scene_targets(struct composition_scene *s,struct composition_resources *state,
+                         struct composition_resources *updated)
 {
     if (!state) return 1;
     for (unsigned i=1;i<COMPOSITION_RESOURCE_LIMIT;i++) {
         struct composition_resource *r=composition_find(state,i);
         if (!r || !r->hwnd) continue;
+        struct composition_resource *root=scene_ref(state,r,0x34);
+        if (state!=updated) {
+            struct composition_resources *owner=state;
+            struct composition_resource *link=root;
+            for (unsigned j=0;link && link->type==0xb4 && j<128 && owner!=updated;j++)
+                link=scene_shared_root(&owner,link);
+            if (owner!=updated) continue;
+        }
         struct scene_record *target=scene_reserve(s,1);
         if (!target) return 0;
         *target=(struct scene_record){r->hwnd,0,0,DCOMP_TARGET_LOWER+r->plane};
-        if (!scene_walk(s,state,scene_ref(state,r,0x34),0,0,1,1,0)) return 0;
+        if (!scene_walk(s,state,root,0,0,1,1,0)) return 0;
+    }
+    return 1;
+}
+
+static int composition_snapshot(struct composition_scene *s,struct composition_resources *state)
+{
+    if (!scene_targets(s,state,state)) return 0;
+    if (!state) return 1;
+    /* A commit of a hosted subtree must refresh its desktop targets too. */
+    for (unsigned i=1;i<COMPOSITION_RESOURCE_LIMIT;i++) {
+        struct composition_resource *r=composition_find(state,i);
+        if (!r || r->type!=0xb4 || !r->share_key || r->hwnd || !scene_ref(state,r,0x34)) continue;
+        for (unsigned j=0;j<COMPOSITION_CHANNEL_LIMIT;j++) {
+            struct composition_resources *other=composition_channels[j].resources;
+            if (other!=state && !scene_targets(s,other,state)) return 0;
+        }
+        break;
     }
     return 1;
 }
