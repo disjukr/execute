@@ -61,6 +61,10 @@ void start(void)
     if (!batch(channel,16,&count,&retry)) ExitProcess(9);
     /* A failed batch must preserve the earlier binding on the first page. */
     if (batch(channel,8,&count,&retry) || count!=1 || !section(channel,1,4096,&handle)) ExitProcess(7);
+    buffer[0]=2; buffer[1]=7; buffer[2]=0x68; buffer[3]=2;
+    if (!batch(channel,16,&count,&retry)) ExitProcess(17);
+    buffer[3]=1;
+    if (batch(channel,16,&count,&retry) || count!=1) ExitProcess(18);
     HANDLE event=CreateEventW(NULL,FALSE,FALSE,NULL),copy=NULL;
     UINT sequence=0;
     if (!event || !DuplicateHandle(GetCurrentProcess(),event,GetCurrentProcess(),&copy,0,FALSE,DUPLICATE_SAME_ACCESS) ||

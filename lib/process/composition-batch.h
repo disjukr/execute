@@ -3,7 +3,7 @@
  * private memory and publish a batch only after validating every command. */
 enum { COMPOSITION_RESOURCE_LIMIT=4096 };
 struct composition_resource {
-    uint32_t type,handle,share_key,hwnd,plane;
+    uint32_t type,handle,share_key,hwnd,plane,shareable;
     struct guest_section *section;
     uint64_t input_sink,deleted_tag;
     uint32_t property_words,child_count;
@@ -117,8 +117,9 @@ static uint32_t composition_apply(const struct composition_resources *old,struct
         unsigned size;
         switch (cmd[0]) {
         case 2: /* CreateResource */
-            if (r->type || !cmd[2] || cmd[3]) return 0xc000000d;
+            if (r->type || !cmd[2] || cmd[3]>1) return 0xc000000d;
             r->type=cmd[2];
+            r->shareable=cmd[3];
             size=16;
             break;
         case 3: { /* OpenSharedResource. The caller can close the handle after this batch. */
