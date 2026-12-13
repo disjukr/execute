@@ -295,6 +295,10 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
     const D2D1_RECT_F outline={49,18,59,20};
     if (FAILED(ID2D1Factory_CreateStrokeStyle((ID2D1Factory *)f,&stroke,NULL,0,&style)) ||
         FAILED(ID2D1Factory_CreateRectangleGeometry((ID2D1Factory *)f,&outline,&strokeBox))) ExitProcess(128);
+    D2D1_RECT_F enlarged;
+    ID2D1Geometry *geometry=(ID2D1Geometry *)strokeBox;
+    if (FAILED(geometry->lpVtbl->GetWidenedBounds(geometry,2,style,NULL,.25f,&enlarged)) ||
+        enlarged.left!=48 || enlarged.top!=17 || enlarged.right!=60 || enlarged.bottom!=21) ExitProcess(130);
     ID2D1RenderTarget_DrawGeometry(render,(ID2D1Geometry *)strokeBox,(ID2D1Brush *)brush,2,style);
     IUnknown_Release((IUnknown *)strokeBox);
     IUnknown_Release((IUnknown *)style);
@@ -394,6 +398,19 @@ static void check_xaml_device(ID3D11Device *device)
         FAILED(IDXGIDevice2_GetMaximumFrameLatency(dxgi,&latency)) || latency!=2) ExitProcess(95);
     ID3D11Multithread_Leave(thread);
     ID3D11Multithread_Release(thread);
+    HMODULE module=LoadLibraryW(L"dxgi.dll");
+    static const IID factory2_id={0x50c83a1c,0xe072,0x4c48,{0x87,0xb0,0x36,0x30,0xfa,0x36,0xa6,0xd0}};
+    HRESULT (WINAPI *create)(REFIID,void **)=(void *)GetProcAddress(module,"CreateDXGIFactory1");
+    IDXGIFactory2 *factory=NULL;
+    HANDLE changed=CreateEventW(NULL,FALSE,FALSE,NULL);
+    DWORD stereo=0,occlusion=0;
+    if (!changed || !create || FAILED(create(&factory2_id,(void **)&factory)) ||
+        FAILED(IDXGIFactory2_RegisterStereoStatusEvent(factory,changed,&stereo)) ||
+        FAILED(IDXGIFactory2_RegisterOcclusionStatusEvent(factory,changed,&occlusion)) ||
+        !stereo || !occlusion || stereo==occlusion || !CloseHandle(changed)) ExitProcess(131);
+    IDXGIFactory2_UnregisterStereoStatus(factory,stereo);
+    IDXGIFactory2_UnregisterOcclusionStatus(factory,occlusion);
+    IDXGIFactory2_Release(factory);
     HANDLE ready=CreateEventW(NULL,FALSE,FALSE,NULL);
     HRESULT signal=IDXGIDevice2_EnqueueSetEvent(dxgi,ready);
     if (FAILED(signal)) ExitProcess(signal);
@@ -418,6 +435,20 @@ void start(void)
     if (ID3D11Device_GetFeatureLevel(device)!=level ||
         ID3D11Device_GetCreationFlags(device)!=creation) ExitProcess(91);
     check_xaml_device(device);
+    ID3D11Device *compositor=NULL;
+    ID3D11DeviceContext *secondary=NULL;
+    const D3D_FEATURE_LEVEL offered[]={D3D_FEATURE_LEVEL_9_3,D3D_FEATURE_LEVEL_9_2,D3D_FEATURE_LEVEL_9_1};
+    const UINT compositor_flags=creation|D3D11_CREATE_DEVICE_SINGLETHREADED|
+        D3D11_CREATE_DEVICE_PREVENT_ALTERING_LAYER_SETTINGS_FROM_REGISTRY;
+    hr=D3D11CreateDevice(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,compositor_flags,
+            offered,3,D3D11_SDK_VERSION,&compositor,&level,&secondary);
+    if (FAILED(hr)) ExitProcess(hr);
+    if (!secondary || !compositor || compositor==device || level!=offered[0] ||
+        ID3D11Device_GetFeatureLevel(compositor)!=level ||
+        ID3D11Device_GetFeatureLevel(device)!=D3D_FEATURE_LEVEL_10_0) ExitProcess(132);
+    check_readback(compositor,secondary);
+    ID3D11DeviceContext_Release(secondary);
+    ID3D11Device_Release(compositor);
     check_readback(device,context);
 #ifdef PROBE_D2D_TEXT
     check_d2d_text(device,context);

@@ -61,7 +61,8 @@ static D3D11_DEVICE_CONTEXT_TYPE WINAPI d3d_context_GetType(ID3D11DeviceContext 
 static UINT WINAPI d3d_context_GetContextFlags(ID3D11DeviceContext *iface) { return 0; }
 static D3D_FEATURE_LEVEL WINAPI d3d_device_GetFeatureLevel(ID3D11Device *iface)
 {
-    return D3D_FEATURE_LEVEL_10_0;
+    D3D_FEATURE_LEVEL level=d3d_device_impl(iface)->feature_level;
+    return level?level:D3D_FEATURE_LEVEL_10_0;
 }
 static UINT WINAPI d3d_device_GetCreationFlags(ID3D11Device *iface)
 {
@@ -71,7 +72,7 @@ static HRESULT WINAPI d3d_device_GetDeviceRemovedReason(ID3D11Device *iface)
 {
     // A retained ID3D11Device is not proof that its renderer is still alive.
     wined3d_mutex_lock();
-    const BOOL current=live_browser_device==d3d_device_impl(iface);
+    const BOOL current=!!find_browser_device(&d3d_device_impl(iface)->iface);
     wined3d_mutex_unlock();
     if (!current) return DXGI_ERROR_DEVICE_REMOVED;
     return bridge_status(gfx_call((struct gfx_request){.command=GFX_DEVICE_STATUS}));
@@ -261,7 +262,7 @@ static void d3d_context_copy(ID3D11DeviceContext *iface,ID3D11Resource *destinat
     struct browser_device *device=d3d_context_impl(iface)->device;
     struct browser_surface *src=NULL,*dst=NULL;
     wined3d_mutex_lock();
-    if (device==live_browser_device)
+    if (!!find_browser_device(&device->iface))
         for (struct browser_surface *s=device->surfaces;s;s=s->next)
         {
             if (s->texture_iface.lpVtbl!=&d3d_texture_vtbl ||
@@ -348,7 +349,7 @@ static struct browser_surface *retain_readback_texture(ID3D11DeviceContext *ifac
     struct browser_device *device=d3d_context_impl(iface)->device;
     struct browser_surface *result=NULL;
     wined3d_mutex_lock();
-    if (device==live_browser_device)
+    if (!!find_browser_device(&device->iface))
         for (struct browser_surface *s=device->surfaces;s;s=s->next)
             if (s->readback && resource==(ID3D11Resource *)&s->texture_iface &&
                 s->texture_iface.lpVtbl==&d3d_texture_vtbl)
@@ -465,10 +466,13 @@ HRESULT WINAPI ExecuteDxgiCreateD3D11FixtureDevice(IDXGIAdapter1 *adapter,ID3D11
 }
 
 #ifdef EXECUTE_DXGI_RUNTIME
-HRESULT WINAPI ExecuteDxgiCreateBrowserDevice(IDXGIAdapter1 *adapter,UINT flags,ID3D11Device **out)
+HRESULT WINAPI ExecuteDxgiCreateBrowserDevice(IDXGIAdapter1 *adapter,UINT flags,D3D_FEATURE_LEVEL level,ID3D11Device **out)
 {
     HRESULT hr=ExecuteDxgiCreateD3D11FixtureDevice(adapter,out);
-    if (SUCCEEDED(hr)) d3d_device_impl(*out)->creation_flags=flags;
+    if (SUCCEEDED(hr)) {
+        d3d_device_impl(*out)->creation_flags=flags;
+        d3d_device_impl(*out)->feature_level=level;
+    }
     return hr;
 }
 #endif

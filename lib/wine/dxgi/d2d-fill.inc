@@ -103,21 +103,19 @@ done:
 
 /* Build the stroke in local coordinates so that the target transform also
  * scales its width. Nonzero winding avoids double blending at joins. */
-static void WINAPI draw_geometry(ID2D1RenderTarget *rt,ID2D1Geometry *g,ID2D1Brush *brush,
-        FLOAT width,ID2D1StrokeStyle *style)
+static HRESULT stroke_outline(ID2D1Geometry *g,FLOAT width,ID2D1StrokeStyle *style,struct path *out)
 {
-    struct context *c=(void *)rt;
-    if (FAILED(c->error) || width<=0) return;
-    if (style && d2d_stroke_style_GetDashStyle((void *)style)!=D2D1_DASH_STYLE_SOLID) {
-        c->error=E_NOTIMPL;
-        return;
-    }
-    struct path p={0},out={.iface={&path_vt},.mode=D2D1_FILL_MODE_WINDING};
-    simple_sink *s=(void *)&out.sink;
+    if (!g || !__builtin_isfinite(width) || width<0) return E_INVALIDARG;
+    if (style && d2d_stroke_style_GetDashStyle((void *)style)!=D2D1_DASH_STYLE_SOLID) return E_NOTIMPL;
+    struct path p={0};
+    out->iface.lpVtbl=&path_vt;
+    out->mode=D2D1_FILL_MODE_WINDING;
+    simple_sink *s=(void *)&out->sink;
+    HRESULT hr;
     D2D1_RECT_F bounds;
     D2D1_POINT_2F start={0},a={0};
-    c->error=flatten_geometry(g,NULL,&p,&bounds);
-    for (UINT j=0;SUCCEEDED(c->error) && j<p.count;j++) {
+    hr=flatten_geometry(g,NULL,&p,&bounds);
+    for (UINT j=0;SUCCEEDED(hr) && j<p.count;j++) {
         const struct path_segment *v=p.items+j;
         if (!v->type) {start=a=v->points[0];continue;}
         if (v->type==1 && v->flags==D2D1_FIGURE_END_OPEN) continue;
@@ -126,16 +124,38 @@ static void WINAPI draw_geometry(ID2D1RenderTarget *rt,ID2D1Geometry *g,ID2D1Bru
         if (len>0 && !(v->type!=1 && (v->flags&D2D1_PATH_SEGMENT_FORCE_UNSTROKED))) {
             FLOAT dx=-y*width/(2*len),dy=x*width/(2*len);
             path_start(s,(D2D1_POINT_2F){a.x+dx,a.y+dy},D2D1_FIGURE_BEGIN_FILLED);
-            path_line(&out.sink,(D2D1_POINT_2F){a.x-dx,a.y-dy});
-            path_line(&out.sink,(D2D1_POINT_2F){b.x-dx,b.y-dy});
-            path_line(&out.sink,(D2D1_POINT_2F){b.x+dx,b.y+dy});
+            path_line(&out->sink,(D2D1_POINT_2F){a.x-dx,a.y-dy});
+            path_line(&out->sink,(D2D1_POINT_2F){b.x-dx,b.y-dy});
+            path_line(&out->sink,(D2D1_POINT_2F){b.x+dx,b.y+dy});
             path_end(s,D2D1_FIGURE_END_CLOSED);
         }
         a=b;
     }
-    if (SUCCEEDED(c->error)) c->error=path_close(s);
-    if (SUCCEEDED(c->error)) fill_geometry(rt,(void *)&out,brush,NULL);
+    if (SUCCEEDED(hr)) hr=path_close(s);
     if (p.items) dispose(p.items);
+    return hr;
+}
+
+static HRESULT WINAPI widened_bounds(ID2D1Geometry *g,FLOAT width,ID2D1StrokeStyle *style,
+        const D2D1_MATRIX_3X2_F *matrix,FLOAT tolerance,D2D1_RECT_F *bounds)
+{
+    if (!bounds) return E_INVALIDARG;
+    if (!width) return geometry_bounds(g,matrix,bounds);
+    struct path out={0};
+    HRESULT hr=stroke_outline(g,width,style,&out);
+    if (SUCCEEDED(hr)) hr=geometry_bounds((ID2D1Geometry *)&out,matrix,bounds);
+    if (out.items) dispose(out.items);
+    return hr;
+}
+
+static void WINAPI draw_geometry(ID2D1RenderTarget *rt,ID2D1Geometry *g,ID2D1Brush *brush,
+        FLOAT width,ID2D1StrokeStyle *style)
+{
+    struct context *c=(void *)rt;
+    if (FAILED(c->error) || width<=0) return;
+    struct path out={0};
+    c->error=stroke_outline(g,width,style,&out);
+    if (SUCCEEDED(c->error)) fill_geometry(rt,(void *)&out,brush,NULL);
     if (out.items) dispose(out.items);
 }
 

@@ -5,7 +5,7 @@
 #include <windows.h>
 #include <d3d11.h>
 
-HRESULT WINAPI ExecuteDxgiCreateBrowserDevice(IDXGIAdapter1 *, UINT, ID3D11Device **);
+HRESULT WINAPI ExecuteDxgiCreateBrowserDevice(IDXGIAdapter1 *, UINT, D3D_FEATURE_LEVEL, ID3D11Device **);
 
 HRESULT WINAPI D3D11CreateDeviceAndSwapChain(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver,
         HMODULE software, UINT flags, const D3D_FEATURE_LEVEL *levels, UINT count, UINT sdk,
@@ -19,11 +19,14 @@ HRESULT WINAPI D3D11CreateDeviceAndSwapChain(IDXGIAdapter *adapter, D3D_DRIVER_T
     if (sdk!=D3D11_SDK_VERSION || (count && !levels) || (chain && !desc) ||
         (adapter && driver!=D3D_DRIVER_TYPE_UNKNOWN)) return E_INVALIDARG;
     if ((!adapter && driver!=D3D_DRIVER_TYPE_HARDWARE) || software ||
-        (flags & ~(D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS))) return DXGI_ERROR_UNSUPPORTED;
+        (flags & ~(D3D11_CREATE_DEVICE_SINGLETHREADED | D3D11_CREATE_DEVICE_PREVENT_ALTERING_LAYER_SETTINGS_FROM_REGISTRY |
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS))) return DXGI_ERROR_UNSUPPORTED;
+    D3D_FEATURE_LEVEL chosen=D3D_FEATURE_LEVEL_10_0;
     if (count) {
         UINT i=0;
-        while (i<count && levels[i]!=D3D_FEATURE_LEVEL_10_0) ++i;
+        while (i<count && levels[i]!=D3D_FEATURE_LEVEL_10_0 && levels[i]!=D3D_FEATURE_LEVEL_9_3) ++i;
         if (i==count) return DXGI_ERROR_UNSUPPORTED;
+        chosen=levels[i];
     }
     IDXGIFactory1 *factory=NULL;
     IDXGIAdapter1 *selected=NULL;
@@ -36,12 +39,12 @@ HRESULT WINAPI D3D11CreateDeviceAndSwapChain(IDXGIAdapter *adapter, D3D_DRIVER_T
         hr=CreateDXGIFactory1(&IID_IDXGIFactory1,(void **)&factory);
         if (SUCCEEDED(hr)) hr=IDXGIFactory1_EnumAdapters1(factory,0,&selected);
     }
-    if (SUCCEEDED(hr)) hr=ExecuteDxgiCreateBrowserDevice(selected,flags,&device);
+    if (SUCCEEDED(hr)) hr=ExecuteDxgiCreateBrowserDevice(selected,flags,chosen,&device);
     if (SUCCEEDED(hr) && chain)
         hr=IDXGIFactory1_CreateSwapChain(factory,(IUnknown *)device,(DXGI_SWAP_CHAIN_DESC *)desc,chain);
     if (SUCCEEDED(hr)) {
         if (context) ID3D11Device_GetImmediateContext(device,context);
-        if (level) *level=D3D_FEATURE_LEVEL_10_0;
+        if (level) *level=chosen;
         if (out) { *out=device; device=NULL; }
         if (!out && !context && !chain) hr=S_FALSE;
     }

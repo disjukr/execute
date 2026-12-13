@@ -112,7 +112,7 @@ HRESULT WINAPI ExecuteDxgiCreateD3D11Texture2D(IDXGIDevice *device,const D3D11_T
 {
     if (out) *out=NULL;
     wined3d_mutex_lock();
-    BOOL live=live_browser_device && device==&live_browser_device->iface;
+    BOOL live=!!find_browser_device(device);
     wined3d_mutex_unlock();
     if (!live) return E_INVALIDARG;
     UINT span=0;

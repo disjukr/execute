@@ -75,6 +75,7 @@ static void clear_bound_io(struct fixture_context *);
 #endif
 struct browser_device {
     IDXGIDevice iface;
+    struct browser_device *next_device;
 #ifdef EXECUTE_D3D11_COM_FIXTURE
     ID3D11Device d3d_iface;
 #if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_COM_FIXTURE)
@@ -84,6 +85,7 @@ struct browser_device {
 #endif
     DWORD removal_cookies[16];
     UINT creation_flags;
+    D3D_FEATURE_LEVEL feature_level;
     struct fixture_context immediate;
 #ifdef EXECUTE_D3D11_BINDING_FIXTURE
     struct fixture_shader_child *shader_children;
@@ -129,7 +131,16 @@ struct browser_surface {
     BOOL uploaded,readback;
     BYTE *readback_pixels;
 };
+/* Independent D3D devices share one process-owned browser queue. Resource
+ * and context validation still use the individual issuing COM object. */
 static struct browser_device *live_browser_device;
+static UINT queue_users;
+static struct browser_device *find_browser_device(IDXGIDevice *iface)
+{
+    for (struct browser_device *p=live_browser_device;p;p=p->next_device)
+        if (&p->iface==iface) return p;
+    return NULL;
+}
 #ifdef EXECUTE_D3D11_COM_FIXTURE
 static void d3d_fixture_initialize(struct browser_device *);
 #endif
@@ -161,7 +172,9 @@ static ULONG WINAPI device_release(IDXGIDevice *iface)
     if (!refs)
     {
         wined3d_mutex_lock();
-        live_browser_device=NULL;
+        struct browser_device **entry=&live_browser_device;
+        while (*entry && *entry!=device) entry=&(*entry)->next_device;
+        if (*entry) *entry=device->next_device;
         wined3d_mutex_unlock();
 #ifdef EXECUTE_D3D11_BINDING_FIXTURE
         if (device->d3d_iface.lpVtbl) clear_bound_shaders(&device->immediate);
@@ -169,7 +182,9 @@ static ULONG WINAPI device_release(IDXGIDevice *iface)
 #ifdef EXECUTE_D3D11_IO_FIXTURE
         if (device->d3d_iface.lpVtbl) clear_bound_io(&device->immediate);
 #endif
-        gfx_call((struct gfx_request){.command=GFX_CLOSE});
+        wined3d_mutex_lock();
+        if (!--queue_users) gfx_call((struct gfx_request){.command=GFX_CLOSE});
+        wined3d_mutex_unlock();
 #ifdef EXECUTE_D3D11_COM_FIXTURE
         if (device->d3d_iface.lpVtbl) wined3d_private_store_cleanup(&device->immediate.private_store);
 #endif
@@ -466,7 +481,14 @@ static HRESULT create_browser_device(IDXGIAdapter1 *adapter,IDXGIDevice **out,BO
         return DXGI_ERROR_DEVICE_REMOVED;
     struct browser_device *device=heap_alloc(sizeof(*device));
     if (!device) return E_OUTOFMEMORY;
-    const UINT status=gfx_call((struct gfx_request){.command=GFX_OPEN});
+    wined3d_mutex_lock();
+    UINT command=GFX_OPEN;
+#ifdef EXECUTE_DXGI_RUNTIME
+    if (queue_users) command=GFX_DEVICE_STATUS;
+#endif
+    const UINT status=gfx_call((struct gfx_request){.command=command});
+    if (!status) ++queue_users;
+    wined3d_mutex_unlock();
     if (status) { heap_free(device); return bridge_status(status); }
 #ifdef EXECUTE_D3D11_COM_FIXTURE
     memset(device,0,sizeof(*device));
@@ -490,6 +512,7 @@ static HRESULT create_browser_device(IDXGIAdapter1 *adapter,IDXGIDevice **out,BO
 #endif
     IDXGIAdapter1_AddRef(adapter);
     wined3d_mutex_lock();
+    device->next_device=live_browser_device;
     live_browser_device=device;
     wined3d_mutex_unlock();
     *out=&device->iface;
@@ -519,7 +542,7 @@ HRESULT WINAPI ExecuteDxgiPresentSurface(IDXGISurface *iface)
 BOOL WINAPI ExecuteDxgiAttestDevice(IUnknown *renderer,IDXGIDevice *device)
 {
     wined3d_mutex_lock();
-    BOOL present=live_browser_device && device==&live_browser_device->iface;
+    BOOL present=!!find_browser_device(device);
     wined3d_mutex_unlock();
     if (!renderer || !present) return FALSE;
     IUnknown *renderer_identity=NULL,*device_identity=NULL;
@@ -535,8 +558,9 @@ static struct browser_surface *retain_issued_surface(IDXGIDevice *device,IDXGISu
 {
     struct browser_surface *found=NULL;
     wined3d_mutex_lock();
-    if (live_browser_device && device==&live_browser_device->iface)
-        for (struct browser_surface *s=live_browser_device->surfaces;s;s=s->next)
+    struct browser_device *owner=find_browser_device(device);
+    if (owner)
+        for (struct browser_surface *s=owner->surfaces;s;s=s->next)
             if (iface==&s->iface)
             {
                 found=s;

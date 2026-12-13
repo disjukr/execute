@@ -69,7 +69,9 @@ static void heap_free(void *data) { if(data) HeapFree(GetProcessHeap(),0,data); 
 enum adapter_kind { NO_ADAPTER=0, BROWSER_ADAPTER=1, BROWSER_SOFTWARE=2 };
 struct adapter_snapshot { LUID luid; enum adapter_kind kind; UINT64 generation; };
 static struct adapter_snapshot current;
+enum notification_kind { ADAPTER_CHANGE, STEREO_CHANGE, OCCLUSION_CHANGE };
 struct adapter_registration {
+    enum notification_kind kind;
     struct list entry;
     struct dxgi_factory *factory;
     HANDLE event;
@@ -134,7 +136,7 @@ HRESULT WINAPI ExecuteDxgiSetAdapter(DWORD low,LONG high,UINT kind)
     ++current.generation;
     struct adapter_registration *registration;
     LIST_FOR_EACH_ENTRY(registration,&adapter_registrations,struct adapter_registration,entry)
-        SetEvent(registration->event);
+        if (registration->kind==ADAPTER_CHANGE) SetEvent(registration->event);
     wined3d_mutex_unlock();
     return S_OK;
 }
@@ -424,17 +426,6 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_register_window(IDXGIFactory4 *ifa
     return DXGI_ERROR_UNSUPPORTED;
 }
 
-static HRESULT STDMETHODCALLTYPE dxgi_factory_register_event(IDXGIFactory4 *iface,HANDLE event,DWORD *cookie)
-{
-    if (!cookie) return DXGI_ERROR_INVALID_CALL;
-    *cookie=0;
-    return DXGI_ERROR_UNSUPPORTED;
-}
-
-static void STDMETHODCALLTYPE dxgi_factory_unregister(IDXGIFactory4 *iface,DWORD cookie)
-{
-}
-
 static UINT STDMETHODCALLTYPE dxgi_factory_GetCreationFlags(IDXGIFactory4 *iface)
 {
     return 0;
@@ -472,8 +463,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapterByGpuPreference(IDXGIFa
     return hr;
 }
 
-static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterAdaptersChangedEvent(IDXGIFactory7 *iface,
-        HANDLE event,DWORD *cookie)
+static HRESULT register_notification(IDXGIFactory7 *iface,HANDLE event,DWORD *cookie,enum notification_kind kind)
 {
     struct dxgi_factory *factory=impl_from_IDXGIFactory1((IDXGIFactory1 *)iface);
     struct adapter_registration *registration;
@@ -498,6 +488,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterAdaptersChangedEvent(IDXGI
         heap_free(registration);
         return E_OUTOFMEMORY;
     }
+    registration->kind=kind;
     registration->factory=factory;
     registration->event=duplicate;
     *cookie=registration->cookie=++last_adapter_cookie;
@@ -506,14 +497,14 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterAdaptersChangedEvent(IDXGI
     return S_OK;
 }
 
-static HRESULT STDMETHODCALLTYPE dxgi_factory_UnregisterAdaptersChangedEvent(IDXGIFactory7 *iface,DWORD cookie)
+static HRESULT unregister_notification(IDXGIFactory7 *iface,DWORD cookie,enum notification_kind kind)
 {
     struct dxgi_factory *factory=impl_from_IDXGIFactory1((IDXGIFactory1 *)iface);
     struct adapter_registration *registration;
     wined3d_mutex_lock();
     LIST_FOR_EACH_ENTRY(registration,&adapter_registrations,struct adapter_registration,entry)
     {
-        if (registration->factory!=factory || registration->cookie!=cookie) continue;
+        if (registration->factory!=factory || registration->kind!=kind || registration->cookie!=cookie) continue;
         list_remove(&registration->entry);
         CloseHandle(registration->event);
         heap_free(registration);
@@ -523,6 +514,21 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_UnregisterAdaptersChangedEvent(IDX
     wined3d_mutex_unlock();
     return DXGI_ERROR_NOT_FOUND;
 }
+
+/* The virtual desktop has fixed stereo and occlusion state. Keep event
+ * references until the matching unregister call or factory teardown. */
+static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterAdaptersChangedEvent(IDXGIFactory7 *iface,HANDLE event,DWORD *cookie)
+{ return register_notification(iface,event,cookie,ADAPTER_CHANGE); }
+static HRESULT STDMETHODCALLTYPE dxgi_factory_UnregisterAdaptersChangedEvent(IDXGIFactory7 *iface,DWORD cookie)
+{ return unregister_notification(iface,cookie,ADAPTER_CHANGE); }
+static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterStereoStatusEvent(IDXGIFactory7 *iface,HANDLE event,DWORD *cookie)
+{ return register_notification(iface,event,cookie,STEREO_CHANGE); }
+static void STDMETHODCALLTYPE dxgi_factory_UnregisterStereoStatus(IDXGIFactory7 *iface,DWORD cookie)
+{ unregister_notification(iface,cookie,STEREO_CHANGE); }
+static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterOcclusionStatusEvent(IDXGIFactory7 *iface,HANDLE event,DWORD *cookie)
+{ return register_notification(iface,event,cookie,OCCLUSION_CHANGE); }
+static void STDMETHODCALLTYPE dxgi_factory_UnregisterOcclusionStatus(IDXGIFactory7 *iface,DWORD cookie)
+{ unregister_notification(iface,cookie,OCCLUSION_CHANGE); }
 
 #define VTABLE_CAST(method,fn) .method=(__typeof__(((IDXGIFactory7Vtbl *)0)->method))fn
 #define PREFIX(method) VTABLE_CAST(method,dxgi_factory_##method)
@@ -537,11 +543,11 @@ static const IDXGIFactory7Vtbl factory_vtbl={
     VTABLE_CAST(CreateSwapChainForCoreWindow,dxgi_factory_swapchain_core),
     VTABLE_CAST(GetSharedResourceAdapterLuid,dxgi_factory_shared_luid),
     VTABLE_CAST(RegisterStereoStatusWindow,dxgi_factory_register_window),
-    VTABLE_CAST(RegisterStereoStatusEvent,dxgi_factory_register_event),
-    VTABLE_CAST(UnregisterStereoStatus,dxgi_factory_unregister),
+    PREFIX(RegisterStereoStatusEvent),
+    PREFIX(UnregisterStereoStatus),
     VTABLE_CAST(RegisterOcclusionStatusWindow,dxgi_factory_register_window),
-    VTABLE_CAST(RegisterOcclusionStatusEvent,dxgi_factory_register_event),
-    VTABLE_CAST(UnregisterOcclusionStatus,dxgi_factory_unregister),
+    PREFIX(RegisterOcclusionStatusEvent),
+    PREFIX(UnregisterOcclusionStatus),
     VTABLE_CAST(CreateSwapChainForComposition,dxgi_factory_swapchain_composition),
     VTABLE_CAST(GetCreationFlags,dxgi_factory_GetCreationFlags),
     PREFIX(EnumAdapterByLuid),
