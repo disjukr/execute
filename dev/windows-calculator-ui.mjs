@@ -5,6 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 // The packaged standard view starts at 320 x 500 logical pixels. Read the
 // result line independently of the expression shown above it.
 export async function checkCalculator({ call, evaluate, poll, guestTimeoutMs }) {
+  const start = performance.now();
   const frame = () => evaluate(`(() => {
     const canvas = [...document.querySelectorAll("canvas")].find(c =>
       c.width === 320 && c.height === 500 && c.getBoundingClientRect().width);
@@ -16,7 +17,14 @@ export async function checkCalculator({ call, evaluate, poll, guestTimeoutMs }) 
       if (data[i+3] > 128 && data[i] < 128) ink.push(i / 4);
     const rect = canvas.getBoundingClientRect();
     const ready = ctx.getImageData(16, 6, 20, 20).data.some((v,i) => i % 4 === 0 && v < 150);
-    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, ready,
+    const labels = [[43,375], [121,423], [199,375], [43,325]].every(([x,y]) => {
+      const pixels = ctx.getImageData(x-10,y-12,20,24).data;
+      let dark = 0;
+      for (let i = 0; i < pixels.length; i += 4)
+        if (pixels[i+3] > 128 && pixels[i] < 128) dark++;
+      return dark > 10;
+    });
+    return { labels, x: rect.x, y: rect.y, width: rect.width, height: rect.height, ready,
       ink: ink.length > 100 && ink.length < 3000 ? ink : null };
   })()`);
   const path = process.env.EXECUTE_TEST_GUEST_SCREENSHOT;
@@ -33,7 +41,7 @@ export async function checkCalculator({ call, evaluate, poll, guestTimeoutMs }) 
     for (const type of ["mouseMoved", "mousePressed", "mouseReleased"])
       await call("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1,
         x: view.x + x * view.width / 320, y: view.y + y * view.height / 500 });
-    await sleep(1800);
+    await sleep(250);
   };
   // Activating the window changes the background under antialiased edges.
   const same = (a, b) => {
@@ -43,29 +51,75 @@ export async function checkCalculator({ call, evaluate, poll, guestTimeoutMs }) 
   };
   const display = async (label, matches) => {
     console.log("Waiting for Calculator display", label);
-    // Leave the pressed key before sampling the resting state of the window.
-    await call("Input.dispatchMouseEvent", { type: "mouseMoved",
-      x: view.x + view.width / 2, y: view.y + 60 });
     return poll(label, async () => {
       const ink = (await frame())?.ink;
-      return ink && matches(ink) && ink;
+      return ink && Math.max(...ink.map(i => i % 320)) >= 298 && matches(ink) && ink;
     }, Math.min(guestTimeoutMs, 60_000)).finally(capture);
   };
 
-  // Compare completed entries. The guest may coalesce consecutive paints.
+  console.log("Calculator first display (ms)", Math.round(performance.now() - start));
+  const zero = view.ink;
   const span = ink => {
     const xs = ink.map(i => i % 320);
     return Math.max(...xs) - Math.min(...xs) + 1;
   };
   await click(43, 375); // 4
+  await display("4", ink => span(ink) < 30 && !same(ink, zero));
   await click(121, 423); // 2
   const expected = await display("42", ink => span(ink) > 40 && span(ink) < 55);
   await click(199, 226); // C
+  await display("clear", ink => same(ink, zero));
   await click(199, 375); // 6
+  const six = await display("6", ink => span(ink) < 30 && !same(ink, zero));
   await click(277, 325); // multiply
   await click(43, 325); // 7
-  await display("single operand", ink => span(ink) < 30 && !same(ink, view.ink));
+  await display("7", ink => span(ink) < 30 && !same(ink, six));
   await click(277, 473); // equals
   await display("6 × 7 matches 42", ink => same(ink, expected));
+  await poll("visible number key labels", async () => (await frame())?.labels, 5000);
   console.log("Guest Calculator UI passed (6 × 7 matched typed 42)");
+
+  const root = ".execute-window[data-application-frame]";
+  async function button(selector) {
+    const point = await poll(selector, () => evaluate(`(() => {
+      const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect();
+      if (r?.width && r.height) return { x: r.x + r.width/2, y: r.y + r.height/2 };
+    })()`), 5000);
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"])
+      await call("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point });
+    await sleep(350);
+  }
+  const size = () => evaluate(`(() => {
+    const w = document.querySelector("${root}");
+    return w && !w.hidden ? w.querySelector("canvas").width : 0;
+  })()`);
+  await button(root + " [data-control=minimize]");
+  await poll("minimized frame", async () => !(await size()), 5000);
+  await button(".execute-task");
+  await poll("restored frame", async () => await size() === 320, 5000);
+  await button(root + " [data-control=maximize]");
+  await poll("maximized guest canvas", async () => await size() > 320, 15000);
+  // A resized canvas can still contain the stretched 320px frame. Wait for
+  // XAML to make room for the history pane to the right of the equals key.
+  await poll("wide Calculator layout", () => evaluate(`(() => {
+    const c = document.querySelector("${root} canvas");
+    if (!c || c.width < 800) return false;
+    const row = c.getContext("2d").getImageData(0, c.height-20, c.width, 1).data;
+    let last = -1;
+    for (let x = 0; x < c.width; x++)
+      if (row[x*4+2] - row[x*4] > 100) last = x;
+    return last > 320 && last < c.width - 150;
+  })()`), 30000);
+  await button(root + " [data-control=restore]");
+  await poll("restored guest canvas", async () => await size() === 320, 15000);
+  await poll("restored result", async () => {
+    const f = await frame();
+    return f?.labels && f.ink && same(f.ink, expected);
+  }, 15000);
+  await button(root + " [data-control=close]");
+  await poll("closed frame", async () => !(await size()), 15000);
+  const outcome = await poll("Calculator process exit", () =>
+    evaluate('document.querySelector("header [role=alert], header [role=status]")?.textContent'), 15000);
+  if (outcome !== "Guest exited with code 0.") throw Error(outcome);
+  console.log("Guest Calculator frame controls passed");
 }
