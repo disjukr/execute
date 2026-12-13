@@ -45,6 +45,14 @@ void start(void)
     if (create(&desc,&sink) || !sink) ExitProcess(4);
     HANDLE event=CreateEventW(NULL,TRUE,FALSE,NULL);
     if (!event || !close_sink(event)) ExitProcess(5);
+    LONG (WINAPI *create_surface)(void *,DWORD,HANDLE *)=
+        (void *)GetProcAddress(module,"NtCreateCompositionSurfaceHandle");
+    HANDLE surface=NULL,other=NULL;
+    if (!create_surface || !create_surface(NULL,3,NULL) ||
+        !create_surface(NULL,0x80,&surface) || surface) ExitProcess(12);
+    if (create_surface(NULL,3,&surface) || !surface || !close_sink(surface) ||
+        create_surface(NULL,1,&other) || !other || surface==other) ExitProcess(13);
+    if (!CloseHandle(surface) || CloseHandle(surface) || !CloseHandle(other)) ExitProcess(14);
     check_visual_input(sink,event,close_sink);
     if (!SetEvent(event) || !CloseHandle(event)) ExitProcess(6);
     sink=NULL;

@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 enum composition_operation { COMPOSITION_FRAME_STATISTICS, COMPOSITION_CREATE_CHANNEL, COMPOSITION_DESTROY_CHANNEL,
     COMPOSITION_CONNECT, COMPOSITION_SUBMIT, COMPOSITION_BATCH,
-    COMPOSITION_BATCH_ID, COMPOSITION_RELEASE_ALL, COMPOSITION_WAIT, COMPOSITION_OPERATION_COUNT };
+    COMPOSITION_BATCH_ID, COMPOSITION_RELEASE_ALL, COMPOSITION_WAIT,
+    COMPOSITION_CREATE_SURFACE, COMPOSITION_OPERATION_COUNT };
 static uint64_t composition_pc[COMPOSITION_OPERATION_COUNT];
 EXPORT("bindCompositionPC") void bind_composition_pc(unsigned op,uint64_t pc)
 {
@@ -70,6 +71,18 @@ static struct composition_channel *composition_channel_for(uint32_t id)
 static uint32_t composition_request(unsigned op,uint64_t first,uint64_t second,uint64_t third)
 {
     if (op==COMPOSITION_FRAME_STATISTICS) return composition_statistics(first);
+    if (op==COMPOSITION_CREATE_SURFACE) {
+        /* Unnamed surface with default security, as used by DCompositionCreateSurfaceHandle. */
+        if (first) return 0xc00000bb;
+        if (!guest_can_access(third,8,WRITE)) return 0xc0000005;
+        unsigned values[4]={0};
+        uint32_t status=process_request(RPC_COMPOSITION_SURFACE_CREATE,second,0,NULL,NULL,values);
+        if (!status) {
+            uint64_t handle=values[0];
+            guest_write(third,&handle,sizeof(handle));
+        }
+        return status;
+    }
     if (op==COMPOSITION_CREATE_CHANNEL) return composition_create_channel(first,second,third);
     struct composition_channel *channel=composition_channel_for(first);
     if (!channel) return 0xc0000008;

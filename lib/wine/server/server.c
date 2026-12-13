@@ -61,6 +61,10 @@ static const struct object_ops composition_ops = {
     .size=sizeof(struct shared_composition), .type=&composition_type,
     .map_access=default_map_access,
 };
+static const struct object_ops composition_surface_ops = {
+    .size=sizeof(struct object), .type=&composition_type,
+    .map_access=default_map_access,
+};
 static struct list process_list = LIST_INIT(process_list), thread_list = LIST_INIT(thread_list);
 static struct list object_list = LIST_INIT(object_list);
 struct thread *current;
@@ -775,6 +779,14 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
     }
     clear_error();
     switch (op) {
+    case RPC_COMPOSITION_SURFACE_CREATE: {
+        if (handle&~composition_type.valid_access) return STATUS_ACCESS_DENIED;
+        struct object *surface=alloc_object(&composition_surface_ops);
+        if (!surface) return get_error();
+        result[0]=alloc_handle_no_access_check(p,surface,handle,0);
+        release_object(surface);
+        return get_error();
+    }
     case RPC_COMPOSITION_INPUT_CREATE: {
         struct window *window=get_user_object(handle,NTUSER_OBJ_WINDOW);
         if (!window || window->handle!=handle || window->thread!=current || window->in_destroy)
@@ -936,7 +948,7 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
             obj->ops==&base_directory_ops || obj->ops==&mutex_ops || obj->ops==&semaphore_ops ||
             obj->ops==&composition_ops || obj->ops==&completion_ops || obj->ops==&completion_reserve_ops ||
             obj->ops==&wait_packet_ops || obj->ops==&alpc_port_ops || obj->ops==&timer_ops ||
-            obj->ops==&power_request_ops || obj->ops==&warp_resource_ops;
+            obj->ops==&power_request_ops || obj->ops==&warp_resource_ops || obj->ops==&composition_surface_ops;
         release_object(obj);
         if (!accepted) return STATUS_INVALID_HANDLE;
         req_close_handle(&(struct close_handle_request){.handle=handle},NULL);
