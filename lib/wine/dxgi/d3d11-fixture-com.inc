@@ -195,7 +195,7 @@ static void d3d_context_copy(ID3D11DeviceContext *iface,ID3D11Resource *destinat
         for (struct browser_surface *s=device->surfaces;s;s=s->next)
         {
             if (s->texture_iface.lpVtbl!=&d3d_texture_vtbl ||
-                (s->texture_desc.BindFlags!=D3D11_BIND_RENDER_TARGET && !s->readback)) continue;
+                (!(s->texture_desc.BindFlags&D3D11_BIND_RENDER_TARGET) && !s->readback)) continue;
             if (source==(ID3D11Resource *)&s->texture_iface) src=s;
             if (destination==(ID3D11Resource *)&s->texture_iface) dst=s;
         }

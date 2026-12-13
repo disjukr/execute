@@ -54,14 +54,18 @@ static HRESULT validate_texture2d_leaf(const D3D11_TEXTURE2D_DESC *desc,
     BOOL valid_color=desc->Format==DXGI_FORMAT_B8G8R8A8_UNORM;
 #ifdef EXECUTE_D3D11_RTV_FIXTURE
     valid_color |= desc->Format==DXGI_FORMAT_R8G8B8A8_UNORM && desc->BindFlags==D3D11_BIND_RENDER_TARGET;
-    if (!initial && desc->BindFlags==D3D11_BIND_RENDER_TARGET) max_edge=GRAPHICS_RENDER_TARGET_MAX_EDGE;
+    BOOL render_target=desc->BindFlags==D3D11_BIND_RENDER_TARGET;
+#ifdef EXECUTE_DXGI_RUNTIME
+    render_target |= desc->BindFlags==(D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE);
+#endif
+    if (!initial && render_target) max_edge=GRAPHICS_RENDER_TARGET_MAX_EDGE;
 #endif
     if (desc->Width>max_edge || desc->Height>max_edge || mips!=1 || desc->ArraySize!=1 ||
         !valid_color || desc->SampleDesc.Count!=1 ||
         desc->SampleDesc.Quality || desc->Usage!=D3D11_USAGE_DEFAULT ||
         desc->CPUAccessFlags || desc->MiscFlags ||
 #ifdef EXECUTE_D3D11_RTV_FIXTURE
-        (desc->BindFlags && desc->BindFlags!=D3D11_BIND_RENDER_TARGET)
+        (desc->BindFlags && !render_target)
 #else
         desc->BindFlags
 #endif

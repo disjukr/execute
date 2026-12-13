@@ -42,7 +42,11 @@ static ID3D11Texture2D *create_target(ID3D11Device *device,UINT width,UINT heigh
     D3D11_TEXTURE2D_DESC desc={
         .Width=width, .Height=height, .MipLevels=1, .ArraySize=1,
         .Format=DXGI_FORMAT_B8G8R8A8_UNORM, .SampleDesc={.Count=1},
-        .Usage=D3D11_USAGE_DEFAULT, .BindFlags=D3D11_BIND_RENDER_TARGET,
+        .Usage=D3D11_USAGE_DEFAULT, .BindFlags=D3D11_BIND_RENDER_TARGET
+#if defined(PROBE_BROWSER) && defined(PROBE_D2D_TEXT)
+            |D3D11_BIND_SHADER_RESOURCE
+#endif
+            ,
     };
     ID3D11Texture2D *target=NULL;
     HRESULT hr=ID3D11Device_CreateTexture2D(device,&desc,NULL,&target);
@@ -144,8 +148,29 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
     if (FAILED(hr)) ExitProcess(hr);
     if (!surface) ExitProcess(68);
     ID2D1DeviceContext *context=NULL;
+#ifdef PROBE_BROWSER
+    static const IID factory_id={0xbb12d362,0xdaee,0x4b9a,{0xaa,0x1d,0x14,0xba,0x40,0x1c,0xfa,0x1f}};
+    static const IID dxgi_id={0x54ec77fa,0x1377,0x44e6,{0x8c,0x32,0x88,0xfd,0x5f,0x44,0xc8,0x4c}};
+    HRESULT (WINAPI *create_factory)(D2D1_FACTORY_TYPE,REFIID,const D2D1_FACTORY_OPTIONS *,void **)=
+        (void *)GetProcAddress(d2d,"D2D1CreateFactory");
+    ID2D1Factory1 *f=NULL;
+    ID2D1Device *d=NULL;
+    IDXGIDevice *dx=NULL;
+    ID2D1Bitmap1 *bitmap=NULL;
+    if (!create_factory || FAILED(create_factory(D2D1_FACTORY_TYPE_MULTI_THREADED,&factory_id,NULL,(void **)&f)) ||
+        FAILED(ID3D11Device_QueryInterface(device,&dxgi_id,(void **)&dx)) ||
+        FAILED(ID2D1Factory1_CreateDevice(f,dx,&d)) ||
+        FAILED(ID2D1Device_CreateDeviceContext(d,D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&context)) ||
+        FAILED(ID2D1DeviceContext_CreateBitmapFromDxgiSurface(context,surface,NULL,&bitmap))) ExitProcess(96);
+    ID2D1DeviceContext_SetTarget(context,(struct ID2D1Image *)bitmap);
+    IUnknown_Release((IUnknown *)bitmap);
+    IUnknown_Release((IUnknown *)d);
+    IUnknown_Release((IUnknown *)f);
+    IDXGIDevice_Release(dx);
+#else
     hr=create_context(surface,NULL,&context);
     if (FAILED(hr)) ExitProcess(hr);
+#endif
     IDWriteFactory *factory=NULL;
     hr=create_write(DWRITE_FACTORY_TYPE_SHARED,&write_iid,(IUnknown **)&factory);
     if (FAILED(hr)) ExitProcess(hr);

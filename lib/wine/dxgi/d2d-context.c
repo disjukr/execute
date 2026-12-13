@@ -10,6 +10,7 @@
 #include <dwrite.h>
 #include <d2derr.h>
 #undef DrawText
+typedef struct ID2D1Image ID2D1Image;
 
 HRESULT WINAPI ExecuteDxgiPaint(IDXGISurface *,const void *,UINT);
 static void *allocate(SIZE_T n) {return HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,n);}
@@ -23,6 +24,10 @@ struct context {
     ID2D1DeviceContext iface;
     LONG refs;
     IDXGISurface *surface;
+    ID2D1Device *device;
+    ID2D1Image *target;
+    UINT depth;
+    D2D1_RECT_F clips[16];
     IDWriteTextRenderer renderer;
     HRESULT error;
     BOOL drawing;
@@ -60,7 +65,11 @@ static ULONG WINAPI release(IUnknown *iface)
     ULONG n=InterlockedDecrement(&c->refs);
     if (!n) {
         if ((const void *)iface->lpVtbl==&solid_vt) release((IUnknown *)((struct solid *)iface)->owner);
-        else IDXGISurface_Release(c->surface);
+        else {
+            if (c->surface) IDXGISurface_Release(c->surface);
+            if (c->target) IUnknown_Release((IUnknown *)c->target);
+            if (c->device) IUnknown_Release((IUnknown *)c->device);
+        }
         dispose(c);
     }
     return n;
@@ -92,11 +101,49 @@ static HRESULT WINAPI create_solid(ID2D1RenderTarget *rt,const D2D1_COLOR_F *col
     *out=&b->iface;
     return S_OK;
 }
+static void WINAPI push_clip(ID2D1RenderTarget *rt,const D2D1_RECT_F *rect,D2D1_ANTIALIAS_MODE mode)
+{
+    struct context *c=(void *)rt;
+    if (!rect || c->depth>=16) {c->error=E_INVALIDARG;return;}
+    D2D1_RECT_F r=*rect;
+    if (c->depth) {
+        D2D1_RECT_F a=c->clips[c->depth-1];
+        r.left=max(a.left,r.left); r.top=max(a.top,r.top);
+        r.right=min(a.right,r.right); r.bottom=min(a.bottom,r.bottom);
+    }
+    c->clips[c->depth++]=r;
+}
+static void WINAPI pop_clip(ID2D1RenderTarget *rt)
+{
+    struct context *c=(void *)rt;
+    if (c->depth) --c->depth;
+    else c->error=D2DERR_POP_CALL_DID_NOT_MATCH_PUSH;
+}
+static BOOL clip_packet(struct context *c,struct packet *p,UINT *n)
+{
+    if (!c->depth) return TRUE;
+    D2D1_RECT_F r=c->clips[c->depth-1];
+    FLOAT x=max(p->x,r.left),y=max(p->y,r.top);
+    FLOAT w=min(p->x+p->w,r.right)-x,h=min(p->y+p->h,r.bottom)-y;
+    if (w<=0 || h<=0) return FALSE;
+    if (*n) {
+        UINT dx=(UINT)(x-p->x),dy=(UINT)(y-p->y),pitch=(UINT)p->w;
+        w=(UINT)w; h=(UINT)h;
+        if (!w || !h || !pitch || dx+w>pitch || dy+h>*n/pitch) return FALSE;
+        for (UINT j=0;j<(UINT)h;j++)
+            for (UINT i=0;i<(UINT)w;i++)
+                p->mask[j*(UINT)w+i]=p->mask[(j+dy)*pitch+i+dx];
+        *n=(UINT)w*(UINT)h;
+    }
+    p->x=x; p->y=y; p->w=w; p->h=h;
+    return TRUE;
+}
 static HRESULT paint(struct context *c,ID2D1Brush *brush,struct packet *p,UINT n)
 {
     struct solid *b=(struct solid *)brush;
     if (!c->drawing) return D2DERR_WRONG_STATE;
     if (!b || b->iface.lpVtbl!=&solid_vt || b->owner!=c) return D2DERR_WRONG_RESOURCE_DOMAIN;
+    if (!clip_packet(c,p,&n)) return S_OK;
     p->color=b->color;
     p->color.a*=b->opacity;
     return ExecuteDxgiPaint(c->surface,p,sizeof(*p)+n);
@@ -114,12 +161,20 @@ static void WINAPI clear(ID2D1RenderTarget *rt,const D2D1_COLOR_F *v)
     if (!c->drawing || FAILED(c->error)) return;
     D2D1_COLOR_F color={0};
     if (v) color=(D2D1_COLOR_F){v->r*v->a,v->g*v->a,v->b*v->a,v->a};
+    if (c->depth) {
+        D2D1_RECT_F r=c->clips[c->depth-1];
+        if (r.right<=r.left || r.bottom<=r.top) return;
+        if (color.a!=1) { c->error=E_NOTIMPL;return; }
+        struct packet p={r.left,r.top,r.right-r.left,r.bottom-r.top,color};
+        c->error=ExecuteDxgiPaint(c->surface,&p,sizeof(p));
+        return;
+    }
     c->error=ExecuteDxgiPaint(c->surface,&color,sizeof(color));
 }
 static void WINAPI begin(ID2D1RenderTarget *rt)
 {
     struct context *c=(struct context *)rt;
-    c->error=c->drawing ? D2DERR_WRONG_STATE : S_OK;
+    c->error=c->drawing ? D2DERR_WRONG_STATE : c->surface ? S_OK : D2DERR_WRONG_STATE;
     c->drawing=TRUE;
 }
 static HRESULT WINAPI end(ID2D1RenderTarget *rt,D2D1_TAG *a,D2D1_TAG *b)
@@ -221,6 +276,8 @@ static void WINAPI draw_run(ID2D1RenderTarget *rt,D2D1_POINT_2F p,const DWRITE_G
 
 #include "wine-d2d-draw.inc"
 #include "d2d-bitmap.inc"
+#include "d2d-factory.inc"
+#include "d2d-surface.inc"
 #include "d2d-context.inc"
 
 HRESULT WINAPI D2D1CreateDeviceContext(IDXGISurface *surface,const D2D1_CREATION_PROPERTIES *props,

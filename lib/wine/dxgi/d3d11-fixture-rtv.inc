@@ -113,7 +113,7 @@ static HRESULT WINAPI d3d_device_CreateRenderTargetView(ID3D11Device *iface,ID3D
     if (out) *out=NULL;
     if (!resource || resource->lpVtbl!=(const ID3D11ResourceVtbl *)&d3d_texture_vtbl) return E_INVALIDARG;
     struct browser_surface *surface=d3d_texture_impl((ID3D11Texture2D *)resource);
-    if (surface->device!=d3d_device_impl(iface) || surface->texture_desc.BindFlags!=D3D11_BIND_RENDER_TARGET)
+    if (surface->device!=d3d_device_impl(iface) || !(surface->texture_desc.BindFlags&D3D11_BIND_RENDER_TARGET))
         return E_INVALIDARG;
     if (desc && (desc->Format!=surface->desc.Format || desc->ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D ||
             desc->Texture2D.MipSlice)) return E_INVALIDARG;
@@ -155,7 +155,7 @@ static void WINAPI d3d_context_ClearRenderTargetView(ID3D11DeviceContext *iface,
     if (!view || view->lpVtbl!=&d3d_target_vtbl || !color) d3d_fixture_unsupported();
     struct browser_surface *surface=d3d_target_impl(view)->surface;
     if (surface->device!=d3d_context_impl(iface)->device ||
-            surface->texture_desc.BindFlags!=D3D11_BIND_RENDER_TARGET) d3d_fixture_unsupported();
+            !(surface->texture_desc.BindFlags&D3D11_BIND_RENDER_TARGET)) d3d_fixture_unsupported();
     if (InterlockedCompareExchange(&surface->busy,2,0)) d3d_fixture_unsupported();
     const UINT status=gfx_call((struct gfx_request){.command=GFX_CLEAR_TARGET,.resource=surface->resource,
         .bytes=16,.address=(UINT64)(UINT_PTR)color});

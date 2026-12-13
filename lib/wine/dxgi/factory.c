@@ -600,7 +600,7 @@ static HRESULT submit_paint(IDXGISurface *iface,const void *bytes,UINT size,UINT
 {
     if (!iface || iface->lpVtbl!=&surface_vtbl || !bytes || size<16 || size>65536) return E_INVALIDARG;
     struct browser_surface *surface=surface_impl(iface);
-    if (surface->texture_desc.BindFlags!=D3D11_BIND_RENDER_TARGET ||
+    if (!(surface->texture_desc.BindFlags&D3D11_BIND_RENDER_TARGET) ||
             surface->desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM) return DXGI_ERROR_UNSUPPORTED;
     if (InterlockedCompareExchange(&surface->busy,2,0)) return DXGI_ERROR_INVALID_CALL;
     const UINT status=gfx_call((struct gfx_request){.command=command,
