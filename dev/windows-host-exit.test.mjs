@@ -234,8 +234,43 @@ try {
       await copy("header [role=alert]") || await copy("header [role=status]"), guestTimeoutMs);
     assert.equal(family, "Microsoft.WindowsCalculator_8wekyb3d8bbwe");
     if (calculatorUI) {
+      if (process.env.EXECUTE_TEST_WEBGPU) {
+        await evaluate(`(() => {
+          const stats = window.framesGPU = { errors: [], readbacks: 0, uploads: 0 };
+          const request = GPUAdapter.prototype.requestDevice;
+          GPUAdapter.prototype.requestDevice = async function(...args) {
+            const device = await request.apply(this, args);
+            window.compositionDevice = device;
+            device.addEventListener("uncapturederror", e => stats.errors.push(e.error.message));
+            return device;
+          };
+          const submit = GPUQueue.prototype.submit;
+          GPUQueue.prototype.submit = function(buffers) {
+            const label = buffers[0]?.label;
+            stats[label] = (stats[label] || 0) + 1;
+            return submit.call(this, buffers);
+          };
+          const read = GPUCommandEncoder.prototype.copyTextureToBuffer;
+          GPUCommandEncoder.prototype.copyTextureToBuffer = function(...args) {
+            stats.readbacks++;
+            return read.apply(this, args);
+          };
+          const write = GPUQueue.prototype.writeTexture;
+          GPUQueue.prototype.writeTexture = function(dst, data, ...args) {
+            stats.uploads += data.byteLength;
+            return write.call(this, dst, data, ...args);
+          };
+        })()`);
+      }
       const { checkCalculator } = await import("./windows-calculator-ui.mjs");
       await checkCalculator({ call, evaluate, poll, guestTimeoutMs });
+      if (process.env.EXECUTE_TEST_WEBGPU) {
+        const frames = await evaluate("window.framesGPU");
+        console.log("WebGPU frames", frames);
+        assert.deepEqual(frames.errors, []);
+        assert.equal(frames.readbacks, 0);
+        assert.ok(frames["Execute composition"] && frames["Execute acrylic"]);
+      }
     }
     if (calculatorModel) {
       const outcome = await poll("calculator model display values", async () =>
