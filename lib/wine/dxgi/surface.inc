@@ -67,6 +67,10 @@ struct browser_device {
     IDXGIDevice iface;
 #ifdef EXECUTE_D3D11_COM_FIXTURE
     ID3D11Device d3d_iface;
+#if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_COM_FIXTURE)
+    IUnknown xaml,threading;
+    LONG priority,protected,latency;
+#endif
     UINT creation_flags;
     struct fixture_context immediate;
 #ifdef EXECUTE_D3D11_BINDING_FIXTURE
@@ -153,11 +157,24 @@ static ULONG WINAPI device_release(IDXGIDevice *iface)
     }
     return refs;
 }
+#if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_COM_FIXTURE)
+#include "device-xaml.inc"
+#endif
 static HRESULT WINAPI device_query(IDXGIDevice *iface,REFIID iid,void **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
 #ifdef EXECUTE_D3D11_COM_FIXTURE
+#if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_COM_FIXTURE)
+    struct browser_device *device=device_impl(iface);
+    if (device->d3d_iface.lpVtbl)
+    {
+        if (IsEqualGUID(iid,&xaml_device_id)) *out=&device->xaml;
+        else if (IsEqualGUID(iid,&multithread_id)) *out=&device->threading;
+        else if (IsEqualGUID(iid,&IID_IDXGIDevice1) || IsEqualGUID(iid,&IID_IDXGIDevice2)) *out=iface;
+        if (*out) { IDXGIDevice_AddRef(iface); return S_OK; }
+    }
+#endif
     if (IsEqualGUID(iid,&IID_ID3D11Device) && device_impl(iface)->d3d_iface.lpVtbl)
     {
         IDXGIDevice_AddRef(iface);
@@ -369,9 +386,23 @@ static HRESULT WINAPI device_surface(IDXGIDevice *iface,const DXGI_SURFACE_DESC 
     return create_surface_texture(iface,desc,TRUE,FALSE,FALSE,out);
 }
 
+#if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_COM_FIXTURE)
+static const struct {
+    IDXGIDeviceVtbl base;
+    __typeof__(&latency_set) set;
+    __typeof__(&latency_get) get;
+    __typeof__(&offer_resources) offer;
+    __typeof__(&reclaim_resources) reclaim;
+    __typeof__(&enqueue_event) enqueue;
+} device2_vtbl={{
+#else
 static const IDXGIDeviceVtbl device_vtbl={
+#endif
     device_query,device_addref,device_release,device_set,device_set_interface,device_get,device_parent,
     device_adapter,device_surface,device_residency,device_set_priority,device_get_priority,
+#if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_COM_FIXTURE)
+},latency_set,latency_get,offer_resources,reclaim_resources,enqueue_event
+#endif
 };
 
 /* Private browser device attach. HWND presentation/D3D11 creation are not
@@ -390,7 +421,15 @@ static HRESULT create_browser_device(IDXGIAdapter1 *adapter,IDXGIDevice **out,BO
 #ifdef EXECUTE_D3D11_COM_FIXTURE
     memset(device,0,sizeof(*device));
 #endif
+#if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_COM_FIXTURE)
+    device->iface.lpVtbl=&device2_vtbl.base;
+    device->xaml.lpVtbl=&xaml_table.base;
+    device->threading.lpVtbl=&threading_table.base;
+    device->latency=3;
+    device->protected=TRUE;
+#else
     device->iface.lpVtbl=&device_vtbl;
+#endif
     device->refs=1;
     device->adapter=adapter;
     device->surfaces=NULL;

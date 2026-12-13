@@ -196,6 +196,34 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
 #endif
 
 #ifdef PROBE_BROWSER
+static void check_xaml_device(ID3D11Device *device)
+{
+    static const IID priority_id={0xf898b024,0xb5c8,0x42cd,{0xa1,0x4f,0xac,0x5a,0xdb,0xf4,0xbe,0x22}};
+    static const IID dxgi2_id={0x05008617,0xfbfd,0x4051,{0xa7,0x90,0x14,0x48,0x84,0xb4,0xf6,0xa9}};
+    static const IID thread_id={0x9b7e4e00,0x342c,0x4106,{0xa1,0x9f,0x4f,0x27,0x04,0xf6,0x89,0xf0}};
+    struct priority_table {
+        IUnknownVtbl base;
+        HRESULT (WINAPI *set)(IUnknown *,INT);
+        HRESULT (WINAPI *get)(IUnknown *,INT *);
+    };
+    IUnknown *hint=NULL;
+    IDXGIDevice2 *dxgi=NULL;
+    ID3D11Multithread *thread=NULL;
+    if (FAILED(ID3D11Device_QueryInterface(device,&priority_id,(void **)&hint)) ||
+        FAILED(IUnknown_QueryInterface(hint,&dxgi2_id,(void **)&dxgi)) ||
+        FAILED(IDXGIDevice2_QueryInterface(dxgi,&thread_id,(void **)&thread))) ExitProcess(94);
+    const struct priority_table *table=(const void *)hint->lpVtbl;
+    INT priority=0;
+    UINT latency=0;
+    ID3D11Multithread_Enter(thread);
+    if (FAILED(table->set(hint,1)) || FAILED(table->get(hint,&priority)) || priority!=1 ||
+        FAILED(IDXGIDevice2_SetMaximumFrameLatency(dxgi,2)) ||
+        FAILED(IDXGIDevice2_GetMaximumFrameLatency(dxgi,&latency)) || latency!=2) ExitProcess(95);
+    ID3D11Multithread_Leave(thread);
+    ID3D11Multithread_Release(thread);
+    IDXGIDevice2_Release(dxgi);
+    IUnknown_Release(hint);
+}
 #ifdef PROBE_DRAW
 #include "browser-d3d11-draw.h"
 #endif
@@ -211,6 +239,7 @@ void start(void)
     if (!device || !context) ExitProcess(80);
     if (ID3D11Device_GetFeatureLevel(device)!=level ||
         ID3D11Device_GetCreationFlags(device)!=creation) ExitProcess(91);
+    check_xaml_device(device);
     check_readback(device,context);
 #ifdef PROBE_D2D_TEXT
     check_d2d_text(device,context);
