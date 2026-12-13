@@ -52,7 +52,7 @@ static BOOL apply_menu_item_info(HMENU handle,UINT item,UINT flags,UINT operatio
     const UINT state=MFS_DISABLED|MFS_CHECKED|MFS_HILITE|MFS_DEFAULT;
     struct display_menu *menu=checked_menu(handle);
     if (!menu) return FALSE;
-    struct display_menu_item *entry=find_item(menu,item,flags);
+    struct display_menu_item *entry=find_item(handle,item,flags);
     if (!entry) {
         SetLastError(ERROR_MENU_ITEM_NOT_FOUND);
         return FALSE;
