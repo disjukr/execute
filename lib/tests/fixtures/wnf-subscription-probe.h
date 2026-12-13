@@ -42,9 +42,12 @@ static void check_wnf_subscriptions(void)
         !registration || unsubscribe(registration))
         ExitProcess(2117);
     static const UINT64 adapters[]={0x41c61629a3bc8075ull,0x41c61629a3bc8875ull,0x41c61629a3bcb835ull,
-                                   0x41c61629a3bcc035ull,0x41c61629a3bc5835ull};
-    void *changes[ARRAYSIZE(adapters)]={0};
+                                   0x41c61629a3bcc035ull,0x41c61629a3bc5835ull,
+                                   0x41c61629a3bc1035ull,0x41c61629a3bc9035ull,0x41c61629a3bc7075ull,
+                                   0x41c61629a3bca075ull,0x41c61629a3bcd075ull};
+    void *changes[ARRAYSIZE(adapters)];
     for (unsigned i=0;i<ARRAYSIZE(adapters);++i) {
+        changes[i]=NULL;
         stamp=MAXDWORD;
         size=0;
         if (query(&adapters[i],NULL,NULL,&stamp,NULL,&size) || stamp || size ||

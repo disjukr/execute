@@ -16,6 +16,13 @@ static const struct guest_wnf_state *find_guest_wnf_state(uint64_t name)
         /* Saver mode bit 1 is clear on the guest desktop. */
         {UINT64_C(0x41c6013da3bc2075),1,8,{1,UINT32_MAX}},
         {UINT64_C(0x41c61629a3bd0075),0,0,{0}},
+        /* Windows.Graphics.Display subscribes to display configuration
+         * notifications. The virtual monitor has no pending changes. */
+        {UINT64_C(0x41c61629a3bc1035),0,0,{0}},
+        {UINT64_C(0x41c61629a3bc9035),0,0,{0}},
+        {UINT64_C(0x41c61629a3bc7075),0,0,{0}},
+        {UINT64_C(0x41c61629a3bca075),0,0,{0}},
+        {UINT64_C(0x41c61629a3bcd075),0,0,{0}},
         /* Native DXCore subscribes to trim requests through this state.
          * The guest software adapter has no VidMm residency pressure events. */
         {UINT64_C(0x41c61629a3bc30b5),0,0,{0}},
