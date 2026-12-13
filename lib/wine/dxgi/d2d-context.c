@@ -325,6 +325,8 @@ static void WINAPI draw_run(ID2D1RenderTarget *rt,D2D1_POINT_2F p,const DWRITE_G
 }
 
 #include "wine-d2d-draw.inc"
+#include <math.h>
+#include "wine-d2d-matrix.inc"
 #include "d2d-bitmap.inc"
 #include "d2d-factory.inc"
 #include "d2d-state.inc"

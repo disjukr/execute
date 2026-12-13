@@ -10,6 +10,24 @@
 #include <dwrite.h>
 
 #ifdef PROBE_BROWSER
+static void check_matrices(HMODULE module)
+{
+    typedef D2D1_MATRIX_3X2_F Matrix;
+    void (WINAPI *rotate)(FLOAT,D2D1_POINT_2F,Matrix *)=(void *)GetProcAddress(module,MAKEINTRESOURCEA(2));
+    void (WINAPI *skew)(FLOAT,FLOAT,D2D1_POINT_2F,Matrix *)=(void *)GetProcAddress(module,MAKEINTRESOURCEA(3));
+    BOOL (WINAPI *invertible)(const Matrix *)=(void *)GetProcAddress(module,MAKEINTRESOURCEA(4));
+    BOOL (WINAPI *invert)(Matrix *)=(void *)GetProcAddress(module,MAKEINTRESOURCEA(5));
+    Matrix m={0};
+    D2D1_POINT_2F center={2,3};
+    if (!rotate || !skew || !invertible || !invert || invertible(&m) || invert(&m) ||
+        !GetProcAddress(module,MAKEINTRESOURCEA(8))) ExitProcess(120);
+    rotate(90,center,&m);
+    if (!(m._12>0.999f && m._31>4.999f && m._31<5.001f &&
+          invertible(&m) && invert(&m) && m._12< -0.999f)) ExitProcess(121);
+    skew(45,0,center,&m);
+    if (!(m._21>0.999f && m._21<1.001f && m._31< -2.999f && m._31> -3.001f)) ExitProcess(122);
+}
+
 static void check_shadow_geometry(ID2D1Factory *factory)
 {
     D2D1_RECT_F outer={0,0,90,60};
@@ -190,6 +208,7 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
         FAILED(ID2D1Device_CreateDeviceContext(d,D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&context)) ||
         FAILED(ID2D1Device_CreateDeviceContext(d,D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&brush_context)) ||
         FAILED(ID2D1DeviceContext_CreateBitmapFromDxgiSurface(context,surface,NULL,&bitmap))) ExitProcess(96);
+    check_matrices(d2d);
     check_shadow_geometry((ID2D1Factory *)f);
     ID2D1DeviceContext_SetTarget(context,(struct ID2D1Image *)bitmap);
     IUnknown_Release((IUnknown *)bitmap);

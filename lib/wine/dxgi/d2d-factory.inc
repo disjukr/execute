@@ -3,6 +3,7 @@ struct browser_factory {
     ID2D1Factory1 iface;
     LONG refs;
     ID2D1Multithread thread;
+    IUnknown private_factory;
     BOOL multi;
     CRITICAL_SECTION lock;
 };
@@ -49,12 +50,14 @@ static HRESULT WINAPI drawing_dxgi(ID2D1Device *i,IDXGIDevice **out)
     IDXGIDevice_AddRef(*out);
     return S_OK;
 }
+static const GUID private_factory_id={0x6f72c0a2,0x6db7,0x46e9,{0x9b,0x62,0xb5,0x8a,0x23,0xf4,0x92,0x8b}};
 static HRESULT WINAPI factory_query(IUnknown *iface,REFIID iid,void **out)
 {
     struct browser_factory *f=(void *)iface;
     if (!out) return E_POINTER;
     *out=NULL;
     if (equal(iid,&IID_IUnknown) || equal(iid,&IID_ID2D1Factory) || equal(iid,&IID_ID2D1Factory1)) *out=iface;
+    else if (equal(iid,&private_factory_id)) *out=&f->private_factory;
     else if (equal(iid,&IID_ID2D1Multithread)) *out=&f->thread;
     else return E_NOINTERFACE;
     retain(iface);
@@ -67,6 +70,25 @@ static ULONG WINAPI factory_release(IUnknown *iface)
     if (!n) dispose(f);
     return n;
 }
+/* DwmCoreI disables automatic offer/reclaim during startup. Our retained
+ * CPU atlas buffers are resident until the surface is released. */
+#define PRIVATE_OWNER(i) CONTAINING_RECORD(i,struct browser_factory,private_factory)
+static HRESULT WINAPI private_factory_query(IUnknown *i,REFIID id,void **out)
+{ return factory_query((IUnknown *)PRIVATE_OWNER(i),id,out); }
+static ULONG WINAPI private_factory_add(IUnknown *i)
+{ return retain((IUnknown *)PRIVATE_OWNER(i)); }
+static ULONG WINAPI private_factory_release(IUnknown *i)
+{ return factory_release((IUnknown *)PRIVATE_OWNER(i)); }
+static void WINAPI control_offer(IUnknown *i,BOOL enable) {}
+static HRESULT WINAPI private_unavailable(IUnknown *i,...) {return E_NOTIMPL;}
+static const struct {
+    IUnknownVtbl base;
+    __typeof__(&private_unavailable) rectangles,combine,gradient;
+    __typeof__(&control_offer) offer,fast_strokes,dpi_optimizations;
+} private_factory_vt={
+    {private_factory_query,private_factory_add,private_factory_release},
+    private_unavailable,private_unavailable,private_unavailable,control_offer,control_offer,control_offer
+};
 #define FACTORY_OWNER(i) CONTAINING_RECORD(i,struct browser_factory,thread)
 static HRESULT WINAPI thread_query(IUnknown *i,REFIID iid,void **out)
 { return factory_query((IUnknown *)FACTORY_OWNER(i),iid,out); }
@@ -90,6 +112,7 @@ HRESULT WINAPI D2D1CreateFactory(D2D1_FACTORY_TYPE type,REFIID iid,const D2D1_FA
     if (!f) return E_OUTOFMEMORY;
     f->iface.lpVtbl=&factory_vt;
     f->thread.lpVtbl=&thread_vt;
+    f->private_factory.lpVtbl=&private_factory_vt.base;
     f->multi=type==D2D1_FACTORY_TYPE_MULTI_THREADED;
     f->lock.LockCount=-1;
     f->refs=1;
