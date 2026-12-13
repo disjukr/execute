@@ -185,13 +185,27 @@ static HRESULT WINAPI api_information_statics_IsPropertyPresent(IApiInformationS
     return status;
 }
 
+#ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+struct package_catalog;
+static struct package_catalog *current_package_catalog(void);
+#endif
 static HRESULT WINAPI api_information_statics_IsApiContractPresentByMajorAndMinor(IApiInformationStatics *self,
         HSTRING contract,UINT16 major,UINT16 minor,boolean *value)
 {
     if (!contract || !value) return E_INVALIDARG;
     /* Wine publishes whole major versions. A later major also satisfies
      * earlier minor revisions, but no revision beyond the last .0. */
-    *value=is_api_contract_present(contract,(unsigned)major + (minor!=0));
+    unsigned version=(unsigned)major + (minor!=0);
+#ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+    /* FrameworkUdk chooses the private DComp ABI from this contract.
+     * Windows 11 packaged applications load the system compositor. */
+    if (current_package_catalog() && CompareStringOrdinal(WindowsGetStringRawBuffer(contract,NULL),-1,
+            L"Windows.Foundation.UniversalApiContract",-1,TRUE)==CSTR_EQUAL) {
+        *value=version<=19;
+        return S_OK;
+    }
+#endif
+    *value=is_api_contract_present(contract,version);
     return S_OK;
 }
 
