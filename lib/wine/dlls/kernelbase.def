@@ -646,3 +646,7 @@ ExecuteTpAllocWait @712
 ExecuteTpAllocTimer @713
 ExecuteTpSetPoolThreadBasePriority @714
 EnumSystemGeoID @715
+SHExpandEnvironmentStringsW=kernel32.ExpandEnvironmentStringsW @716
+lstrlen=kernel32.lstrlenA @717
+lstrlenA=kernel32.lstrlenA @718
+lstrlenW=kernel32.lstrlenW @719

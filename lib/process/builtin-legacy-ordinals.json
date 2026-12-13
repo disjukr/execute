@@ -546,7 +546,10 @@
     ["QueryThreadCycleTime","kernelbase.QueryThreadCycleTime"],
     ["RegisterWaitForSingleObject","kernelbase.RegisterWaitForSingleObject"],
     ["UnregisterWait","kernelbase.UnregisterWait"],
-    ["UnregisterWaitEx","kernelbase.UnregisterWaitEx"]
+    ["UnregisterWaitEx","kernelbase.UnregisterWaitEx"],
+    ["lstrlen","code"],
+    ["lstrlenA","code"],
+    ["lstrlenW","code"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

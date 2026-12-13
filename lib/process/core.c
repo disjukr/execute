@@ -3250,6 +3250,30 @@ static int step(int allow_breakpoint_dispatch) {
             registry_write(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],data,size);
         break;
     }
+    case LSTRLEN_A:
+    case LSTRLEN_W: {
+        /* Wine KERNELBASE_lstrlenA/W catch page faults and report an invalid
+         * parameter. Check one guest page at a time, including unaligned UTF-16. */
+        unsigned unit = service == LSTRLEN_W ? 2 : 1;
+        uintptr_t address = regs.gpr[1];
+        unsigned length = 0;
+        regs.gpr[0] = 0;
+        for (;;) {
+            unsigned char data[256];
+            unsigned bytes = 4096 - (address & 4095);
+            if (bytes > sizeof(data)) bytes = sizeof(data);
+            bytes -= bytes % unit;
+            if (!bytes) bytes = unit;
+            if (!guest_can_access(address,bytes,READ)) { set_last_error(87); break; }
+            guest_read(data,address,bytes);
+            unsigned i = 0;
+            while (i < bytes && (data[i] || (unit == 2 && data[i+1]))) i += unit;
+            length += i / unit;
+            if (i < bytes) { regs.gpr[0] = length; break; }
+            address += bytes;
+        }
+        break;
+    }
     case LAST_ERROR: regs.gpr[0] = last_error(); break;
     case GET_ENVIRONMENT_VARIABLE_W:
         regs.gpr[0]=get_environment_variable_w(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
