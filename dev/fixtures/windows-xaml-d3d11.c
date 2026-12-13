@@ -278,8 +278,6 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
     if (FAILED(ID2D1Factory_CreateRectangleGeometry((ID2D1Factory *)f,&area,&marker)) ||
         FAILED(ID2D1Geometry_GetBounds((ID2D1Geometry *)marker,NULL,&measured)) ||
         measured.left!=48 || measured.top!=4 || measured.right!=54 || measured.bottom!=16) ExitProcess(125);
-    ID2D1DeviceContext_SetTarget(context,(struct ID2D1Image *)bitmap);
-    IUnknown_Release((IUnknown *)bitmap);
     IUnknown_Release((IUnknown *)d);
     IUnknown_Release((IUnknown *)f);
     IDXGIDevice_Release(dx);
@@ -311,6 +309,10 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
     if (!format || !brush) ExitProcess(69);
     ID2D1RenderTarget_SetTextAntialiasMode(render,D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     ID2D1RenderTarget_BeginDraw(render);
+#ifdef PROBE_BROWSER
+    ID2D1DeviceContext_SetTarget(context,(struct ID2D1Image *)bitmap);
+    IUnknown_Release((IUnknown *)bitmap);
+#endif
     ID2D1RenderTarget_Clear(render,&black);
 #ifdef PROBE_BROWSER
     D2D1_STROKE_STYLE_PROPERTIES stroke={.miterLimit=10};

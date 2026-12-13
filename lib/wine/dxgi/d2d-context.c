@@ -224,7 +224,8 @@ static void WINAPI clear(ID2D1RenderTarget *rt,const D2D1_COLOR_F *v)
 static void WINAPI begin(ID2D1RenderTarget *rt)
 {
     struct context *c=(struct context *)rt;
-    c->error=c->drawing ? D2DERR_WRONG_STATE : c->surface ? S_OK : D2DERR_WRONG_STATE;
+    /* Device contexts may bind the target after BeginDraw. */
+    c->error=c->drawing ? D2DERR_WRONG_STATE : S_OK;
     c->drawing=TRUE;
 }
 static HRESULT WINAPI end(ID2D1RenderTarget *rt,D2D1_TAG *a,D2D1_TAG *b)
