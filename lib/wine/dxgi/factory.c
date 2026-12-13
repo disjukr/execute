@@ -12,7 +12,7 @@
 #include <dxgi1_6.h>
 #include <dxcore.h>
 #ifdef EXECUTE_D3D11_COM_FIXTURE
-#include <d3d11_1.h>
+#include <d3d11_4.h>
 #endif
 #include <initguid.h>
 #include <stdint.h>

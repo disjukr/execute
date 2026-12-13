@@ -113,3 +113,34 @@ static void WINAPI d3d_context_Flush(ID3D11DeviceContext *iface)
 {
     /* Every command is submitted to the browser queue synchronously. */
 }
+
+static HRESULT WINAPI d3d_device_RegisterDeviceRemovedEvent(ID3D11Device4 *i,HANDLE event,DWORD *cookie)
+{
+    struct browser_device *d=d3d_device_impl((ID3D11Device *)i);
+    if (!event || !cookie) return E_INVALIDARG;
+    HRESULT hr=E_OUTOFMEMORY;
+    wined3d_mutex_lock();
+    for (UINT n=0;n<16;n++) if (!d->removal_cookies[n]) {
+        hr=dxgi_factory_RegisterAdaptersChangedEvent((IDXGIFactory7 *)dxgi_adapter_impl(d->adapter)->factory,event,cookie);
+        if (SUCCEEDED(hr)) d->removal_cookies[n]=*cookie;
+        break;
+    }
+    wined3d_mutex_unlock();
+    return hr;
+}
+static void WINAPI d3d_device_UnregisterDeviceRemoved(ID3D11Device4 *i,DWORD cookie)
+{
+    struct browser_device *d=d3d_device_impl((ID3D11Device *)i);
+    wined3d_mutex_lock();
+    for (UINT n=0;n<16;n++) if (cookie && cookie==d->removal_cookies[n]) {
+        dxgi_factory_UnregisterAdaptersChangedEvent((IDXGIFactory7 *)dxgi_adapter_impl(d->adapter)->factory,cookie);
+        d->removal_cookies[n]=0;
+        break;
+    }
+    wined3d_mutex_unlock();
+}
+
+/* Discard permits the driver to keep the current contents. No pooled
+ * allocations are recycled until their references have retired. */
+static void WINAPI d3d_context_DiscardResource(ID3D11DeviceContext1 *i,ID3D11Resource *r) {}
+static void WINAPI d3d_context_DiscardView(ID3D11DeviceContext1 *i,ID3D11View *view) {}

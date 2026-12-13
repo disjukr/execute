@@ -130,13 +130,18 @@ static HRESULT WINAPI d3d_device_CreateTexture2D(ID3D11Device *iface,const D3D11
     {
         if (!desc->Width || !desc->Height || desc->BindFlags || !desc->CPUAccessFlags || initial ||
             !desc->SampleDesc.Count || !desc->ArraySize) return E_INVALIDARG;
-        if (desc->Width>128 || desc->Height>128 || desc->MipLevels!=1 || desc->ArraySize!=1 ||
-            (desc->Format!=DXGI_FORMAT_B8G8R8A8_UNORM && desc->Format!=DXGI_FORMAT_R8G8B8A8_UNORM) ||
+        BOOL writable=FALSE;
+#ifdef EXECUTE_DXGI_RUNTIME
+        writable=desc->CPUAccessFlags==(D3D11_CPU_ACCESS_READ|D3D11_CPU_ACCESS_WRITE);
+#endif
+        UINT limit=writable?2048:128;
+        if (desc->Width>limit || desc->Height>limit || desc->MipLevels!=1 || desc->ArraySize!=1 ||
+            (desc->Format!=DXGI_FORMAT_B8G8R8A8_UNORM && desc->Format!=DXGI_FORMAT_R8G8B8A8_UNORM && !(writable && desc->Format==DXGI_FORMAT_A8_UNORM)) ||
             desc->SampleDesc.Count!=1 || desc->SampleDesc.Quality ||
-            desc->MiscFlags || desc->CPUAccessFlags!=D3D11_CPU_ACCESS_READ) return DXGI_ERROR_UNSUPPORTED;
+            desc->MiscFlags || (!writable && desc->CPUAccessFlags!=D3D11_CPU_ACCESS_READ)) return DXGI_ERROR_UNSUPPORTED;
         if (!out) return S_FALSE;
         const DXGI_SURFACE_DESC native_desc={desc->Width,desc->Height,desc->Format,desc->SampleDesc};
-        hr=create_surface_texture(&d3d_device_impl(iface)->iface,&native_desc,FALSE,FALSE,TRUE,&surface);
+        hr=create_surface_texture(&d3d_device_impl(iface)->iface,&native_desc,writable,FALSE,TRUE,&surface);
     }
     else
 #endif
@@ -152,10 +157,29 @@ static HRESULT WINAPI d3d_device_CreateTexture2D(ID3D11Device *iface,const D3D11
 static void WINAPI d3d_context_UpdateSubresource(ID3D11DeviceContext *iface,ID3D11Resource *resource,
         UINT index,const D3D11_BOX *box,const void *bytes,UINT row_pitch,UINT depth_pitch)
 {
-    if (!resource || resource->lpVtbl!=(const ID3D11ResourceVtbl *)&d3d_texture_vtbl || index || box)
+    if (!resource || resource->lpVtbl!=(const ID3D11ResourceVtbl *)&d3d_texture_vtbl || index)
         d3d_fixture_unsupported();
     struct browser_surface *surface=d3d_texture_impl((ID3D11Texture2D *)resource);
     if (surface->device!=d3d_context_impl(iface)->device) d3d_fixture_unsupported();
+#ifdef EXECUTE_DXGI_RUNTIME
+    if (surface->atlas) {
+        UINT width=surface->desc.Width,height=surface->desc.Height;
+        D3D11_BOX area=box ? *box : (D3D11_BOX){0,0,0,width,height,1};
+        if (area.left>=area.right || area.top>=area.bottom || area.front>=area.back) return;
+        UINT pixel=surface->desc.Format==DXGI_FORMAT_A8_UNORM ? 1 : 4;
+        if (area.right>width || area.bottom>height || area.front || area.back!=1 ||
+            !bytes || row_pitch<(area.right-area.left)*pixel) return;
+        if (InterlockedCompareExchange(&surface->busy,2,0)) d3d_fixture_unsupported();
+        for (UINT y=area.top;y<area.bottom;y++) {
+            BYTE *dst=surface->atlas+(y*width+area.left)*pixel;
+            memcpy(dst,(const BYTE *)bytes+(SIZE_T)(y-area.top)*row_pitch,(area.right-area.left)*pixel);
+        }
+        surface->uploaded=TRUE;
+        InterlockedExchange(&surface->busy,0);
+        return;
+    }
+#endif
+    if (box) d3d_fixture_unsupported();
     const D3D11_SUBRESOURCE_DATA input={bytes,row_pitch,depth_pitch};
     if (FAILED(ExecuteDxgiUploadD3D11Texture2D(&surface->device->iface,&surface->iface,&surface->texture_desc,&input)))
         d3d_fixture_unsupported();
@@ -205,7 +229,7 @@ static void d3d_context_copy(ID3D11DeviceContext *iface,ID3D11Resource *destinat
             if (source==(ID3D11Resource *)&s->texture_iface) src=s;
             if (destination==(ID3D11Resource *)&s->texture_iface) dst=s;
         }
-    if (!src || !dst || src->desc.Format!=dst->desc.Format || src->readback || (dst->readback && !full_resource) || (full_resource &&
+    if (!src || !dst || src->desc.Format!=dst->desc.Format || (src->readback && !src->staging) || (dst->readback && !full_resource) || (full_resource &&
         (src->desc.Width!=dst->desc.Width || src->desc.Height!=dst->desc.Height)) ||
         !retain_copy_surface_locked(src))
     {
@@ -237,7 +261,16 @@ static void d3d_context_copy(ID3D11DeviceContext *iface,ID3D11Resource *destinat
     {
         if (!InterlockedCompareExchange(&dst->busy,2,0))
         {
-            if (src->uploaded && (dst->uploaded || fills) &&
+#ifdef EXECUTE_DXGI_RUNTIME
+            if (src->staging && dst->atlas) {
+                UINT bpp=dst->desc.Format==DXGI_FORMAT_A8_UNORM?1:4;
+                for (UINT j=0;j<region.height;j++)
+                    memcpy(dst->atlas+((j+dst_y)*dst->desc.Width+dst_x)*bpp,
+                        src->staging+(j+region.src_y)*src->pitch+region.src_x*bpp,region.width*bpp);
+                dst->uploaded=TRUE;
+            } else
+#endif
+            if (src->resource && dst->resource && src->uploaded && (dst->uploaded || fills) &&
                 !gfx_call((struct gfx_request){.command=full_resource ? GFX_COPY_RESOURCE : GFX_COPY_REGION,
                     .resource=dst->resource,.width=src->resource,
                     .bytes=full_resource ? 0 : sizeof(region),
@@ -291,14 +324,19 @@ static HRESULT WINAPI d3d_context_Map(ID3D11DeviceContext *iface,ID3D11Resource 
 {
     if (!mapped) return E_INVALIDARG;
     *mapped=(D3D11_MAPPED_SUBRESOURCE){0};
-    if (index || mode!=D3D11_MAP_READ) return E_INVALIDARG;
+    if (index || (mode!=D3D11_MAP_READ && mode!=D3D11_MAP_WRITE && mode!=D3D11_MAP_READ_WRITE)) return E_INVALIDARG;
     if (flags) return DXGI_ERROR_UNSUPPORTED;
     struct browser_surface *s=retain_readback_texture(iface,resource);
     if (!s) return E_INVALIDARG;
+    if (!s->staging && mode!=D3D11_MAP_READ) { IDXGISurface_Release(&s->iface);return E_INVALIDARG; }
     HRESULT hr=DXGI_ERROR_INVALID_CALL;
     if (!InterlockedCompareExchange(&s->busy,2,0))
     {
-        if (s->uploaded)
+        if (s->staging) {
+            *mapped=(D3D11_MAPPED_SUBRESOURCE){s->staging,s->pitch,s->pitch*s->desc.Height};
+            InterlockedExchange(&s->busy,4);
+            hr=S_OK;
+        } else if (s->uploaded)
         {
             const UINT pitch=s->desc.Width*4;
             const UINT size=pitch*s->desc.Height;

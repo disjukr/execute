@@ -73,6 +73,7 @@ struct browser_device {
     LONG guards;
     LONG priority,protected,latency;
 #endif
+    DWORD removal_cookies[16];
     UINT creation_flags;
     struct fixture_context immediate;
 #ifdef EXECUTE_D3D11_BINDING_FIXTURE
@@ -160,6 +161,10 @@ static ULONG WINAPI device_release(IDXGIDevice *iface)
         if (device->d3d_iface.lpVtbl) wined3d_private_store_cleanup(&device->immediate.private_store);
 #endif
         wined3d_private_store_cleanup(&device->private_store);
+#ifdef EXECUTE_D3D11_COM_FIXTURE
+        for (UINT i=0;i<16;i++) if (device->removal_cookies[i])
+            dxgi_factory_UnregisterAdaptersChangedEvent((IDXGIFactory7 *)dxgi_adapter_impl(device->adapter)->factory,device->removal_cookies[i]);
+#endif
         IDXGIAdapter1_Release(device->adapter);
         heap_free(device);
     }
@@ -178,7 +183,8 @@ static HRESULT WINAPI device_query(IDXGIDevice *iface,REFIID iid,void **out)
     if (device->d3d_iface.lpVtbl)
     {
         if (IsEqualGUID(iid,&partner_id)) *out=&device->partner;
-        else if (IsEqualGUID(iid,&IID_ID3D11Device1)) *out=&device->d3d_iface;
+        else if (IsEqualGUID(iid,&IID_ID3D11Device1) || IsEqualGUID(iid,&IID_ID3D11Device2) ||
+                IsEqualGUID(iid,&IID_ID3D11Device3) || IsEqualGUID(iid,&IID_ID3D11Device4)) *out=&device->d3d_iface;
         else if (IsEqualGUID(iid,&xaml_device_id)) *out=&device->xaml;
         else if (IsEqualGUID(iid,&multithread_id)) *out=&device->threading;
         else if (IsEqualGUID(iid,&IID_IDXGIDevice1) || IsEqualGUID(iid,&IID_IDXGIDevice2) || IsEqualGUID(iid,&IID_IDXGIDevice3)) *out=iface;
@@ -237,7 +243,7 @@ static void surface_destroy(struct browser_surface *surface)
         heap_free(surface->atlas);
     }
 #endif
-    gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=surface->resource});
+    if (surface->resource) gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=surface->resource});
     wined3d_private_store_cleanup(&surface->private_store);
     heap_free(surface->staging);
     heap_free(surface->readback_pixels);
@@ -283,7 +289,7 @@ static ULONG WINAPI surface_release(IDXGISurface *iface)
         while (*entry!=surface) entry=&(*entry)->next;
         *entry=surface->next;
         wined3d_mutex_unlock();
-        gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=surface->resource});
+        if (surface->resource) gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=surface->resource});
         wined3d_private_store_cleanup(&surface->private_store);
         IDXGIDevice_Release(&surface->device->iface);
         heap_free(surface->staging);
@@ -362,11 +368,11 @@ static HRESULT create_surface_texture(IDXGIDevice *iface,const DXGI_SURFACE_DESC
         heap_free(surface);
         return E_OUTOFMEMORY;
     }
-    const UINT resource=gfx_call((struct gfx_request){.command=readback ? GFX_ALLOCATE_READBACK :
+    const UINT resource=(staged && readback) ? 0 : gfx_call((struct gfx_request){.command=readback ? GFX_ALLOCATE_READBACK :
         render_target ? GFX_ALLOCATE_TARGET : GFX_ALLOCATE,.width=desc->Width,.height=desc->Height,
         /* Allocation carries a typed color selector in the pitch word. */
         .pitch=desc->Format==DXGI_FORMAT_R8G8B8A8_UNORM ? DXGI_FORMAT_R8G8B8A8_UNORM : 0});
-    if (!resource || resource>0x7fffffffu)
+    if ((!resource && !(staged && readback)) || resource>0x7fffffffu)
     {
         heap_free(surface->staging);
         heap_free(surface);

@@ -254,6 +254,22 @@ static void check_xaml_device(ID3D11Device *device)
     ID3D11DeviceContext1_Release(context1);
     ID3DDeviceContextState_Release(state);
     ID3D11Device1_Release(device1);
+    HRESULT hr;
+    static const IID device4_iid={0x8992ab71,0x02e6,0x4b8d,{0xba,0x48,0xb0,0x56,0xdc,0xda,0x42,0xc4}};
+    ID3D11Device4 *device4=NULL;
+    hr=ID3D11Device_QueryInterface(device,&device4_iid,(void **)&device4);
+    if (FAILED(hr)) ExitProcess(hr);
+    if (!device4) ExitProcess(61);
+    HANDLE removed=CreateEventW(NULL,FALSE,FALSE,NULL);
+    if (!removed) ExitProcess(62);
+    DWORD cookie=MAXDWORD;
+    hr=ID3D11Device4_RegisterDeviceRemovedEvent(device4,removed,&cookie);
+    if (FAILED(hr)) ExitProcess(hr);
+    if (!cookie || cookie==MAXDWORD) ExitProcess(101);
+    ID3D11Device4_UnregisterDeviceRemoved(device4,cookie);
+    CloseHandle(removed);
+    ID3D11Device4_Release(device4);
+
     IUnknown *hint=NULL;
     IDXGIDevice2 *dxgi=NULL;
     ID3D11Multithread *thread=NULL;
