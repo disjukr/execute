@@ -74,6 +74,14 @@ static void check_shcore_scale(void)
     if (revoke(window,91) || reg(window,&sink.iface,&first) || !first || sink.refs!=2 ||
         revoke(NULL,first)!=E_INVALIDARG || revoke(window,0)!=E_INVALIDARG || sink.refs!=2)
         ExitProcess(2089);
+    HRESULT (WINAPI *watch)(HWND,IUnknown *,UINT64 *)=(void *)GetProcAddress(shcore,(LPCSTR)251);
+    HRESULT (WINAPI *unwatch)(HWND,UINT64)=(void *)GetProcAddress(shcore,(LPCSTR)253);
+    UINT64 token=~(UINT64)0;
+    if (!watch || !unwatch || watch(window,&sink.iface,&token) || !token || sink.refs!=3 ||
+        unwatch(window,first)!=E_INVALIDARG || revoke(window,(DWORD)token)!=E_INVALIDARG ||
+        unwatch(window,token | ((UINT64)1<<32))!=E_INVALIDARG || sink.refs!=3 ||
+        unwatch(window,token) || sink.refs!=2 ||
+        watch(window,&sink.iface,&token) || sink.refs!=3) ExitProcess(2093);
     if (!DestroyWindow(window) || sink.refs!=1 || revoke(window,first))
         ExitProcess(2090);
     FreeLibrary(shcore);

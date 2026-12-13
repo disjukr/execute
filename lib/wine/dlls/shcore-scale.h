@@ -5,6 +5,7 @@ static const IID scale_change_sink={0xabadfe7f,0x04c1,0x4a9f,{0x9b,0x3c,0xa3,0x2
 struct scale_subscription {
     struct scale_subscription *next;
     DWORD cookie;
+    BOOL monitor;
     IUnknown *sink;
     IAgileReference *reference;
 };
@@ -54,7 +55,7 @@ static void WINAPI retire_window_scale_source(HWND window)
     stream_free(source);
 }
 
-HRESULT WINAPI RegisterScaleChangeSinkForWindow(HWND window,IUnknown *sink,DWORD *cookie)
+static HRESULT register_window_sink(HWND window,IUnknown *sink,DWORD *cookie,BOOL monitor)
 {
     if (!cookie) return E_INVALIDARG;
     *cookie=0;
@@ -64,7 +65,12 @@ HRESULT WINAPI RegisterScaleChangeSinkForWindow(HWND window,IUnknown *sink,DWORD
 
     struct scale_subscription *entry=stream_alloc(sizeof(*entry));
     if (!entry) return E_OUTOFMEMORY;
-    HRESULT hr=IUnknown_QueryInterface(sink,&scale_agile_object,(void **)&entry->sink);
+    HRESULT hr=S_OK;
+    entry->monitor=monitor;
+    if (monitor) {
+        IUnknown_AddRef(sink);
+        entry->sink=sink;
+    } else hr=IUnknown_QueryInterface(sink,&scale_agile_object,(void **)&entry->sink);
     if (FAILED(hr))
         hr=RoGetAgileReference(AGILEREFERENCE_DEFAULT,&scale_change_sink,sink,&entry->reference);
     if (FAILED(hr)) {
@@ -108,7 +114,7 @@ HRESULT WINAPI RegisterScaleChangeSinkForWindow(HWND window,IUnknown *sink,DWORD
     return hr;
 }
 
-HRESULT WINAPI RevokeScaleChangeNotificationsForWindow(HWND window,DWORD cookie)
+static HRESULT revoke_window_sink(HWND window,DWORD cookie,BOOL monitor)
 {
     AcquireSRWLockExclusive(&scale_lock);
     struct scale_source *source=*find_scale_source(window);
@@ -117,11 +123,40 @@ HRESULT WINAPI RevokeScaleChangeNotificationsForWindow(HWND window,DWORD cookie)
         return S_OK;
     }
     struct scale_subscription **link=&source->subscriptions;
-    while (*link && (*link)->cookie!=cookie) link=&(*link)->next;
+    while (*link && ((*link)->cookie!=cookie || (*link)->monitor!=monitor)) link=&(*link)->next;
     struct scale_subscription *entry=*link;
     if (entry) *link=entry->next;
     ReleaseSRWLockExclusive(&scale_lock);
     if (!entry) return E_INVALIDARG;
     free_scale_subscription(entry);
     return S_OK;
+}
+
+HRESULT WINAPI RegisterScaleChangeSinkForWindow(HWND window,IUnknown *sink,DWORD *cookie)
+{
+    return register_window_sink(window,sink,cookie,FALSE);
+}
+
+HRESULT WINAPI RevokeScaleChangeNotificationsForWindow(HWND window,DWORD cookie)
+{
+    return revoke_window_sink(window,cookie,FALSE);
+}
+
+/* The single-monitor desktop never changes a window's monitor. Keep the
+ * listener alive until unregistration or HWND teardown, with a 64-bit token. */
+HRESULT WINAPI RegisterWindowMonitorChangeListener(HWND window,IUnknown *listener,UINT64 *token)
+{
+    if (!token) return E_INVALIDARG;
+    *token=0;
+    if (!window) return E_INVALIDARG;
+    DWORD cookie;
+    HRESULT hr=register_window_sink(window,listener,&cookie,TRUE);
+    if (SUCCEEDED(hr)) *token=cookie;
+    return hr;
+}
+
+HRESULT WINAPI UnregisterWindowMonitorChangeListener(HWND window,UINT64 token)
+{
+    if (!window || token>MAXDWORD) return E_INVALIDARG;
+    return revoke_window_sink(window,(DWORD)token,TRUE);
 }

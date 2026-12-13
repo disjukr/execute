@@ -32,6 +32,8 @@ SHGlobalCounterSetValue @133 NONAME
 PathIsNetworkPathW=shlwapi.PathIsNetworkPathW @170 NONAME
 RegisterScaleChangeSinkForWindow @240 NONAME
 RevokeScaleChangeNotificationsForWindow @246 NONAME
+RegisterWindowMonitorChangeListener @251 NONAME
+UnregisterWindowMonitorChangeListener @253 NONAME
 GetScaleFactorForCoreWindow @265 NONAME
 SHCreateMemoryStreamOnSharedBuffer @270 NONAME
 CommandLineToArgvW=shell32.CommandLineToArgvW @271
