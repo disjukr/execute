@@ -70,6 +70,13 @@ NTSYSAPI WCHAR WINAPI RtlUpcaseUnicodeChar(WCHAR);
 #define towupper RtlUpcaseUnicodeChar
 #define GetThreadLocale GetUserDefaultLCID
 #include "wine-functions.inc"
+#define ERR(...) ((void)0)
+#include "wine-shell-key.inc"
+#undef ERR
+HKEY WINAPI SHGetShellKey(DWORD flags, LPCWSTR key, BOOL create)
+{
+    return SHGetShellKeyEx(flags,key,create,MAXIMUM_ALLOWED);
+}
 #include "wine-shlwapi-policy.inc"
 #undef GetThreadLocale
 #undef towupper

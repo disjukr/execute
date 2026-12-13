@@ -118,3 +118,17 @@ SHWeakReleaseInterface @268 NONAME
 SHGetRestriction @271 NONAME
 DoesStringRoundTripW @365 NONAME
 SHStringFromGUIDW=combase.StringFromGUID2 @24 NONAME
+SHCreatePropertyBagOnRegKey @471 NONAME
+SHGetShellKey @491 NONAME
+SHGetShellKeyEx @635 NONAME
+ChrCmpIW=kernelbase.ChrCmpIW @1048
+PathCommonPrefixW=kernelbase.PathCommonPrefixW @1049
+PathGetArgsW=kernelbase.PathGetArgsW @1050
+PathIsRootW=kernelbase.PathIsRootW @1051
+PathIsSameRootW=kernelbase.PathIsSameRootW @1052
+PathQuoteSpacesW=kernelbase.PathQuoteSpacesW @1053
+PathRemoveBackslashW=kernelbase.PathRemoveBackslashW @1054
+PathRemoveBlanksW=kernelbase.PathRemoveBlanksW @1055
+PathSkipRootW=kernelbase.PathSkipRootW @1056
+PathStripToRootW=kernelbase.PathStripToRootW @1057
+PathUnquoteSpacesW=kernelbase.PathUnquoteSpacesW @1058
