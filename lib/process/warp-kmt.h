@@ -12,7 +12,7 @@ enum warp_kmt_operation {
     WARP_CREATE_MONITORED_FENCE, WARP_DESTROY_MONITORED_FENCE, WARP_WAIT_FENCE, WARP_SIGNAL_FENCE,
     WARP_SUBMIT_COMMAND, WARP_SHARE_OBJECTS, WARP_QUERY_NT_RESOURCE, WARP_OPEN_NT_RESOURCE,
     WARP_QUEUED_LIMIT, WARP_SET_CONTEXT_PRIORITY, WARP_GET_CONTEXT_PRIORITY,
-    WARP_CONFIGURE_SHARED_RESOURCE, WARP_KMT_OPERATIONS
+    WARP_CONFIGURE_SHARED_RESOURCE, WARP_PRESENT, WARP_KMT_OPERATIONS
 };
 enum warp_kmt_kind {
     WARP_ADAPTER=1, WARP_DEVICE, WARP_CONTEXT, WARP_PAGING_QUEUE, WARP_FENCE, WARP_ALLOCATION,
@@ -32,7 +32,7 @@ static struct warp_kmt_handle {
     uintptr_t view_address,client_cookie;
     int32_t priority;
     uint8_t dwm_access;
-    uint32_t allocation_bytes,locks,backing,submission,queued_limit;
+    uint32_t allocation_bytes,locks,backing,submission,queued_limit,presented_binding;
     /* WARP's single-allocation NT resource owns its two private descriptors.
      * The caller's buffers are only valid for the duration of creation. */
     uint8_t runtime_data[104], allocation_data[96];
@@ -301,6 +301,34 @@ static uint32_t escape_warp_kmt_device(uint64_t address)
 
 static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
 {
+    if (op==WARP_PRESENT) {
+        /* AMD64 D3DKMT_PRESENT through PresentHistoryToken.Token.Composition. */
+        struct {
+            uint32_t context,pad;
+            uint64_t window;
+            uint32_t source_id,source,destination,colour;
+            uint8_t rects[56];
+            uint32_t flags,broadcast_count,broadcast[64];
+            uint64_t semaphore;
+            uint32_t model,size;
+            uint64_t binding,token;
+        } request;
+        _Static_assert(offsetof(__typeof__(request),token)==376,"D3DKMT_PRESENT composition token");
+        if (!guest_can_access(address,sizeof(request),READ)) return WARP_ACCESS_VIOLATION;
+        guest_read(&request,address,sizeof(request));
+        if (request.model!=7 || request.flags!=0x8000 || request.broadcast_count || request.window ||
+            request.destination || request.semaphore || request.binding || request.size) return WARP_NOT_SUPPORTED;
+        struct warp_kmt_handle *context=find_warp_kmt_handle(request.context,WARP_CONTEXT);
+        uint32_t device=context ? context->parent : request.context;
+        struct warp_kmt_handle *allocation=warp_device_allocation(device,request.source);
+        if (!allocation || request.token>UINT32_MAX) return WARP_INVALID_HANDLE;
+        struct warp_kmt_handle *backing=find_warp_kmt_handle(allocation->backing,WARP_BACKING);
+        if (!backing) return WARP_INVALID_HANDLE;
+        unsigned values[4]={0};
+        uint32_t status=process_request(RPC_COMPOSITION_PRESENT,request.token,backing->id,NULL,NULL,values);
+        if (!status) backing->presented_binding=values[0];
+        return status;
+    }
     if (op==WARP_ENUM2) return enumerate_warp_kmt_adapters(address);
     if (op==WARP_QUERY) return query_warp_kmt_adapter(address);
     if (op==WARP_OPEN_NAME) return open_warp_kmt_by_name(address);

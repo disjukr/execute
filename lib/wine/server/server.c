@@ -80,7 +80,7 @@ static const struct object_ops composition_surface_ops = {
 struct composition_token {
     struct object obj;
     struct object *resource;
-    unsigned binding;
+    unsigned binding,submitted;
 };
 static void destroy_composition_token(struct object *obj)
 {
@@ -830,6 +830,21 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         release_object(surface);
         return get_error();
     }
+    case RPC_COMPOSITION_PRESENT: {
+        struct composition_token *token=(struct composition_token *)
+            get_handle_obj(p,handle,1,&composition_token_ops);
+        if (!token) return get_error();
+        struct warp_resource *resource=(struct warp_resource *)token->resource;
+        unsigned status=STATUS_INVALID_HANDLE;
+        if (resource->owner==((struct guest_process *)p)->warp_resource_owner &&
+            resource->backing==timeout && !token->submitted) {
+            result[0]=token->binding;
+            token->submitted=1;
+            status=STATUS_SUCCESS;
+        }
+        release_object(token);
+        return status;
+    }
     case RPC_COMPOSITION_CREATE_TOKEN: {
         struct composition_surface *surface=(struct composition_surface *)
             get_handle_obj(p,handle,2,&composition_surface_ops);
@@ -841,6 +856,7 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
             if (token) {
                 token->resource=grab_object(surface->resource);
                 token->binding=surface->binding;
+                token->submitted=0;
                 result[0]=alloc_handle_no_access_check(p,token,1,0);
                 result[1]=surface->binding;
                 result[2]=resource->backing;

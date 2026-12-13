@@ -208,6 +208,17 @@ static void check_warp_allocation(HMODULE win32u,UINT device,UINT unrelated_hand
         if (!create_token(update,1,1,descriptor+0xa8/8,&id,&token) || token) ExitProcess(135);
         update[0]=(UINT_PTR)surface;
         if (create_token(update,1,1,descriptor+0xa8/8,&id,&token) || !token || !id) ExitProcess(136);
+        LONG (WINAPI *present)(void *)=(void *)require(win32u,"NtGdiDdDDIPresent");
+        /* AMD64 D3DKMT_PRESENT, redirected composition with one source. */
+        static UINT64 frame[48];
+        frame[0]=request.device;
+        frame[2]=(UINT64)info.handle<<32;
+        frame[11]=0x8000;
+        frame[45]=7;
+        frame[47]=(UINT_PTR)surface;
+        if (!present(frame)) ExitProcess(138);
+        frame[47]=(UINT_PTR)token;
+        if (present(frame) || !present(frame)) ExitProcess(139);
     }
     locked.allocation=info.handle;
     release.allocations=&info.handle;
