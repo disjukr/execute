@@ -2317,7 +2317,7 @@ EXPORT("sendGuestWindow") unsigned send_guest_window(unsigned tid,unsigned hwnd,
                                                      uint64_t wp,uint64_t lp)
 {
     current=get_ptid_entry(tid);
-    if (!current || message>0xffff) return STATUS_INVALID_PARAMETER;
+    if (!current || (message>0xffff && message!=GUEST_SET_WINDOW_POS_MESSAGE)) return STATUS_INVALID_PARAMETER;
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
     if (!w || !w->thread || w->thread==current) return ERROR_INVALID_WINDOW_HANDLE;
     if (w->thread->process!=current->process) return ERROR_ACCESS_DENIED;

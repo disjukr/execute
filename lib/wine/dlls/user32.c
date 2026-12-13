@@ -1908,7 +1908,12 @@ static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT fl
         /* Wine processes WinEvents like sent messages, even in a filtered
          * PM_NOREMOVE peek. The ordinary caller never observes a WinEvent MSG. */
         if (received==5) {
-            const LRESULT value=SendMessageW((HWND)(UINT_PTR)result[1],result[0],
+            HWND target=(HWND)(UINT_PTR)result[1];
+            LRESULT value;
+            if (result[0]==GUEST_SET_WINDOW_POS_MESSAGE)
+                value=SetWindowPos(target,NULL,(SHORT)LOWORD(result[3]),(SHORT)HIWORD(result[3]),
+                    LOWORD(result[5]),HIWORD(result[5]),result[2]);
+            else value=SendMessageW(target,result[0],
                 (UINT64)result[4]<<32|result[2],(UINT64)result[5]<<32|result[3]);
             unsigned answer[]={(UINT)value,(UINT)((UINT64)value>>32)};
             GuiRequest(NULL,GUI_GUEST_MESSAGE,GUEST_MESSAGE_REPLY,answer);

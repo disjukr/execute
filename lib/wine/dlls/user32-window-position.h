@@ -1,4 +1,4 @@
-/* The same-thread subset of Wine win32u/window.c NtUserSetWindowPos
+/* The compact subset of Wine win32u/window.c NtUserSetWindowPos
  * and NtUserMoveWindow. The host has no z-order or activation transaction. */
 #ifndef EXECUTE_USER32_WINE_GDI_WINDOW_FIXTURE
 __declspec(dllimport) BOOL DisplayResizeDC(HDC,int,int);
@@ -113,6 +113,22 @@ static BOOL set_window_position(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,U
 
 BOOL WINAPI SetWindowPos(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,UINT flags)
 {
+    /* Like Wine's WM_WINE_SETWINDOWPOS, let the owning thread run both
+     * callbacks and resize its DC. Pack values instead of sending a pointer. */
+    DWORD pid=0,tid=GetWindowThreadProcessId(hwnd,&pid);
+    if (tid && tid!=GetCurrentThreadId() && pid==GetCurrentProcessId() &&
+        (flags&WINDOW_POSITION_REQUIRED)==WINDOW_POSITION_REQUIRED &&
+        !(flags&~WINDOW_POSITION_ALLOWED) && !(flags&SWP_ASYNCWINDOWPOS)) {
+        if (flags&SWP_NOMOVE) x=y=0;
+        if (flags&SWP_NOSIZE) cx=cy=0;
+        if (x<SHRT_MIN || x>SHRT_MAX || y<SHRT_MIN || y>SHRT_MAX ||
+            (UINT)cx>USHRT_MAX || (UINT)cy>USHRT_MAX) {
+            SetLastError(ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
+        UINT64 geometry=(UINT64)(WORD)x | (UINT64)(WORD)y<<16 | (UINT64)cx<<32 | (UINT64)cy<<48;
+        return SendMessageW(hwnd,GUEST_SET_WINDOW_POS_MESSAGE,flags,geometry)!=0;
+    }
     return set_window_position(hwnd,after,x,y,cx,cy,flags);
 }
 #endif

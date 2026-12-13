@@ -312,6 +312,7 @@ enum guest_update_rect {
     UPDATE_RECT_PENDING = 2,
     UPDATE_RECT_NEEDS_ERASE = 4
 };
+#define GUEST_SET_WINDOW_POS_MESSAGE 0x80000001u
 #define GUEST_DESTROY_ORPHAN_MESSAGE 0x80000002u
 enum guest_print_action {
     GUEST_PRINT_PROFILE = 0,
