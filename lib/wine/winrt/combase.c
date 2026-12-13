@@ -709,10 +709,16 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG
     if (hr==CLASS_E_CLASSNOTAVAILABLE && snapshot && runtime_namespace_is(classid,L"Windows.UI.Xaml.")) {
         /* XAML splits its namespace among several platform factories. */
-        HMODULE controls=LoadLibraryW(L"C:\\Windows\\System32\\Windows.UI.Xaml.Controls.dll");
-        PFNGETACTIVATIONFACTORY fallback=controls ?
-            (PFNGETACTIVATIONFACTORY)GetProcAddress(controls,"DllGetActivationFactory") : NULL;
-        if (fallback) hr=fallback(classid,&factory);
+        static const WCHAR *const libraries[]={
+            L"C:\\Windows\\System32\\Windows.UI.Xaml.Controls.dll",
+            L"C:\\Windows\\System32\\Windows.UI.Xaml.Phone.dll"
+        };
+        for (unsigned i=0;i<ARRAYSIZE(libraries) && hr==CLASS_E_CLASSNOTAVAILABLE;i++) {
+            HMODULE other=LoadLibraryW(libraries[i]);
+            PFNGETACTIVATIONFACTORY fallback=other ?
+                (PFNGETACTIVATIONFACTORY)GetProcAddress(other,"DllGetActivationFactory") : NULL;
+            if (fallback) hr=fallback(classid,&factory);
+        }
     }
 #endif
     if (FAILED(hr)) return hr;
