@@ -8,6 +8,32 @@
 #undef DrawText
 #include <d2d1_1.h>
 #include <dwrite.h>
+
+#ifdef PROBE_BROWSER
+static void check_shadow_geometry(ID2D1Factory *factory)
+{
+    D2D1_RECT_F outer={0,0,90,60};
+    D2D1_ROUNDED_RECT hole={{4,4,86,56},6,6};
+    ID2D1RectangleGeometry *bounds=NULL;
+    ID2D1RoundedRectangleGeometry *panel=NULL;
+    ID2D1PathGeometry *path=NULL;
+    ID2D1GeometrySink *sink=NULL;
+    UINT32 figures=0;
+    if (FAILED(ID2D1Factory_CreateRectangleGeometry(factory,&outer,&bounds)) ||
+        FAILED(ID2D1Factory_CreateRoundedRectangleGeometry(factory,&hole,&panel)) ||
+        FAILED(ID2D1Factory_CreatePathGeometry(factory,&path)) ||
+        FAILED(ID2D1PathGeometry_Open(path,&sink))) ExitProcess(101);
+    ID2D1SimplifiedGeometrySink *output=(ID2D1SimplifiedGeometrySink *)sink;
+    if (FAILED(ID2D1Geometry_CombineWithGeometry((ID2D1Geometry *)bounds,
+            (ID2D1Geometry *)panel,D2D1_COMBINE_MODE_EXCLUDE,NULL,0.25f,output)) ||
+        FAILED(ID2D1SimplifiedGeometrySink_Close(output)) ||
+        FAILED(ID2D1PathGeometry_GetFigureCount(path,&figures)) || figures!=2) ExitProcess(102);
+    IUnknown_Release((IUnknown *)sink);
+    IUnknown_Release((IUnknown *)path);
+    IUnknown_Release((IUnknown *)panel);
+    IUnknown_Release((IUnknown *)bounds);
+}
+#endif
 #endif
 
 static IDXGIAdapter1 *find_warp_adapter(HMODULE dxgi)
@@ -164,6 +190,7 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
         FAILED(ID2D1Device_CreateDeviceContext(d,D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&context)) ||
         FAILED(ID2D1Device_CreateDeviceContext(d,D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&brush_context)) ||
         FAILED(ID2D1DeviceContext_CreateBitmapFromDxgiSurface(context,surface,NULL,&bitmap))) ExitProcess(96);
+    check_shadow_geometry((ID2D1Factory *)f);
     ID2D1DeviceContext_SetTarget(context,(struct ID2D1Image *)bitmap);
     IUnknown_Release((IUnknown *)bitmap);
     IUnknown_Release((IUnknown *)d);

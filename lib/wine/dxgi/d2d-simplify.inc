@@ -20,10 +20,12 @@ static void path_flatten(simple_sink *sink,D2D1_POINT_2F a,D2D1_POINT_2F b,
     path_flatten(sink,a,ab,left,mid,tol,depth+1);
     path_flatten(sink,mid,right,cd,d,tol,depth+1);
 }
+#include "d2d-rect.inc"
 static HRESULT simplify_parts(ID2D1Geometry *i,D2D1_GEOMETRY_SIMPLIFICATION_OPTION mode,
         const D2D1_MATRIX_3X2_F *m,FLOAT tolerance,simple_sink *s,UINT depth)
 {
     if (!i || !s || depth>=32) return E_INVALIDARG;
+    if (is_rectangle(i)) return emit_rect((void *)i,mode,m,tolerance,s,depth);
     if (i->lpVtbl==&group_vt.Base) {
         struct group *g=(void *)i;
         if (!depth) s->lpVtbl->SetFillMode(s,g->mode);
