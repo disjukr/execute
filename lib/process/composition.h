@@ -2,7 +2,7 @@
 enum composition_operation { COMPOSITION_FRAME_STATISTICS, COMPOSITION_CREATE_CHANNEL, COMPOSITION_DESTROY_CHANNEL,
     COMPOSITION_CONNECT, COMPOSITION_SUBMIT, COMPOSITION_BATCH,
     COMPOSITION_BATCH_ID, COMPOSITION_RELEASE_ALL, COMPOSITION_WAIT,
-    COMPOSITION_CREATE_SURFACE, COMPOSITION_OPERATION_COUNT };
+    COMPOSITION_CREATE_SURFACE, COMPOSITION_BIND_SURFACE, COMPOSITION_OPERATION_COUNT };
 static uint64_t composition_pc[COMPOSITION_OPERATION_COUNT];
 EXPORT("bindCompositionPC") void bind_composition_pc(unsigned op,uint64_t pc)
 {
@@ -84,6 +84,29 @@ static uint32_t composition_request(unsigned op,uint64_t first,uint64_t second,u
         return status;
     }
     if (op==COMPOSITION_CREATE_CHANNEL) return composition_create_channel(first,second,third);
+    if (op==COMPOSITION_BIND_SURFACE) {
+        /* The WARP D3D11 path binds an unnamed, single-producer surface. */
+        if (first>UINT32_MAX) return 0xc0000008;
+        if ((uint32_t)second!=1 || third || regs.gpr[9]) return 0xc00000bb;
+        if (!guest_can_access(regs.gpr[4]+40,16,READ)) return 0xc0000005;
+        uint64_t tag=stack_argument(40),data=stack_argument(48);
+        if (!guest_can_access(tag,8,READ) || !guest_can_access(data,0xb0,READ) || !guest_can_access(data,8,WRITE))
+            return 0xc0000005;
+        uint64_t kind,resource,luid;
+        guest_read(&kind,tag,8);
+        if (kind!=2) return 0xc00000bb;
+        guest_read(&resource,data+0xa0,8);
+        guest_read(&luid,data+0xa8,8);
+        if (luid!=EXECUTE_WARP_LUID) return 0xc00000bb;
+        if (resource>UINT32_MAX) return 0xc0000008;
+        unsigned values[4]={0};
+        uint32_t status=process_request(RPC_COMPOSITION_SURFACE_BIND,first,resource,NULL,NULL,values);
+        if (!status) {
+            uint64_t binding=values[0];
+            guest_write(data,&binding,8);
+        }
+        return status;
+    }
     struct composition_channel *channel=composition_channel_for(first);
     if (!channel) return 0xc0000008;
     switch (op) {

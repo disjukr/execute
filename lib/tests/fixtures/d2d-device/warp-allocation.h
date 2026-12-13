@@ -185,11 +185,31 @@ static void check_warp_allocation(HMODULE win32u,UINT device,UINT unrelated_hand
     request.resource=info.handle=0;
     request.flags=sharing_flags;
     if (allocate(&request) || share(1,&request.resource,NULL,GENERIC_ALL,&nt_handle)) ExitProcess(122);
+    HANDLE surface=NULL;
+    if (sharing_flags==0x57) {
+        LONG (WINAPI *create_surface)(void *,DWORD,HANDLE *)=
+            (void *)require(win32u,"NtCreateCompositionSurfaceHandle");
+        LONG (WINAPI *bind)(HANDLE,UINT,void *,void *,const UINT64 *,void *)=
+            (void *)require(win32u,"NtBindCompositionSurface");
+        UINT64 kind=2;
+        static UINT64 descriptor[0x518/8];
+        descriptor[0xa0/8]=(UINT_PTR)nt_handle;
+        access.resource=request.resource;
+        access.allow=1;
+        if (configure(&access) || create_surface(NULL,3,&surface) || !surface) ExitProcess(128);
+        if (!bind(nt_handle,1,NULL,NULL,&kind,descriptor) || descriptor[0]) ExitProcess(129);
+        if (!bind(surface,1,NULL,NULL,&kind,descriptor) || descriptor[0]) ExitProcess(133);
+        descriptor[0xa8/8]=EXECUTE_WARP_LUID;
+        if (!bind(nt_handle,1,NULL,NULL,&kind,descriptor) || descriptor[0]) ExitProcess(134);
+        if (bind(surface,1,NULL,NULL,&kind,descriptor) || !descriptor[0] || kind!=2) ExitProcess(130);
+    }
     locked.allocation=info.handle;
     release.allocations=&info.handle;
     deleted.resource=request.resource;
     if (lock(&locked) || unlock(&release) || destroy(&deleted) ||
         !VirtualQuery(locked.data,&view,sizeof(view)) || view.State==MEM_FREE ||
-        !close_handle(nt_handle) || !VirtualQuery(locked.data,&view,sizeof(view)) ||
-        view.State!=MEM_FREE) ExitProcess(123);
+        !close_handle(nt_handle) || !VirtualQuery(locked.data,&view,sizeof(view))) ExitProcess(123);
+    if (surface && (view.State==MEM_FREE || !close_handle(surface) ||
+        !VirtualQuery(locked.data,&view,sizeof(view)))) ExitProcess(131);
+    if (view.State!=MEM_FREE) ExitProcess(132);
 }

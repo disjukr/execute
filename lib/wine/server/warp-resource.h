@@ -60,7 +60,7 @@ static BOOL warp_resource_live(const struct guest_process *process,unsigned back
     if (!process->warp_resource_owner || !backing) return FALSE;
     const struct warp_resource *resource;
     LIST_FOR_EACH_ENTRY(resource,&warp_resources,struct warp_resource,entry)
-        if (resource->backing==backing && resource->owner==process->warp_resource_owner &&
-            resource->object.handle_count) return TRUE;
+        /* A bound composition surface may outlive the last user handle. */
+        if (resource->backing==backing && resource->owner==process->warp_resource_owner) return TRUE;
     return FALSE;
 }

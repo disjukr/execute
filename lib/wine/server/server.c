@@ -61,9 +61,19 @@ static const struct object_ops composition_ops = {
     .size=sizeof(struct shared_composition), .type=&composition_type,
     .map_access=default_map_access,
 };
+struct composition_surface {
+    struct object obj;
+    struct object *resource;
+    unsigned binding;
+};
+static void destroy_composition_surface(struct object *obj)
+{
+    struct composition_surface *surface=(struct composition_surface *)obj;
+    if (surface->resource) release_object(surface->resource);
+}
 static const struct object_ops composition_surface_ops = {
-    .size=sizeof(struct object), .type=&composition_type,
-    .map_access=default_map_access,
+    .size=sizeof(struct composition_surface), .type=&composition_type,
+    .map_access=default_map_access, .destroy=destroy_composition_surface,
 };
 static struct list process_list = LIST_INIT(process_list), thread_list = LIST_INIT(thread_list);
 static struct list object_list = LIST_INIT(object_list);
@@ -781,11 +791,33 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
     switch (op) {
     case RPC_COMPOSITION_SURFACE_CREATE: {
         if (handle&~composition_type.valid_access) return STATUS_ACCESS_DENIED;
-        struct object *surface=alloc_object(&composition_surface_ops);
+        struct composition_surface *surface=alloc_object(&composition_surface_ops);
         if (!surface) return get_error();
+        surface->binding=0;
+        surface->resource=NULL;
         result[0]=alloc_handle_no_access_check(p,surface,handle,0);
         release_object(surface);
         return get_error();
+    }
+    case RPC_COMPOSITION_SURFACE_BIND: {
+        struct composition_surface *surface=(struct composition_surface *)
+            get_handle_obj(p,handle,2,&composition_surface_ops);
+        if (!surface) return get_error();
+        struct warp_resource *resource=(struct warp_resource *)get_handle_obj(p,timeout,0,&warp_resource_ops);
+        unsigned status=get_error();
+        if (resource) {
+            if (resource->owner!=((struct guest_process *)p)->warp_resource_owner) {
+                release_object(resource);
+                status=STATUS_ACCESS_DENIED;
+            } else {
+                if (surface->resource) release_object(surface->resource);
+                surface->resource=&resource->object;
+                surface->binding=next_composition_key++;
+                result[0]=surface->binding;
+            }
+        }
+        release_object(surface);
+        return status;
     }
     case RPC_COMPOSITION_INPUT_CREATE: {
         struct window *window=get_user_object(handle,NTUSER_OBJ_WINDOW);
