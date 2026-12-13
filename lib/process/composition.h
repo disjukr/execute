@@ -5,7 +5,8 @@ enum composition_operation { COMPOSITION_FRAME_STATISTICS, COMPOSITION_CREATE_CH
     COMPOSITION_CREATE_SURFACE, COMPOSITION_BIND_SURFACE, COMPOSITION_BIND_SECTION,
     COMPOSITION_SET_EVENT, COMPOSITION_SYNCHRONIZE, COMPOSITION_CREATE_TOKEN,
     COMPOSITION_UNBIND_SURFACE, COMPOSITION_TELEMETRY_APP_ID,
-    COMPOSITION_BATCH_FRAME, COMPOSITION_FRAME_ID, COMPOSITION_CREATE_SHARED, COMPOSITION_OPERATION_COUNT };
+    COMPOSITION_BATCH_FRAME, COMPOSITION_FRAME_ID, COMPOSITION_CREATE_SHARED, COMPOSITION_WAIT_CLOCK,
+    COMPOSITION_OPERATION_COUNT };
 static uint64_t composition_pc[COMPOSITION_OPERATION_COUNT];
 EXPORT("bindCompositionPC") void bind_composition_pc(unsigned op,uint64_t pc)
 {
@@ -301,8 +302,42 @@ static uint32_t composition_wait_pixels(unsigned id)
     }
 }
 
+__attribute__((import_module("browser"),import_name("nativeWaitMultiple")))
+unsigned native_wait_multiple(unsigned count,const uint32_t *handles,unsigned mode,unsigned alertable,int64_t timeout);
+__attribute__((import_module("browser"),import_name("futexWait")))
+extern int host_wait(int32_t *,double);
+
+/* A frame boundary is an additional wait source, after the supplied handles.
+ * Never hold the mapping lease while waiting for another thread to signal. */
+static uint32_t composition_wait_clock(uint32_t count,uint64_t handles,uint32_t timeout)
+{
+    uint32_t objects[63];
+    if (count>63) return 0xc000000d;
+    if (count && !guest_can_access(handles,count*8,READ)) return 0xc0000005;
+    for (unsigned i=0;i<count;i++) {
+        uint64_t h;
+        guest_read(&h,handles+8*i,8);
+        if (h>=0xfffffffau) return 0xc0000008;
+        objects[i]=h;
+    }
+    const uint64_t hz=EXECUTE_QPC_FREQUENCY,now=performance_counter()%hz;
+    const uint64_t next=((now*60/hz+1)*hz+59)/60;
+    uint64_t ticks=((next-now)*10000000+hz-1)/hz;
+    int expired=ticks>(uint64_t)timeout*10000;
+    if (expired) ticks=(uint64_t)timeout*10000;
+    if (count) {
+        uint32_t status=native_wait_multiple(count,objects,NATIVE_WAIT_ANY,0,-(int64_t)ticks);
+        if (status!=0x102) return status;
+    } else if (ticks) {
+        int32_t word=0;
+        host_wait(&word,ticks/10000.0);
+    }
+    return expired?0x102:count;
+}
+
 static uint32_t composition_request(unsigned op,uint64_t first,uint64_t second,uint64_t third)
 {
+    if (op==COMPOSITION_WAIT_CLOCK) return composition_wait_clock(first,second,third);
     /* Serialize channel lookup through publication, including section binding.
      * Surface RPCs run without the mapping writer lease. */
     if (op==COMPOSITION_CREATE_SURFACE || op==COMPOSITION_BIND_SURFACE ||

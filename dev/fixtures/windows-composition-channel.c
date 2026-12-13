@@ -92,6 +92,12 @@ void start(void)
     if (!batch(channel,24,&count,&retry)) ExitProcess(27);
     buffer[5]=1;
     if (batch(channel,24,&count,&retry) || !CloseHandle(shared)) ExitProcess(28);
+    DWORD (WINAPI *clock_wait)(DWORD,const HANDLE *,DWORD)=(void *)GetProcAddress(u,"NtDCompositionWaitForCompositorClock");
+    HANDLE wake=CreateEventW(NULL,FALSE,FALSE,NULL);
+    if (!clock_wait || !wake || clock_wait(0,NULL,0)!=WAIT_TIMEOUT ||
+        clock_wait(0,NULL,100)!=0 || clock_wait(1,&wake,100)!=1 ||
+        !SetEvent(wake) || clock_wait(1,&wake,100)!=0 ||
+        WaitForSingleObject(wake,0)!=WAIT_TIMEOUT || !CloseHandle(wake)) ExitProcess(30);
     HANDLE event=CreateEventW(NULL,FALSE,FALSE,NULL),copy=NULL;
     UINT sequence=0;
     if (!event || !DuplicateHandle(GetCurrentProcess(),event,GetCurrentProcess(),&copy,0,FALSE,DUPLICATE_SAME_ACCESS) ||
