@@ -5,15 +5,15 @@ enum { COMPOSITION_RESOURCE_LIMIT=4096 };
 struct composition_resource {
     uint32_t type,handle;
     struct guest_section *section;
-    uint64_t scalar[8];
-    uint32_t reference[8],data[4];
+    uint32_t property_words,child_count;
+    uint32_t children[128],properties[512];
 };
 enum { RESOURCE_PAGE_ITEMS=PAGE/sizeof(struct composition_resource),
        RESOURCE_PAGES=(COMPOSITION_RESOURCE_LIMIT+RESOURCE_PAGE_ITEMS-1)/RESOURCE_PAGE_ITEMS };
 struct composition_resources {
     struct composition_resource *pages[RESOURCE_PAGES];
 };
-_Static_assert(sizeof(struct composition_resources)<=PAGE,"resource directory");
+#define COMPOSITION_DIRECTORY_BYTES ((sizeof(struct composition_resources)+PAGE-1)&~(PAGE-1))
 
 static struct composition_resource *composition_find(struct composition_resources *state,unsigned id)
 {
@@ -36,13 +36,60 @@ static void composition_drop_resources(struct composition_resources *old,
         }
         vm_release_frames(page,PAGE);
     }
-    vm_release_frames(old,PAGE);
+    vm_release_frames(old,COMPOSITION_DIRECTORY_BYTES);
 }
 
 static void composition_release_resources(struct composition_channel *channel)
 {
     composition_drop_resources(channel->resources,NULL,1);
     channel->resources=NULL;
+}
+
+/* Store the original typed payload, including high-bit property keys used
+ * by effect sources. Replacing a value must not grow the list each frame. */
+static uint32_t composition_property(struct composition_resource *r,uintptr_t p,
+                                     const uint32_t *cmd,unsigned size)
+{
+    unsigned words=size/4,used=r->property_words;
+    uint32_t *props=r->properties;
+    for (unsigned i=0;i<used;i+=props[i]) {
+        if (props[i+1]!=cmd[0] || props[i+2]!=cmd[2]) continue;
+        unsigned length=props[i];
+        for (unsigned j=i;j+length<used;j++) props[j]=props[j+length];
+        used-=length;
+        break;
+    }
+    if (words>sizeof(r->properties)/4-used) return 0xc00000bb;
+    props[used]=words;
+    props[used+1]=cmd[0];
+    guest_read(props+used+2,p+8,size-8);
+    r->property_words=used+words;
+    return 0;
+}
+
+static uint32_t composition_child(struct composition_resources *state,struct composition_resource *r,
+                                  const uint32_t *cmd)
+{
+    unsigned child=cmd[2],count=r->child_count,i=0;
+    while (i<count && r->children[i]!=child) i++;
+    if (cmd[0]==0x17) {
+        if (i==count) return 0xc0000008;
+        for (;i+1<count;i++) r->children[i]=r->children[i+1];
+        --r->child_count;
+        return 0;
+    }
+    struct composition_resource *target=composition_find(state,child);
+    if (!target || !target->type || target==r || i!=count) return 0xc000000d;
+    if (count>=sizeof(r->children)/4) return 0xc00000bb;
+    if (cmd[4]) {
+        for (i=0;i<count && r->children[i]!=cmd[4];i++);
+        if (i==count) return 0xc0000008;
+        if (cmd[3]) ++i;
+    } else i=cmd[3] ? count : 0;
+    for (unsigned j=count;j>i;j--) r->children[j]=r->children[j-1];
+    r->children[i]=child;
+    ++r->child_count;
+    return 0;
 }
 
 static uint32_t composition_apply(const struct composition_resources *old,struct composition_resources *next,
@@ -77,34 +124,33 @@ static uint32_t composition_apply(const struct composition_resources *old,struct
             r->handle=cmd[2];
             size=12;
             break;
-        case 0xb:
-            if (cmd[2]>=8 || cmd[3]) return 0xc00000bb;
-            r->scalar[cmd[2]]=cmd[4]|((uint64_t)cmd[5]<<32);
-            size=24;
-            break;
-        case 0xc:
-            if (cmd[2]>=8) return 0xc00000bb;
-            r->scalar[cmd[2]]=cmd[3];
-            size=16;
-            break;
+        case 0xb: size=24; break;
+        case 0xc: size=16; break;
         case 0xf:
-            if (cmd[2] || cmd[3]!=sizeof(r->data)) return 0xc00000bb;
-            __builtin_memcpy(r->data,cmd+4,sizeof(r->data));
-            size=32;
+            if (bytes<16 || cmd[3]>bytes-16) return 0xc000000d;
+            size=16+((cmd[3]+3)&~3u);
             break;
         case 0x10:
-            if (cmd[2]>=8 || cmd[3]>=COMPOSITION_RESOURCE_LIMIT) return 0xc00000bb;
             if (cmd[3]) {
                 struct composition_resource *target=composition_find(next,cmd[3]);
                 if (!target || !target->type) return 0xc0000008;
             }
-            r->reference[cmd[2]]=cmd[3];
             size=16;
             break;
+        case 0x11:
+            if (bytes<16 || cmd[3]>(bytes-16)/4) return 0xc000000d;
+            size=16+4*cmd[3];
+            break;
+        case 0x14: size=20; break;
+        case 0x17: size=12; break;
         default:
             return 0xc00000bb;
         }
         if (bytes<size) return 0xc000000d;
+        uint32_t status=0;
+        if (cmd[0]>=0xb && cmd[0]<=0x11) status=composition_property(r,p,cmd,size);
+        if (cmd[0]==0x14 || cmd[0]==0x17) status=composition_child(next,r,cmd);
+        if (status) return status;
         bytes-=size;
         p+=size;
         ++*commands;
@@ -120,7 +166,7 @@ static uint32_t composition_batch(struct composition_channel *channel,uint64_t u
     if (!guest_can_access(count,4,WRITE) || !guest_can_access(retry,1,WRITE) ||
         !guest_can_access(channel->address,used,READ)) status=0xc0000005;
     else if (used) {
-        struct composition_resources *next=vm_frames(PAGE);
+        struct composition_resources *next=vm_frames(COMPOSITION_DIRECTORY_BYTES);
         if (!next) status=0xc0000017;
         else {
             if (channel->resources) __builtin_memcpy(next,channel->resources,sizeof(*next));

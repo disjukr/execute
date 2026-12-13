@@ -25,13 +25,27 @@ void start(void)
         0x10,3,4,200,
         0xb,3,0,0,0x20000000,0,
         0xc,3,1,0,
+        0xb,3,38,1,0x928,0,
+        0x10,3,0x80000001,200,
+        0xf,3,29,8,0,0,
+        0xf,3,29,0,
+        0x11,3,13,1,200,
+        2,4,9,0,
+        2,5,9,0,
+        2,6,9,0,
+        0x14,4,5,0,0,
+        0x14,4,6,1,5,
     };
     for (unsigned i=0;i<sizeof(commands)/sizeof(UINT);++i) buffer[i]=commands[i];
-    if (batch(channel,sizeof(commands),&count,&retry) || retry || count!=7) ExitProcess(4);
+    if (batch(channel,sizeof(commands),&count,&retry) || retry || count!=17) ExitProcess(4);
     if (section(channel,1,4096,&handle) || !handle) ExitProcess(5);
     UINT *data=MapViewOfFile(handle,FILE_MAP_READ|FILE_MAP_WRITE,0,0,4096);
     if (!data || !CloseHandle(handle)) ExitProcess(6);
     data[0]=42;
+    buffer[0]=0x17; buffer[1]=4; buffer[2]=6;
+    if (batch(channel,12,&count,&retry) || count!=1 || !batch(channel,12,&count,&retry)) ExitProcess(10);
+    buffer[0]=0x11; buffer[1]=3; buffer[2]=13; buffer[3]=UINT_MAX;
+    if (!batch(channel,16,&count,&retry)) ExitProcess(11);
     buffer[0]=4; buffer[1]=1;
     buffer[2]=4; buffer[3]=201;
     if (!batch(channel,16,&count,&retry)) ExitProcess(9);
