@@ -185,7 +185,7 @@ static void check_warp_allocation(HMODULE win32u,UINT device,UINT unrelated_hand
     request.resource=info.handle=0;
     request.flags=sharing_flags;
     if (allocate(&request) || share(1,&request.resource,NULL,GENERIC_ALL,&nt_handle)) ExitProcess(122);
-    HANDLE surface=NULL;
+    HANDLE surface=NULL,token=NULL;
     if (sharing_flags==0x57) {
         LONG (WINAPI *create_surface)(void *,DWORD,HANDLE *)=
             (void *)require(win32u,"NtCreateCompositionSurfaceHandle");
@@ -202,6 +202,12 @@ static void check_warp_allocation(HMODULE win32u,UINT device,UINT unrelated_hand
         descriptor[0xa8/8]=EXECUTE_WARP_LUID;
         if (!bind(nt_handle,1,NULL,NULL,&kind,descriptor) || descriptor[0]) ExitProcess(134);
         if (bind(surface,1,NULL,NULL,&kind,descriptor) || !descriptor[0] || kind!=2) ExitProcess(130);
+        LONG (WINAPI *create_token)(const UINT64 *,UINT,UINT,const UINT64 *,UINT64 *,HANDLE *)=
+            (void *)require(win32u,"NtTokenManagerCreateCompositionTokenHandle");
+        UINT64 update[3]={(UINT_PTR)nt_handle,0x100000000ULL,0x1000000027ULL},id=0;
+        if (!create_token(update,1,1,descriptor+0xa8/8,&id,&token) || token) ExitProcess(135);
+        update[0]=(UINT_PTR)surface;
+        if (create_token(update,1,1,descriptor+0xa8/8,&id,&token) || !token || !id) ExitProcess(136);
     }
     locked.allocation=info.handle;
     release.allocations=&info.handle;
@@ -211,5 +217,7 @@ static void check_warp_allocation(HMODULE win32u,UINT device,UINT unrelated_hand
         !close_handle(nt_handle) || !VirtualQuery(locked.data,&view,sizeof(view))) ExitProcess(123);
     if (surface && (view.State==MEM_FREE || !close_handle(surface) ||
         !VirtualQuery(locked.data,&view,sizeof(view)))) ExitProcess(131);
+    if (token && (view.State==MEM_FREE || !close_handle(token) ||
+        !VirtualQuery(locked.data,&view,sizeof(view)))) ExitProcess(137);
     if (view.State!=MEM_FREE) ExitProcess(132);
 }

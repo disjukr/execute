@@ -75,6 +75,20 @@ static const struct object_ops composition_surface_ops = {
     .size=sizeof(struct composition_surface), .type=&composition_type,
     .map_access=default_map_access, .destroy=destroy_composition_surface,
 };
+/* A pending presentation pins the particular backing selected at enqueue,
+ * even if the producer closes or rebinds the surface before submission. */
+struct composition_token {
+    struct object obj;
+    struct object *resource;
+    unsigned binding;
+};
+static void destroy_composition_token(struct object *obj)
+{
+    release_object(((struct composition_token *)obj)->resource);
+}
+static const struct object_ops composition_token_ops = {
+    .size=sizeof(struct composition_token), .type=&no_type, .destroy=destroy_composition_token,
+};
 static struct list process_list = LIST_INIT(process_list), thread_list = LIST_INIT(thread_list);
 static struct list object_list = LIST_INIT(object_list);
 struct thread *current;
@@ -816,6 +830,27 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         release_object(surface);
         return get_error();
     }
+    case RPC_COMPOSITION_CREATE_TOKEN: {
+        struct composition_surface *surface=(struct composition_surface *)
+            get_handle_obj(p,handle,2,&composition_surface_ops);
+        if (!surface) return get_error();
+        struct warp_resource *resource=(struct warp_resource *)surface->resource;
+        unsigned status=STATUS_INVALID_HANDLE;
+        if (resource && resource->owner==((struct guest_process *)p)->warp_resource_owner) {
+            struct composition_token *token=alloc_object(&composition_token_ops);
+            if (token) {
+                token->resource=grab_object(surface->resource);
+                token->binding=surface->binding;
+                result[0]=alloc_handle_no_access_check(p,token,1,0);
+                result[1]=surface->binding;
+                result[2]=resource->backing;
+                release_object(token);
+            }
+            status=get_error();
+        }
+        release_object(surface);
+        return status;
+    }
     case RPC_COMPOSITION_SURFACE_BIND: {
         struct composition_surface *surface=(struct composition_surface *)
             get_handle_obj(p,handle,2,&composition_surface_ops);
@@ -1024,7 +1059,8 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
             obj->ops==&base_directory_ops || obj->ops==&mutex_ops || obj->ops==&semaphore_ops ||
             obj->ops==&composition_ops || obj->ops==&completion_ops || obj->ops==&completion_reserve_ops ||
             obj->ops==&wait_packet_ops || obj->ops==&alpc_port_ops || obj->ops==&timer_ops ||
-            obj->ops==&power_request_ops || obj->ops==&warp_resource_ops || obj->ops==&composition_surface_ops;
+            obj->ops==&power_request_ops || obj->ops==&warp_resource_ops || obj->ops==&composition_surface_ops ||
+            obj->ops==&composition_token_ops;
         release_object(obj);
         if (!accepted) return STATUS_INVALID_HANDLE;
         req_close_handle(&(struct close_handle_request){.handle=handle},NULL);

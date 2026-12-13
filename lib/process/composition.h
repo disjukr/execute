@@ -3,7 +3,7 @@ enum composition_operation { COMPOSITION_FRAME_STATISTICS, COMPOSITION_CREATE_CH
     COMPOSITION_CONNECT, COMPOSITION_SUBMIT, COMPOSITION_BATCH,
     COMPOSITION_BATCH_ID, COMPOSITION_RELEASE_ALL, COMPOSITION_WAIT,
     COMPOSITION_CREATE_SURFACE, COMPOSITION_BIND_SURFACE, COMPOSITION_BIND_SECTION,
-    COMPOSITION_SET_EVENT, COMPOSITION_SYNCHRONIZE, COMPOSITION_OPERATION_COUNT };
+    COMPOSITION_SET_EVENT, COMPOSITION_SYNCHRONIZE, COMPOSITION_CREATE_TOKEN, COMPOSITION_OPERATION_COUNT };
 static uint64_t composition_pc[COMPOSITION_OPERATION_COUNT];
 EXPORT("bindCompositionPC") void bind_composition_pc(unsigned op,uint64_t pc)
 {
@@ -84,6 +84,27 @@ static uint32_t composition_dispatch(unsigned op,uint64_t first,uint64_t second,
         if (!status) {
             uint64_t handle=values[0];
             guest_write(third,&handle,sizeof(handle));
+        }
+        return status;
+    }
+    if (op==COMPOSITION_CREATE_TOKEN) {
+        /* Single-surface WARP presentation. The native factory passes one
+         * 24-byte update per surface, followed by the adapter and outputs. */
+        if ((uint32_t)second!=1 || (uint32_t)third!=1) return 0xc00000bb;
+        if (!guest_can_access(first,24,READ) || !guest_can_access(regs.gpr[9],8,READ) ||
+            !guest_can_access(regs.gpr[4]+40,16,READ)) return 0xc0000005;
+        uint64_t id=stack_argument(40),out=stack_argument(48),surface,luid;
+        if (!guest_can_access(id,8,WRITE) || !guest_can_access(out,8,WRITE)) return 0xc0000005;
+        guest_read(&surface,first,8);
+        guest_read(&luid,regs.gpr[9],8);
+        if (luid!=EXECUTE_WARP_LUID) return 0xc00000bb;
+        if (surface>UINT32_MAX) return 0xc0000008;
+        unsigned values[4]={0};
+        uint32_t status=process_request(RPC_COMPOSITION_CREATE_TOKEN,surface,0,NULL,NULL,values);
+        if (!status) {
+            uint64_t token=values[0],binding=values[1];
+            guest_write(id,&binding,8);
+            guest_write(out,&token,8);
         }
         return status;
     }
@@ -172,7 +193,8 @@ static uint32_t composition_request(unsigned op,uint64_t first,uint64_t second,u
 {
     /* Serialize channel lookup through publication, including section binding.
      * Surface RPCs run without the mapping writer lease. */
-    if (op==COMPOSITION_CREATE_SURFACE || op==COMPOSITION_BIND_SURFACE || op==COMPOSITION_FRAME_STATISTICS)
+    if (op==COMPOSITION_CREATE_SURFACE || op==COMPOSITION_BIND_SURFACE ||
+        op==COMPOSITION_CREATE_TOKEN || op==COMPOSITION_FRAME_STATISTICS)
         return composition_dispatch(op,first,second,third);
     begin_mapping();
     uint32_t status=composition_dispatch(op,first,second,third);
