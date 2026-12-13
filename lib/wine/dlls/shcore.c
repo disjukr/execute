@@ -132,6 +132,16 @@ struct core_window_interop {
     } *vtbl;
 };
 
+HRESULT WINAPI GetScaleFactorForWindow(HWND hwnd, DEVICE_SCALE_FACTOR *scale)
+{
+    if (!scale) return E_POINTER;
+    *scale=SCALE_100_PERCENT;
+    UINT dpi=hwnd ? GetDpiForWindow(hwnd) : GetDpiForSystem();
+    if (!dpi) return HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE);
+    *scale=(DEVICE_SCALE_FACTOR)((dpi*100+48)/96);
+    return S_OK;
+}
+
 HRESULT WINAPI GetScaleFactorForCoreWindow(IUnknown *window, DEVICE_SCALE_FACTOR *scale)
 {
     static const GUID iid={0x45d64a29,0xa63e,0x4cb6,{0xb4,0x98,0x57,0x81,0xd2,0x98,0xcb,0x4f}};
@@ -146,10 +156,7 @@ HRESULT WINAPI GetScaleFactorForCoreWindow(IUnknown *window, DEVICE_SCALE_FACTOR
         interop->vtbl->release(interop);
         if (FAILED(hr)) return hr;
     }
-    UINT dpi=hwnd ? GetDpiForWindow(hwnd) : GetDpiForSystem();
-    if (!dpi) return HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE);
-    *scale=(DEVICE_SCALE_FACTOR)((dpi*100+48)/96);
-    return S_OK;
+    return GetScaleFactorForWindow(hwnd,scale);
 }
 
 #include "wine-shcore-file-stream.inc"

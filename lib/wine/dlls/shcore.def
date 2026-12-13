@@ -31,6 +31,7 @@ SHGlobalCounterDecrement @132 NONAME
 SHGlobalCounterSetValue @133 NONAME
 PathIsNetworkPathW=shlwapi.PathIsNetworkPathW @170 NONAME
 RegisterScaleChangeSinkForWindow @240 NONAME
+GetScaleFactorForWindow @244 NONAME
 RevokeScaleChangeNotificationsForWindow @246 NONAME
 RegisterWindowMonitorChangeListener @251 NONAME
 UnregisterWindowMonitorChangeListener @253 NONAME

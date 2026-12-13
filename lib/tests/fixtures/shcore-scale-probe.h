@@ -71,6 +71,10 @@ static void check_shcore_scale(void)
     if (!RegisterClassW(&cls)) ExitProcess(2087);
     HWND window=CreateWindowExW(0,cls.lpszClassName,L"",WS_POPUP,0,0,1,1,NULL,NULL,cls.hInstance,NULL);
     if (!window) ExitProcess(2088);
+    HRESULT (WINAPI *scale)(HWND,int *)=(void *)GetProcAddress(shcore,(LPCSTR)244);
+    int percent=0;
+    if (!scale || scale(window,NULL)!=E_POINTER || scale(window,&percent) ||
+        percent!=(int)((GetDpiForWindow(window)*100+48)/96)) ExitProcess(2094);
     if (revoke(window,91) || reg(window,&sink.iface,&first) || !first || sink.refs!=2 ||
         revoke(NULL,first)!=E_INVALIDARG || revoke(window,0)!=E_INVALIDARG || sink.refs!=2)
         ExitProcess(2089);
