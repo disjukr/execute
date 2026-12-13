@@ -79,6 +79,12 @@ static void check_pixels(ID3D11Device *device,ID3D11DeviceContext *context,ID3D1
                     if (pixel[channel]!=expected[channel]) ExitProcess(60);
             } else {
                 if (pixel[0]!=pixel[1] || pixel[1]!=pixel[2] || pixel[3]!=255) ExitProcess(71);
+#ifdef PROBE_BROWSER
+                if (x>=48) {
+                    if (pixel[0]!=(x<60 && y>=4 && y<16 ? 255 : 0)) ExitProcess(90);
+                    continue;
+                }
+#endif
                 if (pixel[0]) ink++;
                 else background++;
             }
@@ -113,7 +119,11 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
 {
     static const IID surface_iid={0xcafcb56c,0x6ac3,0x4889,{0xbf,0x47,0x9e,0x23,0xbb,0xd2,0x60,0xec}};
     static const IID write_iid={0xb859ee5a,0xd838,0x4b5b,{0xa2,0xe8,0x1a,0xdc,0x7d,0x93,0xdb,0x48}};
+#ifdef PROBE_BROWSER
+    HMODULE d2d=LoadLibraryW(L"d2d1.dll");
+#else
     HMODULE d2d=load_system_library(L"d2d1.dll");
+#endif
     HMODULE write=load_system_library(L"dwrite.dll");
     if (!d2d || !write) ExitProcess(66);
     HRESULT (WINAPI *create_context)(IDXGISurface *,const D2D1_CREATION_PROPERTIES *,ID2D1DeviceContext **)=
@@ -149,6 +159,10 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
     ID2D1RenderTarget_SetTextAntialiasMode(render,D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     ID2D1RenderTarget_BeginDraw(render);
     ID2D1RenderTarget_Clear(render,&black);
+#ifdef PROBE_BROWSER
+    const D2D1_RECT_F marker={48,4,60,16};
+    ID2D1RenderTarget_FillRectangle(render,&marker,(ID2D1Brush *)brush);
+#endif
     ID2D1RenderTarget_DrawText(render,L"A",1,format,&box,(ID2D1Brush *)brush,
                               D2D1_DRAW_TEXT_OPTIONS_NONE,DWRITE_MEASURING_MODE_NATURAL);
     hr=ID2D1RenderTarget_EndDraw(render,NULL,NULL);
@@ -180,6 +194,9 @@ void start(void)
     if (FAILED(hr)) ExitProcess(hr);
     if (!device || !context) ExitProcess(80);
     check_readback(device,context);
+#ifdef PROBE_D2D_TEXT
+    check_d2d_text(device,context);
+#endif
 #ifdef PROBE_DRAW
     check_draw(device,context);
 #endif

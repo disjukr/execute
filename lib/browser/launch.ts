@@ -163,10 +163,10 @@ export async function runExecutable(
   const preview = spec.d3d11Preview === true;
   if (preview) {
     if (isI386(image) || packageData) throw Error("D3D11 preview requires a standalone AMD64 executable");
-    libraries.push("d3d11.dll");
+    libraries.push("d3d11.dll","d2d1.dll");
   }
   async function fetchAsset(name: string) {
-    if (preview && (name === "dxgi.dll" || name === "d3d11.dll" || name === "dcomp.dll")) name = "d3d11/" + name;
+    if (preview && (name === "dxgi.dll" || name === "d3d11.dll" || name === "dcomp.dll" || name === "d2d1.dll")) name = "d3d11/" + name;
     const asset = name === "kernelbase.dll" && locale !== "ja_JP" ? "kernelbase-" + locales[locale][0] + ".dll" : name;
     const response = await fetch(new URL(asset, base), { signal });
     if (!response.ok)

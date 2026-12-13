@@ -148,7 +148,7 @@ function HostTest() {
         packageData?.packageFamilyName === "Microsoft.WindowsCalculator_8wekyb3d8bbwe" ? ["wintypes.dll", "uxtheme.dll", "dxgi.dll", "dwrite.dll", "dcomp.dll"] : undefined;
       const dllSearch: ExecuteDllSearch = {
         useAppSdkDispatcher: !!dispatcher,
-        filesystemFirst: wineGui ? wineGuiDlls : systemDlls,
+        filesystemFirst: !packageData && new URLSearchParams(location.search).has("d3d11Preview") ? ["dwrite.dll"] : wineGui ? wineGuiDlls : systemDlls,
         packageCandidates: ({ name, executablePath }) => executablePath.toLowerCase() === executable.toLowerCase()
           ? [
             ...(wineGui && wineGuiDllPath(name) ? [wineGuiDllPath(name)!] : []),

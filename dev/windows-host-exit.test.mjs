@@ -361,6 +361,10 @@ try {
       const commands = await evaluate("window.d3dCommands");
       console.log("D3D11 submissions", commands);
       assert.ok(commands.includes("Execute D3D11 Clear"));
+      if (process.env.EXECUTE_TEST_D3D11_PREVIEW === "text") {
+        assert.ok(commands.includes("Execute D2D fill"));
+        assert.ok(commands.includes("Execute glyph mask"));
+      }
       if (process.env.EXECUTE_TEST_D3D11_PREVIEW === "draw") assert.ok(commands.includes("Execute D3D11 Draw"));
     }
     console.log("Windows host probe passed", { target, expectedCode });

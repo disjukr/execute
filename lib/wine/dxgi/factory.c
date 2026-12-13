@@ -594,3 +594,19 @@ static HRESULT dxgi_factory_create(REFIID iid,void **out,BOOL extended)
 #endif
 #endif
 #endif
+
+#if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_RTV_FIXTURE)
+HRESULT WINAPI ExecuteDxgiPaint(IDXGISurface *iface,const void *bytes,UINT size)
+{
+    if (!iface || iface->lpVtbl!=&surface_vtbl || !bytes || size<16 || size>65536) return E_INVALIDARG;
+    struct browser_surface *surface=surface_impl(iface);
+    if (surface->texture_desc.BindFlags!=D3D11_BIND_RENDER_TARGET ||
+            surface->desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM) return DXGI_ERROR_UNSUPPORTED;
+    if (InterlockedCompareExchange(&surface->busy,2,0)) return DXGI_ERROR_INVALID_CALL;
+    const UINT status=gfx_call((struct gfx_request){.command=size==16 ? GFX_CLEAR_TARGET : 22,
+        .resource=surface->resource,.bytes=size,.address=(UINT64)(UINT_PTR)bytes});
+    if (!status) surface->uploaded=TRUE;
+    InterlockedExchange(&surface->busy,0);
+    return bridge_status(status);
+}
+#endif

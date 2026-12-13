@@ -1,0 +1,245 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later
+ * Direct2D preview on a browser-owned DXGI render target.
+ * Text layout is extracted from pinned Wine dlls/d2d1/device.c at build time.
+ */
+#define COBJMACROS
+#define INITGUID
+#define CONST_VTABLE
+#include <windows.h>
+#include <d2d1_1.h>
+#include <dwrite.h>
+#include <d2derr.h>
+#undef DrawText
+
+HRESULT WINAPI ExecuteDxgiPaint(IDXGISurface *,const void *,UINT);
+static void *allocate(SIZE_T n) {return HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,n);}
+static void dispose(void *p) {HeapFree(GetProcessHeap(),0,p);}
+static BOOL equal(REFIID a,REFIID b)
+{
+    const DWORD *x=(const DWORD *)a,*y=(const DWORD *)b;
+    return x[0]==y[0] && x[1]==y[1] && x[2]==y[2] && x[3]==y[3];
+}
+struct context {
+    ID2D1DeviceContext iface;
+    LONG refs;
+    IDXGISurface *surface;
+    IDWriteTextRenderer renderer;
+    HRESULT error;
+    BOOL drawing;
+    D2D1_TEXT_ANTIALIAS_MODE text_mode;
+    D2D1_MATRIX_3X2_F identity;
+};
+struct solid {
+    ID2D1SolidColorBrush iface;
+    LONG refs;
+    struct context *owner;
+    D2D1_COLOR_F color;
+    FLOAT opacity;
+    D2D1_MATRIX_3X2_F transform;
+};
+struct packet { FLOAT x,y,w,h; D2D1_COLOR_F color; BYTE mask[]; };
+static const ID2D1SolidColorBrushVtbl solid_vt;
+static const ID2D1DeviceContextVtbl context_vt;
+
+static HRESULT WINAPI query(IUnknown *iface,REFIID iid,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    BOOL brush=(const void *)iface->lpVtbl==&solid_vt;
+    if (!equal(iid,&IID_IUnknown) && !equal(iid,&IID_ID2D1Resource) &&
+        !(brush ? equal(iid,&IID_ID2D1Brush)||equal(iid,&IID_ID2D1SolidColorBrush) :
+            equal(iid,&IID_ID2D1DeviceContext)||equal(iid,&IID_ID2D1RenderTarget))) return E_NOINTERFACE;
+    *out=iface;
+    IUnknown_AddRef(iface);
+    return S_OK;
+}
+static ULONG WINAPI retain(IUnknown *iface) {return InterlockedIncrement(&((struct context *)iface)->refs);}
+static ULONG WINAPI release(IUnknown *iface)
+{
+    struct context *c=(struct context *)iface;
+    ULONG n=InterlockedDecrement(&c->refs);
+    if (!n) {
+        if ((const void *)iface->lpVtbl==&solid_vt) release((IUnknown *)((struct solid *)iface)->owner);
+        else IDXGISurface_Release(c->surface);
+        dispose(c);
+    }
+    return n;
+}
+static void WINAPI factory(ID2D1Resource *iface,ID2D1Factory **out) {if (out) *out=NULL;}
+static void WINAPI set_opacity(ID2D1Brush *b,FLOAT opacity) {((struct solid *)b)->opacity=opacity;}
+static FLOAT WINAPI get_opacity(ID2D1Brush *b) {return ((struct solid *)b)->opacity;}
+static void WINAPI set_matrix(ID2D1Brush *b,const D2D1_MATRIX_3X2_F *m) {((struct solid *)b)->transform=*m;}
+static void WINAPI get_matrix(ID2D1Brush *b,D2D1_MATRIX_3X2_F *m) {*m=((struct solid *)b)->transform;}
+static void WINAPI set_color(ID2D1SolidColorBrush *b,const D2D1_COLOR_F *v) {((struct solid *)b)->color=*v;}
+static D2D1_COLOR_F WINAPI get_color(ID2D1SolidColorBrush *b) {return ((struct solid *)b)->color;}
+static const ID2D1SolidColorBrushVtbl solid_vt={
+    {{{query,retain,release},factory},set_opacity,set_matrix,get_opacity,get_matrix},set_color,get_color
+};
+static HRESULT WINAPI create_solid(ID2D1RenderTarget *rt,const D2D1_COLOR_F *color,
+        const D2D1_BRUSH_PROPERTIES *props,ID2D1SolidColorBrush **out)
+{
+    if (!out || !color) return E_INVALIDARG;
+    *out=NULL;
+    struct solid *b=allocate(sizeof(*b));
+    if (!b) return E_OUTOFMEMORY;
+    b->iface.lpVtbl=&solid_vt;
+    b->refs=1;
+    b->owner=(struct context *)rt;
+    retain((IUnknown *)rt);
+    b->color=*color;
+    b->opacity=props ? props->opacity : 1;
+    b->transform=props ? props->transform : b->owner->identity;
+    *out=&b->iface;
+    return S_OK;
+}
+static HRESULT paint(struct context *c,ID2D1Brush *brush,struct packet *p,UINT n)
+{
+    struct solid *b=(struct solid *)brush;
+    if (!c->drawing) return D2DERR_WRONG_STATE;
+    if (!b || b->iface.lpVtbl!=&solid_vt || b->owner!=c) return D2DERR_WRONG_RESOURCE_DOMAIN;
+    p->color=b->color;
+    p->color.a*=b->opacity;
+    return ExecuteDxgiPaint(c->surface,p,sizeof(*p)+n);
+}
+static void WINAPI fill_rect(ID2D1RenderTarget *rt,const D2D1_RECT_F *r,ID2D1Brush *brush)
+{
+    struct context *c=(struct context *)rt;
+    if (FAILED(c->error) || r->right<=r->left || r->bottom<=r->top) return;
+    struct packet p={r->left,r->top,r->right-r->left,r->bottom-r->top};
+    c->error=paint(c,brush,&p,0);
+}
+static void WINAPI clear(ID2D1RenderTarget *rt,const D2D1_COLOR_F *v)
+{
+    struct context *c=(struct context *)rt;
+    if (!c->drawing || FAILED(c->error)) return;
+    D2D1_COLOR_F color={0};
+    if (v) color=(D2D1_COLOR_F){v->r*v->a,v->g*v->a,v->b*v->a,v->a};
+    c->error=ExecuteDxgiPaint(c->surface,&color,sizeof(color));
+}
+static void WINAPI begin(ID2D1RenderTarget *rt)
+{
+    struct context *c=(struct context *)rt;
+    c->error=c->drawing ? D2DERR_WRONG_STATE : S_OK;
+    c->drawing=TRUE;
+}
+static HRESULT WINAPI end(ID2D1RenderTarget *rt,D2D1_TAG *a,D2D1_TAG *b)
+{
+    struct context *c=(struct context *)rt;
+    if (a) *a=0;
+    if (b) *b=0;
+    if (!c->drawing) return D2DERR_WRONG_STATE;
+    c->drawing=FALSE;
+    return c->error;
+}
+
+static void WINAPI text_mode(ID2D1RenderTarget *rt,D2D1_TEXT_ANTIALIAS_MODE mode)
+{
+    ((struct context *)rt)->text_mode=mode;
+}
+static D2D1_TEXT_ANTIALIAS_MODE WINAPI get_text_mode(ID2D1RenderTarget *rt)
+{
+    return ((struct context *)rt)->text_mode;
+}
+static struct context *owner(IDWriteTextRenderer *r) {return CONTAINING_RECORD(r,struct context,renderer);}
+static ULONG WINAPI renderer_retain(IDWriteTextRenderer *r) {return retain((IUnknown *)owner(r));}
+static ULONG WINAPI renderer_release(IDWriteTextRenderer *r) {return release((IUnknown *)owner(r));}
+static HRESULT WINAPI renderer_query(IDWriteTextRenderer *r,REFIID iid,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!equal(iid,&IID_IUnknown) && !equal(iid,&IID_IDWriteTextRenderer) &&
+        !equal(iid,&IID_IDWritePixelSnapping)) return E_NOINTERFACE;
+    *out=r;
+    renderer_retain(r);
+    return S_OK;
+}
+static HRESULT WINAPI snapping(IDWriteTextRenderer *r,void *client,BOOL *disabled) {*disabled=FALSE;return S_OK;}
+static HRESULT WINAPI matrix(IDWriteTextRenderer *r,void *client,DWRITE_MATRIX *m)
+{*m=(DWRITE_MATRIX){1,0,0,1,0,0};return S_OK;}
+static HRESULT WINAPI dip(IDWriteTextRenderer *r,void *client,FLOAT *d) {*d=1;return S_OK;}
+
+static HRESULT WINAPI glyphs(IDWriteTextRenderer *r,void *client,FLOAT x,FLOAT y,
+        DWRITE_MEASURING_MODE mode,const DWRITE_GLYPH_RUN *run,const DWRITE_GLYPH_RUN_DESCRIPTION *desc,
+        IUnknown *effect)
+{
+    IDWriteFactory *f=NULL;
+    HRESULT hr=DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,&IID_IDWriteFactory,(IUnknown **)&f);
+    if (FAILED(hr)) return hr;
+    IDWriteGlyphRunAnalysis *analysis=NULL;
+    hr=IDWriteFactory_CreateGlyphRunAnalysis(f,run,1,NULL,DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+            mode,x,y,&analysis);
+    IDWriteFactory_Release(f);
+    if (FAILED(hr)) return hr;
+    RECT rect;
+    const DWRITE_TEXTURE_TYPE type=DWRITE_TEXTURE_CLEARTYPE_3x1;
+    hr=IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(analysis,type,&rect);
+    if (SUCCEEDED(hr) && rect.right>rect.left && rect.bottom>rect.top) {
+        UINT w=(UINT)rect.right-rect.left,h=(UINT)rect.bottom-rect.top;
+        if (w>2048 || h>2048 || w*h>65536-sizeof(struct packet)) hr=E_NOTIMPL;
+        else {
+            UINT count=w*h;
+            struct packet *p=allocate(sizeof(*p)+3*count);
+            if (!p) hr=E_OUTOFMEMORY;
+            else {
+                hr=IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis,type,&rect,p->mask,3*count);
+                if (SUCCEEDED(hr)) {
+                    p->x=rect.left; p->y=rect.top; p->w=w; p->h=h;
+                    for (UINT i=0;i<count;i++)
+                        p->mask[i]=(p->mask[3*i]+p->mask[3*i+1]+p->mask[3*i+2]+1)/3;
+                    hr=paint(owner(r),client,p,count);
+                }
+                dispose(p);
+            }
+        }
+    }
+    IDWriteGlyphRunAnalysis_Release(analysis);
+    return hr;
+}
+static HRESULT WINAPI underline(IDWriteTextRenderer *r,void *p,FLOAT x,FLOAT y,const DWRITE_UNDERLINE *u,IUnknown *e)
+{return E_NOTIMPL;}
+static HRESULT WINAPI strike(IDWriteTextRenderer *r,void *p,FLOAT x,FLOAT y,const DWRITE_STRIKETHROUGH *s,IUnknown *e)
+{return E_NOTIMPL;}
+static HRESULT WINAPI object(IDWriteTextRenderer *r,void *p,FLOAT x,FLOAT y,IDWriteInlineObject *o,BOOL s,BOOL rtl,IUnknown *e)
+{return E_NOTIMPL;}
+static const IDWriteTextRendererVtbl renderer_vt={
+    renderer_query,renderer_retain,renderer_release,snapping,matrix,dip,glyphs,underline,strike,object
+};
+static void WINAPI draw_layout(ID2D1RenderTarget *rt,D2D1_POINT_2F point,IDWriteTextLayout *layout,
+        ID2D1Brush *brush,D2D1_DRAW_TEXT_OPTIONS options)
+{
+    struct context *c=(struct context *)rt;
+    if (FAILED(c->error)) return;
+    if (options) {c->error=E_NOTIMPL;return;}
+    c->error=IDWriteTextLayout_Draw(layout,brush,&c->renderer,point.x,point.y);
+}
+static void WINAPI draw_run(ID2D1RenderTarget *rt,D2D1_POINT_2F p,const DWRITE_GLYPH_RUN *run,
+        ID2D1Brush *brush,DWRITE_MEASURING_MODE mode)
+{
+    struct context *c=(struct context *)rt;
+    if (SUCCEEDED(c->error)) c->error=glyphs(&c->renderer,brush,p.x,p.y,mode,run,NULL,NULL);
+}
+
+#include "wine-d2d-draw.inc"
+#include "d2d-context.inc"
+
+HRESULT WINAPI D2D1CreateDeviceContext(IDXGISurface *surface,const D2D1_CREATION_PROPERTIES *props,
+        ID2D1DeviceContext **out)
+{
+    if (!surface || !out) return E_INVALIDARG;
+    *out=NULL;
+    if (props) return E_NOTIMPL;
+    DXGI_SURFACE_DESC desc;
+    HRESULT hr=IDXGISurface_GetDesc(surface,&desc);
+    if (FAILED(hr)) return hr;
+    if (desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM || desc.SampleDesc.Count!=1) return D2DERR_UNSUPPORTED_PIXEL_FORMAT;
+    struct context *c=allocate(sizeof(*c));
+    if (!c) return E_OUTOFMEMORY;
+    c->iface.lpVtbl=&context_vt;
+    c->renderer.lpVtbl=&renderer_vt;
+    c->surface=surface;
+    c->refs=1;
+    c->identity._11=c->identity._22=1;
+    IDXGISurface_AddRef(surface);
+    *out=&c->iface;
+    return S_OK;
+}
