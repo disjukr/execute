@@ -282,12 +282,17 @@ EXPORT("create") unsigned create(unsigned parent_tid,unsigned machine,unsigned i
     return t ? 0 : STATUS_NO_MEMORY;
 }
 /* With no handles, WAIT_ALL is the initial suspended-thread gate. */
-static unsigned worker_wait(unsigned handle, unsigned count, unsigned ms)
+static unsigned worker_wait_ex(unsigned handle, unsigned count, unsigned ms, unsigned flags)
 {
     union select_op op = {.wait={.op=SELECT_WAIT_ALL,.handles={handle}}};
     abstime_t deadline = ms == INFINITE ? TIMEOUT_INFINITE : timeout_to_abstime(-(timeout_t)ms * 10000);
-    select_on(&op,offsetof(union select_op,wait.handles) + count*sizeof(obj_handle_t),1,0,deadline);
+    select_on(&op,offsetof(union select_op,wait.handles) + count*sizeof(obj_handle_t),1,flags,deadline);
     return get_error();
+}
+
+static unsigned worker_wait(unsigned handle, unsigned count, unsigned ms)
+{
+    return worker_wait_ex(handle,count,ms,0);
 }
 
 /* The broker copies each response before servicing another guest request. */
@@ -1301,6 +1306,7 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         break;
     }
     case RPC_OBJECT_WAIT: return worker_wait(handle,1,timeout);
+    case RPC_OBJECT_WAIT_ALERTABLE: return worker_wait_ex(handle,1,timeout,SELECT_ALERTABLE);
     default: return STATUS_INVALID_PARAMETER;
     }
     return get_error();

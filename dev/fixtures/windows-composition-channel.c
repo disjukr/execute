@@ -83,9 +83,9 @@ void start(void)
     UINT sequence=0;
     if (!event || !DuplicateHandle(GetCurrentProcess(),event,GetCurrentProcess(),&copy,0,FALSE,DUPLICATE_SAME_ACCESS) ||
         set_event(channel,event) || !CloseHandle(event) || !set_event(channel,event) ||
-        WaitForSingleObject(copy,0)!=WAIT_TIMEOUT) ExitProcess(14);
+        WaitForSingleObject(copy,0)!=WAIT_TIMEOUT || WaitForSingleObjectEx(copy,0,TRUE)!=WAIT_TIMEOUT) ExitProcess(14);
     if (commit(channel,&sequence,&retry,0,0) || sequence!=1 || retry ||
-        WaitForSingleObject(copy,0)!=WAIT_OBJECT_0) ExitProcess(15);
+        WaitForSingleObjectEx(copy,0,TRUE)!=WAIT_OBJECT_0) ExitProcess(15);
     if (set_event(channel,NULL) || commit(channel,&sequence,&retry,0,0) || sequence!=2 ||
         WaitForSingleObject(copy,0)!=WAIT_TIMEOUT || !CloseHandle(copy)) ExitProcess(16);
     if (sync(channel) || destroy(channel) || !sync(channel) || !destroy(channel) || data[0]!=42 || !UnmapViewOfFile(data)) ExitProcess(8);

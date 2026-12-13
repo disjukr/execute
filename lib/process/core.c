@@ -724,7 +724,6 @@ static uint32_t native_release_sync(uint64_t handle, unsigned count, uintptr_t p
 static uint32_t native_wait_single(uint64_t handle, uint8_t alertable, uintptr_t timeout)
 {
     if (handle>UINT32_MAX) return 0xc0000008;
-    if (alertable) return 0xc00000bb;
     unsigned milliseconds=UINT32_MAX;
     if (timeout) {
         int64_t ticks;
@@ -736,7 +735,7 @@ static uint32_t native_wait_single(uint64_t handle, uint8_t alertable, uintptr_t
         if (value>=UINT32_MAX) return 0xc00000bb;
         milliseconds=value;
     }
-    return process_call(RPC_OBJECT_WAIT,handle,milliseconds,0,0,0);
+    return process_call(alertable ? RPC_OBJECT_WAIT_ALERTABLE : RPC_OBJECT_WAIT,handle,milliseconds,0,0,0);
 }
 
 __attribute__((import_module("browser"),import_name("nativeWaitMultiple")))

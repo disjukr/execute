@@ -25,8 +25,9 @@ NTSTATUS WINAPI NtSuspendThread(HANDLE h, ULONG *previous)
 }
 NTSTATUS WINAPI NtWaitForSingleObject(HANDLE h, BOOLEAN alertable, const LARGE_INTEGER *timeout)
 {
-    if (alertable || (timeout && timeout->QuadPart > 0)) return STATUS_NOT_SUPPORTED;
-    return process_call(RPC_OBJECT_WAIT,HandleToULong(h),timeout ? -timeout->QuadPart / 10000 : INFINITE,NULL,NULL,NULL);
+    if (timeout && timeout->QuadPart > 0) return STATUS_NOT_SUPPORTED;
+    return process_call(alertable ? RPC_OBJECT_WAIT_ALERTABLE : RPC_OBJECT_WAIT,HandleToULong(h),
+                        timeout ? -timeout->QuadPart / 10000 : INFINITE,NULL,NULL,NULL);
 }
 NTSTATUS WINAPI NtClose(HANDLE h) { return process_call(RPC_OBJECT_CLOSE,HandleToULong(h),0,NULL,NULL,NULL); }
 static NTSTATUS query_basic(HANDLE h, PROCESSINFOCLASS cls, void *out, ULONG size, ULONG *returned)
