@@ -3,7 +3,7 @@
  * private memory and publish a batch only after validating every command. */
 enum { COMPOSITION_RESOURCE_LIMIT=4096 };
 struct composition_resource {
-    uint32_t type,handle;
+    uint32_t type,handle,share_key,hwnd,plane;
     struct guest_section *section;
     uint64_t input_sink,deleted_tag;
     uint32_t property_words,child_count;
@@ -113,7 +113,7 @@ static uint32_t composition_apply(const struct composition_resources *old,struct
             next->pages[index]=page;
         }
         struct composition_resource *r=composition_find(next,cmd[1]);
-        if (cmd[0]!=2 && !r->type) return 0xc0000008;
+        if (cmd[0]!=2 && cmd[0]!=3 && !r->type) return 0xc0000008;
         unsigned size;
         switch (cmd[0]) {
         case 2: /* CreateResource */
@@ -121,6 +121,19 @@ static uint32_t composition_apply(const struct composition_resources *old,struct
             r->type=cmd[2];
             size=16;
             break;
+        case 3: { /* OpenSharedResource. The caller can close the handle after this batch. */
+            if (bytes<24 || r->type || !cmd[4] || cmd[5]) return 0xc000000d;
+            if (cmd[3]) return 0xc0000008;
+            unsigned values[4]={0};
+            uint32_t status=process_request(RPC_COMPOSITION_OPEN_RESOURCE,cmd[2],0,NULL,NULL,values);
+            if (status) return status;
+            r->type=cmd[4];
+            r->share_key=values[0];
+            r->hwnd=values[1];
+            r->plane=values[2];
+            size=24;
+            break;
+        }
         case 4: /* ReleaseResource */
             *r=(struct composition_resource){0};
             size=8;

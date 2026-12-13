@@ -1358,6 +1358,8 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         if (share) {
             share->key=next_composition_key++;
             share->owner_pid=current->process->id;
+            share->hwnd=hwnd;
+            share->plane=arg ? arg-1 : 0;
             result[1]=alloc_handle_no_access_check(current->process,share,1,0);
             if (target && result[1]) *target=share->key;
             release_object(share);

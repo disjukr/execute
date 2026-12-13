@@ -46,7 +46,7 @@ static struct type_descr composition_type = {
 };
 struct shared_composition {
     struct object obj;
-    unsigned owner_pid, key;
+    unsigned owner_pid, key, hwnd, plane;
 };
 struct type_descr no_type;
 static unsigned next_composition_key=1;
@@ -949,6 +949,19 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
     case RPC_WARP_RESOURCE_LIVE:
         result[0]=warp_resource_live((struct guest_process *)p,handle);
         return STATUS_SUCCESS;
+    case RPC_COMPOSITION_OPEN_RESOURCE: {
+        struct shared_composition *share=(struct shared_composition *)
+            get_handle_obj(p,handle,1,&composition_ops);
+        if (!share) return get_error();
+        if (share->owner_pid!=p->id) set_error(STATUS_ACCESS_DENIED);
+        else {
+            result[0]=share->key;
+            result[1]=share->hwnd;
+            result[2]=share->plane;
+        }
+        release_object(share);
+        return get_error();
+    }
     case RPC_DCOMP_QUERY_SHARED: {
         struct object *obj=get_handle_obj(p,handle,0,NULL);
         if (!obj) return get_error();
