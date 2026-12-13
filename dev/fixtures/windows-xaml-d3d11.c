@@ -410,6 +410,24 @@ static void check_xaml_device(ID3D11Device *device)
         !stereo || !occlusion || stereo==occlusion || !CloseHandle(changed)) ExitProcess(131);
     IDXGIFactory2_UnregisterStereoStatus(factory,stereo);
     IDXGIFactory2_UnregisterOcclusionStatus(factory,occlusion);
+    IDXGIAdapter1 *adapter=NULL;
+    DXGI_ADAPTER_DESC1 desc;
+    if (FAILED(IDXGIFactory2_EnumAdapters1(factory,0,&adapter)) ||
+        FAILED(IDXGIAdapter1_GetDesc1(adapter,&desc))) ExitProcess(133);
+    HMODULE win32u=LoadLibraryW(L"win32u.dll");
+    typedef LONG (WINAPI *kmt_fn)(void *);
+    kmt_fn open=(kmt_fn)GetProcAddress(win32u,"NtGdiDdDDIOpenAdapterFromLuid");
+    kmt_fn query=(kmt_fn)GetProcAddress(win32u,"NtGdiDdDDIQueryAdapterInfo");
+    kmt_fn close_adapter=(kmt_fn)GetProcAddress(win32u,"NtGdiDdDDICloseAdapter");
+    struct {LUID luid;UINT handle;} args={desc.AdapterLuid};
+    if (!open || !query || !close_adapter || open(&args) || !args.handle) ExitProcess(134);
+    UINT value=0;
+    struct {UINT handle,type;void *data;UINT size,reserved;} info={args.handle,13,&value,sizeof(value)};
+    if (query(&info) || value!=3200) ExitProcess(135);
+    info.type=15;
+    if (query(&info) || value!=((desc.Flags&DXGI_ADAPTER_FLAG_SOFTWARE)?5:1) ||
+        close_adapter(&args.handle) || !query(&info)) ExitProcess(136);
+    IDXGIAdapter1_Release(adapter);
     IDXGIFactory2_Release(factory);
     HANDLE ready=CreateEventW(NULL,FALSE,FALSE,NULL);
     HRESULT signal=IDXGIDevice2_EnqueueSetEvent(dxgi,ready);

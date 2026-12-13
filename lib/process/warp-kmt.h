@@ -16,7 +16,7 @@ enum warp_kmt_operation {
 };
 enum warp_kmt_kind {
     WARP_ADAPTER=1, WARP_DEVICE, WARP_CONTEXT, WARP_PAGING_QUEUE, WARP_FENCE, WARP_ALLOCATION,
-    WARP_MONITORED_FENCE, WARP_RESOURCE, WARP_BACKING,
+    WARP_MONITORED_FENCE, WARP_RESOURCE, WARP_BACKING, BROWSER_KMT_ADAPTER,
 };
 enum {
     WARP_INVALID_PARAMETER=0xc000000d, WARP_INVALID_HANDLE=0xc0000008,
@@ -25,6 +25,13 @@ enum {
 };
 static uint64_t warp_kmt_pcs[WARP_KMT_OPERATIONS];
 static uint64_t warp_kmt_driver;
+/* The browser DXGI factory exposes one process-local adapter, LUID 1.
+ * Permit display capability queries without enabling the WARP command path. */
+static unsigned browser_adapter_kind;
+EXPORT("setBrowserAdapterKind") void set_browser_adapter_kind(unsigned kind)
+{
+    __atomic_store_n(&browser_adapter_kind,kind<=2?kind:0,__ATOMIC_RELEASE);
+}
 static uint32_t warp_kmt_next=0x40000000;
 static struct warp_kmt_handle {
     uint32_t id, parent;
@@ -116,9 +123,12 @@ static uint32_t query_warp_kmt_adapter(uint64_t address)
     struct { uint32_t handle,type; uint64_t data; uint32_t size,pad; } request;
     if (!guest_can_access(address,sizeof(request),READ)) return WARP_ACCESS_VIOLATION;
     guest_read(&request,address,sizeof(request));
-    if (!find_warp_kmt_handle(request.handle,WARP_ADAPTER)) return WARP_INVALID_HANDLE;
+    int browser=!!find_warp_kmt_handle(request.handle,BROWSER_KMT_ADAPTER);
+    if (!browser && !find_warp_kmt_handle(request.handle,WARP_ADAPTER)) return WARP_INVALID_HANDLE;
+    if (browser && request.type!=13 && request.type!=56 && request.type!=15 && request.type!=57)
+        return WARP_NOT_SUPPORTED;
     uint32_t caps[]={2,0x3200,1};
-    const uint32_t adapter_type=5; /* RenderSupported | SoftwareDevice */
+    const uint32_t adapter_type=browser && __atomic_load_n(&browser_adapter_kind,__ATOMIC_ACQUIRE)==1 ? 1 : 5; /* RenderSupported | SoftwareDevice */
     const uint32_t element_count=1;
     const uint64_t driver_version=warp_kmt_profile();
     const uint64_t guest_memory=__builtin_wasm_memory_size(0)*UINT64_C(65536)-PAGE;
@@ -426,6 +436,7 @@ static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
              op==WARP_DESTROY_PAGING_QUEUE ? WARP_PAGING_QUEUE :
              op==WARP_DESTROY_MONITORED_FENCE ? WARP_MONITORED_FENCE : WARP_CONTEXT;
         struct warp_kmt_handle *object=find_warp_kmt_handle(input[0],kind);
+        if (!object && op==WARP_CLOSE) object=find_warp_kmt_handle(input[0],BROWSER_KMT_ADAPTER);
         if (!object) return WARP_INVALID_HANDLE;
         close_warp_kmt_handle(object);
         return 0;
@@ -434,11 +445,13 @@ static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
         if (!guest_can_access(address,offsetof(struct execute_warp_open_adapter,handle),READ))
             return WARP_ACCESS_VIOLATION;
         guest_read(input,address,offsetof(struct execute_warp_open_adapter,handle));
-        if (!warp_kmt_profile() || input[0]!=EXECUTE_WARP_LUID || input[1])
-            return WARP_INVALID_PARAMETER;
+        if (input[1]) return WARP_INVALID_PARAMETER;
+        if (input[0]==1 && __atomic_load_n(&browser_adapter_kind,__ATOMIC_ACQUIRE))
+            kind=BROWSER_KMT_ADAPTER;
+        else if (warp_kmt_profile() && input[0]==EXECUTE_WARP_LUID) kind=WARP_ADAPTER;
+        else return WARP_INVALID_PARAMETER;
         output_offset=offsetof(struct execute_warp_open_adapter,handle);
         parent=0;
-        kind=WARP_ADAPTER;
         break;
     case WARP_CREATE_DEVICE: {
         struct {
