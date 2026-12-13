@@ -132,13 +132,14 @@ static uint32_t composition_apply(const struct composition_resources *old,struct
             size=16;
             break;
         case 3: { /* OpenSharedResource. The caller can close the handle after this batch. */
-            if (bytes<24 || r->type || !cmd[4] || cmd[5]) return 0xc000000d;
+            if (bytes<24 || r->type || !cmd[4] || cmd[5]>1) return 0xc000000d;
             if (cmd[3]) return 0xc0000008;
             unsigned values[4]={0};
             uint32_t status=process_request(RPC_COMPOSITION_OPEN_RESOURCE,cmd[2],0,NULL,NULL,values);
             if (status) return status;
             if (values[3] && values[3]!=cmd[4]) return 0xc0000024;
             r->type=cmd[4];
+            r->shareable=cmd[5];
             r->share_key=values[0];
             r->hwnd=values[1];
             r->plane=values[2];

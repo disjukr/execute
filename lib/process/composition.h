@@ -4,7 +4,8 @@ enum composition_operation { COMPOSITION_FRAME_STATISTICS, COMPOSITION_CREATE_CH
     COMPOSITION_BATCH_ID, COMPOSITION_RELEASE_ALL, COMPOSITION_WAIT,
     COMPOSITION_CREATE_SURFACE, COMPOSITION_BIND_SURFACE, COMPOSITION_BIND_SECTION,
     COMPOSITION_SET_EVENT, COMPOSITION_SYNCHRONIZE, COMPOSITION_CREATE_TOKEN,
-    COMPOSITION_UNBIND_SURFACE, COMPOSITION_TELEMETRY_APP_ID, COMPOSITION_OPERATION_COUNT };
+    COMPOSITION_UNBIND_SURFACE, COMPOSITION_TELEMETRY_APP_ID,
+    COMPOSITION_BATCH_FRAME, COMPOSITION_FRAME_ID, COMPOSITION_CREATE_SHARED, COMPOSITION_OPERATION_COUNT };
 static uint64_t composition_pc[COMPOSITION_OPERATION_COUNT];
 EXPORT("bindCompositionPC") void bind_composition_pc(unsigned op,uint64_t pc)
 {
@@ -31,11 +32,14 @@ static uint32_t composition_statistics(uint64_t out)
 }
 
 /* Each channel owns one page-aligned guest command buffer. */
+enum { COMPOSITION_FRAME_HISTORY=64 };
+static uint64_t composition_frame;
 static struct composition_channel {
     uint32_t id,size;
     uint64_t address,connection;
     uint32_t endpoint,commits,has_event;
     struct composition_resources *resources;
+    uint64_t frames[COMPOSITION_FRAME_HISTORY];
 } composition_channels[COMPOSITION_CHANNEL_LIMIT];
 static uint32_t composition_serial=0x5c000000;
 
@@ -80,6 +84,24 @@ unsigned composition_commit(uint64_t records,unsigned count,const struct scene_r
 static uint32_t composition_dispatch(unsigned op,uint64_t first,uint64_t second,uint64_t third)
 {
     if (op==COMPOSITION_FRAME_STATISTICS) return composition_statistics(first);
+    if (op==COMPOSITION_FRAME_ID) {
+        /* The virtual desktop confirms and completes each submission synchronously. */
+        if ((uint32_t)first>2) return 0xc000000d;
+        if (!guest_can_access(second,8,WRITE)) return 0xc0000005;
+        guest_write(second,&composition_frame,8);
+        return 0;
+    }
+    if (op==COMPOSITION_CREATE_SHARED) {
+        if (!(uint32_t)first) return 0xc000000d;
+        if (!guest_can_access(second,8,WRITE)) return 0xc0000005;
+        unsigned values[4]={0};
+        uint32_t status=process_request(RPC_COMPOSITION_EXPORT_RESOURCE,0,(uint32_t)first,NULL,NULL,values);
+        if (!status) {
+            uint64_t handle=values[0];
+            guest_write(second,&handle,sizeof(handle));
+        }
+        return status;
+    }
     if (op==COMPOSITION_CREATE_SURFACE) {
         /* Unnamed surface with default security, as used by DCompositionCreateSurfaceHandle. */
         if (first) return 0xc00000bb;
@@ -207,9 +229,17 @@ static uint32_t composition_dispatch(unsigned op,uint64_t first,uint64_t second,
         uint8_t rejected=0;
         if (!guest_can_access(second,4,WRITE) || !guest_can_access(third,1,WRITE)) return 0xc0000005;
         channel->commits=sequence;
+        channel->frames[sequence%COMPOSITION_FRAME_HISTORY]=++composition_frame;
         guest_write(second,&sequence,4);
         guest_write(third,&rejected,1);
         if (channel->has_event) return process_request(RPC_COMPOSITION_SIGNAL_EVENT,0,slot,NULL,NULL,values);
+        return 0;
+    }
+    case COMPOSITION_BATCH_FRAME: {
+        uint32_t batch=second;
+        if (channel->commits-batch>=COMPOSITION_FRAME_HISTORY) return 0xc000000d;
+        if (!guest_can_access(third,8,WRITE)) return 0xc0000005;
+        guest_write(third,&channel->frames[batch%COMPOSITION_FRAME_HISTORY],8);
         return 0;
     }
     case COMPOSITION_BATCH_ID:

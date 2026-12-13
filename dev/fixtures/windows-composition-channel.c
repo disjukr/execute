@@ -11,6 +11,10 @@ void start(void)
     LONG (WINAPI *commit)(UINT,UINT *,BYTE *,UINT,UINT)=(void *)GetProcAddress(u,"NtDCompositionCommitChannel");
     LONG (WINAPI *sync)(UINT)=(void *)GetProcAddress(u,"NtDCompositionSynchronize");
     LONG (WINAPI *app_id)(UINT,UINT64,const WCHAR *)=(void *)GetProcAddress(u,"NtDCompositionTelemetrySetApplicationId");
+    LONG (WINAPI *create_shared)(UINT,HANDLE *)=(void *)GetProcAddress(u,"NtDCompositionCreateSharedResourceHandle");
+    LONG (WINAPI *frame)(UINT,UINT64 *)=(void *)GetProcAddress(u,"NtDCompositionGetFrameId");
+    LONG (WINAPI *batch_frame)(UINT,UINT,UINT64 *)=(void *)GetProcAddress(u,"NtDCompositionGetFrameIdFromBatchId");
+    if (!create_shared || !frame || !batch_frame) ExitProcess(25);
     if (!app_id || !sync || !commit || !set_event || !create || !destroy || !batch || !section) ExitProcess(1);
     UINT channel=0,size=4096,*buffer=NULL,count=99;
     BYTE retry=1;
@@ -82,6 +86,12 @@ void start(void)
     if (!batch(peer,24,&count,&retry)) ExitProcess(22);
     commands2[4]=0x68;
     if (batch(peer,24,&count,&retry) || !CloseHandle(shared) || destroy(peer)) ExitProcess(23);
+    if (create_shared(0xb4,&shared) || !shared) ExitProcess(26);
+    buffer[0]=3; buffer[1]=8; buffer[2]=(UINT)(UINT_PTR)shared;
+    buffer[3]=0; buffer[4]=0xb4; buffer[5]=2;
+    if (!batch(channel,24,&count,&retry)) ExitProcess(27);
+    buffer[5]=1;
+    if (batch(channel,24,&count,&retry) || !CloseHandle(shared)) ExitProcess(28);
     HANDLE event=CreateEventW(NULL,FALSE,FALSE,NULL),copy=NULL;
     UINT sequence=0;
     if (!event || !DuplicateHandle(GetCurrentProcess(),event,GetCurrentProcess(),&copy,0,FALSE,DUPLICATE_SAME_ACCESS) ||
@@ -91,6 +101,9 @@ void start(void)
         WaitForSingleObjectEx(copy,0,TRUE)!=WAIT_OBJECT_0) ExitProcess(15);
     if (set_event(channel,NULL) || commit(channel,&sequence,&retry,0,0) || sequence!=2 ||
         WaitForSingleObject(copy,0)!=WAIT_TIMEOUT || !CloseHandle(copy)) ExitProcess(16);
+    UINT64 first=0,last=0,current=0;
+    if (batch_frame(channel,1,&first) || batch_frame(channel,2,&last) || !first || last<=first ||
+        frame(2,&current) || current!=last || !frame(3,&current) || !batch_frame(channel,3,&current)) ExitProcess(29);
     if (sync(channel) || destroy(channel) || !sync(channel) || !destroy(channel) || data[0]!=42 || !UnmapViewOfFile(data)) ExitProcess(8);
     ExitProcess(42);
 }
