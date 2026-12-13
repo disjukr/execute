@@ -12,6 +12,7 @@ static ULONG WINAPI field##_add(IUnknown *iface) { return IDXGIDevice_AddRef(&OW
 static ULONG WINAPI field##_release(IUnknown *iface) { return IDXGIDevice_Release(&OWNER(field)->iface); }
 DEVICE_IDENTITY(xaml)
 DEVICE_IDENTITY(threading)
+DEVICE_IDENTITY(partner)
 #undef DEVICE_IDENTITY
 static HRESULT WINAPI xaml_set(IUnknown *iface,INT value)
 {
@@ -43,6 +44,7 @@ static const struct {
     BOOL (WINAPI *set)(IUnknown *,BOOL);
     BOOL (WINAPI *get)(IUnknown *);
 } threading_table={{threading_query,threading_add,threading_release},threading_enter,threading_leave,threading_set,threading_get};
+#include "device-partner.inc"
 #undef OWNER
 
 static HRESULT WINAPI latency_set(IDXGIDevice *iface,UINT n)
@@ -63,3 +65,5 @@ static HRESULT WINAPI reclaim_resources(IDXGIDevice *iface,UINT n,IDXGIResource 
 { return DXGI_ERROR_UNSUPPORTED; }
 static HRESULT WINAPI enqueue_event(IDXGIDevice *iface,HANDLE event)
 { return DXGI_ERROR_UNSUPPORTED; }
+
+static void WINAPI trim_device(IDXGIDevice *i) { /* No pool of unbound textures. */ }

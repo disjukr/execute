@@ -12,7 +12,7 @@
 #include <dxgi1_6.h>
 #include <dxcore.h>
 #ifdef EXECUTE_D3D11_COM_FIXTURE
-#include <d3d11.h>
+#include <d3d11_1.h>
 #endif
 #include <initguid.h>
 #include <stdint.h>
@@ -596,10 +596,18 @@ static HRESULT dxgi_factory_create(REFIID iid,void **out,BOOL extended)
 #endif
 
 #if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_RTV_FIXTURE)
+#include "atlas-paint.inc"
 static HRESULT submit_paint(IDXGISurface *iface,const void *bytes,UINT size,UINT command)
 {
     if (!iface || iface->lpVtbl!=&surface_vtbl || !bytes || size<16 || size>65536) return E_INVALIDARG;
     struct browser_surface *surface=surface_impl(iface);
+    if (surface->atlas) {
+        if (InterlockedCompareExchange(&surface->busy,2,0)) return DXGI_ERROR_INVALID_CALL;
+        HRESULT hr=atlas_paint(surface,bytes,size,command);
+        if (SUCCEEDED(hr)) surface->uploaded=TRUE;
+        InterlockedExchange(&surface->busy,0);
+        return hr;
+    }
     if (!(surface->texture_desc.BindFlags&D3D11_BIND_RENDER_TARGET) ||
             surface->desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM) return DXGI_ERROR_UNSUPPORTED;
     if (InterlockedCompareExchange(&surface->busy,2,0)) return DXGI_ERROR_INVALID_CALL;

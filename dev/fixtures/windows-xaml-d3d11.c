@@ -231,6 +231,29 @@ static void check_xaml_device(ID3D11Device *device)
         HRESULT (WINAPI *set)(IUnknown *,INT);
         HRESULT (WINAPI *get)(IUnknown *,INT *);
     };
+    static const IID device1_id={0xa04bfb29,0x08ef,0x43d6,{0xa4,0x9c,0xa9,0xbd,0xbd,0xcb,0xe6,0x86}};
+    ID3D11Device1 *device1=NULL;
+    ID3D11DeviceContext1 *context1=NULL;
+    ID3DDeviceContextState *state=NULL;
+    const D3D_FEATURE_LEVEL levels[]={D3D_FEATURE_LEVEL_11_0,D3D_FEATURE_LEVEL_10_0};
+    D3D_FEATURE_LEVEL actual=0;
+    D3D11_FEATURE_DATA_D3D11_OPTIONS options;
+    if (FAILED(ID3D11Device_QueryInterface(device,&device1_id,(void **)&device1)) ||
+        FAILED(ID3D11Device1_CreateDeviceContextState(device1,0,levels,2,D3D11_SDK_VERSION,&device1_id,&actual,&state)) ||
+        actual!=D3D_FEATURE_LEVEL_10_0 ||
+        FAILED(ID3D11Device1_CheckFeatureSupport(device1,D3D11_FEATURE_D3D11_OPTIONS,&options,sizeof(options)))) ExitProcess(97);
+    ID3D11Device1_GetImmediateContext1(device1,&context1);
+    if (!context1 || !state) ExitProcess(98);
+    ID3DDeviceContextState *original=NULL,*restored=NULL;
+    ID3D11DeviceContext1_SwapDeviceContextState(context1,state,&original);
+    if (!original) ExitProcess(99);
+    ID3D11DeviceContext1_SwapDeviceContextState(context1,original,&restored);
+    if (restored!=state) ExitProcess(100);
+    ID3DDeviceContextState_Release(restored);
+    ID3DDeviceContextState_Release(original);
+    ID3D11DeviceContext1_Release(context1);
+    ID3DDeviceContextState_Release(state);
+    ID3D11Device1_Release(device1);
     IUnknown *hint=NULL;
     IDXGIDevice2 *dxgi=NULL;
     ID3D11Multithread *thread=NULL;

@@ -43,6 +43,7 @@ struct fixture_context {
     struct browser_device *device;
     struct wined3d_private_store private_store;
     LONG refcount;
+    ID3DDeviceContextState *active_state;
 #ifdef EXECUTE_D3D11_BINDING_FIXTURE
     struct fixture_shader_child *bound_shaders[3];
 #endif
@@ -68,7 +69,8 @@ struct browser_device {
 #ifdef EXECUTE_D3D11_COM_FIXTURE
     ID3D11Device d3d_iface;
 #if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_COM_FIXTURE)
-    IUnknown xaml,threading;
+    IUnknown xaml,threading,partner;
+    LONG guards;
     LONG priority,protected,latency;
 #endif
     UINT creation_flags;
@@ -91,6 +93,12 @@ struct browser_surface {
     IDXGISurface iface;
 #ifdef EXECUTE_D3D11_COM_FIXTURE
     ID3D11Texture2D texture_iface;
+#ifdef EXECUTE_DXGI_RUNTIME
+    RECT guard;
+    BOOL guarded;
+    UINT atlas_handle;
+    BYTE *atlas;
+#endif
     D3D11_TEXTURE2D_DESC texture_desc;
 #endif
     LONG refs;
@@ -169,9 +177,11 @@ static HRESULT WINAPI device_query(IDXGIDevice *iface,REFIID iid,void **out)
     struct browser_device *device=device_impl(iface);
     if (device->d3d_iface.lpVtbl)
     {
-        if (IsEqualGUID(iid,&xaml_device_id)) *out=&device->xaml;
+        if (IsEqualGUID(iid,&partner_id)) *out=&device->partner;
+        else if (IsEqualGUID(iid,&IID_ID3D11Device1)) *out=&device->d3d_iface;
+        else if (IsEqualGUID(iid,&xaml_device_id)) *out=&device->xaml;
         else if (IsEqualGUID(iid,&multithread_id)) *out=&device->threading;
-        else if (IsEqualGUID(iid,&IID_IDXGIDevice1) || IsEqualGUID(iid,&IID_IDXGIDevice2)) *out=iface;
+        else if (IsEqualGUID(iid,&IID_IDXGIDevice1) || IsEqualGUID(iid,&IID_IDXGIDevice2) || IsEqualGUID(iid,&IID_IDXGIDevice3)) *out=iface;
         if (*out) { IDXGIDevice_AddRef(iface); return S_OK; }
     }
 #endif
@@ -219,6 +229,14 @@ static BOOL surface_can_retire_locked(struct browser_surface *surface)
 }
 static void surface_destroy(struct browser_surface *surface)
 {
+#if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_COM_FIXTURE)
+    if (surface->atlas) {
+        struct gfx_request req={.command=2,.resource=surface->atlas_handle,.address=(UINT_PTR)surface->atlas};
+        GuiRequest(NULL,0xffff0101,5,&req);
+        CloseHandle((HANDLE)(UINT_PTR)surface->atlas_handle);
+        heap_free(surface->atlas);
+    }
+#endif
     gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=surface->resource});
     wined3d_private_store_cleanup(&surface->private_store);
     heap_free(surface->staging);
@@ -394,14 +412,15 @@ static const struct {
     __typeof__(&offer_resources) offer;
     __typeof__(&reclaim_resources) reclaim;
     __typeof__(&enqueue_event) enqueue;
-} device2_vtbl={{
+    void (WINAPI *trim)(IDXGIDevice *);
+} device3_vtbl={{
 #else
 static const IDXGIDeviceVtbl device_vtbl={
 #endif
     device_query,device_addref,device_release,device_set,device_set_interface,device_get,device_parent,
     device_adapter,device_surface,device_residency,device_set_priority,device_get_priority,
 #if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_COM_FIXTURE)
-},latency_set,latency_get,offer_resources,reclaim_resources,enqueue_event
+},latency_set,latency_get,offer_resources,reclaim_resources,enqueue_event,trim_device
 #endif
 };
 
@@ -422,7 +441,8 @@ static HRESULT create_browser_device(IDXGIAdapter1 *adapter,IDXGIDevice **out,BO
     memset(device,0,sizeof(*device));
 #endif
 #if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_COM_FIXTURE)
-    device->iface.lpVtbl=&device2_vtbl.base;
+    device->iface.lpVtbl=&device3_vtbl.base;
+    device->partner.lpVtbl=&partner_table.base;
     device->xaml.lpVtbl=&xaml_table.base;
     device->threading.lpVtbl=&threading_table.base;
     device->latency=3;

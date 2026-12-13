@@ -1,0 +1,62 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later */
+struct shader_view {
+    ID3D11ShaderResourceView iface;
+    LONG refs;
+    struct wined3d_private_store private_store;
+    ID3D11Resource *resource;
+    D3D11_SHADER_RESOURCE_VIEW_DESC desc;
+};
+static struct shader_view *srv_impl(ID3D11ShaderResourceView *i) {return (struct shader_view *)i;}
+static ULONG WINAPI srv_add(ID3D11ShaderResourceView *i) {return InterlockedIncrement(&srv_impl(i)->refs);}
+static HRESULT WINAPI srv_query(ID3D11ShaderResourceView *i,REFIID iid,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!IsEqualGUID(iid,&IID_IUnknown) && !IsEqualGUID(iid,&IID_ID3D11ShaderResourceView) &&
+        !IsEqualGUID(iid,&IID_ID3D11View) && !IsEqualGUID(iid,&IID_ID3D11DeviceChild)) return E_NOINTERFACE;
+    *out=i;
+    srv_add(i);
+    return S_OK;
+}
+static ULONG WINAPI srv_release(ID3D11ShaderResourceView *i)
+{
+    struct shader_view *v=srv_impl(i);
+    ULONG n=InterlockedDecrement(&v->refs);
+    if (!n) {
+        wined3d_private_store_cleanup(&v->private_store);
+        ID3D11Resource_Release(v->resource);
+        heap_free(v);
+    }
+    return n;
+}
+static void WINAPI srv_resource(ID3D11ShaderResourceView *i,ID3D11Resource **out)
+{ *out=srv_impl(i)->resource; ID3D11Resource_AddRef(*out); }
+static void WINAPI srv_device(ID3D11ShaderResourceView *i,ID3D11Device **out)
+{ ID3D11Resource_GetDevice(srv_impl(i)->resource,out); }
+static void WINAPI srv_desc(ID3D11ShaderResourceView *i,D3D11_SHADER_RESOURCE_VIEW_DESC *out)
+{ *out=srv_impl(i)->desc; }
+D3D_PRIVATE_METHODS(srv,ID3D11ShaderResourceView)
+static const ID3D11ShaderResourceViewVtbl srv_vtbl={
+    srv_query,srv_add,srv_release,srv_device,srv_GetPrivateData,srv_SetPrivateData,srv_SetPrivateDataInterface,srv_resource,srv_desc
+};
+static HRESULT WINAPI d3d_device_CreateShaderResourceView(ID3D11Device *i,ID3D11Resource *resource,
+        const D3D11_SHADER_RESOURCE_VIEW_DESC *desc,ID3D11ShaderResourceView **out)
+{
+    if (out) *out=NULL;
+    if (!resource || resource->lpVtbl!=(const ID3D11ResourceVtbl *)&d3d_texture_vtbl) return E_INVALIDARG;
+    struct browser_surface *s=d3d_texture_impl((ID3D11Texture2D *)resource);
+    if (s->device!=d3d_device_impl(i) || !(s->texture_desc.BindFlags&D3D11_BIND_SHADER_RESOURCE)) return E_INVALIDARG;
+    if (desc && (desc->Format!=s->desc.Format || desc->ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D ||
+        desc->Texture2D.MostDetailedMip || (desc->Texture2D.MipLevels!=1 && desc->Texture2D.MipLevels!=UINT_MAX))) return E_INVALIDARG;
+    if (!out) return S_FALSE;
+    struct shader_view *v=heap_alloc(sizeof(*v));
+    if (!v) return E_OUTOFMEMORY;
+    v->iface.lpVtbl=&srv_vtbl;
+    v->refs=1;
+    v->resource=resource;
+    v->desc=(D3D11_SHADER_RESOURCE_VIEW_DESC){.Format=s->desc.Format,.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D,.Texture2D={0,1}};
+    wined3d_private_store_init(&v->private_store);
+    ID3D11Resource_AddRef(resource);
+    *out=&v->iface;
+    return S_OK;
+}

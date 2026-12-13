@@ -73,6 +73,15 @@ static int scene_texture_view(struct composition_resources *state,struct composi
     struct composition_resource *surface=scene_ref(state,image,0);
     const uint32_t *rect=scene_property(image,15,1,16);
     if (!surface || !surface->binding || !rect) return 0;
+    if (surface->backing&0x80000000u) {
+        struct browser_atlas *a=browser_atlas_for(surface->backing);
+        if (!a || a->binding!=surface->binding || rect[0]>=rect[2] || rect[1]>=rect[3] ||
+            rect[2]>a->width || rect[3]>a->height) return 0;
+        unsigned pixel=a->format==65?1:4;
+        *view=(struct scene_texture){a->address+(rect[1]*a->width+rect[0])*pixel,
+            a->width*pixel,a->format,rect[2]-rect[0],rect[3]-rect[1]};
+        return 1;
+    }
     struct warp_kmt_handle *b=find_warp_kmt_handle(surface->backing,WARP_BACKING);
     if (!b || b->presented_binding!=surface->binding) return 0;
     uint32_t desc[7];

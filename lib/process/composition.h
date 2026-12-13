@@ -71,6 +71,7 @@ static struct composition_channel *composition_channel_for(uint32_t id)
     return NULL;
 }
 
+#include "composition-atlas.h"
 #include "composition-batch.h"
 #include "composition-scene.h"
 __attribute__((import_module("browser"), import_name("compositionCommit")))
@@ -103,7 +104,7 @@ static uint32_t composition_dispatch(unsigned op,uint64_t first,uint64_t second,
         uint64_t id=stack_argument(40),out=stack_argument(48),luid;
         if (!guest_can_access(id,8,WRITE) || !guest_can_access(out,8,WRITE)) return 0xc0000005;
         guest_read(&luid,regs.gpr[9],8);
-        if (luid!=EXECUTE_WARP_LUID) return 0xc00000bb;
+        if (luid!=EXECUTE_WARP_LUID && !(luid==1 && next_browser_atlas)) return 0xc00000bb;
         for (uint32_t i=0;i<count;i++) {
             uint64_t surface;
             guest_read(&surface,first+(uint64_t)i*24,8);

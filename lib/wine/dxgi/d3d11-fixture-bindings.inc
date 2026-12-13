@@ -113,7 +113,7 @@ static void clear_bound_shaders(struct fixture_context *context)
  * through asynchronous browser validation. No D3D Draw is called. */
 HRESULT WINAPI ExecuteDxgiValidateBoundShadersFixture(ID3D11DeviceContext *iface)
 {
-    if (!iface || iface->lpVtbl!=&d3d_context_vtbl) return E_INVALIDARG;
+    if (!iface || iface->lpVtbl!=context_table()) return E_INVALIDARG;
     struct fixture_context *context=d3d_context_impl(iface);
     struct fixture_shader_child *children[BIND_COUNT];
     UINT tokens[BIND_COUNT];

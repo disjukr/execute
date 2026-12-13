@@ -17,8 +17,7 @@ static struct browser_surface *d3d_texture_impl(ID3D11Texture2D *iface)
 {
     return CONTAINING_RECORD(iface,struct browser_surface,texture_iface);
 }
-static const ID3D11DeviceVtbl d3d_device_vtbl;
-static const ID3D11DeviceContextVtbl d3d_context_vtbl;
+static const ID3D11DeviceContextVtbl *context_table(void);
 static const ID3D11Texture2DVtbl d3d_texture_vtbl;
 static __attribute__((noreturn)) void d3d_fixture_unsupported(void)
 {
@@ -32,7 +31,7 @@ static HRESULT WINAPI d3d_context_QueryInterface(ID3D11DeviceContext *iface,REFI
     if (!out) return E_POINTER;
     *out=NULL;
     if (!IsEqualGUID(iid,&IID_IUnknown) && !IsEqualGUID(iid,&IID_ID3D11DeviceChild) &&
-        !IsEqualGUID(iid,&IID_ID3D11DeviceContext)) return E_NOINTERFACE;
+        !IsEqualGUID(iid,&IID_ID3D11DeviceContext) && !IsEqualGUID(iid,&IID_ID3D11DeviceContext1)) return E_NOINTERFACE;
     *out=iface;
     ID3D11DeviceContext_AddRef(iface);
     return S_OK;
@@ -41,7 +40,12 @@ static ULONG WINAPI d3d_context_Release(ID3D11DeviceContext *iface)
 {
     struct fixture_context *context=d3d_context_impl(iface);
     const ULONG refs=InterlockedDecrement(&context->refcount);
-    if (!refs) ID3D11Device_Release(&context->device->d3d_iface);
+    if (!refs) {
+        ID3DDeviceContextState *state=context->active_state;
+        context->active_state=NULL;
+        if (state) ID3DDeviceContextState_Release(state);
+        ID3D11Device_Release(&context->device->d3d_iface);
+    }
     return refs;
 }
 static void WINAPI d3d_context_GetDevice(ID3D11DeviceContext *iface, ID3D11Device **out)
@@ -111,6 +115,8 @@ static HRESULT WINAPI prefix##_GetPrivateData(iface_type *iface,REFGUID guid,UIN
 D3D_PRIVATE_METHODS(d3d_device,ID3D11Device)
 D3D_PRIVATE_METHODS(d3d_context,ID3D11DeviceContext)
 D3D_PRIVATE_METHODS(d3d_texture,ID3D11Texture2D)
+#include "device-state.inc"
+#include "shader-view.inc"
 #undef D3D_PRIVATE_METHODS
 
 static HRESULT WINAPI d3d_device_CreateTexture2D(ID3D11Device *iface,const D3D11_TEXTURE2D_DESC *desc,
@@ -355,12 +361,13 @@ static void WINAPI d3d_context_ClearState(ID3D11DeviceContext *iface)
 #endif
 #include "d3d11-fixture-vtables.inc"
 
+static const ID3D11DeviceContextVtbl *context_table(void) {return &d3d_context_extended.base;}
 static void d3d_fixture_initialize(struct browser_device *device)
 {
-    device->immediate.iface.lpVtbl=&d3d_context_vtbl;
+    device->immediate.iface.lpVtbl=context_table();
     device->immediate.device=device;
     wined3d_private_store_init(&device->immediate.private_store);
-    device->d3d_iface.lpVtbl=&d3d_device_vtbl;
+    device->d3d_iface.lpVtbl=&d3d_device_extended.base;
 }
 
 HRESULT WINAPI ExecuteDxgiCreateD3D11FixtureDevice(IDXGIAdapter1 *adapter,ID3D11Device **out)
