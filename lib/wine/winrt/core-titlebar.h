@@ -2,17 +2,42 @@
  * popup CoreWindow. There are no system caption buttons over the client. */
 static const IID titlebar_iid={0x006d35e3,0xe1f1,0x431b,{0x95,0x08,0x29,0xb9,0x69,0x26,0xac,0x53}};
 static const IID titlebar_internal_iid={0x6e470d39,0xe79f,0x453c,{0x92,0xef,0x63,0x10,0xed,0xef,0xd4,0x40}};
-static IInspectable core_titlebar,internal_titlebar;
+struct view_titlebar_object {
+    IInspectable public_iface,internal_iface;
+    struct weak_reference_source weak;
+};
+static struct view_titlebar_object *current_titlebar;
+static IInspectableVtbl const *titlebar_internal_vtable(void);
+static struct view_titlebar_object *titlebar_object(IInspectable *iface)
+{
+    if (iface->lpVtbl==titlebar_internal_vtable())
+        return CONTAINING_RECORD(iface,struct view_titlebar_object,internal_iface);
+    return CONTAINING_RECORD(iface,struct view_titlebar_object,public_iface);
+}
+static ULONG WINAPI titlebar_add(IInspectable *self)
+{
+    return weak_reference_strong_add_ref(&titlebar_object(self)->weak);
+}
+static ULONG WINAPI titlebar_release(IInspectable *self)
+{
+    struct view_titlebar_object *obj=titlebar_object(self);
+    ULONG refs=weak_reference_strong_release(&obj->weak);
+    if (!refs) free(obj);
+    return refs;
+}
 static double titlebar_metrics[3];
 static BYTE titlebar_extended;
 static HRESULT WINAPI titlebar_query(IInspectable *self,REFIID iid,void **out)
 {
     if (!out || !iid) return E_POINTER;
     *out=NULL;
-    if (!agile_same_guid(iid,&titlebar_internal_iid) && !agile_same_guid(iid,&agile_unknown) && !agile_same_guid(iid,&settings_inspectable_iid) &&
-        !agile_same_guid(iid,&titlebar_iid)) return E_NOINTERFACE;
-    *out=agile_same_guid(iid,&titlebar_internal_iid) ? &internal_titlebar : &core_titlebar;
-    view_add(self);
+    struct view_titlebar_object *obj=titlebar_object(self);
+    if (agile_same_guid(iid,&ui_settings_weak_source)) *out=&obj->weak.IWeakReferenceSource_iface;
+    else if (agile_same_guid(iid,&titlebar_internal_iid)) *out=&obj->internal_iface;
+    else if (agile_same_guid(iid,&agile_unknown) || agile_same_guid(iid,&settings_inspectable_iid) ||
+             agile_same_guid(iid,&titlebar_iid)) *out=&obj->public_iface;
+    else return E_NOINTERFACE;
+    titlebar_add(self);
     return S_OK;
 }
 static HRESULT WINAPI titlebar_ids(IInspectable *self,ULONG *count,IID **ids)
@@ -28,13 +53,6 @@ static HRESULT WINAPI titlebar_name(IInspectable *self,HSTRING *name)
 {
     static const WCHAR value[]=L"Windows.ApplicationModel.Core.CoreApplicationViewTitleBar";
     return WindowsCreateString(value,ARRAYSIZE(value)-1,name);
-}
-static HRESULT WINAPI view_titlebar(IInspectable *self,IInspectable **out)
-{
-    if (!out) return E_POINTER;
-    *out=&core_titlebar;
-    view_add(*out);
-    return S_OK;
 }
 static HRESULT WINAPI titlebar_get(IInspectable *self,BYTE *out)
 {
@@ -140,7 +158,7 @@ static HRESULT WINAPI titlebar_visibility_changed(IInspectable *self,BOOL visibl
 {
     if (titlebar_visible!=!!visible) {
         titlebar_visible=!!visible;
-        typed_event_handlers_notify(&title_visible,&core_titlebar,NULL);
+        if (current_titlebar) typed_event_handlers_notify(&title_visible,&current_titlebar->public_iface,NULL);
     }
     return S_OK;
 }
@@ -156,7 +174,7 @@ static HRESULT WINAPI titlebar_layout_changed(IInspectable *self,double left,dou
         titlebar_metrics[0]=left;
         titlebar_metrics[1]=right;
         titlebar_metrics[2]=height;
-        typed_event_handlers_notify(&title_layout,&core_titlebar,NULL);
+        if (current_titlebar) typed_event_handlers_notify(&title_layout,&current_titlebar->public_iface,NULL);
     }
     return S_OK;
 }
@@ -175,11 +193,11 @@ static const struct {
     HRESULT (WINAPI *get_overlay)(IInspectable *,INT32 *);
     HRESULT (WINAPI *set_overlay)(IInspectable *,INT32);
 } titlebar_internal_methods={
-    {titlebar_query,view_add,view_release,titlebar_ids,titlebar_name,settings_trust},
+    {titlebar_query,titlebar_add,titlebar_release,titlebar_ids,titlebar_name,settings_trust},
     titlebar_visibility_changed,titlebar_layout_changed,titlebar_input_window,titlebar_set_visual,
     titlebar_has_visual,titlebar_persisted,titlebar_get_overlay,titlebar_set_overlay
 };
-static IInspectable internal_titlebar={&titlebar_internal_methods.base};
+static IInspectableVtbl const *titlebar_internal_vtable(void) { return &titlebar_internal_methods.base; }
 static const struct {
     IInspectableVtbl base;
     HRESULT (WINAPI *set)(IInspectable *,BYTE);
@@ -191,11 +209,28 @@ static const struct {
     HRESULT (WINAPI *visible)(IInspectable *,BYTE *);
     struct view_event_methods visibility;
 } titlebar_methods={
-    {titlebar_query,view_add,view_release,titlebar_ids,titlebar_name,settings_trust},
+    {titlebar_query,titlebar_add,titlebar_release,titlebar_ids,titlebar_name,settings_trust},
     titlebar_set,titlebar_get,titlebar_left,titlebar_right,titlebar_height,
     {title_layout_add,title_layout_remove},titlebar_get_visible,{title_visible_add,title_visible_remove}
 };
-static IInspectable core_titlebar={&titlebar_methods.base};
+static HRESULT WINAPI view_titlebar(IInspectable *self,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if ((DWORD)InterlockedCompareExchange(&view_owner,0,0)!=GetCurrentThreadId()) return RPC_E_WRONG_THREAD;
+    if (!current_titlebar) {
+        struct view_titlebar_object *obj=calloc(1,sizeof(*obj));
+        if (!obj) return E_OUTOFMEMORY;
+        obj->public_iface.lpVtbl=&titlebar_methods.base;
+        obj->internal_iface.lpVtbl=&titlebar_internal_methods.base;
+        HRESULT hr=weak_reference_source_init(&obj->weak,(IUnknown *)&obj->public_iface);
+        if (FAILED(hr)) { free(obj); return hr; }
+        current_titlebar=obj;
+    }
+    *out=&current_titlebar->public_iface;
+    titlebar_add(*out);
+    return S_OK;
+}
 static const struct {
     IInspectableVtbl base;
     HRESULT (WINAPI *component)(IInspectable *,BYTE *);
@@ -216,4 +251,8 @@ static void titlebar_cleanup(void)
     titlebar_metrics[0]=titlebar_metrics[1]=titlebar_metrics[2]=0;
     titlebar_overlay=0;
     titlebar_input=NULL;
+    if (current_titlebar) {
+        titlebar_release(&current_titlebar->public_iface);
+        current_titlebar=NULL;
+    }
 }
