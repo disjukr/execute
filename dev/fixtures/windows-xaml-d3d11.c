@@ -464,6 +464,30 @@ void start(void)
     if (!secondary || !compositor || compositor==device || level!=offered[0] ||
         ID3D11Device_GetFeatureLevel(compositor)!=level ||
         ID3D11Device_GetFeatureLevel(device)!=D3D_FEATURE_LEVEL_10_0) ExitProcess(132);
+    static const IID device5_id={0x8ffde202,0xa0e7,0x45df,{0x9e,1,0xe8,0x37,0x80,0x1b,0x5e,0xa0}};
+    static const IID context4_id={0x917600da,0xf58c,0x4c33,{0x98,0xd8,0x3e,0x15,0xb3,0x90,0xfa,0x24}};
+    ID3D11Device5 *modern=NULL;
+    ID3D11DeviceContext4 *modern_context=NULL;
+    if (FAILED(ID3D11Device_QueryInterface(compositor,&device5_id,(void **)&modern)) ||
+        FAILED(ID3D11DeviceContext_QueryInterface(secondary,&context4_id,(void **)&modern_context)))
+        ExitProcess(137);
+    UINT capabilities;
+    const UINT required=D3D11_FORMAT_SUPPORT_TEXTURE2D|D3D11_FORMAT_SUPPORT_SHADER_SAMPLE|
+        D3D11_FORMAT_SUPPORT_BLENDABLE|D3D11_FORMAT_SUPPORT_RENDER_TARGET;
+    if (FAILED(ID3D11Device5_CheckFormatSupport(modern,DXGI_FORMAT_B8G8R8A8_UNORM,&capabilities)) ||
+        (capabilities&required)!=required) ExitProcess(138);
+    ID3D11DeviceContext4_Release(modern_context);
+    ID3D11Device5_Release(modern);
+    const UINT values[4]={1,2,3,4};
+    D3D11_SUBRESOURCE_DATA init={values,0,0};
+    D3D11_BUFFER_DESC constant={16,D3D11_USAGE_IMMUTABLE,D3D11_BIND_CONSTANT_BUFFER};
+    ID3D11Buffer *constants=NULL;
+    if (FAILED(ID3D11Device_CreateBuffer(compositor,&constant,&init,&constants))) ExitProcess(139);
+    D3D11_BUFFER_DESC actual_desc;
+    ID3D11Buffer_GetDesc(constants,&actual_desc);
+    if (actual_desc.BindFlags!=D3D11_BIND_CONSTANT_BUFFER || actual_desc.ByteWidth!=16 ||
+        actual_desc.Usage!=D3D11_USAGE_IMMUTABLE) ExitProcess(140);
+    ID3D11Buffer_Release(constants);
     check_readback(compositor,secondary);
     ID3D11DeviceContext_Release(secondary);
     ID3D11Device_Release(compositor);

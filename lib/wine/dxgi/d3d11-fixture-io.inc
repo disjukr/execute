@@ -8,7 +8,7 @@ static struct fixture_buffer *find_vertex_locked(struct fixture_context *context
         const ID3D11Buffer *candidate,UINT offset)
 {
     for (struct fixture_buffer *buffer=context->device->vertex_buffers;buffer;buffer=buffer->next)
-        if (candidate==&buffer->iface && buffer->refs && offset<=buffer->desc.ByteWidth
+        if (candidate==&buffer->iface && buffer->refs && buffer->desc.BindFlags==D3D11_BIND_VERTEX_BUFFER && offset<=buffer->desc.ByteWidth
                 && buffer->desc.ByteWidth-offset>=3u*16u)
             return buffer;
     return NULL;

@@ -48,8 +48,18 @@ static void WINAPI d3d_context_Draw(ID3D11DeviceContext *iface,UINT count,UINT f
     const UINT available=vertex && offset<=vertex->desc.ByteWidth ?
         (vertex->desc.ByteWidth-offset)/16u : 0;
 #ifdef EXECUTE_ATLAS_DRAW
+    /* A downlevel shader may be created speculatively and never drawn.
+     * Compile only bound stages, never interpret them as atlas shaders. */
+    for (unsigned j=0;j<2;j++) {
+        struct fixture_shader_child *shader=j?ps:vs;
+        if (!shader || !shader->bytecode || shader->resource) continue;
+        UINT token=gfx_call((struct gfx_request){.command=GFX_CREATE_SHADER,.width=j+1,.height=1,
+            .bytes=shader->bytecode_size,.address=(UINT64)(UINT_PTR)shader->bytecode});
+        if (!token || token>0x7fffffff) {wined3d_mutex_unlock();d3d_fixture_unsupported();return;}
+        shader->resource=token;
+    }
     if (vertex && view && vs && ps && layout && (!vs->resource || !ps->resource || !layout->resource || !vertex->resource)) {
-        BOOL ok=!vs->resource && !ps->resource && !layout->resource && context->vertex_stride==16 &&
+        BOOL ok=!layout->layout.count && !vs->resource && !ps->resource && !layout->resource && context->vertex_stride==16 &&
             first<=available && count<=available-first && context->topology==D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST &&
             draw_atlas(context,vertex,surface,first,count);
         wined3d_mutex_unlock();

@@ -46,10 +46,11 @@ static HRESULT WINAPI d3d_device_CreateDeviceContextState(ID3D11Device1 *iface,U
         ID3DDeviceContextState **out)
 {
     if (out) *out=NULL;
-    if (!out || !levels || !count || sdk!=D3D11_SDK_VERSION || flags) return E_INVALIDARG;
+    if (!out || !levels || !count || sdk!=D3D11_SDK_VERSION || (flags&~1u)) return E_INVALIDARG;
     if (!IsEqualGUID(iid,&IID_ID3D11Device) && !IsEqualGUID(iid,&IID_ID3D11Device1)) return E_NOINTERFACE;
     UINT j=0;
-    while (j<count && levels[j]!=D3D_FEATURE_LEVEL_10_0) ++j;
+    D3D_FEATURE_LEVEL level=d3d_device_GetFeatureLevel((ID3D11Device *)iface);
+    while (j<count && levels[j]!=level) ++j;
     if (j==count) return DXGI_ERROR_UNSUPPORTED;
     struct context_state *s=heap_alloc(sizeof(*s));
     if (!s) return E_OUTOFMEMORY;
@@ -66,6 +67,20 @@ static HRESULT WINAPI d3d_device_CreateDeviceContextState(ID3D11Device1 *iface,U
 }
 static void WINAPI d3d_device_GetImmediateContext1(ID3D11Device1 *iface,ID3D11DeviceContext1 **out)
 { d3d_device_GetImmediateContext((ID3D11Device *)iface,(ID3D11DeviceContext **)out); }
+static HRESULT WINAPI d3d_device_CheckFormatSupport(ID3D11Device *i,DXGI_FORMAT format,UINT *support)
+{
+    if (!support) return E_INVALIDARG;
+    *support=0;
+#ifdef EXECUTE_ATLAS_DRAW
+    if (format==DXGI_FORMAT_B8G8R8A8_UNORM || format==DXGI_FORMAT_B8G8R8X8_UNORM ||
+        format==DXGI_FORMAT_R8G8B8A8_UNORM || format==DXGI_FORMAT_A8_UNORM) {
+        *support=D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE |
+            D3D11_FORMAT_SUPPORT_RENDER_TARGET | D3D11_FORMAT_SUPPORT_BLENDABLE;
+        return S_OK;
+    }
+#endif
+    return E_FAIL;
+}
 static HRESULT WINAPI d3d_device_CheckFeatureSupport(ID3D11Device *i,D3D11_FEATURE feature,void *data,UINT bytes)
 {
     if (!data) return E_INVALIDARG;
@@ -86,7 +101,7 @@ static void WINAPI d3d_context_SwapDeviceContextState(ID3D11DeviceContext1 *ifac
     wined3d_mutex_lock();
     ID3DDeviceContextState *old=c->active_state;
     if (!old) {
-        const D3D_FEATURE_LEVEL level=D3D_FEATURE_LEVEL_10_0;
+        const D3D_FEATURE_LEVEL level=d3d_device_GetFeatureLevel(&c->device->d3d_iface);
         if (FAILED(d3d_device_CreateDeviceContextState((ID3D11Device1 *)&c->device->d3d_iface,0,&level,
                 1,D3D11_SDK_VERSION,&IID_ID3D11Device,NULL,&old))) d3d_fixture_unsupported();
     }

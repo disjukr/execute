@@ -31,7 +31,9 @@ static HRESULT WINAPI d3d_context_QueryInterface(ID3D11DeviceContext *iface,REFI
     if (!out) return E_POINTER;
     *out=NULL;
     if (!IsEqualGUID(iid,&IID_IUnknown) && !IsEqualGUID(iid,&IID_ID3D11DeviceChild) &&
-        !IsEqualGUID(iid,&IID_ID3D11DeviceContext) && !IsEqualGUID(iid,&IID_ID3D11DeviceContext1)) return E_NOINTERFACE;
+        !IsEqualGUID(iid,&IID_ID3D11DeviceContext) && !IsEqualGUID(iid,&IID_ID3D11DeviceContext1) &&
+        !IsEqualGUID(iid,&IID_ID3D11DeviceContext2) && !IsEqualGUID(iid,&IID_ID3D11DeviceContext3) &&
+        !IsEqualGUID(iid,&IID_ID3D11DeviceContext4)) return E_NOINTERFACE;
     *out=iface;
     ID3D11DeviceContext_AddRef(iface);
     return S_OK;
@@ -132,7 +134,8 @@ static HRESULT WINAPI d3d_device_CreateTexture2D(ID3D11Device *iface,const D3D11
 #ifdef EXECUTE_D3D11_READBACK_FIXTURE
 #ifdef EXECUTE_DXGI_RUNTIME
 #ifdef EXECUTE_ATLAS_DRAW
-    if (desc && desc->Format==DXGI_FORMAT_A8_UNORM && !desc->MiscFlags && !initial &&
+    if (desc && (desc->Format==DXGI_FORMAT_A8_UNORM || desc->Format==DXGI_FORMAT_B8G8R8X8_UNORM) &&
+        !desc->MiscFlags && !initial &&
         desc->BindFlags==(D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE)) {
         D3D11_TEXTURE2D_DESC storage=*desc;
         storage.Format=DXGI_FORMAT_B8G8R8A8_UNORM;

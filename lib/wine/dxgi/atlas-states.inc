@@ -31,6 +31,23 @@ static HRESULT WINAPI d3d_device_Create##Type(ID3D11Device *device,const Desc *d
     s->iface.lpVtbl=&tag##_vt;s->refs=1;s->device=device;s->desc=*desc; \
     wined3d_private_store_init(&s->private_store);ID3D11Device_AddRef(device); \
     *out=&s->iface;return S_OK; }
+static BOOL blend_factor(UINT factor)
+{
+    return (factor>=D3D11_BLEND_ZERO && factor<=D3D11_BLEND_SRC_ALPHA_SAT) ||
+        (factor>=D3D11_BLEND_BLEND_FACTOR && factor<=D3D11_BLEND_INV_SRC1_ALPHA);
+}
+static BOOL blend_supports(const D3D11_BLEND_DESC *desc)
+{
+    for (UINT j=0;j<(desc->IndependentBlendEnable?8:1);j++) {
+        const D3D11_RENDER_TARGET_BLEND_DESC *d=desc->RenderTarget+j;
+        if (!d->BlendEnable) continue;
+        if (!blend_factor(d->SrcBlend) || !blend_factor(d->DestBlend) ||
+            !blend_factor(d->SrcBlendAlpha) || !blend_factor(d->DestBlendAlpha) ||
+            d->BlendOp<D3D11_BLEND_OP_ADD || d->BlendOp>D3D11_BLEND_OP_MAX ||
+            d->BlendOpAlpha<D3D11_BLEND_OP_ADD || d->BlendOpAlpha>D3D11_BLEND_OP_MAX) return FALSE;
+    }
+    return TRUE;
+}
 static BOOL sampler_supports(const D3D11_SAMPLER_DESC *d)
 {
     return d->Filter==D3D11_FILTER_MIN_MAG_MIP_POINT && d->AddressU==D3D11_TEXTURE_ADDRESS_CLAMP &&
@@ -39,7 +56,13 @@ static BOOL sampler_supports(const D3D11_SAMPLER_DESC *d)
 static BOOL raster_supports(const D3D11_RASTERIZER_DESC *d)
 { return d->FillMode==D3D11_FILL_SOLID && d->CullMode==D3D11_CULL_NONE && !d->MultisampleEnable; }
 static BOOL depth_supports(const D3D11_DEPTH_STENCIL_DESC *d)
-{ return !d->DepthEnable && !d->StencilEnable; }
+{
+    if (d->DepthEnable && (d->DepthFunc<D3D11_COMPARISON_NEVER || d->DepthFunc>D3D11_COMPARISON_ALWAYS ||
+        d->DepthWriteMask>D3D11_DEPTH_WRITE_MASK_ALL)) return FALSE;
+    return !d->StencilEnable || (d->FrontFace.StencilFunc>=1 && d->FrontFace.StencilFunc<=8 &&
+        d->BackFace.StencilFunc>=1 && d->BackFace.StencilFunc<=8);
+}
+ATLAS_STATE(blend,BlendState,D3D11_BLEND_DESC)
 ATLAS_STATE(sampler,SamplerState,D3D11_SAMPLER_DESC)
 ATLAS_STATE(raster,RasterizerState,D3D11_RASTERIZER_DESC)
 ATLAS_STATE(depth,DepthStencilState,D3D11_DEPTH_STENCIL_DESC)

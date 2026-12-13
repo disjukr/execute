@@ -12,6 +12,7 @@ struct drawing_device {
     LONG refs;
     ID2D1Factory1 *factory;
     IDXGIDevice *dxgi;
+    IUnknown private_device;
     UINT64 budget,color_budget;
     UINT priority;
 };
@@ -79,15 +80,24 @@ static ULONG WINAPI private_factory_add(IUnknown *i)
 { return retain((IUnknown *)PRIVATE_OWNER(i)); }
 static ULONG WINAPI private_factory_release(IUnknown *i)
 { return factory_release((IUnknown *)PRIVATE_OWNER(i)); }
+static HRESULT WINAPI drawing_create(ID2D1Factory1 *,IDXGIDevice *,ID2D1Device **);
+static HRESULT WINAPI private_create(IUnknown *i,UINT flags,IDXGIDevice *dxgi,ID2D1Device **out)
+{
+    return drawing_create(&PRIVATE_OWNER(i)->iface,dxgi,out);
+}
 static void WINAPI control_offer(IUnknown *i,BOOL enable) {}
 static HRESULT WINAPI private_unavailable(IUnknown *i,...) {return E_NOTIMPL;}
 static const struct {
     IUnknownVtbl base;
     __typeof__(&private_unavailable) rectangles,combine,gradient;
     __typeof__(&control_offer) offer,fast_strokes,dpi_optimizations;
+    __typeof__(&private_unavailable) reserved[6];
+    __typeof__(&private_create) create;
+    __typeof__(&private_unavailable) extra[5];
 } private_factory_vt={
     {private_factory_query,private_factory_add,private_factory_release},
-    private_unavailable,private_unavailable,private_unavailable,control_offer,control_offer,control_offer
+    private_unavailable,private_unavailable,private_unavailable,control_offer,control_offer,control_offer,
+    {[0 ... 5]=private_unavailable},private_create,{[0 ... 4]=private_unavailable}
 };
 #define FACTORY_OWNER(i) CONTAINING_RECORD(i,struct browser_factory,thread)
 static HRESULT WINAPI thread_query(IUnknown *i,REFIID iid,void **out)
@@ -120,8 +130,29 @@ HRESULT WINAPI D2D1CreateFactory(D2D1_FACTORY_TYPE type,REFIID iid,const D2D1_FA
     factory_release((IUnknown *)f);
     return hr;
 }
+static const GUID private_device_id={0x46fdbfea,0x53f8,0x440c,{0xb9,0xe2,0x81,0xdf,0xec,0x61,0x2a,0x72}};
+static HRESULT WINAPI drawing_query(IUnknown *,REFIID,void **);
+static ULONG WINAPI drawing_release(IUnknown *);
+static IUnknown *drawing_owner(IUnknown *i)
+{ return (IUnknown *)CONTAINING_RECORD(i,struct drawing_device,private_device); }
+static HRESULT WINAPI private_device_query(IUnknown *i,REFIID id,void **out)
+{ return drawing_query(drawing_owner(i),id,out); }
+static ULONG WINAPI private_device_add(IUnknown *i) {return retain(drawing_owner(i));}
+static ULONG WINAPI private_device_release(IUnknown *i) {return drawing_release(drawing_owner(i));}
+static const struct {
+    IUnknownVtbl base;
+    __typeof__(&private_unavailable) methods[11];
+} private_device_vt={
+    {private_device_query,private_device_add,private_device_release},
+    {[0 ... 10]=private_unavailable}
+};
 static HRESULT WINAPI drawing_query(IUnknown *i,REFIID iid,void **out)
 {
+    if (out && equal(iid,&private_device_id)) {
+        *out=&((struct drawing_device *)i)->private_device;
+        retain(i);
+        return S_OK;
+    }
     if (!out) return E_POINTER;
     *out=NULL;
     if (!equal(iid,&IID_IUnknown) && !equal(iid,&IID_ID2D1Device) && !equal(iid,&device1_id) &&
@@ -156,6 +187,7 @@ static HRESULT WINAPI drawing_create(ID2D1Factory1 *i,IDXGIDevice *dxgi,ID2D1Dev
     struct drawing_device *d=allocate(sizeof(*d));
     if (!d) return E_OUTOFMEMORY;
     d->iface.lpVtbl=&drawing_vt.base;
+    d->private_device.lpVtbl=&private_device_vt.base;
     d->refs=1;
     d->factory=i;
     d->dxgi=dxgi;

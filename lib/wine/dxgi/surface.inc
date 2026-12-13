@@ -212,7 +212,8 @@ static HRESULT WINAPI device_query(IDXGIDevice *iface,REFIID iid,void **out)
     {
         if (IsEqualGUID(iid,&partner_id)) *out=&device->partner;
         else if (IsEqualGUID(iid,&IID_ID3D11Device1) || IsEqualGUID(iid,&IID_ID3D11Device2) ||
-                IsEqualGUID(iid,&IID_ID3D11Device3) || IsEqualGUID(iid,&IID_ID3D11Device4)) *out=&device->d3d_iface;
+                IsEqualGUID(iid,&IID_ID3D11Device3) || IsEqualGUID(iid,&IID_ID3D11Device4) ||
+                IsEqualGUID(iid,&IID_ID3D11Device5)) *out=&device->d3d_iface;
         else if (IsEqualGUID(iid,&xaml_device_id)) *out=&device->xaml;
         else if (IsEqualGUID(iid,&multithread_id)) *out=&device->threading;
         else if (IsEqualGUID(iid,&IID_IDXGIDevice1) || IsEqualGUID(iid,&IID_IDXGIDevice2) || IsEqualGUID(iid,&IID_IDXGIDevice3)) *out=iface;

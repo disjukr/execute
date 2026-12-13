@@ -71,6 +71,95 @@ static BOOL atlas_shader(const UINT *p,UINT size,BOOL vertex,struct atlas_progra
     }
     return FALSE;
 }
+/* Level 9.x programs include both a downlevel token stream and SM4
+ * bytecode. Keep the original container until a pipeline needs the shader.
+ * Validate chunk extents and stage before retaining any guest bytes. */
+static BOOL downlevel_shader(const UINT *p,UINT size,BOOL vertex)
+{
+    if (!p || size<32 || size>65536 || (size&3) || p[0]!=0x43425844 || p[6]!=size ||
+        p[7]>(size-32)/4) return FALSE;
+    UINT seen=0;
+    for (UINT j=0;j<p[7];j++) {
+        UINT offset=p[8+j];
+        if ((offset&3) || offset>size-8 || offset<32+p[7]*4) return FALSE;
+        const UINT *q=p+offset/4;
+        if (q[1]>size-offset-8) return FALSE;
+        if (q[0]==0x396e6f41) { /* Aon9 */
+            if ((seen&1) || q[1]<16 || q[2]!=q[1]) return FALSE;
+            seen|=1;
+        } else if (q[0]==0x52444853 || q[0]==0x58454853) {
+            if ((seen&2) || q[1]<12 || (q[1]&3) || q[2]!=(vertex?0x10040:0x40) ||
+                q[3]!=q[1]/4) return FALSE;
+            UINT end=2+q[3];
+            for (UINT k=4;k<end;) {
+                UINT n=(q[k]>>24)&127;
+                if ((q[k]&2047)==53 && k+1<end) n=q[k+1];
+                if (!n || n>end-k) return FALSE;
+                k+=n;
+            }
+            seen|=2;
+        } else if (q[0]==0x4e475349 || q[0]==0x4e47534f) {
+            if (q[1]<8 || q[2]>(q[1]-8)/24) return FALSE;
+            seen|=q[0]==0x4e475349?4:8;
+        }
+    }
+    return seen==15;
+}
+
+struct vertex_element {
+    UINT reg,offset;
+    DXGI_FORMAT format;
+};
+struct vertex_layout {
+    UINT count,stride;
+    struct vertex_element elements[16];
+};
+static BOOL downlevel_layout(const UINT *code,UINT size,const D3D11_INPUT_ELEMENT_DESC *elements,
+        UINT count,struct vertex_layout *layout)
+{
+    if (!count || count>16 || !downlevel_shader(code,size,TRUE)) return FALSE;
+    const UINT *signature=NULL;
+    for (UINT j=0;j<code[7];j++) {
+        const UINT *q=code+code[j+8]/4;
+        if (*q==0x4e475349) signature=q;
+    }
+    if (!signature || signature[2]>count) return FALSE;
+    UINT matched=0,offset=0;
+    for (UINT i=0;i<count;i++) {
+        const D3D11_INPUT_ELEMENT_DESC *e=elements+i;
+        if (!e->SemanticName || e->InputSlot || e->InputSlotClass || e->InstanceDataStepRate) return FALSE;
+        UINT width;
+        switch (e->Format) {
+        case DXGI_FORMAT_R32G32B32A32_FLOAT:width=16;break;
+        case DXGI_FORMAT_R32G32B32_FLOAT:width=12;break;
+        case DXGI_FORMAT_R32G32_FLOAT:width=8;break;
+        case DXGI_FORMAT_R16G16_FLOAT:
+        case DXGI_FORMAT_R8G8B8A8_UNORM:width=4;break;
+        default:return FALSE;
+        }
+        if (e->AlignedByteOffset!=D3D11_APPEND_ALIGNED_ELEMENT) offset=e->AlignedByteOffset;
+        if (offset>2048-width) return FALSE;
+        for (UINT k=0;k<signature[2];k++) {
+            const UINT *record=signature+4+6*k;
+            if (record[1]!=e->SemanticIndex || record[0]>=signature[1]) continue;
+            const char *name=(const char *)(signature+2)+record[0];
+            for (UINT a=0;a<signature[1]-record[0] && a<64;a++) {
+                if ((name[a]|32)!=(e->SemanticName[a]|32)) break;
+                if (!name[a] || !e->SemanticName[a]) {
+                    if (name[a]!=e->SemanticName[a] || (matched&(1u<<k))) return FALSE;
+                    matched|=1u<<k;
+                    layout->elements[k]=(struct vertex_element){record[4],offset,e->Format};
+                    break;
+                }
+            }
+        }
+        offset+=width;
+        layout->stride=max(layout->stride,offset);
+    }
+    layout->count=signature[2];
+    return matched==(1u<<layout->count)-1;
+}
+
 static BOOL atlas_layout(const D3D11_INPUT_ELEMENT_DESC *d)
 {
     const char *name="POSITION";

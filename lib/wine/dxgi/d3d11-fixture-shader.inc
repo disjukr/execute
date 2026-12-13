@@ -10,6 +10,9 @@
 struct fixture_shader_child {
 #ifdef EXECUTE_ATLAS_DRAW
     struct atlas_program program;
+    void *bytecode;
+    UINT bytecode_size;
+    struct vertex_layout layout;
 #endif
     union { ID3D11VertexShader vs; ID3D11PixelShader ps; ID3D11InputLayout layout; } iface;
     ID3D11Device *device;
@@ -28,6 +31,9 @@ static const ID3D11InputLayoutVtbl d3d_layout_vtbl;
 
 static void shader_destroy(struct fixture_shader_child *child)
 {
+#ifdef EXECUTE_ATLAS_DRAW
+    if (child->bytecode) heap_free(child->bytecode);
+#endif
     if (child->resource) gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=child->resource});
     wined3d_private_store_cleanup(&child->private_store);
     heap_free(child);
@@ -132,9 +138,27 @@ static HRESULT shader_child_create(ID3D11Device *device,UINT command,UINT stage,
     struct atlas_program program={0};
     const UINT64 *pair=bytes;
     const void *code=command==GFX_CREATE_LAYOUT?(const void *)(UINT_PTR)pair[0]:bytes;
-    local=atlas_shader(code,size,stage!=2,&program) &&
-        (command!=GFX_CREATE_LAYOUT || atlas_layout((const D3D11_INPUT_ELEMENT_DESC *)(UINT_PTR)pair[1]));
-    if (child) child->program=program;
+    struct vertex_layout layout={0};
+    BOOL multi=command==GFX_CREATE_LAYOUT && pair[2]>1;
+    if (multi && !downlevel_layout(code,size,(void *)(UINT_PTR)pair[1],pair[2],&layout)) {
+        if (child) heap_free(child);
+        return E_INVALIDARG;
+    }
+    local=multi || (atlas_shader(code,size,stage!=2,&program) &&
+        (command!=GFX_CREATE_LAYOUT || atlas_layout((const D3D11_INPUT_ELEMENT_DESC *)(UINT_PTR)pair[1])));
+    BOOL deferred=!local && command==GFX_CREATE_SHADER &&
+        d3d_device_impl(device)->feature_level==D3D_FEATURE_LEVEL_9_3 && downlevel_shader(code,size,stage==1);
+    if (child) {
+        child->program=program;
+        child->layout=layout;
+        child->bytecode=NULL;
+        if (deferred) {
+            if (!(child->bytecode=heap_alloc(size))) {heap_free(child);return E_OUTOFMEMORY;}
+            memcpy(child->bytecode,code,size);
+            child->bytecode_size=size;
+        }
+    }
+    local|=deferred;
 #endif
     const UINT result=local ? 0 : gfx_call((struct gfx_request){.command=command,.width=stage,.height=!!out,
         .bytes=(UINT)size,.address=(UINT64)(UINT_PTR)bytes});
@@ -197,10 +221,15 @@ static HRESULT WINAPI d3d_device_CreateInputLayout(ID3D11Device *device,
 {
     if (out) *out=NULL;
     if (!elements || !code || !size) return E_INVALIDARG;
-    if (count!=1) return DXGI_ERROR_UNSUPPORTED;
+#ifdef EXECUTE_ATLAS_DRAW
+    if (!count || count>16 || (count!=1 && d3d_device_impl(device)->feature_level!=D3D_FEATURE_LEVEL_9_3))
+#else
+    if (count!=1)
+#endif
+        return DXGI_ERROR_UNSUPPORTED;
     _Static_assert(sizeof(D3D11_INPUT_ELEMENT_DESC)==32 && offsetof(D3D11_INPUT_ELEMENT_DESC, SemanticIndex)==8,
         "shader fixture AMD64 SDK layout ABI");
-    const struct { UINT64 shader, element; } pair={(UINT64)(UINT_PTR)code,(UINT64)(UINT_PTR)elements};
+    const struct { UINT64 shader, element, count; } pair={(UINT64)(UINT_PTR)code,(UINT64)(UINT_PTR)elements,count};
     struct fixture_shader_child *child;
     HRESULT hr=shader_child_create(device,GFX_CREATE_LAYOUT,0,&pair,size,out ? &child : NULL);
     if (hr==S_OK)

@@ -57,6 +57,7 @@ static HRESULT validate_texture2d_leaf(const D3D11_TEXTURE2D_DESC *desc,
     BOOL render_target=desc->BindFlags==D3D11_BIND_RENDER_TARGET;
 #ifdef EXECUTE_DXGI_RUNTIME
     render_target |= desc->BindFlags==(D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE);
+    valid_color |= render_target && desc->Format==DXGI_FORMAT_R8G8B8A8_UNORM;
 #endif
     if (!initial && render_target) max_edge=GRAPHICS_RENDER_TARGET_MAX_EDGE;
 #endif

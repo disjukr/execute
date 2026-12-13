@@ -119,13 +119,22 @@ static HRESULT WINAPI d3d_device_CreateBuffer(ID3D11Device *iface,const D3D11_BU
     if (out) *out=NULL;
     if (!desc || !desc->ByteWidth || (desc->Usage==D3D11_USAGE_IMMUTABLE && (!data || !data->pSysMem)))
         return E_INVALIDARG;
-    BOOL dynamic=FALSE;
+    /* Dynamic streams and constant buffers keep their contents in guest memory. */
+    BOOL local=FALSE;
+    BOOL vertex=desc->BindFlags==D3D11_BIND_VERTEX_BUFFER;
 #ifdef EXECUTE_ATLAS_DRAW
-    dynamic=desc->Usage==D3D11_USAGE_DYNAMIC && desc->CPUAccessFlags==D3D11_CPU_ACCESS_WRITE && !data;
+    local=desc->Usage==D3D11_USAGE_DYNAMIC && desc->CPUAccessFlags==D3D11_CPU_ACCESS_WRITE;
+    BOOL constant=desc->BindFlags==D3D11_BIND_CONSTANT_BUFFER;
+    if (constant && ((desc->ByteWidth&15) || desc->ByteWidth>65536)) return E_INVALIDARG;
+    if (constant && (desc->Usage==D3D11_USAGE_DEFAULT || desc->Usage==D3D11_USAGE_IMMUTABLE) &&
+        !desc->CPUAccessFlags) local=TRUE;
+    if (local && !vertex && !constant && desc->BindFlags!=D3D11_BIND_INDEX_BUFFER)
+        return DXGI_ERROR_UNSUPPORTED;
+    if (local && data && !data->pSysMem) return E_INVALIDARG;
 #endif
-    if ((!dynamic && (desc->Usage!=D3D11_USAGE_IMMUTABLE || desc->CPUAccessFlags)) ||
-            desc->BindFlags!=D3D11_BIND_VERTEX_BUFFER || desc->MiscFlags || desc->StructureByteStride ||
-            (desc->ByteWidth&3) || desc->ByteWidth>65536)
+    if ((!local && (desc->Usage!=D3D11_USAGE_IMMUTABLE || desc->CPUAccessFlags)) ||
+            (!vertex && !local) || desc->MiscFlags || desc->StructureByteStride ||
+            (desc->ByteWidth&3) || desc->ByteWidth>(local ? 4194304u : 65536u))
         return DXGI_ERROR_UNSUPPORTED;
     if (!out) return S_FALSE; /* shape validation, no submission or data read */
     struct fixture_buffer *buffer=heap_alloc(sizeof(*buffer));
@@ -134,13 +143,14 @@ static HRESULT WINAPI d3d_device_CreateBuffer(ID3D11Device *iface,const D3D11_BU
      * determines the guest span that the process/Worker bridge validates. */
 #ifdef EXECUTE_ATLAS_DRAW
     buffer->mapped=FALSE;
-    buffer->vertices=dynamic ? heap_alloc(desc->ByteWidth) : NULL;
-    if (dynamic && !buffer->vertices) { heap_free(buffer);return E_OUTOFMEMORY; }
-    if (dynamic) memset(buffer->vertices,0,desc->ByteWidth);
+    buffer->vertices=local ? heap_alloc(desc->ByteWidth) : NULL;
+    if (local && !buffer->vertices) { heap_free(buffer);return E_OUTOFMEMORY; }
+    if (local && data) memcpy(buffer->vertices,data->pSysMem,desc->ByteWidth);
+    else if (local) memset(buffer->vertices,0,desc->ByteWidth);
 #endif
-    const UINT resource=dynamic ? 0 : gfx_call((struct gfx_request){.command=GFX_ALLOCATE_VERTEX_BUFFER,
+    const UINT resource=local ? 0 : gfx_call((struct gfx_request){.command=GFX_ALLOCATE_VERTEX_BUFFER,
         .bytes=desc->ByteWidth,.address=(UINT64)(UINT_PTR)data->pSysMem});
-    if (!dynamic && (!resource || resource>0x7fffffffu))
+    if (!local && (!resource || resource>0x7fffffffu))
     {
         heap_free(buffer);
         return resource==0xc0000005 ? E_INVALIDARG : resource ? bridge_status(resource) : E_FAIL;
@@ -175,7 +185,8 @@ static HRESULT map_vertices(ID3D11DeviceContext *ctx,ID3D11Resource *resource,D3
     HRESULT hr=E_INVALIDARG;
     wined3d_mutex_lock();
     struct fixture_buffer *b=dynamic_buffer(ctx,resource);
-    if (b && !b->mapped) {
+    if (b && b->desc.Usage==D3D11_USAGE_DYNAMIC && !b->mapped &&
+        (mode!=D3D11_MAP_WRITE_NO_OVERWRITE || b->desc.BindFlags!=D3D11_BIND_CONSTANT_BUFFER)) {
         b->mapped=TRUE;
         if (mode==D3D11_MAP_WRITE_DISCARD) memset(b->vertices,0,b->desc.ByteWidth);
         *out=(D3D11_MAPPED_SUBRESOURCE){b->vertices,b->desc.ByteWidth,b->desc.ByteWidth};
