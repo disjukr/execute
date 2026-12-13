@@ -244,11 +244,29 @@ try {
             device.addEventListener("uncapturederror", e => stats.errors.push(e.error.message));
             return device;
           };
+          // Keep instrumentation in the test page. Queue completion includes
+          // prior work and browser scheduling, not just shader execution.
+          const create = GPUDevice.prototype.createCommandEncoder;
+          let start;
+          GPUDevice.prototype.createCommandEncoder = function(...args) {
+            start = performance.now();
+            return create.apply(this, args);
+          };
           const submit = GPUQueue.prototype.submit;
           GPUQueue.prototype.submit = function(buffers) {
             const label = buffers[0]?.label;
             stats[label] = (stats[label] || 0) + 1;
-            return submit.call(this, buffers);
+            submit.call(this, buffers);
+            if (label === "Execute acrylic" || label === "Execute composition") {
+              const now = performance.now();
+              const key = label + " timing";
+              const times = stats[key] ??= { encodeMs: 0, queueMs: 0, completed: 0 };
+              times.encodeMs += now - start;
+              this.onSubmittedWorkDone().then(() => {
+                times.queueMs += performance.now() - now;
+                times.completed++;
+              }, () => {});
+            }
           };
           const read = GPUCommandEncoder.prototype.copyTextureToBuffer;
           GPUCommandEncoder.prototype.copyTextureToBuffer = function(...args) {

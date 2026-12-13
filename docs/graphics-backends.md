@@ -22,6 +22,34 @@ Use a small versioned renderer-worker protocol, based on the separation in WebWi
 - Keep the per-device execution order through uploads, GPU writes, presentation and destruction. Only operations requiring a synchronous result (for example staging `Map`) wait on completion, in guest workers, not on the browser UI thread. Define queue backpressure, loss/reset, and invalid-resource errors. Distinguish stale handles and lost devices from unsupported capabilities.
 - DXGI swap-chain presentation and DirectComposition consume surfaces from the owning renderer. Keep same-backend presentation GPU-resident; GDI/CPU surfaces upload dirty regions. Cross-backend resource sharing is not transparent in the initial design. If needed, implement an explicit, measured bridge; do not silently make every DComp commit go through CPU readback.
 
+## DirectComposition in the browser
+
+The desktop launch path lazily creates a WebGPU compositor per process group.
+It draws from the same ordered scene as Canvas. The browser thread owns the
+device and the presentation surface. This device is independent of the
+experimental D3D renderer worker. It does not expose a guest feature level.
+
+- Preflight the whole target before encoding. The current path supports
+  translated sprites at integer positions, source-over opacity, nested
+  rectangular scissors and the recognized acrylic graph. Canvas handles
+  unsupported frames, initialization and device loss. A lost device retires
+  for the rest of the process group.
+- Upload immutable premultiplied BGRA snapshots directly and import mutable
+  Canvas sources each frame. Bound the working set to 1,024 draws and
+  16 megapixels per plan. Reuse textures, views and bindings across frames.
+- Sample the already painted target, reduce the backdrop, blur horizontally
+  and vertically, then blend the bound colors, wrapped noise and mask in one
+  pass. Large blurs use quarter resolution along each axis. This approximates
+  the Canvas blur and can differ by a few channel levels.
+- Submit once per repaint. Present the WebGPU OffscreenCanvas to the existing
+  window with a single Canvas draw. Execute does not map the result to CPU
+  memory. Browser-internal copies are implementation dependent.
+
+For future D3D integration, keep the plan in painter order and add an input
+for textures owned by the same renderer. Move composition to the owning
+device before trying to share GPU surfaces across workers. WARP and GDI
+currently supply browser-visible snapshots.
+
 ## Shader translation
 
 Keep a backend-neutral compiler boundary but separate the compiler paths:

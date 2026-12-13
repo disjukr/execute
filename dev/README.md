@@ -75,6 +75,15 @@ first visible result and title icon. Set `EXECUTE_TEST_GUEST_SCREENSHOT` to a PN
 path to capture the last result and a second image with the suffix
 `.menu.png` for the open pane. Allow time for software rendering.
 
+Set `EXECUTE_TEST_WEBGPU=1` with `--calculator-ui` to require ordinary and
+acrylic WebGPU submissions. The probe reports bytes passed to writeTexture,
+command encoding time including upload calls, and elapsed time from submission
+to queue completion callbacks. These are totals per label. Queue time includes
+scheduling and earlier work. The probe rejects uncaptured GPU errors and
+explicit texture-to-buffer copies. Browser-internal copies and Canvas imports
+are outside these counters. Set `EXECUTE_TEST_WEBGPU=loss` to destroy the
+device with the pane open, require a Canvas repaint and finish on Canvas.
+
 The guest uses the installed DirectComposition library and the Wine server
 owns its unnamed surface handles. The [composition probe](fixtures/windows-composition-input.c)
 checks handle lifetime and rejects invalid access and mismatched object types.
