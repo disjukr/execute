@@ -146,29 +146,19 @@ EndDraw/Commit still controls visible pixels. Behavioral scope is separate
 from standard device creation: no `d3d11.dll`, fake feature level, host
 WARP, default loader change, or shader compiler in this leaf.
 
-### Gate for public D3D11CreateDevice
+### Graphics implementation strategy
 
-1. Preserve the pinned Wine device/layer and DXGI controlling IUnknown,
-   actual immediate context, device/resource private data, and correct
-   HRESULTs. Route adapter selection, format/capability checks and
-   device removal to the browser adapter (not the desktop WGL/Vulkan
-   backends and not a hand-labeled Microsoft WARP implementation).
-2. Provide/test at least one real feature-level profile across required
-   formats, limits, draws, shaders/state, resource bindings and lifetime.
-   Even FL 9_1 requires shader behavior and 2048² Texture2D support;
-   the bounded copy-only probe does not qualify. Satisfy the shader API
-   validation rules and pixel tests separately before advertising a level.
-3. Use a single owning public device/context for both D3D11 and DXGI
-   resource projections, then return the actual `ID3D11Texture2D` from
-   DComp BeginDraw and honor the reported update origin, while preserving
-   the established snapshot/Commit semantics. WinUI additionally probes
-   Device4 device-removed events and D2D/DWrite beyond this first brush.
+Reuse Wine for COM identity, API validation, resource lifetime and device
+negotiation. Keep browser adapter queries, GPU submission and presentation
+in the browser backend. Measure guest CPU time, texture transfers and frame
+latency before moving more work into WebAssembly or WebGPU.
 
-iridia DXBC→WGSL work is a separate pinned, lazily loaded Wasm artifact
-candidate; this leaf does not add it or Rust to the build. Check the
-artifact/toolchain pins, reproducible source and GPL notices before any
-distribution, and verify accepted shaders on real WebGPU pixels rather
-than only the translation step.
+The Windows Calculator dev host loads the installed Direct3D, DXGI and
+DirectComposition libraries with the guest WARP driver. That path exercises
+the guest kernel interfaces independently of these WebGPU fixtures.
+See the [Iridia experiment](../../tests/fixtures/iridia-webgpu/README.md)
+for the pinned DXBC-to-WGSL build and pixel tests. It remains a separate
+artifact. Review toolchain pins and license notices before distribution.
 
 ### Private SDK D3D11 aggregate
 
@@ -247,7 +237,11 @@ follows the [SDK removal contract] rather than pinned Wine's current
 always-success stub.
 
 A future public `D3D11CreateDevice` must select a verified renderer profile
-before publishing COM outputs. Pinned Wine 11.23's factory negotiates
+before publishing COM outputs. Preserve Wine's controlling IUnknown,
+private data and HRESULTs across D3D11 and DXGI. DComp BeginDraw should
+return that device's texture and update origin, with snapshots published
+at Commit. WinUI also queries Device4 removal events and D2D/DWrite.
+Pinned Wine 11.23's factory negotiates
 adapter, driver type, feature-level order, initializes the DXGI aggregate,
 then queries the actual level and immediate context. Its WARP path falls
 back to another backend; that must not be exposed as browser WARP.

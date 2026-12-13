@@ -60,11 +60,10 @@ the installed StandardCalculatorViewModel on the guest UI thread. It reads
 DisplayValue after each command. This test does not interact with the window's
 own model or check XAML painting, pointer input or keyboard routing.
 
-To reproduce the remaining rendering failure, launch System32 calc.exe
-without the model probe. On the tested Windows 11 build, DCompositionCreateSurfaceHandle
-reaches NtCreateCompositionSurfaceHandle after WARP resource configuration.
-The guest still needs composition surface handles and processing of nonempty
-DirectComposition command batches before the window can present its contents.
+To check rendering, launch System32 calc.exe without the model probe.
+The guest uses the installed DirectComposition library and the Wine server
+owns its unnamed surface handles. The [composition probe](fixtures/windows-composition-input.c)
+checks handle lifetime and rejects invalid access and mismatched object types.
 
 Use `--spelling` to exercise the installed Windows spelling factory from
 a guest STA. The probe enumerates languages, checks language support and
