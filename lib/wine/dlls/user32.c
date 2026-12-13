@@ -7,11 +7,7 @@
 #include "../../process/process-services.h"
 #include "menu-port.h"
 
-#ifdef _WIN64
 unsigned SurfaceOpen(LPCWSTR,int,int,LPCWSTR,HMENU,DWORD,DWORD,HWND,int,int);
-#else
-unsigned SurfaceOpen(LPCWSTR,int,int,LPCWSTR,HMENU,DWORD,DWORD,HWND,int,int);
-#endif
 unsigned RegisterDisplayClass(LPCWSTR,WNDPROC);
 #ifdef _WIN64
 unsigned RegisterDisplayClassAnsi(LPCWSTR,WNDPROC);
@@ -50,6 +46,38 @@ __declspec(dllimport) HMENU DisplayMenu(HDC);
 #endif
 #endif
 
+static BOOL composition_target(HWND hwnd,UINT plane,HANDLE *out)
+{
+    unsigned reply[4];
+    if (plane>1 || !hwnd || (UINT_PTR)hwnd>UINT_MAX) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!GuiRequest(hwnd,GUI_DCOMP_CREATE_SHARED,(out ? 1 : 3)+plane,reply)) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if (reply[0]) {
+        SetLastError(reply[0]==0xc0000035 ? ERROR_ALREADY_EXISTS :
+                     reply[0]==0xc0000008 ? ERROR_INVALID_HANDLE : ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    if (out) *out=(HANDLE)(UINT_PTR)reply[1];
+    return TRUE;
+}
+BOOL WINAPI CreateDCompositionHwndTarget(HWND hwnd,UINT plane,HANDLE *out)
+{
+    if (!out) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    *out=NULL;
+    return composition_target(hwnd,plane,out);
+}
+BOOL WINAPI DestroyDCompositionHwndTarget(HWND hwnd,UINT plane)
+{
+    return composition_target(hwnd,plane,NULL);
+}
 BOOL WINAPI GetWindowBand(HWND hwnd,DWORD *band)
 {
     unsigned reply[4];

@@ -36,6 +36,16 @@ void start(void)
     if (!RegisterClassW(&cls)) ExitProcess(2);
     HWND hwnd=CreateWindowExW(0,cls.lpszClassName,L"",WS_POPUP,0,0,1,1,HWND_MESSAGE,NULL,instance,NULL);
     if (!hwnd) ExitProcess(3);
+    HMODULE user=GetModuleHandleW(L"user32.dll");
+    BOOL (WINAPI *attach)(HWND,UINT,HANDLE *)=(void *)GetProcAddress(user,"CreateDCompositionHwndTarget");
+    BOOL (WINAPI *detach)(HWND,UINT)=(void *)GetProcAddress(user,"DestroyDCompositionHwndTarget");
+    HANDLE lower=NULL,upper=NULL;
+    if (!attach || !detach || attach(hwnd,0,NULL) || attach(hwnd,2,&lower) ||
+        !attach(hwnd,0,&lower) || !lower || !attach(hwnd,1,&upper) || !upper || upper==lower)
+        ExitProcess(15);
+    if (!CloseHandle(lower) || attach(hwnd,0,&lower) || lower ||
+        !detach(hwnd,0) || detach(hwnd,0) || !attach(hwnd,0,&lower) ||
+        !CloseHandle(lower) || !CloseHandle(upper) || !detach(hwnd,1)) ExitProcess(16);
     static struct sink_description desc={.size=sizeof(desc)};
     for (int i=0;i<4;++i) {
         desc.route[i].kind=2;
@@ -60,5 +70,6 @@ void start(void)
     if (!create(&desc,&sink) || sink) ExitProcess(7);
     desc.route[2].kind=2;
     if (!DestroyWindow(hwnd) || !create(&desc,&sink) || sink) ExitProcess(8);
+    if (detach(hwnd,0) || attach(hwnd,1,&upper)) ExitProcess(17);
     ExitProcess(42);
 }

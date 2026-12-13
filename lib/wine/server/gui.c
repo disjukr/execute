@@ -1328,9 +1328,28 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         return !get_error();
     }
     if (op==GUI_DCOMP_CREATE_SHARED) {
-        if (!current || hwnd || arg) return 0;
+        if (!current || arg>4 || (!!hwnd!=!!arg)) return 0;
         clear_error();
         result[1]=result[2]=result[3]=0;
+        /* An HWND has separate targets below and above its child windows.
+         * The registration belongs to the window, independently of the
+         * lifetime of the caller's temporary shared handle. */
+        unsigned *target=NULL;
+        if (arg) {
+            struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+            if (!w || w->handle!=hwnd || !w->thread || w->thread->process!=current->process ||
+                w->desktop!=display_desktop || w->in_destroy) return 0;
+            target=&w->composition_targets[(arg-1)%2];
+            if (arg>=3) {
+                result[0]=*target ? STATUS_SUCCESS : STATUS_INVALID_HANDLE;
+                *target=0;
+                return 1;
+            }
+            if (*target) {
+                result[0]=STATUS_OBJECT_NAME_COLLISION;
+                return 1;
+            }
+        }
         if (!next_composition_key) {
             result[0]=STATUS_INTEGER_OVERFLOW;
             return 1;
@@ -1340,6 +1359,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
             share->key=next_composition_key++;
             share->owner_pid=current->process->id;
             result[1]=alloc_handle_no_access_check(current->process,share,1,0);
+            if (target && result[1]) *target=share->key;
             release_object(share);
         }
         result[0]=get_error();
