@@ -147,6 +147,52 @@ static int scene_sprite(struct composition_scene *s,struct composition_resources
     return 1;
 }
 
+/* A manipulation channel exports its transform (0x68) to the visual
+ * channel. XAML binds it through matrix expression properties (0x7a)
+ * to the visual's matrix. Only follow the translation chain. */
+static void scene_manipulation(struct composition_resources *state,
+                               struct composition_resource *matrix,float *x,float *y)
+{
+    for (unsigned depth=0;depth<3;depth++) {
+        struct composition_resource *input=NULL;
+        for (unsigned i=1;i<COMPOSITION_RESOURCE_LIMIT;i++) {
+            struct composition_resource *expr=composition_find(state,i);
+            if (!expr || expr->type!=0x3a || scene_ref(state,expr,2)!=matrix) continue;
+            /* A replaced binding can remain in the batch beside its
+             * successor until the previous input is released. */
+            const uint32_t *disabled=scene_property(expr,11,6,8);
+            if (disabled && disabled[1]) continue;
+            const uint32_t *refs=scene_property(expr,0x11,0xd,8);
+            if (!refs || !refs[0] || refs[0]>2 ||
+                !scene_property(expr,0x11,0xd,(refs[0]+1)*4)) return;
+            const uint32_t *code=scene_property(expr,15,0xe,20);
+            if (!code || (refs[0]==2 ? code[0]!=0x1c : code[0]!=0 && code[0]!=5)) return;
+            input=composition_find(state,refs[refs[0]]);
+            break;
+        }
+        if (!input) return;
+        if (input->type==0x7a) { matrix=input; continue; }
+        if (input->type!=0x68 || !input->share_key) return;
+        for (unsigned j=0;j<COMPOSITION_CHANNEL_LIMIT;j++) {
+            struct composition_resources *other=composition_channels[j].resources;
+            if (!other || other==state) continue;
+            for (unsigned i=1;i<COMPOSITION_RESOURCE_LIMIT;i++) {
+                struct composition_resource *source=composition_find(other,i);
+                if (!source || !source->shareable || source->type!=input->type ||
+                    source->share_key!=input->share_key) continue;
+                const uint32_t *translation=scene_property(source,15,1,12);
+                if (translation) {
+                    float pos[2];
+                    __builtin_memcpy(pos,translation,8);
+                    *x+=pos[0]; *y+=pos[1];
+                }
+                return;
+            }
+        }
+        return;
+    }
+}
+
 static int scene_walk(struct composition_scene *s,struct composition_resources *state,
                       struct composition_resource *r,float x,float y,unsigned depth)
 {
@@ -165,7 +211,7 @@ static int scene_walk(struct composition_scene *s,struct composition_resources *
             float translation[2];
             __builtin_memcpy(translation,matrix+12,8);
             x+=translation[0]; y+=translation[1];
-        }
+        } else scene_manipulation(state,transform,&x,&y);
     }
     if (r->type==0xa4 && !scene_sprite(s,state,r,x,y)) return 0;
     for (unsigned i=0;i<r->child_count;i++)
