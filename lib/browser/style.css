@@ -314,6 +314,17 @@
 .execute-window[data-active] > .execute-caption {
   background: var(--dwm-caption, linear-gradient(105deg, #e6eef8, #eef3f9 80%));
 }
+.execute-window[data-application-frame] > .execute-caption {
+  grid-area: 3 / 1;
+  align-self: start;
+  height: 32px;
+  z-index: 1;
+  background: transparent;
+  justify-content: flex-end;
+}
+.execute-window[data-application-frame] > .execute-caption :is(.execute-app-icon, .execute-title) {
+  display: none;
+}
 .execute-caption .execute-app-icon {
   flex: 0 0 16px;
   grid-template: 16px / 16px;
