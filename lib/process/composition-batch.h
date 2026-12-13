@@ -229,7 +229,7 @@ static uint32_t composition_batch(struct composition_channel *channel,uint64_t u
     if (used>channel->size || used%4) return 0xc000000d;
     uint32_t status=0,commands=0;
     if (!guest_can_access(count,4,WRITE) || !guest_can_access(retry,1,WRITE) ||
-        !guest_can_access(channel->address,used,READ)) status=0xc0000005;
+        (used && !guest_can_access(channel->address,used,READ))) status=0xc0000005;
     else if (used) {
         struct composition_resources *next=vm_frames(COMPOSITION_DIRECTORY_BYTES);
         if (!next) status=0xc0000017;

@@ -21,6 +21,8 @@ void start(void)
     if (create(&channel,&size,&buffer) || !channel || !buffer || size<32) ExitProcess(2);
     if (app_id(channel,4,L"Test") || app_id(channel,0,NULL) || !app_id(channel,1,NULL) ||
         !app_id(channel,151,L"Test") || !app_id(0,0,NULL)) ExitProcess(24);
+    count=1; retry=1;
+    if (batch(channel,0,&count,&retry) || count || retry) ExitProcess(31);
     buffer[0]=2; buffer[1]=1; buffer[2]=0x9b; buffer[3]=0;
     buffer[4]=2; buffer[5]=1; buffer[6]=0x9b; buffer[7]=0;
     HANDLE handle=NULL;
