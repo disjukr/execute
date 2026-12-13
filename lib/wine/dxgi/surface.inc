@@ -112,6 +112,7 @@ struct browser_surface {
     LONG exported;
     UINT priority;
     UINT atlas_handle;
+    struct browser_surface *atlas_owner;
     BYTE *atlas;
     BYTE *scratch;
 #endif
@@ -266,7 +267,10 @@ static void surface_destroy(struct browser_surface *surface)
 {
 #if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_COM_FIXTURE)
     if (surface->scratch) heap_free(surface->scratch);
-    if (surface->atlas) {
+    if (surface->atlas_owner) {
+        surface->resource=0;
+        IDXGISurface_Release(&surface->atlas_owner->iface);
+    } else if (surface->atlas) {
         struct gfx_request req={.command=2,.resource=surface->atlas_handle,.address=(UINT_PTR)surface->atlas};
         GuiRequest(NULL,0xffff0101,5,&req);
         CloseHandle((HANDLE)(UINT_PTR)surface->atlas_handle);

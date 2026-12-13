@@ -125,6 +125,59 @@ D3D_PRIVATE_METHODS(d3d_texture,ID3D11Texture2D)
 #endif
 #undef D3D_PRIVATE_METHODS
 
+#ifdef EXECUTE_ATLAS_DRAW
+/* Open a view on the importing device. Pin the producer's allocation so
+ * both devices see the same pixels even after the NT handle closes. */
+static HRESULT WINAPI d3d_device_OpenSharedResource(ID3D11Device *device,HANDLE handle,REFIID iid,void **out)
+{
+    if (!out || !iid) return E_INVALIDARG;
+    *out=NULL;
+    if (!handle || (UINT_PTR)handle>UINT_MAX) return E_INVALIDARG;
+    struct gfx_request req={.command=5,.resource=(UINT_PTR)handle};
+    UINT id=GuiRequest(NULL,0xffff0101,5,&req);
+    if (!id) return E_INVALIDARG;
+    struct browser_surface *source=NULL;
+    wined3d_mutex_lock();
+    for (struct browser_device *p=live_browser_device;p && !source;p=p->next_device)
+        for (struct browser_surface *s=p->surfaces;s;s=s->next)
+            if (s->atlas_handle==id && s->atlas && s->refs && s->exported) {
+                source=s;
+                IDXGISurface_AddRef(&s->iface);
+                break;
+            }
+    wined3d_mutex_unlock();
+    if (!source) return E_INVALIDARG;
+    struct browser_surface *s=heap_alloc(sizeof(*s));
+    if (!s) {IDXGISurface_Release(&source->iface);return E_OUTOFMEMORY;}
+    memset(s,0,sizeof(*s));
+    s->iface.lpVtbl=&surface_vtbl;
+    s->texture_iface.lpVtbl=&d3d_texture_vtbl;
+    s->shared_iface.lpVtbl=&shared_resource_vtbl;
+    s->refs=1;
+    s->exported=1;
+    s->priority=DXGI_RESOURCE_PRIORITY_NORMAL;
+    s->device=d3d_device_impl(device);
+    s->desc=source->desc;
+    s->texture_desc=source->texture_desc;
+    s->pitch=source->pitch;
+    s->span=source->span;
+    s->atlas=source->atlas;
+    s->atlas_owner=source;
+    s->resource=source->resource;
+    wined3d_private_store_init(&s->private_store);
+    ID3D11Device_AddRef(device);
+    wined3d_mutex_lock();
+    s->next=s->device->surfaces;
+    s->device->surfaces=s;
+    wined3d_mutex_unlock();
+    HRESULT hr=IDXGISurface_QueryInterface(&s->iface,iid,out);
+    IDXGISurface_Release(&s->iface);
+    return hr;
+}
+static HRESULT WINAPI d3d_device_OpenSharedResource1(ID3D11Device1 *device,HANDLE handle,REFIID iid,void **out)
+{ return d3d_device_OpenSharedResource((ID3D11Device *)device,handle,iid,out); }
+#endif
+
 static HRESULT WINAPI d3d_device_CreateTexture2D(ID3D11Device *iface,const D3D11_TEXTURE2D_DESC *desc,
         const D3D11_SUBRESOURCE_DATA *initial,ID3D11Texture2D **out)
 {

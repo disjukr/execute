@@ -62,6 +62,19 @@ EXPORT("shareBrowserAtlas") unsigned share_browser_atlas(unsigned handle,uint64_
     end_mapping();
     return result;
 }
+/* Resolve duplicate NT handles through the process server. Return only
+ * the owning process's surface ID, never a guest pixel pointer. */
+EXPORT("resolveBrowserAtlas") unsigned resolve_browser_atlas(unsigned handle)
+{
+    unsigned v[4]={0},id=0;
+    begin_mapping();
+    if (!process_request(RPC_WARP_QUERY_RESOURCE,handle,0,NULL,NULL,v)) {
+        struct browser_atlas *a=browser_atlas_for(v[0]);
+        if (a) id=a->handle;
+    }
+    end_mapping();
+    return id;
+}
 EXPORT("releaseBrowserAtlas") void release_browser_atlas(unsigned handle,uint64_t address)
 {
     begin_mapping();

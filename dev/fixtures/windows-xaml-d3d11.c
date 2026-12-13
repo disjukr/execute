@@ -10,7 +10,7 @@
 #include <dwrite.h>
 
 #ifdef PROBE_BROWSER
-static void check_shared_texture(ID3D11Device *device,DXGI_FORMAT format)
+static void check_shared_texture(ID3D11Device *device,ID3D11Device *reader,DXGI_FORMAT format)
 {
     static const GUID resource_id={0x30961379,0x4609,0x4a41,{0x99,0x8e,0x54,0xfe,0x56,0x7e,0xe0,0xc1}};
     D3D11_TEXTURE2D_DESC desc={32,32,1,1,format,{1,0},D3D11_USAGE_DEFAULT,
@@ -26,8 +26,18 @@ static void check_shared_texture(ID3D11Device *device,DXGI_FORMAT format)
     ID3D11Texture2D_Release(texture);
     if (desc.Format!=format || FAILED(IDXGIResource1_CreateSharedHandle(resource,NULL,access,NULL,&handle)) ||
         !handle || IDXGIResource1_CreateSharedHandle(resource,NULL,access,NULL,&again)!=DXGI_ERROR_INVALID_CALL ||
-        again || !CloseHandle(handle)) ExitProcess(124);
+        again) ExitProcess(124);
+    static const IID texture_id={0x6f15aaf2,0xd208,0x4e89,{0x9a,0xb4,0x48,0x95,0x35,0xd3,0x4f,0x9c}};
+    ID3D11Texture2D *opened=NULL;
+    if (FAILED(ID3D11Device_OpenSharedResource(reader,handle,&texture_id,(void **)&opened)) ||
+        !opened || !CloseHandle(handle)) ExitProcess(141);
     IDXGIResource1_Release(resource);
+    ID3D11Device *owner=NULL;
+    ID3D11Texture2D_GetDevice(opened,&owner);
+    ID3D11Texture2D_GetDesc(opened,&desc);
+    if (owner!=reader || desc.Format!=format || desc.Width!=32 || desc.Height!=32) ExitProcess(142);
+    ID3D11Device_Release(owner);
+    ID3D11Texture2D_Release(opened);
 }
 
 static void check_matrices(HMODULE module)
@@ -244,8 +254,6 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
         ID3D11DeviceContext_Unmap(immediate,(ID3D11Resource *)vb,0);
     }
     ID3D11Buffer_Release(vb);
-    check_shared_texture(device,DXGI_FORMAT_A8_UNORM);
-    check_shared_texture(device,DXGI_FORMAT_B8G8R8A8_UNORM);
     check_matrices(d2d);
     check_shadow_geometry((ID2D1Factory *)f);
     ID2D1RectangleGeometry *marker=NULL;
@@ -488,6 +496,10 @@ void start(void)
     if (actual_desc.BindFlags!=D3D11_BIND_CONSTANT_BUFFER || actual_desc.ByteWidth!=16 ||
         actual_desc.Usage!=D3D11_USAGE_IMMUTABLE) ExitProcess(140);
     ID3D11Buffer_Release(constants);
+#ifdef PROBE_D2D_TEXT
+    check_shared_texture(device,compositor,DXGI_FORMAT_A8_UNORM);
+    check_shared_texture(device,compositor,DXGI_FORMAT_B8G8R8A8_UNORM);
+#endif
     check_readback(compositor,secondary);
     ID3D11DeviceContext_Release(secondary);
     ID3D11Device_Release(compositor);
