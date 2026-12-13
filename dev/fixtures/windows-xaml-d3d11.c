@@ -173,6 +173,10 @@ static void check_pixels(ID3D11Device *device,ID3D11DeviceContext *context,ID3D1
                     if (pixel[channel]!=expected[channel]) ExitProcess(60);
             } else {
 #ifdef PROBE_BROWSER
+                if (x>=51 && x<53 && y>=38 && y<40) {
+                    if (*(const DWORD *)pixel!=0xff445500u+3*(y-38)+x-51) ExitProcess(145);
+                    continue;
+                }
                 if (x>=48 && x<60 && y>=22 && y<32) {
                     if (*(const DWORD *)pixel!=(x<54 ? 0xff445566u : 0xff778899u)) ExitProcess(92);
                     continue;
@@ -346,6 +350,12 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
                               D2D1_DRAW_TEXT_OPTIONS_NONE,DWRITE_MEASURING_MODE_NATURAL);
     hr=ID2D1RenderTarget_EndDraw(render,NULL,NULL);
     if (hr!=S_OK) ExitProcess(hr);
+#ifdef PROBE_BROWSER
+    const D3D11_BOX patch={51,38,0,53,40,1};
+    const DWORD data[]={0xff445500,0xff445501,0,0xff445503,0xff445504,0};
+    ID3D11DeviceContext1_UpdateSubresource1((ID3D11DeviceContext1 *)immediate,
+        (ID3D11Resource *)target,0,&patch,data,12,0,0);
+#endif
     check_pixels(device,immediate,target,NULL);
 
     ID2D1SolidColorBrush_Release(brush);

@@ -276,6 +276,30 @@ static void WINAPI d3d_context_UpdateSubresource(ID3D11DeviceContext *iface,ID3D
         InterlockedExchange(&surface->busy,0);
         return;
     }
+    if (surface->resource && (surface->texture_desc.BindFlags&D3D11_BIND_RENDER_TARGET) &&
+        (box || surface->desc.Width>128 || surface->desc.Height>128)) {
+        UINT width=surface->desc.Width,height=surface->desc.Height;
+        D3D11_BOX a=box ? *box : (D3D11_BOX){0,0,0,width,height,1};
+        if (!bytes || a.left>=a.right || a.top>=a.bottom || a.right>width || a.bottom>height ||
+            a.front || a.back!=1 || row_pitch<(a.right-a.left)*4) return;
+        UINT pitch=(a.right-a.left)*4,rows=(65536-16)/pitch;
+        if (!rows || InterlockedCompareExchange(&surface->busy,2,0)) return;
+        UINT *packet=heap_alloc(16+min(rows,a.bottom-a.top)*pitch);
+        if (packet) {
+            for (UINT y=a.top;y<a.bottom;y+=rows) {
+                UINT n=min(rows,a.bottom-y);
+                packet[0]=a.left; packet[1]=y; packet[2]=a.right-a.left; packet[3]=n;
+                for (UINT j=0;j<n;j++)
+                    memcpy((BYTE *)(packet+4)+j*pitch,(const BYTE *)bytes+(SIZE_T)(y-a.top+j)*row_pitch,pitch);
+                if (gfx_call((struct gfx_request){.command=GFX_UPLOAD_REGION,.resource=surface->resource,
+                        .bytes=16+n*pitch,.address=(UINT_PTR)packet})) break;
+                surface->uploaded=TRUE;
+            }
+            heap_free(packet);
+        }
+        InterlockedExchange(&surface->busy,0);
+        return;
+    }
 #endif
     if (box) d3d_fixture_unsupported();
     const D3D11_SUBRESOURCE_DATA input={bytes,row_pitch,depth_pitch};
@@ -399,6 +423,21 @@ static void WINAPI d3d_context_CopySubresourceRegion(ID3D11DeviceContext *iface,
     if (dst_subresource || src_subresource || dst_z) return;
     d3d_context_copy(iface,destination,dst_x,dst_y,source,box,FALSE);
 }
+
+#if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_DRAW_FIXTURE)
+static void WINAPI d3d_context_UpdateSubresource1(ID3D11DeviceContext4 *iface,ID3D11Resource *dst,
+        UINT index,const D3D11_BOX *box,const void *data,UINT pitch,UINT depth,UINT flags)
+{
+    if (flags & ~(D3D11_COPY_DISCARD|D3D11_COPY_NO_OVERWRITE)) return;
+    d3d_context_UpdateSubresource((ID3D11DeviceContext *)iface,dst,index,box,data,pitch,depth);
+}
+static void WINAPI d3d_context_CopySubresourceRegion1(ID3D11DeviceContext4 *iface,ID3D11Resource *dst,
+        UINT index,UINT x,UINT y,UINT z,ID3D11Resource *src,UINT src_index,const D3D11_BOX *box,UINT flags)
+{
+    if (flags & ~(D3D11_COPY_DISCARD|D3D11_COPY_NO_OVERWRITE)) return;
+    d3d_context_CopySubresourceRegion((ID3D11DeviceContext *)iface,dst,index,x,y,z,src,src_index,box);
+}
+#endif
 
 #ifdef EXECUTE_D3D11_READBACK_FIXTURE
 /* Only issued STAGING CPU_READ textures from this exact owner. The
