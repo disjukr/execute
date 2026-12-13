@@ -165,6 +165,11 @@ try {
     assert.equal(BigInt(volume.total), nativeVolume.blocks * nativeVolume.bsize);
     assert.ok(BigInt(volume.available) <= BigInt(volume.free));
   }
+  if (calculatorUI && process.env.EXECUTE_TEST_WEBGPU) {
+    const check = new URL(url);
+    check.searchParams.set("denyWarp", "1");
+    url = check.href;
+  }
   if (process.env.EXECUTE_TEST_D3D11_PREVIEW) {
     const preview = new URL(url);
     preview.searchParams.set("d3d11Preview", "1");
@@ -218,7 +223,7 @@ try {
   });
   const evaluate = async expression => {
     const value = await call("Runtime.evaluate", { expression, returnByValue: true });
-    if (value.exceptionDetails) throw Error("Browser assertion helper threw");
+    if (value.exceptionDetails) throw Error(value.exceptionDetails.exception?.description ?? value.exceptionDetails.text);
     return value.result.value;
   };
   const copy = (selector) => evaluate('document.querySelector(' + JSON.stringify(selector) + ')?.textContent ?? ""');
@@ -233,68 +238,75 @@ try {
   await call("Runtime.enable");
   if (calculatorHandoff) {
     if (calculatorModel) await call("Target.setAutoAttach", observeWorkers);
+    // The D3D11 device can be requested before package activation is observed.
+    if (calculatorUI && process.env.EXECUTE_TEST_WEBGPU) {
+      await call("Page.enable");
+      await call("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
+        const stats = window.framesGPU = { errors: [], readbacks: 0, uploads: 0, maskBytes: 0, masks: 0 };
+        const owners = new WeakMap();
+        const request = GPUAdapter.prototype.requestDevice;
+        GPUAdapter.prototype.requestDevice = async function(...args) {
+          const device = await request.apply(this, args);
+          owners.set(device.queue, device);
+          device.addEventListener("uncapturederror", e => stats.errors.push(e.error.message));
+          return device;
+        };
+        // Keep instrumentation in the test page. Queue completion includes
+        // prior work and browser scheduling, not just shader execution.
+        const create = GPUDevice.prototype.createCommandEncoder;
+        let start;
+        GPUDevice.prototype.createCommandEncoder = function(...args) {
+          start = performance.now();
+          return create.apply(this, args);
+        };
+        const submit = GPUQueue.prototype.submit;
+        GPUQueue.prototype.submit = function(buffers) {
+          const label = buffers[0]?.label;
+          if (label === "Execute acrylic") window.compositionDevice = owners.get(this);
+          stats[label] = (stats[label] || 0) + 1;
+          submit.call(this, buffers);
+          if (label === "Execute acrylic" || label === "Execute composition") {
+            const now = performance.now();
+            const key = label + " timing";
+            const times = stats[key] ??= { encodeMs: 0, queueMs: 0, completed: 0 };
+            times.encodeMs += now - start;
+            this.onSubmittedWorkDone().then(() => {
+              times.queueMs += performance.now() - now;
+              times.completed++;
+            }, () => {});
+          }
+        };
+        const read = GPUCommandEncoder.prototype.copyTextureToBuffer;
+        GPUCommandEncoder.prototype.copyTextureToBuffer = function(...args) {
+          stats.readbacks++;
+          return read.apply(this, args);
+        };
+        const write = GPUQueue.prototype.writeTexture;
+        GPUQueue.prototype.writeTexture = function(dst, data, ...args) {
+          stats.uploads += data.byteLength;
+          if (dst.texture.format === "r8unorm") {
+            stats.maskBytes += data.byteLength;
+            stats.masks++;
+          }
+          return write.call(this, dst, data, ...args);
+        };
+      })()` });
+    }
     await call("Page.navigate", { url });
     const family = await poll("calculator package activation", async () =>
       await evaluate("document.querySelector('main')?.dataset.guestPackage") ||
       await copy("header [role=alert]") || await copy("header [role=status]"), guestTimeoutMs);
     assert.equal(family, "Microsoft.WindowsCalculator_8wekyb3d8bbwe");
     if (calculatorUI) {
-      if (process.env.EXECUTE_TEST_WEBGPU) {
-        await evaluate(`(() => {
-          const stats = window.framesGPU = { errors: [], readbacks: 0, uploads: 0, maskBytes: 0, masks: 0 };
-          const request = GPUAdapter.prototype.requestDevice;
-          GPUAdapter.prototype.requestDevice = async function(...args) {
-            const device = await request.apply(this, args);
-            window.compositionDevice = device;
-            device.addEventListener("uncapturederror", e => stats.errors.push(e.error.message));
-            return device;
-          };
-          // Keep instrumentation in the test page. Queue completion includes
-          // prior work and browser scheduling, not just shader execution.
-          const create = GPUDevice.prototype.createCommandEncoder;
-          let start;
-          GPUDevice.prototype.createCommandEncoder = function(...args) {
-            start = performance.now();
-            return create.apply(this, args);
-          };
-          const submit = GPUQueue.prototype.submit;
-          GPUQueue.prototype.submit = function(buffers) {
-            const label = buffers[0]?.label;
-            stats[label] = (stats[label] || 0) + 1;
-            submit.call(this, buffers);
-            if (label === "Execute acrylic" || label === "Execute composition") {
-              const now = performance.now();
-              const key = label + " timing";
-              const times = stats[key] ??= { encodeMs: 0, queueMs: 0, completed: 0 };
-              times.encodeMs += now - start;
-              this.onSubmittedWorkDone().then(() => {
-                times.queueMs += performance.now() - now;
-                times.completed++;
-              }, () => {});
-            }
-          };
-          const read = GPUCommandEncoder.prototype.copyTextureToBuffer;
-          GPUCommandEncoder.prototype.copyTextureToBuffer = function(...args) {
-            stats.readbacks++;
-            return read.apply(this, args);
-          };
-          const write = GPUQueue.prototype.writeTexture;
-          GPUQueue.prototype.writeTexture = function(dst, data, ...args) {
-            stats.uploads += data.byteLength;
-            if (dst.texture.format === "r8unorm") {
-              stats.maskBytes += data.byteLength;
-              stats.masks++;
-            }
-            return write.call(this, dst, data, ...args);
-          };
-        })()`);
-      }
+      if (process.env.EXECUTE_TEST_WEBGPU) assert.ok(await evaluate("!!window.framesGPU"), "WebGPU instrumentation loaded");
       const { checkCalculator } = await import("./windows-calculator-ui.mjs");
       await checkCalculator({ call, evaluate, poll, guestTimeoutMs });
       if (process.env.EXECUTE_TEST_WEBGPU) {
         const frames = await evaluate("window.framesGPU");
         console.log("WebGPU frames", frames);
         assert.deepEqual(frames.errors, []);
+        assert.equal(await evaluate("document.documentElement.dataset.warpRequested || null"), null);
+        assert.ok(frames["Execute glyph mask"], "Direct2D glyphs reached the browser device");
         assert.equal(frames.readbacks, 0);
         assert.ok(frames.masks > 0, "WinUI coverage masks reached WebGPU");
         assert.ok(frames["Execute composition"] && frames["Execute acrylic"]);

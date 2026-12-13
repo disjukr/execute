@@ -90,6 +90,10 @@ function HostTest() {
             lastAccessTime: BigInt(metadata.lastAccessTime), lastWriteTime: BigInt(metadata.lastWriteTime) };
         },
         async readFile(path) {
+          if (new URLSearchParams(location.search).has("denyWarp") && /(?:^|[\\/])d3d10warp\.dll$/i.test(path)) {
+            document.documentElement.dataset.warpRequested = "1";
+            return undefined;
+          }
           const dll = wineGui && wineGuiNameFromPath(path);
           if (dll) {
             const response = (await post("wine-gui?" + new URLSearchParams({ name: dll }), undefined, scope.signal))!;
@@ -159,7 +163,7 @@ function HostTest() {
           ] : [],
       };
       const spec = { path: executable, cwd, args: argv,
-        d3d11Preview: !packageData && new URLSearchParams(location.search).has("d3d11Preview"),
+        d3d11Preview: new URLSearchParams(location.search).has("d3d11Preview") ? true : undefined,
         packageData: packageData && catalog ? { ...packageData, winrtCatalog: catalog.bytes } : packageData };
       setLaunch({ id, spec, fileSystem, registry, dllSearch, apiSetSchema });
     } catch (problem) { setError(errorMessage(problem)); }

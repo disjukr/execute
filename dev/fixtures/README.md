@@ -145,13 +145,17 @@ foreach ($probe in 'windows-ntdll-strings.c', 'windows-post-message-only.c',
 ## Browser D3D11 preview on Windows
 
 The preview is a separate AMD64 DLL set under `assets/d3d11/`. It is selected
-per standalone launch with `d3d11Preview: true`. Packaged WinUI keeps its
-matching System32 DLLs and WARP. The preview currently exercises a subset of
+per standalone launch with `d3d11Preview: true`. The AMD64 Calculator package selects
+these DLLs automatically on WebGPU, keeping System32 DComp and DirectWrite.
+Run `node dev/windows-host-exit.test.mjs --calculator-ui` with
+`EXECUTE_TEST_WEBGPU=1` to deny guest d3d10warp.dll reads and verify rendering.
+Use `EXECUTE_TEST_WEBGPU=loss` to destroy the compositor device after the menu opens
+and check that Canvas can present subsequent Calculator frames. The preview currently exercises a subset of
 the base device/context SDK ABI. Its 10.0 selection is a test profile only.
 Unimplemented HRESULT slots can return E_NOTIMPL and unsupported void methods
 of the experimental D3D device can terminate the guest. Use controlled probes.
 
-Build with `node lib/build.js --with-d3d11-preview build/preview`. Serve
+Build with `node lib/build.js build/preview`. Serve
 `build/preview/assets` as the Windows host's `execute-runtime` directory.
 Use the Chrome and public directory settings in the Windows host test guide.
 The text probe also needs System32 DirectWrite and installed fonts.

@@ -6,7 +6,7 @@ For the AMD64 Microsoft.WindowsCalculator package, Execute selects the bundled D
 
 Build with `node lib/build.js OUTPUT` and set `LaunchSpec.d3d11Preview` for standalone AMD64 tests. See [the fixture instructions](../dev/fixtures/README.md) for the optional, separately staged Iridia compiler and the Windows SDK probes. This profile currently supports the following operations.
 
-- DXGI and D3D11 share a WebGPU device with composition. Tests cover BGRA clear, copy, bounded staging Map, and an immutable surface snapshot at EndDraw. A bitmap backup supports Canvas recovery.
+- Standalone DXGI and D3D11 share a WebGPU device with composition. Tests cover BGRA clear, copy, bounded staging Map, and an immutable surface snapshot at EndDraw. A bitmap backup supports Canvas recovery.
 - D3D11 accepts a narrow feature level 10_0 subset. The triangle probe uses one float4 POSITION input and a constant-color pixel shader compiled from DXBC. Feature level reporting does not imply full API support. Some unsupported COM methods still terminate the guest.
 - Direct2D supports a DXGI surface device context, solid rectangles, scaled premultiplied BGRA images and text. Wine layout code and system DirectWrite feed cached grayscale coverage to WebGPU. Hosts must select the system dwrite.dll through filesystemFirst for text.
 
@@ -36,8 +36,12 @@ Use a small versioned renderer-worker protocol, based on the separation in WebWi
 
 The desktop launch path lazily creates a WebGPU compositor per process group.
 It draws from the same ordered scene as Canvas. The browser thread owns the
-device and the presentation surface. Browser D3D11 shares this device
-with its D3D11 renderer. Shader translation runs in a separate worker.
+device and the presentation surface. Standalone DXGI shares the presentation
+device for direct texture access. Packaged XAML hands over CPU-backed tiles,
+so the compositor uses its own WebGPU device. Losing that device lets Canvas
+repaint while the guest continues drawing. Loss of the guest D3D11 device
+itself still requires application recovery. Shader translation runs in a
+separate worker.
 
 - Preflight the whole target before encoding. The current path supports
   translated sprites at integer positions, source-over opacity, nested
