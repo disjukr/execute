@@ -62,6 +62,91 @@ static unsigned scene_axis(unsigned i,unsigned extent,unsigned src,unsigned star
     return start+(i-start)*(src-start-end)/(extent-start-end);
 }
 
+/* All surface reads, including effect inputs, use the same published WARP
+ * allocation. Never forward mapped addresses or the unused part of an atlas. */
+struct scene_texture { uintptr_t source; unsigned stride,format,w,h; };
+
+static int scene_texture_view(struct composition_resources *state,struct composition_resource *image,
+                              struct scene_texture *view)
+{
+    if (!image || image->type!=0xa7) return 0;
+    struct composition_resource *surface=scene_ref(state,image,0);
+    const uint32_t *rect=scene_property(image,15,1,16);
+    if (!surface || !surface->binding || !rect) return 0;
+    struct warp_kmt_handle *b=find_warp_kmt_handle(surface->backing,WARP_BACKING);
+    if (!b || b->presented_binding!=surface->binding) return 0;
+    uint32_t desc[7];
+    __builtin_memcpy(desc,b->allocation_data,sizeof(desc));
+    unsigned format=desc[4],stride=desc[5],pixel=format==65 ? 1 : 4;
+    if ((format!=65 && format!=87 && format!=28) || rect[0]>=rect[2] || rect[1]>=rect[3] ||
+        rect[2]>stride/pixel || rect[3]>desc[2]) return 0;
+    uintptr_t offset=(uintptr_t)rect[1]*stride+rect[0]*pixel;
+    if (offset>UINTPTR_MAX-b->view_address) return 0;
+    *view=(struct scene_texture){b->view_address+offset,stride,format,rect[2]-rect[0],rect[3]-rect[1]};
+    return 1;
+}
+
+/* The effect descriptor lives in a shared section. Snapshot it, its dynamic
+ * color bindings and its ordered source brushes while the mapping is pinned.
+ * A failed snapshot leaves the original tinted raster as the fallback. */
+static int scene_effect(struct composition_scene *s,struct composition_resources *state,
+                        struct composition_resource *effect)
+{
+    struct composition_resource *factory=scene_ref(state,effect,0);
+    if (!factory || factory->type!=0x1c) return 0;
+    struct composition_resource *section=scene_ref(state,factory,0);
+    const uint32_t *offset=scene_property(factory,11,1,12),*length=scene_property(factory,11,2,12);
+    const uint32_t *inputs=scene_property(factory,11,3,12);
+    if (!section || !offset || !length || !inputs || offset[2] || length[2] || !length[1] ||
+        length[1]>65536 || !inputs[1] || inputs[1]>8) return 0;
+    const void *bytes=composition_section_range(section->section,offset[1],length[1]);
+    if (!bytes) return 0;
+    unsigned start=s->used,slots=(length[1]+15)/16;
+    struct scene_record *out=scene_reserve(s,slots+1);
+    if (!out) return 0;
+    out[0]=(struct scene_record){length[1],inputs[1],0,0};
+    out[slots]=(struct scene_record){0};
+    __builtin_memcpy(out+1,bytes,length[1]);
+    struct composition_resource *props=scene_ref(state,effect,1);
+    if (props) for (unsigned i=0;i<props->property_words;i+=props->properties[i]) {
+        const uint32_t *p=props->properties+i;
+        if (p[1]!=15 || p[0]<11 || p[3]<28 || p[6]!=70 || p[4]>=32) continue;
+        if (s->records[start].y>=64) return 0;
+        out=scene_reserve(s,2);
+        if (!out) return 0;
+        out[0]=(struct scene_record){p[4],0,0,0};
+        __builtin_memcpy(out+1,p+7,16);
+        s->records[start].y++;
+    }
+    for (unsigned i=0;i<inputs[1];i++) {
+        struct composition_resource *input=scene_ref(state,effect,0x80000000u+i);
+        if (!input) return 0;
+        if (input->type==9) {
+            out=scene_reserve(s,1);
+            if (!out) return 0;
+            *out=(struct scene_record){0,0,0,9};
+            continue;
+        }
+        struct scene_texture src;
+        if (!scene_texture_view(state,input,&src) || src.format==65 ||
+            src.w>DCOMP_INLINE_RASTER_MAX_EDGE || src.h>DCOMP_INLINE_RASTER_MAX_EDGE ||
+            !guest_can_access(src.source,(uintptr_t)(src.h-1)*src.stride+src.w*4,READ)) return 0;
+        slots=(src.w*src.h+3)/4;
+        out=scene_reserve(s,slots+1);
+        if (!out) return 0;
+        out[0]=(struct scene_record){src.w,src.h,0,src.format};
+        out[slots]=(struct scene_record){0};
+        uint8_t *dst=(uint8_t *)(out+1);
+        for (unsigned row=0;row<src.h;row++,dst+=src.w*4) {
+            guest_read(dst,src.source+(uintptr_t)row*src.stride,src.w*4);
+            if (src.format==28) for (unsigned j=0;j<src.w*4;j+=4) {
+                uint8_t t=dst[j]; dst[j]=dst[j+2]; dst[j+2]=t;
+            }
+        }
+    }
+    return 1;
+}
+
 static int scene_sprite(struct composition_scene *s,struct composition_resources *state,
                         struct composition_resource *r,float x,float y)
 {
@@ -74,24 +159,21 @@ static int scene_sprite(struct composition_scene *s,struct composition_resources
           dims[1]<=DCOMP_INLINE_RASTER_MAX_EDGE)) return 1;
     unsigned w=dims[0]+0.5f,h=dims[1]+0.5f;
     if (!w || !h) return 1;
-    struct composition_resource *image=brush;
-    const uint32_t *rgba=NULL;
-    if (brush->type==0x16) rgba=scene_property(brush,15,0,16);
+    struct composition_resource *image=brush,*fill=brush,*effect=NULL;
     if (brush->type==0x69) {
         image=scene_ref(state,brush,1);
-        struct composition_resource *fill=scene_ref(state,brush,0);
-        rgba=scene_property(fill,15,0,16);
-        /* A backdrop effect cannot sample the host desktop. Use its supplied
-         * tint as the opaque fallback behind the mask. */
-        struct composition_resource *backdrop=scene_ref(state,fill,0x80000000);
-        if (fill && fill->type==0x37 && backdrop && backdrop->type==9) {
-            const uint32_t *tint=scene_property(scene_ref(state,fill,1),15,1,28);
-            if (tint && tint[2]==70) {
-                __builtin_memcpy(color,tint+3,12);
-                rgba=NULL;
-            } else return 1;
-        } else if (!rgba) return 1;
+        fill=scene_ref(state,brush,0);
     }
+    if (!fill) return 1;
+    const uint32_t *rgba=scene_property(fill,15,0,16);
+    if (fill->type==0x37) {
+        effect=fill;
+        const uint32_t *tint=scene_property(scene_ref(state,fill,1),15,1,28);
+        struct composition_resource *backdrop=scene_ref(state,fill,0x80000000);
+        if (!backdrop || backdrop->type!=9 || !tint || tint[2]!=70) return 1;
+        __builtin_memcpy(color,tint+3,12);
+        rgba=NULL;
+    } else if (brush->type==0x69 && !rgba) return 1;
     if (rgba) __builtin_memcpy(color,rgba,16);
     color[3]*=scene_float(r,0x1a,1);
     for (unsigned i=0;i<4;i++) if (!(color[i]>=0 && color[i]<=1)) return 1;
@@ -101,19 +183,10 @@ static int scene_sprite(struct composition_scene *s,struct composition_resources
     struct composition_resource *grid=image && image->type==0x6f ? image : NULL;
     if (grid) image=scene_ref(state,grid,7);
     if (image && image->type==0xa7) {
-        struct composition_resource *surface=scene_ref(state,image,0);
-        const uint32_t *rect=scene_property(image,15,1,16);
-        if (!surface || !surface->binding || !rect) return 1;
-        struct warp_kmt_handle *b=find_warp_kmt_handle(surface->backing,WARP_BACKING);
-        if (!b || b->presented_binding!=surface->binding) return 1;
-        uint32_t desc[7];
-        __builtin_memcpy(desc,b->allocation_data,sizeof(desc));
-        format=desc[4];
-        stride=desc[5];
+        struct scene_texture src;
+        if (!scene_texture_view(state,image,&src)) return 1;
+        format=src.format; stride=src.stride; sw=src.w; sh=src.h;
         unsigned pixel=format==65 ? 1 : 4;
-        if ((format!=65 && format!=87 && format!=28) || rect[0]>=rect[2] || rect[1]>=rect[3] ||
-            rect[2]>stride/pixel || rect[3]>desc[2]) return 1;
-        sw=rect[2]-rect[0]; sh=rect[3]-rect[1];
         if (grid) {
             static const unsigned keys[]={3,8,5,0}; /* left, top, right, bottom */
             if (format!=65 || sw>w || sh>h) return 1;
@@ -128,9 +201,9 @@ static int scene_sprite(struct composition_scene *s,struct composition_resources
             if (h>sh) h=sh;
             sw=w; sh=h;
         }
-        source=b->view_address+rect[1]*stride+rect[0]*pixel;
+        source=src.source;
         if (!guest_can_access(source,(sh-1)*stride+sw*pixel,READ)) return 1;
-    } else if (brush->type!=0x16 || !rgba) return 1;
+    } else if (brush->type==0x69 || (!effect && (brush->type!=0x16 || !rgba))) return 1;
     unsigned slots=(w*h+3)/4;
     struct scene_record *out=scene_reserve(s,slots+3);
     if (!out) return 0;
@@ -154,6 +227,14 @@ static int scene_sprite(struct composition_scene *s,struct composition_resources
         }
     }
     out[slots+2]=(struct scene_record){0,0,0,DCOMP_END_TRANSFORM};
+    if (effect) {
+        unsigned end=s->used-1;
+        s->used=end;
+        if (scene_effect(s,state,effect) && scene_reserve(s,1)) {
+            s->records[end-slots-1].kind=DCOMP_SOURCE_EFFECT;
+        } else s->used=end+1;
+        s->records[s->used-1]=(struct scene_record){0,0,0,DCOMP_END_TRANSFORM};
+    }
     return 1;
 }
 

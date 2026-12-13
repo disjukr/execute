@@ -521,6 +521,7 @@ enum {
     DCOMP_SOURCE_RASTER = 26,
     DCOMP_SOURCE_BROWSER_SNAPSHOT = 27, /* opt-in renderer snapshot token */
     DCOMP_SOURCE_PATH = 28, /* native snapshot: byte count, dimensions, RGBA, affine, path */
+    DCOMP_SOURCE_EFFECT = 29, /* native raster plus effect graph, colors and inputs */
     DCOMP_RASTER_MAX_EDGE = 128, /* opt-in providers */
     DCOMP_INLINE_RASTER_MAX_EDGE = 2048,
     DCOMP_MAX_PIXEL_SLOTS = 1048576, /* 16 MiB per commit */
