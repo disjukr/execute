@@ -155,12 +155,14 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
         (void *)GetProcAddress(d2d,"D2D1CreateFactory");
     ID2D1Factory1 *f=NULL;
     ID2D1Device *d=NULL;
+    ID2D1DeviceContext *brush_context=NULL;
     IDXGIDevice *dx=NULL;
     ID2D1Bitmap1 *bitmap=NULL;
     if (!create_factory || FAILED(create_factory(D2D1_FACTORY_TYPE_MULTI_THREADED,&factory_id,NULL,(void **)&f)) ||
         FAILED(ID3D11Device_QueryInterface(device,&dxgi_id,(void **)&dx)) ||
         FAILED(ID2D1Factory1_CreateDevice(f,dx,&d)) ||
         FAILED(ID2D1Device_CreateDeviceContext(d,D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&context)) ||
+        FAILED(ID2D1Device_CreateDeviceContext(d,D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&brush_context)) ||
         FAILED(ID2D1DeviceContext_CreateBitmapFromDxgiSurface(context,surface,NULL,&bitmap))) ExitProcess(96);
     ID2D1DeviceContext_SetTarget(context,(struct ID2D1Image *)bitmap);
     IUnknown_Release((IUnknown *)bitmap);
@@ -184,7 +186,13 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
     const D2D1_COLOR_F black={0,0,0,1},white={1,1,1,1};
     const D2D1_RECT_F box={2,2,62,46};
     ID2D1SolidColorBrush *brush=NULL;
+#ifdef PROBE_BROWSER
+    /* XAML caches brushes across contexts on the same D2D device. */
+    hr=ID2D1RenderTarget_CreateSolidColorBrush((ID2D1RenderTarget *)brush_context,&white,NULL,&brush);
+    IUnknown_Release((IUnknown *)brush_context);
+#else
     hr=ID2D1RenderTarget_CreateSolidColorBrush(render,&white,NULL,&brush);
+#endif
     if (FAILED(hr)) ExitProcess(hr);
     if (!format || !brush) ExitProcess(69);
     ID2D1RenderTarget_SetTextAntialiasMode(render,D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);

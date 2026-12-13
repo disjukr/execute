@@ -71,7 +71,7 @@ static HRESULT WINAPI surface_bitmap(ID2D1DeviceContext *i,IDXGISurface *s,
     DXGI_SURFACE_DESC desc;
     HRESULT hr=IDXGISurface_GetDesc(s,&desc);
     if (FAILED(hr)) return hr;
-    if (desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM || desc.SampleDesc.Count!=1 ||
+    if ((desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM && desc.Format!=DXGI_FORMAT_A8_UNORM && desc.Format!=DXGI_FORMAT_R8G8B8A8_UNORM) || desc.SampleDesc.Count!=1 ||
         (props && props->pixelFormat.format && props->pixelFormat.format!=desc.Format))
         return D2DERR_UNSUPPORTED_PIXEL_FORMAT;
     struct target_image *t=allocate(sizeof(*t));

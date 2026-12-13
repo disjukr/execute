@@ -11,10 +11,44 @@ struct drawing_device {
     LONG refs;
     ID2D1Factory1 *factory;
     IDXGIDevice *dxgi;
-    UINT64 budget;
+    UINT64 budget,color_budget;
+    UINT priority;
 };
 static const ID2D1Factory1Vtbl factory_vt;
-static const ID2D1DeviceVtbl drawing_vt;
+/* SDK Device1 and Device2 slots following the Device base. */
+static const GUID device1_id={0xd21768e1,0x23a4,0x4823,{0xa1,0x4b,0x7c,0x3e,0xba,0x85,0xd6,0x58}};
+static const GUID device2_id={0xa44472e1,0x8dfb,0x4e60,{0x84,0x92,0x6e,0x28,0x61,0xc9,0xca,0x8b}};
+static const GUID device3_id={0x852f2087,0x802c,0x4037,{0xab,0x60,0xff,0x2e,0x7e,0xe6,0xfc,0x01}};
+static const GUID device4_id={0xd7bdb159,0x5683,0x4a46,{0xbc,0x9c,0x72,0xdc,0x72,0x0b,0x85,0x8b}};
+static void WINAPI set_color_budget(ID2D1Device *i,UINT64 n) { ((struct drawing_device *)i)->color_budget=n; }
+static UINT64 WINAPI get_color_budget(ID2D1Device *i) {return ((struct drawing_device *)i)->color_budget;}
+struct drawing_table {
+    ID2D1DeviceVtbl base;
+    UINT (WINAPI *priority)(ID2D1Device *);
+    void (WINAPI *set_priority)(ID2D1Device *,UINT);
+    HRESULT (WINAPI *context1)(ID2D1Device *,UINT,void **);
+    HRESULT (WINAPI *context2)(ID2D1Device *,UINT,void **);
+    void (WINAPI *flush)(ID2D1Device *,ID2D1Bitmap *);
+    HRESULT (WINAPI *dxgi)(ID2D1Device *,IDXGIDevice **);
+    HRESULT (WINAPI *context3)(ID2D1Device *,UINT,void **);
+    HRESULT (WINAPI *context4)(ID2D1Device *,UINT,void **);
+    void (WINAPI *set_color)(ID2D1Device *,UINT64);
+    UINT64 (WINAPI *get_color)(ID2D1Device *);
+};
+static const struct drawing_table drawing_vt;
+static UINT WINAPI drawing_priority(ID2D1Device *i) { return ((struct drawing_device *)i)->priority; }
+static void WINAPI set_drawing_priority(ID2D1Device *i,UINT p) { ((struct drawing_device *)i)->priority=p; }
+static HRESULT WINAPI drawing_context(ID2D1Device *,D2D1_DEVICE_CONTEXT_OPTIONS,ID2D1DeviceContext **);
+static HRESULT WINAPI newer_context(ID2D1Device *i,UINT opts,void **out)
+{ return drawing_context(i,opts,(ID2D1DeviceContext **)out); }
+static void WINAPI flush_drawing(ID2D1Device *i,ID2D1Bitmap *b) { /* Synchronous submission. */ }
+static HRESULT WINAPI drawing_dxgi(ID2D1Device *i,IDXGIDevice **out)
+{
+    if (!out) return E_POINTER;
+    *out=((struct drawing_device *)i)->dxgi;
+    IDXGIDevice_AddRef(*out);
+    return S_OK;
+}
 static HRESULT WINAPI factory_query(IUnknown *iface,REFIID iid,void **out)
 {
     struct browser_factory *f=(void *)iface;
@@ -67,8 +101,10 @@ static HRESULT WINAPI drawing_query(IUnknown *i,REFIID iid,void **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
-    if (!equal(iid,&IID_IUnknown) && !equal(iid,&IID_ID2D1Device) && !equal(iid,&IID_ID2D1Resource))
+    if (!equal(iid,&IID_IUnknown) && !equal(iid,&IID_ID2D1Device) && !equal(iid,&device1_id) &&
+        !equal(iid,&device2_id) && !equal(iid,&device3_id) && !equal(iid,&device4_id) && !equal(iid,&IID_ID2D1Resource)) {
         return E_NOINTERFACE;
+    }
     *out=i;
     retain(i);
     return S_OK;
@@ -96,7 +132,7 @@ static HRESULT WINAPI drawing_create(ID2D1Factory1 *i,IDXGIDevice *dxgi,ID2D1Dev
     if (!dxgi) return E_INVALIDARG;
     struct drawing_device *d=allocate(sizeof(*d));
     if (!d) return E_OUTOFMEMORY;
-    d->iface.lpVtbl=&drawing_vt;
+    d->iface.lpVtbl=&drawing_vt.base;
     d->refs=1;
     d->factory=i;
     d->dxgi=dxgi;
@@ -112,7 +148,7 @@ static HRESULT WINAPI drawing_context(ID2D1Device *i,D2D1_DEVICE_CONTEXT_OPTIONS
     if (options & ~D2D1_DEVICE_CONTEXT_OPTIONS_ENABLE_MULTITHREADED_OPTIMIZATIONS) return E_INVALIDARG;
     struct context *c=allocate(sizeof(*c));
     if (!c) return E_OUTOFMEMORY;
-    c->iface.lpVtbl=&context_vt;
+    c->iface.lpVtbl=&context_vt.base;
     c->renderer.lpVtbl=&renderer_vt;
     c->device=i;
     retain((IUnknown *)i);

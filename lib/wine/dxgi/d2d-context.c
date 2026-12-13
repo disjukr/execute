@@ -26,6 +26,14 @@ struct context {
     IDXGISurface *surface;
     ID2D1Device *device;
     ID2D1Image *target;
+    IUnknown compositor;
+    D2D1_TAG tags[2];
+    D2D1_ANTIALIAS_MODE aa;
+    IDWriteRenderingParams *params;
+    FLOAT dpi_x,dpi_y;
+    D2D1_UNIT_MODE units;
+    BOOL guarded,primitive;
+    D2D1_RECT_F guard,primitive_rect;
     UINT depth;
     D2D1_RECT_F clips[16];
     IDWriteTextRenderer renderer;
@@ -44,16 +52,46 @@ struct solid {
 };
 struct packet { FLOAT x,y,w,h; D2D1_COLOR_F color; BYTE mask[]; };
 static const ID2D1SolidColorBrushVtbl solid_vt;
-static const ID2D1DeviceContextVtbl context_vt;
+static const GUID context_ids[]={
+    {0xd37f57e4,0x6908,0x459f,{0xa1,0x99,0xe7,0x2f,0x24,0xf7,0x99,0x87}},
+    {0x394ea6a3,0x0c34,0x4321,{0x95,0x0b,0x6c,0xa2,0x0f,0x0b,0xe6,0xc7}},
+    {0x235a7496,0x8351,0x414c,{0xbc,0xd4,0x66,0x72,0xab,0x2d,0x8e,0x00}},
+    {0x8c427831,0x3d90,0x4476,{0xb6,0x47,0xc4,0xfa,0xe3,0x49,0xe4,0xdb}}
+};
+static HRESULT WINAPI context_unsupported(ID2D1DeviceContext *i,...)
+{  ((struct context *)i)->error=E_NOTIMPL;return E_NOTIMPL; }
+struct context_table4 {
+    ID2D1DeviceContextVtbl base;
+    __typeof__(&context_unsupported) extension[23];
+};
+static const struct context_table4 context_vt;
 
+static HRESULT WINAPI query(IUnknown *,REFIID,void **);
+static ULONG WINAPI retain(IUnknown *);
+static ULONG WINAPI release(IUnknown *);
+#include "d2d-compositor.inc"
 static HRESULT WINAPI query(IUnknown *iface,REFIID iid,void **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
     BOOL brush=(const void *)iface->lpVtbl==&solid_vt;
+    if (!brush) for (unsigned j=0;j<4;j++) if (equal(iid,context_ids+j)) {
+        *out=iface;
+        retain(iface);
+        return S_OK;
+    }
+    if (!brush && equal(iid,&compositor_id)) {
+        struct context *c=(void *)iface;
+        c->compositor.lpVtbl=&compositor_vt.base;
+        *out=&c->compositor;
+        retain(iface);
+        return S_OK;
+    }
     if (!equal(iid,&IID_IUnknown) && !equal(iid,&IID_ID2D1Resource) &&
         !(brush ? equal(iid,&IID_ID2D1Brush)||equal(iid,&IID_ID2D1SolidColorBrush) :
-            equal(iid,&IID_ID2D1DeviceContext)||equal(iid,&IID_ID2D1RenderTarget))) return E_NOINTERFACE;
+            equal(iid,&IID_ID2D1DeviceContext)||equal(iid,&IID_ID2D1RenderTarget))) {
+        return E_NOINTERFACE;
+    }
     *out=iface;
     IUnknown_AddRef(iface);
     return S_OK;
@@ -67,6 +105,7 @@ static ULONG WINAPI release(IUnknown *iface)
         if ((const void *)iface->lpVtbl==&solid_vt) release((IUnknown *)((struct solid *)iface)->owner);
         else {
             if (c->surface) IDXGISurface_Release(c->surface);
+            if (c->params) IUnknown_Release((IUnknown *)c->params);
             if (c->target) IUnknown_Release((IUnknown *)c->target);
             if (c->device) IUnknown_Release((IUnknown *)c->device);
         }
@@ -121,8 +160,16 @@ static void WINAPI pop_clip(ID2D1RenderTarget *rt)
 }
 static BOOL clip_packet(struct context *c,struct packet *p,UINT *n)
 {
-    if (!c->depth) return TRUE;
-    D2D1_RECT_F r=c->clips[c->depth-1];
+    if (!c->depth && !c->guarded && !c->primitive) return TRUE;
+    D2D1_RECT_F r=c->depth?c->clips[c->depth-1]:(D2D1_RECT_F){-65536,-65536,65536,65536};
+    if (c->guarded) {
+        r.left=max(r.left,c->guard.left);r.top=max(r.top,c->guard.top);
+        r.right=min(r.right,c->guard.right);r.bottom=min(r.bottom,c->guard.bottom);
+    }
+    if (c->primitive) {
+        r.left=max(r.left,c->primitive_rect.left);r.top=max(r.top,c->primitive_rect.top);
+        r.right=min(r.right,c->primitive_rect.right);r.bottom=min(r.bottom,c->primitive_rect.bottom);
+    }
     FLOAT x=max(p->x,r.left),y=max(p->y,r.top);
     FLOAT w=min(p->x+p->w,r.right)-x,h=min(p->y+p->h,r.bottom)-y;
     if (w<=0 || h<=0) return FALSE;
@@ -142,7 +189,10 @@ static HRESULT paint(struct context *c,ID2D1Brush *brush,struct packet *p,UINT n
 {
     struct solid *b=(struct solid *)brush;
     if (!c->drawing) return D2DERR_WRONG_STATE;
-    if (!b || b->iface.lpVtbl!=&solid_vt || b->owner!=c) return D2DERR_WRONG_RESOURCE_DOMAIN;
+    if (!b || b->iface.lpVtbl!=&solid_vt ||
+        (b->owner!=c && (!c->device || b->owner->device!=c->device))) return D2DERR_WRONG_RESOURCE_DOMAIN;
+    p->x+=c->identity._31;
+    p->y+=c->identity._32;
     if (!clip_packet(c,p,&n)) return S_OK;
     p->color=b->color;
     p->color.a*=b->opacity;
@@ -277,6 +327,10 @@ static void WINAPI draw_run(ID2D1RenderTarget *rt,D2D1_POINT_2F p,const DWRITE_G
 #include "wine-d2d-draw.inc"
 #include "d2d-bitmap.inc"
 #include "d2d-factory.inc"
+#include "d2d-state.inc"
+#include "d2d-path.inc"
+#include "d2d-group.inc"
+#include "d2d-simplify.inc"
 #include "d2d-surface.inc"
 #include "d2d-context.inc"
 
@@ -292,7 +346,7 @@ HRESULT WINAPI D2D1CreateDeviceContext(IDXGISurface *surface,const D2D1_CREATION
     if (desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM || desc.SampleDesc.Count!=1) return D2DERR_UNSUPPORTED_PIXEL_FORMAT;
     struct context *c=allocate(sizeof(*c));
     if (!c) return E_OUTOFMEMORY;
-    c->iface.lpVtbl=&context_vt;
+    c->iface.lpVtbl=&context_vt.base;
     c->renderer.lpVtbl=&renderer_vt;
     c->surface=surface;
     c->refs=1;
