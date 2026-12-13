@@ -245,6 +245,10 @@ static HRESULT WINAPI d3d_device_CreateTexture2D(ID3D11Device *iface,const D3D11
     impl->texture_desc=*desc;
     impl->texture_desc.MipLevels=1;
     impl->texture_iface.lpVtbl=&d3d_texture_vtbl;
+#ifdef EXECUTE_DXGI_RUNTIME
+    impl->shared_iface.lpVtbl=&shared_resource_vtbl;
+    impl->priority=DXGI_RESOURCE_PRIORITY_NORMAL;
+#endif
     *out=&impl->texture_iface; // transfer initial resource reference
     return S_OK;
 }

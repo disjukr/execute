@@ -343,6 +343,12 @@ static HRESULT WINAPI surface_query(IDXGISurface *iface,REFIID iid,void **out)
 #ifdef EXECUTE_D3D11_COM_FIXTURE
 #ifdef EXECUTE_DXGI_RUNTIME
     if (surface_impl(iface)->shared_iface.lpVtbl &&
+        (IsEqualGUID(iid,&IID_IDXGISurface1) || IsEqualGUID(iid,&IID_IDXGISurface2))) {
+        IDXGISurface_AddRef(iface);
+        *out=iface;
+        return S_OK;
+    }
+    if (surface_impl(iface)->shared_iface.lpVtbl &&
         (IsEqualGUID(iid,&IID_IDXGIResource1) || IsEqualGUID(iid,&IID_IDXGIResource))) {
         IDXGISurface_AddRef(iface);
         *out=&surface_impl(iface)->shared_iface;
@@ -396,9 +402,34 @@ static HRESULT WINAPI surface_unmap(IDXGISurface *iface)
     InterlockedExchange(&surface->busy,0);
     return bridge_status(status);
 }
+/* IDXGISurface2 appends the GDI methods and GetResource to IDXGISurface.
+ * Keep the base address stable for the D2D renderer. */
+#if defined(EXECUTE_D3D11_COM_FIXTURE) && defined(EXECUTE_DXGI_RUNTIME)
+static HRESULT WINAPI surface_dc(IDXGISurface2 *i,BOOL discard,HDC *out)
+{ if (out) *out=NULL; return DXGI_ERROR_INVALID_CALL; }
+static HRESULT WINAPI surface_release_dc(IDXGISurface2 *i,RECT *dirty)
+{ return DXGI_ERROR_INVALID_CALL; }
+static HRESULT WINAPI surface_resource(IDXGISurface2 *i,REFIID id,void **out,UINT *index)
+{
+    if (!index || !out) return E_INVALIDARG;
+    *index=0;
+    return IDXGISurface_QueryInterface((IDXGISurface *)i,id,out);
+}
+static const struct {
+    IDXGISurfaceVtbl base;
+    __typeof__(&surface_dc) dc;
+    __typeof__(&surface_release_dc) release_dc;
+    __typeof__(&surface_resource) resource;
+} surface2_vtbl={{
+#define surface_vtbl surface2_vtbl.base
+#else
 static const IDXGISurfaceVtbl surface_vtbl={
+#endif
     surface_query,surface_addref,surface_release,surface_set,surface_set_interface,surface_get,
     surface_device,surface_device,surface_desc,surface_map,surface_unmap,
+#if defined(EXECUTE_D3D11_COM_FIXTURE) && defined(EXECUTE_DXGI_RUNTIME)
+    },surface_dc,surface_release_dc,surface_resource
+#endif
 };
 
 static HRESULT create_surface_texture(IDXGIDevice *iface,const DXGI_SURFACE_DESC *desc,BOOL staged,BOOL render_target,BOOL readback,IDXGISurface **out)

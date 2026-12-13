@@ -26,7 +26,10 @@ static HRESULT WINAPI shared_legacy(IDXGIResource1 *i,HANDLE *out)
 static HRESULT WINAPI shared_usage(IDXGIResource1 *i,DXGI_USAGE *out)
 {
     if (!out) return E_INVALIDARG;
-    *out=DXGI_USAGE_SHARED|DXGI_USAGE_RENDER_TARGET_OUTPUT|DXGI_USAGE_SHADER_INPUT;
+    const D3D11_TEXTURE2D_DESC *desc=&SHARED(i)->texture_desc;
+    *out=(desc->MiscFlags&D3D11_RESOURCE_MISC_SHARED ? DXGI_USAGE_SHARED : 0) |
+         (desc->BindFlags&D3D11_BIND_RENDER_TARGET ? DXGI_USAGE_RENDER_TARGET_OUTPUT : 0) |
+         (desc->BindFlags&D3D11_BIND_SHADER_RESOURCE ? DXGI_USAGE_SHADER_INPUT : 0);
     return S_OK;
 }
 static HRESULT WINAPI shared_set_priority(IDXGIResource1 *i,UINT priority)
@@ -39,9 +42,12 @@ static HRESULT WINAPI shared_get_priority(IDXGIResource1 *i,UINT *out)
 }
 static HRESULT WINAPI shared_subresource(IDXGIResource1 *i,UINT index,IDXGISurface2 **out)
 {
-    if (!out || index) return E_INVALIDARG;
+    if (!out) return E_INVALIDARG;
     *out=NULL;
-    return E_NOTIMPL;
+    if (index) return E_INVALIDARG;
+    IDXGISurface_AddRef(SURFACE(i));
+    *out=(IDXGISurface2 *)SURFACE(i);
+    return S_OK;
 }
 static HRESULT WINAPI shared_create_handle(IDXGIResource1 *i,const SECURITY_ATTRIBUTES *attributes,
         DWORD access,LPCWSTR name,HANDLE *out)
@@ -49,6 +55,7 @@ static HRESULT WINAPI shared_create_handle(IDXGIResource1 *i,const SECURITY_ATTR
     struct browser_surface *s=SHARED(i);
     if (!out) return E_INVALIDARG;
     *out=NULL;
+    if (!(s->texture_desc.MiscFlags&D3D11_RESOURCE_MISC_SHARED_NTHANDLE)) return DXGI_ERROR_INVALID_CALL;
     if (attributes || name) return E_NOTIMPL;
     if (!access || (access & ~(DXGI_SHARED_RESOURCE_READ|DXGI_SHARED_RESOURCE_WRITE))) return E_INVALIDARG;
     if (InterlockedCompareExchange(&s->exported,1,0)) return DXGI_ERROR_INVALID_CALL;

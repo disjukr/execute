@@ -38,6 +38,22 @@ static void check_shared_texture(ID3D11Device *device,ID3D11Device *reader,DXGI_
     if (owner!=reader || desc.Format!=format || desc.Width!=32 || desc.Height!=32) ExitProcess(142);
     ID3D11Device_Release(owner);
     ID3D11Texture2D_Release(opened);
+
+    if (format!=DXGI_FORMAT_B8G8R8A8_UNORM) return;
+    desc.MiscFlags=0;
+    IDXGISurface2 *view=NULL;
+    UINT index=99;
+    if (FAILED(ID3D11Device_CreateTexture2D(device,&desc,NULL,&texture)) ||
+        FAILED(ID3D11Texture2D_QueryInterface(texture,&resource_id,(void **)&resource)) ||
+        IDXGIResource1_CreateSharedHandle(resource,NULL,access,NULL,&again)!=DXGI_ERROR_INVALID_CALL ||
+        IDXGIResource1_CreateSubresourceSurface(resource,1,&view)!=E_INVALIDARG || view ||
+        FAILED(IDXGIResource1_CreateSubresourceSurface(resource,0,&view))) ExitProcess(143);
+    IDXGIResource1_Release(resource);
+    ID3D11Texture2D_Release(texture);
+    if (FAILED(IDXGISurface2_GetResource(view,&texture_id,(void **)&opened,&index)) ||
+        opened!=texture || index) ExitProcess(144);
+    ID3D11Texture2D_Release(opened);
+    IDXGISurface2_Release(view);
 }
 
 static void check_matrices(HMODULE module)
