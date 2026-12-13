@@ -532,7 +532,7 @@ static NTSTATUS guest_token_query_access(uint64_t handle, unsigned kind, unsigne
     if (kind==TokenIsSandboxed && (handle==(uint64_t)-6 || handle==(uint64_t)-4)) return STATUS_SUCCESS;
     /* Package identity and AppContainer isolation are separate. The process
      * pseudo-handle reports the same guest metadata as an opened handle. */
-    if (handle==(uint64_t)-4 && kind==TokenIsAppContainer) return STATUS_SUCCESS;
+    if (handle==(uint64_t)-4 && (kind==TokenIsAppContainer || kind==TokenElevation || kind==TokenElevationType)) return STATUS_SUCCESS;
     if (handle==(uint64_t)-4) return STATUS_NOT_SUPPORTED;
     const struct guest_query_token *token=find_guest_token(handle);
     if (!token) return STATUS_INVALID_HANDLE;
@@ -599,7 +599,12 @@ uint32_t query_guest_token(uint64_t handle, unsigned kind, uintptr_t output, uns
     NTSTATUS status=guest_token_query_access(handle,kind,&level);
     if (!status) {
         status=STATUS_NOT_SUPPORTED;
-        if (kind==TokenGroups) status=guest_token_groups(output,capacity,returned);
+        if (kind==TokenElevation || kind==TokenElevationType) {
+            /* The guest desktop uses an ordinary account with no linked admin token. */
+            const DWORD value=kind==TokenElevation ? 0 : TokenElevationTypeDefault;
+            status=guest_token_copy(output,capacity,returned,&value,sizeof(value));
+        }
+        else if (kind==TokenGroups) status=guest_token_groups(output,capacity,returned);
         else if (kind==TokenIntegrityLevel) status=guest_token_integrity(output,capacity,returned);
         else if (kind==TokenUser || kind==TokenOwner) status=guest_token_user(kind==TokenOwner,output,capacity,returned);
         else if (kind==TokenPrivileges) status=guest_token_copy(output,capacity,returned,&guest_privileges,sizeof(guest_privileges));

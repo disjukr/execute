@@ -370,6 +370,10 @@ unsigned start(void)
     if (NtQueryInformationToken((void *)-4,3,&token_info,4,&used)!=0xc00000bb ||
         token_info!=0x12345678 || used!=99) return 23;
     if (NtQueryInformationToken((void *)1,29,&token_info,4,&used)!=0xc0000008) return 24;
+    unsigned elevation=99, length=0;
+    if (NtQueryInformationToken((void *)-4,20,NULL,0,&length)!=0xc0000023 || length!=4 ||
+        NtQueryInformationToken((void *)-4,20,&elevation,4,&length) || elevation || length!=4 ||
+        NtQueryInformationToken((void *)-4,18,&elevation,4,&length) || elevation!=1) return 124;
     unsigned stamp=12, state_size=sizeof(token_info);
     const uint64_t unmodeled_wnf=UINT64_C(0x41c6013da3bc2875);
     if (NtQueryWnfStateData(&unmodeled_wnf,0,0,&stamp,&token_info,&state_size)!=0xc00000bb ||
