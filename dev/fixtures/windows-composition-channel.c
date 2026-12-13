@@ -9,7 +9,8 @@ void start(void)
     LONG (WINAPI *section)(UINT,UINT,UINT64,HANDLE *)=(void *)GetProcAddress(u,"NtDCompositionCreateAndBindSharedSection");
     LONG (WINAPI *set_event)(UINT,HANDLE)=(void *)GetProcAddress(u,"NtDCompositionSetChannelCommitCompletionEvent");
     LONG (WINAPI *commit)(UINT,UINT *,BYTE *,UINT,UINT)=(void *)GetProcAddress(u,"NtDCompositionCommitChannel");
-    if (!commit || !set_event || !create || !destroy || !batch || !section) ExitProcess(1);
+    LONG (WINAPI *sync)(UINT)=(void *)GetProcAddress(u,"NtDCompositionSynchronize");
+    if (!sync || !commit || !set_event || !create || !destroy || !batch || !section) ExitProcess(1);
     UINT channel=0,size=4096,*buffer=NULL,count=99;
     BYTE retry=1;
     if (create(&channel,&size,&buffer) || !channel || !buffer || size<32) ExitProcess(2);
@@ -87,6 +88,6 @@ void start(void)
         WaitForSingleObject(copy,0)!=WAIT_OBJECT_0) ExitProcess(15);
     if (set_event(channel,NULL) || commit(channel,&sequence,&retry,0,0) || sequence!=2 ||
         WaitForSingleObject(copy,0)!=WAIT_TIMEOUT || !CloseHandle(copy)) ExitProcess(16);
-    if (destroy(channel) || !destroy(channel) || data[0]!=42 || !UnmapViewOfFile(data)) ExitProcess(8);
+    if (sync(channel) || destroy(channel) || !sync(channel) || !destroy(channel) || data[0]!=42 || !UnmapViewOfFile(data)) ExitProcess(8);
     ExitProcess(42);
 }

@@ -3,7 +3,7 @@ enum composition_operation { COMPOSITION_FRAME_STATISTICS, COMPOSITION_CREATE_CH
     COMPOSITION_CONNECT, COMPOSITION_SUBMIT, COMPOSITION_BATCH,
     COMPOSITION_BATCH_ID, COMPOSITION_RELEASE_ALL, COMPOSITION_WAIT,
     COMPOSITION_CREATE_SURFACE, COMPOSITION_BIND_SURFACE, COMPOSITION_BIND_SECTION,
-    COMPOSITION_SET_EVENT, COMPOSITION_OPERATION_COUNT };
+    COMPOSITION_SET_EVENT, COMPOSITION_SYNCHRONIZE, COMPOSITION_OPERATION_COUNT };
 static uint64_t composition_pc[COMPOSITION_OPERATION_COUNT];
 EXPORT("bindCompositionPC") void bind_composition_pc(unsigned op,uint64_t pc)
 {
@@ -157,6 +157,8 @@ static uint32_t composition_dispatch(unsigned op,uint64_t first,uint64_t second,
     case COMPOSITION_RELEASE_ALL:
         composition_release_resources(channel);
         return 0;
+    case COMPOSITION_SYNCHRONIZE:
+        /* Channel batches publish synchronously under this same mapping lease. */
     case COMPOSITION_WAIT:
         return 0;
     case COMPOSITION_BATCH:
