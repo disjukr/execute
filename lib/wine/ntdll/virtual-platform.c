@@ -1006,6 +1006,14 @@ uint32_t create_guest_section(uintptr_t output, uint32_t access, uintptr_t attri
     return create_section_impl(output,access,attributes,maximum,protect,flags,file,0,NULL);
 }
 
+/* Only used while holding the mapping lease. The compositor snapshots
+ * the bytes before publishing anything to the browser. */
+const void *composition_section_range(const struct guest_section *section, size_t offset, size_t length)
+{
+    if (!section || offset>section->size || length>section->size-offset) return NULL;
+    return (const char *)section->frames+offset;
+}
+
 uint32_t create_composition_section(uintptr_t output, uint64_t length, struct guest_section **owner)
 {
     return create_section_impl(output,SECTION_MAP_READ|SECTION_MAP_WRITE|SECTION_QUERY,0,

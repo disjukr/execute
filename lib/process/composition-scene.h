@@ -79,8 +79,18 @@ static int scene_sprite(struct composition_scene *s,struct composition_resources
     if (brush->type==0x16) rgba=scene_property(brush,15,0,16);
     if (brush->type==0x69) {
         image=scene_ref(state,brush,1);
-        rgba=scene_property(scene_ref(state,brush,0),15,0,16);
-        if (!rgba) return 1;
+        struct composition_resource *fill=scene_ref(state,brush,0);
+        rgba=scene_property(fill,15,0,16);
+        /* A backdrop effect cannot sample the host desktop. Use its supplied
+         * tint as the opaque fallback behind the mask. */
+        struct composition_resource *backdrop=scene_ref(state,fill,0x80000000);
+        if (fill && fill->type==0x37 && backdrop && backdrop->type==9) {
+            const uint32_t *tint=scene_property(scene_ref(state,fill,1),15,1,28);
+            if (tint && tint[2]==70) {
+                __builtin_memcpy(color,tint+3,12);
+                rgba=NULL;
+            } else return 1;
+        } else if (!rgba) return 1;
     }
     if (rgba) __builtin_memcpy(color,rgba,16);
     color[3]*=scene_float(r,0x1a,1);
@@ -193,8 +203,98 @@ static void scene_manipulation(struct composition_resources *state,
     }
 }
 
+/* ShapeVisual holds a list of SpriteShape references. Static paths use a
+ * shared section and a 3x2 affine transform. Copy path data into the scene,
+ * never pass a section address through the browser transport. */
+static int scene_path_color(struct composition_resources *state,struct composition_resource *brush,float color[4])
+{
+    if (!brush || brush->type!=0x16) return 0;
+    const uint32_t *rgba=scene_property(brush,15,0,16);
+    if (rgba) __builtin_memcpy(color,rgba,16);
+    else {
+        /* A ColorBrush may be bound to a Color property set (byte RGBA). */
+        for (unsigned i=1;i<COMPOSITION_RESOURCE_LIMIT;i++) {
+            struct composition_resource *expr=composition_find(state,i);
+            if (!expr || expr->type!=0x3a || scene_ref(state,expr,2)!=brush) continue;
+            const uint32_t *refs=scene_property(expr,17,13,8);
+            const uint32_t *disabled=scene_property(expr,11,6,8);
+            if (!refs || refs[0]!=1 || (disabled && disabled[1])) continue;
+            const uint32_t *value=scene_property(composition_find(state,refs[1]),15,1,28);
+            if (!value || value[2]!=69) continue;
+            __builtin_memcpy(color,value+3,16);
+            for (unsigned j=0;j<4;j++) color[j]/=255;
+            rgba=value;
+            break;
+        }
+        if (!rgba) return 0;
+    }
+    for (unsigned j=0;j<4;j++) if (!(color[j]>=0 && color[j]<=1)) return 0;
+    return color[3]>0;
+}
+
+static int scene_shapes(struct composition_scene *s,struct composition_resources *state,
+                        struct composition_resource *visual,float x,float y,float sx,float sy)
+{
+    const uint32_t *size=scene_property(visual,15,29,8),*list=scene_property(visual,17,52,4);
+    if (!size || !list || list[0]>512 || !scene_property(visual,17,52,(list[0]+1)*4)) return 1;
+    float dims[2];
+    __builtin_memcpy(dims,size,8);
+    float width=dims[0]*sx,height=dims[1]*sy;
+    if (!(width>0 && height>0 && width<=DCOMP_INLINE_RASTER_MAX_EDGE && height<=DCOMP_INLINE_RASTER_MAX_EDGE)) return 1;
+    struct composition_resource *last_brush=NULL;
+    float color[4];
+    for (unsigned i=1;i<=list[0];i++) {
+        struct composition_resource *shape=composition_find(state,list[i]);
+        if (!shape || shape->type!=0xa3) continue;
+        struct composition_resource *path=scene_ref(state,shape,3);
+        if (!path || path->type!=0x71) continue;
+        struct composition_resource *section=scene_ref(state,path,5);
+        const uint32_t *offset=scene_property(path,11,6,12),*length=scene_property(path,11,7,12);
+        if (!section || !offset || !length || offset[2] || length[2] || !length[1] ||
+            length[1]>65536 || length[1]%8) continue;
+        const void *data=composition_section_range(section->section,offset[1],length[1]);
+        float m[8]={1,0,0,1,0,0,0,0};
+        struct composition_resource *brush=scene_ref(state,shape,1);
+        if (!data || !brush) continue;
+        if (brush!=last_brush) {
+            last_brush=NULL;
+            if (!scene_path_color(state,brush,color)) continue;
+            last_brush=brush;
+        }
+        struct composition_resource *transform=scene_ref(state,shape,0);
+        if (transform) {
+            const uint32_t *matrix=scene_property(transform,15,7,24);
+            if (matrix) __builtin_memcpy(m,matrix,24);
+            else {
+                /* Component transforms scale around CenterPoint, then translate. */
+                float center[2]={0},offset_xy[2]={0},scale[2]={1,1};
+                const uint32_t *pivot=scene_property(transform,15,2,8);
+                const uint32_t *offset_xy_prop=scene_property(transform,15,3,8);
+                const uint32_t *factors=scene_property(transform,15,6,8);
+                if (pivot) __builtin_memcpy(center,pivot,8);
+                if (offset_xy_prop) __builtin_memcpy(offset_xy,offset_xy_prop,8);
+                if (factors) __builtin_memcpy(scale,factors,8);
+                m[0]=scale[0]; m[3]=scale[1];
+                for (unsigned j=0;j<2;j++) m[4+j]=offset_xy[j]+center[j]*(1-scale[j]);
+            }
+        }
+        for (unsigned j=0;j<6;j++) m[j]*=(j&1) ? sy : sx;
+        unsigned slots=(length[1]+15)/16;
+        struct scene_record *out=scene_reserve(s,slots+6);
+        if (!out) return 0;
+        out[0]=(struct scene_record){0,x,y,DCOMP_BEGIN_TRANSLATION};
+        out[1]=(struct scene_record){length[1],width,height,DCOMP_SOURCE_PATH};
+        __builtin_memcpy(out+2,color,16);
+        __builtin_memcpy(out+3,m,32);
+        out[4+slots]=(struct scene_record){0};
+        __builtin_memcpy(out+5,data,length[1]);
+        out[5+slots]=(struct scene_record){0,0,0,DCOMP_END_TRANSFORM};
+    }
+    return 1;
+}
+
 static int scene_walk(struct composition_scene *s,struct composition_resources *state,
-                      struct composition_resource *r,float x,float y,unsigned depth)
+                      struct composition_resource *r,float x,float y,float sx,float sy,unsigned depth)
 {
     if (!r || !r->type) return 1;
     if (depth>128 || ++s->visited>COMPOSITION_RESOURCE_LIMIT) return 0;
@@ -211,11 +311,46 @@ static int scene_walk(struct composition_scene *s,struct composition_resources *
             float translation[2];
             __builtin_memcpy(translation,matrix+12,8);
             x+=translation[0]; y+=translation[1];
+            /* XAML can fold a ShapeVisual's scale into its ancestor's matrix
+             * instead of setting the separate Scale property. */
+            if (!matrix[1] && !matrix[4]) {
+                float diagonal[2];
+                __builtin_memcpy(diagonal,matrix,4);
+                __builtin_memcpy(diagonal+1,matrix+5,4);
+                sx*=diagonal[0]; sy*=diagonal[1];
+            }
         } else scene_manipulation(state,transform,&x,&y);
+        const uint32_t *scale=scene_property(transform,15,8,8);
+        if (scale) {
+            float factors[2];
+            __builtin_memcpy(factors,scale,8);
+            sx*=factors[0]; sy*=factors[1];
+        }
+    }
+    if (r->type==0x9a && !scene_shapes(s,state,r,x,y,sx,sy)) return 0;
+    struct composition_resource *clip=scene_ref(state,r,7);
+    const uint32_t *size=scene_property(r,15,29,8);
+    /* Inset clips on scrolling lists exclude the content below the viewport. */
+    float bottom=scene_float(clip,8,0);
+    const uint32_t *inset=scene_property(clip,11,21,8);
+    int clipped=clip && clip->type==0x7d && inset && inset[1] && size && bottom>0;
+    if (clipped) {
+        float dims[2];
+        __builtin_memcpy(dims,size,8);
+        if (!(dims[0]>0 && dims[1]>bottom)) return 1;
+        struct scene_record *out=scene_reserve(s,2);
+        if (!out) return 0;
+        out[0]=(struct scene_record){0,x,y,DCOMP_BEGIN_CLIP};
+        out[1]=(struct scene_record){0,x+dims[0],y+dims[1]-bottom,DCOMP_CLIP_BOUNDS};
     }
     if (r->type==0xa4 && !scene_sprite(s,state,r,x,y)) return 0;
     for (unsigned i=0;i<r->child_count;i++)
-        if (!scene_walk(s,state,composition_find(state,r->children[i]),x,y,depth+1)) return 0;
+        if (!scene_walk(s,state,composition_find(state,r->children[i]),x,y,sx,sy,depth+1)) return 0;
+    if (clipped) {
+        struct scene_record *end=scene_reserve(s,1);
+        if (!end) return 0;
+        *end=(struct scene_record){0,0,0,DCOMP_END_CLIP};
+    }
     return 1;
 }
 
@@ -228,7 +363,7 @@ static int composition_snapshot(struct composition_scene *s,struct composition_r
         struct scene_record *target=scene_reserve(s,1);
         if (!target) return 0;
         *target=(struct scene_record){r->hwnd,0,0,DCOMP_TARGET_LOWER+r->plane};
-        if (!scene_walk(s,state,scene_ref(state,r,0x34),0,0,0)) return 0;
+        if (!scene_walk(s,state,scene_ref(state,r,0x34),0,0,1,1,0)) return 0;
     }
     return 1;
 }

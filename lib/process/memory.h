@@ -80,6 +80,7 @@ uint32_t unmap_guest_section(uint64_t process, uintptr_t address);
 uint32_t close_guest_section(uint64_t handle);
 struct guest_section;
 uint32_t create_composition_section(uintptr_t output, uint64_t length, struct guest_section **owner);
+const void *composition_section_range(const struct guest_section *section, size_t offset, size_t length);
 void release_guest_section(struct guest_section *section);
 uintptr_t claim_borrowed_heap(uintptr_t base, uintptr_t size);
 void release_borrowed_heap(uintptr_t base);
