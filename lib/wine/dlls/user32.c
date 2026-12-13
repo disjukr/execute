@@ -2488,6 +2488,10 @@ BOOL WINAPI DrawFocusRect(HDC dc,const RECT *rect)
 LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
 #ifdef _WIN64
+    if (msg>=WM_POINTERUPDATE && msg<=WM_POINTERHWHEEL) {
+        WNDPROC handler=(WNDPROC)InterlockedCompareExchangePointer(&natural_input_handler,NULL,NULL);
+        if (handler) return handler(hwnd,msg,w,l);
+    }
     if (msg==WM_GESTURE) {
         CloseGestureInfoHandle((HGESTUREINFO)l);
         return 0;

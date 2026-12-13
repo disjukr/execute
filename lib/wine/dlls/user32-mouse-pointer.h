@@ -1,3 +1,30 @@
+/* USER32 ordinal 2518 installs the system default handler. Keep one
+ * loader reference while DefWindowProc can dispatch pointer messages. */
+static void *volatile natural_input_handler;
+
+BOOL WINAPI RegisterNaturalInputHandler(void)
+{
+    if (InterlockedCompareExchangePointer(&natural_input_handler,NULL,NULL)) return TRUE;
+    HMODULE input=LoadLibraryW(L"C:\\Windows\\System32\\ninput.dll");
+    if (!input) return FALSE;
+    void *handler=(void *)GetProcAddress(input,"DefaultInputHandler");
+    if (!handler || InterlockedCompareExchangePointer(&natural_input_handler,handler,NULL))
+        FreeLibrary(input);
+    return handler!=NULL;
+}
+
+/* The guest has a single monitor, so pointer coordinates need no
+ * inter-monitor DPI correction. The scale is a ratio, not a pixel size. */
+BOOL WINAPI GetHimetricScaleFactorFromPixelLocation(const void *source,POINT pixel,UINT *numerator,UINT *denominator)
+{
+    if (!source || !numerator || !denominator) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    *numerator=*denominator=1;
+    return TRUE;
+}
+
 /* Mouse-in-pointer flag and pointer promotion follow Wine win32u input. */
 static LONG enable_mouse_in_pointer=-1;
 #define RtlSetLastWin32Error SetLastError
