@@ -159,6 +159,7 @@ function HostTest() {
           ] : [],
       };
       const spec = { path: executable, cwd, args: argv,
+        d3d11Preview: !packageData && new URLSearchParams(location.search).has("d3d11Preview"),
         packageData: packageData && catalog ? { ...packageData, winrtCatalog: catalog.bytes } : packageData };
       setLaunch({ id, spec, fileSystem, registry, dllSearch, apiSetSchema });
     } catch (problem) { setError(errorMessage(problem)); }

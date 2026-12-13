@@ -20,7 +20,7 @@
 #include "../../process/process-services.h"
 #endif
 #ifdef EXECUTE_DXGI_RUNTIME
-unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
+unsigned GuiRequest(HWND,unsigned,unsigned,const void *);
 #endif
 #include <wine/list.h>
 

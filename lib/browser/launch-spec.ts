@@ -44,6 +44,8 @@ export interface ExecuteWindowsPackageData {
 }
 
 export interface LaunchSpec {
+  /** Limited AMD64 browser D3D11 preview for standalone applications. */
+  d3d11Preview?: boolean;
   /** Absolute guest Windows path to the executable. */
   path: string;
   /** Arguments after argv[0]. */

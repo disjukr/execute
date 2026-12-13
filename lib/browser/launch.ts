@@ -11,6 +11,7 @@ import { isI386 } from "./pe.js";
 import { amd64Libraries } from "./amd64-libraries.js";
 import { createCompositionGpu } from "./graphics/composition-webgpu.js";
 import { renderCompositionEffect } from "./graphics/composition-effects.js";
+import { createD3D11Runtime } from "./graphics/d3d11-runtime.js";
 import { createD3D9Runtime } from "./graphics/d3d9-runtime.js";
 import { runProcessGroup } from "./process-group.js";
 
@@ -159,7 +160,13 @@ export async function runExecutable(
       ].map((name) => "i386-" + name + ".dll"),
     );
   }
+  const preview = spec.d3d11Preview === true;
+  if (preview) {
+    if (isI386(image) || packageData) throw Error("D3D11 preview requires a standalone AMD64 executable");
+    libraries.push("d3d11.dll");
+  }
   async function fetchAsset(name: string) {
+    if (preview && (name === "dxgi.dll" || name === "d3d11.dll")) name = "d3d11/" + name;
     const asset = name === "kernelbase.dll" && locale !== "ja_JP" ? "kernelbase-" + locales[locale][0] + ".dll" : name;
     const response = await fetch(new URL(asset, base), { signal });
     if (!response.ok)
@@ -183,6 +190,7 @@ export async function runExecutable(
   const watchChannel = typeof fileSystem.watchDirectory === "function" ? new MessageChannel() : undefined;
   const watchHost = watchChannel && attachDirectoryWatchHost(watchChannel.port1,fileSystem);
   const d3d9 = isI386(image) ? undefined : createD3D9Runtime();
+  const d3d11 = preview ? await createD3D11Runtime() : undefined;
   return runProcessGroup(
     module,
     { ...Object.fromEntries(dlls), [path]: image },
@@ -191,6 +199,11 @@ export async function runExecutable(
     {
       display,
       d3d9,
+      d3d11,
+      testGraphicsTransfer: d3d11?.transfer,
+      testGraphicsSnapshots: d3d11?.snapshots,
+      testD3D11ReadbackFixture: preview,
+      testDxgiHwndFixture: preview,
       createCompositionGpu,
       renderCompositionEffect,
       baseURL: base,

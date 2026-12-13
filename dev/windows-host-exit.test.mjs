@@ -165,6 +165,11 @@ try {
     assert.equal(BigInt(volume.total), nativeVolume.blocks * nativeVolume.bsize);
     assert.ok(BigInt(volume.available) <= BigInt(volume.free));
   }
+  if (process.env.EXECUTE_TEST_D3D11_PREVIEW) {
+    const preview = new URL(url);
+    preview.searchParams.set("d3d11Preview", "1");
+    url = preview.href;
+  }
   const runtime = await fetch(new URL("/execute-runtime/process.wasm", url));
   assert.equal(runtime.headers.get("content-type"), "application/wasm", "Build the runtime before testing");
   await runtime.body?.cancel();
@@ -300,6 +305,17 @@ try {
     assert.deepEqual(exceptions, []);
     console.log("System32 calc guest package handoff passed", { family });
   } else if (probe) {
+    if (process.env.EXECUTE_TEST_D3D11_PREVIEW) {
+      await call("Page.enable");
+      await call("Page.addScriptToEvaluateOnNewDocument", { source: `
+        window.d3dCommands = [];
+        const submit = GPUQueue.prototype.submit;
+        GPUQueue.prototype.submit = function(buffers) {
+          for (const buffer of buffers) if (buffer.label) window.d3dCommands.push(buffer.label);
+          return submit.call(this, buffers);
+        };
+      ` });
+    }
     await call("Page.navigate", { url });
     if (process.argv[5] === "--check-composition-scene") {
       await poll("translated DirectComposition sprite", () => evaluate(`(() => {
@@ -327,6 +343,12 @@ try {
     }, guestTimeoutMs);
     assert.equal(outcome, "Guest exited with code " + expectedCode + ".", target + " — " + outcome);
     assert.deepEqual(exceptions, []);
+    if (process.env.EXECUTE_TEST_D3D11_PREVIEW) {
+      const commands = await evaluate("window.d3dCommands");
+      console.log("D3D11 submissions", commands);
+      assert.ok(commands.includes("Execute D3D11 Clear"));
+      if (process.env.EXECUTE_TEST_D3D11_PREVIEW === "draw") assert.ok(commands.includes("Execute D3D11 Draw"));
+    }
     console.log("Windows host probe passed", { target, expectedCode });
   } else if (!notepad) {
     await call("Page.navigate", { url });

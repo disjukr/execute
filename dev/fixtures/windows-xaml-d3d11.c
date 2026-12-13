@@ -166,6 +166,22 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
 }
 #endif
 
+#ifdef PROBE_BROWSER
+void start(void)
+{
+    ID3D11Device *device=NULL;
+    ID3D11DeviceContext *context=NULL;
+    D3D_FEATURE_LEVEL level;
+    HRESULT hr=D3D11CreateDevice(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            NULL,0,D3D11_SDK_VERSION,&device,&level,&context);
+    if (FAILED(hr)) ExitProcess(hr);
+    if (!device || !context) ExitProcess(80);
+    check_readback(device,context);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    ExitProcess(42);
+}
+#else
 void start(void)
 {
     static const D3D_FEATURE_LEVEL levels[]={
@@ -233,3 +249,5 @@ void start(void)
     ExitProcess(55);
 }
 
+
+#endif
