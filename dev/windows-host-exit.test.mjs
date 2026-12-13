@@ -206,7 +206,8 @@ try {
       const [prefix, line] = msg.params.args;
       if (calculatorModel && prefix?.value === "[Win32 debug]" && line?.value?.startsWith?.("Calculator display "))
         displays.push(line.value.slice("Calculator display ".length));
-      if (prefix?.value === "[Win32 debug]" && /^WinRT (?:fail-fast|stowed) HRESULT /.test(line?.value))
+      if (prefix?.value === "[Win32 debug]" && typeof line?.value === "string" &&
+          (process.env.EXECUTE_TEST_WIN32_DEBUG === "1" || /^WinRT (?:fail-fast|stowed) HRESULT /.test(line.value)))
         console.error(line.value.slice(0, 512));
     }
     if (msg.method === "Runtime.exceptionThrown") exceptions.push(msg.params.exceptionDetails.text);

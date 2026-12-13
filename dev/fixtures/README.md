@@ -110,6 +110,11 @@ node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/wind
 `EXECUTE_TEST_GUEST_TIMEOUT_MS` overrides the 40-second timeout for each guest
 wait in `--guest-probe` and `--notepad` runs. It accepts 1 to 600000 milliseconds.
 
+Set `EXECUTE_TEST_WIN32_DEBUG=1` to include guest debug strings in local test logs.
+For packaged Notepad, `EXECUTE_TEST_NOTEPAD_SCREENSHOTS` selects a directory for
+startup and input screenshots. The editor must paint details and visibly add
+and remove the test text before the check passes.
+
 ## WinUI startup regressions
 
 Run the following probes from the repository root with the same Chromium
@@ -124,7 +129,7 @@ use the separate `--notepad` test with the path to the installed package executa
 $sdkLib = "C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x64"
 New-Item -ItemType Directory -Force build/windows-host-probes | Out-Null
 foreach ($probe in 'windows-ntdll-strings.c', 'windows-post-message-only.c',
-         'windows-object-name.c',
+         'windows-object-name.c', 'windows-string-length.c', 'windows-invariant-sort.c',
          'windows-send-notify-message.c', 'windows-timer-queue.c', 'windows-display-monitor.c',
          'windows-keyboard-layout.c',
          'windows-child-style.c', 'windows-hidden-child.cpp', 'windows-dcomp-visual-relative-size.cpp',

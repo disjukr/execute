@@ -178,20 +178,30 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
     throw error;
   });
   const point = {x: rect.x + 52, y: rect.y + 185};
-  assert.ok(await evaluate(`window.notepadEditor.parentElement.contains(
-    document.elementFromPoint(${point.x}, ${point.y}))`), "Packaged editor client is occluded");
 
   // Capture the compositor output, including the XAML island and translucent
   // input children. The main canvas backing store alone misses those layers.
   const clip = {x: rect.x + 6, y: rect.y + 40, width: 285, height: 168, scale: 1};
-  const snapshot = async () => {
+  const snapshot = async (loading=false) => {
     await reportExit();
-    assert.ok(await evaluate(`(() => {
+    const visible = await evaluate(`(() => {
       const canvas = window.notepadEditor;
       if (!canvas?.isConnected || !canvas.checkVisibility()) return false;
       const box = canvas.getBoundingClientRect();
       return Math.ceil(box.left) === ${rect.x} && Math.ceil(box.top) === ${rect.y};
-    })()`), "Packaged editor moved or closed during input verification");
+    })()`);
+    if (!visible) {
+      // Process teardown may remove the canvas before delivering processClosed.
+      await sleep(250);
+      await reportExit();
+      if (loading) {
+        Object.assign(rect,await findClient());
+        Object.assign(point,{x:rect.x+52,y:rect.y+185});
+        Object.assign(clip,{x:rect.x+6,y:rect.y+40});
+        return null;
+      }
+      assert.fail("Packaged editor moved or closed during input verification");
+    }
     const {data} = await call("Page.captureScreenshot", {format: "png", clip});
     const reply = await call("Runtime.evaluate", {awaitPromise: true, returnByValue: true,
       expression: `(async () => {
@@ -231,15 +241,22 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
         ...(type === "keyDown" && text ? {text} : {})});
   };
   const text = "execute42";
-  let waiting;
+  let waiting, captureAt=0;
   try {
     await poll("packaged Notepad client paints its content", async () => {
-      waiting = await snapshot();
+      waiting = await snapshot(true);
+      if (!waiting) return false;
+      if (artifacts && Date.now()>=captureAt) {
+        captureAt=Date.now()+10000;
+        await save("desktop",await call("Page.captureScreenshot",{format:"png"}));
+      }
       return hasPackagedContent(waiting.pixels, clip.width);
     });
   } finally {
     if (waiting) await save("client", waiting);
   }
+  assert.ok(await evaluate(`window.notepadEditor.parentElement.contains(
+    document.elementFromPoint(${point.x}, ${point.y}))`), "Packaged editor client is occluded");
   for (const type of ["mousePressed", "mouseReleased"])
     await call("Input.dispatchMouseEvent", {type, button: "left", clickCount: 1, ...point});
   // Require a settled compositor first and allow one blinking caret during
