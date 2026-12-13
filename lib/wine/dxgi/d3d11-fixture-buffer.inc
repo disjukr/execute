@@ -179,6 +179,21 @@ static struct fixture_buffer *dynamic_buffer(ID3D11DeviceContext *ctx,ID3D11Reso
         if ((ID3D11Resource *)&b->iface==resource && b->vertices && b->refs) return b;
     return NULL;
 }
+static BOOL update_buffer(ID3D11DeviceContext *ctx,ID3D11Resource *resource,
+        const D3D11_BOX *box,const void *data)
+{
+    wined3d_mutex_lock();
+    struct fixture_buffer *b=dynamic_buffer(ctx,resource);
+    if (b && data && !b->mapped && b->desc.Usage==D3D11_USAGE_DEFAULT) {
+        UINT start=box?box->left:0,end=box?box->right:b->desc.ByteWidth;
+        if (start<end && end<=b->desc.ByteWidth &&
+            (!box || (b->desc.BindFlags!=D3D11_BIND_CONSTANT_BUFFER && !box->top &&
+                box->bottom==1 && !box->front && box->back==1)))
+            memcpy((BYTE *)b->vertices+start,data,end-start);
+    }
+    wined3d_mutex_unlock();
+    return !!b;
+}
 static HRESULT map_vertices(ID3D11DeviceContext *ctx,ID3D11Resource *resource,D3D11_MAP mode,
         D3D11_MAPPED_SUBRESOURCE *out)
 {

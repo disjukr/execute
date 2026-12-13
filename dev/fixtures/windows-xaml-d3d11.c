@@ -287,6 +287,29 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
         ID3D11DeviceContext_Unmap(immediate,(ID3D11Resource *)vb,0);
     }
     ID3D11Buffer_Release(vb);
+    D3D11_BUFFER_DESC indices={64,D3D11_USAGE_DYNAMIC,D3D11_BIND_INDEX_BUFFER,D3D11_CPU_ACCESS_WRITE};
+    D3D11_BUFFER_DESC constants={16,D3D11_USAGE_DEFAULT,D3D11_BIND_CONSTANT_BUFFER};
+    ID3D11Buffer *ib=NULL,*cb=NULL,*bound=NULL;
+    if (FAILED(ID3D11Device_CreateBuffer(device,&indices,NULL,&ib)) ||
+        FAILED(ID3D11Device_CreateBuffer(device,&constants,NULL,&cb))) ExitProcess(149);
+    UINT values[]={1,2,3,4},offset=0;
+    DXGI_FORMAT index_format=DXGI_FORMAT_UNKNOWN;
+    ID3D11DeviceContext_UpdateSubresource(immediate,(ID3D11Resource *)cb,0,NULL,values,0,0);
+    ID3D11DeviceContext_IASetIndexBuffer(immediate,ib,DXGI_FORMAT_R16_UINT,2);
+    ID3D11DeviceContext_VSSetConstantBuffers(immediate,2,1,&cb);
+    ID3D11Buffer_Release(ib);
+    ID3D11Buffer_Release(cb);
+    ID3D11DeviceContext_IAGetIndexBuffer(immediate,&bound,&index_format,&offset);
+    if (bound!=ib || index_format!=DXGI_FORMAT_R16_UINT || offset!=2) ExitProcess(150);
+    ID3D11Buffer_Release(bound);
+    ID3D11DeviceContext_VSGetConstantBuffers(immediate,2,1,&bound);
+    if (bound!=cb) ExitProcess(151);
+    ID3D11Buffer_Release(bound);
+    ID3D11DeviceContext_ClearState(immediate);
+    ID3D11DeviceContext_VSGetConstantBuffers(immediate,2,1,&bound);
+    if (bound) ExitProcess(152);
+    ID3D11DeviceContext_IAGetIndexBuffer(immediate,&bound,&index_format,&offset);
+    if (bound || index_format || offset) ExitProcess(153);
     check_matrices(d2d);
     check_shadow_geometry((ID2D1Factory *)f);
     ID2D1RectangleGeometry *marker=NULL;

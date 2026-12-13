@@ -68,6 +68,17 @@ ATLAS_STATE(raster,RasterizerState,D3D11_RASTERIZER_DESC)
 ATLAS_STATE(depth,DepthStencilState,D3D11_DEPTH_STENCIL_DESC)
 #undef ATLAS_STATE
 
+static void WINAPI d3d_context_OMSetBlendState(ID3D11DeviceContext *i,ID3D11BlendState *state,
+        const FLOAT factor[4],UINT mask)
+{
+    struct fixture_context *c=d3d_context_impl(i);
+    if (state && (state->lpVtbl!=&blend_vt || blend_impl(state)->device!=&c->device->d3d_iface)) return;
+    c->blend=state?blend_impl(state)->desc.RenderTarget[0]:(D3D11_RENDER_TARGET_BLEND_DESC){
+        FALSE,D3D11_BLEND_ONE,D3D11_BLEND_ZERO,D3D11_BLEND_OP_ADD,D3D11_BLEND_ONE,
+        D3D11_BLEND_ZERO,D3D11_BLEND_OP_ADD,D3D11_COLOR_WRITE_ENABLE_ALL};
+    c->sample_mask=mask;
+    for (UINT j=0;j<4;j++) c->blend_factor[j]=factor?factor[j]:1;
+}
 static void WINAPI d3d_context_PSSetSamplers(ID3D11DeviceContext *i,UINT start,UINT count,
         ID3D11SamplerState *const *states)
 {

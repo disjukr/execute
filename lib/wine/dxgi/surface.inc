@@ -58,6 +58,11 @@ struct fixture_context {
 #ifdef EXECUTE_D3D11_DRAW_FIXTURE
     UINT viewport_width,viewport_height;
 #ifdef EXECUTE_ATLAS_DRAW
+    struct fixture_buffer *index,*constants[2][D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT];
+    UINT index_offset,sample_mask;
+    DXGI_FORMAT index_format;
+    D3D11_RENDER_TARGET_BLEND_DESC blend;
+    FLOAT blend_factor[4];
     struct browser_surface *sampled;
     D3D11_RECT scissor;
     BOOL scissoring,point_clamp;

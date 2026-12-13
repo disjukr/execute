@@ -252,9 +252,15 @@ static HRESULT WINAPI d3d_device_CreateTexture2D(ID3D11Device *iface,const D3D11
     *out=&impl->texture_iface; // transfer initial resource reference
     return S_OK;
 }
+#ifdef EXECUTE_ATLAS_DRAW
+static BOOL update_buffer(ID3D11DeviceContext *,ID3D11Resource *,const D3D11_BOX *,const void *);
+#endif
 static void WINAPI d3d_context_UpdateSubresource(ID3D11DeviceContext *iface,ID3D11Resource *resource,
         UINT index,const D3D11_BOX *box,const void *bytes,UINT row_pitch,UINT depth_pitch)
 {
+#ifdef EXECUTE_ATLAS_DRAW
+    if (!index && update_buffer(iface,resource,box,bytes)) return;
+#endif
     if (!resource || resource->lpVtbl!=(const ID3D11ResourceVtbl *)&d3d_texture_vtbl || index)
         d3d_fixture_unsupported();
     struct browser_surface *surface=d3d_texture_impl((ID3D11Texture2D *)resource);

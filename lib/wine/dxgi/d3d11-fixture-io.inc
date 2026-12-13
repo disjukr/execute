@@ -154,8 +154,18 @@ static void WINAPI d3d_context_OMGetRenderTargets(ID3D11DeviceContext *iface,UIN
     wined3d_mutex_unlock();
 }
 
+#ifdef EXECUTE_ATLAS_DRAW
+#include "atlas-bindings.inc"
+#endif
 static void clear_bound_io(struct fixture_context *context)
 {
+#ifdef EXECUTE_ATLAS_DRAW
+    ID3D11Buffer *empty[CONSTANT_SLOTS]={0};
+    set_constants(context,0,0,CONSTANT_SLOTS,empty);
+    set_constants(context,1,0,CONSTANT_SLOTS,empty);
+    d3d_context_IASetIndexBuffer(&context->iface,NULL,DXGI_FORMAT_UNKNOWN,0);
+    d3d_context_OMSetBlendState(&context->iface,NULL,NULL,UINT_MAX);
+#endif
     wined3d_mutex_lock();
     struct fixture_buffer *vertex=context->bound_vertex;
     struct fixture_target *view=context->bound_target;
