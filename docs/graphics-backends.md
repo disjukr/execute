@@ -2,15 +2,15 @@
 
 ## Current browser support
 
-The default Windows Calculator route keeps the system graphics DLLs and WARP. Execute composites its retained scene in WebGPU when available. Solid fills use one texel. Nine-grid coverage travels as A8 source tiles with separate color and insets, and identical masks can reuse a GPU texture. The Canvas renderer remains available after device loss. The compositor upload counters cover queue.writeTexture calls only. They exclude external images, CPU rasterization and GPU copies.
+For the AMD64 Microsoft.WindowsCalculator package, Execute selects the bundled DXGI, D3D11 and Direct2D DLLs when WebGPU device creation succeeds. Keep system DirectComposition and DirectWrite available through the guest file system. Setting d3d11Preview to false, or launching without a WebGPU device in automatic mode, preserves the system driver route. Execute composites its retained scene in WebGPU when available. Solid fills use one texel. Nine-grid coverage travels as A8 source tiles with separate color and insets, and identical masks can reuse a GPU texture. The Canvas renderer remains available after device loss. The compositor upload counters cover queue.writeTexture calls only. They exclude external images, CPU rasterization and GPU copies.
 
-Build with `node lib/build.js --with-d3d11-preview OUTPUT` and set `LaunchSpec.d3d11Preview` for standalone AMD64 tests. See [the fixture instructions](../dev/fixtures/README.md) for the optional, separately staged Iridia compiler and the Windows SDK probes. This profile currently supports the following operations.
+Build with `node lib/build.js OUTPUT` and set `LaunchSpec.d3d11Preview` for standalone AMD64 tests. See [the fixture instructions](../dev/fixtures/README.md) for the optional, separately staged Iridia compiler and the Windows SDK probes. This profile currently supports the following operations.
 
 - DXGI and D3D11 share a WebGPU device with composition. Tests cover BGRA clear, copy, bounded staging Map, and an immutable surface snapshot at EndDraw. A bitmap backup supports Canvas recovery.
 - D3D11 accepts a narrow feature level 10_0 subset. The triangle probe uses one float4 POSITION input and a constant-color pixel shader compiled from DXBC. Feature level reporting does not imply full API support. Some unsupported COM methods still terminate the guest.
 - Direct2D supports a DXGI surface device context, solid rectangles, scaled premultiplied BGRA images and text. Wine layout code and system DirectWrite feed cached grayscale coverage to WebGPU. Hosts must select the system dwrite.dll through filesystemFirst for text.
 
-The packaged Calculator is outside this profile. With all four preview DLLs selected the app requests device flags 0x28 (BGRA support and prevention of internal threading optimizations). After accepting these flags the last observed unsupported device QueryInterface was F898B024-B5C8-42CD-A14F-AC5ADBF4BE22. WinRT then reported E_NOINTERFACE before the first frame. The interface contract remains unidentified. Keep system DLL resolution for packages until initialization, arithmetic and rendering pass together.
+The Calculator route uses DirectWrite glyph analysis, shared device brushes and CPU-addressable A8 and BGRA atlases. The composition channel resolves those surfaces by handle and snapshots visible tiles for WebGPU. A CPU copy supports Canvas presentation if the GPU is lost. The guest still uses system XAML and DirectComposition. This route does not require the optional DXBC compiler. Other packages retain their default DLL selection.
 
 ## Targets
 
@@ -36,7 +36,7 @@ Use a small versioned renderer-worker protocol, based on the separation in WebWi
 
 The desktop launch path lazily creates a WebGPU compositor per process group.
 It draws from the same ordered scene as Canvas. The browser thread owns the
-device and the presentation surface. The standalone preview shares this device
+device and the presentation surface. Browser D3D11 shares this device
 with its D3D11 renderer. Shader translation runs in a separate worker.
 
 - Preflight the whole target before encoding. The current path supports

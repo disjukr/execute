@@ -44,7 +44,9 @@ export interface ExecuteWindowsPackageData {
 }
 
 export interface LaunchSpec {
-  /** Limited AMD64 browser D3D11 preview for standalone applications. */
+  /** Select the limited AMD64 WebGPU D3D11 implementation. The default
+   * enables it for Windows Calculator when a WebGPU device is available.
+   * Set false to keep system graphics for that package. */
   d3d11Preview?: boolean;
   /** Absolute guest Windows path to the executable. */
   path: string;

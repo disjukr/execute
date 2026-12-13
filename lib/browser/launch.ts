@@ -11,6 +11,7 @@ import { isI386 } from "./pe.js";
 import { amd64Libraries } from "./amd64-libraries.js";
 import { createCompositionGpu } from "./graphics/composition-webgpu.js";
 import { renderCompositionEffect } from "./graphics/composition-effects.js";
+import { GraphicsError } from "./graphics/contract.js";
 import { createD3D11Runtime } from "./graphics/d3d11-runtime.js";
 import { createD3D9Runtime } from "./graphics/d3d9-runtime.js";
 import { runProcessGroup } from "./process-group.js";
@@ -160,13 +161,24 @@ export async function runExecutable(
       ].map((name) => "i386-" + name + ".dll"),
     );
   }
-  const preview = spec.d3d11Preview === true;
-  if (preview) {
-    if (isI386(image) || packageData) throw Error("D3D11 preview requires a standalone AMD64 executable");
-    libraries.push("d3d11.dll","d2d1.dll");
+  const calculator = !isI386(image) &&
+    packageData?.packageFamilyName.toLowerCase() === "microsoft.windowscalculator_8wekyb3d8bbwe";
+  let d3d11: Awaited<ReturnType<typeof createD3D11Runtime>> | undefined;
+  if (spec.d3d11Preview ?? calculator) {
+    if (isI386(image)) throw Error("Browser D3D11 requires an AMD64 executable");
+    try {
+      d3d11 = await createD3D11Runtime(base);
+    } catch (error) {
+      // An explicit request must surface setup failures. Automatic selection
+      // can still use the system driver when the browser has no GPU device.
+      if (spec.d3d11Preview || !(error instanceof GraphicsError) ||
+          !["unsupported", "backend-failure"].includes(error.code)) throw error;
+    }
   }
+  const preview = !!d3d11;
+  if (preview) libraries.push("d3d11.dll", "d2d1.dll");
   async function fetchAsset(name: string) {
-    if (preview && (name === "dxgi.dll" || name === "d3d11.dll" || name === "dcomp.dll" || name === "d2d1.dll")) name = "d3d11/" + name;
+    if (preview && (name === "dxgi.dll" || name === "d3d11.dll" || (!packageData && name === "dcomp.dll") || name === "d2d1.dll")) name = "d3d11/" + name;
     const asset = name === "kernelbase.dll" && locale !== "ja_JP" ? "kernelbase-" + locales[locale][0] + ".dll" : name;
     const response = await fetch(new URL(asset, base), { signal });
     if (!response.ok)
@@ -185,12 +197,16 @@ export async function runExecutable(
         new Uint8Array(await (await fetchAsset(name)).arrayBuffer()),
       ]),
     ),
-  ]);
-  signal.throwIfAborted();
+  ]).then(result => {
+    signal.throwIfAborted();
+    return result;
+  }).catch(error => {
+    d3d11?.dispose();
+    throw error;
+  });
   const watchChannel = typeof fileSystem.watchDirectory === "function" ? new MessageChannel() : undefined;
   const watchHost = watchChannel && attachDirectoryWatchHost(watchChannel.port1,fileSystem);
   const d3d9 = isI386(image) ? undefined : createD3D9Runtime();
-  const d3d11 = preview ? await createD3D11Runtime(base) : undefined;
   return runProcessGroup(
     module,
     { ...Object.fromEntries(dlls), [path]: image },
