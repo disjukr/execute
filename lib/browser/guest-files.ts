@@ -57,6 +57,7 @@ interface Reply {
   bytes?: Uint8Array;
 }
 interface OpenFile {
+  snapshot?: Blob;
   directory?: DirectoryScan;
   pid: number;
   path: string;
@@ -295,6 +296,10 @@ export function guestFiles(fs: ExecuteFileSystem) {
           next += 4;
           const openedKey=objectKey(path);
           const opened = {
+            // Reuse the immutable bytes fetched at open only while this
+            // read-only handle excludes both writers and replacement.
+            snapshot: read && !write && !clear && !(q.share & 6) && contents instanceof Blob
+              ? contents : undefined,
             pid,
             path,
             key:openedKey,
@@ -409,6 +414,8 @@ export function guestFiles(fs: ExecuteFileSystem) {
           return { status: 0 };
         }
         if (q.op === "fileGetSize") {
+          if (file.snapshot && !q.withLinkCount)
+            return {status:0, values:[file.snapshot.size >>> 0, Math.floor(file.snapshot.size / 0x100000000)]};
           const info = await fs.stat?.(path);
           const contents = info?.size === undefined ? await fs.readFile(path) : undefined;
           const size = info?.size ?? (contents instanceof Blob ? contents.size : contents?.byteLength);
@@ -421,7 +428,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
         if (q.op === "fileSetEof" && file.appendOnly) return { status: ACCESS_DENIED };
         if (!(file.access & (q.op === "fileBeginRead" ? 1 : 2)))
           return { status: ACCESS_DENIED };
-        const contents = await fs.readFile(path);
+        const contents = file.snapshot ?? await fs.readFile(path);
         if (!contents) return { status: FILE_NOT_FOUND };
         if (q.op === "fileSetEof") {
           if (!Number.isSafeInteger(q.length) || q.length < 0) return { status: INVALID_PARAMETER };
