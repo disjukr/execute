@@ -8,35 +8,59 @@ struct composition_resource {
     uint64_t scalar[8];
     uint32_t reference[8],data[4];
 };
+enum { RESOURCE_PAGE_ITEMS=PAGE/sizeof(struct composition_resource),
+       RESOURCE_PAGES=(COMPOSITION_RESOURCE_LIMIT+RESOURCE_PAGE_ITEMS-1)/RESOURCE_PAGE_ITEMS };
 struct composition_resources {
-    struct composition_resource items[COMPOSITION_RESOURCE_LIMIT];
+    struct composition_resource *pages[RESOURCE_PAGES];
 };
+_Static_assert(sizeof(struct composition_resources)<=PAGE,"resource directory");
+
+static struct composition_resource *composition_find(struct composition_resources *state,unsigned id)
+{
+    if (!state || !id || id>=COMPOSITION_RESOURCE_LIMIT) return NULL;
+    struct composition_resource *page=state->pages[id/RESOURCE_PAGE_ITEMS];
+    return page ? &page[id%RESOURCE_PAGE_ITEMS] : NULL;
+}
 
 static void composition_drop_resources(struct composition_resources *old,
-                                       struct composition_resources *next)
+                                       struct composition_resources *next,int committed)
 {
     if (!old) return;
-    for (unsigned i=1;i<COMPOSITION_RESOURCE_LIMIT;i++) {
-        struct guest_section *section=old->items[i].section;
-        if (section && (!next || next->items[i].section!=section)) release_guest_section(section);
+    for (unsigned i=0;i<RESOURCE_PAGES;i++) {
+        struct composition_resource *page=old->pages[i],*keep=next ? next->pages[i] : NULL;
+        if (!page || page==keep) continue;
+        /* Pending pages borrow the original section references until publication. */
+        if (committed) for (unsigned j=0;j<RESOURCE_PAGE_ITEMS;j++) {
+            struct guest_section *section=page[j].section;
+            if (section && (!keep || keep[j].section!=section)) release_guest_section(section);
+        }
+        vm_release_frames(page,PAGE);
     }
-    vm_release_frames(old,sizeof(*old));
+    vm_release_frames(old,PAGE);
 }
 
 static void composition_release_resources(struct composition_channel *channel)
 {
-    composition_drop_resources(channel->resources,NULL);
+    composition_drop_resources(channel->resources,NULL,1);
     channel->resources=NULL;
 }
 
-static uint32_t composition_apply(struct composition_resources *next,uintptr_t p,uint32_t bytes,uint32_t *commands)
+static uint32_t composition_apply(const struct composition_resources *old,struct composition_resources *next,
+                                  uintptr_t p,uint32_t bytes,uint32_t *commands)
 {
     while (bytes) {
         uint32_t cmd[8]={0};
         if (bytes<8) return 0xc000000d;
         guest_read(cmd,p,bytes<sizeof(cmd) ? bytes : sizeof(cmd));
         if (!cmd[1] || cmd[1]>=COMPOSITION_RESOURCE_LIMIT) return 0xc000000d;
-        struct composition_resource *r=&next->items[cmd[1]];
+        unsigned index=cmd[1]/RESOURCE_PAGE_ITEMS;
+        if (!next->pages[index] || (old && next->pages[index]==old->pages[index])) {
+            struct composition_resource *page=vm_frames(PAGE);
+            if (!page) return 0xc0000017;
+            if (next->pages[index]) __builtin_memcpy(page,next->pages[index],PAGE);
+            next->pages[index]=page;
+        }
+        struct composition_resource *r=composition_find(next,cmd[1]);
         if (cmd[0]!=2 && !r->type) return 0xc0000008;
         unsigned size;
         switch (cmd[0]) {
@@ -70,7 +94,10 @@ static uint32_t composition_apply(struct composition_resources *next,uintptr_t p
             break;
         case 0x10:
             if (cmd[2]>=8 || cmd[3]>=COMPOSITION_RESOURCE_LIMIT) return 0xc00000bb;
-            if (cmd[3] && !next->items[cmd[3]].type) return 0xc0000008;
+            if (cmd[3]) {
+                struct composition_resource *target=composition_find(next,cmd[3]);
+                if (!target || !target->type) return 0xc0000008;
+            }
             r->reference[cmd[2]]=cmd[3];
             size=16;
             break;
@@ -93,15 +120,14 @@ static uint32_t composition_batch(struct composition_channel *channel,uint64_t u
     if (!guest_can_access(count,4,WRITE) || !guest_can_access(retry,1,WRITE) ||
         !guest_can_access(channel->address,used,READ)) status=0xc0000005;
     else if (used) {
-        struct composition_resources *next=vm_frames(sizeof(*next));
+        struct composition_resources *next=vm_frames(PAGE);
         if (!next) status=0xc0000017;
         else {
             if (channel->resources) __builtin_memcpy(next,channel->resources,sizeof(*next));
-            else __builtin_memset(next,0,sizeof(*next));
-            status=composition_apply(next,channel->address,used,&commands);
-            if (status) vm_release_frames(next,sizeof(*next));
+            status=composition_apply(channel->resources,next,channel->address,used,&commands);
+            if (status) composition_drop_resources(next,channel->resources,0);
             else {
-                composition_drop_resources(channel->resources,next);
+                composition_drop_resources(channel->resources,next,1);
                 channel->resources=next;
             }
         }

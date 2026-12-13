@@ -115,9 +115,9 @@ static uint32_t composition_dispatch(unsigned op,uint64_t first,uint64_t second,
     if (!channel) return 0xc0000008;
     switch (op) {
     case COMPOSITION_BIND_SECTION: {
-        if (!channel->resources || !second || second>=COMPOSITION_RESOURCE_LIMIT)
-            return 0xc0000008;
-        struct composition_resource *r=&channel->resources->items[second];
+        if (second>=COMPOSITION_RESOURCE_LIMIT) return 0xc0000008;
+        struct composition_resource *r=composition_find(channel->resources,second);
+        if (!r) return 0xc0000008;
         if (r->type!=0x9b || r->section || !third || third>0x1000000) return 0xc000000d;
         return create_composition_section(regs.gpr[9],third,&r->section);
     }

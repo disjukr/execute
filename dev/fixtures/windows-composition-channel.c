@@ -19,10 +19,10 @@ void start(void)
     /* One complete batch, then reuse the same buffer from byte zero. */
     static const UINT commands[]={
         2,1,0x9b,0,
-        2,2,0x16,0,
-        0xf,2,0,16,0,0,0,0x3f800000,
+        2,200,0x16,0,
+        0xf,200,0,16,0,0,0,0x3f800000,
         2,3,0xb4,0,
-        0x10,3,4,2,
+        0x10,3,4,200,
         0xb,3,0,0,0x20000000,0,
         0xc,3,1,0,
     };
@@ -33,6 +33,9 @@ void start(void)
     if (!data || !CloseHandle(handle)) ExitProcess(6);
     data[0]=42;
     buffer[0]=4; buffer[1]=1;
+    buffer[2]=4; buffer[3]=201;
+    if (!batch(channel,16,&count,&retry)) ExitProcess(9);
+    /* A failed batch must preserve the earlier binding on the first page. */
     if (batch(channel,8,&count,&retry) || count!=1 || !section(channel,1,4096,&handle)) ExitProcess(7);
     if (destroy(channel) || !destroy(channel) || data[0]!=42 || !UnmapViewOfFile(data)) ExitProcess(8);
     ExitProcess(42);
