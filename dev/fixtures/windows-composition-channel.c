@@ -1,0 +1,39 @@
+#include <windows.h>
+
+void start(void)
+{
+    HMODULE u=LoadLibraryW(L"win32u.dll");
+    LONG (WINAPI *create)(UINT *,UINT *,UINT **)=(void *)GetProcAddress(u,"NtDCompositionCreateChannel");
+    LONG (WINAPI *destroy)(UINT)=(void *)GetProcAddress(u,"NtDCompositionDestroyChannel");
+    LONG (WINAPI *batch)(UINT,UINT,UINT *,BYTE *)=(void *)GetProcAddress(u,"NtDCompositionProcessChannelBatchBuffer");
+    LONG (WINAPI *section)(UINT,UINT,UINT64,HANDLE *)=(void *)GetProcAddress(u,"NtDCompositionCreateAndBindSharedSection");
+    if (!create || !destroy || !batch || !section) ExitProcess(1);
+    UINT channel=0,size=4096,*buffer=NULL,count=99;
+    BYTE retry=1;
+    if (create(&channel,&size,&buffer) || !channel || !buffer || size<32) ExitProcess(2);
+    buffer[0]=2; buffer[1]=1; buffer[2]=0x9b; buffer[3]=0;
+    buffer[4]=2; buffer[5]=1; buffer[6]=0x9b; buffer[7]=0;
+    HANDLE handle=NULL;
+    if (!batch(channel,32,&count,&retry) || !batch(channel,12,&count,&retry) ||
+        !section(channel,1,4096,&handle) || handle) ExitProcess(3);
+    /* One complete batch, then reuse the same buffer from byte zero. */
+    static const UINT commands[]={
+        2,1,0x9b,0,
+        2,2,0x16,0,
+        0xf,2,0,16,0,0,0,0x3f800000,
+        2,3,0xb4,0,
+        0x10,3,4,2,
+        0xb,3,0,0,0x20000000,0,
+        0xc,3,1,0,
+    };
+    for (unsigned i=0;i<sizeof(commands)/sizeof(UINT);++i) buffer[i]=commands[i];
+    if (batch(channel,sizeof(commands),&count,&retry) || retry || count!=7) ExitProcess(4);
+    if (section(channel,1,4096,&handle) || !handle) ExitProcess(5);
+    UINT *data=MapViewOfFile(handle,FILE_MAP_READ|FILE_MAP_WRITE,0,0,4096);
+    if (!data || !CloseHandle(handle)) ExitProcess(6);
+    data[0]=42;
+    buffer[0]=4; buffer[1]=1;
+    if (batch(channel,8,&count,&retry) || count!=1 || !section(channel,1,4096,&handle)) ExitProcess(7);
+    if (destroy(channel) || !destroy(channel) || data[0]!=42 || !UnmapViewOfFile(data)) ExitProcess(8);
+    ExitProcess(42);
+}

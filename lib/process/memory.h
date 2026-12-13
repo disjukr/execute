@@ -78,6 +78,9 @@ uint32_t map_guest_section(uint64_t section, uint64_t process, uintptr_t address
                            uint32_t flags, uint32_t protect);
 uint32_t unmap_guest_section(uint64_t process, uintptr_t address);
 uint32_t close_guest_section(uint64_t handle);
+struct guest_section;
+uint32_t create_composition_section(uintptr_t output, uint64_t length, struct guest_section **owner);
+void release_guest_section(struct guest_section *section);
 uintptr_t claim_borrowed_heap(uintptr_t base, uintptr_t size);
 void release_borrowed_heap(uintptr_t base);
 size_t map_guest_dib_section_view(uint64_t handle, size_t offset, size_t bytes,

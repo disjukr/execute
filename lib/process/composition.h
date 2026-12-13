@@ -2,7 +2,7 @@
 enum composition_operation { COMPOSITION_FRAME_STATISTICS, COMPOSITION_CREATE_CHANNEL, COMPOSITION_DESTROY_CHANNEL,
     COMPOSITION_CONNECT, COMPOSITION_SUBMIT, COMPOSITION_BATCH,
     COMPOSITION_BATCH_ID, COMPOSITION_RELEASE_ALL, COMPOSITION_WAIT,
-    COMPOSITION_CREATE_SURFACE, COMPOSITION_BIND_SURFACE, COMPOSITION_OPERATION_COUNT };
+    COMPOSITION_CREATE_SURFACE, COMPOSITION_BIND_SURFACE, COMPOSITION_BIND_SECTION, COMPOSITION_OPERATION_COUNT };
 static uint64_t composition_pc[COMPOSITION_OPERATION_COUNT];
 EXPORT("bindCompositionPC") void bind_composition_pc(unsigned op,uint64_t pc)
 {
@@ -33,6 +33,7 @@ static struct composition_channel {
     uint32_t id,size;
     uint64_t address,connection;
     uint32_t endpoint,commits;
+    struct composition_resources *resources;
 } composition_channels[64];
 static uint32_t composition_serial=0x5c000000;
 
@@ -68,7 +69,9 @@ static struct composition_channel *composition_channel_for(uint32_t id)
     return NULL;
 }
 
-static uint32_t composition_request(unsigned op,uint64_t first,uint64_t second,uint64_t third)
+#include "composition-batch.h"
+
+static uint32_t composition_dispatch(unsigned op,uint64_t first,uint64_t second,uint64_t third)
 {
     if (op==COMPOSITION_FRAME_STATISTICS) return composition_statistics(first);
     if (op==COMPOSITION_CREATE_SURFACE) {
@@ -107,10 +110,19 @@ static uint32_t composition_request(unsigned op,uint64_t first,uint64_t second,u
         }
         return status;
     }
+    if (first>UINT32_MAX) return 0xc0000008;
     struct composition_channel *channel=composition_channel_for(first);
     if (!channel) return 0xc0000008;
     switch (op) {
+    case COMPOSITION_BIND_SECTION: {
+        if (!channel->resources || !second || second>=COMPOSITION_RESOURCE_LIMIT)
+            return 0xc0000008;
+        struct composition_resource *r=&channel->resources->items[second];
+        if (r->type!=0x9b || r->section || !third || third>0x1000000) return 0xc000000d;
+        return create_composition_section(regs.gpr[9],third,&r->section);
+    }
     case COMPOSITION_DESTROY_CHANNEL:
+        composition_release_resources(channel);
         discard_guest_data_view(channel->address);
         *channel=(struct composition_channel){0};
         return 0;
@@ -133,13 +145,25 @@ static uint32_t composition_request(unsigned op,uint64_t first,uint64_t second,u
         guest_write(third,&channel->commits,4);
         return 0;
     case COMPOSITION_RELEASE_ALL:
+        composition_release_resources(channel);
+        return 0;
     case COMPOSITION_WAIT:
-        /* Empty channels have neither live resources nor asynchronous work. */
         return 0;
     case COMPOSITION_BATCH:
-        if (second>channel->size || second%4) return 0xc000000d;
-        return 0xc00000bb;
+        return composition_batch(channel,second,third,regs.gpr[9]);
     default:
         return 0xc00000bb;
     }
+}
+
+static uint32_t composition_request(unsigned op,uint64_t first,uint64_t second,uint64_t third)
+{
+    /* Serialize channel lookup through publication, including section binding.
+     * Surface RPCs run without the mapping writer lease. */
+    if (op==COMPOSITION_CREATE_SURFACE || op==COMPOSITION_BIND_SURFACE || op==COMPOSITION_FRAME_STATISTICS)
+        return composition_dispatch(op,first,second,third);
+    begin_mapping();
+    uint32_t status=composition_dispatch(op,first,second,third);
+    end_mapping();
+    return status;
 }

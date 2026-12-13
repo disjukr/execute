@@ -838,7 +838,7 @@ static NTSTATUS publish_section_handle(struct guest_section *section,unsigned ac
     return STATUS_SUCCESS;
 }
 
-static void release_guest_section(struct guest_section *section)
+void release_guest_section(struct guest_section *section)
 {
     if (--section->refs) return;
     vm_release_frames(section->frames,section->size);
@@ -906,18 +906,18 @@ uint32_t open_guest_section(uintptr_t output,uint32_t access,uintptr_t attribute
     return status;
 }
 
-uint32_t create_guest_section(uintptr_t output, uint32_t access, uintptr_t attributes,
-                              uintptr_t maximum, uint32_t protect, uint32_t flags, uint64_t file)
+static uint32_t create_section_impl(uintptr_t output, uint32_t access, uintptr_t attributes,
+                                    uintptr_t maximum, uint32_t protect, uint32_t flags, uint64_t file,
+                                    uint64_t length, struct guest_section **owner)
 {
     if (flags!=SEC_COMMIT || (protect!=PAGE_READONLY && (file || protect!=PAGE_READWRITE)))
         return STATUS_NOT_SUPPORTED;
     if (access & ~SECTION_ALL_ACCESS) return STATUS_ACCESS_DENIED;
     if (!guest_can_access(output,8,WRITE) ||
-        ((!file || maximum) && !guest_can_access(maximum,8,READ))) return STATUS_ACCESS_VIOLATION;
+        (!owner && (!file || maximum) && !guest_can_access(maximum,8,READ))) return STATUS_ACCESS_VIOLATION;
     struct guest_section_name name;
     NTSTATUS status=read_section_name(attributes,TRUE,&name);
     if (status) return status;
-    uint64_t length=0;
     if (maximum) guest_read(&length,maximum,8);
     if (file) {
         if ((file & ~GUEST_SECTION_MASK)!=UINT64_C(0x40000001)) return STATUS_INVALID_HANDLE;
@@ -988,6 +988,9 @@ uint32_t create_guest_section(uintptr_t output, uint32_t access, uintptr_t attri
     if (status) {
         vm_release_frames(frames,size);
         vm_release_frames(section,PAGE);
+    } else if (owner) {
+        ++section->refs;
+        *owner=section;
     } else if (name.chars) {
         memcpy(section->name,name.text,name.chars*sizeof(WCHAR));
         section->next=guest_sections;
@@ -995,6 +998,18 @@ uint32_t create_guest_section(uintptr_t output, uint32_t access, uintptr_t attri
     }
     end_mapping();
     return status;
+}
+
+uint32_t create_guest_section(uintptr_t output, uint32_t access, uintptr_t attributes,
+                              uintptr_t maximum, uint32_t protect, uint32_t flags, uint64_t file)
+{
+    return create_section_impl(output,access,attributes,maximum,protect,flags,file,0,NULL);
+}
+
+uint32_t create_composition_section(uintptr_t output, uint64_t length, struct guest_section **owner)
+{
+    return create_section_impl(output,SECTION_MAP_READ|SECTION_MAP_WRITE|SECTION_QUERY,0,
+                               0,PAGE_READWRITE,SEC_COMMIT,0,length,owner);
 }
 
 uint32_t map_guest_section(uint64_t handle, uint64_t process, uintptr_t address, uint64_t zero_bits,
