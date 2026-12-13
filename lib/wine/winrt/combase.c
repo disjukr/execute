@@ -601,6 +601,7 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
         resolved=L"C:\\Windows\\System32\\WinTypes.dll";
     } else if (snapshot && (runtime_name_is(classid,L"Windows.UI.ViewManagement.ApplicationView") ||
                             runtime_name_is(classid,L"Windows.UI.ViewManagement.UIViewSettings") ||
+                            runtime_name_is(classid,L"Windows.Internal.Holographic.UI.HolographicViewProperties") ||
                             runtime_name_is(classid,L"Windows.System.Profile.AnalyticsInfo") ||
                             runtime_name_is(classid,L"Windows.UI.StartScreen.JumpList") ||
                             runtime_name_is(classid,L"Windows.UI.MaterialProperties"))) {
