@@ -2,7 +2,8 @@
 enum composition_operation { COMPOSITION_FRAME_STATISTICS, COMPOSITION_CREATE_CHANNEL, COMPOSITION_DESTROY_CHANNEL,
     COMPOSITION_CONNECT, COMPOSITION_SUBMIT, COMPOSITION_BATCH,
     COMPOSITION_BATCH_ID, COMPOSITION_RELEASE_ALL, COMPOSITION_WAIT,
-    COMPOSITION_CREATE_SURFACE, COMPOSITION_BIND_SURFACE, COMPOSITION_BIND_SECTION, COMPOSITION_OPERATION_COUNT };
+    COMPOSITION_CREATE_SURFACE, COMPOSITION_BIND_SURFACE, COMPOSITION_BIND_SECTION,
+    COMPOSITION_SET_EVENT, COMPOSITION_OPERATION_COUNT };
 static uint64_t composition_pc[COMPOSITION_OPERATION_COUNT];
 EXPORT("bindCompositionPC") void bind_composition_pc(unsigned op,uint64_t pc)
 {
@@ -32,9 +33,9 @@ static uint32_t composition_statistics(uint64_t out)
 static struct composition_channel {
     uint32_t id,size;
     uint64_t address,connection;
-    uint32_t endpoint,commits;
+    uint32_t endpoint,commits,has_event;
     struct composition_resources *resources;
-} composition_channels[64];
+} composition_channels[COMPOSITION_CHANNEL_LIMIT];
 static uint32_t composition_serial=0x5c000000;
 
 static uint32_t composition_create_channel(uint64_t handle,uint64_t size,uint64_t address)
@@ -113,7 +114,14 @@ static uint32_t composition_dispatch(unsigned op,uint64_t first,uint64_t second,
     if (first>UINT32_MAX) return 0xc0000008;
     struct composition_channel *channel=composition_channel_for(first);
     if (!channel) return 0xc0000008;
+    unsigned slot=channel-composition_channels,values[4]={0};
     switch (op) {
+    case COMPOSITION_SET_EVENT: {
+        if (second>UINT32_MAX) return 0xc0000008;
+        uint32_t status=process_request(RPC_COMPOSITION_SET_EVENT,second,slot,NULL,NULL,values);
+        if (!status) channel->has_event=!!second;
+        return status;
+    }
     case COMPOSITION_BIND_SECTION: {
         if (second>=COMPOSITION_RESOURCE_LIMIT) return 0xc0000008;
         struct composition_resource *r=composition_find(channel->resources,second);
@@ -122,6 +130,7 @@ static uint32_t composition_dispatch(unsigned op,uint64_t first,uint64_t second,
         return create_composition_section(regs.gpr[9],third,&r->section);
     }
     case COMPOSITION_DESTROY_CHANNEL:
+        if (channel->has_event) process_request(RPC_COMPOSITION_SET_EVENT,0,slot,NULL,NULL,values);
         composition_release_resources(channel);
         discard_guest_data_view(channel->address);
         *channel=(struct composition_channel){0};
@@ -137,6 +146,7 @@ static uint32_t composition_dispatch(unsigned op,uint64_t first,uint64_t second,
         channel->commits=sequence;
         guest_write(second,&sequence,4);
         guest_write(third,&rejected,1);
+        if (channel->has_event) return process_request(RPC_COMPOSITION_SIGNAL_EVENT,0,slot,NULL,NULL,values);
         return 0;
     }
     case COMPOSITION_BATCH_ID:

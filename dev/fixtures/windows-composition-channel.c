@@ -7,7 +7,9 @@ void start(void)
     LONG (WINAPI *destroy)(UINT)=(void *)GetProcAddress(u,"NtDCompositionDestroyChannel");
     LONG (WINAPI *batch)(UINT,UINT,UINT *,BYTE *)=(void *)GetProcAddress(u,"NtDCompositionProcessChannelBatchBuffer");
     LONG (WINAPI *section)(UINT,UINT,UINT64,HANDLE *)=(void *)GetProcAddress(u,"NtDCompositionCreateAndBindSharedSection");
-    if (!create || !destroy || !batch || !section) ExitProcess(1);
+    LONG (WINAPI *set_event)(UINT,HANDLE)=(void *)GetProcAddress(u,"NtDCompositionSetChannelCommitCompletionEvent");
+    LONG (WINAPI *commit)(UINT,UINT *,BYTE *,UINT,UINT)=(void *)GetProcAddress(u,"NtDCompositionCommitChannel");
+    if (!commit || !set_event || !create || !destroy || !batch || !section) ExitProcess(1);
     UINT channel=0,size=4096,*buffer=NULL,count=99;
     BYTE retry=1;
     if (create(&channel,&size,&buffer) || !channel || !buffer || size<32) ExitProcess(2);
@@ -59,6 +61,15 @@ void start(void)
     if (!batch(channel,16,&count,&retry)) ExitProcess(9);
     /* A failed batch must preserve the earlier binding on the first page. */
     if (batch(channel,8,&count,&retry) || count!=1 || !section(channel,1,4096,&handle)) ExitProcess(7);
+    HANDLE event=CreateEventW(NULL,FALSE,FALSE,NULL),copy=NULL;
+    UINT sequence=0;
+    if (!event || !DuplicateHandle(GetCurrentProcess(),event,GetCurrentProcess(),&copy,0,FALSE,DUPLICATE_SAME_ACCESS) ||
+        set_event(channel,event) || !CloseHandle(event) || !set_event(channel,event) ||
+        WaitForSingleObject(copy,0)!=WAIT_TIMEOUT) ExitProcess(14);
+    if (commit(channel,&sequence,&retry,0,0) || sequence!=1 || retry ||
+        WaitForSingleObject(copy,0)!=WAIT_OBJECT_0) ExitProcess(15);
+    if (set_event(channel,NULL) || commit(channel,&sequence,&retry,0,0) || sequence!=2 ||
+        WaitForSingleObject(copy,0)!=WAIT_TIMEOUT || !CloseHandle(copy)) ExitProcess(16);
     if (destroy(channel) || !destroy(channel) || data[0]!=42 || !UnmapViewOfFile(data)) ExitProcess(8);
     ExitProcess(42);
 }

@@ -150,6 +150,7 @@ struct guest_process {
     uint64_t retired_user_time;
     uint64_t warp_resource_owner;
     unsigned warp_serial;
+    struct event *commit_events[COMPOSITION_CHANNEL_LIMIT];
 };
 #include "wine-server.inc"
 
@@ -949,6 +950,20 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
     case RPC_WARP_RESOURCE_LIVE:
         result[0]=warp_resource_live((struct guest_process *)p,handle);
         return STATUS_SUCCESS;
+    case RPC_COMPOSITION_SET_EVENT:
+    case RPC_COMPOSITION_SIGNAL_EVENT: {
+        if (timeout>=COMPOSITION_CHANNEL_LIMIT) return STATUS_INVALID_PARAMETER;
+        struct event **slot=&((struct guest_process *)p)->commit_events[timeout];
+        if (op==RPC_COMPOSITION_SIGNAL_EVENT) {
+            if (*slot) set_event(*slot);
+        } else {
+            struct event *event=handle ? get_event_obj(p,handle,EVENT_MODIFY_STATE) : NULL;
+            if (handle && !event) return get_error();
+            if (*slot) release_object(*slot);
+            *slot=event;
+        }
+        return STATUS_SUCCESS;
+    }
     case RPC_COMPOSITION_OPEN_RESOURCE: {
         struct shared_composition *share=(struct shared_composition *)
             get_handle_obj(p,handle,1,&composition_ops);

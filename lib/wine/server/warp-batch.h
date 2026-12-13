@@ -78,5 +78,8 @@ static void destroy_guest_process(struct object *object)
     struct warp_batch *batch,*next;
     LIST_FOR_EACH_ENTRY_SAFE(batch,next,&warp_batches,struct warp_batch,entry)
         if (batch->owner==(struct process *)object) finish_warp_batch(batch,0);
+    struct guest_process *owner=(struct guest_process *)object;
+    for (unsigned i=0;i<COMPOSITION_CHANNEL_LIMIT;i++)
+        if (owner->commit_events[i]) release_object(owner->commit_events[i]);
     process_destroy(object);
 }

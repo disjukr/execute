@@ -1,5 +1,6 @@
 #ifndef EXECUTE_PROCESS_SERVICES_H
 #define EXECUTE_PROCESS_SERVICES_H
+#define COMPOSITION_CHANNEL_LIMIT 64
 /* Worker RPC operations. Windows handles and object state live in the Wine server. */
 enum process_service {
     RPC_PROCESS_CREATE = 0,
@@ -48,7 +49,9 @@ enum process_service {
     RPC_COMPOSITION_INPUT_CLOSE = 46,
     RPC_COMPOSITION_SURFACE_CREATE = 47,
     RPC_COMPOSITION_SURFACE_BIND = 48,
-    RPC_COMPOSITION_OPEN_RESOURCE = 49
+    RPC_COMPOSITION_OPEN_RESOURCE = 49,
+    RPC_COMPOSITION_SET_EVENT = 50,
+    RPC_COMPOSITION_SIGNAL_EVENT = 51
 };
 
 enum native_wait_mode {
