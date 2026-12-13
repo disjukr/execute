@@ -48,6 +48,20 @@ failed:
     end_mapping();
     return 0;
 }
+EXPORT("shareBrowserAtlas") unsigned share_browser_atlas(unsigned handle,uint64_t address,unsigned access)
+{
+    unsigned v[4]={0},result=0;
+    if (!address || !handle || !access || (access&~0x80000001u)) return 0;
+    begin_mapping();
+    for (unsigned i=0;i<128;i++) {
+        struct browser_atlas *a=&browser_atlases[i];
+        if (a->handle!=handle || a->address!=address) continue;
+        if (!process_request(RPC_WARP_SHARE_RESOURCE,a->key,access,NULL,NULL,v)) result=v[0];
+        break;
+    }
+    end_mapping();
+    return result;
+}
 EXPORT("releaseBrowserAtlas") void release_browser_atlas(unsigned handle,uint64_t address)
 {
     begin_mapping();

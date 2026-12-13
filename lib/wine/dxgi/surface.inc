@@ -97,6 +97,9 @@ struct browser_surface {
 #ifdef EXECUTE_DXGI_RUNTIME
     RECT guard;
     BOOL guarded;
+    IDXGIResource1 shared_iface;
+    LONG exported;
+    UINT priority;
     UINT atlas_handle;
     BYTE *atlas;
 #endif
@@ -299,11 +302,22 @@ static ULONG WINAPI surface_release(IDXGISurface *iface)
 #endif
     return refs;
 }
+#if defined(EXECUTE_D3D11_COM_FIXTURE) && defined(EXECUTE_DXGI_RUNTIME)
+#include "shared-resource.inc"
+#endif
 static HRESULT WINAPI surface_query(IDXGISurface *iface,REFIID iid,void **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
 #ifdef EXECUTE_D3D11_COM_FIXTURE
+#ifdef EXECUTE_DXGI_RUNTIME
+    if (surface_impl(iface)->shared_iface.lpVtbl &&
+        (IsEqualGUID(iid,&IID_IDXGIResource1) || IsEqualGUID(iid,&IID_IDXGIResource))) {
+        IDXGISurface_AddRef(iface);
+        *out=&surface_impl(iface)->shared_iface;
+        return S_OK;
+    }
+#endif
     if (surface_impl(iface)->texture_iface.lpVtbl &&
             (IsEqualGUID(iid,&IID_ID3D11Texture2D) || IsEqualGUID(iid,&IID_ID3D11Resource) ||
                 IsEqualGUID(iid,&IID_ID3D11DeviceChild)))

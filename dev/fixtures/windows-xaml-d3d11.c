@@ -10,6 +10,26 @@
 #include <dwrite.h>
 
 #ifdef PROBE_BROWSER
+static void check_shared_texture(ID3D11Device *device,DXGI_FORMAT format)
+{
+    static const GUID resource_id={0x30961379,0x4609,0x4a41,{0x99,0x8e,0x54,0xfe,0x56,0x7e,0xe0,0xc1}};
+    D3D11_TEXTURE2D_DESC desc={32,32,1,1,format,{1,0},D3D11_USAGE_DEFAULT,
+        D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET,0,
+        D3D11_RESOURCE_MISC_SHARED|D3D11_RESOURCE_MISC_SHARED_NTHANDLE};
+    ID3D11Texture2D *texture=NULL;
+    IDXGIResource1 *resource=NULL;
+    HANDLE handle=NULL,again=NULL;
+    DWORD access=DXGI_SHARED_RESOURCE_READ|DXGI_SHARED_RESOURCE_WRITE;
+    if (FAILED(ID3D11Device_CreateTexture2D(device,&desc,NULL,&texture)) ||
+        FAILED(ID3D11Texture2D_QueryInterface(texture,&resource_id,(void **)&resource))) ExitProcess(123);
+    ID3D11Texture2D_GetDesc(texture,&desc);
+    ID3D11Texture2D_Release(texture);
+    if (desc.Format!=format || FAILED(IDXGIResource1_CreateSharedHandle(resource,NULL,access,NULL,&handle)) ||
+        !handle || IDXGIResource1_CreateSharedHandle(resource,NULL,access,NULL,&again)!=DXGI_ERROR_INVALID_CALL ||
+        again || !CloseHandle(handle)) ExitProcess(124);
+    IDXGIResource1_Release(resource);
+}
+
 static void check_matrices(HMODULE module)
 {
     typedef D2D1_MATRIX_3X2_F Matrix;
@@ -208,6 +228,8 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
         FAILED(ID2D1Device_CreateDeviceContext(d,D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&context)) ||
         FAILED(ID2D1Device_CreateDeviceContext(d,D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&brush_context)) ||
         FAILED(ID2D1DeviceContext_CreateBitmapFromDxgiSurface(context,surface,NULL,&bitmap))) ExitProcess(96);
+    check_shared_texture(device,DXGI_FORMAT_A8_UNORM);
+    check_shared_texture(device,DXGI_FORMAT_B8G8R8A8_UNORM);
     check_matrices(d2d);
     check_shadow_geometry((ID2D1Factory *)f);
     ID2D1DeviceContext_SetTarget(context,(struct ID2D1Image *)bitmap);

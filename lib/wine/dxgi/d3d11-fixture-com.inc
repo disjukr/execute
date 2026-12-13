@@ -126,6 +126,27 @@ static HRESULT WINAPI d3d_device_CreateTexture2D(ID3D11Device *iface,const D3D11
     IDXGISurface *surface=NULL;
     HRESULT hr;
 #ifdef EXECUTE_D3D11_READBACK_FIXTURE
+#ifdef EXECUTE_DXGI_RUNTIME
+    if (desc && desc->MiscFlags==(D3D11_RESOURCE_MISC_SHARED|D3D11_RESOURCE_MISC_SHARED_NTHANDLE) &&
+        desc->BindFlags==(D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE) &&
+        desc->Usage==D3D11_USAGE_DEFAULT && !desc->CPUAccessFlags && !initial &&
+        desc->MipLevels==1 && desc->ArraySize==1 && desc->SampleDesc.Count==1 && !desc->SampleDesc.Quality &&
+        (desc->Format==DXGI_FORMAT_A8_UNORM || desc->Format==DXGI_FORMAT_B8G8R8A8_UNORM)) {
+        if (!desc->Width || !desc->Height) return E_INVALIDARG;
+        if (desc->Width>2048 || desc->Height>2048) return DXGI_ERROR_UNSUPPORTED;
+        if (!out) return S_FALSE;
+        void *handle;
+        hr=create_atlas(&d3d_device_impl(iface)->partner,desc->Width,desc->Height,desc->Format,
+                FALSE,desc->BindFlags,desc->MiscFlags,&IID_ID3D11Texture2D,&handle,(void **)out);
+        if (SUCCEEDED(hr)) {
+            struct browser_surface *s=d3d_texture_impl(*out);
+            s->texture_desc=*desc;
+            s->shared_iface.lpVtbl=&shared_resource_vtbl;
+            s->priority=DXGI_RESOURCE_PRIORITY_NORMAL;
+        }
+        return hr;
+    }
+#endif
     if (desc && desc->Usage==D3D11_USAGE_STAGING)
     {
         if (!desc->Width || !desc->Height || desc->BindFlags || !desc->CPUAccessFlags || initial ||
