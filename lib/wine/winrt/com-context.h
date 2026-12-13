@@ -1,5 +1,4 @@
-/* Direct COM context callbacks and filter registration in the participating
- * guest apartment. Wine's cross-apartment callback path uses RPC/OXID. */
+/* COM contexts and message filters for guest apartments. */
 #include <ctxtcall.h>
 
 static const IID context_unknown={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
@@ -22,6 +21,7 @@ struct guest_com_context {
     GUID logical_thread;
     LONG refs;
     DWORD owner;
+    HWND window;
     UINT64 apartment_id;
     volatile LONG active;
     BOOL has_logical_thread;
@@ -56,6 +56,11 @@ static void WINAPI release_guest_context(void *value)
     struct guest_com_context *object=value;
     if (object) {
         InterlockedExchange(&object->active,FALSE);
+        if (object->window) {
+            HMODULE user=GetModuleHandleW(L"user32.dll");
+            BOOL (WINAPI *destroy)(HWND)=user ? (void *)GetProcAddress(user,"DestroyWindow") : NULL;
+            if (destroy) destroy(object->window);
+        }
         while (object->registrations) {
             struct apartment_registration *entry=object->registrations;
             object->registrations=entry->next;
@@ -149,13 +154,75 @@ static const IID context_server_security_id={0x13e,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 #undef TRACE
 #undef IID_IServerSecurity
 
+/* Marshal synchronous STA callbacks through the owner's message queue.
+ * Accept only registered calls, never a function pointer supplied by a message. */
+struct context_call {
+    struct context_call *next;
+    struct guest_com_context *target;
+    PFNCONTEXTCALL function;
+    ComCallData *data;
+    HRESULT result;
+};
+static SRWLOCK context_calls_lock=SRWLOCK_INIT;
+static struct context_call *context_calls;
+static LRESULT CALLBACK context_proc(HWND window,UINT message,WPARAM key,LPARAM param)
+{
+    if (message!=WM_APP) return message==WM_NCCREATE;
+    AcquireSRWLockExclusive(&context_calls_lock);
+    struct context_call **link=&context_calls,*call;
+    while ((call=*link) && (WPARAM)call!=key) link=&call->next;
+    if (call && call->target->window==window && call->target->owner==GetCurrentThreadId())
+        *link=call->next;
+    else call=NULL;
+    ReleaseSRWLockExclusive(&context_calls_lock);
+    if (call && call->target->active) call->result=call->function(call->data);
+    return 0;
+}
+
+static void context_prepare_window(struct guest_com_context *context)
+{
+    if (context->apartment_id==1 || context->window || context->owner!=GetCurrentThreadId()) return;
+    HMODULE user=GetModuleHandleW(L"user32.dll");
+    if (!user) return;
+    ATOM (WINAPI *reg)(const WNDCLASSEXW *)=(void *)GetProcAddress(user,"RegisterClassExW");
+    HWND (WINAPI *create)(DWORD,LPCWSTR,LPCWSTR,DWORD,int,int,int,int,HWND,HMENU,HINSTANCE,void *)=
+        (void *)GetProcAddress(user,"CreateWindowExW");
+    if (!reg || !create) return;
+    WNDCLASSEXW cls={.cbSize=sizeof(cls),.lpfnWndProc=context_proc,
+        .hInstance=GetModuleHandleW(L"combase.dll"),.lpszClassName=L"ExecuteCOMContext"};
+    if (!reg(&cls) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return;
+    context->window=create(0,cls.lpszClassName,L"",0,0,0,0,0,HWND_MESSAGE,NULL,cls.hInstance,NULL);
+}
+
+static HRESULT context_send(struct guest_com_context *context,PFNCONTEXTCALL callback,ComCallData *data)
+{
+    HMODULE user=GetModuleHandleW(L"user32.dll");
+    LRESULT (WINAPI *send)(HWND,UINT,WPARAM,LPARAM)=user ? (void *)GetProcAddress(user,"SendMessageW") : NULL;
+    if (!context->window || !send) return RPC_E_WRONG_THREAD;
+    struct context_call call={NULL,context,callback,data,RPC_E_DISCONNECTED};
+    AcquireSRWLockExclusive(&context_calls_lock);
+    call.next=context_calls;
+    context_calls=&call;
+    ReleaseSRWLockExclusive(&context_calls_lock);
+    send(context->window,WM_APP,(WPARAM)&call,0);
+    AcquireSRWLockExclusive(&context_calls_lock);
+    struct context_call **link=&context_calls;
+    while (*link && *link!=&call) link=&(*link)->next;
+    if (*link) *link=call.next;
+    ReleaseSRWLockExclusive(&context_calls_lock);
+    return call.result;
+}
+
 static HRESULT context_query(struct guest_com_context *object,REFIID iid,void **out)
 {
     if (!out || !iid) return E_INVALIDARG;
     *out=NULL;
     if (agile_same_guid(iid,&context_unknown) || agile_same_guid(iid,&context_threading_id))
         *out=&object->threading;
-    else if (agile_same_guid(iid,&context_callback_id)) *out=&object->callback;
+    else if (agile_same_guid(iid,&context_callback_id)) {
+        context_prepare_window(object);
+        *out=&object->callback;
+    }
     if (!*out) return E_NOINTERFACE;
     InterlockedIncrement(&object->refs);
     return S_OK;
@@ -219,7 +286,11 @@ static HRESULT WINAPI context_invoke(IContextCallback *iface,PFNCONTEXTCALL call
     if (!callback) return E_INVALIDARG;
     struct guest_com_context *context=context_from_callback(iface);
     if (!InterlockedCompareExchange(&context->active,FALSE,FALSE)) return RPC_E_DISCONNECTED;
-    if (context->owner!=GetCurrentThreadId()) return RPC_E_WRONG_THREAD;
+    if (context->owner!=GetCurrentThreadId()) {
+        if (context->apartment_id!=1) return context_send(context,callback,data);
+        if (!(effective_apartment_state()&1)) return RPC_E_WRONG_THREAD;
+        return callback(data);
+    }
     if (!explicit_apartment_state()) return CO_E_NOTINITIALIZED;
     return callback(data);
 }
