@@ -10,10 +10,13 @@ void start(void)
     LONG (WINAPI *set_event)(UINT,HANDLE)=(void *)GetProcAddress(u,"NtDCompositionSetChannelCommitCompletionEvent");
     LONG (WINAPI *commit)(UINT,UINT *,BYTE *,UINT,UINT)=(void *)GetProcAddress(u,"NtDCompositionCommitChannel");
     LONG (WINAPI *sync)(UINT)=(void *)GetProcAddress(u,"NtDCompositionSynchronize");
-    if (!sync || !commit || !set_event || !create || !destroy || !batch || !section) ExitProcess(1);
+    LONG (WINAPI *app_id)(UINT,UINT64,const WCHAR *)=(void *)GetProcAddress(u,"NtDCompositionTelemetrySetApplicationId");
+    if (!app_id || !sync || !commit || !set_event || !create || !destroy || !batch || !section) ExitProcess(1);
     UINT channel=0,size=4096,*buffer=NULL,count=99;
     BYTE retry=1;
     if (create(&channel,&size,&buffer) || !channel || !buffer || size<32) ExitProcess(2);
+    if (app_id(channel,4,L"Test") || app_id(channel,0,NULL) || !app_id(channel,1,NULL) ||
+        !app_id(channel,151,L"Test") || !app_id(0,0,NULL)) ExitProcess(24);
     buffer[0]=2; buffer[1]=1; buffer[2]=0x9b; buffer[3]=0;
     buffer[4]=2; buffer[5]=1; buffer[6]=0x9b; buffer[7]=0;
     HANDLE handle=NULL;

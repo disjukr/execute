@@ -4,7 +4,7 @@ enum composition_operation { COMPOSITION_FRAME_STATISTICS, COMPOSITION_CREATE_CH
     COMPOSITION_BATCH_ID, COMPOSITION_RELEASE_ALL, COMPOSITION_WAIT,
     COMPOSITION_CREATE_SURFACE, COMPOSITION_BIND_SURFACE, COMPOSITION_BIND_SECTION,
     COMPOSITION_SET_EVENT, COMPOSITION_SYNCHRONIZE, COMPOSITION_CREATE_TOKEN,
-    COMPOSITION_UNBIND_SURFACE, COMPOSITION_OPERATION_COUNT };
+    COMPOSITION_UNBIND_SURFACE, COMPOSITION_TELEMETRY_APP_ID, COMPOSITION_OPERATION_COUNT };
 static uint64_t composition_pc[COMPOSITION_OPERATION_COUNT];
 EXPORT("bindCompositionPC") void bind_composition_pc(unsigned op,uint64_t pc)
 {
@@ -173,6 +173,11 @@ static uint32_t composition_dispatch(unsigned op,uint64_t first,uint64_t second,
     if (!channel) return 0xc0000008;
     unsigned slot=channel-composition_channels,values[4]={0};
     switch (op) {
+    case COMPOSITION_TELEMETRY_APP_ID:
+        /* DComp passes at most 150 UTF-16 units. The browser has no
+         * telemetry sink, so validate the channel and range without retaining the ID. */
+        if (second>150) return 0xc000000d;
+        return !second || guest_can_access(third,second*2,READ) ? 0 : 0xc0000005;
     case COMPOSITION_SET_EVENT: {
         if (second>UINT32_MAX) return 0xc0000008;
         uint32_t status=process_request(RPC_COMPOSITION_SET_EVENT,second,slot,NULL,NULL,values);
