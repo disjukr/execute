@@ -19,7 +19,7 @@ HRESULT WINAPI D3D11CreateDeviceAndSwapChain(IDXGIAdapter *adapter, D3D_DRIVER_T
     if (sdk!=D3D11_SDK_VERSION || (count && !levels) || (chain && !desc) ||
         (adapter && driver!=D3D_DRIVER_TYPE_UNKNOWN)) return E_INVALIDARG;
     if ((!adapter && driver!=D3D_DRIVER_TYPE_HARDWARE) || software ||
-        (flags & ~D3D11_CREATE_DEVICE_BGRA_SUPPORT)) return DXGI_ERROR_UNSUPPORTED;
+        (flags & ~(D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS))) return DXGI_ERROR_UNSUPPORTED;
     if (count) {
         UINT i=0;
         while (i<count && levels[i]!=D3D_FEATURE_LEVEL_10_0) ++i;

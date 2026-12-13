@@ -204,12 +204,13 @@ void start(void)
     ID3D11Device *device=NULL;
     ID3D11DeviceContext *context=NULL;
     D3D_FEATURE_LEVEL level;
-    HRESULT hr=D3D11CreateDevice(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+    const UINT creation=D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
+    HRESULT hr=D3D11CreateDevice(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,creation,
             NULL,0,D3D11_SDK_VERSION,&device,&level,&context);
     if (FAILED(hr)) ExitProcess(hr);
     if (!device || !context) ExitProcess(80);
     if (ID3D11Device_GetFeatureLevel(device)!=level ||
-        ID3D11Device_GetCreationFlags(device)!=D3D11_CREATE_DEVICE_BGRA_SUPPORT) ExitProcess(91);
+        ID3D11Device_GetCreationFlags(device)!=creation) ExitProcess(91);
     check_readback(device,context);
 #ifdef PROBE_D2D_TEXT
     check_d2d_text(device,context);
