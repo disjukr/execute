@@ -12,14 +12,15 @@ const notepad = process.argv[2] === "--notepad" ? process.argv[3] ?? join(proces
 if (process.platform !== "win32") throw Error("This test uses the Windows host dev entry point");
 const spelling = process.argv[2] === "--spelling";
 const calculatorModel = process.argv[2] === "--calculator-model";
-const calculatorHandoff = calculatorModel || process.argv[2] === "--calculator-handoff";
+const calculatorUI = process.argv[2] === "--calculator-ui";
+const calculatorHandoff = calculatorUI || calculatorModel || process.argv[2] === "--calculator-handoff";
 const nativeRuntime = process.argv[2] === "--native-runtime";
 const probe = nativeRuntime || calculatorHandoff || spelling || process.argv[2] === "--guest-probe";
 if (probe && !nativeRuntime && !calculatorHandoff && !spelling && !process.argv[3]) throw Error("--guest-probe requires an executable path");
 const expectedCode = probe && !nativeRuntime ? Number(process.argv[4] ?? 42) : 0;
 if (!Number.isInteger(expectedCode) || expectedCode < 0 || expectedCode > 0xffffffff)
   throw Error("Expected an unsigned guest exit code");
-const defaultTimeoutMs = calculatorModel ? 180_000 : 40_000;
+const defaultTimeoutMs = calculatorUI ? 480_000 : calculatorModel ? 180_000 : 40_000;
 const maxGuestTimeoutMs = 600_000;
 const configuredTimeout = process.env.EXECUTE_TEST_GUEST_TIMEOUT_MS;
 const guestTimeoutMs = configuredTimeout === undefined ? defaultTimeoutMs : Number(configuredTimeout);
@@ -167,7 +168,8 @@ try {
   const runtime = await fetch(new URL("/execute-runtime/process.wasm", url));
   assert.equal(runtime.headers.get("content-type"), "application/wasm", "Build the runtime before testing");
   await runtime.body?.cancel();
-  chrome = spawn(chromePath, ["--headless=new", "--disable-extensions", "--disable-sync",
+  chrome = spawn(chromePath, ["--headless=new", ...(calculatorUI ? ["--window-size=1024,880"] : []),
+    "--disable-extensions", "--disable-sync",
     "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0",
     "--user-data-dir=" + fixture("chrome"), "about:blank"], { windowsHide: true, stdio: "ignore" });
   const active = await poll("Chrome DevTools", () => readFile(fixture("chrome/DevToolsActivePort"), "utf8").catch(() => ""));
@@ -231,6 +233,10 @@ try {
       await evaluate("document.querySelector('main')?.dataset.guestPackage") ||
       await copy("header [role=alert]") || await copy("header [role=status]"), guestTimeoutMs);
     assert.equal(family, "Microsoft.WindowsCalculator_8wekyb3d8bbwe");
+    if (calculatorUI) {
+      const { checkCalculator } = await import("./windows-calculator-ui.mjs");
+      await checkCalculator({ call, evaluate, poll, guestTimeoutMs });
+    }
     if (calculatorModel) {
       const outcome = await poll("calculator model display values", async () =>
         displays.length >= 10 || await copy("header [role=alert]") || await copy("header [role=status]"), guestTimeoutMs);

@@ -60,7 +60,17 @@ the installed StandardCalculatorViewModel on the guest UI thread. It reads
 DisplayValue after each command. This test does not interact with the window's
 own model or check XAML painting, pointer input or keyboard routing.
 
-To check rendering, launch System32 calc.exe without the model probe.
+Use `node dev/windows-host-exit.test.mjs --calculator-ui` to exercise the
+installed app through its window. This assumes the 320 × 500 standard
+layout and light theme of Calculator 11.2607. It clicks 4, 2, clears the
+display, clicks 6 × 7 = and compares the result line to the typed digits.
+The probe moves the pointer off the keypad before reading each result.
+Some WARP updates only become visible on a subsequent composition commit.
+The result can be left-aligned and pressed keys can lose their labels.
+The comparison covers the result line only.
+Set `EXECUTE_TEST_GUEST_SCREENSHOT` to a PNG path to capture the last frame.
+Allow several minutes for guest startup and software rendering.
+
 The guest uses the installed DirectComposition library and the Wine server
 owns its unnamed surface handles. The [composition probe](fixtures/windows-composition-input.c)
 checks handle lifetime and rejects invalid access and mismatched object types.
