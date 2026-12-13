@@ -845,6 +845,18 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         release_object(token);
         return status;
     }
+    case RPC_COMPOSITION_LOOKUP_SURFACE: {
+        struct composition_surface *surface=(struct composition_surface *)
+            get_handle_obj(p,handle,1,&composition_surface_ops);
+        if (!surface) return get_error();
+        struct warp_resource *resource=(struct warp_resource *)surface->resource;
+        if (resource && resource->owner==((struct guest_process *)p)->warp_resource_owner) {
+            result[0]=surface->binding;
+            result[1]=resource->backing;
+        } else set_error(STATUS_INVALID_HANDLE);
+        release_object(surface);
+        return get_error();
+    }
     case RPC_COMPOSITION_CREATE_TOKEN: {
         struct composition_surface *surface=(struct composition_surface *)
             get_handle_obj(p,handle,2,&composition_surface_ops);

@@ -128,14 +128,16 @@ foreach ($probe in 'windows-ntdll-strings.c', 'windows-post-message-only.c',
          'windows-send-notify-message.c', 'windows-timer-queue.c', 'windows-display-monitor.c',
          'windows-keyboard-layout.c',
          'windows-child-style.c', 'windows-hidden-child.cpp', 'windows-dcomp-visual-relative-size.cpp',
-         'windows-composition-input.c', 'windows-composition-channel.c', 'windows-titlebar-weak.c',
+         'windows-composition-input.c', 'windows-composition-channel.c', 'windows-composition-scene.c', 'windows-titlebar-weak.c',
          'windows-input-site.c') {
     $out = "build/windows-host-probes/" + [IO.Path]::GetFileNameWithoutExtension($probe)
     zig cc -target x86_64-windows-gnu -O2 -ffreestanding -fno-stack-protector -c "dev/fixtures/$probe" -o "$out.obj"
     if ($LASTEXITCODE) { throw "Couldn't compile $probe" }
     zig lld-link /machine:x64 /subsystem:console /nodefaultlib /entry:start "/out:$out.exe" "$out.obj" "$sdkLib/kernel32.lib" "$sdkLib/user32.lib"
     if ($LASTEXITCODE) { throw "Couldn't link $probe" }
-    node dev/windows-host-exit.test.mjs --guest-probe "$out.exe" 42
+    $checks = @()
+    if ($probe -eq "windows-composition-scene.c") { $checks += "--check-composition-scene" }
+    node dev/windows-host-exit.test.mjs --guest-probe "$out.exe" 42 @checks
     if ($LASTEXITCODE) { throw "Failed $probe" }
 }
 ```

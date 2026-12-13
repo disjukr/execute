@@ -3,7 +3,7 @@
  * private memory and publish a batch only after validating every command. */
 enum { COMPOSITION_RESOURCE_LIMIT=4096 };
 struct composition_resource {
-    uint32_t type,handle,share_key,hwnd,plane,shareable;
+    uint32_t type,handle,share_key,hwnd,plane,shareable,binding,backing;
     struct guest_section *section;
     uint64_t input_sink,deleted_tag;
     uint32_t property_words,child_count;
@@ -104,6 +104,11 @@ static uint32_t composition_apply(const struct composition_resources *old,struct
         uint32_t cmd[8]={0};
         if (bytes<8) return 0xc000000d;
         guest_read(cmd,p,bytes<sizeof(cmd) ? bytes : sizeof(cmd));
+        /* CommitToKernel can end its stream with a channel-wide marker. */
+        if (cmd[0]==5 && bytes==16 && !cmd[1] && !cmd[2] && !cmd[3]) {
+            ++*commands;
+            return 0;
+        }
         if (!cmd[1] || cmd[1]>=COMPOSITION_RESOURCE_LIMIT) return 0xc000000d;
         unsigned index=cmd[1]/RESOURCE_PAGE_ITEMS;
         if (!next->pages[index] || (old && next->pages[index]==old->pages[index])) {
@@ -156,8 +161,19 @@ static uint32_t composition_apply(const struct composition_resources *old,struct
             r->handle=cmd[2];
             size=12;
             break;
-        case 0xb: /* Integer */
         case 0xd: /* Handle */
+            if (r->type==0x29 && !cmd[2]) {
+                if (bytes<24 || cmd[5]) return 0xc000000d;
+                unsigned values[4]={0};
+                if (cmd[4]) {
+                    uint32_t status=process_request(RPC_COMPOSITION_LOOKUP_SURFACE,cmd[4],0,NULL,NULL,values);
+                    if (status) return status;
+                }
+                r->binding=values[0];
+                r->backing=values[1];
+            }
+            /* fall through */
+        case 0xb: /* Integer */
             size=24;
             break;
         case 0xc: size=16; break;

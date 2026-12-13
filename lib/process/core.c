@@ -956,7 +956,6 @@ extern unsigned execute_x64_run(struct kw_cpu *, struct kw_x64_regs *, uint64_t 
 __attribute__((import_module("browser"), import_name("surfaceOpen"))) int surface_open(uint64_t title,int w,int h,uint64_t cls,uint64_t menu,int width,unsigned style,unsigned ex,unsigned owner,int x,int y);
 __attribute__((import_module("browser"), import_name("registerClass"))) unsigned register_class(uint64_t name,uint64_t proc,unsigned ansi);
 __attribute__((import_module("browser"), import_name("guiRequest"))) unsigned gui_request(unsigned hwnd,unsigned op,unsigned arg,uint64_t reply);
-__attribute__((import_module("browser"), import_name("compositionCommit"))) unsigned composition_commit(uint64_t records,unsigned count);
 __attribute__((import_module("browser"), import_name("surfacePresent"))) void surface_present(unsigned hwnd,uint64_t pixels,uint64_t size);
 WINE_IMPORT("RtlCreateHeap") uintptr_t create_heap(unsigned,uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t);
 WINE_IMPORT("ExecuteDestroyGuestHeap") uintptr_t destroy_guest_heap(uintptr_t);
@@ -3129,7 +3128,7 @@ static int step(int allow_breakpoint_dispatch) {
     case READ_WINDOW_CAPTION: regs.gpr[0]=read_window_caption(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case WRITE_WINDOW_CAPTION: regs.gpr[0]=write_window_caption(regs.gpr[1],regs.gpr[2]); break;
     case GET_USER_CLASS_NAME: regs.gpr[0]=get_class_name(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
-    case COMPOSITION_COMMIT: regs.gpr[0]=composition_commit(regs.gpr[1],regs.gpr[2]); break;
+    case COMPOSITION_COMMIT: regs.gpr[0]=composition_commit(regs.gpr[1],regs.gpr[2],NULL); break;
     case SURFACE_PRESENT: surface_present(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case ENTER_CS: regs.gpr[0] = enter_cs(regs.gpr[1]); break;
     case GUEST_INITIALIZE_CS_EX:

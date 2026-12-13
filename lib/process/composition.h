@@ -71,6 +71,9 @@ static struct composition_channel *composition_channel_for(uint32_t id)
 }
 
 #include "composition-batch.h"
+#include "composition-scene.h"
+__attribute__((import_module("browser"), import_name("compositionCommit")))
+unsigned composition_commit(uint64_t records,unsigned count,const struct scene_record *snapshot);
 
 static uint32_t composition_dispatch(unsigned op,uint64_t first,uint64_t second,uint64_t third)
 {
@@ -198,6 +201,15 @@ static uint32_t composition_request(unsigned op,uint64_t first,uint64_t second,u
         return composition_dispatch(op,first,second,third);
     begin_mapping();
     uint32_t status=composition_dispatch(op,first,second,third);
+    struct composition_scene scene={0};
+    int ready=!status && op==COMPOSITION_SUBMIT &&
+        composition_snapshot(&scene,composition_channel_for(first)->resources);
     end_mapping();
+    if (scene.records) {
+        if (ready) composition_commit(0,scene.used,scene.records);
+        begin_mapping();
+        vm_release_frames(scene.records,scene.capacity*16);
+        end_mapping();
+    }
     return status;
 }

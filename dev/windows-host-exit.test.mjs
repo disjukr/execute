@@ -242,6 +242,19 @@ try {
     console.log("System32 calc guest package handoff passed", { family });
   } else if (probe) {
     await call("Page.navigate", { url });
+    if (process.argv[5] === "--check-composition-scene") {
+      await poll("translated DirectComposition sprite", () => evaluate(`(() => {
+        const canvas = [...document.querySelectorAll("canvas")].find(c => c.width===160 && c.height===120);
+        if (!canvas) return false;
+        const {data} = canvas.getContext("2d").getImageData(0,0,160,120);
+        for (let y=0;y<120;y++) for (let x=0;x<160;x++) {
+          const i=4*(y*160+x);
+          const magenta=data[i]===255 && !data[i+1] && data[i+2]===255 && data[i+3]===255;
+          if (magenta !== (x>=16 && x<80 && y>=8 && y<40)) return false;
+        }
+        return true;
+      })()`), guestTimeoutMs);
+    }
     const screenshot = process.env.EXECUTE_TEST_GUEST_SCREENSHOT;
     let nextCapture = Date.now()+3000;
     const outcome = await poll("guest probe exit", async () => {
