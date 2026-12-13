@@ -5,6 +5,7 @@ enum { COMPOSITION_RESOURCE_LIMIT=4096 };
 struct composition_resource {
     uint32_t type,handle;
     struct guest_section *section;
+    uint64_t input_sink,deleted_tag;
     uint32_t property_words,child_count;
     uint32_t children[128],properties[512];
 };
@@ -73,6 +74,10 @@ static uint32_t composition_child(struct composition_resources *state,struct com
     unsigned child=cmd[2],count=r->child_count,i=0;
     while (i<count && r->children[i]!=child) i++;
     if (cmd[0]==0x17) {
+        if (!child) {
+            r->child_count=0;
+            return 0;
+        }
         if (i==count) return 0xc0000008;
         for (;i+1<count;i++) r->children[i]=r->children[i+1];
         --r->child_count;
@@ -124,13 +129,17 @@ static uint32_t composition_apply(const struct composition_resources *old,struct
             r->handle=cmd[2];
             size=12;
             break;
-        case 0xb: size=24; break;
+        case 0xb: /* Integer */
+        case 0xd: /* Handle */
+            size=24;
+            break;
         case 0xc: size=16; break;
         case 0xf:
             if (bytes<16 || cmd[3]>bytes-16) return 0xc000000d;
             size=16+((cmd[3]+3)&~3u);
             break;
-        case 0x10:
+        case 0x10: /* Reference */
+        case 0x12: /* Animation */
             if (cmd[3]) {
                 struct composition_resource *target=composition_find(next,cmd[3]);
                 if (!target || !target->type) return 0xc0000008;
@@ -141,14 +150,22 @@ static uint32_t composition_apply(const struct composition_resources *old,struct
             if (bytes<16 || cmd[3]>(bytes-16)/4) return 0xc000000d;
             size=16+4*cmd[3];
             break;
+        case 0x13:
+            r->deleted_tag=cmd[2]|((uint64_t)cmd[3]<<32);
+            size=16;
+            break;
         case 0x14: size=20; break;
+        case 0x16:
+            r->input_sink=cmd[2]|((uint64_t)cmd[3]<<32);
+            size=16;
+            break;
         case 0x17: size=12; break;
         default:
             return 0xc00000bb;
         }
         if (bytes<size) return 0xc000000d;
         uint32_t status=0;
-        if (cmd[0]>=0xb && cmd[0]<=0x11) status=composition_property(r,p,cmd,size);
+        if (cmd[0]>=0xb && cmd[0]<=0x12) status=composition_property(r,p,cmd,size);
         if (cmd[0]==0x14 || cmd[0]==0x17) status=composition_child(next,r,cmd);
         if (status) return status;
         bytes-=size;

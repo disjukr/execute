@@ -35,15 +35,23 @@ void start(void)
         2,6,9,0,
         0x14,4,5,0,0,
         0x14,4,6,1,5,
+        0xd,5,2,0,0,0,
+        0x12,5,2,0,
+        0x13,6,7,0,
+        0x16,6,0,0,
     };
     for (unsigned i=0;i<sizeof(commands)/sizeof(UINT);++i) buffer[i]=commands[i];
-    if (batch(channel,sizeof(commands),&count,&retry) || retry || count!=17) ExitProcess(4);
+    if (batch(channel,sizeof(commands),&count,&retry) || retry || count!=21) ExitProcess(4);
     if (section(channel,1,4096,&handle) || !handle) ExitProcess(5);
     UINT *data=MapViewOfFile(handle,FILE_MAP_READ|FILE_MAP_WRITE,0,0,4096);
     if (!data || !CloseHandle(handle)) ExitProcess(6);
     data[0]=42;
     buffer[0]=0x17; buffer[1]=4; buffer[2]=6;
     if (batch(channel,12,&count,&retry) || count!=1 || !batch(channel,12,&count,&retry)) ExitProcess(10);
+    buffer[2]=0;
+    if (batch(channel,12,&count,&retry)) ExitProcess(12);
+    buffer[2]=5;
+    if (!batch(channel,12,&count,&retry)) ExitProcess(13);
     buffer[0]=0x11; buffer[1]=3; buffer[2]=13; buffer[3]=UINT_MAX;
     if (!batch(channel,16,&count,&retry)) ExitProcess(11);
     buffer[0]=4; buffer[1]=1;
