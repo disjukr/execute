@@ -646,6 +646,7 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
                              runtime_namespace_is(classid,L"Windows.UI.Composition.")))) {
         resolved=L"dcomp.dll";
     } else if (snapshot && (runtime_name_is(classid,L"Windows.UI.Core.ComponentDisplayInformation") ||
+                            runtime_name_is(classid,L"Windows.UI.Input.PointerPoint") ||
                             runtime_name_is(classid,L"Windows.UI.Core.CoreWindowResizeManager") ||
                             runtime_name_is(classid,L"Windows.UI.Core.CoreCursor") ||
                             runtime_name_is(classid,L"Windows.UI.Core.CoreDispatcher"))) {
