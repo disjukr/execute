@@ -605,10 +605,29 @@ static unsigned query_guest_object(uint64_t handle,unsigned cls,uintptr_t out,un
     }
     return 0;
 }
+/* Only the browser broker sees a Wasm view of the section. A guest
+ * supplies a process handle and a section handle, never frame addresses. */
+uint32_t broker_section(unsigned process,unsigned handle,void *frames,unsigned size,unsigned *info)
+{
+    return process_request(process?RPC_SECTION_IMPORT:RPC_SECTION_PUBLISH,handle,process,
+                           frames,(const void *)(uintptr_t)size,info);
+}
 static unsigned duplicate_guest_object(uint64_t source_process,uint64_t source,uint64_t target_process,
                                       uintptr_t output,unsigned access,unsigned attributes,unsigned options)
 {
-    if (source_process!=UINT64_MAX || target_process!=UINT64_MAX) return 0xc0000008;
+    if (target_process!=UINT64_MAX) return 0xc0000008;
+    if (source_process!=UINT64_MAX) {
+        if (!source_process || source_process>UINT32_MAX || source>UINT32_MAX) return 0xc0000008;
+        if (options!=2 || attributes) return 0xc00000bb;
+        if (!guest_can_access(output,8,WRITE)) return 0xc0000005;
+        if ((source&~GUEST_SECTION_MASK)==GUEST_SECTION_TAG)
+            return import_guest_section(source_process,source,output);
+        unsigned result[4]={0};
+        unsigned status=process_request(RPC_DUP_SOURCE_EVENT,source_process,source,NULL,NULL,result);
+        uint64_t object=result[0];
+        if (!status) guest_write(output,&object,8);
+        return status;
+    }
     if ((options&~2u) || (attributes&~2u)) return 0xc00000bb;
     if ((source&~GUEST_SECTION_MASK)==GUEST_SECTION_TAG) {
         if (options!=2 || attributes) return 0xc00000bb;

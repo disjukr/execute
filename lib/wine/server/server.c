@@ -1068,6 +1068,23 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         req_compare_objects(&req,&reply);
         return get_error();
     }
+    case RPC_DUP_SOURCE_PROCESS:
+    case RPC_DUP_SOURCE_EVENT: {
+        struct process *source=get_process_from_handle(handle,PROCESS_DUP_HANDLE);
+        if (!source) return get_error();
+        if (op==RPC_DUP_SOURCE_PROCESS) result[0]=get_process_id(source);
+        else {
+            struct event *event=get_event_obj(source,timeout,0);
+            if (event) {
+                struct handle_entry *entry=get_handle(source,timeout);
+                if (entry) result[0]=alloc_handle_entry(p,entry->ptr,entry->access&~RESERVED_ALL,0);
+                else set_error(STATUS_INVALID_HANDLE);
+                release_object(event);
+            }
+        }
+        release_object(source);
+        return get_error();
+    }
     case RPC_DUP_LOCAL_OBJECT: {
         /* Wine duplicate_handle's same-process, same-access branch. */
         if (timeout&~OBJ_INHERIT) return STATUS_INVALID_PARAMETER;

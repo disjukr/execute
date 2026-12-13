@@ -824,6 +824,10 @@ static struct guest_section *find_named_section(const struct guest_section_name 
     return NULL;
 }
 
+/* Small page-backed launch mappings can be handed to a child in another
+ * Wasm address space. The broker retains the range only while the source
+ * handle is live. The receiving process gets a point-in-time copy. */
+#define SECTION_TRANSFER_LIMIT (16u*1024u*1024u)
 /* Caller owns the mapping writer lease and checked the output address. */
 static NTSTATUS publish_section_handle(struct guest_section *section,unsigned access,uintptr_t output)
 {
@@ -834,6 +838,10 @@ static NTSTATUS publish_section_handle(struct guest_section *section,unsigned ac
     guest_section_handles=entry;
     ++section->handles;
     ++section->refs;
+    if (section->size<=SECTION_TRANSFER_LIMIT) {
+        unsigned info[4]={access,section->protection};
+        broker_section(0,handle,section->frames,section->size,info);
+    }
     guest_write(output,&handle,sizeof(handle));
     return STATUS_SUCCESS;
 }
@@ -886,6 +894,33 @@ uint32_t duplicate_guest_section(uint64_t handle, uintptr_t output)
     if (!guest_can_access(output,8,WRITE)) status=STATUS_ACCESS_VIOLATION;
     else if (!entry) status=STATUS_INVALID_HANDLE;
     else status=publish_section_handle(entry->section,entry->access,output);
+    end_mapping();
+    return status;
+}
+
+uint32_t import_guest_section(unsigned process,unsigned handle,uintptr_t output)
+{
+    unsigned info[4]={0};
+    begin_mapping();
+    NTSTATUS status=broker_section(process,handle,NULL,0,info);
+    if (status) goto done;
+    unsigned size=info[0];
+    if (!size || size>SECTION_TRANSFER_LIMIT || (size&(PAGE-1))) { status=STATUS_INVALID_PARAMETER; goto done; }
+    if (!guest_can_access(output,8,WRITE)) { status=STATUS_ACCESS_VIOLATION; goto done; }
+    struct guest_section *section=vm_frames(PAGE);
+    if (!section) { status=STATUS_NO_MEMORY; goto done; }
+    void *frames=vm_frames(size);
+    if (!frames) { vm_release_frames(section,PAGE); status=STATUS_NO_MEMORY; goto done; }
+    status=broker_section(process,handle,frames,size,info);
+    if (!status) {
+        *section=(struct guest_section){.frames=frames,.size=size,.protection=info[2]};
+        status=publish_section_handle(section,info[1],output);
+    }
+    if (status) {
+        vm_release_frames(frames,size);
+        vm_release_frames(section,PAGE);
+    }
+done:
     end_mapping();
     return status;
 }
@@ -1214,6 +1249,10 @@ uint32_t close_guest_section(uint64_t handle)
     struct guest_section_handle *entry=*slot;
     if (entry) {
         struct guest_section *section=entry->section;
+        if (section->size<=SECTION_TRANSFER_LIMIT) {
+            unsigned info[4]={0};
+            broker_section(0,handle,NULL,0,info);
+        }
         *slot=entry->next;
         if (!--section->handles && section->chars) {
             struct guest_section **named=&guest_sections;
