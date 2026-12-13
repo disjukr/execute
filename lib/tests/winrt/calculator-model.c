@@ -66,6 +66,18 @@ static HRESULT check_view_modes(void)
         if (mode(modes,&value) || value || supports(modes,0,&allowed) || !allowed ||
             supports(modes,1,&allowed) || allowed || supports(modes,1,NULL)!=E_POINTER) hr=E_UNEXPECTED;
     }
+    if (SUCCEEDED(hr)) {
+        static const IID interop={0xc446fb5d,0x4793,0x4896,{0xa8,0xe2,0xbe,0x57,0xa8,0xbb,0x0f,0x50}};
+        IInspectable *lookup=NULL;
+        hr=IInspectable_QueryInterface(statics,&interop,(void **)&lookup);
+        if (SUCCEEDED(hr)) {
+            HRESULT (WINAPI *for_window)(IInspectable *,IInspectable *,INT *)=(void *)((void **)lookup->lpVtbl)[6];
+            INT value=0;
+            if (for_window(lookup,guest_core_window,&value) || !value ||
+                for_window(lookup,view,&value)!=E_INVALIDARG || value) hr=E_UNEXPECTED;
+            IInspectable_Release(lookup);
+        }
+    }
     if (modes) IInspectable_Release(modes);
     if (view) IInspectable_Release(view);
     if (statics) IInspectable_Release(statics);

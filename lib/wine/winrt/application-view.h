@@ -3,13 +3,14 @@
 static const WCHAR app_view_name[]=L"Windows.UI.ViewManagement.ApplicationView";
 static const IID app_view_iid={0x010a6306,0xc433,0x44e5,{0xa9,0xf2,0xbd,0x84,0xd4,0x03,0x0a,0x95}};
 static const IID app_view_statics2_iid={0xaf338ae5,0xcf64,0x423c,{0x85,0xe5,0xf3,0xe7,0x24,0x48,0xfb,0x23}};
+static const IID app_view_interop_iid={0xc446fb5d,0x4793,0x4896,{0xa8,0xe2,0xbe,0x57,0xa8,0xbb,0x0f,0x50}};
 static const IID app_view_interfaces[]={
     {0xd222d519,0x4361,0x451e,{0x96,0xc4,0x60,0xf4,0xf9,0x74,0x2d,0xb0}},
     {0xe876b196,0xa545,0x40dc,{0xb5,0x94,0x45,0x0c,0xba,0x68,0xcc,0x00}},
     {0x903c9ce5,0x793a,0x4fdf,{0xa2,0xb2,0xaf,0x1a,0xc2,0x1e,0x31,0x08}},
     {0x15e5cbec,0x9e0f,0x46b5,{0xbc,0x3f,0x9b,0xf6,0x53,0xe7,0x4b,0x5e}}
 };
-static IInspectable app_view_statics,app_view_statics2,app_view,app_view2,app_view3,app_view4;
+static IInspectable app_view_statics,app_view_statics2,app_view_interop,app_view,app_view2,app_view3,app_view4;
 static BOOL app_view_is_instance(IInspectable *self) { return self==&app_view || self==&app_view2 || self==&app_view3 || self==&app_view4; }
 static HRESULT WINAPI app_view_query(IInspectable *self,REFIID iid,void **out)
 {
@@ -24,6 +25,7 @@ static HRESULT WINAPI app_view_query(IInspectable *self,REFIID iid,void **out)
     else if (instance && agile_same_guid(iid,&app_view_interfaces[3])) *out=&app_view4;
     else if (!instance && agile_same_guid(iid,&app_view_iid)) *out=&app_view_statics;
     else if (!instance && agile_same_guid(iid,&app_view_statics2_iid)) *out=&app_view_statics2;
+    else if (!instance && agile_same_guid(iid,&app_view_interop_iid)) *out=&app_view_interop;
     else return E_NOINTERFACE;
     IInspectable_AddRef(self);
     return S_OK;
@@ -32,7 +34,7 @@ static ULONG WINAPI app_view_add(IInspectable *self) { return 2; }
 static ULONG WINAPI app_view_release(IInspectable *self) { return 1; }
 static HRESULT WINAPI app_view_ids(IInspectable *self,ULONG *count,IID **ids)
 {
-    const IID statics[]={app_view_iid,app_view_statics2_iid};
+    const IID statics[]={app_view_iid,app_view_statics2_iid,app_view_interop_iid};
     return dragdrop_copy_iids(app_view_is_instance(self) ? app_view_interfaces : statics,
                               app_view_is_instance(self) ? ARRAYSIZE(app_view_interfaces) : ARRAYSIZE(statics),count,ids);
 }
@@ -151,6 +153,30 @@ static HRESULT WINAPI app_view_id(IInspectable *self,INT *out)
     *out=1;
     return S_OK;
 }
+static HRESULT WINAPI app_view_id_for_window(IInspectable *self,IInspectable *window,INT *out)
+{
+    if (!out) return E_POINTER;
+    *out=0;
+    if (!window || !guest_core_window) return E_INVALIDARG;
+    if ((DWORD)InterlockedCompareExchange(&view_owner,0,0)!=GetCurrentThreadId()) return RPC_E_WRONG_THREAD;
+    IUnknown *given=NULL,*current=NULL;
+    HRESULT hr=IInspectable_QueryInterface(window,&agile_unknown,(void **)&given);
+    if (FAILED(hr)) return hr;
+    hr=IInspectable_QueryInterface(guest_core_window,&agile_unknown,(void **)&current);
+    if (SUCCEEDED(hr)) {
+        hr=given==current ? app_view_id(&app_view,out) : E_INVALIDARG;
+        IUnknown_Release(current);
+    }
+    IUnknown_Release(given);
+    return hr;
+}
+
+static const struct {
+    IInspectableVtbl base;
+    HRESULT (WINAPI *id_for_window)(IInspectable *,IInspectable *,INT *);
+} app_view_interop_methods={APP_VIEW_BASE,app_view_id_for_window};
+static IInspectable app_view_interop={&app_view_interop_methods.base};
+
 static struct list consolidated_handlers=LIST_INIT(consolidated_handlers);
 static HRESULT WINAPI app_view_register(IInspectable *self,IUnknown *handler,struct lifetime_token *token)
 {
