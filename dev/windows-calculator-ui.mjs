@@ -83,13 +83,23 @@ export async function checkCalculator({ call, evaluate, poll, guestTimeoutMs }) 
     // The gap between the currency icon and its text covers the digit 4.
     const background = ctx.getImageData(34, 367, 12, 16).data;
     const covered = background.every((v,i) => v > 225);
-    return { bars, selected: marker[2]-marker[0] > 100, covered, settings };
+    // Blank space beside Settings crosses the blurred left edge of '='.
+    // Compare patches to tolerate rounding and require grain on the flat side.
+    const patch = x => ctx.getImageData(x, 470, 8, 8).data.filter((_, i) => i%4 === 0);
+    const mean = pixels => pixels.reduce((sum, v) => sum + v, 0) / pixels.length;
+    const flat = patch(130), middle = mean(patch(208)), edge = mean(patch(237));
+    // The blue key remains visible through the rounded corner of the mask.
+    const corner = ctx.getImageData(254, 495, 1, 1).data;
+    const acrylic = corner[2] - corner[0] > 100 &&
+      mean(flat) > middle + 4 && middle > edge + 8 && edge > 140 &&
+      Math.max(...flat) - Math.min(...flat) >= 2;
+    return { bars, selected: marker[2]-marker[0] > 100, covered, settings, acrylic };
   })()`);
   await poll("three menu bars", async () => (await navigation())?.bars === 3, 15000);
   await click(24, 56);
   await poll("Calculator navigation pane", async () => {
     const state = await navigation();
-    return state?.selected && state.covered && state.settings;
+    return state?.selected && state.covered && state.settings && state.acrylic;
   }, 20000).finally(capture);
   if (path) {
     const screenshot = await call("Page.captureScreenshot", { format: "png" });

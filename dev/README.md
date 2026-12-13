@@ -63,9 +63,10 @@ own model or check XAML painting, pointer input or keyboard routing.
 Use `node dev/windows-host-exit.test.mjs --calculator-ui` to exercise the
 installed app through its window. This assumes the 320 × 500 standard
 layout and light theme of Calculator 11.2607. It checks the three menu bars,
-opens the navigation pane, checks the selected mode, keypad occlusion and
-settings icon, then closes the pane. It clicks 4, 2, clears the
-display, clicks 6 × 7 = and compares the result line to the typed digits.
+opens the navigation pane, checks the selected mode, keypad occlusion, settings
+icon, noise, rounded mask and the blurred edge of the equals key, then closes
+the pane. It clicks 4, 2, clears the display, clicks 6 × 7 = and compares the
+result line to the typed digits.
 The probe waits for each digit at the right edge without moving the mouse
 off the pressed key. It checks key labels, minimizes to the taskbar, restores,
 maximizes, checks the wide layout, restores the result and closes the window.
