@@ -188,4 +188,5 @@ requirements in the compiler setup guide if preparing any distribution.
   source with green, and checks the committed texture and its translated bounds.
 - **text** uses D2D1CreateDeviceContext on a DXGI surface, the Wine DrawText
   layout path, System32 DirectWrite glyph analysis, and a grayscale GPU mask.
-  It checks text coverage, background, a rectangle and WebGPU submissions.
+  It checks text coverage, background, a rectangle, nearest-neighbor bitmap
+  scaling and WebGPU submissions.

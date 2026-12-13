@@ -220,6 +220,7 @@ static void WINAPI draw_run(ID2D1RenderTarget *rt,D2D1_POINT_2F p,const DWRITE_G
 }
 
 #include "wine-d2d-draw.inc"
+#include "d2d-bitmap.inc"
 #include "d2d-context.inc"
 
 HRESULT WINAPI D2D1CreateDeviceContext(IDXGISurface *surface,const D2D1_CREATION_PROPERTIES *props,

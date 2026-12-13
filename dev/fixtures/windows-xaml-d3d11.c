@@ -78,6 +78,12 @@ static void check_pixels(ID3D11Device *device,ID3D11DeviceContext *context,ID3D1
                 for (UINT channel=0;channel<4;channel++)
                     if (pixel[channel]!=expected[channel]) ExitProcess(60);
             } else {
+#ifdef PROBE_BROWSER
+                if (x>=48 && x<60 && y>=22 && y<32) {
+                    if (*(const DWORD *)pixel!=(x<54 ? 0xff445566u : 0xff778899u)) ExitProcess(92);
+                    continue;
+                }
+#endif
                 if (pixel[0]!=pixel[1] || pixel[1]!=pixel[2] || pixel[3]!=255) ExitProcess(71);
 #ifdef PROBE_BROWSER
                 if (x>=48) {
@@ -160,6 +166,15 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
     ID2D1RenderTarget_BeginDraw(render);
     ID2D1RenderTarget_Clear(render,&black);
 #ifdef PROBE_BROWSER
+    const D2D1_BITMAP_PROPERTIES properties={{DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED},96,96};
+    const D2D1_SIZE_U size={2,1};
+    const DWORD texels[]={0xff445566,0xff778899};
+    ID2D1Bitmap *image=NULL;
+    hr=ID2D1RenderTarget_CreateBitmap(render,size,texels,sizeof(texels),&properties,&image);
+    if (FAILED(hr)) ExitProcess(hr);
+    const D2D1_RECT_F destination={48,22,60,32};
+    ID2D1RenderTarget_DrawBitmap(render,image,&destination,1,D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,NULL);
+    ID2D1Bitmap_Release(image);
     const D2D1_RECT_F marker={48,4,60,16};
     ID2D1RenderTarget_FillRectangle(render,&marker,(ID2D1Brush *)brush);
 #endif

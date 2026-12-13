@@ -368,6 +368,7 @@ try {
       assert.ok(commands.includes("Execute D3D11 Clear"));
       if (process.env.EXECUTE_TEST_D3D11_PREVIEW === "text") {
         assert.ok(commands.includes("Execute D2D fill"));
+        assert.ok(commands.includes("Execute D2D bitmap"));
         assert.ok(commands.includes("Execute glyph mask"));
       }
       if (process.env.EXECUTE_TEST_D3D11_PREVIEW === "draw") assert.ok(commands.includes("Execute D3D11 Draw"));
