@@ -110,6 +110,16 @@ static ULONG WINAPI language_test_add(IUnknown *object) { return ++language_refs
 static ULONG WINAPI language_test_drop(IUnknown *object) { return --language_refs; }
 static IUnknownVtbl language_test_vtbl={language_test_query,language_test_add,language_test_drop};
 static IUnknown language_test_object={&language_test_vtbl};
+static HRESULT WINAPI apartment_test_query(IUnknown *object,REFIID iid,void **out)
+{
+    *out=NULL;
+    if (iid->Data1) return E_NOINTERFACE;
+    *out=object;
+    IUnknown_AddRef(object);
+    return S_OK;
+}
+static IUnknownVtbl apartment_test_vtbl={apartment_test_query,language_test_add,language_test_drop};
+static IUnknown apartment_test_object={&apartment_test_vtbl};
 
 static HRESULT WINAPI test_context_callback(ComCallData *call)
 {
@@ -519,9 +529,22 @@ void start(void)
     IInspectable *instance=NULL;
     check(output(class_name,&instance)==S_OK && instance && count()==1,21);
     inspect(instance,22);
+    const IID unknown={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+    HRESULT (WINAPI *get_agile)(enum AgileReferenceOptions,REFIID,IUnknown *,IAgileReference **)=
+        (void *)GetProcAddress(GetModuleHandleW(L"combase.dll"),"RoGetAgileReference");
+    IAgileReference *local=NULL;
+    IUnknown *resolved=NULL;
+    check(get_agile && get_agile(AGILEREFERENCE_DEFAULT,&unknown,&apartment_test_object,&local)==S_OK &&
+          local && language_refs==2,187);
+    check(IAgileReference_Resolve(local,&unknown,(void **)&resolved)==S_OK &&
+          resolved==&apartment_test_object && language_refs==3,188);
+    IUnknown_Release(resolved);
     RoUninitialize();
     result(class_name,CO_E_NOTINITIALIZED,23);
     check(RoInitialize(RO_INIT_MULTITHREADED)==S_OK,24);
+    check(IAgileReference_Resolve(local,&unknown,(void **)&resolved)==RPC_E_WRONG_THREAD && !resolved,189);
+    IAgileReference_Release(local);
+    check(language_refs==1,190);
     result(L"Execute.Fixture.StaOnly",E_NOTIMPL,25);
     result(L"Execute.Fixture.MtaOnly",S_OK,26);
     RtlDeactivateActivationContext(0,cookie);
