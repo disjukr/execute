@@ -26,6 +26,7 @@ struct context {
     IDXGISurface *surface;
     ID2D1Device *device;
     ID2D1Image *target;
+    IUnknown *depth_buffer;
     IUnknown compositor;
     D2D1_TAG tags[2];
     D2D1_ANTIALIAS_MODE aa;
@@ -107,6 +108,7 @@ static ULONG WINAPI release(IUnknown *iface)
             if (c->surface) IDXGISurface_Release(c->surface);
             if (c->params) IUnknown_Release((IUnknown *)c->params);
             if (c->target) IUnknown_Release((IUnknown *)c->target);
+            if (c->depth_buffer) IUnknown_Release(c->depth_buffer);
             if (c->device) IUnknown_Release((IUnknown *)c->device);
         }
         dispose(c);

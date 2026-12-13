@@ -10,6 +10,19 @@
 #include <dwrite.h>
 
 #ifdef PROBE_BROWSER
+struct test_renderer {
+    const struct renderer_vtable {
+        IUnknownVtbl base;
+        HRESULT (WINAPI *render)(struct test_renderer *);
+    } *lpVtbl;
+    UINT draws;
+};
+static HRESULT WINAPI render_frame(struct test_renderer *renderer)
+{
+    ++renderer->draws;
+    return S_OK;
+}
+
 static void check_shared_texture(ID3D11Device *device,ID3D11Device *reader,DXGI_FORMAT format)
 {
     static const GUID resource_id={0x30961379,0x4609,0x4a41,{0x99,0x8e,0x54,0xfe,0x56,0x7e,0xe0,0xc1}};
@@ -314,7 +327,21 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
     ID2D1RenderTarget_SetTextAntialiasMode(render,D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     ID2D1RenderTarget_BeginDraw(render);
 #ifdef PROBE_BROWSER
-    ID2D1DeviceContext_SetTarget(context,(struct ID2D1Image *)bitmap);
+    static const GUID compositor_id={0x2ea67ed7,0xd42e,0x4c07,{0x9d,0xd5,0xa9,0x1e,0xa2,0x3e,0x01,0xd2}};
+    IUnknown *private_context=NULL;
+    if (FAILED(IUnknown_QueryInterface((IUnknown *)context,&compositor_id,(void **)&private_context))) ExitProcess(146);
+    typedef void (WINAPI *set_compositor_target)(IUnknown *,struct ID2D1Image *,IUnknown *);
+    ((set_compositor_target)((void **)private_context->lpVtbl)[7])(private_context,(struct ID2D1Image *)bitmap,NULL);
+    static const struct renderer_vtable callbacks={.render=render_frame};
+    struct test_renderer renderer={&callbacks};
+    typedef void (WINAPI *draw_primitives)(IUnknown *,struct test_renderer *);
+    ((draw_primitives)((void **)private_context->lpVtbl)[15])(private_context,&renderer);
+    if (renderer.draws!=1) ExitProcess(148);
+    IUnknown_Release(private_context);
+    struct ID2D1Image *current=NULL;
+    ID2D1DeviceContext_GetTarget(context,&current);
+    if (current!=(struct ID2D1Image *)bitmap) ExitProcess(147);
+    IUnknown_Release((IUnknown *)current);
     IUnknown_Release((IUnknown *)bitmap);
 #endif
     ID2D1RenderTarget_Clear(render,&black);
