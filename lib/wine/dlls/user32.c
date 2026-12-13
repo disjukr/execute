@@ -2605,6 +2605,52 @@ static BOOL CALLBACK paint_pending_child(HWND hwnd,LPARAM result)
     return *ok;
 }
 
+/* Compact window-DC subset of Wine win32u/dce.c NtUserScrollWindowEx.
+ * The guest paint queue invalidates the full client, even when the
+ * uncovered region returned to the caller is smaller. */
+int WINAPI ScrollWindowEx(HWND hwnd,int dx,int dy,const RECT *scroll,const RECT *clip,
+                          HRGN update,RECT *bounds,UINT flags)
+{
+    RECT client,area,moved,dest;
+    if (!GetClientRect(hwnd,&client)) return ERROR;
+    if ((flags&SW_SCROLLCHILDREN) && GetWindow(hwnd,GW_CHILD)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return ERROR;
+    }
+    if (clip) IntersectRect(&client,&client,clip);
+    if (scroll) IntersectRect(&area,&client,scroll);
+    else area=client;
+    if ((!dx && !dy) || IsRectEmpty(&area)) {
+        if (bounds) SetRectEmpty(bounds);
+        if (update && !SetRectRgn(update,0,0,0,0)) return ERROR;
+        return NULLREGION;
+    }
+    moved=area;
+    if ((LONGLONG)area.left+dx<INT_MIN || (LONGLONG)area.right+dx>INT_MAX ||
+        (LONGLONG)area.top+dy<INT_MIN || (LONGLONG)area.bottom+dy>INT_MAX) return ERROR;
+    OffsetRect(&moved,dx,dy);
+    IntersectRect(&dest,&moved,&client);
+    HRGN dirty=CreateRectRgnIndirect(&area),copied=CreateRectRgnIndirect(&dest);
+    int result=ERROR;
+    if (dirty && copied && CombineRgn(dirty,dirty,copied,RGN_DIFF)!=ERROR) {
+        if (!IsRectEmpty(&dest)) {
+            HDC dc=GetDC(hwnd);
+            if (!dc) goto done;
+            BOOL ok=BitBlt(dc,dest.left,dest.top,dest.right-dest.left,dest.bottom-dest.top,
+                           dc,dest.left-dx,dest.top-dy,SRCCOPY);
+            ReleaseDC(hwnd,dc);
+            if (!ok) goto done;
+        }
+        if (update && CombineRgn(update,dirty,NULL,RGN_COPY)==ERROR) goto done;
+        result=GetRgnBox(dirty,bounds ? bounds : &area);
+        if (result>NULLREGION && (flags&SW_INVALIDATE)) InvalidateRect(hwnd,NULL,!!(flags&SW_ERASE));
+    }
+done:
+    if (copied) DeleteObject(copied);
+    if (dirty) DeleteObject(dirty);
+    return result;
+}
+
 BOOL WINAPI RedrawWindow(HWND hwnd,const RECT *rect,HRGN region,UINT flags)
 {
     const UINT allowed=RDW_INVALIDATE|RDW_UPDATENOW|RDW_NOCHILDREN|RDW_ALLCHILDREN;
