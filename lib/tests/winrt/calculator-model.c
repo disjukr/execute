@@ -43,6 +43,36 @@ static HRESULT exercise_model(IUnknown *model)
     return hr;
 }
 
+/* Standard mode checks CompactOverlay before creating the view model.
+ * Exercise the public ABI on the package's real CoreWindow. */
+static HRESULT check_view_modes(void)
+{
+    static const IID statics2={0xaf338ae5,0xcf64,0x423c,{0x85,0xe5,0xf3,0xe7,0x24,0x48,0xfb,0x23}};
+    static const IID view4={0x15e5cbec,0x9e0f,0x46b5,{0xbc,0x3f,0x9b,0xf6,0x53,0xe7,0x4b,0x5e}};
+    IInspectable *statics=NULL,*view=NULL,*modes=NULL;
+    HSTRING id=NULL;
+    HRESULT hr=WindowsCreateString(app_view_name,ARRAYSIZE(app_view_name)-1,&id);
+    if (SUCCEEDED(hr)) hr=RoGetActivationFactory(id,&statics2,(void **)&statics);
+    if (SUCCEEDED(hr)) {
+        HRESULT (WINAPI *current)(IInspectable *,IInspectable **)=(void *)((void **)statics->lpVtbl)[6];
+        hr=current(statics,&view);
+    }
+    if (SUCCEEDED(hr)) hr=IInspectable_QueryInterface(view,&view4,(void **)&modes);
+    if (SUCCEEDED(hr)) {
+        HRESULT (WINAPI *mode)(IInspectable *,INT *)=(void *)((void **)modes->lpVtbl)[6];
+        HRESULT (WINAPI *supports)(IInspectable *,INT,BYTE *)=(void *)((void **)modes->lpVtbl)[7];
+        INT value=-1;
+        BYTE allowed=0;
+        if (mode(modes,&value) || value || supports(modes,0,&allowed) || !allowed ||
+            supports(modes,1,&allowed) || allowed || supports(modes,1,NULL)!=E_POINTER) hr=E_UNEXPECTED;
+    }
+    if (modes) IInspectable_Release(modes);
+    if (view) IInspectable_Release(view);
+    if (statics) IInspectable_Release(statics);
+    WindowsDeleteString(id);
+    return hr;
+}
+
 void WINAPI CoHandlePriorityEventsFromMessagePump(void)
 {
     BOOL launched=RoIsASTAWorkScheduledAtPriorityOrHigher(0);
@@ -52,7 +82,8 @@ void WINAPI CoHandlePriorityEventsFromMessagePump(void)
     HSTRING id=NULL;
     IInspectable *instance=NULL;
     IUnknown *model=NULL;
-    HRESULT hr=WindowsCreateString(name,ARRAYSIZE(name)-1,&id);
+    HRESULT hr=check_view_modes();
+    if (SUCCEEDED(hr)) hr=WindowsCreateString(name,ARRAYSIZE(name)-1,&id);
     if (SUCCEEDED(hr)) hr=RoActivateInstance(id,&instance);
     if (SUCCEEDED(hr)) hr=IUnknown_QueryInterface((IUnknown *)instance,&model_iid,(void **)&model);
     if (SUCCEEDED(hr)) hr=exercise_model(model);
