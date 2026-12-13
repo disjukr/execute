@@ -2118,8 +2118,12 @@ EXPORT("keyboardInput") int keyboard_input(unsigned vk,unsigned scan,unsigned fl
     }
     struct thread *saved=current;
     current=focus->thread;
-    const bool printable=hwnd && !(flags&KEYEVENTF_KEYUP) && !focus->shared->ansi && printable_keyboard_character(character);
-    const int sent=send_browser_key(0,vk,scan,flags,printable ? character : 0);
+    /* These control characters have the same value as their virtual key.
+     * Like printable text they are posted only by TranslateMessage. */
+    const bool control=character==vk && (vk==VK_BACK || vk==VK_TAB || vk==VK_RETURN || vk==VK_ESCAPE);
+    const bool translate=hwnd && !(flags&KEYEVENTF_KEYUP) && !focus->shared->ansi &&
+                         (control || printable_keyboard_character(character));
+    const int sent=send_browser_key(0,vk,scan,flags,translate ? character : 0);
     current=saved;
     if (sent) {
         if (!(flags&KEYEVENTF_KEYUP)) update_foreground_grant(focus->thread->process->id);
