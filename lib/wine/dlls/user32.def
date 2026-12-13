@@ -309,6 +309,7 @@ GetResizeDCompositionSynchronizationObject @2614 NONAME
 RegisterTouchHitTestingWindow @295
 InternalClipCursor @2534 NONAME
 SetWindowServicesDestroyCallback @2536 NONAME
+LayoutCompleted=IsWindow @2538 NONAME
 InitDManipHookEx @2587 NONAME
 CreateDCompositionHwndTarget @1607
 DestroyDCompositionHwndTarget @1685
