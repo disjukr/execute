@@ -3,7 +3,8 @@ enum composition_operation { COMPOSITION_FRAME_STATISTICS, COMPOSITION_CREATE_CH
     COMPOSITION_CONNECT, COMPOSITION_SUBMIT, COMPOSITION_BATCH,
     COMPOSITION_BATCH_ID, COMPOSITION_RELEASE_ALL, COMPOSITION_WAIT,
     COMPOSITION_CREATE_SURFACE, COMPOSITION_BIND_SURFACE, COMPOSITION_BIND_SECTION,
-    COMPOSITION_SET_EVENT, COMPOSITION_SYNCHRONIZE, COMPOSITION_CREATE_TOKEN, COMPOSITION_OPERATION_COUNT };
+    COMPOSITION_SET_EVENT, COMPOSITION_SYNCHRONIZE, COMPOSITION_CREATE_TOKEN,
+    COMPOSITION_UNBIND_SURFACE, COMPOSITION_OPERATION_COUNT };
 static uint64_t composition_pc[COMPOSITION_OPERATION_COUNT];
 EXPORT("bindCompositionPC") void bind_composition_pc(unsigned op,uint64_t pc)
 {
@@ -112,6 +113,18 @@ static uint32_t composition_dispatch(unsigned op,uint64_t first,uint64_t second,
         return status;
     }
     if (op==COMPOSITION_CREATE_CHANNEL) return composition_create_channel(first,second,third);
+    if (op==COMPOSITION_UNBIND_SURFACE) {
+        if (first>UINT32_MAX) return 0xc0000008;
+        if ((uint32_t)second!=1) return 0xc00000bb;
+        unsigned values[4]={0};
+        uint32_t status=process_request(RPC_COMPOSITION_SURFACE_BIND,first,0,NULL,NULL,values);
+        if (!status && __atomic_load_n(&warp_waiting_for_close,__ATOMIC_ACQUIRE)) {
+            begin_mapping();
+            collect_warp_backings();
+            end_mapping();
+        }
+        return status;
+    }
     if (op==COMPOSITION_BIND_SURFACE) {
         /* The WARP D3D11 path binds an unnamed, single-producer surface. */
         if (first>UINT32_MAX) return 0xc0000008;
@@ -126,7 +139,7 @@ static uint32_t composition_dispatch(unsigned op,uint64_t first,uint64_t second,
         guest_read(&resource,data+0xa0,8);
         guest_read(&luid,data+0xa8,8);
         if (luid!=EXECUTE_WARP_LUID) return 0xc00000bb;
-        if (resource>UINT32_MAX) return 0xc0000008;
+        if (!resource || resource>UINT32_MAX) return 0xc0000008;
         unsigned values[4]={0};
         uint32_t status=process_request(RPC_COMPOSITION_SURFACE_BIND,first,resource,NULL,NULL,values);
         if (!status) {
@@ -197,6 +210,7 @@ static uint32_t composition_request(unsigned op,uint64_t first,uint64_t second,u
     /* Serialize channel lookup through publication, including section binding.
      * Surface RPCs run without the mapping writer lease. */
     if (op==COMPOSITION_CREATE_SURFACE || op==COMPOSITION_BIND_SURFACE ||
+        op==COMPOSITION_UNBIND_SURFACE ||
         op==COMPOSITION_CREATE_TOKEN || op==COMPOSITION_FRAME_STATISTICS)
         return composition_dispatch(op,first,second,third);
     begin_mapping();

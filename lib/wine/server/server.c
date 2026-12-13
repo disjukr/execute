@@ -883,6 +883,13 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         struct composition_surface *surface=(struct composition_surface *)
             get_handle_obj(p,handle,2,&composition_surface_ops);
         if (!surface) return get_error();
+        if (!timeout) {
+            if (surface->resource) release_object(surface->resource);
+            surface->resource=NULL;
+            surface->binding=0;
+            release_object(surface);
+            return STATUS_SUCCESS;
+        }
         struct warp_resource *resource=(struct warp_resource *)get_handle_obj(p,timeout,0,&warp_resource_ops);
         unsigned status=get_error();
         if (resource) {

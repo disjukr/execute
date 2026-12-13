@@ -219,6 +219,10 @@ static void check_warp_allocation(HMODULE win32u,UINT device,UINT unrelated_hand
         if (!present(frame)) ExitProcess(138);
         frame[47]=(UINT_PTR)token;
         if (present(frame) || !present(frame)) ExitProcess(139);
+        LONG (WINAPI *unbind)(HANDLE,UINT)=(void *)require(win32u,"NtUnBindCompositionSurface");
+        HANDLE other=NULL;
+        if (!unbind(surface,2) || !unbind(nt_handle,1) || unbind(surface,1) ||
+            !create_token(update,1,1,descriptor+0xa8/8,&id,&other) || other) ExitProcess(140);
     }
     locked.allocation=info.handle;
     release.allocations=&info.handle;
