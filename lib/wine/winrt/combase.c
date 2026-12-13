@@ -600,6 +600,9 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
                      runtime_name_is(classid,L"Windows.Foundation.Collections.StringMap"))) {
         resolved=L"C:\\Windows\\System32\\WinTypes.dll";
     } else if (snapshot && (runtime_name_is(classid,L"Windows.UI.ViewManagement.ApplicationView") ||
+                            runtime_name_is(classid,L"Windows.UI.ViewManagement.UIViewSettings") ||
+                            runtime_name_is(classid,L"Windows.System.Profile.AnalyticsInfo") ||
+                            runtime_name_is(classid,L"Windows.UI.StartScreen.JumpList") ||
                             runtime_name_is(classid,L"Windows.UI.MaterialProperties"))) {
         resolved=L"C:\\Windows\\System32\\twinapi.appcore.dll";
     } else if (snapshot && (runtime_name_is(classid,L"Windows.System.Threading.ThreadPool") ||
@@ -630,8 +633,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
         resolved=L"C:\\Windows\\System32\\Windows.Globalization.dll";
     } else if (snapshot && runtime_name_is(classid,L"Windows.Globalization.Fonts.LanguageFontGroup")) {
         resolved=L"C:\\Windows\\System32\\Windows.Globalization.Fontgroups.dll";
-    } else if (snapshot && runtime_name_is(classid,L"Windows.UI.StartScreen.JumpList")) {
-        resolved=L"C:\\Windows\\System32\\twinapi.appcore.dll";
+    } else if (snapshot && runtime_name_is(classid,L"Windows.Graphics.Display.DisplayInformation")) {
+        resolved=L"C:\\Windows\\System32\\Windows.Graphics.dll";
     } else if (snapshot && (runtime_name_is(classid,L"Windows.Foundation.Diagnostics.LoggingFields") ||
                             runtime_name_is(classid,L"Windows.Foundation.Diagnostics.LoggingChannel") ||
                             runtime_name_is(classid,L"Windows.Foundation.Diagnostics.LoggingChannelOptions"))) {
@@ -639,7 +642,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     } else if (runtime_name_is(classid,compositor_name) ||
                (snapshot && runtime_namespace_is(classid,L"Windows.UI.Composition."))) {
         resolved=L"dcomp.dll";
-    } else if (snapshot && (runtime_name_is(classid,L"Windows.UI.Core.CoreWindowResizeManager") ||
+    } else if (snapshot && (runtime_name_is(classid,L"Windows.UI.Core.ComponentDisplayInformation") ||
+                            runtime_name_is(classid,L"Windows.UI.Core.CoreWindowResizeManager") ||
                             runtime_name_is(classid,L"Windows.UI.Core.CoreCursor") ||
                             runtime_name_is(classid,L"Windows.UI.Core.CoreDispatcher"))) {
         resolved=L"C:\\Windows\\System32\\Windows.UI.dll";
