@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Run from the repository root after building with --with-d3d11-preview.
+# Run from the repository root after building the runtime.
 param(
     [Parameter(Mandatory)][string]$SdkLib,
     [ValidateSet('clear','draw','composition','text')][string[]]$Cases = @('clear','draw','composition','text')
