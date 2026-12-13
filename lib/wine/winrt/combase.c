@@ -641,7 +641,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
                             runtime_name_is(classid,L"Windows.Foundation.Diagnostics.LoggingChannelOptions"))) {
         resolved=L"C:\\Windows\\System32\\WinRtTracing.dll";
     } else if (runtime_name_is(classid,compositor_name) ||
-               (snapshot && runtime_namespace_is(classid,L"Windows.UI.Composition."))) {
+               (snapshot && (runtime_name_is(classid,L"Windows.UI.UIContext") ||
+                             runtime_namespace_is(classid,L"Windows.UI.Composition.")))) {
         resolved=L"dcomp.dll";
     } else if (snapshot && (runtime_name_is(classid,L"Windows.UI.Core.ComponentDisplayInformation") ||
                             runtime_name_is(classid,L"Windows.UI.Core.CoreWindowResizeManager") ||
