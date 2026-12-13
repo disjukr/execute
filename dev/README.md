@@ -62,14 +62,17 @@ own model or check XAML painting, pointer input or keyboard routing.
 
 Use `node dev/windows-host-exit.test.mjs --calculator-ui` to exercise the
 installed app through its window. This assumes the 320 × 500 standard
-layout and light theme of Calculator 11.2607. It clicks 4, 2, clears the
+layout and light theme of Calculator 11.2607. It checks the three menu bars,
+opens the navigation pane, checks the selected mode, keypad occlusion and
+settings icon, then closes the pane. It clicks 4, 2, clears the
 display, clicks 6 × 7 = and compares the result line to the typed digits.
 The probe waits for each digit at the right edge without moving the mouse
 off the pressed key. It checks key labels, minimizes to the taskbar, restores,
 maximizes, checks the wide layout, restores the result and closes the window.
 It requires exit code 0 and reports time from package activation to the
 first visible result and title icon. Set `EXECUTE_TEST_GUEST_SCREENSHOT` to a PNG
-path to capture the last result. Allow time for software rendering.
+path to capture the last result and a second image with the suffix
+`.menu.png` for the open pane. Allow time for software rendering.
 
 The guest uses the installed DirectComposition library and the Wine server
 owns its unnamed surface handles. The [composition probe](fixtures/windows-composition-input.c)

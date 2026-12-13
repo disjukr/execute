@@ -58,6 +58,49 @@ export async function checkCalculator({ call, evaluate, poll, guestTimeoutMs }) 
   };
 
   console.log("Calculator first display (ms)", Math.round(performance.now() - start));
+  // Compare the actual glyph and selected mode in the guest canvas. A
+  // working hit target alone doesn't imply that ShapeVisual was painted.
+  const navigation = () => evaluate(`(() => {
+    const c = document.querySelector(".execute-window[data-application-frame] canvas");
+    if (!c) return;
+    const ctx = c.getContext("2d");
+    const icon = ctx.getImageData(16, 48, 16, 16).data;
+    let bars = 0, previous = false;
+    for (let y = 0; y < 16; y++) {
+      let dark = 0;
+      for (let x = 0; x < 16; x++) {
+        const i = (y*16+x)*4;
+        if (icon[i] < 130 && icon[i+3] >= 65) dark++;
+      }
+      if (dark >= 10 && !previous) bars++;
+      previous = dark >= 10;
+    }
+    const marker = ctx.getImageData(5, 136, 1, 1).data;
+    const gear = ctx.getImageData(16, 468, 16, 16).data;
+    const gap = ctx.getImageData(34, 468, 11, 24).data;
+    const settings = gear.some((v,i) => i%4 === 0 && v < 160 && gear[i+3] > 128) &&
+      gap.every(v => v > 225);
+    // The gap between the currency icon and its text covers the digit 4.
+    const background = ctx.getImageData(34, 367, 12, 16).data;
+    const covered = background.every((v,i) => v > 225);
+    return { bars, selected: marker[2]-marker[0] > 100, covered, settings };
+  })()`);
+  await poll("three menu bars", async () => (await navigation())?.bars === 3, 15000);
+  await click(24, 56);
+  await poll("Calculator navigation pane", async () => {
+    const state = await navigation();
+    return state?.selected && state.covered && state.settings;
+  }, 20000).finally(capture);
+  if (path) {
+    const screenshot = await call("Page.captureScreenshot", { format: "png" });
+    await writeFile(path + ".menu.png", Buffer.from(screenshot.data, "base64"));
+  }
+  await click(24, 56);
+  await poll("closed navigation pane", async () => {
+    const state = await navigation();
+    return state?.bars === 3 && !state.selected && (await frame())?.labels;
+  }, 20000);
+  console.log("Guest Calculator navigation passed");
   const zero = view.ink;
   const span = ink => {
     const xs = ink.map(i => i % 320);
