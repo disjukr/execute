@@ -2089,7 +2089,9 @@ HBRUSH WINAPI GetSysColorBrush(int index) { return NULL; }
 #undef FIXME
 #undef is_window
 #endif
+#define MAX_ATOM_LEN 255 /* Wine user32/class.c */
 #include "wine-user32.inc"
+#undef MAX_ATOM_LEN
 #undef RegisterClassExW
 
 static void set_resize_state(const MSG *msg)
