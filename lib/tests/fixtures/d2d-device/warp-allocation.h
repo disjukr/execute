@@ -209,6 +209,7 @@ static void check_warp_allocation(HMODULE win32u,UINT device,UINT unrelated_hand
         /* Multiple dirty rectangles can share one atlas presentation. */
         UINT64 rects[6]={(UINT_PTR)surface,0,0x100000001ULL,(UINT_PTR)nt_handle,1,0x100000002ULL};
         if (!create_token(rects,2,1,descriptor+0xa8/8,&id,&token) || token) ExitProcess(141);
+        if (!create_token(rects,2,2,descriptor+0xa8/8,&id,&token) || token) ExitProcess(144);
         rects[3]=(UINT_PTR)surface;
         if (create_token(rects,2,1,descriptor+0xa8/8,&id,&token) || !token || !id) ExitProcess(142);
         if (!close_handle(token)) ExitProcess(143);
@@ -227,6 +228,27 @@ static void check_warp_allocation(HMODULE win32u,UINT device,UINT unrelated_hand
         frame[47]=(UINT_PTR)token;
         if (present(frame) || !present(frame)) ExitProcess(139);
         LONG (WINAPI *unbind)(HANDLE,UINT)=(void *)require(win32u,"NtUnBindCompositionSurface");
+        /* DComp's rectangle order can differ from the representative
+         * allocation chosen by D3D11. Pin a second, independent backing. */
+        HANDLE second=NULL,group=NULL,shared=NULL;
+        __typeof__(info) extra=info;
+        __typeof__(request) pair=request;
+        pair.allocation_info=&extra;
+        pair.resource=extra.handle=0;
+        pair.flags=sharing_flags;
+        if (allocate(&pair) || share(1,&pair.resource,NULL,GENERIC_ALL,&shared)) ExitProcess(148);
+        access.resource=pair.resource;
+        descriptor[0xa0/8]=(UINT_PTR)shared;
+        if (configure(&access) || create_surface(NULL,3,&second) ||
+            bind(second,1,NULL,NULL,&kind,descriptor)) ExitProcess(145);
+        rects[0]=(UINT_PTR)second;
+        rects[3]=(UINT_PTR)surface;
+        if (create_token(rects,2,2,descriptor+0xa8/8,&id,&group) || !group ||
+            unbind(second,1) || !close_handle(second)) ExitProcess(146);
+        deleted.resource=pair.resource;
+        if (destroy(&deleted) || !close_handle(shared)) ExitProcess(149);
+        frame[47]=(UINT_PTR)group;
+        if (present(frame) || !present(frame) || !close_handle(group)) ExitProcess(147);
         HANDLE other=NULL;
         if (!unbind(surface,2) || !unbind(nt_handle,1) || unbind(surface,1) ||
             !create_token(update,1,1,descriptor+0xa8/8,&id,&other) || other) ExitProcess(140);

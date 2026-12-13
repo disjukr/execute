@@ -36,7 +36,7 @@ static struct warp_kmt_handle {
     /* WARP's single-allocation NT resource owns its two private descriptors.
      * The caller's buffers are only valid for the duration of creation. */
     uint8_t runtime_data[104], allocation_data[96];
-} warp_kmt_handles[256];
+} warp_kmt_handles[WARP_KMT_HANDLE_LIMIT];
 
 EXPORT("bindWarpKmtPC") void bind_warp_kmt_pc(unsigned op,uint64_t pc)
 {
@@ -61,7 +61,7 @@ static uint64_t warp_kmt_profile(void)
 
 static struct warp_kmt_handle *find_warp_kmt_handle(uint32_t id,enum warp_kmt_kind kind)
 {
-    if (id) for (unsigned i=0;i<sizeof(warp_kmt_handles)/sizeof(warp_kmt_handles[0]);i++) {
+    if (id) for (unsigned i=0;i<WARP_KMT_HANDLE_LIMIT;i++) {
         struct warp_kmt_handle *object=&warp_kmt_handles[i];
         if (object->id==id && object->kind==kind) return object;
     }
@@ -70,7 +70,7 @@ static struct warp_kmt_handle *find_warp_kmt_handle(uint32_t id,enum warp_kmt_ki
 
 static uint32_t create_warp_kmt_handle(enum warp_kmt_kind kind,uint32_t parent)
 {
-    for (unsigned i=0;i<sizeof(warp_kmt_handles)/sizeof(warp_kmt_handles[0]);i++) {
+    for (unsigned i=0;i<WARP_KMT_HANDLE_LIMIT;i++) {
         struct warp_kmt_handle *object=&warp_kmt_handles[i];
         if (!object->id && warp_kmt_next<0x7fffffffu) {
             *object=(struct warp_kmt_handle){++warp_kmt_next,parent,kind};
@@ -83,7 +83,7 @@ static uint32_t create_warp_kmt_handle(enum warp_kmt_kind kind,uint32_t parent)
 static void close_warp_kmt_handle(struct warp_kmt_handle *object)
 {
     if (object->kind!=WARP_CONTEXT && object->kind!=WARP_FENCE)
-        for (unsigned i=0;i<sizeof(warp_kmt_handles)/sizeof(warp_kmt_handles[0]);i++) {
+        for (unsigned i=0;i<WARP_KMT_HANDLE_LIMIT;i++) {
             struct warp_kmt_handle *child=&warp_kmt_handles[i];
             if (child->id && child->parent==object->id) close_warp_kmt_handle(child);
         }
@@ -326,8 +326,22 @@ static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
         if (!backing) return WARP_INVALID_HANDLE;
         unsigned values[4]={0};
         uint32_t status=process_request(RPC_COMPOSITION_PRESENT,request.token,backing->id,NULL,NULL,values);
-        if (!status) backing->presented_binding=values[0];
-        return status;
+        if (status) return status;
+        unsigned count=values[2];
+        if (!count || count>WARP_KMT_HANDLE_LIMIT) return WARP_INVALID_PARAMETER;
+        struct { struct warp_kmt_handle *backing; unsigned binding; } updates[WARP_KMT_HANDLE_LIMIT];
+        for (unsigned i=0;i<count;i++) {
+            if (i) {
+                status=process_request(RPC_COMPOSITION_TOKEN_ENTRY,request.token,i,NULL,NULL,values);
+                if (status) return status;
+            }
+            backing=find_warp_kmt_handle(values[1],WARP_BACKING);
+            if (!backing) return WARP_INVALID_HANDLE;
+            updates[i].backing=backing;
+            updates[i].binding=values[0];
+        }
+        for (unsigned i=0;i<count;i++) updates[i].backing->presented_binding=updates[i].binding;
+        return 0;
     }
     if (op==WARP_ENUM2) return enumerate_warp_kmt_adapters(address);
     if (op==WARP_QUERY) return query_warp_kmt_adapter(address);

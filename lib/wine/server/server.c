@@ -75,16 +75,22 @@ static const struct object_ops composition_surface_ops = {
     .size=sizeof(struct composition_surface), .type=&composition_type,
     .map_access=default_map_access, .destroy=destroy_composition_surface,
 };
-/* A pending presentation pins the particular backing selected at enqueue,
- * even if the producer closes or rebinds the surface before submission. */
+/* Each token pins the backings selected at enqueue, even if the producer
+ * closes or rebinds a surface before submission. */
+struct composition_update {
+    struct object *resource;
+    unsigned binding;
+};
 struct composition_token {
     struct object obj;
-    struct object *resource;
-    unsigned binding,submitted;
+    struct composition_update *updates;
+    unsigned count,capacity,submitted;
 };
 static void destroy_composition_token(struct object *obj)
 {
-    release_object(((struct composition_token *)obj)->resource);
+    struct composition_token *token=(struct composition_token *)obj;
+    for (unsigned i=0;i<token->count;i++) release_object(token->updates[i].resource);
+    free(token->updates);
 }
 static const struct object_ops composition_token_ops = {
     .size=sizeof(struct composition_token), .type=&no_type, .destroy=destroy_composition_token,
@@ -830,17 +836,34 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         release_object(surface);
         return get_error();
     }
-    case RPC_COMPOSITION_PRESENT: {
+    case RPC_COMPOSITION_PRESENT:
+    case RPC_COMPOSITION_TOKEN_ENTRY: {
         struct composition_token *token=(struct composition_token *)
             get_handle_obj(p,handle,1,&composition_token_ops);
         if (!token) return get_error();
-        struct warp_resource *resource=(struct warp_resource *)token->resource;
         unsigned status=STATUS_INVALID_HANDLE;
-        if (resource->owner==((struct guest_process *)p)->warp_resource_owner &&
-            resource->backing==timeout && !token->submitted) {
-            result[0]=token->binding;
-            token->submitted=1;
-            status=STATUS_SUCCESS;
+        unsigned index=op==RPC_COMPOSITION_PRESENT ? 0 : timeout;
+        /* D3D11 selects one source allocation from the group. Its order
+         * need not match the dirty rectangle list used by DComp. */
+        uint64_t owner=((struct guest_process *)p)->warp_resource_owner;
+        if (op==RPC_COMPOSITION_PRESENT) {
+            if (!token->submitted) for (unsigned i=0;i<token->count;i++) {
+                struct warp_resource *resource=(struct warp_resource *)token->updates[i].resource;
+                if (resource->owner==owner && resource->backing==timeout) {
+                    token->submitted=1;
+                    status=STATUS_SUCCESS;
+                    break;
+                }
+            }
+        } else if (token->submitted && index<token->count) {
+            struct warp_resource *resource=(struct warp_resource *)token->updates[index].resource;
+            if (resource->owner==owner) status=STATUS_SUCCESS;
+        }
+        if (!status) {
+            struct composition_update *update=&token->updates[index];
+            result[0]=update->binding;
+            result[1]=((struct warp_resource *)update->resource)->backing;
+            result[2]=token->count;
         }
         release_object(token);
         return status;
@@ -864,17 +887,36 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         struct warp_resource *resource=(struct warp_resource *)surface->resource;
         unsigned status=STATUS_INVALID_HANDLE;
         if (resource && resource->owner==((struct guest_process *)p)->warp_resource_owner) {
-            struct composition_token *token=alloc_object(&composition_token_ops);
+            struct composition_token *token=timeout ?
+                (struct composition_token *)get_handle_obj(p,timeout,1,&composition_token_ops) :
+                alloc_object(&composition_token_ops);
+            status=get_error();
             if (token) {
-                token->resource=grab_object(surface->resource);
-                token->binding=surface->binding;
-                token->submitted=0;
-                result[0]=alloc_handle_no_access_check(p,token,1,0);
-                result[1]=surface->binding;
-                result[2]=resource->backing;
+                if (!timeout) {
+                    token->updates=NULL;
+                    token->capacity=token->count=token->submitted=0;
+                }
+                if (token->submitted || token->count>=WARP_KMT_HANDLE_LIMIT) status=STATUS_INVALID_PARAMETER;
+                else if (token->count==token->capacity) {
+                    unsigned capacity=token->capacity ? 2*token->capacity : 1;
+                    struct composition_update *updates=mem_alloc(capacity*sizeof(*updates));
+                    if (!updates) status=STATUS_NO_MEMORY;
+                    else {
+                        if (token->count) memcpy(updates,token->updates,token->count*sizeof(*updates));
+                        free(token->updates);
+                        token->updates=updates;
+                        token->capacity=capacity;
+                    }
+                }
+                if (!status) {
+                    token->updates[token->count++]=(struct composition_update){
+                        grab_object(surface->resource),surface->binding};
+                    result[0]=timeout ? timeout : alloc_handle_no_access_check(p,token,1,0);
+                    result[1]=surface->binding;
+                    status=get_error();
+                }
                 release_object(token);
             }
-            status=get_error();
         }
         release_object(surface);
         return status;
