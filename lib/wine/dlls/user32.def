@@ -257,6 +257,7 @@ GetRawInputDeviceList @254
 GetAsyncKeyState @255
 PostThreadMessageW @256
 DelegateInput @2503
+UndelegateInput @2504
 HandleDelegatedInput @2505
 GetProcessUIContextInformation @2521
 RegisterTouchPadCapable @2546 NONAME
