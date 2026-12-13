@@ -917,27 +917,23 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
     case RPC_WARP_RESOURCE_LIVE:
         result[0]=warp_resource_live((struct guest_process *)p,handle);
         return STATUS_SUCCESS;
-    case RPC_DCOMP_QUERY_SHARED:
-    case RPC_DCOMP_DUP_SHARED: {
+    case RPC_DCOMP_QUERY_SHARED: {
         struct object *obj=get_handle_obj(p,handle,0,NULL);
         if (!obj) return get_error();
-        if (obj->ops!=&composition_ops) {
+        if (obj->ops!=&composition_ops && obj->ops!=&composition_surface_ops) {
             release_object(obj);
             return STATUS_NOT_SUPPORTED;
         }
-        const unsigned access=get_handle_access(p,handle);
-        if (op==RPC_DCOMP_QUERY_SHARED) {
-            if (timeout==2) { /* ObjectTypeInformation */
-                result[0]=composition_type.obj_count;
-                result[1]=composition_type.handle_count;
-                result[2]=composition_type.obj_max;
-                result[3]=composition_type.handle_max;
-            } else {
-                result[0]=access;
-                result[1]=obj->handle_count;
-                result[2]=obj->refcount;
-            }
-        } else result[0]=alloc_handle_no_access_check(p,obj,access,0);
+        if (timeout==2) { /* ObjectTypeInformation */
+            result[0]=composition_type.obj_count;
+            result[1]=composition_type.handle_count;
+            result[2]=composition_type.obj_max;
+            result[3]=composition_type.handle_max;
+        } else {
+            result[0]=get_handle_access(p,handle);
+            result[1]=obj->handle_count;
+            result[2]=obj->refcount;
+        }
         release_object(obj);
         return get_error();
     }
