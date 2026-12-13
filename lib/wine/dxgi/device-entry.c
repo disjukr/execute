@@ -5,7 +5,7 @@
 #include <windows.h>
 #include <d3d11.h>
 
-HRESULT WINAPI ExecuteDxgiCreateD3D11FixtureDevice(IDXGIAdapter1 *, ID3D11Device **);
+HRESULT WINAPI ExecuteDxgiCreateBrowserDevice(IDXGIAdapter1 *, UINT, ID3D11Device **);
 
 HRESULT WINAPI D3D11CreateDeviceAndSwapChain(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver,
         HMODULE software, UINT flags, const D3D_FEATURE_LEVEL *levels, UINT count, UINT sdk,
@@ -36,7 +36,7 @@ HRESULT WINAPI D3D11CreateDeviceAndSwapChain(IDXGIAdapter *adapter, D3D_DRIVER_T
         hr=CreateDXGIFactory1(&IID_IDXGIFactory1,(void **)&factory);
         if (SUCCEEDED(hr)) hr=IDXGIFactory1_EnumAdapters1(factory,0,&selected);
     }
-    if (SUCCEEDED(hr)) hr=ExecuteDxgiCreateD3D11FixtureDevice(selected,&device);
+    if (SUCCEEDED(hr)) hr=ExecuteDxgiCreateBrowserDevice(selected,flags,&device);
     if (SUCCEEDED(hr) && chain)
         hr=IDXGIFactory1_CreateSwapChain(factory,(IUnknown *)device,(DXGI_SWAP_CHAIN_DESC *)desc,chain);
     if (SUCCEEDED(hr)) {

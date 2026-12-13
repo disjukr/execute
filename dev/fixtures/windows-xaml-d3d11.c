@@ -193,6 +193,8 @@ void start(void)
             NULL,0,D3D11_SDK_VERSION,&device,&level,&context);
     if (FAILED(hr)) ExitProcess(hr);
     if (!device || !context) ExitProcess(80);
+    if (ID3D11Device_GetFeatureLevel(device)!=level ||
+        ID3D11Device_GetCreationFlags(device)!=D3D11_CREATE_DEVICE_BGRA_SUPPORT) ExitProcess(91);
     check_readback(device,context);
 #ifdef PROBE_D2D_TEXT
     check_d2d_text(device,context);

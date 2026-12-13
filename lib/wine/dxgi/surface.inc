@@ -67,6 +67,7 @@ struct browser_device {
     IDXGIDevice iface;
 #ifdef EXECUTE_D3D11_COM_FIXTURE
     ID3D11Device d3d_iface;
+    UINT creation_flags;
     struct fixture_context immediate;
 #ifdef EXECUTE_D3D11_BINDING_FIXTURE
     struct fixture_shader_child *shader_children;

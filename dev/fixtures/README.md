@@ -141,3 +141,51 @@ foreach ($probe in 'windows-ntdll-strings.c', 'windows-post-message-only.c',
     if ($LASTEXITCODE) { throw "Failed $probe" }
 }
 ```
+
+## Browser D3D11 preview on Windows
+
+The preview is a separate AMD64 DLL set under `assets/d3d11/`. It is selected
+per standalone launch with `d3d11Preview: true`. Packaged WinUI keeps its
+matching System32 DLLs and WARP. The preview currently exercises a subset of
+the base device/context SDK ABI. Its 10.0 selection is a test profile only.
+Unimplemented HRESULT slots can return E_NOTIMPL and unsupported void methods
+of the experimental D3D device can terminate the guest. Use controlled probes.
+
+Build with `node lib/build.js --with-d3d11-preview build/preview`. Serve
+`build/preview/assets` as the Windows host's `execute-runtime` directory.
+Use the Chrome and public directory settings in the Windows host test guide.
+The text probe also needs System32 DirectWrite and installed fonts.
+
+```powershell
+$SdkLib = "C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x64"
+./dev/fixtures/check-browser-d3d11.ps1 -SdkLib $SdkLib -Cases clear,composition,text
+```
+
+The draw probe additionally requires the local-only Iridia compiler. Follow
+[the pinned compiler setup](../../lib/tests/fixtures/iridia-webgpu/README.md)
+with Rust 1.99.0, the wasm32-unknown-unknown target and the pinned source.
+On Windows use the normalized local build below. The output file must be new.
+
+```powershell
+$env:CARGO = "$HOME/.cargo/bin/cargo.exe"
+$compiler = Join-Path $env:TEMP ("iridia-" + [guid]::NewGuid() + ".wasm")
+node lib/tests/fixtures/iridia-webgpu/build.mjs build/iridia-src $compiler --local-stages
+if ($LASTEXITCODE) { throw "Failed to build compiler" }
+Copy-Item $compiler "$env:EXECUTE_TEST_PUBLIC_DIR/execute-runtime/d3d11/iridia.wasm"
+./dev/fixtures/check-browser-d3d11.ps1 -SdkLib $SdkLib -Cases draw
+```
+
+The worker checks the artifact digest before instantiation. The compiler is
+excluded from normal builds and releases. Preserve the licensing and source
+requirements in the compiler setup guide if preparing any distribution.
+
+- **clear** creates a device via D3D11CreateDevice and verifies all 21 BGRA
+  pixels through CopyResource and a staging Map.
+- **draw** uses pinned Wine DXBC for a float4 POSITION and a constant pixel
+  color. It checks validation-only shader creation, Draw and the four pixels
+  of a small target.
+- **composition** freezes a magenta render target at EndDraw, overwrites the
+  source with green, and checks the committed texture and its translated bounds.
+- **text** uses D2D1CreateDeviceContext on a DXGI surface, the Wine DrawText
+  layout path, System32 DirectWrite glyph analysis, and a grayscale GPU mask.
+  It checks text coverage, background, a rectangle and WebGPU submissions.

@@ -55,6 +55,14 @@ static D3D11_DEVICE_CONTEXT_TYPE WINAPI d3d_context_GetType(ID3D11DeviceContext 
     return D3D11_DEVICE_CONTEXT_IMMEDIATE;
 }
 static UINT WINAPI d3d_context_GetContextFlags(ID3D11DeviceContext *iface) { return 0; }
+static D3D_FEATURE_LEVEL WINAPI d3d_device_GetFeatureLevel(ID3D11Device *iface)
+{
+    return D3D_FEATURE_LEVEL_10_0;
+}
+static UINT WINAPI d3d_device_GetCreationFlags(ID3D11Device *iface)
+{
+    return d3d_device_impl(iface)->creation_flags;
+}
 static HRESULT WINAPI d3d_device_GetDeviceRemovedReason(ID3D11Device *iface)
 {
     // A retained ID3D11Device is not proof that its renderer is still alive.
@@ -366,3 +374,12 @@ HRESULT WINAPI ExecuteDxgiCreateD3D11FixtureDevice(IDXGIAdapter1 *adapter,ID3D11
     *out=&device_impl(owner)->d3d_iface;
     return S_OK;
 }
+
+#ifdef EXECUTE_DXGI_RUNTIME
+HRESULT WINAPI ExecuteDxgiCreateBrowserDevice(IDXGIAdapter1 *adapter,UINT flags,ID3D11Device **out)
+{
+    HRESULT hr=ExecuteDxgiCreateD3D11FixtureDevice(adapter,out);
+    if (SUCCEEDED(hr)) d3d_device_impl(*out)->creation_flags=flags;
+    return hr;
+}
+#endif
