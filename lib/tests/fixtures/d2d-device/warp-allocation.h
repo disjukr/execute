@@ -206,6 +206,13 @@ static void check_warp_allocation(HMODULE win32u,UINT device,UINT unrelated_hand
             (void *)require(win32u,"NtTokenManagerCreateCompositionTokenHandle");
         UINT64 update[3]={(UINT_PTR)nt_handle,0x100000000ULL,0x1000000027ULL},id=0;
         if (!create_token(update,1,1,descriptor+0xa8/8,&id,&token) || token) ExitProcess(135);
+        /* Multiple dirty rectangles can share one atlas presentation. */
+        UINT64 rects[6]={(UINT_PTR)surface,0,0x100000001ULL,(UINT_PTR)nt_handle,1,0x100000002ULL};
+        if (!create_token(rects,2,1,descriptor+0xa8/8,&id,&token) || token) ExitProcess(141);
+        rects[3]=(UINT_PTR)surface;
+        if (create_token(rects,2,1,descriptor+0xa8/8,&id,&token) || !token || !id) ExitProcess(142);
+        if (!close_handle(token)) ExitProcess(143);
+        token=NULL;
         update[0]=(UINT_PTR)surface;
         if (create_token(update,1,1,descriptor+0xa8/8,&id,&token) || !token || !id) ExitProcess(136);
         LONG (WINAPI *present)(void *)=(void *)require(win32u,"NtGdiDdDDIPresent");

@@ -92,14 +92,20 @@ static uint32_t composition_dispatch(unsigned op,uint64_t first,uint64_t second,
         return status;
     }
     if (op==COMPOSITION_CREATE_TOKEN) {
-        /* Single-surface WARP presentation. The native factory passes one
-         * 24-byte update per surface, followed by the adapter and outputs. */
-        if ((uint32_t)second!=1 || (uint32_t)third!=1) return 0xc00000bb;
-        if (!guest_can_access(first,24,READ) || !guest_can_access(regs.gpr[9],8,READ) ||
+        /* A WARP atlas can update many dirty rectangles with one backing.
+         * Publication snapshots the whole backing, so it needs one pin. */
+        uint32_t count=(uint32_t)second;
+        if (!count || (uint32_t)third!=1) return 0xc00000bb;
+        if (!guest_can_access(first,(uint64_t)count*24,READ) || !guest_can_access(regs.gpr[9],8,READ) ||
             !guest_can_access(regs.gpr[4]+40,16,READ)) return 0xc0000005;
         uint64_t id=stack_argument(40),out=stack_argument(48),surface,luid;
         if (!guest_can_access(id,8,WRITE) || !guest_can_access(out,8,WRITE)) return 0xc0000005;
         guest_read(&surface,first,8);
+        for (uint32_t i=1;i<count;i++) {
+            uint64_t next;
+            guest_read(&next,first+(uint64_t)i*24,8);
+            if (next!=surface) return 0xc00000bb;
+        }
         guest_read(&luid,regs.gpr[9],8);
         if (luid!=EXECUTE_WARP_LUID) return 0xc00000bb;
         if (surface>UINT32_MAX) return 0xc0000008;
