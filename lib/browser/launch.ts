@@ -166,7 +166,7 @@ export async function runExecutable(
     libraries.push("d3d11.dll");
   }
   async function fetchAsset(name: string) {
-    if (preview && (name === "dxgi.dll" || name === "d3d11.dll")) name = "d3d11/" + name;
+    if (preview && (name === "dxgi.dll" || name === "d3d11.dll" || name === "dcomp.dll")) name = "d3d11/" + name;
     const asset = name === "kernelbase.dll" && locale !== "ja_JP" ? "kernelbase-" + locales[locale][0] + ".dll" : name;
     const response = await fetch(new URL(asset, base), { signal });
     if (!response.ok)

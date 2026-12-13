@@ -317,6 +317,20 @@ try {
       ` });
     }
     await call("Page.navigate", { url });
+    if (process.env.EXECUTE_TEST_D3D11_PREVIEW === "composition") {
+      await poll("D3D11 frozen GPU surface", () => evaluate(`(() => {
+        if (!window.d3dCommands?.includes("Execute DXGI composition")) return false;
+        const canvas = document.querySelector(".execute-window canvas");
+        if (!canvas || canvas.width < 81 || canvas.height < 57) return false;
+        const {data} = canvas.getContext("2d").getImageData(0,0,81,57);
+        for (let y=0;y<57;y++) for (let x=0;x<81;x++) {
+          const i=4*(y*81+x);
+          const magenta=data[i]===255 && !data[i+1] && data[i+2]===255 && data[i+3]===255;
+          if (magenta !== (x>=16 && x<80 && y>=8 && y<56)) return false;
+        }
+        return true;
+      })()`), guestTimeoutMs);
+    }
     if (process.argv[5] === "--check-composition-scene") {
       await poll("translated DirectComposition sprite", () => evaluate(`(() => {
         const canvas = [...document.querySelectorAll("canvas")].find(c => c.width===160 && c.height===120);
