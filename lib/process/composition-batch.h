@@ -90,7 +90,11 @@ static uint32_t composition_child(struct composition_resources *state,struct com
         for (i=0;i<count && r->children[i]!=cmd[4];i++);
         if (i==count) return 0xc0000008;
         if (cmd[3]) ++i;
-    } else i=cmd[3] ? count : 0;
+    } else {
+        /* AddVisual(child, TRUE, NULL) is above the bottom boundary.
+         * FALSE with no sibling is below the top boundary. */
+        i=cmd[3] ? 0 : count;
+    }
     for (unsigned j=count;j>i;j--) r->children[j]=r->children[j-1];
     r->children[i]=child;
     ++r->child_count;
