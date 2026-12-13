@@ -1350,21 +1350,9 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
                 return 1;
             }
         }
-        if (!next_composition_key) {
-            result[0]=STATUS_INTEGER_OVERFLOW;
-            return 1;
-        }
-        struct shared_composition *share=alloc_object(&composition_ops);
-        if (share) {
-            share->key=next_composition_key++;
-            share->owner_pid=current->process->id;
-            share->hwnd=hwnd;
-            share->plane=arg ? arg-1 : 0;
-            result[1]=alloc_handle_no_access_check(current->process,share,1,0);
-            if (target && result[1]) *target=share->key;
-            release_object(share);
-        }
-        result[0]=get_error();
+        unsigned key=0;
+        result[0]=create_composition_share(current->process,hwnd,arg ? arg-1 : 0,0,
+                                           target ? target : &key,&result[1]);
         return 1;
     }
     if (op==GUI_DCOMP_OPEN_SHARE_GRAPH || op==GUI_DCOMP_GET_SHARE_KEY) {

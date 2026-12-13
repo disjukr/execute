@@ -46,7 +46,7 @@ static struct type_descr composition_type = {
 };
 struct shared_composition {
     struct object obj;
-    unsigned owner_pid, key, hwnd, plane;
+    unsigned owner_pid, key, hwnd, plane, resource_type;
 };
 struct type_descr no_type;
 static unsigned next_composition_key=1;
@@ -160,6 +160,22 @@ static const struct object_ops thread_ops = {.size=sizeof(struct thread), .type=
 static const struct object_ops startup_info_ops = {.size=sizeof(struct startup_info), .type=&no_type, .get_sync=startup_info_get_sync, .destroy=startup_info_destroy};
 struct type_descr process_type, thread_type;
 static unsigned result[9];
+static unsigned create_composition_share(struct process *process,unsigned hwnd,unsigned plane,
+                                         unsigned type,unsigned *key,unsigned *out)
+{
+    if (!*key && !next_composition_key) return STATUS_INTEGER_OVERFLOW;
+    struct shared_composition *share=alloc_object(&composition_ops);
+    if (!share) return get_error();
+    share->key=*key ? *key : next_composition_key++;
+    share->owner_pid=process->id;
+    share->hwnd=hwnd;
+    share->plane=plane;
+    share->resource_type=type;
+    *out=alloc_handle_no_access_check(process,share,1,0);
+    if (*out) *key=share->key;
+    release_object(share);
+    return get_error();
+}
 #include "gui.c"
 EXPORT("result") unsigned *get_result(void) { return result; }
 #include "wait-packet.h"
@@ -964,6 +980,9 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         }
         return STATUS_SUCCESS;
     }
+    case RPC_COMPOSITION_EXPORT_RESOURCE:
+        result[1]=handle;
+        return create_composition_share(p,0,0,timeout,&result[1],&result[0]);
     case RPC_COMPOSITION_OPEN_RESOURCE: {
         struct shared_composition *share=(struct shared_composition *)
             get_handle_obj(p,handle,1,&composition_ops);
@@ -973,6 +992,7 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
             result[0]=share->key;
             result[1]=share->hwnd;
             result[2]=share->plane;
+            result[3]=share->resource_type;
         }
         release_object(share);
         return get_error();

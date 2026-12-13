@@ -128,6 +128,7 @@ static uint32_t composition_apply(const struct composition_resources *old,struct
             unsigned values[4]={0};
             uint32_t status=process_request(RPC_COMPOSITION_OPEN_RESOURCE,cmd[2],0,NULL,NULL,values);
             if (status) return status;
+            if (values[3] && values[3]!=cmd[4]) return 0xc0000024;
             r->type=cmd[4];
             r->share_key=values[0];
             r->hwnd=values[1];
@@ -139,6 +140,18 @@ static uint32_t composition_apply(const struct composition_resources *old,struct
             *r=(struct composition_resource){0};
             size=8;
             break;
+        case 9: { /* OpenSharedResourceHandle ends the batch with an in-place reply. */
+            if (bytes!=16 || !r->shareable) return 0xc000000d;
+            if (!guest_can_access(p+8,8,WRITE)) return 0xc0000005;
+            unsigned values[4]={0};
+            uint32_t status=process_request(RPC_COMPOSITION_EXPORT_RESOURCE,r->share_key,r->type,NULL,NULL,values);
+            if (status) return status;
+            uint64_t handle=values[0];
+            r->share_key=values[1];
+            guest_write(p+8,&handle,8);
+            size=16;
+            break;
+        }
         case 0xa:
             r->handle=cmd[2];
             size=12;

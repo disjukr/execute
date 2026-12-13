@@ -65,6 +65,19 @@ void start(void)
     if (!batch(channel,16,&count,&retry)) ExitProcess(17);
     buffer[3]=1;
     if (batch(channel,16,&count,&retry) || count!=1) ExitProcess(18);
+    buffer[0]=9; buffer[1]=3;
+    if (!batch(channel,16,&count,&retry)) ExitProcess(19);
+    buffer[1]=7;
+    if (!batch(channel,20,&count,&retry) || batch(channel,16,&count,&retry) ||
+        !buffer[2] || buffer[3] || count!=1) ExitProcess(20);
+    HANDLE shared=(HANDLE)(UINT_PTR)buffer[2];
+    UINT peer=0,*commands2=NULL;
+    if (create(&peer,&size,&commands2) || !peer || !commands2) ExitProcess(21);
+    commands2[0]=3; commands2[1]=1; commands2[2]=buffer[2];
+    commands2[3]=0; commands2[4]=0x67; commands2[5]=0;
+    if (!batch(peer,24,&count,&retry)) ExitProcess(22);
+    commands2[4]=0x68;
+    if (batch(peer,24,&count,&retry) || !CloseHandle(shared) || destroy(peer)) ExitProcess(23);
     HANDLE event=CreateEventW(NULL,FALSE,FALSE,NULL),copy=NULL;
     UINT sequence=0;
     if (!event || !DuplicateHandle(GetCurrentProcess(),event,GetCurrentProcess(),&copy,0,FALSE,DUPLICATE_SAME_ACCESS) ||
