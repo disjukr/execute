@@ -232,6 +232,12 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
     check_shared_texture(device,DXGI_FORMAT_B8G8R8A8_UNORM);
     check_matrices(d2d);
     check_shadow_geometry((ID2D1Factory *)f);
+    ID2D1RectangleGeometry *marker=NULL;
+    const D2D1_RECT_F area={48,4,54,16};
+    D2D1_RECT_F measured;
+    if (FAILED(ID2D1Factory_CreateRectangleGeometry((ID2D1Factory *)f,&area,&marker)) ||
+        FAILED(ID2D1Geometry_GetBounds((ID2D1Geometry *)marker,NULL,&measured)) ||
+        measured.left!=48 || measured.top!=4 || measured.right!=54 || measured.bottom!=16) ExitProcess(125);
     ID2D1DeviceContext_SetTarget(context,(struct ID2D1Image *)bitmap);
     IUnknown_Release((IUnknown *)bitmap);
     IUnknown_Release((IUnknown *)d);
@@ -276,8 +282,10 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
     const D2D1_RECT_F destination={48,22,60,32};
     ID2D1RenderTarget_DrawBitmap(render,image,&destination,1,D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,NULL);
     ID2D1Bitmap_Release(image);
-    const D2D1_RECT_F marker={48,4,60,16};
-    ID2D1RenderTarget_FillRectangle(render,&marker,(ID2D1Brush *)brush);
+    const D2D1_RECT_F right={54,4,60,16};
+    ID2D1RenderTarget_FillRectangle(render,&right,(ID2D1Brush *)brush);
+    ID2D1RenderTarget_FillGeometry(render,(ID2D1Geometry *)marker,(ID2D1Brush *)brush,NULL);
+    IUnknown_Release((IUnknown *)marker);
 #endif
     ID2D1RenderTarget_DrawText(render,L"A",1,format,&box,(ID2D1Brush *)brush,
                               D2D1_DRAW_TEXT_OPTIONS_NONE,DWRITE_MEASURING_MODE_NATURAL);

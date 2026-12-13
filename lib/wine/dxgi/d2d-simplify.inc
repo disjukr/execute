@@ -39,7 +39,7 @@ static HRESULT simplify_parts(ID2D1Geometry *i,D2D1_GEOMETRY_SIMPLIFICATION_OPTI
     struct path *p=(void *)i;
     if (!p->closed || FAILED(p->error)) return D2DERR_WRONG_STATE;
     if (!depth) s->lpVtbl->SetFillMode(s,p->mode);
-    D2D1_POINT_2F last={0};
+    D2D1_POINT_2F last={0},source={0};
     for (UINT j=0;j<p->count;j++) {
         struct path_segment *a=&p->items[j];
         D2D1_POINT_2F pt=path_transform(a->points[0],m);
@@ -63,8 +63,27 @@ static HRESULT simplify_parts(ID2D1Geometry *i,D2D1_GEOMETRY_SIMPLIFICATION_OPTI
             last=b.point3;
             break;
         }
+        case 5: {
+            /* Axis-aligned quarter ellipses used for rounded border paths. */
+            D2D1_POINT_2F end=a->arc.point;
+            FLOAT x=end.x-source.x,y=end.y-source.y;
+            if (a->arc.rotationAngle || a->arc.arcSize!=D2D1_ARC_SIZE_SMALL ||
+                __builtin_fabsf(__builtin_fabsf(x)-a->arc.size.width)>.0001f ||
+                __builtin_fabsf(__builtin_fabsf(y)-a->arc.size.height)>.0001f) return E_NOTIMPL;
+            BOOL horizontal=(x*y>0)==(a->arc.sweepDirection==D2D1_SWEEP_DIRECTION_CLOCKWISE);
+            FLOAT k=.55228475f;
+            D2D1_POINT_2F u={source.x+(horizontal?k*x:0),source.y+(horizontal?0:k*y)};
+            D2D1_POINT_2F v={end.x-(horizontal?0:k*x),end.y-(horizontal?k*y:0)};
+            D2D1_BEZIER_SEGMENT b={path_transform(u,m),path_transform(v,m),path_transform(end,m)};
+            if (mode==D2D1_GEOMETRY_SIMPLIFICATION_OPTION_LINES)
+                path_flatten(s,last,b.point1,b.point2,b.point3,tolerance*tolerance,0);
+            else s->lpVtbl->AddBeziers(s,&b,1);
+            last=b.point3;
+            break;
+        }
         default:return E_NOTIMPL;
         }
+        source=a->type==5?a->arc.point:a->points[a->type==3?2:a->type==4?1:0];
     }
     return S_OK;
 }

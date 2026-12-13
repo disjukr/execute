@@ -91,16 +91,3 @@ static HRESULT emit_rect(struct rectangle *r,D2D1_GEOMETRY_SIMPLIFICATION_OPTION
     s->lpVtbl->EndFigure(s,D2D1_FIGURE_END_CLOSED);
     return S_OK;
 }
-static HRESULT WINAPI rect_combine(ID2D1Geometry *i,ID2D1Geometry *other,D2D1_COMBINE_MODE mode,
-        const D2D1_MATRIX_3X2_F *m,FLOAT tolerance,simple_sink *s)
-{
-    if (!other || !s) return E_INVALIDARG;
-    if (mode!=D2D1_COMBINE_MODE_EXCLUDE || m || !is_rectangle(other) || i->lpVtbl!=&rect_vt.Base)
-        return E_NOTIMPL;
-    /* For a contained hole the even-odd fill is exactly A minus B. */
-    D2D1_RECT_F a=((struct rectangle *)i)->shape.rect,b=((struct rectangle *)other)->shape.rect;
-    if (b.left<a.left || b.top<a.top || b.right>a.right || b.bottom>a.bottom) return E_NOTIMPL;
-    s->lpVtbl->SetFillMode(s,D2D1_FILL_MODE_ALTERNATE);
-    HRESULT hr=emit_rect((void *)i,0,NULL,tolerance,s,1);
-    return FAILED(hr)?hr:emit_rect((void *)other,0,NULL,tolerance,s,1);
-}

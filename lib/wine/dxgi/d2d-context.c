@@ -333,6 +333,8 @@ static void WINAPI draw_run(ID2D1RenderTarget *rt,D2D1_POINT_2F p,const DWRITE_G
 #include "d2d-path.inc"
 #include "d2d-group.inc"
 #include "d2d-simplify.inc"
+#include <float.h>
+#include "d2d-fill.inc"
 #include "d2d-surface.inc"
 #include "d2d-context.inc"
 
