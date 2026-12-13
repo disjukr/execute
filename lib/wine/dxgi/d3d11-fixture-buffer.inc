@@ -9,6 +9,10 @@ struct fixture_buffer {
     D3D11_BUFFER_DESC desc;
     struct wined3d_private_store private_store;
     UINT resource;
+#ifdef EXECUTE_ATLAS_DRAW
+    BYTE *vertices;
+    BOOL mapped;
+#endif
     LONG refs;
 #ifdef EXECUTE_D3D11_IO_FIXTURE
     struct fixture_buffer *next;
@@ -23,7 +27,11 @@ static const ID3D11BufferVtbl d3d_buffer_vtbl;
 #include "wine-d3d11-buffer.inc"
 static void buffer_destroy(struct fixture_buffer *buffer)
 {
-    gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=buffer->resource});
+#ifdef EXECUTE_ATLAS_DRAW
+    if (buffer->vertices) heap_free(buffer->vertices);
+    else
+#endif
+        gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=buffer->resource});
     wined3d_private_store_cleanup(&buffer->private_store);
     heap_free(buffer);
 }
@@ -111,8 +119,12 @@ static HRESULT WINAPI d3d_device_CreateBuffer(ID3D11Device *iface,const D3D11_BU
     if (out) *out=NULL;
     if (!desc || !desc->ByteWidth || (desc->Usage==D3D11_USAGE_IMMUTABLE && (!data || !data->pSysMem)))
         return E_INVALIDARG;
-    if (desc->Usage!=D3D11_USAGE_IMMUTABLE || desc->BindFlags!=D3D11_BIND_VERTEX_BUFFER ||
-            desc->CPUAccessFlags || desc->MiscFlags || desc->StructureByteStride ||
+    BOOL dynamic=FALSE;
+#ifdef EXECUTE_ATLAS_DRAW
+    dynamic=desc->Usage==D3D11_USAGE_DYNAMIC && desc->CPUAccessFlags==D3D11_CPU_ACCESS_WRITE && !data;
+#endif
+    if ((!dynamic && (desc->Usage!=D3D11_USAGE_IMMUTABLE || desc->CPUAccessFlags)) ||
+            desc->BindFlags!=D3D11_BIND_VERTEX_BUFFER || desc->MiscFlags || desc->StructureByteStride ||
             (desc->ByteWidth&3) || desc->ByteWidth>65536)
         return DXGI_ERROR_UNSUPPORTED;
     if (!out) return S_FALSE; /* shape validation, no submission or data read */
@@ -120,9 +132,15 @@ static HRESULT WINAPI d3d_device_CreateBuffer(ID3D11Device *iface,const D3D11_BU
     if (!buffer) return E_OUTOFMEMORY;
     /* A buffer's SysMemPitch/SysMemSlicePitch are unused. ByteWidth alone
      * determines the guest span that the process/Worker bridge validates. */
-    const UINT resource=gfx_call((struct gfx_request){.command=GFX_ALLOCATE_VERTEX_BUFFER,
+#ifdef EXECUTE_ATLAS_DRAW
+    buffer->mapped=FALSE;
+    buffer->vertices=dynamic ? heap_alloc(desc->ByteWidth) : NULL;
+    if (dynamic && !buffer->vertices) { heap_free(buffer);return E_OUTOFMEMORY; }
+    if (dynamic) memset(buffer->vertices,0,desc->ByteWidth);
+#endif
+    const UINT resource=dynamic ? 0 : gfx_call((struct gfx_request){.command=GFX_ALLOCATE_VERTEX_BUFFER,
         .bytes=desc->ByteWidth,.address=(UINT64)(UINT_PTR)data->pSysMem});
-    if (!resource || resource>0x7fffffffu)
+    if (!dynamic && (!resource || resource>0x7fffffffu))
     {
         heap_free(buffer);
         return resource==0xc0000005 ? E_INVALIDARG : resource ? bridge_status(resource) : E_FAIL;
@@ -144,3 +162,34 @@ static HRESULT WINAPI d3d_device_CreateBuffer(ID3D11Device *iface,const D3D11_BU
     *out=&buffer->iface;
     return S_OK;
 }
+#ifdef EXECUTE_ATLAS_DRAW
+static struct fixture_buffer *dynamic_buffer(ID3D11DeviceContext *ctx,ID3D11Resource *resource)
+{
+    for (struct fixture_buffer *b=d3d_context_impl(ctx)->device->vertex_buffers;b;b=b->next)
+        if ((ID3D11Resource *)&b->iface==resource && b->vertices && b->refs) return b;
+    return NULL;
+}
+static HRESULT map_vertices(ID3D11DeviceContext *ctx,ID3D11Resource *resource,D3D11_MAP mode,
+        D3D11_MAPPED_SUBRESOURCE *out)
+{
+    HRESULT hr=E_INVALIDARG;
+    wined3d_mutex_lock();
+    struct fixture_buffer *b=dynamic_buffer(ctx,resource);
+    if (b && !b->mapped) {
+        b->mapped=TRUE;
+        if (mode==D3D11_MAP_WRITE_DISCARD) memset(b->vertices,0,b->desc.ByteWidth);
+        *out=(D3D11_MAPPED_SUBRESOURCE){b->vertices,b->desc.ByteWidth,b->desc.ByteWidth};
+        hr=S_OK;
+    }
+    wined3d_mutex_unlock();
+    return hr;
+}
+static BOOL unmap_vertices(ID3D11DeviceContext *ctx,ID3D11Resource *resource)
+{
+    wined3d_mutex_lock();
+    struct fixture_buffer *b=dynamic_buffer(ctx,resource);
+    if (b) b->mapped=FALSE;
+    wined3d_mutex_unlock();
+    return !!b;
+}
+#endif

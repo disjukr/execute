@@ -3,6 +3,12 @@
  * viewport. No production D3D11 device/feature-level claims.
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
+#ifdef EXECUTE_ATLAS_DRAW
+#include "atlas-draw.inc"
+#define VIEW_LIMIT 2048
+#else
+#define VIEW_LIMIT 128
+#endif
 static void WINAPI d3d_context_RSSetViewports(ID3D11DeviceContext *iface,UINT count,
         const D3D11_VIEWPORT *viewports)
 {
@@ -12,7 +18,7 @@ static void WINAPI d3d_context_RSSetViewports(ID3D11DeviceContext *iface,UINT co
     {
         const D3D11_VIEWPORT v=*viewports;
         if (v.TopLeftX!=0 || v.TopLeftY!=0 || v.MinDepth!=0 || v.MaxDepth!=1 ||
-                !(v.Width>=1 && v.Width<=128 && v.Height>=1 && v.Height<=128))
+                !(v.Width>=1 && v.Width<=VIEW_LIMIT && v.Height>=1 && v.Height<=VIEW_LIMIT))
             return;
         width=(UINT)v.Width;
         height=(UINT)v.Height;
@@ -41,6 +47,16 @@ static void WINAPI d3d_context_Draw(ID3D11DeviceContext *iface,UINT count,UINT f
     const UINT offset=context->vertex_offset;
     const UINT available=vertex && offset<=vertex->desc.ByteWidth ?
         (vertex->desc.ByteWidth-offset)/16u : 0;
+#ifdef EXECUTE_ATLAS_DRAW
+    if (vertex && view && vs && ps && layout && (!vs->resource || !ps->resource || !layout->resource || !vertex->resource)) {
+        BOOL ok=!vs->resource && !ps->resource && !layout->resource && context->vertex_stride==16 &&
+            first<=available && count<=available-first && context->topology==D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST &&
+            draw_atlas(context,vertex,surface,first,count);
+        wined3d_mutex_unlock();
+        if (!ok) d3d_fixture_unsupported();
+        return;
+    }
+#endif
     if (!vertex || !view || !vs || !ps || !layout || context->vertex_stride!=16 ||
             (offset&3u) || first>available || count>available-first ||
             context->topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST ||

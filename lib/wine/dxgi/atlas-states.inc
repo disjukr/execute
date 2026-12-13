@@ -1,0 +1,89 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later
+ * Immutable D3D11 state for point-sampled, unblended composition draws. */
+#define ATLAS_STATE(tag,Type,Desc) \
+struct tag { ID3D11##Type iface; LONG refs; ID3D11Device *device; \
+    struct wined3d_private_store private_store; Desc desc; }; \
+static struct tag *tag##_impl(ID3D11##Type *i) {return (void *)i;} \
+static ULONG WINAPI tag##_add(ID3D11##Type *i) {return InterlockedIncrement(&tag##_impl(i)->refs);} \
+static ULONG WINAPI tag##_release(ID3D11##Type *i) { \
+    struct tag *s=tag##_impl(i); ULONG n=InterlockedDecrement(&s->refs); \
+    if (!n) {wined3d_private_store_cleanup(&s->private_store); ID3D11Device_Release(s->device);heap_free(s);} \
+    return n; } \
+static HRESULT WINAPI tag##_query(ID3D11##Type *i,REFIID id,void **out) { \
+    if (!out) return E_POINTER; \
+    *out=NULL; \
+    if (!IsEqualGUID(id,&IID_IUnknown) && !IsEqualGUID(id,&IID_ID3D11DeviceChild) && \
+        !IsEqualGUID(id,&IID_ID3D11##Type)) return E_NOINTERFACE; \
+    tag##_add(i); *out=i;return S_OK; } \
+static void WINAPI tag##_device(ID3D11##Type *i,ID3D11Device **out) \
+{ *out=tag##_impl(i)->device; ID3D11Device_AddRef(*out); } \
+static void WINAPI tag##_desc(ID3D11##Type *i,Desc *out) {*out=tag##_impl(i)->desc;} \
+D3D_PRIVATE_METHODS(tag,ID3D11##Type) \
+static const ID3D11##Type##Vtbl tag##_vt={tag##_query,tag##_add,tag##_release,tag##_device, \
+    tag##_GetPrivateData,tag##_SetPrivateData,tag##_SetPrivateDataInterface,tag##_desc}; \
+static HRESULT WINAPI d3d_device_Create##Type(ID3D11Device *device,const Desc *desc,ID3D11##Type **out) { \
+    if (out) *out=NULL; \
+    if (!desc) return E_INVALIDARG; \
+    if (!tag##_supports(desc)) return DXGI_ERROR_UNSUPPORTED; \
+    if (!out) return S_FALSE; \
+    struct tag *s=heap_alloc(sizeof(*s)); \
+    if (!s) return E_OUTOFMEMORY; \
+    s->iface.lpVtbl=&tag##_vt;s->refs=1;s->device=device;s->desc=*desc; \
+    wined3d_private_store_init(&s->private_store);ID3D11Device_AddRef(device); \
+    *out=&s->iface;return S_OK; }
+static BOOL sampler_supports(const D3D11_SAMPLER_DESC *d)
+{
+    return d->Filter==D3D11_FILTER_MIN_MAG_MIP_POINT && d->AddressU==D3D11_TEXTURE_ADDRESS_CLAMP &&
+        d->AddressV==D3D11_TEXTURE_ADDRESS_CLAMP && d->AddressW==D3D11_TEXTURE_ADDRESS_CLAMP;
+}
+static BOOL raster_supports(const D3D11_RASTERIZER_DESC *d)
+{ return d->FillMode==D3D11_FILL_SOLID && d->CullMode==D3D11_CULL_NONE && !d->MultisampleEnable; }
+static BOOL depth_supports(const D3D11_DEPTH_STENCIL_DESC *d)
+{ return !d->DepthEnable && !d->StencilEnable; }
+ATLAS_STATE(sampler,SamplerState,D3D11_SAMPLER_DESC)
+ATLAS_STATE(raster,RasterizerState,D3D11_RASTERIZER_DESC)
+ATLAS_STATE(depth,DepthStencilState,D3D11_DEPTH_STENCIL_DESC)
+#undef ATLAS_STATE
+
+static void WINAPI d3d_context_PSSetSamplers(ID3D11DeviceContext *i,UINT start,UINT count,
+        ID3D11SamplerState *const *states)
+{
+    if (start || count!=1 || !states) return;
+    struct fixture_context *c=d3d_context_impl(i);
+    if (!*states || ((*states)->lpVtbl==&sampler_vt && sampler_impl(*states)->device==&c->device->d3d_iface))
+        c->point_clamp=!!*states;
+}
+static void WINAPI d3d_context_RSSetState(ID3D11DeviceContext *i,ID3D11RasterizerState *state)
+{
+    struct fixture_context *c=d3d_context_impl(i);
+    if (!state || (state->lpVtbl==&raster_vt && raster_impl(state)->device==&c->device->d3d_iface))
+        c->scissoring=state && raster_impl(state)->desc.ScissorEnable;
+}
+static void WINAPI d3d_context_RSSetScissorRects(ID3D11DeviceContext *i,UINT count,const D3D11_RECT *r)
+{
+    if (!count || (count==1 && r)) d3d_context_impl(i)->scissor=count?*r:(D3D11_RECT){0};
+}
+static void WINAPI d3d_context_OMSetDepthStencilState(ID3D11DeviceContext *i,ID3D11DepthStencilState *state,UINT ref)
+{
+    struct fixture_context *c=d3d_context_impl(i);
+    if (!state || (state->lpVtbl==&depth_vt && depth_impl(state)->device==&c->device->d3d_iface))
+        c->stencil_ref=ref;
+}
+static void WINAPI d3d_context_PSSetShaderResources(ID3D11DeviceContext *i,UINT start,UINT count,
+        ID3D11ShaderResourceView *const *views)
+{
+    if (start || count!=1 || !views) return;
+    struct fixture_context *c=d3d_context_impl(i);
+    struct browser_surface *s=NULL;
+    if (*views) {
+        if ((*views)->lpVtbl!=&srv_vtbl) return;
+        s=d3d_texture_impl((ID3D11Texture2D *)srv_impl(*views)->resource);
+        if (s->device!=c->device) return;
+    }
+    wined3d_mutex_lock();
+    if (s) ++s->pins;
+    struct browser_surface *old=c->sampled;
+    c->sampled=s;
+    wined3d_mutex_unlock();
+    if (old) surface_unpin(old);
+}

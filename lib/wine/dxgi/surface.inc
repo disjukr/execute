@@ -8,7 +8,7 @@
 unsigned GuiRequest(HWND owner,unsigned op,unsigned version,const void *request);
 enum gfx_cmd { GFX_OPEN=1,GFX_ALLOCATE,GFX_UPLOAD,GFX_DESTROY,GFX_PRESENT,GFX_CLOSE,GFX_FREEZE,GFX_DROP_SNAPSHOT,
     GFX_ALLOCATE_TARGET,GFX_CLEAR_TARGET,GFX_DEVICE_STATUS,GFX_ALLOCATE_VERTEX_BUFFER,
-    GFX_CREATE_SHADER,GFX_CREATE_LAYOUT,GFX_VALIDATE_BOUND_SHADERS,GFX_DRAW_TRIANGLE,GFX_COPY_RESOURCE,GFX_COPY_REGION,GFX_ALLOCATE_READBACK,GFX_READBACK };
+    GFX_CREATE_SHADER,GFX_CREATE_LAYOUT,GFX_VALIDATE_BOUND_SHADERS,GFX_DRAW_TRIANGLE,GFX_COPY_RESOURCE,GFX_COPY_REGION,GFX_ALLOCATE_READBACK,GFX_READBACK,GFX_WAIT=24 };
 struct gfx_request { UINT command,resource,width,height,pitch,bytes; UINT64 address; };
 _Static_assert(sizeof(struct gfx_request)==32 && offsetof(struct gfx_request,address)==24,"test graphics v2");
 static unsigned gfx_call(struct gfx_request req)
@@ -38,6 +38,9 @@ struct fixture_shader_child;
 struct fixture_buffer;
 struct fixture_target;
 #endif
+#if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_DRAW_FIXTURE)
+#define EXECUTE_ATLAS_DRAW
+#endif
 struct fixture_context {
     ID3D11DeviceContext iface;
     struct browser_device *device;
@@ -54,6 +57,12 @@ struct fixture_context {
     D3D11_PRIMITIVE_TOPOLOGY topology;
 #ifdef EXECUTE_D3D11_DRAW_FIXTURE
     UINT viewport_width,viewport_height;
+#ifdef EXECUTE_ATLAS_DRAW
+    struct browser_surface *sampled;
+    D3D11_RECT scissor;
+    BOOL scissoring,point_clamp;
+    UINT stencil_ref;
+#endif
 #endif
 #endif
 };
@@ -102,6 +111,7 @@ struct browser_surface {
     UINT priority;
     UINT atlas_handle;
     BYTE *atlas;
+    BYTE *scratch;
 #endif
     D3D11_TEXTURE2D_DESC texture_desc;
 #endif
@@ -239,6 +249,7 @@ static BOOL surface_can_retire_locked(struct browser_surface *surface)
 static void surface_destroy(struct browser_surface *surface)
 {
 #if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_COM_FIXTURE)
+    if (surface->scratch) heap_free(surface->scratch);
     if (surface->atlas) {
         struct gfx_request req={.command=2,.resource=surface->atlas_handle,.address=(UINT_PTR)surface->atlas};
         GuiRequest(NULL,0xffff0101,5,&req);

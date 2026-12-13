@@ -154,6 +154,10 @@ static void check_pixels(ID3D11Device *device,ID3D11DeviceContext *context,ID3D1
 #endif
                 if (pixel[0]!=pixel[1] || pixel[1]!=pixel[2] || pixel[3]!=255) ExitProcess(71);
 #ifdef PROBE_BROWSER
+                if (x>=48 && x<60 && y>=17 && y<21) {
+                    if (x>49 && x<58 && pixel[0]!=255) ExitProcess(129);
+                    continue;
+                }
                 if (x>=48) {
                     if (pixel[0]!=(x<60 && y>=4 && y<16 ? 255 : 0)) ExitProcess(90);
                     continue;
@@ -228,6 +232,18 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
         FAILED(ID2D1Device_CreateDeviceContext(d,D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&context)) ||
         FAILED(ID2D1Device_CreateDeviceContext(d,D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&brush_context)) ||
         FAILED(ID2D1DeviceContext_CreateBitmapFromDxgiSurface(context,surface,NULL,&bitmap))) ExitProcess(96);
+    D3D11_BUFFER_DESC vertices={96,D3D11_USAGE_DYNAMIC,D3D11_BIND_VERTEX_BUFFER,D3D11_CPU_ACCESS_WRITE};
+    ID3D11Buffer *vb=NULL;
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    if (FAILED(ID3D11Device_CreateBuffer(device,&vertices,NULL,&vb))) ExitProcess(126);
+    for (UINT n=0;n<2;n++) {
+        if (FAILED(ID3D11DeviceContext_Map(immediate,(ID3D11Resource *)vb,0,
+                n?D3D11_MAP_WRITE_NO_OVERWRITE:D3D11_MAP_WRITE_DISCARD,0,&mapped)) || !mapped.pData)
+            ExitProcess(127);
+        ((DWORD *)mapped.pData)[n]=n;
+        ID3D11DeviceContext_Unmap(immediate,(ID3D11Resource *)vb,0);
+    }
+    ID3D11Buffer_Release(vb);
     check_shared_texture(device,DXGI_FORMAT_A8_UNORM);
     check_shared_texture(device,DXGI_FORMAT_B8G8R8A8_UNORM);
     check_matrices(d2d);
@@ -273,6 +289,15 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
     ID2D1RenderTarget_BeginDraw(render);
     ID2D1RenderTarget_Clear(render,&black);
 #ifdef PROBE_BROWSER
+    D2D1_STROKE_STYLE_PROPERTIES stroke={.miterLimit=10};
+    ID2D1StrokeStyle *style=NULL;
+    ID2D1RectangleGeometry *strokeBox=NULL;
+    const D2D1_RECT_F outline={49,18,59,20};
+    if (FAILED(ID2D1Factory_CreateStrokeStyle((ID2D1Factory *)f,&stroke,NULL,0,&style)) ||
+        FAILED(ID2D1Factory_CreateRectangleGeometry((ID2D1Factory *)f,&outline,&strokeBox))) ExitProcess(128);
+    ID2D1RenderTarget_DrawGeometry(render,(ID2D1Geometry *)strokeBox,(ID2D1Brush *)brush,2,style);
+    IUnknown_Release((IUnknown *)strokeBox);
+    IUnknown_Release((IUnknown *)style);
     const D2D1_BITMAP_PROPERTIES properties={{DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED},96,96};
     const D2D1_SIZE_U size={2,1};
     const DWORD texels[]={0xff445566,0xff778899};
@@ -369,6 +394,11 @@ static void check_xaml_device(ID3D11Device *device)
         FAILED(IDXGIDevice2_GetMaximumFrameLatency(dxgi,&latency)) || latency!=2) ExitProcess(95);
     ID3D11Multithread_Leave(thread);
     ID3D11Multithread_Release(thread);
+    HANDLE ready=CreateEventW(NULL,FALSE,FALSE,NULL);
+    HRESULT signal=IDXGIDevice2_EnqueueSetEvent(dxgi,ready);
+    if (FAILED(signal)) ExitProcess(signal);
+    if (!ready ||
+        WaitForSingleObject(ready,2000)!=WAIT_OBJECT_0 || !CloseHandle(ready)) ExitProcess(125);
     IDXGIDevice2_Release(dxgi);
     IUnknown_Release(hint);
 }

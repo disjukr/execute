@@ -4,7 +4,13 @@
  * No guest Draw/bind, feature-level profile or default exposure.
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
+#ifdef EXECUTE_ATLAS_DRAW
+#include "atlas-shader.inc"
+#endif
 struct fixture_shader_child {
+#ifdef EXECUTE_ATLAS_DRAW
+    struct atlas_program program;
+#endif
     union { ID3D11VertexShader vs; ID3D11PixelShader ps; ID3D11InputLayout layout; } iface;
     ID3D11Device *device;
     struct wined3d_private_store private_store;
@@ -22,7 +28,7 @@ static const ID3D11InputLayoutVtbl d3d_layout_vtbl;
 
 static void shader_destroy(struct fixture_shader_child *child)
 {
-    gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=child->resource});
+    if (child->resource) gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=child->resource});
     wined3d_private_store_cleanup(&child->private_store);
     heap_free(child);
 }
@@ -121,10 +127,19 @@ static HRESULT shader_child_create(ID3D11Device *device,UINT command,UINT stage,
     if (size>65536) return DXGI_ERROR_UNSUPPORTED;
     struct fixture_shader_child *child=out ? heap_alloc(sizeof(*child)) : NULL;
     if (out && !child) return E_OUTOFMEMORY;
-    const UINT result=gfx_call((struct gfx_request){.command=command,.width=stage,.height=!!out,
+    BOOL local=FALSE;
+#ifdef EXECUTE_ATLAS_DRAW
+    struct atlas_program program={0};
+    const UINT64 *pair=bytes;
+    const void *code=command==GFX_CREATE_LAYOUT?(const void *)(UINT_PTR)pair[0]:bytes;
+    local=atlas_shader(code,size,stage!=2,&program) &&
+        (command!=GFX_CREATE_LAYOUT || atlas_layout((const D3D11_INPUT_ELEMENT_DESC *)(UINT_PTR)pair[1]));
+    if (child) child->program=program;
+#endif
+    const UINT result=local ? 0 : gfx_call((struct gfx_request){.command=command,.width=stage,.height=!!out,
         .bytes=(UINT)size,.address=(UINT64)(UINT_PTR)bytes});
     if (!out && !result) return S_FALSE;
-    if (!result || result>0x7fffffffu || !out)
+    if (!local && (!result || result>0x7fffffffu || !out))
     {
         if (child) heap_free(child);
         if (result==0xc000000d || result==0xc0000005) return E_INVALIDARG;

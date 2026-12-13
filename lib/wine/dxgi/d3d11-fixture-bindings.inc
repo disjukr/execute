@@ -25,14 +25,14 @@ static void shader_set_binding(ID3D11DeviceContext *iface,enum shader_binding ki
     {
         wined3d_mutex_lock();
         struct fixture_shader_child *admitted=find_shader_locked(context,candidate,kind);
-        if (admitted) admitted_token=admitted->resource;
+        if (admitted) admitted_token=admitted->resource?admitted->resource:UINT_MAX;
         wined3d_mutex_unlock();
         if (!admitted_token) return;
     }
     if (FAILED(d3d_device_GetDeviceRemovedReason(&context->device->d3d_iface))) return;
 
     wined3d_mutex_lock();
-    if (candidate && (!(next=find_shader_locked(context,candidate,kind)) || next->resource!=admitted_token))
+    if (candidate && (!(next=find_shader_locked(context,candidate,kind)) || (next->resource?next->resource:UINT_MAX)!=admitted_token))
     {
         wined3d_mutex_unlock();
         return;

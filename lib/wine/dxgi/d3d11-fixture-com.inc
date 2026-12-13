@@ -117,6 +117,9 @@ D3D_PRIVATE_METHODS(d3d_context,ID3D11DeviceContext)
 D3D_PRIVATE_METHODS(d3d_texture,ID3D11Texture2D)
 #include "device-state.inc"
 #include "shader-view.inc"
+#ifdef EXECUTE_ATLAS_DRAW
+#include "atlas-states.inc"
+#endif
 #undef D3D_PRIVATE_METHODS
 
 static HRESULT WINAPI d3d_device_CreateTexture2D(ID3D11Device *iface,const D3D11_TEXTURE2D_DESC *desc,
@@ -127,6 +130,19 @@ static HRESULT WINAPI d3d_device_CreateTexture2D(ID3D11Device *iface,const D3D11
     HRESULT hr;
 #ifdef EXECUTE_D3D11_READBACK_FIXTURE
 #ifdef EXECUTE_DXGI_RUNTIME
+#ifdef EXECUTE_ATLAS_DRAW
+    if (desc && desc->Format==DXGI_FORMAT_A8_UNORM && !desc->MiscFlags && !initial &&
+        desc->BindFlags==(D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE)) {
+        D3D11_TEXTURE2D_DESC storage=*desc;
+        storage.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+        hr=d3d_device_CreateTexture2D(iface,&storage,NULL,out);
+        if (hr==S_OK) {
+            struct browser_surface *s=d3d_texture_impl(*out);
+            s->texture_desc.Format=s->desc.Format=desc->Format;
+        }
+        return hr;
+    }
+#endif
     if (desc && desc->MiscFlags==(D3D11_RESOURCE_MISC_SHARED|D3D11_RESOURCE_MISC_SHARED_NTHANDLE) &&
         desc->BindFlags==(D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE) &&
         desc->Usage==D3D11_USAGE_DEFAULT && !desc->CPUAccessFlags && !initial &&
@@ -205,6 +221,9 @@ static void WINAPI d3d_context_UpdateSubresource(ID3D11DeviceContext *iface,ID3D
     if (FAILED(ExecuteDxgiUploadD3D11Texture2D(&surface->device->iface,&surface->iface,&surface->texture_desc,&input)))
         d3d_fixture_unsupported();
 }
+#ifdef EXECUTE_D3D11_VERTEX_FIXTURE
+#include "d3d11-fixture-buffer.inc"
+#endif
 #ifdef EXECUTE_D3D11_RTV_FIXTURE
 #include "d3d11-fixture-rtv.inc"
 
@@ -345,6 +364,10 @@ static HRESULT WINAPI d3d_context_Map(ID3D11DeviceContext *iface,ID3D11Resource 
 {
     if (!mapped) return E_INVALIDARG;
     *mapped=(D3D11_MAPPED_SUBRESOURCE){0};
+#ifdef EXECUTE_ATLAS_DRAW
+    if (!index && !flags && (mode==D3D11_MAP_WRITE_DISCARD || mode==D3D11_MAP_WRITE_NO_OVERWRITE))
+        return map_vertices(iface,resource,mode,mapped);
+#endif
     if (index || (mode!=D3D11_MAP_READ && mode!=D3D11_MAP_WRITE && mode!=D3D11_MAP_READ_WRITE)) return E_INVALIDARG;
     if (flags) return DXGI_ERROR_UNSUPPORTED;
     struct browser_surface *s=retain_readback_texture(iface,resource);
@@ -380,6 +403,9 @@ static HRESULT WINAPI d3d_context_Map(ID3D11DeviceContext *iface,ID3D11Resource 
 }
 static void WINAPI d3d_context_Unmap(ID3D11DeviceContext *iface,ID3D11Resource *resource,UINT index)
 {
+#ifdef EXECUTE_ATLAS_DRAW
+    if (!index && unmap_vertices(iface,resource)) return;
+#endif
     struct browser_surface *s=index ? NULL : retain_readback_texture(iface,resource);
     if (!s) return;
     if (InterlockedCompareExchange(&s->busy,2,4)==4)
@@ -391,9 +417,6 @@ static void WINAPI d3d_context_Unmap(ID3D11DeviceContext *iface,ID3D11Resource *
     IDXGISurface_Release(&s->iface);
 }
 #endif
-#endif
-#ifdef EXECUTE_D3D11_VERTEX_FIXTURE
-#include "d3d11-fixture-buffer.inc"
 #endif
 #ifdef EXECUTE_D3D11_SHADER_FIXTURE
 #include "d3d11-fixture-shader.inc"

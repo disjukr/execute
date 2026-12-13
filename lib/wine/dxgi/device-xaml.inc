@@ -64,6 +64,12 @@ static HRESULT WINAPI offer_resources(IDXGIDevice *iface,UINT n,IDXGIResource *c
 static HRESULT WINAPI reclaim_resources(IDXGIDevice *iface,UINT n,IDXGIResource *const *items,BOOL *discarded)
 { return DXGI_ERROR_UNSUPPORTED; }
 static HRESULT WINAPI enqueue_event(IDXGIDevice *iface,HANDLE event)
-{ return DXGI_ERROR_UNSUPPORTED; }
+{
+    if (!event) return E_INVALIDARG;
+    /* The bridge waits for previously submitted GPU work before signaling. */
+    UINT status=gfx_call((struct gfx_request){.command=GFX_WAIT});
+    if (status) return bridge_status(status);
+    return SetEvent(event) ? S_OK : E_INVALIDARG;
+}
 
 static void WINAPI trim_device(IDXGIDevice *i) { /* No pool of unbound textures. */ }

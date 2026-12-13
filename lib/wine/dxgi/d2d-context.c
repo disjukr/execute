@@ -327,6 +327,29 @@ static void WINAPI draw_run(ID2D1RenderTarget *rt,D2D1_POINT_2F p,const DWRITE_G
 #include "wine-d2d-draw.inc"
 #include <math.h>
 #include "wine-d2d-matrix.inc"
+#define WARN(...)
+#define FIXME(...)
+#include "wine-stroke.inc"
+static HRESULT WINAPI make_stroke1(ID2D1Factory1 *factory,const D2D1_STROKE_STYLE_PROPERTIES1 *props,
+        const FLOAT *dashes,UINT count,ID2D1StrokeStyle1 **out)
+{
+    if (!out || !props) return E_INVALIDARG;
+    *out=NULL;
+    struct d2d_stroke_style *s=allocate(sizeof(*s));
+    if (!s) return E_OUTOFMEMORY;
+    HRESULT hr=d2d_stroke_style_init(s,(ID2D1Factory *)factory,props,dashes,count);
+    if (FAILED(hr)) dispose(s);
+    else *out=&s->ID2D1StrokeStyle1_iface;
+    return hr;
+}
+static HRESULT WINAPI make_stroke(ID2D1Factory *factory,const D2D1_STROKE_STYLE_PROPERTIES *props,
+        const FLOAT *dashes,UINT count,ID2D1StrokeStyle **out)
+{
+    if (!props) return E_INVALIDARG;
+    D2D1_STROKE_STYLE_PROPERTIES1 desc={props->startCap,props->endCap,props->dashCap,
+        props->lineJoin,props->miterLimit,props->dashStyle,props->dashOffset,D2D1_STROKE_TRANSFORM_TYPE_NORMAL};
+    return make_stroke1((ID2D1Factory1 *)factory,&desc,dashes,count,(ID2D1StrokeStyle1 **)out);
+}
 #include "d2d-bitmap.inc"
 #include "d2d-factory.inc"
 #include "d2d-state.inc"
