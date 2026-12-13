@@ -236,6 +236,38 @@ static void check_readback(ID3D11Device *device,ID3D11DeviceContext *context)
 #endif
 
 #ifdef PROBE_D2D_TEXT
+#ifdef PROBE_BROWSER
+static void check_dc_target(ID2D1Factory *factory)
+{
+    HDC dc=CreateCompatibleDC(NULL);
+    BITMAPINFO info={.bmiHeader={sizeof(BITMAPINFOHEADER),8,-6,1,32,BI_RGB}};
+    DWORD *bits=NULL;
+    HBITMAP bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,(void **)&bits,NULL,0);
+    HGDIOBJ old=SelectObject(dc,bitmap);
+    if (!dc || !bitmap || !old || old==HGDI_ERROR) ExitProcess(150);
+    for (unsigned i=0;i<48;i++) bits[i]=0xff102030;
+    const D2D1_RENDER_TARGET_PROPERTIES props={
+        .pixelFormat={DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE},.dpiX=96,.dpiY=96};
+    const RECT bounds={2,1,6,5};
+    ID2D1DCRenderTarget *target=NULL;
+    if (FAILED(ID2D1Factory_CreateDCRenderTarget(factory,&props,&target)) ||
+        FAILED(ID2D1DCRenderTarget_BindDC(target,dc,&bounds))) ExitProcess(151);
+    ID2D1RenderTarget *rt=(ID2D1RenderTarget *)target;
+    D2D1_COLOR_F red={1,0,0,1};
+    D2D1_RECT_F clip={1,1,4,3};
+    ID2D1RenderTarget_BeginDraw(rt);
+    ID2D1RenderTarget_PushAxisAlignedClip(rt,&clip,D2D1_ANTIALIAS_MODE_ALIASED);
+    ID2D1RenderTarget_Clear(rt,&red);
+    ID2D1RenderTarget_PopAxisAlignedClip(rt);
+    if (FAILED(ID2D1RenderTarget_EndDraw(rt,NULL,NULL))) ExitProcess(152);
+    for (unsigned y=0;y<6;y++) for (unsigned x=0;x<8;x++)
+        if ((bits[y*8+x]&0xffffff)!=(x>=3 && x<6 && y>=2 && y<4 ? 0xff0000 : 0x102030)) ExitProcess(153);
+    IUnknown_Release((IUnknown *)target);
+    SelectObject(dc,old);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+}
+#endif
 static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
 {
     static const IID surface_iid={0xcafcb56c,0x6ac3,0x4889,{0xbf,0x47,0x9e,0x23,0xbb,0xd2,0x60,0xec}};
@@ -275,6 +307,7 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
         FAILED(ID2D1Device_CreateDeviceContext(d,D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&context)) ||
         FAILED(ID2D1Device_CreateDeviceContext(d,D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&brush_context)) ||
         FAILED(ID2D1DeviceContext_CreateBitmapFromDxgiSurface(context,surface,NULL,&bitmap))) ExitProcess(96);
+    check_dc_target((ID2D1Factory *)f);
     D3D11_BUFFER_DESC vertices={96,D3D11_USAGE_DYNAMIC,D3D11_BIND_VERTEX_BUFFER,D3D11_CPU_ACCESS_WRITE};
     ID3D11Buffer *vb=NULL;
     D3D11_MAPPED_SUBRESOURCE mapped;

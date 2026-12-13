@@ -18,7 +18,10 @@ try {
             zig c++ -target x86_64-windows-gnu -O2 -ffreestanding -fno-exceptions -fno-rtti -fno-stack-protector -c dev/fixtures/browser-d3d11-dcomp.cpp -o "$out.obj"
         } else {
             $defines = @('-DPROBE_BROWSER','-DPROBE_READBACK')
-            if ($case -eq 'text') { $defines += '-DPROBE_D2D_TEXT' }
+            if ($case -eq 'text') {
+                $defines += '-DPROBE_D2D_TEXT'
+                $libs += "$SdkLib/gdi32.lib"
+            }
             if ($case -eq 'draw') {
                 node dev/fixtures/browser-d3d11-shaders.mjs "$dir/shader-fixture-code.h"
                 if ($LASTEXITCODE) { throw 'Could not extract pinned Wine shaders' }

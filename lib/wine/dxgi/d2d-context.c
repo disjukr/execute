@@ -23,6 +23,9 @@ static BOOL equal(REFIID a,REFIID b)
 struct context {
     ID2D1DeviceContext iface;
     LONG refs;
+    HDC dc;
+    RECT bounds;
+    D2D1_ALPHA_MODE dc_alpha;
     IDXGISurface *surface;
     ID2D1Device *device;
     ID2D1Image *target;
@@ -66,6 +69,9 @@ struct context_table4 {
     __typeof__(&context_unsupported) extension[23];
 };
 static const struct context_table4 context_vt;
+static const ID2D1DCRenderTargetVtbl dc_vt;
+static const IDWriteTextRendererVtbl renderer_vt;
+#include "d2d-dc.inc"
 
 static HRESULT WINAPI query(IUnknown *,REFIID,void **);
 static ULONG WINAPI retain(IUnknown *);
@@ -76,6 +82,13 @@ static HRESULT WINAPI query(IUnknown *iface,REFIID iid,void **out)
     if (!out) return E_POINTER;
     *out=NULL;
     BOOL brush=(const void *)iface->lpVtbl==&solid_vt;
+    if ((const void *)iface->lpVtbl==&dc_vt) {
+        if (!equal(iid,&IID_IUnknown) && !equal(iid,&IID_ID2D1Resource) &&
+            !equal(iid,&IID_ID2D1RenderTarget) && !equal(iid,&IID_ID2D1DCRenderTarget)) return E_NOINTERFACE;
+        *out=iface;
+        retain(iface);
+        return S_OK;
+    }
     if (!brush) for (unsigned j=0;j<4;j++) if (equal(iid,context_ids+j)) {
         *out=iface;
         retain(iface);
@@ -198,6 +211,7 @@ static HRESULT paint(struct context *c,ID2D1Brush *brush,struct packet *p,UINT n
     if (!clip_packet(c,p,&n)) return S_OK;
     p->color=b->color;
     p->color.a*=b->opacity;
+    if (c->dc) return dc_paint(c,p,n,FALSE);
     return ExecuteDxgiPaint(c->surface,p,sizeof(*p)+n);
 }
 static void WINAPI fill_rect(ID2D1RenderTarget *rt,const D2D1_RECT_F *r,ID2D1Brush *brush)
@@ -211,6 +225,13 @@ static void WINAPI clear(ID2D1RenderTarget *rt,const D2D1_COLOR_F *v)
 {
     struct context *c=(struct context *)rt;
     if (!c->drawing || FAILED(c->error)) return;
+    if (c->dc) {
+        struct packet p={0,0,(LONGLONG)c->bounds.right-c->bounds.left,(LONGLONG)c->bounds.bottom-c->bounds.top};
+        if (v) p.color=*v;
+        UINT n=0;
+        if (clip_packet(c,&p,&n)) c->error=dc_paint(c,&p,0,TRUE);
+        return;
+    }
     D2D1_COLOR_F color={0};
     if (v) color=(D2D1_COLOR_F){v->r*v->a,v->g*v->a,v->b*v->a,v->a};
     if (c->depth) {
@@ -234,6 +255,7 @@ static void WINAPI begin(ID2D1RenderTarget *rt)
     struct context *c=(struct context *)rt;
     /* Device contexts may bind the target after BeginDraw. */
     c->error=c->drawing ? D2DERR_WRONG_STATE : S_OK;
+    if ((const void *)rt->lpVtbl==&dc_vt && !c->dc) c->error=D2DERR_WRONG_STATE;
     c->drawing=TRUE;
 }
 static HRESULT WINAPI end(ID2D1RenderTarget *rt,D2D1_TAG *a,D2D1_TAG *b)
