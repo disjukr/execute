@@ -241,7 +241,7 @@ try {
     if (calculatorUI) {
       if (process.env.EXECUTE_TEST_WEBGPU) {
         await evaluate(`(() => {
-          const stats = window.framesGPU = { errors: [], readbacks: 0, uploads: 0 };
+          const stats = window.framesGPU = { errors: [], readbacks: 0, uploads: 0, maskBytes: 0, masks: 0 };
           const request = GPUAdapter.prototype.requestDevice;
           GPUAdapter.prototype.requestDevice = async function(...args) {
             const device = await request.apply(this, args);
@@ -281,6 +281,10 @@ try {
           const write = GPUQueue.prototype.writeTexture;
           GPUQueue.prototype.writeTexture = function(dst, data, ...args) {
             stats.uploads += data.byteLength;
+            if (dst.texture.format === "r8unorm") {
+              stats.maskBytes += data.byteLength;
+              stats.masks++;
+            }
             return write.call(this, dst, data, ...args);
           };
         })()`);
@@ -292,6 +296,7 @@ try {
         console.log("WebGPU frames", frames);
         assert.deepEqual(frames.errors, []);
         assert.equal(frames.readbacks, 0);
+        assert.ok(frames.masks > 0, "WinUI coverage masks reached WebGPU");
         assert.ok(frames["Execute composition"] && frames["Execute acrylic"]);
       }
     }

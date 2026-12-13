@@ -204,6 +204,26 @@ static int scene_sprite(struct composition_scene *s,struct composition_resources
         source=src.source;
         if (!guest_can_access(source,(sh-1)*stride+sw*pixel,READ)) return 1;
     } else if (brush->type==0x69 || (!effect && (brush->type!=0x16 || !rgba))) return 1;
+    /* Keep coverage in its native atlas size. A solid brush is a single
+     * opaque texel. Consumers apply tint, opacity and nine-grid scaling. */
+    if (!effect && (format==65 || !source)) {
+        if (!source) sw=sh=1;
+        unsigned n=(sw*sh+15)/16;
+        struct scene_record *records=scene_reserve(s,n+5);
+        if (!records) return 0;
+        records[0]=(struct scene_record){0,x,y,DCOMP_BEGIN_TRANSLATION};
+        records[1]=(struct scene_record){w,h,0,DCOMP_SOURCE_COVERAGE};
+        __builtin_memcpy(records+2,color,16);
+        uint32_t meta[4]={sw,sh,insets[0]|(insets[1]<<16),insets[2]|(insets[3]<<16)};
+        __builtin_memcpy(records+3,meta,16);
+        records[3+n]=(struct scene_record){0};
+        uint8_t *coverage=(uint8_t *)(records+4);
+        if (!source) *coverage=255;
+        else for (unsigned j=0;j<sh;j++)
+            guest_read(coverage+j*sw,source+(uintptr_t)j*stride,sw);
+        records[4+n]=(struct scene_record){0,0,0,DCOMP_END_TRANSFORM};
+        return 1;
+    }
     unsigned slots=(w*h+3)/4;
     struct scene_record *out=scene_reserve(s,slots+3);
     if (!out) return 0;
