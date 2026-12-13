@@ -107,13 +107,22 @@ node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/wind
 node dev/windows-host-exit.test.mjs --guest-probe build/windows-host-probes/windows-rich-edit-kernel.exe 42
 ```
 
-`EXECUTE_TEST_GUEST_TIMEOUT_MS` overrides the 40-second timeout for each guest
-wait in `--guest-probe` and `--notepad` runs. It accepts 1 to 600000 milliseconds.
+The packaged Notepad test allows 180 seconds per wait. Classic Notepad and
+ordinary guest probes allow 40 seconds. `EXECUTE_TEST_GUEST_TIMEOUT_MS` accepts
+an override from 1 to 600000 milliseconds.
 
 Set `EXECUTE_TEST_WIN32_DEBUG=1` to include guest debug strings in local test logs.
 For packaged Notepad, `EXECUTE_TEST_NOTEPAD_SCREENSHOTS` selects a directory for
 startup and input screenshots. The editor must paint details and visibly add
-and remove the test text before the check passes.
+and remove the test text before the check passes. To test the installed AMD64
+package with WARP reads disabled, run the following in PowerShell.
+
+```powershell
+$dir = (Get-AppxPackage Microsoft.WindowsNotepad).InstallLocation
+$env:EXECUTE_TEST_WEBGPU = "1"
+$env:EXECUTE_TEST_NOTEPAD_SCREENSHOTS = "$PWD/build/notepad-screenshots"
+node dev/windows-host-exit.test.mjs --notepad (Join-Path $dir "Notepad/Notepad.exe")
+```
 
 ## WinUI startup regressions
 
@@ -131,14 +140,15 @@ New-Item -ItemType Directory -Force build/windows-host-probes | Out-Null
 foreach ($probe in 'windows-ntdll-strings.c', 'windows-post-message-only.c',
          'windows-object-name.c', 'windows-string-length.c', 'windows-invariant-sort.c',
          'windows-send-notify-message.c', 'windows-timer-queue.c', 'windows-display-monitor.c',
-         'windows-keyboard-layout.c',
+         'windows-keyboard-layout.c', 'windows-context-callback.c',
+         'windows-section-handoff.c', 'windows-editor-position.c',
          'windows-child-style.c', 'windows-hidden-child.cpp', 'windows-dcomp-visual-relative-size.cpp',
          'windows-composition-input.c', 'windows-composition-channel.c', 'windows-composition-scene.c', 'windows-titlebar-weak.c',
          'windows-input-site.c') {
     $out = "build/windows-host-probes/" + [IO.Path]::GetFileNameWithoutExtension($probe)
     zig cc -target x86_64-windows-gnu -O2 -ffreestanding -fno-stack-protector -c "dev/fixtures/$probe" -o "$out.obj"
     if ($LASTEXITCODE) { throw "Couldn't compile $probe" }
-    zig lld-link /machine:x64 /subsystem:console /nodefaultlib /entry:start "/out:$out.exe" "$out.obj" "$sdkLib/kernel32.lib" "$sdkLib/user32.lib"
+    zig lld-link /machine:x64 /subsystem:console /nodefaultlib /entry:start "/out:$out.exe" "$out.obj" "$sdkLib/kernel32.lib" "$sdkLib/user32.lib" "$sdkLib/gdi32.lib" "$sdkLib/ole32.lib"
     if ($LASTEXITCODE) { throw "Couldn't link $probe" }
     $checks = @()
     if ($probe -eq "windows-composition-scene.c") { $checks += "--check-composition-scene" }
@@ -150,7 +160,7 @@ foreach ($probe in 'windows-ntdll-strings.c', 'windows-post-message-only.c',
 ## Browser D3D11 preview on Windows
 
 The preview is a separate AMD64 DLL set under `assets/d3d11/`. It is selected
-per standalone launch with `d3d11Preview: true`. The AMD64 Calculator package selects
+per standalone launch with `d3d11Preview: true`. The AMD64 Calculator and Notepad packages select
 these DLLs automatically on WebGPU, keeping System32 DComp and DirectWrite.
 Run `node dev/windows-host-exit.test.mjs --calculator-ui` with
 `EXECUTE_TEST_WEBGPU=1` to deny guest d3d10warp.dll reads and verify rendering.

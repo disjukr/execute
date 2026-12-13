@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createServer } from "vite";
 import hostConfig from "./vite.config.ts";
+import { checkNotepad, isPackagedNotepad } from "./windows-host-notepad.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const notepad = process.argv[2] === "--notepad" ? process.argv[3] ?? join(process.env.windir, "System32", "notepad.exe") : undefined;
@@ -20,7 +21,8 @@ if (probe && !nativeRuntime && !calculatorHandoff && !spelling && !process.argv[
 const expectedCode = probe && !nativeRuntime ? Number(process.argv[4] ?? 42) : 0;
 if (!Number.isInteger(expectedCode) || expectedCode < 0 || expectedCode > 0xffffffff)
   throw Error("Expected an unsigned guest exit code");
-const defaultTimeoutMs = calculatorUI ? 480_000 : calculatorModel ? 180_000 : 40_000;
+const packagedNotepad = notepad && isPackagedNotepad(notepad);
+const defaultTimeoutMs = calculatorUI ? 480_000 : calculatorModel || packagedNotepad ? 180_000 : 40_000;
 const maxGuestTimeoutMs = 600_000;
 const configuredTimeout = process.env.EXECUTE_TEST_GUEST_TIMEOUT_MS;
 const guestTimeoutMs = configuredTimeout === undefined ? defaultTimeoutMs : Number(configuredTimeout);
@@ -165,7 +167,7 @@ try {
     assert.equal(BigInt(volume.total), nativeVolume.blocks * nativeVolume.bsize);
     assert.ok(BigInt(volume.available) <= BigInt(volume.free));
   }
-  if (calculatorUI && process.env.EXECUTE_TEST_WEBGPU) {
+  if ((calculatorUI || packagedNotepad) && process.env.EXECUTE_TEST_WEBGPU) {
     const check = new URL(url);
     check.searchParams.set("denyWarp", "1");
     url = check.href;
@@ -178,7 +180,7 @@ try {
   const runtime = await fetch(new URL("/execute-runtime/process.wasm", url));
   assert.equal(runtime.headers.get("content-type"), "application/wasm", "Build the runtime before testing");
   await runtime.body?.cancel();
-  chrome = spawn(chromePath, ["--headless=new", ...(calculatorUI ? ["--window-size=1024,880"] : []),
+  chrome = spawn(chromePath, ["--headless=new", ...(calculatorUI || packagedNotepad ? ["--window-size=1024,880"] : []),
     "--disable-extensions", "--disable-sync",
     "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0",
     "--user-data-dir=" + fixture("chrome"), "about:blank"], { windowsHide: true, stdio: "ignore" });
@@ -414,7 +416,6 @@ try {
     assert.deepEqual(exceptions, []);
     console.log("Windows host exit test passed: 0/nonzero outcomes, startup exception, and stale run.");
   } else {
-    const { checkNotepad } = await import("./windows-host-notepad.mjs");
     await call("Target.setAutoAttach", observeWorkers);
     await checkNotepad(notepad, { call, evaluate, url, poll: (label, callback) => poll(label, callback, guestTimeoutMs) });
     assert.deepEqual(exceptions, []);

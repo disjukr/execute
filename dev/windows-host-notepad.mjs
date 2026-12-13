@@ -3,6 +3,10 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
+export function isPackagedNotepad(path) {
+  return /(?:^|[\\/])WindowsApps[\\/]Microsoft\.WindowsNotepad_[^\\/]+[\\/]/i.test(path);
+}
+
 // Observe the browser's ordinary process messages. A packaged launcher can
 // return zero after its editor child has already failed.
 export async function checkNotepad(path, { call, evaluate, url, poll }) {
@@ -32,7 +36,7 @@ export async function checkNotepad(path, { call, evaluate, url, poll }) {
       throw Error("Editor unavailable for " + path + " " + (status || error));
     }
   };
-  if (/(?:^|[\\/])WindowsApps[\\/]Microsoft\.WindowsNotepad_[^\\/]+[\\/]/i.test(path)) {
+  if (isPackagedNotepad(path)) {
     await checkPackagedEditor(path, { call, evaluate, poll, reportExit });
     return;
   }
@@ -182,7 +186,7 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
   // Capture the compositor output, including the XAML island and translucent
   // input children. The main canvas backing store alone misses those layers.
   const clip = {x: rect.x + 6, y: rect.y + 40, width: 285, height: 168, scale: 1};
-  const snapshot = async (loading=false) => {
+  const snapshot = async (loading=false, region=clip) => {
     await reportExit();
     const visible = await evaluate(`(() => {
       const canvas = window.notepadEditor;
@@ -202,15 +206,15 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
       }
       assert.fail("Packaged editor moved or closed during input verification");
     }
-    const {data} = await call("Page.captureScreenshot", {format: "png", clip});
+    const {data} = await call("Page.captureScreenshot", {format: "png", clip: region});
     const reply = await call("Runtime.evaluate", {awaitPromise: true, returnByValue: true,
       expression: `(async () => {
         const img = new Image();
         img.src = 'data:image/png;base64,${data}';
         await img.decode();
         const canvas = document.createElement('canvas');
-        canvas.width = ${clip.width};
-        canvas.height = ${clip.height};
+        canvas.width = ${region.width};
+        canvas.height = ${region.height};
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
         const rgba = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
@@ -250,7 +254,10 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
         captureAt=Date.now()+10000;
         await save("desktop",await call("Page.captureScreenshot",{format:"png"}));
       }
-      return hasPackagedContent(waiting.pixels, clip.width);
+      if (!hasPackagedContent(waiting.pixels, clip.width)) return false;
+      // WinUI can publish the toolbar before the first tab and status frame.
+      const tab = await snapshot(true, {...clip, y: rect.y, height: 40});
+      return tab && hasPackagedContent(tab.pixels, clip.width);
     });
   } finally {
     if (waiting) await save("client", waiting);
@@ -270,6 +277,9 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
     return count <= 45 && current;
   });
   await save("before", before);
+  const footer = artifacts && {...clip, height: 20,
+    y: await evaluate("Math.floor(window.notepadEditor.getBoundingClientRect().bottom)-25")};
+  const initialFooter = footer && await snapshot(false, footer);
   for (const key of text) {
     const upper = key.toUpperCase();
     await press(key, /[a-z]/.test(key) ? "Key"+upper : "Digit"+key, upper.charCodeAt(0), key);
@@ -288,6 +298,14 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
     throw error;
   } finally {
     if (afterFrame) await save("typed", afterFrame);
+  }
+  if (artifacts) {
+    // The title, tab and status bar are painted asynchronously on the UI thread.
+    const deadline = Date.now()+12000;
+    while (Date.now()<deadline && difference(initialFooter, await snapshot(false, footer)).count<30)
+      await sleep(250);
+    await reportExit();
+    await save("editor", await call("Page.captureScreenshot", {format: "png"}));
   }
   for (let i=0; i<text.length; ++i) await press("Backspace", "Backspace", 8);
   let restoredFrame;
