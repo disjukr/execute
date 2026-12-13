@@ -225,6 +225,46 @@ static uint32_t composition_dispatch(unsigned op,uint64_t first,uint64_t second,
     }
 }
 
+/* WARP presents a token before its rendering threads have necessarily
+ * populated the atlas. Never hold the mapping writer lease while waiting
+ * for them. A separate notification preserves the driver's own event. */
+static uint32_t composition_wait_pixels(unsigned id)
+{
+    for (;;) {
+        struct composition_channel *channel=composition_channel_for(id);
+        if (!channel || !channel->resources) return 0;
+        unsigned serial=0;
+        for (unsigned i=1;i<COMPOSITION_RESOURCE_LIMIT;i++) {
+            struct composition_resource *r=composition_find(channel->resources,i);
+            if (!r || !r->backing) continue;
+            struct warp_kmt_handle *b=find_warp_kmt_handle(r->backing,WARP_BACKING);
+            if (b && b->submission && b->presented_binding==r->binding) {
+                serial=b->submission;
+                break;
+            }
+        }
+        if (!serial) return 0;
+        end_mapping();
+        unsigned values[4]={0};
+        /* SYNCHRONIZE | EVENT_MODIFY_STATE, initially unsignalled, auto-reset. */
+        uint32_t status=process_request(RPC_EVENT_CREATE,0x100002,0,NULL,NULL,values);
+        if (!status) {
+            unsigned event=values[0];
+            status=process_request(RPC_WARP_ENQUEUE_CPU_EVENT,event,serial,NULL,NULL,values);
+            if (!status) status=process_request(RPC_OBJECT_WAIT,event,2000,NULL,NULL,values);
+            process_request(RPC_NATIVE_OBJECT_CLOSE,event,0,NULL,NULL,values);
+        }
+        begin_mapping();
+        if (status) return status;
+        /* Serials are process-wide. A newer present, channel destruction or
+         * handle reuse during the wait must be observed before snapshotting. */
+        for (unsigned i=0;i<WARP_KMT_HANDLE_LIMIT;i++) {
+            struct warp_kmt_handle *b=&warp_kmt_handles[i];
+            if (b->kind==WARP_BACKING && b->submission==serial) b->submission=0;
+        }
+    }
+}
+
 static uint32_t composition_request(unsigned op,uint64_t first,uint64_t second,uint64_t third)
 {
     /* Serialize channel lookup through publication, including section binding.
@@ -234,7 +274,8 @@ static uint32_t composition_request(unsigned op,uint64_t first,uint64_t second,u
         op==COMPOSITION_CREATE_TOKEN || op==COMPOSITION_FRAME_STATISTICS)
         return composition_dispatch(op,first,second,third);
     begin_mapping();
-    uint32_t status=composition_dispatch(op,first,second,third);
+    uint32_t status=op==COMPOSITION_SUBMIT ? composition_wait_pixels(first) : 0;
+    if (!status) status=composition_dispatch(op,first,second,third);
     struct composition_scene scene={0};
     int ready=!status && op==COMPOSITION_SUBMIT &&
         composition_snapshot(&scene,composition_channel_for(first)->resources);

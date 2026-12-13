@@ -340,7 +340,10 @@ static uint32_t dispatch_warp_kmt_locked(unsigned op,uint64_t address)
             updates[i].backing=backing;
             updates[i].binding=values[0];
         }
-        for (unsigned i=0;i<count;i++) updates[i].backing->presented_binding=updates[i].binding;
+        for (unsigned i=0;i<count;i++) {
+            updates[i].backing->presented_binding=updates[i].binding;
+            updates[i].backing->submission=context ? context->submission : 0;
+        }
         return 0;
     }
     if (op==WARP_ENUM2) return enumerate_warp_kmt_adapters(address);
