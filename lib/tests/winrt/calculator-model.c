@@ -43,6 +43,32 @@ static HRESULT exercise_model(IUnknown *model)
     return hr;
 }
 
+/* A resize makes XAML query the current orientation. The desktop has
+ * one unrotated monitor, including when shell layout data is absent. */
+static HRESULT check_display_orientation(void)
+{
+    static const WCHAR name[]=L"Windows.Graphics.Display.DisplayInformation";
+    HSTRING id=NULL;
+    IInspectable *factory=NULL,*info=NULL;
+    HRESULT hr=WindowsCreateString(name,ARRAYSIZE(name)-1,&id);
+    if (SUCCEEDED(hr)) hr=RoGetActivationFactory(id,&display_statics_id,(void **)&factory);
+    if (SUCCEEDED(hr)) hr=((const struct display_static_methods *)factory->lpVtbl)->view(factory,&info);
+    if (SUCCEEDED(hr) && !info) hr=E_UNEXPECTED;
+    if (SUCCEEDED(hr)) {
+        const struct display_info_methods *methods=(const void *)info->lpVtbl;
+        INT orientation=0;
+        FLOAT dpi=0;
+        unsigned screen[2];
+        if (!GuiRequest(NULL,GUI_SCREEN_DIMENSION,SCREEN_DIMENSION_SNAPSHOT,screen) ||
+            methods->current(info,&orientation) || orientation!=(screen[0]>=screen[1] ? 1 : 2) ||
+            methods->logical(info,&dpi) || !(dpi>0)) hr=E_UNEXPECTED;
+    }
+    if (info) IInspectable_Release(info);
+    if (factory) IInspectable_Release(factory);
+    WindowsDeleteString(id);
+    return hr;
+}
+
 /* Standard mode checks CompactOverlay before creating the view model.
  * Exercise the public ABI on the package's real CoreWindow. */
 static HRESULT check_view_modes(void)
@@ -82,7 +108,7 @@ static HRESULT check_view_modes(void)
     if (view) IInspectable_Release(view);
     if (statics) IInspectable_Release(statics);
     WindowsDeleteString(id);
-    return hr;
+    return SUCCEEDED(hr) ? check_display_orientation() : hr;
 }
 
 void WINAPI CoHandlePriorityEventsFromMessagePump(void)

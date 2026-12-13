@@ -481,6 +481,7 @@ done:
 #include "compositor.h"
 #include "dataexchange.h"
 #include "application-view.h"
+#include "display-information.h"
 #include "power-manager.h"
 #include "activity-request.h"
 #include "user-statics.h"
@@ -733,6 +734,11 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     if (!factory) return E_UNEXPECTED;
     hr=IActivationFactory_QueryInterface(factory,iid,out);
     IActivationFactory_Release(factory);
+#ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+    if (hr==S_OK && *out && snapshot && agile_same_guid(iid,&display_statics_id) &&
+        runtime_name_is(classid,L"Windows.Graphics.Display.DisplayInformation"))
+        return adapt_display((IInspectable **)out,&display_statics_id,&display_statics.base);
+#endif
     if (FAILED(hr)) *out=NULL;
     return hr;
 }
