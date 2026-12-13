@@ -9,6 +9,7 @@ import { readBytes, type ExecuteFileSystem } from "./file-system";
 import type { RecentDocumentUpdate } from "./recent-documents";
 import { isI386 } from "./pe.js";
 import { amd64Libraries } from "./amd64-libraries.js";
+import { renderCompositionEffect } from "./graphics/composition-effects.js";
 import { createD3D9Runtime } from "./graphics/d3d9-runtime.js";
 import { runProcessGroup } from "./process-group.js";
 
@@ -189,6 +190,7 @@ export async function runExecutable(
     {
       display,
       d3d9,
+      renderCompositionEffect,
       baseURL: base,
       encoding: locales[locale][1],
       audioState,
