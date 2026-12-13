@@ -45,8 +45,8 @@ export interface ExecuteWindowsPackageData {
 
 export interface LaunchSpec {
   /** Select the limited AMD64 WebGPU D3D11 implementation. The default
-   * enables it for Windows Calculator when a WebGPU device is available.
-   * Set false to keep system graphics for that package. */
+   * enables it for packaged Calculator and Notepad when WebGPU is available.
+   * Set false to keep system graphics for that launch. */
   d3d11Preview?: boolean;
   /** Absolute guest Windows path to the executable. */
   path: string;

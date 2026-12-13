@@ -2,7 +2,7 @@
 
 ## Current browser support
 
-For the AMD64 Microsoft.WindowsCalculator package, Execute selects the bundled DXGI, D3D11 and Direct2D DLLs when WebGPU device creation succeeds. Keep system DirectComposition and DirectWrite available through the guest file system. Setting d3d11Preview to false, or launching without a WebGPU device in automatic mode, preserves the system driver route. Execute composites its retained scene in WebGPU when available. Solid fills use one texel. Nine-grid coverage travels as A8 source tiles with separate color and insets, and identical masks can reuse a GPU texture. The Canvas renderer remains available after device loss. The compositor upload counters cover queue.writeTexture calls only. They exclude external images, CPU rasterization and GPU copies.
+For the AMD64 Microsoft.WindowsCalculator and Microsoft.WindowsNotepad packages, Execute selects the bundled DXGI, D3D11 and Direct2D DLLs when WebGPU device creation succeeds. Keep system DirectComposition and DirectWrite available through the guest file system. Setting d3d11Preview to false, or launching without a WebGPU device in automatic mode, preserves the system driver route. Execute composites its retained scene in WebGPU when available. Solid fills use one texel. Nine-grid coverage travels as A8 source tiles with separate color and insets, and identical masks can reuse a GPU texture. The Canvas renderer remains available after device loss. The compositor upload counters cover queue.writeTexture calls only. They exclude external images, CPU rasterization and GPU copies.
 
 Build with `node lib/build.js OUTPUT` and set `LaunchSpec.d3d11Preview` for standalone AMD64 tests. See [the fixture instructions](../dev/fixtures/README.md) for the optional, separately staged Iridia compiler and the Windows SDK probes. This profile currently supports the following operations.
 
@@ -10,7 +10,9 @@ Build with `node lib/build.js OUTPUT` and set `LaunchSpec.d3d11Preview` for stan
 - D3D11 accepts a narrow feature level 10_0 subset. The triangle probe uses one float4 POSITION input and a constant-color pixel shader compiled from DXBC. Feature level reporting does not imply full API support. Some unsupported COM methods still terminate the guest.
 - Direct2D supports a DXGI surface device context, solid rectangles, scaled premultiplied BGRA images and text. Wine layout code and system DirectWrite feed cached grayscale coverage to WebGPU. Hosts must select the system dwrite.dll through filesystemFirst for text.
 
-The Calculator route uses DirectWrite glyph analysis, shared device brushes and CPU-addressable A8 and BGRA atlases. The composition channel resolves those surfaces by handle and snapshots visible tiles for WebGPU. A CPU copy supports Canvas presentation if the GPU is lost. The guest still uses system XAML and DirectComposition. This route does not require the optional DXBC compiler. Other packages retain their default DLL selection.
+The Calculator route uses DirectWrite glyph analysis, shared device brushes and CPU-addressable A8 and BGRA atlases. The composition channel resolves those surfaces by handle and snapshots visible tiles for WebGPU. A CPU copy supports Canvas presentation if the GPU is lost. The guest still uses system XAML and DirectComposition. This route does not require the optional DXBC compiler. Other packages outside Calculator and Notepad retain their default DLL selection.
+
+Packaged Notepad uses the same composition path for its XAML controls. The editor binds a Direct2D DC render target to a guest HDC. DirectWrite supplies the glyph coverage. The current implementation blends that coverage on the CPU in a top-down DIB and copies the affected rectangle back to the DC. Enabling WebGPU does not move this part of text rendering to the GPU.
 
 ## Targets
 

@@ -161,10 +161,11 @@ export async function runExecutable(
       ].map((name) => "i386-" + name + ".dll"),
     );
   }
-  const calculator = !isI386(image) &&
-    packageData?.packageFamilyName.toLowerCase() === "microsoft.windowscalculator_8wekyb3d8bbwe";
+  const family = packageData?.packageFamilyName.toLowerCase();
+  const preferD3D11 = !isI386(image) && (family === "microsoft.windowscalculator_8wekyb3d8bbwe" ||
+    family === "microsoft.windowsnotepad_8wekyb3d8bbwe");
   let d3d11: Awaited<ReturnType<typeof createD3D11Runtime>> | undefined;
-  if (spec.d3d11Preview ?? calculator) {
+  if (spec.d3d11Preview ?? preferD3D11) {
     if (isI386(image)) throw Error("Browser D3D11 requires an AMD64 executable");
     try {
       d3d11 = await createD3D11Runtime(base);
