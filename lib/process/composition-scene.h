@@ -47,6 +47,21 @@ static struct composition_resource *scene_ref(struct composition_resources *stat
     return id ? composition_find(state,*id) : NULL;
 }
 
+static float scene_float(struct composition_resource *r,unsigned key,float fallback)
+{
+    const uint32_t *v=scene_property(r,12,key,4);
+    if (v) __builtin_memcpy(&fallback,v,4);
+    return fallback;
+}
+
+/* Nine-grid masks keep the four corners intact when a control stretches. */
+static unsigned scene_axis(unsigned i,unsigned extent,unsigned src,unsigned start,unsigned end)
+{
+    if (i<start) return i;
+    if (i>=extent-end) return src-(extent-i);
+    return start+(i-start)*(src-start-end)/(extent-start-end);
+}
+
 static int scene_sprite(struct composition_scene *s,struct composition_resources *state,
                         struct composition_resource *r,float x,float y)
 {
@@ -65,12 +80,16 @@ static int scene_sprite(struct composition_scene *s,struct composition_resources
     if (brush->type==0x69) {
         image=scene_ref(state,brush,1);
         rgba=scene_property(scene_ref(state,brush,0),15,0,16);
+        if (!rgba) return 1;
     }
     if (rgba) __builtin_memcpy(color,rgba,16);
+    color[3]*=scene_float(r,0x1a,1);
     for (unsigned i=0;i<4;i++) if (!(color[i]>=0 && color[i]<=1)) return 1;
     if (!color[3]) return 1;
     uintptr_t source=0;
-    unsigned stride=0,format=0;
+    unsigned stride=0,format=0,sw=0,sh=0,insets[4]={0};
+    struct composition_resource *grid=image && image->type==0x6f ? image : NULL;
+    if (grid) image=scene_ref(state,grid,7);
     if (image && image->type==0xa7) {
         struct composition_resource *surface=scene_ref(state,image,0);
         const uint32_t *rect=scene_property(image,15,1,16);
@@ -84,10 +103,23 @@ static int scene_sprite(struct composition_scene *s,struct composition_resources
         unsigned pixel=format==65 ? 1 : 4;
         if ((format!=65 && format!=87 && format!=28) || rect[0]>=rect[2] || rect[1]>=rect[3] ||
             rect[2]>stride/pixel || rect[3]>desc[2]) return 1;
-        if (w>rect[2]-rect[0]) w=rect[2]-rect[0];
-        if (h>rect[3]-rect[1]) h=rect[3]-rect[1];
+        sw=rect[2]-rect[0]; sh=rect[3]-rect[1];
+        if (grid) {
+            static const unsigned keys[]={3,8,5,0}; /* left, top, right, bottom */
+            if (format!=65 || sw>w || sh>h) return 1;
+            for (unsigned i=0;i<4;i++) {
+                float v=scene_float(grid,keys[i],0);
+                if (!(v>=0 && v<=DCOMP_INLINE_RASTER_MAX_EDGE)) return 1;
+                insets[i]=v+0.5f;
+            }
+            if (insets[0]+insets[2]>=sw || insets[1]+insets[3]>=sh) return 1;
+        } else {
+            if (w>sw) w=sw;
+            if (h>sh) h=sh;
+            sw=w; sh=h;
+        }
         source=b->view_address+rect[1]*stride+rect[0]*pixel;
-        if (!guest_can_access(source,(h-1)*stride+w*pixel,READ)) return 1;
+        if (!guest_can_access(source,(sh-1)*stride+sw*pixel,READ)) return 1;
     } else if (brush->type!=0x16 || !rgba) return 1;
     unsigned slots=(w*h+3)/4;
     struct scene_record *out=scene_reserve(s,slots+3);
@@ -96,14 +128,16 @@ static int scene_sprite(struct composition_scene *s,struct composition_resources
     out[1]=(struct scene_record){w,h,0,DCOMP_SOURCE_RASTER};
     uint8_t *dst=(uint8_t *)(out+2);
     for (unsigned j=0;j<h;j++,dst+=w*4) {
-        if (source) guest_read(dst,source+j*stride,w*(format==65 ? 1 : 4));
+        unsigned row=grid ? scene_axis(j,h,sh,insets[1],insets[3]) : j;
+        if (source) guest_read(dst,source+row*stride,sw*(format==65 ? 1 : 4));
         if (format==87) continue;
         for (unsigned k=w;k--;) {
             uint8_t *p=dst+4*k;
             if (format==28) {
                 uint8_t tmp=p[0]; p[0]=p[2]; p[2]=tmp;
             } else {
-                float alpha=color[3]*(source ? dst[k] : 255);
+                unsigned col=grid ? scene_axis(k,w,sw,insets[0],insets[2]) : k;
+                float alpha=color[3]*(source ? dst[col] : 255);
                 for (unsigned c=0;c<3;c++) p[c]=color[2-c]*alpha+0.5f;
                 p[3]=alpha+0.5f;
             }
@@ -123,6 +157,15 @@ static int scene_walk(struct composition_scene *s,struct composition_resources *
         float pos[2];
         __builtin_memcpy(pos,offset,8);
         x+=pos[0]; y+=pos[1];
+    }
+    struct composition_resource *transform=scene_ref(state,r,4);
+    if (transform && transform->type==0x1e) {
+        const uint32_t *matrix=scene_property(transform,15,9,64);
+        if (matrix) {
+            float translation[2];
+            __builtin_memcpy(translation,matrix+12,8);
+            x+=translation[0]; y+=translation[1];
+        }
     }
     if (r->type==0xa4 && !scene_sprite(s,state,r,x,y)) return 0;
     for (unsigned i=0;i<r->child_count;i++)
