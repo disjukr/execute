@@ -652,7 +652,8 @@ HRESULT WINAPI ExecuteDxgiComposite(IDXGISurface *iface,struct compositor_render
     struct browser_surface *s=surface_impl(iface);
     struct fixture_context *c=&s->device->immediate;
     IDXGISurface_AddRef(iface);
-    HRESULT hr=ensure_composition_pixels(s);
+    /* BGRA surfaces render directly on the GPU and still need the callback. */
+    HRESULT hr=s->desc.Format==DXGI_FORMAT_R8G8B8A8_UNORM ? ensure_composition_pixels(s) : S_OK;
     if (FAILED(hr)) { IDXGISurface_Release(iface); return hr; }
     struct browser_surface *previous=c->compositor_target;
     RECT previous_clip=c->compositor_clip;
@@ -665,7 +666,8 @@ HRESULT WINAPI ExecuteDxgiComposite(IDXGISurface *iface,struct compositor_render
     }
     c->compositor_target=s;
     hr=renderer->lpVtbl->render(renderer);
-    if (SUCCEEDED(hr) && s->scratch && !s->atlas) s->uploaded=TRUE;
+    if (SUCCEEDED(hr) && s->scratch && !s->atlas && s->desc.Format==DXGI_FORMAT_R8G8B8A8_UNORM)
+        s->uploaded=TRUE;
     c->compositor_target=previous;
     c->compositor_clip=previous_clip;
     IDXGISurface_Release(iface);
