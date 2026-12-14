@@ -239,3 +239,6 @@ RTL_GATE_RETURN(uint32_t, RtlQueryInformationAcl, (uintptr_t, uintptr_t, uint32_
 RTL_GATE_RETURN(uint32_t, RtlAddAccessDeniedAceEx, (uintptr_t, uint32_t, uint32_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40)))
 RTL_GATE_RETURN(uint32_t, RtlAddAuditAccessAceEx, (uintptr_t, uint32_t, uint32_t, uint32_t, uintptr_t, uint32_t, uint32_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40), stack_argument(48), stack_argument(56)))
 RTL_GATE_RETURN(uint32_t, RtlAddAce, (uintptr_t, uint32_t, uint32_t, uintptr_t, uint32_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40)))
+RTL_GATE_RETURN(uint32_t, RtlGetThreadErrorMode, (void), ())
+RTL_GATE_RETURN(uint32_t, RtlSetThreadErrorMode, (uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
+RTL_GATE_VOID(RtlAddRefActivationContext, (uintptr_t), (regs.gpr[1]))

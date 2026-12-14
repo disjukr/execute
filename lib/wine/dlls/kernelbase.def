@@ -799,3 +799,7 @@ LookupAccountNameW=execute_LookupAccountNameW @865
 GetUserNameW=execute_GetUserNameW @866
 WerRegisterRuntimeExceptionModule @867
 WerUnregisterRuntimeExceptionModule @868
+GetThreadErrorMode @869
+SetThreadErrorMode @870
+GetCurrentActCtx @871
+AddRefActCtx @872

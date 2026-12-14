@@ -677,7 +677,11 @@
     ["Beep","kernelbase.Beep"],
     ["SystemTimeToTzSpecificLocalTime","kernelbase.SystemTimeToTzSpecificLocalTime"],
     ["WerRegisterRuntimeExceptionModule","kernelbase.WerRegisterRuntimeExceptionModule"],
-    ["WerUnregisterRuntimeExceptionModule","kernelbase.WerUnregisterRuntimeExceptionModule"]
+    ["WerUnregisterRuntimeExceptionModule","kernelbase.WerUnregisterRuntimeExceptionModule"],
+    ["GetThreadErrorMode","kernelbase.GetThreadErrorMode"],
+    ["SetThreadErrorMode","kernelbase.SetThreadErrorMode"],
+    ["GetCurrentActCtx","kernelbase.GetCurrentActCtx"],
+    ["AddRefActCtx","kernelbase.AddRefActCtx"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -1191,7 +1195,10 @@
     ["RtlQueryInformationAcl","code"],
     ["RtlAddAccessDeniedAceEx","code"],
     ["RtlAddAuditAccessAceEx","code"],
-    ["RtlAddAce","code"]
+    ["RtlAddAce","code"],
+    ["RtlGetThreadErrorMode","code"],
+    ["RtlSetThreadErrorMode","code"],
+    ["RtlAddRefActivationContext","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

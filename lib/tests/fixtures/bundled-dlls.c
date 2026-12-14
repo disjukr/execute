@@ -926,6 +926,25 @@ static void check_ole_context_exports(HMODULE kernel)
     uninit();
 }
 
+static void check_thread_mode(HMODULE kernel)
+{
+    DWORD (WINAPI *get)(void)=(void *)required(kernel,"GetThreadErrorMode");
+    BOOL (WINAPI *set)(DWORD,DWORD *)=(void *)required(kernel,"SetThreadErrorMode");
+    BOOL (WINAPI *current)(HANDLE *)=(void *)required(kernel,"GetCurrentActCtx");
+    void (WINAPI *add)(HANDLE)=(void *)required(kernel,"AddRefActCtx");
+    void (WINAPI *release)(HANDLE)=(void *)required(kernel,"ReleaseActCtx");
+    DWORD old, original=get();
+    HANDLE context=NULL;
+    if (!set(SEM_NOOPENFILEERRORBOX,&old) || old!=original || get()!=SEM_NOOPENFILEERRORBOX ||
+        set(0x80000000,NULL) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        !set(original,&old) || old!=SEM_NOOPENFILEERRORBOX || !current(&context)) ExitProcess(2217);
+    if (context) {
+        add(context);
+        release(context);
+        release(context);
+    }
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -951,6 +970,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_thread_mode(kernel32);
     check_ole_context_exports(kernel32);
     check_session_processes(kernel32);
     check_accounts(kernel32);
