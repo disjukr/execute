@@ -659,7 +659,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
                             runtime_name_is(classid,L"Windows.Foundation.Diagnostics.LoggingChannelOptions"))) {
         resolved=L"C:\\Windows\\System32\\WinRtTracing.dll";
     } else if (runtime_name_is(classid,compositor_name) || runtime_name_is(classid,caps_name) ||
-               runtime_name_is(classid,ui_context_name) || runtime_name_is(classid,source_parameter_name) ||
+               runtime_name_is(classid,ui_context_name) || runtime_name_is(classid,composition_path_name) ||
+               runtime_name_is(classid,source_parameter_name) ||
                (snapshot && runtime_namespace_is(classid,L"Windows.UI.Composition."))) {
         resolved=L"dcomp.dll";
     } else if (snapshot && (runtime_name_is(classid,L"Windows.UI.Core.ComponentDisplayInformation") ||
@@ -724,6 +725,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     PFNGETACTIVATIONFACTORY get=module ?
         (PFNGETACTIVATIONFACTORY)GetProcAddress(module,"DllGetActivationFactory") : NULL;
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+    if (!get && runtime_name_is(classid,composition_path_name))
+        return composition_factory_for(composition_path_name,&path_factory_id,path_factory_methods,iid,out);
     if (!get && runtime_name_is(classid,source_parameter_name))
         return composition_factory_for(source_parameter_name,&source_factory_id,parameter_factory_methods,iid,out);
     if (!get && runtime_name_is(classid,ui_context_name))

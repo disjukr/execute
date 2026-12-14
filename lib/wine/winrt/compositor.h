@@ -157,6 +157,8 @@ static HRESULT WINAPI new_sprite(IInspectable *iface,IInspectable **out)
 #include "composition-surface-brush.h"
 #include "composition-effects.h"
 #include "composition-animation.h"
+#include "composition-vector.h"
+#include "composition-shape.h"
 
 #define COMPOSITOR_BASE {compositor_query,compositor_addref,compositor_release,compositor_iids,compositor_class,compositor_trust}
 static const struct compositor_close_table compositor_close_vtbl={COMPOSITOR_BASE,compositor_close};

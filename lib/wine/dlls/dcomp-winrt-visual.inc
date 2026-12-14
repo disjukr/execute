@@ -7,7 +7,8 @@ struct visual_matrix4 { float m[16]; };
 struct projected_visual {
     visual_private main,observer,object,metadata;
     visual_private container,sprite,collection,iterable;
-    IUnknown *brush;
+    visual_private shape;
+    IUnknown *shapes,*brush;
     void *comment;
     IUnknown *implicit;
     IUnknown *properties;
@@ -35,6 +36,7 @@ static HRESULT copy_visual_comment(void *comment,void **out)
 }
 static void projection_visual_dispose(struct projected_visual *p)
 {
+    if (p->shapes) IUnknown_Release(p->shapes);
     if (p->brush) IUnknown_Release(p->brush);
     free_visual_comment(p->comment);
     if (p->implicit) IUnknown_Release(p->implicit);
@@ -282,6 +284,31 @@ static const void *const projected_visual_methods[]={
 static const void *const projected_observer_methods[]={
     private_query,private_addref,private_release,projected_observe
 };
+static HRESULT WINAPI projected_shapes(visual_private *self,IUnknown **out)
+{
+    static const IID compositor5={0x48ea31ad,0x7fcd,0x4076,{0xa7,0x9c,0x90,0xcc,0x4b,0x85,0x2c,0x9b}};
+    if (!out) return E_POINTER;
+    *out=NULL;
+    struct projected_visual *p=self->owner->projection;
+    if (!p->shapes) {
+        IUnknown *factory,*container;
+        HRESULT hr=device_query(&self->owner->dev->v1,&compositor5,(void **)&factory);
+        if (FAILED(hr)) return hr;
+        typedef HRESULT (WINAPI *get_fn)(IUnknown *,IUnknown **);
+        hr=((get_fn)((const void *const *)factory->lpVtbl)[13])(factory,&container);
+        IUnknown_Release(factory);
+        if (FAILED(hr)) return hr;
+        hr=((get_fn)((const void *const *)container->lpVtbl)[6])(container,&p->shapes);
+        IUnknown_Release(container);
+        if (FAILED(hr)) return hr;
+    }
+    IUnknown_AddRef(p->shapes);
+    *out=p->shapes;
+    return S_OK;
+}
+static const void *const projected_shape_methods[]={
+    private_query,private_addref,private_release,[3 ... 5]=not_implemented,projected_shapes,not_implemented,not_implemented
+};
 #include "dcomp-visual-collection.inc"
 static HRESULT projection_visual_query(visual *v,REFIID iid,void **out)
 {
@@ -290,13 +317,16 @@ static HRESULT projection_visual_query(visual *v,REFIID iid,void **out)
     static const IID observer_id={0xfa92376b,0x164b,0x432a,{0xbf,0x53,0xc7,0xfe,0x2d,0x51,0xca,0xbc}};
     static const IID object_id={0xbcb4ad45,0x7609,0x4550,{0x93,0x4f,0x16,0,0x2a,0x68,0xfd,0xed}};
     static const IID metadata_id={0xef874ea1,0x5cff,0x4b68,{0x9e,0x30,0xa1,0x51,0x9d,8,0xba,3}};
+    static const IID shape_id={0xf2bd13c3,0xba7e,0x4b0f,{0x91,0x26,0xff,0xb7,0x53,0x6b,0x81,0x76}};
+    BOOL shape=same_iid(iid,&shape_id);
     BOOL container=same_iid(iid,&container_visual_id),sprite=same_iid(iid,&sprite_visual_id);
     BOOL metadata=same_iid(iid,&metadata_id);
     BOOL observer=same_iid(iid,&observer_id),object=same_iid(iid,&object_id);
-    if (!container && !sprite && !metadata && !observer && !object && !same_iid(iid,&main_id) && !same_iid(iid,&inspectable_id)) return E_NOINTERFACE;
+    if (!shape && !container && !sprite && !metadata && !observer && !object && !same_iid(iid,&main_id) && !same_iid(iid,&inspectable_id)) return E_NOINTERFACE;
     if (!v->projection) {
         struct projected_visual *p=allocate(sizeof(*p));
         if (!p) return E_OUTOFMEMORY;
+        p->shape=(visual_private){projected_shape_methods,v};
         p->container=(visual_private){projected_container_methods,v};
         p->sprite=(visual_private){projected_sprite_methods,v};
         p->collection=(visual_private){projected_collection_methods,v};
@@ -311,7 +341,7 @@ static HRESULT projection_visual_query(visual *v,REFIID iid,void **out)
         p->matrix.m[0]=p->matrix.m[5]=p->matrix.m[10]=p->matrix.m[15]=1;
         v->projection=p;
     }
-    *out=container ? &v->projection->container : sprite ? &v->projection->sprite :
+    *out=shape ? &v->projection->shape : container ? &v->projection->container : sprite ? &v->projection->sprite :
         metadata ? &v->projection->metadata : observer ? &v->projection->observer : object ? &v->projection->object : &v->projection->main;
     visual_addref(v);
     return S_OK;

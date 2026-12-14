@@ -197,6 +197,22 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
     IUnknown_Release(actual);
     if (FAILED(COMP_METHOD(children,11,child_fn)(children,winrt)) ||
         FAILED(COMP_METHOD(winrt,26,get_fn)(winrt,&actual)) || actual) ExitProcess(246);
+    static const IID compositor5={0x48ea31ad,0x7fcd,0x4076,{0xa7,0x9c,0x90,0xcc,0x4b,0x85,0x2c,0x9b}};
+    static const IID shape_type={0xb47ce2f7,0x9a88,0x42c4,{0x9e,0x87,0x2e,0x50,0xc,0xa8,0x68,0x8c}};
+    IUnknown *five,*shape_visual,*shapes,*sprite,*shape;
+    if (FAILED(IUnknown_QueryInterface(projection,&compositor5,(void **)&five)) ||
+        FAILED(COMP_METHOD(five,21,get_fn)(five,&shape_visual)) ||
+        FAILED(COMP_METHOD(shape_visual,6,get_fn)(shape_visual,&shapes)) ||
+        FAILED(COMP_METHOD(five,22,get_fn)(five,&sprite)) ||
+        FAILED(IUnknown_QueryInterface(sprite,&shape_type,(void **)&shape)) ||
+        FAILED(COMP_METHOD(shapes,13,child_fn)(shapes,shape)) ||
+        FAILED(COMP_METHOD(shapes,7,read_color_fn)(shapes,&child_count)) || child_count!=1 ||
+        FAILED(COMP_METHOD(shapes,15,commit_fn)(shapes))) ExitProcess(248);
+    IUnknown_Release(shape);
+    IUnknown_Release(sprite);
+    IUnknown_Release(shapes);
+    IUnknown_Release(shape_visual);
+    IUnknown_Release(five);
     IUnknown_Release(children);
     IUnknown_Release(parent);
     static const IID clip_id={0x1ccd2a52,0xcfc7,0x4ace,{0x99,0x83,0x14,0x6b,0xb8,0xeb,0x6a,0x3c}};
