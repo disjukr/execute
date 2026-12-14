@@ -815,3 +815,5 @@ K32EnumProcessModulesEx @881
 K32EnumProcessModules @882
 K32GetModuleBaseNameW @883
 K32GetModuleBaseNameA @884
+WerSetFlags @885
+WerGetFlags @886

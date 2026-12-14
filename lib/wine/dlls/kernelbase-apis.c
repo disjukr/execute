@@ -90,6 +90,26 @@ static INT guest_wide_length(const WCHAR *text)
 
 /* The guest tracks out-of-process exception handler registrations locally.
  * No handler is loaded into the app or forwarded to a host crash collector. */
+static DWORD wer_flags;
+
+HRESULT WINAPI WerSetFlags(DWORD flags)
+{
+    __atomic_store_n(&wer_flags,flags,__ATOMIC_RELEASE);
+    return S_OK;
+}
+
+HRESULT WINAPI WerGetFlags(HANDLE process,DWORD *flags)
+{
+    if (!flags) return E_INVALIDARG;
+    if (process!=GetCurrentProcess()) {
+        DWORD id=GetProcessId(process);
+        if (!id) return HRESULT_FROM_WIN32(GetLastError());
+        if (id!=GetCurrentProcessId()) return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+    }
+    *flags=__atomic_load_n(&wer_flags,__ATOMIC_ACQUIRE);
+    return S_OK;
+}
+
 static RTL_SRWLOCK wer_lock;
 static struct {
     WCHAR *path;

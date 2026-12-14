@@ -1022,6 +1022,12 @@ static void check_wine_imports(void)
         QueryDepthSList(&list)!=2 || InterlockedPopEntrySList(&list)!=&second ||
         InterlockedPopEntrySList(&list)!=&first || QueryDepthSList(&list)) ExitProcess(69);
     HMODULE base=GetModuleHandleW(L"kernelbase.dll"), kernel32=GetModuleHandleW(L"kernel32.dll");
+    HRESULT (WINAPI *set_flags)(DWORD)=(void *)required(kernel32,"WerSetFlags");
+    HRESULT (WINAPI *get_flags)(HANDLE,DWORD *)=(void *)required(kernel32,"WerGetFlags");
+    DWORD old_flags,flags;
+    if (get_flags(GetCurrentProcess(),&old_flags) || set_flags(3) ||
+        get_flags(GetCurrentProcess(),&flags) || flags!=3 ||
+        get_flags(GetCurrentProcess(),NULL)!=E_INVALIDARG || set_flags(old_flags)) ExitProcess(2224);
     HRESULT (WINAPI *register_module)(LPCWSTR,void *)=(void *)required(kernel32,"WerRegisterRuntimeExceptionModule");
     HRESULT (WINAPI *unregister_module)(LPCWSTR,void *)=(void *)required(kernel32,"WerUnregisterRuntimeExceptionModule");
     if (register_module(NULL,NULL)!=E_INVALIDARG || register_module(L"fixture.dll",base)!=S_OK ||

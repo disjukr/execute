@@ -690,7 +690,9 @@
     ["K32EnumProcessModulesEx","kernelbase.K32EnumProcessModulesEx"],
     ["K32EnumProcessModules","kernelbase.K32EnumProcessModules"],
     ["K32GetModuleBaseNameW","kernelbase.K32GetModuleBaseNameW"],
-    ["K32GetModuleBaseNameA","kernelbase.K32GetModuleBaseNameA"]
+    ["K32GetModuleBaseNameA","kernelbase.K32GetModuleBaseNameA"],
+    ["WerSetFlags","kernelbase.WerSetFlags"],
+    ["WerGetFlags","kernelbase.WerGetFlags"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
