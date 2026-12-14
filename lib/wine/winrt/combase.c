@@ -16,15 +16,29 @@
 #include <limits.h>
 #include <stddef.h>
 
+#ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
+#include "../../process/bulk.h"
+#endif
+
 static void *string_alloc(SIZE_T len) { return HeapAlloc(GetProcessHeap(),0,len); }
 static void string_free(void *p) { HeapFree(GetProcessHeap(),0,p); }
 static void *string_copy(void *dst,const void *src,SIZE_T bytes)
 {
+#ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+    if (bytes>=256 && bulk_memory(BULK_MOVE,dst,(uintptr_t)src,bytes)) return dst;
+#endif
     for (SIZE_T i=0;i<bytes;++i) ((BYTE *)dst)[i]=((const BYTE *)src)[i];
     return dst;
 }
 static const WCHAR *string_find_unit(const WCHAR *text,WCHAR ch,SIZE_T count)
 {
+#ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+    if (count>=128) {
+        unsigned r=bulk_memory(BULK_FIND_WORD,text,ch,count);
+        if (r) return r>count ? NULL : text+(r-1);
+    }
+#endif
     for (SIZE_T i=0;i<count;++i) if (text[i]==ch) return text+i;
     return NULL;
 }

@@ -12,6 +12,8 @@
 #include <limits.h>
 #include <stdarg.h>
 #include "../../process/layout.h"
+unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
+#include "../../process/bulk.h"
 
 #define TRACE(...) ((void)0)
 #define FIXME(...) ((void)0)
@@ -35,6 +37,7 @@ static const NLS_LOCALE_DATA *const user_locale = (const void *)(execute_locale_
 
 static void locale_copy(void *destination,const void *source,SIZE_T count)
 {
+    if (count>=256 && bulk_memory(BULK_MOVE,destination,(uintptr_t)source,count)) return;
     BYTE *out=destination;
     const BYTE *in=source;
     while (count--) *out++=*in++;
@@ -42,6 +45,7 @@ static void locale_copy(void *destination,const void *source,SIZE_T count)
 
 static void locale_move(void *destination,const void *source,SIZE_T count)
 {
+    if (count>=256 && bulk_memory(BULK_MOVE,destination,(uintptr_t)source,count)) return;
     BYTE *out=destination;
     const BYTE *in=source;
     if ((ULONG_PTR)out<=(ULONG_PTR)in) locale_copy(out,in,count);
@@ -58,6 +62,7 @@ static int locale_mem_compare(const void *first,const void *second,SIZE_T count)
 static void locale_clear(void *destination,int value,SIZE_T count)
 {
     BYTE *out=destination;
+    if (count>=512 && bulk_memory(BULK_SET,destination,(BYTE)value,count)) return;
     while (count--) *out++=(BYTE)value;
 }
 

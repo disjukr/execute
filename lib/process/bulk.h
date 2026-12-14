@@ -2,7 +2,7 @@
 #ifndef EXECUTE_BULK_H
 #define EXECUTE_BULK_H
 #define EXECUTE_BULK_REQUEST 0xffff0103u
-enum { BULK_MOVE=1, BULK_SET, BULK_COMPARE };
+enum { BULK_MOVE=1, BULK_SET, BULK_COMPARE, BULK_FIND_BYTE, BULK_FIND_WORD };
 struct bulk_request { uintptr_t first,second; size_t count; };
 
 #ifdef __wasm__
@@ -14,6 +14,21 @@ static unsigned bulk_memory(unsigned kind,uintptr_t address)
     if (!guest_can_access(address,sizeof(q),READ)) return 0;
     guest_read(&q,address,sizeof(q));
     if (!q.count || q.count>16*1024*1024) return 0;
+    // Return index+1, including count+1 for a miss. Zero requests Wine
+    // fallback for fragmented ranges and searches ending before a guard.
+    if (kind==BULK_FIND_BYTE || kind==BULK_FIND_WORD) {
+        if (kind==BULK_FIND_WORD) {
+            if (q.first&1) return 0;
+            const uint16_t *p=guest_linear(q.first,2*q.count,READ);
+            if (!p) return 0;
+            for (unsigned i=0;i<q.count;i++) if (p[i]==(uint16_t)q.second) return i+1;
+        } else {
+            const unsigned char *p=guest_linear(q.first,q.count,READ);
+            if (!p) return 0;
+            for (unsigned i=0;i<q.count;i++) if (p[i]==(unsigned char)q.second) return i+1;
+        }
+        return q.count+1;
+    }
     unsigned char *a=guest_linear(q.first,q.count,kind==BULK_COMPARE?READ:WRITE);
     if (!a) return 0;
     if (kind==BULK_SET) {

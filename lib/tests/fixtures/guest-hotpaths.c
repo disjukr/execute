@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include <windows.h>
 #include <string.h>
+#include <wchar.h>
 
 static const WCHAR *const words[]={
     L"",L"A",L"a",L"Ab",L"AB",L"Ab!",L"a-b",L"Abc",L"a b",L"a2",L"a10",
@@ -27,5 +28,11 @@ void start(void)
     if (memset(p+1,0x180,4094)!=p+1 || p[0] || p[4095]!=expected[4095]) ExitProcess(5);
     for (unsigned i=1;i<4095;i++) if (p[i]!=128) ExitProcess(6);
     if (memcmp(p,expected,4096)<=0 || memcmp(expected,p,4096)>=0) ExitProcess(7);
+    if (memchr(p+1,0x180,4094)!=p+1 || memchr(p+1,1,4094)) ExitProcess(8);
+    p[4000]=0;
+    if (strnlen((char *)p+1,4094)!=3999 || strnlen((char *)p+1,300)!=300) ExitProcess(9);
+    static WCHAR wide[4096];
+    for (unsigned i=0;i<3901;i++) wide[i]=0xd55c;
+    if (wcsnlen(wide,4096)!=3901 || wcsnlen(wide,256)!=256) ExitProcess(10);
     ExitProcess(42);
 }
