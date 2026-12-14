@@ -59,7 +59,8 @@ void start(void)
     CHECK(GetSystemMetricsForDpi(SM_CXEDGE,96)==2 && GetSystemMetricsForDpi(SM_CYEDGE,96)==2,40);
     CHECK(GetSystemMetricsForDpi(SM_CXEDGE,192)==2 && GetSystemMetricsForDpi(SM_CYEDGE,192)==2,41);
     SetLastError(ERROR_SUCCESS);
-    CHECK(!GetSystemMetrics(SM_CXPADDEDBORDER) && !GetSystemMetricsForDpi(SM_CXPADDEDBORDER,192) &&
+    CHECK(GetSystemMetrics(SM_CXPADDEDBORDER)==4 && GetSystemMetricsForDpi(SM_CXPADDEDBORDER,192)==8 &&
+          GetSystemMetrics(SM_CYCAPTION)==23 && GetSystemMetricsForDpi(SM_CYCAPTION,192)==46 &&
           GetLastError()==ERROR_SUCCESS,43);
     desktop=GetThreadDesktop(GetCurrentThreadId());
     HWND desktop_window=GetDesktopWindow();

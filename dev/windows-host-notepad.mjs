@@ -262,13 +262,18 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
   } finally {
     if (waiting) await save("client", waiting);
   }
-  assert.ok(await evaluate(`(() => {
+  const checkChrome = async () => assert.ok(await evaluate(`(() => {
     const client = window.notepadEditor;
     const box = client.getBoundingClientRect();
     const frame = client.closest(".execute-window");
     const icon = frame.querySelector(".execute-app-icon").getBoundingClientRect();
     const controls = [...frame.querySelectorAll(".execute-caption [data-control]:not([hidden])")];
-    return Math.abs(box.top-frame.getBoundingClientRect().top)<=1 &&
+    const islands = [...frame.querySelectorAll(".execute-child canvas")].filter(c=>c.checkVisibility())
+      .map(c=>c.getBoundingClientRect());
+    const strip = islands.find(r=>r.left>box.left && r.top<box.top+16 && r.width>=200);
+    const toolbar = islands.find(r=>r.width===box.width && r.top>box.top && r.top<box.top+60);
+    return strip && toolbar && strip.height===32 && strip.top>=box.top+8 &&
+      strip.bottom===toolbar.top && Math.abs(box.top-frame.getBoundingClientRect().top)<=1 &&
       icon.width>0 && icon.top>=box.top && icon.bottom<=box.top+40 &&
       controls.length===3 && controls.every(button=>{
         const r=button.getBoundingClientRect();
@@ -276,6 +281,7 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
           button.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
       });
   })()`), "WinUI caption controls must share the tab row and be clickable");
+  await checkChrome();
   assert.ok(await evaluate(`window.notepadEditor.parentElement.contains(
     document.elementFromPoint(${point.x}, ${point.y}))`), "Packaged editor client is occluded");
   for (const type of ["mousePressed", "mouseReleased"])
@@ -369,5 +375,44 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
     return delta.tab<30 && delta.footer<20 && delta;
   });
   if (artifacts) await save("restored", await call("Page.captureScreenshot", {format:"png"}));
+  // Exercise the actual resize grip and compare the restored layout with
+  // the 690 x 557 desktop reference at 96 DPI.
+  const rightTools = async () => {
+    const x=await evaluate("Math.floor(window.notepadEditor.getBoundingClientRect().right)-34");
+    return snapshot(false,{...clip,x,y:rect.y+47,width:28,height:21});
+  };
+  const settings = await rightTools();
+  assert.ok(hasPackagedContent(settings.pixels,28),"Settings icon missing before resize");
+  const grip = await evaluate(`(() => {
+    const c=window.notepadEditor, frame=c.closest(".execute-window");
+    const r=frame.querySelector("[data-resize-edge=se]").getBoundingClientRect();
+    return {x:r.left+r.width/2,y:r.top+r.height/2,dx:690-frame.offsetWidth,dy:557-frame.offsetHeight};
+  })()`);
+  for (const type of ["mousePressed","mouseMoved","mouseReleased"]) {
+    const move=type!=="mousePressed";
+    await call("Input.dispatchMouseEvent",{type,x:grip.x+(move?grip.dx:0),y:grip.y+(move?grip.dy:0),
+      buttons:type==="mouseReleased"?0:1,button:"left",clickCount:1});
+  }
+  await poll("resized packaged editor and status bar", async () => {
+    await reportExit();
+    const ready = await evaluate(`(() => {
+      const c=window.notepadEditor, box=c.getBoundingClientRect();
+      return box.width===688 && box.height===555 &&
+        [...c.parentElement.querySelectorAll(".execute-child canvas")].some(el=>{
+          const r=el.getBoundingClientRect();
+          return r.width===box.width && r.bottom===box.bottom && r.height===32;
+        });
+    })()`);
+    if (!ready) return false;
+    const bar=await snapshot(false,{...footer,y:rect.y+555-25});
+    // HWNDs can already have their final size while the compositor is
+    // presenting the previous, clipped toolbar and status surface.
+    if (!hasPackagedContent(bar.pixels,footer.width)) return false;
+    const tools=await rightTools();
+    return difference(settings,tools).count<25 && hasPackagedContent(tools.pixels,28);
+  });
+  await checkChrome();
+  if (artifacts) await save("resized", await call("Page.captureScreenshot", {format:"png",
+    clip:{x:rect.x-1,y:rect.y-1,width:690,height:557,scale:1}}));
   console.log("Packaged Notepad editor accepted and deleted input", {path, text, after, changed, restored, reset});
 }

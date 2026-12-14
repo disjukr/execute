@@ -1794,6 +1794,8 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
             +(arg && (style&WS_CAPTION) ? GUEST_FRAME_MENU : 0);
         w->window_rect.right=w->window_rect.left+w->client_rect.right+w->frame_left+w->frame_right;
         w->window_rect.bottom=w->window_rect.top+w->client_rect.bottom+w->frame_top+w->frame_bottom;
+        if (!w->frame_recorded && !(style&(WS_VISIBLE|WS_CHILD)) && (style&WS_CAPTION)==WS_CAPTION)
+            w->initial_size_pending=true;
         w->frame_recorded=true;
         return 1;
     }
@@ -1825,6 +1827,10 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     }
     case GUI_SHOW: {
         const bool changed=!(w->shared->info.style.ws&WS_VISIBLE);
+        result[0]=changed && w->initial_size_pending;
+        result[1]=w->client_rect.right;
+        result[2]=w->client_rect.bottom;
+        w->initial_size_pending=false;
         SHARED_WRITE_BEGIN(w->shared,window_shm_t) {shared->info.style.ws |= WS_VISIBLE;} SHARED_WRITE_END;
         if (changed) {
             w->erase_background=true;

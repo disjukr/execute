@@ -666,10 +666,12 @@ int WINAPI GetSystemMetrics(int index)
         return GuiRequest(NULL,GUI_SCREEN_DIMENSION,index==SM_CYSCREEN,NULL);
     case SM_CXEDGE:
     case SM_CYEDGE: return 2;
-    case SM_CXPADDEDBORDER: return 0; /* Guest windows have no separate padded border. */
+    /* Logical non-client metrics for application layout. The desktop's
+     * own caption row also includes space for the resize/drag region. */
+    case SM_CXPADDEDBORDER: return 4;
     case SM_CXFRAME:
     case SM_CYFRAME: return GUEST_FRAME_THICKNESS;
-    case SM_CYCAPTION: return GUEST_FRAME_CAPTION;
+    case SM_CYCAPTION: return 23;
     case SM_CYMENU: return GUEST_FRAME_MENU;
     default: return 0;
     }
@@ -687,8 +689,8 @@ int WINAPI GetSystemMetricsForDpi(int index,UINT dpi)
     case SM_CYSCREEN:
     case SM_CXEDGE:
     case SM_CYEDGE:
-    case SM_CXPADDEDBORDER:
         return GetSystemMetrics(index);
+    case SM_CXPADDEDBORDER:
     case SM_CXFRAME:
     case SM_CYFRAME:
     case SM_CYCAPTION:
@@ -1431,7 +1433,15 @@ BOOL WINAPI ShowWindow(HWND hwnd,INT command)
     }
     if (show!=visible) {
         proc(hwnd,WM_SHOWWINDOW,show,0);
-        if (!IsWindow(hwnd) || !GuiRequest(hwnd,show ? GUI_SHOW : GUI_HIDE,0,NULL)) return visible;
+        unsigned layout[4]={0};
+        if (!IsWindow(hwnd) || !GuiRequest(hwnd,show ? GUI_SHOW : GUI_HIDE,0,show ? layout : NULL)) return visible;
+        /* Deliver the first client size after WM_SHOWWINDOW. Captioned
+         * windows can finish constructing their child islands during show. */
+        if (show && layout[0]) {
+            proc=window_procedure(hwnd);
+            if (proc) proc(hwnd,WM_SIZE,SIZE_RESTORED,MAKELPARAM(layout[1],layout[2]));
+            if (!IsWindow(hwnd)) return visible;
+        }
         if (!show && (GetActiveWindow()==hwnd || GetFocus()==hwnd))
             GuiRequest(hwnd,GUI_HOST_DEACTIVATE,0,NULL);
     }
