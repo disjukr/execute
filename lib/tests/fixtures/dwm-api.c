@@ -15,6 +15,41 @@ static HRESULT set(HWND hwnd, DWORD attribute, DWORD value)
 #ifdef DWM_BROWSER
 __declspec(dllimport) int __cdecl _cputs(const char *);
 static HWND captionless, hidden, target;
+struct attribute { DWORD id; void *data; UINT size; };
+__declspec(dllimport) BOOL WINAPI GetWindowCompositionAttribute(HWND,struct attribute *);
+__declspec(dllimport) BOOL WINAPI SetWindowCompositionAttribute(HWND,const struct attribute *);
+
+static void verify_window_info(HWND hwnd)
+{
+    WINDOWINFO info = {sizeof(info)};
+    RECT outer, client;
+    if (!GetWindowInfo(hwnd,&info) || !GetWindowRect(hwnd,&outer) || !GetClientRect(hwnd,&client) ||
+        !ClientToScreen(hwnd,(POINT *)&client) || !ClientToScreen(hwnd,(POINT *)&client.right) ||
+        info.rcWindow.left!=outer.left || info.rcWindow.top!=outer.top ||
+        info.rcWindow.right!=outer.right || info.rcWindow.bottom!=outer.bottom ||
+        info.rcClient.left!=client.left || info.rcClient.top!=client.top ||
+        info.rcClient.right!=client.right || info.rcClient.bottom!=client.bottom ||
+        info.dwStyle!=(DWORD)GetWindowLongW(hwnd,GWL_STYLE) || !info.atomWindowType ||
+        info.cxWindowBorders!=client.left-outer.left || info.cyWindowBorders!=outer.bottom-client.bottom)
+        ExitProcess(31);
+}
+
+static void verify_window_accent(HWND hwnd,HWND other)
+{
+    DWORD policy[4]={5,3,0xb0503010,9},value[4];
+    struct attribute set_policy={19,policy,sizeof(policy)},get_policy={19,value,sizeof(value)};
+    if (!GetWindowCompositionAttribute(hwnd,&get_policy) || value[0] || value[1] || value[2] || value[3] ||
+        !SetWindowCompositionAttribute(hwnd,&set_policy) || !GetWindowCompositionAttribute(hwnd,&get_policy) ||
+        value[0]!=5 || value[1]!=3 || value[2]!=0xb0503010 || value[3]!=9 ||
+        !GetWindowCompositionAttribute(other,&get_policy) || value[0] || value[1] || value[2] || value[3])
+        ExitProcess(32);
+    policy[0]=6;
+    if (SetWindowCompositionAttribute(hwnd,&set_policy) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        !GetWindowCompositionAttribute(hwnd,&get_policy) || value[0]!=5) ExitProcess(33);
+    get_policy.size=4;
+    if (GetWindowCompositionAttribute(hwnd,&get_policy) || GetLastError()!=ERROR_INVALID_PARAMETER)
+        ExitProcess(34);
+}
 static void report_words(char tag, const DWORD *values, int count);
 
 static void report_frame(HWND hwnd, char tag)
@@ -170,6 +205,12 @@ void start(void)
         set(target, DWMWA_BORDER_COLOR, RGB(49, 66, 83)) != S_OK ||
         set(target, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND) != S_OK ||
         extend(target, 20, 6, 34, 12) != S_OK) ExitProcess(12);
+    verify_window_accent(hidden,target);
+    verify_window_info(hidden);
+    if (!SetWindowPos(hidden,NULL,365,302,234,172,SWP_NOACTIVATE|SWP_NOZORDER)) ExitProcess(35);
+    verify_window_info(hidden);
+    if (!SetWindowPos(hidden,NULL,480,300,240,160,SWP_NOACTIVATE|SWP_NOZORDER)) ExitProcess(36);
+    verify_window_info(hidden);
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) DispatchMessageW(&msg);
     ExitProcess(13);

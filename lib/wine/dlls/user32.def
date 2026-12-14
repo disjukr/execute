@@ -317,6 +317,8 @@ AdjustWindowRectExForDpi @301
 RegisterHotKey @302
 UnregisterHotKey @303
 EnableNonClientDpiScaling @304
+GetWindowCompositionAttribute @305
+GetWindowInfo @306
 InternalClipCursor @2534 NONAME
 SetWindowServicesDestroyCallback @2536 NONAME
 RegisterNaturalInputHandler @2518 NONAME

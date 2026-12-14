@@ -378,6 +378,17 @@
 .execute-window > .execute-guest-scrollbar[data-scrollbar="horizontal"] {
   border-bottom-left-radius: var(--client-corner);
 }
+/* Accent policy is below guest paint. Host backdrop is only visible through
+ * translucent client pixels, leaving the window border and hit tests intact. */
+.execute-window[data-dwm-accent] {
+  background: var(--dwm-accent-tint, transparent);
+}
+.execute-window:is([data-dwm-accent="3"], [data-dwm-accent="4"], [data-dwm-accent="5"]) {
+  backdrop-filter: blur(16px);
+}
+.execute-window[data-dwm-accent="4"] {
+  backdrop-filter: blur(24px) saturate(150%);
+}
 /* Extended glass is a CSS backplate behind the transparent guest client
  * raster. It changes neither pixel coordinates nor opaque guest paint. */
 .execute-window[data-dwm-extension] > canvas {

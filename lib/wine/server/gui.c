@@ -1174,6 +1174,26 @@ EXPORT("caret") unsigned guest_caret(unsigned tid,unsigned hwnd,unsigned action,
 
 /* The browser already delivers keyboard input to Wine's queue_keyboard_message.
  * Share its hotkey list and conflict rules across all guest processes. */
+/* The accent policy is an atomic four-DWORD window attribute. */
+EXPORT("windowAccent") unsigned window_accent(unsigned tid,user_handle_t hwnd,unsigned set,
+                                               unsigned state,unsigned flags,unsigned color,unsigned animation)
+{
+    current=get_ptid_entry(tid);
+    if (!current) return ERROR_INVALID_PARAMETER;
+    struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (!w || !w->thread || w->in_destroy || w->desktop!=display_desktop) return ERROR_INVALID_WINDOW_HANDLE;
+    if (set) {
+        if (w->thread->process!=current->process) return ERROR_ACCESS_DENIED;
+        if (state>5) return ERROR_INVALID_PARAMETER;
+        w->dwm_accent[0]=state;
+        w->dwm_accent[1]=flags;
+        w->dwm_accent[2]=color;
+        w->dwm_accent[3]=animation;
+    }
+    memcpy(result,w->dwm_accent,sizeof(w->dwm_accent));
+    return ERROR_SUCCESS;
+}
+
 EXPORT("hotKey") unsigned guest_hot_key(unsigned tid,user_handle_t hwnd,int id,unsigned flags,unsigned key,int add)
 {
     current=get_ptid_entry(tid);
@@ -1712,6 +1732,9 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
             (w->shared->info.style.ws & WS_CHILD)) return 0;
         if (arg==GUI_DWM_DARK_MODE) result[0]=w->dwm_dark;
         else if (arg==GUI_DWM_DISABLE_TRANSITIONS) result[0]=w->dwm_no_transitions;
+        else if (arg==GUI_DWM_NONCLIENT_RTL) result[0]=w->dwm_rtl;
+        else if (arg==GUI_DWM_DISALLOW_PEEK) result[0]=w->dwm_disallow_peek;
+        else if (arg==GUI_DWM_EXCLUDED_FROM_PEEK) result[0]=w->dwm_no_preview;
         else if (arg==GUI_DWM_CORNER_PREFERENCE) result[0]=w->dwm_corner;
         else return 0;
         return 1;
@@ -1725,6 +1748,9 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
             w->desktop!=display_desktop || (w->shared->info.style.ws & WS_CHILD)) return 0;
         if (op==GUI_DWM_DARK_MODE) w->dwm_dark=arg!=0;
         if (op==GUI_DWM_DISABLE_TRANSITIONS) w->dwm_no_transitions=arg!=0;
+        if (op==GUI_DWM_NONCLIENT_RTL) w->dwm_rtl=arg!=0;
+        if (op==GUI_DWM_DISALLOW_PEEK) w->dwm_disallow_peek=arg!=0;
+        if (op==GUI_DWM_EXCLUDED_FROM_PEEK) w->dwm_no_preview=arg!=0;
         if (op==GUI_DWM_CORNER_PREFERENCE) w->dwm_corner=arg;
         return 1;
     }

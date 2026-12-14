@@ -94,9 +94,53 @@ BOOL WINAPI ExecuteIsShellManagedWindow(HWND hwnd)
 
 struct window_composition_attribute_data {
     DWORD attribute;
-    const void *data;
+    void *data;
     UINT size;
 };
+
+static unsigned window_attribute_setting(DWORD attribute)
+{
+    switch (attribute) {
+    case 3: return GUI_DWM_DISABLE_TRANSITIONS; /* WCA_TRANSITIONS_FORCEDISABLED */
+    case 6: return GUI_DWM_NONCLIENT_RTL;       /* WCA_NONCLIENT_RTL_LAYOUT */
+    case 13: return GUI_DWM_EXCLUDED_FROM_PEEK; /* WCA_EXCLUDED_FROM_LIVEPREVIEW */
+    case 16: return GUI_DWM_DISALLOW_PEEK;      /* WCA_DISALLOW_PEEK */
+    case 17: return GUI_DWM_CLOAK;             /* WCA_CLOAK */
+    case 26: return GUI_DWM_DARK_MODE;         /* WCA_USEDARKMODECOLORS */
+    default: return 0;
+    }
+}
+
+BOOL WINAPI GetWindowCompositionAttribute(HWND hwnd,struct window_composition_attribute_data *attribute)
+{
+    if (!attribute || !attribute->data) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!IsWindow(hwnd)) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    unsigned setting=window_attribute_setting(attribute->attribute);
+    unsigned value[4]={0},size=sizeof(BOOL);
+    if (attribute->attribute==18) setting=GUI_DWM_CLOAK; /* WCA_CLOAKED */
+    if (attribute->attribute==8 || attribute->attribute==19) size=sizeof(value);
+    if (attribute->size!=size) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (attribute->attribute==8) {
+        if (!GuiRequest(hwnd,GUI_DWM_FRAME_BOUNDS,0,value)) goto unsupported;
+    } else if (attribute->attribute==19) {
+        DWORD error=GuiRequest(hwnd,GUI_DWM_ACCENT,0,value);
+        if (error) { SetLastError(error); return FALSE; }
+    } else if (!setting || !GuiRequest(hwnd,GUI_DWM_GET_SETTING,setting,value)) goto unsupported;
+    for (UINT i=0;i<size/sizeof(DWORD);i++) ((DWORD *)attribute->data)[i]=value[i];
+    return TRUE;
+unsupported:
+    SetLastError(ERROR_NOT_SUPPORTED);
+    return FALSE;
+}
 
 BOOL WINAPI SetWindowCompositionAttribute(HWND hwnd,const struct window_composition_attribute_data *attribute)
 {
@@ -108,17 +152,14 @@ BOOL WINAPI SetWindowCompositionAttribute(HWND hwnd,const struct window_composit
         SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
-    unsigned operation;
-    switch (attribute->attribute) {
-    case 3: operation=GUI_DWM_DISABLE_TRANSITIONS; break; /* WCA_TRANSITIONS_FORCEDISABLED */
-    case 6: operation=GUI_DWM_NONCLIENT_RTL; break;       /* WCA_NONCLIENT_RTL_LAYOUT */
-    case 13: operation=GUI_DWM_EXCLUDED_FROM_PEEK; break; /* WCA_EXCLUDED_FROM_LIVEPREVIEW */
-    case 16: operation=GUI_DWM_DISALLOW_PEEK; break;      /* WCA_DISALLOW_PEEK */
-    case 17: operation=GUI_DWM_CLOAK; break;             /* WCA_CLOAK */
-    case 26: operation=GUI_DWM_DARK_MODE; break;         /* WCA_USEDARKMODECOLORS */
-    default:
-        /* ACCENT_ENABLE_HOSTBACKDROP requires a composition brush capable
-         * of sampling the desktop behind the guest HWND. */
+    if (attribute->attribute==19) { /* WCA_ACCENT_POLICY */
+        DWORD error=attribute->size==4*sizeof(DWORD) ? GuiRequest(hwnd,GUI_DWM_ACCENT,1,attribute->data) :
+                                                     ERROR_INVALID_PARAMETER;
+        if (error) SetLastError(error);
+        return !error;
+    }
+    unsigned operation=window_attribute_setting(attribute->attribute);
+    if (!operation) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
     }
