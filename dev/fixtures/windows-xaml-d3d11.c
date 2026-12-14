@@ -209,6 +209,23 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
         IUnknown_Release(alias);
         IUnknown_Release(view);
     }
+    /* Private surfaces must not consume the 128 shared atlas slots. */
+    {
+        IUnknown *tiles[129];
+        RECT full={0,0,1,1};
+        for (UINT i=0;i<ARRAYSIZE(tiles);i++) {
+            ID2D1RenderTarget *rt;
+            POINT origin;
+            UINT gutters;
+            if (FAILED(COMP_METHOD(extended,7,surface_fn)(extended,1,1,DXGI_FORMAT_A8_UNORM,
+                    DXGI_ALPHA_MODE_PREMULTIPLIED,FALSE,&tiles[i])) ||
+                FAILED(COMP_METHOD(tiles[i],8,gutters_fn)(tiles[i],&full,&draw_id,&rt,&origin,&gutters)))
+                ExitProcess(193);
+            IUnknown_Release((IUnknown *)rt);
+            if (FAILED(COMP_METHOD(tiles[i],4,finish_fn)(tiles[i]))) ExitProcess(194);
+        }
+        for (UINT i=0;i<ARRAYSIZE(tiles);i++) IUnknown_Release(tiles[i]);
+    }
     static const IID private_compositor={0x509eab63,0x6a73,0x4493,{0xb7,0xfe,0x80,0,0x6d,0xf8,0x79,0xc2}};
     static const IID brush_transform={0xd27174d5,0x64f5,0x4692,{0x9d,0xc7,0x71,0xb6,0x1d,0x7e,0x58,0x80}};
     IUnknown *priv,*wrapped,*paint,*transform,*roundtrip;

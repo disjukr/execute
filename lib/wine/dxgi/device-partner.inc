@@ -38,11 +38,12 @@ static void WINAPI reset_guard(IUnknown *iface,ID3D11Texture2D *texture)
 }
 static HRESULT WINAPI partner_unsupported(IUnknown *iface,...) {return DXGI_ERROR_UNSUPPORTED;}
 static UINT WINAPI partner_caps(IUnknown *iface) {return 0;}
-static HRESULT WINAPI create_atlas(IUnknown *iface,UINT w,UINT h,DXGI_FORMAT format,BOOL stereo,
-        UINT bind,UINT flags,REFIID iid,void **handle,void **texture)
+static HRESULT allocate_atlas(IUnknown *iface,UINT w,UINT h,DXGI_FORMAT format,BOOL stereo,
+        REFIID iid,void **handle,void **texture)
 {
-    if (!texture || !handle) return E_INVALIDARG;
-    *texture=*handle=NULL;
+    if (!texture) return E_INVALIDARG;
+    *texture=NULL;
+    if (handle) *handle=NULL;
     if (stereo || !w || !h || w>2048 || h>2048 ||
         (format!=DXGI_FORMAT_B8G8R8A8_UNORM && format!=DXGI_FORMAT_R8G8B8A8_UNORM && format!=DXGI_FORMAT_A8_UNORM))
         return DXGI_ERROR_UNSUPPORTED;
@@ -56,6 +57,7 @@ static HRESULT WINAPI create_atlas(IUnknown *iface,UINT w,UINT h,DXGI_FORMAT for
     UINT bytes=w*h*(format==DXGI_FORMAT_A8_UNORM?1:4);
     s->atlas=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,bytes);
     if (!s->atlas) hr=E_OUTOFMEMORY;
+    else if (!handle) hr=ID3D11Texture2D_QueryInterface(tex,iid,texture);
     else {
         struct gfx_request req={.command=1,.width=w,.height=h,.pitch=format,.address=(UINT_PTR)s->atlas};
         s->atlas_handle=GuiRequest(NULL,0xffff0101,5,&req);
@@ -64,6 +66,23 @@ static HRESULT WINAPI create_atlas(IUnknown *iface,UINT w,UINT h,DXGI_FORMAT for
             *handle=(void *)(UINT_PTR)s->atlas_handle;
     }
     ID3D11Texture2D_Release(tex);
+    return hr;
+}
+static HRESULT WINAPI create_atlas(IUnknown *iface,UINT w,UINT h,DXGI_FORMAT format,BOOL stereo,
+        UINT bind,UINT flags,REFIID iid,void **handle,void **texture)
+{
+    if (!handle) return E_INVALIDARG;
+    return allocate_atlas(iface,w,h,format,stereo,iid,handle,texture);
+}
+/* Private surfaces never leave the rendering device. Do not occupy a slot
+ * in the process's shared atlas table for each glyph or image. */
+HRESULT WINAPI ExecuteDxgiCreateLocalAtlas(IDXGIDevice *device,UINT w,UINT h,DXGI_FORMAT format,IDXGISurface **out)
+{
+    IUnknown *partner;
+    HRESULT hr=IDXGIDevice_QueryInterface(device,&partner_id,(void **)&partner);
+    if (FAILED(hr)) return hr;
+    hr=allocate_atlas(partner,w,h,format,FALSE,&IID_IDXGISurface,NULL,(void **)out);
+    IUnknown_Release(partner);
     return hr;
 }
 static HRESULT WINAPI present_atlases(IUnknown *iface,HANDLE token,IUnknown *const *buffers,UINT count)

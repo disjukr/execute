@@ -56,21 +56,10 @@ static HRESULT WINAPI browser_raster_query(browser_raster *s,REFIID iid,void **o
 #ifdef EXECUTE_TEST_DCOMP_D3D11_COM
 static HRESULT ensure_atlas(browser_raster *s)
 {
-    static const IID partner={0x26c5dc23,0xe49c,0x4b0a,{0x8f,0x79,0xe7,0xb1,0xac,0x80,0x4d,0x32}};
-    HRESULT hr;
-    if (!s->backing) {
-        IUnknown *owner;
-        void *handle;
-        hr=IDXGIDevice_QueryInterface(s->renderer,&partner,(void **)&owner);
-        if (FAILED(hr)) return hr;
-        vtbl methods=(vtbl)owner->lpVtbl;
-        HRESULT (WINAPI *create)(IUnknown *,UINT,UINT,DXGI_FORMAT,BOOL,UINT,UINT,REFIID,void **,void **)=(void *)methods[12];
-        hr=create(owner,s->width,s->height,s->format,FALSE,D3D11_BIND_RENDER_TARGET,0,
-                  &IID_IDXGISurface,&handle,(void **)&s->backing);
-        IUnknown_Release(owner);
-        if (FAILED(hr)) return hr;
-    }
-    return S_OK;
+    if (s->backing) return S_OK;
+    HRESULT (WINAPI *create)(IDXGIDevice *,UINT,UINT,DXGI_FORMAT,IDXGISurface **)=
+        (void *)GetProcAddress(GetModuleHandleW(L"dxgi.dll"),"ExecuteDxgiCreateLocalAtlas");
+    return create ? create(s->renderer,s->width,s->height,s->format,&s->backing) : E_NOTIMPL;
 }
 static HRESULT begin_drawing_context(browser_raster *s,const RECT *rect,void **out)
 {

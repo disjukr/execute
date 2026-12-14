@@ -278,9 +278,11 @@ static void surface_destroy(struct browser_surface *surface)
         surface->resource=0;
         IDXGISurface_Release(&surface->atlas_owner->iface);
     } else if (surface->atlas) {
-        struct gfx_request req={.command=2,.resource=surface->atlas_handle,.address=(UINT_PTR)surface->atlas};
-        GuiRequest(NULL,0xffff0101,5,&req);
-        CloseHandle((HANDLE)(UINT_PTR)surface->atlas_handle);
+        if (surface->atlas_handle) {
+            struct gfx_request req={.command=2,.resource=surface->atlas_handle,.address=(UINT_PTR)surface->atlas};
+            GuiRequest(NULL,0xffff0101,5,&req);
+            CloseHandle((HANDLE)(UINT_PTR)surface->atlas_handle);
+        }
         heap_free(surface->atlas);
     }
 #endif
