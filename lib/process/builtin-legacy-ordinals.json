@@ -1185,7 +1185,11 @@
     ["NtQueueApcThread","code"],
     ["vDbgPrintExWithPrefix","code"],
     ["RtlGetAce","code"],
-    ["RtlDeleteAce","code"]
+    ["RtlDeleteAce","code"],
+    ["RtlQueryInformationAcl","code"],
+    ["RtlAddAccessDeniedAceEx","code"],
+    ["RtlAddAuditAccessAceEx","code"],
+    ["RtlAddAce","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
@@ -1299,6 +1303,11 @@
     ["SaferCloseLevel","kernelbase.SaferCloseLevel"],
     ["RegisterEventSourceW","kernelbase.RegisterEventSourceW"],
     ["ReportEventW","kernelbase.ReportEventW"],
-    ["DeregisterEventSource","kernelbase.DeregisterEventSource"]
+    ["DeregisterEventSource","kernelbase.DeregisterEventSource"],
+    ["GetNamedSecurityInfoW","kernelbase.GetNamedSecurityInfoW"],
+    ["SetEntriesInAclW","kernelbase.SetEntriesInAclW"],
+    ["LookupAccountSidW","kernelbase.LookupAccountSidW"],
+    ["LookupAccountNameW","kernelbase.LookupAccountNameW"],
+    ["GetUserNameW","kernelbase.GetUserNameW"]
   ]
 }

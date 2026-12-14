@@ -823,6 +823,60 @@ static void check_guest_advapi(HMODULE kernel)
         GetLastError()!=ERROR_INVALID_HANDLE) ExitProcess(2198);
 }
 
+#include <aclapi.h>
+static void check_accounts(HMODULE kernel)
+{
+    HMODULE adv=LoadLibraryW(L"advapi32.dll");
+    BOOL (WINAPI *user)(LPWSTR,DWORD *)=(void *)required(adv,"GetUserNameW");
+    BOOL (WINAPI *by_name)(LPCWSTR,LPCWSTR,PSID,DWORD *,LPWSTR,DWORD *,SID_NAME_USE *)=
+        (void *)required(adv,"LookupAccountNameW");
+    BOOL (WINAPI *by_sid)(LPCWSTR,PSID,LPWSTR,DWORD *,LPWSTR,DWORD *,SID_NAME_USE *)=
+        (void *)required(adv,"LookupAccountSidW");
+    DWORD (WINAPI *entries)(ULONG,PEXPLICIT_ACCESSW,PACL,PACL *)=(void *)required(adv,"SetEntriesInAclW");
+    DWORD (WINAPI *security)(LPCWSTR,SE_OBJECT_TYPE,SECURITY_INFORMATION,PSID *,PSID *,PACL *,PACL *,PSECURITY_DESCRIPTOR *)=
+        (void *)required(adv,"GetNamedSecurityInfoW");
+    WCHAR name[257],account[257],domain[64];
+    DWORD length=ARRAYSIZE(name),n=0,d=0;
+    BYTE sid[SECURITY_MAX_SID_SIZE];
+    SID_NAME_USE kind;
+    if (!user(name,&length) || !name[0] ||
+        by_name(NULL,name,NULL,&n,NULL,&d,&kind) || GetLastError()!=ERROR_INSUFFICIENT_BUFFER ||
+        n>sizeof(sid) || d>ARRAYSIZE(domain) || !by_name(NULL,name,sid,&n,domain,&d,&kind) ||
+        kind!=SidTypeUser) ExitProcess(2199);
+    DWORD sid_size=n;
+    n=ARRAYSIZE(account);
+    d=ARRAYSIZE(domain);
+    if (!by_sid(NULL,sid,account,&n,domain,&d,&kind) || kind!=SidTypeUser ||
+        n+1!=length || lstrcmpW(name,account)) ExitProcess(2200);
+    EXPLICIT_ACCESSW item={GENERIC_READ,GRANT_ACCESS,0,{NULL,NO_MULTIPLE_TRUSTEE,TRUSTEE_IS_SID,TRUSTEE_IS_USER,(LPWSTR)sid}};
+    ACL *first,*second;
+    if (entries(1,&item,NULL,&first) || !first || first->AceCount!=1) ExitProcess(2201);
+    item.grfAccessMode=DENY_ACCESS;
+    item.grfAccessPermissions=GENERIC_WRITE;
+    item.Trustee.TrusteeForm=TRUSTEE_IS_NAME;
+    item.Trustee.ptstrName=L"Everyone";
+    if (entries(1,&item,first,&second) || !second || second->AceCount!=2 ||
+        ((ACE_HEADER *)(second+1))->AceType!=ACCESS_DENIED_ACE_TYPE ||
+        LocalFree(first) || LocalFree(second)) ExitProcess(2202);
+    LONG (WINAPI *insert)(PACL,DWORD,DWORD,void *,DWORD)=
+        (void *)required(GetModuleHandleW(L"ntdll.dll"),"RtlAddAce");
+    struct { ACL acl; BYTE data[32]; } list={{ACL_REVISION,0,sizeof(list)}};
+    ACE_HEADER a={ACCESS_DENIED_ACE_TYPE,0,sizeof(a)},b={ACCESS_ALLOWED_ACE_TYPE,0,sizeof(b)};
+    if (insert(&list.acl,ACL_REVISION,0,&b,sizeof(b)) || insert(&list.acl,ACL_REVISION,0,&a,sizeof(a)) ||
+        list.acl.AceCount!=2 || list.data[0]!=a.AceType || list.data[sizeof(a)]!=b.AceType)
+        ExitProcess(2206);
+    a.AceSize=0;
+    if (insert(&list.acl,ACL_REVISION,0,&a,sizeof(a))>=0 || list.acl.AceCount!=2) ExitProcess(2207);
+    WCHAR image[MAX_PATH];
+    PSID owner;
+    PSECURITY_DESCRIPTOR sd;
+    if (!GetModuleFileNameW(NULL,image,MAX_PATH) ||
+        security(image,SE_FILE_OBJECT,OWNER_SECURITY_INFORMATION,&owner,NULL,NULL,NULL,&sd) ||
+        !owner || !sd) ExitProcess(2203);
+    for (DWORD i=0;i<sid_size;i++) if (((BYTE *)owner)[i]!=sid[i]) ExitProcess(2204);
+    if (LocalFree(sd)) ExitProcess(2205);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -842,6 +896,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_accounts(kernel32);
     check_guest_advapi(kernel32);
     check_user_objects(kernel32);
     check_range_locks(kernel32);
