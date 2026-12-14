@@ -770,3 +770,12 @@ GetXStateFeaturesMask @836
 QueueUserAPC @837
 LockFileEx @838
 UnlockFileEx @839
+GetNumberOfConsoleInputEvents @840
+ReadConsoleInputExA @841
+ReadConsoleInputExW @842
+ReadConsoleInputA @843
+ReadConsoleInputW @844
+PeekConsoleInputA @845
+PeekConsoleInputW @846
+Beep @847
+SystemTimeToTzSpecificLocalTime @848

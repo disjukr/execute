@@ -116,6 +116,40 @@ static BOOL console_ioctl(HANDLE handle, DWORD code, void *in, DWORD units,
     return TRUE;
 }
 
+/* CONSOLE_GETCONSOLEINPUT_MSG from the ConDrv level-one API. Keep
+ * peek/nonblocking and ANSI conversion on the OpenConsole side. */
+enum { CONSOLE_READ_NOREMOVE=1, CONSOLE_READ_NOWAIT=2 };
+static BOOL console_input(HANDLE handle,INPUT_RECORD *buffer,DWORD length,DWORD *count,USHORT flags,BYTE unicode)
+{
+    struct { DWORD records; USHORT flags; BYTE unicode; } msg={0,flags,unicode};
+    DWORD bytes=0;
+    if (count) *count=0;
+    if (!count || (length && !buffer) || length>MAXDWORD/sizeof(*buffer) || (flags&~3))
+        return console_error(ERROR_INVALID_PARAMETER);
+    if (!console_request(handle,0x01000004,&msg,sizeof(msg),NULL,0,buffer,
+                         length*sizeof(*buffer),&bytes)) return FALSE;
+    if (msg.records>length || bytes!=msg.records*sizeof(*buffer)) return console_error(ERROR_INVALID_DATA);
+    *count=msg.records;
+    return TRUE;
+}
+
+BOOL WINAPI ReadConsoleInputExW(HANDLE handle,INPUT_RECORD *buffer,DWORD length,DWORD *count,USHORT flags)
+{
+    return console_input(handle,buffer,length,count,flags,TRUE);
+}
+
+BOOL WINAPI ReadConsoleInputExA(HANDLE handle,INPUT_RECORD *buffer,DWORD length,DWORD *count,USHORT flags)
+{
+    return console_input(handle,buffer,length,count,flags,FALSE);
+}
+
+BOOL WINAPI GetNumberOfConsoleInputEvents(HANDLE handle,DWORD *count)
+{
+    if (!count) return console_error(ERROR_INVALID_PARAMETER);
+    *count=0;
+    return console_call(handle,0x01000003,count,sizeof(*count));
+}
+
 #include "wine-console-output.inc"
 
 BOOL WINAPI SetConsoleMode(HANDLE handle,DWORD mode)

@@ -665,7 +665,17 @@
     ["GetXStateFeaturesMask","kernelbase.GetXStateFeaturesMask"],
     ["QueueUserAPC","kernelbase.QueueUserAPC"],
     ["LockFileEx","kernelbase.LockFileEx"],
-    ["UnlockFileEx","kernelbase.UnlockFileEx"]
+    ["UnlockFileEx","kernelbase.UnlockFileEx"],
+    ["GetLogicalDrives","kernelbase.GetLogicalDrives"],
+    ["GetNumberOfConsoleInputEvents","kernelbase.GetNumberOfConsoleInputEvents"],
+    ["ReadConsoleInputExA","kernelbase.ReadConsoleInputExA"],
+    ["ReadConsoleInputExW","kernelbase.ReadConsoleInputExW"],
+    ["ReadConsoleInputA","kernelbase.ReadConsoleInputA"],
+    ["ReadConsoleInputW","kernelbase.ReadConsoleInputW"],
+    ["PeekConsoleInputA","kernelbase.PeekConsoleInputA"],
+    ["PeekConsoleInputW","kernelbase.PeekConsoleInputW"],
+    ["Beep","kernelbase.Beep"],
+    ["SystemTimeToTzSpecificLocalTime","kernelbase.SystemTimeToTzSpecificLocalTime"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

@@ -516,6 +516,13 @@ static void check_console_lifetime(HMODULE kernel)
         !set(out,ENABLE_PROCESSED_OUTPUT) || !get(out,&mode) || mode!=ENABLE_PROCESSED_OUTPUT ||
         !set_title(L"abc") || get_title(title,6)!=3 || title[0]!='a' || title[2]!='c' || title[3])
         ExitProcess(2166);
+    BOOL (WINAPI *events)(HANDLE,DWORD *)=(void *)required(kernel,"GetNumberOfConsoleInputEvents");
+    BOOL (WINAPI *peek)(HANDLE,INPUT_RECORD *,DWORD,DWORD *)=(void *)required(kernel,"PeekConsoleInputA");
+    BOOL (WINAPI *read)(HANDLE,INPUT_RECORD *,DWORD,DWORD *)=(void *)required(kernel,"ReadConsoleInputW");
+    INPUT_RECORD record;
+    DWORD count=1;
+    if (!events(in,&count) || count || !peek(in,&record,1,&count) || count ||
+        !read(in,&record,1,&count) || count || events(out,&count)) ExitProcess(2168);
     if (!release() || get(out,&mode) || !release()) ExitProcess(2167);
     for (int i=0;i<3;i++) SetStdHandle(STD_INPUT_HANDLE-i,save[i]);
 }
@@ -543,6 +550,11 @@ static void check_runtime_environment(HMODULE kernel)
     if (!dos((44<<9)|(2<<5)|29,12<<11,&file)) ExitProcess(2174);
     if (!utc(&file,&local) || file.dwHighDateTime!=local.dwHighDateTime || file.dwLowDateTime!=local.dwLowDateTime) ExitProcess(2175);
     if (dos((43<<9)|(2<<5)|29,0,&file)) ExitProcess(2176);
+    BOOL (WINAPI *back)(const TIME_ZONE_INFORMATION *,const SYSTEMTIME *,SYSTEMTIME *)=
+        (void *)required(kernel,"SystemTimeToTzSpecificLocalTime");
+    BOOL (WINAPI *tone)(DWORD,DWORD)=(void *)required(kernel,"Beep");
+    if (!back(&tz,&result,&date) || date.wDay!=29 || date.wHour!=12 ||
+        tone(36,10) || GetLastError()!=ERROR_INVALID_PARAMETER || !tone(750,0)) ExitProcess(2177);
 }
 
 static unsigned calendar_count,time_count;

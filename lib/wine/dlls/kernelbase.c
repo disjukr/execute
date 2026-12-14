@@ -720,6 +720,22 @@ BOOL WINAPI SetFileInformationByHandle(HANDLE file,FILE_INFO_BY_HANDLE_CLASS kin
     return status>=0;
 }
 
+BOOL WINAPI Beep(DWORD frequency,DWORD duration)
+{
+    if (frequency<37 || frequency>32767) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!duration) return TRUE;
+    if (!GuiRequest((HWND)(ULONG_PTR)frequency,GUI_MESSAGE_BEEP,duration,NULL)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    SleepEx(duration,FALSE);
+    GuiRequest((HWND)(ULONG_PTR)frequency,GUI_MESSAGE_BEEP,0,NULL);
+    return TRUE;
+}
+
 /* Wine's finite Sleep uses an NT relative delay. Waiting on the live current
  * thread reaches that same scheduler deadline without consuming a CPU. */
 DWORD WINAPI SleepEx(DWORD timeout,BOOL alertable)
