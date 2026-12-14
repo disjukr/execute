@@ -83,3 +83,54 @@ RPC_STATUS RPC_ENTRY RpcBindingFree(RPC_BINDING_HANDLE *handle)
     HeapFree(GetProcessHeap(),0,binding);
     return RPC_S_OK;
 }
+
+/* Reuse the same local binding object for legacy string and template APIs. */
+static RPC_STATUS local_string_binding(UUID *object,RPC_WSTR protocol,RPC_WSTR address,
+    RPC_WSTR endpoint,RPC_WSTR options,RPC_BINDING_HANDLE *out)
+{
+    if (!protocol || !*protocol) return RPC_S_INVALID_STRING_BINDING;
+    if (lstrcmpiW(protocol,L"ncalrpc")) return RPC_S_PROTSEQ_NOT_SUPPORTED;
+    if (options && *options) return RPC_S_CANNOT_SUPPORT;
+    RPC_BINDING_HANDLE_TEMPLATE entry={0};
+    entry.Version=1;
+    entry.Flags=1;
+    entry.ProtocolSequence=3;
+    entry.ObjectUuid=*object;
+    entry.NetworkAddress=address;
+    entry.StringEndpoint=endpoint;
+    return RpcBindingCreateW(&entry,NULL,NULL,out);
+}
+
+#include "wine-rpc-string-binding.inc"
+
+RPC_STATUS RPC_ENTRY RpcBindingSetAuthInfoExW(RPC_BINDING_HANDLE handle,RPC_WSTR principal,
+    ULONG level,ULONG service,RPC_AUTH_IDENTITY_HANDLE identity,ULONG authorization,RPC_SECURITY_QOS *qos)
+{
+    if (!handle) return RPC_S_INVALID_BINDING;
+    if (identity || (principal && *principal) || (qos && qos->Version!=1) ||
+        (authorization!=RPC_C_AUTHZ_NONE && authorization!=RPC_C_AUTHZ_DEFAULT))
+        return RPC_S_CANNOT_SUPPORT;
+    if (level>RPC_C_AUTHN_LEVEL_PKT_PRIVACY) return RPC_S_UNKNOWN_AUTHN_LEVEL;
+    if (service!=RPC_C_AUTHN_NONE && service!=RPC_C_AUTHN_WINNT && service!=RPC_C_AUTHN_DEFAULT)
+        return RPC_S_UNKNOWN_AUTHN_SERVICE;
+    AcquireSRWLockExclusive(&local_rpc_lock);
+    struct local_rpc_binding *binding=*find_local_rpc_binding(handle);
+    if (binding) {
+        binding->authentication_level=level;
+        binding->authentication_service=service;
+        binding->qos=qos ? *qos : (RPC_SECURITY_QOS){0};
+    }
+    ReleaseSRWLockExclusive(&local_rpc_lock);
+    return binding ? RPC_S_OK : RPC_S_INVALID_BINDING;
+}
+
+RPC_STATUS RPC_ENTRY RpcEpResolveBinding(RPC_BINDING_HANDLE handle,RPC_IF_HANDLE spec)
+{
+    if (!spec) return RPC_S_INVALID_ARG;
+    AcquireSRWLockShared(&local_rpc_lock);
+    struct local_rpc_binding *binding=*find_local_rpc_binding(handle);
+    RPC_STATUS status=!binding ? RPC_S_INVALID_BINDING :
+        binding->endpoint[0] ? RPC_S_OK : EPT_S_NOT_REGISTERED;
+    ReleaseSRWLockShared(&local_rpc_lock);
+    return status;
+}

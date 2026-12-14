@@ -28,6 +28,27 @@ static void check_local_rpc_binding(HMODULE rpc)
         release(&first)!=RPC_S_INVALID_BINDING)
         ExitProcess(565);
 
+    RPC_STATUS (WINAPI *compose)(RPC_WSTR,RPC_WSTR,RPC_WSTR,RPC_WSTR,RPC_WSTR,RPC_WSTR *)=
+        (void *)GetProcAddress(rpc,"RpcStringBindingComposeW");
+    RPC_STATUS (WINAPI *parse)(RPC_WSTR,RPC_WSTR *,RPC_WSTR *,RPC_WSTR *,RPC_WSTR *,RPC_WSTR *)=
+        (void *)GetProcAddress(rpc,"RpcStringBindingParseW");
+    RPC_STATUS (WINAPI *from)(RPC_WSTR,RPC_BINDING_HANDLE *)=(void *)GetProcAddress(rpc,"RpcBindingFromStringBindingW");
+    RPC_STATUS (WINAPI *resolve)(RPC_BINDING_HANDLE,RPC_IF_HANDLE)=(void *)GetProcAddress(rpc,"RpcEpResolveBinding");
+    RPC_STATUS (WINAPI *auth)(RPC_BINDING_HANDLE,RPC_WSTR,ULONG,ULONG,void *,ULONG,RPC_SECURITY_QOS *)=
+        (void *)GetProcAddress(rpc,"RpcBindingSetAuthInfoExW");
+    RPC_STATUS (WINAPI *dispose)(RPC_WSTR *)=(void *)GetProcAddress(rpc,"RpcStringFreeW");
+    RPC_WSTR binding=NULL,parsed=NULL;
+    if (!compose || !parse || !from || !resolve || !auth || !dispose ||
+        compose(NULL,L"ncalrpc",NULL,L"Port[1]:A",NULL,&binding) ||
+        parse(binding,NULL,NULL,NULL,&parsed,NULL) || !parsed || lstrcmpW(parsed,L"Port[1]:A") ||
+        dispose(&parsed) || from(binding,&first) || !first || dispose(&binding) ||
+        auth(first,NULL,RPC_C_AUTHN_LEVEL_PKT_PRIVACY,RPC_C_AUTHN_WINNT,NULL,RPC_C_AUTHZ_NONE,NULL) ||
+        resolve(first,&spec) || bind(NULL,first,&spec)!=RPC_S_SERVER_UNAVAILABLE ||
+        release(&first) || first) ExitProcess(2237);
+    if (from(L"ncalrpc:",&first) || resolve(first,&spec)!=EPT_S_NOT_REGISTERED ||
+        release(&first) || from(L"ncalrpc:[one,two]",&first)!=RPC_S_INVALID_STRING_BINDING || first ||
+        from(L"invalid@ncalrpc:[port]",&first)!=RPC_S_INVALID_STRING_UUID || first) ExitProcess(2238);
+
     template.ProtocolSequence=1;
     if (create(&template,NULL,NULL,&first)!=RPC_S_CANNOT_SUPPORT || first) ExitProcess(566);
     template.Version=0;

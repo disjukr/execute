@@ -11,3 +11,8 @@ NdrDllCanUnloadNow @8
 UuidCreateNil @9
 UuidFromStringW @10
 UuidFromStringA @11
+RpcStringBindingComposeW @12
+RpcStringBindingParseW @13
+RpcBindingFromStringBindingW @14
+RpcBindingSetAuthInfoExW @15
+RpcEpResolveBinding @16
