@@ -341,3 +341,4 @@ IsWinEventHookInstalled @317
 ShowWindowAsync @318
 GetIconInfo @319
 PrivateExtractIconsW @320
+ShowCursor @321

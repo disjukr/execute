@@ -987,6 +987,11 @@ HCURSOR WINAPI SetCursor(HCURSOR cursor)
     return previous ? (HCURSOR)(UINT_PTR)(SYSTEM_CURSOR_TAG|previous) : NULL;
 }
 
+INT WINAPI ShowCursor(BOOL show)
+{
+    return (INT)GuiRequest(NULL,GUI_SHOW_CURSOR,!!show,NULL);
+}
+
 HCURSOR WINAPI GetCursor(void)
 {
     const UINT id=GuiRequest(NULL,GUI_SET_CURSOR_SHAPE,UINT_MAX,NULL);

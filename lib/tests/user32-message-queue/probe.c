@@ -201,6 +201,9 @@ static int check_mouse(HWND hwnd)
     HCURSOR text=LoadCursorW(NULL,IDC_IBEAM),hand=LoadCursorW(NULL,IDC_HAND);
     if (!text || !hand || text==hand || GetCursor()!=text || DestroyCursor(text) ||
         SetCursor(hand)!=text || GetCursor()!=hand || !DestroyCursor(text)) return 58;
+    if (ShowCursor(FALSE)!=-1 || ShowCursor(FALSE)!=-2 || GetCursor()!=hand ||
+        SetCursor(text)!=hand || ShowCursor(TRUE)!=-1 || SetCursor(hand)!=text ||
+        ShowCursor(TRUE)!=0 || GetCursor()!=hand) return 59;
     const LPARAM point=msg.lParam;
     TRACKMOUSEEVENT track={sizeof(track),TME_HOVER|TME_LEAVE,hwnd,40};
     TRACKMOUSEEVENT query={sizeof(query),TME_QUERY,NULL,0};
