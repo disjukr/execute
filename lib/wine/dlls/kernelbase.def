@@ -806,3 +806,7 @@ AddRefActCtx @872
 GetLocaleInfoA @873
 VerLanguageNameA @874
 VerLanguageNameW @875
+LookupPrivilegeValueW=execute_LookupPrivilegeValueW @876
+LookupPrivilegeNameW=execute_LookupPrivilegeNameW @877
+LookupPrivilegeValueA=execute_LookupPrivilegeValueA @878
+LookupPrivilegeNameA=execute_LookupPrivilegeNameA @879

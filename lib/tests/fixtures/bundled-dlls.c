@@ -961,6 +961,26 @@ static void check_language_names(HMODULE kernel)
     if (!FreeLibrary(version)) ExitProcess(2218);
 }
 
+static void check_privilege_names(void)
+{
+    HMODULE adv=LoadLibraryW(L"advapi32.dll");
+    BOOL (WINAPI *value)(LPCWSTR,LPCWSTR,LUID *)=(void *)required(adv,"LookupPrivilegeValueW");
+    BOOL (WINAPI *name)(LPCWSTR,LUID *,LPWSTR,DWORD *)=(void *)required(adv,"LookupPrivilegeNameW");
+    BOOL (WINAPI *valueA)(LPCSTR,LPCSTR,LUID *)=(void *)required(adv,"LookupPrivilegeValueA");
+    BOOL (WINAPI *nameA)(LPCSTR,LUID *,LPSTR,DWORD *)=(void *)required(adv,"LookupPrivilegeNameA");
+    WCHAR buf[64];
+    char ansi[64];
+    DWORD n=0;
+    LUID id;
+    if (!value(NULL,L"sechangenotifyprivilege",&id) || id.LowPart!=23 || id.HighPart ||
+        name(NULL,&id,NULL,&n) || n!=24 || GetLastError()!=ERROR_INSUFFICIENT_BUFFER ||
+        !name(NULL,&id,buf,&n) || n!=23 || buf[2]!=L'C' || buf[n] ||
+        !valueA(NULL,"SeBackupPrivilege",&id) || id.LowPart!=17 || id.HighPart ||
+        !nameA(NULL,&id,ansi,&n) || n!=17 || ansi[2]!='B' || ansi[n] ||
+        value(NULL,L"unknown",&id) || GetLastError()!=ERROR_NO_SUCH_PRIVILEGE) ExitProcess(2219);
+    FreeLibrary(adv);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -986,6 +1006,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_privilege_names();
     check_language_names(kernel32);
     check_thread_mode(kernel32);
     check_ole_context_exports(kernel32);

@@ -177,3 +177,11 @@ DWORD WINAPI execute_GetNamedSecurityInfoW(LPCWSTR name,SE_OBJECT_TYPE type,SECU
     if (sacl) *sacl=sd->Sacl ? (ACL *)((BYTE *)sd+sd->Sacl) : NULL;
     return ERROR_SUCCESS;
 }
+
+static BOOL privilege_is_local(LPCWSTR server)
+{
+    WCHAR domain[MAX_COMPUTERNAME_LENGTH+1];
+    return !server || !*server || account_is_local(server,account_domain(domain));
+}
+
+#include "wine-advapi-privileges.inc"

@@ -1321,6 +1321,10 @@
     ["SetEntriesInAclW","kernelbase.SetEntriesInAclW"],
     ["LookupAccountSidW","kernelbase.LookupAccountSidW"],
     ["LookupAccountNameW","kernelbase.LookupAccountNameW"],
-    ["GetUserNameW","kernelbase.GetUserNameW"]
+    ["GetUserNameW","kernelbase.GetUserNameW"],
+    ["LookupPrivilegeValueW","kernelbase.LookupPrivilegeValueW"],
+    ["LookupPrivilegeNameW","kernelbase.LookupPrivilegeNameW"],
+    ["LookupPrivilegeValueA","kernelbase.LookupPrivilegeValueA"],
+    ["LookupPrivilegeNameA","kernelbase.LookupPrivilegeNameA"]
   ]
 }
