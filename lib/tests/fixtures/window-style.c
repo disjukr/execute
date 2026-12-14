@@ -143,7 +143,12 @@ void start(void)
     if (GET_EX_W(other) || GetLastError()!=ERROR_INVALID_WINDOW_HANDLE) ExitProcess(9);
 #ifndef TEST_WINE_WIN32U
     SetLastError(123);
-    if (SetWindowLongW(hwnd,GWLP_USERDATA,1) || GetLastError()!=ERROR_INVALID_INDEX) ExitProcess(13);
+    if (SetWindowLongW(hwnd,-99,1) || GetLastError()!=ERROR_INVALID_INDEX) ExitProcess(13);
+    const LONG_PTR opaque=(LONG_PTR)0xfedcba9876543210ull;
+    SetLastError(0);
+    if (SetWindowLongPtrW(hwnd,GWLP_USERDATA,opaque) || GetLastError() ||
+        GetWindowLongPtrW(hwnd,GWLP_USERDATA)!=opaque || SetWindowLongPtrW(hwnd,GWLP_USERDATA,0)!=opaque ||
+        GetWindowLongPtrW(hwnd,GWLP_USERDATA)) ExitProcess(14);
 #endif
     ExitProcess(42);
 }
