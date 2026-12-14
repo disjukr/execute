@@ -107,3 +107,36 @@ static void WINAPI get_target(ID2D1DeviceContext *i,ID2D1Image **out)
     *out=((struct context *)i)->target;
     if (*out) IUnknown_AddRef((IUnknown *)*out);
 }
+
+/* Bind the original DXGI texture using the same device, bitmap and drawing
+ * context used by the ID2D1DeviceContext entry points. */
+static HRESULT WINAPI make_surface_target(ID2D1Factory *factory,IDXGISurface *surface,
+        const D2D1_RENDER_TARGET_PROPERTIES *props,ID2D1RenderTarget **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!surface || !props || props->dpiX<0 || props->dpiY<0 || (!props->dpiX!=!props->dpiY))
+        return E_INVALIDARG;
+    if (props->pixelFormat.alphaMode==D2D1_ALPHA_MODE_STRAIGHT)
+        return D2DERR_UNSUPPORTED_PIXEL_FORMAT;
+
+    IDXGIDevice *dxgi=NULL;
+    ID2D1Device *device=NULL;
+    ID2D1DeviceContext *context=NULL;
+    ID2D1Bitmap1 *bitmap=NULL;
+    D2D1_BITMAP_PROPERTIES1 options={.pixelFormat=props->pixelFormat,.dpiX=props->dpiX,.dpiY=props->dpiY,
+        .bitmapOptions=D2D1_BITMAP_OPTIONS_TARGET|D2D1_BITMAP_OPTIONS_CANNOT_DRAW};
+    HRESULT hr=IDXGISurface_GetDevice(surface,&IID_IDXGIDevice,(void **)&dxgi);
+    if (SUCCEEDED(hr)) hr=drawing_create((ID2D1Factory1 *)factory,dxgi,&device);
+    if (SUCCEEDED(hr)) hr=drawing_context(device,D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&context);
+    if (SUCCEEDED(hr)) hr=surface_bitmap(context,surface,&options,&bitmap);
+    if (SUCCEEDED(hr)) {
+        set_target(context,(ID2D1Image *)bitmap);
+        set_dpi((ID2D1RenderTarget *)context,props->dpiX,props->dpiY);
+        *out=(ID2D1RenderTarget *)context;
+    } else if (context) release((IUnknown *)context);
+    if (bitmap) IUnknown_Release((IUnknown *)bitmap);
+    if (device) IUnknown_Release((IUnknown *)device);
+    if (dxgi) IDXGIDevice_Release(dxgi);
+    return hr;
+}

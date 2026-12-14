@@ -36,6 +36,7 @@ struct context {
     IDWriteRenderingParams *params;
     FLOAT dpi_x,dpi_y;
     D2D1_UNIT_MODE units;
+    D2D1_PRIMITIVE_BLEND blend;
     BOOL guarded,primitive;
     D2D1_RECT_F guard,primitive_rect;
     UINT depth;
@@ -214,10 +215,16 @@ static HRESULT paint(struct context *c,ID2D1Brush *brush,struct packet *p,UINT n
     if (c->dc) return dc_paint(c,p,n,FALSE);
     return ExecuteDxgiPaint(c->surface,p,sizeof(*p)+n);
 }
+static const ID2D1BitmapBrushVtbl bitmap_brush_vt;
+static HRESULT fill_bitmap_brush(struct context *,ID2D1Brush *,const D2D1_RECT_F *);
 static void WINAPI fill_rect(ID2D1RenderTarget *rt,const D2D1_RECT_F *r,ID2D1Brush *brush)
 {
     struct context *c=(struct context *)rt;
     if (FAILED(c->error) || r->right<=r->left || r->bottom<=r->top) return;
+    if (brush && (const void *)brush->lpVtbl==&bitmap_brush_vt) {
+        c->error=fill_bitmap_brush(c,brush,r);
+        return;
+    }
     struct packet p={r->left,r->top,r->right-r->left,r->bottom-r->top};
     c->error=paint(c,brush,&p,0);
 }
@@ -383,6 +390,7 @@ static HRESULT WINAPI make_stroke(ID2D1Factory *factory,const D2D1_STROKE_STYLE_
 }
 #include "d2d-bitmap.inc"
 #include "d2d-factory.inc"
+#include "d2d-bitmap-brush.inc"
 #include "d2d-state.inc"
 #include "d2d-path.inc"
 #include "d2d-group.inc"
@@ -390,6 +398,7 @@ static HRESULT WINAPI make_stroke(ID2D1Factory *factory,const D2D1_STROKE_STYLE_
 #include <float.h>
 #include "d2d-fill.inc"
 #include "d2d-surface.inc"
+#include "d2d-sprites.inc"
 #include "d2d-context.inc"
 
 HRESULT WINAPI D2D1CreateDeviceContext(IDXGISurface *surface,const D2D1_CREATION_PROPERTIES *props,

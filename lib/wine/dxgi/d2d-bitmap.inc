@@ -5,6 +5,7 @@ struct image {
     struct context *owner;
     D2D1_SIZE_U size;
     D2D1_PIXEL_FORMAT format;
+    FLOAT dpi_x,dpi_y;
     BYTE pixels[];
 };
 static const ID2D1BitmapVtbl image_vt;
@@ -30,10 +31,11 @@ static D2D1_SIZE_U WINAPI dimensions(ID2D1Bitmap *b) {return ((struct image *)b)
 static D2D1_SIZE_F WINAPI logical_size(ID2D1Bitmap *b)
 {
     D2D1_SIZE_U size=dimensions(b);
-    return (D2D1_SIZE_F){size.width,size.height};
+    struct image *im=(struct image *)b;
+    return (D2D1_SIZE_F){size.width*96.0f/im->dpi_x,size.height*96.0f/im->dpi_y};
 }
 static D2D1_PIXEL_FORMAT WINAPI image_format(ID2D1Bitmap *b) {return ((struct image *)b)->format;}
-static void WINAPI dpi(ID2D1Bitmap *b,FLOAT *x,FLOAT *y) {if (x) *x=96;if (y) *y=96;}
+static void WINAPI dpi(ID2D1Bitmap *b,FLOAT *x,FLOAT *y) {if (x) *x=((struct image *)b)->dpi_x;if (y) *y=((struct image *)b)->dpi_y;}
 static HRESULT WINAPI from_image(ID2D1Bitmap *b,const D2D1_POINT_2U *p,ID2D1Bitmap *src,const D2D1_RECT_U *r)
 {return E_NOTIMPL;}
 static HRESULT WINAPI from_target(ID2D1Bitmap *b,const D2D1_POINT_2U *p,ID2D1RenderTarget *src,const D2D1_RECT_U *r)
@@ -47,7 +49,11 @@ static HRESULT WINAPI from_memory(ID2D1Bitmap *b,const D2D1_RECT_U *rect,const v
     for (UINT y=r.top;y<r.bottom;y++) {
         const BYTE *src=(const BYTE *)data+(SIZE_T)(y-r.top)*pitch;
         BYTE *dst=im->pixels+4*(y*im->size.width+r.left);
-        for (UINT i=0;i<4*(r.right-r.left);i++) dst[i]=src[i];
+        if (im->format.format==DXGI_FORMAT_R8G8B8A8_UNORM) {
+            for (UINT i=0;i<4*(r.right-r.left);i+=4) {
+                dst[i]=src[i+2]; dst[i+1]=src[i+1]; dst[i+2]=src[i]; dst[i+3]=src[i+3];
+            }
+        } else memcpy(dst,src,4*(r.right-r.left));
     }
     return S_OK;
 }
@@ -61,10 +67,10 @@ static HRESULT WINAPI create_bitmap(ID2D1RenderTarget *rt,D2D1_SIZE_U size,const
     if (!out) return E_POINTER;
     *out=NULL;
     if (!props || !size.width || !size.height) return E_INVALIDARG;
-    if (props->pixelFormat.format!=DXGI_FORMAT_B8G8R8A8_UNORM ||
+    if ((props->pixelFormat.format!=DXGI_FORMAT_B8G8R8A8_UNORM && props->pixelFormat.format!=DXGI_FORMAT_R8G8B8A8_UNORM) ||
         props->pixelFormat.alphaMode!=D2D1_ALPHA_MODE_PREMULTIPLIED) return D2DERR_UNSUPPORTED_PIXEL_FORMAT;
-    if ((props->dpiX && props->dpiX!=96) || (props->dpiY && props->dpiY!=96) ||
-        size.width>2048 || size.height>2048 || size.width*size.height>(65536-32)/4) return E_NOTIMPL;
+    if (props->dpiX<0 || props->dpiY<0 || !props->dpiX!=!props->dpiY) return E_INVALIDARG;
+    if (size.width>2048 || size.height>2048 || size.width*size.height>(65536-32)/4) return E_NOTIMPL;
     struct image *im=allocate(sizeof(*im)+size.width*size.height*4);
     if (!im) return E_OUTOFMEMORY;
     im->iface.lpVtbl=&image_vt;
@@ -72,6 +78,8 @@ static HRESULT WINAPI create_bitmap(ID2D1RenderTarget *rt,D2D1_SIZE_U size,const
     im->owner=(struct context *)rt;
     im->size=size;
     im->format=props->pixelFormat;
+    im->dpi_x=props->dpiX ? props->dpiX : 96;
+    im->dpi_y=props->dpiY ? props->dpiY : 96;
     if (data && FAILED(from_memory(&im->iface,NULL,data,pitch))) {dispose(im);return E_INVALIDARG;}
     retain((IUnknown *)rt);
     *out=&im->iface;
