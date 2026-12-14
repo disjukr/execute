@@ -20,6 +20,10 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   `KW_SHARED_X64_DECODE`.
 - `0003` compares consecutive x64 block bytes in words, with byte checks for
   the tail and no reads beyond the decoded page.
+- `0004` adapts the four-way cache and heat-based eviction from upstream
+  [b6e533c](https://github.com/pithings/unkernel/commit/b6e533c1d4991af539b5d078e3666c627ac8a304)
+  to Execute’s shared x64 table. The 4096 JIT slots are unchanged. Victim
+  selection excludes blocks in use, and ages only idle counting blocks.
 
 To update, advance the submodule pin and rebase the numbered patches against
 the new emulator sources. Drop hunks already in upstream, then run
