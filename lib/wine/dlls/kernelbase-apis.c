@@ -762,6 +762,7 @@ static void registry_ansi_copy(char *output,DWORD capacity,const WCHAR *text,DWO
 NTSTATUS WINAPI ExecuteGuestAllocateVirtualMemory(HANDLE,void **,ULONG_PTR,SIZE_T *,ULONG,ULONG);
 NTSTATUS WINAPI ExecuteGuestFreeVirtualMemory(HANDLE,void **,SIZE_T *,ULONG);
 NTSTATUS WINAPI ExecuteGuestOpenEvent(HANDLE *,ACCESS_MASK,const OBJECT_ATTRIBUTES *);
+NTSTATUS WINAPI ExecuteGuestWaitSingle(HANDLE,BOOLEAN,const LARGE_INTEGER *);
 NTSTATUS WINAPI ExecuteGuestWaitMultiple(DWORD,const HANDLE *,WAIT_TYPE,BOOLEAN,const LARGE_INTEGER *);
 #define NtAllocateVirtualMemory ExecuteGuestAllocateVirtualMemory
 #define NtFreeVirtualMemory ExecuteGuestFreeVirtualMemory
@@ -1194,7 +1195,7 @@ BOOL WINAPI CheckTokenMembershipEx(HANDLE token,PSID sid,DWORD flags,BOOL *membe
  * Sleeping waits on the running thread itself, matching SleepEx. */
 NTSTATUS WINAPI execute_NtWaitForSingleObject(HANDLE object,BOOLEAN alertable,const LARGE_INTEGER *timeout)
 {
-    return ExecuteGuestWaitMultiple(1,&object,WaitAny,alertable,timeout);
+    return ExecuteGuestWaitSingle(object,alertable,timeout);
 }
 
 NTSTATUS WINAPI execute_NtDelayExecution(BOOLEAN alertable,const LARGE_INTEGER *timeout)

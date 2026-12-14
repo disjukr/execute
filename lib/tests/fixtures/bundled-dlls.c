@@ -1438,6 +1438,30 @@ static void check_timer_queues(HMODULE kernel)
     CloseHandle(done);
 }
 
+static void check_event_descriptors(HMODULE kernel)
+{
+    /* S-1-1-0. An ACE includes a full SID, not just SidStart. */
+    struct {
+        ACL acl;
+        ACE_HEADER header;
+        DWORD mask;
+        SID sid;
+    } access={
+        .acl={.AclRevision=ACL_REVISION,.AclSize=sizeof(access),.AceCount=1},
+        .header={.AceType=ACCESS_ALLOWED_ACE_TYPE,.AceSize=sizeof(access)-sizeof(ACL)},
+        .mask=EVENT_ALL_ACCESS,
+        .sid={.Revision=SID_REVISION,.SubAuthorityCount=1,.IdentifierAuthority=SECURITY_WORLD_SID_AUTHORITY},
+    };
+    SECURITY_DESCRIPTOR descriptor={.Revision=SECURITY_DESCRIPTOR_REVISION,.Control=SE_DACL_PRESENT,
+                                    .Dacl=&access.acl};
+    SECURITY_ATTRIBUTES attributes={sizeof(attributes),&descriptor,FALSE};
+    HANDLE event=CreateEventW(&attributes,FALSE,TRUE,NULL);
+    if (!event || WaitForSingleObject(event,0)!=WAIT_OBJECT_0 || WaitForSingleObject(event,0)!=WAIT_TIMEOUT ||
+        !CloseHandle(event)) ExitProcess(2330);
+    access.header.AceSize=sizeof(ACCESS_ALLOWED_ACE);
+    if (CreateEventW(&attributes,FALSE,FALSE,NULL) || GetLastError()!=ERROR_INVALID_ACL) ExitProcess(2331);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -1469,6 +1493,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_event_descriptors(kernel32);
     check_timer_queues(kernel32);
     check_section_images(kernel32);
     check_extended_user_name(kernel32);

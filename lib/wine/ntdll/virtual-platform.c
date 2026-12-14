@@ -738,10 +738,7 @@ static BOOL section_name_equal(const WCHAR *a,const WCHAR *b,unsigned chars,BOOL
     return TRUE;
 }
 
-/* Named sections are confined to this guest process and its single desktop
- * identity. Accept a self-relative descriptor only when every supported
- * re-open by that identity is allowed. Reject unmodelled restrictions. */
-static NTSTATUS section_acl(uintptr_t address,BOOL mandatory)
+static NTSTATUS guest_object_acl(uintptr_t address,BOOL mandatory,BOOL reopen)
 {
     ACL acl;
     if (!guest_can_access(address,sizeof(acl),READ)) return STATUS_ACCESS_VIOLATION;
@@ -749,7 +746,7 @@ static NTSTATUS section_acl(uintptr_t address,BOOL mandatory)
     if (acl.AclRevision!=ACL_REVISION || acl.AclSize<sizeof(acl)) return STATUS_INVALID_ACL;
     if (!guest_can_access(address,acl.AclSize,READ)) return STATUS_ACCESS_VIOLATION;
     unsigned offset=sizeof(acl);
-    BOOL allowed=mandatory;
+    BOOL allowed=mandatory || !reopen;
     for (unsigned i=0;i<acl.AceCount;i++) {
         struct { ACE_HEADER header; DWORD mask; SID sid; } ace;
         if (acl.AclSize-offset<sizeof(ace)) return STATUS_INVALID_ACL;
@@ -765,7 +762,8 @@ static NTSTATUS section_acl(uintptr_t address,BOOL mandatory)
                 ace.sid.SubAuthorityCount!=1 || ace.sid.SubAuthority[0]>SECURITY_MANDATORY_MEDIUM_RID)
                 return STATUS_NOT_SUPPORTED;
         } else {
-            if (ace.header.AceType!=ACCESS_ALLOWED_ACE_TYPE) return STATUS_NOT_SUPPORTED;
+            if (ace.header.AceType!=ACCESS_ALLOWED_ACE_TYPE &&
+                (reopen || ace.header.AceType!=ACCESS_DENIED_ACE_TYPE)) return STATUS_NOT_SUPPORTED;
             if (authority[5]==5 && ace.sid.SubAuthorityCount==5 &&
                 ace.sid.SubAuthority[0]==SECURITY_NT_NON_UNIQUE &&
                 !(ace.header.AceFlags&INHERIT_ONLY_ACE) && (ace.mask&GENERIC_ALL)) {
@@ -779,19 +777,41 @@ static NTSTATUS section_acl(uintptr_t address,BOOL mandatory)
     return allowed ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
 }
 
-static NTSTATUS section_descriptor(uintptr_t address)
+/* The creator receives a handle to a new anonymous event. It has no
+ * name to reopen with different rights. Validate the supplied ACLs,
+ * including absolute SECURITY_ATTRIBUTES from native callers. Named
+ * sections must additionally allow re-opening by the guest identity. */
+static NTSTATUS object_descriptor(uintptr_t address,BOOL reopen)
 {
     SECURITY_DESCRIPTOR_RELATIVE sd;
     if (!guest_can_access(address,sizeof(sd),READ)) return STATUS_ACCESS_VIOLATION;
     guest_read(&sd,address,sizeof(sd));
-    if (sd.Revision!=SECURITY_DESCRIPTOR_REVISION || !(sd.Control&SE_SELF_RELATIVE) ||
-        sd.Owner || sd.Group || !(sd.Control&SE_DACL_PRESENT) || !sd.Dacl)
+    if (sd.Revision!=SECURITY_DESCRIPTOR_REVISION || !(sd.Control&SE_DACL_PRESENT))
         return STATUS_NOT_SUPPORTED;
-    if ((sd.Control&SE_SACL_PRESENT) && sd.Sacl) {
-        NTSTATUS status=section_acl(address+sd.Sacl,TRUE);
+    uintptr_t dacl=0,sacl=0;
+    if (sd.Control&SE_SELF_RELATIVE) {
+        if (sd.Owner || sd.Group) return STATUS_NOT_SUPPORTED;
+        if (sd.Dacl) dacl=address+sd.Dacl;
+        if (sd.Sacl) sacl=address+sd.Sacl;
+    } else {
+        SECURITY_DESCRIPTOR absolute;
+        if (!guest_can_access(address,sizeof(absolute),READ)) return STATUS_ACCESS_VIOLATION;
+        guest_read(&absolute,address,sizeof(absolute));
+        if (absolute.Owner || absolute.Group) return STATUS_NOT_SUPPORTED;
+        dacl=(uintptr_t)absolute.Dacl;
+        sacl=(uintptr_t)absolute.Sacl;
+    }
+    if ((sd.Control&SE_SACL_PRESENT) && sacl) {
+        NTSTATUS status=guest_object_acl(sacl,TRUE,reopen);
         if (status) return status;
     }
-    return section_acl(address+sd.Dacl,FALSE);
+    if (!dacl) return reopen ? STATUS_NOT_SUPPORTED : STATUS_SUCCESS;
+    return guest_object_acl(dacl,FALSE,reopen);
+}
+
+uint32_t validate_guest_event_descriptor(uintptr_t address)
+{
+    return object_descriptor(address,FALSE);
 }
 
 /* As for the compact named synchronization objects, the only namespace
@@ -806,7 +826,7 @@ static NTSTATUS read_section_name(uintptr_t attributes,BOOL creating,struct gues
     if (attr.Length!=sizeof(attr)) return STATUS_INVALID_PARAMETER;
     if (attr.SecurityDescriptor) {
         if (!creating) return STATUS_NOT_SUPPORTED;
-        NTSTATUS status=section_descriptor((uintptr_t)attr.SecurityDescriptor);
+        NTSTATUS status=object_descriptor((uintptr_t)attr.SecurityDescriptor,TRUE);
         if (status) return status;
     }
     if (attr.SecurityQualityOfService ||

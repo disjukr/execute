@@ -79,6 +79,7 @@ uint32_t open_guest_section(uintptr_t output, uint32_t access, uintptr_t attribu
 uint32_t duplicate_guest_section(uint64_t handle, uintptr_t output);
 uint32_t import_guest_section(unsigned process,unsigned handle,uintptr_t output);
 uint32_t broker_section(unsigned process,unsigned handle,void *frames,unsigned size,unsigned *info);
+uint32_t validate_guest_event_descriptor(uintptr_t address);
 uint32_t validate_guest_section_directory(uint64_t root, unsigned creating);
 uint32_t map_guest_section(uint64_t section, uint64_t process, uintptr_t address, uint64_t zero_bits,
                            uint64_t commit, uintptr_t offset, uintptr_t size, uint32_t inherit,

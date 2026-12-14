@@ -758,7 +758,11 @@ static uint32_t native_create_event(uintptr_t output, uint32_t access, uintptr_t
         guest_read(&a,attributes,sizeof(a));
         if ((uint32_t)a.size!=sizeof(a)) return 0xc000000d;
         if (a.name) return native_sync_object(3,output,access,attributes,type==0,!!initial);
-        if (a.root || a.security || a.qos || ((uint32_t)a.flags & ~2u)) return 0xc00000bb;
+        if (a.root || a.qos || ((uint32_t)a.flags & ~2u)) return 0xc00000bb;
+        if (a.security) {
+            uint32_t status=validate_guest_event_descriptor(a.security);
+            if (status) return status;
+        }
         if (a.flags & 2) flags|=4;
     }
     unsigned values[4]={0};
@@ -834,7 +838,9 @@ static uint32_t wait_for_native_objects(unsigned count,uintptr_t handles,unsigne
     if (!guest_can_access(handles,count*sizeof(guest_handles[0]),READ)) return 0xc0000005;
     guest_read(guest_handles,handles,count*sizeof(guest_handles[0]));
     for (unsigned i=0;i<count;++i) {
-        if (!native_wait_handle(guest_handles[i])) return 0xc0000008;
+        /* NtWaitForMultipleObjects rejects pseudo handles even when the
+         * caller supplies a one-element list. */
+        if (guest_handles[i]>=0xfffffffau) return 0xc0000008;
         objects[i]=guest_handles[i];
     }
     return wait_on_native_handles(count,objects,type==0 ? NATIVE_WAIT_ALL : NATIVE_WAIT_ANY,alertable,timeout);
@@ -3775,6 +3781,9 @@ static int step(int allow_breakpoint_dispatch) {
     case NT_ASSOCIATE_WAIT_PACKET:
         regs.gpr[0]=associate_native_wait_packet(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
             stack_argument(40),stack_argument(48),stack_argument(56),stack_argument(64));
+        break;
+    case NT_WAIT_SINGLE:
+        regs.gpr[0]=native_wait_single(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
         break;
     case NT_WAIT_MULTIPLE:
         regs.gpr[0]=wait_for_native_objects(regs.gpr[1],regs.gpr[2],regs.gpr[8],!!(uint8_t)regs.gpr[9],
