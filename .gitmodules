@@ -4,3 +4,6 @@
 [submodule "vendor/unkernel"]
 	path = vendor/unkernel
 	url = https://github.com/pithings/unkernel.git
+[submodule "vendor/freetype"]
+	path = vendor/freetype
+	url = https://github.com/freetype/freetype.git
