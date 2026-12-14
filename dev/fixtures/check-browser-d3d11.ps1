@@ -20,7 +20,7 @@ try {
             $defines = @('-DPROBE_BROWSER','-DPROBE_READBACK')
             if ($case -eq 'text') {
                 $defines += '-DPROBE_D2D_TEXT'
-                $libs += "$SdkLib/gdi32.lib"
+                $libs += @("$SdkLib/gdi32.lib", "$SdkLib/runtimeobject.lib")
             }
             if ($case -eq 'draw') {
                 node dev/fixtures/browser-d3d11-shaders.mjs "$dir/shader-fixture-code.h"

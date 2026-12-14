@@ -11,6 +11,48 @@
 
 #ifdef PROBE_BROWSER
 #include <dwrite_3.h>
+#include <winstring.h>
+
+/* Exercise the collection factory used by Windows.Globalization. */
+static void check_string_vector(void)
+{
+    static const IID factory_id={0x08c77958,0x89bf,0x5cf8,{0xa9,0xcd,0xc7,0x21,0x47,0xb9,0xb3,0xa9}};
+    const WCHAR class_name[]=L"Windows.Foundation.Collections.Detail.Vector";
+    HMODULE dll=LoadLibraryW(L"wintypes.dll");
+    HRESULT (WINAPI *get_factory)(HSTRING,IUnknown **)=(void *)GetProcAddress(dll,"DllGetActivationFactory");
+    IUnknown *activation,*factory,*vector,*view;
+    HSTRING name,a,b,copy;
+    if (!dll || !get_factory || FAILED(WindowsCreateString(class_name,ARRAYSIZE(class_name)-1,&name)) ||
+        FAILED(get_factory(name,&activation)) ||
+        FAILED(IUnknown_QueryInterface(activation,&factory_id,(void **)&factory))) ExitProcess(210);
+    WindowsDeleteString(name);
+    IUnknown_Release(activation);
+    typedef HRESULT (WINAPI *create_fn)(IUnknown *,IUnknown **);
+    typedef HRESULT (WINAPI *append_fn)(IUnknown *,HSTRING);
+    typedef HRESULT (WINAPI *find_fn)(IUnknown *,HSTRING,UINT32 *,BOOLEAN *);
+    typedef HRESULT (WINAPI *read_fn)(IUnknown *,UINT32,HSTRING *);
+    typedef HRESULT (WINAPI *clear_fn)(IUnknown *);
+#define METHOD(obj,slot,type) ((type)((const void *const *)(obj)->lpVtbl)[slot])
+    if (FAILED(METHOD(factory,27,create_fn)(factory,&vector))) ExitProcess(211);
+    IUnknown_Release(factory);
+    if (FAILED(WindowsCreateString(L"ko-KR",5,&a)) || FAILED(WindowsCreateString(L"ko-KR",5,&b)) ||
+        FAILED(METHOD(vector,13,append_fn)(vector,a))) ExitProcess(212);
+    WindowsDeleteString(a);
+    UINT32 index;
+    BOOLEAN found;
+    if (FAILED(METHOD(vector,9,find_fn)(vector,b,&index,&found)) || !found || index ||
+        FAILED(METHOD(vector,8,create_fn)(vector,&view)) ||
+        FAILED(METHOD(vector,15,clear_fn)(vector))) ExitProcess(213);
+    IUnknown_Release(vector);
+    INT32 order;
+    if (FAILED(METHOD(view,6,read_fn)(view,0,&copy)) ||
+        FAILED(WindowsCompareStringOrdinal(copy,b,&order)) || order) ExitProcess(214);
+    WindowsDeleteString(copy);
+    WindowsDeleteString(b);
+    IUnknown_Release(view);
+    FreeLibrary(dll);
+#undef METHOD
+}
 
 static void check_directwrite(IDWriteFactory *factory, IDWriteTextFormat *format)
 {
@@ -430,6 +472,7 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
     const D2D1_RECT_F box={2,2,62,46};
     ID2D1SolidColorBrush *brush=NULL;
 #ifdef PROBE_BROWSER
+    check_string_vector();
     check_directwrite(factory,format);
     /* XAML caches brushes across contexts on the same D2D device. */
     hr=ID2D1RenderTarget_CreateSolidColorBrush((ID2D1RenderTarget *)brush_context,&white,NULL,&brush);
