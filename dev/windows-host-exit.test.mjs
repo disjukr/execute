@@ -155,7 +155,7 @@ try {
   if (calculatorUI || packagedNotepad) {
     bundledOnly.add("uxtheme.dll");
     bundledOnly.add("wintypes.dll");
-    if (packagedNotepad && process.env.EXECUTE_TEST_WEBGPU) bundledOnly.add("dcomp.dll");
+    if (process.env.EXECUTE_TEST_WEBGPU) bundledOnly.add("dcomp.dll");
   }
   const systemReads = [];
   if (verifyDwrite) {
