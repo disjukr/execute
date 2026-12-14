@@ -39,7 +39,18 @@ void free(void *ptr)
 #include "../../process/process-services.h"
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 #undef RtlGenRandom
-#define RtlGenRandom(buffer,count) GuiRequest(NULL,GUI_GUEST_RANDOM,count,(unsigned *)(buffer))
+/* Web Crypto accepts at most 65536 bytes per getRandomValues call. */
+static BOOL guest_random(BYTE *buffer,ULONG count)
+{
+    while (count) {
+        ULONG chunk=count>65536 ? 65536 : count;
+        if (!GuiRequest(NULL,GUI_GUEST_RANDOM,chunk,(unsigned *)buffer)) return FALSE;
+        buffer+=chunk;
+        count-=chunk;
+    }
+    return TRUE;
+}
+#define RtlGenRandom(buffer,count) guest_random(buffer,count)
 #include "wine-bcrypt-hash.inc"
 
 #include <winternl.h>
