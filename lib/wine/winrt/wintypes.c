@@ -66,8 +66,23 @@ typedef struct IIterator_HSTRINGVtbl IIterator_HSTRINGVtbl;
 #undef IInspectable_AddRef
 static ULONG IInspectable_AddRef(void *p) {
     IInspectable *obj=p;
-    return obj->lpVtbl->AddRef(obj);
+    return obj ? obj->lpVtbl->AddRef(obj) : 0;
 }
+#define IIterator_IInspectable_get_HasCurrent(p,v) ((p)->lpVtbl->get_HasCurrent(p,v))
+#define IIterable_IInspectable_First(p,v) ((p)->lpVtbl->First(p,v))
+#define IIterable_IInspectable_Release(p) ((p)->lpVtbl->Release(p))
+#define IVectorView_IInspectable_GetAt(p,i,v) ((p)->lpVtbl->GetAt(p,i,v))
+#define IVectorView_IInspectable_Release(p) ((p)->lpVtbl->Release(p))
+#define IVectorView_IInspectable_GetMany(p,i,n,v,c) ((p)->lpVtbl->GetMany(p,i,n,v,c))
+#define IVectorView_IInspectable_QueryInterface(p,i,v) ((p)->lpVtbl->QueryInterface(p,i,v))
+#define IVector_IInspectable_Clear(p) ((p)->lpVtbl->Clear(p))
+#define IVector_IInspectable_RemoveAtEnd(p) ((p)->lpVtbl->RemoveAtEnd(p))
+#define IVector_IInspectable_InsertAt(p,i,v) ((p)->lpVtbl->InsertAt(p,i,v))
+#define IVector_IInspectable_GetView(p,v) ((p)->lpVtbl->GetView(p,v))
+#define IVector_IInspectable_Append(p,v) ((p)->lpVtbl->Append(p,v))
+typedef struct IIterator_IInspectableVtbl IIterator_IInspectableVtbl;
+#undef IInspectable_Release
+static ULONG IInspectable_Release(IInspectable *p) { return p ? p->lpVtbl->Release(p) : 0; }
 #include "wine-vector.inc"
 
 static const WCHAR vector_name[]=L"Windows.Foundation.Collections.Detail.Vector";
@@ -102,11 +117,26 @@ static HRESULT WINAPI create_strings(void *self,IVector_HSTRING **out){
     *out=NULL;
     return vector_hstring_create(out);
 }
+/* XAML's reference-vector descriptor supplies three borrowed type names
+ * followed by the element and collection interface IDs. */
+struct reference_vector_type {
+    HSTRING names[3];
+    IID element, vector, view, iterable, iterator;
+};
+static HRESULT WINAPI create_objects(void *self,const struct reference_vector_type *type,IVector_IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!type) return E_INVALIDARG;
+    if (!eq(&type->element,&IID_IInspectable)) return E_NOTIMPL;
+    const struct vector_iids ids={type->iterable,type->iterator,type->vector,type->view};
+    return vector_inspectable_create(&ids,out);
+}
 #define BASE qi,add,release,ids,classname,trust
 static const void *const factory_vt[]={BASE,unsupported};
 /* Windows.Globalization uses the HSTRING vector constructor at slot 27. */
 static const void *const statics_vt[]={
-    BASE, [6 ... 26]=unsupported, [27]=create_strings, [28 ... 31]=unsupported
+    BASE, [6 ... 26]=unsupported, [27]=create_strings, [28]=unsupported, [29]=unsupported, [30]=create_objects, [31]=unsupported
 };
 static const void *factory=factory_vt,*statics=statics_vt;
 HRESULT WINAPI DllGetActivationFactory(HSTRING name,void **out){

@@ -14,7 +14,7 @@
 #include <winstring.h>
 
 /* Exercise the collection factory used by Windows.Globalization. */
-static void check_string_vector(void)
+static void check_vectors(void)
 {
     static const IID factory_id={0x08c77958,0x89bf,0x5cf8,{0xa9,0xcd,0xc7,0x21,0x47,0xb9,0xb3,0xa9}};
     const WCHAR class_name[]=L"Windows.Foundation.Collections.Detail.Vector";
@@ -34,6 +34,28 @@ static void check_string_vector(void)
     typedef HRESULT (WINAPI *clear_fn)(IUnknown *);
 #define METHOD(obj,slot,type) ((type)((const void *const *)(obj)->lpVtbl)[slot])
     if (FAILED(METHOD(factory,27,create_fn)(factory,&vector))) ExitProcess(211);
+    // Keep only the vector view alive. The vector owns its elements, and
+    // the view owns its own copy of the caller's collection interface IDs.
+    IUnknown *objects,*snapshot,*item,*queried;
+    struct descriptor { HSTRING names[3]; IID element, vector, view, iterable, iterator; } type={
+        {NULL,NULL,NULL}, {0xaf86e2e0,0xb12d,0x4c6a,{0x9c,0x5a,0xd7,0xaa,0x65,0x10,0x1e,0x90}},
+        {1},{2},{3},{4}
+    };
+    typedef HRESULT (WINAPI *create_objects_fn)(IUnknown *,const struct descriptor *,IUnknown **);
+    if (FAILED(METHOD(factory,30,create_objects_fn)(factory,&type,&objects))) ExitProcess(215);
+    const IID view_id=type.view;
+    type.view.Data1=9;
+    typedef HRESULT (WINAPI *push_fn)(IUnknown *,IUnknown *);
+    typedef HRESULT (WINAPI *at_fn)(IUnknown *,UINT32,IUnknown **);
+    if (FAILED(METHOD(objects,13,push_fn)(objects,vector)) ||
+        FAILED(METHOD(objects,8,create_fn)(objects,&snapshot)) ||
+        FAILED(METHOD(objects,15,clear_fn)(objects))) ExitProcess(216);
+    IUnknown_Release(objects);
+    if (FAILED(IUnknown_QueryInterface(snapshot,&view_id,(void **)&queried))) ExitProcess(218);
+    IUnknown_Release(queried);
+    if (FAILED(METHOD(snapshot,6,at_fn)(snapshot,0,&item)) || item!=vector) ExitProcess(217);
+    IUnknown_Release(item);
+    IUnknown_Release(snapshot);
     IUnknown_Release(factory);
     if (FAILED(WindowsCreateString(L"ko-KR",5,&a)) || FAILED(WindowsCreateString(L"ko-KR",5,&b)) ||
         FAILED(METHOD(vector,13,append_fn)(vector,a))) ExitProcess(212);
@@ -472,7 +494,7 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
     const D2D1_RECT_F box={2,2,62,46};
     ID2D1SolidColorBrush *brush=NULL;
 #ifdef PROBE_BROWSER
-    check_string_vector();
+    check_vectors();
     check_directwrite(factory,format);
     /* XAML caches brushes across contexts on the same D2D device. */
     hr=ID2D1RenderTarget_CreateSolidColorBrush((ID2D1RenderTarget *)brush_context,&white,NULL,&brush);
