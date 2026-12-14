@@ -1,3 +1,6 @@
+#ifndef MOD_NOREPEAT
+#define MOD_NOREPEAT 0x4000
+#endif
 /* A browser server session has a single virtual desktop. Wine owns its
  * windows and queues. Its shared objects live inside server linear memory. */
 static struct desktop *display_desktop;

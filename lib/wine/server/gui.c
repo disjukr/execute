@@ -46,6 +46,12 @@ static void dispose_queue(struct object *obj)
     struct timer *timer,*next;
     LIST_FOR_EACH_ENTRY_SAFE(timer,next,&q->pending_timers,struct timer,entry) free_timer(q,timer);
     LIST_FOR_EACH_ENTRY_SAFE(timer,next,&q->expired_timers,struct timer,entry) free_timer(q,timer);
+    struct hotkey *hotkey,*next_hotkey;
+    LIST_FOR_EACH_ENTRY_SAFE(hotkey,next_hotkey,&q->input->desktop->hotkeys,struct hotkey,entry) {
+        if (hotkey->queue!=q) continue;
+        list_remove(&hotkey->entry);
+        free(hotkey);
+    }
     empty_msg_list(&q->msg_list[POST_MESSAGE]);
     empty_msg_list(&q->msg_list[SEND_MESSAGE]);
     while (!list_empty(&q->send_result))
@@ -119,6 +125,7 @@ static void release_display_window(struct window *w)
     }
     struct message *msg,*next;
     struct msg_queue *q=w->thread->queue;
+    free_hotkeys(w->desktop,w->handle);
     struct timer *timer,*next_timer;
     LIST_FOR_EACH_ENTRY_SAFE(timer,next_timer,&q->pending_timers,struct timer,entry)
         if (timer->win==w->handle) free_timer(q,timer);
@@ -571,7 +578,7 @@ EXPORT("openChildWindow") unsigned open_child_window(unsigned tid,user_handle_t 
         (style&~allowed) || (ex&~(WS_EX_NOPARENTNOTIFY|WS_EX_CONTROLPARENT|WS_EX_CLIENTEDGE|
                                   WS_EX_LAYOUTRTL|WS_EX_NOINHERITLAYOUT|WS_EX_NOREDIRECTIONBITMAP|
                                   WS_EX_LAYERED)) ||
-        !width || !height || width>4096 || height>4096 || length>MAX_ATOM_LEN ||
+        width>4096 || height>4096 || length>MAX_ATOM_LEN ||
         x<INT_MIN+4096 || y<INT_MIN+4096 || x>INT_MAX-4096 || y>INT_MAX-4096)
         return 0;
     unsigned depth=0;
@@ -1162,6 +1169,46 @@ EXPORT("caret") unsigned guest_caret(unsigned tid,unsigned hwnd,unsigned action,
         result[3]=state->caret_rect.right;
         result[4]=state->caret_rect.bottom;
     }
+    return ERROR_SUCCESS;
+}
+
+/* The browser already delivers keyboard input to Wine's queue_keyboard_message.
+ * Share its hotkey list and conflict rules across all guest processes. */
+EXPORT("hotKey") unsigned guest_hot_key(unsigned tid,user_handle_t hwnd,int id,unsigned flags,unsigned key,int add)
+{
+    current=get_ptid_entry(tid);
+    if (!current) return ERROR_INVALID_PARAMETER;
+    if (!start_display() || !init_thread_queue(current)) return ERROR_NOT_ENOUGH_MEMORY;
+    if (hwnd) {
+        struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+        if (!w) return ERROR_INVALID_WINDOW_HANDLE;
+        if (w->thread!=current) return ERROR_WINDOW_OF_OTHER_THREAD;
+        hwnd=w->handle;
+    }
+    const unsigned modifiers=MOD_ALT|MOD_CONTROL|MOD_SHIFT|MOD_WIN;
+    if (add && (key>255 || flags&~(modifiers|MOD_NOREPEAT))) return ERROR_INVALID_PARAMETER;
+    struct hotkey *entry,*match=NULL;
+    LIST_FOR_EACH_ENTRY(entry,&display_desktop->hotkeys,struct hotkey,entry) {
+        if (add && entry->vkey==key && (entry->flags&modifiers)==(flags&modifiers))
+            return ERROR_HOTKEY_ALREADY_REGISTERED;
+        if (entry->queue==current->queue && entry->win==hwnd && entry->id==id) match=entry;
+    }
+    if (!add) {
+        if (!match) return ERROR_HOTKEY_NOT_REGISTERED;
+        list_remove(&match->entry);
+        free(match);
+        return ERROR_SUCCESS;
+    }
+    if (!match) {
+        match=mem_alloc(sizeof(*match));
+        if (!match) return ERROR_NOT_ENOUGH_MEMORY;
+        list_add_tail(&display_desktop->hotkeys,&match->entry);
+        match->queue=current->queue;
+        match->id=id;
+        match->win=hwnd;
+    }
+    match->vkey=key;
+    match->flags=flags;
     return ERROR_SUCCESS;
 }
 

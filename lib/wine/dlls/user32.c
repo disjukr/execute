@@ -279,6 +279,22 @@ UINT WINAPI GetDpiForWindow(HWND hwnd)
 {
     return ReadDpi((ULONG_PTR)hwnd,WINDOW_DPI_VALUE);
 }
+/* The guest desktop and its non-client driver already use one shared DPI.
+ * There is no separate system-DPI bitmap to scale on this desktop. */
+BOOL WINAPI EnableNonClientDpiScaling(HWND hwnd)
+{
+    DWORD thread=GetWindowThreadProcessId(hwnd,NULL);
+    if (!thread) return FALSE;
+    if (thread!=GetCurrentThreadId()) {
+        SetLastError(ERROR_WINDOW_OF_OTHER_THREAD);
+        return FALSE;
+    }
+    if (GetWindowLongW(hwnd,GWL_STYLE)&WS_CHILD) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    return GetDpiForWindow(hwnd)==GUEST_DESKTOP_DPI;
+}
 DPI_AWARENESS_CONTEXT WINAPI GetWindowDpiAwarenessContext(HWND hwnd)
 {
     return (DPI_AWARENESS_CONTEXT)ReadDpi((ULONG_PTR)hwnd,WINDOW_DPI_CONTEXT);
@@ -814,6 +830,24 @@ BOOL WINAPI RemoveMenu(HMENU handle,UINT item,UINT flags)
     return FALSE;
 }
 #endif
+#ifdef _WIN64
+static BOOL change_hot_key(HWND hwnd,int id,unsigned *key)
+{
+    const DWORD error=GuiRequest(hwnd,GUI_HOT_KEY,(unsigned)id,key);
+    if (error) SetLastError(error);
+    return !error;
+}
+BOOL WINAPI RegisterHotKey(HWND hwnd,int id,UINT modifiers,UINT key)
+{
+    unsigned args[2]={modifiers,key};
+    return change_hot_key(hwnd,id,args);
+}
+BOOL WINAPI UnregisterHotKey(HWND hwnd,int id)
+{
+    return change_hot_key(hwnd,id,NULL);
+}
+#endif
+
 UINT WINAPI GetMenuItemID(HMENU menu, INT position)
 {
     if (position < 0) return (UINT)-1;
@@ -959,7 +993,7 @@ ATOM WINAPI RegisterClassExW(const WNDCLASSEXW *wc)
     /* The ordinary server registers process-local class names and WndProcs.
      * Its compact raster redraws the client on resize along either axis. */
     const UINT cursor=system_cursor_id(wc->hCursor);
-    if ((wc->style&~(CS_HREDRAW|CS_VREDRAW)) || wc->cbClsExtra || !valid_window_extra(wc->cbWndExtra) ||
+    if ((wc->style&~(CS_HREDRAW|CS_VREDRAW|CS_DBLCLKS)) || wc->cbClsExtra || !valid_window_extra(wc->cbWndExtra) ||
         (wc->hCursor && !cursor)) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return 0;
@@ -1773,7 +1807,7 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
     if(style&WS_THICKFRAME) {cs->cx-=2*GUEST_FRAME_THICKNESS;cs->cy-=2*GUEST_FRAME_THICKNESS;}
     if((style&WS_CAPTION)==WS_CAPTION) cs->cy-=GUEST_FRAME_CAPTION;
     if(menu) cs->cy-=GUEST_FRAME_MENU;
-    if (message_only || !(style&WS_VISIBLE)) {
+    if (message_only || (!child && !(style&WS_VISIBLE))) {
         if(cs->cx<=0)cs->cx=1;
         if(cs->cy<=0)cs->cy=1;
     }
@@ -1794,7 +1828,9 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
     }
     GuiRequest(hwnd,GUI_WINDOW_STYLE,style,NULL);
     if(message_only || !style) GuiRequest(hwnd,GUI_HIDE,0,NULL);
-    HDC dc=DisplayDC(hwnd,cs->cx,cs->cy,child ? NULL : cs->hMenu);
+    /* A placeholder child can be empty until the parent arranges it.
+     * Only GDI storage needs a pixel. USER and the DOM keep the exact rect. */
+    HDC dc=DisplayDC(hwnd,max(1,cs->cx),max(1,cs->cy),child ? NULL : cs->hMenu);
     WNDPROC proc=window_procedure(hwnd);
 #ifdef _WIN64
     if (!dc || !proc || !allocate_window_extra(hwnd,name)) goto fail;
