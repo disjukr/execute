@@ -367,8 +367,17 @@ unsigned start(void)
     if (NtGetNlsSectionPtr(11,0,0,&section,&section_size)!=0xc0000034) return 21;
     if (NtGetNlsSectionPtr(11,1252,0,(void **)0x7ffe0000,&section_size)!=0xc0000005) return 22;
     unsigned token_info=0x12345678, used=99;
-    if (NtQueryInformationToken((void *)-4,3,&token_info,4,&used)!=0xc00000bb ||
-        token_info!=0x12345678 || used!=99) return 23;
+    if (NtQueryInformationToken((void *)-4,3,&token_info,4,&used)!=0xc0000023 ||
+        token_info!=0x12345678 || used!=16) return 23;
+    /* TOKEN_USER contains a pointer back into the caller's own buffer. */
+    for (int pseudo=-4; pseudo>=-6; pseudo-=2) {
+        struct { void *sid; uint32_t attributes, padding; uint32_t user[7]; } user;
+        void *handle=(void *)(intptr_t)pseudo;
+        if (NtQueryInformationToken(handle,1,NULL,0,&used)!=0xc0000023 || used!=44 ||
+            NtQueryInformationToken(handle,1,&user,sizeof(user),&used) || used!=44 ||
+            user.sid!=user.user || user.attributes || user.user[0]!=0x501 ||
+            user.user[1]!=0x05000000 || user.user[2]!=21 || user.user[6]!=1000) return 125;
+    }
     if (NtQueryInformationToken((void *)1,29,&token_info,4,&used)!=0xc0000008) return 24;
     unsigned elevation=99, length=0;
     if (NtQueryInformationToken((void *)-4,20,NULL,0,&length)!=0xc0000023 || length!=4 ||
