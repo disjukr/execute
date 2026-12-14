@@ -731,3 +731,12 @@ IsThreadAFiber @797
 SetThreadAffinityMask @798
 AllocConsole @799
 FreeConsole @800
+IsProcessInJob @801
+QueryInformationJobObject @802
+GetDiskFreeSpaceW @803
+GetDiskFreeSpaceA @804
+GetWindowsDirectoryA @805
+LocalFileTimeToFileTime @806
+DosDateTimeToFileTime @807
+TzSpecificLocalTimeToSystemTime @808
+GetUserDefaultLangID @809

@@ -131,6 +131,12 @@ static LONGLONG guest_time_zone_bias(void)
     return (LONGLONG)(((ULONGLONG)(ULONG)high << 32) | low);
 }
 
+static NTSTATUS guest_local_time_to_system(const LARGE_INTEGER *local, LARGE_INTEGER *system)
+{
+    system->QuadPart=local->QuadPart+guest_time_zone_bias();
+    return STATUS_SUCCESS;
+}
+
 static void guest_system_time_to_local(const LARGE_INTEGER *system, LARGE_INTEGER *local)
 {
     local->QuadPart=system->QuadPart-guest_time_zone_bias();
@@ -754,6 +760,34 @@ BOOL WINAPI execute_GetFileSecurityW(LPCWSTR path,SECURITY_INFORMATION requested
 }
 
 static const WCHAR *guest_volume_chr(const WCHAR *,WCHAR);
+/* The process server does not assign jobs. A null job asks about the
+ * process's own job, while an explicit job requires a real job handle. */
+static NTSTATUS guest_is_process_in_job(HANDLE process,HANDLE job)
+{
+    if (job) return STATUS_INVALID_HANDLE;
+    if (process!=GetCurrentProcess() && !GetProcessId(process))
+        return GetLastError()==ERROR_ACCESS_DENIED ? STATUS_ACCESS_DENIED : STATUS_INVALID_HANDLE;
+    return STATUS_PROCESS_NOT_IN_JOB;
+}
+
+BOOL WINAPI QueryInformationJobObject(HANDLE job,JOBOBJECTINFOCLASS kind,void *data,DWORD size,DWORD *used)
+{
+    SetLastError(job ? ERROR_INVALID_HANDLE : ERROR_ACCESS_DENIED);
+    return FALSE;
+}
+
+BOOL WINAPI GetDiskFreeSpaceW(const WCHAR *root,DWORD *sectors,DWORD *bytes,DWORD *free,DWORD *total)
+{
+    ULARGE_INTEGER available,capacity;
+    if (!GetDiskFreeSpaceExW(root,&available,&capacity,NULL)) return FALSE;
+    /* The same allocation unit is exposed by FileFsSizeInformation. */
+    if (sectors) *sectors=8;
+    if (bytes) *bytes=512;
+    if (free) *free=min(available.QuadPart/4096,MAXDWORD);
+    if (total) *total=min(capacity.QuadPart/4096,MAXDWORD);
+    return TRUE;
+}
+
 #include "wine-kernelbase-apis.inc"
 #include "kernelbase-token-access.h"
 #undef NtWaitForMultipleObjects

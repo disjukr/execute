@@ -511,6 +511,31 @@ static void check_console_lifetime(HMODULE kernel)
     for (int i=0;i<3;i++) SetStdHandle(STD_INPUT_HANDLE-i,save[i]);
 }
 
+static void check_runtime_environment(HMODULE kernel)
+{
+    BOOL (WINAPI *in_job)(HANDLE,HANDLE,BOOL *)=(void *)required(kernel,"IsProcessInJob");
+    BOOL (WINAPI *disk)(LPCSTR,DWORD *,DWORD *,DWORD *,DWORD *)=(void *)required(kernel,"GetDiskFreeSpaceA");
+    BOOL (WINAPI *space)(LPCWSTR,ULARGE_INTEGER *,ULARGE_INTEGER *,ULARGE_INTEGER *)=(void *)required(kernel,"GetDiskFreeSpaceExW");
+    BOOL (WINAPI *dos)(WORD,WORD,FILETIME *)=(void *)required(kernel,"DosDateTimeToFileTime");
+    BOOL (WINAPI *utc)(const FILETIME *,FILETIME *)=(void *)required(kernel,"LocalFileTimeToFileTime");
+    BOOL (WINAPI *zone)(const TIME_ZONE_INFORMATION *,const SYSTEMTIME *,SYSTEMTIME *)=
+        (void *)required(kernel,"TzSpecificLocalTimeToSystemTime");
+    BOOL member=TRUE;
+    if (!in_job(GetCurrentProcess(),NULL,&member) || member || in_job(NULL,NULL,&member)) ExitProcess(2171);
+    DWORD sectors,bytes,free,total;
+    ULARGE_INTEGER available,capacity;
+    if (space(L"C:\\",&available,&capacity,NULL) &&
+        (!disk("C:\\",&sectors,&bytes,&free,&total) || sectors*bytes!=4096 ||
+         free!=available.QuadPart/4096 || total!=capacity.QuadPart/4096)) ExitProcess(2172);
+    SYSTEMTIME date={.wYear=2024,.wMonth=2,.wDay=29,.wHour=12},result;
+    TIME_ZONE_INFORMATION tz={.Bias=-540};
+    FILETIME file,local;
+    if (!zone(&tz,&date,&result) || result.wDay!=29 || result.wHour!=3) ExitProcess(2173);
+    if (!dos((44<<9)|(2<<5)|29,12<<11,&file)) ExitProcess(2174);
+    if (!utc(&file,&local) || file.dwHighDateTime!=local.dwHighDateTime || file.dwLowDateTime!=local.dwLowDateTime) ExitProcess(2175);
+    if (dos((43<<9)|(2<<5)|29,0,&file)) ExitProcess(2176);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -531,6 +556,7 @@ static void check_wine_imports(void)
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
     check_console_lifetime(kernel32);
+    check_runtime_environment(kernel32);
     check_ui_languages(base);
     check_utf8_conversion();
     check_kernelbase_services();

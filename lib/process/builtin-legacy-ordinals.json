@@ -626,7 +626,16 @@
     ["IsThreadAFiber","kernelbase.IsThreadAFiber"],
     ["SetThreadAffinityMask","kernelbase.SetThreadAffinityMask"],
     ["AllocConsole","kernelbase.AllocConsole"],
-    ["FreeConsole","kernelbase.FreeConsole"]
+    ["FreeConsole","kernelbase.FreeConsole"],
+    ["IsProcessInJob","kernelbase.IsProcessInJob"],
+    ["QueryInformationJobObject","kernelbase.QueryInformationJobObject"],
+    ["GetDiskFreeSpaceW","kernelbase.GetDiskFreeSpaceW"],
+    ["GetDiskFreeSpaceA","kernelbase.GetDiskFreeSpaceA"],
+    ["GetWindowsDirectoryA","kernelbase.GetWindowsDirectoryA"],
+    ["LocalFileTimeToFileTime","kernelbase.LocalFileTimeToFileTime"],
+    ["DosDateTimeToFileTime","kernelbase.DosDateTimeToFileTime"],
+    ["TzSpecificLocalTimeToSystemTime","kernelbase.TzSpecificLocalTimeToSystemTime"],
+    ["GetUserDefaultLangID","kernelbase.GetUserDefaultLangID"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
