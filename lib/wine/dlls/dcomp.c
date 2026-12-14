@@ -56,6 +56,8 @@ struct device {
     LONG refs;
     ULONGLONG commit_generation;
     UINT completed_batch;
+    DWORD readback_tick, callback_thread;
+    BOOL optimize_white_pixel, disable_d2d_preservation;
     target *targets;
 #ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
     IDXGIDevice *renderer;
@@ -1145,14 +1147,51 @@ static const void *const device3_vt[] = {
     no_object,no_object,no_object,no_object,no_object,no_object,
     no_object,no_object,no_object,no_object,no_object,no_object
 };
+/* Inbox XAML uses the extended desktop partner ABI. The guest supplies a
+ * synchronous channel, so Flush has no pending packets after Commit. */
+static HRESULT WINAPI snap_animation_time(device_iface *iface)
+{
+    iface->owner->readback_tick=GetTickCount();
+    return S_OK;
+}
+static HRESULT WINAPI register_callback_thread(device_iface *iface)
+{
+    iface->owner->callback_thread=GetCurrentThreadId();
+    return S_OK;
+}
+static HRESULT WINAPI optimize_white(device_iface *iface,BOOL enable)
+{
+    iface->owner->optimize_white_pixel=!!enable;
+    return S_OK;
+}
+static HRESULT WINAPI disable_preservation(device_iface *iface)
+{
+    iface->owner->disable_d2d_preservation=TRUE;
+    return S_OK;
+}
+static UINT WINAPI maximum_texture_size(device_iface *iface)
+{
+#ifdef EXECUTE_TEST_DCOMP_BROWSER_TEXTURE
+    return GRAPHICS_RENDER_TARGET_MAX_EDGE;
+#else
+    return DCOMP_RASTER_MAX_EDGE;
+#endif
+}
+static HRESULT WINAPI synchronized_commit(device_iface *iface,HANDLE sync)
+{
+    if (sync) return E_NOTIMPL;
+    return commit(iface);
+}
+static HRESULT WINAPI flush_composition(device_iface *iface) { return S_OK; }
 static const void *const desktop_vt[] = {
     DEVICE2_PREFIX,create_target,no_handle_surface,create_source,
     no_shared_resource,no_resource_handle,from_shared_visual,
-    not_implemented,not_implemented,not_implemented,not_implemented,not_implemented,
-    not_implemented,not_implemented,not_implemented,not_implemented,not_implemented,
-    not_implemented,not_implemented,not_implemented,not_implemented,not_implemented,
-    query_batch,query_batch,
-    [47 ... 69]=not_implemented
+    [30 ... 31]=not_implemented,[32]=optimize_white,
+    [33 ... 34]=not_implemented,[35]=disable_preservation,[36]=flush_composition,
+    [37 ... 44]=not_implemented,[45]=query_batch,[46]=query_batch,
+    [47 ... 56]=not_implemented,[57]=register_callback_thread,[58]=not_implemented,
+    [59]=snap_animation_time,[60]=maximum_texture_size,
+    [61 ... 68]=not_implemented,[69]=synchronized_commit
 };
 _Static_assert(sizeof(desktop_vt)/sizeof(*desktop_vt)==70,"Desktop partner method table");
 /* WinAppSDK selects the commit notification event through slot 5. */

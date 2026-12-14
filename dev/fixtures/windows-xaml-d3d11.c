@@ -88,7 +88,11 @@ static void check_composition_interop(ID3D11Device *gpu)
     IUnknown_Release(identity);
     if (FAILED(COMP_METHOD(projection,17,get_fn)(projection,&curve)) ||
         FAILED(IUnknown_QueryInterface(projection,&partner_id,(void **)&device))) ExitProcess(226);
-    if (FAILED(COMP_METHOD(device,3,commit_fn)(device))) ExitProcess(227);
+    typedef UINT (WINAPI *max_texture_fn)(IUnknown *);
+    if (FAILED(COMP_METHOD(device,59,commit_fn)(device)) ||
+        COMP_METHOD(device,60,max_texture_fn)(device) != 2048 ||
+        FAILED(COMP_METHOD(device,36,commit_fn)(device)) ||
+        FAILED(COMP_METHOD(device,3,commit_fn)(device))) ExitProcess(227);
     static const IID interop={0xe7894c70,0xaf56,0x4f52,{0xb3,0x82,0x4b,0x3c,0xd2,0x63,0xdc,0x6f}};
     IUnknown *partner,*closed=NULL;
     if (FAILED(IUnknown_QueryInterface(device,&interop,(void **)&partner)) ||
