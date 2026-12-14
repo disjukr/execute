@@ -55,6 +55,26 @@ static void check_service_sid(void)
         !sacl(&sd,TRUE,&entry.acl,FALSE) || !dacl(&sd,TRUE,NULL,TRUE) || sd.Sacl!=&entry.acl ||
         sd.Dacl || sd.Control!=(SE_SACL_PRESENT|SE_DACL_PRESENT|SE_DACL_DEFAULTED) ||
         !sacl(&sd,FALSE,NULL,FALSE) || (sd.Control&SE_SACL_PRESENT)) ExitProcess(594);
+    HMODULE advapi=LoadLibraryW(L"advapi32.dll");
+    PSID_IDENTIFIER_AUTHORITY (WINAPI *id)(PSID)=(void *)required(advapi,"GetSidIdentifierAuthority");
+    BOOL (WINAPI *add_ex)(PACL,DWORD,DWORD,DWORD,PSID)=(void *)required(advapi,"AddAccessAllowedAceEx");
+    BOOL (WINAPI *get)(PACL,DWORD,void **)=(void *)required(advapi,"GetAce");
+    BOOL (WINAPI *remove_ace)(PACL,DWORD)=(void *)required(advapi,"DeleteAce");
+    BOOL (WINAPI *get_dacl)(PSECURITY_DESCRIPTOR,BOOL *,PACL *,BOOL *)=
+        (void *)required(advapi,"GetSecurityDescriptorDacl");
+    BOOL present=FALSE,defaulted=TRUE;
+    PACL acl=NULL;
+    void *ace=NULL;
+    if (id(&sid)!=&sid.IdentifierAuthority || !initialize(&entry.acl,sizeof(entry),ACL_REVISION) ||
+        !add_ex(&entry.acl,ACL_REVISION,OBJECT_INHERIT_ACE,GENERIC_READ,&sid) ||
+        !add_ex(&entry.acl,ACL_REVISION,CONTAINER_INHERIT_ACE,GENERIC_WRITE,&sid) ||
+        !dacl(&sd,TRUE,&entry.acl,FALSE) || !get_dacl(&sd,&present,&acl,&defaulted) ||
+        !present || defaulted || acl!=&entry.acl || !get(acl,0,&ace) || ace!=&entry.header ||
+        entry.header.AceFlags!=OBJECT_INHERIT_ACE || !remove_ace(acl,0) || acl->AceCount!=1 ||
+        entry.header.AceFlags!=CONTAINER_INHERIT_ACE || entry.mask!=GENERIC_WRITE ||
+        get(acl,1,&ace) || GetLastError()!=ERROR_INVALID_PARAMETER || !remove_ace(acl,0) ||
+        acl->AceCount || remove_ace(acl,0) || !valid(acl))
+        ExitProcess(2183);
     BOOL (WINAPI *apply)(HANDLE,SECURITY_INFORMATION,PSECURITY_DESCRIPTOR)=
         (void *)required(base,"SetKernelObjectSecurity");
     HANDLE event=CreateEventW(NULL,FALSE,FALSE,NULL);

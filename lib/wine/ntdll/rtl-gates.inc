@@ -233,3 +233,5 @@ RTL_GATE_RETURN(uint32_t, RtlAddAccessAllowedAceEx, (uintptr_t, uint32_t, uint32
 RTL_GATE_RETURN(uint32_t, RtlIsCriticalSectionLockedByThread, (uintptr_t), (regs.gpr[1]))
 RTL_GATE_RETURN(uint32_t, RtlAnsiStringToUnicodeSize, (uintptr_t), (regs.gpr[1]))
 RTL_GATE_RETURN(uint32_t, RtlAddMandatoryAce, (uintptr_t, uint32_t, uint32_t, uint32_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9], stack_argument(40), stack_argument(48)))
+RTL_GATE_RETURN(uint32_t, RtlGetAce, (uintptr_t, uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
+RTL_GATE_RETURN(uint32_t, RtlDeleteAce, (uintptr_t, uint32_t), (regs.gpr[1], regs.gpr[2]))

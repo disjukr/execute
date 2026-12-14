@@ -779,3 +779,8 @@ PeekConsoleInputA @845
 PeekConsoleInputW @846
 Beep @847
 SystemTimeToTzSpecificLocalTime @848
+DeleteAce=execute_DeleteAce @849
+GetSidIdentifierAuthority=execute_GetSidIdentifierAuthority @850
+AddAccessAllowedAceEx=execute_AddAccessAllowedAceEx @851
+GetAce=execute_GetAce @852
+GetSecurityDescriptorDacl=execute_GetSecurityDescriptorDacl @853

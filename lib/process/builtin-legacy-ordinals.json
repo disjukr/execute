@@ -1183,7 +1183,9 @@
     ["NtUnlockVirtualMemory","code"],
     ["NtFlushVirtualMemory","code"],
     ["NtQueueApcThread","code"],
-    ["vDbgPrintExWithPrefix","code"]
+    ["vDbgPrintExWithPrefix","code"],
+    ["RtlGetAce","code"],
+    ["RtlDeleteAce","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
@@ -1261,6 +1263,11 @@
     ["CryptCreateHash","cryptsp.CryptCreateHash"],
     ["CryptHashData","cryptsp.CryptHashData"],
     ["CryptDestroyHash","cryptsp.CryptDestroyHash"],
-    ["CryptGetHashParam","cryptsp.CryptGetHashParam"]
+    ["CryptGetHashParam","cryptsp.CryptGetHashParam"],
+    ["DeleteAce","kernelbase.DeleteAce"],
+    ["GetSidIdentifierAuthority","kernelbase.GetSidIdentifierAuthority"],
+    ["AddAccessAllowedAceEx","kernelbase.AddAccessAllowedAceEx"],
+    ["GetAce","kernelbase.GetAce"],
+    ["GetSecurityDescriptorDacl","kernelbase.GetSecurityDescriptorDacl"]
   ]
 }
