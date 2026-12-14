@@ -12,6 +12,64 @@
 #ifdef PROBE_BROWSER
 #include <dwrite_3.h>
 #include <winstring.h>
+#include <roapi.h>
+
+static IUnknown *composition_factory(const WCHAR *type, REFIID iid)
+{
+    HSTRING name;
+    IUnknown *factory=NULL;
+    if (FAILED(WindowsCreateString(type,lstrlenW(type),&name))) ExitProcess(220);
+    HRESULT hr=RoGetActivationFactory(name,iid,(void **)&factory);
+    WindowsDeleteString(name);
+    if (FAILED(hr)) ExitProcess(hr);
+    return factory;
+}
+
+static void check_composition_interop(void)
+{
+    static const IID statics={0xf7b7a86e,0x6416,0x49e5,{0x8d,0xdf,0xaf,0xe9,0x49,0xe2,0x05,0x62}};
+    static const IID factory_id={0x22118adf,0x23f1,0x4801,{0xbc,0xfa,0x66,0xcb,0xf4,0x8c,0xc5,0x1b}};
+    static const IID partner_id={0xd14b6158,0xc3fa,0x4bce,{0x9c,0x1f,0xb6,0x1d,0x86,0x65,0xea,0xb0}};
+    static const IID compositor={0xb403ca50,0x7f8c,0x4e83,{0x98,0x5f,0xcc,0x45,6,0,0x36,0xd8}};
+    static const IID unknown={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+    typedef HRESULT (WINAPI *get_fn)(IUnknown *,IUnknown **);
+    typedef HRESULT (WINAPI *bool_fn)(IUnknown *,BOOLEAN *);
+    typedef HRESULT (WINAPI *create_fn)(IUnknown *,IUnknown *,IUnknown *,REFIID,IUnknown **);
+    typedef HRESULT (WINAPI *commit_fn)(IUnknown *);
+#define COMP_METHOD(obj,slot,type) ((type)((const void *const *)(obj)->lpVtbl)[slot])
+    if (FAILED(RoInitialize(RO_INIT_MULTITHREADED))) ExitProcess(221);
+    IUnknown *caps,*factory=composition_factory(L"Windows.UI.Composition.CompositionCapabilities",&statics);
+    BOOLEAN supported=0;
+    if (FAILED(COMP_METHOD(factory,6,get_fn)(factory,&caps)) ||
+        FAILED(COMP_METHOD(caps,6,bool_fn)(caps,&supported)) || !supported) ExitProcess(222);
+    IUnknown_Release(caps);
+    IUnknown_Release(factory);
+    factory=composition_factory(L"Windows.UI.Composition.Compositor",&factory_id);
+    IUnknown *device,*projection,*identity,*other,*curve;
+    if (FAILED(COMP_METHOD(factory,6,create_fn)(factory,NULL,NULL,&partner_id,&device))) ExitProcess(223);
+    IUnknown_Release(factory);
+    if (FAILED(IUnknown_QueryInterface(device,&compositor,(void **)&projection)) ||
+        FAILED(IUnknown_QueryInterface(device,&unknown,(void **)&identity))) ExitProcess(224);
+    IUnknown_Release(device);
+    if (FAILED(IUnknown_QueryInterface(projection,&unknown,(void **)&other)) || other!=identity) ExitProcess(225);
+    IUnknown_Release(other);
+    IUnknown_Release(identity);
+    if (FAILED(COMP_METHOD(projection,17,get_fn)(projection,&curve)) ||
+        FAILED(IUnknown_QueryInterface(projection,&partner_id,(void **)&device))) ExitProcess(226);
+    if (FAILED(COMP_METHOD(device,3,commit_fn)(device))) ExitProcess(227);
+    static const IID interop={0xe7894c70,0xaf56,0x4f52,{0xb3,0x82,0x4b,0x3c,0xd2,0x63,0xdc,0x6f}};
+    IUnknown *partner,*closed=NULL;
+    if (FAILED(IUnknown_QueryInterface(device,&interop,(void **)&partner)) ||
+        FAILED(COMP_METHOD(partner,6,commit_fn)(partner)) ||
+        COMP_METHOD(projection,17,get_fn)(projection,&closed)!=(HRESULT)0x80000013 || closed) ExitProcess(228);
+    IUnknown_Release(partner);
+    IUnknown_Release(projection);
+    IUnknown_Release(device);
+    IUnknown_Release(curve);
+    RoUninitialize();
+#undef COMP_METHOD
+}
+
 
 /* Exercise the collection factory used by Windows.Globalization. */
 static void check_vectors(void)
@@ -495,6 +553,7 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
     ID2D1SolidColorBrush *brush=NULL;
 #ifdef PROBE_BROWSER
     check_vectors();
+    check_composition_interop();
     check_directwrite(factory,format);
     /* XAML caches brushes across contexts on the same D2D device. */
     hr=ID2D1RenderTarget_CreateSolidColorBrush((ID2D1RenderTarget *)brush_context,&white,NULL,&brush);

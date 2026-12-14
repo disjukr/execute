@@ -6,12 +6,19 @@
 static const WCHAR compositor_name[]=L"Windows.UI.Composition.Compositor";
 static const IID compositor_iid={0xb403ca50,0x7f8c,0x4e83,{0x98,0x5f,0xcc,0x45,6,0,0x36,0xd8}};
 static const IID compositor_close_iid={0x30d5a829,0x7fa4,0x4026,{0x83,0xbb,0xd7,0x5b,0xae,0x4e,0xa9,0x9e}};
-static IInspectable compositor_factory;
+static IInspectable compositor_factory,interop_factory;
+static const IID interop_factory_id={0x22118adf,0x23f1,0x4801,{0xbc,0xfa,0x66,0xcb,0xf4,0x8c,0xc5,0x1b}};
+static BOOL is_compositor_factory(IInspectable *iface)
+{
+    return iface==&compositor_factory || iface==&interop_factory;
+}
 typedef struct { FLOAT x,y; } composition_point;
 typedef struct {
     IInspectable main,closable;
     LONG refs;
     IUnknown *device;
+    IUnknown inner;
+    IUnknown *controller;
 } guest_compositor;
 
 static HRESULT WINAPI compositor_close(IInspectable *iface);
@@ -28,13 +35,15 @@ static guest_compositor *compositor_object(IInspectable *iface)
 
 static ULONG WINAPI compositor_addref(IInspectable *iface)
 {
-    return iface==&compositor_factory ? 2 : InterlockedIncrement(&compositor_object(iface)->refs);
+    if (is_compositor_factory(iface)) return 2;
+    guest_compositor *obj=compositor_object(iface);
+    return obj->controller ? IUnknown_AddRef(obj->controller) : InterlockedIncrement(&obj->refs);
 }
 
 static HRESULT WINAPI compositor_close(IInspectable *iface)
 {
     IUnknown *device=InterlockedExchangePointer((void **)&compositor_object(iface)->device,NULL);
-    if (device) IUnknown_Release(device);
+    if (device && !compositor_object(iface)->controller) IUnknown_Release(device);
     return S_OK;
 }
 
@@ -45,8 +54,9 @@ static BOOL compositor_closed(IInspectable *iface)
 
 static ULONG WINAPI compositor_release(IInspectable *iface)
 {
-    if (iface==&compositor_factory) return 1;
+    if (is_compositor_factory(iface)) return 1;
     guest_compositor *obj=compositor_object(iface);
+    if (obj->controller) return IUnknown_Release(obj->controller);
     ULONG refs=InterlockedDecrement(&obj->refs);
     if (!refs) {
         compositor_close(iface);
@@ -60,10 +70,13 @@ static HRESULT WINAPI compositor_query(IInspectable *iface,REFIID iid,void **out
     if (!out) return E_POINTER;
     *out=NULL;
     if (!iid) return E_INVALIDARG;
-    BOOL factory=iface==&compositor_factory;
-    if (agile_same_guid(iid,&agile_unknown) || agile_same_guid(iid,&property_inspectable) ||
+    BOOL factory=is_compositor_factory(iface);
+    if (!factory && compositor_object(iface)->controller)
+        return IUnknown_QueryInterface(compositor_object(iface)->controller,iid,out);
+    if (factory && agile_same_guid(iid,&interop_factory_id)) *out=&interop_factory;
+    else if (agile_same_guid(iid,&agile_unknown) || agile_same_guid(iid,&property_inspectable) ||
         agile_same_guid(iid,&agile_marker) || agile_same_guid(iid,factory ? &property_factory : &compositor_iid))
-        *out=factory ? iface : &compositor_object(iface)->main;
+        *out=factory ? &compositor_factory : &compositor_object(iface)->main;
     else if (!factory && agile_same_guid(iid,&compositor_close_iid))
         *out=&compositor_object(iface)->closable;
     if (!*out) return E_NOINTERFACE;
@@ -75,12 +88,12 @@ static HRESULT WINAPI compositor_iids(IInspectable *iface,ULONG *count,IID **out
 {
     if (!count || !out) return E_POINTER;
     *count=0;
-    BOOL factory=iface==&compositor_factory;
-    *out=CoTaskMemAlloc((factory ? 1 : 2)*sizeof(IID));
+    BOOL factory=is_compositor_factory(iface);
+    *out=CoTaskMemAlloc(2*sizeof(IID));
     if (!*out) return E_OUTOFMEMORY;
     (*out)[0]=factory ? property_factory : compositor_iid;
-    if (!factory) (*out)[1]=compositor_close_iid;
-    *count=factory ? 1 : 2;
+    (*out)[1]=factory ? interop_factory_id : compositor_close_iid;
+    *count=2;
     return S_OK;
 }
 
@@ -156,6 +169,7 @@ static HRESULT WINAPI compositor_activate(IInspectable *iface,IInspectable **out
     if (!obj) return E_OUTOFMEMORY;
     HRESULT hr=create(NULL,&device_iid,(void **)&obj->device);
     if (FAILED(hr)) { string_free(obj); return hr; }
+    obj->controller=NULL;
     obj->main.lpVtbl=&compositor_vtbl.base;
     obj->closable.lpVtbl=&compositor_close_vtbl.base;
     obj->refs=1;
@@ -168,4 +182,5 @@ static const struct {
     composition_create activate;
 } compositor_factory_vtbl={COMPOSITOR_BASE,compositor_activate};
 static IInspectable compositor_factory={&compositor_factory_vtbl.base};
+#include "composition-interop.h"
 #undef COMPOSITOR_BASE

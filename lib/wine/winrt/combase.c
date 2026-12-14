@@ -493,6 +493,7 @@ done:
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG
 #include "app-data-paths.h"
 #include "compositor.h"
+#include "composition-capabilities.h"
 #include "dataexchange.h"
 #include "application-view.h"
 #include "display-information.h"
@@ -656,7 +657,7 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
                             runtime_name_is(classid,L"Windows.Foundation.Diagnostics.LoggingChannel") ||
                             runtime_name_is(classid,L"Windows.Foundation.Diagnostics.LoggingChannelOptions"))) {
         resolved=L"C:\\Windows\\System32\\WinRtTracing.dll";
-    } else if (runtime_name_is(classid,compositor_name) ||
+    } else if (runtime_name_is(classid,compositor_name) || runtime_name_is(classid,caps_name) ||
                (snapshot && (runtime_name_is(classid,L"Windows.UI.UIContext") ||
                              runtime_namespace_is(classid,L"Windows.UI.Composition.")))) {
         resolved=L"dcomp.dll";
@@ -722,6 +723,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     PFNGETACTIVATIONFACTORY get=module ?
         (PFNGETACTIVATIONFACTORY)GetProcAddress(module,"DllGetActivationFactory") : NULL;
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+    if (!get && runtime_name_is(classid,caps_name))
+        return caps_query(&caps_factory,iid,out);
     if (!get && runtime_name_is(classid,compositor_name))
         return compositor_query(&compositor_factory,iid,out);
 #endif
