@@ -15,7 +15,7 @@ typedef struct composition_brush {
     const IID *special;
     struct brush_input *inputs;
     brush_part transform;
-    IInspectable *source;
+    IInspectable *source,*properties;
     UINT32 stretch,interpolation;
     FLOAT horizontal,vertical,radians;
     composition_point anchor,center,translation,scale;
@@ -67,6 +67,7 @@ static HRESULT WINAPI brush_close(brush_part *part)
             obj->inputs=entry->next;
             drop_brush_input(entry);
         }
+        if (obj->properties) IInspectable_Release(obj->properties);
         if (obj->source) IInspectable_Release(obj->source);
         if (obj->implicit) IInspectable_Release(obj->implicit);
         IInspectable_Release(obj->compositor);
@@ -177,6 +178,20 @@ static HRESULT WINAPI brush_set_implicit(brush_part *part,IInspectable *value)
     if (old) IInspectable_Release(old);
     return S_OK;
 }
+static HRESULT WINAPI brush_properties(brush_part *part,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    composition_brush *obj=part->owner;
+    if (obj->closed) return RO_E_CLOSED;
+    if (!obj->properties) {
+        HRESULT hr=new_composition_properties(obj->compositor,&obj->properties);
+        if (FAILED(hr)) return hr;
+    }
+    IInspectable_AddRef(obj->properties);
+    *out=obj->properties;
+    return S_OK;
+}
 static HRESULT WINAPI brush_unavailable(brush_part *part,...)
 { return part->owner->closed ? RO_E_CLOSED : E_NOTIMPL; }
 static HRESULT WINAPI stop_get_offset(brush_part *part,FLOAT *out)
@@ -196,7 +211,7 @@ static HRESULT WINAPI stop_set_offset(brush_part *part,FLOAT value)
 static const void *const brush_base_methods[]={BRUSH_BASE};
 static const void *const brush_color_methods[]={BRUSH_BASE,brush_get_color,brush_set_color};
 static const void *const brush_close_methods[]={BRUSH_BASE,brush_close};
-static const void *const brush_object_methods[]={BRUSH_BASE,brush_get_reference,[7 ... 10]=brush_unavailable};
+static const void *const brush_object_methods[]={BRUSH_BASE,brush_get_reference,brush_unavailable,brush_properties,brush_unavailable,brush_unavailable};
 static const void *const brush_metadata_methods[]={BRUSH_BASE,brush_comment,brush_set_comment,
     brush_get_reference,brush_set_implicit,brush_unavailable,brush_unavailable};
 static const void *const stop_methods[]={BRUSH_BASE,brush_get_color,brush_set_color,stop_get_offset,stop_set_offset};

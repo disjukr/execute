@@ -93,6 +93,21 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
         FAILED(COMP_METHOD(brush,6,read_color_fn)(brush,&color)) || color!=0x12345678 ||
         FAILED(COMP_METHOD(brush,7,write_color_fn)(brush,0x87654321)) ||
         FAILED(COMP_METHOD(brush,6,read_color_fn)(brush,&color)) || color!=0x87654321) ExitProcess(234);
+    typedef HRESULT (WINAPI *insert_fn)(IUnknown *,HSTRING,FLOAT);
+    typedef HRESULT (WINAPI *try_fn)(IUnknown *,HSTRING,FLOAT *,INT32 *);
+    IUnknown *properties,*again;
+    FLOAT scalar;
+    INT32 status;
+    if (FAILED(WindowsCreateString(L"Opacity",7,&key)) ||
+        FAILED(COMP_METHOD(object,8,get_fn)(object,&properties)) ||
+        FAILED(COMP_METHOD(properties,18,try_fn)(properties,key,&scalar,&status)) || status!=2 ||
+        FAILED(COMP_METHOD(properties,10,insert_fn)(properties,key,0.75f)) ||
+        FAILED(COMP_METHOD(object,8,get_fn)(object,&again)) || properties!=again ||
+        FAILED(COMP_METHOD(again,18,try_fn)(again,key,&scalar,&status)) || status || scalar!=0.75f)
+        ExitProcess(241);
+    WindowsDeleteString(key);
+    IUnknown_Release(properties);
+    IUnknown_Release(again);
     IUnknown_Release(owner);
     IUnknown_Release(object);
     IUnknown_Release(base);

@@ -1,0 +1,109 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later
+ * Ordered per the ICompositionPropertySet and ICompositionPropertySet2 ABI. */
+typedef struct { FLOAT v[6]; } composition_matrix32;
+typedef struct { FLOAT v[16]; } composition_matrix44;
+typedef struct { FLOAT x,y,z; } composition_vector3;
+typedef struct { FLOAT x,y,z,w; } composition_vector4;
+struct composition_entry {
+    struct composition_entry *next;
+    HSTRING name;
+    UINT type;
+    union {
+        UINT32 color;
+        composition_matrix32 matrix32;
+        composition_matrix44 matrix44;
+        composition_vector4 quaternion,vector4;
+        FLOAT scalar;
+        composition_point vector2;
+        composition_vector3 vector3;
+        BOOLEAN boolean_value;
+    } data;
+};
+struct composition_properties {
+    composition_value value;
+    struct composition_entry *head;
+    IInspectable *compositor;
+};
+static void destroy_properties(composition_value *value)
+{
+    struct composition_properties *obj=(void *)value;
+    while (obj->head) {
+        struct composition_entry *entry=obj->head;
+        obj->head=entry->next;
+        WindowsDeleteString(entry->name);
+        string_free(entry);
+    }
+    IInspectable_Release(obj->compositor);
+}
+static HRESULT lookup_property(composition_member *part,HSTRING name,BOOL insert,struct composition_entry **out)
+{
+    if (!WindowsGetStringLen(name)) return E_INVALIDARG;
+    struct composition_properties *obj=(void *)part->owner;
+    struct composition_entry *entry=obj->head;
+    for (;entry;entry=entry->next) {
+        INT32 order;
+        HRESULT hr=WindowsCompareStringOrdinal(name,entry->name,&order);
+        if (FAILED(hr)) return hr;
+        if (!order) break;
+    }
+    if (!entry && insert) {
+        entry=string_alloc(sizeof(*entry));
+        if (!entry) return E_OUTOFMEMORY;
+        HRESULT hr=WindowsDuplicateString(name,&entry->name);
+        if (FAILED(hr)) { string_free(entry); return hr; }
+        entry->next=obj->head;
+        obj->head=entry;
+    }
+    *out=entry;
+    return S_OK;
+}
+#define COMPOSITION_PROPERTY(number,kind,field) \
+static HRESULT WINAPI insert_##field(composition_member *part,HSTRING name,kind value) \
+{ \
+    struct composition_entry *entry; \
+    HRESULT hr=lookup_property(part,name,TRUE,&entry); \
+    if (FAILED(hr)) return hr; \
+    entry->type=number; \
+    entry->data.field=value; \
+    return S_OK; \
+} \
+static HRESULT WINAPI try_##field(composition_member *part,HSTRING name,kind *out,INT32 *status) \
+{ \
+    if (!out || !status) return E_POINTER; \
+    struct composition_entry *entry; \
+    HRESULT hr=lookup_property(part,name,FALSE,&entry); \
+    if (FAILED(hr)) return hr; \
+    *status=!entry ? 2 : entry->type!=number ? 1 : 0; \
+    if (!*status) *out=entry->data.field; \
+    return S_OK; \
+}
+COMPOSITION_PROPERTY(1,UINT32,color)
+COMPOSITION_PROPERTY(2,composition_matrix32,matrix32)
+COMPOSITION_PROPERTY(3,composition_matrix44,matrix44)
+COMPOSITION_PROPERTY(4,composition_vector4,quaternion)
+COMPOSITION_PROPERTY(5,FLOAT,scalar)
+COMPOSITION_PROPERTY(6,composition_point,vector2)
+COMPOSITION_PROPERTY(7,composition_vector3,vector3)
+COMPOSITION_PROPERTY(8,composition_vector4,vector4)
+COMPOSITION_PROPERTY(9,BOOLEAN,boolean_value)
+#undef COMPOSITION_PROPERTY
+static const void *const property_set_methods[]={COMPOSITION_VALUE_METHODS,
+    insert_color,insert_matrix32,insert_matrix44,insert_quaternion,insert_scalar,insert_vector2,insert_vector3,insert_vector4,
+    try_color,try_matrix32,try_matrix44,try_quaternion,try_scalar,try_vector2,try_vector3,try_vector4};
+static const void *const boolean_property_methods[]={COMPOSITION_VALUE_METHODS,insert_boolean_value,try_boolean_value};
+static HRESULT WINAPI new_composition_properties(IInspectable *iface,IInspectable **out)
+{
+    static const IID id={0xc9d6d202,0x5f67,0x4453,{0x91,0x17,0x9e,0xad,0xd4,0x30,0xd3,0xc2}};
+    static const IID second={0xde80731e,0xa211,0x4455,{0x88,0x80,0x7d,0x0f,0x3f,0x6a,0x44,0xfd}};
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (compositor_closed(iface)) return RO_E_CLOSED;
+    struct composition_properties *obj=composition_new(sizeof(*obj),L"Windows.UI.Composition.CompositionPropertySet",
+                                                       &id,property_set_methods,destroy_properties);
+    if (!obj) return E_OUTOFMEMORY;
+    obj->value.secondary=(composition_member){boolean_property_methods,&obj->value,&second};
+    obj->compositor=iface;
+    IInspectable_AddRef(iface);
+    *out=(IInspectable *)obj;
+    return S_OK;
+}

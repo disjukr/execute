@@ -130,6 +130,7 @@ static HRESULT WINAPI compositor_insets(IInspectable *iface,FLOAT l,FLOAT t,FLOA
 
 #include "composition-easing.h"
 #include "composition-value.h"
+#include "composition-properties.h"
 #include "composition-surface.h"
 #include "composition-brush.h"
 #include "composition-surface-brush.h"
@@ -159,7 +160,7 @@ static const struct {
 } compositor_vtbl={
     COMPOSITOR_BASE,compositor_unsupported,compositor_empty_color,compositor_color,compositor_unsupported,
     compositor_bezier,simple_effect,new_effect,compositor_unsupported,compositor_arg,
-    compositor_unsupported,compositor_insets,compositor_linear,compositor_unsupported,compositor_unsupported,
+    compositor_unsupported,compositor_insets,compositor_linear,new_composition_properties,compositor_unsupported,
     compositor_unsupported,compositor_enum,compositor_unsupported,empty_surface_brush,new_surface_brush,
     compositor_unsupported,compositor_unsupported,compositor_unsupported,compositor_unsupported,compositor_enum
 };
