@@ -1264,7 +1264,10 @@
     ["_atoi64","code"],
     ["isdigit","code"],
     ["RtlRandom","code"],
-    ["RtlRandomEx","code"]
+    ["RtlRandomEx","code"],
+    ["EvtIntReportEventAndSourceAsync","kernelbase.EvtIntReportEventAndSourceAsync"],
+    ["ShipAssert","kernelbase.ShipAssert"],
+    ["EtwEventWriteFull","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
@@ -1392,6 +1395,10 @@
     ["RegEnumValueA","kernelbase.RegEnumValueA"],
     ["AddAce","kernelbase.AddAce"],
     ["GetAclInformation","kernelbase.GetAclInformation"],
-    ["SetFileSecurityW","kernelbase.SetFileSecurityW"]
+    ["SetFileSecurityW","kernelbase.SetFileSecurityW"],
+    ["RegLoadMUIStringW","kernelbase.RegLoadMUIStringW"],
+    ["RegGetKeySecurity","kernelbase.RegGetKeySecurity"],
+    ["RegCreateKeyExA","kernelbase.RegCreateKeyExA"],
+    ["RegSetKeySecurity","kernelbase.RegSetKeySecurity"]
   ]
 }

@@ -159,6 +159,19 @@ HRESULT WINAPI WerUnregisterRuntimeExceptionModule(LPCWSTR path,void *context)
     return guest_wer_module(path,context,FALSE);
 }
 
+static BOOL registry_resource_id(const WCHAR *text,UINT *id)
+{
+    UINT value=0;
+    if (!*text) return FALSE;
+    while (*text) {
+        if (*text<L'0' || *text>L'9') return FALSE;
+        value=10*value+(*text++-L'0');
+        if (value>0xffff) return FALSE;
+    }
+    *id=value;
+    return TRUE;
+}
+
 static BOOL guest_version_guid_equal(const GUID *left,const GUID *right)
 {
     const BYTE *a=(const BYTE *)left,*b=(const BYTE *)right;
@@ -930,6 +943,131 @@ LSTATUS WINAPI execute_RegOpenKeyExA(HKEY key,LPCSTR name,DWORD options,REGSAM a
     error=RegOpenKeyExW(key,wide,options,access,result);
     HeapFree(GetProcessHeap(),0,wide);
     return error;
+}
+
+LSTATUS WINAPI execute_RegCreateKeyExA(HKEY key,LPCSTR name,DWORD reserved,LPSTR class_name,
+                                        DWORD options,REGSAM access,SECURITY_ATTRIBUTES *attributes,
+                                        PHKEY result,DWORD *disposition)
+{
+    if (!result) return ERROR_BADKEY;
+    if (reserved) return ERROR_INVALID_PARAMETER;
+    WCHAR *wide,*class_wide;
+    LSTATUS error=registry_wide_name(name,&wide);
+    if (error) return error;
+    error=registry_wide_name(class_name,&class_wide);
+    if (!error) {
+        error=RegCreateKeyExW(key,wide,reserved,class_wide,options,access,attributes,result,disposition);
+        HeapFree(GetProcessHeap(),0,class_wide);
+    }
+    HeapFree(GetProcessHeap(),0,wide);
+    return error;
+}
+
+/* Validate the handle through the registry provider. Registry handles have
+ * their own namespace and cannot go through GetHandleInformation. */
+static LSTATUS registry_security_key(HKEY key)
+{
+    DWORD children;
+    return execute_RegQueryInfoKeyW(key,NULL,NULL,NULL,&children,NULL,NULL,NULL,NULL,NULL,NULL,NULL);
+}
+
+LSTATUS WINAPI execute_RegGetKeySecurity(HKEY key,SECURITY_INFORMATION requested,
+                                         PSECURITY_DESCRIPTOR descriptor,DWORD *size)
+{
+    if (!size) return ERROR_INVALID_PARAMETER;
+    LSTATUS error=registry_security_key(key);
+    if (error) return error;
+    return RtlNtStatusToDosError(guest_owner_descriptor(requested,descriptor,*size,size));
+}
+
+LSTATUS WINAPI execute_RegSetKeySecurity(HKEY key,SECURITY_INFORMATION requested,
+                                         PSECURITY_DESCRIPTOR descriptor)
+{
+    const DWORD mask=OWNER_SECURITY_INFORMATION|GROUP_SECURITY_INFORMATION|
+        DACL_SECURITY_INFORMATION|SACL_SECURITY_INFORMATION;
+    if (!descriptor || !(requested&mask)) return ERROR_INVALID_PARAMETER;
+    LSTATUS error=registry_security_key(key);
+    /* Guest providers expose no operation that persists security changes. */
+    return error ? error : ERROR_NOT_SUPPORTED;
+}
+
+LSTATUS WINAPI execute_RegNotifyChangeKeyValue(HKEY,BOOL,DWORD,HANDLE,BOOL);
+
+/* A guest has no Group Policy service. Watch the application of policy
+ * values in the appropriate guest hive, rearming before signaling the user. */
+struct guest_policy_watch {
+    struct guest_policy_watch *next;
+    HKEY key;
+    HANDLE target,signal,wait,identity;
+};
+static struct guest_policy_watch *policy_watches;
+static RTL_SRWLOCK policy_watch_lock;
+
+static LSTATUS watch_policy(struct guest_policy_watch *watch)
+{
+    return execute_RegNotifyChangeKeyValue(watch->key,TRUE,
+        REG_NOTIFY_CHANGE_NAME|REG_NOTIFY_CHANGE_LAST_SET|0x10000000,watch->signal,TRUE);
+}
+
+static void CALLBACK policy_changed(void *data,BOOLEAN timeout)
+{
+    struct guest_policy_watch *watch=data;
+    watch_policy(watch);
+    SetEvent(watch->target);
+}
+
+static void close_policy_watch(struct guest_policy_watch *watch)
+{
+    if (watch->wait) UnregisterWaitEx(watch->wait,INVALID_HANDLE_VALUE);
+    if (watch->key) RegCloseKey(watch->key);
+    if (watch->signal) CloseHandle(watch->signal);
+    if (watch->target) CloseHandle(watch->target);
+    HeapFree(GetProcessHeap(),0,watch);
+}
+
+BOOL WINAPI execute_RegisterGPNotificationInternal(HANDLE event,BOOL machine)
+{
+    struct guest_policy_watch *watch=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*watch));
+    if (!watch) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return FALSE; }
+    watch->identity=event;
+    DWORD error;
+    if (!DuplicateHandle(GetCurrentProcess(),event,GetCurrentProcess(),&watch->target,
+                         0,FALSE,DUPLICATE_SAME_ACCESS) ||
+        !(watch->signal=CreateEventW(NULL,FALSE,FALSE,NULL))) {
+        error=GetLastError();
+        goto error;
+    }
+    error=RegOpenKeyExW(machine ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER,
+                        L"Software\\Policies",0,KEY_NOTIFY,&watch->key);
+    if (error) goto error;
+    error=watch_policy(watch);
+    if (error) goto error;
+    if (!RegisterWaitForSingleObject(&watch->wait,watch->signal,policy_changed,watch,INFINITE,0)) {
+        error=GetLastError();
+        goto error;
+    }
+    RtlAcquireSRWLockExclusive(&policy_watch_lock);
+    watch->next=policy_watches;
+    policy_watches=watch;
+    RtlReleaseSRWLockExclusive(&policy_watch_lock);
+    return TRUE;
+error:
+    close_policy_watch(watch);
+    SetLastError(error);
+    return FALSE;
+}
+
+BOOL WINAPI execute_UnregisterGPNotificationInternal(HANDLE event)
+{
+    RtlAcquireSRWLockExclusive(&policy_watch_lock);
+    struct guest_policy_watch **p=&policy_watches;
+    while (*p && (*p)->identity!=event) p=&(*p)->next;
+    struct guest_policy_watch *watch=*p;
+    if (watch) *p=watch->next;
+    RtlReleaseSRWLockExclusive(&policy_watch_lock);
+    if (!watch) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+    close_policy_watch(watch);
+    return TRUE;
 }
 
 LSTATUS WINAPI execute_RegSetValueExA(HKEY key,LPCSTR name,DWORD reserved,DWORD type,

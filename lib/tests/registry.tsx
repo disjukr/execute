@@ -17,10 +17,20 @@ function validKey(key: RegistryKey, signal: AbortSignal) {
   return key.hive === "HKEY_LOCAL_MACHINE" && key.view === 32 && expected.test(key.path) &&
     (nestedExists || !/\\Nested$/i.test(key.path));
 }
+const policies = new Set<string>();
 const registry: ExecuteRegistry = {
   async hasKey(key, signal) {
     await new Promise(resolve => setTimeout(resolve, 1));
+    if (key.hive==="HKEY_CURRENT_USER" && key.view===64) return policies.has(key.path.toLowerCase());
     return sortKey(key) || validKey(key, signal);
+  },
+  createKey(key,signal) {
+    signal.throwIfAborted();
+    if (key.hive!=="HKEY_CURRENT_USER" || key.view!==64 || !/^Software\\Policies\\(One|Two|Three)$/i.test(key.path))
+      throw Error("Unexpected policy key");
+    const size=policies.size;
+    policies.add(key.path.toLowerCase());
+    return size!==policies.size;
   },
   async readValue(key, name, signal) {
     await new Promise(resolve => setTimeout(resolve, 1));
@@ -32,6 +42,8 @@ const registry: ExecuteRegistry = {
     }
     if (!validKey(key, signal) || !/\\Nested$/i.test(key.path)) return;
     if (name === "Counter") return counter;
+    if (name === "Resource") return {type:2,bytes:Uint8Array.from(
+      Array.from("@registry.exe,-1337",ch=>[ch.charCodeAt(0),0]).flat())};
     if (name === "Label") return {type: 1, bytes: Uint8Array.of(0x42, 0x30, 0, 0)};
   },
   enumerateKey(key,index,signal) {
@@ -56,6 +68,8 @@ const registry: ExecuteRegistry = {
 };
 export async function launchWithRegistry(query: URLSearchParams) {
   nestedExists=true;
+  policies.clear();
+  policies.add("software\\policies");
   sortReads.clear();
   const name = query.has("x86") ? "registry32.exe" : "registry.exe";
   const path = "C:\\" + name;

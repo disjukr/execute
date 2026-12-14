@@ -78,6 +78,47 @@ static void check_ansi_registry(HKEY key)
     if (query(nested,"Counter",NULL,&type,(BYTE *)&numeric,&size) ||
         numeric!=0x12345678 || type!=REG_DWORD || size!=4 || RegCloseKey(nested)) ExitProcess(36);
 }
+static void check_registry_resource(HKEY key)
+{
+    DWORD size=0;
+    BYTE security[256];
+    WCHAR text[32];
+    if (RegGetKeySecurity(key,OWNER_SECURITY_INFORMATION,NULL,&size)!=ERROR_INSUFFICIENT_BUFFER ||
+        size>sizeof(security) || size<=sizeof(SECURITY_DESCRIPTOR_RELATIVE) ||
+        RegGetKeySecurity(key,OWNER_SECURITY_INFORMATION,security,&size) ||
+        !((SECURITY_DESCRIPTOR_RELATIVE *)security)->Owner) ExitProcess(38);
+    if (RegSetKeySecurity(key,0,security)!=ERROR_INVALID_PARAMETER ||
+        RegSetKeySecurity(key,OWNER_SECURITY_INFORMATION,security)!=ERROR_NOT_SUPPORTED) ExitProcess(39);
+    if (RegLoadMUIStringW(key,L"Label",text,sizeof(text),NULL,0,NULL)!=ERROR_INVALID_DATA)
+        ExitProcess(40);
+    if (RegLoadMUIStringW(key,L"Resource",NULL,0,&size,0,L"C:\\")!=ERROR_MORE_DATA ||
+        size!=sizeof(L"Localized")) ExitProcess(41);
+    if (RegLoadMUIStringW(key,L"Resource",text,sizeof(text),&size,0,L"C:\\") ||
+        size!=sizeof(L"Localized") || text[0]!=L'L' || text[8]!=L'd' || text[9]) ExitProcess(43);
+    if (RegLoadMUIStringW(key,L"Resource",text,6,NULL,REG_MUI_STRING_TRUNCATE,L"C:\\") ||
+        text[0]!=L'L' || text[1]!=L'o' || text[2]) ExitProcess(44);
+}
+
+static void check_policy_notifications(void)
+{
+    HMODULE base=GetModuleHandleW(L"kernelbase.dll");
+    BOOL (WINAPI *subscribe)(HANDLE,BOOL)=(void *)GetProcAddress(base,"RegisterGPNotificationInternal");
+    BOOL (WINAPI *unsubscribe)(HANDLE)=(void *)GetProcAddress(base,"UnregisterGPNotificationInternal");
+    HANDLE event=CreateEventW(NULL,FALSE,FALSE,NULL);
+    if (!event || !subscribe || !unsubscribe) ExitProcess(45);
+    if (!subscribe(event,FALSE)) ExitProcess(1000+GetLastError());
+    const char *paths[]={"Software\\Policies\\One","Software\\Policies\\Two","Software\\Policies\\Three"};
+    for (int i=0;i<3;++i) {
+        HKEY policy=NULL;
+        DWORD disposition=0;
+        if (i==2 && !unsubscribe(event)) ExitProcess(46);
+        if (RegCreateKeyExA(HKEY_CURRENT_USER,paths[i],0,NULL,0,KEY_READ,NULL,&policy,&disposition) ||
+            !policy || disposition!=REG_CREATED_NEW_KEY || RegCloseKey(policy)) ExitProcess(47);
+        if (WaitForSingleObject(event,i==2 ? 50 : 3000)!=(i==2 ? WAIT_TIMEOUT : WAIT_OBJECT_0)) ExitProcess(48+i);
+    }
+    if (unsubscribe(event) || GetLastError()!=ERROR_INVALID_HANDLE || !CloseHandle(event)) ExitProcess(51);
+}
+
 static void check_locale_sort_cache(void)
 {
     for (unsigned i=0;i<64;++i) {
@@ -138,6 +179,7 @@ void start(void)
         &longest_data,NULL,&written) || chars!=9 || name[0]!=L'T' || keys || values!=1 ||
         longest_value!=7 || longest_data!=4 || written.dwLowDateTime!=0x6789abcd ||
         written.dwHighDateTime!=0x0012345) ExitProcess(25);
+    check_registry_resource(nested);
     if (RegDeleteKeyExW(HKEY_LOCAL_MACHINE,L"Software\\ExecuteRegistryFixture",
         KEY_WOW64_32KEY,0)!=ERROR_KEY_HAS_CHILDREN) ExitProcess(26);
     if (RegDeleteKeyExW(HKEY_LOCAL_MACHINE,L"Software\\ExecuteRegistryFixture\\Nested",
@@ -146,6 +188,7 @@ void start(void)
     if(RegCloseKey(nested) || RegCloseKey(key) || RegCloseKey(nested)!=ERROR_INVALID_HANDLE) ExitProcess(16);
     if(RegOpenKeyExW(HKEY_LOCAL_MACHINE,L"Software\\ExecuteRegistryFixture",0,
                      KEY_SET_VALUE,&key)!=ERROR_ACCESS_DENIED) ExitProcess(17);
+    check_policy_notifications();
     check_locale_sort_cache();
     ExitProcess(42);
 #endif

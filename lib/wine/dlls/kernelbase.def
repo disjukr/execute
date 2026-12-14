@@ -839,3 +839,11 @@ GetComputerNameExW @905
 RegisterWaitForSingleObjectEx @906
 GetVersionExA @907
 CompareStringA @908
+RegLoadMUIStringW=execute_RegLoadMUIStringW @909
+RegGetKeySecurity=execute_RegGetKeySecurity @910
+RegCreateKeyExA=execute_RegCreateKeyExA @911
+RegSetKeySecurity=execute_RegSetKeySecurity @912
+RegisterGPNotificationInternal=execute_RegisterGPNotificationInternal @913
+UnregisterGPNotificationInternal=execute_UnregisterGPNotificationInternal @914
+EvtIntReportEventAndSourceAsync=execute_EvtIntReportEventAndSourceAsync @915
+ShipAssert=execute_ShipAssert @916

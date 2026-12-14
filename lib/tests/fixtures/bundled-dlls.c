@@ -826,6 +826,20 @@ static void check_guest_advapi(HMODULE kernel)
         !report(event,EVENTLOG_INFORMATION_TYPE,3,42,NULL,2,sizeof(data),strings,data) ||
         !deregister(event) || report(event,0,0,0,NULL,0,0,NULL,NULL) ||
         GetLastError()!=ERROR_INVALID_HANDLE) ExitProcess(2198);
+    HMODULE nt=GetModuleHandleW(L"ntdll.dll");
+    DWORD (WINAPI *emit)(void *,LPCWSTR,WORD,WORD,DWORD,PSID,WORD,DWORD,LPCWSTR *,void *)=
+        (void *)required(nt,"EvtIntReportEventAndSourceAsync");
+    DWORD (WINAPI *write)(ULONGLONG,const void *,USHORT,LPCGUID,LPCGUID,ULONG,void *)=
+        (void *)required(nt,"EtwEventWriteFull");
+    DWORD (WINAPI *start)(LPCGUID,void *,void *,ULONGLONG *)=(void *)required(nt,"EtwEventRegister");
+    DWORD (WINAPI *stop)(ULONGLONG)=(void *)required(nt,"EtwEventUnregister");
+    GUID provider={1,2,3,{4}};
+    ULONGLONG registration;
+    if (emit(NULL,L"ExecuteFixture",EVENTLOG_INFORMATION_TYPE,3,42,NULL,2,sizeof(data),strings,data) ||
+        emit(NULL,NULL,0,0,0,NULL,0,0,NULL,NULL)!=ERROR_INVALID_PARAMETER ||
+        start(&provider,NULL,NULL,&registration) ||
+        write(registration,&provider,0,NULL,NULL,0,NULL) || stop(registration) ||
+        write(registration,&provider,0,NULL,NULL,0,NULL)!=ERROR_INVALID_HANDLE) ExitProcess(2260);
 }
 
 #include <aclapi.h>

@@ -211,3 +211,27 @@ BOOL WINAPI execute_ReportEventW(HANDLE handle,WORD type,WORD category,DWORD eve
     HeapFree(GetProcessHeap(),0,record);
     return TRUE;
 }
+
+DWORD WINAPI execute_EvtIntReportEventAndSourceAsync(void *context,LPCWSTR source,WORD type,WORD category,
+                                                     DWORD event,PSID sid,WORD count,DWORD size,
+                                                     LPCWSTR *strings,void *data)
+{
+    DWORD saved=GetLastError();
+    HANDLE handle=execute_RegisterEventSourceW(NULL,source);
+    BOOL ok=handle && execute_ReportEventW(handle,type,category,event,sid,count,size,strings,data);
+    DWORD result=ok ? ERROR_SUCCESS : GetLastError();
+    if (handle) execute_DeregisterEventSource(handle);
+    SetLastError(saved);
+    return result;
+}
+
+void WINAPI execute_ShipAssert(DWORD tag,DWORD flags)
+{
+    DWORD saved=GetLastError();
+    WCHAR text[40]=L"ShipAssert ";
+    WCHAR *end=event_hex(text+11,tag,8);
+    *end++=L' ';
+    *event_hex(end,flags,8)=0;
+    OutputDebugStringW(text);
+    SetLastError(saved);
+}

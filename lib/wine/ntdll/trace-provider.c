@@ -201,6 +201,15 @@ ULONG WINAPI EtwEventWriteTransfer(REGHANDLE handle, PCEVENT_DESCRIPTOR descript
     return registered ? ERROR_SUCCESS : ERROR_INVALID_HANDLE;
 }
 
+ULONG WINAPI EtwEventWriteFull(REGHANDLE handle, PCEVENT_DESCRIPTOR descriptor, USHORT property,
+                               LPCGUID activity, LPCGUID related, ULONG count, PEVENT_DATA_DESCRIPTOR data)
+{
+    /* Property flags affect routing to listeners. As for WriteTransfer there
+     * are no enabled sessions, but the provider must still be registered. */
+    if (!descriptor) return ERROR_INVALID_PARAMETER;
+    return EtwEventWriteTransfer(handle,descriptor,activity,related,count,data);
+}
+
 ULONG WINAPI EtwEventWrite(REGHANDLE handle, PCEVENT_DESCRIPTOR descriptor, ULONG count,
                            PEVENT_DATA_DESCRIPTOR data)
 {
