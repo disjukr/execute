@@ -44,7 +44,7 @@ static void check_composition_interop(ID3D11Device *gpu)
         FAILED(COMP_METHOD(caps,6,bool_fn)(caps,&supported)) || !supported) ExitProcess(222);
     IUnknown_Release(caps);
     IUnknown_Release(factory);
-    static const IID context_statics={0x97473389,0x5c96,0x5b37,{0x9c,0x2b,0x0f,0xd2,0x9d,0x43,0xa6,0xc1}};
+    static const IID context_statics={0x97473389,0x5b37,0x5c96,{0x9c,0x2b,0x0f,0xd2,0x9d,0x43,0xa6,0xc1}};
     static const IID context_id={0xbb5cfacd,0x5bd8,0x59d0,{0xa5,0x9e,0x1c,0x17,0xa4,0xd6,0xd2,0x43}};
     typedef HRESULT (WINAPI *context_fn)(IUnknown *,IUnknown *,INT,IUnknown **);
     factory=composition_factory(L"Windows.UI.UIContext",&context_statics);
