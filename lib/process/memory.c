@@ -383,6 +383,23 @@ EXPORT("scatter") void scatter(uintptr_t addr,uintptr_t off,unsigned width,uint6
     if (addr+off<addr || width>8) guest_fault(addr,WRITE);
     guest_write(addr+off,&value,width);
 }
+/* Optional zero-copy view under the mapping read lease. Never dirty a
+ * write-watch page speculatively or cross a non-contiguous mapping. */
+void *guest_linear(uintptr_t va,size_t size,unsigned access) {
+    if (!size || va>=VA_LIMIT || size>VA_LIMIT-va) return NULL;
+    uintptr_t start=va-va%PAGE,base=0;
+    uint64_t required=(access<<1) | ((access&WRITE)?PTE_DIRTY:0);
+    for (uintptr_t at=start;at<va+size;at+=PAGE) {
+        uint64_t *e=pte(at);
+        if (!e) return NULL;
+        uint64_t state=__atomic_load_n(e,__ATOMIC_RELAXED);
+        if ((state&required)!=required) return NULL;
+        uintptr_t host=(uintptr_t)physical(state);
+        if (at==start) base=host;
+        else if (host!=base+(at-start)) return NULL;
+    }
+    return (void *)(base+va%PAGE);
+}
 EXPORT("guestSpan") void *guest_span(uintptr_t address,uintptr_t offset,size_t size,unsigned access) {
     uintptr_t va=address+offset;
     if (va>=address && size && size<=PAGE-va%PAGE) return translate(va,access);

@@ -83,6 +83,7 @@ typedef struct { int this_offset,vbase_descr,vbase_offset; } this_ptr_offsets;
 #include "wine-ucrt-fpclass.inc"
 
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
+#include "../../process/bulk.h"
 static BOOL crt_random(void *output,ULONG bytes)
 {
     return GuiRequest(NULL,GUI_GUEST_RANDOM,bytes,output)!=0;

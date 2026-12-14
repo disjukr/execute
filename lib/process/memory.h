@@ -49,6 +49,7 @@ WINE_IMPORT("RtlSizeHeap") uintptr_t heap_size(uintptr_t handle, unsigned flags,
 WINE_IMPORT("RtlAllocateHeap") uintptr_t heap_alloc(uintptr_t handle, unsigned flags, uintptr_t size);
 WINE_IMPORT("RtlReAllocateHeap") uintptr_t heap_realloc(uintptr_t handle, unsigned flags, uintptr_t ptr, uintptr_t size);
 WINE_IMPORT("RtlFreeHeap") int heap_free(uintptr_t handle, unsigned flags, uintptr_t ptr);
+void *guest_linear(uintptr_t va,size_t size,unsigned access);
 void *guest_span(uintptr_t address, uintptr_t offset, size_t size, unsigned access);
 void *vm_host(uintptr_t va);
 int guest_can_access(uintptr_t va, size_t size, unsigned rights);
