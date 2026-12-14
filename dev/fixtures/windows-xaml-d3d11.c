@@ -79,6 +79,18 @@ static void check_composition_interop(ID3D11Device *gpu)
     IUnknown_Release(object);
     IUnknown_Release(base);
     IUnknown_Release(brush);
+    static const IID compositor4={0xae47e78a,0x7910,0x4425,{0xa4,0x82,0xa0,0x5b,0x75,0x8a,0xdc,0xe9}};
+    typedef HRESULT (WINAPI *stop_fn)(IUnknown *,FLOAT,UINT32,IUnknown **);
+    typedef HRESULT (WINAPI *stop_offset_fn)(IUnknown *,FLOAT *);
+    IUnknown *four,*stop;
+    FLOAT stop_offset;
+    if (FAILED(IUnknown_QueryInterface(projection,&compositor4,(void **)&four)) ||
+        FAILED(COMP_METHOD(four,7,stop_fn)(four,0.25f,0x76543210,&stop)) ||
+        FAILED(COMP_METHOD(stop,6,read_color_fn)(stop,&color)) || color!=0x76543210 ||
+        FAILED(COMP_METHOD(stop,8,stop_offset_fn)(stop,&stop_offset)) || stop_offset!=0.25f ||
+        IUnknown_QueryInterface(stop,&brush_base,(void **)&base)!=E_NOINTERFACE) ExitProcess(236);
+    IUnknown_Release(stop);
+    IUnknown_Release(four);
     static const IID native={0x25297d5c,0x3ad4,0x4c9c,{0xb5,0xcf,0xe3,0x6a,0x38,0x51,0x23,0x30}};
     static const IID graphics_id={0xa116ff71,0xf8bf,0x4c8a,{0x9c,0x98,0x70,0x77,0x9a,0x32,0xa9,0xc8}};
     typedef HRESULT (WINAPI *graphics_fn)(IUnknown *,IUnknown *,IUnknown **);

@@ -11,8 +11,10 @@ typedef struct composition_brush {
     IInspectable *compositor,*implicit;
     HSTRING comment;
     UINT32 value;
-    BOOL closed;
+    BOOL closed,stop;
+    FLOAT offset;
 } composition_brush;
+static const IID stop_type={0x6f00ca92,0xc801,0x4e41,{0x9a,0x8f,0xa5,0x3e,0x20,0xf5,0x77,0x78}};
 static const IID brush_types[]={
     {0x2b264c5e,0xbf35,0x4831,{0x86,0x42,0xcf,0x70,0xc2,0x0f,0xff,0x2f}},
     {0xab0d7608,0x30c0,0x40e9,{0xb5,0x68,0xb6,0x0a,0x6b,0xd1,0xfb,0x46}},
@@ -49,8 +51,8 @@ static HRESULT WINAPI brush_query(brush_part *part,REFIID id,void **out)
     if (!id) return E_INVALIDARG;
     composition_brush *obj=part->owner;
     if (agile_same_guid(id,&agile_unknown) || agile_same_guid(id,&property_inspectable) ||
-        agile_same_guid(id,&agile_marker) || agile_same_guid(id,&brush_types[0])) *out=&obj->color;
-    else if (agile_same_guid(id,&brush_types[1])) *out=&obj->base;
+        agile_same_guid(id,&agile_marker) || agile_same_guid(id,obj->stop ? &stop_type : &brush_types[0])) *out=&obj->color;
+    else if (!obj->stop && agile_same_guid(id,&brush_types[1])) *out=&obj->base;
     else if (agile_same_guid(id,&brush_types[2])) *out=&obj->object;
     else if (agile_same_guid(id,&brush_types[3])) *out=&obj->metadata;
     else if (agile_same_guid(id,&compositor_close_iid)) *out=&obj->closable;
@@ -63,14 +65,16 @@ static HRESULT WINAPI brush_ids(brush_part *part,ULONG *count,IID **out)
     if (!count || !out) return E_POINTER;
     *count=0;
     if (!(*out=CoTaskMemAlloc(sizeof(brush_types)+sizeof(IID)))) return E_OUTOFMEMORY;
-    for (UINT i=0;i<ARRAYSIZE(brush_types);i++) (*out)[i]=brush_types[i];
-    (*out)[ARRAYSIZE(brush_types)]=compositor_close_iid;
-    *count=ARRAYSIZE(brush_types)+1;
+    if (part->owner->stop) (*out)[(*count)++]=stop_type;
+    for (UINT i=part->owner->stop ? 2 : 0;i<ARRAYSIZE(brush_types);i++) (*out)[(*count)++]=brush_types[i];
+    (*out)[(*count)++]=compositor_close_iid;
     return S_OK;
 }
 static HRESULT WINAPI brush_class(brush_part *part,HSTRING *out)
 {
     static const WCHAR name[]=L"Windows.UI.Composition.CompositionColorBrush";
+    static const WCHAR stop[]=L"Windows.UI.Composition.CompositionColorGradientStop";
+    if (part->owner->stop) return WindowsCreateString(stop,ARRAYSIZE(stop)-1,out);
     return WindowsCreateString(name,ARRAYSIZE(name)-1,out);
 }
 static HRESULT WINAPI brush_trust(brush_part *part,TrustLevel *level)
@@ -124,6 +128,19 @@ static HRESULT WINAPI brush_set_implicit(brush_part *part,IInspectable *value)
 }
 static HRESULT WINAPI brush_unavailable(brush_part *part,...)
 { return part->owner->closed ? RO_E_CLOSED : E_NOTIMPL; }
+static HRESULT WINAPI stop_get_offset(brush_part *part,FLOAT *out)
+{
+    if (!out) return E_POINTER;
+    if (part->owner->closed) return RO_E_CLOSED;
+    *out=part->owner->offset;
+    return S_OK;
+}
+static HRESULT WINAPI stop_set_offset(brush_part *part,FLOAT value)
+{
+    if (part->owner->closed) return RO_E_CLOSED;
+    part->owner->offset=value;
+    return S_OK;
+}
 #define BRUSH_BASE brush_query,brush_add,brush_drop,brush_ids,brush_class,brush_trust
 static const void *const brush_base_methods[]={BRUSH_BASE};
 static const void *const brush_color_methods[]={BRUSH_BASE,brush_get_color,brush_set_color};
@@ -131,6 +148,7 @@ static const void *const brush_close_methods[]={BRUSH_BASE,brush_close};
 static const void *const brush_object_methods[]={BRUSH_BASE,brush_get_reference,[7 ... 10]=brush_unavailable};
 static const void *const brush_metadata_methods[]={BRUSH_BASE,brush_comment,brush_set_comment,
     brush_get_reference,brush_set_implicit,brush_unavailable,brush_unavailable};
+static const void *const stop_methods[]={BRUSH_BASE,brush_get_color,brush_set_color,stop_get_offset,stop_set_offset};
 #undef BRUSH_BASE
 static HRESULT WINAPI compositor_color(IInspectable *iface,UINT32 value,IInspectable **out)
 {
@@ -153,3 +171,15 @@ static HRESULT WINAPI compositor_color(IInspectable *iface,UINT32 value,IInspect
 }
 static HRESULT WINAPI compositor_empty_color(IInspectable *iface,IInspectable **out)
 { return compositor_color(iface,0,out); }
+static HRESULT WINAPI compositor_stop(struct compositor_part *part,FLOAT offset,UINT32 color,IInspectable **out)
+{
+    HRESULT hr=compositor_color(&part->owner->main,color,out);
+    if (FAILED(hr)) return hr;
+    composition_brush *obj=(void *)*out;
+    obj->color.methods=stop_methods;
+    obj->stop=TRUE;
+    obj->offset=offset;
+    return S_OK;
+}
+static HRESULT WINAPI compositor_empty_stop(struct compositor_part *part,IInspectable **out)
+{ return compositor_stop(part,0,0,out); }

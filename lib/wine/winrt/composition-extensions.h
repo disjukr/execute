@@ -59,10 +59,12 @@ static const void *const compositor6_methods[]={PART_BASE,[6 ... 10]=part_unavai
 static const void *const compositor_interop_methods[]={PART_UNKNOWN,part_unavailable,part_unavailable,create_graphics_device};
 static const void *const wallpaper_methods[]={PART_BASE,part_wallpaper};
 static const void *const partner_methods[]={PART_UNKNOWN,[3 ... 63]=part_unavailable};
+static const void *const compositor4_methods[]={PART_BASE,compositor_empty_stop,compositor_stop,[8 ... 11]=part_unavailable};
 #undef PART_BASE
 #undef PART_UNKNOWN
 static const struct { IID iid; const void *const *methods; } compositor_parts[]={
     {{0x735081dc,0x5e24,0x45da,{0xa3,0x8f,0xe3,0x2c,0xc3,0x49,0xa9,0xa0}},compositor2_methods},
+    {{0xae47e78a,0x7910,0x4425,{0xa4,0x82,0xa0,0x5b,0x75,0x8a,0xdc,0xe9}},compositor4_methods},
     {{0x48ea31ad,0x7fcd,0x4076,{0xa7,0x9c,0x90,0xcc,0x4b,0x85,0x2c,0x9b}},compositor5_methods},
     {{0x7a38b2bd,0xcec8,0x4eeb,{0x83,0x0f,0xd8,0xd0,0x7a,0xed,0xeb,0xc3}},compositor6_methods},
     {{0x25297d5c,0x3ad4,0x4c9c,{0xb5,0xcf,0xe3,0x6a,0x38,0x51,0x23,0x30}},compositor_interop_methods},
