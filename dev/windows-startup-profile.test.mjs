@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { startupReport } from "./windows-startup-profile.mjs";
+import { builtinGateLayout } from "../lib/process/builtins-pe.js";
+import { instrumentWorkers, startupReport } from "./windows-startup-profile.mjs";
 
 async function output(t) {
   const dir = await mkdtemp(join(tmpdir(), "execute-startup-"));
@@ -44,4 +45,31 @@ test("associate guest samples with a thread and exclude post-display work", asyn
   assert.equal(result.workers[0].tid, 25);
   assert.equal(result.cpu[0].tid, 25);
   assert.deepEqual(result.cpu[0].wasm, { "process.wasm wasm-function[7]": 1 });
+});
+
+test("private profiling counts completed heap service returns separately from waits",async t=>{
+  const folder=await output(t);
+  const assets=join(folder,"execute-runtime");
+  await mkdir(assets,{recursive:true});
+  for (const name of ["process-worker.js","run.js","threads.js"])
+    await copyFile(new URL("../lib/browser/"+name,import.meta.url),join(assets,name));
+  const dest=join(folder,"profile");
+  await instrumentWorkers(folder,dest);
+  const worker=await readFile(join(dest,"execute-runtime","process-worker.js"),"utf8");
+  const start=worker.indexOf("const profile=(");
+  const end=worker.indexOf("const timing={ profile,",start);
+  assert.ok(start>=0 && end>start);
+  const events=[];
+  const collector=new Function("data","totalActive","console",
+    worker.slice(start,end)+"return profile;")({tid:7},0,{debug:(_,s)=>events.push(JSON.parse(s))});
+  const gate=builtinGateLayout().gates.indexOf("HEAP_ALLOC");
+  assert.ok(gate>=0);
+  const pc=0x7ff000051003n+2n*BigInt(gate);
+  collector.service(pc-1n);
+  collector.service(pc);
+  collector.service(0n);
+  collector.flush(true);
+  collector.flush(true);
+  assert.deepEqual(events.at(-2).services,{HEAP_ALLOC:1});
+  assert.deepEqual(events.at(-1).services,{});
 });

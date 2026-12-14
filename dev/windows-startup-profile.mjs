@@ -2,11 +2,13 @@
 // Instrument only the private copy of the built worker scripts used by
 // windows-host-exit. No profiling code runs in the distributed emulator.
 import {cp, readFile, writeFile} from "node:fs/promises";
+import {builtinGateLayout} from "../lib/process/builtins-pe.js";
 import {join} from "node:path";
 
 // Serialized into each process worker. Use the existing guest thread clock
 // which pauses at broker requests, mapping contention and futex sleeps.
-function collect(tid, access) {
+function collect(tid, access, gates) {
+  const returns=new Uint32Array(gates.length);
   const names = new Map(), files = new Map();
   let last = performance.now(), previous = 0, sampled = 0;
   let modules = Object.create(null), calls = Object.create(null), published = 0;
@@ -14,9 +16,12 @@ function collect(tid, access) {
     const now = performance.now();
     if (!force && now-last < 400) return;
     const active = access();
+    const services=Object.create(null);
+    for (let i=0;i<returns.length;i++) if (returns[i]) services[gates[i]]=returns[i];
+    returns.fill(0);
     console.debug("Execute startup", JSON.stringify({
       tid, time:performance.timeOrigin+now, elapsed:now-last,
-      active:active-previous, modules, calls, published,
+      active:active-previous, modules, calls, published, services,
     }));
     last = now;
     previous = active;
@@ -28,6 +33,12 @@ function collect(tid, access) {
   return {
     flush,
     jit() { published++; },
+    // A completed trap leaves RIP on the RET following its two-byte gate.
+    // Count observations separately from the CPU samples and broker waits.
+    service(pc) {
+      const index=Number(pc-0x7ff000051003n)/2;
+      if (Number.isInteger(index) && index>=0 && index<returns.length) returns[index]++;
+    },
     request(message, mailbox, start) {
       let op = String(message.op);
       if (op==="fileOpen") {
@@ -79,13 +90,14 @@ export async function instrumentWorkers(source, destination) {
     await writeFile(path,text);
   }
   await patch("process-worker.js",[
-    ["const timing={", "const profile=("+collect+")(data.tid,()=>totalActive); const timing={ profile,"],
+    ["const timing={", "const profile=("+collect+")(data.tid,()=>totalActive,"+JSON.stringify(builtinGateLayout().gates)+"); const timing={ profile,"],
     ["publish(block) {", "publish(block) { profile.jit();"],
     ["const active=timing.pause();","const active=timing.pause(); profile.flush(); const begin=performance.now();"],
     ["const status = mailbox[1]", "profile.request(message,mailbox,begin); const status = mailbox[1]"],
     ["  close();","  profile.flush(true); close();"],
   ]);
   await patch("run.js",[
+    ["const result=core.step();","const result=core.step(); if (!result) options.timing?.profile.service(core.pc());"],
     ["readingLoader || !options.thread || !core.NtCurrentTeb", "readingLoader || !core.NtCurrentTeb"],
     ["finally { options.timing?.pause(); }",
      "finally { options.timing?.pause(); } options.timing?.profile.sample(core.pc(),location);"],
