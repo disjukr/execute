@@ -1402,10 +1402,11 @@ HWND WINAPI SetParent(HWND hwnd,HWND parent)
         SetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
-    if (!parent || parent==HWND_MESSAGE) {
+    if (parent==HWND_MESSAGE) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return NULL;
     }
+    if (parent && parent==GetDesktopWindow()) parent=NULL;
     unsigned state[4];
     if (!GuiRequest(hwnd,GUI_PREPARE_SET_PARENT,(UINT_PTR)parent,state)) {
         SetLastError(ERROR_NOT_SUPPORTED);

@@ -1260,19 +1260,20 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     }
     if (op==GUI_PREPARE_SET_PARENT || op==GUI_SET_PARENT) {
         struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
-        struct window *parent=get_user_object(arg,NTUSER_OBJ_WINDOW);
+        struct window *parent=arg ? get_user_object(arg,NTUSER_OBJ_WINDOW) :
+            (display_desktop ? display_desktop->top_window : NULL);
         result[0]=ERROR_INVALID_WINDOW_HANDLE;
         if (!current || !display_desktop || !w || !parent || !w->parent || !w->thread ||
             w->desktop!=display_desktop || parent->desktop!=display_desktop || w->in_destroy || parent->in_destroy)
             return 1;
         result[0]=ERROR_NOT_SUPPORTED;
-        /* A child canvas cannot yet be remounted as a top-level shell. */
-        if (parent==display_desktop->top_window) return 1;
-        if (!parent->thread) { result[0]=ERROR_INVALID_WINDOW_HANDLE; return 1; }
-        if (w->thread!=current || parent->thread->process!=current->process || !is_child(w) ||
-            !w->frame_recorded || !parent->frame_recorded || w->modal_owner || w->modal_child ||
-            w->is_orphan || parent->is_orphan || !is_dpi_awareness_compatible(w,parent) ||
-            ((w->shared->info.style.ex|parent->shared->info.style.ex)&WS_EX_LAYOUTRTL)) return 1;
+        const bool desktop=parent==display_desktop->top_window;
+        if (!desktop && !parent->thread) { result[0]=ERROR_INVALID_WINDOW_HANDLE; return 1; }
+        if (w->thread!=current || !is_child(w) || !w->frame_recorded || w->modal_owner || w->modal_child ||
+            w->is_orphan || (w->shared->info.style.ex&WS_EX_LAYOUTRTL)) return 1;
+        if (!desktop && (parent->thread->process!=current->process || !parent->frame_recorded ||
+            parent->is_orphan || !is_dpi_awareness_compatible(w,parent) ||
+            (parent->shared->info.style.ex&WS_EX_LAYOUTRTL))) return 1;
         if (w->parent==display_desktop->top_window && !can_reparent_top_level(w)) return 1;
         int64_t dx=0,dy=0;
         unsigned depth=0;
