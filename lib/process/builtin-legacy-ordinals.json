@@ -714,7 +714,11 @@
     ["K32GetModuleBaseNameA","kernelbase.K32GetModuleBaseNameA"],
     ["WerSetFlags","kernelbase.WerSetFlags"],
     ["WerGetFlags","kernelbase.WerGetFlags"],
-    ["GetFileVersionInfoByHandle","kernelbase.GetFileVersionInfoByHandle"]
+    ["GetFileVersionInfoByHandle","kernelbase.GetFileVersionInfoByHandle"],
+    ["CreateMutexA","kernelbase.CreateMutexA"],
+    ["FindResourceExA","kernelbase.FindResourceExA"],
+    ["GetDateFormatA","kernelbase.GetDateFormatA"],
+    ["GetTimeFormatA","kernelbase.GetTimeFormatA"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -1354,6 +1358,10 @@
     ["LookupPrivilegeValueW","kernelbase.LookupPrivilegeValueW"],
     ["LookupPrivilegeNameW","kernelbase.LookupPrivilegeNameW"],
     ["LookupPrivilegeValueA","kernelbase.LookupPrivilegeValueA"],
-    ["LookupPrivilegeNameA","kernelbase.LookupPrivilegeNameA"]
+    ["LookupPrivilegeNameA","kernelbase.LookupPrivilegeNameA"],
+    ["RegSetValueExA","kernelbase.RegSetValueExA"],
+    ["RegEnumValueA","kernelbase.RegEnumValueA"],
+    ["AddAce","kernelbase.AddAce"],
+    ["GetAclInformation","kernelbase.GetAclInformation"]
   ]
 }

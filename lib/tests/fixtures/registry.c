@@ -48,6 +48,21 @@ static void check_ansi_registry(HKEY key)
     LONG length=sizeof(empty);
     if (!legacy || legacy(key,L"Nested",&empty,&length) || empty || length!=sizeof(empty)) ExitProcess(39);
     DWORD type=0,size=0;
+    LSTATUS (WINAPI *values_at)(HKEY,DWORD,LPSTR,DWORD *,DWORD *,DWORD *,BYTE *,DWORD *)=
+        (void *)GetProcAddress(advapi,"RegEnumValueA");
+    LSTATUS (WINAPI *write)(HKEY,LPCSTR,DWORD,DWORD,const BYTE *,DWORD)=
+        (void *)GetProcAddress(advapi,"RegSetValueExA");
+    DWORD number=0;
+    chars=sizeof(name);
+    size=sizeof(number);
+    if (!values_at || !write || values_at(nested,0,name,&chars,NULL,&type,(BYTE *)&number,&size) ||
+        chars!=7 || name[0]!='C' || name[7] || type!=REG_DWORD || size!=4 || number!=0x12345678 ||
+        write(nested,"Label",0,REG_SZ,(const BYTE *)"new",4)!=ERROR_ACCESS_DENIED ||
+        write(nested,"Label",0,REG_SZ,NULL,2)!=ERROR_INVALID_PARAMETER) ExitProcess(40);
+    chars=4;
+    if (values_at(nested,0,name,&chars,NULL,NULL,NULL,NULL)!=ERROR_MORE_DATA ||
+        name[0]!='C' || name[3] || values_at(nested,1,name,&chars,NULL,NULL,NULL,NULL)!=ERROR_NO_MORE_ITEMS)
+        ExitProcess(41);
     WCHAR text[]={0x3042,0};
     CHAR expected[8]={0},data[8]={0};
     INT bytes=WideCharToMultiByte(CP_ACP,0,text,2,expected,sizeof(expected),NULL,NULL);

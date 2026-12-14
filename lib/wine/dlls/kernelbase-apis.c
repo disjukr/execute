@@ -868,6 +868,36 @@ LSTATUS WINAPI execute_RegOpenKeyExA(HKEY key,LPCSTR name,DWORD options,REGSAM a
     return error;
 }
 
+LSTATUS WINAPI execute_RegSetValueExA(HKEY key,LPCSTR name,DWORD reserved,DWORD type,
+                                      const BYTE *data,DWORD count)
+{
+    if ((count && !data) || (is_string(type) && count>INT_MAX)) return ERROR_INVALID_PARAMETER;
+    WCHAR *wide,*text=NULL;
+    LSTATUS error=registry_wide_name(name,&wide);
+    if (error) return error;
+    DWORD saved=GetLastError();
+    if (count && is_string(type)) {
+        /* RegSetValueExW expects byte lengths. Preserve embedded NULs in
+         * REG_MULTI_SZ rather than treating the input as one string. */
+        int chars=MultiByteToWideChar(CP_ACP,0,(LPCSTR)data,count,NULL,0);
+        if (!chars) { error=GetLastError(); goto done; }
+        text=HeapAlloc(GetProcessHeap(),0,(SIZE_T)chars*sizeof(WCHAR));
+        if (!text) { error=ERROR_NOT_ENOUGH_MEMORY; goto done; }
+        if (!MultiByteToWideChar(CP_ACP,0,(LPCSTR)data,count,text,chars)) {
+            error=GetLastError();
+            goto done;
+        }
+        count=chars*sizeof(WCHAR);
+        data=(const BYTE *)text;
+    }
+    error=RegSetValueExW(key,wide,reserved,type,data,count);
+done:
+    if (wide) HeapFree(GetProcessHeap(),0,wide);
+    if (text) HeapFree(GetProcessHeap(),0,text);
+    SetLastError(saved);
+    return error;
+}
+
 LSTATUS WINAPI execute_RegQueryValueExA(HKEY key,LPCSTR name,DWORD *reserved,DWORD *type,BYTE *data,DWORD *count)
 {
     if (reserved || (data && !count)) return ERROR_INVALID_PARAMETER;

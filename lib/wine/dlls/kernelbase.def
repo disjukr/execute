@@ -818,3 +818,11 @@ K32GetModuleBaseNameA @884
 WerSetFlags @885
 WerGetFlags @886
 GetFileVersionInfoByHandle=version.GetFileVersionInfoByHandle @887
+CreateMutexA @888
+FindResourceExA @889
+GetDateFormatA @890
+GetTimeFormatA @891
+RegSetValueExA=execute_RegSetValueExA @892
+RegEnumValueA=execute_RegEnumValueA @893
+AddAce=execute_AddAce @894
+GetAclInformation=execute_GetAclInformation @895

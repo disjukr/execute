@@ -870,8 +870,14 @@ static void check_accounts(HMODULE kernel)
     if (insert(&list.acl,ACL_REVISION,0,&b,sizeof(b)) || insert(&list.acl,ACL_REVISION,0,&a,sizeof(a)) ||
         list.acl.AceCount!=2 || list.data[0]!=a.AceType || list.data[sizeof(a)]!=b.AceType)
         ExitProcess(2206);
+    BOOL (WINAPI *append)(PACL,DWORD,DWORD,void *,DWORD)=(void *)required(adv,"AddAce");
+    BOOL (WINAPI *acl_info)(PACL,void *,DWORD,ACL_INFORMATION_CLASS)=(void *)required(adv,"GetAclInformation");
+    ACL_SIZE_INFORMATION counts;
+    if (!append(&list.acl,ACL_REVISION,MAXDWORD,&b,sizeof(b)) ||
+        !acl_info(&list.acl,&counts,sizeof(counts),AclSizeInformation) ||
+        counts.AceCount!=3 || counts.AclBytesInUse!=sizeof(ACL)+3*sizeof(ACE_HEADER)) ExitProcess(2230);
     a.AceSize=0;
-    if (insert(&list.acl,ACL_REVISION,0,&a,sizeof(a))>=0 || list.acl.AceCount!=2) ExitProcess(2207);
+    if (insert(&list.acl,ACL_REVISION,0,&a,sizeof(a))>=0 || list.acl.AceCount!=3) ExitProcess(2207);
     WCHAR image[MAX_PATH];
     PSID owner;
     PSECURITY_DESCRIPTOR sd;
@@ -1037,6 +1043,23 @@ static void check_legacy_crt(void)
     FreeLibrary(legacy);
 }
 
+static void check_kernel_ansi(HMODULE kernel)
+{
+    HANDLE (WINAPI *mutex)(SECURITY_ATTRIBUTES *,BOOL,LPCSTR)=(void *)required(kernel,"CreateMutexA");
+    HRSRC (WINAPI *find)(HMODULE,LPCSTR,LPCSTR,WORD)=(void *)required(kernel,"FindResourceExA");
+    int (WINAPI *date)(LCID,DWORD,const SYSTEMTIME *,LPCSTR,LPSTR,int)=(void *)required(kernel,"GetDateFormatA");
+    int (WINAPI *time)(LCID,DWORD,const SYSTEMTIME *,LPCSTR,LPSTR,int)=(void *)required(kernel,"GetTimeFormatA");
+    SYSTEMTIME t={2025,9,0,18,17,8,24};
+    char text[32];
+    HANDLE first=mutex(NULL,FALSE,"test-bundled-ansi");
+    HANDLE second=mutex(NULL,FALSE,"test-bundled-ansi");
+    if (!first || !second || GetLastError()!=ERROR_ALREADY_EXISTS ||
+        !CloseHandle(first) || !CloseHandle(second)) ExitProcess(2228);
+    if (date(0x409,0,&t,"yyyyMMdd",text,sizeof(text))!=9 || text[3]!='5' || text[7]!='8' || text[8] ||
+        time(0x409,0,&t,"HH:mm",text,sizeof(text))!=6 || text[1]!='7' || text[4]!='8' || text[5] ||
+        find(NULL,MAKEINTRESOURCEA(417),MAKEINTRESOURCEA(42),0)) ExitProcess(2229);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -1068,6 +1091,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_kernel_ansi(kernel32);
     check_legacy_crt();
     check_psapi(kernel32);
     check_privilege_names();
