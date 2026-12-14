@@ -133,3 +133,6 @@ PathRemoveBlanksW=kernelbase.PathRemoveBlanksW @1055
 PathSkipRootW=kernelbase.PathSkipRootW @1056
 PathStripToRootW=kernelbase.PathStripToRootW @1057
 PathUnquoteSpacesW=kernelbase.PathUnquoteSpacesW @1058
+PathIsURLW @1059
+UrlIsW @1060
+UrlIsOpaqueW @1061
