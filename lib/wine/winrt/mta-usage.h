@@ -39,20 +39,23 @@ HRESULT WINAPI CoDecrementMTAUsage(CO_MTA_USAGE_COOKIE cookie)
     struct guest_mta_cookie **link=&guest_mta_cookies;
     while (*link && (*link)->id!=(ULONG_PTR)cookie) link=&(*link)->next;
     struct guest_mta_cookie *record=*link;
+    BOOL last=FALSE;
     if (record) {
         *link=record->next;
-        InterlockedDecrement(&guest_mta_holds);
+        last=!InterlockedDecrement(&guest_mta_holds);
     }
     LeaveCriticalSection(&guest_mta_lock);
     if (record) HeapFree(GetProcessHeap(),0,record);
+    if (last) revoke_apartment_classes(0);
     return S_OK;
 }
 
 static void CALLBACK guest_drop_mta_holds(void *value)
 {
     const ULONG_PTR holds=(ULONG_PTR)value;
-    if (holds&MTA_HOLD_EXPLICIT) InterlockedDecrement(&guest_mta_holds);
-    if (holds&MTA_HOLD_IMPLICIT) InterlockedDecrement(&guest_mta_holds);
+    LONG count=!!(holds&MTA_HOLD_EXPLICIT)+!!(holds&MTA_HOLD_IMPLICIT);
+    if (count && InterlockedExchangeAdd(&guest_mta_holds,-count)==count)
+        revoke_apartment_classes(0);
 }
 
 static DWORD guest_mta_thread_slot(BOOL create)

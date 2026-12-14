@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #define COBJMACROS
+#define CONST_VTABLE
 #include <windows.h>
 #include <winstring.h>
 
@@ -85,6 +86,38 @@ typedef struct IIterator_IInspectableVtbl IIterator_IInspectableVtbl;
 static ULONG IInspectable_Release(IInspectable *p) { return p ? p->lpVtbl->Release(p) : 0; }
 #include "wine-vector.inc"
 
+static HRESULT collection_class_name(const WCHAR *name,HSTRING *out)
+{
+    UINT32 length=0;
+    while (name[length]) ++length;
+    return WindowsCreateString(name,length,out);
+}
+#define IID_IActivationFactory activation
+#define IKeyValuePair_HSTRING_IInspectable_Release(p) IInspectable_Release((IInspectable *)(p))
+#define IIterator_IKeyValuePair_HSTRING_IInspectable_get_HasCurrent(p,v) ((p)->lpVtbl->get_HasCurrent(p,v))
+#define IIterable_IKeyValuePair_HSTRING_IInspectable_First(p,v) ((p)->lpVtbl->First(p,v))
+#define IIterable_IKeyValuePair_HSTRING_IInspectable_Release(p) ((p)->lpVtbl->Release(p))
+#define IMap_HSTRING_IInspectable_Release(p) ((p)->lpVtbl->Release(p))
+#define IMap_HSTRING_IInspectable_Lookup(p,k,v) ((p)->lpVtbl->Lookup(p,k,v))
+#define IMap_HSTRING_IInspectable_get_Size(p,v) ((p)->lpVtbl->get_Size(p,v))
+#define IMap_HSTRING_IInspectable_HasKey(p,k,v) ((p)->lpVtbl->HasKey(p,k,v))
+#define IMap_HSTRING_IInspectable_GetView(p,v) ((p)->lpVtbl->GetView(p,v))
+#define IMap_HSTRING_IInspectable_Insert(p,k,v,r) ((p)->lpVtbl->Insert(p,k,v,r))
+#define IMap_HSTRING_IInspectable_Remove(p,k) ((p)->lpVtbl->Remove(p,k))
+#define IMap_HSTRING_IInspectable_Clear(p) ((p)->lpVtbl->Clear(p))
+#define IMapView_HSTRING_IInspectable_QueryInterface(p,i,v) ((p)->lpVtbl->QueryInterface(p,i,v))
+#define IMapView_HSTRING_IInspectable_Release(p) ((p)->lpVtbl->Release(p))
+typedef struct { INT64 value; } EventRegistrationToken;
+#ifndef E_CHANGED_STATE
+#define E_CHANGED_STATE ((HRESULT)0x8000000c)
+#endif
+#define ReadNoFence64(p) __atomic_load_n((p),__ATOMIC_RELAXED)
+#include "wine-map.inc"
+static struct propertyset_factory map_factories[]={
+    {{&propertyset_factory_vtbl},L"Windows.Foundation.Collections.PropertySet",1},
+    {{&propertyset_factory_vtbl},L"Windows.Foundation.Collections.ValueSet",1},
+};
+
 static const WCHAR vector_name[]=L"Windows.Foundation.Collections.Detail.Vector";
 static const void *factory,*statics;
 static HRESULT WINAPI qi(void *self,REFIID iid,void **out) {
@@ -144,6 +177,16 @@ HRESULT WINAPI DllGetActivationFactory(HSTRING name,void **out){
     *out=NULL;
     UINT32 len;
     const WCHAR *s=WindowsGetStringRawBuffer(name,&len);
+    for (UINT i=0;i<ARRAYSIZE(map_factories);++i) {
+        struct propertyset_factory *f=&map_factories[i];
+        UINT32 j=0;
+        while (j<len && f->name[j] && s[j]==f->name[j]) ++j;
+        if (j==len && !f->name[j]) {
+            *out=&f->IActivationFactory_iface;
+            factory_AddRef(*out);
+            return S_OK;
+        }
+    }
     if(len!=ARRAYSIZE(vector_name)-1)return CLASS_E_CLASSNOTAVAILABLE;
     for(UINT32 i=0;i<len;i++) if(s[i]!=vector_name[i])return CLASS_E_CLASSNOTAVAILABLE;
     *out=&factory;return S_OK;

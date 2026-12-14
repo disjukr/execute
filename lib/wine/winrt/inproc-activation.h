@@ -169,6 +169,16 @@ HRESULT WINAPI CoCreateInstance(REFCLSID id, IUnknown *outer, DWORD context, REF
     if (!id || !iid) return E_INVALIDARG;
     uintptr_t apartment = effective_apartment_state();
     if (!apartment) return CO_E_NOTINITIALIZED;
+    static const IID factory_iid={1,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+    IClassFactory *factory=NULL;
+    HRESULT hr=query_registered_class(apartment,id,context,&factory_iid,(void **)&factory);
+    if (hr!=REGDB_E_CLASSNOTREG) {
+        if (FAILED(hr)) return hr;
+        if (!factory) return E_UNEXPECTED;
+        hr=IClassFactory_CreateInstance(factory,outer,iid,object);
+        IClassFactory_Release(factory);
+        return hr;
+    }
     if (!(context & CLSCTX_INPROC_SERVER)) return E_NOTIMPL;
 
     if (agile_same_guid(id,&guest_git_class))

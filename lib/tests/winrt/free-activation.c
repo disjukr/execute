@@ -84,6 +84,42 @@ DWORD WINAPI ReadFreeActivation(DWORD *count)
     return creation_thread;
 }
 #else
+static LONG registration_refs;
+static ULONG WINAPI registration_add(IClassFactory *self) { return ++registration_refs; }
+static ULONG WINAPI registration_drop(IClassFactory *self) { return --registration_refs; }
+static HRESULT WINAPI registration_query(IClassFactory *self,REFIID iid,void **out)
+{
+    *out=NULL;
+    if (iid->Data1!=1 && iid->Data1!=0) return E_NOINTERFACE;
+    registration_add(self);
+    *out=self;
+    return S_OK;
+}
+static HRESULT WINAPI registration_create(IClassFactory *self,IUnknown *outer,REFIID iid,void **out)
+{
+    return registration_query(self,iid,out);
+}
+static IClassFactoryVtbl registration_methods={
+    registration_query,registration_add,registration_drop,registration_create,NULL
+};
+static IClassFactory registration={&registration_methods};
+
+static void check_registration(void)
+{
+    DWORD cookie=0, duplicate=0;
+    IUnknown *object=NULL;
+    if (CoRegisterClassObject(&local_class,(IUnknown *)&registration,CLSCTX_LOCAL_SERVER,
+            REGCLS_MULTIPLEUSE,&cookie)!=S_OK || !cookie || registration_refs!=1) ExitProcess(8);
+    if (CoRegisterClassObject(&local_class,(IUnknown *)&registration,CLSCTX_INPROC_SERVER,
+            REGCLS_SINGLEUSE,&duplicate)!=CO_E_OBJISREG || duplicate || registration_refs!=1) ExitProcess(9);
+    if (CoCreateInstance(&local_class,NULL,CLSCTX_INPROC_SERVER,&unknown_iid,(void **)&object)!=S_OK ||
+        object!=(IUnknown *)&registration || IUnknown_Release(object)!=1) ExitProcess(10);
+    if (CoRevokeClassObject(cookie)!=S_OK || registration_refs || CoRevokeClassObject(cookie)!=E_INVALIDARG)
+        ExitProcess(11);
+    if (CoRegisterClassObject(&local_class,(IUnknown *)&registration,CLSCTX_LOCAL_SERVER,
+            REGCLS_SINGLEUSE,&cookie)!=S_OK || registration_refs!=1) ExitProcess(12);
+}
+
 static BOOL in_sta(void)
 {
     APTTYPE type;
@@ -114,7 +150,9 @@ void start(void)
         object || !in_sta()) ExitProcess(6);
     if (!(worker=read_activation(&count)) || worker==caller || count!=2)
         ExitProcess(7);
+    check_registration();
     CoUninitialize();
+    if (registration_refs) ExitProcess(13);
     ExitProcess(42);
 }
 #endif

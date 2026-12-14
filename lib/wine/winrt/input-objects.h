@@ -18,7 +18,7 @@ static HRESULT WINAPI site_input_close(composition_member *part)
     struct site_input *obj=(void *)part->owner;
     if (obj->closed) return S_OK;
     obj->closed=TRUE;
-    *obj->slot=NULL;
+    if (obj->slot) *obj->slot=NULL;
     for (UINT i=0;i<ARRAYSIZE(obj->listeners);i++) {
         struct batch_listener *item;
         while ((item=obj->listeners[i])) {
@@ -28,7 +28,7 @@ static HRESULT WINAPI site_input_close(composition_member *part)
         }
     }
     if (obj->context) IInspectable_Release(obj->context);
-    IInspectable_Release(obj->site);
+    if (obj->site) IInspectable_Release(obj->site);
     return S_OK;
 }
 static void site_input_destroy(composition_value *obj)

@@ -179,10 +179,13 @@ C_ASSERT(ACTIVATION_CONTEXT_SECTION_WINRT_ACTIVATABLE_CLASSES==12);
  * One slot shared across guest threads, freed with the process. */
 static volatile LONG apartment_slot=-1;
 static volatile LONG main_sta_tid;
-#include "mta-usage.h"
 #if !defined(EXECUTE_WINRT_APARTMENT_FIXTURE) && !defined(EXECUTE_WINRT_PACKAGE_CATALOG)
 static void clear_guest_context(void);
+static void revoke_apartment_classes(DWORD);
+#else
+static void revoke_apartment_classes(DWORD apt) {}
 #endif
+#include "mta-usage.h"
 
 static HRESULT enter_explicit_apartment(RO_INIT_TYPE mode)
 {
@@ -221,6 +224,7 @@ static void leave_explicit_apartment(void)
     guest_clear_mta_thread_holds(MTA_HOLD_EXPLICIT|MTA_HOLD_IMPLICIT);
     if (state==2) InterlockedCompareExchange(&main_sta_tid,0,GetCurrentThreadId());
 #if !defined(EXECUTE_WINRT_APARTMENT_FIXTURE) && !defined(EXECUTE_WINRT_PACKAGE_CATALOG)
+    if (!(state&1)) revoke_apartment_classes(GetCurrentThreadId());
     clear_guest_context();
 #endif
 }
@@ -288,6 +292,7 @@ HRESULT WINAPI ObjectStublessClient4(void) { return RPC_E_DISCONNECTED; }
 #if !defined(EXECUTE_WINRT_APARTMENT_FIXTURE) && !defined(EXECUTE_WINRT_PACKAGE_CATALOG)
 #include "agile-reference.h"
 #include "mta-spelling.h"
+#include "class-registration.h"
 #include "inproc-activation.h"
 #include "property-value.h"
 #include "guid-helper.h"
@@ -506,6 +511,7 @@ done:
 #include "wine-memory-stream.inc"
 #include "input-site.h"
 #include "input-objects.h"
+#include "core-text.h"
 #include "activation-controller.h"
 static HRESULT load_launch_catalog(void)
 {
@@ -556,6 +562,10 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     if (runtime_name_is(classid,L"Windows.System.User")) return user_factory_query(&user_factory,iid,out);
     if (runtime_name_is(classid,app_data_paths_name)) return app_data_paths_query(&app_data_paths_factory,iid,out);
     if (runtime_name_is(classid,delegation_name)) return controller_query(&delegation_factory,iid,out);
+    if (runtime_name_is(classid,text_constants_name))
+        return composition_factory_for(text_constants_name,&text_constants_id,text_constants_methods,iid,out);
+    if (runtime_name_is(classid,text_services_name))
+        return composition_factory_for(text_services_name,&text_services_statics,text_services_factory,iid,out);
     if (runtime_name_is(classid,delivery_name)) return controller_query(&delivery_factory,iid,out);
     if (runtime_name_is(classid,controller_name)) return controller_query(&controller_factory,iid,out);
     if (runtime_name_is(classid,island_name))
