@@ -66,7 +66,9 @@ static DWORD shell_folder_registry(enum shell_folder_key key, LPCWSTR name, WCHA
     return error;
 }
 
-static DWORD shell_folder_variable(LPCWSTR name, WCHAR value[MAX_PATH])
+static DWORD shell_folder_expand(LPCWSTR input, WCHAR output[MAX_PATH], UINT depth);
+
+static DWORD shell_folder_variable(LPCWSTR name, WCHAR value[MAX_PATH], UINT depth)
 {
     DWORD n = GetEnvironmentVariableW(name, value, MAX_PATH);
     if (n) return n < MAX_PATH ? 0 : ERROR_INSUFFICIENT_BUFFER;
@@ -82,16 +84,29 @@ static DWORD shell_folder_variable(LPCWSTR name, WCHAR value[MAX_PATH])
         return error;
     }
     if (shell_case_equal(name, L"SystemDrive")) {
-        error = shell_folder_variable(L"SystemRoot", value);
+        error = shell_folder_variable(L"SystemRoot", value, depth);
         if (error) return error;
         if (!value[0] || value[1] != L':') return ERROR_INVALID_DATA;
         value[2] = 0;
         return 0;
     }
+    /* Common AppData normally expands to %ProgramData%. Both the
+     * redirected and default paths resolve relative to ProfileList.
+     * Do not recursively expand a self-referential registry entry. */
+    if (shell_case_equal(name,L"ProgramData") || shell_case_equal(name,L"PUBLIC")) {
+        DWORD type;
+        error=shell_folder_registry(PROFILE_LIST,name,value,&type);
+        if (error || type==REG_SZ) return error;
+        if (type!=REG_EXPAND_SZ) return ERROR_INVALID_DATA;
+        if (depth >= 8) return ERROR_INVALID_DATA;
+        WCHAR input[MAX_PATH];
+        for (UINT i = 0; (input[i] = value[i]); ++i) {}
+        return shell_folder_expand(input, value, depth+1);
+    }
     return ERROR_ENVVAR_NOT_FOUND;
 }
 
-static DWORD shell_folder_expand(LPCWSTR input, WCHAR output[MAX_PATH])
+static DWORD shell_folder_expand(LPCWSTR input, WCHAR output[MAX_PATH], UINT depth)
 {
     UINT used = 0;
     while (*input) {
@@ -109,7 +124,7 @@ static DWORD shell_folder_expand(LPCWSTR input, WCHAR output[MAX_PATH])
         }
         if (!length || *input++ != L'%') return ERROR_INVALID_DATA;
         variable[length] = 0;
-        DWORD error = shell_folder_variable(variable, value);
+        DWORD error = shell_folder_variable(variable, value, depth);
         if (error) return error;
         for (UINT i = 0; value[i]; ++i) {
             if (used == MAX_PATH - 1) return ERROR_INSUFFICIENT_BUFFER;
@@ -129,7 +144,7 @@ static DWORD shell_folder_path(const struct shell_known_folder *folder, DWORD fl
         if (error == ERROR_FILE_NOT_FOUND && folder->key == USER_SHELL_FOLDERS)
             error = shell_folder_registry(MACHINE_SHELL_FOLDERS, folder->name, configured, &type);
         if (!error) {
-            if (type == REG_EXPAND_SZ) return shell_folder_expand(configured, path);
+            if (type == REG_EXPAND_SZ) return shell_folder_expand(configured, path, 0);
             UINT length = shell_path_length(configured);
             for (UINT i = 0; i <= length; ++i) path[i] = configured[i];
             return 0;
@@ -140,7 +155,7 @@ static DWORD shell_folder_path(const struct shell_known_folder *folder, DWORD fl
 
     if (!(flags & KF_FLAG_DEFAULT_PATH) &&
         (folder->id == &FOLDERID_LocalAppData || folder->id == &FOLDERID_RoamingAppData)) {
-        error = shell_folder_variable(folder->id == &FOLDERID_LocalAppData ? L"LOCALAPPDATA" : L"APPDATA", path);
+        error = shell_folder_variable(folder->id == &FOLDERID_LocalAppData ? L"LOCALAPPDATA" : L"APPDATA", path, 0);
         if (error != ERROR_ENVVAR_NOT_FOUND) return error;
     }
 
@@ -151,18 +166,7 @@ static DWORD shell_folder_path(const struct shell_known_folder *folder, DWORD fl
         for (UINT i=0;i<ARRAYSIZE(shell_known_folders);++i)
             if (shell_known_folders[i].id==&FOLDERID_RoamingAppData) roaming=&shell_known_folders[i];
         error=roaming ? shell_folder_path(roaming,flags,path) : ERROR_PATH_NOT_FOUND;
-    } else error = shell_folder_variable(folder->variable, path);
-    if (error == ERROR_ENVVAR_NOT_FOUND &&
-        (folder->id == &FOLDERID_ProgramData || folder->id == &FOLDERID_Public)) {
-        error = shell_folder_registry(PROFILE_LIST, folder->id == &FOLDERID_Public ? L"Public" : L"ProgramData",
-                                      configured, &type);
-        if (!error) {
-            if (type == REG_EXPAND_SZ) return shell_folder_expand(configured, path);
-            UINT length = shell_path_length(configured);
-            for (UINT i = 0; i <= length; ++i) path[i] = configured[i];
-            return 0;
-        }
-    }
+    } else error = shell_folder_variable(folder->variable, path, 0);
     if (error) return error;
     if (!folder->suffix) return 0;
     UINT used = shell_path_length(path), append = shell_path_length(folder->suffix);
