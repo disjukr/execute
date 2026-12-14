@@ -7,6 +7,8 @@ static const IID core_application2_iid={0x998681fb,0x1ab6,0x4b7f,{0xbe,0x4a,0x9a
 static IInspectable static_lifetime,core_application,core_application2;
 static const IID immersive_iid={0x1ada0e3e,0xe4a2,0x4123,{0xb4,0x51,0xdc,0x96,0xbf,0x80,0x04,0x19}};
 static IInspectable immersive_app;
+static const IID core_private2_iid={0x6090202d,0x2843,0x4ba5,{0x9b,0x0d,0xfc,0x88,0xee,0xcd,0x9c,0xe5}};
+static IInspectable desktop_app;
 #include "wine-core-application.inc"
 
 static HRESULT WINAPI lifetime_query(IInspectable *self,REFIID iid,void **out)
@@ -177,3 +179,59 @@ static const struct {
     immersive_views,immersive_create,immersive_main
 };
 static IInspectable immersive_app={&immersive_methods.base};
+
+/* ICoreApplicationPrivate2 is used by desktop XAML after the framework
+ * has configured a CoreWindow on the calling thread. The view belongs to
+ * that thread, without running the immersive IFrameworkView lifecycle. */
+static HRESULT desktop_current_window(IInspectable **out)
+{
+    HMODULE ui=GetModuleHandleW(L"Windows.UI.dll");
+    typedef HRESULT (WINAPI *get_factory_fn)(HSTRING,IActivationFactory **);
+    get_factory_fn get=ui ? (get_factory_fn)GetProcAddress(ui,"DllGetActivationFactory") : NULL;
+    if (!get) return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+    HSTRING name=NULL;
+    HRESULT hr=WindowsCreateString(core_window_name,ARRAYSIZE(core_window_name)-1,&name);
+    if (FAILED(hr)) return hr;
+    IActivationFactory *factory=NULL;
+    hr=get(name,&factory);
+    WindowsDeleteString(name);
+    if (FAILED(hr)) return hr;
+    ICoreWindowStatic *statics=NULL;
+    hr=IActivationFactory_QueryInterface(factory,&IID_ICoreWindowStatic,(void **)&statics);
+    IActivationFactory_Release(factory);
+    if (FAILED(hr)) return hr;
+    hr=statics->lpVtbl->GetForCurrentThread(statics,(ICoreWindow **)out);
+    statics->lpVtbl->Release(statics);
+    return hr;
+}
+
+static HRESULT WINAPI desktop_view_create(IInspectable *self,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    const DWORD thread=GetCurrentThreadId();
+    const DWORD previous=InterlockedCompareExchange(&view_owner,thread,0);
+    if (previous && previous!=thread) return RPC_E_WRONG_THREAD;
+    if (!guest_core_window) {
+        HRESULT hr=desktop_current_window(&guest_core_window);
+        if (FAILED(hr) || !guest_core_window) {
+            if (!previous) InterlockedExchange(&view_owner,0);
+            return FAILED(hr) ? hr : E_UNEXPECTED;
+        }
+    }
+    return view_query(&main_view,&main_view_iid,(void **)out);
+}
+static HRESULT WINAPI desktop_wait_for_activate(IInspectable *self,IInspectable **out)
+{
+    return view_window(&main_view,out);
+}
+static const struct {
+    IInspectableVtbl base;
+    HRESULT (WINAPI *initialize_for_attach)(IInspectable *);
+    HRESULT (WINAPI *wait_for_activate)(IInspectable *,IInspectable **);
+    HRESULT (WINAPI *create_view)(IInspectable *,IInspectable **);
+} desktop_app_methods={
+    {lifetime_query,lifetime_add,lifetime_release,lifetime_iids,lifetime_name,settings_trust},
+    lifetime_reserved,desktop_wait_for_activate,desktop_view_create
+};
+static IInspectable desktop_app={&desktop_app_methods.base};
