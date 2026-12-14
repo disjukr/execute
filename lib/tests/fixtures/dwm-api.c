@@ -19,6 +19,29 @@ struct attribute { DWORD id; void *data; UINT size; };
 __declspec(dllimport) BOOL WINAPI GetWindowCompositionAttribute(HWND,struct attribute *);
 __declspec(dllimport) BOOL WINAPI SetWindowCompositionAttribute(HWND,const struct attribute *);
 
+static void verify_menu(void)
+{
+    HMENU menu=CreatePopupMenu(),child=CreatePopupMenu();
+    MENUITEMINFOW item={sizeof(item),MIIM_ID|MIIM_STRING|MIIM_STATE,0,MFS_CHECKED,72};
+    MENUINFO info={sizeof(info),MIM_STYLE|MIM_MENUDATA|MIM_APPLYTOSUBMENUS,MNS_NOTIFYBYPOS,0,NULL,0,0x1234};
+    item.dwTypeData=L"Second";
+    if (!menu || !child || !InsertMenuItemW(menu,0,TRUE,&item) ||
+        CheckMenuItem(menu,72,MF_UNCHECKED)!=MF_CHECKED) ExitProcess(32);
+    item.wID=71;
+    item.dwTypeData=L"First";
+    if (!InsertMenuItemW(menu,72,FALSE,&item) || GetMenuItemCount(menu)!=2 ||
+        GetMenuItemID(menu,0)!=71 || GetMenuItemID(menu,1)!=72) ExitProcess(33);
+    item.fMask=MIIM_SUBMENU;
+    item.hSubMenu=child;
+    if (!SetMenuItemInfoW(menu,0,TRUE,&item) || GetSubMenu(menu,0)!=child ||
+        !SetMenuInfo(menu,&info)) ExitProcess(34);
+    info.dwMenuData=info.dwStyle=0;
+    info.fMask=MIM_STYLE|MIM_MENUDATA;
+    if (!GetMenuInfo(child,&info) || info.dwMenuData!=0x1234 || info.dwStyle!=MNS_NOTIFYBYPOS ||
+        !DeleteMenu(menu,0,MF_BYPOSITION) || GetMenuItemCount(menu)!=1 ||
+        !DeleteMenu(menu,72,MF_BYCOMMAND) || GetMenuItemCount(menu)!=0 || !DestroyMenu(menu)) ExitProcess(35);
+}
+
 static void verify_window_info(HWND hwnd)
 {
     WINDOWINFO info = {sizeof(info)};
@@ -205,6 +228,7 @@ void start(void)
         set(target, DWMWA_BORDER_COLOR, RGB(49, 66, 83)) != S_OK ||
         set(target, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND) != S_OK ||
         extend(target, 20, 6, 34, 12) != S_OK) ExitProcess(12);
+    verify_menu();
     verify_window_accent(hidden,target);
     verify_window_info(hidden);
     if (!SetWindowPos(hidden,NULL,365,302,234,172,SWP_NOACTIVATE|SWP_NOZORDER)) ExitProcess(35);

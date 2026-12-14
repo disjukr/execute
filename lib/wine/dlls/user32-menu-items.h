@@ -42,6 +42,71 @@ UINT WINAPI GetMenuDefaultItem(HMENU handle,UINT by_position,UINT flags)
     return UINT_MAX;
 }
 
+INT WINAPI GetMenuItemCount(HMENU handle)
+{
+    struct display_menu *menu=checked_menu(handle);
+    if (!menu) return -1;
+    INT count=0;
+    for (struct display_menu_item *it=menu->first;it;it=it->next) ++count;
+    return count;
+}
+
+static BOOL menu_contains(struct display_menu *root,struct display_menu *child,UINT depth)
+{
+    if (root==child || depth>=30) return TRUE;
+    for (struct display_menu_item *it=root->first;it;it=it->next)
+        if (it->submenu && menu_contains((void *)it->submenu,child,depth+1)) return TRUE;
+    return FALSE;
+}
+
+static void menu_info_copy(MENUINFO *dst,const MENUINFO *src,UINT mask)
+{
+    if (mask&MIM_STYLE) dst->dwStyle=src->dwStyle;
+    if (mask&MIM_BACKGROUND) dst->hbrBack=src->hbrBack;
+    if (mask&MIM_MAXHEIGHT) dst->cyMax=src->cyMax;
+    if (mask&MIM_HELPID) dst->dwContextHelpID=src->dwContextHelpID;
+    if (mask&MIM_MENUDATA) dst->dwMenuData=src->dwMenuData;
+}
+BOOL WINAPI SetMenuInfo(HMENU handle,const MENUINFO *info)
+{
+    if (!info || info->cbSize!=sizeof(*info)) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    struct display_menu *menu=checked_menu(handle);
+    if (!menu) return FALSE;
+    menu_info_copy(&menu->info,info,info->fMask);
+    if (info->fMask&MIM_APPLYTOSUBMENUS)
+        for (struct display_menu_item *it=menu->first;it;it=it->next)
+            if (it->submenu && !SetMenuInfo(it->submenu,info)) return FALSE;
+    return TRUE;
+}
+BOOL WINAPI GetMenuInfo(HMENU handle,MENUINFO *info)
+{
+    if (!info || info->cbSize!=sizeof(*info)) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    struct display_menu *menu=checked_menu(handle);
+    if (!menu) return FALSE;
+    menu_info_copy(info,&menu->info,info->fMask);
+    return TRUE;
+}
+
+BOOL WINAPI DeleteMenu(HMENU handle,UINT item,UINT flags)
+{
+    struct display_menu *menu=checked_menu(handle);
+    if (!menu) return FALSE;
+    UINT pos=0;
+    for (struct display_menu_item *it=menu->first;it;it=it->next,++pos) {
+        if ((flags&MF_BYPOSITION) ? pos==item : it->id==item) {
+            HMENU child=it->submenu;
+            if (!RemoveMenu(handle,pos,MF_BYPOSITION)) return FALSE;
+            return !child || DestroyMenu(child);
+        }
+        if (!(flags&MF_BYPOSITION) && it->submenu && DeleteMenu(it->submenu,item,0)) {
+            publish_system_menu(menu);
+            return TRUE;
+        }
+    }
+    SetLastError(ERROR_MENU_ITEM_NOT_FOUND);
+    return FALSE;
+}
+
 static void copy_menu_info(void *out,const void *in,SIZE_T size)
 {
     for (SIZE_T i=0;i<size;++i) ((BYTE *)out)[i]=((const BYTE *)in)[i];
@@ -52,16 +117,20 @@ static BOOL apply_menu_item_info(HMENU handle,UINT item,UINT flags,UINT operatio
     const UINT state=MFS_DISABLED|MFS_CHECKED|MFS_HILITE|MFS_DEFAULT;
     struct display_menu *menu=checked_menu(handle);
     if (!menu) return FALSE;
-    struct display_menu_item *entry=find_item(handle,item,flags);
-    if (!entry) {
+    struct display_menu_item *entry=operation ? NULL : find_item(handle,item,flags);
+    if (!operation && !entry) {
         SetLastError(ERROR_MENU_ITEM_NOT_FOUND);
         return FALSE;
     }
     if ((info->fMask & ~(MIIM_STATE|MIIM_ID|MIIM_SUBMENU|MIIM_DATA|MIIM_STRING|MIIM_FTYPE|MIIM_TYPE)) ||
-        ((info->fMask&MIIM_FTYPE) && (info->fType&~type)) ||
-        ((info->fMask&MIIM_SUBMENU) && info->hSubMenu!=entry->submenu)) {
+        ((info->fMask&MIIM_FTYPE) && (info->fType&~type))) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
+    }
+    if ((info->fMask&MIIM_SUBMENU) && info->hSubMenu) {
+        struct display_menu *child=checked_menu(info->hSubMenu);
+        if (!child) return FALSE;
+        if (menu_contains(child,menu,0)) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
     }
     WCHAR *text=NULL;
     if ((info->fMask&MIIM_STRING) && info->dwTypeData) {
@@ -73,6 +142,26 @@ static BOOL apply_menu_item_info(HMENU handle,UINT item,UINT flags,UINT operatio
         }
         copy_menu_info(text,info->dwTypeData,count*sizeof(WCHAR));
     }
+    if (operation) {
+        entry=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*entry));
+        if (!entry) {
+            if (text) HeapFree(GetProcessHeap(),0,text);
+            SetLastError(ERROR_OUTOFMEMORY);
+            return FALSE;
+        }
+        struct display_menu_item **slot=&menu->first;
+        for (UINT pos=0;*slot;pos++) {
+            if ((flags&MF_BYPOSITION) ? pos==item : (*slot)->id==item) break;
+            slot=&(*slot)->next;
+        }
+        entry->next=*slot;
+        *slot=entry;
+        if (!entry->next) menu->last=entry;
+    }
+    if (info->fMask&MIIM_SUBMENU) {
+        entry->submenu=info->hSubMenu;
+        entry->flags=(entry->flags&~MF_POPUP)|(entry->submenu ? MF_POPUP : 0);
+    }
     if (info->fMask&MIIM_STRING) {
         if (entry->replacement_text) HeapFree(GetProcessHeap(),0,entry->replacement_text);
         entry->text=entry->replacement_text=text;
@@ -81,7 +170,7 @@ static BOOL apply_menu_item_info(HMENU handle,UINT item,UINT flags,UINT operatio
     if (info->fMask&MIIM_DATA) entry->data=info->dwItemData;
     if (info->fMask&MIIM_STATE) entry->flags=(entry->flags&~state)|(info->fState&state);
     if (info->fMask&MIIM_FTYPE) entry->flags=(entry->flags&~type)|(info->fType&type);
-    GuiRequest(NULL,GUI_MENU_ITEM_STATE,0x80000000u,(unsigned *)entry);
+    if (!operation) GuiRequest(NULL,GUI_MENU_ITEM_STATE,0x80000000u,(unsigned *)entry);
     publish_system_menu(menu);
     return TRUE;
 }
@@ -89,8 +178,11 @@ static BOOL apply_menu_item_info(HMENU handle,UINT item,UINT flags,UINT operatio
 #define memcpy copy_menu_info
 #define IS_STRING_ITEM(type) (!(type & (MFT_SEPARATOR|MFT_BITMAP|MFT_OWNERDRAW)))
 #define NtUserThunkedMenuItemInfo apply_menu_item_info
+#undef InsertMenuItemW
+#define NtUserInsertMenuItem 1
 #define NtUserSetMenuItemInfo 0
 #include "wine-user32-menu-items.inc"
+#undef NtUserInsertMenuItem
 #undef NtUserSetMenuItemInfo
 #undef NtUserThunkedMenuItemInfo
 #undef IS_STRING_ITEM

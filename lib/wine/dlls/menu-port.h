@@ -13,6 +13,7 @@ struct display_menu {
     struct display_menu_item *first, *last;
 #ifdef _WIN64
     HWND system_owner;
+    MENUINFO info;
 #endif
 };
 #ifdef _WIN64

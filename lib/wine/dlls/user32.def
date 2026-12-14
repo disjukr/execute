@@ -319,6 +319,11 @@ UnregisterHotKey @303
 EnableNonClientDpiScaling @304
 GetWindowCompositionAttribute @305
 GetWindowInfo @306
+InsertMenuItemW @307
+DeleteMenu @308
+GetMenuItemCount @309
+SetMenuInfo @310
+GetMenuInfo @311
 InternalClipCursor @2534 NONAME
 SetWindowServicesDestroyCallback @2536 NONAME
 RegisterNaturalInputHandler @2518 NONAME
