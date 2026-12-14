@@ -13,6 +13,19 @@ static NTSTATUS guest_bind_completion(HANDLE file,IO_STATUS_BLOCK *io,FILE_COMPL
     return io->Status=!error ? STATUS_SUCCESS : error==87 ? STATUS_INVALID_PARAMETER : STATUS_INVALID_HANDLE;
 }
 
+static NTSTATUS guest_completion_modes(HANDLE file,IO_STATUS_BLOCK *io,
+    FILE_IO_COMPLETION_NOTIFICATION_INFORMATION *info,ULONG size,FILE_INFORMATION_CLASS kind)
+{
+    if (info->Flags&~3u) return STATUS_INVALID_PARAMETER;
+    if ((HandleToULong(file)&0xf0000003u)!=0x50000003u)
+        return GetFileType(file)==FILE_TYPE_UNKNOWN ? STATUS_INVALID_HANDLE : STATUS_INVALID_PARAMETER;
+    unsigned args[]={HandleToULong(file),info->Flags};
+    DWORD error=GuiRequest(NULL,GUI_PIPE,12,args);
+    io->Information=0;
+    return io->Status=!error ? STATUS_SUCCESS : error==ERROR_INVALID_HANDLE ? STATUS_INVALID_HANDLE :
+        STATUS_INVALID_PARAMETER;
+}
+
 static NTSTATUS guest_remove_completion(HANDLE port,ULONG_PTR *key,ULONG_PTR *value,
                                         IO_STATUS_BLOCK *io,LARGE_INTEGER *timeout)
 {

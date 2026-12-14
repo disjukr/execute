@@ -851,3 +851,10 @@ GetCurrentConsoleFontEx @917
 GetCurrentConsoleFont @918
 SetCurrentConsoleFontEx @919
 GetConsoleFontSize @920
+IsTokenRestricted=execute_IsTokenRestricted @921
+ImpersonateNamedPipeClient=execute_ImpersonateNamedPipeClient @922
+LCMapStringA @923
+lstrcpynW @924
+SetFileCompletionNotificationModes @925
+CharNextA=user32.CharNextA @926
+CharNextExA=user32.CharNextExA @927

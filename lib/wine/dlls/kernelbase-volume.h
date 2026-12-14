@@ -156,6 +156,14 @@ NTSTATUS WINAPI execute_fs_control(HANDLE file,HANDLE event,PIO_APC_ROUTINE apc,
         status=err ? guest_device_error(err) : STATUS_SUCCESS;
         if (async) return status; /* the broker owns completion and signaling */
         done=args.done;
+    } else if (code==FSCTL_PIPE_IMPERSONATE) {
+        /* All local pipe clients use the same guest identity. Only a
+         * connected server that actually consumed client data can acquire
+         * its impersonation token. There are no host pipe clients. */
+        unsigned handle=HandleToULong(file);
+        DWORD err=GuiRequest(NULL,GUI_PIPE,13,&handle);
+        status=err==ERROR_CANNOT_IMPERSONATE ? STATUS_CANNOT_IMPERSONATE :
+            err ? guest_device_error(err) : guest_impersonate_self(SecurityImpersonation);
     } else if (code==FSCTL_PIPE_PEEK) {
         FILE_PIPE_PEEK_BUFFER *peek=out;
         const ULONG header=offsetof(FILE_PIPE_PEEK_BUFFER,Data);

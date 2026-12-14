@@ -347,3 +347,5 @@ GetProcessWindowStation @323
 InSendMessage @324
 InSendMessageEx @325
 SystemParametersInfoA @326
+CharNextA @327
+CharNextExA @328

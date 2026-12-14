@@ -624,11 +624,18 @@ static void check_named_pipes(HMODULE kernel)
     if (client==INVALID_HANDLE_VALUE || WaitForSingleObject(io.hEvent,5000)!=0 ||
         !result(server,&io,&n,FALSE) || !mode(client,&flags,NULL,NULL)) ExitProcess(2192);
     char buf[5];
+    HMODULE adv=LoadLibraryW(L"advapi32.dll");
+    BOOL (WINAPI *impersonate)(HANDLE)=(void *)required(adv,"ImpersonateNamedPipeClient");
+    BOOL (WINAPI *revert)(void)=(void *)required(adv,"RevertToSelf");
+    if (impersonate(server) || GetLastError()!=ERROR_CANNOT_IMPERSONATE ||
+        SetFileCompletionNotificationModes(server,4) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        !SetFileCompletionNotificationModes(server,FILE_SKIP_COMPLETION_PORT_ON_SUCCESS)) ExitProcess(2267);
     if (!WriteFile(server,"42",2,&n,NULL) || !exchange(client,"abc",3,buf,5,&n,NULL) ||
         n!=2 || buf[0]!='4' || buf[1]!='2') ExitProcess(2193);
     if (ReadFile(server,buf,2,&n,NULL) || GetLastError()!=ERROR_MORE_DATA || n!=2 ||
         buf[0]!='a' || buf[1]!='b' || !ReadFile(server,buf,5,&n,NULL) || n!=1 || buf[0]!='c')
         ExitProcess(2194);
+    if (!impersonate(server) || !revert() || !FreeLibrary(adv)) ExitProcess(2268);
     if (!disconnect(server) || !CloseHandle(client) || !ResetEvent(io.hEvent) ||
         connect(server,&io) || GetLastError()!=ERROR_IO_PENDING || !cancel(server) ||
         WaitForSingleObject(io.hEvent,5000)!=0 || result(server,&io,&n,FALSE) ||
@@ -1202,6 +1209,18 @@ static void check_shell_queries(HMODULE kernel)
         member(primary,&group,&found) || GetLastError()!=ERROR_NO_IMPERSONATION_TOKEN ||
         !duplicate(primary,TOKEN_QUERY,NULL,SecurityImpersonation,TokenImpersonation,&token) ||
         !member(token,&group,&found) || !found) ExitProcess(2261);
+    BOOL (WINAPI *restricted)(HANDLE)=(void *)required(adv,"IsTokenRestricted");
+    SetLastError(ERROR_SUCCESS);
+    if (restricted(token) || GetLastError()!=ERROR_SUCCESS) ExitProcess(2269);
+    char narrow[8],dbcs[]={ (char)0x82, (char)0xa0, 'x', 0 };
+    WCHAR wide[4];
+    LPSTR (WINAPI *next)(WORD,LPCSTR,DWORD)=(void *)required(user,"CharNextExA");
+    LPSTR (WINAPI *next_acp)(LPCSTR)=(void *)required(user,"CharNextA");
+    if (LCMapStringA(0x409,LCMAP_UPPERCASE,"test",-1,narrow,sizeof(narrow))!=5 ||
+        narrow[0]!='T' || narrow[3]!='T' || narrow[4] ||
+        next(932,dbcs,0)!=dbcs+2 || next(1252,dbcs,0)!=dbcs+1 || next_acp(dbcs+3)!=dbcs+3 ||
+        lstrcpynW(wide,L"abcdef",4)!=wide || wide[2]!=L'c' || wide[3] ||
+        lstrcpynW(NULL,L"bad",4) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(2270);
     group.SubAuthority[0]=9999;
     if (!member(token,&group,&found) || found || !CloseHandle(token) || !CloseHandle(primary))
         ExitProcess(2262);

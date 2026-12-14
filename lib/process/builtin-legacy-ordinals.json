@@ -728,7 +728,10 @@
     ["GetCurrentConsoleFontEx","kernelbase.GetCurrentConsoleFontEx"],
     ["GetCurrentConsoleFont","kernelbase.GetCurrentConsoleFont"],
     ["SetCurrentConsoleFontEx","kernelbase.SetCurrentConsoleFontEx"],
-    ["GetConsoleFontSize","kernelbase.GetConsoleFontSize"]
+    ["GetConsoleFontSize","kernelbase.GetConsoleFontSize"],
+    ["LCMapStringA","kernelbase.LCMapStringA"],
+    ["lstrcpynW","kernelbase.lstrcpynW"],
+    ["SetFileCompletionNotificationModes","kernelbase.SetFileCompletionNotificationModes"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -1404,6 +1407,8 @@
     ["RegGetKeySecurity","kernelbase.RegGetKeySecurity"],
     ["RegCreateKeyExA","kernelbase.RegCreateKeyExA"],
     ["RegSetKeySecurity","kernelbase.RegSetKeySecurity"],
-    ["CheckTokenMembership","kernelbase.CheckTokenMembership"]
+    ["CheckTokenMembership","kernelbase.CheckTokenMembership"],
+    ["IsTokenRestricted","kernelbase.IsTokenRestricted"],
+    ["ImpersonateNamedPipeClient","kernelbase.ImpersonateNamedPipeClient"]
   ]
 }

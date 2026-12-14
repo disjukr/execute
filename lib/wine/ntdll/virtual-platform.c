@@ -624,6 +624,11 @@ uint32_t query_guest_token(uint64_t handle, unsigned kind, uintptr_t output, uns
             status=guest_token_copy(output,capacity,returned,&value,sizeof(value));
         }
         else if (kind==TokenGroups) status=guest_token_groups(output,capacity,returned);
+        else if (kind==TokenRestrictedSids) {
+            /* Neither primary nor derived guest tokens carry restricting SIDs. */
+            const TOKEN_GROUPS groups={0};
+            status=guest_token_copy(output,capacity,returned,&groups,offsetof(TOKEN_GROUPS,Groups));
+        }
         else if (kind==TokenIntegrityLevel) status=guest_token_integrity(output,capacity,returned);
         else if (kind==TokenUser || kind==TokenOwner) status=guest_token_user(kind==TokenOwner,output,capacity,returned);
         else if (kind==TokenPrivileges) status=guest_token_copy(output,capacity,returned,&guest_privileges,sizeof(guest_privileges));
@@ -636,7 +641,8 @@ uint32_t query_guest_token(uint64_t handle, unsigned kind, uintptr_t output, uns
                 status=guest_token_copy(output,capacity,returned,&level,sizeof(level));
             } else status=STATUS_INVALID_PARAMETER;
         }
-        else if (kind==TokenSessionId || kind==TokenIsAppContainer || kind==TokenPrivateNameSpace ||
+        else if (kind==TokenSessionId || kind==TokenIsAppContainer || kind==TokenHasRestrictions ||
+            kind==TokenPrivateNameSpace ||
             kind==TokenBnoIsolation || kind==TokenIsSandboxed) {
             const ULONG needed=kind==TokenBnoIsolation ? 16 : 4;
             /* No nested BNO isolation inside this isolated guest server. */
