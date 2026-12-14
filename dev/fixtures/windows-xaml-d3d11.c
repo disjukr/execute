@@ -61,6 +61,24 @@ static void check_composition_interop(ID3D11Device *gpu)
     IUnknown_Release(factory);
     if (FAILED(IUnknown_QueryInterface(device,&compositor,(void **)&projection)) ||
         FAILED(IUnknown_QueryInterface(device,&unknown,(void **)&identity))) ExitProcess(224);
+    static const IID brush_base={0xab0d7608,0x30c0,0x40e9,{0xb5,0x68,0xb6,0x0a,0x6b,0xd1,0xfb,0x46}};
+    static const IID object_id={0xbcb4ad45,0x7609,0x4550,{0x93,0x4f,0x16,0x00,0x2a,0x68,0xfd,0xed}};
+    typedef HRESULT (WINAPI *create_color_fn)(IUnknown *,UINT32,IUnknown **);
+    typedef HRESULT (WINAPI *read_color_fn)(IUnknown *,UINT32 *);
+    typedef HRESULT (WINAPI *write_color_fn)(IUnknown *,UINT32);
+    IUnknown *brush,*base,*object,*owner;
+    UINT32 color;
+    if (FAILED(COMP_METHOD(projection,8,create_color_fn)(projection,0x12345678,&brush)) ||
+        FAILED(IUnknown_QueryInterface(brush,&brush_base,(void **)&base)) ||
+        FAILED(IUnknown_QueryInterface(base,&object_id,(void **)&object)) ||
+        FAILED(COMP_METHOD(object,6,get_fn)(object,&owner)) || owner!=projection ||
+        FAILED(COMP_METHOD(brush,6,read_color_fn)(brush,&color)) || color!=0x12345678 ||
+        FAILED(COMP_METHOD(brush,7,write_color_fn)(brush,0x87654321)) ||
+        FAILED(COMP_METHOD(brush,6,read_color_fn)(brush,&color)) || color!=0x87654321) ExitProcess(234);
+    IUnknown_Release(owner);
+    IUnknown_Release(object);
+    IUnknown_Release(base);
+    IUnknown_Release(brush);
     static const IID native={0x25297d5c,0x3ad4,0x4c9c,{0xb5,0xcf,0xe3,0x6a,0x38,0x51,0x23,0x30}};
     static const IID graphics_id={0xa116ff71,0xf8bf,0x4c8a,{0x9c,0x98,0x70,0x77,0x9a,0x32,0xa9,0xc8}};
     typedef HRESULT (WINAPI *graphics_fn)(IUnknown *,IUnknown *,IUnknown **);

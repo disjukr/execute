@@ -1,0 +1,155 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later
+ * WinRT brush projections. Color is the ABI byte tuple A,R,G,B, kept
+ * unpremultiplied until the color is consumed by a drawing operation. */
+typedef struct brush_part {
+    const void *const *methods;
+    struct composition_brush *owner;
+} brush_part;
+typedef struct composition_brush {
+    brush_part color,base,object,metadata,closable;
+    LONG refs;
+    IInspectable *compositor,*implicit;
+    HSTRING comment;
+    UINT32 value;
+    BOOL closed;
+} composition_brush;
+static const IID brush_types[]={
+    {0x2b264c5e,0xbf35,0x4831,{0x86,0x42,0xcf,0x70,0xc2,0x0f,0xff,0x2f}},
+    {0xab0d7608,0x30c0,0x40e9,{0xb5,0x68,0xb6,0x0a,0x6b,0xd1,0xfb,0x46}},
+    {0xbcb4ad45,0x7609,0x4550,{0x93,0x4f,0x16,0x00,0x2a,0x68,0xfd,0xed}},
+    {0xef874ea1,0x5cff,0x4b68,{0x9e,0x30,0xa1,0x51,0x9d,0x08,0xba,0x03}},
+};
+static ULONG WINAPI brush_add(brush_part *part)
+{ return InterlockedIncrement(&part->owner->refs); }
+static HRESULT WINAPI brush_close(brush_part *part)
+{
+    composition_brush *obj=part->owner;
+    if (!obj->closed) {
+        obj->closed=TRUE;
+        WindowsDeleteString(obj->comment);
+        if (obj->implicit) IInspectable_Release(obj->implicit);
+        IInspectable_Release(obj->compositor);
+    }
+    return S_OK;
+}
+static ULONG WINAPI brush_drop(brush_part *part)
+{
+    composition_brush *obj=part->owner;
+    LONG refs=InterlockedDecrement(&obj->refs);
+    if (!refs) {
+        brush_close(part);
+        string_free(obj);
+    }
+    return refs;
+}
+static HRESULT WINAPI brush_query(brush_part *part,REFIID id,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!id) return E_INVALIDARG;
+    composition_brush *obj=part->owner;
+    if (agile_same_guid(id,&agile_unknown) || agile_same_guid(id,&property_inspectable) ||
+        agile_same_guid(id,&agile_marker) || agile_same_guid(id,&brush_types[0])) *out=&obj->color;
+    else if (agile_same_guid(id,&brush_types[1])) *out=&obj->base;
+    else if (agile_same_guid(id,&brush_types[2])) *out=&obj->object;
+    else if (agile_same_guid(id,&brush_types[3])) *out=&obj->metadata;
+    else if (agile_same_guid(id,&compositor_close_iid)) *out=&obj->closable;
+    else return E_NOINTERFACE;
+    brush_add(part);
+    return S_OK;
+}
+static HRESULT WINAPI brush_ids(brush_part *part,ULONG *count,IID **out)
+{
+    if (!count || !out) return E_POINTER;
+    *count=0;
+    if (!(*out=CoTaskMemAlloc(sizeof(brush_types)+sizeof(IID)))) return E_OUTOFMEMORY;
+    for (UINT i=0;i<ARRAYSIZE(brush_types);i++) (*out)[i]=brush_types[i];
+    (*out)[ARRAYSIZE(brush_types)]=compositor_close_iid;
+    *count=ARRAYSIZE(brush_types)+1;
+    return S_OK;
+}
+static HRESULT WINAPI brush_class(brush_part *part,HSTRING *out)
+{
+    static const WCHAR name[]=L"Windows.UI.Composition.CompositionColorBrush";
+    return WindowsCreateString(name,ARRAYSIZE(name)-1,out);
+}
+static HRESULT WINAPI brush_trust(brush_part *part,TrustLevel *level)
+{ return compositor_trust(NULL,level); }
+static HRESULT WINAPI brush_get_color(brush_part *part,UINT32 *out)
+{
+    if (!out) return E_POINTER;
+    if (part->owner->closed) return RO_E_CLOSED;
+    *out=part->owner->value;
+    return S_OK;
+}
+static HRESULT WINAPI brush_set_color(brush_part *part,UINT32 value)
+{
+    if (part->owner->closed) return RO_E_CLOSED;
+    part->owner->value=value;
+    return S_OK;
+}
+static HRESULT WINAPI brush_comment(brush_part *part,HSTRING *out)
+{
+    if (!out) return E_POINTER;
+    if (part->owner->closed) return RO_E_CLOSED;
+    return WindowsDuplicateString(part->owner->comment,out);
+}
+static HRESULT WINAPI brush_set_comment(brush_part *part,HSTRING value)
+{
+    if (part->owner->closed) return RO_E_CLOSED;
+    HSTRING copy;
+    HRESULT hr=WindowsDuplicateString(value,&copy);
+    if (FAILED(hr)) return hr;
+    WindowsDeleteString(part->owner->comment);
+    part->owner->comment=copy;
+    return S_OK;
+}
+static HRESULT WINAPI brush_get_reference(brush_part *part,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (part->owner->closed) return RO_E_CLOSED;
+    *out=part==&part->owner->object ? part->owner->compositor : part->owner->implicit;
+    if (*out) IInspectable_AddRef(*out);
+    return S_OK;
+}
+static HRESULT WINAPI brush_set_implicit(brush_part *part,IInspectable *value)
+{
+    if (part->owner->closed) return RO_E_CLOSED;
+    if (value) IInspectable_AddRef(value);
+    IInspectable *old=part->owner->implicit;
+    part->owner->implicit=value;
+    if (old) IInspectable_Release(old);
+    return S_OK;
+}
+static HRESULT WINAPI brush_unavailable(brush_part *part,...)
+{ return part->owner->closed ? RO_E_CLOSED : E_NOTIMPL; }
+#define BRUSH_BASE brush_query,brush_add,brush_drop,brush_ids,brush_class,brush_trust
+static const void *const brush_base_methods[]={BRUSH_BASE};
+static const void *const brush_color_methods[]={BRUSH_BASE,brush_get_color,brush_set_color};
+static const void *const brush_close_methods[]={BRUSH_BASE,brush_close};
+static const void *const brush_object_methods[]={BRUSH_BASE,brush_get_reference,[7 ... 10]=brush_unavailable};
+static const void *const brush_metadata_methods[]={BRUSH_BASE,brush_comment,brush_set_comment,
+    brush_get_reference,brush_set_implicit,brush_unavailable,brush_unavailable};
+#undef BRUSH_BASE
+static HRESULT WINAPI compositor_color(IInspectable *iface,UINT32 value,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (compositor_closed(iface)) return RO_E_CLOSED;
+    composition_brush *obj=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*obj));
+    if (!obj) return E_OUTOFMEMORY;
+    obj->color=(brush_part){brush_color_methods,obj};
+    obj->base=(brush_part){brush_base_methods,obj};
+    obj->object=(brush_part){brush_object_methods,obj};
+    obj->metadata=(brush_part){brush_metadata_methods,obj};
+    obj->closable=(brush_part){brush_close_methods,obj};
+    obj->refs=1;
+    obj->value=value;
+    obj->compositor=iface;
+    IInspectable_AddRef(iface);
+    *out=(IInspectable *)&obj->color;
+    return S_OK;
+}
+static HRESULT WINAPI compositor_empty_color(IInspectable *iface,IInspectable **out)
+{ return compositor_color(iface,0,out); }
