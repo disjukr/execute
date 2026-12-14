@@ -400,6 +400,10 @@ void *guest_linear(uintptr_t va,size_t size,unsigned access) {
     }
     return (void *)(base+va%PAGE);
 }
+/* The browser copies immediately under the current mapping lease. */
+EXPORT("linearRead") uintptr_t linear_read(uintptr_t va,size_t size) {
+    return (uintptr_t)guest_linear(va,size,READ);
+}
 EXPORT("guestSpan") void *guest_span(uintptr_t address,uintptr_t offset,size_t size,unsigned access) {
     uintptr_t va=address+offset;
     if (va>=address && size && size<=PAGE-va%PAGE) return translate(va,access);
@@ -439,6 +443,11 @@ EXPORT("NtProtectVirtualMemory") unsigned wine_protect(uintptr_t process, uintpt
     return nt_memory_call(VM_PROTECT, process, address, size, prot, old, 0);
 }
 EXPORT("memcpy") uintptr_t guest_memcpy(uintptr_t dst, uintptr_t src, size_t size) {
+    if (size && size<=PAGE-dst%PAGE && size<=PAGE-src%PAGE) {
+        const void *source=translate(src,READ);
+        __builtin_memmove(translate(dst,WRITE),source,size);
+        return dst;
+    }
     validate(dst,size,WRITE);
     validate(src,size,READ);
     for (size_t i=0,n; i<size; i+=n) {
