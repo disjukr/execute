@@ -50,50 +50,9 @@ static BOOL indexed_program(const UINT *p,BOOL vertex,BOOL *masked)
     }
     return FALSE;
 }
-static FLOAT mask_alpha(struct browser_surface *s,INT x,INT y)
-{
-    x=max(0,min(x,(INT)s->desc.Width-1));
-    y=max(0,min(y,(INT)s->desc.Height-1));
-    const BYTE *pixels=s->atlas?s->atlas:s->scratch;
-    UINT pos=y*s->desc.Width+x;
-    return pixels[s->desc.Format==DXGI_FORMAT_A8_UNORM?pos:pos*4+3]/255.f;
-}
-static FLOAT mask_sample(struct browser_surface *s,FLOAT u,FLOAT v,BOOL linear)
-{
-    FLOAT x=min(1.f,max(0.f,u))*s->desc.Width,y=min(1.f,max(0.f,v))*s->desc.Height;
-    if (!linear) return mask_alpha(s,(INT)x,(INT)y);
-    x-=.5f; y-=.5f;
-    INT i=x<0?-1:(INT)x,j=y<0?-1:(INT)y;
-    FLOAT fx=x-i,fy=y-j;
-    return (1-fy)*((1-fx)*mask_alpha(s,i,j)+fx*mask_alpha(s,i+1,j))+
-        fy*((1-fx)*mask_alpha(s,i,j+1)+fx*mask_alpha(s,i+1,j+1));
-}
-struct indexed_vertex {struct atlas_vertex p; BYTE color[4];};
-static BOOL indexed_inside(FLOAT value,struct atlas_vertex a,struct atlas_vertex b)
-{ return value>0 || (!value && (a.y>b.y || (a.y==b.y && a.x<b.x))); }
-static void indexed_triangle(struct indexed_vertex *v,RECT clip,struct browser_surface *dst,
-                             struct browser_surface *mask,BOOL linear)
-{
-    FLOAT area=edge(v[0].p,v[1].p,v[2].p.x,v[2].p.y);
-    if (!area) return;
-    if (area<0) {struct indexed_vertex tmp=v[1]; v[1]=v[2]; v[2]=tmp; area=-area;}
-    struct atlas_vertex a=v[0].p,b=v[1].p,c=v[2].p;
-    INT left=max(clip.left,(INT)min(a.x,min(b.x,c.x))),right=min(clip.right,(INT)max(a.x,max(b.x,c.x))+1);
-    INT top=max(clip.top,(INT)min(a.y,min(b.y,c.y))),bottom=min(clip.bottom,(INT)max(a.y,max(b.y,c.y))+1);
-    for (INT y=top;y<bottom;y++) for (INT x=left;x<right;x++) {
-        FLOAT i=edge(b,c,x+.5f,y+.5f),j=edge(c,a,x+.5f,y+.5f),k=edge(a,b,x+.5f,y+.5f);
-        if (!indexed_inside(i,b,c) || !indexed_inside(j,c,a) || !indexed_inside(k,a,b)) continue;
-        i/=area;j/=area;k/=area;
-        FLOAT alpha=mask?mask_sample(mask,i*a.u+j*b.u+k*c.u,i*a.v+j*b.v+k*c.v,linear):1;
-        BYTE *p=dst->atlas+4*(y*dst->desc.Width+x);
-        FLOAT inv=1-alpha*(i*v[0].color[3]+j*v[1].color[3]+k*v[2].color[3])/255;
-        for (UINT m=0;m<4;m++) {
-            UINT t=dst->desc.Format==DXGI_FORMAT_B8G8R8A8_UNORM && m<3?2-m:m;
-            FLOAT color=i*v[0].color[t]+j*v[1].color[t]+k*v[2].color[t];
-            p[m]=(BYTE)min(255.f,max(0.f,alpha*color+inv*p[m]+.5f));
-        }
-    }
-}
+#define EXECUTE_RASTER_KERNEL
+#include "../../process/raster.h"
+#undef EXECUTE_RASTER_KERNEL
 static BOOL indexed_draw(struct fixture_context *c,UINT count,UINT first,INT base)
 {
     struct browser_surface *dst=c->compositor_target;
@@ -116,8 +75,15 @@ static BOOL indexed_draw(struct fixture_context *c,UINT count,UINT first,INT bas
     /* The compositor callback inherits D2D's clip, not the IA state left
      * by an earlier atlas copy. */
     RECT clip=c->compositor_clip;
+    struct raster_triangle packet={
+        .target={dst->atlas,dst->desc.Width,dst->desc.Height,
+                 dst->desc.Format==DXGI_FORMAT_B8G8R8A8_UNORM?RASTER_BGRA:RASTER_RGBA},
+        .clip={clip.left,clip.top,clip.right,clip.bottom},.linear=c->linear_mask,
+    };
+    if (mask) packet.mask=(struct raster_image){mask->atlas?mask->atlas:mask->scratch,
+        mask->desc.Width,mask->desc.Height,mask->desc.Format==DXGI_FORMAT_A8_UNORM?RASTER_ALPHA:RASTER_RGBA};
     for (UINT j=0;j<count;j+=3) {
-        struct indexed_vertex v[3];
+        struct raster_colored *v=packet.v;
         for (UINT k=0;k<3;k++,idx+=step) {
             INT64 n=(INT64)base+(step==2?*(const USHORT *)idx:*(const UINT *)idx);
             if (n<0 || n>=(vb->desc.ByteWidth-c->vertex_offset)/32) return FALSE;
@@ -126,10 +92,13 @@ static BOOL indexed_draw(struct fixture_context *c,UINT count,UINT first,INT bas
             FLOAT x=(1+p[0]*scale[0]/p[2]+scale[2])*dst->desc.Width*.5f;
             FLOAT y=(1-p[1]*scale[1]/p[2]-scale[3])*dst->desc.Height*.5f;
             if (!(x>=-65536 && x<=65536 && y>=-65536 && y<=65536)) return FALSE;
-            v[k].p=(struct atlas_vertex){x,y,p[6],p[7]};
+            v[k].p=(struct raster_vertex){x,y,p[6],p[7]};
             memcpy(v[k].color,p+3,4);
         }
-        indexed_triangle(v,clip,dst,mask,c->linear_mask);
+        if (!GuiRequest(NULL,EXECUTE_RASTER_REQUEST,RASTER_TRIANGLE,&packet)) {
+            struct raster_view target={packet.target},source={packet.mask};
+            indexed_triangle(v,packet.clip,&target,mask?&source:NULL,c->linear_mask);
+        }
     }
     dst->uploaded=TRUE;
     return TRUE;

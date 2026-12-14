@@ -60,6 +60,9 @@ static BOOL dc_glyph_tile(BYTE *bits,LONG stride,LONG w,LONG h,BOOL opaque,
     return ok;
 }
 
+#include "../../process/raster.h"
+unsigned GuiRequest(HWND,unsigned,unsigned,const void *);
+
 static HRESULT dc_paint(struct context *c,struct packet *p,UINT n,BOOL replace)
 {
     if (!c->dc) return D2DERR_WRONG_STATE;
@@ -84,16 +87,20 @@ static HRESULT dc_paint(struct context *c,struct packet *p,UINT n,BOOL replace)
         BYTE color[]={dc_byte(p->color.b),dc_byte(p->color.g),dc_byte(p->color.r),255};
         UINT alpha=dc_byte(p->color.a);
         if (replace || (!n && alpha==255) || BitBlt(tmp,0,0,w,h,c->dc,dx,dy,SRCCOPY)) {
-            for (LONG ty=0;ty<h;ty+=128) for (LONG tx=0;tx<w;tx+=128) {
-                LONG tw=min(128,w-tx),th=min(128,h-ty);
-                if (n && dc_glyph_tile(bits+4*(ty*w+tx),w,tw,th,c->dc_alpha==D2D1_ALPHA_MODE_IGNORE,
-                                       p,n,x-left-tx,y-top-ty)) continue;
-                for (LONG j=ty;j<ty+th;j++) for (LONG i=tx;i<tx+tw;i++) {
-                    BYTE *dst=bits+4*(j*w+i);
-                    UINT a=n ? (alpha*p->mask[(j+top-y)*pitch+i+left-x]+127)/255 : alpha;
-                    for (int k=0;k<4;k++)
-                        dst[k]=(color[k]*a+(replace ? 0 : dst[k]*(255-a))+127)/255;
-                    if (c->dc_alpha==D2D1_ALPHA_MODE_IGNORE) dst[3]=255;
+            struct raster_solid solid={bits,(UINT)w*h,{color[0],color[1],color[2],255},
+                alpha,replace,c->dc_alpha==D2D1_ALPHA_MODE_IGNORE};
+            if (n || !GuiRequest(NULL,EXECUTE_RASTER_REQUEST,RASTER_SOLID,&solid)) {
+                for (LONG ty=0;ty<h;ty+=128) for (LONG tx=0;tx<w;tx+=128) {
+                    LONG tw=min(128,w-tx),th=min(128,h-ty);
+                    if (n && dc_glyph_tile(bits+4*(ty*w+tx),w,tw,th,c->dc_alpha==D2D1_ALPHA_MODE_IGNORE,
+                                           p,n,x-left-tx,y-top-ty)) continue;
+                    for (LONG j=ty;j<ty+th;j++) for (LONG i=tx;i<tx+tw;i++) {
+                        BYTE *dst=bits+4*(j*w+i);
+                        UINT a=n ? (alpha*p->mask[(j+top-y)*pitch+i+left-x]+127)/255 : alpha;
+                        for (int k=0;k<4;k++)
+                            dst[k]=(color[k]*a+(replace ? 0 : dst[k]*(255-a))+127)/255;
+                        if (c->dc_alpha==D2D1_ALPHA_MODE_IGNORE) dst[3]=255;
+                    }
                 }
             }
             if (BitBlt(c->dc,dx,dy,w,h,tmp,0,0,SRCCOPY)) hr=S_OK;

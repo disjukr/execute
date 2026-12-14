@@ -7,6 +7,10 @@
 
 #define EXPORT(n) __attribute__((export_name(n)))
 #include "memory.h"
+#include "raster-service.h"
+#ifdef EXECUTE_TEST_RASTER
+EXPORT("testRaster") int test_raster(unsigned kind,uintptr_t args) { return raster_request(kind,args); }
+#endif
 #include "wnf-query.h"
 #include "wnf-subscription.h"
 #include "static-unwind.h"
@@ -3109,7 +3113,9 @@ static int step(int allow_breakpoint_dispatch) {
     case SURFACE_OPEN32:
     case SURFACE_OPEN: regs.gpr[0]=surface_open(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40), (slot-2)/2 == SURFACE_OPEN32 ? 4 : 8,stack_argument(48),stack_argument(56),stack_argument(64),stack_argument(72),stack_argument(80)); break;
     case GUI_REQUEST:
-        if ((uint32_t)regs.gpr[2]==GUI_VIRTUAL_QUERY)
+        if ((uint32_t)regs.gpr[2]==EXECUTE_RASTER_REQUEST)
+            regs.gpr[0]=raster_request(regs.gpr[8],regs.gpr[9]);
+        else if ((uint32_t)regs.gpr[2]==GUI_VIRTUAL_QUERY)
             regs.gpr[0]=query_virtual_memory_basic(regs.gpr[1],regs.gpr[9],(uint32_t)regs.gpr[8]);
         else if ((uint32_t)regs.gpr[2]==GUI_UPDOWN_FIXTURE_SEND)
             regs.gpr[0]=prepare_updown_fixture_send(regs.gpr[1],regs.gpr[8],regs.gpr[9]);

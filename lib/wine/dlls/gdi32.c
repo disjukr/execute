@@ -2868,6 +2868,7 @@ static BOOL clip_matching_blit_spans(RECT *dst,RECT *src,const blit_span *d,cons
  * NtGdiStretchBlt and DIB driver. The source DC's app clip is not a paint
  * mask. Use a stable copy of the sampled source area for aliased transfers,
  * including stretched copies and clips split into disjoint rectangles. */
+#include "../../process/raster.h"
 static BOOL copy_dib(DC *dst,const RECT *source_bounds,const paint_target *target,const dib_info *source,
                      enum copy_format src_format,const blit_span *d,const blit_span *s,BOOL mapped,unsigned opcode,
                      const raster_brush *brush)
@@ -2945,7 +2946,19 @@ static BOOL copy_dib(DC *dst,const RECT *source_bounds,const paint_target *targe
     } else {
         unsigned index=0;
         RECT piece;
-        while (next_clip_rect(clip,&index,&dst_area,&piece))
+        while (next_clip_rect(clip,&index,&dst_area,&piece)) {
+            /* Preserve the Wine clip and overlap snapshot. Only the pixel
+             * conversion between BGRX and opaque window RGBA moves to Wasm. */
+            if (source_copy && !raw && forwards && !scaled && src_bytes==4 && dst_bytes==4 &&
+                (INT64)sx+piece.left-x>=src_area.left && (INT64)sx+piece.right-x<=src_area.right &&
+                (INT64)sy+piece.top-y>=src_area.top && (INT64)sy+piece.bottom-y<=src_area.bottom) {
+                int col=(int)((INT64)sx+piece.left-x)-origin_x;
+                int row=(int)((INT64)sy+piece.top-y)-origin_y;
+                struct raster_copy copy={copy_scanline(&target->dib,piece.top)+4*piece.left,
+                    copy_scanline(&samples,row)+4*col,target->dib.stride,samples.stride,
+                    piece.right-piece.left,piece.bottom-piece.top,dst_format==COPY_WINDOW_RGBA};
+                if (GuiRequest(NULL,EXECUTE_RASTER_REQUEST,RASTER_COPY,(unsigned *)&copy)) continue;
+            }
             for (int j=piece.top;j<piece.bottom;j++) {
                 INT64 row=blit_sample(j,y,h,d->reverse_y,sy,sh,s->reverse_y,wine_samples,FALSE);
                 if (row<src_area.top || row>=src_area.bottom) continue;
@@ -3001,6 +3014,7 @@ static BOOL copy_dib(DC *dst,const RECT *source_bounds,const paint_target *targe
                     else ((DWORD *)out)[i]=pixel;
                 }
             }
+        }
     }
     ok=TRUE;
 done:
