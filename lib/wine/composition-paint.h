@@ -1,0 +1,9 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later
+ * Private, in-process ABI. The brush owns the surface for the duration of
+ * the synchronous commit. No COM addresses cross into the browser. */
+struct composition_paint {
+    IUnknown *surface;
+    float color[4],insets[4];
+    BOOL masked;
+};
+typedef BOOL (WINAPI *resolve_paint_fn)(IUnknown *,struct composition_paint *);

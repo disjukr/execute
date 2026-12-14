@@ -50,9 +50,11 @@ struct affine { float v[6]; };
 static const struct affine identity_affine={{1,0,0,1,0,0}};
 struct clip_rect { float left,top,right,bottom; };
 typedef struct device_iface { vtbl vt; device *owner; } device_iface;
+#include "../composition-paint.h"
 struct device {
     device_iface v1, v2, v3, desktop, notification, interop;
     IUnknown *callback, *projection;
+    resolve_paint_fn resolve_paint;
     void (WINAPI *complete_batches)(IUnknown *);
     IUnknown **controller;
     HANDLE commit_event;
@@ -92,6 +94,10 @@ static HRESULT projection_visual_query(visual *,REFIID,void **);
 static void projection_visual_dispose(struct projected_visual *);
 static float projection_opacity(const visual *);
 static HRESULT projection_resolve_clip(visual *);
+#ifdef EXECUTE_TEST_DCOMP_BROWSER_TEXTURE
+static HRESULT prepare_paint(visual *,unsigned *,unsigned *);
+static UINT emit_paint(visual *,struct layer *);
+#endif
 struct visual {
     vtbl vt;
     visual_private priv;
@@ -990,6 +996,10 @@ static HRESULT WINAPI commit(device_iface *iface)
             if (records && (++count>DCOMP_MAX_RECORDS ||
                 (pixels+=records-1)>DCOMP_MAX_PIXEL_SLOTS)) return E_OUTOFMEMORY;
 #elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
+            if (v->projection && v->dev->resolve_paint) {
+                HRESULT hr=prepare_paint(v,&count,&pixels);
+                if (FAILED(hr)) return hr;
+            }
             if (v->browser_raster && v->browser_raster->snapshot && ++count>DCOMP_MAX_RECORDS) return E_OUTOFMEMORY;
 #endif
             if ((has_linear_transform(v) && (count+=4)>DCOMP_MAX_RECORDS) ||
@@ -1054,6 +1064,7 @@ static HRESULT WINAPI commit(device_iface *iface)
 #ifndef EXECUTE_TEST_DCOMP_BROWSER_TEXTURE
             index+=write_raster_records(v->raster,layers+index);
 #elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
+            if (v->projection && v->dev->resolve_paint) index+=emit_paint(v,layers+index);
             if (v->browser_raster && v->browser_raster->snapshot)
                 layers[index++]=(struct layer){v->browser_raster->snapshot,0,0,DCOMP_SOURCE_BROWSER_SNAPSHOT};
 #endif

@@ -10,6 +10,10 @@ struct projected_visual {
     visual_private shape,partner,animations;
     BOOL suppress_implicit;
     IUnknown *shapes,*brush;
+#ifdef EXECUTE_TEST_DCOMP_BROWSER_TEXTURE
+    struct layer *paint;
+    UINT paint_count;
+#endif
     void *comment;
     IUnknown *implicit;
     IUnknown *properties;
@@ -37,6 +41,9 @@ static HRESULT copy_visual_comment(void *comment,void **out)
 }
 static void projection_visual_dispose(struct projected_visual *p)
 {
+#ifdef EXECUTE_TEST_DCOMP_BROWSER_TEXTURE
+    if (p->paint) dispose(p->paint);
+#endif
     if (p->shapes) IUnknown_Release(p->shapes);
     if (p->brush) IUnknown_Release(p->brush);
     free_visual_comment(p->comment);
@@ -407,3 +414,7 @@ static HRESULT projection_visual_query(visual *v,REFIID iid,void **out)
     visual_addref(v);
     return S_OK;
 }
+
+#ifdef EXECUTE_TEST_DCOMP_BROWSER_TEXTURE
+#include "dcomp-paint.inc"
+#endif

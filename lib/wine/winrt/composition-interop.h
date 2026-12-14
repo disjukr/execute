@@ -3,6 +3,7 @@
  * interface, including IClosable, shares the device's controlling IUnknown.
  * ABI reference https://gist.github.com/ahmed605/df3991e254da4825b4313dc9c8a8d6dd */
 #include "composition-extensions.h"
+#include "composition-paint.inc"
 static HRESULT WINAPI projection_query(IUnknown *inner,REFIID iid,void **out)
 {
     guest_compositor *obj=CONTAINING_RECORD(inner,guest_compositor,inner);
@@ -38,7 +39,7 @@ static HRESULT WINAPI create_interop(IInspectable *factory,IUnknown *renderer,IU
     *out=NULL;
     if (!iid) return E_INVALIDARG;
     HMODULE mod=GetModuleHandleW(L"dcomp.dll");
-    HRESULT (WINAPI *create)(IUnknown *,IUnknown *,IUnknown *,IUnknown **,REFIID,void **,void (WINAPI *)(IUnknown *))=
+    HRESULT (WINAPI *create)(IUnknown *,IUnknown *,IUnknown *,IUnknown **,REFIID,void **,void (WINAPI *)(IUnknown *),resolve_paint_fn)=
         mod ? (void *)GetProcAddress(mod,"ExecuteCreateInteropCompositor") : NULL;
     if (!create) return E_NOINTERFACE;
     guest_compositor *obj=string_alloc(sizeof(*obj));
@@ -54,7 +55,7 @@ static HRESULT WINAPI create_interop(IInspectable *factory,IUnknown *renderer,IU
     obj->controller=NULL;
     obj->device=NULL;
     obj->refs=1;
-    HRESULT hr=create(renderer,callback,&obj->inner,&obj->controller,iid,out,complete_batches);
+    HRESULT hr=create(renderer,callback,&obj->inner,&obj->controller,iid,out,complete_batches,resolve_paint);
     if (FAILED(hr)) projection_drop(&obj->inner);
     else obj->device=obj->controller;
     return hr;
