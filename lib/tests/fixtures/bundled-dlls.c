@@ -227,6 +227,15 @@ static void check_association(void)
     static const GUID cls={0xa07034fd,0x6caa,0x4954,{0xac,0x3f,0x97,0xa2,0x72,0x16,0xf9,0x8a}};
     static const GUID iid={0xc46ca590,0x3c3f,0x11d2,{0xbe,0xe6,0,0,0xf8,5,0xca,0x57}};
     HMODULE shell=LoadLibraryW(L"shlwapi.dll");
+    HRESULT (WINAPI *part)(PCWSTR,PWSTR,DWORD *,DWORD,DWORD)=(void *)required(shell,"UrlGetPartW");
+    BOOL (WINAPI *canonical)(PWSTR,PCWSTR)=(void *)required(shell,"PathCanonicalizeW");
+    WCHAR path[MAX_PATH];
+    DWORD len=1;
+    if (part(L"https://example.org:8080/test",path,&len,URL_PART_HOSTNAME,0)!=E_POINTER ||
+        len!=12 || part(L"https://example.org:8080/test",path,&len,URL_PART_HOSTNAME,0)!=S_OK ||
+        len!=11 || !mime_equal(path,L"example.org") ||
+        !canonical(path,L"C:\\apps\\bin\\..\\.\\file") || !mime_equal(path,L"C:\\apps\\file"))
+        ExitProcess(2182);
     HRESULT (WINAPI *create)(CLSID,REFIID,void **)=(void *)GetProcAddress(shell,"AssocCreate");
     IQueryAssociations *query=(void *)1;
     if (!create || create(iid,&iid,(void **)&query)!=CLASS_E_CLASSNOTAVAILABLE || query ||

@@ -136,3 +136,6 @@ PathUnquoteSpacesW=kernelbase.PathUnquoteSpacesW @1058
 PathIsURLW @1059
 UrlIsW @1060
 UrlIsOpaqueW @1061
+PathIsUNCServerShareW @1062
+PathCanonicalizeW @1063
+UrlGetPartW @1064
