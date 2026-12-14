@@ -53,6 +53,8 @@ typedef struct {
 #define _towupper_l crt_towupper_l
 #define _wcsicmp_l crt_wcsicmp_l
 #define _wcslwr_s_l crt_wcslwr_s_l
+#define _wcsupr_s_l crt_wcsupr_s_l
+#define _wcsupr_l crt_wcsupr_l
 #define _strnicmp_l crt_strnicmp_l
 #define _strtoi64_l crt_strtoi64_l
 #define _strtoui64_l crt_strtoui64_l

@@ -22,6 +22,7 @@ typedef struct compact_file {
     BOOL append;
     BOOL standard;
     BOOL descriptor_only;
+    HANDLE child;
 } compact_file;
 
 enum { crt_can_read=1, crt_can_write=2, crt_file_eof=8, crt_file_error=16 };
@@ -73,7 +74,8 @@ static DWORD crt_file_read_bytes(compact_file *file,void *dest,DWORD bytes)
         return 0;
     }
     if (!ReadFile(handle,dest,bytes,&read,NULL)) {
-        crt_file_io_error(file,GetLastError());
+        if (GetLastError()==ERROR_BROKEN_PIPE) file->_flag|=crt_file_eof;
+        else crt_file_io_error(file,GetLastError());
         return 0;
     }
     if (!read && bytes) file->_flag|=crt_file_eof;
@@ -572,6 +574,12 @@ int CDECL fsetpos(compact_file *file,const LONGLONG *position)
     return _fseeki64(file,*position,FILE_BEGIN);
 }
 
+static int crt_file_getc(compact_file *file)
+{
+    unsigned char ch;
+    return crt_file_read(file,&ch,1)==1 ? ch : CRT_EOF;
+}
+
 #define FILE compact_file
 #include "wine-ucrt-buffer-pointers.inc"
 #undef FILE
@@ -673,6 +681,7 @@ int CDECL fclose(compact_file *file)
         ok=FALSE;
     }
     if (file->owned_buffer) free(file->_base);
+    if (file->child) CloseHandle(file->child);
     if (file->standard) {
         file->_file=-1;
         file->handle=NULL;
@@ -688,6 +697,8 @@ int CDECL fclose(compact_file *file)
     }
     return ok ? 0 : CRT_EOF;
 }
+
+#include "ucrtbase-descriptors.h"
 
 static int crt_file_format_write(void *context,int count,const char *bytes)
 {
