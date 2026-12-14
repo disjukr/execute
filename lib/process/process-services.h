@@ -247,6 +247,10 @@ enum window_service {
     GUI_DWM_ACCENT = 191,
     GUI_PIPE = 192,
     GUI_CONDRV = 193,
+    GUI_DCOMP_CREATE_SURFACE = 194,
+    GUI_DCOMP_SURFACE_KEY = 195,
+    GUI_DCOMP_PRESENT_SURFACE = 196,
+    GUI_SHOW_CURSOR = 197,
     GUI_OPEN_VISIBLE_CHILD_FIXTURE = 89,
     GUI_UPDOWN_FIXTURE_SEND = 90,
     GUI_OWNER_MODAL_FIXTURE = 91,
@@ -538,6 +542,7 @@ enum {
     DCOMP_SOURCE_PATH = 28, /* native snapshot: byte count, dimensions, RGBA, affine, path */
     DCOMP_SOURCE_COVERAGE = 30, /* native A8 tile, insets and straight RGBA */
     DCOMP_SOURCE_EFFECT = 29, /* native raster plus effect graph, colors and inputs */
+    DCOMP_SOURCE_SURFACE = 31, /* retained composition surface handle */
     DCOMP_RASTER_MAX_EDGE = 128, /* opt-in providers */
     DCOMP_INLINE_RASTER_MAX_EDGE = 2048,
     DCOMP_MAX_PIXEL_SLOTS = 1048576, /* 16 MiB per commit */

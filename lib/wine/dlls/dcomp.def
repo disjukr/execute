@@ -1,5 +1,6 @@
 LIBRARY dcomp.dll
 EXPORTS
+DCompositionCreateSurfaceHandle
 DCompositionCreateDevice @1020
 DCompositionCreateDevice2 @1021
 DCompositionCreateDevice3 @1022

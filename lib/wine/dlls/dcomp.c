@@ -135,6 +135,7 @@ struct source {
     ULONG refs;
     device *dev;
     HWND hwnd;
+    HANDLE surface;
 };
 struct gaussian {
     vtbl vt;
@@ -246,7 +247,11 @@ static ULONG WINAPI source_addref(source *s) { return ++s->refs; }
 static ULONG WINAPI source_release(source *s)
 {
     ULONG refs=--s->refs;
-    if (!refs) { drop(s->dev); dispose(s); }
+    if (!refs) {
+        if (s->surface) CloseHandle(s->surface);
+        drop(s->dev);
+        dispose(s);
+    }
     return refs;
 }
 static HRESULT WINAPI source_query(source *s, REFIID iid, void **out)
@@ -921,7 +926,7 @@ static HRESULT WINAPI create_source(device_iface *iface, HWND hwnd, source **out
         return E_INVALIDARG;
     source *s=allocate(sizeof(*s));
     if (!s) return E_OUTOFMEMORY;
-    *s=(source){source_vt,1,iface->owner,hwnd};
+    *s=(source){source_vt,1,iface->owner,hwnd,NULL};
     retain(s->dev);
     *out=s;
     return S_OK;
@@ -1063,8 +1068,11 @@ static HRESULT WINAPI commit(device_iface *iface)
                 layers[index++]=(struct layer){0,v->blur->sigma,0,DCOMP_BEGIN_BLUR};
             if (v->retained_share)
                 layers[index++]=(struct layer){(UINT_PTR)v->retained_share,0,0,DCOMP_SOURCE_SHARE};
-            if (v->content)
-                layers[index++]=(struct layer){(UINT_PTR)v->content->hwnd,0,0,DCOMP_SOURCE_HWND};
+            if (v->content) {
+                source *s=v->content;
+                layers[index++]=s->surface ? (struct layer){(UINT_PTR)s->surface,0,0,DCOMP_SOURCE_SURFACE}
+                                           : (struct layer){(UINT_PTR)s->hwnd,0,0,DCOMP_SOURCE_HWND};
+            }
 #ifndef EXECUTE_TEST_DCOMP_BROWSER_TEXTURE
             index+=write_raster_records(v->raster,layers+index);
 #elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
@@ -1160,9 +1168,24 @@ static HRESULT WINAPI no_object(device_iface *iface, void **out)
     *out=NULL;
     return E_NOTIMPL;
 }
-static HRESULT WINAPI no_handle_surface(device_iface *iface, HANDLE handle, void **out)
+static HRESULT WINAPI create_handle_surface(device_iface *iface, HANDLE handle, void **out)
 {
-    return no_object(iface,out);
+    unsigned reply[4];
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!handle || (UINT_PTR)handle>UINT_MAX || !GuiRequest(handle,GUI_DCOMP_SURFACE_KEY,1,reply))
+        return E_INVALIDARG;
+    if (reply[0]) return HRESULT_FROM_NT(reply[0]);
+    source *s=allocate(sizeof(*s));
+    if (!s) return E_OUTOFMEMORY;
+    *s=(source){source_vt,1,iface->owner,NULL,NULL};
+    if (!DuplicateHandle((HANDLE)-1,handle,(HANDLE)-1,&s->surface,0,FALSE,DUPLICATE_SAME_ACCESS)) {
+        dispose(s);
+        return E_HANDLE;
+    }
+    retain(s->dev);
+    *out=s;
+    return S_OK;
 }
 static HRESULT WINAPI no_group(device_iface *iface, void **objects, UINT count, void **out)
 {
@@ -1242,7 +1265,7 @@ static HRESULT WINAPI flush_composition(device_iface *iface) { return S_OK; }
 #endif
 #define DEVICE2_PREFIX DEVICE_PREFIX,create_visual,create_factory,CREATE_SURFACE,no_surface,TRANSFORMS
 static const void *const device1_vt[] = {
-    DEVICE_PREFIX,create_target,create_visual,CREATE_SURFACE,no_surface,no_handle_surface,create_source,
+    DEVICE_PREFIX,create_target,create_visual,CREATE_SURFACE,no_surface,create_handle_surface,create_source,
     TRANSFORMS,device_valid
 };
 static const void *const device2_vt[] = {DEVICE2_PREFIX};
@@ -1287,7 +1310,7 @@ static HRESULT WINAPI synchronized_commit(device_iface *iface,HANDLE sync)
     return commit(iface);
 }
 static const void *const desktop_vt[] = {
-    DEVICE2_PREFIX,create_target,no_handle_surface,create_source,
+    DEVICE2_PREFIX,create_target,create_handle_surface,create_source,
     create_shared_resource,resource_handle,from_shared_visual,
     [30 ... 31]=not_implemented,[32]=optimize_white,
     [33 ... 34]=not_implemented,[35]=disable_preservation,[36]=flush_composition,
@@ -1421,6 +1444,20 @@ static HRESULT make_device(IUnknown *renderer, REFIID iid, void **out, BOOL vers
     drop(d);
     return hr;
 }
+HRESULT WINAPI DCompositionCreateSurfaceHandle(DWORD access,SECURITY_ATTRIBUTES *attributes,HANDLE *out)
+{
+    if (!out) return E_INVALIDARG;
+    *out=NULL;
+    if (attributes) {
+        if (attributes->nLength!=sizeof(*attributes)) return E_INVALIDARG;
+        if (attributes->lpSecurityDescriptor || attributes->bInheritHandle)
+            return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+    }
+    /* The same server-side object backs the native composition syscall. */
+    LONG status=GuiRequest(NULL,GUI_DCOMP_CREATE_SURFACE,access,(unsigned *)out);
+    return status<0 ? HRESULT_FROM_NT(status) : S_OK;
+}
+
 HRESULT WINAPI DCompositionCreateDevice(IUnknown *renderer, REFIID iid, void **out)
 {
     return make_device(renderer,iid,out,FALSE);

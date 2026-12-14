@@ -64,7 +64,7 @@ static const struct object_ops composition_ops = {
 struct composition_surface {
     struct object obj;
     struct object *resource;
-    unsigned binding;
+    unsigned binding, presentation_key;
 };
 static void destroy_composition_surface(struct object *obj)
 {
@@ -833,9 +833,11 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
     switch (op) {
     case RPC_COMPOSITION_SURFACE_CREATE: {
         if (handle&~composition_type.valid_access) return STATUS_ACCESS_DENIED;
+        if (!next_composition_key) return STATUS_INTEGER_OVERFLOW;
         struct composition_surface *surface=alloc_object(&composition_surface_ops);
         if (!surface) return get_error();
         surface->binding=0;
+        surface->presentation_key=next_composition_key++;
         surface->resource=NULL;
         result[0]=alloc_handle_no_access_check(p,surface,handle,0);
         release_object(surface);

@@ -1451,6 +1451,19 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
                                            target ? target : &key,&result[1]);
         return 1;
     }
+    if (op==GUI_DCOMP_SURFACE_KEY) {
+        if (!current || !hwnd || (arg!=1 && arg!=2)) return 0;
+        clear_error();
+        result[1]=result[2]=result[3]=0;
+        struct composition_surface *surface=(struct composition_surface *)
+            get_handle_obj(current->process,hwnd,arg,&composition_surface_ops);
+        if (surface) {
+            result[1]=surface->presentation_key;
+            release_object(surface);
+        }
+        result[0]=get_error();
+        return 1;
+    }
     if (op==GUI_DCOMP_OPEN_SHARE_GRAPH || op==GUI_DCOMP_GET_SHARE_KEY) {
         if (!current || !hwnd || arg) return 0;
         clear_error();
