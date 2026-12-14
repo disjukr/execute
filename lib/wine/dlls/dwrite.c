@@ -144,6 +144,7 @@ static ULONG WINAPI factory_release(IDWriteFactory7 *iface)
 
 __declspec(dllimport) HRESULT WINAPI ExecuteRetainFontSet(struct dwrite_font_entry **,UINT *);
 __declspec(dllimport) void WINAPI ExecuteReleaseFontSet(struct dwrite_font_entry *,UINT);
+__declspec(dllimport) BOOL WINAPI ExecuteFontGlyphRun(const struct registered_font_resource *,const UINT32 *,UINT,UINT16 *);
 __declspec(dllimport) UINT16 WINAPI ExecuteFontGlyphIndex(const struct registered_font_resource *,UINT32);
 
 static ULONG WINAPI set_addref(IDWriteFontSet2 *iface)

@@ -153,6 +153,12 @@ void start(void)
         SelectObject(two,system)!=first || GetTextMetricsW(two,&tm))
         ExitProcess(29);
     static const UINT32 points[]={0x41,0x42,0xd55c,0x1f600,0x1f601,0x110000};
+    UINT32 run[96];
+    UINT16 mapped[96];
+    static const UINT16 expected_run[]={2,5,4,6,0,0};
+    for (UINT i=0;i<ARRAYSIZE(run);i++) run[i]=points[i%ARRAYSIZE(points)];
+    if (IDWriteFontFace5_GetGlyphIndices(face,run,ARRAYSIZE(run),mapped)) ExitProcess(41);
+    for (UINT i=0;i<ARRAYSIZE(run);i++) if (mapped[i]!=expected_run[i%ARRAYSIZE(points)]) ExitProcess(43);
     UINT16 glyphs[ARRAYSIZE(points)];
     if (IDWriteFontFace5_GetGlyphIndices(face,points,ARRAYSIZE(points),glyphs) ||
         glyphs[0]!=2 || glyphs[1]!=5 || glyphs[2]!=4 || glyphs[3]!=6 || glyphs[4] || glyphs[5] ||

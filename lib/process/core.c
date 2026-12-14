@@ -3116,7 +3116,7 @@ static int step(int allow_breakpoint_dispatch) {
     case SURFACE_OPEN: regs.gpr[0]=surface_open(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40), (slot-2)/2 == SURFACE_OPEN32 ? 4 : 8,stack_argument(48),stack_argument(56),stack_argument(64),stack_argument(72),stack_argument(80)); break;
     case GUI_REQUEST:
         if ((uint32_t)regs.gpr[2]==EXECUTE_FONT_DESIGN)
-            regs.gpr[0]=font_design(regs.gpr[9]);
+            regs.gpr[0]=regs.gpr[8]==1 ? font_glyphs(regs.gpr[9]) : font_design(regs.gpr[9]);
         else if ((uint32_t)regs.gpr[2]==EXECUTE_BULK_REQUEST)
             regs.gpr[0]=bulk_memory(regs.gpr[8],regs.gpr[9]);
         else if ((uint32_t)regs.gpr[2]==EXECUTE_RASTER_REQUEST)

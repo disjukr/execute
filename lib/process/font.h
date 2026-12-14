@@ -20,7 +20,42 @@ static void sfnt_snapshot(const struct gdi_face_design *face,struct dwrite_font_
     row->italic=face->italic;
 }
 
+struct font_glyph_request {
+    uintptr_t map,input,output;
+    unsigned size,count,glyph_count;
+};
+
 #ifdef __wasm__
+/* A run crosses the service gate once. Copy the bounded character map
+ * before validating it so another guest thread cannot change offsets
+ * between validation and a binary search. */
+static unsigned font_glyphs(uintptr_t request)
+{
+    struct font_glyph_request q;
+    if (!guest_can_access(request,sizeof(q),READ)) return 0;
+    guest_read(&q,request,sizeof(q));
+    if (q.size<16 || q.size>32768 || !q.count || q.count>65536 ||
+        !q.glyph_count || q.glyph_count>65535 || (q.input&3) || (q.output&1) ||
+        !guest_can_access(q.map,q.size,READ)) return 0;
+    const uint32_t *input=guest_linear(q.input,4*q.count,READ);
+    uint16_t *output=guest_linear(q.output,2*q.count,WRITE);
+    if (!input || !output) return 0;
+    if ((uintptr_t)output<(uintptr_t)input+4*q.count &&
+        (uintptr_t)input<(uintptr_t)output+2*q.count) return 0;
+    BYTE bytes[32768];
+    guest_read(bytes,q.map,q.size);
+    struct sfnt_view map={bytes,q.size};
+    unsigned format=sfnt_u16(bytes);
+    if (format==4 ? !sfnt_check_cmap4(map) :
+        format!=12 || !sfnt_check_cmap12(map,q.glyph_count)) return 0;
+    struct gdi_face_design face={.char_map=map};
+    for (unsigned i=0;i<q.count;i++) {
+        unsigned glyph=sfnt_glyph_index(&face,input[i]);
+        output[i]=glyph<q.glyph_count ? glyph : 0;
+    }
+    return 1;
+}
+
 /* The caller owns the font bytes for the lifetime of the registration.
  * Convert all retained table views back to guest addresses before returning. */
 static unsigned font_design(uintptr_t request)

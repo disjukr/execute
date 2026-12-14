@@ -278,4 +278,5 @@ GetFontData @292
 GdiFlush=NtGdiFlush @293
 SaveDC=NtGdiSaveDC @294
 RestoreDC=NtGdiRestoreDC @295
+ExecuteFontGlyphRun @296
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME

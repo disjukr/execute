@@ -499,6 +499,16 @@ void WINAPI ExecuteReleaseFontSet(struct dwrite_font_entry *rows,UINT count)
     if (rows) HeapFree(GetProcessHeap(),0,rows);
 }
 
+BOOL WINAPI ExecuteFontGlyphRun(const struct registered_font_resource *font,const UINT32 *input,
+                                UINT count,UINT16 *output)
+{
+    struct sfnt_view map=font->face.char_map;
+    if (!map.bytes || map.size>32768 || (UINT64)count*64<map.size) return FALSE;
+    struct font_glyph_request q={(uintptr_t)map.bytes,(uintptr_t)input,(uintptr_t)output,
+                                 map.size,count,font->face.glyph_count};
+    return GuiRequest(NULL,EXECUTE_FONT_DESIGN,1,(unsigned *)&q)==1;
+}
+
 UINT16 WINAPI ExecuteFontGlyphIndex(const struct registered_font_resource *font,UINT32 scalar)
 {
     UINT index=sfnt_glyph_index(&font->face,scalar);
