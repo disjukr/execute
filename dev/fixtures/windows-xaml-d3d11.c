@@ -25,7 +25,7 @@ static IUnknown *composition_factory(const WCHAR *type, REFIID iid)
     return factory;
 }
 
-static void check_composition_interop(ID3D11Device *gpu)
+static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
 {
     static const IID statics={0xf7b7a86e,0x6416,0x49e5,{0x8d,0xdf,0xaf,0xe9,0x49,0xe2,0x05,0x62}};
     static const IID factory_id={0x22118adf,0x23f1,0x4801,{0xbc,0xfa,0x66,0xcb,0xf4,0x8c,0xc5,0x1b}};
@@ -94,6 +94,16 @@ static void check_composition_interop(ID3D11Device *gpu)
     static const IID native={0x25297d5c,0x3ad4,0x4c9c,{0xb5,0xcf,0xe3,0x6a,0x38,0x51,0x23,0x30}};
     static const IID graphics_id={0xa116ff71,0xf8bf,0x4c8a,{0x9c,0x98,0x70,0x77,0x9a,0x32,0xa9,0xc8}};
     typedef HRESULT (WINAPI *graphics_fn)(IUnknown *,IUnknown *,IUnknown **);
+    static const IID partner_factory={0x9c87de30,0x0ec3,0x4db5,{0x89,0x74,0x83,0x6d,0x33,0x2e,0x53,0x79}};
+    typedef HRESULT (WINAPI *surface_fn)(IUnknown *,UINT,UINT,DXGI_FORMAT,DXGI_ALPHA_MODE,BOOLEAN,IUnknown **);
+    IUnknown *surfaces,*extended,*mask;
+    if (FAILED(COMP_METHOD(device,7,graphics_fn)(device,drawing,&surfaces)) ||
+        FAILED(IUnknown_QueryInterface(surfaces,&partner_factory,(void **)&extended)) ||
+        FAILED(COMP_METHOD(extended,7,surface_fn)(extended,23,13,DXGI_FORMAT_A8_UNORM,
+                                                  DXGI_ALPHA_MODE_PREMULTIPLIED,FALSE,&mask))) ExitProcess(237);
+    IUnknown_Release(mask);
+    IUnknown_Release(extended);
+    IUnknown_Release(surfaces);
     IUnknown *bridge,*graphics,*rendering,*returned;
     if (FAILED(IUnknown_QueryInterface(projection,&native,(void **)&bridge)) ||
         FAILED(COMP_METHOD(bridge,5,graphics_fn)(bridge,(IUnknown *)gpu,&graphics)) ||
@@ -619,6 +629,7 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
     if (FAILED(ID2D1Factory_CreateRectangleGeometry((ID2D1Factory *)f,&area,&marker)) ||
         FAILED(ID2D1Geometry_GetBounds((ID2D1Geometry *)marker,NULL,&measured)) ||
         measured.left!=48 || measured.top!=4 || measured.right!=54 || measured.bottom!=16) ExitProcess(125);
+    check_composition_interop(device,(IUnknown *)d);
     IUnknown_Release((IUnknown *)d);
     IUnknown_Release((IUnknown *)f);
     IDXGIDevice_Release(dx);
@@ -641,7 +652,6 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
     ID2D1SolidColorBrush *brush=NULL;
 #ifdef PROBE_BROWSER
     check_vectors();
-    check_composition_interop(device);
     check_directwrite(factory,format);
     /* XAML caches brushes across contexts on the same D2D device. */
     hr=ID2D1RenderTarget_CreateSolidColorBrush((ID2D1RenderTarget *)brush_context,&white,NULL,&brush);

@@ -153,7 +153,7 @@ static HRESULT create_surface_on(device_iface *iface,IDXGIDevice *renderer,UINT 
     *out=NULL;
     if (!width || !height) return E_INVALIDARG;
     if (width>GRAPHICS_RENDER_TARGET_MAX_EDGE || height>GRAPHICS_RENDER_TARGET_MAX_EDGE ||
-        (format!=DXGI_FORMAT_B8G8R8A8_UNORM && format!=DXGI_FORMAT_R8G8B8A8_UNORM) ||
+        (format!=DXGI_FORMAT_B8G8R8A8_UNORM && format!=DXGI_FORMAT_R8G8B8A8_UNORM && format!=DXGI_FORMAT_A8_UNORM) ||
         (alpha!=DXGI_ALPHA_MODE_PREMULTIPLIED && alpha!=DXGI_ALPHA_MODE_IGNORE &&
          alpha!=DXGI_ALPHA_MODE_UNSPECIFIED)) return E_NOTIMPL;
     browser_raster *s=allocate(sizeof(*s));
@@ -197,7 +197,16 @@ static HRESULT WINAPI factory_query(surface_factory *factory,REFIID iid,void **o
     static const IID factory_iid={0xe334bc12,0x3937,0x4e02,{0x85,0xeb,0xfc,0xf4,0xeb,0x30,0xd2,0xc8}};
     if (!out) return E_POINTER;
     *out=NULL;
-    if (!same_iid(iid,&unknown_iid) && !same_iid(iid,&factory_iid)) return E_NOINTERFACE;
+    /* XAML queries successive revisions of the surface factory partner.
+     * All share the original CreateSurface slot. */
+    static const IID partners[]={
+        {0x6c530579,0xf7b7,0x4884,{0xaa,0xae,0xb1,0xd4,0x16,0x68,0x52,0x5d}},
+        {0x380a04f1,0xbb59,0x4c8d,{0xae,0x04,0xaf,0xdb,0x72,0x7a,0x42,0xe7}},
+        {0x9c87de30,0x0ec3,0x4db5,{0x89,0x74,0x83,0x6d,0x33,0x2e,0x53,0x79}}
+    };
+    if (!same_iid(iid,&unknown_iid) && !same_iid(iid,&factory_iid) &&
+        !same_iid(iid,&partners[0]) && !same_iid(iid,&partners[1]) && !same_iid(iid,&partners[2]))
+        return E_NOINTERFACE;
     *out=factory;
     factory_add(factory);
     return S_OK;
@@ -213,7 +222,14 @@ static HRESULT WINAPI factory_virtual(surface_factory *factory,UINT w,UINT h,uns
     *out=NULL;
     return E_NOTIMPL;
 }
-static const void *const factory_vt[]={factory_query,factory_add,factory_drop,factory_create_surface,factory_virtual};
+static HRESULT WINAPI factory_create_partner(surface_factory *factory,UINT width,UINT height,
+                                              unsigned format,unsigned alpha,BOOLEAN option,void **out)
+{
+    return factory_create_surface(factory,width,height,format,alpha,out);
+}
+static HRESULT WINAPI factory_unsupported(surface_factory *factory,...) { return E_NOTIMPL; }
+static const void *const factory_vt[]={factory_query,factory_add,factory_drop,factory_create_surface,
+    factory_virtual,factory_unsupported,factory_unsupported,factory_create_partner};
 static HRESULT WINAPI create_factory(device_iface *iface,IUnknown *renderer,void **out)
 {
     IDXGIDevice *dxgi=NULL;
@@ -221,7 +237,21 @@ static HRESULT WINAPI create_factory(device_iface *iface,IUnknown *renderer,void
     *out=NULL;
     if (!renderer) return E_INVALIDARG;
     HRESULT hr=IUnknown_QueryInterface(renderer,&IID_IDXGIDevice,(void **)&dxgi);
+    if (hr==E_NOINTERFACE) {
+        /* A D2D device wraps DXGI with a separate controlling unknown.
+         * ID2D1Device2::GetDxgiDevice returns the actual rendering device. */
+        static const IID d2d2={0xa44472e1,0x8dfb,0x4e60,{0x84,0x92,0x6e,0x28,0x61,0xc9,0xca,0x8b}};
+        IUnknown *drawing;
+        hr=IUnknown_QueryInterface(renderer,&d2d2,(void **)&drawing);
+        if (FAILED(hr)) return hr;
+        const void *const *methods=(const void *const *)drawing->lpVtbl;
+        HRESULT (WINAPI *get_dxgi)(IUnknown *,IDXGIDevice **)=(void *)methods[14];
+        hr=get_dxgi(drawing,&dxgi);
+        IUnknown_Release(drawing);
+        renderer=(IUnknown *)dxgi;
+    }
     if (FAILED(hr)) return hr;
+    if (!dxgi) return E_NOINTERFACE;
     if (!ExecuteDxgiAttestDevice(renderer,dxgi)) {
         IDXGIDevice_Release(dxgi);
         return E_NOINTERFACE;
