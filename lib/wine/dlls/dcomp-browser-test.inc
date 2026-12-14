@@ -54,12 +54,10 @@ static HRESULT WINAPI browser_raster_query(browser_raster *s,REFIID iid,void **o
     return S_OK;
 }
 #ifdef EXECUTE_TEST_DCOMP_D3D11_COM
-static HRESULT begin_drawing_context(browser_raster *s,const RECT *rect,void **out)
+static HRESULT ensure_atlas(browser_raster *s)
 {
     static const IID partner={0x26c5dc23,0xe49c,0x4b0a,{0x8f,0x79,0xe7,0xb1,0xac,0x80,0x4d,0x32}};
-    static const IID compositor={0x2ea67ed7,0xd42e,0x4c07,{0x9d,0xd5,0xa9,0x1e,0xa2,0x3e,1,0xd2}};
     HRESULT hr;
-    if (!s->drawing) return E_NOINTERFACE;
     if (!s->backing) {
         IUnknown *owner;
         void *handle;
@@ -72,6 +70,14 @@ static HRESULT begin_drawing_context(browser_raster *s,const RECT *rect,void **o
         IUnknown_Release(owner);
         if (FAILED(hr)) return hr;
     }
+    return S_OK;
+}
+static HRESULT begin_drawing_context(browser_raster *s,const RECT *rect,void **out)
+{
+    static const IID compositor={0x2ea67ed7,0xd42e,0x4c07,{0x9d,0xd5,0xa9,0x1e,0xa2,0x3e,1,0xd2}};
+    if (!s->drawing) return E_NOINTERFACE;
+    HRESULT hr=ensure_atlas(s);
+    if (FAILED(hr)) return hr;
     ID2D1DeviceContext *context;
     hr=ID2D1Device_CreateDeviceContext((ID2D1Device *)s->drawing,D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&context);
     if (FAILED(hr)) return hr;
@@ -124,12 +130,13 @@ static HRESULT WINAPI browser_raster_begin(browser_raster *s,const RECT *rect,RE
     }
 #endif
     if (!dxgi && !typed) return E_NOINTERFACE;
-    const BOOL retained=typed && s->format==DXGI_FORMAT_R8G8B8A8_UNORM;
+    const BOOL retained=s->drawing || (typed && s->format==DXGI_FORMAT_R8G8B8A8_UNORM);
     if (!retained && rect && (rect->left || rect->top || (UINT)rect->right!=s->width || (UINT)rect->bottom!=s->height))
         return E_NOTIMPL; // Dirty/atlas regions need a retained GPU subregion copy.
     const DXGI_SURFACE_DESC desc={s->width,s->height,s->format,{1,0}};
     HRESULT hr;
 #ifdef EXECUTE_TEST_DCOMP_D3D11_COM
+    if (s->drawing && FAILED(hr=ensure_atlas(s))) return hr;
     if (retained && s->backing) {
         hr=IDXGISurface_QueryInterface(s->backing,iid,out);
         if (FAILED(hr)) return hr;
@@ -167,7 +174,7 @@ static HRESULT WINAPI browser_raster_begin(browser_raster *s,const RECT *rect,RE
         *out=s->update;
     }
 #ifdef EXECUTE_TEST_DCOMP_D3D11_COM
-    if (retained) {
+    if (retained && typed) {
         /* ID3D11PartnerDevice guards keep D2D clears inside the update. */
         static const IID partner={0x26c5dc23,0xe49c,0x4b0a,{0x8f,0x79,0xe7,0xb1,0xac,0x80,0x4d,0x32}};
         IUnknown *owner;
