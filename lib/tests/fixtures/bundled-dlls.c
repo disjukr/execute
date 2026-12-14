@@ -405,6 +405,15 @@ static void check_offered_memory(void)
     MEMORY_BASIC_INFORMATION info;
     DWORD old;
     if (!mem) ExitProcess(2076);
+    HMODULE k32=GetModuleHandleW(L"kernel32.dll");
+    BOOL (WINAPI *lock_pages)(void *,SIZE_T)=(void *)required(k32,"VirtualLock");
+    BOOL (WINAPI *unlock_pages)(void *,SIZE_T)=(void *)required(k32,"VirtualUnlock");
+    BOOL (WINAPI *flush_view)(const void *,SIZE_T)=(void *)required(k32,"FlushViewOfFile");
+    if (unlock_pages(mem,page) || GetLastError()!=ERROR_NOT_LOCKED ||
+        !lock_pages(mem+page-1,2) || OfferVirtualMemory(mem,page,VmOfferPriorityNormal)!=ERROR_INVALID_PARAMETER ||
+        !protect(process,mem,page,PAGE_READONLY,&old) || !unlock_pages(mem,2*page) ||
+        !protect(process,mem,page,PAGE_READWRITE,&old) || unlock_pages(mem,page) ||
+        GetLastError()!=ERROR_NOT_LOCKED || flush_view(NULL,page)) ExitProcess(2184);
     if (features() || !flush(process,mem,page) ||
         !protect(process,mem,page,PAGE_READONLY,&old) || old!=PAGE_READWRITE ||
         query(process,mem,&info,sizeof(info))!=sizeof(info) || info.Protect!=PAGE_READONLY ||

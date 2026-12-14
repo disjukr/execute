@@ -69,7 +69,7 @@ void *vm_frames(size_t bytes) {
 
 static _Alignas(PAGE) uint64_t root[512];
 struct leaf { uint64_t entries[512]; uint8_t protection[512], page_flags[512]; };
-enum { VM_BORROWED=1, VM_RESIDENT=2, VM_PRIVATE_COMMIT=4, VM_WRITE_WATCH=8 };
+enum { VM_BORROWED=1, VM_RESIDENT=2, VM_PRIVATE_COMMIT=4, VM_WRITE_WATCH=8, VM_LOCKED=16 };
 enum { PTE_DIRTY=0x80 };
 static struct vm_usage usage;
 _Static_assert(sizeof(struct leaf) <= 2*PAGE, "page-table leaf storage");
@@ -211,7 +211,8 @@ void vm_install(uintptr_t va, unsigned prot, unsigned rights, int committed, int
     uint64_t frame=leaf->entries[idx] & ~UINT64_C(1023);
     if (!frame) __builtin_trap();
     unsigned flags=leaf->page_flags[idx]&VM_BORROWED;
-    if (committed) flags|=VM_RESIDENT|(private_view ? VM_PRIVATE_COMMIT : 0);
+    if (committed)
+        flags|=VM_RESIDENT|(private_view ? VM_PRIVATE_COMMIT : 0)|(leaf->page_flags[idx]&VM_LOCKED);
     unsigned dirty=PTE_DIRTY;
     if (write_watch && committed) {
         /* The emulator faults on D=0 for a write while leaving W available
@@ -236,6 +237,21 @@ int mark_guest_write_watch(uintptr_t va)
     /* Mapping readers can race to mark the page. Reset holds the writer lock. */
     if (!(state&PTE_DIRTY)) __atomic_fetch_or(entry,PTE_DIRTY,__ATOMIC_RELAXED);
     return 1;
+}
+
+/* The mapping writer lock keeps these page-table entries stable. A
+ * decommit or unmap drops the lock automatically, like write-watch state. */
+int guest_page_locked(uintptr_t va)
+{
+    struct leaf *leaf=lookup(va,0);
+    return leaf && (leaf->page_flags[(va>>12)&511]&VM_LOCKED);
+}
+
+void set_guest_page_lock(uintptr_t va,int lock)
+{
+    struct leaf *leaf=lookup(va,0);
+    if (lock) leaf->page_flags[(va>>12)&511]|=VM_LOCKED;
+    else leaf->page_flags[(va>>12)&511]&=~VM_LOCKED;
 }
 
 int guest_write_watch_dirty(uintptr_t va)

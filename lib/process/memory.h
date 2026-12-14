@@ -33,6 +33,10 @@ void wine_vm_init(uintptr_t start);
 int map_shared_user_data(unsigned processors);
 uint32_t wine_vm_call(unsigned op, uintptr_t process, uintptr_t *addr, size_t *size,
                       uintptr_t zero_bits, unsigned flags, unsigned prot, unsigned *old);
+int guest_page_locked(uintptr_t va);
+void set_guest_page_lock(uintptr_t va,int lock);
+uint32_t guest_lock_memory(uintptr_t process,uintptr_t address,uintptr_t length,unsigned flags,int lock);
+uint32_t guest_flush_view(uintptr_t process,uintptr_t address,uintptr_t length,uintptr_t iosb);
 unsigned wine_vm_offer(uintptr_t address, size_t size, unsigned priority);
 uint32_t query_virtual_memory_basic(uintptr_t address,uintptr_t output,size_t bytes);
 uintptr_t vm_root(void);

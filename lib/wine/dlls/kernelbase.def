@@ -744,3 +744,6 @@ GetNLSVersionEx @810
 GetCalendarInfoW @811
 EnumCalendarInfoExW @812
 EnumTimeFormatsW @813
+VirtualLock @814
+VirtualUnlock @815
+FlushViewOfFile @816

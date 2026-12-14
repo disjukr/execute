@@ -3638,6 +3638,17 @@ static int step(int allow_breakpoint_dispatch) {
     case NT_QUERY_PERFORMANCE_COUNTER:
         regs.gpr[0]=regs.gpr[1] ? query_performance_counter(regs.gpr[1],regs.gpr[2]) : 0xc0000005;
         break;
+    case NT_LOCK_MEMORY:
+    case NT_UNLOCK_MEMORY:
+        begin_mapping();
+        regs.gpr[0]=guest_lock_memory(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],service==NT_LOCK_MEMORY);
+        end_mapping();
+        break;
+    case NT_FLUSH_VIEW:
+        begin_mapping();
+        regs.gpr[0]=guest_flush_view(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
+        end_mapping();
+        break;
     case GUEST_OFFER_MEMORY:
         begin_mapping();
         regs.gpr[0]=wine_vm_offer(regs.gpr[1],regs.gpr[2],regs.gpr[8]);

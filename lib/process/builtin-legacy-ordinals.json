@@ -639,7 +639,10 @@
     ["GetNLSVersionEx","kernelbase.GetNLSVersionEx"],
     ["GetCalendarInfoW","kernelbase.GetCalendarInfoW"],
     ["EnumCalendarInfoExW","kernelbase.EnumCalendarInfoExW"],
-    ["EnumTimeFormatsW","kernelbase.EnumTimeFormatsW"]
+    ["EnumTimeFormatsW","kernelbase.EnumTimeFormatsW"],
+    ["VirtualLock","kernelbase.VirtualLock"],
+    ["VirtualUnlock","kernelbase.VirtualUnlock"],
+    ["FlushViewOfFile","kernelbase.FlushViewOfFile"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -1142,7 +1145,10 @@
     ["RtlFindUnicodeSubstring","kernelbase.RtlFindUnicodeSubstring"],
     ["RtlStringFromGUIDEx","kernelbase.RtlStringFromGUIDEx"],
     ["RtlIsStateSeparationEnabled","kernelbase.RtlIsStateSeparationEnabled"],
-    ["NtQuerySystemInformationEx","code"]
+    ["NtQuerySystemInformationEx","code"],
+    ["NtLockVirtualMemory","code"],
+    ["NtUnlockVirtualMemory","code"],
+    ["NtFlushVirtualMemory","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

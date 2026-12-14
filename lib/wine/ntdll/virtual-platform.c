@@ -1493,6 +1493,64 @@ done:
     return status;
 }
 
+/* The browser owns resident frames. Keep the Windows working-set lock
+ * as a page property so a locked range cannot subsequently be offered. */
+uint32_t guest_lock_memory(uintptr_t process,uintptr_t address,uintptr_t length,unsigned flags,int lock)
+{
+    uintptr_t addr;
+    size_t size;
+    if (process!=(uintptr_t)NtCurrentProcess()) return STATUS_INVALID_HANDLE;
+    if (flags!=1) return flags==2 || flags==3 ? STATUS_PRIVILEGE_NOT_HELD : STATUS_INVALID_PARAMETER;
+    if (!guest_can_access(address,sizeof(addr),READ|WRITE) || !guest_can_access(length,sizeof(size),READ|WRITE))
+        return STATUS_ACCESS_VIOLATION;
+    guest_read(&addr,address,sizeof(addr));
+    guest_read(&size,length,sizeof(size));
+    if (!size || !fits((void *)addr,size)) return STATUS_INVALID_PARAMETER;
+    size=(size+(addr&page_mask)+page_mask)&~(size_t)page_mask;
+    addr&=~(uintptr_t)page_mask;
+    if (!find_view((void *)addr,size)) return STATUS_ACCESS_VIOLATION;
+    BOOL missing=FALSE;
+    for (size_t i=0;i<size;i+=PAGE) {
+        BYTE prot=get_page_vprot((void *)(addr+i));
+        if (!(prot&VPROT_COMMITTED) || (lock && (!(prot&(VPROT_READ|VPROT_WRITE|VPROT_EXEC)) ||
+            (prot&(VPROT_OFFERED|VPROT_GUARD))))) return STATUS_ACCESS_VIOLATION;
+        if (!lock && !guest_page_locked(addr+i)) missing=TRUE;
+    }
+    for (size_t i=0;i<size;i+=PAGE) set_guest_page_lock(addr+i,lock);
+    if (missing) return STATUS_NOT_LOCKED;
+    guest_write(address,&addr,sizeof(addr));
+    guest_write(length,&size,sizeof(size));
+    return STATUS_SUCCESS;
+}
+
+uint32_t guest_flush_view(uintptr_t process,uintptr_t address,uintptr_t length,uintptr_t iosb)
+{
+    uintptr_t addr;
+    size_t size;
+    if (process!=(uintptr_t)NtCurrentProcess()) return STATUS_INVALID_HANDLE;
+    if (!guest_can_access(address,sizeof(addr),READ|WRITE) || !guest_can_access(length,sizeof(size),READ|WRITE) ||
+        (iosb && !guest_can_access(iosb,sizeof(IO_STATUS_BLOCK),WRITE))) return STATUS_ACCESS_VIOLATION;
+    guest_read(&addr,address,sizeof(addr));
+    guest_read(&size,length,sizeof(size));
+    if (!fits((void *)addr,size ? size : 1)) return STATUS_INVALID_PARAMETER;
+    const struct file_view *view=find_view((void *)addr,size ? size : 1);
+    if (!view) return STATUS_NOT_MAPPED_VIEW;
+    if (is_view_valloc(view)) return STATUS_NOT_MAPPED_DATA;
+    /* File sections are read-only. Pagefile sections already share their
+     * frames, so the mapping writer lease is the full coherence barrier. */
+    if (!size) size=view->size-(addr-(uintptr_t)view->base);
+    size=(size+(addr&page_mask)+page_mask)&~(size_t)page_mask;
+    addr&=~(uintptr_t)page_mask;
+    guest_write(address,&addr,sizeof(addr));
+    guest_write(length,&size,sizeof(size));
+    if (iosb) {
+        IO_STATUS_BLOCK io={0};
+        io.Information=size;
+        guest_write(iosb,&io,sizeof(io));
+    }
+    return STATUS_SUCCESS;
+}
+
 unsigned wine_vm_offer(uintptr_t address, size_t size, unsigned priority)
 {
     void *base = (void *)address;
@@ -1507,7 +1565,8 @@ unsigned wine_vm_offer(uintptr_t address, size_t size, unsigned priority)
     const BYTE offered = writable | VPROT_OFFERED;
     const BYTE expected = priority ? writable : offered;
     for (size_t offset=0; offset<size; offset+=PAGE)
-        if (get_page_vprot((char *)base+offset) != expected) return ERROR_INVALID_PARAMETER;
+        if (get_page_vprot((char *)base+offset) != expected || guest_page_locked(address+offset))
+            return ERROR_INVALID_PARAMETER;
 
     /* The guest retains offered frames. Reclaim can restore access without
      * losing data because this backend has no pressure-driven eviction. */
