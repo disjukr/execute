@@ -1010,6 +1010,33 @@ static void check_psapi(HMODULE kernel)
     FreeLibrary(psapi);
 }
 
+static void check_legacy_crt(void)
+{
+    HMODULE legacy=LoadLibraryW(L"msvcrt.dll");
+    int (__cdecl *next)(void)=(void *)required(legacy,"rand");
+    void (__cdecl *seed)(unsigned)=(void *)required(legacy,"srand");
+    seed(1);
+    if (next()!=41 || next()!=18467) ExitProcess(2226);
+    seed(1);
+    if (next()!=41) ExitProcess(2226);
+    int (__cdecl *print)(WCHAR *,size_t,const WCHAR *,...)=(void *)required(legacy,"swprintf_s");
+    int (__cdecl *printn)(WCHAR *,size_t,size_t,const WCHAR *,...)=(void *)required(legacy,"_snwprintf_s");
+    int (__cdecl *scan)(WCHAR *,size_t,const WCHAR *,...)=(void *)required(legacy,"_snwscanf_s");
+    int (__cdecl *to_wide)(LONGLONG,WCHAR *,size_t,int)=(void *)required(legacy,"_i64tow_s");
+    int (__cdecl *to_narrow)(int,char *,size_t,int)=(void *)required(legacy,"_itoa_s");
+    WCHAR text[32];
+    char digits[12];
+    int result;
+    if (print(text,ARRAYSIZE(text),L"%s-%d",L"hi",42)!=5 || text[1]!=L'i' || text[4]!=L'2' || text[5] ||
+        printn(text,ARRAYSIZE(text),4,L"%04d",78)!=4 ||
+        scan(text,3,L"%d",&result)!=1 || result!=7 ||
+        to_wide(-9223372036854775807LL-1,text,ARRAYSIZE(text),10) ||
+        text[0]!=L'-' || text[19]!=L'8' || text[20] ||
+        to_narrow(-2147483647-1,digits,sizeof(digits),10) ||
+        digits[0]!='-' || digits[10]!='8' || digits[11]) ExitProcess(2227);
+    FreeLibrary(legacy);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -1041,6 +1068,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_legacy_crt();
     check_psapi(kernel32);
     check_privilege_names();
     check_language_names(kernel32);

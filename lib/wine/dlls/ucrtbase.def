@@ -635,3 +635,13 @@ _o_feof=feof @1548
 _o_ferror=ferror @1549
 _o_fgets=fgets @1550
 _wfopen @1551
+_ltoa @1552
+_ltoa_s @1553
+_itoa_s @1554
+_itow @1555
+_ui64tow @1556
+_i64tow_s @1557
+_memicmp @1558
+_snwprintf_s @1559
+swprintf_s @1560
+_snwscanf_s @1561
