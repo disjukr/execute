@@ -307,6 +307,20 @@ DPI_AWARENESS_CONTEXT WINAPI GetDpiAwarenessContextForProcess(HANDLE process)
 #include "wine-user32-dpi.inc"
 #undef system_dpi
 
+BOOL WINAPI SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT context)
+{
+    UINT value=get_ntuser_dpi_context(context);
+    if (!is_valid_dpi_awareness_context(value,GUEST_DESKTOP_DPI)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!GuiRequest((HWND)1,GUI_THREAD_DPI_CONTEXT,value & ~NTUSER_DPI_CONTEXT_FLAG_PROCESS,NULL)) {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    return TRUE;
+}
+
 /* Wine win32u/sysparams.c enumerates a snapshot and invokes callbacks
  * after releasing its display lock. The browser desktop has one monitor.
  * Its display DCs expose their visible region through GetClipBox. */
@@ -1967,6 +1981,7 @@ static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT fl
         } else if (received==4) {
             const HWND target=(HWND)(UINT_PTR)result[1];
             if (result[0]==GUEST_DESTROY_ORPHAN_MESSAGE) destroy_guest_window(target,TRUE);
+            else if (result[0]==GUEST_SHOW_WINDOW_MESSAGE) ShowWindow(target,(INT)result[2]);
             else SendMessageW(target,result[0],
                          (UINT64)result[4]<<32|result[2],(UINT64)result[5]<<32|result[3]);
         } else if (received==2) {
@@ -2257,10 +2272,11 @@ static BOOL caption_target(HWND hwnd,WNDPROC *proc,BOOL *ansi,BOOL writing)
     return *proc!=NULL;
 }
 #if !defined(EXECUTE_USER32_UPDOWN_FIXTURE) && !defined(EXECUTE_USER32_NOTIFY_FIXTURE) && !defined(EXECUTE_USER32_EDIT_FIXTURE)
-LRESULT WINAPI SendMessageW(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam)
+static LRESULT send_window_timed(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam,UINT timeout,BOOL *sent)
 {
     WNDPROC proc;
     BOOL ansi;
+    *sent=FALSE;
     if (hwnd==HWND_BROADCAST || hwnd==(HWND)(LONG_PTR)-1) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return 0;
@@ -2268,7 +2284,7 @@ LRESULT WINAPI SendMessageW(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam)
 #ifdef _WIN64
     DWORD pid=0,tid=GetWindowThreadProcessId(hwnd,&pid);
     if (tid && tid!=GetCurrentThreadId() && pid==GetCurrentProcessId()) {
-        unsigned args[]={msg,(UINT)wparam,(UINT)(wparam>>32),(UINT)lparam,(UINT)((UINT64)lparam>>32)};
+        unsigned args[]={msg,(UINT)wparam,(UINT)(wparam>>32),(UINT)lparam,(UINT)((UINT64)lparam>>32),timeout};
         unsigned status=GuiRequest(hwnd,GUI_GUEST_MESSAGE,GUEST_MESSAGE_SEND,args);
         while (status==0x103) { /* STATUS_PENDING */
             MSG nested;
@@ -2276,17 +2292,45 @@ LRESULT WINAPI SendMessageW(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam)
             status=GuiRequest(NULL,GUI_GUEST_MESSAGE,GUEST_MESSAGE_RESULT,args);
         }
         if (status) {
-            SetLastError(status>=0xc0000000 ? RtlNtStatusToDosError(status) : status);
+            SetLastError(status==0x102 ? ERROR_TIMEOUT : status>=0xc0000000 ? RtlNtStatusToDosError(status) : status);
             return 0;
         }
+        *sent=TRUE;
         return (UINT64)args[1]<<32|args[0];
     }
 #endif
     if (!caption_target(hwnd,&proc,&ansi,TRUE)) return 0;
     if (ansi) { SetLastError(ERROR_NOT_SUPPORTED); return 0; }
+    *sent=TRUE;
     return send_hooked_window_message(proc,hwnd,msg,wparam,lparam);
 }
+
+LRESULT WINAPI SendMessageW(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam)
+{
+    BOOL sent;
+    return send_window_timed(hwnd,msg,wparam,lparam,INFINITE,&sent);
+}
+#define GUEST_SEND_TIMED
 #endif
+
+LRESULT WINAPI SendMessageTimeoutW(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT flags,UINT timeout,DWORD_PTR *result)
+{
+    if (flags & ~(SMTO_ABORTIFHUNG|SMTO_BLOCK|SMTO_NOTIMEOUTIFNOTHUNG|SMTO_ERRORONEXIT)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+#ifdef GUEST_SEND_TIMED
+    BOOL sent;
+    LRESULT value=send_window_timed(hwnd,msg,wp,lp,timeout,&sent);
+    if (!sent) return 0;
+#else
+    if (!IsWindow(hwnd)) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return 0; }
+    LRESULT value=SendMessageW(hwnd,msg,wp,lp);
+#endif
+    if (result) *result=value;
+    return 1;
+}
+
 static BOOL queue_window_notification(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam)
 {
     unsigned args[]={msg,(unsigned)wparam,(unsigned)((UINT64)wparam>>32),
@@ -2959,6 +3003,18 @@ LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #include "user32-keyboard.h"
 #include "user32-system-parameters.h"
 #include "user32-win-event.h"
+#include "user32-scroll.h"
+#include "user32-icon-info.h"
+
+BOOL WINAPI ShowWindowAsync(HWND hwnd,int command)
+{
+    DWORD thread=GetWindowThreadProcessId(hwnd,NULL);
+    if (!thread) return FALSE;
+    if (thread!=GetCurrentThreadId()) return queue_window_notification(hwnd,GUEST_SHOW_WINDOW_MESSAGE,command,0);
+    ShowWindow(hwnd,command);
+    return TRUE;
+}
+
 #include "user32-class-query.h"
 #include "user32-defer-window-pos.h"
 #include "user32-display-enumeration.h"

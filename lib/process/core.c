@@ -2139,9 +2139,8 @@ static unsigned get_clipboard_format_name(uint32_t format,uint64_t out,int32_t c
 static unsigned read_dpi(uint64_t identity,unsigned op)
 {
     if (op==WINDOW_DPI_PROCESS_CONTEXT) {
-        /* The runtime initializes each process to the guest desktop's
-         * unaware profile; no awareness changes are implemented here. */
-        if (identity==UINT64_MAX || !identity) return GUEST_DPI_UNAWARE_CONTEXT;
+        if (identity==UINT64_MAX || !identity)
+            return gui_request(1,GUI_THREAD_DPI_CONTEXT,0,0);
         set_last_error(6); /* No DPI context provider for other process handles. */
         return 0;
     }

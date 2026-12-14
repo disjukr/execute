@@ -35,3 +35,8 @@ void WINAPI NotifyWinEvent(DWORD event,HWND hwnd,LONG object,LONG child)
     unsigned status=GuiRequest(hwnd,GUI_WIN_EVENT,GUEST_WIN_EVENT_NOTIFY,args);
     if (status) SetLastError(status);
 }
+
+BOOL WINAPI IsWinEventHookInstalled(DWORD event)
+{
+    return GuiRequest((HWND)(UINT_PTR)event,GUI_WIN_EVENT,GUEST_WIN_EVENT_INSTALLED,NULL)!=0;
+}

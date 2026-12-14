@@ -324,6 +324,8 @@ DeleteMenu @308
 GetMenuItemCount @309
 SetMenuInfo @310
 GetMenuInfo @311
+SetProcessDpiAwarenessContext @312
+SetProcessDpiAwarenessInternal @313
 InternalClipCursor @2534 NONAME
 SetWindowServicesDestroyCallback @2536 NONAME
 RegisterNaturalInputHandler @2518 NONAME
@@ -332,3 +334,10 @@ LayoutCompleted=IsWindow @2538 NONAME
 InitDManipHookEx @2587 NONAME
 CreateDCompositionHwndTarget @1607
 DestroyDCompositionHwndTarget @1685
+ScrollDC @314
+AdjustWindowRectEx @315
+SendMessageTimeoutW @316
+IsWinEventHookInstalled @317
+ShowWindowAsync @318
+GetIconInfo @319
+PrivateExtractIconsW @320

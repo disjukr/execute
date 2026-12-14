@@ -514,7 +514,23 @@ EXPORT("unregisterClass") unsigned unregister_class(unsigned tid,unsigned atom)
 _Static_assert(GUEST_DPI_UNAWARE_CONTEXT==NTUSER_DPI_UNAWARE,"Wine unaware DPI context ABI");
 static unsigned thread_dpi_context(const struct thread *thread)
 {
-    return thread->guest_dpi_context ? thread->guest_dpi_context : GUEST_DPI_UNAWARE_CONTEXT;
+    unsigned context=thread->guest_dpi_context;
+    if (!context) context=((struct guest_process *)thread->process)->dpi_context;
+    return context ? context : GUEST_DPI_UNAWARE_CONTEXT;
+}
+
+/* The process context can be selected once. An explicit thread override
+ * continues to take precedence until that thread restores the process marker. */
+EXPORT("processDpiContext") unsigned guest_process_dpi_context(unsigned tid,unsigned context)
+{
+    struct thread *thread=get_ptid_entry(tid);
+    if (!thread) return 0;
+    struct guest_process *process=(struct guest_process *)thread->process;
+    if (context) {
+        if (process->dpi_context) return 0;
+        process->dpi_context=context;
+    }
+    return process->dpi_context ? process->dpi_context : GUEST_DPI_UNAWARE_CONTEXT;
 }
 
 /* Wine win32u/sysparams.c remembers an override per thread and returns a
@@ -2410,7 +2426,7 @@ EXPORT("waitMessage") unsigned wait_message(unsigned tid)
 }
 
 EXPORT("sendGuestWindow") unsigned send_guest_window(unsigned tid,unsigned hwnd,unsigned message,
-                                                     uint64_t wp,uint64_t lp)
+                                                     uint64_t wp,uint64_t lp,unsigned timeout)
 {
     current=get_ptid_entry(tid);
     if (!current || (message>0xffff && message!=GUEST_SET_WINDOW_POS_MESSAGE)) return STATUS_INVALID_PARAMETER;
@@ -2421,7 +2437,8 @@ EXPORT("sendGuestWindow") unsigned send_guest_window(unsigned tid,unsigned hwnd,
     clear_error();
     if (!init_thread_queue(current)) return STATUS_NO_MEMORY;
     req_send_message(&(struct send_message_request){.id=w->thread->id,.type=MSG_UNICODE,
-        .win=hwnd,.msg=message,.wparam=wp,.lparam=lp,.timeout=TIMEOUT_INFINITE},NULL);
+        .win=hwnd,.msg=message,.wparam=wp,.lparam=lp,
+        .timeout=timeout==0xffffffffu ? TIMEOUT_INFINITE : -(timeout_t)timeout*10000},NULL);
     return get_error();
 }
 

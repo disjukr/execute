@@ -86,6 +86,8 @@ static SIZE_T guest_wide_length(const WCHAR *source)
     return end - source;
 }
 
+__declspec(dllimport) BOOL WINAPI SetProcessDpiAwarenessInternal(DPI_AWARENESS);
+
 static BOOL GetProcessDpiAwarenessInternal(HANDLE process,DPI_AWARENESS *value)
 {
     if (!value) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }

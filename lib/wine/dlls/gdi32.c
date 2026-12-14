@@ -1549,9 +1549,9 @@ static BOOL get_paint_target(DC *dc,paint_target *target)
     HBITMAP handle=device->bitmap;
     struct dib_bitmap *bitmap=GDI_GetObjPtr(handle,NTGDI_OBJ_BITMAP);
     if (!bitmap) return FALSE;
-    if (!bitmap->bpp) {
+    if (bitmap->bpp<8) {
         GDI_ReleaseObj(handle);
-        return FALSE; /* The default monochrome stock bitmap is not a DIB. */
+        return FALSE; /* The compact drawing primitives require byte-addressable pixels. */
     }
     target->bitmap=handle;
     target->dib=(dib_info){
@@ -1873,9 +1873,9 @@ static HBITMAP allocate_bitmap(int width,int height,UINT bpp,BOOL dib_section,
                                UINT palette_entries,void **bits)
 {
     if (width<=0 || width>16384 || !height || height < -16384 || height>16384 ||
-        (bpp!=8 && bpp!=32) || (bpp==8 && (!palette || colors_used>256 || palette_entries>256)))
+        (bpp!=1 && bpp!=8 && bpp!=32) || (bpp<=8 && (!palette || colors_used>(1u<<bpp) || palette_entries>(1u<<bpp))))
         return NULL;
-    UINT stride=(width*(bpp/8u)+3)&~3u;
+    UINT stride=((width*bpp+31)/32)*4;
     struct dib_bitmap *b=calloc(1,sizeof(*b)+(SIZE_T)stride*(height<0 ? -height : height));
     if (!b) return NULL;
     b->width=width;
@@ -1883,9 +1883,9 @@ static HBITMAP allocate_bitmap(int width,int height,UINT bpp,BOOL dib_section,
     b->stride=stride;
     b->bpp=bpp;
     b->dib_section=dib_section;
-    b->colors_used=bpp==8 && !colors_used ? 256 : colors_used;
+    b->colors_used=bpp<=8 && !colors_used ? 1u<<bpp : colors_used;
     b->colors_important=colors_important;
-    if (bpp==8)
+    if (bpp<=8)
         for (unsigned i=0;i<palette_entries;i++) b->colors[i]=palette[i];
     HBITMAP handle=alloc_gdi_handle(&b->header,NTGDI_OBJ_BITMAP,NULL);
     if (!handle) {free(b);return NULL;}
@@ -1925,7 +1925,7 @@ static HBITMAP create_dib_section(const BITMAPINFO *info,UINT usage,void **bits,
         return NULL;
     }
     return allocate_bitmap((INT)width,(INT)height,h->biBitCount,TRUE,h->biClrUsed,
-                           h->biClrImportant,info->bmiColors,h->biClrUsed ? h->biClrUsed : 256,bits);
+                           h->biClrImportant,info->bmiColors,h->biClrUsed ? h->biClrUsed : h->biBitCount==1 ? 2 : 256,bits);
 }
 HBITMAP WINAPI CreateDIBSection(HDC hdc,const BITMAPINFO *info,UINT usage,void **bits,HANDLE mapping,DWORD offset)
 {
@@ -2064,9 +2064,9 @@ INT WINAPI GetDIBits(HDC hdc,HBITMAP handle,UINT first,UINT lines,void *bits,BIT
         BOOL fields=header->biCompression==BI_BITFIELDS;
         if (width<=0 || width>bmp->width || !height || height>src_height ||
             (header->biCompression!=BI_RGB && !(fields && depth==32)) ||
-            (lines && header->biPlanes!=1) || (depth!=24 && depth!=32 && !(depth==8 && bmp->bpp==8)))
+            (lines && header->biPlanes!=1) || (depth!=24 && depth!=32 && !((depth==1 || depth==8) && bmp->bpp==depth)))
             goto done;
-        unsigned pixel_bytes=depth/8, row_bytes=width*pixel_bytes, stride=(row_bytes+3)&~3u;
+        unsigned pixel_bytes=depth/8, row_bytes=(width*depth+7)/8, stride=(row_bytes+3)&~3u;
         if (transfer) {
             UINT count=min(lines,height-first);
             UINT_PTR output=(UINT_PTR)bits, backing=(UINT_PTR)bitmap_bits(bmp);
@@ -2086,8 +2086,9 @@ INT WINAPI GetDIBits(HDC hdc,HBITMAP handle,UINT first,UINT lines,void *bits,BIT
                 } else {
                     for (int x=0;x<width;x++) {
                         BYTE *pixel=row+x*pixel_bytes;
-                        if (bmp->bpp==8) {
-                            const RGBQUAD *c=&bmp->colors[source[x]];
+                        if (bmp->bpp<=8) {
+                            unsigned index=bmp->bpp==1 ? (source[x/8]>>(7-x%8))&1 : source[x];
+                            const RGBQUAD *c=&bmp->colors[index];
                             pixel[0]=c->rgbBlue;
                             pixel[1]=c->rgbGreen;
                             pixel[2]=c->rgbRed;
@@ -2099,7 +2100,7 @@ INT WINAPI GetDIBits(HDC hdc,HBITMAP handle,UINT first,UINT lines,void *bits,BIT
             }
             result=count;
         } else result=1;
-        if (depth==8)
+        if (depth==8 || depth==1)
             region_memcpy(info->bmiColors,bmp->colors,bmp->colors_used*sizeof(RGBQUAD));
         else if (fields) {
             const DWORD masks[]={0x00ff0000u,0x0000ff00u,0x000000ffu};

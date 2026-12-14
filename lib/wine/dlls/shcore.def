@@ -39,6 +39,7 @@ GetScaleFactorForCoreWindow @265 NONAME
 SHCreateMemoryStreamOnSharedBuffer @270 NONAME
 CommandLineToArgvW=shell32.CommandLineToArgvW @271
 GetProcessDpiAwareness @272
+SetProcessDpiAwareness @273
 SHTaskPoolAllowThreadReuse @84
 SHTaskPoolGetUniqueContext @87
 SHTaskPoolQueueTask @88

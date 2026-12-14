@@ -68,6 +68,14 @@ static void queue_win_event(unsigned hwnd,unsigned event,unsigned object,unsigne
     }
 }
 
+EXPORT("guestWinEventInstalled") unsigned guest_win_event_installed(unsigned event)
+{
+    struct guest_win_event *hook;
+    LIST_FOR_EACH_ENTRY(hook,&guest_win_events,struct guest_win_event,entry)
+        if (hook->first<=event && event<=hook->last) return 1;
+    return 0;
+}
+
 EXPORT("notifyGuestWinEvent") unsigned notify_guest_win_event(unsigned tid,unsigned hwnd,
     unsigned event,unsigned object,unsigned child)
 {

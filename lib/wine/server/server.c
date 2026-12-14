@@ -169,7 +169,7 @@ struct guest_process {
     struct process process;
     uint64_t retired_user_time;
     uint64_t warp_resource_owner;
-    unsigned warp_serial;
+    unsigned warp_serial, dpi_context;
     struct event *commit_events[COMPOSITION_CHANNEL_LIMIT];
 };
 #include "wine-server.inc"

@@ -298,7 +298,8 @@ enum window_gesture_operation {
 enum guest_win_event_action {
     GUEST_WIN_EVENT_REGISTER = 0,
     GUEST_WIN_EVENT_UNREGISTER = 1,
-    GUEST_WIN_EVENT_NOTIFY = 2
+    GUEST_WIN_EVENT_NOTIFY = 2,
+    GUEST_WIN_EVENT_INSTALLED = 3
 };
 
 enum guest_invalidate_flags {
@@ -318,6 +319,7 @@ enum guest_update_rect {
     UPDATE_RECT_NEEDS_ERASE = 4
 };
 #define GUEST_SET_WINDOW_POS_MESSAGE 0x80000001u
+#define GUEST_SHOW_WINDOW_MESSAGE 0x80000003u
 #define GUEST_DESTROY_ORPHAN_MESSAGE 0x80000002u
 enum guest_print_action {
     GUEST_PRINT_PROFILE = 0,
