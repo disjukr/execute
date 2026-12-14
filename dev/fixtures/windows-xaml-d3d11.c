@@ -328,6 +328,13 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
         FAILED(COMP_METHOD(inset,6,read_scalar_fn)(inset,&opacity)) || opacity!=4 ||
         FAILED(COMP_METHOD(winrt,14,get_fn)(winrt,&actual)) || actual!=clip) ExitProcess(247);
     IUnknown_Release(actual);
+    IUnknown *clip_object,*custom;
+    if (FAILED(IUnknown_QueryInterface(clip,&object_id,(void **)&clip_object)) ||
+        FAILED(COMP_METHOD(clip_object,8,get_fn)(clip_object,&custom)) ||
+        FAILED(COMP_METHOD(clip_object,8,get_fn)(clip_object,&actual)) || actual!=custom) ExitProcess(247);
+    IUnknown_Release(actual);
+    IUnknown_Release(custom);
+    IUnknown_Release(clip_object);
     IUnknown_Release(clip);
     IUnknown_Release(inset);
 
@@ -502,6 +509,13 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
             FAILED(WindowsCreateString(L"Translation",11,&key)) ||
             FAILED(COMP_METHOD(values,20,vec_fn)(values,key,&movement,&status)) ||
             status || movement.x!=7 || movement.y!=13) ExitProcess(189);
+        WindowsDeleteString(key);
+        typedef HRESULT (WINAPI *matrix_fn)(IUnknown *,HSTRING,FLOAT *,INT32 *);
+        FLOAT matrix[16];
+        if (FAILED(COMP_METHOD(writer,6,move_fn)(writer,7,13,0)) ||
+            FAILED(WindowsCreateString(L"Matrix",6,&key)) ||
+            FAILED(COMP_METHOD(values,16,matrix_fn)(values,key,matrix,&status)) ||
+            status || matrix[0]!=1 || matrix[5]!=1 || matrix[12]!=7 || matrix[13]!=13) ExitProcess(189);
         WindowsDeleteString(key);
         IUnknown_Release(values);
         IUnknown_Release(projected);

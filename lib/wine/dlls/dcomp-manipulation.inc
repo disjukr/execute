@@ -73,7 +73,19 @@ static HRESULT manipulation_update(manipulation *m,UINT index,struct visual_vect
         if (FAILED(hr)) return hr;
     }
     m->values[index]=value;
-    return S_OK;
+    if (!m->properties) return S_OK;
+    /* Translation already includes the pan displacement. Pan is also exposed
+     * separately for expressions that track the gesture. */
+    const struct visual_vector t=m->values[0],s=m->values[1],c=m->values[2];
+    struct visual_matrix4 matrix={{s.x,0,0,0,0,s.y,0,0,0,0,s.z,0,
+        t.x+c.x*(1-s.x),t.y+c.y*(1-s.y),t.z+c.z*(1-s.z),1}};
+    void *key;
+    HRESULT hr=visual_string(L"Matrix",&key);
+    if (FAILED(hr)) return hr;
+    HRESULT (WINAPI *insert)(IUnknown *,void *,struct visual_matrix4)=(void *)((vtbl)m->properties->lpVtbl)[8];
+    hr=insert(m->properties,key,matrix);
+    free_visual_comment(key);
+    return hr;
 }
 #define MANIP_SET(name,i) static HRESULT WINAPI name(manipulation *m,float x,float y,float z) \
 { return manipulation_update(m,i,(struct visual_vector){x,y,z}); }

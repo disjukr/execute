@@ -32,7 +32,7 @@ struct composition_properties {
     struct composition_entry *head;
     composition_member interfaces[3];
     struct animation_binding *bindings;
-    IInspectable *compositor;
+    IInspectable *compositor,*custom;
 };
 static void free_property_entry(struct composition_entry *entry)
 {
@@ -51,6 +51,7 @@ static void clear_properties(struct composition_properties *obj)
 static void destroy_properties(composition_value *value)
 {
     struct composition_properties *obj=(void *)value;
+    if (obj->custom) IInspectable_Release(obj->custom);
     release_bindings(obj->bindings);
     clear_properties(obj);
     IInspectable_Release(obj->compositor);

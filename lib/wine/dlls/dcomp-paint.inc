@@ -27,17 +27,25 @@ static HRESULT WINAPI emit_outline(void *arg,const float *color,const float *mat
 static HRESULT prepare_paint(visual *v,unsigned *commands,unsigned *pixels)
 {
     struct projected_visual *p=v->projection;
+    v->has_animation=p->properties && v->dev->callbacks->transform(p->properties,v->animated.v);
+    if (v->has_animation) {
+        for (UINT j=0;j<6;j++) if (!finite_float(v->animated.v[j])) return E_INVALIDARG;
+        v->animated.v[0]*=p->scale.x;
+        v->animated.v[1]*=p->scale.x;
+        v->animated.v[2]*=p->scale.y;
+        v->animated.v[3]*=p->scale.y;
+    }
     if (p->paint) { dispose(p->paint); p->paint=NULL; }
     p->paint_count=0;
     if (!p->visible || p->opacity<=0 || p->size.x<=0 || p->size.y<=0 ||
         p->size.x>DCOMP_INLINE_RASTER_MAX_EDGE || p->size.y>DCOMP_INLINE_RASTER_MAX_EDGE) return S_OK;
-    if (p->shapes && v->dev->resolve_outlines) {
+    if (p->shapes && v->dev->callbacks->outlines) {
         struct outline_context context={p,commands,pixels};
-        return v->dev->resolve_outlines(p->shapes,emit_outline,&context);
+        return v->dev->callbacks->outlines(p->shapes,emit_outline,&context);
     }
     if (!p->brush) return S_OK;
     struct composition_paint paint={0};
-    if (!v->dev->resolve_paint(p->brush,&paint)) return S_OK;
+    if (!v->dev->callbacks->paint(p->brush,&paint)) return S_OK;
     UINT w=(UINT)(p->size.x+0.5f),h=(UINT)(p->size.y+0.5f),sw=1,sh=1;
     if (!w || !h) return S_OK;
     browser_raster *s=(void *)paint.surface;

@@ -2,15 +2,11 @@
  * Windows.UI.Composition clips retain independent transforms and bounds.
  * The DComp visual resolves inset bounds against its current size at Commit. */
 struct winrt_clip {
-    composition_value value;
-    composition_member transform;
-    IInspectable *compositor;
+    struct composition_properties state;
     FLOAT left,top,right,bottom,radians;
     composition_point tl,tr,br,bl,anchor,center,offset,scale;
     composition_matrix32 matrix;
 };
-static void release_winrt_clip(composition_value *value)
-{ IInspectable_Release(((struct winrt_clip *)value)->compositor); }
 #define CLIP_COMPONENT(kind,field) \
 static HRESULT WINAPI winrt_clip_get_##field(composition_member *self,kind *out) \
 { \
@@ -66,16 +62,18 @@ static HRESULT new_clip(IInspectable *iface,BOOL inset,FLOAT l,FLOAT t,FLOAT r,F
     if (compositor_closed(iface)) return RO_E_CLOSED;
     struct winrt_clip *obj=composition_new(sizeof(*obj),inset ? L"Windows.UI.Composition.InsetClip" :
         L"Windows.UI.Composition.RectangleClip",inset ? &insets : &rectangle,
-        inset ? inset_methods : rectangle_methods,release_winrt_clip);
+        inset ? inset_methods : rectangle_methods,destroy_properties);
     if (!obj) return E_OUTOFMEMORY;
-    obj->value.secondary=(composition_member){clip_marker_methods,&obj->value,&base};
-    obj->transform=(composition_member){clip_transform_methods,&obj->value,&transform};
-    obj->value.extra=&obj->transform;
-    obj->value.extra_count=1;
+    obj->state.value.secondary=(composition_member){clip_marker_methods,&obj->state.value,&base};
+    obj->state.interfaces[0]=(composition_member){clip_transform_methods,&obj->state.value,&transform};
+    obj->state.value.extra=&obj->state.interfaces[0];
+    obj->state.interfaces[1]=(composition_member){property_object_methods,&obj->state.value,&composition_object_id};
+    obj->state.interfaces[2]=(composition_member){property_object4_methods,&obj->state.value,&composition_object4_id};
+    obj->state.value.extra_count=3;
     obj->left=l; obj->top=t; obj->right=r; obj->bottom=b;
     obj->matrix.v[0]=obj->matrix.v[3]=1;
     obj->scale=(composition_point){1,1};
-    obj->compositor=iface;
+    obj->state.compositor=iface;
     IInspectable_AddRef(iface);
     *out=(IInspectable *)obj;
     return S_OK;

@@ -172,7 +172,16 @@ static HRESULT WINAPI property_self(composition_member *part,IInspectable **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
-    if (part->owner->primary.methods!=property_set_methods) return E_NOTIMPL;
+    if (part->owner->primary.methods!=property_set_methods) {
+        struct composition_properties *obj=(void *)part->owner;
+        if (!obj->custom) {
+            HRESULT hr=new_composition_properties(obj->compositor,&obj->custom);
+            if (FAILED(hr)) return hr;
+        }
+        *out=obj->custom;
+        IInspectable_AddRef(*out);
+        return S_OK;
+    }
     value_retain(part);
     *out=(IInspectable *)part->owner;
     return S_OK;

@@ -9,3 +9,9 @@ struct composition_paint {
 typedef BOOL (WINAPI *resolve_paint_fn)(IUnknown *,struct composition_paint *);
 typedef HRESULT (WINAPI *emit_outline_fn)(void *,const float *,const float *,const UINT *,UINT);
 typedef HRESULT (WINAPI *resolve_outlines_fn)(IUnknown *,emit_outline_fn,void *);
+struct composition_callbacks {
+    void (WINAPI *complete)(IUnknown *);
+    resolve_paint_fn paint;
+    resolve_outlines_fn outlines;
+    BOOL (WINAPI *transform)(IUnknown *,float *);
+};

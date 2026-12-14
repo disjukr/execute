@@ -54,9 +54,7 @@ typedef struct device_iface { vtbl vt; device *owner; } device_iface;
 struct device {
     device_iface v1, v2, v3, desktop, notification, interop, diagnostics;
     IUnknown *callback, *projection;
-    resolve_paint_fn resolve_paint;
-    resolve_outlines_fn resolve_outlines;
-    void (WINAPI *complete_batches)(IUnknown *);
+    const struct composition_callbacks *callbacks;
     IUnknown **controller;
     HANDLE commit_event;
     LONG refs;
@@ -110,7 +108,8 @@ struct visual {
     ULONG refs;
     device *dev;
     float x, y;
-    struct affine matrix;
+    struct affine matrix,animated;
+    BOOL has_animation;
     transform *transform;
     BOOL matrix_set;
     target *root_of;
@@ -961,6 +960,7 @@ static BOOL evaluate_transform(transform *m, ULONGLONG generation)
 }
 static const struct affine *visual_affine(const visual *v)
 {
+    if (v->has_animation) return &v->animated;
     return v->transform ? &v->transform->matrix : v->matrix_set ? &v->matrix : &identity_affine;
 }
 static BOOL has_linear_transform(const visual *v)
@@ -999,7 +999,7 @@ static HRESULT WINAPI commit(device_iface *iface)
             if (records && (++count>DCOMP_MAX_RECORDS ||
                 (pixels+=records-1)>DCOMP_MAX_PIXEL_SLOTS)) return E_OUTOFMEMORY;
 #elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
-            if (v->projection && v->dev->resolve_paint) {
+            if (v->projection && v->dev->callbacks) {
                 HRESULT hr=prepare_paint(v,&count,&pixels);
                 if (FAILED(hr)) return hr;
             }
@@ -1017,7 +1017,7 @@ static HRESULT WINAPI commit(device_iface *iface)
         }
     }
     if (!count) {
-        if (d->complete_batches) d->complete_batches(d->projection);
+        if (d->callbacks) d->callbacks->complete(d->projection);
         return S_OK;
     }
     count+=pixels;
@@ -1067,7 +1067,7 @@ static HRESULT WINAPI commit(device_iface *iface)
 #ifndef EXECUTE_TEST_DCOMP_BROWSER_TEXTURE
             index+=write_raster_records(v->raster,layers+index);
 #elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
-            if (v->projection && v->dev->resolve_paint) index+=emit_paint(v,layers+index);
+            if (v->projection && v->dev->callbacks) index+=emit_paint(v,layers+index);
             if (v->browser_raster && v->browser_raster->snapshot)
                 layers[index++]=(struct layer){v->browser_raster->snapshot,0,0,DCOMP_SOURCE_BROWSER_SNAPSHOT};
 #endif
@@ -1095,7 +1095,7 @@ static HRESULT WINAPI commit(device_iface *iface)
     if (ok) {
         ++d->completed_batch;
         if (d->commit_event) SetEvent(d->commit_event);
-        if (d->complete_batches) d->complete_batches(d->projection);
+        if (d->callbacks) d->callbacks->complete(d->projection);
     }
     return ok ? S_OK : E_FAIL;
 }
