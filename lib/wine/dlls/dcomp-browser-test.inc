@@ -43,7 +43,9 @@ static HRESULT WINAPI browser_raster_query(browser_raster *s,REFIID iid,void **o
 {
     if (!out) return E_POINTER;
     *out=NULL;
-    if (!same_iid(iid,&unknown_iid) && !same_iid(iid,&browser_surface_iid)) return E_NOINTERFACE;
+    static const IID partner={0x5680c979,0x14c8,0x48b5,{0x8b,0x92,0x32,0x47,0x37,0x9f,0xd9,0x07}};
+    if (!same_iid(iid,&unknown_iid) && !same_iid(iid,&browser_surface_iid) &&
+        !same_iid(iid,&partner)) return E_NOINTERFACE;
     *out=s;
     browser_raster_retain(s);
     return S_OK;
@@ -141,9 +143,18 @@ static HRESULT WINAPI browser_raster_end(browser_raster *s)
 static HRESULT WINAPI browser_suspend(browser_raster *s) { return E_NOTIMPL; }
 static HRESULT WINAPI browser_scroll(browser_raster *s,const RECT *rect,const RECT *clip,int x,int y)
 { return E_NOTIMPL; }
+/* Each surface has a dedicated texture, so the client need not draw
+ * additional boundary pixels for a neighbouring allocation. */
+static HRESULT WINAPI begin_with_gutters(browser_raster *s,const RECT *rect,REFIID iid,void **out,
+                                         POINT *offset,UINT *gutters)
+{
+    if (!gutters) return E_POINTER;
+    *gutters=0;
+    return browser_raster_begin(s,rect,iid,out,offset);
+}
 static const void *const browser_raster_vt[]={
     browser_raster_query,browser_raster_retain,browser_raster_release,browser_raster_begin,browser_raster_end,
-    browser_suspend,browser_suspend,browser_scroll
+    browser_suspend,browser_suspend,browser_scroll,begin_with_gutters
 };
 static HRESULT create_surface_on(device_iface *iface,IDXGIDevice *renderer,UINT width,UINT height,
                                               unsigned format,unsigned alpha,void **out)

@@ -58,6 +58,7 @@ static const void *const compositor5_methods[]={PART_BASE,part_comment,part_set_
 static const void *const compositor6_methods[]={PART_BASE,[6 ... 10]=part_unavailable};
 static const void *const compositor_interop_methods[]={PART_UNKNOWN,part_unavailable,part_unavailable,create_graphics_device};
 static const void *const wallpaper_methods[]={PART_BASE,part_wallpaper};
+static const void *const surface_partner_methods[]={PART_UNKNOWN,[3 ... 5]=part_unavailable,surface_from_dcomp,[7 ... 63]=part_unavailable};
 static const void *const partner_methods[]={PART_UNKNOWN,[3 ... 63]=part_unavailable};
 static const void *const compositor4_methods[]={PART_BASE,compositor_empty_stop,compositor_stop,[8 ... 11]=part_unavailable};
 #undef PART_BASE
@@ -71,6 +72,6 @@ static const struct { IID iid; const void *const *methods; } compositor_parts[]=
     {{0x0d8fb190,0xf122,0x5b8d,{0x9f,0xdd,0x54,0x3b,0x0d,0x8e,0xb7,0xf3}},wallpaper_methods},
     {{0x7bd36c9a,0x56ee,0x4fdd,{0xac,0x4e,0x76,0xbb,0xd1,0x6e,0xc8,0xe4}},partner_methods},
     {{0x9cbd9312,0x070d,0x4588,{0x9b,0xf3,0xbb,0xf5,0x28,0xcf,0x3e,0x84}},partner_methods},
-    {{0x509eab63,0x6a73,0x4493,{0xb7,0xfe,0x80,0x00,0x6d,0xf8,0x79,0xc2}},partner_methods},
+    {{0x509eab63,0x6a73,0x4493,{0xb7,0xfe,0x80,0x00,0x6d,0xf8,0x79,0xc2}},surface_partner_methods},
 };
 _Static_assert(ARRAYSIZE(compositor_parts)<=ARRAYSIZE(((guest_compositor *)0)->parts),"projection capacity");

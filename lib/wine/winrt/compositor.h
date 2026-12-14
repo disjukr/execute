@@ -129,7 +129,9 @@ static HRESULT WINAPI compositor_insets(IInspectable *iface,FLOAT l,FLOAT t,FLOA
 { return compositor_unsupported(iface,out); }
 
 #include "composition-easing.h"
+#include "composition-surface.h"
 #include "composition-brush.h"
+#include "composition-surface-brush.h"
 
 #define COMPOSITOR_BASE {compositor_query,compositor_addref,compositor_release,compositor_iids,compositor_class,compositor_trust}
 static const struct compositor_close_table compositor_close_vtbl={COMPOSITOR_BASE,compositor_close};
@@ -156,7 +158,7 @@ static const struct {
     COMPOSITOR_BASE,compositor_unsupported,compositor_empty_color,compositor_color,compositor_unsupported,
     compositor_bezier,compositor_arg,compositor_args,compositor_unsupported,compositor_arg,
     compositor_unsupported,compositor_insets,compositor_linear,compositor_unsupported,compositor_unsupported,
-    compositor_unsupported,compositor_enum,compositor_unsupported,compositor_unsupported,compositor_arg,
+    compositor_unsupported,compositor_enum,compositor_unsupported,empty_surface_brush,new_surface_brush,
     compositor_unsupported,compositor_unsupported,compositor_unsupported,compositor_unsupported,compositor_enum
 };
 

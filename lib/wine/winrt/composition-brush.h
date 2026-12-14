@@ -11,9 +11,17 @@ typedef struct composition_brush {
     IInspectable *compositor,*implicit;
     HSTRING comment;
     UINT32 value;
-    BOOL closed,stop;
+    BOOL closed,stop,surface;
+    brush_part transform;
+    IInspectable *source;
+    UINT32 stretch,interpolation;
+    FLOAT horizontal,vertical,radians;
+    composition_point anchor,center,translation,scale;
+    struct brush_matrix { FLOAT a,b,c,d,x,y; } matrix;
     FLOAT offset;
 } composition_brush;
+static const IID surface_brush_id={0xad016d79,0x1e4c,0x4c0d,{0x9c,0x29,0x83,0x33,0x8c,0x87,0xc1,0x62}};
+static const IID surface_transform_id={0xd27174d5,0x64f5,0x4692,{0x9d,0xc7,0x71,0xb6,0x1d,0x7e,0x58,0x80}};
 static const IID stop_type={0x6f00ca92,0xc801,0x4e41,{0x9a,0x8f,0xa5,0x3e,0x20,0xf5,0x77,0x78}};
 static const IID brush_types[]={
     {0x2b264c5e,0xbf35,0x4831,{0x86,0x42,0xcf,0x70,0xc2,0x0f,0xff,0x2f}},
@@ -29,6 +37,7 @@ static HRESULT WINAPI brush_close(brush_part *part)
     if (!obj->closed) {
         obj->closed=TRUE;
         WindowsDeleteString(obj->comment);
+        if (obj->source) IInspectable_Release(obj->source);
         if (obj->implicit) IInspectable_Release(obj->implicit);
         IInspectable_Release(obj->compositor);
     }
@@ -51,7 +60,8 @@ static HRESULT WINAPI brush_query(brush_part *part,REFIID id,void **out)
     if (!id) return E_INVALIDARG;
     composition_brush *obj=part->owner;
     if (agile_same_guid(id,&agile_unknown) || agile_same_guid(id,&property_inspectable) ||
-        agile_same_guid(id,&agile_marker) || agile_same_guid(id,obj->stop ? &stop_type : &brush_types[0])) *out=&obj->color;
+        agile_same_guid(id,&agile_marker) || agile_same_guid(id,obj->stop ? &stop_type : obj->surface ? &surface_brush_id : &brush_types[0])) *out=&obj->color;
+    else if (obj->surface && agile_same_guid(id,&surface_transform_id)) *out=&obj->transform;
     else if (!obj->stop && agile_same_guid(id,&brush_types[1])) *out=&obj->base;
     else if (agile_same_guid(id,&brush_types[2])) *out=&obj->object;
     else if (agile_same_guid(id,&brush_types[3])) *out=&obj->metadata;
@@ -64,9 +74,13 @@ static HRESULT WINAPI brush_ids(brush_part *part,ULONG *count,IID **out)
 {
     if (!count || !out) return E_POINTER;
     *count=0;
-    if (!(*out=CoTaskMemAlloc(sizeof(brush_types)+sizeof(IID)))) return E_OUTOFMEMORY;
+    if (!(*out=CoTaskMemAlloc(sizeof(brush_types)+2*sizeof(IID)))) return E_OUTOFMEMORY;
     if (part->owner->stop) (*out)[(*count)++]=stop_type;
-    for (UINT i=part->owner->stop ? 2 : 0;i<ARRAYSIZE(brush_types);i++) (*out)[(*count)++]=brush_types[i];
+    if (part->owner->surface) {
+        (*out)[(*count)++]=surface_brush_id;
+        (*out)[(*count)++]=surface_transform_id;
+    }
+    for (UINT i=part->owner->stop ? 2 : part->owner->surface ? 1 : 0;i<ARRAYSIZE(brush_types);i++) (*out)[(*count)++]=brush_types[i];
     (*out)[(*count)++]=compositor_close_iid;
     return S_OK;
 }
@@ -74,6 +88,8 @@ static HRESULT WINAPI brush_class(brush_part *part,HSTRING *out)
 {
     static const WCHAR name[]=L"Windows.UI.Composition.CompositionColorBrush";
     static const WCHAR stop[]=L"Windows.UI.Composition.CompositionColorGradientStop";
+    static const WCHAR surface[]=L"Windows.UI.Composition.CompositionSurfaceBrush";
+    if (part->owner->surface) return WindowsCreateString(surface,ARRAYSIZE(surface)-1,out);
     if (part->owner->stop) return WindowsCreateString(stop,ARRAYSIZE(stop)-1,out);
     return WindowsCreateString(name,ARRAYSIZE(name)-1,out);
 }
