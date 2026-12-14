@@ -1279,6 +1279,83 @@ static void check_native_waits(HMODULE kernel)
     FreeLibrary(adv);
 }
 
+#include <rpcasync.h>
+#include <rpcndr.h>
+static ULONG_PTR WINAPI rpc_multiply(ULONG_PTR a,ULONG_PTR b,ULONG_PTR unused,ULONG_PTR other)
+{
+    HMODULE rpc=GetModuleHandleW(L"rpcrt4.dll");
+    __typeof__(&RpcServerInqCallAttributesW) attrs=(void *)required(rpc,"RpcServerInqCallAttributesW");
+    RPC_CALL_ATTRIBUTES_V2_W info={.Version=2};
+    if (attrs(NULL,&info) || info.ClientPID!=ULongToHandle(GetCurrentProcessId()) ||
+        info.IsClientLocal!=rcclLocal || info.OpNum!=0) ExitProcess(2280);
+    return a*b;
+}
+
+static void check_local_rpc(HMODULE kernel)
+{
+    HMODULE rpc=LoadLibraryW(L"rpcrt4.dll");
+#define LOAD_RPC(name) __typeof__(&name) p##name=(void *)required(rpc,#name)
+    LOAD_RPC(RpcServerRegisterIfEx);
+    LOAD_RPC(RpcServerUnregisterIfEx);
+    LOAD_RPC(RpcServerUseProtseqW);
+    LOAD_RPC(RpcServerListen);
+    LOAD_RPC(RpcMgmtStopServerListening);
+    LOAD_RPC(RpcServerInqBindings);
+    LOAD_RPC(RpcBindingVectorFree);
+    LOAD_RPC(RpcBindingFromStringBindingW);
+    LOAD_RPC(RpcBindingFree);
+    LOAD_RPC(RpcBindingInqObject);
+    LOAD_RPC(RpcEpResolveBinding);
+    LOAD_RPC(RpcEpRegisterW);
+    LOAD_RPC(RpcEpUnregister);
+    LOAD_RPC(I_RpcGetBuffer);
+    LOAD_RPC(I_RpcSendReceive);
+    LOAD_RPC(I_RpcFreeBuffer);
+    LOAD_RPC(I_RpcBindingInqTransportType);
+    LOAD_RPC(RpcAsyncCompleteCall);
+    LOAD_RPC(NdrServerCallAll);
+#undef LOAD_RPC
+    static const unsigned char format[]={
+        0x33,0x40,0,0,24,0,8,0,8,0,4,3,
+        0x48,0,0,0,8,0, 0x48,0,8,0,8,0, 0x70,0,16,0,8,0};
+    static const unsigned short offsets[]={0};
+    static const SERVER_ROUTINE managers[]={(SERVER_ROUTINE)rpc_multiply};
+    MIDL_SERVER_INFO info={.DispatchTable=managers,.ProcString=format,.FmtStringOffset=offsets};
+    RPC_DISPATCH_FUNCTION functions[]={pNdrServerCallAll};
+    RPC_DISPATCH_TABLE table={1,functions};
+    RPC_SERVER_INTERFACE server={sizeof(server),{{0x1234},{1,0}},{{0x3789},{2,0}},&table};
+    server.InterpreterInfo=&info;
+    RPC_CLIENT_INTERFACE client={sizeof(client),server.InterfaceId,server.TransferSyntax};
+    RPC_BINDING_VECTOR *bindings=NULL;
+    if (pRpcServerInqBindings(&bindings)!=RPC_S_NO_BINDINGS ||
+        pRpcServerListen(1,4,TRUE)!=RPC_S_NO_PROTSEQS_REGISTERED ||
+        pRpcServerUseProtseqW((RPC_WSTR)L"ncalrpc",4,NULL) ||
+        pRpcServerRegisterIfEx(&server,NULL,NULL,0,4,NULL) ||
+        pRpcServerInqBindings(&bindings) || !bindings || bindings->Count!=1) ExitProcess(2281);
+    RPC_BINDING_HANDLE handle;
+    unsigned transport;
+    UUID id;
+    if (pRpcBindingFromStringBindingW((RPC_WSTR)L"ncalrpc:",&handle) ||
+        pRpcBindingInqObject(handle,&id) || id.Data1 ||
+        pI_RpcBindingInqTransportType(handle,&transport) || transport!=TRANSPORT_TYPE_LPC ||
+        pRpcEpResolveBinding(handle,&client)!=EPT_S_NOT_REGISTERED ||
+        pRpcEpRegisterW(&server,bindings,NULL,NULL) || pRpcEpResolveBinding(handle,&client)) ExitProcess(2282);
+    RPC_MESSAGE msg={.Handle=handle,.DataRepresentation=NDR_LOCAL_DATA_REPRESENTATION,
+                     .RpcInterfaceInformation=&client,.BufferLength=8};
+    if (pI_RpcGetBuffer(&msg)) ExitProcess(2283);
+    ((DWORD *)msg.Buffer)[0]=6;
+    ((DWORD *)msg.Buffer)[1]=7;
+    if (pI_RpcSendReceive(&msg)!=RPC_S_SERVER_UNAVAILABLE || pRpcServerListen(1,4,TRUE) ||
+        pI_RpcSendReceive(&msg) || msg.BufferLength!=4 || *(DWORD *)msg.Buffer!=42) ExitProcess(2284);
+    msg.ProcNum=1;
+    if (pI_RpcSendReceive(&msg)!=RPC_S_PROCNUM_OUT_OF_RANGE || pI_RpcFreeBuffer(&msg) ||
+        pRpcAsyncCompleteCall(NULL,NULL)!=RPC_S_INVALID_ASYNC_HANDLE ||
+        pRpcMgmtStopServerListening(NULL) || pRpcEpUnregister(&server,bindings,NULL) ||
+        pRpcBindingVectorFree(&bindings) || bindings || pRpcBindingFree(&handle) ||
+        pRpcServerUnregisterIfEx(&server,NULL,TRUE)) ExitProcess(2285);
+    FreeLibrary(rpc);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -1310,6 +1387,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_local_rpc(kernel32);
     check_native_waits(kernel32);
     check_shell_queries(kernel32);
     check_system_helpers(kernel32);

@@ -3,6 +3,7 @@
 struct local_rpc_binding {
     struct local_rpc_binding *next;
     UUID object;
+    BOOL mapped;
     RPC_BINDING_HANDLE_OPTIONS options;
     DWORD authentication_level,authentication_service;
     RPC_SECURITY_QOS qos;
@@ -56,16 +57,19 @@ RPC_STATUS RPC_ENTRY RpcBindingCreateW(RPC_BINDING_HANDLE_TEMPLATE *template,
     return RPC_S_OK;
 }
 
+static RPC_STATUS resolve_rpc_endpoint(struct local_rpc_binding *,RPC_IF_HANDLE);
+static struct local_rpc_interface *match_local_interface(struct local_rpc_binding *,RPC_IF_HANDLE);
+
 RPC_STATUS RPC_ENTRY RpcBindingBind(PRPC_ASYNC_STATE async,RPC_BINDING_HANDLE handle,RPC_IF_HANDLE specification)
 {
-    AcquireSRWLockShared(&local_rpc_lock);
-    BOOL exists=*find_local_rpc_binding(handle)!=NULL;
-    ReleaseSRWLockShared(&local_rpc_lock);
-    if (!exists) return RPC_S_INVALID_BINDING;
     if (async) return RPC_S_CANNOT_SUPPORT;
     if (!specification) return RPC_S_INVALID_ARG;
-    /* There is no ncalrpc server endpoint in the guest namespace. */
-    return RPC_S_SERVER_UNAVAILABLE;
+    AcquireSRWLockExclusive(&local_rpc_lock);
+    struct local_rpc_binding *binding=*find_local_rpc_binding(handle);
+    RPC_STATUS status=resolve_rpc_endpoint(binding,specification);
+    if (!status && !match_local_interface(binding,specification)) status=RPC_S_SERVER_UNAVAILABLE;
+    ReleaseSRWLockExclusive(&local_rpc_lock);
+    return status;
 }
 
 RPC_STATUS RPC_ENTRY RpcBindingFree(RPC_BINDING_HANDLE *handle)
@@ -127,10 +131,8 @@ RPC_STATUS RPC_ENTRY RpcBindingSetAuthInfoExW(RPC_BINDING_HANDLE handle,RPC_WSTR
 RPC_STATUS RPC_ENTRY RpcEpResolveBinding(RPC_BINDING_HANDLE handle,RPC_IF_HANDLE spec)
 {
     if (!spec) return RPC_S_INVALID_ARG;
-    AcquireSRWLockShared(&local_rpc_lock);
-    struct local_rpc_binding *binding=*find_local_rpc_binding(handle);
-    RPC_STATUS status=!binding ? RPC_S_INVALID_BINDING :
-        binding->endpoint[0] ? RPC_S_OK : EPT_S_NOT_REGISTERED;
-    ReleaseSRWLockShared(&local_rpc_lock);
+    AcquireSRWLockExclusive(&local_rpc_lock);
+    RPC_STATUS status=resolve_rpc_endpoint(*find_local_rpc_binding(handle),spec);
+    ReleaseSRWLockExclusive(&local_rpc_lock);
     return status;
 }

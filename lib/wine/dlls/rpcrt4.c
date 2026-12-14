@@ -40,6 +40,8 @@ static int uuid_format(char *buffer, const char *format, ...)
 #include "wine-uuid-parse.inc"
 #include "rpcrt4-local-binding.h"
 #include "rpcrt4-ndr-client.h"
+#include "rpcrt4-local-server.h"
+#include "rpcrt4-ndr-server.h"
 
 /* Resolve in-process proxy class requests with Wine's factory. The guest
  * does not yet marshal interfaces through generated NDR proxy/stub pairs. */
