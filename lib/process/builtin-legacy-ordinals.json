@@ -615,7 +615,12 @@
     ["ReleaseActCtx","kernelbase.ReleaseActCtx"],
     ["FindFirstFileExA","kernelbase.FindFirstFileExA"],
     ["FindFirstFileA","kernelbase.FindFirstFileA"],
-    ["FindNextFileA","kernelbase.FindNextFileA"]
+    ["FindNextFileA","kernelbase.FindNextFileA"],
+    ["CompareFileTime","kernelbase.CompareFileTime"],
+    ["CreateMemoryResourceNotification","kernelbase.CreateMemoryResourceNotification"],
+    ["SetConsoleCtrlHandler","kernelbase.SetConsoleCtrlHandler"],
+    ["AddVectoredExceptionHandler","kernelbase.AddVectoredExceptionHandler"],
+    ["RemoveVectoredExceptionHandler","kernelbase.RemoveVectoredExceptionHandler"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -1177,6 +1182,25 @@
     ["RegGetValueA","kernelbase.RegGetValueA"],
     ["RegDeleteTreeW","kernelbase.RegDeleteTreeW"],
     ["SetThreadToken","kernelbase.SetThreadToken"],
-    ["EventWrite","kernelbase.EventWrite"]
+    ["EventWrite","kernelbase.EventWrite"],
+    ["IsValidSid","kernelbase.IsValidSid"],
+    ["CreateWellKnownSid","kernelbase.CreateWellKnownSid"],
+    ["RegDeleteValueW","kernelbase.RegDeleteValueW"],
+    ["CopySid","kernelbase.CopySid"],
+    ["RegDeleteKeyW","kernelbase.RegDeleteKeyW"],
+    ["AddAccessAllowedAce","kernelbase.AddAccessAllowedAce"],
+    ["GetLengthSid","kernelbase.GetLengthSid"],
+    ["InitializeAcl","kernelbase.InitializeAcl"],
+    ["SetKernelObjectSecurity","kernelbase.SetKernelObjectSecurity"],
+    ["FreeSid","kernelbase.FreeSid"],
+    ["SetSecurityDescriptorDacl","kernelbase.SetSecurityDescriptorDacl"],
+    ["InitializeSecurityDescriptor","kernelbase.InitializeSecurityDescriptor"],
+    ["AllocateAndInitializeSid","kernelbase.AllocateAndInitializeSid"],
+    ["CryptAcquireContextW","cryptsp.CryptAcquireContextW"],
+    ["CryptReleaseContext","cryptsp.CryptReleaseContext"],
+    ["CryptCreateHash","cryptsp.CryptCreateHash"],
+    ["CryptHashData","cryptsp.CryptHashData"],
+    ["CryptDestroyHash","cryptsp.CryptDestroyHash"],
+    ["CryptGetHashParam","cryptsp.CryptGetHashParam"]
   ]
 }
