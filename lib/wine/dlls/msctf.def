@@ -1,0 +1,6 @@
+LIBRARY msctf.dll
+EXPORTS
+DllGetClassObject
+DllCanUnloadNow
+TF_CreateThreadMgr
+TF_GetThreadMgr
