@@ -178,6 +178,14 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
         FAILED(COMP_METHOD(winrt,35,read_size_fn)(winrt,&size)) || size.x!=320 || size.y!=500 ||
         FAILED(COMP_METHOD(winrt,23,scalar_fn)(winrt,0.5f)) ||
         FAILED(COMP_METHOD(winrt,22,read_scalar_fn)(winrt,&opacity)) || opacity!=0.5f) ExitProcess(232);
+    if (FAILED(IUnknown_QueryInterface(winrt,&object_id,(void **)&object)) ||
+        FAILED(COMP_METHOD(object,6,get_fn)(object,&owner)) || owner!=projection ||
+        FAILED(COMP_METHOD(object,8,get_fn)(object,&properties)) ||
+        FAILED(COMP_METHOD(object,8,get_fn)(object,&again)) || properties!=again) ExitProcess(242);
+    IUnknown_Release(again);
+    IUnknown_Release(properties);
+    IUnknown_Release(owner);
+    IUnknown_Release(object);
     IUnknown_Release(winrt);
     IUnknown_Release(device);
     if (FAILED(IUnknown_QueryInterface(projection,&unknown,(void **)&other)) || other!=identity) ExitProcess(225);

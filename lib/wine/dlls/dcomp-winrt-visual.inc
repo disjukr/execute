@@ -5,7 +5,8 @@ struct visual_point { float x,y; };
 struct visual_vector { float x,y,z; };
 struct visual_matrix4 { float m[16]; };
 struct projected_visual {
-    visual_private main,observer;
+    visual_private main,observer,object;
+    IUnknown *properties;
     struct visual_point size;
     struct visual_vector scale;
     struct visual_matrix4 matrix;
@@ -16,6 +17,7 @@ struct projected_visual {
 };
 static void projection_visual_dispose(struct projected_visual *p)
 {
+    if (p->properties) IUnknown_Release(p->properties);
     if (p->clip) IUnknown_Release(p->clip);
     for (unsigned i=0;i<ARRAYSIZE(p->listeners);i++)
         if (p->listeners[i]) IUnknown_Release(p->listeners[i]);
@@ -126,6 +128,34 @@ PROJECTED_GET(size,struct visual_point)
 PROJECTED_GET(scale,struct visual_vector)
 PROJECTED_GET(matrix,struct visual_matrix4)
 #undef PROJECTED_GET
+static HRESULT WINAPI projected_compositor(visual_private *self,void **out)
+{
+    static const IID compositor={0xb403ca50,0x7f8c,0x4e83,{0x98,0x5f,0xcc,0x45,6,0,0x36,0xd8}};
+    return device_query(&self->owner->dev->v1,&compositor,out);
+}
+static HRESULT WINAPI projected_properties(visual_private *self,IUnknown **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    struct projected_visual *p=self->owner->projection;
+    if (!p->properties) {
+        IUnknown *compositor;
+        HRESULT hr=projected_compositor(self,(void **)&compositor);
+        if (FAILED(hr)) return hr;
+        const void *const *methods=(const void *const *)compositor->lpVtbl;
+        HRESULT (WINAPI *create)(IUnknown *,IUnknown **)=(void *)methods[18];
+        hr=create(compositor,&p->properties);
+        IUnknown_Release(compositor);
+        if (FAILED(hr)) return hr;
+    }
+    IUnknown_AddRef(p->properties);
+    *out=p->properties;
+    return S_OK;
+}
+static const void *const projected_object_methods[]={
+    private_query,private_addref,private_release,[3 ... 5]=not_implemented,
+    projected_compositor,not_implemented,projected_properties,not_implemented,not_implemented
+};
 static const void *const projected_visual_methods[]={
     private_query,private_addref,private_release,[3 ... 9]=not_implemented,
     projected_border,projected_set_border,not_implemented,not_implemented,
@@ -143,20 +173,22 @@ static HRESULT projection_visual_query(visual *v,REFIID iid,void **out)
     static const IID main_id={0x117e202d,0xa859,0x4c89,{0x87,0x3b,0xc2,0xaa,0x56,0x67,0x88,0xe3}};
     static const IID inspectable_id={0xaf86e2e0,0xb12d,0x4c6a,{0x9c,0x5a,0xd7,0xaa,0x65,0x10,0x1e,0x90}};
     static const IID observer_id={0xfa92376b,0x164b,0x432a,{0xbf,0x53,0xc7,0xfe,0x2d,0x51,0xca,0xbc}};
-    BOOL observer=same_iid(iid,&observer_id);
-    if (!observer && !same_iid(iid,&main_id) && !same_iid(iid,&inspectable_id)) return E_NOINTERFACE;
+    static const IID object_id={0xbcb4ad45,0x7609,0x4550,{0x93,0x4f,0x16,0,0x2a,0x68,0xfd,0xed}};
+    BOOL observer=same_iid(iid,&observer_id),object=same_iid(iid,&object_id);
+    if (!observer && !object && !same_iid(iid,&main_id) && !same_iid(iid,&inspectable_id)) return E_NOINTERFACE;
     if (!v->projection) {
         struct projected_visual *p=allocate(sizeof(*p));
         if (!p) return E_OUTOFMEMORY;
         p->main=(visual_private){projected_visual_methods,v};
         p->observer=(visual_private){projected_observer_methods,v};
+        p->object=(visual_private){projected_object_methods,v};
         p->opacity=1;
         p->visible=TRUE;
         p->scale=(struct visual_vector){1,1,1};
         p->matrix.m[0]=p->matrix.m[5]=p->matrix.m[10]=p->matrix.m[15]=1;
         v->projection=p;
     }
-    *out=observer ? &v->projection->observer : &v->projection->main;
+    *out=observer ? &v->projection->observer : object ? &v->projection->object : &v->projection->main;
     visual_addref(v);
     return S_OK;
 }
