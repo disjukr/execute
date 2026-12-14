@@ -107,6 +107,11 @@ temporary runtime copy. Worker intervals end at `time` relative to navigation.
 Active milliseconds exclude broker, mapping and futex waits. DLL attribution
 samples the end of each slice and groups slices over 20 ms separately.
 Calls contain counts and elapsed milliseconds, including intentional sleeps.
+The `services` map counts worker steps ending on a service return instruction,
+using the built-in gate order from the checkout. Profile matching assets.
+Callbacks within a step and services that exit directly can be absent.
+Use these counts for call frequency only. A slice ending at a heap service
+may have spent most of its time in the caller.
 Intervals can be incomplete at shutdown. Concurrent workers overlap.
 Chrome samples every 5 ms through first display where DevTools responds.
 Blocking calls can appear as top frames. Compare elapsed times using timing
