@@ -1,7 +1,7 @@
 import { render } from "@solidjs/web";
 import { createSignal, onCleanup, onSettled, Show } from "solid-js";
 import {
-  ExecuteDesktop, type ExecuteDllSearch, type ExecuteFileSystem, type ExecuteRegistry, type LaunchSpec,
+  ExecuteDesktop, readRegisteredPackage, type ExecuteDllSearch, type ExecuteFileSystem, type ExecuteRegistry, type LaunchSpec,
   type RegistryKeyInfo, type RegistrySubkey,
 } from "@disjukr/execute";
 import "@disjukr/execute/style.css";
@@ -63,7 +63,8 @@ function HostTest() {
         throw Error("Arguments must be a JSON array of strings");
       const response = await post("launch", JSON.stringify({ exe: executableInput }));
       const { path: executable, cwd, packagePaths, packageData, classSources, dispatcher } = await response!.json() as HostLaunch;
-      const catalog = packageData && classSources?.length
+      const fromPaths = new URLSearchParams(location.search).has("registeredPaths");
+      const catalog = !fromPaths && packageData && classSources?.length
         ? await stageRegisteredClasses(packageData.packageFullName, executable, classSources) : undefined;
       setLaunch(undefined);
       setOutput("");
@@ -169,7 +170,9 @@ function HostTest() {
         entry => /^Microsoft\.WindowsAppRuntime[._]/i.test(entry.fullName));
       const systemDlls = systemGraphics ||
         packageData?.packageFamilyName === "Microsoft.WindowsCalculator_8wekyb3d8bbwe" ? ["dxgi.dll"] : undefined;
-      const dllSearch: ExecuteDllSearch = {
+      const dllSearch: ExecuteDllSearch = fromPaths ? {
+        packageCandidates: ({name}) => packagePaths.map(root => root + "\\" + name),
+      } : {
         useAppSdkDispatcher: !!dispatcher,
         filesystemFirst: wineGui ? wineGuiDlls : systemDlls,
         packageCandidates: ({ name, executablePath }) => executablePath.toLowerCase() === executable.toLowerCase()
@@ -184,6 +187,10 @@ function HostTest() {
       const spec = { path: executable, cwd, args: argv,
         d3d11Preview: new URLSearchParams(location.search).has("d3d11Preview") ? true : undefined,
         packageData: packageData && catalog ? { ...packageData, winrtCatalog: catalog.bytes } : packageData };
+      if (fromPaths && packageData) {
+        delete fileSystem.probeRead;
+        spec.packageData = await readRegisteredPackage(fileSystem, executable, packageData.packageFullName, packagePaths);
+      }
       setLaunch({ id, spec, fileSystem, registry, dllSearch, apiSetSchema });
     } catch (problem) { setError(errorMessage(problem)); }
     finally { setBusy(false); }

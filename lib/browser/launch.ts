@@ -1,3 +1,4 @@
+import { withAppSdkDispatcher } from "./package-dispatcher";
 import { attachDirectoryWatchHost } from "./directory-watch-transport.ts";
 import { prepareApiSetSchema } from "./api-set-schema.js";
 import type { ExecuteDllSearch } from "./dll-search";
@@ -145,6 +146,9 @@ export async function runExecutable(
     "dwmapi.dll",
     "shell32.dll",
   ] : [...amd64Libraries];
+  if (!isI386(image) && registry && packageData?.packageFamilyName.toLowerCase() === "microsoft.windowscalculator_8wekyb3d8bbwe") {
+    dllSearch = await withAppSdkDispatcher(registry, dllSearch, signal);
+  }
   if (!isI386(image) && (dllSearch?.useAppSdkDispatcher || packageData?.packageDirectories?.some(
     entry => /^Microsoft\.WindowsAppRuntime\./i.test(entry.fullName),
   ))) libraries.push("coremessaging.dll");

@@ -38,7 +38,8 @@ if (!chromePath) throw Error("Set EXECUTE_TEST_CHROME to the Chrome executable")
 const zig = process.env.ZIG ?? "zig";
 const scratch = await mkdtemp(join(tmpdir(), "execute-dev-exit-"));
 const fixture = name => join(scratch, name);
-const target = calculatorHandoff ? join(process.env.windir, "System32", "calc.exe") : nativeRuntime ? fixture("native-runtime.exe") : spelling ? fixture("spelling.exe") : probe ? resolve(process.argv[3]) : notepad;
+const directCalculator = calculatorUI && process.env.EXECUTE_TEST_CALCULATOR_EXE;
+const target = calculatorHandoff ? directCalculator || join(process.env.windir, "System32", "calc.exe") : nativeRuntime ? fixture("native-runtime.exe") : spelling ? fixture("spelling.exe") : probe ? resolve(process.argv[3]) : notepad;
 const missing = fixture("missing.exe");
 let server, chrome, ws, saveStartup;
 const originalLog = console.log;
@@ -201,6 +202,11 @@ try {
     const check = new URL(url);
     check.searchParams.set("denyWarp", "1");
     url = check.href;
+  }
+  if (directCalculator) {
+    const direct = new URL(url);
+    direct.searchParams.set("registeredPaths", "1");
+    url = direct.href;
   }
   if (process.env.EXECUTE_TEST_D3D11_PREVIEW) {
     const preview = new URL(url);
@@ -374,7 +380,7 @@ try {
       console.log("Guest calculator model passed", { displays });
     }
     assert.deepEqual(exceptions, []);
-    console.log("System32 calc guest package handoff passed", { family });
+    console.log(directCalculator ? "Direct Calculator package launch passed" : "System32 calc guest package handoff passed", { family });
   } else if (probe) {
     if (process.env.EXECUTE_TEST_D3D11_PREVIEW) {
       await call("Page.enable");
