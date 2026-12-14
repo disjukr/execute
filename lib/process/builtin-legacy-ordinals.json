@@ -1293,6 +1293,12 @@
     ["CryptGenRandom","cryptsp.CryptGenRandom"],
     ["CryptDuplicateHash","cryptsp.CryptDuplicateHash"],
     ["CryptDuplicateKey","cryptsp.CryptDuplicateKey"],
-    ["CryptHashSessionKey","cryptsp.CryptHashSessionKey"]
+    ["CryptHashSessionKey","cryptsp.CryptHashSessionKey"],
+    ["SaferCreateLevel","kernelbase.SaferCreateLevel"],
+    ["SaferComputeTokenFromLevel","kernelbase.SaferComputeTokenFromLevel"],
+    ["SaferCloseLevel","kernelbase.SaferCloseLevel"],
+    ["RegisterEventSourceW","kernelbase.RegisterEventSourceW"],
+    ["ReportEventW","kernelbase.ReportEventW"],
+    ["DeregisterEventSource","kernelbase.DeregisterEventSource"]
   ]
 }

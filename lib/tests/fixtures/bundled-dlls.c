@@ -791,6 +791,38 @@ static void check_user_objects(HMODULE kernel)
         ExitProcess(2181);
 }
 
+#include <winsafer.h>
+static void check_guest_advapi(HMODULE kernel)
+{
+    HMODULE adv=LoadLibraryW(L"advapi32.dll");
+    BOOL (WINAPI *open)(DWORD,DWORD,DWORD,SAFER_LEVEL_HANDLE *,void *)=(void *)required(adv,"SaferCreateLevel");
+    BOOL (WINAPI *compute)(SAFER_LEVEL_HANDLE,HANDLE,HANDLE *,DWORD,void *)=
+        (void *)required(adv,"SaferComputeTokenFromLevel");
+    BOOL (WINAPI *close)(SAFER_LEVEL_HANDLE)=(void *)required(adv,"SaferCloseLevel");
+    HANDLE (WINAPI *source)(LPCWSTR,LPCWSTR)=(void *)required(adv,"RegisterEventSourceW");
+    BOOL (WINAPI *report)(HANDLE,WORD,WORD,DWORD,PSID,WORD,DWORD,LPCWSTR *,void *)=
+        (void *)required(adv,"ReportEventW");
+    BOOL (WINAPI *deregister)(HANDLE)=(void *)required(adv,"DeregisterEventSource");
+    BOOL (WINAPI *info)(HANDLE,TOKEN_INFORMATION_CLASS,void *,DWORD,DWORD *)=
+        (void *)required(adv,"GetTokenInformation");
+    SAFER_LEVEL_HANDLE id;
+    HANDLE token=(HANDLE)1;
+    DWORD size;
+    TOKEN_TYPE type;
+    if (!open(SAFER_SCOPEID_USER,SAFER_LEVELID_NORMALUSER,SAFER_LEVEL_OPEN,&id,NULL) ||
+        !compute(id,NULL,&token,SAFER_TOKEN_NULL_IF_EQUAL,NULL) || token ||
+        !compute(id,NULL,&token,0,NULL) || !token || !info(token,TokenType,&type,sizeof(type),&size) ||
+        type!=TokenPrimary || !CloseHandle(token) || !close(id) || close(id) ||
+        GetLastError()!=ERROR_INVALID_HANDLE) ExitProcess(2197);
+    HANDLE event=source(NULL,L"ExecuteFixture");
+    LPCWSTR strings[]={L"guest",L"diagnostic"};
+    BYTE data[]={1,2,3};
+    if (!event || close((SAFER_LEVEL_HANDLE)event) || GetLastError()!=ERROR_INVALID_HANDLE ||
+        !report(event,EVENTLOG_INFORMATION_TYPE,3,42,NULL,2,sizeof(data),strings,data) ||
+        !deregister(event) || report(event,0,0,0,NULL,0,0,NULL,NULL) ||
+        GetLastError()!=ERROR_INVALID_HANDLE) ExitProcess(2198);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -810,6 +842,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_guest_advapi(kernel32);
     check_user_objects(kernel32);
     check_range_locks(kernel32);
     check_guest_apc(kernel32);

@@ -790,6 +790,7 @@ BOOL WINAPI GetDiskFreeSpaceW(const WCHAR *root,DWORD *sectors,DWORD *bytes,DWOR
 
 #include "wine-kernelbase-apis.inc"
 #include "kernelbase-token-access.h"
+#include "kernelbase-advapi.h"
 #undef NtWaitForMultipleObjects
 #undef NtOpenEvent
 #undef NtFreeVirtualMemory
