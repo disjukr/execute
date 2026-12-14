@@ -1170,7 +1170,8 @@
     ["NtLockVirtualMemory","code"],
     ["NtUnlockVirtualMemory","code"],
     ["NtFlushVirtualMemory","code"],
-    ["NtQueueApcThread","code"]
+    ["NtQueueApcThread","code"],
+    ["vDbgPrintExWithPrefix","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

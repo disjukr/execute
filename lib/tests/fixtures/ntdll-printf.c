@@ -29,11 +29,14 @@ static int wide(WCHAR *out, size_t capacity, const WCHAR *format, ...)
     return result;
 }
 
+__declspec(dllimport) long __stdcall vDbgPrintExWithPrefix(const char *,unsigned long,unsigned long,const char *,va_list);
+
 static long debug_print(unsigned long component, unsigned long level, const char *format, ...)
 {
     va_list args;
     va_start(args,format);
-    long status=vDbgPrintEx(component,level,format,args);
+    long status=component ? vDbgPrintEx(component,level,format,args) :
+        vDbgPrintExWithPrefix("100%: ",component,level,format,args);
     va_end(args);
     return status;
 }
@@ -70,6 +73,7 @@ void start(void)
     if (DbgPrint("debug %s %d", "hello", -7) ||
         DbgPrintEx(0x4501,31,"[%*.*s]:%I64x:%ls",5,2,"sample",0x1122334455667788LL,wide_debug) ||
         debug_print(9,0x10000004,"%s %u","direct",42) ||
+        debug_print(0,2,"%u",42) ||
         DbgPrint("%02000d",1) ||
         DbgPrint(NULL)!=(long)0xc000000d)
         ExitProcess(12);
