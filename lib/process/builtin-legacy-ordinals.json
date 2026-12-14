@@ -731,7 +731,9 @@
     ["GetConsoleFontSize","kernelbase.GetConsoleFontSize"],
     ["LCMapStringA","kernelbase.LCMapStringA"],
     ["lstrcpynW","kernelbase.lstrcpynW"],
-    ["SetFileCompletionNotificationModes","kernelbase.SetFileCompletionNotificationModes"]
+    ["SetFileCompletionNotificationModes","kernelbase.SetFileCompletionNotificationModes"],
+    ["GetComputerNameExA","kernelbase.GetComputerNameExA"],
+    ["TerminateThread","kernelbase.TerminateThread"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -1274,7 +1276,14 @@
     ["RtlRandomEx","code"],
     ["EvtIntReportEventAndSourceAsync","kernelbase.EvtIntReportEventAndSourceAsync"],
     ["ShipAssert","kernelbase.ShipAssert"],
-    ["EtwEventWriteFull","code"]
+    ["EtwEventWriteFull","code"],
+    ["NtLoadDriver","kernelbase.NtLoadDriver"],
+    ["RtlAdjustPrivilege","kernelbase.RtlAdjustPrivilege"],
+    ["RtlImpersonateSelf","kernelbase.RtlImpersonateSelf"],
+    ["NtDeviceIoControlFile","kernelbase.NtDeviceIoControlFile"],
+    ["NtWaitForSingleObject","kernelbase.NtWaitForSingleObject"],
+    ["RtlGetNtProductType","kernelbase.RtlGetNtProductType"],
+    ["NtDelayExecution","kernelbase.NtDelayExecution"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
@@ -1409,6 +1418,10 @@
     ["RegSetKeySecurity","kernelbase.RegSetKeySecurity"],
     ["CheckTokenMembership","kernelbase.CheckTokenMembership"],
     ["IsTokenRestricted","kernelbase.IsTokenRestricted"],
-    ["ImpersonateNamedPipeClient","kernelbase.ImpersonateNamedPipeClient"]
+    ["ImpersonateNamedPipeClient","kernelbase.ImpersonateNamedPipeClient"],
+    ["AddAccessDeniedAce","kernelbase.AddAccessDeniedAce"],
+    ["EventWriteEx","kernelbase.EventWriteEx"],
+    ["RegDeleteTreeA","kernelbase.RegDeleteTreeA"],
+    ["RegDeleteKeyExA","kernelbase.RegDeleteKeyExA"]
   ]
 }

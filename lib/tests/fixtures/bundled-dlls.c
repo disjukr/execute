@@ -1245,6 +1245,40 @@ static void check_shell_queries(HMODULE kernel)
     FreeLibrary(adv);
 }
 
+static void check_native_waits(HMODULE kernel)
+{
+    HMODULE nt=GetModuleHandleW(L"ntdll.dll");
+    LONG (WINAPI *wait)(HANDLE,BOOLEAN,const LARGE_INTEGER *)=(void *)required(nt,"NtWaitForSingleObject");
+    LONG (WINAPI *delay)(BOOLEAN,const LARGE_INTEGER *)=(void *)required(nt,"NtDelayExecution");
+    BOOLEAN (WINAPI *product)(DWORD *)=(void *)required(nt,"RtlGetNtProductType");
+    LONG (WINAPI *as_self)(SECURITY_IMPERSONATION_LEVEL)=(void *)required(nt,"RtlImpersonateSelf");
+    LONG (WINAPI *adjust)(ULONG,BOOLEAN,BOOLEAN,BOOLEAN *)=(void *)required(nt,"RtlAdjustPrivilege");
+    HMODULE adv=LoadLibraryW(L"advapi32.dll");
+    BOOL (WINAPI *revert)(void)=(void *)required(adv,"RevertToSelf");
+    BOOL (WINAPI *deny)(PACL,DWORD,DWORD,PSID)=(void *)required(adv,"AddAccessDeniedAce");
+    BOOL (WINAPI *init)(PACL,DWORD,DWORD)=(void *)required(adv,"InitializeAcl");
+    HANDLE event=CreateEventW(NULL,FALSE,TRUE,NULL);
+    LARGE_INTEGER zero={0},interval={.QuadPart=-150000};
+    if (!event || wait(event,0,&zero) || wait(event,0,&zero)!=WAIT_TIMEOUT ||
+        wait(GetCurrentThread(),0,&zero)!=WAIT_TIMEOUT || wait(GetCurrentProcess(),0,&zero)!=WAIT_TIMEOUT ||
+        (DWORD)wait((HANDLE)0x100000001,0,&zero)!=0xc0000008 || !CloseHandle(event)) ExitProcess(2271);
+    ULONGLONG then=GetTickCount64();
+    if (delay(FALSE,&interval) || GetTickCount64()-then<5) ExitProcess(2272);
+    char name[MAX_COMPUTERNAME_LENGTH+1];
+    DWORD n=0,type;
+    if (GetComputerNameExA(ComputerNameNetBIOS,NULL,&n) || GetLastError()!=ERROR_MORE_DATA ||
+        !n || n>sizeof(name) || !GetComputerNameExA(ComputerNameNetBIOS,name,&n) || !n || name[n] ||
+        !product(&type) || type!=VER_NT_WORKSTATION) ExitProcess(2273);
+    SID world={SID_REVISION,1,SECURITY_WORLD_SID_AUTHORITY,{SECURITY_WORLD_RID}};
+    BYTE bytes[128];
+    ACL *acl=(ACL *)bytes;
+    BOOLEAN previous;
+    if ((DWORD)adjust(10,TRUE,FALSE,&previous)!=0xc0000022 || as_self(SecurityImpersonation) || !revert() ||
+        !init(acl,sizeof(bytes),ACL_REVISION) || !deny(acl,ACL_REVISION,GENERIC_WRITE,&world) ||
+        acl->AceCount!=1 || ((ACE_HEADER *)(acl+1))->AceType!=ACCESS_DENIED_ACE_TYPE) ExitProcess(2274);
+    FreeLibrary(adv);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -1276,6 +1310,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_native_waits(kernel32);
     check_shell_queries(kernel32);
     check_system_helpers(kernel32);
     check_nt_library();

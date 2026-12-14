@@ -163,7 +163,7 @@ NTSTATUS WINAPI execute_fs_control(HANDLE file,HANDLE event,PIO_APC_ROUTINE apc,
         unsigned handle=HandleToULong(file);
         DWORD err=GuiRequest(NULL,GUI_PIPE,13,&handle);
         status=err==ERROR_CANNOT_IMPERSONATE ? STATUS_CANNOT_IMPERSONATE :
-            err ? guest_device_error(err) : guest_impersonate_self(SecurityImpersonation);
+            err ? guest_device_error(err) : execute_RtlImpersonateSelf(SecurityImpersonation);
     } else if (code==FSCTL_PIPE_PEEK) {
         FILE_PIPE_PEEK_BUFFER *peek=out;
         const ULONG header=offsetof(FILE_PIPE_PEEK_BUFFER,Data);

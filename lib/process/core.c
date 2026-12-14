@@ -796,23 +796,6 @@ static uint32_t dispatch_wait_apcs(uint32_t status)
     return status;
 }
 
-static uint32_t native_wait_single(uint64_t handle, uint8_t alertable, uintptr_t timeout)
-{
-    if (handle>UINT32_MAX) return 0xc0000008;
-    unsigned milliseconds=UINT32_MAX;
-    if (timeout) {
-        int64_t ticks;
-        if (!guest_can_access(timeout,sizeof(ticks),READ)) return 0xc0000005;
-        guest_read(&ticks,timeout,sizeof(ticks));
-        if (ticks>0) return 0xc00000bb;
-        uint64_t value=0-(uint64_t)ticks;
-        value=value/10000 + !!(value%10000);
-        if (value>=UINT32_MAX) return 0xc00000bb;
-        milliseconds=value;
-    }
-    return dispatch_wait_apcs(process_call(alertable ? RPC_OBJECT_WAIT_ALERTABLE : RPC_OBJECT_WAIT,handle,milliseconds,0,0,0));
-}
-
 __attribute__((import_module("browser"),import_name("nativeWaitMultiple")))
 unsigned native_wait_multiple(unsigned count,const uint32_t *handles,unsigned mode,unsigned alertable,int64_t timeout);
 
@@ -827,6 +810,20 @@ static uint32_t wait_on_native_handles(unsigned count,const uint32_t *objects,un
     return dispatch_wait_apcs(native_wait_multiple(count,objects,mode,alertable,deadline));
 }
 
+/* The two sign-extended pseudo handles refer to the calling process
+ * and thread. Reject unrelated wide values before narrowing for Wine. */
+static int native_wait_handle(uint64_t handle)
+{
+    return handle<0xfffffffau || handle>=UINT64_MAX-1;
+}
+
+static uint32_t native_wait_single(uint64_t handle, uint8_t alertable, uintptr_t timeout)
+{
+    if (!native_wait_handle(handle)) return 0xc0000008;
+    uint32_t object=handle;
+    return wait_on_native_handles(1,&object,NATIVE_WAIT_ANY,alertable,timeout);
+}
+
 static uint32_t wait_for_native_objects(unsigned count,uintptr_t handles,unsigned type,unsigned alertable,
                                         uintptr_t timeout)
 {
@@ -837,7 +834,7 @@ static uint32_t wait_for_native_objects(unsigned count,uintptr_t handles,unsigne
     if (!guest_can_access(handles,count*sizeof(guest_handles[0]),READ)) return 0xc0000005;
     guest_read(guest_handles,handles,count*sizeof(guest_handles[0]));
     for (unsigned i=0;i<count;++i) {
-        if (guest_handles[i]>=0xfffffffau) return 0xc0000008;
+        if (!native_wait_handle(guest_handles[i])) return 0xc0000008;
         objects[i]=guest_handles[i];
     }
     return wait_on_native_handles(count,objects,type==0 ? NATIVE_WAIT_ALL : NATIVE_WAIT_ANY,alertable,timeout);

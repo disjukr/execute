@@ -911,6 +911,20 @@ BOOL WINAPI GetDiskFreeSpaceW(const WCHAR *root,DWORD *sectors,DWORD *bytes,DWOR
 /* A standalone guest may have no registry, even when the process
  * environment supplies a computer name. Use the token's account domain. */
 static BOOL guest_computer_name(COMPUTER_NAME_FORMAT type,WCHAR *name,DWORD *len);
+/* OpenProcessToken and OpenThreadToken already reject TOKEN_ADJUST_PRIVILEGES.
+ * Keep the NT error contract for the Wine privilege helper as well. */
+static NTSTATUS guest_token_adjust(HANDLE token,BOOLEAN disable,TOKEN_PRIVILEGES *state,
+                                   ULONG size,TOKEN_PRIVILEGES *previous,ULONG *needed)
+{
+    TOKEN_TYPE type;
+    ULONG length;
+    NTSTATUS status=NtQueryInformationToken(token,TokenType,&type,sizeof(type),&length);
+    return status ? status : STATUS_ACCESS_DENIED;
+}
+
+#include "evntprov.h"
+__declspec(dllimport) ULONG WINAPI EtwEventWriteFull(REGHANDLE,PCEVENT_DESCRIPTOR,USHORT,LPCGUID,LPCGUID,ULONG,
+                                                   PEVENT_DATA_DESCRIPTOR);
 #include "wine-kernelbase-apis.inc"
 #include "kernelbase-token-access.h"
 #include "kernelbase-advapi.h"
@@ -941,6 +955,27 @@ LSTATUS WINAPI execute_RegOpenKeyExA(HKEY key,LPCSTR name,DWORD options,REGSAM a
     LSTATUS error=registry_wide_name(name,&wide);
     if (error) return error;
     error=RegOpenKeyExW(key,wide,options,access,result);
+    HeapFree(GetProcessHeap(),0,wide);
+    return error;
+}
+
+LSTATUS WINAPI execute_RegDeleteTreeA(HKEY key,LPCSTR name)
+{
+    WCHAR *wide;
+    LSTATUS error=registry_wide_name(name,&wide);
+    if (error) return error;
+    error=execute_RegDeleteTreeW(key,wide);
+    HeapFree(GetProcessHeap(),0,wide);
+    return error;
+}
+
+LSTATUS WINAPI execute_RegDeleteKeyExA(HKEY key,LPCSTR name,REGSAM access,DWORD reserved)
+{
+    if (!name) return ERROR_INVALID_PARAMETER;
+    WCHAR *wide;
+    LSTATUS error=registry_wide_name(name,&wide);
+    if (error) return error;
+    error=execute_RegDeleteKeyExW(key,wide,access,reserved);
     HeapFree(GetProcessHeap(),0,wide);
     return error;
 }
@@ -1154,6 +1189,61 @@ BOOL WINAPI CheckTokenMembershipEx(HANDLE token,PSID sid,DWORD flags,BOOL *membe
 #include "kernelbase-dos-to-nt-path.h"
 #include "kernelbase-volume.h"
 #include "kernelbase-profile.h"
+
+/* The native wait thunks share the Wine server queue with Win32 waits.
+ * Sleeping waits on the running thread itself, matching SleepEx. */
+NTSTATUS WINAPI execute_NtWaitForSingleObject(HANDLE object,BOOLEAN alertable,const LARGE_INTEGER *timeout)
+{
+    return ExecuteGuestWaitMultiple(1,&object,WaitAny,alertable,timeout);
+}
+
+NTSTATUS WINAPI execute_NtDelayExecution(BOOLEAN alertable,const LARGE_INTEGER *timeout)
+{
+    NTSTATUS status=execute_NtWaitForSingleObject(GetCurrentThread(),alertable,timeout);
+    return status==STATUS_TIMEOUT ? STATUS_SUCCESS : status;
+}
+
+NTSTATUS WINAPI execute_NtDeviceIoControlFile(HANDLE file,HANDLE event,PIO_APC_ROUTINE apc,void *context,
+        IO_STATUS_BLOCK *io,ULONG code,void *in,ULONG in_len,void *out,ULONG out_len)
+{
+    if (!io) return STATUS_ACCESS_VIOLATION;
+    if (apc) return STATUS_NOT_SUPPORTED;
+    DWORD saved=GetLastError(),done=0;
+    NTSTATUS status=DeviceIoControl(file,code,in,in_len,out,out_len,&done,NULL) ?
+        STATUS_SUCCESS : guest_device_error(GetLastError());
+    io->Information=done;
+    io->Status=status;
+    if (event && !SetEvent(event)) status=STATUS_INVALID_HANDLE;
+    SetLastError(saved);
+    return status;
+}
+
+NTSTATUS WINAPI execute_NtLoadDriver(const UNICODE_STRING *key)
+{
+    if (!key || !key->Buffer || !key->Length || key->Length>key->MaximumLength || key->Length%sizeof(WCHAR))
+        return STATUS_INVALID_PARAMETER;
+    /* All guest tokens lack SeLoadDriverPrivilege. */
+    return STATUS_PRIVILEGE_NOT_HELD;
+}
+
+BOOL WINAPI TerminateThread(HANDLE thread,DWORD code)
+{
+    if (thread==GetCurrentThread()) ExitThread(code);
+    DWORD id=GetThreadId(thread);
+    if (!id) return FALSE;
+    if (id==GetCurrentThreadId()) ExitThread(code);
+    /* The server currently has no safe forced unwind for a second worker. */
+    SetLastError(ERROR_NOT_SUPPORTED);
+    return FALSE;
+}
+
+ULONG WINAPI execute_EventWriteEx(REGHANDLE handle,PCEVENT_DESCRIPTOR descriptor,ULONG64 filter,
+                                   ULONG flags,LPCGUID activity,LPCGUID related,ULONG count,
+                                   PEVENT_DATA_DESCRIPTOR data)
+{
+    /* Filtering applies only to enabled consumers. */
+    return EtwEventWriteFull(handle,descriptor,0,activity,related,count,data);
+}
 
 BOOL WINAPI GetProcessAffinityMask(HANDLE process,DWORD_PTR *process_mask,DWORD_PTR *system_mask)
 {

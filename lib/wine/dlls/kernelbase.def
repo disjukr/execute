@@ -858,3 +858,16 @@ lstrcpynW @924
 SetFileCompletionNotificationModes @925
 CharNextA=user32.CharNextA @926
 CharNextExA=user32.CharNextExA @927
+NtLoadDriver=execute_NtLoadDriver @928
+RtlAdjustPrivilege=execute_RtlAdjustPrivilege @929
+RtlImpersonateSelf=execute_RtlImpersonateSelf @930
+NtDeviceIoControlFile=execute_NtDeviceIoControlFile @931
+NtWaitForSingleObject=execute_NtWaitForSingleObject @932
+RtlGetNtProductType=execute_RtlGetNtProductType @933
+NtDelayExecution=execute_NtDelayExecution @934
+AddAccessDeniedAce=execute_AddAccessDeniedAce @935
+EventWriteEx=execute_EventWriteEx @936
+RegDeleteTreeA=execute_RegDeleteTreeA @937
+RegDeleteKeyExA=execute_RegDeleteKeyExA @938
+GetComputerNameExA @939
+TerminateThread @940
