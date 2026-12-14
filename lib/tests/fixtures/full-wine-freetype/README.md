@@ -2,9 +2,8 @@
 
 These three AMD64 PE probes are for Execute's **same-plane pinned Wine GDI32
 and Win32u**, not the compact GDI32 substitute. They neither implement font
-syscalls nor build FreeType. The Execute repository pins Wine and unkernel,
-but has no FreeType engine source pin. Wine's similarly named C files are
-adapters and the existing upstream diagnostic PE build explicitly uses
+syscalls nor build FreeType. The FreeType source pinned for bundled DirectWrite is separate from these
+GDI probes. The upstream diagnostic PE build still uses
 `--without-freetype`. No system package, native host font or vendor download
 is used here.
 

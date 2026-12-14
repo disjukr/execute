@@ -155,3 +155,5 @@ same override; 32-bit guest behavior is unchanged. Omit the prop to keep the
 Wine default. Invalid or unsupported data fails the launch; the namespace
 must be at most 1 MiB. The schema does not provide DLL binaries, which still
 come from the guest file system, or add package activation or WinRT support.
+
+Portions of this software are copyright © 2025 The FreeType Project (https://freetype.org). All rights reserved. See `dist/assets/directwrite/FTL.TXT` for the FreeType license.
