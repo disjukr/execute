@@ -18,6 +18,8 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
 - `0002` holds Execute's browser runtime changes: the shared x86-64 decode
   cache, process-wide block JIT and runtime bridge. C callers define
   `KW_SHARED_X64_DECODE`.
+- `0003` compares consecutive x64 block bytes in words, with byte checks for
+  the tail and no reads beyond the decoded page.
 
 To update, advance the submodule pin and rebase the numbered patches against
 the new emulator sources. Drop hunks already in upstream, then run
