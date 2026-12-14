@@ -495,6 +495,7 @@ done:
 #include "compositor.h"
 #include "composition-capabilities.h"
 #include "ui-context.h"
+#include "ui-content-root.h"
 #include "dataexchange.h"
 #include "application-view.h"
 #include "display-information.h"
@@ -504,6 +505,7 @@ done:
 #include "web-account.h"
 #include "wine-memory-stream.inc"
 #include "input-site.h"
+#include "input-objects.h"
 #include "activation-controller.h"
 static HRESULT load_launch_catalog(void)
 {
@@ -556,10 +558,17 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     if (runtime_name_is(classid,delegation_name)) return controller_query(&delegation_factory,iid,out);
     if (runtime_name_is(classid,delivery_name)) return controller_query(&delivery_factory,iid,out);
     if (runtime_name_is(classid,controller_name)) return controller_query(&controller_factory,iid,out);
+    if (runtime_name_is(classid,content_root_name))
+        return composition_factory_for(content_root_name,&content_root_factory_id,content_root_factory_methods,iid,out);
     /* Once system InputHost owns the window, its controller and its sites
      * must share the same implementation and private interface layout. */
-    if (runtime_name_is(classid,input_site_name) || runtime_name_is(classid,input_config_name)) {
-        if (!GetModuleHandleW(L"InputHost.dll"))
+    if (!GetModuleHandleW(L"InputHost.dll")) {
+        for (UINT i=0;i<ARRAYSIZE(input_types);i++) {
+            const struct site_input_type *type=&input_types[i];
+            if (runtime_name_is(classid,type->name))
+                return composition_factory_for(type->name,&type->statics,site_input_statics_methods,iid,out);
+        }
+        if (runtime_name_is(classid,input_site_name) || runtime_name_is(classid,input_config_name))
             return input_site_query(runtime_name_is(classid,input_site_name) ?
                                     &input_site_factory : &input_config_factory,iid,out);
     }
@@ -664,6 +673,7 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
                (snapshot && runtime_namespace_is(classid,L"Windows.UI.Composition."))) {
         resolved=L"dcomp.dll";
     } else if (snapshot && (runtime_name_is(classid,L"Windows.UI.Core.ComponentDisplayInformation") ||
+                            runtime_name_is(classid,L"Windows.UI.Core.Private.DesktopWindowContentBridge") ||
                             runtime_name_is(classid,L"Windows.UI.Input.PointerPoint") ||
                             runtime_name_is(classid,L"Windows.UI.Core.CoreWindowResizeManager") ||
                             runtime_name_is(classid,L"Windows.UI.Core.CoreCursor") ||

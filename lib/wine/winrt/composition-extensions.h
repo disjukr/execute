@@ -74,9 +74,11 @@ static const void *const partner_methods[]={PART_UNKNOWN,[3 ... 63]=part_unavail
 static const void *const compositor4_methods[]={PART_BASE,compositor_empty_stop,compositor_stop,new_linear,[9 ... 11]=part_unavailable};
 static const void *const compositor7_methods[]={PART_BASE,part_unavailable,part_unavailable,empty_rectangle,
     new_rectangle,rounded_rectangle};
+#include "composition-island.h"
 #undef PART_BASE
 #undef PART_UNKNOWN
 static const struct { IID iid; const void *const *methods; } compositor_parts[]={
+    {{0xd1d6b44a,0x72fa,0x4fa1,{0xba,0x27,0xa5,0xf2,0x07,0xcb,0x37,0xca}},compositor_islands_methods},
     {{0xcfa1658b,0x0123,0x4551,{0x88,0x91,0x89,0xbd,0xcc,0x40,0x32,0x2b}},visual_surface_factory},
     {{0x735081dc,0x5e24,0x45da,{0xa3,0x8f,0xe3,0x2c,0xc3,0x49,0xa9,0xa0}},compositor2_methods},
     {{0xae47e78a,0x7910,0x4425,{0xa4,0x82,0xa0,0x5b,0x75,0x8a,0xdc,0xe9}},compositor4_methods},

@@ -15,6 +15,9 @@ struct guest_input_site {
     HWND hwnd;
     IInspectable config;
     LONG properties[2];
+    struct site_input *objects[9];
+    IInspectable *parent;
+    struct composition_island *island;
 };
 
 static BOOL input_is_factory(IInspectable *self)
@@ -39,6 +42,8 @@ static ULONG WINAPI input_site_release(IInspectable *self)
     struct guest_input_site *site=input_site_owner(self);
     ULONG refs=InterlockedDecrement(&site->refs);
     if (!refs) {
+        if (site->island) site->island->input_site=NULL;
+        if (site->parent) IInspectable_Release(site->parent);
         if (site->sink) IUnknown_Release(site->sink);
         string_free(site);
     }
@@ -120,6 +125,9 @@ static HRESULT input_site_create(HWND hwnd,IUnknown *retained,IInspectable **out
     site->iface.lpVtbl=&input_site_vt;
     site->config.lpVtbl=&input_config_vt.base;
     site->properties[0]=site->properties[1]=0;
+    for (UINT i=0;i<ARRAYSIZE(site->objects);i++) site->objects[i]=NULL;
+    site->parent=NULL;
+    site->island=NULL;
     site->refs=1;
     site->hwnd=hwnd;
     site->sink=retained;
@@ -143,11 +151,81 @@ static HRESULT WINAPI input_site_for_hwnd(IInspectable *self,HWND hwnd,IInspecta
     if (!GuiRequest(hwnd,GUI_IS_WINDOW,0,NULL)) return HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE);
     return input_site_create(hwnd,NULL,out);
 }
+static HRESULT WINAPI input_site_for_island(IInspectable *self,IInspectable *island,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!island) return E_INVALIDARG;
+    composition_member *tree;
+    HRESULT hr=IInspectable_QueryInterface(island,&tree_island_id,(void **)&tree);
+    if (FAILED(hr)) return hr;
+    if (tree->methods!=tree_island_methods) {
+        IInspectable_Release((IInspectable *)tree);
+        return E_NOINTERFACE;
+    }
+    struct composition_island *obj=(void *)tree->owner;
+    if (obj->closed) hr=RO_E_CLOSED;
+    else if ((*out=obj->input_site)) input_site_add(*out);
+    else {
+        value_retain(tree);
+        hr=input_site_create(NULL,(IUnknown *)tree,out);
+        if (SUCCEEDED(hr)) {
+            obj->input_site=*out;
+            input_site_owner(*out)->island=obj;
+        }
+    }
+    value_drop(tree);
+    return hr;
+}
+static HRESULT WINAPI input_site_from_object(IInspectable *self,IInspectable *source,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!source) return E_INVALIDARG;
+    IInspectable_AddRef(source);
+    return input_site_create(NULL,(IUnknown *)source,out);
+}
+static HRESULT WINAPI input_site_process(IInspectable *self,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    return input_site_create(NULL,NULL,out);
+}
+static HRESULT WINAPI input_site_with_config(IInspectable *self,IInspectable *source,UINT config,IInspectable **out)
+{ return input_site_from_object(self,source,out); }
+static HRESULT WINAPI input_site_connect(IInspectable *self,IInspectable *parent,IInspectable *island)
+{
+    if (!parent || !island || parent==island || parent->lpVtbl!=&input_site_vt ||
+        island->lpVtbl!=&input_site_vt) return E_INVALIDARG;
+    struct guest_input_site *child=input_site_owner(island);
+    for (IInspectable *it=parent;it;it=input_site_owner(it)->parent)
+        if (it==island) return E_INVALIDARG;
+    input_site_add(parent);
+    if (child->parent) input_site_release(child->parent);
+    child->parent=parent;
+    return S_OK;
+}
+static HRESULT WINAPI input_site_connect_core(IInspectable *self,IInspectable *window,IInspectable *island)
+{
+    IInspectable *parent;
+    HRESULT hr=input_site_from_object(self,window,&parent);
+    if (FAILED(hr)) return hr;
+    hr=input_site_connect(self,parent,island);
+    input_site_release(parent);
+    return hr;
+}
 static const struct {
     IInspectableVtbl base;
     HRESULT (WINAPI *for_sink)(IInspectable *,IUnknown *,IInspectable **);
     HRESULT (WINAPI *for_hwnd)(IInspectable *,HWND,IInspectable **);
-} input_site_factory_vt={INPUT_SITE_BASE,input_site_for_sink,input_site_for_hwnd};
+    __typeof__(&input_site_from_object) for_core,for_component,for_independent;
+    __typeof__(&input_site_process) for_process;
+    __typeof__(&input_site_with_config) create;
+    __typeof__(&input_site_for_island) for_island;
+    __typeof__(&input_site_connect) connect,connect_core;
+} input_site_factory_vt={INPUT_SITE_BASE,input_site_for_sink,input_site_for_hwnd,
+    input_site_from_object,input_site_from_object,input_site_from_object,input_site_process,
+    input_site_with_config,input_site_for_island,input_site_connect,input_site_connect_core};
 static IInspectable input_site_factory={&input_site_factory_vt.base};
 static const struct {
     IInspectableVtbl base;
