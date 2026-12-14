@@ -34,5 +34,16 @@ void start(void)
     static WCHAR wide[4096];
     for (unsigned i=0;i<3901;i++) wide[i]=0xd55c;
     if (wcsnlen(wide,4096)!=3901 || wcsnlen(wide,256)!=256) ExitProcess(10);
+    /* Reuse one address for several names, including a miss. A cached
+     * export-table hint must never return the previous symbol. */
+    HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
+    char name[]="HeapAlloc";
+    FARPROC alloc=GetProcAddress(kernel,name);
+    if (!alloc || GetProcAddress(kernel,name)!=alloc) ExitProcess(11);
+    name[4]='X';
+    if (GetProcAddress(kernel,name)) ExitProcess(12);
+    memcpy(name,"HeapFree",9);
+    FARPROC dealloc=GetProcAddress(kernel,name);
+    if (!dealloc || dealloc==alloc || dealloc!=GetProcAddress(kernel,"HeapFree")) ExitProcess(13);
     ExitProcess(42);
 }
