@@ -5,6 +5,9 @@
 #include "ddk/wdm.h"
 #include "wine/rbtree.h"
 #include "../../process/memory.h"
+#include "../../process/process-services.h"
+__attribute__((import_module("browser"), import_name("guiRequest")))
+unsigned gui_request(unsigned,unsigned,unsigned,uint64_t);
 #include "wine-virtual.inc"
 
 uint32_t query_virtual_memory_basic(uintptr_t address,uintptr_t output,size_t bytes)
@@ -186,6 +189,14 @@ uint32_t query_guest_system_information_ex(unsigned kind,uintptr_t input,unsigne
 }
 uint32_t query_guest_system_information(unsigned kind, uintptr_t buffer, unsigned size, uintptr_t length)
 {
+    if (kind==SystemProcessInformation || kind==SystemExtendedProcessInformation)
+    {
+        if (length && !guest_can_access(length,sizeof(ULONG),WRITE)) return STATUS_ACCESS_VIOLATION;
+        ULONG needed=gui_request(kind==SystemExtendedProcessInformation,GUI_PROCESS_SNAPSHOT,size,buffer);
+        if (needed>=0x80000000u) return needed;
+        if (length) guest_write(length,&needed,sizeof(needed));
+        return size<needed ? STATUS_INFO_LENGTH_MISMATCH : STATUS_SUCCESS;
+    }
     if (kind==SystemLogicalProcessorInformation) return query_guest_processor_topology(buffer,size,length);
     if (kind==SystemNumaProcessorMap)
     {

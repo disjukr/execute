@@ -198,6 +198,7 @@ static unsigned create_composition_share(struct process *process,unsigned hwnd,u
 }
 #include "gui.c"
 EXPORT("result") unsigned *get_result(void) { return result; }
+#include "process-snapshot.h"
 #include "wait-packet.h"
 #include "warp-resource.h"
 
