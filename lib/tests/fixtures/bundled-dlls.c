@@ -1116,6 +1116,34 @@ static void check_nt_names(void)
 #undef COUNTED
 }
 
+static void check_nt_library(void)
+{
+    HMODULE nt=GetModuleHandleW(L"ntdll.dll");
+    void (WINAPI *sha_start)(void *)=(void *)required(nt,"A_SHAInit");
+    void (WINAPI *sha_update)(void *,const BYTE *,UINT)=(void *)required(nt,"A_SHAUpdate");
+    void (WINAPI *sha_finish)(void *,void *)=(void *)required(nt,"A_SHAFinal");
+    void (WINAPI *md5_start)(void *)=(void *)required(nt,"MD5Init");
+    void (WINAPI *md5_update)(void *,const BYTE *,UINT)=(void *)required(nt,"MD5Update");
+    void (WINAPI *md5_finish)(void *)=(void *)required(nt,"MD5Final");
+    LONGLONG (__cdecl *parse)(LPCSTR)=(void *)required(nt,"_atoi64");
+    char *(__cdecl *format)(ULONGLONG,char *,int)=(void *)required(nt,"_ui64toa");
+    static const BYTE sha[]={0xa9,0x99,0x3e,0x36,0x47,0x06,0x81,0x6a,0xba,0x3e,0x25,0x71,0x78,0x50,0xc2,0x6c,0x9c,0xd0,0xd8,0x9d};
+    static const BYTE md5[]={0x90,0x01,0x50,0x98,0x3c,0xd2,0x4f,0xb0,0xd6,0x96,0x3f,0x7d,0x28,0xe1,0x7f,0x72};
+    DECLSPEC_ALIGN(8) BYTE context[128],digest[20];
+    sha_start(context);
+    sha_update(context,(const BYTE *)"a",1);
+    sha_update(context,(const BYTE *)"bc",2);
+    sha_finish(context,digest);
+    for (unsigned i=0;i<sizeof(sha);i++) if (digest[i]!=sha[i]) ExitProcess(2241);
+    md5_start(context);
+    md5_update(context,(const BYTE *)"abc",3);
+    md5_finish(context);
+    for (unsigned i=0;i<sizeof(md5);i++) if (context[88+i]!=md5[i]) ExitProcess(2242);
+    char text[32];
+    if (format(12345678901234ULL,text,10)!=text || parse(text)!=12345678901234LL ||
+        parse("\t-42x")!=-42) ExitProcess(2243);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -1147,6 +1175,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_nt_library();
     check_nt_names();
     check_nt_metadata();
     check_kernel_ansi(kernel32);
