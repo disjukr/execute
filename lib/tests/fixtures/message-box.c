@@ -16,6 +16,7 @@
 #include "alpc-port-probe.h"
 #include "alpc-transport-probe.h"
 #include "uxtheme-animation-probe.h"
+#include "uxtheme-buffer-probe.h"
 
 static unsigned transitions;
 static HWND event_window;
@@ -456,6 +457,7 @@ void start(void)
         theme_close(NULL)!=E_HANDLE || theme_draw(NULL,NULL,0,0,L"text",4,0,&work,NULL)!=E_HANDLE)
         ExitProcess(102);
     check_classic_theme_animation(theme);
+    check_buffered_paint(theme,owner);
     BOOL (WINAPI *metrics)(UINT,UINT,void *,UINT,UINT)=
         (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),"SystemParametersInfoForDpi");
     static ICONMETRICSW low={.cbSize=sizeof(low)}, high={.cbSize=sizeof(high)};

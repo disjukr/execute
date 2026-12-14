@@ -141,3 +141,40 @@ DWORD WINAPI GetImmersiveColorFromColorSetEx(UINT set,UINT type,BOOL ignore_cont
 {
     return GetColorFromPreference(NULL,type,ignore_contrast,mode);
 }
+
+#define WARN(...) ((void)0)
+#include "wine-uxtheme-buffer.inc"
+
+/* The DIB is local to the buffer, while the optional rectangle is in
+ * target coordinates. A positive-height DIB stores its last row first. */
+static HRESULT change_buffer(HPAINTBUFFER handle,const RECT *rect,BYTE alpha,BOOL clear)
+{
+    struct paintbuffer *buffer=get_buffer_obj(handle);
+    if (!buffer) return E_INVALIDARG;
+    RECT r=buffer->rect;
+    if (rect && !IntersectRect(&r,rect,&buffer->rect)) return S_OK;
+    if (!buffer->bits || buffer->format==BPBF_TOPDOWNMONODIB) {
+        if (!clear) return E_FAIL;
+        return BitBlt(buffer->memorydc,r.left,r.top,r.right-r.left,r.bottom-r.top,
+                      NULL,0,0,BLACKNESS) ? S_OK : E_FAIL;
+    }
+    SIZE_T width=buffer->rect.right-buffer->rect.left;
+    for (int y=r.top;y<r.bottom;y++) {
+        int row=buffer->format==BPBF_DIB ? buffer->rect.bottom-1-y : y-buffer->rect.top;
+        RGBQUAD *pixel=(RGBQUAD *)buffer->bits+row*width+(r.left-buffer->rect.left);
+        for (int x=r.left;x<r.right;x++,pixel++) {
+            if (clear) *pixel=(RGBQUAD){0};
+            else pixel->rgbReserved=alpha;
+        }
+    }
+    return S_OK;
+}
+
+HRESULT WINAPI BufferedPaintSetAlpha(HPAINTBUFFER buffer,const RECT *rect,BYTE alpha)
+{
+    return change_buffer(buffer,rect,alpha,FALSE);
+}
+HRESULT WINAPI BufferedPaintClear(HPAINTBUFFER buffer,const RECT *rect)
+{
+    return change_buffer(buffer,rect,0,TRUE);
+}

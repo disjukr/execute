@@ -20,3 +20,14 @@ ShouldSystemUseDarkMode @138 NONAME
 IsThemeActive
 IsAppThemed
 DrawThemeBackground
+
+BeginBufferedPaint @27
+EndBufferedPaint @28
+BufferedPaintInit @29
+BufferedPaintUnInit @30
+BufferedPaintSetAlpha @31
+BufferedPaintClear @32
+GetBufferedPaintBits @33
+GetBufferedPaintDC @34
+GetBufferedPaintTargetDC @35
+GetBufferedPaintTargetRect @36
