@@ -11,6 +11,7 @@
 #include <propsys.h>
 #include <propkey.h>
 #include "key-store-abi.h"
+#include "numeric.h"
 
 static const IID unknown_id={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 

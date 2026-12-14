@@ -3,4 +3,13 @@ EXPORTS
 PSGetPropertyDescriptionListFromString @1
 PSGetPropertyDescription @2
 PropVariantToStringVectorAlloc @3
+PropVariantToDouble @4
+PropVariantToInt16 @5
+PropVariantToInt32 @6
+PropVariantToInt64 @7
+PropVariantToUInt16 @8
+PropVariantToUInt32 @9
+PropVariantToUInt32WithDefault @10
+PropVariantToUInt64 @11
+PropVariantToBoolean @12
 create_empty_property_key_store @408 NONAME

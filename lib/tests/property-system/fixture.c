@@ -133,8 +133,21 @@ static void check_description(BOOL allocator)
         IUnknown_Release((IUnknown *)out)) ExitProcess(137);
 }
 
+HRESULT WINAPI PropVariantToInt16(const PROPVARIANT *,SHORT *);
+HRESULT WINAPI PropVariantToUInt32(const PROPVARIANT *,ULONG *);
+HRESULT WINAPI PropVariantToBoolean(const PROPVARIANT *,BOOL *);
+
 void start(void)
 {
+    PROPVARIANT number={.vt=VT_UI4,.ulVal=65535};
+    SHORT small;
+    ULONG large_value;
+    BOOL flag;
+    if (PropVariantToUInt32(&number,&large_value)!=S_OK || large_value!=65535 ||
+        PropVariantToInt16(&number,&small)!=HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW)) ExitProcess(92);
+    number.vt=VT_LPWSTR;
+    number.pwszVal=L"TrUe";
+    if (PropVariantToBoolean(&number,&flag)!=S_OK || !flag) ExitProcess(93);
     const WCHAR *cmd=GetCommandLineW(),*end=cmd;
     while (*end) ++end;
     BOOL allocator=end>cmd && end[-1]==L'1';
