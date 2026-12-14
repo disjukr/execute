@@ -6,5 +6,5 @@ export interface RegisteredSource {
   manifestText: string;
   readable: string[];
 }
-export function stageRegisteredClasses(ownerId: string, executablePath: string, sources: RegisteredSource[]):
+export function stageRegisteredClasses(ownerId: string, executablePath: string, sources: RegisteredSource[], probe?: (path: string) => Promise<boolean>):
   Promise<{ readonly bytes: Uint8Array }>;

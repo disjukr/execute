@@ -42,6 +42,7 @@ export {
 
 export type { ExecuteLocale, ExecutePrinter } from "./launch";
 
+export { readRegisteredPackage } from "./registered-package";
 export type { LaunchSpec, ExecuteWindowsPackageData } from "./launch-spec";
 export type {
   ExecuteNetwork,
