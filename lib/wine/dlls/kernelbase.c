@@ -1560,7 +1560,7 @@ static const CPTABLEINFO *get_codepage_table(UINT codepage)
 
 int WINAPI MultiByteToWideChar(UINT cp,DWORD flags,LPCCH src,int len,LPWSTR dst,int capacity)
 {
-    if ((cp!=CP_ACP && cp!=ANSI_CP && cp!=CP_UTF8) || !src || !len || len < -1 || capacity<0 || (capacity && !dst)) {
+    if ((cp!=CP_ACP && cp!=ANSI_CP && cp!=1252 && cp!=CP_UTF8) || !src || !len || len < -1 || capacity<0 || (capacity && !dst)) {
         resource_error(ERROR_INVALID_PARAMETER); return 0;
     }
     if (flags & ~(MB_ERR_INVALID_CHARS | (cp==CP_UTF8 ? 0 : MB_PRECOMPOSED))) {
@@ -1569,7 +1569,7 @@ int WINAPI MultiByteToWideChar(UINT cp,DWORD flags,LPCCH src,int len,LPWSTR dst,
     if (len==-1) { len=1; while (src[len-1]) ++len; }
     if (cp==CP_UTF8) return mbstowcs_utf8(flags,src,len,dst,capacity);
     CPTABLEINFO info;
-    init_codepage_table(ansi_table,&info);
+    init_codepage_table(cp==1252 ? western_table : ansi_table,&info);
     if ((flags&MB_ERR_INVALID_CHARS) && check_invalid_chars(&info,(const BYTE *)src,len)) {
         resource_error(ERROR_NO_UNICODE_TRANSLATION);
         return 0;
@@ -1746,7 +1746,7 @@ void *memcpy(void *dst,const void *src,size_t n)
 int WINAPI WideCharToMultiByte(UINT cp,DWORD flags,LPCWCH src,int len,LPSTR dst,int capacity,
                                LPCCH fallback,LPBOOL used)
 {
-    if ((cp && cp!=ANSI_CP && cp!=CP_UTF8) || !src || !len || len < -1 || capacity<0 ||
+    if ((cp && cp!=ANSI_CP && cp!=1252 && cp!=CP_UTF8) || !src || !len || len < -1 || capacity<0 ||
         (capacity && !dst) || (cp==CP_UTF8 && (fallback || used))) {
         resource_error(ERROR_INVALID_PARAMETER); return 0;
     }
@@ -1756,7 +1756,7 @@ int WINAPI WideCharToMultiByte(UINT cp,DWORD flags,LPCWCH src,int len,LPSTR dst,
     if (len==-1) len=wide_length(src)+1;
     if (cp==CP_UTF8) return wcstombs_utf8(flags,src,len,dst,capacity,NULL,NULL);
     CPTABLEINFO info;
-    init_codepage_table(ansi_table,&info);
+    init_codepage_table(cp==1252 ? western_table : ansi_table,&info);
     return wcstombs_codepage(&info,flags,src,len,dst,capacity,fallback,used);
 }
 

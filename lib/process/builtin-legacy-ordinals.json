@@ -681,7 +681,11 @@
     ["GetThreadErrorMode","kernelbase.GetThreadErrorMode"],
     ["SetThreadErrorMode","kernelbase.SetThreadErrorMode"],
     ["GetCurrentActCtx","kernelbase.GetCurrentActCtx"],
-    ["AddRefActCtx","kernelbase.AddRefActCtx"]
+    ["AddRefActCtx","kernelbase.AddRefActCtx"],
+    ["GetLocaleInfoA","kernelbase.GetLocaleInfoA"],
+    ["VerLanguageNameA","kernelbase.VerLanguageNameA"],
+    ["VerLanguageNameW","kernelbase.VerLanguageNameW"],
+    ["SetWaitableTimerEx","kernelbase.SetWaitableTimerEx"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

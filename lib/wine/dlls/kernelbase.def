@@ -803,3 +803,6 @@ GetThreadErrorMode @869
 SetThreadErrorMode @870
 GetCurrentActCtx @871
 AddRefActCtx @872
+GetLocaleInfoA @873
+VerLanguageNameA @874
+VerLanguageNameW @875

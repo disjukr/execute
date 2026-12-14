@@ -945,6 +945,22 @@ static void check_thread_mode(HMODULE kernel)
     }
 }
 
+static void check_language_names(HMODULE kernel)
+{
+    HMODULE version=LoadLibraryW(L"version.dll");
+    DWORD (WINAPI *wide)(DWORD,WCHAR *,DWORD)=(void *)required(version,"VerLanguageNameW");
+    DWORD (WINAPI *ansi)(DWORD,char *,DWORD)=(void *)required(version,"VerLanguageNameA");
+    INT (WINAPI *info)(LCID,LCTYPE,char *,INT)=(void *)required(kernel,"GetLocaleInfoA");
+    WCHAR lang[64];
+    char name[64];
+    DWORD n=wide(0x409,lang,ARRAYSIZE(lang));
+    if (!n || n>ARRAYSIZE(lang) || lang[0]!=L'E' || lang[n-1] ||
+        n!=GetLocaleInfoW(0x409,LOCALE_SENGLANGUAGE,NULL,0) ||
+        n!=ansi(0x409,name,sizeof(name)) || n!=info(0x409,LOCALE_SENGLANGUAGE,NULL,0) ||
+        ansi(0x409,name,1) || GetLastError()!=ERROR_INSUFFICIENT_BUFFER) ExitProcess(2218);
+    if (!FreeLibrary(version)) ExitProcess(2218);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -970,6 +986,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_language_names(kernel32);
     check_thread_mode(kernel32);
     check_ole_context_exports(kernel32);
     check_session_processes(kernel32);
