@@ -174,6 +174,9 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
     static const IID draw_id={0xe8f7fe7a,0x191c,0x466d,{0xad,0x95,0x97,0x56,0x78,0xbd,0xa9,0x98}};
     typedef HRESULT (WINAPI *gutters_fn)(IUnknown *,const RECT *,REFIID,ID2D1RenderTarget **,POINT *,UINT *);
     typedef HRESULT (WINAPI *finish_fn)(IUnknown *);
+    typedef HRESULT (WINAPI *valid_fn)(IUnknown *,BOOL *);
+    BOOL valid=TRUE;
+    if (FAILED(COMP_METHOD(mask,10,valid_fn)(mask,&valid)) || valid) ExitProcess(192);
     for (UINT pass=0;pass<2;pass++) {
         RECT update={pass*2,pass*3,23,13};
         POINT origin;
@@ -185,6 +188,7 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
         ID2D1RenderTarget_Clear(rt,&paint);
         IUnknown_Release((IUnknown *)rt);
         if (FAILED(COMP_METHOD(mask,4,finish_fn)(mask)) ||
+            FAILED(COMP_METHOD(mask,10,valid_fn)(mask,&valid)) || !valid ||
             COMP_METHOD(mask,4,finish_fn)(mask)!=(HRESULT)0x88980802) ExitProcess(185);
     }
     {

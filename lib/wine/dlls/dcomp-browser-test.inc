@@ -225,9 +225,15 @@ static HRESULT WINAPI begin_with_gutters(browser_raster *s,const RECT *rect,REFI
     *gutters=0;
     return browser_raster_begin(s,rect,iid,out,offset);
 }
+static HRESULT WINAPI has_valid_pixels(browser_raster *s,BOOL *valid)
+{
+    if (!valid) return E_POINTER;
+    *valid=s->snapshot!=0;
+    return S_OK;
+}
 static const void *const browser_raster_vt[]={
     browser_raster_query,browser_raster_retain,browser_raster_release,browser_raster_begin,browser_raster_end,
-    browser_suspend,browser_suspend,browser_scroll,begin_with_gutters
+    browser_suspend,browser_suspend,browser_scroll,begin_with_gutters,browser_suspend,has_valid_pixels
 };
 static HRESULT create_surface_on(device_iface *iface,IDXGIDevice *renderer,UINT width,UINT height,
                                               unsigned format,unsigned alpha,void **out)
