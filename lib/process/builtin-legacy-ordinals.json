@@ -1242,7 +1242,8 @@
     ["NtQueryEaFile","kernelbase.NtQueryEaFile"],
     ["RtlInitializeSidEx","kernelbase.RtlInitializeSidEx"],
     ["RtlGetNtSystemRoot","kernelbase.RtlGetNtSystemRoot"],
-    ["ZwQueryVolumeInformationFile","kernelbase.NtQueryVolumeInformationFile"]
+    ["ZwQueryVolumeInformationFile","kernelbase.NtQueryVolumeInformationFile"],
+    ["RtlIsNameInUnUpcasedExpression","kernelbase.RtlIsNameInUnUpcasedExpression"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

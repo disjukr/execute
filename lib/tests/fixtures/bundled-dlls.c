@@ -1099,6 +1099,23 @@ static void check_nt_metadata(void)
     FreeLibrary(adv);
 }
 
+static void check_nt_names(void)
+{
+    struct counted { WORD len,capacity; const WCHAR *s; };
+    BOOLEAN (WINAPI *match)(const struct counted *,const struct counted *,BOOLEAN,const WCHAR *)=
+        (void *)required(GetModuleHandleW(L"ntdll.dll"),"RtlIsNameInUnUpcasedExpression");
+#define COUNTED(s) (&(struct counted){sizeof(s)-sizeof(WCHAR),sizeof(s),s})
+    if (!match(COUNTED(L"f*.t?t"),COUNTED(L"File.Txt"),TRUE,NULL) ||
+        match(COUNTED(L"f*.t?t"),COUNTED(L"File.Txt"),FALSE,NULL) ||
+        !match(COUNTED(L"<.Txt"),COUNTED(L"one.more.Txt"),FALSE,NULL) ||
+        match(COUNTED(L"one<"),COUNTED(L"one.Txt"),FALSE,NULL) ||
+        !match(COUNTED(L"*.<"),COUNTED(L"one.Txt"),FALSE,NULL) ||
+        !match(COUNTED(L"foo>>\""),COUNTED(L"foo"),FALSE,NULL) ||
+        !match(COUNTED(L"foo>>\"txt"),COUNTED(L"foo.txt"),FALSE,NULL) ||
+        match(COUNTED(L"foo?"),COUNTED(L"foo"),FALSE,NULL)) ExitProcess(2236);
+#undef COUNTED
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -1130,6 +1147,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_nt_names();
     check_nt_metadata();
     check_kernel_ansi(kernel32);
     check_legacy_crt();

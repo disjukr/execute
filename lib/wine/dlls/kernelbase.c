@@ -1598,6 +1598,73 @@ static LPWSTR resource_name(const void *name,BOOL ansi)
     for (int i=0;i<len;++i) buf[i]=casemap(upper,buf[i]);
     return buf;
 }
+static WCHAR expression_char(WCHAR ch,BOOLEAN insensitive,const WCHAR *table)
+{
+    return !insensitive ? ch : table ? table[ch] : casemap(upper,ch);
+}
+
+/* A counted expression and name, with the DOS wildcard rules used by Wine's
+ * match_filename_part. Keep possible end offsets in one row: consecutive
+ * stars must not recursively revisit the same suffixes on the guest stack. */
+BOOLEAN WINAPI execute_RtlIsNameInUnUpcasedExpression(const struct execute_loader_name *expression,
+    const struct execute_loader_name *name,BOOLEAN insensitive,const WCHAR *table)
+{
+    if (!name || !expression || ((name->length|expression->length)&1)) return FALSE;
+    const WCHAR *mask=expression->buffer,*text=name->buffer;
+    unsigned m=expression->length/sizeof(WCHAR),n=name->length/sizeof(WCHAR);
+    if (!m || !n) return m==n;
+    if (!mask || !text) return FALSE;
+    /* Literal names and initial literal segments are common. */
+    while (m && !is_wildcard(*mask)) {
+        if (!n || expression_char(*mask,insensitive,table)!=expression_char(*text,insensitive,table))
+            return FALSE;
+        mask++; text++; m--; n--;
+    }
+    if (!m) return !n;
+    if (m==1 && *mask=='*') return TRUE;
+    BYTE stack[261];
+    BYTE *ends=n<ARRAY_SIZE(stack) ? stack : HeapAlloc(GetProcessHeap(),0,n+1);
+    if (!ends) return FALSE;
+    unsigned dot=n;
+    for (unsigned j=0;j<n;j++) {
+        ends[j+1]=FALSE;
+        if (text[j]=='.') dot=j;
+    }
+    ends[0]=TRUE;
+    for (unsigned i=0;i<m;i++) {
+        WCHAR ch=mask[i];
+        if (ch=='*' || ch=='<') {
+            /* A DOS_STAR starting beyond the final period may still extend
+             * to the end. Don't propagate a newly matched period past it. */
+            BYTE reach=FALSE;
+            for (unsigned j=0;j<n;j++) {
+                reach|=ends[j];
+                BYTE next=ends[j+1];
+                ends[j+1]|=reach;
+                if (ch=='<' && j==dot) {
+                    if (j+1==n) break;
+                    ends[j+1]=next;
+                    reach=FALSE;
+                }
+            }
+            while (i+1<m && mask[i+1]==ch) i++;
+            continue;
+        }
+        WCHAR value=expression_char(ch,insensitive,table);
+        for (unsigned j=n;j;j--) {
+            WCHAR c=text[j-1];
+            BOOL match=ch=='?' || (ch=='>' ? c!='.' : ch=='"' ? c=='.' :
+                                   value==expression_char(c,insensitive,table));
+            BOOL skip=(ch=='>' && (j==n || text[j]=='.')) || (ch=='"' && j==n);
+            ends[j]=(ends[j-1] && match) || (ends[j] && skip);
+        }
+        ends[0]=ends[0] && ((ch=='>' && (!n || *text=='.')) || (ch=='"' && !n));
+    }
+    BOOLEAN matches=ends[n];
+    if (ends!=stack) HeapFree(GetProcessHeap(),0,ends);
+    return matches;
+}
+
 static HRSRC find_resource(HMODULE module,const void *type,const void *name,WORD lang,BOOL ansi)
 {
     WCHAR *t=resource_name(type,ansi),*n=resource_name(name,ansi);

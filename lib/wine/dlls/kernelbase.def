@@ -833,3 +833,4 @@ RtlInitializeSidEx=execute_RtlInitializeSidEx @899
 RtlGetNtSystemRoot=kernelbase_system_root @900
 SetFileSecurityW=execute_SetFileSecurityW @901
 CreateMutexExA @902
+RtlIsNameInUnUpcasedExpression=execute_RtlIsNameInUnUpcasedExpression @903
