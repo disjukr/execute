@@ -551,7 +551,20 @@
     ["lstrlenA","code"],
     ["lstrlenW","code"],
     ["GetShortPathNameW","kernelbase.GetShortPathNameW"],
-    ["QueryUnbiasedInterruptTime","kernelbase.QueryUnbiasedInterruptTime"]
+    ["QueryUnbiasedInterruptTime","kernelbase.QueryUnbiasedInterruptTime"],
+    ["CreatePipe","kernelbase.CreatePipe"],
+    ["SetHandleInformation","kernelbase.SetHandleInformation"],
+    ["GetProcessShutdownParameters","kernelbase.GetProcessShutdownParameters"],
+    ["SetProcessShutdownParameters","kernelbase.SetProcessShutdownParameters"],
+    ["GetVolumeInformationW","kernelbase.GetVolumeInformationW"],
+    ["GetVolumeInformationByHandleW","kernelbase.GetVolumeInformationByHandleW"],
+    ["GetVolumePathNameW","kernelbase.GetVolumePathNameW"],
+    ["SetEnvironmentStringsW","code"],
+    ["GetVersion","kernelbase.GetVersion"],
+    ["FileTimeToLocalFileTime","kernelbase.FileTimeToLocalFileTime"],
+    ["NeedCurrentDirectoryForExePathW","kernelbase.NeedCurrentDirectoryForExePathW"],
+    ["GetThreadGroupAffinity","kernelbase.GetThreadGroupAffinity"],
+    ["GetNumaNodeProcessorMaskEx","kernelbase.GetNumaNodeProcessorMaskEx"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -1037,7 +1050,14 @@
     ["TpReleaseWait","kernelbase.CloseThreadpoolWait"],
     ["TpWaitForWait","kernelbase.WaitForThreadpoolWaitCallbacks"],
     ["TpReleaseTimer","kernelbase.CloseThreadpoolTimer"],
-    ["TpWaitForTimer","kernelbase.WaitForThreadpoolTimerCallbacks"]
+    ["TpWaitForTimer","kernelbase.WaitForThreadpoolTimerCallbacks"],
+    ["NtCreateNamedPipeFile","code"],
+    ["NtQueryVolumeInformationFile","kernelbase.NtQueryVolumeInformationFile"],
+    ["NtFsControlFile","kernelbase.NtFsControlFile"],
+    ["NtCancelSynchronousIoFile","kernelbase.NtCancelSynchronousIoFile"],
+    ["RtlDosPathNameToNtPathName_U","kernelbase.RtlDosPathNameToNtPathName_U"],
+    ["RtlDosPathNameToRelativeNtPathName_U_WithStatus","kernelbase.RtlDosPathNameToRelativeNtPathName_U_WithStatus"],
+    ["RtlReleaseRelativeName","kernelbase.RtlReleaseRelativeName"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

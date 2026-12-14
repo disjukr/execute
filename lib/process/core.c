@@ -410,7 +410,7 @@ EXPORT("guest_console_write") int guest_console_write(uintptr_t va, unsigned len
 
 WINE_IMPORT("start_process") int start_process(uintptr_t image, uintptr_t stack, size_t size,
                                               uintptr_t path, uintptr_t command, uintptr_t cwd, unsigned pid, unsigned tid, unsigned processors,
-                                              uintptr_t api_set_schema);
+                                              uintptr_t api_set_schema,uintptr_t startup);
 WINE_IMPORT("RtlGetCurrentPeb") uintptr_t current_peb(void);
 WINE_IMPORT("RtlSetLastWin32Error") extern void set_last_error(unsigned);
 #include "wine-gdi-memory.h"
@@ -444,7 +444,7 @@ EXPORT("commandBuffer") void *command_buffer(void) {
     }
     return ram+CMD_OFFSET;
 }
-EXPORT("mapApiSetSchema") uintptr_t map_api_set_schema(unsigned bytes) {
+EXPORT("mapStartupBlock") uintptr_t map_startup_block(unsigned bytes) {
     if (bytes < 28 || bytes > 1024 * 1024) return 0;
     size_t size = (bytes + PAGE - 1) & ~(size_t)(PAGE - 1);
     uintptr_t va = reserve_startup(0, size);
@@ -454,14 +454,15 @@ EXPORT("mapApiSetSchema") uintptr_t map_api_set_schema(unsigned bytes) {
     for (size_t offset = 0; offset < size; offset += PAGE) map_page(va+offset, READ);
     return va;
 }
-EXPORT("begin") int begin(unsigned processors, uintptr_t api_set_schema, uint32_t cookie) {
+EXPORT("mapApiSetSchema") uintptr_t map_api_set_schema(unsigned bytes) { return map_startup_block(bytes); }
+EXPORT("begin") int begin(unsigned processors, uintptr_t api_set_schema, uint32_t cookie, uintptr_t startup) {
     process_cookie = cookie;
     guest_counter_start = performance_counter();
     if (!map_shared_user_data(processors)) return 0;
     active->teb = EXECUTE_STARTUP_BASE;
     prepare_wine(EXECUTE_STARTUP_BASE+EXECUTE_WINE_DATA_OFFSET, gates);
     regs.gs_base = guest_teb();
-    return start_process(base,active->stack_top,EXECUTE_GUEST_STACK_SIZE,EXECUTE_STARTUP_BASE+PATH_OFFSET,EXECUTE_STARTUP_BASE+CMD_OFFSET,EXECUTE_STARTUP_BASE+CWD_OFFSET,active->pid,active->tid,processors,api_set_schema);
+    return start_process(base,active->stack_top,EXECUTE_GUEST_STACK_SIZE,EXECUTE_STARTUP_BASE+PATH_OFFSET,EXECUTE_STARTUP_BASE+CMD_OFFSET,EXECUTE_STARTUP_BASE+CWD_OFFSET,active->pid,active->tid,processors,api_set_schema,startup);
 }
 EXPORT("enter") void enter(uint64_t pc, uint64_t instance, unsigned dll) {
     active->seh_root_entry = !dll && active==&main_thread ? pc : 0;
@@ -618,6 +619,30 @@ uint32_t broker_section(unsigned process,unsigned handle,void *frames,unsigned s
     return process_request(process?RPC_SECTION_IMPORT:RPC_SECTION_PUBLISH,handle,process,
                            frames,(const void *)(uintptr_t)size,info);
 }
+#define PIPE_HANDLE(h) (((uint64_t)(h)&~UINT64_C(0x0ffffffc))==0x50000003u)
+__attribute__((import_module("browser"),import_name("namedPipe")))
+int named_pipe(unsigned action,unsigned root,uint64_t name,unsigned chars,unsigned access,
+               unsigned flags,unsigned inbound,unsigned outbound);
+static uint32_t pipe_result(int value,uint64_t output) {
+    if (value>0) {
+        uint64_t handle=(unsigned)value;
+        guest_write(output,&handle,8);
+        return 0;
+    }
+    switch (-value) {
+    case 2: return 0xc0000034;
+    case 3: return 0xc000003a;
+    case 4: return 0xc000011f;
+    case 5: return 0xc0000022;
+    case 6: return 0xc0000008;
+    case 50: return 0xc00000bb;
+    case 123: return 0xc0000033;
+    case 183: return 0xc0000035;
+    case 231: return 0xc00000ae;
+    default: return 0xc000000d;
+    }
+}
+
 static unsigned duplicate_guest_object(uint64_t source_process,uint64_t source,uint64_t target_process,
                                       uintptr_t output,unsigned access,unsigned attributes,unsigned options)
 {
@@ -633,6 +658,11 @@ static unsigned duplicate_guest_object(uint64_t source_process,uint64_t source,u
         uint64_t object=result[0];
         if (!status) guest_write(output,&object,8);
         return status;
+    }
+    if (PIPE_HANDLE(source)) {
+        if ((options&~3u) || (attributes&~2u)) return 0xc00000bb;
+        if (!guest_can_access(output,8,WRITE)) return 0xc0000005;
+        return pipe_result(named_pipe(2,source,0,0,access,options|((attributes&2)<<1),0,0),output);
     }
     if ((options&~2u) || (attributes&~2u)) return 0xc00000bb;
     if ((source&~GUEST_SECTION_MASK)==GUEST_SECTION_TAG) {
@@ -1094,7 +1124,7 @@ static uint32_t set_thread_information(uint64_t handle, unsigned kind, uint64_t 
 
 static uint32_t native_create_file(uint64_t output,unsigned access,uint64_t attributes,uint64_t iosb,
                                   uint64_t allocation,unsigned file_attributes,unsigned share,
-                                  unsigned disposition,unsigned options,uint64_t ea,unsigned ea_size) {
+                                  unsigned disposition,unsigned options,uint64_t ea,unsigned ea_size,unsigned create_pipe) {
     struct { uint32_t length, pad; uint64_t root, object; uint32_t flags, pad2; uint64_t security, quality; } attr;
     struct native_unicode_arg name;
     uint64_t handle=0;
@@ -1105,6 +1135,32 @@ static uint32_t native_create_file(uint64_t output,unsigned access,uint64_t attr
     guest_write(output,&handle,sizeof(handle));
     if (attr.length != sizeof(attr) || share > 7 || disposition > 5) return 0xc000000d;
     if (!read_native_unicode(attr.object,&name)) return 0xc0000005;
+    /* NT named pipes can be opened relative to the NPFS root or
+     * connected through the server handle with an empty object name. */
+    if (create_pipe || PIPE_HANDLE(attr.root) || (!attr.root && name.length>=18)) {
+        uint16_t prefix[18];
+        unsigned units=name.length/2;
+        if (units>18) units=18;
+        if (units) guest_read(prefix,name.address,units*2);
+        for (unsigned i=0;i<units;i++) if (prefix[i]>='A' && prefix[i]<='Z') prefix[i]+=32;
+        if (create_pipe || PIPE_HANDLE(attr.root) ||
+            (units>=15 && !__builtin_memcmp(prefix,u"\\device\\condrv\\",30)) ||
+            (units>=9 && !__builtin_memcmp(prefix,u"\\??\\pipe\\",18)) ||
+            (units>=18 && !__builtin_memcmp(prefix,u"\\device\\namedpipe\\",36))) {
+            if (attr.root>UINT32_MAX || (attr.flags&~0x42u) || attr.security || attr.quality)
+                return 0xc00000bb;
+            if (create_pipe && ((unsigned)stack_argument(64) || (unsigned)stack_argument(72) ||
+                (unsigned)stack_argument(80) || !(unsigned)stack_argument(88))) return 0xc00000bb;
+            if (!create_pipe && disposition!=1) return 0xc000000d;
+            int value=named_pipe(create_pipe,(unsigned)attr.root,name.address,name.length/2,
+                access,(attr.flags>>1)&1,create_pipe ? stack_argument(96) : 0,create_pipe ? stack_argument(104) : 0);
+            uint32_t status=pipe_result(value,output);
+            io.status=status;
+            io.information=status ? 0 : create_pipe ? 2 : 1;
+            guest_write(iosb,&io,sizeof(io));
+            return status;
+        }
+    }
     if (!name.length) return 0xc0000033;
     if (attr.root || attr.security || attr.quality || (attr.flags & ~0x40u) ||
         allocation || ea || ea_size || !disposition || (options & ~0x71u) ||
@@ -1525,9 +1581,15 @@ WINE_IMPORT("LdrResolveDelayLoadedAPI")
 extern uintptr_t resolve_delay(uintptr_t base, uintptr_t desc, uintptr_t dllhook,
                                uintptr_t syshook, uintptr_t addr, unsigned flags);
 WINE_IMPORT("GetEnvironmentVariableW") unsigned get_environment_variable_w(uintptr_t,uintptr_t,unsigned);
+WINE_IMPORT("SetEnvironmentStringsW") int set_environment_strings_w(uintptr_t);
 WINE_IMPORT("SetEnvironmentVariableW") int set_environment_variable_w(uintptr_t,uintptr_t);
 WINE_IMPORT("ExpandEnvironmentStringsW") unsigned expand_environment_strings_w(uintptr_t,uintptr_t,unsigned);
 WINE_IMPORT("GetEnvironmentStringsW") uintptr_t get_environment_strings_w(void);
+EXPORT("setInitialVariable") int set_initial_variable(unsigned offset) {
+    if (!offset || offset>=PAGE/2) return 0;
+    uintptr_t start=EXECUTE_STARTUP_BASE+CWD_OFFSET;
+    return set_environment_variable_w(start,start+offset*2);
+}
 WINE_IMPORT("FreeEnvironmentStringsW") int free_environment_strings_w(uintptr_t);
 WINE_IMPORT("mapped_load_library_a") extern uintptr_t load_library_a(uintptr_t name);
 WINE_IMPORT("mapped_load_library_w") extern uintptr_t load_library_w(uintptr_t name);
@@ -3198,7 +3260,7 @@ static int step(int allow_breakpoint_dispatch) {
     }
     case WRITE_FILE:
     case READ_FILE: {
-        int error = stack_argument(40) || !regs.gpr[9] ? 87 :
+        int error = stack_argument(40) ? 87 :
             ((slot-2)/2==WRITE_FILE ? file_write : file_read)(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
         if (error) set_error(error);
         regs.gpr[0] = !error;
@@ -3318,6 +3380,7 @@ static int step(int allow_breakpoint_dispatch) {
         regs.gpr[0]=expand_environment_strings_w(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
         break;
     case GET_ENVIRONMENT_STRINGS_W: regs.gpr[0]=get_environment_strings_w(); break;
+    case SET_ENVIRONMENT_STRINGS_W: regs.gpr[0]=set_environment_strings_w(regs.gpr[1]); break;
     case FREE_ENVIRONMENT_STRINGS_W: regs.gpr[0]=free_environment_strings_w(regs.gpr[1]); break;
     case CPUTS: regs.gpr[0] = (uint32_t)wine_cputs(str); break;
     case STRCHR: regs.gpr[0] = (uintptr_t)wine_strchr(str, (int)regs.gpr[2]); break;
@@ -3428,12 +3491,16 @@ static int step(int allow_breakpoint_dispatch) {
     case NT_OPEN_FILE:
         /* Wine's NtOpenFile passes FILE_OPEN with no allocation or EA. */
         regs.gpr[0]=native_create_file(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],0,0,
-                                     stack_argument(40),1,stack_argument(48),0,0);
+                                     stack_argument(40),1,stack_argument(48),0,0,0);
+        break;
+    case NT_CREATE_PIPE:
+        regs.gpr[0]=native_create_file(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],0,0,
+                                     stack_argument(40),stack_argument(48),stack_argument(56),0,0,1);
         break;
     case NT_CREATE_FILE:
         regs.gpr[0]=native_create_file(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40),
                                      stack_argument(48),stack_argument(56),stack_argument(64),
-                                     stack_argument(72),stack_argument(80),stack_argument(88));
+                                     stack_argument(72),stack_argument(80),stack_argument(88),0);
         break;
     case NT_QUERY_FILE_INFO:
     case NT_SET_FILE_INFO:

@@ -87,13 +87,26 @@ static int quote_exe(WCHAR *out,size_t capacity,const WCHAR *format,const WCHAR 
 }
 #define swprintf quote_exe
 
+BOOL is_console_handle(HANDLE h)
+{
+    return ((ULONG_PTR)h & ~(ULONG_PTR)0x0ffffffc)==0x40000003;
+}
+
 NTSTATUS WINAPI NtCreateUserProcess(HANDLE *ph,HANDLE *th,ACCESS_MASK pa,ACCESS_MASK ta,
     OBJECT_ATTRIBUTES *po,OBJECT_ATTRIBUTES *to,ULONG flags,ULONG tflags,RTL_USER_PROCESS_PARAMETERS *params,
     PS_CREATE_INFO *info,PS_ATTRIBUTE_LIST *attrs)
 {
     BOOL primary_identity=FALSE;
+    const HANDLE *handles=NULL;
+    SIZE_T count=0;
     for (SIZE_T i=0; offsetof(PS_ATTRIBUTE_LIST,Attributes[i+1]) <= attrs->TotalLength; ++i) {
         const PS_ATTRIBUTE *attr=&attrs->Attributes[i];
+        if (attr->Attribute==PS_ATTRIBUTE_HANDLE_LIST) {
+            if (handles || !attr->ValuePtr || attr->Size%sizeof(HANDLE) || attr->Size>1024*sizeof(HANDLE))
+                return STATUS_INVALID_PARAMETER;
+            handles=attr->ValuePtr;
+            count=attr->Size/sizeof(HANDLE);
+        }
         if (attr->Attribute!=PS_ATTRIBUTE_TOKEN) continue;
         if (attr->Size!=sizeof(HANDLE)) return STATUS_INVALID_PARAMETER;
         NTSTATUS status=validate_guest_process_token(attr->Value);
@@ -101,7 +114,16 @@ NTSTATUS WINAPI NtCreateUserProcess(HANDLE *ph,HANDLE *th,ACCESS_MASK pa,ACCESS_
         primary_identity=TRUE;
     }
     unsigned ids[4];
-    NTSTATUS status = process_call(RPC_PROCESS_CREATE,primary_identity,0,params->ImagePathName.Buffer,params->CommandLine.Buffer,ids);
+    /* Marshal normalized Wine parameters before the caller releases them.
+     * The broker validates the handle list against the parent's namespace. */
+    const ULONG_PTR startup[]={
+        (ULONG_PTR)params->CommandLine.Buffer,(ULONG_PTR)params->CurrentDirectory.DosPath.Buffer,
+        (ULONG_PTR)params->Environment,params->EnvironmentSize,
+        (ULONG_PTR)params->hStdInput,(ULONG_PTR)params->hStdOutput,(ULONG_PTR)params->hStdError,
+        (ULONG_PTR)params->ConsoleHandle,(ULONG_PTR)handles,count,!!(flags & PROCESS_CREATE_FLAGS_INHERIT_HANDLES)
+    };
+    NTSTATUS status = process_call(RPC_PROCESS_CREATE,primary_identity,1,params->ImagePathName.Buffer,
+                                   (const WCHAR *)startup,ids);
     if (status) return status;
     *ph = ULongToHandle(ids[0]);
     *th = ULongToHandle(ids[1]);

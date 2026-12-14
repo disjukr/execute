@@ -3,7 +3,7 @@
  * UTF-8 byte stream as _cputs, with handles owned by the process broker. */
 static BOOL is_console_output(HANDLE handle)
 {
-    return ((ULONG_PTR)handle & ~(ULONG_PTR)0x1ffffffc)==0x40000003;
+    return ((ULONG_PTR)handle & ~(ULONG_PTR)0x0ffffffc)==0x40000003;
 }
 
 UINT WINAPI GetConsoleOutputCP(void) { return CP_UTF8; }

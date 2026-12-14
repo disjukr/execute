@@ -702,6 +702,7 @@ static unsigned guest_sid_field(WCHAR *out,DWORD number)
     return n+1;
 }
 
+static const WCHAR *guest_volume_chr(const WCHAR *,WCHAR);
 #include "wine-kernelbase-apis.inc"
 #undef NtWaitForMultipleObjects
 #undef NtOpenEvent
@@ -785,6 +786,7 @@ BOOL WINAPI CheckTokenMembershipEx(HANDLE token,PSID sid,DWORD flags,BOOL *membe
 }
 #include "kernelbase-search-path.h"
 #include "kernelbase-dos-to-nt-path.h"
+#include "kernelbase-volume.h"
 
 BOOL WINAPI GetProcessAffinityMask(HANDLE process,DWORD_PTR *process_mask,DWORD_PTR *system_mask)
 {

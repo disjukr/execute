@@ -302,15 +302,6 @@ static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODU
                 }
             }
             if (status) return status;
-            /* Desktop Windows splits the shell namespace out of Shell32.
-             * Execute's filesystem shell items live in the guest Shell32. */
-            static const UNICODE_STRING shell_namespace = RTL_CONSTANT_STRING(L"api-ms-win-shell-namespace-l1-1-0.dll");
-            static const UNICODE_STRING storage = RTL_CONSTANT_STRING(L"windows.storage.dll");
-            UNICODE_STRING contract;
-            RtlInitUnicodeString(&contract,normalized);
-            if (RtlEqualUnicodeString(&contract,&shell_namespace,TRUE) &&
-                RtlEqualUnicodeString(&target,&storage,TRUE))
-                RtlInitUnicodeString(&target,L"shell32.dll");
             if (target.Length >= MAX_PATH * sizeof(WCHAR)) return STATUS_DLL_NOT_FOUND;
             n = target.Length / sizeof(WCHAR);
             memcpy( normalized, target.Buffer, target.Length );
@@ -686,7 +677,7 @@ void init_guest_thread(TEB *teb, PEB *peb, void *bottom, void *top, unsigned pid
     teb->ClientId.UniqueThread = ULongToHandle(tid);
 }
 
-BOOL start_process(HMODULE image, void *stack_top, SIZE_T stack_size, WCHAR *path, WCHAR *command, WCHAR *directory, unsigned pid, unsigned tid, unsigned processors, void *api_set_schema)
+BOOL start_process(HMODULE image, void *stack_top, SIZE_T stack_size, WCHAR *path, WCHAR *command, WCHAR *directory, unsigned pid, unsigned tid, unsigned processors, void *api_set_schema, const HANDLE *startup)
 {
     TEB *teb = NtCurrentTeb();
     PEB *peb = (PEB *)(teb + 1);
@@ -720,9 +711,15 @@ BOOL start_process(HMODULE image, void *stack_top, SIZE_T stack_size, WCHAR *pat
     }
     if (cwd.Length >= MAX_PATH * sizeof(WCHAR)) goto fail;
     WCHAR env[] = L"SystemRoot=C:\\windows\0";
-    if (RtlCreateProcessParametersEx(&params, &name, NULL, &cwd, &cmd, env,
+    if (RtlCreateProcessParametersEx(&params, &name, NULL, &cwd, &cmd, startup ? (WCHAR *)(startup+4) : env,
             NULL, NULL, NULL, NULL, PROCESS_PARAMS_FLAG_NORMALIZED)) goto fail;
 
+    if (startup) {
+        params->hStdInput=startup[0];
+        params->hStdOutput=startup[1];
+        params->hStdError=startup[2];
+        params->ConsoleHandle=startup[3];
+    }
     /* Wine's process-parameters constructor stores its seed in the tail
      * of params. Like Wine's normal startup, give the environment its own
      * heap block: later RTL operations can replace/free only that block.

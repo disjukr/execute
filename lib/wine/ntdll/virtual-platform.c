@@ -258,6 +258,18 @@ uint32_t query_guest_thread_information(uint64_t handle, unsigned kind, uintptr_
                                        unsigned pid, unsigned tid)
 {
     if (handle!=UINT64_MAX-1) return STATUS_INVALID_HANDLE;
+    if (kind==ThreadGroupInformation) {
+        const ULONG needed=sizeof(GROUP_AFFINITY);
+        if (returned && !guest_can_access(returned,4,WRITE)) return STATUS_ACCESS_VIOLATION;
+        if (returned) guest_write(returned,&needed,4);
+        if (size!=needed) return STATUS_INFO_LENGTH_MISMATCH;
+        if (!guest_can_access(buffer,needed,WRITE)) return STATUS_ACCESS_VIOLATION;
+        const KUSER_SHARED_DATA *shared=vm_host(EXECUTE_SHARED_USER_DATA);
+        const unsigned cpus=shared->ActiveProcessorCount;
+        GROUP_AFFINITY affinity={.Mask=cpus>=64 ? ~(ULONG_PTR)0 : ((ULONG_PTR)1<<cpus)-1};
+        guest_write(buffer,&affinity,needed);
+        return STATUS_SUCCESS;
+    }
     if (kind!=ThreadBasicInformation) return STATUS_INVALID_INFO_CLASS;
     if (returned && !guest_can_access(returned,4,WRITE)) return STATUS_ACCESS_VIOLATION;
     const ULONG length=min(size,sizeof(THREAD_BASIC_INFORMATION));

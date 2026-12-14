@@ -394,8 +394,56 @@ BOOLEAN WINAPI CreateSymbolicLinkW(LPCWSTR link,LPCWSTR target,DWORD flags)
     return !status;
 }
 
+/* Wine kernelbase/sync.c creates a private pair in NPFS. The process
+ * broker can create the two ends together without publishing a name. */
+static BOOL pipe_operation(unsigned op,DWORD *args)
+{
+    DWORD error=GuiRequest(NULL,GUI_PIPE,op,(unsigned *)args);
+    if (error) SetLastError(error);
+    return !error;
+}
+
+BOOL WINAPI CreatePipe(HANDLE *read_pipe,HANDLE *write_pipe,SECURITY_ATTRIBUTES *sa,DWORD size)
+{
+    if (!read_pipe || !write_pipe) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    *read_pipe=*write_pipe=INVALID_HANDLE_VALUE;
+    if (sa && sa->lpSecurityDescriptor) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    DWORD args[]={size,sa && sa->bInheritHandle};
+    if (!pipe_operation(0,args)) return FALSE;
+    *read_pipe=ULongToHandle(args[0]);
+    *write_pipe=ULongToHandle(args[1]);
+    return TRUE;
+}
+
+static BOOL is_pipe_handle(HANDLE file)
+{
+    return ((ULONG_PTR)file & ~(ULONG_PTR)0x0ffffffc)==0x50000003;
+}
+BOOL WINAPI SetHandleInformation(HANDLE file,DWORD mask,DWORD flags)
+{
+    if (is_pipe_handle(file)) {
+        DWORD args[]={HandleToULong(file),mask,flags};
+        return pipe_operation(1,args);
+    }
+    DWORD current;
+    if (!GetHandleInformation(file,&current)) return FALSE;
+    if ((current&mask)==(flags&mask)) return TRUE;
+    SetLastError(ERROR_NOT_SUPPORTED);
+    return FALSE;
+}
+
 DWORD WINAPI GetFileType(HANDLE file)
 {
+    if (is_pipe_handle(file)) {
+        DWORD flags;
+        return GetHandleInformation(file,&flags) ? FILE_TYPE_PIPE : FILE_TYPE_UNKNOWN;
+    }
     if (is_console_output(file)) {
         DWORD status=GuiRequest(NULL,GUI_CONSOLE_OUTPUT,(ULONG_PTR)file,NULL);
         if (!status || status==ERROR_ACCESS_DENIED) return FILE_TYPE_CHAR;
@@ -1029,6 +1077,13 @@ BOOL WINAPI SetThreadPriority(HANDLE thread, INT priority)
 
 BOOL WINAPI GetHandleInformation(HANDLE handle, DWORD *flags)
 {
+    if (is_pipe_handle(handle)) {
+        if (!flags) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+        DWORD args[]={HandleToULong(handle),0,0};
+        if (!pipe_operation(1,args)) return FALSE;
+        *flags=args[0];
+        return TRUE;
+    }
     return set_ntstatus(thread_handle_request(handle,RPC_GET_HANDLE_FLAGS,0,flags));
 }
 

@@ -1,3 +1,4 @@
+unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 /* Win32 file and pipe queries over the compact guest device namespace.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 static NTSTATUS guest_cancel_file_io(HANDLE file,IO_STATUS_BLOCK *requested,IO_STATUS_BLOCK *result)
@@ -10,10 +11,16 @@ static NTSTATUS guest_cancel_file_io(HANDLE file,IO_STATUS_BLOCK *requested,IO_S
 
 BOOL WINAPI PeekNamedPipe(HANDLE pipe,void *buffer,DWORD size,DWORD *read,DWORD *available,DWORD *message)
 {
-    /* The equivalent Wine FSCTL_PIPE_PEEK validates the typed file object
-       before touching the caller's output packet. The guest has no NPFS
-       handles and ordinary files do not support this control. */
     DWORD type=GetFileType(pipe);
+    if (type==FILE_TYPE_PIPE) {
+        struct { DWORD handle,size; void *data; } args={HandleToULong(pipe),buffer ? size : 0,buffer};
+        DWORD error=GuiRequest(NULL,GUI_PIPE,2,(unsigned *)&args);
+        if (error) { SetLastError(error); return FALSE; }
+        if (read) *read=args.handle;
+        if (available) *available=args.size;
+        if (message) *message=0;
+        return TRUE;
+    }
     SetLastError(type==FILE_TYPE_UNKNOWN ? ERROR_INVALID_HANDLE : ERROR_INVALID_FUNCTION);
     return FALSE;
 }
