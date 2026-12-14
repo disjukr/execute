@@ -15,6 +15,8 @@ if (process.platform !== "win32") throw Error("This test uses the Windows host d
 const spelling = process.argv[2] === "--spelling";
 const calculatorModel = process.argv[2] === "--calculator-model";
 const calculatorUI = process.argv[2] === "--calculator-ui";
+const terminalUI = process.argv[2] === "--terminal-ui";
+if (terminalUI && !process.argv[3]) throw Error("--terminal-ui requires a WindowsTerminal.exe package path");
 const calculatorHandoff = calculatorUI || calculatorModel || process.argv[2] === "--calculator-handoff";
 const nativeRuntime = process.argv[2] === "--native-runtime";
 const probe = nativeRuntime || calculatorHandoff || spelling || process.argv[2] === "--guest-probe";
@@ -24,13 +26,14 @@ if (!Number.isInteger(expectedCode) || expectedCode < 0 || expectedCode > 0xffff
   throw Error("Expected an unsigned guest exit code");
 const packagedNotepad = notepad && isPackagedNotepad(notepad);
 const debugCalculator = calculatorUI && process.env.EXECUTE_TEST_WIN32_DEBUG === "1";
-const startup = process.env.EXECUTE_TEST_STARTUP && (calculatorUI || packagedNotepad)
-  ? startupReport(process.env.EXECUTE_TEST_STARTUP, calculatorUI ? "calculator" : "notepad") : undefined;
-const defaultTimeoutMs = calculatorUI ? 480_000 : calculatorModel || packagedNotepad ? 180_000 : 40_000;
+const graphicsUI = calculatorUI || packagedNotepad || terminalUI;
+const startup = process.env.EXECUTE_TEST_STARTUP && graphicsUI
+  ? startupReport(process.env.EXECUTE_TEST_STARTUP, terminalUI ? "terminal" : calculatorUI ? "calculator" : "notepad") : undefined;
+const defaultTimeoutMs = calculatorUI ? 480_000 : calculatorModel || packagedNotepad || terminalUI ? 180_000 : 40_000;
 const maxGuestTimeoutMs = 600_000;
 const configuredTimeout = process.env.EXECUTE_TEST_GUEST_TIMEOUT_MS;
 const guestTimeoutMs = configuredTimeout === undefined ? defaultTimeoutMs : Number(configuredTimeout);
-if ((probe || notepad) && configuredTimeout !== undefined &&
+if ((probe || notepad || terminalUI) && configuredTimeout !== undefined &&
     (!/^\d+$/.test(configuredTimeout) || guestTimeoutMs < 1 || guestTimeoutMs > maxGuestTimeoutMs))
   throw Error(`EXECUTE_TEST_GUEST_TIMEOUT_MS must be an integer from 1 to ${maxGuestTimeoutMs}`);
 const chromePath = process.env.EXECUTE_TEST_CHROME;
@@ -39,7 +42,7 @@ const zig = process.env.ZIG ?? "zig";
 const scratch = await mkdtemp(join(tmpdir(), "execute-dev-exit-"));
 const fixture = name => join(scratch, name);
 const directCalculator = calculatorUI && process.env.EXECUTE_TEST_CALCULATOR_EXE;
-const target = calculatorHandoff ? directCalculator || join(process.env.windir, "System32", "calc.exe") : nativeRuntime ? fixture("native-runtime.exe") : spelling ? fixture("spelling.exe") : probe ? resolve(process.argv[3]) : notepad;
+const target = terminalUI ? resolve(process.argv[3]) : calculatorHandoff ? directCalculator || join(process.env.windir, "System32", "calc.exe") : nativeRuntime ? fixture("native-runtime.exe") : spelling ? fixture("spelling.exe") : probe ? resolve(process.argv[3]) : notepad;
 const missing = fixture("missing.exe");
 let server, chrome, ws, saveStartup;
 const originalLog = console.log;
@@ -122,6 +125,9 @@ try {
   for (const key of Object.keys(process.env))
     if (key.startsWith("EXECUTE_WINDOWS_")) delete process.env[key];
   process.env.EXECUTE_WINDOWS_EXE = target ?? missing;
+  if (terminalUI) process.env.EXECUTE_WINDOWS_ARGS = JSON.stringify([
+    "-w", "new", "new-tab", join(process.env.windir, "System32", "cmd.exe"), "/d", "/k", "echo 42",
+  ]);
   if (probe && process.env.EXECUTE_TEST_GUEST_ARGS)
     process.env.EXECUTE_WINDOWS_ARGS = process.env.EXECUTE_TEST_GUEST_ARGS;
   process.env.EXECUTE_WINDOWS_WRITE_ROOT = scratch;
@@ -152,13 +158,13 @@ try {
   };
   // Watch the actual asset and host requests, including explicit System32
   // paths. The normal Windows host must never supply the package text engine.
-  const verifyDwrite = calculatorUI || packagedNotepad || process.env.EXECUTE_TEST_D3D11_PREVIEW === "text";
+  const verifyDwrite = graphicsUI || process.env.EXECUTE_TEST_D3D11_PREVIEW === "text";
   let bundledText = false;
   const bundledOnly = new Set(["dwrite.dll"]);
-  if (calculatorUI || packagedNotepad) {
+  if (graphicsUI) {
     bundledOnly.add("uxtheme.dll");
     bundledOnly.add("wintypes.dll");
-    if (process.env.EXECUTE_TEST_WEBGPU) bundledOnly.add("dcomp.dll");
+    if (terminalUI || process.env.EXECUTE_TEST_WEBGPU) bundledOnly.add("dcomp.dll");
   }
   const systemReads = [];
   if (verifyDwrite) {
@@ -200,7 +206,7 @@ try {
     assert.equal(BigInt(volume.total), nativeVolume.blocks * nativeVolume.bsize);
     assert.ok(BigInt(volume.available) <= BigInt(volume.free));
   }
-  if ((calculatorUI || packagedNotepad) && process.env.EXECUTE_TEST_WEBGPU) {
+  if (terminalUI || (graphicsUI && process.env.EXECUTE_TEST_WEBGPU)) {
     const check = new URL(url);
     check.searchParams.set("denyWarp", "1");
     url = check.href;
@@ -218,7 +224,7 @@ try {
   const runtime = await fetch(new URL("/execute-runtime/process.wasm", url));
   assert.equal(runtime.headers.get("content-type"), "application/wasm", "Build the runtime before testing");
   await runtime.body?.cancel();
-  chrome = spawn(chromePath, ["--headless=new", ...(calculatorUI || packagedNotepad ? ["--window-size=1024,880"] : []),
+  chrome = spawn(chromePath, ["--headless=new", ...(terminalUI ? ["--window-size=1280,880"] : calculatorUI || packagedNotepad ? ["--window-size=1024,880"] : []),
     "--disable-extensions", "--disable-sync",
     "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0",
     "--user-data-dir=" + fixture("chrome"), "about:blank"], { windowsHide: true, stdio: "ignore" });
@@ -281,15 +287,15 @@ try {
   await call("Runtime.enable");
   if (startup) {
     const output = process.env.EXECUTE_TEST_STARTUP_OUTPUT ||
-      join(root, "build", calculatorUI ? "calculator-startup.json" : "notepad-startup.json");
+      join(root, "build", terminalUI ? "terminal-startup.json" : calculatorUI ? "calculator-startup.json" : "notepad-startup.json");
     saveStartup = () => startup.save(call, evaluate, output);
     await startup.attach(call, undefined, "page");
   }
   const gpuNotepad = notepad && isPackagedNotepad(notepad) && process.env.EXECUTE_TEST_WEBGPU;
-  if (calculatorHandoff || gpuNotepad) {
-    if (calculatorModel || debugCalculator || calculatorUI && startup?.detailed) await call("Target.setAutoAttach", observeWorkers);
+  if (calculatorHandoff || gpuNotepad || terminalUI) {
+    if (calculatorModel || debugCalculator || (calculatorUI || terminalUI) && startup?.detailed) await call("Target.setAutoAttach", observeWorkers);
     // The D3D11 device can be requested before package activation is observed.
-    if (gpuNotepad || (calculatorUI && process.env.EXECUTE_TEST_WEBGPU)) {
+    if (terminalUI || gpuNotepad || (calculatorUI && process.env.EXECUTE_TEST_WEBGPU)) {
       await call("Page.enable");
       await call("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
         const stats = window.framesGPU = { errors: [], readbacks: 0, uploads: 0, maskBytes: 0, masks: 0 };
@@ -351,7 +357,11 @@ try {
       })()` });
     }
   }
-  if (calculatorHandoff) {
+  if (terminalUI) {
+    const { checkTerminal } = await import("./windows-terminal-ui.mjs");
+    await checkTerminal({ call, evaluate, poll, guestTimeoutMs, url, startup });
+    assert.deepEqual(exceptions, []);
+  } else if (calculatorHandoff) {
     startup?.mark("start");
     await call("Page.navigate", { url });
     const family = await poll("calculator package activation", async () =>
