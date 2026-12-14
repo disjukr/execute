@@ -16,3 +16,5 @@ RpcStringBindingParseW @13
 RpcBindingFromStringBindingW @14
 RpcBindingSetAuthInfoExW @15
 RpcEpResolveBinding @16
+RpcRaiseException @17
+NdrClientCall3 @18

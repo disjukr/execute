@@ -1,3 +1,24 @@
+static void check_ndr_transport_error(HMODULE rpc,RPC_BINDING_HANDLE binding,RPC_CLIENT_INTERFACE *spec)
+{
+    CLIENT_CALL_RETURN (__cdecl *call)(MIDL_STUBLESS_PROXY_INFO *,ULONG,void *,...)=
+        (void *)GetProcAddress(rpc,"NdrClientCall3");
+    const unsigned short offsets[]={0};
+    unsigned char format[]={0x32,0,0,0,8,0,0,0};
+    MIDL_SYNTAX_INFO syntax={.TransferSyntax={{0x8a885d04,0x1ceb,0x11c9,
+        {0x9f,0xe8,0x08,0x00,0x2b,0x10,0x48,0x60}},{2,0}},
+        .ProcString=format,.FmtStringOffset=offsets};
+    MIDL_STUB_DESC stub={.RpcInterfaceInformation=spec,.IMPLICIT_HANDLE_INFO.pPrimitiveHandle=&binding};
+    MIDL_STUBLESS_PROXY_INFO info={.pStubDesc=&stub,.nCount=1,.pSyntaxInfo=&syntax};
+    DWORD caught=0;
+    if (!call) ExitProcess(2239);
+    __try {
+        call(&info,0,NULL);
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        caught=GetExceptionCode();
+    }
+    if (caught!=RPC_S_SERVER_UNAVAILABLE) ExitProcess(2240);
+}
+
 static void check_local_rpc_binding(HMODULE rpc)
 {
     RPC_STATUS (WINAPI *create)(RPC_BINDING_HANDLE_TEMPLATE *,RPC_BINDING_HANDLE_SECURITY *,
@@ -22,6 +43,7 @@ static void check_local_rpc_binding(HMODULE rpc)
     spec.InterfaceId.SyntaxVersion.MajorVersion=1;
     spec.TransferSyntax.SyntaxGUID=(GUID){0x8a885d04,0x1ceb,0x11c9,{0x9f,0xe8,8,0,0x2b,0x10,0x48,0x60}};
     spec.TransferSyntax.SyntaxVersion.MajorVersion=2;
+    check_ndr_transport_error(rpc,first,&spec);
     if (bind(NULL,first,&spec)!=RPC_S_SERVER_UNAVAILABLE ||
         bind(NULL,other,&spec)!=RPC_S_SERVER_UNAVAILABLE ||
         release(&first) || first || release(&other) || other ||
