@@ -658,10 +658,16 @@ compact_file *CDECL _fsopen(const char *filename,const char *mode,int share)
     return _wfsopen(path,wide_mode,share);
 }
 
+/* Wine msvcrt/file.c uses the non-denying sharing mode for _wfopen. */
+compact_file *CDECL _wfopen(const WCHAR *path,const WCHAR *mode)
+{
+    return _wfsopen(path,mode,_SH_DENYNO);
+}
+
 int CDECL _wfopen_s(compact_file **out,const WCHAR *filename,const WCHAR *mode)
 {
     if (!MSVCRT_CHECK_PMT(out && filename && mode)) return EINVAL;
-    *out=_wfsopen(filename,mode,_SH_DENYNO);
+    *out=_wfopen(filename,mode);
     return *out ? 0 : *_errno();
 }
 

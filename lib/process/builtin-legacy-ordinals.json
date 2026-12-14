@@ -120,7 +120,15 @@
     ["_wcslwr_s","ucrtbase._wcslwr_s"],
     ["iswascii","ucrtbase.iswascii"],
     ["iswcntrl","ucrtbase.iswcntrl"],
-    ["iswpunct","ucrtbase.iswpunct"]
+    ["iswpunct","ucrtbase.iswpunct"],
+    ["_wfopen","ucrtbase._wfopen"],
+    ["fclose","ucrtbase.fclose"],
+    ["fread","ucrtbase.fread"],
+    ["fwrite","ucrtbase.fwrite"],
+    ["ferror","ucrtbase.ferror"],
+    ["feof","ucrtbase.feof"],
+    ["fgets","ucrtbase.fgets"],
+    ["__uncaught_exception","ucrtbase.__uncaught_exception"]
   ],
   "kernel32": [
     ["CloseHandle","code"],

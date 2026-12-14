@@ -634,3 +634,4 @@ _o__pclose=_pclose @1547
 _o_feof=feof @1548
 _o_ferror=ferror @1549
 _o_fgets=fgets @1550
+_wfopen @1551
