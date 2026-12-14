@@ -22,7 +22,8 @@ static const IID main_view_iid={0x638bb2db,0x451d,0x4661,{0xb0,0x99,0x41,0x4f,0x
 static const IID main_view2_iid={0x68eb7adf,0x917f,0x48eb,{0x9a,0xeb,0x7d,0xe5,0x3e,0x08,0x6a,0xb1}};
 static const IID main_view3_iid={0x07ebe1b3,0xa4cf,0x4550,{0xab,0x70,0xb0,0x7e,0x85,0x33,0x0b,0xc8}};
 static const IID main_view5_iid={0x2bc095a8,0x8ef0,0x446d,{0x9e,0x60,0x3a,0x3e,0x04,0x28,0xc6,0x71}};
-static IInspectable main_view,main_view2,main_view3,main_view5;
+static const IID internal_view_iid={0x2e5500b6,0x66ad,0x467f,{0xab,0xb5,0x02,0x2a,0x64,0x28,0x3d,0x88}};
+static IInspectable main_view,main_view2,main_view3,main_view5,internal_view;
 static LONG view_refs=1;
 static void release_typed_handlers(struct list *handlers)
 {
@@ -57,10 +58,12 @@ static HRESULT WINAPI view_query(IInspectable *self,REFIID iid,void **out)
     *out=NULL;
     if (!agile_same_guid(iid,&agile_unknown) && !agile_same_guid(iid,&settings_inspectable_iid) &&
         !agile_same_guid(iid,&main_view_iid) && !agile_same_guid(iid,&main_view2_iid) &&
-        !agile_same_guid(iid,&main_view3_iid) && !agile_same_guid(iid,&main_view5_iid)) return E_NOINTERFACE;
+        !agile_same_guid(iid,&main_view3_iid) && !agile_same_guid(iid,&main_view5_iid) &&
+        !agile_same_guid(iid,&internal_view_iid)) return E_NOINTERFACE;
     *out=agile_same_guid(iid,&main_view2_iid) ? &main_view2 :
          agile_same_guid(iid,&main_view3_iid) ? &main_view3 :
-         agile_same_guid(iid,&main_view5_iid) ? &main_view5 : &main_view;
+         agile_same_guid(iid,&main_view5_iid) ? &main_view5 :
+         agile_same_guid(iid,&internal_view_iid) ? &internal_view : &main_view;
     view_add(self);
     return S_OK;
 }
@@ -181,6 +184,22 @@ static const struct {
 };
 static IInspectable main_view5={&view5_methods.base};
 
+/* ICoreApplicationViewInternal owns a store separate from the app's
+ * public properties. The display statics use it for per-view instances. */
+static HRESULT WINAPI view_get_private_properties(IInspectable *self,IInspectable **out)
+{
+    return settings_get_interface(private_view_set,out);
+}
+static const struct {
+    IInspectableVtbl base;
+    HRESULT (WINAPI *properties)(IInspectable *,IInspectable **);
+    HRESULT (WINAPI *other[6])(IInspectable *);
+} internal_view_methods={
+    {view_query,view_add,view_release,view_iids,view_name,settings_trust},view_get_private_properties,
+    {[0 ... 5]=lifetime_reserved}
+};
+static IInspectable internal_view={&internal_view_methods.base};
+
 #include "launch-activation.h"
 
 static HRESULT WINAPI core_run(IInspectable *self,struct framework_source *source)
@@ -215,6 +234,7 @@ static HRESULT WINAPI core_run(IInspectable *self,struct framework_source *sourc
     power_cleanup();
     app_view_cleanup();
 #endif
+    settings_clear(&settings_interfaces[private_view_map]);
     settings_clear(&settings_interfaces[view_property_map]);
     titlebar_cleanup();
     release_typed_handlers(&view_handlers);

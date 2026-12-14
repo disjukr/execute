@@ -55,20 +55,6 @@ static HRESULT WINAPI lifetime_revoke(IInspectable *self,struct lifetime_token t
 {
     return typed_event_handlers_remove(&final_error_handlers,&token);
 }
-static const struct {
-    IInspectableVtbl base;
-    HRESULT (WINAPI *reserved)(IInspectable *);
-    HRESULT (WINAPI *get_collection)(IInspectable *,IInspectable **);
-    HRESULT (WINAPI *other[3])(IInspectable *);
-    HRESULT (WINAPI *register_handler)(IInspectable *,IUnknown *,struct lifetime_token *);
-    HRESULT (WINAPI *revoke_handler)(IInspectable *,struct lifetime_token);
-} lifetime_methods={
-    {lifetime_query,lifetime_add,lifetime_release,lifetime_iids,lifetime_name,settings_trust},
-    lifetime_reserved,lifetime_collection,{lifetime_reserved,lifetime_reserved,lifetime_reserved},
-    lifetime_register,lifetime_revoke
-};
-static IInspectable static_lifetime={&lifetime_methods.base};
-
 static HRESULT WINAPI core_application_id(IInspectable *self,HSTRING *id)
 {
     if (!id) return E_POINTER;
@@ -84,6 +70,60 @@ static HRESULT WINAPI core_application_properties(IInspectable *self,IInspectabl
     return settings_get_interface(core_property_set,out);
 }
 #include "framework-view.h"
+
+static HRESULT WINAPI lifetime_get_window(IInspectable *self,DWORD tid,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!tid || tid!=(DWORD)InterlockedCompareExchange(&view_owner,0,0)) return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    return view_window(&main_view,out);
+}
+static HRESULT WINAPI lifetime_get_view(IInspectable *self,DWORD tid,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!tid || tid!=(DWORD)InterlockedCompareExchange(&view_owner,0,0)) return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    return view_query(&main_view,&internal_view_iid,(void **)out);
+}
+static HRESULT WINAPI lifetime_current_view(IInspectable *self,UINT options,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (GetCurrentThreadId()!=(DWORD)InterlockedCompareExchange(&view_owner,0,0))
+        return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    return view_query(&main_view,&main_view_iid,(void **)out);
+}
+static HRESULT WINAPI lifetime_window_created(IInspectable *self,BOOLEAN *out)
+{
+    if (!out) return E_POINTER;
+    *out=guest_core_window!=NULL;
+    return S_OK;
+}
+
+/* ICoreApplicationPrivate also supplies the in-process C++/WinRT
+ * factory collection and the current view to Windows.Graphics. */
+static const struct {
+    IInspectableVtbl base;
+    HRESULT (WINAPI *context)(IInspectable *,IInspectable **);
+    HRESULT (WINAPI *get_collection)(IInspectable *,IInspectable **);
+    __typeof__(&lifetime_get_window) window;
+    __typeof__(&lifetime_get_view) view;
+    __typeof__(&core_application_id) display_name;
+    __typeof__(&lifetime_register) register_handler;
+    __typeof__(&lifetime_revoke) revoke_handler;
+    HRESULT (WINAPI *dispatcher)(IInspectable *);
+    __typeof__(&lifetime_window_created) window_created;
+    HRESULT (WINAPI *component_site)(IInspectable *);
+    __typeof__(&lifetime_current_view) current_view;
+    HRESULT (WINAPI *view_hwnd)(IInspectable *);
+    HRESULT (WINAPI *site_by_view)(IInspectable *);
+} lifetime_methods={
+    {lifetime_query,lifetime_add,lifetime_release,lifetime_iids,lifetime_name,settings_trust},
+    core_application_properties,lifetime_collection,lifetime_get_window,lifetime_get_view,core_application_id,
+    lifetime_register,lifetime_revoke,lifetime_reserved,lifetime_window_created,lifetime_reserved,
+    lifetime_current_view,lifetime_reserved,lifetime_reserved
+};
+static IInspectable static_lifetime={&lifetime_methods.base};
 #define CORE_EVENT(name) \
 static struct list name##_handlers=LIST_INIT(name##_handlers); \
 static HRESULT WINAPI name##_register(IInspectable *self,IUnknown *handler,struct lifetime_token *token) \
