@@ -414,6 +414,7 @@ WINE_IMPORT("start_process") int start_process(uintptr_t image, uintptr_t stack,
 WINE_IMPORT("RtlGetCurrentPeb") uintptr_t current_peb(void);
 WINE_IMPORT("RtlSetLastWin32Error") extern void set_last_error(unsigned);
 #include "wine-gdi-memory.h"
+#include "font.h"
 #include "wine-gdi-bitblt.h"
 #include "wine-gdi-alpha.h"
 WINE_IMPORT("GetCommandLineW") uintptr_t command_line(void);
@@ -3114,7 +3115,9 @@ static int step(int allow_breakpoint_dispatch) {
     case SURFACE_OPEN32:
     case SURFACE_OPEN: regs.gpr[0]=surface_open(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40), (slot-2)/2 == SURFACE_OPEN32 ? 4 : 8,stack_argument(48),stack_argument(56),stack_argument(64),stack_argument(72),stack_argument(80)); break;
     case GUI_REQUEST:
-        if ((uint32_t)regs.gpr[2]==EXECUTE_BULK_REQUEST)
+        if ((uint32_t)regs.gpr[2]==EXECUTE_FONT_DESIGN)
+            regs.gpr[0]=font_design(regs.gpr[9]);
+        else if ((uint32_t)regs.gpr[2]==EXECUTE_BULK_REQUEST)
             regs.gpr[0]=bulk_memory(regs.gpr[8],regs.gpr[9]);
         else if ((uint32_t)regs.gpr[2]==EXECUTE_RASTER_REQUEST)
             regs.gpr[0]=raster_request(regs.gpr[8],regs.gpr[9]);

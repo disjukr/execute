@@ -2,8 +2,8 @@
 struct dwrite_font_snapshot {
     WCHAR family[128];
     WCHAR style[64];
-    LANGID family_language,style_language;
-    UINT16 glyph_count,weight,stretch;
+    unsigned short family_language,style_language;
+    unsigned short glyph_count,weight,stretch;
     BOOL italic;
 };
 

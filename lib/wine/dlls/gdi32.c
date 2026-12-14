@@ -243,6 +243,7 @@ static HFONT get_system_font(void)
     return handle;
 }
 #include "gdi-sfnt-metrics.h"
+#include "../../process/font.h"
 #include "gdi-sfnt-outline.h"
 __declspec(dllimport) LONG WINAPI RtlCompareUnicodeStrings(LPCWCH,SIZE_T,LPCWCH,SIZE_T,BOOLEAN);
 struct registered_font_resource {
@@ -254,10 +255,23 @@ struct registered_font_resource {
     DWORD byte_size;
     SIZE_T references;
     struct gdi_face_design face;
+    struct dwrite_font_snapshot snapshot;
     BYTE bytes[];
 };
 static struct registered_font_resource *registered_fonts;
 static DWORD next_memory_font;
+
+static BOOL read_font_design(struct registered_font_resource *font,DWORD size)
+{
+    struct font_design_request q={(uintptr_t)font->bytes,(uintptr_t)&font->face,
+                                  (uintptr_t)&font->snapshot,size};
+    unsigned status=GuiRequest(NULL,EXECUTE_FONT_DESIGN,0,(unsigned *)&q);
+    if (status) return status==2;
+    if (!sfnt_read_face((struct sfnt_view){font->bytes,size},&font->face)) return FALSE;
+    font->snapshot=(struct dwrite_font_snapshot){0};
+    sfnt_snapshot(&font->face,&font->snapshot);
+    return TRUE;
+}
 
 HANDLE WINAPI AddFontMemResourceEx(PVOID bytes,DWORD size,PVOID reserved,DWORD *count)
 {
@@ -272,7 +286,7 @@ HANDLE WINAPI AddFontMemResourceEx(PVOID bytes,DWORD size,PVOID reserved,DWORD *
     /* Preserve a real selected face even after the caller reuses its
      * input bytes or unregisters it; only outstanding DCs retain it. */
     region_memcpy(font->bytes,bytes,size);
-    if (!sfnt_read_face((struct sfnt_view){font->bytes,size},&font->face)) {
+    if (!read_font_design(font,size)) {
         free(font);
         return NULL;
     }
@@ -378,7 +392,7 @@ INT WINAPI AddFontResourceExW(const WCHAR *path,DWORD flags,void *reserved)
         size+=read;
     }
     BOOL closed=CloseHandle(file);
-    if (!closed || !eof || !font || !sfnt_read_face((struct sfnt_view){font->bytes,size},&font->face)) {
+    if (!closed || !eof || !font || !read_font_design(font,size)) {
         if (font) free(font);
         return 0;
     }
@@ -426,7 +440,6 @@ static UINT face_name_length(const WCHAR name[LF_FACESIZE])
 }
 
 #include "gdi-font-enum.h"
-#include "dwrite-font-snapshot.h"
 
 static HRESULT snapshot_font_set(void **result,UINT *count,BOOL retain_faces)
 {
@@ -449,14 +462,9 @@ static HRESULT snapshot_font_set(void **result,UINT *count,BOOL retain_faces)
     }
     for (struct registered_font_resource *font=registered_fonts;font;font=font->next) {
         if (!font->path || (font->flags&FR_NOT_ENUM)) continue;
-        const struct gdi_face_design *face=&font->face;
+        if (!font->snapshot.glyph_count) continue;
         struct dwrite_font_snapshot *row=(void *)(rows+*count*stride);
-        if (!sfnt_name_with_language(face->names,1,16,row->family,ARRAYSIZE(row->family),&row->family_language) ||
-            !sfnt_name_with_language(face->names,2,17,row->style,ARRAYSIZE(row->style),&row->style_language)) continue;
-        row->glyph_count=face->glyph_count;
-        row->weight=face->weight;
-        row->stretch=sfnt_u16(face->os2.bytes+6);
-        row->italic=face->italic;
+        *row=font->snapshot;
         if (retain_faces)
         {
             ++font->references;
