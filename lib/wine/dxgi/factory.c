@@ -650,6 +650,35 @@ HRESULT WINAPI ExecuteDxgiComposite(IDXGISurface *iface,struct compositor_render
     return E_NOTIMPL;
 #endif
 }
+/* Keep GDI authoritative. A DC may be read immediately after EndDraw, so
+ * retire each small render target through the normal staging fence. */
+BOOL WINAPI ExecuteDxgiPaintDib(BYTE *pixels,UINT w,UINT h,const void *packet,UINT size)
+{
+    if (!pixels || !packet || !w || !h || w>128 || h>128 || size<=32 || size>65536) return FALSE;
+    wined3d_mutex_lock();
+    UINT status=gfx_call((struct gfx_request){.command=queue_users ? GFX_DEVICE_STATUS : GFX_OPEN});
+    if (!status) ++queue_users;
+    wined3d_mutex_unlock();
+    if (status) return FALSE;
+    UINT target=gfx_call((struct gfx_request){.command=GFX_ALLOCATE_TARGET,.width=w,.height=h});
+    UINT staging=0;
+    BOOL ok=FALSE;
+    if (target && target<=0x7fffffff) {
+        staging=gfx_call((struct gfx_request){.command=GFX_ALLOCATE_READBACK,.width=w,.height=h});
+        if (staging && staging<=0x7fffffff) {
+            ok=!gfx_call((struct gfx_request){GFX_UPLOAD,target,w,h,w*4,w*h*4,(UINT_PTR)pixels}) &&
+               !gfx_call((struct gfx_request){.command=22,.resource=target,.bytes=size,.address=(UINT_PTR)packet}) &&
+               !gfx_call((struct gfx_request){.command=GFX_COPY_RESOURCE,.resource=staging,.width=target}) &&
+               !gfx_call((struct gfx_request){.command=GFX_READBACK,.resource=staging,.bytes=w*h*4,.address=(UINT_PTR)pixels});
+            gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=staging});
+        }
+        gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=target});
+    }
+    wined3d_mutex_lock();
+    if (!--queue_users) gfx_call((struct gfx_request){.command=GFX_CLOSE});
+    wined3d_mutex_unlock();
+    return ok;
+}
 HRESULT WINAPI ExecuteDxgiPaint(IDXGISurface *iface,const void *bytes,UINT size)
 {
     return submit_paint(iface,bytes,size,size==16 ? GFX_CLEAR_TARGET : 22);

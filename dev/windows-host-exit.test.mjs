@@ -239,10 +239,11 @@ try {
       await call("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point });
   }
   await call("Runtime.enable");
-  if (calculatorHandoff) {
+  const gpuNotepad = notepad && isPackagedNotepad(notepad) && process.env.EXECUTE_TEST_WEBGPU;
+  if (calculatorHandoff || gpuNotepad) {
     if (calculatorModel) await call("Target.setAutoAttach", observeWorkers);
     // The D3D11 device can be requested before package activation is observed.
-    if (calculatorUI && process.env.EXECUTE_TEST_WEBGPU) {
+    if (gpuNotepad || (calculatorUI && process.env.EXECUTE_TEST_WEBGPU)) {
       await call("Page.enable");
       await call("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
         const stats = window.framesGPU = { errors: [], readbacks: 0, uploads: 0, maskBytes: 0, masks: 0 };
@@ -295,6 +296,8 @@ try {
         };
       })()` });
     }
+  }
+  if (calculatorHandoff) {
     await call("Page.navigate", { url });
     const family = await poll("calculator package activation", async () =>
       await evaluate("document.querySelector('main')?.dataset.guestPackage") ||
@@ -418,6 +421,12 @@ try {
   } else {
     await call("Target.setAutoAttach", observeWorkers);
     await checkNotepad(notepad, { call, evaluate, url, poll: (label, callback) => poll(label, callback, guestTimeoutMs) });
+    if (gpuNotepad) {
+      const frames = await evaluate("window.framesGPU");
+      console.log("Notepad WebGPU frames", frames);
+      assert.deepEqual(frames.errors, []);
+      assert.ok(frames["Execute glyph mask"] && frames.readbacks, "RichEdit glyphs reached WebGPU and returned to GDI");
+    }
     assert.deepEqual(exceptions, []);
   }
 } finally {

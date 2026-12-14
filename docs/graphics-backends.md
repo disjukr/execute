@@ -12,7 +12,7 @@ Build with `node lib/build.js OUTPUT` and set `LaunchSpec.d3d11Preview` for stan
 
 The Calculator route uses DirectWrite glyph analysis, shared device brushes and CPU-addressable A8 and BGRA atlases. The composition channel resolves those surfaces by handle and snapshots visible tiles for WebGPU. A CPU copy supports Canvas presentation if the GPU is lost. The guest still uses system XAML and DirectComposition. This route does not require the optional DXBC compiler. Other packages outside Calculator and Notepad retain their default DLL selection.
 
-Packaged Notepad uses the same composition path for its XAML controls. The editor binds a Direct2D DC render target to a guest HDC. DirectWrite supplies the glyph coverage. The current implementation blends that coverage on the CPU in a top-down DIB and copies the affected rectangle back to the DC. Enabling WebGPU does not move this part of text rendering to the GPU.
+Packaged Notepad uses the same composition path for its XAML controls. The editor binds a Direct2D DC render target to a guest HDC. DirectWrite supplies the glyph coverage. The WebGPU glyph pass blends that coverage over the destination pixels in tiles of up to 128 × 128 pixels. Each tile returns through a staging texture before GDI copies the clipped result back to the DC. This keeps immediate GDI reads coherent at the cost of a synchronous readback. If the graphics bridge cannot complete a tile, the DC blends it locally.
 
 ## Targets
 

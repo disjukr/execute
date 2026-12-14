@@ -36,7 +36,31 @@ static BYTE dc_byte(float value)
     return !(value>0) ? 0 : value>=1 ? 255 : (BYTE)(value*255+.5f);
 }
 
-static HRESULT dc_paint(struct context *c,const struct packet *p,UINT n,BOOL replace)
+BOOL WINAPI ExecuteDxgiPaintDib(BYTE *,UINT,UINT,const void *,UINT);
+
+/* The graphics bridge accepts packed uploads up to 128x128. Reuse the
+ * original coverage packet and move its origin for each clipped tile. */
+static BOOL dc_glyph_tile(BYTE *bits,LONG stride,LONG w,LONG h,BOOL opaque,
+                          struct packet *p,UINT n,LONG x,LONG y)
+{
+    BYTE *tile=allocate(w*h*4);
+    if (!tile) return FALSE;
+    for (LONG j=0;j<h;j++) {
+        memcpy(tile+j*w*4,bits+j*stride*4,w*4);
+        if (opaque) for (LONG i=0;i<w;i++) tile[(j*w+i)*4+3]=255;
+    }
+    FLOAT px=p->x,py=p->y;
+    p->x=x;
+    p->y=y;
+    BOOL ok=ExecuteDxgiPaintDib(tile,w,h,p,sizeof(*p)+n);
+    p->x=px;
+    p->y=py;
+    if (ok) for (LONG j=0;j<h;j++) memcpy(bits+j*stride*4,tile+j*w*4,w*4);
+    dispose(tile);
+    return ok;
+}
+
+static HRESULT dc_paint(struct context *c,struct packet *p,UINT n,BOOL replace)
 {
     if (!c->dc) return D2DERR_WRONG_STATE;
     if (!(p->x>=-65536 && p->x<=65536 && p->y>=-65536 && p->y<=65536 &&
@@ -60,12 +84,17 @@ static HRESULT dc_paint(struct context *c,const struct packet *p,UINT n,BOOL rep
         BYTE color[]={dc_byte(p->color.b),dc_byte(p->color.g),dc_byte(p->color.r),255};
         UINT alpha=dc_byte(p->color.a);
         if (replace || (!n && alpha==255) || BitBlt(tmp,0,0,w,h,c->dc,dx,dy,SRCCOPY)) {
-            for (LONG j=0;j<h;j++) for (LONG i=0;i<w;i++) {
-                BYTE *dst=bits+4*(j*w+i);
-                UINT a=n ? (alpha*p->mask[(j+top-y)*pitch+i+left-x]+127)/255 : alpha;
-                for (int k=0;k<4;k++)
-                    dst[k]=(color[k]*a+(replace ? 0 : dst[k]*(255-a))+127)/255;
-                if (c->dc_alpha==D2D1_ALPHA_MODE_IGNORE) dst[3]=255;
+            for (LONG ty=0;ty<h;ty+=128) for (LONG tx=0;tx<w;tx+=128) {
+                LONG tw=min(128,w-tx),th=min(128,h-ty);
+                if (n && dc_glyph_tile(bits+4*(ty*w+tx),w,tw,th,c->dc_alpha==D2D1_ALPHA_MODE_IGNORE,
+                                       p,n,x-left-tx,y-top-ty)) continue;
+                for (LONG j=ty;j<ty+th;j++) for (LONG i=tx;i<tx+tw;i++) {
+                    BYTE *dst=bits+4*(j*w+i);
+                    UINT a=n ? (alpha*p->mask[(j+top-y)*pitch+i+left-x]+127)/255 : alpha;
+                    for (int k=0;k<4;k++)
+                        dst[k]=(color[k]*a+(replace ? 0 : dst[k]*(255-a))+127)/255;
+                    if (c->dc_alpha==D2D1_ALPHA_MODE_IGNORE) dst[3]=255;
+                }
             }
             if (BitBlt(c->dc,dx,dy,w,h,tmp,0,0,SRCCOPY)) hr=S_OK;
         }
