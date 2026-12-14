@@ -13,8 +13,12 @@ static BOOL is_compositor_factory(IInspectable *iface)
     return iface==&compositor_factory || iface==&interop_factory;
 }
 typedef struct { FLOAT x,y; } composition_point;
-typedef struct {
+struct compositor_part { const void *const *methods; struct guest_compositor *owner; };
+typedef struct guest_compositor {
     IInspectable main,closable;
+    struct compositor_part parts[9];
+    HSTRING comment;
+    FLOAT rate;
     LONG refs;
     IUnknown *device;
     IUnknown inner;

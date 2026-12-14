@@ -1,0 +1,74 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later
+ * Secondary interfaces of the interop compositor. */
+#include <float.h>
+#include "composition-graphics.h"
+typedef struct compositor_part compositor_part;
+static HRESULT WINAPI part_query(compositor_part *part,REFIID iid,void **out)
+{ return IUnknown_QueryInterface(part->owner->controller,iid,out); }
+static ULONG WINAPI part_add(compositor_part *part)
+{ return IUnknown_AddRef(part->owner->controller); }
+static ULONG WINAPI part_drop(compositor_part *part)
+{ return IUnknown_Release(part->owner->controller); }
+static HRESULT WINAPI part_ids(compositor_part *part,ULONG *count,IID **out)
+{ return compositor_iids(&part->owner->main,count,out); }
+static HRESULT WINAPI part_class(compositor_part *part,HSTRING *out)
+{ return compositor_class(&part->owner->main,out); }
+static HRESULT WINAPI part_trust(compositor_part *part,TrustLevel *out)
+{ return compositor_trust(&part->owner->main,out); }
+static HRESULT WINAPI part_unavailable(compositor_part *part,...)
+{ return compositor_closed(&part->owner->main) ? RO_E_CLOSED : E_NOTIMPL; }
+static HRESULT WINAPI part_comment(compositor_part *part,HSTRING *out)
+{
+    if (!out) return E_POINTER;
+    return WindowsDuplicateString(part->owner->comment,out);
+}
+static HRESULT WINAPI part_set_comment(compositor_part *part,HSTRING value)
+{
+    HSTRING copy;
+    HRESULT hr=WindowsDuplicateString(value,&copy);
+    if (FAILED(hr)) return hr;
+    WindowsDeleteString(part->owner->comment);
+    part->owner->comment=copy;
+    return S_OK;
+}
+static HRESULT WINAPI part_rate(compositor_part *part,FLOAT *out)
+{
+    if (!out) return E_POINTER;
+    *out=part->owner->rate;
+    return S_OK;
+}
+static HRESULT WINAPI part_set_rate(compositor_part *part,FLOAT value)
+{
+    if (!(value>=0 && value<=FLT_MAX)) return E_INVALIDARG;
+    part->owner->rate=value;
+    return S_OK;
+}
+static HRESULT WINAPI part_wallpaper(compositor_part *part,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    /* TryCreate returns null when there is no wallpaper source. */
+    *out=NULL;
+    return compositor_closed(&part->owner->main) ? RO_E_CLOSED : S_OK;
+}
+#define PART_UNKNOWN part_query,part_add,part_drop
+#define PART_BASE PART_UNKNOWN,part_ids,part_class,part_trust
+static const void *const compositor2_methods[]={PART_BASE,[6 ... 18]=part_unavailable};
+static const void *const compositor5_methods[]={PART_BASE,part_comment,part_set_comment,part_rate,part_set_rate,
+                                                [10 ... 25]=part_unavailable};
+static const void *const compositor6_methods[]={PART_BASE,[6 ... 10]=part_unavailable};
+static const void *const compositor_interop_methods[]={PART_UNKNOWN,part_unavailable,part_unavailable,create_graphics_device};
+static const void *const wallpaper_methods[]={PART_BASE,part_wallpaper};
+static const void *const partner_methods[]={PART_UNKNOWN,[3 ... 63]=part_unavailable};
+#undef PART_BASE
+#undef PART_UNKNOWN
+static const struct { IID iid; const void *const *methods; } compositor_parts[]={
+    {{0x735081dc,0x5e24,0x45da,{0xa3,0x8f,0xe3,0x2c,0xc3,0x49,0xa9,0xa0}},compositor2_methods},
+    {{0x48ea31ad,0x7fcd,0x4076,{0xa7,0x9c,0x90,0xcc,0x4b,0x85,0x2c,0x9b}},compositor5_methods},
+    {{0x7a38b2bd,0xcec8,0x4eeb,{0x83,0x0f,0xd8,0xd0,0x7a,0xed,0xeb,0xc3}},compositor6_methods},
+    {{0x25297d5c,0x3ad4,0x4c9c,{0xb5,0xcf,0xe3,0x6a,0x38,0x51,0x23,0x30}},compositor_interop_methods},
+    {{0x0d8fb190,0xf122,0x5b8d,{0x9f,0xdd,0x54,0x3b,0x0d,0x8e,0xb7,0xf3}},wallpaper_methods},
+    {{0x7bd36c9a,0x56ee,0x4fdd,{0xac,0x4e,0x76,0xbb,0xd1,0x6e,0xc8,0xe4}},partner_methods},
+    {{0x9cbd9312,0x070d,0x4588,{0x9b,0xf3,0xbb,0xf5,0x28,0xcf,0x3e,0x84}},partner_methods},
+    {{0x509eab63,0x6a73,0x4493,{0xb7,0xfe,0x80,0x00,0x6d,0xf8,0x79,0xc2}},partner_methods},
+};
+_Static_assert(ARRAYSIZE(compositor_parts)<=ARRAYSIZE(((guest_compositor *)0)->parts),"projection capacity");

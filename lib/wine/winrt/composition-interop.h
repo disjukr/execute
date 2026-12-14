@@ -2,6 +2,7 @@
  * The device owns one private reference to the projection. Every public
  * interface, including IClosable, shares the device's controlling IUnknown.
  * ABI reference https://gist.github.com/ahmed605/df3991e254da4825b4313dc9c8a8d6dd */
+#include "composition-extensions.h"
 static HRESULT WINAPI projection_query(IUnknown *inner,REFIID iid,void **out)
 {
     guest_compositor *obj=CONTAINING_RECORD(inner,guest_compositor,inner);
@@ -11,7 +12,11 @@ static HRESULT WINAPI projection_query(IUnknown *inner,REFIID iid,void **out)
     if (agile_same_guid(iid,&property_inspectable) || agile_same_guid(iid,&agile_marker) ||
         agile_same_guid(iid,&compositor_iid)) *out=&obj->main;
     else if (agile_same_guid(iid,&compositor_close_iid)) *out=&obj->closable;
-    else return E_NOINTERFACE;
+    else {
+        for (UINT i=0;i<ARRAYSIZE(compositor_parts);++i)
+            if (agile_same_guid(iid,&compositor_parts[i].iid)) { *out=&obj->parts[i]; break; }
+        if (!*out) return E_NOINTERFACE;
+    }
     IUnknown_AddRef(obj->controller);
     return S_OK;
 }
@@ -23,7 +28,7 @@ static ULONG WINAPI projection_drop(IUnknown *inner)
 {
     guest_compositor *obj=CONTAINING_RECORD(inner,guest_compositor,inner);
     ULONG refs=InterlockedDecrement(&obj->refs);
-    if (!refs) string_free(obj);
+    if (!refs) { WindowsDeleteString(obj->comment); string_free(obj); }
     return refs;
 }
 static const IUnknownVtbl projection_methods={projection_query,projection_add,projection_drop};
@@ -40,6 +45,10 @@ static HRESULT WINAPI create_interop(IInspectable *factory,IUnknown *renderer,IU
     if (!obj) return E_OUTOFMEMORY;
     obj->main.lpVtbl=&compositor_vtbl.base;
     obj->closable.lpVtbl=&compositor_close_vtbl.base;
+    obj->comment=NULL;
+    obj->rate=1.0f;
+    for (UINT i=0;i<ARRAYSIZE(compositor_parts);++i)
+        obj->parts[i]=(struct compositor_part){compositor_parts[i].methods,obj};
     obj->inner.lpVtbl=&projection_methods;
     obj->controller=NULL;
     obj->device=NULL;
