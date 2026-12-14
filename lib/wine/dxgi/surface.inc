@@ -615,16 +615,17 @@ static struct browser_surface *retain_issued_surface(IDXGIDevice *device,IDXGISu
     wined3d_mutex_unlock();
     return found;
 }
-HRESULT WINAPI ExecuteDxgiCopyCoverage(IDXGIDevice *device,IDXGISurface *iface,BYTE *dst,UINT width,UINT height)
+static HRESULT copy_atlas(IDXGIDevice *device,IDXGISurface *iface,BYTE *dst,UINT width,UINT height,BOOL bgra)
 {
 #if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_COM_FIXTURE)
     struct browser_surface *s=retain_issued_surface(device,iface);
     if (!s) return E_INVALIDARG;
     HRESULT hr=DXGI_ERROR_INVALID_CALL;
-    if (dst && s->atlas && width<=s->desc.Width && height<=s->desc.Height &&
+    if (dst && s->atlas && (!bgra || s->desc.Format==DXGI_FORMAT_B8G8R8A8_UNORM) && width<=s->desc.Width && height<=s->desc.Height &&
         !InterlockedCompareExchange(&s->busy,3,0)) {
         for (UINT y=0;y<height;y++) {
-            if (s->desc.Format==DXGI_FORMAT_A8_UNORM) memcpy(dst+y*width,s->atlas+y*s->desc.Width,width);
+            if (bgra) memcpy(dst+4*y*width,s->atlas+4*y*s->desc.Width,4*width);
+            else if (s->desc.Format==DXGI_FORMAT_A8_UNORM) memcpy(dst+y*width,s->atlas+y*s->desc.Width,width);
             else for (UINT x=0;x<width;x++) dst[y*width+x]=s->atlas[4*(y*s->desc.Width+x)+3];
         }
         InterlockedExchange(&s->busy,0);
@@ -636,6 +637,10 @@ HRESULT WINAPI ExecuteDxgiCopyCoverage(IDXGIDevice *device,IDXGISurface *iface,B
     return E_NOTIMPL;
 #endif
 }
+HRESULT WINAPI ExecuteDxgiCopyCoverage(IDXGIDevice *device,IDXGISurface *iface,BYTE *dst,UINT width,UINT height)
+{ return copy_atlas(device,iface,dst,width,height,FALSE); }
+HRESULT WINAPI ExecuteDxgiCopyBgra(IDXGIDevice *device,IDXGISurface *iface,BYTE *dst,UINT width,UINT height)
+{ return copy_atlas(device,iface,dst,width,height,TRUE); }
 HRESULT WINAPI ExecuteDxgiFreezeSurfaceWithAlpha(IDXGIDevice *device,IDXGISurface *iface,BOOL opaque,UINT *snapshot)
 {
     if (!snapshot) return E_POINTER;
