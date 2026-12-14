@@ -782,6 +782,20 @@ static uint32_t native_release_sync(uint64_t handle, unsigned count, uintptr_t p
     return process_call(request,handle,count,0,0,previous);
 }
 
+static uint64_t enter_guest_callback(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+__attribute__((import_module("browser"),import_name("userApc")))
+unsigned user_apc(unsigned handle,uint64_t routine,uint64_t a,uint64_t b,uint64_t c,uint64_t *out);
+
+static uint32_t dispatch_wait_apcs(uint32_t status)
+{
+    if (status==0xc0) { /* STATUS_USER_APC / WAIT_IO_COMPLETION */
+        uint64_t args[4];
+        while (user_apc(0,0,0,0,0,args))
+            enter_guest_callback(args[0],args[1],args[2],args[3],0);
+    }
+    return status;
+}
+
 static uint32_t native_wait_single(uint64_t handle, uint8_t alertable, uintptr_t timeout)
 {
     if (handle>UINT32_MAX) return 0xc0000008;
@@ -796,7 +810,7 @@ static uint32_t native_wait_single(uint64_t handle, uint8_t alertable, uintptr_t
         if (value>=UINT32_MAX) return 0xc00000bb;
         milliseconds=value;
     }
-    return process_call(alertable ? RPC_OBJECT_WAIT_ALERTABLE : RPC_OBJECT_WAIT,handle,milliseconds,0,0,0);
+    return dispatch_wait_apcs(process_call(alertable ? RPC_OBJECT_WAIT_ALERTABLE : RPC_OBJECT_WAIT,handle,milliseconds,0,0,0));
 }
 
 __attribute__((import_module("browser"),import_name("nativeWaitMultiple")))
@@ -810,7 +824,7 @@ static uint32_t wait_on_native_handles(unsigned count,const uint32_t *objects,un
         if (!guest_can_access(timeout,8,READ)) return 0xc0000005;
         guest_read(&deadline,timeout,8);
     }
-    return native_wait_multiple(count,objects,mode,alertable,deadline);
+    return dispatch_wait_apcs(native_wait_multiple(count,objects,mode,alertable,deadline));
 }
 
 static uint32_t wait_for_native_objects(unsigned count,uintptr_t handles,unsigned type,unsigned alertable,
@@ -1351,7 +1365,7 @@ static uint32_t remove_native_io_completion(uint64_t handle,uintptr_t output,uns
     uint32_t status=native_io_completion(3,handle,0,alertable,0,0,0,deadline,entries,count,&removed);
     if (!status && removed && removed<=count) guest_write(output,entries,removed*sizeof(entries[0]));
     guest_write(written,&removed,4);
-    return status;
+    return dispatch_wait_apcs(status);
 }
 
 static uint32_t associate_native_wait_packet(uint64_t handle,uint64_t port,uint64_t target,
@@ -1805,7 +1819,6 @@ extern int guest_vsnwprintf(uintptr_t, size_t, uintptr_t, uintptr_t);
 uint64_t execute_exchange_guest_software_filter(uint64_t);
 uint32_t execute_guest_software_terminal(uintptr_t,uintptr_t,unsigned);
 int32_t execute_direct_unhandled_filter(uintptr_t);
-static uint64_t enter_guest_callback(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 
 /* The broker owns both window fields. Only a procedure replacement needs
  * executable memory. User data is a pointer-sized value, never a guest PC. */
@@ -3328,7 +3341,14 @@ static int step(int allow_breakpoint_dispatch) {
     case RESUME_THREAD: regs.gpr[0] = resume_thread(regs.gpr[1]); break;
     case SUSPEND_THREAD: regs.gpr[0] = suspend_thread(regs.gpr[1]); break;
     case WAIT_SINGLE: regs.gpr[0] = wait_single(regs.gpr[1],regs.gpr[2]); break;
-    case WAIT_SINGLE_EX: regs.gpr[0] = wait_single_ex(regs.gpr[1],regs.gpr[2],!!regs.gpr[8]); break;
+    case WAIT_SINGLE_EX:
+        regs.gpr[0]=dispatch_wait_apcs(wait_single_ex(regs.gpr[1],regs.gpr[2],!!regs.gpr[8]));
+        break;
+    case NT_QUEUE_USER_APC:
+        if (regs.gpr[1]>UINT32_MAX && regs.gpr[1]!=UINT64_MAX-1) regs.gpr[0]=0xc0000008;
+        else if (!regs.gpr[2]) regs.gpr[0]=0xc000000d;
+        else regs.gpr[0]=user_apc(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40),NULL);
+        break;
     case GET_EXIT_CODE: regs.gpr[0] = get_process_code(regs.gpr[1],regs.gpr[2]); break;
     case OPEN_FILE_A:
     case OPEN_FILE_W: {

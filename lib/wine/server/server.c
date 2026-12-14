@@ -117,11 +117,25 @@ static struct timeout_user *shutdown_timeout;
 #define free_kernel_objects(o) ((void)0)
 #define unlink_named_object(o) ((void)0)
 
-/* Browser endpoints replace Unix descriptors. Console devices, jobs and APCs are outside this profile. */
+/* APC arguments are guest values. Only another thread of the issuing
+ * process can use its callback address. Wine tests user_apc in check_wait. */
+struct guest_apc {
+    struct list entry;
+    uint64_t routine,args[3];
+};
+static struct guest_apc *pop_guest_apc(struct thread *thread)
+{
+    struct list *entry=list_head(&thread->user_apc);
+    if (!entry) return NULL;
+    list_remove(entry);
+    return LIST_ENTRY(entry,struct guest_apc,entry);
+}
 #define cancel_terminating_thread_asyncs(t) ((void)0)
 static void gui_thread_cleanup(struct thread *);
 static void cleanup_guest_thread(struct thread *thread)
 {
+    struct guest_apc *apc;
+    while ((apc=pop_guest_apc(thread))) free(apc);
     cleanup_thread_completion(thread);
     gui_thread_cleanup(thread);
 }
@@ -301,6 +315,44 @@ struct guest_completion_entry { uint64_t key,value; uint32_t status,pad; uint64_
 static struct guest_completion_entry completion_entries[64];
 
 EXPORT("completionEntries") void *get_completion_entries(void) { return completion_entries; }
+
+EXPORT("queueUserApc") unsigned queue_user_apc(unsigned tid,unsigned handle,uint64_t routine,
+                                                uint64_t arg1,uint64_t arg2,uint64_t arg3)
+{
+    current=get_ptid_entry(tid);
+    if (!current) return STATUS_INVALID_CID;
+    clear_error();
+    struct thread *thread=get_thread_from_handle(handle,THREAD_SET_CONTEXT);
+    if (!thread) return get_error();
+    if (thread->process!=current->process) set_error(STATUS_NOT_SUPPORTED);
+    else if (thread->state!=RUNNING) set_error(STATUS_THREAD_IS_TERMINATING);
+    else {
+        struct guest_apc *apc=mem_alloc(sizeof(*apc));
+        if (apc) {
+            apc->routine=routine;
+            apc->args[0]=arg1;
+            apc->args[1]=arg2;
+            apc->args[2]=arg3;
+            list_add_tail(&thread->user_apc,&apc->entry);
+            wake_thread(thread);
+        }
+    }
+    release_object(thread);
+    return get_error();
+}
+
+EXPORT("takeUserApc") const uint64_t *take_user_apc(unsigned tid)
+{
+    static uint64_t reply[4];
+    struct thread *thread=get_ptid_entry(tid);
+    if (!thread || thread->obj.ops!=&thread_ops) return NULL;
+    struct guest_apc *apc=pop_guest_apc(thread);
+    if (!apc) return NULL;
+    reply[0]=apc->routine;
+    memcpy(reply+1,apc->args,sizeof(apc->args));
+    free(apc);
+    return reply;
+}
 
 EXPORT("createIoObject") unsigned create_io_object(unsigned tid,unsigned reserve,unsigned access,
                                                    unsigned attrs,unsigned threads)
@@ -833,7 +885,7 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         clear_error();
         /* The caller may configure a thread it just created before resuming it. */
         req_new_thread(&(struct new_thread_request){.process=~0u,.access=SYNCHRONIZE|THREAD_QUERY|
-            THREAD_SET_INFORMATION|THREAD_SET_LIMITED_INFORMATION|RESUME,
+            THREAD_SET_INFORMATION|THREAD_SET_LIMITED_INFORMATION|THREAD_SET_CONTEXT|RESUME,
             .flags=handle}, &reply);
         result[0]=reply.handle;
         result[1]=reply.tid;

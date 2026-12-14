@@ -767,3 +767,4 @@ InitializeContext @833
 CopyContext @834
 SetXStateFeaturesMask @835
 GetXStateFeaturesMask @836
+QueueUserAPC @837

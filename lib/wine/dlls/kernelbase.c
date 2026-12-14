@@ -697,10 +697,6 @@ DWORD WINAPI SleepEx(DWORD timeout,BOOL alertable)
 {
     DWORD error=GetLastError();
     DWORD result=WaitForSingleObjectEx(GetCurrentThread(),timeout,alertable);
-    /* User APC delivery is unavailable on the current guest broker. Retain
-     * the requested delay when that broker rejects the alertable wait. */
-    if (alertable && result==WAIT_FAILED && GetLastError()==ERROR_NOT_SUPPORTED)
-        result=WaitForSingleObject(GetCurrentThread(),timeout);
     SetLastError(error);
     return result==WAIT_IO_COMPLETION ? WAIT_IO_COMPLETION : 0;
 }

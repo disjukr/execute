@@ -687,6 +687,44 @@ static void check_thread_context(HMODULE kernel)
         ExitProcess(2225);
 }
 
+static volatile ULONG_PTR callback_value;
+static volatile DWORD callback_thread;
+static HANDLE waiting_event;
+static DWORD (WINAPI *alertable_sleep)(DWORD,BOOL);
+
+static void CALLBACK record_callback(ULONG_PTR value)
+{
+    callback_value=callback_value*10+value;
+    callback_thread=GetCurrentThreadId();
+}
+
+static DWORD WINAPI wait_callback(void *param)
+{
+    SetEvent(waiting_event);
+    return alertable_sleep(5000,TRUE);
+}
+
+static void check_guest_apc(HMODULE kernel)
+{
+    DWORD (WINAPI *queue)(PAPCFUNC,HANDLE,ULONG_PTR)=(void *)required(kernel,"QueueUserAPC");
+    HANDLE (WINAPI *create)(LPSECURITY_ATTRIBUTES,SIZE_T,LPTHREAD_START_ROUTINE,LPVOID,DWORD,LPDWORD)=
+        (void *)required(kernel,"CreateThread");
+    alertable_sleep=(void *)required(kernel,"SleepEx");
+    HANDLE self=GetCurrentThread();
+    if (!queue(record_callback,self,4) || !queue(record_callback,self,2) ||
+        alertable_sleep(0,FALSE) || callback_value) ExitProcess(2231);
+    if (alertable_sleep(0,TRUE)!=WAIT_IO_COMPLETION || callback_value!=42 ||
+        callback_thread!=GetCurrentThreadId() || alertable_sleep(0,TRUE)) ExitProcess(2232);
+    DWORD tid,exit_code;
+    waiting_event=CreateEventW(NULL,TRUE,FALSE,NULL);
+    HANDLE thread=create(NULL,0,wait_callback,NULL,0,&tid);
+    if (!thread || WaitForSingleObject(waiting_event,5000)!=0 || !queue(record_callback,thread,7) ||
+        WaitForSingleObject(thread,6000)!=0 || !GetExitCodeThread(thread,&exit_code) ||
+        exit_code!=WAIT_IO_COMPLETION || callback_thread!=tid || callback_value!=427) ExitProcess(2233);
+    CloseHandle(thread);
+    CloseHandle(waiting_event);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -706,6 +744,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_guest_apc(kernel32);
     check_thread_context(kernel32);
     check_profile_file(kernel32);
     check_completion_port(kernel32);

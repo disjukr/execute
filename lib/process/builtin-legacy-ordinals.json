@@ -662,7 +662,8 @@
     ["InitializeContext","kernelbase.InitializeContext"],
     ["CopyContext","kernelbase.CopyContext"],
     ["SetXStateFeaturesMask","kernelbase.SetXStateFeaturesMask"],
-    ["GetXStateFeaturesMask","kernelbase.GetXStateFeaturesMask"]
+    ["GetXStateFeaturesMask","kernelbase.GetXStateFeaturesMask"],
+    ["QueueUserAPC","kernelbase.QueueUserAPC"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -1168,7 +1169,8 @@
     ["NtQuerySystemInformationEx","code"],
     ["NtLockVirtualMemory","code"],
     ["NtUnlockVirtualMemory","code"],
-    ["NtFlushVirtualMemory","code"]
+    ["NtFlushVirtualMemory","code"],
+    ["NtQueueApcThread","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
