@@ -163,7 +163,15 @@ BOOL WINAPI ShellExecuteExW(SHELLEXECUTEINFOW *info)
     PROCESS_INFORMATION child;
     /* Use an explicit image path to prevent argv parsing, PATH or a shell
      * command processor from selecting any other executable. */
-    BOOL created = CreateProcessW(executable,command,NULL,NULL,FALSE,0,NULL,NULL,&startup,&child);
+    /* The shell accepts only the image directory as a working directory.
+     * Pass its canonical path now that CreateProcess inherits the caller's
+     * directory when lpCurrentDirectory is NULL. */
+    WCHAR directory[MAX_PATH];
+    UINT end=shell_path_length(executable);
+    while (end>3 && executable[end-1]!=L'\\') --end;
+    for (UINT i=0;i<end;++i) directory[i]=executable[i];
+    directory[end]=0;
+    BOOL created = CreateProcessW(executable,command,NULL,NULL,FALSE,0,NULL,directory,&startup,&child);
     DWORD error = created ? ERROR_SUCCESS : GetLastError();
     HeapFree(heap,0,command);
     if (!created) return shell_exec_fail(info,error ? error : ERROR_GEN_FAILURE);

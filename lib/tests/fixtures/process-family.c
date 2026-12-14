@@ -172,8 +172,11 @@ static void check_ansi_process_launch(void)
     PROCESS_INFORMATION child;
     DWORD code;
     char command[]="^\"one two\"";
-    if (CreateProcessA("family.exe",command,NULL,NULL,TRUE,0,NULL,NULL,&startup,&child) ||
-        GetLastError()!=ERROR_NOT_SUPPORTED) ExitProcess(561);
+    /* An empty set of inheritable handles is a valid launch. */
+    if (!CreateProcessA("family.exe",command,NULL,NULL,TRUE,0,NULL,NULL,&startup,&child) ||
+        WaitForSingleObject(child.hProcess,5000)!=WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(child.hProcess,&code) || code!=43 ||
+        !CloseHandle(child.hThread) || !CloseHandle(child.hProcess)) ExitProcess(561);
     if (CreateProcessA("family.exe",command,NULL,NULL,FALSE,EXTENDED_STARTUPINFO_PRESENT,
                        NULL,NULL,&startup,&child) || GetLastError()!=ERROR_NOT_SUPPORTED)
         ExitProcess(562);
