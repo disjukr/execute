@@ -1356,6 +1356,27 @@ static void check_local_rpc(HMODULE kernel)
     FreeLibrary(rpc);
 }
 
+static void check_extended_user_name(HMODULE kernel)
+{
+    HMODULE security=LoadLibraryW(L"secur32.dll");
+    BOOLEAN (WINAPI *wide)(DWORD,WCHAR *,ULONG *)=(void *)required(security,"GetUserNameExW");
+    BOOLEAN (WINAPI *ansi)(DWORD,char *,ULONG *)=(void *)required(security,"GetUserNameExA");
+    DWORD n=0,m=0;
+    WCHAR name[280];
+    char bytes[1120],expected[1120];
+    if (wide(2,NULL,&n) || GetLastError()!=ERROR_MORE_DATA || n<4 || n>ARRAYSIZE(name) ||
+        !wide(2,name,&n) || name[n] || ansi(2,NULL,&m) || GetLastError()!=ERROR_MORE_DATA ||
+        m>sizeof(bytes) || !ansi(2,bytes,&m) || bytes[m] ||
+        WideCharToMultiByte(CP_ACP,0,name,-1,expected,sizeof(expected),NULL,NULL)!=m+1) ExitProcess(2286);
+    unsigned separator=0;
+    for (DWORD i=0;i<m;i++) {
+        if (bytes[i]!=expected[i]) ExitProcess(2287);
+        if (bytes[i]=='\\') separator=i;
+    }
+    if (!separator || separator+1>=m || wide(8,name,&n) || GetLastError()!=ERROR_NONE_MAPPED ||
+        !FreeLibrary(security)) ExitProcess(2288);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -1387,6 +1408,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_extended_user_name(kernel32);
     check_local_rpc(kernel32);
     check_native_waits(kernel32);
     check_shell_queries(kernel32);

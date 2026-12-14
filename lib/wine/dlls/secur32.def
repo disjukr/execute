@@ -1,0 +1,4 @@
+LIBRARY secur32.dll
+EXPORTS
+GetUserNameExW
+GetUserNameExA
