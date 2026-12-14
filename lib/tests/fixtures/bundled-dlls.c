@@ -302,6 +302,18 @@ static void check_ui_languages(HMODULE base)
     UINT calls=0;
     ULONG count=0,size=0;
     WCHAR list[512];
+    LANGID (WINAPI *current)(void)=(void *)required(base,"GetThreadUILanguage");
+    LANGID (WINAPI *set)(LANGID)=(void *)required(base,"SetThreadUILanguage");
+    BOOL (WINAPI *prefer)(DWORD,LPCWSTR,ULONG *)=(void *)required(base,"SetThreadPreferredUILanguages");
+    BOOL (WINAPI *get)(DWORD,ULONG *,WCHAR *,ULONG *)=(void *)required(base,"GetThreadPreferredUILanguages");
+    LANGID before=current();
+    if (set(0x0412)!=0x0412 || current()!=0x0412 || set(0)!=0x0412 ||
+        !prefer(MUI_LANGUAGE_NAME,L"ko-KR\0ko-KR\0en-US\0",&count) || count!=2 ||
+        !get(MUI_LANGUAGE_ID|MUI_THREAD_LANGUAGES,&count,NULL,&size) || count!=2 || size!=11 ||
+        !get(MUI_LANGUAGE_ID|MUI_THREAD_LANGUAGES,&count,list,&size) || list[3]!=L'2' ||
+        list[8]!=L'9' || list[9] || list[10] ||
+        !prefer(MUI_LANGUAGE_NAME,NULL,NULL) || current()!=before) ExitProcess(2191);
+    count=size=0;
     if (!enumerate(first_ui_language,MUI_LANGUAGE_NAME,(LONG_PTR)&calls) || calls!=1 ||
         enumerate(NULL,0,0) || GetLastError()!=ERROR_INVALID_PARAMETER ||
         !system(MUI_LANGUAGE_ID,&count,NULL,&size) || !count || size!=count*5+1 || size>512 ||

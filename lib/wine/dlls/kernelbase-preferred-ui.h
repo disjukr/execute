@@ -45,6 +45,59 @@ static void parse_preferred_languages(USHORT *locales,ULONG *count,LPCWSTR list,
     }
 }
 
+/* Wine stores this list on the TEB. Use a guest FLS slot so the
+ * allocation is reclaimed by the same thread teardown as the CRT. */
+struct thread_languages {
+    ULONG count;
+    USHORT locales[MAX_PREFERRED_LANGUAGES];
+};
+static LONG language_slot=-1;
+
+static void CALLBACK free_thread_languages(void *value)
+{
+    if (value) HeapFree(GetProcessHeap(),0,value);
+}
+
+static struct thread_languages *thread_languages(void)
+{
+    LONG slot=InterlockedCompareExchange(&language_slot,-1,-1);
+    void *data=NULL;
+    return slot!=-1 && !RtlFlsGetValue(slot,&data) ? data : NULL;
+}
+
+BOOL WINAPI SetThreadPreferredUILanguages(DWORD flags,LPCWSTR list,ULONG *count)
+{
+    if (!preferred_language_flags(flags,MUI_CONSOLE_FILTER|MUI_COMPLEX_SCRIPT_FILTER|
+            MUI_RESET_FILTERS)) return FALSE;
+    USHORT locales[MAX_PREFERRED_LANGUAGES];
+    ULONG length=0;
+    parse_preferred_languages(locales,&length,list,flags);
+    if (!length && list && *list) {
+        SetLastError(ERROR_GEN_FAILURE);
+        return FALSE;
+    }
+    struct thread_languages *current=thread_languages();
+    if (!current && !length) return TRUE;
+    if (!current) {
+        ULONG slot;
+        RtlAcquireSRWLockExclusive(&preferred_ui_lock);
+        if (language_slot==-1 && !RtlFlsAlloc(free_thread_languages,&slot))
+            InterlockedExchange(&language_slot,slot);
+        slot=language_slot;
+        RtlReleaseSRWLockExclusive(&preferred_ui_lock);
+        if (slot==~0u || !(current=HeapAlloc(GetProcessHeap(),0,sizeof(*current))) ||
+            RtlFlsSetValue(slot,current)) {
+            free_thread_languages(current);
+            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return FALSE;
+        }
+    }
+    locale_copy(current->locales,locales,length*sizeof(*locales));
+    current->count=length;
+    if (length && count) *count=length;
+    return TRUE;
+}
+
 BOOL WINAPI SetProcessPreferredUILanguages(DWORD flags,LPCWSTR list,ULONG *count)
 {
     if (!preferred_language_flags(flags,0)) return FALSE;
@@ -166,9 +219,8 @@ BOOL WINAPI GetUserPreferredUILanguages(DWORD flags,ULONG *count,WCHAR *buffer,U
 
 LANGID WINAPI GetThreadUILanguage(void)
 {
-    /* Wine's MUI_UI_FALLBACK lookup merges preferences starting with the
-     * thread, process, and user. This guest owns process preferences and
-     * the user registry list, with no independent thread preference store. */
+    const struct thread_languages *thread=thread_languages();
+    if (thread && thread->count) return get_locale_data(thread->locales[0])->ilanguage;
     RtlAcquireSRWLockShared(&preferred_ui_lock);
     ULONG length=preferred_ui_count;
     USHORT locale=length ? preferred_ui[0] : 0;
@@ -214,7 +266,9 @@ BOOL WINAPI GetThreadPreferredUILanguages(DWORD flags,ULONG *count,WCHAR *buffer
 
     USHORT merged[MAX_MERGED_UI_LANGUAGES];
     ULONG length=0;
-    /* No independent thread-language store is exposed by this guest. */
+    const struct thread_languages *thread=thread_languages();
+    if (thread) append_thread_ui_languages(merged,&length,thread->locales,thread->count,
+                                          (merge&MUI_MERGE_SYSTEM_FALLBACK)!=0);
     if (merge!=MUI_THREAD_LANGUAGES)
     {
         const BOOL system_fallback=(merge&MUI_MERGE_SYSTEM_FALLBACK)!=0;

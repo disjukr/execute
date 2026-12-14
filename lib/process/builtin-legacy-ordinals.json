@@ -590,7 +590,10 @@
     ["QueryDosDeviceW","kernelbase.QueryDosDeviceW"],
     ["GetOsManufacturingMode","kernelbase.GetOsManufacturingMode"],
     ["ExpandEnvironmentStringsA","kernelbase.ExpandEnvironmentStringsA"],
-    ["EnumSystemLocalesW","kernelbase.EnumSystemLocalesW"]
+    ["EnumSystemLocalesW","kernelbase.EnumSystemLocalesW"],
+    ["IsValidLocale","kernelbase.IsValidLocale"],
+    ["SetThreadUILanguage","kernelbase.SetThreadUILanguage"],
+    ["SetThreadPreferredUILanguages","kernelbase.SetThreadPreferredUILanguages"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

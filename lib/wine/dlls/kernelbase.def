@@ -703,3 +703,6 @@ RtlIsStateSeparationEnabled=ExecuteRtlIsStateSeparationEnabled @769
 RegGetValueA=execute_RegGetValueA @770
 ExpandEnvironmentStringsA @771
 EnumSystemLocalesW @772
+IsValidLocale @773
+SetThreadUILanguage @774
+SetThreadPreferredUILanguages @775

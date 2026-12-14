@@ -153,8 +153,10 @@ static inline BOOLEAN free_sort_buffer(HANDLE heap,ULONG flags,void *buffer)
 BOOL kernelbase_mui_locale_name(LANGID language,WCHAR *name,INT capacity)
 {
     if (PRIMARYLANGID(language)==LANG_NEUTRAL) {
+        const struct thread_languages *thread=thread_languages();
         RtlAcquireSRWLockShared(&preferred_ui_lock);
-        const NLS_LOCALE_DATA *locale=preferred_ui_count ?
+        const NLS_LOCALE_DATA *locale=thread && thread->count ?
+            get_locale_data(thread->locales[0]) : preferred_ui_count ?
             get_locale_data(preferred_ui[0]) : user_ui_locale;
         RtlReleaseSRWLockShared(&preferred_ui_lock);
         const WCHAR *locale_name=locale_strings+locale->sname;
