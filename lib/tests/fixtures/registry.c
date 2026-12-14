@@ -35,6 +35,18 @@ static void check_ansi_registry(HKEY key)
     if (enumerate(key,0,name,&chars,NULL,class_name,&class_chars,&time) ||
         chars!=6 || name[0]!='N' || name[5]!='d' || name[6] ||
         class_chars!=9 || class_name[0]!='T' || class_name[9]) ExitProcess(31);
+    LSTATUS (WINAPI *info)(HKEY,LPSTR,DWORD *,DWORD *,DWORD *,DWORD *,DWORD *,DWORD *,DWORD *,
+        DWORD *,DWORD *,FILETIME *)=(void *)GetProcAddress(advapi,"RegQueryInfoKeyA");
+    LSTATUS (WINAPI *legacy)(HKEY,LPCWSTR,LPWSTR,LONG *)=(void *)GetProcAddress(advapi,"RegQueryValueW");
+    DWORD keys=1,values=0,longest=0;
+    class_chars=sizeof(class_name);
+    class_name[0]=0;
+    if (!info || info(nested,class_name,&class_chars,NULL,&keys,NULL,NULL,&values,&longest,NULL,NULL,&time) ||
+        class_chars!=9 || class_name[0]!='T' || class_name[9] || keys || values!=1 || longest!=7 ||
+        time.dwLowDateTime!=0x6789abcd) ExitProcess(38);
+    WCHAR empty=L'x';
+    LONG length=sizeof(empty);
+    if (!legacy || legacy(key,L"Nested",&empty,&length) || empty || length!=sizeof(empty)) ExitProcess(39);
     DWORD type=0,size=0;
     WCHAR text[]={0x3042,0};
     CHAR expected[8]={0},data[8]={0};

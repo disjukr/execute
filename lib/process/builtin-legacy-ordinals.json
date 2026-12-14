@@ -1268,6 +1268,8 @@
     ["GetSidIdentifierAuthority","kernelbase.GetSidIdentifierAuthority"],
     ["AddAccessAllowedAceEx","kernelbase.AddAccessAllowedAceEx"],
     ["GetAce","kernelbase.GetAce"],
-    ["GetSecurityDescriptorDacl","kernelbase.GetSecurityDescriptorDacl"]
+    ["GetSecurityDescriptorDacl","kernelbase.GetSecurityDescriptorDacl"],
+    ["RegQueryInfoKeyA","kernelbase.RegQueryInfoKeyA"],
+    ["RegQueryValueW","kernelbase.RegQueryValueW"]
   ]
 }

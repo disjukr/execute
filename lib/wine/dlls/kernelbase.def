@@ -784,3 +784,5 @@ GetSidIdentifierAuthority=execute_GetSidIdentifierAuthority @850
 AddAccessAllowedAceEx=execute_AddAccessAllowedAceEx @851
 GetAce=execute_GetAce @852
 GetSecurityDescriptorDacl=execute_GetSecurityDescriptorDacl @853
+RegQueryInfoKeyA=execute_RegQueryInfoKeyA @854
+RegQueryValueW=execute_RegQueryValueW @855
