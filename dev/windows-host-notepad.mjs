@@ -9,7 +9,7 @@ export function isPackagedNotepad(path) {
 
 // Observe the browser's ordinary process messages. A packaged launcher can
 // return zero after its editor child has already failed.
-export async function checkNotepad(path, { call, evaluate, url, poll }) {
+export async function checkNotepad(path, { call, evaluate, url, poll, startup }) {
   await call("Page.enable");
   await call("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
     window.notepadExits = [];
@@ -24,6 +24,7 @@ export async function checkNotepad(path, { call, evaluate, url, poll }) {
       }
     };
   })()` });
+  startup?.mark("start");
   await call("Page.navigate", { url });
   const reportExit = async () => {
     const { done, exits, error } = await evaluate(`({
@@ -37,7 +38,7 @@ export async function checkNotepad(path, { call, evaluate, url, poll }) {
     }
   };
   if (isPackagedNotepad(path)) {
-    await checkPackagedEditor(path, { call, evaluate, poll, reportExit });
+    await checkPackagedEditor(path, { call, evaluate, poll, reportExit, startup });
     return;
   }
   const point = await poll("visible Notepad editor", async () => {
@@ -155,7 +156,7 @@ export function hasPackagedContent(pixels, width) {
   return false;
 }
 
-async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
+async function checkPackagedEditor(path, {call, evaluate, poll, reportExit, startup}) {
   const artifacts = process.env.EXECUTE_TEST_NOTEPAD_SCREENSHOTS;
   if (artifacts) await mkdir(artifacts, {recursive: true});
   const save = async (name, frame) => {
@@ -181,6 +182,7 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
     if (artifacts) await save("desktop", await call("Page.captureScreenshot", {format: "png"}));
     throw error;
   });
+  startup?.mark("client");
   const point = {x: rect.x + 52, y: rect.y + 185};
 
   // Capture the compositor output, including the XAML island and translucent
@@ -281,6 +283,7 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
           button.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
       });
   })()`), "WinUI caption controls must share the tab row and be clickable");
+  startup?.mark("display");
   await checkChrome();
   assert.ok(await evaluate(`window.notepadEditor.parentElement.contains(
     document.elementFromPoint(${point.x}, ${point.y}))`), "Packaged editor client is occluded");
@@ -322,6 +325,7 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
     return r.height>0 && r.top>=c.top+73 && r.bottom<c.bottom-32 ? r.left-c.left : null;
   })()`);
   const initialCaret = await poll("visible RichEdit insertion point", caretX);
+  startup?.mark("keys");
   const gpuBefore = await gpuCounts();
   const chromeChanges = async () => ({
     tab:difference(initialTab,await snapshot(false,tab)).count,
@@ -346,6 +350,7 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
   } finally {
     if (afterFrame) await save("typed", afterFrame);
   }
+  startup?.mark("typed");
   await poll("RichEdit caret advances past typed glyphs", async () => (await caretX())>initialCaret+35);
   if (gpuBefore) {
     const gpuAfter = await gpuCounts();
@@ -356,6 +361,7 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
     const delta = await chromeChanges();
     return delta.tab>=50 && delta.footer>=25 && delta;
   });
+  if (startup) return startup.mark("updated");
   if (artifacts) await save("editor", await call("Page.captureScreenshot", {format:"png"}));
   for (let i=0; i<text.length; ++i) await press("Backspace", "Backspace", 8);
   let restoredFrame;

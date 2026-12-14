@@ -4,7 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 // The packaged standard view starts at 320 x 500 logical pixels. Read the
 // result line independently of the expression shown above it.
-export async function checkCalculator({ call, evaluate, poll, guestTimeoutMs }) {
+export async function checkCalculator({ call, evaluate, poll, guestTimeoutMs, startup }) {
   const start = performance.now();
   const frame = () => evaluate(`(() => {
     const canvas = [...document.querySelectorAll("canvas")].find(c =>
@@ -37,6 +37,7 @@ export async function checkCalculator({ call, evaluate, poll, guestTimeoutMs }) 
     const f = await frame();
     return f?.ready && f.ink && f;
   }, guestTimeoutMs);
+  startup?.mark("display");
   const click = async (x, y) => {
     for (const type of ["mouseMoved", "mousePressed", "mouseReleased"])
       await call("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1,
@@ -96,11 +97,13 @@ export async function checkCalculator({ call, evaluate, poll, guestTimeoutMs }) 
     return { bars, selected: marker[2]-marker[0] > 100, covered, settings, acrylic };
   })()`);
   await poll("three menu bars", async () => (await navigation())?.bars === 3, 15000);
+  startup?.mark("click");
   await click(24, 56);
   await poll("Calculator navigation pane", async () => {
     const state = await navigation();
     return state?.selected && state.covered && state.settings && state.acrylic;
   }, 20000).finally(capture);
+  if (startup) return startup.mark("menu");
   if (path) {
     const screenshot = await call("Page.captureScreenshot", { format: "png" });
     await writeFile(path + ".menu.png", Buffer.from(screenshot.data, "base64"));

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createServer } from "vite";
+import { instrumentWorkers, startupReport } from "./windows-startup-profile.mjs";
 import hostConfig from "./vite.config.ts";
 import { checkNotepad, isPackagedNotepad } from "./windows-host-notepad.mjs";
 
@@ -22,6 +23,8 @@ const expectedCode = probe && !nativeRuntime ? Number(process.argv[4] ?? 42) : 0
 if (!Number.isInteger(expectedCode) || expectedCode < 0 || expectedCode > 0xffffffff)
   throw Error("Expected an unsigned guest exit code");
 const packagedNotepad = notepad && isPackagedNotepad(notepad);
+const startup = process.env.EXECUTE_TEST_STARTUP && (calculatorUI || packagedNotepad)
+  ? startupReport(process.env.EXECUTE_TEST_STARTUP, calculatorUI ? "calculator" : "notepad") : undefined;
 const defaultTimeoutMs = calculatorUI ? 480_000 : calculatorModel || packagedNotepad ? 180_000 : 40_000;
 const maxGuestTimeoutMs = 600_000;
 const configuredTimeout = process.env.EXECUTE_TEST_GUEST_TIMEOUT_MS;
@@ -36,7 +39,7 @@ const scratch = await mkdtemp(join(tmpdir(), "execute-dev-exit-"));
 const fixture = name => join(scratch, name);
 const target = calculatorHandoff ? join(process.env.windir, "System32", "calc.exe") : nativeRuntime ? fixture("native-runtime.exe") : spelling ? fixture("spelling.exe") : probe ? resolve(process.argv[3]) : notepad;
 const missing = fixture("missing.exe");
-let server, chrome, ws;
+let server, chrome, ws, saveStartup;
 const originalLog = console.log;
 try {
   if (calculatorModel) {
@@ -118,11 +121,16 @@ try {
     if (key.startsWith("EXECUTE_WINDOWS_")) delete process.env[key];
   process.env.EXECUTE_WINDOWS_EXE = target ?? missing;
   process.env.EXECUTE_WINDOWS_WRITE_ROOT = scratch;
+  let publicDir = process.env.EXECUTE_TEST_PUBLIC_DIR && resolve(process.env.EXECUTE_TEST_PUBLIC_DIR);
+  if (startup?.detailed) {
+    await instrumentWorkers(publicDir ?? resolve(root, hostConfig.publicDir ?? "public"), fixture("profile"));
+    publicDir = fixture("profile");
+  }
   server = await createServer({
     root,
     ...hostConfig,
     configFile: false,
-    ...(process.env.EXECUTE_TEST_PUBLIC_DIR ? {publicDir: resolve(process.env.EXECUTE_TEST_PUBLIC_DIR)} : {}),
+    ...(publicDir ? { publicDir } : {}),
     mode: "windows-host",
     cacheDir: join(root, "build", "windows-host-test-vite"),
     optimizeDeps: { entries: ["dev/windows-host.html"] },
@@ -197,14 +205,16 @@ try {
     filter: [{ type: "worker" }, { exclude: true }] };
   ws.onmessage = ({ data }) => {
     const msg = JSON.parse(data);
-    if ((notepad || calculatorModel) && msg.method === "Target.attachedToTarget") {
+    if ((notepad || calculatorModel || startup?.detailed) && msg.method === "Target.attachedToTarget") {
       // Guest threads live in nested workers. Collect existing WinRT errors
       // without pausing execution or changing the runtime being tested.
       const { sessionId } = msg.params;
+      void startup?.attach(call, sessionId, msg.sessionId ? "guest" : "broker");
       for (const [method, params] of [["Runtime.enable", {}], ["Target.setAutoAttach", observeWorkers]])
         ws.send(JSON.stringify({ id: ++next, sessionId, method, params }));
     }
-    if ((notepad || calculatorModel) && msg.sessionId && msg.method === "Runtime.consoleAPICalled") {
+    if ((notepad || calculatorModel || startup?.detailed) && msg.sessionId && msg.method === "Runtime.consoleAPICalled") {
+      startup?.record(msg);
       const [prefix, line] = msg.params.args;
       if (calculatorModel && prefix?.value === "[Win32 debug]" && line?.value?.startsWith?.("Calculator display "))
         displays.push(line.value.slice("Calculator display ".length));
@@ -219,10 +229,10 @@ try {
     if (msg.error) listeners[1](Error(msg.error.message));
     else listeners[0](msg.result);
   };
-  const call = (method, params = {}) => new Promise((ok, fail) => {
+  const call = (method, params = {}, sessionId) => new Promise((ok, fail) => {
     const id = ++next;
     calls.set(id, [ok, fail]);
-    ws.send(JSON.stringify({ id, method, params }));
+    ws.send(JSON.stringify({ id, method, params, sessionId }));
   });
   const evaluate = async expression => {
     const value = await call("Runtime.evaluate", { expression, returnByValue: true });
@@ -239,9 +249,15 @@ try {
       await call("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point });
   }
   await call("Runtime.enable");
+  if (startup) {
+    const output = process.env.EXECUTE_TEST_STARTUP_OUTPUT ||
+      join(root, "build", calculatorUI ? "calculator-startup.json" : "notepad-startup.json");
+    saveStartup = () => startup.save(call, evaluate, output);
+    await startup.attach(call, undefined, "page");
+  }
   const gpuNotepad = notepad && isPackagedNotepad(notepad) && process.env.EXECUTE_TEST_WEBGPU;
   if (calculatorHandoff || gpuNotepad) {
-    if (calculatorModel) await call("Target.setAutoAttach", observeWorkers);
+    if (calculatorModel || calculatorUI && startup?.detailed) await call("Target.setAutoAttach", observeWorkers);
     // The D3D11 device can be requested before package activation is observed.
     if (gpuNotepad || (calculatorUI && process.env.EXECUTE_TEST_WEBGPU)) {
       await call("Page.enable");
@@ -298,15 +314,17 @@ try {
     }
   }
   if (calculatorHandoff) {
+    startup?.mark("start");
     await call("Page.navigate", { url });
     const family = await poll("calculator package activation", async () =>
       await evaluate("document.querySelector('main')?.dataset.guestPackage") ||
       await copy("header [role=alert]") || await copy("header [role=status]"), guestTimeoutMs);
+    startup?.mark("package");
     assert.equal(family, "Microsoft.WindowsCalculator_8wekyb3d8bbwe");
     if (calculatorUI) {
       if (process.env.EXECUTE_TEST_WEBGPU) assert.ok(await evaluate("!!window.framesGPU"), "WebGPU instrumentation loaded");
       const { checkCalculator } = await import("./windows-calculator-ui.mjs");
-      await checkCalculator({ call, evaluate, poll, guestTimeoutMs });
+      await checkCalculator({ call, evaluate, poll, guestTimeoutMs, startup });
       if (process.env.EXECUTE_TEST_WEBGPU) {
         const frames = await evaluate("window.framesGPU");
         console.log("WebGPU frames", frames);
@@ -420,7 +438,7 @@ try {
     console.log("Windows host exit test passed: 0/nonzero outcomes, startup exception, and stale run.");
   } else {
     await call("Target.setAutoAttach", observeWorkers);
-    await checkNotepad(notepad, { call, evaluate, url, poll: (label, callback) => poll(label, callback, guestTimeoutMs) });
+    await checkNotepad(notepad, { call, evaluate, url, startup, poll: (label, callback) => poll(label, callback, guestTimeoutMs) });
     if (gpuNotepad) {
       const frames = await evaluate("window.framesGPU");
       console.log("Notepad WebGPU frames", frames);
@@ -429,6 +447,13 @@ try {
     }
     assert.deepEqual(exceptions, []);
   }
+  const finish = saveStartup;
+  saveStartup = undefined;
+  await finish?.();
+} catch (error) {
+  // Preserve the startup trace even if an interaction times out afterwards.
+  await saveStartup?.().catch(failure => console.error("Could not save startup trace", failure));
+  throw error;
 } finally {
   console.log = originalLog;
   if (ws?.readyState === WebSocket.OPEN)

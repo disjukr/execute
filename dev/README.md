@@ -84,6 +84,34 @@ explicit texture-to-buffer copies. Browser-internal copies and Canvas imports
 are outside these counters. Set `EXECUTE_TEST_WEBGPU=loss` to destroy the
 device with the pane open, require a Canvas repaint and finish on Canvas.
 
+For shorter startup probes, use a fresh Chrome profile per invocation and
+point EXECUTE_TEST_PUBLIC_DIR at a built public directory if necessary.
+
+```powershell
+$env:EXECUTE_TEST_WEBGPU = "1"
+$env:EXECUTE_TEST_STARTUP = "timing"
+$editor = Join-Path (Get-AppxPackage Microsoft.WindowsNotepad).InstallLocation "Notepad/Notepad.exe"
+node dev/windows-host-exit.test.mjs --calculator-ui
+node dev/windows-host-exit.test.mjs --notepad "$editor"
+```
+
+Marks in milliseconds start just before navigation, excluding Chrome and
+server startup. The probes poll for visible content, then stop after opening
+the Calculator menu or entering nine characters and seeing Notepad's tab and
+status updates. Unset EXECUTE_TEST_STARTUP for the full UI tests. The default
+outputs are `build/calculator-startup.json` and `build/notepad-startup.json`.
+Set EXECUTE_TEST_STARTUP_OUTPUT to keep separate runs.
+
+Use `profile` instead of `timing` for a separate diagnostic run. It patches a
+temporary runtime copy. Worker intervals end at `time` relative to navigation.
+Active milliseconds exclude broker, mapping and futex waits. DLL attribution
+samples the end of each slice and groups slices over 20 ms separately.
+Calls contain counts and elapsed milliseconds, including intentional sleeps.
+Intervals can be incomplete at shutdown. Concurrent workers overlap.
+Chrome samples every 5 ms through first display where DevTools responds.
+Blocking calls can appear as top frames. Compare elapsed times using timing
+runs because instrumentation adds overhead.
+
 The guest uses the installed DirectComposition library and the Wine server
 owns its unnamed surface handles. The [composition probe](fixtures/windows-composition-input.c)
 checks handle lifetime and rejects invalid access and mismatched object types.
