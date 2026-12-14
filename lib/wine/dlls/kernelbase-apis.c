@@ -443,31 +443,6 @@ DWORD WINAPI K32GetModuleFileNameExW(HANDLE process,HMODULE module,WCHAR *output
     return length;
 }
 
-/* Wine's module iterator reads another process's PEB. This guest can
- * inspect its own load order directly while holding the loader lock. */
-static BOOL get_ldr_module(HANDLE process,HMODULE module,LDR_DATA_TABLE_ENTRY *result)
-{
-    if (process!=GetCurrentProcess()) {
-        SetLastError(process ? ERROR_NOT_SUPPORTED : ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
-    PEB *peb=RtlGetCurrentPeb();
-    LIST_ENTRY *head=&peb->LdrData->InLoadOrderModuleList;
-    RtlEnterCriticalSection(peb->LoaderLock);
-    for (LIST_ENTRY *item=head->Flink;item!=head;item=item->Flink) {
-        LDR_DATA_TABLE_ENTRY *entry=CONTAINING_RECORD(item,LDR_DATA_TABLE_ENTRY,InLoadOrderLinks);
-        if (module && module!=entry->DllBase) continue;
-        result->DllBase=entry->DllBase;
-        result->SizeOfImage=entry->SizeOfImage;
-        result->EntryPoint=entry->EntryPoint;
-        RtlLeaveCriticalSection(peb->LoaderLock);
-        return TRUE;
-    }
-    RtlLeaveCriticalSection(peb->LoaderLock);
-    SetLastError(ERROR_INVALID_HANDLE);
-    return FALSE;
-}
-
 static void message_move(void *destination, const void *source, SIZE_T size)
 {
     BYTE *out = destination;

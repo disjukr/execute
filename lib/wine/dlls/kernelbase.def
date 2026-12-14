@@ -810,3 +810,8 @@ LookupPrivilegeValueW=execute_LookupPrivilegeValueW @876
 LookupPrivilegeNameW=execute_LookupPrivilegeNameW @877
 LookupPrivilegeValueA=execute_LookupPrivilegeValueA @878
 LookupPrivilegeNameA=execute_LookupPrivilegeNameA @879
+K32EnumProcesses @880
+K32EnumProcessModulesEx @881
+K32EnumProcessModules @882
+K32GetModuleBaseNameW @883
+K32GetModuleBaseNameA @884

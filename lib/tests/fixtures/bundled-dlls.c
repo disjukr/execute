@@ -5,6 +5,7 @@
 #include <dxgi.h>
 #include <rpc.h>
 #include <wincrypt.h>
+#include <psapi.h>
 
 static void check_kernelbase_services(void)
 {
@@ -981,6 +982,34 @@ static void check_privilege_names(void)
     FreeLibrary(adv);
 }
 
+static void check_psapi(HMODULE kernel)
+{
+    HMODULE psapi=LoadLibraryW(L"psapi.dll");
+    BOOL (WINAPI *info)(HANDLE,HMODULE,MODULEINFO *,DWORD)=(void *)required(psapi,"GetModuleInformation");
+    BOOL (WINAPI *processes)(DWORD *,DWORD,DWORD *)=(void *)required(psapi,"EnumProcesses");
+    BOOL (WINAPI *modules)(HANDLE,HMODULE *,DWORD,DWORD *,DWORD)=(void *)required(psapi,"EnumProcessModulesEx");
+    DWORD (WINAPI *base)(HANDLE,HMODULE,WCHAR *,DWORD)=(void *)required(psapi,"GetModuleBaseNameW");
+    HANDLE self=GetCurrentProcess();
+    DWORD ids[128],used,needed;
+    HMODULE first;
+    WCHAR name[32];
+    BOOL found=FALSE;
+    if (!processes(ids,sizeof(ids),&used) || !used || used>sizeof(ids) || used%sizeof(DWORD)) ExitProcess(2220);
+    for (DWORD i=0;i<used/sizeof(DWORD);i++) if (ids[i]==GetCurrentProcessId()) found=TRUE;
+    if (!found || required(psapi,"EnumProcesses")!=required(kernel,"K32EnumProcesses") ||
+        !modules(self,NULL,0,&needed,0) || needed<2*sizeof(first) ||
+        !modules(self,&first,sizeof(first),&used,3) || used!=needed || first!=GetModuleHandleW(NULL) ||
+        !modules(self,NULL,0,&used,1) || used ||
+        modules(self,NULL,0,&used,4) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(2221);
+    if (base(self,psapi,name,ARRAYSIZE(name))!=9 || name[5]!=L'.' || name[9]) ExitProcess(2222);
+    HANDLE query=OpenProcess(PROCESS_QUERY_INFORMATION|PROCESS_VM_READ,FALSE,GetCurrentProcessId());
+    MODULEINFO image;
+    if (!query || !modules(query,&first,sizeof(first),&used,0) || used!=needed ||
+        !info(query,first,&image,sizeof(image)) || image.lpBaseOfDll!=first || !image.SizeOfImage ||
+        !CloseHandle(query)) ExitProcess(2223);
+    FreeLibrary(psapi);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -1006,6 +1035,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_psapi(kernel32);
     check_privilege_names();
     check_language_names(kernel32);
     check_thread_mode(kernel32);

@@ -1,0 +1,11 @@
+LIBRARY psapi.dll
+EXPORTS
+EnumProcessModules=kernelbase.K32EnumProcessModules @5
+EnumProcessModulesEx=kernelbase.K32EnumProcessModulesEx @6
+EnumProcesses=kernelbase.K32EnumProcesses @7
+GetModuleBaseNameA=kernelbase.K32GetModuleBaseNameA @14
+GetModuleBaseNameW=kernelbase.K32GetModuleBaseNameW @15
+GetModuleFileNameExA=kernelbase.K32GetModuleFileNameExA @16
+GetModuleFileNameExW=kernelbase.K32GetModuleFileNameExW @17
+GetModuleInformation=kernelbase.K32GetModuleInformation @18
+GetProcessMemoryInfo=kernelbase.K32GetProcessMemoryInfo @22

@@ -685,7 +685,12 @@
     ["GetLocaleInfoA","kernelbase.GetLocaleInfoA"],
     ["VerLanguageNameA","kernelbase.VerLanguageNameA"],
     ["VerLanguageNameW","kernelbase.VerLanguageNameW"],
-    ["SetWaitableTimerEx","kernelbase.SetWaitableTimerEx"]
+    ["SetWaitableTimerEx","kernelbase.SetWaitableTimerEx"],
+    ["K32EnumProcesses","kernelbase.K32EnumProcesses"],
+    ["K32EnumProcessModulesEx","kernelbase.K32EnumProcessModulesEx"],
+    ["K32EnumProcessModules","kernelbase.K32EnumProcessModules"],
+    ["K32GetModuleBaseNameW","kernelbase.K32GetModuleBaseNameW"],
+    ["K32GetModuleBaseNameA","kernelbase.K32GetModuleBaseNameA"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
