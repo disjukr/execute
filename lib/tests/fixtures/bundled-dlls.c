@@ -489,6 +489,28 @@ static void check_thread_affinity(HMODULE kernel)
         !GetExitCodeThread(worker,&code) || code!=(mask==2) || !CloseHandle(worker)) ExitProcess(2163);
 }
 
+static void check_console_lifetime(HMODULE kernel)
+{
+    BOOL (WINAPI *alloc)(void)=(void *)required(kernel,"AllocConsole");
+    BOOL (WINAPI *release)(void)=(void *)required(kernel,"FreeConsole");
+    BOOL (WINAPI *get)(HANDLE,DWORD *)=(void *)required(kernel,"GetConsoleMode");
+    BOOL (WINAPI *set)(HANDLE,DWORD)=(void *)required(kernel,"SetConsoleMode");
+    BOOL (WINAPI *set_title)(const WCHAR *)=(void *)required(kernel,"SetConsoleTitleW");
+    DWORD (WINAPI *get_title)(WCHAR *,DWORD)=(void *)required(kernel,"GetConsoleTitleW");
+    HANDLE save[3];
+    for (int i=0;i<3;i++) save[i]=GetStdHandle(STD_INPUT_HANDLE-i);
+    if (!alloc() || alloc() || GetLastError()!=ERROR_ACCESS_DENIED) ExitProcess(2165);
+    HANDLE in=GetStdHandle(STD_INPUT_HANDLE),out=GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD mode;
+    WCHAR title[6];
+    if (!in || !out || in==out || !get(in,&mode) || !(mode&ENABLE_LINE_INPUT) ||
+        !set(out,ENABLE_PROCESSED_OUTPUT) || !get(out,&mode) || mode!=ENABLE_PROCESSED_OUTPUT ||
+        !set_title(L"abc") || get_title(title,6)!=3 || title[0]!='a' || title[2]!='c' || title[3])
+        ExitProcess(2166);
+    if (!release() || get(out,&mode) || !release()) ExitProcess(2167);
+    for (int i=0;i<3;i++) SetStdHandle(STD_INPUT_HANDLE-i,save[i]);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -508,6 +530,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_console_lifetime(kernel32);
     check_ui_languages(base);
     check_utf8_conversion();
     check_kernelbase_services();

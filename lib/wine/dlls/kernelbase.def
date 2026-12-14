@@ -729,3 +729,5 @@ SetThreadGroupAffinity @795
 SetThreadIdealProcessor @796
 IsThreadAFiber @797
 SetThreadAffinityMask @798
+AllocConsole @799
+FreeConsole @800

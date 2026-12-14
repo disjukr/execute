@@ -624,7 +624,9 @@
     ["SetThreadGroupAffinity","kernelbase.SetThreadGroupAffinity"],
     ["SetThreadIdealProcessor","kernelbase.SetThreadIdealProcessor"],
     ["IsThreadAFiber","kernelbase.IsThreadAFiber"],
-    ["SetThreadAffinityMask","kernelbase.SetThreadAffinityMask"]
+    ["SetThreadAffinityMask","kernelbase.SetThreadAffinityMask"],
+    ["AllocConsole","kernelbase.AllocConsole"],
+    ["FreeConsole","kernelbase.FreeConsole"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
