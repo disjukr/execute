@@ -699,6 +699,8 @@ struct guest_section {
     struct guest_section *next;
     void *frames;
     size_t size, refs, handles;
+    size_t image_size, headers, file_length;
+    BOOL no_execute;
     uintptr_t heap_base, heap_size;
     unsigned protection, chars;
     WCHAR name[MAX_PATH];
@@ -868,7 +870,7 @@ static NTSTATUS publish_section_handle(struct guest_section *section,unsigned ac
     guest_section_handles=entry;
     ++section->handles;
     ++section->refs;
-    if (section->size<=SECTION_TRANSFER_LIMIT) {
+    if (!section->image_size && section->size<=SECTION_TRANSFER_LIMIT) {
         unsigned info[4]={access,section->protection};
         broker_section(0,handle,section->frames,section->size,info);
     }
@@ -879,7 +881,7 @@ static NTSTATUS publish_section_handle(struct guest_section *section,unsigned ac
 void release_guest_section(struct guest_section *section)
 {
     if (--section->refs) return;
-    vm_release_frames(section->frames,section->size);
+    if (section->frames) vm_release_frames(section->frames,section->size);
     vm_release_frames(section,PAGE);
 }
 
@@ -971,11 +973,51 @@ uint32_t open_guest_section(uintptr_t output,uint32_t access,uintptr_t attribute
     return status;
 }
 
+/* NtCreateSection(SEC_IMAGE) does not import or initialize a module.
+ * CLR uses it to inspect IL-only PE32 assemblies from a 64-bit process.
+ * SizeOfHeaders and SizeOfImage share their offsets in both PE formats. */
+static NTSTATUS section_image_layout(struct guest_section *section,const BYTE *data,SIZE_T length)
+{
+    const IMAGE_DOS_HEADER *dos=(const void *)data;
+    if (length<sizeof(*dos) || dos->e_magic!=IMAGE_DOS_SIGNATURE || dos->e_lfanew<0 ||
+        (SIZE_T)dos->e_lfanew>length-sizeof(DWORD)-sizeof(IMAGE_FILE_HEADER)) return STATUS_INVALID_IMAGE_FORMAT;
+    const IMAGE_NT_HEADERS32 *nt=(const void *)(data+dos->e_lfanew);
+    SIZE_T opt=(SIZE_T)dos->e_lfanew+offsetof(IMAGE_NT_HEADERS32,OptionalHeader);
+    if (nt->Signature!=IMAGE_NT_SIGNATURE || nt->FileHeader.SizeOfOptionalHeader>length-opt ||
+        nt->FileHeader.SizeOfOptionalHeader<offsetof(IMAGE_OPTIONAL_HEADER32,CheckSum) ||
+        (nt->OptionalHeader.Magic!=IMAGE_NT_OPTIONAL_HDR32_MAGIC &&
+         nt->OptionalHeader.Magic!=IMAGE_NT_OPTIONAL_HDR64_MAGIC)) return STATUS_INVALID_IMAGE_FORMAT;
+    SIZE_T table=opt+nt->FileHeader.SizeOfOptionalHeader;
+    DWORD headers=nt->OptionalHeader.SizeOfHeaders,size=nt->OptionalHeader.SizeOfImage;
+    if (!size || headers>size || headers>length || headers<table ||
+        !nt->FileHeader.NumberOfSections ||
+        nt->FileHeader.NumberOfSections>(headers-table)/sizeof(IMAGE_SECTION_HEADER))
+        return STATUS_INVALID_IMAGE_FORMAT;
+    const IMAGE_SECTION_HEADER *sections=(const void *)(data+table);
+    for (unsigned i=0;i<nt->FileHeader.NumberOfSections;i++) {
+        const IMAGE_SECTION_HEADER *s=sections+i;
+        DWORD span=s->Misc.VirtualSize ? s->Misc.VirtualSize : s->SizeOfRawData;
+        if ((s->VirtualAddress&page_mask) || s->VirtualAddress>size || span>size-s->VirtualAddress ||
+            (s->SizeOfRawData && s->PointerToRawData && (s->PointerToRawData>length ||
+             s->SizeOfRawData>length-s->PointerToRawData))) return STATUS_INVALID_IMAGE_FORMAT;
+    }
+    section->image_size=ROUND_SIZE(0,size,page_mask);
+    section->headers=headers;
+    section->file_length=length;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS attach_image_section(struct guest_section *section,uintptr_t *base,ULONG flags);
+
+
 static uint32_t create_section_impl(uintptr_t output, uint32_t access, uintptr_t attributes,
                                     uintptr_t maximum, uint32_t protect, uint32_t flags, uint64_t file,
                                     uint64_t length, struct guest_section **owner)
 {
-    if (flags!=SEC_COMMIT || (protect!=PAGE_READONLY && (file || protect!=PAGE_READWRITE)))
+    BOOL image=flags==SEC_IMAGE || flags==SEC_IMAGE_NO_EXECUTE;
+    if (image) {
+        if (!file || protect!=PAGE_READONLY) return STATUS_INVALID_PARAMETER;
+    } else if (flags!=SEC_COMMIT || (protect!=PAGE_READONLY && (file || protect!=PAGE_READWRITE)))
         return STATUS_NOT_SUPPORTED;
     if (access & ~SECTION_ALL_ACCESS) return STATUS_ACCESS_DENIED;
     if (!guest_can_access(output,8,WRITE) ||
@@ -1017,6 +1059,8 @@ static uint32_t create_section_impl(uintptr_t output, uint32_t access, uintptr_t
         end_mapping();
         return STATUS_NO_MEMORY;
     }
+    section->image_size=0;
+    section->no_execute=flags==SEC_IMAGE_NO_EXECUTE;
     if (file) {
         /* Host reads release the worker's reader lease. Keep the allocated
          * frames private until the copy has succeeded and the writer can
@@ -1024,6 +1068,7 @@ static uint32_t create_section_impl(uintptr_t output, uint32_t access, uintptr_t
         end_mapping();
         status=browser_read_file_section((unsigned)file,frames,length);
         begin_mapping();
+        if (!status && image) status=section_image_layout(section,frames,length);
         if (!status && !guest_can_access(output,8,WRITE)) status=STATUS_ACCESS_VIOLATION;
         if (!status && section_serial>=(GUEST_SECTION_MASK>>2)) status=STATUS_NO_MEMORY;
         if (!status) {
@@ -1090,8 +1135,8 @@ uint32_t map_guest_section(uint64_t handle, uint64_t process, uintptr_t address,
                            uint32_t flags, uint32_t protect)
 {
     if (process != UINT64_MAX) return STATUS_INVALID_HANDLE;
-    if (zero_bits || (flags & ~MEM_TOP_DOWN) || (inherit!=ViewUnmap && inherit!=ViewShare) ||
-        (protect!=PAGE_READONLY && protect!=PAGE_READWRITE)) return STATUS_NOT_SUPPORTED;
+    if (zero_bits || (flags & ~MEM_TOP_DOWN) || (inherit!=ViewUnmap && inherit!=ViewShare))
+        return STATUS_NOT_SUPPORTED;
     begin_mapping();
     NTSTATUS status=STATUS_SUCCESS;
     if (!guest_can_access(address,8,READ|WRITE) || !guest_can_access(size_arg,8,READ|WRITE) ||
@@ -1110,6 +1155,22 @@ uint32_t map_guest_section(uint64_t handle, uint64_t process, uintptr_t address,
         goto done;
     }
     struct guest_section *section=entry->section;
+    if (section->image_size) {
+        if (!(entry->access&SECTION_MAP_READ)) { status=STATUS_ACCESS_DENIED; goto done; }
+        if (offset || size>section->image_size || commit>section->image_size) {
+            status=STATUS_INVALID_VIEW_SIZE;
+            goto done;
+        }
+        if (base&granularity_mask) { status=STATUS_MAPPED_ALIGNMENT; goto done; }
+        status=attach_image_section(section,&base,flags);
+        if (!status) {
+            guest_write(address,&base,8);
+            guest_write(size_arg,&section->image_size,8);
+        }
+        goto done;
+    }
+    if (protect!=PAGE_READONLY && protect!=PAGE_READWRITE) { status=STATUS_NOT_SUPPORTED; goto done; }
+
     unsigned required=protect==PAGE_READWRITE ? SECTION_MAP_WRITE : SECTION_MAP_READ;
     if (!(entry->access & required) || (protect==PAGE_READWRITE && section->protection!=PAGE_READWRITE)) {
         status=STATUS_ACCESS_DENIED;
@@ -1223,8 +1284,7 @@ static NTSTATUS detach_section_view(uintptr_t address, BOOL dib_owned)
     if (!link) return STATUS_NOT_MAPPED_VIEW;
     if (link->section->heap_base==(uintptr_t)link->view->base) return STATUS_ACCESS_DENIED;
     *slot=link->next;
-    set_page_vprot(link->view->base,link->view->size,0);
-    delete_view(link->view);
+    delete_view(link->view); /* reset_page_vprot releases private pages or detaches shared frames. */
     release_guest_section(link->section);
     vm_release_frames(link,PAGE);
     return STATUS_SUCCESS;
@@ -1279,7 +1339,7 @@ uint32_t close_guest_section(uint64_t handle)
     struct guest_section_handle *entry=*slot;
     if (entry) {
         struct guest_section *section=entry->section;
-        if (section->size<=SECTION_TRANSFER_LIMIT) {
+        if (!section->image_size && section->size<=SECTION_TRANSFER_LIMIT) {
             unsigned info[4]={0};
             broker_section(0,handle,NULL,0,info);
         }
@@ -1288,6 +1348,11 @@ uint32_t close_guest_section(uint64_t handle)
             struct guest_section **named=&guest_sections;
             while (*named!=section) named=&(*named)->next;
             *named=section->next;
+        }
+        /* Image views own private pages after placement. */
+        if (!section->handles && section->image_size) {
+            vm_release_frames(section->frames,section->size);
+            section->frames=NULL;
         }
         release_guest_section(section);
         vm_release_frames(entry,PAGE);
@@ -1596,6 +1661,19 @@ static void discard_contents(void *addr, size_t size)
 __attribute__((import_module("browser"), import_name("readImage")))
 extern void read_image(unsigned offset, void *dest, unsigned size);
 
+struct image_source {
+    const BYTE *data; /* Section snapshot, or NULL while loading from the browser. */
+    SIZE_T length;
+    BOOL no_execute;
+};
+
+static void copy_image(const struct image_source *file, SIZE_T offset, void *dest, SIZE_T length)
+{
+    if (file->data) __builtin_memcpy(dest,file->data+offset,length);
+    else read_image(offset,dest,length);
+}
+
+
 static BOOL prepare_section(struct file_view *view, SIZE_T offset, SIZE_T size)
 {
     char *addr = (char *)view->base + offset;
@@ -1607,21 +1685,22 @@ static BOOL prepare_section(struct file_view *view, SIZE_T offset, SIZE_T size)
     return TRUE;
 }
 
-static NTSTATUS map_file_into_view(struct file_view *view, SIZE_T file_length, SIZE_T offset,
+static NTSTATUS map_file_into_view(struct file_view *view, const struct image_source *file, SIZE_T offset,
                                    SIZE_T length, SIZE_T file_start, BYTE prot, BOOL removable)
 {
+    SIZE_T file_length=file->length;
     if (file_start >= file_length || offset > view->size || length > view->size-offset)
         return STATUS_INVALID_IMAGE_FORMAT;
-    read_image(file_start, vm_host((uintptr_t)view->base + offset), min(length, file_length-file_start));
+    copy_image(file,file_start, vm_host((uintptr_t)view->base + offset), min(length, file_length-file_start));
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS map_sections(struct file_view *view, IMAGE_NT_HEADERS *nt, SIZE_T header_size, SIZE_T fd)
+static NTSTATUS map_sections(struct file_view *view, IMAGE_NT_HEADERS *nt, SIZE_T header_size, const struct image_source *fd)
 {
     char *ptr = view->base;
     IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
     const SIZE_T align_mask = page_mask, total_size = view->size;
-    const struct { SIZE_T st_size; } st = { fd };
+    const struct { SIZE_T st_size; } st = { fd->length };
     unsigned i;
     BOOL removable = TRUE;
 #define WARN_(ch) WARN
@@ -1633,23 +1712,55 @@ done:
     return STATUS_INVALID_IMAGE_FORMAT;
 }
 
-static uintptr_t map_image(uintptr_t preferred, unsigned size, unsigned headers, unsigned file_length)
+static NTSTATUS populate_image(struct file_view *view, unsigned headers, const struct image_source *file)
 {
-    if (!headers || headers > size || headers > file_length) return 0;
-    uintptr_t va = reserve_view(preferred, size, SEC_IMAGE | SEC_FILE);
-    if (!va) return 0;
-    struct file_view *view = find_view((void *)va, size);
-    if (!prepare_section(view, 0, ROUND_SIZE(0, headers, page_mask))) goto invalid;
+    uintptr_t va=(uintptr_t)view->base;
+    if (!prepare_section(view, 0, ROUND_SIZE(0, headers, page_mask))) return STATUS_NO_MEMORY;
     IMAGE_DOS_HEADER *dos = vm_host(va);
-    read_image(0, dos, headers);
+    copy_image(file,0,dos,headers);
     if (headers < sizeof(*dos) || (unsigned)dos->e_lfanew > headers) goto invalid;
     unsigned offset = dos->e_lfanew;
     if (sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER) > headers-offset) goto invalid;
     IMAGE_NT_HEADERS *nt = (void *)((BYTE *)dos + offset);
     SIZE_T table = offset + offsetof(IMAGE_NT_HEADERS, OptionalHeader) + nt->FileHeader.SizeOfOptionalHeader;
     if (table > headers || nt->FileHeader.NumberOfSections > (headers-table)/sizeof(IMAGE_SECTION_HEADER)) goto invalid;
-    if (!map_sections(view, nt, headers, file_length)) return va;
+    return map_sections(view, nt, headers, file);
 invalid:
+    return STATUS_INVALID_IMAGE_FORMAT;
+}
+
+static NTSTATUS attach_image_section(struct guest_section *section,uintptr_t *base,ULONG flags)
+{
+    struct guest_section_view *link=vm_frames(PAGE);
+    if (!link) return STATUS_NO_MEMORY;
+    struct file_view *view;
+    unsigned prot=SEC_IMAGE|SEC_FILE|VPROT_READ|VPROT_WRITE;
+    if (!section->no_execute) prot|=VPROT_EXEC;
+    NTSTATUS status=map_view(&view,(void *)*base,section->image_size,flags,prot,0,0,granularity_mask);
+    if (!status) {
+        const struct image_source file={section->frames,section->file_length,section->no_execute};
+        status=populate_image(view,section->headers,&file);
+        if (!status) {
+            ++section->refs;
+            *link=(struct guest_section_view){guest_section_views,section,view,FALSE};
+            guest_section_views=link;
+            *base=(uintptr_t)view->base;
+            return STATUS_SUCCESS;
+        }
+        delete_view(view);
+    }
+    vm_release_frames(link,PAGE);
+    return status;
+}
+
+static uintptr_t map_image(uintptr_t preferred, unsigned size, unsigned headers, unsigned file_length)
+{
+    if (!headers || headers>size || headers>file_length) return 0;
+    uintptr_t va=reserve_view(preferred,size,SEC_IMAGE|SEC_FILE);
+    if (!va) return 0;
+    struct file_view *view=find_view((void *)va,size);
+    const struct image_source file={NULL,file_length,FALSE};
+    if (!populate_image(view,headers,&file)) return va;
     delete_view(view);
     return 0;
 }

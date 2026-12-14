@@ -1377,6 +1377,33 @@ static void check_extended_user_name(HMODULE kernel)
         !FreeLibrary(security)) ExitProcess(2288);
 }
 
+static volatile DWORD image_word=0x6bbeb00b;
+static void check_section_images(HMODULE kernel)
+{
+    WCHAR path[MAX_PATH];
+    if (!GetModuleFileNameW(NULL,path,MAX_PATH)) ExitProcess(2301);
+    HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    if (file==INVALID_HANDLE_VALUE) ExitProcess(2302);
+    HANDLE image=CreateFileMappingW(file,NULL,SEC_IMAGE|PAGE_READONLY,0,0,NULL);
+    HANDLE data=CreateFileMappingW(file,NULL,SEC_IMAGE_NO_EXECUTE|PAGE_READONLY,0,0,NULL);
+    if (!CloseHandle(file) || !image || !data) ExitProcess(2303);
+    BYTE *first=MapViewOfFile(image,FILE_MAP_READ,0,0,0);
+    BYTE *second=MapViewOfFile(image,FILE_MAP_COPY,0,0,0);
+    BYTE *third=MapViewOfFile(data,FILE_MAP_READ,0,0,0);
+    if (!first || !second || !third || !CloseHandle(image) || !CloseHandle(data)) ExitProcess(2304);
+    SIZE_T code=(uintptr_t)check_section_images-(uintptr_t)GetModuleHandleW(NULL);
+    SIZE_T word=(uintptr_t)&image_word-(uintptr_t)GetModuleHandleW(NULL);
+    MEMORY_BASIC_INFORMATION info;
+    if (((IMAGE_DOS_HEADER *)first)->e_magic!=IMAGE_DOS_SIGNATURE ||
+        !VirtualQuery(first,&info,sizeof(info)) || info.Type!=MEM_IMAGE || info.Protect!=PAGE_READONLY ||
+        !VirtualQuery(first+code,&info,sizeof(info)) || info.Protect!=PAGE_EXECUTE_READ ||
+        !VirtualQuery(third+code,&info,sizeof(info)) || info.Protect!=PAGE_READONLY) ExitProcess(2305);
+    if (*(DWORD *)(first+word)!=image_word) ExitProcess(2306);
+    *(DWORD *)(first+word)=123;
+    if (*(DWORD *)(second+word)!=image_word || *(DWORD *)(third+word)!=image_word ||
+        !UnmapViewOfFile(first) || !UnmapViewOfFile(second) || !UnmapViewOfFile(third)) ExitProcess(2307);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -1408,6 +1435,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_section_images(kernel32);
     check_extended_user_name(kernel32);
     check_local_rpc(kernel32);
     check_native_waits(kernel32);
