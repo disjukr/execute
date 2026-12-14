@@ -146,7 +146,10 @@ export async function runExecutable(
     "dwmapi.dll",
     "shell32.dll",
   ] : [...amd64Libraries];
-  if (!isI386(image) && registry && packageData?.packageFamilyName.toLowerCase() === "microsoft.windowscalculator_8wekyb3d8bbwe") {
+  const family = packageData?.packageFamilyName.toLowerCase();
+  const needsDispatcher = family === "microsoft.windowscalculator_8wekyb3d8bbwe" ||
+    family === "microsoft.windowsterminal_8wekyb3d8bbwe" || family === "microsoft.windowsterminalpreview_8wekyb3d8bbwe";
+  if (!isI386(image) && registry && needsDispatcher) {
     dllSearch = await withAppSdkDispatcher(registry, dllSearch, signal);
   }
   if (!isI386(image) && (dllSearch?.useAppSdkDispatcher || packageData?.packageDirectories?.some(
@@ -165,8 +168,7 @@ export async function runExecutable(
       ].map((name) => "i386-" + name + ".dll"),
     );
   }
-  const family = packageData?.packageFamilyName.toLowerCase();
-  const preferD3D11 = !isI386(image) && (family === "microsoft.windowscalculator_8wekyb3d8bbwe" ||
+  const preferD3D11 = !isI386(image) && (needsDispatcher ||
     family === "microsoft.windowsnotepad_8wekyb3d8bbwe");
   let d3d11: Awaited<ReturnType<typeof createD3D11Runtime>> | undefined;
   if (spec.d3d11Preview ?? preferD3D11) {

@@ -5,16 +5,23 @@
 #include <winternl.h>
 
 static LONG desktop_session;
-HRESULT WINAPI CoreUICreateEx(DWORD flags,IUnknown **session)
+/* Desktop XAML can create a dispatcher queue before it opens a CoreUI session. */
+static HMODULE load_dispatcher(void)
 {
-    if (!session) return E_POINTER;
-    *session=NULL;
-    if ((flags&~7u) || (flags&6)==6) return E_INVALIDARG;
     HMODULE runtime=GetModuleHandleW(L"CoreMessagingXP.dll");
     if (!runtime) {
         runtime=LoadLibraryW(L"CoreMessagingXP.dll");
         if (runtime) InterlockedExchange(&desktop_session,1);
     }
+    return runtime;
+}
+
+HRESULT WINAPI CoreUICreateEx(DWORD flags,IUnknown **session)
+{
+    if (!session) return E_POINTER;
+    *session=NULL;
+    if ((flags&~7u) || (flags&6)==6) return E_INVALIDARG;
+    HMODULE runtime=load_dispatcher();
     if (!runtime) return HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND);
     HRESULT (WINAPI *create)(DWORD,IUnknown **)=(void *)GetProcAddress(runtime,"CoreMsgCreateSession");
     return create ? create(flags,session) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
@@ -239,7 +246,7 @@ HRESULT WINAPI CreateDispatcherQueueController(struct dispatcher_options options
     if (!out) return E_POINTER;
     *out=NULL;
     if (options.size!=sizeof(options)) return E_INVALIDARG;
-    HMODULE runtime=GetModuleHandleW(L"CoreMessagingXP.dll");
+    HMODULE runtime=load_dispatcher();
     if (!runtime) return HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND);
     typedef HRESULT (WINAPI *create_fn)(struct dispatcher_options,IUnknown **);
     create_fn create=(create_fn)GetProcAddress(runtime,"WinUICreateDispatcherQueueController");

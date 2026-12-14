@@ -433,7 +433,8 @@ function Get-PackageLaunchInfo($Exe) {
         $result.packageData = $data
         # A classic UWP process uses the App SDK's in-process dispatcher in
         # Execute. Keep this single runtime asset outside the package graph.
-        if ($owner.Id.FamilyName -eq 'Microsoft.WindowsCalculator_8wekyb3d8bbwe') {
+        if ($owner.Id.FamilyName -in @('Microsoft.WindowsCalculator_8wekyb3d8bbwe',
+            'Microsoft.WindowsTerminal_8wekyb3d8bbwe', 'Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe')) {
             # Older side-by-side runtimes lack the composition session interface.
             $runtimes = $manager.FindPackagesForUser('') | Where-Object {
                 $_.Id.FamilyName -eq 'Microsoft.WindowsAppRuntime.2_8wekyb3d8bbwe' -and
