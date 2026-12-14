@@ -6,6 +6,8 @@ struct visual_vector { float x,y,z; };
 struct visual_matrix4 { float m[16]; };
 struct projected_visual {
     visual_private main,observer,object,metadata;
+    visual_private container,sprite,collection,iterable;
+    IUnknown *brush;
     void *comment;
     IUnknown *implicit;
     IUnknown *properties;
@@ -33,6 +35,7 @@ static HRESULT copy_visual_comment(void *comment,void **out)
 }
 static void projection_visual_dispose(struct projected_visual *p)
 {
+    if (p->brush) IUnknown_Release(p->brush);
     free_visual_comment(p->comment);
     if (p->implicit) IUnknown_Release(p->implicit);
     if (p->properties) IUnknown_Release(p->properties);
@@ -216,6 +219,7 @@ static const void *const projected_visual_methods[]={
 static const void *const projected_observer_methods[]={
     private_query,private_addref,private_release,projected_observe
 };
+#include "dcomp-visual-collection.inc"
 static HRESULT projection_visual_query(visual *v,REFIID iid,void **out)
 {
     static const IID main_id={0x117e202d,0xa859,0x4c89,{0x87,0x3b,0xc2,0xaa,0x56,0x67,0x88,0xe3}};
@@ -223,12 +227,17 @@ static HRESULT projection_visual_query(visual *v,REFIID iid,void **out)
     static const IID observer_id={0xfa92376b,0x164b,0x432a,{0xbf,0x53,0xc7,0xfe,0x2d,0x51,0xca,0xbc}};
     static const IID object_id={0xbcb4ad45,0x7609,0x4550,{0x93,0x4f,0x16,0,0x2a,0x68,0xfd,0xed}};
     static const IID metadata_id={0xef874ea1,0x5cff,0x4b68,{0x9e,0x30,0xa1,0x51,0x9d,8,0xba,3}};
+    BOOL container=same_iid(iid,&container_visual_id),sprite=same_iid(iid,&sprite_visual_id);
     BOOL metadata=same_iid(iid,&metadata_id);
     BOOL observer=same_iid(iid,&observer_id),object=same_iid(iid,&object_id);
-    if (!metadata && !observer && !object && !same_iid(iid,&main_id) && !same_iid(iid,&inspectable_id)) return E_NOINTERFACE;
+    if (!container && !sprite && !metadata && !observer && !object && !same_iid(iid,&main_id) && !same_iid(iid,&inspectable_id)) return E_NOINTERFACE;
     if (!v->projection) {
         struct projected_visual *p=allocate(sizeof(*p));
         if (!p) return E_OUTOFMEMORY;
+        p->container=(visual_private){projected_container_methods,v};
+        p->sprite=(visual_private){projected_sprite_methods,v};
+        p->collection=(visual_private){projected_collection_methods,v};
+        p->iterable=(visual_private){projected_iterable_methods,v};
         p->main=(visual_private){projected_visual_methods,v};
         p->observer=(visual_private){projected_observer_methods,v};
         p->metadata=(visual_private){projected_metadata_methods,v};
@@ -239,7 +248,8 @@ static HRESULT projection_visual_query(visual *v,REFIID iid,void **out)
         p->matrix.m[0]=p->matrix.m[5]=p->matrix.m[10]=p->matrix.m[15]=1;
         v->projection=p;
     }
-    *out=metadata ? &v->projection->metadata : observer ? &v->projection->observer : object ? &v->projection->object : &v->projection->main;
+    *out=container ? &v->projection->container : sprite ? &v->projection->sprite :
+        metadata ? &v->projection->metadata : observer ? &v->projection->observer : object ? &v->projection->object : &v->projection->main;
     visual_addref(v);
     return S_OK;
 }

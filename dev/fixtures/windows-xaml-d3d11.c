@@ -186,6 +186,19 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
     IUnknown_Release(properties);
     IUnknown_Release(owner);
     IUnknown_Release(object);
+    typedef HRESULT (WINAPI *child_fn)(IUnknown *,IUnknown *);
+    IUnknown *parent,*children,*actual;
+    UINT32 child_count;
+    if (FAILED(COMP_METHOD(projection,9,get_fn)(projection,&parent)) ||
+        FAILED(COMP_METHOD(parent,6,get_fn)(parent,&children)) ||
+        FAILED(COMP_METHOD(children,9,child_fn)(children,winrt)) ||
+        FAILED(COMP_METHOD(children,6,read_color_fn)(children,&child_count)) || child_count!=1 ||
+        FAILED(COMP_METHOD(winrt,26,get_fn)(winrt,&actual)) || actual!=parent) ExitProcess(245);
+    IUnknown_Release(actual);
+    if (FAILED(COMP_METHOD(children,11,child_fn)(children,winrt)) ||
+        FAILED(COMP_METHOD(winrt,26,get_fn)(winrt,&actual)) || actual) ExitProcess(246);
+    IUnknown_Release(children);
+    IUnknown_Release(parent);
     IUnknown_Release(winrt);
     IUnknown_Release(device);
     if (FAILED(IUnknown_QueryInterface(projection,&unknown,(void **)&other)) || other!=identity) ExitProcess(225);

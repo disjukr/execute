@@ -128,6 +128,33 @@ static HRESULT WINAPI compositor_args(IInspectable *iface,void *a,void *b,IInspe
 static HRESULT WINAPI compositor_insets(IInspectable *iface,FLOAT l,FLOAT t,FLOAT r,FLOAT b,IInspectable **out)
 { return compositor_unsupported(iface,out); }
 
+static HRESULT new_projected_visual(IInspectable *iface,REFIID type,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    guest_compositor *obj=compositor_object(iface);
+    if (compositor_closed(iface)) return RO_E_CLOSED;
+    if (!obj->controller) return E_NOTIMPL;
+    /* controller is the IDCompositionDevice v1 identity. */
+    const void *const *methods=(const void *const *)obj->controller->lpVtbl;
+    HRESULT (WINAPI *create)(IUnknown *,IUnknown **)=(void *)methods[7];
+    IUnknown *native;
+    HRESULT hr=create(obj->controller,&native);
+    if (FAILED(hr)) return hr;
+    hr=IUnknown_QueryInterface(native,type,(void **)out);
+    IUnknown_Release(native);
+    return hr;
+}
+static HRESULT WINAPI new_container(IInspectable *iface,IInspectable **out)
+{
+    static const IID id={0x02f6bc74,0xed20,0x4773,{0xaf,0xe6,0xd4,0x9b,0x4a,0x93,0xdb,0x32}};
+    return new_projected_visual(iface,&id,out);
+}
+static HRESULT WINAPI new_sprite(IInspectable *iface,IInspectable **out)
+{
+    static const IID id={0x08e05581,0x1ad1,0x4f97,{0x97,0x57,0x40,0x2d,0x76,0xe4,0x23,0x3b}};
+    return new_projected_visual(iface,&id,out);
+}
 #include "composition-easing.h"
 #include "composition-value.h"
 #include "composition-properties.h"
@@ -159,10 +186,10 @@ static const struct {
     composition_create target,vector2,vector3,vector4;
     HRESULT (WINAPI *commit_batch)(IInspectable *,UINT32,IInspectable **);
 } compositor_vtbl={
-    COMPOSITOR_BASE,compositor_unsupported,compositor_empty_color,compositor_color,compositor_unsupported,
+    COMPOSITOR_BASE,compositor_unsupported,compositor_empty_color,compositor_color,new_container,
     compositor_bezier,simple_effect,new_effect,empty_expression,new_expression,
     compositor_unsupported,compositor_insets,compositor_linear,new_composition_properties,compositor_unsupported,
-    new_scalar_animation,compositor_enum,compositor_unsupported,empty_surface_brush,new_surface_brush,
+    new_scalar_animation,compositor_enum,new_sprite,empty_surface_brush,new_surface_brush,
     compositor_unsupported,new_vector2_animation,new_vector3_animation,new_vector4_animation,compositor_enum
 };
 
