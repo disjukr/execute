@@ -269,6 +269,9 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
   // Require a settled compositor first and allow one blinking caret during
   // the test. A repaint, title change, or moving cursor cannot explain a
   // line of glyphs that disappears after deleting precisely the typed text.
+  // Exclude the toolbar. Its hover/format state is independent of the text.
+  clip.y+=40;
+  clip.height-=40;
   let previous = await snapshot();
   const before = await poll("settled packaged editor pixels", async () => {
     const current = await snapshot();
@@ -277,9 +280,25 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
     return count <= 45 && current;
   });
   await save("before", before);
-  const footer = artifacts && {...clip, height: 20,
+  const footer = {...clip, height: 20,
     y: await evaluate("Math.floor(window.notepadEditor.getBoundingClientRect().bottom)-25")};
-  const initialFooter = footer && await snapshot(false, footer);
+  const tab = {...clip, x:rect.x+52, y:rect.y+9, width:125, height:20};
+  const margin = await snapshot(false,{...clip,x:rect.x+8,y:rect.y+8,width:12,height:12});
+  assert.ok(margin.pixels.some(v=>v>0), "DWM tab strip is solid black");
+  const initialTab = await snapshot(false, tab);
+  const initialFooter = await poll("packaged Notepad status text", async () => {
+    const frame = await snapshot(false, footer);
+    return hasPackagedContent(frame.pixels,footer.width) && frame;
+  });
+  const gpuCounts = () => evaluate(`window.framesGPU && ({
+    glyphs:window.framesGPU["Execute glyph mask"] || 0,
+    reads:window.framesGPU.readbacks
+  })`);
+  const gpuBefore = await gpuCounts();
+  const chromeChanges = async () => ({
+    tab:difference(initialTab,await snapshot(false,tab)).count,
+    footer:difference(initialFooter,await snapshot(false,footer)).count,
+  });
   for (const key of text) {
     const upper = key.toUpperCase();
     await press(key, /[a-z]/.test(key) ? "Key"+upper : "Digit"+key, upper.charCodeAt(0), key);
@@ -299,14 +318,16 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
   } finally {
     if (afterFrame) await save("typed", afterFrame);
   }
-  if (artifacts) {
-    // The title, tab and status bar are painted asynchronously on the UI thread.
-    const deadline = Date.now()+12000;
-    while (Date.now()<deadline && difference(initialFooter, await snapshot(false, footer)).count<30)
-      await sleep(250);
-    await reportExit();
-    await save("editor", await call("Page.captureScreenshot", {format: "png"}));
+  if (gpuBefore) {
+    const gpuAfter = await gpuCounts();
+    assert.ok(gpuAfter.glyphs>gpuBefore.glyphs && gpuAfter.reads>gpuBefore.reads,
+      "Editor input must submit a glyph mask and read the blended tile back");
   }
+  const changed = await poll("packaged tab and status update", async () => {
+    const delta = await chromeChanges();
+    return delta.tab>=50 && delta.footer>=25 && delta;
+  });
+  if (artifacts) await save("editor", await call("Page.captureScreenshot", {format:"png"}));
   for (let i=0; i<text.length; ++i) await press("Backspace", "Backspace", 8);
   let restoredFrame;
   let restored;
@@ -319,5 +340,10 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
   } finally {
     if (restoredFrame) await save("deleted", restoredFrame);
   }
-  console.log("Packaged Notepad editor accepted and deleted input", {path, text, after, restored});
+  const reset = await poll("packaged tab and status restored", async () => {
+    const delta = await chromeChanges();
+    return delta.tab<30 && delta.footer<20 && delta;
+  });
+  if (artifacts) await save("restored", await call("Page.captureScreenshot", {format:"png"}));
+  console.log("Packaged Notepad editor accepted and deleted input", {path, text, after, changed, restored, reset});
 }

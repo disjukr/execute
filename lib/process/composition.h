@@ -118,7 +118,7 @@ static uint32_t composition_dispatch(unsigned op,uint64_t first,uint64_t second,
     if (op==COMPOSITION_CREATE_TOKEN) {
         /* Each dirty rectangle names its surface. Pin each distinct atlas
          * once, in update order, before making the token visible. */
-        uint32_t surfaces[WARP_KMT_HANDLE_LIMIT];
+        uint32_t surfaces[WARP_KMT_HANDLE_LIMIT],origins[WARP_KMT_HANDLE_LIMIT];
         uint32_t count=(uint32_t)second,expected=(uint32_t)third,unique=0;
         if (!count || !expected || expected>count || expected>WARP_KMT_HANDLE_LIMIT)
             return 0xc000000d;
@@ -136,6 +136,11 @@ static uint32_t composition_dispatch(unsigned op,uint64_t first,uint64_t second,
             while (j<unique && surfaces[j]!=surface) j++;
             if (j<unique) continue;
             if (unique==expected) return 0xc000000d;
+            int32_t rect[4];
+            guest_read(rect,first+(uint64_t)i*24+8,16);
+            origins[unique]=luid==1 && rect[0]>=0 && rect[1]>=0 &&
+                rect[0]<rect[2] && rect[1]<rect[3] && rect[2]<=2048 && rect[3]<=2048
+                ? (unsigned)rect[0]|((unsigned)rect[1]<<16) : 0;
             surfaces[unique++]=surface;
         }
         if (unique!=expected) return 0xc000000d;
@@ -150,6 +155,13 @@ static uint32_t composition_dispatch(unsigned op,uint64_t first,uint64_t second,
             if (!i) {
                 token=values[0];
                 binding=values[1];
+            }
+            if (origins[i]) {
+                status=process_request(RPC_COMPOSITION_TOKEN_ORIGIN,token,origins[i],NULL,NULL,values);
+                if (status) {
+                    process_request(RPC_NATIVE_OBJECT_CLOSE,token,0,NULL,NULL,values);
+                    return status;
+                }
             }
         }
         guest_write(id,&binding,8);

@@ -3,7 +3,7 @@
  * and presentation tokens. Tagged backings never name KMT allocations. */
 struct browser_atlas {
     uint64_t address;
-    unsigned width,height,format,key,binding,handle;
+    unsigned width,height,format,key,binding,handle,origin;
 };
 static struct browser_atlas browser_atlases[128];
 static unsigned next_browser_atlas;
@@ -36,7 +36,7 @@ EXPORT("createBrowserAtlas") unsigned create_browser_atlas(uint64_t address,unsi
     resource=v[0];
     if (process_request(RPC_COMPOSITION_SURFACE_BIND,handle,resource,NULL,NULL,v)) goto failed;
     begin_mapping();
-    *a=(struct browser_atlas){address,w,h,format,key,v[0],handle};
+    *a=(struct browser_atlas){address,w,h,format,key,v[0],handle,0};
     end_mapping();
     process_request(RPC_NATIVE_OBJECT_CLOSE,resource,0,NULL,NULL,v);
     return handle;
@@ -91,6 +91,12 @@ EXPORT("presentBrowserAtlases") unsigned present_browser_atlases(unsigned token)
     for (unsigned i=0;i<128;i++) {
         unsigned key=browser_atlases[i].key;
         if (key && !process_request(RPC_COMPOSITION_PRESENT,token,key,NULL,NULL,v)) {
+            unsigned count=v[2];
+            for (unsigned j=0;j<count;j++) {
+                if (j && process_request(RPC_COMPOSITION_TOKEN_ENTRY,token,j,NULL,NULL,v)) break;
+                struct browser_atlas *a=browser_atlas_for(v[1]);
+                if (a && a->binding==v[0]) a->origin=v[3];
+            }
             end_mapping();
             return 0;
         }

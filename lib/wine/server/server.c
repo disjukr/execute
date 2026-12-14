@@ -79,7 +79,7 @@ static const struct object_ops composition_surface_ops = {
  * closes or rebinds a surface before submission. */
 struct composition_update {
     struct object *resource;
-    unsigned binding;
+    unsigned binding,origin;
 };
 struct composition_token {
     struct object obj;
@@ -841,6 +841,18 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         release_object(surface);
         return get_error();
     }
+    case RPC_COMPOSITION_TOKEN_ORIGIN: {
+        struct composition_token *token=(struct composition_token *)
+            get_handle_obj(p,handle,1,&composition_token_ops);
+        if (!token) return get_error();
+        unsigned status=STATUS_INVALID_PARAMETER;
+        if (!token->submitted && token->count) {
+            token->updates[token->count-1].origin=timeout;
+            status=STATUS_SUCCESS;
+        }
+        release_object(token);
+        return status;
+    }
     case RPC_COMPOSITION_PRESENT:
     case RPC_COMPOSITION_TOKEN_ENTRY: {
         struct composition_token *token=(struct composition_token *)
@@ -869,6 +881,7 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
             result[0]=update->binding;
             result[1]=((struct warp_resource *)update->resource)->backing;
             result[2]=token->count;
+            result[3]=update->origin;
         }
         release_object(token);
         return status;
@@ -915,7 +928,7 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
                 }
                 if (!status) {
                     token->updates[token->count++]=(struct composition_update){
-                        grab_object(surface->resource),surface->binding};
+                        grab_object(surface->resource),surface->binding,0};
                     result[0]=timeout ? timeout : alloc_handle_no_access_check(p,token,1,0);
                     result[1]=surface->binding;
                     status=get_error();

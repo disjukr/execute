@@ -441,7 +441,16 @@ static int scene_front_buffer(struct composition_scene *s,struct composition_res
     __builtin_memcpy(rect,bounds,sizeof(rect));
     if (rect[0] || rect[1] || !(rect[2]>=1 && rect[2]<=a->width && rect[3]>=1 && rect[3]<=a->height)) return 1;
     unsigned w=rect[2],h=rect[3],slots=(w*h+3)/4;
-    if (!guest_can_access(a->address,((h-1)*a->width+w)*4,READ)) return 1;
+    /* WinUI rotates padded front buffers within a shared atlas. The
+     * submitted allocation includes a one-texel sampling border. */
+    unsigned left=a->origin&65535,top=a->origin>>16;
+    if (left+w>a->width || top+h>a->height) return 1;
+    if (left+w+2<=a->width && top+h+2<=a->height) {
+        ++left;
+        ++top;
+    }
+    uint64_t start=a->address+(top*a->width+left)*4;
+    if (!guest_can_access(start,((h-1)*a->width+w)*4,READ)) return 1;
     struct scene_record *out=scene_reserve(s,slots+3);
     if (!out) return 0;
     out[0]=(struct scene_record){0,x,y,DCOMP_BEGIN_TRANSLATION};
@@ -449,7 +458,7 @@ static int scene_front_buffer(struct composition_scene *s,struct composition_res
     out[slots+1]=(struct scene_record){0};
     for (unsigned j=0;j<h;j++) {
         uint8_t *row=(uint8_t *)(out+2)+j*w*4;
-        guest_read(row,a->address+j*a->width*4,w*4);
+        guest_read(row,start+j*a->width*4,w*4);
         if (a->format==28) for (unsigned i=0;i<w*4;i+=4) {
             uint8_t red=row[i]; row[i]=row[i+2]; row[i+2]=red;
         }
