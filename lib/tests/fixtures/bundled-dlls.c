@@ -725,6 +725,25 @@ static void check_guest_apc(HMODULE kernel)
     CloseHandle(waiting_event);
 }
 
+static void check_range_locks(HMODULE kernel)
+{
+    BOOL (WINAPI *lock)(HANDLE,DWORD,DWORD,DWORD,DWORD,OVERLAPPED *)=(void *)required(kernel,"LockFileEx");
+    BOOL (WINAPI *unlock)(HANDLE,DWORD,DWORD,DWORD,OVERLAPPED *)=(void *)required(kernel,"UnlockFileEx");
+    static const WCHAR path[]=L"C:\\Apps\\locks.dat";
+    HANDLE first=CreateFileW(path,GENERIC_READ|GENERIC_WRITE,3,NULL,CREATE_ALWAYS,0,NULL);
+    HANDLE second=CreateFileW(path,GENERIC_READ|GENERIC_WRITE,3,NULL,OPEN_EXISTING,0,NULL);
+    OVERLAPPED io={.Offset=3,.OffsetHigh=1};
+    DWORD flags=LOCKFILE_EXCLUSIVE_LOCK|LOCKFILE_FAIL_IMMEDIATELY;
+    if (first==INVALID_HANDLE_VALUE || second==INVALID_HANDLE_VALUE ||
+        !lock(first,LOCKFILE_FAIL_IMMEDIATELY,0,7,0,&io) ||
+        !lock(second,LOCKFILE_FAIL_IMMEDIATELY,0,7,0,&io) ||
+        !unlock(second,0,7,0,&io) || lock(second,flags,0,7,0,&io) ||
+        GetLastError()!=ERROR_LOCK_VIOLATION || !unlock(first,0,7,0,&io) ||
+        !lock(second,flags,0,7,0,&io) || !unlock(second,0,7,0,&io)) ExitProcess(2241);
+    CloseHandle(second);
+    CloseHandle(first);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -744,6 +763,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_range_locks(kernel32);
     check_guest_apc(kernel32);
     check_thread_context(kernel32);
     check_profile_file(kernel32);

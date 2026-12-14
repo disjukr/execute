@@ -280,10 +280,10 @@ BOOL WINAPI RemoveDirectoryW(LPCWSTR name)
     return !status;
 }
 
-static BOOL file_range_lock(HANDLE file,DWORD low,DWORD high,DWORD size_low,DWORD size_high,BOOL unlock)
+static BOOL file_range_lock(HANDLE file,DWORD low,DWORD high,DWORD size_low,DWORD size_high,DWORD flags)
 {
     if ((ULONG_PTR)file>MAXDWORD) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
-    unsigned range[]={low,high,size_low,size_high,unlock};
+    unsigned range[]={low,high,size_low,size_high,flags};
     DWORD status=GuiRequest(NULL,GUI_FILE_RANGE_LOCK,(ULONG_PTR)file,range);
     if (status) SetLastError(status);
     return !status;
@@ -297,6 +297,35 @@ BOOL WINAPI LockFile(HANDLE file,DWORD low,DWORD high,DWORD size_low,DWORD size_
 BOOL WINAPI UnlockFile(HANDLE file,DWORD low,DWORD high,DWORD size_low,DWORD size_high)
 {
     return file_range_lock(file,low,high,size_low,size_high,TRUE);
+}
+
+static BOOL file_range_ex(HANDLE file,DWORD flags,DWORD reserved,DWORD low,DWORD high,OVERLAPPED *io)
+{
+    if (!io || reserved) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    BOOL ret=file_range_lock(file,io->Offset,io->OffsetHigh,low,high,flags);
+    DWORD error=ret ? 0 : GetLastError();
+    io->InternalHigh=0;
+    io->Internal=ret ? STATUS_SUCCESS : error==ERROR_LOCK_VIOLATION ? STATUS_FILE_LOCK_CONFLICT :
+        error==ERROR_NOT_LOCKED ? STATUS_RANGE_NOT_LOCKED : error==ERROR_INVALID_HANDLE ? STATUS_INVALID_HANDLE :
+        error==ERROR_ACCESS_DENIED ? STATUS_ACCESS_DENIED : STATUS_INVALID_PARAMETER;
+    if (io->hEvent && ((ULONG_PTR)io->hEvent&~1ull)) SetEvent((HANDLE)((ULONG_PTR)io->hEvent&~1ull));
+    if (!ret) SetLastError(error);
+    return ret;
+}
+
+BOOL WINAPI LockFileEx(HANDLE file,DWORD flags,DWORD reserved,DWORD low,DWORD high,OVERLAPPED *io)
+{
+    if (flags&~(LOCKFILE_EXCLUSIVE_LOCK|LOCKFILE_FAIL_IMMEDIATELY)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    DWORD mode=(flags&LOCKFILE_EXCLUSIVE_LOCK ? 0 : 2) | (flags&LOCKFILE_FAIL_IMMEDIATELY ? 0 : 4);
+    return file_range_ex(file,mode,reserved,low,high,io);
+}
+
+BOOL WINAPI UnlockFileEx(HANDLE file,DWORD reserved,DWORD low,DWORD high,OVERLAPPED *io)
+{
+    return file_range_ex(file,1,reserved,low,high,io);
 }
 
 BOOL WINAPI GetFileInformationByHandle(HANDLE file,BY_HANDLE_FILE_INFORMATION *info)

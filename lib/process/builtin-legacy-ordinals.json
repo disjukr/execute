@@ -663,7 +663,9 @@
     ["CopyContext","kernelbase.CopyContext"],
     ["SetXStateFeaturesMask","kernelbase.SetXStateFeaturesMask"],
     ["GetXStateFeaturesMask","kernelbase.GetXStateFeaturesMask"],
-    ["QueueUserAPC","kernelbase.QueueUserAPC"]
+    ["QueueUserAPC","kernelbase.QueueUserAPC"],
+    ["LockFileEx","kernelbase.LockFileEx"],
+    ["UnlockFileEx","kernelbase.UnlockFileEx"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

@@ -9,7 +9,7 @@ type Request =
   | { op: "fileRemoveDirectory"; path: string }
   | { op: "fileMove"; source: string; destination: string; replaceExisting: boolean }
   | { op: "fileHandleStat"; handle: number; buffer: SharedArrayBuffer }
-  | { op: "fileRangeLock"; handle: number; start: bigint; length: bigint; unlock: boolean }
+  | { op: "fileRangeLock"; handle: number; start: bigint; length: bigint; unlock: boolean; shared?: boolean; wait?: boolean }
   | { op: "fileFinalPath"; handle: number; opened: boolean; buffer: SharedArrayBuffer }
   | { op: "fileFlush"; handle: number }
   | { op: "fileSetTimes"; handle: number; times: ExecuteFileTimes }
@@ -68,19 +68,43 @@ interface OpenFile {
   writeAttributes: boolean;
   share: number;
   appendOnly: boolean;
-  locks?: {start: bigint; end: bigint}[];
+  locks?: RangeLock[];
 }
+interface RangeLock { start: bigint; end: bigint; shared: boolean }
 interface FileState {
+  waiters?: {file: OpenFile; lock: RangeLock; resolve: (result: Reply) => void}[];
   tail: Promise<void>;
   pending: number;
   handles: Set<OpenFile>;
 }
 
-function conflicts(state: FileState, owner: OpenFile | undefined, start: bigint, end: bigint) {
+function conflicts(state: FileState, owner: OpenFile | undefined, start: bigint, end: bigint,
+                   mode: "read" | "write" | "shared" | "exclusive" = "read") {
   if (start===end) return false;
-  for (const file of state.handles)
-    if (file!==owner && file.locks?.some(lock=>lock.start<end && start<lock.end)) return true;
+  for (const file of state.handles) for (const lock of file.locks??[]) {
+    if (lock.start>=end || start>=lock.end) continue;
+    if (mode==="read" && (lock.shared || file===owner)) continue;
+    if (mode==="write" && file===owner && !lock.shared) continue;
+    if (mode==="shared" && (lock.shared || (file===owner && start===lock.start && end===lock.end))) continue;
+    return true;
+  }
   return false;
+}
+
+function grantWaitingLocks(state: FileState) {
+  if (!state.waiters) return;
+  for (let i=0;i<state.waiters.length;) {
+    const {file,lock,resolve}=state.waiters[i];
+    if (!state.handles.has(file)) resolve({status:995});
+    else if (conflicts(state,file,lock.start,lock.end,lock.shared ? "shared" : "exclusive")) {
+      ++i;
+      continue;
+    } else {
+      (file.locks??=[]).push(lock);
+      resolve({status:0});
+    }
+    state.waiters.splice(i,1);
+  }
 }
 
 // Separate launches can share the same adapter. Serialize each path's read-modify-write
@@ -102,6 +126,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
     const key = file.key;
     const state = volume.get(key)!;
     state.handles.delete(file);
+    grantWaitingLocks(state);
     if (!state.pending && !state.handles.size) volume.delete(key);
   }
   function stateFor(key: string) {
@@ -200,7 +225,10 @@ export function guestFiles(fs: ExecuteFileSystem) {
       catch { return {status:1921}; } // ERROR_CANT_RESOLVE_FILENAME
       if (q.mode===CREATE_NEW && path.toLowerCase()!==q.path.toLowerCase()) return {status:FILE_EXISTS};
     }
-    return scheduleFiles([path],async (): Promise<Reply> => {
+    // A lock waiter must release the per-path transaction so another
+    // handle can close or issue the unlock that will wake it.
+    let pendingLock: Promise<Reply> | undefined;
+    const result=await scheduleFiles([path],async (): Promise<Reply> => {
         const key=objectKey(path);
         const state=volume.get(key)!;
         if (disposed || exited.has(pid)) return { status: 6 };
@@ -352,9 +380,15 @@ export function guestFiles(fs: ExecuteFileSystem) {
             const index=file.locks?.findIndex(lock=>lock.start===start && lock.end===end) ?? -1;
             if (index<0) return {status:158}; // ERROR_NOT_LOCKED
             file.locks!.splice(index,1);
+            grantWaitingLocks(state);
           } else {
-            if (conflicts(state,undefined,start,end)) return {status:33}; // ERROR_LOCK_VIOLATION
-            (file.locks??=[]).push({start,end});
+            const lock={start,end,shared:!!q.shared};
+            if (conflicts(state,file,start,end,lock.shared ? "shared" : "exclusive")) {
+              if (!q.wait) return {status:33}; // ERROR_LOCK_VIOLATION
+              pendingLock=new Promise(resolve=>(state.waiters??=[]).push({file,lock,resolve}));
+              return {status:0};
+            }
+            (file.locks??=[]).push(lock);
           }
           return {status:0};
         }
@@ -477,7 +511,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
             ? new Uint8Array(await contents.arrayBuffer())
             : contents;
         const offset = file.appendOnly ? bytes.length : file.offset;
-        if (conflicts(state,file,BigInt(offset),BigInt(offset)+BigInt(q.bytes.length))) return {status:33};
+        if (conflicts(state,file,BigInt(offset),BigInt(offset)+BigInt(q.bytes.length),"write")) return {status:33};
         const updated = new Uint8Array(
           Math.max(bytes.length, offset + q.bytes.length),
         );
@@ -487,6 +521,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
         file.offset = offset + q.bytes.length;
         return { status: 0, values: [q.bytes.length] };
     },file?.key);
+    return pendingLock ?? result;
   }
   return {
     request,
