@@ -311,6 +311,21 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
         FAILED(COMP_METHOD(rounded,6,read_size_fn)(rounded,&size)) || size.x!=4 || size.y!=6 ||
         FAILED(COMP_METHOD(rounded,10,read_size_fn)(rounded,&size)) || size.x!=320 || size.y!=500)
         ExitProcess(248);
+    {
+        static const IID six_id={0x7a38b2bd,0xcec8,0x4eeb,{0x83,0xf,0xd8,0xd0,0x7a,0xed,0xeb,0xc3}};
+        static const IID geom_id={0xe985217c,0x6a17,0x4207,{0xab,0xd8,0x5f,0xd3,0xdd,0x61,0x2a,0x9d}};
+        IUnknown *six,*geometry,*geometric;
+        typedef HRESULT (WINAPI *create_clip_fn)(IUnknown *,IUnknown *,IUnknown **);
+        if (FAILED(IUnknown_QueryInterface(projection,&six_id,(void **)&six)) ||
+            FAILED(IUnknown_QueryInterface(rounded,&geom_id,(void **)&geometry)) ||
+            FAILED(COMP_METHOD(six,7,create_clip_fn)(six,geometry,&geometric)) ||
+            FAILED(COMP_METHOD(geometric,6,get_fn)(geometric,&actual)) || actual!=geometry ||
+            FAILED(COMP_METHOD(geometric,7,child_fn)(geometric,NULL))) ExitProcess(248);
+        IUnknown_Release(actual);
+        IUnknown_Release(geometric);
+        IUnknown_Release(geometry);
+        IUnknown_Release(six);
+    }
     IUnknown_Release(rounded);
     IUnknown_Release(rect);
     IUnknown_Release(shape);

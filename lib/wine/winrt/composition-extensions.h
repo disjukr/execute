@@ -64,7 +64,7 @@ static const void *const compositor5_methods[]={PART_BASE,part_comment,part_set_
                                                 [10 ... 12]=part_unavailable,new_container_shape,part_unavailable,part_unavailable,
     empty_path_geometry,new_path_geometry,part_unavailable,new_rect_geometry,new_rounded_geometry,new_shape_visual,
     empty_sprite_shape,new_sprite_shape,part_unavailable,part_unavailable};
-static const void *const compositor6_methods[]={PART_BASE,[6 ... 9]=part_unavailable,boolean_animation};
+static const void *const compositor6_methods[]={PART_BASE,empty_geometric_clip,new_geometric_clip,part_unavailable,part_unavailable,boolean_animation};
 static const void *const compositor_interop_methods[]={PART_UNKNOWN,part_unavailable,part_unavailable,create_graphics_device};
 static const void *const wallpaper_methods[]={PART_BASE,part_wallpaper};
 static const void *const surface_partner_methods[]={PART_UNKNOWN,[3 ... 5]=part_unavailable,surface_from_dcomp,[7 ... 63]=part_unavailable};

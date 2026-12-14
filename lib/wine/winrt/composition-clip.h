@@ -6,6 +6,7 @@ struct winrt_clip {
     FLOAT left,top,right,bottom,radians;
     composition_point tl,tr,br,bl,anchor,center,offset,scale;
     composition_matrix32 matrix;
+    IInspectable *geometry,*viewbox;
 };
 #define CLIP_COMPONENT(kind,field) \
 static HRESULT WINAPI winrt_clip_get_##field(composition_member *self,kind *out) \
@@ -95,3 +96,48 @@ static HRESULT WINAPI rounded_rectangle(struct compositor_part *part,FLOAT l,FLO
     obj->tl=tl; obj->tr=tr; obj->br=br; obj->bl=bl;
     return S_OK;
 }
+static void destroy_geometric_clip(composition_value *value)
+{
+    struct winrt_clip *clip=(void *)value;
+    if (clip->geometry) IInspectable_Release(clip->geometry);
+    if (clip->viewbox) IInspectable_Release(clip->viewbox);
+    destroy_properties(value);
+}
+static HRESULT clip_read_ref(IInspectable *value,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=value;
+    if (value) IInspectable_AddRef(value);
+    return S_OK;
+}
+static HRESULT clip_replace_ref(IInspectable **field,IInspectable *value)
+{
+    if (value) IInspectable_AddRef(value);
+    IInspectable *previous=*field;
+    *field=value;
+    if (previous) IInspectable_Release(previous);
+    return S_OK;
+}
+static HRESULT WINAPI clip_geometry(composition_member *self,IInspectable **out)
+{ return clip_read_ref(((struct winrt_clip *)self->owner)->geometry,out); }
+static HRESULT WINAPI clip_set_geometry(composition_member *self,IInspectable *value)
+{ return clip_replace_ref(&((struct winrt_clip *)self->owner)->geometry,value); }
+static HRESULT WINAPI clip_viewbox(composition_member *self,IInspectable **out)
+{ return clip_read_ref(((struct winrt_clip *)self->owner)->viewbox,out); }
+static HRESULT WINAPI clip_set_viewbox(composition_member *self,IInspectable *value)
+{ return clip_replace_ref(&((struct winrt_clip *)self->owner)->viewbox,value); }
+static const void *const geometric_methods[]={COMPOSITION_VALUE_METHODS,
+    clip_geometry,clip_set_geometry,clip_viewbox,clip_set_viewbox};
+static HRESULT WINAPI new_geometric_clip(struct compositor_part *part,IInspectable *geometry,IInspectable **out)
+{
+    static const IID id={0xc840b581,0x81c9,0x4444,{0xa2,0xc1,0xcc,0xae,0xce,0x3a,0x50,0xe5}};
+    HRESULT hr=empty_rectangle(part,out);
+    if (FAILED(hr)) return hr;
+    composition_value *v=(void *)*out;
+    v->name=L"Windows.UI.Composition.CompositionGeometricClip";
+    v->primary=(composition_member){geometric_methods,v,&id};
+    v->destroy=destroy_geometric_clip;
+    return clip_set_geometry(&v->primary,geometry);
+}
+static HRESULT WINAPI empty_geometric_clip(struct compositor_part *part,IInspectable **out)
+{ return new_geometric_clip(part,NULL,out); }

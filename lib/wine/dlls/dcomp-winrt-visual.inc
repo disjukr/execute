@@ -99,26 +99,58 @@ static HRESULT projection_resolve_clip(visual *v)
     if (!p->clip) return S_OK;
     IUnknown *shape,*transform;
     BOOL inset=SUCCEEDED(IUnknown_QueryInterface(p->clip,&inset_id,(void **)&shape));
-    if (!inset && FAILED(IUnknown_QueryInterface(p->clip,&rectangle_id,(void **)&shape))) return E_NOINTERFACE;
-    const void *const *methods=(const void *const *)shape->lpVtbl;
+    BOOL geometric=!inset && FAILED(IUnknown_QueryInterface(p->clip,&rectangle_id,(void **)&shape));
+    HRESULT hr;
+    vtbl methods;
     typedef HRESULT (WINAPI *read_float)(IUnknown *,float *);
     typedef HRESULT (WINAPI *read_point)(IUnknown *,struct visual_point *);
     struct clip_rect bounds;
     struct visual_point radii[4]={0};
-    HRESULT hr=((read_float)methods[6])(shape,&bounds.bottom);
-    if (SUCCEEDED(hr)) hr=((read_float)methods[inset?8:12])(shape,&bounds.left);
-    if (SUCCEEDED(hr)) hr=((read_float)methods[inset?10:14])(shape,&bounds.right);
-    if (SUCCEEDED(hr)) hr=((read_float)methods[inset?12:16])(shape,&bounds.top);
-    if (!inset) {
-        static const UINT corners[]={18,20,10,8};
-        for (UINT i=0;i<4 && SUCCEEDED(hr);++i)
-            hr=((read_point)methods[corners[i]])(shape,&radii[i]);
-    }
-    IUnknown_Release(shape);
-    if (FAILED(hr)) return hr;
-    if (inset) {
-        bounds.right=p->size.x-bounds.right;
-        bounds.bottom=p->size.y-bounds.bottom;
+    if (geometric) {
+        static const IID id={0xc840b581,0x81c9,0x4444,{0xa2,0xc1,0xcc,0xae,0xce,0x3a,0x50,0xe5}};
+        static const IID rounded={0x8770c822,0x1d50,0x4b8b,{0xb0,0x13,0x7c,0x9a,0x0e,0x46,0x93,0x5f}};
+        static const IID rect={0x0cd51428,0x5356,0x4246,{0xae,0xcf,0x7a,0x0b,0x76,0x97,0x54,0}};
+        IUnknown *clip,*geometry=NULL;
+        hr=IUnknown_QueryInterface(p->clip,&id,(void **)&clip);
+        if (FAILED(hr)) return hr;
+        HRESULT (WINAPI *get)(IUnknown *,IUnknown **)=(void *)((vtbl)clip->lpVtbl)[6];
+        hr=get(clip,&geometry);
+        IUnknown_Release(clip);
+        if (FAILED(hr)) return hr;
+        if (!geometry) return visual_clip_object(v,NULL);
+        BOOL curved=SUCCEEDED(IUnknown_QueryInterface(geometry,&rounded,(void **)&shape));
+        if (!curved) hr=IUnknown_QueryInterface(geometry,&rect,(void **)&shape);
+        IUnknown_Release(geometry);
+        if (FAILED(hr)) return visual_clip_object(v,NULL);
+        struct visual_point origin,size,radius={0};
+        vtbl table=(vtbl)shape->lpVtbl;
+        if (curved) hr=((read_point)table[6])(shape,&radius);
+        if (SUCCEEDED(hr)) hr=((read_point)table[curved?8:6])(shape,&origin);
+        if (SUCCEEDED(hr)) hr=((read_point)table[curved?10:8])(shape,&size);
+        IUnknown_Release(shape);
+        if (FAILED(hr)) return hr;
+        bounds=(struct clip_rect){origin.x,origin.y,origin.x+size.x,origin.y+size.y};
+        for (UINT i=0;i<4;i++) {
+            radii[i].x=min(radius.x,size.x/2);
+            radii[i].y=min(radius.y,size.y/2);
+        }
+    } else {
+        methods=(vtbl)shape->lpVtbl;
+        hr=((read_float)methods[6])(shape,&bounds.bottom);
+        if (SUCCEEDED(hr)) hr=((read_float)methods[inset?8:12])(shape,&bounds.left);
+        if (SUCCEEDED(hr)) hr=((read_float)methods[inset?10:14])(shape,&bounds.right);
+        if (SUCCEEDED(hr)) hr=((read_float)methods[inset?12:16])(shape,&bounds.top);
+        if (!inset) {
+            static const UINT corners[]={18,20,10,8};
+            for (UINT i=0;i<4 && SUCCEEDED(hr);++i)
+                hr=((read_point)methods[corners[i]])(shape,&radii[i]);
+        }
+        IUnknown_Release(shape);
+        if (FAILED(hr)) return hr;
+        if (inset) {
+            bounds.right=p->size.x-bounds.right;
+            bounds.bottom=p->size.y-bounds.bottom;
+        }
     }
     if (SUCCEEDED(IUnknown_QueryInterface(p->clip,&transform_id,(void **)&transform))) {
         methods=(const void *const *)transform->lpVtbl;
