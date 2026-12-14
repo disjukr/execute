@@ -436,11 +436,9 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
   createEffect(
     () => ({
       fs: props.fileSystem,
-      items: props.shortcuts.map(({ path, label, args, cwd }) => ({
-        path: windowsPath(path),
-        label,
-        args,
-        cwd,
+      items: props.shortcuts.map(shortcut => ({
+        ...shortcut,
+        path: windowsPath(shortcut.path),
       })),
     }),
     ({ fs, items }) => {
