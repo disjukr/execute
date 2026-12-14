@@ -112,3 +112,36 @@ DWORD WINAPI GetLogicalDrives(void)
     if (!mask) SetLastError(ERROR_NOT_READY);
     return mask;
 }
+
+/* Use the same per-drive numbering as the guest volume GUID above. */
+DWORD WINAPI QueryDosDeviceW(LPCWSTR name,WCHAR *buffer,DWORD capacity)
+{
+    WCHAR list[26*3+1], *end=list;
+    if (!name) {
+        DWORD mask=GetLogicalDrives();
+        if (!mask) return 0;
+        for (int drive=0;drive<26;drive++) if (mask&(1u<<drive)) {
+            *end++='A'+drive;
+            *end++=':';
+            *end++=0;
+        }
+    } else {
+        if (!full_path_is_drive(name[0]) || name[1]!=':' || name[2] || GetDriveTypeW(name)<=DRIVE_NO_ROOT_DIR) {
+            SetLastError(ERROR_FILE_NOT_FOUND);
+            return 0;
+        }
+        unsigned drive=full_path_ascii_lower(name[0])-'a'+1;
+        static const WCHAR prefix[]=L"\\Device\\HarddiskVolume";
+        memcpy(list,prefix,sizeof(prefix));
+        end+=ARRAY_SIZE(prefix)-1;
+        if (drive>=10) *end++='0'+drive/10;
+        *end++='0'+drive%10;
+        *end++=0;
+    }
+    *end++=0;
+    DWORD count=end-list;
+    if (capacity<count) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return 0; }
+    if (!buffer) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
+    memcpy(buffer,list,count*sizeof(WCHAR));
+    return count;
+}

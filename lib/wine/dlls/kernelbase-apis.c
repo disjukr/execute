@@ -151,6 +151,23 @@ DWORD WINAPI GetDynamicTimeZoneInformation(DYNAMIC_TIME_ZONE_INFORMATION *info)
     return TIME_ZONE_ID_UNKNOWN;
 }
 
+DWORD WINAPI GetTimeZoneInformation(TIME_ZONE_INFORMATION *info)
+{
+    DYNAMIC_TIME_ZONE_INFORMATION zone;
+    if (!info) { SetLastError(ERROR_INVALID_PARAMETER); return TIME_ZONE_ID_INVALID; }
+    DWORD result=GetDynamicTimeZoneInformation(&zone);
+    if (result!=TIME_ZONE_ID_INVALID) registry_copy(info,&zone,sizeof(*info));
+    return result;
+}
+
+BOOL WINAPI GetOsManufacturingMode(BOOL *enabled)
+{
+    if (!enabled) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    /* A browser process group always represents a running desktop. */
+    *enabled=FALSE;
+    return TRUE;
+}
+
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 static NTSTATUS guest_query_thread_times(HANDLE thread,KERNEL_USER_TIMES *times)
 {
@@ -702,8 +719,36 @@ static unsigned guest_sid_field(WCHAR *out,DWORD number)
     return n+1;
 }
 
+/* The scoped filesystem is single-user. It has no host ACL provider.
+ * Build a self-relative owner descriptor from the guest's token. */
+BOOL WINAPI execute_GetFileSecurityW(LPCWSTR path,SECURITY_INFORMATION requested,
+                                     PSECURITY_DESCRIPTOR descriptor,DWORD capacity,DWORD *needed)
+{
+    if (!path || !needed) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    if (GetFileAttributesW(path)==INVALID_FILE_ATTRIBUTES) return FALSE;
+    if (requested & ~OWNER_SECURITY_INFORMATION) { SetLastError(ERROR_NOT_SUPPORTED); return FALSE; }
+    union { TOKEN_USER user; BYTE data[sizeof(TOKEN_USER)+SECURITY_MAX_SID_SIZE]; } owner;
+    ULONG size=0;
+    if (requested & OWNER_SECURITY_INFORMATION) {
+        NTSTATUS status=guest_effective_user(&owner,sizeof(owner),&size);
+        if (status) { SetLastError(RtlNtStatusToDosError(status)); return FALSE; }
+        size=RtlLengthSid(owner.user.User.Sid);
+    }
+    SECURITY_DESCRIPTOR_RELATIVE sd={SECURITY_DESCRIPTOR_REVISION,0,SE_SELF_RELATIVE};
+    *needed=sizeof(sd)+size;
+    if (capacity<*needed) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return FALSE; }
+    if (!descriptor) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    if (size) {
+        sd.Owner=sizeof(sd);
+        memcpy((BYTE *)descriptor+sd.Owner,owner.user.User.Sid,size);
+    }
+    memcpy(descriptor,&sd,sizeof(sd));
+    return TRUE;
+}
+
 static const WCHAR *guest_volume_chr(const WCHAR *,WCHAR);
 #include "wine-kernelbase-apis.inc"
+#include "kernelbase-token-access.h"
 #undef NtWaitForMultipleObjects
 #undef NtOpenEvent
 #undef NtFreeVirtualMemory
@@ -1000,3 +1045,5 @@ char WINAPI ExecuteRtlSetThreadPlaceholderCompatibilityMode(char mode)
     NtCurrentTeb()->PlaceholderCompatibilityMode=mode;
     return previous;
 }
+
+#include "kernelbase-rtl-platform.h"

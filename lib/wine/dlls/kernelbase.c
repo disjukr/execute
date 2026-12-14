@@ -441,8 +441,9 @@ BOOL WINAPI SetHandleInformation(HANDLE file,DWORD mask,DWORD flags)
 DWORD WINAPI GetFileType(HANDLE file)
 {
     if (is_pipe_handle(file)) {
-        DWORD flags;
-        return GetHandleInformation(file,&flags) ? FILE_TYPE_PIPE : FILE_TYPE_UNKNOWN;
+        DWORD args[]={HandleToULong(file),0,0};
+        if (!pipe_operation(1,args)) return FILE_TYPE_UNKNOWN;
+        return args[1] ? FILE_TYPE_CHAR : FILE_TYPE_PIPE;
     }
     if (is_console_output(file)) {
         DWORD status=GuiRequest(NULL,GUI_CONSOLE_OUTPUT,(ULONG_PTR)file,NULL);
@@ -469,6 +470,8 @@ BOOL WINAPI DeviceIoControl(HANDLE file,DWORD code,void *input,DWORD in_size,
 {
     if (returned) *returned=0;
     if (overlapped) { SetLastError(ERROR_NOT_SUPPORTED); return FALSE; }
+    if ((code>>16)==0x50 && is_pipe_handle(file))
+        return console_request(file,code,input,in_size,NULL,0,output,out_size,returned);
     FILE_STANDARD_INFO info;
     if (!GetFileInformationByHandleEx(file,FileStandardInfo,&info,sizeof(info))) return FALSE;
     switch (code) {
@@ -497,7 +500,8 @@ BOOL WINAPI DeviceIoControl(HANDLE file,DWORD code,void *input,DWORD in_size,
 }
 
 /* Wine kernelbase/file.c copies ordinary data in 64 KiB blocks. */
-static BOOL copy_guest_file(LPCWSTR source,LPCWSTR destination,BOOL fail_if_exists,BOOL preserve_metadata)
+static BOOL copy_guest_file(LPCWSTR source,LPCWSTR destination,BOOL fail_if_exists,BOOL preserve_metadata,
+                            LPPROGRESS_ROUTINE progress,void *context)
 {
     if (!source || !destination) {
         SetLastError(ERROR_INVALID_PARAMETER);
@@ -520,7 +524,20 @@ static BOOL copy_guest_file(LPCWSTR source,LPCWSTR destination,BOOL fail_if_exis
                            fail_if_exists ? CREATE_NEW : CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL);
         if (output==INVALID_HANDLE_VALUE) error=GetLastError();
     }
+    LARGE_INTEGER total={0},done={0};
+    BOOL cancel=FALSE;
+    if (progress && !error && !GetFileSizeEx(input,&total)) error=GetLastError();
     while (!error) {
+        if (progress) {
+            DWORD action=progress(total,done,total,done,1,done.QuadPart ? CALLBACK_CHUNK_FINISHED :
+                                  CALLBACK_STREAM_SWITCH,input,output,context);
+            if (action==PROGRESS_CANCEL || action==PROGRESS_STOP) {
+                cancel=action==PROGRESS_CANCEL;
+                error=ERROR_REQUEST_ABORTED;
+                break;
+            }
+            if (action==PROGRESS_QUIET) progress=NULL;
+        }
         DWORD count;
         if (!ReadFile(input,buffer,capacity,&count,NULL)) { error=GetLastError(); break; }
         if (!count) break;
@@ -533,6 +550,7 @@ static BOOL copy_guest_file(LPCWSTR source,LPCWSTR destination,BOOL fail_if_exis
             }
             if (!written) { error=ERROR_WRITE_FAULT; break; }
             offset+=written;
+            done.QuadPart+=written;
         }
     }
     DWORD attributes=0;
@@ -546,6 +564,7 @@ static BOOL copy_guest_file(LPCWSTR source,LPCWSTR destination,BOOL fail_if_exis
     if (attributes && !error) SetFileAttributesW(destination,attributes);
     if (output!=INVALID_HANDLE_VALUE && !CloseHandle(output) && !error) error=GetLastError();
     if (input!=INVALID_HANDLE_VALUE) CloseHandle(input);
+    if (cancel) DeleteFileW(destination);
     HeapFree(GetProcessHeap(),0,buffer);
     SetLastError(error);
     return !error;
@@ -553,7 +572,29 @@ static BOOL copy_guest_file(LPCWSTR source,LPCWSTR destination,BOOL fail_if_exis
 
 BOOL WINAPI CopyFileW(LPCWSTR source,LPCWSTR destination,BOOL fail_if_exists)
 {
-    return copy_guest_file(source,destination,fail_if_exists,FALSE);
+    return copy_guest_file(source,destination,fail_if_exists,FALSE,NULL,NULL);
+}
+
+BOOL WINAPI MoveFileWithProgressW(LPCWSTR source,LPCWSTR destination,LPPROGRESS_ROUTINE progress,
+                                  LPVOID context,DWORD flags)
+{
+    if (MoveFileExW(source,destination,flags)) return TRUE;
+    if (!(flags&MOVEFILE_COPY_ALLOWED) || GetLastError()!=ERROR_NOT_SAME_DEVICE) return FALSE;
+    if (!copy_guest_file(source,destination,!(flags&MOVEFILE_REPLACE_EXISTING),TRUE,progress,context))
+        return FALSE;
+    /* MoveFileEx leaves both copies if the source cannot be deleted. */
+    DeleteFileW(source);
+    return TRUE;
+}
+
+BOOL WINAPI SetLocalTime(const SYSTEMTIME *time)
+{
+    FILETIME value;
+    if (!time) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    if (!SystemTimeToFileTime(time,&value)) return FALSE;
+    /* The guest token has no SeSystemtimePrivilege. */
+    SetLastError(ERROR_PRIVILEGE_NOT_HELD);
+    return FALSE;
 }
 
 HRESULT WINAPI CopyFile2(LPCWSTR source,LPCWSTR destination,COPYFILE2_EXTENDED_PARAMETERS *params)
@@ -561,7 +602,7 @@ HRESULT WINAPI CopyFile2(LPCWSTR source,LPCWSTR destination,COPYFILE2_EXTENDED_P
     if (params && params->dwSize!=sizeof(*params)) return E_INVALIDARG;
     if (params && ((params->dwCopyFlags & ~COPY_FILE_FAIL_IF_EXISTS) ||
         params->pProgressRoutine || params->pfCancel)) return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
-    return copy_guest_file(source,destination,params && (params->dwCopyFlags & COPY_FILE_FAIL_IF_EXISTS),TRUE)
+    return copy_guest_file(source,destination,params && (params->dwCopyFlags & COPY_FILE_FAIL_IF_EXISTS),TRUE,NULL,NULL)
         ? S_OK : HRESULT_FROM_WIN32(GetLastError());
 }
 
@@ -1252,6 +1293,10 @@ HMODULE WINAPI LoadLibraryExW(LPCWSTR name, HANDLE reserved, DWORD flags)
         SetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
+    /* LOAD_LIBRARY_SEARCH_SYSTEM32_NO_FORWARDER. The guest loader
+     * resolves API-set names against its schema before entering the
+     * system scope and does not search a separate forwarders directory. */
+    if (flags==0x4000) flags=LOAD_LIBRARY_SEARCH_SYSTEM32;
     const DWORD data_flags=LOAD_LIBRARY_AS_DATAFILE|LOAD_LIBRARY_AS_IMAGE_RESOURCE;
     BOOL resources=(flags&data_flags) &&
         !(flags&~(data_flags|LOAD_WITH_ALTERED_SEARCH_PATH|LOAD_LIBRARY_SEARCH_SYSTEM32));

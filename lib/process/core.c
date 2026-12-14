@@ -1200,8 +1200,8 @@ static uint32_t native_create_file(uint64_t output,unsigned access,uint64_t attr
     guest_write(output,&handle,sizeof(handle));
     return 0;
 }
-__attribute__((import_module("browser"),import_name("fileWrite"))) int file_write(unsigned handle,uint64_t src,unsigned count,uint64_t written);
-__attribute__((import_module("browser"),import_name("fileRead"))) int file_read(unsigned handle,uint64_t dest,unsigned count,uint64_t bytes_read);
+__attribute__((import_module("browser"),import_name("fileWrite"))) int file_write(unsigned handle,uint64_t src,unsigned count,uint64_t written,uint64_t overlapped);
+__attribute__((import_module("browser"),import_name("fileRead"))) int file_read(unsigned handle,uint64_t dest,unsigned count,uint64_t bytes_read,uint64_t overlapped);
 __attribute__((import_module("browser"),import_name("fileClose"))) int file_close(unsigned handle);
 
 static int guest_file_or_console(uint64_t handle)
@@ -3259,8 +3259,9 @@ static int step(int allow_breakpoint_dispatch) {
     }
     case WRITE_FILE:
     case READ_FILE: {
-        int error = stack_argument(40) ? 87 :
-            ((slot-2)/2==WRITE_FILE ? file_write : file_read)(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
+        uint64_t overlapped=stack_argument(40);
+        int error = overlapped && (regs.gpr[1]&~0x0ffffffcULL)!=0x50000003 ? 87 :
+            ((slot-2)/2==WRITE_FILE ? file_write : file_read)(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],overlapped);
         if (error) set_error(error);
         regs.gpr[0] = !error;
         break;
@@ -3515,6 +3516,10 @@ static int step(int allow_breakpoint_dispatch) {
         break;
     case NT_QUERY_SYSTEM:
         regs.gpr[0]=query_guest_system_information(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
+        break;
+    case NT_QUERY_SYSTEM_EX:
+        regs.gpr[0]=query_guest_system_information_ex(regs.gpr[1],regs.gpr[2],regs.gpr[8],
+                                                      regs.gpr[9],stack_argument(40),stack_argument(48));
         break;
     case NT_QUERY_SYSTEM_TIME:
         regs.gpr[0]=query_guest_utc_time(regs.gpr[1]);

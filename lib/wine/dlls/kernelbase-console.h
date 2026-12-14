@@ -1,37 +1,81 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
- * Wine console.c hands output to condrv. The guest console uses the same
- * UTF-8 byte stream as _cputs, with handles owned by the process broker. */
+ * Wine's console entry points use a stream for standalone CONOUT$ and
+ * the OpenConsole message protocol for pseudoconsole clients. */
 static BOOL is_console_output(HANDLE handle)
 {
     return ((ULONG_PTR)handle & ~(ULONG_PTR)0x0ffffffc)==0x40000003;
 }
 
-UINT WINAPI GetConsoleOutputCP(void) { return CP_UTF8; }
+static BOOL console_error(DWORD status)
+{
+    SetLastError((LONG)status<0 ? RtlNtStatusToDosErrorNoTeb(status) : status);
+    return FALSE;
+}
+
+/* The browser copies only the declared buffers between guest address
+ * spaces. The same transport carries a server IOCTL or a client API. */
+static BOOL console_request(HANDLE handle,DWORD code,void *args,DWORD size,
+                            const void *extra,DWORD bytes,void *out,DWORD capacity,DWORD *returned)
+{
+    struct {
+        void *args;
+        DWORD size,bytes;
+        void *output;
+        DWORD capacity,returned;
+        const void *extra;
+    } packet={args,size,bytes,out,capacity,0,extra};
+    if ((size && !args) || (bytes && !extra) || (capacity && !out))
+        return console_error(ERROR_INVALID_ACCESS);
+    DWORD error=GuiRequest((HWND)handle,GUI_CONDRV,code,(unsigned *)&packet);
+    if (error) return console_error(error);
+    if (returned) *returned=packet.returned;
+    return TRUE;
+}
+
+static BOOL console_call(HANDLE handle,DWORD code,void *args,DWORD size)
+{
+    return console_request(handle,code,args,size,NULL,0,NULL,0,NULL);
+}
+
+static UINT console_cp(BOOL output)
+{
+    struct { DWORD page; BYTE output; } msg={0,output};
+    DWORD saved=GetLastError();
+    if (console_call(NULL,0x01000000,&msg,sizeof(msg))) return msg.page;
+    if (GetLastError()!=ERROR_INVALID_HANDLE) return 0;
+    SetLastError(saved);
+    return CP_UTF8;
+}
+
+UINT WINAPI GetConsoleOutputCP(void) { return console_cp(TRUE); }
+UINT WINAPI GetConsoleCP(void) { return console_cp(FALSE); }
 __declspec(dllimport) NTSTATUS WINAPI RtlUnicodeToUTF8N(char *,DWORD,DWORD *,const WCHAR *,DWORD);
 
 enum { IOCTL_CONDRV_GET_MODE, IOCTL_CONDRV_WRITE_CONSOLE };
 static BOOL console_ioctl(HANDLE handle, DWORD code, void *in, DWORD units,
                           void *out, DWORD capacity, DWORD *read)
 {
-    if (!is_console_output(handle)) {
-        SetLastError(ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
+    if (!is_console_output(handle)) return console_error(ERROR_INVALID_HANDLE);
+    DWORD channel=0;
+    DWORD status=GuiRequest((HWND)(ULONG_PTR)(code==IOCTL_CONDRV_WRITE_CONSOLE),
+                            GUI_CONSOLE_OUTPUT,(ULONG_PTR)handle,(unsigned *)&channel);
+    if (status) return console_error(status);
     if (code==IOCTL_CONDRV_GET_MODE) {
-        DWORD status=GuiRequest(NULL,GUI_CONSOLE_OUTPUT,(ULONG_PTR)handle,NULL);
-        if (status || !out) {
-            SetLastError(status ? status : ERROR_INVALID_ACCESS);
-            return FALSE;
-        }
-        *(DWORD *)out=ENABLE_PROCESSED_OUTPUT | ENABLE_WRAP_AT_EOL_OUTPUT;
+        if (!out) return console_error(ERROR_INVALID_ACCESS);
+        if (channel) {
+            DWORD mode=0;
+            if (!console_call(handle,0x01000001,&mode,sizeof(mode))) return FALSE;
+            *(DWORD *)out=mode;
+        } else *(DWORD *)out=ENABLE_PROCESSED_OUTPUT | ENABLE_WRAP_AT_EOL_OUTPUT;
         return TRUE;
+    }
+    if (units>INT_MAX || (units && !in)) return console_error(ERROR_INVALID_PARAMETER);
+    if (channel) {
+        struct { DWORD count; BYTE unicode; } msg={0,1};
+        return console_request(handle,0x01000006,&msg,sizeof(msg),in,units*2,NULL,0,NULL);
     }
     DWORD written;
     if (!units) return WriteFile(handle,"",0,&written,NULL);
-    if (!in || units>INT_MAX) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
     const WCHAR *text=in;
     while (units) {
         char bytes[3*512];
@@ -51,23 +95,148 @@ static BOOL console_ioctl(HANDLE handle, DWORD code, void *in, DWORD units,
 
 #include "wine-console-output.inc"
 
-/* CONOUT$ is a write stream. No screen buffer or color cells are attached.
- * Check the broker's live handle and access mask before reporting that. */
-static BOOL console_screen_request(HANDLE handle,BOOL write)
+BOOL WINAPI SetConsoleMode(HANDLE handle,DWORD mode)
 {
-    DWORD error=ERROR_INVALID_HANDLE;
-    if (is_console_output(handle))
-        error=GuiRequest((HWND)(ULONG_PTR)write,GUI_CONSOLE_OUTPUT,(ULONG_PTR)handle,NULL);
-    SetLastError(error ? error : ERROR_NOT_SUPPORTED);
-    return FALSE;
+    return console_call(handle,0x01000002,&mode,sizeof(mode));
+}
+
+BOOL WINAPI ReadConsoleW(HANDLE handle,void *buf,DWORD length,DWORD *count,CONSOLE_READCONSOLE_CONTROL *control)
+{
+    struct {
+        BYTE unicode,ctrlZ;
+        WORD nameLength;
+        DWORD initial,wakeup,keys,bytes;
+    } msg={1};
+    if (count) *count=0;
+    if (length>INT_MAX || (length && !buf)) return console_error(ERROR_INVALID_PARAMETER);
+    if (control) {
+        if (control->nLength!=sizeof(*control) || control->nInitialChars>length)
+            return console_error(ERROR_INVALID_PARAMETER);
+        msg.initial=control->nInitialChars*2;
+        msg.wakeup=control->dwCtrlWakeupMask;
+    }
+    WCHAR path[MAX_PATH];
+    DWORD n=GetModuleFileNameW(NULL,path,MAX_PATH);
+    if (n>=MAX_PATH) n=0;
+    DWORD start=n;
+    while (start && path[start-1]!='\\' && path[start-1]!='/') --start;
+    msg.nameLength=n-start;
+    DWORD prefix=msg.nameLength*2;
+    void *extra=path+start;
+    if (msg.initial) {
+        if (msg.initial>16*1024*1024) return console_error(ERROR_INVALID_PARAMETER);
+        extra=HeapAlloc(GetProcessHeap(),0,prefix+msg.initial);
+        if (!extra) return console_error(ERROR_OUTOFMEMORY);
+        memcpy(extra,path+start,prefix);
+        memcpy((BYTE *)extra+prefix,buf,msg.initial);
+    }
+    DWORD returned=0;
+    BOOL ok=console_request(handle,0x01000005,&msg,sizeof(msg),extra,prefix+msg.initial,
+                            buf,length*2,&returned);
+    if (extra!=path+start) HeapFree(GetProcessHeap(),0,extra);
+    if (!ok) return FALSE;
+    if (count) *count=min(returned,msg.bytes)/2;
+    if (control) control->dwControlKeyState=msg.keys;
+    return TRUE;
+}
+
+static BOOL console_screen(HANDLE handle,BOOL write,DWORD code,void *args,DWORD size)
+{
+    if (!is_console_output(handle)) return console_error(ERROR_INVALID_HANDLE);
+    DWORD channel=0;
+    DWORD error=GuiRequest((HWND)(ULONG_PTR)write,GUI_CONSOLE_OUTPUT,(ULONG_PTR)handle,(unsigned *)&channel);
+    if (error || !channel) return console_error(error ? error : ERROR_NOT_SUPPORTED);
+    return console_call(handle,code,args,size);
 }
 
 BOOL WINAPI GetConsoleScreenBufferInfo(HANDLE handle,CONSOLE_SCREEN_BUFFER_INFO *info)
 {
-    return console_screen_request(handle,FALSE);
+    struct {
+        COORD size,cursor,origin;
+        WORD attributes;
+        COORD window,maximum;
+        WORD popup;
+        BYTE fullscreen;
+        COLORREF colors[16];
+    } msg={0};
+    if (!console_screen(handle,FALSE,0x02000007,&msg,sizeof(msg))) return FALSE;
+    if (!info) return console_error(ERROR_INVALID_ACCESS);
+    info->dwSize=msg.size;
+    info->dwCursorPosition=msg.cursor;
+    info->wAttributes=msg.attributes;
+    info->srWindow=(SMALL_RECT){msg.origin.X,msg.origin.Y,msg.origin.X+msg.window.X,msg.origin.Y+msg.window.Y};
+    info->dwMaximumWindowSize=msg.maximum;
+    return TRUE;
 }
 
 BOOL WINAPI SetConsoleTextAttribute(HANDLE handle,WORD attributes)
 {
-    return console_screen_request(handle,TRUE);
+    return console_screen(handle,TRUE,0x0200000d,&attributes,sizeof(attributes));
+}
+
+BOOL WINAPI SetConsoleCursorPosition(HANDLE handle,COORD position)
+{
+    return console_screen(handle,TRUE,0x0200000a,&position,sizeof(position));
+}
+
+BOOL WINAPI FlushConsoleInputBuffer(HANDLE handle)
+{
+    return console_call(handle,0x02000003,NULL,0);
+}
+
+static BOOL fill_console(HANDLE handle,WORD value,DWORD type,DWORD length,COORD position,DWORD *count)
+{
+    struct { COORD position; DWORD type; WORD value; DWORD length; } msg={position,type,value,length};
+    BOOL ok=console_screen(handle,TRUE,0x02000000,&msg,sizeof(msg));
+    if (count) *count=ok ? msg.length : 0;
+    return ok;
+}
+
+BOOL WINAPI FillConsoleOutputCharacterW(HANDLE handle,WCHAR c,DWORD length,COORD position,DWORD *count)
+{
+    return fill_console(handle,c,2,length,position,count);
+}
+
+BOOL WINAPI FillConsoleOutputAttribute(HANDLE handle,WORD attr,DWORD length,COORD position,DWORD *count)
+{
+    return fill_console(handle,attr,3,length,position,count);
+}
+
+BOOL WINAPI ScrollConsoleScreenBufferW(HANDLE handle,const SMALL_RECT *rect,const SMALL_RECT *clip,
+                                       COORD destination,const CHAR_INFO *fill)
+{
+    if (!rect || !fill) return console_error(ERROR_INVALID_PARAMETER);
+    struct { SMALL_RECT area,clip; BYTE hasClip,unicode; COORD dest; CHAR_INFO fill; } msg={0};
+    msg.area=*rect;
+    if (clip) { msg.clip=*clip; msg.hasClip=1; }
+    msg.unicode=1;
+    msg.dest=destination;
+    msg.fill=*fill;
+    return console_screen(handle,TRUE,0x0200000c,&msg,sizeof(msg));
+}
+
+DWORD WINAPI GetConsoleTitleW(WCHAR *title,DWORD length)
+{
+    struct { DWORD length; BYTE unicode,original; } msg={0,1,0};
+    DWORD returned=0;
+    if (!title || !length || length>INT_MAX) return console_error(ERROR_INVALID_PARAMETER);
+    if (!console_request(NULL,0x02000014,&msg,sizeof(msg),NULL,0,title,length*2,&returned)) return 0;
+    DWORD n=min(length-1,returned/2);
+    if (n && !title[n-1]) --n;
+    title[n]=0;
+    return n;
+}
+
+BOOL WINAPI SetConsoleTitleW(LPCWSTR title)
+{
+    BYTE unicode=1;
+    if (!title) return console_error(ERROR_INVALID_PARAMETER);
+    return console_request(NULL,0x02000015,&unicode,1,title,wide_length(title)*2,NULL,0,NULL);
+}
+
+HWND WINAPI GetConsoleWindow(void)
+{
+    HWND hwnd=NULL;
+    if (!console_call(NULL,0x0300001f,&hwnd,sizeof(hwnd))) return NULL;
+    return hwnd;
 }

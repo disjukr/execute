@@ -3,6 +3,11 @@ unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 static NTSTATUS guest_cancel_file_io(HANDLE file,IO_STATUS_BLOCK *requested,IO_STATUS_BLOCK *result)
 {
+    if ((HandleToULong(file)&0xf0000003u)==0x50000003u) {
+        struct { DWORD handle,padding; IO_STATUS_BLOCK *requested; } query={HandleToULong(file),0,requested};
+        DWORD error=GuiRequest(NULL,GUI_PIPE,3,(unsigned *)&query);
+        return !error ? STATUS_SUCCESS : error==1168 ? STATUS_NOT_FOUND : STATUS_INVALID_HANDLE;
+    }
     if (GetFileType(file)==FILE_TYPE_UNKNOWN) return STATUS_INVALID_HANDLE;
     /* Guest files complete synchronously. No pending write can race this
        check, and an unrelated completion packet does not belong to a file. */

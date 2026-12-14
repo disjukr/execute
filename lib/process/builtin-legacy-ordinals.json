@@ -564,7 +564,25 @@
     ["FileTimeToLocalFileTime","kernelbase.FileTimeToLocalFileTime"],
     ["NeedCurrentDirectoryForExePathW","kernelbase.NeedCurrentDirectoryForExePathW"],
     ["GetThreadGroupAffinity","kernelbase.GetThreadGroupAffinity"],
-    ["GetNumaNodeProcessorMaskEx","kernelbase.GetNumaNodeProcessorMaskEx"]
+    ["GetNumaNodeProcessorMaskEx","kernelbase.GetNumaNodeProcessorMaskEx"],
+    ["GetConsoleCP","kernelbase.GetConsoleCP"],
+    ["ReadConsoleW","kernelbase.ReadConsoleW"],
+    ["SetConsoleMode","kernelbase.SetConsoleMode"],
+    ["SetConsoleCursorPosition","kernelbase.SetConsoleCursorPosition"],
+    ["ScrollConsoleScreenBufferW","kernelbase.ScrollConsoleScreenBufferW"],
+    ["FillConsoleOutputAttribute","kernelbase.FillConsoleOutputAttribute"],
+    ["FlushConsoleInputBuffer","kernelbase.FlushConsoleInputBuffer"],
+    ["FillConsoleOutputCharacterW","kernelbase.FillConsoleOutputCharacterW"],
+    ["SetConsoleTitleW","kernelbase.SetConsoleTitleW"],
+    ["GetConsoleTitleW","kernelbase.GetConsoleTitleW"],
+    ["GetConsoleWindow","kernelbase.GetConsoleWindow"],
+    ["MoveFileWithProgressW","kernelbase.MoveFileWithProgressW"],
+    ["SetLocalTime","kernelbase.SetLocalTime"],
+    ["GetTimeZoneInformation","kernelbase.GetTimeZoneInformation"],
+    ["QueryDosDeviceW","kernelbase.QueryDosDeviceW"],
+    ["GetOsManufacturingMode","kernelbase.GetOsManufacturingMode"],
+    ["ExpandEnvironmentStringsA","kernelbase.ExpandEnvironmentStringsA"],
+    ["EnumSystemLocalesW","kernelbase.EnumSystemLocalesW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -1057,7 +1075,17 @@
     ["NtCancelSynchronousIoFile","kernelbase.NtCancelSynchronousIoFile"],
     ["RtlDosPathNameToNtPathName_U","kernelbase.RtlDosPathNameToNtPathName_U"],
     ["RtlDosPathNameToRelativeNtPathName_U_WithStatus","kernelbase.RtlDosPathNameToRelativeNtPathName_U_WithStatus"],
-    ["RtlReleaseRelativeName","kernelbase.RtlReleaseRelativeName"]
+    ["RtlReleaseRelativeName","kernelbase.RtlReleaseRelativeName"],
+    ["NtQuerySystemEnvironmentValueEx","kernelbase.NtQuerySystemEnvironmentValueEx"],
+    ["RtlIsApiSetImplemented","kernelbase.RtlIsApiSetImplemented"],
+    ["NtSetSystemInformation","kernelbase.NtSetSystemInformation"],
+    ["RtlGetPersistedStateLocation","kernelbase.RtlGetPersistedStateLocation"],
+    ["NtQuerySecurityPolicy","kernelbase.NtQuerySecurityPolicy"],
+    ["ZwFilterBootOption","kernelbase.ZwFilterBootOption"],
+    ["RtlFindUnicodeSubstring","kernelbase.RtlFindUnicodeSubstring"],
+    ["RtlStringFromGUIDEx","kernelbase.RtlStringFromGUIDEx"],
+    ["RtlIsStateSeparationEnabled","kernelbase.RtlIsStateSeparationEnabled"],
+    ["NtQuerySystemInformationEx","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
@@ -1108,6 +1136,11 @@
     ["RegQueryValueExA","kernelbase.RegQueryValueExA"],
     ["RegEnumKeyExA","kernelbase.RegEnumKeyExA"],
     ["EventEnabled","ntdll.EtwEventEnabled"],
-    ["EventProviderEnabled","ntdll.EtwEventProviderEnabled"]
+    ["EventProviderEnabled","ntdll.EtwEventProviderEnabled"],
+    ["GetFileSecurityW","kernelbase.GetFileSecurityW"],
+    ["SetTokenInformation","kernelbase.SetTokenInformation"],
+    ["AdjustTokenPrivileges","kernelbase.AdjustTokenPrivileges"],
+    ["AccessCheck","kernelbase.AccessCheck"],
+    ["RegGetValueA","kernelbase.RegGetValueA"]
   ]
 }
