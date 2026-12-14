@@ -536,6 +536,35 @@ static void check_runtime_environment(HMODULE kernel)
     if (dos((43<<9)|(2<<5)|29,0,&file)) ExitProcess(2176);
 }
 
+static unsigned calendar_count,time_count;
+static BOOL CALLBACK first_calendar(WCHAR *name,CALID calendar)
+{
+    if (name && *name && calendar==CAL_GREGORIAN) ++calendar_count;
+    return FALSE;
+}
+
+static BOOL CALLBACK first_time_format(WCHAR *text)
+{
+    if (text && *text) ++time_count;
+    return FALSE;
+}
+
+static void check_locale_enumeration(HMODULE kernel)
+{
+    BOOL (WINAPI *times)(TIMEFMT_ENUMPROCW,LCID,DWORD)=(void *)required(kernel,"EnumTimeFormatsW");
+    BOOL (WINAPI *calendars)(CALINFO_ENUMPROCEXW,LCID,CALID,CALTYPE)=(void *)required(kernel,"EnumCalendarInfoExW");
+    INT (WINAPI *info)(LCID,CALID,CALTYPE,WCHAR *,INT,DWORD *)=(void *)required(kernel,"GetCalendarInfoW");
+    BOOL (WINAPI *version)(NLS_FUNCTION,const WCHAR *,NLSVERSIONINFOEX *)=(void *)required(kernel,"GetNLSVersionEx");
+    DWORD id=0;
+    NLSVERSIONINFOEX nls={.dwNLSVersionInfoSize=sizeof(nls)};
+    if (!times(first_time_format,0x409,0) || time_count!=1 ||
+        !calendars(first_calendar,0x409,CAL_GREGORIAN,CAL_SCALNAME) || calendar_count!=1 ||
+        !info(0x409,CAL_GREGORIAN,CAL_ICALINTVALUE|CAL_RETURN_NUMBER,NULL,0,&id) ||
+        id!=CAL_GREGORIAN) ExitProcess(2181);
+    if (!version(COMPARE_STRING,L"en-US",&nls) || !nls.dwNLSVersion || nls.dwEffectiveId!=0x409)
+        ExitProcess(2182);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -557,6 +586,7 @@ static void check_wine_imports(void)
     check_thread_affinity(kernel32);
     check_console_lifetime(kernel32);
     check_runtime_environment(kernel32);
+    check_locale_enumeration(kernel32);
     check_ui_languages(base);
     check_utf8_conversion();
     check_kernelbase_services();

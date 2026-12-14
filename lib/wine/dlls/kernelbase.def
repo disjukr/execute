@@ -740,3 +740,7 @@ LocalFileTimeToFileTime @806
 DosDateTimeToFileTime @807
 TzSpecificLocalTimeToSystemTime @808
 GetUserDefaultLangID @809
+GetNLSVersionEx @810
+GetCalendarInfoW @811
+EnumCalendarInfoExW @812
+EnumTimeFormatsW @813

@@ -635,7 +635,11 @@
     ["LocalFileTimeToFileTime","kernelbase.LocalFileTimeToFileTime"],
     ["DosDateTimeToFileTime","kernelbase.DosDateTimeToFileTime"],
     ["TzSpecificLocalTimeToSystemTime","kernelbase.TzSpecificLocalTimeToSystemTime"],
-    ["GetUserDefaultLangID","kernelbase.GetUserDefaultLangID"]
+    ["GetUserDefaultLangID","kernelbase.GetUserDefaultLangID"],
+    ["GetNLSVersionEx","kernelbase.GetNLSVersionEx"],
+    ["GetCalendarInfoW","kernelbase.GetCalendarInfoW"],
+    ["EnumCalendarInfoExW","kernelbase.EnumCalendarInfoExW"],
+    ["EnumTimeFormatsW","kernelbase.EnumTimeFormatsW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
