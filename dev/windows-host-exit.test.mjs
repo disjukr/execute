@@ -301,6 +301,14 @@ try {
           stats.readbacks++;
           return read.apply(this, args);
         };
+        const external = GPUQueue.prototype.copyExternalImageToTexture;
+        stats.externalCopies = 0;
+        stats.externalPixels = 0;
+        GPUQueue.prototype.copyExternalImageToTexture = function(src, dst, extent) {
+          stats.externalCopies++;
+          stats.externalPixels += (extent.width ?? extent[0]) * (extent.height ?? extent[1]);
+          return external.call(this, src, dst, extent);
+        };
         const write = GPUQueue.prototype.writeTexture;
         GPUQueue.prototype.writeTexture = function(dst, data, ...args) {
           stats.uploads += data.byteLength;
