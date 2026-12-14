@@ -122,6 +122,10 @@ void start(void)
     if (!create || create(DWRITE_FACTORY_TYPE_ISOLATED,&IID_IDWriteFactory7,(IUnknown **)&factory) ||
         IDWriteFactory7_GetSystemFontSet(factory,FALSE,&fonts) || IDWriteFontSet2_GetFontCount(fonts)!=1 ||
         IDWriteFontSet2_CreateFontFace(fonts,0,&face)) ExitProcess(37);
+    IDWriteFontSet2 *second_set=NULL;
+    if (IDWriteFactory7_GetSystemFontSet(factory,FALSE,&second_set) ||
+        IDWriteFontSet2_GetFontCount(second_set)!=1) ExitProcess(50);
+    IDWriteFontSet2_Release(second_set);
     check_text_format((IDWriteFactory *)factory);
     IDWriteFactory6 *analysis_factory=NULL;
     if (IDWriteFactory7_QueryInterface(factory,&IID_IDWriteFactory6,(void **)&analysis_factory)) ExitProcess(49);
@@ -159,6 +163,11 @@ void start(void)
     for (UINT i=0;i<ARRAYSIZE(run);i++) run[i]=points[i%ARRAYSIZE(points)];
     if (IDWriteFontFace5_GetGlyphIndices(face,run,ARRAYSIZE(run),mapped)) ExitProcess(41);
     for (UINT i=0;i<ARRAYSIZE(run);i++) if (mapped[i]!=expected_run[i%ARRAYSIZE(points)]) ExitProcess(43);
+    INT32 advances[ARRAYSIZE(run)];
+    static const INT32 expected_advances[]={540,650,600,440,400,400};
+    if (IDWriteFontFace5_GetDesignGlyphAdvances(face,ARRAYSIZE(run),mapped,advances,FALSE)) ExitProcess(51);
+    for (UINT i=0;i<ARRAYSIZE(run);i++)
+        if (advances[i]!=expected_advances[i%ARRAYSIZE(points)]) ExitProcess(52);
     UINT16 glyphs[ARRAYSIZE(points)];
     if (IDWriteFontFace5_GetGlyphIndices(face,points,ARRAYSIZE(points),glyphs) ||
         glyphs[0]!=2 || glyphs[1]!=5 || glyphs[2]!=4 || glyphs[3]!=6 || glyphs[4] || glyphs[5] ||

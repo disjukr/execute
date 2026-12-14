@@ -115,7 +115,7 @@ static const IDWriteFontFace5Vtbl face_vtable={
     UNAVAILABLE(IDWriteFontFace5Vtbl,GetCaretMetrics,no_output),
     UNAVAILABLE(IDWriteFontFace5Vtbl,GetUnicodeRanges,unsupported),
     UNAVAILABLE(IDWriteFontFace5Vtbl,IsMonospacedFont,no_value),
-    UNAVAILABLE(IDWriteFontFace5Vtbl,GetDesignGlyphAdvances,unsupported),
+    .GetDesignGlyphAdvances=face_advances,
     UNAVAILABLE(IDWriteFontFace5Vtbl,GetGdiCompatibleGlyphAdvances,unsupported),
     UNAVAILABLE(IDWriteFontFace5Vtbl,GetKerningPairAdjustments,unsupported),
     UNAVAILABLE(IDWriteFontFace5Vtbl,HasKerningPairs,no_value),

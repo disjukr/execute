@@ -259,6 +259,16 @@ struct registered_font_resource {
     BYTE bytes[];
 };
 static struct registered_font_resource *registered_fonts;
+/* Immutable rows shared by DirectWrite sets. The registry owns one reference
+ * until the next enumerable file registration change. Existing faces keep
+ * the old rows alive independently of the registration. */
+struct font_collection {
+    LONG references;
+    UINT count;
+    struct dwrite_font_entry rows[];
+};
+static struct font_collection *current_collection;
+static void release_collection(struct font_collection *collection);
 static DWORD next_memory_font;
 
 static BOOL read_font_design(struct registered_font_resource *font,DWORD size)
@@ -407,7 +417,10 @@ INT WINAPI AddFontResourceExW(const WCHAR *path,DWORD flags,void *reserved)
     pthread_mutex_lock(&gdi_lock);
     font->next=registered_fonts;
     registered_fonts=font;
+    struct font_collection *old=NULL;
+    if (!(flags&FR_NOT_ENUM)) { old=current_collection; current_collection=NULL; }
     pthread_mutex_unlock(&gdi_lock);
+    release_collection(old);
     return 1;
 }
 
@@ -425,8 +438,13 @@ BOOL WINAPI RemoveFontResourceExW(const WCHAR *path,DWORD flags,void *reserved)
         cursor=&(*cursor)->next;
     }
     struct registered_font_resource *removed=*cursor;
-    if (removed) *cursor=removed->next;
+    struct font_collection *old=NULL;
+    if (removed) {
+        *cursor=removed->next;
+        if (!(flags&FR_NOT_ENUM)) { old=current_collection; current_collection=NULL; }
+    }
     pthread_mutex_unlock(&gdi_lock);
+    release_collection(old);
     if (!removed) return FALSE;
     release_gdi_face(removed);
     return TRUE;
@@ -448,14 +466,28 @@ static HRESULT snapshot_font_set(void **result,UINT *count,BOOL retain_faces)
     SIZE_T stride=retain_faces ? sizeof(struct dwrite_font_entry) : sizeof(struct dwrite_font_snapshot);
     SIZE_T capacity=0;
     pthread_mutex_lock(&gdi_lock);
+    if (retain_faces && current_collection) {
+        InterlockedIncrement(&current_collection->references);
+        *count=current_collection->count;
+        *result=current_collection->rows;
+        pthread_mutex_unlock(&gdi_lock);
+        return S_OK;
+    }
     for (const struct registered_font_resource *font=registered_fonts;font;font=font->next)
-        if (font->path && !(font->flags&FR_NOT_ENUM)) ++capacity;
-    if (capacity>UINT_MAX || capacity>~(SIZE_T)0/stride) {
+        if (font->path && !(font->flags&FR_NOT_ENUM) && font->snapshot.glyph_count) ++capacity;
+    if (capacity>UINT_MAX || capacity>(~(SIZE_T)0-sizeof(struct font_collection))/stride) {
         pthread_mutex_unlock(&gdi_lock);
         return E_OUTOFMEMORY;
     }
     BYTE *rows=NULL;
-    if (capacity) rows=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,capacity*stride);
+    if (capacity && retain_faces) {
+        current_collection=HeapAlloc(GetProcessHeap(),0,sizeof(*current_collection)+capacity*stride);
+        if (current_collection) {
+            current_collection->references=2;
+            current_collection->count=capacity;
+            rows=(BYTE *)current_collection->rows;
+        }
+    } else if (capacity) rows=HeapAlloc(GetProcessHeap(),0,capacity*stride);
     if (capacity && !rows) {
         pthread_mutex_unlock(&gdi_lock);
         return E_OUTOFMEMORY;
@@ -493,10 +525,29 @@ HRESULT WINAPI ExecuteRetainFontSet(struct dwrite_font_entry **result,UINT *coun
     return hr;
 }
 
+static void release_collection(struct font_collection *collection)
+{
+    if (!collection || InterlockedDecrement(&collection->references)) return;
+    for (UINT i=0;i<collection->count;++i) release_gdi_face(collection->rows[i].face);
+    HeapFree(GetProcessHeap(),0,collection);
+}
+
 void WINAPI ExecuteReleaseFontSet(struct dwrite_font_entry *rows,UINT count)
 {
-    for (UINT i=0;i<count;++i) release_gdi_face(rows[i].face);
-    if (rows) HeapFree(GetProcessHeap(),0,rows);
+    if (rows) release_collection(CONTAINING_RECORD(rows,struct font_collection,rows));
+}
+
+HRESULT WINAPI ExecuteFontAdvances(const struct registered_font_resource *font,UINT count,
+                                    const UINT16 *glyphs,INT32 *advances)
+{
+    if (count && (!glyphs || !advances)) return E_INVALIDARG;
+    const struct gdi_face_design *face=&font->face;
+    for (UINT i=0;i<count;i++) {
+        if (glyphs[i]>=face->glyph_count) return E_INVALIDARG;
+        UINT index=min(glyphs[i],face->full_metrics-1);
+        advances[i]=sfnt_u16(face->advances.bytes+4*index);
+    }
+    return S_OK;
 }
 
 BOOL WINAPI ExecuteFontGlyphRun(const struct registered_font_resource *font,const UINT32 *input,

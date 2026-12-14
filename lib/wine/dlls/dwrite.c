@@ -281,5 +281,14 @@ static HRESULT WINAPI unsupported(void *iface) { return E_NOTIMPL; }
 static ULONG_PTR WINAPI no_value(void *iface) { return 0; }
 static void WINAPI no_output(void *iface) {}
 
+__declspec(dllimport) HRESULT WINAPI ExecuteFontAdvances(const struct registered_font_resource *,UINT,const UINT16 *,INT32 *);
+static HRESULT WINAPI face_advances(IDWriteFontFace5 *iface,UINT32 count,const UINT16 *glyphs,
+                                    INT32 *advances,BOOL sideways)
+{
+    const struct font_face *face=(const struct font_face *)iface;
+    if (sideways) return E_NOTIMPL;
+    return ExecuteFontAdvances(face->row->face,count,glyphs,advances);
+}
+
 #include "wine-dwrite-fontface.inc"
 #include "dwrite-vtables.h"
