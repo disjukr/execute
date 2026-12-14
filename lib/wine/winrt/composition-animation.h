@@ -20,6 +20,7 @@ struct retained_animation {
     composition_member interfaces[3];
     IInspectable *compositor;
     HSTRING target,expression;
+    struct composition_properties parameters;
     struct animation_frame *frames;
     INT64 delay,duration;
     INT32 behavior,iterations,count,stop;
@@ -38,6 +39,7 @@ static void animation_destroy(composition_value *value)
         obj->frames=frame->next;
         dispose_frame(frame);
     }
+    clear_properties(&obj->parameters);
     WindowsDeleteString(obj->expression);
     WindowsDeleteString(obj->target);
     IInspectable_Release(obj->compositor);
@@ -112,13 +114,65 @@ static HRESULT WINAPI animation_put_string(composition_member *part,HSTRING valu
     *slot=copy;
     return S_OK;
 }
-static HRESULT WINAPI animation_unsupported(composition_member *part,...) { return E_NOTIMPL; }
+static struct composition_properties *animation_parameters(composition_member *part)
+{ return &((struct retained_animation *)part->owner)->parameters; }
+static HRESULT WINAPI clear_parameters(composition_member *part)
+{
+    clear_properties(animation_parameters(part));
+    return S_OK;
+}
+static HRESULT WINAPI clear_parameter(composition_member *part,HSTRING name)
+{
+    if (!WindowsGetStringLen(name)) return E_INVALIDARG;
+    struct composition_entry **slot=&animation_parameters(part)->head;
+    while (*slot) {
+        INT32 order;
+        HRESULT hr=WindowsCompareStringOrdinal(name,(*slot)->name,&order);
+        if (FAILED(hr)) return hr;
+        if (!order) {
+            struct composition_entry *old=*slot;
+            *slot=old->next;
+            free_property_entry(old);
+            break;
+        }
+        slot=&(*slot)->next;
+    }
+    return S_OK;
+}
+static HRESULT WINAPI animation_reference(composition_member *part,HSTRING name,IInspectable *reference)
+{
+    if (!reference) return clear_parameter(part,name);
+    struct composition_entry *entry;
+    HRESULT hr=lookup_property(&animation_parameters(part)->value.primary,name,TRUE,&entry);
+    if (FAILED(hr)) return hr;
+    IInspectable_AddRef(reference);
+    IInspectable *old=entry->reference;
+    entry->reference=reference;
+    entry->type=10;
+    if (old) IInspectable_Release(old);
+    return S_OK;
+}
+#define ANIMATION_PARAMETER(kind,field) \
+static HRESULT WINAPI parameter_##field(composition_member *part,HSTRING name,kind value) \
+{ return insert_##field(&animation_parameters(part)->value.primary,name,value); }
+ANIMATION_PARAMETER(UINT32,color)
+ANIMATION_PARAMETER(composition_matrix32,matrix32)
+ANIMATION_PARAMETER(composition_matrix44,matrix44)
+ANIMATION_PARAMETER(composition_vector4,quaternion)
+ANIMATION_PARAMETER(FLOAT,scalar)
+ANIMATION_PARAMETER(composition_point,vector2)
+ANIMATION_PARAMETER(composition_vector3,vector3)
+ANIMATION_PARAMETER(composition_vector4,vector4)
+ANIMATION_PARAMETER(BOOLEAN,boolean_value)
+#undef ANIMATION_PARAMETER
 #define TIMING(field) animation_get_##field,animation_put_##field
 static const void *const keyframe_methods[]={COMPOSITION_VALUE_METHODS,TIMING(delay),TIMING(duration),
     TIMING(behavior),TIMING(iterations),animation_get_count,TIMING(stop),insert_expression,insert_expression_eased};
 #undef TIMING
-static const void *const animation_methods[]={COMPOSITION_VALUE_METHODS,[6 ... 16]=animation_unsupported};
-static const void *const animation2_methods[]={COMPOSITION_VALUE_METHODS,animation_unsupported,animation_string,animation_put_string};
+static const void *const animation_methods[]={COMPOSITION_VALUE_METHODS,clear_parameters,clear_parameter,
+    parameter_color,parameter_matrix32,parameter_matrix44,parameter_quaternion,animation_reference,
+    parameter_scalar,parameter_vector2,parameter_vector3,parameter_vector4};
+static const void *const animation2_methods[]={COMPOSITION_VALUE_METHODS,parameter_boolean_value,animation_string,animation_put_string};
 static const void *const animation_marker[]={COMPOSITION_VALUE_METHODS};
 static const void *const expression_methods[]={COMPOSITION_VALUE_METHODS,animation_string,animation_put_string};
 static HRESULT create_animation(IInspectable *iface,const IID *type,const WCHAR *name,const void *const *methods,
@@ -140,6 +194,7 @@ static HRESULT create_animation(IInspectable *iface,const IID *type,const WCHAR 
     obj->value.extra=obj->interfaces;
     obj->value.extra_count=methods==expression_methods ? 2 : 3;
     obj->compositor=iface;
+    obj->parameters.value.primary.owner=&obj->parameters.value;
     obj->iterations=1;
     IInspectable_AddRef(iface);
     *out=(IInspectable *)obj;
@@ -175,3 +230,60 @@ FRAME_TYPE(BOOLEAN,boolean_value,L"Boolean",0x95e23a08,0xd1f4,0x4972,{0x97,0x70,
 #undef FRAME_TYPE
 static HRESULT WINAPI boolean_animation(struct compositor_part *part,IInspectable **out)
 { return new_boolean_value_animation(&part->owner->main,out); }
+
+struct step_easing {
+    composition_value value;
+    INT32 first,last,count;
+    BOOLEAN first_single,last_single;
+};
+#define STEP_PROPERTY(type,field) \
+static HRESULT WINAPI step_get_##field(composition_member *part,type *out) \
+{ \
+    if (!out) return E_POINTER; \
+    *out=((struct step_easing *)part->owner)->field; \
+    return S_OK; \
+} \
+static HRESULT WINAPI step_put_##field(composition_member *part,type value) \
+{ \
+    ((struct step_easing *)part->owner)->field=value; \
+    return S_OK; \
+}
+STEP_PROPERTY(INT32,first)
+STEP_PROPERTY(INT32,last)
+STEP_PROPERTY(BOOLEAN,first_single)
+STEP_PROPERTY(BOOLEAN,last_single)
+#undef STEP_PROPERTY
+static HRESULT WINAPI step_count(composition_member *part,INT32 *out)
+{
+    if (!out) return E_POINTER;
+    *out=((struct step_easing *)part->owner)->count;
+    return S_OK;
+}
+static HRESULT WINAPI step_set_count(composition_member *part,INT32 count)
+{
+    if (count<=0) return E_INVALIDARG;
+    struct step_easing *obj=(void *)part->owner;
+    if (obj->last==obj->count) obj->last=count;
+    obj->count=count;
+    return S_OK;
+}
+static const void *const step_methods[]={COMPOSITION_VALUE_METHODS,step_get_last,step_put_last,
+    step_get_first,step_put_first,step_get_last_single,step_put_last_single,
+    step_get_first_single,step_put_first_single,step_count,step_set_count};
+static HRESULT WINAPI step_with_count(struct compositor_part *part,INT32 count,IInspectable **out)
+{
+    static const IID id={0xd0caa74b,0x560c,0x4a0b,{0xa5,0xf6,0x20,0x6c,0xa8,0xc3,0xec,0xd6}};
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (count<=0) return E_INVALIDARG;
+    if (compositor_closed(&part->owner->main)) return RO_E_CLOSED;
+    struct step_easing *obj=composition_new(sizeof(*obj),L"Windows.UI.Composition.StepEasingFunction",
+                                            &id,step_methods,NULL);
+    if (!obj) return E_OUTOFMEMORY;
+    obj->value.secondary=(composition_member){animation_marker,&obj->value,&composition_easing_iid};
+    obj->count=obj->last=count;
+    *out=(IInspectable *)obj;
+    return S_OK;
+}
+static HRESULT WINAPI new_step(struct compositor_part *part,IInspectable **out)
+{ return step_with_count(part,1,out); }

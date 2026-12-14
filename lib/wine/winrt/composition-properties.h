@@ -8,6 +8,7 @@ struct composition_entry {
     struct composition_entry *next;
     HSTRING name;
     UINT type;
+    IInspectable *reference;
     union {
         UINT32 color;
         composition_matrix32 matrix32;
@@ -24,15 +25,24 @@ struct composition_properties {
     struct composition_entry *head;
     IInspectable *compositor;
 };
-static void destroy_properties(composition_value *value)
+static void free_property_entry(struct composition_entry *entry)
 {
-    struct composition_properties *obj=(void *)value;
+    if (entry->reference) IInspectable_Release(entry->reference);
+    WindowsDeleteString(entry->name);
+    string_free(entry);
+}
+static void clear_properties(struct composition_properties *obj)
+{
     while (obj->head) {
         struct composition_entry *entry=obj->head;
         obj->head=entry->next;
-        WindowsDeleteString(entry->name);
-        string_free(entry);
+        free_property_entry(entry);
     }
+}
+static void destroy_properties(composition_value *value)
+{
+    struct composition_properties *obj=(void *)value;
+    clear_properties(obj);
     IInspectable_Release(obj->compositor);
 }
 static HRESULT lookup_property(composition_member *part,HSTRING name,BOOL insert,struct composition_entry **out)
@@ -51,6 +61,7 @@ static HRESULT lookup_property(composition_member *part,HSTRING name,BOOL insert
         if (!entry) return E_OUTOFMEMORY;
         HRESULT hr=WindowsDuplicateString(name,&entry->name);
         if (FAILED(hr)) { string_free(entry); return hr; }
+        entry->reference=NULL;
         entry->next=obj->head;
         obj->head=entry;
     }
@@ -63,8 +74,11 @@ static HRESULT WINAPI insert_##field(composition_member *part,HSTRING name,kind 
     struct composition_entry *entry; \
     HRESULT hr=lookup_property(part,name,TRUE,&entry); \
     if (FAILED(hr)) return hr; \
+    IInspectable *old=entry->reference; \
+    entry->reference=NULL; \
     entry->type=number; \
     entry->data.field=value; \
+    if (old) IInspectable_Release(old); \
     return S_OK; \
 } \
 static HRESULT WINAPI try_##field(composition_member *part,HSTRING name,kind *out,INT32 *status) \

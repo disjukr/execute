@@ -263,6 +263,20 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
         FAILED(COMP_METHOD(map,10,map_fn)(map,key,anim_base,&replaced)) || replaced ||
         FAILED(COMP_METHOD(map,10,map_fn)(map,key,anim_base,&replaced)) || !replaced ||
         FAILED(COMP_METHOD(map,6,param_fn)(map,key,&match)) || match!=anim_base) ExitProcess(244);
+    static const IID animation_type={0x464c4c2c,0x1caa,0x4061,{0x9b,0x40,0xe1,0x3f,0xde,0x15,3,0xca}};
+    typedef HRESULT (WINAPI *reference_fn)(IUnknown *,HSTRING,IUnknown *);
+    typedef HRESULT (WINAPI *flag_fn)(IUnknown *,BOOLEAN);
+    IUnknown *parameters_iface,*step;
+    BOOLEAN single;
+    if (FAILED(IUnknown_QueryInterface(animation,&animation_type,(void **)&parameters_iface)) ||
+        FAILED(COMP_METHOD(parameters_iface,12,reference_fn)(parameters_iface,key,projection)) ||
+        FAILED(COMP_METHOD(parameters_iface,13,insert_fn)(parameters_iface,key,1.0f)) ||
+        FAILED(COMP_METHOD(parameters_iface,6,commit_fn)(parameters_iface)) ||
+        FAILED(COMP_METHOD(second,17,get_fn)(second,&step)) ||
+        FAILED(COMP_METHOD(step,13,flag_fn)(step,TRUE)) ||
+        FAILED(COMP_METHOD(step,12,bool_fn)(step,&single)) || !single) ExitProcess(249);
+    IUnknown_Release(step);
+    IUnknown_Release(parameters_iface);
     IUnknown_Release(match);
     IUnknown_Release(anim_base);
     IUnknown_Release(map);
