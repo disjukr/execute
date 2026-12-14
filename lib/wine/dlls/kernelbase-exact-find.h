@@ -77,6 +77,8 @@ static DWORD find_batch(struct exact_search *search,struct find_name *mask,WIN32
     }
 }
 
+#include "wine-find-mask.inc"
+
 static DWORD open_search(struct exact_search *search,const WCHAR *path,const WCHAR *leaf,WIN32_FIND_DATAW *data)
 {
     WCHAR directory[MAX_PATH+4]=L"\\??\\";
@@ -91,10 +93,12 @@ static DWORD open_search(struct exact_search *search,const WCHAR *path,const WCH
                                FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,0x21);
     if (status) return status==STATUS_OBJECT_NAME_NOT_FOUND || status==STATUS_NOT_A_DIRECTORY
         ? ERROR_PATH_NOT_FOUND : RtlNtStatusToDosErrorNoTeb(status);
-    UINT chars=wide_length(leaf);
-    if (chars==3 && leaf[0]==L'*' && leaf[1]==L'.' && leaf[2]==L'*') chars=1;
-    struct find_name mask={chars*sizeof(WCHAR),chars*sizeof(WCHAR),leaf};
+    WCHAR *pattern=fixup_mask(leaf);
+    if (!pattern) return ERROR_NOT_ENOUGH_MEMORY;
+    UINT chars=wide_length(pattern);
+    struct find_name mask={chars*sizeof(WCHAR),chars*sizeof(WCHAR),pattern};
     DWORD error=find_batch(search,&mask,data);
+    HeapFree(GetProcessHeap(),0,pattern);
     return error==ERROR_NO_MORE_FILES ? ERROR_FILE_NOT_FOUND : error;
 }
 

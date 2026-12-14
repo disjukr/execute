@@ -172,6 +172,10 @@ static const char *update(void)
     if (pattern==INVALID_HANDLE_VALUE || !find_next || found.cFileName[0]!=L'k' ||
         found.nFileSizeLow!=4 || find_next(pattern,&found) || GetLastError()!=ERROR_NO_MORE_FILES ||
         !find_close(pattern)) return "Wildcard find failed";
+    pattern=find_file(L"kernel-file-probe.tmp.*",&found);
+    if (pattern==INVALID_HANDLE_VALUE || found.nFileSizeLow!=4 ||
+        CompareStringOrdinal(found.cFileName,-1,L"kernel-file-probe.tmp",-1,TRUE)!=CSTR_EQUAL ||
+        !find_close(pattern)) return "Optional extension find failed";
     BOOL (WINAPI *copy_file)(LPCWSTR,LPCWSTR,BOOL)=(void *)GetProcAddress(kernel32,"CopyFileW");
     const WCHAR copy_path[]=L"Writer-cache\\kernel-file-probe.tmp";
     if (!copy_file || copy_file(L"kernel-file-probe.tmp",L".\\KERNEL-FILE-PROBE.TMP",FALSE) ||

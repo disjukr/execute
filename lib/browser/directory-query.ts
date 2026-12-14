@@ -16,17 +16,35 @@ export interface DirectoryRequest {
   buffer: SharedArrayBuffer;
 }
 
-// Match ordinary NT wildcards without treating a guest expression as a regex.
+// NtQueryDirectoryFile receives DOS_STAR (<), DOS_QM (>) and DOS_DOT (")
+// from Wine's Win32 mask conversion. Match without constructing a regex.
 function matches(name: string, pattern: string) {
+  if (pattern==="*") return true;
   const text=name.toUpperCase();
-  let i=0, p=0, star=-1, retry=0;
+  let i=0, p=0, star=-1, retry=0, limit=text.length;
   while (i<text.length) {
-    if (pattern[p]==="*") { star=p++; retry=i; }
-    else if (pattern[p]==="?" || pattern[p]===text[i]) { p++; i++; }
-    else if (star>=0) { p=star+1; i=++retry; }
-    else return false;
+    const token=pattern[p];
+    if (token==="*" || token==="<") {
+      star=p++;
+      retry=i;
+      const dot=token==="<" ? text.lastIndexOf(".") : -1;
+      limit=dot<i ? text.length : dot+1;
+    } else if (token===">") {
+      p++;
+      if (text[i]!==".") i++;
+      else {
+        while (pattern[p]===">") p++;
+        if (p===pattern.length) i++;
+      }
+    } else if (token==="?" || (token==='"' ? "." : token)===text[i]) {
+      p++;
+      i++;
+    } else if (star>=0 && retry<limit) {
+      p=star+1;
+      i=++retry;
+    } else return false;
   }
-  while (pattern[p]==="*") p++;
+  while (p<pattern.length && '*<>"'.includes(pattern[p])) p++;
   return p===pattern.length;
 }
 
@@ -39,10 +57,10 @@ export async function queryDirectory(fs: ExecuteFileSystem, path: string, scan: 
   const first=!scan.names;
   if (first || q.restart) {
     const mask=scan.mask ?? (q.mask || "*");
-    if (mask.length>255 || /[\\/:<>"\0]/.test(mask)) return {status:50};
+    if (mask.length>255 || /[\\/:\0]/.test(mask)) return {status:50};
     let entries: string[] | undefined;
     if (fs.listDirectory) entries=await fs.listDirectory(path);
-    else if (fs.stat && !/[*?]/.test(mask) && mask!=="." && mask!=="..") {
+    else if (fs.stat && !/[*?<>"]/.test(mask) && mask!=="." && mask!=="..") {
       // A provider that only exposes exact paths need not grant enumeration.
       entries=await fs.stat(path+(path.endsWith("\\") ? "" : "\\")+mask) ? [mask] : [];
     } else return {status:50};
