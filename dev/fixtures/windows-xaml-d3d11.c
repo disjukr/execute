@@ -300,7 +300,7 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
     IUnknown_Release(actual);
     IUnknown_Release(clip);
     IUnknown_Release(inset);
-    IUnknown_Release(winrt);
+
     IUnknown_Release(device);
     if (FAILED(IUnknown_QueryInterface(projection,&unknown,(void **)&other)) || other!=identity) ExitProcess(225);
     IUnknown_Release(other);
@@ -366,6 +366,30 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
     IUnknown_Release(step);
     static const IID metadata_id={0xef874ea1,0x5cff,0x4b68,{0x9e,0x30,0xa1,0x51,0x9d,8,0xba,3}};
     typedef HRESULT (WINAPI *set_name_fn)(IUnknown *,HSTRING);
+    {
+        static const IID partner_anim={0x83112a11,0x8e47,0x4b0c,{0xa5,0x61,0x9e,0x33,0x4d,0x8f,0x88,0xe3}};
+        typedef HRESULT (WINAPI *connect_fn)(IUnknown *,const WCHAR *,IUnknown *,IUnknown **);
+        typedef HRESULT (WINAPI *enable_fn)(IUnknown *,BOOL);
+        IUnknown *props,*partner,*linked,*check;
+        if (FAILED(IUnknown_QueryInterface(winrt,&metadata_id,(void **)&props)) ||
+            FAILED(IUnknown_QueryInterface(winrt,&partner_anim,(void **)&partner)) ||
+            FAILED(IUnknown_QueryInterface(winrt,&object4,(void **)&check)) ||
+            FAILED(COMP_METHOD(props,9,child_fn)(props,collection)) ||
+            FAILED(COMP_METHOD(partner,5,enable_fn)(partner,FALSE)) ||
+            FAILED(COMP_METHOD(winrt,23,scalar_fn)(winrt,0.8f)) ||
+            FAILED(COMP_METHOD(check,6,param_fn)(check,key,&controller)) || controller ||
+            FAILED(COMP_METHOD(partner,5,enable_fn)(partner,TRUE)) ||
+            FAILED(COMP_METHOD(winrt,23,scalar_fn)(winrt,1)) ||
+            FAILED(COMP_METHOD(check,6,param_fn)(check,key,&controller)) || !controller ||
+            FAILED(COMP_METHOD(partner,3,connect_fn)(partner,L"Opacity",parameters_iface,&linked)) ||
+            FAILED(COMP_METHOD(linked,14,commit_fn)(linked))) ExitProcess(188);
+        IUnknown_Release(controller);
+        IUnknown_Release(linked);
+        IUnknown_Release(check);
+        IUnknown_Release(partner);
+        IUnknown_Release(props);
+        IUnknown_Release(winrt);
+    }
     IUnknown *metadata;
     if (FAILED(IUnknown_QueryInterface(frames,&metadata_id,(void **)&metadata)) ||
         FAILED(COMP_METHOD(metadata,7,set_name_fn)(metadata,key)) ||
