@@ -624,19 +624,27 @@ HRESULT WINAPI ExecuteDxgiFreezeSurfaceWithAlpha(IDXGIDevice *device,IDXGISurfac
     if (!found->readback && !InterlockedCompareExchange(&found->busy,3,0))
     {
 #if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_COM_FIXTURE)
-        if (found->uploaded && !found->atlas && found->scratch && found->desc.Format==DXGI_FORMAT_R8G8B8A8_UNORM) {
+        if (found->atlas || (found->uploaded && found->scratch && found->desc.Format==DXGI_FORMAT_R8G8B8A8_UNORM)) {
             UINT width=found->desc.Width,height=found->desc.Height,pitch=width*4,rows=(65536-16)/pitch;
             UINT *packet=heap_alloc(16+min(rows,height)*pitch);
             if (!packet) { hr=E_OUTOFMEMORY; goto done; }
             for (UINT y=0;y<height;y+=rows) {
                 UINT n=min(rows,height-y);
                 packet[0]=0; packet[1]=y; packet[2]=width; packet[3]=n;
-                memcpy(packet+4,found->scratch+y*pitch,n*pitch);
+                if (found->atlas && found->desc.Format==DXGI_FORMAT_A8_UNORM) {
+                    /* A8 coverage becomes premultiplied white in the BGRA snapshot. */
+                    const BYTE *coverage=found->atlas+y*width;
+                    for (UINT k=0;k<n*width;k++) packet[4+k]=coverage[k]*0x01010101u;
+                } else {
+                    const BYTE *pixels=found->atlas ? found->atlas : found->scratch;
+                    memcpy(packet+4,pixels+y*pitch,n*pitch);
+                }
                 UINT status=gfx_call((struct gfx_request){.command=GFX_UPLOAD_REGION,.resource=found->resource,
                     .bytes=16+n*pitch,.address=(UINT_PTR)packet});
                 if (status) { heap_free(packet); hr=bridge_status(status); goto done; }
             }
             heap_free(packet);
+            found->uploaded=TRUE;
         }
 #endif
         if (found->uploaded)

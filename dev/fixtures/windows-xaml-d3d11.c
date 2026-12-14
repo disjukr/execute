@@ -134,6 +134,22 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
         FAILED(IUnknown_QueryInterface(surfaces,&partner_factory,(void **)&extended)) ||
         FAILED(COMP_METHOD(extended,7,surface_fn)(extended,23,13,DXGI_FORMAT_A8_UNORM,
                                                   DXGI_ALPHA_MODE_PREMULTIPLIED,FALSE,&mask))) ExitProcess(237);
+    static const IID draw_id={0xe8f7fe7a,0x191c,0x466d,{0xad,0x95,0x97,0x56,0x78,0xbd,0xa9,0x98}};
+    typedef HRESULT (WINAPI *gutters_fn)(IUnknown *,const RECT *,REFIID,ID2D1RenderTarget **,POINT *,UINT *);
+    typedef HRESULT (WINAPI *finish_fn)(IUnknown *);
+    for (UINT pass=0;pass<2;pass++) {
+        RECT update={pass*2,pass*3,23,13};
+        POINT origin;
+        UINT gutters=~0u;
+        ID2D1RenderTarget *rt;
+        if (FAILED(COMP_METHOD(mask,8,gutters_fn)(mask,&update,&draw_id,&rt,&origin,&gutters)) ||
+            gutters || origin.x!=update.left || origin.y!=update.top) ExitProcess(184);
+        D2D1_COLOR_F paint={1,1,1,pass ? 0.5f : 1.0f};
+        ID2D1RenderTarget_Clear(rt,&paint);
+        IUnknown_Release((IUnknown *)rt);
+        if (FAILED(COMP_METHOD(mask,4,finish_fn)(mask)) ||
+            COMP_METHOD(mask,4,finish_fn)(mask)!=(HRESULT)0x88980802) ExitProcess(185);
+    }
     static const IID private_compositor={0x509eab63,0x6a73,0x4493,{0xb7,0xfe,0x80,0,0x6d,0xf8,0x79,0xc2}};
     static const IID brush_transform={0xd27174d5,0x64f5,0x4692,{0x9d,0xc7,0x71,0xb6,0x1d,0x7e,0x58,0x80}};
     IUnknown *priv,*wrapped,*paint,*transform,*roundtrip;

@@ -13,6 +13,8 @@
 #include <dxgi1_2.h>
 #ifdef EXECUTE_TEST_DCOMP_D3D11_COM
 #include <d3d11.h>
+#undef DrawText
+#include <d2d1_1.h>
 #endif
 #include <initguid.h>
 #else
