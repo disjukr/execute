@@ -1156,6 +1156,14 @@ static void check_wine_imports(void)
     RPC_WSTR string=NULL;
     if (format(&id,&string) || !string) ExitProcess(33);
     for (unsigned i=0;i<ARRAYSIZE(expected);i++) if (string[i]!=expected[i]) ExitProcess(34);
+    RPC_STATUS (WINAPI *parse)(RPC_WSTR,UUID *)=(void *)required(rpc,"UuidFromStringW");
+    RPC_STATUS (WINAPI *parseA)(RPC_CSTR,UUID *)=(void *)required(rpc,"UuidFromStringA");
+    UUID parsed;
+    if (parse(string,&parsed) || parsed.Data1!=id.Data1 || parsed.Data2!=id.Data2 || parsed.Data3!=id.Data3 ||
+        parseA((RPC_CSTR)"F1234567-89AB-CDEF-0102-030405060708",&parsed) ||
+        parsed.Data1!=id.Data1 || parsed.Data4[0]!=1 || parsed.Data4[7]!=8 ||
+        parse((RPC_WSTR)L"f1234567-89ab-cdef-0102-03040506070g",&parsed)!=RPC_S_INVALID_STRING_UUID ||
+        parse(NULL,&parsed) || parsed.Data1 || parsed.Data3 || parsed.Data4[7]) ExitProcess(2225);
     if (release(&string)) ExitProcess(35);
 
     const WCHAR path[]=L"C:\\old.ext\\plain.txt";

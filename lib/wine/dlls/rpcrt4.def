@@ -8,3 +8,6 @@ RpcBindingBind @5
 RpcBindingFree @6
 NdrDllGetClassObject @7
 NdrDllCanUnloadNow @8
+UuidCreateNil @9
+UuidFromStringW @10
+UuidFromStringA @11

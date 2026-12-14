@@ -37,6 +37,7 @@ static int uuid_format(char *buffer, const char *format, ...)
 #include "wine-functions.inc"
 #define TRACE(...) ((void)0)
 #include "wine-uuid-create.inc"
+#include "wine-uuid-parse.inc"
 #include "rpcrt4-local-binding.h"
 
 /* Resolve in-process proxy class requests with Wine's factory. The guest
