@@ -151,14 +151,21 @@ try {
   // paths. The normal Windows host must never supply the package text engine.
   const verifyDwrite = calculatorUI || packagedNotepad || process.env.EXECUTE_TEST_D3D11_PREVIEW === "text";
   let bundledText = false;
-  const systemTextReads = [];
+  const bundledOnly = new Set(["dwrite.dll"]);
+  if (calculatorUI || packagedNotepad) {
+    bundledOnly.add("uxtheme.dll");
+    bundledOnly.add("wintypes.dll");
+    if (packagedNotepad && process.env.EXECUTE_TEST_WEBGPU) bundledOnly.add("dcomp.dll");
+  }
+  const systemReads = [];
   if (verifyDwrite) {
     server.httpServer.on("request", request => {
       const target = new URL(request.url, "http://localhost");
       if (target.pathname.endsWith("/directwrite/dwrite.dll")) bundledText = true;
-      if (target.pathname.endsWith("/__execute_windows_host/read") &&
-          /(?:^|[\\/])dwrite\.dll$/i.test(target.searchParams.get("path") ?? ""))
-        systemTextReads.push(target.searchParams.get("path"));
+      if (target.pathname.endsWith("/__execute_windows_host/read")) {
+        const path = target.searchParams.get("path") ?? "";
+        if (bundledOnly.has(path.split(/[\\/]/).at(-1).toLowerCase())) systemReads.push(path);
+      }
     });
   }
   await server.listen();
@@ -472,8 +479,8 @@ try {
   }
   if (verifyDwrite) {
     assert.ok(bundledText, "Expected the bundled Wine DirectWrite asset");
-    assert.deepEqual(systemTextReads, [], "Guest requested a host copy of DirectWrite");
-    console.log("Bundled DirectWrite verified without host DLL reads");
+    assert.deepEqual(systemReads, [], "Guest requested a host copy of a bundled DLL");
+    console.log("Verified zero host reads for " + [...bundledOnly].join(", "));
   }
   const finish = saveStartup;
   saveStartup = undefined;

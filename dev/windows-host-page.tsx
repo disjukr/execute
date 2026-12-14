@@ -167,9 +167,8 @@ function HostTest() {
       // Packaged WinUI needs matching DXGI and D3D11 interfaces.
       const systemGraphics = !wineGui && packageData?.packageDirectories?.some(
         entry => /^Microsoft\.WindowsAppRuntime[._]/i.test(entry.fullName));
-      // UWP XAML also needs WinTypes collection factories and immersive theme colors.
-      const systemDlls = systemGraphics ? ["dxgi.dll"] :
-        packageData?.packageFamilyName === "Microsoft.WindowsCalculator_8wekyb3d8bbwe" ? ["wintypes.dll", "uxtheme.dll", "dxgi.dll", "dcomp.dll"] : undefined;
+      const systemDlls = systemGraphics ||
+        packageData?.packageFamilyName === "Microsoft.WindowsCalculator_8wekyb3d8bbwe" ? ["dxgi.dll"] : undefined;
       const dllSearch: ExecuteDllSearch = {
         useAppSdkDispatcher: !!dispatcher,
         filesystemFirst: wineGui ? wineGuiDlls : systemDlls,
