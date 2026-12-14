@@ -144,6 +144,62 @@ HWND WINAPI GetDesktopWindow(void)
 {
     return (HWND)WindowQuery(NULL,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_DESKTOP);
 }
+DWORD WINAPI InSendMessageEx(PVOID reserved)
+{
+    unsigned reply[4];
+    return GuiRequest(NULL,GUI_IN_SEND_MESSAGE,0,reply) ? reply[0] : ISMEX_NOSEND;
+}
+HWINSTA WINAPI GetProcessWindowStation(void)
+{
+    unsigned reply[4];
+    DWORD error=GuiRequest(NULL,GUI_PROCESS_WINSTATION,0,reply) ? reply[0] : ERROR_NOT_SUPPORTED;
+    if (!error) return (HWINSTA)(ULONG_PTR)reply[1];
+    SetLastError(error);
+    return NULL;
+}
+BOOL WINAPI GetUserObjectInformationW(HANDLE handle,int index,void *info,DWORD size,DWORD *needed)
+{
+    unsigned reply[4];
+    if (!handle || (ULONG_PTR)handle>UINT_MAX ||
+        !GuiRequest((HWND)handle,GUI_USER_OBJECT,0,reply) || reply[0]) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    BOOL station=reply[1],input=TRUE;
+    USEROBJECTFLAGS flags={FALSE,FALSE,reply[2]};
+    const void *data;
+    DWORD bytes;
+    switch (index) {
+    case UOI_FLAGS:
+        data=&flags;
+        bytes=sizeof(flags);
+        break;
+    case UOI_NAME:
+        data=station ? L"WinSta0" : L"Default";
+        bytes=station ? sizeof(L"WinSta0") : sizeof(L"Default");
+        break;
+    case UOI_TYPE:
+        data=station ? L"WindowStation" : L"Desktop";
+        bytes=station ? sizeof(L"WindowStation") : sizeof(L"Desktop");
+        break;
+    case UOI_IO:
+        if (station) goto invalid;
+        data=&input;
+        bytes=sizeof(input);
+        break;
+    default:
+    invalid:
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (needed) *needed=bytes;
+    if (!info || size<bytes) {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
+    for (DWORD i=0;i<bytes;i++) ((BYTE *)info)[i]=((const BYTE *)data)[i];
+    return TRUE;
+}
 HDESK WINAPI GetThreadDesktop(DWORD tid)
 {
     unsigned reply[4];

@@ -4,6 +4,7 @@
 /* A browser server session has a single virtual desktop. Wine owns its
  * windows and queues. Its shared objects live inside server linear memory. */
 static struct desktop *display_desktop;
+static struct winstation *display_winstation;
 static const struct rectangle empty_rect;
 static struct object *msg_queue_get_sync(struct object *);
 static void dispose_queue(struct object *);
@@ -11,6 +12,9 @@ static void dispose_input(struct object *);
 static void dispose_window(struct object *);
 static const struct object_ops window_ops = {.size=sizeof(struct window),.type=&no_type,.destroy=dispose_window};
 static int desktop_close_handle(struct object *,struct process *,obj_handle_t);
+static const struct object_ops winstation_ops = {
+    .size=sizeof(struct winstation),.type=&no_type,.close_handle=desktop_close_handle
+};
 static const struct object_ops desktop_ops = {
     .size=sizeof(struct desktop),.type=&no_type,.close_handle=desktop_close_handle
 };

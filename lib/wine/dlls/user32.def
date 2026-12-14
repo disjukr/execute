@@ -342,3 +342,7 @@ ShowWindowAsync @318
 GetIconInfo @319
 PrivateExtractIconsW @320
 ShowCursor @321
+GetUserObjectInformationW @322
+GetProcessWindowStation @323
+InSendMessage @324
+InSendMessageEx @325

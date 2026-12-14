@@ -27,7 +27,7 @@ struct desktop *get_thread_desktop(struct thread *thread, unsigned int access)
 static int desktop_close_handle(struct object *obj,struct process *process,obj_handle_t handle)
 {
     struct thread *thread;
-    if (process->desktop==handle) return 0;
+    if (process->desktop==handle || process->winstation==handle) return 0;
     LIST_FOR_EACH_ENTRY(thread,&process->thread_list,struct thread,proc_entry)
         if (thread->desktop==handle) return 0;
     return 1;
@@ -1358,6 +1358,47 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     if (op==GUI_QUERY_GUI_THREAD) {
         if (!current || hwnd || arg>1) return 0;
         result[0]=arg ? (start_display() && init_thread_queue(current)) : current->queue!=NULL;
+        return 1;
+    }
+    if (op==GUI_IN_SEND_MESSAGE) {
+        if (!current || hwnd || arg) return 0;
+        /* All synchronous sends in this broker are MSG_UNICODE. */
+        struct message_result *res=current->queue ? current->queue->recv_result : NULL;
+        result[0]=res ? ISMEX_SEND|(res->replied ? ISMEX_REPLIED : 0) : ISMEX_NOSEND;
+        return 1;
+    }
+    if (op==GUI_PROCESS_WINSTATION) {
+        if (!current || hwnd || arg) return 0;
+        struct process *process=current->process;
+        if (!display_winstation && start_display()) {
+            display_winstation=alloc_object(&winstation_ops);
+            if (display_winstation) {
+                display_winstation->flags=WSF_VISIBLE;
+                list_init(&display_winstation->desktops);
+                list_add_tail(&display_winstation->desktops,&display_desktop->entry);
+                display_winstation->input_desktop=display_desktop;
+                display_desktop->winstation=display_winstation;
+            }
+        }
+        if (!process->winstation && display_winstation)
+            process->winstation=alloc_handle_no_access_check(process,display_winstation,
+                WINSTA_READATTRIBUTES|WINSTA_ENUMDESKTOPS,0);
+        result[0]=process->winstation ? ERROR_SUCCESS : ERROR_NOT_ENOUGH_MEMORY;
+        result[1]=process->winstation;
+        return 1;
+    }
+    if (op==GUI_USER_OBJECT) {
+        if (!current || arg) return 0;
+        struct object *obj=get_handle_obj(current->process,hwnd,0,NULL);
+        result[0]=ERROR_INVALID_HANDLE;
+        if (obj) {
+            if (obj->ops==&desktop_ops || obj->ops==&winstation_ops) {
+                result[0]=ERROR_SUCCESS;
+                result[1]=obj->ops==&winstation_ops;
+                result[2]=result[1] ? display_winstation->flags : 0;
+            }
+            release_object(obj);
+        }
         return 1;
     }
     if (op==GUI_THREAD_DESKTOP) {

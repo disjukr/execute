@@ -756,6 +756,32 @@ static void check_range_locks(HMODULE kernel)
     CloseHandle(first);
 }
 
+static void check_user_objects(HMODULE kernel)
+{
+    HMODULE user=GetModuleHandleW(L"user32.dll");
+    HWINSTA (WINAPI *station)(void)=(void *)required(user,"GetProcessWindowStation");
+    HDESK (WINAPI *desktop)(DWORD)=(void *)required(user,"GetThreadDesktop");
+    BOOL (WINAPI *info)(HANDLE,int,void *,DWORD,DWORD *)=(void *)required(user,"GetUserObjectInformationW");
+    BOOL (WINAPI *sending)(void)=(void *)required(user,"InSendMessage");
+    DWORD (WINAPI *sending_ex)(void *)=(void *)required(user,"InSendMessageEx");
+    HWINSTA winsta=station();
+    HDESK desk=desktop(GetCurrentThreadId());
+    USEROBJECTFLAGS flags;
+    WCHAR name[16];
+    DWORD needed=0;
+    if (!winsta || station()!=winsta || !desk || (HANDLE)winsta==(HANDLE)desk ||
+        info(winsta,UOI_NAME,NULL,0,&needed) || GetLastError()!=ERROR_INSUFFICIENT_BUFFER ||
+        needed!=sizeof(L"WinSta0") || !info(winsta,UOI_NAME,name,sizeof(name),NULL) ||
+        name[0]!='W' || name[6]!='0' || name[7] || !info(winsta,UOI_FLAGS,&flags,sizeof(flags),&needed) ||
+        needed!=sizeof(flags) || flags.dwFlags!=WSF_VISIBLE || flags.fInherit || flags.fReserved)
+        ExitProcess(2180);
+    if (!info(desk,UOI_TYPE,name,sizeof(name),&needed) || needed!=sizeof(L"Desktop") ||
+        name[0]!='D' || name[6]!='p' || name[7] ||
+        info(GetCurrentProcess(),UOI_NAME,name,sizeof(name),NULL) || GetLastError()!=ERROR_INVALID_HANDLE ||
+        sending() || sending_ex(NULL)!=ISMEX_NOSEND)
+        ExitProcess(2181);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -775,6 +801,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_user_objects(kernel32);
     check_range_locks(kernel32);
     check_guest_apc(kernel32);
     check_thread_context(kernel32);
