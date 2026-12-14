@@ -38,6 +38,24 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
     typedef HRESULT (WINAPI *commit_fn)(IUnknown *);
 #define COMP_METHOD(obj,slot,type) ((type)((const void *const *)(obj)->lpVtbl)[slot])
     if (FAILED(RoInitialize(RO_INIT_MULTITHREADED))) ExitProcess(221);
+    static const IID param_factory={0xb3d9f276,0xaba3,0x4724,{0xac,0xf3,0xd0,0x39,0x74,0x64,0xdb,0x1c}};
+    static const IID source_id={0x2d8f9ddc,0x4339,0x4eb9,{0x92,0x16,0xf9,0xde,0xb7,0x56,0x58,0xa2}};
+    typedef HRESULT (WINAPI *param_fn)(IUnknown *,HSTRING,IUnknown **);
+    typedef HRESULT (WINAPI *name_fn)(IUnknown *,HSTRING *);
+    IUnknown *parameters=composition_factory(L"Windows.UI.Composition.CompositionEffectSourceParameter",&param_factory);
+    IUnknown *parameter,*source;
+    HSTRING key,copy;
+    INT32 order;
+    if (FAILED(WindowsCreateString(L"Backdrop",8,&key)) ||
+        FAILED(COMP_METHOD(parameters,6,param_fn)(parameters,key,&parameter)) ||
+        FAILED(IUnknown_QueryInterface(parameter,&source_id,(void **)&source)) ||
+        FAILED(COMP_METHOD(parameter,6,name_fn)(parameter,&copy)) ||
+        FAILED(WindowsCompareStringOrdinal(key,copy,&order)) || order) ExitProcess(240);
+    WindowsDeleteString(copy);
+    WindowsDeleteString(key);
+    IUnknown_Release(source);
+    IUnknown_Release(parameter);
+    IUnknown_Release(parameters);
     IUnknown *caps,*factory=composition_factory(L"Windows.UI.Composition.CompositionCapabilities",&statics);
     BOOLEAN supported=0;
     if (FAILED(COMP_METHOD(factory,6,get_fn)(factory,&caps)) ||
