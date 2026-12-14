@@ -21,6 +21,40 @@ HRESULT WINAPI DwmIsCompositionEnabled(BOOL *enabled)
     return S_OK;
 }
 
+/* DWM's private query uses ARGB, unlike the ABGR immersive palette.
+ * Both queries refer to the same per-user DWM preferences. */
+struct colorization_parameters {
+    DWORD color, afterglow, balance, afterglow_balance, blur_balance, reflection;
+    BOOL opaque;
+};
+static DWORD color_preference(LPCWSTR name,DWORD fallback)
+{
+    DWORD value,size=sizeof(value);
+    if (RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\DWM",name,
+            RRF_RT_REG_DWORD,NULL,&value,&size)) return fallback;
+    return value;
+}
+
+HRESULT WINAPI DwmGetColorizationColor(DWORD *color,BOOL *opaque)
+{
+    if (!color || !opaque) return E_INVALIDARG;
+    *color=color_preference(L"ColorizationColor",0xc40078d7);
+    *opaque=!!color_preference(L"ColorizationOpaqueBlend",0);
+    return S_OK;
+}
+
+HRESULT WINAPI DwmpGetColorizationParameters(struct colorization_parameters *params)
+{
+    if (!params) return E_INVALIDARG;
+    DwmGetColorizationColor(&params->color,&params->opaque);
+    params->afterglow=color_preference(L"ColorizationAfterglow",params->color);
+    params->balance=color_preference(L"ColorizationColorBalance",89);
+    params->afterglow_balance=color_preference(L"ColorizationAfterglowBalance",10);
+    params->blur_balance=color_preference(L"ColorizationBlurBalance",1);
+    params->reflection=color_preference(L"ColorizationGlassReflectionIntensity",0);
+    return S_OK;
+}
+
 /* Same no-op as Wine dlls/dwmapi/dwmapi_main.c. The browser desktop
  * doesn't draw a separate DWM pointer-contact indicator. */
 HRESULT WINAPI DwmShowContact(DWORD pointer_id, enum DWM_SHOWCONTACT showcontact)

@@ -7,3 +7,5 @@ DwmGetWindowAttribute
 DwmSetWindowAttribute
 DwmDefWindowProc
 DwmExtendFrameIntoClientArea
+DwmGetColorizationColor
+DwmpGetColorizationParameters @127

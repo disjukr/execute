@@ -19,6 +19,18 @@ struct attribute { DWORD id; void *data; UINT size; };
 __declspec(dllimport) BOOL WINAPI GetWindowCompositionAttribute(HWND,struct attribute *);
 __declspec(dllimport) BOOL WINAPI SetWindowCompositionAttribute(HWND,const struct attribute *);
 
+__declspec(dllimport) HRESULT WINAPI DwmpGetColorizationParameters(DWORD *);
+static void verify_colorization(void)
+{
+    DWORD color, params[7];
+    BOOL opaque;
+    if (DwmGetColorizationColor(NULL,&opaque)!=E_INVALIDARG ||
+        DwmpGetColorizationParameters(NULL)!=E_INVALIDARG ||
+        FAILED(DwmGetColorizationColor(&color,&opaque)) ||
+        FAILED(DwmpGetColorizationParameters(params)) ||
+        color!=params[0] || (DWORD)opaque!=params[6]) ExitProcess(36);
+}
+
 static void verify_menu(void)
 {
     HMENU menu=CreatePopupMenu(),child=CreatePopupMenu();
@@ -228,6 +240,7 @@ void start(void)
         set(target, DWMWA_BORDER_COLOR, RGB(49, 66, 83)) != S_OK ||
         set(target, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND) != S_OK ||
         extend(target, 20, 6, 34, 12) != S_OK) ExitProcess(12);
+    verify_colorization();
     verify_menu();
     verify_window_accent(hidden,target);
     verify_window_info(hidden);
