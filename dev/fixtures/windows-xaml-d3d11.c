@@ -213,6 +213,18 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
     IUnknown_Release(shapes);
     IUnknown_Release(shape_visual);
     IUnknown_Release(five);
+    static const IID native_visual={0xfe93b735,0xe574,0x4a5d,{0xa2,0x1a,0xf7,0x05,0xc2,0x19,0x45,0xfa}};
+    static const IID visual_partner={0x3b3e3dcf,0xf20f,0x4a83,{0x9b,0xf2,0x76,0x84,0xcd,0xe0,0x78,0x61}};
+    IUnknown *parent_native,*same_children,*input;
+    BOOLEAN transparent;
+    if (FAILED(IUnknown_QueryInterface(parent,&native_visual,(void **)&parent_native)) ||
+        FAILED(COMP_METHOD(parent_native,45,get_fn)(parent_native,&same_children)) || same_children!=children ||
+        FAILED(IUnknown_QueryInterface(parent,&visual_partner,(void **)&input)) ||
+        FAILED(COMP_METHOD(input,11,HRESULT (WINAPI *)(IUnknown *,BOOLEAN))(input,TRUE)) ||
+        FAILED(COMP_METHOD(input,10,bool_fn)(input,&transparent)) || !transparent) ExitProcess(253);
+    IUnknown_Release(input);
+    IUnknown_Release(same_children);
+    IUnknown_Release(parent_native);
     IUnknown_Release(children);
     IUnknown_Release(parent);
     static const IID clip_id={0x1ccd2a52,0xcfc7,0x4ace,{0x99,0x83,0x14,0x6b,0xb8,0xeb,0x6a,0x3c}};

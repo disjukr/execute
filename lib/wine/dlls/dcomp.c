@@ -69,6 +69,7 @@ struct device {
     software_surface *drawing;
 #endif
 };
+struct backdrop_interface { vtbl vt; target *owner; };
 struct target {
     vtbl vt;
     ULONG refs;
@@ -78,6 +79,8 @@ struct target {
     HANDLE retained_share;
     unsigned share_key, plane;
     visual *root;
+    struct backdrop_interface backdrop;
+    IUnknown *background;
 };
 typedef struct visual_private { vtbl vt; visual *owner; } visual_private;
 static const void *const visual_private_vt[];
@@ -91,6 +94,8 @@ struct visual {
     visual_private priv;
     struct projected_visual *projection;
     HANDLE input_sink;
+    BOOL snap_pixels,transparent;
+    IUnknown *interaction;
     float relative_width, relative_height;
     ULONG refs;
     device *dev;
@@ -337,6 +342,7 @@ static ULONG WINAPI visual_release(visual *v)
     ULONG refs=--v->refs;
     if (!refs) {
         visual_clear(v);
+        if (v->interaction) IUnknown_Release(v->interaction);
         if (v->projection) projection_visual_dispose(v->projection);
         if (v->content) source_release(v->content);
 #ifndef EXECUTE_TEST_DCOMP_BROWSER_TEXTURE
@@ -364,7 +370,23 @@ static HRESULT WINAPI visual_query(visual *v, REFIID iid, void **out)
     *out=NULL;
     if (same_iid(iid,&visual_private_iid)) *out=&v->priv;
     else if (same_iid(iid,&unknown_iid) || same_iid(iid,&visual_iid) || same_iid(iid,&visual2_iid)) *out=v;
-    else if (v->dev->projection) return projection_visual_query(v,iid,out);
+    else if (v->dev->projection) {
+        static const IID partners[]={
+            {0xfe93b735,0xe574,0x4a5d,{0xa2,0x1a,0xf7,0x05,0xc2,0x19,0x45,0xfa}},
+            {0xf2011fdf,0x3a34,0x4ec6,{0xae,0x59,0x2d,0xdd,0x1b,0xc9,0xb6,0xa1}},
+            {0xc12a8aa7,0x363a,0x4145,{0x9c,0xc4,0xb0,0x11,0xda,0x24,0x7d,0x4e}},
+            {0xe8de1639,0x4331,0x4b26,{0xbc,0x5f,0x6a,0x32,0x1d,0x34,0x7a,0x85}},
+            {0xfed2b808,0x5eb4,0x43a0,{0xae,0xa3,0x35,0xf6,0x52,0x80,0xf9,0x1b}}
+        };
+        for (UINT i=0;i<ARRAYSIZE(partners);i++) {
+            if (same_iid(iid,&partners[i])) {
+                *out=v;
+                visual_addref(v);
+                return S_OK;
+            }
+        }
+        return projection_visual_query(v,iid,out);
+    }
     else return E_NOINTERFACE;
     visual_addref(v);
     return S_OK;
@@ -797,18 +819,49 @@ static ULONG WINAPI target_release(target *t)
         while (*link!=t) link=&(*link)->binding_next;
         *link=t->binding_next;
         target_set_root(t,NULL);
+        if (t->background) IUnknown_Release(t->background);
         if (t->retained_share) CloseHandle(t->retained_share);
         drop(t->dev);
         dispose(t);
     }
     return refs;
 }
-static HRESULT WINAPI target_query(target *t, REFIID iid, void **out)
+static HRESULT WINAPI target_query(target *,REFIID,void **);
+static HRESULT WINAPI backdrop_query(struct backdrop_interface *self,REFIID id,void **out)
+{ return target_query(self->owner,id,out); }
+static ULONG WINAPI backdrop_retain(struct backdrop_interface *self)
+{ return target_addref(self->owner); }
+static ULONG WINAPI backdrop_release(struct backdrop_interface *self)
+{ return target_release(self->owner); }
+static HRESULT WINAPI backdrop_get(struct backdrop_interface *self,IUnknown **out)
 {
     if (!out) return E_POINTER;
+    *out=self->owner->background;
+    if (*out) IUnknown_AddRef(*out);
+    return S_OK;
+}
+static HRESULT WINAPI backdrop_set(struct backdrop_interface *self,IUnknown *brush)
+{
+    if (brush) IUnknown_AddRef(brush);
+    IUnknown *previous=self->owner->background;
+    self->owner->background=brush;
+    if (previous) IUnknown_Release(previous);
+    return S_OK;
+}
+static HRESULT WINAPI not_implemented(void *);
+static const void *const backdrop_methods[]={backdrop_query,backdrop_retain,backdrop_release,
+    not_implemented,not_implemented,not_implemented,backdrop_get,backdrop_set};
+static HRESULT WINAPI target_query(target *t, REFIID iid, void **out)
+{
+    static const IID backdrop={0x397dafe4,0xb6c2,0x5bb9,{0x95,0x1d,0xf5,0x70,0x7d,0xe8,0xb7,0xbc}};
+    static const IID inspectable={0xaf86e2e0,0xb12d,0x4c6a,{0x9c,0x5a,0xd7,0xaa,0x65,0x10,0x1e,0x90}};
+    if (!out) return E_POINTER;
     *out=NULL;
-    if (!same_iid(iid,&unknown_iid) && !same_iid(iid,&target_iid)) return E_NOINTERFACE;
-    *out=t;
+    if (same_iid(iid,&unknown_iid) || same_iid(iid,&target_iid)) *out=t;
+    else if (t->dev->projection && (same_iid(iid,&backdrop) || same_iid(iid,&inspectable))) {
+        t->backdrop=(struct backdrop_interface){backdrop_methods,t};
+        *out=&t->backdrop;
+    } else return E_NOINTERFACE;
     target_addref(t);
     return S_OK;
 }
@@ -960,6 +1013,10 @@ static HRESULT WINAPI commit(device_iface *iface)
                 /* Local OffsetX/Y are applied BEFORE the 2D matrix. */
                 float x=(double)m[0]*v->x+(double)m[2]*v->y+m[4];
                 float y=(double)m[1]*v->x+(double)m[3]*v->y+m[5];
+                if (v->snap_pixels) {
+                    if (x>-8388608 && x<8388608) x=(INT)(x+(x<0?-0.5f:0.5f));
+                    if (y>-8388608 && y<8388608) y=(INT)(y+(y<0?-0.5f:0.5f));
+                }
                 if (!finite_float(x) || !finite_float(y)) { dispose(layers); return E_INVALIDARG; }
                 if (has_linear_transform(v)) {
                     layers[index++]=(struct layer){0,m[0],m[1],DCOMP_BEGIN_MATRIX};
@@ -1227,6 +1284,21 @@ static const void *const notification_vt[] = {
 };
 static const void *const target_vt[] = {target_query,target_addref,target_release,target_set_root};
 static const void *const source_vt[] = {source_query,source_addref,source_release};
+static HRESULT WINAPI visual_set_interaction(visual *v,IUnknown *value)
+{
+    if (value) IUnknown_AddRef(value);
+    IUnknown *old=v->interaction;
+    v->interaction=value;
+    if (old) IUnknown_Release(old);
+    return S_OK;
+}
+static HRESULT WINAPI visual_transparent(visual *v,BOOL value)
+{ v->transparent=!!value; return S_OK; }
+static HRESULT WINAPI visual_snap(visual *v,BOOL value)
+{ v->snap_pixels=!!value; return S_OK; }
+static HRESULT WINAPI visual_collection(visual *v,void **out);
+static HRESULT WINAPI visual_disable_diagnostics(visual *v)
+{ return S_OK; /* Neither diagnostic overlay is enabled by this backend. */ }
 static const void *const visual_vt[] = {
     visual_query,visual_addref,visual_release,
     not_implemented,visual_x,not_implemented,visual_y, /* animated offset, constant offset */
@@ -1236,7 +1308,9 @@ static const void *const visual_vt[] = {
     visual_set_content,visual_insert,visual_remove,visual_clear,
     not_implemented, /* composite mode */
     visual_opacity_mode,visual_backface_visibility,
-    [22 ... 47]=not_implemented
+    not_implemented,visual_disable_diagnostics,not_implemented,visual_disable_diagnostics,
+    [26 ... 41]=not_implemented,visual_set_interaction,visual_transparent,
+    not_implemented,visual_collection,not_implemented,visual_snap
 };
 static const void *const matrix_vt[] = {
     transform_query,transform_addref,transform_release,
