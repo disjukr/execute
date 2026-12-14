@@ -1,0 +1,40 @@
+diff --git a/src/x64/tier.zig b/src/x64/tier.zig
+--- a/src/x64/tier.zig
++++ b/src/x64/tier.zig
+@@ -41,21 +41,20 @@
+         const page = b.host & ~page_mask;
+         const o = arena[0..b.ninsn];
+         const raw: [*]const u8 = @ptrCast(arena + b.n);
+-        if (o[0].h == .step_cross) {
+-            const first_off = o[0].off;
+-            const avail = @as(usize, 4096) - @as(usize, first_off);
+-            for (0..avail) |k| {
+-                if (Cpu.hostRead(u8, page + first_off + k) != raw[k]) return false;
+-            }
+-            return true;
+-        }
+-        var raw_cursor: usize = 0;
+-        for (o) |op| {
+-            const off: usize = op.off;
+-            for (0..op.len) |k| {
+-                if (Cpu.hostRead(u8, page + off + k) != raw[raw_cursor + k]) return false;
+-            }
+-            raw_cursor += op.len;
+-        }
++        // decode appends consecutive instruction bytes up to the page edge.
++        // The synthetic goto is outside ninsn. A step_cross records only
++        // the bytes on this page, and trap_ill records the consumed prefix.
++        const first: usize = o[0].off;
++        const last = o[o.len - 1];
++        const limit: usize = if (o[0].h == .step_cross) 4096 else @as(usize, last.off) + last.len;
++        const len = limit - first;
++        var i: usize = 0;
++        while (i + 8 <= len) : (i += 8) {
++            const expected: *align(1) const u64 = @ptrCast(raw + i);
++            if (Cpu.hostRead(u64, page + first + i) != expected.*) return false;
++        }
++        while (i < len) : (i += 1) {
++            if (Cpu.hostRead(u8, page + first + i) != raw[i]) return false;
++        }
+         return true;
+     }
