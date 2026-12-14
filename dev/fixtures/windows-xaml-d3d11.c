@@ -122,6 +122,34 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
         FAILED(COMP_METHOD(stop,6,read_color_fn)(stop,&color)) || color!=0x76543210 ||
         FAILED(COMP_METHOD(stop,8,stop_offset_fn)(stop,&stop_offset)) || stop_offset!=0.25f ||
         IUnknown_QueryInterface(stop,&brush_base,(void **)&base)!=E_NOINTERFACE) ExitProcess(236);
+    static const IID compositor2={0x735081dc,0x5e24,0x45da,{0xa3,0x8f,0xe3,0x2c,0xc3,0x49,0xa9,0xa0}};
+    {
+        static const IID gradient_id={0x1d9709e0,0xffc6,0x4c0e,{0xa9,0xab,0x34,0x14,0x4d,0x4c,0x90,0x98}};
+        typedef HRESULT (WINAPI *input_fn)(IUnknown *,IUnknown *);
+        typedef HRESULT (WINAPI *item_fn)(IUnknown *,UINT,IUnknown **);
+        IUnknown *two,*linear,*gradient,*stops,*first,*grid,*masked,*input,*target;
+        if (FAILED(IUnknown_QueryInterface(projection,&compositor2,(void **)&two)) ||
+            FAILED(COMP_METHOD(four,8,get_fn)(four,&linear)) ||
+            FAILED(IUnknown_QueryInterface(linear,&gradient_id,(void **)&gradient)) ||
+            FAILED(COMP_METHOD(gradient,10,get_fn)(gradient,&stops)) ||
+            FAILED(COMP_METHOD(stops,13,input_fn)(stops,stop)) ||
+            FAILED(COMP_METHOD(stops,6,item_fn)(stops,0,&first)) || first!=stop ||
+            FAILED(COMP_METHOD(two,13,get_fn)(two,&masked)) ||
+            FAILED(COMP_METHOD(two,14,get_fn)(two,&grid)) ||
+            FAILED(IUnknown_QueryInterface(linear,&brush_base,(void **)&input)) ||
+            FAILED(COMP_METHOD(grid,21,input_fn)(grid,input)) ||
+            FAILED(COMP_METHOD(masked,7,input_fn)(masked,input)) ||
+            FAILED(COMP_METHOD(masked,6,get_fn)(masked,&target)) || target!=input) ExitProcess(186);
+        IUnknown_Release(target);
+        IUnknown_Release(input);
+        IUnknown_Release(grid);
+        IUnknown_Release(masked);
+        IUnknown_Release(first);
+        IUnknown_Release(stops);
+        IUnknown_Release(gradient);
+        IUnknown_Release(linear);
+        IUnknown_Release(two);
+    }
     IUnknown_Release(stop);
     IUnknown_Release(four);
     static const IID native={0x25297d5c,0x3ad4,0x4c9c,{0xb5,0xcf,0xe3,0x6a,0x38,0x51,0x23,0x30}};
@@ -277,7 +305,6 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
         FAILED(COMP_METHOD(frames,14,read_color_fn)(frames,&count)) || count!=2 ||
         FAILED(COMP_METHOD(frames,9,duration_fn)(frames,2000000)) ||
         FAILED(COMP_METHOD(frames,8,time_fn)(frames,&duration)) || duration!=2000000) ExitProcess(243);
-    static const IID compositor2={0x735081dc,0x5e24,0x45da,{0xa3,0x8f,0xe3,0x2c,0xc3,0x49,0xa9,0xa0}};
     static const IID implicit_map={0x4ba9aa1d,0x57ac,0x54de,{0xa8,0x07,0xb5,0x2e,0x68,0x9b,0xfc,0x04}};
     static const IID animation_base={0x1c2c2999,0xe818,0x48d3,{0xa6,0xdd,0xd7,0x8c,0x82,0xf8,0xac,0xe9}};
     typedef HRESULT (WINAPI *map_fn)(IUnknown *,HSTRING,IUnknown *,BOOLEAN *);

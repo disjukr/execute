@@ -20,6 +20,11 @@ typedef struct composition_brush {
     FLOAT horizontal,vertical,radians;
     composition_point anchor,center,translation,scale;
     struct brush_matrix { FLOAT a,b,c,d,x,y; } matrix;
+    IInspectable *mask,*stops;
+    composition_point start,end;
+    FLOAT left,top,right,bottom,left_scale,top_scale,right_scale,bottom_scale;
+    BOOLEAN hollow;
+    UINT32 extend;
     FLOAT offset;
 } composition_brush;
 struct brush_input {
@@ -43,6 +48,10 @@ static struct brush_input **brush_input_slot(composition_brush *obj,HSTRING name
     }
     return slot;
 }
+static const IID mask_id={0x522cf09e,0xbe6b,0x4f41,{0xbe,0x49,0xf9,0x22,0x6d,0x47,0x1b,0x4a}};
+static const IID nine_id={0xf25154e4,0xbc8c,0x4be7,{0xb8,0x0f,0x86,0x85,0xb8,0x3c,1,0x86}};
+static const IID linear_id={0x983bc519,0xa9db,0x413c,{0xa2,0xd8,0x2a,0x90,0x56,0xfc,0x52,0x5e}};
+static const IID gradient_id={0x1d9709e0,0xffc6,0x4c0e,{0xa9,0xab,0x34,0x14,0x4d,0x4c,0x90,0x98}};
 static const IID effect_brush_id={0xbf7f795e,0x83cc,0x44bf,{0xa4,0x47,0x3e,0x3c,7,0x17,0x89,0xec}};
 static const IID backdrop_id={0xc5acae58,0x3898,0x499e,{0x8d,0x7f,0x22,0x4e,0x91,0x28,0x6a,0x5d}};
 static const IID surface_brush_id={0xad016d79,0x1e4c,0x4c0d,{0x9c,0x29,0x83,0x33,0x8c,0x87,0xc1,0x62}};
@@ -68,6 +77,8 @@ static HRESULT WINAPI brush_close(brush_part *part)
             drop_brush_input(entry);
         }
         if (obj->properties) IInspectable_Release(obj->properties);
+        if (obj->mask) IInspectable_Release(obj->mask);
+        if (obj->stops) IInspectable_Release(obj->stops);
         if (obj->source) IInspectable_Release(obj->source);
         if (obj->implicit) IInspectable_Release(obj->implicit);
         IInspectable_Release(obj->compositor);
@@ -92,6 +103,7 @@ static HRESULT WINAPI brush_query(brush_part *part,REFIID id,void **out)
     composition_brush *obj=part->owner;
     if (agile_same_guid(id,&agile_unknown) || agile_same_guid(id,&property_inspectable) ||
         agile_same_guid(id,&agile_marker) || agile_same_guid(id,obj->special ? obj->special : obj->stop ? &stop_type : obj->surface ? &surface_brush_id : &brush_types[0])) *out=&obj->color;
+    else if (obj->special==&linear_id && agile_same_guid(id,&gradient_id)) *out=&obj->transform;
     else if (obj->surface && agile_same_guid(id,&surface_transform_id)) *out=&obj->transform;
     else if (!obj->stop && agile_same_guid(id,&brush_types[1])) *out=&obj->base;
     else if (agile_same_guid(id,&brush_types[2])) *out=&obj->object;
@@ -106,6 +118,7 @@ static HRESULT WINAPI brush_ids(brush_part *part,ULONG *count,IID **out)
     if (!count || !out) return E_POINTER;
     *count=0;
     if (!(*out=CoTaskMemAlloc(sizeof(brush_types)+2*sizeof(IID)))) return E_OUTOFMEMORY;
+    if (part->owner->special==&linear_id) (*out)[(*count)++]=gradient_id;
     if (part->owner->special) (*out)[(*count)++]=*part->owner->special;
     if (part->owner->stop) (*out)[(*count)++]=stop_type;
     if (part->owner->surface) {
@@ -119,6 +132,12 @@ static HRESULT WINAPI brush_ids(brush_part *part,ULONG *count,IID **out)
 static HRESULT WINAPI brush_class(brush_part *part,HSTRING *out)
 {
     static const WCHAR name[]=L"Windows.UI.Composition.CompositionColorBrush";
+    static const WCHAR mask[]=L"Windows.UI.Composition.CompositionMaskBrush";
+    static const WCHAR nine[]=L"Windows.UI.Composition.CompositionNineGridBrush";
+    static const WCHAR linear[]=L"Windows.UI.Composition.CompositionLinearGradientBrush";
+    if (part->owner->special==&mask_id) return WindowsCreateString(mask,ARRAYSIZE(mask)-1,out);
+    if (part->owner->special==&nine_id) return WindowsCreateString(nine,ARRAYSIZE(nine)-1,out);
+    if (part->owner->special==&linear_id) return WindowsCreateString(linear,ARRAYSIZE(linear)-1,out);
     static const WCHAR effect[]=L"Windows.UI.Composition.CompositionEffectBrush";
     static const WCHAR backdrop[]=L"Windows.UI.Composition.CompositionBackdropBrush";
     if (part->owner->special==&effect_brush_id) return WindowsCreateString(effect,ARRAYSIZE(effect)-1,out);

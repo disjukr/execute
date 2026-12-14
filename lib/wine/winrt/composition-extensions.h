@@ -4,6 +4,7 @@
 #include "composition-graphics.h"
 typedef struct compositor_part compositor_part;
 #include "composition-implicit.h"
+#include "composition-composite-brush.h"
 static HRESULT WINAPI part_query(compositor_part *part,REFIID iid,void **out)
 { return IUnknown_QueryInterface(part->owner->controller,iid,out); }
 static ULONG WINAPI part_add(compositor_part *part)
@@ -53,7 +54,7 @@ static HRESULT WINAPI part_wallpaper(compositor_part *part,IInspectable **out)
 }
 #define PART_UNKNOWN part_query,part_add,part_drop
 #define PART_BASE PART_UNKNOWN,part_ids,part_class,part_trust
-static const void *const compositor2_methods[]={PART_BASE,part_unavailable,part_unavailable,new_backdrop,part_unavailable,part_unavailable,new_implicit,[12 ... 16]=part_unavailable,new_step,step_with_count};
+static const void *const compositor2_methods[]={PART_BASE,part_unavailable,part_unavailable,new_backdrop,part_unavailable,part_unavailable,new_implicit,part_unavailable,new_mask,new_nine,part_unavailable,part_unavailable,new_step,step_with_count};
 static const void *const compositor5_methods[]={PART_BASE,part_comment,part_set_comment,part_rate,part_set_rate,
                                                 [10 ... 12]=part_unavailable,new_container_shape,part_unavailable,part_unavailable,
     empty_path_geometry,new_path_geometry,[18 ... 20]=part_unavailable,new_shape_visual,
@@ -63,7 +64,7 @@ static const void *const compositor_interop_methods[]={PART_UNKNOWN,part_unavail
 static const void *const wallpaper_methods[]={PART_BASE,part_wallpaper};
 static const void *const surface_partner_methods[]={PART_UNKNOWN,[3 ... 5]=part_unavailable,surface_from_dcomp,[7 ... 63]=part_unavailable};
 static const void *const partner_methods[]={PART_UNKNOWN,[3 ... 63]=part_unavailable};
-static const void *const compositor4_methods[]={PART_BASE,compositor_empty_stop,compositor_stop,[8 ... 11]=part_unavailable};
+static const void *const compositor4_methods[]={PART_BASE,compositor_empty_stop,compositor_stop,new_linear,[9 ... 11]=part_unavailable};
 static const void *const compositor7_methods[]={PART_BASE,part_unavailable,part_unavailable,empty_rectangle,
     new_rectangle,rounded_rectangle};
 #undef PART_BASE
