@@ -705,18 +705,20 @@ EXPORT("windowPosition") int window_position(unsigned tid,unsigned hwnd,unsigned
         w->in_destroy || w->dwm_cloaked || w->shared->ansi || modal_input_blocked(w) ||
         (w->shared->info.style.ws&WS_MINIMIZE) ||
         ((w->shared->info.style.ex&WS_EX_LAYERED) && !(w->shared->info.style.ws&WS_CHILD)) ||
-        action>WINDOW_POSITION_COMMIT_SHOW_TOP) return 0;
+        action>WINDOW_POSITION_COMMIT_SHOW_BOTTOM) return 0;
     const unsigned style=w->shared->info.style.ws;
     const bool show_top=action==WINDOW_POSITION_VALIDATE_SHOW_TOP ||
         action==WINDOW_POSITION_COMMIT_SHOW_TOP;
+    const bool show_bottom=action==WINDOW_POSITION_VALIDATE_SHOW_BOTTOM ||
+        action==WINDOW_POSITION_COMMIT_SHOW_BOTTOM;
     const bool hide_bottom=action==WINDOW_POSITION_VALIDATE_HIDE_BOTTOM ||
         action==WINDOW_POSITION_COMMIT_HIDE_BOTTOM;
     if (style&WS_CHILD) {
         if (w->parent==display_desktop->top_window || !w->parent->thread ||
             w->parent->thread->process!=current->process ||
-            w->parent->in_destroy || (!hide_bottom && !show_top && action>WINDOW_POSITION_COMMIT)) return 0;
+            w->parent->in_destroy || (!hide_bottom && !show_top && !show_bottom && action>WINDOW_POSITION_COMMIT)) return 0;
     } else if (w->parent!=display_desktop->top_window) return 0;
-    if ((hide_bottom || show_top) && (!is_child(w) || !w->is_linked)) return 0;
+    if ((hide_bottom || show_top || show_bottom) && (!is_child(w) || !w->is_linked)) return 0;
     const bool maximize=action==WINDOW_POSITION_VALIDATE_MAXIMIZE || action==WINDOW_POSITION_MAXIMIZE;
     const bool restore=action==WINDOW_POSITION_VALIDATE_RESTORE || action==WINDOW_POSITION_RESTORE;
     if (restore!=!!(style&WS_MAXIMIZE) ||
@@ -728,12 +730,13 @@ EXPORT("windowPosition") int window_position(unsigned tid,unsigned hwnd,unsigned
     const bool empty_child=hide_bottom && !width && !height && !client_width && !client_height;
     if (!empty_child && (client_width<1 || client_width>4096 || client_height<1 || client_height>4096)) return 0;
     if (action==WINDOW_POSITION_COMMIT || action==WINDOW_POSITION_MAXIMIZE || action==WINDOW_POSITION_RESTORE ||
-        action==WINDOW_POSITION_COMMIT_HIDE_BOTTOM || action==WINDOW_POSITION_COMMIT_SHOW_TOP) {
+        action==WINDOW_POSITION_COMMIT_HIDE_BOTTOM || action==WINDOW_POSITION_COMMIT_SHOW_TOP ||
+        action==WINDOW_POSITION_COMMIT_SHOW_BOTTOM) {
         if (maximize) w->normal_placement=w->window_rect;
         w->window_rect=(struct rectangle){x,y,x+width,y+height};
         w->client_rect=w->surface_rect=w->visible_rect=(struct rectangle){0,0,client_width,client_height};
-        if (show_top) {
-            link_window(w,WINPTR_TOP);
+        if (show_top || show_bottom) {
+            link_window(w,show_top ? WINPTR_TOP : WINPTR_BOTTOM);
             SHARED_WRITE_BEGIN(w->shared,window_shm_t) {
                 shared->info.style.ws|=WS_VISIBLE;
             } SHARED_WRITE_END;
