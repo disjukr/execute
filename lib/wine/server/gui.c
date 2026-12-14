@@ -1153,6 +1153,15 @@ EXPORT("caret") unsigned guest_caret(unsigned tid,unsigned hwnd,unsigned action,
         if (action==CARET_HIDE && input->caret_hide<INT_MAX) ++input->caret_hide;
         input->caret_state=action==CARET_SHOW && !input->caret_hide;
     }
+    /* Publish Wine's effective visibility after nested Hide/Show calls.
+     * GetCaretPos retains its original two-word reply. */
+    if (action!=CARET_GET_POSITION) {
+        result[0]=input->caret_hide ? 0 : state->caret;
+        result[1]=state->caret_rect.left;
+        result[2]=state->caret_rect.top;
+        result[3]=state->caret_rect.right;
+        result[4]=state->caret_rect.bottom;
+    }
     return ERROR_SUCCESS;
 }
 

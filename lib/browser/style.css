@@ -425,6 +425,28 @@
     z-index: 2;
   }
 }
+/* A guest caret uses the client origin, including on nested child HWNDs. */
+.execute-caret {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  mix-blend-mode: difference;
+}
+.execute-window > .execute-caret {
+  grid-area: 3 / 1;
+}
+.execute-window:not([data-active]) .execute-caret {
+  visibility: hidden;
+}
+.execute-caret > div {
+  position: absolute;
+  background: white;
+  animation: execute-caret-blink 1s steps(1) infinite;
+}
+@keyframes execute-caret-blink {
+  50% { opacity: 0; }
+}
 .execute-window nav {
   display: flex;
   gap: 1px;

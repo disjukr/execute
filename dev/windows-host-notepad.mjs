@@ -308,6 +308,14 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
     glyphs:window.framesGPU["Execute glyph mask"] || 0,
     reads:window.framesGPU.readbacks
   })`);
+  const caretX = () => evaluate(`(() => {
+    const bar = window.notepadEditor.parentElement.querySelector(".execute-caret > div");
+    if (!bar || getComputedStyle(bar).visibility !== "visible") return null;
+    const r = bar.getBoundingClientRect();
+    const c = window.notepadEditor.getBoundingClientRect();
+    return r.height>0 && r.top>=c.top+73 && r.bottom<c.bottom-32 ? r.left-c.left : null;
+  })()`);
+  const initialCaret = await poll("visible RichEdit insertion point", caretX);
   const gpuBefore = await gpuCounts();
   const chromeChanges = async () => ({
     tab:difference(initialTab,await snapshot(false,tab)).count,
@@ -332,6 +340,7 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
   } finally {
     if (afterFrame) await save("typed", afterFrame);
   }
+  await poll("RichEdit caret advances past typed glyphs", async () => (await caretX())>initialCaret+35);
   if (gpuBefore) {
     const gpuAfter = await gpuCounts();
     assert.ok(gpuAfter.glyphs>gpuBefore.glyphs && gpuAfter.reads>gpuBefore.reads,
@@ -354,6 +363,7 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
   } finally {
     if (restoredFrame) await save("deleted", restoredFrame);
   }
+  await poll("RichEdit caret restored", async () => (await caretX())===initialCaret);
   const reset = await poll("packaged tab and status restored", async () => {
     const delta = await chromeChanges();
     return delta.tab<30 && delta.footer<20 && delta;
