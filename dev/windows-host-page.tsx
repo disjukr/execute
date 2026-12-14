@@ -164,16 +164,15 @@ function HostTest() {
           ...key, name, type: value.type, bytes: value.bytes.toBase64(),
         }), signal);
       };
-      // Packaged WinUI uses matching DXGI/D3D11 and DirectWrite/Direct2D
-      // interfaces, including text layout during the first DrawText call.
+      // Packaged WinUI needs matching DXGI and D3D11 interfaces.
       const systemGraphics = !wineGui && packageData?.packageDirectories?.some(
         entry => /^Microsoft\.WindowsAppRuntime[._]/i.test(entry.fullName));
       // UWP XAML also needs WinTypes collection factories and immersive theme colors.
-      const systemDlls = systemGraphics ? ["dxgi.dll", "dwrite.dll"] :
-        packageData?.packageFamilyName === "Microsoft.WindowsCalculator_8wekyb3d8bbwe" ? ["wintypes.dll", "uxtheme.dll", "dxgi.dll", "dwrite.dll", "dcomp.dll"] : undefined;
+      const systemDlls = systemGraphics ? ["dxgi.dll"] :
+        packageData?.packageFamilyName === "Microsoft.WindowsCalculator_8wekyb3d8bbwe" ? ["wintypes.dll", "uxtheme.dll", "dxgi.dll", "dcomp.dll"] : undefined;
       const dllSearch: ExecuteDllSearch = {
         useAppSdkDispatcher: !!dispatcher,
-        filesystemFirst: !packageData && new URLSearchParams(location.search).has("d3d11Preview") ? ["dwrite.dll"] : wineGui ? wineGuiDlls : systemDlls,
+        filesystemFirst: wineGui ? wineGuiDlls : systemDlls,
         packageCandidates: ({ name, executablePath }) => executablePath.toLowerCase() === executable.toLowerCase()
           ? [
             ...(wineGui && wineGuiDllPath(name) ? [wineGuiDllPath(name)!] : []),

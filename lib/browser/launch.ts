@@ -179,6 +179,8 @@ export async function runExecutable(
   const preview = !!d3d11;
   if (preview) libraries.push("d3d11.dll", "d2d1.dll");
   async function fetchAsset(name: string) {
+    // Packaged XAML and browser Direct2D need the Wine layout and rasterization stack.
+    if ((packageData || preview || registry?.enumerateValue) && name === "dwrite.dll") name = "directwrite/dwrite.dll";
     if (preview && (name === "dxgi.dll" || name === "d3d11.dll" || (!packageData && name === "dcomp.dll") || name === "d2d1.dll")) name = "d3d11/" + name;
     const asset = name === "kernelbase.dll" && locale !== "ja_JP" ? "kernelbase-" + locales[locale][0] + ".dll" : name;
     const response = await fetch(new URL(asset, base), { signal });

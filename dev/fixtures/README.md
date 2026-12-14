@@ -25,7 +25,7 @@ Windows host file provider and Chromium. Each probe exits with code 42 on succes
   BGRA pixel through a CPU-readable staging texture.
   `windows-dcomp-factory` attaches a 321×225 WARP surface to a window,
   rejects a partial first draw, then commits a full draw and a dirty rectangle.
-- `windows-xaml-d2d-text` draws `A` with System32 Direct2D and DirectWrite on
+- `windows-xaml-d2d-text` draws `A` with System32 Direct2D and bundled DirectWrite on
   the WARP device. It requires a successful `EndDraw` and reads back the
   glyph and unchanged background pixels from the BGRA target.
 - `windows-dxcore-warp` loads the native System32 WARP and DXCore DLLs, opens
@@ -161,7 +161,7 @@ foreach ($probe in 'windows-ntdll-strings.c', 'windows-post-message-only.c',
 
 The preview is a separate AMD64 DLL set under `assets/d3d11/`. It is selected
 per standalone launch with `d3d11Preview: true`. The AMD64 Calculator and Notepad packages select
-these DLLs automatically on WebGPU, keeping System32 DComp and DirectWrite.
+these DLLs automatically on WebGPU, keeping System32 DComp and using bundled DirectWrite.
 Run `node dev/windows-host-exit.test.mjs --calculator-ui` with
 `EXECUTE_TEST_WEBGPU=1` to deny guest d3d10warp.dll reads and verify rendering.
 Use `EXECUTE_TEST_WEBGPU=loss` to destroy the compositor device after the menu opens
@@ -173,7 +173,7 @@ of the experimental D3D device can terminate the guest. Use controlled probes.
 Build with `node lib/build.js build/preview`. Serve
 `build/preview/assets` as the Windows host's `execute-runtime` directory.
 Use the Chrome and public directory settings in the Windows host test guide.
-The text probe also needs System32 DirectWrite and installed fonts.
+The text probe also needs installed fonts and the guest font registry.
 
 ```powershell
 $SdkLib = "C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x64"
@@ -206,6 +206,6 @@ requirements in the compiler setup guide if preparing any distribution.
 - **composition** freezes a magenta render target at EndDraw, overwrites the
   source with green, and checks the committed texture and its translated bounds.
 - **text** uses D2D1CreateDeviceContext on a DXGI surface, the Wine DrawText
-  layout path, System32 DirectWrite glyph analysis, and a grayscale GPU mask.
+  layout path, Wine DirectWrite glyph analysis, and a grayscale GPU mask.
   It checks text coverage, background, a rectangle, nearest-neighbor bitmap
   scaling and WebGPU submissions.

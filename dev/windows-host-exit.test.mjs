@@ -146,6 +146,20 @@ try {
     if (typeof line === "string" && line.startsWith(prefix)) url = line.slice(prefix.length);
     else originalLog(line, ...args);
   };
+  // Watch the actual asset and host requests, including explicit System32
+  // paths. The normal Windows host must never supply the package text engine.
+  const verifyDwrite = calculatorUI || packagedNotepad || process.env.EXECUTE_TEST_D3D11_PREVIEW === "text";
+  let bundledText = false;
+  const systemTextReads = [];
+  if (verifyDwrite) {
+    server.httpServer.on("request", request => {
+      const target = new URL(request.url, "http://localhost");
+      if (target.pathname.endsWith("/directwrite/dwrite.dll")) bundledText = true;
+      if (target.pathname.endsWith("/__execute_windows_host/read") &&
+          /(?:^|[\\/])dwrite\.dll$/i.test(target.searchParams.get("path") ?? ""))
+        systemTextReads.push(target.searchParams.get("path"));
+    });
+  }
   await server.listen();
   console.log = originalLog;
   assert.ok(url, "Vite should announce its authenticated development URL");
@@ -454,6 +468,11 @@ try {
       assert.ok(frames["Execute glyph mask"] && frames.readbacks, "RichEdit glyphs reached WebGPU and returned to GDI");
     }
     assert.deepEqual(exceptions, []);
+  }
+  if (verifyDwrite) {
+    assert.ok(bundledText, "Expected the bundled Wine DirectWrite asset");
+    assert.deepEqual(systemTextReads, [], "Guest requested a host copy of DirectWrite");
+    console.log("Bundled DirectWrite verified without host DLL reads");
   }
   const finish = saveStartup;
   saveStartup = undefined;

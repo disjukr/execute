@@ -31,9 +31,10 @@ Network/Winsock is not enabled by this test harness. Run
 `pnpm test:windows-host` to check the bridge validation and PE parser.
 
 For a package graph containing Microsoft.WindowsAppRuntime, the default
-host page looks for System32 DXGI and DirectWrite first. This keeps DXGI
-paired with D3D11 and lets Direct2D use the system text layout implementation
-for WinUI's first DrawText call. Other apps keep the bundled providers.
+host page pairs DXGI with the selected D3D11 implementation. The guest
+loads the bundled Wine DirectWrite DLL and enumerates installed fonts
+through the host registry. The Calculator and packaged Notepad tests
+check that the host never supplies dwrite.dll.
 The guest can enumerate a software adapter when the provider supplies an
 AMD64 System32 D3D10Warp image with a valid driver entry point and version.
 The adapter belongs to the emulated process. Enumeration alone does not
