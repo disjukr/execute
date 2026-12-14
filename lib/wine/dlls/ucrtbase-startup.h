@@ -13,6 +13,13 @@ WCHAR *MSVCRT__wcmdln;
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
 {
     if (reason == DLL_PROCESS_ATTACH) MSVCRT__wcmdln = GetCommandLineW();
+    /* A dynamically loaded text engine can be the last reference to the CRT.
+     * Unregister its FLS callback while the code is still mapped. */
+    if (reason == DLL_PROCESS_DETACH && !reserved)
+    {
+        ULONG slot = __atomic_exchange_n(&thread_slot, FLS_OUT_OF_INDEXES, __ATOMIC_ACQ_REL);
+        if (slot != FLS_OUT_OF_INDEXES) RtlFlsFree(slot);
+    }
     return TRUE;
 }
 
