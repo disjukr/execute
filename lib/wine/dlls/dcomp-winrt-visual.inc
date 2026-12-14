@@ -6,10 +6,10 @@ struct visual_vector { float x,y,z; };
 struct visual_matrix4 { float m[16]; };
 struct projected_visual {
     visual_private main,observer,object,metadata,object4;
-    visual_private container,sprite,collection,iterable;
+    visual_private container,sprite,sprite2,collection,iterable;
     visual_private shape,partner,animations;
-    BOOL suppress_implicit;
-    IUnknown *shapes,*brush;
+    BOOL suppress_implicit,is_layer;
+    IUnknown *shapes,*brush,*shadow;
 #ifdef EXECUTE_TEST_DCOMP_BROWSER_TEXTURE
     struct layer *paint;
     UINT paint_count;
@@ -45,6 +45,7 @@ static void projection_visual_dispose(struct projected_visual *p)
     if (p->paint) dispose(p->paint);
 #endif
     if (p->shapes) IUnknown_Release(p->shapes);
+    if (p->shadow) IUnknown_Release(p->shadow);
     if (p->brush) IUnknown_Release(p->brush);
     free_visual_comment(p->comment);
     if (p->implicit) IUnknown_Release(p->implicit);
@@ -383,11 +384,16 @@ static HRESULT projection_visual_query(visual *v,REFIID iid,void **out)
     static const IID animations_id={0x83112a11,0x8e47,0x4b0c,{0xa5,0x61,0x9e,0x33,0x4d,0x8f,0x88,0xe3}};
     BOOL animations=same_iid(iid,&animations_id);
     BOOL partner=same_iid(iid,&partner_id);
+    static const IID sprite2={0x588c9664,0x997a,0x4850,{0x91,0xfe,0x53,0xcb,0x58,0xf8,0x1c,0xe9}};
+    static const IID layer_id={0xaf843985,0x0444,0x4887,{0x8e,0x83,0xb4,0x0b,0x25,0x3f,0x82,0x2c}};
+    static const IID layer2={0x98f9aeeb,0x6f23,0x49f1,{0x90,0xb1,0x1f,0x59,0xa1,0x4f,0xbc,0xe3}};
+    BOOL layer=v->projection ? v->projection->is_layer : same_iid(iid,&execute_layer_creation_id);
+    BOOL shadow=same_iid(iid,layer ? &layer2 : &sprite2);
     BOOL shape=same_iid(iid,&shape_id);
-    BOOL container=same_iid(iid,&container_visual_id),sprite=same_iid(iid,&sprite_visual_id);
+    BOOL container=same_iid(iid,&container_visual_id),sprite=layer ? same_iid(iid,&layer_id) || same_iid(iid,&execute_layer_creation_id) : same_iid(iid,&sprite_visual_id);
     BOOL metadata=same_iid(iid,&metadata_id);
     BOOL observer=same_iid(iid,&observer_id),object=same_iid(iid,&object_id);
-    if (!animations && !partner && !object4 && !shape && !container && !sprite && !metadata && !observer && !object && !same_iid(iid,&main_id) && !same_iid(iid,&inspectable_id)) return E_NOINTERFACE;
+    if (!shadow && !animations && !partner && !object4 && !shape && !container && !sprite && !metadata && !observer && !object && !same_iid(iid,&main_id) && !same_iid(iid,&inspectable_id)) return E_NOINTERFACE;
     if (!v->projection) {
         struct projected_visual *p=allocate(sizeof(*p));
         if (!p) return E_OUTOFMEMORY;
@@ -396,6 +402,8 @@ static HRESULT projection_visual_query(visual *v,REFIID iid,void **out)
         p->partner=(visual_private){projected_partner_methods,v};
         p->shape=(visual_private){projected_shape_methods,v};
         p->container=(visual_private){projected_container_methods,v};
+        p->is_layer=layer;
+        p->sprite2=(visual_private){projected_shadow_methods,v};
         p->sprite=(visual_private){projected_sprite_methods,v};
         p->collection=(visual_private){projected_collection_methods,v};
         p->iterable=(visual_private){projected_iterable_methods,v};
@@ -409,7 +417,7 @@ static HRESULT projection_visual_query(visual *v,REFIID iid,void **out)
         p->matrix.m[0]=p->matrix.m[5]=p->matrix.m[10]=p->matrix.m[15]=1;
         v->projection=p;
     }
-    *out=animations ? &v->projection->animations : partner ? &v->projection->partner : object4 ? &v->projection->object4 : shape ? &v->projection->shape : container ? &v->projection->container : sprite ? &v->projection->sprite :
+    *out=shadow ? &v->projection->sprite2 : animations ? &v->projection->animations : partner ? &v->projection->partner : object4 ? &v->projection->object4 : shape ? &v->projection->shape : container ? &v->projection->container : sprite ? &v->projection->sprite :
         metadata ? &v->projection->metadata : observer ? &v->projection->observer : object ? &v->projection->object : &v->projection->main;
     visual_addref(v);
     return S_OK;

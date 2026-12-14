@@ -52,9 +52,14 @@ static HRESULT WINAPI part_wallpaper(compositor_part *part,IInspectable **out)
     *out=NULL;
     return compositor_closed(&part->owner->main) ? RO_E_CLOSED : S_OK;
 }
+#include "composition-shadow.h"
+static HRESULT WINAPI new_layer(struct compositor_part *part,IInspectable **out)
+{
+    return new_projected_visual(&part->owner->main,&execute_layer_creation_id,out);
+}
 #define PART_UNKNOWN part_query,part_add,part_drop
 #define PART_BASE PART_UNKNOWN,part_ids,part_class,part_trust
-static const void *const compositor2_methods[]={PART_BASE,part_unavailable,part_unavailable,new_backdrop,part_unavailable,part_unavailable,new_implicit,part_unavailable,new_mask,new_nine,part_unavailable,part_unavailable,new_step,step_with_count};
+static const void *const compositor2_methods[]={PART_BASE,part_unavailable,part_unavailable,new_backdrop,part_unavailable,new_shadow,new_implicit,new_layer,new_mask,new_nine,part_unavailable,part_unavailable,new_step,step_with_count};
 static const void *const compositor5_methods[]={PART_BASE,part_comment,part_set_comment,part_rate,part_set_rate,
                                                 [10 ... 12]=part_unavailable,new_container_shape,part_unavailable,part_unavailable,
     empty_path_geometry,new_path_geometry,part_unavailable,new_rect_geometry,new_rounded_geometry,new_shape_visual,

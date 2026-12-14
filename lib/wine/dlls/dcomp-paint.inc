@@ -4,20 +4,37 @@
 struct outline_context {
     struct projected_visual *p;
     UINT *commands,*pixels;
+    struct composition_shadow_paint *shadow;
+    float x,y;
 };
 static HRESULT WINAPI emit_outline(void *arg,const float *color,const float *matrix,const UINT *words,UINT bytes)
 {
     struct outline_context *ctx=arg;
     struct projected_visual *p=ctx->p;
     UINT slots=3+(bytes+15)/16;
-    if (++*ctx->commands>DCOMP_MAX_RECORDS || (*ctx->pixels+=slots)>DCOMP_MAX_PIXEL_SLOTS) return E_OUTOFMEMORY;
-    struct layer *records=allocate(sizeof(*records)*(p->paint_count+slots+1));
+    UINT blur=ctx->shadow && ctx->shadow->sigma>0 ? 2 : 0;
+    if ((*ctx->commands+=1+blur)>DCOMP_MAX_RECORDS || (*ctx->pixels+=slots)>DCOMP_MAX_PIXEL_SLOTS) return E_OUTOFMEMORY;
+    struct layer *records=allocate(sizeof(*records)*(p->paint_count+slots+1+blur));
     if (!records) return E_OUTOFMEMORY;
     for (UINT i=0;i<p->paint_count;i++) records[i]=p->paint[i];
     if (p->paint) dispose(p->paint);
     p->paint=records;
     records+=p->paint_count;
-    p->paint_count+=slots+1;
+    p->paint_count+=slots+1+blur;
+    float tint[4],local[6];
+    if (ctx->shadow) {
+        if (blur) {
+            *records++=(struct layer){0,ctx->shadow->sigma,0,DCOMP_BEGIN_BLUR};
+            records[slots+1]=(struct layer){0,0,0,DCOMP_END_BLUR};
+        }
+        __builtin_memcpy(tint,ctx->shadow->color,sizeof(tint));
+        tint[3]*=color[3];
+        color=tint;
+        __builtin_memcpy(local,matrix,sizeof(local));
+        local[4]+=ctx->x+ctx->shadow->x;
+        local[5]+=ctx->y+ctx->shadow->y;
+        matrix=local;
+    }
     records[0]=(struct layer){bytes,p->size.x,p->size.y,DCOMP_SOURCE_PATH};
     __builtin_memcpy(records+1,color,16);
     __builtin_memcpy(records+2,matrix,24);
@@ -39,6 +56,18 @@ static HRESULT prepare_paint(visual *v,unsigned *commands,unsigned *pixels)
     p->paint_count=0;
     if (!p->visible || p->opacity<=0 || p->size.x<=0 || p->size.y<=0 ||
         p->size.x>DCOMP_INLINE_RASTER_MAX_EDGE || p->size.y>DCOMP_INLINE_RASTER_MAX_EDGE) return S_OK;
+    if (p->is_layer && p->shadow && !p->brush) {
+        struct composition_shadow_paint shadow;
+        if (v->dev->callbacks->shadow(p->shadow,&shadow)) {
+            for (visual *c=v->children;c;c=c->next) {
+                struct projected_visual *child=c->projection;
+                if (!child || !child->visible || !child->shapes) continue;
+                struct outline_context context={p,commands,pixels,&shadow,c->x,c->y};
+                HRESULT hr=v->dev->callbacks->outlines(child->shapes,emit_outline,&context);
+                if (FAILED(hr)) return hr;
+            }
+        }
+    }
     if (p->shapes && v->dev->callbacks->outlines) {
         struct outline_context context={p,commands,pixels};
         return v->dev->callbacks->outlines(p->shapes,emit_outline,&context);

@@ -138,8 +138,24 @@ static HRESULT WINAPI projected_set_brush(visual_private *self,IUnknown *brush)
     if (previous) IUnknown_Release(previous);
     return S_OK;
 }
+static HRESULT WINAPI projected_shadow(visual_private *self,IUnknown **out)
+{
+    if (!out) return E_POINTER;
+    *out=self->owner->projection->shadow;
+    if (*out) IUnknown_AddRef(*out);
+    return S_OK;
+}
+static HRESULT WINAPI projected_set_shadow(visual_private *self,IUnknown *shadow)
+{
+    if (shadow) IUnknown_AddRef(shadow);
+    IUnknown *previous=self->owner->projection->shadow;
+    self->owner->projection->shadow=shadow;
+    if (previous) IUnknown_Release(previous);
+    return S_OK;
+}
 #define CHILD_BASE(query) query,private_addref,private_release,not_implemented,not_implemented,not_implemented
 static const void *const projected_container_methods[]={CHILD_BASE(private_query),projected_children};
+static const void *const projected_shadow_methods[]={CHILD_BASE(private_query),projected_shadow,projected_set_shadow};
 static const void *const projected_sprite_methods[]={CHILD_BASE(private_query),projected_brush,projected_set_brush};
 static const void *const projected_collection_methods[]={CHILD_BASE(children_query),children_count,
     children_above,children_bottom,children_top,children_below,children_remove,children_clear};

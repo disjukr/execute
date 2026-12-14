@@ -1,5 +1,4 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
-#include "../composition-paint.h"
 static composition_brush *paint_brush(IInspectable *value)
 {
     if (!value) return NULL;

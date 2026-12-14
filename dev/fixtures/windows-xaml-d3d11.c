@@ -457,6 +457,33 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
         IUnknown_Release(check);
         IUnknown_Release(partner);
         IUnknown_Release(props);
+        {
+            static const IID sprite2={0x588c9664,0x997a,0x4850,{0x91,0xfe,0x53,0xcb,0x58,0xf8,0x1c,0xe9}};
+            static const IID shadow_id={0x329e52e2,0x4335,0x49cc,{0xb1,0x4a,0x37,0x78,0x2d,0x10,0xf0,0xc4}};
+            IUnknown *drop,*shadow,*owner;
+            if (FAILED(COMP_METHOD(second,10,get_fn)(second,&drop)) ||
+                FAILED(COMP_METHOD(drop,7,scalar_fn)(drop,16)) ||
+                FAILED(COMP_METHOD(drop,6,read_scalar_fn)(drop,&opacity)) || opacity!=16 ||
+                FAILED(IUnknown_QueryInterface(drop,&shadow_id,(void **)&shadow)) ||
+                FAILED(IUnknown_QueryInterface(winrt,&sprite2,(void **)&owner)) ||
+                FAILED(COMP_METHOD(owner,7,child_fn)(owner,shadow)) ||
+                FAILED(COMP_METHOD(owner,6,get_fn)(owner,&actual)) || actual!=shadow ||
+                FAILED(COMP_METHOD(owner,7,child_fn)(owner,NULL))) ExitProcess(248);
+            IUnknown_Release(actual);
+            IUnknown_Release(owner);
+            static const IID layer2={0x98f9aeeb,0x6f23,0x49f1,{0x90,0xb1,0x1f,0x59,0xa1,0x4f,0xbc,0xe3}};
+            IUnknown *layer;
+            if (IUnknown_QueryInterface(winrt,&layer2,(void **)&owner)!=E_NOINTERFACE ||
+                FAILED(COMP_METHOD(second,12,get_fn)(second,&layer)) ||
+                FAILED(IUnknown_QueryInterface(layer,&layer2,(void **)&owner)) ||
+                FAILED(COMP_METHOD(owner,7,child_fn)(owner,shadow)) ||
+                FAILED(COMP_METHOD(owner,6,get_fn)(owner,&actual)) || actual!=shadow) ExitProcess(248);
+            IUnknown_Release(actual);
+            IUnknown_Release(owner);
+            IUnknown_Release(layer);
+            IUnknown_Release(shadow);
+            IUnknown_Release(drop);
+        }
         IUnknown_Release(winrt);
     }
     IUnknown *metadata;

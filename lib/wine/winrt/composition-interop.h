@@ -2,6 +2,7 @@
  * The device owns one private reference to the projection. Every public
  * interface, including IClosable, shares the device's controlling IUnknown.
  * ABI reference https://gist.github.com/ahmed605/df3991e254da4825b4313dc9c8a8d6dd */
+#include "../composition-paint.h"
 #include "composition-extensions.h"
 #include "composition-paint.inc"
 #include "composition-outline.inc"
@@ -57,7 +58,7 @@ static HRESULT WINAPI create_interop(IInspectable *factory,IUnknown *renderer,IU
     obj->controller=NULL;
     obj->device=NULL;
     obj->refs=1;
-    static const struct composition_callbacks callbacks={complete_batches,resolve_paint,resolve_outlines,resolve_transform};
+    static const struct composition_callbacks callbacks={complete_batches,resolve_paint,resolve_outlines,resolve_transform,resolve_shadow};
     HRESULT hr=create(renderer,callback,&obj->inner,&obj->controller,iid,out,&callbacks);
     if (FAILED(hr)) projection_drop(&obj->inner);
     else obj->device=obj->controller;
