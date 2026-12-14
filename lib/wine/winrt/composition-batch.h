@@ -16,8 +16,13 @@ static HRESULT WINAPI animator_begin(composition_member *part)
     struct property_animator *a=(void *)part->owner;
     return bind_animation(a->properties,a->name,a->animation);
 }
+static HRESULT WINAPI animator_stop(composition_member *part)
+{
+    struct property_animator *a=(void *)part->owner;
+    return bind_animation(a->properties,a->name,NULL);
+}
 static HRESULT WINAPI animation_unavailable(composition_member *part,...) { return E_NOTIMPL; }
-static const void *const property_animator_methods[]={COMPOSITION_VALUE_METHODS,[6 ... 13]=animation_unavailable,animator_begin};
+static const void *const property_animator_methods[]={COMPOSITION_VALUE_METHODS,[6 ... 13]=animation_unavailable,animator_begin,animator_stop};
 static HRESULT WINAPI property_connect(composition_member *part,const WCHAR *name,IInspectable *animation,IInspectable **out)
 {
     if (!out) return E_POINTER;

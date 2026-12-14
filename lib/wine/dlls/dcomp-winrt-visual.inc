@@ -7,9 +7,9 @@ struct visual_matrix4 { float m[16]; };
 struct projected_visual {
     visual_private main,observer,object,metadata,object4;
     visual_private container,sprite,sprite2,collection,iterable;
-    visual_private shape,partner,animations;
-    BOOL suppress_implicit,is_layer;
-    IUnknown *shapes,*brush,*shadow;
+    visual_private shape,partner,animations,treatment,closable;
+    BOOL suppress_implicit,is_layer,closed;
+    IUnknown *shapes,*brush,*shadow,*background;
 #ifdef EXECUTE_TEST_DCOMP_BROWSER_TEXTURE
     struct layer *paint;
     UINT paint_count;
@@ -45,6 +45,7 @@ static void projection_visual_dispose(struct projected_visual *p)
     if (p->paint) dispose(p->paint);
 #endif
     if (p->shapes) IUnknown_Release(p->shapes);
+    if (p->background) IUnknown_Release(p->background);
     if (p->shadow) IUnknown_Release(p->shadow);
     if (p->brush) IUnknown_Release(p->brush);
     free_visual_comment(p->comment);
@@ -332,6 +333,7 @@ static HRESULT projected_binding(visual_private *self,void *name,IUnknown *anima
 }
 static HRESULT WINAPI projected_start(visual_private *self,void *name,IUnknown *animation)
 { return animation ? projected_binding(self,name,animation,NULL) : E_INVALIDARG; }
+static HRESULT WINAPI projected_stop(visual_private *self,void *name);
 #include "dcomp-visual-animation.inc"
 static HRESULT WINAPI projected_stop(visual_private *self,void *name)
 { return projected_binding(self,name,NULL,NULL); }
@@ -401,6 +403,37 @@ static HRESULT WINAPI projected_get_transparent(visual_private *self,BOOLEAN *va
     *value=self->owner->transparent;
     return S_OK;
 }
+static HRESULT WINAPI projected_close(visual_private *self)
+{
+    visual *v=self->owner;
+    struct projected_visual *p=v->projection;
+    if (p->closed) return S_OK;
+    p->closed=TRUE;
+    p->visible=FALSE;
+    if (v->parent) visual_remove(v->parent,v);
+    visual_clear(v);
+    IUnknown **refs[]={&p->clip,&p->brush,&p->background,&p->shadow,&p->shapes,
+        &p->implicit,&p->properties,&v->interaction};
+    for (UINT i=0;i<ARRAYSIZE(refs);++i) {
+        IUnknown *old=*refs[i];
+        *refs[i]=NULL;
+        if (old) IUnknown_Release(old);
+    }
+    return S_OK;
+}
+static const void *const visual_close_methods[]={private_query,private_addref,private_release,
+    [3 ... 5]=not_implemented,projected_close};
+static HRESULT WINAPI projected_background(visual_private *self,IUnknown *brush)
+{
+    struct projected_visual *p=self->owner->projection;
+    if (brush) IUnknown_AddRef(brush);
+    IUnknown *old=p->background;
+    p->background=brush;
+    if (old) IUnknown_Release(old);
+    return S_OK;
+}
+static const void *const treatment_methods[]={private_query,private_addref,private_release,
+    [3 ... 5]=not_implemented,projected_background,[7 ... 9]=not_implemented};
 static const void *const projected_partner_methods[]={private_query,private_addref,private_release,
     [3 ... 9]=not_implemented,projected_get_transparent,projected_transparent,[12 ... 31]=not_implemented};
 static HRESULT projection_visual_query(visual *v,REFIID iid,void **out)
@@ -415,6 +448,10 @@ static HRESULT projection_visual_query(visual *v,REFIID iid,void **out)
     static const IID partner_id={0x3b3e3dcf,0xf20f,0x4a83,{0x9b,0xf2,0x76,0x84,0xcd,0xe0,0x78,0x61}};
     static const IID animations_id={0x83112a11,0x8e47,0x4b0c,{0xa5,0x61,0x9e,0x33,0x4d,0x8f,0x88,0xe3}};
     BOOL animations=same_iid(iid,&animations_id);
+    static const IID treatment_id={0x01dc794b,0x4ff5,0x4491,{0x99,0x42,0xb9,0xe7,0xb8,0x89,0x3b,0xe4}};
+    static const IID close_id={0x30d5a829,0x7fa4,0x4026,{0x83,0xbb,0xd7,0x5b,0xae,0x4e,0xa9,0x9e}};
+    BOOL closable=same_iid(iid,&close_id);
+    BOOL treatment=same_iid(iid,&treatment_id);
     BOOL partner=same_iid(iid,&partner_id);
     static const IID sprite2={0x588c9664,0x997a,0x4850,{0x91,0xfe,0x53,0xcb,0x58,0xf8,0x1c,0xe9}};
     static const IID layer_id={0xaf843985,0x0444,0x4887,{0x8e,0x83,0xb4,0x0b,0x25,0x3f,0x82,0x2c}};
@@ -425,12 +462,14 @@ static HRESULT projection_visual_query(visual *v,REFIID iid,void **out)
     BOOL container=same_iid(iid,&container_visual_id),sprite=layer ? same_iid(iid,&layer_id) || same_iid(iid,&execute_layer_creation_id) : same_iid(iid,&sprite_visual_id);
     BOOL metadata=same_iid(iid,&metadata_id);
     BOOL observer=same_iid(iid,&observer_id),object=same_iid(iid,&object_id);
-    if (!shadow && !animations && !partner && !object4 && !shape && !container && !sprite && !metadata && !observer && !object && !same_iid(iid,&main_id) && !same_iid(iid,&inspectable_id)) return E_NOINTERFACE;
+    if (!closable && !treatment && !shadow && !animations && !partner && !object4 && !shape && !container && !sprite && !metadata && !observer && !object && !same_iid(iid,&main_id) && !same_iid(iid,&inspectable_id)) return E_NOINTERFACE;
     if (!v->projection) {
         struct projected_visual *p=allocate(sizeof(*p));
         if (!p) return E_OUTOFMEMORY;
         p->object4=(visual_private){projected_object4_methods,v};
         p->animations=(visual_private){animation_partner_methods,v};
+        p->closable=(visual_private){visual_close_methods,v};
+        p->treatment=(visual_private){treatment_methods,v};
         p->partner=(visual_private){projected_partner_methods,v};
         p->shape=(visual_private){projected_shape_methods,v};
         p->container=(visual_private){projected_container_methods,v};
@@ -449,7 +488,7 @@ static HRESULT projection_visual_query(visual *v,REFIID iid,void **out)
         p->matrix.m[0]=p->matrix.m[5]=p->matrix.m[10]=p->matrix.m[15]=1;
         v->projection=p;
     }
-    *out=shadow ? &v->projection->sprite2 : animations ? &v->projection->animations : partner ? &v->projection->partner : object4 ? &v->projection->object4 : shape ? &v->projection->shape : container ? &v->projection->container : sprite ? &v->projection->sprite :
+    *out=closable ? &v->projection->closable : treatment ? &v->projection->treatment : shadow ? &v->projection->sprite2 : animations ? &v->projection->animations : partner ? &v->projection->partner : object4 ? &v->projection->object4 : shape ? &v->projection->shape : container ? &v->projection->container : sprite ? &v->projection->sprite :
         metadata ? &v->projection->metadata : observer ? &v->projection->observer : object ? &v->projection->object : &v->projection->main;
     visual_addref(v);
     return S_OK;

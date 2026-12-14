@@ -32,8 +32,10 @@ static HRESULT WINAPI animator_query(struct visual_animator *a,REFIID iid,void *
 }
 static HRESULT WINAPI animator_start(struct visual_animator *a)
 { return projected_start(a->target,a->key,a->animation); }
+static HRESULT WINAPI animator_stop(struct visual_animator *a)
+{ return projected_stop(a->target,a->key); }
 static const void *const animator_methods[]={animator_query,animator_add,animator_drop,
-    [3 ... 13]=not_implemented,animator_start};
+    [3 ... 13]=not_implemented,animator_start,animator_stop};
 static HRESULT visual_string(const WCHAR *name,void **key)
 {
     HRESULT (WINAPI *create)(const WCHAR *,UINT,void **)=(void *)GetProcAddress(GetModuleHandleW(L"combase.dll"),"WindowsCreateString");
