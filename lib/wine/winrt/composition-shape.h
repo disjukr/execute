@@ -8,7 +8,7 @@ struct composition_shape {
     composition_value value;
     composition_member objects[2];
     IInspectable *compositor,*geometry,*fill,*children,*properties;
-    composition_point center,offset,scale;
+    composition_point center,offset,scale,radius,size;
     composition_matrix32 matrix;
     FLOAT radians,trim_start,trim_end,trim_offset;
 };
@@ -56,6 +56,8 @@ static HRESULT WINAPI shape_put_##field(composition_member *part,kind value) \
 }
 SHAPE_FIELD(composition_point,center)
 SHAPE_FIELD(composition_point,offset)
+SHAPE_FIELD(composition_point,radius)
+SHAPE_FIELD(composition_point,size)
 SHAPE_FIELD(composition_point,scale)
 SHAPE_FIELD(composition_matrix32,matrix)
 SHAPE_FIELD(FLOAT,radians)
@@ -113,6 +115,8 @@ static HRESULT WINAPI shape_unavailable(composition_member *part,...) { return E
 #define SHAPE_ACCESS(field) shape_get_##field,shape_put_##field
 static const void *const shape_common[]={COMPOSITION_VALUE_METHODS,SHAPE_ACCESS(center),SHAPE_ACCESS(offset),
     SHAPE_ACCESS(radians),SHAPE_ACCESS(degrees),SHAPE_ACCESS(scale),SHAPE_ACCESS(matrix)};
+static const void *const rect_geometry[]={COMPOSITION_VALUE_METHODS,SHAPE_ACCESS(offset),SHAPE_ACCESS(size)};
+static const void *const rounded_geometry[]={COMPOSITION_VALUE_METHODS,SHAPE_ACCESS(radius),SHAPE_ACCESS(offset),SHAPE_ACCESS(size)};
 static const void *const path_geometry[]={COMPOSITION_VALUE_METHODS,SHAPE_ACCESS(geometry)};
 static const void *const geometry_common[]={COMPOSITION_VALUE_METHODS,SHAPE_ACCESS(trim_end),
     SHAPE_ACCESS(trim_offset),SHAPE_ACCESS(trim_start)};
@@ -156,12 +160,18 @@ static HRESULT create_shape(struct compositor_part *part,const void *const *meth
     if (!out) return E_POINTER;
     *out=NULL;
     if (compositor_closed(&part->owner->main)) return RO_E_CLOSED;
+    static const IID rect={0x0cd51428,0x5356,0x4246,{0xae,0xcf,0x7a,0x0b,0x76,0x97,0x54,0}};
+    static const IID rounded={0x8770c822,0x1d50,0x4b8b,{0xb0,0x13,0x7c,0x9a,0x0e,0x46,0x93,0x5f}};
     BOOL is_path=methods==path_geometry,is_container=methods==container_shape;
-    const WCHAR *name=is_path ? L"Windows.UI.Composition.CompositionPathGeometry" :
+    BOOL is_geometry=is_path || methods==rect_geometry || methods==rounded_geometry;
+    const WCHAR *name=methods==rect_geometry ? L"Windows.UI.Composition.CompositionRectangleGeometry" :
+        methods==rounded_geometry ? L"Windows.UI.Composition.CompositionRoundedRectangleGeometry" : is_path ? L"Windows.UI.Composition.CompositionPathGeometry" :
         is_container ? L"Windows.UI.Composition.CompositionContainerShape" : L"Windows.UI.Composition.CompositionSpriteShape";
-    struct composition_shape *s=composition_new(sizeof(*s),name,is_path?&path:is_container?&container:&sprite,methods,shape_destroy);
+    const IID *id=methods==rect_geometry ? &rect : methods==rounded_geometry ? &rounded :
+        is_path ? &path : is_container ? &container : &sprite;
+    struct composition_shape *s=composition_new(sizeof(*s),name,id,methods,shape_destroy);
     if (!s) return E_OUTOFMEMORY;
-    s->value.secondary=(composition_member){is_path?geometry_common:shape_common,&s->value,is_path?&geometry:&shape};
+    s->value.secondary=(composition_member){is_geometry?geometry_common:shape_common,&s->value,is_geometry?&geometry:&shape};
     s->objects[0]=(composition_member){shape_object,&s->value,&composition_object_id};
     s->objects[1]=(composition_member){shape4_methods,&s->value,&composition_object4_id};
     s->value.extra=s->objects;
@@ -185,3 +195,7 @@ static HRESULT WINAPI new_container_shape(struct compositor_part *part,IInspecta
 { return create_shape(part,container_shape,NULL,out); }
 static HRESULT WINAPI new_shape_visual(struct compositor_part *part,IInspectable **out)
 { return new_projected_visual(&part->owner->main,&shape_visual_id,out); }
+static HRESULT WINAPI new_rect_geometry(struct compositor_part *part,IInspectable **out)
+{ return create_shape(part,rect_geometry,NULL,out); }
+static HRESULT WINAPI new_rounded_geometry(struct compositor_part *part,IInspectable **out)
+{ return create_shape(part,rounded_geometry,NULL,out); }

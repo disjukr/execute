@@ -45,9 +45,33 @@ static struct composition_shape *as_shape(IInspectable *item)
     if (!item) return NULL;
     composition_member *m=(void *)item;
     if (m->methods!=shape_common && m->methods!=sprite_shape && m->methods!=container_shape &&
+        m->methods!=rect_geometry && m->methods!=rounded_geometry &&
         m->methods!=geometry_common && m->methods!=path_geometry && m->methods!=composition_path_methods)
         return NULL;
     return (void *)m->owner;
+}
+static void outline_rectangle(struct outline_sink *sink,const struct composition_shape *g)
+{
+    float l=g->offset.x,t=g->offset.y,w=g->size.x,h=g->size.y;
+    if (!(w>0 && h>0)) return;
+    float r=l+w,b=t+h,x=g->radius.x,y=g->radius.y;
+    if (x>w/2) x=w/2;
+    if (y>h/2) y=h/2;
+    if (!(x>0 && y>0)) x=y=0;
+    /* Cubic approximation of each quarter ellipse. */
+    float dx=x*0.55228475f,dy=y*0.55228475f;
+    composition_point sides[]={{r-x,t},{r,b-y},{l+x,b},{l,t+y}};
+    composition_point arcs[]={
+        {r-x+dx,t},{r,t+y-dy},{r,t+y},
+        {r,b-y+dy},{r-x+dx,b},{r-x,b},
+        {l+x-dx,b},{l,b-y+dy},{l,b-y},
+        {l,t+y-dy},{l+x-dx,t},{l+x,t}};
+    outline_begin(sink,(composition_point){l+x,t},0);
+    for (UINT i=0;i<4;i++) {
+        outline_lines(sink,sides+i,1);
+        if (x) outline_cubics(sink,arcs+3*i,1);
+    }
+    outline_end(sink,TRUE);
 }
 static HRESULT stream_shapes(struct composition_vector *items,const float *parent,UINT depth,
                               emit_outline_fn emit,void *context)
@@ -72,9 +96,19 @@ static HRESULT stream_shapes(struct composition_vector *items,const float *paren
         }
         struct composition_shape *geometry=as_shape(shape->geometry);
         struct composition_shape *path=geometry ? as_shape(geometry->geometry) : NULL;
-        if (!path || !path->geometry || !shape->fill) continue;
+        if (!geometry || !shape->fill) continue;
         struct composition_paint paint={0};
         if (!resolve_paint((IUnknown *)shape->fill,&paint) || paint.surface) continue;
+        if (geometry->value.primary.methods==rect_geometry || geometry->value.primary.methods==rounded_geometry) {
+            struct outline_sink sink={0};
+            outline_rectangle(&sink,geometry);
+            HRESULT hr=sink.error;
+            if (SUCCEEDED(hr) && sink.used) hr=emit(context,paint.color,matrix,sink.words,sink.used*4);
+            if (sink.words) string_free(sink.words);
+            if (FAILED(hr)) return hr;
+            continue;
+        }
+        if (!path || !path->geometry) continue;
         IUnknown *source,*d2d;
         HRESULT hr=IInspectable_QueryInterface(path->geometry,&interop,(void **)&source);
         if (FAILED(hr)) continue;

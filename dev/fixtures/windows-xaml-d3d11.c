@@ -300,6 +300,19 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
         FAILED(COMP_METHOD(shapes,13,child_fn)(shapes,shape)) ||
         FAILED(COMP_METHOD(shapes,7,read_color_fn)(shapes,&child_count)) || child_count!=1 ||
         FAILED(COMP_METHOD(shapes,15,commit_fn)(shapes))) ExitProcess(248);
+    IUnknown *rect,*rounded;
+    struct xy radius={4,6};
+    if (FAILED(COMP_METHOD(five,19,get_fn)(five,&rect)) ||
+        FAILED(COMP_METHOD(rect,9,size_fn)(rect,extent)) ||
+        FAILED(COMP_METHOD(rect,8,read_size_fn)(rect,&size)) || size.x!=320 || size.y!=500 ||
+        FAILED(COMP_METHOD(five,20,get_fn)(five,&rounded)) ||
+        FAILED(COMP_METHOD(rounded,7,size_fn)(rounded,radius)) ||
+        FAILED(COMP_METHOD(rounded,11,size_fn)(rounded,extent)) ||
+        FAILED(COMP_METHOD(rounded,6,read_size_fn)(rounded,&size)) || size.x!=4 || size.y!=6 ||
+        FAILED(COMP_METHOD(rounded,10,read_size_fn)(rounded,&size)) || size.x!=320 || size.y!=500)
+        ExitProcess(248);
+    IUnknown_Release(rounded);
+    IUnknown_Release(rect);
     IUnknown_Release(shape);
     IUnknown_Release(sprite);
     IUnknown_Release(shapes);

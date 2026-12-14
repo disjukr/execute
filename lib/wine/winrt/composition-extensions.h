@@ -57,7 +57,7 @@ static HRESULT WINAPI part_wallpaper(compositor_part *part,IInspectable **out)
 static const void *const compositor2_methods[]={PART_BASE,part_unavailable,part_unavailable,new_backdrop,part_unavailable,part_unavailable,new_implicit,part_unavailable,new_mask,new_nine,part_unavailable,part_unavailable,new_step,step_with_count};
 static const void *const compositor5_methods[]={PART_BASE,part_comment,part_set_comment,part_rate,part_set_rate,
                                                 [10 ... 12]=part_unavailable,new_container_shape,part_unavailable,part_unavailable,
-    empty_path_geometry,new_path_geometry,[18 ... 20]=part_unavailable,new_shape_visual,
+    empty_path_geometry,new_path_geometry,part_unavailable,new_rect_geometry,new_rounded_geometry,new_shape_visual,
     empty_sprite_shape,new_sprite_shape,part_unavailable,part_unavailable};
 static const void *const compositor6_methods[]={PART_BASE,[6 ... 9]=part_unavailable,boolean_animation};
 static const void *const compositor_interop_methods[]={PART_UNKNOWN,part_unavailable,part_unavailable,create_graphics_device};
