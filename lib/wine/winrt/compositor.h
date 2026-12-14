@@ -135,6 +135,7 @@ static HRESULT WINAPI compositor_insets(IInspectable *iface,FLOAT l,FLOAT t,FLOA
 #include "composition-brush.h"
 #include "composition-surface-brush.h"
 #include "composition-effects.h"
+#include "composition-animation.h"
 
 #define COMPOSITOR_BASE {compositor_query,compositor_addref,compositor_release,compositor_iids,compositor_class,compositor_trust}
 static const struct compositor_close_table compositor_close_vtbl={COMPOSITOR_BASE,compositor_close};
@@ -159,10 +160,10 @@ static const struct {
     HRESULT (WINAPI *commit_batch)(IInspectable *,UINT32,IInspectable **);
 } compositor_vtbl={
     COMPOSITOR_BASE,compositor_unsupported,compositor_empty_color,compositor_color,compositor_unsupported,
-    compositor_bezier,simple_effect,new_effect,compositor_unsupported,compositor_arg,
+    compositor_bezier,simple_effect,new_effect,empty_expression,new_expression,
     compositor_unsupported,compositor_insets,compositor_linear,new_composition_properties,compositor_unsupported,
-    compositor_unsupported,compositor_enum,compositor_unsupported,empty_surface_brush,new_surface_brush,
-    compositor_unsupported,compositor_unsupported,compositor_unsupported,compositor_unsupported,compositor_enum
+    new_scalar_animation,compositor_enum,compositor_unsupported,empty_surface_brush,new_surface_brush,
+    compositor_unsupported,new_vector2_animation,new_vector3_animation,new_vector4_animation,compositor_enum
 };
 
 static HRESULT WINAPI compositor_activate(IInspectable *iface,IInspectable **out)

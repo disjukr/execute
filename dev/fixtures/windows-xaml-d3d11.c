@@ -193,6 +193,24 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
     IUnknown_Release(identity);
     if (FAILED(COMP_METHOD(projection,17,get_fn)(projection,&curve)) ||
         FAILED(IUnknown_QueryInterface(projection,&partner_id,(void **)&device))) ExitProcess(226);
+    static const IID keyframes={0x126e7f22,0x3ae9,0x4540,{0x9a,0x8a,0xde,0xae,0x8a,0x4a,0x4a,0x84}};
+    typedef HRESULT (WINAPI *key_fn)(IUnknown *,FLOAT,FLOAT,IUnknown *);
+    typedef HRESULT (WINAPI *duration_fn)(IUnknown *,INT64);
+    typedef HRESULT (WINAPI *time_fn)(IUnknown *,INT64 *);
+    IUnknown *animation,*frames;
+    INT64 duration;
+    UINT32 count;
+    if (FAILED(COMP_METHOD(projection,20,get_fn)(projection,&animation)) ||
+        FAILED(IUnknown_QueryInterface(animation,&keyframes,(void **)&frames)) ||
+        FAILED(COMP_METHOD(animation,7,key_fn)(animation,0.5f,3,curve)) ||
+        FAILED(COMP_METHOD(animation,7,key_fn)(animation,0.5f,5,NULL)) ||
+        FAILED(COMP_METHOD(animation,7,key_fn)(animation,0,1,NULL)) ||
+        COMP_METHOD(animation,7,key_fn)(animation,-1,1,NULL)!=E_INVALIDARG ||
+        FAILED(COMP_METHOD(frames,14,read_color_fn)(frames,&count)) || count!=2 ||
+        FAILED(COMP_METHOD(frames,9,duration_fn)(frames,2000000)) ||
+        FAILED(COMP_METHOD(frames,8,time_fn)(frames,&duration)) || duration!=2000000) ExitProcess(243);
+    IUnknown_Release(animation);
+    IUnknown_Release(frames);
     struct frame_times {
         LARGE_INTEGER last;
         DXGI_RATIONAL rate;

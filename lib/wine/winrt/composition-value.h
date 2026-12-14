@@ -7,6 +7,8 @@ typedef struct composition_member {
 } composition_member;
 typedef struct composition_value {
     composition_member primary,secondary;
+    composition_member *extra;
+    UINT extra_count;
     LONG refs;
     const WCHAR *name;
     void (*destroy)(struct composition_value *);
@@ -32,7 +34,11 @@ static HRESULT WINAPI value_query(composition_member *part,REFIID id,void **out)
     if (agile_same_guid(id,&agile_unknown) || agile_same_guid(id,&property_inspectable) ||
         agile_same_guid(id,&agile_marker) || agile_same_guid(id,obj->primary.id)) *out=&obj->primary;
     else if (obj->secondary.id && agile_same_guid(id,obj->secondary.id)) *out=&obj->secondary;
-    else return E_NOINTERFACE;
+    else {
+        for (UINT i=0;i<obj->extra_count;i++)
+            if (agile_same_guid(id,obj->extra[i].id)) { *out=&obj->extra[i]; break; }
+        if (!*out) return E_NOINTERFACE;
+    }
     value_retain(part);
     return S_OK;
 }
@@ -41,9 +47,10 @@ static HRESULT WINAPI value_ids(composition_member *part,ULONG *count,IID **out)
     if (!count || !out) return E_POINTER;
     *count=0;
     composition_value *obj=part->owner;
-    if (!(*out=CoTaskMemAlloc((obj->secondary.id?2:1)*sizeof(IID)))) return E_OUTOFMEMORY;
+    if (!(*out=CoTaskMemAlloc(((obj->secondary.id?2:1)+obj->extra_count)*sizeof(IID)))) return E_OUTOFMEMORY;
     (*out)[(*count)++]=*obj->primary.id;
     if (obj->secondary.id) (*out)[(*count)++]=*obj->secondary.id;
+    for (UINT i=0;i<obj->extra_count;i++) (*out)[(*count)++]=*obj->extra[i].id;
     return S_OK;
 }
 static HRESULT WINAPI value_class(composition_member *part,HSTRING *out)
