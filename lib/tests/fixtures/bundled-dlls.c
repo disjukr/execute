@@ -1187,6 +1187,45 @@ static void check_system_helpers(HMODULE kernel)
         !cancel(wait,INVALID_HANDLE_VALUE) || !CloseHandle(source) || !CloseHandle(done)) ExitProcess(2245);
 }
 
+static void check_shell_queries(HMODULE kernel)
+{
+    HMODULE adv=LoadLibraryW(L"advapi32.dll"),user=LoadLibraryW(L"user32.dll");
+    BOOL (WINAPI *member)(HANDLE,PSID,BOOL *)=(void *)required(adv,"CheckTokenMembership");
+    BOOL (WINAPI *open)(HANDLE,DWORD,HANDLE *)=(void *)required(adv,"OpenProcessToken");
+    BOOL (WINAPI *duplicate)(HANDLE,DWORD,SECURITY_ATTRIBUTES *,SECURITY_IMPERSONATION_LEVEL,TOKEN_TYPE,HANDLE *)=
+        (void *)required(adv,"DuplicateTokenEx");
+    SID group={SID_REVISION,1,SECURITY_WORLD_SID_AUTHORITY,{SECURITY_WORLD_RID}};
+    BOOL found=FALSE;
+    HANDLE primary,token;
+    if (!member(NULL,&group,&found) || !found ||
+        !open(GetCurrentProcess(),TOKEN_DUPLICATE|TOKEN_QUERY,&primary) ||
+        member(primary,&group,&found) || GetLastError()!=ERROR_NO_IMPERSONATION_TOKEN ||
+        !duplicate(primary,TOKEN_QUERY,NULL,SecurityImpersonation,TokenImpersonation,&token) ||
+        !member(token,&group,&found) || !found) ExitProcess(2261);
+    group.SubAuthority[0]=9999;
+    if (!member(token,&group,&found) || found || !CloseHandle(token) || !CloseHandle(primary))
+        ExitProcess(2262);
+    BOOL (WINAPI *parameters)(UINT,UINT,void *,UINT)=(void *)required(user,"SystemParametersInfoA");
+    HIGHCONTRASTA contrast={sizeof(contrast),0xfeed};
+    LOGFONTA font={0};
+    if (!parameters(SPI_GETHIGHCONTRAST,sizeof(contrast),&contrast,0) || contrast.dwFlags ||
+        !parameters(SPI_GETICONTITLELOGFONT,sizeof(font),&font,0) || !font.lfFaceName[0]) ExitProcess(2263);
+    CONSOLE_FONT_INFOEX console={0};
+    if (GetCurrentConsoleFontEx(NULL,FALSE,&console) || GetLastError()!=ERROR_INVALID_PARAMETER)
+        ExitProcess(2264);
+    console.cbSize=sizeof(console);
+    if (GetCurrentConsoleFontEx(NULL,TRUE,&console) || GetLastError()!=ERROR_INVALID_HANDLE ||
+        SetCurrentConsoleFontEx(NULL,FALSE,&console) || GetLastError()!=ERROR_INVALID_HANDLE ||
+        GetConsoleFontSize(NULL,0).X || GetLastError()!=ERROR_INVALID_HANDLE) ExitProcess(2265);
+    HMODULE bcrypt=LoadLibraryW(L"bcrypt.dll");
+    LONG (WINAPI *fips)(BOOLEAN *)=(void *)required(bcrypt,"BCryptGetFipsAlgorithmMode");
+    BOOLEAN enabled=TRUE;
+    if ((DWORD)fips(NULL)!=0xc000000d || fips(&enabled) || enabled) ExitProcess(2266);
+    FreeLibrary(bcrypt);
+    FreeLibrary(user);
+    FreeLibrary(adv);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -1218,6 +1257,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_shell_queries(kernel32);
     check_system_helpers(kernel32);
     check_nt_library();
     check_nt_names();

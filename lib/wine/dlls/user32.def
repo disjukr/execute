@@ -346,3 +346,4 @@ GetUserObjectInformationW @322
 GetProcessWindowStation @323
 InSendMessage @324
 InSendMessageEx @325
+SystemParametersInfoA @326

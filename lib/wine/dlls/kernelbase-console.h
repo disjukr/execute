@@ -206,6 +206,53 @@ static BOOL console_screen(HANDLE handle,BOOL write,DWORD code,void *args,DWORD 
     return console_call(handle,code,args,size);
 }
 
+/* Level 3 ConDrv uses the same layout as CONSOLE_FONT_INFOEX, with
+ * bMaximumWindow and padding occupying the cbSize slot on the wire. */
+static BOOL current_console_font(HANDLE handle,BOOL maximum,CONSOLE_FONT_INFOEX *font,BOOL set)
+{
+    if (!font || font->cbSize!=sizeof(*font)) return console_error(ERROR_INVALID_PARAMETER);
+    CONSOLE_FONT_INFOEX msg={0};
+    if (set) {
+        msg=*font;
+        msg.FaceName[LF_FACESIZE-1]=0;
+    }
+    msg.cbSize=!!maximum;
+    if (!console_screen(handle,set,set ? 0x0300002c : 0x03000004,&msg,sizeof(msg))) return FALSE;
+    if (!set) {
+        msg.cbSize=sizeof(msg);
+        msg.FaceName[LF_FACESIZE-1]=0;
+        *font=msg;
+    }
+    return TRUE;
+}
+
+BOOL WINAPI GetCurrentConsoleFontEx(HANDLE handle,BOOL maximum,CONSOLE_FONT_INFOEX *font)
+{
+    return current_console_font(handle,maximum,font,FALSE);
+}
+
+BOOL WINAPI SetCurrentConsoleFontEx(HANDLE handle,BOOL maximum,CONSOLE_FONT_INFOEX *font)
+{
+    return current_console_font(handle,maximum,font,TRUE);
+}
+
+BOOL WINAPI GetCurrentConsoleFont(HANDLE handle,BOOL maximum,CONSOLE_FONT_INFO *font)
+{
+    CONSOLE_FONT_INFOEX extended={.cbSize=sizeof(extended)};
+    if (!font) return console_error(ERROR_INVALID_ACCESS);
+    if (!GetCurrentConsoleFontEx(handle,maximum,&extended)) return FALSE;
+    font->nFont=extended.nFont;
+    font->dwFontSize=extended.dwFontSize;
+    return TRUE;
+}
+
+COORD WINAPI GetConsoleFontSize(HANDLE handle,DWORD index)
+{
+    struct { DWORD index; COORD size; } msg={index};
+    if (!console_screen(handle,FALSE,0x03000003,&msg,sizeof(msg))) return (COORD){0};
+    return msg.size;
+}
+
 BOOL WINAPI GetConsoleScreenBufferInfo(HANDLE handle,CONSOLE_SCREEN_BUFFER_INFO *info)
 {
     struct {

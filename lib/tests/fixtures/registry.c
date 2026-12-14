@@ -188,6 +188,10 @@ void start(void)
     if(RegCloseKey(nested) || RegCloseKey(key) || RegCloseKey(nested)!=ERROR_INVALID_HANDLE) ExitProcess(16);
     if(RegOpenKeyExW(HKEY_LOCAL_MACHINE,L"Software\\ExecuteRegistryFixture",0,
                      KEY_SET_VALUE,&key)!=ERROR_ACCESS_DENIED) ExitProcess(17);
+    HMODULE bcrypt=LoadLibraryW(L"bcrypt.dll");
+    LONG (WINAPI *fips)(BOOLEAN *)=(void *)GetProcAddress(bcrypt,"BCryptGetFipsAlgorithmMode");
+    BOOLEAN enabled=FALSE;
+    if (!fips || fips(&enabled) || !enabled || !FreeLibrary(bcrypt)) ExitProcess(52);
     check_policy_notifications();
     check_locale_sort_cache();
     ExitProcess(42);

@@ -17,12 +17,16 @@ function validKey(key: RegistryKey, signal: AbortSignal) {
   return key.hive === "HKEY_LOCAL_MACHINE" && key.view === 32 && expected.test(key.path) &&
     (nestedExists || !/\\Nested$/i.test(key.path));
 }
+function fipsKey(key: RegistryKey) {
+  return key.hive==="HKEY_LOCAL_MACHINE" && key.view===64 &&
+    /^System\\CurrentControlSet\\Control\\Lsa\\FipsAlgorithmPolicy$/i.test(key.path);
+}
 const policies = new Set<string>();
 const registry: ExecuteRegistry = {
   async hasKey(key, signal) {
     await new Promise(resolve => setTimeout(resolve, 1));
     if (key.hive==="HKEY_CURRENT_USER" && key.view===64) return policies.has(key.path.toLowerCase());
-    return sortKey(key) || validKey(key, signal);
+    return fipsKey(key) || sortKey(key) || validKey(key, signal);
   },
   createKey(key,signal) {
     signal.throwIfAborted();
@@ -34,6 +38,7 @@ const registry: ExecuteRegistry = {
   },
   async readValue(key, name, signal) {
     await new Promise(resolve => setTimeout(resolve, 1));
+    if (fipsKey(key) && name==="Enabled") return {type:4,bytes:Uint8Array.of(1,0,0,0)};
     if (sortKey(key)) {
       signal.throwIfAborted();
       const id=name.toLowerCase();

@@ -724,7 +724,11 @@
     ["GetComputerNameExW","kernelbase.GetComputerNameExW"],
     ["RegisterWaitForSingleObjectEx","kernelbase.RegisterWaitForSingleObjectEx"],
     ["GetVersionExA","kernelbase.GetVersionExA"],
-    ["CompareStringA","kernelbase.CompareStringA"]
+    ["CompareStringA","kernelbase.CompareStringA"],
+    ["GetCurrentConsoleFontEx","kernelbase.GetCurrentConsoleFontEx"],
+    ["GetCurrentConsoleFont","kernelbase.GetCurrentConsoleFont"],
+    ["SetCurrentConsoleFontEx","kernelbase.SetCurrentConsoleFontEx"],
+    ["GetConsoleFontSize","kernelbase.GetConsoleFontSize"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -1399,6 +1403,7 @@
     ["RegLoadMUIStringW","kernelbase.RegLoadMUIStringW"],
     ["RegGetKeySecurity","kernelbase.RegGetKeySecurity"],
     ["RegCreateKeyExA","kernelbase.RegCreateKeyExA"],
-    ["RegSetKeySecurity","kernelbase.RegSetKeySecurity"]
+    ["RegSetKeySecurity","kernelbase.RegSetKeySecurity"],
+    ["CheckTokenMembership","kernelbase.CheckTokenMembership"]
   ]
 }

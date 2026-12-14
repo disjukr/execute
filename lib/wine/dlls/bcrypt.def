@@ -9,3 +9,4 @@ BCryptDestroyHash
 ExecuteCreateServiceSid=RtlCreateServiceSid
 BCryptGenRandom
 BCryptGetProperty
+BCryptGetFipsAlgorithmMode

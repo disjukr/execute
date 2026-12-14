@@ -18,6 +18,29 @@
 #define ARRAY_SIZE(value) (sizeof(value) / sizeof((value)[0]))
 SYMCRYPT_ENVIRONMENT_DEFS(WindowsUsermodeWin8_1nLater);
 
+/* Read policy from the same registry as the caller. With no configured
+ * policy (including a standalone guest), use Wine's default. This query
+ * reports policy, not certification of any particular crypto provider. */
+NTSTATUS WINAPI BCryptGetFipsAlgorithmMode(BOOLEAN *enabled)
+{
+    if (!enabled) return STATUS_INVALID_PARAMETER;
+    DWORD saved=GetLastError(),type=0,bytes=sizeof(DWORD),value=0;
+    HKEY key;
+    LSTATUS status=RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+        L"SYSTEM\\CurrentControlSet\\Control\\Lsa\\FipsAlgorithmPolicy",0,KEY_QUERY_VALUE,&key);
+    if (!status) {
+        status=RegQueryValueExW(key,L"Enabled",NULL,&type,(BYTE *)&value,&bytes);
+        RegCloseKey(key);
+        if (!status && (type!=REG_DWORD || bytes!=sizeof(value))) status=ERROR_INVALID_DATA;
+    }
+    SetLastError(saved);
+    if (status==ERROR_ACCESS_DENIED) return STATUS_ACCESS_DENIED;
+    if (status && status!=ERROR_FILE_NOT_FOUND && status!=ERROR_PATH_NOT_FOUND && status!=ERROR_INVALID_HANDLE)
+        return STATUS_UNSUCCESSFUL;
+    *enabled=!status && value!=0;
+    return STATUS_SUCCESS;
+}
+
 void *malloc(size_t size)
 {
     return HeapAlloc(GetProcessHeap(), 0, size ? size : 1);
