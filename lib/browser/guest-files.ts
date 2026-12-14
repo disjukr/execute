@@ -432,6 +432,29 @@ export function guestFiles(fs: ExecuteFileSystem) {
         if (q.op === "fileSetEof" && file.appendOnly) return { status: ACCESS_DENIED };
         if (!(file.access & (q.op === "fileBeginRead" ? 1 : 2)))
           return { status: ACCESS_DENIED };
+        if (q.op === "fileBeginRead") {
+          const start = q.offset ?? file.offset;
+          if (!Number.isSafeInteger(start) || start < 0 || q.count !== (q.count >>> 0))
+            return { status: INVALID_PARAMETER };
+          const end = start + q.count;
+          if (conflicts(state,file,BigInt(start),BigInt(start)+BigInt(q.count))) return {status:33};
+          let chunk: Uint8Array;
+          if (!file.snapshot && fs.readRange) {
+            const buffer = await fs.readRange(path, start, q.count);
+            if (buffer === undefined) return { status: FILE_NOT_FOUND };
+            if (!(buffer instanceof ArrayBuffer) || buffer.byteLength > q.count)
+              return { status: INVALID_PARAMETER };
+            chunk = new Uint8Array(buffer);
+          } else {
+            const contents = file.snapshot ?? await fs.readFile(path);
+            if (!contents) return { status: FILE_NOT_FOUND };
+            chunk = contents instanceof Blob
+              ? new Uint8Array(await contents.slice(start, end).arrayBuffer())
+              : new Uint8Array(contents.subarray(start, end));
+          }
+          if (q.offset === undefined) file.offset += chunk.length;
+          return { status: 0, bytes: chunk };
+        }
         const contents = file.snapshot ?? await fs.readFile(path);
         if (!contents) return { status: FILE_NOT_FOUND };
         if (q.op === "fileSetEof") {
@@ -447,21 +470,6 @@ export function guestFiles(fs: ExecuteFileSystem) {
           resized.set(prefix);
           await fs.writeFile!(path, resized);
           return { status: 0 };
-        }
-        if (q.op === "fileBeginRead") {
-          const start = q.offset ?? file.offset;
-          if (!Number.isSafeInteger(start) || start < 0 || q.count !== (q.count >>> 0))
-            return { status: INVALID_PARAMETER };
-          const end = start + q.count;
-          if (conflicts(state,file,BigInt(start),BigInt(start)+BigInt(q.count))) return {status:33};
-          const chunk =
-            contents instanceof Blob
-              ? new Uint8Array(
-                  await contents.slice(start, end).arrayBuffer(),
-                )
-              : new Uint8Array(contents.subarray(start, end));
-          if (q.offset === undefined) file.offset += chunk.length;
-          return { status: 0, bytes: chunk };
         }
         if (!q.bytes.length) return { status: 0, values: [0] };
         const bytes =

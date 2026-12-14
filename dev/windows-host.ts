@@ -239,6 +239,14 @@ export function windowsHostPlugin(): Plugin {
               return;
             }
             res.setHeader("Content-Type", "application/octet-stream");
+            const range = url.searchParams.get("offset");
+            if (range !== null) {
+              const start = Number(range), count = Number(url.searchParams.get("count"));
+              if (!Number.isSafeInteger(start) || start < 0 || count !== (count >>> 0) || !Number.isSafeInteger(start + count))
+                throw new HttpError(400, "Invalid read range");
+              if (!count) return res.end();
+              return pipeline(createReadStream(path, {start, end: start + count - 1, highWaterMark: 512 * 1024}), res);
+            }
             return pipeline(createReadStream(path, {highWaterMark: 512 * 1024}), res);
           }
           if (!writeRoot) throw new HttpError(403, "File writes are not enabled");

@@ -51,3 +51,33 @@ test("shared opens verify access without downloading stale bytes", async () => {
   assert.equal(probes, 3);
   files.release();
 });
+
+test("range reads preserve explicit offsets, cursor position, EOF and exclusive snapshots", async () => {
+  const ranges: [number,number][] = [];
+  const files = guestFiles({
+    probeRead: () => 5,
+    readFile: () => new Blob(["saved"]),
+    readRange(_path, offset, count) {
+      ranges.push([offset, count]);
+      if (count === 99) return new ArrayBuffer(100);
+      return new TextEncoder().encode("fresh".slice(offset, offset + count)).buffer;
+    },
+  });
+  const open = async (share: number) => (await files.request(1, {
+    op: "fileOpen", path: "C:\\sample", access: 0x80000000, mode: 3, share,
+  })).values![0];
+  const read = async (handle: number, count: number, offset?: number) => {
+    const reply = await files.request(1, {op: "fileBeginRead", handle, count, offset});
+    assert.equal(reply.status, 0);
+    return new TextDecoder().decode(reply.bytes);
+  };
+  const shared = await open(3);
+  assert.equal(await read(shared, 2), "fr");
+  assert.equal(await read(shared, 1, 4), "h");
+  assert.equal((await files.request(1, {op: "fileBeginRead", handle: shared, count: 99})).status, 87);
+  assert.equal(await read(shared, 8), "esh");
+  assert.equal(await read(shared, 2), "");
+  assert.equal(await read(await open(1), 5), "saved");
+  assert.deepEqual(ranges, [[0,2], [4,1], [2,99], [2,8], [5,2]]);
+  files.release();
+});

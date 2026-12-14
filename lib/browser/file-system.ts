@@ -55,6 +55,10 @@ export interface ExecuteFileSystem {
    * Used on shared opens where a later read must observe changes. Return undefined
    * for a missing file and reject access failures, just like readFile. */
   probeRead?(path: string): number | undefined | Promise<number | undefined>;
+  /** Read up to count bytes at offset into a new transferable buffer.
+   * The caller takes ownership. Return undefined for a missing file and
+   * a short buffer at EOF. Never return a view of a cached backing store. */
+  readRange?(path: string, offset: number, count: number): ArrayBuffer | undefined | Promise<ArrayBuffer | undefined>;
   /** Read an absolute Windows path. Return undefined when it does not exist. */
   readFile(
     path: string,

@@ -70,6 +70,9 @@ function HostTest() {
       processScope?.abort();
       const scope = new AbortController();
       processScope = scope;
+      const denyWarp = new URLSearchParams(location.search).has("denyWarp");
+      const blockedWarp = (path: string) => denyWarp && /(?:^|[\\/])d3d10warp\.dll$/i.test(path);
+      const overlayRead = (path: string) => blockedWarp(path) || (wineGui && wineGuiNameFromPath(path));
       const fileSystem: ExecuteFileSystem = {
         async diskSpace(path) {
           const response = await post("disk-space?" + new URLSearchParams({path}), undefined, scope.signal, true);
@@ -90,15 +93,25 @@ function HostTest() {
             lastAccessTime: BigInt(metadata.lastAccessTime), lastWriteTime: BigInt(metadata.lastWriteTime) };
         },
         async probeRead(path) {
-          if ((wineGui && wineGuiNameFromPath(path)) || new URLSearchParams(location.search).has("denyWarp") && /(?:^|[\\/])d3d10warp\.dll$/i.test(path)) {
+          if (overlayRead(path)) {
             const data = await fileSystem.readFile(path);
             return data instanceof Blob ? data.size : data?.byteLength;
           }
           const response = await post("read?" + new URLSearchParams({ path, probe: "1" }), undefined, scope.signal, true);
           return response ? Number(await response.text()) : undefined;
         },
+        async readRange(path, offset, count) {
+          if (overlayRead(path)) {
+            const data = await fileSystem.readFile(path);
+            return data instanceof Blob ? data.slice(offset, offset + count).arrayBuffer()
+              : data?.slice(offset, offset + count).buffer;
+          }
+          const query = new URLSearchParams({ path, offset: String(offset), count: String(count) });
+          const response = await post("read?" + query, undefined, scope.signal, true);
+          return response?.arrayBuffer();
+        },
         async readFile(path) {
-          if (new URLSearchParams(location.search).has("denyWarp") && /(?:^|[\\/])d3d10warp\.dll$/i.test(path)) {
+          if (blockedWarp(path)) {
             document.documentElement.dataset.warpRequested = "1";
             return undefined;
           }
