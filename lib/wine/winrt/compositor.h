@@ -16,7 +16,7 @@ typedef struct { FLOAT x,y; } composition_point;
 struct compositor_part { const void *const *methods; struct guest_compositor *owner; };
 typedef struct guest_compositor {
     IInspectable main,closable;
-    struct compositor_part parts[9];
+    struct compositor_part parts[10];
     HSTRING comment;
     FLOAT rate;
     LONG refs;
@@ -121,13 +121,6 @@ static HRESULT WINAPI compositor_unsupported(IInspectable *iface,IInspectable **
 }
 static HRESULT WINAPI compositor_enum(IInspectable *iface,UINT32 value,IInspectable **out)
 { return compositor_unsupported(iface,out); }
-static HRESULT WINAPI compositor_arg(IInspectable *iface,void *arg,IInspectable **out)
-{ return compositor_unsupported(iface,out); }
-static HRESULT WINAPI compositor_args(IInspectable *iface,void *a,void *b,IInspectable **out)
-{ return compositor_unsupported(iface,out); }
-static HRESULT WINAPI compositor_insets(IInspectable *iface,FLOAT l,FLOAT t,FLOAT r,FLOAT b,IInspectable **out)
-{ return compositor_unsupported(iface,out); }
-
 static HRESULT new_projected_visual(IInspectable *iface,REFIID type,IInspectable **out)
 {
     if (!out) return E_POINTER;
@@ -158,6 +151,7 @@ static HRESULT WINAPI new_sprite(IInspectable *iface,IInspectable **out)
 #include "composition-easing.h"
 #include "composition-value.h"
 #include "composition-properties.h"
+#include "composition-clip.h"
 #include "composition-surface.h"
 #include "composition-brush.h"
 #include "composition-surface-brush.h"
@@ -188,7 +182,7 @@ static const struct {
 } compositor_vtbl={
     COMPOSITOR_BASE,compositor_unsupported,compositor_empty_color,compositor_color,new_container,
     compositor_bezier,simple_effect,new_effect,empty_expression,new_expression,
-    compositor_unsupported,compositor_insets,compositor_linear,new_composition_properties,compositor_unsupported,
+    empty_insets,new_insets,compositor_linear,new_composition_properties,compositor_unsupported,
     new_scalar_animation,compositor_enum,new_sprite,empty_surface_brush,new_surface_brush,
     compositor_unsupported,new_vector2_animation,new_vector3_animation,new_vector4_animation,compositor_enum
 };

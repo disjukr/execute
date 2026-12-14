@@ -85,6 +85,7 @@ struct projected_visual;
 static HRESULT projection_visual_query(visual *,REFIID,void **);
 static void projection_visual_dispose(struct projected_visual *);
 static float projection_opacity(const visual *);
+static HRESULT projection_resolve_clip(visual *);
 struct visual {
     vtbl vt;
     visual_private priv;
@@ -920,6 +921,10 @@ static HRESULT WINAPI commit(device_iface *iface)
         if (++count>DCOMP_MAX_RECORDS) return E_OUTOFMEMORY;
         for (visual *v=t->root;v;v=next_visual(v)) {
             if (v->transform && !evaluate_transform(v->transform,generation)) return E_INVALIDARG;
+            if (v->projection) {
+                HRESULT hr=projection_resolve_clip(v);
+                if (FAILED(hr)) return hr;
+            }
             if (has_rounded_corners(v->clip)) {
                 if (!nonoverlapping_corners(v->clip)) return E_NOTIMPL;
                 if ((count+=4)>DCOMP_MAX_RECORDS) return E_OUTOFMEMORY;

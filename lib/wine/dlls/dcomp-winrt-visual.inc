@@ -73,8 +73,71 @@ static HRESULT WINAPI projected_set_clip(visual_private *self,IUnknown *clip)
     if (clip) IUnknown_AddRef(clip);
     IUnknown *old=p->clip;
     p->clip=clip;
+    if (!clip && old) visual_clip_object(self->owner,NULL);
     if (old) IUnknown_Release(old);
     return S_OK;
+}
+/* Resolve mutable clip properties once per commit. Each visual keeps
+ * separate native bounds even if multiple visuals share the same insets. */
+static HRESULT projection_resolve_clip(visual *v)
+{
+    static const IID inset_id={0x1e73e647,0x84c7,0x477a,{0xb4,0x74,0x58,0x80,0xe0,0x44,0x2e,0x15}};
+    static const IID rectangle_id={0xb3e7549e,0xb4,0x5b53,{0x8b,0xe8,0x35,0x3f,0x6c,0x43,0x31,0x01}};
+    static const IID transform_id={0x5893e069,0x3516,0x40e1,{0x89,0xe0,0x5b,0xa9,0x24,0x92,0x72,0x35}};
+    struct projected_visual *p=v->projection;
+    if (!p->clip) return S_OK;
+    IUnknown *shape,*transform;
+    BOOL inset=SUCCEEDED(IUnknown_QueryInterface(p->clip,&inset_id,(void **)&shape));
+    if (!inset && FAILED(IUnknown_QueryInterface(p->clip,&rectangle_id,(void **)&shape))) return E_NOINTERFACE;
+    const void *const *methods=(const void *const *)shape->lpVtbl;
+    typedef HRESULT (WINAPI *read_float)(IUnknown *,float *);
+    typedef HRESULT (WINAPI *read_point)(IUnknown *,struct visual_point *);
+    struct clip_rect bounds;
+    struct visual_point radii[4]={0};
+    HRESULT hr=((read_float)methods[6])(shape,&bounds.bottom);
+    if (SUCCEEDED(hr)) hr=((read_float)methods[inset?8:12])(shape,&bounds.left);
+    if (SUCCEEDED(hr)) hr=((read_float)methods[inset?10:14])(shape,&bounds.right);
+    if (SUCCEEDED(hr)) hr=((read_float)methods[inset?12:16])(shape,&bounds.top);
+    if (!inset) {
+        static const UINT corners[]={18,20,10,8};
+        for (UINT i=0;i<4 && SUCCEEDED(hr);++i)
+            hr=((read_point)methods[corners[i]])(shape,&radii[i]);
+    }
+    IUnknown_Release(shape);
+    if (FAILED(hr)) return hr;
+    if (inset) {
+        bounds.right=p->size.x-bounds.right;
+        bounds.bottom=p->size.y-bounds.bottom;
+    }
+    if (SUCCEEDED(IUnknown_QueryInterface(p->clip,&transform_id,(void **)&transform))) {
+        methods=(const void *const *)transform->lpVtbl;
+        HRESULT (WINAPI *matrix)(IUnknown *,struct affine *)=(void *)methods[18];
+        struct affine m;
+        hr=matrix(transform,&m);
+        IUnknown_Release(transform);
+        if (FAILED(hr)) return hr;
+        if (m.v[1]!=0 || m.v[2]!=0 || m.v[0]<0 || m.v[3]<0) return E_NOTIMPL;
+        bounds.left=bounds.left*m.v[0]+m.v[4];
+        bounds.right=bounds.right*m.v[0]+m.v[4];
+        bounds.top=bounds.top*m.v[3]+m.v[5];
+        bounds.bottom=bounds.bottom*m.v[3]+m.v[5];
+        for (UINT i=0;i<4;++i) {
+            radii[i].x*=m.v[0];
+            radii[i].y*=m.v[3];
+        }
+    }
+    if (inset) return visual_clip_rect(v,&bounds);
+    rectangle_clip *clip;
+    hr=create_rectangle_clip(&v->dev->v1,&clip);
+    if (FAILED(hr)) return hr;
+    clip->bounds=bounds;
+    for (UINT i=0;i<4;++i) {
+        clip->radii[i][0]=radii[i].x;
+        clip->radii[i][1]=radii[i].y;
+    }
+    hr=visual_clip_object(v,clip);
+    clip_release(clip);
+    return hr;
 }
 static HRESULT WINAPI projected_set_offset(visual_private *self,struct visual_vector offset)
 {

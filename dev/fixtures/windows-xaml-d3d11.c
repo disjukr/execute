@@ -199,6 +199,17 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
         FAILED(COMP_METHOD(winrt,26,get_fn)(winrt,&actual)) || actual) ExitProcess(246);
     IUnknown_Release(children);
     IUnknown_Release(parent);
+    static const IID clip_id={0x1ccd2a52,0xcfc7,0x4ace,{0x99,0x83,0x14,0x6b,0xb8,0xeb,0x6a,0x3c}};
+    typedef HRESULT (WINAPI *insets_fn)(IUnknown *,FLOAT,FLOAT,FLOAT,FLOAT,IUnknown **);
+    IUnknown *inset,*clip;
+    if (FAILED(COMP_METHOD(projection,16,insets_fn)(projection,1,2,3,4,&inset)) ||
+        FAILED(IUnknown_QueryInterface(inset,&clip_id,(void **)&clip)) ||
+        FAILED(COMP_METHOD(winrt,15,child_fn)(winrt,clip)) ||
+        FAILED(COMP_METHOD(inset,6,read_scalar_fn)(inset,&opacity)) || opacity!=4 ||
+        FAILED(COMP_METHOD(winrt,14,get_fn)(winrt,&actual)) || actual!=clip) ExitProcess(247);
+    IUnknown_Release(actual);
+    IUnknown_Release(clip);
+    IUnknown_Release(inset);
     IUnknown_Release(winrt);
     IUnknown_Release(device);
     if (FAILED(IUnknown_QueryInterface(projection,&unknown,(void **)&other)) || other!=identity) ExitProcess(225);
