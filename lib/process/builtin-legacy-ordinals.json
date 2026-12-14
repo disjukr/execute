@@ -593,7 +593,18 @@
     ["EnumSystemLocalesW","kernelbase.EnumSystemLocalesW"],
     ["IsValidLocale","kernelbase.IsValidLocale"],
     ["SetThreadUILanguage","kernelbase.SetThreadUILanguage"],
-    ["SetThreadPreferredUILanguages","kernelbase.SetThreadPreferredUILanguages"]
+    ["SetThreadPreferredUILanguages","kernelbase.SetThreadPreferredUILanguages"],
+    ["CreateToolhelp32Snapshot","kernelbase.CreateToolhelp32Snapshot"],
+    ["Process32FirstW","kernelbase.Process32FirstW"],
+    ["Process32NextW","kernelbase.Process32NextW"],
+    ["Process32First","kernelbase.Process32First"],
+    ["Process32Next","kernelbase.Process32Next"],
+    ["Thread32First","kernelbase.Thread32First"],
+    ["Thread32Next","kernelbase.Thread32Next"],
+    ["Module32FirstW","kernelbase.Module32FirstW"],
+    ["Module32NextW","kernelbase.Module32NextW"],
+    ["Module32First","kernelbase.Module32First"],
+    ["Module32Next","kernelbase.Module32Next"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

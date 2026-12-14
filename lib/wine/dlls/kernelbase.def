@@ -706,3 +706,14 @@ EnumSystemLocalesW @772
 IsValidLocale @773
 SetThreadUILanguage @774
 SetThreadPreferredUILanguages @775
+CreateToolhelp32Snapshot @776
+Process32FirstW @777
+Process32NextW @778
+Process32First @779
+Process32Next @780
+Thread32First @781
+Thread32Next @782
+Module32FirstW @783
+Module32NextW @784
+Module32First @785
+Module32Next @786

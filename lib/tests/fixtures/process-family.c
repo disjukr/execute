@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <tlhelp32.h>
 #include <winver.h>
 __declspec(dllimport) int _cputs(const char *);
 
@@ -191,6 +192,55 @@ static void check_ansi_process_launch(void)
     CloseHandle(child.hProcess);
 }
 
+static HANDLE process_snapshot(void)
+{
+    HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
+    HANDLE (WINAPI *snapshot)(DWORD,DWORD)=(void *)GetProcAddress(kernel,"CreateToolhelp32Snapshot");
+    LONG (WINAPI *query)(ULONG,void *,ULONG,ULONG *)=
+        (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"NtQuerySystemInformation");
+    ULONG size=0;
+    if (!query || !snapshot || query(5,NULL,0,&size)!=(LONG)0xc0000004 || size<512)
+        ExitProcess(102);
+    HANDLE handle=snapshot(TH32CS_SNAPPROCESS|TH32CS_SNAPTHREAD|TH32CS_SNAPMODULE,0);
+    if (!handle || handle==INVALID_HANDLE_VALUE) ExitProcess(103);
+    return handle;
+}
+
+/* Even after a child has exited, a snapshot taken while suspended must
+ * still contain its original parent, process ID and primary thread. */
+static void check_snapshot(HANDLE handle,const PROCESS_INFORMATION *child)
+{
+    HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
+    BOOL (WINAPI *first)(HANDLE,PROCESSENTRY32W *)=(void *)GetProcAddress(kernel,"Process32FirstW");
+    BOOL (WINAPI *next)(HANDLE,PROCESSENTRY32W *)=(void *)GetProcAddress(kernel,"Process32NextW");
+    BOOL (WINAPI *thread)(HANDLE,THREADENTRY32 *)=(void *)GetProcAddress(kernel,"Thread32First");
+    BOOL (WINAPI *more)(HANDLE,THREADENTRY32 *)=(void *)GetProcAddress(kernel,"Thread32Next");
+    BOOL (WINAPI *module)(HANDLE,MODULEENTRY32W *)=(void *)GetProcAddress(kernel,"Module32FirstW");
+    PROCESSENTRY32W p;
+    THREADENTRY32 t;
+    MODULEENTRY32W m;
+    DWORD pid=GetCurrentProcessId();
+    BOOL found=FALSE,tid=FALSE;
+    if (!first || !next || !thread || !more || !module) ExitProcess(104);
+    p.dwSize=sizeof(p);
+    if (!first(handle,&p)) ExitProcess(105);
+    do {
+        if (p.th32ProcessID==child->dwProcessId && p.th32ParentProcessID==pid &&
+            p.cntThreads && (p.szExeFile[0]|32)==L'f' && p.szExeFile[6]==L'.') found=TRUE;
+    } while (next(handle,&p));
+    if (GetLastError()!=ERROR_NO_MORE_FILES || !found || !first(handle,&p)) ExitProcess(106);
+    t.dwSize=sizeof(t);
+    if (!thread(handle,&t)) ExitProcess(107);
+    do {
+        if (t.th32ThreadID==child->dwThreadId && t.th32OwnerProcessID==child->dwProcessId) tid=TRUE;
+    } while (more(handle,&t));
+    if (!tid) ExitProcess(108);
+    m.dwSize=sizeof(m);
+    if (!module(handle,&m) || m.th32ProcessID!=pid || !m.hModule || !m.szExePath[0])
+        ExitProcess(109);
+    if (!CloseHandle(handle)) ExitProcess(110);
+}
+
 void start(void)
 {
     STARTUPINFOW si = {sizeof(si)};
@@ -216,9 +266,11 @@ void start(void)
     if (!CreateProcessW(L"family.exe",L"!",0,0,FALSE,CREATE_SUSPENDED,0,0,&si,&child)) ExitProcess(3);
     if (!GetExitCodeProcess(child.hProcess,&code) || code != STILL_ACTIVE ||
         WaitForSingleObject(child.hProcess,5) != WAIT_TIMEOUT) ExitProcess(4);
+    HANDLE snapshot=process_snapshot();
     _cputs("parent resuming\n");
     if (ResumeThread(child.hThread) != 1 || !CloseHandle(child.hThread)) ExitProcess(5);
     if (WaitForSingleObject(child.hProcess,INFINITE) || !GetExitCodeProcess(child.hProcess,&code) || code != 42) ExitProcess(6);
+    check_snapshot(snapshot,&child);
     if (!CloseHandle(child.hProcess) || CloseHandle(child.hProcess) || GetLastError() != ERROR_INVALID_HANDLE) ExitProcess(7);
     if (!CreateProcessW(L"family.exe",L"!",0,0,FALSE,0,0,0,&si,&child)) ExitProcess(8);
     if (WaitForSingleObject(child.hThread,INFINITE) || !GetExitCodeProcess(child.hProcess,&code)) ExitProcess(9);
