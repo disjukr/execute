@@ -907,6 +907,25 @@ static void check_session_processes(HMODULE kernel)
     release(ansi);
 }
 
+static void check_ole_context_exports(HMODULE kernel)
+{
+    HMODULE ole=LoadLibraryW(L"ole32.dll"),base=GetModuleHandleW(L"combase.dll");
+    HRESULT (WINAPI *init)(void *,DWORD)=(void *)required(ole,"CoInitializeEx");
+    void (WINAPI *uninit)(void)=(void *)required(ole,"CoUninitialize");
+    HRESULT (WINAPI *token)(ULONG_PTR *)=(void *)required(ole,"CoGetContextToken");
+    HRESULT (WINAPI *other)(ULONG_PTR *)=(void *)required(base,"CoGetContextToken");
+    static const char *names[]={"CoGetMarshalSizeMax","CoRegisterInitializeSpy",
+        "CoRevokeInitializeSpy","CoCreateInstanceFromApp"};
+    for (DWORD i=0;i<ARRAYSIZE(names);i++)
+        if (required(ole,names[i])!=required(base,names[i])) ExitProcess(2215);
+    ULONG_PTR a=0,b=0;
+    HRESULT hr=init(NULL,COINIT_APARTMENTTHREADED);
+    if (hr==RPC_E_CHANGED_MODE) hr=init(NULL,COINIT_MULTITHREADED);
+    if (FAILED(hr) || token(&a)!=S_OK || !a || other(&b)!=S_OK || b!=a ||
+        token(NULL)!=E_POINTER) ExitProcess(2216);
+    uninit();
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -932,6 +951,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_ole_context_exports(kernel32);
     check_session_processes(kernel32);
     check_accounts(kernel32);
     check_guest_advapi(kernel32);
