@@ -10,7 +10,11 @@ bundled NTDLL's pinned AMD64 original-context frontend. The scratch browser
 server provides the actual built runtime assets and does not alter them.
 Console output is only a witness from the guest filter itself.
 
-The scoped runtime implements the process-owned pointer exchange (including
+The AMD64 software dispatcher walks guest frames with Wine's SEH routines.
+Mode K checks the exception arguments, establisher frame and handler data,
+then resumes after the call to RaiseException via the captured context.
+
+The runtime implements the process-owned pointer exchange (including
 across Workers, NULL and returning the displaced pointer), and terminal
 software dispatch for ordinary customer-defined Win64 exceptions originating
 in the admitted primary EXE stack. Real static root exhaustion is required;
@@ -20,10 +24,10 @@ guest record and context on the originating thread, as independently checked
 by the fixture. The process's genuine terminal result preserves the initial
 unsigned software exception status for ContinueSearch/ExecuteHandler, and
 invalid or noncontinuable dispositions receive their documented failure
-statuses. Continuation itself is never performed.
+statuses. The terminal filter cannot resume the interrupted frame.
 
-Debugger routing, generic language/VEH handling, public UnhandledExceptionFilter,
-kernel/native or hardware faults, child roots, normal process-attach failures
+Debugger routing, arbitrary hardware exceptions, public UnhandledExceptionFilter,
+kernel faults, child roots, normal process-attach failures
 and most system exception codes are not implemented by this subset. They do
 not return apparent success or call the top filter by guesswork. The ordinary
 32-bit helper paths and a native-host NTDLL selection are not redirected.

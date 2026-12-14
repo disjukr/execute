@@ -14,6 +14,20 @@ static volatile unsigned invoked;
 static const ULONG_PTR a0=0x9abc156789887766ULL,a1=0x4876543210012345ULL;
 #define REQUIRE(expr,code) do {if (!(expr)) ExitProcess(code);} while (0)
 
+/* This is a guest PE language handler, distinct from the terminal filter.
+ * Verify the dispatcher data and resume the interrupted AMD64 call site. */
+EXCEPTION_DISPOSITION WINAPI language_sentinel(EXCEPTION_RECORD *record,void *frame,CONTEXT *context,
+                                                DISPATCHER_CONTEXT *dispatch)
+{
+    REQUIRE(mode==L'K' && ++invoked==1 && GetCurrentThreadId()==origin && frame && record &&
+            record->ExceptionCode==code && !record->ExceptionFlags &&
+            record->NumberParameters==2 && record->ExceptionInformation[0]==a0 &&
+            record->ExceptionInformation[1]==a1 && context && context->Rip==(ULONG_PTR)record->ExceptionAddress &&
+            dispatch && dispatch->EstablisherFrame==(ULONG_PTR)frame &&
+            dispatch->HandlerData && *(DWORD *)dispatch->HandlerData==0x503aeb61,209);
+    return ExceptionContinueExecution;
+}
+
 void *memset(void *dest,int value,size_t size)
 {
     for (size_t i=0;i<size;++i) ((BYTE *)dest)[i]=(BYTE)value;
@@ -35,7 +49,10 @@ __declspec(noinline) static void issue_normal(void)
     const DWORD input_code=mode==L'H'?EXCEPTION_ACCESS_VIOLATION:code;
     const DWORD flags=mode==L'C'?EXCEPTION_NONCONTINUABLE:0;
     const ULONG_PTR args[]={a0,a1};
-    if (mode==L'K') call_with_language(input_code,flags,2,args);
+    if (mode==L'K') {
+        call_with_language(input_code,flags,2,args);
+        ExitProcess(invoked==1 ? 42 : 208);
+    }
     else RaiseException(input_code,flags,2,args);
     REQUIRE(InterlockedIncrement((volatile LONG *)&invoked)==0,196); /* Never returned. */
 }
@@ -96,7 +113,8 @@ __declspec(noinline) static void check_combined_ucrt_imports(void)
     ULONG mode=0xaabbccdd;
     SIZE_T n=0;
     REQUIRE(heap && HeapQueryInformation(heap,HeapCompatibilityInformation,&mode,sizeof(mode),&n) &&
-            !mode && n==sizeof(mode),214);
+            /* Wine promotes the process heap to LFH as DLL allocations grow. */
+            (mode==0 || mode==2) && n==sizeof(mode),214);
 }
 
 static void check_rtl_filter(void)
