@@ -10,8 +10,11 @@ struct font_fragment
     BYTE bytes[];
 };
 
+#define METADATA_LIMIT (24 * 1024 * 1024)
+static DWORD metadata_bytes;
+
 static HRESULT read_local_fragment(struct dwrite_localfontfilestream *stream,
-        UINT64 offset, UINT64 size, const void **result)
+        UINT64 offset, UINT64 size, const void **result, void **context)
 {
     struct font_fragment *fragment;
     LARGE_INTEGER position;
@@ -23,7 +26,7 @@ static HRESULT read_local_fragment(struct dwrite_localfontfilestream *stream,
      * The returned pointers remain valid until the last stream release. */
     *result = NULL;
     EnterCriticalSection(&stream->cs);
-    if (!stream->file_ptr && (size == stream->size || size > 16 * 1024 * 1024))
+    if (stream->file != INVALID_HANDLE_VALUE && !stream->file_ptr && (size == stream->size || size > 16 * 1024 * 1024))
     {
         if (!(mapping = CreateFileMappingW(stream->file, NULL, PAGE_READONLY, 0, 0, NULL)))
             goto done;
@@ -45,6 +48,25 @@ static HRESULT read_local_fragment(struct dwrite_localfontfilestream *stream,
             hr = S_OK;
             goto done;
         }
+    }
+
+    if (stream->file == INVALID_HANDLE_VALUE)
+    {
+        /* The second family model may request a different table. Keep
+         * that fragment on a normal live stream until ReleaseFileFragment
+         * instead of growing or mutating the saved metadata. */
+        struct local_cached_stream *entry = stream->entry;
+        IDWriteFontFileStream *live;
+        void *unused;
+
+        LeaveCriticalSection(&stream->cs);
+        hr = IDWriteFontFileLoader_CreateStreamFromKey((IDWriteFontFileLoader *)&local_fontfile_loader,
+                entry->key, entry->key_size, &live);
+        if (FAILED(hr)) return hr;
+        hr = IDWriteFontFileStream_ReadFileFragment(live, result, offset, size, &unused);
+        if (SUCCEEDED(hr)) *context = live;
+        else IDWriteFontFileStream_Release(live);
+        return hr;
     }
 
     /* One inline host read per miss. Coalesce adjacent header and table
@@ -78,20 +100,100 @@ done:
 static void close_local_stream(struct dwrite_localfontfilestream *stream)
 {
     struct font_fragment *fragment;
+    DWORD bytes = 0;
     while ((fragment = stream->fragments))
     {
+        bytes += fragment->size;
         stream->fragments = fragment->next;
         free(fragment);
     }
     if (stream->file_ptr) UnmapViewOfFile(stream->file_ptr);
-    CloseHandle(stream->file);
+    if (stream->file != INVALID_HANDLE_VALUE)
+        CloseHandle(stream->file);
+    else
+    {
+        EnterCriticalSection(&local_fontfile_loader.cs);
+        metadata_bytes -= bytes;
+        LeaveCriticalSection(&local_fontfile_loader.cs);
+    }
     DeleteCriticalSection(&stream->cs);
 }
 
-/* Wine first analyzes the files and then opens the same keys to construct
- * the families. Keep one extra reference only across these two passes. */
+/* A factory builds WSS and typographic collections from the same system
+ * font set. Only keep metadata private to that set's font file. A face
+ * or a different font set must still open its own stream. */
 static unsigned int font_discoveries;
 static struct local_cached_stream *discovery_streams;
+static const IDWriteFontFileStreamVtbl localfontfilestreamvtbl;
+
+static HRESULT collection_stream(IDWriteFontFile *iface, BOOL system, IDWriteFontFileStream **ret)
+{
+    struct dwrite_fontfile *file;
+    struct local_cached_stream *entry;
+    HRESULT hr;
+
+    if (!system || iface->lpVtbl != &dwritefontfilevtbl)
+        return get_filestream_from_file(iface, ret);
+    file = impl_from_IDWriteFontFile(iface);
+    EnterCriticalSection(&local_fontfile_loader.cs);
+    if ((*ret = file->stream))
+    {
+        IDWriteFontFileStream_AddRef(*ret);
+        LeaveCriticalSection(&local_fontfile_loader.cs);
+        return S_OK;
+    }
+    LeaveCriticalSection(&local_fontfile_loader.cs);
+    if (FAILED(hr = get_filestream_from_file(iface, ret))) return hr;
+    if ((*ret)->lpVtbl != &localfontfilestreamvtbl) return hr;
+
+    entry = CONTAINING_RECORD(*ret, struct dwrite_localfontfilestream, IDWriteFontFileStream_iface)->entry;
+    EnterCriticalSection(&local_fontfile_loader.cs);
+    if (entry->discovering && !entry->discovery_file)
+    {
+        IDWriteFontFile_AddRef(iface);
+        entry->discovery_file = iface;
+    }
+    LeaveCriticalSection(&local_fontfile_loader.cs);
+    return hr;
+}
+
+static void end_discovery(struct local_cached_stream *entry)
+{
+    struct dwrite_localfontfilestream *stream = CONTAINING_RECORD(entry->stream,
+            struct dwrite_localfontfilestream, IDWriteFontFileStream_iface);
+    IDWriteFontFile *iface = entry->discovery_file;
+    struct font_fragment *fragment;
+    DWORD bytes = 0;
+
+    entry->discovering = FALSE;
+    entry->discovery_file = NULL;
+    if (iface)
+    {
+        struct dwrite_fontfile *file = impl_from_IDWriteFontFile(iface);
+
+        /* Only transfer the discovery reference if no other reader uses
+         * the stream. Unlink it before closing the handle, so the cache
+         * cannot block font deletion or serve old data to the loader. */
+        if (!file->stream && InterlockedCompareExchange(&stream->refcount, 1, 1) == 1 && !stream->file_ptr)
+        {
+            for (fragment = stream->fragments; fragment; fragment = fragment->next)
+                if ((bytes += fragment->size) > 512 * 1024) break;
+            if (!fragment && bytes && bytes <= METADATA_LIMIT - metadata_bytes)
+            {
+                list_remove(&entry->entry);
+                list_init(&entry->entry);
+                CloseHandle(stream->file);
+                stream->file = INVALID_HANDLE_VALUE;
+                metadata_bytes += bytes;
+                file->stream = entry->stream;
+                IDWriteFontFile_Release(iface);
+                return;
+            }
+        }
+        IDWriteFontFile_Release(iface);
+    }
+    IDWriteFontFileStream_Release(entry->stream);
+}
 
 static void font_discovery(BOOL begin)
 {
@@ -104,7 +206,7 @@ static void font_discovery(BOOL begin)
         while ((entry = discovery_streams))
         {
             discovery_streams = entry->discovery_next;
-            IDWriteFontFileStream_Release(entry->stream);
+            end_discovery(entry);
         }
     }
     LeaveCriticalSection(&local_fontfile_loader.cs);
@@ -112,7 +214,8 @@ static void font_discovery(BOOL begin)
 
 static void retain_discovery_stream(struct local_cached_stream *entry)
 {
-    if (!font_discoveries) return;
+    entry->discovery_file = NULL;
+    if (!(entry->discovering = !!font_discoveries)) return;
     IDWriteFontFileStream_AddRef(entry->stream);
     entry->discovery_next = discovery_streams;
     discovery_streams = entry;

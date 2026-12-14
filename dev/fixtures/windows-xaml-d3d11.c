@@ -704,6 +704,14 @@ static void check_directwrite(IDWriteFactory *factory, IDWriteTextFormat *format
         !IDWriteFontList2_GetFontCount(matches)) ExitProcess(205);
     IDWriteFontList2_Release(matches);
     IDWriteFontCollection2_Release(collection);
+    /* Both family models share the system set, including TTC files with
+     * multiple faces. Exercise the second pass after dropping the first. */
+    if (FAILED(IDWriteFactory6_GetSystemFontCollection(factory6,FALSE,DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC,&collection)) ||
+        IDWriteFontCollection2_GetFontFamilyModel(collection)!=DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC ||
+        FAILED(IDWriteFontCollection2_GetMatchingFonts(collection,L"Arial",&weight,1,&matches)) ||
+        !IDWriteFontList2_GetFontCount(matches)) ExitProcess(255);
+    IDWriteFontList2_Release(matches);
+    IDWriteFontCollection2_Release(collection);
     IDWriteFactory6_Release(factory6);
 
     if (FAILED(IDWriteFactory_CreateTextLayout(factory,L"abcd",4,format,240,64,&base)) ||
