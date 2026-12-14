@@ -875,3 +875,5 @@ CreateTimerQueue @941
 ChangeTimerQueueTimer @942
 DeleteTimerQueueEx @943
 DeleteTimerQueue @944
+SaferIdentifyLevel=execute_SaferIdentifyLevel @945
+SaferGetLevelInformation=execute_SaferGetLevelInformation @946

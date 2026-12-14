@@ -8,7 +8,7 @@ struct advapi_object {
     struct advapi_object *next;
     HANDLE id;
     enum advapi_kind kind;
-    DWORD value;
+    DWORD value,scope;
     WCHAR name[];
 };
 
@@ -22,7 +22,7 @@ static BOOL advapi_error(DWORD error)
     return FALSE;
 }
 
-static HANDLE advapi_open(enum advapi_kind kind,DWORD value,LPCWSTR name)
+static HANDLE advapi_open(enum advapi_kind kind,DWORD value,DWORD scope,LPCWSTR name)
 {
     SIZE_T size=name ? (value+1)*sizeof(WCHAR) : 0;
     struct advapi_object *object=HeapAlloc(GetProcessHeap(),0,sizeof(*object)+size);
@@ -32,6 +32,7 @@ static HANDLE advapi_open(enum advapi_kind kind,DWORD value,LPCWSTR name)
     }
     object->kind=kind;
     object->value=value;
+    object->scope=scope;
     if (size) registry_copy(object->name,name,size);
     RtlAcquireSRWLockExclusive(&advapi_lock);
     HANDLE id=object->id=(HANDLE)(ULONG_PTR)(0x100000000ull + ++advapi_serial);
@@ -71,11 +72,89 @@ BOOL WINAPI execute_SaferCreateLevel(DWORD scope,DWORD level,DWORD flags,SAFER_L
     case SAFER_LEVELID_CONSTRAINED:
     case SAFER_LEVELID_NORMALUSER:
     case SAFER_LEVELID_FULLYTRUSTED:
-        *out=(SAFER_LEVEL_HANDLE)advapi_open(ADVAPI_LEVEL,level,NULL);
+        *out=(SAFER_LEVEL_HANDLE)advapi_open(ADVAPI_LEVEL,level,scope,NULL);
         return *out!=NULL;
     default:
         return advapi_error(ERROR_INVALID_PARAMETER);
     }
+}
+
+/* The registry belongs to the guest. A configured default applies to
+ * every input if there are no rule trees. Never turn an unreadable key
+ * or an unsupported path, hash, zone or certificate rule into a grant. */
+static LSTATUS safer_default_level(HKEY hive,DWORD *level)
+{
+    static const WCHAR key[]=L"Software\\Policies\\Microsoft\\Windows\\Safer\\CodeIdentifiers";
+    HKEY policy;
+    LSTATUS status=RegOpenKeyExW(hive,key,0,KEY_QUERY_VALUE|KEY_ENUMERATE_SUB_KEYS,&policy);
+    if (status==ERROR_FILE_NOT_FOUND || status==ERROR_PATH_NOT_FOUND) return ERROR_SUCCESS;
+    if (status) return status;
+    DWORD children=0,type,value,bytes=sizeof(value);
+    status=execute_RegQueryInfoKeyW(policy,NULL,NULL,NULL,&children,NULL,NULL,NULL,NULL,NULL,NULL,NULL);
+    if (!status && children) status=ERROR_NOT_SUPPORTED;
+    if (!status) {
+        status=RegQueryValueExW(policy,L"DefaultLevel",NULL,&type,(BYTE *)&value,&bytes);
+        if (status==ERROR_FILE_NOT_FOUND) status=ERROR_SUCCESS;
+        else if (!status) {
+            if (type!=REG_DWORD || bytes!=sizeof(value)) status=ERROR_INVALID_DATA;
+            else if (value!=SAFER_LEVELID_DISALLOWED && value!=SAFER_LEVELID_UNTRUSTED &&
+                     value!=SAFER_LEVELID_CONSTRAINED && value!=SAFER_LEVELID_NORMALUSER &&
+                     value!=SAFER_LEVELID_FULLYTRUSTED) status=ERROR_NOT_SUPPORTED;
+            else *level=value;
+        }
+    }
+    RegCloseKey(policy);
+    return status;
+}
+
+BOOL WINAPI execute_SaferIdentifyLevel(DWORD count,SAFER_CODE_PROPERTIES *properties,
+                                       SAFER_LEVEL_HANDLE *out,void *reserved)
+{
+    /* Windows accepts a non-null reserved argument from PowerShell.
+     * Default levels do not discriminate by caller. */
+    if (!out || !count || !properties) return advapi_error(ERROR_INVALID_PARAMETER);
+    *out=NULL;
+    /* Wine's public headers do not yet name the SAFER_CRITERIA flags. */
+    enum { path=1, no_signed_hash=2, hash=4, authenticode=8, zone=16, nt_path=0x1000 };
+    for (DWORD i=0;i<count;i++) {
+        DWORD size=properties->cbSize;
+        if (size!=offsetof(SAFER_CODE_PROPERTIES,PackageMoniker) && size!=sizeof(*properties))
+            return advapi_error(ERROR_INVALID_PARAMETER);
+        if (properties->dwCheckFlags&~(path|no_signed_hash|hash|authenticode|zone|nt_path)) return advapi_error(ERROR_NOT_SUPPORTED);
+        if ((properties->dwCheckFlags&(path|nt_path|authenticode)) && !properties->ImagePath && !properties->hImageFileHandle)
+            return advapi_error(ERROR_INVALID_PARAMETER);
+        properties=(SAFER_CODE_PROPERTIES *)((BYTE *)properties+size);
+    }
+    DWORD machine=SAFER_LEVELID_FULLYTRUSTED,user=SAFER_LEVELID_FULLYTRUSTED;
+    LSTATUS status=safer_default_level(HKEY_LOCAL_MACHINE,&machine);
+    if (!status) status=safer_default_level(HKEY_CURRENT_USER,&user);
+    if (status) return advapi_error(status);
+    if (user<machine) return execute_SaferCreateLevel(SAFER_SCOPEID_USER,user,0,out,NULL);
+    return execute_SaferCreateLevel(SAFER_SCOPEID_MACHINE,machine,0,out,NULL);
+}
+
+BOOL WINAPI execute_SaferGetLevelInformation(SAFER_LEVEL_HANDLE id,SAFER_OBJECT_INFO_CLASS kind,
+                                              void *out,DWORD bytes,DWORD *needed)
+{
+    if (!needed) return advapi_error(ERROR_INVALID_PARAMETER);
+    RtlAcquireSRWLockExclusive(&advapi_lock);
+    struct advapi_object *entry=*advapi_find(id,ADVAPI_LEVEL);
+    DWORD level=entry ? entry->value : MAXDWORD;
+    DWORD scope=entry ? entry->scope : 0;
+    RtlReleaseSRWLockExclusive(&advapi_lock);
+    if (!scope) return advapi_error(ERROR_INVALID_HANDLE);
+    DWORD value;
+    switch (kind) {
+    case SaferObjectLevelId: value=level; break;
+    case SaferObjectScopeId: value=scope; break;
+    case SaferObjectBuiltin: value=TRUE; break;
+    case SaferObjectDisallowed: value=level==SAFER_LEVELID_DISALLOWED; break;
+    default: return advapi_error(ERROR_NOT_SUPPORTED);
+    }
+    *needed=sizeof(value);
+    if (!out || bytes<sizeof(value)) return advapi_error(ERROR_INSUFFICIENT_BUFFER);
+    registry_copy(out,&value,sizeof(value));
+    return TRUE;
 }
 
 BOOL WINAPI execute_SaferCloseLevel(SAFER_LEVEL_HANDLE id)
@@ -95,7 +174,8 @@ BOOL WINAPI execute_SaferComputeTokenFromLevel(SAFER_LEVEL_HANDLE id,HANDLE inpu
     DWORD level=entry ? entry->value : MAXDWORD;
     RtlReleaseSRWLockExclusive(&advapi_lock);
     if (level==MAXDWORD) return advapi_error(ERROR_INVALID_HANDLE);
-    if (level==SAFER_LEVELID_DISALLOWED || level==SAFER_LEVELID_FULLYTRUSTED)
+    if (level==SAFER_LEVELID_DISALLOWED) return advapi_error(ERROR_ACCESS_DISABLED_BY_POLICY);
+    if (level==SAFER_LEVELID_FULLYTRUSTED && !(flags&SAFER_TOKEN_NULL_IF_EQUAL))
         return advapi_error(ERROR_INVALID_PARAMETER);
 
     /* All guest tokens are immutable, nonadministrative and lack elevated
@@ -110,8 +190,9 @@ BOOL WINAPI execute_SaferComputeTokenFromLevel(SAFER_LEVEL_HANDLE id,HANDLE inpu
     DWORD needed;
     BOOL result=execute_GetTokenInformation(input,TokenType,&type,sizeof(type),&needed);
     if (result) {
-        if (flags&SAFER_TOKEN_COMPARE_ONLY) *(DWORD *)reserved=level==SAFER_LEVELID_NORMALUSER ? 0 : MAXDWORD;
-        else if (level!=SAFER_LEVELID_NORMALUSER) result=advapi_error(ERROR_NOT_SUPPORTED);
+        BOOL equal=level==SAFER_LEVELID_NORMALUSER || level==SAFER_LEVELID_FULLYTRUSTED;
+        if (flags&SAFER_TOKEN_COMPARE_ONLY) *(DWORD *)reserved=equal ? 0 : MAXDWORD;
+        else if (!equal) result=advapi_error(ERROR_NOT_SUPPORTED);
         else {
             if (flags&SAFER_TOKEN_WANT_FLAGS) *(DWORD *)reserved=0;
             if (!(flags&SAFER_TOKEN_NULL_IF_EQUAL))
@@ -137,7 +218,7 @@ HANDLE WINAPI execute_RegisterEventSourceW(LPCWSTR server,LPCWSTR source)
         SetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
-    return advapi_open(ADVAPI_SOURCE,length,source);
+    return advapi_open(ADVAPI_SOURCE,length,0,source);
 }
 
 BOOL WINAPI execute_DeregisterEventSource(HANDLE handle)

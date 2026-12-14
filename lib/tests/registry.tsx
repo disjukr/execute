@@ -22,11 +22,16 @@ function fipsKey(key: RegistryKey) {
     /^System\\CurrentControlSet\\Control\\Lsa\\FipsAlgorithmPolicy$/i.test(key.path);
 }
 const policies = new Set<string>();
+let policyRules = false;
+function restrictionKey(key: RegistryKey) {
+  return key.hive==="HKEY_LOCAL_MACHINE" && key.view===64 &&
+    /^Software\\Policies\\Microsoft\\Windows\\Safer\\CodeIdentifiers$/i.test(key.path);
+}
 const registry: ExecuteRegistry = {
   async hasKey(key, signal) {
     await new Promise(resolve => setTimeout(resolve, 1));
     if (key.hive==="HKEY_CURRENT_USER" && key.view===64) return policies.has(key.path.toLowerCase());
-    return fipsKey(key) || sortKey(key) || validKey(key, signal);
+    return restrictionKey(key) || fipsKey(key) || sortKey(key) || validKey(key, signal);
   },
   createKey(key,signal) {
     signal.throwIfAborted();
@@ -38,6 +43,7 @@ const registry: ExecuteRegistry = {
   },
   async readValue(key, name, signal) {
     await new Promise(resolve => setTimeout(resolve, 1));
+    if (restrictionKey(key) && name==="DefaultLevel") return {type:4,bytes:Uint8Array.of(0,0,0,0)};
     if (fipsKey(key) && name==="Enabled") return {type:4,bytes:Uint8Array.of(1,0,0,0)};
     if (sortKey(key)) {
       signal.throwIfAborted();
@@ -60,6 +66,8 @@ const registry: ExecuteRegistry = {
       return {name:"Counter",...counter};
   },
   queryKeyInfo(key,signal) {
+    if (restrictionKey(key)) return {className:"",subkeyCount:policyRules ? 1 : 0,maxSubkeyNameLength:6,
+      maxSubkeyClassLength:0,valueCount:1,maxValueNameLength:12,maxValueDataLength:4,lastWriteTime:0n};
     if (validKey(key,signal) && /\\Nested$/i.test(key.path))
       return {className:"TestClass",subkeyCount:0,maxSubkeyNameLength:0,maxSubkeyClassLength:0,
         valueCount:1,maxValueNameLength:7,maxValueDataLength:4,lastWriteTime:0x123456789abcdn};
@@ -72,6 +80,7 @@ const registry: ExecuteRegistry = {
   },
 };
 export async function launchWithRegistry(query: URLSearchParams) {
+  policyRules=query.has("rules");
   nestedExists=true;
   policies.clear();
   policies.add("software\\policies");
@@ -79,7 +88,7 @@ export async function launchWithRegistry(query: URLSearchParams) {
   const name = query.has("x86") ? "registry32.exe" : "registry.exe";
   const path = "C:\\" + name;
   const exe = await fetch("./" + name).then(response => response.blob());
-  return runExecutable({ path, args: query.has("absent") ? ["absent"] : [] }, {
+  return runExecutable({ path, args: query.has("absent") ? ["absent"] : policyRules ? ["rules"] : [] }, {
     display: document.querySelector<HTMLElement>("#desktop")!,
     assetsURL: "../assets/",
     fileSystem: memoryFileSystem({ [path]: exe }),

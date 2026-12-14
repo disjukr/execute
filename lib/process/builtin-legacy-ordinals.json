@@ -1426,6 +1426,8 @@
     ["AddAccessDeniedAce","kernelbase.AddAccessDeniedAce"],
     ["EventWriteEx","kernelbase.EventWriteEx"],
     ["RegDeleteTreeA","kernelbase.RegDeleteTreeA"],
-    ["RegDeleteKeyExA","kernelbase.RegDeleteKeyExA"]
+    ["RegDeleteKeyExA","kernelbase.RegDeleteKeyExA"],
+    ["SaferIdentifyLevel","kernelbase.SaferIdentifyLevel"],
+    ["SaferGetLevelInformation","kernelbase.SaferGetLevelInformation"]
   ]
 }

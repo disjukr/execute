@@ -1,14 +1,41 @@
 #include <windows.h>
+#include <winsafer.h>
 
 #ifndef EXECUTE_REGISTRY_NOOP
-static BOOL expect_absent_provider(void)
+static BOOL has_argument(const WCHAR *expected)
 {
     const WCHAR *command=GetCommandLineW(), *last=command;
     for (const WCHAR *p=command; *p; ++p) if (*p==L' ') last=p+1;
-    const WCHAR expected[]=L"absent";
-    for (unsigned i=0;i<sizeof(expected)/sizeof(WCHAR);++i)
-        if (last[i]!=expected[i]) return FALSE;
-    return TRUE;
+    while (*last && *last==*expected) { last++; expected++; }
+    return !*last && !*expected;
+}
+
+static void check_policy_level(void)
+{
+    HMODULE adv=GetModuleHandleW(L"advapi32.dll");
+    BOOL (WINAPI *identify)(DWORD,SAFER_CODE_PROPERTIES *,SAFER_LEVEL_HANDLE *,void *)=
+        (void *)GetProcAddress(adv,"SaferIdentifyLevel");
+    BOOL (WINAPI *info)(SAFER_LEVEL_HANDLE,SAFER_OBJECT_INFO_CLASS,void *,DWORD,DWORD *)=
+        (void *)GetProcAddress(adv,"SaferGetLevelInformation");
+    BOOL (WINAPI *compute)(SAFER_LEVEL_HANDLE,HANDLE,HANDLE *,DWORD,void *)=
+        (void *)GetProcAddress(adv,"SaferComputeTokenFromLevel");
+    BOOL (WINAPI *close)(SAFER_LEVEL_HANDLE)=(void *)GetProcAddress(adv,"SaferCloseLevel");
+    if (!identify || !info || !compute || !close) ExitProcess(60);
+    static SAFER_CODE_PROPERTIES image={.cbSize=sizeof(image),.dwCheckFlags=SAFER_CRITERIA_IMAGEPATH,
+                                 .ImagePath=L"C:\\registry.exe"};
+    SAFER_LEVEL_HANDLE id=NULL;
+    if (has_argument(L"rules")) {
+        if (identify(1,&image,&id,NULL) || GetLastError()!=ERROR_NOT_SUPPORTED || id) ExitProcess(61);
+        return;
+    }
+    DWORD level=MAXDWORD,needed=0,reserved=0;
+    HANDLE token=NULL;
+    if (!identify(1,&image,&id,&reserved) || !id ||
+        !info(id,SaferObjectLevelId,&level,sizeof(level),&needed) || needed!=sizeof(level) ||
+        level!=SAFER_LEVELID_DISALLOWED || compute(id,NULL,&token,SAFER_TOKEN_NULL_IF_EQUAL,NULL) ||
+        GetLastError()!=ERROR_ACCESS_DISABLED_BY_POLICY || token || !close(id)) ExitProcess(62);
+    image.cbSize=1;
+    if (identify(1,&image,&id,NULL) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(63);
 }
 
 static void check_ansi_registry(HKEY key)
@@ -144,7 +171,7 @@ void start(void)
 
     err=RegOpenKeyExW(HKEY_LOCAL_MACHINE,L"Software\\ExecuteRegistryFixture",0,
                       KEY_READ | KEY_WOW64_32KEY,&key);
-    if (expect_absent_provider()) {
+    if (has_argument(L"absent")) {
         if (err!=ERROR_INVALID_HANDLE || key) ExitProcess(19);
         if (RegQueryValueExW(HKEY_LOCAL_MACHINE,L"Counter",0,&type,NULL,&bytes)!=ERROR_INVALID_HANDLE)
             ExitProcess(20);
@@ -192,6 +219,7 @@ void start(void)
     LONG (WINAPI *fips)(BOOLEAN *)=(void *)GetProcAddress(bcrypt,"BCryptGetFipsAlgorithmMode");
     BOOLEAN enabled=FALSE;
     if (!fips || fips(&enabled) || !enabled || !FreeLibrary(bcrypt)) ExitProcess(52);
+    check_policy_level();
     check_policy_notifications();
     check_locale_sort_cache();
     ExitProcess(42);
