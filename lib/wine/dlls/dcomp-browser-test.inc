@@ -220,9 +220,27 @@ static HRESULT WINAPI has_valid_pixels(browser_raster *s,BOOL *valid)
     *valid=s->snapshot!=0;
     return S_OK;
 }
+static HRESULT WINAPI browser_raster_resize(browser_raster *s,UINT width,UINT height)
+{
+    if (s->update) return BROWSER_IN_DRAW;
+    if (width>GRAPHICS_RENDER_TARGET_MAX_EDGE || height>GRAPHICS_RENDER_TARGET_MAX_EDGE)
+        return E_INVALIDARG;
+    if (width==s->width && height==s->height) return S_OK;
+    /* The next draw must allocate an atlas with the new extent. */
+    if (s->backing) IDXGISurface_Release(s->backing);
+    s->backing=NULL;
+    ExecuteDxgiDropSnapshot(s->snapshot);
+    s->snapshot=0;
+    s->width=width;
+    s->height=height;
+    return S_OK;
+}
+static HRESULT WINAPI browser_raster_copy(browser_raster *s,IUnknown *target,int x,int y,const RECT *rect)
+{ return E_NOTIMPL; }
 static const void *const browser_raster_vt[]={
     browser_raster_query,browser_raster_retain,browser_raster_release,browser_raster_begin,browser_raster_end,
-    browser_suspend,browser_suspend,browser_scroll,begin_with_gutters,browser_suspend,has_valid_pixels
+    browser_suspend,browser_suspend,browser_scroll,begin_with_gutters,browser_suspend,has_valid_pixels,
+    browser_raster_resize,browser_raster_copy
 };
 static HRESULT create_surface_on(device_iface *iface,IDXGIDevice *renderer,UINT width,UINT height,
                                               unsigned format,unsigned alpha,void **out)
