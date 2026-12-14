@@ -143,7 +143,8 @@ static HRESULT WINAPI input_config_for_site(IInspectable *self,IInspectable *sit
 static HRESULT WINAPI input_island_window_id(IInspectable *self,UINT64 *out)
 {
     if (!out) return E_POINTER;
-    *out=input_site_owner(self)->island->id;
+    struct guest_input_site *input=input_site_owner(self);
+    *out=input->island->site ? (UINT_PTR)input->island->site->hwnd : input->island->id;
     return S_OK;
 }
 static HRESULT WINAPI input_island_instance(IInspectable *self,UINT32 *out)

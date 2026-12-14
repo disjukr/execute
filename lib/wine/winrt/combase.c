@@ -581,6 +581,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     if (runtime_name_is(classid,app_view_name) && (agile_same_guid(iid,&app_view_iid) ||
         agile_same_guid(iid,&app_view_statics2_iid) || agile_same_guid(iid,&app_view_interop_iid)))
         return app_view_query(&app_view_statics,iid,out);
+    if (runtime_name_is(classid,dragdrop_name) && agile_same_guid(iid,&island_dragdrop_id))
+        return composition_factory_for(dragdrop_name,&island_dragdrop_id,island_dragdrop_methods,iid,out);
     if (runtime_name_is(classid,dragdrop_name))
         return guest_dragdrop_factory(iid,out);
     if (runtime_name_is(classid,web_account_manager_name))

@@ -293,3 +293,17 @@ static HRESULT WINAPI site_get_object(composition_member *part,IInspectable *sit
     return E_NOINTERFACE;
 }
 static const void *const site_input_statics_methods[]={COMPOSITION_VALUE_METHODS,site_get_object};
+
+/* The desktop manager is keyed by the HWND of the supplied InputDropTarget.
+ * Reuse Wine's manager and the same destruction callback as the HWND API. */
+static const IID island_dragdrop_id={0xacbedab7,0xe1fa,0x4fd6,{0xa9,0x9e,0x88,0xbf,0x0b,0x0b,0xe7,0xfa}};
+static HRESULT WINAPI island_drop_manager(composition_member *part,composition_member *target,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!target || target->methods!=input_drop_methods) return E_INVALIDARG;
+    struct site_input *obj=(void *)target->owner;
+    if (obj->closed) return RO_E_CLOSED;
+    return create_core_dragdrop_manager(site_window(obj),&IID_ICoreDragDropManager,out);
+}
+static const void *const island_dragdrop_methods[]={COMPOSITION_VALUE_METHODS,island_drop_manager};
