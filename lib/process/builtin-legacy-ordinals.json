@@ -648,7 +648,11 @@
     ["DisconnectNamedPipe","kernelbase.DisconnectNamedPipe"],
     ["SetNamedPipeHandleState","kernelbase.SetNamedPipeHandleState"],
     ["TransactNamedPipe","kernelbase.TransactNamedPipe"],
-    ["CancelIo","kernelbase.CancelIo"]
+    ["CancelIo","kernelbase.CancelIo"],
+    ["CreateIoCompletionPort","kernelbase.CreateIoCompletionPort"],
+    ["PostQueuedCompletionStatus","kernelbase.PostQueuedCompletionStatus"],
+    ["GetQueuedCompletionStatus","kernelbase.GetQueuedCompletionStatus"],
+    ["GetQueuedCompletionStatusEx","kernelbase.GetQueuedCompletionStatusEx"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

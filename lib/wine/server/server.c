@@ -323,6 +323,27 @@ EXPORT("createIoObject") unsigned create_io_object(unsigned tid,unsigned reserve
     return get_error();
 }
 
+/* Keep a reference on the file object, independent of any particular
+ * process handle or issuing thread. Only the broker sees this reference. */
+EXPORT("retainIoPort") struct completion *retain_io_port(unsigned tid,unsigned handle)
+{
+    current=get_ptid_entry(tid);
+    if (!current) return NULL;
+    clear_error();
+    return get_completion_obj(current->process,handle,IO_COMPLETION_MODIFY_STATE);
+}
+
+EXPORT("completePipeIo") void complete_pipe_io(struct completion *port,uint64_t key,uint64_t value,
+                                              unsigned status,uint64_t bytes)
+{
+    add_completion(port,key,value,status,bytes);
+}
+
+EXPORT("releaseIoPort") void release_io_port(struct completion *port)
+{
+    release_object(port);
+}
+
 EXPORT("postIoCompletion") unsigned post_io_completion(unsigned tid,unsigned handle,unsigned reserve,
                                                        uint64_t key,uint64_t value,unsigned status,uint64_t info)
 {

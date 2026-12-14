@@ -753,3 +753,7 @@ DisconnectNamedPipe @819
 SetNamedPipeHandleState @820
 TransactNamedPipe @821
 CancelIo @822
+CreateIoCompletionPort @823
+PostQueuedCompletionStatus @824
+GetQueuedCompletionStatus @825
+GetQueuedCompletionStatusEx @826

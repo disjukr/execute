@@ -611,6 +611,45 @@ static void check_named_pipes(HMODULE kernel)
     CloseHandle(server);
 }
 
+static void check_completion_port(HMODULE kernel)
+{
+    HANDLE (WINAPI *create)(HANDLE,HANDLE,ULONG_PTR,DWORD)=(void *)required(kernel,"CreateIoCompletionPort");
+    BOOL (WINAPI *post)(HANDLE,DWORD,ULONG_PTR,OVERLAPPED *)=(void *)required(kernel,"PostQueuedCompletionStatus");
+    BOOL (WINAPI *take)(HANDLE,DWORD *,ULONG_PTR *,OVERLAPPED **,DWORD)=(void *)required(kernel,"GetQueuedCompletionStatus");
+    BOOL (WINAPI *cancel)(HANDLE)=(void *)required(kernel,"CancelIo");
+    BOOL (WINAPI *pair)(HANDLE *,HANDLE *,SECURITY_ATTRIBUTES *,DWORD)=(void *)required(kernel,"CreatePipe");
+    HANDLE port=create(INVALID_HANDLE_VALUE,NULL,0,1),input,output;
+    OVERLAPPED io={0},*done=NULL;
+    ULONG_PTR token=0,key=0x12345678abcdef00ULL;
+    DWORD count;
+    if (!port || !post(port,313,key,&io) || !take(port,&count,&token,&done,5000) ||
+        count!=313 || token!=key || done!=&io || take(port,&count,&token,&done,0) ||
+        GetLastError()!=WAIT_TIMEOUT || done) ExitProcess(2211);
+    if (!pair(&input,&output,NULL,0) || create(input,port,key,0)!=port ||
+        create(input,port,32,0) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(2212);
+    char buffer[3];
+    if (ReadFile(input,buffer,3,NULL,&io) || GetLastError()!=ERROR_IO_PENDING ||
+        !WriteFile(output,"abc",3,&count,NULL) || !take(port,&count,&token,&done,5000) ||
+        count!=3 || token!=key || done!=&io || buffer[2]!='c') ExitProcess(2213);
+    if (ReadFile(input,buffer,3,NULL,&io) || GetLastError()!=ERROR_IO_PENDING || !cancel(input) ||
+        take(port,&count,&token,&done,5000) || GetLastError()!=ERROR_OPERATION_ABORTED ||
+        count || done!=&io || token!=key) ExitProcess(2214);
+    HANDLE event=CreateEventW(NULL,TRUE,FALSE,NULL);
+    io.hEvent=event;
+    if (ReadFile(input,buffer,3,NULL,&io) || GetLastError()!=ERROR_IO_PENDING ||
+        !WriteFile(output,"Y",1,&count,NULL) || WaitForSingleObject(event,5000)!=0 ||
+        !take(port,&count,&token,&done,5000) || done!=&io || count!=1 || buffer[0]!='Y' ||
+        !ResetEvent(event)) ExitProcess(2216);
+    io.hEvent=(HANDLE)((ULONG_PTR)event|1);
+    if (ReadFile(input,buffer,3,NULL,&io) || GetLastError()!=ERROR_IO_PENDING ||
+        !WriteFile(output,"X",1,&count,NULL) || WaitForSingleObject(event,5000)!=0 ||
+        buffer[0]!='X' || take(port,&count,&token,&done,0) || GetLastError()!=WAIT_TIMEOUT) ExitProcess(2215);
+    CloseHandle(event);
+    CloseHandle(input);
+    CloseHandle(output);
+    CloseHandle(port);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -630,6 +669,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_completion_port(kernel32);
     check_named_pipes(kernel32);
     check_console_lifetime(kernel32);
     check_runtime_environment(kernel32);

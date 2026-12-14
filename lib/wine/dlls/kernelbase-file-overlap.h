@@ -1,6 +1,31 @@
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 /* Win32 file and pipe queries over the compact guest device namespace.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
+static NTSTATUS guest_bind_completion(HANDLE file,IO_STATUS_BLOCK *io,FILE_COMPLETION_INFORMATION *info,
+                                      ULONG size,FILE_INFORMATION_CLASS kind)
+{
+    if ((HandleToULong(file)&0xf0000003u)!=0x50000003u)
+        return GetFileType(file)==FILE_TYPE_UNKNOWN ? STATUS_INVALID_HANDLE : STATUS_INVALID_PARAMETER;
+    struct { DWORD handle,port; ULONG_PTR key; } args={
+        HandleToULong(file),HandleToULong(info->CompletionPort),info->CompletionKey};
+    DWORD error=GuiRequest(NULL,GUI_PIPE,11,(unsigned *)&args);
+    io->Information=0;
+    return io->Status=!error ? STATUS_SUCCESS : error==87 ? STATUS_INVALID_PARAMETER : STATUS_INVALID_HANDLE;
+}
+
+static NTSTATUS guest_remove_completion(HANDLE port,ULONG_PTR *key,ULONG_PTR *value,
+                                        IO_STATUS_BLOCK *io,LARGE_INTEGER *timeout)
+{
+    FILE_IO_COMPLETION_INFORMATION entry;
+    ULONG count;
+    NTSTATUS status=NtRemoveIoCompletionEx(port,&entry,1,&count,timeout,FALSE);
+    if (status) return status;
+    *key=entry.CompletionKey;
+    *value=entry.CompletionValue;
+    *io=entry.IoStatusBlock;
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS guest_cancel_file_io(HANDLE file,IO_STATUS_BLOCK *requested,IO_STATUS_BLOCK *result)
 {
     if ((HandleToULong(file)&0xf0000003u)==0x50000003u) {
