@@ -12,7 +12,9 @@ ULONG WINAPI CoAddRefServerProcess(void)
 
 ULONG WINAPI CoReleaseServerProcess(void)
 {
-    return InterlockedDecrement(&guest_server_refs);
+    LONG count=InterlockedDecrement(&guest_server_refs);
+    if (!count) CoSuspendClassObjects();
+    return count;
 }
 
 HRESULT WINAPI CoRegisterServerShutdownDelay(HANDLE event,DWORD timeout)

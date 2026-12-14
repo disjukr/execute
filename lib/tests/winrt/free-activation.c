@@ -117,7 +117,14 @@ static void check_registration(void)
     if (CoRevokeClassObject(cookie)!=S_OK || registration_refs || CoRevokeClassObject(cookie)!=E_INVALIDARG)
         ExitProcess(11);
     if (CoRegisterClassObject(&local_class,(IUnknown *)&registration,CLSCTX_LOCAL_SERVER,
-            REGCLS_SINGLEUSE,&cookie)!=S_OK || registration_refs!=1) ExitProcess(12);
+            REGCLS_SUSPENDED,&cookie)!=S_OK || registration_refs!=1) ExitProcess(12);
+    if (CoCreateInstance(&local_class,NULL,CLSCTX_LOCAL_SERVER,&unknown_iid,(void **)&object)==S_OK ||
+        CoResumeClassObjects()!=S_OK ||
+        CoCreateInstance(&local_class,NULL,CLSCTX_LOCAL_SERVER,&unknown_iid,(void **)&object)!=S_OK ||
+        object!=(IUnknown *)&registration || IUnknown_Release(object)!=1 ||
+        CoSuspendClassObjects()!=S_OK ||
+        CoCreateInstance(&local_class,NULL,CLSCTX_LOCAL_SERVER,&unknown_iid,(void **)&object)==S_OK ||
+        CoResumeClassObjects()!=S_OK) ExitProcess(13);
 }
 
 static BOOL in_sta(void)

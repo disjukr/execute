@@ -7,6 +7,7 @@ struct registered_class {
     DWORD apartment, context, cookie;
     IUnknown *object;
     LONG refs;
+    BOOL suspended;
 };
 
 static struct registered_class *registered_classes;
@@ -46,7 +47,7 @@ HRESULT WINAPI CoRegisterClassObject(REFCLSID id,IUnknown *object,DWORD context,
     struct registered_class *entry=CoTaskMemAlloc(sizeof(*entry));
     if (!entry) return E_OUTOFMEMORY;
     IUnknown_AddRef(object);
-    *entry=(struct registered_class){NULL,*id,class_apartment(state),context,0,object,1};
+    *entry=(struct registered_class){NULL,*id,class_apartment(state),context,0,object,1,!!(flags & REGCLS_SUSPENDED)};
     AcquireSRWLockExclusive(&registered_classes_lock);
     struct registered_class *previous=find_registered_class(entry->apartment,id,context);
     if (previous) {
@@ -82,6 +83,20 @@ HRESULT WINAPI CoRevokeClassObject(DWORD cookie)
     return hr;
 }
 
+/* Suspension gates local server activation across all apartments.
+ * Keep the registration and its reference alive until explicit revocation. */
+static HRESULT set_class_suspension(BOOL suspend)
+{
+    AcquireSRWLockExclusive(&registered_classes_lock);
+    for (struct registered_class *entry=registered_classes; entry; entry=entry->next)
+        if (entry->context & CLSCTX_LOCAL_SERVER) entry->suspended=suspend;
+    ReleaseSRWLockExclusive(&registered_classes_lock);
+    return S_OK;
+}
+
+HRESULT WINAPI CoResumeClassObjects(void) { return set_class_suspension(FALSE); }
+HRESULT WINAPI CoSuspendClassObjects(void) { return set_class_suspension(TRUE); }
+
 static void revoke_apartment_classes(DWORD apt)
 {
     struct registered_class *removed=NULL, *entry, **link;
@@ -104,6 +119,7 @@ static HRESULT query_registered_class(uintptr_t state,REFCLSID id,DWORD context,
     if (context & CLSCTX_APPCONTAINER) return REGDB_E_CLASSNOTREG;
     AcquireSRWLockShared(&registered_classes_lock);
     struct registered_class *entry=find_registered_class(class_apartment(state),id,context);
+    if (entry && entry->suspended && !(context & entry->context & ~CLSCTX_LOCAL_SERVER)) entry=NULL;
     if (entry) InterlockedIncrement(&entry->refs);
     ReleaseSRWLockShared(&registered_classes_lock);
     if (!entry) return REGDB_E_CLASSNOTREG;
