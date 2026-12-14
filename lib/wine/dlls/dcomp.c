@@ -53,6 +53,7 @@ typedef struct device_iface { vtbl vt; device *owner; } device_iface;
 struct device {
     device_iface v1, v2, v3, desktop, notification, interop;
     IUnknown *callback, *projection;
+    void (WINAPI *complete_batches)(IUnknown *);
     IUnknown **controller;
     HANDLE commit_event;
     LONG refs;
@@ -1002,7 +1003,10 @@ static HRESULT WINAPI commit(device_iface *iface)
                 (v->blur && v->blur->sigma>0 && (count+=2)>DCOMP_MAX_RECORDS)) return E_OUTOFMEMORY;
         }
     }
-    if (!count) return S_OK;
+    if (!count) {
+        if (d->complete_batches) d->complete_batches(d->projection);
+        return S_OK;
+    }
     count+=pixels;
     struct layer *layers=allocate(sizeof(*layers)*count);
     if (!layers) return E_OUTOFMEMORY;
@@ -1077,6 +1081,7 @@ static HRESULT WINAPI commit(device_iface *iface)
     if (ok) {
         ++d->completed_batch;
         if (d->commit_event) SetEvent(d->commit_event);
+        if (d->complete_batches) d->complete_batches(d->projection);
     }
     return ok ? S_OK : E_FAIL;
 }

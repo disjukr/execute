@@ -305,7 +305,7 @@ static HRESULT create_animation(IInspectable *iface,const IID *type,const WCHAR 
 }
 static HRESULT WINAPI new_expression(IInspectable *iface,void *expression,IInspectable **out)
 {
-    static const IID type={0x6acc5431,0x7d3d,0x4bf3,{0xab,0xb6,0xf4,0x4d,0xbc,0x48,0x88,0xc1}};
+    static const IID type={0x6acc5431,0x7d3d,0x4bf3,{0xab,0xb6,0xf4,0x4b,0xdc,0x48,0x88,0xc1}};
     HRESULT hr=create_animation(iface,&type,L"Windows.UI.Composition.ExpressionAnimation",expression_methods,out);
     if (FAILED(hr)) return hr;
     hr=animation_put_string((void *)*out,expression);

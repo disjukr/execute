@@ -25,6 +25,15 @@ static IUnknown *composition_factory(const WCHAR *type, REFIID iid)
     return factory;
 }
 
+struct batch_receiver { const void *const *methods; ULONG refs,calls; };
+static ULONG WINAPI batch_add(struct batch_receiver *self) { return ++self->refs; }
+static ULONG WINAPI batch_release(struct batch_receiver *self) { return --self->refs; }
+static HRESULT WINAPI batch_invoke(struct batch_receiver *self,IUnknown *sender,IUnknown *args)
+{
+    if (!sender || !args) ExitProcess(190);
+    self->calls++;
+    return S_OK;
+}
 static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
 {
     static const IID statics={0xf7b7a86e,0x6416,0x49e5,{0x8d,0xdf,0xaf,0xe9,0x49,0xe2,0x05,0x62}};
@@ -359,6 +368,25 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
         FAILED(COMP_METHOD(controller,9,scalar_fn)(controller,0.25f)) ||
         FAILED(COMP_METHOD(controller,8,read_scalar_fn)(controller,&scalar)) || scalar!=0.25f ||
         FAILED(COMP_METHOD(controller,13,commit_fn)(controller))) ExitProcess(250);
+    {
+        static const IID expr_id={0x6acc5431,0x7d3d,0x4bf3,{0xab,0xb6,0xf4,0x4b,0xdc,0x48,0x88,0xc1}};
+        static const void *const methods[]={NULL,batch_add,batch_release,batch_invoke};
+        struct batch_receiver receiver={methods,1,0};
+        typedef HRESULT (WINAPI *listen_fn)(IUnknown *,struct batch_receiver *,INT64 *);
+        IUnknown *expr,*checked,*batch;
+        INT64 token;
+        if (FAILED(COMP_METHOD(projection,13,get_fn)(projection,&expr)) ||
+            FAILED(IUnknown_QueryInterface(expr,&expr_id,(void **)&checked)) ||
+            FAILED(COMP_METHOD(projection,21,create_color_fn)(projection,1,&batch)) ||
+            FAILED(COMP_METHOD(batch,8,commit_fn)(batch)) ||
+            FAILED(COMP_METHOD(batch,11,listen_fn)(batch,&receiver,&token)) || !token ||
+            FAILED(COMP_METHOD(device,3,commit_fn)(device)) ||
+            FAILED(COMP_METHOD(device,3,commit_fn)(device)) ||
+            receiver.calls!=1 || receiver.refs!=1) ExitProcess(191);
+        IUnknown_Release(batch);
+        IUnknown_Release(checked);
+        IUnknown_Release(expr);
+    }
     IUnknown_Release(controller);
     IUnknown_Release(lookup);
     IUnknown_Release(state);

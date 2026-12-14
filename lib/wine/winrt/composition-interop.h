@@ -38,13 +38,14 @@ static HRESULT WINAPI create_interop(IInspectable *factory,IUnknown *renderer,IU
     *out=NULL;
     if (!iid) return E_INVALIDARG;
     HMODULE mod=GetModuleHandleW(L"dcomp.dll");
-    HRESULT (WINAPI *create)(IUnknown *,IUnknown *,IUnknown *,IUnknown **,REFIID,void **)=
+    HRESULT (WINAPI *create)(IUnknown *,IUnknown *,IUnknown *,IUnknown **,REFIID,void **,void (WINAPI *)(IUnknown *))=
         mod ? (void *)GetProcAddress(mod,"ExecuteCreateInteropCompositor") : NULL;
     if (!create) return E_NOINTERFACE;
     guest_compositor *obj=string_alloc(sizeof(*obj));
     if (!obj) return E_OUTOFMEMORY;
     obj->main.lpVtbl=&compositor_vtbl.base;
     obj->closable.lpVtbl=&compositor_close_vtbl.base;
+    obj->batches=NULL;
     obj->comment=NULL;
     obj->rate=1.0f;
     for (UINT i=0;i<ARRAYSIZE(compositor_parts);++i)
@@ -53,7 +54,7 @@ static HRESULT WINAPI create_interop(IInspectable *factory,IUnknown *renderer,IU
     obj->controller=NULL;
     obj->device=NULL;
     obj->refs=1;
-    HRESULT hr=create(renderer,callback,&obj->inner,&obj->controller,iid,out);
+    HRESULT hr=create(renderer,callback,&obj->inner,&obj->controller,iid,out,complete_batches);
     if (FAILED(hr)) projection_drop(&obj->inner);
     else obj->device=obj->controller;
     return hr;

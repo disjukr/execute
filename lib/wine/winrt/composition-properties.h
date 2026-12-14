@@ -24,12 +24,13 @@ struct animation_binding;
 static void release_bindings(struct animation_binding *);
 static const IID composition_object_id={0xbcb4ad45,0x7609,0x4550,{0x93,0x4f,0x16,0,0x2a,0x68,0xfd,0xed}};
 static const IID composition_object4_id={0x0bb3784c,0x346b,0x4a7c,{0x96,0x6b,0x73,0x10,0x96,0x65,0x53,0xd5}};
+static const void *const property_partner_methods[];
 static const void *const property_object_methods[];
 static const void *const property_object4_methods[];
 struct composition_properties {
     composition_value value;
     struct composition_entry *head;
-    composition_member interfaces[2];
+    composition_member interfaces[3];
     struct animation_binding *bindings;
     IInspectable *compositor;
 };
@@ -128,7 +129,9 @@ static HRESULT WINAPI new_composition_properties(IInspectable *iface,IInspectabl
     obj->interfaces[0]=(composition_member){property_object_methods,&obj->value,&composition_object_id};
     obj->interfaces[1]=(composition_member){property_object4_methods,&obj->value,&composition_object4_id};
     obj->value.extra=obj->interfaces;
-    obj->value.extra_count=2;
+    static const IID partner={0x83112a11,0x8e47,0x4b0c,{0xa5,0x61,0x9e,0x33,0x4d,0x8f,0x88,0xe3}};
+    obj->interfaces[2]=(composition_member){property_partner_methods,&obj->value,&partner};
+    obj->value.extra_count=3;
     obj->compositor=iface;
     IInspectable_AddRef(iface);
     *out=(IInspectable *)obj;

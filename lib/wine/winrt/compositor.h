@@ -23,6 +23,7 @@ typedef struct guest_compositor {
     IUnknown *device;
     IUnknown inner;
     IUnknown *controller;
+    struct scoped_batch *batches;
 } guest_compositor;
 
 static HRESULT WINAPI compositor_close(IInspectable *iface);
@@ -158,6 +159,7 @@ static HRESULT WINAPI new_sprite(IInspectable *iface,IInspectable **out)
 #include "composition-effects.h"
 #include "composition-animation.h"
 #include "composition-playback.h"
+#include "composition-batch.h"
 #include "composition-vector.h"
 #include "composition-shape.h"
 
@@ -186,7 +188,7 @@ static const struct {
     COMPOSITOR_BASE,compositor_unsupported,compositor_empty_color,compositor_color,new_container,
     compositor_bezier,simple_effect,new_effect,empty_expression,new_expression,
     empty_insets,new_insets,compositor_linear,new_composition_properties,compositor_unsupported,
-    new_scalar_animation,compositor_enum,new_sprite,empty_surface_brush,new_surface_brush,
+    new_scalar_animation,new_batch,new_sprite,empty_surface_brush,new_surface_brush,
     compositor_unsupported,new_vector2_animation,new_vector3_animation,new_vector4_animation,compositor_enum
 };
 
@@ -204,6 +206,7 @@ static HRESULT WINAPI compositor_activate(IInspectable *iface,IInspectable **out
     if (!obj) return E_OUTOFMEMORY;
     HRESULT hr=create(NULL,&device_iid,(void **)&obj->device);
     if (FAILED(hr)) { string_free(obj); return hr; }
+    obj->batches=NULL;
     obj->controller=NULL;
     obj->main.lpVtbl=&compositor_vtbl.base;
     obj->closable.lpVtbl=&compositor_close_vtbl.base;

@@ -119,6 +119,7 @@ static struct animation_binding **binding_slot(struct composition_properties *ob
     }
     return slot;
 }
+static void batch_track(IInspectable *,struct retained_animation *);
 static HRESULT bind_animation(IInspectable *properties,HSTRING key,IInspectable *animation)
 {
     static const IID id={0xc934efd2,0x722,0x4f5f,{0xa4,0xe2,0x95,0x10,0xf3,0xd4,0x3b,0xf7}};
@@ -147,6 +148,7 @@ static HRESULT bind_animation(IInspectable *properties,HSTRING key,IInspectable 
             return hr;
         }
         binding->controller=c;
+        batch_track(obj->compositor,source);
     }
     if (old) {
         *slot=old->next;
