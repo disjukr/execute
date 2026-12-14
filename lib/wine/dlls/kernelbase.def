@@ -817,3 +817,4 @@ K32GetModuleBaseNameW @883
 K32GetModuleBaseNameA @884
 WerSetFlags @885
 WerGetFlags @886
+GetFileVersionInfoByHandle=version.GetFileVersionInfoByHandle @887

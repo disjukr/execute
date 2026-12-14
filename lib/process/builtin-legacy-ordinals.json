@@ -713,7 +713,8 @@
     ["K32GetModuleBaseNameW","kernelbase.K32GetModuleBaseNameW"],
     ["K32GetModuleBaseNameA","kernelbase.K32GetModuleBaseNameA"],
     ["WerSetFlags","kernelbase.WerSetFlags"],
-    ["WerGetFlags","kernelbase.WerGetFlags"]
+    ["WerGetFlags","kernelbase.WerGetFlags"],
+    ["GetFileVersionInfoByHandle","kernelbase.GetFileVersionInfoByHandle"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

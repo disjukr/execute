@@ -164,25 +164,71 @@ DWORD WINAPI GetFileVersionInfoSizeExW(DWORD flags,LPCWSTR name,DWORD *legacy)
     return size*2+4;
 }
 
-BOOL WINAPI GetFileVersionInfoExW(DWORD flags,LPCWSTR name,DWORD legacy,DWORD size,void *output)
+/* Read one resource directory for both filename- and handle-based calls.
+ * Handle callers own the LocalAlloc block, including the space needed for
+ * Wine's VerQueryValueA string conversions. */
+static BOOL version_load(HANDLE file,DWORD flags,DWORD size,void *output,void **allocated,DWORD *capacity)
 {
     static const BYTE signature[]={'F','E','2','X'};
-    if (!output) { SetLastError(ERROR_INVALID_DATA); return FALSE; }
-    HANDLE file=version_open_file(name);
-    if (file==INVALID_HANDLE_VALUE) return FALSE;
     DWORD length;
     ULONGLONG offset;
     WORD root_length;
-    BOOL found=version_find_resource(file,flags,&offset,&length) &&
-        version_read_file(file,offset,sizeof(root_length),&root_length) &&
-        root_length>=3*sizeof(WORD) && root_length<=length &&
-        (!size || version_read_file(file,offset,min(size,length),output));
-    CloseHandle(file);
-    if (!found) { SetLastError(ERROR_RESOURCE_DATA_NOT_FOUND); return FALSE; }
+    if (!version_find_resource(file,flags,&offset,&length) ||
+        !version_read_file(file,offset,sizeof(root_length),&root_length) ||
+        root_length<3*sizeof(WORD) || root_length>length || length>(MAXDWORD-4)/2) {
+        SetLastError(ERROR_RESOURCE_DATA_NOT_FOUND);
+        return FALSE;
+    }
+    if (allocated) {
+        size=length*2+4;
+        output=LocalAlloc(LPTR,size);
+        if (!output) return FALSE;
+    }
+    if (size && !version_read_file(file,offset,min(size,length),output)) {
+        if (allocated) LocalFree(output);
+        SetLastError(ERROR_RESOURCE_DATA_NOT_FOUND);
+        return FALSE;
+    }
     if (size>=root_length+sizeof(signature))
         for (unsigned i=0;i<sizeof(signature);++i) ((BYTE *)output)[root_length+i]=signature[i];
+    if (allocated) {
+        *allocated=output;
+        *capacity=size;
+    }
     SetLastError(ERROR_SUCCESS);
     return TRUE;
+}
+
+BOOL WINAPI GetFileVersionInfoByHandle(DWORD flags,HANDLE file,void **data,DWORD *size)
+{
+    LARGE_INTEGER zero={0},saved;
+    if (!data || !size) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    *data=NULL;
+    *size=0;
+    if (!SetFilePointerEx(file,zero,&saved,FILE_CURRENT)) return FALSE;
+    BOOL ok=version_load(file,flags,0,NULL,data,size);
+    DWORD error=GetLastError();
+    if (!SetFilePointerEx(file,saved,NULL,FILE_BEGIN) && ok) {
+        error=GetLastError();
+        LocalFree(*data);
+        *data=NULL;
+        *size=0;
+        ok=FALSE;
+    }
+    SetLastError(error);
+    return ok;
+}
+
+BOOL WINAPI GetFileVersionInfoExW(DWORD flags,LPCWSTR name,DWORD legacy,DWORD size,void *output)
+{
+    if (!output) { SetLastError(ERROR_INVALID_DATA); return FALSE; }
+    HANDLE file=version_open_file(name);
+    if (file==INVALID_HANDLE_VALUE) return FALSE;
+    BOOL ok=version_load(file,flags,size,output,NULL,NULL);
+    DWORD error=GetLastError();
+    CloseHandle(file);
+    SetLastError(error);
+    return ok;
 }
 
 DWORD WINAPI GetFileVersionInfoSizeW(LPCWSTR name,DWORD *legacy)

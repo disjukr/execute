@@ -51,6 +51,7 @@ static void check_file_version(void)
     BOOL (WINAPI *read_ex)(DWORD,LPCWSTR,DWORD,DWORD,void *)=(void *)GetProcAddress(kernel,"GetFileVersionInfoExW");
     BOOL (WINAPI *read)(LPCWSTR,DWORD,DWORD,void *)=(void *)GetProcAddress(kernel,"GetFileVersionInfoW");
     BOOL (WINAPI *query)(const void *,LPCWSTR,void **,UINT *)=(void *)GetProcAddress(version,"VerQueryValueW");
+    BOOL (WINAPI *by_handle)(DWORD,HANDLE,void **,DWORD *)=(void *)GetProcAddress(kernel,"GetFileVersionInfoByHandle");
     DWORD legacy=123;
     if (!size_ex || !size || !read_ex || !read || !query) ExitProcess(25);
     const DWORD length=size_ex(FILE_VER_GET_LOCALISED,L"family.exe",&legacy);
@@ -64,6 +65,13 @@ static void check_file_version(void)
         !query(buffer,L"\\",(void **)&info,&info_size) || info_size!=sizeof(*info) ||
         info->dwSignature!=VS_FFI_SIGNATURE || info->dwFileVersionMS!=MAKELONG(11,7) ||
         info->dwFileVersionLS!=MAKELONG(17,13) || !HeapFree(GetProcessHeap(),0,buffer)) ExitProcess(27);
+    HANDLE file=CreateFileW(L"family.exe",GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    DWORD bytes=0;
+    if (!by_handle || file==INVALID_HANDLE_VALUE || SetFilePointer(file,17,NULL,FILE_BEGIN)!=17 ||
+        !by_handle(FILE_VER_GET_LOCALISED,file,&buffer,&bytes) || bytes!=length ||
+        SetFilePointer(file,0,NULL,FILE_CURRENT)!=17 || !CloseHandle(file) ||
+        !query(buffer,L"\\",(void **)&info,&info_size) || info_size!=sizeof(*info) ||
+        info->dwFileVersionMS!=MAKELONG(11,7) || LocalFree(buffer)) ExitProcess(28);
 }
 
 static void check_process_primary_token(void)
