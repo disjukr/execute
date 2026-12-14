@@ -20,9 +20,17 @@ struct composition_entry {
         BOOLEAN boolean_value;
     } data;
 };
+struct animation_binding;
+static void release_bindings(struct animation_binding *);
+static const IID composition_object_id={0xbcb4ad45,0x7609,0x4550,{0x93,0x4f,0x16,0,0x2a,0x68,0xfd,0xed}};
+static const IID composition_object4_id={0x0bb3784c,0x346b,0x4a7c,{0x96,0x6b,0x73,0x10,0x96,0x65,0x53,0xd5}};
+static const void *const property_object_methods[];
+static const void *const property_object4_methods[];
 struct composition_properties {
     composition_value value;
     struct composition_entry *head;
+    composition_member interfaces[2];
+    struct animation_binding *bindings;
     IInspectable *compositor;
 };
 static void free_property_entry(struct composition_entry *entry)
@@ -42,6 +50,7 @@ static void clear_properties(struct composition_properties *obj)
 static void destroy_properties(composition_value *value)
 {
     struct composition_properties *obj=(void *)value;
+    release_bindings(obj->bindings);
     clear_properties(obj);
     IInspectable_Release(obj->compositor);
 }
@@ -116,6 +125,10 @@ static HRESULT WINAPI new_composition_properties(IInspectable *iface,IInspectabl
                                                        &id,property_set_methods,destroy_properties);
     if (!obj) return E_OUTOFMEMORY;
     obj->value.secondary=(composition_member){boolean_property_methods,&obj->value,&second};
+    obj->interfaces[0]=(composition_member){property_object_methods,&obj->value,&composition_object_id};
+    obj->interfaces[1]=(composition_member){property_object4_methods,&obj->value,&composition_object4_id};
+    obj->value.extra=obj->interfaces;
+    obj->value.extra_count=2;
     obj->compositor=iface;
     IInspectable_AddRef(iface);
     *out=(IInspectable *)obj;

@@ -157,6 +157,7 @@ static HRESULT WINAPI new_sprite(IInspectable *iface,IInspectable **out)
 #include "composition-surface-brush.h"
 #include "composition-effects.h"
 #include "composition-animation.h"
+#include "composition-playback.h"
 #include "composition-vector.h"
 #include "composition-shape.h"
 

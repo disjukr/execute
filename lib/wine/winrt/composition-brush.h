@@ -192,6 +192,18 @@ static HRESULT WINAPI brush_properties(brush_part *part,IInspectable **out)
     *out=obj->properties;
     return S_OK;
 }
+static HRESULT bind_animation(IInspectable *,HSTRING,IInspectable *);
+static HRESULT WINAPI brush_start(brush_part *part,HSTRING key,IInspectable *animation)
+{
+    IInspectable *properties;
+    HRESULT hr=brush_properties(part,&properties);
+    if (FAILED(hr)) return hr;
+    hr=bind_animation(properties,key,animation);
+    IInspectable_Release(properties);
+    return hr;
+}
+static HRESULT WINAPI brush_stop(brush_part *part,HSTRING key)
+{ return brush_start(part,key,NULL); }
 static HRESULT WINAPI brush_unavailable(brush_part *part,...)
 { return part->owner->closed ? RO_E_CLOSED : E_NOTIMPL; }
 static HRESULT WINAPI stop_get_offset(brush_part *part,FLOAT *out)
@@ -211,7 +223,7 @@ static HRESULT WINAPI stop_set_offset(brush_part *part,FLOAT value)
 static const void *const brush_base_methods[]={BRUSH_BASE};
 static const void *const brush_color_methods[]={BRUSH_BASE,brush_get_color,brush_set_color};
 static const void *const brush_close_methods[]={BRUSH_BASE,brush_close};
-static const void *const brush_object_methods[]={BRUSH_BASE,brush_get_reference,brush_unavailable,brush_properties,brush_unavailable,brush_unavailable};
+static const void *const brush_object_methods[]={BRUSH_BASE,brush_get_reference,brush_unavailable,brush_properties,brush_start,brush_stop};
 static const void *const brush_metadata_methods[]={BRUSH_BASE,brush_comment,brush_set_comment,
     brush_get_reference,brush_set_implicit,brush_unavailable,brush_unavailable};
 static const void *const stop_methods[]={BRUSH_BASE,brush_get_color,brush_set_color,stop_get_offset,stop_set_offset};

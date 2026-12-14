@@ -6,7 +6,7 @@ static const IID path_factory_id={0x9c1e8c6a,0x0f33,0x4751,{0x94,0x37,0xeb,0x3f,
 static const IID shape_visual_id={0xf2bd13c3,0xba7e,0x4b0f,{0x91,0x26,0xff,0xb7,0x53,0x6b,0x81,0x76}};
 struct composition_shape {
     composition_value value;
-    composition_member object;
+    composition_member objects[2];
     IInspectable *compositor,*geometry,*fill,*children,*properties;
     composition_point center,offset,scale;
     composition_matrix32 matrix;
@@ -98,6 +98,17 @@ static HRESULT WINAPI shape_children(composition_member *part,IInspectable **out
     IInspectable_AddRef(*out);
     return S_OK;
 }
+static HRESULT WINAPI shape_start(composition_member *part,HSTRING key,IInspectable *animation)
+{
+    IInspectable *properties;
+    HRESULT hr=shape_properties(part,&properties);
+    if (FAILED(hr)) return hr;
+    hr=bind_animation(properties,key,animation);
+    IInspectable_Release(properties);
+    return hr;
+}
+static HRESULT WINAPI shape_stop(composition_member *part,HSTRING key)
+{ return shape_start(part,key,NULL); }
 static HRESULT WINAPI shape_unavailable(composition_member *part,...) { return E_NOTIMPL; }
 #define SHAPE_ACCESS(field) shape_get_##field,shape_put_##field
 static const void *const shape_common[]={COMPOSITION_VALUE_METHODS,SHAPE_ACCESS(center),SHAPE_ACCESS(offset),
@@ -109,8 +120,18 @@ static const void *const sprite_shape[]={COMPOSITION_VALUE_METHODS,SHAPE_ACCESS(
     SHAPE_ACCESS(geometry),[10 ... 35]=shape_unavailable};
 #undef SHAPE_ACCESS
 static const void *const container_shape[]={COMPOSITION_VALUE_METHODS,shape_children};
+static HRESULT WINAPI shape_controller(composition_member *part,HSTRING key,IInspectable **out)
+{
+    IInspectable *properties;
+    HRESULT hr=shape_properties(part,&properties);
+    if (FAILED(hr)) return hr;
+    hr=property_controller((composition_member *)properties,key,out);
+    IInspectable_Release(properties);
+    return hr;
+}
+static const void *const shape4_methods[]={COMPOSITION_VALUE_METHODS,shape_controller};
 static const void *const shape_object[]={COMPOSITION_VALUE_METHODS,shape_get_compositor,
-    shape_unavailable,shape_properties,shape_unavailable,shape_unavailable};
+    shape_unavailable,shape_properties,shape_start,shape_stop};
 static const void *const composition_path_methods[]={COMPOSITION_VALUE_METHODS};
 static HRESULT WINAPI create_path(composition_member *part,IInspectable *source,IInspectable **out)
 {
@@ -141,9 +162,10 @@ static HRESULT create_shape(struct compositor_part *part,const void *const *meth
     struct composition_shape *s=composition_new(sizeof(*s),name,is_path?&path:is_container?&container:&sprite,methods,shape_destroy);
     if (!s) return E_OUTOFMEMORY;
     s->value.secondary=(composition_member){is_path?geometry_common:shape_common,&s->value,is_path?&geometry:&shape};
-    s->object=(composition_member){shape_object,&s->value,&brush_types[2]};
-    s->value.extra=&s->object;
-    s->value.extra_count=1;
+    s->objects[0]=(composition_member){shape_object,&s->value,&composition_object_id};
+    s->objects[1]=(composition_member){shape4_methods,&s->value,&composition_object4_id};
+    s->value.extra=s->objects;
+    s->value.extra_count=2;
     s->scale=(composition_point){1,1};
     s->matrix.v[0]=s->matrix.v[3]=s->trim_end=1;
     shape_put_compositor(&s->value.primary,&part->owner->main);

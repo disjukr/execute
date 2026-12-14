@@ -5,7 +5,7 @@ struct visual_point { float x,y; };
 struct visual_vector { float x,y,z; };
 struct visual_matrix4 { float m[16]; };
 struct projected_visual {
-    visual_private main,observer,object,metadata;
+    visual_private main,observer,object,metadata,object4;
     visual_private container,sprite,collection,iterable;
     visual_private shape;
     IUnknown *shapes,*brush;
@@ -268,9 +268,38 @@ static const void *const projected_metadata_methods[]={
     private_query,private_addref,private_release,[3 ... 5]=not_implemented,
     projected_comment,projected_set_comment,projected_implicit,projected_set_implicit,not_implemented,not_implemented
 };
+static const IID object4_id={0x0bb3784c,0x346b,0x4a7c,{0x96,0x6b,0x73,0x10,0x96,0x65,0x53,0xd5}};
+static HRESULT projected_binding(visual_private *self,void *name,IUnknown *animation,IUnknown **out)
+{
+    static const IID object_id={0xbcb4ad45,0x7609,0x4550,{0x93,0x4f,0x16,0,0x2a,0x68,0xfd,0xed}};
+    IUnknown *properties,*object;
+    HRESULT hr=projected_properties(self,&properties);
+    if (FAILED(hr)) return hr;
+    hr=IUnknown_QueryInterface(properties,out ? &object4_id : &object_id,(void **)&object);
+    IUnknown_Release(properties);
+    if (FAILED(hr)) return hr;
+    const void *const *methods=(const void *const *)object->lpVtbl;
+    typedef HRESULT (WINAPI *control_fn)(IUnknown *,void *,IUnknown **);
+    typedef HRESULT (WINAPI *start_fn)(IUnknown *,void *,IUnknown *);
+    typedef HRESULT (WINAPI *stop_fn)(IUnknown *,void *);
+    if (out) hr=((control_fn)methods[6])(object,name,out);
+    else if (animation) hr=((start_fn)methods[9])(object,name,animation);
+    else hr=((stop_fn)methods[10])(object,name);
+    IUnknown_Release(object);
+    return hr;
+}
+static HRESULT WINAPI projected_start(visual_private *self,void *name,IUnknown *animation)
+{ return animation ? projected_binding(self,name,animation,NULL) : E_INVALIDARG; }
+static HRESULT WINAPI projected_stop(visual_private *self,void *name)
+{ return projected_binding(self,name,NULL,NULL); }
+static HRESULT WINAPI projected_controller(visual_private *self,void *name,IUnknown **out)
+{ return out ? projected_binding(self,name,NULL,out) : E_POINTER; }
+static const void *const projected_object4_methods[]={
+    private_query,private_addref,private_release,[3 ... 5]=not_implemented,projected_controller
+};
 static const void *const projected_object_methods[]={
     private_query,private_addref,private_release,[3 ... 5]=not_implemented,
-    projected_compositor,not_implemented,projected_properties,not_implemented,not_implemented
+    projected_compositor,not_implemented,projected_properties,projected_start,projected_stop
 };
 static const void *const projected_visual_methods[]={
     private_query,private_addref,private_release,[3 ... 9]=not_implemented,
@@ -318,14 +347,16 @@ static HRESULT projection_visual_query(visual *v,REFIID iid,void **out)
     static const IID object_id={0xbcb4ad45,0x7609,0x4550,{0x93,0x4f,0x16,0,0x2a,0x68,0xfd,0xed}};
     static const IID metadata_id={0xef874ea1,0x5cff,0x4b68,{0x9e,0x30,0xa1,0x51,0x9d,8,0xba,3}};
     static const IID shape_id={0xf2bd13c3,0xba7e,0x4b0f,{0x91,0x26,0xff,0xb7,0x53,0x6b,0x81,0x76}};
+    BOOL object4=same_iid(iid,&object4_id);
     BOOL shape=same_iid(iid,&shape_id);
     BOOL container=same_iid(iid,&container_visual_id),sprite=same_iid(iid,&sprite_visual_id);
     BOOL metadata=same_iid(iid,&metadata_id);
     BOOL observer=same_iid(iid,&observer_id),object=same_iid(iid,&object_id);
-    if (!shape && !container && !sprite && !metadata && !observer && !object && !same_iid(iid,&main_id) && !same_iid(iid,&inspectable_id)) return E_NOINTERFACE;
+    if (!object4 && !shape && !container && !sprite && !metadata && !observer && !object && !same_iid(iid,&main_id) && !same_iid(iid,&inspectable_id)) return E_NOINTERFACE;
     if (!v->projection) {
         struct projected_visual *p=allocate(sizeof(*p));
         if (!p) return E_OUTOFMEMORY;
+        p->object4=(visual_private){projected_object4_methods,v};
         p->shape=(visual_private){projected_shape_methods,v};
         p->container=(visual_private){projected_container_methods,v};
         p->sprite=(visual_private){projected_sprite_methods,v};
@@ -341,7 +372,7 @@ static HRESULT projection_visual_query(visual *v,REFIID iid,void **out)
         p->matrix.m[0]=p->matrix.m[5]=p->matrix.m[10]=p->matrix.m[15]=1;
         v->projection=p;
     }
-    *out=shape ? &v->projection->shape : container ? &v->projection->container : sprite ? &v->projection->sprite :
+    *out=object4 ? &v->projection->object4 : shape ? &v->projection->shape : container ? &v->projection->container : sprite ? &v->projection->sprite :
         metadata ? &v->projection->metadata : observer ? &v->projection->observer : object ? &v->projection->object : &v->projection->main;
     visual_addref(v);
     return S_OK;

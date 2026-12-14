@@ -275,6 +275,21 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
         FAILED(COMP_METHOD(second,17,get_fn)(second,&step)) ||
         FAILED(COMP_METHOD(step,13,flag_fn)(step,TRUE)) ||
         FAILED(COMP_METHOD(step,12,bool_fn)(step,&single)) || !single) ExitProcess(249);
+    static const IID object4={0x0bb3784c,0x346b,0x4a7c,{0x96,0x6b,0x73,0x10,0x96,0x65,0x53,0xd5}};
+    IUnknown *state,*lookup,*controller;
+    if (FAILED(COMP_METHOD(projection,18,get_fn)(projection,&properties)) ||
+        FAILED(IUnknown_QueryInterface(properties,&object_id,(void **)&state)) ||
+        FAILED(IUnknown_QueryInterface(state,&object4,(void **)&lookup)) ||
+        FAILED(COMP_METHOD(state,9,reference_fn)(state,key,parameters_iface)) ||
+        FAILED(COMP_METHOD(lookup,6,param_fn)(lookup,key,&controller)) || !controller ||
+        FAILED(COMP_METHOD(controller,12,commit_fn)(controller)) ||
+        FAILED(COMP_METHOD(controller,9,scalar_fn)(controller,0.25f)) ||
+        FAILED(COMP_METHOD(controller,8,read_scalar_fn)(controller,&scalar)) || scalar!=0.25f ||
+        FAILED(COMP_METHOD(controller,13,commit_fn)(controller))) ExitProcess(250);
+    IUnknown_Release(controller);
+    IUnknown_Release(lookup);
+    IUnknown_Release(state);
+    IUnknown_Release(properties);
     IUnknown_Release(step);
     IUnknown_Release(parameters_iface);
     IUnknown_Release(match);
