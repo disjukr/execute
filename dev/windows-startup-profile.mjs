@@ -48,6 +48,7 @@ function collect(tid, access, gates) {
       } else if (op==="fileBeginRead" || op==="fileRead") {
         op += "."+(files.get(message.handle>>>0) ?? "unknown");
       }
+      if (op==="windowRequest") op += "."+message.command;
       this.wait(op,start);
     },
     wait(op, start) {

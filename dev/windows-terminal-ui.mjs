@@ -85,7 +85,8 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
   try {
     const initial = await poll("reference number and guest prompt", async () => {
       const lines = await rows();
-      const i = lines.findIndex((row,i) => row.end > 6 && row.end < 60 && lines[i+1]?.end > row.end + 20);
+      const i = lines.findIndex((row,i) => row.bottom - row.top >= 6 && row.end > 6 && row.end < 60 &&
+        lines[i+1]?.end > row.end + 20);
       return i >= 0 && {reference: lines[i], prompt: lines[i+1]};
     }, guestTimeoutMs);
     startup?.mark("prompt");
@@ -97,9 +98,13 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
     startup?.mark("sent");
     await poll("42 from keyboard input followed by a new prompt", async () => {
       const lines = await rows();
-      return lines.some((line,i) => i>0 && line.pixels === initial.reference.pixels &&
-        lines[i-1].end > initial.prompt.end + 20 && lines[i+1]?.end >= initial.prompt.end - 2 &&
-        line.top > initial.prompt.bottom);
+      // The initial frame may still be moving or have a visible caret.
+      // Compare both numbers in the same frame, with one prompt in
+      // between and a fresh prompt after the result.
+      return lines.some((line,i) => i>=2 && line.pixels === lines[i-2].pixels &&
+        Math.abs(line.end - initial.reference.end) <= 2 &&
+        Math.abs(lines[i+1]?.end - initial.prompt.end) <= 12 &&
+        lines[i-1].end > lines[i+1].end + 20 && line.top > initial.prompt.bottom);
     }, guestTimeoutMs);
     startup?.mark("result");
     const end = performance.now();
