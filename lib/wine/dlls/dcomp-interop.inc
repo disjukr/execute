@@ -23,7 +23,28 @@ static HRESULT WINAPI interop_transform(device_iface *iface,IUnknown *transform,
 {
     if (!out) return E_POINTER;
     *out=NULL;
-    return transform && iid ? IUnknown_QueryInterface(transform,iid,out) : E_INVALIDARG;
+    if (!transform || !iid) return E_INVALIDARG;
+    if ((vtbl)transform->lpVtbl!=transform_methods) return IUnknown_QueryInterface(transform,iid,out);
+    manipulation *m=(manipulation *)transform;
+    if (!m->properties) {
+        static const IID compositor={0xb403ca50,0x7f8c,0x4e83,{0x98,0x5f,0xcc,0x45,6,0,0x36,0xd8}};
+        IUnknown *factory;
+        HRESULT hr=device_query(iface,&compositor,(void **)&factory);
+        if (FAILED(hr)) return hr;
+        HRESULT (WINAPI *create)(IUnknown *,IUnknown **)=(void *)((vtbl)factory->lpVtbl)[18];
+        hr=create(factory,&m->properties);
+        IUnknown_Release(factory);
+        if (FAILED(hr)) return hr;
+        for (UINT i=0;i<4;i++) {
+            hr=manipulation_update(m,i,m->values[i]);
+            if (FAILED(hr)) {
+                IUnknown_Release(m->properties);
+                m->properties=NULL;
+                return hr;
+            }
+        }
+    }
+    return IUnknown_QueryInterface(m->properties,iid,out);
 }
 static HRESULT WINAPI interop_close(device_iface *iface)
 {

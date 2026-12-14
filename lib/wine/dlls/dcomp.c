@@ -1148,20 +1148,19 @@ static HRESULT WINAPI no_group(device_iface *iface, void **objects, UINT count, 
 {
     return no_object(iface,out);
 }
-static HRESULT WINAPI no_shared_resource(device_iface *iface, REFIID iid, void **out)
-{
-    return no_object(iface,out);
-}
-static HRESULT WINAPI no_resource_handle(device_iface *iface, IUnknown *resource, HANDLE *out)
-{
-    return no_object(iface,(void **)out);
-}
+typedef struct manipulation manipulation;
+static HRESULT WINAPI create_shared_resource(device_iface *,REFIID,void **);
+static HRESULT WINAPI resource_handle(device_iface *,manipulation *,HANDLE *);
+static HRESULT WINAPI open_manipulation(device_iface *,HANDLE,BOOL,REFIID,void **);
+static HRESULT WINAPI touch_config(device_iface *,UINT,UINT,UINT,manipulation **);
+static HRESULT WINAPI touchpad_config(device_iface *,UINT,UINT,UINT,manipulation **);
+static HRESULT WINAPI pen_config(device_iface *,UINT,UINT,UINT,manipulation **);
 static HRESULT WINAPI from_shared_visual(device_iface *iface, HANDLE handle, REFIID iid, void **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
     const BOOL produce=same_iid(iid,&target_iid);
-    if (!produce && !same_iid(iid,&visual_iid)) return E_NOINTERFACE;
+    if (!produce && !same_iid(iid,&visual_iid)) return open_manipulation(iface,handle,FALSE,iid,out);
     if (!handle || (UINT_PTR)handle>UINT_MAX) return E_INVALIDARG;
     unsigned reply[4];
     if (!GuiRequest((HWND)handle,GUI_DCOMP_OPEN_SHARE_GRAPH,0,reply)) return E_NOTIMPL;
@@ -1269,10 +1268,10 @@ static HRESULT WINAPI synchronized_commit(device_iface *iface,HANDLE sync)
 }
 static const void *const desktop_vt[] = {
     DEVICE2_PREFIX,create_target,no_handle_surface,create_source,
-    no_shared_resource,no_resource_handle,from_shared_visual,
+    create_shared_resource,resource_handle,from_shared_visual,
     [30 ... 31]=not_implemented,[32]=optimize_white,
     [33 ... 34]=not_implemented,[35]=disable_preservation,[36]=flush_composition,
-    [37 ... 44]=not_implemented,[45]=query_batch,[46]=query_batch,
+    [37 ... 38]=not_implemented,touch_config,touchpad_config,pen_config,not_implemented,open_manipulation,not_implemented,[45]=query_batch,[46]=query_batch,
     [47 ... 56]=not_implemented,[57]=register_callback_thread,[58]=not_implemented,
     [59]=snap_animation_time,[60]=maximum_texture_size,
     [61 ... 68]=not_implemented,[69]=synchronized_commit
@@ -1494,5 +1493,6 @@ DWORD WINAPI DCompositionWaitForCompositorClock(UINT count,const HANDLE *handles
     return timeout<tick ? WAIT_TIMEOUT : WAIT_OBJECT_0+count;
 }
 
-#include "dcomp-interop.inc"
 #include "dcomp-winrt-visual.inc"
+#include "dcomp-manipulation.inc"
+#include "dcomp-interop.inc"

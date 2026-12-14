@@ -430,7 +430,36 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
     static const IID interop={0xe7894c70,0xaf56,0x4f52,{0xb3,0x82,0x4b,0x3c,0xd2,0x63,0xdc,0x6f}};
     IUnknown *partner,*closed=NULL;
     if (FAILED(IUnknown_QueryInterface(device,&interop,(void **)&partner)) ||
-        FAILED(COMP_METHOD(partner,6,commit_fn)(partner)) ||
+        !partner) ExitProcess(228);
+    {
+        static const IID publisher={0xfc882465,0xa93e,0x489d,{0x8d,0xec,0xe3,0xd9,0x53,0xeb,0x8a,0x69}};
+        static const IID consumer={0xa06cd146,0x3f2c,0x4975,{0xbd,0x5c,0x7d,0xb1,0xec,0x71,0xf2,0xdd}};
+        typedef HRESULT (WINAPI *publish_fn)(IUnknown *,REFIID,IUnknown **);
+        typedef HRESULT (WINAPI *share_fn)(IUnknown *,IUnknown *,HANDLE *);
+        typedef HRESULT (WINAPI *open_fn)(IUnknown *,HANDLE,REFIID,IUnknown **);
+        typedef HRESULT (WINAPI *project_fn)(IUnknown *,IUnknown *,REFIID,IUnknown **);
+        typedef HRESULT (WINAPI *move_fn)(IUnknown *,float,float,float);
+        typedef HRESULT (WINAPI *vec_fn)(IUnknown *,HSTRING,struct xyz *,INT32 *);
+        IUnknown *writer,*reader,*projected,*values;
+        HANDLE handle;
+        struct xyz movement;
+        if (FAILED(COMP_METHOD(device,27,publish_fn)(device,&publisher,&writer)) ||
+            FAILED(COMP_METHOD(device,28,share_fn)(device,writer,&handle)) ||
+            FAILED(COMP_METHOD(device,29,open_fn)(device,handle,&consumer,&reader)) ||
+            !CloseHandle(handle) ||
+            FAILED(COMP_METHOD(partner,5,project_fn)(partner,reader,&object_id,&projected)) ||
+            FAILED(COMP_METHOD(projected,8,get_fn)(projected,&values)) ||
+            FAILED(COMP_METHOD(writer,3,move_fn)(writer,7,13,0)) ||
+            FAILED(WindowsCreateString(L"Translation",11,&key)) ||
+            FAILED(COMP_METHOD(values,20,vec_fn)(values,key,&movement,&status)) ||
+            status || movement.x!=7 || movement.y!=13) ExitProcess(189);
+        WindowsDeleteString(key);
+        IUnknown_Release(values);
+        IUnknown_Release(projected);
+        IUnknown_Release(reader);
+        IUnknown_Release(writer);
+    }
+    if (FAILED(COMP_METHOD(partner,6,commit_fn)(partner)) ||
         COMP_METHOD(projection,17,get_fn)(projection,&closed)!=(HRESULT)0x80000013 || closed) ExitProcess(228);
     IUnknown_Release(partner);
     IUnknown_Release(projection);
