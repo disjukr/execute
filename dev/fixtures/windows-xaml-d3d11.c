@@ -331,6 +331,20 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
     IUnknown_Release(shape);
     IUnknown_Release(sprite);
     IUnknown_Release(shapes);
+    {
+        static const IID with_surface={0xcfa1658b,0x0123,0x4551,{0x88,0x91,0x89,0xbd,0xcc,0x40,0x32,0x2b}};
+        IUnknown *maker,*surface;
+        if (FAILED(IUnknown_QueryInterface(projection,&with_surface,(void **)&maker)) ||
+            FAILED(COMP_METHOD(maker,6,get_fn)(maker,&surface)) ||
+            FAILED(COMP_METHOD(surface,7,child_fn)(surface,winrt)) ||
+            FAILED(COMP_METHOD(surface,11,size_fn)(surface,extent)) ||
+            FAILED(COMP_METHOD(surface,10,read_size_fn)(surface,&size)) || size.x!=320 || size.y!=500 ||
+            FAILED(COMP_METHOD(surface,6,get_fn)(surface,&actual)) || actual!=winrt ||
+            FAILED(COMP_METHOD(surface,7,child_fn)(surface,NULL))) ExitProcess(248);
+        IUnknown_Release(actual);
+        IUnknown_Release(surface);
+        IUnknown_Release(maker);
+    }
     IUnknown_Release(shape_visual);
     IUnknown_Release(five);
     static const IID native_visual={0xfe93b735,0xe574,0x4a5d,{0xa2,0x1a,0xf7,0x05,0xc2,0x19,0x45,0xfa}};
@@ -466,7 +480,8 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
             FAILED(COMP_METHOD(winrt,23,scalar_fn)(winrt,1)) ||
             FAILED(COMP_METHOD(check,6,param_fn)(check,key,&controller)) || !controller ||
             FAILED(COMP_METHOD(partner,3,connect_fn)(partner,L"Opacity",parameters_iface,&linked)) ||
-            FAILED(COMP_METHOD(linked,14,commit_fn)(linked))) ExitProcess(188);
+            FAILED(COMP_METHOD(linked,14,commit_fn)(linked)) ||
+            FAILED(COMP_METHOD(linked,15,commit_fn)(linked))) ExitProcess(188);
         IUnknown_Release(controller);
         IUnknown_Release(linked);
         IUnknown_Release(check);

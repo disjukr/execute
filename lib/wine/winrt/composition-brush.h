@@ -15,7 +15,7 @@ typedef struct composition_brush {
     const IID *special;
     struct brush_input *inputs;
     brush_part transform;
-    IInspectable *source,*properties;
+    IInspectable *source,*properties,*real_surface;
     UINT32 stretch,interpolation;
     FLOAT horizontal,vertical,radians;
     composition_point anchor,center,translation,scale;
@@ -79,6 +79,7 @@ static HRESULT WINAPI brush_close(brush_part *part)
         if (obj->properties) IInspectable_Release(obj->properties);
         if (obj->mask) IInspectable_Release(obj->mask);
         if (obj->stops) IInspectable_Release(obj->stops);
+        if (obj->real_surface) IInspectable_Release(obj->real_surface);
         if (obj->source) IInspectable_Release(obj->source);
         if (obj->implicit) IInspectable_Release(obj->implicit);
         IInspectable_Release(obj->compositor);

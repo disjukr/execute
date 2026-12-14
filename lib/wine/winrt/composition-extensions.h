@@ -53,12 +53,14 @@ static HRESULT WINAPI part_wallpaper(compositor_part *part,IInspectable **out)
     return compositor_closed(&part->owner->main) ? RO_E_CLOSED : S_OK;
 }
 #include "composition-shadow.h"
+#include "composition-visual-surface.h"
 static HRESULT WINAPI new_layer(struct compositor_part *part,IInspectable **out)
 {
     return new_projected_visual(&part->owner->main,&execute_layer_creation_id,out);
 }
 #define PART_UNKNOWN part_query,part_add,part_drop
 #define PART_BASE PART_UNKNOWN,part_ids,part_class,part_trust
+static const void *const visual_surface_factory[]={PART_BASE,new_visual_surface};
 static const void *const compositor2_methods[]={PART_BASE,part_unavailable,part_unavailable,new_backdrop,part_unavailable,new_shadow,new_implicit,new_layer,new_mask,new_nine,part_unavailable,part_unavailable,new_step,step_with_count};
 static const void *const compositor5_methods[]={PART_BASE,part_comment,part_set_comment,part_rate,part_set_rate,
                                                 [10 ... 12]=part_unavailable,new_container_shape,part_unavailable,part_unavailable,
@@ -75,6 +77,7 @@ static const void *const compositor7_methods[]={PART_BASE,part_unavailable,part_
 #undef PART_BASE
 #undef PART_UNKNOWN
 static const struct { IID iid; const void *const *methods; } compositor_parts[]={
+    {{0xcfa1658b,0x0123,0x4551,{0x88,0x91,0x89,0xbd,0xcc,0x40,0x32,0x2b}},visual_surface_factory},
     {{0x735081dc,0x5e24,0x45da,{0xa3,0x8f,0xe3,0x2c,0xc3,0x49,0xa9,0xa0}},compositor2_methods},
     {{0xae47e78a,0x7910,0x4425,{0xa4,0x82,0xa0,0x5b,0x75,0x8a,0xdc,0xe9}},compositor4_methods},
     {{0x48ea31ad,0x7fcd,0x4076,{0xa7,0x9c,0x90,0xcc,0x4b,0x85,0x2c,0x9b}},compositor5_methods},

@@ -16,7 +16,7 @@ typedef struct { FLOAT x,y; } composition_point;
 struct compositor_part { const void *const *methods; struct guest_compositor *owner; };
 typedef struct guest_compositor {
     IInspectable main,closable;
-    struct compositor_part parts[10];
+    struct compositor_part parts[11];
     HSTRING comment;
     FLOAT rate;
     LONG refs;

@@ -78,6 +78,10 @@ static BOOL WINAPI resolve_paint(IUnknown *input,struct composition_paint *paint
         image=NULL;
         color=brush;
     }
+    if (color && color->special==&effect_brush_id) {
+        paint->effect=(IUnknown *)&color->color;
+        color=NULL;
+    }
     if (color) {
         if (color->color.methods!=brush_color_methods) return FALSE;
         if (!paint_expression(color,paint->color)) {
@@ -94,7 +98,19 @@ static BOOL WINAPI resolve_paint(IUnknown *input,struct composition_paint *paint
         paint->insets[3]=image->bottom;
         image=paint_brush(image->source);
     }
-    if (!image || !image->surface || !image->source || image->source->lpVtbl!=&winrt_surface_methods) return FALSE;
+    if (!image || !image->surface || !image->source) return FALSE;
+    if (image->source->lpVtbl!=&winrt_surface_methods) {
+        composition_member *member=(void *)image->source;
+        if (member->methods!=surface_marker_methods && member->methods!=visual_source_methods) return FALSE;
+        struct visual_surface *view=(void *)member->owner;
+        if (!view->source || !(view->size.x>0 && view->size.y>0)) return FALSE;
+        paint->visual=(IUnknown *)view->source;
+        paint->origin[0]=view->offset.x;
+        paint->origin[1]=view->offset.y;
+        paint->extent[0]=view->size.x;
+        paint->extent[1]=view->size.y;
+        return TRUE;
+    }
     paint->surface=((struct winrt_surface *)image->source)->native;
     return TRUE;
 }

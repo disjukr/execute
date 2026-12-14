@@ -5,14 +5,33 @@ struct outline_context {
     struct projected_visual *p;
     UINT *commands,*pixels;
     struct composition_shadow_paint *shadow;
-    float x,y;
+    float x,y,sx,sy;
+    UINT *clip;
+    UINT clip_bytes;
+    float clip_matrix[6];
+    const struct composition_paint *view;
 };
+static HRESULT WINAPI capture_clip(void *arg,const float *color,const float *matrix,const UINT *words,UINT bytes)
+{
+    struct outline_context *ctx=arg;
+    ctx->clip=allocate(bytes);
+    if (!ctx->clip) return E_OUTOFMEMORY;
+    ctx->clip_bytes=bytes;
+    for (UINT i=0;i<bytes/4;i++) ctx->clip[i]=words[i];
+    for (UINT i=0;i<6;i+=2) {
+        ctx->clip_matrix[i]=(matrix[i]+(i==4 ? ctx->x : 0))*ctx->sx;
+        ctx->clip_matrix[i+1]=(matrix[i+1]+(i==4 ? ctx->y : 0))*ctx->sy;
+    }
+    return S_OK;
+}
 static HRESULT WINAPI emit_outline(void *arg,const float *color,const float *matrix,const UINT *words,UINT bytes)
 {
     struct outline_context *ctx=arg;
     struct projected_visual *p=ctx->p;
     UINT slots=3+(bytes+15)/16;
-    UINT blur=ctx->shadow && ctx->shadow->sigma>0 ? 2 : 0;
+    UINT clip_start=slots+1;
+    if (ctx->clip_bytes) slots+=4+(ctx->clip_bytes+15)/16;
+    UINT blur=!ctx->clip_bytes && ctx->shadow && ctx->shadow->sigma>0 ? 2 : 0;
     if ((*ctx->commands+=1+blur)>DCOMP_MAX_RECORDS || (*ctx->pixels+=slots)>DCOMP_MAX_PIXEL_SLOTS) return E_OUTOFMEMORY;
     struct layer *records=allocate(sizeof(*records)*(p->paint_count+slots+1+blur));
     if (!records) return E_OUTOFMEMORY;
@@ -22,6 +41,9 @@ static HRESULT WINAPI emit_outline(void *arg,const float *color,const float *mat
     records+=p->paint_count;
     p->paint_count+=slots+1+blur;
     float tint[4],local[6];
+    __builtin_memcpy(local,matrix,sizeof(local));
+    local[4]+=ctx->x;
+    local[5]+=ctx->y;
     if (ctx->shadow) {
         if (blur) {
             *records++=(struct layer){0,ctx->shadow->sigma,0,DCOMP_BEGIN_BLUR};
@@ -30,17 +52,58 @@ static HRESULT WINAPI emit_outline(void *arg,const float *color,const float *mat
         __builtin_memcpy(tint,ctx->shadow->color,sizeof(tint));
         tint[3]*=color[3];
         color=tint;
-        __builtin_memcpy(local,matrix,sizeof(local));
-        local[4]+=ctx->x+ctx->shadow->x;
-        local[5]+=ctx->y+ctx->shadow->y;
-        matrix=local;
+        local[4]+=ctx->shadow->x;
+        local[5]+=ctx->shadow->y;
     }
+    if (ctx->sx && ctx->sy) for (UINT i=0;i<6;i+=2) {
+        local[i]*=ctx->sx;
+        local[i+1]*=ctx->sy;
+    }
+    matrix=local;
     records[0]=(struct layer){bytes,p->size.x,p->size.y,DCOMP_SOURCE_PATH};
     __builtin_memcpy(records+1,color,16);
     __builtin_memcpy(records+2,matrix,24);
     for (UINT i=0;i<bytes/4;i++) ((UINT *)(records+4))[i]=words[i];
+    if (ctx->clip_bytes) {
+        UINT *meta=(UINT *)(records+2);
+        meta[6]=ctx->clip_bytes;
+        if (ctx->shadow) __builtin_memcpy(meta+7,&ctx->shadow->sigma,4);
+        __builtin_memcpy(records+clip_start,ctx->clip_matrix,24);
+        __builtin_memcpy(records+clip_start+2,ctx->view->extent,8);
+        __builtin_memcpy(records+clip_start+3,ctx->view->insets,16);
+        for (UINT i=0;i<ctx->clip_bytes/4;i++) ((UINT *)(records+clip_start+4))[i]=ctx->clip[i];
+    }
     return S_OK;
 }
+/* A visual surface can refer to an off-tree hierarchy. Walk just its
+ * vector content here, without reentering a brush referring to itself. */
+static HRESULT surface_outlines(visual *v,struct outline_context context,UINT depth)
+{
+    if (depth>=64) return E_BOUNDS;
+    struct projected_visual *p=v->projection;
+    if (p && (!p->visible || p->opacity<=0)) return S_OK;
+    if (p && p->shapes) {
+        HRESULT hr=v->dev->callbacks->outlines(p->shapes,emit_outline,&context);
+        if (FAILED(hr)) return hr;
+    }
+    struct composition_shadow_paint shadow;
+    BOOL casts=p && p->shadow && v->dev->callbacks->shadow(p->shadow,&shadow);
+    for (visual *child=v->children;child;child=child->next) {
+        struct outline_context next=context;
+        next.x+=child->x;
+        next.y+=child->y;
+        if (casts && !context.shadow) {
+            next.shadow=&shadow;
+            HRESULT hr=surface_outlines(child,next,depth+1);
+            if (FAILED(hr)) return hr;
+            next.shadow=NULL;
+        }
+        HRESULT hr=surface_outlines(child,next,depth+1);
+        if (FAILED(hr)) return hr;
+    }
+    return S_OK;
+}
+#include "dcomp-effect.inc"
 static HRESULT prepare_paint(visual *v,unsigned *commands,unsigned *pixels)
 {
     struct projected_visual *p=v->projection;
@@ -72,11 +135,28 @@ static HRESULT prepare_paint(visual *v,unsigned *commands,unsigned *pixels)
         struct outline_context context={p,commands,pixels};
         return v->dev->callbacks->outlines(p->shapes,emit_outline,&context);
     }
-    if (!p->brush) return S_OK;
+    IUnknown *brush=p->brush ? p->brush : p->background;
+    if (!brush) return S_OK;
     struct composition_paint paint={0};
-    if (!v->dev->callbacks->paint(p->brush,&paint)) return S_OK;
+    if (!v->dev->callbacks->paint(brush,&paint)) return S_OK;
     UINT w=(UINT)(p->size.x+0.5f),h=(UINT)(p->size.y+0.5f),sw=1,sh=1;
     if (!w || !h) return S_OK;
+    if (paint.visual) {
+        visual_private *source=(void *)paint.visual;
+        if (source->vt!=projected_visual_methods || source->owner->dev!=v->dev) return S_OK;
+        struct outline_context context={p,commands,pixels,NULL,-paint.origin[0],-paint.origin[1],
+            w/paint.extent[0],h/paint.extent[1]};
+        IUnknown *clip=source->owner->projection->clip;
+        if (clip) {
+            context.view=&paint;
+            context.sx=context.sy=1;
+            HRESULT hr=v->dev->callbacks->clip_path(clip,capture_clip,&context);
+            if (FAILED(hr)) return hr==E_OUTOFMEMORY ? hr : S_OK;
+        }
+        HRESULT hr=surface_outlines(source->owner,context,0);
+        if (context.clip) dispose(context.clip);
+        return hr;
+    }
     browser_raster *s=(void *)paint.surface;
     if (s) {
         if (s->vt!=browser_raster_vt || !s->snapshot) return S_OK;
@@ -116,6 +196,21 @@ static HRESULT prepare_paint(visual *v,unsigned *commands,unsigned *pixels)
     }
     p->paint_count=slots+1;
     p->paint=records;
+    if (paint.effect) {
+        struct composition_program *program=allocate(sizeof(*program));
+        if (!program) return E_OUTOFMEMORY;
+        HRESULT hr=v->dev->callbacks->effect(paint.effect,program) ?
+            pack_effect(p,program,w,h,pixels) : E_NOTIMPL;
+        dispose(program);
+        if (FAILED(hr)) {
+            dispose(p->paint);
+            p->paint=NULL;
+            p->paint_count=0;
+            --*commands;
+            *pixels-=slots;
+            if (hr==E_OUTOFMEMORY) return hr;
+        }
+    }
     return S_OK;
 }
 static UINT emit_paint(visual *v,struct layer *layers)

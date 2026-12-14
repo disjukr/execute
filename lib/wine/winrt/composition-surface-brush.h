@@ -60,6 +60,9 @@ static HRESULT WINAPI surface_put_source(brush_part *part,IInspectable *source)
     if (source) IInspectable_AddRef(source);
     IInspectable *old=part->owner->source;
     part->owner->source=source;
+    IInspectable *real=part->owner->real_surface;
+    part->owner->real_surface=NULL;
+    if (real) IInspectable_Release(real);
     if (old) IInspectable_Release(old);
     return S_OK;
 }

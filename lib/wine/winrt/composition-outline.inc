@@ -73,10 +73,45 @@ static void outline_rectangle(struct outline_sink *sink,const struct composition
     }
     outline_end(sink,TRUE);
 }
+static HRESULT outline_geometry(struct outline_sink *sink,struct composition_shape *geometry)
+{
+    static const IID interop={0x0657af73,0x53fd,0x47cf,{0x84,0xff,0xc8,0x49,0x2d,0x2a,0x80,0xa3}};
+    if (!geometry) return E_NOTIMPL;
+    if (geometry->value.primary.methods==rect_geometry || geometry->value.primary.methods==rounded_geometry) {
+        outline_rectangle(sink,geometry);
+        return sink->error;
+    }
+    struct composition_shape *path=as_shape(geometry->geometry);
+    if (!path || !path->geometry) return E_NOTIMPL;
+    IUnknown *source,*d2d;
+    HRESULT hr=IInspectable_QueryInterface(path->geometry,&interop,(void **)&source);
+    if (FAILED(hr)) return hr;
+    HRESULT (WINAPI *get)(IUnknown *,IUnknown **)=(void *)((const void *const *)source->lpVtbl)[3];
+    hr=get(source,&d2d);
+    IUnknown_Release(source);
+    if (FAILED(hr) || !d2d) return E_NOTIMPL;
+    HRESULT (WINAPI *simplify)(IUnknown *,UINT,const float *,FLOAT,struct outline_sink *)=
+        (void *)((const void *const *)d2d->lpVtbl)[9];
+    hr=simplify(d2d,0,NULL,0.0625f,sink);
+    IUnknown_Release(d2d);
+    return hr;
+}
+static HRESULT WINAPI resolve_clip_path(IUnknown *value,emit_outline_fn emit,void *context)
+{
+    composition_member *part=(void *)value;
+    if (part->methods!=clip_marker_methods && part->methods!=geometric_methods) return E_NOTIMPL;
+    struct winrt_clip *clip=(void *)part->owner;
+    if (clip->state.value.primary.methods!=geometric_methods) return E_NOTIMPL;
+    struct outline_sink sink={.vt=outline_methods};
+    HRESULT hr=outline_geometry(&sink,as_shape(clip->geometry));
+    if (SUCCEEDED(hr)) hr=sink.error;
+    if (SUCCEEDED(hr) && sink.used) hr=emit(context,NULL,clip->matrix.v,sink.words,sink.used*4);
+    if (sink.words) string_free(sink.words);
+    return hr;
+}
 static HRESULT stream_shapes(struct composition_vector *items,const float *parent,UINT depth,
                               emit_outline_fn emit,void *context)
 {
-    static const IID interop={0x0657af73,0x53fd,0x47cf,{0x84,0xff,0xc8,0x49,0x2d,0x2a,0x80,0xa3}};
     if (items->value.primary.methods!=composition_vector_methods || depth>32) return E_INVALIDARG;
     for (UINT i=0;i<items->size;i++) {
         struct composition_shape *shape=as_shape(items->items[i]);
@@ -95,32 +130,11 @@ static HRESULT stream_shapes(struct composition_vector *items,const float *paren
             if (FAILED(hr)) return hr;
         }
         struct composition_shape *geometry=as_shape(shape->geometry);
-        struct composition_shape *path=geometry ? as_shape(geometry->geometry) : NULL;
         if (!geometry || !shape->fill) continue;
         struct composition_paint paint={0};
-        if (!resolve_paint((IUnknown *)shape->fill,&paint) || paint.surface) continue;
-        if (geometry->value.primary.methods==rect_geometry || geometry->value.primary.methods==rounded_geometry) {
-            struct outline_sink sink={0};
-            outline_rectangle(&sink,geometry);
-            HRESULT hr=sink.error;
-            if (SUCCEEDED(hr) && sink.used) hr=emit(context,paint.color,matrix,sink.words,sink.used*4);
-            if (sink.words) string_free(sink.words);
-            if (FAILED(hr)) return hr;
-            continue;
-        }
-        if (!path || !path->geometry) continue;
-        IUnknown *source,*d2d;
-        HRESULT hr=IInspectable_QueryInterface(path->geometry,&interop,(void **)&source);
-        if (FAILED(hr)) continue;
-        HRESULT (WINAPI *get)(IUnknown *,IUnknown **)=(void *)((const void *const *)source->lpVtbl)[3];
-        hr=get(source,&d2d);
-        IUnknown_Release(source);
-        if (FAILED(hr) || !d2d) continue;
+        if (!resolve_paint((IUnknown *)shape->fill,&paint) || paint.surface || paint.visual) continue;
         struct outline_sink sink={.vt=outline_methods};
-        HRESULT (WINAPI *simplify)(IUnknown *,UINT,const float *,FLOAT,struct outline_sink *)=
-            (void *)((const void *const *)d2d->lpVtbl)[9];
-        hr=simplify(d2d,0,NULL,0.0625f,&sink);
-        IUnknown_Release(d2d);
+        HRESULT hr=outline_geometry(&sink,geometry);
         if (SUCCEEDED(hr) && SUCCEEDED(sink.error) && sink.used)
             hr=emit(context,paint.color,matrix,sink.words,sink.used*4);
         if (sink.words) string_free(sink.words);
