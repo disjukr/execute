@@ -291,6 +291,20 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
     IUnknown_Release(state);
     IUnknown_Release(properties);
     IUnknown_Release(step);
+    static const IID metadata_id={0xef874ea1,0x5cff,0x4b68,{0x9e,0x30,0xa1,0x51,0x9d,8,0xba,3}};
+    typedef HRESULT (WINAPI *set_name_fn)(IUnknown *,HSTRING);
+    IUnknown *metadata;
+    if (FAILED(IUnknown_QueryInterface(frames,&metadata_id,(void **)&metadata)) ||
+        FAILED(COMP_METHOD(metadata,7,set_name_fn)(metadata,key)) ||
+        FAILED(COMP_METHOD(metadata,6,name_fn)(metadata,&copy)) ||
+        FAILED(WindowsCompareStringOrdinal(key,copy,&order)) || order) ExitProcess(251);
+    WindowsDeleteString(copy);
+    IUnknown_Release(metadata);
+    static const IID repeat_id={0xddaabd43,0x226d,0x40dc,{0xaa,0x1b,0xe7,0x54,0x92,0x2c,0x37,0xd4}};
+    if (FAILED(IUnknown_QueryInterface(frames,&repeat_id,(void **)&metadata)) ||
+        FAILED(COMP_METHOD(metadata,5,scalar_fn)(metadata,2.5f)) ||
+        FAILED(COMP_METHOD(frames,12,read_color_fn)(frames,&count)) || count!=2) ExitProcess(252);
+    IUnknown_Release(metadata);
     IUnknown_Release(parameters_iface);
     IUnknown_Release(match);
     IUnknown_Release(anim_base);

@@ -17,13 +17,16 @@ struct animation_frame {
 };
 struct retained_animation {
     composition_value value;
-    composition_member interfaces[3];
+    composition_member interfaces[6];
+    IInspectable *implicit,*properties;
+    HSTRING comment;
     IInspectable *compositor;
     HSTRING target,expression;
     struct composition_properties parameters;
     struct animation_frame *frames;
     INT64 delay,duration;
     INT32 behavior,iterations,count,stop;
+    FLOAT iteration_count;
 };
 static void dispose_frame(struct animation_frame *frame)
 {
@@ -39,6 +42,9 @@ static void animation_destroy(composition_value *value)
         obj->frames=frame->next;
         dispose_frame(frame);
     }
+    if (obj->properties) IInspectable_Release(obj->properties);
+    if (obj->implicit) IInspectable_Release(obj->implicit);
+    WindowsDeleteString(obj->comment);
     clear_properties(&obj->parameters);
     WindowsDeleteString(obj->expression);
     WindowsDeleteString(obj->target);
@@ -89,7 +95,31 @@ static HRESULT WINAPI animation_put_##field(composition_member *part,type value)
 ANIMATION_PROPERTY(INT64,delay)
 ANIMATION_PROPERTY(INT64,duration)
 ANIMATION_PROPERTY(INT32,behavior)
-ANIMATION_PROPERTY(INT32,iterations)
+static HRESULT WINAPI animation_get_iterations(composition_member *part,INT32 *out)
+{
+    if (!out) return E_POINTER;
+    *out=((struct retained_animation *)part->owner)->iterations;
+    return S_OK;
+}
+static HRESULT WINAPI animation_put_iterations(composition_member *part,INT32 count)
+{
+    if (count<1) return E_INVALIDARG;
+    struct retained_animation *obj=(void *)part->owner;
+    obj->iterations=count;
+    obj->iteration_count=(FLOAT)count;
+    return S_OK;
+}
+static HRESULT WINAPI animation_fractional_iterations(composition_member *part,FLOAT count)
+{
+    if (!(count>=0 && count<2147483648.0f)) return E_INVALIDARG;
+    struct retained_animation *obj=(void *)part->owner;
+    obj->iteration_count=count;
+    obj->iterations=(INT32)count;
+    return S_OK;
+}
+static HRESULT WINAPI animation_partner_unknown(composition_member *part,...) { return E_NOTIMPL; }
+static const void *const animation_partner_methods[]={value_query,value_retain,value_drop,
+    animation_partner_unknown,animation_partner_unknown,animation_fractional_iterations};
 ANIMATION_PROPERTY(INT32,stop)
 #undef ANIMATION_PROPERTY
 static HRESULT WINAPI animation_get_count(composition_member *part,INT32 *out)
@@ -175,6 +205,74 @@ static const void *const animation_methods[]={COMPOSITION_VALUE_METHODS,clear_pa
 static const void *const animation2_methods[]={COMPOSITION_VALUE_METHODS,parameter_boolean_value,animation_string,animation_put_string};
 static const void *const animation_marker[]={COMPOSITION_VALUE_METHODS};
 static const void *const expression_methods[]={COMPOSITION_VALUE_METHODS,animation_string,animation_put_string};
+static HRESULT WINAPI animation_comment(composition_member *part,HSTRING *out)
+{
+    if (!out) return E_POINTER;
+    return WindowsDuplicateString(((struct retained_animation *)part->owner)->comment,out);
+}
+static HRESULT WINAPI animation_set_comment(composition_member *part,HSTRING value)
+{
+    struct retained_animation *obj=(void *)part->owner;
+    HSTRING copy;
+    HRESULT hr=WindowsDuplicateString(value,&copy);
+    if (FAILED(hr)) return hr;
+    WindowsDeleteString(obj->comment);
+    obj->comment=copy;
+    return S_OK;
+}
+static HRESULT WINAPI animation_implicit(composition_member *part,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=((struct retained_animation *)part->owner)->implicit;
+    if (*out) IInspectable_AddRef(*out);
+    return S_OK;
+}
+static HRESULT WINAPI animation_set_implicit(composition_member *part,IInspectable *value)
+{
+    struct retained_animation *obj=(void *)part->owner;
+    if (value) IInspectable_AddRef(value);
+    IInspectable *old=obj->implicit;
+    obj->implicit=value;
+    if (old) IInspectable_Release(old);
+    return S_OK;
+}
+static HRESULT WINAPI animation_owner(composition_member *part,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=((struct retained_animation *)part->owner)->compositor;
+    IInspectable_AddRef(*out);
+    return S_OK;
+}
+static HRESULT WINAPI animation_properties(composition_member *part,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    struct retained_animation *obj=(void *)part->owner;
+    if (!obj->properties) {
+        HRESULT hr=new_composition_properties(obj->compositor,&obj->properties);
+        if (FAILED(hr)) return hr;
+    }
+    *out=obj->properties;
+    IInspectable_AddRef(*out);
+    return S_OK;
+}
+static HRESULT WINAPI animation_start(composition_member *part,HSTRING key,IInspectable *animation)
+{
+    IInspectable *properties;
+    HRESULT hr=animation_properties(part,&properties);
+    if (FAILED(hr)) return hr;
+    hr=bind_animation(properties,key,animation);
+    IInspectable_Release(properties);
+    return hr;
+}
+static HRESULT WINAPI animation_stop(composition_member *part,HSTRING key)
+{ return animation_start(part,key,NULL); }
+static HRESULT WINAPI animation_group_unsupported(composition_member *part,IInspectable *group)
+{ return E_NOTIMPL; }
+static const void *const animation_object_methods[]={COMPOSITION_VALUE_METHODS,animation_owner,
+    value_no_activation,animation_properties,animation_start,animation_stop};
+static const void *const animation_metadata_methods[]={COMPOSITION_VALUE_METHODS,animation_comment,animation_set_comment,
+    animation_implicit,animation_set_implicit,animation_group_unsupported,animation_group_unsupported};
 static HRESULT create_animation(IInspectable *iface,const IID *type,const WCHAR *name,const void *const *methods,
                                 IInspectable **out)
 {
@@ -190,11 +288,16 @@ static HRESULT create_animation(IInspectable *iface,const IID *type,const WCHAR 
     obj->value.secondary=(composition_member){animation_methods,&obj->value,&animation};
     obj->interfaces[0]=(composition_member){animation2_methods,&obj->value,&second};
     obj->interfaces[1]=(composition_member){animation_marker,&obj->value,&marker};
-    obj->interfaces[2]=(composition_member){keyframe_methods,&obj->value,&keyframes};
+    obj->interfaces[2]=(composition_member){animation_object_methods,&obj->value,&composition_object_id};
+    obj->interfaces[3]=(composition_member){animation_metadata_methods,&obj->value,&brush_types[3]};
+    obj->interfaces[4]=(composition_member){keyframe_methods,&obj->value,&keyframes};
+    static const IID partner={0xddaabd43,0x226d,0x40dc,{0xaa,0x1b,0xe7,0x54,0x92,0x2c,0x37,0xd4}};
+    obj->interfaces[5]=(composition_member){animation_partner_methods,&obj->value,&partner};
     obj->value.extra=obj->interfaces;
-    obj->value.extra_count=methods==expression_methods ? 2 : 3;
+    obj->value.extra_count=methods==expression_methods ? 4 : 6;
     obj->compositor=iface;
     obj->parameters.value.primary.owner=&obj->parameters.value;
+    obj->iteration_count=1;
     obj->iterations=1;
     IInspectable_AddRef(iface);
     *out=(IInspectable *)obj;

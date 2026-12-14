@@ -36,6 +36,7 @@ static HRESULT copy_animation(struct retained_animation *source,struct retained_
     obj->duration=source->duration;
     obj->behavior=source->behavior;
     obj->iterations=source->iterations;
+    obj->iteration_count=source->iteration_count;
     obj->stop=source->stop;
     hr=WindowsDuplicateString(source->target,&obj->target);
     if (SUCCEEDED(hr)) hr=WindowsDuplicateString(source->expression,&obj->expression);
