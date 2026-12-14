@@ -657,7 +657,12 @@
     ["GetPrivateProfileStringW","kernelbase.GetPrivateProfileStringW"],
     ["GetPrivateProfileIntW","kernelbase.GetPrivateProfileIntW"],
     ["GetPrivateProfileSectionW","kernelbase.GetPrivateProfileSectionW"],
-    ["WritePrivateProfileStringW","kernelbase.WritePrivateProfileStringW"]
+    ["WritePrivateProfileStringW","kernelbase.WritePrivateProfileStringW"],
+    ["InitializeContext2","kernelbase.InitializeContext2"],
+    ["InitializeContext","kernelbase.InitializeContext"],
+    ["CopyContext","kernelbase.CopyContext"],
+    ["SetXStateFeaturesMask","kernelbase.SetXStateFeaturesMask"],
+    ["GetXStateFeaturesMask","kernelbase.GetXStateFeaturesMask"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

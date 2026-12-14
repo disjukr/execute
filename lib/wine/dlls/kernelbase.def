@@ -762,3 +762,8 @@ GetPrivateProfileStringW @828
 GetPrivateProfileIntW @829
 GetPrivateProfileSectionW @830
 WritePrivateProfileStringW @831
+InitializeContext2 @832
+InitializeContext @833
+CopyContext @834
+SetXStateFeaturesMask @835
+GetXStateFeaturesMask @836

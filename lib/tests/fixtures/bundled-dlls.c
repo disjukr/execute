@@ -668,6 +668,25 @@ static void check_profile_file(HMODULE kernel)
         ExitProcess(2223);
 }
 
+static void check_thread_context(HMODULE kernel)
+{
+    BOOL (WINAPI *init)(void *,DWORD,CONTEXT **,DWORD *)=(void *)required(kernel,"InitializeContext");
+    BOOL (WINAPI *copy)(CONTEXT *,DWORD,CONTEXT *)=(void *)required(kernel,"CopyContext");
+    BOOL (WINAPI *set)(CONTEXT *,DWORD64)=(void *)required(kernel,"SetXStateFeaturesMask");
+    BOOL (WINAPI *get)(CONTEXT *,DWORD64 *)=(void *)required(kernel,"GetXStateFeaturesMask");
+    static BYTE data[2][sizeof(CONTEXT)+96];
+    CONTEXT *a,*b;
+    DWORD size=0;
+    DWORD64 mask;
+    if (init(NULL,CONTEXT_ALL,&a,&size) || GetLastError()!=ERROR_INSUFFICIENT_BUFFER ||
+        size>sizeof(data[0])-1 || !init(data[0]+1,CONTEXT_ALL,&a,&size) ||
+        !init(data[1]+1,CONTEXT_ALL,&b,&size) || ((ULONG_PTR)a&15) || ((ULONG_PTR)b&15)) ExitProcess(2224);
+    a->Rbx=42;
+    b->Rbx=0;
+    if (!copy(b,CONTEXT_INTEGER,a) || b->Rbx!=42 || !set(b,3) || !get(b,&mask) || mask!=3)
+        ExitProcess(2225);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -687,6 +706,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_thread_context(kernel32);
     check_profile_file(kernel32);
     check_completion_port(kernel32);
     check_named_pipes(kernel32);
