@@ -1,5 +1,9 @@
 #include <windows.h>
 #include <stdarg.h>
+#include <unicode/ubrk.h>
+#include <unicode/uchar.h>
+#include <unicode/uregex.h>
+#include <unicode/ustring.h>
 
 __declspec(dllimport) int u_vformatMessage(const char *,const WCHAR *,int,WCHAR *,int,va_list,int *);
 __declspec(dllimport) DECLSPEC_NORETURN void RtlRestoreContext(CONTEXT *,EXCEPTION_RECORD *);
@@ -59,5 +63,20 @@ void WINAPI start(void)
     status=0;
     length=format("en",L"{0,date,yyyy-MM-dd HH:mm}",output,100,&status,0.0);
     if (status>0 || length!=16 || !equal(output,L"1970-01-01 00:00")) ExitProcess(25);
+    status=0;
+    const WCHAR text[]=L"A\U0001f600e\u0301 \uac00\ub098";
+    if (u_countChar32(text,-1)!=7 || u_foldCase('T',0)!='t' || u_charType(L'\uac00')!=U_OTHER_LETTER)
+        ExitProcess(26);
+    UBreakIterator *breaks=ubrk_open(UBRK_CHARACTER,"en",text,-1,&status);
+    if (U_FAILURE(status) || !breaks || ubrk_next(breaks)!=1 || ubrk_next(breaks)!=3 ||
+        ubrk_next(breaks)!=5) ExitProcess(27);
+    ubrk_close(breaks);
+    status=0;
+    URegularExpression *re=uregex_open(L"\\p{Hangul}+",-1,0,NULL,&status);
+    if (U_FAILURE(status) || !re) ExitProcess(28);
+    uregex_setText(re,text,-1,&status);
+    if (!uregex_find(re,0,&status) || uregex_start64(re,0,&status)!=6 ||
+        uregex_end64(re,0,&status)!=8 || uregex_findNext(re,&status) || U_FAILURE(status)) ExitProcess(29);
+    uregex_close(re);
     ExitProcess(42);
 }
