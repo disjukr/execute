@@ -31,4 +31,3 @@ static HRESULT WINAPI dwritetextlayout4_GetFontAxisValues(IDWriteTextLayout4 *if
     }
     return return_range(&range->h, out);
 }
-

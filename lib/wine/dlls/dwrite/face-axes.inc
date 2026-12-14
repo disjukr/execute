@@ -20,4 +20,3 @@ static HRESULT WINAPI dwritefontface5_GetFontAxisValues(IDWriteFontFace5 *iface,
     IDWriteFontResource_Release(resource);
     return hr;
 }
-

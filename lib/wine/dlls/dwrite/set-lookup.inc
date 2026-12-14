@@ -41,4 +41,3 @@ static HRESULT WINAPI dwritefontset_FindFontFace(IDWriteFontSet3 *iface, IDWrite
     IDWriteFontFaceReference_Release(reference);
     return hr;
 }
-
