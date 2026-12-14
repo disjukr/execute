@@ -873,6 +873,7 @@ BOOL WINAPI CheckTokenMembershipEx(HANDLE token,PSID sid,DWORD flags,BOOL *membe
 #include "kernelbase-search-path.h"
 #include "kernelbase-dos-to-nt-path.h"
 #include "kernelbase-volume.h"
+#include "kernelbase-profile.h"
 
 BOOL WINAPI GetProcessAffinityMask(HANDLE process,DWORD_PTR *process_mask,DWORD_PTR *system_mask)
 {

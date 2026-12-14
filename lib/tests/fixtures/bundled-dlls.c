@@ -650,6 +650,24 @@ static void check_completion_port(HMODULE kernel)
     CloseHandle(port);
 }
 
+static void check_profile_file(HMODULE kernel)
+{
+    UINT (WINAPI *number)(LPCWSTR,LPCWSTR,INT,LPCWSTR)=(void *)required(kernel,"GetPrivateProfileIntW");
+    BOOL (WINAPI *write)(LPCWSTR,LPCWSTR,LPCWSTR,LPCWSTR)=(void *)required(kernel,"WritePrivateProfileStringW");
+    INT (WINAPI *read)(LPCWSTR,LPCWSTR,LPCWSTR,LPWSTR,UINT,LPCWSTR)=(void *)required(kernel,"GetPrivateProfileStringW");
+    static const WCHAR path[]=L"C:\\Apps\\settings.ini";
+    WCHAR value[12];
+    if (number(L"Console",L"Width",91,path)!=91 ||
+        !write(L"Console",L"Width",L"0x2a",path)) ExitProcess(2221);
+    if (number(L"CONSOLE",L"width",0,path)!=42 ||
+        !write(L"Console",L"Font",L"\"Mono\"",path) ||
+        read(L"Console",L"Font",NULL,value,12,path)!=4 || value[0]!='M' || value[3]!='o' || value[4])
+        ExitProcess(2222);
+    if (!write(L"Console",L"Width",NULL,path) || number(L"Console",L"Width",7,path)!=7 ||
+        !write(L"Console",NULL,NULL,path) || read(L"Console",L"Font",NULL,value,12,path))
+        ExitProcess(2223);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -669,6 +687,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_profile_file(kernel32);
     check_completion_port(kernel32);
     check_named_pipes(kernel32);
     check_console_lifetime(kernel32);

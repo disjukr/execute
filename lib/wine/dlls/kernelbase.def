@@ -757,3 +757,8 @@ CreateIoCompletionPort @823
 PostQueuedCompletionStatus @824
 GetQueuedCompletionStatus @825
 GetQueuedCompletionStatusEx @826
+GetPrivateProfileSectionNamesW @827
+GetPrivateProfileStringW @828
+GetPrivateProfileIntW @829
+GetPrivateProfileSectionW @830
+WritePrivateProfileStringW @831

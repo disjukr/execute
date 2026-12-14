@@ -652,7 +652,12 @@
     ["CreateIoCompletionPort","kernelbase.CreateIoCompletionPort"],
     ["PostQueuedCompletionStatus","kernelbase.PostQueuedCompletionStatus"],
     ["GetQueuedCompletionStatus","kernelbase.GetQueuedCompletionStatus"],
-    ["GetQueuedCompletionStatusEx","kernelbase.GetQueuedCompletionStatusEx"]
+    ["GetQueuedCompletionStatusEx","kernelbase.GetQueuedCompletionStatusEx"],
+    ["GetPrivateProfileSectionNamesW","kernelbase.GetPrivateProfileSectionNamesW"],
+    ["GetPrivateProfileStringW","kernelbase.GetPrivateProfileStringW"],
+    ["GetPrivateProfileIntW","kernelbase.GetPrivateProfileIntW"],
+    ["GetPrivateProfileSectionW","kernelbase.GetPrivateProfileSectionW"],
+    ["WritePrivateProfileStringW","kernelbase.WritePrivateProfileStringW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
