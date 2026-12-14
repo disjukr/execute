@@ -717,3 +717,11 @@ Module32FirstW @783
 Module32NextW @784
 Module32First @785
 Module32Next @786
+CreateSemaphoreW @787
+SetThreadStackGuarantee @788
+IsDBCSLeadByteEx @789
+IsDBCSLeadByte @790
+ReleaseActCtx @791
+FindFirstFileExA @792
+FindFirstFileA @793
+FindNextFileA @794

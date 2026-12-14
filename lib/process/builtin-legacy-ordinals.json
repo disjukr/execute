@@ -604,7 +604,18 @@
     ["Module32FirstW","kernelbase.Module32FirstW"],
     ["Module32NextW","kernelbase.Module32NextW"],
     ["Module32First","kernelbase.Module32First"],
-    ["Module32Next","kernelbase.Module32Next"]
+    ["Module32Next","kernelbase.Module32Next"],
+    ["CreateSemaphoreW","kernelbase.CreateSemaphoreW"],
+    ["SetThreadStackGuarantee","kernelbase.SetThreadStackGuarantee"],
+    ["IsDBCSLeadByteEx","kernelbase.IsDBCSLeadByteEx"],
+    ["IsDBCSLeadByte","kernelbase.IsDBCSLeadByte"],
+    ["GetLogicalProcessorInformation","kernelbase.GetLogicalProcessorInformation"],
+    ["GetNumaHighestNodeNumber","kernelbase.GetNumaHighestNodeNumber"],
+    ["FreeLibraryAndExitThread","kernelbase.FreeLibraryAndExitThread"],
+    ["ReleaseActCtx","kernelbase.ReleaseActCtx"],
+    ["FindFirstFileExA","kernelbase.FindFirstFileExA"],
+    ["FindFirstFileA","kernelbase.FindFirstFileA"],
+    ["FindNextFileA","kernelbase.FindNextFileA"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -1163,6 +1174,9 @@
     ["SetTokenInformation","kernelbase.SetTokenInformation"],
     ["AdjustTokenPrivileges","kernelbase.AdjustTokenPrivileges"],
     ["AccessCheck","kernelbase.AccessCheck"],
-    ["RegGetValueA","kernelbase.RegGetValueA"]
+    ["RegGetValueA","kernelbase.RegGetValueA"],
+    ["RegDeleteTreeW","kernelbase.RegDeleteTreeW"],
+    ["SetThreadToken","kernelbase.SetThreadToken"],
+    ["EventWrite","kernelbase.EventWrite"]
   ]
 }

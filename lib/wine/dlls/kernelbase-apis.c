@@ -614,6 +614,13 @@ NTSTATUS WINAPI BaseFormatObjectAttributes(OBJECT_ATTRIBUTES *attributes,const S
 
 static int file_name_WtoA(const WCHAR *input, int length, char *output, int capacity)
 {
+    if (length==-1) {
+        if (!output || capacity<=0)
+            return WideCharToMultiByte(CP_ACP,0,input,-1,NULL,0,NULL,NULL);
+        int bytes=file_name_WtoA(input,guest_wide_length(input),output,capacity-1);
+        output[bytes]=0;
+        return bytes+1;
+    }
     /* Convert on character boundaries when the ANSI representation truncates. */
     while (length > 0)
     {

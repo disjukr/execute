@@ -1481,6 +1481,22 @@ UINT WINAPI GetACP(void) { return ANSI_CP; }
 UINT WINAPI GetOEMCP(void) { return 437; }
 
 static const CPTABLEINFO *get_codepage_table(UINT codepage);
+
+/* The compact Wine code page catalog retains the lead-byte ranges in
+ * the NLS header instead of duplicating the 256-entry DBCS offset table. */
+BOOL WINAPI IsDBCSLeadByteEx(UINT codepage,BYTE byte)
+{
+    const CPTABLEINFO *info=get_codepage_table(codepage);
+    if (!info || info->MaximumCharacterSize!=2) return FALSE;
+    for (UINT i=0;i+1<sizeof(info->LeadByte) && info->LeadByte[i];i+=2)
+        if (byte>=info->LeadByte[i] && byte<=info->LeadByte[i+1]) return TRUE;
+    return FALSE;
+}
+
+BOOL WINAPI IsDBCSLeadByte(BYTE byte)
+{
+    return IsDBCSLeadByteEx(CP_ACP,byte);
+}
 __declspec(dllimport) NTSTATUS WINAPI RtlUTF8ToUnicodeN(WCHAR *,DWORD,DWORD *,const char *,DWORD);
 #include "wine-kernelbase-codepage.inc"
 
