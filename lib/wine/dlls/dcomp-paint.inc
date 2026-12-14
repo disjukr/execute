@@ -1,13 +1,41 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
  * Freeze each projected brush during sizing. A solid fill is a single white
  * coverage sample. A nine-grid retains its small tile and four insets. */
+struct outline_context {
+    struct projected_visual *p;
+    UINT *commands,*pixels;
+};
+static HRESULT WINAPI emit_outline(void *arg,const float *color,const float *matrix,const UINT *words,UINT bytes)
+{
+    struct outline_context *ctx=arg;
+    struct projected_visual *p=ctx->p;
+    UINT slots=3+(bytes+15)/16;
+    if (++*ctx->commands>DCOMP_MAX_RECORDS || (*ctx->pixels+=slots)>DCOMP_MAX_PIXEL_SLOTS) return E_OUTOFMEMORY;
+    struct layer *records=allocate(sizeof(*records)*(p->paint_count+slots+1));
+    if (!records) return E_OUTOFMEMORY;
+    for (UINT i=0;i<p->paint_count;i++) records[i]=p->paint[i];
+    if (p->paint) dispose(p->paint);
+    p->paint=records;
+    records+=p->paint_count;
+    p->paint_count+=slots+1;
+    records[0]=(struct layer){bytes,p->size.x,p->size.y,DCOMP_SOURCE_PATH};
+    __builtin_memcpy(records+1,color,16);
+    __builtin_memcpy(records+2,matrix,24);
+    for (UINT i=0;i<bytes/4;i++) ((UINT *)(records+4))[i]=words[i];
+    return S_OK;
+}
 static HRESULT prepare_paint(visual *v,unsigned *commands,unsigned *pixels)
 {
     struct projected_visual *p=v->projection;
     if (p->paint) { dispose(p->paint); p->paint=NULL; }
     p->paint_count=0;
-    if (!p->brush || !p->visible || p->opacity<=0 || p->size.x<=0 || p->size.y<=0 ||
+    if (!p->visible || p->opacity<=0 || p->size.x<=0 || p->size.y<=0 ||
         p->size.x>DCOMP_INLINE_RASTER_MAX_EDGE || p->size.y>DCOMP_INLINE_RASTER_MAX_EDGE) return S_OK;
+    if (p->shapes && v->dev->resolve_outlines) {
+        struct outline_context context={p,commands,pixels};
+        return v->dev->resolve_outlines(p->shapes,emit_outline,&context);
+    }
+    if (!p->brush) return S_OK;
     struct composition_paint paint={0};
     if (!v->dev->resolve_paint(p->brush,&paint)) return S_OK;
     UINT w=(UINT)(p->size.x+0.5f),h=(UINT)(p->size.y+0.5f),sw=1,sh=1;

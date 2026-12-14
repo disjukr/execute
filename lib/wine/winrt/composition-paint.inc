@@ -10,6 +10,61 @@ static composition_brush *paint_brush(IInspectable *value)
         part->methods!=effect_brush_methods) return NULL;
     return part->owner->closed ? NULL : part->owner;
 }
+/* Resolve ColorRGB channels from live Vector4 properties. Parameter
+ * names and component order belong to the animation expression. */
+static BOOL paint_token(const WCHAR **text,const WCHAR *word)
+{
+    while (**text==' ') ++*text;
+    while (*word) {
+        if (**text!=*word++) return FALSE;
+        ++*text;
+    }
+    return TRUE;
+}
+static struct composition_entry *paint_member(struct composition_properties *obj,const WCHAR **text)
+{
+    for (struct composition_entry *e=obj->head;e;e=e->next) {
+        const WCHAR *ptr=*text;
+        if (paint_token(&ptr,WindowsGetStringRawBuffer(e->name,NULL)) && paint_token(&ptr,L".")) {
+            *text=ptr;
+            return e;
+        }
+    }
+    return NULL;
+}
+static BOOL paint_expression(composition_brush *brush,float *rgba)
+{
+    if (!brush->properties) return FALSE;
+    struct composition_properties *properties=(void *)brush->properties;
+    for (struct animation_binding *b=properties->bindings;b;b=b->next) {
+        const WCHAR *key=WindowsGetStringRawBuffer(b->key,NULL);
+        if (!paint_token(&key,L"Color") || *key) continue;
+        struct retained_animation *a=b->controller->animation;
+        const WCHAR *ptr=WindowsGetStringRawBuffer(a->expression,NULL);
+        if (!paint_token(&ptr,L"ColorRGB(")) continue;
+        for (UINT i=0;i<4;i++) {
+            struct composition_entry *param=paint_member(&a->parameters,&ptr);
+            if (!param || !param->reference) return FALSE;
+            composition_member *member=(void *)param->reference;
+            if (member->methods!=property_object_methods && member->methods!=property_set_methods) return FALSE;
+            struct composition_entry *entry=paint_member((void *)member->owner,&ptr);
+            if (!entry || entry->type!=8) return FALSE;
+            composition_vector4 v=entry->data.vector4;
+            FLOAT channel;
+            switch (*ptr++) {
+                case 'X': channel=v.x; break;
+                case 'Y': channel=v.y; break;
+                case 'Z': channel=v.z; break;
+                case 'W': channel=v.w; break;
+                default: return FALSE;
+            }
+            rgba[(i+3)%4]=channel<0 ? 0 : channel>255 ? 1 : channel/255;
+            if (!paint_token(&ptr,i==3 ? L")" : L",")) return FALSE;
+        }
+        return !*ptr;
+    }
+    return FALSE;
+}
 static BOOL WINAPI resolve_paint(IUnknown *input,struct composition_paint *paint)
 {
     composition_brush *brush=paint_brush((IInspectable *)input);
@@ -26,9 +81,11 @@ static BOOL WINAPI resolve_paint(IUnknown *input,struct composition_paint *paint
     }
     if (color) {
         if (color->color.methods!=brush_color_methods) return FALSE;
-        UINT32 c=color->value;
-        if (!(c&255)) return FALSE;
-        for (UINT i=0;i<4;i++) paint->color[i]=((c>>(((i+1)%4)*8))&255)/255.0f;
+        if (!paint_expression(color,paint->color)) {
+            UINT32 c=color->value;
+            for (UINT i=0;i<4;i++) paint->color[i]=((c>>(((i+1)%4)*8))&255)/255.0f;
+        }
+        if (!paint->color[3]) return FALSE;
     } else for (UINT i=0;i<4;i++) paint->color[i]=1;
     if (!image) return TRUE;
     if (image->special==&nine_id) {

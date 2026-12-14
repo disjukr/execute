@@ -52,9 +52,10 @@ struct clip_rect { float left,top,right,bottom; };
 typedef struct device_iface { vtbl vt; device *owner; } device_iface;
 #include "../composition-paint.h"
 struct device {
-    device_iface v1, v2, v3, desktop, notification, interop;
+    device_iface v1, v2, v3, desktop, notification, interop, diagnostics;
     IUnknown *callback, *projection;
     resolve_paint_fn resolve_paint;
+    resolve_outlines_fn resolve_outlines;
     void (WINAPI *complete_batches)(IUnknown *);
     IUnknown **controller;
     HANDLE commit_event;
@@ -222,6 +223,7 @@ static ULONG drop(device *d)
 }
 static ULONG WINAPI device_addref(device_iface *iface) { return retain(iface->owner); }
 static ULONG WINAPI device_release(device_iface *iface) { return drop(iface->owner); }
+static const IID diagnostics_id={0xa1a3c64a,0x224f,0x4a81,{0x97,0x73,0x4f,0x03,0xa8,0x9d,0x3c,0x6c}};
 static HRESULT WINAPI device_query(device_iface *iface, REFIID iid, void **out)
 {
     if (!out) return E_POINTER;
@@ -230,6 +232,7 @@ static HRESULT WINAPI device_query(device_iface *iface, REFIID iid, void **out)
     if (same_iid(iid,&unknown_iid) || same_iid(iid,&device_iid)) *out=&d->v1;
     else if (same_iid(iid,&device2_iid)) *out=&d->v2;
     else if (d->projection && same_iid(iid,&interop_iid)) *out=&d->interop;
+    else if (same_iid(iid,&diagnostics_id)) *out=&d->diagnostics;
     else if (same_iid(iid,&notification_iid)) *out=&d->notification;
     else if (d->v3.vt && same_iid(iid,&device3_iid)) *out=&d->v3;
     else if (same_iid(iid,&desktop_iid) || same_iid(iid,&partner_iid) ||
@@ -1294,6 +1297,11 @@ static const void *const desktop_vt[] = {
 };
 _Static_assert(sizeof(desktop_vt)/sizeof(*desktop_vt)==70,"Desktop partner method table");
 /* WinAppSDK selects the commit notification event through slot 5. */
+/* IDCompositionDeviceDebug. Counters are off in the browser compositor. */
+static HRESULT WINAPI disable_counters(device_iface *iface) { return S_OK; }
+static const void *const diagnostics_vt[]={
+    device_query,device_addref,device_release,not_implemented,disable_counters
+};
 static const void *const notification_vt[] = {
     device_query,device_addref,device_release,
     not_implemented,not_implemented,set_commit_event,not_implemented,not_implemented,
@@ -1398,6 +1406,7 @@ static HRESULT make_device(IUnknown *renderer, REFIID iid, void **out, BOOL vers
     d->v2=(device_iface){device2_vt,d};
     if (version3) d->v3=(device_iface){device3_vt,d};
     d->desktop=(device_iface){desktop_vt,d};
+    d->diagnostics=(device_iface){diagnostics_vt,d};
     d->notification=(device_iface){notification_vt,d};
     d->refs=1;
     HRESULT hr=device_query(&d->v1,iid,out);

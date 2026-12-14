@@ -7,3 +7,5 @@ struct composition_paint {
     BOOL masked;
 };
 typedef BOOL (WINAPI *resolve_paint_fn)(IUnknown *,struct composition_paint *);
+typedef HRESULT (WINAPI *emit_outline_fn)(void *,const float *,const float *,const UINT *,UINT);
+typedef HRESULT (WINAPI *resolve_outlines_fn)(IUnknown *,emit_outline_fn,void *);

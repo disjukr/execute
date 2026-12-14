@@ -65,7 +65,8 @@ static const void *const interop_vt[]={
 
 HRESULT WINAPI ExecuteCreateInteropCompositor(IUnknown *renderer,IUnknown *callback,IUnknown *projection,
                                               IUnknown **controller,REFIID iid,void **out,
-                                              void (WINAPI *complete)(IUnknown *),resolve_paint_fn paint)
+                                              void (WINAPI *complete)(IUnknown *),resolve_paint_fn paint,
+                                              resolve_outlines_fn outlines)
 {
     if (!out) return E_POINTER;
     *out=NULL;
@@ -80,6 +81,7 @@ HRESULT WINAPI ExecuteCreateInteropCompositor(IUnknown *renderer,IUnknown *callb
     d->projection=projection;
     d->complete_batches=complete;
     d->resolve_paint=paint;
+    d->resolve_outlines=outlines;
     d->controller=controller;
     *controller=(IUnknown *)&d->v1;
     hr=device_query(desktop,iid,out);
