@@ -670,11 +670,15 @@ void init_guest_thread(TEB *teb, PEB *peb, void *bottom, void *top, unsigned pid
     teb->Tib.Self = &teb->Tib;
     teb->Tib.StackBase = top;
     teb->Tib.StackLimit = bottom;
+    /* Wine's init_teb initializes the scratch string used by ANSI wrappers. */
+    teb->StaticUnicodeString.Buffer = teb->StaticUnicodeBuffer;
+    teb->StaticUnicodeString.MaximumLength = sizeof(teb->StaticUnicodeBuffer);
     // Same empty per-thread stack shape as Wine's native TEB initialization.
     teb->ActivationContextStackPointer = &teb->ActivationContextStack;
     InitializeListHead(&teb->ActivationContextStack.FrameListCache);
     teb->ClientId.UniqueProcess = ULongToHandle(pid);
     teb->ClientId.UniqueThread = ULongToHandle(tid);
+    teb->RealClientId = teb->ClientId;
 }
 
 BOOL start_process(HMODULE image, void *stack_top, SIZE_T stack_size, WCHAR *path, WCHAR *command, WCHAR *directory, unsigned pid, unsigned tid, unsigned processors, void *api_set_schema, const HANDLE *startup)
