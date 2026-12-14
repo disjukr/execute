@@ -199,13 +199,16 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
         if (flags === 0x300 || (opened && flags && (flags === 0x200 ? 32 : 64) !== base.view))
           return failure(87);
         if (access & ~allowed || (opened && (access & ~opened.access))) return failure(5);
+        // RegOpenKey accepts a final separator. Preserve the provider's
+        // canonical key and still reject empty interior or leading names.
+        const path = req.path.endsWith("\\") ? req.path.slice(0, -1) : req.path;
         if (req.path.length > 16383 || req.path.includes("\0") ||
-          (req.path && req.path.split("\\").some(part => !part || part === "." || part === "..")))
+          (req.path && path.split("\\").some(part => !part || part === "." || part === "..")))
           return failure(87);
         if (handles.size >= 4096 || next >= 0x20000000) return failure(8);
         const key = {
           hive: base.hive,
-          path: [base.path, req.path].filter(Boolean).join("\\"),
+          path: [base.path, path].filter(Boolean).join("\\"),
           view: flags ? (flags === 0x200 ? 32 : 64) : base.view,
         } as RegistryKey;
         if (key.path.length > 16383) return failure(87);
