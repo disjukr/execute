@@ -1,7 +1,5 @@
 #include "memory.h"
 #include "vm-usage.h"
-void *memcpy(void *, const void *, size_t);
-void *memset(void *, int, size_t);
 
 #define EXPORT(n) __attribute__((export_name(n)))
 #define ACCESS_VIOLATION 0xc0000005u
@@ -57,7 +55,7 @@ void *vm_frames(size_t bytes) {
         memory = *link;
         *link = saved.next;
         if (saved.bytes > bytes) vm_release_frames((char *)memory+bytes, saved.bytes-bytes);
-        memset(memory,0,bytes);
+        __builtin_memset(memory,0,bytes);
     } else {
         size_t blocks = (bytes+65535)/65536;
         size_t page = __builtin_wasm_memory_grow(0,blocks);
@@ -352,18 +350,26 @@ static size_t chunk(uintptr_t va,size_t left) {
     return remain < left ? remain : left;
 }
 void guest_read(void *out,uintptr_t va,size_t size) {
+    if (size && va<VA_LIMIT && size<=PAGE-va%PAGE) {
+        __builtin_memcpy(out,translate(va,READ),size);
+        return;
+    }
     validate(va,size,READ);
     for (size_t n; size; va+=n,size-=n) {
         n=chunk(va,size);
-        memcpy(out,vm_host(va),n);
+        __builtin_memcpy(out,vm_host(va),n);
         out=(char *)out+n;
     }
 }
 void guest_write(uintptr_t va,const void *in,size_t size) {
+    if (size && va<VA_LIMIT && size<=PAGE-va%PAGE) {
+        __builtin_memcpy(translate(va,WRITE),in,size);
+        return;
+    }
     validate(va,size,WRITE);
     for (size_t n; size; va+=n,size-=n) {
         n=chunk(va,size);
-        memcpy(translate(va,WRITE),in,n);
+        __builtin_memcpy(translate(va,WRITE),in,n);
         in=(const char *)in+n;
     }
 }
@@ -391,10 +397,14 @@ EXPORT("guestSpan") void *guest_span(uintptr_t address,uintptr_t offset,size_t s
     return first;
 }
 EXPORT("memset") uintptr_t heap_memset(uintptr_t va,int value,size_t size) {
+    if (size && va<VA_LIMIT && size<=PAGE-va%PAGE) {
+        __builtin_memset(translate(va,WRITE),value,size);
+        return va;
+    }
     validate(va,size,WRITE);
     for (size_t i=0,n; i<size; i+=n) {
         n=chunk(va+i,size-i);
-        memset(translate(va+i,WRITE),value,n);
+        __builtin_memset(translate(va+i,WRITE),value,n);
     }
     return va;
 }
@@ -416,7 +426,7 @@ EXPORT("memcpy") uintptr_t guest_memcpy(uintptr_t dst, uintptr_t src, size_t siz
     validate(src,size,READ);
     for (size_t i=0,n; i<size; i+=n) {
         n=chunk(dst+i,chunk(src+i,size-i));
-        memcpy(translate(dst+i,WRITE),vm_host(src+i),n);
+        __builtin_memcpy(translate(dst+i,WRITE),vm_host(src+i),n);
     }
     return dst;
 }
