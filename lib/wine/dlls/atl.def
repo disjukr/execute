@@ -1,0 +1,4 @@
+LIBRARY atl.dll
+EXPORTS
+AtlComPtrAssign @30
+AtlComQIPtrAssign @31
