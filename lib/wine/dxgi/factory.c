@@ -80,8 +80,15 @@ struct adapter_registration {
 static struct list adapter_registrations=LIST_INIT(adapter_registrations);
 static DWORD last_adapter_cookie;
 
+#if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_DXGI_HWND_FIXTURE)
+#define EXECUTE_DXGI_MEDIA
+static const IDXGIFactoryMediaVtbl factory_media_vtbl;
+#endif
 struct dxgi_factory {
     IDXGIFactory1 IDXGIFactory1_iface;
+#ifdef EXECUTE_DXGI_MEDIA
+    IDXGIFactoryMedia media;
+#endif
     LONG refcount;
     BOOL extended;
     struct adapter_snapshot snapshot;
@@ -146,6 +153,13 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_QueryInterface(IDXGIFactory1 *ifac
     struct dxgi_factory *factory=impl_from_IDXGIFactory1(iface);
     if (!out) return E_POINTER;
     *out=NULL;
+#ifdef EXECUTE_DXGI_MEDIA
+    if (factory->extended && IsEqualGUID(iid,&IID_IDXGIFactoryMedia)) {
+        IDXGIFactory1_AddRef(iface);
+        *out=&factory->media;
+        return S_OK;
+    }
+#endif
     if (!(IsEqualGUID(iid,&IID_IUnknown) || IsEqualGUID(iid,&IID_IDXGIObject) ||
           IsEqualGUID(iid,&IID_IDXGIFactory) || (factory->extended &&
           (IsEqualGUID(iid,&IID_IDXGIFactory1) || IsEqualGUID(iid,&IID_IDXGIFactory2) ||
@@ -579,6 +593,9 @@ static HRESULT dxgi_factory_create(REFIID iid,void **out,BOOL extended)
     struct dxgi_factory *factory=heap_alloc(sizeof(*factory));
     if (!factory) return E_OUTOFMEMORY;
     factory->IDXGIFactory1_iface.lpVtbl=(const IDXGIFactory1Vtbl *)&factory_vtbl;
+#ifdef EXECUTE_DXGI_MEDIA
+    factory->media.lpVtbl=&factory_media_vtbl;
+#endif
     factory->refcount=1;
     factory->extended=extended;
     factory->snapshot=snapshot;
@@ -596,6 +613,9 @@ static HRESULT dxgi_factory_create(REFIID iid,void **out,BOOL extended)
 #include "d3d11-fixture-com.inc"
 #ifdef EXECUTE_DXGI_HWND_FIXTURE
 #include "window-swapchain.inc"
+#ifdef EXECUTE_DXGI_MEDIA
+#include "composition-swapchain.inc"
+#endif
 #endif
 #endif
 #endif
