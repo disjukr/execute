@@ -13,7 +13,9 @@ struct guest_input_site {
     LONG refs;
     IUnknown *sink;
     HWND hwnd;
-    IInspectable config;
+    SIZE automation_size;
+    BOOL host;
+    IInspectable config,interop;
     LONG properties[2];
     struct site_input *objects[9];
     IInspectable *parent;
@@ -25,8 +27,18 @@ static BOOL input_is_factory(IInspectable *self)
     return self==&input_site_factory || self==&input_config_factory;
 }
 static const IInspectableVtbl input_site_vt;
+static const IID input_island_interop_id={0x4540a4c7,0x251e,0x43d2,{0x95,0x33,0x13,0x5b,0xa8,0x41,0x87,0x2d}};
+static const void *const input_island_interop_methods[6],*const input_host_methods[5];
+static const IID input_host_id={0x2fa55138,0xc366,0x4152,{0xbc,0x84,0xb2,0x74,0x1a,0x72,0x86,0x02}};
+static BOOL input_is_interop(IInspectable *self)
+{
+    const void *methods=self->lpVtbl;
+    return methods==input_island_interop_methods || methods==input_host_methods;
+}
 static struct guest_input_site *input_site_owner(IInspectable *self)
 {
+    if (input_is_interop(self))
+        return CONTAINING_RECORD(self,struct guest_input_site,interop);
     return self->lpVtbl==&input_site_vt ? (struct guest_input_site *)self :
         CONTAINING_RECORD(self,struct guest_input_site,config);
 }
@@ -58,7 +70,17 @@ static HRESULT WINAPI input_site_query(IInspectable *self,REFIID iid,void **out)
     if (input_is_factory(self))
         supported|=agile_same_guid(iid,&agile_marker) ||
             agile_same_guid(iid,self==&input_site_factory ? &input_site_statics_iid : &input_config_statics_iid);
-    else if (self->lpVtbl==&input_site_vt) supported|=agile_same_guid(iid,&input_site_iid);
+    else if (self->lpVtbl==&input_site_vt || input_is_interop(self)) {
+        struct guest_input_site *site=input_site_owner(self);
+        if ((site->host && agile_same_guid(iid,&input_host_id)) ||
+            (site->island && agile_same_guid(iid,&input_island_interop_id))) {
+            *out=&site->interop;
+            input_site_add(self);
+            return S_OK;
+        }
+        self=&site->iface;
+        supported|=agile_same_guid(iid,&input_site_iid);
+    }
     if (!supported) return E_NOINTERFACE;
     *out=self;
     input_site_add(self);
@@ -118,11 +140,43 @@ static HRESULT WINAPI input_config_for_site(IInspectable *self,IInspectable *sit
     input_site_add(site);
     return S_OK;
 }
+static HRESULT WINAPI input_island_window_id(IInspectable *self,UINT64 *out)
+{
+    if (!out) return E_POINTER;
+    *out=input_site_owner(self)->island->id;
+    return S_OK;
+}
+static HRESULT WINAPI input_island_instance(IInspectable *self,UINT32 *out)
+{
+    if (!out) return E_POINTER;
+    *out=(UINT32)input_site_owner(self)->island->id;
+    return S_OK;
+}
+static HWND input_site_window(IInspectable *self)
+{
+    for (IInspectable *it=self;it;it=input_site_owner(it)->parent) {
+        struct guest_input_site *site=input_site_owner(it);
+        if (site->hwnd) return site->hwnd;
+        if (site->island && site->island->site && site->island->site->hwnd) return site->island->site->hwnd;
+    }
+    return NULL;
+}
+static HRESULT WINAPI input_island_hwnd(IInspectable *self,HWND *out)
+{
+    if (!out) return E_POINTER;
+    *out=input_site_window(self);
+    return S_OK;
+}
+static const void *const input_island_interop_methods[6]={input_site_query,input_site_add,input_site_release,
+    input_island_window_id,input_island_instance,input_island_hwnd};
 static HRESULT input_site_create(HWND hwnd,IUnknown *retained,IInspectable **out)
 {
     struct guest_input_site *site=string_alloc(sizeof(*site));
     if (!site) { if (retained) IUnknown_Release(retained); return E_OUTOFMEMORY; }
+    site->host=FALSE;
+    site->automation_size=(SIZE){0,0};
     site->iface.lpVtbl=&input_site_vt;
+    site->interop.lpVtbl=(const IInspectableVtbl *)input_island_interop_methods;
     site->config.lpVtbl=&input_config_vt.base;
     site->properties[0]=site->properties[1]=0;
     for (UINT i=0;i<ARRAYSIZE(site->objects);i++) site->objects[i]=NULL;
@@ -191,8 +245,37 @@ static HRESULT WINAPI input_site_process(IInspectable *self,IInspectable **out)
     *out=NULL;
     return input_site_create(NULL,NULL,out);
 }
-static HRESULT WINAPI input_site_with_config(IInspectable *self,IInspectable *source,UINT config,IInspectable **out)
-{ return input_site_from_object(self,source,out); }
+static HRESULT WINAPI input_host_focus(IInspectable *self,BOOLEAN *out)
+{
+    if (!out) return E_POINTER;
+    HWND hwnd=input_site_window(self);
+    HWND (WINAPI *focus)(HWND)=(void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),"SetFocus");
+    if (hwnd && focus) focus(hwnd);
+    unsigned value[4];
+    *out=hwnd && GuiRequest(NULL,GUI_GET_FOCUS,0,value) && value[0]==(UINT_PTR)hwnd;
+    return S_OK;
+}
+static HRESULT WINAPI input_host_size(IInspectable *self,LONG width,LONG height)
+{
+    if (width<0 || height<0) return E_INVALIDARG;
+    input_site_owner(self)->automation_size=(SIZE){width,height};
+    return S_OK;
+}
+static const void *const input_host_methods[5]={input_site_query,input_site_add,input_site_release,
+    input_host_focus,input_host_size};
+struct island_site_configuration { UINT64 window; UINT flags; BOOLEAN redirect; };
+static HRESULT WINAPI input_site_with_config(IInspectable *self,IInspectable *source,
+                                             const struct island_site_configuration *config,IInspectable **out)
+{
+    if (!config) return E_INVALIDARG;
+    HRESULT hr=input_site_from_object(self,source,out);
+    if (FAILED(hr)) return hr;
+    struct guest_input_site *site=input_site_owner(*out);
+    site->host=TRUE;
+    site->hwnd=(HWND)(UINT_PTR)config->window;
+    site->interop.lpVtbl=(const IInspectableVtbl *)input_host_methods;
+    return S_OK;
+}
 static HRESULT WINAPI input_site_connect(IInspectable *self,IInspectable *parent,IInspectable *island)
 {
     if (!parent || !island || parent==island || parent->lpVtbl!=&input_site_vt ||

@@ -116,11 +116,7 @@ static const void *const keyboard_input_methods[]={COMPOSITION_VALUE_METHODS,
     SITE_PAIR(4),SITE_PAIR(5),SITE_PAIR(6)};
 static HWND site_window(struct site_input *obj)
 {
-    for (IInspectable *it=obj->site;it;it=input_site_owner(it)->parent) {
-        struct guest_input_site *site=input_site_owner(it);
-        if (site->hwnd) return site->hwnd;
-    }
-    return NULL;
+    return input_site_window(obj->site);
 }
 static HRESULT WINAPI site_has_focus(composition_member *part,BOOLEAN *out)
 {

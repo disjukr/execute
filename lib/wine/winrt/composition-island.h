@@ -8,8 +8,11 @@ static const IID island_desktop_id={0xc490519a,0xd5b5,0x5f93,{0x99,0x5f,0x55,0x7
 static const IID tree_partner_id={0x9f40e6a8,0x1040,0x54e9,{0xa3,0xbc,0xcc,0xed,0xfe,0xb9,0xe8,0x51}};
 struct composition_island {
     composition_value value;
-    composition_member interfaces[4];
-    IInspectable *container,*environment,*provider;
+    composition_member interfaces[5];
+    IInspectable *container,*environment,*provider,*compositor,*properties;
+    struct composition_island *next,*content,*site;
+    HWND hwnd;
+    IInspectable *visual;
     IInspectable *input_site; /* weak: a site retains its island */
     struct batch_listener *handlers[4];
     INT64 token;
@@ -23,6 +26,17 @@ static void island_clear(struct composition_island *obj)
 {
     if (obj->closed) return;
     obj->closed=TRUE;
+    if (obj->value.primary.id!=&tree_island_id && obj->compositor) {
+        struct composition_island **slot=&compositor_object(obj->compositor)->sites;
+        while (*slot && *slot!=obj) slot=&(*slot)->next;
+        if (*slot) *slot=obj->next;
+    }
+    if (obj->content) {
+        obj->content->site=NULL;
+        value_drop(&obj->content->value.primary);
+        obj->content=NULL;
+    }
+    if (obj->visual) IInspectable_Release(obj->visual);
     for (UINT i=0;i<ARRAYSIZE(obj->handlers);++i) {
         struct batch_listener *item;
         while ((item=obj->handlers[i])) {
@@ -34,6 +48,8 @@ static void island_clear(struct composition_island *obj)
     if (obj->provider) IInspectable_Release(obj->provider);
     if (obj->environment) IInspectable_Release(obj->environment);
     if (obj->container) IInspectable_Release(obj->container);
+    if (obj->properties) IInspectable_Release(obj->properties);
+    if (obj->compositor) IInspectable_Release(obj->compositor);
 }
 static void island_destroy(composition_value *value)
 { island_clear((struct composition_island *)value); }
@@ -58,7 +74,13 @@ static HRESULT WINAPI island_content(composition_member *part,IInspectable **out
     if (!out) return E_POINTER;
     *out=NULL;
     if (obj->closed) return RO_E_CLOSED;
-    return IInspectable_QueryInterface(obj->container,&visual,(void **)out);
+    if (!obj->visual) {
+        HRESULT hr=IInspectable_QueryInterface(obj->container,&visual,(void **)&obj->visual);
+        if (FAILED(hr)) return hr;
+    }
+    *out=obj->visual;
+    IInspectable_AddRef(*out);
+    return S_OK;
 }
 #define ISLAND_GET(name,type,field) \
 static HRESULT WINAPI island_get_##name(composition_member *part,type *out) \
@@ -188,6 +210,33 @@ static HRESULT WINAPI island_guid(composition_member *part,GUID *id)
     for (unsigned i=0;i<8;++i) id->Data4[i]=(BYTE)(obj->id>>(8*i));
     return S_OK;
 }
+static HRESULT WINAPI island_compositor(composition_member *part,IInspectable **out)
+{
+    struct composition_island *obj=(void *)part->owner;
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (obj->closed) return RO_E_CLOSED;
+    IInspectable_AddRef(obj->compositor);
+    *out=obj->compositor;
+    return S_OK;
+}
+static HRESULT WINAPI island_properties(composition_member *part,IInspectable **out)
+{
+    struct composition_island *obj=(void *)part->owner;
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (obj->closed) return RO_E_CLOSED;
+    if (!obj->properties) {
+        HRESULT hr=new_composition_properties(obj->compositor,&obj->properties);
+        if (FAILED(hr)) return hr;
+    }
+    IInspectable_AddRef(obj->properties);
+    *out=obj->properties;
+    return S_OK;
+}
+static HRESULT WINAPI island_unavailable(composition_member *part,...) { return E_NOTIMPL; }
+static const void *const island_object_methods[]={COMPOSITION_VALUE_METHODS,island_compositor,value_no_activation,
+    island_properties,island_unavailable,island_unavailable};
 static const void *const tree_island_methods[]={COMPOSITION_VALUE_METHODS,island_children};
 static const void *const island_methods[]={COMPOSITION_VALUE_METHODS,
     island_get_size,island_get_provider,island_get_scale,island_get_environment,island_put_environment,
@@ -211,6 +260,8 @@ static HRESULT WINAPI new_tree_island(compositor_part *part,IInspectable **out)
                                                   &tree_island_id,tree_island_methods,island_destroy);
     if (!obj) { IInspectable_Release(container); return E_OUTOFMEMORY; }
     obj->container=container;
+    obj->compositor=&part->owner->main;
+    IInspectable_AddRef(obj->compositor);
     obj->scale=1;
     obj->id=((UINT64)GetCurrentProcessId()<<32)|(UINT32)InterlockedIncrement(&next_id);
     obj->value.secondary=(composition_member){island_methods,&obj->value,&island_id};
@@ -220,7 +271,9 @@ static HRESULT WINAPI new_tree_island(compositor_part *part,IInspectable **out)
     obj->interfaces[1]=(composition_member){island_desktop_methods,&obj->value,&island_desktop_id};
     obj->interfaces[2]=(composition_member){tree_partner_methods,&obj->value,&tree_partner_id};
     obj->interfaces[3]=(composition_member){island_close_methods,&obj->value,&compositor_close_iid};
+    obj->interfaces[4]=(composition_member){island_object_methods,&obj->value,&composition_object_id};
     *out=(IInspectable *)obj;
     return S_OK;
 }
-static const void *const compositor_islands_methods[]={PART_BASE,part_unavailable,new_tree_island};
+#include "composition-island-site.h"
+static const void *const compositor_islands_methods[]={PART_BASE,new_island_site,new_tree_island};

@@ -51,6 +51,8 @@ static HRESULT WINAPI create_interop(IInspectable *factory,IUnknown *renderer,IU
     obj->main.lpVtbl=&compositor_vtbl.base;
     obj->closable.lpVtbl=&compositor_close_vtbl.base;
     obj->batches=NULL;
+    obj->tid=GetCurrentThreadId();
+    obj->sites=NULL;
     obj->comment=NULL;
     obj->rate=1.0f;
     for (UINT i=0;i<ARRAYSIZE(compositor_parts);++i)

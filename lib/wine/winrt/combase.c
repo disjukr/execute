@@ -558,6 +558,10 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     if (runtime_name_is(classid,delegation_name)) return controller_query(&delegation_factory,iid,out);
     if (runtime_name_is(classid,delivery_name)) return controller_query(&delivery_factory,iid,out);
     if (runtime_name_is(classid,controller_name)) return controller_query(&controller_factory,iid,out);
+    if (runtime_name_is(classid,island_name))
+        return composition_factory_for(island_name,&island_statics_id,island_statics_methods,iid,out);
+    if (runtime_name_is(classid,island_environment_name))
+        return composition_factory_for(island_environment_name,&environment_statics_id,environment_statics_methods,iid,out);
     if (runtime_name_is(classid,content_root_name))
         return composition_factory_for(content_root_name,&content_root_factory_id,content_root_factory_methods,iid,out);
     /* Once system InputHost owns the window, its controller and its sites
@@ -631,6 +635,7 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
                             runtime_name_is(classid,L"Windows.Internal.Holographic.UI.HolographicViewProperties") ||
                             runtime_name_is(classid,L"Windows.System.Profile.AnalyticsInfo") ||
                             runtime_name_is(classid,L"Windows.UI.StartScreen.JumpList") ||
+                            runtime_name_is(classid,L"Windows.UI.CustomMaterialProperties") ||
                             runtime_name_is(classid,L"Windows.UI.MaterialProperties"))) {
         resolved=L"C:\\Windows\\System32\\twinapi.appcore.dll";
     } else if (snapshot && (runtime_name_is(classid,L"Windows.System.Threading.ThreadPool") ||
