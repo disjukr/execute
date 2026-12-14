@@ -549,7 +549,9 @@
     ["UnregisterWaitEx","kernelbase.UnregisterWaitEx"],
     ["lstrlen","code"],
     ["lstrlenA","code"],
-    ["lstrlenW","code"]
+    ["lstrlenW","code"],
+    ["GetShortPathNameW","kernelbase.GetShortPathNameW"],
+    ["QueryUnbiasedInterruptTime","kernelbase.QueryUnbiasedInterruptTime"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
