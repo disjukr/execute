@@ -10,6 +10,64 @@
 #include <dwrite.h>
 
 #ifdef PROBE_BROWSER
+#include <dwrite_3.h>
+
+static void check_directwrite(IDWriteFactory *factory, IDWriteTextFormat *format)
+{
+    static const IID factory6_iid={0xf3744d80,0x21f7,0x42eb,{0xb3,0x5d,0x99,0x5b,0xc7,0x2f,0xc2,0x23}};
+    static const IID layout4_iid={0x05a9bf42,0x223f,0x4441,{0xb5,0xfb,0x82,0x63,0x68,0x5f,0x55,0xe9}};
+    IDWriteFactory6 *factory6;
+    IDWriteFontSet1 *set;
+    IDWriteFontCollection2 *collection;
+    IDWriteFontList2 *matches;
+    IDWriteFontFaceReference1 *reference;
+    IDWriteFontFace5 *face;
+    IDWriteTextLayout *base;
+    IDWriteTextLayout4 *layout;
+    DWRITE_FONT_AXIS_VALUE weight={DWRITE_FONT_AXIS_TAG_WEIGHT,700}, value;
+    DWRITE_TEXT_RANGE span={1,2}, returned;
+    UINT32 index;
+    BOOL found;
+
+    if (FAILED(IDWriteFactory_QueryInterface(factory,&factory6_iid,(void **)&factory6)) ||
+        FAILED(IDWriteFactory6_GetSystemFontSet(factory6,FALSE,&set)) ||
+        !IDWriteFontSet1_GetFontCount(set)) ExitProcess(201);
+    if (FAILED(IDWriteFontSet1_GetFontFaceReference(set,0,&reference)) ||
+        FAILED(IDWriteFontSet1_FindFontFaceReference(set,(IDWriteFontFaceReference *)reference,&index,&found)) ||
+        !found || index) ExitProcess(202);
+    IDWriteFontFaceReference1_Release(reference);
+    if (FAILED(IDWriteFontSet1_CreateFontFace(set,0,&face)) ||
+        FAILED(IDWriteFontSet1_FindFontFace(set,(IDWriteFontFace *)face,&index,&found)) ||
+        !found || index) ExitProcess(203);
+    UINT32 count=IDWriteFontFace5_GetFontAxisValueCount(face);
+    DWRITE_FONT_AXIS_VALUE axes[32];
+    if (count < 4 || count > 32 || SUCCEEDED(IDWriteFontFace5_GetFontAxisValues(face,NULL,0)) ||
+        FAILED(IDWriteFontFace5_GetFontAxisValues(face,axes,count))) ExitProcess(204);
+    IDWriteFontFace5_Release(face);
+    IDWriteFontSet1_Release(set);
+    if (FAILED(IDWriteFactory6_GetSystemFontCollection(factory6,FALSE,DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE,&collection)) ||
+        FAILED(IDWriteFontCollection2_GetMatchingFonts(collection,L"Arial",&weight,1,&matches)) ||
+        !IDWriteFontList2_GetFontCount(matches)) ExitProcess(205);
+    IDWriteFontList2_Release(matches);
+    IDWriteFontCollection2_Release(collection);
+    IDWriteFactory6_Release(factory6);
+
+    if (FAILED(IDWriteFactory_CreateTextLayout(factory,L"abcd",4,format,240,64,&base)) ||
+        FAILED(IDWriteTextLayout_QueryInterface(base,&layout4_iid,(void **)&layout))) ExitProcess(206);
+    if (FAILED(IDWriteTextLayout4_SetFontAxisValues(layout,&weight,1,span))) ExitProcess(207);
+    weight.value=300;
+    if (IDWriteTextLayout4_GetFontAxisValueCount(layout,0) ||
+        IDWriteTextLayout4_GetFontAxisValueCount(layout,3) ||
+        IDWriteTextLayout4_GetFontAxisValueCount(layout,1)!=1 ||
+        FAILED(IDWriteTextLayout4_GetFontAxisValues(layout,2,&value,1,&returned)) ||
+        value.axisTag!=weight.axisTag || value.value!=700 ||
+        returned.startPosition!=1 || returned.length!=2) ExitProcess(208);
+    if (FAILED(IDWriteTextLayout4_SetFontAxisValues(layout,NULL,0,span)) ||
+        IDWriteTextLayout4_GetFontAxisValueCount(layout,1)) ExitProcess(209);
+    IDWriteTextLayout4_Release(layout);
+    IDWriteTextLayout_Release(base);
+}
+
 struct test_renderer {
     const struct renderer_vtable {
         IUnknownVtbl base;
@@ -372,6 +430,7 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
     const D2D1_RECT_F box={2,2,62,46};
     ID2D1SolidColorBrush *brush=NULL;
 #ifdef PROBE_BROWSER
+    check_directwrite(factory,format);
     /* XAML caches brushes across contexts on the same D2D device. */
     hr=ID2D1RenderTarget_CreateSolidColorBrush((ID2D1RenderTarget *)brush_context,&white,NULL,&brush);
     IUnknown_Release((IUnknown *)brush_context);
