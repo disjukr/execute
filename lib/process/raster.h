@@ -4,7 +4,7 @@
 #ifndef EXECUTE_RASTER_H
 #define EXECUTE_RASTER_H
 #define EXECUTE_RASTER_REQUEST 0xffff0102u
-enum { RASTER_TRIANGLE=1, RASTER_SOLID=2, RASTER_COPY=3 };
+enum { RASTER_TRIANGLE=1, RASTER_SOLID=2, RASTER_COPY=3, RASTER_MESH=4 };
 enum { RASTER_RGBA, RASTER_BGRA, RASTER_ALPHA };
 struct raster_vertex {float x,y,u,v;};
 struct raster_clip {int left,top,right,bottom;};
@@ -16,6 +16,15 @@ struct raster_triangle {
     struct raster_colored v[3];
     int linear;
 };
+struct raster_mesh {
+    struct raster_image target, mask;
+    struct raster_clip clip;
+    const unsigned char *vertices,*indices;
+    unsigned capacity,count,index_size;
+    int base,linear;
+    float scale[4];
+};
+#define RASTER_MESH_LIMIT 192
 struct raster_copy {
     unsigned char *dst,*src;
     int dst_stride,src_stride;
@@ -28,6 +37,17 @@ struct raster_solid {
     unsigned alpha,replace,opaque;
 };
 #ifdef EXECUTE_RASTER_KERNEL
+static int raster_transform(struct raster_colored *v,const float *p,const float *scale,
+                            const struct raster_image *target)
+{
+    if (!(p[2]>0)) return 0;
+    float x=(1+p[0]*scale[0]/p[2]+scale[2])*target->width*.5f;
+    float y=(1-p[1]*scale[1]/p[2]-scale[3])*target->height*.5f;
+    if (!(x>=-65536 && x<=65536 && y>=-65536 && y<=65536)) return 0;
+    v->p=(struct raster_vertex){x,y,p[6],p[7]};
+    __builtin_memcpy(v->color,p+3,4);
+    return 1;
+}
 #define raster_min(a,b) ((a)<(b)?(a):(b))
 #define raster_max(a,b) ((a)>(b)?(a):(b))
 static float raster_edge(struct raster_vertex a,struct raster_vertex b,float x,float y)

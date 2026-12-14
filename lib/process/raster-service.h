@@ -17,6 +17,36 @@ static int raster_map(struct raster_image *image,unsigned access)
 
 static int raster_request(unsigned kind,uintptr_t va)
 {
+    if (kind==RASTER_MESH) {
+        struct raster_mesh q;
+        if (!guest_can_access(va,sizeof(q),READ)) return 0;
+        guest_read(&q,va,sizeof(q));
+        if (!q.count || q.count>RASTER_MESH_LIMIT || q.count%3 ||
+            (q.index_size!=2 && q.index_size!=4) || q.capacity>0x07ffffff ||
+            q.target.mode==RASTER_ALPHA || q.clip.left<0 || q.clip.top<0 ||
+            q.clip.right>(int)q.target.width || q.clip.bottom>(int)q.target.height ||
+            !raster_map(&q.target,READ|WRITE) || (q.mask.pixels && !raster_map(&q.mask,READ))) return 0;
+        const unsigned char *idx=guest_linear((uintptr_t)q.indices,q.count*q.index_size,READ);
+        if (!idx) return 0;
+        /* Validate and transform the entire batch before the first blend.
+         * A declined batch can then be replayed by the scalar Wine path. */
+        struct raster_colored vertices[RASTER_MESH_LIMIT];
+        for (unsigned i=0;i<q.count;i++,idx+=q.index_size) {
+            unsigned index=0;
+            __builtin_memcpy(&index,idx,q.index_size);
+            int64_t n=(int64_t)q.base+index;
+            if (n<0 || n>=q.capacity || (uintptr_t)q.vertices>=VA_LIMIT) return 0;
+            uintptr_t address=(uintptr_t)q.vertices+n*32;
+            float p[8];
+            if (!guest_can_access(address,sizeof(p),READ)) return 0;
+            guest_read(p,address,sizeof(p));
+            if (!raster_transform(&vertices[i],p,q.scale,&q.target)) return 0;
+        }
+        struct raster_view dst={.image=q.target},src={.image=q.mask};
+        for (unsigned i=0;i<q.count;i+=3)
+            indexed_triangle(vertices+i,q.clip,&dst,q.mask.pixels?&src:NULL,q.linear);
+        return 1;
+    }
     if (kind==RASTER_TRIANGLE) {
         struct raster_triangle q;
         if (!guest_can_access(va,sizeof(q),READ)) return 0;

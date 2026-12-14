@@ -82,18 +82,29 @@ static BOOL indexed_draw(struct fixture_context *c,UINT count,UINT first,INT bas
     };
     if (mask) packet.mask=(struct raster_image){mask->atlas?mask->atlas:mask->scratch,
         mask->desc.Width,mask->desc.Height,mask->desc.Format==DXGI_FORMAT_A8_UNORM?RASTER_ALPHA:RASTER_RGBA};
+    if (count>=6 && c->vertex_offset<=vb->desc.ByteWidth) {
+        struct raster_mesh mesh={
+            .target=packet.target,.mask=packet.mask,.clip=packet.clip,
+            .vertices=vb->vertices+c->vertex_offset,
+            .capacity=(vb->desc.ByteWidth-c->vertex_offset)/32,
+            .index_size=step,.base=base,.linear=c->linear_mask,
+            .scale={scale[0],scale[1],scale[2],scale[3]},
+        };
+        while (count>=6) {
+            mesh.indices=idx;
+            mesh.count=count>RASTER_MESH_LIMIT ? RASTER_MESH_LIMIT : count;
+            if (GuiRequest(NULL,EXECUTE_RASTER_REQUEST,RASTER_MESH,&mesh)!=1) break;
+            idx+=mesh.count*step;
+            count-=mesh.count;
+        }
+    }
     for (UINT j=0;j<count;j+=3) {
         struct raster_colored *v=packet.v;
         for (UINT k=0;k<3;k++,idx+=step) {
             INT64 n=(INT64)base+(step==2?*(const USHORT *)idx:*(const UINT *)idx);
             if (n<0 || n>=(vb->desc.ByteWidth-c->vertex_offset)/32) return FALSE;
             const FLOAT *p=(const FLOAT *)(vb->vertices+c->vertex_offset+n*32);
-            if (!(p[2]>0)) return FALSE;
-            FLOAT x=(1+p[0]*scale[0]/p[2]+scale[2])*dst->desc.Width*.5f;
-            FLOAT y=(1-p[1]*scale[1]/p[2]-scale[3])*dst->desc.Height*.5f;
-            if (!(x>=-65536 && x<=65536 && y>=-65536 && y<=65536)) return FALSE;
-            v[k].p=(struct raster_vertex){x,y,p[6],p[7]};
-            memcpy(v[k].color,p+3,4);
+            if (!raster_transform(&v[k],p,scale,&packet.target)) return FALSE;
         }
         if (!GuiRequest(NULL,EXECUTE_RASTER_REQUEST,RASTER_TRIANGLE,&packet)) {
             struct raster_view target={packet.target},source={packet.mask};
