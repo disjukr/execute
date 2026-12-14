@@ -4,7 +4,8 @@
 struct site_input {
     composition_value value;
     composition_member manipulation;
-    struct site_input **slot;
+    struct site_input **slot,*queue_next;
+    struct input_queue *queue;
     IInspectable *site,*context;
     GUID type;
     UINT64 id;
@@ -13,11 +14,14 @@ struct site_input {
     BOOLEAN closed;
 };
 
+static HRESULT site_watch_keyboard(struct site_input *);
+static void site_unwatch_keyboard(struct site_input *);
 static HRESULT WINAPI site_input_close(composition_member *part)
 {
     struct site_input *obj=(void *)part->owner;
     if (obj->closed) return S_OK;
     obj->closed=TRUE;
+    site_unwatch_keyboard(obj);
     if (obj->slot) *obj->slot=NULL;
     for (UINT i=0;i<ARRAYSIZE(obj->listeners);i++) {
         struct batch_listener *item;
@@ -59,6 +63,8 @@ static HRESULT site_listen(composition_member *part,IUnknown *handler,INT64 *tok
     if (!token) return E_POINTER;
     if (!handler || event>=ARRAYSIZE(obj->listeners)) return E_INVALIDARG;
     if (obj->closed) return RO_E_CLOSED;
+    HRESULT hr=site_watch_keyboard(obj);
+    if (FAILED(hr)) return hr;
     struct batch_listener *item=HeapAlloc(GetProcessHeap(),0,sizeof(*item));
     if (!item) return E_OUTOFMEMORY;
     IUnknown_AddRef(handler);
@@ -118,6 +124,7 @@ static HWND site_window(struct site_input *obj)
 {
     return input_site_window(obj->site);
 }
+#include "input-keyboard.h"
 static HRESULT WINAPI site_has_focus(composition_member *part,BOOLEAN *out)
 {
     struct site_input *obj=(void *)part->owner;
