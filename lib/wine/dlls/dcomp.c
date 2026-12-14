@@ -60,6 +60,7 @@ struct device {
     LONG refs;
     ULONGLONG commit_generation;
     UINT completed_batch;
+    UINT atlas_hint_width, atlas_hint_height;
     DWORD readback_tick, callback_thread;
     BOOL optimize_white_pixel, disable_d2d_preservation;
     target *targets;
@@ -1296,7 +1297,14 @@ static const void *const desktop_vt[] = {
     [61 ... 68]=not_implemented,[69]=synchronized_commit
 };
 _Static_assert(sizeof(desktop_vt)/sizeof(*desktop_vt)==70,"Desktop partner method table");
-/* WinAppSDK selects the commit notification event through slot 5. */
+/* XAML can reset the atlas hint to (0,0) on a size change. Dedicated
+ * dirty-rectangle textures still use the exact requested extent. */
+static HRESULT WINAPI hint_size(device_iface *iface, UINT width, UINT height)
+{
+    iface->owner->atlas_hint_width=width;
+    iface->owner->atlas_hint_height=height;
+    return S_OK;
+}
 /* IDCompositionDeviceDebug. Counters are off in the browser compositor. */
 static HRESULT WINAPI disable_counters(device_iface *iface) { return S_OK; }
 static const void *const diagnostics_vt[]={
@@ -1304,7 +1312,7 @@ static const void *const diagnostics_vt[]={
 };
 static const void *const notification_vt[] = {
     device_query,device_addref,device_release,
-    not_implemented,not_implemented,set_commit_event,not_implemented,not_implemented,
+    hint_size,not_implemented,set_commit_event,not_implemented,not_implemented,
     set_commit_event,not_implemented,not_implemented,not_implemented,not_implemented
 };
 static const void *const target_vt[] = {target_query,target_addref,target_release,target_set_root};
