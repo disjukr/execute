@@ -262,6 +262,20 @@ async function checkPackagedEditor(path, {call, evaluate, poll, reportExit}) {
   } finally {
     if (waiting) await save("client", waiting);
   }
+  assert.ok(await evaluate(`(() => {
+    const client = window.notepadEditor;
+    const box = client.getBoundingClientRect();
+    const frame = client.closest(".execute-window");
+    const icon = frame.querySelector(".execute-app-icon").getBoundingClientRect();
+    const controls = [...frame.querySelectorAll(".execute-caption [data-control]:not([hidden])")];
+    return Math.abs(box.top-frame.getBoundingClientRect().top)<=1 &&
+      icon.width>0 && icon.top>=box.top && icon.bottom<=box.top+40 &&
+      controls.length===3 && controls.every(button=>{
+        const r=button.getBoundingClientRect();
+        return r.top>=box.top && r.bottom<=box.top+40 &&
+          button.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+      });
+  })()`), "WinUI caption controls must share the tab row and be clickable");
   assert.ok(await evaluate(`window.notepadEditor.parentElement.contains(
     document.elementFromPoint(${point.x}, ${point.y}))`), "Packaged editor client is occluded");
   for (const type of ["mousePressed", "mouseReleased"])

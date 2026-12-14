@@ -392,6 +392,39 @@
     max(0px, calc(100% - var(--dwm-extension-left) - var(--dwm-extension-right)))
     max(0px, calc(100% - var(--dwm-extension-top) - var(--dwm-extension-bottom)));
 }
+/* A WinUI desktop title bar has a non-client input sink and extends
+ * glass into the client. Keep the real title for accessibility and the
+ * task switcher. Let child islands receive input above the drag strip. */
+.execute-window[data-extended-top]:has(> .execute-child-clip > [data-nonclient-input]) {
+  & > .execute-caption {
+    grid-area: 3 / 1;
+    align-self: start;
+    height: 34px;
+    z-index: 1;
+    background: transparent;
+  }
+  & > .execute-caption button {
+    height: 30px;
+  }
+  & > .execute-caption .execute-title {
+    opacity: 0;
+  }
+  & > .execute-caption .execute-app-icon {
+    margin-inline-start: 16px;
+    align-self: start;
+    margin-top: 17px;
+  }
+  & > canvas, & > .execute-child-clip {
+    border-start-start-radius: var(--client-corner);
+    border-start-end-radius: var(--client-corner);
+  }
+  & > canvas {
+    background-color: color-mix(in srgb, var(--dwm-caption, #eef3f4) 90%, transparent);
+  }
+  & > .execute-child-clip {
+    z-index: 2;
+  }
+}
 .execute-window nav {
   display: flex;
   gap: 1px;
