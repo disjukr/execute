@@ -21,6 +21,7 @@ let exeReads = 0;
 const saved = document.querySelector<HTMLOutputElement>("#saved")!;
 const fileSystem = {
   createDirectory: storage.createDirectory,
+  listDirectory: storage.listDirectory,
   deleteFile: storage.deleteFile,
   moveFile: storage.moveFile,
   createFileLink: storage.createFileLink,
