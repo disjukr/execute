@@ -591,3 +591,12 @@ iswcntrl @1504
 iswpunct @1505
 log10 @1506
 log2 @1507
+_dupenv_s @1508
+_wsetlocale @1509
+isprint @1510
+lrint @1511
+lrintf @1512
+lround @1513
+strtold=strtod @1514
+wcstombs @1515
+mbstowcs @1516

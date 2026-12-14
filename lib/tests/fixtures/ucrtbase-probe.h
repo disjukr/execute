@@ -203,6 +203,16 @@ static void check_ucrtbase_locale(HMODULE module)
     errno_fn error = (errno_fn)GetProcAddress(module, "_errno");
     REQUIRE(alpha && lower && digit && space && compare && wcompare && number &&
             signed_number && unsigned_number && wide_long && wide_number && conventions && thread_locale && error, 21);
+    WCHAR *(*wide_locale)(int,const WCHAR *)=(void *)GetProcAddress(module,"_wsetlocale");
+    int (*printable)(int)=(void *)GetProcAddress(module,"isprint");
+    long (*nearest)(double)=(void *)GetProcAddress(module,"lrint");
+    long (*nearest_float)(float)=(void *)GetProcAddress(module,"lrintf");
+    long (*away)(double)=(void *)GetProcAddress(module,"lround");
+    REQUIRE(wide_locale && printable && nearest && nearest_float && away &&
+            (FARPROC)number==GetProcAddress(module,"strtold"), 570);
+    REQUIRE(wide_locale(0,L"C") && !wcompare(wide_locale(0,NULL),L"C") &&
+            printable(' ') && printable('a') && !printable(0x1f),571);
+    REQUIRE(nearest(2.5)==2 && nearest_float(-2.5f)==-2 && away(2.5)==3 && away(-2.5)==-3,572);
     REQUIRE(alpha('A') && !alpha(0xc0) && lower('Z') == 'z', 22);
     REQUIRE(digit(0x0663) && space(0x3000) && !digit(0xffff), 23);
     REQUIRE(!compare("aBcD", "AbCX", 3) && !wcompare(L"AbZ", L"aBz"), 24);
@@ -332,6 +342,9 @@ static void check_ucrtbase_wide_startup(HMODULE module)
     REQUIRE(!dup_wenv(&copy,&length,L"execute_ucrt_wide_probe") && copy && length==2 &&
         !compare(copy,L"\x03a9"), 185);
     release(copy);
+    int (*dup_env)(char **,size_t *,const char *)=(void *)GetProcAddress(module,"_dupenv_s");
+    char *missing=(char *)1;
+    REQUIRE(dup_env && !dup_env(&missing,&length,"EXECUTE_UCRT_UNSET_PROBE") && !missing && !length,573);
     BOOL found = FALSE;
     for (WCHAR **item = env(); *item; item++) {
         if (!compare(*item, L"EXECUTE_UCRT_WIDE_PROBE=\x03a9")) found = TRUE;

@@ -148,6 +148,9 @@ static CRITICAL_SECTION crt_locale_lock={.LockCount=-1};
 #define _unlock(mode) LeaveCriticalSection(&crt_locale_lock)
 #define EOF (-1)
 float CDECL roundf(float);
+double CDECL round(double);
+double CDECL rint(double);
+#define MAX_LOCALE_LENGTH 256
 #include "wine-ucrt-locale.inc"
 #undef EOF
 #undef _lock
