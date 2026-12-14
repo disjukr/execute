@@ -274,17 +274,25 @@ export function guestFiles(fs: ExecuteFileSystem) {
             if (!info) return {status:fs.stat ? FILE_NOT_FOUND : 50};
             if (info.kind!=="directory") return {status:267};
           }
-          const contents = q.directory ? new Uint8Array() : await fs.readFile(path);
-          if (contents && q.mode === CREATE_NEW) return { status: FILE_EXISTS };
+          // A shared writer or replacement rules out retaining a snapshot.
+          // stat alone cannot establish read access on a metadata-only handle.
+          const probe = !q.directory && q.mode === OPEN_EXISTING && read && !write &&
+            (q.share & 6) !== 0 && fs.probeRead !== undefined;
+          const contents = q.directory || probe ? undefined : await fs.readFile(path);
+          const length = q.directory ? 0 : probe ? await fs.probeRead!(path) :
+            contents instanceof Blob ? contents.size : contents?.length;
+          if (length !== undefined && (!Number.isSafeInteger(length) || length < 0))
+            return { status: INVALID_PARAMETER };
+          if (length !== undefined && q.mode === CREATE_NEW) return { status: FILE_EXISTS };
           if (contents && (write || q.mode===CREATE_ALWAYS || q.mode===TRUNCATE_EXISTING) &&
               (((await fs.stat?.(path))?.attributes ?? 0) & 1)) return {status:ACCESS_DENIED};
           if (
-            !contents &&
+            length === undefined &&
             (q.mode === OPEN_EXISTING || q.mode === TRUNCATE_EXISTING)
           )
             return { status: FILE_NOT_FOUND };
           const clear =
-            !contents ||
+            length === undefined ||
             q.mode === CREATE_ALWAYS ||
             q.mode === TRUNCATE_EXISTING;
           if (clear) {
@@ -319,11 +327,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
             status: 0,
             values: [
               id,
-              clear
-                ? 0
-                : contents instanceof Blob
-                  ? contents.size
-                  : contents!.length,
+              clear ? 0 : length!,
               contents && (q.mode === CREATE_ALWAYS || q.mode === OPEN_ALWAYS)
                 ? ALREADY_EXISTS
                 : 0,

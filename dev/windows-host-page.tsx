@@ -89,6 +89,14 @@ function HostTest() {
           return { ...metadata, creationTime: BigInt(metadata.creationTime),
             lastAccessTime: BigInt(metadata.lastAccessTime), lastWriteTime: BigInt(metadata.lastWriteTime) };
         },
+        async probeRead(path) {
+          if ((wineGui && wineGuiNameFromPath(path)) || new URLSearchParams(location.search).has("denyWarp") && /(?:^|[\\/])d3d10warp\.dll$/i.test(path)) {
+            const data = await fileSystem.readFile(path);
+            return data instanceof Blob ? data.size : data?.byteLength;
+          }
+          const response = await post("read?" + new URLSearchParams({ path, probe: "1" }), undefined, scope.signal, true);
+          return response ? Number(await response.text()) : undefined;
+        },
         async readFile(path) {
           if (new URLSearchParams(location.search).has("denyWarp") && /(?:^|[\\/])d3d10warp\.dll$/i.test(path)) {
             document.documentElement.dataset.warpRequested = "1";

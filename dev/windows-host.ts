@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rename, stat, statfs, unlink } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readFile, realpath, rename, stat, statfs, unlink } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join, win32 } from "node:path";
 import { createInterface } from "node:readline";
@@ -229,8 +229,17 @@ export function windowsHostPlugin(): Plugin {
           const path = drivePath(url.searchParams.get("path"));
           if (operation === "read") {
             if (!(await stat(path)).isFile()) throw new HttpError(404, "File not found");
+            if (url.searchParams.get("probe") === "1") {
+              const handle = await open(path, "r");
+              try {
+                res.end(String((await handle.stat()).size));
+              } finally {
+                await handle.close();
+              }
+              return;
+            }
             res.setHeader("Content-Type", "application/octet-stream");
-            return pipeline(createReadStream(path), res);
+            return pipeline(createReadStream(path, {highWaterMark: 512 * 1024}), res);
           }
           if (!writeRoot) throw new HttpError(403, "File writes are not enabled");
           const parent = await realpath(win32.dirname(path));
