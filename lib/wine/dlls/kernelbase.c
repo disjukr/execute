@@ -1563,13 +1563,17 @@ int WINAPI MultiByteToWideChar(UINT cp,DWORD flags,LPCCH src,int len,LPWSTR dst,
     if ((cp!=CP_ACP && cp!=ANSI_CP && cp!=CP_UTF8) || !src || !len || len < -1 || capacity<0 || (capacity && !dst)) {
         resource_error(ERROR_INVALID_PARAMETER); return 0;
     }
-    if (flags & ~(cp==CP_UTF8 ? MB_ERR_INVALID_CHARS : 0)) {
+    if (flags & ~(MB_ERR_INVALID_CHARS | (cp==CP_UTF8 ? 0 : MB_PRECOMPOSED))) {
         resource_error(ERROR_INVALID_FLAGS); return 0;
     }
     if (len==-1) { len=1; while (src[len-1]) ++len; }
     if (cp==CP_UTF8) return mbstowcs_utf8(flags,src,len,dst,capacity);
     CPTABLEINFO info;
     init_codepage_table(ansi_table,&info);
+    if ((flags&MB_ERR_INVALID_CHARS) && check_invalid_chars(&info,(const BYTE *)src,len)) {
+        resource_error(ERROR_NO_UNICODE_TRANSLATION);
+        return 0;
+    }
     unsigned need=cp_mbstowcs_size(&info,src,len);
     if (!capacity) return need;
     if ((unsigned)capacity<need) { resource_error(ERROR_INSUFFICIENT_BUFFER); return 0; }

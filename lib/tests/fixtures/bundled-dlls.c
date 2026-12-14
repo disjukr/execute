@@ -91,6 +91,10 @@ static void check_utf8_conversion(void)
         GetLastError()!=ERROR_NO_UNICODE_TRANSLATION ||
         MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,"\xc0",1,NULL,0) ||
         GetLastError()!=ERROR_NO_UNICODE_TRANSLATION) ExitProcess(141);
+    if (MultiByteToWideChar(CP_ACP,MB_ERR_INVALID_CHARS,"abc",-1,result,4)!=4 ||
+        result[0]!='a' || result[2]!='c' || result[3]) ExitProcess(2209);
+    if (IsDBCSLeadByte(0x81) && (MultiByteToWideChar(CP_ACP,MB_ERR_INVALID_CHARS,"\x81",1,NULL,0) ||
+        GetLastError()!=ERROR_NO_UNICODE_TRANSLATION)) ExitProcess(2210);
     if (WideCharToMultiByte(CP_ACP,WC_NO_BEST_FIT_CHARS,text,3,bytes,6,"!",&used)!=3 ||
         !used || bytes[0]!='A' || bytes[1]!='!' || bytes[2]!='!') ExitProcess(142);
 }
