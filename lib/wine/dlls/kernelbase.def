@@ -651,3 +651,4 @@ lstrlen=kernel32.lstrlenA @717
 lstrlenA=kernel32.lstrlenA @718
 lstrlenW=kernel32.lstrlenW @719
 SetConsoleCtrlHandler @720
+GetShortPathNameW @721

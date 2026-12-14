@@ -517,9 +517,10 @@ HRESULT WINAPI CopyFile2(LPCWSTR source,LPCWSTR destination,COPYFILE2_EXTENDED_P
         ? S_OK : HRESULT_FROM_WIN32(GetLastError());
 }
 
-/* The compact filesystem has no alternate DOS names. An existing path is
- * already long, so retain the caller's relative/absolute spelling. */
-DWORD WINAPI GetLongPathNameW(LPCWSTR path,LPWSTR output,DWORD capacity)
+/* Guest filesystem entries have no alternate DOS name. Like Wine's
+ * kernelbase/file.c when cAlternateFileName is empty, preserve each
+ * component verbatim. Validate the whole path in one provider request. */
+static DWORD copy_existing_path(LPCWSTR path,LPWSTR output,DWORD capacity)
 {
     if (!path || (!output && capacity)) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
     DWORD length=0;
@@ -531,6 +532,17 @@ DWORD WINAPI GetLongPathNameW(LPCWSTR path,LPWSTR output,DWORD capacity)
     if (capacity<=length) return length+1;
     for (DWORD i=0;i<=length;i++) output[i]=path[i];
     return length;
+}
+
+DWORD WINAPI GetLongPathNameW(LPCWSTR path,LPWSTR output,DWORD capacity)
+{
+    return copy_existing_path(path,output,capacity);
+}
+
+DWORD WINAPI GetShortPathNameW(LPCWSTR path,LPWSTR output,DWORD capacity)
+{
+    if (path && !*path) { SetLastError(ERROR_BAD_PATHNAME); return 0; }
+    return copy_existing_path(path,output,capacity);
 }
 
 __declspec(dllimport) NTSTATUS WINAPI NtQueryInformationFile(HANDLE,void *,void *,ULONG,ULONG);

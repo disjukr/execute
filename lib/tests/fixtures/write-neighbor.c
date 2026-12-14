@@ -87,6 +87,7 @@ static const char *update(void)
     HANDLE (WINAPI *find_ex)(LPCWSTR,FINDEX_INFO_LEVELS,void *,FINDEX_SEARCH_OPS,void *,DWORD) =
         (void *)GetProcAddress(kernel32,"FindFirstFileExW");
     DWORD (WINAPI *long_path)(LPCWSTR,LPWSTR,DWORD) = (void *)GetProcAddress(kernel32,"GetLongPathNameW");
+    DWORD (WINAPI *short_path)(LPCWSTR,LPWSTR,DWORD) = (void *)GetProcAddress(kernel32,"GetShortPathNameW");
     BOOL (WINAPI *handle_ex)(HANDLE,FILE_INFO_BY_HANDLE_CLASS,void *,DWORD) =
         (void *)GetProcAddress(kernel32,"GetFileInformationByHandleEx");
     BOOL (WINAPI *set_handle)(HANDLE,FILE_INFO_BY_HANDLE_CLASS,void *,DWORD) =
@@ -97,6 +98,10 @@ static const char *update(void)
     WCHAR long_name[9];
     if (long_path(L"save.dat",long_name,9)!=8 || long_name[7]!=L't' || long_name[8])
         return "Long path lookup failed";
+    if (!short_path || short_path(L"save.dat",NULL,0)!=9 ||
+        short_path(long_name,long_name,8)!=9 || short_path(long_name,long_name,9)!=8 ||
+        long_name[7]!=L't' || long_name[8] || short_path(L"",NULL,0) ||
+        GetLastError()!=ERROR_BAD_PATHNAME) return "Short path lookup failed";
     f=CreateFileW(L"kernel-file-probe.tmp",GENERIC_READ|GENERIC_WRITE,0,NULL,CREATE_ALWAYS,0,NULL);
     BY_HANDLE_FILE_INFORMATION metadata;
     FILE_ATTRIBUTE_TAG_INFO tag;
