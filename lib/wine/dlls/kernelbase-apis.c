@@ -5,6 +5,7 @@
 #include "ntstatus.h"
 #include "windef.h"
 #include "winbase.h"
+#include "wincon.h"
 #include "fileapi.h"
 #include "winuser.h"
 #include "winerror.h"
