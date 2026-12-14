@@ -1404,6 +1404,40 @@ static void check_section_images(HMODULE kernel)
         !UnmapViewOfFile(first) || !UnmapViewOfFile(second) || !UnmapViewOfFile(third)) ExitProcess(2307);
 }
 
+struct timer_events { HANDLE started,proceed; LONG calls; };
+static void CALLBACK queue_timer_callback(void *context,BOOLEAN fired)
+{
+    struct timer_events *events=context;
+    if (!fired) ExitProcess(2320);
+    InterlockedIncrement(&events->calls);
+    SetEvent(events->started);
+    if (WaitForSingleObject(events->proceed,15000)!=WAIT_OBJECT_0) ExitProcess(2321);
+}
+
+static void check_timer_queues(HMODULE kernel)
+{
+    struct timer_events events={CreateEventW(NULL,TRUE,FALSE,NULL),CreateEventW(NULL,TRUE,FALSE,NULL)};
+    HANDLE done=CreateEventW(NULL,TRUE,FALSE,NULL);
+    HANDLE one=CreateTimerQueue(),two=CreateTimerQueue(),timer;
+    if (!one || !two || one==two || !done || !events.started || !events.proceed ||
+        !CreateTimerQueueTimer(&timer,one,queue_timer_callback,&events,30000,1000,0)) ExitProcess(2322);
+    if (ChangeTimerQueueTimer(two,timer,0,0) || GetLastError()!=ERROR_INVALID_HANDLE ||
+        DeleteTimerQueueTimer(NULL,timer,INVALID_HANDLE_VALUE) || GetLastError()!=ERROR_INVALID_HANDLE ||
+        !ChangeTimerQueueTimer(one,timer,0,0) ||
+        WaitForSingleObject(events.started,15000)!=WAIT_OBJECT_0) ExitProcess(2323);
+    if (!ChangeTimerQueueTimer(one,timer,0,0) || DeleteTimerQueueEx(one,done) ||
+        GetLastError()!=ERROR_IO_PENDING || WaitForSingleObject(done,0)!=WAIT_TIMEOUT ||
+        !SetEvent(events.proceed) || WaitForSingleObject(done,15000)!=WAIT_OBJECT_0 ||
+        events.calls!=1) ExitProcess(2324);
+    if (ChangeTimerQueueTimer(one,timer,0,0) || GetLastError()!=ERROR_INVALID_HANDLE ||
+        !CreateTimerQueueTimer(&timer,two,queue_timer_callback,&events,30000,0,0) ||
+        !DeleteTimerQueueTimer(two,timer,INVALID_HANDLE_VALUE) ||
+        !DeleteTimerQueueEx(two,INVALID_HANDLE_VALUE)) ExitProcess(2325);
+    CloseHandle(events.started);
+    CloseHandle(events.proceed);
+    CloseHandle(done);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -1435,6 +1469,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_timer_queues(kernel32);
     check_section_images(kernel32);
     check_extended_user_name(kernel32);
     check_local_rpc(kernel32);

@@ -733,7 +733,11 @@
     ["lstrcpynW","kernelbase.lstrcpynW"],
     ["SetFileCompletionNotificationModes","kernelbase.SetFileCompletionNotificationModes"],
     ["GetComputerNameExA","kernelbase.GetComputerNameExA"],
-    ["TerminateThread","kernelbase.TerminateThread"]
+    ["TerminateThread","kernelbase.TerminateThread"],
+    ["CreateTimerQueue","kernelbase.CreateTimerQueue"],
+    ["ChangeTimerQueueTimer","kernelbase.ChangeTimerQueueTimer"],
+    ["DeleteTimerQueueEx","kernelbase.DeleteTimerQueueEx"],
+    ["DeleteTimerQueue","kernelbase.DeleteTimerQueue"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

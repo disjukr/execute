@@ -871,3 +871,7 @@ RegDeleteTreeA=execute_RegDeleteTreeA @937
 RegDeleteKeyExA=execute_RegDeleteKeyExA @938
 GetComputerNameExA @939
 TerminateThread @940
+CreateTimerQueue @941
+ChangeTimerQueueTimer @942
+DeleteTimerQueueEx @943
+DeleteTimerQueue @944
