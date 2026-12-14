@@ -209,6 +209,26 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
         FAILED(COMP_METHOD(frames,14,read_color_fn)(frames,&count)) || count!=2 ||
         FAILED(COMP_METHOD(frames,9,duration_fn)(frames,2000000)) ||
         FAILED(COMP_METHOD(frames,8,time_fn)(frames,&duration)) || duration!=2000000) ExitProcess(243);
+    static const IID compositor2={0x735081dc,0x5e24,0x45da,{0xa3,0x8f,0xe3,0x2c,0xc3,0x49,0xa9,0xa0}};
+    static const IID implicit_map={0x4ba9aa1d,0x57ac,0x54de,{0xa8,0x07,0xb5,0x2e,0x68,0x9b,0xfc,0x04}};
+    static const IID animation_base={0x1c2c2999,0xe818,0x48d3,{0xa6,0xdd,0xd7,0x8c,0x82,0xf8,0xac,0xe9}};
+    typedef HRESULT (WINAPI *map_fn)(IUnknown *,HSTRING,IUnknown *,BOOLEAN *);
+    IUnknown *second,*collection,*map,*anim_base,*match;
+    BOOLEAN replaced;
+    if (FAILED(WindowsCreateString(L"Opacity",7,&key)) ||
+        FAILED(IUnknown_QueryInterface(projection,&compositor2,(void **)&second)) ||
+        FAILED(COMP_METHOD(second,11,get_fn)(second,&collection)) ||
+        FAILED(IUnknown_QueryInterface(collection,&implicit_map,(void **)&map)) ||
+        FAILED(IUnknown_QueryInterface(animation,&animation_base,(void **)&anim_base)) ||
+        FAILED(COMP_METHOD(map,10,map_fn)(map,key,anim_base,&replaced)) || replaced ||
+        FAILED(COMP_METHOD(map,10,map_fn)(map,key,anim_base,&replaced)) || !replaced ||
+        FAILED(COMP_METHOD(map,6,param_fn)(map,key,&match)) || match!=anim_base) ExitProcess(244);
+    IUnknown_Release(match);
+    IUnknown_Release(anim_base);
+    IUnknown_Release(map);
+    IUnknown_Release(collection);
+    IUnknown_Release(second);
+    WindowsDeleteString(key);
     IUnknown_Release(animation);
     IUnknown_Release(frames);
     struct frame_times {

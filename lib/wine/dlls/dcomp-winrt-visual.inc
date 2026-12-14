@@ -5,7 +5,9 @@ struct visual_point { float x,y; };
 struct visual_vector { float x,y,z; };
 struct visual_matrix4 { float m[16]; };
 struct projected_visual {
-    visual_private main,observer,object;
+    visual_private main,observer,object,metadata;
+    void *comment;
+    IUnknown *implicit;
     IUnknown *properties;
     struct visual_point size;
     struct visual_vector scale;
@@ -15,8 +17,24 @@ struct projected_visual {
     IUnknown *clip;
     IUnknown *listeners[16];
 };
+static void free_visual_comment(void *comment)
+{
+    if (!comment) return;
+    HRESULT (WINAPI *drop)(void *)=(void *)GetProcAddress(GetModuleHandleW(L"combase.dll"),"WindowsDeleteString");
+    if (drop) drop(comment);
+}
+static HRESULT copy_visual_comment(void *comment,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!comment) return S_OK;
+    HRESULT (WINAPI *copy)(void *,void **)=(void *)GetProcAddress(GetModuleHandleW(L"combase.dll"),"WindowsDuplicateString");
+    return copy ? copy(comment,out) : E_NOTIMPL;
+}
 static void projection_visual_dispose(struct projected_visual *p)
 {
+    free_visual_comment(p->comment);
+    if (p->implicit) IUnknown_Release(p->implicit);
     if (p->properties) IUnknown_Release(p->properties);
     if (p->clip) IUnknown_Release(p->clip);
     for (unsigned i=0;i<ARRAYSIZE(p->listeners);i++)
@@ -152,6 +170,36 @@ static HRESULT WINAPI projected_properties(visual_private *self,IUnknown **out)
     *out=p->properties;
     return S_OK;
 }
+static HRESULT WINAPI projected_comment(visual_private *self,void **out)
+{ return copy_visual_comment(self->owner->projection->comment,out); }
+static HRESULT WINAPI projected_set_comment(visual_private *self,void *value)
+{
+    void *copy;
+    HRESULT hr=copy_visual_comment(value,&copy);
+    if (FAILED(hr)) return hr;
+    free_visual_comment(self->owner->projection->comment);
+    self->owner->projection->comment=copy;
+    return S_OK;
+}
+static HRESULT WINAPI projected_implicit(visual_private *self,IUnknown **out)
+{
+    if (!out) return E_POINTER;
+    *out=self->owner->projection->implicit;
+    if (*out) IUnknown_AddRef(*out);
+    return S_OK;
+}
+static HRESULT WINAPI projected_set_implicit(visual_private *self,IUnknown *value)
+{
+    if (value) IUnknown_AddRef(value);
+    IUnknown *previous=self->owner->projection->implicit;
+    self->owner->projection->implicit=value;
+    if (previous) IUnknown_Release(previous);
+    return S_OK;
+}
+static const void *const projected_metadata_methods[]={
+    private_query,private_addref,private_release,[3 ... 5]=not_implemented,
+    projected_comment,projected_set_comment,projected_implicit,projected_set_implicit,not_implemented,not_implemented
+};
 static const void *const projected_object_methods[]={
     private_query,private_addref,private_release,[3 ... 5]=not_implemented,
     projected_compositor,not_implemented,projected_properties,not_implemented,not_implemented
@@ -174,13 +222,16 @@ static HRESULT projection_visual_query(visual *v,REFIID iid,void **out)
     static const IID inspectable_id={0xaf86e2e0,0xb12d,0x4c6a,{0x9c,0x5a,0xd7,0xaa,0x65,0x10,0x1e,0x90}};
     static const IID observer_id={0xfa92376b,0x164b,0x432a,{0xbf,0x53,0xc7,0xfe,0x2d,0x51,0xca,0xbc}};
     static const IID object_id={0xbcb4ad45,0x7609,0x4550,{0x93,0x4f,0x16,0,0x2a,0x68,0xfd,0xed}};
+    static const IID metadata_id={0xef874ea1,0x5cff,0x4b68,{0x9e,0x30,0xa1,0x51,0x9d,8,0xba,3}};
+    BOOL metadata=same_iid(iid,&metadata_id);
     BOOL observer=same_iid(iid,&observer_id),object=same_iid(iid,&object_id);
-    if (!observer && !object && !same_iid(iid,&main_id) && !same_iid(iid,&inspectable_id)) return E_NOINTERFACE;
+    if (!metadata && !observer && !object && !same_iid(iid,&main_id) && !same_iid(iid,&inspectable_id)) return E_NOINTERFACE;
     if (!v->projection) {
         struct projected_visual *p=allocate(sizeof(*p));
         if (!p) return E_OUTOFMEMORY;
         p->main=(visual_private){projected_visual_methods,v};
         p->observer=(visual_private){projected_observer_methods,v};
+        p->metadata=(visual_private){projected_metadata_methods,v};
         p->object=(visual_private){projected_object_methods,v};
         p->opacity=1;
         p->visible=TRUE;
@@ -188,7 +239,7 @@ static HRESULT projection_visual_query(visual *v,REFIID iid,void **out)
         p->matrix.m[0]=p->matrix.m[5]=p->matrix.m[10]=p->matrix.m[15]=1;
         v->projection=p;
     }
-    *out=observer ? &v->projection->observer : object ? &v->projection->object : &v->projection->main;
+    *out=metadata ? &v->projection->metadata : observer ? &v->projection->observer : object ? &v->projection->object : &v->projection->main;
     visual_addref(v);
     return S_OK;
 }

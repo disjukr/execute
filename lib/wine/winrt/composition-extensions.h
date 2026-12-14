@@ -3,6 +3,7 @@
 #include <float.h>
 #include "composition-graphics.h"
 typedef struct compositor_part compositor_part;
+#include "composition-implicit.h"
 static HRESULT WINAPI part_query(compositor_part *part,REFIID iid,void **out)
 { return IUnknown_QueryInterface(part->owner->controller,iid,out); }
 static ULONG WINAPI part_add(compositor_part *part)
@@ -52,7 +53,7 @@ static HRESULT WINAPI part_wallpaper(compositor_part *part,IInspectable **out)
 }
 #define PART_UNKNOWN part_query,part_add,part_drop
 #define PART_BASE PART_UNKNOWN,part_ids,part_class,part_trust
-static const void *const compositor2_methods[]={PART_BASE,part_unavailable,part_unavailable,new_backdrop,[9 ... 18]=part_unavailable};
+static const void *const compositor2_methods[]={PART_BASE,part_unavailable,part_unavailable,new_backdrop,part_unavailable,part_unavailable,new_implicit,[12 ... 18]=part_unavailable};
 static const void *const compositor5_methods[]={PART_BASE,part_comment,part_set_comment,part_rate,part_set_rate,
                                                 [10 ... 25]=part_unavailable};
 static const void *const compositor6_methods[]={PART_BASE,[6 ... 9]=part_unavailable,boolean_animation};
