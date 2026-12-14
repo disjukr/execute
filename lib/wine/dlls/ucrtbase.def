@@ -645,3 +645,10 @@ _memicmp @1558
 _snwprintf_s @1559
 swprintf_s @1560
 _snwscanf_s @1561
+_ltow @1562
+_swab @1563
+_o__ltow=_ltow @1564
+_o__swab=_swab @1565
+_o__itow=_itow @1566
+_o__ltoa=_ltoa @1567
+_o__itoa_s=_itoa_s @1568
