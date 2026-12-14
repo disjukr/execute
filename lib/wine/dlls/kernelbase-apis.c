@@ -88,6 +88,57 @@ static INT guest_wide_length(const WCHAR *text)
     return end - text;
 }
 
+/* The guest tracks out-of-process exception handler registrations locally.
+ * No handler is loaded into the app or forwarded to a host crash collector. */
+static RTL_SRWLOCK wer_lock;
+static struct {
+    WCHAR *path;
+    void *context;
+} wer_modules[16]; /* WER_MAX_REGISTERED_RUNTIME_EXCEPTION_MODULES */
+
+static HRESULT guest_wer_module(LPCWSTR path,void *context,BOOL add)
+{
+    if (!path || !*path) return E_INVALIDARG;
+    WCHAR *copy=NULL;
+    if (add) {
+        SIZE_T size=(guest_wide_length(path)+1)*sizeof(WCHAR);
+        copy=HeapAlloc(GetProcessHeap(),0,size);
+        if (!copy) return E_OUTOFMEMORY;
+        registry_copy(copy,path,size);
+    }
+    HRESULT result=HRESULT_FROM_WIN32(add ? ERROR_INSUFFICIENT_BUFFER : ERROR_NOT_FOUND);
+    unsigned free_slot=ARRAY_SIZE(wer_modules);
+    RtlAcquireSRWLockExclusive(&wer_lock);
+    for (unsigned i=0;i<ARRAY_SIZE(wer_modules);i++) {
+        if (!wer_modules[i].path) { free_slot=i; continue; }
+        if (wer_modules[i].context!=context || lstrcmpiW(wer_modules[i].path,path)) continue;
+        if (!add) {
+            copy=wer_modules[i].path;
+            wer_modules[i].path=NULL;
+            wer_modules[i].context=NULL;
+        }
+        result=S_OK;
+        break;
+    }
+    if (add && result!=S_OK && free_slot<ARRAY_SIZE(wer_modules)) {
+        wer_modules[free_slot].path=copy;
+        wer_modules[free_slot].context=context;
+        copy=NULL;
+        result=S_OK;
+    }
+    RtlReleaseSRWLockExclusive(&wer_lock);
+    if (copy) HeapFree(GetProcessHeap(),0,copy);
+    return result;
+}
+HRESULT WINAPI WerRegisterRuntimeExceptionModule(LPCWSTR path,void *context)
+{
+    return guest_wer_module(path,context,TRUE);
+}
+HRESULT WINAPI WerUnregisterRuntimeExceptionModule(LPCWSTR path,void *context)
+{
+    return guest_wer_module(path,context,FALSE);
+}
+
 static BOOL guest_version_guid_equal(const GUID *left,const GUID *right)
 {
     const BYTE *a=(const BYTE *)left,*b=(const BYTE *)right;

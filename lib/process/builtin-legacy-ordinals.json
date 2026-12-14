@@ -675,7 +675,9 @@
     ["PeekConsoleInputA","kernelbase.PeekConsoleInputA"],
     ["PeekConsoleInputW","kernelbase.PeekConsoleInputW"],
     ["Beep","kernelbase.Beep"],
-    ["SystemTimeToTzSpecificLocalTime","kernelbase.SystemTimeToTzSpecificLocalTime"]
+    ["SystemTimeToTzSpecificLocalTime","kernelbase.SystemTimeToTzSpecificLocalTime"],
+    ["WerRegisterRuntimeExceptionModule","kernelbase.WerRegisterRuntimeExceptionModule"],
+    ["WerUnregisterRuntimeExceptionModule","kernelbase.WerUnregisterRuntimeExceptionModule"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

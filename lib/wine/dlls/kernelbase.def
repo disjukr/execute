@@ -797,3 +797,5 @@ SetEntriesInAclW=execute_SetEntriesInAclW @863
 LookupAccountSidW=execute_LookupAccountSidW @864
 LookupAccountNameW=execute_LookupAccountNameW @865
 GetUserNameW=execute_GetUserNameW @866
+WerRegisterRuntimeExceptionModule @867
+WerUnregisterRuntimeExceptionModule @868

@@ -889,6 +889,12 @@ static void check_wine_imports(void)
         QueryDepthSList(&list)!=2 || InterlockedPopEntrySList(&list)!=&second ||
         InterlockedPopEntrySList(&list)!=&first || QueryDepthSList(&list)) ExitProcess(69);
     HMODULE base=GetModuleHandleW(L"kernelbase.dll"), kernel32=GetModuleHandleW(L"kernel32.dll");
+    HRESULT (WINAPI *register_module)(LPCWSTR,void *)=(void *)required(kernel32,"WerRegisterRuntimeExceptionModule");
+    HRESULT (WINAPI *unregister_module)(LPCWSTR,void *)=(void *)required(kernel32,"WerUnregisterRuntimeExceptionModule");
+    if (register_module(NULL,NULL)!=E_INVALIDARG || register_module(L"fixture.dll",base)!=S_OK ||
+        unregister_module(L"fixture.dll",NULL)!=HRESULT_FROM_WIN32(ERROR_NOT_FOUND) ||
+        unregister_module(L"fixture.dll",base)!=S_OK ||
+        unregister_module(L"fixture.dll",base)!=HRESULT_FROM_WIN32(ERROR_NOT_FOUND)) ExitProcess(2208);
     /* Both aliases must reach Wine's no-collector implementation. */
     HRESULT (WINAPI *wer_register)(void *,DWORD)=(void *)required(kernel32,"WerRegisterMemoryBlock");
     HRESULT (WINAPI *wer_unregister)(void *)=(void *)required(kernel32,"WerUnregisterMemoryBlock");
