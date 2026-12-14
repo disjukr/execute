@@ -881,6 +881,32 @@ static void check_accounts(HMODULE kernel)
     if (LocalFree(sd)) ExitProcess(2205);
 }
 
+#include <wtsapi32.h>
+static void check_session_processes(HMODULE kernel)
+{
+    HMODULE wts=LoadLibraryW(L"wtsapi32.dll");
+    BOOL (WINAPI *list)(HANDLE,DWORD,DWORD,WTS_PROCESS_INFOW **,DWORD *)=
+        (void *)required(wts,"WTSEnumerateProcessesW");
+    BOOL (WINAPI *list_a)(HANDLE,DWORD,DWORD,WTS_PROCESS_INFOA **,DWORD *)=
+        (void *)required(wts,"WTSEnumerateProcessesA");
+    void (WINAPI *release)(void *)=(void *)required(wts,"WTSFreeMemory");
+    WTS_PROCESS_INFOW *all=NULL;
+    DWORD count=0,pid=GetCurrentProcessId();
+    if (list(NULL,1,1,&all,&count) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        !list(NULL,0,1,&all,&count) || !all || !count) ExitProcess(2211);
+    DWORD i;
+    for (i=0;i<count;i++) if (all[i].ProcessId==pid) break;
+    if (i==count || !all[i].pUserSid || ((SID *)all[i].pUserSid)->Revision!=SID_REVISION ||
+        !all[i].pProcessName || lstrcmpiW(all[i].pProcessName,L"bundled-dlls.exe")) ExitProcess(2212);
+    release(all);
+    WTS_PROCESS_INFOA *ansi=NULL;
+    if (!list_a(NULL,0,1,&ansi,&count) || !ansi || !count) ExitProcess(2213);
+    for (i=0;i<count;i++) if (ansi[i].ProcessId==pid) break;
+    if (i==count || !ansi[i].pUserSid || !ansi[i].pProcessName || ansi[i].pProcessName[0]!='b')
+        ExitProcess(2214);
+    release(ansi);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -906,6 +932,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_session_processes(kernel32);
     check_accounts(kernel32);
     check_guest_advapi(kernel32);
     check_user_objects(kernel32);

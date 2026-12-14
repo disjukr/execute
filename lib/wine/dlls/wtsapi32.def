@@ -1,0 +1,9 @@
+LIBRARY wtsapi32.dll
+EXPORTS
+WTSEnumerateProcessesW
+WTSEnumerateProcessesA
+WTSEnumerateProcessesExW
+WTSEnumerateProcessesExA
+WTSFreeMemory
+WTSFreeMemoryExW
+WTSFreeMemoryExA
