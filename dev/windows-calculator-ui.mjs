@@ -34,6 +34,8 @@ export async function checkCalculator({ call, evaluate, poll, guestTimeoutMs, st
     await writeFile(path, Buffer.from(screenshot.data, "base64"));
   };
   const view = await poll("Calculator display", async () => {
+    const error = await evaluate('document.querySelector("[role=alert]")?.textContent');
+    if (error) throw Error(error);
     const f = await frame();
     return f?.ready && f.ink && f;
   }, guestTimeoutMs);

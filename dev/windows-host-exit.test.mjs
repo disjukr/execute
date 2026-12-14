@@ -23,6 +23,7 @@ const expectedCode = probe && !nativeRuntime ? Number(process.argv[4] ?? 42) : 0
 if (!Number.isInteger(expectedCode) || expectedCode < 0 || expectedCode > 0xffffffff)
   throw Error("Expected an unsigned guest exit code");
 const packagedNotepad = notepad && isPackagedNotepad(notepad);
+const debugCalculator = calculatorUI && process.env.EXECUTE_TEST_WIN32_DEBUG === "1";
 const startup = process.env.EXECUTE_TEST_STARTUP && (calculatorUI || packagedNotepad)
   ? startupReport(process.env.EXECUTE_TEST_STARTUP, calculatorUI ? "calculator" : "notepad") : undefined;
 const defaultTimeoutMs = calculatorUI ? 480_000 : calculatorModel || packagedNotepad ? 180_000 : 40_000;
@@ -219,7 +220,7 @@ try {
     filter: [{ type: "worker" }, { exclude: true }] };
   ws.onmessage = ({ data }) => {
     const msg = JSON.parse(data);
-    if ((notepad || calculatorModel || startup?.detailed) && msg.method === "Target.attachedToTarget") {
+    if ((notepad || calculatorModel || startup?.detailed || debugCalculator) && msg.method === "Target.attachedToTarget") {
       // Guest threads live in nested workers. Collect existing WinRT errors
       // without pausing execution or changing the runtime being tested.
       const { sessionId } = msg.params;
@@ -227,7 +228,7 @@ try {
       for (const [method, params] of [["Runtime.enable", {}], ["Target.setAutoAttach", observeWorkers]])
         ws.send(JSON.stringify({ id: ++next, sessionId, method, params }));
     }
-    if ((notepad || calculatorModel || startup?.detailed) && msg.sessionId && msg.method === "Runtime.consoleAPICalled") {
+    if ((notepad || calculatorModel || startup?.detailed || debugCalculator) && msg.sessionId && msg.method === "Runtime.consoleAPICalled") {
       startup?.record(msg);
       const [prefix, line] = msg.params.args;
       if (calculatorModel && prefix?.value === "[Win32 debug]" && line?.value?.startsWith?.("Calculator display "))
@@ -271,7 +272,7 @@ try {
   }
   const gpuNotepad = notepad && isPackagedNotepad(notepad) && process.env.EXECUTE_TEST_WEBGPU;
   if (calculatorHandoff || gpuNotepad) {
-    if (calculatorModel || calculatorUI && startup?.detailed) await call("Target.setAutoAttach", observeWorkers);
+    if (calculatorModel || debugCalculator || calculatorUI && startup?.detailed) await call("Target.setAutoAttach", observeWorkers);
     // The D3D11 device can be requested before package activation is observed.
     if (gpuNotepad || (calculatorUI && process.env.EXECUTE_TEST_WEBGPU)) {
       await call("Page.enable");

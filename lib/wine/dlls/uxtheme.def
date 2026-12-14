@@ -7,3 +7,16 @@ DrawThemeTextEx @23
 GetThemeTimingFunction @24
 GetThemeAnimationTransform @25
 GetThemeAnimationProperty @26
+GetImmersiveColorFromColorSetEx @95
+GetImmersiveColorTypeFromName @96 NONAME
+GetImmersiveUserColorSetPreference @98
+GetImmersiveColorNamedTypeByIndex @100 NONAME
+RefreshImmersiveColorPolicyState @104 NONAME
+GetIsImmersiveColorUsingHighContrast @106 NONAME
+GetUserColorPreference @120
+GetColorFromPreference @121
+ShouldAppsUseDarkMode @132 NONAME
+ShouldSystemUseDarkMode @138 NONAME
+IsThemeActive
+IsAppThemed
+DrawThemeBackground
