@@ -379,7 +379,8 @@ unsigned start(void)
             user.user[1]!=0x05000000 || user.user[2]!=21 || user.user[6]!=1000) return 125;
     }
     if (NtQueryInformationToken((void *)1,29,&token_info,4,&used)!=0xc0000008) return 24;
-    unsigned elevation=99, length=0;
+    unsigned elevation=99;
+    length=0;
     if (NtQueryInformationToken((void *)-4,20,NULL,0,&length)!=0xc0000023 || length!=4 ||
         NtQueryInformationToken((void *)-4,20,&elevation,4,&length) || elevation || length!=4 ||
         NtQueryInformationToken((void *)-4,18,&elevation,4,&length) || elevation!=1) return 124;
