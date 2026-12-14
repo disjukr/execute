@@ -62,6 +62,26 @@ static void check_composition_interop(ID3D11Device *gpu)
     if (FAILED(COMP_METHOD(rendering,3,get_fn)(rendering,&returned)) || returned!=(IUnknown *)gpu) ExitProcess(230);
     IUnknown_Release(returned);
     IUnknown_Release(rendering);
+    static const IID visual_id={0x117e202d,0xa859,0x4c89,{0x87,0x3b,0xc2,0xaa,0x56,0x67,0x88,0xe3}};
+    struct xy { float x,y; } extent={320,500},size;
+    struct xyz { float x,y,z; } offset;
+    typedef HRESULT (WINAPI *scalar_fn)(IUnknown *,FLOAT);
+    typedef HRESULT (WINAPI *read_scalar_fn)(IUnknown *,FLOAT *);
+    typedef HRESULT (WINAPI *size_fn)(IUnknown *,struct xy);
+    typedef HRESULT (WINAPI *read_size_fn)(IUnknown *,struct xy *);
+    typedef HRESULT (WINAPI *offset_fn)(IUnknown *,struct xyz *);
+    IUnknown *visual,*winrt;
+    if (FAILED(COMP_METHOD(device,6,get_fn)(device,&visual)) ||
+        FAILED(IUnknown_QueryInterface(visual,&visual_id,(void **)&winrt)) ||
+        FAILED(COMP_METHOD(visual,4,scalar_fn)(visual,17.5f))) ExitProcess(231);
+    IUnknown_Release(visual);
+    FLOAT opacity;
+    if (FAILED(COMP_METHOD(winrt,20,offset_fn)(winrt,&offset)) || offset.x!=17.5f ||
+        FAILED(COMP_METHOD(winrt,36,size_fn)(winrt,extent)) ||
+        FAILED(COMP_METHOD(winrt,35,read_size_fn)(winrt,&size)) || size.x!=320 || size.y!=500 ||
+        FAILED(COMP_METHOD(winrt,23,scalar_fn)(winrt,0.5f)) ||
+        FAILED(COMP_METHOD(winrt,22,read_scalar_fn)(winrt,&opacity)) || opacity!=0.5f) ExitProcess(232);
+    IUnknown_Release(winrt);
     IUnknown_Release(device);
     if (FAILED(IUnknown_QueryInterface(projection,&unknown,(void **)&other)) || other!=identity) ExitProcess(225);
     IUnknown_Release(other);

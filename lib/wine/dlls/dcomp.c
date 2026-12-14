@@ -79,9 +79,14 @@ struct target {
 };
 typedef struct visual_private { vtbl vt; visual *owner; } visual_private;
 static const void *const visual_private_vt[];
+struct projected_visual;
+static HRESULT projection_visual_query(visual *,REFIID,void **);
+static void projection_visual_dispose(struct projected_visual *);
+static float projection_opacity(const visual *);
 struct visual {
     vtbl vt;
     visual_private priv;
+    struct projected_visual *projection;
     HANDLE input_sink;
     float relative_width, relative_height;
     ULONG refs;
@@ -329,6 +334,7 @@ static ULONG WINAPI visual_release(visual *v)
     ULONG refs=--v->refs;
     if (!refs) {
         visual_clear(v);
+        if (v->projection) projection_visual_dispose(v->projection);
         if (v->content) source_release(v->content);
 #ifndef EXECUTE_TEST_DCOMP_BROWSER_TEXTURE
         if (v->raster) raster_release(v->raster);
@@ -355,6 +361,7 @@ static HRESULT WINAPI visual_query(visual *v, REFIID iid, void **out)
     *out=NULL;
     if (same_iid(iid,&visual_private_iid)) *out=&v->priv;
     else if (same_iid(iid,&unknown_iid) || same_iid(iid,&visual_iid) || same_iid(iid,&visual2_iid)) *out=v;
+    else if (v->dev->projection) return projection_visual_query(v,iid,out);
     else return E_NOINTERFACE;
     visual_addref(v);
     return S_OK;
@@ -900,7 +907,7 @@ static BOOL has_translation(const visual *v)
 }
 static BOOL has_opacity(const visual *v)
 {
-    return v->opacity_mode!=OPACITY_INHERIT || (v->effect && v->effect->opacity!=1);
+    return v->opacity_mode!=OPACITY_INHERIT || projection_opacity(v)!=1;
 }
 static HRESULT WINAPI commit(device_iface *iface)
 {
@@ -967,7 +974,7 @@ static HRESULT WINAPI commit(device_iface *iface)
             if (v->interpolation!=UINT_MAX)
                 layers[index++]=(struct layer){0,v->interpolation,0,DCOMP_BEGIN_INTERPOLATION};
             if (has_opacity(v))
-                layers[index++]=(struct layer){0,v->effect ? v->effect->opacity : 1,v->opacity_mode,DCOMP_BEGIN_OPACITY};
+                layers[index++]=(struct layer){0,projection_opacity(v),v->opacity_mode,DCOMP_BEGIN_OPACITY};
             if (v->blur && v->blur->sigma>0)
                 layers[index++]=(struct layer){0,v->blur->sigma,0,DCOMP_BEGIN_BLUR};
             if (v->retained_share)
@@ -1144,9 +1151,10 @@ static const void *const desktop_vt[] = {
     not_implemented,not_implemented,not_implemented,not_implemented,not_implemented,
     not_implemented,not_implemented,not_implemented,not_implemented,not_implemented,
     not_implemented,not_implemented,not_implemented,not_implemented,not_implemented,
-    query_batch,query_batch
+    query_batch,query_batch,
+    [47 ... 69]=not_implemented
 };
-_Static_assert(sizeof(desktop_vt)/sizeof(*desktop_vt)==47,"Desktop partner batch query ABI");
+_Static_assert(sizeof(desktop_vt)/sizeof(*desktop_vt)==70,"Desktop partner method table");
 /* WinAppSDK selects the commit notification event through slot 5. */
 static const void *const notification_vt[] = {
     device_query,device_addref,device_release,
@@ -1163,7 +1171,8 @@ static const void *const visual_vt[] = {
     visual_clip_object,visual_clip_rect, /* clip object and rectangle */
     visual_set_content,visual_insert,visual_remove,visual_clear,
     not_implemented, /* composite mode */
-    visual_opacity_mode,visual_backface_visibility
+    visual_opacity_mode,visual_backface_visibility,
+    [22 ... 47]=not_implemented
 };
 static const void *const matrix_vt[] = {
     transform_query,transform_addref,transform_release,
@@ -1342,3 +1351,4 @@ DWORD WINAPI DCompositionWaitForCompositorClock(UINT count,const HANDLE *handles
 }
 
 #include "dcomp-interop.inc"
+#include "dcomp-winrt-visual.inc"
