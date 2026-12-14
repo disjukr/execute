@@ -24,6 +24,10 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   [b6e533c](https://github.com/pithings/unkernel/commit/b6e533c1d4991af539b5d078e3666c627ac8a304)
   to Execute’s shared x64 table. The 4096 JIT slots are unchanged. Victim
   selection excludes blocks in use, and ages only idle counting blocks.
+- `0005` keeps execution translations across code epochs in shared mode.
+  Every block entry checks the live mapping and instruction bytes, including
+  JIT entries. Remote code writes still force an exit. Already marked code
+  pages need only an atomic load.
 
 To update, advance the submodule pin and rebase the numbered patches against
 the new emulator sources. Drop hunks already in upstream, then run
