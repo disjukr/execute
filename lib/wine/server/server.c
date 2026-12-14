@@ -1299,6 +1299,16 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         }
         break;
     }
+    case RPC_THREAD_SCHEDULING_TARGET: {
+        struct thread *thread = get_thread_from_handle(handle,timeout ? THREAD_SET_LIMITED_INFORMATION :
+                                                                     THREAD_QUERY_LIMITED_INFORMATION);
+        if (!thread) return get_error();
+        if (thread->process!=p) set_error(STATUS_NOT_SUPPORTED);
+        else if (thread->state!=RUNNING) set_error(STATUS_THREAD_IS_TERMINATING);
+        else result[0]=thread->id;
+        release_object(thread);
+        break;
+    }
     case RPC_THREAD_EXIT_CODE:
     case RPC_THREAD_QUERY_ID:
     case RPC_GET_THREAD_PRIORITY: {

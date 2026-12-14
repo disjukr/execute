@@ -264,20 +264,17 @@ uint32_t query_guest_system_information(unsigned kind, uintptr_t buffer, unsigne
     return STATUS_SUCCESS;
 }
 
-uint32_t query_guest_thread_information(uint64_t handle, unsigned kind, uintptr_t buffer,
+uint32_t query_guest_thread_information(uint64_t mask, unsigned kind, uintptr_t buffer,
                                        unsigned size, uintptr_t returned, uintptr_t teb,
                                        unsigned pid, unsigned tid)
 {
-    if (handle!=UINT64_MAX-1) return STATUS_INVALID_HANDLE;
     if (kind==ThreadGroupInformation) {
         const ULONG needed=sizeof(GROUP_AFFINITY);
         if (returned && !guest_can_access(returned,4,WRITE)) return STATUS_ACCESS_VIOLATION;
         if (returned) guest_write(returned,&needed,4);
         if (size!=needed) return STATUS_INFO_LENGTH_MISMATCH;
         if (!guest_can_access(buffer,needed,WRITE)) return STATUS_ACCESS_VIOLATION;
-        const KUSER_SHARED_DATA *shared=vm_host(EXECUTE_SHARED_USER_DATA);
-        const unsigned cpus=shared->ActiveProcessorCount;
-        GROUP_AFFINITY affinity={.Mask=cpus>=64 ? ~(ULONG_PTR)0 : ((ULONG_PTR)1<<cpus)-1};
+        GROUP_AFFINITY affinity={.Mask=mask};
         guest_write(buffer,&affinity,needed);
         return STATUS_SUCCESS;
     }
@@ -285,15 +282,13 @@ uint32_t query_guest_thread_information(uint64_t handle, unsigned kind, uintptr_
     if (returned && !guest_can_access(returned,4,WRITE)) return STATUS_ACCESS_VIOLATION;
     const ULONG length=min(size,sizeof(THREAD_BASIC_INFORMATION));
     if (buffer && length && !guest_can_access(buffer,length,WRITE)) return STATUS_ACCESS_VIOLATION;
-    const KUSER_SHARED_DATA *shared=vm_host(EXECUTE_SHARED_USER_DATA);
-    const unsigned processors=shared->ActiveProcessorCount;
     THREAD_BASIC_INFORMATION info={0};
     C_ASSERT(sizeof(info)==48);
     info.ExitStatus=STATUS_PENDING; /* The querying thread is running. */
     info.TebBaseAddress=(void *)teb;
     info.ClientId.UniqueProcess=ULongToHandle(pid);
     info.ClientId.UniqueThread=ULongToHandle(tid);
-    info.AffinityMask=processors>=64 ? ~(ULONG_PTR)0 : ((ULONG_PTR)1<<processors)-1;
+    info.AffinityMask=mask;
     /* The browser scheduler has a single normal-priority guest class. */
     info.Priority=info.BasePriority=8;
     if (buffer && length) guest_write(buffer,&info,length);

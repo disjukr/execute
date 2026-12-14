@@ -725,3 +725,7 @@ ReleaseActCtx @791
 FindFirstFileExA @792
 FindFirstFileA @793
 FindNextFileA @794
+SetThreadGroupAffinity @795
+SetThreadIdealProcessor @796
+IsThreadAFiber @797
+SetThreadAffinityMask @798

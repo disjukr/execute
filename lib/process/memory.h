@@ -93,7 +93,7 @@ void unmap_guest_dib_section_view(uintptr_t base);
 uintptr_t map_guest_data_view(size_t size, unsigned writable);
 void discard_guest_data_view(uintptr_t address);
 void set_guest_nls_peb(uintptr_t peb, uintptr_t ansi, uintptr_t oem, uintptr_t cases);
-uint32_t query_guest_thread_information(uint64_t handle, unsigned kind, uintptr_t buffer,
+uint32_t query_guest_thread_information(uint64_t mask, unsigned kind, uintptr_t buffer,
                                        unsigned size, uintptr_t returned, uintptr_t teb,
                                        unsigned pid, unsigned tid);
 uint32_t query_guest_system_information_ex(unsigned kind,uintptr_t input,unsigned input_size,

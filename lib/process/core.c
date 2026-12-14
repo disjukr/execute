@@ -51,6 +51,9 @@ struct guest_thread {
     uint32_t pid, tid, return_value;
     uint32_t software_dispatching;
     unsigned impersonation_level;
+    struct guest_thread *next;
+    uint64_t affinity;
+    unsigned ideal_processor;
     uint64_t software_entry_pc, software_map_version;
     uint64_t icount, tsc_offset;
     unsigned wine_polls;
@@ -59,6 +62,7 @@ struct guest_thread {
     uint16_t cwd_snapshot[GUEST_CWD_CAPACITY];
 };
 static struct guest_thread main_thread;
+static uint64_t process_affinity;
 
 /* C-created register files start zeroed, unlike the kwemu Zig defaults.
  * The x87 two-bit tags are all empty (11), not all valid (00), at startup. */
@@ -459,6 +463,8 @@ EXPORT("begin") int begin(unsigned processors, uintptr_t api_set_schema, uint32_
     process_cookie = cookie;
     guest_counter_start = performance_counter();
     if (!map_shared_user_data(processors)) return 0;
+    active->affinity=process_affinity=processors>=64 ? UINT64_MAX : (UINT64_C(1)<<processors)-1;
+    active->ideal_processor=64;
     active->teb = EXECUTE_STARTUP_BASE;
     prepare_wine(EXECUTE_STARTUP_BASE+EXECUTE_WINE_DATA_OFFSET, gates);
     regs.gs_base = guest_teb();
@@ -935,6 +941,12 @@ EXPORT("new_guest_thread") uint32_t new_guest_thread(size_t stack, uintptr_t sta
     guest_write(output,&handle,8);
     guest_write(teb_out,&allocation,sizeof(allocation));
     if (id) guest_write(id,&t->tid,4);
+    t->affinity=process_affinity;
+    t->ideal_processor=64;
+    begin_mapping();
+    t->next=main_thread.next;
+    main_thread.next=t;
+    end_mapping();
     register_thread(t,t->tid,(uintptr_t)(worker->native_stack+sizeof(worker->native_stack)),guard);
     return 0;
 }
@@ -942,6 +954,9 @@ EXPORT("new_guest_thread") uint32_t new_guest_thread(size_t stack, uintptr_t sta
  * its native stack. Only then can another allocator reuse these pages. */
 EXPORT("freeThread") void free_thread(void) {
     struct guest_thread *t = active;
+    struct guest_thread **thread=&main_thread.next;
+    while (*thread && *thread!=t) thread=&(*thread)->next;
+    if (*thread) *thread=t->next;
     release_thread_memory(t);
     vm_release_frames(t,WORKER_BYTES);
     /* No reader can be scanning the list under the mapping writer lock. */
@@ -1047,7 +1062,31 @@ __attribute__((import_module("browser"),import_name("audioBuffer"))) extern unsi
 WINE_IMPORT("RtlSetLastWin32Error") void set_error(unsigned);
 __attribute__((import_module("browser"),import_name("fileOpen"))) int file_open(uint64_t path,int format,unsigned access,unsigned share,unsigned mode,unsigned *last_error);
 
-enum { THREAD_NAME_INFORMATION_CLASS=38, THREAD_DYNAMIC_CODE_POLICY_CLASS=42 };
+enum { THREAD_AFFINITY_CLASS=4, THREAD_IDEAL_CLASS=13, THREAD_GROUP_CLASS=30,
+       THREAD_NAME_INFORMATION_CLASS=38, THREAD_DYNAMIC_CODE_POLICY_CLASS=42 };
+
+/* Thread scheduling is virtual. Resolve real handles through Wine before
+ * looking up the matching worker. The mapping lock protects its lifetime. */
+static unsigned scheduling_target(uint64_t handle, unsigned set, struct guest_thread **target)
+{
+    if (handle==UINT64_MAX-1) {
+        *target=active;
+        return 0;
+    }
+    if (handle>UINT32_MAX) return 0xc0000008;
+    unsigned values[4];
+    unsigned status=process_request(RPC_THREAD_SCHEDULING_TARGET,handle,set,NULL,NULL,values);
+    if (status) return status;
+    begin_mapping();
+    for (struct guest_thread *t=&main_thread;t;t=t->next) {
+        if (t->tid==values[0]) {
+            *target=t;
+            return 0;
+        }
+    }
+    end_mapping();
+    return 0xc000004b; /* STATUS_THREAD_IS_TERMINATING */
+}
 struct guest_thread_name {
     uint16_t length, capacity;
     uint32_t padding;
@@ -1072,9 +1111,16 @@ static uint32_t query_thread_information(uint64_t handle, unsigned kind, uint64_
         if (returned) guest_write(returned,&required,sizeof(required));
         return 0;
     }
-    if (kind!=THREAD_NAME_INFORMATION_CLASS)
-        return query_guest_thread_information(handle,kind,buffer,size,returned,
-                                             active->teb,active->pid,active->tid);
+    if (kind!=THREAD_NAME_INFORMATION_CLASS) {
+        struct guest_thread *t;
+        unsigned status=scheduling_target(handle,0,&t);
+        if (status) return status;
+        uint64_t mask=__atomic_load_n(&t->affinity,__ATOMIC_RELAXED);
+        unsigned pid=t->pid,tid=t->tid;
+        uintptr_t teb=t->teb;
+        if (handle!=UINT64_MAX-1) end_mapping();
+        return query_guest_thread_information(mask,kind,buffer,size,returned,teb,pid,tid);
+    }
     if (handle>UINT32_MAX && handle!=UINT64_MAX-1) return 0xc0000008;
     if (returned && !guest_can_access(returned,4,WRITE)) return 0xc0000005;
     unsigned capacity=buffer && size>=sizeof(struct guest_thread_name) ?
@@ -1095,6 +1141,28 @@ static uint32_t query_thread_information(uint64_t handle, unsigned kind, uint64_
 
 static uint32_t set_thread_information(uint64_t handle, unsigned kind, uint64_t buffer, unsigned size)
 {
+    if (kind==THREAD_AFFINITY_CLASS || kind==THREAD_GROUP_CLASS || kind==THREAD_IDEAL_CLASS) {
+        struct { uint64_t mask, group_and_reserved; } group={0};
+        unsigned ideal=64;
+        unsigned needed=kind==THREAD_IDEAL_CLASS ? 4 : kind==THREAD_AFFINITY_CLASS ? 8 : 16;
+        if (size!=needed) return 0xc0000004;
+        if (!guest_can_access(buffer,size,READ)) return 0xc0000005;
+        if (kind==THREAD_IDEAL_CLASS) {
+            guest_read(&ideal,buffer,size);
+            if (ideal>64 || (ideal<64 && !(process_affinity & (UINT64_C(1)<<ideal)))) return 0xc000000d;
+        } else {
+            guest_read(&group,buffer,size);
+            if (group.group_and_reserved || !group.mask || (group.mask & ~process_affinity)) return 0xc000000d;
+        }
+        struct guest_thread *t;
+        unsigned status=scheduling_target(handle,1,&t);
+        if (status) return status;
+        if (kind==THREAD_IDEAL_CLASS)
+            status=__atomic_exchange_n(&t->ideal_processor,ideal,__ATOMIC_RELAXED);
+        else __atomic_store_n(&t->affinity,group.mask,__ATOMIC_RELAXED);
+        if (handle!=UINT64_MAX-1) end_mapping();
+        return status;
+    }
     if (kind==THREAD_DYNAMIC_CODE_POLICY_CLASS) {
         uint32_t policy;
         if (handle!=UINT64_MAX-1) return 0xc000000d; /* Requires the current-thread pseudohandle. */
@@ -3553,11 +3621,12 @@ static int step(int allow_breakpoint_dispatch) {
     case RTL_UNSUBSCRIBE_WNF:
         regs.gpr[0]=unsubscribe_guest_wnf(regs.gpr[1]);
         break;
-    case NT_CURRENT_PROCESSOR:
-        /* Wine's fallback selects the first CPU in the affinity mask.
-         * All guest threads currently have the full processor mask. */
-        regs.gpr[0]=0;
+    case NT_CURRENT_PROCESSOR: {
+        uint64_t mask=__atomic_load_n(&active->affinity,__ATOMIC_RELAXED);
+        unsigned ideal=__atomic_load_n(&active->ideal_processor,__ATOMIC_RELAXED);
+        regs.gpr[0]=ideal<64 && (mask & (UINT64_C(1)<<ideal)) ? ideal : __builtin_ctzll(mask);
         break;
+    }
     case NT_FLUSH_PROCESS_WRITES:
         /* Exclusive mapping ownership makes every other running worker
          * cross the process-wide atomic checkpoint before we resume. */

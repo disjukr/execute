@@ -456,6 +456,39 @@ static void check_offered_memory(void)
         ExitProcess(2082);
 }
 
+static DWORD WINAPI report_processor(void *arg)
+{
+    return GetCurrentProcessorNumber();
+}
+
+static void check_thread_affinity(HMODULE kernel)
+{
+    BOOL (WINAPI *get)(HANDLE,GROUP_AFFINITY *)=(void *)required(kernel,"GetThreadGroupAffinity");
+    BOOL (WINAPI *set)(HANDLE,const GROUP_AFFINITY *,GROUP_AFFINITY *)=(void *)required(kernel,"SetThreadGroupAffinity");
+    DWORD_PTR (WINAPI *affinity)(HANDLE,DWORD_PTR)=(void *)required(kernel,"SetThreadAffinityMask");
+    DWORD (WINAPI *ideal)(HANDLE,DWORD)=(void *)required(kernel,"SetThreadIdealProcessor");
+    BOOL (WINAPI *fiber)(void)=(void *)required(kernel,"IsThreadAFiber");
+    HANDLE self=GetCurrentThread();
+    GROUP_AFFINITY original,group={.Mask=1},previous;
+    if (fiber() || !get(self,&original) || original.Group || !original.Mask ||
+        !set(self,&group,&previous) || previous.Mask!=original.Mask ||
+        affinity(self,0) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        ideal(self,0)!=64 || ideal(self,64)!=0 || affinity(self,original.Mask)!=1)
+        ExitProcess(2161);
+    group.Group=1;
+    if (set(self,&group,NULL) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(2162);
+
+    HANDLE (WINAPI *create)(LPSECURITY_ATTRIBUTES,SIZE_T,LPTHREAD_START_ROUTINE,LPVOID,DWORD,LPDWORD)=
+        (void *)required(kernel,"CreateThread");
+    HANDLE worker=create(NULL,0,report_processor,NULL,CREATE_SUSPENDED,NULL);
+    DWORD code;
+    DWORD_PTR mask=original.Mask&2 ? 2 : 1;
+    if (!worker || affinity(worker,mask)!=original.Mask || !get(worker,&previous) || previous.Mask!=mask ||
+        !get(self,&previous) || previous.Mask!=original.Mask ||
+        ResumeThread(worker)!=1 || WaitForSingleObject(worker,10000)!=WAIT_OBJECT_0 ||
+        !GetExitCodeThread(worker,&code) || code!=(mask==2) || !CloseHandle(worker)) ExitProcess(2163);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -474,6 +507,7 @@ static void check_wine_imports(void)
     if ((FARPROC)wer_register!=required(base,"WerRegisterMemoryBlock") ||
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
+    check_thread_affinity(kernel32);
     check_ui_languages(base);
     check_utf8_conversion();
     check_kernelbase_services();

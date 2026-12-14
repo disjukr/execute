@@ -620,7 +620,11 @@
     ["CreateMemoryResourceNotification","kernelbase.CreateMemoryResourceNotification"],
     ["SetConsoleCtrlHandler","kernelbase.SetConsoleCtrlHandler"],
     ["AddVectoredExceptionHandler","kernelbase.AddVectoredExceptionHandler"],
-    ["RemoveVectoredExceptionHandler","kernelbase.RemoveVectoredExceptionHandler"]
+    ["RemoveVectoredExceptionHandler","kernelbase.RemoveVectoredExceptionHandler"],
+    ["SetThreadGroupAffinity","kernelbase.SetThreadGroupAffinity"],
+    ["SetThreadIdealProcessor","kernelbase.SetThreadIdealProcessor"],
+    ["IsThreadAFiber","kernelbase.IsThreadAFiber"],
+    ["SetThreadAffinityMask","kernelbase.SetThreadAffinityMask"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
