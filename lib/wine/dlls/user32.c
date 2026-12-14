@@ -1135,10 +1135,6 @@ DWORD WINAPI MsgWaitForMultipleObjectsEx(DWORD count,const HANDLE *handles,DWORD
         SetLastError(ERROR_INVALID_PARAMETER);
         return WAIT_FAILED;
     }
-    if (flags&MWMO_ALERTABLE) {
-        SetLastError(ERROR_NOT_SUPPORTED);
-        return WAIT_FAILED;
-    }
     unsigned words[3+MAXIMUM_WAIT_OBJECTS-1];
     words[0]=timeout;
     words[1]=mask;

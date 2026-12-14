@@ -2529,7 +2529,7 @@ EXPORT("waitMessageObjects") unsigned wait_message_objects(unsigned tid,unsigned
                                                            unsigned mask,unsigned flags)
 {
     current=get_ptid_entry(tid);
-    if (!current || count>=MAXIMUM_WAIT_OBJECTS || flags&~(MWMO_WAITALL|MWMO_INPUTAVAILABLE))
+    if (!current || count>=MAXIMUM_WAIT_OBJECTS || flags&~(MWMO_WAITALL|MWMO_ALERTABLE|MWMO_INPUTAVAILABLE))
         return STATUS_INVALID_PARAMETER;
     clear_error();
     if (!start_display() || !init_thread_queue(current))
@@ -2545,7 +2545,8 @@ EXPORT("waitMessageObjects") unsigned wait_message_objects(unsigned tid,unsigned
     for (unsigned i=0;i<count;i++) op.wait.handles[i]=message_wait_handles[i];
     op.wait.handles[count++]=queue;
     const abstime_t deadline=timeout==INFINITE ? TIMEOUT_INFINITE : timeout_to_abstime(-(timeout_t)timeout*10000);
-    select_on(&op,offsetof(union select_op,wait.handles)+count*sizeof(obj_handle_t),1,0,deadline);
+    select_on(&op,offsetof(union select_op,wait.handles)+count*sizeof(obj_handle_t),1,
+              SELECT_INTERRUPTIBLE|(flags&MWMO_ALERTABLE ? SELECT_ALERTABLE : 0),deadline);
     const unsigned status=get_error();
     close_handle(current->process,queue);
     return status;

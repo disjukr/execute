@@ -128,6 +128,34 @@ static void check_guid_helper(HMODULE com)
     IUnknown_Release((IUnknown *)helper);
 }
 
+static void CALLBACK signal_com_apc(ULONG_PTR param)
+{
+    *(volatile DWORD *)param=42;
+}
+
+static void check_apartment_waits(HRESULT (WINAPI *wait)(DWORD,DWORD,ULONG,HANDLE *,DWORD *))
+{
+    HMODULE user=LoadLibraryW(L"user32.dll");
+    BOOL (WINAPI *post)(HWND,UINT,WPARAM,LPARAM)=(void *)required(user,"PostMessageW");
+    BOOL (WINAPI *peek)(MSG *,HWND,UINT,UINT,UINT)=(void *)required(user,"PeekMessageW");
+    HANDLE objects[2]={CreateEventW(NULL,TRUE,FALSE,NULL),CreateEventW(NULL,TRUE,TRUE,NULL)};
+    DWORD index;
+    if (!objects[0] || !objects[1] || wait(0,10,2,objects,&index)!=S_OK || index!=1 ||
+        wait(COWAIT_WAITALL,0,2,objects,&index)!=RPC_S_CALLPENDING ||
+        !SetEvent(objects[0]) || wait(COWAIT_WAITALL,0,2,objects,&index)!=S_OK || index!=0 ||
+        !ResetEvent(objects[0])) ExitProcess(2289);
+    MSG msg;
+    if (!post(NULL,WM_APP+73,6,7) || wait(COWAIT_INPUTAVAILABLE,10,1,objects,&index)!=RPC_S_CALLPENDING ||
+        !peek(&msg,NULL,WM_APP+73,WM_APP+73,PM_REMOVE) || msg.wParam!=6 || msg.lParam!=7) ExitProcess(2290);
+    volatile DWORD called=0;
+    if (!QueueUserAPC(signal_com_apc,GetCurrentThread(),(ULONG_PTR)&called) ||
+        wait(COWAIT_ALERTABLE,2000,1,objects,&index)!=S_OK ||
+        index!=WAIT_IO_COMPLETION || called!=42) ExitProcess(2291);
+    CloseHandle(objects[0]);
+    CloseHandle(objects[1]);
+    FreeLibrary(user);
+}
+
 static void check_combase_runtime(void)
 {
     HMODULE com = LoadLibraryW(L"combase.dll");
@@ -147,6 +175,7 @@ static void check_combase_runtime(void)
     if (initialize(NULL, COINIT_APARTMENTTHREADED) != S_OK ||
         initialize(NULL, COINIT_MULTITHREADED) != RPC_E_CHANGED_MODE || ro_initialize(0) != S_FALSE)
         ExitProcess(181);
+    check_apartment_waits(wait);
     uninitialize();
     if (initialize(NULL, COINIT_MULTITHREADED) != RPC_E_CHANGED_MODE) ExitProcess(182);
     uninitialize();

@@ -3281,6 +3281,8 @@ static int step(int allow_breakpoint_dispatch) {
             regs.gpr[0]=prepare_updown_fixture_send(regs.gpr[1],regs.gpr[8],regs.gpr[9]);
         else regs.gpr[0]=(uint32_t)regs.gpr[2]==GUI_WINDOW_PROCEDURE ? 0 :
             gui_request(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
+        if ((uint32_t)regs.gpr[2]==GUI_WAIT_MESSAGE_OBJECTS)
+            regs.gpr[0]=dispatch_wait_apcs(regs.gpr[0]);
         break;
     case WINDOW_STYLE_LONG: {
         const unsigned action=regs.gpr[9];
