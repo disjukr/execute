@@ -7,6 +7,42 @@ static void check_uia_host_provider(HWND hwnd)
 {
     HMODULE uia = LoadLibraryW(L"uiautomationcore.dll");
     if (!uia) ExitProcess(82);
+    int (WINAPI *lookup)(enum AutomationIdentifierType,const GUID *)=(void *)required(uia,"UiaLookupId");
+    static const GUID name={0xc3a6921b,0x4a99,0x44f1,{0xbc,0xa6,0x61,0x18,0x70,0x52,0xc4,0x31}};
+    static const GUID invoke={0xd976c2fc,0x66ea,0x4a6e,{0xb2,0x8f,0xc2,0x4c,0x75,0x46,0xad,0x37}};
+    static const GUID focus={0xb68a1f17,0xf60d,0x41a7,{0xa3,0xcc,0xb0,0x52,0x92,0x15,0x5f,0xe0}};
+    static const GUID button={0x5a78e369,0xc6a1,0x4f33,{0xa9,0xd7,0x79,0xf2,0x0d,0x0c,0x78,0x8e}};
+    if (lookup(AutomationIdentifierType_Property,&name)!=UIA_NamePropertyId ||
+        lookup(AutomationIdentifierType_Pattern,&invoke)!=UIA_InvokePatternId ||
+        lookup(AutomationIdentifierType_Event,&focus)!=UIA_AutomationFocusChangedEventId ||
+        lookup(AutomationIdentifierType_ControlType,&button)!=UIA_ButtonControlTypeId ||
+        lookup(AutomationIdentifierType_Event,&name)) ExitProcess(288);
+    HRESULT (WINAPI *factory)(REFCLSID,REFIID,void **)=(void *)required(uia,"DllGetClassObject");
+    static const GUID registrar_class={0x6e29fabf,0x9977,0x42d1,{0x8d,0x0e,0xca,0x7e,0x61,0xad,0x87,0xe6}};
+    static const GUID registrar_id={0x8609c4ec,0x4a1a,0x4d88,{0xa3,0x57,0x5a,0x66,0xe0,0x60,0xe1,0xcf}};
+    static const GUID factory_id={1,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+    static const struct UIAutomationPropertyInfo info={
+        {0xcd09fdeb,0xd455,0x4a63,{0x93,0x2a,0x12,0x93,0xd1,0x42,0x61,0x17}},L"Probe",UIAutomationType_String};
+    IClassFactory *classes;
+    PROPERTYID custom=0;
+    if (factory(&registrar_class,&factory_id,(void **)&classes)!=S_OK) ExitProcess(289);
+    for (int i=0;i<2;i++) {
+        IUIAutomationRegistrar *registrar;
+        PROPERTYID id=0;
+        if (IClassFactory_CreateInstance(classes,NULL,&registrar_id,(void **)&registrar)!=S_OK ||
+            IUIAutomationRegistrar_RegisterProperty(registrar,&info,&id)!=S_OK || !id ||
+            IUIAutomationRegistrar_Release(registrar) || (custom && id!=custom) ||
+            lookup(AutomationIdentifierType_Property,&info.guid)!=id) ExitProcess(290);
+        custom=id;
+    }
+    IClassFactory_Release(classes);
+    HRESULT (WINAPI *mixed)(IUnknown **)=(void *)required(uia,"UiaGetReservedMixedAttributeValue");
+    HRESULT (WINAPI *unsupported)(IUnknown **)=(void *)required(uia,"UiaGetReservedNotSupportedValue");
+    IUnknown *a,*b,*again;
+    if (mixed(&a) || unsupported(&b) || mixed(&again) || !a || !b || a==b || a!=again) ExitProcess(291);
+    IUnknown_Release(a);
+    IUnknown_Release(b);
+    IUnknown_Release(again);
     HRESULT (WINAPI *host_from_hwnd)(HWND, IRawElementProviderSimple **) =
         (void *)required(uia, "UiaHostProviderFromHwnd");
     IRawElementProviderSimple *provider = (void *)1;
@@ -14,6 +50,9 @@ static void check_uia_host_provider(HWND hwnd)
         ExitProcess(83);
     if (host_from_hwnd(hwnd, &provider) != S_OK || !provider)
         ExitProcess(84);
+    HRESULT (WINAPI *raise)(IRawElementProviderSimple *,EVENTID)=(void *)required(uia,"UiaRaiseAutomationEvent");
+    if (raise(NULL,UIA_AutomationFocusChangedEventId)!=E_INVALIDARG ||
+        raise(provider,UIA_AutomationFocusChangedEventId)!=S_OK) ExitProcess(292);
     enum ProviderOptions flags;
     if (IRawElementProviderSimple_get_ProviderOptions(provider, &flags) != S_OK ||
         flags != ProviderOptions_ServerSideProvider)

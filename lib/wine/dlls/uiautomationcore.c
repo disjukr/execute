@@ -115,3 +115,66 @@ static LRESULT uia_lresult_from_node(HUIANODE node)
 }
 #define create_uia_node_from_elprov(provider,out,hwnd,flags) UiaNodeFromProvider(provider,out)
 #include "wine-uia-return.inc"
+
+struct automation_id { GUID guid; int id; };
+#include "wine-uia-ids.inc"
+
+static int builtin_uia_id(enum AutomationIdentifierType type,const GUID *guid)
+{
+    static const struct { const struct automation_id *data; unsigned count; } tables[]={
+        [AutomationIdentifierType_Property]={properties,ARRAY_SIZE(properties)},
+        [AutomationIdentifierType_Pattern]={patterns,ARRAY_SIZE(patterns)},
+        [AutomationIdentifierType_Event]={events,ARRAY_SIZE(events)},
+        [AutomationIdentifierType_ControlType]={control_types,ARRAY_SIZE(control_types)}
+    };
+    if (!guid || (unsigned)type>=ARRAY_SIZE(tables)) return 0;
+    unsigned lo=0,hi=tables[type].count;
+    while (lo<hi) {
+        unsigned mid=lo+(hi-lo)/2;
+        const struct automation_id *row=&tables[type].data[mid];
+        const BYTE *a=(const BYTE *)guid,*b=(const BYTE *)&row->guid;
+        unsigned i=0;
+        while (i<sizeof(GUID) && a[i]==b[i]) ++i;
+        if (i==sizeof(GUID)) return row->id;
+        if (a[i]<b[i]) hi=mid;
+        else lo=mid+1;
+    }
+    return 0;
+}
+
+#include "uia-registrar.h"
+
+/* The guest has no out-of-process UIA event subscribers. */
+BOOL WINAPI UiaClientsAreListening(void) { return FALSE; }
+
+/* No event objects need to be marshaled while the subscriber set is empty.
+ * Match Wine's provider validation even in that case. */
+HRESULT WINAPI UiaRaiseAutomationEvent(IRawElementProviderSimple *provider, EVENTID id)
+{
+    return provider ? S_OK : E_INVALIDARG;
+}
+
+HRESULT WINAPI UiaRaiseAutomationPropertyChangedEvent(IRawElementProviderSimple *provider,
+        PROPERTYID property, VARIANT old_value, VARIANT new_value)
+{
+    return provider ? S_OK : E_INVALIDARG;
+}
+
+HRESULT WINAPI UiaRaiseStructureChangedEvent(IRawElementProviderSimple *provider,
+        enum StructureChangeType type, int *runtime_id, int length)
+{
+    if (length < 0 || (length && !runtime_id)) return E_INVALIDARG;
+    return provider ? S_OK : E_INVALIDARG;
+}
+
+HRESULT WINAPI UiaRaiseNotificationEvent(IRawElementProviderSimple *provider,
+        enum NotificationKind kind, enum NotificationProcessing processing, BSTR text, BSTR activity)
+{
+    return provider ? S_OK : E_INVALIDARG;
+}
+
+HRESULT WINAPI UiaRaiseTextEditTextChangedEvent(IRawElementProviderSimple *provider,
+        enum TextEditChangeType type, SAFEARRAY *changes)
+{
+    return provider ? S_OK : E_INVALIDARG;
+}
