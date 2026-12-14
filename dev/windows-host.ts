@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, mkdtemp, open, readFile, realpath, rename, stat, statfs, unlink } from "node:fs/promises";
+import { link, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, stat, statfs, unlink } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join, win32 } from "node:path";
 import { createInterface } from "node:readline";
@@ -225,6 +225,46 @@ export function windowsHostPlugin(): Plugin {
       async function route(req: IncomingMessage, res: ServerResponse, url: URL) {
         const operation = url.pathname.slice(endpoint.length + 1);
         if (!authorized(req, token)) throw new HttpError(403, "Not authorized for Windows host tests");
+        async function writablePath(path: string) {
+          if (!writeRoot) throw new HttpError(403, "File writes are not enabled");
+          const parent = await realpath(win32.dirname(path));
+          const rel = win32.relative(writeRoot, parent);
+          if (rel === ".." || rel.startsWith("..\\") || win32.isAbsolute(rel))
+            throw new HttpError(403, "File writes are restricted to the configured test directory");
+          return win32.join(parent, win32.basename(path));
+        }
+        if (operation === "move" || operation === "delete") {
+          const request = await json(req);
+          const source = await writablePath(drivePath(request.source));
+          const destination = operation === "move" ? await writablePath(drivePath(request.destination)) : undefined;
+          const outcome = await (async () => {
+            const file = await lstat(source);
+            if (!file.isFile()) return "denied";
+            if (!destination) {
+              await unlink(source);
+              return "deleted";
+            }
+            if (request.replaceExisting !== true) {
+              // A new link fails atomically if another entry already exists.
+              await link(source, destination);
+              try { await unlink(source); }
+              catch (error) {
+                await unlink(destination).catch(() => {});
+                throw error;
+              }
+            } else await rename(source, destination);
+            return "moved";
+          })().catch((error: NodeJS.ErrnoException) => {
+            if (error.code === "EEXIST") return "exists";
+            if (error.code === "EXDEV") return "notSameDevice";
+            if (error.code === "ENOENT") return "missing";
+            if (error.code === "EPERM" || error.code === "EACCES") return "denied";
+            throw error;
+          });
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify(outcome));
+          return;
+        }
         if (operation === "read" || operation === "write" || operation === "mkdir") {
           const path = drivePath(url.searchParams.get("path"));
           if (operation === "read") {
@@ -249,12 +289,8 @@ export function windowsHostPlugin(): Plugin {
             }
             return pipeline(createReadStream(path, {highWaterMark: 512 * 1024}), res);
           }
-          if (!writeRoot) throw new HttpError(403, "File writes are not enabled");
-          const parent = await realpath(win32.dirname(path));
-          const rel = win32.relative(writeRoot, parent);
-          if (rel === ".." || rel.startsWith("..\\") || win32.isAbsolute(rel))
-            throw new HttpError(403, "File writes are restricted to the configured test directory");
-          const target = win32.join(parent, win32.basename(path));
+          const target = await writablePath(path);
+          const parent = win32.dirname(target);
           if (operation === "mkdir") {
             const outcome = await mkdir(target).then(() => "created", (error: NodeJS.ErrnoException) => {
               if (error.code === "EEXIST") return "exists";
@@ -280,6 +316,16 @@ export function windowsHostPlugin(): Plugin {
           res.setHeader("Content-Type", "application/json");
           res.end(JSON.stringify({available: (fs.bavail * fs.bsize).toString(),
             total: (fs.blocks * fs.bsize).toString(), free: (fs.bfree * fs.bsize).toString()}));
+          return;
+        }
+        if (operation === "list-directory") {
+          const path = drivePath(url.searchParams.get("path"));
+          const names = await readdir(path).catch((error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT" || error.code === "ENOTDIR") throw new HttpError(404, "Directory not found");
+            throw error;
+          });
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify(names));
           return;
         }
         if (operation === "stat") {
@@ -330,7 +376,8 @@ export function windowsHostPlugin(): Plugin {
         }
         let data: unknown;
         if (operation === "config") {
-          data = { exe: process.env.EXECUTE_WINDOWS_EXE, writable: !!writeRoot, registryWritable: !!registryRoot, wineGui: wineGui.size > 0 };
+          data = { exe: process.env.EXECUTE_WINDOWS_EXE, args: process.env.EXECUTE_WINDOWS_ARGS,
+            writable: !!writeRoot, registryWritable: !!registryRoot, wineGui: wineGui.size > 0 };
         } else if (operation === "launch") {
           const { exe } = await json(req);
           const path = drivePath(exe === 'ms-calculator:' ? await helper.request({ operation: 'calculator' }) : exe);

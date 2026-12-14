@@ -122,6 +122,8 @@ try {
   for (const key of Object.keys(process.env))
     if (key.startsWith("EXECUTE_WINDOWS_")) delete process.env[key];
   process.env.EXECUTE_WINDOWS_EXE = target ?? missing;
+  if (probe && process.env.EXECUTE_TEST_GUEST_ARGS)
+    process.env.EXECUTE_WINDOWS_ARGS = process.env.EXECUTE_TEST_GUEST_ARGS;
   process.env.EXECUTE_WINDOWS_WRITE_ROOT = scratch;
   let publicDir = process.env.EXECUTE_TEST_PUBLIC_DIR && resolve(process.env.EXECUTE_TEST_PUBLIC_DIR);
   if (startup?.detailed) {

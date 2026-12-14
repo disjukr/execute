@@ -12,7 +12,7 @@ import { stageRegisteredClasses, type RegisteredSource } from "../lib/wine/winrt
 const endpoint = "/__execute_windows_host/";
 const tokenKey = "execute.localWindowsHostToken";
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
-type HostConfig = { exe?: string; writable: boolean; registryWritable: boolean; wineGui: boolean };
+type HostConfig = { exe?: string; args?: string; writable: boolean; registryWritable: boolean; wineGui: boolean };
 type HostLaunch = LaunchSpec & { packagePaths: string[]; dispatcher?: string; classSources?: RegisteredSource[] };
 
 function HostTest() {
@@ -51,14 +51,14 @@ function HostTest() {
     if (!response.ok) throw Error(`Windows host ${operation.split("?")[0]}: ${await response.text()}`);
     return response;
   }
-  async function start(executableInput = path()) {
+  async function start(executableInput = path(), argumentText = args()) {
     if (busy()) return;
     const id = ++attempt;
     setBusy(true);
     setError("");
     setExitCode(undefined);
     try {
-      const argv: unknown = executableInput === 'ms-calculator:' ? [] : JSON.parse(args());
+      const argv: unknown = executableInput === 'ms-calculator:' ? [] : JSON.parse(argumentText);
       if (!Array.isArray(argv) || !argv.every((item) => typeof item === "string"))
         throw Error("Arguments must be a JSON array of strings");
       const response = await post("launch", JSON.stringify({ exe: executableInput }));
@@ -80,6 +80,10 @@ function HostTest() {
           if (!response) return undefined;
           const {available, total, free} = await response.json();
           return {available: BigInt(available), total: BigInt(total), free: BigInt(free)};
+        },
+        async listDirectory(path) {
+          const response = await post("list-directory?" + new URLSearchParams({path}), undefined, scope.signal, true);
+          return response ? await response.json() : undefined;
         },
         async stat(path, fields) {
           if (wineGui && wineGuiNameFromPath(path)) return { kind: "file" };
@@ -129,6 +133,16 @@ function HostTest() {
       if (writable) fileSystem.writeFile = async (path, bytes) => {
         if (wineGui && wineGuiNameFromPath(path)) throw Error("The Wine GUI overlay is read-only");
         await post("write?" + new URLSearchParams({ path }), new Uint8Array(bytes), scope.signal);
+      };
+      if (writable) fileSystem.moveFile = async (source, destination, replaceExisting) => {
+        if (overlayRead(source) || overlayRead(destination)) return "denied";
+        const result = await post("move", JSON.stringify({ source, destination, replaceExisting }), scope.signal);
+        return result!.json();
+      };
+      if (writable) fileSystem.deleteFile = async source => {
+        if (overlayRead(source)) return "denied";
+        const result = await post("delete", JSON.stringify({ source }), scope.signal);
+        return result!.json();
       };
       if (writable) fileSystem.createDirectory = async path => {
         if (wineGui && wineGuiNameFromPath(path)) return "exists";
@@ -204,8 +218,9 @@ function HostTest() {
       registryWritable = config.registryWritable;
       wineGui = config.wineGui;
       setPath(config.exe ?? "");
+      if (config.args !== undefined) setArgs(config.args);
       setReady(true);
-      if (config.exe) await start(config.exe);
+      if (config.exe) await start(config.exe, config.args ?? "[]");
     })().catch((problem) => setError(errorMessage(problem)));
   });
   return <>
