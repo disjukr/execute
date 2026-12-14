@@ -1,7 +1,7 @@
 # Execute's kwemu patches
 
 The `vendor/unkernel` submodule pins [pithings/unkernel](https://github.com/pithings/unkernel)
-at an upstream x86-exp revision. Initialize it with the Wine checkout:
+at x86-exp revision `02c840b` (kwemu ABI 8). Initialize it with the Wine checkout:
 
 ```sh
 git submodule update --init vendor/unkernel vendor/wine
@@ -12,9 +12,9 @@ into a temporary directory, applies `patches/*.patch` in filename order, and
 uses this directory's Zig build recipe. No Linux guest is built, and neither
 submodule is modified. Zig 0.16, Git and tar are required for this build.
 
-- `0001` preserves the emulator changes previously imported via
-  `disjukr/unkernel@e8c0072ad95459ce358959ec5aa7770ec45efd02`, including the
-  mixed-mode x86 and x64 JIT fixes.
+- `0001` retains the x64 mixed-mode JIT fixes from
+  `disjukr/unkernel@e8c0072ad95459ce358959ec5aa7770ec45efd02`. The larger data TLBs and
+  reverse mapping of write TLB entries are now upstream.
 - `0002` holds Execute's browser runtime changes: the shared x86-64 decode
   cache, process-wide block JIT and runtime bridge. C callers define
   `KW_SHARED_X64_DECODE`.

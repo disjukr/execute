@@ -41,15 +41,16 @@ index 7b0a4d90eb01a0df0157563ee9b5aa7bbde08f9f..fffd74a8fcd05a4a817eccd025177dd9
      caps: u32,
      /// `st` of a new block: the compile threshold (`never`: JIT unavailable).
      threshold: u32,
-@@ -369,7 +369,10 @@ pub fn init(cpu: *Cpu) void {
+@@ -369,7 +369,11 @@ pub fn init(cpu: *Cpu) void {
      // 0: never (no member counts that many exits)
      st.grow_threshold = if (options.jit_grow == 0) std.math.maxInt(u32) else options.jit_grow;
      // Volatile stores: no memcpy import in the wasm object.
 -    const t: *volatile AesTab = &st.aes;
-+    initAes(&st.aes);
++    initTables(st);
 +}
 +
-+pub fn initAes(t: *volatile AesTab) void {
++pub fn initTables(st: *State) void {
++    const t: *volatile AesTab = &st.aes;
      const A = core.aes;
      for (0..256) |i| {
          t.te[i] = A.mixColumn(A.sbox[i]);
@@ -60,7 +61,7 @@ index d8cf1e868455161db08beccf8893e768fa9098c4..ec4abb11b3feadc35034b81a5a5a6b47
 @@ -24,7 +24,8 @@ const core = @import("../cpu/core.zig");
  const c = @import("kw_h");
  
- pub const abi_version: u32 = 6;
+ pub const abi_version: u32 = 8;
 -pub const cpu_size: usize = 9 << 20;
 +pub const shared_x64_decode = @hasDecl(c, "KW_SHARED_X64_DECODE");
 +pub const cpu_size: usize = c.KW_CPU_SIZE;
@@ -94,10 +95,11 @@ index d8cf1e868455161db08beccf8893e768fa9098c4..ec4abb11b3feadc35034b81a5a5a6b47
  /// Tenured ops are numbered on from Priv.nursery for good (Block.op; the
  /// ring position is that number modulo the ring's size, `opIndex`), so a
  /// number names one copy and a module's member check (jitcore.zig,
-@@ -781,7 +782,7 @@ pub const Cpu = extern struct {
+@@ -781,8 +782,8 @@ pub const Cpu = extern struct {
      /// Record that `mask` chunks of `page` hold decoded code (x86: and in
      /// the shared page set, with several CPUs); stores to a page that gets
-     /// its first marked chunk take the slow path from now on.
+     /// its first marked chunk take the slow path from now on (its write-TLB
+     /// entries are found through the reverse map, `WRmap`).
 -    fn markCode(self: *Cpu, comptime x86: bool, page: u64, mask: u64) void {
 +    pub fn markCode(self: *Cpu, comptime x86: bool, page: u64, mask: u64) void {
          if (x86 and x64_multi_cpu) {
@@ -118,7 +120,7 @@ index d8cf1e868455161db08beccf8893e768fa9098c4..ec4abb11b3feadc35034b81a5a5a6b47
      if (jc.enabled) jc.init(cpu);
 +    if (shared_x64_decode) {
 +        cpu.priv.jit.caps = jc.cap_shared;
-+        jc.initAes(&cpu.priv.jit.aes);
++        jc.initTables(&cpu.priv.jit);
 +    }
  }
  
