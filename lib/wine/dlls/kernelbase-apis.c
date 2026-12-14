@@ -778,31 +778,92 @@ static unsigned guest_sid_field(WCHAR *out,DWORD number)
     return n+1;
 }
 
-/* The scoped filesystem is single-user. It has no host ACL provider.
- * Build a self-relative owner descriptor from the guest's token. */
-BOOL WINAPI execute_GetFileSecurityW(LPCWSTR path,SECURITY_INFORMATION requested,
-                                     PSECURITY_DESCRIPTOR descriptor,DWORD capacity,DWORD *needed)
+/* The filesystem providers expose an owner but no stored ACLs or extended
+ * attributes. Share that model across the Win32 and NT interfaces. */
+static NTSTATUS guest_owner_descriptor(SECURITY_INFORMATION requested,PSECURITY_DESCRIPTOR descriptor,
+                                       ULONG capacity,ULONG *needed)
 {
-    if (!path || !needed) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
-    if (GetFileAttributesW(path)==INVALID_FILE_ATTRIBUTES) return FALSE;
-    if (requested & ~OWNER_SECURITY_INFORMATION) { SetLastError(ERROR_NOT_SUPPORTED); return FALSE; }
+    if (requested & ~OWNER_SECURITY_INFORMATION) return STATUS_NOT_SUPPORTED;
     union { TOKEN_USER user; BYTE data[sizeof(TOKEN_USER)+SECURITY_MAX_SID_SIZE]; } owner;
     ULONG size=0;
     if (requested & OWNER_SECURITY_INFORMATION) {
         NTSTATUS status=guest_effective_user(&owner,sizeof(owner),&size);
-        if (status) { SetLastError(RtlNtStatusToDosError(status)); return FALSE; }
+        if (status) return status;
         size=RtlLengthSid(owner.user.User.Sid);
     }
     SECURITY_DESCRIPTOR_RELATIVE sd={SECURITY_DESCRIPTOR_REVISION,0,SE_SELF_RELATIVE};
     *needed=sizeof(sd)+size;
-    if (capacity<*needed) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return FALSE; }
-    if (!descriptor) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    if (capacity<*needed) return STATUS_BUFFER_TOO_SMALL;
+    if (!descriptor) return STATUS_INVALID_PARAMETER;
     if (size) {
         sd.Owner=sizeof(sd);
         memcpy((BYTE *)descriptor+sd.Owner,owner.user.User.Sid,size);
     }
     memcpy(descriptor,&sd,sizeof(sd));
-    return TRUE;
+    return STATUS_SUCCESS;
+}
+
+BOOL WINAPI execute_GetFileSecurityW(LPCWSTR path,SECURITY_INFORMATION requested,
+                                     PSECURITY_DESCRIPTOR descriptor,DWORD capacity,DWORD *needed)
+{
+    if (!path || !needed) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    if (GetFileAttributesW(path)==INVALID_FILE_ATTRIBUTES) return FALSE;
+    return set_ntstatus(guest_owner_descriptor(requested,descriptor,capacity,needed));
+}
+
+NTSTATUS WINAPI execute_NtQuerySecurityObject(HANDLE handle,SECURITY_INFORMATION requested,
+                                              PSECURITY_DESCRIPTOR descriptor,ULONG size,ULONG *needed)
+{
+    if (!needed || !local_data_range(needed,sizeof(*needed),TRUE)) return STATUS_ACCESS_VIOLATION;
+    DWORD flags;
+    if (handle!=GetCurrentProcess() && handle!=GetCurrentThread() && !GetHandleInformation(handle,&flags))
+        return STATUS_INVALID_HANDLE;
+    if (size && !local_data_range(descriptor,size,TRUE)) return STATUS_ACCESS_VIOLATION;
+    return guest_owner_descriptor(requested,descriptor,size,needed);
+}
+
+NTSTATUS WINAPI execute_NtQuerySecurityAttributesToken(HANDLE token,const UNICODE_STRING *names,ULONG count,
+                                                      void *out,ULONG size,ULONG *needed)
+{
+    /* No guest token carries resource claims. Check TOKEN_QUERY before
+     * returning the versioned, empty TOKEN_SECURITY_ATTRIBUTES_INFORMATION. */
+    struct { USHORT version,reserved; ULONG count; void *entries; } attributes={1};
+    TOKEN_TYPE type;
+    ULONG used;
+    NTSTATUS status=NtQueryInformationToken(token,TokenType,&type,sizeof(type),&used);
+    if (status) return status;
+    if (count && !names) return STATUS_INVALID_PARAMETER;
+    if (!needed || !local_data_range(needed,sizeof(*needed),TRUE)) return STATUS_ACCESS_VIOLATION;
+    *needed=sizeof(attributes);
+    if (size<sizeof(attributes)) return STATUS_BUFFER_TOO_SMALL;
+    if (!out || !local_data_range(out,sizeof(attributes),TRUE)) return STATUS_ACCESS_VIOLATION;
+    memcpy(out,&attributes,sizeof(attributes));
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI execute_NtQueryEaFile(HANDLE file,IO_STATUS_BLOCK *io,void *buffer,ULONG length,
+                                      BOOLEAN single,void *list,ULONG list_length,ULONG *index,BOOLEAN restart)
+{
+    IO_STATUS_BLOCK result;
+    FILE_STANDARD_INFORMATION info;
+    if (!io || !local_data_range(io,sizeof(*io),TRUE)) return STATUS_ACCESS_VIOLATION;
+    NTSTATUS status=NtQueryInformationFile(file,&result,&info,sizeof(info),FileStandardInformation);
+    if (!status) status=STATUS_NO_EAS_ON_FILE;
+    io->Information=0;
+    io->Status=status;
+    return status;
+}
+
+NTSTATUS CDECL execute_RtlInitializeSidEx(PSID sid,SID_IDENTIFIER_AUTHORITY *authority,unsigned count,...)
+{
+    if (!sid || !authority || count>SID_MAX_SUB_AUTHORITIES) return STATUS_INVALID_PARAMETER;
+    NTSTATUS status=RtlInitializeSid(sid,authority,count);
+    if (status) return status;
+    va_list args;
+    va_start(args,count);
+    for (unsigned i=0;i<count;i++) ((SID *)sid)->SubAuthority[i]=va_arg(args,ULONG);
+    va_end(args);
+    return STATUS_SUCCESS;
 }
 
 static const WCHAR *guest_volume_chr(const WCHAR *,WCHAR);
@@ -1047,7 +1108,7 @@ DWORD WINAPI GetTickCount(void) { return GetTickCount64(); }
 
 const WCHAR *kernelbase_system_root(void)
 {
-    return ((const KUSER_SHARED_DATA *)0x7ffe0000)->NtSystemRoot;
+    return ((const KUSER_SHARED_DATA *)EXECUTE_SHARED_USER_DATA)->NtSystemRoot;
 }
 
 UINT WINAPI GetWindowsDirectoryW(WCHAR *buffer, UINT capacity)

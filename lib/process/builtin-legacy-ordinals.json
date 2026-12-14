@@ -718,7 +718,8 @@
     ["CreateMutexA","kernelbase.CreateMutexA"],
     ["FindResourceExA","kernelbase.FindResourceExA"],
     ["GetDateFormatA","kernelbase.GetDateFormatA"],
-    ["GetTimeFormatA","kernelbase.GetTimeFormatA"]
+    ["GetTimeFormatA","kernelbase.GetTimeFormatA"],
+    ["CreateMutexExA","kernelbase.CreateMutexExA"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -1235,7 +1236,13 @@
     ["RtlAddAce","code"],
     ["RtlGetThreadErrorMode","code"],
     ["RtlSetThreadErrorMode","code"],
-    ["RtlAddRefActivationContext","code"]
+    ["RtlAddRefActivationContext","code"],
+    ["NtQuerySecurityObject","kernelbase.NtQuerySecurityObject"],
+    ["NtQuerySecurityAttributesToken","kernelbase.NtQuerySecurityAttributesToken"],
+    ["NtQueryEaFile","kernelbase.NtQueryEaFile"],
+    ["RtlInitializeSidEx","kernelbase.RtlInitializeSidEx"],
+    ["RtlGetNtSystemRoot","kernelbase.RtlGetNtSystemRoot"],
+    ["ZwQueryVolumeInformationFile","kernelbase.NtQueryVolumeInformationFile"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
@@ -1362,6 +1369,7 @@
     ["RegSetValueExA","kernelbase.RegSetValueExA"],
     ["RegEnumValueA","kernelbase.RegEnumValueA"],
     ["AddAce","kernelbase.AddAce"],
-    ["GetAclInformation","kernelbase.GetAclInformation"]
+    ["GetAclInformation","kernelbase.GetAclInformation"],
+    ["SetFileSecurityW","kernelbase.SetFileSecurityW"]
   ]
 }

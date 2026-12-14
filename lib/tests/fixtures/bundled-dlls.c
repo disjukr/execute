@@ -1060,6 +1060,45 @@ static void check_kernel_ansi(HMODULE kernel)
         find(NULL,MAKEINTRESOURCEA(417),MAKEINTRESOURCEA(42),0)) ExitProcess(2229);
 }
 
+static void check_nt_metadata(void)
+{
+    HMODULE nt=GetModuleHandleW(L"ntdll.dll"),adv=LoadLibraryW(L"advapi32.dll");
+    const WCHAR *(WINAPI *root)(void)=(void *)required(nt,"RtlGetNtSystemRoot");
+    LONG (__cdecl *initialize)(PSID,SID_IDENTIFIER_AUTHORITY *,BYTE,...)=(void *)required(nt,"RtlInitializeSidEx");
+    LONG (WINAPI *owner)(HANDLE,DWORD,void *,DWORD,DWORD *)=(void *)required(nt,"NtQuerySecurityObject");
+    LONG (WINAPI *claims)(HANDLE,void *,DWORD,void *,DWORD,DWORD *)=(void *)required(nt,"NtQuerySecurityAttributesToken");
+    LONG (WINAPI *ea)(HANDLE,void *,void *,DWORD,BYTE,void *,DWORD,DWORD *,BYTE)=(void *)required(nt,"NtQueryEaFile");
+    BOOL (WINAPI *open)(HANDLE,DWORD,HANDLE *)=(void *)required(adv,"OpenProcessToken");
+    BOOL (WINAPI *set_file)(LPCWSTR,DWORD,void *)=(void *)required(adv,"SetFileSecurityW");
+    WCHAR dir[MAX_PATH],image[MAX_PATH];
+    SID_IDENTIFIER_AUTHORITY id=SECURITY_NT_AUTHORITY;
+    DECLSPEC_ALIGN(8) BYTE bytes[192];
+    SID *sid=(SID *)bytes;
+    if (!GetWindowsDirectoryW(dir,ARRAYSIZE(dir)) || !root() || lstrcmpiW(root(),dir) ||
+        initialize(sid,&id,2,32,544) || sid->Revision!=1 || sid->SubAuthorityCount!=2 ||
+        sid->SubAuthority[0]!=32 || *(DWORD *)(bytes+12)!=544 ||
+        (DWORD)initialize(sid,&id,16)!=0xc000000d ||
+        required(nt,"ZwQueryVolumeInformationFile")!=required(nt,"NtQueryVolumeInformationFile")) ExitProcess(2231);
+    HANDLE token;
+    DWORD size;
+    if (!open(GetCurrentProcess(),TOKEN_QUERY,&token) ||
+        (DWORD)claims(token,NULL,0,NULL,0,&size)!=0xc0000023 || size!=16 ||
+        claims(token,NULL,0,bytes,sizeof(bytes),&size) || *(DWORD *)bytes!=1 || *(DWORD *)(bytes+4) ||
+        !CloseHandle(token)) ExitProcess(2232);
+    if ((DWORD)owner(GetCurrentProcess(),OWNER_SECURITY_INFORMATION,NULL,0,&size)!=0xc0000023 ||
+        size<=sizeof(SECURITY_DESCRIPTOR_RELATIVE) || size>sizeof(bytes) ||
+        owner(GetCurrentProcess(),OWNER_SECURITY_INFORMATION,bytes,sizeof(bytes),&size) ||
+        ((SECURITY_DESCRIPTOR_RELATIVE *)bytes)->Owner!=sizeof(SECURITY_DESCRIPTOR_RELATIVE)) ExitProcess(2233);
+    if (!GetModuleFileNameW(NULL,image,ARRAYSIZE(image)) ||
+        set_file(L"no-such-guest-file.bin",OWNER_SECURITY_INFORMATION,bytes)) ExitProcess(2234);
+    HANDLE file=CreateFileW(image,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    ULONG_PTR io[2]={0,1};
+    if (file==INVALID_HANDLE_VALUE ||
+        (DWORD)ea(file,io,bytes,sizeof(bytes),FALSE,NULL,0,NULL,FALSE)!=0xc0000052 ||
+        (DWORD)io[0]!=0xc0000052 || io[1] || !CloseHandle(file)) ExitProcess(2235);
+    FreeLibrary(adv);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -1091,6 +1130,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_nt_metadata();
     check_kernel_ansi(kernel32);
     check_legacy_crt();
     check_psapi(kernel32);

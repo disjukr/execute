@@ -826,3 +826,10 @@ RegSetValueExA=execute_RegSetValueExA @892
 RegEnumValueA=execute_RegEnumValueA @893
 AddAce=execute_AddAce @894
 GetAclInformation=execute_GetAclInformation @895
+NtQuerySecurityObject=execute_NtQuerySecurityObject @896
+NtQuerySecurityAttributesToken=execute_NtQuerySecurityAttributesToken @897
+NtQueryEaFile=execute_NtQueryEaFile @898
+RtlInitializeSidEx=execute_RtlInitializeSidEx @899
+RtlGetNtSystemRoot=kernelbase_system_root @900
+SetFileSecurityW=execute_SetFileSecurityW @901
+CreateMutexExA @902
