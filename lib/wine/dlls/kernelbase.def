@@ -747,3 +747,9 @@ EnumTimeFormatsW @813
 VirtualLock @814
 VirtualUnlock @815
 FlushViewOfFile @816
+CreateNamedPipeW @817
+ConnectNamedPipe @818
+DisconnectNamedPipe @819
+SetNamedPipeHandleState @820
+TransactNamedPipe @821
+CancelIo @822

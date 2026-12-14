@@ -14,16 +14,27 @@ static NTSTATUS guest_cancel_file_io(HANDLE file,IO_STATUS_BLOCK *requested,IO_S
     return STATUS_NOT_FOUND;
 }
 
+static NTSTATUS guest_cancel_thread_io(HANDLE file,IO_STATUS_BLOCK *result)
+{
+    if ((HandleToULong(file)&0xf0000003u)==0x50000003u) {
+        unsigned handle=HandleToULong(file);
+        if (GuiRequest(NULL,GUI_PIPE,10,&handle)) return STATUS_INVALID_HANDLE;
+    } else if (GetFileType(file)==FILE_TYPE_UNKNOWN) return STATUS_INVALID_HANDLE;
+    result->Status=STATUS_SUCCESS;
+    result->Information=0;
+    return STATUS_SUCCESS;
+}
+
 BOOL WINAPI PeekNamedPipe(HANDLE pipe,void *buffer,DWORD size,DWORD *read,DWORD *available,DWORD *message)
 {
     DWORD type=GetFileType(pipe);
     if (type==FILE_TYPE_PIPE) {
-        struct { DWORD handle,size; void *data; } args={HandleToULong(pipe),buffer ? size : 0,buffer};
+        struct { DWORD handle,size; void *data; DWORD remaining; } args={HandleToULong(pipe),buffer ? size : 0,buffer};
         DWORD error=GuiRequest(NULL,GUI_PIPE,2,(unsigned *)&args);
         if (error) { SetLastError(error); return FALSE; }
         if (read) *read=args.handle;
         if (available) *available=args.size;
-        if (message) *message=0;
+        if (message) *message=args.remaining;
         return TRUE;
     }
     SetLastError(type==FILE_TYPE_UNKNOWN ? ERROR_INVALID_HANDLE : ERROR_INVALID_FUNCTION);
@@ -43,13 +54,14 @@ BOOL WINAPI WaitNamedPipeW(const WCHAR *name,DWORD timeout)
         if (len<ARRAY_SIZE(device)) device[len]=name[len]=='/' ? '\\' : name[len];
         ++len;
     }
-    /* Wine checks the normalized pipe-device prefix before using
-       FSCTL_PIPE_WAIT. The compact guest accepts the local DOS pipe
-       namespace, which has no instances and needs no filesystem lookup. */
+    /* Match the local pipe namespace before asking the broker to wait. */
     DWORD error=ERROR_BAD_PATHNAME;
     if (len>=ARRAY_SIZE(device) && len<MAX_PATH &&
-        CompareStringOrdinal(device,ARRAY_SIZE(device),prefix,ARRAY_SIZE(device),TRUE)==CSTR_EQUAL)
-        error=len==ARRAY_SIZE(device) ? ERROR_INVALID_PARAMETER : ERROR_FILE_NOT_FOUND;
+        CompareStringOrdinal(device,ARRAY_SIZE(device),prefix,ARRAY_SIZE(device),TRUE)==CSTR_EQUAL) {
+        struct { DWORD timeout,pad; const WCHAR *name; } args={timeout,0,name+ARRAY_SIZE(device)};
+        error=len==ARRAY_SIZE(device) ? ERROR_INVALID_PARAMETER : GuiRequest(NULL,GUI_PIPE,9,(unsigned *)&args);
+        if (!error) return TRUE;
+    }
     SetLastError(error);
     return FALSE;
 }

@@ -642,7 +642,13 @@
     ["EnumTimeFormatsW","kernelbase.EnumTimeFormatsW"],
     ["VirtualLock","kernelbase.VirtualLock"],
     ["VirtualUnlock","kernelbase.VirtualUnlock"],
-    ["FlushViewOfFile","kernelbase.FlushViewOfFile"]
+    ["FlushViewOfFile","kernelbase.FlushViewOfFile"],
+    ["CreateNamedPipeW","kernelbase.CreateNamedPipeW"],
+    ["ConnectNamedPipe","kernelbase.ConnectNamedPipe"],
+    ["DisconnectNamedPipe","kernelbase.DisconnectNamedPipe"],
+    ["SetNamedPipeHandleState","kernelbase.SetNamedPipeHandleState"],
+    ["TransactNamedPipe","kernelbase.TransactNamedPipe"],
+    ["CancelIo","kernelbase.CancelIo"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

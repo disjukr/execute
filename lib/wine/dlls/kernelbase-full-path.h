@@ -130,7 +130,10 @@ static DWORD full_path_derive(const WCHAR *input,UINT n,WCHAR *out)
     WCHAR cwd[GUEST_CWD_CAPACITY];
     if (n>=4&&input[0]==L'\\'&&input[1]==L'?'&&input[2]==L'?'&&input[3]==L'\\')
         return ERROR_NOT_SUPPORTED;
-    if (type==RtlPathTypeLocalDevice||type==RtlPathTypeRootLocalDevice) {
+    if (type==RtlPathTypeLocalDevice && n>=9 && (input[2]==L'.'||input[2]==L'?') &&
+        full_path_matches_ascii(input+4,4,L"pipe") && input[8]==L'\\') {
+        mark=9; /* Keep the local NPFS device root during DOS normalization. */
+    } else if (type==RtlPathTypeLocalDevice||type==RtlPathTypeRootLocalDevice) {
         if (n<7||input[0]!=L'\\'||input[1]!=L'\\'||input[2]!=L'?'||input[3]!=L'\\')
             return ERROR_NOT_SUPPORTED;
         if (full_path_is_drive(input[4])&&input[5]==L':'&&input[6]==L'\\') {

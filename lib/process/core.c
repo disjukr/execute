@@ -628,7 +628,7 @@ uint32_t broker_section(unsigned process,unsigned handle,void *frames,unsigned s
 #define PIPE_HANDLE(h) (((uint64_t)(h)&~UINT64_C(0x0ffffffc))==0x50000003u)
 __attribute__((import_module("browser"),import_name("namedPipe")))
 int named_pipe(unsigned action,unsigned root,uint64_t name,unsigned chars,unsigned access,
-               unsigned flags,unsigned inbound,unsigned outbound);
+               unsigned flags,unsigned inbound,unsigned outbound,unsigned instances,unsigned timeout);
 static uint32_t pipe_result(int value,uint64_t output) {
     if (value>0) {
         uint64_t handle=(unsigned)value;
@@ -668,7 +668,7 @@ static unsigned duplicate_guest_object(uint64_t source_process,uint64_t source,u
     if (PIPE_HANDLE(source)) {
         if ((options&~3u) || (attributes&~2u)) return 0xc00000bb;
         if (!guest_can_access(output,8,WRITE)) return 0xc0000005;
-        return pipe_result(named_pipe(2,source,0,0,access,options|((attributes&2)<<1),0,0),output);
+        return pipe_result(named_pipe(2,source,0,0,access,options|((attributes&2)<<1),0,0,0,0),output);
     }
     if ((options&~2u) || (attributes&~2u)) return 0xc00000bb;
     if ((source&~GUEST_SECTION_MASK)==GUEST_SECTION_TAG) {
@@ -1217,11 +1217,24 @@ static uint32_t native_create_file(uint64_t output,unsigned access,uint64_t attr
             (units>=18 && !__builtin_memcmp(prefix,u"\\device\\namedpipe\\",36))) {
             if (attr.root>UINT32_MAX || (attr.flags&~0x42u) || attr.security || attr.quality)
                 return 0xc00000bb;
-            if (create_pipe && ((unsigned)stack_argument(64) || (unsigned)stack_argument(72) ||
-                (unsigned)stack_argument(80) || !(unsigned)stack_argument(88))) return 0xc00000bb;
-            if (!create_pipe && disposition!=1) return 0xc000000d;
+            unsigned flags=(attr.flags>>1)&1,instances=0,timeout=0;
+            if (create_pipe) {
+                unsigned type=stack_argument(64),read_mode=stack_argument(72),nonblock=stack_argument(80);
+                instances=stack_argument(88);
+                if (type>1 || read_mode>type || nonblock>1 || !instances ||
+                    (instances>255 && instances!=UINT32_MAX)) return 0xc000000d;
+                uint64_t interval=stack_argument(112);
+                if (interval) {
+                    int64_t ticks;
+                    if (!guest_can_access(interval,sizeof(ticks),READ)) return 0xc0000005;
+                    guest_read(&ticks,interval,sizeof(ticks));
+                    if (ticks<0) timeout=(0-(uint64_t)ticks)/10000;
+                }
+                flags|=(type<<1)|(read_mode<<2)|(nonblock<<3)|((share&3)<<4)|((disposition==2)<<6);
+            } else if (disposition!=1) return 0xc000000d;
             int value=named_pipe(create_pipe,(unsigned)attr.root,name.address,name.length/2,
-                access,(attr.flags>>1)&1,create_pipe ? stack_argument(96) : 0,create_pipe ? stack_argument(104) : 0);
+                access,flags,create_pipe ? stack_argument(96) : 0,create_pipe ? stack_argument(104) : 0,
+                instances,timeout);
             uint32_t status=pipe_result(value,output);
             io.status=status;
             io.information=status ? 0 : create_pipe ? 2 : 1;

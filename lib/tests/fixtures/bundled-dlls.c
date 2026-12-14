@@ -574,6 +574,43 @@ static void check_locale_enumeration(HMODULE kernel)
         ExitProcess(2182);
 }
 
+static void check_named_pipes(HMODULE kernel)
+{
+    HANDLE (WINAPI *create)(LPCWSTR,DWORD,DWORD,DWORD,DWORD,DWORD,DWORD,SECURITY_ATTRIBUTES *)=
+        (void *)required(kernel,"CreateNamedPipeW");
+    BOOL (WINAPI *connect)(HANDLE,OVERLAPPED *)=(void *)required(kernel,"ConnectNamedPipe");
+    BOOL (WINAPI *disconnect)(HANDLE)=(void *)required(kernel,"DisconnectNamedPipe");
+    BOOL (WINAPI *wait)(LPCWSTR,DWORD)=(void *)required(kernel,"WaitNamedPipeW");
+    BOOL (WINAPI *mode)(HANDLE,DWORD *,DWORD *,DWORD *)=(void *)required(kernel,"SetNamedPipeHandleState");
+    BOOL (WINAPI *cancel)(HANDLE)=(void *)required(kernel,"CancelIo");
+    BOOL (WINAPI *result)(HANDLE,OVERLAPPED *,DWORD *,BOOL)=(void *)required(kernel,"GetOverlappedResult");
+    BOOL (WINAPI *exchange)(HANDLE,void *,DWORD,void *,DWORD,DWORD *,OVERLAPPED *)=
+        (void *)required(kernel,"TransactNamedPipe");
+    static const WCHAR path[]=L"\\\\.\\pipe\\execute-bundled-pipe";
+    DWORD flags=PIPE_READMODE_MESSAGE;
+    HANDLE server=create(path,PIPE_ACCESS_DUPLEX|FILE_FLAG_OVERLAPPED,PIPE_TYPE_MESSAGE|flags,1,1024,1024,50,NULL);
+    if (server==INVALID_HANDLE_VALUE) ExitProcess(22000+GetLastError());
+    OVERLAPPED io={.hEvent=CreateEventW(NULL,TRUE,FALSE,NULL)};
+    if (!io.hEvent || !wait(path,1000) || connect(server,&io) || GetLastError()!=ERROR_IO_PENDING)
+        ExitProcess(2191);
+    HANDLE client=CreateFileW(path,GENERIC_READ|GENERIC_WRITE,0,NULL,OPEN_EXISTING,0,NULL);
+    DWORD n;
+    if (client==INVALID_HANDLE_VALUE || WaitForSingleObject(io.hEvent,5000)!=0 ||
+        !result(server,&io,&n,FALSE) || !mode(client,&flags,NULL,NULL)) ExitProcess(2192);
+    char buf[5];
+    if (!WriteFile(server,"42",2,&n,NULL) || !exchange(client,"abc",3,buf,5,&n,NULL) ||
+        n!=2 || buf[0]!='4' || buf[1]!='2') ExitProcess(2193);
+    if (ReadFile(server,buf,2,&n,NULL) || GetLastError()!=ERROR_MORE_DATA || n!=2 ||
+        buf[0]!='a' || buf[1]!='b' || !ReadFile(server,buf,5,&n,NULL) || n!=1 || buf[0]!='c')
+        ExitProcess(2194);
+    if (!disconnect(server) || !CloseHandle(client) || !ResetEvent(io.hEvent) ||
+        connect(server,&io) || GetLastError()!=ERROR_IO_PENDING || !cancel(server) ||
+        WaitForSingleObject(io.hEvent,5000)!=0 || result(server,&io,&n,FALSE) ||
+        GetLastError()!=ERROR_OPERATION_ABORTED) ExitProcess(2195);
+    CloseHandle(io.hEvent);
+    CloseHandle(server);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -593,6 +630,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_named_pipes(kernel32);
     check_console_lifetime(kernel32);
     check_runtime_environment(kernel32);
     check_locale_enumeration(kernel32);

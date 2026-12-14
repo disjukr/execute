@@ -13,6 +13,13 @@ static NTSTATUS guest_device_error(DWORD error)
     case ERROR_INSUFFICIENT_BUFFER: return STATUS_BUFFER_TOO_SMALL;
     case ERROR_NOT_A_REPARSE_POINT: return STATUS_NOT_A_REPARSE_POINT;
     case ERROR_BROKEN_PIPE: return STATUS_PIPE_BROKEN;
+    case ERROR_PIPE_CONNECTED: return STATUS_PIPE_CONNECTED;
+    case ERROR_PIPE_NOT_CONNECTED: return STATUS_PIPE_DISCONNECTED;
+    case ERROR_PIPE_LISTENING: return STATUS_PIPE_LISTENING;
+    case ERROR_NO_DATA: return STATUS_PIPE_EMPTY;
+    case ERROR_IO_PENDING: return STATUS_PENDING;
+    case ERROR_OPERATION_ABORTED: return STATUS_CANCELLED;
+    case ERROR_MORE_DATA: return STATUS_BUFFER_OVERFLOW;
     case ERROR_NOT_FOUND: return STATUS_NOT_FOUND;
     case ERROR_INVALID_FUNCTION: return STATUS_INVALID_DEVICE_REQUEST;
     case ERROR_NOT_SUPPORTED: return STATUS_NOT_SUPPORTED;
@@ -135,7 +142,21 @@ NTSTATUS WINAPI execute_fs_control(HANDLE file,HANDLE event,PIO_APC_ROUTINE apc,
     if (apc) return STATUS_NOT_SUPPORTED;
     DWORD saved=GetLastError(),done=0;
     NTSTATUS status=STATUS_SUCCESS;
-    if (code==FSCTL_PIPE_PEEK) {
+    if (code==FSCTL_PIPE_LISTEN || code==FSCTL_PIPE_TRANSCEIVE || code==FSCTL_PIPE_DISCONNECT) {
+        unsigned op=code==FSCTL_PIPE_LISTEN ? 7 : code==FSCTL_PIPE_TRANSCEIVE ? 8 : 5;
+        BOOL async=(event || context) && op!=5;
+        struct {
+            DWORD handle,input_len,output_len,done;
+            void *input,*output;
+            IO_STATUS_BLOCK *status;
+            HANDLE event;
+        } args={HandleToULong(file),in_len,out_len,0,in,out,async ? io : NULL,event};
+        if ((in_len && !in) || (out_len && !out)) return STATUS_ACCESS_VIOLATION;
+        DWORD err=GuiRequest(NULL,GUI_PIPE,op,(unsigned *)&args);
+        status=err ? guest_device_error(err) : STATUS_SUCCESS;
+        if (async) return status; /* the broker owns completion and signaling */
+        done=args.done;
+    } else if (code==FSCTL_PIPE_PEEK) {
         FILE_PIPE_PEEK_BUFFER *peek=out;
         const ULONG header=offsetof(FILE_PIPE_PEEK_BUFFER,Data);
         if (!peek || out_len<header) return STATUS_BUFFER_TOO_SMALL;
@@ -157,6 +178,17 @@ NTSTATUS WINAPI execute_fs_control(HANDLE file,HANDLE event,PIO_APC_ROUTINE apc,
     SetLastError(saved);
     return status;
 }
+
+static NTSTATUS guest_set_pipe_information(HANDLE file,IO_STATUS_BLOCK *io,FILE_PIPE_INFORMATION *info,
+                                            ULONG size,FILE_INFORMATION_CLASS kind)
+{
+    unsigned args[]={HandleToULong(file),info->ReadMode*2+info->CompletionMode};
+    DWORD error=GuiRequest(NULL,GUI_PIPE,6,args);
+    io->Information=0;
+    return io->Status=error ? guest_device_error(error) : STATUS_SUCCESS;
+}
+
+#include "wine-named-pipes.inc"
 
 NTSTATUS WINAPI execute_cancel_synchronous(HANDLE thread,IO_STATUS_BLOCK *target,IO_STATUS_BLOCK *io)
 {
