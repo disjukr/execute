@@ -853,7 +853,9 @@ EXPORT("new_guest_thread") uint32_t new_guest_thread(size_t stack, uintptr_t sta
                                                      unsigned flags, uintptr_t id, uintptr_t output, uintptr_t teb_out)
 {
     if (!start || stack > VA_LIMIT) return 0xc000000d;
-    size_t stack_size = stack ? (stack + PAGE-1) & ~(size_t)(PAGE-1) : 65536;
+    /* A zero request uses the same default as the guest main thread.
+     * A 64 KiB stack overflows in nested WinUI, DirectWrite and FreeType calls. */
+    size_t stack_size = stack ? (stack + PAGE-1) & ~(size_t)(PAGE-1) : EXECUTE_GUEST_STACK_SIZE;
     /* TEB, Wine shadow stack, and x64 stack use separate regions of this reservation. */
     size_t size = 0x4000 + 32768 + PAGE + stack_size;
     uintptr_t allocation = 0;
