@@ -117,6 +117,17 @@ static void check_composition_interop(ID3D11Device *gpu)
     IUnknown_Release(identity);
     if (FAILED(COMP_METHOD(projection,17,get_fn)(projection,&curve)) ||
         FAILED(IUnknown_QueryInterface(projection,&partner_id,(void **)&device))) ExitProcess(226);
+    struct frame_times {
+        LARGE_INTEGER last;
+        DXGI_RATIONAL rate;
+        LARGE_INTEGER current,frequency,next;
+    } frame;
+    typedef HRESULT (WINAPI *statistics_fn)(IUnknown *,struct frame_times *);
+    if (FAILED(COMP_METHOD(device,4,commit_fn)(device)) ||
+        FAILED(COMP_METHOD(device,5,statistics_fn)(device,&frame)) ||
+        frame.rate.Numerator!=60 || frame.rate.Denominator!=1 ||
+        frame.last.QuadPart>frame.current.QuadPart || frame.next.QuadPart<=frame.current.QuadPart ||
+        frame.next.QuadPart-frame.last.QuadPart>(frame.frequency.QuadPart+59)/60) ExitProcess(235);
     typedef UINT (WINAPI *max_texture_fn)(IUnknown *);
     if (FAILED(COMP_METHOD(device,59,commit_fn)(device)) ||
         COMP_METHOD(device,60,max_texture_fn)(device) != 2048 ||

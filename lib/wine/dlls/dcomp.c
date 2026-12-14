@@ -1128,7 +1128,28 @@ static HRESULT WINAPI from_shared_visual(device_iface *iface, HANDLE handle, REF
 
 #define TRANSFORMS create_translation,no_object,no_object,no_object,create_matrix,create_transform_group, \
     no_object,no_object,no_object,no_object,no_group,create_effect_group,create_rectangle_clip,no_object
-#define DEVICE_PREFIX device_query,device_addref,device_release,commit,not_implemented,not_implemented
+/* Guest composition is synchronous. Frame boundaries and clock waits
+ * share the performance counter epoch and a 60 Hz virtual desktop. */
+typedef struct {
+    LARGE_INTEGER last;
+    DXGI_RATIONAL rate;
+    LARGE_INTEGER current,frequency,next;
+} frame_statistics;
+static HRESULT WINAPI frame_times(device_iface *iface,frame_statistics *stats)
+{
+    if (!stats) return E_POINTER;
+    if (!QueryPerformanceFrequency(&stats->frequency) || !QueryPerformanceCounter(&stats->current))
+        return E_FAIL;
+    const LONGLONG hz=stats->frequency.QuadPart,now=stats->current.QuadPart;
+    if (hz<60) return E_FAIL;
+    const LONGLONG phase=now%hz,second=now-phase,frame=phase*60/hz;
+    stats->last.QuadPart=second+(frame*hz+59)/60;
+    stats->next.QuadPart=second+((frame+1)*hz+59)/60;
+    stats->rate=(DXGI_RATIONAL){60,1};
+    return S_OK;
+}
+static HRESULT WINAPI flush_composition(device_iface *iface) { return S_OK; }
+#define DEVICE_PREFIX device_query,device_addref,device_release,commit,flush_composition,frame_times
 #ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
 #define CREATE_SURFACE create_raster_surface
 #elif defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
@@ -1182,7 +1203,6 @@ static HRESULT WINAPI synchronized_commit(device_iface *iface,HANDLE sync)
     if (sync) return E_NOTIMPL;
     return commit(iface);
 }
-static HRESULT WINAPI flush_composition(device_iface *iface) { return S_OK; }
 static const void *const desktop_vt[] = {
     DEVICE2_PREFIX,create_target,no_handle_surface,create_source,
     no_shared_resource,no_resource_handle,from_shared_visual,
@@ -1381,7 +1401,11 @@ DWORD WINAPI DCompositionWaitForCompositorClock(UINT count,const HANDLE *handles
         SetLastError(ERROR_INVALID_PARAMETER);
         return WAIT_FAILED;
     }
-    DWORD tick=17-(GetTickCount()%17), wait=min(tick,timeout);
+    frame_statistics stats;
+    if (FAILED(frame_times(NULL,&stats))) { SetLastError(ERROR_GEN_FAILURE); return WAIT_FAILED; }
+    LONGLONG hz=stats.frequency.QuadPart;
+    DWORD tick=(DWORD)(((stats.next.QuadPart-stats.current.QuadPart)*1000+hz-1)/hz);
+    DWORD wait=min(tick,timeout);
     if (count) {
         DWORD result=WaitForMultipleObjects(count,handles,FALSE,wait);
         if (result!=WAIT_TIMEOUT) return result;
