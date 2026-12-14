@@ -1037,7 +1037,7 @@ static const void *const visual_private_vt[] = {
     [40]=relative_width, [41]=relative_height,
     [42 ... 63]=not_implemented
 };
-#if defined(EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE) || defined(EXECUTE_TEST_DCOMP_BROWSER_TEXTURE)
+#ifdef EXECUTE_TEST_DCOMP_SOFTWARE_TEXTURE
 static HRESULT WINAPI create_factory(device_iface *iface, IUnknown *renderer, void **out)
 {
     if (!out) return E_POINTER;
@@ -1137,10 +1137,10 @@ static const void *const desktop_vt[] = {
     query_batch,query_batch
 };
 _Static_assert(sizeof(desktop_vt)/sizeof(*desktop_vt)==47,"Desktop partner batch query ABI");
-/* FrameworkUdk DCompPrivates_SetCommitCompletionEvent uses slot 8. */
+/* WinAppSDK selects the commit notification event through slot 5. */
 static const void *const notification_vt[] = {
     device_query,device_addref,device_release,
-    not_implemented,not_implemented,not_implemented,not_implemented,not_implemented,
+    not_implemented,not_implemented,set_commit_event,not_implemented,not_implemented,
     set_commit_event,not_implemented,not_implemented,not_implemented,not_implemented
 };
 static const void *const target_vt[] = {target_query,target_addref,target_release,target_set_root};
@@ -1313,4 +1313,20 @@ HRESULT WINAPI DCompositionCreateTargetForHandle(HANDLE handle, void **out)
     *target=(struct shared_target){shared_target_vt,1,retained};
     *out=target;
     return S_OK;
+}
+
+/* The browser compositor uses a 60 Hz virtual desktop clock. A caller's
+ * wait handles precede the clock in the returned wait index. */
+DWORD WINAPI DCompositionWaitForCompositorClock(UINT count,const HANDLE *handles,DWORD timeout)
+{
+    if (count>=MAXIMUM_WAIT_OBJECTS || (count && !handles)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return WAIT_FAILED;
+    }
+    DWORD tick=17-(GetTickCount()%17), wait=min(tick,timeout);
+    if (count) {
+        DWORD result=WaitForMultipleObjects(count,handles,FALSE,wait);
+        if (result!=WAIT_TIMEOUT) return result;
+    } else Sleep(wait);
+    return timeout<tick ? WAIT_TIMEOUT : WAIT_OBJECT_0+count;
 }

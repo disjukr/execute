@@ -13,8 +13,10 @@ struct browser_raster {
     ULONG refs;
     device *dev;
     UINT width,height,snapshot;
+    DXGI_FORMAT format;
     BOOL opaque;
-    IDXGISurface *update;
+    IDXGIDevice *renderer;
+    IDXGISurface *update,*backing;
 };
 static ULONG WINAPI browser_raster_retain(browser_raster *s) { return ++s->refs; }
 static void close_browser_update(browser_raster *s)
@@ -29,7 +31,9 @@ static ULONG WINAPI browser_raster_release(browser_raster *s)
     if (!refs)
     {
         if(s->update) close_browser_update(s);
+        if (s->backing) IDXGISurface_Release(s->backing);
         ExecuteDxgiDropSnapshot(s->snapshot);
+        IDXGIDevice_Release(s->renderer);
         drop(s->dev);
         dispose(s);
     }
@@ -58,15 +62,21 @@ static HRESULT WINAPI browser_raster_begin(browser_raster *s,const RECT *rect,RE
     if (s->dev->browser_drawing) return BROWSER_IN_DRAW;
     if (rect && (rect->left<0 || rect->top<0 || rect->right<=rect->left || rect->bottom<=rect->top ||
                 (UINT)rect->right>s->width || (UINT)rect->bottom>s->height)) return E_INVALIDARG;
-    if (rect && (rect->left || rect->top || (UINT)rect->right!=s->width || (UINT)rect->bottom!=s->height))
+    const BOOL retained=typed && s->format==DXGI_FORMAT_R8G8B8A8_UNORM;
+    if (!retained && rect && (rect->left || rect->top || (UINT)rect->right!=s->width || (UINT)rect->bottom!=s->height))
         return E_NOTIMPL; // Dirty/atlas regions need a retained GPU subregion copy.
-    const DXGI_SURFACE_DESC desc={s->width,s->height,DXGI_FORMAT_B8G8R8A8_UNORM,{1,0}};
+    const DXGI_SURFACE_DESC desc={s->width,s->height,s->format,{1,0}};
     HRESULT hr;
 #ifdef EXECUTE_TEST_DCOMP_D3D11_COM
-    if (typed)
+    if (retained && s->backing) {
+        hr=IDXGISurface_QueryInterface(s->backing,iid,out);
+        if (FAILED(hr)) return hr;
+        s->update=s->backing;
+        IDXGISurface_AddRef(s->update);
+    } else if (typed)
     {
         ID3D11Device *gpu;
-        if (FAILED(hr=IDXGIDevice_QueryInterface(s->dev->renderer,&IID_ID3D11Device,(void **)&gpu)))
+        if (FAILED(hr=IDXGIDevice_QueryInterface(s->renderer,&IID_ID3D11Device,(void **)&gpu)))
             return hr;
 #ifdef EXECUTE_TEST_DCOMP_D3D11_RTV
         const UINT bind=D3D11_BIND_RENDER_TARGET;
@@ -80,27 +90,49 @@ static HRESULT WINAPI browser_raster_begin(browser_raster *s,const RECT *rect,RE
         if (FAILED(hr)) return hr;
         hr=ID3D11Texture2D_QueryInterface(texture,&IID_IDXGISurface,(void **)&s->update);
         if (FAILED(hr)) { ID3D11Texture2D_Release(texture); return hr; }
+        if (retained) {
+            s->backing=s->update;
+            IDXGISurface_AddRef(s->backing);
+        }
         *out=texture;
     }
     else
 #endif
     {
-        hr=IDXGIDevice_CreateSurface(s->dev->renderer,&desc,1,DXGI_CPU_ACCESS_DYNAMIC,NULL,&s->update);
+        hr=IDXGIDevice_CreateSurface(s->renderer,&desc,1,DXGI_CPU_ACCESS_DYNAMIC,NULL,&s->update);
         if (FAILED(hr)) return hr;
         IDXGISurface_AddRef(s->update);
         *out=s->update;
     }
+#ifdef EXECUTE_TEST_DCOMP_D3D11_COM
+    if (retained) {
+        /* ID3D11PartnerDevice guards keep D2D clears inside the update. */
+        static const IID partner={0x26c5dc23,0xe49c,0x4b0a,{0x8f,0x79,0xe7,0xb1,0xac,0x80,0x4d,0x32}};
+        IUnknown *owner;
+        hr=IDXGIDevice_QueryInterface(s->renderer,&partner,(void **)&owner);
+        if (FAILED(hr)) {
+            IUnknown_Release((IUnknown *)*out);
+            *out=NULL;
+            close_browser_update(s);
+            return hr;
+        }
+        const void *const *methods=(const void *const *)owner->lpVtbl;
+        void (WINAPI *set_guard)(IUnknown *,ID3D11Texture2D *,RECT)=(void *)methods[6];
+        set_guard(owner,*out,rect ? *rect : (RECT){0,0,s->width,s->height});
+        IUnknown_Release(owner);
+    }
+#endif
     s->dev->browser_drawing=s;
-    *offset=(POINT){0,0};
+    *offset=rect ? (POINT){rect->left,rect->top} : (POINT){0,0};
     return S_OK;
 }
 static HRESULT WINAPI browser_raster_end(browser_raster *s)
 {
     if (!s->update) return BROWSER_NOT_IN_DRAW;
     UINT token;
-    const HRESULT hr=ExecuteDxgiFreezeSurfaceWithAlpha(s->dev->renderer,s->update,s->opaque,&token);
-    if (FAILED(hr)) return hr;
+    const HRESULT hr=ExecuteDxgiFreezeSurfaceWithAlpha(s->renderer,s->update,s->opaque,&token);
     close_browser_update(s);
+    if (FAILED(hr)) return hr;
     const UINT previous=s->snapshot;
     s->snapshot=token;
     ExecuteDxgiDropSnapshot(previous);
@@ -113,21 +145,91 @@ static const void *const browser_raster_vt[]={
     browser_raster_query,browser_raster_retain,browser_raster_release,browser_raster_begin,browser_raster_end,
     browser_suspend,browser_suspend,browser_scroll
 };
-static HRESULT WINAPI create_browser_surface(device_iface *iface,UINT width,UINT height,
+static HRESULT create_surface_on(device_iface *iface,IDXGIDevice *renderer,UINT width,UINT height,
                                               unsigned format,unsigned alpha,void **out)
 {
-    if (!iface->owner->renderer) return no_surface(iface,width,height,format,alpha,out);
+    if (!renderer) return no_surface(iface,width,height,format,alpha,out);
     if (!out) return E_POINTER;
     *out=NULL;
     if (!width || !height) return E_INVALIDARG;
-    if (width>DCOMP_RASTER_MAX_EDGE || height>DCOMP_RASTER_MAX_EDGE || format!=DXGI_FORMAT_B8G8R8A8_UNORM ||
+    if (width>GRAPHICS_RENDER_TARGET_MAX_EDGE || height>GRAPHICS_RENDER_TARGET_MAX_EDGE ||
+        (format!=DXGI_FORMAT_B8G8R8A8_UNORM && format!=DXGI_FORMAT_R8G8B8A8_UNORM) ||
         (alpha!=DXGI_ALPHA_MODE_PREMULTIPLIED && alpha!=DXGI_ALPHA_MODE_IGNORE &&
          alpha!=DXGI_ALPHA_MODE_UNSPECIFIED)) return E_NOTIMPL;
     browser_raster *s=allocate(sizeof(*s));
     if (!s) return E_OUTOFMEMORY;
-    *s=(browser_raster){.vt=browser_raster_vt,.refs=1,.dev=iface->owner,.width=width,.height=height,
+    *s=(browser_raster){.vt=browser_raster_vt,.refs=1,.dev=iface->owner,.width=width,.height=height,.format=format,
         .opaque=alpha!=DXGI_ALPHA_MODE_PREMULTIPLIED};
+    s->renderer=renderer;
+    IDXGIDevice_AddRef(renderer);
     retain(s->dev);
     *out=s;
+    return S_OK;
+}
+
+static HRESULT WINAPI create_browser_surface(device_iface *iface,UINT width,UINT height,
+                                              unsigned format,unsigned alpha,void **out)
+{
+    return create_surface_on(iface,iface->owner->renderer,width,height,format,alpha,out);
+}
+
+/* The factory's renderer can differ from the composition device's default.
+ * Each surface retains the selected renderer for its whole draw lifetime. */
+typedef struct {
+    vtbl vt;
+    ULONG refs;
+    device_iface *owner;
+    IDXGIDevice *renderer;
+} surface_factory;
+static ULONG WINAPI factory_add(surface_factory *factory) { return ++factory->refs; }
+static ULONG WINAPI factory_drop(surface_factory *factory)
+{
+    ULONG refs=--factory->refs;
+    if (!refs) {
+        IDXGIDevice_Release(factory->renderer);
+        device_release(factory->owner);
+        dispose(factory);
+    }
+    return refs;
+}
+static HRESULT WINAPI factory_query(surface_factory *factory,REFIID iid,void **out)
+{
+    static const IID factory_iid={0xe334bc12,0x3937,0x4e02,{0x85,0xeb,0xfc,0xf4,0xeb,0x30,0xd2,0xc8}};
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!same_iid(iid,&unknown_iid) && !same_iid(iid,&factory_iid)) return E_NOINTERFACE;
+    *out=factory;
+    factory_add(factory);
+    return S_OK;
+}
+static HRESULT WINAPI factory_create_surface(surface_factory *factory,UINT width,UINT height,
+                                             unsigned format,unsigned alpha,void **out)
+{
+    return create_surface_on(factory->owner,factory->renderer,width,height,format,alpha,out);
+}
+static HRESULT WINAPI factory_virtual(surface_factory *factory,UINT w,UINT h,unsigned format,unsigned alpha,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    return E_NOTIMPL;
+}
+static const void *const factory_vt[]={factory_query,factory_add,factory_drop,factory_create_surface,factory_virtual};
+static HRESULT WINAPI create_factory(device_iface *iface,IUnknown *renderer,void **out)
+{
+    IDXGIDevice *dxgi=NULL;
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!renderer) return E_INVALIDARG;
+    HRESULT hr=IUnknown_QueryInterface(renderer,&IID_IDXGIDevice,(void **)&dxgi);
+    if (FAILED(hr)) return hr;
+    if (!ExecuteDxgiAttestDevice(renderer,dxgi)) {
+        IDXGIDevice_Release(dxgi);
+        return E_NOINTERFACE;
+    }
+    surface_factory *factory=allocate(sizeof(*factory));
+    if (!factory) { IDXGIDevice_Release(dxgi); return E_OUTOFMEMORY; }
+    *factory=(surface_factory){factory_vt,1,iface,dxgi};
+    device_addref(iface);
+    *out=factory;
     return S_OK;
 }

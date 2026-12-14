@@ -29,7 +29,7 @@ static HRESULT atlas_paint(struct browser_surface *s,const void *bytes,UINT size
     if (s->desc.Format==DXGI_FORMAT_B8G8R8A8_UNORM) {BYTE tmp=rgb[0];rgb[0]=rgb[2];rgb[2]=tmp;}
     const BYTE *mask=(const BYTE *)bytes+32;
     for (INT j=r.top;j<r.bottom;j++) {
-        BYTE *q=s->atlas+(j*stride+r.left)*bpp;
+        BYTE *q=(s->atlas?s->atlas:s->scratch)+(j*stride+r.left)*bpp;
         if (bpp==1 && clear) {memset(q,alpha,r.right-r.left);continue;}
         for (INT i=r.left;i<r.right;i++,q+=bpp) {
             UINT a=size<=32?alpha:(alpha*mask[(j-y)*w+i-x]+127)/255;

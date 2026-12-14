@@ -58,7 +58,7 @@ static BOOL indexed_draw(struct fixture_context *c,UINT count,UINT first,INT bas
     struct browser_surface *dst=c->compositor_target;
     struct fixture_buffer *vb=c->bound_vertex,*ib=c->index,*cb=c->constants[0][0];
     BOOL masked=FALSE;
-    if (!dst || !dst->atlas || (dst->desc.Format!=DXGI_FORMAT_R8G8B8A8_UNORM &&
+    if (!dst || (!dst->atlas && !dst->scratch) || (dst->desc.Format!=DXGI_FORMAT_R8G8B8A8_UNORM &&
         dst->desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM) ||
         !vb || !vb->vertices || !ib || !ib->vertices || !cb || !cb->vertices ||
         vb->mapped || ib->mapped || cb->mapped || cb->desc.ByteWidth<16 ||
@@ -76,7 +76,7 @@ static BOOL indexed_draw(struct fixture_context *c,UINT count,UINT first,INT bas
      * by an earlier atlas copy. */
     RECT clip=c->compositor_clip;
     struct raster_triangle packet={
-        .target={dst->atlas,dst->desc.Width,dst->desc.Height,
+        .target={dst->atlas ? dst->atlas : dst->scratch,dst->desc.Width,dst->desc.Height,
                  dst->desc.Format==DXGI_FORMAT_B8G8R8A8_UNORM?RASTER_BGRA:RASTER_RGBA},
         .clip={clip.left,clip.top,clip.right,clip.bottom},.linear=c->linear_mask,
     };

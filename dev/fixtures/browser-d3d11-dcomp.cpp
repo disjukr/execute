@@ -20,6 +20,28 @@ extern "C" void start()
     if (!window) ExitProcess(72);
     IDCompositionDesktopDevice *scene;
     check(DCompositionCreateDevice3(device,__uuidof(IDCompositionDesktopDevice),(void **)&scene));
+    // WinAppSDK draws wide RGBA rows using a separate surface factory.
+    IDCompositionSurfaceFactory *factory;
+    check(scene->CreateSurfaceFactory(device,&factory));
+    IDCompositionSurface *row;
+    check(factory->CreateSurface(750,33,DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_ALPHA_MODE_PREMULTIPLIED,&row));
+    factory->Release();
+    ID3D11Texture2D *tile;
+    POINT origin;
+    check(row->BeginDraw(nullptr,__uuidof(ID3D11Texture2D),(void **)&tile,&origin));
+    ID3D11RenderTargetView *rowView;
+    check(device->CreateRenderTargetView(tile,nullptr,&rowView));
+    const float transparent[4]={};
+    context->ClearRenderTargetView(rowView,transparent);
+    rowView->Release();
+    tile->Release();
+    check(row->EndDraw());
+    RECT dirty={22,11,169,24};
+    check(row->BeginDraw(&dirty,__uuidof(ID3D11Texture2D),(void **)&tile,&origin));
+    if (origin.x!=dirty.left || origin.y!=dirty.top) ExitProcess(74);
+    tile->Release();
+    check(row->EndDraw());
+    row->Release();
     IDCompositionTarget *target;
     check(scene->CreateTargetForHwnd(window,TRUE,&target));
     IDCompositionVisual2 *visual;

@@ -603,13 +603,29 @@ static HRESULT dxgi_factory_create(REFIID iid,void **out,BOOL extended)
 
 #if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_RTV_FIXTURE)
 #include "atlas-paint.inc"
+/* Non-shared RGBA targets combine D2D paints and indexed meshes in draw
+ * order. Keep their pixels until the browser captures the completed frame. */
+static HRESULT ensure_composition_pixels(struct browser_surface *s)
+{
+    if (s->atlas) return S_OK;
+    if (s->desc.Format!=DXGI_FORMAT_R8G8B8A8_UNORM ||
+        !(s->texture_desc.BindFlags&D3D11_BIND_RENDER_TARGET)) return DXGI_ERROR_UNSUPPORTED;
+    if (!s->scratch) {
+        SIZE_T bytes=(SIZE_T)s->desc.Width*s->desc.Height*4;
+        s->scratch=heap_alloc(bytes);
+        if (!s->scratch) return E_OUTOFMEMORY;
+        memset(s->scratch,0,bytes);
+    }
+    return S_OK;
+}
 static HRESULT submit_paint(IDXGISurface *iface,const void *bytes,UINT size,UINT command)
 {
     if (!iface || iface->lpVtbl!=&surface_vtbl || !bytes || size<16 || size>65536) return E_INVALIDARG;
     struct browser_surface *surface=surface_impl(iface);
-    if (surface->atlas) {
+    if (surface->atlas || surface->desc.Format==DXGI_FORMAT_R8G8B8A8_UNORM) {
         if (InterlockedCompareExchange(&surface->busy,2,0)) return DXGI_ERROR_INVALID_CALL;
-        HRESULT hr=atlas_paint(surface,bytes,size,command);
+        HRESULT hr=ensure_composition_pixels(surface);
+        if (SUCCEEDED(hr)) hr=atlas_paint(surface,bytes,size,command);
         if (SUCCEEDED(hr)) surface->uploaded=TRUE;
         InterlockedExchange(&surface->busy,0);
         return hr;
@@ -636,12 +652,20 @@ HRESULT WINAPI ExecuteDxgiComposite(IDXGISurface *iface,struct compositor_render
     struct browser_surface *s=surface_impl(iface);
     struct fixture_context *c=&s->device->immediate;
     IDXGISurface_AddRef(iface);
+    HRESULT hr=ensure_composition_pixels(s);
+    if (FAILED(hr)) { IDXGISurface_Release(iface); return hr; }
     struct browser_surface *previous=c->compositor_target;
     RECT previous_clip=c->compositor_clip;
     c->compositor_clip=(RECT){max(0,min(s->desc.Width,clip[0])),max(0,min(s->desc.Height,clip[1])),
         max(0,min(s->desc.Width,clip[2])),max(0,min(s->desc.Height,clip[3]))};
+    if (s->guarded) {
+        RECT *r=&c->compositor_clip;
+        r->left=max(r->left,s->guard.left); r->right=min(r->right,s->guard.right);
+        r->top=max(r->top,s->guard.top); r->bottom=min(r->bottom,s->guard.bottom);
+    }
     c->compositor_target=s;
-    HRESULT hr=renderer->lpVtbl->render(renderer);
+    hr=renderer->lpVtbl->render(renderer);
+    if (SUCCEEDED(hr) && s->scratch && !s->atlas) s->uploaded=TRUE;
     c->compositor_target=previous;
     c->compositor_clip=previous_clip;
     IDXGISurface_Release(iface);
