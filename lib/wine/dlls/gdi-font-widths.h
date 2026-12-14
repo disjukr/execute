@@ -1,0 +1,119 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later
+ * Use the DC's retained face, cmap and scaling just like text output. */
+static BOOL character_metrics(HDC hdc,UINT first,UINT last,INT *widths,ABC *abc)
+{
+    if (first>last || last>0xffff || (!abc && !widths)) return FALSE;
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    browser_device *device=(browser_device *)dc->physDev;
+    BOOL ok=dc->physDev!=&dc->nulldrv && device->selected_face && dc->attr->map_mode==MM_TEXT;
+    if (ok) {
+        const struct gdi_face_design *face=&device->selected_face->face;
+        UINT scale=device->selected_scale;
+        for (UINT c=first;c<=last;++c) {
+            UINT glyph=sfnt_glyph_index(face,c);
+            if (glyph>=face->glyph_count) glyph=0;
+            INT width=sfnt_glyph_advance(face,scale,glyph);
+            if (widths) { *widths++=width; continue; }
+            const BYTE *loc=face->locations.bytes;
+            ULONG begin=face->long_offsets ? sfnt_u32(loc+4*glyph) : 2*sfnt_u16(loc+2*glyph);
+            ULONG end=face->long_offsets ? sfnt_u32(loc+4*glyph+4) : 2*sfnt_u16(loc+2*glyph+2);
+            if (end<begin || end>face->outlines.size || (end!=begin && end-begin<10)) {
+                ok=FALSE;
+                break;
+            }
+            INT left=0,right=0;
+            if (end>begin) {
+                const BYTE *data=face->outlines.bytes+begin;
+                left=scale_face_int(sfnt_i16(data+2),scale,65536);
+                right=scale_face_int(sfnt_i16(data+6),scale,65536);
+                if (right<left) { ok=FALSE; break; }
+            }
+            *abc++=(ABC){left,right-left,width-right};
+        }
+    }
+    release_dc_ptr(dc);
+    return ok;
+}
+
+BOOL WINAPI GetCharWidth32W(HDC dc,UINT first,UINT last,INT *widths)
+{
+    return character_metrics(dc,first,last,widths,NULL);
+}
+
+BOOL WINAPI GetCharABCWidthsW(HDC dc,UINT first,UINT last,ABC *abc)
+{
+    return character_metrics(dc,first,last,NULL,abc);
+}
+
+UINT WINAPI GetOutlineTextMetricsW(HDC hdc,UINT capacity,OUTLINETEXTMETRICW *out)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return 0;
+    browser_device *device=(browser_device *)dc->physDev;
+    if (dc->physDev==&dc->nulldrv || !device->selected_face || dc->attr->map_mode!=MM_TEXT) {
+        release_dc_ptr(dc);
+        return 0;
+    }
+    const struct registered_font_resource *resource=device->selected_face;
+    const struct gdi_face_design *face=&resource->face;
+    struct sfnt_view file={resource->bytes,resource->byte_size};
+    UINT count=sfnt_u16(file.bytes+4),scale=device->selected_scale;
+    const BYTE *head=sfnt_table(file,count,0x68656164).bytes;
+    const BYTE *hhea=sfnt_table(file,count,0x68686561).bytes;
+    const BYTE *post=sfnt_table(file,count,0x706f7374).bytes;
+    const BYTE *os=face->os2.bytes;
+    /* OUTLINETEXTMETRICW contains byte offsets relative to the structure. */
+    struct { OUTLINETEXTMETRICW info; WCHAR strings[4*128]; } data={0};
+    OUTLINETEXTMETRICW *m=&data.info;
+    UINT size=sizeof(*m);
+    PSTR *fields[]={&m->otmpFamilyName,&m->otmpFaceName,&m->otmpStyleName,&m->otmpFullName};
+    const UINT ids[]={1,4,2,4};
+    for (UINT i=0;i<4;i++) {
+        WCHAR *name=(WCHAR *)((BYTE *)m+size);
+        if (!sfnt_name(face->names,ids[i],ids[i],name,128)) {
+            if (i==2) name[0]=0;
+            else region_memcpy(name,face->family,sizeof(face->family));
+        }
+        *fields[i]=(PSTR)(ULONG_PTR)size;
+        do { size+=sizeof(WCHAR); } while (*name++);
+    }
+    m->otmSize=size;
+    m->otmTextMetrics=device->selected_metrics;
+    region_memcpy(&m->otmPanoseNumber,os+32,sizeof(PANOSE));
+    m->otmfsSelection=sfnt_u16(os+62);
+    m->otmfsType=sfnt_u16(os+8);
+    m->otmsCharSlopeRise=sfnt_i16(hhea+18);
+    m->otmsCharSlopeRun=sfnt_i16(hhea+20);
+    m->otmItalicAngle=(LONG)sfnt_u32(post+4)/65536*10;
+    m->otmEMSquare=face->em;
+#define OTM_SCALE(p) scale_face_int(sfnt_i16(p),scale,65536)
+    m->otmAscent=OTM_SCALE(os+68);
+    m->otmDescent=OTM_SCALE(os+70);
+    m->otmLineGap=OTM_SCALE(os+72);
+    if (face->os2.size>=90) {
+        m->otmsXHeight=OTM_SCALE(os+86);
+        m->otmsCapEmHeight=OTM_SCALE(os+88);
+    }
+    m->otmrcFontBox=(RECT){OTM_SCALE(head+36),OTM_SCALE(head+42),OTM_SCALE(head+40),OTM_SCALE(head+38)};
+    m->otmMacAscent=OTM_SCALE(hhea+4);
+    m->otmMacDescent=OTM_SCALE(hhea+6);
+    m->otmMacLineGap=OTM_SCALE(hhea+8);
+    m->otmusMinimumPPEM=sfnt_u16(head+46);
+    m->otmptSubscriptSize=(POINT){OTM_SCALE(os+10),OTM_SCALE(os+12)};
+    m->otmptSubscriptOffset=(POINT){OTM_SCALE(os+14),OTM_SCALE(os+16)};
+    m->otmptSuperscriptSize=(POINT){OTM_SCALE(os+18),OTM_SCALE(os+20)};
+    m->otmptSuperscriptOffset=(POINT){OTM_SCALE(os+22),OTM_SCALE(os+24)};
+    m->otmsStrikeoutSize=OTM_SCALE(os+26);
+    m->otmsStrikeoutPosition=OTM_SCALE(os+28);
+    m->otmsUnderscorePosition=OTM_SCALE(post+8);
+    m->otmsUnderscoreSize=OTM_SCALE(post+10);
+#undef OTM_SCALE
+    release_dc_ptr(dc);
+    if (out) {
+        size=min(capacity,size);
+        m->otmSize=size;
+        region_memcpy(out,m,size);
+    }
+    return size;
+}

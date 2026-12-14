@@ -545,6 +545,30 @@ DWORD WINAPI SHRestricted(RESTRICTIONS restriction)
 
 #include "shell-known-folders.h"
 #include "shell-execute.h"
+
+/* Shell32 ordinal 102. Guest shell and external classes share the COM
+ * class table. Keep COM demand-loaded for non-COM shell clients. */
+HRESULT WINAPI SHCoCreateInstance(LPCWSTR text,const CLSID *clsid,IUnknown *outer,REFIID iid,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!clsid && !text) return REGDB_E_CLASSNOTREG;
+    HMODULE module=GetModuleHandleW(L"combase.dll");
+    if (!module) module=LoadLibraryW(L"combase.dll");
+    if (!module) return HRESULT_FROM_WIN32(GetLastError());
+    CLSID parsed;
+    if (!clsid) {
+        HRESULT (WINAPI *parse)(LPCOLESTR,CLSID *)=(void *)GetProcAddress(module,"CLSIDFromString");
+        if (!parse) return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+        HRESULT hr=parse(text,&parsed);
+        if (FAILED(hr)) return hr;
+        clsid=&parsed;
+    }
+    HRESULT (WINAPI *create)(REFCLSID,IUnknown *,DWORD,REFIID,void **) =
+        (void *)GetProcAddress(module,"CoCreateInstance");
+    if (!create) return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+    return create(clsid,outer,CLSCTX_INPROC_SERVER,iid,out);
+}
 #include "shell-items.h"
 #include "shell-storage-folder.h"
 #include "shell-fileinfo-metadata.h"

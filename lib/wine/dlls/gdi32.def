@@ -280,4 +280,21 @@ SaveDC=NtGdiSaveDC @294
 RestoreDC=NtGdiRestoreDC @295
 ExecuteFontGlyphRun @296
 ExecuteFontAdvances @297
+SetWorldTransform @298
+GetCharWidth32W @299
+ExtCreatePen @300
+PolyBezier @301
+SetGraphicsMode @302
+SetDCBrushColor @303
+ModifyWorldTransform @304
+CreateFontIndirectA @305
+GetOutlineTextMetricsW @306
+GetCharABCWidthsW @307
+GetWorldTransform @308
+GetDCBrushColor @309
+CombineTransform @310
+ScriptStringAnalyse @311
+ScriptStringOut @312
+ScriptStringFree @313
+ScriptIsComplex @314
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME

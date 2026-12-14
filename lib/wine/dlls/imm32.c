@@ -37,6 +37,15 @@ HRESULT WINAPI CtfImmSetCiceroStartInThread(BOOL started)
 
 /* The browser owns composition and sends committed text through the guest
  * input queue. No guest HWND has a legacy input context associated with it. */
+BOOL WINAPI ImmDisableIME(DWORD thread)
+{
+    /* Wine accepts only the calling thread, zero, or the whole process.
+     * All guest threads already have legacy HIMCs disabled. Keep TSF and
+     * browser composition independent of this request. */
+    DWORD current=*(DWORD *)((BYTE *)NtCurrentTeb()+0x48);
+    return !thread || thread==current || thread==MAXDWORD;
+}
+
 static HIMC NtUserGetWindowInputContext(HWND hwnd)
 {
     return NULL;

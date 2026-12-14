@@ -52,7 +52,7 @@ static const struct gdi_dc_funcs font_driver={.pCreateDC=attach_display};
 #define GET_DC_PHYSDEV(dc,fn) ((dc)->physDev)
 static BOOL store_brush_pattern(const LOGBRUSH *,struct brush_pattern *);
 static void free_brush_pattern(struct brush_pattern *pattern) { free(pattern->info); }
-static HBRUSH white_brush,black_brush,hollow_brush;
+static HBRUSH white_brush,black_brush,hollow_brush,dc_brush;
 static HBRUSH create_hollow_brush(void);
 static HPEN black_pen,white_pen,null_pen;
 static HFONT system_font;
@@ -60,9 +60,10 @@ static HFONT get_system_font(void);
 HGDIOBJ WINAPI GetStockObject(int index)
 {
     if (index==SYSTEM_FONT) return get_system_font();
-    if (index==WHITE_BRUSH || index==BLACK_BRUSH || index==HOLLOW_BRUSH) {
+    if (index==WHITE_BRUSH || index==BLACK_BRUSH || index==HOLLOW_BRUSH || index==DC_BRUSH) {
         pthread_mutex_lock(&gdi_lock);
-        HBRUSH *slot=index==WHITE_BRUSH ? &white_brush : index==BLACK_BRUSH ? &black_brush : &hollow_brush;
+        HBRUSH *slot=index==WHITE_BRUSH ? &white_brush : index==BLACK_BRUSH ? &black_brush :
+            index==DC_BRUSH ? &dc_brush : &hollow_brush;
         if (!*slot) *slot=index==HOLLOW_BRUSH ? create_hollow_brush() :
             CreateSolidBrush(index==WHITE_BRUSH ? RGB(255,255,255) : RGB(0,0,0));
         HBRUSH result=*slot;
@@ -593,6 +594,7 @@ static struct registered_font_resource *realize_gdi_face(const LOGFONTW *request
     return NULL;
 }
 
+#include "gdi-font-widths.h"
 BOOL WINAPI GetTextMetricsW(HDC hdc,TEXTMETRICW *metrics)
 {
     if (!metrics) return FALSE;
@@ -829,14 +831,16 @@ static BOOL map_axis(int value,int in_org,int out_org,int input,int output,int *
     *mapped=(int)(scaled+out_org);
     return TRUE;
 }
+#include "gdi-world-transform.h"
 static BOOL identity_mapping(const DC *dc)
 {
     const DC_ATTR *a=dc->attr;
-    return a->wnd_ext.cx==a->vport_ext.cx && a->wnd_ext.cy==a->vport_ext.cy &&
+    return world_identity(&dc->xformWorld2Wnd) && a->wnd_ext.cx==a->vport_ext.cx && a->wnd_ext.cy==a->vport_ext.cy &&
            a->wnd_org.x==a->vport_org.x && a->wnd_org.y==a->vport_org.y;
 }
 static BOOL map_point(DC *dc,POINT input,POINT *output,BOOL inverse)
 {
+    if (!world_identity(&dc->xformWorld2Wnd)) return world_point(dc,input,output,inverse);
     if (identity_mapping(dc)) { *output=input; return TRUE; }
     DC_ATTR *a=dc->attr;
     POINT in_org=inverse ? a->vport_org : a->wnd_org;
@@ -1650,7 +1654,7 @@ static BOOL prepare_brush(const paint_target *target,HBRUSH handle,const DC *dc,
         return TRUE;
     }
     BOOL ok=paint->hollow || (brush->logbrush.lbStyle==BS_SOLID &&
-        resolve_paint_color(target,brush->logbrush.lbColor,&paint->solid));
+        resolve_paint_color(target,handle==dc_brush ? dc->attr->brush_color : brush->logbrush.lbColor,&paint->solid));
     GDI_ReleaseObj(handle);
     return ok;
 }
@@ -2158,7 +2162,7 @@ BOOL WINAPI DeleteObject(HGDIOBJ obj)
         if (restricted) return FALSE;
     }
     return obj && obj!=stock_bitmap && obj!=white_brush && obj!=black_brush &&
-           obj!=hollow_brush && obj!=black_pen &&
+           obj!=hollow_brush && obj!=dc_brush && obj!=black_pen &&
            obj!=white_pen && obj!=null_pen && NtGdiDeleteObjectApp(obj);
 }
 static HPEN create_cosmetic_pen(int style,COLORREF color)
@@ -2176,6 +2180,28 @@ HPEN WINAPI CreatePen(int style,int width,COLORREF color)
 {
     if (style!=PS_NULL && (style!=PS_SOLID || width < -1 || width > 1)) return NULL;
     return create_cosmetic_pen(style,color);
+}
+/* Both geometric and cosmetic solid strokes of one device pixel are
+ * represented by the compact brush/pen path. Wider and patterned pens
+ * need joins, caps and dash phases that this path cannot represent. */
+HPEN WINAPI ExtCreatePen(DWORD style,DWORD width,const LOGBRUSH *brush,DWORD count,const DWORD *entries)
+{
+    if (!brush || count || (style&PS_STYLE_MASK)==PS_USERSTYLE) {
+        RtlSetLastWin32Error(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    if ((style&PS_STYLE_MASK)==PS_NULL || brush->lbStyle==BS_NULL)
+        return create_cosmetic_pen(PS_NULL,0);
+    if ((style&PS_TYPE_MASK)==PS_COSMETIC && width!=1) {
+        RtlSetLastWin32Error(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    if (width>1 || brush->lbStyle!=BS_SOLID ||
+        ((style&PS_STYLE_MASK)!=PS_SOLID && (style&PS_STYLE_MASK)!=PS_ALTERNATE)) {
+        RtlSetLastWin32Error(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    return create_cosmetic_pen(style&PS_STYLE_MASK,brush->lbColor);
 }
 HPEN WINAPI ExecuteCreateFocusPen(void)
 {
@@ -2780,6 +2806,27 @@ BOOL WINAPI Polyline(HDC hdc,const POINT *points,int count)
     const DWORD n=count;
     return stroke_paths(hdc,points,&n,1,FALSE);
 }
+static int bounded_face_length(const char *s,int n)
+{
+    int i=0;
+    while (i<n && s[i]) ++i;
+    return i;
+}
+static unsigned bezier_abs(int x) { return x<0 ? -(unsigned)x : (unsigned)x; }
+#define abs bezier_abs
+#include "wine-gdi-shapes.inc"
+#undef abs
+
+BOOL WINAPI PolyBezier(HDC hdc,const POINT *points,DWORD count)
+{
+    if (!points || count<4 || count>INT_MAX/256 || (count-1)%3) return FALSE;
+    INT n=0;
+    POINT *lines=GDI_Bezier(points,count,&n);
+    if (!lines) return FALSE;
+    BOOL ok=Polyline(hdc,lines,n);
+    free(lines);
+    return ok;
+}
 BOOL WINAPI PolylineTo(HDC hdc,const POINT *points,DWORD count)
 {
     return stroke_paths(hdc,points,&count,1,TRUE);
@@ -3291,3 +3338,5 @@ HMENU DisplayMenu(HDC h) {
     DC *dc=get_dc_ptr(h); if(!dc)return NULL;
     HMENU m=((browser_device *)dc->physDev)->menu; release_dc_ptr(dc);return m;
 }
+
+#include "gdi-uniscribe.h"

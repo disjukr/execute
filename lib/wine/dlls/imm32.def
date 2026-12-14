@@ -5,6 +5,7 @@ CtfImmGetTMAEFlags @26
 CtfImmIsCiceroStartedInThread @29
 CtfImmSetCiceroStartInThread @38
 CtfImmLastEnabledWndDestroy @33
+ImmDisableIME @54
 ImmDisableLegacyIME @55
 ImmGetContext @75
 ImmReleaseContext @115

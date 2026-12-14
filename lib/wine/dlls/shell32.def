@@ -2,6 +2,7 @@ LIBRARY shell32.dll
 EXPORTS
 ; Names without a stable ordinal use a private range so the linker does not
 ; assign them to an unimplemented legacy Shell32 ordinal (such as #156).
+SHCoCreateInstance @102
 CommandLineToArgvW @2048
 Shell_NotifyIconA @2051
 Shell_NotifyIconW @2052
