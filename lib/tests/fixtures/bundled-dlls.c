@@ -1144,6 +1144,35 @@ static void check_nt_library(void)
         parse("\t-42x")!=-42) ExitProcess(2243);
 }
 
+static void CALLBACK signal_wait(void *context,BOOLEAN timeout)
+{
+    if (!timeout) SetEvent((HANDLE)context);
+}
+
+static void check_system_helpers(HMODULE kernel)
+{
+    BOOL (WINAPI *computer)(WCHAR *,DWORD *)=(void *)required(kernel,"GetComputerNameW");
+    BOOL (WINAPI *version)(OSVERSIONINFOA *)=(void *)required(kernel,"GetVersionExA");
+    BOOL (WINAPI *wide)(OSVERSIONINFOW *)=(void *)required(kernel,"GetVersionExW");
+    int (WINAPI *compare)(LCID,DWORD,LPCSTR,int,LPCSTR,int)=(void *)required(kernel,"CompareStringA");
+    HANDLE (WINAPI *watch)(HANDLE,WAITORTIMERCALLBACK,void *,DWORD,DWORD)=
+        (void *)required(kernel,"RegisterWaitForSingleObjectEx");
+    BOOL (WINAPI *cancel)(HANDLE,HANDLE)=(void *)required(kernel,"UnregisterWaitEx");
+    OSVERSIONINFOA a={sizeof(a)};
+    OSVERSIONINFOW w={sizeof(w)};
+    DWORD chars=0;
+    WCHAR text[MAX_COMPUTERNAME_LENGTH+1];
+    if (computer(NULL,&chars) || GetLastError()!=ERROR_BUFFER_OVERFLOW ||
+        !chars || chars>ARRAYSIZE(text) || !computer(text,&chars) || !chars || text[chars] ||
+        !version(&a) || !wide(&w) || !a.dwMajorVersion || a.dwMajorVersion!=w.dwMajorVersion ||
+        a.dwBuildNumber!=w.dwBuildNumber || compare(0x409,NORM_IGNORECASE,"aBc",-1,"ABC",-1)!=CSTR_EQUAL)
+        ExitProcess(2244);
+    HANDLE source=CreateEventW(NULL,TRUE,FALSE,NULL),done=CreateEventW(NULL,TRUE,FALSE,NULL);
+    HANDLE wait=watch(source,signal_wait,done,INFINITE,WT_EXECUTEONLYONCE);
+    if (!wait || !SetEvent(source) || WaitForSingleObject(done,5000)!=WAIT_OBJECT_0 ||
+        !cancel(wait,INVALID_HANDLE_VALUE) || !CloseHandle(source) || !CloseHandle(done)) ExitProcess(2245);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -1175,6 +1204,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_system_helpers(kernel32);
     check_nt_library();
     check_nt_names();
     check_nt_metadata();

@@ -185,3 +185,19 @@ static BOOL privilege_is_local(LPCWSTR server)
 }
 
 #include "wine-advapi-privileges.inc"
+
+static BOOL guest_computer_name(COMPUTER_NAME_FORMAT type,WCHAR *name,DWORD *len)
+{
+    WCHAR domain[MAX_COMPUTERNAME_LENGTH+1];
+    const WCHAR *value=(type==ComputerNameDnsDomain || type==ComputerNamePhysicalDnsDomain)
+        ? L"" : account_domain(domain);
+    DWORD size=lstrlenW(value);
+    if (!name || *len<=size) {
+        *len=size+1;
+        SetLastError(ERROR_MORE_DATA);
+        return FALSE;
+    }
+    registry_copy(name,value,(size+1)*sizeof(WCHAR));
+    *len=size;
+    return TRUE;
+}

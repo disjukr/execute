@@ -895,6 +895,9 @@ BOOL WINAPI GetDiskFreeSpaceW(const WCHAR *root,DWORD *sectors,DWORD *bytes,DWOR
     return TRUE;
 }
 
+/* A standalone guest may have no registry, even when the process
+ * environment supplies a computer name. Use the token's account domain. */
+static BOOL guest_computer_name(COMPUTER_NAME_FORMAT type,WCHAR *name,DWORD *len);
 #include "wine-kernelbase-apis.inc"
 #include "kernelbase-token-access.h"
 #include "kernelbase-advapi.h"

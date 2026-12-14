@@ -834,3 +834,8 @@ RtlGetNtSystemRoot=kernelbase_system_root @900
 SetFileSecurityW=execute_SetFileSecurityW @901
 CreateMutexExA @902
 RtlIsNameInUnUpcasedExpression=execute_RtlIsNameInUnUpcasedExpression @903
+GetComputerNameW @904
+GetComputerNameExW @905
+RegisterWaitForSingleObjectEx @906
+GetVersionExA @907
+CompareStringA @908

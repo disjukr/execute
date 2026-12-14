@@ -719,7 +719,12 @@
     ["FindResourceExA","kernelbase.FindResourceExA"],
     ["GetDateFormatA","kernelbase.GetDateFormatA"],
     ["GetTimeFormatA","kernelbase.GetTimeFormatA"],
-    ["CreateMutexExA","kernelbase.CreateMutexExA"]
+    ["CreateMutexExA","kernelbase.CreateMutexExA"],
+    ["GetComputerNameW","kernelbase.GetComputerNameW"],
+    ["GetComputerNameExW","kernelbase.GetComputerNameExW"],
+    ["RegisterWaitForSingleObjectEx","kernelbase.RegisterWaitForSingleObjectEx"],
+    ["GetVersionExA","kernelbase.GetVersionExA"],
+    ["CompareStringA","kernelbase.CompareStringA"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
