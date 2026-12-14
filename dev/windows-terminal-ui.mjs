@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 
 // Sample the composited pixels, including child HWNDs and DComp surfaces.
-// The first line is a known reference printed by the guest. Compare it
-// with the result of an independent command on a later line.
+// Compare an arithmetic result with the same number printed separately
+// by the guest. Both must appear between distinct command prompts.
 function textRows(data) {
   return (async () => {
     const image = new Image();
@@ -37,9 +37,9 @@ function textRows(data) {
   })();
 }
 
-async function typeExpression(call) {
+async function typeExpression(call, command) {
   const symbols = { " ": ["Space",32], "/": ["Slash",191], "*": ["Digit8",56,8], "\r": ["Enter",13] };
-  for (const text of "set /a 6*7\r") {
+  for (const text of command + "\r") {
     const upper = text.toUpperCase();
     const [code, vk, modifiers = 0] = symbols[text] ?? [(/\d/.test(text) ? "Digit" : "Key") + upper, upper.charCodeAt(0)];
     const key = { key: text === "\r" ? "Enter" : text, code, modifiers, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
@@ -48,7 +48,8 @@ async function typeExpression(call) {
   }
 }
 
-export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, startup}) {
+export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, startup, powerShell}) {
+  const title = powerShell ? "powershell" : "cmd.exe";
   const began = performance.now();
   startup?.mark("start");
   await call("Page.navigate", {url});
@@ -56,7 +57,7 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
     const current = await evaluate(`(() => {
       const error = document.querySelector("header [role=alert], header [role=status]")?.textContent;
       const frame = Array.from(document.querySelectorAll(".execute-window")).find(w =>
-        w.clientWidth > 300 && w.textContent.toLowerCase().includes("cmd.exe"));
+        w.clientWidth > 300 && w.textContent.toLowerCase().includes(${JSON.stringify(title)}));
       const r = frame?.getBoundingClientRect();
       return { error, family: document.querySelector("main")?.dataset.guestPackage,
         rect: r && {x:r.x, y:r.y, width:r.width, height:r.height} };
@@ -64,7 +65,7 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
     if (current?.error) throw Error(current.error);
     return current;
   };
-  const {family,rect} = await poll("Windows Terminal with a Command Prompt tab", async () => {
+  const {family,rect} = await poll(`Windows Terminal with a ${title} tab`, async () => {
     const current = await state();
     return current?.rect && current;
   }, guestTimeoutMs);
@@ -83,8 +84,15 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
   };
   const screenshot = process.env.EXECUTE_TEST_GUEST_SCREENSHOT;
   try {
-    const initial = await poll("reference number and guest prompt", async () => {
+    const initial = await poll(`${title} prompt`, async () => {
       const lines = await rows();
+      if (powerShell) {
+        // With the default Windows PowerShell profile the first two rows
+        // are the banner. A blank row separates the prompt from the banner.
+        const prompt = lines.at(-1);
+        return lines.length >= 3 && prompt.top - lines.at(-2).bottom > 12 &&
+          prompt.end > 40 && {prompt};
+      }
       const i = lines.findIndex((row,i) => row.bottom - row.top >= 6 && row.end > 6 && row.end < 60 &&
         lines[i+1]?.end > row.end + 20);
       return i >= 0 && {reference: lines[i], prompt: lines[i+1]};
@@ -94,20 +102,32 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
     const point = {x:Math.round(rect.x + rect.width/2), y:Math.round(rect.y + rect.height/2)};
     for (const type of ["mouseMoved","mousePressed","mouseReleased"])
       await call("Input.dispatchMouseEvent", {type, button:"left", clickCount:1, ...point});
-    await typeExpression(call);
+    await typeExpression(call, powerShell ? "6*7" : "set /a 6*7");
     startup?.mark("sent");
-    await poll("42 from keyboard input followed by a new prompt", async () => {
+    const hasResult = (lines,i) => {
+      const number = lines[i], prompt = lines[i+1];
+      return i >= 1 && prompt && number.end > 6 && number.end < 60 &&
+        number.top > initial.prompt.bottom && Math.abs(prompt.end - initial.prompt.end) <= 12 &&
+        lines[i-1].end > prompt.end + 14;
+    };
+    await poll("arithmetic result followed by a fresh prompt", async () => {
       const lines = await rows();
-      // The initial frame may still be moving or have a visible caret.
-      // Compare both numbers in the same frame, with one prompt in
-      // between and a fresh prompt after the result.
-      return lines.some((line,i) => i>=2 && line.pixels === lines[i-2].pixels &&
-        Math.abs(line.end - initial.reference.end) <= 2 &&
-        Math.abs(lines[i+1]?.end - initial.prompt.end) <= 12 &&
-        lines[i-1].end > lines[i+1].end + 20 && line.top > initial.prompt.bottom);
+      return lines.some((line,i) => hasResult(lines,i) && (powerShell ||
+        (i >= 2 && line.pixels === lines[i-2].pixels &&
+          Math.abs(line.end - initial.reference.end) <= 2)));
     }, guestTimeoutMs);
     startup?.mark("result");
     const end = performance.now();
+    if (powerShell) {
+      // Start with no arguments. Only after the first result is visible,
+      // enter a literal to obtain a reference rendered with the same font.
+      await typeExpression(call, "42");
+      await poll("PowerShell result matching 42 and another prompt", async () => {
+        const lines = await rows();
+        return lines.some((line,i) => i >= 2 && hasResult(lines,i) &&
+          line.pixels === lines[i-2].pixels && lines[i-2].top > initial.prompt.bottom);
+      }, guestTimeoutMs);
+    }
     const frames = await evaluate("window.framesGPU");
     assert.deepEqual(frames.errors, []);
     assert.ok(frames["Execute glyph mask"] && frames["Execute D2D bitmap"], "Terminal WebGPU text and backgrounds");

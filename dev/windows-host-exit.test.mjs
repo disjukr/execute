@@ -15,8 +15,9 @@ if (process.platform !== "win32") throw Error("This test uses the Windows host d
 const spelling = process.argv[2] === "--spelling";
 const calculatorModel = process.argv[2] === "--calculator-model";
 const calculatorUI = process.argv[2] === "--calculator-ui";
-const terminalUI = process.argv[2] === "--terminal-ui";
-if (terminalUI && !process.argv[3]) throw Error("--terminal-ui requires a WindowsTerminal.exe package path");
+const terminalPowerShell = process.argv[2] === "--terminal-powershell";
+const terminalUI = terminalPowerShell || process.argv[2] === "--terminal-ui";
+if (terminalUI && !process.argv[3]) throw Error(`${process.argv[2]} requires a WindowsTerminal.exe package path`);
 const calculatorHandoff = calculatorUI || calculatorModel || process.argv[2] === "--calculator-handoff";
 const nativeRuntime = process.argv[2] === "--native-runtime";
 const probe = nativeRuntime || calculatorHandoff || spelling || process.argv[2] === "--guest-probe";
@@ -125,7 +126,7 @@ try {
   for (const key of Object.keys(process.env))
     if (key.startsWith("EXECUTE_WINDOWS_")) delete process.env[key];
   process.env.EXECUTE_WINDOWS_EXE = target ?? missing;
-  if (terminalUI) process.env.EXECUTE_WINDOWS_ARGS = JSON.stringify([
+  if (terminalUI) process.env.EXECUTE_WINDOWS_ARGS = JSON.stringify(terminalPowerShell ? [] : [
     "-w", "new", "new-tab", join(process.env.windir, "System32", "cmd.exe"), "/d", "/k", "echo 42",
   ]);
   if (probe && process.env.EXECUTE_TEST_GUEST_ARGS)
@@ -359,7 +360,7 @@ try {
   }
   if (terminalUI) {
     const { checkTerminal } = await import("./windows-terminal-ui.mjs");
-    await checkTerminal({ call, evaluate, poll, guestTimeoutMs, url, startup });
+    await checkTerminal({ call, evaluate, poll, guestTimeoutMs, url, startup, powerShell: terminalPowerShell });
     assert.deepEqual(exceptions, []);
   } else if (calculatorHandoff) {
     startup?.mark("start");
