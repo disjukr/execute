@@ -1,7 +1,11 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #define WIN32_LEAN_AND_MEAN
 #define _CRTBLD
+/* On i386 the native RtlUnwind returns to _global_unwind2. */
+#define RtlUnwind RtlUnwind_noreturn
 #include <windows.h>
+#undef RtlUnwind
+__declspec(dllimport) void WINAPI RtlUnwind(void *,void *,EXCEPTION_RECORD *,void *);
 #include <stdint.h>
 #include <stdlib.h>
 #include <errno.h>
@@ -83,10 +87,10 @@ typedef void *PSCOPETABLE;
 __declspec(noreturn) void CDECL __wine_longjmp(const _JUMP_BUFFER *,int);
 __declspec(noreturn) void CDECL longjmp(_JUMP_BUFFER *jmp,int value)
 {
-    /* This PE32 runtime has no RtlUnwind across exception frames yet.
-     * Never leave the TEB pointing at discarded frames. */
-    if (jmp->Registration!=__readfsdword(0) || jmp->Cookie!=MSVCRT_JMP_MAGIC)
-        ExitProcess(0xc0000029); /* STATUS_INVALID_UNWIND_TARGET */
+    if (jmp->Cookie!=MSVCRT_JMP_MAGIC) ExitProcess(0xc0000029);
+    if (jmp->Registration!=__readfsdword(0))
+        _global_unwind2((EXCEPTION_REGISTRATION_RECORD *)jmp->Registration);
+    if (jmp->Registration!=__readfsdword(0)) ExitProcess(0xc0000029);
     if (jmp->UnwindFunc) ((MSVCRT_unwind_function)jmp->UnwindFunc)(jmp);
     __wine_longjmp(jmp,value ? value : 1);
 }

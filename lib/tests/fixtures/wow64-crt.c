@@ -20,12 +20,25 @@ static int __cdecl finish(void) { return order; }
 
 __declspec(dllimport) __attribute__((returns_twice)) int __cdecl _setjmp3(DWORD *,int,...);
 __declspec(dllimport) __declspec(noreturn) void __cdecl longjmp(DWORD *,int);
+static volatile int unwound;
+static EXCEPTION_DISPOSITION WINAPI cleanup(EXCEPTION_RECORD *rec,void *frame,CONTEXT *context,void *dispatch)
+{
+    if (!(rec->ExceptionFlags&EXCEPTION_UNWINDING)) ExitProcess(15);
+    ++unwound;
+    return ExceptionContinueSearch;
+}
 static void check_jump(int value)
 {
     struct { DWORD state[16],end; } frame;
     frame.end=0x12345678;
     int result=_setjmp3(frame.state,0);
-    if (!result) longjmp(frame.state,value);
+    if (!result) {
+        EXCEPTION_REGISTRATION_RECORD inner={(void *)__readfsdword(0),cleanup};
+        __writefsdword(0,(DWORD)&inner);
+        longjmp(frame.state,value);
+    }
+    if (__readfsdword(0)!=frame.state[6] || unwound!=1) ExitProcess(16);
+    unwound=0;
     if (result!=(value ? value : 1) || frame.end!=0x12345678 || frame.state[8]!=0x56433230) ExitProcess(14);
 }
 
