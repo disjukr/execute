@@ -258,7 +258,7 @@ export async function runExecutable(
       apiSetSchema: schema,
       guestRegistry: registry ? guestRegistry(registry, signal) : undefined,
       guestPrinter: printer ? guestPrint(printer, signal) : undefined,
-      readFile: (path: string) => readBytes(fileSystem, path),
+      readFile: (path: string, transfer?: ArrayBuffer[]) => readBytes(fileSystem, path, transfer),
     },
   );
 }

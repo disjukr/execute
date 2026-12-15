@@ -296,9 +296,12 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
   };
 }
 
-export async function readBytes(fs: ExecuteFileSystem, path: string) {
+export async function readBytes(fs: ExecuteFileSystem, path: string, transfer?: ArrayBuffer[]) {
   const contents = await fs.readFile(path);
-  return contents instanceof Blob
-    ? new Uint8Array(await contents.arrayBuffer())
-    : contents;
+  // A provider can return a view into a persistent file. Only Blob.arrayBuffer
+  // gives us fresh storage that the broker can take without detaching host data.
+  if (!(contents instanceof Blob)) return contents;
+  const bytes = await contents.arrayBuffer();
+  transfer?.push(bytes);
+  return new Uint8Array(bytes);
 }

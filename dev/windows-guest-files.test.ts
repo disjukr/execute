@@ -1,6 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { guestFiles } from "../lib/browser/guest-files.ts";
+import { readBytes } from "../lib/browser/file-system.ts";
+
+test("the broker takes fresh Blob buffers and leaves provider-owned views intact", async () => {
+  const backing = Uint8Array.of(1, 2, 3, 4);
+  const blob = new Blob([backing.subarray(1, 3)]);
+  for (const file of [blob, backing.subarray(1, 3), undefined]) {
+    const transfer: ArrayBuffer[] = [];
+    const bytes = await readBytes({readFile: () => file}, "C:\\runtime.dll", transfer);
+    assert.equal(transfer.length, file === blob ? 1 : 0);
+    const received = structuredClone(bytes, {transfer});
+    assert.deepEqual(received, file ? Uint8Array.of(2, 3) : undefined);
+    if (file === blob) assert.equal(bytes!.byteLength, 0);
+    received?.fill(0);
+    assert.deepEqual(backing, Uint8Array.of(1, 2, 3, 4));
+  }
+  assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), Uint8Array.of(2, 3));
+});
 
 test("immutable reads reuse an exclusive open, but never a previous handle or shared writer", async () => {
   let reads = 0;
