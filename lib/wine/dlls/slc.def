@@ -1,0 +1,3 @@
+LIBRARY slc.dll
+EXPORTS
+SLGetWindowsInformationDWORD @1
