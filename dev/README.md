@@ -237,7 +237,7 @@ Supply the application's own
 
 ```powershell
 node dev/audit-wine-imports.mjs --i386 `
-  --provider "$game/d3dx9_30.dll" --provider "$game/binkw32.dll" --provider "$game/OpenAL32.dll" `
+  --provider "$game/d3dx9_30.dll" --provider "$game/binkw32.dll" `
   "$game/TmForever.exe" "$game/TmForeverLauncher.exe"
 ```
 
@@ -319,6 +319,15 @@ The TrackMania Nations Forever probe requires the adjacent files listed in
 [graphics-inputs.js](../lib/tests/graphics-inputs.js). It clicks Cancel at
 the English network check and checks for exit code zero.
 
+The PE32 runtime provides OpenAL playback through the same Web Audio output
+as DirectSound and WinMM. It sends each uploaded PCM buffer to the browser
+once and schedules voices on the audio clock. The probe does not require
+the application's OpenAL router or software mixer. It does not open a
+microphone or provide EFX. An embedding application can select an
+application-provided OpenAL library with
+`dllSearch.filesystemFirst: ["openal32.dll"]` when both it and its backend
+are mounted.
+
 For the longer `--tm-solo` test, set `$game` to a complete English installation.
 The runner indexes regular files under `GameData` and `Packs` and serves the
 ones the guest opens. It keeps the player profile in memory. The test accepts
@@ -359,7 +368,7 @@ command. This sets the optional `d3d9FrameBudgetMs` launch parameter. After
 a successful D3D9 Present, the group's monotonic clock runs at normal speed
 for the chosen budget and at 1/64 speed for any excess until the next frame.
 This keeps input timestamps, tick counts, relative waits and the performance
-counter together. UTC, external I/O and the report's elapsed times stay on
+counter together. Audio playback, UTC, external I/O and elapsed times stay on
 the host clock. Closing the last presenting device restores normal speed.
 Leave the option unset for real-time performance measurements.
 

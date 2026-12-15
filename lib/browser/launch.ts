@@ -175,6 +175,7 @@ export async function runExecutable(
         "user32",
         "gdi32",
         "dsound",
+        "openal32",
         "winmm",
         "shell32",
         "ole32",
