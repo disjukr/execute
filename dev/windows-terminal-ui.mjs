@@ -19,13 +19,14 @@ function textRows(data) {
     const rgba = ctx.getImageData(0, 0, width, height).data;
     const rows = [];
     for (let y = 0; y < height; y++) {
-      let pixels = "", prefix = "";
+      let pixels = "", prefix = "", colored = 0;
       const right = (y * width + width - 1) * 4;
       for (let x = 0; x < width; x++) {
         const i = (y * width + x) * 4;
         if (Math.abs(rgba[i] - rgba[right]) + Math.abs(rgba[i+1] - rgba[right+1]) +
             Math.abs(rgba[i+2] - rgba[right+2]) > 180) {
           pixels += x + ",";
+          if (Math.abs(rgba[i+2]-rgba[i]) > 50) colored++;
           if (x < 48) prefix += x + ",";
         }
       }
@@ -33,6 +34,7 @@ function textRows(data) {
       if (!rows.length || y > rows.at(-1).bottom + 1) rows.push({ top: y, pixels: "", prefix: "", end: 0 });
       const row = rows.at(-1);
       row.bottom = y;
+      row.colored = (row.colored || 0) + colored;
       if (prefix) row.prefix += prefix + ";";
       row.pixels += (y - row.top) + "/" + pixels + ";";
       row.end = Math.max(row.end, Number(pixels.split(",").at(-2)));
@@ -257,6 +259,10 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
       await poll("PowerShell opened from the profile menu",async () =>
         powerShellPrompt(await rows()),guestTimeoutMs);
       startup?.mark("profilePrompt");
+      // WinUI queries BitmapIcon.ShowAsMonochrome before it copies the
+      // PowerShell profile's multicolor icon from the menu to the tab.
+      const icon = await captureRows({x:moved.x+254,y:moved.y+14,width:21,height:21,scale:1});
+      assert.ok(icon.some(r => r.colored>30), "PowerShell tab keeps its icon colors");
       await typeExpression(call, "8*9");
       const result = await poll("calculation in the selected profile",async () => {
         const lines=await rows();

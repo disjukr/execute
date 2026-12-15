@@ -92,6 +92,10 @@ static const struct api_member api_property_types[]={
 #undef READONLY
 #undef METHOD
 
+#ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+struct package_catalog;
+static struct package_catalog *current_package_catalog(void);
+#endif
 struct api_type {
     const WCHAR *name;
     const struct api_member *members;
@@ -136,8 +140,24 @@ static const struct api_type *api_find_type(HSTRING type)
         {settings_set_name,NULL,0},
         {L"Windows.Foundation.Collections.IPropertySet",NULL,0}
     };
-#undef TYPE
     for (unsigned i=0;i<ARRAYSIZE(types);++i) if (runtime_name_is(type,types[i].name)) return &types[i];
+#ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+    /* The package resolver provides these classes through Windows.UI.Xaml.
+     * WinUI checks the writable flag before copying color mode to a new icon. */
+    static const struct api_member icon[]={
+        {L"UriSource",api_writeable,0},{L"ShowAsMonochrome",api_writeable,0}
+    };
+    static const struct api_type xaml[]={
+        TYPE(L"Windows.UI.Xaml.Controls.BitmapIcon",icon),
+        TYPE(L"Windows.UI.Xaml.Controls.BitmapIconSource",icon),
+        TYPE(L"Windows.UI.Xaml.Controls.IBitmapIconSource",icon),
+        {L"Windows.UI.Xaml.Controls.IBitmapIcon",icon,1},
+        {L"Windows.UI.Xaml.Controls.IBitmapIcon2",icon+1,1}
+    };
+    if (current_package_catalog()) for (unsigned i=0;i<ARRAYSIZE(xaml);++i)
+        if (runtime_name_is(type,xaml[i].name)) return &xaml[i];
+#endif
+#undef TYPE
     return NULL;
 }
 
@@ -188,10 +208,6 @@ static HRESULT WINAPI api_information_statics_IsPropertyPresent(IApiInformationS
     return status;
 }
 
-#ifdef EXECUTE_WINRT_RUNTIME_CATALOG
-struct package_catalog;
-static struct package_catalog *current_package_catalog(void);
-#endif
 static HRESULT WINAPI api_information_statics_IsApiContractPresentByMajorAndMinor(IApiInformationStatics *self,
         HSTRING contract,UINT16 major,UINT16 minor,boolean *value)
 {
