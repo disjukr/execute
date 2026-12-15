@@ -202,10 +202,15 @@ export async function runExecutable(
       WebAssembly.compileStreaming(response),
     ),
     Promise.all(
-      libraries.map(async (name) => [
-        name,
-        new Uint8Array(await (await fetchAsset(name)).arrayBuffer()),
-      ]),
+      libraries.map(async (name) => {
+        // Keep one private, read-only copy per launch. The broker and all
+        // child processes can parse the same PE bytes before mapping them
+        // into separate writable guest address spaces.
+        const source = await (await fetchAsset(name)).arrayBuffer();
+        const bytes = new Uint8Array(new SharedArrayBuffer(source.byteLength));
+        bytes.set(new Uint8Array(source));
+        return [name, bytes] as const;
+      }),
     ),
   ]).then(result => {
     signal.throwIfAborted();
