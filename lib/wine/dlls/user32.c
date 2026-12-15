@@ -2869,6 +2869,8 @@ LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 }
 #include "user32-paint.h"
 #ifdef _WIN64
+__declspec(dllimport) HWND WINAPI ExecuteWindowFromDC(HDC);
+HWND WINAPI WindowFromDC(HDC dc) { return ExecuteWindowFromDC(dc); }
 __declspec(dllimport) HDC WINAPI ExecuteBorrowWindowDC(HWND);
 __declspec(dllimport) BOOL WINAPI ExecuteReturnWindowDC(HWND,HDC);
 

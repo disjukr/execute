@@ -39,6 +39,29 @@ HDC WINAPI ExecuteBorrowWindowDC(HWND hwnd)
     return handle;
 }
 
+HWND WINAPI ExecuteWindowFromDC(HDC hdc)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return NULL;
+    HWND hwnd=dc->physDev!=&dc->nulldrv && !as_printer_device(dc) ? ((browser_device *)dc->physDev)->hwnd : NULL;
+    release_dc_ptr(dc);
+    return hwnd;
+}
+
+/* Pixel format belongs to the window, including across GetDC/ReleaseDC. */
+INT WINAPI ExecuteWindowPixelFormat(HDC hdc,INT format)
+{
+    HWND hwnd=ExecuteWindowFromDC(hdc);
+    if (!hwnd) return 0;
+    DC *dc=get_dc_ptr(DisplayWindowDC(hwnd));
+    if (!dc) return 0;
+    browser_device *owner=(browser_device *)dc->physDev;
+    if (format && !owner->pixel_format) owner->pixel_format=format;
+    INT ret=owner->pixel_format;
+    release_dc_ptr(dc);
+    return ret;
+}
+
 BOOL WINAPI ExecuteReturnWindowDC(HWND hwnd,HDC hdc)
 {
     DC *dc=get_dc_ptr(hdc);

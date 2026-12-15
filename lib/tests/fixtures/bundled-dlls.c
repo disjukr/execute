@@ -1963,7 +1963,7 @@ void start(void)
     IUnknown *identity=NULL;
     static const GUID iid_unknown={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
     if (!d3d8 || IUnknown_QueryInterface(d3d8,&iid_unknown,(void **)&identity)!=S_OK ||
-        identity!=d3d8 || IUnknown_Release(identity)!=1 || IUnknown_Release(d3d8)) ExitProcess(927);
+        identity!=d3d8 || IUnknown_Release(identity)!=1 || IUnknown_Release(d3d8)) ExitProcess(1100);
     static const GUID iid_dd7={0x15e65ec0,0x3b9c,0x11d2,{0xb9,0x2f,0x00,0x60,0x97,0x97,0xea,0x5b}};
     IDirectDraw7 *dd=NULL;
     IDirectDrawSurface7 *offscreen=NULL;
@@ -1979,7 +1979,7 @@ void start(void)
         d.lPitch!=20 || !d.lpSurface || (*(DWORD *)d.lpSurface&0xffffff)!=0x1f4293 ||
         IDirectDrawSurface7_Blt(offscreen,&area,NULL,NULL,DDBLT_COLORFILL,&fill)!=DDERR_SURFACEBUSY ||
         IDirectDrawSurface7_Unlock(offscreen,&area) || IDirectDrawSurface7_Release(offscreen) ||
-        IDirectDraw7_Release(dd)) ExitProcess(928);
+        IDirectDraw7_Release(dd)) ExitProcess(1101);
     IDirect3D9 *d3d=((IDirect3D9 *(WINAPI *)(UINT))funcs[6])(D3D_SDK_VERSION);
     if (!d3d) ExitProcess(24);
     D3DADAPTER_IDENTIFIER9 adapter_id;
@@ -2007,6 +2007,37 @@ void start(void)
         WNDCLASSW wc={.lpfnWndProc=DefWindowProcW,.lpszClassName=L"BundledD3D9"};
         if (!RegisterClassW(&wc)) ExitProcess(25);
         HWND hwnd=CreateWindowExW(0,wc.lpszClassName,L"D3D9",WS_POPUP|WS_VISIBLE,0,0,16,16,NULL,NULL,NULL,NULL);
+        HMODULE gdi=GetModuleHandleW(L"gdi32.dll");
+        int (WINAPI *choose)(HDC,const PIXELFORMATDESCRIPTOR *)=(void *)required(gdi,"ChoosePixelFormat");
+        int (WINAPI *format)(HDC)=(void *)required(gdi,"GetPixelFormat");
+        BOOL (WINAPI *set)(HDC,int,const PIXELFORMATDESCRIPTOR *)=(void *)required(gdi,"SetPixelFormat");
+        BOOL (WINAPI *swap)(HDC)=(void *)required(gdi,"SwapBuffers");
+        PIXELFORMATDESCRIPTOR pfd={.nSize=sizeof(pfd),.nVersion=1,
+            .dwFlags=PFD_DRAW_TO_WINDOW|PFD_DOUBLEBUFFER|PFD_SUPPORT_OPENGL,
+            .iPixelType=PFD_TYPE_RGBA,.cColorBits=32,.cDepthBits=24};
+        HDC wdc=GetDC(hwnd);
+        if (!wdc || WindowFromDC(wdc)!=hwnd || format(wdc) || choose(wdc,&pfd)!=1 || set(wdc,2,&pfd) ||
+            !set(wdc,1,&pfd) || !ReleaseDC(hwnd,wdc) || !(wdc=GetDC(hwnd)) || format(wdc)!=1) ExitProcess(1102);
+        HMODULE gl=GetModuleHandleW(L"opengl32.dll");
+        HGLRC (WINAPI *create)(HDC)=(void *)required(gl,"wglCreateContext");
+        BOOL (WINAPI *bind)(HDC,HGLRC)=(void *)required(gl,"wglMakeCurrent");
+        BOOL (WINAPI *destroy)(HGLRC)=(void *)required(gl,"wglDeleteContext");
+        HDC (WINAPI *current_dc)(void)=(void *)required(gl,"wglGetCurrentDC");
+        void (WINAPI *viewport)(INT,INT,INT,INT)=(void *)required(gl,"glViewport");
+        void (WINAPI *clear)(UINT)=(void *)required(gl,"glClear");
+        void (WINAPI *begin)(UINT)=(void *)required(gl,"glBegin");
+        void (WINAPI *vertex)(float,float)=(void *)required(gl,"glVertex2f");
+        void (WINAPI *end)(void)=(void *)required(gl,"glEnd");
+        UINT (WINAPI *error)(void)=(void *)required(gl,"glGetError");
+        HGLRC rc=create(wdc);
+        if (!rc || current_dc() || !bind(wdc,rc) || current_dc()!=wdc) ExitProcess(1103);
+        viewport(-2,0,20,20);
+        clear(0x4100);
+        begin(7);
+        vertex(-1,-1); vertex(1,-1); vertex(1,1); vertex(-1,1);
+        end();
+        if (error() || !swap(wdc) || !bind(NULL,NULL) || current_dc() || !destroy(rc) ||
+            !ReleaseDC(hwnd,wdc)) ExitProcess(1104);
         D3DPRESENT_PARAMETERS pp={.BackBufferWidth=16,.BackBufferHeight=16,.BackBufferFormat=D3DFMT_X8R8G8B8,
             .BackBufferCount=2,.SwapEffect=D3DSWAPEFFECT_DISCARD,.Windowed=TRUE,
             .EnableAutoDepthStencil=TRUE,.AutoDepthStencilFormat=D3DFMT_D24S8,.Flags=D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL,

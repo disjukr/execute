@@ -905,6 +905,8 @@ static HRESULT WINAPI device_DrawPrimitiveUP(IDirect3DDevice9 *iface,D3DPRIMITIV
     struct fixture_device *device=device_impl(iface);
     if (D3D9_RUNTIME && (kind!=D3DPT_TRIANGLELIST || device->textures[0] || device->render_texture ||
         device->state.rs[D3DRS_CULLMODE]!=D3DCULL_NONE ||
+        (draw_layout(device)==XYZ_FVF && (device->state.rs[D3DRS_LIGHTING] || stride!=16 || count>65536/48 ||
+          (device->state.rs[D3DRS_ZENABLE] && device->state.rs[D3DRS_ZFUNC]!=D3DCMP_LESSEQUAL))) ||
         (draw_layout(device)!=XYZ_FVF && (draw_layout(device)!=LEGACY_FVF || count!=1))))
         return draw_user(device,kind,0,0,count,NULL,D3DFMT_UNKNOWN,vertices,stride);
     if (!device->scene || device->state.rs[D3DRS_CULLMODE]!=D3DCULL_NONE || (!device->initialized && !device->render_texture) ||

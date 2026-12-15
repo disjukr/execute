@@ -136,6 +136,7 @@ typedef struct browser_device {
     DWORD tid;
     struct window_dc_backing *window_backing;
     BOOL borrowed_window_dc;
+    INT pixel_format;
     struct browser_device *next;
 } browser_device;
 static browser_device *devices;
@@ -1382,6 +1383,7 @@ static HDC create_display_metrics_dc(BOOL borrowed)
     return hdc;
 }
 #include "gdi-window-dc.h"
+#include "wine-gdi-opengl.inc"
 
 HDC WINAPI CreateDCW(LPCWSTR driver, LPCWSTR device, LPCWSTR port, const DEVMODEW *mode)
 {

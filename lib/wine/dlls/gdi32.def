@@ -348,4 +348,11 @@ ScriptString_pLogAttr @362
 ScriptString_pSize @363
 ScriptString_pcOutChars @364
 ScriptTextOut @365
+ChoosePixelFormat @366
+DescribePixelFormat @367
+GetPixelFormat @368
+SetPixelFormat @369
+SwapBuffers @370
+ExecuteWindowFromDC @371
+ExecuteWindowPixelFormat @372
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME
