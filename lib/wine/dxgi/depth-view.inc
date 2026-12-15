@@ -22,6 +22,7 @@ static HRESULT WINAPI d3d_device_CreateDepthStencilView(ID3D11Device *iface,ID3D
     HRESULT hr=create_target_view(surface,resource,&view);
     if (SUCCEEDED(hr)) {
         view->depth.lpVtbl=&d3d_dsv_vtbl;
+        D10_INIT(view->ten.depth,DepthStencilView);
         *out=&view->depth;
     }
     return hr;
@@ -30,6 +31,7 @@ static HRESULT WINAPI d3d_dsv_QueryInterface(ID3D11DepthStencilView *iface,REFII
 {
     if (!out) return E_POINTER;
     *out=NULL;
+    D10_QUERY(dsv_impl(iface)->ten.depth,DepthStencilView,View,iid,out);
     if (!IsEqualGUID(iid,&IID_IUnknown) && !IsEqualGUID(iid,&IID_ID3D11DepthStencilView) &&
         !IsEqualGUID(iid,&IID_ID3D11View) && !IsEqualGUID(iid,&IID_ID3D11DeviceChild)) return E_NOINTERFACE;
     ID3D11DepthStencilView_AddRef(iface);

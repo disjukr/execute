@@ -7,6 +7,7 @@ struct fixture_target {
     ID3D11RenderTargetView iface;
 #ifdef EXECUTE_ATLAS_DRAW
     ID3D11DepthStencilView depth;
+    union { ID3D10RenderTargetView target; ID3D10DepthStencilView depth; } ten;
 #endif
     struct browser_surface *surface;
     ID3D11Resource *resource;
@@ -84,6 +85,7 @@ static HRESULT WINAPI d3d_target_QueryInterface(ID3D11RenderTargetView *iface,RE
 {
     if (!out) return E_POINTER;
     *out=NULL;
+    D10_QUERY(d3d_target_impl(iface)->ten.target,RenderTargetView,View,iid,out);
     if (!IsEqualGUID(iid,&IID_IUnknown) && !IsEqualGUID(iid,&IID_ID3D11RenderTargetView) &&
         !IsEqualGUID(iid,&IID_ID3D11View) && !IsEqualGUID(iid,&IID_ID3D11DeviceChild))
         return E_NOINTERFACE;
@@ -115,6 +117,7 @@ static HRESULT create_target_view(struct browser_surface *surface,ID3D11Resource
     struct fixture_target *view=heap_alloc(sizeof(*view));
     if (!view) return E_OUTOFMEMORY;
     view->iface.lpVtbl=&d3d_target_vtbl;
+    D10_INIT(view->ten.target,RenderTargetView);
 #ifdef EXECUTE_ATLAS_DRAW
     view->depth.lpVtbl=NULL;
 #endif

@@ -42,6 +42,7 @@ struct fixture_target;
 #if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_DRAW_FIXTURE)
 #define EXECUTE_ATLAS_DRAW
 #endif
+#include "d3d10-interfaces.inc"
 struct fixture_context {
     ID3D11DeviceContext iface;
     struct browser_device *device;
@@ -89,6 +90,9 @@ struct browser_device {
     struct browser_device *next_device;
 #ifdef EXECUTE_D3D11_COM_FIXTURE
     ID3D11Device d3d_iface;
+#ifdef EXECUTE_ATLAS_DRAW
+    ID3D10Device ten;
+#endif
 #if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_COM_FIXTURE)
     IUnknown xaml,threading,partner;
     LONG guards;
@@ -116,6 +120,9 @@ struct browser_surface {
     IDXGISurface iface;
 #ifdef EXECUTE_D3D11_COM_FIXTURE
     ID3D11Texture2D texture_iface;
+#ifdef EXECUTE_ATLAS_DRAW
+    ID3D10Texture2D ten;
+#endif
 #ifdef EXECUTE_DXGI_RUNTIME
     RECT guard;
     BOOL guarded;
@@ -222,6 +229,11 @@ static HRESULT WINAPI device_query(IDXGIDevice *iface,REFIID iid,void **out)
     struct browser_device *device=device_impl(iface);
     if (device->d3d_iface.lpVtbl)
     {
+#ifdef EXECUTE_ATLAS_DRAW
+        if (IsEqualGUID(iid,&IID_ID3D10Device))
+            *out=&device->ten;
+        else
+#endif
         if (IsEqualGUID(iid,&partner_id)) *out=&device->partner;
         else if (IsEqualGUID(iid,&IID_ID3D11Device1) || IsEqualGUID(iid,&IID_ID3D11Device2) ||
                 IsEqualGUID(iid,&IID_ID3D11Device3) || IsEqualGUID(iid,&IID_ID3D11Device4) ||
@@ -368,6 +380,8 @@ static HRESULT WINAPI surface_query(IDXGISurface *iface,REFIID iid,void **out)
         return S_OK;
     }
 #endif
+    if (surface_impl(iface)->texture_iface.lpVtbl)
+        D10_QUERY(surface_impl(iface)->ten,Texture2D,Resource,iid,out);
     if (surface_impl(iface)->texture_iface.lpVtbl &&
             (IsEqualGUID(iid,&IID_ID3D11Texture2D) || IsEqualGUID(iid,&IID_ID3D11Resource) ||
                 IsEqualGUID(iid,&IID_ID3D11DeviceChild)))

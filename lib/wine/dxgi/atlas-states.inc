@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
  * Immutable D3D11 state for point-sampled, unblended composition draws. */
 #define ATLAS_STATE(tag,Type,Desc) \
-struct tag { ID3D11##Type iface; LONG refs; ID3D11Device *device; \
+struct tag { ID3D11##Type iface; ID3D10##Type ten; LONG refs; ID3D11Device *device; \
     struct wined3d_private_store private_store; Desc desc; }; \
 static struct tag *tag##_impl(ID3D11##Type *i) {return (void *)i;} \
 static ULONG WINAPI tag##_add(ID3D11##Type *i) {return InterlockedIncrement(&tag##_impl(i)->refs);} \
@@ -12,6 +12,7 @@ static ULONG WINAPI tag##_release(ID3D11##Type *i) { \
 static HRESULT WINAPI tag##_query(ID3D11##Type *i,REFIID id,void **out) { \
     if (!out) return E_POINTER; \
     *out=NULL; \
+    D10_QUERY(tag##_impl(i)->ten,Type,DeviceChild,id,out); \
     if (!IsEqualGUID(id,&IID_IUnknown) && !IsEqualGUID(id,&IID_ID3D11DeviceChild) && \
         !IsEqualGUID(id,&IID_ID3D11##Type)) return E_NOINTERFACE; \
     tag##_add(i); *out=i;return S_OK; } \
@@ -28,6 +29,7 @@ static HRESULT WINAPI d3d_device_Create##Type(ID3D11Device *device,const Desc *d
     if (!out) return S_FALSE; \
     struct tag *s=heap_alloc(sizeof(*s)); \
     if (!s) return E_OUTOFMEMORY; \
+    D10_INIT(s->ten,Type); \
     s->iface.lpVtbl=&tag##_vt;s->refs=1;s->device=device;s->desc=*desc; \
     wined3d_private_store_init(&s->private_store);ID3D11Device_AddRef(device); \
     *out=&s->iface;return S_OK; }

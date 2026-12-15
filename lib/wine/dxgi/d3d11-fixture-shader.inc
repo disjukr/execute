@@ -9,6 +9,7 @@
 #endif
 struct fixture_shader_child {
 #ifdef EXECUTE_ATLAS_DRAW
+    union { ID3D10VertexShader vs; ID3D10PixelShader ps; ID3D10InputLayout layout; } ten;
     struct atlas_program program;
     void *bytecode;
     UINT bytecode_size;
@@ -91,7 +92,7 @@ static ULONG shader_release(struct fixture_shader_child *child)
     return refs;
 }
 
-#define SHADER_CHILD(prefix,iface_type,iid_exact,member) \
+#define SHADER_CHILD(prefix,iface_type,iid_exact,member,T) \
 static struct fixture_shader_child *prefix##_impl(iface_type *iface) \
 { return CONTAINING_RECORD(iface,struct fixture_shader_child,iface.member); } \
 static ULONG WINAPI prefix##_AddRef(iface_type *iface) \
@@ -102,6 +103,7 @@ static HRESULT WINAPI prefix##_QueryInterface(iface_type *iface,REFIID iid,void 
 { \
     if (!out) return E_POINTER; \
     *out=NULL; \
+    D10_QUERY(prefix##_impl(iface)->ten.member,T,DeviceChild,iid,out); \
     if (!IsEqualGUID(iid,&IID_IUnknown) && !IsEqualGUID(iid,&IID_ID3D11DeviceChild) && \
         !IsEqualGUID(iid,&iid_exact)) return E_NOINTERFACE; \
     *out=iface; \
@@ -121,9 +123,9 @@ static HRESULT WINAPI prefix##_SetPrivateData(iface_type *iface,REFGUID key,UINT
 static HRESULT WINAPI prefix##_SetPrivateDataInterface(iface_type *iface,REFGUID key,const IUnknown *data) \
 { return key ? dxgi_set_private_data_interface(&prefix##_impl(iface)->private_store,key,data) : E_INVALIDARG; }
 
-SHADER_CHILD(d3d_vs,ID3D11VertexShader,IID_ID3D11VertexShader,vs)
-SHADER_CHILD(d3d_ps,ID3D11PixelShader,IID_ID3D11PixelShader,ps)
-SHADER_CHILD(d3d_layout,ID3D11InputLayout,IID_ID3D11InputLayout,layout)
+SHADER_CHILD(d3d_vs,ID3D11VertexShader,IID_ID3D11VertexShader,vs,VertexShader)
+SHADER_CHILD(d3d_ps,ID3D11PixelShader,IID_ID3D11PixelShader,ps,PixelShader)
+SHADER_CHILD(d3d_layout,ID3D11InputLayout,IID_ID3D11InputLayout,layout,InputLayout)
 #undef SHADER_CHILD
 
 static HRESULT shader_child_create(ID3D11Device *device,UINT command,UINT stage,
@@ -201,6 +203,7 @@ static HRESULT WINAPI d3d_device_CreateVertexShader(ID3D11Device *device,const v
     if (hr==S_OK)
     {
         child->iface.vs.lpVtbl=&d3d_vs_vtbl;
+        D10_INIT(child->ten.vs,VertexShader);
         *out=&child->iface.vs;
     }
     return hr;
@@ -215,6 +218,7 @@ static HRESULT WINAPI d3d_device_CreatePixelShader(ID3D11Device *device,const vo
     if (hr==S_OK)
     {
         child->iface.ps.lpVtbl=&d3d_ps_vtbl;
+        D10_INIT(child->ten.ps,PixelShader);
         *out=&child->iface.ps;
     }
     return hr;
@@ -239,6 +243,7 @@ static HRESULT WINAPI d3d_device_CreateInputLayout(ID3D11Device *device,
     if (hr==S_OK)
     {
         child->iface.layout.lpVtbl=&d3d_layout_vtbl;
+        D10_INIT(child->ten.layout,InputLayout);
         *out=&child->iface.layout;
     }
     return hr;

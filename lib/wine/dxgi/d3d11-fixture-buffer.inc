@@ -10,6 +10,7 @@ struct fixture_buffer {
     struct wined3d_private_store private_store;
     UINT resource;
 #ifdef EXECUTE_ATLAS_DRAW
+    ID3D10Buffer ten;
     BYTE *vertices;
     BOOL mapped;
 #endif
@@ -88,6 +89,7 @@ static HRESULT WINAPI d3d_buffer_QueryInterface(ID3D11Buffer *iface,REFIID iid,v
 {
     if (!out) return E_POINTER;
     *out=NULL;
+    D10_QUERY(d3d_buffer_impl(iface)->ten,Buffer,Resource,iid,out);
     if (!IsEqualGUID(iid,&IID_IUnknown) && !IsEqualGUID(iid,&IID_ID3D11Buffer) &&
         !IsEqualGUID(iid,&IID_ID3D11Resource) && !IsEqualGUID(iid,&IID_ID3D11DeviceChild))
         return E_NOINTERFACE;
@@ -156,6 +158,7 @@ static HRESULT WINAPI d3d_device_CreateBuffer(ID3D11Device *iface,const D3D11_BU
         return resource==0xc0000005 ? E_INVALIDARG : resource ? bridge_status(resource) : E_FAIL;
     }
     buffer->iface.lpVtbl=&d3d_buffer_vtbl;
+    D10_INIT(buffer->ten,Buffer);
     buffer->device=iface;
     buffer->desc=*desc;
     buffer->resource=resource;

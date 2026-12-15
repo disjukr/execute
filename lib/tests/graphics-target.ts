@@ -24,7 +24,7 @@ try {
   const cwd = "C:\\Graphics\\";
   const path = cwd + files[0];
   const initial = await Promise.all(files.map(async name => {
-    const url = target === "fixture" ? name : "content/" + target + "/" + name;
+    const url = target === "fixture" || target === "interop" ? name : "content/" + target + "/" + name;
     const response = await fetch(url);
     if (!response.ok) throw Error("Missing input " + name);
     return [cwd + name.replaceAll("/", "\\"), await response.blob()] as const;
@@ -38,7 +38,7 @@ try {
     },
   };
   const args = target === "aio" ? ["--cube", api, "--bench", "3"] : [];
-  const code = await runExecutable({path, cwd, args, d3d11Preview: target === "aio" && api === "dx11"}, {
+  const code = await runExecutable({path, cwd, args, d3d11Preview: target === "interop" || (target === "aio" && ["dx10", "dx11"].includes(api))}, {
     assetsURL: "../assets/", display, fileSystem, isMuted: () => true,
     signal: new AbortController().signal,
     onOutput(chunk) {

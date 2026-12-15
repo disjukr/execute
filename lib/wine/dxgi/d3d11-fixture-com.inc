@@ -123,7 +123,7 @@ D3D_PRIVATE_METHODS(d3d_texture,ID3D11Texture2D)
 #ifdef EXECUTE_ATLAS_DRAW
 #include "atlas-states.inc"
 #endif
-#undef D3D_PRIVATE_METHODS
+
 
 #ifdef EXECUTE_ATLAS_DRAW
 /* Open a view on the importing device. Pin the producer's allocation so
@@ -152,6 +152,7 @@ static HRESULT WINAPI d3d_device_OpenSharedResource(ID3D11Device *device,HANDLE 
     memset(s,0,sizeof(*s));
     s->iface.lpVtbl=&surface_vtbl;
     s->texture_iface.lpVtbl=&d3d_texture_vtbl;
+    D10_INIT(s->ten,Texture2D);
     s->shared_iface.lpVtbl=&shared_resource_vtbl;
     s->refs=1;
     s->exported=1;
@@ -245,6 +246,7 @@ static HRESULT WINAPI d3d_device_CreateTexture2D(ID3D11Device *iface,const D3D11
     impl->texture_desc=*desc;
     impl->texture_desc.MipLevels=1;
     impl->texture_iface.lpVtbl=&d3d_texture_vtbl;
+    D10_INIT(impl->ten,Texture2D);
 #ifdef EXECUTE_DXGI_RUNTIME
     impl->shared_iface.lpVtbl=&shared_resource_vtbl;
     impl->priority=DXGI_RESOURCE_PRIORITY_NORMAL;
@@ -547,6 +549,11 @@ static void WINAPI d3d_context_ClearState(ID3D11DeviceContext *iface)
 #endif
 }
 #endif
+#ifdef EXECUTE_ATLAS_DRAW
+#include "d3d10-children.inc"
+#include "d3d10-device.inc"
+#endif
+#undef D3D_PRIVATE_METHODS
 #include "d3d11-fixture-vtables.inc"
 
 static const ID3D11DeviceContextVtbl *context_table(void) {return &d3d_context_extended.base;}
@@ -556,6 +563,9 @@ static void d3d_fixture_initialize(struct browser_device *device)
     device->immediate.device=device;
     wined3d_private_store_init(&device->immediate.private_store);
     device->d3d_iface.lpVtbl=&d3d_device_extended.base;
+#ifdef EXECUTE_ATLAS_DRAW
+    device->ten.lpVtbl=&d10_vtbl;
+#endif
 }
 
 HRESULT WINAPI ExecuteDxgiCreateD3D11FixtureDevice(IDXGIAdapter1 *adapter,ID3D11Device **out)

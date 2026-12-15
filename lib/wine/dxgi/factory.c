@@ -12,6 +12,9 @@
 #include <dxgi1_6.h>
 #include <dxcore.h>
 #ifdef EXECUTE_D3D11_COM_FIXTURE
+#if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_DRAW_FIXTURE)
+#include <d3d10.h>
+#endif
 #include <d3d11_4.h>
 #endif
 #include <initguid.h>

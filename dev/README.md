@@ -315,7 +315,9 @@ It has no automated board acceptance test and returns a nonzero test result.
 
 Use [AIO Graphics Test 2.3.1](https://github.com/The412Banner/AIO-Graphics-Test/releases/tag/2.3.1)
 with `--api dx7`, `ddraw2d`, `dx8`, `dx9`, `dx10`, `dx11`, `dx12`, `gl` or `vk`.
-The list names probes, without implying renderer support. AIO runs a three-second
+D3D9 uses WebGL2. D3D10 and D3D11 share the WebGPU runtime and can use
+`--compiler-dir` for HLSL compilation. The other modes are compatibility probes.
+AIO runs a three-second
 cube benchmark. The test samples changes to colored pixels in the center of
 the client canvas, checks for a benchmark report with frames, clicks its OK
 button and requires a successful exit. The test deliberately leaves failure
@@ -325,5 +327,7 @@ and `msvcp_win.dll` into AIO's in-memory directory for a local compiler comparis
 Use `--runtime DIR` for a different test build, `--timeout MS` to change the
 30-second limit, and `--out DIR` to retain screenshots and the JSON report.
 The report includes the EXE SHA-256. Timing is relative to page navigation.
-The probe samples the canvas during the benchmark, so use it for correctness
-and startup checks rather than native GPU performance comparisons.
+Canvas sampling adds overhead to the benchmark. Compare startup times and
+reported frame rates under the same test conditions. Set `EXECUTE_TEST_WEBGPU=1`
+for `lib/tests/desktop.mjs` to include the self-contained D3D10/D3D11 resource
+interoperability and pixel readback test.
