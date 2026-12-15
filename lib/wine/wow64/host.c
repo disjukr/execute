@@ -451,6 +451,12 @@ S(GetFileAttributesA) { return GetFileAttributesA(P(0)); }
 S(GetFileAttributesW) { return GetFileAttributesW(P(0)); }
 S(GetWindowsDirectoryA) { return GetWindowsDirectoryA(P(0),a[1]); }
 S(GetSystemDirectoryA) { return GetSystemDirectoryA(P(0),a[1]); }
+S(lstrlenW) { return lstrlenW(P(0)); }
+S(lstrlenA) { return lstrlenA(P(0)); }
+S(GetEnvironmentStringsW) { return ptr32(GetEnvironmentStringsW()); }
+S(FreeEnvironmentStringsW) { return FreeEnvironmentStringsW(P(0)); }
+S(SetEnvironmentVariableA) { return SetEnvironmentVariableA(P(0),P(1)); }
+S(SetEnvironmentVariableW) { return SetEnvironmentVariableW(P(0),P(1)); }
 S(GetEnvironmentVariableA) { return GetEnvironmentVariableA(P(0),P(1),a[2]); }
 S(GetEnvironmentVariableW) { return GetEnvironmentVariableW(P(0),P(1),a[2]); }
 S(GetStartupInfoW) {

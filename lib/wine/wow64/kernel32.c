@@ -18,13 +18,11 @@ char * WINAPI PortGetCommandLineA(void)
 #include "thread.h"
 void WINAPI PortGetStartupInfoA(STARTUPINFOA *s) { *s=(STARTUPINFOA){.cb=sizeof(*s)}; }
 UINT WINAPI PortSetHandleCount(UINT n) { return n; }
-static const WCHAR env[]=L"SystemRoot=C:\\windows\0";
-LPWCH WINAPI PortGetEnvironmentStringsW(void) {
-    WCHAR *p=HeapAlloc(GetProcessHeap(),0,sizeof(env));
-    if(p) for (unsigned i=0;i<sizeof(env)/2;i++) p[i]=env[i];
-    return p;
-}
-BOOL WINAPI PortFreeEnvironmentStringsW(WCHAR *p) { return HeapFree(GetProcessHeap(),0,p); }
+/* Use Wine's locked snapshot of the current guest environment for both
+ * widths. The PE32 frontend converts the snapshot instead of reading PEB64. */
+#include "wine-environment32.inc"
+LPSTR WINAPI PortGetEnvironmentStrings(void) { return PortGetEnvironmentStringsA(); }
+BOOL WINAPI PortFreeEnvironmentStringsA(char *p) { return HeapFree(GetProcessHeap(),0,p); }
 static LPTOP_LEVEL_EXCEPTION_FILTER filter;
 LPTOP_LEVEL_EXCEPTION_FILTER WINAPI PortSetUnhandledExceptionFilter(LPTOP_LEVEL_EXCEPTION_FILTER f) {
     LPTOP_LEVEL_EXCEPTION_FILTER old=filter;filter=f;return old;

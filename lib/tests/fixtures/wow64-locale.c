@@ -35,5 +35,23 @@ void start(void)
         LCMapStringW(0x409,LCMAP_LOWERCASE,L"ED",-1,wide,10)!=3 || wide[1]!='d' ||
         CompareStringA(0x409,NORM_IGNORECASE,"Ab",-1,"AB",-1)!=CSTR_EQUAL ||
         CompareStringW(0x409,0,L"A",1,L"B",1)!=CSTR_LESS_THAN) ExitProcess(7);
+    if (!SetEnvironmentVariableW(L"EXECUTE_TEST",L"one")) ExitProcess(8);
+    WCHAR *env=GetEnvironmentStringsW();
+    char *ansi=GetEnvironmentStrings();
+    if (!env || !ansi || !SetEnvironmentVariableA("EXECUTE_TEST","two")) ExitProcess(9);
+    BOOL found=FALSE;
+    for (WCHAR *p=env;*p;p+=lstrlenW(p)+1)
+        if (!lstrcmpW(p,L"EXECUTE_TEST=one")) found=TRUE;
+    if (!found || !FreeEnvironmentStringsW(env)) ExitProcess(10);
+    found=FALSE;
+    for (char *p=ansi;*p;p+=lstrlenA(p)+1) {
+        const char expected[]="EXECUTE_TEST=one";
+        unsigned i=0;
+        while (expected[i] && p[i]==expected[i]) ++i;
+        if (!expected[i] && !p[i]) found=TRUE;
+    }
+    if (!found || !FreeEnvironmentStringsA(ansi) ||
+        GetEnvironmentVariableW(L"EXECUTE_TEST",wide,10)!=3 || wide[0]!='t' ||
+        !SetEnvironmentVariableW(L"EXECUTE_TEST",NULL)) ExitProcess(11);
     ExitProcess(42);
 }
