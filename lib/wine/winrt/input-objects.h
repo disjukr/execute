@@ -14,7 +14,7 @@ struct site_input {
     UINT64 id;
     struct batch_listener *listeners[12];
     INT64 token;
-    BOOLEAN closed;
+    BOOLEAN closed,focus_known,focused;
 };
 
 static HRESULT site_watch_input(struct site_input *);
@@ -139,6 +139,7 @@ static HRESULT WINAPI site_has_focus(composition_member *part,BOOLEAN *out)
     *out=hwnd && GuiRequest(NULL,GUI_GET_FOCUS,0,reply) && (UINT_PTR)hwnd==reply[0];
     return S_OK;
 }
+static void site_got_focus(IInspectable *site);
 static HRESULT WINAPI site_set_focus(composition_member *part,BOOLEAN *out)
 {
     struct site_input *obj=(void *)part->owner;
@@ -147,7 +148,11 @@ static HRESULT WINAPI site_set_focus(composition_member *part,BOOLEAN *out)
     HWND hwnd=site_window(obj);
     HWND (WINAPI *focus)(HWND)=(void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),"SetFocus");
     if (hwnd && focus) focus(hwnd);
-    return site_has_focus(part,out);
+    HRESULT hr=site_has_focus(part,out);
+    /* A desktop island can attach to an HWND which already owns focus.
+     * SetFocus then succeeds without sending another WM_SETFOCUS. */
+    if (SUCCEEDED(hr) && *out) site_got_focus(obj->site);
+    return hr;
 }
 static HRESULT WINAPI site_activation(composition_member *part,UINT *out)
 {
@@ -291,6 +296,7 @@ static void site_invoke_handlers(struct site_input *input,UINT event,struct inpu
 
 #include "input-keyboard.h"
 #include "input-pointer.h"
+#include "input-focus.h"
 #include "input-queue.h"
 
 static const IID direct_manipulation_id={0x4672ca0b,0x43ba,0x591d,{0xab,0xd0,0x38,0x06,0x27,0x8c,0x58,0x45}};

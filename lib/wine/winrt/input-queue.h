@@ -2,7 +2,8 @@
 /* Hook the guest queue on the subscribing GUI thread. Each message is
  * delivered once when removed, before TranslateMessage and DispatchMessage. */
 struct input_queue {
-    HHOOK hook;
+    HHOOK hook,focus_hook;
+    UINT focus_sites;
     struct site_input *sites;
     LRESULT (WINAPI *next)(HHOOK,INT,WPARAM,LPARAM);
     BOOL (WINAPI *unhook)(HHOOK);
@@ -19,6 +20,28 @@ static void CALLBACK input_queue_free(void *data)
     }
     string_free(queue);
 }
+static void input_focus_message(struct input_queue *queue,HWND hwnd,UINT message)
+{
+    if (message!=WM_SETFOCUS && message!=WM_KILLFOCUS) return;
+    for (struct site_input *obj=queue->sites;obj;obj=obj->queue_next) {
+        if (obj->value.primary.methods!=focus_observer_methods || site_window(obj)!=hwnd) continue;
+        BOOLEAN focused;
+        if (SUCCEEDED(site_has_focus(&obj->value.primary,&focused)) && focused==(message==WM_SETFOCUS))
+            site_deliver_focus(obj,focused);
+        break;
+    }
+}
+
+/* SetFocus sends its notifications directly. Desktop activation can also
+ * queue them for the thread which owns the window. */
+static LRESULT CALLBACK input_focus_hook(INT code,WPARAM sent,LPARAM param)
+{
+    struct input_queue *queue=FlsGetValue(input_queue_slot);
+    if (!queue) return 0;
+    CWPSTRUCT *msg=(CWPSTRUCT *)param;
+    if (code==HC_ACTION && msg && msg->hwnd) input_focus_message(queue,msg->hwnd,msg->message);
+    return queue->next(NULL,code,sent,param);
+}
 static LRESULT CALLBACK input_queue_hook(INT code,WPARAM remove,LPARAM param)
 {
     struct input_queue *queue=FlsGetValue(input_queue_slot);
@@ -27,7 +50,10 @@ static LRESULT CALLBACK input_queue_hook(INT code,WPARAM remove,LPARAM param)
     if (code==HC_ACTION && remove==PM_REMOVE && msg && msg->hwnd) {
         const BOOL key=msg->message>=WM_KEYFIRST && msg->message<=WM_KEYLAST;
         const BOOL pointer=(msg->message>=WM_MOUSEFIRST && msg->message<=WM_MOUSELAST) || msg->message==WM_MOUSELEAVE;
-        if (!key && !pointer) return queue->next(NULL,code,remove,param);
+        if (!key && !pointer) {
+            if (queue->focus_sites) input_focus_message(queue,msg->hwnd,msg->message);
+            return queue->next(NULL,code,remove,param);
+        }
         for (struct site_input *obj=queue->sites;obj;obj=obj->queue_next) {
             if (obj->value.primary.methods!=(key ? keyboard_input_methods : pointer_observer_methods) ||
                 site_window(obj)!=msg->hwnd) continue;
@@ -49,11 +75,14 @@ static void site_unwatch_input(struct site_input *obj)
     if (*p) *p=obj->queue_next;
     obj->queue=NULL;
     obj->queue_next=NULL;
+    if (obj->value.primary.methods==focus_observer_methods && !--queue->focus_sites &&
+        queue->unhook(queue->focus_hook)) queue->focus_hook=NULL;
     if (!queue->sites && queue->hook && queue->unhook(queue->hook)) queue->hook=NULL;
 }
 static HRESULT site_watch_input(struct site_input *obj)
 {
-    if (obj->queue || (obj->value.primary.methods!=keyboard_input_methods &&
+    const BOOL focus=obj->value.primary.methods==focus_observer_methods;
+    if (obj->queue || (!focus && obj->value.primary.methods!=keyboard_input_methods &&
         obj->value.primary.methods!=pointer_observer_methods)) return S_OK;
     LONG slot=InterlockedCompareExchange(&input_queue_slot,0,0);
     if (slot==-1) {
@@ -72,15 +101,24 @@ static HRESULT site_watch_input(struct site_input *obj)
             return E_OUTOFMEMORY;
         }
     }
-    if (!queue->hook) {
+    if (!queue->hook || (focus && !queue->focus_hook)) {
         HMODULE user=GetModuleHandleW(L"user32.dll");
         HHOOK (WINAPI *install)(INT,HOOKPROC,HINSTANCE,DWORD)=(void *)GetProcAddress(user,"SetWindowsHookExW");
         queue->next=(void *)GetProcAddress(user,"CallNextHookEx");
         queue->unhook=(void *)GetProcAddress(user,"UnhookWindowsHookEx");
         if (!install || !queue->next || !queue->unhook) return E_NOTIMPL;
-        queue->hook=install(WH_GETMESSAGE,input_queue_hook,NULL,GetCurrentThreadId());
+        if (!queue->hook) queue->hook=install(WH_GETMESSAGE,input_queue_hook,NULL,GetCurrentThreadId());
         if (!queue->hook) return HRESULT_FROM_WIN32(GetLastError());
+        if (focus && !queue->focus_hook) {
+            queue->focus_hook=install(WH_CALLWNDPROC,input_focus_hook,NULL,GetCurrentThreadId());
+            if (!queue->focus_hook) {
+                HRESULT hr=HRESULT_FROM_WIN32(GetLastError());
+                if (!queue->sites && queue->unhook(queue->hook)) queue->hook=NULL;
+                return hr;
+            }
+        }
     }
+    if (focus) queue->focus_sites++;
     obj->queue=queue;
     obj->queue_next=queue->sites;
     queue->sites=obj;

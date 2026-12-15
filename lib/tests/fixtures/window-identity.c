@@ -154,9 +154,28 @@ static struct focus_event {
     HWND target, peer, observed;
     UINT message;
 } focus_trace[8];
+#ifndef TEST_WINE_WIN32U
+static UINT focus_hook_events;
+static CWPSTRUCT focus_hook_message;
+static LRESULT CALLBACK focus_hook(INT code,WPARAM sent,LPARAM param)
+{
+    const CWPSTRUCT *msg=(const CWPSTRUCT *)param;
+    if (msg->message==WM_KILLFOCUS || msg->message==WM_SETFOCUS) {
+        if (code!=HC_ACTION || !sent || focus_hook_events!=focus_events) ExitProcess(110);
+        focus_hook_message=*msg;
+        focus_hook_events++;
+    }
+    return CallNextHookEx(NULL,code,sent,param);
+}
+#endif
 LRESULT CALLBACK FocusProbeProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
     if (!record_focus || (msg!=WM_KILLFOCUS && msg!=WM_SETFOCUS)) return 0;
+#ifndef TEST_WINE_WIN32U
+    if (focus_hook_events!=focus_events+1 || focus_hook_message.hwnd!=hwnd ||
+        focus_hook_message.message!=msg || focus_hook_message.wParam!=w || focus_hook_message.lParam!=l)
+        ExitProcess(111);
+#endif
     if (focus_events>=ARRAYSIZE(focus_trace) || l) ExitProcess(78);
     focus_trace[focus_events++]=(struct focus_event){hwnd,(HWND)w,FOCUS(),msg};
     if (msg==WM_KILLFOCUS && hwnd==redirect_from) {
@@ -175,6 +194,10 @@ static void check_guest_focus(WCHAR *cmd)
     HWND root=handle(&cmd), a=handle(&cmd), b=handle(&cmd), c=handle(&cmd);
     HWND inactive=handle(&cmd), invalid=handle(&cmd), foreign=handle(&cmd), disabled=handle(&cmd);
     if (ACTIVE()!=root || FOCUS()!=root || FOREGROUND()!=root) ExitProcess(81);
+#ifndef TEST_WINE_WIN32U
+    HHOOK hook=SetWindowsHookExW(WH_CALLWNDPROC,focus_hook,NULL,GetCurrentThreadId());
+    if (!hook) ExitProcess(112);
+#endif
     record_focus=TRUE;
     SetLastError(125);
     if (SET_FOCUS(a)!=root || FOCUS()!=a || ACTIVE()!=root || FOREGROUND()!=root ||
@@ -199,6 +222,9 @@ static void check_guest_focus(WCHAR *cmd)
         ExitProcess(86);
     check_focus_event(5,c,WM_KILLFOCUS,NULL,NULL);
     if (SET_FOCUS(NULL) || focus_events!=6) ExitProcess(87);
+#ifndef TEST_WINE_WIN32U
+    if (focus_hook_events!=focus_events || !UnhookWindowsHookEx(hook)) ExitProcess(113);
+#endif
     record_focus=FALSE;
 }
 static HWND dialog_item(HWND parent,INT id)

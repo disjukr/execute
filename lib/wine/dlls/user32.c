@@ -137,8 +137,10 @@ ULONG_PTR WindowQuery(HWND hwnd,unsigned op,ULONG_PTR arg);
 BOOL QueryGuiThreadInfo(DWORD tid,GUITHREADINFO *info);
 BOOL ReadGuestKeyboardState(BYTE *state);
 SHORT ReadGuestKeyState(INT key);
+#ifndef _WIN64
 HWND ChangeGuestFocus(HWND hwnd);
 HWND WINAPI SetFocus(HWND hwnd) { return ChangeGuestFocus(hwnd); }
+#endif
 BOOL WINAPI GetKeyboardState(BYTE *state) { return ReadGuestKeyboardState(state); }
 SHORT WINAPI GetKeyState(INT key) { return ReadGuestKeyState(key); }
 SHORT WINAPI GetAsyncKeyState(INT key)
@@ -1119,6 +1121,35 @@ static WNDPROC window_procedure(HWND hwnd);
 #include "user32-gesture.h"
 #include "user32-display-config.h"
 
+/* The queue commits the change before either notification. Run the sent
+ * messages on the GUI thread, including the local window procedure hooks.
+ * WM_KILLFOCUS can synchronously destroy or redirect the new focus. */
+static void notify_focus(HWND hwnd,UINT stage,HWND other)
+{
+    unsigned reply[4];
+    if (!hwnd || !GuiRequest(hwnd,GUI_CHANGE_FOCUS,stage,reply)) return;
+    WNDPROC proc=(WNDPROC)((UINT64)reply[1]<<32|reply[0]);
+    if (proc) send_hooked_window_message(proc,hwnd,
+        stage==FOCUS_NOTIFY_CURRENT ? WM_SETFOCUS : WM_KILLFOCUS,(WPARAM)other,0);
+}
+
+HWND WINAPI SetFocus(HWND hwnd)
+{
+    unsigned reply[4];
+    if (!GuiRequest(hwnd,GUI_CHANGE_FOCUS,FOCUS_COMMIT,reply)) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return NULL;
+    }
+    if (reply[0]) { SetLastError(reply[0]); return NULL; }
+    if (!reply[2]) return NULL;
+    HWND previous=(HWND)(UINT_PTR)reply[1];
+    if (previous!=hwnd) {
+        notify_focus(previous,FOCUS_NOTIFY_PREVIOUS,hwnd);
+        notify_focus(hwnd,FOCUS_NOTIFY_CURRENT,previous);
+    }
+    return previous;
+}
+
 DWORD WINAPI GetQueueStatus(UINT flags)
 {
     unsigned result[4];
@@ -1428,8 +1459,13 @@ static void focus_window(HWND hwnd,WNDPROC proc)
     if (GuiRequest(hwnd,GUI_ACTIVATE,0,reply)) {
         HWND previous=(HWND)(UINT_PTR)reply[0];
         WNDPROC old=previous ? window_procedure(previous) : NULL;
+#ifdef _WIN64
+        if (old) send_hooked_window_message(old,previous,WM_KILLFOCUS,(WPARAM)hwnd,0);
+        if (GetFocus()==hwnd) send_hooked_window_message(proc,hwnd,WM_SETFOCUS,(WPARAM)previous,0);
+#else
         if (old) old(previous,WM_KILLFOCUS,(WPARAM)hwnd,0);
         if (GetFocus()==hwnd) proc(hwnd,WM_SETFOCUS,(WPARAM)previous,0);
+#endif
     }
 }
 #ifdef _WIN64
@@ -1454,9 +1490,9 @@ BOOL WINAPI SetForegroundWindow(HWND hwnd)
     }
     if (previous_focus!=hwnd) {
         WNDPROC proc=previous_focus ? window_procedure(previous_focus) : NULL;
-        if (proc) CallWindowProcW(proc,previous_focus,WM_KILLFOCUS,(WPARAM)hwnd,0);
+        if (proc) send_hooked_window_message(proc,previous_focus,WM_KILLFOCUS,(WPARAM)hwnd,0);
         proc=GetFocus()==hwnd ? window_procedure(hwnd) : NULL;
-        if (proc) CallWindowProcW(proc,hwnd,WM_SETFOCUS,(WPARAM)previous_focus,0);
+        if (proc) send_hooked_window_message(proc,hwnd,WM_SETFOCUS,(WPARAM)previous_focus,0);
     }
     return TRUE;
 }
