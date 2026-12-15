@@ -8,10 +8,8 @@
 #include "../../process/process-services.h"
 
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
-#ifdef _WIN64
 /* Wine shell32 forwards this function to shcore. Keep its parser verbatim
  * while binding string primitives and thread-local errors to the guest. */
-__declspec(dllimport) void WINAPI RtlSetLastWin32Error(DWORD);
 static int shell_strlen(const WCHAR *s)
 {
     const WCHAR *p = s;
@@ -24,6 +22,8 @@ static WCHAR *shell_strcpy(WCHAR *dst, const WCHAR *src)
     while ((*p++ = *src++)) {}
     return dst;
 }
+#ifdef _WIN64
+__declspec(dllimport) void WINAPI RtlSetLastWin32Error(DWORD);
 /* Keep the pinned shellole implementation without making every Shell32
  * caller load USER32/GDI32. These thunks are the same guest backend used
  * by the public USER32 imports (and the full Wine Win32u bridge). */
@@ -46,17 +46,21 @@ static LONG shell_set_window_long(HWND hwnd, INT offset, LONG value)
 #define IsWindow shell_is_window
 #define GetWindowLongA shell_get_window_long
 #define SetWindowLongA shell_set_window_long
+#define SetLastError RtlSetLastWin32Error
+#endif
 #define lstrlenW shell_strlen
 #define lstrcpyW shell_strcpy
-#define SetLastError RtlSetLastWin32Error
+#ifdef _WIN64
 #include "wine-functions.inc"
 #undef SetLastError
 #undef SetWindowLongA
 #undef GetWindowLongA
 #undef IsWindow
+#else
+#include "wine-argv32.inc"
+#endif
 #undef lstrcpyW
 #undef lstrlenW
-#endif
 
 struct notification {
     unsigned id, flags, callback, version, iconLow, iconHigh;

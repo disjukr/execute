@@ -205,6 +205,45 @@ static BOOL convert_attributes(SECURITY_ATTRIBUTES *sa,const ULONG *src)
     return TRUE;
 }
 S(GetACP) { return GetACP(); }
+S(LocalReAlloc) { return ptr32(LocalReAlloc(P(0),a[1],a[2])); }
+S(LocalSize) { return LocalSize(P(0)); }
+S(LocalLock) { return ptr32(LocalLock(P(0))); }
+S(LocalUnlock) { return LocalUnlock(P(0)); }
+S(GlobalReAlloc) { return ptr32(GlobalReAlloc(P(0),a[1],a[2])); }
+S(GetStdHandle) { return HandleToLong(GetStdHandle(a[0])); }
+S(GetFileType) { return GetFileType(LongToHandle(a[0])); }
+S(SetStdHandle) { return SetStdHandle(a[0],LongToHandle(a[1])); }
+S(LocalAlloc) { return ptr32(LocalAlloc(a[0],a[1])); }
+S(LocalFree) { return ptr32(LocalFree(P(0))); }
+S(GlobalAlloc) { return ptr32(GlobalAlloc(a[0],a[1])); }
+S(GlobalFree) { return ptr32(GlobalFree(P(0))); }
+S(GlobalLock) { return ptr32(GlobalLock(P(0))); }
+S(GlobalUnlock) { return GlobalUnlock(P(0)); }
+S(GetFileSize) { return GetFileSize(H(0),P(1)); }
+S(SetFilePointer) { return SetFilePointer(H(0),a[1],P(2),a[3]); }
+S(SetEndOfFile) { return SetEndOfFile(H(0)); }
+S(FlushFileBuffers) { return FlushFileBuffers(H(0)); }
+S(GetCurrentDirectoryW) { return GetCurrentDirectoryW(a[0],P(1)); }
+S(GetFileAttributesW) { return GetFileAttributesW(P(0)); }
+S(GetWindowsDirectoryA) { return GetWindowsDirectoryA(P(0),a[1]); }
+S(GetSystemDirectoryA) { return GetSystemDirectoryA(P(0),a[1]); }
+S(GetEnvironmentVariableA) { return GetEnvironmentVariableA(P(0),P(1),a[2]); }
+S(GetEnvironmentVariableW) { return GetEnvironmentVariableW(P(0),P(1),a[2]); }
+S(GetStartupInfoW) {
+    STARTUPINFOW src={0};
+    struct startup_info32 {
+        ULONG size,reserved,desktop,title,x,y,cx,cy,xchars,ychars,fill,flags;
+        WORD show,reserved_size;
+        ULONG reserved2,input,output,error;
+    } *dst=P(0);
+    _Static_assert(sizeof(*dst)==68,"STARTUPINFOW32");
+    GetStartupInfoW(&src);
+    *dst=(struct startup_info32){sizeof(*dst),ptr32(src.lpReserved),ptr32(src.lpDesktop),ptr32(src.lpTitle),
+        src.dwX,src.dwY,src.dwXSize,src.dwYSize,src.dwXCountChars,src.dwYCountChars,
+        src.dwFillAttribute,src.dwFlags,src.wShowWindow,src.cbReserved2,ptr32(src.lpReserved2),
+        HandleToULong(src.hStdInput),HandleToULong(src.hStdOutput),HandleToULong(src.hStdError)};
+    return 0;
+}
 S(ReleaseMutex) { return ReleaseMutex(H(0)); }
 S(ReleaseSemaphore) { return ReleaseSemaphore(H(0),a[1],P(2)); }
 S(SetEvent) { return SetEvent(H(0)); }

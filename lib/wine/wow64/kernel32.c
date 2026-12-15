@@ -16,8 +16,6 @@ char * WINAPI PortGetCommandLineA(void)
 }
 #include "module.h"
 void WINAPI PortGetStartupInfoA(STARTUPINFOA *s) { *s=(STARTUPINFOA){.cb=sizeof(*s)}; }
-HANDLE WINAPI PortGetStdHandle(DWORD id) { return NULL; }
-DWORD WINAPI PortGetFileType(HANDLE h) { return FILE_TYPE_UNKNOWN; }
 UINT WINAPI PortSetHandleCount(UINT n) { return n; }
 static const WCHAR env[]=L"SystemRoot=C:\\windows\0";
 LPWCH WINAPI PortGetEnvironmentStringsW(void) {

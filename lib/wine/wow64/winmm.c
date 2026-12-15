@@ -32,3 +32,4 @@ LONG WINAPI mmioWrite(HMMIO h,const char *src,LONG n) {return -1;}
 #define TRACE(...) ((void)0)
 #define WARN(...) ((void)0)
 #include "wine-mmio.inc"
+#include "wine-time32.inc"
