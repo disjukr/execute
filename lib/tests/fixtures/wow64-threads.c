@@ -17,7 +17,13 @@ static DWORD WINAPI worker(void *param)
     HMODULE lib=GetModuleHandleW(L"kernel32");
     if (!lib || !GetProcAddress(lib,"CreateThread")) return 11;
     if (TlsGetValue(ctx->index) || !TlsSetValue(ctx->index,ctx)) return 12;
+    LARGE_INTEGER hz,begin,end;
+    SetLastError(0x8abcdeff);
+    if (!QueryPerformanceFrequency(&hz) || hz.QuadPart<=0 ||
+        !QueryPerformanceCounter(&begin) || GetCurrentProcessId()!=__readfsdword(0x20) ||
+        GetLastError()!=0x8abcdeff) return 16;
     DWORD before=GetTickCount(), tick=timeGetTime(), after=GetTickCount();
+    if (!QueryPerformanceCounter(&end) || end.QuadPart<begin.QuadPart) return 17;
     if ((LONG)(before-ctx->started)<0 || (LONG)(tick-before)<0 || (LONG)(after-tick)<0)
         return 15;
     InterlockedIncrement(&ctx->stage);

@@ -8,7 +8,7 @@
 __declspec(dllimport) void *WINAPI RtlGetCurrentPeb(void);
 __declspec(dllimport) NTSTATUS WINAPI NtAllocateVirtualMemory(HANDLE,void **,ULONG_PTR,SIZE_T *,ULONG,ULONG);
 #include "module-requests.h"
-void InitWowTeb(void *);
+void InitWowTeb(void *,const void *);
 DWORD Wow64Module(DWORD,DWORD,DWORD,DWORD);
 unsigned SurfaceOpen32(LPCWSTR,int,int,LPCWSTR,HMENU,DWORD,DWORD,HWND,int,int);
 unsigned RegisterDisplayClass(LPCWSTR,WNDPROC);
@@ -24,8 +24,11 @@ __declspec(dllimport) HMENU DisplayFreeDC(HDC);
 UINT cs32_sel=0x23, ss32_sel=0x2b;
 #include "cpu.inc"
 /* Wine BTCpuProcessInit's thunk, linked read/execute in the low native image. */
-__asm__(".section .text\n.globl bop\nbop:\n.byte 0xff,0x2d\n.long bop+6\n.long syscall_32to64\n.short 0x33\n.byte 0xff,0x2d\n.long bop+18\n.long unix_call_32to64\n.short 0x33");
-extern const char bop[];
+__asm__(".section .text\n.globl bop\nbop:\n.byte 0xff,0x2d\n.long bop+6\n.long syscall_32to64\n.short 0x33\n.byte 0xff,0x2d\n.long bop+18\n.long unix_call_32to64\n.short 0x33"
+        /* Private leaf gate at bop+24. Both the return into the stub and
+         * its stdcall cleanup run in the original 32-bit CPU mode. */
+        "\n.globl leaf32\nleaf32:\n.byte 0xcc,0xc3");
+extern const char bop[],leaf32[];
 void BTCpuSimulate(void);
 
 typedef struct { USHORT Length, MaximumLength; ULONG Buffer; } UNICODE_STRING32;
@@ -56,17 +59,12 @@ static void free_temp_data(void) {}
 static ULONG ptr32(const void *p) { if ((UINT_PTR)p>UINT32_MAX) ExitProcess(ERROR_ARITHMETIC_OVERFLOW); return PtrToUlong(p); }
 static HINSTANCE image;
 S(ExitProcess) { ExitProcess(a[0]); }
-S(GetProcessHeap) { return ptr32(GetProcessHeap()); }
-S(HeapAlloc) { return ptr32(HeapAlloc(H(0),a[1],a[2])); }
-S(HeapFree) { return HeapFree(H(0),a[1],P(2)); }
 unsigned DisplayTicks(void);
 unsigned DisplayAudio(unsigned,void *);
 S(DisplayTicks) { return DisplayTicks(); }
 S(DisplayAudio) { return DisplayAudio(a[0],P(1)); }
 S(HeapCreate) { return ptr32(HeapCreate(a[0],a[1],a[2])); }
 S(HeapDestroy) { return HeapDestroy(H(0)); }
-S(HeapReAlloc) { return ptr32(HeapReAlloc(H(0),a[1],P(2),a[3])); }
-S(HeapSize) { return HeapSize(H(0),a[1],P(2)); }
 
 /* Limit new mappings to the guest's address space using the Wine VM
  * allocator. Preserve explicit addresses when committing reserved pages. */
@@ -107,11 +105,6 @@ S(VirtualQuery) {
  * guests. Keep the timing source shared with the native scheduler. */
 S(GetCurrentProcess) { return HandleToLong(GetCurrentProcess()); }
 S(GetCurrentThread) { return HandleToLong(GetCurrentThread()); }
-S(GetCurrentProcessId) { return GetCurrentProcessId(); }
-S(GetCurrentThreadId) { return GetCurrentThreadId(); }
-S(QueryPerformanceCounter) { return QueryPerformanceCounter(P(0)); }
-S(QueryPerformanceFrequency) { return QueryPerformanceFrequency(P(0)); }
-S(GetTickCount) { return GetTickCount(); }
 S(GetSystemTimeAsFileTime) { GetSystemTimeAsFileTime(P(0)); return 0; }
 S(GetSystemTime) { GetSystemTime(P(0)); return 0; }
 S(GetLocalTime) { GetLocalTime(P(0)); return 0; }
@@ -141,8 +134,6 @@ S(CreateFileW) { return HandleToLong(CreateFileW(P(0),a[1],a[2],NULL,a[4],a[5],H
 S(WriteFile) { return WriteFile(H(0),P(1),a[2],P(3),P(4)); }
 S(ReadFile) { return ReadFile(H(0),P(1),a[2],P(3),P(4)); }
 S(CloseHandle) { return CloseHandle(H(0)); }
-S(GetLastError) { return GetLastError(); }
-S(SetLastError) { SetLastError(a[0]); return 0; }
 S(FindResourceA) { return ptr32(FindResourceA(a[0]?P(0):image,P(1),P(2))); }
 S(FindResourceW) { return ptr32(FindResourceW(a[0]?P(0):image,P(1),P(2))); }
 S(SizeofResource) { return SizeofResource(a[0]?P(0):image,P(1)); }

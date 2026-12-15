@@ -55,7 +55,7 @@ static DWORD WINAPI enter_thread32(void *data)
 {
     struct thread32 *t=data;
     t->teb.tid=GetCurrentThreadId();
-    InitWowTeb(&t->teb);
+    InitWowTeb(&t->teb,leaf32);
     *(void **)((BYTE *)NtCurrentTeb()+0x1488)=&t->cpu;
     BTCpuSimulate();
     return ERROR_BAD_EXE_FORMAT;

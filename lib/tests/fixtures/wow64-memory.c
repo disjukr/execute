@@ -4,6 +4,20 @@
 
 void start(void)
 {
+    /* Repeatedly cross between the scalar gate and the regular WoW64
+     * dispatcher. A wrong stdcall cleanup or a truncated DWORD is visible
+     * even if the first allocation succeeds. */
+    HANDLE process=GetProcessHeap();
+    for (unsigned i=0; i<256; ++i) {
+        SetLastError(0xaaaa0000u+i);
+        if (GetCurrentProcess()!=(HANDLE)(LONG_PTR)-1 || !process ||
+            process!=GetProcessHeap() || GetLastError()!=0xaaaa0000u+i) ExitProcess(15);
+        BYTE *p=HeapAlloc(process,HEAP_ZERO_MEMORY,33+i);
+        if (!p || p[32+i] || HeapSize(process,0,p)<33+i) ExitProcess(16);
+        p[32+i]=0x7c;
+        p=HeapReAlloc(process,HEAP_ZERO_MEMORY,p,66+i);
+        if (!p || p[32+i]!=0x7c || p[65+i] || !HeapFree(process,0,p)) ExitProcess(17);
+    }
     HANDLE heap=HeapCreate(0,0,0);
     if (!heap) ExitProcess(1);
     BYTE *bytes=HeapAlloc(heap,HEAP_ZERO_MEMORY,64);

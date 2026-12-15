@@ -57,6 +57,7 @@ struct guest_thread {
     uint64_t software_entry_pc, software_map_version;
     uint64_t icount, tsc_offset;
     unsigned wine_polls;
+    uint32_t wow_leaf_gate;
     uint64_t jit_versions[4096];
     unsigned unsupported_csr;
     uint16_t cwd_snapshot[GUEST_CWD_CAPACITY];
@@ -2622,6 +2623,47 @@ static unsigned build_guest_hwnd_list(uint32_t first,unsigned count,uint64_t out
 enum { EXECUTE_SOFTWARE_STALE_ENTRY = -4096 };
 static void dispatch_guest_breakpoint(void);
 
+/* Both guest ABIs call the same Wine functions. Keep this group limited to
+ * operations without callbacks, structured arguments or stack switching. */
+static uint64_t wine_leaf(unsigned service, uint64_t a, uint64_t b, uint64_t c, uint64_t d)
+{
+    switch (service) {
+    case GET_HEAP: return process_heap_handle();
+    case HEAP_ALLOC: return heap_alloc(a,b,c);
+    case HEAP_REALLOC: return heap_realloc(a,b,c,d);
+    case HEAP_FREE: return heap_free(a,b,c);
+    case HEAP_SIZE: return heap_size(a,b,c);
+    case LAST_ERROR: return last_error();
+    case RTL_SET_LAST_ERROR: set_last_error(a); return 0;
+    case CURRENT_PID: return current_pid();
+    case CURRENT_TID: return current_tid();
+    case DISPLAY_TICKS: return (uint32_t)display_ticks();
+    case RTL_QUERY_PERFORMANCE_COUNTER: return a && !query_performance_counter(a,0);
+    case RTL_QUERY_PERFORMANCE_FREQUENCY: return a && !query_performance_counter(0,a);
+    default: return 0xc000001c;
+    }
+}
+
+static int wow64_leaf_call(void)
+{
+    const unsigned service=(uint32_t)regs.gpr[0];
+    if (service>=IMPORT_COUNT || !wow64_leaf[service]) return -KW_EV_BREAKPOINT;
+    uint32_t args[4]={0};
+    const unsigned bytes=(wow64_leaf[service]-1)*sizeof(*args);
+    /* The stub and its call into the gate each pushed a return address. */
+    const uint64_t address=(uint32_t)regs.gpr[4]+8ull;
+    if (bytes) {
+        if (address+bytes>UINT32_MAX+1ull) guest_fault(address,READ);
+        guest_read(args,address,bytes);
+    }
+    uint64_t result=wine_leaf(service,args[0],args[1],args[2],args[3]);
+    /* Preserve the host adapter's ptr32 overflow check for pointer results. */
+    if ((service==GET_HEAP || service==HEAP_ALLOC || service==HEAP_REALLOC) && result>UINT32_MAX)
+        exit_process(534); /* ERROR_ARITHMETIC_OVERFLOW */
+    regs.gpr[0]=(uint32_t)result;
+    return 0;
+}
+
 static int step(int allow_breakpoint_dispatch) {
     mapping_checkpoint();
     if (active->software_entry_pc) {
@@ -3271,6 +3313,8 @@ static int step(int allow_breakpoint_dispatch) {
     }
 
     if (event != KW_EV_BREAKPOINT) return -(int)event;
+    if (regs.is_compat && breakpoint_opcode==0xcc && active->wow_leaf_gate &&
+        regs.rip==(uint64_t)active->wow_leaf_gate+1) return wow64_leaf_call();
     uint64_t slot = regs.rip - 1 - gates;
     if (slot == 0) {
         active->return_value = (uint32_t)regs.gpr[0];
@@ -3284,6 +3328,10 @@ static int step(int allow_breakpoint_dispatch) {
     }
     const char *str = (const char *)(uintptr_t)regs.gpr[1];
     unsigned service = (slot-2)/2;
+    if (wow64_leaf[service]) {
+        regs.gpr[0]=wine_leaf(service,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
+        return 0;
+    }
     switch (service) {
     case DISPLAY_CLASS:
     case DISPLAY_CLASS_ANSI: regs.gpr[0]=register_class(regs.gpr[1],regs.gpr[2],service==DISPLAY_CLASS_ANSI); break;
@@ -3291,6 +3339,7 @@ static int step(int allow_breakpoint_dispatch) {
         regs.gpr[0]=wow64_module(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
         break;
     case INIT_WOW_TEB:
+        active->wow_leaf_gate=(uint32_t)regs.gpr[2];
         regs.tls_base[0] = regs.gpr[1];
         regs.tls_limit[0] = 0xfffff;
         regs.tls_flags[0] = 0x80000051;
@@ -3365,8 +3414,6 @@ static int step(int allow_breakpoint_dispatch) {
             stack_argument(40),stack_argument(48),stack_argument(56),stack_argument(64),
             stack_argument(72),stack_argument(80),stack_argument(88));
         break;
-    case CURRENT_PID: regs.gpr[0] = current_pid(); break;
-    case CURRENT_TID: regs.gpr[0] = current_tid(); break;
     case RESUME_THREAD: regs.gpr[0] = resume_thread(regs.gpr[1]); break;
     case SUSPEND_THREAD: regs.gpr[0] = suspend_thread(regs.gpr[1]); break;
     case WAIT_SINGLE: regs.gpr[0] = wait_single(regs.gpr[1],regs.gpr[2]); break;
@@ -3510,7 +3557,6 @@ static int step(int allow_breakpoint_dispatch) {
         }
         break;
     }
-    case LAST_ERROR: regs.gpr[0] = last_error(); break;
     case GET_ENVIRONMENT_VARIABLE_W:
         regs.gpr[0]=get_environment_variable_w(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
         break;
@@ -3753,12 +3799,6 @@ static int step(int allow_breakpoint_dispatch) {
         }
         break;
     }
-    case RTL_QUERY_PERFORMANCE_COUNTER:
-        regs.gpr[0]=regs.gpr[1] && !query_performance_counter(regs.gpr[1],0);
-        break;
-    case RTL_QUERY_PERFORMANCE_FREQUENCY:
-        regs.gpr[0]=regs.gpr[1] && !query_performance_counter(0,regs.gpr[1]);
-        break;
     case RTL_ENCODE_POINTER:
         regs.gpr[0]=__builtin_rotateright64(regs.gpr[1]^process_cookie,process_cookie%64);
         break;
@@ -3960,17 +4000,11 @@ static int step(int allow_breakpoint_dispatch) {
         }
         break;
     }
-    case DISPLAY_TICKS: regs.gpr[0]=(uint32_t)display_ticks(); break;
     case DISPLAY_AUDIO: regs.gpr[0]=display_audio(regs.gpr[1],regs.gpr[2]); break;
-    case GET_HEAP: regs.gpr[0]=process_heap_handle(); break;
-    case HEAP_ALLOC: regs.gpr[0]=heap_alloc(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
-    case HEAP_REALLOC: regs.gpr[0]=heap_realloc(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]); break;
-    case HEAP_FREE: regs.gpr[0]=heap_free(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case HEAP_VALIDATE:
         regs.gpr[0]=guest_can_access(regs.gpr[1],sizeof(uintptr_t),READ) &&
             heap_validate(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
         break;
-    case HEAP_SIZE: regs.gpr[0]=heap_size(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
     case LOAD_LIBRARY_A: regs.gpr[0]=load_library_a(regs.gpr[1]); break;
     case LOAD_LIBRARY_W: regs.gpr[0]=load_library_w(regs.gpr[1]); break;
     case GET_PROC_ADDRESS: regs.gpr[0]=get_proc_address(regs.gpr[1],regs.gpr[2]); break;
@@ -4054,7 +4088,6 @@ static int step(int allow_breakpoint_dispatch) {
     case DOS_ERROR: regs.gpr[0]=wine_error(regs.gpr[1]); break;
     case RTL_DOS_ERROR_TEB: regs.gpr[0]=wine_error_teb(regs.gpr[1]); break;
     case RTL_LAST_STATUS: regs.gpr[0]=wine_last_status(); break;
-    case RTL_SET_LAST_ERROR: set_last_error(regs.gpr[1]); break;
     case RTL_SET_ERROR_STATUS: wine_set_error_status(regs.gpr[1]); break;
     case EXCHANGE_SOFTWARE_FILTER:
         regs.gpr[0]=execute_exchange_guest_software_filter(regs.gpr[1]);
