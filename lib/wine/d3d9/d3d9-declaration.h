@@ -1,0 +1,151 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later */
+#define ERR(...)
+#include "wine-d3d9-fvf.inc"
+#undef ERR
+
+struct fixture_declaration {
+    IDirect3DVertexDeclaration9 iface;
+    LONG refs;
+    struct fixture_device *device;
+    DWORD layout;
+    UINT count;
+    D3DVERTEXELEMENT9 elements[];
+};
+static const IDirect3DVertexDeclaration9Vtbl declaration_vtbl;
+static struct fixture_declaration *declaration_impl(IDirect3DVertexDeclaration9 *iface)
+{ return CONTAINING_RECORD(iface,struct fixture_declaration,iface); }
+
+static void bind_declaration(struct fixture_device *dev,struct fixture_declaration *next)
+{
+    struct fixture_declaration *old=dev->declaration;
+    dev->declaration=next;
+    if (old && old!=next && !old->refs) HeapFree(GetProcessHeap(),0,old);
+}
+static ULONG WINAPI declaration_AddRef(IDirect3DVertexDeclaration9 *iface)
+{
+    struct fixture_declaration *decl=declaration_impl(iface);
+    LONG refs=InterlockedIncrement(&decl->refs);
+    if (refs==1) device_AddRef(&decl->device->iface);
+    return refs;
+}
+static ULONG WINAPI declaration_Release(IDirect3DVertexDeclaration9 *iface)
+{
+    struct fixture_declaration *decl=declaration_impl(iface);
+    LONG refs=InterlockedDecrement(&decl->refs);
+    if (!refs) {
+        struct fixture_device *dev=decl->device;
+        if (dev->declaration!=decl) HeapFree(GetProcessHeap(),0,decl);
+        device_Release(&dev->iface);
+    }
+    return refs;
+}
+static HRESULT WINAPI declaration_QueryInterface(IDirect3DVertexDeclaration9 *iface,REFIID id,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!equal_guid(id,&unknown_iid) && !equal_guid(id,&IID_IDirect3DVertexDeclaration9)) return E_NOINTERFACE;
+    *out=iface;
+    declaration_AddRef(iface);
+    return D3D_OK;
+}
+static HRESULT WINAPI declaration_GetDevice(IDirect3DVertexDeclaration9 *iface,IDirect3DDevice9 **out)
+{
+    if (!out) return D3DERR_INVALIDCALL;
+    *out=&declaration_impl(iface)->device->iface;
+    device_AddRef(*out);
+    return D3D_OK;
+}
+static HRESULT WINAPI declaration_GetDeclaration(IDirect3DVertexDeclaration9 *iface,D3DVERTEXELEMENT9 *elements,UINT *count)
+{
+    if (!count) return D3DERR_INVALIDCALL;
+    const struct fixture_declaration *decl=declaration_impl(iface);
+    *count=decl->count;
+    if (elements) __movsb((BYTE *)elements,(const BYTE *)decl->elements,decl->count*sizeof(*elements));
+    return D3D_OK;
+}
+
+/* Only a tightly packed, single-stream declaration with these semantics can
+ * use the fixed-function draw path. Preserve other valid descriptions for
+ * GetDeclaration and shader bindings without reinterpreting the vertex data. */
+static DWORD fixed_layout(const D3DVERTEXELEMENT9 *elements,UINT count)
+{
+    DWORD fvf=0;
+    UINT offset=0;
+    for (UINT i=0;i<count;i++) {
+        const D3DVERTEXELEMENT9 *e=elements+i;
+        if (e->Stream || e->Method || e->UsageIndex || e->Offset!=offset) return 0;
+        if (!i && e->Usage==D3DDECLUSAGE_POSITION && e->Type==D3DDECLTYPE_FLOAT3)
+            fvf=D3DFVF_XYZ;
+        else if (!i && e->Usage==D3DDECLUSAGE_POSITIONT && e->Type==D3DDECLTYPE_FLOAT4)
+            fvf=D3DFVF_XYZRHW;
+        else if (i==1 && e->Usage==D3DDECLUSAGE_COLOR && e->Type==D3DDECLTYPE_D3DCOLOR)
+            fvf|=D3DFVF_DIFFUSE;
+        else if (i && i==count-1 && e->Usage==D3DDECLUSAGE_TEXCOORD && e->Type==D3DDECLTYPE_FLOAT2)
+            fvf|=D3DFVF_TEX1;
+        else return 0;
+        offset+=d3d_dtype_lookup[e->Type].component_count*d3d_dtype_lookup[e->Type].component_size;
+    }
+    return fvf;
+}
+static HRESULT WINAPI device_CreateVertexDeclaration(IDirect3DDevice9 *iface,const D3DVERTEXELEMENT9 *elements,
+        IDirect3DVertexDeclaration9 **out)
+{
+    if (!out) return D3DERR_INVALIDCALL;
+    *out=NULL;
+    if (!elements) return D3DERR_INVALIDCALL;
+    UINT n=0;
+    for (;n<=MAXD3DDECLLENGTH && elements[n].Stream!=0xff;n++) {
+        const D3DVERTEXELEMENT9 *e=elements+n;
+        if (e->Stream>=16 || e->Type>=D3DDECLTYPE_UNUSED || e->Method>D3DDECLMETHOD_LOOKUPPRESAMPLED ||
+            e->Usage>D3DDECLUSAGE_SAMPLE || e->UsageIndex>=16 || (e->Offset&3)) return D3DERR_INVALIDCALL;
+    }
+    if (!n || n>MAXD3DDECLLENGTH) return D3DERR_INVALIDCALL;
+    struct fixture_declaration *decl=HeapAlloc(GetProcessHeap(),0,sizeof(*decl)+(n+1)*sizeof(*elements));
+    if (!decl) return E_OUTOFMEMORY;
+    decl->iface.lpVtbl=&declaration_vtbl;
+    decl->device=device_impl(iface);
+    decl->refs=0;
+    decl->layout=fixed_layout(elements,n);
+    decl->count=n+1;
+    __movsb((BYTE *)decl->elements,(const BYTE *)elements,(n+1)*sizeof(*elements));
+    declaration_AddRef(&decl->iface);
+    *out=&decl->iface;
+    return D3D_OK;
+}
+static HRESULT WINAPI device_SetVertexDeclaration(IDirect3DDevice9 *iface,IDirect3DVertexDeclaration9 *input)
+{
+    struct fixture_device *dev=device_impl(iface);
+    struct fixture_declaration *decl=NULL;
+    if (input) {
+        if (input->lpVtbl!=&declaration_vtbl) return D3DERR_INVALIDCALL;
+        decl=declaration_impl(input);
+        if (decl->device!=dev) return D3DERR_INVALIDCALL;
+    }
+    bind_declaration(dev,decl);
+    dev->fvf=0;
+    return D3D_OK;
+}
+static HRESULT WINAPI device_GetVertexDeclaration(IDirect3DDevice9 *iface,IDirect3DVertexDeclaration9 **out)
+{
+    struct fixture_device *dev=device_impl(iface);
+    if (!out) return D3DERR_INVALIDCALL;
+    *out=NULL;
+    if (!dev->declaration && dev->fvf) {
+        D3DVERTEXELEMENT9 *elements;
+        HRESULT hr=vdecl_convert_fvf(dev->fvf,&elements);
+        if (FAILED(hr)) return hr;
+        hr=device_CreateVertexDeclaration(iface,elements,out);
+        HeapFree(GetProcessHeap(),0,elements);
+        if (SUCCEEDED(hr)) bind_declaration(dev,declaration_impl(*out));
+        return hr;
+    }
+    if (dev->declaration) {
+        *out=&dev->declaration->iface;
+        declaration_AddRef(*out);
+    }
+    return D3D_OK;
+}
+static DWORD draw_layout(const struct fixture_device *dev)
+{
+    return dev->declaration ? dev->declaration->layout : dev->fvf;
+}

@@ -101,6 +101,7 @@ struct fixture_device {
     struct fixture_surface back[3],depth;
     BOOL depth_bound;
     struct fixture_texture *texture;
+    struct fixture_declaration *declaration;
     UINT texture_cursor,texture_bytes;
     UINT stream_offset,stream_stride,external_buffers;
     struct fixture_buffer *stream,*indices,*buffers[BUFFER_KIND_COUNT][LEGACY_BUFFER_SLOTS];
@@ -171,6 +172,7 @@ static void bind_buffer(struct fixture_buffer **binding,struct fixture_buffer *n
     *binding=new;
     if (previous && previous!=new && !previous->refs) destroy_buffer(previous);
 }
+static void bind_declaration(struct fixture_device *,struct fixture_declaration *);
 static void bind_texture(struct fixture_device *,struct fixture_texture *);
 static ULONG WINAPI device_Release(IDirect3DDevice9 *iface)
 {
@@ -179,6 +181,7 @@ static ULONG WINAPI device_Release(IDirect3DDevice9 *iface)
     if (!refs) {
         bind_buffer(&device->stream,NULL);
         bind_buffer(&device->indices,NULL);
+        bind_declaration(device,NULL);
         bind_texture(device,NULL);
         legacy_send(device->hwnd,(struct legacy_request){.command=LEGACY_CLOSE,.resource=device->target});
         IDirect3D9_Release(device->parent);
@@ -205,6 +208,7 @@ static HRESULT WINAPI device_GetDirect3D(IDirect3DDevice9 *iface,IDirect3D9 **ou
 #include "d3d9-adapter.h"
 #include "d3d9-surface.h"
 #include "d3d9-texture.h"
+#include "d3d9-declaration.h"
 
 /* Windowed DISCARD supports the desktop's X8 surface and a single D24S8
  * attachment. Compute implicit fields before contacting the renderer and
@@ -498,7 +502,7 @@ static HRESULT WINAPI device_DrawPrimitive(IDirect3DDevice9 *iface,D3DPRIMITIVET
 {
     struct fixture_device *device=device_impl(iface);
     const struct fixture_buffer *vertex=device->stream;
-    if (!device->scene || device->fvf!=LEGACY_FVF || !device->cull_none || !device->initialized ||
+    if (!device->scene || draw_layout(device)!=LEGACY_FVF || !device->cull_none || !device->initialized ||
         kind!=D3DPT_TRIANGLELIST || count!=1 || !vertex || vertex->locked || !vertex->token ||
         device->stream_offset>vertex->size-60 || first>(vertex->size-device->stream_offset-60)/20)
         return D3DERR_INVALIDCALL;
@@ -530,7 +534,7 @@ static HRESULT WINAPI device_DrawIndexedPrimitive(IDirect3DDevice9 *iface,D3DPRI
     struct fixture_device *device=device_impl(iface);
     const struct fixture_buffer *vertex=device->stream,*indices=device->indices;
     const BOOL strip=kind==D3DPT_TRIANGLESTRIP;
-    if (!device->scene || device->fvf!=LEGACY_FVF || !device->cull_none || !device->initialized ||
+    if (!device->scene || draw_layout(device)!=LEGACY_FVF || !device->cull_none || !device->initialized ||
             (strip ? (!primitives || primitives>16) : (kind!=D3DPT_TRIANGLELIST || primitives!=1)) ||
             !vertex || !indices ||
             vertex->locked || indices->locked || !vertex->token || !indices->token) return D3DERR_INVALIDCALL;
@@ -569,6 +573,7 @@ static HRESULT WINAPI device_Reset(IDirect3DDevice9 *iface,D3DPRESENT_PARAMETERS
     if (next<=device->target || next>=LEGACY_VERTEX_TOKEN_FIRST)
         return next>LEGACY_BUFFER_TOKEN_LAST ? legacy_status(next) : D3DERR_INVALIDCALL;
     bind_texture(device,NULL);
+    bind_declaration(device,NULL);
     device->target=next;
     bind_surfaces(device,&p);
     device->strip_attested=device->scissor_attested=device->viewport_attested=FALSE;
@@ -607,6 +612,7 @@ static HRESULT WINAPI device_EndScene(IDirect3DDevice9 *iface)
 static HRESULT WINAPI device_SetFVF(IDirect3DDevice9 *iface,DWORD fvf)
 {
     if (fvf!=LEGACY_FVF && fvf!=XYZ_FVF) return D3DERR_INVALIDCALL;
+    if (device_impl(iface)->fvf!=fvf) bind_declaration(device_impl(iface),NULL);
     device_impl(iface)->fvf=fvf;
     return S_OK;
 }
@@ -810,7 +816,7 @@ static HRESULT WINAPI device_DrawPrimitiveUP(IDirect3DDevice9 *iface,D3DPRIMITIV
     if (!device->scene || !device->cull_none || !device->initialized ||
         kind!=D3DPT_TRIANGLELIST || !count || !vertices) return D3DERR_INVALIDCALL;
     struct legacy_request q={.resource=device->target};
-    if (device->fvf==XYZ_FVF) {
+    if (draw_layout(device)==XYZ_FVF) {
         if (device->lighting || count>65536/48 || stride!=16) return D3DERR_INVALIDCALL;
         device->xyz.vertices=(UINT_PTR)vertices;
         q.command=LEGACY_DRAW_XYZ;
@@ -819,7 +825,7 @@ static HRESULT WINAPI device_DrawPrimitiveUP(IDirect3DDevice9 *iface,D3DPRIMITIV
         q.address=(UINT_PTR)&device->xyz;
         q.bytes=sizeof(device->xyz.matrix)+count*48;
     } else {
-        if (device->fvf!=LEGACY_FVF || count!=1 || stride!=20) return D3DERR_INVALIDCALL;
+        if (draw_layout(device)!=LEGACY_FVF || count!=1 || stride!=20) return D3DERR_INVALIDCALL;
         q.command=LEGACY_DRAW;
         q.address=(UINT_PTR)vertices;
         q.bytes=60;

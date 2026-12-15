@@ -2059,6 +2059,29 @@ void start(void)
             FAILED(IDirect3DDevice9_GetRenderState(device,D3DRS_SRCBLEND,&blend)) || blend!=D3DBLEND_SRCALPHA ||
             FAILED(IDirect3DDevice9_SetRenderState(device,D3DRS_CULLMODE,D3DCULL_NONE)) ||
             FAILED(IDirect3DDevice9_SetFVF(device,D3DFVF_XYZRHW|D3DFVF_DIFFUSE))) ExitProcess(934);
+        IDirect3DVertexDeclaration9 *decl,*copy;
+        IDirect3DDevice9 *owner;
+        D3DVERTEXELEMENT9 elements[MAXD3DDECLLENGTH+1];
+        UINT element_count=0;
+        DWORD fvf;
+        if (FAILED(IDirect3DDevice9_GetVertexDeclaration(device,&decl)) || !decl ||
+            FAILED(IDirect3DVertexDeclaration9_GetDevice(decl,&owner)) || owner!=device ||
+            FAILED(IDirect3DVertexDeclaration9_GetDeclaration(decl,NULL,&element_count)) ||
+            element_count!=3 || FAILED(IDirect3DVertexDeclaration9_GetDeclaration(decl,elements,&element_count)) ||
+            elements[0].Type!=D3DDECLTYPE_FLOAT4 || elements[0].Usage!=D3DDECLUSAGE_POSITIONT ||
+            elements[1].Offset!=16 || elements[1].Type!=D3DDECLTYPE_D3DCOLOR ||
+            elements[1].Usage!=D3DDECLUSAGE_COLOR || elements[2].Stream!=0xff) ExitProcess(943);
+        IDirect3DDevice9_Release(owner);
+        IDirect3DVertexDeclaration9_Release(decl);
+        if (FAILED(IDirect3DDevice9_CreateVertexDeclaration(device,elements,&decl)) ||
+            FAILED(IDirect3DDevice9_SetVertexDeclaration(device,decl)) ||
+            IDirect3DVertexDeclaration9_Release(decl) ||
+            FAILED(IDirect3DDevice9_GetFVF(device,&fvf)) || fvf ||
+            FAILED(IDirect3DDevice9_GetVertexDeclaration(device,&copy)) || decl!=copy ||
+            IDirect3DVertexDeclaration9_Release(copy)) ExitProcess(944);
+        elements[1].Type=D3DDECLTYPE_UNUSED;
+        if (IDirect3DDevice9_CreateVertexDeclaration(device,elements,&decl)!=D3DERR_INVALIDCALL || decl)
+            ExitProcess(945);
         for (UINT i=0;i<3;++i) {
             if (FAILED(IDirect3DDevice9_Clear(device,0,NULL,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff4488cc,1,0)) ||
                 FAILED(IDirect3DDevice9_BeginScene(device)) ||
