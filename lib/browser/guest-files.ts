@@ -19,12 +19,13 @@ type Request =
   | {
       op: "fileOpen";
       directory?: boolean;
+      asynchronous?: boolean;
       path: string;
       access: number;
       share: number;
       mode: number;
     }
-  | { op: "fileBeginRead"; handle: number; count: number; offset?: number }
+  | { op: "fileBeginRead"; handle: number; count: number; offset?: number; seek?: boolean }
   | { op: "fileWrite"; handle: number; bytes: Uint8Array }
   | { op: "fileClose"; handle: number }
   | { op: "fileGetPosition"; handle: number }
@@ -64,6 +65,7 @@ interface OpenFile {
   key: string;
   openedPath: string;
   offset: number;
+  asynchronous: boolean;
   access: number;
   writeAttributes: boolean;
   share: number;
@@ -342,6 +344,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
             openedPath:q.path,
             directory:q.directory ? {index:0} : undefined,
             offset: 0,
+            asynchronous: !!q.asynchronous,
             access,
             writeAttributes:!!(q.access & (GENERIC_WRITE | GENERIC_ALL | 0x100)),
             share: q.share,
@@ -486,7 +489,10 @@ export function guestFiles(fs: ExecuteFileSystem) {
               ? new Uint8Array(await contents.slice(start, end).arrayBuffer())
               : new Uint8Array(contents.subarray(start, end));
           }
-          if (q.offset === undefined) file.offset += chunk.length;
+          // Section reads use an independent offset. A positioned ReadFile
+          // on a synchronous handle updates the shared cursor atomically.
+          if (q.offset === undefined || (q.seek && !file.asynchronous && chunk.length))
+            file.offset = start + chunk.length;
           return { status: 0, bytes: chunk };
         }
         const contents = file.snapshot ?? await fs.readFile(path);

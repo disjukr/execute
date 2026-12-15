@@ -7,6 +7,26 @@ static BYTE pattern(SIZE_T index)
     return (BYTE)(index*7+3);
 }
 
+static void check_positioned_read(HANDLE file,DWORD size)
+{
+    BYTE data[8];
+    DWORD count;
+    LARGE_INTEGER zero={0},position;
+    OVERLAPPED io={.Offset=65534,.hEvent=CreateEventW(NULL,FALSE,FALSE,NULL)};
+    if (!io.hEvent || !ReadFile(file,data,sizeof(data),&count,&io) || count!=8 ||
+        io.Internal || io.InternalHigh!=count || WaitForSingleObject(io.hEvent,0)!=WAIT_OBJECT_0 ||
+        data[0]!=pattern(65534) || data[7]!=pattern(65541)) ExitProcess(14);
+    if (!ReadFile(file,data,1,&count,NULL) || count!=1 || data[0]!=pattern(65542)) ExitProcess(15);
+    io.Offset=size+5;
+    if (ReadFile(file,data,sizeof(data),&count,&io) || GetLastError()!=ERROR_HANDLE_EOF || count ||
+        (DWORD)io.Internal!=0xc0000011 || io.InternalHigh || WaitForSingleObject(io.hEvent,0)!=WAIT_OBJECT_0 ||
+        !SetFilePointerEx(file,zero,&position,FILE_CURRENT) || position.QuadPart!=65543) ExitProcess(16);
+    io.Offset=size-1;
+    if (!ReadFile(file,data,sizeof(data),&count,&io) || count!=1 || data[0]!=pattern(size-1) ||
+        !SetFilePointerEx(file,zero,&position,FILE_CURRENT) || position.QuadPart!=size ||
+        !CloseHandle(io.hEvent)) ExitProcess(17);
+}
+
 static void check_native_file_open(void)
 {
     typedef NTSTATUS (NTAPI *open_fn)(PHANDLE,ACCESS_MASK,POBJECT_ATTRIBUTES,PIO_STATUS_BLOCK,
@@ -52,6 +72,7 @@ void start(void)
     check_native_file_open();
     const DWORD file_size=70001;
     HANDLE file=CreateFileW(L"section-source.bin",GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    check_positioned_read(file,file_size);
     LARGE_INTEGER offset={.QuadPart=123},zero={0},position;
     if (file==INVALID_HANDLE_VALUE || !SetFilePointerEx(file,offset,NULL,FILE_BEGIN)) ExitProcess(1);
 

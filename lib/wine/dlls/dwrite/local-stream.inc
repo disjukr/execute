@@ -17,7 +17,7 @@ static HRESULT read_local_fragment(struct dwrite_localfontfilestream *stream,
         UINT64 offset, UINT64 size, const void **result, void **context)
 {
     struct font_fragment *fragment;
-    LARGE_INTEGER position;
+    OVERLAPPED position = {0};
     DWORD count, read;
     HANDLE mapping;
     HRESULT hr = E_FAIL;
@@ -77,15 +77,13 @@ static HRESULT read_local_fragment(struct dwrite_localfontfilestream *stream,
         hr = E_OUTOFMEMORY;
         goto done;
     }
-    position.QuadPart = offset;
-    if ((offset != stream->position && !SetFilePointerEx(stream->file, position, NULL, FILE_BEGIN))
-            || !ReadFile(stream->file, fragment->bytes, count, &read, NULL) || read != count)
+    position.Offset = (DWORD)offset;
+    position.OffsetHigh = offset >> 32;
+    if (!ReadFile(stream->file, fragment->bytes, count, &read, &position) || read != count)
     {
-        stream->position = ~(UINT64)0;
         free(fragment);
         goto done;
     }
-    stream->position = offset + count;
     fragment->offset = offset;
     fragment->size = count;
     fragment->next = stream->fragments;

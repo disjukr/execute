@@ -1270,7 +1270,8 @@ static uint32_t native_create_file(uint64_t output,unsigned access,uint64_t attr
     unsigned last_error=0;
     if ((options&1) && (options&0x40)) return 0xc000000d;
     if ((options&1) && disposition!=1) return 0xc00000bb;
-    int result=file_open(name.address,name.length/2+2,access,share,modes[disposition] | ((options&1)<<8),&last_error);
+    int result=file_open(name.address,name.length/2+2,access,share,modes[disposition] |
+            ((options&1)<<8) | ((options&0x30u) ? 0 : 512),&last_error);
     switch (result) {
     case -2: return 0xc0000034; /* STATUS_OBJECT_NAME_NOT_FOUND */
     case -3: return 0xc000003a; /* STATUS_OBJECT_PATH_NOT_FOUND */
@@ -3363,16 +3364,20 @@ static int step(int allow_breakpoint_dispatch) {
     case OPEN_FILE_A:
     case OPEN_FILE_W: {
         unsigned mode=stack_argument(40), last=0;
+        if (stack_argument(48)&0x40000000u) mode|=512; /* FILE_FLAG_OVERLAPPED */
         int result=regs.gpr[1] ? file_open(regs.gpr[1],(slot-2)/2==OPEN_FILE_W,regs.gpr[2],regs.gpr[8],mode,&last) : -87;
-        if (result<0 || mode==2 || mode==4) set_error(result<0 ? (unsigned)-result : last);
+        if (result<0 || (mode&255)==2 || (mode&255)==4) set_error(result<0 ? (unsigned)-result : last);
         regs.gpr[0] = result<0 ? UINT64_MAX : (unsigned)result;
         break;
     }
     case WRITE_FILE:
     case READ_FILE: {
         uint64_t overlapped=stack_argument(40);
-        int error = overlapped && (regs.gpr[1]&~0x0ffffffcULL)!=0x50000003 ? 87 :
-            ((slot-2)/2==WRITE_FILE ? file_write : file_read)(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],overlapped);
+        int writing=(slot-2)/2==WRITE_FILE;
+        int pipe=(regs.gpr[1]&~0x0ffffffcULL)==0x50000003;
+        int file=(regs.gpr[1]&~0x0ffffffcULL)==0x40000001;
+        int error=overlapped && !pipe && (writing || !file) ? 87 :
+            (writing ? file_write : file_read)(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],overlapped);
         if (error) set_error(error);
         regs.gpr[0] = !error;
         break;
