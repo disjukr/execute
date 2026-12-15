@@ -285,7 +285,6 @@ static void set_registry_value(void) {
 
 __attribute__((import_module("browser"),import_name("performanceCounter"))) extern uint64_t performance_counter(void);
 extern uint32_t query_guest_utc_time(uintptr_t);
-static uint64_t guest_counter_start;
 
 static uint32_t query_performance_counter(uintptr_t counter, uintptr_t frequency) {
     if ((counter && !guest_can_access(counter,8,WRITE)) ||
@@ -471,7 +470,6 @@ EXPORT("mapStartupBlock") uintptr_t map_startup_block(unsigned bytes) {
 EXPORT("mapApiSetSchema") uintptr_t map_api_set_schema(unsigned bytes) { return map_startup_block(bytes); }
 EXPORT("begin") int begin(unsigned processors, uintptr_t api_set_schema, uint32_t cookie, uintptr_t startup) {
     process_cookie = cookie;
-    guest_counter_start = performance_counter();
     if (!map_shared_user_data(processors)) return 0;
     active->affinity=process_affinity=processors>=64 ? UINT64_MAX : (UINT64_C(1)<<processors)-1;
     active->ideal_processor=64;
@@ -1086,7 +1084,7 @@ static uintptr_t create_rtl_heap(unsigned flags,uintptr_t base,uintptr_t reserve
     if(!heap) release_borrowed_heap(base);
     return heap;
 }
-__attribute__((import_module("browser"),import_name("ticks"))) extern unsigned display_ticks(void);
+__attribute__((import_module("browser"),import_name("ticks"))) extern uint64_t display_ticks(void);
 __attribute__((import_module("browser"),import_name("audioBuffer"))) extern unsigned display_audio(unsigned,uint64_t);
 WINE_IMPORT("RtlSetLastWin32Error") void set_error(unsigned);
 __attribute__((import_module("browser"),import_name("fileOpen"))) int file_open(uint64_t path,int format,unsigned access,unsigned share,unsigned mode,unsigned *last_error);
@@ -3742,11 +3740,7 @@ static int step(int allow_breakpoint_dispatch) {
         }
         break;
     }
-    case GUEST_GET_TICK_COUNT_64: {
-        uint64_t counter=performance_counter();
-        regs.gpr[0]=counter>=guest_counter_start ? (counter-guest_counter_start)/(EXECUTE_QPC_FREQUENCY/1000) : 0;
-        break;
-    }
+    case GUEST_GET_TICK_COUNT_64: regs.gpr[0]=display_ticks(); break;
     case RTL_LOG_UNEXPECTED_CODEPATH: {
         /* The native call supplies three DWORD identifiers. Publish only
          * to the guest debug channel, without Windows telemetry or WER. */
@@ -3966,7 +3960,7 @@ static int step(int allow_breakpoint_dispatch) {
         }
         break;
     }
-    case DISPLAY_TICKS: regs.gpr[0]=display_ticks(); break;
+    case DISPLAY_TICKS: regs.gpr[0]=(uint32_t)display_ticks(); break;
     case DISPLAY_AUDIO: regs.gpr[0]=display_audio(regs.gpr[1],regs.gpr[2]); break;
     case GET_HEAP: regs.gpr[0]=process_heap_handle(); break;
     case HEAP_ALLOC: regs.gpr[0]=heap_alloc(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;

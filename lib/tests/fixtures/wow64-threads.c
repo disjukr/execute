@@ -1,8 +1,9 @@
 #include <windows.h>
 #include <intrin.h>
+#include <mmsystem.h>
 
 struct context {
-    DWORD parent,index,teb,child;
+    DWORD parent,index,teb,child,started;
     HANDLE event;
     CRITICAL_SECTION lock;
     LONG stage;
@@ -16,6 +17,9 @@ static DWORD WINAPI worker(void *param)
     HMODULE lib=GetModuleHandleW(L"kernel32");
     if (!lib || !GetProcAddress(lib,"CreateThread")) return 11;
     if (TlsGetValue(ctx->index) || !TlsSetValue(ctx->index,ctx)) return 12;
+    DWORD before=GetTickCount(), tick=timeGetTime(), after=GetTickCount();
+    if ((LONG)(before-ctx->started)<0 || (LONG)(tick-before)<0 || (LONG)(after-tick)<0)
+        return 15;
     InterlockedIncrement(&ctx->stage);
     if (!SetEvent(ctx->event)) return 13;
     EnterCriticalSection(&ctx->lock);
@@ -39,6 +43,8 @@ void start(void)
         ExitProcess(1);
     InitializeCriticalSection(&ctx.lock);
     EnterCriticalSection(&ctx.lock);
+    Sleep(20);
+    ctx.started=timeGetTime();
     HANDLE t=CreateThread(NULL,65536,worker,&ctx,CREATE_SUSPENDED,&ctx.child);
     if (!t || !ctx.child || ctx.child==ctx.parent) ExitProcess(2);
     DWORD code;

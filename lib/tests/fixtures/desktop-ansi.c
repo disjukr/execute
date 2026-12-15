@@ -89,7 +89,9 @@ static void check_direct_input(HWND window)
         if (n<2) Sleep(10);
     } while (n<2);
     if (n!=2 || events[0].dwOfs || events[0].dwData!=0x80 || events[1].dwOfs || events[1].dwData ||
-        events[0].dwSequence>=events[1].dwSequence) ExitProcess(61);
+        events[0].dwSequence>=events[1].dwSequence ||
+        (LONG)(events[1].dwTimeStamp-events[0].dwTimeStamp)<0 ||
+        (LONG)(GetTickCount()-events[1].dwTimeStamp)<0) ExitProcess(61);
     DWORD sequence=events[1].dwSequence;
     n=1;
     if (IDirectInputDevice8_GetDeviceData(device,sizeof(*events),NULL,&n,0)!=DI_OK || n!=1 ||
