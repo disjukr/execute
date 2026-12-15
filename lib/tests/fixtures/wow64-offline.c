@@ -4,6 +4,14 @@
 #include <shlwapi.h>
 #include <wininet.h>
 
+static unsigned created,closing;
+static void CALLBACK status_change(HINTERNET handle,DWORD_PTR context,DWORD status,void *data,DWORD size)
+{
+    if (!handle || !data || size!=sizeof(HINTERNET) || (context!=7 && context!=8)) ExitProcess(11);
+    if (status==INTERNET_STATUS_HANDLE_CREATED) ++created;
+    if (status==INTERNET_STATUS_HANDLE_CLOSING) ++closing;
+}
+
 void start(void)
 {
     ULONG size=42;
@@ -29,5 +37,21 @@ void start(void)
         InternetAttemptConnect(0)!=ERROR_NOT_CONNECTED ||
         InternetCheckConnectionA("https://example.invalid/",FLAG_ICC_FORCE_CONNECTION,0) ||
         GetLastError()!=ERROR_NOT_CONNECTED) ExitProcess(10);
+    HINTERNET session=InternetOpenA("test",INTERNET_OPEN_TYPE_DIRECT,NULL,NULL,0);
+    DWORD timeout=3200;
+    if (!session || InternetSetStatusCallback(session,status_change) ||
+        !InternetSetOptionA(session,INTERNET_OPTION_CONNECT_TIMEOUT,&timeout,sizeof(timeout))) ExitProcess(12);
+    HINTERNET host=InternetConnectA(session,"example.invalid",80,NULL,NULL,INTERNET_SERVICE_HTTP,0,7);
+    HINTERNET req=HttpOpenRequestW(host,L"GET",L"/",NULL,NULL,NULL,0,8);
+    DWORD value=0,bytes=sizeof(value);
+    if (!host || !req || created!=2 ||
+        !InternetQueryOptionA(req,INTERNET_OPTION_HANDLE_TYPE,&value,&bytes) || value!=INTERNET_HANDLE_TYPE_HTTP_REQUEST ||
+        !InternetQueryOptionW(req,INTERNET_OPTION_CONNECT_TIMEOUT,&value,&bytes) || value!=timeout ||
+        !InternetQueryOptionA(req,INTERNET_OPTION_CONTEXT_VALUE,&value,&bytes) || value!=8) ExitProcess(13);
+    if (HttpSendRequestA(req,NULL,0,NULL,0) || GetLastError()!=ERROR_INTERNET_DISCONNECTED ||
+        InternetReadFile(req,&value,sizeof(value),&bytes) || bytes ||
+        GetLastError()!=ERROR_INTERNET_INCORRECT_HANDLE_STATE) ExitProcess(14);
+    if (!InternetCloseHandle(session) || closing!=2 || InternetCloseHandle(host) ||
+        GetLastError()!=ERROR_INVALID_HANDLE || InternetCloseHandle(req)) ExitProcess(15);
     ExitProcess(42);
 }
