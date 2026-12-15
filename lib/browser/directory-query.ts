@@ -1,4 +1,4 @@
-import type { ExecuteFileSystem } from "./file-system";
+import type { ExecuteFileStat, ExecuteFileSystem } from "./file-system";
 
 export interface DirectoryScan {
   names?: string[];
@@ -55,6 +55,8 @@ export async function queryDirectory(fs: ExecuteFileSystem, path: string, scan: 
   if (!offset || !(q.buffer instanceof SharedArrayBuffer) || q.buffer.byteLength<offset+2 ||
       q.buffer.byteLength>65536 || typeof q.mask!=="string") return {status:87};
   const first=!scan.names;
+  const prefix=path.endsWith("\\") ? path : path+"\\";
+  let metadata:(ExecuteFileStat | undefined)[]=[];
   if (first || q.restart) {
     const mask=scan.mask ?? (q.mask || "*");
     if (mask.length>255 || /[\\/:\0]/.test(mask)) return {status:50};
@@ -62,7 +64,9 @@ export async function queryDirectory(fs: ExecuteFileSystem, path: string, scan: 
     if (fs.listDirectory) entries=await fs.listDirectory(path);
     else if (fs.stat && !/[*?<>"]/.test(mask) && mask!=="." && mask!=="..") {
       // A provider that only exposes exact paths need not grant enumeration.
-      entries=await fs.stat(path+(path.endsWith("\\") ? "" : "\\")+mask) ? [mask] : [];
+      const info=await fs.stat(prefix+mask);
+      entries=info ? [mask] : [];
+      if (info) metadata.push(info);
     } else return {status:50};
     if (!entries) return {status:2};
     const pattern=mask.toUpperCase();
@@ -72,17 +76,27 @@ export async function queryDirectory(fs: ExecuteFileSystem, path: string, scan: 
     scan.index=0;
   }
   const data=new DataView(q.buffer);
-  let end=0, previous=0;
+  let end=0, previous=0, index=scan.index;
   const names=scan.names!;
-  while (scan.index<names.length) {
-    const name=names[scan.index];
+  while (index<names.length) {
+    const name=names[index];
     const start=(end+7)&~7, bytes=name.length*2;
     if (end && start+offset+bytes>data.byteLength) break;
-    const full=path+(path.endsWith("\\") ? "" : "\\")+name;
-    const info=q.type===12 ? undefined : await fs.stat?.(full);
-    if (q.type!==12 && !info) {
+    if (q.type!==12 && !metadata.length) {
       if (!fs.stat) return {status:50};
-      scan.index++;
+      // Bound outstanding provider calls. Only query records that fit
+      // in this request, keeping the order returned by listDirectory.
+      let next=index+1, projected=start+offset+bytes;
+      while (!q.single && next<names.length && next-index<8) {
+        projected=((projected+7)&~7)+offset+names[next].length*2;
+        if (projected>data.byteLength) break;
+        next++;
+      }
+      metadata=await Promise.all(names.slice(index,next).map(leaf=>fs.stat!(prefix+leaf)));
+    }
+    const info=q.type===12 ? undefined : metadata.shift();
+    if (q.type!==12 && !info) {
+      index++;
       continue;
     }
     if (end) data.setUint32(previous,start-previous,true);
@@ -104,9 +118,14 @@ export async function queryDirectory(fs: ExecuteFileSystem, path: string, scan: 
     const chars=Math.min(name.length,(data.byteLength-start-offset)>>1);
     for (let i=0;i<chars;i++) data.setUint16(start+offset+i*2,name.charCodeAt(i),true);
     end=start+offset+chars*2;
-    if (chars<name.length) return {status:234,values:[end]};
-    scan.index++;
+    if (chars<name.length) {
+      scan.index=index;
+      return {status:234,values:[end]};
+    }
+    index++;
     if (q.single) break;
   }
+  // A rejected provider call must leave the caller's continuation intact.
+  scan.index=index;
   return end ? {status:0,values:[end]} : {status:first ? 2 : 259};
 }
