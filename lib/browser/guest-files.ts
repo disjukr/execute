@@ -371,7 +371,8 @@ export function guestFiles(fs: ExecuteFileSystem) {
           if (!(file.access & FILE_READ_DATA)) return {status:ACCESS_DENIED};
           return queryDirectory(fs,file.path,file.directory,q);
         }
-        if (file.directory && q.op!=="fileClose" && q.op!=="fileFinalPath")
+        if (file.directory && q.op!=="fileClose" && q.op!=="fileFinalPath" &&
+            q.op!=="fileHandleStat" && !(q.op==="fileGetSize" && q.withLinkCount))
           return {status:ACCESS_DENIED};
         if (q.op==="fileRangeLock") {
           if (!(file.access & 3)) return {status:ACCESS_DENIED};
@@ -423,12 +424,15 @@ export function guestFiles(fs: ExecuteFileSystem) {
         if (q.op === "fileHandleStat") {
           if (!(q.buffer instanceof SharedArrayBuffer) || q.buffer.byteLength!==52) return {status:INVALID_PARAMETER};
           const info=fs.stat ? await fs.stat(path,{temporary:true}) : undefined;
-          const contents=info?.size===undefined ? await fs.readFile(path) : undefined;
-          if (info?.kind==="directory" || (!info && !contents)) return {status:FILE_NOT_FOUND};
-          const size=info?.size ?? (contents instanceof Blob ? contents.size : contents?.byteLength);
+          const directory=info?.kind==="directory";
+          if (directory!==!!file.directory) return {status:FILE_NOT_FOUND};
+          const contents=!directory && info?.size===undefined ? await fs.readFile(path) : undefined;
+          if (!info && !contents) return {status:FILE_NOT_FOUND};
+          const size=directory ? 0 : info?.size ?? (contents instanceof Blob ? contents.size : contents?.byteLength);
           if (size===undefined || !Number.isSafeInteger(size) || size<0) return {status:INVALID_PARAMETER};
           const data=new DataView(q.buffer);
-          data.setUint32(0,((info?.attributes ?? 0)&0x3127) | (info?.temporary ? 0x100 : 0) || 0x80,true);
+          const attributes=((info?.attributes ?? 0)&0x3127) | (info?.temporary ? 0x100 : 0);
+          data.setUint32(0,(directory ? attributes|0x10 : attributes) || 0x80,true);
           const times=[info?.creationTime,info?.lastAccessTime,info?.lastWriteTime];
           times.forEach((time,i)=>data.setBigUint64(4+i*8,time ?? 0n,true));
           data.setUint32(28,identity.serial,true);
@@ -458,6 +462,10 @@ export function guestFiles(fs: ExecuteFileSystem) {
           if (file.snapshot && !q.withLinkCount)
             return {status:0, values:[file.snapshot.size >>> 0, Math.floor(file.snapshot.size / 0x100000000)]};
           const info = await fs.stat?.(path);
+          if (file.directory || info?.kind==="directory") {
+            if (!file.directory || info?.kind!=="directory") return {status:FILE_NOT_FOUND};
+            return {status:0,values:[0,0,info.hardLinkCount ?? 1,1]};
+          }
           const contents = info?.size === undefined ? await fs.readFile(path) : undefined;
           const size = info?.size ?? (contents instanceof Blob ? contents.size : contents?.byteLength);
           if (size === undefined) return { status: FILE_NOT_FOUND };

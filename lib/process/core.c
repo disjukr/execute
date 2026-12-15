@@ -534,7 +534,7 @@ static unsigned file_information(int setting, uint64_t handle, uintptr_t iosb,
     uint64_t result[2]={status,0};
     if (!status && !setting) {
         /* Guest files have exact byte allocation. */
-        uint64_t info[3]={value[0],value[0],(uint32_t)value[1]};
+        uint64_t info[3]={value[0],value[0],value[1]};
         guest_write(buffer,info,bytes);
         result[1]=bytes;
     }

@@ -1,5 +1,6 @@
 #define COBJMACROS
 #include <windows.h>
+#include <winternl.h>
 #include <commctrl.h>
 #include <d3d9.h>
 #include <dxgi.h>
@@ -1507,6 +1508,36 @@ static void check_feature_configuration(HMODULE kernel)
         signal.calls!=1 || signal.thread==GetCurrentThreadId() || !CloseHandle(signal.event)) ExitProcess(864);
 }
 
+static void check_directory_metadata(HMODULE kernel)
+{
+    HMODULE nt=GetModuleHandleW(L"ntdll.dll");
+    NTSTATUS (NTAPI *open)(PHANDLE,ACCESS_MASK,POBJECT_ATTRIBUTES,PIO_STATUS_BLOCK,ULONG,ULONG)=
+        (void *)required(nt,"NtOpenFile");
+    BOOL (WINAPI *standard)(HANDLE,FILE_INFO_BY_HANDLE_CLASS,void *,DWORD)=
+        (void *)required(kernel,"GetFileInformationByHandleEx");
+    BOOL (WINAPI *attrs)(HANDLE,BY_HANDLE_FILE_INFORMATION *)=
+        (void *)required(kernel,"GetFileInformationByHandle");
+    BOOL (WINAPI *volume)(LPCWSTR,LPWSTR,DWORD,DWORD *,DWORD *,DWORD *,LPWSTR,DWORD)=
+        (void *)required(kernel,"GetVolumeInformationW");
+    WCHAR path[]=L"\\??\\C:\\Apps";
+    UNICODE_STRING name={sizeof(path)-sizeof(WCHAR),sizeof(path),path};
+    OBJECT_ATTRIBUTES attr={.Length=sizeof(attr),.ObjectName=&name,.Attributes=0x40};
+    IO_STATUS_BLOCK io;
+    HANDLE directory;
+    FILE_STANDARD_INFO info;
+    BY_HANDLE_FILE_INFORMATION metadata;
+    WCHAR label[32],fs[32];
+    DWORD serial,component,flags;
+    if (open(&directory,FILE_READ_ATTRIBUTES|SYNCHRONIZE,&attr,&io,7,0x21)) ExitProcess(865);
+    if (GetFileType(directory)!=FILE_TYPE_DISK || !standard(directory,FileStandardInfo,&info,sizeof(info)) ||
+        !info.Directory || info.DeletePending || !info.NumberOfLinks || info.AllocationSize.QuadPart ||
+        info.EndOfFile.QuadPart) ExitProcess(866);
+    if (!attrs(directory,&metadata) || !(metadata.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY) ||
+        metadata.nFileSizeLow || metadata.nFileSizeHigh || !CloseHandle(directory)) ExitProcess(867);
+    if (!volume(L"C:\\",label,32,&serial,&component,&flags,fs,32) ||
+        serial!=metadata.dwVolumeSerialNumber || !component || !fs[0]) ExitProcess(868);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -1538,6 +1569,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_directory_metadata(kernel32);
     check_feature_configuration(kernel32);
     check_event_descriptors(kernel32);
     check_timer_queues(kernel32);
