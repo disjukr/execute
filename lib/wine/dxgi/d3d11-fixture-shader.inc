@@ -140,6 +140,10 @@ static HRESULT shader_child_create(ID3D11Device *device,UINT command,UINT stage,
     const void *code=command==GFX_CREATE_LAYOUT?(const void *)(UINT_PTR)pair[0]:bytes;
     struct vertex_layout layout={0};
     BOOL multi=command==GFX_CREATE_LAYOUT && pair[2]>1;
+    if (multi && d3d_device_impl(device)->feature_level!=D3D_FEATURE_LEVEL_9_3) {
+        stage=(UINT)pair[2]; /* Number of AMD64 element descriptors for the browser. */
+        multi=FALSE;
+    }
     if (multi && !downlevel_layout(code,size,(void *)(UINT_PTR)pair[1],pair[2],&layout)) {
         if (child) heap_free(child);
         return E_INVALIDARG;
@@ -222,7 +226,7 @@ static HRESULT WINAPI d3d_device_CreateInputLayout(ID3D11Device *device,
     if (out) *out=NULL;
     if (!elements || !code || !size) return E_INVALIDARG;
 #ifdef EXECUTE_ATLAS_DRAW
-    if (!count || count>16 || (count!=1 && d3d_device_impl(device)->feature_level!=D3D_FEATURE_LEVEL_9_3))
+    if (!count || count>16)
 #else
     if (count!=1)
 #endif

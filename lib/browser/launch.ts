@@ -241,6 +241,7 @@ export async function runExecutable(
       display,
       d3d9,
       d3d11,
+      runtimeD3D11: preview,
       testGraphicsTransfer: d3d11?.transfer,
       testGraphicsSnapshots: d3d11?.snapshots,
       testD3D11ReadbackFixture: preview,
