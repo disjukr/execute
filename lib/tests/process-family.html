@@ -16,6 +16,7 @@ try {
     : location.search === '?wow64-box' ? 'wow64-box.exe'
     : location.search === '?wow64-arithmetic' ? 'wow64-arithmetic.exe'
     : location.search === '?wow64-threads' ? 'wow64-threads.exe'
+    : location.search === '?wow64-dsound' ? 'wow64-dsound.exe'
     : location.search === '?wow64-multimedia' ? 'wow64-multimedia.exe'
     : location.search === '?wow64-offline' ? 'wow64-offline.exe'
     : location.search === '?wow64-waits' ? 'wow64-waits.exe'
@@ -105,6 +106,7 @@ try {
       ['wow64host.exe','user32.dll','gdi32.dll','kernelbase.dll','i386-user32.dll','i386-kernel32.dll','i386-gdi32.dll'] :
       ['user32.dll','kernelbase.dll','gdi32.dll'];
     if (name==='wow64-threads.exe') extra.push('i386-winmm.dll','i386-version.dll');
+    if (name==='wow64-dsound.exe') extra.push('i386-dsound.dll');
     if (name==='wow64-multimedia.exe') extra.push('i386-winmm.dll');
     if (name==='wow64-offline.exe') extra.push('i386-iphlpapi.dll','i386-ws2_32.dll','i386-wininet.dll','i386-shlwapi.dll','shlwapi.dll','version.dll');
     await Promise.all(extra.map(async name=>{
