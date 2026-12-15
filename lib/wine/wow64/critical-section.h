@@ -35,7 +35,6 @@ void WINAPI GuestRaiseStatus(NTSTATUS);
 #define RtlEnterCriticalSection enter_cs32
 #define RtlLeaveCriticalSection leave_cs32
 #define RtlTryEnterCriticalSection PortTryEnterCriticalSection
-#define STATUS_SUCCESS 0
 #define ERR(...) ((void)0)
 #include "wine-critical32.inc"
 

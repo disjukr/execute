@@ -1,5 +1,9 @@
 #define _KERNEL32_
+#define WIN32_NO_STATUS
 #include <windows.h>
+#undef WIN32_NO_STATUS
+#include <ntstatus.h>
+#include <stddef.h>
 
 /* Process-local KERNEL32 front end. PEB32 and TEB32 are installed by wow64host. */
 static HMODULE main_image(void) { return *(HMODULE *)(__readfsdword(0x30)+8); }
@@ -57,10 +61,7 @@ BOOL WINAPI PortWriteConsoleA(HANDLE handle,const void *buffer,DWORD size,DWORD 
     return ok;
 }
 
-static LPTOP_LEVEL_EXCEPTION_FILTER filter;
-LPTOP_LEVEL_EXCEPTION_FILTER WINAPI PortSetUnhandledExceptionFilter(LPTOP_LEVEL_EXCEPTION_FILTER f) {
-    LPTOP_LEVEL_EXCEPTION_FILTER old=filter;filter=f;return old;
-}
+#include "exception.h"
 HANDLE WINAPI PortGlobalHandle(void *p) { return p; }
 
 #include "critical-section.h"
