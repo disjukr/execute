@@ -33,8 +33,10 @@ static void check_position(HMODULE self)
     if (!SetWindowPos(h,NULL,18,21,230,190,flags) ||
         !GetClientRect(h,&r) || r.right!=214 || r.bottom!=151 ||
         moved!=MAKELPARAM(26,52) || sized!=MAKELPARAM(214,151)) ExitProcess(14);
+    if (GetForegroundWindow()==h) ExitProcess(16);
     ShowWindow(h,SW_SHOW);
-    if (activation!=1234 || !SetForegroundWindow(h) || activation!=1234 || !DestroyWindow(h))
+    if (activation!=1234 || GetForegroundWindow()!=h || !SetForegroundWindow(h) ||
+        activation!=1234 || GetForegroundWindow()!=h || !DestroyWindow(h) || GetForegroundWindow()==h)
         ExitProcess(15);
 }
 

@@ -39,7 +39,10 @@ static void dispose_input(struct object *obj)
     struct thread_input *in=(struct thread_input *)obj;
     free_shared_object(in->shared);
     empty_msg_list(&in->msg_list);
-    if (in->desktop->foreground_input==in) in->desktop->foreground_input=NULL;
+    if (in->desktop->foreground_input==in) {
+        in->desktop->foreground_input=NULL;
+        transport_keys_changed();
+    }
     release_object(in->desktop);
 }
 static void dispose_queue(struct object *obj)
@@ -143,7 +146,10 @@ static void release_display_window(struct window *w)
         }
     SHARED_WRITE_BEGIN(input->shared,input_shm_t) {
         if (shared->focus==w->handle) shared->focus=0;
-        if (shared->active==w->handle) shared->active=0;
+        if (shared->active==w->handle) {
+            shared->active=0;
+            transport_keys_changed();
+        }
         if (shared->capture==w->handle) shared->capture=0;
         if (shared->caret==w->handle) set_caret_window(input,shared,0);
     } SHARED_WRITE_END;
