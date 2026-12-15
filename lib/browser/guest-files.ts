@@ -254,13 +254,18 @@ export function guestFiles(fs: ExecuteFileSystem) {
           return {status: 0};
         }
         if (q.op === "fileCreateDirectory") {
-          if (!fs.createDirectory) return { status: ACCESS_DENIED };
+          // A read-only provider can still report a name collision. Windows
+          // applications walk existing ancestors with CreateDirectory and
+          // treat ERROR_ALREADY_EXISTS as a reason to continue.
+          if (!fs.createDirectory)
+            return { status: await fs.stat?.(path) ? ALREADY_EXISTS : ACCESS_DENIED };
           const result = await fs.createDirectory(path);
           return { status: result === "created" ? 0 : result === "exists" ? ALREADY_EXISTS :
             result === "missingParent" ? 3 : ACCESS_DENIED };
         }
         if (q.op === "fileDelete") {
-          if (!fs.deleteFile) return {status:ACCESS_DENIED};
+          if (!fs.deleteFile)
+            return { status: fs.stat && !(await fs.stat(path)) ? FILE_NOT_FOUND : ACCESS_DENIED };
           // The path provider has no open-handle delete-pending objects.
           if (state.handles.size) return {status:SHARING_VIOLATION};
           const linkCount=key.startsWith("\0") ? (await fs.stat?.(path))?.hardLinkCount : undefined;
