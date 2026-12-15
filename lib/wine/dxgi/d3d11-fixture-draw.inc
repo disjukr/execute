@@ -46,8 +46,9 @@ static void WINAPI d3d_context_Draw(ID3D11DeviceContext *iface,UINT count,UINT f
         *layout=context->bound_shaders[BIND_LAYOUT];
     struct browser_surface *surface=view ? view->surface : NULL;
     const UINT offset=context->vertex_offset;
-    const UINT available=vertex && offset<=vertex->desc.ByteWidth ?
-        (vertex->desc.ByteWidth-offset)/16u : 0;
+    const UINT stride=context->vertex_stride;
+    const UINT available=vertex && stride && offset<=vertex->desc.ByteWidth ?
+        (vertex->desc.ByteWidth-offset)/stride : 0;
 #ifdef EXECUTE_ATLAS_DRAW
     /* A downlevel shader may be created speculatively and never drawn.
      * Compile only bound stages, never interpret them as atlas shaders. */
@@ -68,7 +69,13 @@ static void WINAPI d3d_context_Draw(ID3D11DeviceContext *iface,UINT count,UINT f
         return;
     }
 #endif
-    if (!vertex || !view || !vs || !ps || !layout || context->vertex_stride!=16 ||
+    if (!vertex || !view || !vs || !ps || !layout ||
+#ifdef EXECUTE_ATLAS_DRAW
+            !stride || (stride&3u) || context->scissoring || context->blend.BlendEnable ||
+            (context->bound_depth && context->depth_state.StencilEnable) ||
+#else
+            stride!=16 ||
+#endif
             (offset&3u) || first>available || count>available-first ||
             context->topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST ||
             context->viewport_width!=surface->desc.Width || context->viewport_height!=surface->desc.Height)
@@ -76,22 +83,63 @@ static void WINAPI d3d_context_Draw(ID3D11DeviceContext *iface,UINT count,UINT f
         wined3d_mutex_unlock();
         d3d_fixture_unsupported();
     }
+    const UINT tokens[]={vs->resource,ps->resource,layout->resource,vertex->resource,offset,first,count};
+    _Static_assert(sizeof(tokens)==28,"triangle fixture tokens");
+    struct gfx_request request={.command=GFX_DRAW_TRIANGLE,.resource=surface->resource,
+        .bytes=sizeof(tokens),.address=(UINT64)(UINT_PTR)tokens};
+#ifdef EXECUTE_ATLAS_DRAW
+    /* Capture constants while bindings are pinned. The queue receives one
+     * immutable packet even if another thread immediately maps WRITE_DISCARD. */
+    struct fixture_target *depth=context->bound_depth;
+    const D3D11_DEPTH_STENCIL_DESC ds=context->depth_state;
+    if (ds.DepthFunc && !ds.DepthEnable) depth=NULL;
+    const D3D11_RASTERIZER_DESC raster=context->raster_state;
+    UINT state=(raster.CullMode ? raster.CullMode : D3D11_CULL_BACK)<<5;
+    if (raster.FrontCounterClockwise) state|=128;
+    if (depth) {
+        state|=ds.DepthFunc ? ds.DepthFunc : D3D11_COMPARISON_LESS;
+        if (!ds.DepthFunc || ds.DepthWriteMask==D3D11_DEPTH_WRITE_MASK_ALL) state|=16;
+    }
+    const struct fixture_buffer *vc=context->constants[0][0],*pc=context->constants[1][0];
+    const UINT vsize=vc ? vc->desc.ByteWidth : 0, psize=pc ? pc->desc.ByteWidth : 0;
+    UINT storage[12+128];
+    UINT size=48+vsize+psize;
+    UINT *packet=size<=sizeof(storage) ? storage : heap_alloc(size);
+    if (!packet || (vc && vc->mapped) || (pc && pc->mapped)) {
+        if (packet && packet!=storage) heap_free(packet);
+        wined3d_mutex_unlock();
+        d3d_fixture_unsupported();
+    }
+    memcpy(packet,tokens,sizeof(tokens));
+    packet[7]=stride;
+    packet[8]=depth ? depth->surface->resource : 0;
+    packet[9]=state;
+    packet[10]=vsize;
+    packet[11]=psize;
+    if (vsize) memcpy(packet+12,vc->vertices,vsize);
+    if (psize) memcpy(packet+12+vsize/4,pc->vertices,psize);
+    request.command=GFX_DRAW_GEOMETRY;
+    request.bytes=size;
+    request.address=(UINT_PTR)packet;
+    if (depth) target_retain_locked(depth);
+#endif
     buffer_retain_locked(vertex);
     target_retain_locked(view);
     shader_retain_locked(vs);
     shader_retain_locked(ps);
     shader_retain_locked(layout);
-    const UINT tokens[]={vs->resource,ps->resource,layout->resource,vertex->resource,offset,first,count};
-    _Static_assert(sizeof(tokens)==28,"triangle fixture tokens");
     wined3d_mutex_unlock();
     UINT status=0xc000000d;
     if (!InterlockedCompareExchange(&surface->busy,2,0))
     {
-        status=gfx_call((struct gfx_request){.command=GFX_DRAW_TRIANGLE,.resource=surface->resource,
-            .bytes=sizeof(tokens),.address=(UINT64)(UINT_PTR)tokens});
+        status=gfx_call(request);
         if (!status) surface->uploaded=TRUE;
         InterlockedExchange(&surface->busy,0);
     }
+#ifdef EXECUTE_ATLAS_DRAW
+    if (packet!=storage) heap_free(packet);
+    if (depth) d3d_dsv_Release(&depth->depth);
+#endif
     d3d_target_Release(&view->iface);
     d3d_buffer_Release(&vertex->iface);
     shader_release(layout);

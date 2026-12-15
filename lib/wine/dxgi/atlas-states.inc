@@ -95,7 +95,10 @@ static void WINAPI d3d_context_RSSetState(ID3D11DeviceContext *i,ID3D11Rasterize
 {
     struct fixture_context *c=d3d_context_impl(i);
     if (!state || (state->lpVtbl==&raster_vt && raster_impl(state)->device==&c->device->d3d_iface))
-        c->scissoring=state && raster_impl(state)->desc.ScissorEnable;
+    {
+        c->raster_state=state ? raster_impl(state)->desc : (D3D11_RASTERIZER_DESC){0};
+        c->scissoring=c->raster_state.ScissorEnable;
+    }
 }
 static void WINAPI d3d_context_RSSetScissorRects(ID3D11DeviceContext *i,UINT count,const D3D11_RECT *r)
 {
@@ -105,7 +108,11 @@ static void WINAPI d3d_context_OMSetDepthStencilState(ID3D11DeviceContext *i,ID3
 {
     struct fixture_context *c=d3d_context_impl(i);
     if (!state || (state->lpVtbl==&depth_vt && depth_impl(state)->device==&c->device->d3d_iface))
+    {
+        c->depth_state=state ? depth_impl(state)->desc : (D3D11_DEPTH_STENCIL_DESC){0};
+        if (state && !c->depth_state.DepthEnable) c->depth_state.DepthFunc=D3D11_COMPARISON_ALWAYS;
         c->stencil_ref=ref;
+    }
 }
 static void WINAPI d3d_context_PSSetShaderResources(ID3D11DeviceContext *i,UINT start,UINT count,
         ID3D11ShaderResourceView *const *views)

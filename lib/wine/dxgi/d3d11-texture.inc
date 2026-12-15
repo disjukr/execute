@@ -50,6 +50,16 @@ static HRESULT validate_texture2d_leaf(const D3D11_TEXTURE2D_DESC *desc,
     const UINT max_mips=wined3d_log2i(max(desc->Width,desc->Height))+1;
     const UINT mips=desc->MipLevels ? desc->MipLevels : max_mips;
     if (mips>max_mips || (desc->SampleDesc.Count>1 && (mips!=1 || initial))) return E_INVALIDARG;
+#ifdef EXECUTE_ATLAS_DRAW
+    if (desc->Format==DXGI_FORMAT_D24_UNORM_S8_UINT) {
+        if (initial || desc->BindFlags!=D3D11_BIND_DEPTH_STENCIL || desc->Usage!=D3D11_USAGE_DEFAULT ||
+            desc->Width>GRAPHICS_RENDER_TARGET_MAX_EDGE || desc->Height>GRAPHICS_RENDER_TARGET_MAX_EDGE ||
+            mips!=1 || desc->ArraySize!=1 || desc->SampleDesc.Count!=1 || desc->SampleDesc.Quality ||
+            desc->CPUAccessFlags || desc->MiscFlags) return DXGI_ERROR_UNSUPPORTED;
+        *span=0;
+        return S_OK;
+    }
+#endif
     UINT max_edge=128;
     BOOL valid_color=desc->Format==DXGI_FORMAT_B8G8R8A8_UNORM;
 #ifdef EXECUTE_D3D11_RTV_FIXTURE

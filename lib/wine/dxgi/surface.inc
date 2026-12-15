@@ -8,7 +8,8 @@
 unsigned GuiRequest(HWND owner,unsigned op,unsigned version,const void *request);
 enum gfx_cmd { GFX_OPEN=1,GFX_ALLOCATE,GFX_UPLOAD,GFX_DESTROY,GFX_PRESENT,GFX_CLOSE,GFX_FREEZE,GFX_DROP_SNAPSHOT,
     GFX_ALLOCATE_TARGET,GFX_CLEAR_TARGET,GFX_DEVICE_STATUS,GFX_ALLOCATE_VERTEX_BUFFER,
-    GFX_CREATE_SHADER,GFX_CREATE_LAYOUT,GFX_VALIDATE_BOUND_SHADERS,GFX_DRAW_TRIANGLE,GFX_COPY_RESOURCE,GFX_COPY_REGION,GFX_ALLOCATE_READBACK,GFX_READBACK,GFX_WAIT=24,GFX_UPLOAD_REGION=25,GFX_DRAW_TEXTURE=26 };
+    GFX_CREATE_SHADER,GFX_CREATE_LAYOUT,GFX_VALIDATE_BOUND_SHADERS,GFX_DRAW_TRIANGLE,GFX_COPY_RESOURCE,GFX_COPY_REGION,GFX_ALLOCATE_READBACK,GFX_READBACK,GFX_WAIT=24,GFX_UPLOAD_REGION=25,GFX_DRAW_TEXTURE=26,
+    GFX_ALLOCATE_DEPTH,GFX_CLEAR_DEPTH,GFX_DRAW_GEOMETRY };
 struct gfx_request { UINT command,resource,width,height,pitch,bytes; UINT64 address; };
 _Static_assert(sizeof(struct gfx_request)==32 && offsetof(struct gfx_request,address)==24,"test graphics v2");
 static unsigned gfx_call(struct gfx_request req)
@@ -69,6 +70,9 @@ struct fixture_context {
     D3D11_RECT scissor;
     BOOL scissoring,point_clamp;
     UINT stencil_ref;
+    struct fixture_target *bound_depth;
+    D3D11_DEPTH_STENCIL_DESC depth_state;
+    D3D11_RASTERIZER_DESC raster_state;
 #endif
 #endif
 #endif
@@ -454,6 +458,7 @@ static HRESULT create_surface_texture(IDXGIDevice *iface,const DXGI_SURFACE_DESC
         return E_OUTOFMEMORY;
     }
     const UINT resource=(staged && readback) ? 0 : gfx_call((struct gfx_request){.command=readback ? GFX_ALLOCATE_READBACK :
+        desc->Format==DXGI_FORMAT_D24_UNORM_S8_UINT ? GFX_ALLOCATE_DEPTH :
         render_target ? GFX_ALLOCATE_TARGET : GFX_ALLOCATE,.width=desc->Width,.height=desc->Height,
         /* Allocation carries a typed color selector in the pitch word. */
         .pitch=desc->Format==DXGI_FORMAT_R8G8B8A8_UNORM ? DXGI_FORMAT_R8G8B8A8_UNORM : 0});

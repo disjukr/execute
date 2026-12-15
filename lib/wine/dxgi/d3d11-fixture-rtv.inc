@@ -5,6 +5,9 @@
  */
 struct fixture_target {
     ID3D11RenderTargetView iface;
+#ifdef EXECUTE_ATLAS_DRAW
+    ID3D11DepthStencilView depth;
+#endif
     struct browser_surface *surface;
     ID3D11Resource *resource;
     D3D11_RENDER_TARGET_VIEW_DESC desc;
@@ -107,20 +110,14 @@ static HRESULT WINAPI d3d_target_SetPrivateDataInterface(ID3D11RenderTargetView 
     return key ? dxgi_set_private_data_interface(&d3d_target_impl(iface)->private_store,key,data) : E_INVALIDARG;
 }
 
-static HRESULT WINAPI d3d_device_CreateRenderTargetView(ID3D11Device *iface,ID3D11Resource *resource,
-        const D3D11_RENDER_TARGET_VIEW_DESC *desc,ID3D11RenderTargetView **out)
+static HRESULT create_target_view(struct browser_surface *surface,ID3D11Resource *resource,struct fixture_target **out)
 {
-    if (out) *out=NULL;
-    if (!resource || resource->lpVtbl!=(const ID3D11ResourceVtbl *)&d3d_texture_vtbl) return E_INVALIDARG;
-    struct browser_surface *surface=d3d_texture_impl((ID3D11Texture2D *)resource);
-    if (surface->device!=d3d_device_impl(iface) || !(surface->texture_desc.BindFlags&D3D11_BIND_RENDER_TARGET))
-        return E_INVALIDARG;
-    if (desc && (desc->Format!=surface->desc.Format || desc->ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D ||
-            desc->Texture2D.MipSlice)) return E_INVALIDARG;
-    if (!out) return S_FALSE;
     struct fixture_target *view=heap_alloc(sizeof(*view));
     if (!view) return E_OUTOFMEMORY;
     view->iface.lpVtbl=&d3d_target_vtbl;
+#ifdef EXECUTE_ATLAS_DRAW
+    view->depth.lpVtbl=NULL;
+#endif
     view->surface=surface; /* same resource held below, transitively retaining its device */
     view->resource=resource;
     view->desc=(D3D11_RENDER_TARGET_VIEW_DESC){surface->desc.Format,D3D11_RTV_DIMENSION_TEXTURE2D,{0}};
@@ -145,9 +142,30 @@ static HRESULT WINAPI d3d_device_CreateRenderTargetView(ID3D11Device *iface,ID3D
 #else
     ID3D11Resource_AddRef(resource);
 #endif
-    *out=&view->iface;
+    *out=view;
     return S_OK;
 }
+
+static HRESULT WINAPI d3d_device_CreateRenderTargetView(ID3D11Device *iface,ID3D11Resource *resource,
+        const D3D11_RENDER_TARGET_VIEW_DESC *desc,ID3D11RenderTargetView **out)
+{
+    if (out) *out=NULL;
+    if (!resource || resource->lpVtbl!=(const ID3D11ResourceVtbl *)&d3d_texture_vtbl) return E_INVALIDARG;
+    struct browser_surface *surface=d3d_texture_impl((ID3D11Texture2D *)resource);
+    if (surface->device!=d3d_device_impl(iface) || !(surface->texture_desc.BindFlags&D3D11_BIND_RENDER_TARGET))
+        return E_INVALIDARG;
+    if (desc && (desc->Format!=surface->desc.Format || desc->ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D ||
+            desc->Texture2D.MipSlice)) return E_INVALIDARG;
+    if (!out) return S_FALSE;
+    struct fixture_target *view;
+    HRESULT hr=create_target_view(surface,resource,&view);
+    if (SUCCEEDED(hr)) *out=&view->iface;
+    return hr;
+}
+
+#ifdef EXECUTE_ATLAS_DRAW
+#include "depth-view.inc"
+#endif
 
 static void WINAPI d3d_context_ClearRenderTargetView(ID3D11DeviceContext *iface,ID3D11RenderTargetView *view,
         const FLOAT color[4])

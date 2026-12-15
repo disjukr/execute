@@ -100,7 +100,7 @@ static void WINAPI d3d_context_IAGetPrimitiveTopology(ID3D11DeviceContext *iface
 static struct fixture_target *find_target_locked(struct fixture_context *context,const ID3D11RenderTargetView *candidate)
 {
     for (struct fixture_target *view=context->device->target_views;view;view=view->next)
-        if (candidate==&view->iface && view->refs)
+        if (candidate==&view->iface && view->refs && (view->surface->texture_desc.BindFlags&D3D11_BIND_RENDER_TARGET))
             return view;
     return NULL;
 }
@@ -108,7 +108,10 @@ static struct fixture_target *find_target_locked(struct fixture_context *context
 static void WINAPI d3d_context_OMSetRenderTargets(ID3D11DeviceContext *iface,UINT count,
         ID3D11RenderTargetView *const *targets,ID3D11DepthStencilView *depth)
 {
-    if (count>1 || depth || (count && !targets)) return;
+    if (count>1 || (count && !targets)) return;
+#ifndef EXECUTE_ATLAS_DRAW
+    if (depth) return;
+#endif
     struct fixture_context *context=d3d_context_impl(iface);
     const ID3D11RenderTargetView *candidate=count ? *targets : NULL;
     UINT64 admitted=0;
@@ -130,6 +133,27 @@ static void WINAPI d3d_context_OMSetRenderTargets(ID3D11DeviceContext *iface,UIN
         wined3d_mutex_unlock();
         return;
     }
+#ifdef EXECUTE_ATLAS_DRAW
+    struct fixture_target *next_depth=NULL,*old_depth=context->bound_depth;
+    BOOL destroy_depth=FALSE;
+    if (depth) {
+        for (struct fixture_target *v=context->device->target_views;v;v=v->next)
+            if (&v->depth==depth && v->refs && v->depth.lpVtbl==&d3d_dsv_vtbl) { next_depth=v; break; }
+        if (!next_depth || (next && (next_depth->surface->desc.Width!=next->surface->desc.Width ||
+                                    next_depth->surface->desc.Height!=next->surface->desc.Height))) {
+            wined3d_mutex_unlock();
+            return;
+        }
+    }
+    if (next_depth!=old_depth) {
+        if (next_depth) ++next_depth->pins;
+        context->bound_depth=next_depth;
+        if (old_depth) {
+            --old_depth->pins;
+            destroy_depth=target_can_retire_locked(old_depth);
+        }
+    }
+#endif
     struct fixture_target *old=context->bound_target;
     if (old!=next)
     {
@@ -143,19 +167,31 @@ static void WINAPI d3d_context_OMSetRenderTargets(ID3D11DeviceContext *iface,UIN
     }
     wined3d_mutex_unlock();
     if (destroy) target_destroy(old);
+#ifdef EXECUTE_ATLAS_DRAW
+    if (destroy_depth) target_destroy(old_depth);
+#endif
 }
 
 static void WINAPI d3d_context_OMGetRenderTargets(ID3D11DeviceContext *iface,UINT count,
         ID3D11RenderTargetView **targets,ID3D11DepthStencilView **depth)
 {
     if (count>1) return;
-    if (depth) *depth=NULL;
-    if (!count || !targets) return;
     struct fixture_context *context=d3d_context_impl(iface);
     wined3d_mutex_lock();
-    struct fixture_target *view=context->bound_target;
-    if (view) target_retain_locked(view);
-    *targets=view ? &view->iface : NULL;
+    if (depth) {
+        *depth=NULL;
+#ifdef EXECUTE_ATLAS_DRAW
+        if (context->bound_depth) {
+            target_retain_locked(context->bound_depth);
+            *depth=&context->bound_depth->depth;
+        }
+#endif
+    }
+    if (count && targets) {
+        struct fixture_target *view=context->bound_target;
+        if (view) target_retain_locked(view);
+        *targets=view ? &view->iface : NULL;
+    }
     wined3d_mutex_unlock();
 }
 
@@ -188,6 +224,15 @@ static void clear_bound_io(struct fixture_context *context)
     context->scissoring=context->point_clamp=FALSE;
     context->scissor=(D3D11_RECT){0};
     context->stencil_ref=0;
+    context->depth_state=(D3D11_DEPTH_STENCIL_DESC){0};
+    context->raster_state=(D3D11_RASTERIZER_DESC){0};
+    struct fixture_target *depth=context->bound_depth;
+    context->bound_depth=NULL;
+    BOOL destroy_depth=FALSE;
+    if (depth) {
+        --depth->pins;
+        destroy_depth=target_can_retire_locked(depth);
+    }
 #endif
     context->viewport_width=0;
     context->viewport_height=0;
@@ -205,6 +250,7 @@ static void clear_bound_io(struct fixture_context *context)
     }
     wined3d_mutex_unlock();
 #ifdef EXECUTE_ATLAS_DRAW
+    if (destroy_depth) target_destroy(depth);
     if (sampled) surface_unpin(sampled);
     if (mask) surface_unpin(mask);
 #endif
