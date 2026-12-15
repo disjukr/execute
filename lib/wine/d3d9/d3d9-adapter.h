@@ -121,9 +121,20 @@ static HRESULT WINAPI factory_GetDeviceCaps(IDirect3D9 *iface,UINT adapter,D3DDE
     caps->DevCaps|=D3DDEVCAPS_TEXTUREVIDEOMEMORY;
     caps->MaxTextureWidth=caps->MaxTextureHeight=caps->MaxTextureAspectRatio=4096;
     caps->TextureCaps=D3DPTEXTURECAPS_ALPHA|D3DPTEXTURECAPS_MIPMAP;
-    caps->MaxTextureBlendStages=caps->MaxSimultaneousTextures=1;
-    caps->MaxPrimitiveCount=65536/48;
-    caps->MaxVertexIndex=65536/20-1;
+    caps->MaxTextureBlendStages=caps->MaxSimultaneousTextures=D3D9_RUNTIME ? 4 : 1;
+    if (D3D9_RUNTIME) {
+        caps->MaxActiveLights=8;
+        caps->ZCmpCaps=caps->AlphaCmpCaps=0xff;
+        caps->TextureOpCaps=D3DTEXOPCAPS_DISABLE|D3DTEXOPCAPS_SELECTARG1|D3DTEXOPCAPS_SELECTARG2|
+            D3DTEXOPCAPS_MODULATE|D3DTEXOPCAPS_MODULATE2X|D3DTEXOPCAPS_MODULATE4X|
+            D3DTEXOPCAPS_ADD|D3DTEXOPCAPS_SUBTRACT;
+        caps->TextureFilterCaps=D3DPTFILTERCAPS_MINFPOINT|D3DPTFILTERCAPS_MAGFPOINT|
+            D3DPTFILTERCAPS_MINFLINEAR|D3DPTFILTERCAPS_MAGFLINEAR|D3DPTFILTERCAPS_MIPFPOINT|
+            D3DPTFILTERCAPS_MIPFLINEAR;
+        caps->TextureAddressCaps=D3DPTADDRESSCAPS_WRAP|D3DPTADDRESSCAPS_MIRROR|D3DPTADDRESSCAPS_CLAMP;
+    }
+    caps->MaxPrimitiveCount=D3D9_RUNTIME ? 1048576 : 65536/48;
+    caps->MaxVertexIndex=D3D9_RUNTIME ? 0xffffff : 65536/20-1;
     caps->MaxStreams=1;
     caps->MaxStreamStride=256;
     caps->NumSimultaneousRTs=1;

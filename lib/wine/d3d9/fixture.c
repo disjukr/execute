@@ -15,7 +15,8 @@ static const GUID unknown_iid={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 
 unsigned GuiRequest(HWND,unsigned,unsigned,const void *);
 enum legacy_cmd { LEGACY_OPEN=1, LEGACY_CLEAR, LEGACY_DRAW, LEGACY_PRESENT, LEGACY_STATUS, LEGACY_CLOSE, LEGACY_RESET, LEGACY_VERTEX_UPLOAD, LEGACY_VERTEX_DRAW, LEGACY_VERTEX_RETIRE,
-    LEGACY_INDEX_UPLOAD, LEGACY_INDEX_DRAW, LEGACY_INDEX_RETIRE, LEGACY_INDEX32, LEGACY_INDEX_STRIP, LEGACY_SCISSOR, LEGACY_VIEWPORT, LEGACY_CLEAR_DEPTH, LEGACY_DRAW_XYZ, LEGACY_BLEND };
+    LEGACY_INDEX_UPLOAD, LEGACY_INDEX_DRAW, LEGACY_INDEX_RETIRE, LEGACY_INDEX32, LEGACY_INDEX_STRIP, LEGACY_SCISSOR, LEGACY_VIEWPORT, LEGACY_CLEAR_DEPTH, LEGACY_DRAW_XYZ, LEGACY_BLEND,
+    LEGACY_FIXED_UPLOAD, LEGACY_FIXED_RELEASE, LEGACY_FIXED_DRAW };
 struct legacy_request { UINT command,resource,width,height,color,bytes; UINT64 address; };
 _Static_assert(sizeof(struct legacy_request)==32 && offsetof(struct legacy_request,address)==24,"private gfx v3");
 static UINT legacy_send(HWND hwnd,struct legacy_request request)
@@ -139,11 +140,18 @@ struct fixture_device {
     BOOL depth_bound;
     struct fixture_texture *textures[WINED3D_MAX_COMBINED_SAMPLERS];
     struct fixture_declaration *declaration;
-    UINT texture_cursor,texture_bytes;
+    UINT next_name,texture_bytes;
     UINT stream_offset,stream_stride,external_buffers;
     UINT buffer_bytes;
     struct fixture_buffer *stream,*indices,*buffers[BUFFER_KIND_COUNT];
 };
+struct fixed_binding { UINT name,target; BOOL dirty; };
+static void retire_fixed(struct fixture_device *dev,struct fixed_binding *b)
+{
+    if (b->name && b->target==dev->target)
+        legacy_send(dev->hwnd,(struct legacy_request){
+            .command=LEGACY_FIXED_RELEASE,.resource=dev->target,.width=b->name});
+}
 struct fixture_buffer {
     union { IDirect3DVertexBuffer9 vertex; IDirect3DIndexBuffer9 index; } iface;
     struct fixture_device *owner;
@@ -151,6 +159,7 @@ struct fixture_buffer {
     LONG refs;
     struct fixture_buffer *next,**link;
     UINT size,token,fvf;
+    struct fixed_binding binding;
     DWORD usage;
     D3DPOOL pool;
     BOOL readonly,dirty;
@@ -201,6 +210,7 @@ static ULONG WINAPI device_AddRef(IDirect3DDevice9 *iface)
 static void destroy_buffer(struct fixture_buffer *buffer)
 {
     struct fixture_device *device=buffer->owner;
+    retire_fixed(device,&buffer->binding);
     if (buffer->token) legacy_send(device->hwnd,(struct legacy_request){
         .command=buffer->kind==INDEX_BUFFER ? LEGACY_INDEX_RETIRE : LEGACY_VERTEX_RETIRE,
         .resource=device->target,.width=buffer->token});
@@ -419,7 +429,7 @@ static HRESULT buffer_unlock(struct fixture_buffer *buffer)
     if (!buffer->locked) return D3DERR_INVALIDCALL;
     if (buffer->locked>1) { --buffer->locked; return D3D_OK; }
     if (!buffer->readonly) {
-        buffer->dirty=TRUE;
+        buffer->binding.dirty=buffer->dirty=TRUE;
         /* Only the small native WebGL buffers need eager publication.
          * Managed and system-memory meshes can be edited repeatedly before
          * their first draw and must retain their bytes across Reset. */
@@ -585,10 +595,14 @@ static HRESULT WINAPI device_GetStreamSource(IDirect3DDevice9 *iface,UINT stream
     *stride=device->stream_stride;
     return D3D_OK;
 }
+#include "d3d9-fixed.h"
+
 static HRESULT WINAPI device_DrawPrimitive(IDirect3DDevice9 *iface,D3DPRIMITIVETYPE kind,UINT first,UINT count)
 {
     struct fixture_device *device=device_impl(iface);
     const struct fixture_buffer *vertex=device->stream;
+    if (D3D9_RUNTIME && (draw_layout(device)!=LEGACY_FVF || count!=1 || device->textures[0] || kind!=D3DPT_TRIANGLELIST))
+        return draw_fixed(device,kind,0,0,0,first,count,FALSE);
     if (!device->scene || draw_layout(device)!=LEGACY_FVF || device->state.rs[D3DRS_CULLMODE]!=D3DCULL_NONE || !device->initialized ||
         kind!=D3DPT_TRIANGLELIST || count!=1 || !vertex || vertex->locked || vertex->size<60 || device->stream_stride!=20 ||
         device->stream_offset>vertex->size-60 || first>(vertex->size-device->stream_offset-60)/20)
@@ -628,6 +642,9 @@ static HRESULT WINAPI device_DrawIndexedPrimitive(IDirect3DDevice9 *iface,D3DPRI
     struct fixture_device *device=device_impl(iface);
     const struct fixture_buffer *vertex=device->stream,*indices=device->indices;
     const BOOL strip=kind==D3DPT_TRIANGLESTRIP;
+    if (D3D9_RUNTIME && (draw_layout(device)!=LEGACY_FVF || device->textures[0] ||
+        (strip ? primitives>16 : (primitives!=1 || kind!=D3DPT_TRIANGLELIST))))
+        return draw_fixed(device,kind,base,min,count,start,primitives,TRUE);
     if (!device->scene || draw_layout(device)!=LEGACY_FVF || device->state.rs[D3DRS_CULLMODE]!=D3DCULL_NONE || !device->initialized ||
             (strip ? (!primitives || primitives>16) : (kind!=D3DPT_TRIANGLELIST || primitives!=1)) ||
             !vertex || !indices ||
@@ -704,9 +721,28 @@ static HRESULT WINAPI device_EndScene(IDirect3DDevice9 *iface)
     if (SUCCEEDED(hr)) device->scene=FALSE;
     return hr;
 }
+/* The fixed-function pipeline is selected by explicitly binding NULL.
+ * An effect must be able to clear either programmable stage independently. */
+static HRESULT WINAPI device_SetVertexShader(IDirect3DDevice9 *iface,IDirect3DVertexShader9 *shader)
+{ return shader ? D3DERR_INVALIDCALL : D3D_OK; }
+static HRESULT WINAPI device_SetPixelShader(IDirect3DDevice9 *iface,IDirect3DPixelShader9 *shader)
+{ return shader ? D3DERR_INVALIDCALL : D3D_OK; }
+static HRESULT WINAPI device_GetVertexShader(IDirect3DDevice9 *iface,IDirect3DVertexShader9 **shader)
+{
+    if (!shader) return D3DERR_INVALIDCALL;
+    *shader=NULL;
+    return D3D_OK;
+}
+static HRESULT WINAPI device_GetPixelShader(IDirect3DDevice9 *iface,IDirect3DPixelShader9 **shader)
+{
+    if (!shader) return D3DERR_INVALIDCALL;
+    *shader=NULL;
+    return D3D_OK;
+}
+
 static HRESULT WINAPI device_SetFVF(IDirect3DDevice9 *iface,DWORD fvf)
 {
-    if (fvf!=LEGACY_FVF && fvf!=XYZ_FVF) return D3DERR_INVALIDCALL;
+    if (D3D9_RUNTIME ? !fixed_stride(fvf) : (fvf!=LEGACY_FVF && fvf!=XYZ_FVF)) return D3DERR_INVALIDCALL;
     struct fixture_block *b=device_impl(iface)->recording;
     if (b) {
         b->decl=TRUE;

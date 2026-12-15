@@ -2018,6 +2018,7 @@ void start(void)
         IDirect3DSwapChain9_Release(chain);
         check_d3d9_state(device);
         check_d3d9_blocks(device);
+        check_d3d9_mesh(device);
         if (FAILED(IDirect3DDevice9_Reset(device,&pp))) ExitProcess(936);
         check_d3d9_state(device);
         IDirect3DTexture9 *tex;

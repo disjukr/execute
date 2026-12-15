@@ -82,7 +82,8 @@ static HRESULT WINAPI block_Apply(IDirect3DStateBlock9 *iface)
     for (UINT i=0;i<ARRAYSIZE(b->rs);++i)
         if (b->rs[i] && dev->state.rs[i]!=b->state.rs[i] &&
             FAILED(hr=device_SetRenderState(&dev->iface,i,b->state.rs[i]))) return hr;
-    if (b->scissor && !EqualRect(&dev->scissor,&b->rect) &&
+    if (b->scissor && (dev->scissor.left!=b->rect.left || dev->scissor.top!=b->rect.top ||
+        dev->scissor.right!=b->rect.right || dev->scissor.bottom!=b->rect.bottom) &&
         FAILED(hr=device_SetScissorRect(&dev->iface,&b->rect))) return hr;
     if (b->viewport && (dev->viewport.X!=b->vp.X || dev->viewport.Y!=b->vp.Y ||
         dev->viewport.Width!=b->vp.Width || dev->viewport.Height!=b->vp.Height ||

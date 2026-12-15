@@ -70,18 +70,27 @@ static HRESULT WINAPI declaration_GetDeclaration(IDirect3DVertexDeclaration9 *if
 static DWORD fixed_layout(const D3DVERTEXELEMENT9 *elements,UINT count)
 {
     DWORD fvf=0;
-    UINT offset=0;
+    UINT offset=0,coords=0;
     for (UINT i=0;i<count;i++) {
         const D3DVERTEXELEMENT9 *e=elements+i;
-        if (e->Stream || e->Method || e->UsageIndex || e->Offset!=offset) return 0;
+        if (e->Stream || e->Method || (e->UsageIndex && e->Usage!=D3DDECLUSAGE_COLOR &&
+            e->Usage!=D3DDECLUSAGE_TEXCOORD) || e->Offset!=offset) return 0;
         if (!i && e->Usage==D3DDECLUSAGE_POSITION && e->Type==D3DDECLTYPE_FLOAT3)
             fvf=D3DFVF_XYZ;
         else if (!i && e->Usage==D3DDECLUSAGE_POSITIONT && e->Type==D3DDECLTYPE_FLOAT4)
             fvf=D3DFVF_XYZRHW;
-        else if (i==1 && e->Usage==D3DDECLUSAGE_COLOR && e->Type==D3DDECLTYPE_D3DCOLOR)
-            fvf|=D3DFVF_DIFFUSE;
-        else if (i && i==count-1 && e->Usage==D3DDECLUSAGE_TEXCOORD && e->Type==D3DDECLTYPE_FLOAT2)
-            fvf|=D3DFVF_TEX1;
+        else if (i==1 && fvf==D3DFVF_XYZ && e->Usage==D3DDECLUSAGE_NORMAL && e->Type==D3DDECLTYPE_FLOAT3)
+            fvf|=D3DFVF_NORMAL;
+        else if (i && !coords && e->Usage==D3DDECLUSAGE_COLOR && e->Type==D3DDECLTYPE_D3DCOLOR) {
+            if (!e->UsageIndex && !(fvf&(D3DFVF_DIFFUSE|D3DFVF_SPECULAR))) fvf|=D3DFVF_DIFFUSE;
+            else if (e->UsageIndex==1 && !(fvf&D3DFVF_SPECULAR)) fvf|=D3DFVF_SPECULAR;
+            else return 0;
+        } else if (i && e->Usage==D3DDECLUSAGE_TEXCOORD && e->Type<=D3DDECLTYPE_FLOAT4 &&
+                   e->UsageIndex==coords && coords<4) {
+            fvf+=D3DFVF_TEX1;
+            fvf|=((e->Type+3)&3)<<(16+2*coords);
+            ++coords;
+        }
         else return 0;
         offset+=d3d_dtype_lookup[e->Type].component_count*d3d_dtype_lookup[e->Type].component_size;
     }

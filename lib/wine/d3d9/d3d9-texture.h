@@ -14,7 +14,8 @@ struct fixture_texture {
     IDirect3DTexture9 iface;
     LONG refs;
     struct fixture_device *device;
-    DWORD levels,lod,priority,allocation,bindings;
+    DWORD levels,lod,priority,allocation,bindings,uploaded;
+    struct fixed_binding binding;
     struct texture_level mip[TEXTURE_LEVELS];
 };
 static const IDirect3DTexture9Vtbl texture_vtbl;
@@ -23,6 +24,7 @@ static struct fixture_texture *texture_impl(IDirect3DTexture9 *iface)
 
 static void destroy_texture(struct fixture_texture *texture)
 {
+    retire_fixed(texture->device,&texture->binding);
     texture->device->texture_bytes-=texture->allocation;
     for (UINT i=0;i<texture->levels;i++)
         if (texture->mip[i].pixels) HeapFree(GetProcessHeap(),0,texture->mip[i].pixels);

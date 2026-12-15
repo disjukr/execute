@@ -87,3 +87,47 @@ static void check_d3d9_blocks(IDirect3DDevice9 *dev)
         FAILED(IDirect3DDevice9_GetStreamSource(dev,0,&stream,&offset,&stride)) || stream ||
         IDirect3DStateBlock9_Release(recorded) || IDirect3DStateBlock9_Release(all)) ExitProcess(966);
 }
+
+static void check_d3d9_mesh(IDirect3DDevice9 *dev)
+{
+    IDirect3DTexture9 *tex;
+    IDirect3DVertexBuffer9 *vb;
+    IDirect3DIndexBuffer9 *ib;
+    D3DLOCKED_RECT lock;
+    IDirect3DStateBlock9 *saved;
+    struct vertex { FLOAT x,y,z,nx,ny,nz,u,v; };
+    const DWORD layout=D3DFVF_XYZ|D3DFVF_NORMAL|D3DFVF_TEX1;
+    struct vertex *v;
+    WORD *idx;
+    if (FAILED(IDirect3DDevice9_CreateStateBlock(dev,D3DSBT_ALL,&saved)) ||
+        FAILED(IDirect3DDevice9_CreateVertexBuffer(dev,128*1024,0,layout,D3DPOOL_MANAGED,&vb,NULL)) ||
+        FAILED(IDirect3DDevice9_CreateIndexBuffer(dev,12,0,D3DFMT_INDEX16,D3DPOOL_MANAGED,&ib,NULL)) ||
+        FAILED(IDirect3DDevice9_CreateTexture(dev,2,2,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&tex,NULL)) ||
+        FAILED(IDirect3DVertexBuffer9_Lock(vb,65536,128,(void **)&v,0)) ||
+        FAILED(IDirect3DIndexBuffer9_Lock(ib,0,0,(void **)&idx,0)) ||
+        FAILED(IDirect3DTexture9_LockRect(tex,0,&lock,NULL,0))) ExitProcess(977);
+    for (UINT i=0;i<4;i++) {
+        ((DWORD *)lock.pBits)[i]=0xff2288ff;
+        v[i]=(struct vertex){i&1 ? 1 : -1,i&2 ? 1 : -1,0.5f,0,0,-1,i&1,i>>1};
+    }
+    idx[0]=0; idx[1]=1; idx[2]=2; idx[3]=2; idx[4]=1; idx[5]=3;
+    if (FAILED(IDirect3DVertexBuffer9_Unlock(vb)) || FAILED(IDirect3DIndexBuffer9_Unlock(ib)) ||
+        FAILED(IDirect3DTexture9_UnlockRect(tex,0)) ||
+        FAILED(IDirect3DDevice9_SetFVF(dev,layout)) ||
+        FAILED(IDirect3DDevice9_SetIndices(dev,ib)) ||
+        FAILED(IDirect3DDevice9_SetStreamSource(dev,0,vb,65536,32)) ||
+        FAILED(IDirect3DDevice9_SetRenderState(dev,D3DRS_LIGHTING,FALSE)) ||
+        FAILED(IDirect3DDevice9_SetRenderState(dev,D3DRS_CULLMODE,D3DCULL_NONE)) ||
+        FAILED(IDirect3DDevice9_SetTexture(dev,0,(IDirect3DBaseTexture9 *)tex)) ||
+        FAILED(IDirect3DDevice9_SetTexture(dev,1,(IDirect3DBaseTexture9 *)tex)) ||
+        FAILED(IDirect3DDevice9_SetTextureStageState(dev,1,D3DTSS_COLOROP,D3DTOP_MODULATE)) ||
+        FAILED(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff000000,1,0)) ||
+        FAILED(IDirect3DDevice9_BeginScene(dev))) ExitProcess(978);
+    if (IDirect3DDevice9_DrawIndexedPrimitive(dev,D3DPT_TRIANGLELIST,0,0,3,0,2)!=D3DERR_INVALIDCALL ||
+        FAILED(IDirect3DDevice9_DrawIndexedPrimitive(dev,D3DPT_TRIANGLELIST,0,0,4,0,2)) ||
+        FAILED(IDirect3DDevice9_EndScene(dev)) ||
+        FAILED(IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)) ||
+        FAILED(IDirect3DStateBlock9_Apply(saved)) || IDirect3DStateBlock9_Release(saved) ||
+        IDirect3DTexture9_Release(tex) || IDirect3DIndexBuffer9_Release(ib) ||
+        IDirect3DVertexBuffer9_Release(vb)) ExitProcess(979);
+}
