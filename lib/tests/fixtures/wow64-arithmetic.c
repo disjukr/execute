@@ -120,9 +120,50 @@ static void check_x87_masks(void)
     __asm__ volatile("fldcw %0" : : "m"(control));
 }
 
+/* Cache the same FLD/FST/FSTP m32real instructions for every input. The
+ * operand crosses pages. Compare bits so the signs of zero and infinity
+ * and the payload of a quieted NaN remain observable. */
+static __attribute__((noinline)) void transfer32(unsigned count, DWORD input, DWORD expected, WORD status)
+{
+    BYTE *split=pages+4094;
+    DWORD result,env[7];
+    __asm__ volatile (
+        "fnclex\n\t"
+        "1: flds %3\n\t"
+        "fchs\n\t"
+        "fsts (%4)\n\t"
+        "fstps %1\n\t"
+        "flds (%4)\n\t"
+        "fchs\n\t"
+        "fstps %1\n\t"
+        "decl %0\n\t"
+        "jnz 1b\n\t"
+        "fnstenv %2"
+        : "+&r"(count), "=m"(result), "=m"(env)
+        : "m"(input), "r"(split)
+        : "st","memory","cc");
+    if (result!=expected || (env[1]&0x3f)!=status || env[5]!=(DWORD)&result) ExitProcess(25);
+    DWORD stored;
+    __asm__ volatile ("movl (%1),%0" : "=r"(stored) : "r"(split) : "memory");
+    if (stored!=(expected^0x80000000u)) ExitProcess(26);
+}
+
+static void check_transfer32(void)
+{
+    transfer32(70001,0x40600000,0x40600000,0);
+    Sleep(1);
+    transfer32(19001,0x80000000,0x80000000,0);
+    transfer32(37,0xff800000,0xff800000,0);
+    transfer32(31,1,1,2);
+    transfer32(21,0x7fc00123,0x7fc00123,0);
+    transfer32(23,0x7f800123,0x7fc00123,1);
+    __asm__ volatile ("fnclex");
+}
+
 void start(void)
 {
     check_x87_masks();
+    check_transfer32();
     check_operands(1);
     check_math(7);
     check_math(500003);

@@ -47,6 +47,10 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   calculation. Arithmetic, rounding, memory checks and fault handling stay
   in kwemu. Each call checks the live exception masks and uses the ordinary
   packed instruction when precise exception handling is needed.
+- `0010` uses the scalar memory helpers for cached, masked x87 single
+  precision loads and stores. They handle page splits and alignment without
+  a separate probe. A failed store restores the pre-conversion status word
+  and leaves the stack and instruction pointers untouched.
 
 To update, advance the submodule pin and rebase the numbered patches against
 the new emulator sources. Drop hunks already in upstream, then run
