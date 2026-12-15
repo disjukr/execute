@@ -2,14 +2,57 @@
 #include <objbase.h>
 #include <rpc.h>
 
+static const GUID test_class={0xfabcb123,0x3124,0x4426,{0xaa,0x2d,0x38,0x08,0x46,0x51,0x72,0x12}};
+static const GUID unknown={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+static LONG refs=1;
+static ULONG WINAPI add(IClassFactory *factory) { return InterlockedIncrement(&refs); }
+static ULONG WINAPI drop(IClassFactory *factory) { return InterlockedDecrement(&refs); }
+static HRESULT WINAPI query(IClassFactory *factory,REFIID iid,void **out)
+{
+    *out=NULL;
+    if (iid->Data1>1) return E_NOINTERFACE;
+    add(factory);
+    *out=factory;
+    return S_OK;
+}
+static HRESULT WINAPI create(IClassFactory *factory,IUnknown *outer,REFIID iid,void **out)
+{
+    if (outer) return CLASS_E_NOAGGREGATION;
+    return query(factory,iid,out);
+}
+static HRESULT WINAPI lock(IClassFactory *factory,BOOL locked) { return S_OK; }
+static IClassFactoryVtbl vtbl={query,add,drop,create,lock};
+static IClassFactory factory={&vtbl};
+static void activation(void)
+{
+    DWORD cookie=0;
+    void *obj=(void *)1;
+    if (CoCreateInstance(&test_class,NULL,CLSCTX_INPROC_SERVER,&unknown,&obj)!=REGDB_E_CLASSNOTREG ||
+        obj || CoRegisterClassObject(&test_class,(IUnknown *)&factory,CLSCTX_LOCAL_SERVER,
+        REGCLS_MULTIPLEUSE,&cookie)!=S_OK || !cookie || refs!=2) ExitProcess(10);
+    if (CoCreateInstance(&test_class,NULL,CLSCTX_INPROC_SERVER,&unknown,&obj)!=S_OK ||
+        obj!=&factory || refs!=3 || drop(obj)!=2) ExitProcess(11);
+    MULTI_QI results[2]={{.pIID=&unknown},{.pIID=&test_class}};
+    if (CoCreateInstanceEx(&test_class,NULL,CLSCTX_LOCAL_SERVER,NULL,2,results)!=CO_S_NOTALLINTERFACES ||
+        results[0].hr!=S_OK || results[0].pItf!=(IUnknown *)&factory || results[1].hr!=E_NOINTERFACE ||
+        results[1].pItf || drop((IClassFactory *)results[0].pItf)!=2) ExitProcess(12);
+    if (CoRevokeClassObject(cookie)!=S_OK || refs!=1 ||
+        CoCreateInstance(&test_class,NULL,CLSCTX_LOCAL_SERVER,&unknown,&obj)!=REGDB_E_CLASSNOTREG || obj)
+        ExitProcess(13);
+}
+
 void start(void)
 {
+    void *out=(void *)1;
+    if (CoCreateInstance(&test_class,NULL,CLSCTX_INPROC_SERVER,&unknown,&out)!=CO_E_NOTINITIALIZED || out)
+        ExitProcess(8);
     APTTYPE type;
     APTTYPEQUALIFIER qualifier;
     if (CoInitialize(NULL)!=S_OK || CoInitializeEx(NULL,COINIT_APARTMENTTHREADED)!=S_FALSE ||
         CoInitializeEx(NULL,COINIT_MULTITHREADED)!=RPC_E_CHANGED_MODE) ExitProcess(1);
     CoUninitialize();
     if (CoGetApartmentType(&type,&qualifier)!=S_OK || type!=APTTYPE_MAINSTA) ExitProcess(2);
+    activation();
     GUID guid;
     if (CoCreateGuid(&guid)!=S_OK || (guid.Data3>>12)!=4) ExitProcess(3);
     struct { RPC_CSTR a; RPC_WSTR w; DWORD end; } strings={NULL,NULL,42};
