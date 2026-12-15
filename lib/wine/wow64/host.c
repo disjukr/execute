@@ -147,6 +147,47 @@ S(SizeofResource) { return SizeofResource(a[0]?P(0):image,P(1)); }
 S(LoadResource) { return ptr32(LoadResource(a[0]?P(0):image,P(1))); }
 S(LockResource) { return ptr32(LockResource(P(0))); }
 S(GetACP) { return GetACP(); }
+S(GetVersion) { return GetVersion(); }
+S(GetVersionExA) { return GetVersionExA(P(0)); }
+S(GetVersionExW) { return GetVersionExW(P(0)); }
+S(IsProcessorFeaturePresent) { return IsProcessorFeaturePresent(a[0]); }
+S(GlobalMemoryStatusEx) { return GlobalMemoryStatusEx(P(0)); }
+S(GetOEMCP) { return GetOEMCP(); }
+S(GetCPInfo) { return GetCPInfo(a[0],P(1)); }
+S(IsValidCodePage) { return IsValidCodePage(a[0]); }
+S(IsDBCSLeadByte) { return IsDBCSLeadByte(a[0]); }
+S(GetLocaleInfoA) { return GetLocaleInfoA(a[0],a[1],P(2),a[3]); }
+S(GetLocaleInfoW) { return GetLocaleInfoW(a[0],a[1],P(2),a[3]); }
+S(GetThreadLocale) { return GetThreadLocale(); }
+S(GetUserDefaultLCID) { return GetUserDefaultLCID(); }
+S(GetSystemDefaultLCID) { return GetSystemDefaultLCID(); }
+S(GetSystemDefaultLangID) { return GetSystemDefaultLangID(); }
+S(GetUserDefaultLangID) { return GetUserDefaultLangID(); }
+S(IsValidLocale) { return IsValidLocale(a[0],a[1]); }
+S(LCMapStringA) { return LCMapStringA(a[0],a[1],P(2),a[3],P(4),a[5]); }
+S(LCMapStringW) { return LCMapStringW(a[0],a[1],P(2),a[3],P(4),a[5]); }
+S(CompareStringA) { return CompareStringA(a[0],a[1],P(2),a[3],P(4),a[5]); }
+S(CompareStringW) { return CompareStringW(a[0],a[1],P(2),a[3],P(4),a[5]); }
+S(GetStringTypeW) { return GetStringTypeW(a[0],P(1),a[2],P(3)); }
+S(GetDateFormatA) { return GetDateFormatA(a[0],a[1],P(2),P(3),P(4),a[5]); }
+S(GetTimeFormatA) { return GetTimeFormatA(a[0],a[1],P(2),P(3),P(4),a[5]); }
+S(GetConsoleCP) { return GetConsoleCP(); }
+S(GetConsoleOutputCP) { return GetConsoleOutputCP(); }
+S(GetSystemInfo) {
+    SYSTEM_INFO info;
+    struct system_info32 {
+        DWORD processor, page_size, minimum, maximum, mask, count, type, granularity;
+        WORD level, revision;
+    } *out=P(0);
+    _Static_assert(sizeof(*out)==36,"SYSTEM_INFO32");
+    GetSystemInfo(&info);
+    *out=(struct system_info32){
+        PROCESSOR_ARCHITECTURE_INTEL,info.dwPageSize,ptr32(info.lpMinimumApplicationAddress),
+        (DWORD)user_limit-65536,(DWORD)info.dwActiveProcessorMask,min(info.dwNumberOfProcessors,32),
+        PROCESSOR_INTEL_PENTIUM,info.dwAllocationGranularity,info.wProcessorLevel,info.wProcessorRevision
+    };
+    return 0;
+}
 S(MultiByteToWideChar) { return MultiByteToWideChar(a[0],a[1],P(2),a[3],P(4),a[5]); }
 S(RegisterDisplayClass) { return RegisterDisplayClass(P(0),P(1)); }
 S(GuiRequest) { return GuiRequest(H(0),a[1],a[2],P(3)); }

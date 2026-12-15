@@ -25,7 +25,6 @@ DWORD WINAPI PortGetModuleFileNameA(HMODULE module,char *out,DWORD cap)
     out[i]=0;return i;
 }
 void WINAPI PortGetStartupInfoA(STARTUPINFOA *s) { *s=(STARTUPINFOA){.cb=sizeof(*s)}; }
-DWORD WINAPI PortGetVersion(void) { return 0x0a; }
 HANDLE WINAPI PortGetStdHandle(DWORD id) { return NULL; }
 DWORD WINAPI PortGetFileType(HANDLE h) { return FILE_TYPE_UNKNOWN; }
 UINT WINAPI PortSetHandleCount(UINT n) { return n; }

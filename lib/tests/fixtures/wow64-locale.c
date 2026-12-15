@@ -1,0 +1,39 @@
+#include <windows.h>
+
+void start(void)
+{
+    OSVERSIONINFOA a;
+    a.dwOSVersionInfoSize=sizeof(a);
+    OSVERSIONINFOW w;
+    w.dwOSVersionInfoSize=sizeof(w);
+    if (!GetVersionExA(&a) || !GetVersionExW(&w) || !a.dwMajorVersion ||
+        a.dwMajorVersion!=w.dwMajorVersion || a.dwBuildNumber!=w.dwBuildNumber ||
+        LOBYTE(LOWORD(GetVersion()))!=a.dwMajorVersion) ExitProcess(1);
+    struct { SYSTEM_INFO info; DWORD sentinel; } sys;
+    sys.sentinel=0xabcdef01;
+    GetSystemInfo(&sys.info);
+    if (sys.info.wProcessorArchitecture!=PROCESSOR_ARCHITECTURE_INTEL ||
+        sys.info.dwPageSize!=4096 || sys.info.dwAllocationGranularity!=65536 ||
+        sys.info.lpMaximumApplicationAddress!=(void *)0x7ffeffff ||
+        !sys.info.dwNumberOfProcessors || sys.info.dwNumberOfProcessors>32 ||
+        sys.sentinel!=0xabcdef01) ExitProcess(2);
+    MEMORYSTATUSEX mem;
+    mem.dwLength=sizeof(mem);
+    if (!GlobalMemoryStatusEx(&mem) || !mem.ullTotalPhys) ExitProcess(3);
+    CPINFO cp;
+    if (!IsValidCodePage(1252) || IsValidCodePage(99999) || !GetOEMCP() ||
+        !GetCPInfo(1252,&cp) || cp.MaxCharSize!=1) ExitProcess(4);
+    if (!IsValidLocale(0x409,LCID_SUPPORTED) || !GetThreadLocale() || !GetUserDefaultLCID() ||
+        !GetSystemDefaultLCID() || !GetUserDefaultLangID() || !GetSystemDefaultLangID()) ExitProcess(5);
+    char text[10];
+    WCHAR wide[10];
+    WORD type;
+    if (GetLocaleInfoA(0x409,LOCALE_SISO639LANGNAME,text,10)!=3 || text[0]!='e' || text[1]!='n' ||
+        GetLocaleInfoW(0x409,LOCALE_SISO639LANGNAME,wide,10)!=3 || wide[0]!='e' || wide[1]!='n' ||
+        !GetStringTypeW(CT_CTYPE1,L"A",1,&type) || !(type & C1_UPPER)) ExitProcess(6);
+    if (LCMapStringA(0x409,LCMAP_UPPERCASE,"ab",-1,text,10)!=3 || text[1]!='B' ||
+        LCMapStringW(0x409,LCMAP_LOWERCASE,L"ED",-1,wide,10)!=3 || wide[1]!='d' ||
+        CompareStringA(0x409,NORM_IGNORECASE,"Ab",-1,"AB",-1)!=CSTR_EQUAL ||
+        CompareStringW(0x409,0,L"A",1,L"B",1)!=CSTR_LESS_THAN) ExitProcess(7);
+    ExitProcess(42);
+}
