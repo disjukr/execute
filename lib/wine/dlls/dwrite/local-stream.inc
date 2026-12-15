@@ -18,7 +18,7 @@ static HRESULT read_local_fragment(struct dwrite_localfontfilestream *stream,
 {
     struct font_fragment *fragment;
     OVERLAPPED position = {0};
-    DWORD count, read;
+    DWORD count, read, before = 0;
     HANDLE mapping;
     HRESULT hr = E_FAIL;
 
@@ -69,9 +69,19 @@ static HRESULT read_local_fragment(struct dwrite_localfontfilestream *stream,
         return hr;
     }
 
-    /* One inline host read per miss. Coalesce adjacent header and table
-     * lookups without pulling glyph outlines into the font collection. */
-    count = min(stream->size - offset, max(size, 16384));
+    /* The directory and many small tables share the start of the file.
+     * Elsewhere read a smaller window, including nearby metrics on either
+     * side of a name table. Cap speculative reads at 16 KiB. */
+    count = size;
+    if (size < 16384 && !offset)
+        count = 16384;
+    else if (size <= 16384 - 512)
+    {
+        before = offset >= 256 ? 256 : 0;
+        count = max(2048, size + before + 256);
+        offset -= before;
+    }
+    count = min(stream->size - offset, count);
     if (!(fragment = malloc(sizeof(*fragment) + count)))
     {
         hr = E_OUTOFMEMORY;
@@ -88,7 +98,7 @@ static HRESULT read_local_fragment(struct dwrite_localfontfilestream *stream,
     fragment->size = count;
     fragment->next = stream->fragments;
     stream->fragments = fragment;
-    *result = fragment->bytes;
+    *result = fragment->bytes + before;
     hr = S_OK;
 done:
     LeaveCriticalSection(&stream->cs);
@@ -123,6 +133,16 @@ static void close_local_stream(struct dwrite_localfontfilestream *stream)
 static unsigned int font_discoveries;
 static struct local_cached_stream *discovery_streams;
 static const IDWriteFontFileStreamVtbl localfontfilestreamvtbl;
+
+/* A local stream already knows its extent. Validate the entire table even
+ * when only its header is needed. Custom loaders keep full-table reads. */
+BOOL local_table_fits(IDWriteFontFileStream *iface, UINT32 offset, UINT32 length)
+{
+    if (iface->lpVtbl != &localfontfilestreamvtbl) return FALSE;
+    const struct dwrite_localfontfilestream *stream = CONTAINING_RECORD(iface,
+            struct dwrite_localfontfilestream, IDWriteFontFileStream_iface);
+    return (UINT64)offset + length <= stream->size;
+}
 
 static HRESULT collection_stream(IDWriteFontFile *iface, BOOL system, IDWriteFontFileStream **ret)
 {
