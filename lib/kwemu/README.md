@@ -36,6 +36,12 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   helpers. JIT modules import their worker's memory64 function table.
   During both emission and helper execution the caller holds a reader
   reference to the shared block, including its original instruction bytes.
+- `0007` stores decoded generic operands in the unused tail of a shared
+  block. Full blocks continue to unpack the remaining instructions in
+  place. This adds no per-CPU memory and keeps byte validation unchanged.
+- `0008` reuses the x87 memory operand address for the saved data pointer.
+  Single and double precision loads use the access checks already performed
+  for the instruction, including both pages of a split operand.
 
 To update, advance the submodule pin and rebase the numbered patches against
 the new emulator sources. Drop hunks already in upstream, then run

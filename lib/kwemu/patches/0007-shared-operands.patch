@@ -1,0 +1,100 @@
+diff --git a/src/x64/ops.zig b/src/x64/ops.zig
+index 8e3c73c0..f2a77e79 100644
+--- a/src/x64/ops.zig
++++ b/src/x64/ops.zig
+@@ -751,7 +751,7 @@ pub fn unpackGeneric(o: Op, raw: [*]const u8) ?d.Insn {
+ pub fn unpackInto(o: Op, raw: [*]const u8, insn: *d.Insn) bool {
+     const lo = o.imm >> raw_off_bits;
+     if (lo & 1 == 0) return false;
+-    const hi: u64 = @as(u64, o.d) | @as(u64, o.e) << 8 | @as(u64, o.aux) << 16;
++    const hi: u64 = @as(u64, o.d) | @as(u64, o.e) << 8;
+     const len: usize = @min(o.len, 15);
+     const dsz = codeSize(lo >> 47);
+     const isz = codeSize(hi);
+@@ -841,7 +841,8 @@ fn packedGeneric(insn: d.Insn, off: u16, raw_off: u16) Op {
+         p.imm = raw_off | lo << raw_off_bits;
+         p.d = @truncate(hi);
+         p.e = @truncate(hi >> 8);
+-        p.aux = @truncate(hi >> 16);
++        // The shared cache reserves aux for an entry-relative operand index.
++        if (hi >> 16 != 0) return o;
+         if (unpackGeneric(p, &insn.raw)) |u| if (eqlInsn(u, insn)) return p;
+     }
+     return o;
+diff --git a/src/x64/tier.zig b/src/x64/tier.zig
+index 7da5f82e..478cca7a 100644
+--- a/src/x64/tier.zig
++++ b/src/x64/tier.zig
+@@ -256,6 +256,25 @@ const SharedEntry = struct {
+     block: Block = std.mem.zeroes(Block),
+     slots: [Blocks.max_slots]kwemu.Slot = undefined,
+ };
++
++// Use space after the ops, raw bytes and any cross-page instruction.
++// A zero offset retains normal unpacking for full blocks and private
++// fallbacks. The entire slot array is immutable while readers hold it.
++fn cacheOperands(entry: *SharedEntry, n: usize, used: usize) void {
++    comptime std.debug.assert(Blocks.max_slots <= 256);
++    const words: [*]Op = @ptrCast(&entry.slots);
++    const raw: [*]const u8 = @ptrCast(words + n);
++    var next = used;
++    for (words[0..n]) |*o| {
++        if (o.h != .generic) continue;
++        if (next + cross_slots > entry.slots.len) return;
++        const dst: *d.Insn = @ptrCast(words + next);
++        if (!ops.unpackInto(o.*, raw + (o.imm & 0xfff), dst)) continue;
++        o.aux = @intCast(next);
++        next += cross_slots;
++    }
++}
++
+ const SharedSet = struct {
+     lock: u32 = 0,
+     victim: u2 = 0,
+@@ -355,6 +374,7 @@ fn acquireBlock(cpu: *Cpu, key: u64, va: u64) core.Error!Decoded {
+         const entry = &set.ways[way];
+         const count = cpu.priv.ops_used;
+         @memcpy(entry.slots[0..count], cpu.priv.ops[0..count]);
++        cacheOperands(entry, decoded.n, count);
+         if (entry.heat == requested) retireSharedJit(entry.index, entry.generation);
+         entry.heat = 0;
+         entry.stale = false;
+diff --git a/src/x64/opexec.zig b/src/x64/opexec.zig
+index b3c07203..2d98a938 100644
+--- a/src/x64/opexec.zig
++++ b/src/x64/opexec.zig
+@@ -1135,6 +1135,16 @@ pub noinline fn execVecOp(r: *Regs, op: Op) void {
+     }
+ }
+ 
++inline fn fetchGeneric(op: Op, first: [*]const Op, raw: [*]const u8, insn: *d.Insn) bool {
++    if (op.h != .generic) return false;
++    if (kwemu.shared_x64_decode and op.aux != 0) {
++        const decoded: *const d.Insn = @ptrCast(first + op.aux);
++        insn.* = decoded.*;
++        return true;
++    }
++    return ops.unpackInto(op, raw, insn);
++}
++
+ fn genericOp(s: c.St, o: [*]const Op, first_op: [*]const Op, raw_base: [*]const u8, vpage: u64, cap: u64) ?Result {
+     const r = s.r;
+     const cpu = s.m;
+@@ -1144,7 +1154,7 @@ fn genericOp(s: c.St, o: [*]const Op, first_op: [*]const Op, raw_base: [*]const
+     // (an op that falls back here keeps other data in imm; its bytes follow the block's previous ones)
+     const raw_at: usize = if (o[0].h == .generic) @intCast(o[0].imm & 0xfff) else o[0].off - first_op[0].off;
+     var insn: d.Insn = undefined;
+-    if (!(o[0].h == .generic and ops.unpackInto(o[0], raw_base + raw_at, &insn))) {
++    if (!fetchGeneric(o[0], first_op, raw_base + raw_at, &insn)) {
+         var rr: RawReader = .{ .ptr = raw_base + raw_at, .len = o[0].len };
+         insn = d.decode(&rr, is_compat) catch {
+             _ = c.ill(s, 0);
+@@ -1804,7 +1814,7 @@ pub fn jitGeneric(regs_ptr: u64, cpu_ptr: u64, meta: u64, pc_va: u64) callconv(.
+         if (jitScalarFp(.{ .r = r, .h = &cpu.priv.hart, .m = cpu }, first_op[k], pc_va)) |res| return res;
+     }
+     var insn: d.Insn = undefined;
+-    if (!(first_op[k].h == .generic and ops.unpackInto(first_op[k], raw_base + raw_off, &insn))) {
++    if (!fetchGeneric(first_op[k], first_op, raw_base + raw_off, &insn)) {
+         var rr: RawReader = .{ .ptr = raw_base + raw_off, .len = len };
+         insn = d.decode(&rr, r.is_compat != 0) catch return 1;
+     }

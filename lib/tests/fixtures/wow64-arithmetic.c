@@ -59,12 +59,35 @@ static __attribute__((noinline)) void check_mixed(unsigned count)
     if (value!=0.5f*count || vector[0]!=value || vector[1] || vector[2] || vector[3]) ExitProcess(22);
 }
 
+/* Enough generic instructions to exhaust the spare slots in a shared
+ * block. Both cached and packed operands must keep the scale, index and
+ * displacement. FNSTENV records the address of the last data operand. */
+static __attribute__((noinline)) void check_operands(unsigned index)
+{
+    const float data[]={4,6,2,3};
+    float sum;
+    DWORD environment[7];
+    __asm__ volatile (
+        "fldz\n\t"
+        ".rept 40\n\t"
+        "fadds 4(%2,%3,4)\n\t"
+        ".endr\n\t"
+        "fnstenv %1\n\t"
+        "fstps %0"
+        : "=m"(sum), "=m"(environment)
+        : "r"(data), "r"(index)
+        : "st", "memory");
+    if (sum!=40*data[index+1] || environment[5]!=(DWORD)&data[index+1]) ExitProcess(23);
+}
+
 void start(void)
 {
+    check_operands(1);
     check_math(7);
     check_math(500003);
     check_mixed(250007);
     Sleep(1);
+    check_operands(2);
     check_mixed(100003);
     check_math(100003);
     ExitProcess(42);
