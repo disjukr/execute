@@ -59,6 +59,63 @@ BOOL WINAPI GetCharABCWidthsI(HDC dc,UINT first,UINT count,WORD *indices,ABC *ab
 BOOL WINAPI GetCharWidthI(HDC dc,UINT first,UINT count,WORD *indices,INT *out)
 { return indexed_metrics(dc,first,count,indices,out,NULL); }
 
+/* Wine win32u/font.c and freetype.c enumerate consecutive mapped characters.
+ * Our selected face has a validated Unicode cmap. WCRANGE only describes BMP
+ * code points, even for a format 12 charmap with supplementary-plane groups. */
+DWORD WINAPI GetFontUnicodeRanges(HDC hdc,GLYPHSET *set)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return 0;
+    browser_device *device=(browser_device *)dc->physDev;
+    if (dc->physDev==&dc->nulldrv || !device->selected_face) {
+        release_dc_ptr(dc);
+        return 0;
+    }
+    const struct gdi_face_design *face=&device->selected_face->face;
+    const BYTE *map=face->char_map.bytes;
+    BOOL groups=sfnt_u16(map)==12;
+    UINT count=groups ? sfnt_u32(map+12) : sfnt_u16(map+6)/2;
+    UINT ranges=0,supported=0,next=0,length=0;
+    for (UINT i=0;i<count;i++) {
+        UINT first,last;
+        if (groups) {
+            const BYTE *row=map+16+12*i;
+            first=sfnt_u32(row);
+            last=sfnt_u32(row+4);
+            if (first>0xffff) break;
+            if (last>0xffff) last=0xffff;
+            if (!sfnt_u32(row+8)) first++; /* .notdef */
+        } else {
+            first=sfnt_u16(map+16+2*count+2*i);
+            last=sfnt_u16(map+14+2*i);
+        }
+        for (UINT c=first;c<=last;c++) {
+            if (!groups) {
+                UINT glyph=sfnt_cmap4_glyph(map,count,i,c);
+                if (!glyph || glyph>=face->glyph_count) continue;
+            }
+            if (!ranges || c!=next || length==0xffff) {
+                if (set) set->ranges[ranges].wcLow=c;
+                ranges++;
+                length=0;
+            }
+            length++;
+            if (set) set->ranges[ranges-1].cGlyphs=length;
+            next=c+1;
+            supported++;
+        }
+    }
+    release_dc_ptr(dc);
+    DWORD size=FIELD_OFFSET(GLYPHSET,ranges)+ranges*sizeof(WCRANGE);
+    if (set) {
+        set->cbThis=size;
+        set->flAccel=0;
+        set->cGlyphsSupported=supported;
+        set->cRanges=ranges;
+    }
+    return size;
+}
+
 UINT WINAPI GetOutlineTextMetricsW(HDC hdc,UINT capacity,OUTLINETEXTMETRICW *out)
 {
     DC *dc=get_dc_ptr(hdc);

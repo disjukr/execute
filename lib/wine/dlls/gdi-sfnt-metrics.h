@@ -138,6 +138,16 @@ static BOOL sfnt_select_cmap(struct sfnt_view table,UINT glyphs,struct sfnt_view
     return TRUE;
 }
 
+static UINT sfnt_cmap4_glyph(const BYTE *map,UINT n,UINT lo,UINT scalar)
+{
+    UINT first=sfnt_u16(map+16+2*n+2*lo),delta=sfnt_u16(map+16+4*n+2*lo);
+    UINT entry=16+6*n+2*lo,offset=sfnt_u16(map+entry);
+    if (scalar<first) return 0;
+    if (!offset) return (WORD)(scalar+delta);
+    UINT glyph=sfnt_u16(map+entry+offset+2*(scalar-first));
+    return glyph ? (WORD)(glyph+delta) : 0;
+}
+
 static UINT sfnt_glyph_index(const struct gdi_face_design *face,DWORD scalar)
 {
     const BYTE *map=face->char_map.bytes;
@@ -162,12 +172,7 @@ static UINT sfnt_glyph_index(const struct gdi_face_design *face,DWORD scalar)
         else hi=mid;
     }
     if (lo==n) return 0;
-    UINT first=sfnt_u16(map+16+2*n+2*lo),delta=sfnt_u16(map+16+4*n+2*lo);
-    UINT entry=16+6*n+2*lo,offset=sfnt_u16(map+entry);
-    if (scalar<first) return 0;
-    if (!offset) return (WORD)(scalar+delta);
-    UINT glyph=sfnt_u16(map+entry+offset+2*(scalar-first));
-    return glyph ? (WORD)(glyph+delta) : 0;
+    return sfnt_cmap4_glyph(map,n,lo,scalar);
 }
 
 /* Only plain single-face TrueType outline metrics, not variable, VDMX,

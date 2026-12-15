@@ -305,4 +305,5 @@ ExtTextOutA @319
 ExecuteDrawArgb @320
 GetCharABCWidthsI @321
 GetCharWidthI @322
+GetFontUnicodeRanges @323
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME

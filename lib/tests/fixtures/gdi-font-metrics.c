@@ -6,6 +6,19 @@
 
 static BYTE font_bytes[4096];
 
+static void check_unicode_ranges(HDC dc)
+{
+    static const WCRANGE expected[]={{32,1},{65,3},{105,1},{0xae00,1},{0xd55c,1}};
+    union { GLYPHSET set; DWORD storage[32]; } output;
+    DWORD size=FIELD_OFFSET(GLYPHSET,ranges)+sizeof(expected);
+    if (GetFontUnicodeRanges(dc,NULL)!=size || GetFontUnicodeRanges(dc,&output.set)!=size ||
+        output.set.cbThis!=size || output.set.flAccel!=0 || output.set.cGlyphsSupported!=7 ||
+        output.set.cRanges!=ARRAYSIZE(expected)) ExitProcess(100);
+    for (UINT i=0;i<ARRAYSIZE(expected);i++)
+        if (output.set.ranges[i].wcLow!=expected[i].wcLow ||
+            output.set.ranges[i].cGlyphs!=expected[i].cGlyphs) ExitProcess(101);
+}
+
 static const WCHAR file_font[]=L"C:\\Fixture\\ExecuteMetrics.ttf",
                    same_font[]=L"c:\\fixture\\EXECUTEMETRICS.ttf";
 struct enum_test {
@@ -236,8 +249,9 @@ void start(void)
     if (changed!=1 || !bmp || !bmp_dc || SelectObject(bmp_dc,first)!=system ||
         !GetTextExtentPoint32W(bmp_dc,L"A한",2,&bmp_size) || bmp_size.cx!=23 || bmp_size.cy!=23 ||
         !GetTextExtentPoint32W(bmp_dc,L"AB",2,&bmp_size) || bmp_size.cx!=24 ||
-        GetTextExtentPoint32W(bmp_dc,bmp_missing,2,&bmp_size) ||
-        !RemoveFontMemResourceEx(bmp) || !DeleteDC(bmp_dc)) ExitProcess(21);
+        GetTextExtentPoint32W(bmp_dc,bmp_missing,2,&bmp_size)) ExitProcess(21);
+    check_unicode_ranges(bmp_dc);
+    if (!RemoveFontMemResourceEx(bmp) || !DeleteDC(bmp_dc)) ExitProcess(21);
     /* Registration captures metrics before the caller frees/reuses backing bytes. */
     for (UINT i=0;i<bytes;i++) font_bytes[i]=0;
     if (SelectObject(one,first)!=first ||
@@ -249,6 +263,7 @@ void start(void)
         tm.tmPitchAndFamily!=(FF_SWISS|TMPF_TRUETYPE|TMPF_VECTOR|TMPF_FIXED_PITCH) ||
         tm.tmItalic || tm.tmUnderlined!=255 || tm.tmStruckOut) ExitProcess(7);
 
+    check_unicode_ranges(one);
     WORD ids[2];
     ABC unicode[2],glyphs_abc[2];
     INT glyph_widths[2];
