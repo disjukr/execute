@@ -98,6 +98,45 @@ BOOL WINAPI IsWindowInDestroy(HWND hwnd)
     return hwnd && GuiRequest(hwnd,GUI_IS_WINDOW_IN_DESTROY,0,NULL);
 }
 
+SHORT ReadGuestKeyState(INT key);
+SHORT WINAPI GetKeyState(INT key) { return ReadGuestKeyState(key); }
+SHORT WINAPI GetAsyncKeyState(INT key)
+{
+    if ((UINT)key>=256) return 0;
+    unsigned state=GuiRequest(NULL,GUI_KEYBOARD_STATE,GUEST_ASYNC_KEYBOARD_BASE+key,NULL);
+    if (state>255) return 0;
+    return ((state&0x80)<<8)|((state&0x40)>>6);
+}
+
+UINT RegisterUserAtom(LPCWSTR name);
+
+UINT WINAPI RegisterClipboardFormatW(LPCWSTR name)
+{
+    return RegisterUserAtom(name);
+}
+UINT WINAPI RegisterWindowMessageW(LPCWSTR name)
+{
+    /* Wine uses the same user atom table for both registered messages and clipboard formats. */
+    return RegisterUserAtom(name);
+}
+UINT WINAPI RegisterClipboardFormatA(LPCSTR name)
+{
+    WCHAR wide[GUEST_USER_ATOM_NAME_MAX+1];
+    if (!name) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (!MultiByteToWideChar(CP_ACP,0,name,-1,wide,ARRAY_SIZE(wide))) {
+        if (GetLastError()==ERROR_INSUFFICIENT_BUFFER) SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    return RegisterUserAtom(wide);
+}
+UINT WINAPI RegisterWindowMessageA(LPCSTR name)
+{
+    return RegisterClipboardFormatA(name);
+}
+
 #ifdef _WIN64
 BOOL WINAPI GetProcessUIContextInformation(HANDLE process,DWORD *information)
 {
@@ -136,20 +175,11 @@ BOOL WINAPI IsWindow(HWND hwnd)
 ULONG_PTR WindowQuery(HWND hwnd,unsigned op,ULONG_PTR arg);
 BOOL QueryGuiThreadInfo(DWORD tid,GUITHREADINFO *info);
 BOOL ReadGuestKeyboardState(BYTE *state);
-SHORT ReadGuestKeyState(INT key);
 #ifndef _WIN64
 HWND ChangeGuestFocus(HWND hwnd);
 HWND WINAPI SetFocus(HWND hwnd) { return ChangeGuestFocus(hwnd); }
 #endif
 BOOL WINAPI GetKeyboardState(BYTE *state) { return ReadGuestKeyboardState(state); }
-SHORT WINAPI GetKeyState(INT key) { return ReadGuestKeyState(key); }
-SHORT WINAPI GetAsyncKeyState(INT key)
-{
-    if ((UINT)key>=256) return 0;
-    unsigned state=GuiRequest(NULL,GUI_KEYBOARD_STATE,GUEST_ASYNC_KEYBOARD_BASE+key,NULL);
-    if (state>255) return 0;
-    return ((state&0x80)<<8)|((state&0x40)>>6);
-}
 HWND WINAPI GetDesktopWindow(void)
 {
     return (HWND)WindowQuery(NULL,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_DESKTOP);
@@ -477,35 +507,7 @@ INT WINAPI GetClassNameA(HWND hwnd,LPSTR output,INT capacity)
     return length;
 }
 
-UINT RegisterUserAtom(LPCWSTR name);
 int GetUserFormatName(UINT format,WCHAR *out,int capacity);
-
-UINT WINAPI RegisterClipboardFormatW(LPCWSTR name)
-{
-    return RegisterUserAtom(name);
-}
-UINT WINAPI RegisterWindowMessageW(LPCWSTR name)
-{
-    /* Wine uses the same user atom table for both registered messages and clipboard formats. */
-    return RegisterUserAtom(name);
-}
-UINT WINAPI RegisterClipboardFormatA(LPCSTR name)
-{
-    WCHAR wide[GUEST_USER_ATOM_NAME_MAX+1];
-    if (!name) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
-    if (!MultiByteToWideChar(CP_ACP,0,name,-1,wide,ARRAY_SIZE(wide))) {
-        if (GetLastError()==ERROR_INSUFFICIENT_BUFFER) SetLastError(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
-    return RegisterUserAtom(wide);
-}
-UINT WINAPI RegisterWindowMessageA(LPCSTR name)
-{
-    return RegisterClipboardFormatA(name);
-}
 
 UINT WINAPI GetDoubleClickTime(void)
 {
@@ -1091,7 +1093,7 @@ ATOM WINAPI RegisterClassExW(const WNDCLASSEXW *wc)
     return atom;
 }
 #else
-#define RegisterClassExW register_class_ex_w
+ATOM WINAPI RegisterClassExW(const WNDCLASSEXW *wc) { return register_class_ex_w(wc); }
 #endif
 ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
 {
@@ -2317,7 +2319,6 @@ static BOOL NtUserGetMessage(MSG *msg,HWND filter,UINT first,UINT last)
 #endif
     return msg->message!=WM_QUIT;
 }
-#ifdef _WIN64
 /* Execute's guest desktop uses Wine's initial system colors. */
 static const COLORREF system_colors[]={
 #define COLOR_ALTERNATEBTNFACE 25
@@ -2330,14 +2331,16 @@ COLORREF WINAPI GetSysColor(int index)
 {
     return (unsigned)index<ARRAY_SIZE(system_colors) ? system_colors[index] : 0;
 }
+#ifdef _WIN64
 __declspec(dllimport) HBRUSH WINAPI ExecuteSystemColorBrush(UINT,COLORREF);
+#else
+HBRUSH GuestColorBrush(UINT,COLORREF);
+#define ExecuteSystemColorBrush GuestColorBrush
+#endif
 HBRUSH WINAPI GetSysColorBrush(int index)
 {
     return (unsigned)index<ARRAY_SIZE(system_colors) ? ExecuteSystemColorBrush(index,system_colors[index]) : NULL;
 }
-#else
-HBRUSH WINAPI GetSysColorBrush(int index) { return NULL; }
-#endif
 #ifdef _WIN64
 #define RegisterClassExW register_class_ex_w
 #define is_window IsWindow

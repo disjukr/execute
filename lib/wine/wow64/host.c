@@ -157,6 +157,10 @@ static FARPROC native_export(LPCWSTR library,LPCSTR name)
     if (!mod) mod=LoadLibraryW(library);
     return mod ? GetProcAddress(mod,name) : NULL;
 }
+S(SHGetFolderPathW) {
+    HRESULT (WINAPI *get)(HWND,int,HANDLE,DWORD,WCHAR *)=(void *)native_export(L"shell32.dll","SHGetFolderPathW");
+    return get ? get(H(0),a[1],LongToHandle(a[2]),a[3],P(4)) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+}
 static HRESULT initialize_com(void *reserved,DWORD flags)
 {
     HRESULT (WINAPI *init)(void *,DWORD)=(void *)native_export(L"combase.dll","CoInitializeEx");
@@ -256,6 +260,33 @@ S(RegCloseKey) { return RegCloseKey(KEY32(0)); }
 #undef GetPrivateProfileStringA
 S(GetPrivateProfileStringA) { return guest_profile_string_a(P(0),P(1),P(2),P(3),a[4],P(5)); }
 S(GetACP) { return GetACP(); }
+S(GetTempPathW) { return GetTempPathW(a[0],P(1)); }
+S(GetTempFileNameW) { return GetTempFileNameW(P(0),P(1),a[2],P(3)); }
+S(GetDriveTypeW) { return GetDriveTypeW(P(0)); }
+S(GetVolumeInformationW) { return GetVolumeInformationW(P(0),P(1),a[2],P(3),P(4),P(5),P(6),a[7]); }
+S(GetDiskFreeSpaceExW) { return GetDiskFreeSpaceExW(P(0),P(1),P(2),P(3)); }
+S(FindFirstFileW) { return HandleToLong(FindFirstFileW(P(0),P(1))); }
+S(FindNextFileW) { return FindNextFileW(H(0),P(1)); }
+S(FindClose) { return FindClose(H(0)); }
+S(GetFileTime) { return GetFileTime(H(0),P(1),P(2),P(3)); }
+S(SetFileTime) { return SetFileTime(H(0),P(1),P(2),P(3)); }
+S(SetFileAttributesW) { return SetFileAttributesW(P(0),a[1]); }
+S(DeleteFileW) { return DeleteFileW(P(0)); }
+S(RemoveDirectoryW) { return RemoveDirectoryW(P(0)); }
+S(MoveFileW) { return MoveFileW(P(0),P(1)); }
+S(MoveFileExW) { return MoveFileExW(P(0),P(1),a[2]); }
+S(CopyFileW) { return CopyFileW(P(0),P(1),a[2]); }
+S(CreateDirectoryW) {
+    SECURITY_ATTRIBUTES sa;
+    if (a[1] && !convert_attributes(&sa,P(1))) return 0;
+    return CreateDirectoryW(P(0),a[1] ? &sa : NULL);
+}
+S(GetFullPathNameW) {
+    WCHAR *part=NULL;
+    DWORD result=GetFullPathNameW(P(0),a[1],P(2),a[3] ? &part : NULL);
+    if (a[3] && result && result<a[1]) *(ULONG *)P(3)=ptr32(part);
+    return result;
+}
 S(GetPrivateProfileStringW) { return GetPrivateProfileStringW(P(0),P(1),P(2),P(3),a[4],P(5)); }
 S(GetPrivateProfileIntW) { return GetPrivateProfileIntW(P(0),P(1),a[2],P(3)); }
 S(GetPrivateProfileSectionW) { return GetPrivateProfileSectionW(P(0),P(1),a[2],P(3)); }
@@ -400,6 +431,16 @@ S(GuestCriticalWake) {
     RtlWakeAddressSingle(lock);
     return 0;
 }
+UINT RegisterUserAtom(LPCWSTR);
+SHORT ReadGuestKeyState(INT);
+S(ReadGuestKeyState) { return ReadGuestKeyState(a[0]); }
+S(GuestMessageBox) {
+    int (WINAPI *message)(HWND,LPCWSTR,LPCWSTR,UINT)=(void *)native_export(L"user32.dll","MessageBoxW");
+    return message ? message(H(0),P(1),P(2),a[3]) : 0;
+}
+__declspec(dllimport) HBRUSH WINAPI ExecuteSystemColorBrush(UINT,COLORREF);
+S(GuestColorBrush) { return HandleToULong(ExecuteSystemColorBrush(a[0],a[1])); }
+S(RegisterUserAtom) { return RegisterUserAtom(P(0)); }
 S(RegisterDisplayClass) { return RegisterDisplayClass(P(0),P(1)); }
 S(GuiRequest) { return GuiRequest(H(0),a[1],a[2],P(3)); }
 S(SurfacePresent) { SurfacePresent(H(0),P(1),a[2]); return 0; }

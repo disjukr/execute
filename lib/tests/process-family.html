@@ -12,6 +12,7 @@ try {
     : location.search === '?tls' ? 'static-tls.exe'
     : location.search === '?char-next' ? 'user32-char-next.exe'
     : location.search === '?char-next32' ? 'user32-char-next32.exe'
+    : location.search === '?wow64-box' ? 'wow64-box.exe'
     : location.search === '?wow64-waits' ? 'wow64-waits.exe'
     : location.search === '?char-upper' ? 'user32-char-upper.exe'
     : location.search === '?kernel32-fls' ? 'kernel32-fls.exe'
@@ -94,9 +95,9 @@ try {
     files[name]=new Uint8Array(await (await fetch(new URL(name,baseURL))).arrayBuffer());
   }));
   const dragFixture = name === 'shell-drag-accept.exe';
-  if (name.startsWith('user32-char-')) {
-    const extra=name.endsWith('32.exe') || name==='wow64-waits.exe' ?
-      ['wow64host.exe','gdi32.dll','kernelbase.dll','i386-user32.dll','i386-kernel32.dll','i386-gdi32.dll'] :
+  if (name.startsWith('user32-char-') || name.startsWith('wow64-')) {
+    const extra=name.endsWith('32.exe') || name.startsWith('wow64-') ?
+      ['wow64host.exe','user32.dll','gdi32.dll','kernelbase.dll','i386-user32.dll','i386-kernel32.dll','i386-gdi32.dll'] :
       ['user32.dll','kernelbase.dll','gdi32.dll'];
     await Promise.all(extra.map(async name=>{
       files[name]=new Uint8Array(await (await fetch(new URL(name,baseURL))).arrayBuffer());
@@ -108,7 +109,7 @@ try {
   const propertyFixture = name.startsWith('window-properties-');
   const fontRenderFixture=name==='gdi-font-render-window.exe';
   const monitorFixture = name.startsWith('window-monitor-');
-  const browserFixture = name==='dialog-control-text.exe' || fontRenderFixture || monitorFixture || propertyFixture || wineInputFixture || dragFixture || shellChangeFixture || siblingFixture || ['dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe', 'clipboard-formats-compact.exe'].includes(name);
+  const browserFixture = name==='wow64-box.exe' || name==='dialog-control-text.exe' || fontRenderFixture || monitorFixture || propertyFixture || wineInputFixture || dragFixture || shellChangeFixture || siblingFixture || ['dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe', 'clipboard-formats-compact.exe'].includes(name);
   if (['?window-properties-pinned','?window-monitor-pinned'].includes(location.search)) {
     const overlay=await Promise.all(['guestrt-ntdll.dll','guestrt-win32u.dll'].map(async name=>{
       const response=await fetch(name);

@@ -10,6 +10,15 @@ UINT_PTR WINAPI SetTimer(HWND hwnd,UINT_PTR id,UINT period,TIMERPROC proc)
     t->hwnd=hwnd;t->id=id?id:(UINT_PTR)t;t->proc=proc;t->period=max(10,period);t->due=DisplayTicks()+t->period;
     return t->id;
 }
+BOOL WINAPI KillTimer(HWND hwnd,UINT_PTR id)
+{
+    struct window_timer **entry=&timers;
+    while (*entry && ((*entry)->hwnd!=hwnd || (*entry)->id!=id)) entry=&(*entry)->next;
+    if (!*entry) return FALSE;
+    struct window_timer *timer=*entry;
+    *entry=timer->next;
+    return HeapFree(GetProcessHeap(),0,timer);
+}
 BOOL WINAPI PeekMessageA(MSG *msg,HWND hwnd,UINT first,UINT last,UINT flags)
 {
     if(!msg || hwnd || first || last)return FALSE;
@@ -21,6 +30,10 @@ BOOL WINAPI PeekMessageA(MSG *msg,HWND hwnd,UINT first,UINT last,UINT flags)
         return TRUE;
     }
     return FALSE;
+}
+BOOL WINAPI PeekMessageW(MSG *msg,HWND hwnd,UINT first,UINT last,UINT flags)
+{
+    return PeekMessageA(msg,hwnd,first,last,flags);
 }
 BOOL WINAPI GetMessageA(MSG *msg,HWND h,UINT first,UINT last)
 {
@@ -68,4 +81,44 @@ HCURSOR WINAPI LoadCursorA(HINSTANCE mod,LPCSTR name) {return mod?(HCURSOR)FindR
 BOOL WINAPI SetWindowTextA(HWND h,LPCSTR s) {return SendMessageA(h,WM_SETTEXT,0,(LPARAM)s)!=0;}
 __declspec(dllimport) HMENU DisplayMenu(HDC);
 HMENU WINAPI GetMenu(HWND h) {return DisplayMenu(DisplayWindowDC(h));}
+LRESULT WINAPI SendMessageW(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
+{
+    WNDPROC proc=window_procedure(hwnd);
+    return proc ? proc(hwnd,msg,wp,lp) : 0;
+}
+BOOL WINAPI SetWindowTextW(HWND hwnd,LPCWSTR text)
+{
+    return SendMessageW(hwnd,WM_SETTEXT,0,(LPARAM)text)!=0;
+}
+HCURSOR WINAPI LoadCursorW(HINSTANCE instance,LPCWSTR name)
+{
+    return instance ? (HCURSOR)FindResourceW(instance,name,(LPCWSTR)RT_GROUP_CURSOR) : (HCURSOR)name;
+}
+
+INT GuestMessageBox(HWND,LPCWSTR,LPCWSTR,UINT);
+INT WINAPI MessageBoxW(HWND owner,LPCWSTR text,LPCWSTR title,UINT type)
+{
+    return GuestMessageBox(owner,text,title,type);
+}
+static WCHAR *box_string(LPCSTR text)
+{
+    if (!text) return NULL;
+    int len=MultiByteToWideChar(CP_ACP,0,text,-1,NULL,0);
+    if (!len) return NULL;
+    WCHAR *wide=HeapAlloc(GetProcessHeap(),0,len*sizeof(WCHAR));
+    if (wide && !MultiByteToWideChar(CP_ACP,0,text,-1,wide,len)) {
+        HeapFree(GetProcessHeap(),0,wide);
+        return NULL;
+    }
+    return wide;
+}
+INT WINAPI MessageBoxA(HWND owner,LPCSTR text,LPCSTR title,UINT type)
+{
+    WCHAR *body=box_string(text),*caption=box_string(title);
+    INT id=0;
+    if ((!text || body) && (!title || caption)) id=MessageBoxW(owner,body,caption,type);
+    if (body) HeapFree(GetProcessHeap(),0,body);
+    if (caption) HeapFree(GetProcessHeap(),0,caption);
+    return id;
+}
 #include "dialog-port.h"
