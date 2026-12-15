@@ -128,6 +128,7 @@ INT WINAPI MessageBoxA(HWND owner,LPCSTR text,LPCSTR title,UINT type)
     if (caption) HeapFree(GetProcessHeap(),0,caption);
     return id;
 }
+#include "window-attributes.h"
 #include "dialog-port.h"
 BOOL WINAPI SetWindowTextA(HWND hwnd,LPCSTR text)
 {

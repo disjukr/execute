@@ -160,6 +160,23 @@ static FARPROC native_export(LPCWSTR library,LPCSTR name)
 /* The browser guest has no non-loopback IP interfaces. Follow Wine's
  * iphlpapi GetAdaptersInfo empty-table case without exposing host adapters. */
 S(GetAdaptersInfo) { return a[1] ? ERROR_NO_DATA : ERROR_INVALID_PARAMETER; }
+/* The version resource block is byte-for-byte identical across PE32 and
+ * PE32+. Only VerQueryValue's output pointer changes width. */
+S(GetFileVersionInfoSizeW) {
+    DWORD (WINAPI *size)(LPCWSTR,DWORD *)=(void *)native_export(L"version.dll","GetFileVersionInfoSizeW");
+    return size ? size(P(0),P(1)) : 0;
+}
+S(GetFileVersionInfoW) {
+    BOOL (WINAPI *read)(LPCWSTR,DWORD,DWORD,void *)=(void *)native_export(L"version.dll","GetFileVersionInfoW");
+    return read && read(P(0),a[1],a[2],P(3));
+}
+S(VerQueryValueW) {
+    BOOL (WINAPI *query)(const void *,LPCWSTR,void **,UINT *)=(void *)native_export(L"version.dll","VerQueryValueW");
+    void *value=NULL;
+    if (!a[2] || !query || !query(P(0),P(1),&value,P(3))) return FALSE;
+    *(ULONG *)P(2)=ptr32(value);
+    return TRUE;
+}
 S(PathFindExtensionW) {
     WCHAR *(WINAPI *find)(LPCWSTR)=(void *)native_export(L"shlwapi.dll","PathFindExtensionW");
     return find ? ptr32(find(P(0))) : 0;

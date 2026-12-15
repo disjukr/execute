@@ -1284,7 +1284,6 @@ HICON WINAPI LoadIconA(HINSTANCE mod,LPCSTR name)
 {
     return mod ? resource_icon(mod,FindResourceA(mod,name,MAKEINTRESOURCEA(14))) : (HICON)name;
 }
-#ifdef _WIN64
 /* Wine cursoricon.c selects a group resource image by size and bit depth.
  * Compact icons retain the decoded browser asset at a resource's native size. */
 HANDLE WINAPI LoadImageW(HINSTANCE module,LPCWSTR name,UINT type,INT width,INT height,UINT flags)
@@ -1336,18 +1335,23 @@ HANDLE WINAPI LoadImageW(HINSTANCE module,LPCWSTR name,UINT type,INT width,INT h
 
 BOOL WINAPI DestroyIcon(HICON icon)
 {
+#ifdef _WIN64
     if (system_cursor_id((HCURSOR)icon)) return DestroyCursor((HCURSOR)icon);
+#endif
     if (!icon) return FALSE;
     const UINT64 handle=(UINT_PTR)icon;
     unsigned words[]={(unsigned)handle,(unsigned)(handle>>32)};
     const unsigned kind=GuiRequest(NULL,GUI_ICON_DESTROY,0,words);
     if (kind==2) {
+#ifdef _WIN64
         forget_compact_icon(icon);
+#endif
         return HeapFree(GetProcessHeap(),0,icon);
     }
     return kind==1;
 }
 
+#ifdef _WIN64
 HANDLE WINAPI CopyImage(HANDLE image,UINT type,INT width,INT height,UINT flags)
 {
     /* Wine makes an independent icon even with LR_COPYRETURNORG. Native-size
@@ -2820,12 +2824,12 @@ LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
         RECT client;
         return background && GetClientRect(hwnd,&client) && FillRect((HDC)w,&client,background);
     }
+#endif
     if (msg==WM_PAINT) {
         PAINTSTRUCT paint;
         if (BeginPaint(hwnd,&paint)) EndPaint(hwnd,&paint);
         return 0;
     }
-#endif
 #ifndef _WIN64
     if(msg==WM_WINDOWPOSCHANGED){handle_window_pos_changed(hwnd,(const WINDOWPOS *)l);return 0;}
 #endif
@@ -3017,10 +3021,10 @@ HDC WINAPI BeginPaint(HWND hwnd,PAINTSTRUCT *ps)
     unsigned r[4];
     if (!GuiRequest(hwnd,GUI_BEGIN_PAINT,0,r)) return NULL;
     *ps=(PAINTSTRUCT){.hdc=display_dc,.rcPaint={0,0,r[0],r[1]}};
-#ifdef _WIN64
     /* An internal WM_PAINT does not invalidate the client. Its empty DC
      * must not replace a frame already presented to the same window. */
     if (r[3]) ps->rcPaint=(RECT){0};
+#ifdef _WIN64
     if (r[2]==1) {
         WNDPROC proc=window_procedure(hwnd);
         ps->fErase=proc && !proc(hwnd,WM_ERASEBKGND,(WPARAM)display_dc,0);

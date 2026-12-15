@@ -34,7 +34,12 @@ static BOOL set_window_pos(WINDOWPOS *pos,int parent_x,int parent_y)
 {
     HWND hwnd=pos->hwnd;
     if(pos->flags&SWP_HIDEWINDOW) return GuiRequest(hwnd,GUI_HIDE,0,NULL);
-    if(pos->flags&SWP_NOSIZE) return TRUE;
+    if(pos->flags&SWP_NOSIZE) {
+        if (!IsWindow(hwnd)) return FALSE;
+        if (!(pos->flags&SWP_NOACTIVATE) && !(pos->flags&SWP_NOZORDER))
+            return SetForegroundWindow(hwnd);
+        return TRUE;
+    }
     WNDPROC proc=window_procedure(hwnd);
     if(!proc)return FALSE;
     if(!(pos->flags&SWP_NOSENDCHANGING))proc(hwnd,WM_WINDOWPOSCHANGING,0,(LPARAM)pos);
