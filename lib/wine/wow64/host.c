@@ -608,10 +608,12 @@ S(GuestKeyboardType) {
     int (WINAPI *type)(int)=(void *)native_export(L"user32.dll","GetKeyboardType");
     return type ? type(a[0]) : 0;
 }
-S(GuestDesktop) {
-    HWND (WINAPI *get)(void)=(void *)native_export(L"user32.dll","GetDesktopWindow");
-    return get ? HandleToULong(get()) : 0;
-}
+ULONG_PTR WindowQuery(HWND,UINT,ULONG_PTR);
+int GetUserClassName(HWND,WCHAR *,int);
+__declspec(dllimport) NTSTATUS WINAPI RtlUnicodeToMultiByteN(char *,ULONG,ULONG *,const WCHAR *,ULONG);
+S(WindowQuery) { return WindowQuery(H(0),a[1],a[2]); }
+S(GetUserClassName) { return GetUserClassName(H(0),P(1),a[2]); }
+S(GuestUnicodeToMultiByteN) { return RtlUnicodeToMultiByteN(P(0),a[1],P(2),P(3),a[4]); }
 S(GuestMessageBox) {
     int (WINAPI *message)(HWND,LPCWSTR,LPCWSTR,UINT)=(void *)native_export(L"user32.dll","MessageBoxW");
     return message ? message(H(0),P(1),P(2),a[3]) : 0;
@@ -620,6 +622,8 @@ __declspec(dllimport) HBRUSH WINAPI ExecuteSystemColorBrush(UINT,COLORREF);
 S(GuestColorBrush) { return HandleToULong(ExecuteSystemColorBrush(a[0],a[1])); }
 S(RegisterUserAtom) { return RegisterUserAtom(P(0)); }
 S(RegisterDisplayClass) { return RegisterDisplayClass(P(0),P(1)); }
+unsigned RegisterDisplayClassAnsi(LPCWSTR,WNDPROC);
+S(RegisterDisplayClassAnsi) { return RegisterDisplayClassAnsi(P(0),P(1)); }
 S(GuiRequest) { return GuiRequest(H(0),a[1],a[2],P(3)); }
 S(SurfacePresent) { SurfacePresent(H(0),P(1),a[2]); return 0; }
 __declspec(dllimport) HMENU DisplayMenu(HDC);

@@ -5,11 +5,10 @@ BOOL WINAPI EnumDisplaySettingsW(LPCWSTR name,DWORD mode,DEVMODEW *dm) {return G
 HMONITOR WINAPI MonitorFromPoint(POINT p,DWORD flags) {return GuestMonitor(p.x,p.y,flags);}
 UINT GuestMapKey(UINT,UINT);
 int GuestKeyboardType(int);
-HWND GuestDesktop(void);
 UINT WINAPI MapVirtualKeyW(UINT key,UINT mode) {return GuestMapKey(key,mode);}
 UINT WINAPI MapVirtualKeyA(UINT key,UINT mode) {return GuestMapKey(key,mode);}
 int WINAPI GetKeyboardType(int kind) {return GuestKeyboardType(kind);}
-HWND WINAPI GetDesktopWindow(void) {return GuestDesktop();}
+#include "wine-relations32.inc"
 
 static HCURSOR cursor=(HCURSOR)(UINT_PTR)32512;
 HCURSOR WINAPI GetCursor(void) { return cursor; }

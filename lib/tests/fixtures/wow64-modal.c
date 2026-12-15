@@ -52,6 +52,14 @@ static void check_position(HMODULE self)
     POINT origin={0};
     if (!h || !GetWindowRect(h,&r) || r.left!=18 || r.top!=21 || r.right!=248 || r.bottom!=211)
         ExitProcess(12);
+    char name[32];
+    WCHAR wide[32];
+    DWORD pid=0;
+    if (GetWindowThreadProcessId(h,&pid)!=GetCurrentThreadId() || pid!=GetCurrentProcessId() ||
+        GetClassLongA(h,GCW_ATOM)!=atom || GetClassLongW(h,GCL_WNDPROC)!=(ULONG_PTR)position_proc ||
+        GetClassNameA(h,name,sizeof(name))!=14 || name[13]!='t' || name[14] ||
+        GetClassNameW(h,wide,6)!=5 || wide[4]!='t' || wide[5] ||
+        GetWindowLongA(h,GWL_WNDPROC)!=(LONG)position_proc || IsWindowVisible(h)) ExitProcess(31);
     UINT flags=SWP_NOACTIVATE|SWP_NOZORDER|SWP_FRAMECHANGED;
     SetWindowLongW(h,GWL_STYLE,WS_POPUP);
     if (!SetWindowPos(h,NULL,-7,6,301,205,flags) ||
@@ -84,6 +92,10 @@ static void check_position(HMODULE self)
         ExitProcess(26);
     if (GetForegroundWindow()==h) ExitProcess(16);
     ShowWindow(h,SW_SHOW);
+    if (!IsWindowVisible(h)) ExitProcess(32);
+    if (GetTopWindow(NULL)!=h) ExitProcess(33);
+    if (GetTopWindow(h)) ExitProcess(34);
+    if (GetWindow(h,GW_HWNDFIRST)!=h || GetWindow(h,GW_HWNDNEXT)) ExitProcess(35);
     if (activation!=1234 || GetForegroundWindow()!=h || !SetForegroundWindow(h) ||
         activation!=1234 || GetForegroundWindow()!=h || !DestroyWindow(h) || GetForegroundWindow()==h)
         ExitProcess(15);

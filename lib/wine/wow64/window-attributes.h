@@ -8,6 +8,19 @@ LONG WINAPI GetWindowLongW(HWND hwnd,int index)
     if (v[0]) SetLastError(v[0]);
     return v[1];
 }
+LONG WINAPI GetWindowLongA(HWND hwnd,int index)
+{
+    return GetWindowLongW(hwnd,index);
+}
+DWORD WINAPI GetClassLongA(HWND hwnd,int index)
+{
+    DWORD value=GetClassLongW(hwnd,index);
+    if (index==GCL_MENUNAME && !IS_INTRESOURCE(value)) {
+        int count=lstrlenW((LPCWSTR)value)+1;
+        return (DWORD)((LPCWSTR)value+count);
+    }
+    return value;
+}
 LONG WINAPI SetWindowLongW(HWND hwnd,int index,LONG value)
 {
     if (index!=GWL_STYLE && index!=GWL_EXSTYLE) { SetLastError(ERROR_INVALID_INDEX); return 0; }

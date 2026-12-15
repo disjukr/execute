@@ -1666,10 +1666,10 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     if (op==GUI_QUERY_WINDOW_THREAD || op==GUI_QUERY_WINDOW_RELATION) {
         result[0]=op==GUI_QUERY_WINDOW_RELATION && arg<=GW_CHILD ? 6 : 1400;
         result[1]=result[2]=result[3]=0;
-        const BOOL desktop_ancestor=op==GUI_QUERY_WINDOW_RELATION &&
-            arg>=WINDOW_QUERY_ANCESTOR_PARENT && arg<=WINDOW_QUERY_LAST_ACTIVE_POPUP &&
+        const BOOL desktop_relation=op==GUI_QUERY_WINDOW_RELATION &&
+            (arg==GW_CHILD || (arg>=WINDOW_QUERY_ANCESTOR_PARENT && arg<=WINDOW_QUERY_LAST_ACTIVE_POPUP)) &&
             display_desktop && w==display_desktop->top_window;
-        if (!current || !w || (!w->thread && !desktop_ancestor) || w->desktop!=display_desktop) return 1;
+        if (!current || !w || (!w->thread && !desktop_relation) || w->desktop!=display_desktop) return 1;
         result[0]=0;
         if (op==GUI_QUERY_WINDOW_THREAD) {
             result[1]=w->thread->id;

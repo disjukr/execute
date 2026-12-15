@@ -9,9 +9,7 @@
 
 unsigned SurfaceOpen(LPCWSTR,int,int,LPCWSTR,HMENU,DWORD,DWORD,HWND,int,int);
 unsigned RegisterDisplayClass(LPCWSTR,WNDPROC);
-#ifdef _WIN64
 unsigned RegisterDisplayClassAnsi(LPCWSTR,WNDPROC);
-#endif
 unsigned GuiRequest(HWND hwnd,unsigned op,unsigned arg,unsigned *reply);
 #ifdef _WIN64
 ULONG_PTR GuestWindowProperty(HWND hwnd,LPCWSTR key,HANDLE value,UINT action);
@@ -137,6 +135,84 @@ UINT WINAPI RegisterWindowMessageA(LPCSTR name)
     return RegisterClipboardFormatA(name);
 }
 
+ULONG_PTR WindowQuery(HWND hwnd,unsigned op,ULONG_PTR arg);
+HWND WINAPI GetDesktopWindow(void)
+{
+    return (HWND)WindowQuery(NULL,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_DESKTOP);
+}
+DWORD WINAPI GetWindowThreadProcessId(HWND hwnd,DWORD *pid)
+{
+    return WindowQuery(hwnd,GUI_QUERY_WINDOW_THREAD,(ULONG_PTR)pid);
+}
+HWND WINAPI GetWindow(HWND hwnd,UINT relation)
+{
+    if (relation>GW_ENABLEDPOPUP) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    return (HWND)WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,relation);
+}
+HWND WINAPI GetParent(HWND hwnd)
+{
+    return (HWND)WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_PARENT);
+}
+HWND WINAPI GetAncestor(HWND hwnd,UINT type)
+{
+    if (type<GA_PARENT || type>GA_ROOTOWNER) return NULL;
+    return (HWND)WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_ANCESTOR_PARENT+type-GA_PARENT);
+}
+HWND WINAPI GetLastActivePopup(HWND hwnd)
+{
+    HWND popup=(HWND)WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_LAST_ACTIVE_POPUP);
+    return popup ? popup : hwnd;
+}
+BOOL WINAPI IsWindowVisible(HWND hwnd)
+{
+    return WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_VISIBLE);
+}
+BOOL WINAPI IsWindowEnabled(HWND hwnd)
+{
+    return WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_ENABLED);
+}
+BOOL WINAPI IsWindowUnicode(HWND hwnd)
+{
+    return (UINT_PTR)hwnd<=UINT32_MAX && WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_UNICODE);
+}
+BOOL WINAPI IsHungAppWindow(HWND hwnd)
+{
+    return (UINT_PTR)hwnd<=UINT32_MAX && WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_HUNG);
+}
+
+int GetUserClassName(HWND hwnd,WCHAR *output,int capacity);
+#ifdef _WIN64
+__declspec(dllimport) LONG WINAPI RtlUnicodeToMultiByteN(char *,ULONG,ULONG *,const WCHAR *,ULONG);
+#else
+LONG GuestUnicodeToMultiByteN(char *,ULONG,ULONG *,const WCHAR *,ULONG);
+#define RtlUnicodeToMultiByteN GuestUnicodeToMultiByteN
+#endif
+
+INT WINAPI GetClassNameW(HWND hwnd,LPWSTR output,INT capacity)
+{
+    return GetUserClassName(hwnd,output,capacity);
+}
+INT WINAPI GetClassNameA(HWND hwnd,LPSTR output,INT capacity)
+{
+    WCHAR wide[GUEST_USER_ATOM_NAME_MAX+1];
+    ULONG length=0;
+    if (capacity<=0) return 0;
+    if (!output) {
+        SetLastError(ERROR_NOACCESS);
+        return 0;
+    }
+    INT chars=GetUserClassName(hwnd,wide,ARRAY_SIZE(wide));
+    if (!chars) return 0;
+    /* Use Wine's guest codepage conversion, preserving character
+     * boundaries when ANSI output is truncated. */
+    RtlUnicodeToMultiByteN(output,capacity-1,&length,wide,chars*sizeof(WCHAR));
+    output[length]=0;
+    return length;
+}
+
 #ifdef _WIN64
 BOOL WINAPI GetProcessUIContextInformation(HANDLE process,DWORD *information)
 {
@@ -172,7 +248,6 @@ BOOL WINAPI IsWindow(HWND hwnd)
     return FALSE;
 }
 
-ULONG_PTR WindowQuery(HWND hwnd,unsigned op,ULONG_PTR arg);
 BOOL QueryGuiThreadInfo(DWORD tid,GUITHREADINFO *info);
 BOOL ReadGuestKeyboardState(BYTE *state);
 #ifndef _WIN64
@@ -180,10 +255,6 @@ HWND ChangeGuestFocus(HWND hwnd);
 HWND WINAPI SetFocus(HWND hwnd) { return ChangeGuestFocus(hwnd); }
 #endif
 BOOL WINAPI GetKeyboardState(BYTE *state) { return ReadGuestKeyboardState(state); }
-HWND WINAPI GetDesktopWindow(void)
-{
-    return (HWND)WindowQuery(NULL,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_DESKTOP);
-}
 DWORD WINAPI InSendMessageEx(PVOID reserved)
 {
     unsigned reply[4];
@@ -300,49 +371,6 @@ BOOL WINAPI GetCaretPos(POINT *position)
     if (position) return caret_request(NULL,CARET_GET_POSITION,0,0,position);
     SetLastError(ERROR_NOACCESS);
     return FALSE;
-}
-
-DWORD WINAPI GetWindowThreadProcessId(HWND hwnd,DWORD *pid)
-{
-    return WindowQuery(hwnd,GUI_QUERY_WINDOW_THREAD,(ULONG_PTR)pid);
-}
-HWND WINAPI GetWindow(HWND hwnd,UINT relation)
-{
-    if (relation>GW_ENABLEDPOPUP) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return NULL;
-    }
-    return (HWND)WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,relation);
-}
-HWND WINAPI GetParent(HWND hwnd)
-{
-    return (HWND)WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_PARENT);
-}
-HWND WINAPI GetAncestor(HWND hwnd,UINT type)
-{
-    if (type<GA_PARENT || type>GA_ROOTOWNER) return NULL;
-    return (HWND)WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_ANCESTOR_PARENT+type-GA_PARENT);
-}
-HWND WINAPI GetLastActivePopup(HWND hwnd)
-{
-    HWND popup=(HWND)WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_LAST_ACTIVE_POPUP);
-    return popup ? popup : hwnd;
-}
-BOOL WINAPI IsWindowVisible(HWND hwnd)
-{
-    return WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_VISIBLE);
-}
-BOOL WINAPI IsWindowEnabled(HWND hwnd)
-{
-    return WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_ENABLED);
-}
-BOOL WINAPI IsWindowUnicode(HWND hwnd)
-{
-    return (UINT_PTR)hwnd<=UINT32_MAX && WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_UNICODE);
-}
-BOOL WINAPI IsHungAppWindow(HWND hwnd)
-{
-    return (UINT_PTR)hwnd<=UINT32_MAX && WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_HUNG);
 }
 
 ULONG_PTR WindowGeometry(HWND hwnd,unsigned op,const void *params,unsigned dpi);
@@ -480,31 +508,6 @@ BOOL WINAPI ExecuteTransformPointDpi(POINT *point,DPI_AWARENESS_CONTEXT from,DPI
     if (source==target) return TRUE;
     SetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
-}
-
-int GetUserClassName(HWND hwnd,WCHAR *output,int capacity);
-__declspec(dllimport) LONG WINAPI RtlUnicodeToMultiByteN(char *,ULONG,ULONG *,const WCHAR *,ULONG);
-
-INT WINAPI GetClassNameW(HWND hwnd,LPWSTR output,INT capacity)
-{
-    return GetUserClassName(hwnd,output,capacity);
-}
-INT WINAPI GetClassNameA(HWND hwnd,LPSTR output,INT capacity)
-{
-    WCHAR wide[GUEST_USER_ATOM_NAME_MAX+1];
-    ULONG length=0;
-    if (capacity<=0) return 0;
-    if (!output) {
-        SetLastError(ERROR_NOACCESS);
-        return 0;
-    }
-    INT chars=GetUserClassName(hwnd,wide,ARRAY_SIZE(wide));
-    if (!chars) return 0;
-    /* Use Wine's guest codepage conversion, preserving character
-     * boundaries when ANSI output is truncated. */
-    RtlUnicodeToMultiByteN(output,capacity-1,&length,wide,chars*sizeof(WCHAR));
-    output[length]=0;
-    return length;
 }
 
 int GetUserFormatName(UINT format,WCHAR *out,int capacity);
@@ -964,11 +967,7 @@ BOOL WINAPI EnableMenuItem(HMENU m,UINT id,UINT flags) {
 
 static ATOM register_window_class(LPCWSTR name,WNDPROC proc,HICON small,HICON large,BOOL ansi)
 {
-#ifdef _WIN64
     ATOM atom=ansi ? RegisterDisplayClassAnsi(name,proc) : RegisterDisplayClass(name,proc);
-#else
-    ATOM atom=RegisterDisplayClass(name,proc);
-#endif
     if (atom && (small || large)) {
         UINT64 a=(UINT_PTR)small,b=(UINT_PTR)large;
         unsigned fields[]={(unsigned)a,(unsigned)(a>>32),(unsigned)b,(unsigned)(b>>32)};
