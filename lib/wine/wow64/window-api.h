@@ -1,4 +1,8 @@
 DWORD DisplayTicks(void);
+BOOL GuestDisplaySettings(LPCWSTR,DWORD,DEVMODEW *);
+HMONITOR GuestMonitor(LONG,LONG,DWORD);
+BOOL WINAPI EnumDisplaySettingsW(LPCWSTR name,DWORD mode,DEVMODEW *dm) {return GuestDisplaySettings(name,mode,dm);}
+HMONITOR WINAPI MonitorFromPoint(POINT p,DWORD flags) {return GuestMonitor(p.x,p.y,flags);}
 UINT GuestMapKey(UINT,UINT);
 int GuestKeyboardType(int);
 HWND GuestDesktop(void);

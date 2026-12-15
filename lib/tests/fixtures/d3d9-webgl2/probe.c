@@ -472,6 +472,10 @@ void start(void)
     require(IDirect3D9_CreateDevice(d3d,0,D3DDEVTYPE_REF,hwnd,D3DCREATE_SOFTWARE_VERTEXPROCESSING,&pp,&dev)==
             D3DERR_NOTAVAILABLE && !dev,57);
     require(IDirect3D9_CreateDevice(d3d,0,D3DDEVTYPE_HAL,hwnd,D3DCREATE_SOFTWARE_VERTEXPROCESSING,&pp,&dev)==D3D_OK && dev,58);
+    require(IDirect3DDevice9_GetSoftwareVertexProcessing(dev),58);
+    require(IDirect3DDevice9_SetSoftwareVertexProcessing(dev,FALSE)==D3D_OK &&
+            !IDirect3DDevice9_GetSoftwareVertexProcessing(dev),58);
+    require(IDirect3DDevice9_SetSoftwareVertexProcessing(dev,TRUE)==D3D_OK,58);
     require(IDirect3D9_Release(d3d)==1,59);
     if (GetCommandLineW()[0]=='w') wide_probe(dev,hwnd,sibling,pp);
     const WCHAR mode=GetCommandLineW()[0];

@@ -1,5 +1,5 @@
 /*
- * AMD64 D3D9 frontend for the browser WebGL2 renderer.
+ * Win32 D3D9 frontend for the browser WebGL2 renderer.
  * API ordering follows pinned Wine dlls/d3d9/{d3d9_main,device}.c and SDK d3d9.h.
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
@@ -126,6 +126,7 @@ struct fixture_device {
     IDirect3DDevice9 iface;
     IDirect3D9 *parent;
     DWORD behavior;
+    BOOL software_vp;
     LONG refs;
     UINT target;
     HWND hwnd;
@@ -262,6 +263,17 @@ static HRESULT WINAPI device_GetDirect3D(IDirect3DDevice9 *iface,IDirect3D9 **ou
     IDirect3D9_AddRef(*out);
     return D3D_OK;
 }
+/* Match wined3d's per-device VP selection. Both modes share the fixed
+ * pipeline and the same vertex-buffer layout. */
+static HRESULT WINAPI device_SetSoftwareVertexProcessing(IDirect3DDevice9 *iface,BOOL software)
+{
+    device_impl(iface)->software_vp=software;
+    return D3D_OK;
+}
+static BOOL WINAPI device_GetSoftwareVertexProcessing(IDirect3DDevice9 *iface)
+{
+    return device_impl(iface)->software_vp;
+}
 #include "d3d9-adapter.h"
 #include "d3d9-surface.h"
 #include "d3d9-texture.h"
@@ -320,7 +332,8 @@ static HRESULT WINAPI factory_CreateDevice(IDirect3D9 *iface,UINT adapter,D3DDEV
         (parameters->hDeviceWindow && parameters->hDeviceWindow!=focus)) return D3DERR_INVALIDCALL;
     D3DPRESENT_PARAMETERS p=*parameters;
     if (adapter!=D3DADAPTER_DEFAULT || type!=D3DDEVTYPE_HAL ||
-            (behavior!=D3DCREATE_SOFTWARE_VERTEXPROCESSING && behavior!=D3DCREATE_HARDWARE_VERTEXPROCESSING) ||
+            (behavior!=D3DCREATE_SOFTWARE_VERTEXPROCESSING && behavior!=D3DCREATE_HARDWARE_VERTEXPROCESSING &&
+             behavior!=D3DCREATE_MIXED_VERTEXPROCESSING) ||
             !window_parameters(focus,&p)) return D3DERR_NOTAVAILABLE;
     struct fixture_device *device=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*device));
     if (!device) return E_OUTOFMEMORY;
@@ -333,6 +346,7 @@ static HRESULT WINAPI factory_CreateDevice(IDirect3D9 *iface,UINT adapter,D3DDEV
     device->iface.lpVtbl=&device_vtbl;
     device->parent=iface;
     device->behavior=behavior;
+    device->software_vp=behavior==D3DCREATE_SOFTWARE_VERTEXPROCESSING;
     device->refs=1;
     device->target=target;
     device->hwnd=focus;
@@ -946,6 +960,9 @@ static HRESULT WINAPI device_Present(IDirect3DDevice9 *iface,const RECT *src,con
 }
 #include "d3d9-block.h"
 #include "d3d9-vtables.inc"
+
+/* As in Wine, no external profiler is connected to this device. */
+void WINAPI D3DPERF_SetOptions(DWORD options) { (void)options; }
 
 IDirect3D9 *WINAPI Direct3DCreate9(UINT sdk)
 {

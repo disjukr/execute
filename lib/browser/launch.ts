@@ -176,6 +176,7 @@ export async function runExecutable(
         "iphlpapi",
         "version",
         "dinput8",
+        "d3d9",
         "ws2_32",
         "msvcrt",
       ].map((name) => "i386-" + name + ".dll"),
@@ -233,7 +234,7 @@ export async function runExecutable(
   });
   const watchChannel = typeof fileSystem.watchDirectory === "function" ? new MessageChannel() : undefined;
   const watchHost = watchChannel && attachDirectoryWatchHost(watchChannel.port1,fileSystem);
-  const d3d9 = isI386(image) ? undefined : createD3D9Runtime();
+  const d3d9 = createD3D9Runtime();
   return runProcessGroup(
     module,
     { ...Object.fromEntries(dlls), [path]: image },
