@@ -97,3 +97,4 @@ LONG WINAPI mmioWrite(HMMIO handle,const char *src,LONG len)
     return n;
 }
 #include "wine-time32.inc"
+#include "mm-timer.h"

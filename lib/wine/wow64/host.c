@@ -477,6 +477,7 @@ S(GetStartupInfoW) {
 }
 S(ReleaseMutex) { return ReleaseMutex(H(0)); }
 S(ReleaseSemaphore) { return ReleaseSemaphore(H(0),a[1],P(2)); }
+S(PulseEvent) { return PulseEvent(H(0)); }
 S(SetEvent) { return SetEvent(H(0)); }
 S(ResetEvent) { return ResetEvent(H(0)); }
 S(WaitForSingleObject) { return WaitForSingleObject(H(0),a[1]); }
