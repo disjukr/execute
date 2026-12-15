@@ -183,8 +183,58 @@ static __attribute__((noinline)) void check_indexed_run(unsigned rounds)
     }
 }
 
+/* PC=24 rounds every result before a store. Exercise even and odd ties,
+ * exponent carry, cancellation, and the reversed DC/DE subtractions. */
+static __attribute__((noinline)) void check_round32(DWORD x,DWORD y,DWORD expected,WORD flags)
+{
+    DWORD sum;
+    WORD status;
+    unsigned count=35003;
+    __asm__ volatile (
+        "fnclex\n\t"
+        "1: flds %3\n\t"
+        "fadds %4\n\t"
+        "fnstsw %%ax\n\t"
+        "fstps %2\n\t"
+        "decl %0\n\t"
+        "jnz 1b"
+        : "+&r"(count), "=&a"(status), "=m"(sum)
+        : "m"(x), "m"(y)
+        : "cc","st","memory");
+    if (sum!=expected || (status&0x23f)!=flags) ExitProcess(28);
+}
+
+static void check_arithmetic32(void)
+{
+    WORD saved,control=0x007f;
+    __asm__ volatile ("fnstcw %0\n\tfldcw %1" : "=m"(saved) : "m"(control));
+    check_round32(0x3f800000,0x33800000,0x3f800000,0x20);
+    check_round32(0x3f800001,0x33800000,0x3f800002,0x220);
+    check_round32(0x3fffffff,0x33800000,0x40000000,0x220);
+    check_round32(0xbf800001,0x3f800001,0,0);
+    check_round32(0xbf800000,0x3f800001,0x34000000,0);
+    float a=7.0f,b=4.0f,dc,de,mul;
+    unsigned count=89003;
+    __asm__ volatile (
+        "1: flds %4\n\tflds %5\n\t"
+        ".byte 0xdc,0xe1\n\t" /* ST(1) = ST(0) - ST(1) */
+        "fmul %%st(1),%%st\n\t"
+        "fstps %3\n\tfstps %1\n\t"
+        "flds %4\n\tflds %5\n\t"
+        ".byte 0xde,0xe9\n\t" /* ST(1) = ST(1) - ST(0), pop */
+        "fstps %2\n\t"
+        "decl %0\n\t"
+        "jnz 1b"
+        : "+&r"(count), "=m"(dc), "=m"(de), "=m"(mul)
+        : "m"(a), "m"(b)
+        : "cc","st","st(1)","memory");
+    __asm__ volatile ("fnclex\n\tfldcw %0" : : "m"(saved));
+    if (dc!=-3 || de!=3 || mul!=-12) ExitProcess(29);
+}
+
 void start(void)
 {
+    check_arithmetic32();
     check_indexed_run(64003);
     check_x87_masks();
     check_transfer32();

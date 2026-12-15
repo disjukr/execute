@@ -54,6 +54,10 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
 - `0011` groups adjacent cached x87 operations in a shared block. One
   helper call covers their address register reads. Mask changes, faults
   and early exits return control at the original instruction index.
+- `0012` dispatches common masked real arithmetic from the cached operand.
+  For 24-bit round-to-nearest, a normalized product or aligned sum that
+  fits exactly in 64 bits can be rounded there, keeping the x87 exponent
+  range and exception flags. Other cases use kwemu's extended operations.
 
 To update, advance the submodule pin and rebase the numbered patches against
 the new emulator sources. Drop hunks already in upstream, then run
