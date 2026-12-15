@@ -65,7 +65,8 @@ node dev/windows-host-exit.test.mjs --terminal-panes $terminal
 The first command opens a Command Prompt tab and compares the pixels of
 `set /a 6*7` with a separately printed `42`. It also double-clicks the
 result and uses Ctrl+Shift+C and Ctrl+Shift+V to paste it into another
-command through the guest clipboard. The second launches without
+command through the guest clipboard. Finally it runs `exit` and checks that
+the process exits successfully and the taskbar entry disappears. The second launches without
 arguments and expects Windows PowerShell 5.1 as the default profile. It
 checks the arithmetic result against the output of a child `cmd.exe`.
 Both tests check that Korean preedit text appears in place, disappears on

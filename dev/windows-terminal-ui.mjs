@@ -122,7 +122,7 @@ function powerShellPrompt(lines) {
     prompt.end > 40 && prompt.end < lines[1].end && {prompt};
 }
 
-async function checkCaption(call, evaluate, poll, state, timeoutMs) {
+async function checkCaption(call, evaluate, poll, state, captureRows, timeoutMs) {
   const {rect} = await state();
   const x=rect.x+550, y=rect.y+22;
   // Move by the same amount a user drags, including both intermediate
@@ -138,13 +138,19 @@ async function checkCaption(call, evaluate, poll, state, timeoutMs) {
   const moved = {...rect,x:rect.x+16,y:rect.y+10};
   await poll("guest caption dragged", async () => matches((await state()).rect,moved), timeoutMs);
   const button = (r,offset) => click(call, r.x+r.width-offset, r.y+22);
+  // The desktop changes the canvas size before XAML lays out its buttons.
+  // Wait for the guest glyph at the new location before clicking again.
+  const hasZoomButton = async r => {
+    const marks = await captureRows({x:r.x+r.width-79,y:r.y+5,width:21,height:28,scale:1});
+    return marks.some(line => line.top>0 && line.bottom<27 && line.bottom-line.top>=5 && line.end>=12);
+  };
   await button(moved,69);
   const max = await poll("guest caption maximized", async () => {
     const {rect} = await state();
-    return rect && rect.width>moved.width && rect;
+    return rect && rect.width>moved.width && await hasZoomButton(rect) && rect;
   }, timeoutMs);
   await button(max,69);
-  const restored = async () => matches((await state()).rect,moved);
+  const restored = async () => matches((await state()).rect,moved) && await hasZoomButton(moved);
   await poll("pre-maximize position",restored,timeoutMs);
   await button(moved,115);
   const task = await poll("minimized Terminal and its taskbar button", async () => {
@@ -369,7 +375,7 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
       }
     }
     if (menu) {
-      const moved = await checkCaption(call, evaluate, poll, state, guestTimeoutMs);
+      const moved = await checkCaption(call, evaluate, poll, state, captureRows, guestTimeoutMs);
       startup?.mark("frameRestored");
       // The chevron is an animated XAML shape. A missing Offset leaves
       // only a clipped dot in the top left corner of its 12 px viewport.
@@ -485,5 +491,19 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
       const {data} = await call("Page.captureScreenshot", {format:"png"});
       await writeFile(screenshot,Buffer.from(data,"base64"));
     }
+  }
+  if (!powerShell && !menu && !panes && !tabs) {
+    await typeExpression(call,"exit");
+    await poll("last shell and Terminal exit cleanly", async () => {
+      const result = await evaluate(`(() => ({
+        alert: document.querySelector("header [role=alert]")?.innerText,
+        status: document.querySelector("header [role=status]")?.innerText,
+        task: !!document.querySelector(".execute-task"),
+        visible: [...document.querySelectorAll(".execute-window")].some(w=>w.offsetWidth),
+      }))()`);
+      if (result.alert) throw Error(result.alert);
+      return !result.task && !result.visible && result.status==="Guest exited with code 0.";
+    },guestTimeoutMs);
+    startup?.mark("exit");
   }
 }
