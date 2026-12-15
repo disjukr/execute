@@ -1,25 +1,28 @@
-// Print one row per AMD64 guest import. Wine spec entries locate candidates;
+// Print one row per guest import. Wine spec entries locate candidates;
 // reviewing the implementation and its dependencies determines portability.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { amd64DeferredLibraries, amd64Libraries } from "../lib/browser/amd64-libraries.js";
+import { optional as i386Stops } from "../lib/wine/wow64/exports.js";
 import { builtinExports } from "../lib/process/builtins-pe.js";
 
 const {values, positionals} = parseArgs({allowPositionals:true, options:{
-  assets:{type:"string"}, provider:{type:"string",multiple:true}, registry:{type:"boolean"},
+  assets:{type:"string"}, provider:{type:"string",multiple:true}, registry:{type:"boolean"}, i386:{type:"boolean"},
   "all-exports":{type:"boolean"}, "comctl32-v6":{type:"boolean"},
 }});
-if (!positionals.length && !values["all-exports"]) throw Error("Usage: node dev/audit-wine-imports.mjs [--assets DIR] [--provider DLL]... [--comctl32-v6] [--all-exports] [IMAGE...]");
+if (!positionals.length && !values["all-exports"]) throw Error("Usage: node dev/audit-wine-imports.mjs [--i386] [--assets DIR] [--provider DLL]... [--comctl32-v6] [--all-exports] [IMAGE...]");
 const root=resolve(import.meta.dirname,".."), wine=join(root,"vendor/wine/dlls");
 const assets=values.assets ?? join(root,"lib/dist/assets");
 
+const x86=values.i386;
 function image(file) {
   const data=readFileSync(file);
   const u16=p=>data.readUInt16LE(p), u32=p=>data.readUInt32LE(p);
   const pe=u32(60), opt=pe+24, sections=opt+u16(pe+20);
-  if (u16(0)!==0x5a4d || u32(pe)!==0x4550 || u16(pe+4)!==0x8664 || u16(opt)!==0x20b)
-    throw Error("Expected AMD64 PE: "+file);
+  if (u16(0)!==0x5a4d || u32(pe)!==0x4550 ||
+      u16(pe+4)!==(x86 ? 0x14c : 0x8664) || u16(opt)!==(x86 ? 0x10b : 0x20b))
+    throw Error("Expected "+(x86 ? "i386" : "AMD64")+" PE: "+file);
   function offset(rva) {
     for (let i=0;i<u16(pe+6);i++) {
       const s=sections+40*i, delta=rva-u32(s+12);
@@ -32,7 +35,8 @@ function image(file) {
     if (end<0) throw Error("Unterminated PE string in "+file);
     return data.toString("ascii",start,end);
   }
-  const directory=i=>i<u32(opt+108) ? u32(opt+112+8*i) : 0;
+  const directories=opt+(x86 ? 96 : 112);
+  const directory=i=>i<u32(directories-4) ? u32(directories+8*i) : 0;
   const exports=new Set(), ordinalNames=new Map(), imports=[];
   if (directory(0)) {
     const d=offset(directory(0)), addrs=offset(u32(d+28));
@@ -54,9 +58,10 @@ function image(file) {
       if (delay && u32(d)!==1) throw Error("Unsupported delay descriptor in "+file);
       const dll=string(u32(d+(delay?4:12))).toLowerCase();
       const lookup=delay ? u32(d+16) : u32(d)||u32(d+16);
-      for (let t=offset(lookup);data.readBigUInt64LE(t);t+=8) {
-        const thunk=data.readBigUInt64LE(t);
-        const symbol=thunk>>63n ? "#"+(thunk&65535n) : string(Number(thunk)+2);
+      for (let t=offset(lookup);;t+=x86 ? 4 : 8) {
+        const thunk=x86 ? BigInt(u32(t)) : data.readBigUInt64LE(t);
+        if (!thunk) break;
+        const symbol=thunk>>(x86 ? 31n : 63n) ? "#"+(thunk&65535n) : string(Number(thunk)+2);
         imports.push({dll,symbol,kind:delay?"delay":"eager"});
       }
     }
@@ -65,19 +70,30 @@ function image(file) {
 }
 
 const catalog=new Map();
-for (const dll of amd64Libraries)
-  catalog.set(dll,{source:"bundle",...image(join(assets,dll))});
-for (const dll of amd64DeferredLibraries)
-  if (existsSync(join(assets,dll))) catalog.set(dll,{source:"bundle",...image(join(assets,dll))});
-const pinned=JSON.parse(readFileSync(join(root,"lib/process/builtin-legacy-ordinals.json"),"utf8"));
-// Registry capability affects calls, never whether the AMD64 DLL exports resolve.
-for (const name of ["ntdll","kernel32","msvcrt","advapi32"]) {
-  const exports=new Set(builtinExports(name)), ordinalNames=new Map();
-  for (const [index, [symbol]] of (pinned[name] ?? []).entries()) {
-    exports.add("#"+(1+index));
-    ordinalNames.set(index+1, new Set([symbol]));
+if (x86) {
+  for (const file of readdirSync(assets).filter(n=>/^i386-.+\.dll$/i.test(n)).sort()) {
+    const dll=file.slice(5).toLowerCase();
+    const stops=new Set(i386Stops[dll.slice(0,-4)] ?? []);
+    const entry=image(join(assets,file));
+    for (const [ordinal,names] of entry.ordinalNames)
+      if ([...names].some(name=>stops.has(name))) stops.add("#"+ordinal);
+    catalog.set(dll,{source:"bundle",...entry,stops});
   }
-  catalog.set(name+".dll",{source:"builtin",exports,ordinalNames});
+} else {
+  for (const dll of amd64Libraries)
+    catalog.set(dll,{source:"bundle",...image(join(assets,dll))});
+  for (const dll of amd64DeferredLibraries)
+    if (existsSync(join(assets,dll))) catalog.set(dll,{source:"bundle",...image(join(assets,dll))});
+  const pinned=JSON.parse(readFileSync(join(root,"lib/process/builtin-legacy-ordinals.json"),"utf8"));
+  // Registry capability affects calls, never whether the AMD64 DLL exports resolve.
+  for (const name of ["ntdll","kernel32","msvcrt","advapi32"]) {
+    const exports=new Set(builtinExports(name)), ordinalNames=new Map();
+    for (const [index, [symbol]] of (pinned[name] ?? []).entries()) {
+      exports.add("#"+(1+index));
+      ordinalNames.set(index+1, new Set([symbol]));
+    }
+    catalog.set(name+".dll",{source:"builtin",exports,ordinalNames});
+  }
 }
 for (const file of values.provider ?? []) {
   const dll=basename(file).toLowerCase();
@@ -107,9 +123,10 @@ function spec(dll) {
     if (!m) continue;
     const [,ordinal,type,flags,name,target]=m;
     const arch=flags.match(/-arch=([^\s]+)/)?.[1].split(",") ?? [];
-    const amd64=a=>["win64","x86_64"].includes(a);
-    if (/-(i386|win32|arm|arm64)\s/.test(flags) || arch.some(a=>a[0]==="!" && amd64(a.slice(1))) ||
-        (arch.some(a=>a[0]!=="!") && !arch.some(amd64))) continue;
+    const matches=a=>(x86 ? ["win32","i386"] : ["win64","x86_64"]).includes(a);
+    const other=x86 ? /-(x86_64|win64|arm|arm64)\s/ : /-(i386|win32|arm|arm64)\s/;
+    if (other.test(flags) || arch.some(a=>a[0]==="!" && matches(a.slice(1))) ||
+        (arch.some(a=>a[0]!=="!") && !arch.some(matches))) continue;
     let route="source-review";
     if (type==="stub") route="wine-stub";
     else if (flags.includes("-import") || target?.includes(".")) route="wine-import-or-forward";
@@ -144,12 +161,14 @@ console.log("image\tkind\timport_dll\thost_dll\tsymbol\tprovided_by\twine_route\
 function report(importer,kind,dll,module,symbol,row) {
   const entry=catalog.get(module);
   const candidates = forwardCandidates(module, row);
-  const present = candidates.filter(([dll, name]) => catalog.get(dll)?.exports.has(name));
+  const present = candidates.filter(([dll, name]) => catalog.get(dll)?.exports.has(name) &&
+    !catalog.get(dll).stops?.has(name));
   const format = pairs => pairs.map(([dll, name]) => dll + "!" + name).join(",");
   const names = row && entry?.ordinalNames.get(Number(row.ordinal));
   const conflict = row?.name !== "@" && names && !names.has(row.name) ? [...names].join(",") : "";
   const resolved = entry?.exports.has(symbol) && !(symbol.startsWith("#") && conflict && entry.source !== "provider");
-  console.log([importer,kind,dll,module,symbol,resolved?entry.source:"missing",
+  const source=!resolved ? "missing" : entry.stops?.has(symbol) ? "stop" : entry.source;
+  console.log([importer,kind,dll,module,symbol,source,
     row?.route??"no-spec-entry",row?.location??"",row?.target??"",format(candidates),format(present),conflict].join("\t"));
 }
 if (values["all-exports"]) {
@@ -165,7 +184,8 @@ if (values["all-exports"]) {
 for (const file of positionals) {
   const importer=basename(file).toLowerCase();
   for (const {dll,symbol,kind} of image(file).imports) {
-    const module=host(dll,importer);
+    // The i386 loader currently binds literal DLL names.
+    const module=x86 ? dll : host(dll,importer);
     report(importer,kind,dll,module,symbol,spec(module).get(symbol));
   }
 }

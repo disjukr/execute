@@ -211,7 +211,7 @@ To include the API-set heap allocation case on Windows, set
 Other platforms include the case by default. Set the variable to `1` to skip it
 on any platform.
 
-## Auditing AMD64 guest DLLs
+## Auditing guest DLLs
 
 After building the runtime, run `node dev/audit-wine-imports.mjs --all-exports`
 to list the Wine spec entries for the bundled and embedded DLLs. The output is
@@ -223,8 +223,23 @@ arguments. Add `--provider path/to/example.dll` for each external DLL available
 to the guest. A provider also needs to be a positional argument to audit its
 own imports. Use `--assets DIR` to select a different runtime asset build.
 
-The report distinguishes eager and delay imports, translates API-set names,
-and checks the selected host's export table. The Wine columns identify the
+Add `--i386` for a 32-bit program. This checks the PE32 images named
+`i386-*.dll` in the requested asset directory. The report marks optional
+exports that stop on first use as `stop`. Supply the application's own
+32-bit libraries explicitly. For example, from the repository root with
+`$game` set to a local TrackMania Nations Forever directory, run
+
+```powershell
+node dev/audit-wine-imports.mjs --i386 `
+  --provider "$game/d3dx9_30.dll" --provider "$game/binkw32.dll" --provider "$game/OpenAL32.dll" `
+  "$game/TmForever.exe" "$game/TmForeverLauncher.exe"
+```
+
+The report distinguishes eager and delay imports and checks the selected
+host's export table. AMD64 uses API-set names and the i386 loader uses
+literal DLL names. A `provider` match shows an export in a supplied file.
+It does not check relocation, DLL initialization, or the ability to
+load that library's dependencies. The Wine columns identify the
 spec line, any explicit target, and whether Wine declares a stub, imports or
 forwards the entry, or has an implementation to review. An exported name
 can still lead to an unsupported operation. Check the implementation's lower
