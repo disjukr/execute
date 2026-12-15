@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <stdlib.h>
 #include <string.h>
+#include <locale.h>
 #include <errno.h>
 typedef void (__cdecl *init_fn)(void);
 __declspec(dllimport) void __cdecl _initterm(init_fn *,init_fn *);
@@ -31,5 +32,11 @@ void start(void)
     if (text[0]!='a' || text[111]!=42 || text[251]!=42) ExitProcess(6);
     free(text);
     if (calloc((size_t)-1,2) || *_errno()!=ENOMEM) ExitProcess(7);
+    if (strcmp(setlocale(LC_ALL,NULL),"C") || !setlocale(LC_ALL,".UTF-8") ||
+            _stricmp(setlocale(LC_ALL,NULL),"en-US.UTF8") || !setlocale(LC_ALL,"C") ||
+            setlocale(-1,"C") || setlocale(LC_ALL,"bogus")) ExitProcess(8);
+    if (atoi(" -42")!=-42 || rand()!=41) ExitProcess(9);
+    srand(1);
+    if (rand()!=41 || rand()!=18467) ExitProcess(10);
     ExitProcess(42);
 }

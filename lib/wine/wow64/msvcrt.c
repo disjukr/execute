@@ -6,6 +6,16 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <string.h>
+#include <ctype.h>
+#include <locale.h>
+#undef tolower
+#undef isalnum
+#undef isalpha
+#undef isdigit
+#undef isspace
+#undef isxdigit
+typedef long __msvcrt_long;
+typedef unsigned long __msvcrt_ulong;
 #include "../dlls/ucrtbase-heap.h"
 
 #define TRACE(...) ((void)0)
@@ -22,35 +32,43 @@ static CRITICAL_SECTION heap_lock;
 #define MSVCRT_CHECK_PMT(expr) ((expr) || (*_errno()=EINVAL,0))
 int MSVCRT__adjust_fdiv;
 
-static DWORD error_slot=TLS_OUT_OF_INDEXES;
-static int fallback_error;
-int *CDECL _errno(void)
+static DWORD data_slot=TLS_OUT_OF_INDEXES;
+typedef struct {
+    int thread_errno;
+    unsigned int random_seed,locale_flags;
+    BOOL utf8_locale;
+} thread_data_t;
+static thread_data_t fallback_data={.random_seed=1};
+static thread_data_t *msvcrt_get_thread_data(void)
 {
     DWORD saved=GetLastError();
-    int *value=TlsGetValue(error_slot);
+    thread_data_t *value=TlsGetValue(data_slot);
     if (!value) {
         value=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*value));
-        if (value && !TlsSetValue(error_slot,value)) {
+        if (value) value->random_seed=1;
+        if (value && !TlsSetValue(data_slot,value)) {
             HeapFree(GetProcessHeap(),0,value);
             value=NULL;
         }
     }
     SetLastError(saved);
-    return value ? value : &fallback_error;
+    return value ? value : &fallback_data;
 }
+int *CDECL _errno(void) { return &msvcrt_get_thread_data()->thread_errno; }
+#include "../dlls/crt-locale-selection.h"
 BOOL WINAPI DllMain(HINSTANCE image,DWORD reason,void *reserved)
 {
     if (reason==DLL_PROCESS_ATTACH) {
-        error_slot=TlsAlloc();
-        if (error_slot==TLS_OUT_OF_INDEXES) return FALSE;
+        data_slot=TlsAlloc();
+        if (data_slot==TLS_OUT_OF_INDEXES) return FALSE;
         InitializeCriticalSection(&heap_lock);
     } else if ((reason==DLL_THREAD_DETACH || reason==DLL_PROCESS_DETACH) &&
-               error_slot!=TLS_OUT_OF_INDEXES) {
-        void *value=TlsGetValue(error_slot);
+               data_slot!=TLS_OUT_OF_INDEXES) {
+        void *value=TlsGetValue(data_slot);
         if (value) HeapFree(GetProcessHeap(),0,value);
         if (reason==DLL_PROCESS_DETACH) {
             DeleteCriticalSection(&heap_lock);
-            TlsFree(error_slot);
+            TlsFree(data_slot);
         }
     }
     return TRUE;

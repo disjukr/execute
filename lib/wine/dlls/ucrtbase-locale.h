@@ -83,7 +83,6 @@ typedef struct {
 #define UI64_MAX UINT64_MAX
 #define DBL80_MAX_10_EXP 4932
 #define DBL80_MIN_10_EXP (-4951)
-#define LOCALE_THREAD 0x2
 
 static char empty[] = "";
 #include "wine-ucrt-locale-data.inc"
@@ -103,13 +102,7 @@ typedef struct {
     pthreadlocinfo locinfo;
 } *execute_crt_locale;
 
-static LONG global_utf8_locale;
-static BOOL using_utf8_locale(void)
-{
-    thread_data_t *data=msvcrt_get_thread_data();
-    return (data->locale_flags & LOCALE_THREAD) ? data->utf8_locale :
-        InterlockedCompareExchange(&global_utf8_locale,0,0);
-}
+#include "crt-locale-selection.h"
 
 static pthreadlocinfo get_locinfo(void)
 {
@@ -168,20 +161,4 @@ double CDECL rint(double);
 int CDECL atoi(const char *string)
 {
     return _atoi_l(string,NULL);
-}
-
-char *CDECL setlocale(int category,const char *locale)
-{
-    static char c_name[]="C";
-    if (category<LC_MIN || category>LC_MAX) return NULL;
-    static char utf8_name[]="en-US.UTF8";
-    if (!locale) return using_utf8_locale() ? utf8_name : c_name;
-    BOOL utf8=!(locale[0]=='C' && !locale[1]);
-    if (utf8 && *locale && _stricmp(locale,"en-US.UTF8") && _stricmp(locale,"en-US.UTF-8") &&
-        _stricmp(locale,".UTF8") && _stricmp(locale,".UTF-8")) return NULL;
-    if (category!=LC_ALL && utf8!=using_utf8_locale()) return NULL;
-    thread_data_t *data=msvcrt_get_thread_data();
-    if (data->locale_flags & LOCALE_THREAD) data->utf8_locale=utf8;
-    else InterlockedExchange(&global_utf8_locale,utf8);
-    return utf8 ? utf8_name : c_name;
 }
