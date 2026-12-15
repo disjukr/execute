@@ -143,6 +143,8 @@ struct deferred_import
 static struct deferred_import *deferred;
 static unsigned deferred_count;
 static BOOL binding_package;
+static WINE_MODREF *binding_application;
+extern BOOL known_system_import(const char *dll, const char *name, HMODULE target);
 #define IMPORT_TRAP_BASE (EXECUTE_STARTUP_BASE + EXECUTE_WINE_DATA_GUARD)
 
 const struct deferred_import *deferred_import_at(ULONG_PTR address)
@@ -153,14 +155,19 @@ const struct deferred_import *deferred_import_at(ULONG_PTR address)
 
 static ULONG_PTR missing_import(WINE_MODREF *importer, WINE_MODREF *target, const char *dll, const char *name)
 {
-    if (binding_package && deferred_count < EXECUTE_PAGE_SIZE)
+    /* The desktop EXE may import several independent graphics backends.
+     * Only defer functions declared for this architecture. Never synthesize a
+     * module handle, a GetProcAddress result or a return value. */
+    if (deferred_count < EXECUTE_PAGE_SIZE &&
+        (binding_package || (binding_application == importer &&
+         known_system_import(dll, name, target ? target->ldr.DllBase : NULL))))
     {
         if (!deferred)
             deferred = RtlAllocateHeap(GetProcessHeap(), 0, EXECUTE_PAGE_SIZE * sizeof(*deferred));
         if (deferred)
         {
             deferred[deferred_count] = (struct deferred_import){dll, name,
-                importer->ldr.FullDllName.Buffer, target->ldr.FullDllName.Buffer};
+                importer->ldr.FullDllName.Buffer, target ? target->ldr.FullDllName.Buffer : NULL};
             return IMPORT_TRAP_BASE + deferred_count++;
         }
     }
@@ -170,7 +177,7 @@ static ULONG_PTR missing_import(WINE_MODREF *importer, WINE_MODREF *target, cons
         failed_library = dll;
         failed_symbol = name;
         failed_importer = importer->ldr.FullDllName.Buffer;
-        failed_target = target->ldr.FullDllName.Buffer;
+        failed_target = target ? target->ldr.FullDllName.Buffer : NULL;
     }
     return 0;
 }
@@ -178,7 +185,7 @@ static ULONG_PTR missing_import(WINE_MODREF *importer, WINE_MODREF *target, cons
 extern WINE_MODREF *map_library(const WCHAR *, int, const WCHAR *, const WCHAR *);
 
 /* Only used during recursive fixup while holding the loader lock. */
-enum search_policy { SEARCH_NORMAL, SEARCH_SYSTEM, SEARCH_DEFAULT_DIRS, SEARCH_ALTERED };
+enum search_policy { SEARCH_NORMAL, SEARCH_SYSTEM, SEARCH_DEFAULT_DIRS, SEARCH_ALTERED, SEARCH_STARTUP };
 static enum search_policy import_search;
 static const WCHAR *altered_path;
 
@@ -205,7 +212,7 @@ static WINE_MODREF *find_absolute_module(const WCHAR *path)
     return find_fullname_module(&nt_name);
 }
 
-static NTSTATUS mapped_dll(const WCHAR *name, WINE_MODREF *importer, WINE_MODREF **out)
+static NTSTATUS mapped_dll(const WCHAR *name, WINE_MODREF *importer, WINE_MODREF **out, BOOL eager)
 {
     WCHAR restricted[MAX_PATH];
     if (import_search==SEARCH_SYSTEM)
@@ -219,9 +226,12 @@ static NTSTATUS mapped_dll(const WCHAR *name, WINE_MODREF *importer, WINE_MODREF
     }
     else *out=find_basename_module(name);
     if (!*out) {
-        if (!(*out = map_library(name, import_search, importer ? importer->ldr.FullDllName.Buffer : NULL,
-                                 altered_path)))
-            return STATUS_DLL_NOT_FOUND;
+        /* SEARCH_STARTUP returns NULL only for an absent system DLL whose
+         * individual function imports will be checked in missing_import. */
+        BOOL startup = eager && importer && importer == binding_application && import_search == SEARCH_NORMAL;
+        if (!(*out = map_library(name, startup ? SEARCH_STARTUP : import_search,
+                                 importer ? importer->ldr.FullDllName.Buffer : NULL, altered_path)))
+            return startup ? STATUS_SUCCESS : STATUS_DLL_NOT_FOUND;
     } else if ((*out)->ldr.LoadCount != -1) ++(*out)->ldr.LoadCount;
     return fixup_imports(*out, NULL);
 }
@@ -638,7 +648,9 @@ NTSTATUS bind_image(WINE_MODREF *exe, BOOL packaged)
     RtlEnterCriticalSection(&loader_section);
     actctx_init();
     binding_package = packaged;
+    binding_application = packaged ? NULL : exe;
     NTSTATUS status = fixup_imports(exe, NULL);
+    binding_application = NULL;
     binding_package = FALSE;
     RtlLeaveCriticalSection(&loader_section);
     return failed_library ? STATUS_PROCEDURE_NOT_FOUND : status;
