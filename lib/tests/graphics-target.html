@@ -1,7 +1,9 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>Execute graphics compatibility</title>
-<style>html, body, main { height: 100%; margin: 0 } body { background: #49657a } main { overflow: hidden; position: relative }</style>
+<style>html, body, main { height: 100%; margin: 0 } body { background: #49657a } main { overflow: hidden; position: relative }
+#graphics-status { position: fixed; inset: 50% auto auto 50%; transform: translate(-50%, -50%); max-width: min(90%, 50rem); padding: 1em 1.5em; background: #22313c; color: white; border-radius: 8px; font: 16px system-ui; overflow-wrap: anywhere; }
+</style>
 <main class="execute-workarea"></main>
 <output id="graphics-status" hidden></output>
 <script type="module" src="./graphics-target.ts"></script>

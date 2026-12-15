@@ -12,20 +12,23 @@ import {parseArgs} from "node:util";
 import {sampleSolo, createSoloDriver} from "./trackmania-solo.mjs";
 import {targets, apis, compilerFiles, uiFonts} from "../lib/tests/graphics-inputs.js";
 
-const {values} = parseArgs({options:{"tm-solo":{type:"boolean"},...Object.fromEntries(
+const {values} = parseArgs({options:{interactive:{type:"boolean"},"tm-solo":{type:"boolean"},...Object.fromEntries(
   ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir","tm-frame-ms"].map(name=>[name,{type:"string"}]))}});
-const solo=!!values["tm-solo"];
+const interactive=!!values.interactive;
+if (interactive && (values.out || values.timeout))
+  throw Error("Use --out and --timeout only for automated probes");
 const selected = ["aio","tm","chess"].filter(name=>values[name]);
 if (selected.length!==1 || (values.api && (selected[0]!=="aio" || !apis.includes(values.api))))
   throw Error("Use --aio FILE [--api "+apis.join("|")+"] or --tm FILE [--tm-solo] or --chess FILE");
 const target=selected[0], exe=resolve(values[target]);
+const solo=!!values["tm-solo"] || (interactive && target==="tm");
 const api=target==="aio" ? values.api ?? "dx11" : undefined;
 const label=api ? target+"-"+api : target;
 const runtime=resolve(values.runtime ?? "build/windows-tests");
 if (solo && target!=="tm") throw Error("--tm-solo requires --tm FILE");
 const frameMs=values["tm-frame-ms"]===undefined ? undefined : Number(values["tm-frame-ms"]);
 if (frameMs!==undefined && (!solo || !Number.isFinite(frameMs) || frameMs<1 || frameMs>1000))
-  throw Error("--tm-frame-ms requires --tm-solo and a frame budget between 1 and 1000 ms");
+  throw Error("--tm-frame-ms requires --tm-solo or interactive --tm, and a frame budget between 1 and 1000 ms");
 const limit=solo ? 3600000 : 600000;
 const timeout=Number(values.timeout ?? (solo ? 1500000 : target==="chess" ? 90000 : 30000));
 if (!Number.isInteger(timeout) || timeout<1000 || timeout>limit) throw Error("Expected timeout in ms between 1000 and "+limit);
@@ -99,10 +102,12 @@ const root=resolve(tmpdir());
 const profile=mkdtempSync(join(root,"execute-graphics-"));
 const chromePath=process.env.CHROME || process.env.EXECUTE_TEST_CHROME || (process.platform==="win32" ?
   join(process.env.ProgramFiles ?? "C:/Program Files","Google/Chrome/Application/chrome.exe") : "google-chrome");
-const chrome=spawn(chromePath,["--headless=new","--remote-debugging-port=0","--user-data-dir="+profile,
-  "--window-size=1280,900","--no-first-run","about:blank"],{stdio:"ignore",windowsHide:true});
-let launchError, socket;
-chrome.on("error",err=>launchError=err);
+let chrome, launchError, socket;
+function guestUrl() {
+  const params=new URLSearchParams({target,...(solo && {solo:"1"}),...(frameMs && {frameMs}),
+    ...(interactive && {interactive:"1"}),...(api && {api}),...(compiler && {compiler:"local"}),...(fonts && {fonts:"local"})});
+  return "http://127.0.0.1:"+server.address().port+prefix+page+"?"+params;
+}
 async function connect() {
   const portFile=join(profile,"DevToolsActivePort");
   const end=Date.now()+15000;
@@ -222,9 +227,7 @@ async function run(call) {
       if (solo && type!=="mouseReleased") await sleep(180);
     }
   }
-  const {port}=server.address();
-  const params=new URLSearchParams({target,...(solo && {solo:"1"}),...(frameMs && {frameMs}),...(api && {api}),...(compiler && {compiler:"local"}),...(fonts && {fonts:"local"})});
-  const url="http://127.0.0.1:"+port+prefix+page+"?"+params;
+  const url=guestUrl();
   const report={target,api,sha256,d3d9FrameBudgetMs:frameMs,localCompiler:!!compiler,localFonts:!!fonts,changedSamples:0,longestAnimationMs:0};
   const driver=solo && createSoloDriver(call,capture,report,sleep);
   if (solo) await call("Emulation.setFocusEmulationEnabled",{enabled:true});
@@ -322,10 +325,28 @@ async function run(call) {
 }
 try {
   await new Promise((done,fail)=>server.once("error",fail).listen(0,"127.0.0.1",done));
-  await run(await connect());
+  const args=["--user-data-dir="+profile,"--window-size=1280,900","--no-first-run","--no-default-browser-check"];
+  const mode=interactive ? ["--app="+guestUrl()] : ["--headless=new","--remote-debugging-port=0","about:blank"];
+  chrome=spawn(chromePath,[...args,...mode],{stdio:"ignore",windowsHide:!interactive});
+  if (interactive) {
+    // No debug port, screen capture, synthetic input or measurement deadline.
+    let stopped=false;
+    const closed=new Promise((done,fail)=>{
+      chrome.once("error",fail);
+      chrome.once("close",code=>code && !stopped ? fail(Error("Chrome exited with "+code)) : done());
+    });
+    const stop=()=>{ stopped=true; chrome.kill(); };
+    process.once("SIGINT",stop);
+    console.log("Interactive guest. Close the Chrome window to stop. Guest writes are temporary.");
+    try { await closed; }
+    finally { process.off("SIGINT",stop); }
+  } else {
+    chrome.on("error",err=>launchError=err);
+    await run(await connect());
+  }
 } finally {
   socket?.close();
-  if (chrome.pid && chrome.exitCode===null) {
+  if (chrome?.pid && chrome.exitCode===null && chrome.signalCode===null) {
     const closed=new Promise(done=>chrome.once("close",done));
     chrome.kill();
     await closed;

@@ -330,6 +330,20 @@ includes stage times, file counts and bytes read. The default timeout for
 this test is 25 minutes. It stops after verifying movement and does not
 score a lap.
 
+For hands-on play, use `--interactive`. This opens a separate Chrome app
+window without a debug port. It sends no simulated input and runs until you
+close the window. The guest can use audio. Each launch starts fresh, including
+the offline player and its records. The same switch works with `--chess` and
+`--aio`. Omit `--out` and `--timeout` in this mode.
+
+```powershell
+node dev/graphics-targets.mjs --tm "$game\TmForever.exe" --interactive --tm-frame-ms 94 --fonts-dir "$env:SystemRoot\Fonts"
+```
+
+Choose **Stay Offline**, create a local player, and open **Play Solo → White
+→ A01-Race**. Wait for the loading bar and the key prompt. Select no opponents
+and use the arrow keys to drive, Enter to respawn, or Esc for the race menu.
+
 To test steering on a slow emulator, add `--tm-frame-ms 94` to the solo
 command. This sets the optional `d3d9FrameBudgetMs` launch parameter. After
 a successful D3D9 Present, the group's monotonic clock runs at normal speed

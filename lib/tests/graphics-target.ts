@@ -10,7 +10,14 @@ const params = new URLSearchParams(location.search);
 const target = (params.get("target") ?? "fixture") as keyof typeof targets;
 const api = params.get("api") ?? "dx11";
 const display = document.querySelector("main")!;
-const status = document.querySelector("#graphics-status")!;
+const status = document.querySelector<HTMLOutputElement>("#graphics-status")!;
+const interactive = params.has("interactive");
+if (interactive) {
+  document.title = "Execute · " + (target==="tm" ? "TrackMania Nations Forever" :
+    target==="chess" ? "Chess Titans" : "AIO " + api.toUpperCase());
+  status.textContent="Loading…";
+  status.hidden=false;
+}
 const events: {ms: number, kind: string, title?: string}[] = [];
 const output = new TextDecoder();
 const probe = { events, stdout: "", resources:0, resourceBytes:0, files: [] as string[], fontReads: [] as string[] };
@@ -81,8 +88,9 @@ try {
     },
   };
   const args = target === "aio" ? ["--cube", api, "--bench", "3"] : [];
+  status.hidden=true;
   const code = await runExecutable({path, cwd, args, d3d11Preview: target === "interop" || (target === "aio" && ["dx10", "dx11", "dx12"].includes(api))}, {
-    assetsURL: "../assets/", display, fileSystem, isMuted: () => true,
+    assetsURL: "../assets/", display, fileSystem, isMuted: () => !interactive,
     d3d9FrameBudgetMs: target==="tm" && params.has("solo") && params.has("frameMs")
       ? Number(params.get("frameMs")) : undefined,
     signal: new AbortController().signal,
@@ -98,3 +106,4 @@ try {
 } catch (error) {
   status.textContent = String(error);
 }
+if (interactive) status.hidden=false;
