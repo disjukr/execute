@@ -4,12 +4,8 @@ import { memoryFileSystem } from "../browser/file-system";
 import { runExecutable } from "../browser/launch";
 import "../browser/style.css";
 
-const targets = {
-  fixture: ["desktop-ansi.exe"],
-  tm: ["TmForever.exe", "binkw32.dll", "d3dx9_30.dll", "OpenAL32.dll", "wrap_oal.dll", "Nadeo.ini"],
-  chess: ["chess.exe", "chess.dll", "en-US/chess.exe.mui"],
-  aio: ["AIO-Graphics-Test-64bit.exe"],
-};
+import { targets, apis, compilerFiles } from "./graphics-inputs.js";
+
 const params = new URLSearchParams(location.search);
 const target = (params.get("target") ?? "fixture") as keyof typeof targets;
 const api = params.get("api") ?? "dx11";
@@ -22,7 +18,9 @@ Object.assign(window, { graphicsProbe: probe });
 
 try {
   if (!Object.hasOwn(targets, target)) throw Error("Unknown graphics target");
-  const files = targets[target];
+  if (target === "aio" && !apis.includes(api)) throw Error("Unknown graphics API");
+  const files = [...targets[target]];
+  if (target === "aio" && params.has("compiler")) files.push(...compilerFiles);
   const cwd = "C:\\Graphics\\";
   const path = cwd + files[0];
   const initial = await Promise.all(files.map(async name => {
@@ -39,7 +37,7 @@ try {
       return storage.writeFile(name, data);
     },
   };
-  const args = target === "aio" ? ["--cube", api, "--bench", "3", "--autoclose", "1"] : [];
+  const args = target === "aio" ? ["--cube", api, "--bench", "3"] : [];
   const code = await runExecutable({path, cwd, args, d3d11Preview: target === "aio" && api === "dx11"}, {
     assetsURL: "../assets/", display, fileSystem, isMuted: () => true,
     signal: new AbortController().signal,

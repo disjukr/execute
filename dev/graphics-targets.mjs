@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Run unmodified, local Windows graphics targets in the browser guest.
+// The Node side only starts Chrome. No input PE runs as a host process.
+import {spawn} from "node:child_process";
+import {createHash, randomUUID} from "node:crypto";
+import {existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync} from "node:fs";
+import {createServer} from "node:http";
+import {tmpdir} from "node:os";
+import {basename, dirname, extname, join, resolve} from "node:path";
+import {setTimeout as sleep} from "node:timers/promises";
+import {parseArgs} from "node:util";
+import {targets, apis, compilerFiles} from "../lib/tests/graphics-inputs.js";
+
+const {values} = parseArgs({options:Object.fromEntries(
+  ["runtime","aio","tm","chess","api","timeout","out","compiler-dir"].map(name=>[name,{type:"string"}]))});
+const selected = ["aio","tm","chess"].filter(name=>values[name]);
+if (selected.length!==1 || (values.api && (selected[0]!=="aio" || !apis.includes(values.api))))
+  throw Error("Use --aio FILE [--api "+apis.join("|")+"] or --tm FILE or --chess FILE");
+const target=selected[0], exe=resolve(values[target]);
+const api=target==="aio" ? values.api ?? "dx11" : undefined;
+const label=api ? target+"-"+api : target;
+const runtime=resolve(values.runtime ?? "build/windows-tests");
+const timeout=Number(values.timeout ?? 30000);
+if (!Number.isInteger(timeout) || timeout<1000 || timeout>600000) throw Error("Expected timeout in ms between 1000 and 600000");
+const compiler=values["compiler-dir"];
+if (compiler && !api) throw Error("--compiler-dir requires --aio");
+const input=readFileSync(exe);
+const pe=input.length>=64 ? input.readUInt32LE(60) : 0;
+if (!pe || pe>input.length-26 || input.readUInt16LE()!==0x5a4d || input.readUInt32LE(pe)!==0x4550 ||
+    input.readUInt16LE(pe+4)!==(target==="tm" ? 0x14c : 0x8664) ||
+    input.readUInt16LE(pe+24)!==(target==="tm" ? 0x10b : 0x20b))
+  throw Error("Expected "+(target==="tm" ? "i386 PE32" : "AMD64 PE32+")+" executable");
+const sha256=createHash("sha256").update(input).digest("hex");
+
+// Serve fixed resources under an unguessable URL on an ephemeral loopback port.
+// Snapshot the selected files once. The browser never gets a general file provider.
+const files=new Map();
+for (const name of targets[target]) {
+  files.set("tests/content/"+target+"/"+name,name===targets[target][0] ? input :
+    readFileSync(join(dirname(exe),name)));
+}
+if (compiler) {
+  for (const name of compilerFiles) files.set("tests/content/aio/"+name,readFileSync(join(compiler,name)));
+}
+const page="tests/graphics-target.html";
+files.set(page,readFileSync(join(runtime,page)));
+for (const dir of ["assets","assets/d3d11","assets/directwrite","demo"]) {
+  for (const entry of readdirSync(join(runtime,dir),{withFileTypes:true})) {
+    if (entry.isFile() && (dir!=="demo" || /\.(css|js|woff2)$/.test(entry.name)))
+      files.set(dir+"/"+entry.name,join(runtime,dir,entry.name));
+  }
+}
+const prefix="/"+randomUUID()+"/";
+const server=createServer((req,res)=>{
+  const path=new URL(req.url,"http://localhost").pathname;
+  const file=path.startsWith(prefix) && files.get(path.slice(prefix.length));
+  if (!file || req.method!=="GET" || req.headers.host!==server.address().address+":"+server.address().port)
+    return res.writeHead(404).end();
+  const type={".js":"text/javascript",".css":"text/css",".html":"text/html",".wasm":"application/wasm"}[extname(path)];
+  res.writeHead(200,{"Content-Type":type ?? "application/octet-stream",
+    "Cross-Origin-Opener-Policy":"same-origin","Cross-Origin-Embedder-Policy":"require-corp",
+    "Cross-Origin-Resource-Policy":"same-origin","Referrer-Policy":"no-referrer","Cache-Control":"no-store"});
+  res.end(typeof file==="string" ? readFileSync(file) : file);
+});
+const root=resolve(tmpdir());
+const profile=mkdtempSync(join(root,"execute-graphics-"));
+const chromePath=process.env.CHROME || process.env.EXECUTE_TEST_CHROME || (process.platform==="win32" ?
+  join(process.env.ProgramFiles ?? "C:/Program Files","Google/Chrome/Application/chrome.exe") : "google-chrome");
+const chrome=spawn(chromePath,["--headless=new","--remote-debugging-port=0","--user-data-dir="+profile,
+  "--window-size=1280,900","--no-first-run","about:blank"],{stdio:"ignore",windowsHide:true});
+let launchError, socket;
+chrome.on("error",err=>launchError=err);
+async function connect() {
+  const portFile=join(profile,"DevToolsActivePort");
+  const end=Date.now()+15000;
+  while (!existsSync(portFile)) {
+    if (launchError) throw launchError;
+    if (Date.now()>=end || chrome.exitCode!==null) throw Error("Chrome failed to start");
+    await sleep(50);
+  }
+  const port=parseInt(readFileSync(portFile,"utf8"),10);
+  const pages=await (await fetch("http://127.0.0.1:"+port+"/json")).json();
+  socket=new WebSocket(pages.find(p=>p.type==="page").webSocketDebuggerUrl);
+  const calls=new Map();
+  let seq=0;
+  socket.onmessage=({data})=>{
+    const {id,result,error}=JSON.parse(data);
+    calls.get(id)?.(result,error);
+  };
+  await new Promise((resolve,reject)=>{socket.onopen=resolve; socket.onerror=reject;});
+  return (method,params={})=>new Promise((resolve,reject)=>{
+    const id=++seq;
+    const timer=setTimeout(()=>{calls.delete(id);reject(Error("Timed out waiting for "+method));},15000);
+    calls.set(id,(result,error)=>{
+      clearTimeout(timer);
+      calls.delete(id);
+      if (error) reject(Error(error.message));
+      else resolve(result);
+    });
+    socket.send(JSON.stringify({id,method,params}));
+  });
+}
+
+// Runs in the test page. Ignore window chrome, FPS labels and dialog text when
+// checking for rotation. A successful Present or a busy title is insufficient.
+function sample() {
+  const wnd=document.querySelector(".execute-window");
+  const canvas=wnd?.querySelector("canvas");
+  const dialog=document.querySelector("dialog.execute-message-box[open]");
+  const title=wnd?.querySelector(".execute-title")?.textContent;
+  const rect=canvas?.getBoundingClientRect();
+  const button=dialog?.querySelector("button")?.getBoundingClientRect();
+  const state={
+    status:document.querySelector("#graphics-status")?.textContent,
+    title, probe:window.graphicsProbe,
+    dialog:dialog?.innerText.slice(0,1400),
+    button:button && [button.x+button.width/2,button.y+button.height/2],
+    cancel:canvas?.dataset.dialog && title==="Network check" &&
+      [rect.x+rect.width*0.564,rect.y+rect.height*0.754],
+    ms:Math.round(performance.now()),
+  };
+  if (!canvas || dialog || rect.width<64 || rect.height<64 || canvas.dataset.dialog) return state;
+  const scratch=document.createElement("canvas");
+  scratch.width=64;
+  scratch.height=48;
+  const ctx=scratch.getContext("2d");
+  ctx.drawImage(canvas,canvas.width*0.1,canvas.height*0.1,canvas.width*0.8,canvas.height*0.8,0,0,64,48);
+  const pixels=ctx.getImageData(0,0,64,48).data;
+  let colored=0, changed=0;
+  const prev=window.previousPixels;
+  for (let i=0;i<pixels.length;i+=4) {
+    const r=pixels[i],g=pixels[i+1],b=pixels[i+2];
+    if (pixels[i+3]>200 && Math.max(r,g,b)-Math.min(r,g,b)>48) colored++;
+    if (prev && Math.abs(r-prev[i])+Math.abs(g-prev[i+1])+Math.abs(b-prev[i+2])>100) changed++;
+  }
+  if (colored>=125) {
+    state.colored=colored;
+    state.changed=changed;
+    window.previousPixels=pixels;
+  }
+  return state;
+}
+
+async function run(call) {
+  const out=values.out && resolve(values.out);
+  if (out) mkdirSync(out,{recursive:true});
+  async function capture(suffix) {
+    if (!out) return;
+    const {data}=await call("Page.captureScreenshot",{format:"png"});
+    writeFileSync(join(out,label+"-"+suffix+".png"),Buffer.from(data,"base64"));
+  }
+  async function click([x,y]) {
+    for (const type of ["mouseMoved","mousePressed","mouseReleased"])
+      await call("Input.dispatchMouseEvent",{type,x,y,button:"left",clickCount:1});
+  }
+  const {port}=server.address();
+  const params=new URLSearchParams({target,...(api && {api}),...(compiler && {compiler:"local"})});
+  const url="http://127.0.0.1:"+port+prefix+page+"?"+params;
+  const report={target,api,sha256,localCompiler:!!compiler,changedSamples:0};
+  const end=Date.now()+timeout;
+  await call("Page.navigate",{url});
+  let state, captured=false, clicked=false;
+  while (Date.now()<end) {
+    await sleep(100);
+    const value=await call("Runtime.evaluate",{expression:"("+sample.toString()+")()",returnByValue:true});
+    if (value.exceptionDetails) throw Error(value.exceptionDetails.exception?.description);
+    state=value.result.value;
+    if (!state) continue;
+    if (state.title) report.title=state.title;
+    if (state.colored) report.firstColorMs ??= state.ms;
+    if (state.changed>=32) report.changedSamples++;
+    if (!captured && report.changedSamples>=2 && state.ms-report.firstColorMs>500 && !state.dialog) {
+      await capture("frame");
+      captured=true;
+    }
+    if (state.status) break;
+    if (target==="tm" && state.cancel && !clicked) {
+      await capture("network");
+      await click(state.cancel);
+      clicked=true;
+    }
+    if (state.dialog && !clicked) {
+      report.dialog=state.dialog;
+      await capture("dialog");
+      if (api && /benchmark/i.test(state.dialog) && /\bFrames\s*:\s*[1-9]/.test(state.dialog) && state.button) {
+        await click(state.button);
+        clicked=true;
+      } else break;
+    }
+  }
+  if (!state?.status && !report.dialog) await capture("timeout");
+  report.status=state?.status || (report.dialog && !clicked ? "blocked by dialog" : "timed out");
+  report.probe=state?.probe;
+  report.ok=report.status==="Exit code 0" && clicked && (target==="tm" || (!!api && report.changedSamples>=2));
+  const json=JSON.stringify(report,null,2);
+  if (out) writeFileSync(join(out,label+".json"),json+"\n");
+  console.log(json);
+  if (!report.ok) process.exitCode=1;
+}
+try {
+  await new Promise((done,fail)=>server.once("error",fail).listen(0,"127.0.0.1",done));
+  await run(await connect());
+} finally {
+  socket?.close();
+  if (chrome.pid && chrome.exitCode===null) {
+    const closed=new Promise(done=>chrome.once("close",done));
+    chrome.kill();
+    await closed;
+  }
+  server.closeAllConnections();
+  server.close();
+  if (dirname(profile)===root && basename(profile).startsWith("execute-graphics-"))
+    rmSync(profile,{recursive:true,force:true,maxRetries:5,retryDelay:100});
+}

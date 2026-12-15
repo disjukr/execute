@@ -289,3 +289,41 @@ the guest implementation and its scope. A `partial` row exposes an entry
 point with a known unsupported mode. A `blocked` row names the dependency
 or upstream behavior that prevents connecting it. Re-run the import audit
 against current assets to check whether the recorded export coverage has changed.
+
+## Local graphics compatibility runs
+
+Build the test pages with `node lib/build.js --with-tests build/windows-tests`.
+Point `CHROME` at Chrome or Chromium and use your own local inputs. The runner
+serves a fixed list of files over loopback, starts a fresh headless profile
+and runs the executable inside Execute. It keeps guest writes in memory.
+It does not install a game, invoke its launcher on the host, or mount your
+registry. No third-party binaries are checked in.
+
+```powershell
+node dev/graphics-targets.mjs --tm "C:\Games\TmForever.exe" --out build/screens
+node dev/graphics-targets.mjs --chess "C:\Games\Chess\chess.exe" --out build/screens
+node dev/graphics-targets.mjs --aio "C:\Tests\AIO-Graphics-Test-64bit.exe" --api dx9 --out build/screens
+node dev/graphics-targets.mjs --aio "C:\Tests\AIO-Graphics-Test-64bit.exe" --api dx11 --compiler-dir "$env:SystemRoot\System32" --out build/screens
+```
+
+The TrackMania Nations Forever probe requires the adjacent files listed in
+[graphics-inputs.js](../lib/tests/graphics-inputs.js). It clicks Cancel at
+the English network check and checks for exit code zero. Chess Titans is
+a startup diagnostic for the AMD64 Windows 7 build. It loads `chess.exe`,
+`chess.dll` and `en-US/chess.exe.mui` and reports windows and termination.
+It has no automated board acceptance test and returns a nonzero test result.
+
+Use [AIO Graphics Test 2.3.1](https://github.com/The412Banner/AIO-Graphics-Test/releases/tag/2.3.1)
+with `--api dx7`, `ddraw2d`, `dx8`, `dx9`, `dx10`, `dx11`, `dx12`, `gl` or `vk`.
+The list names probes, without implying renderer support. AIO runs a three-second
+cube benchmark. The test samples changes to colored pixels in the center of
+the client canvas, checks for a benchmark report with frames, clicks its OK
+button and requires a successful exit. The test deliberately leaves failure
+dialogs in its report. The optional `--compiler-dir` copies only `d3dcompiler_47.dll`
+and `msvcp_win.dll` into AIO's in-memory directory for a local compiler comparison.
+
+Use `--runtime DIR` for a different test build, `--timeout MS` to change the
+30-second limit, and `--out DIR` to retain screenshots and the JSON report.
+The report includes the EXE SHA-256. Timing is relative to page navigation.
+The probe samples the canvas during the benchmark, so use it for correctness
+and startup checks rather than native GPU performance comparisons.
