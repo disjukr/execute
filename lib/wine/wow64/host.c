@@ -101,6 +101,26 @@ S(VirtualQuery) {
     };
     return sizeof(*out);
 }
+/* FILETIME, SYSTEMTIME and LARGE_INTEGER have the same layout in both
+ * guests. Keep the timing source shared with the native scheduler. */
+S(GetCurrentProcess) { return HandleToLong(GetCurrentProcess()); }
+S(GetCurrentThread) { return HandleToLong(GetCurrentThread()); }
+S(GetCurrentProcessId) { return GetCurrentProcessId(); }
+S(GetCurrentThreadId) { return GetCurrentThreadId(); }
+S(QueryPerformanceCounter) { return QueryPerformanceCounter(P(0)); }
+S(QueryPerformanceFrequency) { return QueryPerformanceFrequency(P(0)); }
+S(GetTickCount) { return GetTickCount(); }
+S(GetSystemTimeAsFileTime) { GetSystemTimeAsFileTime(P(0)); return 0; }
+S(GetSystemTime) { GetSystemTime(P(0)); return 0; }
+S(GetLocalTime) { GetLocalTime(P(0)); return 0; }
+S(GetTimeZoneInformation) { return GetTimeZoneInformation(P(0)); }
+S(CompareFileTime) { return CompareFileTime(P(0),P(1)); }
+S(FileTimeToSystemTime) { return FileTimeToSystemTime(P(0),P(1)); }
+S(FileTimeToLocalFileTime) { return FileTimeToLocalFileTime(P(0),P(1)); }
+S(SystemTimeToFileTime) { return SystemTimeToFileTime(P(0),P(1)); }
+S(Sleep) { Sleep(a[0]); return 0; }
+S(SleepEx) { return SleepEx(a[0],a[1]); }
+
 S(GetCommandLineW) {
     static WCHAR *command;
     if(!command) {
