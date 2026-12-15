@@ -41,5 +41,12 @@ void WINAPI start(void)
     CHECK(LoadStringW(second_dll,4,text,ARRAYSIZE(text))==6 && text[0]==L'S' && text[5]==L'd',23);
     CHECK(LoadStringW(first_dll,4,text,ARRAYSIZE(text))==5 && text[0]==L'F' && text[4]==L't',24);
     CHECK(LoadStringW(NULL,4,text,ARRAYSIZE(text))==8 && text[0]==L'U' && text[7]==L'd',25);
+    const DWORD flags=FORMAT_MESSAGE_FROM_HMODULE|FORMAT_MESSAGE_IGNORE_INSERTS;
+    CHECK(FormatMessageW(flags,first_dll,42,0x409,text,ARRAYSIZE(text),NULL)==5 &&
+          text[0]==L'F' && text[4]==L't',26);
+    CHECK(FormatMessageW(flags,second_dll,42,0,text,ARRAYSIZE(text),NULL)==6 &&
+          text[0]==L'S' && text[5]==L'd',27);
+    CHECK(!FormatMessageW(flags,first_dll,42,0x412,text,ARRAYSIZE(text),NULL),28);
+    CHECK(!FormatMessageW(flags,second_dll,43,0,text,ARRAYSIZE(text),NULL),29);
     ExitProcess(42);
 }

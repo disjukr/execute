@@ -246,8 +246,10 @@ static struct mui_satellite *mui_get_satellite(HMODULE module, const WCHAR *loca
 
 static const void *mui_find_resource(HMODULE module, const LDR_RESOURCE_INFO *info)
 {
-    if (!IS_INTRESOURCE(info->Type) ||
-        (info->Type!=4 && info->Type!=5 && info->Type!=6 && info->Type!=9)) return NULL;
+    if (!IS_INTRESOURCE(info->Type)) return NULL;
+    if (info->Type!=(ULONG_PTR)RT_MENU && info->Type!=(ULONG_PTR)RT_DIALOG &&
+        info->Type!=(ULONG_PTR)RT_STRING && info->Type!=(ULONG_PTR)RT_ACCELERATOR &&
+        info->Type!=(ULONG_PTR)RT_MESSAGETABLE) return NULL;
     const struct mui_resource *neutral=mui_metadata(module,NULL);
     if (!neutral || neutral->file_type!=0x11) return NULL;
     WCHAR locale[LOCALE_NAME_MAX_LENGTH];
