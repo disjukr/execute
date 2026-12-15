@@ -155,6 +155,7 @@ static struct focus_event {
     UINT message;
 } focus_trace[8];
 #ifndef TEST_WINE_WIN32U
+static HHOOK focus_hook_handle;
 static UINT focus_hook_events;
 static CWPSTRUCT focus_hook_message;
 static LRESULT CALLBACK focus_hook(INT code,WPARAM sent,LPARAM param)
@@ -168,6 +169,23 @@ static LRESULT CALLBACK focus_hook(INT code,WPARAM sent,LPARAM param)
     return CallNextHookEx(NULL,code,sent,param);
 }
 #endif
+static void begin_focus_trace(void)
+{
+#ifndef TEST_WINE_WIN32U
+    focus_hook_events=0;
+    focus_hook_handle=SetWindowsHookExW(WH_CALLWNDPROC,focus_hook,NULL,GetCurrentThreadId());
+    if (!focus_hook_handle) ExitProcess(112);
+#endif
+    focus_events=0;
+    record_focus=TRUE;
+}
+static void end_focus_trace(void)
+{
+    record_focus=FALSE;
+#ifndef TEST_WINE_WIN32U
+    if (focus_hook_events!=focus_events || !UnhookWindowsHookEx(focus_hook_handle)) ExitProcess(113);
+#endif
+}
 LRESULT CALLBACK FocusProbeProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
     if (!record_focus || (msg!=WM_KILLFOCUS && msg!=WM_SETFOCUS)) return 0;
@@ -194,11 +212,7 @@ static void check_guest_focus(WCHAR *cmd)
     HWND root=handle(&cmd), a=handle(&cmd), b=handle(&cmd), c=handle(&cmd);
     HWND inactive=handle(&cmd), invalid=handle(&cmd), foreign=handle(&cmd), disabled=handle(&cmd);
     if (ACTIVE()!=root || FOCUS()!=root || FOREGROUND()!=root) ExitProcess(81);
-#ifndef TEST_WINE_WIN32U
-    HHOOK hook=SetWindowsHookExW(WH_CALLWNDPROC,focus_hook,NULL,GetCurrentThreadId());
-    if (!hook) ExitProcess(112);
-#endif
-    record_focus=TRUE;
+    begin_focus_trace();
     SetLastError(125);
     if (SET_FOCUS(a)!=root || FOCUS()!=a || ACTIVE()!=root || FOREGROUND()!=root ||
         focus_events!=2 || GetLastError()!=125) ExitProcess(82);
@@ -222,10 +236,7 @@ static void check_guest_focus(WCHAR *cmd)
         ExitProcess(86);
     check_focus_event(5,c,WM_KILLFOCUS,NULL,NULL);
     if (SET_FOCUS(NULL) || focus_events!=6) ExitProcess(87);
-#ifndef TEST_WINE_WIN32U
-    if (focus_hook_events!=focus_events || !UnhookWindowsHookEx(hook)) ExitProcess(113);
-#endif
-    record_focus=FALSE;
+    end_focus_trace();
 }
 static HWND dialog_item(HWND parent,INT id)
 {
@@ -906,14 +917,14 @@ void start(void)
     check_gui_thread(0,owner,owner);
     SetLastError(723);
     if (DLG_ID(owner) || dialog_item(owner,17) || GetLastError()!=723) ExitProcess(100);
-    record_focus=TRUE;
+    begin_focus_trace();
     SetLastError(125);
     if (SET_FOCUS(owner)!=owner || SET_FOCUS(NULL)!=owner || FOCUS() || ACTIVE()!=owner ||
         SET_FOCUS(owner) || FOCUS()!=owner || FOREGROUND()!=owner || GetLastError()!=125 ||
         focus_events!=2) ExitProcess(88);
     check_focus_event(0,owner,WM_KILLFOCUS,NULL,NULL);
     check_focus_event(1,owner,WM_SETFOCUS,NULL,owner);
-    record_focus=FALSE;
+    end_focus_trace();
     check_class(owner,L"WindowIdentityFixture",21);
 #ifndef TEST_WINE_WIN32U
     check_message_caption(owner);
