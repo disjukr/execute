@@ -76,10 +76,11 @@ static HRESULT WINAPI context_activate(IInspectable *self,IInspectable **out)
 }
 static const struct { IInspectableVtbl base; composition_create create; }
     ui_context_factory_methods={CONTEXT_BASE,context_activate};
+static HRESULT WINAPI ui_context_for_content(IInspectable *self,IInspectable *root,IInspectable **out);
 static const struct {
     IInspectableVtbl base;
-    composition_create create;
+    __typeof__(&ui_context_for_content) for_content;
     __typeof__(&ui_context_for_window) for_window;
-} ui_context_statics_methods={CONTEXT_BASE,context_activate,ui_context_for_window};
+} ui_context_statics_methods={CONTEXT_BASE,ui_context_for_content,ui_context_for_window};
 static IInspectable ui_context_factory={&ui_context_factory_methods.base},ui_context_statics={&ui_context_statics_methods.base};
 #undef CONTEXT_BASE

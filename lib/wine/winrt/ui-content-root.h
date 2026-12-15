@@ -41,6 +41,16 @@ CONTENT_ROOT_GET(site)
 CONTENT_ROOT_GET(island)
 #undef CONTENT_ROOT_GET
 static const void *const content_root_methods[]={COMPOSITION_VALUE_METHODS,content_root_context};
+static HRESULT WINAPI ui_context_for_content(IInspectable *self,IInspectable *root,IInspectable **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!root) return E_INVALIDARG;
+    /* IUIContentRoot already owns a context. Invoke the interface rather
+     * than assuming that the caller passed our private layout. */
+    typedef HRESULT (WINAPI *get_context)(IInspectable *,IInspectable **);
+    return ((get_context *)root->lpVtbl)[6](root,out);
+}
 static const void *const content_root_partner_methods[]={COMPOSITION_VALUE_METHODS,content_root_site,
     content_root_island,value_no_activation};
 static const void *const content_root_close_methods[]={COMPOSITION_VALUE_METHODS,content_root_close};
