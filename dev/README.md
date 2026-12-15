@@ -330,6 +330,15 @@ includes stage times, file counts and bytes read. The default timeout for
 this test is 25 minutes. It stops after verifying movement and does not
 score a lap.
 
+To test steering on a slow emulator, add `--tm-frame-ms 94` to the solo
+command. This sets the optional `d3d9FrameBudgetMs` launch parameter. After
+a successful D3D9 Present, the group's monotonic clock runs at normal speed
+for the chosen budget and at 1/64 speed for any excess until the next frame.
+This keeps input timestamps, tick counts, relative waits and the performance
+counter together. UTC, external I/O and the report's elapsed times stay on
+the host clock. Closing the last presenting device restores normal speed.
+Leave the option unset for real-time performance measurements.
+
 For Windows 7 Chess Titans (AMD64), place `chess.exe`, `chess.dll` and
 `en-US/chess.exe.mui` together. The 90-second test waits for the default
 camera and both pawn ranks, dismisses the tip and selects e2. It checks

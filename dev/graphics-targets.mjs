@@ -13,7 +13,7 @@ import {sampleSolo, createSoloDriver} from "./trackmania-solo.mjs";
 import {targets, apis, compilerFiles, uiFonts} from "../lib/tests/graphics-inputs.js";
 
 const {values} = parseArgs({options:{"tm-solo":{type:"boolean"},...Object.fromEntries(
-  ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir"].map(name=>[name,{type:"string"}]))}});
+  ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir","tm-frame-ms"].map(name=>[name,{type:"string"}]))}});
 const solo=!!values["tm-solo"];
 const selected = ["aio","tm","chess"].filter(name=>values[name]);
 if (selected.length!==1 || (values.api && (selected[0]!=="aio" || !apis.includes(values.api))))
@@ -23,6 +23,9 @@ const api=target==="aio" ? values.api ?? "dx11" : undefined;
 const label=api ? target+"-"+api : target;
 const runtime=resolve(values.runtime ?? "build/windows-tests");
 if (solo && target!=="tm") throw Error("--tm-solo requires --tm FILE");
+const frameMs=values["tm-frame-ms"]===undefined ? undefined : Number(values["tm-frame-ms"]);
+if (frameMs!==undefined && (!solo || !Number.isFinite(frameMs) || frameMs<1 || frameMs>1000))
+  throw Error("--tm-frame-ms requires --tm-solo and a frame budget between 1 and 1000 ms");
 const limit=solo ? 3600000 : 600000;
 const timeout=Number(values.timeout ?? (solo ? 1500000 : target==="chess" ? 90000 : 30000));
 if (!Number.isInteger(timeout) || timeout<1000 || timeout>limit) throw Error("Expected timeout in ms between 1000 and "+limit);
@@ -220,9 +223,9 @@ async function run(call) {
     }
   }
   const {port}=server.address();
-  const params=new URLSearchParams({target,...(solo && {solo:"1"}),...(api && {api}),...(compiler && {compiler:"local"}),...(fonts && {fonts:"local"})});
+  const params=new URLSearchParams({target,...(solo && {solo:"1"}),...(frameMs && {frameMs}),...(api && {api}),...(compiler && {compiler:"local"}),...(fonts && {fonts:"local"})});
   const url="http://127.0.0.1:"+port+prefix+page+"?"+params;
-  const report={target,api,sha256,localCompiler:!!compiler,localFonts:!!fonts,changedSamples:0,longestAnimationMs:0};
+  const report={target,api,sha256,d3d9FrameBudgetMs:frameMs,localCompiler:!!compiler,localFonts:!!fonts,changedSamples:0,longestAnimationMs:0};
   const driver=solo && createSoloDriver(call,capture,report,sleep);
   if (solo) await call("Emulation.setFocusEmulationEnabled",{enabled:true});
   const expression="("+sample.toString()+")("+(target==="chess")+","+(solo ? sampleSolo.toString() : "false")+")";

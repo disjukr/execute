@@ -93,6 +93,8 @@ interface LaunchOptions {
   display: HTMLElement;
   assetsURL?: string | URL;
   locale?: ExecuteLocale;
+  /** Slow guest monotonic time beyond this D3D9 frame budget, in milliseconds. Disabled by default. */
+  d3d9FrameBudgetMs?: number;
   audioState?: EventTarget;
   isMuted?: () => boolean;
   fileSystem: ExecuteFileSystem;
@@ -112,6 +114,7 @@ export async function runExecutable(
     display,
     assetsURL = "./execute-runtime/",
     locale = "ja_JP",
+    d3d9FrameBudgetMs,
     audioState,
     isMuted,
     fileSystem,
@@ -126,6 +129,10 @@ export async function runExecutable(
     onOutput = () => {},
   }: LaunchOptions,
 ) {
+  if (d3d9FrameBudgetMs !== undefined &&
+      (!Number.isFinite(d3d9FrameBudgetMs) || d3d9FrameBudgetMs < 1 || d3d9FrameBudgetMs > 1000)) {
+    throw new RangeError("d3d9FrameBudgetMs must be between 1 and 1000 milliseconds");
+  }
   if (!globalThis.crossOriginIsolated) {
     throw new Error(
       "Execute requires a cross-origin isolated page (COOP: same-origin and COEP: require-corp).",
@@ -248,6 +255,7 @@ export async function runExecutable(
     {
       display,
       d3d9,
+      d3d9FrameBudgetMs,
       d3d11,
       runtimeVulkan: !isI386(image),
       runtimeD3D11: preview,
