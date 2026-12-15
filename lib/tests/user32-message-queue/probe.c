@@ -126,7 +126,7 @@ static int check_client_frame(void)
     return 0;
 }
 
-static BOOL custom_hit;
+static UINT custom_hit,enter_move,exit_move;
 static LRESULT WINAPI probe_window(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (message==WM_CREATE) {
@@ -135,8 +135,10 @@ static LRESULT WINAPI probe_window(HWND hwnd, UINT message, WPARAM wparam, LPARA
         return 0;
     }
     if (message==WM_COMMAND) return GetWindowLongPtrW(hwnd,GWLP_USERDATA);
-    if (custom_hit && message==WM_NCHITTEST) return HTMAXBUTTON;
-    if (custom_hit && message>=WM_NCMOUSEMOVE && message<=WM_NCLBUTTONUP) return 0;
+    if (custom_hit && message==WM_NCHITTEST) return custom_hit;
+    if (message==WM_ENTERSIZEMOVE) ++enter_move;
+    if (message==WM_EXITSIZEMOVE) ++exit_move;
+    if (custom_hit==HTMAXBUTTON && message>=WM_NCMOUSEMOVE && message<=WM_NCLBUTTONUP) return 0;
     if (message == WM_SHOWWINDOW) {
         if (wparam) ++shown_count;
         else ++hidden_count;
@@ -295,7 +297,7 @@ static int check_mouse(HWND hwnd)
     query.dwFlags=TME_QUERY;
     if (!TrackMouseEvent(&query) || query.hwndTrack || query.dwFlags) return 55;
 
-    custom_hit=TRUE;
+    custom_hit=HTMAXBUTTON;
     dc=GetDC(hwnd);
     marker=CreateSolidBrush(RGB(55,155,105));
     if (!dc || !marker || !FillRect(dc,&mark,marker) || !ReleaseDC(hwnd,dc) || !DeleteObject(marker)) return 107;
@@ -324,7 +326,20 @@ static int check_mouse(HWND hwnd)
         DispatchMessageW(&msg);
     } while (msg.message!=WM_NCMOUSELEAVE);
     if (msg.hwnd!=hwnd || msg.wParam || msg.lParam) return 115;
-    custom_hit=FALSE;
+    RECT before,after;
+    custom_hit=HTCAPTION;
+    dc=GetDC(hwnd);
+    marker=CreateSolidBrush(RGB(17,137,157));
+    if (!GetWindowRect(hwnd,&before) || !dc || !marker || !FillRect(dc,&mark,marker) ||
+        !ReleaseDC(hwnd,dc) || !DeleteObject(marker)) return 116;
+    while (!exit_move) {
+        if (GetMessageW(&msg,NULL,0,0)!=TRUE) return 117;
+        DispatchMessageW(&msg);
+    }
+    custom_hit=0;
+    if (enter_move!=1 || exit_move!=1 || GetCapture() || !GetWindowRect(hwnd,&after) ||
+        after.left!=before.left+16 || after.top!=before.top+10 ||
+        after.right!=before.right+16 || after.bottom!=before.bottom+10) return 118;
     return 0;
 }
 

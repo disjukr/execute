@@ -2155,6 +2155,9 @@ static int send_pointer_input(unsigned tid,unsigned hwnd,int x,int y,unsigned bu
     current=w->thread;
     struct send_hardware_message_request req={.win=hwnd,.input.type=INPUT_MOUSE};
     req.input.mouse.x=x; req.input.mouse.y=y;
+    /* Keep the event's physical point even when an earlier queued motion
+     * causes a captured window to move before this message is retrieved. */
+    req.input.mouse.info=((uint64_t)(unsigned)screen_y<<32)|(unsigned)screen_x;
     req.input.mouse.flags=MOUSEEVENTF_ABSOLUTE|MOUSEEVENTF_MOVE|buttons;
     struct send_hardware_message_reply reply;
     clear_error();
@@ -2460,12 +2463,9 @@ static unsigned read_message(unsigned tid,unsigned flags,unsigned hwnd,unsigned 
             if (identify_mouse && hardware_reply.source.device==IMDT_MOUSE && hardware_reply.source.origin==IMO_HARDWARE) {
                 struct window *w=get_user_object(reply.win,NTUSER_OBJ_WINDOW);
                 if (w && w->thread==current) {
-                    int64_t x=reply.x,y=reply.y;
-                    pointer_client_origin(w,&x,&y);
-                    if (x>=INT_MIN && x<=INT_MAX && y>=INT_MIN && y<=INT_MAX) {
-                        reply.x=x; reply.y=y;
-                        kind=pointer_capture_target(w) ? 6 : 3;
-                    }
+                    reply.x=(int)(unsigned)hardware_reply.info;
+                    reply.y=(int)((uint64_t)hardware_reply.info>>32);
+                    kind=pointer_capture_target(w) ? 6 : 3;
                 }
             }
         }

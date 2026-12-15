@@ -2666,6 +2666,7 @@ BOOL WINAPI DrawFocusRect(HDC dc,const RECT *rect)
 #define TRACE_(channel) TRACE
 #include "wine-user32-accelerators.inc"
 #undef TRACE_
+#include "user32-frame-track.h"
 #endif
 LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
@@ -2710,8 +2711,19 @@ LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
     if (msg==WM_MOUSEACTIVATE) return MA_ACTIVATE;
     if (msg==WM_CLOSE) { DestroyWindow(hwnd); return 0; }
 #ifdef _WIN64
+    if (msg==WM_NCLBUTTONDOWN) {
+        if (w==HTCAPTION) return SendMessageW(hwnd,WM_SYSCOMMAND,SC_MOVE+HTCAPTION,l);
+        if (w>=HTLEFT && w<=HTBOTTOMRIGHT)
+            return SendMessageW(hwnd,WM_SYSCOMMAND,SC_SIZE+w-HTLEFT+WMSZ_LEFT,l);
+    }
+    if (msg==WM_NCLBUTTONDBLCLK && w==HTCAPTION && (GetWindowLongW(hwnd,GWL_STYLE)&WS_MAXIMIZEBOX))
+        return SendMessageW(hwnd,WM_SYSCOMMAND,IsZoomed(hwnd) ? SC_RESTORE : SC_MAXIMIZE,l);
     if (msg==WM_SYSCOMMAND) {
         const UINT command=w&0xfff0;
+        if (command==SC_MOVE || command==SC_SIZE) {
+            track_frame(hwnd,command,w&15,l);
+            return 0;
+        }
         WNDPROC proc=window_procedure(hwnd);
         if (command==SC_CLOSE && proc) return CallWindowProcW(proc,hwnd,WM_CLOSE,0,0);
         if (command==SC_MAXIMIZE || command==SC_RESTORE) {
