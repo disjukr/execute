@@ -50,7 +50,7 @@ try {
     },
   };
   const args = target === "aio" ? ["--cube", api, "--bench", "3"] : [];
-  const code = await runExecutable({path, cwd, args, d3d11Preview: target === "interop" || (target === "aio" && ["dx10", "dx11"].includes(api))}, {
+  const code = await runExecutable({path, cwd, args, d3d11Preview: target === "interop" || (target === "aio" && ["dx10", "dx11", "dx12"].includes(api))}, {
     assetsURL: "../assets/", display, fileSystem, isMuted: () => true,
     signal: new AbortController().signal,
     onOutput(chunk) {

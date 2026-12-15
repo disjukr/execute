@@ -85,6 +85,7 @@ static DWORD last_adapter_cookie;
 
 #if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_DXGI_HWND_FIXTURE)
 #define EXECUTE_DXGI_MEDIA
+#include "d3d12-bridge.h"
 static const IDXGIFactoryMediaVtbl factory_media_vtbl;
 #endif
 struct dxgi_factory {
@@ -414,6 +415,19 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_swapchain_hwnd(IDXGIFactory4 *ifac
         const DXGI_SWAP_CHAIN_DESC1 *desc,const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen,
         IDXGIOutput *output,IDXGISwapChain1 **out)
 {
+#ifdef EXECUTE_DXGI_MEDIA
+    if (!out) return E_INVALIDARG;
+    *out=NULL;
+    if (!device || !hwnd || !desc) return DXGI_ERROR_INVALID_CALL;
+    if (!output && (!fullscreen || fullscreen->Windowed)) {
+        struct queue_provider *provider=NULL;
+        if (SUCCEEDED(IUnknown_QueryInterface(device,&queue_provider_id,(void **)&provider)) && provider) {
+            HRESULT hr=provider->lpVtbl->CreateSwapChain(provider,iface,hwnd,desc,out);
+            provider->lpVtbl->Release(provider);
+            return hr;
+        }
+    }
+#endif
     return dxgi_factory_no_swapchain(out);
 }
 

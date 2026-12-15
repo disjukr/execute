@@ -7,6 +7,8 @@
 
 #define CHECK(expr) do { if (!(expr)) ExitProcess(1000+__LINE__); } while (0)
 
+#include "d3d12-probe.h"
+
 void start(void)
 {
     HMODULE dll=LoadLibraryA("d3d10.dll");
@@ -81,5 +83,6 @@ void start(void)
         CHECK(((UINT *)((BYTE *)pixels.pData+y*pixels.RowPitch))[x]==0xffff0000);
     ID3D10Texture2D_Unmap(stage,0);
     CHECK(ID3D10Texture2D_Release(stage)==0);
+    check_d3d12();
     ExitProcess(42);
 }
