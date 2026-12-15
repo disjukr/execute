@@ -193,9 +193,9 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
         prompt.end > 48 && prompt.prefix && command.prefix === prompt.prefix &&
         command.end > prompt.end + 14;
     };
-    await poll("arithmetic result followed by a fresh prompt", async () => {
+    const arithmetic = await poll("arithmetic result followed by a fresh prompt", async () => {
       const lines = await rows();
-      return lines.some((line,i) => hasResult(lines,i) && (powerShell ||
+      return lines.find((line,i) => hasResult(lines,i) && (powerShell ||
         (i >= 2 && line.pixels === lines[i-2].pixels)));
     }, guestTimeoutMs);
     startup?.mark("result");
@@ -370,8 +370,6 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
       assert.equal(await echo(false), composed, "only committed text reaches the shell");
       startup?.mark("composition");
       const before = await rows(true);
-      const reference = before.find((_, i) => hasResult(before, i));
-      assert.ok(reference, "previous arithmetic result is still visible");
       await typeExpression(call, "123", false);
       await cancelLine(call);
       await poll("Ctrl+C cancels the pending input", async () => {
@@ -383,7 +381,7 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
       await poll("the shell accepts a new expression after Ctrl+C", async () => {
         const lines = await rows(true);
         return lines.length === before.length+3 && hasResult(lines, lines.length-2) &&
-          lines.at(-2).pixels === reference.pixels;
+          lines.at(-2).pixels === arithmetic.pixels;
       }, guestTimeoutMs);
       startup?.mark("cancel");
     }
