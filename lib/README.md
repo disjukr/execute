@@ -99,10 +99,17 @@ registry provider. Registry operations need an explicitly supplied provider and
 are limited to its keys, allowed access, and supported operations. Value payloads
 are limited to 64 KiB. A provider can also supply `writeValue` to accept updates
 on existing keys, `createKey` to create nonvolatile keys, and `deleteKey` to
-delete keys without subkeys. Optional `enumerateValue` and `queryKeyInfo`
-methods serve value enumeration and key metadata. AMD64 native registry syscalls
-and Unicode Win32 registry APIs use the same provider. Host registry access
-requires an explicit provider with that capability.
+delete keys without subkeys. Optional `enumerateValue`, `enumerateKey`, and
+`queryKeyInfo` methods serve values, subkeys, and key metadata. AMD64 native
+registry syscalls and Unicode Win32 registry APIs use the same provider.
+
+Remote providers may also implement `enumerateValues` and `enumerateKeys`.
+After a single lookup, the next consecutive index on the same open handle
+can fetch up to 64 entries in native order. A shorter page is valid. Return an
+empty array at the end. A seek, restart, close, or guest mutation discards
+pending entries. Changes made outside the guest during an enumeration can
+be visible on the next page or restart. Leave the batch methods undefined
+to query the provider at every index.
 
 ## License
 

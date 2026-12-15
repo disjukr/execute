@@ -56,8 +56,14 @@ export interface ExecuteRegistry {
   writeValue?(key: RegistryKey, name: string, value: RegistryValue, signal: AbortSignal): MaybePromise<void>;
   /** Return the named value at this zero-based enumeration index. */
   enumerateValue?(key: RegistryKey, index: number, signal: AbortSignal): MaybePromise<(RegistryValue & { name: string }) | undefined>;
+  /** Optional read-ahead for consecutive indices on one open handle.
+   * Return up to count entries in enumeration order, or an empty array at the end. */
+  enumerateValues?(key: RegistryKey, index: number, count: number, signal: AbortSignal):
+    MaybePromise<readonly (RegistryValue & { name: string })[]>;
   /** Return the immediate child key at a zero-based enumeration index. */
   enumerateKey?(key: RegistryKey, index: number, signal: AbortSignal): MaybePromise<RegistrySubkey | undefined>;
+  /** Optional consecutive subkeys, with the same contract as enumerateValues. */
+  enumerateKeys?(key: RegistryKey, index: number, count: number, signal: AbortSignal): MaybePromise<readonly RegistrySubkey[]>;
   /** Return metadata for this key. String lengths use UTF-16 units, data lengths use bytes. */
   queryKeyInfo?(key: RegistryKey, signal: AbortSignal): MaybePromise<RegistryKeyInfo | undefined>;
   /** Delete this key only. Reject keys that still contain subkeys. */
@@ -110,8 +116,55 @@ function writeFullKeyInfo(info: RegistryKeyInfo, buffer: SharedArrayBuffer) {
   return ok([size]);
 }
 
+// Keep at most one contiguous page of each kind per desktop. An isolated
+// lookup, restart or seek always goes to the provider. Only the same open
+// handle can consume the next item, and mutations invalidate in-flight reads.
+type RegistryHandle = { key: RegistryKey; access: number; deleted?: boolean };
+function enumerator<T>(
+  signal: AbortSignal,
+  single: (key: RegistryKey, index: number, signal: AbortSignal) => MaybePromise<T | undefined>,
+  page?: (key: RegistryKey, index: number, count: number, signal: AbortSignal) => MaybePromise<readonly T[]>,
+) {
+  type Scan = { owner: RegistryHandle; next: number; items: readonly T[]; pos: number };
+  let scan: Scan | undefined;
+  return {
+    reset(owner?: RegistryHandle) {
+      if (!owner || scan?.owner === owner) scan = undefined;
+    },
+    async read(owner: RegistryHandle | undefined, key: RegistryKey, index: number) {
+      if (!owner || !page) return single({ ...key }, index, signal);
+      const current = scan?.owner === owner && scan.next === index ? scan : undefined;
+      if (current && current.pos < current.items.length) {
+        current.next++;
+        return current.items[current.pos++];
+      }
+      // Do not read ahead for callers that only probe the first item.
+      // While the request is pending, a close, seek or write can drop it.
+      const pending: Scan = { owner, next:-1, items:[], pos:0 };
+      scan = pending;
+      let result: T | undefined;
+      if (current) {
+        const count = Math.min(64, 0x100000000 - index);
+        const items = await page({ ...key }, index, count, signal);
+        if (!Array.isArray(items) || items.length > count) throw Error("Invalid registry page");
+        pending.items = items;
+        pending.pos = 1;
+        result = items[0];
+      } else {
+        result = await single({ ...key }, index, signal);
+      }
+      if (result !== undefined) pending.next = index + 1;
+      return result;
+    },
+  };
+}
+
 export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
-  type Handles = Map<number, { key: RegistryKey; access: number; deleted?: boolean }>;
+  type Handles = Map<number, RegistryHandle>;
+  const values = provider.enumerateValue && enumerator(signal,
+    provider.enumerateValue.bind(provider), provider.enumerateValues?.bind(provider));
+  const keys = provider.enumerateKey && enumerator(signal,
+    provider.enumerateKey.bind(provider), provider.enumerateKeys?.bind(provider));
   type Watch = {
     pid: number;
     handle: number;
@@ -133,6 +186,8 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
     for (const watch of watches.values()) if (predicate(watch)) watch.finish(status);
   }
   function changes(key: RegistryKey, filter: number) {
+    keys?.reset();
+    values?.reset();
     const path=key.path.toUpperCase();
     finishWatches(watch => {
       if (!(watch.filter&filter) || watch.key.view!==key.view || watch.key.hive!==key.hive) return false;
@@ -144,6 +199,8 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
     changes({...key,path:key.path.slice(0,Math.max(0,key.path.lastIndexOf("\\")))},1);
   }
   function release(pid?: number) {
+    keys?.reset();
+    values?.reset();
     for (const [id,watch] of watches) if (pid===undefined || watch.pid===pid) {
       watch.finish(995);
       watches.delete(id);
@@ -165,6 +222,8 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
     const hive = hives.get(req.handle);
     const opened = handles.get(req.handle);
     if (!hive && !opened) return failure(6);
+    if (opened && req.op !== "registryEnumValue") values?.reset(opened);
+    if (opened && req.op !== "registryEnumKey") keys?.reset(opened);
     if (req.op === "registryClose") {
       finishWatches(watch=>watch.pid===pid && watch.handle===req.handle,0);
       handles.delete(req.handle);
@@ -254,10 +313,10 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
         return ok();
       }
       if (req.op === "registryEnumValue") {
-        if (!provider.enumerateValue) return failure(50);
+        if (!values) return failure(50);
         if (opened && !(opened.access & 1)) return failure(5);
         if (!uint32(req.index)) return failure(87);
-        const value = await provider.enumerateValue({ ...base }, req.index, signal);
+        const value = await values.read(opened, base, req.index);
         if (!live()) return failure(5);
         if (!value) return failure(259);
         if (!validName(value.name) || !uint32(value.type) || !(value.bytes instanceof Uint8Array))
@@ -283,11 +342,11 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
         return writeFullKeyInfo(info,req.buffer);
       }
       if (req.op === "registryEnumKey") {
-        if (!provider.enumerateKey) return failure(50);
+        if (!keys) return failure(50);
         if (opened && !(opened.access & 8)) return failure(5); // KEY_ENUMERATE_SUB_KEYS
         if (!uint32(req.index) || ![0,1,2].includes(req.infoClass)) return failure(87);
         if (req.index>0x7fffffff) return failure(259);
-        const child=await provider.enumerateKey({ ...base },req.index,signal);
+        const child=await keys.read(opened,base,req.index);
         if (!live()) return failure(5);
         if (!child) return failure(259);
         if (!validName(child.name) || !child.name || child.name.includes("\\") ||
