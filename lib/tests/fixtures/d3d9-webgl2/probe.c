@@ -516,7 +516,7 @@ void start(void)
     require(IDirect3DDevice9_TestCooperativeLevel(dev)==D3D_OK,94);
     require(IDirect3DDevice9_SetFVF(dev,D3DFVF_XYZ)==D3DERR_INVALIDCALL,70);
     require(IDirect3DDevice9_SetFVF(dev,D3DFVF_XYZRHW|D3DFVF_DIFFUSE)==D3D_OK,71);
-    require(IDirect3DDevice9_SetRenderState(dev,D3DRS_CULLMODE,D3DCULL_CW)==D3DERR_INVALIDCALL,72);
+    require(IDirect3DDevice9_SetRenderState(dev,D3DRS_CULLMODE,0)==D3DERR_INVALIDCALL,72);
     require(IDirect3DDevice9_SetRenderState(dev,D3DRS_CULLMODE,D3DCULL_NONE)==D3D_OK,73);
     require(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0x00ff0000,1,0)==D3D_OK,74);
     require(IDirect3DDevice9_BeginScene(dev)==D3D_OK,75);

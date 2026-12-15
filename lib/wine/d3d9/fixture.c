@@ -11,6 +11,7 @@
 #include <d3d9.h>
 static const GUID unknown_iid={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 #include <stddef.h>
+#include <stdint.h>
 
 unsigned GuiRequest(HWND,unsigned,unsigned,const void *);
 enum legacy_cmd { LEGACY_OPEN=1, LEGACY_CLEAR, LEGACY_DRAW, LEGACY_PRESENT, LEGACY_STATUS, LEGACY_CLOSE, LEGACY_RESET, LEGACY_VERTEX_UPLOAD, LEGACY_VERTEX_DRAW, LEGACY_VERTEX_RETIRE,
@@ -81,6 +82,13 @@ struct fixture_swap {
     struct fixture_device *device;
     D3DPRESENT_PARAMETERS params;
 };
+#include "wine-d3d9-state.inc"
+struct fixed_state {
+    unsigned int rs[D3DRS_BLENDOPALPHA+1];
+    uint32_t stage[8][D3DTSS_CONSTANT+1],sampler[WINED3D_MAX_COMBINED_SAMPLERS][D3DSAMP_DMAPOFFSET+1];
+    D3DMATERIAL9 material;
+    D3DMATRIX texture_matrix[8];
+};
 struct fixture_device {
     IDirect3DDevice9 iface;
     IDirect3D9 *parent;
@@ -88,15 +96,14 @@ struct fixture_device {
     LONG refs;
     UINT target;
     HWND hwnd;
-    BOOL scene,cull_none,initialized,strip_attested,scissor_attested,viewport_attested;
-    DWORD fvf,z_enable,z_write,lighting;
+    BOOL scene,initialized,strip_attested,scissor_attested,viewport_attested;
+    DWORD fvf;
+    struct fixed_state state;
     struct legacy_xyz_draw xyz;
     UINT target_width,target_height;
     BOOL auto_depth;
     D3DVIEWPORT9 viewport;
     RECT scissor;
-    DWORD scissor_enabled,color_write_mask;
-    struct legacy_blend { DWORD enabled,source,dest,op; } blend;
     struct fixture_swap swap;
     struct fixture_surface back[3],depth;
     BOOL depth_bound;
@@ -249,12 +256,13 @@ static UINT swap_options(const D3DPRESENT_PARAMETERS *p)
 static void reset_transforms(struct fixture_device *device,BOOL auto_depth)
 {
     device->auto_depth=!!auto_depth;
-    device->z_enable=auto_depth ? D3DZB_TRUE : D3DZB_FALSE;
-    device->z_write=TRUE;
-    device->lighting=TRUE;
-    device->blend=(struct legacy_blend){FALSE,D3DBLEND_ONE,D3DBLEND_ZERO,D3DBLENDOP_ADD};
-    for (UINT i=0;i<3;i++) {
-        D3DMATRIX *m=&device->xyz.matrix[i];
+    __stosb((BYTE *)&device->state,0,sizeof(device->state));
+    init_default_render_states(device->state.rs);
+    device->state.rs[D3DRS_ZENABLE]=auto_depth ? D3DZB_TRUE : D3DZB_FALSE;
+    init_default_sampler_states(device->state.sampler);
+    for (UINT i=0;i<8;i++) init_default_texture_state(i,device->state.stage[i]);
+    for (UINT i=0;i<11;i++) {
+        D3DMATRIX *m=i<3 ? &device->xyz.matrix[i] : &device->state.texture_matrix[i-3];
         *m=(D3DMATRIX){0};
         m->_11=m->_22=m->_33=m->_44=1.f;
     }
@@ -291,7 +299,6 @@ static HRESULT WINAPI factory_CreateDevice(IDirect3D9 *iface,UINT adapter,D3DDEV
     device->target_width=p.BackBufferWidth; device->target_height=p.BackBufferHeight;
     device->viewport=(D3DVIEWPORT9){0,0,p.BackBufferWidth,p.BackBufferHeight,0.0f,1.0f};
     device->scissor=(RECT){0,0,(LONG)p.BackBufferWidth,(LONG)p.BackBufferHeight};
-    device->color_write_mask=COLOR_WRITE_ALL;
     IDirect3D9_AddRef(iface);
     *out=&device->iface;
     return D3D_OK;
@@ -540,7 +547,7 @@ static HRESULT WINAPI device_DrawPrimitive(IDirect3DDevice9 *iface,D3DPRIMITIVET
 {
     struct fixture_device *device=device_impl(iface);
     const struct fixture_buffer *vertex=device->stream;
-    if (!device->scene || draw_layout(device)!=LEGACY_FVF || !device->cull_none || !device->initialized ||
+    if (!device->scene || draw_layout(device)!=LEGACY_FVF || device->state.rs[D3DRS_CULLMODE]!=D3DCULL_NONE || !device->initialized ||
         kind!=D3DPT_TRIANGLELIST || count!=1 || !vertex || vertex->locked || vertex->size<60 || device->stream_stride!=20 ||
         device->stream_offset>vertex->size-60 || first>(vertex->size-device->stream_offset-60)/20)
         return D3DERR_INVALIDCALL;
@@ -574,7 +581,7 @@ static HRESULT WINAPI device_DrawIndexedPrimitive(IDirect3DDevice9 *iface,D3DPRI
     struct fixture_device *device=device_impl(iface);
     const struct fixture_buffer *vertex=device->stream,*indices=device->indices;
     const BOOL strip=kind==D3DPT_TRIANGLESTRIP;
-    if (!device->scene || draw_layout(device)!=LEGACY_FVF || !device->cull_none || !device->initialized ||
+    if (!device->scene || draw_layout(device)!=LEGACY_FVF || device->state.rs[D3DRS_CULLMODE]!=D3DCULL_NONE || !device->initialized ||
             (strip ? (!primitives || primitives>16) : (kind!=D3DPT_TRIANGLELIST || primitives!=1)) ||
             !vertex || !indices ||
             vertex->locked || indices->locked || vertex->size<60 || device->stream_stride!=20) return D3DERR_INVALIDCALL;
@@ -623,15 +630,13 @@ static HRESULT WINAPI device_Reset(IDirect3DDevice9 *iface,D3DPRESENT_PARAMETERS
     device->target_width=width; device->target_height=height;
     device->viewport=(D3DVIEWPORT9){0,0,width,height,0.0f,1.0f};
     device->scissor=(RECT){0,0,(LONG)width,(LONG)height};
-    device->scissor_enabled=FALSE;
-    device->color_write_mask=COLOR_WRITE_ALL;
     /* Renderer retired the old bindings atomically when Reset committed. */
     for (UINT i=0;i<BUFFER_KIND_COUNT;i++)
         for (struct fixture_buffer *b=device->buffers[i];b;b=b->next) b->token=0;
     bind_buffer(&device->stream,NULL);
     bind_buffer(&device->indices,NULL);
     device->stream_offset=device->stream_stride=0;
-    device->scene=device->fvf=device->cull_none=device->initialized=FALSE;
+    device->scene=device->fvf=device->initialized=FALSE;
     reset_transforms(device,p.EnableAutoDepthStencil);
     *parameters=p;
     return D3D_OK;
@@ -667,6 +672,7 @@ static HRESULT WINAPI device_GetFVF(IDirect3DDevice9 *iface,DWORD *fvf)
 }
 static D3DMATRIX *transform_slot(struct fixture_device *device,D3DTRANSFORMSTATETYPE which)
 {
+    if (which>=D3DTS_TEXTURE0 && which<=D3DTS_TEXTURE7) return &device->state.texture_matrix[which-D3DTS_TEXTURE0];
     switch ((DWORD)which) {
     case D3DTS_WORLD: return &device->xyz.matrix[0];
     case D3DTS_VIEW: return &device->xyz.matrix[1];
@@ -706,7 +712,7 @@ static HRESULT set_scissor(struct fixture_device *device,const RECT *rect,DWORD 
         .address=(UINT64)(UINT_PTR)&state}));
     if (SUCCEEDED(hr)) {
         device->scissor=state.rect;
-        device->scissor_enabled=enabled;
+        device->state.rs[D3DRS_SCISSORTESTENABLE]=enabled;
     }
     return hr;
 }
@@ -714,7 +720,7 @@ static HRESULT WINAPI device_SetScissorRect(IDirect3DDevice9 *iface,const RECT *
 {
     if (!rect) return D3DERR_INVALIDCALL;
     struct fixture_device *device=device_impl(iface);
-    return set_scissor(device,rect,device->scissor_enabled);
+    return set_scissor(device,rect,device->state.rs[D3DRS_SCISSORTESTENABLE]);
 }
 static HRESULT WINAPI device_GetScissorRect(IDirect3DDevice9 *iface,RECT *rect)
 {
@@ -729,32 +735,7 @@ static HRESULT color_write(struct fixture_device *device,UINT mode,DWORD mask)
     const struct legacy_color_write payload={mode,device->target,mask,0};
     return legacy_status(GuiRequest(device->hwnd,0xffff0101u,4,&payload));
 }
-static HRESULT WINAPI device_GetRenderState(IDirect3DDevice9 *iface,D3DRENDERSTATETYPE state,DWORD *value)
-{
-    if (!value) return D3DERR_INVALIDCALL;
-    switch (state) {
-    case D3DRS_ALPHABLENDENABLE: *value=device_impl(iface)->blend.enabled; return S_OK;
-    case D3DRS_SRCBLEND: *value=device_impl(iface)->blend.source; return S_OK;
-    case D3DRS_DESTBLEND: *value=device_impl(iface)->blend.dest; return S_OK;
-    case D3DRS_BLENDOP: *value=device_impl(iface)->blend.op; return S_OK;
-    case D3DRS_ZENABLE: *value=device_impl(iface)->z_enable; return S_OK;
-    case D3DRS_ZWRITEENABLE: *value=device_impl(iface)->z_write; return S_OK;
-    case D3DRS_LIGHTING: *value=device_impl(iface)->lighting; return S_OK;
-    case D3DRS_CULLMODE: *value=device_impl(iface)->cull_none ? D3DCULL_NONE : D3DCULL_CCW; return S_OK;
-    default: break;
-    }
-    if (state==D3DRS_COLORWRITEENABLE) {
-        struct fixture_device *device=device_impl(iface);
-        const HRESULT hr=color_write(device,COLOR_WRITE_QUERY,0);
-        if (SUCCEEDED(hr)) *value=device->color_write_mask;
-        return hr;
-    }
-    if (state!=D3DRS_SCISSORTESTENABLE) return D3DERR_NOTAVAILABLE;
-    struct fixture_device *device=device_impl(iface);
-    const HRESULT hr=require_scissor(device);
-    if (SUCCEEDED(hr)) *value=device->scissor_enabled;
-    return hr;
-}
+#include "d3d9-state.h"
 static HRESULT require_viewport(struct fixture_device *device)
 {
     if (device->viewport_attested) return device_TestCooperativeLevel(&device->iface);
@@ -790,48 +771,6 @@ static HRESULT WINAPI device_GetViewport(IDirect3DDevice9 *iface,D3DVIEWPORT9 *v
     if (SUCCEEDED(hr)) *viewport=device->viewport;
     return hr;
 }
-static HRESULT WINAPI device_SetRenderState(IDirect3DDevice9 *iface,D3DRENDERSTATETYPE state,DWORD value)
-{
-    if (state==D3DRS_ALPHABLENDENABLE || state==D3DRS_SRCBLEND ||
-        state==D3DRS_DESTBLEND || state==D3DRS_BLENDOP) {
-        struct fixture_device *dev=device_impl(iface);
-        struct legacy_blend blend=dev->blend;
-        if (state==D3DRS_ALPHABLENDENABLE) blend.enabled=!!value;
-        else if (state==D3DRS_SRCBLEND) blend.source=value;
-        else if (state==D3DRS_DESTBLEND) blend.dest=value;
-        else blend.op=value;
-        if (blend.source<D3DBLEND_ZERO || blend.source>D3DBLEND_SRCALPHASAT ||
-            blend.dest<D3DBLEND_ZERO || blend.dest>D3DBLEND_INVDESTCOLOR ||
-            blend.op<D3DBLENDOP_ADD || blend.op>D3DBLENDOP_MAX) return D3DERR_INVALIDCALL;
-        HRESULT hr=legacy_status(legacy_send(dev->hwnd,(struct legacy_request){
-            .command=LEGACY_BLEND,.resource=dev->target,.width=blend.enabled,
-            .height=blend.source|(blend.dest<<4)|(blend.op<<8)}));
-        if (SUCCEEDED(hr)) dev->blend=blend;
-        return hr;
-    }
-    if (state==D3DRS_COLORWRITEENABLE) {
-        if (value&~COLOR_WRITE_ALL) return D3DERR_INVALIDCALL;
-        struct fixture_device *device=device_impl(iface);
-        const HRESULT hr=color_write(device,COLOR_WRITE_SET,value);
-        if (SUCCEEDED(hr)) device->color_write_mask=value;
-        return hr;
-    }
-    if (state==D3DRS_SCISSORTESTENABLE) {
-        struct fixture_device *device=device_impl(iface);
-        return set_scissor(device,&device->scissor,value);
-    }
-    if (state==D3DRS_ZENABLE) {
-        if (value>D3DZB_TRUE) return D3DERR_INVALIDCALL;
-        device_impl(iface)->z_enable=value;
-        return S_OK;
-    }
-    if (state==D3DRS_ZWRITEENABLE) { device_impl(iface)->z_write=!!value; return S_OK; }
-    if (state==D3DRS_LIGHTING) { device_impl(iface)->lighting=!!value; return S_OK; }
-    if (state!=D3DRS_CULLMODE || value!=D3DCULL_NONE) return D3DERR_INVALIDCALL;
-    const HRESULT hr=device_TestCooperativeLevel(iface);
-    if (SUCCEEDED(hr)) device_impl(iface)->cull_none=TRUE;
-    return hr;
-}
 static HRESULT WINAPI device_Clear(IDirect3DDevice9 *iface,DWORD count,const D3DRECT *rects,DWORD flags,
         D3DCOLOR color,float z,DWORD stencil)
 {
@@ -856,15 +795,15 @@ static HRESULT WINAPI device_DrawPrimitiveUP(IDirect3DDevice9 *iface,D3DPRIMITIV
         const void *vertices,UINT stride)
 {
     struct fixture_device *device=device_impl(iface);
-    if (!device->scene || !device->cull_none || !device->initialized ||
+    if (!device->scene || device->state.rs[D3DRS_CULLMODE]!=D3DCULL_NONE || !device->initialized ||
         kind!=D3DPT_TRIANGLELIST || !count || !vertices) return D3DERR_INVALIDCALL;
     struct legacy_request q={.resource=device->target};
     if (draw_layout(device)==XYZ_FVF) {
-        if (device->lighting || count>65536/48 || stride!=16) return D3DERR_INVALIDCALL;
+        if (device->state.rs[D3DRS_LIGHTING] || count>65536/48 || stride!=16) return D3DERR_INVALIDCALL;
         device->xyz.vertices=(UINT_PTR)vertices;
         q.command=LEGACY_DRAW_XYZ;
         q.width=count;
-        q.height=device->depth_bound && device->z_enable ? (device->z_write ? 3 : 1) : 0;
+        q.height=device->depth_bound && device->state.rs[D3DRS_ZENABLE] ? (device->state.rs[D3DRS_ZWRITEENABLE] ? 3 : 1) : 0;
         q.address=(UINT_PTR)&device->xyz;
         q.bytes=sizeof(device->xyz.matrix)+count*48;
     } else {

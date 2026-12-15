@@ -184,6 +184,7 @@ static FARPROC required(HMODULE module,const char *name)
 }
 
 #include "cabinet-probe.h"
+#include "d3d9-state-probe.h"
 #include "oleaut32-probe.h"
 #include "named-section-probe.h"
 #include "uia-hwnd-probe.h"
@@ -2011,7 +2012,9 @@ void start(void)
         IDirect3DSurface9_Release(second);
         IDirect3DSurface9_Release(depth);
         IDirect3DSwapChain9_Release(chain);
+        check_d3d9_state(device);
         if (FAILED(IDirect3DDevice9_Reset(device,&pp))) ExitProcess(936);
+        check_d3d9_state(device);
         IDirect3DTexture9 *tex;
         IDirect3DBaseTexture9 *bound;
         IDirect3DSurface9 *level;
