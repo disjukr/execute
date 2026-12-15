@@ -14,7 +14,7 @@ struct fixture_texture {
     IDirect3DTexture9 iface;
     LONG refs;
     struct fixture_device *device;
-    DWORD levels,lod,priority,allocation;
+    DWORD levels,lod,priority,allocation,bindings;
     struct texture_level mip[TEXTURE_LEVELS];
 };
 static const IDirect3DTexture9Vtbl texture_vtbl;
@@ -28,11 +28,17 @@ static void destroy_texture(struct fixture_texture *texture)
         if (texture->mip[i].pixels) HeapFree(GetProcessHeap(),0,texture->mip[i].pixels);
     HeapFree(GetProcessHeap(),0,texture);
 }
-static void bind_texture(struct fixture_device *dev,struct fixture_texture *next)
+static void bind_texture(struct fixture_device *dev,UINT slot,struct fixture_texture *next)
 {
-    struct fixture_texture *old=dev->texture;
-    dev->texture=next;
-    if (old && old!=next && !old->refs) destroy_texture(old);
+    struct fixture_texture *old=dev->textures[slot];
+    if (old==next) return;
+    dev->textures[slot]=next;
+    if (next) ++next->bindings;
+    if (old && !--old->bindings && !old->refs) destroy_texture(old);
+}
+static void unbind_textures(struct fixture_device *dev)
+{
+    for (UINT i=0;i<ARRAYSIZE(dev->textures);++i) bind_texture(dev,i,NULL);
 }
 static ULONG WINAPI texture_AddRef(IDirect3DTexture9 *iface)
 {
@@ -51,7 +57,7 @@ static ULONG WINAPI texture_Release(IDirect3DTexture9 *iface)
     LONG refs=InterlockedDecrement(&t->refs);
     if (!refs) {
         if (t->mip[0].surface.desc.Pool==D3DPOOL_DEFAULT) --dev->external_buffers;
-        if (dev->texture!=t) destroy_texture(t);
+        if (!t->bindings) destroy_texture(t);
         device_Release(&dev->iface);
     }
     return refs;
@@ -229,20 +235,22 @@ static HRESULT WINAPI device_SetTexture(IDirect3DDevice9 *iface,DWORD stage,IDir
 {
     struct fixture_device *dev=device_impl(iface);
     struct fixture_texture *t=owned_texture(dev,base);
-    if (stage) return D3DERR_INVALIDCALL;
+    UINT slot=sampler_slot(stage);
+    if (slot>=ARRAYSIZE(dev->textures)) return D3DERR_INVALIDCALL;
     if (base && (!t || t->mip[0].surface.desc.Pool>D3DPOOL_MANAGED)) return D3DERR_INVALIDCALL;
     if (dev->recording) {
-        dev->recording->texture=TRUE;
-        block_hold(&dev->recording->tex,base);
+        dev->recording->textures[slot]=TRUE;
+        block_hold(&dev->recording->tex[slot],base);
         return D3D_OK;
     }
-    bind_texture(dev,t);
+    bind_texture(dev,slot,t);
     return D3D_OK;
 }
 static HRESULT WINAPI device_GetTexture(IDirect3DDevice9 *iface,DWORD stage,IDirect3DBaseTexture9 **out)
 {
-    if (!out || stage) return D3DERR_INVALIDCALL;
-    struct fixture_texture *t=device_impl(iface)->texture;
+    UINT slot=sampler_slot(stage);
+    if (!out || slot>=WINED3D_MAX_COMBINED_SAMPLERS) return D3DERR_INVALIDCALL;
+    struct fixture_texture *t=device_impl(iface)->textures[slot];
     *out=(IDirect3DBaseTexture9 *)t;
     if (t) texture_AddRef(&t->iface);
     return D3D_OK;

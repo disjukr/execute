@@ -8,7 +8,7 @@ static struct fixture_block *block_impl(IDirect3DStateBlock9 *iface)
 static void block_destroy(struct fixture_block *block)
 {
     block_hold(&block->vertex_decl,NULL);
-    block_hold(&block->tex,NULL);
+    for (UINT i=0;i<ARRAYSIZE(block->tex);++i) block_hold(&block->tex[i],NULL);
     block_hold(&block->vb,NULL);
     block_hold(&block->ib,NULL);
     HeapFree(GetProcessHeap(),0,block);
@@ -47,7 +47,15 @@ static HRESULT WINAPI block_Capture(IDirect3DStateBlock9 *iface)
     struct fixture_block *b=block_impl(iface);
     struct fixture_device *dev=b->device;
     if (dev->recording) return D3DERR_INVALIDCALL;
-    __movsb((BYTE *)&b->state,(const BYTE *)&dev->state,sizeof(b->state));
+    if (b->all_lights) __movsb((BYTE *)&b->state,(const BYTE *)&dev->state,sizeof(b->state));
+    else {
+        const SIZE_T skip=sizeof(b->state.lights);
+        __movsb((BYTE *)&b->state+skip,(const BYTE *)&dev->state+skip,sizeof(b->state)-skip);
+        for (UINT i=0;i<ARRAYSIZE(b->lights);++i) if (b->lights[i]) {
+            struct fixed_light *l=lookup_light(&dev->state,b->state.lights[i].index,FALSE);
+            if (l) b->state.lights[i]=*l;
+        }
+    }
     __movsb((BYTE *)b->matrix,(const BYTE *)dev->xyz.matrix,sizeof(b->matrix));
     b->vp=dev->viewport;
     b->rect=dev->scissor;
@@ -55,7 +63,8 @@ static HRESULT WINAPI block_Capture(IDirect3DStateBlock9 *iface)
         b->fvf=dev->fvf;
         block_hold(&b->vertex_decl,dev->declaration);
     }
-    if (b->texture) block_hold(&b->tex,dev->texture);
+    for (UINT i=0;i<ARRAYSIZE(b->tex);++i)
+        if (b->textures[i]) block_hold(&b->tex[i],dev->textures[i]);
     if (b->stream) {
         b->offset=dev->stream_offset;
         b->stride=dev->stream_stride;
@@ -90,11 +99,20 @@ static HRESULT WINAPI block_Apply(IDirect3DStateBlock9 *iface)
     for (UINT i=0;i<3;++i)
         if (b->transforms&(1u<<i)) dev->xyz.matrix[i]=b->matrix[i];
     if (b->material) dev->state.material=b->state.material;
+    for (UINT i=0;i<ARRAYSIZE(b->lights);++i) {
+        const struct fixed_light *l=b->state.lights+i;
+        if (!l->defined) continue;
+        if ((b->all_lights || (b->lights[i]&1)) &&
+            FAILED(hr=device_SetLight(&dev->iface,l->index,&l->value))) return hr;
+        if ((b->all_lights || (b->lights[i]&2)) &&
+            FAILED(hr=device_LightEnable(&dev->iface,l->index,l->enabled))) return hr;
+    }
     if (b->decl) {
         bind_declaration(dev,(struct fixture_declaration *)b->vertex_decl);
         dev->fvf=b->fvf;
     }
-    if (b->texture) bind_texture(dev,(struct fixture_texture *)b->tex);
+    for (UINT i=0;i<ARRAYSIZE(b->tex);++i)
+        if (b->textures[i]) bind_texture(dev,i,(struct fixture_texture *)b->tex[i]);
     if (b->stream) {
         bind_buffer(&dev->stream,(struct fixture_buffer *)b->vb);
         dev->stream_offset=b->offset;
@@ -121,11 +139,13 @@ static HRESULT WINAPI device_CreateStateBlock(IDirect3DDevice9 *iface,D3DSTATEBL
     if (dev->recording || type<D3DSBT_ALL || type>D3DSBT_VERTEXSTATE) return D3DERR_INVALIDCALL;
     struct fixture_block *b=new_block(dev);
     if (!b) return E_OUTOFMEMORY;
+    b->all_lights=type!=D3DSBT_PIXELSTATE;
     if (type==D3DSBT_ALL) {
         __stosb(b->rs,1,sizeof(b->rs));
         __stosb((BYTE *)b->stage,1,sizeof(b->stage));
         __stosb((BYTE *)b->sampler,1,sizeof(b->sampler));
-        b->material=b->viewport=b->scissor=b->decl=b->texture=b->stream=b->indices=TRUE;
+        b->material=b->viewport=b->scissor=b->decl=b->stream=b->indices=TRUE;
+        __stosb(b->textures,1,sizeof(b->textures));
         b->transforms=0x7ff;
     } else {
         BOOL vertex=type==D3DSBT_VERTEXSTATE;

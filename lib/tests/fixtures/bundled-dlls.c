@@ -2037,11 +2037,14 @@ void start(void)
         *(DWORD *)mapped.pBits=0xffaabbcc;
         if (FAILED(IDirect3DTexture9_UnlockRect(tex,1)) ||
             FAILED(IDirect3DDevice9_SetTexture(device,0,(IDirect3DBaseTexture9 *)tex)) ||
+            FAILED(IDirect3DDevice9_SetTexture(device,1,(IDirect3DBaseTexture9 *)tex)) ||
+            IDirect3DDevice9_SetTexture(device,16,(IDirect3DBaseTexture9 *)tex)!=D3DERR_INVALIDCALL ||
             IDirect3DTexture9_Release(tex)!=1 ||
             FAILED(IDirect3DSurface9_LockRect(level,&mapped,NULL,D3DLOCK_READONLY)) ||
             ((DWORD *)mapped.pBits)[1]!=0xffaabbcc || FAILED(IDirect3DSurface9_UnlockRect(level)) ||
             IDirect3DSurface9_Release(level)!=0 ||
-            FAILED(IDirect3DDevice9_GetTexture(device,0,&bound)) || bound!=(IDirect3DBaseTexture9 *)tex ||
+            FAILED(IDirect3DDevice9_SetTexture(device,0,NULL)) ||
+            FAILED(IDirect3DDevice9_GetTexture(device,1,&bound)) || bound!=(IDirect3DBaseTexture9 *)tex ||
             FAILED(IDirect3DDevice9_Reset(device,&pp))) ExitProcess(938);
         if (FAILED(IDirect3DTexture9_LockRect(tex,1,&mapped,NULL,D3DLOCK_READONLY)) ||
             ((DWORD *)mapped.pBits)[1]!=0xffaabbcc || FAILED(IDirect3DTexture9_UnlockRect(tex,1)) ||

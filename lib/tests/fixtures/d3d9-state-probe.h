@@ -26,6 +26,24 @@ static void check_d3d9_state(IDirect3DDevice9 *dev)
 
 static void check_d3d9_blocks(IDirect3DDevice9 *dev)
 {
+    D3DLIGHT9 light={.Type=D3DLIGHT_POINT,.Attenuation0=-1};
+    BOOL enabled;
+    IDirect3DStateBlock9 *lights;
+    if (IDirect3DDevice9_SetLight(dev,37,&light)!=D3DERR_INVALIDCALL ||
+        IDirect3DDevice9_GetLight(dev,37,&light)!=D3DERR_INVALIDCALL ||
+        FAILED(IDirect3DDevice9_LightEnable(dev,37,TRUE)) ||
+        FAILED(IDirect3DDevice9_GetLight(dev,37,&light)) || light.Type!=D3DLIGHT_DIRECTIONAL ||
+        light.Direction.z!=1.f || light.Diffuse.r!=1.f ||
+        FAILED(IDirect3DDevice9_GetLightEnable(dev,37,&enabled)) || enabled!=128 ||
+        FAILED(IDirect3DDevice9_BeginStateBlock(dev)) ||
+        FAILED(IDirect3DDevice9_LightEnable(dev,37,FALSE)) ||
+        FAILED(IDirect3DDevice9_EndStateBlock(dev,&lights))) ExitProcess(975);
+    light.Diffuse.r=0.25f;
+    if (FAILED(IDirect3DDevice9_SetLight(dev,37,&light)) ||
+        FAILED(IDirect3DStateBlock9_Apply(lights)) ||
+        FAILED(IDirect3DDevice9_GetLightEnable(dev,37,&enabled)) || enabled ||
+        FAILED(IDirect3DDevice9_GetLight(dev,37,&light)) || light.Diffuse.r!=0.25f ||
+        IDirect3DStateBlock9_Release(lights)) ExitProcess(976);
     IDirect3DStateBlock9 *all,*pixel,*vertex,*recorded;
     IDirect3DDevice9 *owner;
     IDirect3DVertexBuffer9 *vb,*stream;

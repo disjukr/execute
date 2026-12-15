@@ -83,7 +83,13 @@ struct fixture_swap {
     D3DPRESENT_PARAMETERS params;
 };
 #include "wine-d3d9-state.inc"
+struct fixed_light {
+    DWORD index;
+    BOOL defined,enabled;
+    D3DLIGHT9 value;
+};
 struct fixed_state {
+    struct fixed_light lights[32];
     unsigned int rs[D3DRS_BLENDOPALPHA+1];
     uint32_t stage[8][D3DTSS_CONSTANT+1],sampler[WINED3D_MAX_COMBINED_SAMPLERS][D3DSAMP_DMAPOFFSET+1];
     D3DMATERIAL9 material;
@@ -95,12 +101,13 @@ struct fixture_block {
     struct fixture_device *device;
     struct fixed_state state;
     BYTE rs[D3DRS_BLENDOPALPHA+1],stage[8][D3DTSS_CONSTANT+1],sampler[WINED3D_MAX_COMBINED_SAMPLERS][D3DSAMP_DMAPOFFSET+1];
-    BOOL material,viewport,scissor,decl,texture,stream,indices;
+    BOOL material,viewport,scissor,decl,stream,indices,all_lights;
+    BYTE textures[WINED3D_MAX_COMBINED_SAMPLERS],lights[32];
     UINT transforms,fvf,offset,stride;
     D3DMATRIX matrix[3];
     D3DVIEWPORT9 vp;
     RECT rect;
-    IUnknown *vertex_decl,*tex,*vb,*ib;
+    IUnknown *vertex_decl,*tex[WINED3D_MAX_COMBINED_SAMPLERS],*vb,*ib;
 };
 static void block_hold(IUnknown **slot,void *resource)
 {
@@ -130,7 +137,7 @@ struct fixture_device {
     struct fixture_swap swap;
     struct fixture_surface back[3],depth;
     BOOL depth_bound;
-    struct fixture_texture *texture;
+    struct fixture_texture *textures[WINED3D_MAX_COMBINED_SAMPLERS];
     struct fixture_declaration *declaration;
     UINT texture_cursor,texture_bytes;
     UINT stream_offset,stream_stride,external_buffers;
@@ -210,7 +217,8 @@ static void bind_buffer(struct fixture_buffer **binding,struct fixture_buffer *n
     if (previous && previous!=new && !previous->refs) destroy_buffer(previous);
 }
 static void bind_declaration(struct fixture_device *,struct fixture_declaration *);
-static void bind_texture(struct fixture_device *,struct fixture_texture *);
+static void unbind_textures(struct fixture_device *);
+static UINT sampler_slot(DWORD sampler);
 static ULONG WINAPI device_Release(IDirect3DDevice9 *iface)
 {
     struct fixture_device *device=device_impl(iface);
@@ -220,7 +228,7 @@ static ULONG WINAPI device_Release(IDirect3DDevice9 *iface)
         bind_buffer(&device->stream,NULL);
         bind_buffer(&device->indices,NULL);
         bind_declaration(device,NULL);
-        bind_texture(device,NULL);
+        unbind_textures(device);
         legacy_send(device->hwnd,(struct legacy_request){.command=LEGACY_CLOSE,.resource=device->target});
         IDirect3D9_Release(device->parent);
         HeapFree(GetProcessHeap(),0,device);
@@ -661,7 +669,7 @@ static HRESULT WINAPI device_Reset(IDirect3DDevice9 *iface,D3DPRESENT_PARAMETERS
     const UINT next=legacy_send(device->hwnd,(struct legacy_request){.command=LEGACY_RESET,.resource=device->target,.width=width,.height=height,.color=swap_options(&p)});
     if (next<=device->target || next>=LEGACY_VERTEX_TOKEN_FIRST)
         return next>LEGACY_BUFFER_TOKEN_LAST ? legacy_status(next) : D3DERR_INVALIDCALL;
-    bind_texture(device,NULL);
+    unbind_textures(device);
     bind_declaration(device,NULL);
     device->target=next;
     bind_surfaces(device,&p);
