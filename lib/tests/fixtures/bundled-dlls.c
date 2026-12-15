@@ -3,6 +3,7 @@
 #include <winternl.h>
 #include <commctrl.h>
 #include <d3d9.h>
+#include <ddraw.h>
 #include <dxgi.h>
 #include <rpc.h>
 #include <wincrypt.h>
@@ -1937,6 +1938,7 @@ void start(void)
         {L"propsys.dll", "PSGetPropertyDescription"}, {L"combase.dll", "WindowsCreateString"},
         {L"ole32.dll", "CoTaskMemAlloc"}, {L"dxgi.dll", "CreateDXGIFactory1"},
         {L"d3d9.dll", "Direct3DCreate9"}, {L"d3d8.dll", "Direct3DCreate8"},
+        {L"ddraw.dll", "DirectDrawCreateEx"},
     };
     FARPROC funcs[ARRAYSIZE(exports)];
     for (unsigned i=0;i<ARRAYSIZE(exports);i++) {
@@ -1962,6 +1964,22 @@ void start(void)
     static const GUID iid_unknown={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
     if (!d3d8 || IUnknown_QueryInterface(d3d8,&iid_unknown,(void **)&identity)!=S_OK ||
         identity!=d3d8 || IUnknown_Release(identity)!=1 || IUnknown_Release(d3d8)) ExitProcess(927);
+    static const GUID iid_dd7={0x15e65ec0,0x3b9c,0x11d2,{0xb9,0x2f,0x00,0x60,0x97,0x97,0xea,0x5b}};
+    IDirectDraw7 *dd=NULL;
+    IDirectDrawSurface7 *offscreen=NULL;
+    DDSURFACEDESC2 d={.dwSize=sizeof(d),.dwFlags=DDSD_WIDTH|DDSD_HEIGHT|DDSD_CAPS,
+        .dwWidth=5,.dwHeight=4,.ddsCaps.dwCaps=DDSCAPS_OFFSCREENPLAIN|DDSCAPS_SYSTEMMEMORY};
+    DDBLTFX fill={.dwSize=sizeof(fill),.dwFillColor=0x1f4293};
+    RECT area={2,1,4,3};
+    if (((HRESULT (WINAPI *)(GUID *,void **,REFIID,IUnknown *))funcs[8])(NULL,(void **)&dd,&iid_dd7,NULL) ||
+        IDirectDraw7_SetCooperativeLevel(dd,NULL,DDSCL_NORMAL) ||
+        IDirectDraw7_CreateSurface(dd,&d,&offscreen,NULL) ||
+        IDirectDrawSurface7_Blt(offscreen,&area,NULL,NULL,DDBLT_COLORFILL,&fill) ||
+        IDirectDrawSurface7_Lock(offscreen,&area,&d,DDLOCK_READONLY,NULL) ||
+        d.lPitch!=20 || !d.lpSurface || (*(DWORD *)d.lpSurface&0xffffff)!=0x1f4293 ||
+        IDirectDrawSurface7_Blt(offscreen,&area,NULL,NULL,DDBLT_COLORFILL,&fill)!=DDERR_SURFACEBUSY ||
+        IDirectDrawSurface7_Unlock(offscreen,&area) || IDirectDrawSurface7_Release(offscreen) ||
+        IDirectDraw7_Release(dd)) ExitProcess(928);
     IDirect3D9 *d3d=((IDirect3D9 *(WINAPI *)(UINT))funcs[6])(D3D_SDK_VERSION);
     if (!d3d) ExitProcess(24);
     D3DADAPTER_IDENTIFIER9 adapter_id;

@@ -31,12 +31,12 @@ static UINT fixed_stride(DWORD fvf)
     UINT coord_count=(fvf&D3DFVF_TEXCOUNT_MASK)>>D3DFVF_TEXCOUNT_SHIFT,tex_size=0;
     if ((pos!=D3DFVF_XYZ && pos!=D3DFVF_XYZRHW) ||
         (pos==D3DFVF_XYZRHW && (fvf&D3DFVF_NORMAL)) ||
-        (fvf&0xffff&~(D3DFVF_POSITION_MASK|D3DFVF_NORMAL|D3DFVF_DIFFUSE|D3DFVF_SPECULAR|D3DFVF_TEXCOUNT_MASK)) ||
+        (fvf&0xffff&~(D3DFVF_POSITION_MASK|D3DFVF_NORMAL|D3DFVF_PSIZE|D3DFVF_DIFFUSE|D3DFVF_SPECULAR|D3DFVF_TEXCOUNT_MASK)) ||
         coord_count>FIXED_STAGES || (fvf>>(16+2*coord_count))) return 0;
     for (UINT i=0;i<coord_count;++i)
         tex_size+=(((1+(fvf>>(16+2*i)))&3)+1)*4;
     return (pos==D3DFVF_XYZ ? 12 : 16)+(fvf&D3DFVF_NORMAL ? 12 : 0)+
-        (fvf&D3DFVF_DIFFUSE ? 4 : 0)+(fvf&D3DFVF_SPECULAR ? 4 : 0)+
+        (fvf&D3DFVF_PSIZE ? 4 : 0)+(fvf&D3DFVF_DIFFUSE ? 4 : 0)+(fvf&D3DFVF_SPECULAR ? 4 : 0)+
         tex_size;
 }
 static HRESULT publish_fixed(struct fixture_device *dev,struct fixed_binding *binding,
