@@ -1936,7 +1936,7 @@ void start(void)
         {L"comctl32.dll", "ImageList_Create"}, {L"comdlg32.dll", "GetFileTitleW"},
         {L"propsys.dll", "PSGetPropertyDescription"}, {L"combase.dll", "WindowsCreateString"},
         {L"ole32.dll", "CoTaskMemAlloc"}, {L"dxgi.dll", "CreateDXGIFactory1"},
-        {L"d3d9.dll", "Direct3DCreate9"},
+        {L"d3d9.dll", "Direct3DCreate9"}, {L"d3d8.dll", "Direct3DCreate8"},
     };
     FARPROC funcs[ARRAYSIZE(exports)];
     for (unsigned i=0;i<ARRAYSIZE(exports);i++) {
@@ -1957,6 +1957,11 @@ void start(void)
     if (SUCCEEDED(hr)) IDXGIAdapter1_Release(adapter);
     else if (hr!=DXGI_ERROR_NOT_FOUND) ExitProcess(23);
     IDXGIFactory1_Release(factory);
+    IUnknown *d3d8=((IUnknown *(WINAPI *)(UINT))funcs[7])(220);
+    IUnknown *identity=NULL;
+    static const GUID iid_unknown={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+    if (!d3d8 || IUnknown_QueryInterface(d3d8,&iid_unknown,(void **)&identity)!=S_OK ||
+        identity!=d3d8 || IUnknown_Release(identity)!=1 || IUnknown_Release(d3d8)) ExitProcess(927);
     IDirect3D9 *d3d=((IDirect3D9 *(WINAPI *)(UINT))funcs[6])(D3D_SDK_VERSION);
     if (!d3d) ExitProcess(24);
     D3DADAPTER_IDENTIFIER9 adapter_id;
