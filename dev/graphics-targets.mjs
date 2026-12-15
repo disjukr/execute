@@ -9,10 +9,10 @@ import {tmpdir} from "node:os";
 import {basename, dirname, extname, join, resolve} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
-import {targets, apis, compilerFiles} from "../lib/tests/graphics-inputs.js";
+import {targets, apis, compilerFiles, uiFonts} from "../lib/tests/graphics-inputs.js";
 
 const {values} = parseArgs({options:Object.fromEntries(
-  ["runtime","aio","tm","chess","api","timeout","out","compiler-dir"].map(name=>[name,{type:"string"}]))});
+  ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir"].map(name=>[name,{type:"string"}]))});
 const selected = ["aio","tm","chess"].filter(name=>values[name]);
 if (selected.length!==1 || (values.api && (selected[0]!=="aio" || !apis.includes(values.api))))
   throw Error("Use --aio FILE [--api "+apis.join("|")+"] or --tm FILE or --chess FILE");
@@ -22,6 +22,7 @@ const label=api ? target+"-"+api : target;
 const runtime=resolve(values.runtime ?? "build/windows-tests");
 const timeout=Number(values.timeout ?? 30000);
 if (!Number.isInteger(timeout) || timeout<1000 || timeout>600000) throw Error("Expected timeout in ms between 1000 and 600000");
+const fonts=values["fonts-dir"];
 const compiler=values["compiler-dir"];
 if (compiler && !api) throw Error("--compiler-dir requires --aio");
 const input=readFileSync(exe);
@@ -41,6 +42,9 @@ for (const name of targets[target]) {
 }
 if (compiler) {
   for (const name of compilerFiles) files.set("tests/content/aio/"+name,readFileSync(join(compiler,name)));
+}
+if (fonts) {
+  for (const name of uiFonts) files.set("tests/content/fonts/"+name,readFileSync(join(fonts,name)));
 }
 const page="tests/graphics-target.html";
 files.set(page,readFileSync(join(runtime,page)));
@@ -154,9 +158,9 @@ async function run(call) {
       await call("Input.dispatchMouseEvent",{type,x,y,button:"left",clickCount:1});
   }
   const {port}=server.address();
-  const params=new URLSearchParams({target,...(api && {api}),...(compiler && {compiler:"local"})});
+  const params=new URLSearchParams({target,...(api && {api}),...(compiler && {compiler:"local"}),...(fonts && {fonts:"local"})});
   const url="http://127.0.0.1:"+port+prefix+page+"?"+params;
-  const report={target,api,sha256,localCompiler:!!compiler,changedSamples:0};
+  const report={target,api,sha256,localCompiler:!!compiler,localFonts:!!fonts,changedSamples:0};
   const end=Date.now()+timeout;
   await call("Page.navigate",{url});
   let state, captured=false, clicked=false;
@@ -166,6 +170,7 @@ async function run(call) {
     if (value.exceptionDetails) throw Error(value.exceptionDetails.exception?.description);
     state=value.result.value;
     if (!state) continue;
+    if (target==="chess" && state.title && !report.title) await capture("window");
     if (state.title) report.title=state.title;
     if (state.colored) report.firstColorMs ??= state.ms;
     if (state.changed>=32) report.changedSamples++;
@@ -189,6 +194,7 @@ async function run(call) {
     }
   }
   if (!state?.status && !report.dialog) await capture("timeout");
+  if (target==="chess" && state?.status && report.title) await capture("end");
   report.status=state?.status || (report.dialog && !clicked ? "blocked by dialog" : "timed out");
   report.probe=state?.probe;
   report.ok=report.status==="Exit code 0" && clicked && (target==="tm" || (!!api && report.changedSamples>=2));

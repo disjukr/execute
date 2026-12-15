@@ -4,7 +4,7 @@ import { memoryFileSystem } from "../browser/file-system";
 import { runExecutable } from "../browser/launch";
 import "../browser/style.css";
 
-import { targets, apis, compilerFiles } from "./graphics-inputs.js";
+import { targets, apis, compilerFiles, uiFonts } from "./graphics-inputs.js";
 
 const params = new URLSearchParams(location.search);
 const target = (params.get("target") ?? "fixture") as keyof typeof targets;
@@ -13,7 +13,7 @@ const display = document.querySelector("main")!;
 const status = document.querySelector("#graphics-status")!;
 const events: {ms: number, kind: string, title?: string}[] = [];
 const output = new TextDecoder();
-const probe = { events, stdout: "", files: [] as string[] };
+const probe = { events, stdout: "", files: [] as string[], fontReads: [] as string[] };
 Object.assign(window, { graphicsProbe: probe });
 
 try {
@@ -29,9 +29,21 @@ try {
     if (!response.ok) throw Error("Missing input " + name);
     return [cwd + name.replaceAll("/", "\\"), await response.blob()] as const;
   }));
+  if (params.has("fonts")) {
+    for (const name of uiFonts) {
+      const response = await fetch("content/fonts/" + name);
+      if (!response.ok) throw Error("Missing font " + name);
+      initial.push(["C:\\Windows\\Fonts\\" + name, await response.blob()]);
+    }
+  }
   const storage = memoryFileSystem(Object.fromEntries(initial));
   const fileSystem = {
     ...storage,
+    readFile(name: string) {
+      const file = storage.readFile(name);
+      if (file && /^C:\\Windows\\Fonts\\/i.test(name) && !probe.fontReads.includes(name)) probe.fontReads.push(name);
+      return file;
+    },
     writeFile(name: string, data: Uint8Array) {
       if (probe.files.length < 50 && !probe.files.includes(name)) probe.files.push(name);
       return storage.writeFile(name, data);

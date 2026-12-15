@@ -301,10 +301,15 @@ registry. No third-party binaries are checked in.
 
 ```powershell
 node dev/graphics-targets.mjs --tm "C:\Games\TmForever.exe" --out build/screens
-node dev/graphics-targets.mjs --chess "C:\Games\Chess\chess.exe" --out build/screens
+node dev/graphics-targets.mjs --chess "C:\Games\Chess\chess.exe" --fonts-dir "$env:SystemRoot\Fonts" --out build/screens
 node dev/graphics-targets.mjs --aio "C:\Tests\AIO-Graphics-Test-64bit.exe" --api dx9 --out build/screens
 node dev/graphics-targets.mjs --aio "C:\Tests\AIO-Graphics-Test-64bit.exe" --api dx11 --compiler-dir "$env:SystemRoot\System32" --out build/screens
 ```
+
+With `--fonts-dir` the guest also sees the installed regular and bold Segoe UI
+files under `C:\Windows\Fonts`. The report includes the files actually read.
+The runner leaves both fonts on the local machine and copies neither into the
+build. Without this option, the same command exercises the Wine fallback.
 
 The TrackMania Nations Forever probe requires the adjacent files listed in
 [graphics-inputs.js](../lib/tests/graphics-inputs.js). It clicks Cancel at
