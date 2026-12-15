@@ -64,5 +64,11 @@ void start(void)
         ExitProcess(13);
     check_jump(0);
     check_jump(42);
+    /* The old x87 arctangent reduction recursed between 5/12 and 7/17.
+     * Run the actual guest instruction, including the pop of ST(0). */
+    double y=5.0,x=12.0,angle;
+    __asm__ volatile("fldl %1; fldl %2; fpatan; fstpl %0"
+        : "=m"(angle) : "m"(y),"m"(x) : "st","st(1)");
+    if (!(angle>0.39479111969 && angle<0.39479111971)) ExitProcess(15);
     ExitProcess(42);
 }
