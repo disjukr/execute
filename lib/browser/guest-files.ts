@@ -327,7 +327,18 @@ export function guestFiles(fs: ExecuteFileSystem) {
             q.mode === TRUNCATE_EXISTING;
           if (clear) {
             if (!fs.writeFile) return { status: ACCESS_DENIED };
-            await fs.writeFile(path, new Uint8Array());
+            try {
+              await fs.writeFile(path, new Uint8Array());
+            } catch (error) {
+              // A missing parent and a denied create take different paths
+              // in .NET. Only probe on failed creation, never on a hot open.
+              const slash=path.lastIndexOf("\\");
+              if (length===undefined && fs.stat && slash>=2) {
+                const parent=path.slice(0,slash===2 ? 3 : slash);
+                if ((await fs.stat(parent))?.kind!=="directory") return {status:3}; // ERROR_PATH_NOT_FOUND
+              }
+              throw error;
+            }
           }
           if (disposed || exited.has(pid)) return { status: INVALID_HANDLE };
           const id = next;
