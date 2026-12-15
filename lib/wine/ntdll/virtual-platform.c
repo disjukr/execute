@@ -129,6 +129,8 @@ int map_shared_user_data(unsigned processors)
     data->UnparkedProcessorCount = processors;
     /* kwemu models PAUSE as one instruction and RDTSC advances 10 ticks per instruction. */
     data->CyclesPerYield = 10;
+    /* One stable revision for the guest's empty feature override stores. */
+    data->FeatureConfigurationChangeStamp.LowPart = 1;
     data->NXSupportPolicy = NX_SUPPORT_POLICY_OPTIN;
     /* These features are implemented by Execute's AMD64 interpreter and JIT.
      * Leave optional extensions disabled until their guest paths are verified. */

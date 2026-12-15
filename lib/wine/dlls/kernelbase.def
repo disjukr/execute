@@ -877,3 +877,8 @@ DeleteTimerQueueEx @943
 DeleteTimerQueue @944
 SaferIdentifyLevel=execute_SaferIdentifyLevel @945
 SaferGetLevelInformation=execute_SaferGetLevelInformation @946
+ExecuteRtlQueryFeatureConfigurationChangeStamp @947
+ExecuteRtlQueryFeatureConfiguration @948
+ExecuteRtlQueryAllFeatureConfigurations @949
+ExecuteRtlRegisterFeatureConfigurationChangeNotification @950
+ExecuteRtlUnregisterFeatureConfigurationChangeNotification @951

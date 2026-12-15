@@ -1462,6 +1462,51 @@ static void check_event_descriptors(HMODULE kernel)
     if (CreateEventW(&attributes,FALSE,FALSE,NULL) || GetLastError()!=ERROR_INVALID_ACL) ExitProcess(2331);
 }
 
+struct feature_event {
+    HANDLE event;
+    DWORD thread;
+    unsigned calls;
+};
+
+static void WINAPI feature_changed(void *context)
+{
+    struct feature_event *signal=context;
+    signal->thread=GetCurrentThreadId();
+    ++signal->calls;
+    SetEvent(signal->event);
+}
+
+static void check_feature_configuration(HMODULE kernel)
+{
+    HMODULE nt=GetModuleHandleW(L"ntdll.dll");
+    ULONGLONG (WINAPI *version)(void)=(void *)required(nt,"RtlQueryFeatureConfigurationChangeStamp");
+    NTSTATUS (WINAPI *query)(ULONG,ULONG,ULONGLONG *,void *)=
+        (void *)required(nt,"RtlQueryFeatureConfiguration");
+    NTSTATUS (WINAPI *all)(ULONG,ULONGLONG *,void *,SIZE_T *)=
+        (void *)required(nt,"RtlQueryAllFeatureConfigurations");
+    NTSTATUS (WINAPI *watch)(void (WINAPI *)(void *),void *,const ULONGLONG *,HANDLE *)=
+        (void *)required(nt,"RtlRegisterFeatureConfigurationChangeNotification");
+    BOOLEAN (WINAPI *unwatch)(HANDLE)=(void *)required(nt,"RtlUnregisterFeatureConfigurationChangeNotification");
+    ULONGLONG stamp=0,current=version();
+    DWORD output[3]={0x123,0x234,0x345};
+    if (!current || current!=*(volatile DWORD *)0x7ffe0a90 ||
+        query(1,2,&stamp,output)!=(NTSTATUS)0xc000000d || stamp) ExitProcess(861);
+    for (ULONG type=0;type<2;type++) {
+        SIZE_T count=1;
+        if (query(1,type,&stamp,output)!=(NTSTATUS)0xc0000225 || stamp!=current ||
+            all(type,NULL,output,&count) || count || output[0]!=0x123 ||
+            output[1]!=0x234 || output[2]!=0x345) ExitProcess(862);
+    }
+    struct feature_event signal={CreateEventW(NULL,TRUE,FALSE,NULL)};
+    HANDLE stable=NULL,stale=NULL;
+    if (!signal.event || watch(feature_changed,&signal,&current,&stable) || !stable ||
+        WaitForSingleObject(signal.event,0)!=WAIT_TIMEOUT || !unwatch(stable)) ExitProcess(863);
+    stamp=current-1;
+    if (watch(feature_changed,&signal,&stamp,&stale) || !stale || stamp!=current-1 ||
+        WaitForSingleObject(signal.event,5000)!=WAIT_OBJECT_0 || !unwatch(stale) ||
+        signal.calls!=1 || signal.thread==GetCurrentThreadId() || !CloseHandle(signal.event)) ExitProcess(864);
+}
+
 static void check_wine_imports(void)
 {
     SLIST_HEADER list;
@@ -1493,6 +1538,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_feature_configuration(kernel32);
     check_event_descriptors(kernel32);
     check_timer_queues(kernel32);
     check_section_images(kernel32);

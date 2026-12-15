@@ -1287,7 +1287,12 @@
     ["NtDeviceIoControlFile","kernelbase.NtDeviceIoControlFile"],
     ["NtWaitForSingleObject","kernelbase.NtWaitForSingleObject"],
     ["RtlGetNtProductType","kernelbase.RtlGetNtProductType"],
-    ["NtDelayExecution","kernelbase.NtDelayExecution"]
+    ["NtDelayExecution","kernelbase.NtDelayExecution"],
+    ["RtlQueryFeatureConfigurationChangeStamp","kernelbase.ExecuteRtlQueryFeatureConfigurationChangeStamp"],
+    ["RtlQueryFeatureConfiguration","kernelbase.ExecuteRtlQueryFeatureConfiguration"],
+    ["RtlQueryAllFeatureConfigurations","kernelbase.ExecuteRtlQueryAllFeatureConfigurations"],
+    ["RtlRegisterFeatureConfigurationChangeNotification","kernelbase.ExecuteRtlRegisterFeatureConfigurationChangeNotification"],
+    ["RtlUnregisterFeatureConfigurationChangeNotification","kernelbase.ExecuteRtlUnregisterFeatureConfigurationChangeNotification"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

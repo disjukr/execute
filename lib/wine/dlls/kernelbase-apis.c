@@ -1460,3 +1460,4 @@ char WINAPI ExecuteRtlSetThreadPlaceholderCompatibilityMode(char mode)
 }
 
 #include "kernelbase-rtl-platform.h"
+#include "kernelbase-features.h"
