@@ -112,5 +112,64 @@ static void check_gdiplus_bitmap(void)
         bmp.dib.bV4AlphaMask!=0xff000000 || bmp.dib.bV4XPelsPerMeter!=4724 || bmp.dib.bV4YPelsPerMeter!=5669 ||
         bmp.sample[0]!=image[2] || bmp.sample[1]!=image[3] || bmp.sample[2]!=image[0] || bmp.sample[3]!=image[1])
         ExitProcess(149);
+    /* Exercise a real GDI+ graphics surface. The caller retains its pixels
+     * across DC selection, clipping, image alpha blending and worker text. */
+#define GDIP_PROC(name) __typeof__(&name) p##name = (void *)required(graphics,#name)
+    GDIP_PROC(GdipGetImageGraphicsContext);
+    GDIP_PROC(GdipGetDC);
+    GDIP_PROC(GdipReleaseDC);
+    GDIP_PROC(GdipDeleteGraphics);
+    GDIP_PROC(GdipDrawImageRectI);
+    GDIP_PROC(GdipSetClipRectI);
+    GDIP_PROC(GdipResetClip);
+    GDIP_PROC(GdipCreateFontFamilyFromName);
+    GDIP_PROC(GdipDeleteFontFamily);
+    GDIP_PROC(GdipCreateFont);
+    GDIP_PROC(GdipDeleteFont);
+    GDIP_PROC(GdipCreateSolidFill);
+    GDIP_PROC(GdipDeleteBrush);
+    GDIP_PROC(GdipMeasureString);
+    GDIP_PROC(GdipDrawString);
+#undef GDIP_PROC
+    static DWORD surface[96*48];
+    for (UINT i=0;i<96*48;++i) surface[i]=0xff0000ff;
+    GpGraphics *g;
+    GpBitmap *src;
+    HDC dc;
+    DWORD red=0x80ff0000;
+    if (create(96,48,96*4,PixelFormat32bppARGB,(BYTE *)surface,&bitmap)!=Ok ||
+        create(1,1,4,PixelFormat32bppARGB,(BYTE *)&red,&src)!=Ok ||
+        pGdipGetImageGraphicsContext((GpImage *)bitmap,&g)!=Ok ||
+        pGdipGetDC(g,&dc)!=Ok || !dc || pGdipDeleteGraphics(g)!=ObjectBusy ||
+        pGdipReleaseDC(g,dc)!=Ok || pGdipReleaseDC(g,dc)!=InvalidParameter)
+        ExitProcess(901);
+    if (pGdipSetClipRectI(g,1,1,2,2,CombineModeReplace)!=Ok ||
+        pGdipDrawImageRectI(g,(GpImage *)src,0,0,4,4)!=Ok ||
+        surface[0]!=0xff0000ff || surface[97]!=0xff80007f ||
+        surface[194]!=0xff80007f || surface[195]!=0xff0000ff ||
+        pGdipResetClip(g)!=Ok || dispose((GpImage *)src)!=Ok)
+        ExitProcess(902);
+    GpFontFamily *family;
+    GpFont *font;
+    GpSolidFill *fill;
+    GpRectF rect={4,5,90,40}, measured;
+    INT chars,lines;
+    if (pGdipCreateFontFamilyFromName(L"Arial",NULL,&family)!=Ok ||
+        pGdipCreateFont(family,16,FontStyleRegular,UnitPixel,&font)!=Ok ||
+        pGdipDeleteFontFamily(family)!=Ok ||
+        pGdipCreateSolidFill(0xff00ff00,&fill)!=Ok ||
+        pGdipMeasureString(g,L"Test",-1,font,&rect,NULL,&measured,&chars,&lines)!=Ok ||
+        chars!=4 || lines!=1 || measured.Width<15 || measured.Width>90 || measured.Height<10 ||
+        pGdipDrawString(g,L"Test!",4,font,&rect,NULL,(GpBrush *)fill)!=Ok)
+        ExitProcess(903);
+    UINT ink=0;
+    for (UINT y=5;y<48;++y) for (UINT x=0;x<96;++x) {
+        if (!(surface[y*96+x]&0xff00)) continue;
+        if (x<4 || x>=94 || y>=45) ExitProcess(904);
+        ++ink;
+    }
+    if (!ink || pGdipDeleteBrush((GpBrush *)fill)!=Ok || pGdipDeleteFont(font)!=Ok ||
+        pGdipDeleteGraphics(g)!=Ok || dispose((GpImage *)bitmap)!=Ok)
+        ExitProcess(905);
     shutdown(token);
 }

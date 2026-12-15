@@ -198,3 +198,54 @@ INT WINAPI SetDIBitsToDevice(HDC hdc,INT x,INT y,DWORD width,DWORD height,INT sx
     release_dc_ptr(dc);
     return ok ? scans : 0;
 }
+
+/* GDI+ stores straight-alpha BGRA, whereas window surfaces store RGBA and
+ * ordinary GDI DIBs have a reserved high byte. Resolve the destination here
+ * to share the same coordinate mapping, clipping and surface lifetime as GDI.
+ * Source rows belong to the caller and are independent of the destination. */
+BOOL WINAPI ExecuteDrawArgb(HDC hdc,INT x,INT y,INT width,INT height,
+                             const BYTE *pixels,INT stride,INT sw,INT sh,BOOL alpha_bitmap)
+{
+    if (!pixels || sw<=0 || sh<=0 || sw>16384 || sh>16384 ||
+        (stride<0 ? -(INT64)stride : stride)<sw*4 || width<=0 || height<=0) return FALSE;
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    BOOL ok=FALSE;
+    blit_span dst;
+    paint_target target;
+    if (!map_blit_span(dc,x,y,width,height,&dst) || !get_paint_target(dc,&target)) goto done;
+    HRGN clip_handle=dc->hClipRgn;
+    WINEREGION *clip=clip_handle ? GDI_GetObjPtr(clip_handle,NTGDI_OBJ_REGION) : NULL;
+    if ((clip_handle && !clip) || target.dib.bit_count!=32) goto cleanup;
+    BOOL window=copy_format(&target)==COPY_WINDOW_RGBA;
+    RECT area=copy_visible_rect(&dc->device_rect,dst.x,dst.y,dst.w,dst.h);
+    RECT piece;
+    unsigned index=0;
+    if (intersect_rect(&area,&area,&dc->attr->vis_rect))
+    while (next_clip_rect(clip,&index,&area,&piece)) {
+        for (int j=piece.top;j<piece.bottom;++j) {
+            INT row=blit_sample(j,dst.y,dst.h,dst.reverse_y,0,sh,FALSE,TRUE,FALSE);
+            if ((unsigned)row>=sh) continue;
+            const BYTE *in=pixels+(INT_PTR)row*stride;
+            BYTE *out=copy_scanline(&target.dib,j);
+            for (int i=piece.left;i<piece.right;++i) {
+                INT col=blit_sample(i,dst.x,dst.w,dst.reverse_x,0,sw,FALSE,TRUE,TRUE);
+                if ((unsigned)col>=sw) continue;
+                const BYTE *src=in+4*col;
+                if (!src[3]) continue;
+                BYTE *d=out+4*i;
+                unsigned a=src[3]*255, b=(255-src[3])*(alpha_bitmap ? d[3] : 255);
+                for (int k=0;k<3;++k)
+                    d[k]=(a*src[window?2-k:k]+b*d[k]+(a+b)/2)/(a+b);
+                d[3]=(a+b+127)/255;
+            }
+        }
+    }
+    ok=TRUE;
+cleanup:
+    if (clip) GDI_ReleaseObj(clip_handle);
+    release_paint_target(&target);
+done:
+    release_dc_ptr(dc);
+    return ok;
+}

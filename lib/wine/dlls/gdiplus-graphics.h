@@ -1,0 +1,162 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later
+ * Guest HDCs and memory-backed Wine bitmaps. A null HRGN is an infinite clip. */
+struct GpRegion { HRGN handle; };
+
+static const REAL inch_per_mm = 1.0 / 25.4, inch_per_point = 1.0 / 72.0;
+#define SetRect(r,l,t,x,y) (*(r)=(RECT){l,t,x,y})
+#include "wine-gdiplus-graphics.inc"
+#undef SetRect
+
+GpStatus WINGDIPAPI GdipCreateRegion(GpRegion **out)
+{
+    if (!out) return InvalidParameter;
+    *out=calloc(1,sizeof(**out));
+    return *out ? Ok : OutOfMemory;
+}
+GpStatus WINGDIPAPI GdipCreateRegionHrgn(HRGN handle,GpRegion **out)
+{
+    if (!handle || !out) return InvalidParameter;
+    GpStatus status=GdipCreateRegion(out);
+    if (status!=Ok) return status;
+    HRGN copy=CreateRectRgn(0,0,0,0);
+    if (!copy || CombineRgn(copy,handle,NULL,RGN_COPY)==ERROR) {
+        if (copy) DeleteObject(copy);
+        free(*out);
+        *out=NULL;
+        return InvalidParameter;
+    }
+    (*out)->handle=copy;
+    return Ok;
+}
+GpStatus WINGDIPAPI GdipDeleteRegion(GpRegion *region)
+{
+    if (!region) return InvalidParameter;
+    if (region->handle) DeleteObject(region->handle);
+    free(region);
+    return Ok;
+}
+
+GpStatus WINGDIPAPI GdipResetClip(GpGraphics *g)
+{
+    if (!g) return InvalidParameter;
+    if (g->busy) return ObjectBusy;
+    if (g->clip->handle) DeleteObject(g->clip->handle);
+    g->clip->handle=NULL;
+    return Ok;
+}
+
+GpStatus WINGDIPAPI GdipSetClipRegion(GpGraphics *g,GpRegion *region,CombineMode mode)
+{
+    if (!g || !region || (unsigned)mode>CombineModeComplement) return InvalidParameter;
+    if (g->busy) return ObjectBusy;
+    HRGN old=g->clip->handle,source=region->handle;
+    if (mode==CombineModeReplace && !source) return GdipResetClip(g);
+    if (mode==CombineModeIntersect && !source) return Ok;
+    if (mode==CombineModeUnion && (!source || !old)) return GdipResetClip(g);
+    if (!old && mode==CombineModeIntersect) mode=CombineModeReplace;
+    if (mode!=CombineModeReplace && (!source || !old)) return NotImplemented;
+    HRGN result=CreateRectRgn(0,0,0,0);
+    if (!result) return OutOfMemory;
+    static const int operations[]={RGN_COPY,RGN_AND,RGN_OR,RGN_XOR,RGN_DIFF,RGN_DIFF};
+    BOOL reverse=mode==CombineModeReplace || mode==CombineModeComplement;
+    if (CombineRgn(result,reverse?source:old,reverse?old:source,operations[mode])==ERROR) {
+        DeleteObject(result);
+        return GenericError;
+    }
+    g->clip->handle=result;
+    if (old) DeleteObject(old);
+    return Ok;
+}
+GpStatus WINGDIPAPI GdipSetClipRectI(GpGraphics *g,INT x,INT y,INT width,INT height,CombineMode mode)
+{
+    INT right,bottom;
+    if (!g || __builtin_add_overflow(x,width,&right) || __builtin_add_overflow(y,height,&bottom))
+        return InvalidParameter;
+    GpRegion rect={CreateRectRgn(x,y,right,bottom)};
+    if (!rect.handle) return OutOfMemory;
+    GpStatus status=GdipSetClipRegion(g,&rect,mode);
+    DeleteObject(rect.handle);
+    return status;
+}
+
+GpStatus WINGDIPAPI GdipDeleteGraphics(GpGraphics *g)
+{
+    if (!g) return InvalidParameter;
+    if (g->busy) return ObjectBusy;
+    if (g->gdi_clip) DeleteObject(g->gdi_clip);
+    if (g->temp_hdc) DeleteDC(g->temp_hdc);
+    if (g->temp_hbitmap) DeleteObject(g->temp_hbitmap);
+    GdipDeleteRegion(g->clip);
+    free(g);
+    return Ok;
+}
+
+static GpStatus bitmap_dc(GpGraphics *g,HDC *out)
+{
+    if (!g->image || g->image_type!=ImageTypeBitmap) return InvalidParameter;
+    GpBitmap *b=(GpBitmap *)g->image;
+    if (b->lockmode) return ObjectBusy;
+    if (b->width>16384 || b->height>16384 || (UINT64)b->width*b->height>16777216) return OutOfMemory;
+    if (!g->temp_hdc) {
+        BITMAPINFO info={.bmiHeader={sizeof(BITMAPINFOHEADER),b->width,-b->height,1,32,BI_RGB}};
+        HDC dc=CreateCompatibleDC(NULL);
+        if (!dc) return OutOfMemory;
+        void *pixels=NULL;
+        HBITMAP dib=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&pixels,NULL,0);
+        if (!dib || !pixels || !SelectObject(dc,dib)) {
+            DeleteDC(dc);
+            if (dib) DeleteObject(dib);
+            return GenericError;
+        }
+        g->temp_hdc=dc;
+        g->temp_hbitmap=dib;
+        g->temp_hbitmap_width=b->width;
+        g->temp_hbitmap_height=b->height;
+        g->temp_bits=pixels;
+    }
+    if (b->width!=g->temp_hbitmap_width || b->height!=g->temp_hbitmap_height) return WrongState;
+    GpStatus status=convert_pixels(b->width,b->height,b->width*4,g->temp_bits,PixelFormat32bppARGB,
+        NULL,b->stride,b->bits,b->format,b->image.palette);
+    if (status==Ok) *out=g->temp_hdc;
+    return status;
+}
+GpStatus WINGDIPAPI GdipGetDC(GpGraphics *g,HDC *out)
+{
+    if (!g || !out) return InvalidParameter;
+    if (g->busy) return ObjectBusy;
+    HDC dc=g->hdc;
+    if (!dc) {
+        GpStatus status=bitmap_dc(g,&dc);
+        if (status!=Ok) return status;
+    }
+    *out=dc;
+    g->busy=TRUE;
+    return Ok;
+}
+GpStatus WINGDIPAPI GdipReleaseDC(GpGraphics *g,HDC dc)
+{
+    if (!g || !dc || !g->busy || dc!=(g->hdc ? g->hdc : g->temp_hdc)) return InvalidParameter;
+    g->busy=FALSE;
+    if (g->hdc) return Ok;
+    GpBitmap *b=(GpBitmap *)g->image;
+    if (b->width!=g->temp_hbitmap_width || b->height!=g->temp_hbitmap_height) return WrongState;
+    GdiFlush();
+    return convert_pixels(b->width,b->height,b->stride,b->bits,b->format,b->image.palette,
+        b->width*4,g->temp_bits,PixelFormat32bppARGB,NULL);
+}
+
+GpStatus WINGDIPAPI GdipCloneBrush(GpBrush *brush,GpBrush **out)
+{
+    if (!brush || !out) return InvalidParameter;
+    *out=NULL;
+    if (brush->bt==BrushTypeSolidColor)
+        return GdipCreateSolidFill(((GpSolidFill *)brush)->color,(GpSolidFill **)out);
+    return NotImplemented;
+}
+GpStatus WINGDIPAPI GdipDeleteBrush(GpBrush *brush)
+{
+    if (!brush) return InvalidParameter;
+    if (brush->bt!=BrushTypeSolidColor) return NotImplemented;
+    free(brush);
+    return Ok;
+}

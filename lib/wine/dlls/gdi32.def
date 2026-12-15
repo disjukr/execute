@@ -302,4 +302,5 @@ CreateFontW @316
 GetTextExtentPoint32A @317
 TextOutA @318
 ExtTextOutA @319
+ExecuteDrawArgb @320
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME

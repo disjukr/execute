@@ -13,6 +13,7 @@
 #define FIXME(...) ((void)0)
 #define WARN(...) ((void)0)
 #define ERR(...) ((void)0)
+#include <wine/list.h>
 #include "wine-gdiplus-layout.inc"
 
 /* The Wine allocator uses the DLL's process heap. */
@@ -51,3 +52,6 @@ static GpStatus free_image_data(GpImage *image)
 #include "wine-gdiplus-bitmap.inc"
 #include "wine-gdiplus-startup.inc"
 #include "gdiplus-bmp-encoder.h"
+#include "gdiplus-graphics.h"
+#include "gdiplus-images.h"
+#include "gdiplus-text.h"
