@@ -80,8 +80,49 @@ static __attribute__((noinline)) void check_operands(unsigned index)
     if (sum!=40*data[index+1] || environment[5]!=(DWORD)&data[index+1]) ExitProcess(23);
 }
 
+/* Change the exception mask on the same hot instruction stream. The packed
+ * fallback must still be available after the JIT caches the masked operands.
+ * Read and write a double across a 4 KiB boundary on both paths. */
+static BYTE pages[8192] __attribute__((aligned(4096)));
+static __attribute__((noinline)) void transform(unsigned count,WORD control,unsigned index)
+{
+    BYTE *cross=pages+4093;
+    double src[]={-1,2,7,4},out;
+    DWORD env[7];
+    __asm__ volatile (
+        "fldcw %3\n\t"
+        "1: fldl -8(%4,%5,8)\n\t"
+        "fmull 24(%4)\n\t"
+        "fldl 16(%4)\n\t"
+        "fxch %%st(1)\n\t"
+        "faddp\n\t"
+        "fstpl (%6)\n\t"
+        "fldl (%6)\n\t"
+        "fstpl %1\n\t"
+        "decl %0\n\t"
+        "jnz 1b\n\t"
+        "fnstenv %2"
+        : "+&r"(count), "=m"(out), "=m"(env)
+        : "m"(control), "r"(src), "r"(index), "r"(cross)
+        : "st", "st(1)", "memory", "cc");
+    if (out!=src[index-1]*4+7 || env[5]!=(DWORD)&out || (env[0]&0x3f)!=(control&0x3f))
+        ExitProcess(24);
+}
+
+static void check_x87_masks(void)
+{
+    WORD control;
+    __asm__ volatile("fnstcw %0" : "=m"(control));
+    transform(150001,control|0x3f,2);
+    Sleep(1);
+    transform(50003,(control|0x3f)&~1u,3);
+    transform(70001,control|0x3f,1);
+    __asm__ volatile("fldcw %0" : : "m"(control));
+}
+
 void start(void)
 {
+    check_x87_masks();
     check_operands(1);
     check_math(7);
     check_math(500003);

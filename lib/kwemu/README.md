@@ -42,6 +42,11 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
 - `0008` reuses the x87 memory operand address for the saved data pointer.
   Single and double precision loads use the access checks already performed
   for the instruction, including both pages of a split operand.
+- `0009` reuses kwemu's memory operand encoding for common x87 arithmetic
+  and data transfers in shared blocks. One spare slot stores the address
+  calculation. Arithmetic, rounding, memory checks and fault handling stay
+  in kwemu. Each call checks the live exception masks and uses the ordinary
+  packed instruction when precise exception handling is needed.
 
 To update, advance the submodule pin and rebase the numbered patches against
 the new emulator sources. Drop hunks already in upstream, then run

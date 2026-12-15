@@ -1,0 +1,254 @@
+diff --git a/src/x64/tier.zig b/src/x64/tier.zig
+index 478cca7a..071811c9 100644
+--- a/src/x64/tier.zig
++++ b/src/x64/tier.zig
+@@ -261,15 +261,25 @@ const SharedEntry = struct {
+ // A zero offset retains normal unpacking for full blocks and private
+ // fallbacks. The entire slot array is immutable while readers hold it.
+ fn cacheOperands(entry: *SharedEntry, n: usize, used: usize) void {
+-    comptime std.debug.assert(Blocks.max_slots <= 256);
++    // Bit 7 of a generic op's aux distinguishes one x87 address slot
++    // from a full d.Insn. Unmasked operations retain the packed decoder.
++    comptime std.debug.assert(Blocks.max_slots <= 128);
+     const words: [*]Op = @ptrCast(&entry.slots);
+     const raw: [*]const u8 = @ptrCast(words + n);
+     var next = used;
+     for (words[0..n]) |*o| {
+         if (o.h != .generic) continue;
+-        if (next + cross_slots > entry.slots.len) return;
++        if (next >= entry.slots.len) return;
++        const insn = ops.unpackGeneric(o.*, raw + (o.imm & 0xfff)) orelse continue;
++        if (!kwemu.stats_on) if (ops.x87Operand(insn)) |operand| {
++            words[next] = operand;
++            o.aux = @as(u8, @intCast(next)) | 0x80;
++            next += 1;
++            continue;
++        };
++        if (next + cross_slots > entry.slots.len) continue;
+         const dst: *d.Insn = @ptrCast(words + next);
+-        if (!ops.unpackInto(o.*, raw + (o.imm & 0xfff), dst)) continue;
++        dst.* = insn;
+         o.aux = @intCast(next);
+         next += cross_slots;
+     }
+diff --git a/src/x64/ops.zig b/src/x64/ops.zig
+index f2a77e79..00b3bb94 100644
+--- a/src/x64/ops.zig
++++ b/src/x64/ops.zig
+@@ -443,6 +443,19 @@ pub fn memSegment(o: Op) u8 {
+     return if (base == 4 or base == 5 or base == 12 or base == 13) 3 else 4;
+ }
+ 
++// A single spare slot holds the already decoded x87 access. The ordinary
++// op retains all of its packed fields for unmasked exceptions and fallback.
++pub fn x87Operand(insn: d.Insn) ?Op {
++    if (!@import("x87.zig").cacheMasked(insn)) return null;
++    var op = Op{ .h = .generic, .len = insn.len, .sz = insn.op, .d = insn.modrm };
++    if (insn.isReg()) return op;
++    const mem = encodeMem(insn, 0, false) orelse return null;
++    op.e = mem.e;
++    op.aux = mem.idx_seg;
++    op.imm = mem.disp;
++    return op;
++}
++
+ fn encodeMem(insn: d.Insn, next_raw: u64, is_lea: bool) ?MemEnc {
+     if (!insn.has_modrm or insn.isReg() or insn.addr_size == 16 or insn.p_lock) return null;
+     const m = insn.mod();
+diff --git a/src/x64/opexec.zig b/src/x64/opexec.zig
+index 2d98a938..9e92124c 100644
+--- a/src/x64/opexec.zig
++++ b/src/x64/opexec.zig
+@@ -167,7 +167,7 @@ inline fn writeGprSized(r: *Regs, idx: u8, size: u8, val: u64) void {
+     }
+ }
+ 
+-inline fn calcEa(s: c.St, op: Op) u64 {
++inline fn calcOffset(s: c.St, op: Op) u64 {
+     const r = s.r;
+     const base_code: u8 = op.e & 0x1f;
+     const scale: u6 = @truncate((op.e >> 5) & 3);
+@@ -183,7 +183,11 @@ inline fn calcEa(s: c.St, op: Op) u64 {
+     }
+     addr +%= op.imm;
+     if (addr32) addr &= 0xffff_ffff;
+-    return c.segmentAddress(s, ops.memSegment(op), addr);
++    return addr;
++}
++
++inline fn calcEa(s: c.St, op: Op) u64 {
++    return c.segmentAddress(s, ops.memSegment(op), calcOffset(s, op));
+ }
+ 
+ inline fn readScalar(s: c.St, va: u64, size: u8) c.Error!u64 {
+@@ -1137,7 +1141,7 @@ pub noinline fn execVecOp(r: *Regs, op: Op) void {
+ 
+ inline fn fetchGeneric(op: Op, first: [*]const Op, raw: [*]const u8, insn: *d.Insn) bool {
+     if (op.h != .generic) return false;
+-    if (kwemu.shared_x64_decode and op.aux != 0) {
++    if (kwemu.shared_x64_decode and op.aux != 0 and op.aux & 0x80 == 0) {
+         const decoded: *const d.Insn = @ptrCast(first + op.aux);
+         insn.* = decoded.*;
+         return true;
+@@ -1145,6 +1149,25 @@ inline fn fetchGeneric(op: Op, first: [*]const Op, raw: [*]const u8, insn: *d.In
+     return ops.unpackInto(op, raw, insn);
+ }
+ 
++inline fn useCachedX87(r: *const Regs, op: Op) bool {
++    return kwemu.shared_x64_decode and op.h == .generic and op.aux & 0x80 != 0 and r.fpu_cw & 0x3f == 0x3f;
++}
++
++inline fn execCachedX87(s: c.St, operand: Op, next: u64) c.Error!c.Exit {
++    const insn: d.Insn = .{ .op = operand.sz, .modrm = operand.d, .len = operand.len };
++    c.beginInstruction(s);
++    var va: u64 = 0;
++    if (!insn.isReg()) {
++        var mem = operand;
++        // encodeMem uses next_raw=0. Only long mode has RIP-relative addressing.
++        if (mem.e & 0x1f == 17 and s.r.is_compat == 0) mem.imm +%= next;
++        const seg = ops.memSegment(mem);
++        s.priv().mem_segment = seg;
++        va = calcOffset(s, mem) +% c.segBase(s.r, seg);
++    }
++    return x87.execMasked(s, insn, next, va);
++}
++
+ fn genericOp(s: c.St, o: [*]const Op, first_op: [*]const Op, raw_base: [*]const u8, vpage: u64, cap: u64) ?Result {
+     const r = s.r;
+     const cpu = s.m;
+@@ -1153,16 +1176,20 @@ fn genericOp(s: c.St, o: [*]const Op, first_op: [*]const Op, raw_base: [*]const
+     const next_va = c.maskVa(r, cur_va +% o[0].len);
+     // (an op that falls back here keeps other data in imm; its bytes follow the block's previous ones)
+     const raw_at: usize = if (o[0].h == .generic) @intCast(o[0].imm & 0xfff) else o[0].off - first_op[0].off;
+-    var insn: d.Insn = undefined;
+-    if (!fetchGeneric(o[0], first_op, raw_base + raw_at, &insn)) {
+-        var rr: RawReader = .{ .ptr = raw_base + raw_at, .len = o[0].len };
+-        insn = d.decode(&rr, is_compat) catch {
+-            _ = c.ill(s, 0);
+-            return .{ .next = .trap, .op = o, .left = cap };
+-        };
+-    }
+-    countGeneric(cpu, insn, false);
+-    const ex = d.execInsn(s, insn, next_va) catch |err| return accessError(s, err, o, cap);
++    const ex = if (useCachedX87(r, o[0]))
++        execCachedX87(s, first_op[o[0].aux & 0x7f], next_va) catch |err| return accessError(s, err, o, cap)
++    else blk: {
++        var insn: d.Insn = undefined;
++        if (!fetchGeneric(o[0], first_op, raw_base + raw_at, &insn)) {
++            var rr: RawReader = .{ .ptr = raw_base + raw_at, .len = o[0].len };
++            insn = d.decode(&rr, is_compat) catch {
++                _ = c.ill(s, 0);
++                return .{ .next = .trap, .op = o, .left = cap };
++            };
++        }
++        countGeneric(cpu, insn, false);
++        break :blk d.execInsn(s, insn, next_va) catch |err| return accessError(s, err, o, cap);
++    };
+     switch (ex) {
+         .next => {
+             if (cpu.priv.smc != 0 or cpu.priv.x64.debug_changed or r.interrupt_shadow != 0) {
+@@ -1813,6 +1840,12 @@ pub fn jitGeneric(regs_ptr: u64, cpu_ptr: u64, meta: u64, pc_va: u64) callconv(.
+     if (first_op[k].h != .generic) {
+         if (jitScalarFp(.{ .r = r, .h = &cpu.priv.hart, .m = cpu }, first_op[k], pc_va)) |res| return res;
+     }
++    const current = first_op[k];
++    const next_va = c.maskVa(r, pc_va +% len);
++    const s: c.St = .{ .r = r, .h = &cpu.priv.hart, .m = cpu };
++    if (useCachedX87(r, current)) {
++        return finishGeneric(s, execCachedX87(s, first_op[current.aux & 0x7f], next_va), next_va);
++    }
+     var insn: d.Insn = undefined;
+     if (!fetchGeneric(first_op[k], first_op, raw_base + raw_off, &insn)) {
+         var rr: RawReader = .{ .ptr = raw_base + raw_off, .len = len };
+@@ -1832,10 +1865,13 @@ pub fn jitGeneric(regs_ptr: u64, cpu_ptr: u64, meta: u64, pc_va: u64) callconv(.
+         else => false,
+     };
+     if (is_trap) return 1;
+-    const h = &cpu.priv.hart;
+-    const s: c.St = .{ .r = r, .h = h, .m = cpu };
+-    const next_va = c.maskVa(r, pc_va +% len);
+-    const ex = d.execInsn(s, insn, next_va) catch {
++    return finishGeneric(s, d.execInsn(s, insn, next_va), next_va);
++}
++
++inline fn finishGeneric(s: c.St, result: c.Error!c.Exit, next_va: u64) u64 {
++    const cpu = s.m;
++    const r = s.r;
++    const ex = result catch {
+         cpu.finishSmc();
+         return 1;
+     };
+diff --git a/src/x64/x87.zig b/src/x64/x87.zig
+index c91f8a03..6bf1baa2 100644
+--- a/src/x64/x87.zig
++++ b/src/x64/x87.zig
+@@ -1533,6 +1533,32 @@ const X87State = struct {
+     }
+ };
+ 
++// Cache only the ordinary arithmetic and load/store cases. These cannot
++// change RFLAGS, the control word or TF, nor suppress a result with every
++// exception masked. Illegal encodings and all control ops use exec as usual.
++pub fn cacheMasked(insn: d.Insn) bool {
++    if (insn.map != .one or insn.is_vex or insn.op < 0xd8 or insn.op > 0xde or !d.validEncoding(insn)) return false;
++    const reg = (insn.modrm >> 3) & 7;
++    return switch (insn.op) {
++        0xd8, 0xdc => true,
++        0xd9, 0xdd => if (insn.isReg()) insn.modrm <= 0xcf else reg == 0 or reg == 2 or reg == 3,
++        0xde => insn.isReg() and (insn.modrm <= 0xd7 or insn.modrm >= 0xe0),
++        else => false,
++    };
++}
++
++pub fn execMasked(s: c.St, insn: d.Insn, next: u64, va: u64) c.Error!c.Exit {
++    const result = try execOperation(s, insn, va);
++    if (result != .trap) recordPointers(s.r, insn, next, va);
++    return result;
++}
++
++inline fn recordPointers(r: *c.Regs, insn: d.Insn, next: u64, va: u64) void {
++    r.fpu_rip = c.maskVa(r, next -% insn.len);
++    r.fpu_fop = (@as(u16, insn.op & 7) << 8) | insn.modrm;
++    if (!insn.isReg()) r.fpu_rdp = va;
++}
++
+ pub fn exec(s: c.St, encoded: d.Insn, next_rip: u64) c.Error!c.Exit {
+     if (!encoded.isReg() and (encoded.op == 0xdb or encoded.op == 0xdd or encoded.op == 0xdf) and ((encoded.modrm >> 3) & 7) == 1 and !c.has(s, .sse3)) return c.ill(s, encoded.rawWord());
+     if (encoded.isReg()) {
+@@ -1559,6 +1585,7 @@ pub fn exec(s: c.St, encoded: d.Insn, next_rip: u64) c.Error!c.Exit {
+     // Keep the original (unmasked) address for the x87 data pointer.
+     // The memory access still follows the usual segment and paging checks.
+     const raw_va = if (encoded.isReg()) 0 else d.effectiveAddressRaw(s.r, encoded, next_rip);
++    if (!encoded.isReg()) s.priv().mem_segment = d.effectiveSegment(encoded);
+     const result = try execOperation(s, encoded, raw_va);
+     if (result == .trap) return result;
+     if (!control) {
+@@ -1581,9 +1608,7 @@ pub fn exec(s: c.St, encoded: d.Insn, next_rip: u64) c.Error!c.Exit {
+             if (compare) s.r.rflags = rflags;
+             s.r.fpu_sw = (status & ~@as(u16, 0x3800)) | (before.fpu_sw & 0x3800);
+         }
+-        s.r.fpu_rip = c.maskVa(s.r, next_rip -% encoded.len);
+-        s.r.fpu_fop = (@as(u16, encoded.op & 7) << 8) | encoded.modrm;
+-        if (!encoded.isReg()) s.r.fpu_rdp = raw_va;
++        recordPointers(s.r, encoded, next_rip, raw_va);
+         if (pending_bits != 0) s.r.fpu_sw |= 0x8080;
+     } else {
+         s.r.fpu_sw = (s.r.fpu_sw & ~@as(u16, 0x8080)) | (if (pending(s.r) != 0) @as(u16, 0x8080) else 0);
+@@ -1658,14 +1683,15 @@ noinline fn execOperationOf(comptime memory: bool, comptime op: u8, s: c.St, enc
+             else => 0,
+         };
+         if (size == 0) return c.ill(s, insn.rawWord());
+-        s.priv().mem_segment = d.effectiveSegment(insn);
+         const va = try c.checkAccessVa(s, raw_va);
+         _ = try c.checkAccessRange(s, va, size);
+         const writing = dataStoreInstruction(insn) or ((insn.op == 0xd9 or insn.op == 0xdd) and reg >= 6);
+         try c.checkSegmentAccess(s, va, size, writing);
+         const access: @import("../cpu/core.zig").Access = if (writing) .write else .read;
+         try s.m.probe(va, access);
+-        try s.m.probe(va +% size - 1, access);
++        // Probe checks page permission, not a byte. Cover both pages on a split.
++        const last = va +% (size - 1);
++        if ((va >> 12) != (last >> 12)) try s.m.probe(last, access);
+         const alignment: u64 = switch (size) {
+             10 => 8,
+             14, 94 => 2,
