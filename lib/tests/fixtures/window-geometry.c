@@ -31,8 +31,10 @@ static BOOL matches(RECT r,LONG l,LONG t,LONG rr,LONG b)
     return r.left==l && r.top==t && r.right==rr && r.bottom==b;
 }
 static BOOL point_matches(POINT p,LONG x,LONG y) { return p.x==x && p.y==y; }
+static BOOL full_client;
 static LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
+    if (msg==WM_NCCALCSIZE && !full_client) return DefWindowProcW(hwnd,msg,w,l);
     if (msg==WM_NCCREATE) {
         /* The server's outer frame must exist before user callbacks. */
         RECT outer,client;
@@ -103,6 +105,14 @@ void start(void)
         !DestroyWindow(menued))
         ExitProcess(14);
 
+    /* An application handling WM_NCCALCSIZE itself may keep the entire
+     * proposed rectangle as client area, even with WS_OVERLAPPEDWINDOW. */
+    full_client=TRUE;
+    HWND custom=CreateWindowExW(0,name,name,WS_OVERLAPPEDWINDOW,31,27,200,120,NULL,NULL,NULL,NULL);
+    POINT client_origin={0};
+    if (!custom || !CLIENT_RECT(custom,&out) || !matches(out,0,0,200,120) ||
+        !CLIENT_TO_SCREEN(custom,&client_origin) || !point_matches(client_origin,31,27) ||
+        !DestroyWindow(custom)) ExitProcess(15);
     if (!DestroyWindow(win)) ExitProcess(11);
     out=(RECT){1,2,3,4};
     if (WINDOW_RECT(win,&out) || GetLastError()!=ERROR_INVALID_WINDOW_HANDLE || !matches(out,1,2,3,4) ||
