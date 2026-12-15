@@ -241,6 +241,7 @@ export async function runExecutable(
       display,
       d3d9,
       d3d11,
+      runtimeVulkan: !isI386(image),
       runtimeD3D11: preview,
       d3d11Status: d3d11?.statusWord,
       testGraphicsTransfer: d3d11?.transfer,

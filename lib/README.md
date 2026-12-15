@@ -118,14 +118,17 @@ to query the provider at every index.
 
 ## License
 
-Original Execute code is MIT-licensed. The distributed `process.wasm` is GPL-3.0-only and `process-server.wasm` is LGPL-2.1-or-later. The package includes component notices and license texts in `dist/licenses/`.
+Original Execute code is MIT-licensed. The distributed `process.wasm` is GPL-3.0-only and `process-server.wasm` is LGPL-2.1-or-later. The Vulkan guest DLL and SPIR-V translator use unkernel's GPL-2.0-or-later code. The package includes component notices and license texts in `dist/licenses/`.
 
 
 AMD64 launches also bundle partial implementations of `comctl32.dll`, `comdlg32.dll`,
 `propsys.dll`, `combase.dll`, `ole32.dll`, `dxgi.dll`, and `d3d9.dll`.
 OLE32 forwards task-memory, GUID and COM error-info routines to COMBASE. DXGI reports the
 browser WebGPU adapter when available. The supported windowed D3D9 paths
-use WebGL2. Interactive file selection requires a workspace picker.
+use WebGL2. Vulkan applications load the Win64 Vulkan driver, the WebGPU
+renderer and its Naga translator on demand. The driver supports a subset of
+Vulkan and presents Win32 swap chains to the owning process's windows.
+Interactive file selection requires a workspace picker.
 
 AMD64 guests can use Wine's OleAut32 BSTR, VARIANT lifetime and SAFEARRAY
 routines, including the numbered exports used by packaged applications.
