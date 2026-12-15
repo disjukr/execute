@@ -1,10 +1,62 @@
 #include <oleauto.h>
+#include <rpcndr.h>
+
+/* NDR32 and NDR64 layouts observed with AMD64 Windows OleAut32,
+ * starting one byte into an aligned buffer. The wire size counts WCHARs,
+ * but an odd byte length and a null BSTR must survive a round trip. */
+static void check_bstr_rpc(HMODULE oleaut)
+{
+    BSTR (WINAPI *alloc)(LPCSTR,UINT)=(void *)required(oleaut,"SysAllocStringByteLen");
+    UINT (WINAPI *length)(BSTR)=(void *)required(oleaut,"SysStringByteLen");
+    const char bytes[]={'A',0,0,0,'B',0};
+    for (unsigned wide=0;wide<2;wide++) {
+        ULONG (WINAPI *size)(ULONG *,ULONG,BSTR *)=
+            (void *)required(oleaut,wide?"BSTR_UserSize64":MAKEINTRESOURCEA(283));
+        BYTE *(WINAPI *marshal)(ULONG *,BYTE *,BSTR *)=
+            (void *)required(oleaut,wide?"BSTR_UserMarshal64":MAKEINTRESOURCEA(284));
+        BYTE *(WINAPI *unmarshal)(ULONG *,BYTE *,BSTR *)=
+            (void *)required(oleaut,wide?"BSTR_UserUnmarshal64":MAKEINTRESOURCEA(285));
+        void (WINAPI *release)(ULONG *,BSTR *)=
+            (void *)required(oleaut,wide?"BSTR_UserFree64":MAKEINTRESOURCEA(286));
+        for (int n=-1;n<=6;n++) {
+            DWORD buffer[12];
+            for (unsigned j=0;j<ARRAYSIZE(buffer);++j) buffer[j]=0xcccccccc;
+            BYTE *data=(BYTE *)buffer;
+            MIDL_STUB_MESSAGE stub={0};
+            USER_MARSHAL_CB cb={0};
+            cb.Flags=MAKELONG(MSHCTX_LOCAL,NDR_LOCAL_DATA_REPRESENTATION);
+            cb.Signature=USER_MARSHAL_CB_SIGNATURE;
+            cb.pStubMsg=&stub;
+            BSTR value=n<0 ? NULL : alloc(bytes,n), result=alloc("xy",2);
+            unsigned int count=(n+1)/2, header=wide ? 24 : 16, end=header+count*2;
+            if ((n>=0 && !value) || !result || size(&cb.Flags,1,&value)!=end) ExitProcess(2319);
+            stub.Buffer=stub.BufferStart=data;
+            stub.BufferEnd=data+end;
+            cb.CBType=USER_MARSHAL_CB_MARSHALL;
+            if (marshal(&cb.Flags,data+1,&value)!=data+end || data[0]!=0xcc || data[end]!=0xcc ||
+                buffer[wide ? 2 : 1]!=count || (wide && buffer[3]) ||
+                buffer[header/4-2]!=(DWORD)n || buffer[header/4-1]!=count) ExitProcess(2320);
+            for (unsigned j=1;j<(wide ? 8 : 4);j++) if (data[j]) ExitProcess(2321);
+            for (unsigned j=0;j<count*2;j++) if (data[header+j]!=(BYTE)bytes[j]) ExitProcess(2321);
+            cb.CBType=USER_MARSHAL_CB_UNMARSHALL;
+            if (unmarshal(&cb.Flags,data+1,&result)!=data+end ||
+                (n<0 ? result!=NULL : !result || length(result)!=(UINT)n)) ExitProcess(2322);
+            for (int j=0;j<n;j++) if (((char *)result)[j]!=bytes[j]) ExitProcess(2323);
+            cb.CBType=USER_MARSHAL_CB_FREE;
+            release(&cb.Flags,&value);
+            release(&cb.Flags,&result);
+            if (value || result) ExitProcess(2324);
+        }
+    }
+}
+
 
 /* The packaged AMD64 Notepad modules import Automation by ordinal. */
 static void check_oleaut32(void)
 {
     HMODULE oleaut = LoadLibraryW(L"oleaut32.dll");
     if (!oleaut) ExitProcess(70);
+    check_bstr_rpc(oleaut);
     BSTR (WINAPI *alloc)(LPCOLESTR) = (void *)required(oleaut, MAKEINTRESOURCEA(2));
     void (WINAPI *init)(VARIANTARG *) = (void *)required(oleaut, MAKEINTRESOURCEA(8));
     HRESULT (WINAPI *destroy)(SAFEARRAY *) = (void *)required(oleaut, MAKEINTRESOURCEA(16));

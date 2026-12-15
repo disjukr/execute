@@ -13,6 +13,7 @@ WINE_DECLARE_DEBUG_CHANNEL(heap);
 
 #include "wine-oleaut-memory.inc"
 #include "wine-bstr.inc"
+#include "oleaut32-bstr-rpc.h"
 #include "wine-variant-lifetime.inc"
 
 BOOL automation_ctype(WCHAR ch, WORD mask)
