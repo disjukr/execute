@@ -370,3 +370,4 @@ GetMessageA @346
 PostMessageA @347
 FindWindowA @348
 FindWindowExA @349
+GetCursorInfo @350

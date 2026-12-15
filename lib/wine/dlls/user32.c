@@ -1383,6 +1383,22 @@ HANDLE WINAPI CopyImage(HANDLE image,UINT type,INT width,INT height,UINT flags)
     return copy;
 }
 #endif
+/* Get the foreground cursor position, handle and display count in one
+ * broker reply, as in Wine win32u/input.c NtUserGetCursorInfo. */
+BOOL WINAPI GetCursorInfo(CURSORINFO *info)
+{
+    if (!info || info->cbSize!=sizeof(*info)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    unsigned words[4];
+    if (!GuiRequest(NULL,GUI_CURSOR_POSITION,1,words)) return FALSE;
+    info->ptScreenPos=(POINT){words[0],words[1]};
+    info->hCursor=words[2] ? (HCURSOR)(UINT_PTR)(SYSTEM_CURSOR_TAG|words[2]) : NULL;
+    info->flags=words[3] ? CURSOR_SHOWING : 0;
+    return TRUE;
+}
+
 BOOL WINAPI GetCursorPos(POINT *point)
 {
     unsigned words[4];

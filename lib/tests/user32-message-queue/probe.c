@@ -265,9 +265,15 @@ static int check_mouse(HWND hwnd)
     HCURSOR text=LoadCursorW(NULL,IDC_IBEAM),hand=LoadCursorW(NULL,IDC_HAND);
     if (!text || !hand || text==hand || GetCursor()!=text || DestroyCursor(text) ||
         SetCursor(hand)!=text || GetCursor()!=hand || !DestroyCursor(text)) return 58;
+    CURSORINFO cursor={0};
+    if (GetCursorInfo(&cursor)) return 60;
+    cursor.cbSize=sizeof(cursor);
     if (ShowCursor(FALSE)!=-1 || ShowCursor(FALSE)!=-2 || GetCursor()!=hand ||
+        !GetCursorInfo(&cursor) || cursor.hCursor!=hand || cursor.flags ||
         SetCursor(text)!=hand || ShowCursor(TRUE)!=-1 || SetCursor(hand)!=text ||
-        ShowCursor(TRUE)!=0 || GetCursor()!=hand) return 59;
+        ShowCursor(TRUE)!=0 || GetCursor()!=hand || !GetCursorInfo(&cursor) ||
+        cursor.hCursor!=hand || cursor.flags!=CURSOR_SHOWING ||
+        cursor.ptScreenPos.x!=msg.pt.x || cursor.ptScreenPos.y!=msg.pt.y) return 59;
     const LPARAM point=msg.lParam;
     POINT screen={(SHORT)LOWORD(point),(SHORT)HIWORD(point)};
     if (!ClientToScreen(hwnd,&screen) || screen.x!=msg.pt.x || screen.y!=msg.pt.y ||
