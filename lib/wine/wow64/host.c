@@ -7,7 +7,9 @@
 
 __declspec(dllimport) void *WINAPI RtlGetCurrentPeb(void);
 __declspec(dllimport) NTSTATUS WINAPI NtAllocateVirtualMemory(HANDLE,void **,ULONG_PTR,SIZE_T *,ULONG,ULONG);
+#include "module-requests.h"
 void InitWowTeb(void *);
+DWORD Wow64Module(DWORD,DWORD,DWORD,DWORD);
 unsigned SurfaceOpen32(LPCWSTR,int,int,LPCWSTR,HMENU,DWORD,DWORD,HWND,int,int);
 unsigned RegisterDisplayClass(LPCWSTR,WNDPROC);
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
@@ -197,6 +199,7 @@ S(MultiByteToWideChar) { return MultiByteToWideChar(a[0],a[1],P(2),a[3],P(4),a[5
  * the shared guest address queue only if the 32-bit fast path contends. */
 __declspec(dllimport) NTSTATUS WINAPI RtlWaitOnAddress(const void *,const void *,SIZE_T,const LARGE_INTEGER *);
 __declspec(dllimport) void WINAPI RtlWakeAddressSingle(void *);
+S(GuestModule) { return Wow64Module(a[0],a[1],a[2],a[3]); }
 S(GuestRaiseStatus) { RaiseException(a[0],EXCEPTION_NONCONTINUABLE,0,NULL); return 0; }
 S(GuestCriticalWait) {
     static const LONG zero;
@@ -294,7 +297,8 @@ __attribute__((noreturn)) void start(void)
     teb32.syscall=ptr32(bop);
     InitWowTeb(&teb32);
     *(void **)((BYTE *)NtCurrentTeb()+0x1488)=&cpu;
-    cpu.context.Eip=ptr32(image)+nt->OptionalHeader.AddressOfEntryPoint;
+    cpu.context.Eip=Wow64Module(WOW_MODULE_BOOT,0,0,0);
+    if (!cpu.context.Eip) cpu.context.Eip=ptr32(image)+nt->OptionalHeader.AddressOfEntryPoint;
     cpu.context.Esp=teb32.tib.StackBase-4;
     BTCpuSimulate();
     ExitProcess(ERROR_BAD_EXE_FORMAT);

@@ -1,0 +1,97 @@
+/* SPDX-License-Identifier: MIT */
+#include "module-requests.h"
+DWORD WINAPI GuestModule(DWORD,DWORD,DWORD,DWORD);
+
+typedef BOOL (WINAPI *dll_entry)(HMODULE,DWORD,void *);
+
+BOOL WINAPI PortFreeLibrary(HMODULE module);
+static BOOL attach_modules(HMODULE root,void *reserved)
+{
+    DWORD base;
+    while ((base=GuestModule(WOW_MODULE_NEXT,(DWORD)root,0,0))) {
+        dll_entry entry=(dll_entry)GuestModule(WOW_MODULE_ENTRY,base,0,0);
+        if (!entry((HMODULE)base,DLL_PROCESS_ATTACH,reserved)) {
+            entry((HMODULE)base,DLL_PROCESS_DETACH,reserved);
+            if (!reserved) PortFreeLibrary(root);
+            SetLastError(ERROR_DLL_INIT_FAILED);
+            return FALSE;
+        }
+        GuestModule(WOW_MODULE_INITIALIZED,base,0,0);
+    }
+    return TRUE;
+}
+void WINAPI PortExecuteInitializeModules(void)
+{
+    if (!attach_modules(main_image(),main_image())) ExitProcess(0xc0000142);
+    DWORD (WINAPI *entry)(void)=(void *)GuestModule(WOW_MODULE_ENTRY,(DWORD)main_image(),0,0);
+    ExitProcess(entry());
+}
+
+static HMODULE get_module(const WCHAR *name,BOOL load)
+{
+    if (!name && !load) return main_image();
+    DWORD error=ERROR_MOD_NOT_FOUND;
+    HMODULE module=(HMODULE)GuestModule(load ? WOW_MODULE_LOAD : WOW_MODULE_FIND,0,(DWORD)name,(DWORD)&error);
+    if (!module) SetLastError(error);
+    else if (load && !attach_modules(module,NULL)) return NULL;
+    return module;
+}
+static HMODULE get_module_ansi(const char *name,BOOL load)
+{
+    WCHAR wide[MAX_PATH];
+    if (name && !MultiByteToWideChar(CP_ACP,0,name,-1,wide,MAX_PATH)) return NULL;
+    return get_module(name ? wide : NULL,load);
+}
+HMODULE WINAPI PortGetModuleHandleA(LPCSTR name) { return get_module_ansi(name,FALSE); }
+HMODULE WINAPI PortGetModuleHandleW(LPCWSTR name) { return get_module(name,FALSE); }
+HMODULE WINAPI PortLoadLibraryA(LPCSTR name) { return get_module_ansi(name,TRUE); }
+HMODULE WINAPI PortLoadLibraryW(LPCWSTR name) { return get_module(name,TRUE); }
+BOOL WINAPI PortFreeLibrary(HMODULE module)
+{
+    if (!GuestModule(WOW_MODULE_FREE,(DWORD)module,0,0)) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    DWORD base;
+    while ((base=GuestModule(WOW_MODULE_UNLOAD_NEXT,0,0,0))) {
+        dll_entry entry=(dll_entry)GuestModule(WOW_MODULE_DETACH_ENTRY,base,0,0);
+        if (entry) entry((HMODULE)base,DLL_PROCESS_DETACH,NULL);
+        GuestModule(WOW_MODULE_RELEASE,base,0,0);
+    }
+    return TRUE;
+}
+BOOL WINAPI PortDisableThreadLibraryCalls(HMODULE module)
+{
+    if (GuestModule(WOW_MODULE_NO_THREAD_CALLS,(DWORD)module,0,0)) return TRUE;
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return FALSE;
+}
+FARPROC WINAPI PortGetProcAddress(HMODULE module,LPCSTR name)
+{
+    FARPROC proc=(FARPROC)GuestModule(WOW_MODULE_PROC,(DWORD)module,(DWORD)name,0);
+    if (!proc) SetLastError(ERROR_PROC_NOT_FOUND);
+    return proc;
+}
+DWORD WINAPI PortGetModuleFileNameW(HMODULE module,WCHAR *out,DWORD cap)
+{
+    if (!cap) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return 0; }
+    DWORD length=GuestModule(WOW_MODULE_PATH,(DWORD)module,(DWORD)out,cap);
+    if (!length) SetLastError(ERROR_MOD_NOT_FOUND);
+    else if (length>=cap) SetLastError(ERROR_INSUFFICIENT_BUFFER);
+    return length;
+}
+DWORD WINAPI PortGetModuleFileNameA(HMODULE module,char *out,DWORD cap)
+{
+    WCHAR wide[MAX_PATH];
+    char bytes[MAX_PATH*4];
+    if (!cap) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return 0; }
+    DWORD length=PortGetModuleFileNameW(module,wide,MAX_PATH);
+    if (!length) return 0;
+    int size=WideCharToMultiByte(CP_ACP,0,wide,length,bytes,sizeof(bytes),NULL,NULL);
+    if (!size) return 0;
+    DWORD i=0;
+    while (i<(DWORD)size && i+1<cap) { out[i]=bytes[i]; ++i; }
+    out[i]=0;
+    if ((DWORD)size>=cap) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return cap; }
+    return size;
+}

@@ -14,16 +14,7 @@ char * WINAPI PortGetCommandLineA(void)
     }
     return command;
 }
-HMODULE WINAPI PortGetModuleHandleA(LPCSTR name) { return name ? NULL : main_image(); }
-DWORD WINAPI PortGetModuleFileNameA(HMODULE module,char *out,DWORD cap)
-{
-    if ((module && module!=main_image()) || !cap) return 0;
-    const char *src=PortGetCommandLineA();
-    BOOL quote=*src=='"'; if (quote) ++src;
-    DWORD i=0;
-    while(src[i] && src[i]!=(quote?'"':' ') && i+1<cap) {out[i]=src[i];++i;}
-    out[i]=0;return i;
-}
+#include "module.h"
 void WINAPI PortGetStartupInfoA(STARTUPINFOA *s) { *s=(STARTUPINFOA){.cb=sizeof(*s)}; }
 HANDLE WINAPI PortGetStdHandle(DWORD id) { return NULL; }
 DWORD WINAPI PortGetFileType(HANDLE h) { return FILE_TYPE_UNKNOWN; }

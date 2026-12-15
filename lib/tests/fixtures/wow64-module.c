@@ -1,0 +1,54 @@
+#include <windows.h>
+
+#ifdef MODULE_KIND
+static DWORD initialized;
+static DWORD *volatile slot=&initialized;
+static DWORD *detaches;
+BOOL WINAPI DllMain(HMODULE image,DWORD reason,LPVOID reserved)
+{
+    if (reason==DLL_PROCESS_ATTACH) {
+        if (MODULE_KIND==3 || !!reserved!=(MODULE_KIND==1) ||
+            image==(HMODULE)0x400000 || image!=GetModuleHandleW(
+              MODULE_KIND==1 ? L"wow-static.dll" : L"wow-dynamic.dll")) return FALSE;
+        if (!DisableThreadLibraryCalls(image)) return FALSE;
+        *slot=40;
+    } else if (reason==DLL_PROCESS_DETACH && detaches) ++*detaches;
+    return TRUE;
+}
+DWORD __cdecl Probe(DWORD add,DWORD *count)
+{
+    detaches=count;
+    return initialized+add;
+}
+#else
+__declspec(dllimport) DWORD __cdecl Probe(DWORD,DWORD *);
+typedef DWORD (__cdecl *probe_t)(DWORD,DWORD *);
+void start(void)
+{
+    HMODULE main=GetModuleHandleA(NULL),original=GetModuleHandleA("WoW-StAtIc");
+    char path[MAX_PATH];
+    if (main!=(HMODULE)0x400000 || !original || main==original || Probe(2,NULL)!=42) ExitProcess(1);
+    if (!GetModuleFileNameA(original,path,sizeof(path)) || path[0]!='C') ExitProcess(2);
+    if (GetModuleFileNameA(original,path,4)!=4 || path[3] || GetLastError()!=ERROR_INSUFFICIENT_BUFFER)
+        ExitProcess(3);
+    probe_t p=(probe_t)GetProcAddress(original,"Probe");
+    if (!p || p(3,NULL)!=43 || p!=(probe_t)GetProcAddress(original,MAKEINTRESOURCEA(12))) ExitProcess(4);
+    if (GetProcAddress(original,"probe") || GetLastError()!=ERROR_PROC_NOT_FOUND) ExitProcess(5);
+    if (LoadLibraryA("wow-absent") || GetLastError()!=ERROR_MOD_NOT_FOUND) ExitProcess(6);
+    if (LoadLibraryA("wow-wrong") || GetLastError()!=ERROR_BAD_EXE_FORMAT ||
+        GetModuleHandleA("wow-wrong")) ExitProcess(13);
+    if (GetModuleHandleW(L"wow-dynamic.dll")) ExitProcess(7);
+    for (int i=0;i<2;i++) {
+        DWORD detaches=0;
+        HMODULE lib=LoadLibraryW(L"wow-dynamic.dll");
+        if (!lib || lib==original || LoadLibraryA("wow-dynamic")!=lib) ExitProcess(8);
+        p=(probe_t)GetProcAddress(lib,"Probe");
+        if (!p || p(2,&detaches)!=42) ExitProcess(9);
+        if (!FreeLibrary(lib) || detaches || GetModuleHandleA("wow-dynamic")!=lib) ExitProcess(10);
+        if (!FreeLibrary(lib) || detaches!=1 || GetModuleHandleA("wow-dynamic")) ExitProcess(11);
+    }
+    if (LoadLibraryA("wow-reject") || GetLastError()!=ERROR_DLL_INIT_FAILED ||
+        GetModuleHandleA("wow-reject")) ExitProcess(12);
+    ExitProcess(42);
+}
+#endif

@@ -115,6 +115,8 @@ EXPORT("bindNativeDxgkFeaturePC") void bind_native_dxgk_feature_pc(uint64_t pc)
     if (!native_dxgk_feature_pc) native_dxgk_feature_pc=pc;
 }
 
+__attribute__((import_module("browser"),import_name("wow64Module")))
+extern unsigned wow64_module(unsigned op,unsigned handle,unsigned value,unsigned size);
 __attribute__((import_module("browser"),import_name("processRequest")))
 extern unsigned process_request(unsigned op, unsigned handle, unsigned timeout, const void *path,
                                 const void *command, unsigned *values);
@@ -3287,6 +3289,9 @@ static int step(int allow_breakpoint_dispatch) {
     switch (service) {
     case DISPLAY_CLASS:
     case DISPLAY_CLASS_ANSI: regs.gpr[0]=register_class(regs.gpr[1],regs.gpr[2],service==DISPLAY_CLASS_ANSI); break;
+    case WOW64_MODULE:
+        regs.gpr[0]=wow64_module(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
+        break;
     case INIT_WOW_TEB:
         regs.tls_base[0] = regs.gpr[1];
         regs.tls_limit[0] = 0xfffff;
