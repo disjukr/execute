@@ -426,6 +426,7 @@ static HRESULT WINAPI make_stroke(ID2D1Factory *factory,const D2D1_STROKE_STYLE_
 #include "d2d-path.inc"
 #include "d2d-group.inc"
 #include "d2d-simplify.inc"
+#include "wine-d2d-area.inc"
 #include <float.h>
 #include "d2d-fill.inc"
 #include "d2d-surface.inc"

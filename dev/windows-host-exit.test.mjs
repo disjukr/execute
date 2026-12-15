@@ -167,9 +167,11 @@ try {
   };
   // Watch the actual asset and host requests, including explicit System32
   // paths. The normal Windows host must never supply the package text engine.
-  const verifyDwrite = graphicsUI || process.env.EXECUTE_TEST_D3D11_PREVIEW === "text";
+  const dcProbe = process.env.EXECUTE_TEST_D3D11_PREVIEW === "dc";
+  const verifyDwrite = graphicsUI || dcProbe || process.env.EXECUTE_TEST_D3D11_PREVIEW === "text";
   let bundledText = false;
   const bundledOnly = new Set(["dwrite.dll"]);
+  if (dcProbe || terminalUI) bundledOnly.add("d2d1.dll");
   if (graphicsUI) {
     bundledOnly.add("uxtheme.dll");
     bundledOnly.add("wintypes.dll");
@@ -474,7 +476,10 @@ try {
     if (process.env.EXECUTE_TEST_D3D11_PREVIEW) {
       const commands = await evaluate("window.d3dCommands");
       console.log("D3D11 submissions", commands);
-      assert.ok(commands.includes("Execute D3D11 Clear"));
+      // An HDC is cleared via GDI. Its Direct2D coverage masks still go
+      // through the accelerated tile path, one submission per stroke.
+      if (dcProbe) assert.ok(commands.filter(command => command === "Execute glyph mask").length >= 5);
+      else assert.ok(commands.includes("Execute D3D11 Clear"));
       if (process.env.EXECUTE_TEST_D3D11_PREVIEW === "text") {
         assert.ok(commands.includes("Execute D2D fill"));
         assert.ok(commands.includes("Execute D2D bitmap"));

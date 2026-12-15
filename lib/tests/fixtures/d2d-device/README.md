@@ -7,10 +7,11 @@ Run the Direct2D executables on native Windows or as guests with the Windows hos
 The probes return 42 on success. Failure returns the failing HRESULT or an assertion code.
 Console checkpoints identify the last successful stage when console output is available.
 
-- `d2d-geometry.exe` creates a Direct2D Factory1 and verifies rectangle area.
+- `d2d-geometry.exe` creates a Direct2D Factory1 and verifies rectangle area with and without a transform.
+- `d2d-lines.exe` compares each pixel of a memory DC with the expected solid and dashed strokes. It covers custom dashes, offset, line width and dash continuity across segments. To check the bundled Direct2D implementation and WebGPU coverage masks, set `EXECUTE_TEST_D3D11_PREVIEW=dc` and run `node dev/windows-host-exit.test.mjs --guest-probe build/d2d-device/d2d-lines.exe 42` with the Windows host test environment.
 - `d2d-device.exe` also uses the WARP and BGRA device options from WinUI initialization. It enables D3D11 multithread protection, passes the DXGI device to Factory1, creates a Direct2D device context, draws into a DXGI surface, and checks BGRA pixels through a D3D11 staging texture.
 
-Both Direct2D executables passed on native Windows. In Chromium, the geometry probe passed and the device probe returned `0x887a0004` (`DXGI_ERROR_UNSUPPORTED`) from `D3D11CreateDevice` with the bundled DXGI.
+The Direct2D executables passed on native Windows. In Chromium, the geometry probe passed and the device probe returned `0x887a0004` (`DXGI_ERROR_UNSUPPORTED`) from `D3D11CreateDevice` with the bundled DXGI.
 
 ## Guest WARP adapter
 

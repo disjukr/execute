@@ -101,12 +101,14 @@ done:
     if (p.items) dispose(p.items);
 }
 
+#include "d2d-stroke.inc"
+
 /* Build the stroke in local coordinates so that the target transform also
  * scales its width. Nonzero winding avoids double blending at joins. */
 static HRESULT stroke_outline(ID2D1Geometry *g,FLOAT width,ID2D1StrokeStyle *style,struct path *out)
 {
     if (!g || !__builtin_isfinite(width) || width<0) return E_INVALIDARG;
-    if (style && d2d_stroke_style_GetDashStyle((void *)style)!=D2D1_DASH_STYLE_SOLID) return E_NOTIMPL;
+    struct dash_cursor initial={0},dashes={0};
     struct path p={0};
     out->iface.lpVtbl=&path_vt;
     out->mode=D2D1_FILL_MODE_WINDING;
@@ -114,20 +116,17 @@ static HRESULT stroke_outline(ID2D1Geometry *g,FLOAT width,ID2D1StrokeStyle *sty
     HRESULT hr;
     D2D1_RECT_F bounds;
     D2D1_POINT_2F start={0},a={0};
+    hr=begin_dashes(style,&initial);
+    if (FAILED(hr)) return hr;
     hr=flatten_geometry(g,NULL,&p,&bounds);
     for (UINT j=0;SUCCEEDED(hr) && j<p.count;j++) {
         const struct path_segment *v=p.items+j;
-        if (!v->type) {start=a=v->points[0];continue;}
+        if (!v->type) {start=a=v->points[0];dashes=initial;continue;}
         if (v->type==1 && v->flags==D2D1_FIGURE_END_OPEN) continue;
         D2D1_POINT_2F b=v->type==1?start:v->points[0];
-        FLOAT x=b.x-a.x,y=b.y-a.y,len=__builtin_sqrtf(x*x+y*y);
-        if (len>0 && !(v->type!=1 && (v->flags&D2D1_PATH_SEGMENT_FORCE_UNSTROKED))) {
-            FLOAT dx=-y*width/(2*len),dy=x*width/(2*len);
-            path_start(s,(D2D1_POINT_2F){a.x+dx,a.y+dy},D2D1_FIGURE_BEGIN_FILLED);
-            path_line(&out->sink,(D2D1_POINT_2F){a.x-dx,a.y-dy});
-            path_line(&out->sink,(D2D1_POINT_2F){b.x-dx,b.y-dy});
-            path_line(&out->sink,(D2D1_POINT_2F){b.x+dx,b.y+dy});
-            path_end(s,D2D1_FIGURE_END_CLOSED);
+        if (v->type==1 || !(v->flags&D2D1_PATH_SEGMENT_FORCE_UNSTROKED)) {
+            BOOL last=j+1<p.count && p.items[j+1].type==1 && p.items[j+1].flags==D2D1_FIGURE_END_OPEN;
+            hr=stroke_segment(out,a,b,width,&dashes,j && !p.items[j-1].type,last);
         }
         a=b;
     }
@@ -156,6 +155,27 @@ static void WINAPI draw_geometry(ID2D1RenderTarget *rt,ID2D1Geometry *g,ID2D1Bru
     struct path out={0};
     c->error=stroke_outline(g,width,style,&out);
     if (SUCCEEDED(c->error)) fill_geometry(rt,(void *)&out,brush,NULL);
+    if (out.items) dispose(out.items);
+}
+
+/* Wine draws lines as a single open figure. Feed its one segment directly
+ * into the same stroker as DrawGeometry without a second flattening pass. */
+static void WINAPI draw_line(ID2D1RenderTarget *rt,D2D1_POINT_2F a,D2D1_POINT_2F b,
+                             ID2D1Brush *brush,FLOAT width,ID2D1StrokeStyle *style)
+{
+    struct context *c=(void *)rt;
+    if (FAILED(c->error) || width<=0) return;
+    if (!__builtin_isfinite(width)) {c->error=E_INVALIDARG;return;}
+    struct path out={0};
+    out.iface.lpVtbl=&path_vt;
+    out.mode=D2D1_FILL_MODE_WINDING;
+    struct dash_cursor dashes={0};
+    c->error=begin_dashes(style,&dashes);
+    if (SUCCEEDED(c->error)) c->error=stroke_segment(&out,a,b,width,&dashes,TRUE,TRUE);
+    if (SUCCEEDED(c->error) && out.count) {
+        c->error=path_close((simple_sink *)&out.sink);
+        if (SUCCEEDED(c->error)) fill_geometry(rt,(void *)&out,brush,NULL);
+    }
     if (out.items) dispose(out.items);
 }
 

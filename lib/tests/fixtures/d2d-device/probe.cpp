@@ -38,6 +38,9 @@ static void create_geometry(ID2D1Factory1 **factory,ID2D1RectangleGeometry **geo
     FLOAT area=0;
     check((*geometry)->ComputeArea(nullptr,0.25f,&area),106);
     require(area==4,107);
+    const D2D1_MATRIX_3X2_F transform={0,3,2,0,101,53};
+    check((*geometry)->ComputeArea(&transform,0.25f,&area),138);
+    require(area==24,139);
     _cputs("Direct2D factory and geometry\n");
 }
 
@@ -48,6 +51,82 @@ extern "C" void start_geometry(void)
     create_geometry(&factory,&geometry);
     geometry->Release();
     factory->Release();
+    ExitProcess(42);
+}
+
+extern "C" void start_lines(void)
+{
+    ID2D1Factory1 *factory=nullptr;
+    ID2D1RectangleGeometry *geometry=nullptr;
+    create_geometry(&factory,&geometry);
+    geometry->Release();
+    HDC dc=CreateCompatibleDC(nullptr);
+    require(dc,140);
+    BITMAPINFO info={};
+    info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth=16;
+    info.bmiHeader.biHeight=-6;
+    info.bmiHeader.biPlanes=1;
+    info.bmiHeader.biBitCount=32;
+    void *bits;
+    HBITMAP bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+    require(bitmap && bits,141);
+    HGDIOBJ old=SelectObject(dc,bitmap);
+    require(old,142);
+    D2D1_RENDER_TARGET_PROPERTIES props={};
+    props.pixelFormat={DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE};
+    props.dpiX=props.dpiY=96;
+    ID2D1DCRenderTarget *target=nullptr;
+    check(factory->CreateDCRenderTarget(&props,&target),143);
+    const RECT rect={0,0,16,6};
+    check(target->BindDC(dc,&rect),144);
+    const D2D1_COLOR_F black={0,0,0,1}, red={1,0,0,1};
+    ID2D1SolidColorBrush *brush=nullptr;
+    check(target->CreateSolidColorBrush(&red,nullptr,&brush),145);
+
+    const FLOAT pattern[]={2,2};
+    D2D1_STROKE_STYLE_PROPERTIES stroke={};
+    stroke.dashStyle=D2D1_DASH_STYLE_CUSTOM;
+    stroke.miterLimit=10;
+    ID2D1StrokeStyle *dash=nullptr,*offset=nullptr;
+    auto base=static_cast<ID2D1Factory *>(factory);
+    check(base->CreateStrokeStyle(&stroke,pattern,2,&dash),146);
+    stroke.dashOffset=1;
+    check(base->CreateStrokeStyle(&stroke,pattern,2,&offset),147);
+    ID2D1PathGeometry *path=nullptr;
+    check(base->CreatePathGeometry(&path),148);
+    ID2D1GeometrySink *sink=nullptr;
+    check(path->Open(&sink),149);
+    sink->BeginFigure({0,4.5f},D2D1_FIGURE_BEGIN_HOLLOW);
+    sink->AddLine({5,4.5f});
+    sink->AddLine({16,4.5f});
+    sink->EndFigure(D2D1_FIGURE_END_OPEN);
+    check(sink->Close(),150);
+    sink->Release();
+
+    target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+    target->BeginDraw();
+    target->Clear(&black);
+    target->DrawLine({0,.5f},{16,.5f},brush,1,dash);
+    target->DrawLine({0,1.5f},{16,1.5f},brush,1,offset);
+    target->DrawLine({0,3},{16,3},brush,2,dash);
+    target->DrawGeometry(path,brush,1,dash);
+    target->DrawLine({14,5.5f},{2,5.5f},brush,1,nullptr);
+    check(target->EndDraw(nullptr,nullptr),151);
+    for (UINT y=0;y<6;y++) for (UINT x=0;x<16;x++) {
+        const bool ink=y==5 ? x>=2 && x<14 : y==2 || y==3 ? x%8<4 : (x+(y==1))%4<2;
+        require(GetPixel(dc,x,y)==(ink ? RGB(255,0,0) : 0),152+y);
+    }
+    brush->Release();
+    path->Release();
+    offset->Release();
+    dash->Release();
+    target->Release();
+    factory->Release();
+    SelectObject(dc,old);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    _cputs("Direct2D solid and custom dashed strokes\n");
     ExitProcess(42);
 }
 
