@@ -18,6 +18,17 @@ static LRESULT WINAPI proc(HWND window,UINT id,WPARAM w,LPARAM l)
             !GetPointerFrameInfoHistory(1,&entries,&count,&frame) || frame.frameId!=info.frameId ||
             !GetPointerFrameInfo(1,&count,&frame) || count!=1 || frame.hwndTarget!=window)
             ExitProcess(22);
+        entries=0;
+        if (!GetPointerInfoHistory(1,&entries,NULL) || entries!=1 ||
+            !GetPointerInfoHistory(1,&entries,&frame) || frame.frameId!=info.frameId ||
+            GetPointerInfoHistory(1,&entries,NULL) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+            GetPointerInfoHistory(1,NULL,&frame) || GetLastError()!=ERROR_INVALID_PARAMETER)
+            ExitProcess(24);
+        if (GetPointerTouchInfoHistory(1,&entries,&touch) || GetLastError()!=ERROR_DATATYPE_MISMATCH ||
+            GetPointerPenInfoHistory(1,&entries,&pen) || GetLastError()!=ERROR_DATATYPE_MISMATCH ||
+            GetPointerFrameTouchInfo(1,&count,&touch) || GetLastError()!=ERROR_DATATYPE_MISMATCH ||
+            GetPointerFramePenInfo(1,&count,&pen) || GetLastError()!=ERROR_DATATYPE_MISMATCH)
+            ExitProcess(25);
         if (GetPointerTouchInfo(1,&touch) || GetLastError()!=ERROR_DATATYPE_MISMATCH ||
             GetPointerPenInfo(1,&pen) || GetLastError()!=ERROR_DATATYPE_MISMATCH ||
             GetPointerFrameTouchInfoHistory(1,&entries,&count,&touch) || GetLastError()!=ERROR_DATATYPE_MISMATCH ||

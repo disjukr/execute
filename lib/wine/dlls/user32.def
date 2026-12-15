@@ -349,3 +349,8 @@ InSendMessageEx @325
 SystemParametersInfoA @326
 CharNextA @327
 CharNextExA @328
+GetPointerInfoHistory @329
+GetPointerTouchInfoHistory @330
+GetPointerPenInfoHistory @331
+GetPointerFrameTouchInfo @332
+GetPointerFramePenInfo @333

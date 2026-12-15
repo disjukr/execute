@@ -100,62 +100,26 @@ static BOOL query_mouse_pointer(UINT32 id,POINTER_INPUT_TYPE type,POINTER_INFO *
     return !error;
 }
 
-BOOL WINAPI GetPointerInfo(UINT32 id,POINTER_INFO *info)
-{
-    if (!info) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    return query_mouse_pointer(id,PT_POINTER,info);
-}
-
-BOOL WINAPI GetPointerFrameInfo(UINT32 id,UINT32 *count,POINTER_INFO *info)
+/* The Wine USER32 wrappers supply the two dimensions of a history query.
+ * This driver publishes exactly one pointer and one sample for each mouse
+ * frame. A zero-sized query reports the required dimensions without a copy. */
+static BOOL query_mouse_pointer_list(UINT32 id,POINTER_INPUT_TYPE type,UINT_PTR unused1,UINT_PTR unused2,
+                                     SIZE_T size,UINT32 *entries,UINT32 *pointers,void *info)
 {
     POINTER_INFO snapshot;
-    if (!count || (!info && *count)) {
+    if (!entries || !pointers || (!info && *entries && *pointers)) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    if (!query_mouse_pointer(id,PT_POINTER,&snapshot)) return FALSE;
-    if (*count) copy_pointer_info(info,&snapshot);
-    *count=1;
+    if (!query_mouse_pointer(id,type,&snapshot)) return FALSE;
+    if (*entries && *pointers) copy_pointer_info(info,&snapshot);
+    *entries=*pointers=1;
     return TRUE;
 }
 
-BOOL WINAPI GetPointerFrameInfoHistory(UINT32 id,UINT32 *entries,UINT32 *count,POINTER_INFO *info)
-{
-    POINTER_INFO snapshot;
-    if (!entries || !count || (!info && (*entries || *count))) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    if (!query_mouse_pointer(id,PT_POINTER,&snapshot)) return FALSE;
-    if (*entries && *count) copy_pointer_info(info,&snapshot);
-    *entries=*count=1;
-    return TRUE;
-}
-
-BOOL WINAPI GetPointerTouchInfo(UINT32 id,POINTER_TOUCH_INFO *info)
-{
-    POINTER_INFO snapshot;
-    return query_mouse_pointer(id,PT_TOUCH,&snapshot);
-}
-
-BOOL WINAPI GetPointerPenInfo(UINT32 id,POINTER_PEN_INFO *info)
-{
-    POINTER_INFO snapshot;
-    return query_mouse_pointer(id,PT_PEN,&snapshot);
-}
-
-BOOL WINAPI GetPointerFrameTouchInfoHistory(UINT32 id,UINT32 *entries,UINT32 *count,POINTER_TOUCH_INFO *info)
-{
-    return GetPointerTouchInfo(id,info);
-}
-
-BOOL WINAPI GetPointerFramePenInfoHistory(UINT32 id,UINT32 *entries,UINT32 *count,POINTER_PEN_INFO *info)
-{
-    return GetPointerPenInfo(id,info);
-}
+#define NtUserGetPointerInfoList query_mouse_pointer_list
+#include "wine-user32-pointer-info.inc"
+#undef NtUserGetPointerInfoList
 
 BOOL WINAPI GetPointerDeviceRects(HANDLE device,RECT *device_rect,RECT *display_rect)
 {
