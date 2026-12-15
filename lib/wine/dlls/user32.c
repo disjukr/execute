@@ -2251,6 +2251,11 @@ BOOL WINAPI PeekMessageW(MSG *msg,HWND filter,UINT first,UINT last,UINT flags)
     return read_guest_message(msg,filter,first,last,flags,GUEST_MESSAGE_PEEK);
 }
 
+#else
+ULONG GuestStatusToError(LONG status);
+#define RtlNtStatusToDosError GuestStatusToError
+#endif
+
 #include "wine-user32-pointer-messages.inc"
 static BOOL post_guest_message(HWND target,unsigned action,UINT message,WPARAM wparam,LPARAM lparam)
 {
@@ -2283,6 +2288,7 @@ BOOL WINAPI PostThreadMessageW(DWORD tid,UINT message,WPARAM wparam,LPARAM lpara
     return post_guest_message((HWND)(ULONG_PTR)tid,GUEST_MESSAGE_POST_THREAD,message,wparam,lparam);
 }
 
+#ifdef _WIN64
 BOOL WINAPI ChangeWindowMessageFilter(UINT message,DWORD action)
 {
     if (message>0xffff || (action!=MSGFLT_ADD && action!=MSGFLT_REMOVE))

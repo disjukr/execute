@@ -38,29 +38,39 @@ BOOL WINAPI KillTimer(HWND hwnd,UINT_PTR id)
     *entry=timer->next;
     return HeapFree(GetProcessHeap(),0,timer);
 }
-BOOL WINAPI PeekMessageA(MSG *msg,HWND hwnd,UINT first,UINT last,UINT flags)
+BOOL WINAPI PeekMessageW(MSG *msg,HWND hwnd,UINT first,UINT last,UINT flags)
 {
-    if(!msg || hwnd || first || last)return FALSE;
-    if(read_window_message(msg,GUI_PEEK_MESSAGE,flags)) return TRUE;
+    if (!msg) return FALSE;
+    if (hwnd || first || last) {
+        unsigned r[9]={first,first || last ? last : UINT_MAX,flags};
+        if (GuiRequest(hwnd,GUI_GUEST_MESSAGE,GUEST_MESSAGE_PEEK,r)) {
+            *msg=(MSG){.hwnd=(HWND)r[1],.message=r[0],.wParam=r[2],.lParam=(LONG)r[3],
+                       .time=r[6],.pt={(LONG)r[7],(LONG)r[8]}};
+            return TRUE;
+        }
+        if ((first || last) && (WM_TIMER<first || WM_TIMER>last)) return FALSE;
+    } else if (read_window_message(msg,GUI_PEEK_MESSAGE,flags)) return TRUE;
     DWORD now=DisplayTicks();
     for(struct window_timer *t=timers;t;t=t->next) if((LONG)(now-t->due)>=0) {
+        if (hwnd && ((LONG_PTR)hwnd==-1 ? !!t->hwnd : hwnd!=t->hwnd)) continue;
         *msg=(MSG){.hwnd=t->hwnd,.message=WM_TIMER,.wParam=t->id,.lParam=(LPARAM)t->proc,.time=now};
         if(flags&PM_REMOVE)t->due=now+t->period;
         return TRUE;
     }
     return FALSE;
 }
-BOOL WINAPI PeekMessageW(MSG *msg,HWND hwnd,UINT first,UINT last,UINT flags)
+HKL GuestKeyboardLayout(DWORD);
+HKL WINAPI GetKeyboardLayout(DWORD thread) { return GuestKeyboardLayout(thread); }
+
+#include "wine-user32-ansi-types.inc"
+static struct wm_char_mapping_data *get_wmchar_data(BOOL create)
 {
-    return PeekMessageA(msg,hwnd,first,last,flags);
+    /* The WoW64 host zeroes TEB32.User32Reserved for each guest thread.
+     * Keep Wine's pending DBCS bytes and the 32-bit MSG in this thread. */
+    _Static_assert(sizeof(struct wm_char_mapping_data)<=26*sizeof(DWORD),"TEB32.User32Reserved");
+    return (void *)(__readfsdword(0x18)+0x44);
 }
-BOOL WINAPI GetMessageA(MSG *msg,HWND h,UINT first,UINT last)
-{
-    BOOL ret;
-    if(PeekMessageA(msg,h,first,last,PM_REMOVE)) ret=msg->message!=WM_QUIT;
-    else ret=GetMessageW(msg,h,first,last);
-    return ret;
-}
+#include "wine-user32-ansi.inc"
 BOOL WINAPI GetKeyboardState(BYTE *out) {return out && GuiRequest(NULL,GUI_KEYBOARD_STATE,0,(unsigned *)out);}
 BOOL WINAPI TranslateMessage(const MSG *msg) {return FALSE;}
 static void frame_size(HWND,int *,int *);

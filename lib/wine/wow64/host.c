@@ -593,6 +593,11 @@ S(GuestMapKey) {
     UINT (WINAPI *map)(UINT,UINT)=(void *)native_export(L"user32.dll","MapVirtualKeyW");
     return map ? map(a[0],a[1]) : 0;
 }
+S(GuestStatusToError) { return RtlNtStatusToDosError(a[0]); }
+S(GuestKeyboardLayout) {
+    HKL (WINAPI *layout)(DWORD)=(void *)native_export(L"user32.dll","GetKeyboardLayout");
+    return layout ? HandleToULong(layout(a[0])) : 0;
+}
 S(GuestKeyboardType) {
     int (WINAPI *type)(int)=(void *)native_export(L"user32.dll","GetKeyboardType");
     return type ? type(a[0]) : 0;

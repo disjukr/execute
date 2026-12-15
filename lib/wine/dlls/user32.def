@@ -372,3 +372,4 @@ FindWindowA @348
 FindWindowExA @349
 GetCursorInfo @350
 WindowFromDC @351
+PostThreadMessageA @352

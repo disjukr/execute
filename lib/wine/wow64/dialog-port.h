@@ -127,7 +127,6 @@ static void activate(HWND h){WNDPROC p=window_procedure(h);if(p)focus_window(h,p
 #define GetActiveWindow GetFocus
 #define NtUserSetForegroundWindow activate
 #define NtUserActivateOtherWindow(h) ((void)0)
-#define PostMessageA(h,m,w,l) GuiRequest(h,GUI_POST_NULL,0,NULL)
 #include "wine-end-dialog.inc"
 
 static LRESULT CALLBACK dialog_proc(HWND h,UINT msg,WPARAM w,LPARAM l)

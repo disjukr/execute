@@ -33,6 +33,22 @@ static void check_position(HMODULE self)
     if (!SetWindowPos(h,NULL,18,21,230,190,flags) ||
         !GetClientRect(h,&r) || r.right!=214 || r.bottom!=151 ||
         moved!=MAKELPARAM(26,52) || sized!=MAKELPARAM(214,151)) ExitProcess(14);
+    MSG msg;
+    HWND thread=(HWND)(INT_PTR)-1;
+    if (!PostThreadMessageA(GetCurrentThreadId(),WM_APP+3,0x81234567u,-37) ||
+        !PostMessageW(h,WM_APP+4,5,-7) ||
+        !PeekMessageW(&msg,h,WM_APP+4,WM_APP+4,PM_REMOVE) ||
+        msg.hwnd!=h || msg.wParam!=5 || msg.lParam!=-7 ||
+        !PeekMessageA(&msg,thread,0,0,PM_NOREMOVE) || msg.hwnd || msg.message!=WM_APP+3 ||
+        !PeekMessageW(&msg,thread,0,0,PM_REMOVE) || msg.wParam!=0x81234567u || msg.lParam!=-37 ||
+        PeekMessageW(&msg,thread,0,0,PM_REMOVE)) ExitProcess(17);
+    if (!PostThreadMessageW(GetCurrentThreadId(),WM_CHAR,'a',17) ||
+        !PeekMessageA(&msg,thread,WM_CHAR,WM_CHAR,PM_REMOVE) || msg.wParam!='a' || msg.lParam!=17 ||
+        !PostMessageA(h,WM_CHAR,'b',19) ||
+        !PeekMessageW(&msg,h,WM_CHAR,WM_CHAR,PM_REMOVE) || msg.wParam!='b' || msg.lParam!=19 ||
+        PostThreadMessageA(GetCurrentThreadId(),WM_SETTEXT,0,(LPARAM)"unsafe") ||
+        GetLastError()!=ERROR_MESSAGE_SYNC_ONLY ||
+        PostThreadMessageW(~0u,WM_APP,0,0) || GetLastError()!=ERROR_INVALID_THREAD_ID) ExitProcess(18);
     if (GetForegroundWindow()==h) ExitProcess(16);
     ShowWindow(h,SW_SHOW);
     if (activation!=1234 || GetForegroundWindow()!=h || !SetForegroundWindow(h) ||
