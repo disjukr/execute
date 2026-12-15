@@ -358,3 +358,5 @@ GetKeyboardType @334
 ToUnicode @335
 GetPointerDevices @336
 IsImmersiveProcess @337
+MapVirtualKeyExA @338
+MapVirtualKeyA @339

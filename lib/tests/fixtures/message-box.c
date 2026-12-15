@@ -409,6 +409,12 @@ void start(void)
         layouts[0]!=keyboard_layout(0) || layouts[1]!=(HKL)(UINT_PTR)99 || layout_list(-1,layouts)) ExitProcess(99);
     HMODULE user=GetModuleHandleW(L"user32.dll");
     UINT (WINAPI *map_key)(UINT,UINT,HKL)=(void *)GetProcAddress(user,"MapVirtualKeyExW");
+    UINT (WINAPI *map_ansi)(UINT,UINT,HKL)=(void *)GetProcAddress(user,"MapVirtualKeyExA");
+    UINT (WINAPI *map_default)(UINT,UINT)=(void *)GetProcAddress(user,"MapVirtualKeyA");
+    if (!map_ansi || !map_default || map_default(VK_LCONTROL,MAPVK_VK_TO_VSC)!=0x1d ||
+        map_default(0x2e,MAPVK_VSC_TO_VK)!='C' ||
+        map_ansi(0xe01d,MAPVK_VSC_TO_VK_EX,layouts[0])!=VK_RCONTROL ||
+        map_ansi('C',MAPVK_VK_TO_CHAR,layouts[0])!='C') ExitProcess(103);
     INT (WINAPI *unicode_key)(UINT,UINT,const BYTE *,LPWSTR,INT,UINT,HKL)=
         (void *)GetProcAddress(user,"ToUnicodeEx");
     if (!map_key || !unicode_key || map_key('A',MAPVK_VK_TO_VSC,layouts[0])!=0x1e ||
