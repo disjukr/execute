@@ -62,7 +62,45 @@ unsigned DisplayAudio(unsigned,void *);
 S(DisplayTicks) { return DisplayTicks(); }
 S(DisplayAudio) { return DisplayAudio(a[0],P(1)); }
 S(HeapCreate) { return ptr32(HeapCreate(a[0],a[1],a[2])); }
+S(HeapDestroy) { return HeapDestroy(H(0)); }
+S(HeapReAlloc) { return ptr32(HeapReAlloc(H(0),a[1],P(2),a[3])); }
 S(HeapSize) { return HeapSize(H(0),a[1],P(2)); }
+
+/* Limit new mappings to the guest's address space using the Wine VM
+ * allocator. Preserve explicit addresses when committing reserved pages. */
+static ULONG_PTR user_limit;
+S(VirtualAlloc) {
+    void *base=P(0);
+    SIZE_T size=a[1];
+    if ((ULONG_PTR)base>user_limit || (base && size && size-1>user_limit-(ULONG_PTR)base)) {
+        SetLastError(ERROR_INVALID_ADDRESS);
+        return 0;
+    }
+    NTSTATUS status=NtAllocateVirtualMemory(GetCurrentProcess(),&base,base ? 0 : user_limit,&size,a[2],a[3]);
+    if (status) {
+        SetLastError(RtlNtStatusToDosError(status));
+        return 0;
+    }
+    return ptr32(base);
+}
+S(VirtualFree) { return VirtualFree(P(0),a[1],a[2]); }
+S(VirtualProtect) { return VirtualProtect(P(0),a[1],a[2],P(3)); }
+S(VirtualQuery) {
+    MEMORY_BASIC_INFORMATION native;
+    MEMORY_BASIC_INFORMATION32 *out=P(1);
+    if (a[0]>user_limit || a[2]<sizeof(*out)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (!out) { SetLastError(ERROR_NOACCESS); return 0; }
+    if (!VirtualQuery(P(0),&native,sizeof(native))) return 0;
+    SIZE_T left=user_limit-(ULONG_PTR)native.BaseAddress+1;
+    *out=(MEMORY_BASIC_INFORMATION32){
+        ptr32(native.BaseAddress),ptr32(native.AllocationBase),native.AllocationProtect,
+        (DWORD)min(left,native.RegionSize),native.State,native.Protect,native.Type
+    };
+    return sizeof(*out);
+}
 S(GetCommandLineW) {
     static WCHAR *command;
     if(!command) {
@@ -147,13 +185,14 @@ __attribute__((noreturn)) void start(void)
     image=*(HMODULE *)((BYTE *)RtlGetCurrentPeb()+0x10);
     const IMAGE_DOS_HEADER *dos=(void *)image;
     const IMAGE_NT_HEADERS32 *nt=(void *)((BYTE *)image+dos->e_lfanew);
+    user_limit=nt->FileHeader.Characteristics&IMAGE_FILE_LARGE_ADDRESS_AWARE ? UINT32_MAX : INT32_MAX;
     SIZE_T stack_size=nt->OptionalHeader.SizeOfStackReserve;
     if (!stack_size) stack_size=65536;
     stack_size=(stack_size+4095)&~(SIZE_T)4095;
     SIZE_T size=stack_size+4096;
     void *allocation=NULL;
     HANDLE self=(HANDLE)(LONG_PTR)-1;
-    if (NtAllocateVirtualMemory(self,&allocation,0xffffffff,&size,MEM_RESERVE,PAGE_NOACCESS))
+    if (NtAllocateVirtualMemory(self,&allocation,user_limit,&size,MEM_RESERVE,PAGE_NOACCESS))
         ExitProcess(ERROR_NOT_ENOUGH_MEMORY);
     void *stack=(BYTE *)allocation+4096;
     if (NtAllocateVirtualMemory(self,&stack,0,&stack_size,MEM_COMMIT,PAGE_READWRITE))

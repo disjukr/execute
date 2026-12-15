@@ -41,10 +41,3 @@ LPTOP_LEVEL_EXCEPTION_FILTER WINAPI PortSetUnhandledExceptionFilter(LPTOP_LEVEL_
     LPTOP_LEVEL_EXCEPTION_FILTER old=filter;filter=f;return old;
 }
 HANDLE WINAPI PortGlobalHandle(void *p) { return p; }
-void *WINAPI PortHeapReAlloc(HANDLE h,DWORD flags,void *p,DWORD size) {
-    SIZE_T old=HeapSize(h,0,p);
-    if(old==(SIZE_T)-1 || (flags&HEAP_REALLOC_IN_PLACE_ONLY)) return NULL;
-    BYTE *out=HeapAlloc(h,flags,size);
-    if(out) {for(DWORD i=0;i<min(old,size);++i)out[i]=((BYTE *)p)[i];HeapFree(h,0,p);}
-    return out;
-}
