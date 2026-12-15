@@ -855,7 +855,7 @@ HMENU WINAPI GetSystemMenu(HWND hwnd,BOOL revert)
         if (!AppendMenuW(menu,maximize,SC_RESTORE,L"&Restore") ||
             !AppendMenuW(menu,MF_GRAYED,SC_MOVE,L"&Move") ||
             !AppendMenuW(menu,MF_GRAYED,SC_SIZE,L"&Size") ||
-            !AppendMenuW(menu,MF_GRAYED,SC_MINIMIZE,L"Mi&nimize") ||
+            !AppendMenuW(menu,(style&WS_MINIMIZEBOX) ? 0 : MF_GRAYED,SC_MINIMIZE,L"Mi&nimize") ||
             !AppendMenuW(menu,maximize,SC_MAXIMIZE,L"Ma&ximize") ||
             !AppendMenuW(menu,MF_SEPARATOR,0,NULL) ||
             !AppendMenuW(menu,0,SC_CLOSE,L"&Close")) {
@@ -1522,11 +1522,60 @@ HWND WINAPI SetActiveWindow(HWND hwnd)
     return previous;
 }
 
+static BOOL minimize_command(UINT command)
+{
+    return command==SW_MINIMIZE || command==SW_SHOWMINIMIZED || command==SW_SHOWMINNOACTIVE;
+}
+
+/* Keep normal placement in the guest while the desktop animates its
+ * taskbar entry. The client backing store survives a minimized interval. */
+static BOOL set_iconic(HWND hwnd,BOOL iconic)
+{
+    unsigned state[4];
+    if (!GuiRequest(hwnd,GUI_WINDOW_STYLE,0,state) || (state[0]&WS_CHILD)) return FALSE;
+    if (!!(state[0]&WS_MINIMIZE)==iconic) return TRUE;
+    const DWORD next=(state[0]&~(WS_MINIMIZE|WS_MAXIMIZE))|
+                     (iconic ? WS_MINIMIZE : state[1] ? WS_MAXIMIZE : 0);
+    if (!GuiRequest(hwnd,GUI_WINDOW_STYLE,next,NULL)) return FALSE;
+    if (iconic) {
+        if (GetActiveWindow()==hwnd) GuiRequest(hwnd,GUI_HOST_DEACTIVATE,0,NULL);
+        SendMessageW(hwnd,WM_SIZE,SIZE_MINIMIZED,0);
+    } else {
+        RECT r;
+        if (GetClientRect(hwnd,&r))
+            SendMessageW(hwnd,WM_SIZE,(next&WS_MAXIMIZE) ? SIZE_MAXIMIZED : SIZE_RESTORED,MAKELPARAM(r.right,r.bottom));
+    }
+    return TRUE;
+}
+
 BOOL WINAPI ShowWindow(HWND hwnd,INT command)
 {
     const BOOL visible=IsWindowVisible(hwnd);
     WNDPROC proc=window_procedure(hwnd);
     if (!proc) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return FALSE; }
+    if (minimize_command(command)) {
+        if (!visible) ShowWindow(hwnd,SW_SHOWNA);
+        if (!set_iconic(hwnd,TRUE)) SetLastError(ERROR_NOT_SUPPORTED);
+        return visible;
+    }
+    if (command==SW_RESTORE || command==SW_MAXIMIZE || command==SW_SHOWNORMAL || command==SW_SHOWDEFAULT) {
+        const BOOL iconic=IsIconic(hwnd);
+        if (iconic && !set_iconic(hwnd,FALSE)) return visible;
+        if (command==SW_MAXIMIZE || (command==SW_RESTORE && !iconic)) {
+            const BOOL maximize=command==SW_MAXIMIZE;
+            if (!!IsZoomed(hwnd)!=maximize) {
+                WINDOWPLACEMENT placement={.length=sizeof(placement)};
+                if (GetWindowPlacement(hwnd,&placement)) {
+                    placement.showCmd=command;
+                    SetWindowPlacement(hwnd,&placement);
+                }
+                return visible;
+            }
+        }
+        proc=window_procedure(hwnd);
+        if (!proc) return visible;
+        command=SW_SHOWNORMAL;
+    }
     BOOL activate=FALSE,show=TRUE;
     switch (command) {
     case SW_HIDE: show=FALSE; break;
@@ -1579,8 +1628,15 @@ BOOL WINAPI GetWindowPlacement(HWND hwnd,WINDOWPLACEMENT *placement)
         result.ptMaxPosition=(POINT){rect.left,rect.top};
         result.showCmd=SW_SHOWMAXIMIZED;
     } else if (style&WS_MINIMIZE) {
-        SetLastError(ERROR_NOT_SUPPORTED);
-        return FALSE;
+        unsigned state[4];
+        if (!GuiRequest(hwnd,GUI_WINDOW_STYLE,0,state)) return FALSE;
+        result.showCmd=SW_SHOWMINIMIZED;
+        if (state[1]) {
+            unsigned normal[4];
+            if (!GuiRequest(hwnd,GUI_READ_NORMAL_PLACEMENT,0,normal)) return FALSE;
+            result.rcNormalPosition=(RECT){normal[0],normal[1],normal[2],normal[3]};
+            result.flags=WPF_RESTORETOMAXIMIZED;
+        }
     }
     *placement=result;
     return TRUE;
@@ -1640,11 +1696,12 @@ BOOL WINAPI SetWindowPlacement(HWND hwnd,const WINDOWPLACEMENT *placement)
     const DWORD style=GetWindowLongW(hwnd,GWL_STYLE);
     const BOOL entering_max=placement->showCmd==SW_SHOWMAXIMIZED;
     const BOOL was_max=!!(style&WS_MAXIMIZE);
+    const BOOL minimize=minimize_command(placement->showCmd);
     if (placement->flags || (style&(WS_CHILD|WS_MINIMIZE)) || (entering_max && was_max) ||
         (entering_max && !(style&WS_MAXIMIZEBOX)) ||
         (placement->showCmd!=SW_HIDE && placement->showCmd!=SW_SHOWNORMAL &&
          placement->showCmd!=SW_SHOW && placement->showCmd!=SW_SHOWNA &&
-         placement->showCmd!=SW_SHOWNOACTIVATE && placement->showCmd!=SW_RESTORE && !entering_max) ||
+         placement->showCmd!=SW_SHOWNOACTIVATE && placement->showCmd!=SW_RESTORE && !entering_max && !minimize) ||
         !((placement->ptMaxPosition.x==-1 && placement->ptMaxPosition.y==-1) ||
           (!placement->ptMaxPosition.x && !placement->ptMaxPosition.y))) {
         SetLastError(ERROR_NOT_SUPPORTED);
@@ -1656,6 +1713,10 @@ BOOL WINAPI SetWindowPlacement(HWND hwnd,const WINDOWPLACEMENT *placement)
     if (!fit_window_placement(&rect,&width,&height,&work)) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
+    }
+    if (minimize && was_max) {
+        ShowWindow(hwnd,placement->showCmd);
+        return IsIconic(hwnd);
     }
     if (was_max) {
         if (!apply_placement_mode(hwnd,rect.left,rect.top,width,height,FALSE)) return FALSE;
@@ -2726,12 +2787,8 @@ LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
         }
         WNDPROC proc=window_procedure(hwnd);
         if (command==SC_CLOSE && proc) return CallWindowProcW(proc,hwnd,WM_CLOSE,0,0);
-        if (command==SC_MAXIMIZE || command==SC_RESTORE) {
-            WINDOWPLACEMENT placement={.length=sizeof(placement)};
-            if (GetWindowPlacement(hwnd,&placement)) {
-                placement.showCmd=command==SC_MAXIMIZE ? SW_SHOWMAXIMIZED : SW_RESTORE;
-                SetWindowPlacement(hwnd,&placement);
-            }
+        if (command==SC_MINIMIZE || command==SC_MAXIMIZE || command==SC_RESTORE) {
+            ShowWindow(hwnd,command==SC_MINIMIZE ? SW_MINIMIZE : command==SC_MAXIMIZE ? SW_MAXIMIZE : SW_RESTORE);
             return 0;
         }
     }

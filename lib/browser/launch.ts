@@ -46,6 +46,7 @@ export type ShellEvent =
   /** Includes child exits even when the launcher returns success. */
   | { kind: "processClosed"; pid: number; code: number; error?: string }
   | { kind: "surfaceClosed" | "surfaceHidden" | "surfaceShown"; hwnd: number }
+  | { kind: "surfaceMinimized"; hwnd: number; minimized: boolean }
   | { kind: "dwmPeekPolicy"; hwnd: number; disabled: boolean }
   | { kind: "dwmCloak"; hwnd: number; cloaked: boolean }
   | { kind: "trayRemove"; key: string }

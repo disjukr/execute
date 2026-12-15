@@ -545,10 +545,23 @@ int start(void)
     } while (msg.message!=WM_KEYUP || msg.wParam!=VK_F2);
     if (GetKeyState(VK_F2)<0 || GetKeyState(VK_F2)<0 ||
         !GetKeyboardState(keys) || (keys[VK_F2]&0x80)) return 84;
+    if (!ShowWindow(hwnd,SW_MINIMIZE) || !IsIconic(hwnd) || IsZoomed(hwnd) || !IsWindowVisible(hwnd) ||
+        !GetWindowPlacement(hwnd,&placement) || placement.showCmd!=SW_SHOWMINIMIZED ||
+        !(placement.flags&WPF_RESTORETOMAXIMIZED) || placement.rcNormalPosition.left!=30 ||
+        placement.rcNormalPosition.bottom!=220) return 119;
+    if (!ShowWindow(hwnd,SW_RESTORE) || IsIconic(hwnd) || !IsZoomed(hwnd) ||
+        !GetWindowPlacement(hwnd,&placement) || placement.flags || placement.showCmd!=SW_SHOWMAXIMIZED ||
+        placement.rcNormalPosition.left!=30 || placement.rcNormalPosition.bottom!=220) return 120;
     placement.showCmd=SW_RESTORE;
     if (!SetWindowPlacement(hwnd,&placement) || !GetWindowPlacement(hwnd,&placement) ||
         placement.showCmd!=SW_SHOWNORMAL || !GetWindowRect(hwnd,&window) ||
         window.left!=30 || window.top!=40 || window.right!=260 || window.bottom!=220) return 81;
+    SendMessageW(hwnd,WM_SYSCOMMAND,SC_MINIMIZE,0);
+    if (!IsIconic(hwnd) || !GetWindowPlacement(hwnd,&placement) || placement.flags ||
+        placement.showCmd!=SW_SHOWMINIMIZED || !IsWindowVisible(hwnd)) return 121;
+    SendMessageW(hwnd,WM_SYSCOMMAND,SC_RESTORE,0);
+    if (IsIconic(hwnd) || IsZoomed(hwnd) || !GetWindowRect(hwnd,&window) ||
+        window.left!=30 || window.top!=40 || window.right!=260 || window.bottom!=220) return 122;
     const int scroll_status=check_scroll(hwnd);
     if (scroll_status) return scroll_status;
     const int system_menu_status=check_system_menu(hwnd);

@@ -817,6 +817,10 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
         if (e.cloaked && peeked === win) peek();
         if (e.cloaked && focused === win) focusWindow(null);
       }
+      if (e.kind === "surfaceMinimized" && win) {
+        if (e.minimized) minimizeWindow(win);
+        else activate(win);
+      }
       if (e.kind === "surfaceShown" && win) {
         win.setGuestHidden(false);
         activate(win);

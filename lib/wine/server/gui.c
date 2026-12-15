@@ -97,7 +97,7 @@ static bool window_input_enabled(const struct window *w)
 {
     if (modal_input_blocked(w)) return false;
     for (const struct window *p=w;p;p=p->parent) {
-        if (p->shared->info.style.ws&WS_DISABLED) return false;
+        if (p->shared->info.style.ws&(WS_DISABLED|WS_MINIMIZE)) return false;
         if (!(p->shared->info.style.ws&WS_CHILD)) return true;
     }
     return false;
@@ -1892,10 +1892,17 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     }
     case GUI_WINDOW_STYLE:
         if (arg && (w->modal_child || w->modal_owner) && arg!=w->shared->info.style.ws) return 0;
-        if(arg) {
+        if (arg) {
+            const unsigned prev=w->shared->info.style.ws;
+            if ((prev^arg)&WS_MINIMIZE)
+                w->restore_to_max=(arg&WS_MINIMIZE) && (prev&WS_MAXIMIZE);
             SHARED_WRITE_BEGIN(w->shared,window_shm_t) {shared->info.style.ws=arg;} SHARED_WRITE_END;
+            if ((prev^arg)&WS_MINIMIZE)
+                queue_win_event(hwnd,arg&WS_MINIMIZE ? EVENT_SYSTEM_MINIMIZESTART : EVENT_SYSTEM_MINIMIZEEND,
+                                OBJID_WINDOW,0);
         }
         result[0]=w->shared->info.style.ws;
+        result[1]=w->restore_to_max;
         return 1;
     case GUI_ENABLE_WINDOW: {
         if (w->in_destroy || w->modal_owner || w->modal_child || arg>1) return 0;
@@ -1965,7 +1972,8 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     case GUI_READ_NORMAL_PLACEMENT: {
         if (!w->frame_recorded || w->in_destroy || w->parent!=display_desktop->top_window) return 0;
         struct rectangle rect=w->window_rect;
-        if ((w->shared->info.style.ws&WS_MAXIMIZE) && w->normal_placement.right>w->normal_placement.left)
+        if (((w->shared->info.style.ws&WS_MAXIMIZE) || w->restore_to_max) &&
+            w->normal_placement.right>w->normal_placement.left)
             rect=w->normal_placement;
         result[0]=rect.left; result[1]=rect.top;
         result[2]=rect.right; result[3]=rect.bottom;
@@ -2032,6 +2040,12 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     case GUI_SET_FOREGROUND_WINDOW:
     case GUI_HOST_ACTIVATE:
     case GUI_HOST_DEACTIVATE: {
+        if (op==GUI_HOST_ACTIVATE && (w->shared->info.style.ws&WS_MINIMIZE)) {
+            if (!is_visible(w) || (w->shared->info.style.ws&(WS_CHILD|WS_DISABLED)) || modal_input_blocked(w))
+                return 0;
+            post_message(hwnd,WM_SYSCOMMAND,SC_RESTORE,0);
+            return 1;
+        }
         if (op==GUI_HOST_DEACTIVATE ? modal_input_blocked(w) : !window_input_enabled(w)) return 0;
         const unsigned target=op==GUI_HOST_DEACTIVATE ? 0 : hwnd;
         struct thread_input *old=w->desktop->foreground_input;
