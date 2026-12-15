@@ -3,6 +3,8 @@
 
 201 RCDATA "execute-metrics.ttf"
 
+SAMPLE EXECUTETEST BEGIN 0x1234 END
+
 207 MENU
 BEGIN
     POPUP "File"

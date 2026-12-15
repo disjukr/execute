@@ -842,7 +842,12 @@
     ["GetDiskFreeSpaceExA","kernelbase.GetDiskFreeSpaceExA"],
     ["MoveFileExA","kernelbase.MoveFileExA"],
     ["SetEnvironmentVariableA","kernelbase.SetEnvironmentVariableA"],
-    ["lstrcpynA","kernelbase.lstrcpynA"]
+    ["lstrcpynA","kernelbase.lstrcpynA"],
+    ["EnumResourceTypesW","kernelbase.EnumResourceTypesW"],
+    ["EnumResourceNamesW","kernelbase.EnumResourceNamesW"],
+    ["EnumResourceTypesExW","kernelbase.EnumResourceTypesExW"],
+    ["EnumResourceNamesExW","kernelbase.EnumResourceNamesExW"],
+    ["GlobalMemoryStatus","kernelbase.GlobalMemoryStatus"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

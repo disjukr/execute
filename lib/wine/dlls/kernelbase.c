@@ -1621,6 +1621,8 @@ static LPWSTR resource_name(const void *name,BOOL ansi)
     for (int i=0;i<len;++i) buf[i]=casemap(upper,buf[i]);
     return buf;
 }
+#include "kernelbase-resource-enum.h"
+
 static WCHAR expression_char(WCHAR ch,BOOLEAN insensitive,const WCHAR *table)
 {
     return !insensitive ? ch : table ? table[ch] : casemap(upper,ch);

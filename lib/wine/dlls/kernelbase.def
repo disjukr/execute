@@ -911,3 +911,8 @@ GetDiskFreeSpaceExA @977
 MoveFileExA @978
 SetEnvironmentVariableA @979
 lstrcpynA @980
+EnumResourceTypesW @981
+EnumResourceNamesW @982
+EnumResourceTypesExW @983
+EnumResourceNamesExW @984
+GlobalMemoryStatus @985

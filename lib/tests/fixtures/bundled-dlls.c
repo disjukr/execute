@@ -8,6 +8,40 @@
 #include <wincrypt.h>
 #include <psapi.h>
 
+static BOOL CALLBACK resource_name_callback(HMODULE mod,LPCWSTR type,LPWSTR name,LONG_PTR param)
+{
+    unsigned *seen=(unsigned *)param;
+    if (mod!=GetModuleHandleW(NULL) || !FindResourceW(mod,name,type)) ExitProcess(910);
+    if (IS_INTRESOURCE(type)) {
+        if ((ULONG_PTR)type==10 && (ULONG_PTR)name==201) *seen|=1;
+    } else if (!lstrcmpW(type,L"EXECUTETEST") && !IS_INTRESOURCE(name) && !lstrcmpW(name,L"SAMPLE")) {
+        *seen|=2;
+    }
+    return TRUE;
+}
+static BOOL CALLBACK resource_type_callback(HMODULE mod,LPWSTR type,LONG_PTR param)
+{
+    if (!EnumResourceNamesW(mod,type,resource_name_callback,param)) ExitProcess(911);
+    return TRUE;
+}
+static BOOL CALLBACK stop_resource_callback(HMODULE mod,LPWSTR type,LONG_PTR param)
+{
+    ++*(int *)param;
+    return FALSE;
+}
+static void check_resource_enumeration(void)
+{
+    unsigned seen=0;
+    int stops=0;
+    MEMORYSTATUS memory;
+    GlobalMemoryStatus(&memory);
+    if (memory.dwLength!=sizeof(memory) || !memory.dwTotalPhys ||
+        !EnumResourceTypesW(NULL,resource_type_callback,(LONG_PTR)&seen) || seen!=3 ||
+        EnumResourceTypesW(NULL,stop_resource_callback,(LONG_PTR)&stops) || stops!=1 ||
+        EnumResourceNamesW(NULL,L"DOESNOTEXIST",resource_name_callback,(LONG_PTR)&seen) ||
+        GetLastError()!=ERROR_RESOURCE_TYPE_NOT_FOUND) ExitProcess(912);
+}
+
 static void check_kernelbase_services(void)
 {
     HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
@@ -1860,6 +1894,7 @@ void start(void)
     check_network_path();
     check_ole32_lockbytes();
     check_ole32_compound_storage();
+    check_resource_enumeration();
     check_gdiplus_bitmap();
     check_gdi_abort_proc();
     check_print_no_device();
