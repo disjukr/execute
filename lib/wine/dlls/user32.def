@@ -354,3 +354,5 @@ GetPointerTouchInfoHistory @330
 GetPointerPenInfoHistory @331
 GetPointerFrameTouchInfo @332
 GetPointerFramePenInfo @333
+GetKeyboardType @334
+ToUnicode @335

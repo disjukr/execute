@@ -536,7 +536,10 @@ int start(void)
         if (GetMessageW(&msg,NULL,0,0)!=TRUE) return 80;
         DispatchMessageW(&msg);
     } while (msg.message!=WM_KEYDOWN || msg.wParam!=VK_F2);
-    BYTE keys[256];
+    BYTE keys[256]={0};
+    WCHAR translated[4];
+    if (!GetKeyboardType(0) || GetKeyboardType(2)<10 || GetKeyboardType(3) ||
+        ToUnicode('A',0x1e,keys,translated,4,0)!=1 || translated[0]!='a') return 123;
     if (GetKeyState(VK_F2)>=0 || GetKeyState(VK_F2)>=0 ||
         !GetKeyboardState(keys) || !(keys[VK_F2]&0x80)) return 82;
     do {

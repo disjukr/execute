@@ -3222,7 +3222,13 @@ static DWORD NtUserGetLastInputTime(void)
     unsigned result[4];
     return GuiRequest(NULL,GUI_LAST_INPUT_TIME,0,result) ? result[0] : 0;
 }
+#define TRACE_(channel) TRACE
+#define WARN_(channel) WARN
+#define NtUserToUnicodeEx ToUnicodeEx
 #include "wine-user32-xaml-input.inc"
+#undef NtUserToUnicodeEx
+#undef WARN_
+#undef TRACE_
 #undef NtUserGetKeyboardLayout
 #undef NtUserMapVirtualKeyEx
 #undef NtUserMsgWaitForMultipleObjectsEx
