@@ -1,0 +1,228 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later
+ * PCM transport for Wine's WinMM callbacks and WAVEHDR contract. The guest
+ * holds the headers until completion. Web Audio takes a snapshot of each
+ * payload on submission, in advance of the previous header finishing. */
+struct wave_callback {
+    HWAVEOUT handle;
+    DWORD flags;
+    DWORD_PTR callback,user;
+};
+struct wave_output {
+    struct wave_output *next;
+    struct wave_callback cb;
+    WAVEFORMATEX format;
+    WAVEHDR *head,*tail;
+    DWORD due,fraction;
+};
+static struct wave_output *wave_outputs;
+static UINT next_wave_id;
+
+static struct wave_output *find_wave(HWAVEOUT handle)
+{
+    for (struct wave_output *d=wave_outputs;d;d=d->next)
+        if (d->cb.handle==handle) return d;
+    return NULL;
+}
+
+static MMRESULT prepare_wave_header(BOOL render,BOOL prepare,HWAVE handle,WAVEHDR *h)
+{
+    EnterCriticalSection(&WINMM_cs);
+    MMRESULT result=MMSYSERR_INVALHANDLE;
+    if (render && find_wave((HWAVEOUT)handle)) {
+        result=MMSYSERR_NOERROR;
+        if (prepare) h->dwFlags=(h->dwFlags|WHDR_PREPARED)&~(WHDR_DONE|WHDR_INQUEUE);
+        else if (h->dwFlags&WHDR_INQUEUE) result=WAVERR_STILLPLAYING;
+        else h->dwFlags&=~WHDR_PREPARED;
+    }
+    LeaveCriticalSection(&WINMM_cs);
+    return result;
+}
+#include "wine-wave32.inc"
+
+static void wave_notify(struct wave_callback cb,UINT msg,WAVEHDR *h)
+{
+    DriverCallback(cb.callback,HIWORD(cb.flags),(HDRVR)cb.handle,msg,cb.user,(DWORD_PTR)h,0);
+}
+
+static BOOL wave_pcm(LPCWAVEFORMATEX f)
+{
+    if (f->wFormatTag==WAVE_FORMAT_EXTENSIBLE) {
+        const WAVEFORMATEXTENSIBLE *ext=(const WAVEFORMATEXTENSIBLE *)f;
+        static const GUID pcm={WAVE_FORMAT_PCM,0,0x10,{0x80,0,0,0xaa,0,0x38,0x9b,0x71}};
+        if (f->cbSize<22 || (ext->Samples.wValidBitsPerSample &&
+            ext->Samples.wValidBitsPerSample!=f->wBitsPerSample)) return FALSE;
+        for (unsigned n=0;n<sizeof(GUID);++n)
+            if (((const BYTE *)&ext->SubFormat)[n]!=((const BYTE *)&pcm)[n]) return FALSE;
+    } else if (f->wFormatTag!=WAVE_FORMAT_PCM) return FALSE;
+    return (f->nChannels==1 || f->nChannels==2) && (f->wBitsPerSample==8 || f->wBitsPerSample==16) &&
+        f->nSamplesPerSec>=3000 && f->nSamplesPerSec<=192000 &&
+        f->nBlockAlign==f->nChannels*f->wBitsPerSample/8 &&
+        f->nAvgBytesPerSec==f->nSamplesPerSec*f->nBlockAlign;
+}
+
+MMRESULT WINAPI waveOutOpen(LPHWAVEOUT out,UINT id,LPCWAVEFORMATEX format,DWORD_PTR callback,
+                            DWORD_PTR user,DWORD flags)
+{
+    if ((!out && !(flags&WAVE_FORMAT_QUERY)) || !format) return MMSYSERR_INVALPARAM;
+    MMRESULT mr=WINMM_CheckCallback(callback,flags,FALSE);
+    if (mr) return mr;
+    if (id && id!=WAVE_MAPPER) return MMSYSERR_BADDEVICEID;
+    if (!wave_pcm(format)) return WAVERR_BADFORMAT;
+    if (flags&WAVE_FORMAT_QUERY) return MMSYSERR_NOERROR;
+    struct wave_output *d=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*d));
+    if (!d) return MMSYSERR_NOMEM;
+    /* PCMWAVEFORMAT does not have a cbSize field. */
+    d->format=(WAVEFORMATEX){WAVE_FORMAT_PCM,format->nChannels,format->nSamplesPerSec,
+        format->nAvgBytesPerSec,format->nBlockAlign,format->wBitsPerSample,0};
+    EnterCriticalSection(&WINMM_cs);
+    do { *out=(HWAVEOUT)++next_wave_id; } while (!*out || find_wave(*out));
+    struct wave_callback cb={*out,flags,callback,user};
+    d->cb=cb;
+    d->next=wave_outputs;
+    wave_outputs=d;
+    LeaveCriticalSection(&WINMM_cs);
+    wave_notify(cb,WOM_OPEN,NULL);
+    return MMSYSERR_NOERROR;
+}
+
+static void wave_end_time(struct wave_output *d)
+{
+    /* Preserve fractions of a millisecond across adjacent headers. */
+    DWORD rate=d->format.nSamplesPerSec,n=d->head->dwBufferLength/d->format.nBlockAlign;
+    DWORD rem=(n%rate)*1000+d->fraction;
+    d->due+=(n/rate)*1000+rem/rate;
+    d->fraction=rem%rate;
+}
+static WAVEHDR *wave_done(struct wave_output *d)
+{
+    WAVEHDR *h=d->head;
+    d->head=h->lpNext;
+    if (!d->head) d->tail=NULL;
+    h->lpNext=NULL;
+    h->dwFlags=(h->dwFlags|WHDR_DONE)&~WHDR_INQUEUE;
+    return h;
+}
+
+/* Called with WINMM_cs held. A callback may submit another header, close
+ * this device, or register a new timer. Rescan both queues after it runs. */
+static int complete_wave_headers(void)
+{
+    int delay=-1;
+    if (!wave_outputs) return delay;
+    DWORD now=GetTickCount();
+    for (struct wave_output *d=wave_outputs;d;d=d->next) {
+        if (!d->head) continue;
+        int delta=d->due-now;
+        if (delta>0) {
+            if (delay<0 || delta<delay) delay=delta;
+            continue;
+        }
+        struct wave_callback cb=d->cb;
+        WAVEHDR *h=wave_done(d);
+        if (d->head) wave_end_time(d);
+        LeaveCriticalSection(&WINMM_cs);
+        wave_notify(cb,WOM_DONE,h);
+        EnterCriticalSection(&WINMM_cs);
+        return 0;
+    }
+    return delay;
+}
+
+MMRESULT WINAPI waveOutWrite(HWAVEOUT handle,WAVEHDR *h,UINT size)
+{
+    EnterCriticalSection(&WINMM_cs);
+    struct wave_output *d=find_wave(handle);
+    MMRESULT mr=MMSYSERR_NOERROR;
+    if (!d) mr=MMSYSERR_INVALHANDLE;
+    else if (!h || size<sizeof(*h)) mr=MMSYSERR_INVALPARAM;
+    else if (!h->lpData || !(h->dwFlags&WHDR_PREPARED)) mr=WAVERR_UNPREPARED;
+    else if (h->dwFlags&WHDR_INQUEUE) mr=WAVERR_STILLPLAYING;
+    else if ((h->dwFlags&WHDR_BEGINLOOP) && h->dwLoops>1) mr=MMSYSERR_NOTSUPPORTED;
+    else if (!d->head && !start_timer_thread()) mr=MMSYSERR_NOMEM;
+    else {
+        DWORD words[9]={(DWORD)handle,(DWORD)h->lpData,h->dwBufferLength,d->format.nSamplesPerSec,
+                        d->format.nChannels,d->format.wBitsPerSample};
+        if (!DisplayAudio(6,words)) mr=MMSYSERR_NODRIVER;
+        else {
+            h->lpNext=NULL;
+            h->dwFlags=(h->dwFlags&~WHDR_DONE)|WHDR_INQUEUE;
+            if (d->tail) d->tail->lpNext=h;
+            else {
+                d->head=h;
+                d->due=GetTickCount();
+                d->fraction=0;
+                wave_end_time(d);
+            }
+            d->tail=h;
+        }
+    }
+    LeaveCriticalSection(&WINMM_cs);
+    return mr;
+}
+
+MMRESULT WINAPI waveOutReset(HWAVEOUT handle)
+{
+    EnterCriticalSection(&WINMM_cs);
+    struct wave_output *d=find_wave(handle);
+    if (!d) {
+        LeaveCriticalSection(&WINMM_cs);
+        return MMSYSERR_INVALHANDLE;
+    }
+    struct wave_callback cb=d->cb;
+    DWORD words[9]={(DWORD)handle};
+    DisplayAudio(7,words);
+    WAVEHDR *head=d->head;
+    d->head=d->tail=NULL;
+    if (timer_wake) SetEvent(timer_wake);
+    LeaveCriticalSection(&WINMM_cs);
+    while (head) {
+        WAVEHDR *h=head;
+        head=h->lpNext;
+        h->lpNext=NULL;
+        h->dwFlags=(h->dwFlags|WHDR_DONE)&~WHDR_INQUEUE;
+        wave_notify(cb,WOM_DONE,h);
+    }
+    return MMSYSERR_NOERROR;
+}
+
+MMRESULT WINAPI waveOutClose(HWAVEOUT handle)
+{
+    EnterCriticalSection(&WINMM_cs);
+    struct wave_output **link=&wave_outputs;
+    while (*link && (*link)->cb.handle!=handle) link=&(*link)->next;
+    struct wave_output *d=*link;
+    if (!d || d->head) {
+        LeaveCriticalSection(&WINMM_cs);
+        return d ? WAVERR_STILLPLAYING : MMSYSERR_INVALHANDLE;
+    }
+    *link=d->next;
+    struct wave_callback cb=d->cb;
+    LeaveCriticalSection(&WINMM_cs);
+    HeapFree(GetProcessHeap(),0,d);
+    wave_notify(cb,WOM_CLOSE,NULL);
+    return MMSYSERR_NOERROR;
+}
+
+/* No microphone endpoint. Keep the zero-device contract for programs
+ * that import both halves of the waveform API. */
+MMRESULT WINAPI waveInGetDevCapsW(UINT_PTR id,LPWAVEINCAPSW caps,UINT size)
+{
+    return MMSYSERR_BADDEVICEID;
+}
+MMRESULT WINAPI waveInOpen(LPHWAVEIN out,UINT id,LPCWAVEFORMATEX format,DWORD_PTR callback,
+                           DWORD_PTR user,DWORD flags)
+{
+    if ((!out && !(flags&WAVE_FORMAT_QUERY)) || !format) return MMSYSERR_INVALPARAM;
+    MMRESULT mr=WINMM_CheckCallback(callback,flags,FALSE);
+    return mr ? mr : MMSYSERR_BADDEVICEID;
+}
+MMRESULT WINAPI waveInAddBuffer(HWAVEIN device,WAVEHDR *h,UINT size)
+{
+    if (!h || size<sizeof(*h)) return MMSYSERR_INVALPARAM;
+    if (!(h->dwFlags&WHDR_PREPARED)) return WAVERR_UNPREPARED;
+    return MMSYSERR_INVALHANDLE;
+}
+MMRESULT WINAPI waveInStart(HWAVEIN device) { return MMSYSERR_INVALHANDLE; }
+MMRESULT WINAPI waveInStop(HWAVEIN device) { return MMSYSERR_INVALHANDLE; }
+MMRESULT WINAPI waveInReset(HWAVEIN device) { return MMSYSERR_INVALHANDLE; }
+MMRESULT WINAPI waveInClose(HWAVEIN device) { return MMSYSERR_INVALHANDLE; }

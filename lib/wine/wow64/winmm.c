@@ -2,6 +2,8 @@
 #include <windows.h>
 #include <stdio.h>
 #include <mmsystem.h>
+#include <mmddk.h>
+#include <mmreg.h>
 DWORD DisplayTicks(void);
 #include "midi.h"
 #include "wave.h"
@@ -98,3 +100,4 @@ LONG WINAPI mmioWrite(HMMIO handle,const char *src,LONG len)
 }
 #include "wine-time32.inc"
 #include "mm-timer.h"
+#include "wave-output.h"

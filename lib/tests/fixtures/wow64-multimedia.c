@@ -31,8 +31,70 @@ static void timers(void)
     }
     CloseHandle(arrived);
 }
+static HWAVEOUT wave;
+static WAVEHDR headers[2];
+static BYTE pcm_data[32000];
+static LONG finished;
+static BOOL opened,closed;
+static void CALLBACK wave_callback(HWAVEOUT dev,UINT msg,DWORD_PTR user,DWORD_PTR ptr,DWORD_PTR extra)
+{
+    if (dev!=wave || user!=0xabcd1234 || extra) ExitProcess(11);
+    if (msg==WOM_OPEN && !ptr && !opened) opened=TRUE;
+    else if (msg==WOM_CLOSE && !ptr && !closed) closed=TRUE;
+    else if (msg==WOM_DONE) {
+        WAVEHDR *h=(WAVEHDR *)ptr;
+        if (!opened || closed || h!=headers+(finished%2) || h->dwFlags!=(WHDR_DONE|WHDR_PREPARED) ||
+            h->dwUser!=0x3456+finished%2) ExitProcess(12);
+        if (InterlockedIncrement(&finished)==2) SetEvent(arrived);
+    } else ExitProcess(13);
+}
+static void waveform(void)
+{
+    WAVEFORMATEX f={WAVE_FORMAT_PCM,2,8000,32000,4,16,0};
+    if (!waveOutGetNumDevs() || waveInGetNumDevs() ||
+        waveInOpen(NULL,WAVE_MAPPER,&f,0,0,WAVE_FORMAT_QUERY)!=MMSYSERR_BADDEVICEID ||
+        waveOutOpen(NULL,WAVE_MAPPER,&f,0,0,WAVE_FORMAT_QUERY) ||
+        waveOutOpen(NULL,9,&f,0,0,WAVE_FORMAT_QUERY)!=MMSYSERR_BADDEVICEID) ExitProcess(14);
+    f.nChannels=3;
+    if (waveOutOpen(NULL,0,&f,0,0,WAVE_FORMAT_QUERY)!=WAVERR_BADFORMAT) ExitProcess(15);
+    f.nChannels=2;
+    arrived=CreateEventW(NULL,FALSE,FALSE,NULL);
+    if (!arrived || waveOutOpen(&wave,WAVE_MAPPER,&f,(DWORD_PTR)wave_callback,0xabcd1234,CALLBACK_FUNCTION) ||
+        !wave || !opened || closed) ExitProcess(16);
+    pcm_data[1]=64;
+    pcm_data[3]=128;
+    for (unsigned n=0;n<2;n++) {
+        WAVEHDR *h=&headers[n];
+        h->lpData=(char *)pcm_data;
+        h->dwBufferLength=3200;
+        h->dwUser=0x3456+n;
+        if (waveOutWrite(wave,h,sizeof(*h))!=WAVERR_UNPREPARED ||
+            waveOutPrepareHeader(wave,h,sizeof(*h)) || h->dwFlags!=WHDR_PREPARED ||
+            waveOutWrite(wave,h,sizeof(*h)) || !(h->dwFlags&WHDR_INQUEUE) ||
+            waveOutWrite(wave,h,sizeof(*h))!=WAVERR_STILLPLAYING ||
+            waveOutUnprepareHeader(wave,h,sizeof(*h))!=WAVERR_STILLPLAYING) ExitProcess(17);
+    }
+    if (waveOutClose(wave)!=WAVERR_STILLPLAYING ||
+        WaitForSingleObject(arrived,5000)!=WAIT_OBJECT_0 || finished!=2) ExitProcess(18);
+    for (unsigned n=0;n<2;n++) {
+        WAVEHDR *h=&headers[n];
+        h->dwBufferLength=sizeof(pcm_data);
+        if (waveOutWrite(wave,h,sizeof(*h)) || h->dwFlags!=(WHDR_INQUEUE|WHDR_PREPARED)) ExitProcess(19);
+    }
+    if (waveOutReset(wave) || finished!=4 || waveOutReset(wave) || finished!=4) ExitProcess(20);
+    for (unsigned n=0;n<2;n++)
+        if (waveOutUnprepareHeader(wave,&headers[n],sizeof(WAVEHDR)) || headers[n].dwFlags!=WHDR_DONE)
+            ExitProcess(21);
+    if (waveOutClose(wave) || !closed || waveOutClose(wave)!=MMSYSERR_INVALHANDLE ||
+        waveOutReset(wave)!=MMSYSERR_INVALHANDLE) ExitProcess(22);
+    if (waveOutOpen(&wave,0,&f,(DWORD_PTR)arrived,0,CALLBACK_EVENT) ||
+        WaitForSingleObject(arrived,0)!=WAIT_OBJECT_0 || waveOutClose(wave) ||
+        WaitForSingleObject(arrived,0)!=WAIT_OBJECT_0) ExitProcess(23);
+    CloseHandle(arrived);
+}
 void start(void)
 {
     timers();
+    waveform();
     ExitProcess(42);
 }
