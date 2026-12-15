@@ -204,7 +204,62 @@ static BOOL convert_attributes(SECURITY_ATTRIBUTES *sa,const ULONG *src)
     *sa=(SECURITY_ATTRIBUTES){sizeof(*sa),sd,src[2]};
     return TRUE;
 }
+/* Predefined HKEYs are negative signed pseudo-handles. The returned
+ * handle has native width, while the guest reserves only four bytes. */
+#define KEY32(i) ((HKEY)LongToHandle(a[i]))
+static REGSAM key_access32(REGSAM access)
+{
+    return (access&KEY_WOW64_64KEY) ? access : access|KEY_WOW64_32KEY;
+}
+S(RegOpenKeyExA) {
+    HKEY key=NULL;
+    LSTATUS status=RegOpenKeyExA(KEY32(0),P(1),a[2],key_access32(a[3]),a[4] ? &key : NULL);
+    if (a[4]) *(ULONG *)P(4)=HandleToULong(key);
+    return status;
+}
+S(RegCreateKeyExA) {
+    HKEY key=NULL;
+    SECURITY_ATTRIBUTES sa;
+    if (a[6] && !convert_attributes(&sa,P(6))) return GetLastError();
+    LSTATUS status=RegCreateKeyExA(KEY32(0),P(1),a[2],P(3),a[4],key_access32(a[5]),
+        a[6] ? &sa : NULL,a[7] ? &key : NULL,P(8));
+    if (a[7]) *(ULONG *)P(7)=HandleToULong(key);
+    return status;
+}
+S(RegQueryValueExA) { return RegQueryValueExA(KEY32(0),P(1),P(2),P(3),P(4),P(5)); }
+S(RegSetValueExA) { return RegSetValueExA(KEY32(0),P(1),a[2],a[3],P(4),a[5]); }
+S(RegOpenKeyExW) {
+    HKEY key=NULL;
+    LSTATUS status=RegOpenKeyExW(KEY32(0),P(1),a[2],key_access32(a[3]),a[4] ? &key : NULL);
+    if (a[4]) *(ULONG *)P(4)=HandleToULong(key);
+    return status;
+}
+S(RegCreateKeyExW) {
+    HKEY key=NULL;
+    SECURITY_ATTRIBUTES sa;
+    if (a[6] && !convert_attributes(&sa,P(6))) return GetLastError();
+    LSTATUS status=RegCreateKeyExW(KEY32(0),P(1),a[2],P(3),a[4],key_access32(a[5]),
+        a[6] ? &sa : NULL,a[7] ? &key : NULL,P(8));
+    if (a[7]) *(ULONG *)P(7)=HandleToULong(key);
+    return status;
+}
+S(RegQueryValueExW) { return RegQueryValueExW(KEY32(0),P(1),P(2),P(3),P(4),P(5)); }
+S(RegSetValueExW) { return RegSetValueExW(KEY32(0),P(1),a[2],a[3],P(4),a[5]); }
+S(GetUserNameW) { return GetUserNameW(P(0),P(1)); }
+S(RegCloseKey) { return RegCloseKey(KEY32(0)); }
+#undef KEY32
+
+/* The ANSI profile reader in Wine delegates to the shared kernelbase
+ * parser, including the guest filesystem and registry mapping policy. */
+#define GetPrivateProfileStringA guest_profile_string_a
+#include "wine-profile32.inc"
+#undef GetPrivateProfileStringA
+S(GetPrivateProfileStringA) { return guest_profile_string_a(P(0),P(1),P(2),P(3),a[4],P(5)); }
 S(GetACP) { return GetACP(); }
+S(GetPrivateProfileStringW) { return GetPrivateProfileStringW(P(0),P(1),P(2),P(3),a[4],P(5)); }
+S(GetPrivateProfileIntW) { return GetPrivateProfileIntW(P(0),P(1),a[2],P(3)); }
+S(GetPrivateProfileSectionW) { return GetPrivateProfileSectionW(P(0),P(1),a[2],P(3)); }
+S(GetPrivateProfileSectionNamesW) { return GetPrivateProfileSectionNamesW(P(0),a[1],P(2)); }
 S(LocalReAlloc) { return ptr32(LocalReAlloc(P(0),a[1],a[2])); }
 S(LocalSize) { return LocalSize(P(0)); }
 S(LocalLock) { return ptr32(LocalLock(P(0))); }

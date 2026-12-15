@@ -1,7 +1,7 @@
 #include <windows.h>
 #include <winsafer.h>
 
-#ifndef EXECUTE_REGISTRY_NOOP
+#ifndef EXECUTE_REGISTRY32
 static BOOL has_argument(const WCHAR *expected)
 {
     const WCHAR *command=GetCommandLineW(), *last=command;
@@ -189,7 +189,21 @@ static void check_locale_sort_cache(void)
 
 void start(void)
 {
-#ifdef EXECUTE_REGISTRY_NOOP
+#ifdef EXECUTE_REGISTRY32
+    struct { HKEY key; DWORD end; } root={NULL,42}, child={NULL,42};
+    DWORD type=0,bytes=4,data=0;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE,"Software\\ExecuteRegistryFixture",0,KEY_READ,&root.key) ||
+        !root.key || root.end!=42) ExitProcess(1);
+    if (RegOpenKeyExW(root.key,L"Nested",0,KEY_READ,&child.key) ||
+        !child.key || child.end!=42) ExitProcess(2);
+    if (RegQueryValueExA(child.key,"Counter",NULL,&type,(BYTE *)&data,&bytes) ||
+        type!=REG_DWORD || data!=0x12345678 || bytes!=4) ExitProcess(3);
+    if (RegCloseKey(child.key) || RegCloseKey(root.key)) ExitProcess(4);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,L"Software\\ExecuteRegistryFixture",0,
+                      KEY_WOW64_64KEY|KEY_READ,&root.key)!=ERROR_FILE_NOT_FOUND) ExitProcess(5);
+    char profile[8];
+    if (GetPrivateProfileStringA("main","name","",profile,sizeof(profile),"C:\\fixture.ini")!=4 ||
+        profile[0]!='T' || profile[3]!='t' || profile[4]) ExitProcess(6);
     ExitProcess(42);
 #else
     HKEY key = NULL, nested = NULL;

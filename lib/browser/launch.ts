@@ -168,6 +168,7 @@ export async function runExecutable(
         "winmm",
         "shell32",
         "ole32",
+        "advapi32",
       ].map((name) => "i386-" + name + ".dll"),
     );
   }

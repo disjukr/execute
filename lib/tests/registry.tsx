@@ -99,7 +99,10 @@ export async function launchWithRegistry(query: URLSearchParams) {
   return runExecutable({ path, args: query.has("absent") ? ["absent"] : policyRules ? ["rules"] : [] }, {
     display: document.querySelector<HTMLElement>("#desktop")!,
     assetsURL: "../assets/",
-    fileSystem: memoryFileSystem({ [path]: exe, "C:\\test.msstyles": exe }),
+    fileSystem: memoryFileSystem({
+      [path]: exe, "C:\\test.msstyles": exe,
+      "C:\\fixture.ini": new Blob(["[main]\r\nname=Test\r\n"]),
+    }),
     registry: query.has("absent") ? undefined : registry,
     signal: new AbortController().signal,
     onShellEvent() {},
