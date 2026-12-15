@@ -1956,21 +1956,20 @@ void start(void)
     D3DDISPLAYMODE display,enumerated;
     D3DCAPS9 caps;
     DWORD quality=0;
-    if (IDirect3D9_GetAdapterCount(d3d)!=1 || !IDirect3D9_GetAdapterMonitor(d3d,0) ||
-        IDirect3D9_GetAdapterMonitor(d3d,1) ||
-        FAILED(IDirect3D9_GetAdapterIdentifier(d3d,0,0,&adapter_id)) || !adapter_id.Description[0] ||
-        FAILED(IDirect3D9_GetAdapterDisplayMode(d3d,0,&display)) || !display.Width || !display.Height ||
-        IDirect3D9_GetAdapterModeCount(d3d,0,display.Format)!=1 ||
-        FAILED(IDirect3D9_EnumAdapterModes(d3d,0,display.Format,0,&enumerated)) ||
-        display.Width!=enumerated.Width || display.Height!=enumerated.Height ||
-        SUCCEEDED(IDirect3D9_EnumAdapterModes(d3d,0,display.Format,1,&enumerated)) ||
-        FAILED(IDirect3D9_GetDeviceCaps(d3d,0,D3DDEVTYPE_HAL,&caps)) || caps.DeviceType!=D3DDEVTYPE_HAL ||
-        FAILED(IDirect3D9_CheckDeviceType(d3d,0,D3DDEVTYPE_HAL,display.Format,D3DFMT_UNKNOWN,TRUE)) ||
-        SUCCEEDED(IDirect3D9_CheckDeviceType(d3d,0,D3DDEVTYPE_HAL,display.Format,display.Format,FALSE)) ||
-        FAILED(IDirect3D9_CheckDepthStencilMatch(d3d,0,D3DDEVTYPE_HAL,display.Format,display.Format,D3DFMT_D24S8)) ||
-        FAILED(IDirect3D9_CheckDeviceMultiSampleType(d3d,0,D3DDEVTYPE_HAL,display.Format,TRUE,D3DMULTISAMPLE_NONE,&quality)) ||
-        quality!=1 || SUCCEEDED(IDirect3D9_CheckDeviceMultiSampleType(d3d,0,D3DDEVTYPE_HAL,display.Format,TRUE,D3DMULTISAMPLE_4_SAMPLES,NULL)))
-        ExitProcess(920);
+    if (IDirect3D9_GetAdapterCount(d3d)!=1 || !IDirect3D9_GetAdapterMonitor(d3d,0)) ExitProcess(920);
+    if (IDirect3D9_GetAdapterMonitor(d3d,1)) ExitProcess(921);
+    if (FAILED(IDirect3D9_GetAdapterIdentifier(d3d,0,0,&adapter_id)) || !adapter_id.Description[0]) ExitProcess(922);
+    if (FAILED(IDirect3D9_GetAdapterDisplayMode(d3d,0,&display)) || !display.Width || !display.Height) ExitProcess(923);
+    if (IDirect3D9_GetAdapterModeCount(d3d,0,display.Format)!=1) ExitProcess(924);
+    if (FAILED(IDirect3D9_EnumAdapterModes(d3d,0,display.Format,0,&enumerated))) ExitProcess(925);
+    if (display.Width!=enumerated.Width || display.Height!=enumerated.Height) ExitProcess(926);
+    if (SUCCEEDED(IDirect3D9_EnumAdapterModes(d3d,0,display.Format,1,&enumerated))) ExitProcess(927);
+    if (FAILED(IDirect3D9_GetDeviceCaps(d3d,0,D3DDEVTYPE_HAL,&caps)) || caps.DeviceType!=D3DDEVTYPE_HAL) ExitProcess(928);
+    if (FAILED(IDirect3D9_CheckDeviceType(d3d,0,D3DDEVTYPE_HAL,display.Format,D3DFMT_UNKNOWN,TRUE))) ExitProcess(929);
+    if (SUCCEEDED(IDirect3D9_CheckDeviceType(d3d,0,D3DDEVTYPE_HAL,display.Format,display.Format,FALSE))) ExitProcess(930);
+    if (FAILED(IDirect3D9_CheckDepthStencilMatch(d3d,0,D3DDEVTYPE_HAL,display.Format,display.Format,D3DFMT_D24S8))) ExitProcess(931);
+    if (FAILED(IDirect3D9_CheckDeviceMultiSampleType(d3d,0,D3DDEVTYPE_HAL,display.Format,TRUE,D3DMULTISAMPLE_NONE,&quality))) ExitProcess(932);
+    if (quality!=1 || SUCCEEDED(IDirect3D9_CheckDeviceMultiSampleType(d3d,0,D3DDEVTYPE_HAL,display.Format,TRUE,D3DMULTISAMPLE_4_SAMPLES,NULL))) ExitProcess(933);
     const WCHAR *cmd=GetCommandLineW();
     while (*cmd && *cmd!=' ') ++cmd;
     if (*cmd && cmd[1]=='G') {
@@ -1979,13 +1978,31 @@ void start(void)
         if (!RegisterClassW(&wc)) ExitProcess(25);
         HWND hwnd=CreateWindowExW(0,wc.lpszClassName,L"D3D9",WS_POPUP|WS_VISIBLE,0,0,16,16,NULL,NULL,NULL,NULL);
         D3DPRESENT_PARAMETERS pp={.BackBufferWidth=16,.BackBufferHeight=16,.BackBufferFormat=D3DFMT_X8R8G8B8,
-            .BackBufferCount=1,.SwapEffect=D3DSWAPEFFECT_DISCARD,.Windowed=TRUE,.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE};
+            .BackBufferCount=2,.SwapEffect=D3DSWAPEFFECT_DISCARD,.Windowed=TRUE,
+            .EnableAutoDepthStencil=TRUE,.AutoDepthStencilFormat=D3DFMT_D24S8,.Flags=D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL,
+            .PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE};
         IDirect3DDevice9 *device=NULL;
         if (!hwnd || FAILED(IDirect3D9_CreateDevice(d3d,0,D3DDEVTYPE_HAL,hwnd,
                 D3DCREATE_SOFTWARE_VERTEXPROCESSING,&pp,&device))) ExitProcess(26);
         check_uia_host_provider(hwnd);
-        if (FAILED(IDirect3DDevice9_Clear(device,0,NULL,D3DCLEAR_TARGET,0xff4488cc,1,0))) ExitProcess(27);
-        if (FAILED(IDirect3DDevice9_Present(device,NULL,NULL,NULL,NULL))) ExitProcess(28);
+        DWORD blend=0;
+        const struct { FLOAT x,y,z,w; DWORD color; } tri[]={
+            {0,0,0.5f,1,0x80ff0000},{15,0,0.5f,1,0x80ff0000},{0,15,0.5f,1,0x80ff0000}};
+        if (pp.BackBufferCount!=2 ||
+            FAILED(IDirect3DDevice9_SetRenderState(device,D3DRS_ALPHABLENDENABLE,TRUE)) ||
+            FAILED(IDirect3DDevice9_SetRenderState(device,D3DRS_SRCBLEND,D3DBLEND_SRCALPHA)) ||
+            FAILED(IDirect3DDevice9_SetRenderState(device,D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA)) ||
+            SUCCEEDED(IDirect3DDevice9_SetRenderState(device,D3DRS_SRCBLEND,0)) ||
+            FAILED(IDirect3DDevice9_GetRenderState(device,D3DRS_SRCBLEND,&blend)) || blend!=D3DBLEND_SRCALPHA ||
+            FAILED(IDirect3DDevice9_SetRenderState(device,D3DRS_CULLMODE,D3DCULL_NONE)) ||
+            FAILED(IDirect3DDevice9_SetFVF(device,D3DFVF_XYZRHW|D3DFVF_DIFFUSE))) ExitProcess(934);
+        for (UINT i=0;i<3;++i) {
+            if (FAILED(IDirect3DDevice9_Clear(device,0,NULL,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff4488cc,1,0)) ||
+                FAILED(IDirect3DDevice9_BeginScene(device)) ||
+                FAILED(IDirect3DDevice9_DrawPrimitiveUP(device,D3DPT_TRIANGLELIST,1,tri,sizeof(tri[0]))) ||
+                FAILED(IDirect3DDevice9_EndScene(device))) ExitProcess(27);
+            if (FAILED(IDirect3DDevice9_Present(device,NULL,NULL,NULL,NULL))) ExitProcess(28);
+        }
         IDirect3DDevice9_Release(device);
         DestroyWindow(hwnd);
     }

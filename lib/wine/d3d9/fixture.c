@@ -14,7 +14,7 @@ static const GUID unknown_iid={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 
 unsigned GuiRequest(HWND,unsigned,unsigned,const void *);
 enum legacy_cmd { LEGACY_OPEN=1, LEGACY_CLEAR, LEGACY_DRAW, LEGACY_PRESENT, LEGACY_STATUS, LEGACY_CLOSE, LEGACY_RESET, LEGACY_VERTEX_UPLOAD, LEGACY_VERTEX_DRAW, LEGACY_VERTEX_RETIRE,
-    LEGACY_INDEX_UPLOAD, LEGACY_INDEX_DRAW, LEGACY_INDEX_RETIRE, LEGACY_INDEX32, LEGACY_INDEX_STRIP, LEGACY_SCISSOR, LEGACY_VIEWPORT, LEGACY_CLEAR_DEPTH, LEGACY_DRAW_XYZ };
+    LEGACY_INDEX_UPLOAD, LEGACY_INDEX_DRAW, LEGACY_INDEX_RETIRE, LEGACY_INDEX32, LEGACY_INDEX_STRIP, LEGACY_SCISSOR, LEGACY_VIEWPORT, LEGACY_CLEAR_DEPTH, LEGACY_DRAW_XYZ, LEGACY_BLEND };
 struct legacy_request { UINT command,resource,width,height,color,bytes; UINT64 address; };
 _Static_assert(sizeof(struct legacy_request)==32 && offsetof(struct legacy_request,address)==24,"private gfx v3");
 static UINT legacy_send(HWND hwnd,struct legacy_request request)
@@ -82,6 +82,7 @@ struct fixture_device {
     D3DVIEWPORT9 viewport;
     RECT scissor;
     DWORD scissor_enabled,color_write_mask;
+    struct legacy_blend { DWORD enabled,source,dest,op; } blend;
     UINT stream_offset,stream_stride,external_buffers;
     struct fixture_buffer *stream,*indices,*buffers[BUFFER_KIND_COUNT][LEGACY_BUFFER_SLOTS];
 };
@@ -189,10 +190,11 @@ static BOOL window_parameters(HWND hwnd,D3DPRESENT_PARAMETERS *p)
 {
     if ((p->hDeviceWindow && p->hDeviceWindow!=hwnd) || !p->Windowed ||
             (p->BackBufferFormat!=D3DFMT_UNKNOWN && p->BackBufferFormat!=D3DFMT_X8R8G8B8) ||
-            p->BackBufferCount>1 || p->MultiSampleType!=D3DMULTISAMPLE_NONE || p->MultiSampleQuality ||
+            p->BackBufferCount>3 || p->MultiSampleType!=D3DMULTISAMPLE_NONE || p->MultiSampleQuality ||
             p->SwapEffect!=D3DSWAPEFFECT_DISCARD ||
             (p->EnableAutoDepthStencil && p->AutoDepthStencilFormat!=D3DFMT_D24S8) ||
-            p->Flags || p->FullScreen_RefreshRateInHz || p->PresentationInterval!=D3DPRESENT_INTERVAL_IMMEDIATE)
+            /* DISCARD_DEPTHSTENCIL permits undefined depth after Present. */
+            (p->Flags&~D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL) || p->FullScreen_RefreshRateInHz || p->PresentationInterval!=D3DPRESENT_INTERVAL_IMMEDIATE)
         return FALSE;
     if (!p->BackBufferWidth || !p->BackBufferHeight) {
         RECT client;
@@ -202,9 +204,13 @@ static BOOL window_parameters(HWND hwnd,D3DPRESENT_PARAMETERS *p)
     }
     if (!p->BackBufferWidth || !p->BackBufferHeight || p->BackBufferWidth>4096 ||
         p->BackBufferHeight>4096 || p->BackBufferWidth*p->BackBufferHeight>8388608) return FALSE;
-    p->BackBufferCount=1;
+    if (!p->BackBufferCount) p->BackBufferCount=1;
     p->BackBufferFormat=D3DFMT_X8R8G8B8;
     return TRUE;
+}
+static UINT swap_options(const D3DPRESENT_PARAMETERS *p)
+{
+    return (p->BackBufferCount-1) | ((p->Flags&D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL) ? 4u : 0u);
 }
 static void reset_transforms(struct fixture_device *device,BOOL auto_depth)
 {
@@ -212,6 +218,7 @@ static void reset_transforms(struct fixture_device *device,BOOL auto_depth)
     device->z_enable=auto_depth ? D3DZB_TRUE : D3DZB_FALSE;
     device->z_write=TRUE;
     device->lighting=TRUE;
+    device->blend=(struct legacy_blend){FALSE,D3DBLEND_ONE,D3DBLEND_ZERO,D3DBLENDOP_ADD};
     for (UINT i=0;i<3;i++) {
         D3DMATRIX *m=&device->xyz.matrix[i];
         *m=(D3DMATRIX){0};
@@ -233,7 +240,7 @@ static HRESULT WINAPI factory_CreateDevice(IDirect3D9 *iface,UINT adapter,D3DDEV
     struct fixture_device *device=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*device));
     if (!device) return E_OUTOFMEMORY;
     const UINT target=legacy_send(focus,(struct legacy_request){.command=LEGACY_OPEN,
-        .width=p.BackBufferWidth,.height=p.BackBufferHeight});
+        .width=p.BackBufferWidth,.height=p.BackBufferHeight,.color=swap_options(&p)});
     if (!target || target>=LEGACY_VERTEX_TOKEN_FIRST) {
         HeapFree(GetProcessHeap(),0,device);
         return target ? legacy_status(target) : D3DERR_NOTAVAILABLE;
@@ -532,7 +539,7 @@ static HRESULT WINAPI device_Reset(IDirect3DDevice9 *iface,D3DPRESENT_PARAMETERS
     if (FAILED(hr)) return hr;
     if (device->external_buffers) return D3DERR_INVALIDCALL;
     const UINT width=p.BackBufferWidth,height=p.BackBufferHeight;
-    const UINT next=legacy_send(device->hwnd,(struct legacy_request){.command=LEGACY_RESET,.resource=device->target,.width=width,.height=height});
+    const UINT next=legacy_send(device->hwnd,(struct legacy_request){.command=LEGACY_RESET,.resource=device->target,.width=width,.height=height,.color=swap_options(&p)});
     if (next<=device->target || next>=LEGACY_VERTEX_TOKEN_FIRST)
         return next>LEGACY_BUFFER_TOKEN_LAST ? legacy_status(next) : D3DERR_INVALIDCALL;
     device->target=next;
@@ -649,6 +656,10 @@ static HRESULT WINAPI device_GetRenderState(IDirect3DDevice9 *iface,D3DRENDERSTA
 {
     if (!value) return D3DERR_INVALIDCALL;
     switch (state) {
+    case D3DRS_ALPHABLENDENABLE: *value=device_impl(iface)->blend.enabled; return S_OK;
+    case D3DRS_SRCBLEND: *value=device_impl(iface)->blend.source; return S_OK;
+    case D3DRS_DESTBLEND: *value=device_impl(iface)->blend.dest; return S_OK;
+    case D3DRS_BLENDOP: *value=device_impl(iface)->blend.op; return S_OK;
     case D3DRS_ZENABLE: *value=device_impl(iface)->z_enable; return S_OK;
     case D3DRS_ZWRITEENABLE: *value=device_impl(iface)->z_write; return S_OK;
     case D3DRS_LIGHTING: *value=device_impl(iface)->lighting; return S_OK;
@@ -704,6 +715,23 @@ static HRESULT WINAPI device_GetViewport(IDirect3DDevice9 *iface,D3DVIEWPORT9 *v
 }
 static HRESULT WINAPI device_SetRenderState(IDirect3DDevice9 *iface,D3DRENDERSTATETYPE state,DWORD value)
 {
+    if (state==D3DRS_ALPHABLENDENABLE || state==D3DRS_SRCBLEND ||
+        state==D3DRS_DESTBLEND || state==D3DRS_BLENDOP) {
+        struct fixture_device *dev=device_impl(iface);
+        struct legacy_blend blend=dev->blend;
+        if (state==D3DRS_ALPHABLENDENABLE) blend.enabled=!!value;
+        else if (state==D3DRS_SRCBLEND) blend.source=value;
+        else if (state==D3DRS_DESTBLEND) blend.dest=value;
+        else blend.op=value;
+        if (blend.source<D3DBLEND_ZERO || blend.source>D3DBLEND_SRCALPHASAT ||
+            blend.dest<D3DBLEND_ZERO || blend.dest>D3DBLEND_INVDESTCOLOR ||
+            blend.op<D3DBLENDOP_ADD || blend.op>D3DBLENDOP_MAX) return D3DERR_INVALIDCALL;
+        HRESULT hr=legacy_status(legacy_send(dev->hwnd,(struct legacy_request){
+            .command=LEGACY_BLEND,.resource=dev->target,.width=blend.enabled,
+            .height=blend.source|(blend.dest<<4)|(blend.op<<8)}));
+        if (SUCCEEDED(hr)) dev->blend=blend;
+        return hr;
+    }
     if (state==D3DRS_COLORWRITEENABLE) {
         if (value&~COLOR_WRITE_ALL) return D3DERR_INVALIDCALL;
         struct fixture_device *device=device_impl(iface);

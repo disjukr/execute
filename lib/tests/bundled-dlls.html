@@ -6,7 +6,7 @@ import {memoryFileSystem} from "../browser/file-system.ts";
 const result = document.querySelector("#result");
 try {
   const mode = new URLSearchParams(location.search);
-  if (mode.has("pointer-devices")) document.querySelector("main").style.height = "600px";
+  if (mode.has("pointer-devices") || !location.search) document.querySelector("main").style.height = "600px";
   const filename = mode.has("throw") ? "ucrt-throw-probe.exe" :
     mode.has("message-box") ? "message-box.exe" :
     mode.has("pointer-devices") ? "pointer-devices.exe" : "bundled-dlls.exe";
