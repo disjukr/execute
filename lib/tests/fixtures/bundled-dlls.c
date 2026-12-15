@@ -184,6 +184,7 @@ static FARPROC required(HMODULE module,const char *name)
 }
 
 #include "cabinet-probe.h"
+#include "xinput-probe.h"
 #include "d3d9-state-probe.h"
 #include "oleaut32-probe.h"
 #include "named-section-probe.h"
@@ -1898,6 +1899,7 @@ void start(void)
     check_ole32_compound_storage();
     check_resource_enumeration();
     check_cabinet();
+    check_xinput();
     check_gdiplus_bitmap();
     check_gdi_abort_proc();
     check_print_no_device();
