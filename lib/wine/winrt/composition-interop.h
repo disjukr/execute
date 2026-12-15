@@ -6,8 +6,8 @@
 #include "composition-extensions.h"
 #include "composition-paint.inc"
 #include "composition-program.inc"
-#include "composition-outline.inc"
 #include "composition-matrix.inc"
+#include "composition-outline.inc"
 static HRESULT WINAPI projection_query(IUnknown *inner,REFIID iid,void **out)
 {
     guest_compositor *obj=CONTAINING_RECORD(inner,guest_compositor,inner);

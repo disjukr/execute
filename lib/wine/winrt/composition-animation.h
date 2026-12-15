@@ -319,11 +319,11 @@ static HRESULT WINAPI field##_eased(composition_member *part,FLOAT key,kind valu
 { return animation_insert(part,key,(animation_sample){.field=value},NULL,easing); } \
 static HRESULT WINAPI field##_frame(composition_member *part,FLOAT key,kind value) \
 { return field##_eased(part,key,value,NULL); } \
+static const void *const field##_frame_methods[]={COMPOSITION_VALUE_METHODS,field##_frame,field##_eased}; \
 static HRESULT WINAPI new_##field##_animation(IInspectable *iface,IInspectable **out) \
 { \
     static const IID type={__VA_ARGS__}; \
-    static const void *const methods[]={COMPOSITION_VALUE_METHODS,field##_frame,field##_eased}; \
-    return create_animation(iface,&type,L"Windows.UI.Composition." title L"KeyFrameAnimation",methods,out); \
+    return create_animation(iface,&type,L"Windows.UI.Composition." title L"KeyFrameAnimation",field##_frame_methods,out); \
 }
 FRAME_TYPE(FLOAT,scalar,L"Scalar",0xae288fa9,0x252c,0x4b95,{0xa7,0x25,0xbf,0x85,0xe3,0x80,0,0xa1})
 FRAME_TYPE(composition_point,vector2,L"Vector2",0xdf414515,0x4e29,0x4f11,{0xb5,0x5e,0xbf,0x2a,0x6e,0xb3,0x62,0x94})

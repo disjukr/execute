@@ -72,6 +72,25 @@ static void sample_controller(struct animation_controller *c)
     }
     c->tick=now;
 }
+static composition_point sample_vector2(struct animation_controller *c,composition_point base)
+{
+    if (c->animation->value.primary.methods!=vector2_frame_methods) return base;
+    sample_controller(c);
+    composition_point start=base;
+    FLOAT key=0;
+    for (struct animation_frame *f=c->animation->frames;f;f=f->next) {
+        if (f->expression) return base;
+        if (c->progress<f->key) {
+            FLOAT t=eased_progress(f->easing,(c->progress-key)/(f->key-key));
+            return (composition_point){start.x+t*(f->sample.vector2.x-start.x),
+                                       start.y+t*(f->sample.vector2.y-start.y)};
+        }
+        start=f->sample.vector2;
+        key=f->key;
+        if (c->progress==key) break;
+    }
+    return start;
+}
 static HRESULT WINAPI controller_pause(composition_member *part)
 {
     struct animation_controller *c=(void *)part->owner;

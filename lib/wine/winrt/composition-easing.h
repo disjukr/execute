@@ -120,6 +120,28 @@ static const struct
     composition_easing_first,composition_easing_second
 };
 
+static FLOAT bezier_coordinate(FLOAT t,FLOAT p,FLOAT q)
+{
+    FLOAT s=1-t;
+    return t*(3*s*(s*p+t*q)+t*t);
+}
+static FLOAT eased_progress(IInspectable *easing,FLOAT progress)
+{
+    if (!easing || easing->lpVtbl!=&composition_bezier_vtbl.inspectable || progress<=0 || progress>=1)
+        return progress;
+    const struct composition_easing *curve=(void *)easing;
+    /* Progress is the curve's time coordinate. Invert x(t) before sampling y. */
+    FLOAT low=0,high=1,t=progress;
+    for (UINT i=0;i<20;i++) {
+        FLOAT x=bezier_coordinate(t,curve->first.x,curve->second.x);
+        if (x==progress) break;
+        if (x<progress) low=t;
+        else high=t;
+        t=(low+high)*0.5f;
+    }
+    return bezier_coordinate(t,curve->first.y,curve->second.y);
+}
+
 static HRESULT composition_easing_create(IInspectable *iface,BOOL bezier,composition_point first,
                                          composition_point second,IInspectable **out)
 {

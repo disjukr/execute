@@ -117,9 +117,15 @@ static HRESULT stream_shapes(struct composition_vector *items,const float *paren
         struct composition_shape *shape=as_shape(items->items[i]);
         if (!shape) continue;
         float *v=shape->matrix.v;
-        float local[]={v[0]*shape->scale.x,v[1]*shape->scale.x,v[2]*shape->scale.y,v[3]*shape->scale.y,
-            v[4]+shape->offset.x+shape->center.x*(1-shape->scale.x),
-            v[5]+shape->offset.y+shape->center.y*(1-shape->scale.y)};
+        composition_point offset=shape->offset,scale=shape->scale,center=shape->center;
+        struct composition_properties *props=(void *)shape->properties;
+        for (struct animation_binding *b=props ? props->bindings : NULL;b;b=b->next) {
+            if (expression_key(L"Offset",b->key)) offset=sample_vector2(b->controller,offset);
+            else if (expression_key(L"Scale",b->key)) scale=sample_vector2(b->controller,scale);
+            else if (expression_key(L"CenterPoint",b->key)) center=sample_vector2(b->controller,center);
+        }
+        float local[]={v[0]*scale.x,v[1]*scale.x,v[2]*scale.y,v[3]*scale.y,
+            v[4]+offset.x+center.x*(1-scale.x),v[5]+offset.y+center.y*(1-scale.y)};
         float matrix[6];
         for (UINT j=0;j<6;j+=2) {
             matrix[j]=local[j]*parent[0]+local[j+1]*parent[2]+(j==4?parent[4]:0);
