@@ -120,13 +120,15 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
     const end = performance.now();
     if (powerShell) {
       // Start with no arguments. Only after the first result is visible,
-      // enter a literal to obtain a reference rendered with the same font.
-      await typeExpression(call, "42");
-      await poll("PowerShell result matching 42 and another prompt", async () => {
+      // let PowerShell resolve and launch a child by name. Its stdout
+      // supplies a reference rendered by the same pseudoconsole.
+      await typeExpression(call, "cmd /d /c echo 42");
+      await poll("PowerShell result matching the child output and a new prompt", async () => {
         const lines = await rows();
         return lines.some((line,i) => i >= 2 && hasResult(lines,i) &&
           line.pixels === lines[i-2].pixels && lines[i-2].top > initial.prompt.bottom);
       }, guestTimeoutMs);
+      startup?.mark("child");
     }
     const frames = await evaluate("window.framesGPU");
     assert.deepEqual(frames.errors, []);
