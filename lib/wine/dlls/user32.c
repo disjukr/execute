@@ -1474,6 +1474,7 @@ static WNDPROC window_procedure(HWND hwnd)
 #ifdef EXECUTE_USER32_CHILD_POSITION_FIXTURE
 #include "user32-child-position-fixture.h"
 #endif
+#include "user32-client-frame.h"
 #ifdef _WIN64
 #include "user32-window-position.h"
 #endif
@@ -2817,7 +2818,6 @@ LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
         return 0;
     }
     if (msg==WM_NCHITTEST) return HTCLIENT;
-    if (msg==WM_NCCALCSIZE) return default_nc_calc_size(hwnd,(RECT *)l);
     if (is_caption_message(msg)) return default_caption(hwnd,msg,w,l,FALSE);
     if (msg==WM_ERASEBKGND) {
         HBRUSH background=class_background_brush(hwnd);
@@ -2825,6 +2825,7 @@ LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
         return background && GetClientRect(hwnd,&client) && FillRect((HDC)w,&client,background);
     }
 #endif
+    if (msg==WM_NCCALCSIZE) return default_nc_calc_size(hwnd,(RECT *)l);
     if (msg==WM_PAINT) {
         PAINTSTRUCT paint;
         if (BeginPaint(hwnd,&paint)) EndPaint(hwnd,&paint);

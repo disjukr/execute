@@ -30,12 +30,17 @@ static DIALOGINFO *DIALOG_get_info(HWND hwnd,BOOL create)
     return NULL;
 }
 __declspec(dllimport) BOOL DisplayResizeDC(HDC,int,int);
+#define SWP_NOCLIENTMOVE 0x1000
+#define SWP_NOCLIENTSIZE 0x0800
+#define SWP_STATECHANGED 0x8000
 static BOOL set_window_pos(WINDOWPOS *pos,int parent_x,int parent_y)
 {
     HWND hwnd=pos->hwnd;
     if(pos->flags&SWP_HIDEWINDOW) return GuiRequest(hwnd,GUI_HIDE,0,NULL);
-    if(pos->flags&SWP_NOSIZE) {
+    if ((pos->flags&SWP_NOSIZE) && ((pos->flags&SWP_NOMOVE) || DIALOG_get_info(hwnd,FALSE)) &&
+        !(pos->flags&SWP_FRAMECHANGED)) {
         if (!IsWindow(hwnd)) return FALSE;
+        if (pos->flags&SWP_SHOWWINDOW) GuiRequest(hwnd,GUI_SHOW,0,NULL);
         if (!(pos->flags&SWP_NOACTIVATE) && !(pos->flags&SWP_NOZORDER))
             return SetForegroundWindow(hwnd);
         return TRUE;
@@ -43,13 +48,33 @@ static BOOL set_window_pos(WINDOWPOS *pos,int parent_x,int parent_y)
     WNDPROC proc=window_procedure(hwnd);
     if(!proc)return FALSE;
     if(!(pos->flags&SWP_NOSENDCHANGING))proc(hwnd,WM_WINDOWPOSCHANGING,0,(LPARAM)pos);
-    int w=pos->cx,h=pos->cy;
-    int dx,dy;frame_size(hwnd,&dx,&dy);w-=dx;h-=dy;
-    if(w<1||h<1||w>4096||h>4096)return FALSE;
-    if(!DisplayResizeDC(DisplayWindowDC(hwnd),w,h))return FALSE;
-    if(!GuiRequest(hwnd,GUI_RESIZE,MAKELONG(w,h),NULL))return FALSE;
-    if(pos->flags&SWP_NOMOVE)pos->flags|=0x1000; /* SWP_NOCLIENTMOVE */
-    proc(hwnd,WM_WINDOWPOSCHANGED,0,(LPARAM)pos);
+    RECT outer;
+    if (pos->hwnd!=hwnd || !GetWindowRect(hwnd,&outer)) return FALSE;
+    if (pos->flags&SWP_NOMOVE) { pos->x=outer.left; pos->y=outer.top; }
+    if (pos->flags&SWP_NOSIZE) { pos->cx=outer.right-outer.left; pos->cy=outer.bottom-outer.top; }
+    if (pos->x<SHRT_MIN || pos->x>SHRT_MAX || pos->y<SHRT_MIN || pos->y>SHRT_MAX ||
+        (UINT)pos->cx>8192 || (UINT)pos->cy>8192) return FALSE;
+    BOOL move=pos->x!=outer.left || pos->y!=outer.top;
+    BOOL resize=pos->cx!=outer.right-outer.left || pos->cy!=outer.bottom-outer.top;
+    const BOOL frame=resize || (pos->flags&SWP_FRAMECHANGED);
+    if (!move) pos->flags|=SWP_NOMOVE;
+    if (!resize) pos->flags|=SWP_NOSIZE;
+    if (move || frame) {
+        /* Keep the browser surface, USER rectangles and DC in the same
+         * coordinate space across borderless and decorated window changes. */
+        unsigned commit[8]={pos->x,pos->y,pos->cx,pos->cy},checked[8];
+        if (frame && !calculate_frame(hwnd,proc,&outer,pos,commit,&move,&resize)) return FALSE;
+        for (int i=0;i<8;i++) checked[i]=commit[i];
+        if (!GuiRequest(hwnd,GUI_WINDOW_POSITION,
+                frame ? WINDOW_POSITION_VALIDATE_FRAME : WINDOW_POSITION_VALIDATE,checked)) return FALSE;
+        if (resize && !DisplayResizeDC(DisplayWindowDC(hwnd),checked[2],checked[3])) return FALSE;
+        if (!GuiRequest(hwnd,GUI_WINDOW_POSITION,
+                frame ? WINDOW_POSITION_COMMIT_FRAME : WINDOW_POSITION_COMMIT,commit)) return FALSE;
+    }
+    if ((pos->flags&SWP_SHOWWINDOW) && !GuiRequest(hwnd,GUI_SHOW,0,NULL)) return FALSE;
+    if (!move) pos->flags|=SWP_NOCLIENTMOVE;
+    if (!resize) pos->flags|=SWP_NOCLIENTSIZE;
+    if ((proc=window_procedure(hwnd))) proc(hwnd,WM_WINDOWPOSCHANGED,0,(LPARAM)pos);
     if(!(pos->flags&SWP_NOREDRAW))InvalidateRect(hwnd,NULL,TRUE);
     return TRUE;
 }
@@ -70,11 +95,17 @@ static BOOL set_window_pos(WINDOWPOS *pos,int parent_x,int parent_y)
 #define send_message SendMessageA
 #define is_iconic(h) (window_style(h)&WS_MINIMIZE)
 #define is_zoomed IsZoomed
-#define SWP_NOCLIENTMOVE 0x1000
-#define SWP_NOCLIENTSIZE 0x0800
-#define SWP_STATECHANGED 0x8000
-#define get_client_rect_rel(h,coords,r,dpi) GetClientRect(h,r)
+static BOOL parent_client_rect(HWND hwnd,RECT *rect)
+{
+    POINT origin={0};
+    if (!GetClientRect(hwnd,rect) || !ClientToScreen(hwnd,&origin)) return FALSE;
+    rect->left=origin.x; rect->top=origin.y;
+    rect->right+=origin.x; rect->bottom+=origin.y;
+    return TRUE;
+}
+#define get_client_rect_rel(h,coords,r,dpi) parent_client_rect(h,r)
 #include "wine-pos-changed.inc"
+#undef get_client_rect_rel
 
 #define DF_END 1
 #undef GetWindowLongPtrA
@@ -288,7 +319,7 @@ static HWND create_dialog32(HINSTANCE inst,LPCVOID resource,HWND owner,DLGPROC p
     BOOL center=(tpl.style&DS_CENTER) || tpl.x==(SHORT)0x8000;
     HWND h=(HWND)SurfaceOpen(tpl.caption,2*tpl.cx,2*tpl.cy,cls,NULL,tpl.style,tpl.exStyle,owner,
                              center ? CW_USEDEFAULT : 2*tpl.x,center ? CW_USEDEFAULT : 2*tpl.y);
-    if(!h || !DisplayDC(h,2*tpl.cx,2*tpl.cy,NULL)){
+    if(!h || !GuiRequest(h,GUI_RECORD_WINDOW_FRAME,0,NULL) || !DisplayDC(h,2*tpl.cx,2*tpl.cy,NULL)){
         if(h)GuiRequest(h,GUI_RELEASE_WINDOW,0,NULL);
         HeapFree(GetProcessHeap(),0,d);return NULL;
     }

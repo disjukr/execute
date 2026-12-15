@@ -80,14 +80,12 @@ static DWORD window_style(HWND hwnd) {
 }
 static void frame_size(HWND hwnd,int *w,int *h) {
     DWORD style=window_style(hwnd);
-    *w=(style&WS_THICKFRAME)?2*GetSystemMetrics(SM_CXFRAME):0;
-    *h=(style&WS_THICKFRAME)?2*GetSystemMetrics(SM_CYFRAME):0;
-    if((style&WS_CAPTION)==WS_CAPTION)*h+=GetSystemMetrics(SM_CYCAPTION);
-    if(GetMenu(hwnd))*h+=GetSystemMetrics(SM_CYMENU);
+    *w=2*GUEST_FRAME_BORDER(style);
+    *h=*w+GUEST_CAPTION_INSET(style);
+    if((style&WS_CAPTION) && GetMenu(hwnd))*h+=GUEST_FRAME_MENU;
 }
 BOOL WINAPI GetWindowRect(HWND h,RECT *r) {
-    if(!GetClientRect(h,r))return FALSE;
-    int dx,dy;frame_size(h,&dx,&dy);r->right+=dx;r->bottom+=dy;return TRUE;
+    return r && GuiRequest(h,GUI_READ_WINDOW_GEOMETRY,WINDOW_GEOMETRY_RECT,(unsigned *)r);
 }
 HDC WINAPI GetDC(HWND h) {return DisplayWindowDC(h);}
 int WINAPI ReleaseDC(HWND h,HDC dc) {

@@ -1,5 +1,35 @@
 #include <windows.h>
 
+static LPARAM moved,sized;
+static LRESULT CALLBACK position_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
+{
+    if (msg==WM_SIZE) sized=lp;
+    if (msg==WM_MOVE) moved=lp;
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+
+static void check_position(HMODULE self)
+{
+    WNDCLASSW wc={.lpfnWndProc=position_proc,.hInstance=self,.lpszClassName=L"GuestPlacement"};
+    if (!RegisterClassW(&wc)) ExitProcess(11);
+    HWND h=CreateWindowExW(0,wc.lpszClassName,L"",WS_OVERLAPPEDWINDOW,18,21,230,190,NULL,NULL,self,NULL);
+    RECT r;
+    POINT origin={0};
+    if (!h || !GetWindowRect(h,&r) || r.left!=18 || r.top!=21 || r.right!=248 || r.bottom!=211)
+        ExitProcess(12);
+    UINT flags=SWP_NOACTIVATE|SWP_NOZORDER|SWP_FRAMECHANGED;
+    SetWindowLongW(h,GWL_STYLE,WS_POPUP);
+    if (!SetWindowPos(h,NULL,-7,6,301,205,flags) ||
+        !GetWindowRect(h,&r) || r.left!=-7 || r.top!=6 || r.right!=294 || r.bottom!=211 ||
+        !GetClientRect(h,&r) || r.right!=301 || r.bottom!=205 ||
+        !ClientToScreen(h,&origin) || origin.x!=-7 || origin.y!=6 ||
+        moved!=MAKELPARAM(-7,6) || sized!=MAKELPARAM(301,205)) ExitProcess(13);
+    SetWindowLongW(h,GWL_STYLE,WS_OVERLAPPEDWINDOW);
+    if (!SetWindowPos(h,NULL,18,21,230,190,flags) ||
+        !GetClientRect(h,&r) || r.right!=214 || r.bottom!=151 ||
+        moved!=MAKELPARAM(26,52) || sized!=MAKELPARAM(214,151) || !DestroyWindow(h)) ExitProcess(14);
+}
+
 static INT_PTR CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
     if (msg==WM_INITDIALOG) {
@@ -24,6 +54,7 @@ static INT_PTR CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 void start(void)
 {
     HMODULE self=GetModuleHandleW(NULL);
+    check_position(self);
     HACCEL table=LoadAcceleratorsW(self,MAKEINTRESOURCEW(124));
     ACCEL entry={0};
     if (!table || CopyAcceleratorTableW(table,&entry,1)!=1 || entry.fVirt!=(FVIRTKEY|FCONTROL) ||
