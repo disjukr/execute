@@ -193,10 +193,10 @@ async function run(call) {
   const {port}=server.address();
   const params=new URLSearchParams({target,...(api && {api}),...(compiler && {compiler:"local"}),...(fonts && {fonts:"local"})});
   const url="http://127.0.0.1:"+port+prefix+page+"?"+params;
-  const report={target,api,sha256,localCompiler:!!compiler,localFonts:!!fonts,changedSamples:0};
+  const report={target,api,sha256,localCompiler:!!compiler,localFonts:!!fonts,changedSamples:0,longestAnimationMs:0};
   const end=Date.now()+timeout;
   await call("Page.navigate",{url});
-  let state, captured=false, clicked=false, boardStart, replyStart;
+  let state, captured=false, clicked=false, boardStart, replyStart, animationStart, animationChanges=0;
   while (Date.now()<end) {
     await sleep(100);
     const value=await call("Runtime.evaluate",{expression:"("+sample.toString()+")("+(target==="chess")+")",returnByValue:true});
@@ -207,7 +207,17 @@ async function run(call) {
     if (state.title) report.title=state.title;
     if (state.colored) report.firstColorMs ??= state.ms;
     if (state.changed>=32) report.changedSamples++;
-    if (!captured && report.changedSamples>=2 && state.ms-report.firstColorMs>500 && !state.dialog) {
+    // An empty GDI paint after a present can hide almost every frame. Require
+    // motion through consecutive colored samples before accepting a benchmark.
+    if (!state.colored) {
+      animationStart=undefined;
+      animationChanges=0;
+    } else {
+      if (animationStart!==undefined && state.changed>=32) animationChanges++;
+      animationStart??=state.ms;
+      if (animationChanges>=3) report.longestAnimationMs=Math.max(report.longestAnimationMs,state.ms-animationStart);
+    }
+    if (!captured && report.longestAnimationMs>=500 && state.colored && !state.dialog) {
       await capture("frame");
       captured=true;
     }
@@ -259,7 +269,7 @@ async function run(call) {
   if (target==="chess" && state?.status && report.title) await capture("end");
   report.status=state?.status || (report.replyMs ? "e2-e4 and computer reply verified" : report.dialog && !clicked ? "blocked by dialog" : "timed out");
   report.probe=state?.probe;
-  report.ok=target==="chess" ? !!report.replyMs : report.status==="Exit code 0" && clicked && (target==="tm" || (!!api && report.changedSamples>=2));
+  report.ok=target==="chess" ? !!report.replyMs : report.status==="Exit code 0" && clicked && (target==="tm" || (!!api && report.longestAnimationMs>=500));
   const json=JSON.stringify(report,null,2);
   if (out) writeFileSync(join(out,label+".json"),json+"\n");
   console.log(json);

@@ -1,7 +1,10 @@
 # Test against the local Windows host
 
 On the Windows machine, use a normal user shell with the project's Node,
-pnpm and build tools:
+pnpm and build tools. Install Rust with rustup for source builds. The
+repository toolchain file selects the Rust version and the
+`wasm32-unknown-unknown` target used by unkernel's Vulkan translator. The
+first build fetches the crates in `vendor/unkernel/vk/naga/Cargo.lock`.
 
 ```powershell
 pnpm install
@@ -325,12 +328,15 @@ after the computer's reply with the game still running.
 
 Use [AIO Graphics Test 2.3.1](https://github.com/The412Banner/AIO-Graphics-Test/releases/tag/2.3.1)
 with `--api dx7`, `ddraw2d`, `dx8`, `dx9`, `dx10`, `dx11`, `dx12`, `gl` or `vk`.
-D3D9 uses WebGL2. D3D10 and D3D11 share the WebGPU runtime and can use
-`--compiler-dir` for HLSL compilation. The other modes are compatibility probes.
-AIO runs a three-second
-cube benchmark. The test samples changes to colored pixels in the center of
-the client canvas, checks for a benchmark report with frames, clicks its OK
-button and requires a successful exit. The test deliberately leaves failure
+DirectDraw, D3D7 through D3D9 and WGL share the WebGL2 path. D3D10 through
+D3D12 share the WebGPU runtime. Supply `--compiler-dir` for those three
+benchmarks to compile the application's HLSL. Vulkan loads the unkernel
+ICD and translates SPIR-V to WGSL with the bundled Naga Wasm module.
+
+AIO runs a three-second benchmark. The test requires at least three changes
+in the center of the client canvas across half a second of consecutive colored
+samples. It checks for a benchmark report with frames, clicks its OK button
+and requires a successful exit. The test deliberately leaves failure
 dialogs in its report. The optional `--compiler-dir` copies only `d3dcompiler_47.dll`
 and `msvcp_win.dll` into AIO's in-memory directory for a local compiler comparison.
 
