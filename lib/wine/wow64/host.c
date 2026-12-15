@@ -266,6 +266,20 @@ S(RegOpenKeyExW) {
     if (a[4]) *(ULONG *)P(4)=HandleToULong(key);
     return status;
 }
+/* Wine advapi32/registry.c preserves the original handle for an empty
+ * subkey. Let the Ex thunks select the guest registry view otherwise. */
+static LSTATUS open_key32(UINT *a,BOOL wide)
+{
+    if (!a[2]) return ERROR_INVALID_PARAMETER;
+    if (!a[1] || (wide ? !*(WCHAR *)P(1) : !*(char *)P(1))) {
+        *(ULONG *)P(2)=a[0];
+        return ERROR_SUCCESS;
+    }
+    UINT ex[]={a[0],a[1],0,MAXIMUM_ALLOWED,a[2]};
+    return wide ? svc_RegOpenKeyExW(ex) : svc_RegOpenKeyExA(ex);
+}
+S(RegOpenKeyA) { return open_key32(a,FALSE); }
+S(RegOpenKeyW) { return open_key32(a,TRUE); }
 S(RegCreateKeyExW) {
     HKEY key=NULL;
     SECURITY_ATTRIBUTES sa;
