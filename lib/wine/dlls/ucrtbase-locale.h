@@ -153,7 +153,11 @@ float CDECL roundf(float);
 double CDECL round(double);
 double CDECL rint(double);
 #define MAX_LOCALE_LENGTH 256
+#ifdef _WIN64
 #include "wine-ucrt-locale.inc"
+#else
+#include "wine-msvcrt32-locale.inc"
+#endif
 #undef EOF
 #undef _lock
 #undef _unlock

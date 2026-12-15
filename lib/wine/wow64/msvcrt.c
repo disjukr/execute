@@ -6,14 +6,10 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <string.h>
-#include <ctype.h>
-#include <locale.h>
-#undef tolower
-#undef isalnum
-#undef isalpha
-#undef isdigit
-#undef isspace
-#undef isxdigit
+#include <float.h>
+#include <limits.h>
+#define ERR(...) ((void)0)
+#define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
 typedef long __msvcrt_long;
 typedef unsigned long __msvcrt_ulong;
 #include "../dlls/ucrtbase-heap.h"
@@ -56,7 +52,7 @@ static thread_data_t *msvcrt_get_thread_data(void)
     return value ? value : &fallback_data;
 }
 int *CDECL _errno(void) { return &msvcrt_get_thread_data()->thread_errno; }
-#include "../dlls/crt-locale-selection.h"
+#include "../dlls/ucrtbase-locale.h"
 BOOL WINAPI DllMain(HINSTANCE image,DWORD reason,void *reserved)
 {
     if (reason==DLL_PROCESS_ATTACH) {
@@ -77,3 +73,9 @@ BOOL WINAPI DllMain(HINSTANCE image,DWORD reason,void *reserved)
 }
 #define assert(expr) do { if (!(expr)) __builtin_trap(); } while (0)
 #include "wine-msvcrt32.inc"
+
+/* Wine's bundled compiler-rt implements the 64-bit division used by
+ * strtod and strtoi64 on a 32-bit target. */
+#include "udivmoddi4.c"
+#include "udivdi3.c"
+#include "divdi3.c"

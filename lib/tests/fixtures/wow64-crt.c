@@ -48,5 +48,8 @@ void start(void)
         (_controlfp(0,0)&(_MCW_RC|_MCW_PC))!=(_RC_DOWN|_PC_24)) ExitProcess(11);
     _controlfp(old,_MCW_RC|_MCW_PC);
     if (!_finite(0.0) || _fpclass(-0.0)!=_FPCLASS_NZ) ExitProcess(12);
+    char *endptr;
+    if (atof(" -5.125e+1")!=-51.25 || strtod("0.25;",&endptr)!=0.25 || *endptr!=';')
+        ExitProcess(13);
     ExitProcess(42);
 }
