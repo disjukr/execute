@@ -14,7 +14,6 @@ import { createCompositionGpu } from "./graphics/composition-webgpu.js";
 import { renderCompositionEffect } from "./graphics/composition-effects.js";
 import { GraphicsError } from "./graphics/contract.js";
 import { createD3D11Runtime } from "./graphics/d3d11-runtime.js";
-import { createD3D9Runtime } from "./graphics/d3d9-runtime.js";
 import { runProcessGroup } from "./process-group.js";
 
 export type MenuItem = {
@@ -245,8 +244,6 @@ export async function runExecutable(
   });
   const watchChannel = typeof fileSystem.watchDirectory === "function" ? new MessageChannel() : undefined;
   const watchHost = watchChannel && attachDirectoryWatchHost(watchChannel.port1,fileSystem);
-  const d3d9 = createD3D9Runtime(async () =>
-    (await WebAssembly.instantiateStreaming(fetchAsset("d3d9-dxt.wasm"))).instance);
   return runProcessGroup(
     module,
     { ...Object.fromEntries(dlls), [path]: image },
@@ -254,7 +251,7 @@ export async function runExecutable(
     onOutput,
     {
       display,
-      d3d9,
+      runtimeD3D9: true,
       d3d9FrameBudgetMs,
       d3d11,
       runtimeVulkan: !isI386(image),

@@ -125,7 +125,9 @@ AMD64 launches also bundle partial implementations of `comctl32.dll`, `comdlg32.
 `propsys.dll`, `combase.dll`, `ole32.dll`, `dxgi.dll`, and `d3d9.dll`.
 OLE32 forwards task-memory, GUID and COM error-info routines to COMBASE. DXGI reports the
 browser WebGPU adapter when available. The supported windowed D3D9 paths
-use WebGL2. Vulkan applications load the Win64 Vulkan driver, the WebGPU
+load a WebGL2 renderer on demand in the server worker. Draws and uploads
+stay there. The UI thread checks the window and client size before displaying
+each completed frame. Vulkan applications load the Win64 Vulkan driver, the WebGPU
 renderer and its Naga translator on demand. The driver supports a subset of
 Vulkan and presents Win32 swap chains to the owning process's windows.
 Interactive file selection requires a workspace picker.
