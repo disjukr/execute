@@ -70,7 +70,6 @@ static BOOL set_window_pos(WINDOWPOS *pos,int parent_x,int parent_y)
 #define SWP_STATECHANGED 0x8000
 #define get_client_rect_rel(h,coords,r,dpi) GetClientRect(h,r)
 #include "wine-pos-changed.inc"
-HCURSOR WINAPI SetCursor(HCURSOR value){HCURSOR old=cursor;cursor=value;return old;}
 
 #define DF_END 1
 #undef GetWindowLongPtrA

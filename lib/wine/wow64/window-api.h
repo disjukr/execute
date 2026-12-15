@@ -1,7 +1,15 @@
 DWORD DisplayTicks(void);
 
 static struct window_timer { struct window_timer *next;HWND hwnd;UINT_PTR id;TIMERPROC proc;DWORD period,due; } *timers;
-static HCURSOR cursor;
+static HCURSOR cursor=(HCURSOR)(UINT_PTR)32512;
+HCURSOR WINAPI GetCursor(void) { return cursor; }
+HCURSOR WINAPI SetCursor(HCURSOR value)
+{
+    HCURSOR old=cursor;
+    cursor=value;
+    if (IS_INTRESOURCE(value)) GuiRequest(NULL,GUI_SET_CURSOR_SHAPE,(UINT_PTR)value,NULL);
+    return old;
+}
 UINT_PTR WINAPI SetTimer(HWND hwnd,UINT_PTR id,UINT period,TIMERPROC proc)
 {
     struct window_timer *t=timers;
