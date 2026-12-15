@@ -480,9 +480,16 @@ enum {
 enum {
     GUEST_DESKTOP_DPI = 96,
     GUEST_FRAME_THICKNESS = 4,
-    GUEST_FRAME_CAPTION = 34,
+    GUEST_FRAME_PADDING = 4,
+    GUEST_FRAME_CAPTION = 23,
+    GUEST_FIXED_CAPTION = 34,
     GUEST_FRAME_MENU = 19
 };
+/* A sizing frame includes the invisible padded border on each edge.
+ * Compact fixed-frame dialogs keep the desktop caption row. */
+#define GUEST_FRAME_BORDER(style) (((style)&WS_THICKFRAME) ? GUEST_FRAME_THICKNESS+GUEST_FRAME_PADDING : 0)
+#define GUEST_CAPTION_INSET(style) (((style)&WS_CAPTION)!=WS_CAPTION ? 0 : \
+                                    ((style)&WS_THICKFRAME) ? GUEST_FRAME_CAPTION : GUEST_FIXED_CAPTION)
 /* Wine MAKE_NTUSER_DPI_CONTEXT(DPI_AWARENESS_UNAWARE, 1, 96, 0). */
 #define GUEST_DPI_UNAWARE_CONTEXT ((GUEST_DESKTOP_DPI << 8) | 0x10)
 enum window_dpi_query {

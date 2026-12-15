@@ -764,10 +764,10 @@ int WINAPI GetSystemMetrics(int index)
     case SM_CYEDGE: return 2;
     /* Logical non-client metrics for application layout. The desktop's
      * own caption row also includes space for the resize/drag region. */
-    case SM_CXPADDEDBORDER: return 4;
+    case SM_CXPADDEDBORDER: return GUEST_FRAME_PADDING;
     case SM_CXFRAME:
     case SM_CYFRAME: return GUEST_FRAME_THICKNESS;
-    case SM_CYCAPTION: return 23;
+    case SM_CYCAPTION: return GUEST_FRAME_CAPTION;
     case SM_CYMENU: return GUEST_FRAME_MENU;
     default: return 0;
     }
@@ -1981,8 +1981,9 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
     }
 #endif
     const BOOL menu=!child && cs->hMenu && (style&WS_CAPTION);
-    if(style&WS_THICKFRAME) {cs->cx-=2*GUEST_FRAME_THICKNESS;cs->cy-=2*GUEST_FRAME_THICKNESS;}
-    if((style&WS_CAPTION)==WS_CAPTION) cs->cy-=GUEST_FRAME_CAPTION;
+    const int border=GUEST_FRAME_BORDER(style);
+    cs->cx-=2*border;
+    cs->cy-=2*border+GUEST_CAPTION_INSET(style);
     if(menu) cs->cy-=GUEST_FRAME_MENU;
     if (message_only || (!child && !(style&WS_VISIBLE))) {
         if(cs->cx<=0)cs->cx=1;

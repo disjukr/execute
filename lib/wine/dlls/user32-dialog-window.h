@@ -292,8 +292,8 @@ static HWND dialog_create_template(HINSTANCE module, const BYTE *bytes, DWORD si
     if (style&DS_CONTROL) style&=~(WS_CAPTION|WS_SYSMENU);
     if ((style&DS_CONTROL) || !(style&WS_CHILD)) ex|=WS_EX_CONTROLPARENT;
     if (style&DS_MODALFRAME) ex|=WS_EX_DLGMODALFRAME;
-    INT frame=style&WS_THICKFRAME ? GUEST_FRAME_THICKNESS : 0;
-    INT caption=(style&WS_CAPTION)==WS_CAPTION ? GUEST_FRAME_CAPTION : 0;
+    INT frame=GUEST_FRAME_BORDER(style);
+    INT caption=GUEST_CAPTION_INSET(style);
     INT cx=MulDiv(resource.width,unit_x,4)+2*frame,cy=MulDiv(resource.height,unit_y,8)+2*frame+caption;
     POINT pos={MulDiv(resource.x,unit_x,4),MulDiv(resource.y,unit_y,8)};
     if (resource.x==SHRT_MIN) pos.x=pos.y=CW_USEDEFAULT;

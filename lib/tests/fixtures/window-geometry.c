@@ -54,21 +54,23 @@ void start(void)
     HWND other=CreateWindowExW(0,name,name,WS_POPUP|WS_VISIBLE,64,-30,33,45,NULL,NULL,NULL,NULL);
     RECT out;
     if (!win || !other || !WINDOW_RECT(win,&out) || !matches(out,-17,26,223,186) ||
-        !CLIENT_RECT(win,&out) || !matches(out,0,0,232,118) ||
+        !CLIENT_RECT(win,&out) || !matches(out,0,0,224,121) ||
         !WINDOW_RECT(other,&out) || !matches(out,64,-30,97,15) ||
         !CLIENT_RECT(other,&out) || !matches(out,0,0,33,45)) ExitProcess(3);
 
+    /* At 96 DPI both sizing and padded borders are 4px. The 23px
+     * caption adds height only to the top of a resizable frame. */
     POINT points[2]={{2,3},{7,8}};
-    if (MAP(win,other,points,2)!=(int)MAKELONG(-77,94) ||
-        !point_matches(points[0],-75,97) || !point_matches(points[1],-70,102))
+    if (MAP(win,other,points,2)!=(int)MAKELONG(-73,87) ||
+        !point_matches(points[0],-71,90) || !point_matches(points[1],-66,95))
         ExitProcess(4);
     POINT p={3,5};
-    if (!CLIENT_TO_SCREEN(win,&p) || !point_matches(p,-10,69) ||
+    if (!CLIENT_TO_SCREEN(win,&p) || !point_matches(p,-6,62) ||
         !SCREEN_TO_CLIENT(win,&p) || !point_matches(p,3,5) ||
         MAP(NULL,other,&p,1)!=(int)MAKELONG(-64,30) || !point_matches(p,-61,35))
         ExitProcess(5);
     SetLastError(123);
-    if (MAP(win,win,points,2) || GetLastError()!=123 || !point_matches(points[0],-75,97))
+    if (MAP(win,win,points,2) || GetLastError()!=123 || !point_matches(points[0],-71,90))
         ExitProcess(6);
     SetLastError(123);
     if (MAP(NULL,NULL,NULL,0) || GetLastError()!=123 || CLIENT_RECT(win,(RECT *)(UINT_PTR)0x123) ||
@@ -79,7 +81,7 @@ void start(void)
     MSG resize={.hwnd=win,.message=0x80000001,.wParam=SIZE_RESTORED,.lParam=MAKELPARAM(142,85)};
     DispatchMessageW(&resize);
     if (!CLIENT_RECT(win,&out) || !matches(out,0,0,142,85) ||
-        !WINDOW_RECT(win,&out) || !matches(out,-17,26,133,153)) ExitProcess(8);
+        !WINDOW_RECT(win,&out) || !matches(out,-17,26,141,150)) ExitProcess(8);
 
     HWND rtl=CreateWindowExW(WS_EX_LAYOUTRTL,name,name,WS_POPUP,512,256,20,35,NULL,NULL,NULL,NULL);
     p=(POINT){3,5};
@@ -91,7 +93,7 @@ void start(void)
     out=(RECT){1,2,3,4};
     if (get_rect(win,&out,144,WINE_GET_WINDOW_RECT_SELECTOR) ||
         GetLastError()!=ERROR_CALL_NOT_IMPLEMENTED || !matches(out,1,2,3,4) ||
-        !get_rect(win,&out,0,WINE_GET_WINDOW_RECT_SELECTOR) || !matches(out,-17,26,133,153))
+        !get_rect(win,&out,0,WINE_GET_WINDOW_RECT_SELECTOR) || !matches(out,-17,26,141,150))
         ExitProcess(10);
 #endif
 
@@ -100,8 +102,8 @@ void start(void)
     HWND menued=CreateWindowExW(0,name,name,WS_OVERLAPPEDWINDOW,91,17,100,120,NULL,menu,NULL,NULL);
     POINT menu_origin={0};
     if (!menued || !WINDOW_RECT(menued,&out) || !matches(out,91,17,191,137) ||
-        !CLIENT_RECT(menued,&out) || !matches(out,0,0,92,59) ||
-        !CLIENT_TO_SCREEN(menued,&menu_origin) || !point_matches(menu_origin,95,74) ||
+        !CLIENT_RECT(menued,&out) || !matches(out,0,0,84,62) ||
+        !CLIENT_TO_SCREEN(menued,&menu_origin) || !point_matches(menu_origin,99,67) ||
         !DestroyWindow(menued))
         ExitProcess(14);
 

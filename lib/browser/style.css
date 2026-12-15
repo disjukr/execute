@@ -292,6 +292,13 @@
 .execute-window > .execute-guest-scrollbar {
   grid-area: 3 / 1;
 }
+/* The guest positions the outer rectangle, including the invisible resize
+ * border. A custom title bar starts at the committed WM_NCCALCSIZE inset.
+ * Keep left and top in guest coordinates through drags and restores. */
+.execute-workarea > .execute-window[data-client-caption]:not([data-maximized]) {
+  margin-left: var(--frame-left, 0px);
+  margin-top: var(--frame-top, 0px);
+}
 .execute-window[data-client-caption] > :is(canvas, .execute-child-clip) {
   border-top-left-radius: var(--client-corner);
   border-top-right-radius: var(--client-corner);

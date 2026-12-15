@@ -168,7 +168,9 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
       return i >= 0;
     }, guestTimeoutMs);
     startup?.mark("prompt");
-    assert.ok((await state()).clientCaption, "Terminal owns its tab strip and caption");
+    const visible = await state();
+    assert.ok(visible.clientCaption, "Terminal owns its tab strip and caption");
+    assert.ok(visible.rect.x >= 0 && visible.rect.y >= 0, "Terminal's first column and tab strip are on screen");
     const ready = performance.now();
     const focus = async fraction => {
       await click(call, rect.x + rect.width*fraction, rect.y + rect.height/2);

@@ -661,7 +661,7 @@ EXPORT("openVisibleChildFixture") unsigned open_visible_child_fixture(unsigned t
             if (!multiline_edit_atom || style!=(WS_CHILD|WS_VISIBLE|ES_MULTILINE) ||
                 w!=p || w->parent!=display_desktop->top_window || w->owner ||
                 w->shared->info.style.ws!=(WS_POPUP|WS_VISIBLE|WS_CAPTION|WS_SYSMENU) ||
-                w->shared->info.style.ex || w->frame_top!=GUEST_FRAME_CAPTION ||
+                w->shared->info.style.ex || w->frame_top!=GUEST_FIXED_CAPTION ||
                 w->frame_left || w->frame_right || w->frame_bottom) return 0;
         }
     }
@@ -1958,9 +1958,9 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     case GUI_RECORD_WINDOW_FRAME: {
         if (!w->has_surface_geometry || arg>1) return 0;
         const unsigned style=w->shared->info.style.ws;
-        int border=(style&WS_THICKFRAME) ? GUEST_FRAME_THICKNESS : 0;
+        const int border=GUEST_FRAME_BORDER(style);
         w->frame_left=w->frame_right=w->frame_bottom=border;
-        w->frame_top=border+((style&WS_CAPTION)==WS_CAPTION ? GUEST_FRAME_CAPTION : 0)
+        w->frame_top=border+GUEST_CAPTION_INSET(style)
             +(arg && (style&WS_CAPTION) ? GUEST_FRAME_MENU : 0);
         w->window_rect.right=w->window_rect.left+w->client_rect.right+w->frame_left+w->frame_right;
         w->window_rect.bottom=w->window_rect.top+w->client_rect.bottom+w->frame_top+w->frame_bottom;

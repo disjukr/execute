@@ -117,7 +117,7 @@ static int check_client_frame(void)
     RECT r;
     POINT origin={0};
     if (!SetWindowPos(hwnd,NULL,0,0,0,0,flags) || frame_stage!=5 ||
-        !GetClientRect(hwnd,&r) || !ClientToScreen(hwnd,&origin) || origin.x<=20 || origin.y!=10 ||
+        !GetClientRect(hwnd,&r) || !ClientToScreen(hwnd,&origin) || origin.x!=28 || origin.y!=10 ||
         r.right!=260-2*(origin.x-20) || r.bottom!=180-(origin.x-20) ||
         frame_size!=MAKELONG(r.right,r.bottom)) return 104;
     if (!MoveWindow(hwnd,30,40,300,200,TRUE) || !GetClientRect(hwnd,&r) ||

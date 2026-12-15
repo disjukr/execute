@@ -88,7 +88,12 @@ AMD64 geometry queries use the Wine server's virtual guest coordinates.
 `GetWindowRect` returns the outer rectangle and `GetClientRect` returns a
 zero-origin client rectangle. Compact creation records the existing
 non-client frame metrics before `WM_NCCREATE`, and subsequent client
-resizes preserve those insets. `MapWindowPoints`, `ClientToScreen`, and
+resizes preserve those insets. At 96 DPI a resizable captioned window
+reserves 8 pixels per edge (4 sizing plus 4 padded), with an additional
+23 pixels above its client for the caption. A custom `WM_NCCALCSIZE`
+can reclaim the caption while keeping other insets. The browser places
+that client-drawn title bar inside the remaining invisible margins.
+`MapWindowPoints`, `ClientToScreen`, and
 `ScreenToClient` translate between registered surface client origins.
 This is fixed 96-DPI geometry (Wine may also request monitor DPI using
 zero); dynamic DPI and mirrored coordinate mappings are not supported.

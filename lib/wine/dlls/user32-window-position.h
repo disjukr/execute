@@ -17,10 +17,10 @@ static LRESULT default_nc_calc_size(HWND hwnd,RECT *rect)
 {
     if (!rect) return 0;
     const DWORD style=GetWindowLongW(hwnd,GWL_STYLE);
-    const int border=(style&WS_THICKFRAME) ? GUEST_FRAME_THICKNESS : 0;
+    const int border=GUEST_FRAME_BORDER(style);
     rect->left+=border; rect->right-=border;
     rect->top+=border; rect->bottom-=border;
-    if ((style&WS_CAPTION)==WS_CAPTION) rect->top+=GUEST_FRAME_CAPTION;
+    rect->top+=GUEST_CAPTION_INSET(style);
     if ((style&WS_CAPTION) && !(style&WS_CHILD) && GetMenu(hwnd)) rect->top+=GUEST_FRAME_MENU;
     if (rect->right<rect->left) rect->right=rect->left;
     if (rect->bottom<rect->top) rect->bottom=rect->top;
