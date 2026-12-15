@@ -20,7 +20,7 @@ const target=selected[0], exe=resolve(values[target]);
 const api=target==="aio" ? values.api ?? "dx11" : undefined;
 const label=api ? target+"-"+api : target;
 const runtime=resolve(values.runtime ?? "build/windows-tests");
-const timeout=Number(values.timeout ?? 30000);
+const timeout=Number(values.timeout ?? (target==="chess" ? 90000 : 30000));
 if (!Number.isInteger(timeout) || timeout<1000 || timeout>600000) throw Error("Expected timeout in ms between 1000 and 600000");
 const fonts=values["fonts-dir"];
 const compiler=values["compiler-dir"];
@@ -107,7 +107,7 @@ async function connect() {
 
 // Runs in the test page. Ignore window chrome, FPS labels and dialog text when
 // checking for rotation. A successful Present or a busy title is insufficient.
-function sample() {
+function sample(chess) {
   const wnd=document.querySelector(".execute-window");
   const canvas=wnd?.querySelector("canvas");
   const dialog=document.querySelector("dialog.execute-message-box[open]");
@@ -142,6 +142,39 @@ function sample() {
     state.changed=changed;
     window.previousPixels=pixels;
   }
+  if (chess && colored>=125) {
+    // Check the default Windows 7 camera and piece set in client units. A
+    // 13x13 patch tolerates different antialiasing and fractional desktop DPI.
+    scratch.width=800;
+    scratch.height=497;
+    ctx.drawImage(canvas,0,0,800,497);
+    const data=ctx.getImageData(0,0,800,497).data;
+    function patch(x,y) {
+      let dark=0,light=0,selected=0;
+      for (let j=y-6;j<=y+6;j++) for (let i=x-6;i<=x+6;i++) {
+        const off=(j*800+i)*4,r=data[off],g=data[off+1],b=data[off+2];
+        if (r<67 && g<70 && b<85) dark++;
+        if (b-r>7 && b>90) light++;
+        if (b-r>24 && b>215) selected++;
+      }
+      return {dark,light,selected};
+    }
+    function rank(y,step,side) {
+      let pieces=0;
+      for (let i=0;i<8;i++) if (patch(Math.round(400+(i-3.5)*step),y)[side]>85) pieces++;
+      return pieces;
+    }
+    const whites=rank(334,54.5,"light"),blacks=rank(146,45.5,"dark");
+    const advanced=rank(181,47,"dark")+rank(217,48.5,"dark");
+    const e2=patch(425,334),e4=patch(425,242);
+    state.board={
+      rect:[rect.x,rect.y,rect.width,rect.height],
+      ready:whites===8 && blacks===8 && !advanced,
+      selected:patch(425,309).selected>70 && patch(425,269).selected>70,
+      moved:e2.light<50 && e4.light>80,
+      advanced,whites,blacks,
+    };
+  }
   return state;
 }
 
@@ -163,10 +196,10 @@ async function run(call) {
   const report={target,api,sha256,localCompiler:!!compiler,localFonts:!!fonts,changedSamples:0};
   const end=Date.now()+timeout;
   await call("Page.navigate",{url});
-  let state, captured=false, clicked=false;
+  let state, captured=false, clicked=false, replyStart;
   while (Date.now()<end) {
     await sleep(100);
-    const value=await call("Runtime.evaluate",{expression:"("+sample.toString()+")()",returnByValue:true});
+    const value=await call("Runtime.evaluate",{expression:"("+sample.toString()+")("+(target==="chess")+")",returnByValue:true});
     if (value.exceptionDetails) throw Error(value.exceptionDetails.exception?.description);
     state=value.result.value;
     if (!state) continue;
@@ -177,6 +210,33 @@ async function run(call) {
     if (!captured && report.changedSamples>=2 && state.ms-report.firstColorMs>500 && !state.dialog) {
       await capture("frame");
       captured=true;
+    }
+    if (state.board && !state.status && state.title==="Chess Titans") {
+      const {ready,selected,moved,advanced,rect}=state.board;
+      const point=(x,y)=>[rect[0]+x*rect[2]/800,rect[1]+y*rect[3]/497];
+      if (!report.boardMs && ready) {
+        report.boardMs=state.ms;
+        await capture("board");
+        // Close the bottom-left introductory tip in the fresh guest profile.
+        await click(point(264,414));
+      } else if (report.boardMs && ready && !report.pickMs && state.ms-report.boardMs>750) {
+        await click(point(426,343));
+        report.pickMs=state.ms;
+      } else if (report.pickMs && !report.selectedMs && selected) {
+        report.selectedMs=state.ms;
+        await capture("selected");
+        await click(point(424,265));
+      } else if (report.selectedMs && moved) {
+        report.moveMs ??= state.ms;
+        if (advanced) {
+          replyStart ??= state.ms;
+          if (state.ms-replyStart>=750) {
+            await capture("reply");
+            report.replyMs=state.ms;
+            break;
+          }
+        } else replyStart=undefined;
+      }
     }
     if (state.status) break;
     if (target==="tm" && state.cancel && !clicked) {
@@ -193,11 +253,11 @@ async function run(call) {
       } else break;
     }
   }
-  if (!state?.status && !report.dialog) await capture("timeout");
+  if (!state?.status && !report.dialog && !report.replyMs) await capture("timeout");
   if (target==="chess" && state?.status && report.title) await capture("end");
-  report.status=state?.status || (report.dialog && !clicked ? "blocked by dialog" : "timed out");
+  report.status=state?.status || (report.replyMs ? "e2-e4 and computer reply verified" : report.dialog && !clicked ? "blocked by dialog" : "timed out");
   report.probe=state?.probe;
-  report.ok=report.status==="Exit code 0" && clicked && (target==="tm" || (!!api && report.changedSamples>=2));
+  report.ok=target==="chess" ? !!report.replyMs : report.status==="Exit code 0" && clicked && (target==="tm" || (!!api && report.changedSamples>=2));
   const json=JSON.stringify(report,null,2);
   if (out) writeFileSync(join(out,label+".json"),json+"\n");
   console.log(json);

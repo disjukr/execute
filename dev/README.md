@@ -313,10 +313,15 @@ build. Without this option, the same command exercises the Wine fallback.
 
 The TrackMania Nations Forever probe requires the adjacent files listed in
 [graphics-inputs.js](../lib/tests/graphics-inputs.js). It clicks Cancel at
-the English network check and checks for exit code zero. Chess Titans is
-a startup diagnostic for the AMD64 Windows 7 build. It loads `chess.exe`,
-`chess.dll` and `en-US/chess.exe.mui` and reports windows and termination.
-It has no automated board acceptance test and returns a nonzero test result.
+the English network check and checks for exit code zero.
+
+For Windows 7 Chess Titans (AMD64), place `chess.exe`, `chess.dll` and
+`en-US/chess.exe.mui` together. The 90-second test waits for the default
+camera and both pawn ranks, dismisses the tip and selects e2. It checks
+that e3 and e4 light up before clicking e4, then looks for the white pawn
+on e4 and a black piece on rank five or six. The report records each
+milestone in milliseconds. A pass ends the temporary browser session
+after the computer's reply with the game still running.
 
 Use [AIO Graphics Test 2.3.1](https://github.com/The412Banner/AIO-Graphics-Test/releases/tag/2.3.1)
 with `--api dx7`, `ddraw2d`, `dx8`, `dx9`, `dx10`, `dx11`, `dx12`, `gl` or `vk`.
