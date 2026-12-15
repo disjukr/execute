@@ -55,7 +55,7 @@ export interface ExecuteFileSystem {
    * Return undefined for a missing path or a non-directory, and reject access failures. */
   listDirectory?(path: string): string[] | undefined | Promise<string[] | undefined>;
   /** Verify read access and return the current byte length without fetching contents.
-   * Used on shared opens where a later read must observe changes. Return undefined
+   * Used for metadata-only opens and shared reads that must stay live. Return undefined
    * for a missing file and reject access failures, just like readFile. */
   probeRead?(path: string): number | undefined | Promise<number | undefined>;
   /** Read up to count bytes at offset into a new transferable buffer.

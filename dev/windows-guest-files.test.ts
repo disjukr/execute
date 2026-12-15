@@ -24,6 +24,35 @@ test("immutable reads reuse an exclusive open, but never a previous handle or sh
   files.release();
 });
 
+test("metadata opens verify access without taking a content snapshot", async () => {
+  let probes = 0, reads = 0;
+  const files = guestFiles({
+    probeRead(path) {
+      probes++;
+      if (path.endsWith("denied")) throw Error("access denied");
+      if (path.endsWith("missing")) return;
+      return 10_001_760;
+    },
+    readFile() { reads++; return new Blob(["data"]); },
+  });
+  const open = (path: string, access = 0x20000, share = 7) => files.request(1, {
+    op: "fileOpen", path: "C:\\" + path, access, mode: 3, share,
+  });
+  assert.equal((await open("denied")).status, 5);
+  assert.equal((await open("missing")).status, 2);
+  for (const access of [0x20000, 0, 0x80, 0x100]) {
+    const result = await open("runtime.dll", access, access ? 7 : 0);
+    assert.equal(result.status, 0);
+    const [handle, size] = result.values!;
+    assert.equal(size, 10_001_760);
+    assert.equal((await files.request(1, {op: "fileBeginRead", handle, count: 1})).status, 5);
+    await files.request(1, {op: "fileClose", handle});
+  }
+  assert.equal(probes, 6);
+  assert.equal(reads, 0);
+  files.release();
+});
+
 test("shared opens verify access without downloading stale bytes", async () => {
   let probes = 0, reads = 0;
   const files = guestFiles({

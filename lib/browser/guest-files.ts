@@ -309,10 +309,10 @@ export function guestFiles(fs: ExecuteFileSystem) {
             if (!info) return {status:fs.stat ? FILE_NOT_FOUND : 50};
             if (info.kind!=="directory") return {status:267};
           }
-          // A shared writer or replacement rules out retaining a snapshot.
-          // stat alone cannot establish read access on a metadata-only handle.
-          const probe = !q.directory && q.mode === OPEN_EXISTING && read && !write &&
-            (q.share & 6) !== 0 && fs.probeRead !== undefined;
+          // A metadata-only handle cannot read bytes. Shared writers and
+          // replacements also preclude a snapshot. Verify access in both cases.
+          const probe = !q.directory && q.mode === OPEN_EXISTING && !write &&
+            (!read || (q.share & 6) !== 0) && fs.probeRead !== undefined;
           const contents = q.directory || probe ? undefined : await fs.readFile(path);
           const length = q.directory ? 0 : probe ? await fs.probeRead!(path) :
             contents instanceof Blob ? contents.size : contents?.length;

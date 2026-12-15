@@ -46,7 +46,7 @@ Pass arguments separately, without the executable name or shell quoting. Execute
 A custom file system implements `readFile(path)` and returns a `Blob`, `Uint8Array`, or `undefined` for a missing file. Implement `writeFile(path, contents)` to allow creation and modification. It receives the complete replacement contents as a `Uint8Array`. Both methods can be asynchronous. Resolve a write once later reads will see the new contents, or reject it to report failure to the EXE.
 
 Remote adapters can optionally provide `probeRead(path)` and `readRange(path, offset, count)`.
-The probe verifies read access and returns the current file size when a shared open cannot retain a snapshot.
+The probe verifies read access and returns the current file size for metadata-only handles and shared opens that cannot retain a snapshot.
 A range read returns a fresh transferable `ArrayBuffer` of at most `count` bytes, shortened at EOF.
 Both return `undefined` for a missing file and reject access failures. The adapter must apply the same path and access rules as `readFile`.
 
