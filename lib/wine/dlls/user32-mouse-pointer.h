@@ -121,6 +121,18 @@ static BOOL query_mouse_pointer_list(UINT32 id,POINTER_INPUT_TYPE type,UINT_PTR 
 #include "wine-user32-pointer-info.inc"
 #undef NtUserGetPointerInfoList
 
+BOOL WINAPI GetPointerDevices(UINT32 *count,POINTER_DEVICE_INFO *devices)
+{
+    if (!count) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    /* The backend promotes a single system mouse to PT_MOUSE. It exposes
+     * no pen, touchscreen or touchpad digitizers to enumerate. */
+    *count=0;
+    return TRUE;
+}
+
 BOOL WINAPI GetPointerDeviceRects(HANDLE device,RECT *device_rect,RECT *display_rect)
 {
     if (device!=INVALID_HANDLE_VALUE || !device_rect || !display_rect) {

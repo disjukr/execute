@@ -117,6 +117,14 @@ BOOL WINAPI GetProcessUIContextInformation(HANDLE process,DWORD *information)
     return TRUE;
 }
 
+BOOL WINAPI IsImmersiveProcess(HANDLE process)
+{
+    /* A process can have a package identity and a desktop UI context. */
+    enum { UI_CONTEXT_IMMERSIVE=1 };
+    DWORD information[2];
+    return GetProcessUIContextInformation(process,information) && information[0]==UI_CONTEXT_IMMERSIVE;
+}
+
 BOOL WINAPI IsWindow(HWND hwnd)
 {
     if (!hwnd) return FALSE;

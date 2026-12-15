@@ -56,6 +56,17 @@ static LRESULT WINAPI proc(HWND window,UINT id,WPARAM w,LPARAM l)
 void start(void)
 {
     UINT count=9;
+    POINTER_DEVICE_INFO pointer_device;
+    pointer_device.device=(HANDLE)15;
+    if (GetPointerDevices(NULL,NULL) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        !GetPointerDevices(&count,NULL) || count) ExitProcess(51);
+    count=1;
+    if (!GetPointerDevices(&count,&pointer_device) || count || pointer_device.device!=(HANDLE)15)
+        ExitProcess(52);
+    SetLastError(123);
+    if (IsImmersiveProcess(GetCurrentProcess()) || GetLastError()!=123 ||
+        IsImmersiveProcess(NULL) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(53);
+    count=9;
     RAWINPUTDEVICELIST raw={(HANDLE)15,4};
     RECT device,display;
     POINTER_DEVICE_PROPERTY property;

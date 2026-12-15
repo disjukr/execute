@@ -356,3 +356,5 @@ GetPointerFrameTouchInfo @332
 GetPointerFramePenInfo @333
 GetKeyboardType @334
 ToUnicode @335
+GetPointerDevices @336
+IsImmersiveProcess @337
