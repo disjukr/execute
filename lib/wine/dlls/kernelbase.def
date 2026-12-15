@@ -882,3 +882,10 @@ ExecuteRtlQueryFeatureConfiguration @948
 ExecuteRtlQueryAllFeatureConfigurations @949
 ExecuteRtlRegisterFeatureConfigurationChangeNotification @950
 ExecuteRtlUnregisterFeatureConfigurationChangeNotification @951
+GetConsoleCursorInfo @952
+SetConsoleCursorInfo @953
+GetConsoleScreenBufferInfoEx @954
+SetConsoleOutputCP @955
+SetConsoleCP @956
+ReadConsoleOutputW @957
+WriteConsoleOutputW @958

@@ -737,7 +737,14 @@
     ["CreateTimerQueue","kernelbase.CreateTimerQueue"],
     ["ChangeTimerQueueTimer","kernelbase.ChangeTimerQueueTimer"],
     ["DeleteTimerQueueEx","kernelbase.DeleteTimerQueueEx"],
-    ["DeleteTimerQueue","kernelbase.DeleteTimerQueue"]
+    ["DeleteTimerQueue","kernelbase.DeleteTimerQueue"],
+    ["GetConsoleCursorInfo","kernelbase.GetConsoleCursorInfo"],
+    ["SetConsoleCursorInfo","kernelbase.SetConsoleCursorInfo"],
+    ["GetConsoleScreenBufferInfoEx","kernelbase.GetConsoleScreenBufferInfoEx"],
+    ["SetConsoleOutputCP","kernelbase.SetConsoleOutputCP"],
+    ["SetConsoleCP","kernelbase.SetConsoleCP"],
+    ["ReadConsoleOutputW","kernelbase.ReadConsoleOutputW"],
+    ["WriteConsoleOutputW","kernelbase.WriteConsoleOutputW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

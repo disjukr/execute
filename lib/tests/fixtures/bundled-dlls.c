@@ -538,6 +538,25 @@ static void check_console_lifetime(HMODULE kernel)
     DWORD count=1;
     if (!events(in,&count) || count || !peek(in,&record,1,&count) || count ||
         !read(in,&record,1,&count) || count || events(out,&count)) ExitProcess(2168);
+    BOOL (WINAPI *input_page)(UINT)=(void *)required(kernel,"SetConsoleCP");
+    BOOL (WINAPI *output_page)(UINT)=(void *)required(kernel,"SetConsoleOutputCP");
+    BOOL (WINAPI *cursor)(HANDLE,CONSOLE_CURSOR_INFO *)=(void *)required(kernel,"GetConsoleCursorInfo");
+    BOOL (WINAPI *set_cursor)(HANDLE,const CONSOLE_CURSOR_INFO *)=(void *)required(kernel,"SetConsoleCursorInfo");
+    BOOL (WINAPI *info)(HANDLE,CONSOLE_SCREEN_BUFFER_INFOEX *)=(void *)required(kernel,"GetConsoleScreenBufferInfoEx");
+    BOOL (WINAPI *read_rect)(HANDLE,CHAR_INFO *,COORD,COORD,SMALL_RECT *)=(void *)required(kernel,"ReadConsoleOutputW");
+    BOOL (WINAPI *write_rect)(HANDLE,const CHAR_INFO *,COORD,COORD,SMALL_RECT *)=(void *)required(kernel,"WriteConsoleOutputW");
+    CONSOLE_SCREEN_BUFFER_INFOEX screen={0};
+    CONSOLE_CURSOR_INFO shape={20,TRUE};
+    if (!input_page(CP_UTF8) || !output_page(CP_UTF8) || input_page(1252) || GetLastError()!=ERROR_NOT_SUPPORTED ||
+        info(out,&screen) || GetLastError()!=ERROR_INVALID_PARAMETER || cursor(out,NULL) ||
+        GetLastError()!=ERROR_INVALID_ACCESS || set_cursor(INVALID_HANDLE_VALUE,&shape) ||
+        GetLastError()!=ERROR_INVALID_HANDLE) ExitProcess(2169);
+    CHAR_INFO cell={0};
+    SMALL_RECT area={0,0,1,1};
+    COORD size={1,1}, origin={0,0};
+    if (write_rect(out,&cell,size,(COORD){-1,0},&area) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        read_rect(out,&cell,size,origin,&area) || GetLastError()!=ERROR_NOT_SUPPORTED || area.Right || area.Bottom ||
+        write_rect(out,&cell,size,origin,&area) || GetLastError()!=ERROR_NOT_SUPPORTED) ExitProcess(2170);
     if (!release() || get(out,&mode) || !release()) ExitProcess(2167);
     for (int i=0;i<3;i++) SetStdHandle(STD_INPUT_HANDLE-i,save[i]);
 }

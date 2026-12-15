@@ -74,15 +74,61 @@ UINT WINAPI GetConsoleOutputCP(void) { return console_cp(TRUE); }
 UINT WINAPI GetConsoleCP(void) { return console_cp(FALSE); }
 __declspec(dllimport) NTSTATUS WINAPI RtlUnicodeToUTF8N(char *,DWORD,DWORD *,const WCHAR *,DWORD);
 
-enum { IOCTL_CONDRV_GET_MODE, IOCTL_CONDRV_WRITE_CONSOLE };
+/* Input and output share a level-2 request. Send the selected channel
+ * to OpenConsole so a page change is visible to every attached client. */
+static BOOL set_console_cp(UINT page,BOOL output)
+{
+    struct { DWORD page; BYTE output; } msg={page,output};
+    return console_call(NULL,0x02000004,&msg,sizeof(msg));
+}
+
+BOOL WINAPI SetConsoleCP(UINT page) { return set_console_cp(page,FALSE); }
+BOOL WINAPI SetConsoleOutputCP(UINT page) { return set_console_cp(page,TRUE); }
+
+#include "wine-console-params.inc"
+enum { IOCTL_CONDRV_GET_MODE, IOCTL_CONDRV_WRITE_CONSOLE, IOCTL_CONDRV_READ_OUTPUT, IOCTL_CONDRV_WRITE_OUTPUT };
+
+/* Wine packs a rectangle into contiguous CHAR_INFO rows. OpenConsole
+ * carries its inclusive bounds in the fixed message, with the array in the
+ * extra buffer. Keep the returned bounds and byte count consistent before
+ * copying the selected rows back to the caller. */
+static BOOL console_rectangle(HANDLE handle,BOOL write,struct condrv_output_params *p,DWORD size,
+                              SMALL_RECT *result,DWORD capacity,DWORD *read)
+{
+    DWORD bytes=write ? size-sizeof(*p) : capacity-sizeof(*result);
+    DWORD cells=bytes/sizeof(CHAR_INFO);
+    if (!p->width || !cells || cells%p->width || p->mode!=CHAR_INFO_MODE_TEXTATTR)
+        return console_error(ERROR_INVALID_PARAMETER);
+    DWORD height=cells/p->width;
+    struct { SMALL_RECT region; BYTE unicode; } msg={
+        {(SHORT)p->x,(SHORT)p->y,(SHORT)(p->x+p->width-1),(SHORT)(p->y+height-1)},TRUE};
+    DWORD returned=0;
+    if (!console_request(handle,write ? 0x02000011 : 0x02000013,&msg,sizeof(msg),
+                         write ? p+1 : NULL,write ? bytes : 0,
+                         write ? NULL : result+1,write ? 0 : bytes,&returned)) return FALSE;
+    int width=msg.region.Right-msg.region.Left+1, rows=msg.region.Bottom-msg.region.Top+1;
+    if (width>0 && rows>0 && ((DWORD)width>p->width || (DWORD)rows>height ||
+        (!write && (DWORD)width*rows>returned/sizeof(CHAR_INFO)))) return console_error(ERROR_INVALID_DATA);
+    if (width<=0 || rows<=0) {
+        /* Leave an empty rectangle even when the origin is SHRT_MIN. */
+        msg.region=(SMALL_RECT){0,0,-1,-1};
+    }
+    *result=msg.region;
+    if (read) *read=sizeof(*result)+returned;
+    return TRUE;
+}
 static BOOL console_ioctl(HANDLE handle, DWORD code, void *in, DWORD units,
                           void *out, DWORD capacity, DWORD *read)
 {
     if (!is_console_output(handle)) return console_error(ERROR_INVALID_HANDLE);
     DWORD channel=0;
-    DWORD status=GuiRequest((HWND)(ULONG_PTR)(code==IOCTL_CONDRV_WRITE_CONSOLE),
+    DWORD status=GuiRequest((HWND)(ULONG_PTR)(code==IOCTL_CONDRV_WRITE_CONSOLE || code==IOCTL_CONDRV_WRITE_OUTPUT),
                             GUI_CONSOLE_OUTPUT,(ULONG_PTR)handle,(unsigned *)&channel);
     if (status) return console_error(status);
+    if (code==IOCTL_CONDRV_READ_OUTPUT || code==IOCTL_CONDRV_WRITE_OUTPUT) {
+        if (!channel) return console_error(ERROR_NOT_SUPPORTED);
+        return console_rectangle(handle,code==IOCTL_CONDRV_WRITE_OUTPUT,in,units,out,capacity,read);
+    }
     if (code==IOCTL_CONDRV_GET_MODE) {
         if (!out) return console_error(ERROR_INVALID_ACCESS);
         if (channel) {
@@ -253,8 +299,38 @@ COORD WINAPI GetConsoleFontSize(HANDLE handle,DWORD index)
     return msg.size;
 }
 
-BOOL WINAPI GetConsoleScreenBufferInfo(HANDLE handle,CONSOLE_SCREEN_BUFFER_INFO *info)
+/* CONSOLE_{GET,SET}CURSORINFO_MSG uses a single-byte BOOLEAN. */
+static BOOL console_cursor(HANDLE handle,CONSOLE_CURSOR_INFO *info,BOOL set)
 {
+    if (!info) return console_error(ERROR_INVALID_ACCESS);
+    struct { DWORD size; BYTE visible; } msg={0};
+    if (set) {
+        msg.size=info->dwSize;
+        msg.visible=!!info->bVisible;
+    }
+    if (!console_screen(handle,set,set ? 0x02000006 : 0x02000005,&msg,sizeof(msg))) return FALSE;
+    if (!set) {
+        info->dwSize=msg.size;
+        info->bVisible=!!msg.visible;
+    }
+    return TRUE;
+}
+
+BOOL WINAPI GetConsoleCursorInfo(HANDLE handle,CONSOLE_CURSOR_INFO *info)
+{
+    return console_cursor(handle,info,FALSE);
+}
+
+BOOL WINAPI SetConsoleCursorInfo(HANDLE handle,const CONSOLE_CURSOR_INFO *info)
+{
+    if (!info) return console_error(ERROR_INVALID_ACCESS);
+    CONSOLE_CURSOR_INFO copy=*info;
+    return console_cursor(handle,&copy,TRUE);
+}
+
+BOOL WINAPI GetConsoleScreenBufferInfoEx(HANDLE handle,CONSOLE_SCREEN_BUFFER_INFOEX *info)
+{
+    if (!info || info->cbSize!=sizeof(*info)) return console_error(ERROR_INVALID_PARAMETER);
     struct {
         COORD size,cursor,origin;
         WORD attributes;
@@ -264,12 +340,27 @@ BOOL WINAPI GetConsoleScreenBufferInfo(HANDLE handle,CONSOLE_SCREEN_BUFFER_INFO 
         COLORREF colors[16];
     } msg={0};
     if (!console_screen(handle,FALSE,0x02000007,&msg,sizeof(msg))) return FALSE;
-    if (!info) return console_error(ERROR_INVALID_ACCESS);
     info->dwSize=msg.size;
     info->dwCursorPosition=msg.cursor;
     info->wAttributes=msg.attributes;
     info->srWindow=(SMALL_RECT){msg.origin.X,msg.origin.Y,msg.origin.X+msg.window.X,msg.origin.Y+msg.window.Y};
     info->dwMaximumWindowSize=msg.maximum;
+    info->wPopupAttributes=msg.popup;
+    info->bFullscreenSupported=!!msg.fullscreen;
+    memcpy(info->ColorTable,msg.colors,sizeof(msg.colors));
+    return TRUE;
+}
+
+BOOL WINAPI GetConsoleScreenBufferInfo(HANDLE handle,CONSOLE_SCREEN_BUFFER_INFO *info)
+{
+    CONSOLE_SCREEN_BUFFER_INFOEX extended={.cbSize=sizeof(extended)};
+    if (!GetConsoleScreenBufferInfoEx(handle,&extended)) return FALSE;
+    if (!info) return console_error(ERROR_INVALID_ACCESS);
+    info->dwSize=extended.dwSize;
+    info->dwCursorPosition=extended.dwCursorPosition;
+    info->wAttributes=extended.wAttributes;
+    info->srWindow=extended.srWindow;
+    info->dwMaximumWindowSize=extended.dwMaximumWindowSize;
     return TRUE;
 }
 
