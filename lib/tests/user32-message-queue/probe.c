@@ -126,6 +126,7 @@ static int check_client_frame(void)
     return 0;
 }
 
+static BOOL custom_hit;
 static LRESULT WINAPI probe_window(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (message==WM_CREATE) {
@@ -134,6 +135,8 @@ static LRESULT WINAPI probe_window(HWND hwnd, UINT message, WPARAM wparam, LPARA
         return 0;
     }
     if (message==WM_COMMAND) return GetWindowLongPtrW(hwnd,GWLP_USERDATA);
+    if (custom_hit && message==WM_NCHITTEST) return HTMAXBUTTON;
+    if (custom_hit && message>=WM_NCMOUSEMOVE && message<=WM_NCLBUTTONUP) return 0;
     if (message == WM_SHOWWINDOW) {
         if (wparam) ++shown_count;
         else ++hidden_count;
@@ -264,6 +267,9 @@ static int check_mouse(HWND hwnd)
         SetCursor(text)!=hand || ShowCursor(TRUE)!=-1 || SetCursor(hand)!=text ||
         ShowCursor(TRUE)!=0 || GetCursor()!=hand) return 59;
     const LPARAM point=msg.lParam;
+    POINT screen={(SHORT)LOWORD(point),(SHORT)HIWORD(point)};
+    if (!ClientToScreen(hwnd,&screen) || screen.x!=msg.pt.x || screen.y!=msg.pt.y ||
+        GetMessagePos()!=MAKELONG(screen.x,screen.y)) return 106;
     TRACKMOUSEEVENT track={sizeof(track),TME_HOVER|TME_LEAVE,hwnd,40};
     TRACKMOUSEEVENT query={sizeof(query),TME_QUERY,NULL,0};
     TRACKMOUSEEVENT cancel={sizeof(cancel),TME_CANCEL|TME_HOVER,hwnd,0};
@@ -288,6 +294,37 @@ static int check_mouse(HWND hwnd)
     if (msg.hwnd!=hwnd || msg.wParam || msg.lParam) return 57;
     query.dwFlags=TME_QUERY;
     if (!TrackMouseEvent(&query) || query.hwndTrack || query.dwFlags) return 55;
+
+    custom_hit=TRUE;
+    dc=GetDC(hwnd);
+    marker=CreateSolidBrush(RGB(55,155,105));
+    if (!dc || !marker || !FillRect(dc,&mark,marker) || !ReleaseDC(hwnd,dc) || !DeleteObject(marker)) return 107;
+    BOOL down=FALSE;
+    do {
+        if (GetMessageW(&msg,NULL,0,0)!=TRUE) return 108;
+        if (msg.message>=WM_NCMOUSEMOVE && msg.message<=WM_NCLBUTTONUP) {
+            if (msg.hwnd!=hwnd || msg.wParam!=HTMAXBUTTON || msg.pt.x!=screen.x || msg.pt.y!=screen.y ||
+                msg.lParam!=MAKELPARAM(screen.x,screen.y) || GetMessagePos()!=(DWORD)msg.lParam) return 109;
+            if (msg.message==WM_NCLBUTTONDOWN) {
+                track.dwFlags=TME_NONCLIENT|TME_LEAVE;
+                query.dwFlags=TME_QUERY;
+                if (!TrackMouseEvent(&track) || !TrackMouseEvent(&query) ||
+                    query.dwFlags!=track.dwFlags || query.hwndTrack!=hwnd) return 110;
+                down=TRUE;
+            }
+        } else if (msg.message==WM_LBUTTONDOWN || msg.message==WM_LBUTTONUP) return 111;
+        DispatchMessageW(&msg);
+    } while (msg.message!=WM_NCLBUTTONUP);
+    if (!down) return 112;
+    dc=GetDC(hwnd);
+    marker=CreateSolidBrush(RGB(77,10,199));
+    if (!dc || !marker || !FillRect(dc,&mark,marker) || !ReleaseDC(hwnd,dc) || !DeleteObject(marker)) return 113;
+    do {
+        if (GetMessageW(&msg,NULL,0,0)!=TRUE) return 114;
+        DispatchMessageW(&msg);
+    } while (msg.message!=WM_NCMOUSELEAVE);
+    if (msg.hwnd!=hwnd || msg.wParam || msg.lParam) return 115;
+    custom_hit=FALSE;
     return 0;
 }
 

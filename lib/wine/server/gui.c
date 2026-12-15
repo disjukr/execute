@@ -2188,11 +2188,11 @@ EXPORT("postMouseTracking") int post_mouse_tracking(unsigned tid,unsigned hwnd,u
 {
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
     if (!w || !w->thread || w->thread->id!=tid || w->in_destroy ||
-        (msg!=WM_MOUSELEAVE && msg!=WM_MOUSEHOVER)) return 0;
+        (msg!=WM_MOUSELEAVE && msg!=WM_NCMOUSELEAVE && msg!=WM_MOUSEHOVER)) return 0;
     if (msg==WM_MOUSEHOVER && (!is_visible(w) || w->dwm_cloaked || modal_input_blocked(w))) return 0;
     current=w->thread;
     clear_error();
-    if (msg==WM_MOUSELEAVE) post_message(hwnd,msg,0,0);
+    if (msg==WM_MOUSELEAVE || msg==WM_NCMOUSELEAVE) post_message(hwnd,msg,0,0);
     else post_message(hwnd,msg,keys,MAKELPARAM(x,y));
     return !get_error();
 }
@@ -2457,8 +2457,17 @@ static unsigned read_message(unsigned tid,unsigned flags,unsigned hwnd,unsigned 
         }
         if (reply.msg>=WM_MOUSEFIRST && reply.msg<=WM_MOUSELAST) {
             reply.lparam=MAKELONG(reply.x,reply.y);
-            if (identify_mouse && hardware_reply.source.device==IMDT_MOUSE && hardware_reply.source.origin==IMO_HARDWARE)
-                kind=3;
+            if (identify_mouse && hardware_reply.source.device==IMDT_MOUSE && hardware_reply.source.origin==IMO_HARDWARE) {
+                struct window *w=get_user_object(reply.win,NTUSER_OBJ_WINDOW);
+                if (w && w->thread==current) {
+                    int64_t x=reply.x,y=reply.y;
+                    pointer_client_origin(w,&x,&y);
+                    if (x>=INT_MIN && x<=INT_MAX && y>=INT_MIN && y<=INT_MAX) {
+                        reply.x=x; reply.y=y;
+                        kind=pointer_capture_target(w) ? 6 : 3;
+                    }
+                }
+            }
         }
         break;
     }

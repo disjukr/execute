@@ -2023,6 +2023,24 @@ DWORD WINAPI GetMessagePos(void)
 
 static BOOL destroy_guest_window(HWND hwnd,BOOL orphan);
 
+/* Wine win32u/message.c process_mouse_message. The server has already
+ * resolved the DOM target and supplied the client's coordinates in lParam
+ * and the corresponding desktop position in MSG.pt. A captured mouse
+ * remains client input even when the pointer moves over a caption. */
+static void hit_test_mouse_message(MSG *msg)
+{
+    if (msg->message==WM_MOUSEWHEEL || msg->message==WM_MOUSEHWHEEL) return;
+    WNDPROC proc=window_procedure(msg->hwnd);
+    if (!proc) return;
+    const LPARAM xy=MAKELPARAM(msg->pt.x,msg->pt.y);
+    const LRESULT hit=CallWindowProcW(proc,msg->hwnd,WM_NCHITTEST,0,xy);
+    if (hit>HTCLIENT && hit<=HTHELP) {
+        msg->message+=WM_NCMOUSEMOVE-WM_MOUSEMOVE;
+        msg->wParam=hit;
+        msg->lParam=xy;
+    }
+}
+
 static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT flags,UINT action)
 {
     unsigned result[9]={first,first || last ? last : UINT_MAX,flags};
@@ -2056,8 +2074,10 @@ static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT fl
             *msg=(MSG){.hwnd=(HWND)(UINT_PTR)result[1],.message=result[0],
                 .wParam=(UINT64)result[4]<<32|result[2],.lParam=(UINT64)result[5]<<32|result[3],
                 .time=result[6],.pt={(LONG)result[7],(LONG)result[8]}};
+            if (received==3) hit_test_mouse_message(msg);
             if (!(flags&PM_REMOVE) || msg->message!=WM_LBUTTONDOWN || activate_mouse_window(msg->hwnd)) {
-                if (received==3) dispatch_mouse_pointer(msg);
+                if ((received==3 || received==6) && (flags&PM_REMOVE) && msg->message>=WM_MOUSEFIRST)
+                    dispatch_mouse_pointer(msg);
                 remember_message_state(msg);
                 invoke_guest_hook_type(WH_GETMESSAGE,HC_ACTION,flags&PM_REMOVE,(LPARAM)msg);
                 return TRUE;
@@ -2658,6 +2678,7 @@ LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
         CloseGestureInfoHandle((HGESTUREINFO)l);
         return 0;
     }
+    if (msg==WM_NCHITTEST) return HTCLIENT;
     if (msg==WM_NCCALCSIZE) return default_nc_calc_size(hwnd,(RECT *)l);
     if (is_caption_message(msg)) return default_caption(hwnd,msg,w,l,FALSE);
     if (msg==WM_ERASEBKGND) {

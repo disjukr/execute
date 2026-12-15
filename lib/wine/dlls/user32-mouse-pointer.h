@@ -219,7 +219,6 @@ static void dispatch_mouse_pointer(const MSG *msg)
     }
     if (!IsMouseInPointerEnabled() && !thread_mouse_in_pointer_enabled() &&
         !GetPropW(msg->hwnd,mouse_in_pointer_property)) return;
-    if (!ClientToScreen(msg->hwnd,&point)) return;
     LARGE_INTEGER performance;
     QueryPerformanceCounter(&performance);
     POINTER_INFO info;
