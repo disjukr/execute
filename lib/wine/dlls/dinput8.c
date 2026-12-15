@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
- * DirectInput 8 immediate keyboard and pointer input from the guest desktop.
+ * DirectInput 8 buffered and immediate keyboard and pointer input from the guest desktop.
  * Core enumeration, version checks, A/W callbacks and device metadata are
  * supplied by Wine. Raw HID and force feedback have no worker provider. */
 #define COBJMACROS
@@ -10,6 +10,9 @@
 #include <windows.h>
 #include <ole2.h>
 #include <dinput.h>
+#include "../../process/process-services.h"
+
+unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 
 #define TRACE(...) ((void)0)
 #define FIXME(...) ((void)0)
@@ -17,7 +20,7 @@
 #define enum_callback_wrapper(callback,instance,ref) (callback)((instance),(ref))
 static const GUID empty_guid;
 #define GUID_NULL empty_guid
-enum { STATUS_ACQUIRED=1 };
+enum { STATUS_ACQUIRED=1,STATUS_UNPLUGGED=2 };
 
 struct dinput {
     IDirectInput8W IDirectInput8W_iface;
@@ -36,7 +39,10 @@ struct dinput_device {
     HWND win;
     DWORD dwCoopLevel,status;
     BOOL keyboard,absolute;
-    POINT last;
+    POINT last,position;
+    DWORD sequence,buffersize,queue_len,queue_head,queue_tail;
+    BOOL overflow;
+    DIDEVICEOBJECTDATA *data_queue;
     DWORD size,objects;
     struct input_field { DWORD offset; BYTE index; } fields[256];
 };
@@ -128,11 +134,65 @@ static HRESULT WINAPI dinput8_a_CreateDevice(IDirectInput8A *iface,REFGUID id,ID
 }
 static ULONG WINAPI dinput_device_AddRef(IDirectInputDevice8W *iface)
 { return InterlockedIncrement(&impl_from_IDirectInputDevice8W(iface)->ref); }
+static HRESULT WINAPI dinput_device_Poll(IDirectInputDevice8W *iface);
+#include "wine-dinput8-queue.inc"
+
+/* Records originate in the guest's accepted hardware input stream.
+ * A zero sequence subscribes at the current position. The current cursor
+ * is also returned so the first relative motion has the right origin. */
+static void start_input_queue(struct dinput_device *obj)
+{
+    unsigned state[4];
+    obj->queue_tail=obj->queue_head=obj->overflow=0;
+    if (obj->queue_len && GuiRequest(NULL,GUI_DIRECT_INPUT,0,state)) {
+        obj->sequence=state[0];
+        obj->position=(POINT){state[1],state[2]};
+    }
+}
+static void stop_input_queue(struct dinput_device *obj)
+{
+    if (obj->sequence) GuiRequest(NULL,GUI_DIRECT_INPUT,~0u,NULL);
+    obj->sequence=0;
+    obj->queue_tail=obj->queue_head=obj->overflow=0;
+}
+static void poll_input_queue(struct dinput_device *obj)
+{
+    unsigned r[4];
+    for (unsigned n=0;obj->sequence && n<1024;++n) {
+        if (!GuiRequest(NULL,GUI_DIRECT_INPUT,obj->sequence,r) || !r[0] || r[0]==obj->sequence) return;
+        obj->sequence=r[0];
+        DWORD type=r[1],value=r[2];
+        if (type==~0u) {
+            obj->overflow=TRUE;
+            obj->position=(POINT){r[2],r[3]};
+            return;
+        }
+        if (obj->keyboard) {
+            if (!(type&0x1000000)) continue;
+            type=map_dik_code(type&511,(type>>16)&255,obj->instance.dwDevType>>8,DIRECTINPUT_VERSION);
+        } else {
+            if (type>=8) continue;
+            if (type<2) {
+                LONG *coord=type ? &obj->position.y : &obj->position.x;
+                if (!obj->absolute) value-=(DWORD)*coord;
+                *coord=r[2];
+                if (!obj->absolute && !value) continue;
+            }
+        }
+        for (DWORD i=0;i<obj->objects;i++) {
+            if (obj->fields[i].index!=type) continue;
+            queue_event(obj,i,value,r[3],obj->sequence);
+            break;
+        }
+    }
+}
 static ULONG WINAPI dinput_device_Release(IDirectInputDevice8W *iface)
 {
     struct dinput_device *obj=impl_from_IDirectInputDevice8W(iface);
     LONG count=InterlockedDecrement(&obj->ref);
     if (!count) {
+        stop_input_queue(obj);
+        if (obj->data_queue) HeapFree(GetProcessHeap(),0,obj->data_queue);
         DeleteCriticalSection(&obj->crit);
         HeapFree(GetProcessHeap(),0,obj);
     }
@@ -213,6 +273,7 @@ static HRESULT WINAPI dinput_device_Acquire(IDirectInputDevice8W *iface)
     else if ((obj->dwCoopLevel&DISCL_FOREGROUND) && GetForegroundWindow()!=obj->win) hr=DIERR_OTHERAPPHASPRIO;
     else {
         if (!obj->keyboard) GetCursorPos(&obj->last);
+        start_input_queue(obj);
         obj->status=STATUS_ACQUIRED;
     }
     LeaveCriticalSection(&obj->crit);
@@ -223,6 +284,7 @@ static HRESULT WINAPI dinput_device_Unacquire(IDirectInputDevice8W *iface)
     struct dinput_device *obj=impl_from_IDirectInputDevice8W(iface);
     EnterCriticalSection(&obj->crit);
     HRESULT hr=obj->status ? DI_OK : S_FALSE;
+    stop_input_queue(obj);
     obj->status=0;
     LeaveCriticalSection(&obj->crit);
     return hr;
@@ -230,9 +292,13 @@ static HRESULT WINAPI dinput_device_Unacquire(IDirectInputDevice8W *iface)
 static HRESULT WINAPI dinput_device_Poll(IDirectInputDevice8W *iface)
 {
     struct dinput_device *obj=impl_from_IDirectInputDevice8W(iface);
-    if (!obj->status) return DIERR_NOTACQUIRED;
-    if ((obj->dwCoopLevel&DISCL_FOREGROUND) && GetForegroundWindow()!=obj->win) return DIERR_INPUTLOST;
-    return DI_NOEFFECT;
+    EnterCriticalSection(&obj->crit);
+    HRESULT hr=DI_NOEFFECT;
+    if (!obj->status) hr=DIERR_NOTACQUIRED;
+    else if ((obj->dwCoopLevel&DISCL_FOREGROUND) && GetForegroundWindow()!=obj->win) hr=DIERR_INPUTLOST;
+    else poll_input_queue(obj);
+    LeaveCriticalSection(&obj->crit);
+    return hr;
 }
 static HRESULT WINAPI dinput_device_GetDeviceState(IDirectInputDevice8W *iface,DWORD size,void *data)
 {
@@ -273,9 +339,6 @@ done:
     LeaveCriticalSection(&obj->crit);
     return hr;
 }
-static HRESULT WINAPI dinput_device_GetDeviceData(IDirectInputDevice8W *iface,DWORD size,
-    DIDEVICEOBJECTDATA *data,DWORD *count,DWORD flags)
-{ return DIERR_NOTBUFFERED; }
 static HRESULT WINAPI dinput_device_SetEventNotification(IDirectInputDevice8W *iface,HANDLE event)
 { return event ? DIERR_UNSUPPORTED : DI_OK; }
 static HRESULT WINAPI dinput_device_GetProperty(IDirectInputDevice8W *iface,REFGUID prop,DIPROPHEADER *property)
@@ -284,7 +347,7 @@ static HRESULT WINAPI dinput_device_GetProperty(IDirectInputDevice8W *iface,REFG
     if (!property || property->dwHeaderSize!=sizeof(*property)) return DIERR_INVALIDPARAM;
     if (prop!=DIPROP_AXISMODE && prop!=DIPROP_BUFFERSIZE) return DIERR_UNSUPPORTED;
     if (property->dwSize!=sizeof(DIPROPDWORD)) return DIERR_INVALIDPARAM;
-    ((DIPROPDWORD *)property)->dwData=prop==DIPROP_BUFFERSIZE ? 0 :
+    ((DIPROPDWORD *)property)->dwData=prop==DIPROP_BUFFERSIZE ? obj->buffersize :
         obj->absolute ? DIPROPAXISMODE_ABS : DIPROPAXISMODE_REL;
     return DI_OK;
 }
@@ -296,7 +359,26 @@ static HRESULT WINAPI dinput_device_SetProperty(IDirectInputDevice8W *iface,REFG
     if (property->dwSize!=sizeof(DIPROPDWORD)) return DIERR_INVALIDPARAM;
     if (obj->status) return DIERR_ACQUIRED;
     DWORD value=((const DIPROPDWORD *)property)->dwData;
-    if (prop==DIPROP_BUFFERSIZE) return value ? DIERR_UNSUPPORTED : DI_OK;
+    if (prop==DIPROP_BUFFERSIZE) {
+        if (property->dwHow!=DIPH_DEVICE || property->dwObj) return DIERR_INVALIDPARAM;
+        const DWORD limit=min(value,1024);
+        DIDEVICEOBJECTDATA *next=limit ? HeapAlloc(GetProcessHeap(),0,limit*sizeof(*next)) : NULL;
+        if (limit && !next) return DIERR_OUTOFMEMORY;
+        EnterCriticalSection(&obj->crit);
+        HRESULT hr=DIERR_ACQUIRED;
+        if (!obj->status) {
+            DIDEVICEOBJECTDATA *old=obj->data_queue;
+            obj->data_queue=next;
+            next=old;
+            obj->buffersize=value;
+            obj->queue_len=limit;
+            obj->queue_head=obj->queue_tail=obj->overflow=0;
+            hr=DI_OK;
+        }
+        LeaveCriticalSection(&obj->crit);
+        if (next) HeapFree(GetProcessHeap(),0,next);
+        return hr;
+    }
     if (value!=DIPROPAXISMODE_ABS && value!=DIPROPAXISMODE_REL) return DIERR_INVALIDPARAM;
     obj->absolute=value==DIPROPAXISMODE_ABS;
     return DI_OK;

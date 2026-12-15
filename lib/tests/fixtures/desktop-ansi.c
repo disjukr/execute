@@ -60,17 +60,44 @@ static void check_direct_input(HWND window)
     DIOBJECTDATAFORMAT key={&GUID_Key,0,DIDFT_BUTTON|DIDFT_MAKEINSTANCE(DIK_A),0};
     DIDATAFORMAT format={sizeof(format),sizeof(key),DIDF_RELAXIS,1,1,&key};
     BYTE state=0xff;
+    DIPROPDWORD size={{sizeof(size),sizeof(size.diph),0,DIPH_DEVICE},8};
+    DIDEVICEOBJECTDATA events[3];
+    DWORD n=3;
     if (IDirectInput8_CreateDevice(input,&GUID_SysKeyboard,&device,NULL)!=DI_OK ||
         IDirectInputDevice8_GetCapabilities(device,&caps)!=DI_OK || !caps.dwButtons ||
         IDirectInputDevice8_GetDeviceInfo(device,&identity)!=DI_OK || !identity.tszProductName[0] ||
         IDirectInputDevice8_SetCooperativeLevel(device,window,DISCL_BACKGROUND|DISCL_NONEXCLUSIVE)!=DI_OK ||
         IDirectInputDevice8_GetDeviceState(device,1,&state)!=DIERR_NOTACQUIRED ||
         IDirectInputDevice8_SetDataFormat(device,&format)!=DI_OK ||
+        IDirectInputDevice8_GetDeviceData(device,sizeof(*events),events,&n,0)!=DIERR_NOTBUFFERED ||
+        IDirectInputDevice8_SetProperty(device,DIPROP_BUFFERSIZE,&size.diph)!=DI_OK ||
+        IDirectInputDevice8_GetDeviceData(device,sizeof(*events),events,&n,0)!=DIERR_NOTACQUIRED ||
         IDirectInputDevice8_Acquire(device)!=DI_OK || IDirectInputDevice8_Acquire(device)!=S_FALSE ||
         IDirectInputDevice8_SetDataFormat(device,&format)!=DIERR_ACQUIRED ||
         IDirectInputDevice8_GetDeviceState(device,1,&state)!=DI_OK || (state&0x7f) ||
-        IDirectInputDevice8_Unacquire(device)!=DI_OK || IDirectInputDevice8_Release(device)!=0)
+        IDirectInputDevice8_SetProperty(device,DIPROP_BUFFERSIZE,&size.diph)!=DIERR_ACQUIRED)
         ExitProcess(57);
+    size.dwData=0;
+    if (IDirectInputDevice8_GetProperty(device,DIPROP_BUFFERSIZE,&size.diph)!=DI_OK ||
+        size.dwData!=8) ExitProcess(59);
+    ShowWindow(window,SW_SHOW);
+    DWORD start=GetTickCount();
+    do {
+        n=3;
+        if (IDirectInputDevice8_GetDeviceData(device,sizeof(*events),events,&n,DIGDD_PEEK)!=DI_OK ||
+            GetTickCount()-start>10000) ExitProcess(60);
+        if (n<2) Sleep(10);
+    } while (n<2);
+    if (n!=2 || events[0].dwOfs || events[0].dwData!=0x80 || events[1].dwOfs || events[1].dwData ||
+        events[0].dwSequence>=events[1].dwSequence) ExitProcess(61);
+    DWORD sequence=events[1].dwSequence;
+    n=1;
+    if (IDirectInputDevice8_GetDeviceData(device,sizeof(*events),NULL,&n,0)!=DI_OK || n!=1 ||
+        IDirectInputDevice8_GetDeviceData(device,sizeof(*events),events,&n,0)!=DI_OK || n!=1 ||
+        events[0].dwSequence!=sequence || events[0].dwData ||
+        IDirectInputDevice8_GetDeviceData(device,sizeof(*events),events,&n,0)!=DI_OK || n ||
+        IDirectInputDevice8_Unacquire(device)!=DI_OK || IDirectInputDevice8_Release(device)!=0)
+        ExitProcess(62);
     if (IDirectInput8_Release(wide)!=1 || IDirectInput8_Release(input)!=0) ExitProcess(58);
 }
 static void check_game_shell(void)
