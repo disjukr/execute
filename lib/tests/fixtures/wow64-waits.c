@@ -1,0 +1,24 @@
+#include <windows.h>
+
+void start(void)
+{
+    SECURITY_ATTRIBUTES attr={sizeof(attr),NULL,TRUE};
+    HANDLE mutex=CreateMutexA(&attr,TRUE,"Wow64Mutex");
+    if (!mutex) ExitProcess(1);
+    HANDLE other=CreateMutexW(NULL,FALSE,L"Wow64Mutex");
+    if (!other || GetLastError()!=ERROR_ALREADY_EXISTS) ExitProcess(2);
+    if (!ReleaseMutex(other) || !CloseHandle(other) || !CloseHandle(mutex)) ExitProcess(3);
+    HANDLE event=CreateEventW(NULL,FALSE,FALSE,NULL);
+    if (!event || WaitForSingleObject(event,0)!=WAIT_TIMEOUT || !SetEvent(event) ||
+        WaitForSingleObjectEx(event,0,FALSE)!=WAIT_OBJECT_0 ||
+        WaitForSingleObject(event,0)!=WAIT_TIMEOUT || !CloseHandle(event)) ExitProcess(4);
+    event=CreateEventA(NULL,TRUE,TRUE,NULL);
+    if (!event || WaitForSingleObject(event,0)!=WAIT_OBJECT_0 ||
+        WaitForSingleObject(event,0)!=WAIT_OBJECT_0 || !ResetEvent(event) ||
+        WaitForSingleObject(event,0)!=WAIT_TIMEOUT || !CloseHandle(event)) ExitProcess(5);
+    HANDLE sem=CreateSemaphoreW(NULL,1,2,NULL);
+    LONG count=-1;
+    if (!sem || WaitForSingleObject(sem,0)!=WAIT_OBJECT_0 ||
+        !ReleaseSemaphore(sem,2,&count) || count!=0 || !CloseHandle(sem)) ExitProcess(6);
+    ExitProcess(42);
+}

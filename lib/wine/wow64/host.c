@@ -190,7 +190,55 @@ S(CoTaskMemFree) {
     if (release) release(P(0));
     return 0;
 }
+static BOOL convert_attributes(SECURITY_ATTRIBUTES *sa,const ULONG *src)
+{
+    if (src[0]!=12) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    SECURITY_DESCRIPTOR_RELATIVE *sd=ULongToPtr(src[1]);
+    if (sd && !(sd->Control&SE_SELF_RELATIVE)) {
+        SetLastError(ERROR_INVALID_SECURITY_DESCR);
+        return FALSE;
+    }
+    *sa=(SECURITY_ATTRIBUTES){sizeof(*sa),sd,src[2]};
+    return TRUE;
+}
 S(GetACP) { return GetACP(); }
+S(ReleaseMutex) { return ReleaseMutex(H(0)); }
+S(ReleaseSemaphore) { return ReleaseSemaphore(H(0),a[1],P(2)); }
+S(SetEvent) { return SetEvent(H(0)); }
+S(ResetEvent) { return ResetEvent(H(0)); }
+S(WaitForSingleObject) { return WaitForSingleObject(H(0),a[1]); }
+S(WaitForSingleObjectEx) { return WaitForSingleObjectEx(H(0),a[1],a[2]); }
+S(IsDebuggerPresent) { return IsDebuggerPresent(); }
+S(SetErrorMode) { return SetErrorMode(a[0]); }
+S(GetConsoleMode) { return GetConsoleMode(H(0),P(1)); }
+S(CreateMutexA) {
+    SECURITY_ATTRIBUTES sa;
+    if (a[0] && !convert_attributes(&sa,P(0))) return 0;
+    return HandleToLong(CreateMutexA(a[0] ? &sa : NULL,a[1],P(2)));
+}
+S(CreateMutexW) {
+    SECURITY_ATTRIBUTES sa;
+    if (a[0] && !convert_attributes(&sa,P(0))) return 0;
+    return HandleToLong(CreateMutexW(a[0] ? &sa : NULL,a[1],P(2)));
+}
+S(CreateEventA) {
+    SECURITY_ATTRIBUTES sa;
+    if (a[0] && !convert_attributes(&sa,P(0))) return 0;
+    return HandleToLong(CreateEventA(a[0] ? &sa : NULL,a[1],a[2],P(3)));
+}
+S(CreateEventW) {
+    SECURITY_ATTRIBUTES sa;
+    if (a[0] && !convert_attributes(&sa,P(0))) return 0;
+    return HandleToLong(CreateEventW(a[0] ? &sa : NULL,a[1],a[2],P(3)));
+}
+S(CreateSemaphoreW) {
+    SECURITY_ATTRIBUTES sa;
+    if (a[0] && !convert_attributes(&sa,P(0))) return 0;
+    return HandleToLong(CreateSemaphoreW(a[0] ? &sa : NULL,a[1],a[2],P(3)));
+}
 S(TlsAlloc) { return TlsAlloc(); }
 S(TlsFree) { return TlsFree(a[0]); }
 S(TlsGetValue) { return ptr32(TlsGetValue(a[0])); }
