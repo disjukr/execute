@@ -841,7 +841,8 @@
     ["GetFileAttributesExA","kernelbase.GetFileAttributesExA"],
     ["GetDiskFreeSpaceExA","kernelbase.GetDiskFreeSpaceExA"],
     ["MoveFileExA","kernelbase.MoveFileExA"],
-    ["SetEnvironmentVariableA","kernelbase.SetEnvironmentVariableA"]
+    ["SetEnvironmentVariableA","kernelbase.SetEnvironmentVariableA"],
+    ["lstrcpynA","kernelbase.lstrcpynA"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

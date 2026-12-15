@@ -75,7 +75,19 @@ void start(void)
         !mi.szDevice[0] || mi.rcMonitor.right<=mi.rcMonitor.left) ExitProcess(14);
 
     HWND hwnd=CreateWindowExA(0,wc.lpszClassName,"Test",WS_OVERLAPPEDWINDOW,0,0,320,240,NULL,NULL,wc.hInstance,NULL);
-    if (!hwnd) ExitProcess(22);
+    if (!hwnd || FindWindowA("DesktopAnsi","Test")!=hwnd ||
+        FindWindowExA(NULL,NULL,NULL,"Test")!=hwnd) ExitProcess(22);
+    char bounded[5];
+    if (lstrcpynA(bounded,"ABCDE",sizeof(bounded))!=bounded || strcmp(bounded,"ABCD")) ExitProcess(24);
+    HFONT font=CreateFontA(16,0,0,0,400,0,0,0,DEFAULT_CHARSET,0,0,0,0,"Arial");
+    LOGFONTW lf;
+    if (!font || GetObjectW(font,sizeof(lf),&lf)!=sizeof(lf) ||
+        lf.lfHeight!=16 || lf.lfFaceName[0]!='A' || lf.lfFaceName[4]!='l' || !DeleteObject(font)) ExitProcess(25);
+    HDC dc=GetDC(hwnd);
+    SIZE size={1,1};
+    if (!dc || !GetTextExtentPoint32A(dc,"",0,&size) || size.cx || size.cy ||
+        GetTextExtentPoint32A(dc,NULL,2,&size) || GetTextExtentPoint32A(dc,"test",-1,&size)) ExitProcess(26);
+    ReleaseDC(hwnd,dc);
     MSG msg;
     if (PeekMessageA(&msg,NULL,WM_CHAR,WM_CHAR,PM_NOREMOVE)) ExitProcess(21);
     if (!PostMessageA(hwnd,WM_CHAR,'A',37)) ExitProcess(15);

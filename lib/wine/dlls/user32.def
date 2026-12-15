@@ -368,3 +368,5 @@ MessageBoxA @344
 PeekMessageA @345
 GetMessageA @346
 PostMessageA @347
+FindWindowA @348
+FindWindowExA @349

@@ -297,4 +297,9 @@ ScriptStringAnalyse @311
 ScriptStringOut @312
 ScriptStringFree @313
 ScriptIsComplex @314
+CreateFontA @315
+CreateFontW @316
+GetTextExtentPoint32A @317
+TextOutA @318
+ExtTextOutA @319
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME

@@ -2812,10 +2812,42 @@ static int bounded_face_length(const char *s,int n)
     while (i<n && s[i]) ++i;
     return i;
 }
+static UINT font_text_codepage(HDC hdc)
+{
+    TEXTMETRICW metrics;
+    CHARSETINFO info;
+    if (GetTextMetricsW(hdc,&metrics) &&
+        TranslateCharsetInfo((DWORD *)(UINT_PTR)metrics.tmCharSet,&info,TCI_SRCCHARSET))
+        return info.ciACP;
+    return CP_ACP;
+}
 static unsigned bezier_abs(int x) { return x<0 ? -(unsigned)x : (unsigned)x; }
 #define abs bezier_abs
 #include "wine-gdi-shapes.inc"
 #undef abs
+
+BOOL WINAPI GetTextExtentPoint32A(HDC hdc,const char *str,INT count,SIZE *size)
+{
+    INT length;
+    WCHAR *wide=text_mbtowc(hdc,str,count,&length,NULL);
+    if (!wide) return FALSE;
+    BOOL ok=GetTextExtentPoint32W(hdc,wide,length,size);
+    HeapFree(GetProcessHeap(),0,wide);
+    return ok;
+}
+
+BOOL WINAPI ExtTextOutA(HDC hdc,INT x,INT y,UINT flags,const RECT *rect,
+                       const char *str,UINT count,const INT *dx)
+{
+    /* The wide rasterizer has no per-glyph displacement path yet. */
+    if (count>INT_MAX || (count && dx) || (flags&ETO_GLYPH_INDEX)) return FALSE;
+    INT length;
+    WCHAR *wide=text_mbtowc(hdc,str,count,&length,NULL);
+    if (!wide) return FALSE;
+    BOOL ok=ExtTextOutW(hdc,x,y,flags,rect,wide,length,NULL);
+    HeapFree(GetProcessHeap(),0,wide);
+    return ok;
+}
 
 BOOL WINAPI PolyBezier(HDC hdc,const POINT *points,DWORD count)
 {

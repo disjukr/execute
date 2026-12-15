@@ -910,3 +910,4 @@ GetFileAttributesExA @976
 GetDiskFreeSpaceExA @977
 MoveFileExA @978
 SetEnvironmentVariableA @979
+lstrcpynA @980
