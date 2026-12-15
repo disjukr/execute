@@ -542,6 +542,7 @@ done:
 #include "compositor.h"
 #include "composition-capabilities.h"
 #include "ui-context.h"
+#include "keyboard-capabilities.h"
 #include "ui-content-root.h"
 #include "dataexchange.h"
 #include "application-view.h"
@@ -660,6 +661,8 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
         return IActivationFactory_QueryInterface(&corewindow_statics.IActivationFactory_iface,iid,out);
     if (runtime_name_is(classid,design_mode_name))
         return IActivationFactory_QueryInterface(&design_mode_statics.IActivationFactory_iface,iid,out);
+    if (runtime_name_is(classid,keyboard_caps_name))
+        return keyboard_caps_query(&keyboard_caps_factory,iid,out);
     if (runtime_name_is(classid,ui_settings_name))
         return IActivationFactory_QueryInterface(uisettings_factory,iid,out);
     if (runtime_name_is(classid,contrast_name))

@@ -23,6 +23,7 @@ static const struct api_member api_guid_members[]={
     METHOD("CreateNewGuid",0), METHOD("Equals",2), READONLY("Empty")
 };
 static const struct api_member api_region_members[]={READONLY("CodeTwoLetter")};
+static const struct api_member api_keyboard_members[]={READONLY("KeyboardPresent")};
 static const struct api_member api_contrast_members[]={READONLY("HighContrast")};
 static const struct api_member api_core_application_members[]={READONLY("Id"),READONLY("Properties")};
 static const struct api_member api_uri_members[]={
@@ -100,6 +101,8 @@ static const struct api_type *api_find_type(HSTRING type)
 {
 #define TYPE(name,members) {name,members,ARRAYSIZE(members)}
     static const struct api_type types[]={
+        TYPE(L"Windows.Devices.Input.KeyboardCapabilities",api_keyboard_members),
+        TYPE(L"Windows.Devices.Input.IKeyboardCapabilities",api_keyboard_members),
         TYPE(L"Windows.UI.ViewManagement.AccessibilitySettings",api_contrast_members),
         TYPE(L"Windows.UI.ViewManagement.IAccessibilitySettings",api_contrast_members),
         TYPE(L"Windows.ApplicationModel.Core.CoreApplication",api_core_application_members),

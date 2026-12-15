@@ -47,6 +47,22 @@ static void check_composition_interop(ID3D11Device *gpu,IUnknown *drawing)
     typedef HRESULT (WINAPI *commit_fn)(IUnknown *);
 #define COMP_METHOD(obj,slot,type) ((type)((const void *const *)(obj)->lpVtbl)[slot])
     if (FAILED(RoInitialize(RO_INIT_MULTITHREADED))) ExitProcess(221);
+    static const IID keyboard_id={0x3a3f9b56,0x6798,0x4bbc,{0x83,0x3e,0x0f,0x34,0xb1,0x7c,0x65,0xff}};
+    static const WCHAR keyboard_class[]=L"Windows.Devices.Input.KeyboardCapabilities";
+    HSTRING keyboard_name;
+    IInspectable *keyboard;
+    IUnknown *capabilities;
+    typedef HRESULT (WINAPI *present_fn)(IUnknown *,INT32 *);
+    INT32 present=0;
+    if (FAILED(WindowsCreateString(keyboard_class,ARRAYSIZE(keyboard_class)-1,&keyboard_name)) ||
+        FAILED(RoActivateInstance(keyboard_name,&keyboard)) ||
+        FAILED(IInspectable_QueryInterface(keyboard,&keyboard_id,(void **)&capabilities)) ||
+        COMP_METHOD(capabilities,6,present_fn)(capabilities,NULL)!=E_POINTER ||
+        FAILED(COMP_METHOD(capabilities,6,present_fn)(capabilities,&present)) || present!=1)
+        ExitProcess(225);
+    IUnknown_Release(capabilities);
+    IInspectable_Release(keyboard);
+    WindowsDeleteString(keyboard_name);
     static const IID param_factory={0xb3d9f276,0xaba3,0x4724,{0xac,0xf3,0xd0,0x39,0x74,0x64,0xdb,0x1c}};
     static const IID source_id={0x2d8f9ddc,0x4339,0x4eb9,{0x92,0x16,0xf9,0xde,0xb7,0x56,0x58,0xa2}};
     typedef HRESULT (WINAPI *param_fn)(IUnknown *,HSTRING,IUnknown **);
