@@ -581,6 +581,10 @@ HRESULT WINAPI SHCoCreateInstance(LPCWSTR text,const CLSID *clsid,IUnknown *oute
 #include "shell-desktop-folder.h"
 #include "shell-item-with-parent.h"
 #include "shell-csidl.h"
+#define TRACE(...) ((void)0)
+#include "wine-shell-folder-path.inc"
+#include "wine-extract-icon.inc"
+#undef TRACE
 #include "shell-path-relation.h"
 #include "shell-explorer-role.h"
 #include "shell-current-directory.h"

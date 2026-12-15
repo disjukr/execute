@@ -71,4 +71,6 @@ SHCreateItemWithParent @2084
 SHBindToObject @2086
 SHGetKnownFolderItem @2087
 CreateStorageItemFromShellItem_FullTrustCaller_ForPackage @2088
+SHGetFolderPathEx @2089
+ExtractIconW @2095
 ShellPathRelation850 @850 NONAME

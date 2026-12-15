@@ -1,6 +1,8 @@
 #define WIN32_LEAN_AND_MEAN
+#define COBJMACROS
 #include <windows.h>
 #include <commctrl.h>
+#include <objbase.h>
 #include <stdarg.h>
 
 #define IMPORT __declspec(dllimport)
@@ -28,8 +30,36 @@ static BOOL format(WCHAR *out,const WCHAR *pattern,...)
     va_end(ap);
     return n==written && written==7;
 }
+static void check_game_shell(void)
+{
+    static const GUID cls={0x9a5ea990,0x3034,0x4d6f,{0x91,0x28,0x01,0xf3,0xc6,0x10,0x22,0xbc}};
+    static const GUID explorer={0xe7b2fb72,0xd728,0x49b3,{0xa5,0xf2,0x18,0xeb,0xf5,0xf1,0x34,0x9e}};
+    static const GUID explorer2={0x86874aa7,0xa1ed,0x450d,{0xa7,0xeb,0xb8,0x9e,0x20,0xb2,0xff,0xf3}};
+    static const GUID windows={0xf38bf404,0x1d43,0x42f2,{0x93,0x05,0x67,0xde,0x0b,0x28,0xfc,0x23}};
+    HMODULE com=LoadLibraryW(L"combase.dll"), shell=LoadLibraryW(L"shell32.dll");
+    __typeof__(&CoInitializeEx) init=(void *)GetProcAddress(com,"CoInitializeEx");
+    __typeof__(&CoCreateInstance) create=(void *)GetProcAddress(com,"CoCreateInstance");
+    __typeof__(&CoUninitialize) uninit=(void *)GetProcAddress(com,"CoUninitialize");
+    HRESULT (WINAPI *folder)(const GUID *,DWORD,HANDLE,WCHAR *,DWORD)=(void *)GetProcAddress(shell,"SHGetFolderPathEx");
+    if (!init || !create || !uninit || !folder || FAILED(init(NULL,COINIT_APARTMENTTHREADED))) ExitProcess(27);
+    IUnknown *one,*two,*roundtrip;
+    if (create(&cls,NULL,CLSCTX_INPROC_SERVER,&explorer,(void **)&one)!=S_OK ||
+        IUnknown_QueryInterface(one,&explorer2,(void **)&two)!=S_OK ||
+        IUnknown_QueryInterface(two,&explorer,(void **)&roundtrip)!=S_OK || roundtrip!=one)
+        ExitProcess(28);
+    IUnknown_Release(roundtrip);
+    IUnknown_Release(two);
+    if (IUnknown_Release(one)!=0) ExitProcess(29);
+    WCHAR path[MAX_PATH]={L'x'};
+    if (folder(&windows,0x4000,NULL,path,1)!=HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) ||
+        path[0]!=L'x' || folder(&windows,0x4000,NULL,path,MAX_PATH)!=S_OK ||
+        path[0]!=L'C' || path[1]!=L':' || path[2]!=L'\\' || !path[3]) ExitProcess(30);
+    uninit();
+}
+
 void start(void)
 {
+    check_game_shell();
     HMODULE comctl=LoadLibraryA("comctl32.dll");
     typedef BOOL (WINAPI *init_t)(const INITCOMMONCONTROLSEX *);
     init_t init=(init_t)GetProcAddress(comctl,"InitCommonControlsEx");

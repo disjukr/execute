@@ -28,6 +28,7 @@ static const struct shell_known_folder shell_known_folders[] = {
     {&FOLDERID_Desktop, USER_SHELL_FOLDERS, L"Desktop", L"USERPROFILE", L"Desktop"},
     {&FOLDERID_Favorites, USER_SHELL_FOLDERS, L"Favorites", L"USERPROFILE", L"Favorites"},
     {&FOLDERID_Recent, USER_SHELL_FOLDERS, L"Recent", NULL, L"Microsoft\\Windows\\Recent"},
+    {&FOLDERID_SavedGames, USER_SHELL_FOLDERS, L"{4C5C32FF-BB9D-43B0-B5B4-2D72E54EAAA4}", L"USERPROFILE", L"Saved Games"},
     {&FOLDERID_Documents, USER_SHELL_FOLDERS, L"Personal", L"USERPROFILE", L"Documents"},
     {&FOLDERID_Downloads, USER_SHELL_FOLDERS, L"{374DE290-123F-4565-9164-39C4925E467B}", L"USERPROFILE", L"Downloads"},
     {&FOLDERID_Music, USER_SHELL_FOLDERS, L"My Music", L"USERPROFILE", L"Music"},

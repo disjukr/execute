@@ -21,7 +21,7 @@ try {
   if (target === "aio" && !apis.includes(api)) throw Error("Unknown graphics API");
   const files = [...targets[target]];
   if (target === "aio" && params.has("compiler")) files.push(...compilerFiles);
-  const cwd = "C:\\Graphics\\";
+  const cwd = target === "chess" ? "C:\\Program Files\\Microsoft Games\\Chess\\" : "C:\\Graphics\\";
   const path = cwd + files[0];
   const initial = await Promise.all(files.map(async name => {
     const url = target === "fixture" || target === "interop" ? name : "content/" + target + "/" + name;

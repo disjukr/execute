@@ -204,9 +204,15 @@ HRESULT WINAPI CoCreateInstance(REFCLSID id, IUnknown *outer, DWORD context, REF
             type == REG_SZ && SUCCEEDED(CLSIDFromString(treat_as, &redirected))) clsid = redirected;
         registry.close(key);
     }
-    if (!open_class_key(&registry, &clsid, L"InprocServer32", &key))
+    if (!open_class_key(&registry, &clsid, L"InprocServer32", &key)) {
+        /* A bare guest has no installed COM registry. Retain precedence of
+         * registered objects, TreatAs redirects and explicit servers. */
+        static const CLSID explorer={0x9a5ea990,0x3034,0x4d6f,{0x91,0x28,0x01,0xf3,0xc6,0x10,0x22,0xbc}};
+        if (agile_same_guid(&clsid,&explorer))
+            return create_in_apartment(L"gameux.dll",&clsid,outer,iid,object);
         return context & (CLSCTX_INPROC_HANDLER | CLSCTX_LOCAL_SERVER | CLSCTX_REMOTE_SERVER) ?
             E_NOTIMPL : REGDB_E_CLASSNOTREG;
+    }
     WCHAR model[11];
     WCHAR path[MAX_PATH];
     BOOL have_model = read_class_string(&registry, key, L"ThreadingModel", model, ARRAYSIZE(model), &type) &&

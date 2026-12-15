@@ -1,0 +1,3 @@
+LIBRARY gameux.dll
+EXPORTS
+DllGetClassObject @3
