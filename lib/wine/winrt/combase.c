@@ -734,6 +734,7 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
     } else if (snapshot && (runtime_name_is(classid,L"Windows.UI.Core.ComponentDisplayInformation") ||
                             runtime_name_is(classid,L"Windows.UI.Core.Private.DesktopWindowContentBridge") ||
                             runtime_name_is(classid,L"Windows.UI.Input.PointerPoint") ||
+                            runtime_name_is(classid,L"Windows.UI.Input.GestureRecognizer") ||
                             runtime_name_is(classid,L"Windows.UI.Core.CoreWindowResizeManager") ||
                             runtime_name_is(classid,L"Windows.UI.Core.CoreCursor") ||
                             runtime_name_is(classid,L"Windows.UI.Core.CoreDispatcher"))) {

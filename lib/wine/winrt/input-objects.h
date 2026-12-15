@@ -6,7 +6,10 @@ struct site_input {
     composition_member manipulation;
     struct site_input **slot,*queue_next;
     struct input_queue *queue;
-    IInspectable *site,*context;
+    IInspectable *site,*context,*point_factory,*last_point;
+    BOOL (WINAPI *pointer_info)(UINT32,POINTER_INFO *);
+    BOOL (WINAPI *track_mouse)(TRACKMOUSEEVENT *);
+    UINT32 last_frame;
     GUID type;
     UINT64 id;
     struct batch_listener *listeners[12];
@@ -14,14 +17,14 @@ struct site_input {
     BOOLEAN closed;
 };
 
-static HRESULT site_watch_keyboard(struct site_input *);
-static void site_unwatch_keyboard(struct site_input *);
+static HRESULT site_watch_input(struct site_input *);
+static void site_unwatch_input(struct site_input *);
 static HRESULT WINAPI site_input_close(composition_member *part)
 {
     struct site_input *obj=(void *)part->owner;
     if (obj->closed) return S_OK;
     obj->closed=TRUE;
-    site_unwatch_keyboard(obj);
+    site_unwatch_input(obj);
     if (obj->slot) *obj->slot=NULL;
     for (UINT i=0;i<ARRAYSIZE(obj->listeners);i++) {
         struct batch_listener *item;
@@ -31,6 +34,8 @@ static HRESULT WINAPI site_input_close(composition_member *part)
             string_free(item);
         }
     }
+    if (obj->last_point) IInspectable_Release(obj->last_point);
+    if (obj->point_factory) IInspectable_Release(obj->point_factory);
     if (obj->context) IInspectable_Release(obj->context);
     if (obj->site) IInspectable_Release(obj->site);
     return S_OK;
@@ -63,7 +68,7 @@ static HRESULT site_listen(composition_member *part,IUnknown *handler,INT64 *tok
     if (!token) return E_POINTER;
     if (!handler || event>=ARRAYSIZE(obj->listeners)) return E_INVALIDARG;
     if (obj->closed) return RO_E_CLOSED;
-    HRESULT hr=site_watch_keyboard(obj);
+    HRESULT hr=site_watch_input(obj);
     if (FAILED(hr)) return hr;
     struct batch_listener *item=HeapAlloc(GetProcessHeap(),0,sizeof(*item));
     if (!item) return E_OUTOFMEMORY;
@@ -124,7 +129,6 @@ static HWND site_window(struct site_input *obj)
 {
     return input_site_window(obj->site);
 }
-#include "input-keyboard.h"
 static HRESULT WINAPI site_has_focus(composition_member *part,BOOLEAN *out)
 {
     struct site_input *obj=(void *)part->owner;
@@ -242,6 +246,53 @@ static const void *const pointer_observer_methods[]={COMPOSITION_VALUE_METHODS,S
 static const void *const input_drop_methods[]={COMPOSITION_VALUE_METHODS,site_get_id,site_set_id,site_get_type,site_set_type,
     site_get_context,site_set_context};
 static const void *const input_activation_methods[]={COMPOSITION_VALUE_METHODS,site_activation,SITE_PAIR(0)};
+static const IID input_handled_id={0x272b1ef3,0xc633,0x4da5,{0xa2,0x6c,0xc6,0xd0,0xf5,0x6b,0x29,0xda}};
+
+struct input_event_args {
+    composition_value value;
+    BOOLEAN handled;
+};
+static HRESULT WINAPI input_get_handled(composition_member *part,BOOLEAN *out)
+{
+    if (!out) return E_POINTER;
+    *out=((struct input_event_args *)part->owner)->handled;
+    return S_OK;
+}
+static HRESULT WINAPI input_set_handled(composition_member *part,BOOLEAN handled)
+{
+    ((struct input_event_args *)part->owner)->handled=!!handled;
+    return S_OK;
+}
+static const void *const input_handled_methods[]={COMPOSITION_VALUE_METHODS,input_get_handled,input_set_handled};
+
+static void site_invoke_handlers(struct site_input *input,UINT event,struct input_event_args *args)
+{
+    UINT count=0;
+    for (struct batch_listener *it=input->listeners[event];it;it=it->next) count++;
+    if (!count) return;
+    /* Dispatch from a snapshot in registration order. Handlers can close the
+     * site, unsubscribe or start a nested pump while processing the event. */
+    IUnknown *local[4],**handlers=count<=ARRAYSIZE(local) ? local : HeapAlloc(GetProcessHeap(),0,count*sizeof(*handlers));
+    if (handlers) {
+        UINT n=count;
+        for (struct batch_listener *it=input->listeners[event];it;it=it->next) {
+            handlers[--n]=it->handler;
+            IUnknown_AddRef(it->handler);
+        }
+        typedef HRESULT (WINAPI *invoke)(IUnknown *,IInspectable *,IInspectable *);
+        for (UINT i=0;i<count;i++) {
+            IUnknown *handler=handlers[i];
+            if (!input->closed) ((invoke *)handler->lpVtbl)[3](handler,(IInspectable *)input,(IInspectable *)args);
+            IUnknown_Release(handler);
+        }
+        if (handlers!=local) HeapFree(GetProcessHeap(),0,handlers);
+    }
+}
+
+#include "input-keyboard.h"
+#include "input-pointer.h"
+#include "input-queue.h"
+
 static const IID direct_manipulation_id={0x4672ca0b,0x43ba,0x591d,{0xab,0xd0,0x38,0x06,0x27,0x8c,0x58,0x45}};
 static const void *const direct_manipulation_methods[]={COMPOSITION_VALUE_METHODS,SITE_PAIR(10)};
 #undef SITE_PAIR
