@@ -2299,25 +2299,59 @@ static void release_foreground_keys(struct desktop *desktop)
     }
     current=saved;
 }
-EXPORT("keyboardInput") int keyboard_input(unsigned vk,unsigned scan,unsigned flags,unsigned hwnd,unsigned tid,unsigned character)
+static struct window *keyboard_focus(unsigned tid,unsigned hwnd)
 {
-    if (!display_desktop || !display_desktop->foreground_input || !vk || vk>255 || scan>255 ||
-        (flags & ~(KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY))) return 0;
+    if (!display_desktop || !display_desktop->foreground_input) return NULL;
     struct window *focus=get_user_object(display_desktop->foreground_input->shared->focus,NTUSER_OBJ_WINDOW);
-    if (!focus || !focus->thread || !window_input_enabled(focus)) return 0;
+    if (!focus || !focus->thread || !window_input_enabled(focus)) return NULL;
     if (hwnd) {
         struct window *source=get_user_object(hwnd,NTUSER_OBJ_WINDOW), *parent=focus;
-        if (!source || !source->thread || source->thread->id!=tid || modal_input_blocked(source)) return 0;
+        if (!source || !source->thread || source->thread->id!=tid || modal_input_blocked(source)) return NULL;
         while (parent && parent!=source) parent=parent->parent;
-        if (!parent) return 0; /* late event from an old or foreign surface */
+        if (!parent) return NULL; /* late event from an old or foreign surface */
     }
+    return focus;
+}
+
+/* The browser IME has already consumed the physical keys. Deliver the
+ * committed result as Unicode WM_CHAR, like Wine's DefWindowProcW handling
+ * of WM_IME_CHAR. Preserve both UTF-16 units on the same focused HWND. */
+EXPORT("committedTextInput") int committed_text_input(unsigned tid,unsigned hwnd,unsigned ch)
+{
+    if (!hwnd || (ch<=0xffff ? !printable_keyboard_character(ch) : ch>0x10ffff)) return 0;
+    struct window *focus=keyboard_focus(tid,hwnd);
+    if (!focus || focus->shared->ansi) return 0;
+    struct thread *saved=current;
+    current=focus->thread;
+    clear_error();
+    if (ch>=0x10000) {
+        ch-=0x10000;
+        post_message(focus->handle,WM_CHAR,0xd800+(ch>>10),1);
+        ch=0xdc00+(ch&0x3ff);
+    }
+    if (!get_error()) post_message(focus->handle,WM_CHAR,ch,1);
+    const int sent=!get_error();
+    current=saved;
+    return sent;
+}
+
+EXPORT("keyboardInput") int keyboard_input(unsigned vk,unsigned scan,unsigned flags,unsigned hwnd,unsigned tid,unsigned character)
+{
+    if (!vk || vk>255 || scan>255 || (flags & ~(KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY))) return 0;
+    struct window *focus=keyboard_focus(tid,hwnd);
+    if (!focus) return 0;
     struct thread *saved=current;
     current=focus->thread;
     /* These control characters have the same value as their virtual key.
      * Like printable text they are posted only by TranslateMessage. */
     const bool control=character==vk && (vk==VK_BACK || vk==VK_TAB || vk==VK_RETURN || vk==VK_ESCAPE);
+    /* As in Wine's kbd_tables_vkey_to_wchar, Ctrl+A..Z map to U+0001..001a.
+     * Record the chord at keydown. Ctrl may be up by TranslateMessage. */
+    const bool ctrl_letter=vk>='A' && vk<='Z' && character==vk-'A'+1 &&
+        (browser_keys[VK_CONTROL][0].held || browser_keys[VK_CONTROL][1].held) &&
+        !(browser_keys[VK_MENU][0].held || browser_keys[VK_MENU][1].held);
     const bool translate=hwnd && !(flags&KEYEVENTF_KEYUP) && !focus->shared->ansi &&
-                         (control || printable_keyboard_character(character));
+                         (control || ctrl_letter || printable_keyboard_character(character));
     const int sent=send_browser_key(0,vk,scan,flags,translate ? character : 0);
     current=saved;
     if (sent) {

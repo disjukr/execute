@@ -43,15 +43,24 @@ function textRows(data) {
   })();
 }
 
-async function typeExpression(call, command) {
+async function typeExpression(call, command, enter = true) {
   const symbols = { ".": ["Period",190], " ": ["Space",32], "/": ["Slash",191], "*": ["Digit8",56,8], "\r": ["Enter",13] };
-  for (const text of command + "\r") {
+  for (const text of enter ? command + "\r" : command) {
     const upper = text.toUpperCase();
     const [code, vk, modifiers = 0] = symbols[text] ?? [(/\d/.test(text) ? "Digit" : "Key") + upper, upper.charCodeAt(0)];
     const key = { key: text === "\r" ? "Enter" : text, code, modifiers, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
     await call("Input.dispatchKeyEvent", { type: "keyDown", ...key, text });
     await call("Input.dispatchKeyEvent", { type: "keyUp", ...key });
   }
+}
+
+async function cancelLine(call) {
+  const ctrl = {key:"Control", code:"ControlLeft", windowsVirtualKeyCode:17, nativeVirtualKeyCode:17, modifiers:2};
+  const key = {key:"c", code:"KeyC", windowsVirtualKeyCode:67, nativeVirtualKeyCode:67, modifiers:2};
+  await call("Input.dispatchKeyEvent", {type:"rawKeyDown", ...ctrl});
+  await call("Input.dispatchKeyEvent", {type:"keyDown", ...key, text:"\u0003"});
+  await call("Input.dispatchKeyEvent", {type:"keyUp", ...key});
+  await call("Input.dispatchKeyEvent", {type:"keyUp", ...ctrl, modifiers:0});
 }
 
 async function click(call, x, y) {
@@ -329,6 +338,54 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
           lines[i-2].pixels===result.pixels);
       },guestTimeoutMs);
       startup?.mark("profileResult");
+    }
+    if (!panes && !tabs && !menu) {
+      // Exercise Chrome's real composition events. Compare the rendered output
+      // with a separate direct commit, including a supplementary character.
+      const compose = text => call("Input.imeSetComposition", {
+        text, selectionStart:text.length, selectionEnd:text.length,
+      });
+      const insert = text => call("Input.insertText", {text});
+      const echo = async (composeText) => {
+        const before = await rows(true);
+        await insert("echo ");
+        if (composeText) {
+          await compose("ㄷ");
+          await compose("");
+          await compose("ㅎ");
+          await compose("하");
+          await insert("한");
+          await compose("그");
+          await insert("글");
+          await insert("😀");
+        } else await insert("한글😀");
+        await typeExpression(call, "");
+        return poll("Unicode echo and a fresh prompt", async () => {
+          const lines = await rows(true), output = lines.at(-2);
+          return lines.length === before.length+2 && lines.at(-1).prefix === before.at(-1).prefix &&
+            output.end > 40 && output.end < 68 && output.pixels;
+        }, guestTimeoutMs);
+      };
+      const composed = await echo(true);
+      assert.equal(await echo(false), composed, "only committed text reaches the shell");
+      startup?.mark("composition");
+      const before = await rows(true);
+      const reference = before.find((_, i) => hasResult(before, i));
+      assert.ok(reference, "previous arithmetic result is still visible");
+      await typeExpression(call, "123", false);
+      await cancelLine(call);
+      await poll("Ctrl+C cancels the pending input", async () => {
+        const lines = await rows(true);
+        return lines.length === before.length+1 && lines.at(-1).prefix === before.at(-1).prefix &&
+          lines.at(-2).end > lines.at(-1).end+14;
+      }, guestTimeoutMs);
+      await typeExpression(call, powerShell ? "6*7" : "set /a 6*7");
+      await poll("the shell accepts a new expression after Ctrl+C", async () => {
+        const lines = await rows(true);
+        return lines.length === before.length+3 && hasResult(lines, lines.length-2) &&
+          lines.at(-2).pixels === reference.pixels;
+      }, guestTimeoutMs);
+      startup?.mark("cancel");
     }
     const frames = await evaluate("window.framesGPU");
     assert.deepEqual(frames.errors, []);
