@@ -9,7 +9,7 @@ HRESULT WINAPI SHStrDupW(const WCHAR *source, WCHAR **copy);
 static UINT_PTR timer_id;
 static unsigned timer_hits;
 static unsigned shown_count, hidden_count;
-static unsigned paint_count;
+static unsigned paint_count, internal_paint;
 static unsigned moved_count, sized_count;
 static unsigned canceled_count, disabled_count, enabled_count;
 static unsigned activation_count, deactivation_count;
@@ -144,6 +144,13 @@ static LRESULT WINAPI probe_window(HWND hwnd, UINT message, WPARAM wparam, LPARA
         else ++hidden_count;
     }
     if (message == WM_APP + 4) return (LRESULT)(wparam ^ (WPARAM)lparam);
+    if (message == WM_PAINT && internal_paint) {
+        PAINTSTRUCT ps;
+        if (internal_paint!=1 || GetUpdateRect(hwnd,NULL,FALSE) || !BeginPaint(hwnd,&ps) ||
+            ps.rcPaint.bottom || ps.rcPaint.right || !EndPaint(hwnd,&ps)) internal_paint=3;
+        else ++internal_paint;
+        return 0;
+    }
     if (message == WM_PAINT) ++paint_count;
     if (message == WM_MOVE) ++moved_count;
     if (message == WM_SIZE) ++sized_count;
@@ -526,6 +533,19 @@ int start(void)
         !UpdateWindow(hwnd) || paint_count != 1 ||
         !RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_NOCHILDREN | RDW_UPDATENOW) ||
         paint_count != 2) return 31;
+    internal_paint=1;
+    MSG paint;
+    if (!RedrawWindow(hwnd,NULL,NULL,RDW_INTERNALPAINT) ||
+        !RedrawWindow(hwnd,NULL,NULL,RDW_NOINTERNALPAINT) ||
+        PeekMessageW(&paint,hwnd,WM_PAINT,WM_PAINT,PM_REMOVE) ||
+        !RedrawWindow(hwnd,NULL,NULL,RDW_INTERNALPAINT) ||
+        !RedrawWindow(hwnd,NULL,NULL,RDW_INTERNALPAINT) ||
+        !PeekMessageW(&paint,hwnd,WM_PAINT,WM_PAINT,PM_NOREMOVE) ||
+        !PeekMessageW(&paint,hwnd,WM_PAINT,WM_PAINT,PM_REMOVE)) return 122;
+    DispatchMessageW(&paint);
+    if (internal_paint!=2 || PeekMessageW(&paint,hwnd,WM_PAINT,WM_PAINT,PM_REMOVE) ||
+        !UpdateWindow(hwnd) || internal_paint!=2) return 123;
+    internal_paint=0;
     RECT window, client;
     const unsigned previous_move=moved_count, previous_size=sized_count;
     WINDOWPLACEMENT placement={.length=sizeof(placement)};

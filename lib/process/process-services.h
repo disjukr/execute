@@ -317,7 +317,9 @@ enum guest_win_event_action {
 
 enum guest_invalidate_flags {
     GUEST_INVALIDATE_CREATED = 1,
-    GUEST_INVALIDATE_ERASE = 2
+    GUEST_INVALIDATE_ERASE = 2,
+    GUEST_INTERNAL_PAINT = 4,
+    GUEST_NO_INTERNAL_PAINT = 8
 };
 enum guest_update_rect {
     UPDATE_RECT_QUERY = 0,

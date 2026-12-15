@@ -1880,6 +1880,15 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         return 1;
     }
     case GUI_INVALIDATE: {
+        if (arg==GUEST_INTERNAL_PAINT || arg==GUEST_NO_INTERNAL_PAINT) {
+            if (!is_visible(w)) return 1;
+            const bool post=arg==GUEST_INTERNAL_PAINT;
+            if (!!(w->paint_flags&PAINT_INTERNAL)!=post) {
+                w->paint_flags^=PAINT_INTERNAL;
+                inc_window_paint_count(w,post ? 1 : -1);
+            }
+            return 1;
+        }
         if (arg&~(GUEST_INVALIDATE_CREATED|GUEST_INVALIDATE_ERASE)) return 0;
         if (arg&GUEST_INVALIDATE_CREATED) queue_win_event(hwnd,EVENT_OBJECT_CREATE,OBJID_WINDOW,0);
         if (!(w->shared->info.style.ws & WS_VISIBLE)) return 1;
@@ -2020,6 +2029,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     case GUI_CLIENT_RECT:
         result[0]=w->client_rect.right;result[1]=w->client_rect.bottom;return 1;
     case GUI_BEGIN_PAINT:
+        result[3]=!w->update_region;
         validate_whole_window(w);
         result[0]=w->client_rect.right;
         result[1]=w->client_rect.bottom;

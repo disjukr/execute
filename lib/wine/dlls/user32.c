@@ -2973,7 +2973,8 @@ done:
 
 BOOL WINAPI RedrawWindow(HWND hwnd,const RECT *rect,HRGN region,UINT flags)
 {
-    const UINT allowed=RDW_INVALIDATE|RDW_UPDATENOW|RDW_NOCHILDREN|RDW_ALLCHILDREN;
+    const UINT allowed=RDW_INVALIDATE|RDW_UPDATENOW|RDW_NOCHILDREN|RDW_ALLCHILDREN|
+                       RDW_INTERNALPAINT|RDW_NOINTERNALPAINT;
     if (!hwnd || rect || region || (flags&~allowed) ||
         ((flags&RDW_INVALIDATE) && !(flags&RDW_NOCHILDREN)) ||
         ((flags&RDW_ALLCHILDREN) && (flags&RDW_NOCHILDREN))) {
@@ -2985,6 +2986,9 @@ BOOL WINAPI RedrawWindow(HWND hwnd,const RECT *rect,HRGN region,UINT flags)
         return FALSE;
     }
     if ((flags&RDW_INVALIDATE) && !InvalidateRect(hwnd,NULL,FALSE)) return FALSE;
+    if ((flags&(RDW_INTERNALPAINT|RDW_NOINTERNALPAINT)) &&
+        !GuiRequest(hwnd,GUI_INVALIDATE,flags&RDW_INTERNALPAINT ? GUEST_INTERNAL_PAINT : GUEST_NO_INTERNAL_PAINT,NULL))
+        return FALSE;
     if (!(flags&RDW_UPDATENOW)) return TRUE;
     if (!paint_pending_window(hwnd)) return FALSE;
     if ((flags&RDW_NOCHILDREN) || !IsWindow(hwnd)) return TRUE;
@@ -3014,6 +3018,9 @@ HDC WINAPI BeginPaint(HWND hwnd,PAINTSTRUCT *ps)
     if (!GuiRequest(hwnd,GUI_BEGIN_PAINT,0,r)) return NULL;
     *ps=(PAINTSTRUCT){.hdc=display_dc,.rcPaint={0,0,r[0],r[1]}};
 #ifdef _WIN64
+    /* An internal WM_PAINT does not invalidate the client. Its empty DC
+     * must not replace a frame already presented to the same window. */
+    if (r[3]) ps->rcPaint=(RECT){0};
     if (r[2]==1) {
         WNDPROC proc=window_procedure(hwnd);
         ps->fErase=proc && !proc(hwnd,WM_ERASEBKGND,(WPARAM)display_dc,0);
@@ -3025,6 +3032,7 @@ BOOL WINAPI EndPaint(HWND hwnd,const PAINTSTRUCT *ps)
 {
     HDC display_dc=DisplayWindowDC(hwnd);
     if (!display_dc || !ps || ps->hdc!=display_dc) return FALSE;
+    if (ps->rcPaint.right<=ps->rcPaint.left || ps->rcPaint.bottom<=ps->rcPaint.top) return TRUE;
 #ifdef EXECUTE_USER32_WINE_GDI_WINDOW_FIXTURE
     void *bits=wine_gdi_window_rgba(display_dc,&ps->rcPaint);
     if (!bits) return FALSE;
