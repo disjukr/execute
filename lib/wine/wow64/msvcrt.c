@@ -32,6 +32,7 @@ static CRITICAL_SECTION heap_lock;
 #define MSVCRT_CHECK_PMT(expr) ((expr) || (*_errno()=EINVAL,0))
 int MSVCRT__adjust_fdiv;
 
+static BOOL sse2_supported;
 static DWORD data_slot=TLS_OUT_OF_INDEXES;
 typedef struct {
     int thread_errno;
@@ -59,6 +60,7 @@ int *CDECL _errno(void) { return &msvcrt_get_thread_data()->thread_errno; }
 BOOL WINAPI DllMain(HINSTANCE image,DWORD reason,void *reserved)
 {
     if (reason==DLL_PROCESS_ATTACH) {
+        sse2_supported=IsProcessorFeaturePresent(PF_XMMI64_INSTRUCTIONS_AVAILABLE);
         data_slot=TlsAlloc();
         if (data_slot==TLS_OUT_OF_INDEXES) return FALSE;
         InitializeCriticalSection(&heap_lock);
@@ -73,4 +75,5 @@ BOOL WINAPI DllMain(HINSTANCE image,DWORD reason,void *reserved)
     }
     return TRUE;
 }
+#define assert(expr) do { if (!(expr)) __builtin_trap(); } while (0)
 #include "wine-msvcrt32.inc"

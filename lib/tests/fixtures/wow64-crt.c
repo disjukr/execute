@@ -2,6 +2,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <locale.h>
+/* Clang's freestanding float.h has no Microsoft CRT extensions. */
+__declspec(dllimport) unsigned int __cdecl _controlfp(unsigned int,unsigned int);
+__declspec(dllimport) int __cdecl _finite(double);
+__declspec(dllimport) int __cdecl _fpclass(double);
+enum { _MCW_RC=0x300,_MCW_PC=0x30000,_RC_DOWN=0x100,_PC_24=0x20000,_FPCLASS_NZ=0x20 };
 #include <errno.h>
 typedef void (__cdecl *init_fn)(void);
 __declspec(dllimport) void __cdecl _initterm(init_fn *,init_fn *);
@@ -38,5 +43,10 @@ void start(void)
     if (atoi(" -42")!=-42 || rand()!=41) ExitProcess(9);
     srand(1);
     if (rand()!=41 || rand()!=18467) ExitProcess(10);
+    unsigned int old=_controlfp(0,0);
+    if ((_controlfp(_RC_DOWN|_PC_24,_MCW_RC|_MCW_PC)&(_MCW_RC|_MCW_PC))!=(_RC_DOWN|_PC_24) ||
+        (_controlfp(0,0)&(_MCW_RC|_MCW_PC))!=(_RC_DOWN|_PC_24)) ExitProcess(11);
+    _controlfp(old,_MCW_RC|_MCW_PC);
+    if (!_finite(0.0) || _fpclass(-0.0)!=_FPCLASS_NZ) ExitProcess(12);
     ExitProcess(42);
 }
