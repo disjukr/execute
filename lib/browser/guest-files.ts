@@ -25,7 +25,8 @@ type Request =
       share: number;
       mode: number;
     }
-  | { op: "fileBeginRead"; handle: number; count: number; offset?: number; seek?: boolean }
+  | { op: "fileBeginRead"; handle: number; count: number; offset?: number; seek?: boolean;
+      readAhead?: { cursor: BigInt64Array; bytes: Uint8Array } }
   | { op: "fileWrite"; handle: number; bytes: Uint8Array }
   | { op: "fileClose"; handle: number }
   | { op: "fileGetPosition"; handle: number }
@@ -60,6 +61,7 @@ interface Reply {
 interface OpenFile {
   id: number;
   snapshot?: Blob;
+  readCursor?: BigInt64Array;
   directory?: DirectoryScan;
   pid: number;
   path: string;
@@ -79,6 +81,15 @@ interface FileState {
   tail: Promise<void>;
   pending: number;
   handles: Set<OpenFile>;
+}
+
+// Only the current worker can advance this snapshot cursor locally. A
+// competing operation takes it back atomically, so a racing ReadFile either
+// consumed its full range before us or must ask the provider for a new one.
+function reclaimCursor(file: OpenFile) {
+  if (!file.readCursor) return;
+  file.offset=Number(Atomics.exchange(file.readCursor,0,-1n));
+  file.readCursor=undefined;
 }
 
 function conflicts(state: FileState, owner: OpenFile | undefined, start: bigint, end: bigint,
@@ -125,6 +136,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
   let disposed = false;
   let next = 0x40000001;
   function close(id: number, file: OpenFile) {
+    reclaimCursor(file);
     handles.delete(id);
     const key = file.key;
     const state = volume.get(key)!;
@@ -404,6 +416,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
           };
         }
         if (!file || !handles.has(q.handle)) return { status: INVALID_HANDLE };
+        reclaimCursor(file);
         if (q.op==="fileQueryDirectory") {
           if (!file.directory) return {status:267};
           if (!(file.access & FILE_READ_DATA)) return {status:ACCESS_DENIED};
@@ -414,6 +427,9 @@ export function guestFiles(fs: ExecuteFileSystem) {
           return {status:ACCESS_DENIED};
         if (q.op==="fileRangeLock") {
           if (!(file.access & 3)) return {status:ACCESS_DENIED};
+          // A lock on another handle, even in a different process group,
+          // must exclude any future reads out of an existing window.
+          for (const owner of state.handles) reclaimCursor(owner);
           const {start,length}=q;
           if (typeof start!=="bigint" || typeof length!=="bigint" || start<0n || length<=0n ||
               start+length>0x8000000000000000n) return {status:INVALID_PARAMETER};
@@ -522,7 +538,27 @@ export function guestFiles(fs: ExecuteFileSystem) {
           const end = start + q.count;
           if (conflicts(state,file,BigInt(start),BigInt(start)+BigInt(q.count))) return {status:33};
           let chunk: Uint8Array;
-          if (!file.snapshot && fs.readRange) {
+          const ahead=q.readAhead;
+          if (ahead && file.snapshot && !file.asynchronous && q.offset===undefined &&
+              ahead.cursor instanceof BigInt64Array && ahead.cursor.length===3 &&
+              ahead.cursor.buffer instanceof SharedArrayBuffer &&
+              ahead.bytes instanceof Uint8Array && ahead.bytes.buffer instanceof SharedArrayBuffer &&
+              ahead.bytes.byteLength===65536 && q.count>0 && q.count<=4096 && start<file.snapshot.size &&
+              !state.waiters?.length && ![...state.handles].some(owner=>owner.locks?.length)) {
+            // This immutable Blob already belongs to the handle. Load only
+            // a bounded window and retain just the shared cursor, never the
+            // worker's byte buffer. No extra host fetch or advancing to EOF.
+            const base=Math.floor(start/4096)*4096;
+            const view=new Uint8Array(await file.snapshot.slice(base,base+ahead.bytes.length).arrayBuffer());
+            if (!handles.has(file.id)) return {status:INVALID_HANDLE};
+            const at=start-base;
+            chunk=view.slice(at,at+q.count);
+            ahead.bytes.set(view);
+            ahead.cursor[1]=BigInt(base);
+            ahead.cursor[2]=BigInt(base+view.length);
+            file.readCursor=ahead.cursor;
+            Atomics.store(ahead.cursor,0,BigInt(start+chunk.length));
+          } else if (!file.snapshot && fs.readRange) {
             const buffer = await fs.readRange(path, start, q.count);
             if (buffer === undefined) return { status: FILE_NOT_FOUND };
             if (!(buffer instanceof ArrayBuffer) || buffer.byteLength > q.count)
