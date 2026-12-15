@@ -13,7 +13,7 @@ const display = document.querySelector("main")!;
 const status = document.querySelector("#graphics-status")!;
 const events: {ms: number, kind: string, title?: string}[] = [];
 const output = new TextDecoder();
-const probe = { events, stdout: "", files: [] as string[], fontReads: [] as string[] };
+const probe = { events, stdout: "", resources:0, resourceBytes:0, files: [] as string[], fontReads: [] as string[] };
 Object.assign(window, { graphicsProbe: probe });
 
 try {
@@ -36,13 +36,44 @@ try {
       initial.push(["C:\\Windows\\Fonts\\" + name, await response.blob()]);
     }
   }
+  // Index the installation once, then fetch only files opened by the game.
+  // The marker is tied to the file object, so renames, hard links and guest
+  // replacements keep the usual memoryFileSystem semantics.
+  const content=new WeakMap<Blob,{id:number;size:number;data?:Promise<Blob>}>();
+  if (target==="tm" && params.has("solo")) {
+    const index=await fetch("content/tm/index.json");
+    if (!index.ok) throw Error("Missing the local TrackMania installation index");
+    const entries: {path:string;size:number}[]=await index.json();
+    entries.forEach(({path,size},id)=>{
+      const marker=new Blob();
+      initial.push([cwd+path.replaceAll("/","\\"),marker]);
+      content.set(marker,{id,size});
+    });
+  }
   const storage = memoryFileSystem(Object.fromEntries(initial));
   const fileSystem = {
     ...storage,
+    stat(name:string,fields?:Parameters<typeof storage.stat>[1]) {
+      const info=storage.stat(name,fields);
+      if (info?.kind==="file") {
+        const item=storage.readFile(name);
+        const entry=item instanceof Blob && content.get(item);
+        if (entry) return {...info,size:entry.size};
+      }
+      return info;
+    },
     readFile(name: string) {
       const file = storage.readFile(name);
       if (file && /^C:\\Windows\\Fonts\\/i.test(name) && !probe.fontReads.includes(name)) probe.fontReads.push(name);
-      return file;
+      const entry=file instanceof Blob && content.get(file);
+      if (!entry) return file;
+      return entry.data??=fetch("content/tm/data/"+entry.id).then(async response=>{
+        const bytes=await response.blob();
+        if (!response.ok || bytes.size!==entry.size) throw Error("Missing or changed installation data "+name);
+        probe.resources++;
+        probe.resourceBytes+=bytes.size;
+        return bytes;
+      });
     },
     writeFile(name: string, data: Uint8Array) {
       if (probe.files.length < 50 && !probe.files.includes(name)) probe.files.push(name);

@@ -304,6 +304,7 @@ registry. No third-party binaries are checked in.
 
 ```powershell
 node dev/graphics-targets.mjs --tm "C:\Games\TmForever.exe" --out build/screens
+node dev/graphics-targets.mjs --tm "$game\TmForever.exe" --tm-solo --fonts-dir "$env:SystemRoot\Fonts" --out build/solo
 node dev/graphics-targets.mjs --chess "C:\Games\Chess\chess.exe" --fonts-dir "$env:SystemRoot\Fonts" --out build/screens
 node dev/graphics-targets.mjs --aio "C:\Tests\AIO-Graphics-Test-64bit.exe" --api dx9 --out build/screens
 node dev/graphics-targets.mjs --aio "C:\Tests\AIO-Graphics-Test-64bit.exe" --api dx11 --compiler-dir "$env:SystemRoot\System32" --out build/screens
@@ -317,6 +318,17 @@ build. Without this option, the same command exercises the Wine fallback.
 The TrackMania Nations Forever probe requires the adjacent files listed in
 [graphics-inputs.js](../lib/tests/graphics-inputs.js). It clicks Cancel at
 the English network check and checks for exit code zero.
+
+For the longer `--tm-solo` test, set `$game` to a complete English installation.
+The runner indexes regular files under `GameData` and `Packs` and serves the
+ones the guest opens. It keeps the player profile in memory. The test accepts
+the initial network check in the offline guest, selects Stay Offline and
+creates a local profile, then opens Play Solo, White and A01. It holds the
+up arrow at the start and checks the speed, a two-digit or longer distance
+and a change in the road ahead while the car and race timer remain visible. The JSON report
+includes stage times, file counts and bytes read. The default timeout for
+this test is 25 minutes. It stops after verifying movement and does not
+score a lap.
 
 For Windows 7 Chess Titans (AMD64), place `chess.exe`, `chess.dll` and
 `en-US/chess.exe.mui` together. The 90-second test waits for the default

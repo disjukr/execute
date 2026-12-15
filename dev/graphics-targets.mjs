@@ -3,25 +3,29 @@
 // The Node side only starts Chrome. No input PE runs as a host process.
 import {spawn} from "node:child_process";
 import {createHash, randomUUID} from "node:crypto";
-import {existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync} from "node:fs";
+import {existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync} from "node:fs";
 import {createServer} from "node:http";
 import {tmpdir} from "node:os";
 import {basename, dirname, extname, join, resolve} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
+import {sampleSolo, createSoloDriver} from "./trackmania-solo.mjs";
 import {targets, apis, compilerFiles, uiFonts} from "../lib/tests/graphics-inputs.js";
 
-const {values} = parseArgs({options:Object.fromEntries(
-  ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir"].map(name=>[name,{type:"string"}]))});
+const {values} = parseArgs({options:{"tm-solo":{type:"boolean"},...Object.fromEntries(
+  ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir"].map(name=>[name,{type:"string"}]))}});
+const solo=!!values["tm-solo"];
 const selected = ["aio","tm","chess"].filter(name=>values[name]);
 if (selected.length!==1 || (values.api && (selected[0]!=="aio" || !apis.includes(values.api))))
-  throw Error("Use --aio FILE [--api "+apis.join("|")+"] or --tm FILE or --chess FILE");
+  throw Error("Use --aio FILE [--api "+apis.join("|")+"] or --tm FILE [--tm-solo] or --chess FILE");
 const target=selected[0], exe=resolve(values[target]);
 const api=target==="aio" ? values.api ?? "dx11" : undefined;
 const label=api ? target+"-"+api : target;
 const runtime=resolve(values.runtime ?? "build/windows-tests");
-const timeout=Number(values.timeout ?? (target==="chess" ? 90000 : 30000));
-if (!Number.isInteger(timeout) || timeout<1000 || timeout>600000) throw Error("Expected timeout in ms between 1000 and 600000");
+if (solo && target!=="tm") throw Error("--tm-solo requires --tm FILE");
+const limit=solo ? 3600000 : 600000;
+const timeout=Number(values.timeout ?? (solo ? 1500000 : target==="chess" ? 90000 : 30000));
+if (!Number.isInteger(timeout) || timeout<1000 || timeout>limit) throw Error("Expected timeout in ms between 1000 and "+limit);
 const fonts=values["fonts-dir"];
 const compiler=values["compiler-dir"];
 if (compiler && !api) throw Error("--compiler-dir requires --aio");
@@ -45,6 +49,28 @@ if (compiler) {
 }
 if (fonts) {
   for (const name of uiFonts) files.set("tests/content/fonts/"+name,readFileSync(join(fonts,name)));
+}
+// Solo runs need the installation's own tracks, textures and pack files.
+// Serve regular files under numbered URLs. The browser cannot supply paths.
+// Profiles, credentials, registry and the host's writable directories stay out.
+if (solo) {
+  const entries=[];
+  function collect(relative) {
+    const dir=join(dirname(exe),relative);
+    if (!lstatSync(dir).isDirectory()) throw Error("Expected an installation directory "+relative);
+    for (const file of readdirSync(dir,{withFileTypes:true})) {
+      const path=relative+"/"+file.name;
+      if (file.isDirectory()) collect(path);
+      else if (file.isFile()) {
+        const local=join(dir,file.name);
+        const size=lstatSync(local).size;
+        files.set("tests/content/tm/data/"+entries.length,local);
+        entries.push({path,size});
+      }
+    }
+  }
+  for (const dir of ["GameData","Packs"]) collect(dir);
+  files.set("tests/content/tm/index.json",Buffer.from(JSON.stringify(entries)));
 }
 const page="tests/graphics-target.html";
 files.set(page,readFileSync(join(runtime,page)));
@@ -107,7 +133,7 @@ async function connect() {
 
 // Runs in the test page. Ignore window chrome, FPS labels and dialog text when
 // checking for rotation. A successful Present or a busy title is insufficient.
-function sample(chess) {
+function sample(chess,solo) {
   const wnd=document.querySelector(".execute-window");
   const canvas=wnd?.querySelector("canvas");
   const dialog=document.querySelector("dialog.execute-message-box[open]");
@@ -119,8 +145,8 @@ function sample(chess) {
     title, probe:window.graphicsProbe,
     dialog:dialog?.innerText.slice(0,1400),
     button:button && [button.x+button.width/2,button.y+button.height/2],
-    cancel:canvas?.dataset.dialog && title==="Network check" &&
-      [rect.x+rect.width*0.564,rect.y+rect.height*0.754],
+    network:canvas?.dataset.dialog && title==="Network check" &&
+      [rect.x+rect.width*(solo?0.4:0.564),rect.y+rect.height*0.754],
     ms:Math.round(performance.now()),
   };
   if (!canvas || dialog || rect.width<64 || rect.height<64 || canvas.dataset.dialog) return state;
@@ -142,6 +168,7 @@ function sample(chess) {
     state.changed=changed;
     window.previousPixels=pixels;
   }
+  if (solo) state.solo=solo(canvas,rect);
   if (chess && colored>=125) {
     // Check the default Windows 7 camera and piece set in client units. A
     // 13x13 patch tolerates different antialiasing and fractional desktop DPI.
@@ -187,19 +214,24 @@ async function run(call) {
     writeFileSync(join(out,label+"-"+suffix+".png"),Buffer.from(data,"base64"));
   }
   async function click([x,y]) {
-    for (const type of ["mouseMoved","mousePressed","mouseReleased"])
-      await call("Input.dispatchMouseEvent",{type,x,y,button:"left",clickCount:1});
+    for (const type of ["mouseMoved","mousePressed","mouseReleased"]) {
+      await call("Input.dispatchMouseEvent",{type,x,y,button:"left",buttons:type==="mousePressed"?1:0,clickCount:1});
+      if (solo && type!=="mouseReleased") await sleep(180);
+    }
   }
   const {port}=server.address();
-  const params=new URLSearchParams({target,...(api && {api}),...(compiler && {compiler:"local"}),...(fonts && {fonts:"local"})});
+  const params=new URLSearchParams({target,...(solo && {solo:"1"}),...(api && {api}),...(compiler && {compiler:"local"}),...(fonts && {fonts:"local"})});
   const url="http://127.0.0.1:"+port+prefix+page+"?"+params;
   const report={target,api,sha256,localCompiler:!!compiler,localFonts:!!fonts,changedSamples:0,longestAnimationMs:0};
+  const driver=solo && createSoloDriver(call,capture,report,sleep);
+  if (solo) await call("Emulation.setFocusEmulationEnabled",{enabled:true});
+  const expression="("+sample.toString()+")("+(target==="chess")+","+(solo ? sampleSolo.toString() : "false")+")";
   const end=Date.now()+timeout;
   await call("Page.navigate",{url});
-  let state, captured=false, clicked=false, boardStart, replyStart, animationStart, animationChanges=0;
+  let state, captured=false, clicked=false, networkStart,networkAttempt,boardStart, replyStart, animationStart, animationChanges=0;
   while (Date.now()<end) {
     await sleep(100);
-    const value=await call("Runtime.evaluate",{expression:"("+sample.toString()+")("+(target==="chess")+")",returnByValue:true});
+    const value=await call("Runtime.evaluate",{expression,returnByValue:true});
     if (value.exceptionDetails) throw Error(value.exceptionDetails.exception?.description);
     state=value.result.value;
     if (!state) continue;
@@ -251,12 +283,18 @@ async function run(call) {
       }
     }
     if (state.status) break;
-    if (target==="tm" && state.cancel && !clicked) {
-      await capture("network");
-      await click(state.cancel);
-      clicked=true;
+    if (driver && clicked && await driver.step(state)) break;
+    if (target==="tm" && state.network) {
+      networkStart??=state.ms;
+      // Let the modal surface finish showing before dispatching a click.
+      if (state.ms-networkStart>=500 && (!clicked || state.ms-networkAttempt>=2500)) {
+        if (!clicked) await capture("network");
+        await click(state.network);
+        networkAttempt=state.ms;
+        clicked=true;
+      }
     }
-    if (state.dialog && !clicked) {
+    if (state.dialog && (!clicked || solo)) {
       report.dialog=state.dialog;
       await capture("dialog");
       if (api && /benchmark/i.test(state.dialog) && /\bFrames\s*:\s*[1-9]/.test(state.dialog) && state.button) {
@@ -265,11 +303,15 @@ async function run(call) {
       } else break;
     }
   }
-  if (!state?.status && !report.dialog && !report.replyMs) await capture("timeout");
+  if (driver) await driver.release();
+  const driven=!!report.stages?.drive;
+  if (!state?.status && !report.dialog && !report.replyMs && !driven) await capture("timeout");
   if (target==="chess" && state?.status && report.title) await capture("end");
-  report.status=state?.status || (report.replyMs ? "e2-e4 and computer reply verified" : report.dialog && !clicked ? "blocked by dialog" : "timed out");
+  report.status=state?.status || (driven ? "A01 solo acceleration and road motion verified" :
+    report.replyMs ? "e2-e4 and computer reply verified" : report.dialog ? "blocked by dialog" : "timed out");
   report.probe=state?.probe;
-  report.ok=target==="chess" ? !!report.replyMs : report.status==="Exit code 0" && clicked && (target==="tm" || (!!api && report.longestAnimationMs>=500));
+  report.ok=solo ? driven : target==="chess" ? !!report.replyMs :
+    report.status==="Exit code 0" && clicked && (target==="tm" || (!!api && report.longestAnimationMs>=500));
   const json=JSON.stringify(report,null,2);
   if (out) writeFileSync(join(out,label+".json"),json+"\n");
   console.log(json);
