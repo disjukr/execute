@@ -8,8 +8,25 @@ static BOOL same(const WCHAR *lhs, const WCHAR *rhs)
     return *lhs == *rhs;
 }
 
+static void check_search_path(void)
+{
+    static WCHAR path[4096];
+    static const WCHAR prefix[]=L"C:\\windows\\System32;";
+    static const WCHAR tool[]=L"D:\\tools;";
+    DWORD n=GetEnvironmentVariableW(L"PATH",path,4096);
+    if (!n || n>=4096) ExitProcess(12);
+    const WCHAR *p=path;
+    for (unsigned i=0;i<ARRAYSIZE(prefix)-1;i++) if (*p++!=prefix[i]) ExitProcess(13);
+    for (unsigned count=0;count<300;count++)
+        for (unsigned i=0;i<ARRAYSIZE(tool)-1;i++) if (*p++!=tool[i]) ExitProcess(14);
+    if (!same(p,L"D:\\Guest\\bin") || !GetEnvironmentVariableW(L"pathext",path,4096) ||
+        !same(path,L".EXE;.CMD")) ExitProcess(15);
+    ExitProcess(42);
+}
+
 void start(void)
 {
+    if (GetCommandLineW()[0]==L'!') check_search_path();
     static const WCHAR root[] = L"C:\\windows";
     static const WCHAR expanded[] = L"C:\\windows\\System32\\%EXECUTE_MISSING%";
     static const WCHAR pattern[] = L"%SYSTEMROOT%\\System32\\%EXECUTE_MISSING%";

@@ -1683,10 +1683,15 @@ WINE_IMPORT("SetEnvironmentStringsW") int set_environment_strings_w(uintptr_t);
 WINE_IMPORT("SetEnvironmentVariableW") int set_environment_variable_w(uintptr_t,uintptr_t);
 WINE_IMPORT("ExpandEnvironmentStringsW") unsigned expand_environment_strings_w(uintptr_t,uintptr_t,unsigned);
 WINE_IMPORT("GetEnvironmentStringsW") uintptr_t get_environment_strings_w(void);
-EXPORT("setInitialVariable") int set_initial_variable(unsigned offset) {
+EXPORT("allocateInitialValue") uintptr_t allocate_initial_value(unsigned chars) {
+    return chars && chars<=32767 ? heap_alloc(process_heap_handle(),0,chars*sizeof(uint16_t)) : 0;
+}
+EXPORT("setInitialVariable") int set_initial_variable(unsigned offset, uintptr_t value) {
     if (!offset || offset>=PAGE/2) return 0;
     uintptr_t start=EXECUTE_STARTUP_BASE+CWD_OFFSET;
-    return set_environment_variable_w(start,start+offset*2);
+    int result=set_environment_variable_w(start,value ? value : start+offset*2);
+    if (value) heap_free(process_heap_handle(),0,value);
+    return result;
 }
 WINE_IMPORT("FreeEnvironmentStringsW") int free_environment_strings_w(uintptr_t);
 WINE_IMPORT("mapped_load_library_a") extern uintptr_t load_library_a(uintptr_t name);
