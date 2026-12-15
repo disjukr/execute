@@ -6,7 +6,6 @@
 #include <initguid.h>
 #include <dsound.h>
 unsigned DisplayAudio(unsigned,void *);
-DWORD DisplayTicks(void);
 static const GUID endpoint={0x6ca195ec,0x919a,0x4b08,{0x88,0xbc,0x40,0x62,0x90,0x35,0xac,0xe9}};
 static const GUID unknown={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 
@@ -73,7 +72,7 @@ static void publish(IDirectSoundBufferImpl *b,UINT op)
  * so a 44.1 kHz cursor does not drift, even when polled every millisecond. */
 static void advance(IDirectSoundBufferImpl *b)
 {
-    DWORD now=DisplayTicks(),elapsed=now-b->stamp;
+    DWORD now=DisplayAudio(8,NULL),elapsed=now-b->stamp;
     b->stamp=now;
     DWORD align=b->format.nBlockAlign,len=b->buflen/align;
     while (elapsed && b->state) {
@@ -184,7 +183,7 @@ static HRESULT WINAPI seek_buffer(IDirectSoundBuffer8 *iface,DWORD pos)
     if (b->dsbd.dwFlags&DSBCAPS_PRIMARYBUFFER) return DSERR_INVALIDCALL;
     HRESULT hr=IDirectSoundBufferImpl_SetCurrentPosition(iface,pos);
     if (SUCCEEDED(hr)) {
-        b->stamp=DisplayTicks();
+        b->stamp=DisplayAudio(8,NULL);
         b->fraction=0;
         if (b->state) publish(b,b->playflags&DSBPLAY_LOOPING ? 4 : 1);
     }

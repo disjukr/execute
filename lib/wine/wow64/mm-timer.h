@@ -6,6 +6,7 @@ static CRITICAL_SECTION WINMM_cs={.LockCount=-1}, TIME_cbcrst={.LockCount=-1};
 static HANDLE timer_wake;
 static BOOL start_timer_thread(void);
 static int complete_wave_headers(void);
+DWORD GuestAudioWait(HANDLE,DWORD);
 #define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
 #include "wine-mm-timer32.inc"
 #undef ARRAY_SIZE
@@ -16,10 +17,12 @@ static DWORD WINAPI timer_thread(void *module)
     for (;;) {
         int delay=TIME_MMSysTimeCallback();
         int wave=complete_wave_headers();
-        if (wave>=0 && (delay<0 || wave<delay)) delay=wave;
-        if (delay<0) break;
+        if (wave<0 && delay<0) break;
         LeaveCriticalSection(&WINMM_cs);
-        WaitForSingleObject(timer_wake,delay);
+        if (wave>=0 && wave!=INT_MAX) {
+            if (delay>=0 && delay<wave) wave=delay;
+            if (wave) GuestAudioWait(timer_wake,wave);
+        } else WaitForSingleObject(timer_wake,delay<0 ? INFINITE : (DWORD)delay);
         EnterCriticalSection(&WINMM_cs);
     }
     CloseHandle(timer_wake);

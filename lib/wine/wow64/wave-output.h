@@ -107,14 +107,15 @@ static WAVEHDR *wave_done(struct wave_output *d)
  * this device, or register a new timer. Rescan both queues after it runs. */
 static int complete_wave_headers(void)
 {
-    int delay=-1;
-    if (!wave_outputs) return delay;
-    DWORD now=GetTickCount();
+    if (!wave_outputs) return -1;
+    /* Keep the worker parked between headers until the last device closes. */
+    int delay=INT_MAX;
+    DWORD now=DisplayAudio(8,NULL);
     for (struct wave_output *d=wave_outputs;d;d=d->next) {
         if (!d->head) continue;
         int delta=d->due-now;
         if (delta>0) {
-            if (delay<0 || delta<delay) delay=delta;
+            if (delta<delay) delay=delta;
             continue;
         }
         struct wave_callback cb=d->cb;
@@ -149,7 +150,7 @@ MMRESULT WINAPI waveOutWrite(HWAVEOUT handle,WAVEHDR *h,UINT size)
             if (d->tail) d->tail->lpNext=h;
             else {
                 d->head=h;
-                d->due=GetTickCount();
+                d->due=DisplayAudio(8,NULL);
                 d->fraction=0;
                 wave_end_time(d);
             }
@@ -196,6 +197,7 @@ MMRESULT WINAPI waveOutClose(HWAVEOUT handle)
         return d ? WAVERR_STILLPLAYING : MMSYSERR_INVALHANDLE;
     }
     *link=d->next;
+    if (timer_wake) SetEvent(timer_wake);
     struct wave_callback cb=d->cb;
     LeaveCriticalSection(&WINMM_cs);
     HeapFree(GetProcessHeap(),0,d);

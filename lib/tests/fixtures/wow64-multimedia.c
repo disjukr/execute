@@ -74,8 +74,16 @@ static void waveform(void)
             waveOutWrite(wave,h,sizeof(*h))!=WAVERR_STILLPLAYING ||
             waveOutUnprepareHeader(wave,h,sizeof(*h))!=WAVERR_STILLPLAYING) ExitProcess(17);
     }
-    if (waveOutClose(wave)!=WAVERR_STILLPLAYING ||
+    /* The timer worker must service guest timers while the device has
+     * headers queued and while it is parked between submissions. */
+    HANDLE wake=CreateEventW(NULL,FALSE,FALSE,NULL);
+    if (!wake || !timeSetEvent(15,0,(LPTIMECALLBACK)wake,0,TIME_CALLBACK_EVENT_SET) ||
+        waveOutClose(wave)!=WAVERR_STILLPLAYING ||
+        WaitForSingleObject(wake,5000)!=WAIT_OBJECT_0 ||
         WaitForSingleObject(arrived,5000)!=WAIT_OBJECT_0 || finished!=2) ExitProcess(18);
+    if (!timeSetEvent(15,0,(LPTIMECALLBACK)wake,0,TIME_CALLBACK_EVENT_SET) ||
+        WaitForSingleObject(wake,5000)!=WAIT_OBJECT_0) ExitProcess(24);
+    CloseHandle(wake);
     for (unsigned n=0;n<2;n++) {
         WAVEHDR *h=&headers[n];
         h->dwBufferLength=sizeof(pcm_data);

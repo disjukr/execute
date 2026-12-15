@@ -64,6 +64,14 @@ unsigned DisplayTicks(void);
 unsigned DisplayAudio(unsigned,void *);
 S(DisplayTicks) { return DisplayTicks(); }
 S(DisplayAudio) { return DisplayAudio(a[0],P(1)); }
+/* An absolute Wine timeout runs on the audio device's real clock. Keep the
+ * wake event so reset/close and newly registered timers can interrupt it. */
+S(GuestAudioWait) {
+    LARGE_INTEGER end;
+    GetSystemTimeAsFileTime((FILETIME *)&end);
+    end.QuadPart+=(LONGLONG)a[1]*10000;
+    return NtWaitForSingleObject(H(0),FALSE,&end);
+}
 S(HeapCreate) { return ptr32(HeapCreate(a[0],a[1],a[2])); }
 S(HeapDestroy) { return HeapDestroy(H(0)); }
 
