@@ -16,6 +16,11 @@ __attribute__((noreturn)) void WINAPI PortExitThread(DWORD code)
     notify_thread(DLL_THREAD_DETACH);
     GuestExitThread(code);
 }
+__attribute__((noreturn)) void WINAPI PortFreeLibraryAndExitThread(HMODULE module,DWORD code)
+{
+    PortFreeLibrary(module);
+    PortExitThread(code);
+}
 static void WINAPI enter_thread(LPTHREAD_START_ROUTINE proc,void *arg)
 {
     notify_thread(DLL_THREAD_ATTACH);

@@ -37,6 +37,10 @@ static DWORD WINAPI quit(void *arg)
 {
     ExitThread((DWORD)arg);
 }
+static DWORD WINAPI unload(void *module)
+{
+    FreeLibraryAndExitThread(module,44);
+}
 void start(void)
 {
     struct context ctx;
@@ -70,5 +74,17 @@ void start(void)
     t=CreateThread(NULL,0,quit,(void *)43,0,NULL);
     if (!t || WaitForSingleObject(t,5000)!=WAIT_OBJECT_0 || !GetExitCodeThread(t,&code) ||
         code!=43 || !CloseHandle(t)) ExitProcess(8);
+    /* One explicit reference belongs to the new worker, then repeat
+     * with the last reference. Both releases are visible to the parent. */
+    for (int i=0;i<2;i++) {
+        HMODULE lib=LoadLibraryW(L"version.dll");
+        if (!lib || (i==0 && LoadLibraryW(L"version.dll")!=lib)) ExitProcess(18);
+        t=CreateThread(NULL,0,unload,lib,0,NULL);
+        if (!t || WaitForSingleObject(t,5000)!=WAIT_OBJECT_0 ||
+            !GetExitCodeThread(t,&code) || code!=44 || !CloseHandle(t)) ExitProcess(19);
+        if (!i && (GetModuleHandleW(L"version")!=lib || !FreeLibrary(lib))) ExitProcess(20);
+        if (GetModuleHandleW(L"version.dll") || GetProcAddress(lib,"GetFileVersionInfoA"))
+            ExitProcess(21);
+    }
     ExitProcess(42);
 }
