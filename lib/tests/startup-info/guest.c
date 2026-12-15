@@ -64,10 +64,19 @@ unsigned start(void)
         p->hStdInput=(HANDLE)0x1234; p->hStdOutput=NULL; p->hStdError=(HANDLE)(LONG_PTR)-1;
         RtlLeaveCriticalSection(peb->FastPebLock);
         BOOL ok=startup_matches(p);
+        STARTUPINFOA ansi,again;
+        GetStartupInfoA(&ansi);
+        ok=ok && ansi.cb==sizeof(ansi) && !ansi.lpReserved && ansi.lpDesktop && ansi.lpTitle &&
+            ansi.lpDesktop[5]=='\\' && ansi.lpTitle[9]=='t' &&
+            ansi.dwX==11 && ansi.dwY==22 && ansi.dwXSize==333 && ansi.dwYSize==444 &&
+            ansi.dwFlags==p->dwFlags && ansi.wShowWindow==p->wShowWindow &&
+            ansi.cbReserved2==sizeof(runtime) && ansi.lpReserved2==runtime &&
+            ansi.hStdInput==p->hStdInput && !ansi.hStdOutput && ansi.hStdError==p->hStdError;
         RtlEnterCriticalSection(peb->FastPebLock);
         *p=original;
         RtlLeaveCriticalSection(peb->FastPebLock);
-        if (!ok || !startup_matches(p)) return 153;
+        GetStartupInfoA(&again);
+        if (!ok || !startup_matches(p) || again.lpTitle!=ansi.lpTitle || again.dwX!=11) return 153;
     }
     if (mode==L'L') {
         STARTUPINFOW startup={.cb=sizeof(startup)};

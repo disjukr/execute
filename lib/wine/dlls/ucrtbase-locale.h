@@ -134,6 +134,13 @@ static pthreadlocinfo get_locinfo(void)
     return using_utf8_locale() ? &utf8_locale : &c_locale;
 }
 
+/* Wine's _ismbblead_l uses the low byte and the lead-byte ranges from
+ * GetCPInfo. Use the guest's ANSI code page until a UTF-8 locale is selected. */
+int CDECL _ismbblead(unsigned c)
+{
+    return !using_utf8_locale() && IsDBCSLeadByte((BYTE)c);
+}
+
 static int _tolower_l(int c, execute_crt_locale locale)
 {
     return tolower(c);

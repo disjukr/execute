@@ -655,3 +655,4 @@ _o__itoa_s=_itoa_s @1568
 __getmainargs @1569
 _acmdln=MSVCRT__acmdln @1570 DATA
 __initenv=MSVCRT___initenv @1571 DATA
+_ismbblead @1572

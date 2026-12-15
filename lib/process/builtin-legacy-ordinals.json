@@ -211,7 +211,8 @@
     ["ftell","ucrtbase._o_ftell"],
     ["getc","ucrtbase.fgetc"],
     ["sinh","ucrtbase._o_sinh"],
-    ["strcat_s","ucrtbase._o_strcat_s"]
+    ["strcat_s","ucrtbase._o_strcat_s"],
+    ["_ismbblead","ucrtbase._ismbblead"]
   ],
   "kernel32": [
     ["CloseHandle","code"],
@@ -820,7 +821,8 @@
     ["SetConsoleInputExeNameA","kernelbase.SetConsoleInputExeNameA"],
     ["SetConsoleInputExeNameW","kernelbase.SetConsoleInputExeNameW"],
     ["CopyFileExW","kernelbase.CopyFileExW"],
-    ["TryAcquireSRWLockShared","ntdll.RtlTryAcquireSRWLockShared"]
+    ["TryAcquireSRWLockShared","ntdll.RtlTryAcquireSRWLockShared"],
+    ["GetStartupInfoA","code"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
