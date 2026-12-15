@@ -148,6 +148,48 @@ S(FindResourceW) { return ptr32(FindResourceW(a[0]?P(0):image,P(1),P(2))); }
 S(SizeofResource) { return SizeofResource(a[0]?P(0):image,P(1)); }
 S(LoadResource) { return ptr32(LoadResource(a[0]?P(0):image,P(1))); }
 S(LockResource) { return ptr32(LockResource(P(0))); }
+/* A WoW64 thread owns a single COM apartment. Keep its nesting and MTA
+ * holds in the same combase instance as the native side of the thread.
+ * Only value types and bitness-independent buffers cross these thunks. */
+static FARPROC native_export(LPCWSTR library,LPCSTR name)
+{
+    HMODULE mod=GetModuleHandleW(library);
+    if (!mod) mod=LoadLibraryW(library);
+    return mod ? GetProcAddress(mod,name) : NULL;
+}
+static HRESULT initialize_com(void *reserved,DWORD flags)
+{
+    HRESULT (WINAPI *init)(void *,DWORD)=(void *)native_export(L"combase.dll","CoInitializeEx");
+    return init ? init(reserved,flags) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+}
+S(CoInitialize) { return initialize_com(P(0),COINIT_APARTMENTTHREADED); }
+S(CoInitializeEx) { return initialize_com(P(0),a[1]); }
+S(CoUninitialize) {
+    void (WINAPI *uninit)(void)=(void *)native_export(L"combase.dll","CoUninitialize");
+    if (uninit) uninit();
+    return 0;
+}
+S(CoGetApartmentType) {
+    HRESULT (WINAPI *type)(APTTYPE *,APTTYPEQUALIFIER *)=(void *)native_export(L"combase.dll","CoGetApartmentType");
+    return type ? type(P(0),P(1)) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+}
+S(CoCreateGuid) {
+    HRESULT (WINAPI *create)(GUID *)=(void *)native_export(L"combase.dll","CoCreateGuid");
+    return create ? create(P(0)) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+}
+S(CoTaskMemAlloc) {
+    void *(WINAPI *alloc)(SIZE_T)=(void *)native_export(L"combase.dll","CoTaskMemAlloc");
+    return alloc ? ptr32(alloc(a[0])) : 0;
+}
+S(CoTaskMemRealloc) {
+    void *(WINAPI *realloc)(void *,SIZE_T)=(void *)native_export(L"combase.dll","CoTaskMemRealloc");
+    return realloc ? ptr32(realloc(P(0),a[1])) : 0;
+}
+S(CoTaskMemFree) {
+    void (WINAPI *release)(void *)=(void *)native_export(L"combase.dll","CoTaskMemFree");
+    if (release) release(P(0));
+    return 0;
+}
 S(GetACP) { return GetACP(); }
 S(TlsAlloc) { return TlsAlloc(); }
 S(TlsFree) { return TlsFree(a[0]); }

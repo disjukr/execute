@@ -146,6 +146,7 @@ export async function runExecutable(
     "gdi32.dll",
     "dwmapi.dll",
     "shell32.dll",
+    "combase.dll",
   ] : [...amd64Libraries];
   const family = packageData?.packageFamilyName.toLowerCase();
   const needsDispatcher = family === "microsoft.windowscalculator_8wekyb3d8bbwe" ||
@@ -166,6 +167,7 @@ export async function runExecutable(
         "dsound",
         "winmm",
         "shell32",
+        "ole32",
       ].map((name) => "i386-" + name + ".dll"),
     );
   }
