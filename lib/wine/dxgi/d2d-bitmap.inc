@@ -86,29 +86,3 @@ static HRESULT WINAPI create_bitmap(ID2D1RenderTarget *rt,D2D1_SIZE_U size,const
     return S_OK;
 }
 HRESULT WINAPI ExecuteDxgiBitmap(IDXGISurface *,const void *,UINT);
-static void WINAPI draw_bitmap(ID2D1RenderTarget *rt,ID2D1Bitmap *bitmap,const D2D1_RECT_F *dst,
-        FLOAT opacity,D2D1_BITMAP_INTERPOLATION_MODE mode,const D2D1_RECT_F *src)
-{
-    struct context *c=(struct context *)rt;
-    if (FAILED(c->error)) return;
-    struct image *im=(struct image *)bitmap;
-    if (!c->drawing) {c->error=D2DERR_WRONG_STATE;return;}
-    if (!im || im->iface.lpVtbl!=&image_vt || im->owner!=c) {c->error=D2DERR_WRONG_RESOURCE_DOMAIN;return;}
-    UINT w=im->size.width,h=im->size.height;
-    if (src || mode>1) {c->error=E_NOTIMPL;return;}
-    struct image_packet {FLOAT x,y,width,height; UINT sw,sh; FLOAT alpha; UINT mode; BYTE pixels[];};
-    const UINT n=w*h*4;
-    struct image_packet *p=allocate(sizeof(*p)+n);
-    if (!p) {c->error=E_OUTOFMEMORY;return;}
-    p->x=dst ? dst->left : 0;
-    p->y=dst ? dst->top : 0;
-    p->width=dst ? dst->right-dst->left : w;
-    p->height=dst ? dst->bottom-dst->top : h;
-    p->sw=w;
-    p->sh=h;
-    p->alpha=opacity;
-    p->mode=mode;
-    for (UINT i=0;i<n;i++) p->pixels[i]=im->pixels[i];
-    if (p->width>0 && p->height>0) c->error=ExecuteDxgiBitmap(c->surface,p,sizeof(*p)+n);
-    dispose(p);
-}

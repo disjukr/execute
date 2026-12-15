@@ -911,7 +911,10 @@ static void check_pixels(ID3D11Device *device,ID3D11DeviceContext *context,ID3D1
                     continue;
                 }
                 if (x>=48 && x<60 && y>=22 && y<32) {
-                    if (*(const DWORD *)pixel!=(x<54 ? 0xff445566u : 0xff778899u)) ExitProcess(92);
+                    DWORD color=x<54 ? 0xff445566u : 0xff778899u;
+                    if (x>=50 && x<52 && y==24) color=0xffbbaa99u;
+                    if (x>=54 && x<58 && y>=26 && y<28) color=0xff00ff00u;
+                    if (*(const DWORD *)pixel!=color) ExitProcess(92);
                     continue;
                 }
 #endif
@@ -986,6 +989,39 @@ static void check_dc_target(ID2D1Factory *factory)
     SelectObject(dc,old);
     DeleteObject(bitmap);
     DeleteDC(dc);
+}
+
+/* Draw and reuse an offscreen texture, then release the render target while
+ * the bitmap is still live. check_pixels verifies the composited result. */
+static void check_compatible_bitmap(ID2D1DeviceContext *context)
+{
+    ID2D1RenderTarget *rt=(ID2D1RenderTarget *)context;
+    const D2D1_SIZE_F logical={2,1};
+    const D2D1_SIZE_U pixels={4,2};
+    ID2D1BitmapRenderTarget *target=NULL;
+    HRESULT hr=ID2D1RenderTarget_CreateCompatibleRenderTarget(rt,&logical,&pixels,NULL,0,&target);
+    if (FAILED(hr)) ExitProcess(hr);
+    ID2D1RenderTarget *inner=(ID2D1RenderTarget *)target;
+    FLOAT x=0,y=0;
+    ID2D1RenderTarget_GetDpi(inner,&x,&y);
+    if (x!=192 || y!=192 || ID2D1RenderTarget_GetPixelSize(inner).width!=4 ||
+        ID2D1RenderTarget_GetSize(inner).height!=1) ExitProcess(166);
+    const D2D1_COLOR_F white={1,1,1,1},green={0,1,0,1};
+    ID2D1RenderTarget_BeginDraw(inner);
+    ID2D1RenderTarget_Clear(inner,&white);
+    if (FAILED(ID2D1RenderTarget_EndDraw(inner,NULL,NULL))) ExitProcess(167);
+    ID2D1Bitmap *image=NULL;
+    if (FAILED(ID2D1BitmapRenderTarget_GetBitmap(target,&image)) || !image) ExitProcess(168);
+    const D2D1_POINT_2F origin={50,24};
+    ID2D1DeviceContext_DrawImage(context,(struct ID2D1Image *)image,&origin,NULL,
+        D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,D2D1_COMPOSITE_MODE_MASK_INVERT);
+    ID2D1RenderTarget_BeginDraw(inner);
+    ID2D1RenderTarget_Clear(inner,&green);
+    if (FAILED(ID2D1RenderTarget_EndDraw(inner,NULL,NULL))) ExitProcess(169);
+    ID2D1RenderTarget_Release(inner);
+    const D2D1_RECT_F dst={54,26,58,28};
+    ID2D1RenderTarget_DrawBitmap(rt,image,&dst,1,D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,NULL);
+    ID2D1Bitmap_Release(image);
 }
 #endif
 static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
@@ -1151,6 +1187,7 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
     const D2D1_RECT_F destination={48,22,60,32};
     ID2D1RenderTarget_DrawBitmap(render,image,&destination,1,D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,NULL);
     ID2D1Bitmap_Release(image);
+    check_compatible_bitmap(context);
     const D2D1_RECT_F right={54,4,60,16};
     ID2D1RenderTarget_FillRectangle(render,&right,(ID2D1Brush *)brush);
     ID2D1RenderTarget_FillGeometry(render,(ID2D1Geometry *)marker,(ID2D1Brush *)brush,NULL);

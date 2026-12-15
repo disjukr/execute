@@ -729,6 +729,27 @@ HRESULT WINAPI ExecuteDxgiPaint(IDXGISurface *iface,const void *bytes,UINT size)
 {
     return submit_paint(iface,bytes,size,size==16 ? GFX_CLEAR_TARGET : 22);
 }
+HRESULT WINAPI ExecuteDxgiSampleBitmap(IDXGISurface *dest,IDXGISurface *source,const void *bytes,UINT size)
+{
+    if (!dest || !source || dest==source || dest->lpVtbl!=&surface_vtbl ||
+        source->lpVtbl!=&surface_vtbl || !bytes || size!=48) return E_INVALIDARG;
+    struct browser_surface *out=surface_impl(dest),*in=surface_impl(source);
+    if (out->device!=in->device || out->atlas || in->atlas ||
+        out->desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM || in->desc.Format!=out->desc.Format ||
+        !(out->texture_desc.BindFlags&D3D11_BIND_RENDER_TARGET) ||
+        !(in->texture_desc.BindFlags&D3D11_BIND_SHADER_RESOURCE)) return DXGI_ERROR_UNSUPPORTED;
+    if (InterlockedCompareExchange(&out->busy,2,0)) return DXGI_ERROR_INVALID_CALL;
+    if (InterlockedCompareExchange(&in->busy,2,0)) {
+        InterlockedExchange(&out->busy,0);
+        return DXGI_ERROR_INVALID_CALL;
+    }
+    const UINT status=gfx_call((struct gfx_request){.command=GFX_DRAW_TEXTURE,.resource=out->resource,
+        .width=in->resource,.bytes=size,.address=(UINT64)(UINT_PTR)bytes});
+    if (!status) out->uploaded=TRUE;
+    InterlockedExchange(&in->busy,0);
+    InterlockedExchange(&out->busy,0);
+    return bridge_status(status);
+}
 HRESULT WINAPI ExecuteDxgiBitmap(IDXGISurface *iface,const void *bytes,UINT size)
 {
     return submit_paint(iface,bytes,size,23);

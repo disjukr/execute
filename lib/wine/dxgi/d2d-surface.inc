@@ -7,6 +7,7 @@ struct target_image {
     DXGI_SURFACE_DESC desc;
     D2D1_BITMAP_OPTIONS options;
     D2D1_ALPHA_MODE alpha;
+    FLOAT dpi_x,dpi_y;
 };
 static HRESULT WINAPI target_query(IUnknown *i,REFIID iid,void **out)
 {
@@ -35,8 +36,14 @@ static D2D1_SIZE_U WINAPI target_size(ID2D1Bitmap *i)
 }
 static D2D1_SIZE_F WINAPI target_logical(ID2D1Bitmap *i)
 {
-    D2D1_SIZE_U s=target_size(i);
-    return (D2D1_SIZE_F){s.width,s.height};
+    struct target_image *t=(void *)i;
+    return (D2D1_SIZE_F){t->desc.Width*96/t->dpi_x,t->desc.Height*96/t->dpi_y};
+}
+static void WINAPI target_dpi(ID2D1Bitmap *i,FLOAT *x,FLOAT *y)
+{
+    struct target_image *t=(void *)i;
+    if (x) *x=t->dpi_x;
+    if (y) *y=t->dpi_y;
 }
 static D2D1_PIXEL_FORMAT WINAPI target_format(ID2D1Bitmap *i)
 {
@@ -58,7 +65,7 @@ static HRESULT WINAPI target_map(ID2D1Bitmap1 *i,D2D1_MAP_OPTIONS opts,D2D1_MAPP
 { return E_INVALIDARG; }
 static HRESULT WINAPI target_unmap(ID2D1Bitmap1 *i) {return D2DERR_WRONG_STATE;}
 static const ID2D1Bitmap1Vtbl target_vt={
-    {{{{target_query,retain,target_release},factory}},target_logical,target_size,target_format,dpi,
+    {{{{target_query,retain,target_release},factory}},target_logical,target_size,target_format,target_dpi,
         from_image,from_target,target_memory},
     target_color,target_options,target_surface,target_map,target_unmap
 };
@@ -79,6 +86,8 @@ static HRESULT WINAPI surface_bitmap(ID2D1DeviceContext *i,IDXGISurface *s,
     t->iface.lpVtbl=&target_vt;
     t->refs=1;
     t->desc=desc;
+    t->dpi_x=props && props->dpiX>0 ? props->dpiX : 96;
+    t->dpi_y=props && props->dpiY>0 ? props->dpiY : 96;
     t->alpha=props && props->pixelFormat.alphaMode ? props->pixelFormat.alphaMode : D2D1_ALPHA_MODE_PREMULTIPLIED;
     t->options=props ? props->bitmapOptions : D2D1_BITMAP_OPTIONS_TARGET;
     t->device=((struct context *)i)->device;

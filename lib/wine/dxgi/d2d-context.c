@@ -6,12 +6,18 @@
 #define INITGUID
 #define CONST_VTABLE
 #include <windows.h>
+#include <d3d11.h>
 #include <d2d1_1.h>
+#include <math.h>
+#define TRACE(...)
+#include "wine-compatible.inc"
+#undef TRACE
 #include <dwrite.h>
 #include <d2derr.h>
 #undef DrawText
 typedef struct ID2D1Image ID2D1Image;
 
+HRESULT WINAPI D2D1CreateDeviceContext(IDXGISurface *,const D2D1_CREATION_PROPERTIES *,ID2D1DeviceContext **);
 HRESULT WINAPI ExecuteDxgiPaint(IDXGISurface *,const void *,UINT);
 static void *allocate(SIZE_T n) {return HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,n);}
 static void dispose(void *p) {HeapFree(GetProcessHeap(),0,p);}
@@ -29,6 +35,7 @@ struct context {
     IDXGISurface *surface;
     ID2D1Device *device;
     ID2D1Image *target;
+    struct d2d_bitmap_render_target *compatible;
     IUnknown *depth_buffer;
     IUnknown compositor;
     D2D1_TAG tags[2];
@@ -90,6 +97,11 @@ static HRESULT WINAPI query(IUnknown *iface,REFIID iid,void **out)
         retain(iface);
         return S_OK;
     }
+    if (!brush && equal(iid,&IID_ID2D1BitmapRenderTarget) && ((struct context *)iface)->compatible) {
+        *out=&((struct context *)iface)->compatible->ID2D1BitmapRenderTarget_iface;
+        retain(iface);
+        return S_OK;
+    }
     if (!brush) for (unsigned j=0;j<4;j++) if (equal(iid,context_ids+j)) {
         *out=iface;
         retain(iface);
@@ -119,6 +131,10 @@ static ULONG WINAPI release(IUnknown *iface)
     if (!n) {
         if ((const void *)iface->lpVtbl==&solid_vt) release((IUnknown *)((struct solid *)iface)->owner);
         else {
+            if (c->compatible) {
+                IUnknown_Release((IUnknown *)c->compatible->bitmap);
+                dispose(c->compatible);
+            }
             if (c->surface) IDXGISurface_Release(c->surface);
             if (c->params) IUnknown_Release((IUnknown *)c->params);
             if (c->target) IUnknown_Release((IUnknown *)c->target);
@@ -398,6 +414,8 @@ static HRESULT WINAPI make_stroke(ID2D1Factory *factory,const D2D1_STROKE_STYLE_
 #include <float.h>
 #include "d2d-fill.inc"
 #include "d2d-surface.inc"
+#include "d2d-compatible.inc"
+#include "d2d-image.inc"
 #include "d2d-sprites.inc"
 #include "d2d-context.inc"
 
