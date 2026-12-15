@@ -73,6 +73,24 @@ BOOL WINAPI DllMain(HINSTANCE image,DWORD reason,void *reserved)
 }
 #define assert(expr) do { if (!(expr)) __builtin_trap(); } while (0)
 #include "wine-msvcrt32.inc"
+#include <stdarg.h>
+#define TRYLEVEL_END (-1)
+typedef void *PSCOPETABLE;
+#define __ASM_NAME(name) "_" name
+#define __ASM_GLOBAL_FUNC(name,code) __asm__(".text\n.globl _" #name "\n_" #name ":\n\t" code "\n");
+#include "wine-msvcrt32-jump.inc"
+
+__declspec(noreturn) void CDECL __wine_longjmp(const _JUMP_BUFFER *,int);
+__declspec(noreturn) void CDECL longjmp(_JUMP_BUFFER *jmp,int value)
+{
+    /* This PE32 runtime has no RtlUnwind across exception frames yet.
+     * Never leave the TEB pointing at discarded frames. */
+    if (jmp->Registration!=__readfsdword(0) || jmp->Cookie!=MSVCRT_JMP_MAGIC)
+        ExitProcess(0xc0000029); /* STATUS_INVALID_UNWIND_TARGET */
+    if (jmp->UnwindFunc) ((MSVCRT_unwind_function)jmp->UnwindFunc)(jmp);
+    __wine_longjmp(jmp,value ? value : 1);
+}
+
 
 /* Wine's bundled compiler-rt implements the 64-bit division used by
  * strtod and strtoi64 on a 32-bit target. */

@@ -18,6 +18,17 @@ static void __cdecl first(void) { order=4; }
 static void __cdecl second(void) { order=order*10+2; }
 static int __cdecl finish(void) { return order; }
 
+__declspec(dllimport) __attribute__((returns_twice)) int __cdecl _setjmp3(DWORD *,int,...);
+__declspec(dllimport) __declspec(noreturn) void __cdecl longjmp(DWORD *,int);
+static void check_jump(int value)
+{
+    struct { DWORD state[16],end; } frame;
+    frame.end=0x12345678;
+    int result=_setjmp3(frame.state,0);
+    if (!result) longjmp(frame.state,value);
+    if (result!=(value ? value : 1) || frame.end!=0x12345678 || frame.state[8]!=0x56433230) ExitProcess(14);
+}
+
 void start(void)
 {
     init_fn list[]={first,NULL,second};
@@ -51,5 +62,7 @@ void start(void)
     char *endptr;
     if (atof(" -5.125e+1")!=-51.25 || strtod("0.25;",&endptr)!=0.25 || *endptr!=';')
         ExitProcess(13);
+    check_jump(0);
+    check_jump(42);
     ExitProcess(42);
 }
