@@ -443,7 +443,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
     }),
     ({ fs, items }) => {
       const previous = new Map(
-        (previousFS === fs ? icons() : []).map((icon) => [
+        (previousFS === fs ? untrack(icons) : []).map((icon) => [
           icon.path.toLowerCase(),
           icon,
         ]),
@@ -460,7 +460,8 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       }
       previousFS = fs;
       setIcons([...next.values()]);
-      if (selected() && next.get(selected()!.path.toLowerCase()) !== selected())
+      const current = untrack(selected);
+      if (current && next.get(current.path.toLowerCase()) !== current)
         select(null);
     },
   );
