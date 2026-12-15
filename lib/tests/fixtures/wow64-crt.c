@@ -1,0 +1,35 @@
+#include <windows.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+typedef void (__cdecl *init_fn)(void);
+__declspec(dllimport) void __cdecl _initterm(init_fn *,init_fn *);
+__declspec(dllimport) _onexit_t __cdecl __dllonexit(_onexit_t,_onexit_t **,_onexit_t **);
+__declspec(dllimport) int _adjust_fdiv;
+
+static int order;
+static void __cdecl first(void) { order=4; }
+static void __cdecl second(void) { order=order*10+2; }
+static int __cdecl finish(void) { return order; }
+
+void start(void)
+{
+    init_fn list[]={first,NULL,second};
+    _initterm(list,list+3);
+    if (_adjust_fdiv || order!=42) ExitProcess(1);
+    _onexit_t *begin=calloc(1,sizeof(*begin)),*end=begin;
+    if (!begin || *begin || __dllonexit(finish,&begin,&end)!=finish ||
+        end!=begin+1 || (*begin)()!=42) ExitProcess(2);
+    free(begin);
+    char *text=_strdup("abc");
+    if (!text) ExitProcess(3);
+    text=realloc(text,256);
+    if (!text || strcmp(text,"abc")) ExitProcess(4);
+    memmove(text+1,text,4);
+    if (strcmp(text,"aabc")) ExitProcess(5);
+    memset(text+1,42,251);
+    if (text[0]!='a' || text[111]!=42 || text[251]!=42) ExitProcess(6);
+    free(text);
+    if (calloc((size_t)-1,2) || *_errno()!=ENOMEM) ExitProcess(7);
+    ExitProcess(42);
+}

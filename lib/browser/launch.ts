@@ -170,6 +170,7 @@ export async function runExecutable(
         "ole32",
         "advapi32",
         "shfolder",
+        "msvcrt",
       ].map((name) => "i386-" + name + ".dll"),
     );
   }
