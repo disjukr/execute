@@ -65,6 +65,25 @@ try {
   if (name === 'family.exe') await Promise.all(['kernelbase.dll','sechost.dll','version.dll'].map(async name => {
     files[name]=new Uint8Array(await (await fetch(new URL(name,baseURL))).arrayBuffer());
   }));
+  if (name === 'family.exe') {
+    // Put the NT signature at the end of the first 1 KiB read. The
+    // following COFF header and resource tree require fresh windows.
+    const original = new DataView(file.buffer);
+    const nt = original.getUint32(0x3c, true);
+    const shift = 1020 - nt;
+    const padded = new Uint8Array(file.length + shift);
+    padded.set(file.subarray(0, nt));
+    padded.set(file.subarray(nt), nt + shift);
+    const view = new DataView(padded.buffer);
+    view.setUint32(0x3c, nt + shift, true);
+    let section = nt + shift + 24 + original.getUint16(nt + 20, true);
+    for (let n = original.getUint16(nt + 6, true); n; n--, section += 40) {
+      const raw = view.getUint32(section + 20, true);
+      if (raw) view.setUint32(section + 20, raw + shift, true);
+    }
+    files[directory+'padded.exe'] = padded;
+    files[directory+'truncated.exe'] = padded.slice(0, 1024);
+  }
   if (name.startsWith('static-tls')) files['static-tls.dll'] = new Uint8Array(await (await fetch('static-tls.dll')).arrayBuffer());
   if (name === 'comdlg32-common-thread.exe')
     files['comdlg32.dll'] = new Uint8Array(await (await fetch('comdlg32-common-fixture.dll')).arrayBuffer());

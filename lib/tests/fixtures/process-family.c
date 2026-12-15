@@ -56,12 +56,15 @@ static void check_file_version(void)
     if (!size_ex || !size || !read_ex || !read || !query) ExitProcess(25);
     const DWORD length=size_ex(FILE_VER_GET_LOCALISED,L"family.exe",&legacy);
     if (!length || legacy || size(L"family.exe",NULL)!=length ||
-        size(L"broken.exe",NULL) || GetLastError()!=ERROR_RESOURCE_DATA_NOT_FOUND) ExitProcess(26);
+        size(L"padded.exe",NULL)!=length || size(L"truncated.exe",NULL) ||
+        GetLastError()!=ERROR_RESOURCE_DATA_NOT_FOUND || size(L"broken.exe",NULL) || GetLastError()!=ERROR_RESOURCE_DATA_NOT_FOUND) ExitProcess(26);
     void *buffer=HeapAlloc(GetProcessHeap(),0,length);
     VS_FIXEDFILEINFO *info=NULL;
     UINT info_size=0;
-    if (!buffer || !read(L"family.exe",0,length,buffer) ||
-        !read_ex(FILE_VER_GET_NEUTRAL,L"family.exe",0,length,buffer) ||
+    if (!buffer || !read(L"padded.exe",0,length,buffer) ||
+        !query(buffer,L"\\",(void **)&info,&info_size) || info_size!=sizeof(*info) ||
+        info->dwSignature!=VS_FFI_SIGNATURE || info->dwFileVersionMS!=MAKELONG(11,7) ||
+        !read(L"family.exe",0,length,buffer) || !read_ex(FILE_VER_GET_NEUTRAL,L"family.exe",0,length,buffer) ||
         !query(buffer,L"\\",(void **)&info,&info_size) || info_size!=sizeof(*info) ||
         info->dwSignature!=VS_FFI_SIGNATURE || info->dwFileVersionMS!=MAKELONG(11,7) ||
         info->dwFileVersionLS!=MAKELONG(17,13) || !HeapFree(GetProcessHeap(),0,buffer)) ExitProcess(27);

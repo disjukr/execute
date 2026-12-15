@@ -1,6 +1,16 @@
 /* PE resource lookup for the raw-file path in Wine's version APIs. */
-struct version_resource_directory {
+/* A single version lookup walks the PE headers and a small tree of
+ * adjacent resource records. Bound reads to the current file and keep
+ * the window local to this call, since version_open_file shares writes. */
+struct version_reader {
     HANDLE file;
+    ULONGLONG end,start;
+    DWORD valid;
+    BYTE buffer[2048];
+};
+
+struct version_resource_directory {
+    struct version_reader *reader;
     ULONGLONG offset;
     DWORD size;
 };
@@ -13,13 +23,34 @@ static BOOL version_read_file(HANDLE file,ULONGLONG offset,DWORD size,void *outp
         ReadFile(file,output,size,&count,NULL) && count==size;
 }
 
+static BOOL version_read(struct version_reader *reader,ULONGLONG offset,DWORD size,void *output)
+{
+    if (offset>reader->end || size>reader->end-offset) return FALSE;
+    if (size>sizeof(reader->buffer)) return version_read_file(reader->file,offset,size,output);
+    if (offset<reader->start || size>reader->valid || offset-reader->start>reader->valid-size) {
+        /* The initial DOS, NT and section headers normally fit in 1 KiB.
+         * Do not make a successful read depend on access to adjacent bytes
+         * (in particular, the caller may be using byte-range locks). */
+        DWORD span=offset ? sizeof(reader->buffer) : sizeof(reader->buffer)/2;
+        DWORD length=min(max(span,size),reader->end-offset);
+        reader->valid=0;
+        if (!version_read_file(reader->file,offset,length,reader->buffer))
+            return length!=size && version_read_file(reader->file,offset,size,output);
+        reader->start=offset;
+        reader->valid=length;
+    }
+    const BYTE *source=reader->buffer+(offset-reader->start);
+    for (DWORD i=0;i<size;i++) ((BYTE *)output)[i]=source[i];
+    return TRUE;
+}
+
 static BOOL version_resource_entry(const struct version_resource_directory *root,
                                    DWORD offset,int id,BOOL is_directory,DWORD *child)
 {
     IMAGE_RESOURCE_DIRECTORY header;
     IMAGE_RESOURCE_DIRECTORY_ENTRY entry;
     if (offset>root->size || root->size-offset<sizeof(header) ||
-        !version_read_file(root->file,root->offset+offset,sizeof(header),&header)) return FALSE;
+        !version_read(root->reader,root->offset+offset,sizeof(header),&header)) return FALSE;
     offset+=sizeof(header);
     unsigned count=header.NumberOfNamedEntries+header.NumberOfIdEntries;
     if (!count || count>(root->size-offset)/sizeof(entry)) return FALSE;
@@ -27,7 +58,7 @@ static BOOL version_resource_entry(const struct version_resource_directory *root
     unsigned high=id<0 ? 1 : count;
     while (low<high) {
         unsigned index=low+(high-low)/2;
-        if (!version_read_file(root->file,root->offset+offset+index*sizeof(entry),sizeof(entry),&entry))
+        if (!version_read(root->reader,root->offset+offset+index*sizeof(entry),sizeof(entry),&entry))
             return FALSE;
         if (id>=0 && entry.Id!=id) {
             if (entry.Id<id) low=index+1;
@@ -55,7 +86,7 @@ static BOOL version_raw_offset(const IMAGE_SECTION_HEADER *sections,unsigned cou
     return FALSE;
 }
 
-static BOOL version_find_resource(HANDLE file,DWORD flags,ULONGLONG *offset,DWORD *size)
+static BOOL version_find_resource(struct version_reader *reader,HANDLE file,DWORD flags,ULONGLONG *offset,DWORD *size)
 {
     LARGE_INTEGER length;
     IMAGE_DOS_HEADER dos;
@@ -64,20 +95,23 @@ static BOOL version_find_resource(HANDLE file,DWORD flags,ULONGLONG *offset,DWOR
     const unsigned directory=IMAGE_DIRECTORY_ENTRY_RESOURCE;
     IMAGE_DATA_DIRECTORY resources;
 
-    if (!GetFileSizeEx(file,&length) || length.QuadPart<(LONGLONG)sizeof(dos) ||
-        !version_read_file(file,0,sizeof(dos),&dos) || dos.e_magic!=IMAGE_DOS_SIGNATURE ||
-        dos.e_lfanew<(LONG)sizeof(dos) || !version_read_file(file,dos.e_lfanew,sizeof(nt),&nt) ||
+    if (!GetFileSizeEx(file,&length) || length.QuadPart<(LONGLONG)sizeof(dos)) return FALSE;
+    reader->file=file;
+    reader->end=length.QuadPart;
+    reader->start=reader->valid=0;
+    if (!version_read(reader,0,sizeof(dos),&dos) || dos.e_magic!=IMAGE_DOS_SIGNATURE ||
+        dos.e_lfanew<(LONG)sizeof(dos) || !version_read(reader,dos.e_lfanew,sizeof(nt),&nt) ||
         nt.signature!=IMAGE_NT_SIGNATURE || !nt.file.NumberOfSections) return FALSE;
     const ULONGLONG file_size=length.QuadPart;
     const ULONGLONG optional_offset=(ULONGLONG)dos.e_lfanew+sizeof(nt);
     if (nt.file.SizeOfOptionalHeader<sizeof(optional.magic) ||
-        !version_read_file(file,optional_offset,sizeof(optional.magic),&optional.magic)) return FALSE;
+        !version_read(reader,optional_offset,sizeof(optional.magic),&optional.magic)) return FALSE;
 
     switch (optional.magic) {
     case IMAGE_NT_OPTIONAL_HDR32_MAGIC: {
         DWORD required=FIELD_OFFSET(IMAGE_OPTIONAL_HEADER32,DataDirectory[directory+1]);
         if (nt.file.SizeOfOptionalHeader<required ||
-            !version_read_file(file,optional_offset,required,&optional.pe32) ||
+            !version_read(reader,optional_offset,required,&optional.pe32) ||
             optional.pe32.NumberOfRvaAndSizes<=directory) return FALSE;
         resources=optional.pe32.DataDirectory[directory];
         break;
@@ -85,7 +119,7 @@ static BOOL version_find_resource(HANDLE file,DWORD flags,ULONGLONG *offset,DWOR
     case IMAGE_NT_OPTIONAL_HDR64_MAGIC: {
         DWORD required=FIELD_OFFSET(IMAGE_OPTIONAL_HEADER64,DataDirectory[directory+1]);
         if (nt.file.SizeOfOptionalHeader<required ||
-            !version_read_file(file,optional_offset,required,&optional.pe64) ||
+            !version_read(reader,optional_offset,required,&optional.pe64) ||
             optional.pe64.NumberOfRvaAndSizes<=directory) return FALSE;
         resources=optional.pe64.DataDirectory[directory];
         break;
@@ -98,12 +132,13 @@ static BOOL version_find_resource(HANDLE file,DWORD flags,ULONGLONG *offset,DWOR
     if (section_offset>file_size || table_size>file_size-section_offset) return FALSE;
     IMAGE_SECTION_HEADER *sections=HeapAlloc(GetProcessHeap(),0,table_size);
     if (!sections) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return FALSE; }
-    struct version_resource_directory root={.file=file,.size=resources.Size};
+    struct version_resource_directory root={.reader=reader,.size=resources.Size};
     DWORD type,name,lang;
     BOOL found=FALSE;
-    if (!version_read_file(file,section_offset,table_size,sections) ||
-        !version_raw_offset(sections,nt.file.NumberOfSections,resources.VirtualAddress,resources.Size,file_size,&root.offset) ||
-        !version_resource_entry(&root,0,(ULONG_PTR)VS_FILE_INFO,TRUE,&type) ||
+    if (!version_read(reader,section_offset,table_size,sections) ||
+        !version_raw_offset(sections,nt.file.NumberOfSections,resources.VirtualAddress,resources.Size,file_size,&root.offset)) goto done;
+    reader->end=root.offset+root.size;
+    if (!version_resource_entry(&root,0,(ULONG_PTR)VS_FILE_INFO,TRUE,&type) ||
         !version_resource_entry(&root,type,VS_VERSION_INFO,TRUE,&name)) goto done;
 
     const WORD english=MAKELANGID(LANG_ENGLISH,SUBLANG_DEFAULT);
@@ -115,8 +150,9 @@ static BOOL version_find_resource(HANDLE file,DWORD flags,ULONGLONG *offset,DWOR
         !version_resource_entry(&root,name,english,FALSE,&lang) &&
         !version_resource_entry(&root,name,-1,FALSE,&lang)) goto done;
     IMAGE_RESOURCE_DATA_ENTRY data;
-    if (!version_read_file(file,root.offset+lang,sizeof(data),&data) || data.Size<3*sizeof(WORD) ||
+    if (!version_read(reader,root.offset+lang,sizeof(data),&data) || data.Size<3*sizeof(WORD) ||
         !version_raw_offset(sections,nt.file.NumberOfSections,data.OffsetToData,data.Size,file_size,offset)) goto done;
+    reader->end=*offset+data.Size;
     *size=data.Size;
     found=TRUE;
 done:
@@ -153,7 +189,8 @@ DWORD WINAPI GetFileVersionInfoSizeExW(DWORD flags,LPCWSTR name,DWORD *legacy)
     if (file==INVALID_HANDLE_VALUE) return 0;
     DWORD size;
     ULONGLONG offset;
-    BOOL found=version_find_resource(file,flags,&offset,&size);
+    struct version_reader reader;
+    BOOL found=version_find_resource(&reader,file,flags,&offset,&size);
     CloseHandle(file);
     if (!found || size>(MAXDWORD-4)/2) {
         SetLastError(ERROR_RESOURCE_DATA_NOT_FOUND);
@@ -173,8 +210,9 @@ static BOOL version_load(HANDLE file,DWORD flags,DWORD size,void *output,void **
     DWORD length;
     ULONGLONG offset;
     WORD root_length;
-    if (!version_find_resource(file,flags,&offset,&length) ||
-        !version_read_file(file,offset,sizeof(root_length),&root_length) ||
+    struct version_reader reader;
+    if (!version_find_resource(&reader,file,flags,&offset,&length) ||
+        !version_read(&reader,offset,sizeof(root_length),&root_length) ||
         root_length<3*sizeof(WORD) || root_length>length || length>(MAXDWORD-4)/2) {
         SetLastError(ERROR_RESOURCE_DATA_NOT_FOUND);
         return FALSE;
@@ -184,7 +222,7 @@ static BOOL version_load(HANDLE file,DWORD flags,DWORD size,void *output,void **
         output=LocalAlloc(LPTR,size);
         if (!output) return FALSE;
     }
-    if (size && !version_read_file(file,offset,min(size,length),output)) {
+    if (size && !version_read(&reader,offset,min(size,length),output)) {
         if (allocated) LocalFree(output);
         SetLastError(ERROR_RESOURCE_DATA_NOT_FOUND);
         return FALSE;
