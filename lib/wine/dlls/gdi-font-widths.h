@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
  * Use the DC's retained face, cmap and scaling just like text output. */
-static BOOL character_metrics(HDC hdc,UINT first,UINT last,INT *widths,ABC *abc)
+static BOOL character_metrics(HDC hdc,UINT first,UINT last,INT *widths,ABC *abc,BOOL indexed,const WORD *indices)
 {
     if (first>last || last>0xffff || (!abc && !widths)) return FALSE;
     DC *dc=get_dc_ptr(hdc);
@@ -11,7 +11,7 @@ static BOOL character_metrics(HDC hdc,UINT first,UINT last,INT *widths,ABC *abc)
         const struct gdi_face_design *face=&device->selected_face->face;
         UINT scale=device->selected_scale;
         for (UINT c=first;c<=last;++c) {
-            UINT glyph=sfnt_glyph_index(face,c);
+            UINT glyph=indexed ? (indices ? indices[c-first] : c) : sfnt_glyph_index(face,c);
             if (glyph>=face->glyph_count) glyph=0;
             INT width=sfnt_glyph_advance(face,scale,glyph);
             if (widths) { *widths++=width; continue; }
@@ -38,13 +38,26 @@ static BOOL character_metrics(HDC hdc,UINT first,UINT last,INT *widths,ABC *abc)
 
 BOOL WINAPI GetCharWidth32W(HDC dc,UINT first,UINT last,INT *widths)
 {
-    return character_metrics(dc,first,last,widths,NULL);
+    return character_metrics(dc,first,last,widths,NULL,FALSE,NULL);
 }
 
 BOOL WINAPI GetCharABCWidthsW(HDC dc,UINT first,UINT last,ABC *abc)
 {
-    return character_metrics(dc,first,last,NULL,abc);
+    return character_metrics(dc,first,last,NULL,abc,FALSE,NULL);
 }
+
+static BOOL indexed_metrics(HDC dc,UINT first,UINT count,const WORD *indices,INT *widths,ABC *abc)
+{
+    if (indices) first=0;
+    if (!count || first>0xffff || count>0x10000-first) return FALSE;
+    return character_metrics(dc,first,first+count-1,widths,abc,TRUE,indices);
+}
+
+BOOL WINAPI GetCharABCWidthsI(HDC dc,UINT first,UINT count,WORD *indices,ABC *abc)
+{ return indexed_metrics(dc,first,count,indices,NULL,abc); }
+
+BOOL WINAPI GetCharWidthI(HDC dc,UINT first,UINT count,WORD *indices,INT *out)
+{ return indexed_metrics(dc,first,count,indices,out,NULL); }
 
 UINT WINAPI GetOutlineTextMetricsW(HDC hdc,UINT capacity,OUTLINETEXTMETRICW *out)
 {

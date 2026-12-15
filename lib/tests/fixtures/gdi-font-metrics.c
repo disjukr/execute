@@ -249,6 +249,22 @@ void start(void)
         tm.tmPitchAndFamily!=(FF_SWISS|TMPF_TRUETYPE|TMPF_VECTOR|TMPF_FIXED_PITCH) ||
         tm.tmItalic || tm.tmUnderlined!=255 || tm.tmStruckOut) ExitProcess(7);
 
+    WORD ids[2];
+    ABC unicode[2],glyphs_abc[2];
+    INT glyph_widths[2];
+    if (GetGlyphIndicesW(one,L"Ai",2,ids,0)!=2 ||
+        !GetCharABCWidthsW(one,'A','A',unicode) || !GetCharABCWidthsW(one,'i','i',unicode+1) ||
+        !GetCharABCWidthsI(one,0,2,ids,glyphs_abc) || !GetCharWidthI(one,0,2,ids,glyph_widths) ||
+        glyph_widths[0]+glyph_widths[1]!=15 || GetCharWidthI(one,65535,2,NULL,glyph_widths))
+        ExitProcess(98);
+    for (UINT i=0;i<2;++i) {
+        ABC direct;
+        if (!GetCharABCWidthsI(one,ids[i],1,NULL,&direct) ||
+            direct.abcA!=glyphs_abc[i].abcA || direct.abcB!=glyphs_abc[i].abcB ||
+            direct.abcC!=glyphs_abc[i].abcC || unicode[i].abcA!=direct.abcA ||
+            unicode[i].abcB!=direct.abcB || unicode[i].abcC!=direct.abcC ||
+            glyph_widths[i]!=direct.abcA+(INT)direct.abcB+direct.abcC) ExitProcess(99);
+    }
     const WCHAR mixed[]=L"Ai 한글";
     const WCHAR supplementary[]={0xd83d,0xde00};
     const WCHAR split[]={0xd83d,L'A'};
