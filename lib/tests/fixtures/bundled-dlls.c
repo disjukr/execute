@@ -1952,6 +1952,25 @@ void start(void)
     IDXGIFactory1_Release(factory);
     IDirect3D9 *d3d=((IDirect3D9 *(WINAPI *)(UINT))funcs[6])(D3D_SDK_VERSION);
     if (!d3d) ExitProcess(24);
+    D3DADAPTER_IDENTIFIER9 adapter_id;
+    D3DDISPLAYMODE display,enumerated;
+    D3DCAPS9 caps;
+    DWORD quality=0;
+    if (IDirect3D9_GetAdapterCount(d3d)!=1 || !IDirect3D9_GetAdapterMonitor(d3d,0) ||
+        IDirect3D9_GetAdapterMonitor(d3d,1) ||
+        FAILED(IDirect3D9_GetAdapterIdentifier(d3d,0,0,&adapter_id)) || !adapter_id.Description[0] ||
+        FAILED(IDirect3D9_GetAdapterDisplayMode(d3d,0,&display)) || !display.Width || !display.Height ||
+        IDirect3D9_GetAdapterModeCount(d3d,0,display.Format)!=1 ||
+        FAILED(IDirect3D9_EnumAdapterModes(d3d,0,display.Format,0,&enumerated)) ||
+        display.Width!=enumerated.Width || display.Height!=enumerated.Height ||
+        SUCCEEDED(IDirect3D9_EnumAdapterModes(d3d,0,display.Format,1,&enumerated)) ||
+        FAILED(IDirect3D9_GetDeviceCaps(d3d,0,D3DDEVTYPE_HAL,&caps)) || caps.DeviceType!=D3DDEVTYPE_HAL ||
+        FAILED(IDirect3D9_CheckDeviceType(d3d,0,D3DDEVTYPE_HAL,display.Format,D3DFMT_UNKNOWN,TRUE)) ||
+        SUCCEEDED(IDirect3D9_CheckDeviceType(d3d,0,D3DDEVTYPE_HAL,display.Format,display.Format,FALSE)) ||
+        FAILED(IDirect3D9_CheckDepthStencilMatch(d3d,0,D3DDEVTYPE_HAL,display.Format,display.Format,D3DFMT_D24S8)) ||
+        FAILED(IDirect3D9_CheckDeviceMultiSampleType(d3d,0,D3DDEVTYPE_HAL,display.Format,TRUE,D3DMULTISAMPLE_NONE,&quality)) ||
+        quality!=1 || SUCCEEDED(IDirect3D9_CheckDeviceMultiSampleType(d3d,0,D3DDEVTYPE_HAL,display.Format,TRUE,D3DMULTISAMPLE_4_SAMPLES,NULL)))
+        ExitProcess(920);
     const WCHAR *cmd=GetCommandLineW();
     while (*cmd && *cmd!=' ') ++cmd;
     if (*cmd && cmd[1]=='G') {

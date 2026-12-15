@@ -6,6 +6,7 @@
 #define COBJMACROS
 #define CONST_VTABLE
 #include <windows.h>
+#include <intrin.h>
 #include <initguid.h>
 #include <d3d9.h>
 static const GUID unknown_iid={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
@@ -69,6 +70,7 @@ struct fixture_buffer;
 struct fixture_device {
     IDirect3DDevice9 iface;
     IDirect3D9 *parent;
+    DWORD behavior;
     LONG refs;
     UINT target;
     HWND hwnd;
@@ -178,6 +180,8 @@ static HRESULT WINAPI device_GetDirect3D(IDirect3DDevice9 *iface,IDirect3D9 **ou
     IDirect3D9_AddRef(*out);
     return D3D_OK;
 }
+#include "d3d9-adapter.h"
+
 /* Windowed DISCARD supports the desktop's X8 surface and a single D24S8
  * attachment. Compute implicit fields before contacting the renderer and
  * only publish them to the application once allocation succeeds. */
@@ -236,6 +240,7 @@ static HRESULT WINAPI factory_CreateDevice(IDirect3D9 *iface,UINT adapter,D3DDEV
     }
     device->iface.lpVtbl=&device_vtbl;
     device->parent=iface;
+    device->behavior=behavior;
     device->refs=1;
     device->target=target;
     device->hwnd=focus;
