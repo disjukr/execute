@@ -20,6 +20,15 @@ static DWORD WINAPI verify_default_thread_dpi(void *baseline)
     return GetThreadDpiAwarenessContext()==baseline ? 7 : 8;
 }
 
+static DWORD WINAPI swap_user_data(void *hwnd)
+{
+    const LONG_PTR old=(LONG_PTR)0xfedcba9876543210ull;
+    if (GetWindowLongPtrW(hwnd,GWLP_USERDATA)!=old ||
+        SetWindowLongPtrW(hwnd,GWLP_USERDATA,42)!=old ||
+        GetWindowLongPtrW(hwnd,GWLP_USERDATA)!=42) return 8;
+    return 7;
+}
+
 static const WCHAR clipboard_text[]=L"Win32 한";
 
 static int clipboard_peer(void)
@@ -337,7 +346,11 @@ int start(void)
     if (SendMessageW(hwnd,WM_COMMAND,0,0)!=(LONG_PTR)&cls) return 63;
     if (SetWindowLongPtrW(hwnd,GWLP_USERDATA,data)!=(LONG_PTR)&cls) return 64;
     if (GetWindowLongPtrW(hwnd,GWLP_USERDATA)!=data) return 65;
-    if (SetWindowLongPtrW(hwnd,GWLP_USERDATA,0)!=data) return 66;
+    thread=CreateThread(NULL,0,swap_user_data,hwnd,0,NULL);
+    if (!thread || WaitForSingleObject(thread,5000)!=WAIT_OBJECT_0 ||
+        !GetExitCodeThread(thread,&thread_code) || thread_code!=7 || !CloseHandle(thread) ||
+        GetWindowLongPtrW(hwnd,GWLP_USERDATA)!=42) return 68;
+    if (SetWindowLongPtrW(hwnd,GWLP_USERDATA,0)!=42) return 66;
     if (GetWindowLongPtrW(hwnd,GWLP_USERDATA)) return 67;
     if (GetWindowDpiAwarenessContext(hwnd)!=thread_dpi || GetDpiForWindow(hwnd)!=96 ||
         SetThreadDpiAwarenessContext(previous)!=thread_dpi ||

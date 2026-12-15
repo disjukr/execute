@@ -1043,6 +1043,8 @@ extern unsigned execute_x64_run(struct kw_cpu *, struct kw_x64_regs *, uint64_t 
 
 __attribute__((import_module("browser"), import_name("surfaceOpen"))) int surface_open(uint64_t title,int w,int h,uint64_t cls,uint64_t menu,int width,unsigned style,unsigned ex,unsigned owner,int x,int y);
 __attribute__((import_module("browser"), import_name("registerClass"))) unsigned register_class(uint64_t name,uint64_t proc,unsigned ansi);
+__attribute__((import_module("browser"), import_name("windowUserData")))
+unsigned window_user_data(unsigned hwnd,unsigned write,uint64_t candidate,uint64_t *out);
 __attribute__((import_module("browser"), import_name("guiRequest"))) unsigned gui_request(unsigned hwnd,unsigned op,unsigned arg,uint64_t reply);
 __attribute__((import_module("browser"), import_name("surfacePresent"))) void surface_present(unsigned hwnd,uint64_t pixels,uint64_t size);
 WINE_IMPORT("RtlCreateHeap") uintptr_t create_heap(unsigned,uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t);
@@ -1831,7 +1833,7 @@ int32_t execute_direct_unhandled_filter(uintptr_t);
 
 /* The broker owns both window fields. Only a procedure replacement needs
  * executable memory. User data is a pointer-sized value, never a guest PC. */
-static uint64_t window_pointer_long(uint64_t hwnd,uint64_t candidate,unsigned command,unsigned op,int for_send)
+static uint64_t window_procedure_long(uint64_t hwnd,uint64_t candidate,unsigned op,int for_send)
 {
     if (!hwnd || hwnd>UINT32_MAX) {
         set_last_error(1400); /* ERROR_INVALID_WINDOW_HANDLE */
@@ -1843,11 +1845,11 @@ static uint64_t window_pointer_long(uint64_t hwnd,uint64_t candidate,unsigned co
     unsigned status=0;
     begin_mapping();
     if (!guest_can_access(scratch,sizeof(candidate),READ|WRITE)) status=0xc0000005;
-    else if (command==GUI_WINDOW_PROCEDURE && op==WINDOW_PROCEDURE_SWAP && (!candidate || candidate>=VA_LIMIT ||
+    else if (op==WINDOW_PROCEDURE_SWAP && (!candidate || candidate>=VA_LIMIT ||
              !guest_can_access(candidate,1,EXEC))) status=0xc000000d;
     else {
         guest_write(scratch,&candidate,sizeof(candidate));
-        status=gui_request(hwnd,command,op,scratch);
+        status=gui_request(hwnd,GUI_WINDOW_PROCEDURE,op,scratch);
         if (!status) {
             guest_read(&old,scratch,sizeof(old));
             if (for_send && (!old || old>=VA_LIMIT || !guest_can_access(old,1,EXEC)))
@@ -1914,8 +1916,13 @@ done:
 /* The compact PE and Wine Win32u entry points share the same USER state.
  * All callbacks execute in the owning emulated thread, not the host worker. */
 static uint64_t window_style_long(uint32_t hwnd,int32_t index,uint64_t value,int write) {
-    if (index==-21) /* GWLP_USERDATA is opaque, including zero and high-bit values. */
-        return window_pointer_long(hwnd,value,GUI_WINDOW_USER_DATA,!!write,0);
+    if (index==-21) { /* GWLP_USERDATA is an opaque scalar. No guest mapping lease is needed. */
+        uint64_t old=0;
+        unsigned status=hwnd ? window_user_data(hwnd,!!write,write ? value : 0,&old) : 0xc0000008;
+        if (status==0xc0000008) set_last_error(1400);
+        else if (status) wine_set_error_status(status);
+        return status ? 0 : old;
+    }
     const int32_t exstyle=-20, style=-16, id=-12;
     if (index!=exstyle && index!=style && (write || index!=id)) {
         set_last_error(1413); /* ERROR_INVALID_INDEX outside this slice */
@@ -3300,7 +3307,7 @@ static int step(int allow_breakpoint_dispatch) {
         const unsigned action=regs.gpr[9];
         if ((int32_t)regs.gpr[2]==-4 && (action==WINDOW_LONG_READ_PROC_W ||
             action==WINDOW_LONG_SWAP_PROC_W || action==WINDOW_LONG_SEND_NOTIFY_PROC_W))
-                regs.gpr[0]=window_pointer_long(regs.gpr[1],regs.gpr[8],GUI_WINDOW_PROCEDURE,
+            regs.gpr[0]=window_procedure_long(regs.gpr[1],regs.gpr[8],
                 action==WINDOW_LONG_SWAP_PROC_W ? WINDOW_PROCEDURE_SWAP : WINDOW_PROCEDURE_GET,
                 action==WINDOW_LONG_SEND_NOTIFY_PROC_W);
         else regs.gpr[0]=window_style_long(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
