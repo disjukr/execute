@@ -7,7 +7,20 @@ struct guest_class_resources {
     WCHAR name[];
 };
 
+#ifdef _WIN64
 static SRWLOCK class_resource_lock;
+static void lock_class_resources(void) { AcquireSRWLockExclusive(&class_resource_lock); }
+static void unlock_class_resources(void) { ReleaseSRWLockExclusive(&class_resource_lock); }
+static void read_lock_class_resources(void) { AcquireSRWLockShared(&class_resource_lock); }
+static void read_unlock_class_resources(void) { ReleaseSRWLockShared(&class_resource_lock); }
+#else
+/* The guest's 32-bit critical section is managed by Wine in the PE32 DLL. */
+static CRITICAL_SECTION class_resource_lock={.LockCount=-1};
+static void lock_class_resources(void) { EnterCriticalSection(&class_resource_lock); }
+static void unlock_class_resources(void) { LeaveCriticalSection(&class_resource_lock); }
+#define read_lock_class_resources lock_class_resources
+#define read_unlock_class_resources unlock_class_resources
+#endif
 static struct guest_class_resources *class_resource_list;
 static BOOL class_backgrounds;
 
@@ -43,28 +56,29 @@ static struct guest_class_resources *allocate_class_resources(const WNDCLASSEXW 
 static void remember_class_resources(struct guest_class_resources *res,ATOM atom)
 {
     res->atom=atom;
-    AcquireSRWLockExclusive(&class_resource_lock);
+    lock_class_resources();
     res->next=class_resource_list;
     class_resource_list=res;
     if (res->info.hbrBackground) class_backgrounds=TRUE;
-    ReleaseSRWLockExclusive(&class_resource_lock);
+    unlock_class_resources();
 }
 
 static const struct guest_class_resources *find_class_resources(LPCWSTR name)
 {
     if (!name) return NULL;
     const struct guest_class_resources *found=NULL;
-    AcquireSRWLockShared(&class_resource_lock);
+    read_lock_class_resources();
     for (const struct guest_class_resources *res=class_resource_list;res;res=res->next) {
         if (IS_INTRESOURCE(name) ? res->atom!=(UINT_PTR)name :
             CompareStringOrdinal(res->name,-1,name,-1,TRUE)!=CSTR_EQUAL) continue;
         found=res;
         break;
     }
-    ReleaseSRWLockShared(&class_resource_lock);
+    read_unlock_class_resources();
     return found;
 }
 
+#ifdef _WIN64
 /* Keep the class-sized bytes in the owning process from WM_NCCREATE
  * through WM_NCDESTROY. Never hold the lock across a window callback. */
 struct window_extra {
@@ -143,3 +157,4 @@ static HBRUSH class_background_brush(HWND hwnd)
     const UINT_PTR background=(UINT_PTR)res->info.hbrBackground;
     return background<=COLOR_MENUBAR+1 ? GetSysColorBrush(background-1) : res->info.hbrBackground;
 }
+#endif

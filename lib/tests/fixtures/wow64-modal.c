@@ -45,7 +45,8 @@ static void check_queue(void)
 static void check_position(HMODULE self)
 {
     WNDCLASSW wc={.lpfnWndProc=position_proc,.hInstance=self,.lpszClassName=L"GuestPlacement"};
-    if (!RegisterClassW(&wc)) ExitProcess(11);
+    ATOM atom=RegisterClassW(&wc);
+    if (!atom) ExitProcess(11);
     HWND h=CreateWindowExW(0,wc.lpszClassName,L"",WS_OVERLAPPEDWINDOW,18,21,230,190,NULL,NULL,self,NULL);
     RECT r;
     POINT origin={0};
@@ -78,11 +79,19 @@ static void check_position(HMODULE self)
         PostThreadMessageA(GetCurrentThreadId(),WM_SETTEXT,0,(LPARAM)"unsafe") ||
         GetLastError()!=ERROR_MESSAGE_SYNC_ONLY ||
         PostThreadMessageW(~0u,WM_APP,0,0) || GetLastError()!=ERROR_INVALID_THREAD_ID) ExitProcess(18);
+    if (UnregisterClassW(wc.lpszClassName,(HINSTANCE)1) || GetLastError()!=ERROR_CLASS_DOES_NOT_EXIST ||
+        UnregisterClassA("guestplacement",self) || GetLastError()!=ERROR_CLASS_HAS_WINDOWS)
+        ExitProcess(26);
     if (GetForegroundWindow()==h) ExitProcess(16);
     ShowWindow(h,SW_SHOW);
     if (activation!=1234 || GetForegroundWindow()!=h || !SetForegroundWindow(h) ||
         activation!=1234 || GetForegroundWindow()!=h || !DestroyWindow(h) || GetForegroundWindow()==h)
         ExitProcess(15);
+    if (!UnregisterClassW((LPCWSTR)MAKEINTATOM(atom),self) || UnregisterClassW(wc.lpszClassName,self) ||
+        GetLastError()!=ERROR_CLASS_DOES_NOT_EXIST) ExitProcess(27);
+    WNDCLASSA ansi={.lpfnWndProc=position_proc,.hInstance=self,.lpszClassName="GuestPlacement"};
+    if (!RegisterClassA(&ansi) || !UnregisterClassW(L"guestplacement",self) ||
+        !RegisterClassW(&wc) || !UnregisterClassA("GuestPlacement",self)) ExitProcess(28);
 }
 
 static INT_PTR CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)

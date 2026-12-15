@@ -976,9 +976,29 @@ static ATOM register_window_class(LPCWSTR name,WNDPROC proc,HICON small,HICON la
     }
     return atom;
 }
-#ifdef _WIN64
 #include "user32-class-resources.h"
-#endif
+
+BOOL WINAPI UnregisterClassW(LPCWSTR name,HINSTANCE instance)
+{
+    const struct guest_class_resources *res=find_class_resources(name);
+    if (!res || (instance && res->info.hInstance && res->info.hInstance!=instance)) {
+        SetLastError(ERROR_CLASS_DOES_NOT_EXIST);
+        return FALSE;
+    }
+    DWORD error=GuiRequest(NULL,GUI_UNREGISTER_CLASS,res->atom,NULL);
+    if (error) {
+        SetLastError(error);
+        return FALSE;
+    }
+    lock_class_resources();
+    struct guest_class_resources **link=&class_resource_list;
+    while (*link && *link!=res) link=&(*link)->next;
+    /* Existing readers retain the immutable descriptor across callbacks. */
+    if (*link) *link=(*link)->next;
+    unlock_class_resources();
+    return TRUE;
+}
+
 #ifdef _WIN64
 #include "user32-process-layout.h"
 #endif
@@ -990,6 +1010,18 @@ static BOOL valid_window_extra(INT size)
     return !size;
 #endif
 }
+static ATOM register_class(const WNDCLASSEXW *wc,BOOL ansi)
+{
+    struct guest_class_resources *res=allocate_class_resources(wc);
+    if (!res) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return 0;
+    }
+    const ATOM atom=register_window_class(wc->lpszClassName,wc->lpfnWndProc,wc->hIconSm,wc->hIcon,ansi);
+    if (atom) remember_class_resources(res,atom);
+    else HeapFree(GetProcessHeap(),0,res);
+    return atom;
+}
 static ATOM WINAPI register_class_ex_w(const WNDCLASSEXW *wc)
 {
 #ifdef _WIN64
@@ -997,21 +1029,7 @@ static ATOM WINAPI register_class_ex_w(const WNDCLASSEXW *wc)
     GetProcessDefaultLayout(&layout);
 #endif
     if (!wc || wc->cbSize!=sizeof(*wc) || !wc->lpszClassName || !wc->lpfnWndProc || wc->cbClsExtra || !valid_window_extra(wc->cbWndExtra)) return 0;
-#ifdef _WIN64
-    struct guest_class_resources *res=allocate_class_resources(wc);
-    if (!res) {
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return 0;
-    }
-#endif
-    const ATOM atom=register_window_class(wc->lpszClassName,wc->lpfnWndProc,wc->hIconSm,wc->hIcon,FALSE);
-#ifdef _WIN64
-    if (res) {
-        if (atom) remember_class_resources(res,atom);
-        else HeapFree(GetProcessHeap(),0,res);
-    }
-#endif
-    return atom;
+    return register_class(wc,FALSE);
 }
 #ifdef _WIN64
 /* Stock shared cursor objects have no guest memory payload. The browser
@@ -1095,20 +1113,17 @@ ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
     WCHAR name[256];
     if (!wc || wc->cbSize!=sizeof(*wc) || !wc->lpfnWndProc || wc->cbClsExtra || !valid_window_extra(wc->cbWndExtra) ||
         !MultiByteToWideChar(CP_ACP,0,wc->lpszClassName,-1,name,ARRAY_SIZE(name))) return 0;
-#ifdef _WIN64
-    if (wc->cbWndExtra) {
-        if (!IS_INTRESOURCE(wc->lpszMenuName)) { SetLastError(ERROR_NOT_SUPPORTED); return 0; }
-        WNDCLASSEXW wide={sizeof(wide),wc->style,wc->lpfnWndProc,wc->cbClsExtra,wc->cbWndExtra,
-            wc->hInstance,wc->hIcon,wc->hCursor,wc->hbrBackground,(LPCWSTR)wc->lpszMenuName,name,wc->hIconSm};
-        struct guest_class_resources *res=allocate_class_resources(&wide);
-        if (!res) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return 0; }
-        ATOM atom=register_window_class(name,wc->lpfnWndProc,wc->hIconSm,wc->hIcon,TRUE);
-        if (atom) remember_class_resources(res,atom);
-        else HeapFree(GetProcessHeap(),0,res);
-        return atom;
-    }
-#endif
-    return register_window_class(name,wc->lpfnWndProc,wc->hIconSm,wc->hIcon,TRUE);
+    WNDCLASSEXW wide={sizeof(wide),wc->style,wc->lpfnWndProc,wc->cbClsExtra,wc->cbWndExtra,
+        wc->hInstance,wc->hIcon,wc->hCursor,wc->hbrBackground,(LPCWSTR)wc->lpszMenuName,name,wc->hIconSm};
+    if (IS_INTRESOURCE(wc->lpszMenuName)) return register_class(&wide,TRUE);
+    INT count=MultiByteToWideChar(CP_ACP,0,wc->lpszMenuName,-1,NULL,0);
+    if (count<=0 || count>32768) return 0;
+    WCHAR *menu=HeapAlloc(GetProcessHeap(),0,count*sizeof(WCHAR));
+    if (!menu) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return 0; }
+    wide.lpszMenuName=menu;
+    const ATOM atom=MultiByteToWideChar(CP_ACP,0,wc->lpszMenuName,-1,menu,count) ? register_class(&wide,TRUE) : 0;
+    HeapFree(GetProcessHeap(),0,menu);
+    return atom;
 }
 #ifdef _WIN64
 #include "user32-icon-pixels.h"
@@ -3375,32 +3390,6 @@ HWND WINAPI CreateWindowInBandEx(DWORD ex,LPCWSTR cls,LPCWSTR title,DWORD style,
                                 HINSTANCE instance,void *param,DWORD band,DWORD flags)
 {
     return CreateWindowInBand(ex,cls,title,style,x,y,width,height,parent,menu,instance,param,band);
-}
-
-BOOL WINAPI UnregisterClassW(LPCWSTR name,HINSTANCE instance)
-{
-#ifdef _WIN64
-    const struct guest_class_resources *res=find_class_resources(name);
-    if (!res || (instance && res->info.hInstance && res->info.hInstance!=instance)) {
-        SetLastError(ERROR_CLASS_DOES_NOT_EXIST);
-        return FALSE;
-    }
-    DWORD error=GuiRequest(NULL,GUI_UNREGISTER_CLASS,res->atom,NULL);
-    if (error) {
-        SetLastError(error);
-        return FALSE;
-    }
-    AcquireSRWLockExclusive(&class_resource_lock);
-    struct guest_class_resources **link=&class_resource_list;
-    while (*link && *link!=res) link=&(*link)->next;
-    /* Existing readers retain the immutable descriptor across callbacks. */
-    if (*link) *link=(*link)->next;
-    ReleaseSRWLockExclusive(&class_resource_lock);
-    return TRUE;
-#else
-    SetLastError(ERROR_NOT_SUPPORTED);
-    return FALSE;
-#endif
 }
 
 /* Immersive windows request process-scoped classes after registration.

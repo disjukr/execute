@@ -1,6 +1,8 @@
 LIBRARY user32.dll
 EXPORTS
 RegisterClassW @98
+UnregisterClassW @291
+UnregisterClassA @296
 CreateWindowExW @16
 GetFocus @46
 GetActiveWindow @31
@@ -299,8 +301,6 @@ GetLastInputInfo @287
 IsOneCoreTransformMode @288
 CreateWindowInBand @289
 CreateWindowInBandEx @290
-UnregisterClassW @291
-UnregisterClassA @296
 SetClassScope @292
 EnableMouseInPointerForWindow @2656 NONAME
 SetWindowFeedbackSetting @293
