@@ -55,7 +55,7 @@ _Static_assert(sizeof(struct legacy_xyz_draw)==200 && offsetof(struct legacy_xyz
 #define LEGACY_VERTEX_TOKEN_FIRST 0x40000000u
 #define LEGACY_INDEX_TOKEN_FIRST 0x60000000u
 #define LEGACY_BUFFER_TOKEN_LAST 0x7fffffffu
-enum fixture_buffer_kind { VERTEX_BUFFER, INDEX_BUFFER, BUFFER_KIND_COUNT };
+enum fixture_buffer_kind { VERTEX_BUFFER, INDEX_BUFFER };
 struct legacy_index_draw { UINT offset; INT base; UINT min,count,start; };
 _Static_assert(sizeof(struct legacy_index_draw)==20 && offsetof(struct legacy_index_draw,base)==4,
         "private D3D9 indexed list payload");
@@ -156,7 +156,7 @@ struct fixture_device {
     struct vertex_stream streams[MAX_STREAMS];
     UINT external_buffers;
     UINT buffer_bytes;
-    struct fixture_buffer *indices,*buffers[BUFFER_KIND_COUNT];
+    struct fixture_buffer *indices,*buffers[256];
 };
 static void retire_fixed(struct fixture_device *dev,struct fixed_binding *b)
 {
@@ -580,6 +580,15 @@ static HRESULT WINAPI index_GetDesc(IDirect3DIndexBuffer9 *iface,D3DINDEXBUFFER_
     return D3D_OK;
 }
 
+/* Index the device's live buffers by COM identity. A scene can bind
+ * thousands of unrelated meshes between calls to Present. Never read
+ * through a caller's pointer until it has matched a live object. */
+static struct fixture_buffer **buffer_bucket(struct fixture_device *device,const void *iface)
+{
+    UINT hash=(UINT)((UINT_PTR)iface>>4)*0x9e3779b9u;
+    return &device->buffers[hash>>24];
+}
+
 static HRESULT create_buffer(struct fixture_device *device,UINT size,DWORD usage,D3DPOOL pool,enum fixture_buffer_kind kind,
         struct fixture_buffer **out)
 {
@@ -602,7 +611,7 @@ static HRESULT create_buffer(struct fixture_device *device,UINT size,DWORD usage
     else buffer->iface.vertex.lpVtbl=&vertex_vtbl;
     buffer->owner=device; buffer->size=size; buffer->kind=kind;
     buffer->usage=usage; buffer->pool=pool;
-    buffer->link=&device->buffers[kind];
+    buffer->link=buffer_bucket(device,&buffer->iface);
     buffer->next=*buffer->link;
     if (buffer->next) buffer->next->link=&buffer->next;
     *buffer->link=buffer;
@@ -650,10 +659,8 @@ static HRESULT WINAPI device_CreateIndexBuffer(IDirect3DDevice9 *iface,UINT size
 }
 static struct fixture_buffer *find_owned_buffer(struct fixture_device *device,enum fixture_buffer_kind kind,const void *iface)
 {
-    for (struct fixture_buffer *buffer=device->buffers[kind];buffer;buffer=buffer->next) {
-        if (buffer && buffer->refs && (kind==INDEX_BUFFER ?
-                (void *)&buffer->iface.index : (void *)&buffer->iface.vertex)==iface) return buffer;
-    }
+    for (struct fixture_buffer *buffer=*buffer_bucket(device,iface);buffer;buffer=buffer->next)
+        if (&buffer->iface==iface && buffer->kind==kind && buffer->refs) return buffer;
     return NULL;
 }
 static HRESULT WINAPI device_SetStreamSource(IDirect3DDevice9 *iface,UINT stream,IDirect3DVertexBuffer9 *buffer,
@@ -792,7 +799,7 @@ static HRESULT WINAPI device_Reset(IDirect3DDevice9 *iface,D3DPRESENT_PARAMETERS
     device->viewport=(D3DVIEWPORT9){0,0,width,height,0.0f,1.0f};
     device->scissor=(RECT){0,0,(LONG)width,(LONG)height};
     /* Renderer retired the old bindings atomically when Reset committed. */
-    for (UINT i=0;i<BUFFER_KIND_COUNT;i++)
+    for (UINT i=0;i<ARRAYSIZE(device->buffers);i++)
         for (struct fixture_buffer *b=device->buffers[i];b;b=b->next) b->token=0;
     release_streams(device);
     bind_buffer(&device->indices,NULL);

@@ -2087,6 +2087,7 @@ void start(void)
         check_d3d9_state(device);
         check_d3d9_blocks(device);
         check_d3d9_mesh(device);
+        check_d3d9_buffer_identity(device);
         check_render_texture(device);
         check_d3d9_fullscreen(device,hwnd,display,pp);
         if (FAILED(IDirect3DDevice9_Reset(device,&pp))) ExitProcess(936);
