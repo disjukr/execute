@@ -23,6 +23,40 @@ UINT WINAPI PortSetHandleCount(UINT n) { return n; }
 #include "wine-environment32.inc"
 LPSTR WINAPI PortGetEnvironmentStrings(void) { return PortGetEnvironmentStringsA(); }
 BOOL WINAPI PortFreeEnvironmentStringsA(char *p) { return HeapFree(GetProcessHeap(),0,p); }
+static UINT locale_codepage(LCID locale)
+{
+    DWORD page;
+    if (GetLocaleInfoW(locale,LOCALE_IDEFAULTANSICODEPAGE|LOCALE_RETURN_NUMBER,
+                       (WCHAR *)&page,sizeof(page)/sizeof(WCHAR)) && page) return page;
+    return GetACP();
+}
+#include "wine-type32.inc"
+
+/* The browser console accepts UTF-16 via the same guest output handle.
+ * Report the original number of bytes for a multibyte code page. */
+BOOL WINAPI PortWriteConsoleA(HANDLE handle,const void *buffer,DWORD size,DWORD *written,void *reserved)
+{
+    if (written) *written=0;
+    if (size>INT_MAX || (size && !buffer)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!size) return WriteConsoleW(handle,L"",0,written,reserved);
+    UINT cp=GetConsoleOutputCP();
+    int len=MultiByteToWideChar(cp,0,buffer,size,NULL,0);
+    if (!len) return FALSE;
+    WCHAR *text=HeapAlloc(GetProcessHeap(),0,len*sizeof(WCHAR));
+    if (!text) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return FALSE; }
+    DWORD count;
+    BOOL ok=MultiByteToWideChar(cp,0,buffer,size,text,len)==len &&
+            WriteConsoleW(handle,text,len,&count,reserved);
+    DWORD error=GetLastError();
+    HeapFree(GetProcessHeap(),0,text);
+    if (ok && written) *written=size;
+    if (!ok) SetLastError(error);
+    return ok;
+}
+
 static LPTOP_LEVEL_EXCEPTION_FILTER filter;
 LPTOP_LEVEL_EXCEPTION_FILTER WINAPI PortSetUnhandledExceptionFilter(LPTOP_LEVEL_EXCEPTION_FILTER f) {
     LPTOP_LEVEL_EXCEPTION_FILTER old=filter;filter=f;return old;

@@ -35,6 +35,10 @@ void start(void)
         LCMapStringW(0x409,LCMAP_LOWERCASE,L"ED",-1,wide,10)!=3 || wide[1]!='d' ||
         CompareStringA(0x409,NORM_IGNORECASE,"Ab",-1,"AB",-1)!=CSTR_EQUAL ||
         CompareStringW(0x409,0,L"A",1,L"B",1)!=CSTR_LESS_THAN) ExitProcess(7);
+    WORD types[5]={0,0,0,0,0x7654};
+    if (!GetStringTypeA(0x409,CT_CTYPE1,"Ab7",-1,types) || !(types[0]&C1_UPPER) ||
+        !(types[1]&C1_LOWER) || !(types[2]&C1_DIGIT) || !(types[3]&C1_CNTRL) ||
+        types[4]!=0x7654) ExitProcess(12);
     if (!SetEnvironmentVariableW(L"EXECUTE_TEST",L"one")) ExitProcess(8);
     WCHAR *env=GetEnvironmentStringsW();
     char *ansi=GetEnvironmentStrings();

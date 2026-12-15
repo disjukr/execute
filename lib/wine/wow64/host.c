@@ -59,6 +59,7 @@ static void free_temp_data(void) {}
 static ULONG ptr32(const void *p) { if ((UINT_PTR)p>UINT32_MAX) ExitProcess(ERROR_ARITHMETIC_OVERFLOW); return PtrToUlong(p); }
 static HINSTANCE image;
 S(ExitProcess) { ExitProcess(a[0]); }
+S(TerminateProcess) { return TerminateProcess(LongToHandle((LONG)a[0]),a[1]); }
 unsigned DisplayTicks(void);
 unsigned DisplayAudio(unsigned,void *);
 S(DisplayTicks) { return DisplayTicks(); }
@@ -484,6 +485,7 @@ S(IsDebuggerPresent) { return IsDebuggerPresent(); }
 S(SetErrorMode) { return SetErrorMode(a[0]); }
 S(AllocConsole) { return AllocConsole(); }
 S(FreeConsole) { return FreeConsole(); }
+S(WriteConsoleW) { return WriteConsoleW(H(0),P(1),a[2],P(3),P(4)); }
 S(GetConsoleMode) { return GetConsoleMode(H(0),P(1)); }
 S(SetConsoleMode) { return SetConsoleMode(H(0),a[1]); }
 S(GetConsoleTitleW) { return GetConsoleTitleW(P(0),a[1]); }
