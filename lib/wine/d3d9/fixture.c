@@ -96,19 +96,25 @@ struct fixed_state {
     D3DMATERIAL9 material;
     D3DMATRIX texture_matrix[8];
 };
+#define MAX_STREAMS (D3D9_RUNTIME ? 16 : 1)
+struct vertex_stream {
+    struct fixture_buffer *buffer;
+    UINT offset,stride;
+};
 struct fixture_block {
     IDirect3DStateBlock9 iface;
     LONG refs;
     struct fixture_device *device;
     struct fixed_state state;
     BYTE rs[D3DRS_BLENDOPALPHA+1],stage[8][D3DTSS_CONSTANT+1],sampler[WINED3D_MAX_COMBINED_SAMPLERS][D3DSAMP_DMAPOFFSET+1];
-    BOOL material,viewport,scissor,decl,stream,indices,all_lights;
+    BOOL material,viewport,scissor,decl,indices,all_lights;
     BYTE textures[WINED3D_MAX_COMBINED_SAMPLERS],lights[32];
-    UINT transforms,fvf,offset,stride;
+    UINT transforms,fvf,streams;
+    UINT offset[MAX_STREAMS],stride[MAX_STREAMS];
     D3DMATRIX matrix[3];
     D3DVIEWPORT9 vp;
     RECT rect;
-    IUnknown *vertex_decl,*tex[WINED3D_MAX_COMBINED_SAMPLERS],*vb,*ib;
+    IUnknown *vertex_decl,*tex[WINED3D_MAX_COMBINED_SAMPLERS],*vb[MAX_STREAMS],*ib;
 };
 static void block_hold(IUnknown **slot,void *resource)
 {
@@ -147,9 +153,10 @@ struct fixture_device {
     struct fixture_texture *render_texture,*textures[WINED3D_MAX_COMBINED_SAMPLERS];
     struct fixture_declaration *declaration;
     UINT next_name,texture_bytes;
-    UINT stream_offset,stream_stride,external_buffers;
+    struct vertex_stream streams[MAX_STREAMS];
+    UINT external_buffers;
     UINT buffer_bytes;
-    struct fixture_buffer *stream,*indices,*buffers[BUFFER_KIND_COUNT];
+    struct fixture_buffer *indices,*buffers[BUFFER_KIND_COUNT];
 };
 static void retire_fixed(struct fixture_device *dev,struct fixed_binding *b)
 {
@@ -163,7 +170,7 @@ struct fixture_buffer {
     enum fixture_buffer_kind kind;
     LONG refs;
     struct fixture_buffer *next,**link;
-    UINT size,token,fvf;
+    UINT size,token,fvf,bindings;
     struct fixed_binding binding;
     DWORD usage;
     D3DPOOL pool;
@@ -228,8 +235,18 @@ static void destroy_buffer(struct fixture_buffer *buffer)
 static void bind_buffer(struct fixture_buffer **binding,struct fixture_buffer *new)
 {
     struct fixture_buffer *previous=*binding;
+    if (previous==new) return;
     *binding=new;
-    if (previous && previous!=new && !previous->refs) destroy_buffer(previous);
+    if (new) ++new->bindings;
+    if (previous && !--previous->bindings && !previous->refs) destroy_buffer(previous);
+}
+static void release_streams(struct fixture_device *device)
+{
+    for (UINT i=0;i<MAX_STREAMS;++i) {
+        struct vertex_stream *s=&device->streams[i];
+        bind_buffer(&s->buffer,NULL);
+        s->offset=s->stride=0;
+    }
 }
 static void bind_declaration(struct fixture_device *,struct fixture_declaration *);
 static void unbind_textures(struct fixture_device *);
@@ -278,7 +295,7 @@ static ULONG WINAPI device_Release(IDirect3DDevice9 *iface)
     const ULONG refs=InterlockedDecrement(&device->refs);
     if (!refs) {
         if (device->recording) block_destroy(device->recording);
-        bind_buffer(&device->stream,NULL);
+        release_streams(device);
         bind_buffer(&device->indices,NULL);
         bind_declaration(device,NULL);
         unbind_textures(device);
@@ -440,7 +457,7 @@ static ULONG buffer_release(struct fixture_buffer *buffer)
     if (!refs) {
         if (buffer->pool==D3DPOOL_DEFAULT) --device->external_buffers;
         buffer->locked=FALSE;
-        if (device->stream!=buffer && device->indices!=buffer) destroy_buffer(buffer);
+        if (!buffer->bindings) destroy_buffer(buffer);
         IDirect3DDevice9_Release(&device->iface);
     }
     return refs;
@@ -635,39 +652,36 @@ static HRESULT WINAPI device_SetStreamSource(IDirect3DDevice9 *iface,UINT stream
         UINT offset,UINT stride)
 {
     struct fixture_device *device=device_impl(iface);
-    if (stream) return D3DERR_INVALIDCALL;
+    if (stream>=MAX_STREAMS) return D3DERR_INVALIDCALL;
     const HRESULT status=check_local_access(iface);
     if (FAILED(status)) return status;
+    struct fixture_buffer *candidate=buffer ? find_owned_buffer(device,VERTEX_BUFFER,buffer) : NULL;
+    if (buffer && (!candidate || offset%4 || stride>256 || offset>=candidate->size)) return D3DERR_INVALIDCALL;
     if (device->recording) {
-        if (buffer && (!find_owned_buffer(device,VERTEX_BUFFER,buffer) || offset%4 || stride>256 ||
-            offset>=((struct fixture_buffer *)buffer)->size)) return D3DERR_INVALIDCALL;
         struct fixture_block *b=device->recording;
-        b->stream=TRUE;
-        b->offset=offset;
-        b->stride=stride;
-        block_hold(&b->vb,buffer);
+        b->streams|=1u<<stream;
+        b->offset[stream]=offset;
+        b->stride[stream]=stride;
+        block_hold(&b->vb[stream],buffer);
         return D3D_OK;
     }
-    if (!buffer) {
-        bind_buffer(&device->stream,NULL);
-        return D3D_OK;
+    struct vertex_stream *s=&device->streams[stream];
+    bind_buffer(&s->buffer,candidate);
+    if (candidate) {
+        s->offset=offset;
+        s->stride=stride;
     }
-    struct fixture_buffer *candidate=find_owned_buffer(device,VERTEX_BUFFER,buffer);
-    if (!candidate || offset%4 || stride>256 || offset>=candidate->size) return D3DERR_INVALIDCALL;
-    bind_buffer(&device->stream,candidate);
-    device->stream_offset=offset;
-    device->stream_stride=stride;
     return D3D_OK;
 }
 static HRESULT WINAPI device_GetStreamSource(IDirect3DDevice9 *iface,UINT stream,IDirect3DVertexBuffer9 **buffer,
         UINT *offset,UINT *stride)
 {
-    const struct fixture_device *device=device_impl(iface);
-    if (stream || !buffer || !stride) return D3DERR_INVALIDCALL;
-    *buffer=device->stream ? &device->stream->iface.vertex : NULL;
+    if (stream>=MAX_STREAMS || !buffer || !stride) return D3DERR_INVALIDCALL;
+    const struct vertex_stream *s=&device_impl(iface)->streams[stream];
+    *buffer=s->buffer ? &s->buffer->iface.vertex : NULL;
     if (*buffer) IDirect3DVertexBuffer9_AddRef(*buffer);
-    if (offset) *offset=device->stream_offset;
-    *stride=device->stream_stride;
+    if (offset) *offset=s->offset;
+    *stride=s->stride;
     return D3D_OK;
 }
 #include "d3d9-fixed.h"
@@ -675,18 +689,18 @@ static HRESULT WINAPI device_GetStreamSource(IDirect3DDevice9 *iface,UINT stream
 static HRESULT WINAPI device_DrawPrimitive(IDirect3DDevice9 *iface,D3DPRIMITIVETYPE kind,UINT first,UINT count)
 {
     struct fixture_device *device=device_impl(iface);
-    const struct fixture_buffer *vertex=device->stream;
-    if (D3D9_RUNTIME && (draw_layout(device)!=LEGACY_FVF || device->render_texture || count!=1 || device->textures[0] || kind!=D3DPT_TRIANGLELIST))
+    const struct fixture_buffer *vertex=device->streams[0].buffer;
+    if (D3D9_RUNTIME && (separate_streams(device) || draw_layout(device)!=LEGACY_FVF || device->render_texture || count!=1 || device->textures[0] || kind!=D3DPT_TRIANGLELIST))
         return draw_fixed(device,kind,0,0,0,first,count,FALSE);
     if (!device->scene || draw_layout(device)!=LEGACY_FVF || device->state.rs[D3DRS_CULLMODE]!=D3DCULL_NONE || !device->initialized ||
-        kind!=D3DPT_TRIANGLELIST || count!=1 || !vertex || vertex->locked || vertex->size<60 || device->stream_stride!=20 ||
-        device->stream_offset>vertex->size-60 || first>(vertex->size-device->stream_offset-60)/20)
+        kind!=D3DPT_TRIANGLELIST || count!=1 || !vertex || vertex->locked || vertex->size<60 || device->streams[0].stride!=20 ||
+        device->streams[0].offset>vertex->size-60 || first>(vertex->size-device->streams[0].offset-60)/20)
         return D3DERR_INVALIDCALL;
-    HRESULT hr=upload_buffer(device->stream);
+    HRESULT hr=upload_buffer(device->streams[0].buffer);
     if (FAILED(hr)) return hr;
     return legacy_status(legacy_send(device->hwnd,(struct legacy_request){
         .command=LEGACY_VERTEX_DRAW,.resource=device->target,.width=vertex->token,
-        .height=device->stream_offset,.color=first}));
+        .height=device->streams[0].offset,.color=first}));
 }
 static HRESULT WINAPI device_SetIndices(IDirect3DDevice9 *iface,IDirect3DIndexBuffer9 *input)
 {
@@ -715,16 +729,16 @@ static HRESULT WINAPI device_DrawIndexedPrimitive(IDirect3DDevice9 *iface,D3DPRI
         INT base,UINT min,UINT count,UINT start,UINT primitives)
 {
     struct fixture_device *device=device_impl(iface);
-    const struct fixture_buffer *vertex=device->stream,*indices=device->indices;
+    const struct fixture_buffer *vertex=device->streams[0].buffer,*indices=device->indices;
     const BOOL strip=kind==D3DPT_TRIANGLESTRIP;
-    if (D3D9_RUNTIME && (draw_layout(device)!=LEGACY_FVF || device->render_texture || device->textures[0] ||
+    if (D3D9_RUNTIME && (separate_streams(device) || draw_layout(device)!=LEGACY_FVF || device->render_texture || device->textures[0] ||
         (strip ? primitives>16 : (primitives!=1 || kind!=D3DPT_TRIANGLELIST))))
         return draw_fixed(device,kind,base,min,count,start,primitives,TRUE);
     if (!device->scene || draw_layout(device)!=LEGACY_FVF || device->state.rs[D3DRS_CULLMODE]!=D3DCULL_NONE || !device->initialized ||
             (strip ? (!primitives || primitives>16) : (kind!=D3DPT_TRIANGLELIST || primitives!=1)) ||
             !vertex || !indices ||
-            vertex->locked || indices->locked || vertex->size<60 || device->stream_stride!=20) return D3DERR_INVALIDCALL;
-    const UINT offset=device->stream_offset;
+            vertex->locked || indices->locked || vertex->size<60 || device->streams[0].stride!=20) return D3DERR_INVALIDCALL;
+    const UINT offset=device->streams[0].offset;
     const INT64 first=(INT64)base+min;
     const UINT index_width=indices->index_format==D3DFMT_INDEX32 ? 4 : 2;
     const UINT64 index_limit=index_width==2 ? 0xffffu : 0xffffffffu;
@@ -732,7 +746,7 @@ static HRESULT WINAPI device_DrawIndexedPrimitive(IDirect3DDevice9 *iface,D3DPRI
     if (offset>vertex->size-60 || (INT64)offset+(INT64)base*20<0 || min>index_limit || !count ||
             count>index_limit+1-min || first<0 || first+count>(vertex->size-offset)/20 ||
             indices->size<element_bytes || start>(indices->size-element_bytes)/index_width) return D3DERR_INVALIDCALL;
-    HRESULT hr=upload_buffer(device->stream);
+    HRESULT hr=upload_buffer(device->streams[0].buffer);
     if (SUCCEEDED(hr)) hr=upload_buffer(device->indices);
     if (FAILED(hr)) return hr;
     if (strip && !device->strip_attested) {
@@ -772,9 +786,8 @@ static HRESULT WINAPI device_Reset(IDirect3DDevice9 *iface,D3DPRESENT_PARAMETERS
     /* Renderer retired the old bindings atomically when Reset committed. */
     for (UINT i=0;i<BUFFER_KIND_COUNT;i++)
         for (struct fixture_buffer *b=device->buffers[i];b;b=b->next) b->token=0;
-    bind_buffer(&device->stream,NULL);
+    release_streams(device);
     bind_buffer(&device->indices,NULL);
-    device->stream_offset=device->stream_stride=0;
     device->scene=device->fvf=device->initialized=FALSE;
     reset_transforms(device,p.EnableAutoDepthStencil);
     *parameters=p;
@@ -984,7 +997,7 @@ static HRESULT WINAPI device_DrawPrimitiveUP(IDirect3DDevice9 *iface,D3DPRIMITIV
         const void *vertices,UINT stride)
 {
     struct fixture_device *device=device_impl(iface);
-    if (D3D9_RUNTIME && (kind!=D3DPT_TRIANGLELIST || device->textures[0] || device->render_texture ||
+    if (D3D9_RUNTIME && (separate_streams(device) || kind!=D3DPT_TRIANGLELIST || device->textures[0] || device->render_texture ||
         device->state.rs[D3DRS_CULLMODE]!=D3DCULL_NONE ||
         (draw_layout(device)==XYZ_FVF && (device->state.rs[D3DRS_LIGHTING] || stride!=16 || count>65536/48 ||
           (device->state.rs[D3DRS_ZENABLE] && device->state.rs[D3DRS_ZFUNC]!=D3DCMP_LESSEQUAL))) ||
@@ -1010,8 +1023,8 @@ static HRESULT WINAPI device_DrawPrimitiveUP(IDirect3DDevice9 *iface,D3DPRIMITIV
     const HRESULT hr=legacy_status(legacy_send(device->hwnd,q));
     device->xyz.vertices=0;
     if (SUCCEEDED(hr)) {
-        bind_buffer(&device->stream,NULL);
-        device->stream_offset=device->stream_stride=0;
+        bind_buffer(&device->streams[0].buffer,NULL);
+        device->streams[0].offset=device->streams[0].stride=0;
     }
     return hr;
 }

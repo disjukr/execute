@@ -10,6 +10,7 @@ struct fixed_stage {
     DWORD coord,transform,constant,result,reserved;
     D3DMATRIX matrix;
 };
+struct fixed_attribute { DWORD vertex,offset,stride; };
 struct fixed_draw {
     DWORD vertex,index,fvf,stride,offset,kind,first,elements,min,count;
     DWORD depth,write,cull,lighting,normalize,vertex_color;
@@ -20,10 +21,11 @@ struct fixed_draw {
     DWORD pad[3];
     D3DLIGHT9 lights[FIXED_LIGHTS];
     struct fixed_stage stages[FIXED_STAGES];
+    struct fixed_attribute attributes[8];
 };
 _Static_assert(offsetof(struct fixed_draw,matrix)==32*4 &&
     offsetof(struct fixed_draw,lights)==100*4 && offsetof(struct fixed_draw,stages)==308*4 &&
-    sizeof(struct fixed_draw)==452*4,"D3D9 fixed-function draw ABI");
+    offsetof(struct fixed_draw,attributes)==452*4 && sizeof(struct fixed_draw)==476*4,"D3D9 fixed-function draw ABI");
 
 static UINT fixed_stride(DWORD fvf)
 {
@@ -117,30 +119,61 @@ static UINT primitive_elements(D3DPRIMITIVETYPE kind,UINT primitives)
     }
     return elements;
 }
+static HRESULT draw_attributes(struct fixture_device *dev,struct fixed_draw *draw,
+        const struct vertex_stream *streams,UINT limit,INT base,UINT min,UINT count)
+{
+    const struct fixture_declaration *decl=dev->declaration;
+    for (UINT slot=0;slot<ARRAYSIZE(decl->attributes);++slot) {
+        if (!decl->attributes[slot]) continue;
+        const D3DVERTEXELEMENT9 *e=decl->elements+decl->attributes[slot]-1;
+        if (e->Stream>=limit) return D3DERR_INVALIDCALL;
+        const struct vertex_stream *s=&streams[e->Stream];
+        struct fixture_buffer *vb=s->buffer;
+        UINT size=d3d_dtype_lookup[e->Type].component_count*d3d_dtype_lookup[e->Type].component_size;
+        INT64 offset=(INT64)s->offset+e->Offset+(INT64)base*s->stride;
+        if (!vb || vb->locked || !vb->staging || s->stride<size || (s->stride&3) ||
+            offset<0 || offset+((INT64)min+count-1)*s->stride+size>vb->size)
+            return D3DERR_INVALIDCALL;
+        HRESULT hr=publish_fixed_buffer(dev,vb);
+        if (FAILED(hr)) return hr;
+        draw->attributes[slot]=(struct fixed_attribute){vb->binding.name,offset,s->stride};
+    }
+    draw->vertex=draw->attributes[0].vertex;
+    return D3D_OK;
+}
 static HRESULT draw_stream(struct fixture_device *dev,D3DPRIMITIVETYPE kind,INT base,UINT min,
-        UINT count,UINT start,UINT primitives,struct fixture_buffer *vb,struct fixture_buffer *ib,
-        UINT stream_offset,UINT stride)
+        UINT count,UINT start,UINT primitives,const struct vertex_stream *streams,UINT limit,struct fixture_buffer *ib)
 {
     DWORD fvf=draw_layout(dev);
     UINT size=fixed_stride(fvf),elements=primitive_elements(kind,primitives);
-    if (!dev->scene || (!dev->initialized && !dev->render_texture) || !vb || vb->locked || !vb->staging ||
-        (ib && (ib->locked || !ib->staging)) || !size || stride<size || (stride&3) || !elements)
-        return D3DERR_INVALIDCALL;
+    if (!dev->scene || (!dev->initialized && !dev->render_texture) ||
+        (ib && (ib->locked || !ib->staging)) || !size || !elements) return D3DERR_INVALIDCALL;
     if (!ib) { min=start; count=elements; }
     else {
-        UINT limit=ib->size/(ib->index_format==D3DFMT_INDEX16 ? 2 : 4);
-        if (start>limit || elements>limit-start) return D3DERR_INVALIDCALL;
+        UINT max=ib->size/(ib->index_format==D3DFMT_INDEX16 ? 2 : 4);
+        if (start>max || elements>max-start) return D3DERR_INVALIDCALL;
     }
-    INT64 offset=stream_offset+(INT64)base*stride;
-    if (!count || offset<0 || offset+((INT64)min+count-1)*stride+size>vb->size)
-        return D3DERR_INVALIDCALL;
-    HRESULT hr=publish_fixed_buffer(dev,vb);
-    if (FAILED(hr)) return hr;
-    if (ib && FAILED(hr=publish_fixed_buffer(dev,ib))) return hr;
+    if (!count) return D3DERR_INVALIDCALL;
     struct fixed_draw draw;
-    __stosb((BYTE *)&draw,0,sizeof(draw));
-    draw.vertex=vb->binding.name; draw.index=ib ? ib->binding.name : 0;
-    draw.fvf=fvf; draw.stride=stride; draw.offset=offset;
+    UINT bytes=separate_streams(dev) ? sizeof(draw) : offsetof(struct fixed_draw,attributes);
+    __stosb((BYTE *)&draw,0,bytes);
+    HRESULT hr;
+    if (separate_streams(dev)) {
+        if (FAILED(hr=draw_attributes(dev,&draw,streams,limit,base,min,count))) return hr;
+    } else {
+        struct fixture_buffer *vb=streams->buffer;
+        UINT stride=streams->stride;
+        INT64 offset=streams->offset+(INT64)base*stride;
+        if (!vb || vb->locked || !vb->staging || stride<size || (stride&3) ||
+            offset<0 || offset+((INT64)min+count-1)*stride+size>vb->size) return D3DERR_INVALIDCALL;
+        if (FAILED(hr=publish_fixed_buffer(dev,vb))) return hr;
+        draw.vertex=vb->binding.name;
+        draw.stride=stride;
+        draw.offset=offset;
+    }
+    if (ib && FAILED(hr=publish_fixed_buffer(dev,ib))) return hr;
+    draw.index=ib ? ib->binding.name : 0;
+    draw.fvf=fvf;
     draw.kind=kind; draw.first=start; draw.elements=elements; draw.min=min; draw.count=count;
     const unsigned int *rs=dev->state.rs;
     draw.depth=dev->depth_bound && rs[D3DRS_ZENABLE] ? rs[D3DRS_ZFUNC] : 0;
@@ -159,15 +192,14 @@ static HRESULT draw_stream(struct fixture_device *dev,D3DPRIMITIVETYPE kind,INT 
         if (dev->state.lights[i].enabled) draw.lights[draw.num_lights++]=dev->state.lights[i].value;
     if (FAILED(hr=fixed_stages(dev,&draw))) return hr;
     return legacy_status(legacy_send(dev->hwnd,(struct legacy_request){
-        .command=LEGACY_FIXED_DRAW,.resource=dev->target,.bytes=sizeof(draw),.address=(UINT_PTR)&draw}));
+        .command=LEGACY_FIXED_DRAW,.resource=dev->target,.bytes=bytes,.address=(UINT_PTR)&draw}));
 }
 
 static HRESULT draw_fixed(struct fixture_device *dev,D3DPRIMITIVETYPE kind,INT base,UINT min,
         UINT count,UINT start,UINT primitives,BOOL indexed)
 {
     if (indexed && !dev->indices) return D3DERR_INVALIDCALL;
-    return draw_stream(dev,kind,base,min,count,start,primitives,dev->stream,
-                       indexed ? dev->indices : NULL,dev->stream_offset,dev->stream_stride);
+    return draw_stream(dev,kind,base,min,count,start,primitives,dev->streams,MAX_STREAMS,indexed ? dev->indices : NULL);
 }
 
 /* UP draws use transient stream data. Keep only reusable WebGL names and
@@ -176,6 +208,16 @@ static HRESULT draw_user(struct fixture_device *dev,D3DPRIMITIVETYPE kind,UINT m
         UINT primitives,const void *indices,D3DFORMAT format,const void *vertices,UINT stride)
 {
     UINT elements=primitive_elements(kind,primitives),size=fixed_stride(draw_layout(dev));
+    if (separate_streams(dev) && size) {
+        size=0;
+        const struct fixture_declaration *decl=dev->declaration;
+        for (UINT i=0;i+1<decl->count;++i) {
+            const D3DVERTEXELEMENT9 *e=decl->elements+i;
+            if (e->Stream) return D3DERR_INVALIDCALL;
+            UINT end=e->Offset+d3d_dtype_lookup[e->Type].component_count*d3d_dtype_lookup[e->Type].component_size;
+            if (size<end) size=end;
+        }
+    }
     if (!vertices || !elements || !size || stride<size || stride>256 || (stride&3)) return D3DERR_INVALIDCALL;
     UINT64 n=indices ? (UINT64)min+count : elements;
     if (!n || (n-1)*stride+size>67108864) return D3DERR_INVALIDCALL;
@@ -196,12 +238,13 @@ static HRESULT draw_user(struct fixture_device *dev,D3DPRIMITIVETYPE kind,UINT m
         ib.index_format=format;
         ib.locked=0;
     }
-    HRESULT hr=draw_stream(dev,kind,0,min,count,0,primitives,&vb,indices ? &ib : NULL,0,stride);
+    const struct vertex_stream src={&vb,0,stride};
+    HRESULT hr=draw_stream(dev,kind,0,min,count,0,primitives,&src,1,indices ? &ib : NULL);
     dev->user_vertex=vb.binding;
     if (indices) dev->user_index[wide]=ib.binding;
     if (SUCCEEDED(hr)) {
-        bind_buffer(&dev->stream,NULL);
-        dev->stream_offset=dev->stream_stride=0;
+        bind_buffer(&dev->streams[0].buffer,NULL);
+        dev->streams[0].offset=dev->streams[0].stride=0;
         if (indices) bind_buffer(&dev->indices,NULL);
     }
     return hr;

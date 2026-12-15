@@ -9,7 +9,7 @@ static void block_destroy(struct fixture_block *block)
 {
     block_hold(&block->vertex_decl,NULL);
     for (UINT i=0;i<ARRAYSIZE(block->tex);++i) block_hold(&block->tex[i],NULL);
-    block_hold(&block->vb,NULL);
+    for (UINT i=0;i<MAX_STREAMS;++i) block_hold(&block->vb[i],NULL);
     block_hold(&block->ib,NULL);
     HeapFree(GetProcessHeap(),0,block);
 }
@@ -65,10 +65,10 @@ static HRESULT WINAPI block_Capture(IDirect3DStateBlock9 *iface)
     }
     for (UINT i=0;i<ARRAYSIZE(b->tex);++i)
         if (b->textures[i]) block_hold(&b->tex[i],dev->textures[i]);
-    if (b->stream) {
-        b->offset=dev->stream_offset;
-        b->stride=dev->stream_stride;
-        block_hold(&b->vb,dev->stream);
+    for (UINT i=0;i<MAX_STREAMS;++i) if (b->streams&(1u<<i)) {
+        b->offset[i]=dev->streams[i].offset;
+        b->stride[i]=dev->streams[i].stride;
+        block_hold(&b->vb[i],dev->streams[i].buffer);
     }
     if (b->indices) block_hold(&b->ib,dev->indices);
     return D3D_OK;
@@ -114,10 +114,10 @@ static HRESULT WINAPI block_Apply(IDirect3DStateBlock9 *iface)
     }
     for (UINT i=0;i<ARRAYSIZE(b->tex);++i)
         if (b->textures[i]) bind_texture(dev,i,(struct fixture_texture *)b->tex[i]);
-    if (b->stream) {
-        bind_buffer(&dev->stream,(struct fixture_buffer *)b->vb);
-        dev->stream_offset=b->offset;
-        dev->stream_stride=b->stride;
+    for (UINT i=0;i<MAX_STREAMS;++i) if (b->streams&(1u<<i)) {
+        bind_buffer(&dev->streams[i].buffer,(struct fixture_buffer *)b->vb[i]);
+        dev->streams[i].offset=b->offset[i];
+        dev->streams[i].stride=b->stride[i];
     }
     if (b->indices) bind_buffer(&dev->indices,(struct fixture_buffer *)b->ib);
     return D3D_OK;
@@ -145,7 +145,8 @@ static HRESULT WINAPI device_CreateStateBlock(IDirect3DDevice9 *iface,D3DSTATEBL
         __stosb(b->rs,1,sizeof(b->rs));
         __stosb((BYTE *)b->stage,1,sizeof(b->stage));
         __stosb((BYTE *)b->sampler,1,sizeof(b->sampler));
-        b->material=b->viewport=b->scissor=b->decl=b->stream=b->indices=TRUE;
+        b->material=b->viewport=b->scissor=b->decl=b->indices=TRUE;
+        b->streams=(1u<<MAX_STREAMS)-1;
         __stosb(b->textures,1,sizeof(b->textures));
         b->transforms=0x7ff;
     } else {

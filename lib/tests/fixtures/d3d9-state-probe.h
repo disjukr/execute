@@ -70,6 +70,8 @@ static void check_d3d9_blocks(IDirect3DDevice9 *dev)
         IDirect3DStateBlock9_Capture(all)!=D3DERR_INVALIDCALL ||
         FAILED(IDirect3DDevice9_SetRenderState(dev,D3DRS_ZWRITEENABLE,FALSE)) ||
         FAILED(IDirect3DDevice9_SetStreamSource(dev,0,vb,4,32)) ||
+        FAILED(IDirect3DDevice9_SetStreamSource(dev,15,vb,8,4)) ||
+        IDirect3DDevice9_SetStreamSource(dev,16,vb,0,4)!=D3DERR_INVALIDCALL ||
         FAILED(IDirect3DDevice9_GetRenderState(dev,D3DRS_ZWRITEENABLE,&value)) || !value ||
         FAILED(IDirect3DDevice9_EndStateBlock(dev,&recorded))) ExitProcess(964);
     IDirect3DVertexBuffer9_Release(vb);
@@ -80,11 +82,16 @@ static void check_d3d9_blocks(IDirect3DDevice9 *dev)
         FAILED(IDirect3DDevice9_GetStreamSource(dev,0,&stream,&offset,&stride)) ||
         stream!=vb || offset!=4 || stride!=32) ExitProcess(965);
     IDirect3DVertexBuffer9_Release(stream);
+    if (FAILED(IDirect3DDevice9_SetStreamSource(dev,0,NULL,0,0)) ||
+        FAILED(IDirect3DDevice9_GetStreamSource(dev,15,&stream,&offset,&stride)) ||
+        stream!=vb || offset!=8 || stride!=4) ExitProcess(988);
+    IDirect3DVertexBuffer9_Release(stream);
     if (FAILED(IDirect3DStateBlock9_Apply(all)) || FAILED(IDirect3DStateBlock9_Capture(recorded)) ||
         FAILED(IDirect3DDevice9_SetRenderState(dev,D3DRS_ZWRITEENABLE,FALSE)) ||
         FAILED(IDirect3DStateBlock9_Apply(recorded)) ||
         FAILED(IDirect3DDevice9_GetRenderState(dev,D3DRS_ZWRITEENABLE,&value)) || !value ||
         FAILED(IDirect3DDevice9_GetStreamSource(dev,0,&stream,&offset,&stride)) || stream ||
+        FAILED(IDirect3DDevice9_GetStreamSource(dev,15,&stream,&offset,&stride)) || stream ||
         IDirect3DStateBlock9_Release(recorded) || IDirect3DStateBlock9_Release(all)) ExitProcess(966);
 }
 
@@ -135,6 +142,30 @@ static void check_d3d9_mesh(IDirect3DDevice9 *dev)
         FAILED(IDirect3DDevice9_GetStreamSource(dev,0,&stream,&offset,&stride)) || stream ||
         FAILED(IDirect3DDevice9_GetIndices(dev,&current)) || current!=ib) ExitProcess(982);
     IDirect3DIndexBuffer9_Release(current);
+    const D3DVERTEXELEMENT9 split[]={
+        {0,0,D3DDECLTYPE_FLOAT3,0,D3DDECLUSAGE_POSITION,0},
+        {0,24,D3DDECLTYPE_FLOAT2,0,D3DDECLUSAGE_TEXCOORD,0},
+        {1,0,D3DDECLTYPE_D3DCOLOR,0,D3DDECLUSAGE_COLOR,0},
+        D3DDECL_END()
+    };
+    IDirect3DVertexDeclaration9 *decl;
+    IDirect3DVertexBuffer9 *diffuse;
+    DWORD *colors;
+    if (FAILED(IDirect3DDevice9_CreateVertexDeclaration(dev,split,&decl)) ||
+        FAILED(IDirect3DDevice9_SetVertexDeclaration(dev,decl)) ||
+        FAILED(IDirect3DDevice9_CreateVertexBuffer(dev,16,0,0,D3DPOOL_MANAGED,&diffuse,NULL)) ||
+        FAILED(IDirect3DVertexBuffer9_Lock(diffuse,0,16,(void **)&colors,0))) ExitProcess(989);
+    for (UINT i=0;i<4;++i) colors[i]=0xff10ffff;
+    if (FAILED(IDirect3DVertexBuffer9_Unlock(diffuse)) ||
+        FAILED(IDirect3DDevice9_SetStreamSource(dev,0,vb,65536,32)) ||
+        IDirect3DDevice9_DrawIndexedPrimitive(dev,D3DPT_TRIANGLELIST,0,0,4,0,2)!=D3DERR_INVALIDCALL ||
+        FAILED(IDirect3DDevice9_SetStreamSource(dev,1,diffuse,4,4)) ||
+        IDirect3DDevice9_DrawIndexedPrimitive(dev,D3DPT_TRIANGLELIST,0,0,4,0,2)!=D3DERR_INVALIDCALL ||
+        FAILED(IDirect3DDevice9_SetStreamSource(dev,1,diffuse,0,4)) ||
+        FAILED(IDirect3DDevice9_DrawIndexedPrimitive(dev,D3DPT_TRIANGLELIST,0,0,4,0,2)) ||
+        FAILED(IDirect3DDevice9_SetStreamSource(dev,1,NULL,0,0)) ||
+        FAILED(IDirect3DDevice9_SetFVF(dev,layout)) ||
+        IDirect3DVertexBuffer9_Release(diffuse) || IDirect3DVertexDeclaration9_Release(decl)) ExitProcess(990);
     IDirect3DTexture9 *bc;
     RECT unaligned={1,0,8,4},block={4,0,8,4};
     if (FAILED(IDirect3DDevice9_CreateTexture(dev,8,4,0,0,D3DFMT_DXT1,D3DPOOL_MANAGED,&bc,NULL)) ||
