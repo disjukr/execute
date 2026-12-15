@@ -59,6 +59,7 @@ node dev/windows-host-exit.test.mjs --terminal-ui $terminal
 node dev/windows-host-exit.test.mjs --terminal-powershell $terminal
 node dev/windows-host-exit.test.mjs --terminal-tabs $terminal
 node dev/windows-host-exit.test.mjs --terminal-menu $terminal
+node dev/windows-host-exit.test.mjs --terminal-panes $terminal
 ```
 
 The first command opens a Command Prompt tab and compares the pixels of
@@ -71,11 +72,14 @@ It checks that closing the second tab preserves the first shell and that
 the first shell still responds. The fourth drags, maximizes, minimizes and
 restores the window, checks the profile chevron, selects Windows PowerShell
 from the first menu entry and verifies that `8*9` prints `72`. The tab and
-menu tests assume the standard top tab strip at 96 DPI.
+menu tests assume the standard top tab strip at 96 DPI. The fifth opens
+two Command Prompts side by side, verifies calculations in both panes,
+recalls a command with Up and Enter, exits the right shell, and checks
+that the left pane expands and still accepts input.
 The tests redirect roaming AppData to a temporary directory, verify commands
 saved there by PSReadLine when running PowerShell and remove the directory
 after each run.
-All four require WebGPU. Set `EXECUTE_TEST_STARTUP=timing` for the prompt
+All five require WebGPU. Set `EXECUTE_TEST_STARTUP=timing` for the prompt
 and interaction timings or `EXECUTE_TEST_STARTUP=profile` for worker details.
 
 On Windows 11 with Calculator installed, run

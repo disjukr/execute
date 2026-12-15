@@ -105,7 +105,7 @@ async function checkCaption(call, evaluate, poll, state, timeoutMs) {
   return moved;
 }
 
-export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, startup, powerShell, tabs, menu}) {
+export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, startup, powerShell, tabs, menu, panes}) {
   const title = powerShell ? "powershell" : "cmd.exe";
   const began = performance.now();
   startup?.mark("start");
@@ -137,12 +137,16 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
     if (output.exceptionDetails) throw Error(output.exceptionDetails.text);
     return output.result.value;
   };
-  const rows = async (full = false, profileMenu = false) => {
+  const rows = async (full = false, profileMenu = false, pane = panes && "right") => {
     const {rect} = await state();
     if (!rect) return [];
     const clip = {x:Math.max(0,Math.floor(rect.x)),y:Math.max(0,Math.floor(rect.y + 41)),
       width:Math.min(560,Math.floor(rect.width - 32)), height:full ? Math.floor(rect.height - 42) : tabs ? 260 : 180, scale:1};
     if (profileMenu) { clip.x=Math.floor(rect.x+295); clip.width=225; }
+    if (pane) {
+      clip.width = Math.floor(rect.width / 2) - 40;
+      if (pane === "right") clip.x = Math.floor(rect.x + rect.width / 2) + 6;
+    }
     return (await captureRows(clip)).filter(row => row.bottom - row.top > 4);
   };
   const screenshot = process.env.EXECUTE_TEST_GUEST_SCREENSHOT;
@@ -157,7 +161,19 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
     startup?.mark("prompt");
     assert.ok((await state()).clientCaption, "Terminal owns its tab strip and caption");
     const ready = performance.now();
-    await click(call, rect.x + rect.width/2, rect.y + rect.height/2);
+    const focus = async fraction => {
+      await click(call, rect.x + rect.width*fraction, rect.y + rect.height/2);
+      if (panes) {
+        // A click is queued asynchronously. Wait for XAML to draw the caret
+        // at the target prompt before sending a burst of keyboard input.
+        const side = fraction < 0.5 ? "left" : "right";
+        await poll(`${side} pane has a caret`, async () => {
+          const prompt = (await rows(false, false, side)).at(-1);
+          return prompt && prompt.bottom - prompt.top >= 16;
+        }, guestTimeoutMs);
+      }
+    };
+    await focus(panes ? 0.75 : 0.5);
     await typeExpression(call, powerShell ? "6*7" : "set /a 6*7");
     startup?.mark("sent");
     const hasResult = (lines,i) => {
@@ -175,6 +191,44 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
     }, guestTimeoutMs);
     startup?.mark("result");
     const end = performance.now();
+    if (panes) {
+      const left = () => rows(false, false, "left");
+      const matches = (lines, i) => lines.length === i+2 && hasResult(lines,i) &&
+        lines[i].pixels === lines[0].pixels;
+      const split = async () => {
+        const marks = await captureRows({x:Math.floor(rect.x + rect.width / 2)-12,
+          y:Math.floor(rect.y + rect.height / 2), width:24, height:32, scale:1});
+        return marks.some(r => r.top===0 && r.bottom===31);
+      };
+      assert.ok(await split(), "the two terminals have a vertical divider");
+      assert.equal((await left()).length, 2, "typing in the right pane leaves the left prompt alone");
+      await focus(0.25);
+      await typeExpression(call, "set /a 8*9");
+      const first = await poll("72 in the left pane", async () => {
+        const lines = await left();
+        return matches(lines,2) && lines[2];
+      }, guestTimeoutMs);
+      assert.ok(matches(await rows(),2), "left input did not affect the right pane");
+      startup?.mark("leftResult");
+      // Let the console host recall and run the previous command.
+      for (const type of ["rawKeyDown", "keyUp"])
+        await call("Input.dispatchKeyEvent", {type, key:"ArrowUp", code:"ArrowUp", windowsVirtualKeyCode:38,
+          nativeVirtualKeyCode:38});
+      await typeExpression(call, "");
+      await poll("Up and Enter repeated 72 in the left pane", async () =>
+        matches(await left(),4), guestTimeoutMs);
+      startup?.mark("history");
+      await focus(0.75);
+      await typeExpression(call, "exit");
+      await poll("remaining pane fills the window after exit", async () => {
+        const lines = await left();
+        return lines[4]?.pixels === first.pixels && matches(lines,4) &&
+          !(await split()) && !(await rows()).length;
+      }, guestTimeoutMs);
+      await typeExpression(call, "set /a 8*9");
+      await poll("resized pane accepts input", async () => matches(await left(),6), guestTimeoutMs);
+      startup?.mark("resizedResult");
+    }
     if (powerShell) {
       // Start with no arguments. Only after the first result is visible,
       // let PowerShell resolve and launch a child by name. Its stdout

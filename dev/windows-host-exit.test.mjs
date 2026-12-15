@@ -18,7 +18,8 @@ const calculatorUI = process.argv[2] === "--calculator-ui";
 const terminalTabs = process.argv[2] === "--terminal-tabs";
 const terminalPowerShell = terminalTabs || process.argv[2] === "--terminal-powershell";
 const terminalMenu = process.argv[2] === "--terminal-menu";
-const terminalUI = terminalMenu || terminalPowerShell || process.argv[2] === "--terminal-ui";
+const terminalPanes = process.argv[2] === "--terminal-panes";
+const terminalUI = terminalPanes || terminalMenu || terminalPowerShell || process.argv[2] === "--terminal-ui";
 if (terminalUI && !process.argv[3]) throw Error(`${process.argv[2]} requires a WindowsTerminal.exe package path`);
 const calculatorHandoff = calculatorUI || calculatorModel || process.argv[2] === "--calculator-handoff";
 const nativeRuntime = process.argv[2] === "--native-runtime";
@@ -128,9 +129,13 @@ try {
   for (const key of Object.keys(process.env))
     if (key.startsWith("EXECUTE_WINDOWS_")) delete process.env[key];
   process.env.EXECUTE_WINDOWS_EXE = target ?? missing;
-  if (terminalUI) process.env.EXECUTE_WINDOWS_ARGS = JSON.stringify(terminalPowerShell ? [] : [
-    "-w", "new", "new-tab", join(process.env.windir, "System32", "cmd.exe"), "/d", "/k", "echo 42",
-  ]);
+  if (terminalUI) {
+    const cmd = [join(process.env.windir, "System32", "cmd.exe"), "/d", "/k"];
+    process.env.EXECUTE_WINDOWS_ARGS = JSON.stringify(terminalPowerShell ? [] : [
+      "-w", "new", "new-tab", ...cmd, terminalPanes ? "echo 72" : "echo 42",
+      ...(terminalPanes ? [";", "split-pane", "-V", ...cmd, "echo 42"] : []),
+    ]);
+  }
   if (probe && process.env.EXECUTE_TEST_GUEST_ARGS)
     process.env.EXECUTE_WINDOWS_ARGS = process.env.EXECUTE_TEST_GUEST_ARGS;
   process.env.EXECUTE_WINDOWS_WRITE_ROOT = scratch;
@@ -363,7 +368,8 @@ try {
   }
   if (terminalUI) {
     const { checkTerminal } = await import("./windows-terminal-ui.mjs");
-    await checkTerminal({ call, evaluate, poll, guestTimeoutMs, url, startup, powerShell: terminalPowerShell, tabs: terminalTabs, menu: terminalMenu });
+    await checkTerminal({ call, evaluate, poll, guestTimeoutMs, url, startup, powerShell: terminalPowerShell,
+      tabs: terminalTabs, menu: terminalMenu, panes: terminalPanes });
     if (terminalPowerShell || terminalMenu) {
       const roots = (await readdir(scratch)).filter(name => name.startsWith("roaming-"));
       assert.equal(roots.length, 1);
