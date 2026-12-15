@@ -167,6 +167,30 @@ static void check_d3d9_mesh(IDirect3DDevice9 *dev)
         IDirect3DVertexBuffer9_Release(vb)) ExitProcess(979);
 }
 
+static void check_d3d9_fullscreen(IDirect3DDevice9 *dev,HWND hwnd,D3DDISPLAYMODE display,
+        D3DPRESENT_PARAMETERS original)
+{
+    D3DPRESENT_PARAMETERS mode=original;
+    mode.Windowed=FALSE;
+    mode.BackBufferWidth=display.Width;
+    mode.BackBufferHeight=display.Height;
+    mode.BackBufferCount=1;
+    mode.FullScreen_RefreshRateInHz=display.RefreshRate;
+    RECT before,client;
+    D3DVIEWPORT9 vp;
+    if (!GetWindowRect(hwnd,&before) || FAILED(IDirect3DDevice9_Reset(dev,&mode)) ||
+        FAILED(IDirect3DDevice9_GetViewport(dev,&vp)) ||
+        vp.Width!=display.Width || vp.Height!=display.Height ||
+        !GetClientRect(hwnd,&client) || client.right!=display.Width || client.bottom!=display.Height)
+        ExitProcess(988);
+    mode.BackBufferWidth++;
+    if (IDirect3DDevice9_Reset(dev,&mode)!=D3DERR_INVALIDCALL) ExitProcess(989);
+    if (FAILED(IDirect3DDevice9_GetViewport(dev,&vp)) || vp.Width!=display.Width) ExitProcess(990);
+    if (FAILED(IDirect3DDevice9_Reset(dev,&original)) || !GetWindowRect(hwnd,&client)) ExitProcess(991);
+    if (client.left!=before.left || client.top!=before.top) ExitProcess(992);
+    if (client.right!=before.right || client.bottom!=before.bottom) ExitProcess(993);
+}
+
 static void check_render_texture(IDirect3DDevice9 *dev)
 {
     IDirect3DTexture9 *texture;

@@ -49,8 +49,8 @@ static HRESULT WINAPI factory_CheckDeviceType(IDirect3D9 *iface,UINT adapter,D3D
         D3DFORMAT display,D3DFORMAT back,BOOL windowed)
 {
     if (adapter) return D3DERR_INVALIDCALL;
-    if (type!=D3DDEVTYPE_HAL || !windowed || display!=D3DFMT_X8R8G8B8) return D3DERR_NOTAVAILABLE;
-    return back==D3DFMT_UNKNOWN || back==display ? D3D_OK : D3DERR_NOTAVAILABLE;
+    if (type!=D3DDEVTYPE_HAL || (!windowed && !D3D9_RUNTIME) || display!=D3DFMT_X8R8G8B8) return D3DERR_NOTAVAILABLE;
+    return (windowed && back==D3DFMT_UNKNOWN) || back==display ? D3D_OK : D3DERR_NOTAVAILABLE;
 }
 
 static UINT texture_pixel_bytes(D3DFORMAT format);
@@ -99,7 +99,7 @@ static HRESULT WINAPI factory_CheckDeviceMultiSampleType(IDirect3D9 *iface,UINT 
         D3DFORMAT fmt,BOOL windowed,D3DMULTISAMPLE_TYPE samples,DWORD *quality)
 {
     if (adapter || (UINT)samples>D3DMULTISAMPLE_16_SAMPLES) return D3DERR_INVALIDCALL;
-    if (!windowed || type!=D3DDEVTYPE_HAL || samples ||
+    if ((!windowed && !D3D9_RUNTIME) || type!=D3DDEVTYPE_HAL || samples ||
         (fmt!=D3DFMT_X8R8G8B8 && fmt!=D3DFMT_D24S8)) return D3DERR_NOTAVAILABLE;
     if (quality) *quality=1;
     return D3D_OK;

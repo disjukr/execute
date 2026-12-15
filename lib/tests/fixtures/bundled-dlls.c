@@ -1996,7 +1996,10 @@ void start(void)
     if (SUCCEEDED(IDirect3D9_EnumAdapterModes(d3d,0,display.Format,1,&enumerated))) ExitProcess(927);
     if (FAILED(IDirect3D9_GetDeviceCaps(d3d,0,D3DDEVTYPE_HAL,&caps)) || caps.DeviceType!=D3DDEVTYPE_HAL) ExitProcess(928);
     if (FAILED(IDirect3D9_CheckDeviceType(d3d,0,D3DDEVTYPE_HAL,display.Format,D3DFMT_UNKNOWN,TRUE))) ExitProcess(929);
-    if (SUCCEEDED(IDirect3D9_CheckDeviceType(d3d,0,D3DDEVTYPE_HAL,display.Format,display.Format,FALSE))) ExitProcess(930);
+    if (FAILED(IDirect3D9_CheckDeviceType(d3d,0,D3DDEVTYPE_HAL,display.Format,display.Format,FALSE)) ||
+        SUCCEEDED(IDirect3D9_CheckDeviceType(d3d,0,D3DDEVTYPE_HAL,display.Format,D3DFMT_UNKNOWN,FALSE)) ||
+        FAILED(IDirect3D9_CheckDeviceMultiSampleType(d3d,0,D3DDEVTYPE_HAL,display.Format,FALSE,
+            D3DMULTISAMPLE_NONE,&quality)) || quality!=1) ExitProcess(930);
     if (FAILED(IDirect3D9_CheckDepthStencilMatch(d3d,0,D3DDEVTYPE_HAL,display.Format,display.Format,D3DFMT_D24S8))) ExitProcess(931);
     if (FAILED(IDirect3D9_CheckDeviceFormat(d3d,0,D3DDEVTYPE_HAL,display.Format,D3DUSAGE_QUERY_FILTER,
                                             D3DRTYPE_TEXTURE,D3DFMT_A8R8G8B8)) ||
@@ -2082,6 +2085,7 @@ void start(void)
         check_d3d9_blocks(device);
         check_d3d9_mesh(device);
         check_render_texture(device);
+        check_d3d9_fullscreen(device,hwnd,display,pp);
         if (FAILED(IDirect3DDevice9_Reset(device,&pp))) ExitProcess(936);
         check_d3d9_state(device);
         IDirect3DTexture9 *tex;

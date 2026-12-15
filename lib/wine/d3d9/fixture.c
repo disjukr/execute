@@ -130,6 +130,9 @@ struct fixture_device {
     LONG refs;
     UINT target;
     HWND hwnd;
+    BOOL fullscreen;
+    RECT original_rect;
+    LONG original_style,original_exstyle;
     BOOL scene,initialized,strip_attested,scissor_attested,viewport_attested;
     DWORD fvf;
     struct fixed_state state;
@@ -231,6 +234,44 @@ static void bind_buffer(struct fixture_buffer **binding,struct fixture_buffer *n
 static void bind_declaration(struct fixture_device *,struct fixture_declaration *);
 static void unbind_textures(struct fixture_device *);
 static UINT sampler_slot(DWORD sampler);
+#include "wine-d3d9-fullscreen.inc"
+
+/* D3D9 owns the guest window during fullscreen presentation. Only the
+ * virtual monitor's current mode is enumerated. Do not change the host
+ * resolution, enter the browser Fullscreen API, or capture desktop input. */
+static void fullscreen_window(struct fixture_device *dev,const D3DPRESENT_PARAMETERS *p)
+{
+    BOOL enter=p && !p->Windowed;
+    if (!D3D9_RUNTIME || (!enter && !dev->fullscreen) || !IsWindow(dev->hwnd)) return;
+    HWND h=dev->hwnd;
+    UINT flags=SWP_FRAMECHANGED|SWP_NOACTIVATE|SWP_NOZORDER;
+    LONG style=GetWindowLongW(h,GWL_STYLE),ex=GetWindowLongW(h,GWL_EXSTYLE);
+    if (enter) {
+        if (!dev->fullscreen) {
+            if (!GetWindowRect(h,&dev->original_rect)) return;
+            dev->original_style=style;
+            dev->original_exstyle=ex;
+            dev->fullscreen=TRUE;
+        }
+        if (style!=fullscreen_style(style)) SetWindowLongW(h,GWL_STYLE,fullscreen_style(style));
+        if (ex!=fullscreen_exstyle(ex)) SetWindowLongW(h,GWL_EXSTYLE,fullscreen_exstyle(ex));
+        SetWindowPos(h,NULL,0,0,p->BackBufferWidth,p->BackBufferHeight,flags|SWP_SHOWWINDOW);
+    } else {
+        /* Match wined3d's restore rule. Preserve visibility/topmost changes
+         * and do not overwrite styles the application changed itself. */
+        dev->fullscreen=FALSE;
+        LONG old=dev->original_style,old_ex=dev->original_exstyle;
+        /* NTUSER also forces WS_CLIPSIBLINGS on top-level style writes. */
+        old^=(old^style)&(WS_VISIBLE|WS_CLIPSIBLINGS);
+        old_ex^=(old_ex^ex)&WS_EX_TOPMOST;
+        if (style!=fullscreen_style(old) || ex!=fullscreen_exstyle(old_ex)) return;
+        if (style!=old) SetWindowLongW(h,GWL_STYLE,old);
+        if (ex!=old_ex) SetWindowLongW(h,GWL_EXSTYLE,old_ex);
+        RECT r=dev->original_rect;
+        SetWindowPos(h,NULL,r.left,r.top,r.right-r.left,r.bottom-r.top,flags);
+    }
+}
+
 static ULONG WINAPI device_Release(IDirect3DDevice9 *iface)
 {
     struct fixture_device *device=device_impl(iface);
@@ -242,6 +283,7 @@ static ULONG WINAPI device_Release(IDirect3DDevice9 *iface)
         bind_declaration(device,NULL);
         unbind_textures(device);
         legacy_send(device->hwnd,(struct legacy_request){.command=LEGACY_CLOSE,.resource=device->target});
+        fullscreen_window(device,NULL);
         IDirect3D9_Release(device->parent);
         HeapFree(GetProcessHeap(),0,device);
     }
@@ -279,19 +321,27 @@ static BOOL WINAPI device_GetSoftwareVertexProcessing(IDirect3DDevice9 *iface)
 #include "d3d9-texture.h"
 #include "d3d9-declaration.h"
 
-/* Windowed DISCARD supports the desktop's X8 surface and a single D24S8
+/* DISCARD supports the desktop's X8 surface and a single D24S8
  * attachment. Compute implicit fields before contacting the renderer and
  * only publish them to the application once allocation succeeds. */
 static BOOL window_parameters(HWND hwnd,D3DPRESENT_PARAMETERS *p)
 {
-    if ((p->hDeviceWindow && p->hDeviceWindow!=hwnd) || !p->Windowed ||
+    if ((p->hDeviceWindow && p->hDeviceWindow!=hwnd) ||
             (p->BackBufferFormat!=D3DFMT_UNKNOWN && p->BackBufferFormat!=D3DFMT_X8R8G8B8) ||
             p->BackBufferCount>3 || p->MultiSampleType!=D3DMULTISAMPLE_NONE || p->MultiSampleQuality ||
             p->SwapEffect!=D3DSWAPEFFECT_DISCARD ||
             (p->EnableAutoDepthStencil && p->AutoDepthStencilFormat!=D3DFMT_D24S8) ||
             /* DISCARD_DEPTHSTENCIL permits undefined depth after Present. */
-            (p->Flags&~D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL) || p->FullScreen_RefreshRateInHz || p->PresentationInterval!=D3DPRESENT_INTERVAL_IMMEDIATE)
+            (p->Flags&~D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL) || p->PresentationInterval!=D3DPRESENT_INTERVAL_IMMEDIATE)
         return FALSE;
+    if (!p->Windowed) {
+        D3DDISPLAYMODE mode;
+        if (!D3D9_RUNTIME || FAILED(factory_GetAdapterDisplayMode(NULL,0,&mode)) ||
+            mode.Width!=p->BackBufferWidth || mode.Height!=p->BackBufferHeight ||
+            mode.Format!=p->BackBufferFormat ||
+            (p->FullScreen_RefreshRateInHz && p->FullScreen_RefreshRateInHz!=mode.RefreshRate))
+            return FALSE;
+    } else if (p->FullScreen_RefreshRateInHz) return FALSE;
     if (!p->BackBufferWidth || !p->BackBufferHeight) {
         RECT client;
         if (!GetClientRect(hwnd,&client)) return FALSE;
@@ -357,6 +407,7 @@ static HRESULT WINAPI factory_CreateDevice(IDirect3D9 *iface,UINT adapter,D3DDEV
     device->viewport=(D3DVIEWPORT9){0,0,p.BackBufferWidth,p.BackBufferHeight,0.0f,1.0f};
     device->scissor=(RECT){0,0,(LONG)p.BackBufferWidth,(LONG)p.BackBufferHeight};
     IDirect3D9_AddRef(iface);
+    fullscreen_window(device,&p);
     *out=&device->iface;
     return D3D_OK;
 }
@@ -719,6 +770,7 @@ static HRESULT WINAPI device_Reset(IDirect3DDevice9 *iface,D3DPRESENT_PARAMETERS
     device->scene=device->fvf=device->initialized=FALSE;
     reset_transforms(device,p.EnableAutoDepthStencil);
     *parameters=p;
+    fullscreen_window(device,&p);
     return D3D_OK;
 }
 static HRESULT WINAPI device_BeginScene(IDirect3DDevice9 *iface)
