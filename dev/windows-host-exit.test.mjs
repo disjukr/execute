@@ -17,7 +17,8 @@ const calculatorModel = process.argv[2] === "--calculator-model";
 const calculatorUI = process.argv[2] === "--calculator-ui";
 const terminalTabs = process.argv[2] === "--terminal-tabs";
 const terminalPowerShell = terminalTabs || process.argv[2] === "--terminal-powershell";
-const terminalUI = terminalPowerShell || process.argv[2] === "--terminal-ui";
+const terminalMenu = process.argv[2] === "--terminal-menu";
+const terminalUI = terminalMenu || terminalPowerShell || process.argv[2] === "--terminal-ui";
 if (terminalUI && !process.argv[3]) throw Error(`${process.argv[2]} requires a WindowsTerminal.exe package path`);
 const calculatorHandoff = calculatorUI || calculatorModel || process.argv[2] === "--calculator-handoff";
 const nativeRuntime = process.argv[2] === "--native-runtime";
@@ -362,14 +363,16 @@ try {
   }
   if (terminalUI) {
     const { checkTerminal } = await import("./windows-terminal-ui.mjs");
-    await checkTerminal({ call, evaluate, poll, guestTimeoutMs, url, startup, powerShell: terminalPowerShell, tabs: terminalTabs });
-    if (terminalPowerShell) {
+    await checkTerminal({ call, evaluate, poll, guestTimeoutMs, url, startup, powerShell: terminalPowerShell, tabs: terminalTabs, menu: terminalMenu });
+    if (terminalPowerShell || terminalMenu) {
       const roots = (await readdir(scratch)).filter(name => name.startsWith("roaming-"));
       assert.equal(roots.length, 1);
       const history = await readFile(join(scratch, roots[0], "Microsoft", "Windows",
         "PowerShell", "PSReadLine", "ConsoleHost_history.txt"), "utf8");
       const commands = history.replace(/^\uFEFF/, "").split(/\r?\n/);
-      for (const command of ["6*7", "cmd /d /c echo 42", ...(terminalTabs ? ["8*9", "9*9"] : [])])
+      const expected = terminalMenu ? ["8*9", "72"] :
+        ["6*7", "cmd /d /c echo 42", ...(terminalTabs ? ["8*9", "9*9"] : [])];
+      for (const command of expected)
         assert.ok(commands.includes(command), "Missing PSReadLine history entry for " + command);
     }
     assert.deepEqual(exceptions, []);

@@ -58,6 +58,7 @@ $terminal = Join-Path (Get-AppxPackage Microsoft.WindowsTerminal).InstallLocatio
 node dev/windows-host-exit.test.mjs --terminal-ui $terminal
 node dev/windows-host-exit.test.mjs --terminal-powershell $terminal
 node dev/windows-host-exit.test.mjs --terminal-tabs $terminal
+node dev/windows-host-exit.test.mjs --terminal-menu $terminal
 ```
 
 The first command opens a Command Prompt tab and compares the pixels of
@@ -67,11 +68,14 @@ checks the arithmetic result against the output of a child `cmd.exe`.
 The third also clicks the XAML new-tab button, verifies a different result
 in the second shell, scrolls through `1..42`, and switches between both tabs.
 It checks that closing the second tab preserves the first shell and that
-the first shell still responds. It assumes the standard top tab strip at 96 DPI.
-The tests redirect roaming AppData to a temporary directory. Both PowerShell
-tests verify the commands saved by PSReadLine there. The directory is removed
+the first shell still responds. The fourth drags, maximizes, minimizes and
+restores the window, checks the profile chevron, selects Windows PowerShell
+from the first menu entry and verifies that `8*9` prints `72`. The tab and
+menu tests assume the standard top tab strip at 96 DPI.
+The tests redirect roaming AppData to a temporary directory, verify commands
+saved there by PSReadLine when running PowerShell and remove the directory
 after each run.
-All three require WebGPU. Set `EXECUTE_TEST_STARTUP=timing` for the prompt
+All four require WebGPU. Set `EXECUTE_TEST_STARTUP=timing` for the prompt
 and interaction timings or `EXECUTE_TEST_STARTUP=profile` for worker details.
 
 On Windows 11 with Calculator installed, run

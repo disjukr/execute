@@ -66,7 +66,44 @@ function powerShellPrompt(lines) {
     prompt.end > 40 && prompt.end < lines[1].end && {prompt};
 }
 
-export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, startup, powerShell, tabs}) {
+async function checkCaption(call, evaluate, poll, state, timeoutMs) {
+  const {rect} = await state();
+  const x=rect.x+550, y=rect.y+22;
+  // Move by the same amount a user drags, including both intermediate
+  // motion and the final coordinates after pointer capture.
+  const drag = (type,dx,dy,buttons) => call("Input.dispatchMouseEvent", {
+    type, x:x+dx, y:y+dy, button:"left", buttons, clickCount:1,
+  });
+  await drag("mouseMoved",0,0,0);
+  await drag("mousePressed",0,0,1);
+  await drag("mouseMoved",16,10,1);
+  await drag("mouseReleased",16,10,0);
+  const matches = (r,expected) => r && Object.keys(expected).every(k=>r[k]===expected[k]);
+  const moved = {...rect,x:rect.x+16,y:rect.y+10};
+  await poll("guest caption dragged", async () => matches((await state()).rect,moved), timeoutMs);
+  const button = (r,offset) => click(call, r.x+r.width-offset, r.y+22);
+  await button(moved,69);
+  const max = await poll("guest caption maximized", async () => {
+    const {rect} = await state();
+    return rect && rect.width>moved.width && rect;
+  }, timeoutMs);
+  await button(max,69);
+  const restored = async () => matches((await state()).rect,moved);
+  await poll("pre-maximize position",restored,timeoutMs);
+  await button(moved,115);
+  const task = await poll("minimized Terminal and its taskbar button", async () => {
+    if ((await state()).rect) return;
+    return evaluate(`(() => {
+      const r=document.querySelector(".execute-task")?.getBoundingClientRect();
+      return r?.width && {x:r.x+r.width/2,y:r.y+r.height/2};
+    })()`);
+  }, timeoutMs);
+  await click(call,task.x,task.y);
+  await poll("restored Terminal at the dragged position",restored,timeoutMs);
+  return moved;
+}
+
+export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, startup, powerShell, tabs, menu}) {
   const title = powerShell ? "powershell" : "cmd.exe";
   const began = performance.now();
   startup?.mark("start");
@@ -75,7 +112,8 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
     const current = await evaluate(`(() => {
       const error = document.querySelector("header [role=alert], header [role=status]")?.textContent;
       const frame = Array.from(document.querySelectorAll(".execute-window")).find(w =>
-        w.clientWidth > 300 && w.textContent.toLowerCase().includes(${JSON.stringify(title)}));
+        w.clientWidth > 300 && (w.textContent.toLowerCase().includes(${JSON.stringify(title)}) ||
+          (${!!menu} && w.textContent.toLowerCase().includes("powershell"))));
       const r = frame?.querySelector(":scope > canvas")?.getBoundingClientRect();
       return { error, clientCaption: frame?.querySelector(":scope > .execute-caption")?.hidden,
         family: document.querySelector("main")?.dataset.guestPackage,
@@ -90,16 +128,20 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
   }, guestTimeoutMs);
   startup?.mark("display");
   assert.match(family, /^Microsoft\.WindowsTerminal(?:Preview)?_8wekyb3d8bbwe$/i);
-  const rows = async (full = false) => {
-    const {rect} = await state();
-    if (!rect) return [];
-    const clip = {x:Math.max(0,Math.floor(rect.x)),y:Math.max(0,Math.floor(rect.y + 41)),
-      width:Math.min(560,Math.floor(rect.width - 32)), height:full ? Math.floor(rect.height - 42) : tabs ? 260 : 180, scale:1};
+  const captureRows = async clip => {
     const {data} = await call("Page.captureScreenshot", {format:"png",clip});
     const output = await call("Runtime.evaluate", { returnByValue:true, awaitPromise:true,
       expression:"(" + textRows.toString() + ")(" + JSON.stringify(data) + ")" });
     if (output.exceptionDetails) throw Error(output.exceptionDetails.text);
-    return output.result.value.filter(row => row.bottom - row.top > 4);
+    return output.result.value;
+  };
+  const rows = async (full = false, profileMenu = false) => {
+    const {rect} = await state();
+    if (!rect) return [];
+    const clip = {x:Math.max(0,Math.floor(rect.x)),y:Math.max(0,Math.floor(rect.y + 41)),
+      width:Math.min(560,Math.floor(rect.width - 32)), height:full ? Math.floor(rect.height - 42) : tabs ? 260 : 180, scale:1};
+    if (profileMenu) { clip.x=Math.floor(rect.x+295); clip.width=225; }
+    return (await captureRows(clip)).filter(row => row.bottom - row.top > 4);
   };
   const screenshot = process.env.EXECUTE_TEST_GUEST_SCREENSHOT;
   try {
@@ -193,6 +235,40 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
         }, guestTimeoutMs);
         startup?.mark("restoredResult");
       }
+    }
+    if (menu) {
+      const moved = await checkCaption(call, evaluate, poll, state, guestTimeoutMs);
+      startup?.mark("frameRestored");
+      // The chevron is an animated XAML shape. A missing Offset leaves
+      // only a clipped dot in the top left corner of its 12 px viewport.
+      await poll("centered profile chevron", async () => {
+        const marks = await captureRows({x:moved.x+293,y:moved.y+18,width:12,height:12,scale:1});
+        return marks.some(r => r.top>=2 && r.bottom<11 && r.bottom-r.top>=3 && r.end>=8);
+      },guestTimeoutMs);
+      await click(call,moved.x+301,moved.y+24);
+      startup?.mark("menuClick");
+      await poll("visible profile menu",async () => {
+        // Read a vertical slice through the labels, away from console output.
+        const lines = await rows(false, true);
+        return lines.length>=3 && lines[0].top<22 && lines[2].top-lines[0].top>48;
+      },guestTimeoutMs);
+      startup?.mark("menu");
+      await click(call,moved.x+365,moved.y+61);
+      await poll("PowerShell opened from the profile menu",async () =>
+        powerShellPrompt(await rows()),guestTimeoutMs);
+      startup?.mark("profilePrompt");
+      await typeExpression(call, "8*9");
+      const result = await poll("calculation in the selected profile",async () => {
+        const lines=await rows();
+        return lines.find((line,i)=>hasResult(lines,i));
+      },guestTimeoutMs);
+      await typeExpression(call, "72");
+      await poll("selected profile result matches 72",async () => {
+        const lines=await rows();
+        return lines.some((line,i)=>i>=2 && hasResult(lines,i) && line.pixels===result.pixels &&
+          lines[i-2].pixels===result.pixels);
+      },guestTimeoutMs);
+      startup?.mark("profileResult");
     }
     const frames = await evaluate("window.framesGPU");
     assert.deepEqual(frames.errors, []);
