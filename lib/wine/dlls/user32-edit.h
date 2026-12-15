@@ -130,17 +130,9 @@ static HFONT edit_stock_font(void)
 {
     EnterCriticalSection(&edit_class_lock);
     if (!edit_default_font) {
-        HMODULE user=GetModuleHandleW(L"user32.dll");
-        HRSRC resource=FindResourceW(user,MAKEINTRESOURCEW(17201),MAKEINTRESOURCEW(10));
-        DWORD installed=0;
-        const HANDLE registration=resource ? AddFontMemResourceEx(LockResource(LoadResource(user,resource)),
-                SizeofResource(user,resource),NULL,&installed) : NULL;
-        if (registration) {
-            LOGFONTW request={.lfHeight=-14,.lfWeight=FW_NORMAL,.lfCharSet=DEFAULT_CHARSET,
-                .lfFaceName=L"Tahoma"};
-            edit_default_font=CreateFontIndirectW(&request);
-            if (!edit_default_font) RemoveFontMemResourceEx(registration);
-        }
+        LOGFONTW request={.lfHeight=-14,.lfWeight=FW_NORMAL,.lfCharSet=DEFAULT_CHARSET,
+                          .lfFaceName=L"Tahoma"};
+        edit_default_font=CreateFontIndirectW(&request);
     }
     HFONT font=edit_default_font;
     LeaveCriticalSection(&edit_class_lock);

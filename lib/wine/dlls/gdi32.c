@@ -567,12 +567,44 @@ UINT16 WINAPI ExecuteFontGlyphIndex(const struct registered_font_resource *font,
     return index<font->face.glyph_count ? index : 0;
 }
 
+/* Use the same Wine UI faces in application DCs and USER32 edit controls.
+ * Keep the fallback private and out of the application's font collection.
+ * The logical HFONT is unchanged, GetTextFaceW reports the realized face. */
+static struct registered_font_resource *ui_face(const LOGFONTW *request,UINT length)
+{
+    static const WCHAR *const names[]={L"Tahoma",L"MS Shell Dlg",L"MS Shell Dlg 2",L"Segoe UI",L"Microsoft Sans Serif"};
+    static struct registered_font_resource *cache[2];
+    BOOL bold=request->lfWeight>=FW_SEMIBOLD;
+    if (request->lfItalic || (request->lfCharSet!=DEFAULT_CHARSET && request->lfCharSet!=ANSI_CHARSET))
+        return NULL;
+    UINT i;
+    for (i=0;i<ARRAYSIZE(names);i++)
+        if (!RtlCompareUnicodeStrings(request->lfFaceName,length,names[i],face_name_length(names[i]),TRUE))
+            break;
+    if (i==ARRAYSIZE(names)) return NULL;
+    if (cache[bold]) return cache[bold];
+
+    HMODULE module=GetModuleHandleW(L"gdi32.dll");
+    HRSRC resource=module ? FindResourceW(module,MAKEINTRESOURCEW(17201+bold),MAKEINTRESOURCEW(10)) : NULL;
+    if (!resource) return NULL;
+    DWORD size=SizeofResource(module,resource);
+    const void *data=LockResource(LoadResource(module,resource));
+    if (!size || !data) return NULL;
+    struct registered_font_resource *font=calloc(1,sizeof(*font)+(SIZE_T)size);
+    if (!font) return NULL;
+    region_memcpy(font->bytes,data,size);
+    if (!read_font_design(font,size)) { free(font); return NULL; }
+    font->byte_size=size;
+    font->references=1;
+    cache[bold]=font;
+    return font;
+}
+
 /* Called while holding the GDI registry/selection lock. */
 static struct registered_font_resource *realize_gdi_face(const LOGFONTW *request,
                                                      TEXTMETRICW *metrics,UINT *scale)
 {
-    /* Until a full font driver exists, exact name/style only; an unknown
-     * request remains a logical HFONT but must not emit invented metrics. */
+    /* Prefer exact registered faces over the built-in UI fallback. */
     UINT length=face_name_length(request->lfFaceName);
     if (!length || length==LF_FACESIZE || request->lfEscapement || request->lfOrientation ||
         request->lfWidth) return NULL;
@@ -590,6 +622,11 @@ static struct registered_font_resource *realize_gdi_face(const LOGFONTW *request
             res->references++;
             return res;
         }
+    }
+    struct registered_font_resource *fallback=ui_face(request,length);
+    if (fallback && sfnt_text_metrics(&fallback->face,request,ANSI_CHARSET,metrics,scale)) {
+        fallback->references++;
+        return fallback;
     }
     return NULL;
 }

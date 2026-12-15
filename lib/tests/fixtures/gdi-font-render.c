@@ -6,6 +6,29 @@ static BYTE font_bytes[4096];
 static HFONT face;
 static HANDLE resource;
 
+static void check_ui_fonts(void)
+{
+    HDC dc=CreateCompatibleDC(NULL);
+    if (!dc) ExitProcess(40);
+    for (UINT bold=0;bold<2;bold++) {
+        LOGFONTW request={.lfHeight=14,.lfWeight=bold ? FW_BOLD : FW_NORMAL,
+                          .lfCharSet=DEFAULT_CHARSET,.lfFaceName=L"Segoe UI"};
+        WCHAR name[LF_FACESIZE];
+        LOGFONTW logical;
+        SIZE size;
+        TEXTMETRICW tm;
+        HFONT font=CreateFontIndirectW(&request);
+        HFONT saved=SelectObject(dc,font);
+        if (!saved || !GetTextMetricsW(dc,&tm) || tm.tmWeight!=request.lfWeight ||
+            !tm.tmHeight || !GetTextExtentPoint32W(dc,L"Hello",5,&size) || size.cx<=0 ||
+            GetObjectW(font,sizeof(logical),&logical)!=sizeof(logical) ||
+            logical.lfFaceName[0]!='S' || GetTextFaceW(dc,LF_FACESIZE,name)!=7 ||
+            name[0]!='T' || name[5]!='a' || name[6] || SelectObject(dc,saved)!=font ||
+            !DeleteObject(font)) ExitProcess(44+bold);
+    }
+    if (!DeleteDC(dc)) ExitProcess(43);
+}
+
 static void load_face(void)
 {
     HANDLE file=CreateFileW(L"C:\\Fixture\\ExecuteMetrics.ttf",GENERIC_READ,FILE_SHARE_READ,
@@ -158,6 +181,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 
 void start(void)
 {
+    check_ui_fonts();
     load_face();
     measure_and_compare_run();
 #ifdef EXECUTE_GDI_TEXT_WINDOW
