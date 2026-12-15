@@ -119,7 +119,9 @@ static void block_hold(IUnknown **slot,void *resource)
     if (old) IUnknown_Release(old);
 }
 static void block_destroy(struct fixture_block *block);
+struct fixed_binding { UINT name,target; BOOL dirty; };
 struct fixture_device {
+    struct fixed_binding user_vertex,user_index[2];
     struct fixture_block *recording;
     IDirect3DDevice9 iface;
     IDirect3D9 *parent;
@@ -145,7 +147,6 @@ struct fixture_device {
     UINT buffer_bytes;
     struct fixture_buffer *stream,*indices,*buffers[BUFFER_KIND_COUNT];
 };
-struct fixed_binding { UINT name,target; BOOL dirty; };
 static void retire_fixed(struct fixture_device *dev,struct fixed_binding *b)
 {
     if (b->name && b->target==dev->target)
@@ -902,6 +903,10 @@ static HRESULT WINAPI device_DrawPrimitiveUP(IDirect3DDevice9 *iface,D3DPRIMITIV
         const void *vertices,UINT stride)
 {
     struct fixture_device *device=device_impl(iface);
+    if (D3D9_RUNTIME && (kind!=D3DPT_TRIANGLELIST || device->textures[0] || device->render_texture ||
+        device->state.rs[D3DRS_CULLMODE]!=D3DCULL_NONE ||
+        (draw_layout(device)!=XYZ_FVF && (draw_layout(device)!=LEGACY_FVF || count!=1))))
+        return draw_user(device,kind,0,0,count,NULL,D3DFMT_UNKNOWN,vertices,stride);
     if (!device->scene || device->state.rs[D3DRS_CULLMODE]!=D3DCULL_NONE || (!device->initialized && !device->render_texture) ||
         kind!=D3DPT_TRIANGLELIST || !count || !vertices) return D3DERR_INVALIDCALL;
     struct legacy_request q={.resource=device->target};

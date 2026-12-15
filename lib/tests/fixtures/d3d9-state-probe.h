@@ -123,8 +123,21 @@ static void check_d3d9_mesh(IDirect3DDevice9 *dev)
         FAILED(IDirect3DDevice9_SetTextureStageState(dev,1,D3DTSS_COLOROP,D3DTOP_MODULATE)) ||
         FAILED(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff000000,1,0)) ||
         FAILED(IDirect3DDevice9_BeginScene(dev))) ExitProcess(978);
+    const struct vertex quad[]={{-1,-1,0,0,0,-1,0,0},{1,-1,0,0,0,-1,1,0},
+        {-1,1,0,0,0,-1,0,1},{1,1,0,0,0,-1,1,1}};
+    const WORD elements[]={0,1,2,2,1,3};
+    IDirect3DVertexBuffer9 *stream;
+    IDirect3DIndexBuffer9 *current;
+    UINT offset,stride;
     if (IDirect3DDevice9_DrawIndexedPrimitive(dev,D3DPT_TRIANGLELIST,0,0,3,0,2)!=D3DERR_INVALIDCALL ||
         FAILED(IDirect3DDevice9_DrawIndexedPrimitive(dev,D3DPT_TRIANGLELIST,0,0,4,0,2)) ||
+        FAILED(IDirect3DDevice9_DrawPrimitiveUP(dev,D3DPT_TRIANGLESTRIP,2,quad,sizeof(*quad))) ||
+        FAILED(IDirect3DDevice9_GetStreamSource(dev,0,&stream,&offset,&stride)) || stream ||
+        FAILED(IDirect3DDevice9_GetIndices(dev,&current)) || current!=ib) ExitProcess(982);
+    IDirect3DIndexBuffer9_Release(current);
+    if (FAILED(IDirect3DDevice9_DrawIndexedPrimitiveUP(dev,D3DPT_TRIANGLELIST,0,4,2,
+                elements,D3DFMT_INDEX16,quad,sizeof(*quad))) ||
+        FAILED(IDirect3DDevice9_GetIndices(dev,&current)) || current ||
         FAILED(IDirect3DDevice9_EndScene(dev)) ||
         FAILED(IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL)) ||
         FAILED(IDirect3DStateBlock9_Apply(saved)) || IDirect3DStateBlock9_Release(saved) ||

@@ -196,7 +196,7 @@ async function run(call) {
   const report={target,api,sha256,localCompiler:!!compiler,localFonts:!!fonts,changedSamples:0};
   const end=Date.now()+timeout;
   await call("Page.navigate",{url});
-  let state, captured=false, clicked=false, replyStart;
+  let state, captured=false, clicked=false, boardStart, replyStart;
   while (Date.now()<end) {
     await sleep(100);
     const value=await call("Runtime.evaluate",{expression:"("+sample.toString()+")("+(target==="chess")+")",returnByValue:true});
@@ -214,7 +214,9 @@ async function run(call) {
     if (state.board && !state.status && state.title==="Chess Titans") {
       const {ready,selected,moved,advanced,rect}=state.board;
       const point=(x,y)=>[rect[0]+x*rect[2]/800,rect[1]+y*rect[3]/497];
-      if (!report.boardMs && ready) {
+      if (!ready) boardStart=undefined;
+      else boardStart ??= state.ms;
+      if (!report.boardMs && ready && state.ms-boardStart>=400) {
         report.boardMs=state.ms;
         await capture("board");
         // Close the bottom-left introductory tip in the fresh guest profile.

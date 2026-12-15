@@ -97,15 +97,9 @@ static HRESULT fixed_stages(struct fixture_device *dev,struct fixed_draw *draw)
     return D3D_OK;
 }
 
-static HRESULT draw_fixed(struct fixture_device *dev,D3DPRIMITIVETYPE kind,INT base,UINT min,
-        UINT count,UINT start,UINT primitives,BOOL indexed)
+static UINT primitive_elements(D3DPRIMITIVETYPE kind,UINT primitives)
 {
-    struct fixture_buffer *vb=dev->stream,*ib=indexed ? dev->indices : NULL;
-    DWORD fvf=draw_layout(dev);
-    UINT stride=dev->stream_stride,size=fixed_stride(fvf);
-    if (!dev->scene || (!dev->initialized && !dev->render_texture) || !vb || vb->locked || !vb->staging ||
-        (indexed && (!ib || ib->locked || !ib->staging)) || !size || stride<size || (stride&3) ||
-        !primitives || primitives>1048576) return D3DERR_INVALIDCALL;
+    if (!primitives || primitives>1048576) return 0;
     UINT elements;
     switch (kind) {
     case D3DPT_TRIANGLELIST: elements=primitives*3; break;
@@ -113,14 +107,25 @@ static HRESULT draw_fixed(struct fixture_device *dev,D3DPRIMITIVETYPE kind,INT b
     case D3DPT_LINELIST: elements=primitives*2; break;
     case D3DPT_LINESTRIP: elements=primitives+1; break;
     case D3DPT_POINTLIST: elements=primitives; break;
-    default: return D3DERR_INVALIDCALL;
+    default: return 0;
     }
-    if (!indexed) { min=start; count=elements; }
+    return elements;
+}
+static HRESULT draw_stream(struct fixture_device *dev,D3DPRIMITIVETYPE kind,INT base,UINT min,
+        UINT count,UINT start,UINT primitives,struct fixture_buffer *vb,struct fixture_buffer *ib,
+        UINT stream_offset,UINT stride)
+{
+    DWORD fvf=draw_layout(dev);
+    UINT size=fixed_stride(fvf),elements=primitive_elements(kind,primitives);
+    if (!dev->scene || (!dev->initialized && !dev->render_texture) || !vb || vb->locked || !vb->staging ||
+        (ib && (ib->locked || !ib->staging)) || !size || stride<size || (stride&3) || !elements)
+        return D3DERR_INVALIDCALL;
+    if (!ib) { min=start; count=elements; }
     else {
         UINT limit=ib->size/(ib->index_format==D3DFMT_INDEX16 ? 2 : 4);
         if (start>limit || elements>limit-start) return D3DERR_INVALIDCALL;
     }
-    INT64 offset=dev->stream_offset+(INT64)base*stride;
+    INT64 offset=stream_offset+(INT64)base*stride;
     if (!count || offset<0 || offset+((INT64)min+count-1)*stride+size>vb->size)
         return D3DERR_INVALIDCALL;
     HRESULT hr=publish_fixed_buffer(dev,vb);
@@ -149,4 +154,57 @@ static HRESULT draw_fixed(struct fixture_device *dev,D3DPRIMITIVETYPE kind,INT b
     if (FAILED(hr=fixed_stages(dev,&draw))) return hr;
     return legacy_status(legacy_send(dev->hwnd,(struct legacy_request){
         .command=LEGACY_FIXED_DRAW,.resource=dev->target,.bytes=sizeof(draw),.address=(UINT_PTR)&draw}));
+}
+
+static HRESULT draw_fixed(struct fixture_device *dev,D3DPRIMITIVETYPE kind,INT base,UINT min,
+        UINT count,UINT start,UINT primitives,BOOL indexed)
+{
+    if (indexed && !dev->indices) return D3DERR_INVALIDCALL;
+    return draw_stream(dev,kind,base,min,count,start,primitives,dev->stream,
+                       indexed ? dev->indices : NULL,dev->stream_offset,dev->stream_stride);
+}
+
+/* UP draws use transient stream data. Keep only reusable WebGL names and
+ * never a pointer to caller memory past the synchronous upload. */
+static HRESULT draw_user(struct fixture_device *dev,D3DPRIMITIVETYPE kind,UINT min,UINT count,
+        UINT primitives,const void *indices,D3DFORMAT format,const void *vertices,UINT stride)
+{
+    UINT elements=primitive_elements(kind,primitives),size=fixed_stride(draw_layout(dev));
+    if (!vertices || !elements || !size || stride<size || stride>256 || (stride&3)) return D3DERR_INVALIDCALL;
+    UINT64 n=indices ? (UINT64)min+count : elements;
+    if (!n || (n-1)*stride+size>67108864) return D3DERR_INVALIDCALL;
+    struct fixture_buffer vb,ib;
+    vb.binding=dev->user_vertex;
+    vb.binding.dirty=TRUE;
+    vb.size=(n-1)*stride+size;
+    vb.staging=(BYTE *)vertices;
+    vb.kind=VERTEX_BUFFER;
+    vb.locked=0;
+    UINT wide=format==D3DFMT_INDEX32;
+    if (indices) {
+        ib.binding=dev->user_index[wide];
+        ib.binding.dirty=TRUE;
+        ib.size=elements*(wide ? 4 : 2);
+        ib.staging=(BYTE *)indices;
+        ib.kind=INDEX_BUFFER;
+        ib.index_format=format;
+        ib.locked=0;
+    }
+    HRESULT hr=draw_stream(dev,kind,0,min,count,0,primitives,&vb,indices ? &ib : NULL,0,stride);
+    dev->user_vertex=vb.binding;
+    if (indices) dev->user_index[wide]=ib.binding;
+    if (SUCCEEDED(hr)) {
+        bind_buffer(&dev->stream,NULL);
+        dev->stream_offset=dev->stream_stride=0;
+        if (indices) bind_buffer(&dev->indices,NULL);
+    }
+    return hr;
+}
+
+static HRESULT WINAPI device_DrawIndexedPrimitiveUP(IDirect3DDevice9 *iface,D3DPRIMITIVETYPE kind,
+        UINT min,UINT count,UINT primitives,const void *indices,D3DFORMAT format,const void *vertices,UINT stride)
+{
+    if (!D3D9_RUNTIME) return D3DERR_NOTAVAILABLE;
+    if (!indices || !count || (format!=D3DFMT_INDEX16 && format!=D3DFMT_INDEX32)) return D3DERR_INVALIDCALL;
+    return draw_user(device_impl(iface),kind,min,count,primitives,indices,format,vertices,stride);
 }
