@@ -24,5 +24,15 @@ void start(void)
     p[7]=42;
     p=LocalReAlloc(p,128,LMEM_MOVEABLE);
     if (!p || LocalSize(p)<128 || p[7]!=42 || LocalFree(p)) ExitProcess(6);
+    char riff[]="RIFF\x10\0\0\0WAVEdata\x04\0\0\0abcd";
+    MMIOINFO info={.fccIOProc=FOURCC_MEM,.pchBuffer=riff,.cchBuffer=sizeof(riff)-1};
+    HMMIO stream=mmioOpenW(NULL,&info,MMIO_READWRITE);
+    MMCKINFO wave={.fccType=mmioFOURCC('W','A','V','E')},chunk={.ckid=mmioFOURCC('d','a','t','a')};
+    if (!stream || mmioDescend(stream,&wave,NULL,MMIO_FINDRIFF) ||
+        mmioDescend(stream,&chunk,&wave,MMIO_FINDCHUNK) || chunk.cksize!=4) ExitProcess(7);
+    char dest[4];
+    if (mmioRead(stream,dest,4)!=4 || dest[0]!='a' || dest[3]!='d' ||
+        mmioSeek(stream,-1,2)!=23 || mmioWrite(stream,"e",1)!=1 ||
+        mmioAscend(stream,&chunk,0) || mmioClose(stream,0) || riff[23]!='e') ExitProcess(8);
     ExitProcess(42);
 }
