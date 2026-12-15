@@ -1985,6 +1985,31 @@ void start(void)
         if (!hwnd || FAILED(IDirect3D9_CreateDevice(d3d,0,D3DDEVTYPE_HAL,hwnd,
                 D3DCREATE_SOFTWARE_VERTEXPROCESSING,&pp,&device))) ExitProcess(26);
         check_uia_host_provider(hwnd);
+        IDirect3DSwapChain9 *chain;
+        IDirect3DSurface9 *first,*second,*render,*depth,*detached;
+        D3DSURFACE_DESC desc;
+        D3DPRESENT_PARAMETERS actual;
+        if (IDirect3DDevice9_GetNumberOfSwapChains(device)!=1 ||
+            FAILED(IDirect3DDevice9_GetSwapChain(device,0,&chain)) ||
+            FAILED(IDirect3DSwapChain9_GetPresentParameters(chain,&actual)) ||
+            actual.BackBufferCount!=2 || actual.hDeviceWindow!=hwnd ||
+            FAILED(IDirect3DSwapChain9_GetBackBuffer(chain,0,D3DBACKBUFFER_TYPE_MONO,&first)) ||
+            FAILED(IDirect3DDevice9_GetBackBuffer(device,0,1,D3DBACKBUFFER_TYPE_MONO,&second)) ||
+            first==second || FAILED(IDirect3DDevice9_GetRenderTarget(device,0,&render)) || render!=first ||
+            FAILED(IDirect3DSurface9_GetDesc(first,&desc)) || desc.Width!=16 || desc.Height!=16 ||
+            desc.Format!=D3DFMT_X8R8G8B8 || desc.Usage!=D3DUSAGE_RENDERTARGET ||
+            FAILED(IDirect3DDevice9_GetDepthStencilSurface(device,&depth)) ||
+            FAILED(IDirect3DSurface9_GetDesc(depth,&desc)) || desc.Format!=D3DFMT_D24S8 ||
+            FAILED(IDirect3DDevice9_SetDepthStencilSurface(device,NULL)) ||
+            IDirect3DDevice9_GetDepthStencilSurface(device,&detached)!=D3DERR_NOTFOUND || detached ||
+            FAILED(IDirect3DDevice9_SetDepthStencilSurface(device,depth)) ||
+            IDirect3DDevice9_Reset(device,&pp)!=D3DERR_INVALIDCALL) ExitProcess(935);
+        IDirect3DSurface9_Release(render);
+        IDirect3DSurface9_Release(first);
+        IDirect3DSurface9_Release(second);
+        IDirect3DSurface9_Release(depth);
+        IDirect3DSwapChain9_Release(chain);
+        if (FAILED(IDirect3DDevice9_Reset(device,&pp))) ExitProcess(936);
         DWORD blend=0;
         const struct { FLOAT x,y,z,w; DWORD color; } tri[]={
             {0,0,0.5f,1,0x80ff0000},{15,0,0.5f,1,0x80ff0000},{0,15,0.5f,1,0x80ff0000}};

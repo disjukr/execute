@@ -67,6 +67,18 @@ struct legacy_viewport { DWORD x,y,width,height; };
 _Static_assert(sizeof(struct legacy_viewport)==16,"private D3D9 viewport payload");
 struct fixture_factory { IDirect3D9 iface; LONG refs; };
 struct fixture_buffer;
+struct fixture_surface {
+    IDirect3DSurface9 iface;
+    LONG refs;
+    struct fixture_device *device;
+    D3DSURFACE_DESC desc;
+};
+struct fixture_swap {
+    IDirect3DSwapChain9 iface;
+    LONG refs;
+    struct fixture_device *device;
+    D3DPRESENT_PARAMETERS params;
+};
 struct fixture_device {
     IDirect3DDevice9 iface;
     IDirect3D9 *parent;
@@ -83,6 +95,9 @@ struct fixture_device {
     RECT scissor;
     DWORD scissor_enabled,color_write_mask;
     struct legacy_blend { DWORD enabled,source,dest,op; } blend;
+    struct fixture_swap swap;
+    struct fixture_surface back[3],depth;
+    BOOL depth_bound;
     UINT stream_offset,stream_stride,external_buffers;
     struct fixture_buffer *stream,*indices,*buffers[BUFFER_KIND_COUNT][LEGACY_BUFFER_SLOTS];
 };
@@ -182,6 +197,7 @@ static HRESULT WINAPI device_GetDirect3D(IDirect3DDevice9 *iface,IDirect3D9 **ou
     return D3D_OK;
 }
 #include "d3d9-adapter.h"
+#include "d3d9-surface.h"
 
 /* Windowed DISCARD supports the desktop's X8 surface and a single D24S8
  * attachment. Compute implicit fields before contacting the renderer and
@@ -251,6 +267,7 @@ static HRESULT WINAPI factory_CreateDevice(IDirect3D9 *iface,UINT adapter,D3DDEV
     device->refs=1;
     device->target=target;
     device->hwnd=focus;
+    bind_surfaces(device,&p);
     reset_transforms(device,p.EnableAutoDepthStencil);
     *parameters=p;
     device->target_width=p.BackBufferWidth; device->target_height=p.BackBufferHeight;
@@ -537,12 +554,15 @@ static HRESULT WINAPI device_Reset(IDirect3DDevice9 *iface,D3DPRESENT_PARAMETERS
     if (!window_parameters(device->hwnd,&p)) return D3DERR_INVALIDCALL;
     HRESULT hr=device_TestCooperativeLevel(iface);
     if (FAILED(hr)) return hr;
-    if (device->external_buffers) return D3DERR_INVALIDCALL;
+    if (device->external_buffers || device->swap.refs || device->depth.refs) return D3DERR_INVALIDCALL;
+    for (UINT i=0;i<device->swap.params.BackBufferCount;++i)
+        if (device->back[i].refs) return D3DERR_INVALIDCALL;
     const UINT width=p.BackBufferWidth,height=p.BackBufferHeight;
     const UINT next=legacy_send(device->hwnd,(struct legacy_request){.command=LEGACY_RESET,.resource=device->target,.width=width,.height=height,.color=swap_options(&p)});
     if (next<=device->target || next>=LEGACY_VERTEX_TOKEN_FIRST)
         return next>LEGACY_BUFFER_TOKEN_LAST ? legacy_status(next) : D3DERR_INVALIDCALL;
     device->target=next;
+    bind_surfaces(device,&p);
     device->strip_attested=device->scissor_attested=device->viewport_attested=FALSE;
     device->target_width=width; device->target_height=height;
     device->viewport=(D3DVIEWPORT9){0,0,width,height,0.0f,1.0f};
@@ -763,7 +783,7 @@ static HRESULT WINAPI device_Clear(IDirect3DDevice9 *iface,DWORD count,const D3D
         return D3DERR_INVALIDCALL;
     struct legacy_request q={.command=LEGACY_CLEAR,.resource=device->target,.color=color};
     if (flags&(D3DCLEAR_ZBUFFER|D3DCLEAR_STENCIL)) {
-        if (!device->auto_depth) return D3DERR_INVALIDCALL;
+        if (!device->depth_bound) return D3DERR_INVALIDCALL;
         q.command=LEGACY_CLEAR_DEPTH;
         q.width=flags|((stencil&255)<<8);
         if (flags&D3DCLEAR_ZBUFFER) {
@@ -787,7 +807,7 @@ static HRESULT WINAPI device_DrawPrimitiveUP(IDirect3DDevice9 *iface,D3DPRIMITIV
         device->xyz.vertices=(UINT_PTR)vertices;
         q.command=LEGACY_DRAW_XYZ;
         q.width=count;
-        q.height=device->auto_depth && device->z_enable ? (device->z_write ? 3 : 1) : 0;
+        q.height=device->depth_bound && device->z_enable ? (device->z_write ? 3 : 1) : 0;
         q.address=(UINT_PTR)&device->xyz;
         q.bytes=sizeof(device->xyz.matrix)+count*48;
     } else {
@@ -808,7 +828,8 @@ static HRESULT WINAPI device_Present(IDirect3DDevice9 *iface,const RECT *src,con
         const RGNDATA *dirty)
 {
     struct fixture_device *device=device_impl(iface);
-    if (device->scene || src || dst || override || dirty || !device->initialized) return D3DERR_INVALIDCALL;
+    if (device->scene || src || dst || (override && override!=device->hwnd) || dirty || !device->initialized)
+        return D3DERR_INVALIDCALL;
     const HRESULT hr=legacy_status(legacy_send(device->hwnd,(struct legacy_request){.command=LEGACY_PRESENT,.resource=device->target}));
     if (SUCCEEDED(hr)) device->initialized=FALSE; /* private DISCARD: caller must clear before next draw */
     return hr;
