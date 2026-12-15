@@ -485,7 +485,12 @@ S(WaitForSingleObject) { return WaitForSingleObject(H(0),a[1]); }
 S(WaitForSingleObjectEx) { return WaitForSingleObjectEx(H(0),a[1],a[2]); }
 S(IsDebuggerPresent) { return IsDebuggerPresent(); }
 S(SetErrorMode) { return SetErrorMode(a[0]); }
+S(AllocConsole) { return AllocConsole(); }
+S(FreeConsole) { return FreeConsole(); }
 S(GetConsoleMode) { return GetConsoleMode(H(0),P(1)); }
+S(SetConsoleMode) { return SetConsoleMode(H(0),a[1]); }
+S(GetConsoleTitleW) { return GetConsoleTitleW(P(0),a[1]); }
+S(SetConsoleTitleW) { return SetConsoleTitleW(P(0)); }
 S(CreateMutexA) {
     SECURITY_ATTRIBUTES sa;
     if (a[0] && !convert_attributes(&sa,P(0))) return 0;

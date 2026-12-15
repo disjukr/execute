@@ -53,5 +53,15 @@ void start(void)
         GetLastError()!=ERROR_INTERNET_INCORRECT_HANDLE_STATE) ExitProcess(14);
     if (!InternetCloseHandle(session) || closing!=2 || InternetCloseHandle(host) ||
         GetLastError()!=ERROR_INVALID_HANDLE || InternetCloseHandle(req)) ExitProcess(15);
+    if (!FreeConsole() || !AllocConsole() || AllocConsole() ||
+        GetLastError()!=ERROR_ACCESS_DENIED) ExitProcess(16);
+    HANDLE output=GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD mode;
+    WCHAR title[8];
+    if (!output || !SetConsoleMode(output,ENABLE_PROCESSED_OUTPUT) ||
+        !GetConsoleMode(output,&mode) || mode!=ENABLE_PROCESSED_OUTPUT ||
+        !SetConsoleTitleW(L"guest") || GetConsoleTitleW(title,8)!=5 ||
+        title[0]!='g' || title[4]!='t' || title[5]) ExitProcess(17);
+    if (!FreeConsole() || GetConsoleMode(output,&mode) || !FreeConsole()) ExitProcess(18);
     ExitProcess(42);
 }
