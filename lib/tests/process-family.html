@@ -12,6 +12,7 @@ try {
     : location.search === '?tls' ? 'static-tls.exe'
     : location.search === '?char-next' ? 'user32-char-next.exe'
     : location.search === '?char-next32' ? 'user32-char-next32.exe'
+    : location.search === '?wow64-modal' ? 'wow64-modal.exe'
     : location.search === '?wow64-box' ? 'wow64-box.exe'
     : location.search === '?wow64-threads' ? 'wow64-threads.exe'
     : location.search === '?wow64-offline' ? 'wow64-offline.exe'
@@ -112,7 +113,7 @@ try {
   const propertyFixture = name.startsWith('window-properties-');
   const fontRenderFixture=name==='gdi-font-render-window.exe';
   const monitorFixture = name.startsWith('window-monitor-');
-  const browserFixture = name==='wow64-box.exe' || name==='dialog-control-text.exe' || fontRenderFixture || monitorFixture || propertyFixture || wineInputFixture || dragFixture || shellChangeFixture || siblingFixture || ['dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe', 'clipboard-formats-compact.exe'].includes(name);
+  const browserFixture = name==='wow64-modal.exe' || name==='wow64-box.exe' || name==='dialog-control-text.exe' || fontRenderFixture || monitorFixture || propertyFixture || wineInputFixture || dragFixture || shellChangeFixture || siblingFixture || ['dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe', 'clipboard-formats-compact.exe'].includes(name);
   if (['?window-properties-pinned','?window-monitor-pinned'].includes(location.search)) {
     const overlay=await Promise.all(['guestrt-ntdll.dll','guestrt-win32u.dll'].map(async name=>{
       const response=await fetch(name);

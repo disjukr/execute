@@ -78,7 +78,6 @@ int WINAPI ReleaseDC(HWND h,HDC dc) {
 LRESULT WINAPI SendMessageA(HWND h,UINT msg,WPARAM w,LPARAM l) {WNDPROC proc=window_procedure(h);return proc?proc(h,msg,w,l):0;}
 BOOL WINAPI ShowWindow(HWND h,int cmd) {WNDPROC proc=window_procedure(h);if(!proc)return FALSE;GuiRequest(h,cmd==SW_HIDE?GUI_HIDE:GUI_SHOW,0,NULL);if(cmd!=SW_HIDE) {focus_window(h,proc);InvalidateRect(h,NULL,FALSE);}return TRUE;}
 HCURSOR WINAPI LoadCursorA(HINSTANCE mod,LPCSTR name) {return mod?(HCURSOR)FindResourceA(mod,name,(LPCSTR)RT_GROUP_CURSOR):(HCURSOR)name;}
-BOOL WINAPI SetWindowTextA(HWND h,LPCSTR s) {return SendMessageA(h,WM_SETTEXT,0,(LPARAM)s)!=0;}
 __declspec(dllimport) HMENU DisplayMenu(HDC);
 HMENU WINAPI GetMenu(HWND h) {return DisplayMenu(DisplayWindowDC(h));}
 LRESULT WINAPI SendMessageW(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
@@ -122,3 +121,12 @@ INT WINAPI MessageBoxA(HWND owner,LPCSTR text,LPCSTR title,UINT type)
     return id;
 }
 #include "dialog-port.h"
+BOOL WINAPI SetWindowTextA(HWND hwnd,LPCSTR text)
+{
+    if (!lookup_control(hwnd)) return SendMessageA(hwnd,WM_SETTEXT,0,(LPARAM)text)!=0;
+    WCHAR *wide=box_string(text);
+    if (text && !wide) return FALSE;
+    BOOL result=SetWindowTextW(hwnd,wide);
+    if (wide) HeapFree(GetProcessHeap(),0,wide);
+    return result;
+}
