@@ -63,6 +63,51 @@ async function cancelLine(call) {
   await call("Input.dispatchKeyEvent", {type:"keyUp", ...ctrl, modifiers:0});
 }
 
+async function clipboardShortcut(call, letter) {
+  const key = (type,key,code,vk,modifiers) => call("Input.dispatchKeyEvent", {
+    type,key,code,windowsVirtualKeyCode:vk,nativeVirtualKeyCode:vk,modifiers,
+  });
+  await key("rawKeyDown","Control","ControlLeft",17,2);
+  await key("rawKeyDown","Shift","ShiftLeft",16,10);
+  await key("rawKeyDown",letter,"Key"+letter,letter.charCodeAt(0),10);
+  await key("keyUp",letter,"Key"+letter,letter.charCodeAt(0),10);
+  await key("keyUp","Shift","ShiftLeft",16,2);
+  await key("keyUp","Control","ControlLeft",17,0);
+}
+
+// Use the guest clipboard through Terminal's selection and shortcuts.
+// No access to the browser or host clipboard is needed.
+async function checkClipboard(call, poll, rect, rows, captureRows, timeout) {
+  const before = await rows(true), result = before.at(-2);
+  const point = {x:rect.x + result.end - 5, y:rect.y + 41 + Math.floor((result.top+result.bottom)/2)};
+  await call("Input.dispatchMouseEvent", {type:"mouseMoved", ...point});
+  for (const clickCount of [1,2]) {
+    await call("Input.dispatchMouseEvent", {type:"mousePressed", ...point, button:"left", buttons:1, clickCount});
+    await call("Input.dispatchMouseEvent", {type:"mouseReleased", ...point, button:"left", buttons:0, clickCount});
+  }
+  // Selected cell backgrounds can touch a blinking caret or a glyph in
+  // the adjacent row. Sample just the padding above these two digits.
+  const padding = {x:Math.floor(rect.x), y:Math.floor(rect.y+41+result.top)-2,
+    width:48, height:2, scale:1};
+  await poll("double-click selects the result", async () =>
+    (await captureRows(padding)).some(line => line.end >= result.end), timeout);
+  await clipboardShortcut(call,"C");
+  await poll("copy clears the selection", async () =>
+    (await rows(true)).at(-2)?.pixels === result.pixels, timeout);
+  await typeExpression(call,"echo ",false);
+  await clipboardShortcut(call,"V");
+  await poll("paste inserts both digits on the command line", async () => {
+    const lines = await rows(true);
+    return lines.length === before.length && lines.at(-1).end > before.at(-1).end + 54;
+  }, timeout);
+  await typeExpression(call,"");
+  await poll("CMD prints the copied result", async () => {
+    const lines = await rows(true);
+    return lines.length === before.length+2 && lines.at(-2).pixels === result.pixels &&
+      lines.at(-1).prefix === before.at(-1).prefix;
+  }, timeout);
+}
+
 async function click(call, x, y) {
   const point = {x:Math.round(x), y:Math.round(y)};
   await call("Input.dispatchMouseEvent", {type:"mouseMoved", ...point});
@@ -126,14 +171,16 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
         w.clientWidth > 300 && (w.textContent.toLowerCase().includes(${JSON.stringify(title)}) ||
           (${!!menu} && w.textContent.toLowerCase().includes("powershell"))));
       const r = frame?.querySelector(":scope > canvas")?.getBoundingClientRect();
-      return { error, clientCaption: frame?.querySelector(":scope > .execute-caption")?.hidden,
+      const area = frame?.parentElement.getBoundingClientRect();
+      return { error, opening: frame?.getAnimations().some(a => a.id === "window-open"),
+        onScreen: r && r.left >= area.left && r.top >= area.top, clientCaption: frame?.querySelector(":scope > .execute-caption")?.hidden,
         family: document.querySelector("main")?.dataset.guestPackage,
         rect: r && {x:r.x, y:r.y, width:r.width, height:r.height} };
     })()`);
     if (current?.error) throw Error(current.error);
     return current;
   };
-  const {family,rect} = await poll(`Windows Terminal with a ${title} tab`, async () => {
+  const {family} = await poll(`Windows Terminal with a ${title} tab`, async () => {
     const current = await state();
     return current?.rect && current;
   }, guestTimeoutMs);
@@ -168,9 +215,13 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
       return i >= 0;
     }, guestTimeoutMs);
     startup?.mark("prompt");
-    const visible = await state();
+    const visible = await poll("settled Terminal frame",async () => {
+      const current = await state();
+      return current.rect && !current.opening && current;
+    }, guestTimeoutMs);
+    const {rect} = visible;
     assert.ok(visible.clientCaption, "Terminal owns its tab strip and caption");
-    assert.ok(visible.rect.x >= 0 && visible.rect.y >= 0, "Terminal's first column and tab strip are on screen");
+    assert.ok(visible.onScreen, "Terminal's first column and tab strip are on screen");
     const ready = performance.now();
     const focus = async fraction => {
       await click(call, rect.x + rect.width*fraction, rect.y + rect.height/2);
@@ -418,6 +469,10 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
           lines.at(-2).pixels === arithmetic.pixels;
       }, guestTimeoutMs);
       startup?.mark("cancel");
+      if (!powerShell) {
+        await checkClipboard(call,poll,rect,rows,captureRows,guestTimeoutMs);
+        startup?.mark("clipboard");
+      }
     }
     const frames = await evaluate("window.framesGPU");
     assert.deepEqual(frames.errors, []);
