@@ -1,0 +1,116 @@
+/* The WoW64 CPU transfer expects TEB64.TlsSlots[1] to point at this
+ * thread's CPU area. Only the PEB and the entry image are process-wide. */
+static struct { DWORD reserved[2],image_base,padding[3],process_heap; } peb32;
+struct thread32 {
+    struct { DWORD flags; WOW64_CONTEXT context; } cpu;
+    struct {
+        NT_TIB32 tib;
+        DWORD environment,pid,tid,rpc,tls,peb,last_error;
+        BYTE reserved[0xc0-0x38];
+        DWORD syscall;
+        BYTE tail[0x1000-0xc4];
+    } teb;
+};
+_Static_assert(offsetof(struct thread32,teb.syscall)-offsetof(struct thread32,teb)==0xc0,
+               "TEB32.WOW32Reserved");
+static SIZE_T default_stack;
+
+static struct thread32 *prepare_thread32(SIZE_T requested, DWORD flags, DWORD entry, DWORD proc, DWORD arg)
+{
+    SIZE_T stack_size=flags&STACK_SIZE_PARAM_IS_A_RESERVATION && requested
+        ? requested : max(default_stack,requested);
+    stack_size=(stack_size+4095)&~(SIZE_T)4095;
+    SIZE_T data_size=(sizeof(struct thread32)+4095)&~(SIZE_T)4095;
+    SIZE_T size=data_size+4096+stack_size;
+    HANDLE self=GetCurrentProcess();
+    void *allocation=NULL;
+    NTSTATUS status=NtAllocateVirtualMemory(self,&allocation,user_limit,&size,MEM_RESERVE,PAGE_NOACCESS);
+    if (status) goto fail;
+    void *base=allocation;
+    status=NtAllocateVirtualMemory(self,&base,0,&data_size,MEM_COMMIT,PAGE_READWRITE);
+    if (status) goto fail;
+    void *stack=(BYTE *)allocation+data_size+4096;
+    status=NtAllocateVirtualMemory(self,&stack,0,&stack_size,MEM_COMMIT,PAGE_READWRITE);
+    if (status) goto fail;
+    struct thread32 *t=allocation;
+    t->teb.tib.ExceptionList=UINT32_MAX;
+    t->teb.tib.StackBase=ptr32((BYTE *)stack+stack_size);
+    t->teb.tib.StackLimit=ptr32(stack);
+    t->teb.tib.Self=ptr32(&t->teb);
+    t->teb.peb=ptr32(&peb32);
+    t->teb.pid=GetCurrentProcessId();
+    t->teb.syscall=ptr32(bop);
+    t->cpu.context.Eip=entry;
+    DWORD *sp=(DWORD *)((BYTE *)stack+stack_size)-(proc ? 5 : 1);
+    if (proc) { sp[1]=proc; sp[2]=arg; }
+    t->cpu.context.Esp=ptr32(sp);
+    return t;
+fail:
+    if (allocation) VirtualFree(allocation,0,MEM_RELEASE);
+    SetLastError(RtlNtStatusToDosError(status));
+    return NULL;
+}
+
+static DWORD WINAPI enter_thread32(void *data)
+{
+    struct thread32 *t=data;
+    t->teb.tid=GetCurrentThreadId();
+    InitWowTeb(&t->teb);
+    *(void **)((BYTE *)NtCurrentTeb()+0x1488)=&t->cpu;
+    BTCpuSimulate();
+    return ERROR_BAD_EXE_FORMAT;
+}
+
+S(GuestCreateThread) {
+    SECURITY_ATTRIBUTES sa;
+    if (a[0] && !convert_attributes(&sa,P(0))) return 0;
+    if (!a[2] || (a[4]&~(CREATE_SUSPENDED|STACK_SIZE_PARAM_IS_A_RESERVATION))) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    struct thread32 *t=prepare_thread32(a[1],a[4],a[6],a[2],a[3]);
+    if (!t) return 0;
+    /* The broker owns the native stack. The caller's stack size describes
+     * the separate x86 stack prepared above, including a guard page. */
+    HANDLE thread=CreateThread(a[0] ? &sa : NULL,0,enter_thread32,t,a[4]&CREATE_SUSPENDED,P(5));
+    if (!thread) {
+        DWORD error=GetLastError();
+        VirtualFree(t,0,MEM_RELEASE);
+        SetLastError(error);
+    }
+    return HandleToLong(thread);
+}
+S(GuestExitThread) {
+    DWORD code=a[0];
+    void **cpu=(void **)((BYTE *)NtCurrentTeb()+0x1488);
+    void *allocation=*cpu;
+    *cpu=NULL;
+    /* The Unix-call dispatch has already switched to the native stack. */
+    VirtualFree(allocation,0,MEM_RELEASE);
+    ExitThread(code);
+}
+__attribute__((noreturn)) void start(void)
+{
+    /* The native Wine loader only registered wow64host. LdrShutdownThread
+     * resolves PEB64.ImageBaseAddress in that list for its TLS callbacks.
+     * Preserve the guest image separately for PEB32 and resource calls. */
+    extern IMAGE_DOS_HEADER __ImageBase;
+    HMODULE *native_image=(HMODULE *)((BYTE *)RtlGetCurrentPeb()+0x10);
+    image=*native_image;
+    *native_image=(HMODULE)&__ImageBase;
+    const IMAGE_DOS_HEADER *dos=(void *)image;
+    const IMAGE_NT_HEADERS32 *nt=(void *)((BYTE *)image+dos->e_lfanew);
+    user_limit=nt->FileHeader.Characteristics&IMAGE_FILE_LARGE_ADDRESS_AWARE ? UINT32_MAX : INT32_MAX;
+    default_stack=nt->OptionalHeader.SizeOfStackReserve;
+    if (!default_stack) default_stack=65536;
+    peb32.image_base=ptr32(image);
+    peb32.process_heap=ptr32(GetProcessHeap());
+    /* Slot zero is reserved by ntdll. Protect the WoW64 CPU slot before
+     * any PE32 DLL initializer can allocate ordinary TLS. */
+    if (TlsAlloc()!=1) ExitProcess(ERROR_DLL_INIT_FAILED);
+    DWORD entry=Wow64Module(WOW_MODULE_BOOT,0,0,0);
+    if (!entry) entry=ptr32(image)+nt->OptionalHeader.AddressOfEntryPoint;
+    struct thread32 *t=prepare_thread32(0,0,entry,0,0);
+    if (!t) ExitProcess(ERROR_NOT_ENOUGH_MEMORY);
+    ExitProcess(enter_thread32(t));
+}

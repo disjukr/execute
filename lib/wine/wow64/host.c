@@ -271,6 +271,10 @@ S(RegCloseKey) { return RegCloseKey(KEY32(0)); }
 #undef GetPrivateProfileStringA
 S(GetPrivateProfileStringA) { return guest_profile_string_a(P(0),P(1),P(2),P(3),a[4],P(5)); }
 S(GetACP) { return GetACP(); }
+S(GetThreadId) { return GetThreadId(LongToHandle(a[0])); }
+S(GetExitCodeThread) { return GetExitCodeThread(LongToHandle(a[0]),P(1)); }
+S(SuspendThread) { return SuspendThread(LongToHandle(a[0])); }
+S(ResumeThread) { return ResumeThread(LongToHandle(a[0])); }
 S(GetComputerNameW) { return GetComputerNameW(P(0),P(1)); }
 S(GetThreadPriority) { return GetThreadPriority(LongToHandle(a[0])); }
 S(SetThreadPriority) { return SetThreadPriority(LongToHandle(a[0]),a[1]); }
@@ -499,6 +503,7 @@ S(CreateDIBSection) {
 S(GetDIBColorTable) {return GetDIBColorTable(H(0),a[1],a[2],P(3));}
 S(SetDIBColorTable) {return SetDIBColorTable(H(0),a[1],a[2],P(3));}
 S(StretchBlt) {return StretchBlt(H(0),a[1],a[2],a[3],a[4],H(5),a[6],a[7],a[8],a[9],a[10]);}
+#include "thread-host.h"
 static const service win32[] = {[CREATE_WINDOW_SERVICE & 0xfff] = wow64_NtUserCreateWindowEx};
 static const service platform[] = {
 #include "private-services.inc"
@@ -512,48 +517,3 @@ static NTSTATUS WINAPI unix_dispatch(UINT64 handle,UINT code,UINT *args)
     return platform[code](args);
 }
 NTSTATUS (WINAPI *__wine_unix_call_dispatcher)(UINT64,UINT,UINT *)=unix_dispatch;
-__attribute__((noreturn)) void start(void)
-{
-    static struct { DWORD flags; WOW64_CONTEXT context; } cpu;
-    static struct { DWORD reserved[2],image_base,padding[3],process_heap; } peb32;
-    static struct {
-        NT_TIB32 tib;
-        DWORD environment,pid,tid,rpc,tls,peb,last_error;
-        BYTE reserved[0xc0-0x38];
-        DWORD syscall;
-        BYTE tail[0x1000-0xc4];
-    } teb32;
-    _Static_assert(offsetof(typeof(teb32),syscall)==0xc0,"TEB32.WOW32Reserved");
-    image=*(HMODULE *)((BYTE *)RtlGetCurrentPeb()+0x10);
-    const IMAGE_DOS_HEADER *dos=(void *)image;
-    const IMAGE_NT_HEADERS32 *nt=(void *)((BYTE *)image+dos->e_lfanew);
-    user_limit=nt->FileHeader.Characteristics&IMAGE_FILE_LARGE_ADDRESS_AWARE ? UINT32_MAX : INT32_MAX;
-    SIZE_T stack_size=nt->OptionalHeader.SizeOfStackReserve;
-    if (!stack_size) stack_size=65536;
-    stack_size=(stack_size+4095)&~(SIZE_T)4095;
-    SIZE_T size=stack_size+4096;
-    void *allocation=NULL;
-    HANDLE self=(HANDLE)(LONG_PTR)-1;
-    if (NtAllocateVirtualMemory(self,&allocation,user_limit,&size,MEM_RESERVE,PAGE_NOACCESS))
-        ExitProcess(ERROR_NOT_ENOUGH_MEMORY);
-    void *stack=(BYTE *)allocation+4096;
-    if (NtAllocateVirtualMemory(self,&stack,0,&stack_size,MEM_COMMIT,PAGE_READWRITE))
-        ExitProcess(ERROR_NOT_ENOUGH_MEMORY);
-    peb32.image_base=ptr32(image);
-    peb32.process_heap=ptr32(GetProcessHeap());
-    teb32.tib.ExceptionList=UINT32_MAX;
-    teb32.tib.StackBase=ptr32((BYTE *)stack+stack_size);
-    teb32.tib.StackLimit=ptr32(stack);
-    teb32.tib.Self=ptr32(&teb32);
-    teb32.peb=ptr32(&peb32);
-    teb32.pid=GetCurrentProcessId();
-    teb32.tid=GetCurrentThreadId();
-    teb32.syscall=ptr32(bop);
-    InitWowTeb(&teb32);
-    *(void **)((BYTE *)NtCurrentTeb()+0x1488)=&cpu;
-    cpu.context.Eip=Wow64Module(WOW_MODULE_BOOT,0,0,0);
-    if (!cpu.context.Eip) cpu.context.Eip=ptr32(image)+nt->OptionalHeader.AddressOfEntryPoint;
-    cpu.context.Esp=teb32.tib.StackBase-4;
-    BTCpuSimulate();
-    ExitProcess(ERROR_BAD_EXE_FORMAT);
-}
