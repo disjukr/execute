@@ -60,7 +60,21 @@ static HRESULT publish_fixed(struct fixture_device *dev,struct fixed_binding *bi
 static HRESULT publish_fixed_buffer(struct fixture_device *dev,struct fixture_buffer *b)
 {
     UINT kind=b->kind==VERTEX_BUFFER ? 1 : b->index_format==D3DFMT_INDEX16 ? 2 : 3;
-    return publish_fixed(dev,&b->binding,kind,b->size,0,b->staging);
+    /* The first publication and a new device need the complete image.
+     * Align partial updates outwards so the index mirror never sees half
+     * an element. The staging buffer also holds the untouched bytes. */
+    UINT mask=kind==2 ? 1 : 3;
+    UINT start=b->dirty_start&~mask, end=(b->dirty_end+mask)&~mask;
+    HRESULT hr;
+    if (b->binding.dirty && b->binding.name && b->binding.target==dev->target &&
+        end>start && end<=b->size && end-start<b->size) {
+        hr=legacy_status(legacy_send(dev->hwnd,(struct legacy_request){
+            .command=LEGACY_FIXED_UPDATE,.resource=dev->target,.width=b->binding.name,.height=kind,
+            .color=start,.bytes=end-start,.address=(UINT_PTR)(b->staging+start)}));
+        if (SUCCEEDED(hr)) b->binding.dirty=FALSE;
+    } else hr=publish_fixed(dev,&b->binding,kind,b->size,0,b->staging);
+    if (SUCCEEDED(hr)) b->dirty_end=0;
+    return hr;
 }
 static HRESULT fixed_stages(struct fixture_device *dev,struct fixed_draw *draw)
 {
@@ -221,7 +235,7 @@ static HRESULT draw_user(struct fixture_device *dev,D3DPRIMITIVETYPE kind,UINT m
     if (!vertices || !elements || !size || stride<size || stride>256 || (stride&3)) return D3DERR_INVALIDCALL;
     UINT64 n=indices ? (UINT64)min+count : elements;
     if (!n || (n-1)*stride+size>67108864) return D3DERR_INVALIDCALL;
-    struct fixture_buffer vb,ib;
+    struct fixture_buffer vb={0},ib={0};
     vb.binding=dev->user_vertex;
     vb.binding.dirty=TRUE;
     vb.size=(n-1)*stride+size;

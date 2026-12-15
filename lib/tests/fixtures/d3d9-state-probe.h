@@ -142,6 +142,25 @@ static void check_d3d9_mesh(IDirect3DDevice9 *dev)
         FAILED(IDirect3DDevice9_GetStreamSource(dev,0,&stream,&offset,&stride)) || stream ||
         FAILED(IDirect3DDevice9_GetIndices(dev,&current)) || current!=ib) ExitProcess(982);
     IDirect3DIndexBuffer9_Release(current);
+    /* Reuse the same mesh, coalesce nested writes and round a single
+     * byte outwards for the renderer's 16-bit index copy. */
+    void *second;
+    BYTE *element;
+    if (FAILED(IDirect3DDevice9_SetStreamSource(dev,0,vb,65536,32)) ||
+        FAILED(IDirect3DVertexBuffer9_Lock(vb,65536,4,(void **)&v,0)) ||
+        FAILED(IDirect3DVertexBuffer9_Lock(vb,65632,4,&second,0))) ExitProcess(991);
+    v->x=-0.9f;
+    *(FLOAT *)second=0.9f;
+    if (FAILED(IDirect3DVertexBuffer9_Unlock(vb)) || FAILED(IDirect3DVertexBuffer9_Unlock(vb)) ||
+        FAILED(IDirect3DIndexBuffer9_Lock(ib,2,1,(void **)&element,0))) ExitProcess(992);
+    *element=5;
+    if (FAILED(IDirect3DIndexBuffer9_Unlock(ib)) ||
+        IDirect3DDevice9_DrawIndexedPrimitive(dev,D3DPT_TRIANGLELIST,0,0,4,0,2)!=D3DERR_INVALIDCALL ||
+        FAILED(IDirect3DIndexBuffer9_Lock(ib,2,1,(void **)&element,0))) ExitProcess(993);
+    *element=1;
+    if (FAILED(IDirect3DIndexBuffer9_Unlock(ib)) ||
+        FAILED(IDirect3DDevice9_DrawIndexedPrimitive(dev,D3DPT_TRIANGLELIST,0,0,4,0,2)) ||
+        FAILED(IDirect3DDevice9_SetStreamSource(dev,0,NULL,0,0))) ExitProcess(994);
     const D3DVERTEXELEMENT9 split[]={
         {0,0,D3DDECLTYPE_FLOAT3,0,D3DDECLUSAGE_POSITION,0},
         {0,24,D3DDECLTYPE_FLOAT2,0,D3DDECLUSAGE_TEXCOORD,0},

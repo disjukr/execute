@@ -16,7 +16,7 @@ static const GUID unknown_iid={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 unsigned GuiRequest(HWND,unsigned,unsigned,const void *);
 enum legacy_cmd { LEGACY_OPEN=1, LEGACY_CLEAR, LEGACY_DRAW, LEGACY_PRESENT, LEGACY_STATUS, LEGACY_CLOSE, LEGACY_RESET, LEGACY_VERTEX_UPLOAD, LEGACY_VERTEX_DRAW, LEGACY_VERTEX_RETIRE,
     LEGACY_INDEX_UPLOAD, LEGACY_INDEX_DRAW, LEGACY_INDEX_RETIRE, LEGACY_INDEX32, LEGACY_INDEX_STRIP, LEGACY_SCISSOR, LEGACY_VIEWPORT, LEGACY_CLEAR_DEPTH, LEGACY_DRAW_XYZ, LEGACY_BLEND,
-    LEGACY_FIXED_UPLOAD, LEGACY_FIXED_RELEASE, LEGACY_FIXED_DRAW, LEGACY_FIXED_TARGET };
+    LEGACY_FIXED_UPLOAD, LEGACY_FIXED_RELEASE, LEGACY_FIXED_DRAW, LEGACY_FIXED_TARGET, LEGACY_FIXED_UPDATE };
 struct legacy_request { UINT command,resource,width,height,color,bytes; UINT64 address; };
 _Static_assert(sizeof(struct legacy_request)==32 && offsetof(struct legacy_request,address)==24,"private gfx v3");
 static UINT legacy_send(HWND hwnd,struct legacy_request request)
@@ -175,6 +175,7 @@ struct fixture_buffer {
     DWORD usage;
     D3DPOOL pool;
     BOOL readonly,dirty;
+    UINT dirty_start,dirty_end;
     D3DFORMAT index_format;
     UINT locked;
     BYTE *staging;
@@ -493,7 +494,14 @@ static HRESULT buffer_lock(struct fixture_buffer *buffer,UINT offset,UINT size,v
     /* Wine's buffer_map increments map_count for nested read access.
      * Keep the same storage until the matching final Unlock. */
     if (!buffer->locked++) buffer->readonly=TRUE;
-    if (!(flags&D3DLOCK_READONLY)) buffer->readonly=FALSE;
+    if (!(flags&D3DLOCK_READONLY)) {
+        /* Coalesce disjoint writes until the next draw, including nested
+         * locks. A zero length covers the remainder of the allocation. */
+        UINT end=size ? offset+size : buffer->size;
+        if (!buffer->dirty_end || offset<buffer->dirty_start) buffer->dirty_start=offset;
+        if (end>buffer->dirty_end) buffer->dirty_end=end;
+        buffer->readonly=FALSE;
+    }
     *data=buffer->staging+offset;
     return D3D_OK;
 }
