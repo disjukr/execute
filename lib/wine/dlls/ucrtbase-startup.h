@@ -2,21 +2,28 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 static int MSVCRT___argc;
 static char **MSVCRT___argv;
-static char **MSVCRT___initenv;
+char **MSVCRT___initenv;
 static char **MSVCRT__environ;
 static WCHAR **MSVCRT___wargv;
 static WCHAR **MSVCRT___winitenv;
 static WCHAR **MSVCRT__wenviron;
 static CRITICAL_SECTION startup_lock = {NULL, -1, 0, NULL, NULL, 0};
 WCHAR *MSVCRT__wcmdln;
+char *MSVCRT__acmdln;
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
 {
-    if (reason == DLL_PROCESS_ATTACH) MSVCRT__wcmdln = GetCommandLineW();
+    if (reason == DLL_PROCESS_ATTACH)
+    {
+        MSVCRT__wcmdln = GetCommandLineW();
+        char *command = GetCommandLineA();
+        if (command) MSVCRT__acmdln = _strdup(command);
+    }
     /* A dynamically loaded text engine can be the last reference to the CRT.
      * Unregister its FLS callback while the code is still mapped. */
     if (reason == DLL_PROCESS_DETACH && !reserved)
     {
+        free(MSVCRT__acmdln);
         ULONG slot = __atomic_exchange_n(&thread_slot, FLS_OUT_OF_INDEXES, __ATOMIC_ACQ_REL);
         if (slot != FLS_OUT_OF_INDEXES) RtlFlsFree(slot);
     }
@@ -147,6 +154,24 @@ int CDECL _configure_narrow_argv(int mode)
     MSVCRT___argv = mode == unexpanded_arguments ? initial : NULL;
     LeaveCriticalSection(&startup_lock);
     return 0;
+}
+
+/* The legacy ANSI CRT uses the same Wine parser and initial environment
+ * as _configure_narrow_argv and _get_initial_narrow_environment. */
+int CDECL __getmainargs(int *argc, char ***argv, char ***envp, int expand, int *new_mode)
+{
+    if (!argc || !argv || !envp) return EINVAL;
+    EnterCriticalSection(&startup_lock);
+    int err = _configure_narrow_argv(expand ? 2 : 1);
+    if (!err) err = env_init(FALSE, FALSE);
+    if (!err) {
+        *argc = MSVCRT___argc;
+        *argv = MSVCRT___argv;
+        *envp = MSVCRT__environ;
+        if (new_mode) _set_new_mode(*new_mode);
+    }
+    LeaveCriticalSection(&startup_lock);
+    return err;
 }
 
 #undef GetEnvironmentStringsA
