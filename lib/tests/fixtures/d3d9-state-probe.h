@@ -23,3 +23,49 @@ static void check_d3d9_state(IDirect3DDevice9 *dev)
         FAILED(IDirect3DDevice9_GetRenderState(dev,D3DRS_CULLMODE,&value)) || value!=D3DCULL_CW)
         ExitProcess(961);
 }
+
+static void check_d3d9_blocks(IDirect3DDevice9 *dev)
+{
+    IDirect3DStateBlock9 *all,*pixel,*vertex,*recorded;
+    IDirect3DDevice9 *owner;
+    IDirect3DVertexBuffer9 *vb,*stream;
+    DWORD value;
+    UINT offset,stride;
+    if (FAILED(IDirect3DDevice9_CreateStateBlock(dev,D3DSBT_ALL,&all)) ||
+        FAILED(IDirect3DStateBlock9_GetDevice(all,&owner)) || owner!=dev ||
+        FAILED(IDirect3DDevice9_CreateStateBlock(dev,D3DSBT_PIXELSTATE,&pixel)) ||
+        FAILED(IDirect3DDevice9_CreateStateBlock(dev,D3DSBT_VERTEXSTATE,&vertex))) ExitProcess(962);
+    IDirect3DDevice9_Release(owner);
+    if (FAILED(IDirect3DDevice9_SetRenderState(dev,D3DRS_ZWRITEENABLE,FALSE)) ||
+        FAILED(IDirect3DDevice9_SetRenderState(dev,D3DRS_CULLMODE,D3DCULL_NONE)) ||
+        FAILED(IDirect3DStateBlock9_Apply(pixel)) ||
+        FAILED(IDirect3DDevice9_GetRenderState(dev,D3DRS_ZWRITEENABLE,&value)) || !value ||
+        FAILED(IDirect3DDevice9_GetRenderState(dev,D3DRS_CULLMODE,&value)) || value!=D3DCULL_NONE ||
+        FAILED(IDirect3DStateBlock9_Apply(vertex)) ||
+        FAILED(IDirect3DDevice9_GetRenderState(dev,D3DRS_CULLMODE,&value)) || value!=D3DCULL_CW)
+        ExitProcess(963);
+    IDirect3DStateBlock9_Release(pixel);
+    IDirect3DStateBlock9_Release(vertex);
+    if (FAILED(IDirect3DDevice9_CreateVertexBuffer(dev,128,0,0,D3DPOOL_MANAGED,&vb,NULL)) ||
+        FAILED(IDirect3DDevice9_BeginStateBlock(dev)) ||
+        IDirect3DDevice9_BeginStateBlock(dev)!=D3DERR_INVALIDCALL ||
+        IDirect3DStateBlock9_Capture(all)!=D3DERR_INVALIDCALL ||
+        FAILED(IDirect3DDevice9_SetRenderState(dev,D3DRS_ZWRITEENABLE,FALSE)) ||
+        FAILED(IDirect3DDevice9_SetStreamSource(dev,0,vb,4,32)) ||
+        FAILED(IDirect3DDevice9_GetRenderState(dev,D3DRS_ZWRITEENABLE,&value)) || !value ||
+        FAILED(IDirect3DDevice9_EndStateBlock(dev,&recorded))) ExitProcess(964);
+    IDirect3DVertexBuffer9_Release(vb);
+    if (FAILED(IDirect3DDevice9_SetRenderState(dev,D3DRS_CULLMODE,D3DCULL_CCW)) ||
+        FAILED(IDirect3DStateBlock9_Apply(recorded)) ||
+        FAILED(IDirect3DDevice9_GetRenderState(dev,D3DRS_ZWRITEENABLE,&value)) || value ||
+        FAILED(IDirect3DDevice9_GetRenderState(dev,D3DRS_CULLMODE,&value)) || value!=D3DCULL_CCW ||
+        FAILED(IDirect3DDevice9_GetStreamSource(dev,0,&stream,&offset,&stride)) ||
+        stream!=vb || offset!=4 || stride!=32) ExitProcess(965);
+    IDirect3DVertexBuffer9_Release(stream);
+    if (FAILED(IDirect3DStateBlock9_Apply(all)) || FAILED(IDirect3DStateBlock9_Capture(recorded)) ||
+        FAILED(IDirect3DDevice9_SetRenderState(dev,D3DRS_ZWRITEENABLE,FALSE)) ||
+        FAILED(IDirect3DStateBlock9_Apply(recorded)) ||
+        FAILED(IDirect3DDevice9_GetRenderState(dev,D3DRS_ZWRITEENABLE,&value)) || !value ||
+        FAILED(IDirect3DDevice9_GetStreamSource(dev,0,&stream,&offset,&stride)) || stream ||
+        IDirect3DStateBlock9_Release(recorded) || IDirect3DStateBlock9_Release(all)) ExitProcess(966);
+}

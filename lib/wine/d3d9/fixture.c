@@ -89,7 +89,30 @@ struct fixed_state {
     D3DMATERIAL9 material;
     D3DMATRIX texture_matrix[8];
 };
+struct fixture_block {
+    IDirect3DStateBlock9 iface;
+    LONG refs;
+    struct fixture_device *device;
+    struct fixed_state state;
+    BYTE rs[D3DRS_BLENDOPALPHA+1],stage[8][D3DTSS_CONSTANT+1],sampler[WINED3D_MAX_COMBINED_SAMPLERS][D3DSAMP_DMAPOFFSET+1];
+    BOOL material,viewport,scissor,decl,texture,stream,indices;
+    UINT transforms,fvf,offset,stride;
+    D3DMATRIX matrix[3];
+    D3DVIEWPORT9 vp;
+    RECT rect;
+    IUnknown *vertex_decl,*tex,*vb,*ib;
+};
+static void block_hold(IUnknown **slot,void *resource)
+{
+    IUnknown *old=*slot;
+    if (old==resource) return;
+    *slot=resource;
+    if (*slot) IUnknown_AddRef(*slot);
+    if (old) IUnknown_Release(old);
+}
+static void block_destroy(struct fixture_block *block);
 struct fixture_device {
+    struct fixture_block *recording;
     IDirect3DDevice9 iface;
     IDirect3D9 *parent;
     DWORD behavior;
@@ -193,6 +216,7 @@ static ULONG WINAPI device_Release(IDirect3DDevice9 *iface)
     struct fixture_device *device=device_impl(iface);
     const ULONG refs=InterlockedDecrement(&device->refs);
     if (!refs) {
+        if (device->recording) block_destroy(device->recording);
         bind_buffer(&device->stream,NULL);
         bind_buffer(&device->indices,NULL);
         bind_declaration(device,NULL);
@@ -521,6 +545,16 @@ static HRESULT WINAPI device_SetStreamSource(IDirect3DDevice9 *iface,UINT stream
     if (stream) return D3DERR_INVALIDCALL;
     const HRESULT status=device_TestCooperativeLevel(iface);
     if (FAILED(status)) return status;
+    if (device->recording) {
+        if (buffer && (!find_owned_buffer(device,VERTEX_BUFFER,buffer) || offset%4 || stride>256 ||
+            offset>=((struct fixture_buffer *)buffer)->size)) return D3DERR_INVALIDCALL;
+        struct fixture_block *b=device->recording;
+        b->stream=TRUE;
+        b->offset=offset;
+        b->stride=stride;
+        block_hold(&b->vb,buffer);
+        return D3D_OK;
+    }
     if (!buffer) {
         bind_buffer(&device->stream,NULL);
         return D3D_OK;
@@ -564,6 +598,11 @@ static HRESULT WINAPI device_SetIndices(IDirect3DDevice9 *iface,IDirect3DIndexBu
     if (FAILED(status)) return status;
     struct fixture_buffer *buffer=input ? find_owned_buffer(device,INDEX_BUFFER,input) : NULL;
     if (input && !buffer) return D3DERR_INVALIDCALL;
+    if (device->recording) {
+        device->recording->indices=TRUE;
+        block_hold(&device->recording->ib,buffer);
+        return D3D_OK;
+    }
     bind_buffer(&device->indices,buffer);
     return D3D_OK;
 }
@@ -610,7 +649,7 @@ static HRESULT WINAPI device_DrawIndexedPrimitive(IDirect3DDevice9 *iface,D3DPRI
 static HRESULT WINAPI device_Reset(IDirect3DDevice9 *iface,D3DPRESENT_PARAMETERS *parameters)
 {
     struct fixture_device *device=device_impl(iface);
-    if (!parameters || device->scene) return D3DERR_INVALIDCALL;
+    if (!parameters || device->scene || device->recording) return D3DERR_INVALIDCALL;
     D3DPRESENT_PARAMETERS p=*parameters;
     if (!window_parameters(device->hwnd,&p)) return D3DERR_INVALIDCALL;
     HRESULT hr=device_TestCooperativeLevel(iface);
@@ -660,6 +699,13 @@ static HRESULT WINAPI device_EndScene(IDirect3DDevice9 *iface)
 static HRESULT WINAPI device_SetFVF(IDirect3DDevice9 *iface,DWORD fvf)
 {
     if (fvf!=LEGACY_FVF && fvf!=XYZ_FVF) return D3DERR_INVALIDCALL;
+    struct fixture_block *b=device_impl(iface)->recording;
+    if (b) {
+        b->decl=TRUE;
+        b->fvf=fvf;
+        block_hold(&b->vertex_decl,NULL);
+        return D3D_OK;
+    }
     if (device_impl(iface)->fvf!=fvf) bind_declaration(device_impl(iface),NULL);
     device_impl(iface)->fvf=fvf;
     return S_OK;
@@ -684,6 +730,13 @@ static HRESULT WINAPI device_SetTransform(IDirect3DDevice9 *iface,D3DTRANSFORMST
 {
     D3DMATRIX *dest=transform_slot(device_impl(iface),which);
     if (!dest || !matrix) return D3DERR_INVALIDCALL;
+    struct fixture_block *b=device_impl(iface)->recording;
+    if (b) {
+        UINT n=which==D3DTS_WORLD ? 0 : which==D3DTS_VIEW ? 1 :
+                which==D3DTS_PROJECTION ? 2 : 3+(which-D3DTS_TEXTURE0);
+        b->transforms|=1u<<n;
+        dest=n<3 ? &b->matrix[n] : &b->state.texture_matrix[n-3];
+    }
     *dest=*matrix;
     return S_OK;
 }
@@ -720,6 +773,11 @@ static HRESULT WINAPI device_SetScissorRect(IDirect3DDevice9 *iface,const RECT *
 {
     if (!rect) return D3DERR_INVALIDCALL;
     struct fixture_device *device=device_impl(iface);
+    if (device->recording) {
+        device->recording->scissor=TRUE;
+        device->recording->rect=*rect;
+        return D3D_OK;
+    }
     return set_scissor(device,rect,device->state.rs[D3DRS_SCISSORTESTENABLE]);
 }
 static HRESULT WINAPI device_GetScissorRect(IDirect3DDevice9 *iface,RECT *rect)
@@ -754,6 +812,11 @@ static HRESULT WINAPI device_SetViewport(IDirect3DDevice9 *iface,const D3DVIEWPO
         return D3DERR_INVALIDCALL;
     // This exact fixture is color-only and has no programmable/depth path.
     if (vp.MinZ!=0.0f || vp.MaxZ!=1.0f) return D3DERR_NOTAVAILABLE;
+    if (device->recording) {
+        device->recording->viewport=TRUE;
+        device->recording->vp=vp;
+        return D3D_OK;
+    }
     const HRESULT admitted=require_viewport(device);
     if (FAILED(admitted)) return admitted;
     const struct legacy_viewport payload={vp.X,vp.Y,vp.Width,vp.Height};
@@ -830,6 +893,7 @@ static HRESULT WINAPI device_Present(IDirect3DDevice9 *iface,const RECT *src,con
     if (SUCCEEDED(hr)) device->initialized=FALSE; /* private DISCARD: caller must clear before next draw */
     return hr;
 }
+#include "d3d9-block.h"
 #include "d3d9-vtables.inc"
 
 IDirect3D9 *WINAPI Direct3DCreate9(UINT sdk)

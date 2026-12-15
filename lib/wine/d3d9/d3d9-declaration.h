@@ -121,6 +121,12 @@ static HRESULT WINAPI device_SetVertexDeclaration(IDirect3DDevice9 *iface,IDirec
         decl=declaration_impl(input);
         if (decl->device!=dev) return D3DERR_INVALIDCALL;
     }
+    if (dev->recording) {
+        dev->recording->decl=TRUE;
+        dev->recording->fvf=0;
+        block_hold(&dev->recording->vertex_decl,input);
+        return D3D_OK;
+    }
     bind_declaration(dev,decl);
     dev->fvf=0;
     return D3D_OK;

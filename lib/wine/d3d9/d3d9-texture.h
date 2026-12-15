@@ -231,6 +231,11 @@ static HRESULT WINAPI device_SetTexture(IDirect3DDevice9 *iface,DWORD stage,IDir
     struct fixture_texture *t=owned_texture(dev,base);
     if (stage) return D3DERR_INVALIDCALL;
     if (base && (!t || t->mip[0].surface.desc.Pool>D3DPOOL_MANAGED)) return D3DERR_INVALIDCALL;
+    if (dev->recording) {
+        dev->recording->texture=TRUE;
+        block_hold(&dev->recording->tex,base);
+        return D3D_OK;
+    }
     bind_texture(dev,t);
     return D3D_OK;
 }

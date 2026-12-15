@@ -12,7 +12,9 @@ static HRESULT WINAPI device_SetSamplerState(IDirect3DDevice9 *iface,DWORD sampl
 {
     UINT slot=sampler_slot(sampler);
     if (slot>=WINED3D_MAX_COMBINED_SAMPLERS || !type || type>D3DSAMP_DMAPOFFSET) return D3DERR_INVALIDCALL;
-    device_impl(iface)->state.sampler[slot][type]=value;
+    struct fixture_block *b=device_impl(iface)->recording;
+    if (b) b->sampler[slot][type]=TRUE;
+    (b ? &b->state : &device_impl(iface)->state)->sampler[slot][type]=value;
     return D3D_OK;
 }
 static HRESULT WINAPI device_GetSamplerState(IDirect3DDevice9 *iface,DWORD sampler,D3DSAMPLERSTATETYPE type,DWORD *value)
@@ -25,7 +27,9 @@ static HRESULT WINAPI device_GetSamplerState(IDirect3DDevice9 *iface,DWORD sampl
 static HRESULT WINAPI device_SetTextureStageState(IDirect3DDevice9 *iface,DWORD stage,D3DTEXTURESTAGESTATETYPE type,DWORD value)
 {
     if (stage>=8 || !type || type>D3DTSS_CONSTANT) return D3DERR_INVALIDCALL;
-    device_impl(iface)->state.stage[stage][type]=value;
+    struct fixture_block *b=device_impl(iface)->recording;
+    if (b) b->stage[stage][type]=TRUE;
+    (b ? &b->state : &device_impl(iface)->state)->stage[stage][type]=value;
     return D3D_OK;
 }
 static HRESULT WINAPI device_GetTextureStageState(IDirect3DDevice9 *iface,DWORD stage,D3DTEXTURESTAGESTATETYPE type,DWORD *value)
@@ -37,7 +41,9 @@ static HRESULT WINAPI device_GetTextureStageState(IDirect3DDevice9 *iface,DWORD 
 static HRESULT WINAPI device_SetMaterial(IDirect3DDevice9 *iface,const D3DMATERIAL9 *material)
 {
     if (!material) return D3DERR_INVALIDCALL;
-    device_impl(iface)->state.material=*material;
+    struct fixture_block *b=device_impl(iface)->recording;
+    if (b) b->material=TRUE;
+    (b ? &b->state : &device_impl(iface)->state)->material=*material;
     return D3D_OK;
 }
 static HRESULT WINAPI device_GetMaterial(IDirect3DDevice9 *iface,D3DMATERIAL9 *material)
@@ -70,6 +76,11 @@ static HRESULT WINAPI device_SetRenderState(IDirect3DDevice9 *iface,D3DRENDERSTA
         (state==D3DRS_DESTBLEND && (value<D3DBLEND_ZERO || value>D3DBLEND_INVDESTCOLOR)) ||
         (state==D3DRS_BLENDOP && (value<D3DBLENDOP_ADD || value>D3DBLENDOP_MAX)))
         return D3DERR_INVALIDCALL;
+    if (dev->recording) {
+        dev->recording->rs[state]=1;
+        dev->recording->state.rs[state]=value;
+        return D3D_OK;
+    }
     HRESULT hr=D3D_OK;
     if (state==D3DRS_ALPHABLENDENABLE || state==D3DRS_SRCBLEND ||
         state==D3DRS_DESTBLEND || state==D3DRS_BLENDOP) {
