@@ -1,5 +1,5 @@
 /* Compact GDI provider for an explicitly registered, unhinted TrueType face.
- * The non-VDMX metric calculations are adapted from Wine win32u/freetype.c
+ * The metric calculations are adapted from Wine win32u/freetype.c
  * (calc_ppem_for_height and freetype_set_outline_text_metrics). This provider
  * never interprets outlines or font bytecode, discovers any host files, or
  * invents font substitution. Include after GDI handle and DC helpers. */
@@ -14,7 +14,7 @@ struct gdi_face_design {
     BYTE charsets, pitch_and_family;
     BOOL italic;
     UINT glyph_count, full_metrics;
-    struct sfnt_view char_map, advances, locations, outlines, names, os2;
+    struct sfnt_view char_map, advances, locations, outlines, names, os2, vdmx;
     BOOL long_offsets;
 };
 
@@ -175,7 +175,7 @@ static UINT sfnt_glyph_index(const struct gdi_face_design *face,DWORD scalar)
     return sfnt_cmap4_glyph(map,n,lo,scalar);
 }
 
-/* Only plain single-face TrueType outline metrics, not variable, VDMX,
+/* Only plain single-face TrueType outline metrics, not variable,
  * bitmap strike, CFF, collections or symbol fonts. A malformed required
  * table fails the load before publication. No glyph claims are inferred. */
 static BOOL sfnt_read_face(struct sfnt_view font,struct gdi_face_design *face)
@@ -189,7 +189,7 @@ static BOOL sfnt_read_face(struct sfnt_view font,struct gdi_face_design *face)
         DWORD offset=sfnt_u32(row+8),length=sfnt_u32(row+12);
         if (offset<12+16*count || offset>font.size || length>font.size-offset) return FALSE;
         DWORD tag=sfnt_u32(row);
-        if (tag==SFNT_TAG('f','v','a','r') || tag==SFNT_TAG('V','D','M','X') ||
+        if (tag==SFNT_TAG('f','v','a','r') ||
             tag==SFNT_TAG('E','B','L','C') || tag==SFNT_TAG('C','B','L','C') ||
             tag==SFNT_TAG('s','b','i','x')) return FALSE;
     }
@@ -204,6 +204,7 @@ static BOOL sfnt_read_face(struct sfnt_view font,struct gdi_face_design *face)
         sfnt_u32(head.bytes+12)!=0x5f0f3cf5 || !sfnt_u16(os2.bytes) ||
         sfnt_u16(os2.bytes)==0xffff || !sfnt_name(names,1,16,face->family,LF_FACESIZE))
         return FALSE;
+    face->vdmx=TABLE('V','D','M','X');
 #undef TABLE
     UINT glyphs=sfnt_u16(maxp.bytes+4),horizontal=sfnt_u16(hhea.bytes+34);
     INT location_format=sfnt_i16(head.bytes+50);
@@ -263,11 +264,59 @@ static INT scale_face_int(INT value,UINT num,UINT den)
     return value<0 ? -scaled : scaled;
 }
 
-static BOOL sfnt_em_scale(const struct gdi_face_design *face,INT request_height,UINT *result)
+/* Wine win32u/freetype.c load_VDMX. MM_TEXT uses a 1:1 pixel aspect
+ * ratio. A positive height selects the largest strike that fits before
+ * the first taller row. A negative height requests an exact ppem. */
+static UINT sfnt_vdmx(struct sfnt_view table,INT height,INT *ascent,INT *descent)
+{
+    if (table.size<6 || sfnt_u16(table.bytes)>1) return 0;
+    UINT ratios=sfnt_u16(table.bytes+4);
+    if (ratios>(table.size-6)/6) return 0;
+    for (UINT i=0;i<ratios;++i) {
+        const BYTE *ratio=table.bytes+6+4*i;
+        if (!ratio[0] || !((!ratio[1] && !ratio[2] && !ratio[3]) ||
+            (ratio[1]==1 && ratio[2]<=1 && ratio[3]>=1))) continue;
+        UINT offset=sfnt_u16(table.bytes+6+4*ratios+2*i);
+        if (offset<6+6*ratios || offset>table.size-4) return 0;
+        const BYTE *group=table.bytes+offset;
+        UINT rows=sfnt_u16(group);
+        if (rows>(table.size-offset-4)/6 || !rows ||
+            (height<0 && (-height<group[2] || -height>group[3]))) return 0;
+        for (UINT j=0;j<rows;++j) {
+            const BYTE *row=group+4+6*j;
+            INT ppem=sfnt_u16(row),top=sfnt_i16(row+2),bottom=sfnt_i16(row+4);
+            if (height>0) {
+                if (top-bottom<height) continue;
+                if (top-bottom>height) {
+                    if (!j) return 0;
+                    row-=6;
+                    ppem=sfnt_u16(row);
+                    top=sfnt_i16(row+2);
+                    bottom=sfnt_i16(row+4);
+                }
+            } else if (ppem!=-height) continue;
+            if (!ppem || top<=0 || bottom>0) return 0;
+            if (ascent) *ascent=top;
+            if (descent) *descent=-bottom;
+            return ppem;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+static BOOL sfnt_scale_metrics(const struct gdi_face_design *face,INT request_height,UINT *result,
+                               INT *ascent,INT *descent,UINT *strike)
 {
     INT height=request_height ? request_height : 16;
     UINT total=face->ascent+face->descent;
     if (height < -65535 || height > 65535) return FALSE;
+    UINT exact=sfnt_vdmx(face->vdmx,height,ascent,descent);
+    if (strike) *strike=exact;
+    if (exact) {
+        *result=scale_face_int(exact,65536,face->em);
+        return TRUE;
+    }
     INT ppem=height<0 ? -height : scale_face_int(height,face->em,total);
     if (height>0 && ppem>1 && scale_face_int(total,ppem,face->em)>height) --ppem;
     if (ppem<=0 || ppem>65535) return FALSE;
@@ -275,17 +324,24 @@ static BOOL sfnt_em_scale(const struct gdi_face_design *face,INT request_height,
     return TRUE;
 }
 
+static BOOL sfnt_em_scale(const struct gdi_face_design *face,INT request_height,UINT *result)
+{
+    return sfnt_scale_metrics(face,request_height,result,NULL,NULL,NULL);
+}
+
 static BOOL sfnt_text_metrics(const struct gdi_face_design *face,const LOGFONTW *request,
                               BYTE charset,TEXTMETRICW *result,UINT *scale)
 {
     UINT total=face->ascent+face->descent;
-    if (!sfnt_em_scale(face,request->lfHeight,scale)) return FALSE;
+    INT ascent=0,descent=0;
+    UINT strike;
+    if (!sfnt_scale_metrics(face,request->lfHeight,scale,&ascent,&descent,&strike)) return FALSE;
 #define SCALE(units) scale_face_int((units),*scale,65536)
     TEXTMETRICW tm={0};
-    tm.tmAscent=SCALE((INT)face->ascent);
-    tm.tmDescent=SCALE((INT)face->descent);
+    tm.tmAscent=strike ? ascent : SCALE((INT)face->ascent);
+    tm.tmDescent=strike ? descent : SCALE((INT)face->descent);
     tm.tmHeight=tm.tmAscent+tm.tmDescent;
-    tm.tmInternalLeading=SCALE((INT)total-(INT)face->em);
+    tm.tmInternalLeading=strike ? tm.tmHeight-(INT)strike : SCALE((INT)total-(INT)face->em);
     INT ext=SCALE(face->line_gap-((INT)total-face->horizontal_height));
     tm.tmExternalLeading=max(0,ext);
     INT average=SCALE(face->average_width);

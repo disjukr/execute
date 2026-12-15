@@ -75,7 +75,7 @@ static unsigned font_design(uintptr_t request)
     if (!sfnt_read_face((struct sfnt_view){data,q.size},&face)) return 1;
     sfnt_snapshot(&face,&snapshot);
     struct sfnt_view *views[]={&face.char_map,&face.advances,&face.locations,
-                               &face.outlines,&face.names,&face.os2};
+                               &face.outlines,&face.names,&face.os2,&face.vdmx};
     for (unsigned i=0;i<sizeof(views)/sizeof(*views);i++) {
         struct sfnt_view *v=views[i];
         if (v->bytes) v->bytes=(const BYTE *)(q.bytes+(uintptr_t)(v->bytes-data));

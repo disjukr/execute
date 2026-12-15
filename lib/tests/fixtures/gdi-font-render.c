@@ -22,11 +22,56 @@ static void check_ui_fonts(void)
         if (!saved || !GetTextMetricsW(dc,&tm) || tm.tmWeight!=request.lfWeight ||
             !tm.tmHeight || !GetTextExtentPoint32W(dc,L"Hello",5,&size) || size.cx<=0 ||
             GetObjectW(font,sizeof(logical),&logical)!=sizeof(logical) ||
-            logical.lfFaceName[0]!='S' || GetTextFaceW(dc,LF_FACESIZE,name)!=7 ||
-            name[0]!='T' || name[5]!='a' || name[6] || SelectObject(dc,saved)!=font ||
+            logical.lfFaceName[0]!='S' ||
+#ifdef EXECUTE_GDI_INSTALLED_FONTS
+            GetTextFaceW(dc,LF_FACESIZE,name)!=9 || name[0]!='S' || name[7]!='I' || name[8] ||
+#else
+            GetTextFaceW(dc,LF_FACESIZE,name)!=7 || name[0]!='T' || name[5]!='a' || name[6] ||
+#endif
+            SelectObject(dc,saved)!=font ||
             !DeleteObject(font)) ExitProcess(44+bold);
     }
     if (!DeleteDC(dc)) ExitProcess(43);
+}
+
+/* A synthetic pair of VDMX entries deliberately differs from linear
+ * scaling. Replace the unused ltag directory entry in the in-memory copy
+ * after registering the original test face. */
+static void check_strikes(DWORD size)
+{
+    static const BYTE table[]={
+        0,1,0,1,0,1, 1,1,1,1, 0,12, 0,2,10,11,
+        0,10,0,11,255,253, 0,11,0,12,255,252
+    };
+    static const struct { LONG height,ascent,descent,leading; } cases[]={
+        {14,11,3,4},{15,11,3,4},{-11,12,4,5}
+    };
+    BYTE *record=NULL;
+    for (UINT i=12;i+16<=size;i+=16)
+        if (font_bytes[i]=='l' && font_bytes[i+1]=='t' && font_bytes[i+2]=='a' && font_bytes[i+3]=='g') {
+            record=font_bytes+i;
+            break;
+        }
+    if (!record || size>sizeof(font_bytes)-sizeof(table)) ExitProcess(50);
+    record[0]='V'; record[1]='D'; record[2]='M'; record[3]='X';
+    for (UINT i=0;i<4;++i) {
+        record[11-i]=(BYTE)(size>>(8*i));
+        record[15-i]=(BYTE)(sizeof(table)>>(8*i));
+    }
+    for (UINT i=0;i<sizeof(table);++i) font_bytes[size+i]=table[i];
+    DWORD count;
+    HANDLE strike=AddFontMemResourceEx(font_bytes,size+sizeof(table),NULL,&count);
+    HDC dc=CreateCompatibleDC(NULL);
+    if (!strike || count!=1 || !dc) ExitProcess(51);
+    for (UINT i=0;i<ARRAYSIZE(cases);++i) {
+        LOGFONTW request={.lfHeight=cases[i].height,.lfCharSet=HANGEUL_CHARSET,.lfFaceName=L"테스트 Sans"};
+        HFONT f=CreateFontIndirectW(&request),old=SelectObject(dc,f);
+        TEXTMETRICW tm;
+        if (!f || !old || !GetTextMetricsW(dc,&tm) || tm.tmAscent!=cases[i].ascent ||
+            tm.tmDescent!=cases[i].descent || tm.tmInternalLeading!=cases[i].leading ||
+            SelectObject(dc,old)!=f || !DeleteObject(f)) ExitProcess(52+i);
+    }
+    if (!DeleteDC(dc) || !RemoveFontMemResourceEx(strike)) ExitProcess(55);
 }
 
 static void load_face(void)
@@ -39,6 +84,7 @@ static void load_face(void)
     if (file==INVALID_HANDLE_VALUE || !ReadFile(file,font_bytes,sizeof(font_bytes),&bytes,NULL) ||
         !CloseHandle(file) || !(resource=AddFontMemResourceEx(font_bytes,bytes,NULL,&count)) ||
         count!=1 || !(face=CreateFontIndirectW(&request))) ExitProcess(1);
+    check_strikes(bytes);
 }
 
 /* Cross-check the boundaries a caret would use against the actual raster
@@ -182,6 +228,9 @@ static LRESULT CALLBACK window_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 void start(void)
 {
     check_ui_fonts();
+#ifdef EXECUTE_GDI_INSTALLED_FONTS
+    ExitProcess(42);
+#endif
     load_face();
     measure_and_compare_run();
 #ifdef EXECUTE_GDI_TEXT_WINDOW

@@ -371,12 +371,10 @@ static UINT private_font_path_length(const WCHAR *path,DWORD flags,const void *r
     return 0;
 }
 
-INT WINAPI AddFontResourceExW(const WCHAR *path,DWORD flags,void *reserved)
+static struct registered_font_resource *read_file_face(const WCHAR *path)
 {
-    UINT path_length=private_font_path_length(path,flags,reserved);
-    if (!path_length) return 0;
     HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
-    if (file==INVALID_HANDLE_VALUE) return 0;
+    if (file==INVALID_HANDLE_VALUE) return NULL;
 
     /* Regular guest files are opened read-only. Read through the existing
      * guest file provider; sfnt offsets and file length are DWORDs. */
@@ -405,16 +403,28 @@ INT WINAPI AddFontResourceExW(const WCHAR *path,DWORD flags,void *reserved)
     BOOL closed=CloseHandle(file);
     if (!closed || !eof || !font || !read_font_design(font,size)) {
         if (font) free(font);
-        return 0;
+        return NULL;
     }
+    font->path=NULL;
+    font->path_length=0;
+    font->flags=0;
+    font->byte_size=size;
+    font->token=NULL;
+    font->references=1;
+    return font;
+}
+
+INT WINAPI AddFontResourceExW(const WCHAR *path,DWORD flags,void *reserved)
+{
+    UINT path_length=private_font_path_length(path,flags,reserved);
+    if (!path_length) return 0;
+    struct registered_font_resource *font=read_file_face(path);
+    if (!font) return 0;
     font->path=malloc((SIZE_T)(path_length+1)*sizeof(*path));
     if (!font->path) { free(font); return 0; }
     region_memcpy(font->path,path,(SIZE_T)(path_length+1)*sizeof(*path));
     font->path_length=path_length;
     font->flags=flags;
-    font->byte_size=size;
-    font->token=NULL;
-    font->references=1;
     pthread_mutex_lock(&gdi_lock);
     font->next=registered_fonts;
     registered_fonts=font;
@@ -567,6 +577,8 @@ UINT16 WINAPI ExecuteFontGlyphIndex(const struct registered_font_resource *font,
     return index<font->face.glyph_count ? index : 0;
 }
 
+#include "gdi-installed-font.h"
+
 /* Use the same Wine UI faces in application DCs and USER32 edit controls.
  * Keep the fallback private and out of the application's font collection.
  * The logical HFONT is unchanged, GetTextFaceW reports the realized face. */
@@ -621,6 +633,17 @@ static struct registered_font_resource *realize_gdi_face(const LOGFONTW *request
             sfnt_text_metrics(face,request,charset,metrics,scale)) {
             res->references++;
             return res;
+        }
+    }
+    struct registered_font_resource *installed=installed_face(request,length);
+    if (installed) {
+        BYTE charset=request->lfCharSet;
+        if (charset==DEFAULT_CHARSET) charset=(installed->face.charsets&1) ? ANSI_CHARSET : HANGEUL_CHARSET;
+        if (((charset==ANSI_CHARSET && (installed->face.charsets&1)) ||
+             (charset==HANGEUL_CHARSET && (installed->face.charsets&2))) &&
+            sfnt_text_metrics(&installed->face,request,charset,metrics,scale)) {
+            installed->references++;
+            return installed;
         }
     }
     struct registered_font_resource *fallback=ui_face(request,length);
