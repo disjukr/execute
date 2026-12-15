@@ -21,6 +21,10 @@ function fipsKey(key: RegistryKey) {
   return key.hive==="HKEY_LOCAL_MACHINE" && key.view===64 &&
     /^System\\CurrentControlSet\\Control\\Lsa\\FipsAlgorithmPolicy$/i.test(key.path);
 }
+function themeKey(key: RegistryKey) {
+  return key.hive==="HKEY_CURRENT_USER" && key.view===64 &&
+    /^Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager$/i.test(key.path);
+}
 const policies = new Set<string>();
 let policyRules = false;
 function restrictionKey(key: RegistryKey) {
@@ -30,7 +34,7 @@ function restrictionKey(key: RegistryKey) {
 const registry: ExecuteRegistry = {
   async hasKey(key, signal) {
     await new Promise(resolve => setTimeout(resolve, 1));
-    if (key.hive==="HKEY_CURRENT_USER" && key.view===64) return policies.has(key.path.toLowerCase());
+    if (key.hive==="HKEY_CURRENT_USER" && key.view===64) return themeKey(key) || policies.has(key.path.toLowerCase());
     return restrictionKey(key) || fipsKey(key) || sortKey(key) || validKey(key, signal);
   },
   createKey(key,signal) {
@@ -43,6 +47,10 @@ const registry: ExecuteRegistry = {
   },
   async readValue(key, name, signal) {
     await new Promise(resolve => setTimeout(resolve, 1));
+    if (themeKey(key)) {
+      const text=name==="ThemeActive" ? "1" : name==="DllName" ? "C:\\test.msstyles" : undefined;
+      if (text) return {type:1,bytes:Uint8Array.from(Array.from(text+"\0",ch=>[ch.charCodeAt(0),0]).flat())};
+    }
     if (restrictionKey(key) && name==="DefaultLevel") return {type:4,bytes:Uint8Array.of(0,0,0,0)};
     if (fipsKey(key) && name==="Enabled") return {type:4,bytes:Uint8Array.of(1,0,0,0)};
     if (sortKey(key)) {
@@ -91,7 +99,7 @@ export async function launchWithRegistry(query: URLSearchParams) {
   return runExecutable({ path, args: query.has("absent") ? ["absent"] : policyRules ? ["rules"] : [] }, {
     display: document.querySelector<HTMLElement>("#desktop")!,
     assetsURL: "../assets/",
-    fileSystem: memoryFileSystem({ [path]: exe }),
+    fileSystem: memoryFileSystem({ [path]: exe, "C:\\test.msstyles": exe }),
     registry: query.has("absent") ? undefined : registry,
     signal: new AbortController().signal,
     onShellEvent() {},

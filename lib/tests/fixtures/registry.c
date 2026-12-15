@@ -10,6 +10,37 @@ static BOOL has_argument(const WCHAR *expected)
     return !*last && !*expected;
 }
 
+static void check_animation_style(void)
+{
+    HMODULE theme=LoadLibraryW(L"uxtheme.dll");
+    HANDLE (WINAPI *open)(HWND,LPCWSTR)=(void *)GetProcAddress(theme,"OpenThemeData");
+    HRESULT (WINAPI *close)(HANDLE)=(void *)GetProcAddress(theme,"CloseThemeData");
+    HRESULT (WINAPI *timing)(HANDLE,int,void *,DWORD,DWORD *)=(void *)GetProcAddress(theme,"GetThemeTimingFunction");
+    HRESULT (WINAPI *property)(HANDLE,int,int,int,void *,DWORD,DWORD *)=
+        (void *)GetProcAddress(theme,"GetThemeAnimationProperty");
+    HRESULT (WINAPI *transform)(HANDLE,int,int,DWORD,void *,DWORD,DWORD *)=
+        (void *)GetProcAddress(theme,"GetThemeAnimationTransform");
+    if (!open || !close || !timing || !property || !transform) ExitProcess(80);
+    HANDLE a=open(NULL,L"Animations"),b=open(NULL,L"ANIMATIONS"),t=open(NULL,L"timingfunction");
+    DWORD bytes=0,data[16]={0};
+    if (!a || a!=b || !t || t==a || close(a)!=S_OK ||
+        property(b,9,3,1,NULL,0,&bytes)!=HRESULT_FROM_WIN32(ERROR_MORE_DATA) || bytes!=4 ||
+        property(b,9,3,1,data,4,&bytes)!=S_OK || data[0]!=2 ||
+        property(b,9,3,6,data,4,&bytes)!=E_INVALIDARG || bytes ||
+        property(b,10,3,1,data,4,&bytes)!=HRESULT_FROM_WIN32(ERROR_NOT_FOUND) || bytes!=4)
+        ExitProcess(81);
+    if (transform(b,9,3,0,NULL,0,&bytes)!=HRESULT_FROM_WIN32(ERROR_MORE_DATA) || bytes!=44 ||
+        transform(b,9,3,1,NULL,0,&bytes)!=HRESULT_FROM_WIN32(ERROR_MORE_DATA) || bytes!=28 ||
+        transform(b,9,3,1,data,sizeof(data),&bytes)!=S_OK || data[0]!=2 || data[1]!=19 || data[3]!=116 ||
+        transform(b,9,3,2,data,sizeof(data),&bytes)!=E_INVALIDARG ||
+        transform(b,11,3,0,data,sizeof(data),&bytes)!=HRESULT_FROM_WIN32(ERROR_INVALID_DATA)) ExitProcess(82);
+    if (timing(b,19,data,sizeof(data),&bytes)!=HRESULT_FROM_WIN32(ERROR_NOT_FOUND) ||
+        timing(t,19,data,4,&bytes)!=HRESULT_FROM_WIN32(ERROR_MORE_DATA) || bytes!=20 ||
+        timing(t,19,data,sizeof(data),&bytes)!=S_OK || data[0]!=1 || data[2]!=0x3f000000 ||
+        close(b)!=S_OK || close(b)!=E_HANDLE || close(t)!=S_OK || timing(t,19,data,4,&bytes)!=E_HANDLE)
+        ExitProcess(83);
+}
+
 static void check_policy_level(void)
 {
     HMODULE adv=GetModuleHandleW(L"advapi32.dll");
@@ -207,6 +238,7 @@ void start(void)
         longest_value!=7 || longest_data!=4 || written.dwLowDateTime!=0x6789abcd ||
         written.dwHighDateTime!=0x0012345) ExitProcess(25);
     check_registry_resource(nested);
+    check_animation_style();
     if (RegDeleteKeyExW(HKEY_LOCAL_MACHINE,L"Software\\ExecuteRegistryFixture",
         KEY_WOW64_32KEY,0)!=ERROR_KEY_HAS_CHILDREN) ExitProcess(26);
     if (RegDeleteKeyExW(HKEY_LOCAL_MACHINE,L"Software\\ExecuteRegistryFixture\\Nested",
