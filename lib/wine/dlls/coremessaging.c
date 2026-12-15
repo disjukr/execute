@@ -290,7 +290,9 @@ QUEUE_METHOD(9)
 QUEUE_METHOD(10)
 QUEUE_METHOD(11)
 QUEUE_METHOD(12)
+QUEUE_METHOD(14)
 #undef QUEUE_METHOD
+#include "coremessaging-timer.h"
 
 HRESULT WINAPI GetDispatcherQueueForCurrentThread(IUnknown **out)
 {
@@ -306,7 +308,7 @@ HRESULT WINAPI GetDispatcherQueueForCurrentThread(IUnknown **out)
     static const FARPROC methods[]={
         (FARPROC)queue_query,(FARPROC)local_add,(FARPROC)local_release,
         (FARPROC)queue_method_3,(FARPROC)queue_method_4,(FARPROC)queue_method_5,
-        (FARPROC)queue_method_6,(FARPROC)queue_method_7,(FARPROC)queue_method_8,
+        (FARPROC)create_system_timer,(FARPROC)queue_method_7,(FARPROC)queue_method_8,
         (FARPROC)queue_method_9,(FARPROC)queue_method_10,(FARPROC)queue_method_11,(FARPROC)queue_method_12
     };
     struct local_message *wrapper;
