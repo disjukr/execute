@@ -217,19 +217,23 @@ static BOOL clip_packet(struct context *c,struct packet *p,UINT *n)
     p->x=x; p->y=y; p->w=w; p->h=h;
     return TRUE;
 }
-static HRESULT paint(struct context *c,ID2D1Brush *brush,struct packet *p,UINT n)
+static HRESULT paint_device(struct context *c,ID2D1Brush *brush,struct packet *p,UINT n)
 {
     struct solid *b=(struct solid *)brush;
     if (!c->drawing) return D2DERR_WRONG_STATE;
     if (!b || b->iface.lpVtbl!=&solid_vt ||
         (b->owner!=c && (!c->device || b->owner->device!=c->device))) return D2DERR_WRONG_RESOURCE_DOMAIN;
-    p->x+=c->identity._31;
-    p->y+=c->identity._32;
     if (!clip_packet(c,p,&n)) return S_OK;
     p->color=b->color;
     p->color.a*=b->opacity;
     if (c->dc) return dc_paint(c,p,n,FALSE);
     return ExecuteDxgiPaint(c->surface,p,sizeof(*p)+n);
+}
+static HRESULT paint(struct context *c,ID2D1Brush *brush,struct packet *p,UINT n)
+{
+    p->x+=c->identity._31;
+    p->y+=c->identity._32;
+    return paint_device(c,brush,p,n);
 }
 static const ID2D1BitmapBrushVtbl bitmap_brush_vt;
 static HRESULT fill_bitmap_brush(struct context *,ID2D1Brush *,const D2D1_RECT_F *);
@@ -314,20 +318,31 @@ static HRESULT WINAPI renderer_query(IDWriteTextRenderer *r,REFIID iid,void **ou
 }
 static HRESULT WINAPI snapping(IDWriteTextRenderer *r,void *client,BOOL *disabled) {*disabled=FALSE;return S_OK;}
 static HRESULT WINAPI matrix(IDWriteTextRenderer *r,void *client,DWRITE_MATRIX *m)
-{*m=(DWRITE_MATRIX){1,0,0,1,0,0};return S_OK;}
+{__builtin_memcpy(m,&owner(r)->identity,sizeof(*m));return S_OK;}
 static HRESULT WINAPI dip(IDWriteTextRenderer *r,void *client,FLOAT *d) {*d=1;return S_OK;}
 
-static HRESULT WINAPI glyphs(IDWriteTextRenderer *r,void *client,FLOAT x,FLOAT y,
-        DWRITE_MEASURING_MODE mode,const DWRITE_GLYPH_RUN *run,const DWRITE_GLYPH_RUN_DESCRIPTION *desc,
-        IUnknown *effect)
+/* Wine's D2D text renderer passes the drawing transform to DirectWrite.
+ * Measure and rasterize with the same matrix. The returned pixel bounds
+ * already include the baseline translation. */
+static HRESULT analyze_run(struct context *c,const DWRITE_GLYPH_RUN *run,DWRITE_MEASURING_MODE mode,
+                           FLOAT x,FLOAT y,IDWriteGlyphRunAnalysis **out)
 {
     IDWriteFactory *f=NULL;
     HRESULT hr=DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,&IID_IDWriteFactory,(IUnknown **)&f);
     if (FAILED(hr)) return hr;
-    IDWriteGlyphRunAnalysis *analysis=NULL;
-    hr=IDWriteFactory_CreateGlyphRunAnalysis(f,run,1,NULL,DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
-            mode,x,y,&analysis);
+    DWRITE_MATRIX transform;
+    matrix(&c->renderer,NULL,&transform);
+    hr=IDWriteFactory_CreateGlyphRunAnalysis(f,run,1,&transform,DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+            mode,x,y,out);
     IDWriteFactory_Release(f);
+    return hr;
+}
+static HRESULT WINAPI glyphs(IDWriteTextRenderer *r,void *client,FLOAT x,FLOAT y,
+        DWRITE_MEASURING_MODE mode,const DWRITE_GLYPH_RUN *run,const DWRITE_GLYPH_RUN_DESCRIPTION *desc,
+        IUnknown *effect)
+{
+    IDWriteGlyphRunAnalysis *analysis=NULL;
+    HRESULT hr=analyze_run(owner(r),run,mode,x,y,&analysis);
     if (FAILED(hr)) return hr;
     RECT rect;
     const DWRITE_TEXTURE_TYPE type=DWRITE_TEXTURE_CLEARTYPE_3x1;
@@ -345,7 +360,7 @@ static HRESULT WINAPI glyphs(IDWriteTextRenderer *r,void *client,FLOAT x,FLOAT y
                     p->x=rect.left; p->y=rect.top; p->w=w; p->h=h;
                     for (UINT i=0;i<count;i++)
                         p->mask[i]=(p->mask[3*i]+p->mask[3*i+1]+p->mask[3*i+2]+1)/3;
-                    hr=paint(owner(r),client,p,count);
+                    hr=paint_device(owner(r),client,p,count);
                 }
                 dispose(p);
             }

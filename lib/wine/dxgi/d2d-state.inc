@@ -140,13 +140,8 @@ static HRESULT WINAPI glyph_bounds(ID2D1DeviceContext *i,D2D1_POINT_2F origin,co
     if (!out || !run) return E_INVALIDARG;
     *out=(D2D1_RECT_F){0};
     struct context *c=(void *)i;
-    IDWriteFactory *f=NULL;
-    HRESULT hr=DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,&IID_IDWriteFactory,(IUnknown **)&f);
-    if (FAILED(hr)) return hr;
     IDWriteGlyphRunAnalysis *analysis=NULL;
-    hr=IDWriteFactory_CreateGlyphRunAnalysis(f,run,1,(const DWRITE_MATRIX *)&c->identity,
-            DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,mode,origin.x,origin.y,&analysis);
-    IDWriteFactory_Release(f);
+    HRESULT hr=analyze_run(c,run,mode,origin.x,origin.y,&analysis);
     if (FAILED(hr)) return hr;
     RECT r;
     hr=IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(analysis,DWRITE_TEXTURE_CLEARTYPE_3x1,&r);

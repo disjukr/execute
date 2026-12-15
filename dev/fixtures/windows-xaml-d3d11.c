@@ -897,6 +897,9 @@ static void check_pixels(ID3D11Device *device,ID3D11DeviceContext *context,ID3D1
     if (FAILED(hr)) ExitProcess(hr);
     if (!map.pData || map.RowPitch<desc.Width*4) ExitProcess(59);
     UINT ink=0,background=0;
+#ifdef PROBE_BROWSER
+    UINT scaled=0,scaledLeft=48,scaledRight=0,scaledTop=48,scaledBottom=0;
+#endif
     for (UINT y=0;y<desc.Height;y++) {
         const BYTE *row=(const BYTE *)map.pData+y*map.RowPitch;
         for (UINT x=0;x<desc.Width;x++) {
@@ -920,6 +923,16 @@ static void check_pixels(ID3D11Device *device,ID3D11DeviceContext *context,ID3D1
 #endif
                 if (pixel[0]!=pixel[1] || pixel[1]!=pixel[2] || pixel[3]!=255) ExitProcess(71);
 #ifdef PROBE_BROWSER
+                if (x>=28 && x<48) {
+                    if (pixel[0]) {
+                        ++scaled;
+                        if (x<scaledLeft) scaledLeft=x;
+                        if (x>scaledRight) scaledRight=x;
+                        if (y<scaledTop) scaledTop=y;
+                        if (y>scaledBottom) scaledBottom=y;
+                    }
+                    continue;
+                }
                 if (x>=48 && x<60 && y>=17 && y<21) {
                     if (x>49 && x<58 && pixel[0]!=255) ExitProcess(129);
                     continue;
@@ -934,6 +947,10 @@ static void check_pixels(ID3D11Device *device,ID3D11DeviceContext *context,ID3D1
             }
         }
     }
+#ifdef PROBE_BROWSER
+    if (!expected && (!scaled || scaledLeft<29 || scaledRight>=44 || scaledTop<26 ||
+        scaledBottom>=46 || scaledRight-scaledLeft<7 || scaledBottom-scaledTop<8)) ExitProcess(224);
+#endif
     if (!expected && (!ink || !background)) ExitProcess(72);
     ID3D11DeviceContext_Unmap(context,(ID3D11Resource *)staging,0);
     ID3D11Texture2D_Release(staging);
@@ -1195,6 +1212,14 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
 #endif
     ID2D1RenderTarget_DrawText(render,L"A",1,format,&box,(ID2D1Brush *)brush,
                               D2D1_DRAW_TEXT_OPTIONS_NONE,DWRITE_MEASURING_MODE_NATURAL);
+#ifdef PROBE_BROWSER
+    /* XAML sizes the texture with GetGlyphRunWorldBounds before drawing.
+     * Shrinking only the bounds clips the top or right part of the glyph. */
+    const D2D1_MATRIX_3X2_F scaled={.5f,0,0,.5f,29,26};
+    ID2D1RenderTarget_SetTransform(render,&scaled);
+    ID2D1RenderTarget_DrawText(render,L"A",1,format,&box,(ID2D1Brush *)brush,
+                              D2D1_DRAW_TEXT_OPTIONS_NONE,DWRITE_MEASURING_MODE_NATURAL);
+#endif
     hr=ID2D1RenderTarget_EndDraw(render,NULL,NULL);
     if (hr!=S_OK) ExitProcess(hr);
 #ifdef PROBE_BROWSER
