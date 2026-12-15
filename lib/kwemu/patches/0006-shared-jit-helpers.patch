@@ -1,0 +1,110 @@
+diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
+index 9b60ee1a..413d573a 100644
+--- a/src/emu/kwemu.zig
++++ b/src/emu/kwemu.zig
+@@ -1782,7 +1782,7 @@ pub fn cpuInit(cpu: *Cpu) void {
+     cpu.resetCache();
+     if (jc.enabled) jc.init(cpu);
+     if (shared_x64_decode) {
+-        cpu.priv.jit.caps = jc.cap_shared;
++        cpu.priv.jit.caps = jc.cap_shared | jc.cap_simd | jc.cap_table;
+         jc.initTables(&cpu.priv.jit);
+     }
+ }
+diff --git a/src/emu/jitcore.zig b/src/emu/jitcore.zig
+index a0a5f331..e14fefa5 100644
+--- a/src/emu/jitcore.zig
++++ b/src/emu/jitcore.zig
+@@ -163,9 +163,9 @@ pub const v2_pos_shift = 55;
+ /// The host offers env.table (cap_table), so the ISA may translate ops into
+ /// calls of kwemu functions (A64: `generic` ops). Set by every CPU's
+ /// `askHost`; all CPUs of a kernel have the same kind of host.
+-pub var table_ok: bool = false;
++pub var table_ok: bool = kwemu.shared_x64_decode;
+ /// The host compiles SIMD (cap_simd); set like `table_ok`.
+-pub var simd_ok: bool = false;
++pub var simd_ok: bool = kwemu.shared_x64_decode;
+ /// The host's relaxed multiply-adds are fused (cap_fma, with cap_simd); set
+ /// like `table_ok`.
+ pub var fma_ok: bool = false;
+diff --git a/src/x64/tier.zig b/src/x64/tier.zig
+index 2be790bd..7da5f82e 100644
+--- a/src/x64/tier.zig
++++ b/src/x64/tier.zig
+@@ -263,6 +263,22 @@ const SharedSet = struct {
+ };
+ var shared_sets: [1024]SharedSet = @splat(.{});
+ 
++// Emission and execution both hold the decoded entry's reader reference.
++// Generated helper calls identify the shared slot, never a CPU-local block
++// or the scratch ops that the next decode on this thread can overwrite.
++fn entryOf(b: *const Block) *const SharedEntry {
++    return @fieldParentPtr("block", b);
++}
++pub fn sharedIndex(b: *const Block) u32 {
++    return entryOf(b).index;
++}
++pub fn sharedBlock(index: usize) *const Block {
++    return &shared_sets[index / 4].ways[index % 4].block;
++}
++pub fn sharedOps(b: *const Block) [*]const Op {
++    return @ptrCast(&entryOf(b).slots);
++}
++
+ // Adapt upstream b6e533c's heat-based eviction to the shared table.
+ // Holding the set lock prevents new readers. Never evict a live reference
+ // or modify the heat of a block being executed by another CPU.
+@@ -369,8 +385,6 @@ fn sharedHeat(cpu: *Cpu, entry: *SharedEntry, charge: u64) void {
+         const next = if (charge >= shared_threshold - old) requested else old + @as(u32, @intCast(charge));
+         old = @cmpxchgWeak(u32, &entry.heat, old, next, .monotonic, .monotonic) orelse {
+             if (next != requested) return;
+-            // The single-block emitter reads its input through this CPU's scratch arena.
+-            @memcpy(cpu.priv.ops[0..entry.block.n], entry.slots[0..entry.block.n]);
+             var limit: usize = entry.block.n;
+             const len = jit.C.emitModule(cpu, &entry.block, null, &limit) catch {
+                 @atomicStore(u32, &entry.heat, disabled, .release);
+diff --git a/src/x64/opexec.zig b/src/x64/opexec.zig
+index 0ac785b5..b3c07203 100644
+--- a/src/x64/opexec.zig
++++ b/src/x64/opexec.zig
+@@ -1797,8 +1797,8 @@ pub fn jitGeneric(regs_ptr: u64, cpu_ptr: u64, meta: u64, pc_va: u64) callconv(.
+     const raw_off: usize = @intCast((meta >> 15) & 0xfff);
+     const len: usize = @intCast((meta >> 27) & 0x1f);
+     const k: usize = @intCast((meta >> 32) & 0xff);
+-    const b = &cpu.priv.blocks[b_idx];
+-    const first_op = cpu.opArena(Op) + cpu.opIndex(b.op);
++    const b = if (kwemu.shared_x64_decode) tier.sharedBlock(b_idx) else &cpu.priv.blocks[b_idx];
++    const first_op = if (kwemu.shared_x64_decode) tier.sharedOps(b) else cpu.opArena(Op) + cpu.opIndex(b.op);
+     const raw_base: [*]const u8 = @ptrCast(first_op + b.n);
+     if (first_op[k].h != .generic) {
+         if (jitScalarFp(.{ .r = r, .h = &cpu.priv.hart, .m = cpu }, first_op[k], pc_va)) |res| return res;
+diff --git a/src/x64/jit/emit.zig b/src/x64/jit/emit.zig
+index a0b91a06..96386c07 100644
+--- a/src/x64/jit/emit.zig
++++ b/src/x64/jit/emit.zig
+@@ -181,7 +181,7 @@ const xtlb_sets = @typeInfo(@FieldType(@FieldType(Cpu, "priv"), "tlb_x")).array.
+ /// the decoded executor, which fetches them as the CPU would); then its
+ /// decoded op runs as any other.
+ fn crossOp(e: *Emit, o: Op, at: At, raw_off: u16) void {
+-    const first = e.cpu().opArena(Op) + e.cpu().opIndex(at.b.op);
++    const first = ops(e.cpu(), at.b).ptr;
+     const inner = first[o.e];
+     const raw: [*]const u8 = @ptrCast(first + at.b.n);
+     const tail: [*]const u8 = raw + raw_off + o.sz;
+@@ -357,7 +357,7 @@ fn generic(e: *Emit, o: Op, at: At, raw_off: u16) void {
+     const eff = effectsOf(e, o, at, raw_off);
+     spill(e, u, eff);
+     const c_cpu = e.cpu();
+-    const b_idx: u64 = (@intFromPtr(at.b) - @intFromPtr(&c_cpu.priv.blocks)) / @sizeOf(Block);
++    const b_idx: u64 = if (kwemu.shared_x64_decode) tier.sharedIndex(at.b) else (@intFromPtr(at.b) - @intFromPtr(&c_cpu.priv.blocks)) / @sizeOf(Block);
+     const meta: u64 = (b_idx & 0x7fff) | (@as(u64, raw_off) << 15) | (@as(u64, o.len & 0x1f) << 27) | (@as(u64, at.k) << 32);
+     const pc_va = branch.stripKey(at.pc);
+ 
+@@ -481,6 +481,7 @@ pub const l_e = cm.l_e;
+ pub const l_region = cm.l_region;
+ 
+ pub fn ops(cpu: *Cpu, b: *const Block) []const Op {
++    if (kwemu.shared_x64_decode) return tier.sharedOps(b)[0..b.n];
+     return cpu.opArena(Op)[cpu.opIndex(b.op)..][0..b.n];
+ }
+ 

@@ -32,6 +32,10 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   Every block entry checks the live mapping and instruction bytes, including
   JIT entries. Remote code writes still force an exit. Upstream maintains
   page references and synchronizes the write TLB.
+- `0006` connects the shared blocks to upstream's SIMD emitter and scalar
+  helpers. JIT modules import their worker's memory64 function table.
+  During both emission and helper execution the caller holds a reader
+  reference to the shared block, including its original instruction bytes.
 
 To update, advance the submodule pin and rebase the numbered patches against
 the new emulator sources. Drop hunks already in upstream, then run

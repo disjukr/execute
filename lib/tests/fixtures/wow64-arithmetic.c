@@ -35,11 +35,37 @@ static __attribute__((noinline)) void check_math(unsigned iterations)
     if (x87 != 2) ExitProcess(21);
 }
 
+/* The browser's shared JIT uses kwemu helpers for x87, next to compiled
+ * SIMD and integer ops. Keep a live integer address and a live vector across
+ * each call, including an x87 memory operand with a non-zero displacement. */
+static __attribute__((noinline)) void check_mixed(unsigned count)
+{
+    const float data[]={7.0f,0.5f};
+    float value,vector[4];
+    unsigned left=count;
+    __asm__ volatile (
+        "fldz\n\t"
+        "movss 4(%3), %%xmm0\n\t"
+        "xorps %%xmm1, %%xmm1\n\t"
+        "1: addss %%xmm0, %%xmm1\n\t"
+        "fadds 4(%3)\n\t"
+        "decl %0\n\t"
+        "jnz 1b\n\t"
+        "fstps %1\n\t"
+        "movups %%xmm1, %2"
+        : "+&r"(left), "=m"(value), "=m"(vector)
+        : "r"(data)
+        : "cc", "xmm0", "xmm1", "st", "memory");
+    if (value!=0.5f*count || vector[0]!=value || vector[1] || vector[2] || vector[3]) ExitProcess(22);
+}
+
 void start(void)
 {
     check_math(7);
     check_math(500003);
+    check_mixed(250007);
     Sleep(1);
+    check_mixed(100003);
     check_math(100003);
     ExitProcess(42);
 }
