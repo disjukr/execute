@@ -4,6 +4,9 @@
 #include <commctrl.h>
 #include <objbase.h>
 #include <stdarg.h>
+#include <initguid.h>
+#define DIRECTINPUT_VERSION 0x0800
+#include <dinput.h>
 
 #define IMPORT __declspec(dllimport)
 typedef struct { char *ptr; int count; char *base; int flags,fd,ch,size; char *temp; } old_file;
@@ -29,6 +32,46 @@ static BOOL format(WCHAR *out,const WCHAR *pattern,...)
     int written=_vsnwprintf_s(out,32,31,pattern,ap);
     va_end(ap);
     return n==written && written==7;
+}
+static BOOL CALLBACK count_device(const DIDEVICEINSTANCEA *device,void *arg)
+{
+    if (device->dwSize!=sizeof(*device) || !device->tszInstanceName[0]) ExitProcess(55);
+    DWORD type=GET_DIDEVICE_TYPE(device->dwDevType);
+    if (type==DI8DEVTYPE_KEYBOARD) *(UINT *)arg|=1;
+    if (type==DI8DEVTYPE_MOUSE) *(UINT *)arg|=2;
+    return DIENUM_CONTINUE;
+}
+static void check_direct_input(HWND window)
+{
+    HMODULE module=LoadLibraryW(L"dinput8.dll");
+    __typeof__(&DirectInput8Create) create=(void *)GetProcAddress(module,"DirectInput8Create");
+    IDirectInput8A *input=NULL;
+    IDirectInput8W *wide=NULL;
+    UINT seen=0;
+    if (!create || create(GetModuleHandleW(NULL),0x700,&IID_IDirectInput8A,(void **)&input,NULL)!=DIERR_BETADIRECTINPUTVERSION ||
+        input || create(GetModuleHandleW(NULL),0x800,&IID_IDirectInput8A,(void **)&input,NULL)!=DI_OK ||
+        IDirectInput8_QueryInterface(input,&IID_IDirectInput8W,(void **)&wide)!=DI_OK ||
+        IDirectInput8_EnumDevices(input,DI8DEVCLASS_ALL,count_device,&seen,DIEDFL_ATTACHEDONLY)!=DI_OK ||
+        seen!=3 || IDirectInput8_GetDeviceStatus(wide,&GUID_SysKeyboard)!=DI_OK)
+        ExitProcess(56);
+    IDirectInputDevice8A *device;
+    DIDEVCAPS caps={sizeof(caps)};
+    DIDEVICEINSTANCEA identity={sizeof(identity)};
+    DIOBJECTDATAFORMAT key={&GUID_Key,0,DIDFT_BUTTON|DIDFT_MAKEINSTANCE(DIK_A),0};
+    DIDATAFORMAT format={sizeof(format),sizeof(key),DIDF_RELAXIS,1,1,&key};
+    BYTE state=0xff;
+    if (IDirectInput8_CreateDevice(input,&GUID_SysKeyboard,&device,NULL)!=DI_OK ||
+        IDirectInputDevice8_GetCapabilities(device,&caps)!=DI_OK || !caps.dwButtons ||
+        IDirectInputDevice8_GetDeviceInfo(device,&identity)!=DI_OK || !identity.tszProductName[0] ||
+        IDirectInputDevice8_SetCooperativeLevel(device,window,DISCL_BACKGROUND|DISCL_NONEXCLUSIVE)!=DI_OK ||
+        IDirectInputDevice8_GetDeviceState(device,1,&state)!=DIERR_NOTACQUIRED ||
+        IDirectInputDevice8_SetDataFormat(device,&format)!=DI_OK ||
+        IDirectInputDevice8_Acquire(device)!=DI_OK || IDirectInputDevice8_Acquire(device)!=S_FALSE ||
+        IDirectInputDevice8_SetDataFormat(device,&format)!=DIERR_ACQUIRED ||
+        IDirectInputDevice8_GetDeviceState(device,1,&state)!=DI_OK || (state&0x7f) ||
+        IDirectInputDevice8_Unacquire(device)!=DI_OK || IDirectInputDevice8_Release(device)!=0)
+        ExitProcess(57);
+    if (IDirectInput8_Release(wide)!=1 || IDirectInput8_Release(input)!=0) ExitProcess(58);
 }
 static void check_game_shell(void)
 {
@@ -107,6 +150,7 @@ void start(void)
     HWND hwnd=CreateWindowExA(0,wc.lpszClassName,"Test",WS_OVERLAPPEDWINDOW,0,0,320,240,NULL,NULL,wc.hInstance,NULL);
     if (!hwnd || FindWindowA("DesktopAnsi","Test")!=hwnd ||
         FindWindowExA(NULL,NULL,NULL,"Test")!=hwnd) ExitProcess(22);
+    check_direct_input(hwnd);
     char bounded[5];
     if (lstrcpynA(bounded,"ABCDE",sizeof(bounded))!=bounded || strcmp(bounded,"ABCD")) ExitProcess(24);
     HFONT font=CreateFontA(16,0,0,0,400,0,0,0,DEFAULT_CHARSET,0,0,0,0,"Arial");
