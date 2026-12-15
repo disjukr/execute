@@ -175,6 +175,7 @@ export async function runExecutable(
         "shlwapi",
         "iphlpapi",
         "version",
+        "dinput8",
         "ws2_32",
         "msvcrt",
       ].map((name) => "i386-" + name + ".dll"),

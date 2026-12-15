@@ -4,6 +4,7 @@
 #include <mmsystem.h>
 DWORD DisplayTicks(void);
 #include "midi.h"
+#include "wave.h"
 DWORD WINAPI timeGetTime(void){DWORD now=DisplayTicks();pump_midi(now);return now;}
 MMRESULT WINAPI joyGetDevCapsA(UINT_PTR id,LPJOYCAPSA caps,UINT size){return JOYERR_UNPLUGGED;}
 MMRESULT WINAPI joyGetPosEx(UINT id,LPJOYINFOEX info){return JOYERR_UNPLUGGED;}

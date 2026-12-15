@@ -37,5 +37,16 @@ void start(void)
         !VirtualFree(p,0,MEM_RELEASE)) ExitProcess(10);
     if (VirtualAlloc(NULL,0,MEM_RESERVE,PAGE_READWRITE) || GetLastError()!=ERROR_INVALID_PARAMETER)
         ExitProcess(11);
+    SECURITY_ATTRIBUTES attrs={sizeof(attrs),NULL,FALSE};
+    HANDLE section=CreateFileMappingW(INVALID_HANDLE_VALUE,&attrs,PAGE_READWRITE,0,8192,NULL);
+    if (!section) ExitProcess(12);
+    BYTE *read=MapViewOfFile(section,FILE_MAP_READ,0,0,0);
+    BYTE *write=MapViewOfFile(section,FILE_MAP_WRITE,0,0,8192);
+    if (!read || !write || read==write || (ULONG_PTR)read>=0x80000000u ||
+        (ULONG_PTR)write>=0x80000000u || !CloseHandle(section)) ExitProcess(13);
+    write[30]=19;
+    write[8191]=73;
+    if (read[30]!=19 || read[8191]!=73 || !UnmapViewOfFile(write) ||
+        read[8191]!=73 || !UnmapViewOfFile(read)) ExitProcess(14);
     ExitProcess(42);
 }

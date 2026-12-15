@@ -1,4 +1,11 @@
 DWORD DisplayTicks(void);
+UINT GuestMapKey(UINT,UINT);
+int GuestKeyboardType(int);
+HWND GuestDesktop(void);
+UINT WINAPI MapVirtualKeyW(UINT key,UINT mode) {return GuestMapKey(key,mode);}
+UINT WINAPI MapVirtualKeyA(UINT key,UINT mode) {return GuestMapKey(key,mode);}
+int WINAPI GetKeyboardType(int kind) {return GuestKeyboardType(kind);}
+HWND WINAPI GetDesktopWindow(void) {return GuestDesktop();}
 
 static struct window_timer { struct window_timer *next;HWND hwnd;UINT_PTR id;TIMERPROC proc;DWORD period,due; } *timers;
 static HCURSOR cursor=(HCURSOR)(UINT_PTR)32512;

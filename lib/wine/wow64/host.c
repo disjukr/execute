@@ -315,6 +315,47 @@ S(GetTempFileNameW) { return GetTempFileNameW(P(0),P(1),a[2],P(3)); }
 S(GetDriveTypeW) { return GetDriveTypeW(P(0)); }
 S(GetVolumeInformationW) { return GetVolumeInformationW(P(0),P(1),a[2],P(3),P(4),P(5),P(6),a[7]); }
 S(GetDiskFreeSpaceExW) { return GetDiskFreeSpaceExW(P(0),P(1),P(2),P(3)); }
+/* Convert the 12-byte PE32 SECURITY_ATTRIBUTES and sign-extend the paging
+ * file pseudo-handle. Section data and views remain in Wine's VM manager. */
+static NTSTATUS create_mapping32(UINT *a, BOOL wide)
+{
+    SECURITY_ATTRIBUTES sa;
+    if (a[1] && !convert_attributes(&sa,P(1))) return 0;
+    HANDLE (WINAPI *create)(HANDLE,SECURITY_ATTRIBUTES *,DWORD,DWORD,DWORD,const void *)=
+        (void *)native_export(L"kernel32.dll",wide ? "CreateFileMappingW" : "CreateFileMappingA");
+    return create ? HandleToLong(create(LongToHandle(a[0]),a[1]?&sa:NULL,a[2],a[3],a[4],P(5))) : 0;
+}
+S(CreateFileMappingW) {return create_mapping32(a,TRUE);}
+S(CreateFileMappingA) {return create_mapping32(a,FALSE);}
+S(MapViewOfFile) {
+    void *p=MapViewOfFile(H(0),a[1],a[2],a[3],a[4]);
+    if ((ULONG_PTR)p>user_limit || (p && a[4] && a[4]-1>user_limit-(ULONG_PTR)p)) {
+        UnmapViewOfFile(p);
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return 0;
+    }
+    return ptr32(p);
+}
+S(UnmapViewOfFile) {return UnmapViewOfFile(P(0));}
+S(FindFirstFileA) {return HandleToLong(FindFirstFileA(P(0),P(1)));}
+S(FindNextFileA) {return FindNextFileA(H(0),P(1));}
+S(GetCurrentDirectoryA) {
+    DWORD n=GetCurrentDirectoryW(0,NULL);
+    WCHAR *dir=n ? HeapAlloc(GetProcessHeap(),0,n*sizeof(WCHAR)) : NULL;
+    if (!dir) return 0;
+    DWORD len=GetCurrentDirectoryW(n,dir), bytes=0;
+    if (len && len<n) {
+        bytes=WideCharToMultiByte(CP_ACP,0,dir,-1,NULL,0,NULL,NULL);
+        if (bytes && bytes<=a[0]) {
+            int copied=WideCharToMultiByte(CP_ACP,0,dir,-1,P(1),bytes,NULL,NULL);
+            bytes=copied ? copied-1 : 0;
+        }
+    }
+    HeapFree(GetProcessHeap(),0,dir);
+    return bytes;
+}
+S(DeleteFileA) {return DeleteFileA(P(0));}
+S(lstrcmpW) {return lstrcmpW(P(0),P(1));}
 S(FindFirstFileW) { return HandleToLong(FindFirstFileW(P(0),P(1))); }
 S(FindNextFileW) { return FindNextFileW(H(0),P(1)); }
 S(FindClose) { return FindClose(H(0)); }
@@ -484,6 +525,18 @@ S(GuestCriticalWake) {
 UINT RegisterUserAtom(LPCWSTR);
 SHORT ReadGuestKeyState(INT);
 S(ReadGuestKeyState) { return ReadGuestKeyState(a[0]); }
+S(GuestMapKey) {
+    UINT (WINAPI *map)(UINT,UINT)=(void *)native_export(L"user32.dll","MapVirtualKeyW");
+    return map ? map(a[0],a[1]) : 0;
+}
+S(GuestKeyboardType) {
+    int (WINAPI *type)(int)=(void *)native_export(L"user32.dll","GetKeyboardType");
+    return type ? type(a[0]) : 0;
+}
+S(GuestDesktop) {
+    HWND (WINAPI *get)(void)=(void *)native_export(L"user32.dll","GetDesktopWindow");
+    return get ? HandleToULong(get()) : 0;
+}
 S(GuestMessageBox) {
     int (WINAPI *message)(HWND,LPCWSTR,LPCWSTR,UINT)=(void *)native_export(L"user32.dll","MessageBoxW");
     return message ? message(H(0),P(1),P(2),a[3]) : 0;
