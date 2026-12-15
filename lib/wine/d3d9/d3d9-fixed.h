@@ -67,7 +67,10 @@ static HRESULT fixed_stages(struct fixture_device *dev,struct fixed_draw *draw)
         const uint32_t *s=dev->state.stage[i],*p=dev->state.sampler[i];
         struct fixed_stage *stage=draw->stages+i;
         if (s[D3DTSS_COLOROP]==D3DTOP_DISABLE) break;
-        if (t) {
+        if (t && t==dev->render_texture) return D3DERR_INVALIDCALL;
+        if (t && (t->mip[0].surface.desc.Usage&D3DUSAGE_RENDERTARGET) &&
+            t->binding.name && t->binding.target==dev->target) stage->texture=t->binding.name;
+        else if (t) {
             struct texture_level *level=t->mip+t->lod;
             const D3DSURFACE_DESC *d=&level->surface.desc;
             if (level->locked) return D3DERR_INVALIDCALL;
@@ -100,7 +103,7 @@ static HRESULT draw_fixed(struct fixture_device *dev,D3DPRIMITIVETYPE kind,INT b
     struct fixture_buffer *vb=dev->stream,*ib=indexed ? dev->indices : NULL;
     DWORD fvf=draw_layout(dev);
     UINT stride=dev->stream_stride,size=fixed_stride(fvf);
-    if (!dev->scene || !dev->initialized || !vb || vb->locked || !vb->staging ||
+    if (!dev->scene || (!dev->initialized && !dev->render_texture) || !vb || vb->locked || !vb->staging ||
         (indexed && (!ib || ib->locked || !ib->staging)) || !size || stride<size || (stride&3) ||
         !primitives || primitives>1048576) return D3DERR_INVALIDCALL;
     UINT elements;

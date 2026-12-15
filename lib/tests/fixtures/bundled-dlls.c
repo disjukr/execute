@@ -2019,6 +2019,7 @@ void start(void)
         check_d3d9_state(device);
         check_d3d9_blocks(device);
         check_d3d9_mesh(device);
+        check_render_texture(device);
         if (FAILED(IDirect3DDevice9_Reset(device,&pp))) ExitProcess(936);
         check_d3d9_state(device);
         IDirect3DTexture9 *tex;

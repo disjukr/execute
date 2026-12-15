@@ -16,7 +16,7 @@ static const GUID unknown_iid={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 unsigned GuiRequest(HWND,unsigned,unsigned,const void *);
 enum legacy_cmd { LEGACY_OPEN=1, LEGACY_CLEAR, LEGACY_DRAW, LEGACY_PRESENT, LEGACY_STATUS, LEGACY_CLOSE, LEGACY_RESET, LEGACY_VERTEX_UPLOAD, LEGACY_VERTEX_DRAW, LEGACY_VERTEX_RETIRE,
     LEGACY_INDEX_UPLOAD, LEGACY_INDEX_DRAW, LEGACY_INDEX_RETIRE, LEGACY_INDEX32, LEGACY_INDEX_STRIP, LEGACY_SCISSOR, LEGACY_VIEWPORT, LEGACY_CLEAR_DEPTH, LEGACY_DRAW_XYZ, LEGACY_BLEND,
-    LEGACY_FIXED_UPLOAD, LEGACY_FIXED_RELEASE, LEGACY_FIXED_DRAW };
+    LEGACY_FIXED_UPLOAD, LEGACY_FIXED_RELEASE, LEGACY_FIXED_DRAW, LEGACY_FIXED_TARGET };
 struct legacy_request { UINT command,resource,width,height,color,bytes; UINT64 address; };
 _Static_assert(sizeof(struct legacy_request)==32 && offsetof(struct legacy_request,address)==24,"private gfx v3");
 static UINT legacy_send(HWND hwnd,struct legacy_request request)
@@ -138,7 +138,7 @@ struct fixture_device {
     struct fixture_swap swap;
     struct fixture_surface back[3],depth;
     BOOL depth_bound;
-    struct fixture_texture *textures[WINED3D_MAX_COMBINED_SAMPLERS];
+    struct fixture_texture *render_texture,*textures[WINED3D_MAX_COMBINED_SAMPLERS];
     struct fixture_declaration *declaration;
     UINT next_name,texture_bytes;
     UINT stream_offset,stream_stride,external_buffers;
@@ -601,7 +601,7 @@ static HRESULT WINAPI device_DrawPrimitive(IDirect3DDevice9 *iface,D3DPRIMITIVET
 {
     struct fixture_device *device=device_impl(iface);
     const struct fixture_buffer *vertex=device->stream;
-    if (D3D9_RUNTIME && (draw_layout(device)!=LEGACY_FVF || count!=1 || device->textures[0] || kind!=D3DPT_TRIANGLELIST))
+    if (D3D9_RUNTIME && (draw_layout(device)!=LEGACY_FVF || device->render_texture || count!=1 || device->textures[0] || kind!=D3DPT_TRIANGLELIST))
         return draw_fixed(device,kind,0,0,0,first,count,FALSE);
     if (!device->scene || draw_layout(device)!=LEGACY_FVF || device->state.rs[D3DRS_CULLMODE]!=D3DCULL_NONE || !device->initialized ||
         kind!=D3DPT_TRIANGLELIST || count!=1 || !vertex || vertex->locked || vertex->size<60 || device->stream_stride!=20 ||
@@ -642,7 +642,7 @@ static HRESULT WINAPI device_DrawIndexedPrimitive(IDirect3DDevice9 *iface,D3DPRI
     struct fixture_device *device=device_impl(iface);
     const struct fixture_buffer *vertex=device->stream,*indices=device->indices;
     const BOOL strip=kind==D3DPT_TRIANGLESTRIP;
-    if (D3D9_RUNTIME && (draw_layout(device)!=LEGACY_FVF || device->textures[0] ||
+    if (D3D9_RUNTIME && (draw_layout(device)!=LEGACY_FVF || device->render_texture || device->textures[0] ||
         (strip ? primitives>16 : (primitives!=1 || kind!=D3DPT_TRIANGLELIST))))
         return draw_fixed(device,kind,base,min,count,start,primitives,TRUE);
     if (!device->scene || draw_layout(device)!=LEGACY_FVF || device->state.rs[D3DRS_CULLMODE]!=D3DCULL_NONE || !device->initialized ||
@@ -895,14 +895,14 @@ static HRESULT WINAPI device_Clear(IDirect3DDevice9 *iface,DWORD count,const D3D
         }
     }
     const HRESULT hr=legacy_status(legacy_send(device->hwnd,q));
-    if (SUCCEEDED(hr) && (flags&D3DCLEAR_TARGET)) device->initialized=TRUE;
+    if (SUCCEEDED(hr) && !device->render_texture && (flags&D3DCLEAR_TARGET)) device->initialized=TRUE;
     return hr;
 }
 static HRESULT WINAPI device_DrawPrimitiveUP(IDirect3DDevice9 *iface,D3DPRIMITIVETYPE kind,UINT count,
         const void *vertices,UINT stride)
 {
     struct fixture_device *device=device_impl(iface);
-    if (!device->scene || device->state.rs[D3DRS_CULLMODE]!=D3DCULL_NONE || !device->initialized ||
+    if (!device->scene || device->state.rs[D3DRS_CULLMODE]!=D3DCULL_NONE || (!device->initialized && !device->render_texture) ||
         kind!=D3DPT_TRIANGLELIST || !count || !vertices) return D3DERR_INVALIDCALL;
     struct legacy_request q={.resource=device->target};
     if (draw_layout(device)==XYZ_FVF) {

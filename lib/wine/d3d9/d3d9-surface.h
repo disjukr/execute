@@ -155,15 +155,10 @@ static HRESULT WINAPI device_GetBackBuffer(IDirect3DDevice9 *iface,UINT chain,UI
 }
 static HRESULT WINAPI device_GetRenderTarget(IDirect3DDevice9 *iface,DWORD index,IDirect3DSurface9 **out)
 {
-    if (index) return D3DERR_INVALIDCALL;
-    return device_GetBackBuffer(iface,0,0,D3DBACKBUFFER_TYPE_MONO,out);
-}
-static HRESULT WINAPI device_SetRenderTarget(IDirect3DDevice9 *iface,DWORD index,IDirect3DSurface9 *target)
-{
+    if (index || !out) return D3DERR_INVALIDCALL;
     struct fixture_device *dev=device_impl(iface);
-    if (index || target!=&dev->back[0].iface) return D3DERR_INVALIDCALL;
-    D3DVIEWPORT9 viewport={0,0,dev->target_width,dev->target_height,0,1};
-    return IDirect3DDevice9_SetViewport(iface,&viewport);
+    if (!dev->render_texture) return device_GetBackBuffer(iface,0,0,D3DBACKBUFFER_TYPE_MONO,out);
+    return IDirect3DTexture9_GetSurfaceLevel((IDirect3DTexture9 *)dev->render_texture,0,out);
 }
 static HRESULT WINAPI device_GetDepthStencilSurface(IDirect3DDevice9 *iface,IDirect3DSurface9 **out)
 {

@@ -41,6 +41,9 @@ static void bind_texture(struct fixture_device *dev,UINT slot,struct fixture_tex
 static void unbind_textures(struct fixture_device *dev)
 {
     for (UINT i=0;i<ARRAYSIZE(dev->textures);++i) bind_texture(dev,i,NULL);
+    struct fixture_texture *t=dev->render_texture;
+    dev->render_texture=NULL;
+    if (t && !--t->bindings && !t->refs) destroy_texture(t);
 }
 static ULONG WINAPI texture_AddRef(IDirect3DTexture9 *iface)
 {
@@ -196,7 +199,11 @@ static HRESULT WINAPI device_CreateTexture(IDirect3DDevice9 *iface,UINT width,UI
     if (!width || !height || width>4096 || height>4096 || (UINT)pool>D3DPOOL_SCRATCH ||
         (usage&D3DUSAGE_DYNAMIC && pool!=D3DPOOL_DEFAULT)) return D3DERR_INVALIDCALL;
     UINT bytes=texture_pixel_bytes(format);
-    if (!bytes || shared || (usage&~D3DUSAGE_DYNAMIC)) return D3DERR_NOTAVAILABLE;
+    if (!bytes || shared) return D3DERR_NOTAVAILABLE;
+    if (D3D9_RUNTIME && usage==D3DUSAGE_RENDERTARGET) {
+        if (pool!=D3DPOOL_DEFAULT) return D3DERR_INVALIDCALL;
+        if (bytes!=4 || levels!=1) return D3DERR_NOTAVAILABLE;
+    } else if (usage&~D3DUSAGE_DYNAMIC) return D3DERR_NOTAVAILABLE;
     UINT max_levels=1;
     for (UINT d=width>height ? width : height;d>1;d>>=1) ++max_levels;
     if (!levels) levels=max_levels;
@@ -227,6 +234,39 @@ static HRESULT WINAPI device_CreateTexture(IDirect3DDevice9 *iface,UINT width,UI
     *out=&t->iface;
     return D3D_OK;
 }
+
+static HRESULT WINAPI device_SetRenderTarget(IDirect3DDevice9 *iface,DWORD index,IDirect3DSurface9 *target)
+{
+    struct fixture_device *dev=device_impl(iface);
+    if (index || !target || target->lpVtbl!=&surface_vtbl) return D3DERR_INVALIDCALL;
+    struct fixture_surface *s=surface_impl(target);
+    if (s->device!=dev || !(s->desc.Usage&D3DUSAGE_RENDERTARGET) ||
+        (s!=&dev->back[0] && (!s->texture || s->level))) return D3DERR_INVALIDCALL;
+    UINT w=s->desc.Width,h=s->desc.Height;
+    D3DVIEWPORT9 viewport={0,0,w,h,0,1};
+    struct fixture_texture *next=s->texture,*old=dev->render_texture;
+    if (!next && !old) return IDirect3DDevice9_SetViewport(iface,&viewport);
+    struct legacy_request q={.command=LEGACY_FIXED_TARGET,.resource=dev->target};
+    if (next) {
+        if (next->binding.target!=dev->target || !next->binding.name) {
+            if (dev->next_name==0x7fffffff) return D3DERR_OUTOFVIDEOMEMORY;
+            next->binding=(struct fixed_binding){++dev->next_name,dev->target};
+        }
+        q.width=next->binding.name;
+        q.height=s->desc.Format;
+        q.color=w|(h<<16);
+    }
+    HRESULT hr=legacy_status(legacy_send(dev->hwnd,q));
+    if (FAILED(hr)) return hr;
+    if (next) ++next->bindings;
+    dev->render_texture=next;
+    if (old && !--old->bindings && !old->refs) destroy_texture(old);
+    dev->target_width=w; dev->target_height=h;
+    dev->viewport=viewport;
+    dev->scissor=(RECT){0,0,(LONG)w,(LONG)h};
+    return D3D_OK;
+}
+
 static struct fixture_texture *owned_texture(struct fixture_device *dev,IDirect3DBaseTexture9 *texture)
 {
     if (!texture || (const void *)texture->lpVtbl!=&texture_vtbl) return NULL;

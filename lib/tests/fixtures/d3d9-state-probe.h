@@ -131,3 +131,27 @@ static void check_d3d9_mesh(IDirect3DDevice9 *dev)
         IDirect3DTexture9_Release(tex) || IDirect3DIndexBuffer9_Release(ib) ||
         IDirect3DVertexBuffer9_Release(vb)) ExitProcess(979);
 }
+
+static void check_render_texture(IDirect3DDevice9 *dev)
+{
+    IDirect3DTexture9 *texture;
+    IDirect3DSurface9 *back,*surface,*check;
+    D3DVIEWPORT9 viewport={0,0,32,8,0,1};
+    D3DLOCKED_RECT lock;
+    if (FAILED(IDirect3DDevice9_GetRenderTarget(dev,0,&back)) ||
+        FAILED(IDirect3DDevice9_CreateTexture(dev,32,8,1,D3DUSAGE_RENDERTARGET,
+                                              D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,&texture,NULL)) ||
+        FAILED(IDirect3DTexture9_GetSurfaceLevel(texture,0,&surface)) ||
+        IDirect3DSurface9_LockRect(surface,&lock,NULL,0)!=D3DERR_INVALIDCALL ||
+        FAILED(IDirect3DDevice9_SetRenderTarget(dev,0,surface)) ||
+        FAILED(IDirect3DDevice9_GetRenderTarget(dev,0,&check)) || check!=surface ||
+        FAILED(IDirect3DDevice9_SetViewport(dev,&viewport)) ||
+        FAILED(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0x80ff0000,1,0)) ||
+        IDirect3DSurface9_Release(check)!=1 || IDirect3DSurface9_Release(surface) ||
+        IDirect3DTexture9_Release(texture)) ExitProcess(980);
+    if (FAILED(IDirect3DDevice9_GetRenderTarget(dev,0,&check)) || check!=surface ||
+        FAILED(IDirect3DDevice9_SetRenderTarget(dev,0,back)) ||
+        IDirect3DSurface9_Release(check) || IDirect3DSurface9_Release(back) ||
+        FAILED(IDirect3DDevice9_GetViewport(dev,&viewport)) || viewport.Width!=16 || viewport.Height!=16)
+        ExitProcess(981);
+}
