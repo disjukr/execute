@@ -1119,6 +1119,7 @@ ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
 #include "user32-icon-pixels.h"
 #include "user32-draw-icon.h"
 static WNDPROC window_procedure(HWND hwnd);
+#include "wine-user32-ansi-types.inc"
 #include "user32-hooks.h"
 #include "user32-gesture.h"
 #include "user32-display-config.h"
@@ -3204,6 +3205,7 @@ LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #include "user32-dialog-window.h"
 #include "wine-user32-dialog-buttons.inc"
 #include "user32-message-box.h"
+#include "user32-ansi.h"
 #include "user32-keyboard-layout.h"
 #include "user32-keyboard.h"
 #include "user32-system-parameters.h"

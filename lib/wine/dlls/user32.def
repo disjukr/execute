@@ -360,3 +360,11 @@ GetPointerDevices @336
 IsImmersiveProcess @337
 MapVirtualKeyExA @338
 MapVirtualKeyA @339
+LoadCursorA @340
+GetMonitorInfoA @341
+AdjustWindowRect @342
+RegisterClassExA @343
+MessageBoxA @344
+PeekMessageA @345
+GetMessageA @346
+PostMessageA @347

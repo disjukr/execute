@@ -8,15 +8,16 @@ struct guest_hook {
     BOOL removed;
 };
 
-struct guest_hooks {
+struct guest_user_thread {
     struct guest_hook *head,*active;
+    struct wm_char_mapping_data wmchar;
 };
 
-static LONG guest_hook_slot=-1, guest_hook_id;
+static LONG guest_user_thread_slot=-1, guest_hook_id;
 
-static void CALLBACK release_guest_hooks(void *memory)
+static void CALLBACK release_guest_user_thread(void *memory)
 {
-    struct guest_hooks *hooks=memory;
+    struct guest_user_thread *hooks=memory;
     struct guest_hook *hook=hooks->head;
     while (hook) {
         struct guest_hook *next=hook->next;
@@ -26,19 +27,19 @@ static void CALLBACK release_guest_hooks(void *memory)
     HeapFree(GetProcessHeap(),0,hooks);
 }
 
-static struct guest_hooks *get_guest_hooks(BOOL create)
+static struct guest_user_thread *get_guest_user_thread(BOOL create)
 {
-    LONG slot=InterlockedCompareExchange(&guest_hook_slot,0,0);
+    LONG slot=InterlockedCompareExchange(&guest_user_thread_slot,0,0);
     if (slot==-1) {
         if (!create) return NULL;
-        const DWORD candidate=FlsAlloc(release_guest_hooks);
+        const DWORD candidate=FlsAlloc(release_guest_user_thread);
         if (candidate==FLS_OUT_OF_INDEXES) return NULL;
-        slot=InterlockedCompareExchange(&guest_hook_slot,candidate,-1);
+        slot=InterlockedCompareExchange(&guest_user_thread_slot,candidate,-1);
         if (slot==-1) slot=candidate;
         else FlsFree(candidate);
     }
     const DWORD last_error=GetLastError();
-    struct guest_hooks *hooks=FlsGetValue(slot);
+    struct guest_user_thread *hooks=FlsGetValue(slot);
     SetLastError(last_error);
     if (hooks || !create) return hooks;
     hooks=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*hooks));
@@ -49,7 +50,7 @@ static struct guest_hooks *get_guest_hooks(BOOL create)
     return hooks;
 }
 
-static void prune_guest_hooks(struct guest_hooks *hooks)
+static void prune_guest_hooks(struct guest_user_thread *hooks)
 {
     struct guest_hook **link=&hooks->head;
     while (*link) {
@@ -61,7 +62,7 @@ static void prune_guest_hooks(struct guest_hooks *hooks)
     }
 }
 
-static LRESULT invoke_guest_hooks(struct guest_hooks *hooks,struct guest_hook *first,INT type,INT code,
+static LRESULT invoke_guest_hooks(struct guest_user_thread *hooks,struct guest_hook *first,INT type,INT code,
                                   WPARAM wparam,LPARAM lparam)
 {
     for (struct guest_hook *hook=first;hook;hook=hook->next) {
@@ -78,7 +79,7 @@ static LRESULT invoke_guest_hooks(struct guest_hooks *hooks,struct guest_hook *f
 
 static LRESULT invoke_guest_hook_type(INT type,INT code,WPARAM wparam,LPARAM lparam)
 {
-    struct guest_hooks *hooks=get_guest_hooks(FALSE);
+    struct guest_user_thread *hooks=get_guest_user_thread(FALSE);
     return hooks ? invoke_guest_hooks(hooks,hooks->head,type,code,wparam,lparam) : 0;
 }
 
@@ -105,7 +106,7 @@ HHOOK WINAPI SetWindowsHookExW(INT type,HOOKPROC callback,HINSTANCE module,DWORD
         SetLastError(!tid && !module ? ERROR_HOOK_NEEDS_HMOD : ERROR_NOT_SUPPORTED);
         return NULL;
     }
-    struct guest_hooks *hooks=get_guest_hooks(TRUE);
+    struct guest_user_thread *hooks=get_guest_user_thread(TRUE);
     struct guest_hook *hook=hooks ? HeapAlloc(GetProcessHeap(),0,sizeof(*hook)) : NULL;
     if (!hook) {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
@@ -124,7 +125,7 @@ HHOOK WINAPI SetWindowsHookExW(INT type,HOOKPROC callback,HINSTANCE module,DWORD
 LRESULT WINAPI CallNextHookEx(HHOOK handle,INT code,WPARAM wparam,LPARAM lparam)
 {
     (void)handle;
-    struct guest_hooks *hooks=get_guest_hooks(FALSE);
+    struct guest_user_thread *hooks=get_guest_user_thread(FALSE);
     if (!hooks || !hooks->active) return 0;
     struct guest_hook *hook=hooks->active;
     return invoke_guest_hooks(hooks,hook->next,hook->type,code,wparam,lparam);
@@ -132,7 +133,7 @@ LRESULT WINAPI CallNextHookEx(HHOOK handle,INT code,WPARAM wparam,LPARAM lparam)
 
 BOOL WINAPI UnhookWindowsHookEx(HHOOK handle)
 {
-    struct guest_hooks *hooks=get_guest_hooks(FALSE);
+    struct guest_user_thread *hooks=get_guest_user_thread(FALSE);
     if (hooks) for (struct guest_hook *hook=hooks->head;hook;hook=hook->next) {
         if (hook->handle!=handle || hook->removed) continue;
         hook->removed=TRUE;
@@ -145,7 +146,7 @@ BOOL WINAPI UnhookWindowsHookEx(HHOOK handle)
 
 static LRESULT send_hooked_window_message(WNDPROC proc,HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
-    struct guest_hooks *hooks=get_guest_hooks(FALSE);
+    struct guest_user_thread *hooks=get_guest_user_thread(FALSE);
     if (!hooks || !hooks->head) return CallWindowProcW(proc,hwnd,msg,wp,lp);
     CWPSTRUCT sent={.lParam=lp,.wParam=wp,.message=msg,.hwnd=hwnd};
     invoke_guest_hooks(hooks,hooks->head,WH_CALLWNDPROC,HC_ACTION,TRUE,(LPARAM)&sent);
