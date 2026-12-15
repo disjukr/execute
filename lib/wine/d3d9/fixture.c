@@ -13,7 +13,7 @@ static const GUID unknown_iid={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 
 unsigned GuiRequest(HWND,unsigned,unsigned,const void *);
 enum legacy_cmd { LEGACY_OPEN=1, LEGACY_CLEAR, LEGACY_DRAW, LEGACY_PRESENT, LEGACY_STATUS, LEGACY_CLOSE, LEGACY_RESET, LEGACY_VERTEX_UPLOAD, LEGACY_VERTEX_DRAW, LEGACY_VERTEX_RETIRE,
-    LEGACY_INDEX_UPLOAD, LEGACY_INDEX_DRAW, LEGACY_INDEX_RETIRE, LEGACY_INDEX32, LEGACY_INDEX_STRIP, LEGACY_SCISSOR, LEGACY_VIEWPORT, LEGACY_CLEAR_DEPTH };
+    LEGACY_INDEX_UPLOAD, LEGACY_INDEX_DRAW, LEGACY_INDEX_RETIRE, LEGACY_INDEX32, LEGACY_INDEX_STRIP, LEGACY_SCISSOR, LEGACY_VIEWPORT, LEGACY_CLEAR_DEPTH, LEGACY_DRAW_XYZ };
 struct legacy_request { UINT command,resource,width,height,color,bytes; UINT64 address; };
 _Static_assert(sizeof(struct legacy_request)==32 && offsetof(struct legacy_request,address)==24,"private gfx v3");
 static UINT legacy_send(HWND hwnd,struct legacy_request request)
@@ -42,6 +42,12 @@ static __attribute__((noreturn)) void fixture_unsupported(void)
     __builtin_unreachable();
 }
 #define LEGACY_FVF (D3DFVF_XYZRHW|D3DFVF_DIFFUSE)
+#define XYZ_FVF (D3DFVF_XYZ|D3DFVF_DIFFUSE)
+/* One command captures the three row-major matrices and the vertex span.
+ * The browser consumes both before returning from DrawPrimitiveUP. */
+struct legacy_xyz_draw { UINT64 vertices; D3DMATRIX matrix[3]; };
+_Static_assert(sizeof(struct legacy_xyz_draw)==200 && offsetof(struct legacy_xyz_draw,matrix)==8,
+        "D3D9 fixed-function transforms");
 #define LEGACY_BUFFER_SLOTS 8u
 #define LEGACY_VERTEX_TOKEN_FIRST 0x40000000u
 #define LEGACY_INDEX_TOKEN_FIRST 0x60000000u
@@ -66,7 +72,9 @@ struct fixture_device {
     LONG refs;
     UINT target;
     HWND hwnd;
-    BOOL scene,fvf,cull_none,initialized,strip_attested,scissor_attested,viewport_attested;
+    BOOL scene,cull_none,initialized,strip_attested,scissor_attested,viewport_attested;
+    DWORD fvf,z_enable,z_write,lighting;
+    struct legacy_xyz_draw xyz;
     UINT target_width,target_height;
     BOOL auto_depth;
     D3DVIEWPORT9 viewport;
@@ -194,6 +202,19 @@ static BOOL window_parameters(HWND hwnd,D3DPRESENT_PARAMETERS *p)
     p->BackBufferFormat=D3DFMT_X8R8G8B8;
     return TRUE;
 }
+static void reset_transforms(struct fixture_device *device,BOOL auto_depth)
+{
+    device->auto_depth=!!auto_depth;
+    device->z_enable=auto_depth ? D3DZB_TRUE : D3DZB_FALSE;
+    device->z_write=TRUE;
+    device->lighting=TRUE;
+    for (UINT i=0;i<3;i++) {
+        D3DMATRIX *m=&device->xyz.matrix[i];
+        *m=(D3DMATRIX){0};
+        m->_11=m->_22=m->_33=m->_44=1.f;
+    }
+}
+
 static HRESULT WINAPI factory_CreateDevice(IDirect3D9 *iface,UINT adapter,D3DDEVTYPE type,HWND focus,
         DWORD behavior,D3DPRESENT_PARAMETERS *parameters,IDirect3DDevice9 **out)
 {
@@ -218,7 +239,7 @@ static HRESULT WINAPI factory_CreateDevice(IDirect3D9 *iface,UINT adapter,D3DDEV
     device->refs=1;
     device->target=target;
     device->hwnd=focus;
-    device->auto_depth=!!p.EnableAutoDepthStencil;
+    reset_transforms(device,p.EnableAutoDepthStencil);
     *parameters=p;
     device->target_width=p.BackBufferWidth; device->target_height=p.BackBufferHeight;
     device->viewport=(D3DVIEWPORT9){0,0,p.BackBufferWidth,p.BackBufferHeight,0.0f,1.0f};
@@ -441,7 +462,7 @@ static HRESULT WINAPI device_DrawPrimitive(IDirect3DDevice9 *iface,D3DPRIMITIVET
 {
     struct fixture_device *device=device_impl(iface);
     const struct fixture_buffer *vertex=device->stream;
-    if (!device->scene || !device->fvf || !device->cull_none || !device->initialized ||
+    if (!device->scene || device->fvf!=LEGACY_FVF || !device->cull_none || !device->initialized ||
         kind!=D3DPT_TRIANGLELIST || count!=1 || !vertex || vertex->locked || !vertex->token ||
         device->stream_offset>vertex->size-60 || first>(vertex->size-device->stream_offset-60)/20)
         return D3DERR_INVALIDCALL;
@@ -473,7 +494,7 @@ static HRESULT WINAPI device_DrawIndexedPrimitive(IDirect3DDevice9 *iface,D3DPRI
     struct fixture_device *device=device_impl(iface);
     const struct fixture_buffer *vertex=device->stream,*indices=device->indices;
     const BOOL strip=kind==D3DPT_TRIANGLESTRIP;
-    if (!device->scene || !device->fvf || !device->cull_none || !device->initialized ||
+    if (!device->scene || device->fvf!=LEGACY_FVF || !device->cull_none || !device->initialized ||
             (strip ? (!primitives || primitives>16) : (kind!=D3DPT_TRIANGLELIST || primitives!=1)) ||
             !vertex || !indices ||
             vertex->locked || indices->locked || !vertex->token || !indices->token) return D3DERR_INVALIDCALL;
@@ -523,7 +544,7 @@ static HRESULT WINAPI device_Reset(IDirect3DDevice9 *iface,D3DPRESENT_PARAMETERS
     bind_buffer(&device->indices,NULL);
     device->stream_offset=device->stream_stride=0;
     device->scene=device->fvf=device->cull_none=device->initialized=FALSE;
-    device->auto_depth=!!p.EnableAutoDepthStencil;
+    reset_transforms(device,p.EnableAutoDepthStencil);
     *parameters=p;
     return D3D_OK;
 }
@@ -545,10 +566,38 @@ static HRESULT WINAPI device_EndScene(IDirect3DDevice9 *iface)
 }
 static HRESULT WINAPI device_SetFVF(IDirect3DDevice9 *iface,DWORD fvf)
 {
-    if (fvf!=LEGACY_FVF) return D3DERR_INVALIDCALL;
-    const HRESULT hr=device_TestCooperativeLevel(iface);
-    if (SUCCEEDED(hr)) device_impl(iface)->fvf=TRUE;
-    return hr;
+    if (fvf!=LEGACY_FVF && fvf!=XYZ_FVF) return D3DERR_INVALIDCALL;
+    device_impl(iface)->fvf=fvf;
+    return S_OK;
+}
+static HRESULT WINAPI device_GetFVF(IDirect3DDevice9 *iface,DWORD *fvf)
+{
+    if (!fvf) return D3DERR_INVALIDCALL;
+    *fvf=device_impl(iface)->fvf;
+    return S_OK;
+}
+static D3DMATRIX *transform_slot(struct fixture_device *device,D3DTRANSFORMSTATETYPE which)
+{
+    switch ((DWORD)which) {
+    case D3DTS_WORLD: return &device->xyz.matrix[0];
+    case D3DTS_VIEW: return &device->xyz.matrix[1];
+    case D3DTS_PROJECTION: return &device->xyz.matrix[2];
+    default: return NULL;
+    }
+}
+static HRESULT WINAPI device_SetTransform(IDirect3DDevice9 *iface,D3DTRANSFORMSTATETYPE which,const D3DMATRIX *matrix)
+{
+    D3DMATRIX *dest=transform_slot(device_impl(iface),which);
+    if (!dest || !matrix) return D3DERR_INVALIDCALL;
+    *dest=*matrix;
+    return S_OK;
+}
+static HRESULT WINAPI device_GetTransform(IDirect3DDevice9 *iface,D3DTRANSFORMSTATETYPE which,D3DMATRIX *matrix)
+{
+    D3DMATRIX *source=transform_slot(device_impl(iface),which);
+    if (!source || !matrix) return D3DERR_INVALIDCALL;
+    *matrix=*source;
+    return S_OK;
 }
 static HRESULT require_scissor(struct fixture_device *device)
 {
@@ -594,6 +643,13 @@ static HRESULT color_write(struct fixture_device *device,UINT mode,DWORD mask)
 static HRESULT WINAPI device_GetRenderState(IDirect3DDevice9 *iface,D3DRENDERSTATETYPE state,DWORD *value)
 {
     if (!value) return D3DERR_INVALIDCALL;
+    switch (state) {
+    case D3DRS_ZENABLE: *value=device_impl(iface)->z_enable; return S_OK;
+    case D3DRS_ZWRITEENABLE: *value=device_impl(iface)->z_write; return S_OK;
+    case D3DRS_LIGHTING: *value=device_impl(iface)->lighting; return S_OK;
+    case D3DRS_CULLMODE: *value=device_impl(iface)->cull_none ? D3DCULL_NONE : D3DCULL_CCW; return S_OK;
+    default: break;
+    }
     if (state==D3DRS_COLORWRITEENABLE) {
         struct fixture_device *device=device_impl(iface);
         const HRESULT hr=color_write(device,COLOR_WRITE_QUERY,0);
@@ -654,6 +710,13 @@ static HRESULT WINAPI device_SetRenderState(IDirect3DDevice9 *iface,D3DRENDERSTA
         struct fixture_device *device=device_impl(iface);
         return set_scissor(device,&device->scissor,value);
     }
+    if (state==D3DRS_ZENABLE) {
+        if (value>D3DZB_TRUE) return D3DERR_INVALIDCALL;
+        device_impl(iface)->z_enable=value;
+        return S_OK;
+    }
+    if (state==D3DRS_ZWRITEENABLE) { device_impl(iface)->z_write=!!value; return S_OK; }
+    if (state==D3DRS_LIGHTING) { device_impl(iface)->lighting=!!value; return S_OK; }
     if (state!=D3DRS_CULLMODE || value!=D3DCULL_NONE) return D3DERR_INVALIDCALL;
     const HRESULT hr=device_TestCooperativeLevel(iface);
     if (SUCCEEDED(hr)) device_impl(iface)->cull_none=TRUE;
@@ -683,10 +746,25 @@ static HRESULT WINAPI device_DrawPrimitiveUP(IDirect3DDevice9 *iface,D3DPRIMITIV
         const void *vertices,UINT stride)
 {
     struct fixture_device *device=device_impl(iface);
-    if (!device->scene || !device->fvf || !device->cull_none || !device->initialized ||
-        kind!=D3DPT_TRIANGLELIST || count!=1 || stride!=20 || !vertices) return D3DERR_INVALIDCALL;
-    const HRESULT hr=legacy_status(legacy_send(device->hwnd,(struct legacy_request){.command=LEGACY_DRAW,
-        .resource=device->target,.bytes=60,.address=(UINT64)(UINT_PTR)vertices}));
+    if (!device->scene || !device->cull_none || !device->initialized ||
+        kind!=D3DPT_TRIANGLELIST || !count || !vertices) return D3DERR_INVALIDCALL;
+    struct legacy_request q={.resource=device->target};
+    if (device->fvf==XYZ_FVF) {
+        if (device->lighting || count>65536/48 || stride!=16) return D3DERR_INVALIDCALL;
+        device->xyz.vertices=(UINT_PTR)vertices;
+        q.command=LEGACY_DRAW_XYZ;
+        q.width=count;
+        q.height=device->auto_depth && device->z_enable ? (device->z_write ? 3 : 1) : 0;
+        q.address=(UINT_PTR)&device->xyz;
+        q.bytes=sizeof(device->xyz.matrix)+count*48;
+    } else {
+        if (device->fvf!=LEGACY_FVF || count!=1 || stride!=20) return D3DERR_INVALIDCALL;
+        q.command=LEGACY_DRAW;
+        q.address=(UINT_PTR)vertices;
+        q.bytes=60;
+    }
+    const HRESULT hr=legacy_status(legacy_send(device->hwnd,q));
+    device->xyz.vertices=0;
     if (SUCCEEDED(hr)) {
         bind_buffer(&device->stream,NULL);
         device->stream_offset=device->stream_stride=0;
