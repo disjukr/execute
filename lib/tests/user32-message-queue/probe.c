@@ -432,6 +432,15 @@ int start(void)
         if (GetMessageW(&msg,NULL,0,0)!=TRUE) return 80;
         DispatchMessageW(&msg);
     } while (msg.message!=WM_KEYDOWN || msg.wParam!=VK_F2);
+    BYTE keys[256];
+    if (GetKeyState(VK_F2)>=0 || GetKeyState(VK_F2)>=0 ||
+        !GetKeyboardState(keys) || !(keys[VK_F2]&0x80)) return 82;
+    do {
+        if (GetMessageW(&msg,NULL,0,0)!=TRUE) return 83;
+        DispatchMessageW(&msg);
+    } while (msg.message!=WM_KEYUP || msg.wParam!=VK_F2);
+    if (GetKeyState(VK_F2)<0 || GetKeyState(VK_F2)<0 ||
+        !GetKeyboardState(keys) || (keys[VK_F2]&0x80)) return 84;
     placement.showCmd=SW_RESTORE;
     if (!SetWindowPlacement(hwnd,&placement) || !GetWindowPlacement(hwnd,&placement) ||
         placement.showCmd!=SW_SHOWNORMAL || !GetWindowRect(hwnd,&window) ||

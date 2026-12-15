@@ -14,6 +14,8 @@ struct obj_locator get_shared_object_locator(volatile void *shm)
 {
     return (struct obj_locator){.offset=(uintptr_t)shm};
 }
+__attribute__((import_module("transport"),import_name("keysChanged")))
+extern void transport_keys_changed(void);
 #include "wine-gui.inc"
 #include "gui-clipboard.h"
 #include "gui-win-event.h"
