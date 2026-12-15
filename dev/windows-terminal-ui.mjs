@@ -48,7 +48,20 @@ async function typeExpression(call, command) {
   }
 }
 
-export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, startup, powerShell}) {
+async function click(call, x, y) {
+  const point = {x:Math.round(x), y:Math.round(y)};
+  await call("Input.dispatchMouseEvent", {type:"mouseMoved", ...point});
+  await call("Input.dispatchMouseEvent", {type:"mousePressed", button:"left", buttons:1, clickCount:1, ...point});
+  await call("Input.dispatchMouseEvent", {type:"mouseReleased", button:"left", buttons:0, clickCount:1, ...point});
+}
+
+function powerShellPrompt(lines) {
+  // The first two lines are the banner, a blank line separates the prompt.
+  const prompt = lines.at(-1);
+  return lines.length === 3 && prompt.top - lines.at(-2).bottom > 12 && prompt.end > 40 && {prompt};
+}
+
+export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, startup, powerShell, tabs}) {
   const title = powerShell ? "powershell" : "cmd.exe";
   const began = performance.now();
   startup?.mark("start");
@@ -75,7 +88,7 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
     const {rect} = await state();
     if (!rect) return [];
     const clip = {x:Math.max(0,Math.floor(rect.x)),y:Math.max(0,Math.floor(rect.y + 70)),
-      width:Math.min(560,Math.floor(rect.width - 32)), height:180, scale:1};
+      width:Math.min(560,Math.floor(rect.width - 32)), height:tabs ? 260 : 180, scale:1};
     const {data} = await call("Page.captureScreenshot", {format:"png",clip});
     const output = await call("Runtime.evaluate", { returnByValue:true, awaitPromise:true,
       expression:"(" + textRows.toString() + ")(" + JSON.stringify(data) + ")" });
@@ -86,22 +99,14 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
   try {
     const initial = await poll(`${title} prompt`, async () => {
       const lines = await rows();
-      if (powerShell) {
-        // With the default Windows PowerShell profile the first two rows
-        // are the banner. A blank row separates the prompt from the banner.
-        const prompt = lines.at(-1);
-        return lines.length >= 3 && prompt.top - lines.at(-2).bottom > 12 &&
-          prompt.end > 40 && {prompt};
-      }
+      if (powerShell) return powerShellPrompt(lines);
       const i = lines.findIndex((row,i) => row.bottom - row.top >= 6 && row.end > 6 && row.end < 60 &&
         lines[i+1]?.end > row.end + 20);
       return i >= 0 && {reference: lines[i], prompt: lines[i+1]};
     }, guestTimeoutMs);
     startup?.mark("prompt");
     const ready = performance.now();
-    const point = {x:Math.round(rect.x + rect.width/2), y:Math.round(rect.y + rect.height/2)};
-    for (const type of ["mouseMoved","mousePressed","mouseReleased"])
-      await call("Input.dispatchMouseEvent", {type, button:"left", clickCount:1, ...point});
+    await click(call, rect.x + rect.width/2, rect.y + rect.height/2);
     await typeExpression(call, powerShell ? "6*7" : "set /a 6*7");
     startup?.mark("sent");
     const hasResult = (lines,i) => {
@@ -123,12 +128,47 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
       // let PowerShell resolve and launch a child by name. Its stdout
       // supplies a reference rendered by the same pseudoconsole.
       await typeExpression(call, "cmd /d /c echo 42");
-      await poll("PowerShell result matching the child output and a new prompt", async () => {
+      const first = await poll("PowerShell result matching the child output and a new prompt", async () => {
         const lines = await rows();
-        return lines.some((line,i) => i >= 2 && hasResult(lines,i) &&
+        return lines.find((line,i) => i >= 2 && hasResult(lines,i) &&
           line.pixels === lines[i-2].pixels && lines[i-2].top > initial.prompt.bottom);
       }, guestTimeoutMs);
       startup?.mark("child");
+      if (tabs) {
+        // At 96 DPI the first tab is 240px wide. Exercise the XAML tab
+        // strip through the same hit testing and input queue as the user.
+        const strip = (x) => click(call, rect.x + x, rect.y + 60);
+        await strip(270);
+        await poll("second PowerShell prompt", async () => powerShellPrompt(await rows()), guestTimeoutMs);
+        startup?.mark("secondPrompt");
+        await typeExpression(call, "8*9");
+        const second = await poll("result in the new tab", async () => {
+          const lines = await rows();
+          const result = lines.find((line,i) => hasResult(lines,i));
+          return result && result.pixels !== first.pixels && result;
+        }, guestTimeoutMs);
+        await typeExpression(call, "72");
+        await poll("second tab rendering 72 twice", async () => {
+          const lines = await rows();
+          return lines.some((line,i) => i>=2 && hasResult(lines,i) && line.pixels === second.pixels &&
+            lines[i-2].pixels === second.pixels);
+        }, guestTimeoutMs);
+        startup?.mark("secondResult");
+        await strip(104);
+        await poll("first terminal restored with its original output", async () => {
+          const lines = await rows();
+          return lines.some((line,i) => i>=2 && hasResult(lines,i) && line.pixels === first.pixels &&
+            lines[i-2].pixels === first.pixels);
+        }, guestTimeoutMs);
+        startup?.mark("restored");
+        await typeExpression(call, "9*9");
+        await poll("input and rendering after switching back", async () => {
+          const lines = await rows();
+          return lines.some((line,i) => i>=4 && hasResult(lines,i) && lines[i-2].pixels === first.pixels &&
+            lines[i-4].pixels === first.pixels && line.pixels !== first.pixels && line.pixels !== second.pixels);
+        }, guestTimeoutMs);
+        startup?.mark("restoredResult");
+      }
     }
     const frames = await evaluate("window.framesGPU");
     assert.deepEqual(frames.errors, []);

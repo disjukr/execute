@@ -50,6 +50,26 @@ to test an installed package. The probe reports child exit codes and WinRT
 fail-fast and stowed HRESULTs from guest workers. It requires
 an editor canvas that visibly responds to typing. It does not save a document.
 
+On Windows 11 with Windows Terminal installed, you can exercise the packaged
+app and its own OpenConsole child with a fresh browser profile.
+
+```powershell
+$terminal = Join-Path (Get-AppxPackage Microsoft.WindowsTerminal).InstallLocation WindowsTerminal.exe
+node dev/windows-host-exit.test.mjs --terminal-ui $terminal
+node dev/windows-host-exit.test.mjs --terminal-powershell $terminal
+node dev/windows-host-exit.test.mjs --terminal-tabs $terminal
+```
+
+The first command opens a Command Prompt tab and compares the pixels of
+`set /a 6*7` with a separately printed `42`. The second launches without
+arguments and expects Windows PowerShell 5.1 as the default profile. It
+checks the arithmetic result against the output of a child `cmd.exe`.
+The third also clicks the XAML new-tab button, verifies a different result
+in the second shell, then switches back and checks preserved scrollback
+and new output. The tab test assumes the standard top tab strip at 96 DPI.
+All three require WebGPU. Set `EXECUTE_TEST_STARTUP=timing` for the prompt
+and interaction timings or `EXECUTE_TEST_STARTUP=profile` for worker details.
+
 On Windows 11 with Calculator installed, run
 `node dev/windows-host-exit.test.mjs --calculator-handoff` to check that the
 guest System32 launcher selects the installed Calculator package.

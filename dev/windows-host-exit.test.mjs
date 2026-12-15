@@ -15,7 +15,8 @@ if (process.platform !== "win32") throw Error("This test uses the Windows host d
 const spelling = process.argv[2] === "--spelling";
 const calculatorModel = process.argv[2] === "--calculator-model";
 const calculatorUI = process.argv[2] === "--calculator-ui";
-const terminalPowerShell = process.argv[2] === "--terminal-powershell";
+const terminalTabs = process.argv[2] === "--terminal-tabs";
+const terminalPowerShell = terminalTabs || process.argv[2] === "--terminal-powershell";
 const terminalUI = terminalPowerShell || process.argv[2] === "--terminal-ui";
 if (terminalUI && !process.argv[3]) throw Error(`${process.argv[2]} requires a WindowsTerminal.exe package path`);
 const calculatorHandoff = calculatorUI || calculatorModel || process.argv[2] === "--calculator-handoff";
@@ -360,7 +361,7 @@ try {
   }
   if (terminalUI) {
     const { checkTerminal } = await import("./windows-terminal-ui.mjs");
-    await checkTerminal({ call, evaluate, poll, guestTimeoutMs, url, startup, powerShell: terminalPowerShell });
+    await checkTerminal({ call, evaluate, poll, guestTimeoutMs, url, startup, powerShell: terminalPowerShell, tabs: terminalTabs });
     assert.deepEqual(exceptions, []);
   } else if (calculatorHandoff) {
     startup?.mark("start");
