@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <objbase.h>
+#include <rpc.h>
 
 void start(void)
 {
@@ -11,6 +12,16 @@ void start(void)
     if (CoGetApartmentType(&type,&qualifier)!=S_OK || type!=APTTYPE_MAINSTA) ExitProcess(2);
     GUID guid;
     if (CoCreateGuid(&guid)!=S_OK || (guid.Data3>>12)!=4) ExitProcess(3);
+    struct { RPC_CSTR a; RPC_WSTR w; DWORD end; } strings={NULL,NULL,42};
+    GUID parsed;
+    if (UuidCreate(&guid) || (guid.Data3>>12)!=4 || (guid.Data4[0]&0xc0)!=0x80 ||
+        UuidToStringA(&guid,&strings.a) || !strings.a || strings.w ||
+        UuidFromStringA(strings.a,&parsed) || parsed.Data1!=guid.Data1 ||
+        UuidToStringW(&guid,&strings.w) || !strings.w || strings.end!=42 ||
+        UuidFromStringW(strings.w,&parsed) || parsed.Data3!=guid.Data3) ExitProcess(7);
+    for (unsigned i=0;i<=36;i++) if (strings.a[i]!=strings.w[i]) ExitProcess(8);
+    if (RpcStringFreeA(&strings.a) || RpcStringFreeW(&strings.w) || strings.end!=42)
+        ExitProcess(9);
     BYTE *p=CoTaskMemAlloc(8);
     if (!p) ExitProcess(4);
     p[7]=42;

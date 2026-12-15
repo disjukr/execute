@@ -42,3 +42,5 @@ RpcMgmtStopServerListening @39
 I_RpcGetBuffer @40
 I_RpcFreeBuffer @41
 I_RpcSendReceive @42
+UuidToStringA @43
+RpcStringFreeA @44

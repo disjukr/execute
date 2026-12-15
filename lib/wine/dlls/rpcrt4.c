@@ -2,12 +2,14 @@
 #define _RPCRT4_
 /* Wine's input UUID is non-const in its definition; the PE ABI is identical. */
 #define UuidToStringW SDK_UuidToStringW
+#define UuidToStringA SDK_UuidToStringA
 #define COBJMACROS
 #include <windows.h>
 #include <rpcproxy.h>
 #include <rpc.h>
 #include <rpcasync.h>
 #undef UuidToStringW
+#undef UuidToStringA
 #include <stdarg.h>
 #include "../../process/process-services.h"
 
@@ -21,7 +23,7 @@ static BOOL uuid_random(void *output, ULONG length)
 static UUID uuid_nil;
 __declspec(dllimport) int __cdecl _vsnprintf(char *, size_t, const char *, va_list);
 
-/* The sole sprintf call in UuidToStringW formats a 36-character UUID. */
+/* Both UuidToString functions format a 36-character UUID. */
 static int uuid_format(char *buffer, const char *format, ...)
 {
     va_list args;

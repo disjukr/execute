@@ -205,6 +205,46 @@ S(CoGetApartmentType) {
     HRESULT (WINAPI *type)(APTTYPE *,APTTYPEQUALIFIER *)=(void *)native_export(L"combase.dll","CoGetApartmentType");
     return type ? type(P(0),P(1)) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
 }
+/* UUIDs are width independent. The RPC string slots in PE32 have
+ * room for just one 32-bit pointer, including the RpcStringFree input. */
+static LONG uuid_create32(UINT *a,const char *name)
+{
+    LONG (WINAPI *fn)(GUID *)=(void *)native_export(L"rpcrt4.dll",name);
+    return fn ? fn(P(0)) : ERROR_PROC_NOT_FOUND;
+}
+static LONG uuid_string32(UINT *a,const char *name)
+{
+    LONG (WINAPI *fn)(const GUID *,void **)=(void *)native_export(L"rpcrt4.dll",name);
+    if (!fn) return ERROR_PROC_NOT_FOUND;
+    if (!a[1]) return ERROR_INVALID_PARAMETER;
+    void *text=NULL;
+    LONG status=fn(P(0),&text);
+    *(ULONG *)P(1)=ptr32(text);
+    return status;
+}
+static LONG uuid_parse32(UINT *a,const char *name)
+{
+    LONG (WINAPI *fn)(void *,GUID *)=(void *)native_export(L"rpcrt4.dll",name);
+    return fn ? fn(P(0),P(1)) : ERROR_PROC_NOT_FOUND;
+}
+static LONG rpc_free32(UINT *a,const char *name)
+{
+    LONG (WINAPI *fn)(void **)=(void *)native_export(L"rpcrt4.dll",name);
+    if (!fn) return ERROR_PROC_NOT_FOUND;
+    if (!a[0]) return ERROR_INVALID_PARAMETER;
+    void *text=ULongToPtr(*(ULONG *)P(0));
+    LONG status=fn(&text);
+    *(ULONG *)P(0)=ptr32(text);
+    return status;
+}
+S(UuidCreate) { return uuid_create32(a,"UuidCreate"); }
+S(UuidCreateNil) { return uuid_create32(a,"UuidCreateNil"); }
+S(UuidToStringA) { return uuid_string32(a,"UuidToStringA"); }
+S(UuidToStringW) { return uuid_string32(a,"UuidToStringW"); }
+S(UuidFromStringA) { return uuid_parse32(a,"UuidFromStringA"); }
+S(UuidFromStringW) { return uuid_parse32(a,"UuidFromStringW"); }
+S(RpcStringFreeA) { return rpc_free32(a,"RpcStringFreeA"); }
+S(RpcStringFreeW) { return rpc_free32(a,"RpcStringFreeW"); }
 S(CoCreateGuid) {
     HRESULT (WINAPI *create)(GUID *)=(void *)native_export(L"combase.dll","CoCreateGuid");
     return create ? create(P(0)) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);

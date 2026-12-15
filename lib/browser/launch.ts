@@ -147,6 +147,8 @@ export async function runExecutable(
     "dwmapi.dll",
     "shell32.dll",
     "combase.dll",
+    "rpcrt4.dll",
+    "ucrtbase.dll",
     "shlwapi.dll",
     "version.dll",
   ] : [...amd64Libraries];
@@ -170,6 +172,7 @@ export async function runExecutable(
         "winmm",
         "shell32",
         "ole32",
+        "rpcrt4",
         "advapi32",
         "shfolder",
         "shlwapi",
