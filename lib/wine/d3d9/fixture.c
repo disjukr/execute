@@ -1056,8 +1056,15 @@ static HRESULT WINAPI device_Present(IDirect3DDevice9 *iface,const RECT *src,con
 #include "d3d9-block.h"
 #include "d3d9-vtables.inc"
 
-/* As in Wine, no external profiler is connected to this device. */
-void WINAPI D3DPERF_SetOptions(DWORD options) { (void)options; }
+#if D3D9_RUNTIME
+#define TRACE(...)
+#define WARN(...)
+#define FIXME(...)
+#include "wine-d3d9-exports.inc"
+#undef FIXME
+#undef WARN
+#undef TRACE
+#endif
 
 IDirect3D9 *WINAPI Direct3DCreate9(UINT sdk)
 {

@@ -1,3 +1,21 @@
+static void check_d3d9_diagnostics(HMODULE module)
+{
+    int (WINAPI *begin)(D3DCOLOR,LPCWSTR)=(void *)GetProcAddress(module,"D3DPERF_BeginEvent");
+    int (WINAPI *end)(void)=(void *)GetProcAddress(module,"D3DPERF_EndEvent");
+    void (WINAPI *mute)(void)=(void *)GetProcAddress(module,"DebugSetMute");
+    IUnknown *(WINAPI *validator)(void)=(void *)GetProcAddress(module,"Direct3DShaderValidatorCreate9");
+    if (!begin || !end || !mute || !validator || !GetProcAddress(module,"D3DPERF_SetOptions") ||
+        !GetProcAddress(module,"D3DPERF_SetRegion") || !GetProcAddress(module,"D3DPERF_SetMarker") ||
+        !GetProcAddress(module,"D3DPERF_GetStatus") || !GetProcAddress(module,"D3DPERF_QueryRepeatFrame"))
+        ExitProcess(1013);
+    mute();
+    if (begin(0,L"scene")!=0 || begin(0,L"draw")!=1 || end()!=1 || end()!=0) ExitProcess(1014);
+    IUnknown *object=validator();
+    if (!object || !IUnknown_AddRef(object)) ExitProcess(1015);
+    IUnknown_Release(object);
+    IUnknown_Release(object);
+}
+
 static void check_d3d9_buffer_identity(IDirect3DDevice9 *dev)
 {
     IDirect3DVertexBuffer9 *buffers[273];

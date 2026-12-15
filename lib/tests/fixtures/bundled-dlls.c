@@ -1983,6 +1983,7 @@ void start(void)
         IDirectDrawSurface7_Blt(offscreen,&area,NULL,NULL,DDBLT_COLORFILL,&fill)!=DDERR_SURFACEBUSY ||
         IDirectDrawSurface7_Unlock(offscreen,&area) || IDirectDrawSurface7_Release(offscreen) ||
         IDirectDraw7_Release(dd)) ExitProcess(1101);
+    check_d3d9_diagnostics(GetModuleHandleW(L"d3d9.dll"));
     IDirect3D9 *d3d=((IDirect3D9 *(WINAPI *)(UINT))funcs[6])(D3D_SDK_VERSION);
     if (!d3d) ExitProcess(24);
     D3DADAPTER_IDENTIFIER9 adapter_id;
