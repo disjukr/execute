@@ -40,3 +40,5 @@ LPTOP_LEVEL_EXCEPTION_FILTER WINAPI PortSetUnhandledExceptionFilter(LPTOP_LEVEL_
     LPTOP_LEVEL_EXCEPTION_FILTER old=filter;filter=f;return old;
 }
 HANDLE WINAPI PortGlobalHandle(void *p) { return p; }
+
+#include "critical-section.h"

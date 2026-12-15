@@ -147,6 +147,10 @@ S(SizeofResource) { return SizeofResource(a[0]?P(0):image,P(1)); }
 S(LoadResource) { return ptr32(LoadResource(a[0]?P(0):image,P(1))); }
 S(LockResource) { return ptr32(LockResource(P(0))); }
 S(GetACP) { return GetACP(); }
+S(TlsAlloc) { return TlsAlloc(); }
+S(TlsFree) { return TlsFree(a[0]); }
+S(TlsGetValue) { return ptr32(TlsGetValue(a[0])); }
+S(TlsSetValue) { return TlsSetValue(a[0],P(1)); }
 S(GetVersion) { return GetVersion(); }
 S(GetVersionExA) { return GetVersionExA(P(0)); }
 S(GetVersionExW) { return GetVersionExW(P(0)); }
@@ -189,6 +193,26 @@ S(GetSystemInfo) {
     return 0;
 }
 S(MultiByteToWideChar) { return MultiByteToWideChar(a[0],a[1],P(2),a[3],P(4),a[5]); }
+/* Like Wine's semaphore-free critical sections, pass the lock word to
+ * the shared guest address queue only if the 32-bit fast path contends. */
+__declspec(dllimport) NTSTATUS WINAPI RtlWaitOnAddress(const void *,const void *,SIZE_T,const LARGE_INTEGER *);
+__declspec(dllimport) void WINAPI RtlWakeAddressSingle(void *);
+S(GuestRaiseStatus) { RaiseException(a[0],EXCEPTION_NONCONTINUABLE,0,NULL); return 0; }
+S(GuestCriticalWait) {
+    static const LONG zero;
+    LONG *lock=P(0);
+    while (!InterlockedCompareExchange(lock,0,1)) {
+        NTSTATUS status=RtlWaitOnAddress(lock,&zero,sizeof(zero),NULL);
+        if (status<0) return status;
+    }
+    return 0;
+}
+S(GuestCriticalWake) {
+    LONG *lock=P(0);
+    InterlockedExchange(lock,1);
+    RtlWakeAddressSingle(lock);
+    return 0;
+}
 S(RegisterDisplayClass) { return RegisterDisplayClass(P(0),P(1)); }
 S(GuiRequest) { return GuiRequest(H(0),a[1],a[2],P(3)); }
 S(SurfacePresent) { SurfacePresent(H(0),P(1),a[2]); return 0; }
