@@ -2129,15 +2129,6 @@ static BOOL activate_mouse_window(HWND hwnd)
     }
     return mode!=MA_ACTIVATEANDEAT && mode!=MA_NOACTIVATEANDEAT;
 }
-static BOOL read_window_message(MSG *msg,UINT command,UINT flags)
-{
-    unsigned r[4];
-    do {
-        if (!GuiRequest(NULL,command,flags,r)) return FALSE;
-        *msg=(MSG){.hwnd=(HWND)(UINT_PTR)r[1],.message=r[0],.wParam=r[2],.lParam=(LONG)r[3]};
-    } while ((flags&PM_REMOVE) && msg->message==WM_LBUTTONDOWN && !activate_mouse_window(msg->hwnd));
-    return TRUE;
-}
 #ifdef _WIN64
 #include "user32-mouse-pointer.h"
 static LONG message_state_tls;
@@ -2197,6 +2188,8 @@ static void hit_test_mouse_message(MSG *msg)
     }
 }
 
+#endif
+
 static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT flags,UINT action)
 {
     unsigned result[9]={first,first || last ? last : UINT_MAX,flags};
@@ -2204,6 +2197,10 @@ static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT fl
     do {
         const unsigned received=GuiRequest(filter,GUI_GUEST_MESSAGE,action,result);
         if (!received) return FALSE;
+        if (received==ERROR_INVALID_WINDOW_HANDLE) {
+            SetLastError(received);
+            return FALSE;
+        }
         /* Wine processes WinEvents like sent messages, even in a filtered
          * PM_NOREMOVE peek. The ordinary caller never observes a WinEvent MSG. */
         if (received==5) {
@@ -2218,24 +2215,31 @@ static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT fl
             GuiRequest(NULL,GUI_GUEST_MESSAGE,GUEST_MESSAGE_REPLY,answer);
         } else if (received==4) {
             const HWND target=(HWND)(UINT_PTR)result[1];
+#ifdef _WIN64
             if (result[0]==GUEST_DESTROY_ORPHAN_MESSAGE) destroy_guest_window(target,TRUE);
-            else if (result[0]==GUEST_SHOW_WINDOW_MESSAGE) ShowWindow(target,(INT)result[2]);
+            else
+#endif
+            if (result[0]==GUEST_SHOW_WINDOW_MESSAGE) ShowWindow(target,(INT)result[2]);
             else SendMessageW(target,result[0],
                          (UINT64)result[4]<<32|result[2],(UINT64)result[5]<<32|result[3]);
         } else if (received==2) {
-            WINEVENTPROC proc=(WINEVENTPROC)((UINT64)result[8]<<32|result[7]);
+            WINEVENTPROC proc=(WINEVENTPROC)(UINT_PTR)((UINT64)result[8]<<32|result[7]);
             proc((HWINEVENTHOOK)(UINT_PTR)result[6],result[1],(HWND)(UINT_PTR)result[0],
                 (LONG)result[2],(LONG)result[3],result[4],result[5]);
         } else {
             *msg=(MSG){.hwnd=(HWND)(UINT_PTR)result[1],.message=result[0],
                 .wParam=(UINT64)result[4]<<32|result[2],.lParam=(UINT64)result[5]<<32|result[3],
                 .time=result[6],.pt={(LONG)result[7],(LONG)result[8]}};
+#ifdef _WIN64
             if (received==3) hit_test_mouse_message(msg);
+#endif
             if (!(flags&PM_REMOVE) || msg->message!=WM_LBUTTONDOWN || activate_mouse_window(msg->hwnd)) {
+#ifdef _WIN64
                 if ((received==3 || received==6) && (flags&PM_REMOVE) && msg->message>=WM_MOUSEFIRST)
                     dispatch_mouse_pointer(msg);
                 remember_message_state(msg);
                 invoke_guest_hook_type(WH_GETMESSAGE,HC_ACTION,flags&PM_REMOVE,(LPARAM)msg);
+#endif
                 return TRUE;
             }
         }
@@ -2251,7 +2255,7 @@ BOOL WINAPI PeekMessageW(MSG *msg,HWND filter,UINT first,UINT last,UINT flags)
     return read_guest_message(msg,filter,first,last,flags,GUEST_MESSAGE_PEEK);
 }
 
-#else
+#ifndef _WIN64
 ULONG GuestStatusToError(LONG status);
 #define RtlNtStatusToDosError GuestStatusToError
 #endif
@@ -2330,6 +2334,8 @@ BOOL WINAPI RegisterTouchPadCapable(BOOL capable)
     return FALSE;
 }
 
+#endif
+
 /* The Wine queue stores the guest TIMERPROC as the opaque WM_TIMER value.
  * DispatchMessage calls it in the guest address space. */
 UINT_PTR WINAPI SetTimer(HWND hwnd,UINT_PTR id,UINT period,TIMERPROC callback)
@@ -2337,7 +2343,7 @@ UINT_PTR WINAPI SetTimer(HWND hwnd,UINT_PTR id,UINT period,TIMERPROC callback)
     if (period<USER_TIMER_MINIMUM) period=USER_TIMER_MINIMUM;
     if (period>USER_TIMER_MAXIMUM) period=USER_TIMER_MAXIMUM;
     UINT64 proc=(UINT_PTR)callback;
-    unsigned args[]={(unsigned)id,(unsigned)(id>>32),period,(unsigned)proc,(unsigned)(proc>>32)};
+    unsigned args[]={(unsigned)id,(unsigned)((UINT64)id>>32),period,(unsigned)proc,(unsigned)(proc>>32)};
     unsigned error=GuiRequest(hwnd,GUI_GUEST_MESSAGE,GUEST_MESSAGE_SET_TIMER,args);
     if (error) {
         SetLastError(error>=0xc0000000 ? RtlNtStatusToDosError(error) : error);
@@ -2356,21 +2362,15 @@ UINT_PTR WINAPI SetCoalescableTimer(HWND hwnd,UINT_PTR id,UINT period,TIMERPROC 
 
 BOOL WINAPI KillTimer(HWND hwnd,UINT_PTR id)
 {
-    unsigned args[]={(unsigned)id,(unsigned)(id>>32),0,0,0};
+    unsigned args[]={(unsigned)id,(unsigned)((UINT64)id>>32),0,0,0};
     unsigned error=GuiRequest(hwnd,GUI_GUEST_MESSAGE,GUEST_MESSAGE_KILL_TIMER,args);
     if (error) SetLastError(error>=0xc0000000 ? RtlNtStatusToDosError(error) : error);
     return !error;
 }
-#endif
 
 static BOOL NtUserGetMessage(MSG *msg,HWND filter,UINT first,UINT last)
 {
-    if (!msg || filter || first || last) return -1;
-#ifdef _WIN64
-    if (!read_guest_message(msg,NULL,0,0,PM_REMOVE,GUEST_MESSAGE_GET)) return -1;
-#else
-    if (!read_window_message(msg,GUI_GET_MESSAGE,PM_REMOVE)) return -1;
-#endif
+    if (!msg || !read_guest_message(msg,filter,first,last,PM_REMOVE,GUEST_MESSAGE_GET)) return -1;
     return msg->message!=WM_QUIT;
 }
 /* Execute's guest desktop uses Wine's initial system colors. */
@@ -2427,7 +2427,9 @@ LRESULT WINAPI CallWindowProcA(WNDPROC proc,HWND hwnd,UINT msg,WPARAM wparam,LPA
     return CallWindowProcW(proc,hwnd,msg,wparam,lparam);
 }
 
-#ifdef _WIN64
+#ifndef _WIN64
+static void frame_size(HWND,int *,int *);
+#endif
 #define WM_SYSTIMER 0x0118
 DWORD DisplayTicks(void);
 static LRESULT dispatch_message(const MSG *msg,BOOL ansi)
@@ -2441,6 +2443,7 @@ static LRESULT dispatch_message(const MSG *msg,BOOL ansi)
         return 0;
     }
     if (msg->message==0x80000001) {
+#ifdef _WIN64
 #ifndef EXECUTE_USER32_WINE_GDI_WINDOW_FIXTURE
         __declspec(dllimport) BOOL DisplayResizeDC(HDC,int,int);
 #endif
@@ -2452,18 +2455,20 @@ static LRESULT dispatch_message(const MSG *msg,BOOL ansi)
         WNDPROC target=window_procedure(msg->hwnd);
         if (target) target(msg->hwnd,WM_SIZE,msg->wParam,size);
         return InvalidateRect(msg->hwnd,NULL,FALSE);
+#else
+        set_resize_state(msg);
+        int dx,dy;
+        frame_size(msg->hwnd,&dx,&dy);
+        return SetWindowPos(msg->hwnd,NULL,0,0,LOWORD(msg->lParam)+dx,HIWORD(msg->lParam)+dy,
+                            SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+#endif
     }
     WNDPROC proc=msg->hwnd ? window_procedure(msg->hwnd) : NULL;
     return CallWindowProcW(proc,msg->hwnd,msg->message,msg->wParam,msg->lParam);
 }
 LRESULT WINAPI DispatchMessageA(const MSG *msg) { return dispatch_message(msg,TRUE); }
 LRESULT WINAPI DispatchMessageW(const MSG *msg) { return dispatch_message(msg,FALSE); }
-#else
-LRESULT WINAPI DispatchMessageW(const MSG *msg)
-{
-    WNDPROC proc=msg && msg->hwnd ? window_procedure(msg->hwnd) : NULL;
-    return proc ? proc(msg->hwnd,msg->message,msg->wParam,msg->lParam) : 0;
-}
+#ifndef _WIN64
 static void handle_window_pos_changed(HWND,const WINDOWPOS *);
 #endif
 #ifdef _WIN64

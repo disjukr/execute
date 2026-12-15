@@ -2480,7 +2480,8 @@ static unsigned read_message(unsigned tid,unsigned flags,unsigned hwnd,unsigned 
                              bool identify_mouse)
 {
     current=get_ptid_entry(tid);
-    if (!current || !current->queue) return 0;
+    /* The first PeekMessage creates the per-thread queue, even without an HWND. */
+    if (!current || (!current->queue && (!start_display() || !init_thread_queue(current)))) return 0;
     if (flags&PM_REMOVE) revoke_removed_key(tid);
     struct get_message_reply reply;
     unsigned kind=1;
@@ -2707,7 +2708,8 @@ EXPORT("postGuestThreadMessage") unsigned post_guest_thread_message(unsigned tid
 EXPORT("setGuestTimer") unsigned set_guest_timer(unsigned tid,unsigned hwnd,uint64_t id,unsigned rate,uint64_t callback)
 {
     current=get_ptid_entry(tid);
-    if (!current || !current->queue) return ERROR_INVALID_THREAD_ID;
+    if (!current) return ERROR_INVALID_THREAD_ID;
+    if (!current->queue && (!start_display() || !init_thread_queue(current))) return ERROR_NOT_ENOUGH_MEMORY;
     struct set_win_timer_reply reply={0};
     clear_error();
     req_set_win_timer(&(struct set_win_timer_request){.win=hwnd,.msg=WM_TIMER,.id=id,.rate=rate,.lparam=callback},&reply);

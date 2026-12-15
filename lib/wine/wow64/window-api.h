@@ -11,7 +11,6 @@ UINT WINAPI MapVirtualKeyA(UINT key,UINT mode) {return GuestMapKey(key,mode);}
 int WINAPI GetKeyboardType(int kind) {return GuestKeyboardType(kind);}
 HWND WINAPI GetDesktopWindow(void) {return GuestDesktop();}
 
-static struct window_timer { struct window_timer *next;HWND hwnd;UINT_PTR id;TIMERPROC proc;DWORD period,due; } *timers;
 static HCURSOR cursor=(HCURSOR)(UINT_PTR)32512;
 HCURSOR WINAPI GetCursor(void) { return cursor; }
 HCURSOR WINAPI SetCursor(HCURSOR value)
@@ -20,44 +19,6 @@ HCURSOR WINAPI SetCursor(HCURSOR value)
     cursor=value;
     if (IS_INTRESOURCE(value)) GuiRequest(NULL,GUI_SET_CURSOR_SHAPE,(UINT_PTR)value,NULL);
     return old;
-}
-UINT_PTR WINAPI SetTimer(HWND hwnd,UINT_PTR id,UINT period,TIMERPROC proc)
-{
-    struct window_timer *t=timers;
-    while(t && (t->hwnd!=hwnd || t->id!=id)) t=t->next;
-    if(!t){t=HeapAlloc(GetProcessHeap(),0,sizeof(*t));if(!t)return 0;t->next=timers;timers=t;}
-    t->hwnd=hwnd;t->id=id?id:(UINT_PTR)t;t->proc=proc;t->period=max(10,period);t->due=DisplayTicks()+t->period;
-    return t->id;
-}
-BOOL WINAPI KillTimer(HWND hwnd,UINT_PTR id)
-{
-    struct window_timer **entry=&timers;
-    while (*entry && ((*entry)->hwnd!=hwnd || (*entry)->id!=id)) entry=&(*entry)->next;
-    if (!*entry) return FALSE;
-    struct window_timer *timer=*entry;
-    *entry=timer->next;
-    return HeapFree(GetProcessHeap(),0,timer);
-}
-BOOL WINAPI PeekMessageW(MSG *msg,HWND hwnd,UINT first,UINT last,UINT flags)
-{
-    if (!msg) return FALSE;
-    if (hwnd || first || last) {
-        unsigned r[9]={first,first || last ? last : UINT_MAX,flags};
-        if (GuiRequest(hwnd,GUI_GUEST_MESSAGE,GUEST_MESSAGE_PEEK,r)) {
-            *msg=(MSG){.hwnd=(HWND)r[1],.message=r[0],.wParam=r[2],.lParam=(LONG)r[3],
-                       .time=r[6],.pt={(LONG)r[7],(LONG)r[8]}};
-            return TRUE;
-        }
-        if ((first || last) && (WM_TIMER<first || WM_TIMER>last)) return FALSE;
-    } else if (read_window_message(msg,GUI_PEEK_MESSAGE,flags)) return TRUE;
-    DWORD now=DisplayTicks();
-    for(struct window_timer *t=timers;t;t=t->next) if((LONG)(now-t->due)>=0) {
-        if (hwnd && ((LONG_PTR)hwnd==-1 ? !!t->hwnd : hwnd!=t->hwnd)) continue;
-        *msg=(MSG){.hwnd=t->hwnd,.message=WM_TIMER,.wParam=t->id,.lParam=(LPARAM)t->proc,.time=now};
-        if(flags&PM_REMOVE)t->due=now+t->period;
-        return TRUE;
-    }
-    return FALSE;
 }
 HKL GuestKeyboardLayout(DWORD);
 HKL WINAPI GetKeyboardLayout(DWORD thread) { return GuestKeyboardLayout(thread); }
@@ -73,17 +34,6 @@ static struct wm_char_mapping_data *get_wmchar_data(BOOL create)
 #include "wine-user32-ansi.inc"
 BOOL WINAPI GetKeyboardState(BYTE *out) {return out && GuiRequest(NULL,GUI_KEYBOARD_STATE,0,(unsigned *)out);}
 BOOL WINAPI TranslateMessage(const MSG *msg) {return FALSE;}
-static void frame_size(HWND,int *,int *);
-LRESULT WINAPI DispatchMessageA(const MSG *msg) {
-    if(msg->message==0x80000001) {
-        set_resize_state(msg);
-        int dx,dy;frame_size(msg->hwnd,&dx,&dy);
-        return SetWindowPos(msg->hwnd,NULL,0,0,LOWORD(msg->lParam)+dx,HIWORD(msg->lParam)+dy,
-                            SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
-    }
-    if(msg->message==WM_TIMER && msg->lParam) {((TIMERPROC)msg->lParam)(msg->hwnd,WM_TIMER,msg->wParam,DisplayTicks());return 0;}
-    return DispatchMessageW(msg);
-}
 BOOL WINAPI GetClientRect(HWND h,RECT *r) {unsigned v[4];if(!GuiRequest(h,GUI_CLIENT_RECT,0,v))return FALSE;*r=(RECT){0,0,v[0],v[1]};return TRUE;}
 static DWORD window_style(HWND hwnd) {
     unsigned reply[4];return GuiRequest(hwnd,GUI_WINDOW_STYLE,0,reply)?reply[0]:0;

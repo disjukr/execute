@@ -13,6 +13,35 @@ static LRESULT CALLBACK position_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
 
+static UINT_PTR fired;
+static void CALLBACK timer_proc(HWND hwnd,UINT msg,UINT_PTR id,DWORD time)
+{
+    if (hwnd || msg!=WM_TIMER) ExitProcess(19);
+    fired=id;
+}
+
+static void check_queue(void)
+{
+    MSG msg;
+    HWND thread=(HWND)(INT_PTR)-1;
+    if (PeekMessageA(&msg,NULL,0,0,PM_NOREMOVE) ||
+        !PostThreadMessageW(GetCurrentThreadId(),WM_APP+7,15,-11)) ExitProcess(20);
+    UINT_PTR id=SetTimer(NULL,0,10,timer_proc);
+    if (!id || GetMessageA(&msg,NULL,WM_TIMER,WM_TIMER)!=TRUE || msg.hwnd ||
+        msg.message!=WM_TIMER || msg.wParam!=id || msg.lParam!=(LPARAM)timer_proc ||
+        !KillTimer(NULL,id)) ExitProcess(21);
+    DispatchMessageW(&msg);
+    if (fired!=id || GetMessageW(&msg,thread,0,0)!=TRUE || msg.message!=WM_APP+7 ||
+        msg.wParam!=15 || msg.lParam!=-11) ExitProcess(22);
+    fired=0;
+    id=SetTimer(NULL,0,10,timer_proc);
+    if (!id || GetMessageA(&msg,NULL,0,0)!=TRUE || msg.message!=WM_TIMER || !KillTimer(NULL,id))
+        ExitProcess(23);
+    DispatchMessageA(&msg);
+    if (fired!=id || GetMessageA(&msg,(HWND)0x12345678,0,0)!=-1 ||
+        GetLastError()!=ERROR_INVALID_WINDOW_HANDLE) ExitProcess(25);
+}
+
 static void check_position(HMODULE self)
 {
     WNDCLASSW wc={.lpfnWndProc=position_proc,.hInstance=self,.lpszClassName=L"GuestPlacement"};
@@ -80,6 +109,7 @@ static INT_PTR CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 void start(void)
 {
     HMODULE self=GetModuleHandleW(NULL);
+    check_queue();
     check_position(self);
     HACCEL table=LoadAcceleratorsW(self,MAKEINTRESOURCEW(124));
     ACCEL entry={0};
