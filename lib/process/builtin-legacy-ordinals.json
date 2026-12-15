@@ -757,7 +757,8 @@
     ["GetConsoleInputExeNameW","kernelbase.GetConsoleInputExeNameW"],
     ["SetConsoleInputExeNameA","kernelbase.SetConsoleInputExeNameA"],
     ["SetConsoleInputExeNameW","kernelbase.SetConsoleInputExeNameW"],
-    ["CopyFileExW","kernelbase.CopyFileExW"]
+    ["CopyFileExW","kernelbase.CopyFileExW"],
+    ["TryAcquireSRWLockShared","ntdll.RtlTryAcquireSRWLockShared"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -1312,7 +1313,8 @@
     ["RtlQueryFeatureConfiguration","kernelbase.ExecuteRtlQueryFeatureConfiguration"],
     ["RtlQueryAllFeatureConfigurations","kernelbase.ExecuteRtlQueryAllFeatureConfigurations"],
     ["RtlRegisterFeatureConfigurationChangeNotification","kernelbase.ExecuteRtlRegisterFeatureConfigurationChangeNotification"],
-    ["RtlUnregisterFeatureConfigurationChangeNotification","kernelbase.ExecuteRtlUnregisterFeatureConfigurationChangeNotification"]
+    ["RtlUnregisterFeatureConfigurationChangeNotification","kernelbase.ExecuteRtlUnregisterFeatureConfigurationChangeNotification"],
+    ["RtlTryAcquireSRWLockShared","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

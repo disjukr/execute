@@ -62,6 +62,18 @@ static void check_object_attributes(void)
 static void check_win32_sync(void)
 {
     HMODULE module=GetModuleHandleW(L"kernel32.dll");
+    SRWLOCK lock=SRWLOCK_INIT;
+    BOOLEAN (WINAPI *try_shared)(SRWLOCK *)=(void *)required(module,"TryAcquireSRWLockShared");
+    BOOLEAN (WINAPI *try_exclusive)(SRWLOCK *)=(void *)required(module,"TryAcquireSRWLockExclusive");
+    if ((FARPROC)try_shared!=required(GetModuleHandleW(L"ntdll.dll"),"RtlTryAcquireSRWLockShared") ||
+        (FARPROC)try_shared!=required(GetModuleHandleW(L"kernelbase.dll"),"TryAcquireSRWLockShared") ||
+        !try_shared(&lock) || !try_shared(&lock) || try_exclusive(&lock)) ExitProcess(2315);
+    ReleaseSRWLockShared(&lock);
+    if (try_exclusive(&lock)) ExitProcess(2316);
+    ReleaseSRWLockShared(&lock);
+    if (!try_exclusive(&lock) || try_shared(&lock)) ExitProcess(2317);
+    ReleaseSRWLockExclusive(&lock);
+
     HANDLE (WINAPI *create_event)(SECURITY_ATTRIBUTES *,BOOL,BOOL,LPCSTR)=
         (void *)required(module,"CreateEventA");
     DWORD (WINAPI *sleep_ex)(DWORD,BOOL)=(void *)required(module,"SleepEx");

@@ -242,3 +242,4 @@ RTL_GATE_RETURN(uint32_t, RtlAddAce, (uintptr_t, uint32_t, uint32_t, uintptr_t, 
 RTL_GATE_RETURN(uint32_t, RtlGetThreadErrorMode, (void), ())
 RTL_GATE_RETURN(uint32_t, RtlSetThreadErrorMode, (uint32_t, uintptr_t), (regs.gpr[1], regs.gpr[2]))
 RTL_GATE_VOID(RtlAddRefActivationContext, (uintptr_t), (regs.gpr[1]))
+RTL_GATE_RETURN(uint8_t, RtlTryAcquireSRWLockShared, (uintptr_t), (regs.gpr[1]))

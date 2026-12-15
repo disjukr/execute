@@ -901,3 +901,4 @@ GetConsoleInputExeNameW @967
 SetConsoleInputExeNameA @968
 SetConsoleInputExeNameW @969
 CopyFileExW @970
+TryAcquireSRWLockShared=ntdll.RtlTryAcquireSRWLockShared @971
