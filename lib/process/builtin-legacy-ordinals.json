@@ -1398,7 +1398,9 @@
     ["RtlQueryAllFeatureConfigurations","kernelbase.ExecuteRtlQueryAllFeatureConfigurations"],
     ["RtlRegisterFeatureConfigurationChangeNotification","kernelbase.ExecuteRtlRegisterFeatureConfigurationChangeNotification"],
     ["RtlUnregisterFeatureConfigurationChangeNotification","kernelbase.ExecuteRtlUnregisterFeatureConfigurationChangeNotification"],
-    ["RtlTryAcquireSRWLockShared","code"]
+    ["RtlTryAcquireSRWLockShared","code"],
+    ["NtQueryLicenseValue","code"],
+    ["ZwQueryLicenseValue","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
