@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { amd64DeferredLibraries, amd64Libraries } from "../lib/browser/amd64-libraries.js";
-import { optional as i386Stops } from "../lib/wine/wow64/exports.js";
+import { wineSpec } from "../lib/wine/spec.js";
 import { builtinExports } from "../lib/process/builtins-pe.js";
 
 const {values, positionals} = parseArgs({allowPositionals:true, options:{
@@ -23,12 +23,15 @@ function image(file) {
   if (u16(0)!==0x5a4d || u32(pe)!==0x4550 ||
       u16(pe+4)!==(x86 ? 0x14c : 0x8664) || u16(opt)!==(x86 ? 0x10b : 0x20b))
     throw Error("Expected "+(x86 ? "i386" : "AMD64")+" PE: "+file);
-  function offset(rva) {
+  function offset(rva,code=false) {
     for (let i=0;i<u16(pe+6);i++) {
       const s=sections+40*i, delta=rva-u32(s+12);
-      if (delta>=0 && delta<u32(s+16)) return u32(s+20)+delta;
+      if (delta>=0 && delta<u32(s+16)) {
+        if (code && !(u32(s+36)&0x20000000)) return;
+        return u32(s+20)+delta;
+      }
     }
-    throw Error("Unmapped RVA in "+file);
+    if (!code) throw Error("Unmapped RVA in "+file);
   }
   function string(rva) {
     const start=offset(rva), end=data.indexOf(0,start);
@@ -37,15 +40,24 @@ function image(file) {
   }
   const directories=opt+(x86 ? 96 : 112);
   const directory=i=>i<u32(directories-4) ? u32(directories+8*i) : 0;
-  const exports=new Set(), ordinalNames=new Map(), imports=[];
+  const exports=new Set(), ordinalNames=new Map(), imports=[], stops=new Set();
   if (directory(0)) {
     const d=offset(directory(0)), addrs=offset(u32(d+28));
-    for (let i=0;i<u32(d+20);i++) if (u32(addrs+4*i)) exports.add("#"+(u32(d+16)+i));
+    for (let i=0;i<u32(d+20);i++) {
+      const rva=u32(addrs+4*i);
+      if (!rva) continue;
+      const key="#"+(u32(d+16)+i);
+      exports.add(key);
+      // Recognize the UD2 entry points in older PE32 bundles by their code.
+      const code=x86 ? offset(rva,true) : undefined;
+      if (code!==undefined && u16(code)===0x0b0f) stops.add(key);
+    }
     if (u32(d+24)) {
       const names=offset(u32(d+32)), ordinals=offset(u32(d+36));
       for (let i=0;i<u32(d+24);i++) {
         const name=string(u32(names+4*i)), ordinal=u32(d+16)+u16(ordinals+2*i);
         exports.add(name);
+        if (stops.has("#"+ordinal)) stops.add(name);
         if (!ordinalNames.has(ordinal)) ordinalNames.set(ordinal, new Set());
         ordinalNames.get(ordinal).add(name);
       }
@@ -66,18 +78,14 @@ function image(file) {
       }
     }
   }
-  return {exports,ordinalNames,imports};
+  return {exports,ordinalNames,imports,stops};
 }
 
 const catalog=new Map();
 if (x86) {
   for (const file of readdirSync(assets).filter(n=>/^i386-.+\.dll$/i.test(n)).sort()) {
     const dll=file.slice(5).toLowerCase();
-    const stops=new Set(i386Stops[dll.slice(0,-4)] ?? []);
-    const entry=image(join(assets,file));
-    for (const [ordinal,names] of entry.ordinalNames)
-      if ([...names].some(name=>stops.has(name))) stops.add("#"+ordinal);
-    catalog.set(dll,{source:"bundle",...entry,stops});
+    catalog.set(dll,{source:"bundle",...image(join(assets,file))});
   }
 } else {
   for (const dll of amd64Libraries)
@@ -115,26 +123,8 @@ function spec(dll) {
   if (specs.has(dll)) return specs.get(dll);
   // Select for images whose activation manifest requests Common Controls v6.
   const stem=dll==="comctl32.dll" && values["comctl32-v6"] ? "comctl32_v6" : dll.replace(/\.dll$/,"");
-  const rows=new Map();
   if (basename(stem)!==stem) throw Error("Expected a DLL basename: "+dll);
-  const file=join(wine,stem,stem+".spec");
-  if (existsSync(file)) for (const [i,line] of readFileSync(file,"utf8").split(/\r?\n/).entries()) {
-    const m=/^(@|\d+)\s+(\w+)\s+((?:-[^\s]+\s+)*)([^\s(]+)\s*(?:\([^)]*\))?\s*(\S+)?/.exec(line.split("#")[0].trim());
-    if (!m) continue;
-    const [,ordinal,type,flags,name,target]=m;
-    const arch=flags.match(/-arch=([^\s]+)/)?.[1].split(",") ?? [];
-    const matches=a=>(x86 ? ["win32","i386"] : ["win64","x86_64"]).includes(a);
-    const other=x86 ? /-(x86_64|win64|arm|arm64)\s/ : /-(i386|win32|arm|arm64)\s/;
-    if (other.test(flags) || arch.some(a=>a[0]==="!" && matches(a.slice(1))) ||
-        (arch.some(a=>a[0]!=="!") && !arch.some(matches))) continue;
-    let route="source-review";
-    if (type==="stub") route="wine-stub";
-    else if (flags.includes("-import") || target?.includes(".")) route="wine-import-or-forward";
-    const row={route,name,ordinal,target:target ?? "",importName:flags.includes("-import") ? target ?? name : null,
-      location:stem+"/"+stem+".spec:"+(i+1)};
-    if (name!=="@" && !flags.includes("-noname")) rows.set(name,row);
-    if (ordinal!=="@") rows.set("#"+ordinal,row);
-  }
+  const rows=wineSpec(wine,stem,x86);
   specs.set(dll,rows);
   return rows;
 }

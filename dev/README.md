@@ -224,8 +224,11 @@ to the guest. A provider also needs to be a positional argument to audit its
 own imports. Use `--assets DIR` to select a different runtime asset build.
 
 Add `--i386` for a 32-bit program. This checks the PE32 images named
-`i386-*.dll` in the requested asset directory. The report marks optional
-exports that stop on first use as `stop`. Supply the application's own
+`i386-*.dll` in the requested asset directory. The report marks legacy UD2
+exports as `stop`. Missing functions still count as `missing` when Execute
+can defer an unused Windows import to its first call. Application DLLs,
+unknown names, and explicit LoadLibrary calls are resolved at load time.
+Supply the application's own
 32-bit libraries explicitly. For example, from the repository root with
 `$game` set to a local TrackMania Nations Forever directory, run
 
