@@ -43,6 +43,22 @@ static void check_write_watch(void)
     count=pages;
     if (GetWriteWatch(0,(void *)data,size,addresses,&count,&granularity) || count) ExitProcess(579);
 
+    /* Reset a single hot page, including both ends of the range. Its
+     * next write must be observed, with every other dirty bit preserved. */
+    for (unsigned i=0;i<pages;++i) data[i*page]=1;
+    for (unsigned i=0;i<pages;++i) {
+        if (ResetWriteWatch((void *)(data+i*page),page)) ExitProcess(2318);
+        count=pages;
+        if (GetWriteWatch(0,(void *)data,size,addresses,&count,&granularity) || count!=pages-1)
+            ExitProcess(2318);
+        for (unsigned j=0;j<count;++j)
+            if (addresses[j]!=(void *)(data+(j+(j>=i))*page)) ExitProcess(2318);
+        ++data[i*page];
+    }
+    count=pages;
+    if (GetWriteWatch(WRITE_WATCH_FLAG_RESET,(void *)data,size,addresses,&count,&granularity) ||
+        count!=pages) ExitProcess(2318);
+
     for (unsigned round=0;round<30;++round) {
         for (unsigned index=0;index<pages;++index) data[index*page]=(BYTE)round;
         count=pages;

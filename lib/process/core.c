@@ -37,7 +37,7 @@ EXPORT("builtinSize") unsigned builtin_size(unsigned i) {
 
 struct execution_cpu {
     struct execution_cpu *next;
-    uint64_t translation_version;
+    uint64_t flush_start, flush_end;
     unsigned busy;
     _Alignas(32) unsigned char storage[KW_CPU_SIZE];
 };
@@ -386,9 +386,17 @@ EXPORT("init") void init(uint64_t image_base, uint64_t entry_pc, uint32_t pid, u
     regs.rip = entry_pc;
     regs.gpr[4] = active->stack_top - 40; // Win64 return PC and shadow space
 }
-/* Page table updates run exclusively. Each CPU flushes before its next slice. */
+/* Page table changes hold the mapping writer lease. Accumulate the affected
+ * half-open span on every existing CPU, including idle ones. A new CPU has
+ * empty TLBs. kwemu falls back to a full flush for widely separated changes. */
 static uint64_t mapping_version;
-void invalidate_pages(uint64_t start, uint64_t end) { ++mapping_version; }
+void invalidate_pages(uint64_t start, uint64_t end) {
+    ++mapping_version;  /* Also invalidates outstanding software-entry proofs. */
+    for (struct execution_cpu *entry=cpu_list; entry; entry=entry->next) {
+        if (!entry->flush_end || start<entry->flush_start) entry->flush_start=start;
+        if (end>entry->flush_end) entry->flush_end=end;
+    }
+}
 static uint64_t stack_argument(unsigned offset) {
     uint64_t value=0;
     for (unsigned i=0;i<8;++i)
@@ -1022,7 +1030,7 @@ static struct execution_cpu *acquire_cpu(void) {
         struct kw_cpu *cpu = (struct kw_cpu *)entry->storage;
         kw_cpu_init(cpu);
         kw_set_pgd(cpu,vm_root());
-        entry->translation_version = mapping_version;
+        entry->flush_end = 0;
         entry->busy = 1;
         entry->next = cpu_list;
         cpu_list = entry;
@@ -2629,9 +2637,9 @@ static int step(int allow_breakpoint_dispatch) {
     {
         struct execution_cpu *entry = acquire_cpu();
         struct kw_cpu *cpu = (struct kw_cpu *)entry->storage;
-        if (entry->translation_version != mapping_version) {
-            kw_flush_tlb_all(cpu);
-            entry->translation_version = mapping_version;
+        if (entry->flush_end) {
+            kw_flush_tlb_range(cpu,entry->flush_start,entry->flush_end);
+            entry->flush_end=0;
         }
         cpu->budget = 50000;
         cpu->icount = active->icount;
