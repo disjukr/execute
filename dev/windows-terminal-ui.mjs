@@ -19,17 +19,21 @@ function textRows(data) {
     const rgba = ctx.getImageData(0, 0, width, height).data;
     const rows = [];
     for (let y = 0; y < height; y++) {
-      let pixels = "";
+      let pixels = "", prefix = "";
       const right = (y * width + width - 1) * 4;
       for (let x = 0; x < width; x++) {
         const i = (y * width + x) * 4;
         if (Math.abs(rgba[i] - rgba[right]) + Math.abs(rgba[i+1] - rgba[right+1]) +
-            Math.abs(rgba[i+2] - rgba[right+2]) > 180) pixels += x + ",";
+            Math.abs(rgba[i+2] - rgba[right+2]) > 180) {
+          pixels += x + ",";
+          if (x < 48) prefix += x + ",";
+        }
       }
       if (!pixels) continue;
-      if (!rows.length || y > rows.at(-1).bottom + 3) rows.push({ top: y, pixels: "", end: 0 });
+      if (!rows.length || y > rows.at(-1).bottom + 3) rows.push({ top: y, pixels: "", prefix: "", end: 0 });
       const row = rows.at(-1);
       row.bottom = y;
+      if (prefix) row.prefix += prefix + ";";
       row.pixels += (y - row.top) + "/" + pixels + ";";
       row.end = Math.max(row.end, Number(pixels.split(",").at(-2)));
     }
@@ -38,7 +42,7 @@ function textRows(data) {
 }
 
 async function typeExpression(call, command) {
-  const symbols = { " ": ["Space",32], "/": ["Slash",191], "*": ["Digit8",56,8], "\r": ["Enter",13] };
+  const symbols = { ".": ["Period",190], " ": ["Space",32], "/": ["Slash",191], "*": ["Digit8",56,8], "\r": ["Enter",13] };
   for (const text of command + "\r") {
     const upper = text.toUpperCase();
     const [code, vk, modifiers = 0] = symbols[text] ?? [(/\d/.test(text) ? "Digit" : "Key") + upper, upper.charCodeAt(0)];
@@ -84,11 +88,11 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
   }, guestTimeoutMs);
   startup?.mark("display");
   assert.match(family, /^Microsoft\.WindowsTerminal(?:Preview)?_8wekyb3d8bbwe$/i);
-  const rows = async () => {
+  const rows = async (full = false) => {
     const {rect} = await state();
     if (!rect) return [];
     const clip = {x:Math.max(0,Math.floor(rect.x)),y:Math.max(0,Math.floor(rect.y + 70)),
-      width:Math.min(560,Math.floor(rect.width - 32)), height:tabs ? 260 : 180, scale:1};
+      width:Math.min(560,Math.floor(rect.width - 32)), height:full ? Math.floor(rect.height - 76) : tabs ? 260 : 180, scale:1};
     const {data} = await call("Page.captureScreenshot", {format:"png",clip});
     const output = await call("Runtime.evaluate", { returnByValue:true, awaitPromise:true,
       expression:"(" + textRows.toString() + ")(" + JSON.stringify(data) + ")" });
@@ -97,12 +101,12 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
   };
   const screenshot = process.env.EXECUTE_TEST_GUEST_SCREENSHOT;
   try {
-    const initial = await poll(`${title} prompt`, async () => {
+    await poll(`${title} prompt`, async () => {
       const lines = await rows();
       if (powerShell) return powerShellPrompt(lines);
       const i = lines.findIndex((row,i) => row.bottom - row.top >= 6 && row.end > 6 && row.end < 60 &&
         lines[i+1]?.end > row.end + 20);
-      return i >= 0 && {reference: lines[i], prompt: lines[i+1]};
+      return i >= 0;
     }, guestTimeoutMs);
     startup?.mark("prompt");
     const ready = performance.now();
@@ -110,16 +114,17 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
     await typeExpression(call, powerShell ? "6*7" : "set /a 6*7");
     startup?.mark("sent");
     const hasResult = (lines,i) => {
-      const number = lines[i], prompt = lines[i+1];
-      return i >= 1 && prompt && number.end > 6 && number.end < 60 &&
-        number.top > initial.prompt.bottom && Math.abs(prompt.end - initial.prompt.end) <= 12 &&
-        lines[i-1].end > prompt.end + 14;
+      // Compare the command and the fresh prompt in this frame. The
+      // window can move and its font can settle after the first prompt.
+      const command = lines[i-1], number = lines[i], prompt = lines[i+1];
+      return command && prompt && number.end > 6 && number.end < 60 &&
+        prompt.end > 48 && prompt.prefix && command.prefix === prompt.prefix &&
+        command.end > prompt.end + 14;
     };
     await poll("arithmetic result followed by a fresh prompt", async () => {
       const lines = await rows();
       return lines.some((line,i) => hasResult(lines,i) && (powerShell ||
-        (i >= 2 && line.pixels === lines[i-2].pixels &&
-          Math.abs(line.end - initial.reference.end) <= 2)));
+        (i >= 2 && line.pixels === lines[i-2].pixels)));
     }, guestTimeoutMs);
     startup?.mark("result");
     const end = performance.now();
@@ -130,8 +135,9 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
       await typeExpression(call, "cmd /d /c echo 42");
       const first = await poll("PowerShell result matching the child output and a new prompt", async () => {
         const lines = await rows();
-        return lines.find((line,i) => i >= 2 && hasResult(lines,i) &&
-          line.pixels === lines[i-2].pixels && lines[i-2].top > initial.prompt.bottom);
+        const i = lines.findIndex((line,i) => i >= 3 && hasResult(lines,i) &&
+          line.pixels === lines[i-2].pixels && lines[i-3].prefix === lines[i+1].prefix);
+        return i >= 0 && {pixels:lines[i].pixels, prefixOfPrompt:lines[i+1].prefix};
       }, guestTimeoutMs);
       startup?.mark("child");
       if (tabs) {
@@ -154,13 +160,28 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
             lines[i-2].pixels === second.pixels);
         }, guestTimeoutMs);
         startup?.mark("secondResult");
-        await strip(104);
-        await poll("first terminal restored with its original output", async () => {
+        await typeExpression(call, "1..42");
+        const scrolled = async () => {
+          const lines = await rows(true);
+          return lines.length >= 12 && lines.at(-2).pixels === first.pixels &&
+            lines.at(-1).prefix === first.prefixOfPrompt &&
+            lines.slice(-12,-1).every(row => row.end < 60);
+        };
+        await poll("PowerShell output scrolled to 42 and a new prompt", scrolled, guestTimeoutMs);
+        startup?.mark("scrolled");
+        const restored = async () => {
           const lines = await rows();
           return lines.some((line,i) => i>=2 && hasResult(lines,i) && line.pixels === first.pixels &&
             lines[i-2].pixels === first.pixels);
-        }, guestTimeoutMs);
+        };
+        await strip(104);
+        await poll("first terminal restored with its original output", restored, guestTimeoutMs);
         startup?.mark("restored");
+        await strip(350);
+        await poll("second terminal retained scrolled output", scrolled, guestTimeoutMs);
+        await strip(467);
+        await poll("closing the second tab restores the first", restored, guestTimeoutMs);
+        startup?.mark("closed");
         await typeExpression(call, "9*9");
         await poll("input and rendering after switching back", async () => {
           const lines = await rows();
