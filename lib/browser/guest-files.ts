@@ -1,4 +1,4 @@
-import type { ExecuteFileSystem, ExecuteFileTimes } from "./file-system";
+import type { ExecuteFileSystem, ExecuteFileTimes, FileContents } from "./file-system";
 import { queryDirectory, type DirectoryRequest, type DirectoryScan } from "./directory-query.ts";
 
 type Request =
@@ -58,6 +58,7 @@ interface Reply {
   bytes?: Uint8Array;
 }
 interface OpenFile {
+  id: number;
   snapshot?: Blob;
   directory?: DirectoryScan;
   pid: number;
@@ -300,9 +301,17 @@ export function guestFiles(fs: ExecuteFileSystem) {
             (q.mode === TRUNCATE_EXISTING && !write)
           )
             return { status: ACCESS_DENIED };
-          for (const other of state.handles)
+          const immutable = read && !write && !(q.share & 6);
+          let reader: OpenFile | undefined;
+          for (const other of state.handles) {
             if (access & ~other.share || other.access & ~q.share)
               return { status: SHARING_VIOLATION };
+            // The CLR opens the same image repeatedly while its original
+            // FILE_SHARE_READ handle still excludes writers and replacement.
+            // state already identifies the file across changes in path casing.
+            if (immutable && other.snapshot && other.pid === pid && handles.get(other.id) === other)
+              reader = other;
+          }
           if (q.directory) {
             if (q.mode!==OPEN_EXISTING || write) return {status:ACCESS_DENIED};
             const info=await fs.stat?.(path);
@@ -311,9 +320,21 @@ export function guestFiles(fs: ExecuteFileSystem) {
           }
           // A metadata-only handle cannot read bytes. Shared writers and
           // replacements also preclude a snapshot. Verify access in both cases.
-          const probe = !q.directory && q.mode === OPEN_EXISTING && !write &&
-            (!read || (q.share & 6) !== 0) && fs.probeRead !== undefined;
-          const contents = q.directory || probe ? undefined : await fs.readFile(path);
+          const canProbe = !q.directory && q.mode === OPEN_EXISTING && !write && fs.probeRead !== undefined;
+          const probe = canProbe && !immutable;
+          let contents: FileContents | undefined;
+          if (!q.directory && !probe) {
+            if (reader && canProbe) {
+              // Check the new open independently, even while sharing immutable
+              // bytes. A failed/missing probe cannot grant access to old data.
+              const size = await fs.probeRead!(path);
+              if (size === undefined) return {status:FILE_NOT_FOUND};
+              if (!Number.isSafeInteger(size) || size < 0) return {status:INVALID_PARAMETER};
+              if (reader.snapshot?.size === size && state.handles.has(reader) && objectKey(path) === key)
+                contents = reader.snapshot;
+            }
+            contents ??= await fs.readFile(path);
+          }
           const length = q.directory ? 0 : probe ? await fs.probeRead!(path) :
             contents instanceof Blob ? contents.size : contents?.length;
           if (length !== undefined && (!Number.isSafeInteger(length) || length < 0))
@@ -350,9 +371,10 @@ export function guestFiles(fs: ExecuteFileSystem) {
           next += 4;
           const openedKey=objectKey(path);
           const opened = {
+            id,
             // Reuse the immutable bytes fetched at open only while this
             // read-only handle excludes both writers and replacement.
-            snapshot: read && !write && !clear && !(q.share & 6) && contents instanceof Blob
+            snapshot: immutable && !clear && contents instanceof Blob
               ? contents : undefined,
             pid,
             path,

@@ -41,6 +41,50 @@ test("immutable reads reuse an exclusive open, but never a previous handle or sh
   files.release();
 });
 
+test("overlapping immutable opens share bytes within a process and verify each new open", async () => {
+  let reads = 0, probes = 0, contents = "ab";
+  const fs = {
+    readFile() { ++reads; return new Blob([contents]); },
+    probeRead() {
+      ++probes;
+      if (contents === "denied") throw new Error("denied");
+      return contents ? contents.length : undefined;
+    },
+  };
+  const files = guestFiles(fs), other = guestFiles(fs);
+  const open = (pid = 1, session = files, path = "C:\\test.dll") => session.request(pid, {
+    op: "fileOpen", path, access: 0x80000000, mode: 3, share: 1,
+  });
+  const read = async (handle: number) => new TextDecoder().decode(
+    (await files.request(1, {op:"fileBeginRead", handle, count:1})).bytes);
+  const first = (await open()).values![0];
+  const second = (await open(1, files, "c:\\TEST.DLL")).values![0];
+  assert.equal(await read(first), "a");
+  assert.equal(await read(second), "a");
+  assert.equal(await read(first), "b");
+  assert.deepEqual([reads,probes], [1,1]);
+  await files.request(1, {op:"fileClose", handle:first});
+  contents = "denied";
+  assert.equal((await open()).status, 5);
+  contents = "";
+  assert.equal((await open()).status, 2);
+  contents = "xyz";
+  const third = (await open()).values![0];
+  assert.equal(await read(third), "x");
+  assert.equal(await read(second), "b");
+  assert.deepEqual([reads,probes], [2,4]);
+  assert.equal((await open(2)).status, 0);
+  assert.equal((await open(1,other)).status, 0);
+  assert.deepEqual([reads,probes], [4,4]);
+  await files.request(1, {op:"fileClose", handle:second});
+  await files.request(1, {op:"fileClose", handle:third});
+  contents = "def";
+  assert.equal(await read((await open()).values![0]), "d");
+  assert.equal(reads, 5);
+  files.release();
+  other.release();
+});
+
 test("metadata opens verify access without taking a content snapshot", async () => {
   let probes = 0, reads = 0;
   const files = guestFiles({
