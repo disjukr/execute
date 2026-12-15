@@ -515,6 +515,22 @@ static void check_thread_affinity(HMODULE kernel)
 
 static void check_console_lifetime(HMODULE kernel)
 {
+    BOOL (WINAPI *get_name)(DWORD,WCHAR *)=(void *)required(kernel,"GetConsoleInputExeNameW");
+    BOOL (WINAPI *set_name)(LPCWSTR)=(void *)required(kernel,"SetConsoleInputExeNameW");
+    BOOL (WINAPI *get_ansi)(DWORD,char *)=(void *)required(kernel,"GetConsoleInputExeNameA");
+    BOOL (WINAPI *set_ansi)(LPCSTR)=(void *)required(kernel,"SetConsoleInputExeNameA");
+    WCHAR image[MAX_PATH],name[MAX_PATH];
+    DWORD length=GetModuleFileNameW(NULL,image,ARRAYSIZE(image));
+    if (!length || length>=ARRAYSIZE(image)) ExitProcess(42191);
+    while (length && image[length-1]!=L'\\' && image[length-1]!=L'/') --length;
+    if (!get_name(ARRAYSIZE(name),name) || lstrcmpW(image+length,name) ||
+        set_name(NULL) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        set_ansi("") || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(42192);
+    char ansi[12]={0};
+    if (!set_name(L"shell.exe") || !get_ansi(sizeof(ansi),ansi) || lstrcmpA(ansi,"shell.exe") ||
+        !get_name(0,NULL) || GetLastError()!=ERROR_BUFFER_OVERFLOW ||
+        !set_ansi("alias.exe") || !get_name(ARRAYSIZE(name),name) || lstrcmpW(name,L"alias.exe") ||
+        !set_name(image+length)) ExitProcess(42193);
     BOOL (WINAPI *alloc)(void)=(void *)required(kernel,"AllocConsole");
     BOOL (WINAPI *release)(void)=(void *)required(kernel,"FreeConsole");
     BOOL (WINAPI *get)(HANDLE,DWORD *)=(void *)required(kernel,"GetConsoleMode");

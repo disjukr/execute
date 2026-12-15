@@ -896,3 +896,7 @@ GetCalendarInfoEx @962
 GetDateFormatEx @963
 GetTimeFormatEx @964
 GetAcceptLanguagesW @965
+GetConsoleInputExeNameA @966
+GetConsoleInputExeNameW @967
+SetConsoleInputExeNameA @968
+SetConsoleInputExeNameW @969

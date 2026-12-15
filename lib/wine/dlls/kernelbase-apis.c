@@ -926,6 +926,26 @@ static NTSTATUS guest_token_adjust(HANDLE token,BOOLEAN disable,TOKEN_PRIVILEGES
 #include "evntprov.h"
 __declspec(dllimport) ULONG WINAPI EtwEventWriteFull(REGHANDLE,PCEVENT_DESCRIPTOR,USHORT,LPCGUID,LPCGUID,ULONG,
                                                    PEVENT_DATA_DESCRIPTOR);
+/* The console input name starts as the executable basename. Initialize it
+ * once under the same console_section as the Wine getters and setters. */
+static WCHAR input_exe[MAX_PATH+1];
+static void default_input_exe(void)
+{
+    if (input_exe[0]) return;
+    WCHAR local[MAX_PATH+1],*path=local;
+    DWORD n=GetModuleFileNameW(NULL,path,ARRAY_SIZE(local));
+    if (n>=ARRAY_SIZE(local)) {
+        path=HeapAlloc(GetProcessHeap(),0,32767*sizeof(WCHAR));
+        if (!path) return;
+        n=GetModuleFileNameW(NULL,path,32767);
+        if (n>=32767) n=0;
+    }
+    DWORD start=n;
+    while (start && path[start-1]!='\\' && path[start-1]!='/') --start;
+    if (n>start) lstrcpynW(input_exe,path+start,ARRAY_SIZE(input_exe));
+    if (path!=local) HeapFree(GetProcessHeap(),0,path);
+}
+
 #include "wine-kernelbase-apis.inc"
 #include "kernelbase-token-access.h"
 #include "kernelbase-advapi.h"

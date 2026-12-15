@@ -752,7 +752,11 @@
     ["GetDateFormatEx","kernelbase.GetDateFormatEx"],
     ["GetTimeFormatEx","kernelbase.GetTimeFormatEx"],
     ["GetTempPath2W","kernelbase.GetTempPath2W"],
-    ["InitializeConditionVariable","kernelbase.InitializeConditionVariable"]
+    ["InitializeConditionVariable","kernelbase.InitializeConditionVariable"],
+    ["GetConsoleInputExeNameA","kernelbase.GetConsoleInputExeNameA"],
+    ["GetConsoleInputExeNameW","kernelbase.GetConsoleInputExeNameW"],
+    ["SetConsoleInputExeNameA","kernelbase.SetConsoleInputExeNameA"],
+    ["SetConsoleInputExeNameW","kernelbase.SetConsoleInputExeNameW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

@@ -203,6 +203,9 @@ BOOL WINAPI SetConsoleMode(HANDLE handle,DWORD mode)
     return console_call(handle,0x01000002,&mode,sizeof(mode));
 }
 
+/* Declared by Wine wincon.h in kernelbase-apis.c, absent in MinGW. */
+BOOL WINAPI GetConsoleInputExeNameW(DWORD,WCHAR *);
+
 BOOL WINAPI ReadConsoleW(HANDLE handle,void *buf,DWORD length,DWORD *count,CONSOLE_READCONSOLE_CONTROL *control)
 {
     struct {
@@ -218,25 +221,22 @@ BOOL WINAPI ReadConsoleW(HANDLE handle,void *buf,DWORD length,DWORD *count,CONSO
         msg.initial=control->nInitialChars*2;
         msg.wakeup=control->dwCtrlWakeupMask;
     }
-    WCHAR path[MAX_PATH];
-    DWORD n=GetModuleFileNameW(NULL,path,MAX_PATH);
-    if (n>=MAX_PATH) n=0;
-    DWORD start=n;
-    while (start && path[start-1]!='\\' && path[start-1]!='/') --start;
-    msg.nameLength=n-start;
+    WCHAR name[MAX_PATH+1];
+    if (!GetConsoleInputExeNameW(ARRAY_SIZE(name),name)) return FALSE;
+    while (name[msg.nameLength]) ++msg.nameLength;
     DWORD prefix=msg.nameLength*2;
-    void *extra=path+start;
+    void *extra=name;
     if (msg.initial) {
         if (msg.initial>16*1024*1024) return console_error(ERROR_INVALID_PARAMETER);
         extra=HeapAlloc(GetProcessHeap(),0,prefix+msg.initial);
         if (!extra) return console_error(ERROR_OUTOFMEMORY);
-        memcpy(extra,path+start,prefix);
+        memcpy(extra,name,prefix);
         memcpy((BYTE *)extra+prefix,buf,msg.initial);
     }
     DWORD returned=0;
     BOOL ok=console_request(handle,0x01000005,&msg,sizeof(msg),extra,prefix+msg.initial,
                             buf,length*2,&returned);
-    if (extra!=path+start) HeapFree(GetProcessHeap(),0,extra);
+    if (extra!=name) HeapFree(GetProcessHeap(),0,extra);
     if (!ok) return FALSE;
     if (count) *count=min(returned,msg.bytes)/2;
     if (control) control->dwControlKeyState=msg.keys;
