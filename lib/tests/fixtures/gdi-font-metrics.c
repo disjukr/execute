@@ -263,6 +263,12 @@ void start(void)
         tm.tmPitchAndFamily!=(FF_SWISS|TMPF_TRUETYPE|TMPF_VECTOR|TMPF_FIXED_PITCH) ||
         tm.tmItalic || tm.tmUnderlined!=255 || tm.tmStruckOut) ExitProcess(7);
 
+    TEXTMETRICA narrow;
+    FONTSIGNATURE fs;
+    if (!GetTextMetricsA(one,&narrow) || narrow.tmCharSet!=tm.tmCharSet ||
+        narrow.tmHeight!=tm.tmHeight || narrow.tmFirstChar!=tm.tmDefaultChar-1 ||
+        GetTextCharset(one)!=HANGEUL_CHARSET || GetTextCharsetInfo(one,&fs,0)!=HANGEUL_CHARSET ||
+        !(fs.fsCsb[0]&FS_WANSUNG) || GetFontLanguageInfo(one)!=GCP_DBCS) ExitProcess(102);
     check_unicode_ranges(one);
     WORD ids[2];
     ABC unicode[2],glyphs_abc[2];

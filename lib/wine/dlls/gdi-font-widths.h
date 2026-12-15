@@ -116,6 +116,81 @@ DWORD WINAPI GetFontUnicodeRanges(HDC hdc,GLYPHSET *set)
     return size;
 }
 
+/* The compact DC keeps its realized TrueType face across SaveDC/RestoreDC. */
+int WINAPI GetTextCharsetInfo(HDC hdc,FONTSIGNATURE *signature,DWORD flags)
+{
+    if (signature) *signature=(FONTSIGNATURE){0};
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return DEFAULT_CHARSET;
+    int charset=DEFAULT_CHARSET;
+    browser_device *device=(browser_device *)dc->physDev;
+    if (dc->physDev!=&dc->nulldrv && device->selected_face) {
+        charset=device->selected_metrics.tmCharSet;
+        if (signature) {
+            const BYTE *os2=device->selected_face->face.os2.bytes;
+            for (UINT i=0;i<4;i++) signature->fsUsb[i]=sfnt_u32(os2+42+4*i);
+            for (UINT i=0;i<2;i++) signature->fsCsb[i]=sfnt_u32(os2+78+4*i);
+        }
+    }
+    release_dc_ptr(dc);
+    return charset;
+}
+
+int WINAPI GetTextCharset(HDC dc) { return GetTextCharsetInfo(dc,NULL,0); }
+
+UINT WINAPI GetTextAlign(HDC hdc)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return 0;
+    UINT value=dc->attr->text_align;
+    release_dc_ptr(dc);
+    return value;
+}
+
+UINT WINAPI SetTextAlign(HDC hdc,UINT align)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return GDI_ERROR;
+    UINT previous=dc->attr->text_align;
+    dc->attr->text_align=align;
+    release_dc_ptr(dc);
+    return previous;
+}
+
+/* Horizontal format-0 pairs in a version-0 TrueType kern table. The face
+ * owner must keep the selected font alive while the caller uses this view. */
+static struct sfnt_view font_kern_pairs(const struct registered_font_resource *font)
+{
+    struct sfnt_view file={font->bytes,font->byte_size};
+    struct sfnt_view table=sfnt_table(file,sfnt_u16(file.bytes+4),0x6b65726e);
+    if (table.size>=4 && !sfnt_u16(table.bytes)) {
+        UINT count=sfnt_u16(table.bytes+2),off=4;
+        for (UINT i=0;i<count && table.size-off>=6;i++) {
+            const BYTE *sub=table.bytes+off;
+            UINT length=sfnt_u16(sub+2);
+            if (length<6 || length>table.size-off) break;
+            if (length>=14 && sfnt_u16(sub+4)==1) {
+                UINT pairs=sfnt_u16(sub+6);
+                if (pairs && pairs<=(length-14)/6)
+                    return (struct sfnt_view){sub+14,6*pairs};
+            }
+            off+=length;
+        }
+    }
+    return (struct sfnt_view){0};
+}
+
+static BOOL font_has_kerning(HDC hdc)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    browser_device *device=(browser_device *)dc->physDev;
+    BOOL present=dc->physDev!=&dc->nulldrv && device->selected_face &&
+                 font_kern_pairs(device->selected_face).size;
+    release_dc_ptr(dc);
+    return present;
+}
+
 UINT WINAPI GetOutlineTextMetricsW(HDC hdc,UINT capacity,OUTLINETEXTMETRICW *out)
 {
     DC *dc=get_dc_ptr(hdc);

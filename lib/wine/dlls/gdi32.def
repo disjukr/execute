@@ -306,4 +306,10 @@ ExecuteDrawArgb @320
 GetCharABCWidthsI @321
 GetCharWidthI @322
 GetFontUnicodeRanges @323
+GetTextCharsetInfo @324
+GetTextCharset @325
+GetTextAlign @326
+SetTextAlign @327
+GetTextMetricsA @328
+GetFontLanguageInfo @329
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME

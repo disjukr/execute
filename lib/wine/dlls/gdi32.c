@@ -2583,13 +2583,36 @@ static BOOL text_out(HDC hdc,int x,int y,UINT flags,const RECT *rect,const WCHAR
     browser_device *device=(browser_device *)dc->physDev;
     if (dc->physDev==&dc->nulldrv ||
         (count && (!device->selected_face || dc->attr->map_mode!=MM_TEXT ||
-                   dc->attr->text_align!=(TA_LEFT|TA_TOP|TA_NOUPDATECP) ||
+                   (dc->attr->text_align&~(TA_CENTER|TA_BASELINE|TA_UPDATECP|TA_RTLREADING)) ||
                    device->selected_metrics.tmUnderlined || device->selected_metrics.tmStruckOut ||
                    (device->selected_quality!=DEFAULT_QUALITY &&
                     device->selected_quality!=ANTIALIASED_QUALITY &&
                     device->selected_quality!=NONANTIALIASED_QUALITY)))) {
         release_dc_ptr(dc);
         return FALSE;
+    }
+    DWORD align=dc->attr->text_align;
+    POINT pos=dc->attr->cur_pos;
+    const TEXTMETRICW *metrics=&device->selected_metrics;
+    if (count && align) {
+        if (align&TA_UPDATECP) { x=pos.x; y=pos.y; }
+        LONG extent=0;
+        if ((align&(TA_CENTER|TA_UPDATECP)) &&
+            !sfnt_text_advance(&device->selected_face->face,device->selected_scale,text,count,&extent)) {
+            release_dc_ptr(dc);
+            return FALSE;
+        }
+        /* Wine NtGdiExtTextOutW, in logical MM_TEXT coordinates. The outline
+         * rasterizer takes the top of the character cell, not its baseline. */
+        switch (align&TA_CENTER) {
+        case TA_LEFT: pos.x=(LONG)((UINT)x+extent); break;
+        case TA_CENTER: x=(LONG)((UINT)x-extent/2); break;
+        case TA_RIGHT: pos.x=x=(LONG)((UINT)x-extent); break;
+        }
+        switch (align&TA_BASELINE) {
+        case TA_BASELINE: y=(LONG)((UINT)y-metrics->tmAscent); break;
+        case TA_BOTTOM: y=(LONG)((UINT)y-metrics->tmHeight); break;
+        }
     }
     POINT origin={0};
     RECT effect={0};
@@ -2599,7 +2622,6 @@ static BOOL text_out(HDC hdc,int x,int y,UINT flags,const RECT *rect,const WCHAR
         release_dc_ptr(dc);
         return FALSE;
     }
-    const TEXTMETRICW *metrics=&device->selected_metrics;
     struct outline_path *paths=count ? calloc(count,sizeof(*paths)) : NULL;
     if (count && !paths) { release_dc_ptr(dc); return FALSE; }
 
@@ -2644,6 +2666,7 @@ static BOOL text_out(HDC hdc,int x,int y,UINT flags,const RECT *rect,const WCHAR
             for (INT i=0;i<glyph_count;i++)
                 paint_outline(paths+i,&target,clip,&limit,color,device->selected_quality!=NONANTIALIASED_QUALITY);
         }
+        if (count && (align&TA_UPDATECP)) dc->attr->cur_pos=pos;
         ok=TRUE;
     }
     if (clip) GDI_ReleaseObj(clip_handle);

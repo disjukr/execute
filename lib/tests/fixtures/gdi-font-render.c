@@ -53,7 +53,15 @@ static void measure_and_compare_run(void)
             !GetTextExtentExPointW(dc,run,3,half-origin,&fit,dx,&extent) || fit!=3 ||
             dx[0]!=cases[n].span[0] || dx[1]!=cases[n].span[1] || dx[2]!=cases[n].span[2] ||
             extent.cx!=dx[2] || extent.cy!=cases[n].cell) ExitProcess(22+n);
-        if (!ExtTextOutW(dc,origin,origin,0,NULL,run,3,NULL)) ExitProcess(24+n);
+        TEXTMETRICW metrics;
+        POINT pos;
+        if (!GetTextMetricsW(dc,&metrics) || GetTextAlign(dc)) ExitProcess(32);
+        UINT align=n ? TA_BASELINE|TA_CENTER : TA_BOTTOM|TA_RIGHT|TA_UPDATECP;
+        if (SetTextAlign(dc,align) || GetTextAlign(dc)!=align ||
+            !MoveToEx(dc,origin+extent.cx,origin+extent.cy,NULL) ||
+            !ExtTextOutW(dc,origin+extent.cx/2,origin+metrics.tmAscent,0,NULL,run,3,NULL) ||
+            !GetCurrentPositionEx(dc,&pos) || pos.x!=(n ? origin+extent.cx : origin) ||
+            pos.y!=origin+extent.cy || SetTextAlign(dc,0)!=align) ExitProcess(24+n);
         for (UINT g=0;g<ARRAYSIZE(dx);g++)
             if (!ExtTextOutW(dc,half+origin+(g ? dx[g-1] : 0),origin,0,NULL,run+g,1,NULL))
                 ExitProcess(26+n);
