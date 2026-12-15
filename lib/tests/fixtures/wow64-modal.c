@@ -24,6 +24,11 @@ static INT_PTR CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 void start(void)
 {
     HMODULE self=GetModuleHandleW(NULL);
+    HACCEL table=LoadAcceleratorsW(self,MAKEINTRESOURCEW(124));
+    ACCEL entry={0};
+    if (!table || CopyAcceleratorTableW(table,&entry,1)!=1 || entry.fVirt!=(FVIRTKEY|FCONTROL) ||
+        entry.key!='G' || entry.cmd!=77 || !DestroyAcceleratorTable(table) ||
+        CopyAcceleratorTableW(table,NULL,0)!=0) ExitProcess(9);
     HCURSOR hand=LoadCursorW(NULL,MAKEINTRESOURCEW(32649));
     CURSORINFO info={sizeof(info)};
     POINT pos;

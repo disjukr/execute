@@ -103,7 +103,7 @@ try {
     const extra=name.endsWith('32.exe') || name.startsWith('wow64-') ?
       ['wow64host.exe','user32.dll','gdi32.dll','kernelbase.dll','i386-user32.dll','i386-kernel32.dll','i386-gdi32.dll'] :
       ['user32.dll','kernelbase.dll','gdi32.dll'];
-    if (name==='wow64-offline.exe') extra.push('i386-iphlpapi.dll','i386-ws2_32.dll','i386-shlwapi.dll','shlwapi.dll','version.dll');
+    if (name==='wow64-offline.exe') extra.push('i386-iphlpapi.dll','i386-ws2_32.dll','i386-wininet.dll','i386-shlwapi.dll','shlwapi.dll','version.dll');
     await Promise.all(extra.map(async name=>{
       files[name]=new Uint8Array(await (await fetch(new URL(name,baseURL))).arrayBuffer());
     }));

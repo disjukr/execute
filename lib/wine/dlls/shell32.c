@@ -61,6 +61,7 @@ static LONG shell_set_window_long(HWND hwnd, INT offset, LONG value)
 #endif
 #undef lstrcpyW
 #undef lstrlenW
+#include "shell-file-operation.h"
 
 struct notification {
     unsigned id, flags, callback, version, iconLow, iconHigh;

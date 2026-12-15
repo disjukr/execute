@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <iphlpapi.h>
 #include <shlwapi.h>
+#include <wininet.h>
 
 void start(void)
 {
@@ -23,5 +24,10 @@ void start(void)
     if (PathFindFileNameW(path)!=path+8) ExitProcess(8);
     if (GetThreadPriority(GetCurrentThread())==THREAD_PRIORITY_ERROR_RETURN) ExitProcess(7);
     if (!GetPriorityClass(GetCurrentProcess())) ExitProcess(9);
+    DWORD status=0;
+    if (InternetGetConnectedState(&status,0) || status!=INTERNET_CONNECTION_OFFLINE ||
+        InternetAttemptConnect(0)!=ERROR_NOT_CONNECTED ||
+        InternetCheckConnectionA("https://example.invalid/",FLAG_ICC_FORCE_CONNECTION,0) ||
+        GetLastError()!=ERROR_NOT_CONNECTED) ExitProcess(10);
     ExitProcess(42);
 }

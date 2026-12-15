@@ -2797,12 +2797,12 @@ BOOL WINAPI DrawFocusRect(HDC dc,const RECT *rect)
     DeleteObject(pen);
     return painted;
 }
+#include "user32-frame-track.h"
+#endif
 #include "user32-accelerators.h"
 #define TRACE_(channel) TRACE
 #include "wine-user32-accelerators.inc"
 #undef TRACE_
-#include "user32-frame-track.h"
-#endif
 LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
 #ifdef _WIN64

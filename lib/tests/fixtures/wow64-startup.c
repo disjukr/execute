@@ -34,5 +34,10 @@ void start(void)
     if (mmioRead(stream,dest,4)!=4 || dest[0]!='a' || dest[3]!='d' ||
         mmioSeek(stream,-1,2)!=23 || mmioWrite(stream,"e",1)!=1 ||
         mmioAscend(stream,&chunk,0) || mmioClose(stream,0) || riff[23]!='e') ExitProcess(8);
+    SHFILEOPSTRUCTW remove={.wFunc=FO_DELETE,.pFrom=L"temp.tmp\0"};
+    if (SHFileOperationW(&remove)!=ERROR_CANCELLED || !remove.fAnyOperationsAborted) ExitProcess(9);
+    remove.fFlags=FOF_NOCONFIRMATION|FOF_SILENT;
+    remove.pFrom=L"";
+    if (SHFileOperationW(&remove) || remove.fAnyOperationsAborted) ExitProcess(10);
     ExitProcess(42);
 }

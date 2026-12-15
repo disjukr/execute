@@ -3,8 +3,15 @@
  * Use a process-private table instead of exporting a Wine USER handle service.
  * Menu initialization and system-menu dispatch are not supplied here. */
 enum { ACCELERATOR_COUNT_MAX=32767 }; /* Win32 CreateAcceleratorTableW */
-#define ACCELERATOR_HANDLE_FLAG (UINT64_C(1)<<63)
-#define ACCELERATOR_SERIAL_MAX (UINT32_MAX>>1)
+#ifdef _WIN64
+#define ACCELERATOR_SERIAL_BITS 31
+#define ACCELERATOR_PROCESS_MASK UINT32_MAX
+#else
+#define ACCELERATOR_SERIAL_BITS 16
+#define ACCELERATOR_PROCESS_MASK 0x7fffu
+#endif
+#define ACCELERATOR_HANDLE_FLAG ((UINT_PTR)1<<(sizeof(UINT_PTR)*8-1))
+#define ACCELERATOR_SERIAL_MAX (((UINT_PTR)1<<ACCELERATOR_SERIAL_BITS)-1)
 
 struct accelerator_table {
     struct accelerator_table *next;
@@ -34,7 +41,7 @@ static UINT_PTR accelerator_namespace(void)
 {
     /* Cookies are scalar, not guest addresses or HWNDs. A child cannot
      * look up this parent's cookie even if it creates the same table first. */
-    return ACCELERATOR_HANDLE_FLAG | ((UINT_PTR)GetCurrentProcessId()<<31);
+    return ACCELERATOR_HANDLE_FLAG | (((UINT_PTR)GetCurrentProcessId()&ACCELERATOR_PROCESS_MASK)<<ACCELERATOR_SERIAL_BITS);
 }
 
 static struct accelerator_table **find_accelerator(UINT_PTR handle)
@@ -143,6 +150,12 @@ BOOL WINAPI DestroyAcceleratorTable(HACCEL handle)
  * sending a command. Do not substitute a raw callback for those cases. */
 static WNDPROC plain_accelerator_target(HWND hwnd)
 {
+#ifndef _WIN64
+    if (!IsWindow(hwnd)) return NULL;
+    LONG style=GetWindowLongW(hwnd,GWL_STYLE);
+    if ((style&(WS_CHILD|WS_DISABLED|WS_MINIMIZE)) || !(style&WS_VISIBLE)) return NULL;
+    return window_procedure(hwnd);
+#else
     if (IsWindowInDestroy(hwnd)) return NULL;
     WNDPROC proc;
     BOOL ansi;
@@ -161,6 +174,7 @@ static WNDPROC plain_accelerator_target(HWND hwnd)
         thread.hwndMenuOwner || (thread.flags & (GUI_INMENUMODE | GUI_SYSTEMMENUMODE | GUI_POPUPMENUMODE | GUI_INMOVESIZE)))
         return NULL;
     return proc;
+#endif
 }
 
 INT WINAPI TranslateAcceleratorW(HWND hwnd,HACCEL handle,LPMSG msg)

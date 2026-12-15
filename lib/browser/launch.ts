@@ -178,6 +178,7 @@ export async function runExecutable(
         "dinput8",
         "d3d9",
         "ws2_32",
+        "wininet",
         "msvcrt",
       ].map((name) => "i386-" + name + ".dll"),
     );
