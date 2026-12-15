@@ -3,13 +3,14 @@ import type { ExecuteRegistry } from "../browser/registry";
 import { runExecutable } from "../browser/launch";
 
 const mode = new URLSearchParams(location.search).get("mode") ?? "1";
+const zones = mode === "security-zone";
 const drive = mode === "drive-type" || mode === "drive-type-unavailable";
 const extensionSettings = mode === "extension-settings" || mode === "extension-settings-unavailable";
 const folderItem = mode === "known-folder-item" || mode === "known-folder-item-unavailable";
 const folderPidl = mode === "known-folder-pidl" || mode === "known-folder-pidl-unavailable";
 const cloneSpecial = mode === "clone-special" || mode === "clone-special-unavailable";
 const desktopFolder = mode === "desktop-folder" || mode === "desktop-folder-unavailable";
-const filename = desktopFolder ? "shell-desktop-folder.exe" : cloneSpecial ? "shell-clone-special.exe" : drive ? "shell-drive-type.exe" : extensionSettings ? "shell-settings.exe" :
+const filename = zones ? "urlmon-security.exe" : desktopFolder ? "shell-desktop-folder.exe" : cloneSpecial ? "shell-clone-special.exe" : drive ? "shell-drive-type.exe" : extensionSettings ? "shell-settings.exe" :
   folderItem ? "shell-known-folder-item.exe" : folderPidl ? "shell-known-folder-pidl.exe" : "shell-known-folders.exe";
 const path = "C:\\" + filename;
 const result = document.querySelector<HTMLElement>("#result")!;
@@ -156,6 +157,19 @@ if (mode === "known-folder-pidl") files.stat = async path => {
   if (path==="C:\\windows" || path===publicFolder) return {kind:"directory"};
   throw Error("Unexpected folder PIDL path");
 };
+if (zones) files.stat = async (path, fields) => {
+  if (!fields?.securityZone) throw Error("Expected file zone request");
+  verified.push(path);
+  switch (path) {
+    case "C:\\Program Files\\Test.dll": return {kind:"file",securityZone:0};
+    case "C:\\Download.dll": return {kind:"file",securityZone:3};
+    case "C:\\Unknown": return {kind:"file"};
+    case "C:\\Denied": throw Error("Permission denied");
+    case "C:\\Bogus": return {kind:"file",securityZone:99 as never};
+    case "C:\\Folder": return {kind:"directory",securityZone:0};
+    default: throw Error("Unexpected file zone request");
+  }
+};
 if (mode === "drive-type") files.stat = async (path, fields) => {
   if (!fields?.driveType || !/^[A-Z]:\\$/.test(path)) throw Error("Unexpected metadata request");
   verified.push(path);
@@ -197,7 +211,7 @@ try {
       cloneSpecial ? (mode === "clone-special" ? cloneRegistry : undefined) :
       extensionSettings ? (mode === "extension-settings" ? settings : undefined) :
       folderPidl ? (mode === "known-folder-pidl" ? pidlRegistry : undefined) :
-      mode === "0" || mode === "known-folder-item-unavailable" || drive ? undefined : registry,
+      mode === "0" || mode === "known-folder-item-unavailable" || drive || zones ? undefined : registry,
     onShellEvent() {},
   });
   if (packageData) packageData.localFolder = "C:\\ChangedAfterLaunch";

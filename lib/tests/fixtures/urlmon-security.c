@@ -1,0 +1,31 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#define COBJMACROS
+#include <windows.h>
+#include <urlmon.h>
+
+DWORD WINAPI start(void)
+{
+    HMODULE urlmon=LoadLibraryW(L"urlmon.dll");
+    HRESULT (WINAPI *create)(IServiceProvider *,IInternetSecurityManager **,DWORD)=
+        urlmon ? (void *)GetProcAddress(urlmon,"CoInternetCreateSecurityManager") : NULL;
+    IInternetSecurityManager *mgr;
+    if (!create || create(NULL,NULL,0)!=E_INVALIDARG || create(NULL,&mgr,0)!=S_OK || !mgr) return 1;
+    DWORD zone=99;
+    const WCHAR *local=L"file:///C:/Program%20Files/Test.dll";
+    if (IInternetSecurityManager_MapUrlToZone(mgr,NULL,&zone,0)!=E_INVALIDARG || zone!=URLZONE_INVALID ||
+        IInternetSecurityManager_MapUrlToZone(mgr,local,NULL,0)!=E_INVALIDARG) return 2;
+    if (IInternetSecurityManager_MapUrlToZone(mgr,local,&zone,0)!=S_OK ||
+        zone!=URLZONE_LOCAL_MACHINE) return 3;
+    if (IInternetSecurityManager_MapUrlToZone(mgr,L"file:///C:/Download.dll",&zone,0)!=S_OK ||
+        zone!=URLZONE_INTERNET) return 4;
+    if (IInternetSecurityManager_MapUrlToZone(mgr,local,&zone,MUTZ_ENFORCERESTRICTED)!=S_OK ||
+        zone!=URLZONE_UNTRUSTED) return 5;
+    const WCHAR *bad[]={L"file:///C:/Unknown",L"file:///C:/Denied",L"file:///C:/Bogus",
+                        L"file:///C:/Folder",L"file://example.test/C:/Remote",L"file:///C:/File:stream"};
+    for (unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++) {
+        zone=URLZONE_LOCAL_MACHINE;
+        if (SUCCEEDED(IInternetSecurityManager_MapUrlToZone(mgr,bad[i],&zone,0)) ||
+            zone!=URLZONE_INVALID) return 6+i;
+    }
+    return IInternetSecurityManager_Release(mgr) ? 12 : 42;
+}

@@ -330,6 +330,13 @@ export function windowsHostPlugin(): Plugin {
         }
         if (operation === "stat") {
           const path = drivePath(url.searchParams.get("path"));
+          if (url.searchParams.get("securityZone") === "1") {
+            if (!(await stat(path)).isFile()) throw new HttpError(404, "File not found");
+            const securityZone = await helper.request({operation:"securityZone", path});
+            res.setHeader("Content-Type", "application/json");
+            res.end(JSON.stringify({kind:"file", securityZone}));
+            return;
+          }
           if (url.searchParams.get("driveType") === "1") {
             if (!/^[A-Z]:\\$/i.test(path)) throw new HttpError(400, "Drive root required");
             const nativeType = await helper.request({ operation: "driveType", path });

@@ -90,10 +90,11 @@ function HostTest() {
           const query = new URLSearchParams({ path });
           if (fields?.temporary) query.set("temporary", "1");
           if (fields?.driveType) query.set("driveType", "1");
+          if (fields?.securityZone) query.set("securityZone", "1");
           const response = await post("stat?" + query, undefined, scope.signal, true);
           if (!response) return undefined;
           const metadata = await response.json();
-          if (fields?.driveType) return metadata;
+          if (fields?.driveType || fields?.securityZone) return metadata;
           return { ...metadata, creationTime: BigInt(metadata.creationTime),
             lastAccessTime: BigInt(metadata.lastAccessTime), lastWriteTime: BigInt(metadata.lastWriteTime) };
         },

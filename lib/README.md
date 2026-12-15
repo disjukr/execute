@@ -58,6 +58,12 @@ The in-memory filesystem implements this operation and exposes empty directories
 total and free byte counts as `bigint` values. The Windows development host reports the
 volume containing the directory and permits directory creation inside its configured write root.
 
+When URLMON maps a local file to a security zone, it requests
+`stat(path, { securityZone: true })`. Return a file with its effective Windows
+`securityZone` (0 through 4), taking saved origin information into account.
+If the zone is unknown, omit it. The guest then gets a failed lookup. The Windows
+development host asks the .NET Framework for the zone of the corresponding file URL.
+
 Serve the runtime assets from the same origin (`./execute-runtime/` by default) with the Wasm MIME type `application/wasm`. The browser requires WebAssembly memory64 and shared memory. Serve the page and Workers with these headers:
 
 ```http

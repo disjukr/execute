@@ -473,6 +473,10 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             'temporaryAttribute' {
                 ([IO.File]::GetAttributes([string]$message.path) -band [IO.FileAttributes]::Temporary) -ne 0
             }
+            'securityZone' {
+                $fileUri = [Uri]::new([string]$message.path)
+                [int][System.Security.Policy.Zone]::CreateFromUrl($fileUri.AbsoluteUri).SecurityZone
+            }
             'driveType' { [IO.DriveInfo]::new([string]$message.path).DriveType.ToString() }
             default { throw 'Unknown Windows helper operation' }
         }
