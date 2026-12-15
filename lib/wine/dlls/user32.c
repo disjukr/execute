@@ -1482,18 +1482,39 @@ static WNDPROC window_procedure(HWND hwnd)
 static HWND create_visible_child_fixture(CREATESTRUCTW *,LPCWSTR,BOOL,UINT);
 #include "user32-modeless-dialog-fixture.h"
 #endif
+#ifndef _WIN64
+/* Wine's set_active_window sends activation before keyboard focus. The
+ * i386 procedure belongs to this thread and must run on its guest stack. */
+static void notify_activation32(HWND hwnd,const unsigned result[4])
+{
+    HWND focus=(HWND)result[0],active=(HWND)result[1];
+    if (active!=hwnd) {
+        if (active) {
+            SendMessageW(active,WM_NCACTIVATE,FALSE,(LPARAM)hwnd);
+            SendMessageW(active,WM_ACTIVATE,WA_INACTIVE,(LPARAM)hwnd);
+        } else SendMessageW(hwnd,WM_ACTIVATEAPP,TRUE,0);
+        if (GetActiveWindow()==hwnd) {
+            SendMessageW(hwnd,WM_NCACTIVATE,TRUE,(LPARAM)active);
+            SendMessageW(hwnd,WM_ACTIVATE,WA_ACTIVE,(LPARAM)active);
+        }
+    }
+    if (focus!=hwnd) {
+        if (focus) SendMessageW(focus,WM_KILLFOCUS,(WPARAM)hwnd,0);
+        if (GetFocus()==hwnd) SendMessageW(hwnd,WM_SETFOCUS,(WPARAM)focus,0);
+    }
+}
+#endif
 static void focus_window(HWND hwnd,WNDPROC proc)
 {
     unsigned reply[4];
     if (GuiRequest(hwnd,GUI_ACTIVATE,0,reply)) {
+#ifdef _WIN64
         HWND previous=(HWND)(UINT_PTR)reply[0];
         WNDPROC old=previous ? window_procedure(previous) : NULL;
-#ifdef _WIN64
         if (old) send_hooked_window_message(old,previous,WM_KILLFOCUS,(WPARAM)hwnd,0);
         if (GetFocus()==hwnd) send_hooked_window_message(proc,hwnd,WM_SETFOCUS,(WPARAM)previous,0);
 #else
-        if (old) old(previous,WM_KILLFOCUS,(WPARAM)hwnd,0);
-        if (GetFocus()==hwnd) proc(hwnd,WM_SETFOCUS,(WPARAM)previous,0);
+        notify_activation32(hwnd,reply);
 #endif
     }
 }

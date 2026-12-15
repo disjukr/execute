@@ -42,19 +42,7 @@ BOOL WINAPI SetForegroundWindow(HWND hwnd)
 {
     unsigned v[4];
     if (!GuiRequest(hwnd,GUI_SET_FOREGROUND_WINDOW,0,v)) return FALSE;
-    HWND focus=(HWND)v[0],active=(HWND)v[1];
-    if (active!=hwnd) {
-        if (active) {
-            SendMessageW(active,WM_NCACTIVATE,FALSE,(LPARAM)hwnd);
-            SendMessageW(active,WM_ACTIVATE,WA_INACTIVE,(LPARAM)hwnd);
-        }
-        SendMessageW(hwnd,WM_NCACTIVATE,TRUE,(LPARAM)active);
-        SendMessageW(hwnd,WM_ACTIVATE,WA_ACTIVE,(LPARAM)active);
-    }
-    if (focus!=hwnd) {
-        if (focus) SendMessageW(focus,WM_KILLFOCUS,(WPARAM)hwnd,0);
-        if (GetFocus()==hwnd) SendMessageW(hwnd,WM_SETFOCUS,(WPARAM)focus,0);
-    }
+    notify_activation32(hwnd,v);
     return TRUE;
 }
 HWND WINAPI SetFocus(HWND hwnd)

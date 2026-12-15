@@ -1,8 +1,13 @@
 #include <windows.h>
 
 static LPARAM moved,sized;
+static UINT activation;
 static LRESULT CALLBACK position_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
+    if (msg==WM_ACTIVATEAPP && wp) activation=activation*10+1;
+    if (msg==WM_NCACTIVATE && wp) activation=activation*10+2;
+    if (msg==WM_ACTIVATE && LOWORD(wp)==WA_ACTIVE) activation=activation*10+3;
+    if (msg==WM_SETFOCUS) activation=activation*10+4;
     if (msg==WM_SIZE) sized=lp;
     if (msg==WM_MOVE) moved=lp;
     return DefWindowProcW(hwnd,msg,wp,lp);
@@ -27,7 +32,10 @@ static void check_position(HMODULE self)
     SetWindowLongW(h,GWL_STYLE,WS_OVERLAPPEDWINDOW);
     if (!SetWindowPos(h,NULL,18,21,230,190,flags) ||
         !GetClientRect(h,&r) || r.right!=214 || r.bottom!=151 ||
-        moved!=MAKELPARAM(26,52) || sized!=MAKELPARAM(214,151) || !DestroyWindow(h)) ExitProcess(14);
+        moved!=MAKELPARAM(26,52) || sized!=MAKELPARAM(214,151)) ExitProcess(14);
+    ShowWindow(h,SW_SHOW);
+    if (activation!=1234 || !SetForegroundWindow(h) || activation!=1234 || !DestroyWindow(h))
+        ExitProcess(15);
 }
 
 static INT_PTR CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
