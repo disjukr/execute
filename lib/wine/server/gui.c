@@ -2314,8 +2314,8 @@ static struct window *keyboard_focus(unsigned tid,unsigned hwnd)
 }
 
 /* The browser IME has already consumed the physical keys. Deliver the
- * committed result as Unicode WM_CHAR, like Wine's DefWindowProcW handling
- * of WM_IME_CHAR. Preserve both UTF-16 units on the same focused HWND. */
+ * committed result through WM_IME_CHAR. TSF can consume it on the guest
+ * UI thread. DefWindowProcW posts WM_CHAR for ordinary controls. */
 EXPORT("committedTextInput") int committed_text_input(unsigned tid,unsigned hwnd,unsigned ch)
 {
     if (!hwnd || (ch<=0xffff ? !printable_keyboard_character(ch) : ch>0x10ffff)) return 0;
@@ -2326,10 +2326,10 @@ EXPORT("committedTextInput") int committed_text_input(unsigned tid,unsigned hwnd
     clear_error();
     if (ch>=0x10000) {
         ch-=0x10000;
-        post_message(focus->handle,WM_CHAR,0xd800+(ch>>10),1);
+        post_message(focus->handle,WM_IME_CHAR,0xd800+(ch>>10),1);
         ch=0xdc00+(ch&0x3ff);
     }
-    if (!get_error()) post_message(focus->handle,WM_CHAR,ch,1);
+    if (!get_error()) post_message(focus->handle,WM_IME_CHAR,ch,1);
     const int sent=!get_error();
     current=saved;
     return sent;

@@ -34,6 +34,10 @@ typedef struct {
     LONG refCount;
     DWORD activationCount,flags;
     ITfDocumentMgr *focus;
+    HHOOK hook;
+    HWND target;
+    DWORD document_id;
+    WCHAR high;
     struct list documents,timers,ThreadMgrEventSink,ThreadFocusSink,ActiveLanguageProfileNotifySink,
         KeyTraceEventSink,UIElementSink,InputProcessorProfileActivationSink;
 } ThreadMgr;
@@ -63,6 +67,7 @@ static void ThreadMgr_Destructor(ThreadMgr *manager);
 #include "msctf-enum.h"
 #include "msctf-context.h"
 #include "msctf-document.h"
+#include "msctf-input.h"
 
 static HRESULT WINAPI ThreadMgr_QueryInterface(ITfThreadMgrEx *iface,REFIID iid,void **out)
 {
@@ -81,7 +86,10 @@ static HRESULT WINAPI ThreadMgr_ActivateEx(ITfThreadMgrEx *iface,TfClientId *id,
 {
     if (!id) return E_INVALIDARG;
     ThreadMgr *manager=impl_from_ITfThreadMgrEx(iface);
-    if (!manager->activationCount++) manager->flags=flags;
+    if (!manager->activationCount++) {
+        manager->flags=flags;
+        update_input_hook(manager);
+    }
     *id=GetCurrentProcessId();
     return S_OK;
 }
@@ -90,7 +98,10 @@ static HRESULT WINAPI ThreadMgr_Deactivate(ITfThreadMgrEx *iface)
 {
     ThreadMgr *manager=impl_from_ITfThreadMgrEx(iface);
     if (!manager->activationCount) return E_UNEXPECTED;
-    if (!--manager->activationCount) manager->flags=0;
+    if (!--manager->activationCount) {
+        manager->flags=0;
+        update_input_hook(manager);
+    }
     return S_OK;
 }
 
@@ -108,6 +119,7 @@ static HRESULT WINAPI ThreadMgr_SetFocus(ITfThreadMgrEx *iface,ITfDocumentMgr *d
     if (document==old) return S_OK;
     if (document) ITfDocumentMgr_AddRef(document);
     manager->focus=document;
+    update_input_hook(manager);
     notify_document(manager,DOC_FOCUS,document,old,NULL);
     if (old) ITfDocumentMgr_Release(old);
     return S_OK;
@@ -169,6 +181,7 @@ static ITfSourceVtbl source_methods={
 static void ThreadMgr_Destructor(ThreadMgr *manager)
 {
     TlsSetValue(tlsIndex,NULL);
+    if (manager->hook) UnhookWindowsHookEx(manager->hook);
     while (!list_empty(&manager->timers))
         cancel_timer(LIST_ENTRY(list_head(&manager->timers),Context,timer_entry));
     while (!list_empty(&manager->documents)) {

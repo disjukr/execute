@@ -346,6 +346,13 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
         text, selectionStart:text.length, selectionEnd:text.length,
       });
       const insert = text => call("Input.insertText", {text});
+      // CMD can echo two replacement glyphs while the command itself
+      // still sees the intact surrogate pair. Align the rightmost glyph
+      // against the command output independently of the prompt's width.
+      const lastGlyph = row => row.pixels.split(";").map(line =>
+        line.split("/")[1]?.split(",").map(Number)
+          .filter(x => x > row.end - 13).map(x => row.end - x).join(",")
+      ).filter(Boolean).join(";");
       const echo = async (composeText) => {
         const before = await rows(true);
         await insert("echo ");
@@ -362,8 +369,10 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
         await typeExpression(call, "");
         return poll("Unicode echo and a fresh prompt", async () => {
           const lines = await rows(true), output = lines.at(-2);
-          return lines.length === before.length+2 && lines.at(-1).prefix === before.at(-1).prefix &&
-            output.end > 40 && output.end < 68 && output.pixels;
+          if (lines.length !== before.length+2 || lines.at(-1).prefix !== before.at(-1).prefix ||
+              output.end <= 40 || output.end >= 68) return;
+          assert.equal(lastGlyph(lines.at(-3)),lastGlyph(output),"input and output show the same emoji");
+          return output.pixels;
         }, guestTimeoutMs);
       };
       const composed = await echo(true);

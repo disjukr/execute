@@ -491,6 +491,13 @@ int start(void)
         !PeekMessageW(&msg, hwnd, WM_KEYDOWN, WM_KEYDOWN, PM_REMOVE) ||
         !TranslateMessage(&msg) ||
         PeekMessageW(&msg, hwnd, WM_CHAR, WM_CHAR, PM_REMOVE)) return 26;
+    /* A plain Unicode window has no active TSF document. */
+    const WCHAR committed[]={0xd55c,0xd83d,0xde00};
+    for (unsigned i=0;i<3;i++) SendMessageW(hwnd,WM_IME_CHAR,committed[i],1);
+    for (unsigned i=0;i<3;i++)
+        if (!PeekMessageW(&msg,hwnd,WM_CHAR,WM_CHAR,PM_REMOVE) ||
+            msg.wParam!=committed[i] || msg.lParam!=1) return 128;
+    if (PeekMessageW(&msg,hwnd,WM_CHAR,WM_CHAR,PM_REMOVE)) return 129;
     ShowWindow(hwnd, SW_SHOW);
     if (GetFocus()!=hwnd || EnableWindow(hwnd,FALSE) || IsWindowEnabled(hwnd) || GetFocus() ||
         !EnableWindow(hwnd,FALSE) || IsWindowEnabled(hwnd) ||

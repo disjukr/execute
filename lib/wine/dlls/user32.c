@@ -2776,6 +2776,8 @@ BOOL WINAPI DrawFocusRect(HDC dc,const RECT *rect)
 LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
 #ifdef _WIN64
+    /* Wine user32/defwnd.c: deliver an unconsumed IME result to Unicode controls. */
+    if (msg==WM_IME_CHAR) { PostMessageW(hwnd,WM_CHAR,w,l); return 0; }
     if (msg>=WM_POINTERUPDATE && msg<=WM_POINTERHWHEEL) {
         WNDPROC handler=(WNDPROC)InterlockedCompareExchangePointer(&natural_input_handler,NULL,NULL);
         if (handler) return handler(hwnd,msg,w,l);

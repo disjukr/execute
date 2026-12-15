@@ -67,7 +67,8 @@ The first command opens a Command Prompt tab and compares the pixels of
 arguments and expects Windows PowerShell 5.1 as the default profile. It
 checks the arithmetic result against the output of a child `cmd.exe`.
 Both tests compare a Korean IME composition and an emoji with a direct
-text commit, cancel a pending command with Ctrl+C and repeat the calculation.
+text commit. They also compare the emoji on the input line with the output,
+cancel a pending command with Ctrl+C and repeat the calculation.
 The third also clicks the XAML new-tab button, verifies a different result
 in the second shell, scrolls through `1..42`, and switches between both tabs.
 It checks that closing the second tab preserves the first shell and that
