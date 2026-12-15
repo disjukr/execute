@@ -916,3 +916,5 @@ EnumResourceNamesW @982
 EnumResourceTypesExW @983
 EnumResourceNamesExW @984
 GlobalMemoryStatus @985
+GetFileAttributesA @986
+SetFileAttributesA @987

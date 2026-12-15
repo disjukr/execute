@@ -159,7 +159,12 @@ void start(void)
     WIN32_FILE_ATTRIBUTE_DATA data;
     if (!MoveFileExA("report.txt","final.txt",0) ||
         !GetFileAttributesExA("final.txt",GetFileExInfoStandard,&data) ||
-        data.nFileSizeLow!=10 || !DeleteFileA("final.txt")) ExitProcess(10);
+        data.nFileSizeLow!=10 ||
+        !SetFileAttributesA("final.txt",FILE_ATTRIBUTE_READONLY) ||
+        GetFileAttributesA("final.txt")!=GetFileAttributesW(L"final.txt") ||
+        !(GetFileAttributesA("final.txt")&FILE_ATTRIBUTE_READONLY) ||
+        !SetFileAttributesA("final.txt",FILE_ATTRIBUTE_NORMAL) ||
+        GetFileAttributesA("final.txt")&FILE_ATTRIBUTE_READONLY || !DeleteFileA("final.txt")) ExitProcess(10);
     HCURSOR cursor=LoadCursorA(NULL,MAKEINTRESOURCEA(32512));
     if (!cursor || cursor!=LoadCursorW(NULL,MAKEINTRESOURCEW(32512))) ExitProcess(11);
     WNDCLASSEXA wc={.cbSize=sizeof(wc),.lpfnWndProc=DefWindowProcA,.hCursor=cursor,

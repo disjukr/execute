@@ -847,7 +847,9 @@
     ["EnumResourceNamesW","kernelbase.EnumResourceNamesW"],
     ["EnumResourceTypesExW","kernelbase.EnumResourceTypesExW"],
     ["EnumResourceNamesExW","kernelbase.EnumResourceNamesExW"],
-    ["GlobalMemoryStatus","kernelbase.GlobalMemoryStatus"]
+    ["GlobalMemoryStatus","kernelbase.GlobalMemoryStatus"],
+    ["GetFileAttributesA","kernelbase.GetFileAttributesA"],
+    ["SetFileAttributesA","kernelbase.SetFileAttributesA"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

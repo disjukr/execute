@@ -415,6 +415,7 @@ S(FindNextFileW) { return FindNextFileW(H(0),P(1)); }
 S(FindClose) { return FindClose(H(0)); }
 S(GetFileTime) { return GetFileTime(H(0),P(1),P(2),P(3)); }
 S(SetFileTime) { return SetFileTime(H(0),P(1),P(2),P(3)); }
+S(SetFileAttributesA) { return SetFileAttributesA(P(0),a[1]); }
 S(SetFileAttributesW) { return SetFileAttributesW(P(0),a[1]); }
 S(DeleteFileW) { return DeleteFileW(P(0)); }
 S(RemoveDirectoryW) { return RemoveDirectoryW(P(0)); }
@@ -455,6 +456,7 @@ S(SetFilePointer) { return SetFilePointer(H(0),a[1],P(2),a[3]); }
 S(SetEndOfFile) { return SetEndOfFile(H(0)); }
 S(FlushFileBuffers) { return FlushFileBuffers(H(0)); }
 S(GetCurrentDirectoryW) { return GetCurrentDirectoryW(a[0],P(1)); }
+S(GetFileAttributesA) { return GetFileAttributesA(P(0)); }
 S(GetFileAttributesW) { return GetFileAttributesW(P(0)); }
 S(GetWindowsDirectoryA) { return GetWindowsDirectoryA(P(0),a[1]); }
 S(GetSystemDirectoryA) { return GetSystemDirectoryA(P(0),a[1]); }
