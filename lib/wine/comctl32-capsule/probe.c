@@ -96,6 +96,10 @@ static UINT CALLBACK page_callback(HWND hwnd,UINT message,PROPSHEETPAGEW *page)
 }
 void start(void)
 {
+    INITCOMMONCONTROLSEX init={0,ICC_WIN95_CLASSES};
+    CHECK(!InitCommonControlsEx(NULL) && !InitCommonControlsEx(&init),201);
+    init.dwSize=sizeof(init);
+    CHECK(InitCommonControlsEx(&init),202);
     const HMODULE ctl=GetModuleHandleW(L"comctl32.dll"),shell=GetModuleHandleW(L"shell32.dll");
     CHECK(ctl && shell,30);
     CHECK(GetProcAddress(shell,(const char *)71) &&

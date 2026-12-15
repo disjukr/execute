@@ -44,9 +44,10 @@ owned compact display/DIB targets or complete USER/GDI integration with
 one provider and its typed handles. Never pass HDC/HBITMAP between planes.
 
 The static PE oracle lists true bindings, not application compatibility.
-It covers both direct native Notepad COMCTL ordinals and 25 of 30 regular
-native COMDLG COMCTL imports. The remaining five are #16, PropertySheetW,
-#341, CreateToolbarEx and InitCommonControlsEx. Property-page allocation
+It covers both direct native Notepad COMCTL ordinals and 26 of 30 regular
+native COMDLG COMCTL imports. The remaining four are #16, PropertySheetW,
+#341 and CreateToolbarEx. Wine's InitCommonControlsEx validates the
+input structure. Individual control implementations register their classes. Property-page allocation
 does not imply that the PropertySheetW UI is supported. This work does not
 install anything or claim Notepad activation.
 
@@ -59,9 +60,9 @@ AMD64 guest calls #341 through its real ordinal and verifies that the
 genuine `WM_NOTIFY` arrives through the existing subclass in the same
 process/thread, that both callback layers see and change the original
 extended payload, and that the full-width result returns to the caller.
-The notify variant covers 26 of 30 eager COMDLG32 imports and both direct
-Notepad imports. The remaining four are #16, PropertySheetW,
-CreateToolbarEx and InitCommonControlsEx. There is no alpha Draw or
+The notify variant covers 27 of 30 eager COMDLG32 imports and both direct
+Notepad imports. The remaining three are #16, PropertySheetW and
+CreateToolbarEx. There is no alpha Draw or
 cross-thread/general SendMessageW claim in this compact notify variant.
 
 ```sh
@@ -143,7 +144,7 @@ ordinary GDI32 cannot bind `GdiAlphaBlend` even with valid opted USER.
 Only with both does the actual browser guest run #341 and dispatch
 both icon paint requests through the same real HWND subclass. The
 eager-import coverage does not change from the WM_NOTIFY-only variant
-(26/30 COMDLG, both direct Notepad ordinals).
+(27/30 COMDLG, both direct Notepad ordinals).
 
 ```sh
 ZIG=zig node lib/wine/comctl32-capsule/build.mjs /tmp/comctl-notify-alpha.dll --notify-alpha
