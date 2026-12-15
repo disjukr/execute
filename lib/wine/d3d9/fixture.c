@@ -13,7 +13,7 @@ static const GUID unknown_iid={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 
 unsigned GuiRequest(HWND,unsigned,unsigned,const void *);
 enum legacy_cmd { LEGACY_OPEN=1, LEGACY_CLEAR, LEGACY_DRAW, LEGACY_PRESENT, LEGACY_STATUS, LEGACY_CLOSE, LEGACY_RESET, LEGACY_VERTEX_UPLOAD, LEGACY_VERTEX_DRAW, LEGACY_VERTEX_RETIRE,
-    LEGACY_INDEX_UPLOAD, LEGACY_INDEX_DRAW, LEGACY_INDEX_RETIRE, LEGACY_INDEX32, LEGACY_INDEX_STRIP, LEGACY_SCISSOR, LEGACY_VIEWPORT };
+    LEGACY_INDEX_UPLOAD, LEGACY_INDEX_DRAW, LEGACY_INDEX_RETIRE, LEGACY_INDEX32, LEGACY_INDEX_STRIP, LEGACY_SCISSOR, LEGACY_VIEWPORT, LEGACY_CLEAR_DEPTH };
 struct legacy_request { UINT command,resource,width,height,color,bytes; UINT64 address; };
 _Static_assert(sizeof(struct legacy_request)==32 && offsetof(struct legacy_request,address)==24,"private gfx v3");
 static UINT legacy_send(HWND hwnd,struct legacy_request request)
@@ -68,6 +68,7 @@ struct fixture_device {
     HWND hwnd;
     BOOL scene,fvf,cull_none,initialized,strip_attested,scissor_attested,viewport_attested;
     UINT target_width,target_height;
+    BOOL auto_depth;
     D3DVIEWPORT9 viewport;
     RECT scissor;
     DWORD scissor_enabled,color_write_mask;
@@ -169,6 +170,30 @@ static HRESULT WINAPI device_GetDirect3D(IDirect3DDevice9 *iface,IDirect3D9 **ou
     IDirect3D9_AddRef(*out);
     return D3D_OK;
 }
+/* Windowed DISCARD supports the desktop's X8 surface and a single D24S8
+ * attachment. Compute implicit fields before contacting the renderer and
+ * only publish them to the application once allocation succeeds. */
+static BOOL window_parameters(HWND hwnd,D3DPRESENT_PARAMETERS *p)
+{
+    if ((p->hDeviceWindow && p->hDeviceWindow!=hwnd) || !p->Windowed ||
+            (p->BackBufferFormat!=D3DFMT_UNKNOWN && p->BackBufferFormat!=D3DFMT_X8R8G8B8) ||
+            p->BackBufferCount>1 || p->MultiSampleType!=D3DMULTISAMPLE_NONE || p->MultiSampleQuality ||
+            p->SwapEffect!=D3DSWAPEFFECT_DISCARD ||
+            (p->EnableAutoDepthStencil && p->AutoDepthStencilFormat!=D3DFMT_D24S8) ||
+            p->Flags || p->FullScreen_RefreshRateInHz || p->PresentationInterval!=D3DPRESENT_INTERVAL_IMMEDIATE)
+        return FALSE;
+    if (!p->BackBufferWidth || !p->BackBufferHeight) {
+        RECT client;
+        if (!GetClientRect(hwnd,&client)) return FALSE;
+        if (!p->BackBufferWidth) p->BackBufferWidth=client.right-client.left;
+        if (!p->BackBufferHeight) p->BackBufferHeight=client.bottom-client.top;
+    }
+    if (!p->BackBufferWidth || !p->BackBufferHeight || p->BackBufferWidth>4096 ||
+        p->BackBufferHeight>4096 || p->BackBufferWidth*p->BackBufferHeight>8388608) return FALSE;
+    p->BackBufferCount=1;
+    p->BackBufferFormat=D3DFMT_X8R8G8B8;
+    return TRUE;
+}
 static HRESULT WINAPI factory_CreateDevice(IDirect3D9 *iface,UINT adapter,D3DDEVTYPE type,HWND focus,
         DWORD behavior,D3DPRESENT_PARAMETERS *parameters,IDirect3DDevice9 **out)
 {
@@ -176,14 +201,10 @@ static HRESULT WINAPI factory_CreateDevice(IDirect3D9 *iface,UINT adapter,D3DDEV
     *out=NULL;
     if (!parameters || !focus || !IsWindow(focus) ||
         (parameters->hDeviceWindow && parameters->hDeviceWindow!=focus)) return D3DERR_INVALIDCALL;
-    const D3DPRESENT_PARAMETERS p=*parameters;
-    if (adapter!=D3DADAPTER_DEFAULT || type!=D3DDEVTYPE_HAL || behavior!=D3DCREATE_SOFTWARE_VERTEXPROCESSING ||
-            p.Windowed!=TRUE || !p.BackBufferWidth || p.BackBufferWidth>128 ||
-            !p.BackBufferHeight || p.BackBufferHeight>128 || p.BackBufferFormat!=D3DFMT_X8R8G8B8 ||
-            p.BackBufferCount!=1 || p.MultiSampleType!=D3DMULTISAMPLE_NONE || p.MultiSampleQuality ||
-            p.SwapEffect!=D3DSWAPEFFECT_DISCARD || p.EnableAutoDepthStencil || p.AutoDepthStencilFormat ||
-            p.Flags || p.FullScreen_RefreshRateInHz || p.PresentationInterval!=D3DPRESENT_INTERVAL_IMMEDIATE)
-        return D3DERR_NOTAVAILABLE;
+    D3DPRESENT_PARAMETERS p=*parameters;
+    if (adapter!=D3DADAPTER_DEFAULT || type!=D3DDEVTYPE_HAL ||
+            (behavior!=D3DCREATE_SOFTWARE_VERTEXPROCESSING && behavior!=D3DCREATE_HARDWARE_VERTEXPROCESSING) ||
+            !window_parameters(focus,&p)) return D3DERR_NOTAVAILABLE;
     struct fixture_device *device=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*device));
     if (!device) return E_OUTOFMEMORY;
     const UINT target=legacy_send(focus,(struct legacy_request){.command=LEGACY_OPEN,
@@ -197,6 +218,8 @@ static HRESULT WINAPI factory_CreateDevice(IDirect3D9 *iface,UINT adapter,D3DDEV
     device->refs=1;
     device->target=target;
     device->hwnd=focus;
+    device->auto_depth=!!p.EnableAutoDepthStencil;
+    *parameters=p;
     device->target_width=p.BackBufferWidth; device->target_height=p.BackBufferHeight;
     device->viewport=(D3DVIEWPORT9){0,0,p.BackBufferWidth,p.BackBufferHeight,0.0f,1.0f};
     device->scissor=(RECT){0,0,(LONG)p.BackBufferWidth,(LONG)p.BackBufferHeight};
@@ -477,22 +500,12 @@ static HRESULT WINAPI device_Reset(IDirect3DDevice9 *iface,D3DPRESENT_PARAMETERS
 {
     struct fixture_device *device=device_impl(iface);
     if (!parameters || device->scene) return D3DERR_INVALIDCALL;
-    const D3DPRESENT_PARAMETERS p=*parameters;
-    if ((p.hDeviceWindow && p.hDeviceWindow!=device->hwnd) ||
-            p.Windowed!=TRUE || p.BackBufferWidth>128 || p.BackBufferHeight>128 ||
-            (p.BackBufferFormat!=D3DFMT_X8R8G8B8 && p.BackBufferFormat!=D3DFMT_UNKNOWN) ||
-            p.BackBufferCount>1 || p.MultiSampleType!=D3DMULTISAMPLE_NONE || p.MultiSampleQuality ||
-            p.SwapEffect!=D3DSWAPEFFECT_DISCARD || p.EnableAutoDepthStencil || p.AutoDepthStencilFormat ||
-            p.Flags || p.FullScreen_RefreshRateInHz || p.PresentationInterval!=D3DPRESENT_INTERVAL_IMMEDIATE)
-        return D3DERR_INVALIDCALL;
+    D3DPRESENT_PARAMETERS p=*parameters;
+    if (!window_parameters(device->hwnd,&p)) return D3DERR_INVALIDCALL;
     HRESULT hr=device_TestCooperativeLevel(iface);
     if (FAILED(hr)) return hr;
     if (device->external_buffers) return D3DERR_INVALIDCALL;
-    RECT client;
-    if ((!p.BackBufferWidth || !p.BackBufferHeight) && !GetClientRect(device->hwnd,&client)) return D3DERR_INVALIDCALL;
-    const UINT width=p.BackBufferWidth?p.BackBufferWidth:(UINT)(client.right-client.left);
-    const UINT height=p.BackBufferHeight?p.BackBufferHeight:(UINT)(client.bottom-client.top);
-    if (!width || width>128 || !height || height>128) return D3DERR_INVALIDCALL;
+    const UINT width=p.BackBufferWidth,height=p.BackBufferHeight;
     const UINT next=legacy_send(device->hwnd,(struct legacy_request){.command=LEGACY_RESET,.resource=device->target,.width=width,.height=height});
     if (next<=device->target || next>=LEGACY_VERTEX_TOKEN_FIRST)
         return next>LEGACY_BUFFER_TOKEN_LAST ? legacy_status(next) : D3DERR_INVALIDCALL;
@@ -510,10 +523,8 @@ static HRESULT WINAPI device_Reset(IDirect3DDevice9 *iface,D3DPRESENT_PARAMETERS
     bind_buffer(&device->indices,NULL);
     device->stream_offset=device->stream_stride=0;
     device->scene=device->fvf=device->cull_none=device->initialized=FALSE;
-    parameters->BackBufferWidth=width;
-    parameters->BackBufferHeight=height;
-    parameters->BackBufferCount=1;
-    parameters->BackBufferFormat=D3DFMT_X8R8G8B8;
+    device->auto_depth=!!p.EnableAutoDepthStencil;
+    *parameters=p;
     return D3D_OK;
 }
 static HRESULT WINAPI device_BeginScene(IDirect3DDevice9 *iface)
@@ -651,11 +662,21 @@ static HRESULT WINAPI device_SetRenderState(IDirect3DDevice9 *iface,D3DRENDERSTA
 static HRESULT WINAPI device_Clear(IDirect3DDevice9 *iface,DWORD count,const D3DRECT *rects,DWORD flags,
         D3DCOLOR color,float z,DWORD stencil)
 {
-    if (count || rects || flags!=D3DCLEAR_TARGET) return D3DERR_INVALIDCALL;
     struct fixture_device *device=device_impl(iface);
-    const HRESULT hr=legacy_status(legacy_send(device->hwnd,(struct legacy_request){.command=LEGACY_CLEAR,.resource=device->target,
-        .color=color}));
-    if (SUCCEEDED(hr)) device->initialized=TRUE;
+    if (count || rects || !flags || (flags&~(D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER|D3DCLEAR_STENCIL)))
+        return D3DERR_INVALIDCALL;
+    struct legacy_request q={.command=LEGACY_CLEAR,.resource=device->target,.color=color};
+    if (flags&(D3DCLEAR_ZBUFFER|D3DCLEAR_STENCIL)) {
+        if (!device->auto_depth) return D3DERR_INVALIDCALL;
+        q.command=LEGACY_CLEAR_DEPTH;
+        q.width=flags|((stencil&255)<<8);
+        if (flags&D3DCLEAR_ZBUFFER) {
+            if (!(z>=0.f && z<=1.f)) return D3DERR_INVALIDCALL;
+            q.height=(DWORD)((double)z*16777215.0+0.5);
+        }
+    }
+    const HRESULT hr=legacy_status(legacy_send(device->hwnd,q));
+    if (SUCCEEDED(hr) && (flags&D3DCLEAR_TARGET)) device->initialized=TRUE;
     return hr;
 }
 static HRESULT WINAPI device_DrawPrimitiveUP(IDirect3DDevice9 *iface,D3DPRIMITIVETYPE kind,UINT count,
