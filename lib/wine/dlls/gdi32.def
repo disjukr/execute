@@ -312,4 +312,6 @@ GetTextAlign @326
 SetTextAlign @327
 GetTextMetricsA @328
 GetFontLanguageInfo @329
+GetCharacterPlacementW @330
+GetCharacterPlacementA @331
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME

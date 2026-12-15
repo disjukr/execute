@@ -286,6 +286,21 @@ void start(void)
             unicode[i].abcB!=direct.abcB || unicode[i].abcC!=direct.abcC ||
             glyph_widths[i]!=direct.abcA+(INT)direct.abcB+direct.abcC) ExitProcess(99);
     }
+    WCHAR out[3]={0,0,0x1234},placed[2];
+    UINT order[2]={4,5};
+    INT caret[2]={6,7},advances2[2]={8,9};
+    GCP_RESULTSW result={.lStructSize=sizeof(result),.lpOutString=out,.lpGlyphs=placed,
+                         .lpOrder=order,.lpCaretPos=caret,.lpDx=advances2,.nGlyphs=2};
+    if (GetCharacterPlacementW(one,L"Ai",2,0,&result,GCP_USEKERNING)!=MAKELONG(15,23) ||
+        result.nGlyphs!=2 || out[0]!='A' || out[1]!='i' || out[2]!=0x1234 ||
+        placed[0]!=ids[0] || placed[1]!=ids[1] || order[0] || order[1]!=1 ||
+        advances2[0]!=11 || advances2[1]!=4 || caret[0] || caret[1]!=11) ExitProcess(103);
+    char narrow_text[2]={'?','!'};
+    GCP_RESULTSA ansi={.lStructSize=sizeof(ansi),.lpOutString=narrow_text,.lpDx=advances2,.nGlyphs=1};
+    DWORD span=GetCharacterPlacementA(one,"Ai",2,0,&ansi,GCP_REORDER);
+    if (span!=MAKELONG(15,23)) ExitProcess(104);
+    if (ansi.nGlyphs!=1 || advances2[0]!=11) ExitProcess(105);
+    if (narrow_text[0]!='A' || narrow_text[1]!='!') ExitProcess(106);
     const WCHAR mixed[]=L"Ai 한글";
     const WCHAR supplementary[]={0xd83d,0xde00};
     const WCHAR split[]={0xd83d,L'A'};

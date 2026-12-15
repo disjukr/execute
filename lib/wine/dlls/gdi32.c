@@ -2872,13 +2872,21 @@ static int bounded_face_length(const char *s,int n)
     while (i<n && s[i]) ++i;
     return i;
 }
-static UINT font_text_codepage(HDC hdc)
+static UINT font_text_codepage(HDC hdc,const char *str,INT count)
 {
     TEXTMETRICW metrics;
     CHARSETINFO info;
     if (GetTextMetricsW(hdc,&metrics) &&
-        TranslateCharsetInfo((DWORD *)(UINT_PTR)metrics.tmCharSet,&info,TCI_SRCCHARSET))
+        TranslateCharsetInfo((DWORD *)(UINT_PTR)metrics.tmCharSet,&info,TCI_SRCCHARSET)) {
+        /* Korean and Western fonts share the ASCII range. The Western
+         * table is available even in guests without the Korean NLS file. */
+        if (info.ciACP==949 && str && count>0) {
+            INT i=0;
+            while (i<count && (BYTE)str[i]<128) ++i;
+            if (i==count) return 1252;
+        }
         return info.ciACP;
+    }
     return CP_ACP;
 }
 static unsigned bezier_abs(int x) { return x<0 ? -(unsigned)x : (unsigned)x; }
@@ -3432,3 +3440,4 @@ HMENU DisplayMenu(HDC h) {
 }
 
 #include "gdi-uniscribe.h"
+#include "gdi-character-placement.h"
