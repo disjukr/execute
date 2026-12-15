@@ -1,0 +1,267 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later
+ * Keep texture storage in guest-visible mip levels. The device binding is an
+ * internal reference, so it cannot form a device/texture COM reference cycle.
+ * Managed and system memory levels survive a device Reset. */
+#define TEXTURE_BUDGET (256u*1024*1024)
+#define TEXTURE_LEVELS 13
+struct texture_level {
+    struct fixture_surface surface;
+    BYTE *pixels;
+    UINT pitch;
+    BOOL locked,readonly,dirty;
+};
+struct fixture_texture {
+    IDirect3DTexture9 iface;
+    LONG refs;
+    struct fixture_device *device;
+    DWORD levels,lod,priority,allocation;
+    struct texture_level mip[TEXTURE_LEVELS];
+};
+static const IDirect3DTexture9Vtbl texture_vtbl;
+static struct fixture_texture *texture_impl(IDirect3DTexture9 *iface)
+{ return CONTAINING_RECORD(iface,struct fixture_texture,iface); }
+
+static void destroy_texture(struct fixture_texture *texture)
+{
+    texture->device->texture_bytes-=texture->allocation;
+    for (UINT i=0;i<texture->levels;i++)
+        if (texture->mip[i].pixels) HeapFree(GetProcessHeap(),0,texture->mip[i].pixels);
+    HeapFree(GetProcessHeap(),0,texture);
+}
+static void bind_texture(struct fixture_device *dev,struct fixture_texture *next)
+{
+    struct fixture_texture *old=dev->texture;
+    dev->texture=next;
+    if (old && old!=next && !old->refs) destroy_texture(old);
+}
+static ULONG WINAPI texture_AddRef(IDirect3DTexture9 *iface)
+{
+    struct fixture_texture *t=texture_impl(iface);
+    LONG refs=InterlockedIncrement(&t->refs);
+    if (refs==1) {
+        if (t->mip[0].surface.desc.Pool==D3DPOOL_DEFAULT) ++t->device->external_buffers;
+        device_AddRef(&t->device->iface);
+    }
+    return refs;
+}
+static ULONG WINAPI texture_Release(IDirect3DTexture9 *iface)
+{
+    struct fixture_texture *t=texture_impl(iface);
+    struct fixture_device *dev=t->device;
+    LONG refs=InterlockedDecrement(&t->refs);
+    if (!refs) {
+        if (t->mip[0].surface.desc.Pool==D3DPOOL_DEFAULT) --dev->external_buffers;
+        if (dev->texture!=t) destroy_texture(t);
+        device_Release(&dev->iface);
+    }
+    return refs;
+}
+static HRESULT WINAPI texture_QueryInterface(IDirect3DTexture9 *iface,REFIID iid,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!equal_guid(iid,&unknown_iid) && !equal_guid(iid,&IID_IDirect3DResource9) &&
+        !equal_guid(iid,&IID_IDirect3DBaseTexture9) && !equal_guid(iid,&IID_IDirect3DTexture9))
+        return E_NOINTERFACE;
+    *out=iface;
+    texture_AddRef(iface);
+    return S_OK;
+}
+static HRESULT WINAPI texture_GetDevice(IDirect3DTexture9 *iface,IDirect3DDevice9 **out)
+{
+    if (!out) return D3DERR_INVALIDCALL;
+    *out=&texture_impl(iface)->device->iface;
+    device_AddRef(*out);
+    return D3D_OK;
+}
+static D3DRESOURCETYPE WINAPI texture_GetType(IDirect3DTexture9 *iface) { return D3DRTYPE_TEXTURE; }
+static DWORD WINAPI texture_GetLevelCount(IDirect3DTexture9 *iface) { return texture_impl(iface)->levels; }
+static DWORD WINAPI texture_GetLOD(IDirect3DTexture9 *iface) { return texture_impl(iface)->lod; }
+static DWORD WINAPI texture_SetLOD(IDirect3DTexture9 *iface,DWORD lod)
+{
+    struct fixture_texture *t=texture_impl(iface);
+    DWORD old=t->lod;
+    if (t->mip[0].surface.desc.Pool==D3DPOOL_MANAGED) t->lod=lod<t->levels ? lod : t->levels-1;
+    return old;
+}
+static DWORD WINAPI texture_GetPriority(IDirect3DTexture9 *iface) { return texture_impl(iface)->priority; }
+static DWORD WINAPI texture_SetPriority(IDirect3DTexture9 *iface,DWORD priority)
+{
+    struct fixture_texture *t=texture_impl(iface);
+    DWORD old=t->priority;
+    t->priority=priority;
+    return old;
+}
+static void WINAPI texture_PreLoad(IDirect3DTexture9 *iface) { /* Guest storage is resident. */ }
+static D3DTEXTUREFILTERTYPE WINAPI texture_GetAutoGenFilterType(IDirect3DTexture9 *iface)
+{ return D3DTEXF_NONE; }
+static HRESULT WINAPI texture_GetLevelDesc(IDirect3DTexture9 *iface,UINT index,D3DSURFACE_DESC *out)
+{
+    struct fixture_texture *t=texture_impl(iface);
+    if (!out || index>=t->levels) return D3DERR_INVALIDCALL;
+    *out=t->mip[index].surface.desc;
+    return D3D_OK;
+}
+static HRESULT WINAPI texture_GetSurfaceLevel(IDirect3DTexture9 *iface,UINT index,IDirect3DSurface9 **out)
+{
+    struct fixture_texture *t=texture_impl(iface);
+    if (!out || index>=t->levels) return D3DERR_INVALIDCALL;
+    *out=&t->mip[index].surface.iface;
+    surface_AddRef(*out);
+    return D3D_OK;
+}
+static BOOL texture_rect(const D3DSURFACE_DESC *desc,const RECT *rect)
+{
+    return !rect || (rect->left>=0 && rect->top>=0 && rect->top<rect->bottom &&
+        rect->left<rect->right && (UINT)rect->right<=desc->Width && (UINT)rect->bottom<=desc->Height);
+}
+static HRESULT WINAPI texture_AddDirtyRect(IDirect3DTexture9 *iface,const RECT *rect)
+{
+    struct fixture_texture *t=texture_impl(iface);
+    if (!texture_rect(&t->mip[0].surface.desc,rect)) return D3DERR_INVALIDCALL;
+    for (UINT i=0;i<t->levels;++i) t->mip[i].dirty=TRUE;
+    return D3D_OK;
+}
+static UINT texture_pixel_bytes(D3DFORMAT format)
+{
+    switch (format) {
+        case D3DFMT_A8R8G8B8: case D3DFMT_X8R8G8B8: return 4;
+        case D3DFMT_A4R4G4B4: case D3DFMT_R5G6B5: case D3DFMT_A1R5G5B5: return 2;
+        case D3DFMT_A8: case D3DFMT_L8: return 1;
+        default: return 0;
+    }
+}
+static BOOL allocate_level(struct texture_level *mip)
+{
+    if (!mip->pixels)
+        mip->pixels=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,mip->pitch*mip->surface.desc.Height);
+    return !!mip->pixels;
+}
+static HRESULT WINAPI texture_LockRect(IDirect3DTexture9 *iface,UINT index,D3DLOCKED_RECT *lock,
+        const RECT *rect,DWORD flags)
+{
+    struct fixture_texture *t=texture_impl(iface);
+    if (!lock || index>=t->levels) return D3DERR_INVALIDCALL;
+    struct texture_level *mip=t->mip+index;
+    const D3DSURFACE_DESC *desc=&mip->surface.desc;
+    if (mip->locked || !texture_rect(desc,rect) ||
+        (desc->Pool==D3DPOOL_DEFAULT && !(desc->Usage&D3DUSAGE_DYNAMIC)) ||
+        ((flags&D3DLOCK_DISCARD) && ((flags&D3DLOCK_READONLY) || !(desc->Usage&D3DUSAGE_DYNAMIC))))
+        return D3DERR_INVALIDCALL;
+    if (!allocate_level(mip)) return D3DERR_OUTOFVIDEOMEMORY;
+    mip->locked=TRUE;
+    mip->readonly=!!(flags&(D3DLOCK_READONLY|D3DLOCK_NO_DIRTY_UPDATE));
+    lock->Pitch=mip->pitch;
+    lock->pBits=mip->pixels+(rect ? rect->top*mip->pitch+rect->left*texture_pixel_bytes(desc->Format) : 0);
+    return D3D_OK;
+}
+static HRESULT WINAPI texture_UnlockRect(IDirect3DTexture9 *iface,UINT index)
+{
+    struct fixture_texture *t=texture_impl(iface);
+    if (index>=t->levels || !t->mip[index].locked) return D3DERR_INVALIDCALL;
+    struct texture_level *mip=t->mip+index;
+    mip->locked=FALSE;
+    if (!mip->readonly) mip->dirty=TRUE;
+    return D3D_OK;
+}
+static HRESULT WINAPI surface_LockRect(IDirect3DSurface9 *iface,D3DLOCKED_RECT *out,const RECT *rect,DWORD flags)
+{
+    struct fixture_surface *s=surface_impl(iface);
+    if (!s->texture) return D3DERR_INVALIDCALL;
+    return texture_LockRect(&s->texture->iface,s->level,out,rect,flags);
+}
+static HRESULT WINAPI surface_UnlockRect(IDirect3DSurface9 *iface)
+{
+    struct fixture_surface *s=surface_impl(iface);
+    if (!s->texture) return D3DERR_INVALIDCALL;
+    return texture_UnlockRect(&s->texture->iface,s->level);
+}
+static UINT WINAPI device_GetAvailableTextureMem(IDirect3DDevice9 *iface)
+{ return TEXTURE_BUDGET-device_impl(iface)->texture_bytes; }
+
+static HRESULT WINAPI device_CreateTexture(IDirect3DDevice9 *iface,UINT width,UINT height,UINT levels,
+        DWORD usage,D3DFORMAT format,D3DPOOL pool,IDirect3DTexture9 **out,HANDLE *shared)
+{
+    if (!out) return D3DERR_INVALIDCALL;
+    *out=NULL;
+    struct fixture_device *dev=device_impl(iface);
+    if (!width || !height || width>4096 || height>4096 || (UINT)pool>D3DPOOL_SCRATCH ||
+        (usage&D3DUSAGE_DYNAMIC && pool!=D3DPOOL_DEFAULT)) return D3DERR_INVALIDCALL;
+    UINT bytes=texture_pixel_bytes(format);
+    if (!bytes || shared || (usage&~D3DUSAGE_DYNAMIC)) return D3DERR_NOTAVAILABLE;
+    UINT max_levels=1;
+    for (UINT d=width>height ? width : height;d>1;d>>=1) ++max_levels;
+    if (!levels) levels=max_levels;
+    if (levels>max_levels || levels>TEXTURE_LEVELS) return D3DERR_INVALIDCALL;
+    struct fixture_texture *t=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*t));
+    if (!t) return E_OUTOFMEMORY;
+    t->iface.lpVtbl=&texture_vtbl;
+    t->levels=levels;
+    t->device=dev;
+    for (UINT i=0;i<levels;++i) {
+        struct texture_level *mip=t->mip+i;
+        mip->surface.iface.lpVtbl=&surface_vtbl;
+        mip->surface.texture=t;
+        mip->surface.device=dev;
+        mip->surface.level=i;
+        mip->surface.desc=(D3DSURFACE_DESC){format,D3DRTYPE_SURFACE,usage,pool,D3DMULTISAMPLE_NONE,0,width,height};
+        mip->pitch=(width*bytes+3)&~3u;
+        t->allocation+=mip->pitch*height;
+        if (width>1) width>>=1;
+        if (height>1) height>>=1;
+    }
+    if (t->allocation>TEXTURE_BUDGET-dev->texture_bytes) {
+        HeapFree(GetProcessHeap(),0,t);
+        return D3DERR_OUTOFVIDEOMEMORY;
+    }
+    dev->texture_bytes+=t->allocation;
+    texture_AddRef(&t->iface);
+    *out=&t->iface;
+    return D3D_OK;
+}
+static struct fixture_texture *owned_texture(struct fixture_device *dev,IDirect3DBaseTexture9 *texture)
+{
+    if (!texture || (const void *)texture->lpVtbl!=&texture_vtbl) return NULL;
+    struct fixture_texture *t=texture_impl((IDirect3DTexture9 *)texture);
+    return t->device==dev ? t : NULL;
+}
+static HRESULT WINAPI device_SetTexture(IDirect3DDevice9 *iface,DWORD stage,IDirect3DBaseTexture9 *base)
+{
+    struct fixture_device *dev=device_impl(iface);
+    struct fixture_texture *t=owned_texture(dev,base);
+    if (stage) return D3DERR_INVALIDCALL;
+    if (base && (!t || t->mip[0].surface.desc.Pool>D3DPOOL_MANAGED)) return D3DERR_INVALIDCALL;
+    bind_texture(dev,t);
+    return D3D_OK;
+}
+static HRESULT WINAPI device_GetTexture(IDirect3DDevice9 *iface,DWORD stage,IDirect3DBaseTexture9 **out)
+{
+    if (!out || stage) return D3DERR_INVALIDCALL;
+    struct fixture_texture *t=device_impl(iface)->texture;
+    *out=(IDirect3DBaseTexture9 *)t;
+    if (t) texture_AddRef(&t->iface);
+    return D3D_OK;
+}
+static HRESULT WINAPI device_UpdateTexture(IDirect3DDevice9 *iface,IDirect3DBaseTexture9 *src,
+        IDirect3DBaseTexture9 *dst)
+{
+    struct fixture_device *dev=device_impl(iface);
+    struct fixture_texture *a=owned_texture(dev,src),*b=owned_texture(dev,dst);
+    if (!a || !b || a->mip[0].surface.desc.Pool!=D3DPOOL_SYSTEMMEM ||
+        b->mip[0].surface.desc.Pool!=D3DPOOL_DEFAULT || a->levels<b->levels) return D3DERR_INVALIDCALL;
+    UINT start=a->levels-b->levels;
+    for (UINT i=0;i<b->levels;++i) {
+        struct texture_level *s=a->mip+start+i,*d=b->mip+i;
+        if (s->locked || d->locked || s->surface.desc.Width!=d->surface.desc.Width ||
+            s->surface.desc.Height!=d->surface.desc.Height || s->surface.desc.Format!=d->surface.desc.Format)
+            return D3DERR_INVALIDCALL;
+        if (s->pixels && !allocate_level(d)) return D3DERR_OUTOFVIDEOMEMORY;
+    }
+    for (UINT i=0;i<b->levels;++i) {
+        struct texture_level *s=a->mip+start+i,*d=b->mip+i;
+        if (!s->pixels) continue;
+        __movsb(d->pixels,s->pixels,d->pitch*d->surface.desc.Height);
+        d->dirty=TRUE;
+    }
+    return D3D_OK;
+}

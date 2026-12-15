@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
  * As in Wine, implicit D3D9 surfaces can have zero external references.
  * Keep their COM identities in the owning device and pin it on 0 -> 1. */
+static ULONG WINAPI texture_AddRef(IDirect3DTexture9 *);
+static ULONG WINAPI texture_Release(IDirect3DTexture9 *);
+static HRESULT WINAPI texture_QueryInterface(IDirect3DTexture9 *,REFIID,void **);
 static const IDirect3DSurface9Vtbl surface_vtbl;
 static const IDirect3DSwapChain9Vtbl swap_vtbl;
 
@@ -32,14 +35,20 @@ static ULONG WINAPI surface_AddRef(IDirect3DSurface9 *iface)
 {
     struct fixture_surface *s=surface_impl(iface);
     LONG refs=InterlockedIncrement(&s->refs);
-    if (refs==1) device_AddRef(&s->device->iface);
+    if (refs==1) {
+        if (s->texture) texture_AddRef((IDirect3DTexture9 *)s->texture);
+        else device_AddRef(&s->device->iface);
+    }
     return refs;
 }
 static ULONG WINAPI surface_Release(IDirect3DSurface9 *iface)
 {
     struct fixture_surface *s=surface_impl(iface);
     LONG refs=InterlockedDecrement(&s->refs);
-    if (!refs) device_Release(&s->device->iface);
+    if (!refs) {
+        if (s->texture) texture_Release((IDirect3DTexture9 *)s->texture);
+        else device_Release(&s->device->iface);
+    }
     return refs;
 }
 static HRESULT WINAPI surface_QueryInterface(IDirect3DSurface9 *iface,REFIID iid,void **out)
@@ -62,6 +71,7 @@ static HRESULT WINAPI surface_GetDevice(IDirect3DSurface9 *iface,IDirect3DDevice
 static HRESULT WINAPI surface_GetContainer(IDirect3DSurface9 *iface,REFIID iid,void **out)
 {
     struct fixture_surface *s=surface_impl(iface);
+    if (s->texture) return texture_QueryInterface((IDirect3DTexture9 *)s->texture,iid,out);
     if (s==&s->device->depth) return device_QueryInterface(&s->device->iface,iid,out);
     return IDirect3DSwapChain9_QueryInterface(&s->device->swap.iface,iid,out);
 }

@@ -2010,6 +2010,44 @@ void start(void)
         IDirect3DSurface9_Release(depth);
         IDirect3DSwapChain9_Release(chain);
         if (FAILED(IDirect3DDevice9_Reset(device,&pp))) ExitProcess(936);
+        IDirect3DTexture9 *tex;
+        IDirect3DBaseTexture9 *bound;
+        IDirect3DSurface9 *level;
+        D3DLOCKED_RECT mapped,again;
+        RECT area={1,0,3,1},outside={0,0,9,1};
+        if (FAILED(IDirect3DDevice9_CreateTexture(device,8,4,0,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&tex,NULL)) ||
+            IDirect3DTexture9_GetLevelCount(tex)!=4 ||
+            FAILED(IDirect3DTexture9_GetLevelDesc(tex,1,&desc)) || desc.Width!=4 || desc.Height!=2 ||
+            desc.Pool!=D3DPOOL_MANAGED || desc.Format!=D3DFMT_A8R8G8B8 ||
+            FAILED(IDirect3DTexture9_GetSurfaceLevel(tex,1,&level)) ||
+            IDirect3DTexture9_LockRect(tex,1,&mapped,&outside,0)!=D3DERR_INVALIDCALL ||
+            FAILED(IDirect3DTexture9_LockRect(tex,1,&mapped,&area,0)) || mapped.Pitch!=16 ||
+            IDirect3DSurface9_LockRect(level,&again,NULL,D3DLOCK_READONLY)!=D3DERR_INVALIDCALL)
+            ExitProcess(937);
+        *(DWORD *)mapped.pBits=0xffaabbcc;
+        if (FAILED(IDirect3DTexture9_UnlockRect(tex,1)) ||
+            FAILED(IDirect3DDevice9_SetTexture(device,0,(IDirect3DBaseTexture9 *)tex)) ||
+            IDirect3DTexture9_Release(tex)!=1 ||
+            FAILED(IDirect3DSurface9_LockRect(level,&mapped,NULL,D3DLOCK_READONLY)) ||
+            ((DWORD *)mapped.pBits)[1]!=0xffaabbcc || FAILED(IDirect3DSurface9_UnlockRect(level)) ||
+            IDirect3DSurface9_Release(level)!=0 ||
+            FAILED(IDirect3DDevice9_GetTexture(device,0,&bound)) || bound!=(IDirect3DBaseTexture9 *)tex ||
+            FAILED(IDirect3DDevice9_Reset(device,&pp))) ExitProcess(938);
+        if (FAILED(IDirect3DTexture9_LockRect(tex,1,&mapped,NULL,D3DLOCK_READONLY)) ||
+            ((DWORD *)mapped.pBits)[1]!=0xffaabbcc || FAILED(IDirect3DTexture9_UnlockRect(tex,1)) ||
+            IDirect3DBaseTexture9_Release(bound) ||
+            FAILED(IDirect3DDevice9_GetTexture(device,0,&bound)) || bound) ExitProcess(939);
+        IDirect3DTexture9 *src,*dst;
+        if (FAILED(IDirect3DDevice9_CreateTexture(device,3,2,1,0,D3DFMT_L8,D3DPOOL_SYSTEMMEM,&src,NULL)) ||
+            FAILED(IDirect3DDevice9_CreateTexture(device,3,2,1,D3DUSAGE_DYNAMIC,D3DFMT_L8,D3DPOOL_DEFAULT,&dst,NULL)) ||
+            FAILED(IDirect3DTexture9_LockRect(src,0,&mapped,NULL,0)) || mapped.Pitch!=4 ||
+            IDirect3DDevice9_Reset(device,&pp)!=D3DERR_INVALIDCALL) ExitProcess(940);
+        ((BYTE *)mapped.pBits)[mapped.Pitch+2]=0x72;
+        if (FAILED(IDirect3DTexture9_UnlockRect(src,0)) ||
+            FAILED(IDirect3DDevice9_UpdateTexture(device,(IDirect3DBaseTexture9 *)src,(IDirect3DBaseTexture9 *)dst)) ||
+            FAILED(IDirect3DTexture9_LockRect(dst,0,&mapped,NULL,D3DLOCK_READONLY)) ||
+            ((BYTE *)mapped.pBits)[mapped.Pitch+2]!=0x72 || FAILED(IDirect3DTexture9_UnlockRect(dst,0)) ||
+            IDirect3DTexture9_Release(src) || IDirect3DTexture9_Release(dst)) ExitProcess(941);
         DWORD blend=0;
         const struct { FLOAT x,y,z,w; DWORD color; } tri[]={
             {0,0,0.5f,1,0x80ff0000},{15,0,0.5f,1,0x80ff0000},{0,15,0.5f,1,0x80ff0000}};
@@ -2028,7 +2066,7 @@ void start(void)
                 FAILED(IDirect3DDevice9_EndScene(device))) ExitProcess(27);
             if (FAILED(IDirect3DDevice9_Present(device,NULL,NULL,NULL,NULL))) ExitProcess(28);
         }
-        IDirect3DDevice9_Release(device);
+        if (IDirect3DDevice9_Release(device)) ExitProcess(942);
         DestroyWindow(hwnd);
     }
     IDirect3D9_Release(d3d);

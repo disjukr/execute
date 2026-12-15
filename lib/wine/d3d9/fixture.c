@@ -72,6 +72,8 @@ struct fixture_surface {
     LONG refs;
     struct fixture_device *device;
     D3DSURFACE_DESC desc;
+    struct fixture_texture *texture;
+    UINT level;
 };
 struct fixture_swap {
     IDirect3DSwapChain9 iface;
@@ -98,6 +100,8 @@ struct fixture_device {
     struct fixture_swap swap;
     struct fixture_surface back[3],depth;
     BOOL depth_bound;
+    struct fixture_texture *texture;
+    UINT texture_cursor,texture_bytes;
     UINT stream_offset,stream_stride,external_buffers;
     struct fixture_buffer *stream,*indices,*buffers[BUFFER_KIND_COUNT][LEGACY_BUFFER_SLOTS];
 };
@@ -167,6 +171,7 @@ static void bind_buffer(struct fixture_buffer **binding,struct fixture_buffer *n
     *binding=new;
     if (previous && previous!=new && !previous->refs) destroy_buffer(previous);
 }
+static void bind_texture(struct fixture_device *,struct fixture_texture *);
 static ULONG WINAPI device_Release(IDirect3DDevice9 *iface)
 {
     struct fixture_device *device=device_impl(iface);
@@ -174,6 +179,7 @@ static ULONG WINAPI device_Release(IDirect3DDevice9 *iface)
     if (!refs) {
         bind_buffer(&device->stream,NULL);
         bind_buffer(&device->indices,NULL);
+        bind_texture(device,NULL);
         legacy_send(device->hwnd,(struct legacy_request){.command=LEGACY_CLOSE,.resource=device->target});
         IDirect3D9_Release(device->parent);
         HeapFree(GetProcessHeap(),0,device);
@@ -198,6 +204,7 @@ static HRESULT WINAPI device_GetDirect3D(IDirect3DDevice9 *iface,IDirect3D9 **ou
 }
 #include "d3d9-adapter.h"
 #include "d3d9-surface.h"
+#include "d3d9-texture.h"
 
 /* Windowed DISCARD supports the desktop's X8 surface and a single D24S8
  * attachment. Compute implicit fields before contacting the renderer and
@@ -561,6 +568,7 @@ static HRESULT WINAPI device_Reset(IDirect3DDevice9 *iface,D3DPRESENT_PARAMETERS
     const UINT next=legacy_send(device->hwnd,(struct legacy_request){.command=LEGACY_RESET,.resource=device->target,.width=width,.height=height,.color=swap_options(&p)});
     if (next<=device->target || next>=LEGACY_VERTEX_TOKEN_FIRST)
         return next>LEGACY_BUFFER_TOKEN_LAST ? legacy_status(next) : D3DERR_INVALIDCALL;
+    bind_texture(device,NULL);
     device->target=next;
     bind_surfaces(device,&p);
     device->strip_attested=device->scissor_attested=device->viewport_attested=FALSE;

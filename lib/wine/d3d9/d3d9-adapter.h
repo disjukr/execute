@@ -53,11 +53,13 @@ static HRESULT WINAPI factory_CheckDeviceType(IDirect3D9 *iface,UINT adapter,D3D
     return back==D3DFMT_UNKNOWN || back==display ? D3D_OK : D3DERR_NOTAVAILABLE;
 }
 
+static UINT texture_pixel_bytes(D3DFORMAT format);
 static HRESULT WINAPI factory_CheckDeviceFormat(IDirect3D9 *iface,UINT adapter,D3DDEVTYPE type,
         D3DFORMAT fmt,DWORD usage,D3DRESOURCETYPE resource,D3DFORMAT check)
 {
     if (adapter) return D3DERR_INVALIDCALL;
     if (type!=D3DDEVTYPE_HAL || fmt!=D3DFMT_X8R8G8B8) return D3DERR_NOTAVAILABLE;
+    if (resource==D3DRTYPE_TEXTURE && !(usage&~D3DUSAGE_DYNAMIC) && texture_pixel_bytes(check)) return D3D_OK;
     if (usage==D3DUSAGE_QUERY_POSTPIXELSHADER_BLENDING &&
         (resource==D3DRTYPE_TEXTURE || resource==D3DRTYPE_SURFACE) && check==fmt) return D3D_OK;
     if (resource==D3DRTYPE_SURFACE) {
@@ -115,6 +117,11 @@ static HRESULT WINAPI factory_GetDeviceCaps(IDirect3D9 *iface,UINT adapter,D3DDE
         D3DPBLENDCAPS_DESTCOLOR|D3DPBLENDCAPS_INVDESTCOLOR|D3DPBLENDCAPS_DESTALPHA|D3DPBLENDCAPS_INVDESTALPHA;
     caps->SrcBlendCaps=caps->DestBlendCaps|D3DPBLENDCAPS_SRCALPHASAT;
     caps->ZCmpCaps=D3DPCMPCAPS_LESSEQUAL;
+    caps->Caps2=D3DCAPS2_DYNAMICTEXTURES;
+    caps->DevCaps|=D3DDEVCAPS_TEXTUREVIDEOMEMORY;
+    caps->MaxTextureWidth=caps->MaxTextureHeight=caps->MaxTextureAspectRatio=4096;
+    caps->TextureCaps=D3DPTEXTURECAPS_ALPHA|D3DPTEXTURECAPS_MIPMAP;
+    caps->MaxTextureBlendStages=caps->MaxSimultaneousTextures=1;
     caps->MaxPrimitiveCount=65536/48;
     caps->MaxVertexIndex=65536/20-1;
     caps->MaxStreams=1;
