@@ -416,6 +416,14 @@ static HRESULT WINAPI device_TestCooperativeLevel(IDirect3DDevice9 *iface)
     const struct fixture_device *device=device_impl(iface);
     return legacy_status(legacy_send(device->hwnd,(struct legacy_request){.command=LEGACY_STATUS,.resource=device->target}));
 }
+/* Runtime buffers are guest allocations. Lock, create and bind never use
+ * the swap chain. The target is checked on upload/draw, on scene boundaries
+ * and on explicit TestCooperativeLevel. The narrow fixture also checks
+ * capability revocation on each state access. */
+static HRESULT check_local_access(IDirect3DDevice9 *iface)
+{
+    return D3D9_RUNTIME ? D3D_OK : device_TestCooperativeLevel(iface);
+}
 static ULONG buffer_addref(struct fixture_buffer *buffer)
 {
     const ULONG refs=InterlockedIncrement(&buffer->refs);
@@ -463,7 +471,7 @@ static HRESULT buffer_lock(struct fixture_buffer *buffer,UINT offset,UINT size,v
         ((flags&D3DLOCK_READONLY) && ((flags&(D3DLOCK_NOOVERWRITE|D3DLOCK_DISCARD)) ||
                                       (buffer->usage&D3DUSAGE_WRITEONLY))) ||
         ((flags&D3DLOCK_DISCARD) && !(buffer->usage&D3DUSAGE_DYNAMIC))) return D3DERR_INVALIDCALL;
-    const HRESULT status=device_TestCooperativeLevel(&buffer->owner->iface);
+    const HRESULT status=check_local_access(&buffer->owner->iface);
     if (FAILED(status)) return status;
     /* Wine's buffer_map increments map_count for nested read access.
      * Keep the same storage until the matching final Unlock. */
@@ -550,7 +558,7 @@ static HRESULT WINAPI index_GetDesc(IDirect3DIndexBuffer9 *iface,D3DINDEXBUFFER_
 static HRESULT create_buffer(struct fixture_device *device,UINT size,DWORD usage,D3DPOOL pool,enum fixture_buffer_kind kind,
         struct fixture_buffer **out)
 {
-    const HRESULT status=device_TestCooperativeLevel(&device->iface);
+    const HRESULT status=check_local_access(&device->iface);
     if (FAILED(status)) return status;
     if (!size || (UINT)pool>D3DPOOL_SYSTEMMEM ||
         ((usage&D3DUSAGE_DYNAMIC) && pool==D3DPOOL_MANAGED) ||
@@ -628,7 +636,7 @@ static HRESULT WINAPI device_SetStreamSource(IDirect3DDevice9 *iface,UINT stream
 {
     struct fixture_device *device=device_impl(iface);
     if (stream) return D3DERR_INVALIDCALL;
-    const HRESULT status=device_TestCooperativeLevel(iface);
+    const HRESULT status=check_local_access(iface);
     if (FAILED(status)) return status;
     if (device->recording) {
         if (buffer && (!find_owned_buffer(device,VERTEX_BUFFER,buffer) || offset%4 || stride>256 ||
@@ -683,7 +691,7 @@ static HRESULT WINAPI device_DrawPrimitive(IDirect3DDevice9 *iface,D3DPRIMITIVET
 static HRESULT WINAPI device_SetIndices(IDirect3DDevice9 *iface,IDirect3DIndexBuffer9 *input)
 {
     struct fixture_device *device=device_impl(iface);
-    const HRESULT status=device_TestCooperativeLevel(iface);
+    const HRESULT status=check_local_access(iface);
     if (FAILED(status)) return status;
     struct fixture_buffer *buffer=input ? find_owned_buffer(device,INDEX_BUFFER,input) : NULL;
     if (input && !buffer) return D3DERR_INVALIDCALL;
@@ -861,7 +869,7 @@ static HRESULT WINAPI device_GetTransform(IDirect3DDevice9 *iface,D3DTRANSFORMST
 }
 static HRESULT require_scissor(struct fixture_device *device)
 {
-    if (device->scissor_attested) return device_TestCooperativeLevel(&device->iface);
+    if (device->scissor_attested) return check_local_access(&device->iface);
     const HRESULT hr=legacy_status(legacy_send(device->hwnd,(struct legacy_request){
         .command=LEGACY_SCISSOR,.resource=device->target}));
     if (SUCCEEDED(hr)) device->scissor_attested=TRUE;
@@ -871,6 +879,9 @@ static HRESULT set_scissor(struct fixture_device *device,const RECT *rect,DWORD 
 {
     const HRESULT admitted=require_scissor(device);
     if (FAILED(admitted)) return admitted;
+    if (D3D9_RUNTIME && device->state.rs[D3DRS_SCISSORTESTENABLE]==enabled &&
+        device->scissor.left==rect->left && device->scissor.top==rect->top &&
+        device->scissor.right==rect->right && device->scissor.bottom==rect->bottom) return D3D_OK;
     const struct legacy_scissor state={!!enabled,*rect};
     const HRESULT hr=legacy_status(legacy_send(device->hwnd,(struct legacy_request){
         .command=LEGACY_SCISSOR,.resource=device->target,.width=sizeof(state),.bytes=sizeof(state),
@@ -908,7 +919,7 @@ static HRESULT color_write(struct fixture_device *device,UINT mode,DWORD mask)
 #include "d3d9-state.h"
 static HRESULT require_viewport(struct fixture_device *device)
 {
-    if (device->viewport_attested) return device_TestCooperativeLevel(&device->iface);
+    if (device->viewport_attested) return check_local_access(&device->iface);
     const HRESULT hr=legacy_status(legacy_send(device->hwnd,(struct legacy_request){
         .command=LEGACY_VIEWPORT,.resource=device->target}));
     if (SUCCEEDED(hr)) device->viewport_attested=TRUE;
@@ -931,6 +942,9 @@ static HRESULT WINAPI device_SetViewport(IDirect3DDevice9 *iface,const D3DVIEWPO
     }
     const HRESULT admitted=require_viewport(device);
     if (FAILED(admitted)) return admitted;
+    if (D3D9_RUNTIME && device->viewport.X==vp.X && device->viewport.Y==vp.Y &&
+        device->viewport.Width==vp.Width && device->viewport.Height==vp.Height &&
+        device->viewport.MinZ==vp.MinZ && device->viewport.MaxZ==vp.MaxZ) return D3D_OK;
     const struct legacy_viewport payload={vp.X,vp.Y,vp.Width,vp.Height};
     const HRESULT hr=legacy_status(legacy_send(device->hwnd,(struct legacy_request){
         .command=LEGACY_VIEWPORT,.resource=device->target,.width=sizeof(payload),.bytes=sizeof(payload),
