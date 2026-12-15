@@ -1,5 +1,5 @@
 /*
- * Opt-in windowed swapchain with one retained, same-device sequential buffer.
+ * Opt-in windowed swapchain with one same-device buffer.
  * SDK lifetime and identity follow the corresponding Wine 11.23 DXGI
  * swapchain methods; browser ownership and raster presentation are local.
  * SPDX-License-Identifier: LGPL-2.1-or-later
@@ -151,9 +151,16 @@ static HRESULT create_window_swapchain(IDXGIFactory1 *factory,IUnknown *unknown,
 {
     if (!unknown || !desc || !desc->OutputWindow || !desc->BufferCount) return DXGI_ERROR_INVALID_CALL;
     if (!desc->Windowed || desc->BufferCount!=1 || desc->BufferUsage!=DXGI_USAGE_RENDER_TARGET_OUTPUT ||
-        desc->SwapEffect!=DXGI_SWAP_EFFECT_SEQUENTIAL || desc->Flags || desc->SampleDesc.Count!=1 ||
-        desc->SampleDesc.Quality || !desc->BufferDesc.Width || !desc->BufferDesc.Height ||
-        desc->BufferDesc.Width>128 || desc->BufferDesc.Height>128 || desc->BufferDesc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM ||
+        desc->Flags || desc->SampleDesc.Count!=1 || desc->SampleDesc.Quality ||
+        !desc->BufferDesc.Width || !desc->BufferDesc.Height ||
+#ifdef EXECUTE_DXGI_RUNTIME
+        (desc->SwapEffect!=DXGI_SWAP_EFFECT_SEQUENTIAL && desc->SwapEffect!=DXGI_SWAP_EFFECT_DISCARD) ||
+        desc->BufferDesc.Width>GRAPHICS_RENDER_TARGET_MAX_EDGE || desc->BufferDesc.Height>GRAPHICS_RENDER_TARGET_MAX_EDGE ||
+        (desc->BufferDesc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM && desc->BufferDesc.Format!=DXGI_FORMAT_R8G8B8A8_UNORM) ||
+#else
+        desc->SwapEffect!=DXGI_SWAP_EFFECT_SEQUENTIAL || desc->BufferDesc.Width>128 || desc->BufferDesc.Height>128 ||
+        desc->BufferDesc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM ||
+#endif
         desc->BufferDesc.RefreshRate.Numerator || desc->BufferDesc.RefreshRate.Denominator>1 ||
         desc->BufferDesc.ScanlineOrdering!=DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED ||
         desc->BufferDesc.Scaling!=DXGI_MODE_SCALING_UNSPECIFIED)
