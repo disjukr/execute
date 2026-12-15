@@ -60,11 +60,9 @@ async function click(call, x, y) {
 }
 
 function powerShellPrompt(lines) {
-  // PowerShell may print a startup diagnostic in the gap after the
-  // banner. Do not time that long line as the short default prompt.
+  // A PSReadLine startup diagnostic must not be accepted as a prompt.
   const prompt = lines.at(-1);
-  const initial = lines.length === 3 || (lines.length === 4 && lines[2].end > lines[1].end);
-  return initial && lines[2].top - lines[1].bottom > 12 &&
+  return lines.length === 3 && lines[2].top - lines[1].bottom > 12 &&
     prompt.end > 40 && prompt.end < lines[1].end && {prompt};
 }
 

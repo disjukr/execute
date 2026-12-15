@@ -68,6 +68,9 @@ The third also clicks the XAML new-tab button, verifies a different result
 in the second shell, scrolls through `1..42`, and switches between both tabs.
 It checks that closing the second tab preserves the first shell and that
 the first shell still responds. It assumes the standard top tab strip at 96 DPI.
+The tests redirect roaming AppData to a temporary directory. Both PowerShell
+tests verify the commands saved by PSReadLine there. The directory is removed
+after each run.
 All three require WebGPU. Set `EXECUTE_TEST_STARTUP=timing` for the prompt
 and interaction timings or `EXECUTE_TEST_STARTUP=profile` for worker details.
 

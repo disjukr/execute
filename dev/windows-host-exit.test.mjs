@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { cp, mkdtemp, readFile, rm, stat, statfs, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -133,6 +133,7 @@ try {
   if (probe && process.env.EXECUTE_TEST_GUEST_ARGS)
     process.env.EXECUTE_WINDOWS_ARGS = process.env.EXECUTE_TEST_GUEST_ARGS;
   process.env.EXECUTE_WINDOWS_WRITE_ROOT = scratch;
+  if (terminalUI) process.env.EXECUTE_WINDOWS_PRIVATE_ROAMING = "1";
   let publicDir = process.env.EXECUTE_TEST_PUBLIC_DIR && resolve(process.env.EXECUTE_TEST_PUBLIC_DIR);
   if (startup?.detailed) {
     await instrumentWorkers(publicDir ?? resolve(root, hostConfig.publicDir ?? "public"), fixture("profile"));
@@ -362,6 +363,15 @@ try {
   if (terminalUI) {
     const { checkTerminal } = await import("./windows-terminal-ui.mjs");
     await checkTerminal({ call, evaluate, poll, guestTimeoutMs, url, startup, powerShell: terminalPowerShell, tabs: terminalTabs });
+    if (terminalPowerShell) {
+      const roots = (await readdir(scratch)).filter(name => name.startsWith("roaming-"));
+      assert.equal(roots.length, 1);
+      const history = await readFile(join(scratch, roots[0], "Microsoft", "Windows",
+        "PowerShell", "PSReadLine", "ConsoleHost_history.txt"), "utf8");
+      const commands = history.replace(/^\uFEFF/, "").split(/\r?\n/);
+      for (const command of ["6*7", "cmd /d /c echo 42", ...(terminalTabs ? ["8*9", "9*9"] : [])])
+        assert.ok(commands.includes(command), "Missing PSReadLine history entry for " + command);
+    }
     assert.deepEqual(exceptions, []);
   } else if (calculatorHandoff) {
     startup?.mark("start");
