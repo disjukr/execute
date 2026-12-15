@@ -5,12 +5,12 @@ void start(void)
 {
     if (GetModuleHandleA("d3d9.dll") || LoadLibraryA("d3d9.dll") || GetLastError()!=ERROR_MOD_NOT_FOUND)
         ExitProcess(1);
-    if (GetProcAddress(GetModuleHandleA("kernel32.dll"),"IsBadCodePtr") || GetLastError()!=ERROR_PROC_NOT_FOUND)
+    if (GetProcAddress(GetModuleHandleA("kernel32.dll"),"GetLargePageMinimum") || GetLastError()!=ERROR_PROC_NOT_FOUND)
         ExitProcess(2);
     switch (*GetCommandLineA()) {
         case 'd': Direct3DCreate9(32); break;
         case 'o': SysAllocString(L""); break;
-        case 'k': IsBadCodePtr(NULL); break;
+        case 'k': GetLargePageMinimum(); break;
         default: ExitProcess(42);
     }
     ExitProcess(3);

@@ -504,6 +504,9 @@ static void check_offered_memory(void)
         VirtualAlloc(mem+page,page,MEM_RESET,PAGE_READWRITE)!=mem+page ||
         ReclaimVirtualMemory(mem+page,page) || bytes[page]!=34)
         ExitProcess(2080);
+    if (IsBadReadPtr(mem,2*page) || !IsBadWritePtr(mem,2*page) ||
+        IsBadWritePtr(mem+page,page) || IsBadCodePtr((FARPROC)mem) ||
+        !IsBadReadPtr((void *)(UINT_PTR)-2,8) || IsBadWritePtr(NULL,0)) ExitProcess(2099);
     if (!VirtualProtect(mem,page,PAGE_READWRITE,&old) ||
         OfferVirtualMemory(mem,2*page,VmOfferPriorityBelowNormal) ||
         !VirtualFree(mem,page,MEM_DECOMMIT) || ReclaimVirtualMemory(mem,page)!=ERROR_INVALID_PARAMETER ||

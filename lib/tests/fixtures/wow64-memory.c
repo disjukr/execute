@@ -34,9 +34,14 @@ void start(void)
     BYTE *p=VirtualAlloc(NULL,8192,MEM_RESERVE,PAGE_READWRITE);
     if (!p || (ULONG_PTR)p>=0x80000000u || ((ULONG_PTR)p&0xffff)) ExitProcess(5);
     if (VirtualAlloc(p+4096,4096,MEM_COMMIT,PAGE_READWRITE)!=p+4096) ExitProcess(6);
+    if (IsBadReadPtr(NULL,0) || IsBadWritePtr(NULL,0) || !IsBadReadPtr(NULL,1) ||
+        !IsBadWritePtr(NULL,1) || !IsBadCodePtr(NULL) || IsBadCodePtr((FARPROC)(p+4096)) ||
+        IsBadWritePtr(p+4096,4096) || !IsBadReadPtr(p+4095,2) ||
+        !IsBadWritePtr(p+4095,2) || !IsBadReadPtr(p+4096,0xffffffff)) ExitProcess(18);
     p[8191]=42;
     DWORD old;
     if (!VirtualProtect(p+4096,4096,PAGE_READONLY,&old) || old!=PAGE_READWRITE) ExitProcess(7);
+    if (!IsBadWritePtr(p+4096,1) || IsBadReadPtr(p+4096,4096) || p[8191]!=42) ExitProcess(19);
     if (VirtualQuery(p+8191,&query.info,sizeof(query))!=sizeof(query.info) ||
         query.info.BaseAddress!=p+4096 || query.info.AllocationBase!=p ||
         query.info.RegionSize!=4096 || query.info.Protect!=PAGE_READONLY ||

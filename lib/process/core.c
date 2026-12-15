@@ -2628,6 +2628,13 @@ static void dispatch_guest_breakpoint(void);
 static uint64_t wine_leaf(unsigned service, uint64_t a, uint64_t b, uint64_t c, uint64_t d)
 {
     switch (service) {
+    /* Wine kernel32/virtual.c probes the first and last byte and each
+     * page between them under SEH. Ask the guest page tables for the
+     * same access without touching page contents or raising a host trap.
+     * IsBadCodePtr tests one readable byte, including a data page. */
+    case BAD_READ_PTR: return b && !guest_can_access(a,b,READ);
+    case BAD_WRITE_PTR: return b && !guest_can_access(a,b,READ|WRITE);
+    case BAD_CODE_PTR: return !guest_can_access(a,1,READ);
     case GET_HEAP: return process_heap_handle();
     case HEAP_ALLOC: return heap_alloc(a,b,c);
     case HEAP_REALLOC: return heap_realloc(a,b,c,d);
@@ -2655,6 +2662,10 @@ static int wow64_leaf_call(void)
     if (bytes) {
         if (address+bytes>UINT32_MAX+1ull) guest_fault(address,READ);
         guest_read(args,address,bytes);
+    }
+    if ((service==BAD_READ_PTR || service==BAD_WRITE_PTR) && (uint64_t)args[0]+args[1]>UINT32_MAX+1ull) {
+        regs.gpr[0]=1;
+        return 0;
     }
     uint64_t result=wine_leaf(service,args[0],args[1],args[2],args[3]);
     /* Preserve the host adapter's ptr32 overflow check for pointer results. */

@@ -849,7 +849,10 @@
     ["EnumResourceNamesExW","kernelbase.EnumResourceNamesExW"],
     ["GlobalMemoryStatus","kernelbase.GlobalMemoryStatus"],
     ["GetFileAttributesA","kernelbase.GetFileAttributesA"],
-    ["SetFileAttributesA","kernelbase.SetFileAttributesA"]
+    ["SetFileAttributesA","kernelbase.SetFileAttributesA"],
+    ["IsBadReadPtr","code"],
+    ["IsBadWritePtr","code"],
+    ["IsBadCodePtr","code"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
