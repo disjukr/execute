@@ -1,13 +1,17 @@
 import { readBytes, type ExecuteFileSystem } from "./file-system.js";
 import { prepareLaunch, type ExecuteWindowsPackageData } from "./launch-spec";
+import { packageFolders } from "./package-folders";
+import type { ExecuteRegistry } from "./registry";
 import { stageRegisteredClasses } from "../wine/winrt/package-classes.mjs";
 
 const foundation = "http://schemas.microsoft.com/appx/manifest/foundation/windows10";
 
 /** Use only with an ordered, registered Windows package graph from the host.
- * Never infer package membership from an arbitrary executable's directory. */
+ * Never infer package membership from an arbitrary executable's directory.
+ * Supply the same account's registry to discover its existing package stores. */
 export async function readRegisteredPackage(
   fs: ExecuteFileSystem, executablePath: string, packageFullName: string, searchPaths: readonly string[],
+  account?: { registry: ExecuteRegistry; signal: AbortSignal },
 ): Promise<ExecuteWindowsPackageData> {
   if (!searchPaths.length || searchPaths.length > 129) throw Error("Invalid package search paths.");
   const directories = searchPaths.map(root => {
@@ -45,7 +49,7 @@ export async function readRegisteredPackage(
       flags: property("ResourcePackage") ? 2 : (priority ? 0x20 : 0x10) | (property("Framework") ? 1 : 0), readable: [] };
   }));
   const checked = new Map<string, Promise<boolean>>();
-  const catalog = await stageRegisteredClasses(owner.fullName, executablePath, sources.filter(source => !(source.flags & 2)), path => {
+  const classes = stageRegisteredClasses(owner.fullName, executablePath, sources.filter(source => !(source.flags & 2)), path => {
     let result = checked.get(path);
     if (!result) {
       result = (async () => (fs.probeRead ? await fs.probeRead(path) : await fs.readFile(path)) !== undefined)();
@@ -53,7 +57,10 @@ export async function readRegisteredPackage(
     }
     return result;
   });
-  return { ...pkg, applicationUserModelId, packagePublisher: sources[0].publisher, winrtCatalog: catalog.bytes,
+  const [catalog, folders] = await Promise.all([classes,
+    account && packageFolders(fs, pkg.packageFamilyName, account.registry, account.signal),
+  ]);
+  return { ...pkg, ...folders, applicationUserModelId, packagePublisher: sources[0].publisher, winrtCatalog: catalog.bytes,
     packageDirectories: sources.map(({packageFullName:fullName,packageRoot:path,publisher,flags}) =>
       ({fullName,path,publisher,flags})) };
 }

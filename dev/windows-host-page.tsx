@@ -203,8 +203,10 @@ function HostTest() {
         d3d11Preview: new URLSearchParams(location.search).has("d3d11Preview") ? true : undefined,
         packageData: packageData && catalog ? { ...packageData, winrtCatalog: catalog.bytes } : packageData };
       if (fromPaths && packageData) {
-        delete fileSystem.probeRead;
-        spec.packageData = await readRegisteredPackage(fileSystem, executable, packageData.packageFullName, packagePaths);
+        const resolveStores = new URLSearchParams(location.search).has("packageStores");
+        if (!resolveStores) delete fileSystem.probeRead;
+        spec.packageData = await readRegisteredPackage(fileSystem, executable, packageData.packageFullName, packagePaths,
+          resolveStores ? { registry, signal: scope.signal } : undefined);
       }
       setLaunch({ id, spec, fileSystem, registry, dllSearch, apiSetSchema });
     } catch (problem) { setError(errorMessage(problem)); }

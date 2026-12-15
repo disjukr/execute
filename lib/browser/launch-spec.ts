@@ -45,7 +45,7 @@ export interface ExecuteWindowsPackageData {
 
 export interface LaunchSpec {
   /** Select the limited AMD64 WebGPU D3D11 implementation. The default
-   * enables it for packaged Calculator and Notepad when WebGPU is available.
+   * enables it for packaged Calculator, Notepad and Windows Terminal when WebGPU is available.
    * Set false to keep system graphics for that launch. */
   d3d11Preview?: boolean;
   /** Absolute guest Windows path to the executable. */
@@ -68,7 +68,7 @@ function quoteArgument(arg: string) {
   ) + '"';
 }
 
-function packageDrivePath(input: string, limit = 260) {
+export function packageDrivePath(input: string, limit = 260) {
   const path = windowsPath(input);
   if (path.toLowerCase() !== input.toLowerCase() || path.length >= limit ||
       path.slice(3).split("\\").some(part =>

@@ -220,9 +220,13 @@ try {
     check.searchParams.set("denyWarp", "1");
     url = check.href;
   }
-  if (directCalculator) {
+  // Exercise the registered Apps path with both command-line and default
+  // startup. The interaction tests retain native package metadata coverage.
+  const registeredTerminal = terminalUI && !terminalPanes && !terminalMenu && !terminalTabs;
+  if (directCalculator || registeredTerminal) {
     const direct = new URL(url);
     direct.searchParams.set("registeredPaths", "1");
+    if (registeredTerminal) direct.searchParams.set("packageStores", "1");
     url = direct.href;
   }
   if (process.env.EXECUTE_TEST_D3D11_PREVIEW) {

@@ -76,9 +76,11 @@ menu tests assume the standard top tab strip at 96 DPI. The fifth opens
 two Command Prompts side by side, verifies calculations in both panes,
 recalls a command with Up and Enter, exits the right shell, and checks
 that the left pane expands and still accepts input.
-The tests redirect roaming AppData to a temporary directory, verify commands
-saved there by PSReadLine when running PowerShell and remove the directory
-after each run.
+The first two tests reconstruct the package from its registered search paths,
+manifests and the current user's Shell Folders registry values. The remaining
+tests use the Windows registration provider's full metadata. All of them
+redirect local and roaming AppData into temporary directories, check the
+PSReadLine history when running PowerShell and clean up after each run.
 All five require WebGPU. Set `EXECUTE_TEST_STARTUP=timing` for the prompt
 and interaction timings or `EXECUTE_TEST_STARTUP=profile` for worker details.
 

@@ -50,6 +50,15 @@ The probe verifies read access and returns the current file size when a shared o
 A range read returns a fresh transferable `ArrayBuffer` of at most `count` bytes, shortened at EOF.
 Both return `undefined` for a missing file and reject access failures. The adapter must apply the same path and access rules as `readFile`.
 
+For packaged Windows apps, pass the host's registered package name and ordered
+search paths to `readRegisteredPackage(fs, exe, fullName, paths, { registry, signal })`
+and set the return value as the shortcut's `packageData`. Only use this for an
+executable identified by the host's app registration. The optional fifth argument
+lets Execute check the current account's Local AppData path and use existing
+package directories reported by `fs.stat`. Windows Terminal needs its package
+storage at startup. Hosts with native package data can supply the resolved
+paths directly in `packageData`.
+
 Paths are absolute Windows drive paths. Implement case-insensitive lookup. The EXE starts in its containing directory unless `cwd` is supplied, and can use synchronous `CreateFileA/W`, `ReadFile`, `WriteFile`, and `CloseHandle`. Reuse the same `memoryFileSystem()` instance to retain changes between launches. To retain changes after a page reload, provide a persistent adapter. Windows file sharing checks apply to launches sharing the same adapter in this page.
 
 AMD64 guests can create directories through the optional `createDirectory(path)` provider.

@@ -195,10 +195,11 @@ export function windowsHostPlugin(): Plugin {
       const packageDataFolders = new Map<string, Promise<{ localFolder: string; roamingFolder: string; temporaryFolder: string }>>();
       if (writeRoot && (!(await stat(writeRoot)).isDirectory() || win32.parse(writeRoot).root === writeRoot))
         throw Error("EXECUTE_WINDOWS_WRITE_ROOT must be a non-root test directory");
-      // Keep interactive test profiles (including command history) off
-      // the user's real roaming profile. No registry writes are involved.
+      // Keep command history and package settings in the scratch profile.
+      // Both registry values are overlaid only for this guest.
       const roaming = writeRoot && process.env.EXECUTE_WINDOWS_PRIVATE_ROAMING === "1"
         ? await mkdtemp(win32.join(writeRoot,"roaming-")) : undefined;
+      const local = roaming && writeRoot ? await mkdtemp(win32.join(writeRoot, "local-")) : undefined;
       const registryRoot = process.env.EXECUTE_WINDOWS_REGISTRY_WRITE_ROOT;
       if (registryRoot !== undefined &&
           (!/^Software\\.+/i.test(keyText(registryRoot)) || !registryPathInRoot(registryRoot, registryRoot)))
@@ -413,7 +414,11 @@ export function windowsHostPlugin(): Plugin {
             let folders = packageDataFolders.get(family);
             if (!folders) {
               folders = (async () => {
-                const root = await mkdtemp(win32.join(writeRoot, "execute-package-"));
+                if (!/^[a-z0-9][a-z0-9.-]{2,49}_[a-z0-9]{13}$/.test(family))
+                  throw Error("Invalid registered package family");
+                const root = local ? win32.join(local, "Packages", pkg.packageFamilyName)
+                  : await mkdtemp(win32.join(writeRoot, "execute-package-"));
+                if (local) await mkdir(root, { recursive:true });
                 const localFolder = win32.join(root, "LocalState");
                 const roamingFolder = win32.join(root, "RoamingState");
                 const temporaryFolder = win32.join(root, "TempState");
@@ -473,9 +478,10 @@ export function windowsHostPlugin(): Plugin {
             });
           } else if (operation === "registry/key-info") {
             data = await helper.request({ operation:"registryQueryInfo", hive:mapped, path:key, view });
-          } else if (roaming && read && hive === "HKEY_CURRENT_USER" && keyText(name).toLowerCase() === "appdata" &&
+          } else if (roaming && local && read && hive === "HKEY_CURRENT_USER" && /^(local )?appdata$/i.test(keyText(name)) &&
             /^software\\microsoft\\windows\\currentversion\\explorer\\(?:user )?shell folders$/i.test(key)) {
-            data = {type:1, bytes:Buffer.from(roaming + "\0","utf16le").toString("base64")};
+            const dir = keyText(name).toLowerCase() === "appdata" ? roaming : local;
+            data = {type:1, bytes:Buffer.from(dir + "\0","utf16le").toString("base64")};
           } else data = await helper.request({
             operation: "registry", hive: mapped, path: key, view,
             read, name: read ? keyText(name) : "",
