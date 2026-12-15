@@ -182,6 +182,9 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
         }, guestTimeoutMs);
       }
     };
+    const compose = text => call("Input.imeSetComposition", {
+      text, selectionStart:text.length, selectionEnd:text.length,
+    });
     await focus(panes ? 0.75 : 0.5);
     await typeExpression(call, powerShell ? "6*7" : "set /a 6*7");
     startup?.mark("sent");
@@ -211,7 +214,18 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
       };
       assert.ok(await split(), "the two terminals have a vertical divider");
       assert.equal((await left()).length, 2, "typing in the right pane leaves the left prompt alone");
+      const empty = (await rows()).at(-1);
+      await compose("가");
+      await poll("right pane has inline IME text", async () => {
+        const prompt = (await rows()).at(-1);
+        return prompt?.prefix === empty.prefix && prompt.end >= empty.end + 10;
+      },guestTimeoutMs);
       await focus(0.25);
+      await compose("");
+      await poll("unfocused pane cleared the composition",async () => {
+        const lines = await rows();
+        return matches(lines,2) && Math.abs(lines.at(-1).end-empty.end) < 7;
+      },guestTimeoutMs);
       await typeExpression(call, "set /a 8*9");
       const first = await poll("72 in the left pane", async () => {
         const lines = await left();
@@ -342,9 +356,6 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
     if (!panes && !tabs && !menu) {
       // Exercise Chrome's real composition events. Compare the rendered output
       // with a separate direct commit, including a supplementary character.
-      const compose = text => call("Input.imeSetComposition", {
-        text, selectionStart:text.length, selectionEnd:text.length,
-      });
       const insert = text => call("Input.insertText", {text});
       // CMD can echo two replacement glyphs while the command itself
       // still sees the intact surrogate pair. Align the rightmost glyph
@@ -357,10 +368,22 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
         const before = await rows(true);
         await insert("echo ");
         if (composeText) {
+          // Watch the live TSF preview, including its dashed underline.
+          // A failed EndDraw can blank the viewport until the next commit.
+          const prompt = (label,ready) => poll(label, async () => {
+            const lines=await rows(true), line=lines.at(-1);
+            return lines.length===before.length && line?.prefix===before.at(-1).prefix &&
+              ready(line) && line;
+          },guestTimeoutMs);
+          const initial=await prompt("echo before composition",line=>line.end>before.at(-1).end+24);
           await compose("ㄷ");
+          const first=await prompt("visible Korean preedit",line=>line.end>=initial.end+10);
           await compose("");
+          await prompt("cancelled preedit disappears",line=>line.end<=first.end-10);
           await compose("ㅎ");
           await compose("하");
+          await prompt("replacement syllable in the same cells",line=>
+            Math.abs(line.end-first.end)<=3 && line.pixels!==first.pixels);
           await insert("한");
           await compose("그");
           await insert("글");

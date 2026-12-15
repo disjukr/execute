@@ -8,6 +8,9 @@
 #include <winternl.h>
 #include <olectl.h>
 #include "wine-msctf-list.h"
+#include "../../process/process-services.h"
+
+unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 
 #define TRACE(...) ((void)0)
 #define WARN(...) ((void)0)
@@ -35,6 +38,7 @@ typedef struct {
     DWORD activationCount,flags;
     ITfDocumentMgr *focus;
     HHOOK hook;
+    BOOL bound;
     HWND target;
     DWORD document_id;
     WCHAR high;
@@ -181,6 +185,7 @@ static ITfSourceVtbl source_methods={
 static void ThreadMgr_Destructor(ThreadMgr *manager)
 {
     TlsSetValue(tlsIndex,NULL);
+    if (manager->bound) GuiRequest(NULL,GUI_TSF_INPUT,GUEST_TSF_UNBIND,NULL);
     if (manager->hook) UnhookWindowsHookEx(manager->hook);
     while (!list_empty(&manager->timers))
         cancel_timer(LIST_ENTRY(list_head(&manager->timers),Context,timer_entry));

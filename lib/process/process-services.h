@@ -256,6 +256,7 @@ enum window_service {
     GUI_PROCESS_WINSTATION = 200,
     GUI_USER_OBJECT = 201,
     GUI_IN_SEND_MESSAGE = 202,
+    GUI_TSF_INPUT = 203,
     GUI_OPEN_VISIBLE_CHILD_FIXTURE = 89,
     GUI_UPDOWN_FIXTURE_SEND = 90,
     GUI_OWNER_MODAL_FIXTURE = 91,
@@ -349,6 +350,13 @@ enum guest_message_action {
     GUEST_MESSAGE_SEND = 7,
     GUEST_MESSAGE_RESULT = 8,
     GUEST_MESSAGE_REPLY = 9
+};
+enum guest_tsf_input {
+    GUEST_TSF_BIND = 0,
+    GUEST_TSF_UNBIND = 1,
+    GUEST_TSF_TAKE = 2,
+    GUEST_TSF_MESSAGE = 33522,
+    GUEST_TSF_LIMIT = 32768
 };
 enum guest_ole_text_drop {
     GUEST_OLE_TEXT_DROP_REGISTER = 0,

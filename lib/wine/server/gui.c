@@ -2313,6 +2313,17 @@ static struct window *keyboard_focus(unsigned tid,unsigned hwnd)
     return focus;
 }
 
+/* Match the same live, enabled focus and surface ownership rules for
+ * inline TSF compositions and the ordinary Unicode IME queue. */
+EXPORT("compositionTarget") int composition_target(unsigned tid,unsigned hwnd)
+{
+    struct window *focus=hwnd ? keyboard_focus(tid,hwnd) : NULL;
+    if (!focus || focus->shared->ansi) return 0;
+    result[0]=focus->handle;
+    result[1]=focus->thread->id;
+    return 1;
+}
+
 /* The browser IME has already consumed the physical keys. Deliver the
  * committed result through WM_IME_CHAR. TSF can consume it on the guest
  * UI thread. DefWindowProcW posts WM_CHAR for ordinary controls. */

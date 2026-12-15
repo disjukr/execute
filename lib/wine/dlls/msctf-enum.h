@@ -106,4 +106,5 @@ static HRESULT T##_create(References *items,ULONG pos,T **out) \
 DEFINE_TF_ENUMERATOR(IEnumTfDocumentMgrs,ITfDocumentMgr)
 DEFINE_TF_ENUMERATOR(IEnumTfRanges,ITfRange)
 DEFINE_TF_ENUMERATOR(IEnumTfContextViews,ITfContextView)
+DEFINE_TF_ENUMERATOR(IEnumITfCompositionView,ITfCompositionView)
 #undef DEFINE_TF_ENUMERATOR

@@ -21,6 +21,8 @@ typedef struct {
     ITfContext ITfContext_iface;
     ITfSource source;
     ITfContextView view;
+    ITfContextOwnerCompositionServices compositions;
+    ITfCompositionView *active;
     LONG refCount;
     ITfDocumentMgr *manager; /* weak while on the document stack */
     DWORD document_id;
@@ -66,6 +68,8 @@ static HRESULT WINAPI context_query(ITfContext *iface,REFIID iid,void **out)
     *out=NULL;
     if (IsEqualIID(iid,&IID_IUnknown) || IsEqualIID(iid,&IID_ITfContext)) *out=iface;
     else if (IsEqualIID(iid,&IID_ITfSource)) *out=&ctx->source;
+    else if (IsEqualIID(iid,&IID_ITfContextOwnerCompositionServices) || IsEqualIID(iid,&IID_ITfContextComposition))
+        *out=&ctx->compositions;
     else return E_NOINTERFACE;
     ITfContext_AddRef(iface);
     return S_OK;
@@ -370,8 +374,15 @@ static HRESULT WINAPI in_write_session(ITfContext *iface,TfClientId client,BOOL 
     return S_OK;
 }
 
+#include "msctf-composition.h"
+
 static void disconnect_context(Context *ctx)
 {
+    if (ctx->active) {
+        ITfCompositionView *active=ctx->active;
+        ctx->active=NULL;
+        ITfCompositionView_Release(active);
+    }
     ctx->manager=NULL;
     cancel_timer(ctx);
     while (!list_empty(&ctx->pending)) {
@@ -415,6 +426,7 @@ static HRESULT new_context(DWORD document,TfClientId client,IUnknown *store,ITfC
     ctx->ITfContext_iface.lpVtbl=&context_methods;
     ctx->source.lpVtbl=&source;
     ctx->view.lpVtbl=&view;
+    ctx->compositions.lpVtbl=&composition_methods;
     ctx->refCount=1;
     ctx->document_id=document;
     ctx->client=client;

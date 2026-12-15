@@ -66,8 +66,9 @@ The first command opens a Command Prompt tab and compares the pixels of
 `set /a 6*7` with a separately printed `42`. The second launches without
 arguments and expects Windows PowerShell 5.1 as the default profile. It
 checks the arithmetic result against the output of a child `cmd.exe`.
-Both tests compare a Korean IME composition and an emoji with a direct
-text commit. They also compare the emoji on the input line with the output,
+Both tests check that Korean preedit text appears in place, disappears on
+cancellation and updates as a syllable is composed. They compare committed
+Korean text and an emoji with a direct text commit. They also compare the emoji on the input line with the output,
 cancel a pending command with Ctrl+C and repeat the calculation.
 The third also clicks the XAML new-tab button, verifies a different result
 in the second shell, scrolls through `1..42`, and switches between both tabs.
@@ -76,7 +77,8 @@ the first shell still responds. The fourth drags, maximizes, minimizes and
 restores the window, checks the profile chevron, selects Windows PowerShell
 from the first menu entry and verifies that `8*9` prints `72`. The tab and
 menu tests assume the standard top tab strip at 96 DPI. The fifth opens
-two Command Prompts side by side, verifies calculations in both panes,
+two Command Prompts side by side, changes focus during a Korean composition,
+checks for stale text after cancellation, verifies calculations in both panes,
 recalls a command with Up and Enter, exits the right shell, and checks
 that the left pane expands and still accepts input.
 The first two tests reconstruct the package from its registered search paths,

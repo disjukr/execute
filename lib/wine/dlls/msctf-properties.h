@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
- * Transitory TSF text has a single formatting run. Tracking multiple
- * properties yields a VARIANT containing IEnumTfPropertyValue. */
+ * Tracking multiple properties yields a VARIANT containing IEnumTfPropertyValue.
+ * A composition can cover only part of a transitory document. */
 const GUID GUID_PROP_COMPOSING={0xe12ac060,0xaf15,0x11d2,{0xaf,0xc5,0x00,0x10,0x5a,0x27,0x99,0xb5}};
 
-#define CONTEXT_OBJECT(T,Impl) \
+#define TSF_OBJECT(T,Impl,release) \
 static HRESULT WINAPI Impl##_query(T *iface,REFIID iid,void **out) \
 { \
     if (!out) return E_POINTER; \
@@ -18,8 +18,22 @@ static ULONG WINAPI Impl##_release(T *iface) \
 { \
     Impl *item=(Impl *)iface; \
     ULONG n=InterlockedDecrement(&item->refs); \
-    if (!n) { Context_Release(&item->ctx->ITfContext_iface); free(item); } \
+    if (!n) { release; free(item); } \
     return n; \
+}
+
+#define CONTEXT_OBJECT(T,Impl) TSF_OBJECT(T,Impl,Context_Release(&item->ctx->ITfContext_iface))
+
+typedef struct {
+    ITfCompositionView iface;
+    LONG refs;
+    ITfRange *range;
+} CompositionView;
+TSF_OBJECT(ITfCompositionView,CompositionView,ITfRange_Release(item->range))
+
+static Range *active_range(Context *ctx)
+{
+    return ctx->active ? unsafe_impl_from_ITfRange(((CompositionView *)ctx->active)->range) : NULL;
 }
 
 typedef struct {
@@ -97,14 +111,25 @@ static HRESULT WINAPI property_type(ITfReadOnlyProperty *iface,GUID *out)
 static HRESULT enumerate_ranges(Context *ctx,Range *target,BOOL include,IEnumTfRanges **out)
 {
     *out=NULL;
-    References *items=allocate_refs(1);
+    References *items=allocate_refs(3);
     if (!items) return E_OUTOFMEMORY;
     if (include) {
-        ITfRange *range;
-        HRESULT hr=Range_Constructor(&ctx->ITfContext_iface,target ? target->anchorStart : 0,
-                                    target ? target->anchorEnd : ctx->length,&range);
-        if (FAILED(hr)) { release_refs(items); return hr; }
-        items->values[items->count++]=(IUnknown *)range;
+        DWORD start=target ? target->anchorStart : 0, end=target ? target->anchorEnd : ctx->length;
+        Range *active=active_range(ctx);
+        DWORD cuts[3];
+        unsigned count=0;
+        if (active && start<active->anchorStart && active->anchorStart<end)
+            cuts[count++]=active->anchorStart;
+        if (active && start<active->anchorEnd && active->anchorEnd<end && active->anchorEnd!=active->anchorStart)
+            cuts[count++]=active->anchorEnd;
+        cuts[count++]=end;
+        for (unsigned i=0;i<count;i++) {
+            ITfRange *range;
+            HRESULT hr=Range_Constructor(&ctx->ITfContext_iface,start,cuts[i],&range);
+            if (FAILED(hr)) { release_refs(items); return hr; }
+            items->values[items->count++]=(IUnknown *)range;
+            start=cuts[i];
+        }
     }
     return IEnumTfRanges_create(items,0,out);
 }
@@ -126,7 +151,8 @@ static HRESULT WINAPI property_value(ITfReadOnlyProperty *iface,TfEditCookie ec,
     Properties *p=(Properties *)iface;
     if (!out) return E_INVALIDARG;
     if (!can_read(p->ctx,ec)) return TF_E_NOLOCK;
-    if (!owned_range(p->ctx,range)) return TF_E_NOTOWNEDRANGE;
+    Range *r=owned_range(p->ctx,range);
+    if (!r) return TF_E_NOTOWNEDRANGE;
     PropertyValues *values=malloc(sizeof(*values)+p->count*sizeof(GUID));
     if (!values) return E_OUTOFMEMORY;
     values->iface.lpVtbl=&methods;
@@ -135,7 +161,8 @@ static HRESULT WINAPI property_value(ITfReadOnlyProperty *iface,TfEditCookie ec,
     Context_AddRef(&p->ctx->ITfContext_iface);
     values->pos=0;
     values->count=p->count;
-    values->composing=p->ctx->composing;
+    Range *active=active_range(p->ctx);
+    values->composing=p->ctx->composing && active && r->anchorStart>=active->anchorStart && r->anchorEnd<=active->anchorEnd;
     memcpy(values->ids,p->ids,p->count*sizeof(GUID));
     *out=(VARIANT){0};
     V_VT(out)=VT_UNKNOWN;
@@ -213,13 +240,8 @@ static ITfEditRecord *new_record(Context *ctx,BOOL changed,BOOL selected)
     return &record->iface;
 }
 
-typedef struct {
-    ITfCompositionView iface;
-    LONG refs;
-    Context *ctx;
-} CompositionView;
-CONTEXT_OBJECT(ITfCompositionView,CompositionView)
 #undef CONTEXT_OBJECT
+#undef TSF_OBJECT
 
 static HRESULT WINAPI composition_owner(ITfCompositionView *iface,CLSID *clsid)
 {
@@ -230,9 +252,8 @@ static HRESULT WINAPI composition_owner(ITfCompositionView *iface,CLSID *clsid)
 
 static HRESULT WINAPI composition_range(ITfCompositionView *iface,ITfRange **out)
 {
-    Context *ctx=((CompositionView *)iface)->ctx;
     if (!out) return E_POINTER;
-    return Range_Constructor(&ctx->ITfContext_iface,0,ctx->length,out);
+    return ITfRange_Clone(((CompositionView *)iface)->range,out);
 }
 
 static ITfCompositionView *new_composition(Context *ctx)
@@ -241,7 +262,10 @@ static ITfCompositionView *new_composition(Context *ctx)
         composition_owner,composition_range};
     CompositionView *view=malloc(sizeof(*view));
     if (!view) return NULL;
-    *view=(CompositionView){{&methods},1,ctx};
-    Context_AddRef(&ctx->ITfContext_iface);
+    *view=(CompositionView){{&methods},1,NULL};
+    if (FAILED(Range_Constructor(&ctx->ITfContext_iface,ctx->sel_start,ctx->sel_end,&view->range))) {
+        free(view);
+        return NULL;
+    }
     return &view->iface;
 }

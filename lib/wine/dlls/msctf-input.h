@@ -1,32 +1,6 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
- * Browser composition results enter the ordinary Unicode IME queue. Only
- * offer them to a focused, transitory document on the receiving UI thread. */
-
-static BOOL commit_text(Context *ctx,const WCHAR *text,ULONG length)
-{
-    ITfContextOwnerCompositionSink *sink=ctx->composition_sink;
-    if (!sink || !ctx->manager || ctx->busy) return FALSE;
-    ITfCompositionView *view=new_composition(ctx);
-    if (!view) return FALSE;
-    BOOL accepted=FALSE,committed=FALSE;
-    ctx->busy=TRUE;
-    ctx->composing=TRUE;
-    HRESULT hr=ITfContextOwnerCompositionSink_OnStartComposition(sink,view,&accepted);
-    if (SUCCEEDED(hr) && accepted) {
-        if (ctx->manager && SUCCEEDED(replace_text(ctx,ctx->sel_start,ctx->sel_end,text,length))) {
-            ctx->sel_start=ctx->sel_end;
-            ctx->selection_changed=TRUE;
-            committed=TRUE;
-        }
-        ctx->composing=FALSE;
-        ITfContextOwnerCompositionSink_OnEndComposition(sink,view);
-    } else ctx->composing=FALSE;
-    notify_edit(ctx);
-    drain_edits(ctx);
-    ctx->busy=FALSE;
-    ITfCompositionView_Release(view);
-    return committed;
-}
+ * Deliver browser text edits or queued WM_IME_CHAR characters to the
+ * focused transitory document on the receiving UI thread. */
 
 static BOOL focused_document(ThreadMgr *thread,HWND target,Context *ctx)
 {
@@ -65,7 +39,7 @@ static BOOL offer_ime_text(ThreadMgr *thread,MSG *msg)
                     length=2;
                 }
                 thread->high=0;
-                if (!IS_LOW_SURROGATE(units[0])) handled=commit_text(ctx,units,length);
+                if (!IS_LOW_SURROGATE(units[0])) handled=update_composition(ctx,units,length,length,FALSE);
                 if (!handled && length==2) {
                     PostMessageW(msg->hwnd,WM_CHAR,units[0],1);
                     PostMessageW(msg->hwnd,WM_CHAR,units[1],1);
@@ -78,15 +52,43 @@ static BOOL offer_ime_text(ThreadMgr *thread,MSG *msg)
     return handled;
 }
 
+static BOOL receive_edit(ThreadMgr *thread,MSG *msg)
+{
+    struct edit_message { unsigned id,length,preview,caret; WCHAR text[]; };
+    if (!thread->bound || (UINT_PTR)msg->lParam>GUEST_TSF_LIMIT) return FALSE;
+    struct edit_message *edit=malloc(sizeof(*edit)+msg->lParam*sizeof(WCHAR));
+    if (!edit) return FALSE;
+    edit->id=msg->wParam;
+    edit->length=msg->lParam;
+    if (!GuiRequest(msg->hwnd,GUI_TSF_INPUT,GUEST_TSF_TAKE,(unsigned *)edit)) {
+        free(edit);
+        return FALSE;
+    }
+    BOOL handled=FALSE;
+    ITfContext *iface=NULL;
+    if (thread->focus && SUCCEEDED(ITfDocumentMgr_GetTop(thread->focus,&iface)) && iface) {
+        if (iface->lpVtbl==&context_methods) {
+            Context *ctx=impl_from_ITfContext(iface);
+            if (focused_document(thread,msg->hwnd,ctx))
+                handled=update_composition(ctx,edit->text,edit->length,edit->caret,edit->preview);
+        }
+        ITfContext_Release(iface);
+    }
+    if (!handled && !edit->preview)
+        for (unsigned i=0;i<edit->length;i++) PostMessageW(msg->hwnd,WM_CHAR,edit->text[i],1);
+    free(edit);
+    return TRUE;
+}
+
 static LRESULT CALLBACK text_messages(INT code,WPARAM flags,LPARAM param)
 {
     if (code==HC_ACTION && (flags&PM_REMOVE) && param) {
         MSG *msg=(MSG *)param;
-        if (msg->message==WM_IME_CHAR && msg->hwnd) {
+        if ((msg->message==WM_IME_CHAR || msg->message==GUEST_TSF_MESSAGE) && msg->hwnd) {
             ThreadMgr *thread=TlsGetValue(tlsIndex);
             if (thread) {
                 ThreadMgr_AddRef(&thread->ITfThreadMgrEx_iface);
-                if (offer_ime_text(thread,msg)) {
+                if (msg->message==GUEST_TSF_MESSAGE ? receive_edit(thread,msg) : offer_ime_text(thread,msg)) {
                     msg->message=WM_NULL;
                     msg->wParam=msg->lParam=0;
                 }
@@ -100,9 +102,19 @@ static LRESULT CALLBACK text_messages(INT code,WPARAM flags,LPARAM param)
 static void update_input_hook(ThreadMgr *thread)
 {
     thread->high=0;
+    if (thread->bound) {
+        GuiRequest(NULL,GUI_TSF_INPUT,GUEST_TSF_UNBIND,NULL);
+        thread->bound=FALSE;
+    }
     if (thread->focus && thread->activationCount) {
         if (!thread->hook)
             thread->hook=SetWindowsHookExW(WH_GETMESSAGE,text_messages,NULL,GetCurrentThreadId());
+        ITfContext *iface=NULL;
+        if (thread->hook && SUCCEEDED(ITfDocumentMgr_GetTop(thread->focus,&iface)) && iface) {
+            if (iface->lpVtbl==&context_methods && impl_from_ITfContext(iface)->composition_sink)
+                thread->bound=GuiRequest(NULL,GUI_TSF_INPUT,GUEST_TSF_BIND,NULL);
+            ITfContext_Release(iface);
+        }
     } else if (thread->hook) {
         UnhookWindowsHookEx(thread->hook);
         thread->hook=NULL;

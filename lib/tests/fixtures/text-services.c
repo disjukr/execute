@@ -129,6 +129,15 @@ static void check_document(void)
     check(ITfContext_RequestEditSession(context,client,&session,TF_ES_SYNC|TF_ES_READWRITE,&hr)==S_OK && hr==S_OK);
     check(edits==2 && refs==1);
     check(ITfContext_GetStart(context,last_cookie,&range)==TF_E_NOLOCK);
+    ITfContextOwnerCompositionServices *services;
+    IEnumITfCompositionView *views;
+    ITfCompositionView *view;
+    check(ITfContext_QueryInterface(context,&IID_ITfContextOwnerCompositionServices,(void **)&services)==S_OK);
+    check(ITfContextOwnerCompositionServices_EnumCompositions(services,&views)==S_OK);
+    check(IEnumITfCompositionView_Next(views,1,&view,NULL)==S_FALSE);
+    IEnumITfCompositionView_Release(views);
+    check(ITfContextOwnerCompositionServices_TerminateComposition(services,NULL)==S_OK);
+    ITfContextOwnerCompositionServices_Release(services);
     check_properties(cookie);
     check(ITfDocumentMgr_Pop(doc,0)==E_FAIL);
     check(ITfDocumentMgr_Pop(doc,TF_POPF_ALL)==S_OK);
