@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <usp10.h>
 
 __declspec(dllimport) HANDLE WINAPI AddFontMemResourceEx(PVOID,DWORD,PVOID,DWORD *);
 __declspec(dllimport) BOOL WINAPI RemoveFontMemResourceEx(HANDLE);
@@ -145,6 +146,42 @@ static void measure_and_compare_run(void)
             for (UINT g=0;g<ARRAYSIZE(ink);g++)
                 if (x>=origin+(g ? dx[g-1] : 0) && x<origin+dx[g]) ink[g]++;
         }
+        /* The same three cells via shaped indices and explicit, signed
+         * advances. Compare against three independently positioned runs. */
+        SCRIPT_CACHE cache=NULL;
+        SCRIPT_ANALYSIS script={0};
+        WORD glyphs[8],clusters[2],expected[3];
+        SCRIPT_VISATTR attrs[8];
+        GOFFSET offsets[8];
+        INT advances[8],ng;
+        ABC abc;
+        if (GetGlyphIndicesW(dc,run,3,expected,0)!=3 ||
+            ScriptShape(dc,&cache,run,2,8,&script,glyphs,clusters,attrs,&ng)!=S_OK ||
+            ng!=2 || glyphs[0]!=expected[0] || glyphs[1]!=expected[1]) ExitProcess(52);
+        if (ScriptPlace(dc,&cache,glyphs,ng,attrs,&script,advances,offsets,&abc)!=S_OK ||
+            advances[0]!=dx[0] || advances[1]!=dx[1]-dx[0]) ExitProcess(53);
+        if (!PatBlt(dc,0,0,width,height,PATCOPY) ||
+            ScriptTextOut(dc,&cache,origin,origin,0,NULL,&script,NULL,0,glyphs,ng,
+                          advances,NULL,offsets)!=S_OK ||
+            ScriptFreeCache(&cache)!=S_OK || cache) ExitProcess(54);
+        INT gap[2]={dx[0],dx[1]-dx[0]};
+        if (!ExtTextOutW(dc,half+origin,origin,0,NULL,run,2,gap)) ExitProcess(55);
+        for (INT i=0;i<width*height;i+=width)
+            for (INT x=0;x<half;x++)
+                if (pixels[i+x]!=pixels[i+x+half]) ExitProcess(56);
+
+        INT spacing[6]={dx[0]+2,-3,dx[1]-dx[0]-2,3,dx[2]-dx[1],-1};
+        if (!PatBlt(dc,0,0,width,height,PATCOPY) || SetTextAlign(dc,TA_UPDATECP) ||
+            !MoveToEx(dc,origin,origin,NULL) ||
+            !ExtTextOutW(dc,0,0,ETO_GLYPH_INDEX|ETO_PDY,NULL,expected,3,spacing) ||
+            !GetCurrentPositionEx(dc,&pos) || pos.x!=origin+dx[2] || pos.y!=origin+1 ||
+            SetTextAlign(dc,0)!=TA_UPDATECP ||
+            !TextOutW(dc,half+origin,origin,run,1) ||
+            !TextOutW(dc,half+origin+dx[0]+2,origin+3,run+1,1) ||
+            !TextOutW(dc,half+origin+dx[1],origin,run+2,1)) ExitProcess(57);
+        for (INT i=0;i<width*height;i+=width)
+            for (INT x=0;x<half;x++)
+                if (pixels[i+x]!=pixels[i+x+half]) ExitProcess(58);
         if (!ink[0] || !ink[1] || !ink[2] ||
             SelectObject(dc,old_font)!=font || !DeleteObject(font)) ExitProcess(30+n);
     }
@@ -192,10 +229,10 @@ static void render_and_check(HDC dc)
         GetClipBox(dc,&clip_box)!=SIMPLEREGION ||
         clip_box.left!=0 || clip_box.top!=30 || clip_box.right!=56 || clip_box.bottom!=48)
         ExitProcess(17);
-    INT dx=5;
+    INT dx[2]={INT_MAX,1};
     RECT must_not_fill={46,40,50,46};
     if (ExtTextOutW(dc,0,0,ETO_GLYPH_INDEX|ETO_OPAQUE,&must_not_fill,L"A",1,NULL) ||
-        ExtTextOutW(dc,0,0,ETO_OPAQUE,&must_not_fill,L"A",1,&dx) ||
+        ExtTextOutW(dc,0,0,ETO_OPAQUE,&must_not_fill,L"AA",2,dx) ||
         ExtTextOutW(dc,0,0,ETO_OPAQUE,&must_not_fill,L"AZ",2,NULL) ||
         ExtTextOutW(NULL,0,0,ETO_OPAQUE,&must_not_fill,NULL,0,NULL) ||
         GetPixel(dc,48,43)!=background ||

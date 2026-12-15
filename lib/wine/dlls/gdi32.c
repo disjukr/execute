@@ -2629,11 +2629,15 @@ static void paint_text_background(const paint_target *target,const WINEREGION *c
             paint_target_rect(target,&piece,0,color);
 }
 
-static BOOL text_out(HDC hdc,int x,int y,UINT flags,const RECT *rect,const WCHAR *text,UINT count)
+struct placed_glyph { struct outline_path path; POINT offset; UINT glyph; };
+static BOOL text_out(HDC hdc,int x,int y,UINT flags,const RECT *rect,const WCHAR *text,UINT count,
+                     const INT *dx)
 {
+    SIZE_T stride=(flags&ETO_PDY) ? 2 : 1;
     if (count>INT_MAX || (count && !text) ||
         (SIZE_T)count>(~(ULONG_PTR)0-(ULONG_PTR)text)/sizeof(*text) ||
-        (SIZE_T)count>~(SIZE_T)0/sizeof(struct outline_path)) return FALSE;
+        (SIZE_T)count>~(SIZE_T)0/sizeof(struct placed_glyph) ||
+        (dx && count>(~(ULONG_PTR)0-(ULONG_PTR)dx)/(stride*sizeof(*dx)))) return FALSE;
     DC *dc=get_dc_ptr(hdc);
     if (!dc) return FALSE;
     BOOL explicit_fill=rect && (flags&ETO_OPAQUE);
@@ -2645,29 +2649,44 @@ static BOOL text_out(HDC hdc,int x,int y,UINT flags,const RECT *rect,const WCHAR
         (count && (!device->selected_face || dc->attr->map_mode!=MM_TEXT ||
                    (dc->attr->text_align&~(TA_CENTER|TA_BASELINE|TA_UPDATECP|TA_RTLREADING)) ||
                    device->selected_metrics.tmUnderlined || device->selected_metrics.tmStruckOut ||
-                   (device->selected_quality!=DEFAULT_QUALITY &&
-                    device->selected_quality!=ANTIALIASED_QUALITY &&
-                    device->selected_quality!=NONANTIALIASED_QUALITY)))) {
+                   device->selected_quality>CLEARTYPE_NATURAL_QUALITY))) {
         release_dc_ptr(dc);
         return FALSE;
     }
     DWORD align=dc->attr->text_align;
     POINT pos=dc->attr->cur_pos;
     const TEXTMETRICW *metrics=&device->selected_metrics;
+    const struct gdi_face_design *face=count ? &device->selected_face->face : NULL;
+    struct placed_glyph *run=count ? calloc(count,sizeof(*run)) : NULL;
+    if (count && !run) { release_dc_ptr(dc); return FALSE; }
+    BOOL ok=FALSE;
+    INT glyph_count=0;
+    INT64 width=0,rise=0;
+    /* Wine NtGdiExtTextOutW consumes (dx,dy) per input unit, with a
+     * positive dy moving up. Snapshot all advances before drawing, since
+     * callers can put both the indices and spacing in the selected DIB. */
+    for (INT i=0;i<(INT)count;i++) {
+        INT first=i;
+        UINT glyph;
+        if (flags&ETO_GLYPH_INDEX) {
+            glyph=text[i];
+            if (glyph>=face->glyph_count) goto done;
+        } else if (!(glyph=sfnt_next_glyph(face,text,count,&i))) goto done;
+        run[glyph_count].glyph=glyph;
+        run[glyph_count++].offset=(POINT){(LONG)width,(LONG)-rise};
+        if (!dx) width+=sfnt_glyph_advance(face,device->selected_scale,glyph);
+        else for (SIZE_T j=first;j<=(UINT)i;j++) {
+            width+=dx[j*stride];
+            if (stride==2) rise+=dx[j*stride+1];
+        }
+        if (width<INT_MIN || width>INT_MAX || -rise<INT_MIN || -rise>INT_MAX) goto done;
+    }
     if (count && align) {
         if (align&TA_UPDATECP) { x=pos.x; y=pos.y; }
-        LONG extent=0;
-        if ((align&(TA_CENTER|TA_UPDATECP)) &&
-            !sfnt_text_advance(&device->selected_face->face,device->selected_scale,text,count,&extent)) {
-            release_dc_ptr(dc);
-            return FALSE;
-        }
-        /* Wine NtGdiExtTextOutW, in logical MM_TEXT coordinates. The outline
-         * rasterizer takes the top of the character cell, not its baseline. */
         switch (align&TA_CENTER) {
-        case TA_LEFT: pos.x=(LONG)((UINT)x+extent); break;
-        case TA_CENTER: x=(LONG)((UINT)x-extent/2); break;
-        case TA_RIGHT: pos.x=x=(LONG)((UINT)x-extent); break;
+        case TA_LEFT: pos.x=(LONG)(x+width); pos.y=(LONG)(y-rise); break;
+        case TA_CENTER: x=(LONG)(x-width/2); y=(LONG)(y+rise/2); break;
+        case TA_RIGHT: pos.x=x=(LONG)(x-width); pos.y=y=(LONG)(y+rise); break;
         }
         switch (align&TA_BASELINE) {
         case TA_BASELINE: y=(LONG)((UINT)y-metrics->tmAscent); break;
@@ -2678,29 +2697,12 @@ static BOOL text_out(HDC hdc,int x,int y,UINT flags,const RECT *rect,const WCHAR
     RECT effect={0};
     if (explicit_fill || explicit_clip) effect=*rect;
     if ((count && !map_point(dc,(POINT){x,y},&origin,FALSE)) ||
-        ((explicit_fill || explicit_clip) && !map_rectangle(dc,&effect,FALSE))) {
-        release_dc_ptr(dc);
-        return FALSE;
-    }
-    struct outline_path *paths=count ? calloc(count,sizeof(*paths)) : NULL;
-    if (count && !paths) { release_dc_ptr(dc); return FALSE; }
-
-    /* Parse every glyph before modifying the surface. Missing/compound
-     * glyphs or invalid trailing UTF-16 cannot leave partial text or erase
-     * the background. No synthetic fallback or shaping is attempted here. */
-    INT width=0,glyph_count=0;
-    BOOL ok=FALSE;
-    for (INT i=0;i<(INT)count;i++) {
-        const struct gdi_face_design *face=&device->selected_face->face;
-        UINT glyph=sfnt_next_glyph(face,text,count,&i);
-        if (!glyph) goto done;
-        INT advance=sfnt_glyph_advance(face,device->selected_scale,glyph);
-        if (advance>INT_MAX-width ||
-            !sfnt_glyph_outline(face,glyph,device->selected_scale,
-                                (double)origin.x+width,(double)origin.y+metrics->tmAscent,
-                                &paths[glyph_count])) goto done;
-        glyph_count++;
-        width+=advance;
+        ((explicit_fill || explicit_clip) && !map_rectangle(dc,&effect,FALSE))) goto done;
+    for (INT i=0;i<glyph_count;i++) {
+        if (!sfnt_glyph_outline(face,run[i].glyph,device->selected_scale,
+                                (double)origin.x+run[i].offset.x,
+                                (double)origin.y+metrics->tmAscent+run[i].offset.y,
+                                &run[i].path)) goto done;
     }
     paint_target target;
     if (!get_paint_target(dc,&target)) goto done;
@@ -2724,7 +2726,7 @@ static BOOL text_out(HDC hdc,int x,int y,UINT flags,const RECT *rect,const WCHAR
                 paint_text_background(&target,clip,&cell,background);
             }
             for (INT i=0;i<glyph_count;i++)
-                paint_outline(paths+i,&target,clip,&limit,color,device->selected_quality!=NONANTIALIASED_QUALITY);
+                paint_outline(&run[i].path,&target,clip,&limit,color,device->selected_quality!=NONANTIALIASED_QUALITY);
         }
         if (count && (align&TA_UPDATECP)) dc->attr->cur_pos=pos;
         ok=TRUE;
@@ -2732,22 +2734,22 @@ static BOOL text_out(HDC hdc,int x,int y,UINT flags,const RECT *rect,const WCHAR
     if (clip) GDI_ReleaseObj(clip_handle);
     release_paint_target(&target);
 done:
-    for (UINT i=0;i<count;i++) if (paths[i].lines) free(paths[i].lines);
-    if (paths) free(paths);
+    for (INT i=0;i<glyph_count;i++) if (run[i].path.lines) free(run[i].path.lines);
+    if (run) free(run);
     release_dc_ptr(dc);
     return ok;
 }
 
 BOOL WINAPI TextOutW(HDC hdc,int x,int y,const WCHAR *text,int count)
 {
-    return count>=0 && text_out(hdc,x,y,0,NULL,text,(UINT)count);
+    return count>=0 && text_out(hdc,x,y,0,NULL,text,(UINT)count,NULL);
 }
 
 BOOL WINAPI ExtTextOutW(HDC hdc,int x,int y,UINT flags,const RECT *rect,const WCHAR *text,
                        UINT count,const INT *dx)
 {
-    if (flags&~(ETO_CLIPPED|ETO_OPAQUE) || (count && dx)) return FALSE;
-    return text_out(hdc,x,y,flags,rect,text,count);
+    if (flags&~(ETO_CLIPPED|ETO_OPAQUE|ETO_GLYPH_INDEX|ETO_PDY|ETO_IGNORELANGUAGE)) return FALSE;
+    return text_out(hdc,x,y,flags,rect,text,count,dx);
 }
 
 BOOL WINAPI GetCurrentPositionEx(HDC hdc,POINT *position)
