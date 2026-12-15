@@ -232,6 +232,7 @@ export async function runExecutable(
       createCompositionGpu,
       renderCompositionEffect,
       baseURL: base,
+      codePage: locales[locale][0],
       encoding: locales[locale][1],
       audioState,
       isMuted,

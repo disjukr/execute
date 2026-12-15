@@ -1519,7 +1519,8 @@ DWORD WINAPI GetLogicalDriveStringsW(DWORD len,WCHAR *buffer)
 #include "kernelbase-mui.h"
 
 UINT WINAPI GetACP(void) { return ANSI_CP; }
-UINT WINAPI GetOEMCP(void) { return 437; }
+/* All four supported East Asian locales use their ANSI page for OEM as well. */
+UINT WINAPI GetOEMCP(void) { return ANSI_CP; }
 
 static const CPTABLEINFO *get_codepage_table(UINT codepage);
 
@@ -1560,6 +1561,7 @@ static const CPTABLEINFO *get_codepage_table(UINT codepage)
 
 int WINAPI MultiByteToWideChar(UINT cp,DWORD flags,LPCCH src,int len,LPWSTR dst,int capacity)
 {
+    if (cp==CP_OEMCP) cp=GetOEMCP();
     if ((cp!=CP_ACP && cp!=ANSI_CP && cp!=1252 && cp!=CP_UTF8) || !src || !len || len < -1 || capacity<0 || (capacity && !dst)) {
         resource_error(ERROR_INVALID_PARAMETER); return 0;
     }
@@ -1813,6 +1815,7 @@ void *memcpy(void *dst,const void *src,size_t n)
 int WINAPI WideCharToMultiByte(UINT cp,DWORD flags,LPCWCH src,int len,LPSTR dst,int capacity,
                                LPCCH fallback,LPBOOL used)
 {
+    if (cp==CP_OEMCP) cp=GetOEMCP();
     if ((cp && cp!=ANSI_CP && cp!=1252 && cp!=CP_UTF8) || !src || !len || len < -1 || capacity<0 ||
         (capacity && !dst) || (cp==CP_UTF8 && (fallback || used))) {
         resource_error(ERROR_INVALID_PARAMETER); return 0;

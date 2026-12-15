@@ -343,7 +343,7 @@ void start(void)
     UINT (WINAPI *oem)(void)=(void *)GetProcAddress(compact,"GetOEMCP");
     BOOL (WINAPI *valid_codepage)(UINT)=(void *)GetProcAddress(compact,"IsValidCodePage");
     CPINFO cp;
-    if (!vm_alloc || !vm_free || !codepage || !oem || !valid_codepage || oem()!=437 ||
+    if (!vm_alloc || !vm_free || !codepage || !oem || !valid_codepage || oem()!=932 ||
         !codepage(932,&cp) || cp.MaxCharSize!=2 || cp.LeadByte[0]!=0x81 || cp.LeadByte[1]!=0x9f ||
         !codepage(CP_UTF8,&cp) || cp.MaxCharSize!=4 || !valid_codepage(CP_UTF8) || valid_codepage(CP_ACP) ||
         codepage(50000,&cp) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(133);

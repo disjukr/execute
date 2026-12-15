@@ -23,7 +23,7 @@ export function App(props: { exe: File; data: File }) {
 }
 ```
 
-Use the reactive `muted` prop to control sound. The `locale` prop selects the ANSI code page and default resource language for new launches (`ja_JP`, `ko_KR`, `zh_CN`, or `zh_TW`). The library defaults to Japanese.
+Use the reactive `muted` prop to control sound. The `locale` prop selects the ANSI and OEM code pages and default resource language for new launches (`ja_JP`, `ko_KR`, `zh_CN`, or `zh_TW`). The library defaults to Japanese.
 
 Supply a reactive shortcut list to update the desktop. Implement `onShortcutRename(path, label)` and `onShortcutRemove(path)` to enable those actions. Removing a shortcut leaves its file and any running process intact.
 
