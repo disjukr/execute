@@ -325,10 +325,20 @@ ones the guest opens. It keeps the player profile in memory. The test accepts
 the initial network check in the offline guest, selects Stay Offline and
 creates a local profile, then opens Play Solo, White and A01. It holds the
 up arrow at the start and checks the speed, a two-digit or longer distance
-and a change in the road ahead while the car and race timer remain visible. The JSON report
-includes stage times, file counts and bytes read. The default timeout for
-this test is 25 minutes. It stops after verifying movement and does not
-score a lap.
+and a change in the road ahead while the car and race timer remain visible.
+The JSON report includes stage times, file counts and bytes read. The default
+timeout is 25 minutes. This test stops after verifying motion.
+
+For a full session test, use `--tm-roundtrip`. After verifying motion it
+leaves the race, checks the track list, returns to the main menu and quits
+through the confirmation dialog. This requires exit code zero after all the
+stages. Use the frame budget on slow machines. Several seconds of simulation
+per frame can otherwise prevent the game from reacting to Esc. Neither test
+scores a lap.
+
+```powershell
+node dev/graphics-targets.mjs --tm "$game\TmForever.exe" --tm-roundtrip --tm-frame-ms 94 --fonts-dir "$env:SystemRoot\Fonts" --out build/roundtrip
+```
 
 For hands-on play, use `--interactive`. This opens a separate Chrome app
 window without a debug port. It sends no simulated input and runs until you

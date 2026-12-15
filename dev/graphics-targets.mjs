@@ -12,23 +12,26 @@ import {parseArgs} from "node:util";
 import {sampleSolo, createSoloDriver} from "./trackmania-solo.mjs";
 import {targets, apis, compilerFiles, uiFonts} from "../lib/tests/graphics-inputs.js";
 
-const {values} = parseArgs({options:{interactive:{type:"boolean"},"tm-solo":{type:"boolean"},...Object.fromEntries(
+const {values} = parseArgs({options:{interactive:{type:"boolean"},"tm-solo":{type:"boolean"},
+  "tm-roundtrip":{type:"boolean"},...Object.fromEntries(
   ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir","tm-frame-ms"].map(name=>[name,{type:"string"}]))}});
 const interactive=!!values.interactive;
 if (interactive && (values.out || values.timeout))
   throw Error("Use --out and --timeout only for automated probes");
 const selected = ["aio","tm","chess"].filter(name=>values[name]);
 if (selected.length!==1 || (values.api && (selected[0]!=="aio" || !apis.includes(values.api))))
-  throw Error("Use --aio FILE [--api "+apis.join("|")+"] or --tm FILE [--tm-solo] or --chess FILE");
+  throw Error("Use --aio FILE [--api "+apis.join("|")+"] or --tm FILE [--tm-solo | --tm-roundtrip] or --chess FILE");
 const target=selected[0], exe=resolve(values[target]);
-const solo=!!values["tm-solo"] || (interactive && target==="tm");
+const roundtrip=!!values["tm-roundtrip"];
+if (roundtrip && (interactive || target!=="tm")) throw Error("--tm-roundtrip requires automated --tm FILE");
+const solo=roundtrip || !!values["tm-solo"] || (interactive && target==="tm");
 const api=target==="aio" ? values.api ?? "dx11" : undefined;
 const label=api ? target+"-"+api : target;
 const runtime=resolve(values.runtime ?? "build/windows-tests");
 if (solo && target!=="tm") throw Error("--tm-solo requires --tm FILE");
 const frameMs=values["tm-frame-ms"]===undefined ? undefined : Number(values["tm-frame-ms"]);
 if (frameMs!==undefined && (!solo || !Number.isFinite(frameMs) || frameMs<1 || frameMs>1000))
-  throw Error("--tm-frame-ms requires --tm-solo or interactive --tm, and a frame budget between 1 and 1000 ms");
+  throw Error("--tm-frame-ms requires --tm-solo, --tm-roundtrip or interactive --tm, and a frame budget between 1 and 1000 ms");
 const limit=solo ? 3600000 : 600000;
 const timeout=Number(values.timeout ?? (solo ? 1500000 : target==="chess" ? 90000 : 30000));
 if (!Number.isInteger(timeout) || timeout<1000 || timeout>limit) throw Error("Expected timeout in ms between 1000 and "+limit);
@@ -289,7 +292,10 @@ async function run(call) {
       }
     }
     if (state.status) break;
-    if (driver && clicked && await driver.step(state)) break;
+    if (driver && clicked) {
+      await driver.step(state);
+      if (!roundtrip && report.stages.drive) break;
+    }
     if (target==="tm" && state.network) {
       networkStart??=state.ms;
       // Let the modal surface finish showing before dispatching a click.
@@ -310,13 +316,14 @@ async function run(call) {
     }
   }
   if (driver) await driver.release();
-  const driven=!!report.stages?.drive;
+  const driven=!!report.stages?.drive && !roundtrip;
   if (!state?.status && !report.dialog && !report.replyMs && !driven) await capture("timeout");
   if (target==="chess" && state?.status && report.title) await capture("end");
   report.status=state?.status || (driven ? "A01 solo acceleration and road motion verified" :
     report.replyMs ? "e2-e4 and computer reply verified" : report.dialog ? "blocked by dialog" : "timed out");
   report.probe=state?.probe;
-  report.ok=solo ? driven : target==="chess" ? !!report.replyMs :
+  report.ok=roundtrip ? !!report.stages?.quit && report.status==="Exit code 0" :
+    solo ? driven : target==="chess" ? !!report.replyMs :
     report.status==="Exit code 0" && clicked && (target==="tm" || (!!api && report.longestAnimationMs>=500));
   const json=JSON.stringify(report,null,2);
   if (out) writeFileSync(join(out,label+".json"),json+"\n");

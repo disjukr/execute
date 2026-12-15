@@ -43,6 +43,11 @@ export function sampleSolo(canvas,rect) {
     load:count(15,66,155,31,white)>3500 && count(614,317,153,31,white)>3300,
     ready:count(640,395,16,10,orange)>80,
     rivals:count(274,125,235,15,green)>2300 && count(363,296,102,31,gray)>250 && count(80,120,155,287,black)>42000,
+    pause:count(223,155,345,16,green)>4100 && count(230,335,135,12,white)>1000 &&
+      count(430,335,130,12,white)>900 && count(223,179,345,39,gray)>10500,
+    quitSelected:count(475,334,36,15,green)>12,
+    confirm:count(202,220,378,32,gray)>9900 && count(233,258,142,12,white)>950 &&
+      count(423,258,130,12,white)>900,
     // Exclude the units digit from speed. The car can idle at zero
     // indefinitely while other parts of the scene continue animating.
     timer:count(338,479,115,24,white),
@@ -59,7 +64,7 @@ export function sampleSolo(canvas,rect) {
 // control is visible. A slow frame can consume a click before a menu is live.
 export function createSoloDriver(call,capture,report,sleep) {
   const stages=report.stages={};
-  let lastClick=0,stable=0,screen,held=false,previousRoad;
+  let lastClick=0,stable=0,screen,held=false,previousRoad,pauseClick;
   const key=(key,code,windowsVirtualKeyCode,down)=>call("Input.dispatchKeyEvent",{
     type:down?"rawKeyDown":"keyUp",key,code,windowsVirtualKeyCode,nativeVirtualKeyCode:windowsVirtualKeyCode,
   });
@@ -68,9 +73,13 @@ export function createSoloDriver(call,capture,report,sleep) {
     await sleep(400);
     await key(name,code,value,false);
   }
-  async function click([left,top,width,height],u,v) {
+  async function pointAt([left,top,width,height],u,v) {
     const point={x:left+u*width,y:top+v*height};
     await call("Input.dispatchMouseEvent",{type:"mouseMoved",...point});
+    return point;
+  }
+  async function click(rect,u,v) {
+    const point=await pointAt(rect,u,v);
     await sleep(240);
     await call("Input.dispatchMouseEvent",{type:"mousePressed",...point,button:"left",buttons:1,clickCount:1});
     await sleep(220);
@@ -86,7 +95,36 @@ export function createSoloDriver(call,capture,report,sleep) {
     held=false;
   }
   async function step({solo:s,ms,changed}) {
-    if (!s) return false;
+    if (!s) return;
+    if (stages.drive) {
+      // Use the in-game controls to release the race, the device, and the
+      // window class. A crash during shutdown must fail this test too.
+      const next=s.confirm && stages.home ? "quit" :
+        s.menu && stages.returned ? "home" :
+        s.grid && s.solo && stages.pause ? "returned" :
+        s.pause ? "pause" :
+        !stages.pause && s.timer>180 && s.title>45 ? "leave" : undefined;
+      if (screen!==next) { screen=next; stable=ms; }
+      if (!next || ms-stable<550 || ms-lastClick<3500) return;
+      await record(next,ms);
+      if (next==="pause") {
+        // A motion and click received in one poll can select the previous
+        // button. Wait for Quit to highlight. The game holds the old frame
+        // during track teardown, so don't queue clicks over the next menu.
+        if (!s.quitSelected) {
+          await pointAt(s.rect,0.625,0.677);
+          lastClick=ms;
+          return;
+        }
+        if (pauseClick && ms-pauseClick<60000) return;
+        await click(s.rect,0.625,0.677);
+        pauseClick=ms;
+      }
+      else if (next==="quit") await click(s.rect,0.383,0.525);
+      else await tap("Escape","Escape",27);
+      lastClick=ms;
+      return;
+    }
     if (stages.opponents && s.timer>235 && s.title>60 && s.wheels>900) {
       if (!held) {
         await key("ArrowUp","ArrowUp",38,true);
@@ -102,9 +140,9 @@ export function createSoloDriver(call,capture,report,sleep) {
           s.title>50 && s.wheels>540 && s.distance>3 && s.road.filter((v,i)=>Math.abs(v-previousRoad[i])>38).length>=20) {
         await record("drive",ms);
         await release();
-        return true;
+        lastClick=ms;
       }
-      return false;
+      return;
     }
     const name=s.rivals && stages.ready ? "opponents" :
       s.load && s.ready && stages.white && !stages.opponents ? "ready" :
@@ -114,7 +152,7 @@ export function createSoloDriver(call,capture,report,sleep) {
       s.profile && stages.offline && !stages.menu ? "profile" :
       s.offline && !stages.profile ? "offline" : undefined;
     if (screen!==name) { screen=name; stable=ms; }
-    if (!screen || ms-stable<400 || ms-lastClick<3000) return false;
+    if (!screen || ms-stable<400 || ms-lastClick<3000) return;
     lastClick=ms;
     await record(screen,ms);
     switch (screen) {
@@ -129,7 +167,6 @@ export function createSoloDriver(call,capture,report,sleep) {
         await tap(" ","Space",32);
         break;
     }
-    return false;
   }
   return {step,release};
 }
