@@ -17,6 +17,7 @@
 #define ARRAY_SIZE(a) ARRAYSIZE(a)
 #define free(ptr) HeapFree(GetProcessHeap(),0,(ptr))
 
+const GUID GUID_NULL={0};
 static const CLSID thread_mgr_class={0x529a9e6b,0x6587,0x4f23,{0xab,0x9e,0x9c,0x7d,0x68,0x3e,0x3c,0x50}};
 static DWORD tlsIndex=TLS_OUT_OF_INDEXES;
 static LONG cookie_serial,objects,locks;
@@ -33,7 +34,7 @@ typedef struct {
     LONG refCount;
     DWORD activationCount,flags;
     ITfDocumentMgr *focus;
-    struct list ThreadMgrEventSink,ThreadFocusSink,ActiveLanguageProfileNotifySink,
+    struct list documents,timers,ThreadMgrEventSink,ThreadFocusSink,ActiveLanguageProfileNotifySink,
         KeyTraceEventSink,UIElementSink,InputProcessorProfileActivationSink;
 } ThreadMgr;
 
@@ -47,14 +48,21 @@ static ThreadMgr *impl_from_ITfSource(ITfSource *iface)
     return CONTAINING_RECORD(iface,ThreadMgr,ITfSource_iface);
 }
 
-static DWORD generate_Cookie(DWORD magic,Sink *sink)
+static DWORD new_cookie(void)
 {
     DWORD cookie;
     do cookie=(DWORD)InterlockedIncrement(&cookie_serial); while (!cookie || cookie==TF_INVALID_COOKIE);
-    return sink->cookie=cookie;
+    return cookie;
+}
+static DWORD generate_Cookie(DWORD magic,Sink *sink)
+{
+    return sink->cookie=new_cookie();
 }
 static void ThreadMgr_Destructor(ThreadMgr *manager);
 #include "wine-msctf.inc"
+#include "msctf-enum.h"
+#include "msctf-context.h"
+#include "msctf-document.h"
 
 static HRESULT WINAPI ThreadMgr_QueryInterface(ITfThreadMgrEx *iface,REFIID iid,void **out)
 {
@@ -100,22 +108,11 @@ static HRESULT WINAPI ThreadMgr_SetFocus(ITfThreadMgrEx *iface,ITfDocumentMgr *d
     if (document==old) return S_OK;
     if (document) ITfDocumentMgr_AddRef(document);
     manager->focus=document;
+    notify_document(manager,DOC_FOCUS,document,old,NULL);
     if (old) ITfDocumentMgr_Release(old);
     return S_OK;
 }
 
-static HRESULT WINAPI create_document(ITfThreadMgrEx *iface,ITfDocumentMgr **out)
-{
-    if (!out) return E_INVALIDARG;
-    *out=NULL;
-    return E_NOTIMPL;
-}
-static HRESULT WINAPI enum_documents(ITfThreadMgrEx *iface,IEnumTfDocumentMgrs **out)
-{
-    if (!out) return E_INVALIDARG;
-    *out=NULL;
-    return E_NOTIMPL;
-}
 static HRESULT WINAPI associate_focus(ITfThreadMgrEx *iface,HWND hwnd,ITfDocumentMgr *doc,ITfDocumentMgr **previous)
 {
     if (!previous) return E_INVALIDARG;
@@ -172,6 +169,13 @@ static ITfSourceVtbl source_methods={
 static void ThreadMgr_Destructor(ThreadMgr *manager)
 {
     TlsSetValue(tlsIndex,NULL);
+    while (!list_empty(&manager->timers))
+        cancel_timer(LIST_ENTRY(list_head(&manager->timers),Context,timer_entry));
+    while (!list_empty(&manager->documents)) {
+        DocumentMgr *doc=LIST_ENTRY(list_head(&manager->documents),DocumentMgr,entry);
+        list_remove(&doc->entry);
+        doc->thread=NULL;
+    }
     free_sinks(&manager->ThreadMgrEventSink);
     free_sinks(&manager->ThreadFocusSink);
     free_sinks(&manager->ActiveLanguageProfileNotifySink);
@@ -196,6 +200,8 @@ static HRESULT ThreadMgr_Constructor(IUnknown *outer,IUnknown **out)
         manager->ITfThreadMgrEx_iface.lpVtbl=&manager_methods;
         manager->ITfSource_iface.lpVtbl=&source_methods;
         manager->refCount=1;
+        list_init(&manager->documents);
+        list_init(&manager->timers);
         list_init(&manager->ThreadMgrEventSink);
         list_init(&manager->ThreadFocusSink);
         list_init(&manager->ActiveLanguageProfileNotifySink);
@@ -210,7 +216,6 @@ static HRESULT ThreadMgr_Constructor(IUnknown *outer,IUnknown **out)
 }
 
 #include "wine-functions.inc"
-const GUID GUID_NULL={0};
 __declspec(dllimport) int __cdecl swprintf_s(WCHAR *,size_t,const WCHAR *,...);
 NTSYSAPI NTSTATUS WINAPI RtlGUIDFromString(const UNICODE_STRING *,GUID *);
 static HRESULT parse_guid(const WCHAR *name,GUID *guid)

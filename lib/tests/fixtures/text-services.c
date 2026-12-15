@@ -17,6 +17,130 @@ static void create(REFCLSID cls,REFIID iid,void **out)
     check(DllCanUnloadNow()==S_FALSE);
 }
 
+static ITfContext *context;
+static TfClientId client;
+static ULONG refs=1,edits;
+static TfEditCookie last_cookie;
+
+static HRESULT WINAPI session_query(ITfEditSession *iface,REFIID iid,void **out)
+{
+    if (!IsEqualIID(iid,&IID_IUnknown) && !IsEqualIID(iid,&IID_ITfEditSession)) return E_NOINTERFACE;
+    *out=iface;
+    ITfEditSession_AddRef(iface);
+    return S_OK;
+}
+static ULONG WINAPI session_add(ITfEditSession *iface) { return ++refs; }
+static ULONG WINAPI session_release(ITfEditSession *iface) { return --refs; }
+
+static HRESULT WINAPI edit(ITfEditSession *iface,TfEditCookie ec)
+{
+    ITfRange *range;
+    BOOL write;
+    last_cookie=ec;
+    check(ITfContext_GetStart(context,ec,&range)==S_OK);
+    check(ITfContext_InWriteSession(context,client,&write)==S_OK);
+    if (!edits++) {
+        HRESULT hr;
+        check(write);
+        check(ITfRange_SetText(range,ec,0,L"\xd55c\xae00\xd83d\xde00",4)==S_OK);
+        check(ITfContext_RequestEditSession(context,client,iface,TF_ES_SYNC|TF_ES_READ,&hr)==S_OK && hr==TF_E_SYNCHRONOUS);
+        check(ITfContext_RequestEditSession(context,client,iface,TF_ES_ASYNC|TF_ES_READ,&hr)==S_OK && hr==TF_S_ASYNC);
+        check(edits==1 && refs>1);
+    } else {
+        LONG moved;
+        ULONG fetched;
+        WCHAR text[3];
+        check(!write);
+        check(ITfRange_SetText(range,ec,0,L"",0)==TF_E_NOLOCK);
+        check(ITfRange_ShiftEnd(range,ec,LONG_MAX,&moved,NULL)==S_OK && moved==4);
+        check(ITfRange_GetText(range,ec,TF_TF_MOVESTART,text,2,&fetched)==S_OK && fetched==2 &&
+              text[0]==0xd55c && text[1]==0xae00);
+        check(ITfRange_GetText(range,ec,TF_TF_MOVESTART,text,3,&fetched)==S_OK && fetched==2 &&
+              text[0]==0xd83d && text[1]==0xde00);
+        check(ITfRange_GetText(range,ec,TF_TF_MOVESTART,text,3,&fetched)==S_OK && !fetched);
+    }
+    ITfRange_Release(range);
+    return S_OK;
+}
+
+static void check_properties(TfEditCookie cookie)
+{
+    static const GUID composing={0xe12ac060,0xaf15,0x11d2,{0xaf,0xc5,0x00,0x10,0x5a,0x27,0x99,0xb5}};
+    const GUID *ids[]={&composing,&GUID_PROP_ATTRIBUTE};
+    ITfReadOnlyProperty *props;
+    IEnumTfRanges *ranges;
+    IEnumTfPropertyValue *values;
+    ITfRange *range[8];
+    TF_PROPERTYVAL pair[2];
+    TF_SELECTION selection;
+    ULONG fetched;
+    LONG moved;
+    VARIANT val;
+    check(ITfContext_TrackProperties(context,ids,2,NULL,0,&props)==S_OK);
+    check(ITfReadOnlyProperty_EnumRanges(props,cookie,&ranges,NULL)==S_OK);
+    check(IEnumTfRanges_Next(ranges,8,range,&fetched)==S_FALSE && fetched==1);
+    check(ITfReadOnlyProperty_GetValue(props,cookie,range[0],&val)==S_OK && V_VT(&val)==VT_UNKNOWN);
+    check(IUnknown_QueryInterface(V_UNKNOWN(&val),&IID_IEnumTfPropertyValue,(void **)&values)==S_OK);
+    check(IEnumTfPropertyValue_Next(values,2,pair,NULL)==S_OK);
+    check(V_VT(&pair[0].varValue)==VT_I4 && !V_I4(&pair[0].varValue) && V_VT(&pair[1].varValue)==VT_EMPTY);
+    IEnumTfPropertyValue_Release(values);
+    IUnknown_Release(V_UNKNOWN(&val));
+    check(ITfContext_GetSelection(context,cookie,TF_DEFAULT_SELECTION,1,&selection,&fetched)==S_OK && fetched==1);
+    check(ITfRange_ShiftStart(selection.range,cookie,-1,&moved,NULL)==S_OK && moved==-1);
+    check(ITfRange_SetText(range[0],cookie,0,NULL,0)==S_OK);
+    BOOL empty;
+    check(ITfRange_IsEmpty(selection.range,cookie,&empty)==S_OK && empty);
+    ITfRange_Release(selection.range);
+    ITfRange_Release(range[0]);
+    IEnumTfRanges_Release(ranges);
+    ITfReadOnlyProperty_Release(props);
+}
+
+static void check_document(void)
+{
+    static ITfEditSessionVtbl methods={session_query,session_add,session_release,edit};
+    ITfEditSession session={&methods};
+    ITfThreadMgr *thread;
+    ITfDocumentMgr *doc,*focus;
+    IEnumTfDocumentMgrs *docs;
+    IEnumTfContexts *contexts;
+    TfEditCookie cookie;
+    ITfContext *top;
+    ITfRange *range;
+    HRESULT hr;
+    check(TF_CreateThreadMgr(&thread)==S_OK);
+    check(ITfThreadMgr_Activate(thread,&client)==S_OK);
+    check(ITfThreadMgr_CreateDocumentMgr(thread,&doc)==S_OK);
+    check(ITfDocumentMgr_CreateContext(doc,client,0,NULL,&context,&cookie)==S_OK);
+    check(ITfDocumentMgr_Push(doc,context)==S_OK);
+    check(ITfDocumentMgr_Push(doc,context)==E_INVALIDARG);
+    check(ITfThreadMgr_SetFocus(thread,doc)==S_OK);
+    check(ITfThreadMgr_GetFocus(thread,&focus)==S_OK && focus==doc);
+    ITfDocumentMgr_Release(focus);
+    check(ITfThreadMgr_EnumDocumentMgrs(thread,&docs)==S_OK);
+    check(IEnumTfDocumentMgrs_Next(docs,1,&focus,NULL)==S_OK && focus==doc);
+    ITfDocumentMgr_Release(focus);
+    IEnumTfDocumentMgrs_Release(docs);
+    check(ITfDocumentMgr_EnumContexts(doc,&contexts)==S_OK);
+    check(IEnumTfContexts_Next(contexts,1,&top,NULL)==S_OK && top==context);
+    ITfContext_Release(top);
+    IEnumTfContexts_Release(contexts);
+    check(ITfContext_RequestEditSession(context,client,&session,TF_ES_SYNC,&hr)==E_INVALIDARG && hr==E_FAIL);
+    check(ITfContext_RequestEditSession(context,client,&session,TF_ES_SYNC|TF_ES_READWRITE,&hr)==S_OK && hr==S_OK);
+    check(edits==2 && refs==1);
+    check(ITfContext_GetStart(context,last_cookie,&range)==TF_E_NOLOCK);
+    check_properties(cookie);
+    check(ITfDocumentMgr_Pop(doc,0)==E_FAIL);
+    check(ITfDocumentMgr_Pop(doc,TF_POPF_ALL)==S_OK);
+    check(ITfContext_GetStart(context,cookie,&range)==TF_E_NOLOCK);
+    check(ITfThreadMgr_SetFocus(thread,NULL)==S_OK);
+    ITfContext_Release(context);
+    ITfDocumentMgr_Release(doc);
+    check(ITfThreadMgr_Deactivate(thread)==S_OK);
+    ITfThreadMgr_Release(thread);
+    check(DllCanUnloadNow()==S_OK);
+}
+
 void start(void)
 {
     ITfCategoryMgr *first,*second;
@@ -40,5 +164,6 @@ void start(void)
     check(DllCanUnloadNow()==S_FALSE);
     ITfDisplayAttributeMgr_Release(display);
     check(DllCanUnloadNow()==S_OK);
+    check_document();
     ExitProcess(42);
 }
