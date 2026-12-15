@@ -5,6 +5,7 @@
 #define INITGUID
 #include <windows.h>
 #include <msctf.h>
+#include <winternl.h>
 #include <olectl.h>
 #include "wine-msctf-list.h"
 
@@ -12,6 +13,8 @@
 #define WARN(...) ((void)0)
 #define FIXME(...) ((void)0)
 #define malloc(n) HeapAlloc(GetProcessHeap(),0,(n))
+#define calloc(n,size) HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,(n)*(size))
+#define ARRAY_SIZE(a) ARRAYSIZE(a)
 #define free(ptr) HeapFree(GetProcessHeap(),0,(ptr))
 
 static const CLSID thread_mgr_class={0x529a9e6b,0x6587,0x4f23,{0xab,0x9e,0x9c,0x7d,0x68,0x3e,0x3c,0x50}};
@@ -207,6 +210,23 @@ static HRESULT ThreadMgr_Constructor(IUnknown *outer,IUnknown **out)
 }
 
 #include "wine-functions.inc"
+const GUID GUID_NULL={0};
+__declspec(dllimport) int __cdecl swprintf_s(WCHAR *,size_t,const WCHAR *,...);
+NTSYSAPI NTSTATUS WINAPI RtlGUIDFromString(const UNICODE_STRING *,GUID *);
+static HRESULT parse_guid(const WCHAR *name,GUID *guid)
+{
+    UNICODE_STRING text;
+    RtlInitUnicodeString(&text,name);
+    return RtlGUIDFromString(&text,guid) ? CO_E_CLASSSTRING : S_OK;
+}
+#include "msctf-atoms.h"
+#include "wine-msctf-managers.inc"
+
+typedef struct {
+    IClassFactory iface;
+    const CLSID *clsid;
+    HRESULT (*create)(IUnknown *,IUnknown **);
+} Factory;
 
 static HRESULT WINAPI factory_query(IClassFactory *iface,REFIID iid,void **out)
 {
@@ -224,7 +244,7 @@ static HRESULT WINAPI factory_create(IClassFactory *iface,IUnknown *outer,REFIID
     if (!out) return E_POINTER;
     *out=NULL;
     IUnknown *manager;
-    HRESULT hr=ThreadMgr_Constructor(outer,&manager);
+    HRESULT hr=CONTAINING_RECORD(iface,Factory,iface)->create(outer,&manager);
     if (FAILED(hr)) return hr;
     hr=IUnknown_QueryInterface(manager,iid,out);
     IUnknown_Release(manager);
@@ -240,11 +260,16 @@ static HRESULT WINAPI factory_lock(IClassFactory *iface,BOOL lock)
 HRESULT WINAPI DllGetClassObject(REFCLSID clsid,REFIID iid,void **out)
 {
     static IClassFactoryVtbl methods={factory_query,factory_add,factory_release,factory_create,factory_lock};
-    static IClassFactory factory={&methods};
+    static Factory factories[]={
+        {{&methods},&thread_mgr_class,ThreadMgr_Constructor},
+        {{&methods},&CLSID_TF_CategoryMgr,CategoryMgr_Constructor},
+        {{&methods},&CLSID_TF_DisplayAttributeMgr,DisplayAttributeMgr_Constructor},
+    };
     if (!out) return E_POINTER;
     *out=NULL;
-    if (!IsEqualCLSID(clsid,&thread_mgr_class)) return CLASS_E_CLASSNOTAVAILABLE;
-    return factory_query(&factory,iid,out);
+    for (unsigned i=0;i<ARRAYSIZE(factories);i++)
+        if (IsEqualCLSID(clsid,factories[i].clsid)) return factory_query(&factories[i].iface,iid,out);
+    return CLASS_E_CLASSNOTAVAILABLE;
 }
 
 HRESULT WINAPI DllCanUnloadNow(void)
@@ -255,6 +280,9 @@ HRESULT WINAPI DllCanUnloadNow(void)
 BOOL WINAPI DllMain(HINSTANCE instance,DWORD reason,void *reserved)
 {
     if (reason==DLL_PROCESS_ATTACH) return (tlsIndex=TlsAlloc())!=TLS_OUT_OF_INDEXES;
-    if (reason==DLL_PROCESS_DETACH && tlsIndex!=TLS_OUT_OF_INDEXES) TlsFree(tlsIndex);
+    if (reason==DLL_PROCESS_DETACH) {
+        if (tlsIndex!=TLS_OUT_OF_INDEXES) TlsFree(tlsIndex);
+        if (atoms) free(atoms);
+    }
     return TRUE;
 }
