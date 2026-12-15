@@ -1998,6 +1998,10 @@ void start(void)
     if (FAILED(IDirect3D9_CheckDeviceType(d3d,0,D3DDEVTYPE_HAL,display.Format,D3DFMT_UNKNOWN,TRUE))) ExitProcess(929);
     if (SUCCEEDED(IDirect3D9_CheckDeviceType(d3d,0,D3DDEVTYPE_HAL,display.Format,display.Format,FALSE))) ExitProcess(930);
     if (FAILED(IDirect3D9_CheckDepthStencilMatch(d3d,0,D3DDEVTYPE_HAL,display.Format,display.Format,D3DFMT_D24S8))) ExitProcess(931);
+    if (FAILED(IDirect3D9_CheckDeviceFormat(d3d,0,D3DDEVTYPE_HAL,display.Format,D3DUSAGE_QUERY_FILTER,
+                                            D3DRTYPE_TEXTURE,D3DFMT_A8R8G8B8)) ||
+        SUCCEEDED(IDirect3D9_CheckDeviceFormat(d3d,0,D3DDEVTYPE_HAL,display.Format,D3DUSAGE_QUERY_FILTER,
+                                               D3DRTYPE_TEXTURE,D3DFMT_D24S8))) ExitProcess(1181);
     if (FAILED(IDirect3D9_CheckDeviceMultiSampleType(d3d,0,D3DDEVTYPE_HAL,display.Format,TRUE,D3DMULTISAMPLE_NONE,&quality))) ExitProcess(932);
     if (quality!=1 || SUCCEEDED(IDirect3D9_CheckDeviceMultiSampleType(d3d,0,D3DDEVTYPE_HAL,display.Format,TRUE,D3DMULTISAMPLE_4_SAMPLES,NULL))) ExitProcess(933);
     const WCHAR *cmd=GetCommandLineW();
@@ -2045,6 +2049,10 @@ void start(void)
         IDirect3DDevice9 *device=NULL;
         if (!hwnd || FAILED(IDirect3D9_CreateDevice(d3d,0,D3DDEVTYPE_HAL,hwnd,
                 D3DCREATE_SOFTWARE_VERTEXPROCESSING,&pp,&device))) ExitProcess(26);
+        IDirect3DVertexBuffer9 *points=NULL;
+        if (FAILED(IDirect3DDevice9_CreateVertexBuffer(device,320,
+                D3DUSAGE_DYNAMIC|D3DUSAGE_POINTS|D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,&points,NULL)) ||
+            IDirect3DVertexBuffer9_Release(points)) ExitProcess(1182);
         check_uia_host_provider(hwnd);
         IDirect3DSwapChain9 *chain;
         IDirect3DSurface9 *first,*second,*render,*depth,*detached;

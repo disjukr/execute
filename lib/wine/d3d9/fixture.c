@@ -503,7 +503,8 @@ static HRESULT create_buffer(struct fixture_device *device,UINT size,DWORD usage
     if (FAILED(status)) return status;
     if (!size || (UINT)pool>D3DPOOL_SYSTEMMEM ||
         ((usage&D3DUSAGE_DYNAMIC) && pool==D3DPOOL_MANAGED) ||
-        (usage&~(D3DUSAGE_WRITEONLY|D3DUSAGE_DYNAMIC|D3DUSAGE_SOFTWAREPROCESSING|D3DUSAGE_DONOTCLIP)))
+        (usage&~(D3DUSAGE_WRITEONLY|D3DUSAGE_DYNAMIC|D3DUSAGE_SOFTWAREPROCESSING|D3DUSAGE_DONOTCLIP|
+                 (D3D9_RUNTIME && kind==VERTEX_BUFFER ? D3DUSAGE_POINTS : 0))))
         return D3DERR_INVALIDCALL;
     if (size>BUFFER_BUDGET-device->buffer_bytes) return D3DERR_OUTOFVIDEOMEMORY;
     struct fixture_buffer *buffer=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*buffer));
