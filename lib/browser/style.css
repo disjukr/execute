@@ -292,6 +292,10 @@
 .execute-window > .execute-guest-scrollbar {
   grid-area: 3 / 1;
 }
+.execute-window[data-client-caption] > :is(canvas, .execute-child-clip) {
+  border-top-left-radius: var(--client-corner);
+  border-top-right-radius: var(--client-corner);
+}
 .execute-caption {
   --caption-corner: max(0px, calc(var(--dwm-corners, 9px) - 1px));
   border-radius: var(--caption-corner) var(--caption-corner) 0 0;

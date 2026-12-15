@@ -30,7 +30,7 @@ function textRows(data) {
         }
       }
       if (!pixels) continue;
-      if (!rows.length || y > rows.at(-1).bottom + 3) rows.push({ top: y, pixels: "", prefix: "", end: 0 });
+      if (!rows.length || y > rows.at(-1).bottom + 1) rows.push({ top: y, pixels: "", prefix: "", end: 0 });
       const row = rows.at(-1);
       row.bottom = y;
       if (prefix) row.prefix += prefix + ";";
@@ -60,9 +60,12 @@ async function click(call, x, y) {
 }
 
 function powerShellPrompt(lines) {
-  // The first two lines are the banner, a blank line separates the prompt.
+  // PowerShell may print a startup diagnostic in the gap after the
+  // banner. Do not time that long line as the short default prompt.
   const prompt = lines.at(-1);
-  return lines.length === 3 && prompt.top - lines.at(-2).bottom > 12 && prompt.end > 40 && {prompt};
+  const initial = lines.length === 3 || (lines.length === 4 && lines[2].end > lines[1].end);
+  return initial && lines[2].top - lines[1].bottom > 12 &&
+    prompt.end > 40 && prompt.end < lines[1].end && {prompt};
 }
 
 export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, startup, powerShell, tabs}) {
@@ -75,8 +78,9 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
       const error = document.querySelector("header [role=alert], header [role=status]")?.textContent;
       const frame = Array.from(document.querySelectorAll(".execute-window")).find(w =>
         w.clientWidth > 300 && w.textContent.toLowerCase().includes(${JSON.stringify(title)}));
-      const r = frame?.getBoundingClientRect();
-      return { error, family: document.querySelector("main")?.dataset.guestPackage,
+      const r = frame?.querySelector(":scope > canvas")?.getBoundingClientRect();
+      return { error, clientCaption: frame?.querySelector(":scope > .execute-caption")?.hidden,
+        family: document.querySelector("main")?.dataset.guestPackage,
         rect: r && {x:r.x, y:r.y, width:r.width, height:r.height} };
     })()`);
     if (current?.error) throw Error(current.error);
@@ -91,8 +95,8 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
   const rows = async (full = false) => {
     const {rect} = await state();
     if (!rect) return [];
-    const clip = {x:Math.max(0,Math.floor(rect.x)),y:Math.max(0,Math.floor(rect.y + 70)),
-      width:Math.min(560,Math.floor(rect.width - 32)), height:full ? Math.floor(rect.height - 76) : tabs ? 260 : 180, scale:1};
+    const clip = {x:Math.max(0,Math.floor(rect.x)),y:Math.max(0,Math.floor(rect.y + 41)),
+      width:Math.min(560,Math.floor(rect.width - 32)), height:full ? Math.floor(rect.height - 42) : tabs ? 260 : 180, scale:1};
     const {data} = await call("Page.captureScreenshot", {format:"png",clip});
     const output = await call("Runtime.evaluate", { returnByValue:true, awaitPromise:true,
       expression:"(" + textRows.toString() + ")(" + JSON.stringify(data) + ")" });
@@ -109,6 +113,7 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
       return i >= 0;
     }, guestTimeoutMs);
     startup?.mark("prompt");
+    assert.ok((await state()).clientCaption, "Terminal owns its tab strip and caption");
     const ready = performance.now();
     await click(call, rect.x + rect.width/2, rect.y + rect.height/2);
     await typeExpression(call, powerShell ? "6*7" : "set /a 6*7");
@@ -143,7 +148,7 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
       if (tabs) {
         // At 96 DPI the first tab is 240px wide. Exercise the XAML tab
         // strip through the same hit testing and input queue as the user.
-        const strip = (x) => click(call, rect.x + x, rect.y + 60);
+        const strip = (x) => click(call, rect.x + x, rect.y + 24);
         await strip(270);
         await poll("second PowerShell prompt", async () => powerShellPrompt(await rows()), guestTimeoutMs);
         startup?.mark("secondPrompt");

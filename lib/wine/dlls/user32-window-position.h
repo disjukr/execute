@@ -9,7 +9,72 @@ __declspec(dllimport) BOOL DisplayResizeDC(HDC,int,int);
 #define WINDOW_POSITION_NOCLIENTSIZE 0x0800
 #define WINDOW_POSITION_NOCLIENTMOVE 0x1000
 
+/* The caller supplies an outer rectangle in screen coordinates. Both forms
+ * of WM_NCCALCSIZE start with that rectangle. The default procedure keeps
+ * the same insets as GUI_RECORD_WINDOW_FRAME, and the application can give
+ * any part of those insets back to its client. */
+static LRESULT default_nc_calc_size(HWND hwnd,RECT *rect)
+{
+    if (!rect) return 0;
+    const DWORD style=GetWindowLongW(hwnd,GWL_STYLE);
+    const int border=(style&WS_THICKFRAME) ? GUEST_FRAME_THICKNESS : 0;
+    rect->left+=border; rect->right-=border;
+    rect->top+=border; rect->bottom-=border;
+    if ((style&WS_CAPTION)==WS_CAPTION) rect->top+=GUEST_FRAME_CAPTION;
+    if ((style&WS_CAPTION) && !(style&WS_CHILD) && GetMenu(hwnd)) rect->top+=GUEST_FRAME_MENU;
+    if (rect->right<rect->left) rect->right=rect->left;
+    if (rect->bottom<rect->top) rect->bottom=rect->top;
+    return 0;
+}
+
 #ifndef EXECUTE_USER32_CHILD_POSITION_FIXTURE
+static BOOL calculate_frame(HWND hwnd,WNDPROC proc,const RECT *outer,const WINDOWPOS *pos,
+                            unsigned *geometry,BOOL *client_move,BOOL *client_resize)
+{
+    RECT old;
+    POINT origin={0};
+    if (!GetClientRect(hwnd,&old) || !ClientToScreen(hwnd,&origin)) return FALSE;
+    const RECT next={geometry[0],geometry[1],geometry[0]+geometry[2],geometry[1]+geometry[3]};
+    WINDOWPOS copy;
+    NCCALCSIZE_PARAMS params={.rgrc={next,*outer,
+        {origin.x,origin.y,origin.x+old.right,origin.y+old.bottom}}};
+    if (pos) {
+        copy=*pos;
+        params.lppos=&copy;
+        CallWindowProcW(proc,hwnd,WM_NCCALCSIZE,TRUE,(LPARAM)&params);
+    } else CallWindowProcW(proc,hwnd,WM_NCCALCSIZE,FALSE,(LPARAM)&params.rgrc[0]);
+    const RECT client=params.rgrc[0];
+    if (client.left<next.left || client.top<next.top || client.right>next.right ||
+        client.bottom>next.bottom || client.right<=client.left || client.bottom<=client.top) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    *client_move=client.left!=origin.x || client.top!=origin.y;
+    *client_resize=client.right-client.left!=old.right || client.bottom-client.top!=old.bottom;
+    geometry[4]=client.left-next.left;
+    geometry[5]=client.top-next.top;
+    geometry[6]=next.right-client.right;
+    geometry[7]=next.bottom-client.bottom;
+    return TRUE;
+}
+
+/* No WM_WINDOWPOSCHANGED or WM_SIZE before WM_CREATE. Skip the transaction
+ * entirely when the default frame already matches the initial DC. */
+static BOOL create_window_frame(HWND hwnd,WNDPROC proc,HDC dc)
+{
+    RECT outer;
+    if (!GetWindowRect(hwnd,&outer)) return FALSE;
+    unsigned geometry[8]={outer.left,outer.top,outer.right-outer.left,outer.bottom-outer.top};
+    BOOL move,resize;
+    if (!calculate_frame(hwnd,proc,&outer,NULL,geometry,&move,&resize)) return FALSE;
+    if (!move && !resize) return TRUE;
+    unsigned checked[8];
+    for (int i=0;i<8;i++) checked[i]=geometry[i];
+    if (!GuiRequest(hwnd,GUI_WINDOW_POSITION,WINDOW_POSITION_VALIDATE_FRAME,checked)) return FALSE;
+    if (resize && !DisplayResizeDC(dc,checked[2],checked[3])) return FALSE;
+    return GuiRequest(hwnd,GUI_WINDOW_POSITION,WINDOW_POSITION_COMMIT_FRAME,geometry);
+}
+
 static BOOL hide_at_bottom(HWND after,UINT flags)
 {
     /* Hiding a child never activates it. The server verifies the parent
@@ -30,7 +95,9 @@ static BOOL position_flags_supported(HWND hwnd,HWND after,UINT flags)
     if ((flags&(SWP_NOZORDER|SWP_SHOWWINDOW|SWP_NOACTIVATE))==(SWP_NOZORDER|SWP_SHOWWINDOW) &&
         !(flags&~WINDOW_POSITION_ALLOWED))
         return (GetWindowLongW(hwnd,GWL_STYLE)&(WS_CHILD|WS_POPUP))==WS_CHILD;
-    return (flags&WINDOW_POSITION_REQUIRED)==WINDOW_POSITION_REQUIRED && !(flags&~WINDOW_POSITION_ALLOWED);
+    if ((flags&SWP_FRAMECHANGED) && (GetWindowLongW(hwnd,GWL_STYLE)&WS_CHILD)) return FALSE;
+    return (flags&WINDOW_POSITION_REQUIRED)==WINDOW_POSITION_REQUIRED &&
+           !(flags&~(WINDOW_POSITION_ALLOWED|SWP_FRAMECHANGED));
 }
 
 static BOOL set_window_position(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,UINT flags)
@@ -54,7 +121,8 @@ static BOOL set_window_position(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,U
     }
     RECT outer;
     if (!GetWindowRect(hwnd,&outer)) return FALSE;
-    if (GetWindowLongW(hwnd,GWL_STYLE)&WS_CHILD) {
+    const DWORD style=GetWindowLongW(hwnd,GWL_STYLE);
+    if (style&WS_CHILD) {
         POINT first={outer.left,outer.top},last={outer.right,outer.bottom};
         const HWND parent=GetParent(hwnd);
         if (!parent || !ScreenToClient(parent,&first) || !ScreenToClient(parent,&last)) return FALSE;
@@ -71,8 +139,22 @@ static BOOL set_window_position(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,U
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
     }
-    unsigned geometry[4]={pos.x,pos.y,pos.cx,pos.cy};
-    const UINT validate=hide ? WINDOW_POSITION_VALIDATE_HIDE_BOTTOM :
+    BOOL client_move=move,client_resize=resize;
+    const BOOL frame=(pos.flags&SWP_FRAMECHANGED) ||
+        (resize && !(style&WS_CHILD) && (style&(WS_CAPTION|WS_THICKFRAME)));
+    unsigned commit[8]={pos.x,pos.y,pos.cx,pos.cy},geometry[8];
+    if (frame) {
+        if (pos.x<SHRT_MIN || pos.x>SHRT_MAX || pos.y<SHRT_MIN || pos.y>SHRT_MAX ||
+            (UINT)pos.cx>8192 || (UINT)pos.cy>8192) {
+            SetLastError(ERROR_NOT_SUPPORTED);
+            return FALSE;
+        }
+        proc=window_procedure(hwnd);
+        if (!proc || !calculate_frame(hwnd,proc,&outer,&pos,commit,&client_move,&client_resize)) return FALSE;
+    }
+    for (int i=0;i<8;i++) geometry[i]=commit[i];
+    const UINT validate=frame ? WINDOW_POSITION_VALIDATE_FRAME :
+                        hide ? WINDOW_POSITION_VALIDATE_HIDE_BOTTOM :
                         bottom ? WINDOW_POSITION_VALIDATE_SHOW_BOTTOM :
                         reorder ? WINDOW_POSITION_VALIDATE_SHOW_TOP : WINDOW_POSITION_VALIDATE;
     if (!GuiRequest(hwnd,GUI_WINDOW_POSITION,validate,geometry)) {
@@ -80,18 +162,18 @@ static BOOL set_window_position(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,U
         return FALSE;
     }
     const BOOL show=(pos.flags&SWP_SHOWWINDOW) && !(GetWindowLongW(hwnd,GWL_STYLE)&WS_VISIBLE);
-    if (!move && !resize && !hide && !show && !reorder) return TRUE;
+    if (!move && !resize && !hide && !show && !reorder && !frame) return TRUE;
     /* Keep the existing backing while the hidden client is empty. A later
      * nonempty resize replaces it before the next presentation. */
-    if (resize && geometry[2] && geometry[3] &&
+    if (client_resize && geometry[2] && geometry[3] &&
         !DisplayResizeDC(DisplayWindowDC(hwnd),geometry[2],geometry[3])) {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return FALSE;
     }
     /* The owning guest thread holds the only drawing context for this
      * surface. No application callback runs between validation and commit. */
-    unsigned commit[4]={pos.x,pos.y,pos.cx,pos.cy};
-    const UINT action=hide ? WINDOW_POSITION_COMMIT_HIDE_BOTTOM :
+    const UINT action=frame ? WINDOW_POSITION_COMMIT_FRAME :
+                      hide ? WINDOW_POSITION_COMMIT_HIDE_BOTTOM :
                       bottom ? WINDOW_POSITION_COMMIT_SHOW_BOTTOM :
                       reorder ? WINDOW_POSITION_COMMIT_SHOW_TOP : WINDOW_POSITION_COMMIT;
     if (!GuiRequest(hwnd,GUI_WINDOW_POSITION,action,commit)) return FALSE;
@@ -105,9 +187,11 @@ static BOOL set_window_position(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,U
         if (proc) CallWindowProcW(proc,hwnd,WM_CHILDACTIVATE,0,0);
         if (!IsWindow(hwnd)) return TRUE;
     }
-    if (!move) pos.flags|=SWP_NOMOVE|WINDOW_POSITION_NOCLIENTMOVE;
-    if (!resize) pos.flags|=SWP_NOSIZE|WINDOW_POSITION_NOCLIENTSIZE;
-    if ((resize || show || (pos.flags&SWP_NOCOPYBITS)) && !hide && !(pos.flags&SWP_NOREDRAW))
+    if (!move) pos.flags|=SWP_NOMOVE;
+    if (!resize) pos.flags|=SWP_NOSIZE;
+    if (!client_move) pos.flags|=WINDOW_POSITION_NOCLIENTMOVE;
+    if (!client_resize) pos.flags|=WINDOW_POSITION_NOCLIENTSIZE;
+    if ((client_resize || show || (pos.flags&(SWP_NOCOPYBITS|SWP_FRAMECHANGED))) && !hide && !(pos.flags&SWP_NOREDRAW))
         InvalidateRect(hwnd,NULL,FALSE);
     proc=window_procedure(hwnd);
     if (proc) CallWindowProcW(proc,hwnd,WM_WINDOWPOSCHANGED,0,(LPARAM)&pos);

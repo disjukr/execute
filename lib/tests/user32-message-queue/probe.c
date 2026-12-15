@@ -76,6 +76,56 @@ static int check_clipboard(HWND hwnd)
     return 0;
 }
 
+static unsigned frame_stage,frame_size;
+
+static LRESULT CALLBACK frame_proc(HWND hwnd,UINT message,WPARAM wp,LPARAM lp)
+{
+    if (message==WM_NCCREATE) frame_stage=1;
+    if (message==WM_NCCALCSIZE && !wp) {
+        RECT *r=(RECT *)lp;
+        if (frame_stage==1 && r->left==20 && r->top==10 && r->right==280 && r->bottom==190)
+            frame_stage=2;
+        return 0; /* Initially the whole window is client area. */
+    }
+    if (message==WM_CREATE && frame_stage==2) {
+        RECT r;
+        if (GetClientRect(hwnd,&r) && r.right==260 && r.bottom==180) frame_stage=3;
+    }
+    if (message==WM_NCCALCSIZE && wp) {
+        NCCALCSIZE_PARAMS *params=(NCCALCSIZE_PARAMS *)lp;
+        if (frame_stage==3 && params->lppos && params->lppos->hwnd==hwnd &&
+            (params->lppos->flags&SWP_FRAMECHANGED) && params->rgrc[1].left==20 &&
+            params->rgrc[2].top==10 && params->rgrc[2].bottom==190) frame_stage=4;
+        const LONG top=params->rgrc[0].top;
+        LRESULT ret=DefWindowProcW(hwnd,message,wp,lp);
+        if (params->rgrc[0].top>top && frame_stage==4) frame_stage=5;
+        params->rgrc[0].top=top;
+        return ret;
+    }
+    if (message==WM_SIZE) frame_size=lp;
+    return DefWindowProcW(hwnd,message,wp,lp);
+}
+
+static int check_client_frame(void)
+{
+    WNDCLASSEXW cls={.cbSize=sizeof(cls),.lpfnWndProc=frame_proc,.lpszClassName=L"FrameProbe"};
+    if (!RegisterClassExW(&cls)) return 102;
+    HWND hwnd=CreateWindowExW(0,cls.lpszClassName,L"Frame",WS_OVERLAPPEDWINDOW,
+                              20,10,260,180,NULL,NULL,NULL,NULL);
+    if (!hwnd || frame_stage!=3 || frame_size) return 103;
+    const UINT flags=SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE|SWP_FRAMECHANGED;
+    RECT r;
+    POINT origin={0};
+    if (!SetWindowPos(hwnd,NULL,0,0,0,0,flags) || frame_stage!=5 ||
+        !GetClientRect(hwnd,&r) || !ClientToScreen(hwnd,&origin) || origin.x<=20 || origin.y!=10 ||
+        r.right!=260-2*(origin.x-20) || r.bottom!=180-(origin.x-20) ||
+        frame_size!=MAKELONG(r.right,r.bottom)) return 104;
+    if (!MoveWindow(hwnd,30,40,300,200,TRUE) || !GetClientRect(hwnd,&r) ||
+        r.right!=300-2*(origin.x-20) || r.bottom!=200-(origin.x-20) ||
+        frame_size!=MAKELONG(r.right,r.bottom) || !DestroyWindow(hwnd)) return 105;
+    return 0;
+}
+
 static LRESULT WINAPI probe_window(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (message==WM_CREATE) {
@@ -318,6 +368,8 @@ int start(void)
     if (!DestroyIcon(shared)) return 45;
     if (!DestroyIcon(also_shared)) return 46;
     if (DestroyIcon(owned) || DestroyIcon((HICON)(ULONG_PTR)1)) return 44;
+    int frame_result=check_client_frame();
+    if (frame_result) return frame_result;
     WNDCLASSEXW cls = {0};
     cls.cbSize = sizeof(cls);
     cls.style = CS_HREDRAW | CS_VREDRAW;

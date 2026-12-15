@@ -714,7 +714,8 @@ static struct window *child_position_target(unsigned tid,unsigned hwnd)
 }
 
 EXPORT("windowPosition") int window_position(unsigned tid,unsigned hwnd,unsigned action,
-                                              int x,int y,int width,int height)
+                                              int x,int y,int width,int height,
+                                              int left,int top,int right,int bottom)
 {
     current=get_ptid_entry(tid);
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
@@ -723,7 +724,8 @@ EXPORT("windowPosition") int window_position(unsigned tid,unsigned hwnd,unsigned
         w->in_destroy || w->dwm_cloaked || w->shared->ansi || modal_input_blocked(w) ||
         (w->shared->info.style.ws&WS_MINIMIZE) ||
         ((w->shared->info.style.ex&WS_EX_LAYERED) && !(w->shared->info.style.ws&WS_CHILD)) ||
-        action>WINDOW_POSITION_COMMIT_SHOW_BOTTOM) return 0;
+        action>WINDOW_POSITION_COMMIT_FRAME) return 0;
+    const bool frame=action==WINDOW_POSITION_VALIDATE_FRAME || action==WINDOW_POSITION_COMMIT_FRAME;
     const unsigned style=w->shared->info.style.ws;
     const bool show_top=action==WINDOW_POSITION_VALIDATE_SHOW_TOP ||
         action==WINDOW_POSITION_COMMIT_SHOW_TOP;
@@ -743,13 +745,25 @@ EXPORT("windowPosition") int window_position(unsigned tid,unsigned hwnd,unsigned
         ((maximize || restore) && !(style&WS_MAXIMIZEBOX))) return 0;
     if (x<SHRT_MIN || x>SHRT_MAX || y<SHRT_MIN || y>SHRT_MAX ||
         width<0 || width>8192 || height<0 || height>8192) return 0;
-    const int client_width=width-w->frame_left-w->frame_right;
-    const int client_height=height-w->frame_top-w->frame_bottom;
+    if (frame) {
+        /* WM_NCCALCSIZE runs in the application. Check every edge before
+         * subtracting or updating the shared window and client geometry. */
+        if ((unsigned)left>(unsigned)width || (unsigned)right>(unsigned)width ||
+            (unsigned)top>(unsigned)height || (unsigned)bottom>(unsigned)height) return 0;
+    } else {
+        left=w->frame_left; top=w->frame_top; right=w->frame_right; bottom=w->frame_bottom;
+    }
+    const int client_width=width-left-right;
+    const int client_height=height-top-bottom;
     const bool empty_child=hide_bottom && !width && !height && !client_width && !client_height;
     if (!empty_child && (client_width<1 || client_width>4096 || client_height<1 || client_height>4096)) return 0;
     if (action==WINDOW_POSITION_COMMIT || action==WINDOW_POSITION_MAXIMIZE || action==WINDOW_POSITION_RESTORE ||
         action==WINDOW_POSITION_COMMIT_HIDE_BOTTOM || action==WINDOW_POSITION_COMMIT_SHOW_TOP ||
-        action==WINDOW_POSITION_COMMIT_SHOW_BOTTOM) {
+        action==WINDOW_POSITION_COMMIT_SHOW_BOTTOM || action==WINDOW_POSITION_COMMIT_FRAME) {
+        if (frame) {
+            w->frame_left=left; w->frame_top=top;
+            w->frame_right=right; w->frame_bottom=bottom;
+        }
         if (maximize) w->normal_placement=w->window_rect;
         w->window_rect=(struct rectangle){x,y,x+width,y+height};
         w->client_rect=w->surface_rect=w->visible_rect=(struct rectangle){0,0,client_width,client_height};

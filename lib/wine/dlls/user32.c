@@ -1908,6 +1908,13 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
     if (!dc || !proc || !allocate_window_extra(hwnd,name)) goto fail;
     const LRESULT created=proc(hwnd,WM_NCCREATE,0,(LPARAM)cs);
     if (!IsWindow(hwnd)) return NULL;
+#ifndef EXECUTE_USER32_CHILD_POSITION_FIXTURE
+    if (created && unicode && !child && !message_only && (style&(WS_CAPTION|WS_THICKFRAME)) &&
+        !(style&(WS_MAXIMIZE|WS_MINIMIZE)) && !(cs->dwExStyle&WS_EX_LAYERED)) {
+        proc=window_procedure(hwnd);
+        if (!proc || !create_window_frame(hwnd,proc,dc) || !(proc=window_procedure(hwnd))) goto fail;
+    }
+#endif
     if (!created || proc(hwnd,WM_CREATE,0,(LPARAM)cs)==-1) {
         if (child && IsWindow(hwnd)) proc(hwnd,WM_NCDESTROY,0,0);
         goto fail;
@@ -2651,6 +2658,7 @@ LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
         CloseGestureInfoHandle((HGESTUREINFO)l);
         return 0;
     }
+    if (msg==WM_NCCALCSIZE) return default_nc_calc_size(hwnd,(RECT *)l);
     if (is_caption_message(msg)) return default_caption(hwnd,msg,w,l,FALSE);
     if (msg==WM_ERASEBKGND) {
         HBRUSH background=class_background_brush(hwnd);
