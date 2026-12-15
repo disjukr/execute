@@ -604,6 +604,23 @@ static BOOL CALLBACK first_time_format(WCHAR *text)
     return FALSE;
 }
 
+static BOOL CALLBACK time_format_ex(WCHAR *text,LPARAM param)
+{
+    if (text && *text) ++*(UINT *)param;
+    return FALSE;
+}
+static BOOL CALLBACK calendar_ex(WCHAR *text,CALID calendar,WCHAR *reserved,LPARAM param)
+{
+    if (calendar!=CAL_GREGORIAN || reserved) ExitProcess(42183);
+    return time_format_ex(text,param);
+}
+static BOOL CALLBACK locale_ex(WCHAR *name,DWORD flags,LPARAM param)
+{
+    if (!(flags&LOCALE_SPECIFICDATA)) ExitProcess(42184);
+    if (lstrcmpW(name,L"ko-KR")) return TRUE;
+    ++*(UINT *)param;
+    return FALSE;
+}
 static void check_locale_enumeration(HMODULE kernel)
 {
     BOOL (WINAPI *times)(TIMEFMT_ENUMPROCW,LCID,DWORD)=(void *)required(kernel,"EnumTimeFormatsW");
@@ -618,6 +635,46 @@ static void check_locale_enumeration(HMODULE kernel)
         id!=CAL_GREGORIAN) ExitProcess(2181);
     if (!version(COMPARE_STRING,L"en-US",&nls) || !nls.dwNLSVersion || nls.dwEffectiveId!=0x409)
         ExitProcess(2182);
+    BOOL (WINAPI *locales_ex)(LOCALE_ENUMPROCEX,DWORD,LPARAM,void *)=(void *)required(kernel,"EnumSystemLocalesEx");
+    BOOL (WINAPI *times_ex)(TIMEFMT_ENUMPROCEX,LPCWSTR,DWORD,LPARAM)=(void *)required(kernel,"EnumTimeFormatsEx");
+    BOOL (WINAPI *calendars_ex)(CALINFO_ENUMPROCEXEX,LPCWSTR,CALID,LPCWSTR,CALTYPE,LPARAM)=
+        (void *)required(kernel,"EnumCalendarInfoExEx");
+    int (WINAPI *calendar_info)(LPCWSTR,CALID,LPCWSTR,CALTYPE,LPWSTR,int,DWORD *)=
+        (void *)required(kernel,"GetCalendarInfoEx");
+    int (WINAPI *format_date)(LPCWSTR,DWORD,const SYSTEMTIME *,LPCWSTR,LPWSTR,int,LPCWSTR)=
+        (void *)required(kernel,"GetDateFormatEx");
+    int (WINAPI *format_time)(LPCWSTR,DWORD,const SYSTEMTIME *,LPCWSTR,LPWSTR,int)=
+        (void *)required(kernel,"GetTimeFormatEx");
+    UINT count=0;
+    id=0;
+    if (!locales_ex(locale_ex,LOCALE_SPECIFICDATA,(LPARAM)&count,NULL) || count!=1 ||
+        !times_ex(time_format_ex,L"ko-KR",0,(LPARAM)&count) || count!=2 ||
+        !calendars_ex(calendar_ex,L"ko-KR",CAL_GREGORIAN,NULL,CAL_SCALNAME,(LPARAM)&count) || count!=3 ||
+        !calendar_info(L"ko-KR",CAL_GREGORIAN,NULL,CAL_ICALINTVALUE|CAL_RETURN_NUMBER,NULL,0,&id) ||
+        id!=CAL_GREGORIAN) ExitProcess(42185);
+    SYSTEMTIME stamp={2024,2,4,29,13,2,5,0};
+    WCHAR text[64];
+    const WCHAR pattern[]=L"yyyy'년' MM'월' dd'일'",expected[]=L"2024년 02월 29일";
+    if (format_date(L"ko-KR",0,&stamp,pattern,NULL,0,NULL)!=ARRAYSIZE(expected) ||
+        format_date(L"ko-KR",0,&stamp,pattern,text,ARRAYSIZE(text),NULL)!=ARRAYSIZE(expected) ||
+        lstrcmpW(text,expected)) ExitProcess(42186);
+    if (format_time(L"ko-KR",0,&stamp,L"HH:mm:ss",text,ARRAYSIZE(text))!=9 ||
+        lstrcmpW(text,L"13:02:05") ||
+        format_time(L"ko-KR",0,&stamp,L"HH:mm:ss",text,8) || GetLastError()!=ERROR_INSUFFICIENT_BUFFER)
+        ExitProcess(42187);
+    void (WINAPI *init)(CONDITION_VARIABLE *)=(void *)required(kernel,"InitializeConditionVariable");
+    DWORD (WINAPI *temp_path)(DWORD,WCHAR *)=(void *)required(kernel,"GetTempPath2W");
+    CONDITION_VARIABLE cv={(void *)1};
+    init(&cv);
+    if (cv.Ptr || !temp_path(0,NULL)) ExitProcess(42188);
+    HRESULT (WINAPI *languages)(LPWSTR,DWORD *)=
+        (void *)required(GetModuleHandleW(L"kernelbase.dll"),"GetAcceptLanguagesW");
+    DWORD length=ARRAYSIZE(text);
+    if (languages(NULL,&length)!=E_FAIL || languages(text,&length)!=S_OK ||
+        length<2 || length>=ARRAYSIZE(text) || text[length]) ExitProcess(42189);
+    length=1;
+    if (languages(text,&length)!=HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) || length)
+        ExitProcess(42190);
 }
 
 static void check_named_pipes(HMODULE kernel)

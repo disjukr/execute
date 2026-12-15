@@ -744,7 +744,15 @@
     ["SetConsoleOutputCP","kernelbase.SetConsoleOutputCP"],
     ["SetConsoleCP","kernelbase.SetConsoleCP"],
     ["ReadConsoleOutputW","kernelbase.ReadConsoleOutputW"],
-    ["WriteConsoleOutputW","kernelbase.WriteConsoleOutputW"]
+    ["WriteConsoleOutputW","kernelbase.WriteConsoleOutputW"],
+    ["EnumSystemLocalesEx","kernelbase.EnumSystemLocalesEx"],
+    ["EnumCalendarInfoExEx","kernelbase.EnumCalendarInfoExEx"],
+    ["EnumTimeFormatsEx","kernelbase.EnumTimeFormatsEx"],
+    ["GetCalendarInfoEx","kernelbase.GetCalendarInfoEx"],
+    ["GetDateFormatEx","kernelbase.GetDateFormatEx"],
+    ["GetTimeFormatEx","kernelbase.GetTimeFormatEx"],
+    ["GetTempPath2W","kernelbase.GetTempPath2W"],
+    ["InitializeConditionVariable","kernelbase.InitializeConditionVariable"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

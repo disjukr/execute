@@ -889,3 +889,10 @@ SetConsoleOutputCP @955
 SetConsoleCP @956
 ReadConsoleOutputW @957
 WriteConsoleOutputW @958
+EnumSystemLocalesEx @959
+EnumCalendarInfoExEx @960
+EnumTimeFormatsEx @961
+GetCalendarInfoEx @962
+GetDateFormatEx @963
+GetTimeFormatEx @964
+GetAcceptLanguagesW @965
