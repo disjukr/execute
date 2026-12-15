@@ -238,7 +238,8 @@ export async function runExecutable(
   });
   const watchChannel = typeof fileSystem.watchDirectory === "function" ? new MessageChannel() : undefined;
   const watchHost = watchChannel && attachDirectoryWatchHost(watchChannel.port1,fileSystem);
-  const d3d9 = createD3D9Runtime();
+  const d3d9 = createD3D9Runtime(async () =>
+    (await WebAssembly.instantiateStreaming(fetchAsset("d3d9-dxt.wasm"))).instance);
   return runProcessGroup(
     module,
     { ...Object.fromEntries(dlls), [path]: image },

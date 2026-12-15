@@ -135,6 +135,28 @@ static void check_d3d9_mesh(IDirect3DDevice9 *dev)
         FAILED(IDirect3DDevice9_GetStreamSource(dev,0,&stream,&offset,&stride)) || stream ||
         FAILED(IDirect3DDevice9_GetIndices(dev,&current)) || current!=ib) ExitProcess(982);
     IDirect3DIndexBuffer9_Release(current);
+    IDirect3DTexture9 *bc;
+    RECT unaligned={1,0,8,4},block={4,0,8,4};
+    if (FAILED(IDirect3DDevice9_CreateTexture(dev,8,4,0,0,D3DFMT_DXT1,D3DPOOL_MANAGED,&bc,NULL)) ||
+        IDirect3DTexture9_GetLevelCount(bc)!=4 ||
+        IDirect3DTexture9_LockRect(bc,0,&lock,&unaligned,0)!=D3DERR_INVALIDCALL ||
+        FAILED(IDirect3DTexture9_LockRect(bc,0,&lock,&block,0)) || lock.Pitch!=16) ExitProcess(983);
+    ((DWORD *)lock.pBits)[0]=0xf800;
+    if (FAILED(IDirect3DTexture9_UnlockRect(bc,0)) ||
+        FAILED(IDirect3DTexture9_LockRect(bc,0,&lock,NULL,D3DLOCK_READONLY)) ||
+        ((DWORD *)lock.pBits)[2]!=0xf800 || FAILED(IDirect3DTexture9_UnlockRect(bc,0)))
+        ExitProcess(984);
+    for (UINT i=1;i<4;i++) {
+        if (FAILED(IDirect3DTexture9_LockRect(bc,i,&lock,NULL,0)) || lock.Pitch!=8) ExitProcess(985);
+        ((DWORD *)lock.pBits)[0]=0x07e0;
+        if (FAILED(IDirect3DTexture9_UnlockRect(bc,i))) ExitProcess(986);
+    }
+    if (FAILED(IDirect3DDevice9_SetTexture(dev,0,(IDirect3DBaseTexture9 *)bc)) ||
+        FAILED(IDirect3DDevice9_DrawPrimitiveUP(dev,D3DPT_TRIANGLESTRIP,2,quad,sizeof(*quad))) ||
+        IDirect3DTexture9_SetLOD(bc,2)!=0 ||
+        FAILED(IDirect3DDevice9_DrawPrimitiveUP(dev,D3DPT_TRIANGLESTRIP,2,quad,sizeof(*quad))) ||
+        FAILED(IDirect3DDevice9_SetTexture(dev,0,(IDirect3DBaseTexture9 *)tex)) ||
+        IDirect3DTexture9_Release(bc)) ExitProcess(987);
     if (FAILED(IDirect3DDevice9_DrawIndexedPrimitiveUP(dev,D3DPT_TRIANGLELIST,0,4,2,
                 elements,D3DFMT_INDEX16,quad,sizeof(*quad))) ||
         FAILED(IDirect3DDevice9_GetIndices(dev,&current)) || current ||

@@ -73,13 +73,19 @@ static HRESULT fixed_stages(struct fixture_device *dev,struct fixed_draw *draw)
         else if (t) {
             struct texture_level *level=t->mip+t->lod;
             const D3DSURFACE_DESC *d=&level->surface.desc;
-            if (level->locked) return D3DERR_INVALIDCALL;
+            UINT end=texture_block_bytes(d->Format) ? t->levels : t->lod+1;
+            UINT size=0;
+            t->binding.dirty|=t->uploaded!=t->lod;
+            for (UINT n=t->lod;n<end;n++) {
+                if (t->mip[n].locked) return D3DERR_INVALIDCALL;
+                size+=t->mip[n].size;
+                t->binding.dirty|=t->mip[n].dirty;
+            }
             if (!allocate_level(level)) return D3DERR_OUTOFVIDEOMEMORY;
-            t->binding.dirty|=level->dirty || t->uploaded!=t->lod;
-            HRESULT hr=publish_fixed(dev,&t->binding,d->Format,level->pitch*d->Height,
+            HRESULT hr=publish_fixed(dev,&t->binding,d->Format,size,
                     d->Width|(d->Height<<16),level->pixels);
             if (FAILED(hr)) return hr;
-            level->dirty=FALSE;
+            for (UINT n=t->lod;n<end;n++) t->mip[n].dirty=FALSE;
             t->uploaded=t->lod;
             stage->texture=t->binding.name;
         }

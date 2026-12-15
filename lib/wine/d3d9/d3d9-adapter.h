@@ -54,6 +54,15 @@ static HRESULT WINAPI factory_CheckDeviceType(IDirect3D9 *iface,UINT adapter,D3D
 }
 
 static UINT texture_pixel_bytes(D3DFORMAT format);
+static UINT texture_block_bytes(D3DFORMAT format)
+{
+    if (!D3D9_RUNTIME) return 0;
+    switch (format) {
+        case D3DFMT_DXT1: return 8;
+        case D3DFMT_DXT2: case D3DFMT_DXT3: case D3DFMT_DXT4: case D3DFMT_DXT5: return 16;
+        default: return 0;
+    }
+}
 static HRESULT WINAPI factory_CheckDeviceFormat(IDirect3D9 *iface,UINT adapter,D3DDEVTYPE type,
         D3DFORMAT fmt,DWORD usage,D3DRESOURCETYPE resource,D3DFORMAT check)
 {
@@ -61,10 +70,10 @@ static HRESULT WINAPI factory_CheckDeviceFormat(IDirect3D9 *iface,UINT adapter,D
     if (type!=D3DDEVTYPE_HAL || fmt!=D3DFMT_X8R8G8B8) return D3DERR_NOTAVAILABLE;
     if (D3D9_RUNTIME && resource==D3DRTYPE_TEXTURE && usage==D3DUSAGE_RENDERTARGET &&
         (check==D3DFMT_A8R8G8B8 || check==D3DFMT_X8R8G8B8)) return D3D_OK;
-    /* All sampleable fixed-function textures are uploaded to filterable
-     * RGBA8 storage, including the expanded one- and two-byte formats. */
+    /* All sampleable formats have filterable WebGL2 storage. */
     DWORD sample_usage=D3DUSAGE_DYNAMIC | (D3D9_RUNTIME ? D3DUSAGE_QUERY_FILTER : 0);
-    if (resource==D3DRTYPE_TEXTURE && !(usage&~sample_usage) && texture_pixel_bytes(check)) return D3D_OK;
+    if (resource==D3DRTYPE_TEXTURE && !(usage&~sample_usage) &&
+        (texture_pixel_bytes(check) || texture_block_bytes(check))) return D3D_OK;
     if (usage==D3DUSAGE_QUERY_POSTPIXELSHADER_BLENDING &&
         (resource==D3DRTYPE_TEXTURE || resource==D3DRTYPE_SURFACE) && check==fmt) return D3D_OK;
     if (resource==D3DRTYPE_SURFACE) {
