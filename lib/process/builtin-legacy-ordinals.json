@@ -756,7 +756,8 @@
     ["GetConsoleInputExeNameA","kernelbase.GetConsoleInputExeNameA"],
     ["GetConsoleInputExeNameW","kernelbase.GetConsoleInputExeNameW"],
     ["SetConsoleInputExeNameA","kernelbase.SetConsoleInputExeNameA"],
-    ["SetConsoleInputExeNameW","kernelbase.SetConsoleInputExeNameW"]
+    ["SetConsoleInputExeNameW","kernelbase.SetConsoleInputExeNameW"],
+    ["CopyFileExW","kernelbase.CopyFileExW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

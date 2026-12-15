@@ -1,6 +1,23 @@
 #include <windows.h>
 #include <winioctl.h>
 
+#ifdef _WIN64
+struct progress_probe { DWORD action,reported; BOOL cancelled; };
+static DWORD CALLBACK copy_progress(LARGE_INTEGER total,LARGE_INTEGER completed,LARGE_INTEGER stream,
+                                    LARGE_INTEGER written,DWORD index,DWORD reason,HANDLE input,HANDLE output,
+                                    void *context)
+{
+    struct progress_probe *probe=context;
+    if (!input || !output || index!=1 || total.QuadPart!=4 || stream.QuadPart!=total.QuadPart ||
+        written.QuadPart!=completed.QuadPart) return PROGRESS_CANCEL;
+    if (reason==CALLBACK_STREAM_SWITCH && !completed.QuadPart && !probe->reported) probe->reported=1;
+    else if (reason==CALLBACK_CHUNK_FINISHED && completed.QuadPart==4 && probe->reported==1) probe->reported=2;
+    else return PROGRESS_CANCEL;
+    if (probe->action==PROGRESS_QUIET) probe->cancelled=TRUE;
+    return probe->action;
+}
+#endif
+
 static void save_command_line(void)
 {
     const WCHAR *cmd = GetCommandLineW();
@@ -184,6 +201,28 @@ static const char *update(void)
         copy_file(L"kernel-file-probe.tmp",copy_path,TRUE) || GetLastError()!=ERROR_FILE_EXISTS ||
         !copy_file(L"kernel-file-probe.tmp",copy_path,FALSE))
         return "File copy failed";
+    BOOL (WINAPI *copy_ex)(LPCWSTR,LPCWSTR,LPPROGRESS_ROUTINE,void *,BOOL *,DWORD)=
+        (void *)GetProcAddress(kernel32,"CopyFileExW");
+    struct progress_probe progress={PROGRESS_CANCEL};
+    BOOL cancelled=TRUE;
+    if (!copy_ex || copy_ex(L"kernel-file-probe.tmp",copy_path,NULL,NULL,&cancelled,0) ||
+        GetLastError()!=ERROR_REQUEST_ABORTED ||
+        copy_ex(L"kernel-file-probe.tmp",copy_path,NULL,NULL,NULL,COPY_FILE_FAIL_IF_EXISTS) ||
+        GetLastError()!=ERROR_FILE_EXISTS ||
+        copy_ex(L"kernel-file-probe.tmp",copy_path,copy_progress,&progress,NULL,0) ||
+        GetLastError()!=ERROR_REQUEST_ABORTED || progress.reported!=1 ||
+        attributes(copy_path)!=INVALID_FILE_ATTRIBUTES) return "Cancelled copy kept output";
+    progress=(struct progress_probe){PROGRESS_STOP};
+    if (copy_ex(L"kernel-file-probe.tmp",copy_path,copy_progress,&progress,NULL,0) ||
+        GetLastError()!=ERROR_REQUEST_ABORTED || progress.reported!=1 ||
+        attributes(copy_path)==INVALID_FILE_ATTRIBUTES) return "Stopped copy lost output";
+    progress=(struct progress_probe){PROGRESS_QUIET};
+    if (copy_ex(L"kernel-file-probe.tmp",copy_path,copy_progress,&progress,&progress.cancelled,0) ||
+        GetLastError()!=ERROR_REQUEST_ABORTED || !progress.cancelled ||
+        attributes(copy_path)!=INVALID_FILE_ATTRIBUTES) return "Copy ignored cancellation flag";
+    progress=(struct progress_probe){PROGRESS_CONTINUE};
+    if (!copy_ex(L"kernel-file-probe.tmp",copy_path,copy_progress,&progress,NULL,0) ||
+        progress.reported!=2) return "Copy progress not delivered";
     f=CreateFileW(copy_path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
     BYTE copied[4];
     DWORD copied_size;

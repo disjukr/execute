@@ -530,10 +530,14 @@ BOOL WINAPI DeviceIoControl(HANDLE file,DWORD code,void *input,DWORD in_size,
 
 /* Wine kernelbase/file.c copies ordinary data in 64 KiB blocks. */
 static BOOL copy_guest_file(LPCWSTR source,LPCWSTR destination,BOOL fail_if_exists,BOOL preserve_metadata,
-                            LPPROGRESS_ROUTINE progress,void *context)
+                            LPPROGRESS_ROUTINE progress,void *context,volatile const BOOL *abort)
 {
     if (!source || !destination) {
         SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (abort && *abort) {
+        SetLastError(ERROR_REQUEST_ABORTED);
         return FALSE;
     }
     const DWORD capacity=65536;
@@ -566,6 +570,11 @@ static BOOL copy_guest_file(LPCWSTR source,LPCWSTR destination,BOOL fail_if_exis
                 break;
             }
             if (action==PROGRESS_QUIET) progress=NULL;
+        }
+        if (abort && *abort) {
+            cancel=TRUE;
+            error=ERROR_REQUEST_ABORTED;
+            break;
         }
         DWORD count;
         if (!ReadFile(input,buffer,capacity,&count,NULL)) { error=GetLastError(); break; }
@@ -601,7 +610,18 @@ static BOOL copy_guest_file(LPCWSTR source,LPCWSTR destination,BOOL fail_if_exis
 
 BOOL WINAPI CopyFileW(LPCWSTR source,LPCWSTR destination,BOOL fail_if_exists)
 {
-    return copy_guest_file(source,destination,fail_if_exists,FALSE,NULL,NULL);
+    return copy_guest_file(source,destination,fail_if_exists,FALSE,NULL,NULL,NULL);
+}
+
+BOOL WINAPI CopyFileExW(LPCWSTR source,LPCWSTR destination,LPPROGRESS_ROUTINE progress,
+                        LPVOID context,LPBOOL cancel,DWORD flags)
+{
+    /* The provider exposes a single data stream with synchronous reads. */
+    if (flags&~(COPY_FILE_FAIL_IF_EXISTS|COPY_FILE_ALLOW_DECRYPTED_DESTINATION|COPY_FILE_NO_BUFFERING)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    return copy_guest_file(source,destination,flags&COPY_FILE_FAIL_IF_EXISTS,TRUE,progress,context,cancel);
 }
 
 BOOL WINAPI MoveFileWithProgressW(LPCWSTR source,LPCWSTR destination,LPPROGRESS_ROUTINE progress,
@@ -609,7 +629,7 @@ BOOL WINAPI MoveFileWithProgressW(LPCWSTR source,LPCWSTR destination,LPPROGRESS_
 {
     if (MoveFileExW(source,destination,flags)) return TRUE;
     if (!(flags&MOVEFILE_COPY_ALLOWED) || GetLastError()!=ERROR_NOT_SAME_DEVICE) return FALSE;
-    if (!copy_guest_file(source,destination,!(flags&MOVEFILE_REPLACE_EXISTING),TRUE,progress,context))
+    if (!copy_guest_file(source,destination,!(flags&MOVEFILE_REPLACE_EXISTING),TRUE,progress,context,NULL))
         return FALSE;
     /* MoveFileEx leaves both copies if the source cannot be deleted. */
     DeleteFileW(source);
@@ -630,8 +650,9 @@ HRESULT WINAPI CopyFile2(LPCWSTR source,LPCWSTR destination,COPYFILE2_EXTENDED_P
 {
     if (params && params->dwSize!=sizeof(*params)) return E_INVALIDARG;
     if (params && ((params->dwCopyFlags & ~COPY_FILE_FAIL_IF_EXISTS) ||
-        params->pProgressRoutine || params->pfCancel)) return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
-    return copy_guest_file(source,destination,params && (params->dwCopyFlags & COPY_FILE_FAIL_IF_EXISTS),TRUE,NULL,NULL)
+        params->pProgressRoutine)) return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+    return copy_guest_file(source,destination,params && (params->dwCopyFlags & COPY_FILE_FAIL_IF_EXISTS),
+                           TRUE,NULL,NULL,params ? params->pfCancel : NULL)
         ? S_OK : HRESULT_FROM_WIN32(GetLastError());
 }
 

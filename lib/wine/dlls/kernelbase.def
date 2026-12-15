@@ -900,3 +900,4 @@ GetConsoleInputExeNameA @966
 GetConsoleInputExeNameW @967
 SetConsoleInputExeNameA @968
 SetConsoleInputExeNameW @969
+CopyFileExW @970
