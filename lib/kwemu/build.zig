@@ -16,6 +16,9 @@ pub fn build(b: *std.Build) void {
 }
 fn kwOptions(b: *std.Build, stats: bool, jit: bool, jit_threshold: u32, jit_grow: u32, jit_chain_grow_shift: u32, a64_ref: bool, a64_fuzz: u32, a64_fuzz_seed: u64) *std.Build.Module {
     const o = b.addOptions();
+    o.addOption(bool, "x86", true);
+    o.addOption(u32, "x64_fuzz", 0);
+    o.addOption(u64, "x64_fuzz_seed", 1);
     o.addOption(bool, "a64_ref", a64_ref);
     o.addOption(u32, "a64_fuzz", a64_fuzz);
     o.addOption(u64, "a64_fuzz_seed", a64_fuzz_seed);

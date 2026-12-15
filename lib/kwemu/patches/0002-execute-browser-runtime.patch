@@ -1,8 +1,8 @@
 diff --git a/include/kw_emu.h b/include/kw_emu.h
-index ee2663486e81fefed88be0aeb37300f56d35c548..4f6eb618e59d5ea7e2f770a1306e741fa52a1f3f 100644
+index d6b678b47e2f93f4fd1965cc1677dd1fa4d8e0d7..74ec54bae64135f22eaed3bfe8157ddd5d3cf66d 100644
 --- a/include/kw_emu.h
 +++ b/include/kw_emu.h
-@@ -148,9 +148,15 @@ struct kw_event {
+@@ -151,9 +151,15 @@ struct kw_event {
  
  /*
   * Bytes the kernel must reserve for a struct kw_cpu (8-byte aligned): TLBs,
@@ -20,10 +20,10 @@ index ee2663486e81fefed88be0aeb37300f56d35c548..4f6eb618e59d5ea7e2f770a1306e741f
  /*
   * Only the leading fields are public. The rest of the KW_CPU_SIZE bytes
 diff --git a/src/emu/jitcore.zig b/src/emu/jitcore.zig
-index 7b0a4d90eb01a0df0157563ee9b5aa7bbde08f9f..fffd74a8fcd05a4a817eccd025177dd9a7d83db1 100644
+index 0d8bc285df7e4e7ddad4fb65a7bc6c3fdcc12c31..a0a5f331a3599aeb86096d7c2b881e4ca039a889 100644
 --- a/src/emu/jitcore.zig
 +++ b/src/emu/jitcore.zig
-@@ -177,7 +177,7 @@ extern "unkernel" fn kw_host_jit_free(slot: u32) void;
+@@ -199,7 +199,7 @@ extern "unkernel" fn kw_host_jit_free(slot: u32) void;
  
  /// Per-block fields. Empty without the JIT, so the default build keeps the
  /// block layout it always had.
@@ -32,7 +32,7 @@ index 7b0a4d90eb01a0df0157563ee9b5aa7bbde08f9f..fffd74a8fcd05a4a817eccd025177dd9
      /// never / countdown / compiled | ref_bit? | pool entry (see above).
      st: u32 = never,
      /// Times `run` entered this compiled block right after compiled code
-@@ -186,7 +186,7 @@ pub const BlockState = if (enabled) extern struct {
+@@ -208,7 +208,7 @@ pub const BlockState = if (enabled) extern struct {
  } else extern struct {};
  
  /// JIT bookkeeping inside struct kw_cpu (empty without the JIT).
@@ -41,52 +41,69 @@ index 7b0a4d90eb01a0df0157563ee9b5aa7bbde08f9f..fffd74a8fcd05a4a817eccd025177dd9
      caps: u32,
      /// `st` of a new block: the compile threshold (`never`: JIT unavailable).
      threshold: u32,
-@@ -369,7 +369,11 @@ pub fn init(cpu: *Cpu) void {
+@@ -292,7 +292,7 @@ pub const State = if (enabled) extern struct {
+ /// Room for the `Emit` of the module being emitted (`newEmit`), the last
+ /// field of struct kw_cpu's private part (kwemu.zig `Priv.emit`), so that no
+ /// field compiled code addresses moves.
+-pub const EmitArea = if (enabled) extern struct {
++pub const EmitArea = if (enabled or kwemu.shared_x64_decode) extern struct {
+     w: [emit_size / 8]u64,
+ } else extern struct {};
+ 
+@@ -485,6 +485,10 @@ pub fn init(cpu: *Cpu) void {
      // 0: never (no member counts that many exits)
      st.grow_threshold = if (options.jit_grow == 0) std.math.maxInt(u32) else options.jit_grow;
      // Volatile stores: no memcpy import in the wasm object.
--    const t: *volatile AesTab = &st.aes;
 +    initTables(st);
 +}
 +
 +pub fn initTables(st: *State) void {
-+    const t: *volatile AesTab = &st.aes;
+     const t: *volatile AesTab = &st.aes;
      const A = core.aes;
      for (0..256) |i| {
-         t.te[i] = A.mixColumn(A.sbox[i]);
 diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
-index d8cf1e868455161db08beccf8893e768fa9098c4..ec4abb11b3feadc35034b81a5a5a6b47de07d987 100644
+index ca13232671b0a397b97566f3ab2d8c6e7707ff6e..9b60ee1aac9b72c8d887ebed7e335234028f89f5 100644
 --- a/src/emu/kwemu.zig
 +++ b/src/emu/kwemu.zig
 @@ -24,7 +24,8 @@ const core = @import("../cpu/core.zig");
  const c = @import("kw_h");
  
- pub const abi_version: u32 = 8;
+ pub const abi_version: u32 = 10;
 -pub const cpu_size: usize = 9 << 20;
 +pub const shared_x64_decode = @hasDecl(c, "KW_SHARED_X64_DECODE");
 +pub const cpu_size: usize = c.KW_CPU_SIZE;
  
  pub const Event = extern struct {
      kind: u32 = 0,
-@@ -128,7 +129,7 @@ const ppn_mask: u64 = (1 << 44) - 1;
- 
- /// Block table: 2-way set associative (a pair of hot blocks whose pcs
- /// collide must not evict each other forever).
--const nsets = 16384;
-+const nsets = if (shared_x64_decode) 2 else 16384;
- const nblocks = 2 * nsets;
+@@ -132,14 +133,16 @@ const ppn_mask: u64 = (1 << 44) - 1;
+ /// Block table: 4-way set associative (same 32768-block budget as 16384 x 2,
+ /// cutting 3-way conflict thrashing that drops region members).
+ pub const block_ways = 4;
+-const nsets = 8192;
++// Shared x64 blocks live outside the per-CPU decode scratch.
++const nsets = if (shared_x64_decode) 2 else 8192;
+ /// The block-table sets of one page of x86 pcs: an aligned run of this many
+ /// (`blockSetFor`; jitcore.zig pageWarmSets).
+ pub const page_sets = 4096 >> block_pc_shift;
+ comptime {
+     // pc >> block_pc_hi_shift is the same for every pc of a page, and
+     // blockSetFor's other terms change only the bits below page_sets.
+-    std.debug.assert(block_pc_hi_shift >= 12 and page_sets >= 4 and page_sets <= nsets);
++    // The process-wide cache does not use per-CPU page warming.
++    if (!shared_x64_decode) std.debug.assert(block_pc_hi_shift >= 12 and page_sets >= 4 and page_sets <= nsets);
+ }
+ const nblocks = block_ways * nsets;
  /// Op arena (16 bytes per op, 6.45 MiB). With 128K ops, node's startup
- /// filled it every ~2M instructions (about 270 resets per `npx --version`,
-@@ -138,7 +139,7 @@ const nblocks = 2 * nsets;
+@@ -150,7 +153,7 @@ const nblocks = block_ways * nsets;
  /// compiled (`tenure`). A full nursery is reset without touching compiled
  /// code (`resetNursery`); the tenured part is a ring whose oldest blocks
  /// make room (their code is dropped).
--const nops = 448 * 1024 - dtlb_extra_ops;
-+const nops = if (shared_x64_decode) 2048 else 448 * 1024 - dtlb_extra_ops;
- /// Ops given up for the data TLBs beyond 1024 entries each, the fill log and
- /// the write-TLB reverse map (544.5 KiB), in steps of 1024 ops: 35K, so that
- /// KW_CPU_SIZE stays. The nursery shrinks by as much.
-@@ -149,7 +150,7 @@ const dtlb_extra_ops = blk: {
+-const nops = 448 * 1024 - dtlb_extra_ops - xfer_extra_ops;
++const nops = if (shared_x64_decode) 2048 else 448 * 1024 - dtlb_extra_ops - xfer_extra_ops;
+ /// Ops given up for the JIT transfer cache (`jc.xfer_n` 16-byte entries + log + page filter)
+ /// so `KW_CPU_SIZE` stays unchanged.
+ const xfer_extra_ops = if (jc.enabled) jc.xfer_n + 64 else 0;
+@@ -164,7 +167,7 @@ const dtlb_extra_ops = blk: {
  /// The tenured ring's size in ops (the nursery has the rest, 285K): it holds
  /// the compiled set of one run of a Bun-based program, and a smaller
  /// nursery made npm slower (a64/performance.md, Tenured ring).
@@ -95,17 +112,25 @@ index d8cf1e868455161db08beccf8893e768fa9098c4..ec4abb11b3feadc35034b81a5a5a6b47
  /// Tenured ops are numbered on from Priv.nursery for good (Block.op; the
  /// ring position is that number modulo the ring's size, `opIndex`), so a
  /// number names one copy and a module's member check (jitcore.zig,
-@@ -781,8 +782,8 @@ pub const Cpu = extern struct {
-     /// Record that `mask` chunks of `page` hold decoded code (x86: and in
-     /// the shared page set, with several CPUs); stores to a page that gets
-     /// its first marked chunk take the slow path from now on (its write-TLB
-     /// entries are found through the reverse map, `WRmap`).
--    fn markCode(self: *Cpu, comptime x86: bool, page: u64, mask: u64) void {
-+    pub fn markCode(self: *Cpu, comptime x86: bool, page: u64, mask: u64) void {
+@@ -947,7 +950,7 @@ pub const Cpu = extern struct {
+     /// x86 with several CPUs: and hold this CPU's reference to the page in
+     /// the shared table (`xsHold`); true if that published the page (its
+     /// first reference: the caller checks the block's bytes again).
+-    fn markCode(self: *Cpu, comptime x86: bool, page: u64, mask: u64) bool {
++    pub fn markCode(self: *Cpu, comptime x86: bool, page: u64, mask: u64) bool {
          if (x86 and x64_multi_cpu) {
-             const pn = page >> page_shift;
-             const idx: usize = @intCast((pn >> 6) & 4095);
-@@ -1228,7 +1229,7 @@ comptime {
+             const first = self.markChunks(page, mask);
+             if (first) self.rmapFlag(page);
+@@ -970,7 +973,7 @@ pub const Cpu = extern struct {
+     /// it). A difference moves the code epoch, so this CPU (at its next
+     /// check, after running the block once, as concurrent cross-modifying
+     /// code may) and every other one check their blocks again.
+-    fn xsRecheck(self: *Cpu, comptime D: type, b: *const Block) void {
++    pub fn xsRecheck(self: *Cpu, comptime D: type, b: *const Block) void {
+         if (!x64_multi_cpu) return;
+         if (!D.validate(self, b)) _ = @atomicRmw(u64, &x64_code_epoch.v, .Add, 1, .seq_cst);
+     }
+@@ -1742,7 +1745,7 @@ comptime {
      // harness.zig reads this layout
      std.debug.assert(@sizeOf(Stats) == (11 + 192 + (if (stats_on) 2 + 192 + 40 + 64 + 3 * gen_words_n else 0)) * 8);
      if (stats_on) std.debug.assert(jc.Jx.end <= 64);
@@ -114,7 +139,7 @@ index d8cf1e868455161db08beccf8893e768fa9098c4..ec4abb11b3feadc35034b81a5a5a6b47
      std.debug.assert(abi_version == c.KW_ABI_VERSION);
      std.debug.assert(@alignOf(Cpu) == 8);
      std.debug.assert(@sizeOf(Slot) == 16);
-@@ -1260,6 +1261,10 @@ pub fn cpuInit(cpu: *Cpu) void {
+@@ -1778,6 +1781,10 @@ pub fn cpuInit(cpu: *Cpu) void {
      cpu.flushAll();
      cpu.resetCache();
      if (jc.enabled) jc.init(cpu);
@@ -126,10 +151,10 @@ index d8cf1e868455161db08beccf8893e768fa9098c4..ec4abb11b3feadc35034b81a5a5a6b47
  
  pub fn setPgd(cpu: *Cpu, pgd: u64) void {
 diff --git a/src/libkwemu.zig b/src/libkwemu.zig
-index fdd84e9b3353bdf39a03c6c88782d765f4c09abf..529a0d05c7797d1e452a58cdfabeb98d9b2f630f 100644
+index 013bae35a0eb9d2a6820347d17bb5a7d1ea16b1e..7840c17b653407306b53f802181659d2af2eb0c8 100644
 --- a/src/libkwemu.zig
 +++ b/src/libkwemu.zig
-@@ -13,3 +13,15 @@ comptime {
+@@ -14,3 +14,15 @@ comptime {
  /// Safety checks are compiled out in release builds; anything that still
  /// panics just traps (no formatting, no imports from the embedding kernel).
  pub const panic = @import("std").debug.no_panic;
@@ -146,7 +171,7 @@ index fdd84e9b3353bdf39a03c6c88782d765f4c09abf..529a0d05c7797d1e452a58cdfabeb98d
 +    return event;
 +}
 diff --git a/src/x64/tier.zig b/src/x64/tier.zig
-index 90142c6a8d6673ff5cbb0446ac66f02e04f12a48..9f7f8f57a2f0103dc1d12c17c9120c2c5fd6b557 100644
+index f1b78b03cde629cdf978d08ca2ee5b533fc82bde..ece47b732f2fde6226f34e0d3b88b53b9f0258d4 100644
 --- a/src/x64/tier.zig
 +++ b/src/x64/tier.zig
 @@ -34,11 +34,13 @@ pub const Blocks = struct {
@@ -167,9 +192,9 @@ index 90142c6a8d6673ff5cbb0446ac66f02e04f12a48..9f7f8f57a2f0103dc1d12c17c9120c2c
          if (o[0].h == .step_cross) {
              const first_off = o[0].off;
              const avail = @as(usize, 4096) - @as(usize, first_off);
-@@ -167,6 +169,117 @@ pub const Blocks = struct {
-     }
- };
+@@ -244,6 +246,118 @@ fn crossOp(cpu: *Cpu, page: u64, off: u64, pc: u64, is_compat: bool, isa: u64, r
+     };
+ }
  
 +// Two ways per set. The set lock protects lookup and publication; execution
 +// holds only a reader reference. Neither a concurrent eviction nor a nested
@@ -216,6 +241,8 @@ index 90142c6a8d6673ff5cbb0446ac66f02e04f12a48..9f7f8f57a2f0103dc1d12c17c9120c2c
 +        const b = &entry.block;
 +        const data: [*]Op = @ptrCast(&entry.slots);
 +        if (b.n == 0 or entry.stale or b.pc != key or entry.isa != isa) continue;
++        // Publish before checking the shared bytes to cover the first reference.
++        if (b.host == host) _ = cpu.markCode(true, host & ~page_mask, b.mask);
 +        if (b.host != host or !Blocks.validateAt(b, data)) {
 +            entry.stale = true;
 +            if (@atomicRmw(u32, &entry.heat, .Xchg, disabled, .acq_rel) == requested)
@@ -223,7 +250,6 @@ index 90142c6a8d6673ff5cbb0446ac66f02e04f12a48..9f7f8f57a2f0103dc1d12c17c9120c2c
 +            continue;
 +        }
 +        _ = @atomicRmw(u32, &entry.readers, .Add, 1, .acquire);
-+        cpu.markCode(true, host & ~page_mask, b.mask);
 +        return .{ .block = b, .ops = data, .shared = entry };
 +    }
 +
@@ -232,7 +258,7 @@ index 90142c6a8d6673ff5cbb0446ac66f02e04f12a48..9f7f8f57a2f0103dc1d12c17c9120c2c
 +    cpu.priv.ops_used = 0;
 +    const decoded = &cpu.priv.blocks[0];
 +    Blocks.decode(cpu, decoded, key, host);
-+    cpu.markCode(true, host & ~page_mask, decoded.mask);
++    if (cpu.markCode(true, host & ~page_mask, decoded.mask)) cpu.xsRecheck(Blocks, decoded);
 +    for (0..2) |i| {
 +        const way = set.victim +% @as(u1, @intCast(i));
 +        const entry = &set.ways[way];
@@ -285,7 +311,7 @@ index 90142c6a8d6673ff5cbb0446ac66f02e04f12a48..9f7f8f57a2f0103dc1d12c17c9120c2c
  fn crossInsn(cpu: *Cpu, at: usize) *d.Insn {
      return @ptrCast(@alignCast(cpu.opArena(Op) + at + 2));
  }
-@@ -218,10 +331,14 @@ inline fn chunkBits(lo_off: u64, hi_off: u64) u64 {
+@@ -295,10 +409,14 @@ inline fn chunkBits(lo_off: u64, hi_off: u64) u64 {
  }
  
  pub fn pcAt(cpu: *Cpu, b: *const Block, k: usize) u64 {
@@ -301,7 +327,7 @@ index 90142c6a8d6673ff5cbb0446ac66f02e04f12a48..9f7f8f57a2f0103dc1d12c17c9120c2c
      return vpage + op.off;
  }
  
-@@ -326,17 +443,19 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+@@ -418,17 +536,19 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
              return trapEvent(cpu, regs);
          };
          const key = pc_va | (@as(u64, @intFromBool(regs.is_compat != 0)) << 63);
@@ -323,7 +349,7 @@ index 90142c6a8d6673ff5cbb0446ac66f02e04f12a48..9f7f8f57a2f0103dc1d12c17c9120c2c
          if (blk.ninsn > left or first_op[0].h == .step_cross) {
              kwemu.count(cpu, "single_steps", 1);
              if (kwemu.stats_on and first_op[0].h == .step_cross) {
-@@ -344,7 +463,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+@@ -436,7 +556,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
                  opexec.countCrossStep(cpu, pc_va, regs.is_compat != 0);
              }
              const e = (if (first_op[0].h == .step_cross)
@@ -332,7 +358,7 @@ index 90142c6a8d6673ff5cbb0446ac66f02e04f12a48..9f7f8f57a2f0103dc1d12c17c9120c2c
              else
                  d.step(s)) catch |err| {
                  cpu.finishSmc();
-@@ -376,6 +495,30 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+@@ -468,6 +588,31 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
          var o = first_op;
          var cap = left;
  
@@ -340,6 +366,7 @@ index 90142c6a8d6673ff5cbb0446ac66f02e04f12a48..9f7f8f57a2f0103dc1d12c17c9120c2c
 +            if (decoded.shared) |entry| {
 +                sharedHeat(cpu, entry, blk.ninsn);
 +                if (@atomicLoad(u32, &entry.heat, .monotonic) == requested) {
++                    markCheck(cpu);
 +                    const jl = @min(left, jc.max_jl);
 +                    const ret = shared_jit_enter(entry.index, entry.generation, @intFromPtr(x), @intFromPtr(cpu),
 +                        @intFromPtr(&cpu.priv.jit.zero), jl);
@@ -363,7 +390,7 @@ index 90142c6a8d6673ff5cbb0446ac66f02e04f12a48..9f7f8f57a2f0103dc1d12c17c9120c2c
          if (jc.enabled) {
              const go = jit.C.ready(cpu, blk);
              if (go == .again) {
-@@ -428,6 +571,8 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+@@ -524,6 +669,8 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
          const res = opexec.runOps(o, first_op, raw_base, regs, cpu, blk_va, vpage, blk.ninsn, cap);
          const passes = cap - res.left;
          left -= passes;
@@ -372,7 +399,7 @@ index 90142c6a8d6673ff5cbb0446ac66f02e04f12a48..9f7f8f57a2f0103dc1d12c17c9120c2c
          if (jc.enabled and passes != 0) jc.loopDone(blk, passes);
  
          if (res.next == .done) {
-@@ -448,14 +593,14 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+@@ -544,14 +691,14 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
          switch (res.next) {
              .done, .side, .cross => unreachable,
              .fault => {

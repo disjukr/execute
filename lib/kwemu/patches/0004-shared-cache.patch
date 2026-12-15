@@ -1,15 +1,18 @@
 diff --git a/src/x64/tier.zig b/src/x64/tier.zig
-index bb7814d..2713fe4 100644
+index 521c1fc15c98416676db514f6a2db6418c42d2f1..4e39d22fa949565d406180cb09ac1ad95d0cff45 100644
 --- a/src/x64/tier.zig
 +++ b/src/x64/tier.zig
-@@ -169,5 +169,5 @@ pub const Blocks = struct {
- };
+@@ -243,7 +243,7 @@ fn crossOp(cpu: *Cpu, page: u64, off: u64, pc: u64, is_compat: bool, isa: u64, r
+     };
+ }
  
 -// Two ways per set. The set lock protects lookup and publication; execution
 +// Four ways per set. The set lock protects lookup and publication; execution
  // holds only a reader reference. Neither a concurrent eviction nor a nested
  // lookup can overwrite a block while runOps is reading it.
-@@ -184,8 +184,36 @@ const SharedEntry = struct {
+ const SharedEntry = struct {
+@@ -258,10 +258,38 @@ const SharedEntry = struct {
+ };
  const SharedSet = struct {
      lock: u32 = 0,
 -    victim: u1 = 0,
@@ -49,7 +52,9 @@ index bb7814d..2713fe4 100644
 +}
  
  const Decoded = struct {
-@@ -207,5 +235,6 @@ fn acquireBlock(cpu: *Cpu, key: u64, va: u64) core.Error!Decoded {
+     block: *Block,
+@@ -281,7 +309,8 @@ fn acquireBlock(cpu: *Cpu, key: u64, va: u64) core.Error!Decoded {
+     // Permission and address translation always go through the executing CPU.
      const host = try cpu.execHostOf(va);
      const isa = cpu.priv.x64.isa & (if (cpu.priv.x64.avx_disabled) ~c.featureBit(.avx) else std.math.maxInt(u64));
 -    const set = &shared_sets[(key ^ (key >> 11) ^ (key >> 22)) & (shared_sets.len - 1)];
@@ -57,7 +62,9 @@ index bb7814d..2713fe4 100644
 +    const set = &shared_sets[index];
      while (@cmpxchgWeak(u32, &set.lock, 0, 1, .acquire, .monotonic) != null) std.atomic.spinLoopHint();
      defer @atomicStore(u32, &set.lock, 0, .release);
-@@ -226,13 +255,11 @@ fn acquireBlock(cpu: *Cpu, key: u64, va: u64) core.Error!Decoded {
+     for (&set.ways) |*entry| {
+@@ -301,26 +330,24 @@ fn acquireBlock(cpu: *Cpu, key: u64, va: u64) core.Error!Decoded {
+     }
  
      // Decode in per-CPU scratch. It also provides a nonblocking fallback
 -    // when both ways are in flight, including when the bytes just changed.
@@ -65,7 +72,7 @@ index bb7814d..2713fe4 100644
      cpu.priv.ops_used = 0;
      const decoded = &cpu.priv.blocks[0];
      Blocks.decode(cpu, decoded, key, host);
-     cpu.markCode(true, host & ~page_mask, decoded.mask);
+     if (cpu.markCode(true, host & ~page_mask, decoded.mask)) cpu.xsRecheck(Blocks, decoded);
 -    for (0..2) |i| {
 -        const way = set.victim +% @as(u1, @intCast(i));
 +    if (replacement(set)) |way| {
@@ -73,7 +80,7 @@ index bb7814d..2713fe4 100644
 -        if (@atomicLoad(u32, &entry.readers, .acquire) != 0) continue;
          const count = cpu.priv.ops_used;
          @memcpy(entry.slots[0..count], cpu.priv.ops[0..count]);
-@@ -240,10 +267,10 @@ fn acquireBlock(cpu: *Cpu, key: u64, va: u64) core.Error!Decoded {
+         if (entry.heat == requested) retireSharedJit(entry.index, entry.generation);
          entry.heat = 0;
          entry.stale = false;
 -        entry.index = @intCast(((key ^ (key >> 11) ^ (key >> 22)) & (shared_sets.len - 1)) * 2 + way);
@@ -86,3 +93,4 @@ index bb7814d..2713fe4 100644
 +        set.victim = way +% 1;
          return .{ .block = &entry.block, .ops = @ptrCast(&entry.slots), .shared = entry };
      }
+     return .{ .block = decoded, .ops = cpu.opArena(Op) };

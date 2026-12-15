@@ -1,7 +1,9 @@
 # Execute's kwemu patches
 
 The `vendor/unkernel` submodule pins [pithings/unkernel](https://github.com/pithings/unkernel)
-at x86-exp revision `02c840b` (kwemu ABI 8). Initialize it with the Wine checkout:
+at [x86-exp revision `ca27783`](https://github.com/pithings/unkernel/commit/ca2778322a1db41293758d564afb1dd1a93e302b)
+from [PR #100](https://github.com/pithings/unkernel/pull/100) (kwemu ABI 10).
+Initialize it alongside Wine.
 
 ```sh
 git submodule update --init vendor/unkernel vendor/wine
@@ -17,7 +19,9 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   reverse mapping of write TLB entries are now upstream.
 - `0002` holds Execute's browser runtime changes: the shared x86-64 decode
   cache, process-wide block JIT and runtime bridge. C callers define
-  `KW_SHARED_X64_DECODE`.
+  `KW_SHARED_X64_DECODE`. Each CPU keeps scratch space for decode and code
+  emission. The cache announces pages using kwemu’s shared page tracking
+  and rechecks newly published decodes before reuse.
 - `0003` compares consecutive x64 block bytes in words, with byte checks for
   the tail and no reads beyond the decoded page.
 - `0004` adapts the four-way cache and heat-based eviction from upstream
@@ -26,11 +30,13 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   selection excludes blocks in use, and ages only idle counting blocks.
 - `0005` keeps execution translations across code epochs in shared mode.
   Every block entry checks the live mapping and instruction bytes, including
-  JIT entries. Remote code writes still force an exit. Already marked code
-  pages need only an atomic load.
+  JIT entries. Remote code writes still force an exit. Upstream maintains
+  page references and synchronizes the write TLB.
 
 To update, advance the submodule pin and rebase the numbered patches against
 the new emulator sources. Drop hunks already in upstream, then run
 `node lib/build.js build/windows-tests --with-tests` and
-`node lib/tests/check.mjs build/windows-tests`. Keep general Execute build
-wiring outside the upstream patches.
+`node lib/tests/check.mjs build/windows-tests`. Run the Chromium desktop
+suite as well for the worker JIT, including the WoW64 MMX, SSE and x87
+arithmetic fixture and the AMD64 cross-thread code change test. Keep general
+Execute build wiring outside the upstream patches.

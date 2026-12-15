@@ -1,22 +1,9 @@
-diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
-index d332258..3bf7ddf 100644
---- a/src/emu/kwemu.zig
-+++ b/src/emu/kwemu.zig
-@@ -810,5 +810,8 @@ pub const Cpu = extern struct {
-             const idx: usize = @intCast((pn >> 6) & 4095);
-             const bit: u64 = @as(u64, 1) << @intCast(pn & 63);
--            if ((@atomicRmw(u64, &x64_code_pages[idx], .Or, bit, .seq_cst) & bit) == 0)
-+            // Code bits only transition from zero to one. Avoid a contended
-+            // read-modify-write on repeated hits in the shared block table.
-+            if ((!shared_x64_decode or (@atomicLoad(u64, &x64_code_pages[idx], .seq_cst) & bit) == 0) and
-+                (@atomicRmw(u64, &x64_code_pages[idx], .Or, bit, .seq_cst) & bit) == 0)
-                 _ = @atomicRmw(u64, &x64_mark_epoch.v, .Add, 1, .seq_cst);
-         }
 diff --git a/src/x64/tier.zig b/src/x64/tier.zig
-index 2713fe4..52e3351 100644
+index 4e39d22fa949565d406180cb09ac1ad95d0cff45..2be790bde60c989bc958f1cb6f6059a44329322d 100644
 --- a/src/x64/tier.zig
 +++ b/src/x64/tier.zig
-@@ -405,5 +405,9 @@ inline fn epochCheck(cpu: *Cpu) bool {
+@@ -485,7 +485,11 @@ inline fn epochCheck(cpu: *Cpu) bool {
+ 
  noinline fn epochCatchUp(cpu: *Cpu, e: u64) void {
      cpu.priv.x64.seen_epoch = e;
 -    cpu.retireAll();
@@ -27,3 +14,4 @@ index 2713fe4..52e3351 100644
 +    if (!kwemu.shared_x64_decode) cpu.retireAll();
  }
  
+ pub inline fn quiet(cpu: *Cpu) bool {

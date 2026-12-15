@@ -1,8 +1,8 @@
 diff --git a/src/x64/jit/emit.zig b/src/x64/jit/emit.zig
-index 8e24ae087aa0d3f4d591bf857d6e24f3b36a2bc0..7873c0833ea79891860c7c4d1200f22ecf697aba 100644
+index 4cc226cd4a00e6babae6f835a86317a5fa819fe2..a0b91a0610f5785451915b6c551f92b47d0051c8 100644
 --- a/src/x64/jit/emit.zig
 +++ b/src/x64/jit/emit.zig
-@@ -223,10 +223,7 @@ fn generic(e: *Emit, o: Op, at: At, raw_off: u16) void {
+@@ -426,10 +426,7 @@ fn generic(e: *Emit, o: Op, at: At, raw_off: u16) void {
      e.get(jc.l_x);
      e.addr();
      e.mem(W.i64_load, 3, cm.rip_off);
@@ -14,7 +14,7 @@ index 8e24ae087aa0d3f4d591bf857d6e24f3b36a2bc0..7873c0833ea79891860c7c4d1200f22e
      e.set(l_npc);
      e.k64(if (e.rg != null) jc.code_done_side else jc.code_side + at.k);
      e.set(l_code);
-@@ -457,11 +454,16 @@ pub fn epilogue(e: *Emit, use: Use) void {
+@@ -728,11 +725,16 @@ pub fn epilogue(e: *Emit, use: Use) void {
  pub fn storePc(e: *Emit) void {
      e.get(jc.l_x);
      e.addr();
@@ -36,10 +36,10 @@ index 8e24ae087aa0d3f4d591bf857d6e24f3b36a2bc0..7873c0833ea79891860c7c4d1200f22e
  }
  
 diff --git a/src/x64/jit/tests.zig b/src/x64/jit/tests.zig
-index 300b32baed97b4b9ae66d16fbbba6db836f78d17..7e5b6181c75435e25225ad0c33572736c2d19e23 100644
+index 1cb0d0dee4c4d7dbb1097c94cf1b6c56da304646..29325e0a39493cd39e76422a691c819c0b0d29f4 100644
 --- a/src/x64/jit/tests.zig
 +++ b/src/x64/jit/tests.zig
-@@ -2677,6 +2677,34 @@ test "x64 jit: cross-page region forms in 64-bit and 32-bit modes" {
+@@ -2735,6 +2735,34 @@ test "x64 jit: cross-page region forms in 64-bit and 32-bit modes" {
      }
  }
  
@@ -74,7 +74,7 @@ index 300b32baed97b4b9ae66d16fbbba6db836f78d17..7e5b6181c75435e25225ad0c33572736
  test "x64 jit: flush during compile looks block up again" {
      if (!jc.enabled) return error.SkipZigTest;
      var m = try Machine.init(t.allocator, false);
-@@ -4510,6 +4538,9 @@ test "x64 jit: deferred flags remain precise on memory, FP, stack and IRQ exits"
+@@ -5377,6 +5405,9 @@ test "x64 jit: deferred flags remain precise on memory, FP, stack and IRQ exits"
              m.code(0x10100, &.{ 0x89, 0x17, 0xbd, 0, 3, 1, 0, 0xff, 0xe5 });
              m.cpu.resetCache();
          }
