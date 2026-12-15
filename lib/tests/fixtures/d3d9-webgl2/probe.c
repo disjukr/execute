@@ -576,7 +576,7 @@ void start(void)
     require(IDirect3DDevice9_CreateVertexBuffer(dev,59,D3DUSAGE_WRITEONLY,fvf,D3DPOOL_DEFAULT,&vb,NULL)==
             D3DERR_INVALIDCALL && !vb,120);
     require(IDirect3DDevice9_CreateVertexBuffer(dev,88,D3DUSAGE_WRITEONLY,fvf,D3DPOOL_MANAGED,&vb,NULL)==
-            D3DERR_INVALIDCALL && !vb,121);
+            S_OK && vb && IDirect3DVertexBuffer9_Release(vb)==0,121);
     require(IDirect3DDevice9_CreateVertexBuffer(dev,88,D3DUSAGE_WRITEONLY,fvf,D3DPOOL_DEFAULT,&vb,NULL)==S_OK && vb,122);
     IDirect3DDevice9 *owner=NULL;
     require(IDirect3DVertexBuffer9_GetDevice(vb,&owner)==S_OK && owner==dev && IDirect3DDevice9_Release(owner)==2,123);
@@ -593,9 +593,10 @@ void start(void)
     require(IDirect3DDevice9_TestCooperativeLevel(dev)==D3D_OK,127);
     void *staging=NULL, *bad=(void *)1;
     require(IDirect3DVertexBuffer9_Unlock(vb)==D3DERR_INVALIDCALL,128);
-    require(IDirect3DVertexBuffer9_Lock(vb,4,0,&bad,0)==D3DERR_INVALIDCALL && !bad,129);
+    require(IDirect3DVertexBuffer9_Lock(vb,4,85,&bad,0)==D3DERR_INVALIDCALL && !bad,129);
     require(IDirect3DVertexBuffer9_Lock(vb,0,0,&staging,0)==S_OK && staging,130);
-    require(IDirect3DVertexBuffer9_Lock(vb,0,0,&bad,0)==D3DERR_INVALIDCALL,131);
+    require(IDirect3DVertexBuffer9_Lock(vb,4,4,&bad,0)==S_OK && bad==(BYTE *)staging+4 &&
+            IDirect3DVertexBuffer9_Unlock(vb)==S_OK,131);
     struct vertex *const typed=(struct vertex *)((BYTE *)staging+28);
     for (UINT i=0;i<3;++i) {
         typed[i]=verts[i];

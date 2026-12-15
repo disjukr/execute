@@ -2048,6 +2048,37 @@ void start(void)
             FAILED(IDirect3DTexture9_LockRect(dst,0,&mapped,NULL,D3DLOCK_READONLY)) ||
             ((BYTE *)mapped.pBits)[mapped.Pitch+2]!=0x72 || FAILED(IDirect3DTexture9_UnlockRect(dst,0)) ||
             IDirect3DTexture9_Release(src) || IDirect3DTexture9_Release(dst)) ExitProcess(941);
+        /* More live mesh pairs than the renderer's resident upload slots.
+         * Applications can read and modify subranges across a Reset. */
+        IDirect3DVertexBuffer9 *meshes[10];
+        IDirect3DIndexBuffer9 *mesh_indices;
+        D3DVERTEXBUFFER_DESC mesh_desc;
+        const DWORD mesh_fvf=D3DFVF_XYZ|D3DFVF_NORMAL|D3DFVF_TEX1;
+        void *data;
+        for (UINT i=0;i<ARRAYSIZE(meshes);++i) {
+            if (FAILED(IDirect3DDevice9_CreateVertexBuffer(device,98304,0,mesh_fvf,D3DPOOL_MANAGED,meshes+i,NULL)) ||
+                FAILED(IDirect3DVertexBuffer9_Lock(meshes[i],65536,4,&data,D3DLOCK_NOSYSLOCK))) ExitProcess(946);
+            *(DWORD *)data=0x12340000+i;
+            if (FAILED(IDirect3DVertexBuffer9_Unlock(meshes[i]))) ExitProcess(947);
+        }
+        if (FAILED(IDirect3DVertexBuffer9_GetDesc(meshes[0],&mesh_desc)) || mesh_desc.FVF!=mesh_fvf ||
+            mesh_desc.Pool!=D3DPOOL_MANAGED || mesh_desc.Usage || mesh_desc.Size!=98304 ||
+            FAILED(IDirect3DDevice9_CreateIndexBuffer(device,6,0,D3DFMT_INDEX16,D3DPOOL_MANAGED,&mesh_indices,NULL)) ||
+            FAILED(IDirect3DDevice9_SetIndices(device,mesh_indices)) ||
+            FAILED(IDirect3DDevice9_SetStreamSource(device,0,meshes[0],0,32)) ||
+            FAILED(IDirect3DDevice9_Reset(device,&pp)) ||
+            IDirect3DIndexBuffer9_Release(mesh_indices)) ExitProcess(948);
+        for (UINT i=0;i<ARRAYSIZE(meshes);++i) {
+            if (IDirect3DVertexBuffer9_Lock(meshes[i],98303,2,&data,0)!=D3DERR_INVALIDCALL ||
+                FAILED(IDirect3DVertexBuffer9_Lock(meshes[i],65536,0,&data,D3DLOCK_READONLY)) ||
+                *(DWORD *)data!=0x12340000+i) ExitProcess(949);
+            void *alias;
+            if (FAILED(IDirect3DVertexBuffer9_Lock(meshes[i],65536,4,&alias,D3DLOCK_READONLY)) ||
+                alias!=data || FAILED(IDirect3DVertexBuffer9_Unlock(meshes[i])) ||
+                *(DWORD *)data!=0x12340000+i || FAILED(IDirect3DVertexBuffer9_Unlock(meshes[i])) ||
+                IDirect3DVertexBuffer9_Unlock(meshes[i])!=D3DERR_INVALIDCALL ||
+                IDirect3DVertexBuffer9_Release(meshes[i])) ExitProcess(950);
+        }
         DWORD blend=0;
         const struct { FLOAT x,y,z,w; DWORD color; } tri[]={
             {0,0,0.5f,1,0x80ff0000},{15,0,0.5f,1,0x80ff0000},{0,15,0.5f,1,0x80ff0000}};

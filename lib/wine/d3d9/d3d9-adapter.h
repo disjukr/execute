@@ -125,7 +125,7 @@ static HRESULT WINAPI factory_GetDeviceCaps(IDirect3D9 *iface,UINT adapter,D3DDE
     caps->MaxPrimitiveCount=65536/48;
     caps->MaxVertexIndex=65536/20-1;
     caps->MaxStreams=1;
-    caps->MaxStreamStride=20;
+    caps->MaxStreamStride=256;
     caps->NumSimultaneousRTs=1;
     caps->MaxVertexW=1e10f;
     return D3D_OK;

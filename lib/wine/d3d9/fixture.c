@@ -49,7 +49,7 @@ static __attribute__((noreturn)) void fixture_unsupported(void)
 struct legacy_xyz_draw { UINT64 vertices; D3DMATRIX matrix[3]; };
 _Static_assert(sizeof(struct legacy_xyz_draw)==200 && offsetof(struct legacy_xyz_draw,matrix)==8,
         "D3D9 fixed-function transforms");
-#define LEGACY_BUFFER_SLOTS 8u
+#define BUFFER_BUDGET (256u*1024*1024)
 #define LEGACY_VERTEX_TOKEN_FIRST 0x40000000u
 #define LEGACY_INDEX_TOKEN_FIRST 0x60000000u
 #define LEGACY_BUFFER_TOKEN_LAST 0x7fffffffu
@@ -104,16 +104,21 @@ struct fixture_device {
     struct fixture_declaration *declaration;
     UINT texture_cursor,texture_bytes;
     UINT stream_offset,stream_stride,external_buffers;
-    struct fixture_buffer *stream,*indices,*buffers[BUFFER_KIND_COUNT][LEGACY_BUFFER_SLOTS];
+    UINT buffer_bytes;
+    struct fixture_buffer *stream,*indices,*buffers[BUFFER_KIND_COUNT];
 };
 struct fixture_buffer {
     union { IDirect3DVertexBuffer9 vertex; IDirect3DIndexBuffer9 index; } iface;
     struct fixture_device *owner;
     enum fixture_buffer_kind kind;
     LONG refs;
-    UINT slot, size, token, fvf;
+    struct fixture_buffer *next,**link;
+    UINT size,token,fvf;
+    DWORD usage;
+    D3DPOOL pool;
+    BOOL readonly,dirty;
     D3DFORMAT index_format;
-    BOOL locked;
+    UINT locked;
     BYTE *staging;
 };
 static const IDirect3D9Vtbl factory_vtbl;
@@ -162,7 +167,9 @@ static void destroy_buffer(struct fixture_buffer *buffer)
     if (buffer->token) legacy_send(device->hwnd,(struct legacy_request){
         .command=buffer->kind==INDEX_BUFFER ? LEGACY_INDEX_RETIRE : LEGACY_VERTEX_RETIRE,
         .resource=device->target,.width=buffer->token});
-    device->buffers[buffer->kind][buffer->slot]=NULL;
+    *buffer->link=buffer->next;
+    if (buffer->next) buffer->next->link=buffer->link;
+    device->buffer_bytes-=buffer->size;
     HeapFree(GetProcessHeap(),0,buffer->staging);
     HeapFree(GetProcessHeap(),0,buffer);
 }
@@ -298,7 +305,7 @@ static ULONG buffer_addref(struct fixture_buffer *buffer)
 {
     const ULONG refs=InterlockedIncrement(&buffer->refs);
     if (refs==1) {
-        ++buffer->owner->external_buffers;
+        if (buffer->pool==D3DPOOL_DEFAULT) ++buffer->owner->external_buffers;
         IDirect3DDevice9_AddRef(&buffer->owner->iface);
     }
     return refs;
@@ -308,7 +315,7 @@ static ULONG buffer_release(struct fixture_buffer *buffer)
     struct fixture_device *device=buffer->owner;
     const ULONG refs=InterlockedDecrement(&buffer->refs);
     if (!refs) {
-        --device->external_buffers;
+        if (buffer->pool==D3DPOOL_DEFAULT) --device->external_buffers;
         buffer->locked=FALSE;
         if (device->stream!=buffer && device->indices!=buffer) destroy_buffer(buffer);
         IDirect3DDevice9_Release(&device->iface);
@@ -336,17 +343,25 @@ static HRESULT buffer_lock(struct fixture_buffer *buffer,UINT offset,UINT size,v
 {
     if (!data) return D3DERR_INVALIDCALL;
     *data=NULL;
-    if (offset || (size && size!=buffer->size) || flags || buffer->locked) return D3DERR_INVALIDCALL;
+    if (offset>=buffer->size || size>buffer->size-offset || buffer->locked==UINT_MAX ||
+        flags&~(D3DLOCK_READONLY|D3DLOCK_NOSYSLOCK|D3DLOCK_NOOVERWRITE|D3DLOCK_DISCARD|D3DLOCK_DONOTWAIT) ||
+        ((flags&D3DLOCK_READONLY) && ((flags&(D3DLOCK_NOOVERWRITE|D3DLOCK_DISCARD)) ||
+                                      (buffer->usage&D3DUSAGE_WRITEONLY))) ||
+        ((flags&D3DLOCK_DISCARD) && !(buffer->usage&D3DUSAGE_DYNAMIC))) return D3DERR_INVALIDCALL;
     const HRESULT status=device_TestCooperativeLevel(&buffer->owner->iface);
     if (FAILED(status)) return status;
-    buffer->locked=TRUE;
-    *data=buffer->staging;
+    /* Wine's buffer_map increments map_count for nested read access.
+     * Keep the same storage until the matching final Unlock. */
+    if (!buffer->locked++) buffer->readonly=TRUE;
+    if (!(flags&D3DLOCK_READONLY)) buffer->readonly=FALSE;
+    *data=buffer->staging+offset;
     return D3D_OK;
 }
-static HRESULT buffer_unlock(struct fixture_buffer *buffer)
+static HRESULT upload_buffer(struct fixture_buffer *buffer)
 {
+    if (buffer->token && !buffer->dirty) return D3D_OK;
+    if (buffer->size>65536 || (buffer->kind==VERTEX_BUFFER && buffer->size<60)) return D3DERR_INVALIDCALL;
     const struct fixture_device *device=buffer->owner;
-    if (!buffer->locked) return D3DERR_INVALIDCALL;
     const BOOL index=buffer->kind==INDEX_BUFFER;
     const UINT token=legacy_send(device->hwnd,(struct legacy_request){
         .command=index ? (buffer->index_format==D3DFMT_INDEX32 ? LEGACY_INDEX32 : LEGACY_INDEX_UPLOAD)
@@ -357,6 +372,25 @@ static HRESULT buffer_unlock(struct fixture_buffer *buffer)
     if (index ? token<LEGACY_INDEX_TOKEN_FIRST :
             (token<LEGACY_VERTEX_TOKEN_FIRST || token>=LEGACY_INDEX_TOKEN_FIRST)) return D3DERR_INVALIDCALL;
     buffer->token=token;
+    buffer->dirty=FALSE;
+    return D3D_OK;
+}
+static HRESULT buffer_unlock(struct fixture_buffer *buffer)
+{
+    if (!buffer->locked) return D3DERR_INVALIDCALL;
+    if (buffer->locked>1) { --buffer->locked; return D3D_OK; }
+    if (!buffer->readonly) {
+        buffer->dirty=TRUE;
+        /* Only the small native WebGL buffers need eager publication.
+         * Managed and system-memory meshes can be edited repeatedly before
+         * their first draw and must retain their bytes across Reset. */
+        if (buffer->pool==D3DPOOL_DEFAULT && buffer->usage==D3DUSAGE_WRITEONLY &&
+            buffer->size<=65536 && (buffer->kind==INDEX_BUFFER ||
+            (buffer->size>=60 && (!buffer->fvf || buffer->fvf==LEGACY_FVF)))) {
+            HRESULT hr=upload_buffer(buffer);
+            if (FAILED(hr)) return hr;
+        }
+    }
     buffer->locked=FALSE;
     return D3D_OK;
 }
@@ -385,27 +419,29 @@ static HRESULT WINAPI vertex_GetDesc(IDirect3DVertexBuffer9 *iface,D3DVERTEXBUFF
 {
     if (!out) return D3DERR_INVALIDCALL;
     const struct fixture_buffer *vertex=vertex_impl(iface);
-    *out=(D3DVERTEXBUFFER_DESC){.Format=D3DFMT_VERTEXDATA,.Type=D3DRTYPE_VERTEXBUFFER,.Usage=D3DUSAGE_WRITEONLY,
-        .Pool=D3DPOOL_DEFAULT,.Size=vertex->size,.FVF=vertex->fvf};
+    *out=(D3DVERTEXBUFFER_DESC){.Format=D3DFMT_VERTEXDATA,.Type=D3DRTYPE_VERTEXBUFFER,.Usage=vertex->usage,
+        .Pool=vertex->pool,.Size=vertex->size,.FVF=vertex->fvf};
     return D3D_OK;
 }
 static HRESULT WINAPI index_GetDesc(IDirect3DIndexBuffer9 *iface,D3DINDEXBUFFER_DESC *out)
 {
     if (!out) return D3DERR_INVALIDCALL;
     const struct fixture_buffer *index=index_impl(iface);
-    *out=(D3DINDEXBUFFER_DESC){.Format=index->index_format,.Type=D3DRTYPE_INDEXBUFFER,.Usage=D3DUSAGE_WRITEONLY,
-        .Pool=D3DPOOL_DEFAULT,.Size=index->size};
+    *out=(D3DINDEXBUFFER_DESC){.Format=index->index_format,.Type=D3DRTYPE_INDEXBUFFER,.Usage=index->usage,
+        .Pool=index->pool,.Size=index->size};
     return D3D_OK;
 }
 
-static HRESULT create_buffer(struct fixture_device *device,UINT size, enum fixture_buffer_kind kind,
+static HRESULT create_buffer(struct fixture_device *device,UINT size,DWORD usage,D3DPOOL pool,enum fixture_buffer_kind kind,
         struct fixture_buffer **out)
 {
     const HRESULT status=device_TestCooperativeLevel(&device->iface);
     if (FAILED(status)) return status;
-    UINT slot=0;
-    while (slot<LEGACY_BUFFER_SLOTS && device->buffers[kind][slot]) ++slot;
-    if (slot==LEGACY_BUFFER_SLOTS) return D3DERR_OUTOFVIDEOMEMORY;
+    if (!size || (UINT)pool>D3DPOOL_SYSTEMMEM ||
+        ((usage&D3DUSAGE_DYNAMIC) && pool==D3DPOOL_MANAGED) ||
+        (usage&~(D3DUSAGE_WRITEONLY|D3DUSAGE_DYNAMIC|D3DUSAGE_SOFTWAREPROCESSING|D3DUSAGE_DONOTCLIP)))
+        return D3DERR_INVALIDCALL;
+    if (size>BUFFER_BUDGET-device->buffer_bytes) return D3DERR_OUTOFVIDEOMEMORY;
     struct fixture_buffer *buffer=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*buffer));
     if (!buffer) return E_OUTOFMEMORY;
     buffer->staging=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,size);
@@ -415,8 +451,13 @@ static HRESULT create_buffer(struct fixture_device *device,UINT size, enum fixtu
     }
     if (kind==INDEX_BUFFER) buffer->iface.index.lpVtbl=&index_vtbl;
     else buffer->iface.vertex.lpVtbl=&vertex_vtbl;
-    buffer->owner=device; buffer->size=size; buffer->kind=kind; buffer->slot=slot;
-    device->buffers[kind][slot]=buffer;
+    buffer->owner=device; buffer->size=size; buffer->kind=kind;
+    buffer->usage=usage; buffer->pool=pool;
+    buffer->link=&device->buffers[kind];
+    buffer->next=*buffer->link;
+    if (buffer->next) buffer->next->link=&buffer->next;
+    *buffer->link=buffer;
+    device->buffer_bytes+=size;
     buffer_addref(buffer);
     *out=buffer;
     return D3D_OK;
@@ -427,10 +468,9 @@ static HRESULT WINAPI device_CreateVertexBuffer(IDirect3DDevice9 *iface,UINT siz
     if (!out) return D3DERR_INVALIDCALL;
     *out=NULL;
     if (shared) return E_NOTIMPL;
-    if (size<60 || size>65536 || size%4 || usage!=D3DUSAGE_WRITEONLY ||
-            (fvf && fvf!=LEGACY_FVF) || pool!=D3DPOOL_DEFAULT) return D3DERR_INVALIDCALL;
+    if (size%4) return D3DERR_INVALIDCALL;
     struct fixture_buffer *buffer;
-    const HRESULT hr=create_buffer(device_impl(iface),size,VERTEX_BUFFER,&buffer);
+    const HRESULT hr=create_buffer(device_impl(iface),size,usage,pool,VERTEX_BUFFER,&buffer);
     if (SUCCEEDED(hr)) {
         buffer->fvf=fvf;
         *out=&buffer->iface.vertex;
@@ -444,8 +484,7 @@ static HRESULT WINAPI device_CreateIndexBuffer(IDirect3DDevice9 *iface,UINT size
     *out=NULL;
     if (shared) return E_NOTIMPL;
     const UINT index_width=format==D3DFMT_INDEX32 ? 4 : 2;
-    if (size<3*index_width || size>65536 || size%index_width || usage!=D3DUSAGE_WRITEONLY ||
-            (format!=D3DFMT_INDEX16 && format!=D3DFMT_INDEX32) || pool!=D3DPOOL_DEFAULT) return D3DERR_INVALIDCALL;
+    if (size%index_width || (format!=D3DFMT_INDEX16 && format!=D3DFMT_INDEX32)) return D3DERR_INVALIDCALL;
     struct fixture_device *device=device_impl(iface);
     if (index_width==4) {
         const HRESULT cap=legacy_status(legacy_send(device->hwnd,(struct legacy_request){
@@ -453,7 +492,7 @@ static HRESULT WINAPI device_CreateIndexBuffer(IDirect3DDevice9 *iface,UINT size
         if (FAILED(cap)) return cap;
     }
     struct fixture_buffer *buffer;
-    const HRESULT hr=create_buffer(device,size,INDEX_BUFFER,&buffer);
+    const HRESULT hr=create_buffer(device,size,usage,pool,INDEX_BUFFER,&buffer);
     if (SUCCEEDED(hr)) {
         buffer->index_format=format;
         *out=&buffer->iface.index;
@@ -462,8 +501,7 @@ static HRESULT WINAPI device_CreateIndexBuffer(IDirect3DDevice9 *iface,UINT size
 }
 static struct fixture_buffer *find_owned_buffer(struct fixture_device *device,enum fixture_buffer_kind kind,const void *iface)
 {
-    for (UINT i=0;i<LEGACY_BUFFER_SLOTS;++i) {
-        struct fixture_buffer *buffer=device->buffers[kind][i];
+    for (struct fixture_buffer *buffer=device->buffers[kind];buffer;buffer=buffer->next) {
         if (buffer && buffer->refs && (kind==INDEX_BUFFER ?
                 (void *)&buffer->iface.index : (void *)&buffer->iface.vertex)==iface) return buffer;
     }
@@ -481,7 +519,7 @@ static HRESULT WINAPI device_SetStreamSource(IDirect3DDevice9 *iface,UINT stream
         return D3D_OK;
     }
     struct fixture_buffer *candidate=find_owned_buffer(device,VERTEX_BUFFER,buffer);
-    if (!candidate || offset%4 || stride!=20 || offset>candidate->size-60) return D3DERR_INVALIDCALL;
+    if (!candidate || offset%4 || stride>256 || offset>=candidate->size) return D3DERR_INVALIDCALL;
     bind_buffer(&device->stream,candidate);
     device->stream_offset=offset;
     device->stream_stride=stride;
@@ -503,9 +541,11 @@ static HRESULT WINAPI device_DrawPrimitive(IDirect3DDevice9 *iface,D3DPRIMITIVET
     struct fixture_device *device=device_impl(iface);
     const struct fixture_buffer *vertex=device->stream;
     if (!device->scene || draw_layout(device)!=LEGACY_FVF || !device->cull_none || !device->initialized ||
-        kind!=D3DPT_TRIANGLELIST || count!=1 || !vertex || vertex->locked || !vertex->token ||
+        kind!=D3DPT_TRIANGLELIST || count!=1 || !vertex || vertex->locked || vertex->size<60 || device->stream_stride!=20 ||
         device->stream_offset>vertex->size-60 || first>(vertex->size-device->stream_offset-60)/20)
         return D3DERR_INVALIDCALL;
+    HRESULT hr=upload_buffer(device->stream);
+    if (FAILED(hr)) return hr;
     return legacy_status(legacy_send(device->hwnd,(struct legacy_request){
         .command=LEGACY_VERTEX_DRAW,.resource=device->target,.width=vertex->token,
         .height=device->stream_offset,.color=first}));
@@ -537,7 +577,7 @@ static HRESULT WINAPI device_DrawIndexedPrimitive(IDirect3DDevice9 *iface,D3DPRI
     if (!device->scene || draw_layout(device)!=LEGACY_FVF || !device->cull_none || !device->initialized ||
             (strip ? (!primitives || primitives>16) : (kind!=D3DPT_TRIANGLELIST || primitives!=1)) ||
             !vertex || !indices ||
-            vertex->locked || indices->locked || !vertex->token || !indices->token) return D3DERR_INVALIDCALL;
+            vertex->locked || indices->locked || vertex->size<60 || device->stream_stride!=20) return D3DERR_INVALIDCALL;
     const UINT offset=device->stream_offset;
     const INT64 first=(INT64)base+min;
     const UINT index_width=indices->index_format==D3DFMT_INDEX32 ? 4 : 2;
@@ -546,6 +586,9 @@ static HRESULT WINAPI device_DrawIndexedPrimitive(IDirect3DDevice9 *iface,D3DPRI
     if (offset>vertex->size-60 || (INT64)offset+(INT64)base*20<0 || min>index_limit || !count ||
             count>index_limit+1-min || first<0 || first+count>(vertex->size-offset)/20 ||
             indices->size<element_bytes || start>(indices->size-element_bytes)/index_width) return D3DERR_INVALIDCALL;
+    HRESULT hr=upload_buffer(device->stream);
+    if (SUCCEEDED(hr)) hr=upload_buffer(device->indices);
+    if (FAILED(hr)) return hr;
     if (strip && !device->strip_attested) {
         const HRESULT cap=legacy_status(legacy_send(device->hwnd,(struct legacy_request){
             .command=LEGACY_INDEX_STRIP,.resource=device->target}));
@@ -583,8 +626,8 @@ static HRESULT WINAPI device_Reset(IDirect3DDevice9 *iface,D3DPRESENT_PARAMETERS
     device->scissor_enabled=FALSE;
     device->color_write_mask=COLOR_WRITE_ALL;
     /* Renderer retired the old bindings atomically when Reset committed. */
-    if (device->stream) device->stream->token=0;
-    if (device->indices) device->indices->token=0;
+    for (UINT i=0;i<BUFFER_KIND_COUNT;i++)
+        for (struct fixture_buffer *b=device->buffers[i];b;b=b->next) b->token=0;
     bind_buffer(&device->stream,NULL);
     bind_buffer(&device->indices,NULL);
     device->stream_offset=device->stream_stride=0;
