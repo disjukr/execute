@@ -51,6 +51,9 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   precision loads and stores. They handle page splits and alignment without
   a separate probe. A failed store restores the pre-conversion status word
   and leaves the stack and instruction pointers untouched.
+- `0011` groups adjacent cached x87 operations in a shared block. One
+  helper call covers their address register reads. Mask changes, faults
+  and early exits return control at the original instruction index.
 
 To update, advance the submodule pin and rebase the numbered patches against
 the new emulator sources. Drop hunks already in upstream, then run

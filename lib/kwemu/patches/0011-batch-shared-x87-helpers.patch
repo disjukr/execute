@@ -1,0 +1,128 @@
+diff --git a/src/x64/jit/emit.zig b/src/x64/jit/emit.zig
+index 96386c07..4af53b09 100644
+--- a/src/x64/jit/emit.zig
++++ b/src/x64/jit/emit.zig
+@@ -83,6 +83,8 @@ pub const EmitExt = struct {
+     ac_known: bool = false,
+     is_compat: bool = false,
+     raw_off: u16 = 0,
++    member_ops: usize = 0,
++    x87_end: usize = 0,
+     alu: alu.Ext = .{},
+     flags: flags.Ext = .{},
+     mem: mem.Ext = .{},
+@@ -262,7 +264,9 @@ pub fn emitOp(e: *Emit, o: Op, k: usize, pc: u64, b: *const Block, self_loop: bo
+     const fam = family(o.h);
+     if ((fam == .none and o.h != .cross) or (is_simd_op and !e.simd)) {
+         if (e.table) {
+-            generic(e, o, at, cur_raw_off);
++            if (kwemu.shared_x64_decode and e.rg == null and o.h == .generic and o.aux & 0x80 != 0) {
++                if (k >= e.x.x87_end) cachedX87(e, at, cur_raw_off);
++            } else generic(e, o, at, cur_raw_off);
+         } else {
+             e.handBack(at.k, at.pc);
+         }
+@@ -352,6 +356,49 @@ fn effectsOf(e: *Emit, o: Op, at: At, raw_off: u16) Effects {
+     return genericEffects(insn);
+ }
+ 
++// A shared block can contain long runs of calls into the same x87 helper.
++// Spill the union of their address registers once and cross the module
++// boundary once. Keep op indices intact for accounting and fault exits.
++fn cachedX87(e: *Emit, at: At, raw_off: u16) void {
++    const all = ops(e.cpu(), at.b);
++    var end = at.k;
++    var offset = raw_off;
++    var pc = at.pc;
++    var eff: Effects = .{ .gr = 0, .gw = 0, .vr = 0, .vw = 0, .fr = false, .fw = false, .other = false };
++    while (end < e.x.member_ops) : (end += 1) {
++        const o = all[end];
++        if (o.h != .generic or o.aux & 0x80 == 0) break;
++        eff.gr |= effectsOf(e, o, at, offset).gr;
++        pc = nextPc(o, pc);
++        offset +%= o.len;
++    }
++    e.x.x87_end = end;
++    spill(e, e.use.?.*, eff);
++    const meta: u64 = tier.sharedIndex(at.b) | (@as(u64, at.k) << 16) | (@as(u64, end) << 24);
++    e.get(jc.l_x);
++    e.get(jc.l_cpu);
++    e.k64(meta);
++    e.k64(branch.stripKey(at.pc));
++    e.callTable(@intFromPtr(&opexec.jitCachedX87));
++    e.tee(l_code);
++    e.op(W.i64_eqz);
++    e.op(W.i32_eqz);
++    e.open(W.@"if", W.void_t);
++    e.site = 0;
++    sync(e);
++    e.get(jc.l_x);
++    e.addr();
++    e.mem(W.i64_load, 3, cm.rip_off);
++    e.set(l_npc);
++    e.get(l_code);
++    e.k64(1);
++    e.op(W.i64_sub);
++    e.set(l_code);
++    e.brExit();
++    e.close();
++    if (end == at.b.n) e.exit(pc, jc.code_done);
++}
++
+ fn generic(e: *Emit, o: Op, at: At, raw_off: u16) void {
+     const u = e.use.?.*;
+     const eff = effectsOf(e, o, at, raw_off);
+@@ -509,6 +556,8 @@ pub fn blockUse(o: []const Op) Use {
+ pub fn beginMember(e: *Emit, o: []const Op) void {
+     e.x.stale = .{};
+     e.x.raw_off = 0;
++    e.x.member_ops = o.len;
++    e.x.x87_end = 0;
+     alu.beginMember(e, o);
+     mem.beginMember(e, o);
+     branch.beginMember(e, o);
+diff --git a/src/x64/opexec.zig b/src/x64/opexec.zig
+index 9e92124c..4b6f737a 100644
+--- a/src/x64/opexec.zig
++++ b/src/x64/opexec.zig
+@@ -1827,6 +1827,40 @@ pub fn runOps(
+     }
+ }
+ 
++// Shared slots remain pinned throughout a call. These cached x87 forms
++// only access the x87 register file and memory, so no intervening register
++// reload is needed. Zero continues the block. All other results encode
++// one plus the ordinary hand-back/side-exit code, with the exact PC in RIP.
++pub fn jitCachedX87(regs_ptr: u64, cpu_ptr: u64, meta: u64, pc_va: u64) callconv(.c) u64 {
++    const r: *Regs = @ptrFromInt(@as(usize, @intCast(regs_ptr)));
++    const cpu: *Cpu = @ptrFromInt(@as(usize, @intCast(cpu_ptr)));
++    const start: usize = @intCast((meta >> 16) & 0xff);
++    const end: usize = @intCast((meta >> 24) & 0xff);
++    if (r.fpu_cw & 0x3f != 0x3f) {
++        r.rip = pc_va;
++        return start + 1;
++    }
++    const first = tier.sharedOps(tier.sharedBlock(@intCast(meta & 0xffff)));
++    const s: c.St = .{ .r = r, .h = &cpu.priv.hart, .m = cpu };
++    var pc = pc_va;
++    for (start..end) |k| {
++        const operand = first[first[k].aux & 0x7f];
++        const next = c.maskVa(r, pc +% operand.len);
++        switch (finishGeneric(s, execCachedX87(s, operand, next), next)) {
++            0 => pc = next,
++            1 => {
++                r.rip = pc;
++                return k + 1;
++            },
++            else => |status| {
++                if (status == 2) r.rip = next;
++                return @import("../emu/jitcore.zig").code_side + k + 1;
++            },
++        }
++    }
++    return 0;
++}
++
+ pub fn jitGeneric(regs_ptr: u64, cpu_ptr: u64, meta: u64, pc_va: u64) callconv(.c) u64 {
+     const r: *Regs = @ptrFromInt(@as(usize, @intCast(regs_ptr)));
+     const cpu: *Cpu = @ptrFromInt(@as(usize, @intCast(cpu_ptr)));

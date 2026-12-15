@@ -160,8 +160,32 @@ static void check_transfer32(void)
     __asm__ volatile ("fnclex");
 }
 
+/* A late memory operand uses an index changed in the same block. All
+ * address registers must be spilled before entering a group of helpers,
+ * and the integer flags from DEC must remain live across the group. */
+static __attribute__((noinline)) void check_indexed_run(unsigned rounds)
+{
+    float a[]={2,3,4,5}, b[]={1,2,-3,-4}, out[4]={0};
+    while (rounds--) {
+        unsigned i=4;
+        __asm__ volatile (
+            "1: decl %0\n\t"
+            "fld1\n\t"
+            "flds (%2,%0,4)\n\t"
+            "fmuls (%3,%0,4)\n\t"
+            "faddp\n\t"
+            "fstps (%1,%0,4)\n\t"
+            "jnz 1b"
+            : "+&r"(i)
+            : "r"(out), "r"(a), "r"(b)
+            : "cc", "st", "st(1)", "memory");
+        if (i || out[0]!=3 || out[1]!=7 || out[2]!=-11 || out[3]!=-19) ExitProcess(27);
+    }
+}
+
 void start(void)
 {
+    check_indexed_run(64003);
     check_x87_masks();
     check_transfer32();
     check_operands(1);
