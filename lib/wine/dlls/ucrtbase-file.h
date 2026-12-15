@@ -36,6 +36,32 @@ static compact_file crt_standard[3]={
     {._file=2,.lock={.LockCount=-1},.mode=crt_can_write,.unbuffered=TRUE,.standard=TRUE},
 };
 
+/* The pre-UCRT FILE array has a public 48-byte stride on AMD64. Code built
+ * with the older headers computes stdout and stderr by pointer arithmetic.
+ * Keep the bookkeeping in the same compact streams used by __acrt_iob_func.
+ * A zero _cnt routes inline getc/putc to the CRT instead of a stale buffer. */
+struct legacy_iobuf {
+    char *_ptr;
+    int _cnt;
+    char *_base;
+    int _flag,_file,_charbuf,_bufsiz;
+    char *_tmpfname;
+};
+_Static_assert(sizeof(struct legacy_iobuf)==48 && offsetof(struct legacy_iobuf,_file)==28,"MSVCRT FILE ABI");
+static struct legacy_iobuf legacy_iob[3]={
+    {._file=0,._flag=crt_can_read},
+    {._file=1,._flag=crt_can_write},
+    {._file=2,._flag=crt_can_write},
+};
+struct legacy_iobuf *CDECL __iob_func(void) { return legacy_iob; }
+
+static compact_file *crt_stream(compact_file *file)
+{
+    for (unsigned i=0;i<ARRAY_SIZE(legacy_iob);++i)
+        if ((void *)file==&legacy_iob[i]) return &crt_standard[i];
+    return file;
+}
+
 static HANDLE crt_file_handle(compact_file *file)
 {
     if (!file->standard) return file->handle;
@@ -151,6 +177,7 @@ compact_file *CDECL __acrt_iob_func(unsigned index)
 
 int CDECL _fileno(compact_file *file)
 {
+    file=crt_stream(file);
     if (!MSVCRT_CHECK_PMT(file)) return -1;
     EnterCriticalSection(&file->lock);
     int fd=file->_file;
@@ -319,11 +346,13 @@ int CDECL _setmode(int fd,int mode)
 
 void CDECL _lock_file(compact_file *file)
 {
+    file=crt_stream(file);
     if (MSVCRT_CHECK_PMT(file)) EnterCriticalSection(&file->lock);
 }
 
 void CDECL _unlock_file(compact_file *file)
 {
+    file=crt_stream(file);
     if (MSVCRT_CHECK_PMT(file)) LeaveCriticalSection(&file->lock);
 }
 
@@ -379,6 +408,7 @@ static size_t crt_file_write(compact_file *file,const void *ptr,size_t bytes)
 
 size_t CDECL fread(void *out,size_t size,size_t count,compact_file *file)
 {
+    file=crt_stream(file);
     if (!size || !count) return 0;
     if (!MSVCRT_CHECK_PMT(file && out && count<=SIZE_MAX/size)) return 0;
     _lock_file(file);
@@ -389,6 +419,7 @@ size_t CDECL fread(void *out,size_t size,size_t count,compact_file *file)
 
 size_t CDECL fwrite(const void *in,size_t size,size_t count,compact_file *file)
 {
+    file=crt_stream(file);
     if (!size || !count) return 0;
     if (!MSVCRT_CHECK_PMT(file && in && count<=SIZE_MAX/size)) return 0;
     _lock_file(file);
@@ -451,6 +482,7 @@ static BOOL crt_file_unget(compact_file *file,const void *bytes,SIZE_T length)
 
 int CDECL ungetc(int ch,compact_file *file)
 {
+    file=crt_stream(file);
     if (ch==CRT_EOF || !MSVCRT_CHECK_PMT(file)) return CRT_EOF;
     unsigned char byte=ch;
     _lock_file(file);
@@ -461,6 +493,7 @@ int CDECL ungetc(int ch,compact_file *file)
 
 wint_t CDECL ungetwc(wint_t ch,compact_file *file)
 {
+    file=crt_stream(file);
     if (ch==CRT_WEOF || !MSVCRT_CHECK_PMT(file)) return CRT_WEOF;
     _lock_file(file);
     const BOOL saved=crt_file_unget(file,&ch,sizeof(ch));
@@ -469,6 +502,7 @@ wint_t CDECL ungetwc(wint_t ch,compact_file *file)
 }
 int CDECL fflush(compact_file *file)
 {
+    file=crt_stream(file);
     if (file) {
         _lock_file(file);
         BOOL ok=crt_file_flush(file,TRUE);
@@ -494,6 +528,7 @@ int CDECL fflush(compact_file *file)
 
 int CDECL setvbuf(compact_file *file,char *buffer,int mode,size_t count)
 {
+    file=crt_stream(file);
     if (!MSVCRT_CHECK_PMT(file && (mode==CRT_IONBF || mode==CRT_IOFBF || mode==CRT_IOLBF) &&
           (mode==CRT_IONBF || (count>=2 && count<=INT_MAX)))) return -1;
     _lock_file(file);
@@ -526,6 +561,7 @@ static LONGLONG crt_file_tell(compact_file *file)
 
 LONG CDECL ftell(compact_file *file)
 {
+    file=crt_stream(file);
     if (!MSVCRT_CHECK_PMT(file)) return -1;
     _lock_file(file);
     LONGLONG position=crt_file_tell(file);
@@ -535,6 +571,7 @@ LONG CDECL ftell(compact_file *file)
 
 int CDECL _fseeki64(compact_file *file,LONGLONG offset,int whence)
 {
+    file=crt_stream(file);
     if (!MSVCRT_CHECK_PMT(file && whence>=0 && whence<=FILE_END)) return -1;
     _lock_file(file);
     BOOL ok=TRUE;
@@ -560,6 +597,7 @@ int CDECL fseek(compact_file *file,LONG offset,int whence)
 
 int CDECL fgetpos(compact_file *file,LONGLONG *position)
 {
+    file=crt_stream(file);
     if (!MSVCRT_CHECK_PMT(file && position)) return -1;
     _lock_file(file);
     LONGLONG current=crt_file_tell(file);
@@ -673,6 +711,7 @@ int CDECL _wfopen_s(compact_file **out,const WCHAR *filename,const WCHAR *mode)
 
 int CDECL fclose(compact_file *file)
 {
+    file=crt_stream(file);
     if (!MSVCRT_CHECK_PMT(file)) return CRT_EOF;
     EnterCriticalSection(&crt_file_list_lock);
     struct compact_file **link=&crt_files;
@@ -689,6 +728,7 @@ int CDECL fclose(compact_file *file)
     if (file->owned_buffer) free(file->_base);
     if (file->child) CloseHandle(file->child);
     if (file->standard) {
+        if (file->_file>=0 && file->_file<3) legacy_iob[file->_file]._file=-1;
         file->_file=-1;
         file->handle=NULL;
         file->_ptr=file->_base=NULL;
@@ -715,10 +755,27 @@ static int crt_file_format_write(void *context,int count,const char *bytes)
 int CDECL __stdio_common_vfprintf(UINT64 options,compact_file *file,const char *format,
                                    _locale_t locale,va_list args)
 {
+    file=crt_stream(file);
     if (!MSVCRT_CHECK_PMT(file && format)) return -1;
     _lock_file(file);
     int result=pf_printf_a(crt_file_format_write,file,format,locale,options&UCRTBASE_PRINTF_MASK,
         arg_clbk_valist,NULL,&args);
     _unlock_file(file);
     return result;
+}
+
+#include "wine-ucrt-legacy-file.inc"
+
+int CDECL _write(int fd,const void *buffer,unsigned bytes)
+{
+    if (!MSVCRT_CHECK_PMT((!bytes || buffer) && bytes<=INT_MAX)) return -1;
+    compact_file *file=crt_lock_descriptor(fd);
+    if (!file) return -1;
+    int ret=0;
+    if (bytes) {
+        ret=crt_file_write_bytes(file,buffer,bytes);
+        if (!ret) ret=-1;
+    }
+    crt_unlock_descriptor(file);
+    return ret;
 }

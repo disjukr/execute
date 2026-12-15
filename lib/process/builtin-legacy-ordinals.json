@@ -212,7 +212,18 @@
     ["getc","ucrtbase.fgetc"],
     ["sinh","ucrtbase._o_sinh"],
     ["strcat_s","ucrtbase._o_strcat_s"],
-    ["_ismbblead","ucrtbase._ismbblead"]
+    ["_ismbblead","ucrtbase._ismbblead"],
+    ["fopen","ucrtbase.fopen"],
+    ["fprintf","ucrtbase.fprintf"],
+    ["vfprintf","ucrtbase.vfprintf"],
+    ["_write","ucrtbase._write"],
+    ["sscanf","ucrtbase.sscanf"],
+    ["sscanf_s","ucrtbase.sscanf_s"],
+    ["_vscwprintf","ucrtbase._vscwprintf"],
+    ["_vsnwprintf_s","ucrtbase._vsnwprintf_s"],
+    ["mbtowc","ucrtbase.mbtowc"],
+    ["strpbrk","ucrtbase.strpbrk"],
+    ["__iob_func","ucrtbase.__iob_func"]
   ],
   "kernel32": [
     ["CloseHandle","code"],
@@ -822,7 +833,15 @@
     ["SetConsoleInputExeNameW","kernelbase.SetConsoleInputExeNameW"],
     ["CopyFileExW","kernelbase.CopyFileExW"],
     ["TryAcquireSRWLockShared","ntdll.RtlTryAcquireSRWLockShared"],
-    ["GetStartupInfoA","code"]
+    ["GetStartupInfoA","code"],
+    ["GetTempPathA","kernelbase.GetTempPathA"],
+    ["GetTempFileNameA","kernelbase.GetTempFileNameA"],
+    ["CreateDirectoryA","kernelbase.CreateDirectoryA"],
+    ["DeleteFileA","kernelbase.DeleteFileA"],
+    ["GetFileAttributesExA","kernelbase.GetFileAttributesExA"],
+    ["GetDiskFreeSpaceExA","kernelbase.GetDiskFreeSpaceExA"],
+    ["MoveFileExA","kernelbase.MoveFileExA"],
+    ["SetEnvironmentVariableA","kernelbase.SetEnvironmentVariableA"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

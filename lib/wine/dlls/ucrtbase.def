@@ -656,3 +656,14 @@ __getmainargs @1569
 _acmdln=MSVCRT__acmdln @1570 DATA
 __initenv=MSVCRT___initenv @1571 DATA
 _ismbblead @1572
+fopen @1573
+fprintf @1574
+vfprintf @1575
+_write @1576
+sscanf @1577
+sscanf_s @1578
+_vscwprintf @1579
+_vsnwprintf_s @1580
+mbtowc @1581
+strpbrk @1582
+__iob_func @1583

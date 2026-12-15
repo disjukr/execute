@@ -28,3 +28,20 @@ static BOOL n_format_enabled;
 #include "wine-ucrt-printf.h"
 #undef PRINTF_WIDE
 #include "wine-ucrt-printf-functions.inc"
+
+int CDECL _vscwprintf(const WCHAR *format,va_list args)
+{
+    return __stdio_common_vswprintf(_CRT_INTERNAL_PRINTF_LEGACY_WIDE_SPECIFIERS,
+        NULL,0,format,NULL,args);
+}
+
+int CDECL _vsnwprintf_s(WCHAR *out,size_t size,size_t count,const WCHAR *format,va_list args)
+{
+    return __stdio_common_vsnwprintf_s(_CRT_INTERNAL_PRINTF_LEGACY_WIDE_SPECIFIERS,
+        out,size,count,format,NULL,args);
+}
+
+int CDECL mbtowc(WCHAR *dst,const char *src,size_t count)
+{
+    return _mbtowc_l(dst,src,count,NULL);
+}

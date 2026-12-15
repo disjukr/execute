@@ -902,3 +902,11 @@ SetConsoleInputExeNameA @968
 SetConsoleInputExeNameW @969
 CopyFileExW @970
 TryAcquireSRWLockShared=ntdll.RtlTryAcquireSRWLockShared @971
+GetTempPathA @972
+GetTempFileNameA @973
+CreateDirectoryA @974
+DeleteFileA @975
+GetFileAttributesExA @976
+GetDiskFreeSpaceExA @977
+MoveFileExA @978
+SetEnvironmentVariableA @979
