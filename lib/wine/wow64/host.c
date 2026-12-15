@@ -157,6 +157,17 @@ static FARPROC native_export(LPCWSTR library,LPCSTR name)
     if (!mod) mod=LoadLibraryW(library);
     return mod ? GetProcAddress(mod,name) : NULL;
 }
+/* The browser guest has no non-loopback IP interfaces. Follow Wine's
+ * iphlpapi GetAdaptersInfo empty-table case without exposing host adapters. */
+S(GetAdaptersInfo) { return a[1] ? ERROR_NO_DATA : ERROR_INVALID_PARAMETER; }
+S(PathFindExtensionW) {
+    WCHAR *(WINAPI *find)(LPCWSTR)=(void *)native_export(L"shlwapi.dll","PathFindExtensionW");
+    return find ? ptr32(find(P(0))) : 0;
+}
+S(PathFindFileNameW) {
+    WCHAR *(WINAPI *find)(LPCWSTR)=(void *)native_export(L"shlwapi.dll","PathFindFileNameW");
+    return find ? ptr32(find(P(0))) : 0;
+}
 S(SHGetFolderPathW) {
     HRESULT (WINAPI *get)(HWND,int,HANDLE,DWORD,WCHAR *)=(void *)native_export(L"shell32.dll","SHGetFolderPathW");
     return get ? get(H(0),a[1],LongToHandle(a[2]),a[3],P(4)) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
@@ -260,6 +271,24 @@ S(RegCloseKey) { return RegCloseKey(KEY32(0)); }
 #undef GetPrivateProfileStringA
 S(GetPrivateProfileStringA) { return guest_profile_string_a(P(0),P(1),P(2),P(3),a[4],P(5)); }
 S(GetACP) { return GetACP(); }
+S(GetComputerNameW) { return GetComputerNameW(P(0),P(1)); }
+S(GetThreadPriority) { return GetThreadPriority(LongToHandle(a[0])); }
+S(SetThreadPriority) { return SetThreadPriority(LongToHandle(a[0]),a[1]); }
+S(GetPriorityClass) { return GetPriorityClass(LongToHandle(a[0])); }
+S(SetPriorityClass) { return SetPriorityClass(LongToHandle(a[0]),a[1]); }
+S(SetThreadAffinityMask) { return SetThreadAffinityMask(LongToHandle(a[0]),a[1]); }
+S(GetShortPathNameW) { return GetShortPathNameW(P(0),P(1),a[2]); }
+S(GetFileAttributesExW) { return GetFileAttributesExW(P(0),a[1],P(2)); }
+S(GetFileSizeEx) { return GetFileSizeEx(H(0),P(1)); }
+S(OutputDebugStringW) { OutputDebugStringW(P(0)); return 0; }
+S(OutputDebugStringA) { OutputDebugStringA(P(0)); return 0; }
+S(GetProcessAffinityMask) {
+    DWORD_PTR process=0,system=0;
+    if (!GetProcessAffinityMask(LongToHandle(a[0]),&process,&system)) return FALSE;
+    *(ULONG *)P(1)=(ULONG)process;
+    *(ULONG *)P(2)=(ULONG)system;
+    return TRUE;
+}
 S(GetTempPathW) { return GetTempPathW(a[0],P(1)); }
 S(GetTempFileNameW) { return GetTempFileNameW(P(0),P(1),a[2],P(3)); }
 S(GetDriveTypeW) { return GetDriveTypeW(P(0)); }

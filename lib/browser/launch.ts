@@ -147,6 +147,8 @@ export async function runExecutable(
     "dwmapi.dll",
     "shell32.dll",
     "combase.dll",
+    "shlwapi.dll",
+    "version.dll",
   ] : [...amd64Libraries];
   const family = packageData?.packageFamilyName.toLowerCase();
   const needsDispatcher = family === "microsoft.windowscalculator_8wekyb3d8bbwe" ||
@@ -170,6 +172,9 @@ export async function runExecutable(
         "ole32",
         "advapi32",
         "shfolder",
+        "shlwapi",
+        "iphlpapi",
+        "ws2_32",
         "msvcrt",
       ].map((name) => "i386-" + name + ".dll"),
     );
