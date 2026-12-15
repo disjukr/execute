@@ -49,6 +49,9 @@ export interface ExecuteRegistry {
     name: string,
     signal: AbortSignal,
   ): MaybePromise<RegistryValue | undefined>;
+  /** Opt in only when readValue enforces key visibility itself. Allows a
+   * single read by path for locale and shell settings, without a prior hasKey. */
+  readValueChecksKey?: boolean;
   /** Atomically create a nonvolatile key and missing ancestors, or open the existing key.
    * Return true only if this call created the final key. Enforce the provider's namespace. */
   createKey?(key: RegistryKey, signal: AbortSignal): MaybePromise<boolean>;
@@ -74,7 +77,7 @@ export interface ExecuteRegistry {
 
 type Operation =
   | { op: "registryOpen"; handle: number; path: string; access: number; create?: boolean }
-  | { op: "registryQuery"; handle: number; name: string; capacity: number; buffer?: SharedArrayBuffer }
+  | { op: "registryQuery"; handle: number; path?: string; name: string; capacity: number; buffer?: SharedArrayBuffer }
   | { op: "registryWrite"; handle: number; name: string; type: number; bytes: Uint8Array }
   | { op: "registryEnumValue"; handle: number; index: number; buffer: SharedArrayBuffer }
   | { op: "registryEnumKey"; handle: number; index: number; infoClass: number; buffer: SharedArrayBuffer }
@@ -97,6 +100,13 @@ const failure = (status: number) => ({ status, values: [] as number[] });
 const maxValueSize = 65536;
 const uint32 = (value: number) => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
 const validName = (name: string) => typeof name === "string" && name.length <= 16383 && !name.includes("\0");
+function subkeyPath(input: string) {
+  if (!validName(input)) return;
+  // RegOpenKey accepts one trailing separator, never empty interior names.
+  const path = input.endsWith("\\") ? input.slice(0, -1) : input;
+  if (input && path.split("\\").some(part => !part || part === "." || part === "..")) return;
+  return path;
+}
 const validFileTime = (time: bigint) => typeof time === "bigint" && time>=0n && time<=0x7fffffffffffffffn;
 function writeText(view: DataView, offset: number, text: string) {
   for (let i=0;i<text.length;++i) view.setUint16(offset+2*i,text.charCodeAt(i),true);
@@ -258,12 +268,8 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
         if (flags === 0x300 || (opened && flags && (flags === 0x200 ? 32 : 64) !== base.view))
           return failure(87);
         if (access & ~allowed || (opened && (access & ~opened.access))) return failure(5);
-        // RegOpenKey accepts a final separator. Preserve the provider's
-        // canonical key and still reject empty interior or leading names.
-        const path = req.path.endsWith("\\") ? req.path.slice(0, -1) : req.path;
-        if (req.path.length > 16383 || req.path.includes("\0") ||
-          (req.path && path.split("\\").some(part => !part || part === "." || part === "..")))
-          return failure(87);
+        const path = subkeyPath(req.path);
+        if (path === undefined) return failure(87);
         if (handles.size >= 4096 || next >= 0x20000000) return failure(8);
         const key = {
           hive: base.hive,
@@ -393,7 +399,14 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
         return ok();
       }
       if (opened && !(opened.access & 1)) return failure(5);
-      const value = await provider.readValue({ ...base }, req.name, signal);
+      const target = { ...base };
+      if (req.path !== undefined) {
+        if (!hive || provider.readValueChecksKey !== true) return failure(5);
+        const path = subkeyPath(req.path);
+        if (path === undefined) return failure(87);
+        target.path = path;
+      }
+      const value = await provider.readValue(target, req.name, signal);
       if (!live()) return failure(5);
       if (!value) return failure(2);
       if (!Number.isInteger(value.type) || value.type < 0 || value.type > 0xffffffff ||
@@ -422,6 +435,7 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
     return result;
   }
   return {
+    canQueryPath: provider.readValueChecksKey === true,
     request,
     release,
     releaseThread(pid: number,tid: number) {

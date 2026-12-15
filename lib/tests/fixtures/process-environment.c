@@ -21,6 +21,15 @@ static void check_search_path(void)
         for (unsigned i=0;i<ARRAYSIZE(tool)-1;i++) if (*p++!=tool[i]) ExitProcess(14);
     if (!same(p,L"D:\\Guest\\bin") || !GetEnvironmentVariableW(L"pathext",path,4096) ||
         !same(path,L".EXE;.CMD")) ExitProcess(15);
+    /* A provider can change the decimal separator between two lookups.
+     * It also supplies a REG_SZ missing its terminator for Wine to repair. */
+    WCHAR value[8];
+    if (GetLocaleInfoW(LOCALE_USER_DEFAULT,LOCALE_SDECIMAL,value,ARRAYSIZE(value))!=2 ||
+        !same(value,L":")) ExitProcess(16);
+    if (GetLocaleInfoW(LOCALE_USER_DEFAULT,LOCALE_SDECIMAL,value,ARRAYSIZE(value))!=2 ||
+        !same(value,L",")) ExitProcess(17);
+    if (GetLocaleInfoW(LOCALE_USER_DEFAULT,LOCALE_SDECIMAL,value,ARRAYSIZE(value))!=2 ||
+        !same(value,L"|")) ExitProcess(18);
     ExitProcess(42);
 }
 

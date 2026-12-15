@@ -1661,7 +1661,7 @@ __attribute__((import_module("browser"),import_name("registryOpen")))
 extern unsigned registry_open(unsigned key,uint64_t path,unsigned options,unsigned access,uint64_t result,
                               unsigned create,uint64_t disposition);
 __attribute__((import_module("browser"),import_name("registryQuery")))
-extern unsigned registry_query(unsigned key,uint64_t name,uint64_t reserved,uint64_t type,uint64_t bytes,uint64_t size);
+extern unsigned registry_query(unsigned key,uint64_t name,uint64_t path,uint64_t type,uint64_t bytes,uint64_t size);
 __attribute__((import_module("browser"),import_name("registryClose")))
 extern unsigned registry_close(unsigned key);
 __attribute__((import_module("browser"),import_name("registryExtended")))
@@ -3424,7 +3424,14 @@ static int step(int allow_breakpoint_dispatch) {
         else regs.gpr[0]=registry_open(regs.gpr[1],regs.gpr[2],0,stack_argument(48),out,1,disposition);
         break;
     }
-    case REG_QUERY: regs.gpr[0]=registry_query(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40),stack_argument(48)); break;
+    case REG_QUERY:
+        regs.gpr[0]=regs.gpr[8] ? 87 : registry_query(regs.gpr[1],regs.gpr[2],0,regs.gpr[9],
+                                                     stack_argument(40),stack_argument(48));
+        break;
+    case REG_QUERY_PATH:
+        regs.gpr[0]=registry_query(regs.gpr[1],regs.gpr[8],regs.gpr[2],regs.gpr[9],
+                                   stack_argument(40),stack_argument(48));
+        break;
     case NT_OPEN_REG_KEY:
         regs.gpr[0]=open_registry_key(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
         break;

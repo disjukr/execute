@@ -151,6 +151,7 @@ function HostTest() {
         return response ? await response.json() : "missingParent";
       };
       const registry: ExecuteRegistry = {
+        readValueChecksKey: true,
         async hasKey(key, signal) {
           return !!await (await post("registry/key", JSON.stringify(key), signal))!.json();
         },

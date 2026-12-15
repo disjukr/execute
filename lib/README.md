@@ -103,6 +103,11 @@ delete keys without subkeys. Optional `enumerateValue`, `enumerateKey`, and
 `queryKeyInfo` methods serve values, subkeys, and key metadata. AMD64 native
 registry syscalls and Unicode Win32 registry APIs use the same provider.
 
+Providers that enforce key visibility in `readValue` can set
+`readValueChecksKey: true`. This lets locale and shell settings read a value
+by its full path in one request. Each lookup still reads the current value.
+Applications opening keys keep their ordinary handle and access checks.
+
 Remote providers may also implement `enumerateValues` and `enumerateKeys`.
 After a single lookup, the next consecutive index on the same open handle
 can fetch up to 64 entries in native order. A shorter page is valid. Return an
