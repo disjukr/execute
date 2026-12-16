@@ -13,6 +13,7 @@
 #define RtlUlongByteSwap __builtin_bswap32
 #define RtlUshortByteSwap __builtin_bswap16
 static unsigned num_startup;
+static struct retry { DWORD tid, ip, port, tick, debt; } retries[16];
 static SOCKET socket_list[256];
 static const unsigned socket_list_size=ARRAYSIZE(socket_list);
 static CRITICAL_SECTION socket_cs={.LockCount=-1};
@@ -48,6 +49,8 @@ int WINAPI WSACleanup(void)
 {
     EnterCriticalSection(&socket_cs);
     int status=wine_WSACleanup();
+    if (!num_startup)
+        for (unsigned i=0;i<ARRAYSIZE(retries);i++) retries[i].tid=0;
     LeaveCriticalSection(&socket_cs);
     return status;
 }
@@ -398,6 +401,30 @@ SOCKET WINAPI accept(SOCKET socket,struct sockaddr *address,int *length)
     return result;
 }
 
+/* A blocking TCP connect to an unreachable network has no host I/O in
+ * this backend. Reopening a socket in a tight retry loop can otherwise
+ * spend a core creating and closing handles. Track a short burst per
+ * thread and destination. Collisions just forget the previous burst.
+ * Allow eight immediate attempts, then at most one timer tick of
+ * backoff per call. Release the lock before waiting. */
+static int unreachable(struct endpoint *s,const struct sockaddr_in *dest)
+{
+    if (s->type!=SOCK_STREAM || s->nonblocking) return finish(WSAENETUNREACH);
+    const DWORD quantum=USER_TIMER_MINIMUM, burst=8*quantum;
+    DWORD now=GetTickCount(),tid=GetCurrentThreadId(),ip=dest->sin_addr.s_addr,port=dest->sin_port;
+    struct retry *r=&retries[((tid>>2)^ntohl(ip)^ntohs(port))%ARRAYSIZE(retries)];
+    DWORD elapsed=now-r->tick,delay=0;
+    DWORD debt=r->tid==tid && r->ip==ip && r->port==port && elapsed<r->debt ? r->debt-elapsed : 0;
+    if (debt>burst) debt=burst;
+    debt+=quantum;
+    *r=(struct retry){tid,ip,port,now,debt};
+    if (debt>burst) delay=debt-burst;
+    if (s->send_timeout>0 && delay>(DWORD)s->send_timeout) delay=s->send_timeout;
+    LeaveCriticalSection(&socket_cs);
+    if (delay) Sleep(delay);
+    return fail(WSAENETUNREACH);
+}
+
 int WINAPI connect(SOCKET socket,const struct sockaddr *address,int length)
 {
     struct endpoint *s=acquire(socket);
@@ -407,7 +434,7 @@ int WINAPI connect(SOCKET socket,const struct sockaddr *address,int length)
     const struct sockaddr_in *dest=(const struct sockaddr_in *)address;
     if (s->listening || !dest->sin_port) return finish(WSAEINVAL);
     if (s->type==SOCK_STREAM && s->remote.sin_port) return finish(WSAEISCONN);
-    if (!loopback(dest->sin_addr.s_addr)) return finish(WSAENETUNREACH);
+    if (!loopback(dest->sin_addr.s_addr)) return unreachable(s,dest);
     if ((error=bind_implicit(s))) return finish(error);
     if (s->type==SOCK_DGRAM) {
         s->remote=*dest;

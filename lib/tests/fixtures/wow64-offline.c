@@ -122,6 +122,28 @@ static void check_connect_errors(void)
         closesocket(client)) ExitProcess(53);
 }
 
+static void check_unreachable_retries(void)
+{
+    struct sockaddr_in dest={.sin_family=AF_INET,.sin_addr.s_addr=htonl(0xc0000202),.sin_port=htons(1234)};
+    /* Reopening the socket must not start a fresh burst on every failure.
+     * Allow coarse guest clocks and do not require an upper wall time. */
+    DWORD start=GetTickCount();
+    for (unsigned i=0;i<16;i++) {
+        SOCKET client=socket(AF_INET,SOCK_STREAM,0);
+        if (client==INVALID_SOCKET || connect(client,(struct sockaddr *)&dest,sizeof(dest))!=SOCKET_ERROR ||
+            WSAGetLastError()!=WSAENETUNREACH || closesocket(client)) ExitProcess(54);
+    }
+    if (GetTickCount()-start<4*USER_TIMER_MINIMUM) ExitProcess(55);
+
+    ULONG nonblocking=1;
+    SOCKET stream=socket(AF_INET,SOCK_STREAM,0),udp=socket(AF_INET,SOCK_DGRAM,0);
+    if (ioctlsocket(stream,FIONBIO,&nonblocking) ||
+        connect(stream,(struct sockaddr *)&dest,sizeof(dest))!=SOCKET_ERROR ||
+        WSAGetLastError()!=WSAENETUNREACH || closesocket(stream)) ExitProcess(56);
+    if (connect(udp,(struct sockaddr *)&dest,sizeof(dest))!=SOCKET_ERROR ||
+        WSAGetLastError()!=WSAENETUNREACH || closesocket(udp)) ExitProcess(57);
+}
+
 static void check_sockets(void)
 {
     struct sockaddr_in address={.sin_family=AF_INET,.sin_addr.s_addr=htonl(INADDR_LOOPBACK)},actual;
@@ -186,6 +208,7 @@ void start(void)
     check_sockets();
     check_udp();
     check_tcp();
+    check_unreachable_retries();
     check_connect_errors();
     if (WSACleanup() || WSACleanup()!=SOCKET_ERROR || WSAGetLastError()!=WSANOTINITIALISED) ExitProcess(5);
     const WCHAR *path=L"C:\\Test\\game.exe";
