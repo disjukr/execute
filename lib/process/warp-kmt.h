@@ -131,7 +131,7 @@ static uint32_t query_warp_kmt_adapter(uint64_t address)
     const uint32_t adapter_type=browser && __atomic_load_n(&browser_adapter_kind,__ATOMIC_ACQUIRE)==1 ? 1 : 5; /* RenderSupported | SoftwareDevice */
     const uint32_t element_count=1;
     const uint64_t driver_version=warp_kmt_profile();
-    const uint64_t guest_memory=__builtin_wasm_memory_size(0)*UINT64_C(65536)-PAGE;
+    const uint64_t guest_memory=guest_physical_memory();
     const uint64_t segment_size[]={0,0,guest_memory/2};
     const uint32_t scheduler_caps[]={0,0,0};
     const uint32_t display_caps=0;

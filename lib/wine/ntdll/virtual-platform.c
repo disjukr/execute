@@ -106,13 +106,14 @@ void map_page(uintptr_t va, unsigned rights)
 
 /* Windows and Wine expose this per-process page at a fixed guest address.
  * It is seeded from guest properties, never copied from the remote host. */
-int map_shared_user_data(unsigned processors)
+int map_shared_user_data(unsigned processors, unsigned physical_pages)
 {
     struct file_view *view;
     uintptr_t address = EXECUTE_SHARED_USER_DATA;
     C_ASSERT(sizeof(KUSER_SHARED_DATA) <= PAGE);
     C_ASSERT(offsetof(KUSER_SHARED_DATA, UserModeGlobalLogger) == 0x380);
     C_ASSERT(offsetof(KUSER_SHARED_DATA, CyclesPerYield) == 0x2d6);
+    C_ASSERT(offsetof(KUSER_SHARED_DATA, NumberOfPhysicalPages) == 0x2e8);
     if (map_view(&view, (void *)address, PAGE, 0, SEC_FILE | VPROT_READ, 0, 0, 0) ||
         !vm_prepare_contiguous(address, PAGE)) return FALSE;
     map_page(address, READ);
@@ -125,6 +126,7 @@ int map_shared_user_data(unsigned processors)
     data->ImageNumberHigh = IMAGE_FILE_MACHINE_AMD64;
     data->NativeProcessorArchitecture = PROCESSOR_ARCHITECTURE_AMD64;
     data->ActiveProcessorCount = processors;
+    data->NumberOfPhysicalPages = physical_pages;
     data->ActiveGroupCount = 1;
     data->UnparkedProcessorCount = processors;
     /* kwemu models PAUSE as one instruction and RDTSC advances 10 ticks per instruction. */
@@ -145,6 +147,12 @@ int map_shared_user_data(unsigned processors)
     /* The shared page advertises the guest's counter frequency, but leaves
      * the direct timer path and ETW logger disabled. */
     return TRUE;
+}
+
+uint64_t guest_physical_memory(void)
+{
+    const KUSER_SHARED_DATA *shared = vm_host(EXECUTE_SHARED_USER_DATA);
+    return (uint64_t)shared->NumberOfPhysicalPages * PAGE;
 }
 
 /* Only the guest's own basic topology and address-space geometry.
@@ -249,13 +257,13 @@ uint32_t query_guest_system_information(unsigned kind, uintptr_t buffer, unsigne
         if (length) guest_write(length, &needed, sizeof(needed));
         return STATUS_SUCCESS;
     }
-    const ULONG pages = __builtin_wasm_memory_size(0) * (65536 / PAGE);
+    const ULONG pages = shared->NumberOfPhysicalPages;
     SYSTEM_BASIC_INFORMATION basic = {0};
     C_ASSERT(sizeof(SYSTEM_BASIC_INFORMATION) == 64);
     basic.PageSize = PAGE;
     basic.MmLowestPhysicalPage = 1;
     basic.MmHighestPhysicalPage = pages;
-    basic.MmNumberOfPhysicalPages = pages - 1;
+    basic.MmNumberOfPhysicalPages = pages;
     basic.AllocationGranularity = granularity_mask + 1;
     basic.LowestUserAddress = address_space_start;
     basic.HighestUserAddress = (char *)host_addr_space_limit - 1;

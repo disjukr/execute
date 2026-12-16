@@ -20,6 +20,18 @@ void start(void)
     MEMORYSTATUSEX mem;
     mem.dwLength=sizeof(mem);
     if (!GlobalMemoryStatusEx(&mem) || !mem.ullTotalPhys) ExitProcess(3);
+    /* The Windows physical page count at KUSER_SHARED_DATA+0x2e8
+     * stays constant when the process grows its linear memory. */
+    DWORD pages=*(volatile const DWORD *)0x7ffe02e8;
+    if (!pages || (ULONGLONG)pages*sys.info.dwPageSize!=mem.ullTotalPhys) ExitProcess(36);
+    const DWORD size=8u<<20;
+    volatile BYTE *extra=VirtualAlloc(NULL,size,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
+    if (!extra) ExitProcess(37);
+    for (DWORD i=0;i<size;i+=sys.info.dwPageSize) extra[i]=1;
+    MEMORYSTATUSEX after={.dwLength=sizeof(after)};
+    if (!GlobalMemoryStatusEx(&after) || mem.ullTotalPhys!=after.ullTotalPhys ||
+        after.ullAvailPhys>=mem.ullAvailPhys || after.ullAvailPhys>after.ullTotalPhys ||
+        !VirtualFree((void *)extra,0,MEM_RELEASE)) ExitProcess(38);
     CPINFO cp;
     if (!IsValidCodePage(1252) || IsValidCodePage(99999) || !GetOEMCP() ||
         !GetCPInfo(1252,&cp) || cp.MaxCharSize!=1) ExitProcess(4);

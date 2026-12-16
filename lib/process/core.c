@@ -482,9 +482,10 @@ EXPORT("mapStartupBlock") uintptr_t map_startup_block(unsigned bytes) {
     return va;
 }
 EXPORT("mapApiSetSchema") uintptr_t map_api_set_schema(unsigned bytes) { return map_startup_block(bytes); }
-EXPORT("begin") int begin(unsigned processors, uintptr_t api_set_schema, uint32_t cookie, uintptr_t startup) {
+EXPORT("begin") int begin(unsigned processors, uintptr_t api_set_schema, uint32_t cookie, uintptr_t startup,
+                          unsigned physical_pages) {
     process_cookie = cookie;
-    if (!map_shared_user_data(processors)) return 0;
+    if (!map_shared_user_data(processors,physical_pages)) return 0;
     active->affinity=process_affinity=processors>=64 ? UINT64_MAX : (UINT64_C(1)<<processors)-1;
     active->ideal_processor=64;
     active->teb = EXECUTE_STARTUP_BASE;
