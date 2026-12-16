@@ -60,10 +60,6 @@ static ULONG ptr32(const void *p) { if ((UINT_PTR)p>UINT32_MAX) ExitProcess(ERRO
 static HINSTANCE image;
 S(ExitProcess) { ExitProcess(a[0]); }
 S(TerminateProcess) { return TerminateProcess(LongToHandle((LONG)a[0]),a[1]); }
-unsigned DisplayTicks(void);
-unsigned DisplayAudio(unsigned,void *);
-S(DisplayTicks) { return DisplayTicks(); }
-S(DisplayAudio) { return DisplayAudio(a[0],P(1)); }
 /* An absolute Wine timeout runs on the audio device's real clock. Keep the
  * wake event so reset/close and newly registered timers can interrupt it. */
 S(GuestAudioWait) {

@@ -2684,17 +2684,36 @@ static unsigned transfer_file(unsigned service, uint64_t handle, uint64_t buffer
 static int wow64_leaf_call(void)
 {
     const unsigned service=(uint32_t)regs.gpr[0];
-    const int file=service==READ_FILE || service==WRITE_FILE;
-    if (service>=IMPORT_COUNT || (!file && !wow64_leaf[service])) return -KW_EV_BREAKPOINT;
+    if (service>=IMPORT_COUNT) return -KW_EV_BREAKPOINT;
+    unsigned count;
+    switch (service) {
+    case WRITE_FILE: case READ_FILE: count=5; break;
+    case GUI_REQUEST: count=4; break;
+    case DISPLAY_AUDIO: count=2; break;
+    default:
+        if (!wow64_leaf[service]) return -KW_EV_BREAKPOINT;
+        count=wow64_leaf[service]-1;
+    }
     uint32_t args[5]={0};
-    const unsigned bytes=file ? sizeof(args) : (wow64_leaf[service]-1)*sizeof(*args);
+    const unsigned bytes=count*sizeof(*args);
     /* The stub and its call into the gate each pushed a return address. */
     const uint64_t address=(uint32_t)regs.gpr[4]+8ull;
     if (bytes) {
         if (address+bytes>UINT32_MAX+1ull) guest_fault(address,READ);
         guest_read(args,address,bytes);
     }
-    if (file) {
+    if (service==GUI_REQUEST) {
+        /* Only the graphics packet has the same representation and
+         * dispatch in both modes. Window calls may deliver guest APCs. */
+        if (args[1]!=0xffff0101u) return -KW_EV_BREAKPOINT;
+        regs.gpr[0]=gui_request(args[0],args[1],args[2],args[3]);
+        return 0;
+    }
+    if (service==DISPLAY_AUDIO) {
+        regs.gpr[0]=display_audio(args[0],args[1]);
+        return 0;
+    }
+    if (service==READ_FILE || service==WRITE_FILE) {
         /* The small gate only accepts calls without an OVERLAPPED.
          * Check it again after copying the guest's mutable argument list. */
         if (args[4]) return -KW_EV_BREAKPOINT;
