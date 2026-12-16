@@ -146,7 +146,7 @@ index 6efc62b5..7586ce80 100644
  
          /// Epilogue part: name the member the code leaves from.
 diff --git a/src/x64/tier.zig b/src/x64/tier.zig
-index e8fc9652..c887210b 100644
+index e8fc9652..57a00615 100644
 --- a/src/x64/tier.zig
 +++ b/src/x64/tier.zig
 @@ -258,6 +258,7 @@ fn crossOp(cpu: *Cpu, page: u64, off: u64, pc: u64, is_compat: bool, isa: u64, r
@@ -245,7 +245,7 @@ index e8fc9652..c887210b 100644
 +    const required = jc.cap_table | jc.cap_simd;
 +    const caps = cpu.priv.jit.caps;
 +    if (caps & required != required or caps & (jc.cap_v2 | jc.cap_chain) != 0) return null;
-+    if (b.pc >> 32 != 0x8000_0000 or !shareable(b, true)) return null;
++    if (!shareable(b, true)) return null;
 +    const max_members = 6;
 +    var rg: jc.Region = .{ .cpu = cpu, .n = 1 };
 +    rg.idx[0] = entry.index;
