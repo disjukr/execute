@@ -158,7 +158,11 @@ using the built-in gate order from the checkout. Profile matching assets.
 Callbacks within a step and services that exit directly can be absent.
 Use these counts for call frequency only. A slice ending at a heap service
 may have spent most of its time in the caller.
-Intervals can be incomplete at shutdown. Concurrent workers overlap.
+For the shared JIT, `published` counts generated modules. Each worker
+reports its own `installed` instances, `retired` table entries and
+`installMs` spent updating the table. The latter excludes compilation
+in the broker. Intervals can be incomplete at shutdown. Concurrent
+workers overlap.
 Chrome samples every 5 ms through first display where DevTools responds.
 Blocking calls can appear as top frames. Compare elapsed times using timing
 runs because instrumentation adds overhead.

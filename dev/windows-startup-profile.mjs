@@ -12,6 +12,7 @@ function collect(tid, access, gates) {
   const names = new Map(), files = new Map();
   let last = performance.now(), previous = 0, sampled = 0;
   let modules = Object.create(null), calls = Object.create(null), published = 0;
+  let installed = 0, retired = 0, installMs = 0;
   function flush(force = false) {
     const now = performance.now();
     if (!force && now-last < 400) return;
@@ -21,18 +22,23 @@ function collect(tid, access, gates) {
     returns.fill(0);
     console.debug("Execute startup", JSON.stringify({
       tid, time:performance.timeOrigin+now, elapsed:now-last,
-      active:active-previous, modules, calls, published, services,
+      active:active-previous, modules, calls, published, installed, retired, installMs, services,
     }));
     last = now;
     previous = active;
     modules = Object.create(null);
     calls = Object.create(null);
-    published = 0;
+    published = installed = retired = installMs = 0;
   }
   flush(true);
   return {
     flush,
     jit() { published++; },
+    install(count, removed, start) {
+      installed += count;
+      retired += removed;
+      installMs += performance.now()-start;
+    },
     // A completed trap leaves RIP on the RET following its two-byte gate.
     // Count observations separately from the CPU samples and broker waits.
     service(pc) {
@@ -93,6 +99,9 @@ export async function instrumentWorkers(source, destination) {
   await patch("process-worker.js",[
     ["const timing={", "const profile=("+collect+")(data.tid,()=>totalActive,"+JSON.stringify(builtinGateLayout().gates)+"); const timing={ profile,"],
     ["publish(block) {", "publish(block) { profile.jit();"],
+    ["if (!pending.size) return;", "if (!pending.size) return; const started=performance.now(); let count=0, removed=0;"],
+    ["core.jitTable.set(slot,f);", "core.jitTable.set(slot,f); if(f) count++; else removed++;"],
+    ["pending.clear();", "pending.clear(); profile.install(count,removed,started);"],
     ["const active=timing.pause();","const active=timing.pause(); profile.flush(); const begin=performance.now();"],
     ["const status = mailbox[1]", "profile.request(message,mailbox,begin); const status = mailbox[1]"],
     ["  close();","  profile.flush(true); close();"],
