@@ -81,6 +81,56 @@ static void check_residency(IDirect3DDevice9 *dev,D3DPRESENT_PARAMETERS params)
         IDirect3DDevice9_GetAvailableTextureMem(dev)!=free) ExitProcess(31);
 }
 
+/* Drive the PE texture allocator, upload bridge and sampler together.
+ * The three levels have deliberately unrelated colours. In particular a
+ * driver-generated chain from the red base would fail the first draw. */
+static void check_mips(IDirect3DDevice9 *dev)
+{
+    IDirect3DTexture9 *tex;
+    IDirect3DSurface9 *target,*cpu;
+    D3DLOCKED_RECT lock;
+    const DWORD colors[]={0xffed1122,0xff22ca33,0xff3322bc,0xffb655aa};
+    const float vertices[][6]={{0,0,0,1,0,0},{0,192,0,1,0,1024},{256,0,0,1,1024,0}};
+    if (FAILED(IDirect3DDevice9_CreateTexture(dev,4,4,0,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&tex,NULL)) ||
+        IDirect3DTexture9_GetLevelCount(tex)!=3 || FAILED(IDirect3DDevice9_GetRenderTarget(dev,0,&target)) ||
+        FAILED(IDirect3DDevice9_CreateOffscreenPlainSurface(dev,128,96,D3DFMT_X8R8G8B8,
+                                                           D3DPOOL_SYSTEMMEM,&cpu,NULL))) ExitProcess(32);
+    for (int level=2;level>=0;--level) {
+        if (FAILED(IDirect3DTexture9_LockRect(tex,level,&lock,NULL,0))) ExitProcess(33);
+        for (UINT y=0;y<(4u>>level);++y)
+            for (UINT x=0;x<(4u>>level);++x)
+                ((DWORD *)((BYTE *)lock.pBits+y*lock.Pitch))[x]=colors[level];
+        if (FAILED(IDirect3DTexture9_UnlockRect(tex,level))) ExitProcess(34);
+    }
+    if (FAILED(IDirect3DDevice9_SetTexture(dev,0,(IDirect3DBaseTexture9 *)tex)) ||
+        FAILED(IDirect3DDevice9_SetRenderState(dev,D3DRS_LIGHTING,FALSE)) ||
+        FAILED(IDirect3DDevice9_SetRenderState(dev,D3DRS_CULLMODE,D3DCULL_NONE)) ||
+        FAILED(IDirect3DDevice9_SetTextureStageState(dev,0,D3DTSS_COLOROP,D3DTOP_SELECTARG1)) ||
+        FAILED(IDirect3DDevice9_SetFVF(dev,D3DFVF_XYZRHW|D3DFVF_TEX1))) ExitProcess(35);
+    for (UINT pass=0;pass<3;pass++) {
+        if (pass==1) {
+            if (FAILED(IDirect3DTexture9_LockRect(tex,2,&lock,NULL,0))) ExitProcess(36);
+            *(DWORD *)lock.pBits=colors[3];
+            if (FAILED(IDirect3DTexture9_UnlockRect(tex,2))) ExitProcess(37);
+        } else if (pass==2) IDirect3DTexture9_SetLOD(tex,1);
+        if (FAILED(IDirect3DDevice9_SetSamplerState(dev,0,D3DSAMP_MIPFILTER,
+                pass==2 ? D3DTEXF_NONE : D3DTEXF_POINT))) ExitProcess(44);
+        if (FAILED(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0xff000000,1,0)) ||
+            FAILED(IDirect3DDevice9_BeginScene(dev))) ExitProcess(45);
+        if (FAILED(IDirect3DDevice9_DrawPrimitiveUP(dev,D3DPT_TRIANGLELIST,1,vertices,sizeof(vertices[0])))) ExitProcess(46);
+        if (FAILED(IDirect3DDevice9_EndScene(dev))) ExitProcess(47);
+        if (FAILED(IDirect3DDevice9_GetRenderTargetData(dev,target,cpu))) ExitProcess(48);
+        if (FAILED(IDirect3DSurface9_LockRect(cpu,&lock,NULL,D3DLOCK_READONLY))) ExitProcess(38);
+        DWORD pixel=((DWORD *)((BYTE *)lock.pBits+24*lock.Pitch))[32];
+        if (pixel!=colors[pass==2 ? 1 : pass+2]) ExitProcess(39+pass);
+        if (FAILED(IDirect3DSurface9_UnlockRect(cpu))) ExitProcess(43);
+    }
+    IDirect3DDevice9_SetTexture(dev,0,NULL);
+    IDirect3DTexture9_Release(tex);
+    IDirect3DSurface9_Release(target);
+    IDirect3DSurface9_Release(cpu);
+}
+
 static void check_device(IDirect3D9 *api,HWND window,DWORD flags,WORD expected)
 {
     D3DPRESENT_PARAMETERS pp={
@@ -109,6 +159,7 @@ static void check_device(IDirect3D9 *api,HWND window,DWORD flags,WORD expected)
         !IDirect3DDevice9_GetSoftwareVertexProcessing(device)) ExitProcess(14);
     if (!(flags&D3DCREATE_FPU_PRESERVE)) {
         check_offscreen(api,device);
+        check_mips(device);
         check_residency(device,pp);
     }
     if (IDirect3DDevice9_Release(device)) ExitProcess(15);

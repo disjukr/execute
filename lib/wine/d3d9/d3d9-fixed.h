@@ -81,10 +81,9 @@ static HRESULT publish_texture(struct fixture_texture *t)
     struct fixture_device *dev=t->device;
     struct texture_level *level=t->mip+t->lod;
     const D3DSURFACE_DESC *d=&level->surface.desc;
-    UINT end=texture_block_bytes(d->Format) ? t->levels : t->lod+1;
     UINT size=0;
     t->binding.dirty|=t->uploaded!=t->lod;
-    for (UINT n=t->lod;n<end;n++) {
+    for (UINT n=t->lod;n<t->levels;n++) {
         if (t->mip[n].locked) return D3DERR_INVALIDCALL;
         size+=t->mip[n].size;
         t->binding.dirty|=t->mip[n].dirty;
@@ -92,17 +91,12 @@ static HRESULT publish_texture(struct fixture_texture *t)
     if (d->Pool==D3DPOOL_MANAGED) t->used=++dev->texture_use;
     if (!t->binding.dirty && t->binding.name && t->binding.target==dev->target) return D3D_OK;
     if (!allocate_level(level)) return D3DERR_OUTOFVIDEOMEMORY;
-    UINT resident=0;
-    if (d->Pool==D3DPOOL_MANAGED) {
-        resident=t->allocation;
-        for (UINT n=0;n<t->lod;n++) resident-=t->mip[n].size;
-        if (!make_texture_room(dev,t,resident)) return D3DERR_OUTOFVIDEOMEMORY;
-    }
+    if (d->Pool==D3DPOOL_MANAGED && !make_texture_room(dev,t,size)) return D3DERR_OUTOFVIDEOMEMORY;
     HRESULT hr=publish_fixed(dev,&t->binding,d->Format,size,
             d->Width|(d->Height<<16),level->pixels);
     if (FAILED(hr)) return hr;
-    if (resident) commit_residency(t,resident);
-    for (UINT n=t->lod;n<end;n++) t->mip[n].dirty=FALSE;
+    if (d->Pool==D3DPOOL_MANAGED) commit_residency(t,size);
+    for (UINT n=t->lod;n<t->levels;n++) t->mip[n].dirty=FALSE;
     t->uploaded=t->lod;
     return D3D_OK;
 }

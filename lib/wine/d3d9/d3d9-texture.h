@@ -88,9 +88,7 @@ static void destroy_texture(struct fixture_texture *texture)
         evict_texture(texture);
         texture->device->shadow_bytes-=texture->allocation;
     }
-    UINT allocations=texture_block_bytes(texture->mip[0].surface.desc.Format) ? 1 : texture->levels;
-    for (UINT i=0;i<allocations;i++)
-        if (texture->mip[i].pixels) HeapFree(GetProcessHeap(),0,texture->mip[i].pixels);
+    if (texture->mip[0].pixels) HeapFree(GetProcessHeap(),0,texture->mip[0].pixels);
     HeapFree(GetProcessHeap(),0,texture);
 }
 static void bind_texture(struct fixture_device *dev,UINT slot,struct fixture_texture *next)
@@ -200,9 +198,17 @@ static HRESULT WINAPI texture_AddDirtyRect(IDirect3DTexture9 *iface,const RECT *
 }
 static BOOL allocate_level(struct texture_level *mip)
 {
-    if (!mip->pixels)
-        mip->pixels=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,mip->size);
-    return !!mip->pixels;
+    if (mip->pixels) return TRUE;
+    /* All levels from the managed LOD down can travel to the GPU in one
+     * span. Keep each level's original pitch and avoid repacking on draw. */
+    struct fixture_texture *t=mip->surface.texture;
+    BYTE *data=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,t->allocation);
+    if (!data) return FALSE;
+    for (UINT i=0;i<t->levels;i++) {
+        t->mip[i].pixels=data;
+        data+=t->mip[i].size;
+    }
+    return TRUE;
 }
 static HRESULT WINAPI texture_LockRect(IDirect3DTexture9 *iface,UINT index,D3DLOCKED_RECT *lock,
         const RECT *rect,DWORD flags)
@@ -302,18 +308,9 @@ static HRESULT create_texture(IDirect3DDevice9 *iface,UINT width,UINT height,UIN
         HeapFree(GetProcessHeap(),0,t);
         return D3DERR_OUTOFVIDEOMEMORY;
     }
-    // A compressed chain travels to the GPU as one byte span. Even a 1x1
-    // mip occupies a full 4x4 block. Keep the application's own mip data.
-    if (block) {
-        BYTE *data=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,t->allocation);
-        if (!data) {
-            HeapFree(GetProcessHeap(),0,t);
-            return D3DERR_OUTOFVIDEOMEMORY;
-        }
-        for (UINT i=0;i<levels;i++) {
-            t->mip[i].pixels=data;
-            data+=t->mip[i].size;
-        }
+    if (block && !allocate_level(t->mip)) {
+        HeapFree(GetProcessHeap(),0,t);
+        return D3DERR_OUTOFVIDEOMEMORY;
     }
     if (pool==D3DPOOL_DEFAULT) dev->texture_bytes+=t->allocation;
     else dev->shadow_bytes+=t->allocation;
