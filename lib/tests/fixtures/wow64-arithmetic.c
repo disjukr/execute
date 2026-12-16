@@ -389,8 +389,37 @@ static __attribute__((noinline,aligned(256))) void double_groups(unsigned count,
         env[5]!=(DWORD)(results+2)) ExitProcess(62);
 }
 
+/* FIST, FISTP and FISTTP use the value in the extended register, including
+ * fractions below one and the signed 16-bit minimum. */
+static __attribute__((noinline,aligned(256))) void integer_stores(unsigned count,
+    double x, WORD cw, LONG expected, LONG truncated, WORD flags)
+{
+    SHORT s;
+    LONG d,t;
+    LONGLONG q;
+    WORD sw;
+    __asm__ volatile (
+        "fninit\n\tfldcw %6\n\t"
+        "1: fldl %7\n\tfists %1\n\tfistl %2\n\tfistpll %3\n\tfnstsw %%ax\n\t"
+        "fldl %7\n\tfisttpl %4\n\tdecl %0\n\tjnz 1b\n\tfninit"
+        : "+&r"(count),"=m"(s),"=m"(d),"=m"(q),"=m"(t),"=&a"(sw)
+        : "m"(cw),"m"(x)
+        : "cc","memory","st");
+    if (s!=expected || d!=expected || q!=expected || t!=truncated ||
+        (sw&0x3a3f)!=flags) ExitProcess(63);
+}
+
 static void check_single_groups(void)
 {
+    integer_stores(61003,1.5,0x037f,2,1,0x220);
+    Sleep(2);
+    integer_stores(503,-2.5,0x037f,-2,-2,0x20);
+    integer_stores(503,-0.5,0x077f,-1,0,0x220);
+    integer_stores(503,0.25,0x0b7f,1,0,0x220);
+    integer_stores(503,0.75,0x0f7f,0,0,0x20);
+    integer_stores(503,-32768.0,0x037f,-32768,-32768,0);
+    integer_stores(503,-32767.5,0x037f,-32768,-32767,0x220);
+    integer_stores(503,-0.0,0x037f,0,0,0);
     double_groups(61003,0x4000000000000000ULL,0x3ff0000000000000ULL);
     Sleep(2);
     double_groups(503,0x8000000000000000ULL,0xbff0000000000000ULL);
