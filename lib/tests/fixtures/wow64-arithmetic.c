@@ -524,8 +524,44 @@ static __attribute__((noinline)) void check_loop_carry(unsigned count, unsigned 
     if (total!=count || (flags&0x8d5)!=(0x44|carry)) ExitProcess(45);
 }
 
+/* Run the same hot packed operations with PE set, then clear it. Only
+ * the last lane can round. Overflow still needs the full exception path. */
+static __attribute__((noinline)) void check_packed_precision(
+    unsigned count, unsigned csr, unsigned x, unsigned y,
+    unsigned expected, unsigned exceptions)
+{
+    const unsigned one=0x3f800000;
+    const unsigned input[]={one,one,one,x}, add[]={0,0,0,y};
+    unsigned out[4], saved, after;
+    __asm__ volatile (
+        "stmxcsr %1\n\t"
+        "ldmxcsr %4\n\t"
+        "movups %5,%%xmm1\n\t"
+        "movups %6,%%xmm2\n\t"
+        "1: movaps %%xmm1,%%xmm0\n\t"
+        "mulps %%xmm1,%%xmm0\n\t"
+        "addps %%xmm2,%%xmm0\n\t"
+        "decl %0\n\t"
+        "jnz 1b\n\t"
+        "movups %%xmm0,%2\n\t"
+        "stmxcsr %3\n\t"
+        "ldmxcsr %1"
+        : "+&r"(count), "=&m"(saved), "=m"(out), "=m"(after)
+        : "m"(csr), "m"(input), "m"(add)
+        : "cc","xmm0","xmm1","xmm2");
+    if (out[0]!=one || out[1]!=one || out[2]!=one || out[3]!=expected) ExitProcess(46);
+    if (after!=(csr|exceptions)) ExitProcess(47);
+}
+
 void start(void)
 {
+    check_packed_precision(70001,0x1fa0,0x3f800001,0,0x3f800002,0);
+    Sleep(1);
+    check_packed_precision(4001,0x1f80,0x3f800000,0,0x3f800000,0);
+    check_packed_precision(4001,0x1f80,0x3f800001,0,0x3f800002,0x20);
+    check_packed_precision(4001,0x1f80,0x3f800000,0x33800000,0x3f800000,0x20);
+    check_packed_precision(4001,0x5fa0,0x3f800000,0x33800000,0x3f800001,0);
+    check_packed_precision(4001,0x1fa0,0x7f7fffff,0,0x7f800000,0x08);
     check_loop_carry(70001,1);
     Sleep(1);
     check_loop_carry(4003,0);

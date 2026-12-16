@@ -100,6 +100,10 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   block already retained the carry bit, the next increment or decrement
   can discard its other five deferred flags. A comparison or addition
   that produced a new carry still goes through the full flag helper.
+- `0021` skips exactness checks for packed arithmetic once MXCSR already
+  records a precision exception. The JIT still checks rounding, exception
+  masks and the range of every lane. Clearing the precision flag restores
+  exactness checks on the next execution of the same compiled code.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared
