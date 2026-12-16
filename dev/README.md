@@ -30,7 +30,8 @@ preview. After editing the runtime, run `pnpm build:runtime` and reload
 this page. For UI-only changes, Vite reloads the page without the runtime
 build. The page reports the guest's exit code even when it opens no window
 and produces no output. A startup failure is shown separately.
-Network/Winsock is not enabled by this test harness. Run
+The harness supplies no host network transport. PE32 guests can exchange
+TCP streams and UDP datagrams over loopback within one process. Run
 `pnpm test:windows-host` to check the bridge validation and PE parser.
 
 The host passes registered package paths and the current account’s registry
