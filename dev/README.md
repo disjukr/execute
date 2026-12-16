@@ -386,6 +386,14 @@ interval separately, since later jumps and collisions can change how much
 work is visible. The same input sequence can produce slightly different
 trajectories as the guest clock changes.
 
+To measure a running fullscreen D3D9 game in a release build, run
+[`d3d9-fps.js`](d3d9-fps.js) as a browser DevTools snippet. Keep one game
+visible in the same pane for 15 seconds. The console reports bitmap copies
+to its canvas per wall second and the canvas resolution. The snippet restores
+the drawing method after sampling. It reads no pixels. Measure menus and
+driving separately. The browser's own refresh rate and the guest clock
+can both differ from this delivery rate.
+
 For hands-on play, use `--interactive`. This opens a separate Chrome app
 window without a debug port. It sends no simulated input and runs until you
 close the window. The guest can use audio. Each launch starts fresh, including
