@@ -358,6 +358,14 @@ and a change in the road ahead while the car and race timer remain visible.
 The JSON report includes stage times, file counts and bytes read. The default
 timeout is 25 minutes. This test stops after verifying motion.
 
+To compare texture settings, save each preset in the game's launcher and
+pass a copy of `Default.SystemConfig.Gbx` with `--tm-system-config FILE`.
+The runner snapshots that file alone. Guest changes stay in memory. An
+automated run records `systemConfigSha256` and checks that the guest read
+the snapshot. Use the same file hash for speed comparisons. A preset can
+still enable automatic quality changes or dialogs, so check the screenshots
+as well. Omit this option to measure a fresh configuration.
+
 For a full session test, use `--tm-roundtrip`. After verifying motion it
 leaves the race, checks the track list, returns to the main menu and quits
 through the confirmation dialog. This requires exit code zero after all the

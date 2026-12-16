@@ -15,7 +15,7 @@ import {targets, apis, compilerFiles, uiFonts} from "../lib/tests/graphics-input
 
 const {values} = parseArgs({options:{interactive:{type:"boolean"},"tm-solo":{type:"boolean"},
   "tm-roundtrip":{type:"boolean"},"tm-real-time":{type:"boolean"},"tm-steer":{type:"boolean"},...Object.fromEntries(
-  ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir","tm-frame-ms","tm-drive-ms"].map(name=>[name,{type:"string"}]))}});
+  ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir","tm-frame-ms","tm-drive-ms","tm-system-config"].map(name=>[name,{type:"string"}]))}});
 const interactive=!!values.interactive;
 if (interactive && (values.out || values.timeout))
   throw Error("Use --out and --timeout only for automated probes");
@@ -45,6 +45,9 @@ if (values["tm-drive-ms"]!==undefined && (!solo || interactive || !Number.isInte
   throw Error("--tm-drive-ms requires automated solo driving for at least 1000 ms and less than the timeout");
 const steer=!!values["tm-steer"];
 if (steer && !driveMs) throw Error("--tm-steer requires --tm-drive-ms");
+const systemConfig=values["tm-system-config"];
+if (systemConfig!==undefined && (!solo || !systemConfig))
+  throw Error("--tm-system-config requires a local Default.SystemConfig.Gbx file and a solo or interactive TrackMania session");
 const fonts=values["fonts-dir"];
 const compiler=values["compiler-dir"];
 if (compiler && !api) throw Error("--compiler-dir requires --aio");
@@ -59,6 +62,17 @@ const sha256=createHash("sha256").update(input).digest("hex");
 // Serve fixed resources under an unguessable URL on an ephemeral loopback port.
 // Snapshot the selected files once. The browser never gets a general file provider.
 const files=new Map();
+let systemConfigSha256;
+if (systemConfig) {
+  if (!lstatSync(systemConfig).isFile()) throw Error("Expected a regular TrackMania settings file");
+  const snapshot=readFileSync(systemConfig);
+  // Tracks and player profiles also start with GBX. Check the SystemConfig
+  // class in the Forever header before exposing the file to the guest.
+  if (snapshot.length<13 || snapshot.toString("latin1",0,3)!=="GBX" || snapshot.readUInt32LE(9)!==0x0b005000)
+    throw Error("Expected a TrackMania Forever SystemConfig.Gbx file");
+  systemConfigSha256=createHash("sha256").update(snapshot).digest("hex");
+  files.set("tests/content/tm/system-config.gbx",snapshot);
+}
 for (const name of targets[target]) {
   files.set("tests/content/"+target+"/"+name,name===targets[target][0] ? input :
     readFileSync(join(dirname(exe),name)));
@@ -118,7 +132,7 @@ const chromePath=process.env.CHROME || process.env.EXECUTE_TEST_CHROME || (proce
 let chrome, launchError, socket, driveFrame;
 function guestUrl() {
   const params=new URLSearchParams({target,...(solo && {solo:"1"}),...(frameMs && {frameMs}),...(realTime && {realTime:"1"}),
-    ...(interactive && {interactive:"1"}),...(api && {api}),...(compiler && {compiler:"local"}),...(fonts && {fonts:"local"})});
+    ...(systemConfig && {systemConfig:"local"}),...(interactive && {interactive:"1"}),...(api && {api}),...(compiler && {compiler:"local"}),...(fonts && {fonts:"local"})});
   return "http://127.0.0.1:"+server.address().port+prefix+page+"?"+params;
 }
 async function connect() {
@@ -247,7 +261,7 @@ async function run(call) {
     }
   }
   const url=guestUrl();
-  const report={target,api,sha256,d3d9FrameBudgetMs:realTime ? false : frameMs ?? (solo ? "auto" : undefined),localCompiler:!!compiler,localFonts:!!fonts,changedSamples:0,longestAnimationMs:0};
+  const report={target,api,sha256,systemConfigSha256,d3d9FrameBudgetMs:realTime ? false : frameMs ?? (solo ? "auto" : undefined),localCompiler:!!compiler,localFonts:!!fonts,changedSamples:0,longestAnimationMs:0};
   const driver=solo && createSoloDriver(call,capture,report,sleep,driveMs,steer);
   if (steer) {
     driveFrame=driver.frame;
@@ -317,7 +331,9 @@ async function run(call) {
     }
     if (state.status) break;
     if (shell) await shell.step(state);
-    if (driver && clicked) {
+    // Saved settings can skip the native network question and go
+    // directly to the in-game offline prompt.
+    if (driver && !state.network) {
       await driver.step(state);
       if (!roundtrip && report.stages.drive) break;
     }
@@ -353,6 +369,10 @@ async function run(call) {
     report.status==="Exit code 0" && clicked && (target==="tm" || (!!api && report.longestAnimationMs>=500));
   if (driveMs && !(report.drive?.frames>=2)) report.ok=false;
   if (steer && !report.drive?.opening) report.ok=false;
+  if (systemConfig && !report.probe?.systemConfigRead) {
+    report.ok=false;
+    report.systemConfigError="The guest did not read the selected settings snapshot";
+  }
   const json=JSON.stringify(report,null,2);
   if (out) writeFileSync(join(out,label+".json"),json+"\n");
   console.log(json);

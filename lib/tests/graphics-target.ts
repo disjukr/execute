@@ -20,7 +20,7 @@ if (interactive) {
 }
 const events: {ms: number, kind: string, title?: string}[] = [];
 const output = new TextDecoder();
-const probe = { events, stdout: "", resources:0, resourceBytes:0, files: [] as string[], fontReads: [] as string[] };
+const probe = { events, stdout: "", resources:0, resourceBytes:0, files: [] as string[], fontReads: [] as string[], systemConfigRead:false };
 Object.assign(window, { graphicsProbe: probe });
 
 try {
@@ -47,6 +47,7 @@ try {
   // The marker is tied to the file object, so renames, hard links and guest
   // replacements keep the usual memoryFileSystem semantics.
   const content=new WeakMap<Blob,{id:number;size:number;data?:Promise<Blob>}>();
+  let configSnapshot: Blob | undefined;
   if (target==="tm" && params.has("solo")) {
     const index=await fetch("content/tm/index.json");
     if (!index.ok) throw Error("Missing the local TrackMania installation index");
@@ -56,6 +57,14 @@ try {
       initial.push([cwd+path.replaceAll("/","\\"),marker]);
       content.set(marker,{id,size});
     });
+    if (params.has("systemConfig")) {
+      const settings=await fetch("content/tm/system-config.gbx");
+      if (!settings.ok) throw Error("Missing TrackMania settings snapshot");
+      configSnapshot=await settings.blob();
+      // Without a shell registry the game places its user directory
+      // under the working directory. Only replace the in-memory entry.
+      initial.push([cwd+"TrackMania\\Config\\Default.SystemConfig.Gbx",configSnapshot]);
+    }
   }
   const storage = memoryFileSystem(Object.fromEntries(initial));
   const fileSystem = {
@@ -71,6 +80,7 @@ try {
     },
     readFile(name: string) {
       const file = storage.readFile(name);
+      if (configSnapshot && file===configSnapshot) probe.systemConfigRead=true;
       if (file && /^C:\\Windows\\Fonts\\/i.test(name) && !probe.fontReads.includes(name)) probe.fontReads.push(name);
       const entry=file instanceof Blob && content.get(file);
       if (!entry) return file;
