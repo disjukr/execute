@@ -66,12 +66,21 @@ static void check_device(IDirect3D9 *api,HWND window,DWORD flags,WORD expected)
     };
     IDirect3DDevice9 *device=NULL;
     D3DDEVICE_CREATION_PARAMETERS params;
+    D3DCAPS9 caps;
+    const DWORD filtering=D3DPTFILTERCAPS_MINFANISOTROPIC|D3DPTFILTERCAPS_MAGFANISOTROPIC;
+    if (FAILED(IDirect3D9_GetDeviceCaps(api,0,D3DDEVTYPE_HAL,&caps)) ||
+        caps.MaxAnisotropy<1 || caps.MaxAnisotropy>16 ||
+        !!(caps.RasterCaps&D3DPRASTERCAPS_ANISOTROPY)!=(caps.MaxAnisotropy>1) ||
+        (caps.TextureFilterCaps&filtering)!=(caps.MaxAnisotropy>1 ? filtering : 0)) ExitProcess(17);
+    DWORD limit=caps.MaxAnisotropy;
     WORD original=control_word();
     set_control_word(0xb7f);  /* Extended precision, round up, all exceptions masked. */
     if (control_word()!=0xb7f) ExitProcess(11);
     if (FAILED(IDirect3D9_CreateDevice(api,0,D3DDEVTYPE_HAL,window,flags,&pp,&device)) || !device)
         ExitProcess(12);
     if (control_word()!=expected) ExitProcess(13);
+    if (FAILED(IDirect3DDevice9_GetDeviceCaps(device,&caps)) || caps.MaxAnisotropy!=limit)
+        ExitProcess(18);
     if (FAILED(IDirect3DDevice9_GetCreationParameters(device,&params)) || params.BehaviorFlags!=flags ||
         !IDirect3DDevice9_GetSoftwareVertexProcessing(device)) ExitProcess(14);
     if (!(flags&D3DCREATE_FPU_PRESERVE)) check_residency(device,pp);

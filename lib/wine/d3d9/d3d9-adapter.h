@@ -140,6 +140,12 @@ static HRESULT WINAPI factory_GetDeviceCaps(IDirect3D9 *iface,UINT adapter,D3DDE
         caps->TextureFilterCaps=D3DPTFILTERCAPS_MINFPOINT|D3DPTFILTERCAPS_MAGFPOINT|
             D3DPTFILTERCAPS_MINFLINEAR|D3DPTFILTERCAPS_MAGFLINEAR|D3DPTFILTERCAPS_MIPFPOINT|
             D3DPTFILTERCAPS_MIPFLINEAR;
+        UINT limit=GuiRequest(NULL,0xffff0101u,6,NULL);
+        caps->MaxAnisotropy=limit>=2 && limit<=16 ? limit : 1;
+        if (caps->MaxAnisotropy>1) {
+            caps->RasterCaps|=D3DPRASTERCAPS_ANISOTROPY;
+            caps->TextureFilterCaps|=D3DPTFILTERCAPS_MINFANISOTROPIC|D3DPTFILTERCAPS_MAGFANISOTROPIC;
+        }
         caps->TextureAddressCaps=D3DPTADDRESSCAPS_WRAP|D3DPTADDRESSCAPS_MIRROR|D3DPTADDRESSCAPS_CLAMP;
     }
     caps->MaxPrimitiveCount=D3D9_RUNTIME ? 1048576 : 65536/48;
