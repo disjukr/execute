@@ -62,6 +62,13 @@ package directories reported by `fs.stat`. Windows Terminal needs its package
 storage at startup. Hosts with native package data can supply the resolved
 paths directly in `packageData`.
 
+The manifest must declare the launch EXE exactly once. The host supplies the
+registered graph, including its owner, even for an EXE in a subdirectory.
+AMD64 packages use their declared Windows App Runtime when present. When the
+package has no runtime dependency, only requests for the dispatcher and its
+framework helper can fall back to the current account’s registered runtimes.
+An ordinary file launch does not trigger package discovery.
+
 Paths are absolute Windows drive paths. Implement case-insensitive lookup. The EXE starts in its containing directory unless `cwd` is supplied, and can use synchronous `CreateFileA/W`, `ReadFile`, `WriteFile`, and `CloseHandle`. Reuse the same `memoryFileSystem()` instance to retain changes between launches. To retain changes after a page reload, provide a persistent adapter. Windows file sharing checks apply to launches sharing the same adapter in this page.
 
 AMD64 guests can create directories through the optional `createDirectory(path)` provider.

@@ -146,7 +146,8 @@ export async function runExecutable(
   const image = await readBytes(fileSystem, path);
   signal.throwIfAborted();
   if (!image) throw Error("Executable not found: " + path);
-  const libraries = isI386(image) ? [
+  const x86 = isI386(image);
+  const libraries = x86 ? [
     "kernelbase.dll",
     "user32.dll",
     "gdi32.dll",
@@ -158,16 +159,10 @@ export async function runExecutable(
     "shlwapi.dll",
     "version.dll",
   ] : [...amd64Libraries];
-  const family = packageData?.packageFamilyName.toLowerCase();
-  const needsDispatcher = family === "microsoft.windowscalculator_8wekyb3d8bbwe" ||
-    family === "microsoft.windowsterminal_8wekyb3d8bbwe" || family === "microsoft.windowsterminalpreview_8wekyb3d8bbwe";
-  if (!isI386(image) && registry && needsDispatcher) {
-    dllSearch = await withAppSdkDispatcher(registry, dllSearch, signal);
-  }
-  if (!isI386(image) && (dllSearch?.useAppSdkDispatcher || packageData?.packageDirectories?.some(
-    entry => /^Microsoft\.WindowsAppRuntime\./i.test(entry.fullName),
-  ))) libraries.push("coremessaging.dll");
-  if (isI386(image)) {
+  if (!x86) {
+    dllSearch = withAppSdkDispatcher(packageData, registry, dllSearch, signal);
+    if (dllSearch?.useAppSdkDispatcher) libraries.push("coremessaging.dll");
+  } else {
     libraries.push(
       "wow64host.exe",
       ...[
@@ -195,7 +190,6 @@ export async function runExecutable(
   }
   // A desktop program may resolve its graphics libraries at runtime. Select
   // the same provider for imported and delay-loaded DLLs, regardless of package.
-  const x86 = isI386(image);
   async function selectGraphics() {
     if (spec.d3d11Preview === false || (x86 && !spec.d3d11Preview)) return;
     if (x86) throw Error("Browser D3D11 requires an AMD64 executable");
@@ -262,7 +256,7 @@ export async function runExecutable(
       runtimeD3D9: true,
       d3d9FrameBudgetMs: d3d9FrameBudgetMs ?? (x86 ? "auto" : undefined),
       d3d11,
-      runtimeVulkan: !isI386(image),
+      runtimeVulkan: !x86,
       runtimeD3D11: preview,
       d3d11Status: d3d11?.statusWord,
       testGraphicsTransfer: d3d11?.transfer,
