@@ -136,7 +136,8 @@ static HRESULT WINAPI d3d_device_CreateBuffer(ID3D11Device *iface,const D3D11_BU
 #endif
     if ((!local && (desc->Usage!=D3D11_USAGE_IMMUTABLE || desc->CPUAccessFlags)) ||
             (!vertex && !local) || desc->MiscFlags || desc->StructureByteStride ||
-            (desc->ByteWidth&3) || desc->ByteWidth>(local ? 4194304u : 65536u))
+            (desc->ByteWidth&(local && desc->BindFlags==D3D11_BIND_INDEX_BUFFER ? 1 : 3)) ||
+            desc->ByteWidth>(local ? 4194304u : 65536u))
         return DXGI_ERROR_UNSUPPORTED;
     if (!out) return S_FALSE; /* shape validation, no submission or data read */
     struct fixture_buffer *buffer=heap_alloc(sizeof(*buffer));

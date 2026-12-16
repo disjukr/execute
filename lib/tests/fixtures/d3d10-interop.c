@@ -9,6 +9,71 @@
 
 #include "d3d12-probe.h"
 
+static void check_context(ID3D11Device *device,ID3D11DeviceContext *ctx)
+{
+    D3D11_BUFFER_DESC bd={6,D3D11_USAGE_DYNAMIC,D3D11_BIND_INDEX_BUFFER,D3D11_CPU_ACCESS_WRITE};
+    ID3D11Buffer *ib;
+    CHECK(ID3D11Device_CreateBuffer(device,&bd,NULL,&ib)==S_OK);
+    ID3D11DeviceContext_IASetIndexBuffer(ctx,ib,DXGI_FORMAT_R16_UINT,0);
+    ID3D11Buffer_Release(ib);
+
+    D3D11_RECT clip={3,1,9,19};
+    D3D11_VIEWPORT vp={0,0,320,180,0,1};
+    ID3D11DeviceContext_RSSetScissorRects(ctx,1,&clip);
+    ID3D11DeviceContext_RSSetViewports(ctx,1,&vp);
+    UINT n=0;
+    ID3D11DeviceContext_RSGetScissorRects(ctx,&n,NULL);
+    CHECK(n==1);
+    D3D11_RECT r;
+    ID3D11DeviceContext_RSGetScissorRects(ctx,&n,&r);
+    CHECK(n==1 && r.left==3 && r.bottom==19);
+    ID3D11DeviceContext_RSGetViewports(ctx,&n,&vp);
+    CHECK(n==1 && vp.Width==320 && vp.Height==180 && vp.MaxDepth==1);
+    static const D3D11_BLEND_DESC blend={.RenderTarget={{.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL}}};
+    ID3D11BlendState *state,*got;
+    CHECK(ID3D11Device_CreateBlendState(device,&blend,&state)==S_OK);
+    const FLOAT factor[4]={1,0.25f,1,0};
+    ID3D11DeviceContext_OMSetBlendState(ctx,state,factor,0x5555);
+    ID3D11BlendState_Release(state);
+    FLOAT saved[4];
+    UINT mask;
+    ID3D11DeviceContext_OMGetBlendState(ctx,&got,saved,&mask);
+    CHECK(got==state && mask==0x5555 && saved[1]==0.25f && !saved[3]);
+    ID3D11BlendState_Release(got);
+    D3D11_SAMPLER_DESC sd={D3D11_FILTER_MIN_MAG_MIP_LINEAR,D3D11_TEXTURE_ADDRESS_CLAMP,
+        D3D11_TEXTURE_ADDRESS_CLAMP,D3D11_TEXTURE_ADDRESS_CLAMP};
+    ID3D11SamplerState *sampler,*slots[2];
+    CHECK(ID3D11Device_CreateSamplerState(device,&sd,&sampler)==S_OK);
+    ID3D11DeviceContext_PSSetSamplers(ctx,0,1,&sampler);
+    ID3D11SamplerState_Release(sampler);
+    ID3D11DeviceContext_PSGetSamplers(ctx,0,2,slots);
+    CHECK(slots[0]==sampler && !slots[1]);
+
+    D3D11_TEXTURE2D_DESC td={4,4,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,
+        D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE};
+    ID3D11Texture2D *texture;
+    ID3D11ShaderResourceView *srv,*held;
+    CHECK(ID3D11Device_CreateTexture2D(device,&td,NULL,&texture)==S_OK);
+    CHECK(ID3D11Device_CreateShaderResourceView(device,(ID3D11Resource *)texture,NULL,&srv)==S_OK);
+    ID3D11Texture2D_Release(texture);
+    ID3D11DeviceContext_PSSetShaderResources(ctx,0,1,&srv);
+    ID3D11ShaderResourceView_Release(srv);
+    ID3D11DeviceContext_PSGetShaderResources(ctx,0,1,&held);
+    CHECK(held==srv);
+    ID3D11DeviceContext_ClearState(ctx);
+    ID3D11Resource *resource;
+    ID3D11ShaderResourceView_GetResource(held,&resource);
+    CHECK(resource==(ID3D11Resource *)texture);
+    ID3D11Resource_Release(resource);
+    ID3D11ShaderResourceView_Release(held);
+    ID3D11SamplerState_Release(slots[0]);
+    ID3D11DeviceContext_PSGetShaderResources(ctx,0,1,&held);
+    ID3D11DeviceContext_PSGetSamplers(ctx,0,1,slots);
+    ID3D11DeviceContext_OMGetBlendState(ctx,&got,saved,&mask);
+    ID3D11DeviceContext_RSGetScissorRects(ctx,&n,NULL);
+    CHECK(!held && !slots[0] && !got && mask==0xffffffff && saved[1]==1 && !n);
+}
+
 static void check_window(ID3D11Device *device,ID3D11DeviceContext *ctx)
 {
     WNDCLASSW wc={.lpfnWndProc=DefWindowProcW,.lpszClassName=L"ExecuteDxgiResize"};
@@ -109,6 +174,7 @@ void start(void)
     ID3D10Device_ClearState(ten);
     ID3D11DeviceContext_VSGetConstantBuffers(ctx,0,1,&bound);
     CHECK(!bound);
+    check_context(eleven,ctx);
     check_window(eleven,ctx);
     ID3D11DeviceContext_Release(ctx);
 

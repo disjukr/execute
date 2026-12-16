@@ -206,6 +206,13 @@ static void clear_bound_io(struct fixture_context *context)
     set_constants(context,1,0,CONSTANT_SLOTS,empty);
     d3d_context_IASetIndexBuffer(&context->iface,NULL,DXGI_FORMAT_UNKNOWN,0);
     d3d_context_OMSetBlendState(&context->iface,NULL,NULL,UINT_MAX);
+    d3d_context_OMSetDepthStencilState(&context->iface,NULL,0);
+    d3d_context_RSSetState(&context->iface,NULL);
+    d3d_context_RSSetScissorRects(&context->iface,0,NULL);
+    ID3D11ShaderResourceView *resources[2]={0};
+    ID3D11SamplerState *samplers[2]={0};
+    d3d_context_PSSetShaderResources(&context->iface,0,2,resources);
+    d3d_context_PSSetSamplers(&context->iface,0,2,samplers);
 #endif
     wined3d_mutex_lock();
     struct fixture_buffer *vertex=context->bound_vertex;
@@ -217,15 +224,6 @@ static void clear_bound_io(struct fixture_context *context)
     context->topology=D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
 #ifdef EXECUTE_D3D11_DRAW_FIXTURE
 #ifdef EXECUTE_ATLAS_DRAW
-    struct browser_surface *sampled=context->sampled;
-    struct browser_surface *mask=context->mask;
-    context->mask=context->sampled=NULL;
-    context->linear_mask=FALSE;
-    context->scissoring=context->point_clamp=FALSE;
-    context->scissor=(D3D11_RECT){0};
-    context->stencil_ref=0;
-    context->depth_state=(D3D11_DEPTH_STENCIL_DESC){0};
-    context->raster_state=(D3D11_RASTERIZER_DESC){0};
     struct fixture_target *depth=context->bound_depth;
     context->bound_depth=NULL;
     BOOL destroy_depth=FALSE;
@@ -251,8 +249,6 @@ static void clear_bound_io(struct fixture_context *context)
     wined3d_mutex_unlock();
 #ifdef EXECUTE_ATLAS_DRAW
     if (destroy_depth) target_destroy(depth);
-    if (sampled) surface_unpin(sampled);
-    if (mask) surface_unpin(mask);
 #endif
     if (destroy_vertex) buffer_destroy(vertex);
     if (destroy_view) target_destroy(view);

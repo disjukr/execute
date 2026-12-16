@@ -1,13 +1,26 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 struct shader_view {
     ID3D11ShaderResourceView iface;
-    LONG refs;
+    UINT refs,pins;
     struct wined3d_private_store private_store;
     ID3D11Resource *resource;
     D3D11_SHADER_RESOURCE_VIEW_DESC desc;
 };
 static struct shader_view *srv_impl(ID3D11ShaderResourceView *i) {return (struct shader_view *)i;}
-static ULONG WINAPI srv_add(ID3D11ShaderResourceView *i) {return InterlockedIncrement(&srv_impl(i)->refs);}
+static ULONG WINAPI srv_add(ID3D11ShaderResourceView *i)
+{
+    struct shader_view *v=srv_impl(i);
+    wined3d_mutex_lock();
+    UINT refs=++v->refs;
+    if (refs==1) ID3D11Resource_AddRef(v->resource);
+    wined3d_mutex_unlock();
+    return refs;
+}
+static void srv_destroy(struct shader_view *v)
+{
+    wined3d_private_store_cleanup(&v->private_store);
+    heap_free(v);
+}
 static HRESULT WINAPI srv_query(ID3D11ShaderResourceView *i,REFIID iid,void **out)
 {
     if (!out) return E_POINTER;
@@ -21,12 +34,13 @@ static HRESULT WINAPI srv_query(ID3D11ShaderResourceView *i,REFIID iid,void **ou
 static ULONG WINAPI srv_release(ID3D11ShaderResourceView *i)
 {
     struct shader_view *v=srv_impl(i);
-    ULONG n=InterlockedDecrement(&v->refs);
-    if (!n) {
-        wined3d_private_store_cleanup(&v->private_store);
-        ID3D11Resource_Release(v->resource);
-        heap_free(v);
-    }
+    wined3d_mutex_lock();
+    ULONG n=--v->refs;
+    BOOL destroy=!n && !v->pins;
+    ID3D11Resource *resource=v->resource;
+    wined3d_mutex_unlock();
+    if (destroy) srv_destroy(v);
+    if (!n) ID3D11Resource_Release(resource);
     return n;
 }
 static void WINAPI srv_resource(ID3D11ShaderResourceView *i,ID3D11Resource **out)
@@ -53,6 +67,7 @@ static HRESULT WINAPI d3d_device_CreateShaderResourceView(ID3D11Device *i,ID3D11
     if (!v) return E_OUTOFMEMORY;
     v->iface.lpVtbl=&srv_vtbl;
     v->refs=1;
+    v->pins=0;
     v->resource=resource;
     v->desc=(D3D11_SHADER_RESOURCE_VIEW_DESC){.Format=s->desc.Format,.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D,.Texture2D={0,1}};
     wined3d_private_store_init(&v->private_store);

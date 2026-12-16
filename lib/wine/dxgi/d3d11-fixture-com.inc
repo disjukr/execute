@@ -561,6 +561,9 @@ static void d3d_fixture_initialize(struct browser_device *device)
 {
     device->immediate.iface.lpVtbl=context_table();
     device->immediate.device=device;
+#ifdef EXECUTE_ATLAS_DRAW
+    d3d_context_OMSetBlendState(&device->immediate.iface,NULL,NULL,UINT_MAX);
+#endif
     wined3d_private_store_init(&device->immediate.private_store);
     device->d3d_iface.lpVtbl=&d3d_device_extended.base;
 #ifdef EXECUTE_ATLAS_DRAW

@@ -65,11 +65,16 @@ struct fixture_context {
     DXGI_FORMAT index_format;
     D3D11_RENDER_TARGET_BLEND_DESC blend;
     FLOAT blend_factor[4];
+    struct blend *blend_object;
+    struct raster *raster_object;
+    struct depth *depth_object;
+    struct sampler *samplers[2];
+    struct shader_view *resources[2];
     struct browser_surface *sampled,*mask,*compositor_target;
     BOOL linear_mask;
     RECT compositor_clip;
     D3D11_RECT scissor;
-    BOOL scissoring,point_clamp;
+    BOOL scissoring,has_scissor,point_clamp;
     UINT stencil_ref;
     struct fixture_target *bound_depth;
     D3D11_DEPTH_STENCIL_DESC depth_state;
