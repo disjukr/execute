@@ -197,10 +197,14 @@ void start(void)
         GetTextExtentPoint32A(dc,NULL,2,&size) || GetTextExtentPoint32A(dc,"test",-1,&size)) ExitProcess(26);
     ReleaseDC(hwnd,dc);
     MSG msg;
-    if (PeekMessageA(&msg,NULL,WM_CHAR,WM_CHAR,PM_NOREMOVE)) ExitProcess(21);
+    const LPARAM tag=(LPARAM)0x1234567876543210ULL;
+    SetLastError(0x1234);
+    if (SetMessageExtraInfo(tag) || GetMessageExtraInfo()!=tag || GetLastError()!=0x1234 ||
+        SetMessageExtraInfo(91)!=tag) ExitProcess(27);
+    if (PeekMessageA(&msg,NULL,WM_CHAR,WM_CHAR,PM_NOREMOVE) || GetMessageExtraInfo()!=91) ExitProcess(21);
     if (!PostMessageA(hwnd,WM_CHAR,'A',37)) ExitProcess(15);
     if (!PeekMessageA(&msg,NULL,WM_CHAR,WM_CHAR,PM_NOREMOVE)) ExitProcess(17);
-    if (msg.wParam!='A') ExitProcess(18);
+    if (msg.wParam!='A' || GetMessageExtraInfo()) ExitProcess(18);
     if (!PeekMessageA(&msg,hwnd,WM_CHAR,WM_CHAR,PM_REMOVE) || msg.wParam!='A' || msg.lParam!=37) ExitProcess(19);
     if (PeekMessageA(&msg,NULL,WM_CHAR,WM_CHAR,PM_REMOVE)) ExitProcess(20);
     PostQuitMessage(73);

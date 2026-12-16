@@ -2145,31 +2145,27 @@ static BOOL activate_mouse_window(HWND hwnd)
 }
 #ifdef _WIN64
 #include "user32-mouse-pointer.h"
-static LONG message_state_tls;
+static LONG message_state_tls,message_extra_tls;
 
-static void remember_message_state(const MSG *msg)
+static void store_message_value(LONG *key,ULONG_PTR value)
 {
     DWORD error=GetLastError();
-    LONG slot=InterlockedCompareExchange(&message_state_tls,0,0);
-    if (!slot) {
+    LONG slot=InterlockedCompareExchange(key,0,0);
+    if (!slot && value) {
         DWORD index=TlsAlloc();
         if (index!=TLS_OUT_OF_INDEXES) {
-            slot=InterlockedCompareExchange(&message_state_tls,index+1,0);
+            slot=InterlockedCompareExchange(key,index+1,0);
             if (slot) TlsFree(index);
             else slot=index+1;
         }
     }
-    if (slot) {
-        const DWORD position=MAKELONG(msg->pt.x,msg->pt.y);
-        const ULONG_PTR state=((UINT64)position<<32)|msg->time;
-        TlsSetValue(slot-1,(void *)state);
-    }
+    if (slot) TlsSetValue(slot-1,(void *)value);
     SetLastError(error);
 }
 
-static ULONG_PTR last_guest_message_state(void)
+static ULONG_PTR message_value(LONG *key)
 {
-    LONG slot=InterlockedCompareExchange(&message_state_tls,0,0);
+    LONG slot=InterlockedCompareExchange(key,0,0);
     if (!slot) return 0;
     DWORD error=GetLastError();
     ULONG_PTR state=(ULONG_PTR)TlsGetValue(slot-1);
@@ -2177,9 +2173,26 @@ static ULONG_PTR last_guest_message_state(void)
     return state;
 }
 
+static void remember_message_state(const MSG *msg)
+{
+    const DWORD position=MAKELONG(msg->pt.x,msg->pt.y);
+    store_message_value(&message_state_tls,((UINT64)position<<32)|msg->time);
+    /* Wine win32u/message.c replaces the thread's extra value on retrieval.
+     * Posted messages and browser mouse/keyboard events have no injection tag. */
+    if (message_extra_tls) store_message_value(&message_extra_tls,0);
+}
+
+/* Wine NtUserSetMessageExtraInfo on Execute's per-thread message state. */
+LPARAM WINAPI SetMessageExtraInfo(LPARAM value)
+{
+    LPARAM previous=message_value(&message_extra_tls);
+    store_message_value(&message_extra_tls,value);
+    return previous;
+}
+
 DWORD WINAPI GetMessagePos(void)
 {
-    return (DWORD)(last_guest_message_state()>>32);
+    return (DWORD)(message_value(&message_state_tls)>>32);
 }
 
 static BOOL destroy_guest_window(HWND hwnd,BOOL orphan);
@@ -3347,7 +3360,8 @@ HWND WINAPI GetCapture(void)
 }
 
 static struct { LONG timeout; } caret={500}; /* Wine's initial blink period. */
-#define NtUserGetThreadState(state) (DWORD)last_guest_message_state()
+enum { UserThreadStateMessageTime, UserThreadStateExtraInfo };
+#define NtUserGetThreadState(state) ((state)==UserThreadStateExtraInfo ? message_value(&message_extra_tls) : (DWORD)message_value(&message_state_tls))
 #define NtUserMsgWaitForMultipleObjectsEx MsgWaitForMultipleObjectsEx
 #define NtUserMapVirtualKeyEx MapVirtualKeyExW
 #define NtUserGetKeyboardLayout GetKeyboardLayout
