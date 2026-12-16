@@ -100,8 +100,48 @@ static void waveform(void)
         WaitForSingleObject(arrived,0)!=WAIT_OBJECT_0) ExitProcess(23);
     CloseHandle(arrived);
 }
+
+/* The handle allows other writers. Only a WinMM buffer can serve the next
+ * short read locally. Keep the kernel file pointer and MMIO position distinct. */
+static void disk_mmio(void)
+{
+    HANDLE file=CreateFileA("sound.bin",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,
+                            NULL,OPEN_EXISTING,0,NULL);
+    MMIOINFO info={.fccIOProc=FOURCC_DOS,.adwInfo={(DWORD)file}};
+    static BYTE data[20000];
+    if (file==INVALID_HANDLE_VALUE || SetFilePointer(file,7,NULL,FILE_BEGIN)!=7) ExitProcess(30);
+    HMMIO mm=mmioOpenA(NULL,&info,MMIO_READ|MMIO_ALLOCBUF);
+    if (!mm || mmioSeek(mm,0,FILE_CURRENT)!=7 || mmioRead(mm,(char *)data,256)!=256 ||
+        data[0]!=7 || data[255]!=262%251 ||
+        SetFilePointer(file,0,NULL,FILE_CURRENT)!=7+MMIO_DEFAULTBUFFER ||
+        mmioSeek(mm,-12,FILE_CURRENT)!=251 || mmioRead(mm,(char *)data,256)!=256 ||
+        data[0] || data[255]!=4 || mmioSeek(mm,0,FILE_CURRENT)!=507) ExitProcess(31);
+    if (mmioRead(mm,(char *)data,sizeof(data))!=sizeof(data) ||
+        SetFilePointer(file,0,NULL,FILE_CURRENT)!=507+sizeof(data)) ExitProcess(32);
+    for (unsigned i=0;i<sizeof(data);++i)
+        if (data[i]!=(i+507)%251) ExitProcess(33);
+    if (mmioSeek(mm,10,FILE_END)!=24990 || mmioRead(mm,(char *)data,256)!=10 ||
+        data[9]!=24999%251 || mmioRead(mm,(char *)data,1)!=0 || mmioSeek(mm,0,FILE_CURRENT)!=25000 ||
+        mmioSeek(mm,0,FILE_BEGIN)!=0 || mmioRead(mm,(char *)data,4)!=4 ||
+        data[2]!=2 || mmioClose(mm,MMIO_FHOPEN)) ExitProcess(34);
+    char buffer[32];
+    info.pchBuffer=buffer;
+    info.cchBuffer=sizeof(buffer);
+    if (SetFilePointer(file,0,NULL,FILE_BEGIN)!=0) ExitProcess(35);
+    mm=mmioOpenW(NULL,&info,MMIO_READ);
+    if (!mm || mmioRead(mm,(char *)data,31)!=31 || buffer[31]!=31 ||
+        mmioRead(mm,(char *)data,4)!=4 || data[0]!=31 || data[3]!=34 || buffer[0]!=32 ||
+        mmioSeek(mm,0,FILE_CURRENT)!=35 || mmioClose(mm,MMIO_FHOPEN)) ExitProcess(36);
+    info.pchBuffer=NULL;
+    info.cchBuffer=0;
+    if (SetFilePointer(file,0,NULL,FILE_BEGIN)!=0) ExitProcess(37);
+    mm=mmioOpenA(NULL,&info,MMIO_READ);
+    if (!mm || mmioRead(mm,(char *)data,3)!=3 || SetFilePointer(file,0,NULL,FILE_CURRENT)!=3 ||
+        mmioClose(mm,0)) ExitProcess(38);
+}
 void start(void)
 {
+    disk_mmio();
     timers();
     waveform();
     ExitProcess(42);
