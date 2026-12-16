@@ -279,6 +279,27 @@ static __attribute__((noinline)) void exact_roots(WORD control, ULONGLONG root, 
     if (b.exp!=0x3ffd || b.sig!=third || (ds&0x23f)!=(0x20|up_third)) ExitProcess(53);
 }
 
+/* Warm the same single-precision groups with both FDIV directions and
+ * FSQRT. Guard failures must replay with the original TOP, flags and FDP. */
+static __attribute__((noinline,aligned(256))) void quotient_groups(unsigned count, WORD control,
+    DWORD a, DWORD b, DWORD quotient, DWORD reciprocal, DWORD root, WORD exceptions)
+{
+    DWORD three=3,results[4],env[7];
+    __asm__ volatile (
+        "fninit\n\tfldcw %3\n\tfld1\n\tfidivl %4\n\tfstp %%st(0)\n\t"
+        "1: flds %5\n\tfdivs %6\n\tfstps (%2)\n\t"
+        "flds %5\n\tfdivrs %6\n\tfstps 4(%2)\n\t"
+        "flds %6\n\tflds %5\n\tfdivp\n\tfstps 8(%2)\n\t"
+        "flds %5\n\tfsqrt\n\tfstps 12(%2)\n\t"
+        "decl %0\n\tjnz 1b\n\tfnstenv %1\n\tfninit"
+        : "+&r"(count),"=m"(env)
+        : "r"(results),"m"(control),"m"(three),"m"(a),"m"(b)
+        : "cc","memory","st","st(1)");
+    if (results[0]!=quotient || results[1]!=reciprocal || results[2]!=quotient) ExitProcess(54);
+    if (results[3]!=root || (env[1]&0x383f)!=(0x20|exceptions) ||
+        (WORD)env[2]!=0xffff || env[5]!=(DWORD)(results+3)) ExitProcess(55);
+}
+
 static void check_single_groups(void)
 {
     short_groups(61003,0x007f,0xbf800000,0x0100,0x3ff0000000000000ULL,0x3f800000);
@@ -709,6 +730,13 @@ void start(void)
     exact_roots(0x037f,0xb504f333f9de6484ULL,0,0xaaaaaaaaaaaaaaabULL,0x200);
     exact_roots(0x0b7f,0xb504f333f9de6485ULL,0x200,0xaaaaaaaaaaaaaaabULL,0x200);
     exact_roots(0x0f7f,0xb504f333f9de6484ULL,0,0xaaaaaaaaaaaaaaaaULL,0);
+    quotient_groups(62003,0x007f,0x40000000,0x40400000,0x3f2aaaab,0x3fc00000,0x3fb504f3,0);
+    Sleep(2);
+    quotient_groups(5003,0x007f,0x40000000,0x40400000,0x3f2aaaab,0x3fc00000,0x3fb504f3,0);
+    quotient_groups(301,0x087f,0x40000000,0x40400000,0x3f2aaaab,0x3fc00000,0x3fb504f4,0);
+    quotient_groups(303,0x007f,0x80000000,0x40000000,0x80000000,0xff800000,0x80000000,4);
+    quotient_groups(305,0x007f,0xbf800000,0x40000000,0xbf000000,0xc0000000,0xffc00000,1);
+    quotient_groups(307,0x007f,0x00800000,0x7f000000,0,0x7f800000,0x20000000,0x18);
     check_single_groups();
     check_indexed_run(64003);
     check_x87_masks();
