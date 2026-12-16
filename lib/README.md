@@ -222,8 +222,16 @@ Execute checks the package candidates, the executable directory, the guest
 system DLL directory (`System32` or `SysWOW64`), then the working directory.
 An embedding can explicitly opt specific DLL basenames into the old order via
 `dllSearch.filesystemFirst`; a missing file then falls back to the bundle.
-Explicit DLL paths still use the filesystem. Failed reads and invalid DLLs
-are reported rather than silently falling back.
+Explicit DLL paths still use the filesystem. Execute reports failed reads and
+invalid DLLs.
+
+For static PE32 imports, a Windows DLL listed in the Wine import catalog
+without a bundled PE32 implementation skips the host `SysWOW64` copy.
+An application can still supply its own DLL. If none is found, known
+functions fail on first use. Unknown imports fail at load time. Explicit
+`LoadLibrary` calls and names in `dllSearch.filesystemFirst` still search
+`SysWOW64`.
+
 Reusing an already loaded DLL and substituting the API Set contract name still
 happen before file search. This is a browser subset of Windows DLL search;
 the search callback alone does not register a package or grant an app

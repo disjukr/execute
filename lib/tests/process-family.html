@@ -16,6 +16,7 @@ try {
     : location.search === '?wow64-box' ? 'wow64-box.exe'
     : location.search === '?wow64-arithmetic' ? 'wow64-arithmetic.exe'
     : location.search === '?wow64-memory' ? 'wow64-memory.exe'
+    : location.search.startsWith('?wow64-imports') ? 'wow64-imports.exe'
     : location.search === '?wow64-threads' ? 'wow64-threads.exe'
     : location.search === '?wow64-d3d9' ? 'wow64-d3d9.exe'
     : location.search === '?wow64-openal' ? 'wow64-openal.exe'
@@ -60,6 +61,15 @@ try {
   const directory = "D:\\Programs\\Family\\";
   const path = directory + name;
   const files = {[path]:file};
+  const wowImports = name==='wow64-imports.exe';
+  if (wowImports) {
+    // A host image that cannot run under the guest ABI. The implicit import
+    // must be deferred, but a local DLL or filesystemFirst must still be read.
+    files['C:\\Windows\\SysWOW64\\oleaut32.dll']=new Uint8Array(16);
+    if (location.search==='?wow64-imports-local')
+      files[directory+'oleaut32.dll']=new Uint8Array(16);
+    window.explicitLoads=0;
+  }
   const errorModeFixture = name === 'api-set-error-mode.exe';
   if (errorModeFixture)
     files['kernelbase.dll'] = new Uint8Array(await (await fetch(new URL('kernelbase.dll', baseURL))).arrayBuffer());
@@ -265,6 +275,7 @@ try {
   const code = await runProcessGroup(module, files,
     path, output, {
       runtimeD3D9:name==='wow64-d3d9.exe',
+      dllSearch:location.search==='?wow64-imports-host' ? {filesystemFirst:['OLEAUT32.dll']} : undefined,
       directoryWatchHost:watchHost,
       directoryWatchPort:watchChannel?.port2,
       baseURL,
@@ -274,6 +285,9 @@ try {
       } } : {}),
       ...(pidlFixture ? { statFile(path) { pidlStats.push(path); } } : {}),
       async readFile(path) {
+        // The fixture explicitly calls LoadLibrary on this deferred import.
+        if (wowImports && path.toLowerCase()==='c:\\windows\\syswow64\\d3d9.dll')
+          window.explicitLoads++;
         if (fontMetricsFixture && ['c:\\fixture\\brokenmetrics.ttf','c:\\fixture\\absentmetrics.ttf']
             .includes(path.toLowerCase())) {
           window.fontFileRequests.push(path);
