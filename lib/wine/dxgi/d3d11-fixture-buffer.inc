@@ -13,6 +13,7 @@ struct fixture_buffer {
     ID3D10Buffer ten;
     BYTE *vertices;
     BOOL mapped;
+    UINT stream,submissions;
 #endif
     LONG refs;
 #ifdef EXECUTE_D3D11_IO_FIXTURE
@@ -29,6 +30,7 @@ static const ID3D11BufferVtbl d3d_buffer_vtbl;
 static void buffer_destroy(struct fixture_buffer *buffer)
 {
 #ifdef EXECUTE_ATLAS_DRAW
+    if (buffer->stream) gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=buffer->stream});
     if (buffer->vertices) heap_free(buffer->vertices);
     else
 #endif
@@ -146,6 +148,7 @@ static HRESULT WINAPI d3d_device_CreateBuffer(ID3D11Device *iface,const D3D11_BU
      * determines the guest span that the process/Worker bridge validates. */
 #ifdef EXECUTE_ATLAS_DRAW
     buffer->mapped=FALSE;
+    buffer->stream=buffer->submissions=0;
     buffer->vertices=local ? heap_alloc(desc->ByteWidth) : NULL;
     if (local && !buffer->vertices) { heap_free(buffer);return E_OUTOFMEMORY; }
     if (local && data) memcpy(buffer->vertices,data->pSysMem,desc->ByteWidth);
@@ -204,7 +207,7 @@ static HRESULT map_vertices(ID3D11DeviceContext *ctx,ID3D11Resource *resource,D3
     HRESULT hr=E_INVALIDARG;
     wined3d_mutex_lock();
     struct fixture_buffer *b=dynamic_buffer(ctx,resource);
-    if (b && b->desc.Usage==D3D11_USAGE_DYNAMIC && !b->mapped &&
+    if (b && b->desc.Usage==D3D11_USAGE_DYNAMIC && !b->mapped && !b->submissions &&
         (mode!=D3D11_MAP_WRITE_NO_OVERWRITE || b->desc.BindFlags!=D3D11_BIND_CONSTANT_BUFFER)) {
         b->mapped=TRUE;
         if (mode==D3D11_MAP_WRITE_DISCARD) memset(b->vertices,0,b->desc.ByteWidth);
@@ -218,8 +221,30 @@ static BOOL unmap_vertices(ID3D11DeviceContext *ctx,ID3D11Resource *resource)
 {
     wined3d_mutex_lock();
     struct fixture_buffer *b=dynamic_buffer(ctx,resource);
-    if (b) b->mapped=FALSE;
+    UINT stream=0;
+    if (b && b->mapped) {
+        b->mapped=FALSE;
+        stream=b->stream;
+        b->stream=0;
+    }
     wined3d_mutex_unlock();
+    if (stream) gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=stream});
     return !!b;
+}
+
+/* Snapshot the entire bound stream once after Unmap. A frame may reference
+ * it in many clipped draws. An in-flight draw also holds a submission pin. */
+static UINT stream_snapshot_locked(struct fixture_buffer *b)
+{
+    if (b->resource) return b->resource;
+    if (b->mapped || !b->vertices) return 0;
+    if (!b->stream) {
+        UINT token=gfx_call((struct gfx_request){.command=GFX_ALLOCATE_VERTEX_BUFFER,
+            .width=b->desc.BindFlags==D3D11_BIND_INDEX_BUFFER ? 2 : 1,
+            .bytes=b->desc.ByteWidth,.address=(UINT_PTR)b->vertices});
+        if (token>0x7fffffff) return 0;
+        b->stream=token;
+    }
+    return b->stream;
 }
 #endif

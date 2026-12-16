@@ -53,7 +53,7 @@ static BOOL indexed_program(const UINT *p,BOOL vertex,BOOL *masked)
 #define EXECUTE_RASTER_KERNEL
 #include "../../process/raster.h"
 #undef EXECUTE_RASTER_KERNEL
-static BOOL indexed_draw(struct fixture_context *c,UINT count,UINT first,INT base)
+static BOOL draw_composition_indexed(struct fixture_context *c,UINT count,UINT first,INT base)
 {
     struct browser_surface *dst=c->compositor_target;
     struct fixture_buffer *vb=c->bound_vertex,*ib=c->index,*cb=c->constants[0][0];
@@ -113,12 +113,4 @@ static BOOL indexed_draw(struct fixture_context *c,UINT count,UINT first,INT bas
     }
     dst->uploaded=TRUE;
     return TRUE;
-}
-static void WINAPI d3d_context_DrawIndexed(ID3D11DeviceContext *iface,UINT count,UINT first,INT base)
-{
-    if (!count) return;
-    wined3d_mutex_lock();
-    BOOL ok=indexed_draw(d3d_context_impl(iface),count,first,base);
-    wined3d_mutex_unlock();
-    if (!ok) d3d_fixture_unsupported();
 }

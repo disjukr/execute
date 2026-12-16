@@ -1,6 +1,6 @@
 /*
- * Opt-in only: real non-indexed triangles, pinned SDK state and simple
- * viewport. No production D3D11 device/feature-level claims.
+ * Triangle lists on the browser device. Retain all referenced SDK objects
+ * until the host has accepted the complete draw.
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 #ifdef EXECUTE_ATLAS_DRAW
@@ -33,7 +33,7 @@ static void WINAPI d3d_context_RSSetViewports(ID3D11DeviceContext *iface,UINT co
     wined3d_mutex_unlock();
 }
 
-static void WINAPI d3d_context_Draw(ID3D11DeviceContext *iface,UINT count,UINT first)
+static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL indexed,INT base)
 {
     if (!count) return;
     if (count%3) d3d_fixture_unsupported();
@@ -50,6 +50,12 @@ static void WINAPI d3d_context_Draw(ID3D11DeviceContext *iface,UINT count,UINT f
     const UINT available=vertex && stride && offset<=vertex->desc.ByteWidth ?
         (vertex->desc.ByteWidth-offset)/stride : 0;
 #ifdef EXECUTE_ATLAS_DRAW
+    if (indexed && context->compositor_target) {
+        BOOL ok=draw_composition_indexed(context,count,first,base);
+        wined3d_mutex_unlock();
+        if (!ok) d3d_fixture_unsupported();
+        return;
+    }
     /* A downlevel shader may be created speculatively and never drawn.
      * Compile only bound stages, never interpret them as atlas shaders. */
     for (unsigned j=0;j<2;j++) {
@@ -60,7 +66,7 @@ static void WINAPI d3d_context_Draw(ID3D11DeviceContext *iface,UINT count,UINT f
         if (!token || token>0x7fffffff) {wined3d_mutex_unlock();d3d_fixture_unsupported();return;}
         shader->resource=token;
     }
-    if (vertex && view && vs && ps && layout && (!vs->resource || !ps->resource || !layout->resource || !vertex->resource)) {
+    if (!indexed && vertex && view && vs && ps && layout && (!vs->resource || !ps->resource || !layout->resource || !vertex->resource)) {
         BOOL ok=!layout->layout.count && !vs->resource && !ps->resource && !layout->resource && context->vertex_stride==16 &&
             first<=available && count<=available-first && context->topology==D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST &&
             draw_atlas(context,vertex,surface,first,count);
@@ -68,15 +74,25 @@ static void WINAPI d3d_context_Draw(ID3D11DeviceContext *iface,UINT count,UINT f
         if (!ok) d3d_fixture_unsupported();
         return;
     }
+    struct fixture_buffer *indices=indexed ? context->index : NULL;
+    const UINT step=context->index_format==DXGI_FORMAT_R16_UINT ? 2 : 4;
+    const UINT capacity=indices ? (indices->desc.ByteWidth-context->index_offset)/step : 0;
+    struct browser_surface *sampled=indexed ? context->sampled : NULL;
+    if (indexed && (!indices || first>capacity || count>capacity-first ||
+            context->sample_mask!=UINT_MAX || (sampled && (sampled==surface || !sampled->resource)))) {
+        wined3d_mutex_unlock();
+        d3d_fixture_unsupported();
+    }
 #endif
     if (!vertex || !view || !vs || !ps || !layout ||
 #ifdef EXECUTE_ATLAS_DRAW
-            !stride || (stride&3u) || context->scissoring || context->blend.BlendEnable ||
+            !vs->resource || !ps->resource || !layout->resource || !stride || (stride&3u) ||
+            (!indexed && (context->scissoring || context->blend.BlendEnable)) ||
             (context->bound_depth && context->depth_state.StencilEnable) ||
 #else
             stride!=16 ||
 #endif
-            (offset&3u) || first>available || count>available-first ||
+            (offset&3u) || (!indexed && (first>available || count>available-first)) ||
             context->topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST ||
             context->viewport_width!=surface->desc.Width || context->viewport_height!=surface->desc.Height)
     {
@@ -102,8 +118,21 @@ static void WINAPI d3d_context_Draw(ID3D11DeviceContext *iface,UINT count,UINT f
     }
     const struct fixture_buffer *vc=context->constants[0][0],*pc=context->constants[1][0];
     const UINT vsize=vc ? vc->desc.ByteWidth : 0, psize=pc ? pc->desc.ByteWidth : 0;
-    UINT storage[12+128];
-    UINT size=48+vsize+psize;
+    UINT storage[24+128];
+    const UINT header=indexed ? 24 : 12;
+    UINT size=header*sizeof(UINT)+vsize+psize;
+    D3D11_RECT clip={0,0,surface->desc.Width,surface->desc.Height};
+    if (indexed && context->scissoring) {
+        D3D11_RECT scissor=context->scissor;
+        if (scissor.left>clip.left) clip.left=scissor.left;
+        if (scissor.top>clip.top) clip.top=scissor.top;
+        if (scissor.right<clip.right) clip.right=scissor.right;
+        if (scissor.bottom<clip.bottom) clip.bottom=scissor.bottom;
+        if (clip.left>=clip.right || clip.top>=clip.bottom) {
+            wined3d_mutex_unlock();
+            return;
+        }
+    }
     UINT *packet=size<=sizeof(storage) ? storage : heap_alloc(size);
     if (!packet || (vc && vc->mapped) || (pc && pc->mapped)) {
         if (packet && packet!=storage) heap_free(packet);
@@ -116,9 +145,36 @@ static void WINAPI d3d_context_Draw(ID3D11DeviceContext *iface,UINT count,UINT f
     packet[9]=state;
     packet[10]=vsize;
     packet[11]=psize;
-    if (vsize) memcpy(packet+12,vc->vertices,vsize);
-    if (psize) memcpy(packet+12+vsize/4,pc->vertices,psize);
-    request.command=GFX_DRAW_GEOMETRY;
+    if (indexed) {
+        packet[3]=stream_snapshot_locked(vertex);
+        packet[12]=stream_snapshot_locked(indices);
+        if (!packet[3] || !packet[12]) {
+            if (packet!=storage) heap_free(packet);
+            wined3d_mutex_unlock();
+            d3d_fixture_unsupported();
+        }
+        packet[13]=context->index_offset;
+        packet[14]=step;
+        packet[15]=(UINT)base;
+        packet[16]=sampled ? sampled->resource : 0;
+        packet[17]=!context->point_clamp;
+        packet[18]=clip.left; packet[19]=clip.top;
+        packet[20]=clip.right; packet[21]=clip.bottom;
+        const D3D11_RENDER_TARGET_BLEND_DESC blend=context->blend;
+        packet[22]=(UINT)blend.RenderTargetWriteMask<<24;
+        packet[23]=0;
+        if (blend.BlendEnable) {
+            packet[22]|=blend.SrcBlend|(blend.DestBlend<<8)|(blend.BlendOp<<16);
+            packet[23]=blend.SrcBlendAlpha|(blend.DestBlendAlpha<<8)|(blend.BlendOpAlpha<<16);
+        }
+        if (sampled) surface_retain_locked(sampled);
+        buffer_retain_locked(indices);
+        ++indices->submissions;
+        ++vertex->submissions;
+    }
+    if (vsize) memcpy(packet+header,vc->vertices,vsize);
+    if (psize) memcpy(packet+header+vsize/4,pc->vertices,psize);
+    request.command=indexed ? GFX_DRAW_INDEXED : GFX_DRAW_GEOMETRY;
     request.bytes=size;
     request.address=(UINT_PTR)packet;
     if (depth) target_retain_locked(depth);
@@ -139,6 +195,14 @@ static void WINAPI d3d_context_Draw(ID3D11DeviceContext *iface,UINT count,UINT f
 #ifdef EXECUTE_ATLAS_DRAW
     if (packet!=storage) heap_free(packet);
     if (depth) d3d_dsv_Release(&depth->depth);
+    if (indexed) {
+        wined3d_mutex_lock();
+        --indices->submissions;
+        --vertex->submissions;
+        wined3d_mutex_unlock();
+        if (sampled) IDXGISurface_Release(&sampled->iface);
+        d3d_buffer_Release(&indices->iface);
+    }
 #endif
     d3d_target_Release(&view->iface);
     d3d_buffer_Release(&vertex->iface);
@@ -150,3 +214,13 @@ static void WINAPI d3d_context_Draw(ID3D11DeviceContext *iface,UINT count,UINT f
      * this private SDK probe rather than falsely reporting a rendered frame. */
     if (status && status!=0xc0000008) d3d_fixture_unsupported();
 }
+static void WINAPI d3d_context_Draw(ID3D11DeviceContext *iface,UINT count,UINT first)
+{
+    draw_triangles(iface,count,first,FALSE,0);
+}
+#ifdef EXECUTE_ATLAS_DRAW
+static void WINAPI d3d_context_DrawIndexed(ID3D11DeviceContext *iface,UINT count,UINT first,INT base)
+{
+    draw_triangles(iface,count,first,TRUE,base);
+}
+#endif
