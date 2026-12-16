@@ -61,6 +61,8 @@ export interface ExecuteDesktopProps {
   /** Public directory containing the runtime assets. Defaults to ./execute-runtime/. */
   assetsURL?: string | URL;
   muted?: boolean;
+  /** Slow guest time and queued OpenAL streams beyond this D3D9 frame budget, in milliseconds. */
+  d3d9FrameBudgetMs?: number;
   locale?: ExecuteLocale;
   fileSystem: ExecuteFileSystem;
   /** Optional Windows registry provider for supported x64 guest calls. */
@@ -923,6 +925,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       assetsURL: props.assetsURL,
       audioState,
       isMuted: () => !!props.muted,
+      d3d9FrameBudgetMs: props.d3d9FrameBudgetMs,
       locale: props.locale,
       fileSystem,
       updateRecentDocuments: update => updateRecentDocuments(fileSystem, controller.signal, update),

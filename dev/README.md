@@ -368,8 +368,12 @@ command. This sets the optional `d3d9FrameBudgetMs` launch parameter. After
 a successful D3D9 Present, the group's monotonic clock runs at normal speed
 for the chosen budget and at 1/64 speed for any excess until the next frame.
 This keeps input timestamps, tick counts, relative waits and the performance
-counter together. Audio playback, UTC, external I/O and elapsed times stay on
-the host clock. Closing the last presenting device restores normal speed.
+counter together. Queued OpenAL streams follow the measured ratio of guest
+time to wall time, so the guest does not have to decode a full queue every
+frame. Short PCM buffers use overlap-add to preserve pitch. Very small
+buffers or expansions over the memory limit use playback rate alone.
+Static effects, DirectSound, WinMM, UTC, external I/O and elapsed times stay
+on the host clock. Closing the last presenting device restores normal speed.
 Leave the option unset for real-time performance measurements.
 
 For Windows 7 Chess Titans (AMD64), place `chess.exe`, `chess.dll` and

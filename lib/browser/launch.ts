@@ -92,7 +92,7 @@ interface LaunchOptions {
   display: HTMLElement;
   assetsURL?: string | URL;
   locale?: ExecuteLocale;
-  /** Slow guest monotonic time beyond this D3D9 frame budget, in milliseconds. Disabled by default. */
+  /** Slow guest monotonic time and queued OpenAL streams beyond this D3D9 frame budget, in milliseconds. Disabled by default. */
   d3d9FrameBudgetMs?: number;
   audioState?: EventTarget;
   isMuted?: () => boolean;

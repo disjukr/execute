@@ -132,6 +132,15 @@ renderer and its Naga translator on demand. The driver supports a subset of
 Vulkan and presents Win32 swap chains to the owning process's windows.
 Interactive file selection requires a workspace picker.
 
+For a D3D9 simulation that cannot keep up with wall time, set
+`d3d9FrameBudgetMs` on `ExecuteDesktop` or the launch options. The value
+is a frame budget in milliseconds from 1 to 1000. After a successful
+presentation the guest clock runs at normal speed through this budget and
+at 1/64 speed for the rest of the frame. Queued OpenAL streams follow the
+observed guest speed. Static sounds and other audio APIs use the device
+clock. The default is real time. The budget changes simulation speed and
+does not increase the number of frames the renderer can deliver.
+
 AMD64 guests can use Wine's OleAut32 BSTR, VARIANT lifetime and SAFEARRAY
 routines, including the numbered exports used by packaged applications.
 UIAutomationCore exposes the HWND host provider. Sechost parses SDDL
