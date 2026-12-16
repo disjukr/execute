@@ -1,0 +1,76 @@
+diff --git a/src/x64/tier.zig b/src/x64/tier.zig
+index 620f4995..b0c762d5 100644
+--- a/src/x64/tier.zig
++++ b/src/x64/tier.zig
+@@ -379,12 +379,28 @@ const Decoded = struct {
+ // Keep at most one reader per bucket and release them all before returning
+ // to the host. A hit must still validate the current mapping and live bytes.
+ const RunPins = struct {
+-    const count = 512;
+-    ways: [count]?*SharedEntry = @splat(null),
++    const count = 2048;
++    ways: [count]*SharedEntry = undefined,
++    live: [count / 64]u64 = @splat(0),
++
++    inline fn bit(i: usize) u64 {
++        return @as(u64, 1) << @truncate(i);
++    }
++
++    inline fn find(self: *const RunPins, i: usize) ?*SharedEntry {
++        return if (self.live[i >> 6] & bit(i) != 0) self.ways[i] else null;
++    }
++
++    inline fn remember(self: *RunPins, i: usize, entry: *SharedEntry) void {
++        self.ways[i] = entry;
++        self.live[i >> 6] |= bit(i);
++    }
+ 
+     fn release(self: *RunPins) void {
+-        if (kwemu.shared_x64_decode) for (self.ways) |way| {
+-            if (way) |entry| unpin(entry);
++        if (kwemu.shared_x64_decode) for (self.live, 0..) |word, w| {
++            var mask = word;
++            while (mask != 0) : (mask &= mask - 1)
++                unpin(self.ways[w * 64 + @ctz(mask)]);
+         };
+     }
+ 
+@@ -393,13 +409,13 @@ const RunPins = struct {
+     }
+ 
+     inline fn bucket(key: u64) usize {
+-        return (key ^ (key >> 9) ^ (key >> 18)) & (count - 1);
++        return (key ^ (key >> 11) ^ (key >> 22)) & (count - 1);
+     }
+ 
+     inline fn lookup(self: *RunPins, cpu: *Cpu, key: u64, va: u64) core.Error!Decoded {
+         if (!kwemu.shared_x64_decode) return acquireBlock(cpu, key, va);
+-        const slot = &self.ways[bucket(key)];
+-        if (slot.*) |entry| {
++        const i = bucket(key);
++        if (self.find(i)) |entry| {
+             const b = &entry.block;
+             if (b.pc == key and entry.isa == activeIsa(cpu)) {
+                 const host = try cpu.execHostOf(va);
+@@ -411,10 +427,10 @@ const RunPins = struct {
+                 }
+             }
+             unpin(entry);
+-            slot.* = null;
++            self.live[i >> 6] &= ~bit(i);
+         }
+         const decoded = try acquireBlock(cpu, key, va);
+-        slot.* = decoded.shared;
++        if (decoded.shared) |entry| self.remember(i, entry);
+         return decoded;
+     }
+ };
+@@ -507,7 +523,7 @@ fn shareable(b: *const Block, root: bool) bool {
+ }
+ 
+ fn regionCandidate(pins: *const RunPins, root: *const SharedEntry, pc: u64) ?*SharedEntry {
+-    const peer = pins.ways[RunPins.bucket(pc)] orelse return null;
++    const peer = pins.find(RunPins.bucket(pc)) orelse return null;
+     const b = &peer.block;
+     if (b.pc != pc or peer.isa != root.isa) return null;
+     if ((pc ^ root.block.pc) >> 12 != 0 and

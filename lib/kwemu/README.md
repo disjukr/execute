@@ -130,6 +130,10 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   region unless its full address matches another checked member. Retiring
   a slot clears the hint on reuse. Register and memory calls include all
   possible back edges in the memory-check analysis.
+- `0028` tracks the occupied entries in the per-run decode cache with a
+  bitmap. This keeps more blocks pinned across a dispatch loop without
+  clearing or walking every pointer on short runs. Only occupied entries
+  can be read and every reader is released before returning to the host.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared
