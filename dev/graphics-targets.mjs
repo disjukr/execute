@@ -131,9 +131,11 @@ async function connect() {
   const pages=await (await fetch("http://127.0.0.1:"+port+"/json")).json();
   socket=new WebSocket(pages.find(p=>p.type==="page").webSocketDebuggerUrl);
   const calls=new Map();
-  let seq=0;
+  let seq=0,jitFailure;
   socket.onmessage=({data})=>{
-    const {id,result,error}=JSON.parse(data);
+    const {id,result,error,method,params}=JSON.parse(data);
+    if (method==="Log.entryAdded" && params.entry.text.startsWith("kwemu JIT compilation failed"))
+      jitFailure ??= params.entry.text;
     calls.get(id)?.(result,error);
   };
   await new Promise((resolve,reject)=>{socket.onopen=resolve; socket.onerror=reject;});
@@ -143,7 +145,8 @@ async function connect() {
     calls.set(id,(result,error)=>{
       clearTimeout(timer);
       calls.delete(id);
-      if (error) reject(Error(error.message));
+      if (jitFailure) reject(Error(jitFailure));
+      else if (error) reject(Error(error.message));
       else resolve(result);
     });
     socket.send(JSON.stringify({id,method,params}));
@@ -247,6 +250,7 @@ async function run(call) {
   const expression="("+sample.toString()+")("+(target==="chess")+","+(solo ? sampleSolo.toString() : "false")+","+
     (gui ? sampleAio.toString() : "false")+")";
   const end=Date.now()+timeout;
+  await call("Log.enable");
   await call("Page.navigate",{url});
   let state, captured=false, clicked=false, networkStart,networkAttempt,boardStart, replyStart, animationStart, animationChanges=0;
   while (Date.now()<end) {
