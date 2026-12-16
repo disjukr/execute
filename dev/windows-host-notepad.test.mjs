@@ -1,11 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hasPackagedContent, isPackagedNotepad } from "./windows-host-notepad.mjs";
-
-test("the installed Notepad package uses its own editor checks", () => {
-  assert.equal(isPackagedNotepad("C:/Program Files/WindowsApps/Microsoft.WindowsNotepad_11.0_x64__test/Notepad/Notepad.exe"), true);
-  assert.equal(isPackagedNotepad("C:\\Windows\\System32\\notepad.exe"), false);
-});
+import { hasPackagedContent } from "./windows-host-notepad.mjs";
 
 test("packaged Notepad waits for content beyond bands, an empty dialog or a caret", () => {
   const width = 285;

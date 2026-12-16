@@ -3,10 +3,6 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-export function isPackagedNotepad(path) {
-  return /(?:^|[\\/])WindowsApps[\\/]Microsoft\.WindowsNotepad_[^\\/]+[\\/]/i.test(path);
-}
-
 // Observe the browser's ordinary process messages. A packaged launcher can
 // return zero after its editor child has already failed.
 export async function checkNotepad(path, { call, evaluate, url, poll, startup }) {
@@ -37,9 +33,16 @@ export async function checkNotepad(path, { call, evaluate, url, poll, startup })
       throw Error("Editor unavailable for " + path + " " + (status || error));
     }
   };
-  if (isPackagedNotepad(path)) {
+  // The host verifies the registration and exact manifest entry point.
+  // Wait for launch before treating the absence of a package as conclusive.
+  const mode = await poll("editor launch", async () => {
+    await reportExit();
+    return evaluate(`document.querySelector("main > *") &&
+      (document.querySelector("main").dataset.guestPackage ? "packaged" : "classic")`);
+  });
+  if (mode === "packaged") {
     await checkPackagedEditor(path, { call, evaluate, poll, reportExit, startup });
-    return;
+    return mode;
   }
   const point = await poll("visible Notepad editor", async () => {
     const editor = await evaluate(`(() => {
@@ -136,6 +139,7 @@ export async function checkNotepad(path, { call, evaluate, url, poll, startup })
     });
   }
   console.log("Notepad editor accepted input", { path, text, before, after });
+  return mode;
 }
 
 // The first client frames can be black and white horizontal bands, followed

@@ -8,7 +8,7 @@ import { createServer } from "vite";
 import { instrumentWorkers, startupReport } from "./windows-startup-profile.mjs";
 import hostConfig from "./vite.config.ts";
 import { guestScheme } from "./windows-protocol.ts";
-import { checkNotepad, isPackagedNotepad } from "./windows-host-notepad.mjs";
+import { checkNotepad } from "./windows-host-notepad.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const notepad = process.argv[2] === "--notepad" ? process.argv[3] ?? join(process.env.windir, "System32", "notepad.exe") : undefined;
@@ -32,12 +32,11 @@ if (probe && !nativeRuntime && !calculatorHandoff && !spelling && !process.argv[
 const expectedCode = probe && !nativeRuntime && !protocolHandoff ? Number(process.argv[4] ?? 42) : 0;
 if (!Number.isInteger(expectedCode) || expectedCode < 0 || expectedCode > 0xffffffff)
   throw Error("Expected an unsigned guest exit code");
-const packagedNotepad = notepad && isPackagedNotepad(notepad);
 const debugCalculator = calculatorUI && process.env.EXECUTE_TEST_WIN32_DEBUG === "1";
-const graphicsUI = calculatorUI || packagedNotepad || terminalUI;
+const graphicsUI = calculatorUI || notepad || terminalUI;
 const startup = process.env.EXECUTE_TEST_STARTUP && graphicsUI
   ? startupReport(process.env.EXECUTE_TEST_STARTUP, terminalUI ? "terminal" : calculatorUI ? "calculator" : "notepad") : undefined;
-const defaultTimeoutMs = calculatorUI ? 480_000 : calculatorModel || packagedNotepad || terminalUI ? 180_000 : 40_000;
+const defaultTimeoutMs = calculatorUI ? 480_000 : calculatorModel || notepad || terminalUI ? 180_000 : 40_000;
 const maxGuestTimeoutMs = 600_000;
 const configuredTimeout = process.env.EXECUTE_TEST_GUEST_TIMEOUT_MS;
 const guestTimeoutMs = configuredTimeout === undefined ? defaultTimeoutMs : Number(configuredTimeout);
@@ -244,7 +243,7 @@ try {
   const runtime = await fetch(new URL("/execute-runtime/process.wasm", url));
   assert.equal(runtime.headers.get("content-type"), "application/wasm", "Build the runtime before testing");
   await runtime.body?.cancel();
-  chrome = spawn(chromePath, ["--headless=new", ...(terminalUI ? ["--window-size=1280,880"] : calculatorUI || packagedNotepad ? ["--window-size=1024,880"] : []),
+  chrome = spawn(chromePath, ["--headless=new", ...(terminalUI ? ["--window-size=1280,880"] : calculatorUI || notepad ? ["--window-size=1024,880"] : []),
     "--disable-extensions", "--disable-sync",
     "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0",
     "--user-data-dir=" + fixture("chrome"), "about:blank"], { windowsHide: true, stdio: "ignore" });
@@ -311,7 +310,7 @@ try {
     saveStartup = () => startup.save(call, evaluate, output);
     await startup.attach(call, undefined, "page");
   }
-  const gpuNotepad = notepad && isPackagedNotepad(notepad) && process.env.EXECUTE_TEST_WEBGPU;
+  const gpuNotepad = notepad && process.env.EXECUTE_TEST_WEBGPU;
   if (calculatorHandoff || gpuNotepad || terminalUI) {
     if (calculatorModel || debugCalculator || (calculatorUI || terminalUI) && startup?.detailed) await call("Target.setAutoAttach", observeWorkers);
     // The D3D11 device can be requested before package activation is observed.
@@ -521,8 +520,8 @@ try {
     console.log("Windows host exit test passed: 0/nonzero outcomes, startup exception, and stale run.");
   } else {
     await call("Target.setAutoAttach", observeWorkers);
-    await checkNotepad(notepad, { call, evaluate, url, startup, poll: (label, callback) => poll(label, callback, guestTimeoutMs) });
-    if (gpuNotepad) {
+    const editor = await checkNotepad(notepad, { call, evaluate, url, startup, poll: (label, callback) => poll(label, callback, guestTimeoutMs) });
+    if (gpuNotepad && editor === "packaged") {
       const frames = await evaluate("window.framesGPU");
       console.log("Notepad WebGPU frames", frames);
       assert.deepEqual(frames.errors, []);
