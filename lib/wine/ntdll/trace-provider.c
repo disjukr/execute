@@ -153,6 +153,15 @@ ULONG WINAPI EtwRegisterTraceGuidsW(WMIDPREQUEST request, void *context, LPCGUID
     return register_provider(control, NULL, request, context, count, classes, handle);
 }
 
+ULONG WINAPI EtwRegisterTraceGuidsA(WMIDPREQUEST request, void *context, LPCGUID control,
+                                    ULONG count, TRACE_GUID_REGISTRATION *classes,
+                                    LPCSTR image, LPCSTR resource, PTRACEHANDLE handle)
+{
+    /* Classic registration uses the control and class GUIDs. Neither
+     * entry point consumes the reserved MOF strings in this process. */
+    return EtwRegisterTraceGuidsW(request, context, control, count, classes, NULL, NULL, handle);
+}
+
 static ULONG unregister_provider(REGHANDLE handle, BOOLEAN classic)
 {
     struct trace_provider **slot, *provider;

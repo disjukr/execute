@@ -139,7 +139,6 @@ static void check_trace_provider(void)
         drop(a)!=ERROR_INVALID_HANDLE || write(b,descriptor,NULL,NULL,0,NULL) || drop(b))
         ExitProcess(77);
     check_query_wnf(ntdll);
-    FreeLibrary(ntdll);
     struct trace_class { const GUID *guid; HANDLE handle; } classes[2]={{&id,NULL},{&id,NULL}};
     static const char *classic_exports[]={"RegisterTraceGuidsW","UnregisterTraceGuids","GetTraceLoggerHandle",
         "GetTraceEnableLevel","GetTraceEnableFlags","TraceMessage","EventActivityIdControl","TraceEvent"};
@@ -152,5 +151,18 @@ static void check_trace_provider(void)
         !classes[0].handle || !classes[1].handle || classes[0].handle==classes[1].handle ||
         drop(a)!=ERROR_INVALID_HANDLE || drop_classic(a) || drop_classic(a)!=ERROR_INVALID_HANDLE)
         ExitProcess(79);
+    HMODULE sechost=LoadLibraryW(L"sechost.dll");
+    ULONG (WINAPI *reg_ansi)(__typeof__(&trace_request),void *,const GUID *,ULONG,
+        struct trace_class *,LPCSTR,LPCSTR,ULONGLONG *)=(void *)required(sechost,"RegisterTraceGuidsA");
+    classes[0].handle=NULL;
+    b=0;
+    if ((FARPROC)reg_ansi!=required(adv,"RegisterTraceGuidsA") ||
+        (FARPROC)reg_ansi!=required(ntdll,"EtwRegisterTraceGuidsA") ||
+        reg_ansi(NULL,NULL,&id,1,classes,NULL,NULL,&b)!=ERROR_INVALID_PARAMETER ||
+        reg_ansi(trace_request,NULL,&id,1,classes,NULL,NULL,&b) || !b || b==a ||
+        !classes[0].handle || drop(b)!=ERROR_INVALID_HANDLE || drop_classic(b) ||
+        drop_classic(b)!=ERROR_INVALID_HANDLE) ExitProcess(2116);
+    FreeLibrary(sechost);
+    FreeLibrary(ntdll);
     check_classic_trace(base, &id);
 }

@@ -1410,7 +1410,8 @@
     ["RtlUnregisterFeatureConfigurationChangeNotification","kernelbase.ExecuteRtlUnregisterFeatureConfigurationChangeNotification"],
     ["RtlTryAcquireSRWLockShared","code"],
     ["NtQueryLicenseValue","code"],
-    ["ZwQueryLicenseValue","code"]
+    ["ZwQueryLicenseValue","code"],
+    ["EtwRegisterTraceGuidsA","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
@@ -1551,6 +1552,7 @@
     ["RegDeleteTreeA","kernelbase.RegDeleteTreeA"],
     ["RegDeleteKeyExA","kernelbase.RegDeleteKeyExA"],
     ["SaferIdentifyLevel","kernelbase.SaferIdentifyLevel"],
-    ["SaferGetLevelInformation","kernelbase.SaferGetLevelInformation"]
+    ["SaferGetLevelInformation","kernelbase.SaferGetLevelInformation"],
+    ["RegisterTraceGuidsA","ntdll.EtwRegisterTraceGuidsA"]
   ]
 }
