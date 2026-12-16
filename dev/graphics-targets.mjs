@@ -14,7 +14,7 @@ import {sampleSolo, createSoloDriver} from "./trackmania-solo.mjs";
 import {targets, apis, compilerFiles, uiFonts} from "../lib/tests/graphics-inputs.js";
 
 const {values} = parseArgs({options:{interactive:{type:"boolean"},"tm-solo":{type:"boolean"},
-  "tm-roundtrip":{type:"boolean"},"tm-real-time":{type:"boolean"},...Object.fromEntries(
+  "tm-roundtrip":{type:"boolean"},"tm-real-time":{type:"boolean"},"tm-steer":{type:"boolean"},...Object.fromEntries(
   ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir","tm-frame-ms","tm-drive-ms"].map(name=>[name,{type:"string"}]))}});
 const interactive=!!values.interactive;
 if (interactive && (values.out || values.timeout))
@@ -43,6 +43,8 @@ if (!Number.isInteger(timeout) || timeout<1000 || timeout>limit) throw Error("Ex
 const driveMs=Number(values["tm-drive-ms"] ?? 0);
 if (values["tm-drive-ms"]!==undefined && (!solo || interactive || !Number.isInteger(driveMs) || driveMs<1000 || driveMs>=timeout))
   throw Error("--tm-drive-ms requires automated solo driving for at least 1000 ms and less than the timeout");
+const steer=!!values["tm-steer"];
+if (steer && !driveMs) throw Error("--tm-steer requires --tm-drive-ms");
 const fonts=values["fonts-dir"];
 const compiler=values["compiler-dir"];
 if (compiler && !api) throw Error("--compiler-dir requires --aio");
@@ -113,7 +115,7 @@ const root=resolve(tmpdir());
 const profile=mkdtempSync(join(root,"execute-graphics-"));
 const chromePath=process.env.CHROME || process.env.EXECUTE_TEST_CHROME || (process.platform==="win32" ?
   join(process.env.ProgramFiles ?? "C:/Program Files","Google/Chrome/Application/chrome.exe") : "google-chrome");
-let chrome, launchError, socket;
+let chrome, launchError, socket, driveFrame;
 function guestUrl() {
   const params=new URLSearchParams({target,...(solo && {solo:"1"}),...(frameMs && {frameMs}),...(realTime && {realTime:"1"}),
     ...(interactive && {interactive:"1"}),...(api && {api}),...(compiler && {compiler:"local"}),...(fonts && {fonts:"local"})});
@@ -134,6 +136,8 @@ async function connect() {
   let seq=0,jitFailure;
   socket.onmessage=({data})=>{
     const {id,result,error,method,params}=JSON.parse(data);
+    if (method==="Runtime.bindingCalled" && params.name==="drivePresented")
+      driveFrame?.(Number(params.payload));
     if (method==="Log.entryAdded" && params.entry.text.startsWith("kwemu JIT compilation failed"))
       jitFailure ??= params.entry.text;
     calls.get(id)?.(result,error);
@@ -244,7 +248,12 @@ async function run(call) {
   }
   const url=guestUrl();
   const report={target,api,sha256,d3d9FrameBudgetMs:realTime ? false : frameMs ?? (solo ? "auto" : undefined),localCompiler:!!compiler,localFonts:!!fonts,changedSamples:0,longestAnimationMs:0};
-  const driver=solo && createSoloDriver(call,capture,report,sleep,driveMs);
+  const driver=solo && createSoloDriver(call,capture,report,sleep,driveMs,steer);
+  if (steer) {
+    driveFrame=driver.frame;
+    await call("Runtime.enable");
+    await call("Runtime.addBinding",{name:"drivePresented"});
+  }
   const shell=gui && createAioDriver(click,capture,report);
   if (solo) await call("Emulation.setFocusEmulationEnabled",{enabled:true});
   const expression="("+sample.toString()+")("+(target==="chess")+","+(solo ? sampleSolo.toString() : "false")+","+
@@ -343,6 +352,7 @@ async function run(call) {
     solo ? driven : target==="chess" ? !!report.replyMs :
     report.status==="Exit code 0" && clicked && (target==="tm" || (!!api && report.longestAnimationMs>=500));
   if (driveMs && !(report.drive?.frames>=2)) report.ok=false;
+  if (steer && !report.drive?.opening) report.ok=false;
   const json=JSON.stringify(report,null,2);
   if (out) writeFileSync(join(out,label+".json"),json+"\n");
   console.log(json);

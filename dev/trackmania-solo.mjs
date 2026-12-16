@@ -60,19 +60,35 @@ export function sampleSolo(canvas,rect) {
   };
 }
 
+// Use delivered frames to repeat the same inputs on fast and slow builds.
+// The car can reach the barrier after the opening turns. Keep a separate
+// interval ending before the jump so later stalls or collisions cannot
+// improve the comparison.
+const openingFrames=68;
+const steering=new Map([[11,39],[19,-39],[21,37],[27,-37],[51,37],[57,-37],[68,39],[72,-39]]);
+
+function frameGaps(frames) {
+  const gaps=frames.slice(1).map((t,i)=>t-frames[i]).sort((a,b)=>a-b);
+  const percentile=q=>gaps[Math.ceil(q*gaps.length)-1] ?? null;
+  return {medianMs:percentile(0.5),p90Ms:percentile(0.9),worstMs:gaps.at(-1) ?? null};
+}
+
 // Measure copies to the driving window's canvas. Game ticks can be paced
 // and the 100 ms menu probe can miss frames. Neither measures delivery.
-async function measureDrive(call,duration,sleep) {
+async function measureDrive(call,duration,sleep,steer) {
   const start=await call("Runtime.evaluate",{expression:`(() => {
     const canvas=document.querySelector(".execute-window canvas");
     const ctx=canvas.getContext("2d");
     const draw=ctx.drawImage;
     const frames=[];
+    const turns=new Set(${JSON.stringify(steer ? [...steering.keys()] : [])});
     const first=performance.now();
     ctx.drawImage=function(image,...args) {
       const result=draw.call(this,image,...args);
-      if (image instanceof ImageBitmap && this.globalCompositeOperation==="copy" && canvas.isConnected)
+      if (image instanceof ImageBitmap && this.globalCompositeOperation==="copy" && canvas.isConnected) {
         frames.push(performance.now()-first);
+        if (turns.has(frames.length)) window.drivePresented(String(frames.length));
+      }
       return result;
     };
     window.stopDriveMeter=()=>{
@@ -87,20 +103,36 @@ async function measureDrive(call,duration,sleep) {
   const end=await call("Runtime.evaluate",{expression:"window.stopDriveMeter()",returnByValue:true});
   if (end.exceptionDetails) throw Error(end.exceptionDetails.exception?.description);
   const {elapsedMs,frames,width,height}=end.result.value;
-  const gaps=frames.slice(1).map((t,i)=>t-frames[i]).sort((a,b)=>a-b);
-  const percentile=q=>gaps[Math.ceil(q*gaps.length)-1] ?? null;
-  return {width,height,elapsedMs,frames:frames.length,fps:1000*frames.length/elapsedMs,
-    medianMs:percentile(0.5),p90Ms:percentile(0.9),worstMs:gaps.at(-1) ?? null};
+  const result={width,height,elapsedMs,frames:frames.length,fps:1000*frames.length/elapsedMs,...frameGaps(frames)};
+  if (steer && frames.length>=openingFrames) {
+    const span=frames[openingFrames-1]-frames[0];
+    result.opening={frames:openingFrames,elapsedMs:span,fps:1000*(openingFrames-1)/span,
+      ...frameGaps(frames.slice(0,openingFrames))};
+  }
+  return result;
 }
 
 // Use only ordinary mouse and keyboard events. Retry only while the same
 // control is visible. A slow frame can consume a click before a menu is live.
-export function createSoloDriver(call,capture,report,sleep,driveMs=0) {
+export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false) {
   const stages=report.stages={};
   let lastClick=0,stable=0,screen,held=false,previousRoad,pauseClick;
   const key=(key,code,windowsVirtualKeyCode,down)=>call("Input.dispatchKeyEvent",{
     type:down?"rawKeyDown":"keyUp",key,code,windowsVirtualKeyCode,nativeVirtualKeyCode:windowsVirtualKeyCode,
   });
+  const sent=[];
+  let pending=Promise.resolve(),inputError,turnKey;
+  function frame(n) {
+    const change=steering.get(n);
+    if (!steer || !held || !change) return;
+    pending=pending.then(async()=>{
+      const name=Math.abs(change)===37 ? "ArrowLeft" : "ArrowRight";
+      if (change>0) turnKey={name,value:change};
+      await key(name,name,Math.abs(change),change>0);
+      if (change<0) turnKey=undefined;
+      sent.push(n);
+    }).catch(error=>{ inputError??=error; });
+  }
   async function tap(name,code,value) {
     await key(name,code,value,true);
     await sleep(400);
@@ -124,8 +156,12 @@ export function createSoloDriver(call,capture,report,sleep,driveMs=0) {
     await capture(name);
   }
   async function release() {
+    await pending;
     if (held) await key("ArrowUp","ArrowUp",38,false);
     held=false;
+    if (turnKey) await key(turnKey.name,turnKey.name,turnKey.value,false);
+    turnKey=undefined;
+    if (inputError) throw inputError;
   }
   async function step({solo:s,ms,changed}) {
     if (!s) return;
@@ -174,10 +210,16 @@ export function createSoloDriver(call,capture,report,sleep,driveMs=0) {
         await record("drive",ms);
         try {
           if (driveMs) {
-            report.drive=await measureDrive(call,driveMs,sleep);
+            report.drive=await measureDrive(call,driveMs,sleep,steer);
             await capture("driven");
           }
         } finally { await release(); }
+        if (steer) {
+          const expected=[...steering.keys()].filter(n=>n<=report.drive.frames);
+          if (sent.length!==expected.length || sent.some((n,i)=>n!==expected[i]))
+            throw Error("Incomplete steering sequence");
+          report.drive.steeringFrames=sent;
+        }
         lastClick=ms;
       }
       return;
@@ -206,5 +248,5 @@ export function createSoloDriver(call,capture,report,sleep,driveMs=0) {
         break;
     }
   }
-  return {step,release};
+  return {step,release,frame};
 }

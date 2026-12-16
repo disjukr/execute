@@ -373,6 +373,14 @@ least two frames must arrive during that interval. The guest clock may run
 slower than wall time. Compare the HUD in the `drive` and `driven` screenshots
 to check how much race time passed.
 
+Add `--tm-steer` with `--tm-drive-ms` to compare the A01 opening turns.
+The driver sends left and right arrow events on fixed presentation counts.
+`drive.opening` measures the 67 gaps from the first to the 68th delivered
+frame. The probe fails if the interval ends before that frame. Compare this
+interval separately, since later jumps and collisions can change how much
+work is visible. The same input sequence can produce slightly different
+trajectories as the guest clock changes.
+
 For hands-on play, use `--interactive`. This opens a separate Chrome app
 window without a debug port. It sends no simulated input and runs until you
 close the window. The guest can use audio. Each launch starts fresh, including
