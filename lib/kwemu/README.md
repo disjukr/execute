@@ -58,6 +58,10 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   For 24-bit round-to-nearest, a normalized product or aligned sum that
   fits exactly in 64 bits can be rounded there, keeping the x87 exponent
   range and exception flags. Other cases use kwemu's extended operations.
+- `0013` retains a small set of shared block reader references during a
+  single emulator run. A hit still checks the live execution mapping, ISA,
+  code-page tracking and original bytes. References are released on
+  replacement and at every return to the host.
 
 To update, advance the submodule pin and rebase the numbered patches against
 the new emulator sources. Drop hunks already in upstream, then run
