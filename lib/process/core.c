@@ -59,6 +59,7 @@ struct guest_thread {
     unsigned wine_polls;
     uint32_t wow_leaf_gate;
     uint64_t jit_versions[4096];
+    uint64_t jit_requested[4096];
     unsigned unsupported_csr;
     uint16_t cwd_snapshot[GUEST_CWD_CAPACITY];
 };
@@ -86,9 +87,20 @@ __attribute__((import_module("thread"),import_name("setCurrent"))) void set_curr
 #define regs active->context
 __attribute__((import_module("thread"),import_name("callJit")))
 extern uint64_t call_jit(unsigned,uint64_t,uint64_t,uint64_t,uint64_t);
+__attribute__((import_module("browser"),import_name("requestSharedJit")))
+extern void request_shared_jit(unsigned, uint64_t);
 uint64_t shared_jit_enter(unsigned slot,uint64_t generation,uint64_t regs_ptr,
                           uint64_t cpu_ptr,uint64_t irq,uint64_t budget) {
-    if (active->jit_versions[slot] != generation) return UINT64_MAX;
+    struct guest_thread *thread = active;
+    if (thread->jit_versions[slot] != generation) {
+        /* Keep executing decoded ops until the broker sends this worker
+         * the matching compiled module. Never wait while holding a pin. */
+        if (thread->jit_requested[slot] != generation) {
+            thread->jit_requested[slot] = generation;
+            request_shared_jit(slot, generation);
+        }
+        return UINT64_MAX;
+    }
     return call_jit(slot,regs_ptr,cpu_ptr,irq,budget);
 }
 EXPORT("jitVersions") uint64_t *jit_versions(void) { return active->jit_versions; }
