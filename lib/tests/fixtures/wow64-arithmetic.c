@@ -106,6 +106,60 @@ static __attribute__((noinline)) void check_x87_range(unsigned offset, unsigned 
     if (stored[0]!=17 || stored[1]!=12 || env[5]!=(DWORD)(p+20)) ExitProcess(36);
 }
 
+/* A repeated group can keep single-precision values in Wasm locals.
+ * Warm it with PE set. Vary control and data at the same hot PC so a
+ * guard failure has to restart before the first load. Both rounding
+ * steps, the final comparison and the popped registers are observable. */
+static __attribute__((noinline)) void single_group(unsigned count,WORD control,
+    DWORD x,DWORD y,DWORD twice,DWORD expected,WORD flags,unsigned offset,BOOL sticky)
+{
+    DWORD env[7],result;
+    DWORD save[128] __attribute__((aligned(16)));
+    DWORD three=3;
+    BYTE *p=pages+offset;
+    __builtin_memcpy(p,&x,4);
+    __builtin_memcpy(p+4,&y,4);
+    __builtin_memcpy(p+8,&twice,4);
+    __asm__ volatile ("fninit\n\tfldcw %0" : : "m"(control) : "memory");
+    if (sticky) __asm__ volatile ("fld1\n\tfidivl %0\n\tfstp %%st(0)"
+                                 : : "m"(three) : "st","memory");
+    __asm__ volatile (
+        "1: flds (%3)\n\t"
+        "fadds 4(%3)\n\t"
+        "fadds 4(%3)\n\t"
+        "flds 8(%3)\n\t"
+        "fmulp\n\t"
+        "fstps 12(%3)\n\t"
+        "flds 12(%3)\n\t"
+        "flds 8(%3)\n\t"
+        "fcompp\n\t"
+        "decl %0\n\t"
+        "jnz 1b\n\t"
+        "fxsave %1\n\t"
+        "fnstenv %2\n\t"
+        "fninit"
+        : "+&r"(count),"=m"(save),"=m"(env) : "r"(p)
+        : "cc","st","st(1)","memory");
+    __builtin_memcpy(&result,p+12,4);
+    if (result!=expected || (env[1]&0x7f7f)!=flags || (WORD)env[2]!=0xffff ||
+        env[5]!=(DWORD)(p+8)) ExitProcess(37);
+    if (twice==0x40000000 && (save[8+6*4] || save[8+6*4+1]!=0x80000000 ||
+        (WORD)save[8+6*4+2]!=0x4000)) ExitProcess(38);
+}
+
+static void check_single_groups(void)
+{
+    single_group(65007,0x007f,0x3f800000,0x33800000,0x40000000,0x40000000,0x4020,64,TRUE);
+    Sleep(2);
+    single_group(5003,0x007f,0x3f800000,0x33800000,0x40000000,0x40000000,0x4020,64,TRUE);
+    single_group(311,0x037f,0x3f800000,0x33800000,0x40000000,0x40000001,0x0120,64,TRUE);
+    single_group(313,0x087f,0x3f800000,0x33800000,0x40000000,0x40000002,0x0120,64,TRUE);
+    single_group(317,0x007f,0x3f800000,0x33800000,0x40000000,0x40000000,0x4020,64,FALSE);
+    single_group(319,0x007f,0x3f800000,0x33800000,0x40000000,0x40000000,0x4020,4090,TRUE);
+    single_group(323,0x007f,0x3f800000,0x33800000,0x40000000,0x40000000,0x4020,4083,TRUE);
+    single_group(331,0x007f,0x80000000,0x80000000,0x00000000,0x80000000,0x4020,64,TRUE);
+}
+
 /* Change the exception mask on the same hot instruction stream. The packed
  * fallback must still be available after the JIT caches the masked operands.
  * Read and write a double across a 4 KiB boundary on both paths. */
@@ -398,6 +452,7 @@ void start(void)
     check_signed_compare(16001,0xc0800000,0xc0800000,0x4000);
     check_register_moves();
     check_arithmetic32();
+    check_single_groups();
     check_indexed_run(64003);
     check_x87_masks();
     check_x87_range(128,56003);

@@ -1,0 +1,448 @@
+diff --git a/src/x64/state.zig b/src/x64/state.zig
+index bcb1dbb3..42507547 100644
+--- a/src/x64/state.zig
++++ b/src/x64/state.zig
+@@ -67,7 +67,7 @@ pub const Priv = extern struct {
+     mem_segment: u8 = 0,
+     debug_changed: bool = false,
+     avx_disabled: bool = false,
+-    _mem_pad: [1]u8 = @splat(0),
++    prefer_single: bool = false,
+     stop_tier: u32 = 0,
+     /// Low 32 bits of (start pc + 1) of the last instruction that began in
+     /// an interrupt shadow (`beginInstruction`); a MOV SS or POP SS there
+diff --git a/src/x64/tier.zig b/src/x64/tier.zig
+index 57a00615..481c9644 100644
+--- a/src/x64/tier.zig
++++ b/src/x64/tier.zig
+@@ -550,12 +550,15 @@ pub fn checkMember(e: *jit.Emit, b: *const Block) void {
+     }
+ }
+ 
+-fn sharedHeat(cpu: *Cpu, entry: *SharedEntry, charge: u64, pins: *const RunPins) void {
++fn sharedHeat(cpu: *Cpu, regs: *const Regs, entry: *SharedEntry, charge: u64, pins: *const RunPins) void {
+     var old = @atomicLoad(u32, &entry.heat, .monotonic);
+     while (old < disabled) {
+         const next = if (charge >= shared_threshold - old) requested else old + @as(u32, @intCast(charge));
+         old = @cmpxchgWeak(u32, &entry.heat, old, next, .monotonic, .monotonic) orelse {
+             if (next != requested) return;
++            // This hint only selects emitted code. All CPUs, including
++            // this one, must check the live CW and SW in the module.
++            cpu.priv.x64.prefer_single = regs.fpu_cw & 0x0f3f == 0x003f and regs.fpu_sw & 0x20 != 0;
+             var limit: usize = entry.block.n;
+             const len = emitRegion(cpu, entry, pins) orelse jit.C.emitModule(cpu, &entry.block, null, &limit) catch {
+                 @atomicStore(u32, &entry.heat, disabled, .release);
+@@ -804,7 +807,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+ 
+         if (kwemu.shared_x64_decode and shared_threshold != 0) {
+             if (decoded.shared) |entry| {
+-                sharedHeat(cpu, entry, blk.ninsn, &pins);
++                sharedHeat(cpu, regs, entry, blk.ninsn, &pins);
+                 if (@atomicLoad(u32, &entry.heat, .monotonic) == requested) {
+                     markCheck(cpu);
+                     const jl = @min(left, jc.max_jl);
+@@ -884,7 +887,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+         const passes = cap - res.left;
+         left -= passes;
+         if (kwemu.shared_x64_decode and shared_threshold != 0 and passes != 0)
+-            if (decoded.shared) |entry| sharedHeat(cpu, entry, passes, &pins);
++            if (decoded.shared) |entry| sharedHeat(cpu, regs, entry, passes, &pins);
+         if (jc.enabled and passes != 0) jc.loopDone(blk, passes);
+ 
+         if (res.next == .done) {
+diff --git a/src/x64/jit/emit.zig b/src/x64/jit/emit.zig
+index ca641c9a..bf972772 100644
+--- a/src/x64/jit/emit.zig
++++ b/src/x64/jit/emit.zig
+@@ -67,6 +67,8 @@ pub const Use = struct {
+ };
+ 
+ pub const At = struct {
++    // A speculative group checks each actual operand, but replays from its first PC.
++    plan_k: ?usize = null,
+     k: usize,
+     pc: u64,
+     b: *const Block,
+diff --git a/src/x64/jit/mem.zig b/src/x64/jit/mem.zig
+index b0ee9e5a..c8340735 100644
+--- a/src/x64/jit/mem.zig
++++ b/src/x64/jit/mem.zig
+@@ -133,7 +133,8 @@ fn access(e: *Emit, a: ?Op, at: At, segment: u8, size: u64, writing: bool, align
+ }
+ 
+ fn accessAt(e: *Emit, a: ?Op, stack: i64, at: At, segment: u8, size: u64, writing: bool, align_mask: u64) u64 {
+-    const p: Plan = if (e.x.mem.planned and at.k < max_plan_ops) e.x.mem.plan[at.k] else .{};
++    const k = at.plan_k orelse at.k;
++    const p: Plan = if (e.x.mem.planned and k < max_plan_ops) e.x.mem.plan[k] else .{};
+     if (p.mode == .normal or align_mask != 0) {
+         if (a) |o| emitVaRaw(e, o, cm.l_va) else emitStackVa(e, stack);
+     }
+diff --git a/src/x64/jit/x87.zig b/src/x64/jit/x87.zig
+index 7e2d26f7..551ce733 100644
+--- a/src/x64/jit/x87.zig
++++ b/src/x64/jit/x87.zig
+@@ -30,6 +30,7 @@
+ // full. The environment, save and BCD forms and 16-bit addressing stay
+ // generic.
+ const std = @import("std");
++const kwemu = @import("../../emu/kwemu.zig");
+ const ops = @import("../ops.zig");
+ const state = @import("../state.zig");
+ const x87 = @import("../x87.zig");
+@@ -47,6 +48,8 @@ pub const Ext = struct {
+     /// This member has tested FCW's exception masks on its main path, and
+     /// nothing since may have changed them.
+     masked: bool = false,
++    /// An earlier op already emitted the entire sequence up to this index.
++    end: usize = 0,
+ };
+ 
+ const R = state.Regs;
+@@ -250,26 +253,28 @@ fn pointers(e: *Emit, at: At, f: Form, mo: Op) void {
+     base(e);
+     e.k64((@as(u64, f.op & 7) << 8) | f.modrm);
+     e.mem(W.i64_store16, 1, fop_off);
+-    if (f.size != 0) {
+-        const seg = ops.memSegment(mo);
+-        if (seg == 5 or seg == 6) {
+-            // The offset plus the FS or GS base, not wrapped to 32 bits in
+-            // compatibility mode (d.effectiveAddressRaw); l_va is wrapped.
+-            const compat = e.x.is_compat;
+-            e.x.is_compat = false;
+-            jit.mem.emitVaRaw(e, mo, cm.l_t);
+-            e.x.is_compat = compat;
+-            base(e);
+-            e.get(cm.l_t);
+-        } else {
+-            // A clustered translation leaves l_va at the beginning of
+-            // the range, not necessarily at this instruction's operand.
+-            if (jit.mem.clustered(e, at.k)) jit.mem.emitVaRaw(e, mo, cm.l_va);
+-            base(e);
+-            e.get(cm.l_va);
+-        }
+-        e.mem(W.i64_store, 3, fdp_off);
++    if (f.size != 0) dataPointer(e, mo, jit.mem.clustered(e, at.k));
++}
++
++fn dataPointer(e: *Emit, mo: Op, recompute: bool) void {
++    const seg = ops.memSegment(mo);
++    if (seg == 5 or seg == 6) {
++        // The offset plus the FS or GS base, not wrapped to 32 bits in
++        // compatibility mode (d.effectiveAddressRaw); l_va is wrapped.
++        const compat = e.x.is_compat;
++        e.x.is_compat = false;
++        jit.mem.emitVaRaw(e, mo, cm.l_t);
++        e.x.is_compat = compat;
++        base(e);
++        e.get(cm.l_t);
++    } else {
++        // A clustered translation leaves l_va at the beginning of
++        // the range, not necessarily at this instruction's operand.
++        if (recompute) jit.mem.emitVaRaw(e, mo, cm.l_va);
++        base(e);
++        e.get(cm.l_va);
+     }
++    e.mem(W.i64_store, 3, fdp_off);
+ }
+ 
+ /// opexec.jitX87 for form `f` (its operand's host address in l_host).
+@@ -286,7 +291,299 @@ fn call(e: *Emit, at: At, f: Form) void {
+     e.close();
+ }
+ 
++// Balanced sequences with no live stack inputs can be evaluated using
++// binary32 when precision control is 24 bits, rounding is nearest-even,
++// exceptions are masked, and PE is already sticky. Preserve the physical
++// values of popped registers as well as the architectural status word.
++// After checking the tags, TW, p and q can hold the private operands.
++// Only a final store or comparison may change visible state. A guard
++// failure therefore needs no undo log and can replay from the first PC.
++const stack0 = l_tw;
++const max_depth = l_tag - stack0;
++const f32_add = 0x92;
++const f32_sub = 0x93;
++const f32_mul = 0x94;
++const Sequence = struct { n: usize, slots: usize, arithmetic: bool };
++
++fn sequence(ops_: []const Op) ?Sequence {
++    var depth: usize = 0;
++    var high: usize = 0;
++    var arithmetic = false;
++    for (ops_[0..@min(ops_.len, 24)], 0..) |op, k| {
++        const f = form(op) orelse return null;
++        const kind = fastKind(f) orelse return null;
++        const i = f.modrm & 7;
++        switch (kind) {
++            .fld_m32, .fldz, .fld1, .fld_st => {
++                if (depth == max_depth or (kind == .fld_st and i >= depth)) return null;
++                depth += 1;
++                high = @max(high, depth);
++            },
++            .fxch => if (i >= depth) return null,
++            .fabs, .fchs => if (depth == 0) return null,
++            .fstp_m32 => {
++                if (depth != 1) return null;
++                return .{ .n = k + 1, .slots = high, .arithmetic = arithmetic };
++            },
++            .fcom => {
++                // FCOMPP / FUCOMPP on a local pair, or FCOMP m32 on a single.
++                if (f.kind == .reg) {
++                    if (depth != 2 or (f.op != 0xde and f.op != 0xda)) return null;
++                } else if (depth != 1 or f.op != 0xd8 or ((f.modrm >> 3) & 7) != 3) return null;
++                return .{ .n = k + 1, .slots = high, .arithmetic = arithmetic };
++            },
++            .arith => {
++                if (depth == 0 or (f.kind == .mem and f.size != 4) or
++                    (f.kind == .reg and i >= depth)) return null;
++                if (f.op == 0xde) depth -= 1;
++                if (depth == 0) return null;
++                arithmetic = true;
++            },
++            else => return null,
++        }
++    }
++    return null;
++}
++
++// Inputs may be signed zero or normal. Return to the extended path at
++// either end of the normal range, where rounding the exponent could
++// differ, or on an inexact underflow to zero.
++fn normal32(e: *Emit, v: u32, slow: u32, comptime result: bool) void {
++    e.get(v);
++    e.k64(0x7fff_ffff);
++    e.op(W.i64_and);
++    e.tee(l_a);
++    const min: u64 = if (result) 0x0100_0000 else 0x0080_0000;
++    e.k64(min);
++    e.op(W.i64_sub);
++    e.k64(0x7f80_0000 - min);
++    e.op(W.i64_ge_u);
++    e.get(l_a);
++    e.op(W.i64_eqz);
++    e.op(W.i32_eqz);
++    e.op(W.i32_and);
++    slowIf(e, slow);
++}
++
++fn get32(e: *Emit, l: u32) void {
++    e.get(l);
++    e.ops(&.{ W.i32_wrap, W.f32_reinterpret });
++}
++
++// The caller proves the bits encode a normal binary32 value or a
++// signed zero. Write the equivalent 80-bit value without rounding.
++fn storeSingle(e: *Emit, value: u32, p: u32) void {
++    e.get(value);
++    e.k64(0x7fff_ffff);
++    e.op(W.i64_and);
++    e.set(l_c);
++    e.k64(0);
++    e.get(value);
++    e.k64(40);
++    e.op(W.i64_shl);
++    e.k64(@as(u64, 1) << 63);
++    e.op(W.i64_or);
++    e.get(l_c);
++    e.op(W.i64_eqz);
++    e.op(W.select);
++    e.set(l_a);
++    e.k64(0);
++    e.get(l_c);
++    e.k64(23);
++    e.op(W.i64_shr_u);
++    e.k64(16383 - 127);
++    e.op(W.i64_add);
++    e.get(l_c);
++    e.op(W.i64_eqz);
++    e.op(W.select);
++    e.get(value);
++    e.k64(16);
++    e.op(W.i64_shr_u);
++    e.k64(0x8000);
++    e.op(W.i64_and);
++    e.op(W.i64_or);
++    e.set(l_b);
++    storeReg(e, p, l_a, l_b);
++}
++
++fn emitSequence(e: *Emit, at: At, list: []const Op, raw: [*]const u8, seq: Sequence) void {
++    e.open(W.block, W.void_t);
++    const done = e.nest;
++    e.open(W.block, W.void_t);
++    const slow = e.nest;
++    loadField(e, cw_off, l_cw);
++    e.get(l_cw);
++    e.k64(if (seq.arithmetic) 0x0f3f else 0x003f);
++    e.op(W.i64_and);
++    e.k64(0x003f);
++    e.op(W.i64_ne);
++    slowIf(e, slow);
++    loadState(e);
++    if (seq.arithmetic) {
++        e.get(l_sw);
++        e.k64(0x20);
++        e.op(W.i64_and);
++        e.op(W.i64_eqz);
++        slowIf(e, slow);
++    }
++    for (0..seq.slots) |slot| {
++        phys(e, @intCast(7 - slot), l_g);
++        need(e, l_g, true, slow);
++    }
++    var depth: u32 = 0;
++    var last_address: ?Op = null;
++    var cursor = raw;
++    var pc = at.pc;
++    for (list[0..seq.n], 0..) |o, k| {
++        const f = form(o).?;
++        const fk = fastKind(f).?;
++        const i = f.modrm & 7;
++        const reg: u3 = @truncate(f.modrm >> 3);
++        const next = jit.nextPc(o, pc);
++        const insn = ops.unpackGeneric(o, cursor).?;
++        const mem = if (f.size != 0) ops.memOperand(insn, jit.branch.stripKey(next)).? else undefined;
++        const top = stack0 + depth - 1;
++        if (f.size != 0) {
++            // No architectural state has changed. A fault hands the whole
++            // sequence back to the normal dispatcher at its first PC.
++            var replay = at;
++            replay.plan_k = at.k + k;
++            last_address = mem;
++            operand(e, mem, replay, f);
++            if (!f.write) {
++                loadHost(e, W.i64_load32_u);
++                e.set(l_tag);
++                normal32(e, l_tag, slow, false);
++            }
++        }
++        switch (fk) {
++            .fld_m32, .fldz, .fld1, .fld_st => {
++                switch (fk) {
++                    .fld_m32 => e.get(l_tag),
++                    .fld1 => e.k64(0x3f80_0000),
++                    .fldz => e.k64(0),
++                    else => e.get(top - i),
++                }
++                e.set(stack0 + depth);
++                depth += 1;
++            },
++            .fxch => {
++                e.get(top);
++                e.get(top - i);
++                e.set(top);
++                e.set(top - i);
++            },
++            .fabs, .fchs => {
++                e.get(top);
++                e.k64(if (fk == .fabs) 0x7fff_ffff else 0x8000_0000);
++                e.op(if (fk == .fabs) W.i64_and else W.i64_xor);
++                e.set(top);
++            },
++            .arith => {
++                const other = if (f.kind == .mem) l_tag else top - i;
++                const dest = if (f.op == 0xd8 or f.kind == .mem) top else other;
++                get32(e, if (reg == 5) other else top);
++                get32(e, if (reg == 5) top else other);
++                e.op(if (reg == 0) f32_add else if (reg == 1) f32_mul else f32_sub);
++                e.ops(&.{ W.i32_reinterpret, W.i64_ext_u });
++                e.set(l_c);
++                if (reg == 1) {
++                    // Zero is exact only if one operand is zero.
++                    e.get(l_c);
++                    e.k64(0x7fff_ffff);
++                    e.op(W.i64_and);
++                    e.op(W.i64_eqz);
++                    e.open(W.@"if", W.void_t);
++                    e.get(top);
++                    e.k64(0x7fff_ffff);
++                    e.op(W.i64_and);
++                    e.op(W.i64_eqz);
++                    e.get(other);
++                    e.k64(0x7fff_ffff);
++                    e.op(W.i64_and);
++                    e.op(W.i64_eqz);
++                    e.op(W.i32_or);
++                    e.op(W.i32_eqz);
++                    slowIf(e, slow);
++                    e.close();
++                }
++                normal32(e, l_c, slow, true);
++                e.get(l_c);
++                e.set(dest);
++                if (f.op == 0xde) depth -= 1;
++            },
++            .fstp_m32, .fcom => {
++                if (fk == .fcom) {
++                    const other = if (f.kind == .mem) l_tag else top - i;
++                    e.get(l_sw);
++                    e.k64(0xffff & ~@as(u64, 0x4500));
++                    e.op(W.i64_and);
++                    get32(e, top);
++                    get32(e, other);
++                    e.ops(&.{ W.f32_eq, W.i64_ext_u });
++                    e.k64(14);
++                    e.op(W.i64_shl);
++                    e.op(W.i64_or);
++                    get32(e, top);
++                    get32(e, other);
++                    e.ops(&.{ W.f32_lt, W.i64_ext_u });
++                    e.k64(8);
++                    e.op(W.i64_shl);
++                    e.op(W.i64_or);
++                    e.set(l_sw);
++                }
++                // All guards have succeeded. Retain each register's last
++                // value for FXSAVE even though it now has an empty tag.
++                for (0..seq.slots) |slot| {
++                    const v = stack0 + @as(u32, @intCast(slot));
++                    phys(e, @intCast(7 - slot), l_g);
++                    storeSingle(e, v, l_g);
++                }
++                if (fk == .fstp_m32) {
++                    e.get(l_host);
++                    e.addr();
++                    e.get(top);
++                    e.mem(W.i64_store32, 0, 0);
++                }
++                storeField(e, sw_off, l_sw);
++                var last = at;
++                last.pc = pc;
++                last.k += k;
++                pointers(e, last, f, mem);
++                // FCOMPP updates the instruction pointer but leaves the
++                // preceding load's data address visible to FNSTENV.
++                if (f.size == 0) {
++                    if (last_address) |addr| dataPointer(e, addr, true);
++                }
++            },
++            else => unreachable,
++        }
++        cursor += o.len;
++        pc = next;
++    }
++    e.op(W.br);
++    e.uleb(e.nest - done);
++    e.close();
++    e.handBack(at.k, at.pc);
++    e.close();
++    e.x.x87.masked = true;
++    e.x.x87.end = at.k + seq.n;
++}
++
+ pub fn emit(e: *Emit, o: Op, at: At, f: Form, raw: [*]const u8) void {
++    if (kwemu.shared_x64_decode and e.x.is_compat) {
++        if (at.k >= e.x.x87.end and f.op == 0xd9) {
++            const list = jit.ops(e.cpu(), at.b)[at.k..];
++            if (sequence(list)) |seq| {
++                if (!seq.arithmetic or e.cpu().priv.x64.prefer_single)
++                    emitSequence(e, at, list, raw, seq);
++            }
++        }
++        if (at.k < e.x.x87.end) {
++            if (at.k + 1 == at.b.n) e.exit(jit.nextPc(o, at.pc), jc.code_done);
++            return;
++        }
++    }
+     const insn = ops.unpackGeneric(o, raw).?;
+     var next = jit.branch.stripKey(jit.nextPc(o, at.pc));
+     if (e.x.is_compat) next &= 0xffff_ffff;

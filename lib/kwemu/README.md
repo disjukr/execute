@@ -72,6 +72,13 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   blocks. It reads displacements from the pinned instruction bytes, keeps
   segment and page checks, and records the precise data pointer in the
   x87 environment even when several operands share a translation.
+- `0016` keeps short PE32 x87 expressions in Wasm locals through the final
+  store or comparison. The shared JIT checks live stack tags, exception
+  masks and every memory operand. Arithmetic uses binary32 only with
+  24-bit precision, nearest rounding and the precision flag already set.
+  Special inputs, exponent boundaries and failed guards replay from the
+  first instruction. Popped registers and the last memory address remain
+  visible through FXSAVE and FNSTENV.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared
