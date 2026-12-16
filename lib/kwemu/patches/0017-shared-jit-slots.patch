@@ -1,17 +1,17 @@
 diff --git a/include/kw_emu.h b/include/kw_emu.h
-index 74ec54ba..b835173f 100644
+index 74ec54ba..b586dc80 100644
 --- a/include/kw_emu.h
 +++ b/include/kw_emu.h
 @@ -157,6 +157,7 @@ struct kw_event {
   */
  #ifdef KW_SHARED_X64_DECODE
  #define KW_CPU_SIZE (1024 * 1024)
-+#define KW_SHARED_JIT_SLOTS 8192
++#define KW_SHARED_JIT_SLOTS 16384
  #else
  #define KW_CPU_SIZE (9 * 1024 * 1024)
  #endif
 diff --git a/src/x64/tier.zig b/src/x64/tier.zig
-index 481c9644..6006b58f 100644
+index 481c9644..44967e73 100644
 --- a/src/x64/tier.zig
 +++ b/src/x64/tier.zig
 @@ -254,8 +254,8 @@ fn crossOp(cpu: *Cpu, page: u64, off: u64, pc: u64, is_compat: bool, isa: u64, r
@@ -54,7 +54,7 @@ index 481c9644..6006b58f 100644
  }
  
 +// Each way owns a disjoint slice. Short decodes can also use larger ways.
-+const capacities = [_]u8{ 24, 24, 24, 24, 48, 48, Blocks.max_slots, Blocks.max_slots };
++const capacities = [_]u8{ 12, 12, 14, 14, 16, 16, 20, 24, 32, 40, 48, 56, 80, 88, 96, Blocks.max_slots };
 +const Way = std.math.IntFittingRange(0, capacities.len - 1);
 +comptime {
 +    // The index hash and wraparound of victim +% 1 both assume powers of two.

@@ -81,10 +81,11 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   Special inputs, exponent boundaries and failed guards replay from the
   first instruction. Popped registers and the last memory address remain
   visible through FXSAVE and FNSTENV.
-- `0017` expands the shared cache from 4,096 to 8,192 blocks. In each set,
-  four ways hold up to 24 slots of operations and instruction bytes,
-  two hold up to 48, and two fit a full decode. Each worker sizes its
-  function table and generation arrays from the same slot count.
+- `0017` packs 16,384 blocks into 1,024 shared sets. Each set has 16
+  disjoint slices sized from 12 slots to a full decode. A short block
+  may use any slice that fits. Each worker sizes its function table and
+  generation arrays from the same block count. The process still starts
+  with 16 MiB of Wasm memory.
 - `0018` ends a normal scheduling quantum at the last whole block that
   fits, charging only retired instructions. This avoids decoding a new
   suffix for every instruction at the end of a slice. Small initial
