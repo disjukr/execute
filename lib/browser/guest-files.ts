@@ -59,6 +59,7 @@ interface Reply {
   bytes?: Uint8Array;
 }
 const READ_WINDOW = 64 * 1024;
+const MAX_READ_WINDOW = 1024 * 1024;
 interface ReadWindow {
   size: number;
   start: number;
@@ -562,7 +563,9 @@ export function guestFiles(fs: ExecuteFileSystem) {
             ahead.cursor instanceof BigInt64Array && ahead.cursor.length === 3 &&
             ahead.cursor.buffer instanceof SharedArrayBuffer &&
             ahead.bytes instanceof Uint8Array && ahead.bytes.buffer instanceof SharedArrayBuffer &&
-            ahead.bytes.byteLength === READ_WINDOW && q.count > 0 && q.count <= 4096 && start < size && unlocked;
+            ahead.bytes.length >= READ_WINDOW && ahead.bytes.length <= MAX_READ_WINDOW &&
+            !(ahead.bytes.length & (ahead.bytes.length - 1)) &&
+            q.count > 0 && q.count <= 4096 && start < size && unlocked;
           let chunk: Uint8Array;
           if (file.window && (!q.count || start >= file.window.size)) {
             chunk = new Uint8Array();
@@ -570,23 +573,30 @@ export function guestFiles(fs: ExecuteFileSystem) {
             // Keep at most one window per immutable file. A single tail window
             // also covers backward seeks through an archive's directory.
             const cached = file.window;
-            let base = Math.min(Math.floor(start / 4096) * 4096, Math.max(0, size! - READ_WINDOW));
+            const capacity = grant ? ahead.bytes.length : READ_WINDOW;
+            // A larger request follows a consumed window. Start at the next
+            // byte even near EOF so a trailing read never refetches a prefix.
+            let base = capacity > READ_WINDOW ? start :
+              Math.min(Math.floor(start / 4096) * 4096, Math.max(0, size! - READ_WINDOW));
             let view: Uint8Array;
             if (cached) {
               if (cached.bytes && start >= cached.start && Math.min(end, cached.size) <= cached.start + cached.bytes.length) {
                 base = cached.start;
                 view = cached.bytes;
               } else {
-                const count = Math.min(READ_WINDOW, cached.size - base);
+                const count = Math.min(capacity, cached.size - base);
                 const buffer = await fs.readRange!(path, base, count);
                 if (buffer === undefined) return {status:FILE_NOT_FOUND};
                 if (!(buffer instanceof ArrayBuffer) || buffer.byteLength > count) return {status:INVALID_PARAMETER};
                 if (buffer.byteLength < count) return {status:1237}; // changed since the probe
                 cached.start = base;
-                view = cached.bytes = new Uint8Array(buffer);
+                view = new Uint8Array(buffer);
+                // The worker owns the large window. Don't retain another
+                // megabyte for every open handle after transferring it.
+                cached.bytes = count <= READ_WINDOW ? view : undefined;
               }
             } else {
-              view = new Uint8Array(await file.snapshot!.slice(base, base + READ_WINDOW).arrayBuffer());
+              view = new Uint8Array(await file.snapshot!.slice(base, base + capacity).arrayBuffer());
             }
             if (!handles.has(file.id)) return {status:INVALID_HANDLE};
             const at = start - base;
