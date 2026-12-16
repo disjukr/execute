@@ -3,7 +3,53 @@
 <script type="module">
 import {runExecutable} from "../browser/launch.ts";
 import {memoryFileSystem} from "../browser/file-system.ts";
+import "../browser/style.css";
 const result = document.querySelector("#result");
+
+// Observe the real windowed -> fullscreen -> windowed Reset sequence, including
+// the failed Reset in between. Exercise both axes before the next guest call.
+function observeFullscreen(area) {
+  const desktop = document.createElement("div");
+  const taskbar = document.createElement("div");
+  desktop.className = "execute-desktop";
+  desktop.style.cssText = "width:800px;height:600px";
+  area.className = "execute-workarea";
+  area.style.height = "";
+  taskbar.className = "execute-taskbar";
+  area.before(desktop);
+  desktop.append(area, taskbar);
+  let frame, fitted = false, restored = false, error;
+  const observer = new MutationObserver(() => {
+    frame ??= area.querySelector(".execute-window[data-fullscreen]");
+    if (!frame || !frame.isConnected || error) return;
+    if (!frame.hasAttribute("data-fullscreen")) {
+      restored = fitted && taskbar.offsetHeight === 48 && area.clientHeight === 552;
+      return;
+    }
+    const canvas = frame.querySelector(":scope > canvas");
+    if (fitted || canvas.width !== 800 || canvas.height !== 600) return;
+    const style = getComputedStyle(frame);
+    if (taskbar.offsetHeight || style.borderRadius !== "0px" || style.borderTopWidth !== "0px" ||
+        getComputedStyle(canvas).borderRadius !== "0px") error = "Fullscreen decoration";
+    for (const [width,height] of [[400,500], [1000,300], [1200,900], [800,600]]) {
+      desktop.style.cssText = `width:${width}px;height:${height}px`;
+      const box = desktop.getBoundingClientRect(), image = canvas.getBoundingClientRect();
+      const scale = Math.min(width/800, height/600);
+      if (frame.offsetWidth !== width || frame.offsetHeight !== height ||
+          Math.abs(image.width-800*scale) > 1 || Math.abs(image.height-600*scale) > 1 ||
+          Math.abs(image.left-box.left-(width-image.width)/2) > 1 ||
+          Math.abs(image.top-box.top-(height-image.height)/2) > 1 ||
+          canvas.width !== 800 || canvas.height !== 600) error = `Fullscreen fit at ${width}x${height}`;
+    }
+    fitted = true;
+  });
+  observer.observe(area,{subtree:true, attributes:true, attributeFilter:["data-fullscreen","width","height"]});
+  return () => {
+    observer.disconnect();
+    if (error || !restored) throw Error(error ?? (fitted ? "Fullscreen restore" : "Missing fullscreen"));
+  };
+}
+
 try {
   const mode = new URLSearchParams(location.search);
   const filename = mode.has("throw") ? "ucrt-throw-probe.exe" :
@@ -20,6 +66,7 @@ try {
   const path = "C:\\Apps\\" + filename;
   const image = await (await fetch("./" + filename)).blob();
   const webgl = !!new OffscreenCanvas(1,1).getContext("webgl2");
+  const checkFullscreen = webgl && !location.search && observeFullscreen(document.querySelector("main"));
   result.dataset.webgl = String(webgl);
   const hasMimeKey = key => key.hive === "HKEY_CLASSES_ROOT" && key.path === ".execmime";
   const hasClassKey = key => key.hive === "HKEY_CLASSES_ROOT" &&
@@ -80,6 +127,7 @@ try {
     },
   });
   if (rootExit !== exit) throw Error("Process close event did not report the guest exit code");
+  if (exit === 42 && checkFullscreen) checkFullscreen();
   if (filename === "bundled-dlls.exe" && exit === 42 && !output.includes("UCRT puts probe\n\n"))
     throw Error("UCRT puts did not deliver both lines to guest stdout");
   if (checkPrinting && exit === 42) {

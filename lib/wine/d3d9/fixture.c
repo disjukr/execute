@@ -376,8 +376,10 @@ static BOOL window_parameters(HWND hwnd,D3DPRESENT_PARAMETERS *p)
 }
 static UINT swap_options(const D3DPRESENT_PARAMETERS *p)
 {
+    /* Pass the actual presentation mode to the desktop on CreateDevice and
+     * Reset. A windowed swap chain may also cover the entire monitor. */
     return (p->BackBufferCount-1) | ((p->Flags&D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL) ? 4u : 0u) |
-        (p->BackBufferFormat==D3DFMT_A8R8G8B8 ? 8u : 0u);
+        (p->BackBufferFormat==D3DFMT_A8R8G8B8 ? 8u : 0u) | (p->Windowed ? 0u : 16u);
 }
 static void reset_transforms(struct fixture_device *device,BOOL auto_depth)
 {

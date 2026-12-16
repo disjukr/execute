@@ -156,7 +156,7 @@ to query the provider at every index.
 AMD64 launches also bundle partial implementations of `comctl32.dll`, `comdlg32.dll`,
 `propsys.dll`, `combase.dll`, `ole32.dll`, `dxgi.dll`, and `d3d9.dll`.
 OLE32 forwards task-memory, GUID and COM error-info routines to COMBASE. DXGI reports the
-browser WebGPU adapter when available. The supported windowed D3D9 paths
+browser WebGPU adapter when available. The supported D3D9 paths
 load a WebGL2 renderer on demand in the server worker. Draws and uploads
 stay there. The worker validates each draw immediately, checks WebGL driver
 errors at least every 32 fixed-function draws and drains pending errors
@@ -166,6 +166,14 @@ load the Win64 Vulkan driver, the WebGPU renderer and its Naga translator
 on demand. The driver supports a subset of
 Vulkan and presents Win32 swap chains to the owning process's windows.
 Interactive file selection requires a workspace picker.
+
+In `ExecuteDesktop`, the embedded desktop defines the guest monitor. The
+work area excludes the taskbar. Resizing the desktop updates the monitor
+metrics and sends `WM_DISPLAYCHANGE` to guest windows. A window receives
+`WM_SIZE` when its client area changes. A fullscreen D3D9 device covers the
+desktop and hides the taskbar. If the application keeps its current back
+buffer, Execute scales the image to fit, preserves its aspect ratio and
+maps pointer coordinates back to the guest pixels.
 
 PE32 D3D9 applications start in real time. To keep slow simulations from
 spending each new frame catching up, Execute applies a 94 ms frame budget
