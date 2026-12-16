@@ -79,10 +79,36 @@ static __attribute__((noinline)) void check_operands(unsigned index)
     if (sum!=40*data[index+1] || environment[5]!=(DWORD)&data[index+1]) ExitProcess(23);
 }
 
+static BYTE pages[8192] __attribute__((aligned(4096)));
+
+/* Keep nearby operands in the same loop. FNSTENV must record the actual
+ * operand, even if the JIT checked a whole range at once. Run the same
+ * code across two pages, including a split load and a split store. */
+static __attribute__((noinline)) void check_x87_range(unsigned offset, unsigned count)
+{
+    const float in[]={3,5,7,2};
+    BYTE *p=pages+offset;
+    DWORD env[7];
+    float stored[2];
+    __builtin_memcpy(p,in,sizeof(in));
+    __asm__ volatile (
+        "1: flds 8(%2)\n\t"
+        "fmuls 12(%2)\n\t"
+        "fadds (%2)\n\t"
+        "fsts 16(%2)\n\t"
+        "fsubs 4(%2)\n\t"
+        "fstps 20(%2)\n\t"
+        "decl %0\n\t"
+        "jnz 1b\n\t"
+        "fnstenv %1"
+        : "+&r"(count), "=m"(env) : "r"(p) : "st","cc","memory");
+    __builtin_memcpy(stored,p+16,sizeof(stored));
+    if (stored[0]!=17 || stored[1]!=12 || env[5]!=(DWORD)(p+20)) ExitProcess(36);
+}
+
 /* Change the exception mask on the same hot instruction stream. The packed
  * fallback must still be available after the JIT caches the masked operands.
  * Read and write a double across a 4 KiB boundary on both paths. */
-static BYTE pages[8192] __attribute__((aligned(4096)));
 static __attribute__((noinline)) void transform(unsigned count,WORD control,unsigned index)
 {
     BYTE *cross=pages+4093;
@@ -374,6 +400,11 @@ void start(void)
     check_arithmetic32();
     check_indexed_run(64003);
     check_x87_masks();
+    check_x87_range(128,56003);
+    Sleep(1);
+    check_x87_range(4075,3001);
+    check_x87_range(4085,3001);
+    check_x87_range(4096,8009);
     check_transfer32();
     check_operands(1);
     check_math(7);

@@ -1,0 +1,112 @@
+diff --git a/src/x64/jit/mem.zig b/src/x64/jit/mem.zig
+index b3dc2770..b0ee9e5a 100644
+--- a/src/x64/jit/mem.zig
++++ b/src/x64/jit/mem.zig
+@@ -84,6 +84,10 @@ pub fn memAddrUse(o: Op) Use {
+     };
+ }
+ 
++pub fn clustered(e: *const Emit, k: usize) bool {
++    return e.x.mem.planned and k < max_plan_ops and e.x.mem.plan[k].mode != .normal;
++}
++
+ /// The checks of a vec_m's memory operand `a` (its address resolved:
+ /// ops.vecMemAddress) of `size` bytes: leaves the host address on the
+ /// stack and returns the offset to add, as `access`.
+@@ -1502,6 +1506,7 @@ const Desc = struct {
+     addr: u64 = 0,
+     size: u8,
+     write: bool,
++    x87_segment: ?u8 = null,
+ };
+ 
+ fn inRange(x: i64) bool {
+@@ -1526,9 +1531,25 @@ fn operandDesc(a: Op, compat: bool, size: u64, write: bool) ?Desc {
+     return .{ .base = base, .disp = if (compat) sext32(a.imm) else @bitCast(a.imm), .size = @intCast(size), .write = write };
+ }
+ 
+-fn descOf(o: Op, pc: u64, compat: bool) ?Desc {
++fn descOf(e: *Emit, b: *const kwemu.Block, o: Op, pc: u64, compat: bool) ?Desc {
+     const next = jit.branch.stripKey(pc) +% o.len;
+     return switch (o.h) {
++        .generic => blk: {
++            if (!kwemu.shared_x64_decode or !e.table) return null;
++            const form = jit.x87.form(o) orelse return null;
++            if (form.size == 0) return null;
++            // Packed forms don't contain their displacement. Use exactly
++            // the same immutable byte stream and next PC as x87.emit.
++            const raw: [*]const u8 = @ptrCast(jit.ops(e.cpu(), b).ptr + b.n);
++            const offset = o.imm & 0xfff;
++            const insn = ops.unpackGeneric(o, raw + offset) orelse return null;
++            const operand = ops.memOperand(insn, if (compat) next & 0xffff_ffff else next) orelse return null;
++            const segment = memorySegment(operand);
++            if (compat and segment != 0 and segment != 3 and segment != 4) return null;
++            var desc = operandDesc(operand, compat, form.size, form.write) orelse return null;
++            desc.x87_segment = segment;
++            break :blk desc;
++        },
+         .load_u, .load_s => operandDesc(o, compat, @as(u64, 1) << @as(u2, @truncate(o.aux >> 6)), false),
+         .store_r => operandDesc(o, compat, @as(u64, 1) << @as(u2, @truncate(o.aux >> 6)), true),
+         .store_i => operandDesc(ops.immediateMemAddress(o, next, compat), compat, o.sz >> 3, true),
+@@ -1653,7 +1674,7 @@ pub fn planMember(e: *Emit, o: []const Op, b: *const kwemu.Block) void {
+             rg_seen = 0;
+             continue;
+         }
+-        if (descOf(op, pc, compat)) |d| {
++        if (descOf(e, b, op, pc, compat)) |d| {
+             if (hoistPlan(ext, syms, d, compat, in_rg_loop, &rg_seen)) |hp| {
+                 ext.plan[k] = hp;
+             } else if (d.base == 16) {
+@@ -1783,9 +1804,11 @@ pub var hoist_count: struct { pre: u64 = 0, rg: u64 = 0 } = .{};
+ /// executor (generic ops, vector ops without host SIMD, 16-byte atomics
+ /// without inline stripes), or any op of a kind not listed in `inline_kinds`
+ /// (a kind added later counts as one until it is listed there). A generic
+-/// op counts as one also where x87.zig or mmx.zig compiles it inline. No
+-/// TLB check is reused across one.
++/// op counts as one unless it only uses a checked host operand.
+ pub fn barrier(e: *const Emit, op: Op) bool {
++    // jitX87, including its slow case, can only touch registers and
++    // the already translated operand. Handbacks leave compiled code.
++    if (kwemu.shared_x64_decode and e.table and op.h == .generic and jit.x87.form(op) != null) return false;
+     if (!inline_kind[@intFromEnum(op.h)]) return true;
+     if (!e.simd and (op.h == .load_v or op.h == .store_v or vec.isSimd(op.h))) return true;
+     return !v16_inline and isV16Atomic(op);
+@@ -1928,13 +1951,13 @@ pub fn loopPreheader(e: *Emit, b: *const kwemu.Block, o: []const Op) void {
+     var pc = b.pc;
+     for (o[0..@min(o.len, max_plan_ops)]) |op| {
+         defer pc = jit.nextPc(op, pc);
+-        if (descOf(op, pc, compat)) |d| {
++        if (descOf(e, b, op, pc, compat)) |d| {
+             if (rangeOf(syms, d, compat)) |r| {
+                 const invariant = r.base == 16 or written & cm.xbit(r.base) == 0;
+                 if (invariant and side <= @intFromBool(!d.write)) {
+                     addCand(&t.cands, &n_cand, r.base, r.off, d.size, d.write, true);
+                     if (d.size > 1) wide = true;
+-                    segs |= if (memorySegment(op) == 3) seg_ss else seg_ds;
++                    segs |= if ((d.x87_segment orelse memorySegment(op)) == 3) seg_ss else seg_ds;
+                 }
+             }
+         }
+@@ -2017,7 +2040,7 @@ pub fn beginRegion(e: *Emit, cpu: *kwemu.Cpu, rg: *const jc.Region, use: Use) vo
+         for (all[0..@min(all.len, max_plan_ops)]) |op| {
+             if (!jit.supported(op)) break;
+             defer pc = jit.nextPc(op, pc);
+-            if (descOf(op, pc, compat)) |d| {
++            if (descOf(e, b, op, pc, compat)) |d| {
+                 if (rangeOf(syms, d, compat)) |r| {
+                     if (r.base == 16 or written & cm.xbit(r.base) == 0)
+                         addCand(&t.cands, &n_cand, r.base, r.off, d.size, d.write, false);
+diff --git a/src/x64/jit/x87.zig b/src/x64/jit/x87.zig
+index 18ba0dcb..7e2d26f7 100644
+--- a/src/x64/jit/x87.zig
++++ b/src/x64/jit/x87.zig
+@@ -262,6 +262,9 @@ fn pointers(e: *Emit, at: At, f: Form, mo: Op) void {
+             base(e);
+             e.get(cm.l_t);
+         } else {
++            // A clustered translation leaves l_va at the beginning of
++            // the range, not necessarily at this instruction's operand.
++            if (jit.mem.clustered(e, at.k)) jit.mem.emitVaRaw(e, mo, cm.l_va);
+             base(e);
+             e.get(cm.l_va);
+         }

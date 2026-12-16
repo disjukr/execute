@@ -68,6 +68,10 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   when the shared decoder reuses it. Empty or evicted marks still use
   the original write-TLB and publication paths. Code bytes are checked
   on every block entry.
+- `0015` includes x87 operands in kwemu's memory-range checks for shared
+  blocks. It reads displacements from the pinned instruction bytes, keeps
+  segment and page checks, and records the precise data pointer in the
+  x87 environment even when several operands share a translation.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared
