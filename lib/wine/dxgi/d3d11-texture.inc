@@ -77,8 +77,9 @@ static HRESULT validate_texture2d_leaf(const D3D11_TEXTURE2D_DESC *desc,
     if (desc->Width>max_edge || desc->Height>max_edge || mips!=1 || desc->ArraySize!=1 ||
         !valid_color || desc->SampleDesc.Count!=1 ||
         desc->SampleDesc.Quality ||
-        (desc->Usage!=D3D11_USAGE_DEFAULT && !(sampled && desc->Usage==D3D11_USAGE_IMMUTABLE)) ||
-        desc->CPUAccessFlags || desc->MiscFlags ||
+        (desc->Usage!=D3D11_USAGE_DEFAULT && !(sampled &&
+            (desc->Usage==D3D11_USAGE_IMMUTABLE || desc->Usage==D3D11_USAGE_DYNAMIC))) ||
+        (desc->CPUAccessFlags && desc->Usage!=D3D11_USAGE_DYNAMIC) || desc->MiscFlags ||
 #ifdef EXECUTE_D3D11_RTV_FIXTURE
         (desc->BindFlags && !render_target && !sampled)
 #else
@@ -136,7 +137,7 @@ HRESULT WINAPI ExecuteDxgiCreateD3D11Texture2D(IDXGIDevice *device,const D3D11_T
     if (!out) return S_FALSE; // Validate only, no allocation or GPU submission.
     const DXGI_SURFACE_DESC native_desc={desc->Width,desc->Height,desc->Format,desc->SampleDesc};
     IDXGISurface *surface=NULL;
-    if (FAILED(hr=create_surface_texture(device,&native_desc,FALSE,
+    if (FAILED(hr=create_surface_texture(device,&native_desc,desc->Usage==D3D11_USAGE_DYNAMIC,
             !!(desc->BindFlags&D3D11_BIND_RENDER_TARGET),FALSE,&surface))) return hr;
     if (initial && FAILED(hr=ExecuteDxgiUploadD3D11Texture2D(device,surface,desc,initial)))
     {

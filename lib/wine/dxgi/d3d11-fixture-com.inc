@@ -448,9 +448,9 @@ static void WINAPI d3d_context_CopySubresourceRegion1(ID3D11DeviceContext4 *ifac
 #endif
 
 #ifdef EXECUTE_D3D11_READBACK_FIXTURE
-/* Only issued STAGING CPU_READ textures from this exact owner. The
- * published guest pointer is valid until Unmap or final COM Release. */
-static struct browser_surface *retain_readback_texture(ID3D11DeviceContext *iface,
+/* Only CPU-accessible textures issued by this context's device. The guest
+ * pointer is valid until Unmap or final COM Release. */
+static struct browser_surface *retain_cpu_texture(ID3D11DeviceContext *iface,
         ID3D11Resource *resource)
 {
     struct browser_device *device=d3d_context_impl(iface)->device;
@@ -458,7 +458,8 @@ static struct browser_surface *retain_readback_texture(ID3D11DeviceContext *ifac
     wined3d_mutex_lock();
     if (!!find_browser_device(&device->iface))
         for (struct browser_surface *s=device->surfaces;s;s=s->next)
-            if (s->readback && resource==(ID3D11Resource *)&s->texture_iface &&
+            if ((s->readback || (s->staging && s->texture_desc.Usage==D3D11_USAGE_DYNAMIC)) &&
+                resource==(ID3D11Resource *)&s->texture_iface &&
                 s->texture_iface.lpVtbl==&d3d_texture_vtbl)
             {
                 if (retain_copy_surface_locked(s)) result=s;
@@ -473,14 +474,29 @@ static HRESULT WINAPI d3d_context_Map(ID3D11DeviceContext *iface,ID3D11Resource 
     if (!mapped) return E_INVALIDARG;
     *mapped=(D3D11_MAPPED_SUBRESOURCE){0};
 #ifdef EXECUTE_ATLAS_DRAW
-    if (!index && !flags && (mode==D3D11_MAP_WRITE_DISCARD || mode==D3D11_MAP_WRITE_NO_OVERWRITE))
-        return map_vertices(iface,resource,mode,mapped);
+    if (!index && !flags && (mode==D3D11_MAP_WRITE_DISCARD || mode==D3D11_MAP_WRITE_NO_OVERWRITE)) {
+        HRESULT hr=map_vertices(iface,resource,mode,mapped);
+        if (SUCCEEDED(hr) || mode!=D3D11_MAP_WRITE_DISCARD) return hr;
+        struct browser_surface *s=retain_cpu_texture(iface,resource);
+        if (!s) return E_INVALIDARG;
+        if (s->texture_desc.Usage==D3D11_USAGE_DYNAMIC) {
+            /* Unmap snapshots the upload before releasing busy. The next
+             * DISCARD can reuse this allocation even with GPU work pending. */
+            if (InterlockedCompareExchange(&s->busy,1,0)) hr=DXGI_ERROR_INVALID_CALL;
+            else {
+                *mapped=(D3D11_MAPPED_SUBRESOURCE){s->staging,s->pitch,s->pitch*s->desc.Height};
+                hr=S_OK;
+            }
+        }
+        IDXGISurface_Release(&s->iface);
+        return hr;
+    }
 #endif
     if (index || (mode!=D3D11_MAP_READ && mode!=D3D11_MAP_WRITE && mode!=D3D11_MAP_READ_WRITE)) return E_INVALIDARG;
     if (flags) return DXGI_ERROR_UNSUPPORTED;
-    struct browser_surface *s=retain_readback_texture(iface,resource);
+    struct browser_surface *s=retain_cpu_texture(iface,resource);
     if (!s) return E_INVALIDARG;
-    if (!s->staging && mode!=D3D11_MAP_READ) { IDXGISurface_Release(&s->iface);return E_INVALIDARG; }
+    if (!s->readback || (!s->staging && mode!=D3D11_MAP_READ)) { IDXGISurface_Release(&s->iface);return E_INVALIDARG; }
     HRESULT hr=DXGI_ERROR_INVALID_CALL;
     if (!InterlockedCompareExchange(&s->busy,2,0))
     {
@@ -514,9 +530,10 @@ static void WINAPI d3d_context_Unmap(ID3D11DeviceContext *iface,ID3D11Resource *
 #ifdef EXECUTE_ATLAS_DRAW
     if (!index && unmap_vertices(iface,resource)) return;
 #endif
-    struct browser_surface *s=index ? NULL : retain_readback_texture(iface,resource);
+    struct browser_surface *s=index ? NULL : retain_cpu_texture(iface,resource);
     if (!s) return;
-    if (InterlockedCompareExchange(&s->busy,2,4)==4)
+    if (s->texture_desc.Usage==D3D11_USAGE_DYNAMIC) surface_unmap(&s->iface);
+    else if (InterlockedCompareExchange(&s->busy,2,4)==4)
     {
         heap_free(s->readback_pixels);
         s->readback_pixels=NULL;

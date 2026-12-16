@@ -9,6 +9,37 @@
 
 #include "d3d12-probe.h"
 
+static void check_dynamic_texture(ID3D11Device *device,ID3D11DeviceContext *ctx)
+{
+    D3D11_TEXTURE2D_DESC desc={257,133,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DYNAMIC,
+        D3D11_BIND_SHADER_RESOURCE,D3D11_CPU_ACCESS_WRITE};
+    ID3D11Texture2D *texture;
+    ID3D11ShaderResourceView *view;
+    ID3D11Resource *res;
+    D3D11_MAPPED_SUBRESOURCE mapped,bad;
+    CHECK(ID3D11Device_CreateTexture2D(device,&desc,NULL,NULL)==S_FALSE);
+    CHECK(ID3D11Device_CreateTexture2D(device,&desc,NULL,&texture)==S_OK);
+    res=(ID3D11Resource *)texture;
+    CHECK(ID3D11Device_CreateShaderResourceView(device,res,NULL,&view)==S_OK);
+    CHECK(FAILED(ID3D11DeviceContext_Map(ctx,res,0,D3D11_MAP_READ,0,&bad)) && !bad.pData);
+    CHECK(FAILED(ID3D11DeviceContext_Map(ctx,res,0,D3D11_MAP_WRITE_NO_OVERWRITE,0,&bad)) && !bad.pData);
+    CHECK(FAILED(ID3D11DeviceContext_Map(ctx,res,1,D3D11_MAP_WRITE_DISCARD,0,&bad)) && !bad.pData);
+    for (UINT i=0;i<2;i++) {
+        CHECK(ID3D11DeviceContext_Map(ctx,res,0,D3D11_MAP_WRITE_DISCARD,0,&mapped)==S_OK);
+        CHECK(mapped.pData && mapped.RowPitch>=desc.Width*4 && mapped.DepthPitch>=desc.Height*mapped.RowPitch);
+        CHECK(FAILED(ID3D11DeviceContext_Map(ctx,res,0,D3D11_MAP_WRITE_DISCARD,0,&bad)) && !bad.pData);
+        for (UINT y=0;y<desc.Height;y++) {
+            UINT *row=(UINT *)((BYTE *)mapped.pData+y*mapped.RowPitch);
+            for (UINT x=0;x<desc.Width;x++) row[x]=0xff123456u+x+2*y+i;
+        }
+        ID3D11DeviceContext_Unmap(ctx,res,0);
+    }
+    CHECK(!ID3D11ShaderResourceView_Release(view));
+    CHECK(!ID3D11Texture2D_Release(texture));
+    desc.CPUAccessFlags=0;
+    CHECK(FAILED(ID3D11Device_CreateTexture2D(device,&desc,NULL,&texture)) && !texture);
+}
+
 static void check_context(ID3D11Device *device,ID3D11DeviceContext *ctx)
 {
     D3D11_BUFFER_DESC bd={6,D3D11_USAGE_DYNAMIC,D3D11_BIND_INDEX_BUFFER,D3D11_CPU_ACCESS_WRITE};
@@ -174,6 +205,7 @@ void start(void)
     ID3D10Device_ClearState(ten);
     ID3D11DeviceContext_VSGetConstantBuffers(ctx,0,1,&bound);
     CHECK(!bound);
+    check_dynamic_texture(eleven,ctx);
     check_context(eleven,ctx);
     check_window(eleven,ctx);
     ID3D11DeviceContext_Release(ctx);
