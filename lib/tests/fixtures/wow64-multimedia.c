@@ -101,6 +101,19 @@ static void waveform(void)
     CloseHandle(arrived);
 }
 
+/* Read from the other thread's current position before seeking and
+ * taking a new read window for this worker. */
+static DWORD WINAPI share_file(void *file)
+{
+    BYTE value;
+    DWORD n;
+    if (!ReadFile(file,&value,1,&n,NULL) || n!=1 || value!=4096%251) return 1;
+    if (SetFilePointer(file,120,NULL,FILE_BEGIN)!=120) return 2;
+    for (unsigned i=0;i<10;i++)
+        if (!ReadFile(file,&value,1,&n,NULL) || n!=1 || value!=120+i) return 3;
+    return 0;
+}
+
 /* Exercise both small reads from a shared snapshot and a short read at
  * EOF. The synchronous gate must still consult the provider on writes. */
 static void file_io(void)
@@ -113,11 +126,20 @@ static void file_io(void)
         if (!ReadFile(file,data+4095,4,&n,NULL) || n!=4 ||
             data[4095]!=i*4%251 || data[4098]!=(i*4+3)%251) ExitProcess(40);
     }
+    HANDLE thread=CreateThread(NULL,0,share_file,file,0,NULL);
+    DWORD code;
+    if (!thread || WaitForSingleObject(thread,20000)!=WAIT_OBJECT_0 ||
+        !GetExitCodeThread(thread,&code) || code || !CloseHandle(thread)) ExitProcess(45);
+    if (SetFilePointer(file,0,NULL,FILE_CURRENT)!=130 ||
+        !ReadFile(file,data,1,&n,NULL) || n!=1 || data[0]!=130) ExitProcess(46);
     if (SetFilePointer(file,24999,NULL,FILE_BEGIN)!=24999 ||
         !ReadFile(file,data,4,&n,NULL) || n!=1 || data[0]!=24999%251 ||
         !ReadFile(file,data,4,&n,NULL) || n) ExitProcess(41);
     n=123;
     if (WriteFile(file,data,1,&n,NULL) || GetLastError()!=ERROR_ACCESS_DENIED || n) ExitProcess(43);
+    /* Close with unread data in this thread's read window. */
+    if (SetFilePointer(file,0,NULL,FILE_BEGIN) ||
+        !ReadFile(file,data,1,&n,NULL) || n!=1 || data[0]) ExitProcess(47);
     if (!CloseHandle(file) || ReadFile(file,data,1,&n,NULL) ||
         GetLastError()!=ERROR_INVALID_HANDLE || n) ExitProcess(44);
 }
