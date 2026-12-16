@@ -67,6 +67,17 @@ jobs:
         working-directory: lib
         run: npm pack --foreground-scripts --pack-destination "$RUNNER_TEMP"
 
+      - name: Verify packaged runtime files
+        working-directory: lib
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          node --test tests/release-files.mjs
+          unpacked=$(mktemp -d)
+          tar -xzf "$RUNNER_TEMP/disjukr-execute-$VERSION.tgz" -C "$unpacked" --strip-components=1
+          node release-files.js --verify "$unpacked"
+          (cd "$unpacked" && sha256sum -c dist/SHA256SUMS)
+
       - name: Publish tagged release
         env:
           VERSION: ${{ steps.release.outputs.version }}

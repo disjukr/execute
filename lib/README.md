@@ -1,6 +1,31 @@
 # @disjukr/execute
 
-A Solid 2 desktop for running Windows executables in the browser. Run `pnpm dev` from `lib/` to open the file-picker demo.
+A Solid 2 desktop for running Windows executables in the browser.
+
+**Why are there DLLs in this package?** A Windows program imports functions
+by library name and sometimes by ordinal. For example, a call to
+`user32.dll!CreateWindowExW` needs the Windows calling convention, pointers
+and structures. Execute builds Windows PE images that supply those entry
+points. Its loader maps the images into **guest memory** in a browser worker.
+The CPU emulator runs the guest instructions. Execute translates supported
+window operations into browser UI. See the [file inventory and sources](#runtime-files)
+and [verification instructions](#verify-a-release).
+
+There are no `preinstall`, `install` or `postinstall` hooks. The optional
+[asset copier](https://github.com/disjukr/execute/blob/main/lib/bin/copy-assets.js)
+is a Node command you run explicitly. It copies static files and license
+notices to the directory you specify. It never runs an EXE, registers a DLL
+or installs a driver on your computer.
+
+**Only run programs you trust.** Start with `memoryFileSystem`. File, registry
+and other providers expose the capabilities the embedding page grants.
+A provider connected to a real machine can expose private data and allow a
+guest to change files or settings. The emulator is not a security boundary
+for untrusted code.
+
+## Quick start
+
+Run `pnpm dev` from `lib/` in the source repository to open the file-picker demo.
 
 ```sh
 pnpm add @disjukr/execute solid-js@2 @solidjs/web@2
@@ -90,13 +115,13 @@ Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-## Network adapter (interface only)
+## Network adapter
 
-`ExecuteDesktop` accepts an optional `network: ExecuteNetwork` prop. It is not called yet: the current Wine port does not implement Winsock networking. A future adapter can resolve host names, dial outbound TCP and open ephemeral UDP sockets through a host-provided transport.
+`ExecuteDesktop` accepts an optional `network: ExecuteNetwork` prop. The runtime does not call this adapter yet. The 32-bit Winsock implementation handles local socket state within the guest process and has no host network transport. A future adapter can resolve host names, dial outbound TCP and open ephemeral UDP sockets through a host-provided transport.
 
 Numeric IPv6 addresses may include a backend-supported zone suffix (for example, `fe80::1%3`). A TCP connection exposes readable and writable byte streams. Closing the writer sends FIN but does not stop the reader; reader EOF does not close the writer. Closing the connection or aborting its signal closes both. UDP preserves datagram boundaries and returns the sender's address on receive. UDP backends can expose `maxPayload` in bytes and must reject oversize sends; successful sends do not confirm delivery. No listening, privileged binding, or Unix-domain sockets are part of this interface.
 
-### Registry provider
+## Registry provider
 
 `ExecuteDesktop` accepts an optional `registry: ExecuteRegistry` for reading
 explicitly supplied registry data. The provider's `hasKey` and `readValue`
@@ -126,10 +151,7 @@ pending entries. Changes made outside the guest during an enumeration can
 be visible on the next page or restart. Leave the batch methods undefined
 to query the provider at every index.
 
-## License
-
-Original Execute code is MIT-licensed. The distributed `process.wasm` is GPL-3.0-only and `process-server.wasm` is LGPL-2.1-or-later. The Vulkan guest DLL and SPIR-V translator use unkernel's GPL-2.0-or-later code. The package includes component notices and license texts in `dist/licenses/`.
-
+## Graphics and Windows API coverage
 
 AMD64 launches also bundle partial implementations of `comctl32.dll`, `comdlg32.dll`,
 `propsys.dll`, `combase.dll`, `ole32.dll`, `dxgi.dll`, and `d3d9.dll`.
@@ -175,7 +197,7 @@ guest-side hashing with SymCrypt. Kernel32 and KernelBase expose additional Wine
 synchronization and mapping functions backed by the guest kernel. To look up
 coverage for a specific application, run the [AMD64 import audit](../dev/README.md#auditing-amd64-guest-dlls).
 
-### Package DLL search
+## Package DLL search
 
 Pass optional `dllSearch.packageCandidates` to `Execute` when your embedding
 application knows the package graph for a guest app:
@@ -204,10 +226,10 @@ Explicit DLL paths still use the filesystem. Failed reads and invalid DLLs
 are reported rather than silently falling back.
 Reusing an already loaded DLL and substituting the API Set contract name still
 happen before file search. This is a browser subset of Windows DLL search;
-it does not add `PATH` lookup, Windows search-policy APIs/flags, MSIX
-registration, or package identity/activation APIs.
+the search callback alone does not register a package or grant an app
+identity. Use `packageData` for a registered executable.
 
-### API set namespace
+## API set namespace
 
 The optional `apiSetSchema: Uint8Array` prop supplies the raw v6 `.apiset`
 namespace from `apisetschema.dll` (not the full PE file). AMD64 processes use its
@@ -222,3 +244,122 @@ must be at most 1 MiB. The schema does not provide DLL binaries, which still
 come from the guest file system, or add package activation or WinRT support.
 
 Portions of this software are copyright © 2025 The FreeType Project (https://freetype.org). All rights reserved. See `dist/assets/directwrite/FTL.TXT` for the FreeType license.
+
+## Runtime files
+
+The [build script](https://github.com/disjukr/execute/blob/main/lib/build.js)
+compiles the guest libraries from Execute and pinned upstream sources.
+These are partial Windows API implementations. A familiar filename identifies
+an ABI that the guest expects. The npm package contains no DLLs copied from
+a Windows installation. An embedding app can separately supply Windows files
+or application dependencies through its own file system.
+
+### Guest DLLs, driver interface and bootstrap
+
+The table gives the build or implementation directory for each image.
+Within `lib/wine/dlls/` start with the matching `.c` and `.def` files and
+`build.js`, which selects functions from `vendor/wine/dlls/`. The
+`i386-` prefix distinguishes 32-bit implementations on disk. The loader
+uses the usual Windows names inside the guest. All other PE files here
+are AMD64, including the bootstrap used for 32-bit launches. Subdirectories
+hold alternative providers selected by the runtime.
+
+<!-- runtime-files -->
+| Files in `dist/assets/` | Purpose | Source under `lib/wine/` |
+| --- | --- | --- |
+| `kernelbase.dll`, `kernelbase-936.dll`, `kernelbase-949.dll`, `kernelbase-950.dll` | Win32 file, thread, locale and resource APIs. The default image uses CP932. The variants use GBK, Korean and Big5 code pages. | `dlls/kernelbase.c` |
+| `ucrtbase.dll` | C runtime, including allocation, strings, conversions, math and process startup. | `dlls` |
+| `user32.dll`, `gdi32.dll` | Windows, messages and input, device contexts, bitmaps, drawing and fonts. | `dlls` |
+| `comctl32.dll`, `comdlg32.dll` | Common controls and file dialogs. | `comctl32-capsule`, `file-dialog` |
+| `dwmapi.dll`, `uxtheme.dll` | Window composition attributes, frame metrics and themed controls. | `dlls` |
+| `gdiplus.dll` | GDI+ bitmap, text and drawing operations. | `dlls/gdiplus.c` |
+| `dwrite.dll`, `directwrite/dwrite.dll` | DirectWrite text analysis and fonts. The larger provider includes Wine DirectWrite and FreeType for font files and glyph outlines. | `dlls/dwrite.c`, `dlls/dwrite` |
+| `imm32.dll`, `msctf.dll`, `usp10.dll` | Input methods, Text Services Framework and script shaping. | `dlls` |
+| `bcp47langs.dll`, `elscore.dll`, `icu.dll` | Language tags and fallback, script recognition and Unicode processing. | `dlls`, `icu` |
+| `uiautomationcore.dll` | Accessibility provider for guest windows. | `dlls` |
+| `winspool.drv` | User-mode queries for the default printer and printer driver profile. | `print` |
+| `shell32.dll`, `shlwapi.dll`, `shcore.dll` | Shell folders and items, paths and URLs, streams and display helpers. | `dlls` |
+| `propsys.dll` | Property keys, property stores and PROPVARIANT operations. | `property-system` |
+| `ole32.dll`, `combase.dll`, `wintypes.dll` | COM apartments, WinRT activation, object lifetime and runtime type names. | `winrt` |
+| `oleaut32.dll`, `atl.dll` | Automation strings, VARIANTs, SAFEARRAYs and COM pointer helpers. | `dlls` |
+| `coremessaging.dll` | Dispatcher queues for guest UI threads. | `dlls/coremessaging.c` |
+| `rpcrt4.dll` | RPC runtime helpers including UUID conversion. | `dlls` |
+| `sechost.dll`, `secur32.dll` | Security descriptor parsing and account-name queries. | `dlls` |
+| `profapi.dll`, `userenv.dll` | User profile paths, environment and profile type queries. | `dlls` |
+| `psapi.dll`, `wtsapi32.dll` | Guest process and module information and session process enumeration. | `dlls` |
+| `cfgmgr32.dll`, `powrprof.dll` | Device interface queries, power settings and notification registration. | `dlls` |
+| `slc.dll`, `gameux.dll` | Product policy queries and Game Explorer COM interfaces. | `dlls` |
+| `version.dll`, `cabinet.dll` | Version resources and Cabinet archive inspection and decompression. | `dlls` |
+| `bcrypt.dll`, `cryptsp.dll`, `crypt32.dll` | Cryptographic primitives and hash contexts, binary and text conversions. | `dlls` |
+| `iertutil.dll`, `urlmon.dll` | URI handling and MIME type detection. | `dlls/urlmon-build.js` |
+| `winmm.dll` | PlaySound and sndPlaySound waveform playback. | `dlls` |
+| `dinput8.dll`, `xinput1_4.dll`, `xinput9_1_0.dll` | DirectInput and XInput interfaces for guest input devices. | `dlls` |
+| `ddraw.dll`, `d3d8.dll`, `d3d9.dll`, `opengl32.dll` | DirectDraw, legacy Direct3D and OpenGL entry points backed by the browser graphics implementation. | `d3d9` |
+| `dxgi.dll`, `dcomp.dll` | Adapter and surface discovery and DirectComposition objects. | `dxgi`, `dlls/dcomp.c` |
+| `d3d11/dxgi.dll`, `d3d11/dcomp.dll`, `d3d11/d2d1.dll` | WebGPU-backed swap chains, composition surfaces and Direct2D drawing. | `dxgi` |
+| `d3d11/d3d10.dll`, `d3d11/d3d11.dll`, `d3d11/d3d12.dll` | Direct3D device entry points, resources and command submission. | `dxgi` |
+| `vulkan-1.dll` | Vulkan entry points and command encoding from unkernel's driver. | `vulkan` |
+| `wow64host.exe` | AMD64 guest bootstrap that loads the x86 executable and handles 32/64-bit transitions. | `wow64/host.c` |
+| `i386-kernel32.dll`, `i386-advapi32.dll` | 32-bit module, thread, memory, file and registry interfaces. | `wow64` |
+| `i386-msvcrt.dll` | 32-bit C runtime, including allocation, conversions and exception unwinding. | `wow64/msvcrt.c` |
+| `i386-user32.dll`, `i386-gdi32.dll` | 32-bit window messages, controls and drawing. | `wow64` |
+| `i386-shell32.dll`, `i386-shfolder.dll`, `i386-shlwapi.dll`, `i386-version.dll` | 32-bit shell operations, special folders, paths and file versions. | `wow64`, `dlls` |
+| `i386-ole32.dll`, `i386-rpcrt4.dll` | 32-bit COM and UUID conversion. | `wow64` |
+| `i386-d3d9.dll`, `i386-dinput8.dll` | 32-bit Direct3D 9 rendering and DirectInput. | `d3d9`, `dlls` |
+| `i386-dsound.dll`, `i386-winmm.dll`, `i386-openal32.dll` | DirectSound, waveform and MIDI playback, timers and OpenAL voices. | `wow64` |
+| `i386-iphlpapi.dll`, `i386-ws2_32.dll`, `i386-wininet.dll` | Offline adapter discovery, process-local IPv4 sockets and WinINet handles. These do not open host network connections. | `wow64` |
+
+### WebAssembly, browser workers and data
+
+| Files in `dist/assets/` | Purpose | Source under `lib/` |
+| --- | --- | --- |
+| `process.wasm`, `process-server.wasm` | Emulate the guest CPU with kwemu, dispatch Wine system calls and share guest objects and synchronization across workers. | `process`, `kwemu`, `wine/server` |
+| `d3d9-dxt.wasm` | Decode compressed texture blocks. | `wine/d3d9` |
+| `kwvk-naga.wasm` | Translate SPIR-V shaders for WebGPU with Naga. | `wine/vulkan` |
+| `run.js`, `process-worker.js`, `server-worker.js`, `threads.js`, `process-services.js` | Load PE files, start workers and route requests between guest code and the browser. | `browser`, `build.js` |
+| `amd64-imports.js`, `wow64-imports.js`, `api-set-schema.js`, `pe.js` | Resolve DLL imports, API sets and PE architecture. | `wine/spec.js`, `wine/wow64`, `browser` |
+| `shell-watch-broker.js` | Forward directory changes from the supplied file system. | `browser/shell-watch-broker.ts` |
+| `gdiplus-text.js` | Measure and draw text for GDI+. | `browser/gdiplus-text.js` |
+| `d3d9-broker.js`, `d3d11/dxbc-worker.js`, `d3d11/sm4.js`, `vulkan.js` | Process draw commands and translate shaders for browser graphics APIs. | `browser/graphics`, `wine/dxgi`, `wine/vulkan` |
+| `webaudio-tinysynth.min.js` | Render MIDI in Web Audio. Copied from the webaudio-tinysynth dependency in pnpm-lock.yaml. | `build.js` |
+| `directwrite/FTL.TXT` | FreeType license for the font provider. | `wine/dlls/dwrite` |
+<!-- /runtime-files -->
+
+The optional Iridia shader compiler is supplied separately by the hosting
+site. If present, the DXBC worker checks its SHA-256 against the list in
+`lib/browser/graphics/dxbc-worker.js` before use. It is outside the npm
+archive and its checksum list.
+
+### Verify a release
+
+1. Choose the exact package version. Its Git tag is `lib-v` followed by that
+   version. The tag pins [Wine](https://github.com/wine-mirror/wine),
+   [unkernel](https://github.com/pithings/unkernel) and
+   [FreeType](https://github.com/freetype/freetype) as Git submodules.
+   The local kwemu patches are in `lib/kwemu/patches/`. The
+   [publish workflow](https://github.com/disjukr/execute/blob/main/.github/workflows/publish-lib.yml)
+   builds from the tag and packs `lib/`. Component licenses are in `dist/licenses/`.
+2. Check the npm tarball's SHA-512 integrity against your trusted lockfile.
+   For individual files, the package includes `dist/SHA256SUMS`. Compare it
+   with the checksum list for that exact build on the
+   [releases page](https://github.com/disjukr/execute/releases).
+   A checksum list shipped in the same archive can detect a changed file
+   but cannot authenticate the archive on its own. A local rebuild may
+   produce different bytes.
+3. From the project containing `node_modules`, use these commands to check the
+   files and identify the source without executing any guest binary.
+
+```sh
+(cd node_modules/@disjukr/execute && sha256sum -c dist/SHA256SUMS)
+version=$(node -p "require('./node_modules/@disjukr/execute/package.json').version")
+git clone --branch "lib-v$version" --recurse-submodules https://github.com/disjukr/execute.git execute-source
+git -C execute-source submodule status
+```
+
+Inside `node_modules/@disjukr/execute` on macOS, use `shasum -a 256 -c dist/SHA256SUMS`. On Windows, use
+`Get-FileHash .\dist\assets\user32.dll -Algorithm SHA256` in PowerShell
+to check one file against the corresponding entry.
+
+## License
+
+Original Execute code is MIT-licensed. The distributed `process.wasm` is GPL-3.0-only and `process-server.wasm` is LGPL-2.1-or-later. The Vulkan guest DLL and SPIR-V translator use unkernel's GPL-2.0-or-later code. The package includes component notices and license texts in `dist/licenses/`.

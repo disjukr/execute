@@ -19,6 +19,7 @@
   },
   "files": [
     "dist/assets",
+    "dist/SHA256SUMS",
     "dist/index.js",
     "dist/style.css",
     "dist/licenses",
@@ -29,7 +30,7 @@
     "dev": "node build.js dist && vite",
     "build": "node build.js dist",
     "test": "node build.js ../build/windows-tests --with-tests && node tests/check.mjs ../build/windows-tests",
-    "prepack": "node build.js dist",
+    "prepack": "node build.js dist && node release-files.js --write",
     "test:desktop": "node tests/desktop.mjs",
     "test:directory-watch": "node --test tests/directory-watches.mjs && node tests/directory-watch-browser.mjs",
     "check": "tsc --noEmit -p tsconfig.json"
