@@ -1,6 +1,6 @@
 import { withAppSdkDispatcher } from "./package-dispatcher";
 import { attachDirectoryWatchHost } from "./directory-watch-transport.ts";
-import { prepareApiSetSchema } from "./api-set-schema.js";
+import { guestApiSet } from "./api-set-schema.js";
 import type { ExecuteDllSearch } from "./dll-search";
 import { prepareLaunch, type LaunchSpec } from "./launch-spec";
 import { guestFiles } from "./guest-files";
@@ -138,7 +138,7 @@ export async function runExecutable(
     );
   }
   // Keep the launch input stable even if reading the executable is asynchronous.
-  const schema = apiSetSchema === undefined ? undefined : prepareApiSetSchema(apiSetSchema);
+  const schema = apiSetSchema === undefined ? undefined : guestApiSet(apiSetSchema);
   const { path, cwd, commandLine, packageData } = prepareLaunch(spec);
   const base = new URL(assetsURL, document.baseURI);
   if (!base.pathname.endsWith("/")) base.pathname += "/";

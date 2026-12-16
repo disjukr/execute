@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import type { IncomingMessage } from "node:http";
 import { test } from "node:test";
-import { authorized, drivePath, extractApiSet, guestApiSet, registryPathInRoot } from "./windows-host.ts";
+import { authorized, drivePath, extractApiSet, registryPathInRoot } from "./windows-host.ts";
+import { guestApiSet as prepareGuestSchema } from "../lib/browser/api-set-schema.js";
+
+const guestApiSet = (schema: Buffer) => Buffer.from(prepareGuestSchema(schema));
 
 test("package runtime uses Wine's host without changing shared API-set values", () => {
   const name = "api-ms-win-appmodel-runtime-l1-1-7";
@@ -25,6 +28,19 @@ test("package runtime uses Wine's host without changing shared API-set values", 
   assert.deepEqual(result.subarray(60, 240), original.subarray(60));
   assert.equal(original.readUInt32LE(44), 60);
   assert.deepEqual(guestApiSet(result), result);
+
+  // A host or a package may have supplied a different default provider.
+  const custom = Buffer.from(original);
+  custom.write("custom.appcore.dll", 180, "utf16le");
+  const scoped = Buffer.concat([Buffer.from([0]), custom, Buffer.from([0])]);
+  assert.deepEqual(guestApiSet(scoped.subarray(1, 1 + custom.length)), custom);
+  const full = Buffer.alloc(1024 * 1024);
+  original.copy(full);
+  full.writeUInt32LE(full.length, 4);
+  assert.throws(() => guestApiSet(full), /exceeds 1 MiB/);
+  const bad = Buffer.from(original);
+  bad.writeUInt32LE(244, 44);
+  assert.throws(() => guestApiSet(bad), /Invalid API set schema/);
 });
 
 for (const [name,provider,guest] of [

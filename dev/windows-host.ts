@@ -8,7 +8,6 @@ import { createInterface } from "node:readline";
 import { pipeline } from "node:stream/promises";
 import type { Plugin } from "vite";
 import type { ExecuteWindowsPackageData } from "../lib/browser/launch-spec.ts";
-import { prepareApiSetSchema } from "../lib/browser/api-set-schema.js";
 import { wineGuiDllName, wineGuiDlls } from "./windows-host-wine.ts";
 
 const endpoint = "/__execute_windows_host";
@@ -121,39 +120,6 @@ function windowsHelper(script: string, systemRoot: string) {
   };
 }
 
-// Route contracts to their guest implementations in KernelBase, GDI32 and Shell32.
-// Preserve explicit DLL paths and importer-specific entries.
-export function guestApiSet(schema: Buffer) {
-  let bytes = Buffer.from(prepareApiSetSchema(schema));
-  const u32 = (offset: number) => bytes.readUInt32LE(offset);
-  const text = (field: number) => bytes.toString("utf16le", u32(field), u32(field) + u32(field + 4));
-  for (let i = 0; i < u32(12); ++i) {
-    const entry = u32(16) + i * 24;
-    if (!u32(entry + 20)) continue;
-    const contract = text(entry + 4).toLowerCase();
-    const target = u32(entry + 16) + 12;
-    const provider = text(target).toLowerCase();
-    let replacement: string;
-    if (/^api-ms-win-appmodel-runtime-l1-1-\d+$/.test(contract) && provider === "kernel.appcore.dll")
-      replacement = "kernelbase.dll";
-    else if (contract === "ext-ms-win-gdi-internal-uap-init-l1-1-0" && provider === "gdi32full.dll")
-      replacement = "gdi32.dll";
-    else if (/^ext-ms-win-shell32-shellfolders-l1-1-\d+$/.test(contract) && provider === "windows.storage.dll")
-      replacement = "shell32.dll";
-    else continue;
-    // Both the value table and the target string may be shared.
-    const host = Buffer.from(replacement, "utf16le");
-    const offset = (bytes.length + 3) & ~3;
-    const values = Buffer.from(bytes.subarray(target - 12, target - 12 + u32(entry + 20) * 20));
-    values.writeUInt32LE(offset + values.length, 12);
-    values.writeUInt32LE(host.length, 16);
-    bytes.writeUInt32LE(offset, entry + 16);
-    bytes.writeUInt32LE(offset + values.length + host.length, 4);
-    bytes = Buffer.concat([bytes, Buffer.alloc(offset - bytes.length), values, host]);
-  }
-  return bytes;
-}
-
 export function extractApiSet(image: Buffer) {
   function u16(offset: number) { return image.readUInt16LE(offset); }
   function u32(offset: number) { return image.readUInt32LE(offset); }
@@ -216,7 +182,7 @@ export function windowsHostPlugin(): Plugin {
       }
       const script = await readFile(join(server.config.root, "dev", "windows-host.ps1"), "utf8");
       const helper = windowsHelper(script, systemRoot);
-      const apiSet = guestApiSet(extractApiSet(await readFile(win32.join(systemRoot, "System32", "apisetschema.dll"))));
+      const apiSet = extractApiSet(await readFile(win32.join(systemRoot, "System32", "apisetschema.dll")));
       const secret = randomBytes(32).toString("base64url");
       const token = Buffer.from("Bearer " + secret);
       const http = server.httpServer;

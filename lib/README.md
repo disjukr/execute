@@ -194,8 +194,11 @@ registration, or package identity/activation APIs.
 The optional `apiSetSchema: Uint8Array` prop supplies the raw v6 `.apiset`
 namespace from `apisetschema.dll` (not the full PE file). AMD64 processes use its
 contract-to-DLL mappings in place of the built-in Wine table, including for
-delay imports, forwarders and `LoadLibrary`. New child processes inherit the
-same override; 32-bit guest behavior is unchanged. Omit the prop to keep the
+delay imports, forwarders and `LoadLibrary`. For the appmodel runtime, GDI UAP
+initialization and Shell Folders contracts, Execute routes the corresponding
+Windows default providers to its KernelBase, GDI32 and Shell32. Importer-specific
+mappings and explicit DLL paths stay intact. Child processes inherit the
+same override. 32-bit guest behavior is unchanged. Omit the prop to keep the
 Wine default. Invalid or unsupported data fails the launch; the namespace
 must be at most 1 MiB. The schema does not provide DLL binaries, which still
 come from the guest file system, or add package activation or WinRT support.
