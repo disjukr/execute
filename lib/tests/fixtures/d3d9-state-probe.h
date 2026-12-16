@@ -279,6 +279,34 @@ static void check_d3d9_fullscreen(IDirect3DDevice9 *dev,HWND hwnd,D3DDISPLAYMODE
     if (client.right!=before.right || client.bottom!=before.bottom) ExitProcess(993);
 }
 
+static void check_d3d9_events(IDirect3DDevice9 *dev)
+{
+    IDirect3DQuery9 *q,*second;
+    IDirect3DDevice9 *owner;
+    if (IDirect3DDevice9_CreateQuery(dev,D3DQUERYTYPE_EVENT,NULL) ||
+        IDirect3DDevice9_CreateQuery(dev,D3DQUERYTYPE_OCCLUSION,NULL)!=D3DERR_NOTAVAILABLE ||
+        IDirect3DDevice9_CreateQuery(dev,D3DQUERYTYPE_EVENT,&q) ||
+        IDirect3DDevice9_CreateQuery(dev,D3DQUERYTYPE_EVENT,&second) ||
+        IDirect3DQuery9_GetType(q)!=D3DQUERYTYPE_EVENT || IDirect3DQuery9_GetDataSize(q)!=sizeof(BOOL) ||
+        IDirect3DQuery9_GetDevice(q,&owner) || owner!=dev || !IDirect3DDevice9_Release(owner) ||
+        IDirect3DQuery9_GetData(q,NULL,0,0)!=D3DERR_INVALIDCALL) ExitProcess(1220);
+    if (IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0xff2345aa,1.f,0) ||
+        IDirect3DQuery9_Issue(q,D3DISSUE_END) ||
+        IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0xff114422,1.f,0) ||
+        IDirect3DQuery9_Issue(second,D3DISSUE_END)) ExitProcess(1221);
+    BOOL done=FALSE;
+    HRESULT hr;
+    UINT tries=0;
+    do {
+        hr=IDirect3DQuery9_GetData(second,&done,sizeof(done),D3DGETDATA_FLUSH);
+        if (++tries>10000) ExitProcess(1222);
+    } while (hr==S_FALSE);
+    if (hr || done!=TRUE || IDirect3DQuery9_GetData(second,NULL,0,0) ||
+        IDirect3DQuery9_GetData(q,NULL,0,0) || IDirect3DQuery9_Issue(q,D3DISSUE_END) ||
+        IDirect3DQuery9_GetData(q,NULL,0,0) ||
+        IDirect3DQuery9_Release(q) || IDirect3DQuery9_Release(second)) ExitProcess(1223);
+}
+
 static void check_d3d9_readback(IDirect3DDevice9 *dev)
 {
     IDirect3DSurface9 *back,*old_depth,*rt,*ds,*copy,*check,*other;

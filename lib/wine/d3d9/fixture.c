@@ -16,7 +16,7 @@ static const GUID unknown_iid={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 unsigned GuiRequest(HWND,unsigned,unsigned,const void *);
 enum legacy_cmd { LEGACY_OPEN=1, LEGACY_CLEAR, LEGACY_DRAW, LEGACY_PRESENT, LEGACY_STATUS, LEGACY_CLOSE, LEGACY_RESET, LEGACY_VERTEX_UPLOAD, LEGACY_VERTEX_DRAW, LEGACY_VERTEX_RETIRE,
     LEGACY_INDEX_UPLOAD, LEGACY_INDEX_DRAW, LEGACY_INDEX_RETIRE, LEGACY_INDEX32, LEGACY_INDEX_STRIP, LEGACY_SCISSOR, LEGACY_VIEWPORT, LEGACY_CLEAR_DEPTH, LEGACY_DRAW_XYZ, LEGACY_BLEND,
-    LEGACY_FIXED_UPLOAD, LEGACY_FIXED_RELEASE, LEGACY_FIXED_DRAW, LEGACY_FIXED_TARGET, LEGACY_FIXED_UPDATE, LEGACY_READBACK };
+    LEGACY_FIXED_UPLOAD, LEGACY_FIXED_RELEASE, LEGACY_FIXED_DRAW, LEGACY_FIXED_TARGET, LEGACY_FIXED_UPDATE, LEGACY_READBACK, LEGACY_EVENT };
 struct legacy_request { UINT command,resource,width,height,color,bytes; UINT64 address; };
 _Static_assert(sizeof(struct legacy_request)==32 && offsetof(struct legacy_request,address)==24,"private gfx v3");
 static UINT legacy_send(HWND hwnd,struct legacy_request request)
@@ -1064,6 +1064,7 @@ static HRESULT WINAPI device_Present(IDirect3DDevice9 *iface,const RECT *src,con
     return hr;
 }
 #include "d3d9-block.h"
+#include "d3d9-query.h"
 #include "d3d9-vtables.inc"
 
 #if D3D9_RUNTIME
