@@ -94,6 +94,7 @@ S(VirtualAlloc) {
 }
 S(VirtualFree) { return VirtualFree(P(0),a[1],a[2]); }
 S(VirtualProtect) { return VirtualProtect(P(0),a[1],a[2],P(3)); }
+S(FlushInstructionCache) { return FlushInstructionCache(LongToHandle((LONG)a[0]),P(1),a[2]); }
 S(VirtualQuery) {
     MEMORY_BASIC_INFORMATION native;
     MEMORY_BASIC_INFORMATION32 *out=P(1);

@@ -2,8 +2,45 @@
  * output followed by a sentinel and 32-bit placement of new VM views. */
 #include <windows.h>
 
+/* A direct branch to a second cache line in the same guest code page.
+ * The only changing byte is an arithmetic constant in the second block.
+ * Keep this page separate from the caller while toggling its permissions. */
+extern DWORD __cdecl add_pair(DWORD value);
+extern BYTE addend;
+__asm__(
+    ".section .text$pair,\"xr\"\n"
+    ".p2align 12\n"
+    ".globl _add_pair\n"
+    "_add_pair:\n"
+    "movl 4(%esp), %eax\n"
+    "addl $2, %eax\n"
+    "jmp 1f\n"
+    ".p2align 6\n"
+    "1: addl $7, %eax\n"
+    ".globl _addend\n"
+    ".set _addend, . - 1\n"
+    "ret\n"
+    ".p2align 12\n"
+    ".text\n");
+
+static void check_code_change(void)
+{
+    DWORD old;
+    for (unsigned i=0; i<100000; ++i)
+        if (add_pair(i)!=i+9) ExitProcess(18);
+    Sleep(1);
+    if (add_pair(33)!=42 || addend!=7 ||
+        !VirtualProtect(&addend,1,PAGE_READWRITE,&old)) ExitProcess(19);
+    addend=11;
+    if (!VirtualProtect(&addend,1,old,&old) ||
+        !FlushInstructionCache(GetCurrentProcess(),&addend,1)) ExitProcess(20);
+    for (unsigned i=0; i<100000; ++i)
+        if (add_pair(i)!=i+13) ExitProcess(21);
+}
+
 void start(void)
 {
+    check_code_change();
     /* Repeatedly cross between the scalar gate and the regular WoW64
      * dispatcher. A wrong stdcall cleanup or a truncated DWORD is visible
      * even if the first allocation succeeds. */
