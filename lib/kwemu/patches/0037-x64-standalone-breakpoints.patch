@@ -1,0 +1,25 @@
+diff --git a/src/x64/tier.zig b/src/x64/tier.zig
+index 0ea8828e..21976490 100644
+--- a/src/x64/tier.zig
++++ b/src/x64/tier.zig
+@@ -949,6 +949,20 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+         kwemu.count(cpu, "blocks", 1);
+         kwemu.count(cpu, "block_insns", blk.ninsn);
+         left -= blk.ninsn;
++        // A standalone INT3 always returns to the caller. Running it
++        // through a new module can only hand the same instruction back.
++        // Lookup has already checked execute permission and the live byte.
++        if (kwemu.shared_x64_decode and !kwemu.stats_on and blk.ninsn == 1 and
++            first_op[0].h == .generic and first_op[0].len == 1)
++        {
++            const raw: [*]const u8 = @ptrCast(first_op + blk.n);
++            if (raw[0] == 0xcc) {
++                c.beginInstruction(s);
++                _ = c.bp(s, c.maskVa(regs, pc_va +% 1), 0xcc);
++                cpu.finishSmc();
++                return trapEvent(cpu, regs);
++            }
++        }
+         var o = first_op;
+         var cap = left;
+ 

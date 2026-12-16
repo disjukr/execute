@@ -166,6 +166,9 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   compiler needs an existing execute translation and published mark. It
   skips contended sets and releases all borrowed references on return.
   Each emitted entry still checks the live mapping and instruction bytes.
+- `0037` retires a single-byte INT3 block after the usual live-code, budget,
+  and execute permission checks. It uses the same instruction entry and
+  breakpoint logic as the decoder and skips a redundant JIT handback.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared
