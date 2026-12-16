@@ -290,6 +290,12 @@ static void check_single_groups(void)
     single_group(319,0x007f,0x3f800000,0x33800000,0x40000000,0x40000000,0x4020,4090,TRUE);
     single_group(323,0x007f,0x3f800000,0x33800000,0x40000000,0x40000000,0x4020,4083,TRUE);
     single_group(331,0x007f,0x80000000,0x80000000,0x00000000,0x80000000,0x4020,64,TRUE);
+    /* A zero product can result from either sign of zero or underflow.
+     * Normal and overflowing inputs also use the same warmed site. */
+    single_group(333,0x007f,0xbfc00000,0,0,0x80000000,0x4020,64,TRUE);
+    single_group(335,0x007f,0,0,0xbf800000,0x80000000,0x0120,64,TRUE);
+    single_group(337,0x007f,0x00800000,0,0x00800000,0,0x0030,64,TRUE);
+    single_group(339,0x007f,0xff7fffff,0,0x40000000,0xff800000,0x0028,64,TRUE);
 }
 
 /* Change the exception mask on the same hot instruction stream. The packed

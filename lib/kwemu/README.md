@@ -122,6 +122,9 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   registers and tests against zero. Arithmetic still needs the guarded
   precision and rounding mode and exact binary32 inputs. Popping ST(0)
   into itself preserves its old bits without copying them back.
+- `0026` checks the binary32 exponent range with a single unsigned test
+  on the common path. A zero product still checks the inputs before
+  treating it as exact, preserving exceptions on underflow.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared
