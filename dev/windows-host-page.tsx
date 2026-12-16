@@ -6,6 +6,7 @@ import {
 } from "@disjukr/execute";
 import "@disjukr/execute/style.css";
 import "../src/style.css";
+import { guestScheme } from "./windows-protocol.ts";
 import { wineGuiDllPath, wineGuiDlls, wineGuiNameFromPath } from "./windows-host-wine.ts";
 import { stageRegisteredClasses, type RegisteredSource } from "../lib/wine/winrt/package-classes.mjs";
 
@@ -51,6 +52,11 @@ function HostTest() {
     if (!response.ok) throw Error(`Windows host ${operation.split("?")[0]}: ${await response.text()}`);
     return response;
   }
+  async function protocolTarget(uri: string) {
+    if (!guestScheme(uri)) return;
+    const response = await post("protocol", JSON.stringify({ uri }), controller.signal, true);
+    if (response) return (await response.json() as { path: string }).path;
+  }
   async function start(executableInput = path(), argumentText = args()) {
     if (busy()) return;
     const id = ++attempt;
@@ -58,10 +64,13 @@ function HostTest() {
     setError("");
     setExitCode(undefined);
     try {
-      const argv: unknown = executableInput === 'ms-calculator:' ? [] : JSON.parse(argumentText);
+      const protocol = guestScheme(executableInput);
+      const exe = protocol ? await protocolTarget(executableInput) : executableInput;
+      if (!exe) throw Error("No unique registered guest application");
+      const argv: unknown = protocol ? [] : JSON.parse(argumentText);
       if (!Array.isArray(argv) || !argv.every((item) => typeof item === "string"))
         throw Error("Arguments must be a JSON array of strings");
-      const response = await post("launch", JSON.stringify({ exe: executableInput }));
+      const response = await post("launch", JSON.stringify({ exe }));
       const { path: executable, cwd, packagePaths, packageData, classSources } = await response!.json() as HostLaunch;
       const fromPaths = new URLSearchParams(location.search).has("registeredPaths");
       const catalog = !fromPaths && packageData && classSources?.length
@@ -243,17 +252,19 @@ function HostTest() {
           fileSystem={run.fileSystem} registry={run.registry} dllSearch={run.dllSearch}
           assetsURL="/execute-runtime/" apiSetSchema={run.apiSetSchema} autoRun={run.spec} shortcuts={[]}
           onError={(problem) => { if (run.id === attempt) setError(errorMessage(problem)); }}
-          openGuestUri={(uri) => {
-            if (run.id !== attempt || activation || uri.toLowerCase() !== "ms-calculator:" ||
-                !/^[a-z]:\\windows\\system32\\calc\.exe$/i.test(run.spec.path)) return false;
-            activation = uri.toLowerCase();
+          openGuestUri={async (uri) => {
+            if (run.id !== attempt || activation) return false;
+            const target = await protocolTarget(uri);
+            if (!target || run.id !== attempt || activation ||
+                target.toLowerCase() === run.spec.path.toLowerCase()) return false;
+            activation = target;
             return true;
           }}
           onExit={(code) => {
             if (run.id !== attempt) return;
             // The test desktop has a single active process group. Wait for
             // the launcher to exit before replacing it with the package.
-            if (activation && code === 0) void start(activation);
+            if (activation && code === 0) void start(activation, "[]");
             else setExitCode(code);
           }}
           onOutput={(bytes) => {

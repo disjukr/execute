@@ -1,8 +1,18 @@
 import assert from "node:assert/strict";
 import type { IncomingMessage } from "node:http";
 import { test } from "node:test";
+import { guestScheme } from "./windows-protocol.ts";
 import { authorized, drivePath, extractApiSet, registryPathInRoot } from "./windows-host.ts";
 import { guestApiSet as prepareGuestSchema } from "../lib/browser/api-set-schema.js";
+
+test("guest protocol lookup accepts bare schemes independently of the launcher", () => {
+  assert.equal(guestScheme("Vendor.Editor+preview-2:"), "vendor.editor+preview-2");
+  assert.equal(guestScheme("custom:"), "custom");
+  for (const value of [undefined, 42, "C:", "C:\\app.exe", "a://", "url", "app:\0", "url: arg",
+    "file:///C:/data", "example://site", "1st:", "bad name:", "a".repeat(2048) + ":"]) {
+    assert.equal(guestScheme(value), undefined);
+  }
+});
 
 const guestApiSet = (schema: Buffer) => Buffer.from(prepareGuestSchema(schema));
 

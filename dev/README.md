@@ -99,6 +99,14 @@ and interaction timings or `EXECUTE_TEST_STARTUP=profile` for worker details.
 On Windows 11 with Calculator installed, run
 `node dev/windows-host-exit.test.mjs --calculator-handoff` to check that the
 guest System32 launcher selects the installed Calculator package.
+For any launcher, the development host can look up a bare URI scheme through
+Windows registrations. It requires one registered handler and an application
+entry in that package's manifest. The target runs inside Execute after the
+launcher exits successfully. Native shell activation and URI payloads are
+not supported. To test a different launcher and scheme, run
+`node dev/windows-host-exit.test.mjs --protocol-handoff ms-clock: Microsoft.WindowsAlarms_8wekyb3d8bbwe`.
+This builds a separate guest that calls `ShellExecuteExW`.
+
 `--calculator-model` continues into the package and checks all ten display
 values for 6 × 7 and 2 + 3. This builds a test-only COM module in a temporary
 copy of the runtime, using the standard view model interface from Calculator

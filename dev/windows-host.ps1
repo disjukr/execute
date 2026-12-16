@@ -324,11 +324,11 @@ function Get-RegisteredProtocolExecutable($Scheme) {
     } | Select-Object -First 1
     $task = $asTask.MakeGenericMethod($vector).Invoke($null, @($op))
     $handlers = $task.GetAwaiter().GetResult()
-    if ($handlers.Count -ne 1) { throw "Expected a single registered handler for $Scheme" }
+    if ($handlers.Count -ne 1) { return $null }
     $handler = $handlers[0]
     $root = [ExecuteTestPath]::Resolve($handler.Package.InstalledLocation.Path).TrimEnd('\')
     $apps = @(Get-RegisteredPackageApplications $root | Where-Object { $_.relativeId -ceq $handler.Id })
-    if ($apps.Count -ne 1) { throw "No unique package executable for $Scheme" }
+    if ($apps.Count -ne 1) { return $null }
     return $apps[0].path
 }
 
@@ -452,7 +452,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             'registryEnumKey' { [ExecuteTestRegistry]::EnumerateKey($message.hive, $message.path, $message.view, $message.index) }
             'registryQueryInfo' { [ExecuteTestRegistry]::QueryInfo($message.hive, $message.path, $message.view) }
             'registryWrite' { [ExecuteTestRegistry]::Write($message.hive, $message.path, $message.view, $message.name, $message.type, $message.bytes) }
-            'calculator' { Get-RegisteredProtocolExecutable 'ms-calculator' }
+            'protocol' { Get-RegisteredProtocolExecutable $message.scheme }
             'packages' { Get-PackageLaunchInfo $message.exe }
             'temporaryAttribute' {
                 ([IO.File]::GetAttributes([string]$message.path) -band [IO.FileAttributes]::Temporary) -ne 0

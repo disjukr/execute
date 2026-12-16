@@ -7,6 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { createServer } from "vite";
 import { instrumentWorkers, startupReport } from "./windows-startup-profile.mjs";
 import hostConfig from "./vite.config.ts";
+import { guestScheme } from "./windows-protocol.ts";
 import { checkNotepad, isPackagedNotepad } from "./windows-host-notepad.mjs";
 
 const root = resolve(import.meta.dirname, "..");
@@ -21,11 +22,14 @@ const terminalMenu = process.argv[2] === "--terminal-menu";
 const terminalPanes = process.argv[2] === "--terminal-panes";
 const terminalUI = terminalPanes || terminalMenu || terminalPowerShell || process.argv[2] === "--terminal-ui";
 if (terminalUI && !process.argv[3]) throw Error(`${process.argv[2]} requires a WindowsTerminal.exe package path`);
+const protocolHandoff = process.argv[2] === "--protocol-handoff";
+if (protocolHandoff && (!guestScheme(process.argv[3]) || !process.argv[4]))
+  throw Error("--protocol-handoff requires a bare scheme and the expected package family");
 const calculatorHandoff = calculatorUI || calculatorModel || process.argv[2] === "--calculator-handoff";
 const nativeRuntime = process.argv[2] === "--native-runtime";
-const probe = nativeRuntime || calculatorHandoff || spelling || process.argv[2] === "--guest-probe";
+const probe = nativeRuntime || calculatorHandoff || protocolHandoff || spelling || process.argv[2] === "--guest-probe";
 if (probe && !nativeRuntime && !calculatorHandoff && !spelling && !process.argv[3]) throw Error("--guest-probe requires an executable path");
-const expectedCode = probe && !nativeRuntime ? Number(process.argv[4] ?? 42) : 0;
+const expectedCode = probe && !nativeRuntime && !protocolHandoff ? Number(process.argv[4] ?? 42) : 0;
 if (!Number.isInteger(expectedCode) || expectedCode < 0 || expectedCode > 0xffffffff)
   throw Error("Expected an unsigned guest exit code");
 const packagedNotepad = notepad && isPackagedNotepad(notepad);
@@ -46,7 +50,7 @@ const zig = process.env.ZIG ?? "zig";
 const scratch = await mkdtemp(join(tmpdir(), "execute-dev-exit-"));
 const fixture = name => join(scratch, name);
 const directCalculator = calculatorUI && process.env.EXECUTE_TEST_CALCULATOR_EXE;
-const target = terminalUI ? resolve(process.argv[3]) : calculatorHandoff ? directCalculator || join(process.env.windir, "System32", "calc.exe") : nativeRuntime ? fixture("native-runtime.exe") : spelling ? fixture("spelling.exe") : probe ? resolve(process.argv[3]) : notepad;
+const target = protocolHandoff ? fixture("protocol.exe") : terminalUI ? resolve(process.argv[3]) : calculatorHandoff ? directCalculator || join(process.env.windir, "System32", "calc.exe") : nativeRuntime ? fixture("native-runtime.exe") : spelling ? fixture("spelling.exe") : probe ? resolve(process.argv[3]) : notepad;
 const missing = fixture("missing.exe");
 let server, chrome, ws, saveStartup;
 const originalLog = console.log;
@@ -62,13 +66,13 @@ try {
       fixture("guest-gui.obj"), "--calculator-model-test"], {stdio:"inherit",windowsHide:true});
     process.env.EXECUTE_TEST_PUBLIC_DIR = fixture("public");
   }
-  if (spelling || nativeRuntime) {
-    const stem = spelling ? "spelling" : "native-runtime";
+  if (spelling || nativeRuntime || protocolHandoff) {
+    const stem = protocolHandoff ? "protocol" : spelling ? "spelling" : "native-runtime";
     const build = args => execFileSync(zig, args, {cwd:scratch, stdio:"inherit", windowsHide:true});
     const libraries = [
       ["kernel32",["ExitProcess",...(nativeRuntime ? ["CreateEventW","SetEvent","WaitForSingleObject",
         "RegisterWaitForSingleObject","UnregisterWaitEx"] : [])]],
-      ...(spelling ? [["combase",["CoInitializeEx","CoCreateInstance","CoGetApartmentType","CoUninitialize","CoTaskMemFree"]]] : [
+      ...(protocolHandoff ? [["shell32",["ShellExecuteExW"]]] : spelling ? [["combase",["CoInitializeEx","CoCreateInstance","CoGetApartmentType","CoUninitialize","CoTaskMemFree"]]] : [
         ["user32", ["RegisterClassW","CreateWindowExW","DefWindowProcW","DestroyWindow",
           "SetWindowServicesDestroyCallback @2536 NONAME"]],
         ["sechost", ["ConvertStringSecurityDescriptorToSecurityDescriptorW"]],
@@ -95,6 +99,7 @@ try {
       build(["dlltool","-m","i386:x86-64","-d",dll+".def","-l",dll+".lib"]);
     }
     build(["cc","-target","x86_64-windows-gnu","-Os","-ffreestanding","-fno-stack-protector",
+      ...(protocolHandoff ? ['-DTEST_PROTOCOL=L"' + process.argv[3] + '"'] : []),
       "-c",join(import.meta.dirname,"windows-host-"+stem+".c"),"-o",stem+".obj"]);
     build(["lld-link","/machine:x64","/subsystem:console","/nodefaultlib","/entry:start",
       stem+".obj",...libraries.map(([name]) => name+".lib"),"/out:"+stem+".exe"]);
@@ -388,14 +393,14 @@ try {
         assert.ok(commands.includes(command), "Missing PSReadLine history entry for " + command);
     }
     assert.deepEqual(exceptions, []);
-  } else if (calculatorHandoff) {
+  } else if (calculatorHandoff || protocolHandoff) {
     startup?.mark("start");
     await call("Page.navigate", { url });
-    const family = await poll("calculator package activation", async () =>
+    const family = await poll("package activation", async () =>
       await evaluate("document.querySelector('main')?.dataset.guestPackage") ||
       await copy("header [role=alert]") || await copy("header [role=status]"), guestTimeoutMs);
     startup?.mark("package");
-    assert.equal(family, "Microsoft.WindowsCalculator_8wekyb3d8bbwe");
+    assert.equal(family, protocolHandoff ? process.argv[4] : "Microsoft.WindowsCalculator_8wekyb3d8bbwe");
     if (calculatorUI) {
       if (process.env.EXECUTE_TEST_WEBGPU) assert.ok(await evaluate("!!window.framesGPU"), "WebGPU instrumentation loaded");
       const { checkCalculator } = await import("./windows-calculator-ui.mjs");
@@ -419,7 +424,7 @@ try {
       console.log("Guest calculator model passed", { displays });
     }
     assert.deepEqual(exceptions, []);
-    console.log(directCalculator ? "Direct Calculator package launch passed" : "System32 calc guest package handoff passed", { family });
+    console.log(directCalculator ? "Direct package launch passed" : "Guest package handoff passed", { family });
   } else if (probe) {
     if (process.env.EXECUTE_TEST_D3D11_PREVIEW) {
       await call("Page.enable");

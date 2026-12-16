@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 import { pipeline } from "node:stream/promises";
 import type { Plugin } from "vite";
 import type { ExecuteWindowsPackageData } from "../lib/browser/launch-spec.ts";
+import { guestScheme } from "./windows-protocol.ts";
 import { wineGuiDllName, wineGuiDlls } from "./windows-host-wine.ts";
 
 const endpoint = "/__execute_windows_host";
@@ -356,9 +357,15 @@ export function windowsHostPlugin(): Plugin {
         if (operation === "config") {
           data = { exe: process.env.EXECUTE_WINDOWS_EXE, args: process.env.EXECUTE_WINDOWS_ARGS,
             writable: !!writeRoot, registryWritable: !!registryRoot, wineGui: wineGui.size > 0 };
+        } else if (operation === "protocol") {
+          const scheme = guestScheme((await json(req)).uri);
+          if (!scheme) throw new HttpError(400, "Expected a bare guest URI scheme");
+          const target = await helper.request({ operation: "protocol", scheme });
+          if (!target) throw new HttpError(404, "No unique registered guest application");
+          data = { path: drivePath(target) };
         } else if (operation === "launch") {
           const { exe } = await json(req);
-          const path = drivePath(exe === 'ms-calculator:' ? await helper.request({ operation: 'calculator' }) : exe);
+          const path = drivePath(exe);
           if (!/\.exe$/i.test(path) || !(await stat(path)).isFile()) throw new HttpError(404, "EXE not found");
           const packages = await helper.request({ operation: "packages", exe: path }) as {
             executablePath: string; paths: string[];
