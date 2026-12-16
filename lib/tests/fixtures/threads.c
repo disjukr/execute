@@ -110,11 +110,12 @@ static DWORD WINAPI shared_code(void *arg)
     DWORD (*volatile same_page)(void) = (void *)code_page;
     DWORD (*volatile word_change)(void) = (void *)(code_page + 67);
     DWORD (*volatile tail_change)(void) = (void *)(code_page + 99);
+    DWORD (*volatile branch)(ULONGLONG) = (void *)(code_page + 256);
     DWORD (*cross_page)(void) = (void *)(code_page + 4094);
     InterlockedIncrement(&arrived);
     while (!InterlockedCompareExchange(&phase,0,0)) {}
     for (unsigned i=0; i<100000; ++i)
-        if (same_page() != 17) ExitProcess(39);
+        if (same_page() != 17 || branch(((ULONGLONG)i << 32) | seed) != i + 1) ExitProcess(39);
     if (word_change() != 18 || tail_change() != 18) ExitProcess(39);
     if (cross_page() != 33) ExitProcess(39);
     volatile DWORD sum = seed;
@@ -122,7 +123,7 @@ static DWORD WINAPI shared_code(void *arg)
     InterlockedIncrement(&checked);
     while (InterlockedCompareExchange(&phase,0,0) == 1) {}
     for (unsigned i=0; i<100000; ++i)
-        if (same_page() != 29) return 2;
+        if (same_page() != 29 || branch(((ULONGLONG)i << 32) | seed) != i + 9) return 2;
     if (word_change() != 30 || tail_change() != 0x10012) return 2;
     if (cross_page() != 289) return 2;
     return sum;
@@ -143,6 +144,12 @@ static void check_shared_code(void)
         code_page[off + 6] = 1;
         code_page[off + 10] = 0xc3;
     }
+    // Keep a hot 64-bit jump intact. Only its same-page destination
+    // changes between phases, after all workers have run the first one.
+    static const unsigned char jump[] = {0x48,0x89,0xc8, 0xeb,27}; // mov rax,rcx; jmp +27
+    static const unsigned char dest[] = {0x48,0xc1,0xe8,32, 0x83,0xc0,1, 0xc3}; // shr rax,32; add eax,1; ret
+    for (unsigned i=0; i<sizeof(jump); ++i) code_page[256+i]=jump[i];
+    for (unsigned i=0; i<sizeof(dest); ++i) code_page[288+i]=dest[i];
     code_page[0] = code_page[4094] = 0xb8; // mov eax,imm32; ret
     code_page[1] = 17;
     code_page[4095] = 33;
@@ -157,6 +164,7 @@ static void check_shared_code(void)
     code_page[1] = 29;
     code_page[67 + 1] = 29;
     code_page[99 + 8] = 1;
+    code_page[288 + 6] = 9;
     code_page[4096] = 1; // change only the second page of the crossing instruction
     InterlockedExchange(&phase,2);
     for (DWORD i=0; i<8; ++i) {
