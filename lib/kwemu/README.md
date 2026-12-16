@@ -65,6 +65,9 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
 - `0014` handles common masked x87 register moves and comparisons in the
   shared helper, reusing stack operations and preserving status flags.
   FNSTSW AX writes a general register, so it remains outside these groups.
+- `0015` checks the tail of each decoded block with an overlapping word
+  ending at the last instruction byte. Short blocks use narrower loads,
+  including when the block ends on an executable page boundary.
 
 To update, advance the submodule pin and rebase the numbered patches against
 the new emulator sources. Drop hunks already in upstream, then run
