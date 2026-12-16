@@ -2054,8 +2054,15 @@ void start(void)
             .EnableAutoDepthStencil=TRUE,.AutoDepthStencilFormat=D3DFMT_D24S8,.Flags=D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL,
             .PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE};
         IDirect3DDevice9 *device=NULL;
+        /* AMD64 keeps the caller's x87 mode without D3DCREATE_FPU_PRESERVE. */
+        WORD saved_cw,device_cw,round_up=0xb7f;
+        __asm__ volatile("fnstcw %0" : "=m"(saved_cw));
+        __asm__ volatile("fldcw %0" : : "m"(round_up));
         if (!hwnd || FAILED(IDirect3D9_CreateDevice(d3d,0,D3DDEVTYPE_HAL,hwnd,
                 D3DCREATE_SOFTWARE_VERTEXPROCESSING,&pp,&device))) ExitProcess(26);
+        __asm__ volatile("fnstcw %0" : "=m"(device_cw));
+        __asm__ volatile("fldcw %0" : : "m"(saved_cw));
+        if (device_cw!=round_up) ExitProcess(1190);
         IDirect3DVertexBuffer9 *points=NULL;
         if (FAILED(IDirect3DDevice9_CreateVertexBuffer(device,320,
                 D3DUSAGE_DYNAMIC|D3DUSAGE_POINTS|D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,&points,NULL)) ||

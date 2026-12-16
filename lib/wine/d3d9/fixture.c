@@ -391,6 +391,11 @@ static void reset_transforms(struct fixture_device *device,BOOL auto_depth)
     }
 }
 
+/* Wine's test_fpu_setup records that native AMD64 leaves the x87
+ * control word alone. The single-precision default applies to i386. */
+#ifdef __i386__
+#include "wine-d3d9-fpu.inc"
+#endif
 static HRESULT WINAPI factory_CreateDevice(IDirect3D9 *iface,UINT adapter,D3DDEVTYPE type,HWND focus,
         DWORD behavior,D3DPRESENT_PARAMETERS *parameters,IDirect3DDevice9 **out)
 {
@@ -399,9 +404,10 @@ static HRESULT WINAPI factory_CreateDevice(IDirect3D9 *iface,UINT adapter,D3DDEV
     if (!parameters || !focus || !IsWindow(focus) ||
         (parameters->hDeviceWindow && parameters->hDeviceWindow!=focus)) return D3DERR_INVALIDCALL;
     D3DPRESENT_PARAMETERS p=*parameters;
+    DWORD processing=behavior & ~D3DCREATE_FPU_PRESERVE;
     if (adapter!=D3DADAPTER_DEFAULT || type!=D3DDEVTYPE_HAL ||
-            (behavior!=D3DCREATE_SOFTWARE_VERTEXPROCESSING && behavior!=D3DCREATE_HARDWARE_VERTEXPROCESSING &&
-             behavior!=D3DCREATE_MIXED_VERTEXPROCESSING) ||
+            (processing!=D3DCREATE_SOFTWARE_VERTEXPROCESSING && processing!=D3DCREATE_HARDWARE_VERTEXPROCESSING &&
+             processing!=D3DCREATE_MIXED_VERTEXPROCESSING) ||
             !window_parameters(focus,&p)) return D3DERR_NOTAVAILABLE;
     struct fixture_device *device=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*device));
     if (!device) return E_OUTOFMEMORY;
@@ -414,7 +420,10 @@ static HRESULT WINAPI factory_CreateDevice(IDirect3D9 *iface,UINT adapter,D3DDEV
     device->iface.lpVtbl=&device_vtbl;
     device->parent=iface;
     device->behavior=behavior;
-    device->software_vp=behavior==D3DCREATE_SOFTWARE_VERTEXPROCESSING;
+    device->software_vp=processing==D3DCREATE_SOFTWARE_VERTEXPROCESSING;
+#ifdef __i386__
+    if (!(behavior & D3DCREATE_FPU_PRESERVE)) setup_fpu();
+#endif
     device->refs=1;
     device->target=target;
     device->hwnd=focus;

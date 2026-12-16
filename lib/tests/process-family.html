@@ -16,6 +16,7 @@ try {
     : location.search === '?wow64-box' ? 'wow64-box.exe'
     : location.search === '?wow64-arithmetic' ? 'wow64-arithmetic.exe'
     : location.search === '?wow64-threads' ? 'wow64-threads.exe'
+    : location.search === '?wow64-d3d9' ? 'wow64-d3d9.exe'
     : location.search === '?wow64-openal' ? 'wow64-openal.exe'
     : location.search === '?wow64-dsound' ? 'wow64-dsound.exe'
     : location.search === '?wow64-multimedia' ? 'wow64-multimedia.exe'
@@ -107,6 +108,7 @@ try {
       ['wow64host.exe','user32.dll','gdi32.dll','kernelbase.dll','i386-user32.dll','i386-kernel32.dll','i386-gdi32.dll'] :
       ['user32.dll','kernelbase.dll','gdi32.dll'];
     if (name==='wow64-threads.exe') extra.push('i386-winmm.dll','i386-version.dll');
+    if (name==='wow64-d3d9.exe') extra.push('i386-d3d9.dll','i386-msvcrt.dll');
     if (name==='wow64-dsound.exe') extra.push('i386-dsound.dll');
     if (name==='wow64-openal.exe') extra.push('i386-openal32.dll');
     if (name==='wow64-multimedia.exe') extra.push('i386-winmm.dll');
@@ -121,7 +123,7 @@ try {
   const propertyFixture = name.startsWith('window-properties-');
   const fontRenderFixture=name==='gdi-font-render-window.exe';
   const monitorFixture = name.startsWith('window-monitor-');
-  const browserFixture = name==='wow64-modal.exe' || name==='wow64-box.exe' || name==='dialog-control-text.exe' || fontRenderFixture || monitorFixture || propertyFixture || wineInputFixture || dragFixture || shellChangeFixture || siblingFixture || ['dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe', 'clipboard-formats-compact.exe'].includes(name);
+  const browserFixture = name==='wow64-d3d9.exe' || name==='wow64-modal.exe' || name==='wow64-box.exe' || name==='dialog-control-text.exe' || fontRenderFixture || monitorFixture || propertyFixture || wineInputFixture || dragFixture || shellChangeFixture || siblingFixture || ['dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe', 'clipboard-formats-compact.exe'].includes(name);
   if (['?window-properties-pinned','?window-monitor-pinned'].includes(location.search)) {
     const overlay=await Promise.all(['guestrt-ntdll.dll','guestrt-win32u.dll'].map(async name=>{
       const response=await fetch(name);
@@ -261,6 +263,7 @@ try {
   if (fontMetricsFixture || fontRenderFixture) window.fontFileRequests=[];
   const code = await runProcessGroup(module, files,
     path, output, {
+      runtimeD3D9:name==='wow64-d3d9.exe',
       directoryWatchHost:watchHost,
       directoryWatchPort:watchChannel?.port2,
       baseURL,
