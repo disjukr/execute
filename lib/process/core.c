@@ -58,8 +58,8 @@ struct guest_thread {
     uint64_t icount, tsc_offset;
     unsigned wine_polls;
     uint32_t wow_leaf_gate;
-    uint64_t jit_versions[4096];
-    uint64_t jit_requested[4096];
+    uint64_t jit_versions[KW_SHARED_JIT_SLOTS];
+    uint64_t jit_requested[KW_SHARED_JIT_SLOTS];
     unsigned unsupported_csr;
     uint16_t cwd_snapshot[GUEST_CWD_CAPACITY];
 };
@@ -103,6 +103,7 @@ uint64_t shared_jit_enter(unsigned slot,uint64_t generation,uint64_t regs_ptr,
     }
     return call_jit(slot,regs_ptr,cpu_ptr,irq,budget);
 }
+EXPORT("jitSlots") unsigned jit_slots(void) { return KW_SHARED_JIT_SLOTS; }
 EXPORT("jitVersions") uint64_t *jit_versions(void) { return active->jit_versions; }
 static uint8_t *ram;
 static uint64_t base, gates;

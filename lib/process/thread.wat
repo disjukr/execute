@@ -7,7 +7,8 @@
     global.set $state)
 
   (type $jit (func (param i64 i64 i64 i64) (result i64)))
-  (table (export "jitTable") 4096 funcref)
+  ;; Each worker sizes its own table from the shared decoder.
+  (table (export "jitTable") 0 funcref)
   (func (export "callJit") (param i32 i64 i64 i64 i64) (result i64)
     local.get 1
     local.get 2

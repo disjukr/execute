@@ -26,8 +26,8 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   the tail and no reads beyond the decoded page.
 - `0004` adapts the four-way cache and heat-based eviction from upstream
   [b6e533c](https://github.com/pithings/unkernel/commit/b6e533c1d4991af539b5d078e3666c627ac8a304)
-  to Execute’s shared x64 table. The 4096 JIT slots are unchanged. Victim
-  selection excludes blocks in use, and ages only idle counting blocks.
+  to Execute’s shared x64 table. Victim selection excludes blocks in use
+  and ages only idle counting blocks.
 - `0005` keeps execution translations across code epochs in shared mode.
   Every block entry checks the live mapping and instruction bytes, including
   JIT entries. Remote code writes still force an exit. Upstream maintains
@@ -81,6 +81,10 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   Special inputs, exponent boundaries and failed guards replay from the
   first instruction. Popped registers and the last memory address remain
   visible through FXSAVE and FNSTENV.
+- `0017` expands the shared cache from 4,096 to 8,192 blocks. In each set,
+  four ways hold up to 24 slots of operations and instruction bytes,
+  two hold up to 48, and two fit a full decode. Each worker sizes its
+  function table and generation arrays from the same slot count.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared

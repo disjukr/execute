@@ -1,0 +1,174 @@
+diff --git a/include/kw_emu.h b/include/kw_emu.h
+index 74ec54ba..b835173f 100644
+--- a/include/kw_emu.h
++++ b/include/kw_emu.h
+@@ -157,6 +157,7 @@ struct kw_event {
+  */
+ #ifdef KW_SHARED_X64_DECODE
+ #define KW_CPU_SIZE (1024 * 1024)
++#define KW_SHARED_JIT_SLOTS 8192
+ #else
+ #define KW_CPU_SIZE (9 * 1024 * 1024)
+ #endif
+diff --git a/src/x64/tier.zig b/src/x64/tier.zig
+index 481c9644..6006b58f 100644
+--- a/src/x64/tier.zig
++++ b/src/x64/tier.zig
+@@ -254,8 +254,8 @@ fn crossOp(cpu: *Cpu, page: u64, off: u64, pc: u64, is_compat: bool, isa: u64, r
+     };
+ }
+ 
+-// Four ways per set. The set lock protects lookup and publication; execution
+-// holds only a reader reference. Neither a concurrent eviction nor a nested
++// The set lock protects lookup and publication. Execution holds only
++// a reader reference. Neither a concurrent eviction nor a nested
+ // lookup can overwrite a block while runOps is reading it.
+ const SharedEntry = struct {
+     mark_mask: u64 = 0,
+@@ -266,20 +266,19 @@ const SharedEntry = struct {
+     index: u32 = 0,
+     isa: u64 = 0,
+     block: Block = std.mem.zeroes(Block),
+-    slots: [Blocks.max_slots]kwemu.Slot = undefined,
+ };
+ 
+ // Use space after the ops, raw bytes and any cross-page instruction.
+ // A zero offset retains normal unpacking for full blocks and private
+ // fallbacks. The entire slot array is immutable while readers hold it.
+-fn cacheOperands(entry: *SharedEntry, n: usize, used: usize) void {
++fn cacheOperands(slots: []kwemu.Slot, n: usize, used: usize) void {
+     comptime std.debug.assert(Blocks.max_slots <= 256);
+-    const words: [*]Op = @ptrCast(&entry.slots);
++    const words: [*]Op = @ptrCast(slots.ptr);
+     const raw: [*]const u8 = @ptrCast(words + n);
+     var next = used;
+     for (words[0..n]) |*o| {
+         if (o.h != .generic) continue;
+-        if (next + cross_slots > entry.slots.len) return;
++        if (next + cross_slots > slots.len) return;
+         const dst: *d.Insn = @ptrCast(words + next);
+         if (!ops.unpackInto(o.*, raw + (o.imm & 0xfff), dst)) continue;
+         o.aux = @intCast(next);
+@@ -287,12 +286,33 @@ fn cacheOperands(entry: *SharedEntry, n: usize, used: usize) void {
+     }
+ }
+ 
++// Each way owns a disjoint slice. Short decodes can also use larger ways.
++const capacities = [_]u8{ 24, 24, 24, 24, 48, 48, Blocks.max_slots, Blocks.max_slots };
++const Way = std.math.IntFittingRange(0, capacities.len - 1);
++comptime {
++    // The index hash and wraparound of victim +% 1 both assume powers of two.
++    std.debug.assert(std.math.isPowerOfTwo(capacities.len));
++    std.debug.assert(shared_sets.len * capacities.len == @import("kw_h").KW_SHARED_JIT_SLOTS);
++    std.debug.assert(capacities[capacities.len - 1] == Blocks.max_slots);
++}
++const offsets = blk: {
++    var o: [capacities.len + 1]usize = undefined;
++    o[0] = 0;
++    for (capacities, 0..) |size, i| o[i + 1] = o[i] + size;
++    break :blk o;
++};
+ const SharedSet = struct {
+     lock: u32 = 0,
+-    victim: u2 = 0,
+-    ways: [4]SharedEntry = @splat(.{}),
++    victim: Way = 0,
++    ways: [capacities.len]SharedEntry = @splat(.{}),
+ };
+ var shared_sets: [1024]SharedSet = @splat(.{});
++var shared_storage: [shared_sets.len][offsets[capacities.len]]kwemu.Slot = undefined;
++
++inline fn storage(index: usize) []kwemu.Slot {
++    const way = index % capacities.len;
++    return shared_storage[index / capacities.len][offsets[way]..][0..capacities[way]];
++}
+ 
+ // Emission and execution both hold the decoded entry's reader reference.
+ // Generated helper calls identify the shared slot, never a CPU-local block
+@@ -304,20 +324,21 @@ pub fn sharedIndex(b: *const Block) u32 {
+     return entryOf(b).index;
+ }
+ pub fn sharedBlock(index: usize) *const Block {
+-    return &shared_sets[index / 4].ways[index % 4].block;
++    return &shared_sets[index / capacities.len].ways[index % capacities.len].block;
+ }
+ pub fn sharedOps(b: *const Block) [*]const Op {
+-    return @ptrCast(&entryOf(b).slots);
++    return @ptrCast(storage(sharedIndex(b)).ptr);
+ }
+ 
+ // Adapt upstream b6e533c's heat-based eviction to the shared table.
+ // Holding the set lock prevents new readers. Never evict a live reference
+ // or modify the heat of a block being executed by another CPU.
+-fn replacement(set: *SharedSet) ?u2 {
+-    var choice: ?u2 = null;
++fn replacement(set: *SharedSet, needed: usize) ?Way {
++    var choice: ?Way = null;
+     var coldest: u32 = requested;
+-    for (0..4) |i| {
+-        const way = set.victim +% @as(u2, @intCast(i));
++    for (0..capacities.len) |i| {
++        const way = set.victim +% @as(Way, @intCast(i));
++        if (needed > capacities[way]) continue;
+         const entry = &set.ways[way];
+         if (@atomicLoad(u32, &entry.readers, .acquire) != 0) continue;
+         if (entry.block.n == 0 or entry.stale) return way;
+@@ -328,8 +349,8 @@ fn replacement(set: *SharedSet) ?u2 {
+         }
+     }
+     const victim = choice orelse return null;
+-    for (1..4) |i| {
+-        const keep = &set.ways[victim +% @as(u2, @intCast(i))];
++    for (1..capacities.len) |i| {
++        const keep = &set.ways[victim +% @as(Way, @intCast(i))];
+         if (@atomicLoad(u32, &keep.readers, .acquire) == 0 and keep.heat < disabled) {
+             keep.heat >>= 1;
+             break;
+@@ -372,7 +393,7 @@ const RunPins = struct {
+             const b = &entry.block;
+             if (b.pc == key and entry.isa == activeIsa(cpu)) {
+                 const host = try cpu.execHostOf(va);
+-                const data: [*]Op = @ptrCast(&entry.slots);
++                const data: [*]Op = @ptrCast(storage(entry.index).ptr);
+                 if (b.host == host) {
+                     _ = cpu.markCode(true, host & ~page_mask, @atomicLoad(u64, &entry.mark_mask, .acquire));
+                     if (Blocks.validateAt(b, data))
+@@ -406,8 +427,8 @@ fn acquireBlock(cpu: *Cpu, key: u64, va: u64) core.Error!Decoded {
+     defer @atomicStore(u32, &set.lock, 0, .release);
+     for (&set.ways) |*entry| {
+         const b = &entry.block;
+-        const data: [*]Op = @ptrCast(&entry.slots);
+         if (b.n == 0 or entry.stale or b.pc != key or entry.isa != isa) continue;
++        const data: [*]Op = @ptrCast(storage(entry.index).ptr);
+         // Publish before checking the shared bytes to cover the first reference.
+         if (b.host == host) _ = cpu.markCode(true, host & ~page_mask, @atomicLoad(u64, &entry.mark_mask, .acquire));
+         if (b.host != host or !Blocks.validateAt(b, data)) {
+@@ -426,22 +447,23 @@ fn acquireBlock(cpu: *Cpu, key: u64, va: u64) core.Error!Decoded {
+     const decoded = &cpu.priv.blocks[0];
+     Blocks.decode(cpu, decoded, key, host);
+     if (cpu.markCode(true, host & ~page_mask, decoded.mask)) cpu.xsRecheck(Blocks, decoded);
+-    if (replacement(set)) |way| {
++    if (replacement(set, cpu.priv.ops_used)) |way| {
+         const entry = &set.ways[way];
+         const count = cpu.priv.ops_used;
+-        @memcpy(entry.slots[0..count], cpu.priv.ops[0..count]);
+-        cacheOperands(entry, decoded.n, count);
+         if (entry.heat == requested) retireSharedJit(entry.index, entry.generation);
++        entry.index = @intCast(index * set.ways.len + way);
++        const slots = storage(entry.index);
++        @memcpy(slots[0..count], cpu.priv.ops[0..count]);
++        cacheOperands(slots, decoded.n, count);
+         entry.heat = 0;
+         entry.stale = false;
+-        entry.index = @intCast(index * set.ways.len + way);
+         entry.generation += 1;
+         entry.block = decoded.*;
+         entry.mark_mask = decoded.mask;
+         entry.isa = isa;
+         @atomicStore(u32, &entry.readers, 1, .release);
+         set.victim = way +% 1;
+-        return .{ .block = &entry.block, .ops = @ptrCast(&entry.slots), .shared = entry };
++        return .{ .block = &entry.block, .ops = @ptrCast(slots.ptr), .shared = entry };
+     }
+     return .{ .block = decoded, .ops = cpu.opArena(Op) };
+ }
