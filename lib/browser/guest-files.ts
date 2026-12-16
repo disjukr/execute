@@ -58,7 +58,15 @@ interface Reply {
   values?: number[];
   bytes?: Uint8Array;
 }
+const READ_WINDOW = 64 * 1024;
+interface ReadWindow {
+  size: number;
+  start: number;
+  bytes?: Uint8Array;
+}
+
 interface OpenFile {
+  window?: ReadWindow;
   id: number;
   snapshot?: Blob;
   readCursor?: BigInt64Array;
@@ -321,7 +329,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
             // The CLR opens the same image repeatedly while its original
             // FILE_SHARE_READ handle still excludes writers and replacement.
             // state already identifies the file across changes in path casing.
-            if (immutable && other.snapshot && other.pid === pid && handles.get(other.id) === other)
+            if (immutable && (other.snapshot || other.window) && other.pid === pid && handles.get(other.id) === other)
               reader = other;
           }
           if (q.directory) {
@@ -330,25 +338,31 @@ export function guestFiles(fs: ExecuteFileSystem) {
             if (!info) return {status:fs.stat ? FILE_NOT_FOUND : 50};
             if (info.kind!=="directory") return {status:267};
           }
-          // A metadata-only handle cannot read bytes. Shared writers and
-          // replacements also preclude a snapshot. Verify access in both cases.
+          // Verify each new handle independently before reusing any bytes.
+          // A probe alone suffices for metadata and shared-writer handles.
+          // For a large read-only file, fetch only the ranges actually read.
           const canProbe = !q.directory && q.mode === OPEN_EXISTING && !write && fs.probeRead !== undefined;
-          const probe = canProbe && !immutable;
           let contents: FileContents | undefined;
-          if (!q.directory && !probe) {
-            if (reader && canProbe) {
-              // Check the new open independently, even while sharing immutable
-              // bytes. A failed/missing probe cannot grant access to old data.
-              const size = await fs.probeRead!(path);
-              if (size === undefined) return {status:FILE_NOT_FOUND};
-              if (!Number.isSafeInteger(size) || size < 0) return {status:INVALID_PARAMETER};
-              if (reader.snapshot?.size === size && state.handles.has(reader) && objectKey(path) === key)
-                contents = reader.snapshot;
+          let window: ReadWindow | undefined;
+          let length: number | undefined;
+          if (q.directory) length = 0;
+          else {
+            if (canProbe && (!immutable || reader || fs.readRange)) {
+              length = await fs.probeRead!(path);
+              if (length === undefined) return {status:FILE_NOT_FOUND};
+              if (!Number.isSafeInteger(length) || length < 0) return {status:INVALID_PARAMETER};
+              if (reader && state.handles.has(reader) && objectKey(path) === key) {
+                if (reader.snapshot?.size === length) contents = reader.snapshot;
+                if (reader.window?.size === length) window = reader.window;
+              }
+              if (immutable && fs.readRange && length > READ_WINDOW && !contents)
+                window ??= {size: length, start: 0};
             }
-            contents ??= await fs.readFile(path);
+            if ((!canProbe || immutable) && !window) {
+              contents ??= await fs.readFile(path);
+              length = contents instanceof Blob ? contents.size : contents?.length;
+            }
           }
-          const length = q.directory ? 0 : probe ? await fs.probeRead!(path) :
-            contents instanceof Blob ? contents.size : contents?.length;
           if (length !== undefined && (!Number.isSafeInteger(length) || length < 0))
             return { status: INVALID_PARAMETER };
           if (length !== undefined && q.mode === CREATE_NEW) return { status: FILE_EXISTS };
@@ -388,6 +402,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
             // read-only handle excludes both writers and replacement.
             snapshot: immutable && !clear && contents instanceof Blob
               ? contents : undefined,
+            window,
             pid,
             path,
             key:openedKey,
@@ -480,9 +495,10 @@ export function guestFiles(fs: ExecuteFileSystem) {
           const info=fs.stat ? await fs.stat(path,{temporary:true}) : undefined;
           const directory=info?.kind==="directory";
           if (directory!==!!file.directory) return {status:FILE_NOT_FOUND};
-          const contents=!directory && info?.size===undefined ? await fs.readFile(path) : undefined;
-          if (!info && !contents) return {status:FILE_NOT_FOUND};
-          const size=directory ? 0 : info?.size ?? (contents instanceof Blob ? contents.size : contents?.byteLength);
+          const known = info?.size ?? file.snapshot?.size ?? file.window?.size;
+          const contents = !directory && known === undefined ? await fs.readFile(path) : undefined;
+          if (!info && known === undefined && !contents) return {status:FILE_NOT_FOUND};
+          const size = directory ? 0 : known ?? (contents instanceof Blob ? contents.size : contents?.byteLength);
           if (size===undefined || !Number.isSafeInteger(size) || size<0) return {status:INVALID_PARAMETER};
           const data=new DataView(q.buffer);
           const attributes=((info?.attributes ?? 0)&0x3127) | (info?.temporary ? 0x100 : 0);
@@ -513,15 +529,16 @@ export function guestFiles(fs: ExecuteFileSystem) {
           return { status: 0 };
         }
         if (q.op === "fileGetSize") {
-          if (file.snapshot && !q.withLinkCount)
-            return {status:0, values:[file.snapshot.size >>> 0, Math.floor(file.snapshot.size / 0x100000000)]};
+          const known = file.snapshot?.size ?? file.window?.size;
+          if (known !== undefined && !q.withLinkCount)
+            return {status:0, values:[known >>> 0, Math.floor(known / 0x100000000)]};
           const info = await fs.stat?.(path);
           if (file.directory || info?.kind==="directory") {
             if (!file.directory || info?.kind!=="directory") return {status:FILE_NOT_FOUND};
             return {status:0,values:[0,0,info.hardLinkCount ?? 1,1]};
           }
-          const contents = info?.size === undefined ? await fs.readFile(path) : undefined;
-          const size = info?.size ?? (contents instanceof Blob ? contents.size : contents?.byteLength);
+          const contents = info?.size === undefined && known === undefined ? await fs.readFile(path) : undefined;
+          const size = info?.size ?? known ?? (contents instanceof Blob ? contents.size : contents?.byteLength);
           if (size === undefined) return { status: FILE_NOT_FOUND };
           if (!Number.isSafeInteger(size) || size < 0) return { status: INVALID_PARAMETER };
           const values=[size >>> 0, Math.floor(size / 0x100000000)];
@@ -537,32 +554,57 @@ export function guestFiles(fs: ExecuteFileSystem) {
             return { status: INVALID_PARAMETER };
           const end = start + q.count;
           if (conflicts(state,file,BigInt(start),BigInt(start)+BigInt(q.count))) return {status:33};
+          const ahead = q.readAhead;
+          const size = file.snapshot?.size ?? file.window?.size;
+          const unlocked = (ahead || file.window) && !state.waiters?.length &&
+            ![...state.handles].some(owner => owner.locks?.length);
+          const grant = ahead && size !== undefined && !file.asynchronous && q.offset === undefined &&
+            ahead.cursor instanceof BigInt64Array && ahead.cursor.length === 3 &&
+            ahead.cursor.buffer instanceof SharedArrayBuffer &&
+            ahead.bytes instanceof Uint8Array && ahead.bytes.buffer instanceof SharedArrayBuffer &&
+            ahead.bytes.byteLength === READ_WINDOW && q.count > 0 && q.count <= 4096 && start < size && unlocked;
           let chunk: Uint8Array;
-          const ahead=q.readAhead;
-          if (ahead && file.snapshot && !file.asynchronous && q.offset===undefined &&
-              ahead.cursor instanceof BigInt64Array && ahead.cursor.length===3 &&
-              ahead.cursor.buffer instanceof SharedArrayBuffer &&
-              ahead.bytes instanceof Uint8Array && ahead.bytes.buffer instanceof SharedArrayBuffer &&
-              ahead.bytes.byteLength===65536 && q.count>0 && q.count<=4096 && start<file.snapshot.size &&
-              !state.waiters?.length && ![...state.handles].some(owner=>owner.locks?.length)) {
-            // This immutable Blob already belongs to the handle. Load only
-            // a bounded window and retain just the shared cursor, never the
-            // worker's byte buffer. No extra host fetch or advancing to EOF.
-            const base=Math.floor(start/4096)*4096;
-            const view=new Uint8Array(await file.snapshot.slice(base,base+ahead.bytes.length).arrayBuffer());
+          if (file.window && (!q.count || start >= file.window.size)) {
+            chunk = new Uint8Array();
+          } else if (grant || (file.window && unlocked && q.count <= READ_WINDOW / 2)) {
+            // Keep at most one window per immutable file. A single tail window
+            // also covers backward seeks through an archive's directory.
+            const cached = file.window;
+            let base = Math.min(Math.floor(start / 4096) * 4096, Math.max(0, size! - READ_WINDOW));
+            let view: Uint8Array;
+            if (cached) {
+              if (cached.bytes && start >= cached.start && Math.min(end, cached.size) <= cached.start + cached.bytes.length) {
+                base = cached.start;
+                view = cached.bytes;
+              } else {
+                const count = Math.min(READ_WINDOW, cached.size - base);
+                const buffer = await fs.readRange!(path, base, count);
+                if (buffer === undefined) return {status:FILE_NOT_FOUND};
+                if (!(buffer instanceof ArrayBuffer) || buffer.byteLength > count) return {status:INVALID_PARAMETER};
+                if (buffer.byteLength < count) return {status:1237}; // changed since the probe
+                cached.start = base;
+                view = cached.bytes = new Uint8Array(buffer);
+              }
+            } else {
+              view = new Uint8Array(await file.snapshot!.slice(base, base + READ_WINDOW).arrayBuffer());
+            }
             if (!handles.has(file.id)) return {status:INVALID_HANDLE};
-            const at=start-base;
-            chunk=view.slice(at,at+q.count);
-            ahead.bytes.set(view);
-            ahead.cursor[1]=BigInt(base);
-            ahead.cursor[2]=BigInt(base+view.length);
-            file.readCursor=ahead.cursor;
-            Atomics.store(ahead.cursor,0,BigInt(start+chunk.length));
+            const at = start - base;
+            chunk = view.slice(at, at + q.count);
+            if (grant) {
+              ahead.bytes.set(view);
+              ahead.cursor[1] = BigInt(base);
+              ahead.cursor[2] = BigInt(base + view.length);
+              file.readCursor = ahead.cursor;
+              Atomics.store(ahead.cursor, 0, BigInt(start + chunk.length));
+            }
           } else if (!file.snapshot && fs.readRange) {
-            const buffer = await fs.readRange(path, start, q.count);
+            const count = file.window ? Math.min(q.count, file.window.size - start) : q.count;
+            const buffer = await fs.readRange(path, start, count);
             if (buffer === undefined) return { status: FILE_NOT_FOUND };
-            if (!(buffer instanceof ArrayBuffer) || buffer.byteLength > q.count)
+            if (!(buffer instanceof ArrayBuffer) || buffer.byteLength > count)
               return { status: INVALID_PARAMETER };
+            if (file.window && buffer.byteLength < count) return { status: 1237 };
             chunk = new Uint8Array(buffer);
           } else {
             const contents = file.snapshot ?? await fs.readFile(path);

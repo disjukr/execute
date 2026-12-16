@@ -171,3 +171,95 @@ test("range reads preserve explicit offsets, cursor position, EOF and exclusive 
   assert.deepEqual(ranges, [[0,2], [4,1], [2,99], [2,8], [5,2]]);
   files.release();
 });
+
+test("large read-only opens verify access and buffer only the active range", async () => {
+  const size = 5_098_890;
+  const fetched: [number, number][] = [];
+  let allowed = true, marker = 42;
+  const files = guestFiles({
+    probeRead() { return allowed ? size : undefined; },
+    readFile() { assert.fail("a range open must not fetch the whole archive"); },
+    readRange(_path, at, count) {
+      fetched.push([at, count]);
+      return new Uint8Array(Math.max(0, Math.min(count, size - at))).fill(marker).buffer;
+    },
+  });
+  const open = (pid = 1, share = 1) => files.request(pid, {
+    op: "fileOpen", path: "C:\\archive", access: 0x80000000, mode: 3, share,
+  });
+  const read = async (handle: number, offset: number, count = 1, pid = 1) => {
+    const result = await files.request(pid, {op: "fileBeginRead", handle, offset, count});
+    assert.equal(result.status, 0);
+    return result.bytes!;
+  };
+  const first = (await open()).values![0];
+  assert.equal((await files.request(1, {op:"fileGetSize", handle:first})).values![0], size);
+  assert.equal((await files.request(1, {op:"fileGetSize", handle:first, withLinkCount:true})).values![0], size);
+  const stats = new SharedArrayBuffer(52);
+  assert.equal((await files.request(1, {op:"fileHandleStat", handle:first, buffer:stats})).status, 0);
+  assert.equal((await read(first, size + 10, 4)).length, 0);
+  assert.deepEqual(fetched, []);
+  const tail = await read(first, size - 1028, 1028);
+  assert.equal(tail[1027], 42);
+  structuredClone(tail, {transfer: [tail.buffer as ArrayBuffer]});
+  assert.equal((await read(first, size - 20000))[0], 42);
+  assert.deepEqual(fetched, [[size - 65536, 65536]]);
+  allowed = false;
+  assert.equal((await open()).status, 2);
+  allowed = true;
+  const second = (await open()).values![0];
+  assert.equal((await read(second, size - 1, 3)).length, 1);
+  assert.equal(fetched.length, 1);
+  // Cached bytes are scoped to live, overlapping immutable handles within one process.
+  marker = 77;
+  const different = (await open(2)).values![0];
+  assert.equal((await read(different, size - 1, 1, 2))[0], 77);
+  assert.equal((await read(first, size - 1))[0], 42);
+  const live = (await open(1, 3)).values![0];
+  assert.equal((await read(live, size - 1))[0], 77);
+  assert.deepEqual(fetched.at(-1), [size - 1, 1]);
+  for (const handle of [first, second]) await files.request(1, {op:"fileClose", handle});
+  const fresh = (await open()).values![0];
+  assert.equal((await read(fresh, size - 1))[0], 77);
+  assert.equal((await read(fresh, 8192, 131072)).length, 131072);
+  assert.deepEqual(fetched.at(-1), [8192, 131072]);
+  files.release();
+});
+
+test("remote read-ahead follows the shared cursor and yields to range locks", async () => {
+  const size = 100000;
+  const ranges: [number, number][] = [];
+  let fail = false;
+  const files = guestFiles({
+    probeRead: () => size,
+    readFile() { assert.fail("unexpected full read"); },
+    readRange(_path, at, count) {
+      ranges.push([at, count]);
+      return new Uint8Array(fail ? count - 1 : count).fill(65).buffer;
+    },
+  });
+  const open = async () => (await files.request(1, {
+    op:"fileOpen", path:"C:\\remote", access:0x80000000, mode:3, share:1,
+  })).values![0];
+  const handle = await open(), other = await open();
+  const cursor = new BigInt64Array(new SharedArrayBuffer(24));
+  cursor[0] = -2n;
+  const bytes = new Uint8Array(new SharedArrayBuffer(65536));
+  const read = () => files.request(1, {op:"fileBeginRead", handle, count:8, readAhead:{cursor, bytes}});
+  fail = true;
+  assert.equal((await read()).status, 1237);
+  assert.equal(cursor[0], -2n);
+  fail = false;
+  assert.equal((await read()).status, 0);
+  assert.deepEqual([...cursor], [8n, 0n, 65536n]);
+  assert.equal(bytes[12], 65);
+  Atomics.store(cursor, 0, 12n);
+  assert.equal((await files.request(1, {
+    op:"fileRangeLock", handle:other, start:12n, length:1n, unlock:false,
+  })).status, 0);
+  assert.equal(cursor[0], -1n);
+  assert.equal((await read()).status, 33);
+  assert.equal((await files.request(1, {op:"fileGetPosition", handle})).values![0], 12);
+  assert.deepEqual(ranges, [[0,65536], [0,65536]]);
+  files.release();
+});
