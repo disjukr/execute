@@ -26,6 +26,80 @@ static void check_d3d12_layout(ID3D12Device *device)
     CHECK(bytes[0]==48 && bytes[1]==12 && placed[0].Footprint.RowPitch==512 &&
         placed[1].Offset==4096 && placed[1].Footprint.Format==DXGI_FORMAT_R8_TYPELESS);
 }
+static void check_d3d12_readback(ID3D12Device *device,ID3D12CommandQueue *queue,
+        ID3D12CommandAllocator *allocator,ID3D12GraphicsCommandList *list,ID3D12Fence *fence)
+{
+    D3D12_DESCRIPTOR_HEAP_DESC hd={.Type=D3D12_DESCRIPTOR_HEAP_TYPE_RTV,.NumDescriptors=1};
+    ID3D12DescriptorHeap *heap;
+    CHECK(ID3D12Device_CreateDescriptorHeap(device,&hd,&IID_ID3D12DescriptorHeap,(void **)&heap)==S_OK);
+    D3D12_CPU_DESCRIPTOR_HANDLE view;
+    heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(heap,&view);
+    D3D12_HEAP_PROPERTIES hp={.Type=D3D12_HEAP_TYPE_DEFAULT};
+    D3D12_RESOURCE_DESC desc={.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+        .Width=259,.Height=137,.DepthOrArraySize=1,.MipLevels=1,.Format=DXGI_FORMAT_R8G8B8A8_UNORM,
+        .SampleDesc={1,0},.Flags=D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET};
+    ID3D12Resource *color,*read;
+    CHECK(ID3D12Device_CreateCommittedResource(device,&hp,0,&desc,D3D12_RESOURCE_STATE_RENDER_TARGET,
+        NULL,&IID_ID3D12Resource,(void **)&color)==S_OK);
+    ID3D12Device_CreateRenderTargetView(device,color,NULL,view);
+    D3D12_TEXTURE_COPY_LOCATION src={.pResource=color,.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+    D3D12_TEXTURE_COPY_LOCATION dst={.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
+    UINT64 span;
+    ID3D12Device_GetCopyableFootprints(device,&desc,0,1,512,&dst.PlacedFootprint,NULL,NULL,&span);
+    CHECK(span==136*1280+259*4 && dst.PlacedFootprint.Footprint.RowPitch==1280);
+    hp.Type=D3D12_HEAP_TYPE_READBACK;
+    desc=(D3D12_RESOURCE_DESC){.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER,.Width=512+span,
+        .Height=1,.DepthOrArraySize=1,.MipLevels=1,.SampleDesc={1,0},.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR};
+    CHECK(FAILED(ID3D12Device_CreateCommittedResource(device,&hp,0,&desc,D3D12_RESOURCE_STATE_COPY_SOURCE,
+        NULL,&IID_ID3D12Resource,(void **)&read)) && !read);
+    CHECK(ID3D12Device_CreateCommittedResource(device,&hp,0,&desc,D3D12_RESOURCE_STATE_COPY_DEST,
+        NULL,&IID_ID3D12Resource,(void **)&read)==S_OK);
+    dst.pResource=read;
+    D3D12_RANGE range={0,desc.Width};
+    BYTE *pixels;
+    CHECK(ID3D12Resource_Map(read,0,&range,(void **)&pixels)==S_OK && pixels);
+    D3D12_RESOURCE_BARRIER barrier={.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+        .Transition={color,0,D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_COPY_SOURCE}};
+    D3D12_BOX part={2,3,0,17,22,1};
+    FLOAT red[]={1,0,0,1},blue[]={0,0,1,1};
+    for (UINT n=0;n<2;n++) {
+        CHECK(ID3D12CommandAllocator_Reset(allocator)==S_OK);
+        CHECK(ID3D12GraphicsCommandList_Reset(list,allocator,NULL)==S_OK);
+        ID3D12GraphicsCommandList_ClearRenderTargetView(list,view,n ? blue : red,0,NULL);
+        barrier.Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;
+        barrier.Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
+        ID3D12GraphicsCommandList_ResourceBarrier(list,1,&barrier);
+        ID3D12GraphicsCommandList_CopyTextureRegion(list,&dst,n ? 7 : 0,n ? 9 : 0,0,&src,n ? &part : NULL);
+        barrier.Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_SOURCE;
+        barrier.Transition.StateAfter=D3D12_RESOURCE_STATE_RENDER_TARGET;
+        ID3D12GraphicsCommandList_ResourceBarrier(list,1,&barrier);
+        CHECK(ID3D12GraphicsCommandList_Close(list)==S_OK);
+        ID3D12CommandList *lists[]={(ID3D12CommandList *)list};
+        ID3D12CommandQueue_ExecuteCommandLists(queue,1,lists);
+        CHECK(ID3D12Device_GetDeviceRemovedReason(device)==S_OK);
+        CHECK(ID3D12CommandQueue_Signal(queue,fence,0x200000000ull+n)==S_OK);
+        CHECK(ID3D12Fence_GetCompletedValue(fence)==0x200000000ull+n);
+        for (UINT y=0;y<137;y++) {
+            UINT *row=(UINT *)(pixels+512+1280*y);
+            for (UINT x=0;x<259;x++)
+                CHECK(row[x]==(n && x>=7 && x<22 && y>=9 && y<28 ? 0xffff0000u : 0xff0000ffu));
+        }
+    }
+    range.End=0;
+    ID3D12Resource_Unmap(read,0,&range);
+    /* An out-of-bounds footprint and a misaligned placement must fail recording. */
+    CHECK(ID3D12GraphicsCommandList_Reset(list,allocator,NULL)==S_OK);
+    dst.PlacedFootprint.Offset+=512;
+    ID3D12GraphicsCommandList_CopyTextureRegion(list,&dst,0,0,0,&src,NULL);
+    CHECK(ID3D12GraphicsCommandList_Close(list)==E_INVALIDARG);
+    CHECK(ID3D12GraphicsCommandList_Reset(list,allocator,NULL)==S_OK);
+    dst.PlacedFootprint.Offset=4;
+    ID3D12GraphicsCommandList_CopyTextureRegion(list,&dst,0,0,0,&src,NULL);
+    CHECK(ID3D12GraphicsCommandList_Close(list)==E_INVALIDARG);
+    CHECK(!ID3D12DescriptorHeap_Release(heap));
+    CHECK(!ID3D12Resource_Release(read) && !ID3D12Resource_Release(color));
+}
+
 static void check_d3d12(void)
 {
     HMODULE dll=LoadLibraryW(L"d3d12.dll");
@@ -75,6 +149,7 @@ static void check_d3d12(void)
     CHECK(ID3D12CommandQueue_Signal(queue,fence,value)==S_OK);
     CHECK(WaitForSingleObject(event,1000)==WAIT_OBJECT_0 && ID3D12Fence_GetCompletedValue(fence)==value);
     CloseHandle(event);
+    check_d3d12_readback(device,queue,allocator,list,fence);
     CHECK(!ID3D12Fence_Release(fence) && !ID3D12GraphicsCommandList_Release(list) &&
         !ID3D12CommandAllocator_Release(allocator) && !ID3D12CommandQueue_Release(queue));
     CHECK(!ID3D12Device_Release(device));

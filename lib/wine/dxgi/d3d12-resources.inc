@@ -51,7 +51,7 @@ struct resource {
     D3D12_HEAP_PROPERTIES props;
     D3D12_RESOURCE_DESC desc;
     D3D12_RESOURCE_STATES state;
-    ID3D11Texture2D *texture;
+    ID3D11Texture2D *texture,*staging;
     ID3D11RenderTargetView *rtv;
     ID3D11DepthStencilView *dsv;
     BYTE *bytes;
@@ -83,6 +83,7 @@ static void destroy_res(struct object *o)
     if (r->rtv) ID3D11RenderTargetView_Release(r->rtv);
     if (r->dsv) ID3D11DepthStencilView_Release(r->dsv);
     if (r->texture) ID3D11Texture2D_Release(r->texture);
+    if (r->staging) ID3D11Texture2D_Release(r->staging);
     release_mem(r->bytes);
 }
 static HRESULT make_texture(struct resource *r)
@@ -112,9 +113,10 @@ static HRESULT WINAPI dev_CreateCommittedResource(ID3D12Device *i,const D3D12_HE
     r->state=initial;
     HRESULT hr=E_NOTIMPL;
     if (p->Dimension==D3D12_RESOURCE_DIMENSION_TEXTURE2D) hr=make_texture(r);
-    if (p->Dimension==D3D12_RESOURCE_DIMENSION_BUFFER && hp->Type==D3D12_HEAP_TYPE_UPLOAD &&
-        p->Height==1 && !clear && !p->Flags && p->Format==DXGI_FORMAT_UNKNOWN &&
-        initial==D3D12_RESOURCE_STATE_GENERIC_READ && p->Layout==D3D12_TEXTURE_LAYOUT_ROW_MAJOR) {
+    if (p->Dimension==D3D12_RESOURCE_DIMENSION_BUFFER && p->Height==1 && !clear && !p->Flags &&
+        p->Format==DXGI_FORMAT_UNKNOWN && p->Layout==D3D12_TEXTURE_LAYOUT_ROW_MAJOR &&
+        ((hp->Type==D3D12_HEAP_TYPE_UPLOAD && initial==D3D12_RESOURCE_STATE_GENERIC_READ) ||
+         (hp->Type==D3D12_HEAP_TYPE_READBACK && initial==D3D12_RESOURCE_STATE_COPY_DEST))) {
         if (p->Width>268435456 || !(r->bytes=allocate(p->Width))) hr=E_OUTOFMEMORY;
         else {
             AcquireSRWLockExclusive(&d->lock);
@@ -159,7 +161,8 @@ static struct resource *find_buffer(struct device *d,UINT64 base,UINT64 length)
 {
     AcquireSRWLockShared(&d->lock);
     struct resource *r=d->buffers;
-    while (r && (base<r->address || length>r->desc.Width || base-r->address>r->desc.Width-length))
+    while (r && (r->props.Type!=D3D12_HEAP_TYPE_UPLOAD || base<r->address ||
+            length>r->desc.Width || base-r->address>r->desc.Width-length))
         r=r->next;
     if (r) retain(r);
     ReleaseSRWLockShared(&d->lock);

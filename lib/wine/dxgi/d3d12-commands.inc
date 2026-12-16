@@ -74,12 +74,13 @@ struct bindings {
     D3D12_VIEWPORT viewport;
     D3D12_RECT scissor;
 };
-enum operation { BARRIER,CLEAR_RT,CLEAR_DS,DRAW };
+enum operation { BARRIER,CLEAR_RT,CLEAR_DS,DRAW,COPY_TEXTURE };
 struct command {
     enum operation op;
     struct resource *resource;
     union {
         struct { D3D12_RESOURCE_STATES before,after; } transition;
+        struct { struct resource *dst; UINT64 offset; UINT pitch; D3D12_BOX box; } copy;
         FLOAT color[4];
         struct { UINT flags; FLOAT depth; UINT8 stencil; } clear;
         struct {
@@ -117,6 +118,7 @@ static void clear_commands(struct command_list *list)
             clear_bindings(&cmd->draw.state);
             drop(cmd->draw.vertices); drop(cmd->draw.indices); drop(cmd->draw.constants);
         }
+        if (cmd->op==COPY_TEXTURE) drop(cmd->copy.dst);
         drop(cmd->resource);
     }
     list->count=0;
@@ -258,6 +260,71 @@ static void WINAPI list_ResourceBarrier(ID3D12GraphicsCommandList *i,UINT n,cons
         cmd->transition.after=b->Transition.StateAfter;
     }
 }
+/* Record a texture-to-buffer transfer. The source box and placed footprint
+ * are value types and need not survive the caller's stack frame. */
+static void WINAPI list_CopyTextureRegion(ID3D12GraphicsCommandList *i,const D3D12_TEXTURE_COPY_LOCATION *dst,
+        UINT x,UINT y,UINT z,const D3D12_TEXTURE_COPY_LOCATION *src,const D3D12_BOX *box)
+{
+    struct device *d=((struct command_list *)i)->obj.device;
+    if (!dst || !src || !valid_child(d,src->pResource,&res_vtbl) ||
+        !valid_child(d,dst->pResource,&res_vtbl)) return list_error(i,E_INVALIDARG);
+    struct resource *from=(struct resource *)src->pResource,*to=(struct resource *)dst->pResource;
+    if (src->Type!=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX ||
+        dst->Type!=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT ||
+        to->props.Type!=D3D12_HEAP_TYPE_READBACK || !from->texture ||
+        (from->desc.Format!=DXGI_FORMAT_R8G8B8A8_UNORM && from->desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM))
+        return list_error(i,E_NOTIMPL);
+    const D3D12_BOX b=box ? *box : (D3D12_BOX){0,0,0,(UINT)from->desc.Width,from->desc.Height,1};
+    const D3D12_SUBRESOURCE_FOOTPRINT *fp=&dst->PlacedFootprint.Footprint;
+    UINT64 offset=dst->PlacedFootprint.Offset;
+    if (src->SubresourceIndex || z || b.front || b.back!=1 ||
+        b.left>b.right || b.right>from->desc.Width || b.top>b.bottom || b.bottom>from->desc.Height ||
+        fp->Format!=from->desc.Format || fp->Depth!=1 || !fp->Width || !fp->Height ||
+        x>fp->Width || y>fp->Height || b.right-b.left>fp->Width-x || b.bottom-b.top>fp->Height-y ||
+        offset%D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT || fp->RowPitch%D3D12_TEXTURE_DATA_PITCH_ALIGNMENT ||
+        fp->RowPitch<4ull*fp->Width || !vkd3d_bound_range(offset,
+            (UINT64)(fp->Height-1)*fp->RowPitch+4ull*fp->Width,to->desc.Width))
+        return list_error(i,E_INVALIDARG);
+    if (b.left==b.right || b.top==b.bottom) return;
+    struct command *cmd=record(i,COPY_TEXTURE);
+    if (!cmd) return;
+    retain(from);
+    retain(to);
+    cmd->resource=from;
+    cmd->copy.dst=to;
+    cmd->copy.offset=offset+(UINT64)y*fp->RowPitch+4*x;
+    cmd->copy.pitch=fp->RowPitch;
+    cmd->copy.box=b;
+}
+
+static HRESULT copy_texture(struct device *d,struct command *cmd)
+{
+    struct resource *r=cmd->resource,*dst=cmd->copy.dst;
+    if (!(r->state&D3D12_RESOURCE_STATE_COPY_SOURCE) || dst->state!=D3D12_RESOURCE_STATE_COPY_DEST)
+        return E_INVALIDARG;
+    /* Reuse the source's staging texture. Copy and map here, in queue order,
+     * so even a persistently mapped destination is ready at the next fence. */
+    if (!r->staging) {
+        D3D11_TEXTURE2D_DESC desc={.Width=r->desc.Width,.Height=r->desc.Height,.MipLevels=1,.ArraySize=1,
+            .Format=r->desc.Format,.SampleDesc={1,0},.Usage=D3D11_USAGE_STAGING,.CPUAccessFlags=D3D11_CPU_ACCESS_READ};
+        HRESULT hr=ID3D11Device_CreateTexture2D(d->gfx,&desc,NULL,&r->staging);
+        if (FAILED(hr)) return hr;
+    }
+    ID3D11Resource *stage=(ID3D11Resource *)r->staging;
+    ID3D11DeviceContext_CopyResource(d->context,stage,(ID3D11Resource *)r->texture);
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    HRESULT hr=ID3D11DeviceContext_Map(d->context,stage,0,D3D11_MAP_READ,0,&mapped);
+    if (FAILED(hr)) return hr;
+    const D3D12_BOX *b=&cmd->copy.box;
+    UINT pitch=cmd->copy.pitch,size=4*(b->right-b->left),rows=b->bottom-b->top;
+    BYTE *out=dst->bytes+cmd->copy.offset;
+    const BYTE *in=(BYTE *)mapped.pData+mapped.RowPitch*b->top+4*b->left;
+    if (pitch==size && mapped.RowPitch==size) memcpy(out,in,size*rows);
+    else for (UINT j=0;j<rows;j++) memcpy(out+j*pitch,in+j*mapped.RowPitch,size);
+    ID3D11DeviceContext_Unmap(d->context,stage,0);
+    return S_OK;
+}
+
 static void WINAPI list_ClearRenderTargetView(ID3D12GraphicsCommandList *i,D3D12_CPU_DESCRIPTOR_HANDLE h,
         const FLOAT color[4],UINT n,const D3D12_RECT *rects)
 {
@@ -408,6 +475,7 @@ static HRESULT execute(struct device *d,struct command *cmd)
         ID3D11DeviceContext_ClearDepthStencilView(d->context,r->dsv,cmd->clear.flags,cmd->clear.depth,cmd->clear.stencil);
         break;
     case DRAW: return draw_command(d,cmd);
+    case COPY_TEXTURE: return copy_texture(d,cmd);
     }
     return S_OK;
 }
