@@ -312,6 +312,7 @@ node dev/graphics-targets.mjs --tm "$game\TmForever.exe" --tm-solo --fonts-dir "
 node dev/graphics-targets.mjs --chess "C:\Games\Chess\chess.exe" --fonts-dir "$env:SystemRoot\Fonts" --out build/screens
 node dev/graphics-targets.mjs --aio "C:\Tests\AIO-Graphics-Test-64bit.exe" --api dx9 --out build/screens
 node dev/graphics-targets.mjs --aio "C:\Tests\AIO-Graphics-Test-64bit.exe" --api dx11 --compiler-dir "$env:SystemRoot\System32" --out build/screens
+node dev/graphics-targets.mjs --aio "C:\Tests\AIO-Graphics-Test-64bit.exe" --api gui --compiler-dir "$env:SystemRoot\System32" --out build/screens
 ```
 
 With `--fonts-dir` the guest also sees the installed regular and bold Segoe UI
@@ -398,7 +399,15 @@ D3D12 share the WebGPU runtime. Supply `--compiler-dir` for those three
 benchmarks to compile the application's HLSL. Vulkan loads the unkernel
 ICD and translates SPIR-V to WGSL with the bundled Naga Wasm module.
 
-AIO runs a three-second benchmark. The test requires at least three changes
+Use `--api gui` with the same compiler directory to test AIO's default
+interactive shell. The automated test maximizes the window, selects each
+of the eight graphics backends in list view and returns to D3D11. For each
+selection it checks the active row and motion inside the scene, excluding
+the frame graph and FPS display. It restores the window to its original
+client size, verifies motion again, and closes it. The default timeout for
+this test is two minutes. Add `--interactive` to drive the shell yourself.
+
+Each individual API test runs a three-second benchmark. The test requires at least three changes
 in the center of the client canvas across half a second of consecutive colored
 samples. It checks for a benchmark report with frames, clicks its OK button
 and requires a successful exit. The test deliberately leaves failure

@@ -9,6 +9,7 @@ import {tmpdir} from "node:os";
 import {basename, dirname, extname, join, resolve} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
+import {sampleAio, createAioDriver} from "./aio-gui.mjs";
 import {sampleSolo, createSoloDriver} from "./trackmania-solo.mjs";
 import {targets, apis, compilerFiles, uiFonts} from "../lib/tests/graphics-inputs.js";
 
@@ -26,6 +27,7 @@ const roundtrip=!!values["tm-roundtrip"];
 if (roundtrip && (interactive || target!=="tm")) throw Error("--tm-roundtrip requires automated --tm FILE");
 const solo=roundtrip || !!values["tm-solo"] || (interactive && target==="tm");
 const api=target==="aio" ? values.api ?? "dx11" : undefined;
+const gui=api==="gui";
 const label=api ? target+"-"+api : target;
 const runtime=resolve(values.runtime ?? "build/windows-tests");
 if (solo && target!=="tm") throw Error("--tm-solo requires --tm FILE");
@@ -36,7 +38,7 @@ const frameMs=values["tm-frame-ms"]===undefined ? undefined : Number(values["tm-
 if (frameMs!==undefined && (!solo || !Number.isFinite(frameMs) || frameMs<1 || frameMs>1000))
   throw Error("--tm-frame-ms requires --tm-solo, --tm-roundtrip or interactive --tm, and a frame budget between 1 and 1000 ms");
 const limit=solo ? 3600000 : 600000;
-const timeout=Number(values.timeout ?? (solo ? 1500000 : target==="chess" ? 90000 : 30000));
+const timeout=Number(values.timeout ?? (solo ? 1500000 : gui ? 120000 : target==="chess" ? 90000 : 30000));
 if (!Number.isInteger(timeout) || timeout<1000 || timeout>limit) throw Error("Expected timeout in ms between 1000 and "+limit);
 const fonts=values["fonts-dir"];
 const compiler=values["compiler-dir"];
@@ -147,7 +149,7 @@ async function connect() {
 
 // Runs in the test page. Ignore window chrome, FPS labels and dialog text when
 // checking for rotation. A successful Present or a busy title is insufficient.
-function sample(chess,solo) {
+function sample(chess,solo,aio) {
   const wnd=document.querySelector(".execute-window");
   const canvas=wnd?.querySelector("canvas");
   const dialog=document.querySelector("dialog.execute-message-box[open]");
@@ -183,6 +185,7 @@ function sample(chess,solo) {
     window.previousPixels=pixels;
   }
   if (solo) state.solo=solo(canvas,rect);
+  if (aio) state.gui=aio(wnd,canvas,rect,scratch);
   if (chess && colored>=125) {
     // Check the default Windows 7 camera and piece set in client units. A
     // 13x13 patch tolerates different antialiasing and fractional desktop DPI.
@@ -230,14 +233,16 @@ async function run(call) {
   async function click([x,y]) {
     for (const type of ["mouseMoved","mousePressed","mouseReleased"]) {
       await call("Input.dispatchMouseEvent",{type,x,y,button:"left",buttons:type==="mousePressed"?1:0,clickCount:1});
-      if (solo && type!=="mouseReleased") await sleep(180);
+      if ((solo || gui) && type!=="mouseReleased") await sleep(180);
     }
   }
   const url=guestUrl();
   const report={target,api,sha256,d3d9FrameBudgetMs:realTime ? false : frameMs ?? (solo ? "auto" : undefined),localCompiler:!!compiler,localFonts:!!fonts,changedSamples:0,longestAnimationMs:0};
   const driver=solo && createSoloDriver(call,capture,report,sleep);
+  const shell=gui && createAioDriver(click,capture,report);
   if (solo) await call("Emulation.setFocusEmulationEnabled",{enabled:true});
-  const expression="("+sample.toString()+")("+(target==="chess")+","+(solo ? sampleSolo.toString() : "false")+")";
+  const expression="("+sample.toString()+")("+(target==="chess")+","+(solo ? sampleSolo.toString() : "false")+","+
+    (gui ? sampleAio.toString() : "false")+")";
   const end=Date.now()+timeout;
   await call("Page.navigate",{url});
   let state, captured=false, clicked=false, networkStart,networkAttempt,boardStart, replyStart, animationStart, animationChanges=0;
@@ -295,6 +300,7 @@ async function run(call) {
       }
     }
     if (state.status) break;
+    if (shell) await shell.step(state);
     if (driver && clicked) {
       await driver.step(state);
       if (!roundtrip && report.stages.drive) break;
@@ -326,6 +332,7 @@ async function run(call) {
     report.replyMs ? "e2-e4 and computer reply verified" : report.dialog ? "blocked by dialog" : "timed out");
   report.probe=state?.probe;
   report.ok=roundtrip ? !!report.stages?.quit && report.status==="Exit code 0" :
+    gui ? !!report.restoredMs && report.status==="Exit code 0" :
     solo ? driven : target==="chess" ? !!report.replyMs :
     report.status==="Exit code 0" && clicked && (target==="tm" || (!!api && report.longestAnimationMs>=500));
   const json=JSON.stringify(report,null,2);

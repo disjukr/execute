@@ -87,9 +87,9 @@ try {
       return storage.writeFile(name, data);
     },
   };
-  const args = target === "aio" ? ["--cube", api, "--bench", "3"] : [];
+  const args = target === "aio" && api !== "gui" ? ["--cube", api, "--bench", "3"] : [];
   status.hidden=true;
-  const code = await runExecutable({path, cwd, args, d3d11Preview: target === "interop" || (target === "aio" && ["dx10", "dx11", "dx12"].includes(api))}, {
+  const code = await runExecutable({path, cwd, args, d3d11Preview: target === "interop" || (target === "aio" && ["dx10", "dx11", "dx12", "gui"].includes(api))}, {
     assetsURL: "../assets/", display, fileSystem, isMuted: () => !interactive,
     d3d9FrameBudgetMs: target!=="tm" || !params.has("solo") ? undefined :
       params.has("realTime") ? false : params.has("frameMs") ? Number(params.get("frameMs")) : undefined,
