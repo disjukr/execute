@@ -101,6 +101,27 @@ static void waveform(void)
     CloseHandle(arrived);
 }
 
+/* Exercise both small reads from a shared snapshot and a short read at
+ * EOF. The synchronous gate must still consult the provider on writes. */
+static void file_io(void)
+{
+    static BYTE data[8192] __attribute__((aligned(4096)));
+    HANDLE file=CreateFileA("sound.bin",GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    DWORD n=0;
+    if (file==INVALID_HANDLE_VALUE) ExitProcess(39);
+    for (unsigned i=0;i<1024;i++) {
+        if (!ReadFile(file,data+4095,4,&n,NULL) || n!=4 ||
+            data[4095]!=i*4%251 || data[4098]!=(i*4+3)%251) ExitProcess(40);
+    }
+    if (SetFilePointer(file,24999,NULL,FILE_BEGIN)!=24999 ||
+        !ReadFile(file,data,4,&n,NULL) || n!=1 || data[0]!=24999%251 ||
+        !ReadFile(file,data,4,&n,NULL) || n) ExitProcess(41);
+    n=123;
+    if (WriteFile(file,data,1,&n,NULL) || GetLastError()!=ERROR_ACCESS_DENIED || n) ExitProcess(43);
+    if (!CloseHandle(file) || ReadFile(file,data,1,&n,NULL) ||
+        GetLastError()!=ERROR_INVALID_HANDLE || n) ExitProcess(44);
+}
+
 /* The handle allows other writers. Only a WinMM buffer can serve the next
  * short read locally. Keep the kernel file pointer and MMIO position distinct. */
 static void disk_mmio(void)
@@ -141,6 +162,7 @@ static void disk_mmio(void)
 }
 void start(void)
 {
+    file_io();
     disk_mmio();
     timers();
     waveform();

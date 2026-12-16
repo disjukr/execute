@@ -2669,17 +2669,37 @@ static uint64_t wine_leaf(unsigned service, uint64_t a, uint64_t b, uint64_t c, 
     }
 }
 
+static unsigned transfer_file(unsigned service, uint64_t handle, uint64_t buffer, unsigned count,
+                              uint64_t transferred, uint64_t overlapped)
+{
+    int writing=service==WRITE_FILE;
+    int pipe=(handle&~0x0ffffffcULL)==0x50000003;
+    int file=(handle&~0x0ffffffcULL)==0x40000001;
+    int error=overlapped && !pipe && (writing || !file) ? 87 :
+        (writing ? file_write : file_read)(handle,buffer,count,transferred,overlapped);
+    if (error) set_error(error);
+    return !error;
+}
+
 static int wow64_leaf_call(void)
 {
     const unsigned service=(uint32_t)regs.gpr[0];
-    if (service>=IMPORT_COUNT || !wow64_leaf[service]) return -KW_EV_BREAKPOINT;
-    uint32_t args[4]={0};
-    const unsigned bytes=(wow64_leaf[service]-1)*sizeof(*args);
+    const int file=service==READ_FILE || service==WRITE_FILE;
+    if (service>=IMPORT_COUNT || (!file && !wow64_leaf[service])) return -KW_EV_BREAKPOINT;
+    uint32_t args[5]={0};
+    const unsigned bytes=file ? sizeof(args) : (wow64_leaf[service]-1)*sizeof(*args);
     /* The stub and its call into the gate each pushed a return address. */
     const uint64_t address=(uint32_t)regs.gpr[4]+8ull;
     if (bytes) {
         if (address+bytes>UINT32_MAX+1ull) guest_fault(address,READ);
         guest_read(args,address,bytes);
+    }
+    if (file) {
+        /* The small gate only accepts calls without an OVERLAPPED.
+         * Check it again after copying the guest's mutable argument list. */
+        if (args[4]) return -KW_EV_BREAKPOINT;
+        regs.gpr[0]=transfer_file(service,args[0],args[1],args[2],args[3],0);
+        return 0;
     }
     if ((service==BAD_READ_PTR || service==BAD_WRITE_PTR) && (uint64_t)args[0]+args[1]>UINT32_MAX+1ull) {
         regs.gpr[0]=1;
@@ -3465,17 +3485,9 @@ static int step(int allow_breakpoint_dispatch) {
         break;
     }
     case WRITE_FILE:
-    case READ_FILE: {
-        uint64_t overlapped=stack_argument(40);
-        int writing=(slot-2)/2==WRITE_FILE;
-        int pipe=(regs.gpr[1]&~0x0ffffffcULL)==0x50000003;
-        int file=(regs.gpr[1]&~0x0ffffffcULL)==0x40000001;
-        int error=overlapped && !pipe && (writing || !file) ? 87 :
-            (writing ? file_write : file_read)(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],overlapped);
-        if (error) set_error(error);
-        regs.gpr[0] = !error;
+    case READ_FILE:
+        regs.gpr[0]=transfer_file(service,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
         break;
-    }
     case CLOSE_HANDLE:
         if (guest_file_or_console(regs.gpr[1])) {
             int error=file_close(regs.gpr[1]);
