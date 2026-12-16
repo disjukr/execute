@@ -313,6 +313,7 @@
   align-items: center;
   direction: ltr;
   overflow: hidden;
+  cursor: default;
   user-select: none;
   touch-action: none;
 }
@@ -470,6 +471,7 @@
   50% { opacity: 0; }
 }
 .execute-window nav {
+  user-select: none;
   display: flex;
   gap: 1px;
   padding: 1px 4px;
@@ -481,7 +483,7 @@
   list-style: none;
   padding: 3px 7px;
   border-radius: 4px;
-  cursor: pointer;
+  cursor: default;
 }
 .execute-window summary:hover,
 .execute-window details[open] > summary {

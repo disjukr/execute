@@ -560,11 +560,16 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
     );
   });
   onCleanup(() => focusListeners.abort());
+  function focusClient(w: DesktopWindow) {
+    const current = document.activeElement;
+    if (current instanceof HTMLCanvasElement && w.element.contains(current)) return;
+    w.canvas.focus({ preventScroll: true });
+  }
   function activate(w: DesktopWindow) {
     if (!w.element.isConnected || w.guestHidden() || w.dwmCloaked()) return;
     if (w.element.hidden || w.taskbarMotion?.id === "minimize")
       moveWindowToTaskbar(w, false);
-    w.element.focus({ preventScroll: true });
+    focusClient(w);
     focusWindow(w);
   }
   function minimizeWindow(w: DesktopWindow) {
@@ -721,8 +726,11 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
               !event.target.closest(
                 "button,summary,canvas,input,select,textarea",
               )
-            )
-              w.element.focus({ preventScroll: true });
+            ) {
+              // Don't let the browser refocus the outer section on mousedown.
+              event.preventDefault();
+              focusClient(w);
+            }
           },
           true,
         );

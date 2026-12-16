@@ -87,6 +87,33 @@ export async function checkNotepad(path, { call, evaluate, url, poll, startup })
       menu.style.paddingBlock = padding;
     }
   })()`), "Notepad's child layer must follow the client bounds when the menu reflows");
+  async function clickLabel(selector) {
+    const xy = await evaluate(`(() => {
+      const frame = window.notepadEditor.closest(".execute-window");
+      const node = frame.querySelector(${JSON.stringify(selector)});
+      const r = node.getBoundingClientRect();
+      return {x: r.left + Math.min(16, r.width/2), y: r.top + r.height/2};
+    })()`);
+    for (const type of ["mousePressed","mouseReleased"])
+      await call("Input.dispatchMouseEvent", {type, button:"left", clickCount:1, ...xy});
+  }
+  const hasClientFocus = () => evaluate(`(() => {
+    const frame = window.notepadEditor.closest(".execute-window");
+    const active = document.activeElement;
+    return !frame.editContext && active instanceof HTMLCanvasElement &&
+      frame.contains(active) && (!window.EditContext || !!active.editContext);
+  })()`);
+  await clickLabel(".execute-title");
+  assert.ok(await hasClientFocus(), "Caption must leave IME input on the guest client");
+  await clickLabel("nav summary");
+  assert.ok(await evaluate(`(() => {
+    const frame = window.notepadEditor.closest(".execute-window");
+    const label = frame.querySelector("nav details[open] > summary");
+    return label && !label.editContext && !frame.editContext &&
+      !label.contains(getSelection()?.anchorNode);
+  })()`), "Opening the menu must not put a browser caret in its label");
+  await clickLabel("nav summary");
+  await poll("menu returns input to the guest client", hasClientFocus);
   for (const type of ["mousePressed","mouseReleased"])
     await call("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point });
   const ink = () => evaluate(`(() => {
