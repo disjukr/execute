@@ -1,0 +1,187 @@
+diff --git a/src/x64/opexec.zig b/src/x64/opexec.zig
+index 4b6f737a..f7c52f42 100644
+--- a/src/x64/opexec.zig
++++ b/src/x64/opexec.zig
+@@ -1149,6 +1149,19 @@ inline fn fetchGeneric(op: Op, first: [*]const Op, raw: [*]const u8, insn: *d.In
+     return ops.unpackInto(op, raw, insn);
+ }
+ 
++// FNSTSW AX does not wait for pending exceptions, set C1 or update the
++// x87 pointers. Keep it outside grouped helpers because it writes a GPR.
++inline fn execUncached(s: c.St, insn: d.Insn, next: u64) c.Error!c.Exit {
++    if (kwemu.shared_x64_decode and insn.map == .one and insn.op == 0xdf and
++        insn.modrm == 0xe0 and !insn.is_vex and d.validEncoding(insn))
++    {
++        c.beginInstruction(s);
++        c.setGpr(s.r, c.RAX, 16, false, s.r.fpu_sw);
++        return .next;
++    }
++    return d.execInsn(s, insn, next);
++}
++
+ inline fn useCachedX87(r: *const Regs, op: Op) bool {
+     return kwemu.shared_x64_decode and op.h == .generic and op.aux & 0x80 != 0 and r.fpu_cw & 0x3f == 0x3f;
+ }
+@@ -1188,7 +1201,7 @@ fn genericOp(s: c.St, o: [*]const Op, first_op: [*]const Op, raw_base: [*]const
+             };
+         }
+         countGeneric(cpu, insn, false);
+-        break :blk d.execInsn(s, insn, next_va) catch |err| return accessError(s, err, o, cap);
++        break :blk execUncached(s, insn, next_va) catch |err| return accessError(s, err, o, cap);
+     };
+     switch (ex) {
+         .next => {
+@@ -1899,7 +1912,7 @@ pub fn jitGeneric(regs_ptr: u64, cpu_ptr: u64, meta: u64, pc_va: u64) callconv(.
+         else => false,
+     };
+     if (is_trap) return 1;
+-    return finishGeneric(s, d.execInsn(s, insn, next_va), next_va);
++    return finishGeneric(s, execUncached(s, insn, next_va), next_va);
+ }
+ 
+ inline fn finishGeneric(s: c.St, result: c.Error!c.Exit, next_va: u64) u64 {
+diff --git a/src/x64/x87.zig b/src/x64/x87.zig
+index 3c58a074..324b57e7 100644
+--- a/src/x64/x87.zig
++++ b/src/x64/x87.zig
+@@ -793,10 +793,13 @@ fn cmp80(a: F80, b: F80, unordered_ie: bool, sw: *u16) struct { c3: bool, c2: bo
+     if (isZero(a)) return .{ .c3 = false, .c2 = false, .c0 = !sb };
+     if (isZero(b)) return .{ .c3 = false, .c2 = false, .c0 = sa };
+     if (sa != sb) return .{ .c3 = false, .c2 = false, .c0 = sa };
+-    const ua = unpack80(a);
+-    const ub = unpack80(b);
+-    const lt_abs = ua.e < ub.e or (ua.e == ub.e and ua.sig < ub.sig);
+-    const eq_abs = ua.e == ub.e and ua.sig == ub.sig;
++    // Once unsupported encodings and NaNs have been handled, the biased
++    // exponent and unsigned significand give magnitude order directly.
++    // Denormals and pseudo-denormals use the smallest normal exponent.
++    const ea = @max(a.exp & 0x7fff, 1);
++    const eb = @max(b.exp & 0x7fff, 1);
++    const lt_abs = ea < eb or (ea == eb and a.sig < b.sig);
++    const eq_abs = ea == eb and a.sig == b.sig;
+     if (eq_abs) return .{ .c3 = true, .c2 = false, .c0 = false };
+     const lt = if (sa) !lt_abs else lt_abs;
+     return .{ .c3 = false, .c2 = false, .c0 = lt };
+@@ -1545,8 +1548,8 @@ pub fn cacheMasked(insn: d.Insn) bool {
+             0xc0...0xcf, 0xe0, 0xe1, 0xe4, 0xe8, 0xee => true,
+             else => false,
+         } else reg == 0 or reg == 2 or reg == 3,
+-        0xdd => if (insn.isReg()) insn.modrm <= 0xcf else reg == 0 or reg == 2 or reg == 3,
+-        0xde => insn.isReg() and (insn.modrm <= 0xd7 or insn.modrm >= 0xe0),
++        0xdd => if (insn.isReg()) insn.modrm <= 0xef else reg == 0 or reg == 2 or reg == 3,
++        0xde => insn.isReg() and (insn.modrm <= 0xd7 or insn.modrm == 0xd9 or insn.modrm >= 0xe0),
+         else => false,
+     };
+ }
+@@ -1654,6 +1657,52 @@ inline fn scalarArithmetic(s: c.St, insn: d.Insn, va: u64, reg: u3) c.Error!void
+     if (insn.op == 0xde) popSt(r);
+ }
+ 
++// Share these common register transfers with the regular executor. Tag
++// and stack faults must be identical even when all exceptions are masked.
++inline fn moveD9(r: *c.Regs, modrm: u8) void {
++    const idx: u3 = @truncate(modrm);
++    switch (modrm) {
++        0xc0...0xc7 => pushSt(r, getSt(r, idx)),
++        0xc8...0xcf => {
++            const tmp = getSt(r, 0);
++            setSt(r, 0, getSt(r, idx));
++            setSt(r, idx, tmp);
++        },
++        0xe0, 0xe1 => {
++            const st0 = getSt(r, 0);
++            setSt(r, 0, .{ .sig = st0.sig, .exp = if (modrm == 0xe0) st0.exp ^ 0x8000 else st0.exp & 0x7fff });
++        },
++        0xe8 => pushSt(r, const_one),
++        0xee => pushSt(r, zero80_pos),
++        else => unreachable,
++    }
++}
++
++inline fn moveDD(r: *c.Regs, idx: u3, pop: bool) void {
++    setSt(r, idx, getSt(r, 0));
++    if (pop) popSt(r);
++}
++
++inline fn registerOp(r: *c.Regs, op: u8, modrm: u8) bool {
++    const idx: u3 = @truncate(modrm);
++    const reg: u3 = @truncate(modrm >> 3);
++    // D9 register forms admitted by cacheMasked, except FTST.
++    if (op == 0xd9 and modrm != 0xe4) {
++        r.fpu_sw &= ~@as(u16, 0x200);
++        moveD9(r, modrm);
++    } else if (op == 0xdd and (reg == 2 or reg == 3)) {
++        r.fpu_sw &= ~@as(u16, 0x200);
++        moveDD(r, idx, reg == 3);
++    } else if ((op == 0xde and modrm == 0xd9) or (op == 0xdd and reg >= 4) or
++        (op == 0xd9 and modrm == 0xe4) or ((op == 0xd8 or op == 0xdc) and (reg == 2 or reg == 3))) {
++        const cmp = cmp80(getSt(r, 0), if (op == 0xd9) zero80_pos else getSt(r, idx), op != 0xdd, &r.fpu_sw);
++        setCFlags(r, cmp.c3, cmp.c2, false, cmp.c0);
++        if (op == 0xde) popSt(r);
++        if (reg == 3 or reg == 5) popSt(r);
++    } else return false;
++    return true;
++}
++
+ pub inline fn execMasked(s: c.St, insn: d.Insn, next: u64, va: u64) c.Error!c.Exit {
+     const reg: u3 = @truncate(insn.modrm >> 3);
+     if ((insn.op == 0xd8 or (insn.isReg() and (insn.op == 0xde or insn.op == 0xdc))) and reg & 2 == 0) {
+@@ -1666,6 +1715,10 @@ pub inline fn execMasked(s: c.St, insn: d.Insn, next: u64, va: u64) c.Error!c.Ex
+         recordPointers(s.r, insn, next, va);
+         return .next;
+     }
++    if (insn.isReg() and registerOp(s.r, insn.op, insn.modrm)) {
++        recordPointers(s.r, insn, next, va);
++        return .next;
++    }
+     return otherMasked(s, insn, next, va);
+ }
+ 
+@@ -1977,33 +2030,18 @@ noinline fn execOperationOf(comptime memory: bool, comptime op: u8, s: c.St, enc
+             }
+         },
+         0xd9 => switch (insn.modrm) {
+-            0xc0...0xc7 => pushSt(r, getSt(r, idx)),
+-            0xc8...0xcf => {
+-                const tmp = getSt(r, 0);
+-                setSt(r, 0, getSt(r, idx));
+-                setSt(r, idx, tmp);
+-            },
++            0xc0...0xcf, 0xe0, 0xe1, 0xe8, 0xee => moveD9(r, insn.modrm),
+             0xd0 => {},
+-            0xe0 => {
+-                const st0 = getSt(r, 0);
+-                setSt(r, 0, .{ .sig = st0.sig, .exp = st0.exp ^ 0x8000 });
+-            },
+-            0xe1 => {
+-                const st0 = getSt(r, 0);
+-                setSt(r, 0, .{ .sig = st0.sig, .exp = st0.exp & 0x7fff });
+-            },
+             0xe4 => {
+                 const cmp = cmp80(getSt(r, 0), zero80_pos, true, &r.fpu_sw);
+                 setCFlags(r, cmp.c3, cmp.c2, false, cmp.c0);
+             },
+             0xe5 => fxam(r),
+-            0xe8 => pushSt(r, const_one),
+             0xe9 => pushSt(r, loadConstant(r, 0xe9)),
+             0xea => pushSt(r, loadConstant(r, 0xea)),
+             0xeb => pushSt(r, loadConstant(r, 0xeb)),
+             0xec => pushSt(r, loadConstant(r, 0xec)),
+             0xed => pushSt(r, loadConstant(r, 0xed)),
+-            0xee => pushSt(r, zero80_pos),
+             0xf0 => setSt(r, 0, f2xm180(getSt(r, 0), &r.fpu_sw, r.fpu_cw)),
+             0xf1 => {
+                 const res = fyl2x80(getSt(r, 1), getSt(r, 0), false, &r.fpu_sw, r.fpu_cw);
+@@ -2113,11 +2151,7 @@ noinline fn execOperationOf(comptime memory: bool, comptime op: u8, s: c.St, enc
+         },
+         0xdd => switch (reg) {
+             0 => c.x87SetTag(r, c.x87Phys(r, idx), 3),
+-            2 => setSt(r, idx, getSt(r, 0)),
+-            3 => {
+-                setSt(r, idx, getSt(r, 0));
+-                popSt(r);
+-            },
++            2, 3 => moveDD(r, idx, reg == 3),
+             4 => {
+                 const cmp = cmp80(getSt(r, 0), getSt(r, idx), false, &r.fpu_sw);
+                 setCFlags(r, cmp.c3, cmp.c2, false, cmp.c0);

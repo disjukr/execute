@@ -232,8 +232,40 @@ static void check_arithmetic32(void)
     if (dc!=-3 || de!=3 || mul!=-12) ExitProcess(29);
 }
 
+/* A run of register-only moves can span several x87 operations. FNSTSW
+ * must observe the last compare and only replace the low half of EAX. */
+static void check_register_moves(void)
+{
+    float values[3] = { 3.0f, 1.0f, 2.0f }, out[2];
+    DWORD status = 0x7f320000;
+    unsigned count = 64007;
+    __asm__ volatile (
+        "fnclex\n\t"
+        "1: flds (%2)\n\t"
+        "fld %%st(0)\n\t"
+        "fchs\n\t"
+        "fxch %%st(1)\n\t"
+        "fstps (%3)\n\t"
+        "fabs\n\t"
+        "fstps 4(%3)\n\t"
+        "flds 8(%2)\n\t"
+        "flds 4(%2)\n\t"
+        "fcompp\n\t"
+        "fnstsw %%ax\n\t"
+        "decl %0\n\t"
+        "jnz 1b"
+        : "+&r"(count), "+&a"(status) : "r"(values), "r"(out)
+        : "cc", "st", "st(1)", "memory");
+    if (out[0]!=3 || out[1]!=3 || (status&0xffff7f7f)!=0x7f320100) ExitProcess(30);
+    __asm__ volatile (
+        "fld1\n\tfldz\n\tfucomp %%st(1)\n\tftst\n\tfnstsw %%ax\n\tfstp %%st(0)"
+        : "+a"(status) : : "st", "st(1)", "memory");
+    if ((status&0xffff477f)!=0x7f320000) ExitProcess(31);
+}
+
 void start(void)
 {
+    check_register_moves();
     check_arithmetic32();
     check_indexed_run(64003);
     check_x87_masks();

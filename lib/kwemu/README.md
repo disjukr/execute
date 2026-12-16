@@ -62,6 +62,9 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   single emulator run. A hit still checks the live execution mapping, ISA,
   code-page tracking and original bytes. References are released on
   replacement and at every return to the host.
+- `0014` handles common masked x87 register moves and comparisons in the
+  shared helper, reusing stack operations and preserving status flags.
+  FNSTSW AX writes a general register, so it remains outside these groups.
 
 To update, advance the submodule pin and rebase the numbered patches against
 the new emulator sources. Drop hunks already in upstream, then run
