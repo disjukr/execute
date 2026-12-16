@@ -307,6 +307,11 @@ point with a known unsupported mode. A `blocked` row names the dependency
 or upstream behavior that prevents connecting it. Re-run the import audit
 against current assets to check whether the recorded export coverage has changed.
 
+## CPU benchmarks
+
+The [standalone x64 JIT comparison](x64-jit/README.md) runs matched x86-64
+loops through Execute’s kwemu and a pinned v64 compiler under Node.
+
 ## Local graphics compatibility runs
 
 Build the test pages with `node lib/build.js --with-tests build/windows-tests`.
