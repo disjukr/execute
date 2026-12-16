@@ -1,0 +1,22 @@
+diff --git a/src/x64/jit/x87.zig b/src/x64/jit/x87.zig
+index 5bbc23ca..18ba0dcb 100644
+--- a/src/x64/jit/x87.zig
++++ b/src/x64/jit/x87.zig
+@@ -937,10 +937,15 @@ fn compare(e: *Emit) void {
+     e.k64(0x7fff);
+     e.op(W.i64_and);
+     e.set(l_k);
+-    e.get(l_h);
+-    e.get(l_k);
++    // needOrdinary excludes special encodings. Normals must have the
++    // same sign as well as magnitude, but +0 and -0 compare equal.
++    e.get(l_b);
++    e.get(l_d);
+     e.op(W.i64_eq);
+     e.get(l_a);
++    e.op(W.i64_eqz);
++    e.op(W.i32_or);
++    e.get(l_a);
+     e.get(l_c);
+     e.op(W.i64_eq);
+     e.op(W.i32_and);

@@ -35,9 +35,8 @@ static __attribute__((noinline)) void check_math(unsigned iterations)
     if (x87 != 2) ExitProcess(21);
 }
 
-/* The browser's shared JIT uses kwemu helpers for x87, next to compiled
- * SIMD and integer ops. Keep a live integer address and a live vector across
- * each call, including an x87 memory operand with a non-zero displacement. */
+/* Keep a live integer address and vector across the x87 arithmetic,
+ * including an x87 memory operand with a non-zero displacement. */
 static __attribute__((noinline)) void check_mixed(unsigned count)
 {
     const float data[]={7.0f,0.5f};
@@ -263,8 +262,38 @@ static void check_register_moves(void)
     if ((status&0xffff477f)!=0x7f320000) ExitProcess(31);
 }
 
+/* Opposite signs compare unequal even with identical magnitude, except
+ * for +0 and -0. Exercise both condition words after compilation. */
+static __attribute__((noinline)) void check_signed_compare(unsigned count, DWORD a, DWORD b, WORD expected)
+{
+    WORD status;
+    BYTE flags;
+    __asm__ volatile (
+        "1: flds %3\n\t"
+        "flds %4\n\t"
+        "fcom %%st(1)\n\t"
+        "fnstsw %1\n\t"
+        "fucomip %%st(1)\n\t"
+        "lahf\n\t"
+        "movb %%ah, %2\n\t"
+        "fstp %%st(0)\n\t"
+        "decl %0\n\t"
+        "jnz 1b"
+        : "+&r"(count), "=m"(status), "=m"(flags)
+        : "m"(b), "m"(a)
+        : "eax", "cc", "st", "st(1)");
+    if ((status&0x4500)!=expected || (flags&0x45)!=(expected>>8)) ExitProcess(32);
+}
+
 void start(void)
 {
+    check_signed_compare(64007,0xbf800000,0x3f800000,0x0100);
+    Sleep(1);
+    check_signed_compare(16001,0x3f800000,0xbf800000,0);
+    check_signed_compare(16001,0x80000000,0,0x4000);
+    check_signed_compare(16001,0,0x80000000,0x4000);
+    check_signed_compare(16001,0xc0800000,0x40800000,0x0100);
+    check_signed_compare(16001,0xc0800000,0xc0800000,0x4000);
     check_register_moves();
     check_arithmetic32();
     check_indexed_run(64003);

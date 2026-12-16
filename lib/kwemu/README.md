@@ -1,7 +1,7 @@
 # Execute's kwemu patches
 
 The `vendor/unkernel` submodule pins [pithings/unkernel](https://github.com/pithings/unkernel)
-at [x86-exp revision `ca27783`](https://github.com/pithings/unkernel/commit/ca2778322a1db41293758d564afb1dd1a93e302b)
+at [x86-exp revision `0a4399e`](https://github.com/pithings/unkernel/commit/0a4399e8169363cce59d614ca07ea321f95cc79e)
 from [PR #100](https://github.com/pithings/unkernel/pull/100) (kwemu ABI 10).
 Initialize it alongside Wine.
 
@@ -39,35 +39,22 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
 - `0007` stores decoded generic operands in the unused tail of a shared
   block. Full blocks continue to unpack the remaining instructions in
   place. This adds no per-CPU memory and keeps byte validation unchanged.
-- `0008` reuses the x87 memory operand address for the saved data pointer.
-  Single and double precision loads use the access checks already performed
-  for the instruction, including both pages of a split operand.
-- `0009` reuses kwemu's memory operand encoding for common x87 arithmetic
-  and data transfers in shared blocks. One spare slot stores the address
-  calculation. Arithmetic, rounding, memory checks and fault handling stay
-  in kwemu. Each call checks the live exception masks and uses the ordinary
-  packed instruction when precise exception handling is needed.
-- `0010` uses the scalar memory helpers for cached, masked x87 single
-  precision loads and stores. They handle page splits and alignment without
-  a separate probe. A failed store restores the pre-conversion status word
-  and leaves the stack and instruction pointers untouched.
-- `0011` groups adjacent cached x87 operations in a shared block. One
-  helper call covers their address register reads. Mask changes, faults
-  and early exits return control at the original instruction index.
-- `0012` dispatches common masked real arithmetic from the cached operand.
-  For 24-bit round-to-nearest, a normalized product or aligned sum that
-  fits exactly in 64 bits can be rounded there, keeping the x87 exponent
-  range and exception flags. Other cases use kwemu's extended operations.
-- `0013` retains a small set of shared block reader references during a
+- `0008` retains a small set of shared block reader references during a
   single emulator run. A hit still checks the live execution mapping, ISA,
   code-page tracking and original bytes. References are released on
   replacement and at every return to the host.
-- `0014` handles common masked x87 register moves and comparisons in the
-  shared helper, reusing stack operations and preserving status flags.
-  FNSTSW AX writes a general register, so it remains outside these groups.
-- `0015` checks the tail of each decoded block with an overlapping word
+- `0009` checks the tail of each decoded block with an overlapping word
   ending at the last instruction byte. Short blocks use narrower loads,
   including when the block ends on an executable page boundary.
+- `0010` fits long blocks of inlined x87 operations into the existing
+  1 MiB shared CPU allocation. The fixed output buffer is 128 KiB in this
+  mode. An overflow would otherwise leave the entire block interpreted.
+- `0011` compares the signs of ordinary x87 operands when testing for
+  equality, except for signed zero. Both FCOM and FCOMI use this logic.
+
+The upstream x87 emitter and scalar fallback now replace Execute's
+cached x87 address, transfer, arithmetic and register helpers. The shared
+backend uses kwemu's SSE, AVX, MMX and integer emitters as well.
 
 To update, advance the submodule pin and rebase the numbered patches against
 the new emulator sources. Drop hunks already in upstream, then run
