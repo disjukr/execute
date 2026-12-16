@@ -25,9 +25,11 @@ UINT cs32_sel=0x23, ss32_sel=0x2b;
 #include "cpu.inc"
 /* Wine BTCpuProcessInit's thunk, linked read/execute in the low native image. */
 __asm__(".section .text\n.globl bop\nbop:\n.byte 0xff,0x2d\n.long bop+6\n.long syscall_32to64\n.short 0x33\n.byte 0xff,0x2d\n.long bop+18\n.long unix_call_32to64\n.short 0x33"
-        /* Private leaf gate at bop+24. Both the return into the stub and
-         * its stdcall cleanup run in the original 32-bit CPU mode. */
-        "\n.globl leaf32\nleaf32:\n.byte 0xcc,0xc3");
+        /* Private leaf gates at bop+24. Each four-byte entry returns
+         * directly to the caller, with the guest CPU doing the stack
+         * access and any stdcall argument cleanup in 32-bit mode. */
+        "\n.globl leaf32\nleaf32:\n.byte 0xcc,0xc3,0x90,0x90"
+        "\n.irp cleanup,4,8,12,16,20\n.byte 0xcc,0xc2,\\cleanup,0\n.endr\n");
 extern const char bop[],leaf32[];
 void BTCpuSimulate(void);
 

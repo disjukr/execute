@@ -2681,7 +2681,7 @@ static unsigned transfer_file(unsigned service, uint64_t handle, uint64_t buffer
     return !error;
 }
 
-static int wow64_leaf_call(void)
+static int wow64_leaf_call(unsigned cleanup)
 {
     const unsigned service=(uint32_t)regs.gpr[0];
     if (service>=IMPORT_COUNT) return -KW_EV_BREAKPOINT;
@@ -2696,8 +2696,12 @@ static int wow64_leaf_call(void)
     }
     uint32_t args[5]={0};
     const unsigned bytes=count*sizeof(*args);
-    /* The stub and its call into the gate each pushed a return address. */
-    const uint64_t address=(uint32_t)regs.gpr[4]+8ull;
+    /* Private GUI and audio functions use cdecl. Reject a mismatched
+     * return slot before reading arguments or invoking the provider. */
+    if (cleanup!=((service==DISPLAY_AUDIO || service==GUI_REQUEST) ? 0 : bytes))
+        return -KW_EV_BREAKPOINT;
+    /* The stub tail-jumps here with just the caller's return address. */
+    const uint64_t address=(uint32_t)regs.gpr[4]+4ull;
     if (bytes) {
         if (address+bytes>UINT32_MAX+1ull) guest_fault(address,READ);
         guest_read(args,address,bytes);
@@ -3381,8 +3385,10 @@ static int step(int allow_breakpoint_dispatch) {
     }
 
     if (event != KW_EV_BREAKPOINT) return -(int)event;
-    if (regs.is_compat && breakpoint_opcode==0xcc && active->wow_leaf_gate &&
-        regs.rip==(uint64_t)active->wow_leaf_gate+1) return wow64_leaf_call();
+    if (regs.is_compat && breakpoint_opcode==0xcc && active->wow_leaf_gate) {
+        const uint64_t cleanup=regs.rip-1-active->wow_leaf_gate;
+        if (cleanup<=20 && !(cleanup&3)) return wow64_leaf_call((unsigned)cleanup);
+    }
     uint64_t slot = regs.rip - 1 - gates;
     if (slot == 0) {
         active->return_value = (uint32_t)regs.gpr[0];
