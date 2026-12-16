@@ -306,8 +306,35 @@ static __attribute__((noinline)) void check_callee_pop(unsigned count)
     if (total!=count*3) ExitProcess(33);
 }
 
+/* Crossing a data page on the store forces a compiled member to hand
+ * execution back to the decoder. Resume at the store, with both preceding
+ * additions visible, and do not replay either block. */
+static __attribute__((noinline,aligned(256))) void check_member_store(unsigned offset, unsigned count)
+{
+    DWORD total, left=count;
+    BYTE *dest=pages+offset;
+    __asm__ volatile (
+        "xorl %0,%0\n\t"
+        "1: addl $7,%0\n\t"
+        "jmp 2f\n\t"
+        "2: addl $11,%0\n\t"
+        "movl %0,(%2)\n\t"
+        "decl %1\n\t"
+        "jnz 1b"
+        : "=&r"(total), "+&r"(left) : "r"(dest) : "cc", "memory");
+    DWORD stored;
+    __builtin_memcpy(&stored,dest,sizeof(stored));
+    if (total!=18*count || stored!=total) ExitProcess(34);
+}
+
 void start(void)
 {
+    check_member_store(4092,80003);
+    Sleep(1);
+    check_member_store(4093,3001);
+    check_member_store(4094,3001);
+    check_member_store(4095,3001);
+    check_member_store(4096,3001);
     check_callee_pop(65003);
     check_signed_compare(64007,0xbf800000,0x3f800000,0x0100);
     Sleep(1);

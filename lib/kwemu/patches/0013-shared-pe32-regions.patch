@@ -1,0 +1,349 @@
+diff --git a/src/emu/jitcore.zig b/src/emu/jitcore.zig
+index 6efc62b5..7586ce80 100644
+--- a/src/emu/jitcore.zig
++++ b/src/emu/jitcore.zig
+@@ -1137,6 +1137,7 @@ pub const Region = struct {
+     op_patch: [max_members]usize = undefined,
+ 
+     pub fn block(rg: *const Region, m: usize) *const Block {
++        if (kwemu.shared_x64_decode) return @import("../x64/tier.zig").sharedBlock(rg.idx[m]);
+         return &rg.cpu.priv.blocks[rg.idx[m]];
+     }
+     /// Member whose block starts at pc.
+@@ -1489,6 +1490,18 @@ pub fn Jit(comptime I: type) type {
+             }
+             /// Leave the function: hand op k (at pc) back to the interpreter.
+             pub fn handBack(e: *Emit, k: usize, pc: u64) void {
++                // Only the root remains pinned. On a member miss, resume
++                // through lookup at this PC, refunding unexecuted ops.
++                if (kwemu.shared_x64_decode) if (e.rg) |rg| {
++                    if (rg.cur != 0) {
++                        e.get(l_jl);
++                        e.k64(rg.block(rg.cur).ninsn - k);
++                        e.op(W.i64_add);
++                        e.set(l_jl);
++                        e.exit(pc, code_done_stop);
++                        return e.brExit();
++                    }
++                };
+                 e.exit(pc, k);
+                 e.brExit();
+             }
+@@ -2492,7 +2505,7 @@ pub fn Jit(comptime I: type) type {
+             // epilogue: write back, pc, return (jl << 8) | code
+             I.epilogue(e, use);
+             e.storePc();
+-            if (rg != null) regionExit(e);
++            if (rg != null and !kwemu.shared_x64_decode) regionExit(e);
+             e.chainOut(if (rg == null) b.ninsn else null, can_grow);
+             e.get(l_jl);
+             e.k64(8);
+@@ -2992,6 +3005,19 @@ pub fn Jit(comptime I: type) type {
+         /// a checked entry falls through into its member, and a member never falls
+         /// through (every path of it ends in a branch).
+         fn emitMembers(e: *Emit, cpu: *Cpu, rg: *Region) void {
++            if (kwemu.shared_x64_decode) {
++                // A shared module always starts at the looked-up root.
++                e.k64(1);
++                e.set(l_g);
++                e.k64(1);
++                e.set(l_next);
++            } else beginPrivateRegion(e);
++            var all: [max_members]u8 = undefined;
++            for (0..rg.n) |m| all[m] = @intCast(m);
++            emitMembersOf(e, cpu, rg, all[0..rg.n]);
++        }
++
++        fn beginPrivateRegion(e: *Emit) void {
+             // l_cur = cpu.jit.cur (the entered member), l_g = 1 << m (entered
+             // member is checked), l_next = 2 * m + 1. Load cur->jx.st once.
+             e.get(l_cpu);
+@@ -3014,9 +3040,6 @@ pub fn Jit(comptime I: type) type {
+             e.k64(1);
+             e.op(W.i64_or);
+             e.set(l_next);
+-            var all: [max_members]u8 = undefined;
+-            for (0..rg.n) |m| all[m] = @intCast(m);
+-            emitMembersOf(e, cpu, rg, all[0..rg.n]);
+         }
+ 
+         /// The dispatch loop over the members in `list` (all of a v1 region, or
+@@ -3050,10 +3073,12 @@ pub fn Jit(comptime I: type) type {
+             rg.cur = m;
+             // A member may be entered first: its own state starts afresh.
+             I.beginMember(e, all[0..u]);
+-            e.get(l_cpu);
+-            e.k64(blocks_off + @as(u64, rg.idx[m]) * @sizeOf(Block));
+-            e.op(W.i64_add);
+-            e.set(l_cur);
++            if (!kwemu.shared_x64_decode) {
++                e.get(l_cpu);
++                e.k64(blocks_off + @as(u64, rg.idx[m]) * @sizeOf(Block));
++                e.op(W.i64_add);
++                e.set(l_cur);
++            }
+             // A self-loop (a guest: its home is a module of its own) branches
+             // back to its start through `backEdge`, as in that module.
+             const self_loop = u == all.len and I.selfLoop(all[all.len - 1], b);
+@@ -3099,7 +3124,8 @@ pub fn Jit(comptime I: type) type {
+             // At the first entry into m in this run of the function (l_g, the
+             // members checked so far; compiled code changes no block and no
+             // exec-TLB entry, and `forgetChecks` clears it after an
+-            // interpreter call that may have): the same decoded block (its
++            // interpreter call that may have): in shared mode compare the live
++            // bytes to the emitted constants. Otherwise check the same block (its
+             // ops have the number they had when this module was emitted;
+             // tenured op numbers are never reused), valid under the current
+             // fill of its page (its tgen is the generation of one of the two
+@@ -3109,6 +3135,27 @@ pub fn Jit(comptime I: type) type {
+             e.op(W.i64_and);
+             e.op(W.i64_eqz);
+             e.open(W.@"if", W.void_t);
++            if (kwemu.shared_x64_decode) {
++                @import("../x64/tier.zig").checkMember(e, b);
++            } else checkPrivateMember(e, rg, m, b, at);
++            e.open(W.@"if", W.void_t);
++            e.statInc(Jx.region_stale);
++            e.exit(b.pc, code_done_stop);
++            e.brExit();
++            e.close();
++            e.get(l_g);
++            e.k64(bit);
++            e.op(W.i64_or);
++            e.set(l_g);
++            e.close();
++            e.get(l_jl);
++            e.k64(b.ninsn);
++            e.op(W.i64_sub);
++            e.set(l_jl);
++            e.statInc(Jx.region_hops);
++        }
++
++        fn checkPrivateMember(e: *Emit, rg: *Region, m: usize, b: *const Block, at: u64) void {
+             e.get(l_cpu);
+             e.addr();
+             e.mem(W.i32_load, 2, at + @offsetOf(Block, "op"));
+@@ -3132,21 +3179,6 @@ pub fn Jit(comptime I: type) type {
+             e.op(W.i64_ne);
+             e.op(W.i32_and);
+             e.op(W.i32_or);
+-            e.open(W.@"if", W.void_t);
+-            e.statInc(Jx.region_stale);
+-            e.exit(b.pc, code_done_stop);
+-            e.brExit();
+-            e.close();
+-            e.get(l_g);
+-            e.k64(bit);
+-            e.op(W.i64_or);
+-            e.set(l_g);
+-            e.close();
+-            e.get(l_jl);
+-            e.k64(b.ninsn);
+-            e.op(W.i64_sub);
+-            e.set(l_jl);
+-            e.statInc(Jx.region_hops);
+         }
+ 
+         /// Epilogue part: name the member the code leaves from.
+diff --git a/src/x64/tier.zig b/src/x64/tier.zig
+index e8fc9652..18b687a1 100644
+--- a/src/x64/tier.zig
++++ b/src/x64/tier.zig
+@@ -258,6 +258,7 @@ fn crossOp(cpu: *Cpu, page: u64, off: u64, pc: u64, is_compat: bool, isa: u64, r
+ // holds only a reader reference. Neither a concurrent eviction nor a nested
+ // lookup can overwrite a block while runOps is reading it.
+ const SharedEntry = struct {
++    mark_mask: u64 = 0,
+     readers: u32 = 0,
+     heat: u32 = 0,
+     stale: bool = false,
+@@ -347,7 +348,8 @@ const Decoded = struct {
+ // Keep at most one reader per bucket and release them all before returning
+ // to the host. A hit must still validate the current mapping and live bytes.
+ const RunPins = struct {
+-    ways: [128]?*SharedEntry = @splat(null),
++    const count = 128;
++    ways: [count]?*SharedEntry = @splat(null),
+ 
+     fn release(self: *RunPins) void {
+         if (kwemu.shared_x64_decode) for (self.ways) |way| {
+@@ -359,16 +361,20 @@ const RunPins = struct {
+         _ = @atomicRmw(u32, &entry.readers, .Sub, 1, .release);
+     }
+ 
++    inline fn bucket(key: u64) usize {
++        return (key ^ (key >> 7) ^ (key >> 14)) & (count - 1);
++    }
++
+     inline fn lookup(self: *RunPins, cpu: *Cpu, key: u64, va: u64) core.Error!Decoded {
+         if (!kwemu.shared_x64_decode) return acquireBlock(cpu, key, va);
+-        const slot = &self.ways[(key ^ (key >> 7) ^ (key >> 14)) & (self.ways.len - 1)];
++        const slot = &self.ways[bucket(key)];
+         if (slot.*) |entry| {
+             const b = &entry.block;
+             if (b.pc == key and entry.isa == activeIsa(cpu)) {
+                 const host = try cpu.execHostOf(va);
+                 const data: [*]Op = @ptrCast(&entry.slots);
+                 if (b.host == host) {
+-                    _ = cpu.markCode(true, host & ~page_mask, b.mask);
++                    _ = cpu.markCode(true, host & ~page_mask, @atomicLoad(u64, &entry.mark_mask, .acquire));
+                     if (Blocks.validateAt(b, data))
+                         return .{ .block = b, .ops = data, .shared = entry };
+                 }
+@@ -403,7 +409,7 @@ fn acquireBlock(cpu: *Cpu, key: u64, va: u64) core.Error!Decoded {
+         const data: [*]Op = @ptrCast(&entry.slots);
+         if (b.n == 0 or entry.stale or b.pc != key or entry.isa != isa) continue;
+         // Publish before checking the shared bytes to cover the first reference.
+-        if (b.host == host) _ = cpu.markCode(true, host & ~page_mask, b.mask);
++        if (b.host == host) _ = cpu.markCode(true, host & ~page_mask, @atomicLoad(u64, &entry.mark_mask, .acquire));
+         if (b.host != host or !Blocks.validateAt(b, data)) {
+             entry.stale = true;
+             if (@atomicRmw(u32, &entry.heat, .Xchg, disabled, .acq_rel) == requested)
+@@ -431,6 +437,7 @@ fn acquireBlock(cpu: *Cpu, key: u64, va: u64) core.Error!Decoded {
+         entry.index = @intCast(index * set.ways.len + way);
+         entry.generation += 1;
+         entry.block = decoded.*;
++        entry.mark_mask = decoded.mask;
+         entry.isa = isa;
+         @atomicStore(u32, &entry.readers, 1, .release);
+         set.victim = way +% 1;
+@@ -449,14 +456,106 @@ const requested = std.math.maxInt(u32);
+ const disabled = requested-1;
+ export fn setSharedJitThreshold(threshold: u32) void { shared_threshold = threshold; }
+ 
+-fn sharedHeat(cpu: *Cpu, entry: *SharedEntry, charge: u64) void {
++// Bind only the emitter to adjacent hot blocks already pinned by this
++// CPU. No sibling slot or pointer is embedded in the compiled module.
++fn shareable(b: *const Block, root: bool) bool {
++    const list = sharedOps(b)[0..b.n];
++    if (jit.selfLoop(list[list.len - 1], b)) return false;
++    for (list) |o| {
++        if (o.h == .cross or !jit.supported(o)) return false;
++        // Only the root stays pinned at execution time. An ordinary
++        // generic helper would dereference the member's evictable slot.
++        if (!root and o.h == .generic and jit.x87.form(o) == null) return false;
++    }
++    return true;
++}
++
++fn regionCandidate(pins: *const RunPins, root: *const SharedEntry, pc: u64) ?*SharedEntry {
++    if ((pc ^ root.block.pc) >> 12 != 0) return null;
++    const peer = pins.ways[RunPins.bucket(pc)] orelse return null;
++    const b = &peer.block;
++    if (b.pc != pc or peer.isa != root.isa or ((b.host ^ root.block.host) >> 12) != 0) return null;
++    const heat = @atomicLoad(u32, &peer.heat, .monotonic);
++    if (heat < shared_threshold / 16 or heat == disabled or !shareable(b, false)) return null;
++    return peer;
++}
++
++noinline fn emitRegion(cpu: *Cpu, entry: *SharedEntry, pins: *const RunPins) ?usize {
++    const b = &entry.block;
++    // Without both capabilities even an inline candidate might instead
++    // be lowered to a slot-dependent helper.
++    const required = jc.cap_table | jc.cap_simd;
++    const caps = cpu.priv.jit.caps;
++    if (caps & required != required or caps & (jc.cap_v2 | jc.cap_chain) != 0) return null;
++    if (b.pc >> 32 != 0x8000_0000 or !shareable(b, true)) return null;
++    const max_members = 6;
++    var rg: jc.Region = .{ .cpu = cpu, .n = 1 };
++    rg.idx[0] = entry.index;
++    var mask = b.mask;
++    var m: usize = 0;
++    while (m < rg.n and rg.n < max_members) : (m += 1) {
++        const from = rg.block(m);
++        for (sharedOps(from)[0..from.n]) |o| {
++            if (o.h != .jcc_side and o.h != .jcc_exit and o.h != .jmp_f and o.h != .call_f and o.h != .goto) continue;
++            const targets = jit.targets(o, from);
++            for (targets, 0..) |next, i| {
++                const pc = next orelse continue;
++                if (rg.n == max_members or rg.memberAt(pc) != null) continue;
++                // A call that leaves the region cannot return within the
++                // module. Do not emit a disconnected fall-through.
++                if (o.h == .call_f and i == 1 and rg.memberAt(targets[0].?) == null) continue;
++                const peer = regionCandidate(pins, entry, pc) orelse continue;
++                rg.idx[rg.n] = peer.index;
++                mask |= peer.block.mask;
++                rg.n += 1;
++            }
++        }
++    }
++    if (rg.n < 2) return null;
++    var limit: usize = b.n;
++    const len = jit.C.emitModule(cpu, b, &rg, &limit) catch return null;
++    // Every CPU will mark the entire member set before it enters this
++    // module. The first call site here cannot enter until publication.
++    @atomicStore(u64, &entry.mark_mask, mask, .release);
++    return len;
++}
++
++// Use the first member's validated execute translation. All additional
++// members are on the same virtual AND physical page in the same mode.
++// Compare their instruction bytes with the immutable constants compiled
++// from the pinned decode. The standard region poll handles remote writes,
++// interrupts and budgets on every hop, including already checked members.
++pub fn checkMember(e: *jit.Emit, b: *const Block) void {
++    const all = sharedOps(b)[0..b.n];
++    const last = all[b.ninsn - 1];
++    const len: usize = last.off + last.len - all[0].off;
++    const raw: [*]const u8 = @ptrCast(all.ptr + b.n);
++    var i: usize = 0;
++    inline for (.{u64, u32, u16, u8}) |T| {
++        while (i + @sizeOf(T) <= len) : (i += @sizeOf(T)) {
++            e.k64(b.host + i);
++            e.addr();
++            e.mem(switch (T) {
++                u64 => jc.W.i64_load,
++                u32 => jc.W.i64_load32_u,
++                u16 => jc.W.i64_load16_u,
++                else => jc.W.i64_load8_u,
++            }, 0, 0);
++            e.k64(std.mem.readInt(T, raw[i..][0..@sizeOf(T)], .little));
++            e.op(jc.W.i64_ne);
++            if (i != 0) e.op(jc.W.i32_or);
++        }
++    }
++}
++
++fn sharedHeat(cpu: *Cpu, entry: *SharedEntry, charge: u64, pins: *const RunPins) void {
+     var old = @atomicLoad(u32, &entry.heat, .monotonic);
+     while (old < disabled) {
+         const next = if (charge >= shared_threshold - old) requested else old + @as(u32, @intCast(charge));
+         old = @cmpxchgWeak(u32, &entry.heat, old, next, .monotonic, .monotonic) orelse {
+             if (next != requested) return;
+             var limit: usize = entry.block.n;
+-            const len = jit.C.emitModule(cpu, &entry.block, null, &limit) catch {
++            const len = emitRegion(cpu, entry, pins) orelse jit.C.emitModule(cpu, &entry.block, null, &limit) catch {
+                 @atomicStore(u32, &entry.heat, disabled, .release);
+                 return;
+             };
+@@ -569,9 +668,9 @@ inline fn epochCheck(cpu: *Cpu) bool {
+ 
+ noinline fn epochCatchUp(cpu: *Cpu, e: u64) void {
+     cpu.priv.x64.seen_epoch = e;
+-    // The shared backend neither chains compiled exits nor accepts a
+-    // cached block by tgen. acquireBlock translates and validates its
+-    // bytes on every entry, including after a code epoch change. Keep
++    // Shared modules never chain across pages or use private tgens.
++    // Lookup translates and validates the root, and a first entry to a
++    // member checks its bytes on the same physical page. Keep
+     // the epoch check and the exit from running code on a remote store.
+     if (!kwemu.shared_x64_decode) cpu.retireAll();
+ }
+@@ -703,7 +802,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+ 
+         if (kwemu.shared_x64_decode and shared_threshold != 0) {
+             if (decoded.shared) |entry| {
+-                sharedHeat(cpu, entry, blk.ninsn);
++                sharedHeat(cpu, entry, blk.ninsn, &pins);
+                 if (@atomicLoad(u32, &entry.heat, .monotonic) == requested) {
+                     markCheck(cpu);
+                     const jl = @min(left, jc.max_jl);
+@@ -783,7 +882,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+         const passes = cap - res.left;
+         left -= passes;
+         if (kwemu.shared_x64_decode and shared_threshold != 0 and passes != 0)
+-            if (decoded.shared) |entry| sharedHeat(cpu, entry, passes);
++            if (decoded.shared) |entry| sharedHeat(cpu, entry, passes, &pins);
+         if (jc.enabled and passes != 0) jc.loopDone(blk, passes);
+ 
+         if (res.next == .done) {
