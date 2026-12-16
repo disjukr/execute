@@ -147,8 +147,49 @@ static __attribute__((noinline)) void single_group(unsigned count,WORD control,
         (WORD)save[8+6*4+2]!=0x4000)) ExitProcess(38);
 }
 
+/* ST(0) is live across the first store. The next expression changes
+ * that register, compares without popping and keeps both results. With
+ * the second input below, converting the live value prematurely loses
+ * the entire difference from one. */
+static __attribute__((noinline,aligned(256))) void live_single(unsigned count,
+    ULONGLONG input,DWORD difference,DWORD sum)
+{
+    WORD control=0x007f;
+    DWORD three=3,env[7],output[5]={0};
+    __asm__ volatile (
+        "fninit\n\t"
+        "fldcw %3\n\t"
+        "fld1\n\tfidivl %4\n\tfstp %%st(0)\n\t"
+        "1: fldl %2\n\t"
+        "fld1\n\t"
+        "fsubr %%st(1),%%st\n\t"
+        "fstps (%5)\n\t"
+        "fld1\n\t"
+        "fld1\n\t"
+        "faddp %%st,%%st(2)\n\t"
+        "fcom %%st(1)\n\t"
+        "fnstsw 4(%5)\n\t"
+        "fsts 8(%5)\n\t"
+        "fstps 12(%5)\n\t"
+        "fstps 16(%5)\n\t"
+        "decl %0\n\t"
+        "jnz 1b\n\t"
+        "fnstenv %1\n\t"
+        "fninit"
+        : "+&r"(count),"=m"(env) : "m"(input),"m"(control),"m"(three),"r"(output)
+        : "cc","st","st(1)","st(2)","memory");
+    if (output[0]!=difference || (output[1]&0x7f00)!=0x3100 ||
+        output[2]!=0x3f800000 || output[3]!=output[2] || output[4]!=sum ||
+        (WORD)env[2]!=0xffff || (env[1]&0x3800) || env[5]!=(DWORD)(output+4))
+        ExitProcess(39);
+}
+
 static void check_single_groups(void)
 {
+    live_single(62003,0x4000000000000000ULL,0x3f800000,0x40400000); /* 2 */
+    Sleep(1);
+    live_single(5003,0x4000000000000000ULL,0x3f800000,0x40400000);
+    live_single(401,0x3ff0000000400000ULL,0x30800000,0x40000000); /* 1 + 2^-30 */
     single_group(65007,0x007f,0x3f800000,0x33800000,0x40000000,0x40000000,0x4020,64,TRUE);
     Sleep(2);
     single_group(5003,0x007f,0x3f800000,0x33800000,0x40000000,0x40000000,0x4020,64,TRUE);

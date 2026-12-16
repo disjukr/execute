@@ -73,8 +73,10 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   segment and page checks, and records the precise data pointer in the
   x87 environment even when several operands share a translation.
 - `0016` keeps short PE32 x87 expressions in Wasm locals through the final
-  store or comparison. The shared JIT checks live stack tags, exception
-  masks and every memory operand. Arithmetic uses binary32 only with
+  store or comparison. A sequence can use up to eight registers, including
+  live inputs that are exact normal binary32 numbers or signed zeros.
+  The shared JIT checks the physical stack, exception masks and every
+  memory operand. Arithmetic uses binary32 only with
   24-bit precision, nearest rounding and the precision flag already set.
   Special inputs, exponent boundaries and failed guards replay from the
   first instruction. Popped registers and the last memory address remain
