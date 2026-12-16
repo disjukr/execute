@@ -26,6 +26,7 @@ boolean alIsSource(unsigned);
 boolean alIsBuffer(unsigned);
 void alSourcei(unsigned,int,int);
 void alSourcef(unsigned,int,float);
+void alSourcefv(unsigned,int,const float *);
 void alSource3f(unsigned,int,float,float,float);
 void alGetSource3f(unsigned,int,float *,float *,float *);
 void alGetSourcef(unsigned,int,float *);
@@ -44,7 +45,7 @@ void alListenerfv(int,const float *);
 void alGetListenerfv(int,float *);
 
 static short pcm[12000];
-enum { POSITION=0x1004,LOOP=0x1007,BUFFER=0x1009,GAIN=0x100a,ORIENTATION=0x100f,
+enum { PITCH=0x1003,POSITION=0x1004,LOOP=0x1007,BUFFER=0x1009,GAIN=0x100a,ORIENTATION=0x100f,
     STATE=0x1010,INITIAL,PLAYING,PAUSED,STOPPED,QUEUED,PROCESSED };
 static int get(unsigned id,int param)
 {
@@ -91,6 +92,31 @@ void start(void)
     alGetSourcef(id,GAIN,&v);
     alGetSource3f(id,POSITION,&x,&y,&z);
     if (v!=0.5f || x!=-2.5f || y!=0.5f || z!=1.5f || alGetError()) ExitProcess(10);
+    /* A scalar hit must not hide a change made through another setter. */
+    alSourcef(id,GAIN,0.5f);
+    void *other=alcCreateContext(dev,NULL);
+    unsigned second=0;
+    if (!other || !alcMakeContextCurrent(other)) ExitProcess(24);
+    alGenSources(1,&second);
+    alSourcef(second,GAIN,0.5f);
+    alGetSourcef(second,GAIN,&v);
+    if (v!=0.5f || alGetError()) ExitProcess(25);
+    if (!alcMakeContextCurrent(ctx)) ExitProcess(26);
+    alcDestroyContext(other);
+    alSourcei(id,GAIN,1);
+    alSourcef(id,GAIN,0.5f);
+    alGetSourcef(id,GAIN,&v);
+    if (v!=0.5f || alGetError()) ExitProcess(19);
+    alSourcef(id,PITCH,1.f);
+    alSourcefv(id,PITCH,(float[]){2.f});
+    alSourcef(id,PITCH,1.f);
+    alGetSourcef(id,PITCH,&v);
+    if (v!=1.f || alGetError()) ExitProcess(20);
+    for (int i=0;i<2;i++) {
+        alSourcef(id,PITCH,0.f);
+        alSourcef(id,PITCH,1.f);
+        if (alGetError()!=0xa003 || alGetError()) ExitProcess(21);
+    }
     alSourcePlay(id);
     if (get(id,STATE)!=PLAYING || get(id,BUFFER)!=buffers[0]) ExitProcess(11);
     alDeleteBuffers(1,buffers);
@@ -116,7 +142,11 @@ void start(void)
     alDeleteSources(1,&id);
     alDeleteBuffers(2,buffers);
     if (alIsSource(id) || alIsBuffer(buffers[0]) || alGetError()) ExitProcess(17);
+    alSourcef(id,GAIN,0.5f);
+    if (alGetError()!=0xa001) ExitProcess(22);
     alcMakeContextCurrent(NULL);
+    alSourcef(id,PITCH,1.f);
+    if (alGetError()!=0xa004) ExitProcess(23);
     alcDestroyContext(ctx);
     if (!alcCloseDevice(dev)) ExitProcess(18);
     ExitProcess(42);

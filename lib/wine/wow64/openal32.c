@@ -11,10 +11,15 @@ typedef struct device {
     struct device *next;
     unsigned error;
 } Device;
+enum { AL_PITCH=0x1003, AL_GAIN=0x100a, SCALAR_SLOTS=64 };
+typedef struct {
+    unsigned source,bits;
+} Scalar;
 typedef struct context {
     struct context *next;
     Device *device;
     unsigned error;
+    Scalar scalars[2][SCALAR_SLOTS];
 } Context;
 
 static CRITICAL_SECTION lock={.LockCount=-1};
@@ -74,7 +79,16 @@ static void call(enum command cmd,unsigned id,unsigned param,unsigned option,
     EnterCriticalSection(&lock);
     if (!current) al_error(INVALID_OPERATION);
     else if ((bytes && !in) || (count && !out)) al_error(INVALID_VALUE);
-    else al_error(submit(current,cmd,id,param,option,in,bytes,out,count));
+    else {
+        /* Integer and vector setters can also change a cached property.
+         * Invalidate without reading a pointer supplied by the caller. */
+        if (cmd==SET_SOURCE && (param==AL_PITCH || param==AL_GAIN))
+            current->scalars[param==AL_GAIN][id%SCALAR_SLOTS].source=0;
+        if (cmd==DELETE_SOURCES)
+            for (unsigned i=0;i<SCALAR_SLOTS;i++)
+                current->scalars[0][i].source=current->scalars[1][i].source=0;
+        al_error(submit(current,cmd,id,param,option,in,bytes,out,count));
+    }
     LeaveCriticalSection(&lock);
 }
 static void fail(unsigned error)
@@ -335,6 +349,29 @@ static void set_vector(enum command cmd,unsigned id,int param,int floating,const
     if (n!=width(param)) { fail(INVALID_ENUM); return; }
     call(cmd,id,param,floating,values,n*4,NULL,0);
 }
+/* Pitch and gain persist through playback, seek, queue and buffer changes.
+ * Skip only bit-identical successful scalar writes in this context. Getters,
+ * offsets and buffer bindings still reach the live audio endpoint. */
+static void source_scalar(unsigned id,int param,int floating,const void *value)
+{
+    if (!floating || (param!=AL_PITCH && param!=AL_GAIN)) {
+        set_vector(SET_SOURCE,id,param,floating,value,1);
+        return;
+    }
+    unsigned bits;
+    __builtin_memcpy(&bits,value,sizeof(bits));
+    EnterCriticalSection(&lock);
+    if (!current) al_error(INVALID_OPERATION);
+    else {
+        Scalar *slot=&current->scalars[param==AL_GAIN][id%SCALAR_SLOTS];
+        if (!id || slot->source!=id || slot->bits!=bits) {
+            unsigned error=submit(current,SET_SOURCE,id,param,1,&bits,4,NULL,0);
+            if (error) { slot->source=0; al_error(error); }
+            else *slot=(Scalar){id,bits};
+        }
+    }
+    LeaveCriticalSection(&lock);
+}
 static void get_vector(enum command cmd,unsigned id,int param,int floating,void *values,unsigned n)
 {
     if (n!=width(param)) { fail(INVALID_ENUM); return; }
@@ -344,7 +381,7 @@ static void get_vector(enum command cmd,unsigned id,int param,int floating,void 
 /* Scalar and vector forms share the same validation and representation.
  * Do not read a float[3] from a one-argument call with a mismatched enum. */
 #define OBJECT(T,s,f) \
-    API void alSource##s(unsigned id,int p,T v) { set_vector(SET_SOURCE,id,p,f,&v,1); } \
+    API void alSource##s(unsigned id,int p,T v) { source_scalar(id,p,f,&v); } \
     API void alSource3##s(unsigned id,int p,T x,T y,T z) { set_vector(SET_SOURCE,id,p,f,(T[]){x,y,z},3); } \
     API void alSource##s##v(unsigned id,int p,const T *v) { set_vector(SET_SOURCE,id,p,f,v,width(p)); } \
     API void alGetSource##s(unsigned id,int p,T *v) { get_vector(GET_SOURCE,id,p,f,v,1); } \
