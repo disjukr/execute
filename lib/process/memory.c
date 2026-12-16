@@ -48,18 +48,42 @@ void vm_release_frames(void *memory, size_t bytes) {
 }
 void *vm_frames(size_t bytes) {
     struct run **link = &available;
-    while (*link && (*link)->bytes < bytes) link = &(*link)->next;
+    struct run *tail = NULL;
+    while (*link && (*link)->bytes < bytes) {
+        tail = *link;
+        link = &tail->next;
+    }
     void *memory;
     if (*link) {
         struct run saved = **link;
         memory = *link;
-        *link = saved.next;
-        if (saved.bytes > bytes) vm_release_frames((char *)memory+bytes, saved.bytes-bytes);
+        if (saved.bytes == bytes) *link = saved.next;
+        else {
+            *link = (struct run *)((char *)memory+bytes);
+            **link = (struct run){saved.bytes-bytes,saved.next};
+        }
         __builtin_memset(memory,0,bytes);
     } else {
-        size_t blocks = (bytes+65535)/65536;
+        /* Growing shared memory interrupts workers using this buffer. Amortize
+         * small commits over 1 MiB. Near the limit try the exact size, then
+         * extend any spare frames at the end for a contiguous allocation. */
+        size_t need = (bytes+65535)/65536;
+        size_t blocks = need < 16 ? 16 : need;
         size_t page = __builtin_wasm_memory_grow(0,blocks);
-        if (page == SIZE_MAX) return NULL;
+        if (page == SIZE_MAX && blocks > need) {
+            blocks = need;
+            page = __builtin_wasm_memory_grow(0,blocks);
+        }
+        if (page == SIZE_MAX) {
+            if (!tail || (uintptr_t)tail+tail->bytes != __builtin_wasm_memory_size(0)*65536) return NULL;
+            blocks = (bytes-tail->bytes+65535)/65536;
+            if (blocks >= need) return NULL;
+            page = __builtin_wasm_memory_grow(0,blocks);
+            if (page == SIZE_MAX) return NULL;
+            vm_release_frames((void *)(page*65536),blocks*65536);
+            if (tail->bytes < bytes) return NULL;
+            return vm_frames(bytes);
+        }
         memory = (void *)(page*65536);
         if (blocks*65536 > bytes) vm_release_frames((char *)memory+bytes,blocks*65536-bytes);
     }
