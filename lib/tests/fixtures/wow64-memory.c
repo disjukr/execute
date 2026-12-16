@@ -2,11 +2,11 @@
  * output followed by a sentinel and 32-bit placement of new VM views. */
 #include <windows.h>
 
-/* A direct branch to a second cache line in the same guest code page.
- * The only changing byte is an arithmetic constant in the second block.
- * Keep this page separate from the caller while toggling its permissions. */
+/* Follow a direct branch within one code page, then one to another page.
+ * Change each target independently, leaving the entry bytes untouched.
+ * Keep both pages separate from the caller while toggling permissions. */
 extern DWORD __cdecl add_pair(DWORD value);
-extern BYTE addend;
+extern BYTE addend, page_addend;
 __asm__(
     ".section .text$pair,\"xr\"\n"
     ".p2align 12\n"
@@ -19,23 +19,37 @@ __asm__(
     "1: addl $7, %eax\n"
     ".globl _addend\n"
     ".set _addend, . - 1\n"
+    "jmp 2f\n"
+    ".p2align 12\n"
+    "2: addl $5, %eax\n"
+    ".globl _page_addend\n"
+    ".set _page_addend, . - 1\n"
     "ret\n"
     ".p2align 12\n"
     ".text\n");
 
-static void check_code_change(void)
+static void change_addend(BYTE *operand,BYTE before,BYTE after)
 {
     DWORD old;
+    if (*operand!=before || !VirtualProtect(operand,1,PAGE_READWRITE,&old)) ExitProcess(19);
+    *operand=after;
+    if (!VirtualProtect(operand,1,old,&old) ||
+        !FlushInstructionCache(GetCurrentProcess(),operand,1)) ExitProcess(20);
+}
+
+static void check_code_change(void)
+{
     for (unsigned i=0; i<100000; ++i)
-        if (add_pair(i)!=i+9) ExitProcess(18);
+        if (add_pair(i)!=i+14) ExitProcess(18);
     Sleep(1);
-    if (add_pair(33)!=42 || addend!=7 ||
-        !VirtualProtect(&addend,1,PAGE_READWRITE,&old)) ExitProcess(19);
-    addend=11;
-    if (!VirtualProtect(&addend,1,old,&old) ||
-        !FlushInstructionCache(GetCurrentProcess(),&addend,1)) ExitProcess(20);
+    if (add_pair(28)!=42) ExitProcess(19);
+    change_addend(&page_addend,5,13);
     for (unsigned i=0; i<100000; ++i)
-        if (add_pair(i)!=i+13) ExitProcess(21);
+        if (add_pair(i)!=i+22) ExitProcess(21);
+    Sleep(1);
+    change_addend(&addend,7,11);
+    for (unsigned i=0; i<100000; ++i)
+        if (add_pair(i)!=i+26) ExitProcess(22);
 }
 
 void start(void)
