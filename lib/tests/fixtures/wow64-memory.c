@@ -2,8 +2,9 @@
  * output followed by a sentinel and 32-bit placement of new VM views. */
 #include <windows.h>
 
-/* Follow a direct branch within one code page, then one to another page.
- * Change each target independently, leaving the entry bytes untouched.
+/* The first branch goes to offset 0x801 on the same page. Both addresses
+ * hash to one run pin, so the emitter has to borrow the second block.
+ * Change both the colliding target and the next page independently.
  * Keep both pages separate from the caller while toggling permissions. */
 extern DWORD __cdecl add_pair(DWORD value);
 extern BYTE addend, page_addend;
@@ -15,7 +16,8 @@ __asm__(
     "movl 4(%esp), %eax\n"
     "addl $2, %eax\n"
     "jmp 1f\n"
-    ".p2align 6\n"
+    ".p2align 11\n"
+    "nop\n"
     "1: addl $7, %eax\n"
     ".globl _addend\n"
     ".set _addend, . - 1\n"
