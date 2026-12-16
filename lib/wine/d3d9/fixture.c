@@ -16,7 +16,7 @@ static const GUID unknown_iid={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 unsigned GuiRequest(HWND,unsigned,unsigned,const void *);
 enum legacy_cmd { LEGACY_OPEN=1, LEGACY_CLEAR, LEGACY_DRAW, LEGACY_PRESENT, LEGACY_STATUS, LEGACY_CLOSE, LEGACY_RESET, LEGACY_VERTEX_UPLOAD, LEGACY_VERTEX_DRAW, LEGACY_VERTEX_RETIRE,
     LEGACY_INDEX_UPLOAD, LEGACY_INDEX_DRAW, LEGACY_INDEX_RETIRE, LEGACY_INDEX32, LEGACY_INDEX_STRIP, LEGACY_SCISSOR, LEGACY_VIEWPORT, LEGACY_CLEAR_DEPTH, LEGACY_DRAW_XYZ, LEGACY_BLEND,
-    LEGACY_FIXED_UPLOAD, LEGACY_FIXED_RELEASE, LEGACY_FIXED_DRAW, LEGACY_FIXED_TARGET, LEGACY_FIXED_UPDATE };
+    LEGACY_FIXED_UPLOAD, LEGACY_FIXED_RELEASE, LEGACY_FIXED_DRAW, LEGACY_FIXED_TARGET, LEGACY_FIXED_UPDATE, LEGACY_READBACK };
 struct legacy_request { UINT command,resource,width,height,color,bytes; UINT64 address; };
 _Static_assert(sizeof(struct legacy_request)==32 && offsetof(struct legacy_request,address)==24,"private gfx v3");
 static UINT legacy_send(HWND hwnd,struct legacy_request request)
@@ -75,6 +75,7 @@ struct fixture_surface {
     struct fixture_device *device;
     D3DSURFACE_DESC desc;
     struct fixture_texture *texture;
+    BOOL standalone;
     UINT level;
 };
 struct fixture_swap {
@@ -150,7 +151,7 @@ struct fixture_device {
     struct fixture_swap swap;
     struct fixture_surface back[3],depth;
     BOOL depth_bound;
-    struct fixture_texture *render_texture,*textures[WINED3D_MAX_COMBINED_SAMPLERS];
+    struct fixture_texture *render_texture,*depth_texture,*textures[WINED3D_MAX_COMBINED_SAMPLERS];
     struct fixture_declaration *declaration;
     UINT next_name,texture_bytes;
     struct vertex_stream streams[MAX_STREAMS];

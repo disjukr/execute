@@ -279,6 +279,48 @@ static void check_d3d9_fullscreen(IDirect3DDevice9 *dev,HWND hwnd,D3DDISPLAYMODE
     if (client.right!=before.right || client.bottom!=before.bottom) ExitProcess(993);
 }
 
+static void check_d3d9_readback(IDirect3DDevice9 *dev)
+{
+    IDirect3DSurface9 *back,*old_depth,*rt,*ds,*copy,*check,*other;
+    D3DLOCKED_RECT lock;
+    D3DVIEWPORT9 top={0,0,9,3,0,1};
+    RECT pixel={8,4,9,5};
+    if (FAILED(IDirect3DDevice9_GetRenderTarget(dev,0,&back)) ||
+        FAILED(IDirect3DDevice9_GetDepthStencilSurface(dev,&old_depth)) ||
+        FAILED(IDirect3DDevice9_CreateRenderTarget(dev,9,5,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&rt,NULL)) ||
+        FAILED(IDirect3DDevice9_CreateDepthStencilSurface(dev,9,5,D3DFMT_D24S8,D3DMULTISAMPLE_NONE,0,TRUE,&ds,NULL)) ||
+        FAILED(IDirect3DDevice9_CreateOffscreenPlainSurface(dev,9,5,D3DFMT_A8R8G8B8,D3DPOOL_SYSTEMMEM,&copy,NULL)) ||
+        FAILED(IDirect3DDevice9_CreateOffscreenPlainSurface(dev,9,5,D3DFMT_X8R8G8B8,D3DPOOL_SYSTEMMEM,&other,NULL)))
+        ExitProcess(1191);
+    if (FAILED(IDirect3DDevice9_SetRenderTarget(dev,0,rt)) ||
+        FAILED(IDirect3DDevice9_SetDepthStencilSurface(dev,ds)) ||
+        FAILED(IDirect3DDevice9_GetDepthStencilSurface(dev,&check)) || check!=ds ||
+        IDirect3DSurface9_Release(check)!=1 || IDirect3DSurface9_Release(ds) ||
+        FAILED(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0x7f123456,1,0)) ||
+        FAILED(IDirect3DDevice9_SetViewport(dev,&top)) ||
+        FAILED(IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0x80fedcba,1,0)) ||
+        FAILED(IDirect3DDevice9_SetRenderTarget(dev,0,back)) ||
+        FAILED(IDirect3DDevice9_GetDepthStencilSurface(dev,&check)) || check!=ds ||
+        IDirect3DSurface9_Release(check) ||
+        FAILED(IDirect3DDevice9_SetDepthStencilSurface(dev,old_depth))) ExitProcess(1192);
+    /* Read an unbound target. Verify ARGB, top-down rows, partial locks,
+     * format/size checks, and rejection while the destination is mapped. */
+    if (IDirect3DDevice9_GetRenderTargetData(dev,rt,other)!=D3DERR_INVALIDCALL ||
+        IDirect3DDevice9_GetRenderTargetData(dev,back,other)!=D3DERR_INVALIDCALL ||
+        FAILED(IDirect3DDevice9_GetRenderTargetData(dev,rt,copy)) ||
+        FAILED(IDirect3DSurface9_LockRect(copy,&lock,NULL,D3DLOCK_READONLY)) ||
+        lock.Pitch<36 || *(DWORD *)lock.pBits!=0x80fedcba ||
+        *(DWORD *)((BYTE *)lock.pBits+2*lock.Pitch+32)!=0x80fedcba ||
+        *(DWORD *)((BYTE *)lock.pBits+3*lock.Pitch)!=0x7f123456 ||
+        IDirect3DDevice9_GetRenderTargetData(dev,rt,copy)!=D3DERR_INVALIDCALL ||
+        FAILED(IDirect3DSurface9_UnlockRect(copy)) ||
+        FAILED(IDirect3DSurface9_LockRect(copy,&lock,&pixel,D3DLOCK_READONLY)) ||
+        *(DWORD *)lock.pBits!=0x7f123456 || FAILED(IDirect3DSurface9_UnlockRect(copy))) ExitProcess(1193);
+    if (IDirect3DSurface9_Release(rt) || IDirect3DSurface9_Release(copy) ||
+        IDirect3DSurface9_Release(other) || IDirect3DSurface9_Release(back) ||
+        IDirect3DSurface9_Release(old_depth)) ExitProcess(1194);
+}
+
 static void check_render_texture(IDirect3DDevice9 *dev)
 {
     IDirect3DTexture9 *texture;

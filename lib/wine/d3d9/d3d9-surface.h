@@ -71,6 +71,7 @@ static HRESULT WINAPI surface_GetDevice(IDirect3DSurface9 *iface,IDirect3DDevice
 static HRESULT WINAPI surface_GetContainer(IDirect3DSurface9 *iface,REFIID iid,void **out)
 {
     struct fixture_surface *s=surface_impl(iface);
+    if (s->standalone) return E_NOINTERFACE;
     if (s->texture) return texture_QueryInterface((IDirect3DTexture9 *)s->texture,iid,out);
     if (s==&s->device->depth) return device_QueryInterface(&s->device->iface,iid,out);
     return IDirect3DSwapChain9_QueryInterface(&s->device->swap.iface,iid,out);
@@ -159,20 +160,4 @@ static HRESULT WINAPI device_GetRenderTarget(IDirect3DDevice9 *iface,DWORD index
     struct fixture_device *dev=device_impl(iface);
     if (!dev->render_texture) return device_GetBackBuffer(iface,0,0,D3DBACKBUFFER_TYPE_MONO,out);
     return IDirect3DTexture9_GetSurfaceLevel((IDirect3DTexture9 *)dev->render_texture,0,out);
-}
-static HRESULT WINAPI device_GetDepthStencilSurface(IDirect3DDevice9 *iface,IDirect3DSurface9 **out)
-{
-    if (!out) return D3DERR_INVALIDCALL;
-    struct fixture_device *dev=device_impl(iface);
-    *out=dev->depth_bound ? &dev->depth.iface : NULL;
-    if (!*out) return D3DERR_NOTFOUND;
-    surface_AddRef(*out);
-    return D3D_OK;
-}
-static HRESULT WINAPI device_SetDepthStencilSurface(IDirect3DDevice9 *iface,IDirect3DSurface9 *depth)
-{
-    struct fixture_device *dev=device_impl(iface);
-    if (depth && (!dev->auto_depth || depth!=&dev->depth.iface)) return D3DERR_INVALIDCALL;
-    dev->depth_bound=!!depth;
-    return D3D_OK;
 }

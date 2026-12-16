@@ -45,6 +45,9 @@ static void unbind_textures(struct fixture_device *dev)
     struct fixture_texture *t=dev->render_texture;
     dev->render_texture=NULL;
     if (t && !--t->bindings && !t->refs) destroy_texture(t);
+    t=dev->depth_texture;
+    dev->depth_texture=NULL;
+    if (t && !--t->bindings && !t->refs) destroy_texture(t);
 }
 static ULONG WINAPI texture_AddRef(IDirect3DTexture9 *iface)
 {
@@ -198,8 +201,8 @@ static HRESULT WINAPI surface_UnlockRect(IDirect3DSurface9 *iface)
 static UINT WINAPI device_GetAvailableTextureMem(IDirect3DDevice9 *iface)
 { return TEXTURE_BUDGET-device_impl(iface)->texture_bytes; }
 
-static HRESULT WINAPI device_CreateTexture(IDirect3DDevice9 *iface,UINT width,UINT height,UINT levels,
-        DWORD usage,D3DFORMAT format,D3DPOOL pool,IDirect3DTexture9 **out,HANDLE *shared)
+static HRESULT create_texture(IDirect3DDevice9 *iface,UINT width,UINT height,UINT levels,
+        DWORD usage,D3DFORMAT format,D3DPOOL pool,IDirect3DTexture9 **out,HANDLE *shared,BOOL standalone)
 {
     if (!out) return D3DERR_INVALIDCALL;
     *out=NULL;
@@ -207,9 +210,11 @@ static HRESULT WINAPI device_CreateTexture(IDirect3DDevice9 *iface,UINT width,UI
     if (!width || !height || width>4096 || height>4096 || (UINT)pool>D3DPOOL_SCRATCH ||
         (usage&D3DUSAGE_DYNAMIC && pool!=D3DPOOL_DEFAULT)) return D3DERR_INVALIDCALL;
     UINT bytes=texture_pixel_bytes(format),block=texture_block_bytes(format);
+    BOOL depth=standalone && usage==D3DUSAGE_DEPTHSTENCIL && format==D3DFMT_D24S8;
+    if (depth) bytes=4;
     if ((!bytes && !block) || shared) return D3DERR_NOTAVAILABLE;
     if (block && ((width|height)&3)) return D3DERR_INVALIDCALL;
-    if (D3D9_RUNTIME && usage==D3DUSAGE_RENDERTARGET) {
+    if (D3D9_RUNTIME && (usage==D3DUSAGE_RENDERTARGET || depth)) {
         if (pool!=D3DPOOL_DEFAULT) return D3DERR_INVALIDCALL;
         if (bytes!=4 || levels!=1) return D3DERR_NOTAVAILABLE;
     } else if (usage&~D3DUSAGE_DYNAMIC) return D3DERR_NOTAVAILABLE;
@@ -228,6 +233,7 @@ static HRESULT WINAPI device_CreateTexture(IDirect3DDevice9 *iface,UINT width,UI
         mip->surface.texture=t;
         mip->surface.device=dev;
         mip->surface.level=i;
+        mip->surface.standalone=standalone;
         mip->surface.desc=(D3DSURFACE_DESC){format,D3DRTYPE_SURFACE,usage,pool,D3DMULTISAMPLE_NONE,0,width,height};
         mip->pitch=block ? ((width+3)/4)*block : (width*bytes+3)&~3u;
         mip->size=mip->pitch*(block ? (height+3)/4 : height);
@@ -258,6 +264,128 @@ static HRESULT WINAPI device_CreateTexture(IDirect3DDevice9 *iface,UINT width,UI
     return D3D_OK;
 }
 
+static HRESULT WINAPI device_CreateTexture(IDirect3DDevice9 *iface,UINT width,UINT height,UINT levels,
+        DWORD usage,D3DFORMAT format,D3DPOOL pool,IDirect3DTexture9 **out,HANDLE *shared)
+{ return create_texture(iface,width,height,levels,usage,format,pool,out,shared,FALSE); }
+
+/* Standalone surfaces share the mip allocator and binding lifetime, but
+ * have no public texture container (as in Wine's d3d9_device_create_surface). */
+static HRESULT create_surface(IDirect3DDevice9 *iface,UINT width,UINT height,D3DFORMAT format,
+        DWORD usage,D3DPOOL pool,IDirect3DSurface9 **out,HANDLE *shared)
+{
+    if (!out) return D3DERR_INVALIDCALL;
+    *out=NULL;
+    if (!D3D9_RUNTIME) return D3DERR_NOTAVAILABLE;
+    IDirect3DTexture9 *t;
+    HRESULT hr=create_texture(iface,width,height,1,usage,format,pool,&t,shared,TRUE);
+    if (FAILED(hr)) return hr;
+    hr=texture_GetSurfaceLevel(t,0,out);
+    texture_Release(t);
+    return hr;
+}
+static HRESULT WINAPI device_CreateRenderTarget(IDirect3DDevice9 *iface,UINT width,UINT height,
+        D3DFORMAT format,D3DMULTISAMPLE_TYPE samples,DWORD quality,BOOL lockable,
+        IDirect3DSurface9 **out,HANDLE *shared)
+{
+    if (samples!=D3DMULTISAMPLE_NONE || quality || lockable) return D3DERR_NOTAVAILABLE;
+    return create_surface(iface,width,height,format,D3DUSAGE_RENDERTARGET,D3DPOOL_DEFAULT,out,shared);
+}
+static HRESULT WINAPI device_CreateDepthStencilSurface(IDirect3DDevice9 *iface,UINT width,UINT height,
+        D3DFORMAT format,D3DMULTISAMPLE_TYPE samples,DWORD quality,BOOL discard,
+        IDirect3DSurface9 **out,HANDLE *shared)
+{
+    if (samples!=D3DMULTISAMPLE_NONE || quality || format!=D3DFMT_D24S8) return D3DERR_NOTAVAILABLE;
+    return create_surface(iface,width,height,format,D3DUSAGE_DEPTHSTENCIL,D3DPOOL_DEFAULT,out,shared);
+}
+static HRESULT WINAPI device_CreateOffscreenPlainSurface(IDirect3DDevice9 *iface,UINT width,UINT height,
+        D3DFORMAT format,D3DPOOL pool,IDirect3DSurface9 **out,HANDLE *shared)
+{
+    if (pool==D3DPOOL_MANAGED) return D3DERR_INVALIDCALL;
+    if (pool!=D3DPOOL_SYSTEMMEM && pool!=D3DPOOL_SCRATCH) return D3DERR_NOTAVAILABLE;
+    return create_surface(iface,width,height,format,0,pool,out,shared);
+}
+
+static HRESULT WINAPI device_GetRenderTargetData(IDirect3DDevice9 *iface,IDirect3DSurface9 *source,
+        IDirect3DSurface9 *destination)
+{
+    struct fixture_device *dev=device_impl(iface);
+    if (!source || !destination || source->lpVtbl!=&surface_vtbl || destination->lpVtbl!=&surface_vtbl)
+        return D3DERR_INVALIDCALL;
+    struct fixture_surface *src=surface_impl(source),*dst=surface_impl(destination);
+    if (src->device!=dev || dst->device!=dev || !(src->desc.Usage&D3DUSAGE_RENDERTARGET) ||
+        src->desc.MultiSampleType!=D3DMULTISAMPLE_NONE || dst->desc.Pool!=D3DPOOL_SYSTEMMEM ||
+        src->desc.Format!=dst->desc.Format || src->desc.Width!=dst->desc.Width ||
+        src->desc.Height!=dst->desc.Height || !dst->texture) return D3DERR_INVALIDCALL;
+    if (src->desc.Format!=D3DFMT_A8R8G8B8 && src->desc.Format!=D3DFMT_X8R8G8B8)
+        return D3DERR_NOTAVAILABLE;
+    UINT name=0;
+    if (src->texture) {
+        if (src->level || src->texture->binding.target!=dev->target ||
+            !(name=src->texture->binding.name)) return D3DERR_INVALIDCALL;
+    } else if (src!=&dev->back[0]) return D3DERR_NOTAVAILABLE;
+    struct texture_level *mip=dst->texture->mip+dst->level;
+    if (mip->locked) return D3DERR_INVALIDCALL;
+    if (!allocate_level(mip)) return D3DERR_OUTOFVIDEOMEMORY;
+    HRESULT hr=legacy_status(legacy_send(dev->hwnd,(struct legacy_request){
+        .command=LEGACY_READBACK,.resource=dev->target,.width=src->desc.Width,.height=src->desc.Height,
+        .color=name|(src->desc.Format==D3DFMT_X8R8G8B8 ? 0x80000000u : 0),
+        .bytes=mip->size,.address=(UINT_PTR)mip->pixels}));
+    if (SUCCEEDED(hr)) mip->dirty=TRUE;
+    return hr;
+}
+
+/* A bound attachment holds an internal reference only. An application can
+ * drop its COM reference and reacquire the same object through the device. */
+static HRESULT bind_attachment(struct fixture_device *dev,struct fixture_texture *next,BOOL depth)
+{
+    struct fixture_texture **slot=depth ? &dev->depth_texture : &dev->render_texture;
+    struct fixture_texture *old=*slot;
+    struct legacy_request q={.command=LEGACY_FIXED_TARGET,.resource=dev->target,
+        .height=depth ? D3DFMT_D24S8 : 0};
+    if (next) {
+        const D3DSURFACE_DESC *desc=&next->mip[0].surface.desc;
+        if (next->binding.target!=dev->target || !next->binding.name) {
+            if (dev->next_name==0x7fffffff) return D3DERR_OUTOFVIDEOMEMORY;
+            next->binding=(struct fixed_binding){++dev->next_name,dev->target};
+        }
+        q.width=next->binding.name;
+        q.height=desc->Format;
+        q.color=desc->Width|(desc->Height<<16);
+    }
+    HRESULT hr=legacy_status(legacy_send(dev->hwnd,q));
+    if (FAILED(hr)) return hr;
+    if (next) ++next->bindings;
+    *slot=next;
+    if (old && !--old->bindings && !old->refs) destroy_texture(old);
+    return D3D_OK;
+}
+
+static HRESULT WINAPI device_GetDepthStencilSurface(IDirect3DDevice9 *iface,IDirect3DSurface9 **out)
+{
+    if (!out) return D3DERR_INVALIDCALL;
+    struct fixture_device *dev=device_impl(iface);
+    if (dev->depth_texture) return texture_GetSurfaceLevel(&dev->depth_texture->iface,0,out);
+    *out=dev->depth_bound ? &dev->depth.iface : NULL;
+    if (!*out) return D3DERR_NOTFOUND;
+    surface_AddRef(*out);
+    return D3D_OK;
+}
+static HRESULT WINAPI device_SetDepthStencilSurface(IDirect3DDevice9 *iface,IDirect3DSurface9 *depth)
+{
+    struct fixture_device *dev=device_impl(iface);
+    if (depth && depth->lpVtbl!=&surface_vtbl) return D3DERR_INVALIDCALL;
+    struct fixture_surface *s=depth ? surface_impl(depth) : NULL;
+    if (s && (s->device!=dev || !(s->desc.Usage&D3DUSAGE_DEPTHSTENCIL) ||
+        (!s->texture && (s!=&dev->depth || !dev->auto_depth)))) return D3DERR_INVALIDCALL;
+    struct fixture_texture *next=s ? s->texture : NULL,*old=dev->depth_texture;
+    if (old!=next) {
+        HRESULT hr=bind_attachment(dev,next,TRUE);
+        if (FAILED(hr)) return hr;
+    }
+    dev->depth_bound=!!depth;
+    return D3D_OK;
+}
+
 static HRESULT WINAPI device_SetRenderTarget(IDirect3DDevice9 *iface,DWORD index,IDirect3DSurface9 *target)
 {
     struct fixture_device *dev=device_impl(iface);
@@ -269,21 +397,8 @@ static HRESULT WINAPI device_SetRenderTarget(IDirect3DDevice9 *iface,DWORD index
     D3DVIEWPORT9 viewport={0,0,w,h,0,1};
     struct fixture_texture *next=s->texture,*old=dev->render_texture;
     if (!next && !old) return IDirect3DDevice9_SetViewport(iface,&viewport);
-    struct legacy_request q={.command=LEGACY_FIXED_TARGET,.resource=dev->target};
-    if (next) {
-        if (next->binding.target!=dev->target || !next->binding.name) {
-            if (dev->next_name==0x7fffffff) return D3DERR_OUTOFVIDEOMEMORY;
-            next->binding=(struct fixed_binding){++dev->next_name,dev->target};
-        }
-        q.width=next->binding.name;
-        q.height=s->desc.Format;
-        q.color=w|(h<<16);
-    }
-    HRESULT hr=legacy_status(legacy_send(dev->hwnd,q));
+    HRESULT hr=bind_attachment(dev,next,FALSE);
     if (FAILED(hr)) return hr;
-    if (next) ++next->bindings;
-    dev->render_texture=next;
-    if (old && !--old->bindings && !old->refs) destroy_texture(old);
     dev->target_width=w; dev->target_height=h;
     dev->viewport=viewport;
     dev->scissor=(RECT){0,0,(LONG)w,(LONG)h};
