@@ -125,6 +125,11 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
 - `0026` checks the binary32 exponent range with a single unsigned test
   on the common path. A zero product still checks the inputs before
   treating it as exact, preserving exceptions on underflow.
+- `0027` remembers a recent PE32 indirect call, jump or return target when
+  choosing hot blocks to compile together. A different target leaves the
+  region unless its full address matches another checked member. Retiring
+  a slot clears the hint on reuse. Register and memory calls include all
+  possible back edges in the memory-check analysis.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared

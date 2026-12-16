@@ -37,17 +37,46 @@ static void change_addend(BYTE *operand,BYTE before,BYTE after)
         !FlushInstructionCache(GetCurrentProcess(),operand,1)) ExitProcess(20);
 }
 
+typedef DWORD (__cdecl *operation)(DWORD);
+
+static __attribute__((noinline)) DWORD subtract_seven(DWORD x)
+{
+    return x-7;
+}
+
+/* Warm one call site with a stable target, then switch it without
+ * rewriting the caller. The original target is also called directly
+ * below, with a different return address. */
+static __attribute__((noinline,aligned(256))) DWORD dispatch(operation fn,DWORD x)
+{
+    return fn(x)+3;
+}
+
+static void check_dispatch(DWORD add,unsigned count,BOOL alternate)
+{
+    for (DWORD i=0;i<count;i++) {
+        BOOL sub=alternate && (i&1);
+        if (dispatch(sub ? subtract_seven : add_pair,i)!=(sub ? i-4 : i+add+3))
+            ExitProcess(23);
+    }
+}
+
 static void check_code_change(void)
 {
+    check_dispatch(14,64003,FALSE);
+    Sleep(2);
+    check_dispatch(14,12007,TRUE);
     for (unsigned i=0; i<100000; ++i)
         if (add_pair(i)!=i+14) ExitProcess(18);
     Sleep(1);
     if (add_pair(28)!=42) ExitProcess(19);
     change_addend(&page_addend,5,13);
+    check_dispatch(22,6007,TRUE);
     for (unsigned i=0; i<100000; ++i)
         if (add_pair(i)!=i+22) ExitProcess(21);
     Sleep(1);
     change_addend(&addend,7,11);
+    check_dispatch(26,6029,TRUE);
     for (unsigned i=0; i<100000; ++i)
         if (add_pair(i)!=i+26) ExitProcess(22);
 }
