@@ -112,7 +112,7 @@ try {
     if (name==='wow64-dsound.exe') extra.push('i386-dsound.dll');
     if (name==='wow64-openal.exe') extra.push('i386-openal32.dll');
     if (name==='wow64-multimedia.exe') extra.push('i386-winmm.dll');
-    if (name==='wow64-offline.exe') extra.push('i386-iphlpapi.dll','i386-ws2_32.dll','i386-wininet.dll','i386-shlwapi.dll','shlwapi.dll','version.dll');
+    if (name==='wow64-offline.exe') extra.push('i386-iphlpapi.dll','i386-ws2_32.dll','i386-msvcrt.dll','i386-wininet.dll','i386-shlwapi.dll','shlwapi.dll','version.dll');
     await Promise.all(extra.map(async name=>{
       files[name]=new Uint8Array(await (await fetch(new URL(name,baseURL))).arrayBuffer());
     }));
