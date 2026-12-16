@@ -337,8 +337,41 @@ static __attribute__((noinline,aligned(256))) void narrow_store(unsigned count,
     if (result!=expected || (status&0x3a3f)!=flags) ExitProcess(60);
 }
 
+/* The status word is observable before FSTP clears C1. The large gap in
+ * the first pair would be lost by adding the operands directly in f64. */
+static __attribute__((noinline,aligned(256))) void scalar_status(unsigned count)
+{
+    WORD control=0x007f, flags[7];
+    DWORD three=3, out[7];
+    const DWORD in[]={0x3f800000,0x12800000,0xbf800000,0x3f800001,0x3fc00000,
+        0x40400000,0x40000000,0x40a00000};
+    const DWORD expected[]={0x3f800000,0xbf800000,0x3fc00002,0x3f800002,
+        0x3eaaaaab,0x3fb504f3,0x400f1bbd};
+    const WORD c1[]={0x200,0x200,0x200,0,0x200,0,0x200};
+    __asm__ volatile (
+        "fninit\n\tfldcw %1\n\tfld1\n\tfidivl %2\n\tfstp %%st(0)\n\t"
+        "1: flds (%3)\n\tfsubs 4(%3)\n\tfnstsw (%4)\n\tfstps (%5)\n\t"
+        "flds 4(%3)\n\tfadds 8(%3)\n\tfnstsw 2(%4)\n\tfstps 4(%5)\n\t"
+        "flds 12(%3)\n\tfmuls 16(%3)\n\tfnstsw 4(%4)\n\tfstps 8(%5)\n\t"
+        "flds 12(%3)\n\tfmul %%st(0),%%st\n\tfnstsw 6(%4)\n\tfstps 12(%5)\n\t"
+        "flds 20(%3)\n\tfdivrs (%3)\n\tfnstsw 8(%4)\n\tfstps 16(%5)\n\t"
+        "flds 24(%3)\n\tfsqrt\n\tfnstsw 10(%4)\n\tfstps 20(%5)\n\t"
+        "flds 28(%3)\n\tfsqrt\n\tfnstsw 12(%4)\n\tfstps 24(%5)\n\t"
+        "decl %0\n\tjnz 1b\n\tfninit"
+        : "+&r"(count)
+        : "m"(control),"m"(three),"r"(in),"r"(flags),"r"(out)
+        : "cc","memory","st");
+    for (unsigned i=0;i<7;i++) {
+        if (out[i]!=expected[i]) ExitProcess(58);
+        if ((flags[i]&0x3a3f)!=(0x3820|c1[i])) ExitProcess(59);
+    }
+}
+
 static void check_single_groups(void)
 {
+    scalar_status(61003);
+    Sleep(2);
+    scalar_status(503);
     narrow_store(61003,0x3ff0000000000000ULL,0x037f,0x3f800000,0);
     Sleep(2);
     narrow_store(503,0x8000000000000000ULL,0x037f,0x80000000,0);

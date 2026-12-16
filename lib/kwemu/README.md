@@ -149,6 +149,11 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
 - `0032` checks the discarded significand bits before rounding x87 stores.
   Exact stores need no rounding-mode lookup. Inexact stores still check
   exponent carry and update PE and C1 before writing the operand.
+- `0033` computes C1 for standalone x87 binary32 operations, including when
+  the next instruction reads the status word. Products are exact in
+  binary64. For sums the emitter compares the residual after subtracting
+  the larger term, including when the smaller input would disappear in
+  a binary64 sum. Unmasked, wide or exceptional cases retain the fallback.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared
