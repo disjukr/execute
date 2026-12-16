@@ -80,27 +80,48 @@ HRESULT legacy_test(IUnknown *p)
 { return IDirect3DDevice9_TestCooperativeLevel(device(p)); }
 HRESULT legacy_present(IUnknown *p,const RECT *src,const RECT *dst,HWND window,const RGNDATA *dirty)
 { return IDirect3DDevice9_Present(device(p),src,dst,window,dirty); }
+HRESULT legacy_back_buffer(IUnknown *p,UINT index,UINT type,IUnknown **out)
+{ return IDirect3DDevice9_GetBackBuffer(device(p),0,index,type,(IDirect3DSurface9 **)out); }
+HRESULT legacy_image_surface(IUnknown *p,UINT width,UINT height,UINT format,IUnknown **out)
+{
+    return IDirect3DDevice9_CreateOffscreenPlainSurface(device(p),width,height,format,
+        D3DPOOL_SYSTEMMEM,(IDirect3DSurface9 **)out,NULL);
+}
+HRESULT legacy_surface_desc(IUnknown *surface,struct legacy_desc *out)
+{
+    D3DSURFACE_DESC desc;
+    HRESULT hr=IDirect3DSurface9_GetDesc((IDirect3DSurface9 *)surface,&desc);
+    if (SUCCEEDED(hr)) *out=(struct legacy_desc){desc.Width,desc.Height,desc.Format,
+        desc.Usage,desc.Pool,desc.MultiSampleType};
+    return hr;
+}
+HRESULT legacy_copy_frame(IUnknown *p,IUnknown *src,IUnknown *dst)
+{
+    return IDirect3DDevice9_GetRenderTargetData(device(p),(IDirect3DSurface9 *)src,
+        (IDirect3DSurface9 *)dst);
+}
+HRESULT legacy_lock(IUnknown *surface,struct legacy_lock *out,const RECT *rect,DWORD flags)
+{
+    D3DLOCKED_RECT data;
+    HRESULT hr=IDirect3DSurface9_LockRect((IDirect3DSurface9 *)surface,&data,rect,flags);
+    if (SUCCEEDED(hr)) *out=(struct legacy_lock){data.Pitch,data.pBits};
+    return hr;
+}
 /* Copy the current color buffer without presenting the hidden window.
  * A caller keeps its staging surface between locks and drops it on resize. */
 HRESULT legacy_read_frame(IUnknown *p,IUnknown **storage,const RECT *rect,struct legacy_lock *out)
 {
-    IDirect3DSurface9 *source;
-    HRESULT hr=IDirect3DDevice9_GetBackBuffer(device(p),0,0,D3DBACKBUFFER_TYPE_MONO,&source);
+    IUnknown *source;
+    HRESULT hr=legacy_back_buffer(p,0,D3DBACKBUFFER_TYPE_MONO,&source);
     if (FAILED(hr)) return hr;
     if (!*storage) {
-        D3DSURFACE_DESC desc;
-        hr=IDirect3DSurface9_GetDesc(source,&desc);
-        if (SUCCEEDED(hr)) hr=IDirect3DDevice9_CreateOffscreenPlainSurface(device(p),
-            desc.Width,desc.Height,desc.Format,D3DPOOL_SYSTEMMEM,(IDirect3DSurface9 **)storage,NULL);
+        struct legacy_desc desc;
+        hr=legacy_surface_desc(source,&desc);
+        if (SUCCEEDED(hr)) hr=legacy_image_surface(p,desc.width,desc.height,desc.format,storage);
     }
-    IDirect3DSurface9 *stage=(IDirect3DSurface9 *)*storage;
-    if (SUCCEEDED(hr)) hr=IDirect3DDevice9_GetRenderTargetData(device(p),source,stage);
-    IDirect3DSurface9_Release(source);
-    if (FAILED(hr)) return hr;
-    D3DLOCKED_RECT data;
-    hr=IDirect3DSurface9_LockRect(stage,&data,rect,D3DLOCK_READONLY);
-    if (SUCCEEDED(hr)) *out=(struct legacy_lock){data.Pitch,data.pBits};
-    return hr;
+    if (SUCCEEDED(hr)) hr=legacy_copy_frame(p,source,*storage);
+    IUnknown_Release(source);
+    return FAILED(hr) ? hr : legacy_lock(*storage,out,rect,D3DLOCK_READONLY);
 }
 HRESULT legacy_unlock(IUnknown *surface)
 { return IDirect3DSurface9_UnlockRect((IDirect3DSurface9 *)surface); }

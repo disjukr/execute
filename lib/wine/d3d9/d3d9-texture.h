@@ -137,15 +137,6 @@ static HRESULT WINAPI texture_AddDirtyRect(IDirect3DTexture9 *iface,const RECT *
     for (UINT i=0;i<t->levels;++i) t->mip[i].dirty=TRUE;
     return D3D_OK;
 }
-static UINT texture_pixel_bytes(D3DFORMAT format)
-{
-    switch (format) {
-        case D3DFMT_A8R8G8B8: case D3DFMT_X8R8G8B8: return 4;
-        case D3DFMT_A4R4G4B4: case D3DFMT_R5G6B5: case D3DFMT_A1R5G5B5: return 2;
-        case D3DFMT_A8: case D3DFMT_L8: return 1;
-        default: return 0;
-    }
-}
 static BOOL allocate_level(struct texture_level *mip)
 {
     if (!mip->pixels)

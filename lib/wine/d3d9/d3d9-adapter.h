@@ -54,15 +54,9 @@ static HRESULT WINAPI factory_CheckDeviceType(IDirect3D9 *iface,UINT adapter,D3D
 }
 
 static UINT texture_pixel_bytes(D3DFORMAT format);
+#include "surface-formats.h"
 static UINT texture_block_bytes(D3DFORMAT format)
-{
-    if (!D3D9_RUNTIME) return 0;
-    switch (format) {
-        case D3DFMT_DXT1: return 8;
-        case D3DFMT_DXT2: case D3DFMT_DXT3: case D3DFMT_DXT4: case D3DFMT_DXT5: return 16;
-        default: return 0;
-    }
-}
+{ return D3D9_RUNTIME ? surface_block_bytes(format) : 0; }
 static HRESULT WINAPI factory_CheckDeviceFormat(IDirect3D9 *iface,UINT adapter,D3DDEVTYPE type,
         D3DFORMAT fmt,DWORD usage,D3DRESOURCETYPE resource,D3DFORMAT check)
 {

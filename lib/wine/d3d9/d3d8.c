@@ -17,12 +17,21 @@ struct factory {
     LONG refs;
     IUnknown *backend;
 };
+static const IDirect3DSurface8Vtbl surface_vtbl;
+struct surface {
+    IDirect3DSurface8 iface;
+    LONG refs;
+    struct device *device;
+    IUnknown *backend;
+    BOOL implicit;
+};
 struct device {
     IDirect3DDevice8 iface;
     LONG refs;
     IUnknown *backend;
     struct factory *parent;
     D3DDEVICE_CREATION_PARAMETERS creation;
+    struct surface back[3];
 };
 static struct factory *factory_impl(IDirect3D8 *iface)
 { return CONTAINING_RECORD(iface,struct factory,iface); }
@@ -206,6 +215,7 @@ typedef D3DLIGHT8 legacy_lamp;
 #define READONLY_D3D const
 static DWORD transform_index(D3DTRANSFORMSTATETYPE type) { return type; }
 #include "legacy-states.h"
+#include "d3d8-surface.h"
 #include "d3d8-vtables.inc"
 
 void WINAPI DebugSetMute(void) {}
