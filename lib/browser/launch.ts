@@ -193,26 +193,20 @@ export async function runExecutable(
       ].map((name) => "i386-" + name + ".dll"),
     );
   }
-  const preferD3D11 = !isI386(image) && (needsDispatcher ||
-    family === "microsoft.windowsnotepad_8wekyb3d8bbwe");
-  let d3d11: Awaited<ReturnType<typeof createD3D11Runtime>> | undefined;
-  if (spec.d3d11Preview ?? preferD3D11) {
-    if (isI386(image)) throw Error("Browser D3D11 requires an AMD64 executable");
+  // A desktop program may resolve its graphics libraries at runtime. Select
+  // the same provider for imported and delay-loaded DLLs, regardless of package.
+  const x86 = isI386(image);
+  async function selectGraphics() {
+    if (spec.d3d11Preview === false || (x86 && !spec.d3d11Preview)) return;
+    if (x86) throw Error("Browser D3D11 requires an AMD64 executable");
     try {
-      d3d11 = await createD3D11Runtime(base);
+      return await createD3D11Runtime(base);
     } catch (error) {
-      // An explicit request must surface setup failures. Automatic selection
-      // can still use the system driver when the browser has no GPU device.
       if (spec.d3d11Preview || !(error instanceof GraphicsError) ||
           !["unsupported", "backend-failure"].includes(error.code)) throw error;
     }
   }
-  const preview = !!d3d11;
-  if (preview) libraries.push("d3d10.dll", "d3d11.dll", "d2d1.dll");
   async function fetchAsset(name: string) {
-    // Packaged XAML and browser Direct2D need the Wine layout and rasterization stack.
-    if ((packageData || preview || registry?.enumerateValue) && name === "dwrite.dll") name = "directwrite/dwrite.dll";
-    if (preview && (name === "dxgi.dll" || name === "d3d10.dll" || name === "d3d11.dll" || name === "dcomp.dll" || name === "d2d1.dll")) name = "d3d11/" + name;
     const asset = name === "kernelbase.dll" && locale !== "ja_JP" ? "kernelbase-" + locales[locale][0] + ".dll" : name;
     const response = await fetch(new URL(asset, base), { signal });
     if (!response.ok)
@@ -221,28 +215,41 @@ export async function runExecutable(
       );
     return response;
   }
-  const [module, dlls] = await Promise.all([
-    fetchAsset("process.wasm").then((response) =>
-      WebAssembly.compileStreaming(response),
-    ),
-    Promise.all(
-      libraries.map(async (name) => {
-        // Keep one private, read-only copy per launch. The broker and all
-        // child processes can parse the same PE bytes before mapping them
-        // into separate writable guest address spaces.
-        const source = await (await fetchAsset(name)).arrayBuffer();
-        const bytes = new Uint8Array(new SharedArrayBuffer(source.byteLength));
-        bytes.set(new Uint8Array(source));
-        return [name, bytes] as const;
-      }),
-    ),
+  async function loadLibrary(name: string, asset = name) {
+    // The broker and child processes can parse the same read-only PE image
+    // before mapping it into separate writable guest address spaces.
+    const source = await (await fetchAsset(asset)).arrayBuffer();
+    const bytes = new Uint8Array(new SharedArrayBuffer(source.byteLength));
+    bytes.set(new Uint8Array(source));
+    return [name, bytes] as const;
+  }
+  // Compile the process and fetch unrelated DLLs during adapter selection.
+  const graphics = selectGraphics();
+  const graphicsLibraries = new Set(["dxgi.dll", "dcomp.dll", "dwrite.dll"]);
+  const [module, common, selected, d3d11] = await Promise.all([
+    fetchAsset("process.wasm").then((response) => WebAssembly.compileStreaming(response)),
+    Promise.all(libraries.filter(name => !graphicsLibraries.has(name)).map(name => loadLibrary(name))),
+    graphics.then(device => {
+      signal.throwIfAborted();
+      const names = libraries.filter(name => graphicsLibraries.has(name));
+      if (device) names.push("d3d10.dll", "d3d11.dll", "d2d1.dll");
+      return Promise.all(names.map(name => {
+        if (name === "dwrite.dll")
+          return loadLibrary(name, packageData || device || registry?.enumerateValue ? "directwrite/dwrite.dll" : name);
+        return loadLibrary(name, device ? "d3d11/" + name : name);
+      }));
+    }),
+    graphics,
   ]).then(result => {
     signal.throwIfAborted();
     return result;
   }).catch(error => {
-    d3d11?.dispose();
+    // A fetch may fail before requestDevice settles.
+    void graphics.then(device => device?.dispose(), () => {});
     throw error;
   });
+  const preview = !!d3d11;
+  const dlls = [...common, ...selected];
   const watchChannel = typeof fileSystem.watchDirectory === "function" ? new MessageChannel() : undefined;
   const watchHost = watchChannel && attachDirectoryWatchHost(watchChannel.port1,fileSystem);
   return runProcessGroup(

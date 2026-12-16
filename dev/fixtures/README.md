@@ -159,9 +159,10 @@ foreach ($probe in 'windows-ntdll-strings.c', 'windows-post-message-only.c',
 
 ## Browser D3D11 preview on Windows
 
-The preview is a separate AMD64 DLL set under `assets/d3d11/`. It is selected
-per standalone launch with `d3d11Preview: true`. The AMD64 Calculator and Notepad packages select
-these DLLs automatically on WebGPU, keeping System32 DComp and using bundled DirectWrite.
+The browser Direct3D implementation is a separate AMD64 DLL set under `assets/d3d11/`.
+AMD64 guests select it automatically when WebGPU is available, alongside the bundled
+DirectComposition and DirectWrite implementations. Set `d3d11Preview: true` to require
+WebGPU for a launch or `false` to disable it.
 Run `node dev/windows-host-exit.test.mjs --calculator-ui` with
 `EXECUTE_TEST_WEBGPU=1` to deny guest d3d10warp.dll reads and verify rendering.
 Use `EXECUTE_TEST_WEBGPU=loss` to destroy the compositor device after the menu opens
