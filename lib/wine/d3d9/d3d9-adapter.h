@@ -71,6 +71,7 @@ static HRESULT WINAPI factory_CheckDeviceFormat(IDirect3D9 *iface,UINT adapter,D
     if (usage==D3DUSAGE_QUERY_POSTPIXELSHADER_BLENDING &&
         (resource==D3DRTYPE_TEXTURE || resource==D3DRTYPE_SURFACE) && check==fmt) return D3D_OK;
     if (resource==D3DRTYPE_SURFACE) {
+        if (D3D9_RUNTIME && !usage && (texture_pixel_bytes(check) || texture_block_bytes(check))) return D3D_OK;
         if ((check==D3DFMT_X8R8G8B8 || (D3D9_RUNTIME && check==D3DFMT_A8R8G8B8)) &&
             !(usage&~D3DUSAGE_RENDERTARGET)) return D3D_OK;
         if (check==D3DFMT_D24S8 && usage==D3DUSAGE_DEPTHSTENCIL) return D3D_OK;

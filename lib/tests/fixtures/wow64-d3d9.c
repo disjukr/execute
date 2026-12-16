@@ -14,6 +14,30 @@ static void set_control_word(WORD cw)
     __asm__ volatile("fldcw %0" : : "m"(cw));
 }
 
+/* Plain surfaces stay lockable in video memory as well as in system
+ * memory. One 4x4 block of DXT1 has an eight-byte row. */
+static void check_offscreen(IDirect3D9 *api,IDirect3DDevice9 *dev)
+{
+    IDirect3DSurface9 *s;
+    D3DLOCKED_RECT lock;
+    if (FAILED(IDirect3D9_CheckDeviceFormat(api,0,D3DDEVTYPE_HAL,D3DFMT_X8R8G8B8,
+            0,D3DRTYPE_SURFACE,D3DFMT_DXT1)) ||
+        SUCCEEDED(IDirect3D9_CheckDeviceFormat(api,0,D3DDEVTYPE_HAL,D3DFMT_X8R8G8B8,
+            D3DUSAGE_RENDERTARGET,D3DRTYPE_SURFACE,D3DFMT_DXT1))) ExitProcess(31);
+    if (IDirect3DDevice9_CreateOffscreenPlainSurface(dev,4,4,D3DFMT_DXT1,
+            D3DPOOL_MANAGED,&s,NULL)!=D3DERR_INVALIDCALL) ExitProcess(32);
+    const D3DPOOL pools[]={D3DPOOL_DEFAULT,D3DPOOL_SYSTEMMEM,D3DPOOL_SCRATCH};
+    for (UINT i=0;i<3;i++) {
+        if (FAILED(IDirect3DDevice9_CreateOffscreenPlainSurface(dev,4,4,D3DFMT_DXT1,pools[i],&s,NULL)) ||
+            FAILED(IDirect3DSurface9_LockRect(s,&lock,NULL,0)) || lock.Pitch!=8) ExitProcess(33);
+        ((DWORD *)lock.pBits)[1]=0x13572468;
+        if (FAILED(IDirect3DSurface9_UnlockRect(s)) ||
+            FAILED(IDirect3DSurface9_LockRect(s,&lock,NULL,D3DLOCK_READONLY)) ||
+            ((DWORD *)lock.pBits)[1]!=0x13572468 || FAILED(IDirect3DSurface9_UnlockRect(s)) ||
+            IDirect3DSurface9_Release(s)) ExitProcess(34);
+    }
+}
+
 /* A managed texture keeps its system copy on eviction and reset. Force
  * pressure through reservations only, without filling hundreds of MiB. */
 static void check_residency(IDirect3DDevice9 *dev,D3DPRESENT_PARAMETERS params)
@@ -83,7 +107,10 @@ static void check_device(IDirect3D9 *api,HWND window,DWORD flags,WORD expected)
         ExitProcess(18);
     if (FAILED(IDirect3DDevice9_GetCreationParameters(device,&params)) || params.BehaviorFlags!=flags ||
         !IDirect3DDevice9_GetSoftwareVertexProcessing(device)) ExitProcess(14);
-    if (!(flags&D3DCREATE_FPU_PRESERVE)) check_residency(device,pp);
+    if (!(flags&D3DCREATE_FPU_PRESERVE)) {
+        check_offscreen(api,device);
+        check_residency(device,pp);
+    }
     if (IDirect3DDevice9_Release(device)) ExitProcess(15);
     if (control_word()!=expected) ExitProcess(16);
     set_control_word(original);

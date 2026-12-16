@@ -212,7 +212,8 @@ static HRESULT WINAPI texture_LockRect(IDirect3DTexture9 *iface,UINT index,D3DLO
     struct texture_level *mip=t->mip+index;
     const D3DSURFACE_DESC *desc=&mip->surface.desc;
     if (mip->locked || !texture_rect(desc,rect) ||
-        (desc->Pool==D3DPOOL_DEFAULT && !(desc->Usage&D3DUSAGE_DYNAMIC)) ||
+        (desc->Pool==D3DPOOL_DEFAULT && !(desc->Usage&D3DUSAGE_DYNAMIC) &&
+         !(mip->surface.standalone && !desc->Usage)) ||
         ((flags&D3DLOCK_DISCARD) && ((flags&D3DLOCK_READONLY) || !(desc->Usage&D3DUSAGE_DYNAMIC))))
         return D3DERR_INVALIDCALL;
     UINT block=texture_block_bytes(desc->Format);
@@ -358,7 +359,8 @@ static HRESULT WINAPI device_CreateOffscreenPlainSurface(IDirect3DDevice9 *iface
         D3DFORMAT format,D3DPOOL pool,IDirect3DSurface9 **out,HANDLE *shared)
 {
     if (pool==D3DPOOL_MANAGED) return D3DERR_INVALIDCALL;
-    if (pool!=D3DPOOL_SYSTEMMEM && pool!=D3DPOOL_SCRATCH) return D3DERR_NOTAVAILABLE;
+    if (pool!=D3DPOOL_SYSTEMMEM && pool!=D3DPOOL_SCRATCH &&
+        !(D3D9_RUNTIME && pool==D3DPOOL_DEFAULT)) return D3DERR_NOTAVAILABLE;
     return create_surface(iface,width,height,format,0,pool,out,shared);
 }
 
