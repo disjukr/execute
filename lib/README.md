@@ -254,6 +254,17 @@ an ABI that the guest expects. The npm package contains no DLLs copied from
 a Windows installation. An embedding app can separately supply Windows files
 or application dependencies through its own file system.
 
+**What is `wow64host.exe`?** When you launch a 32-bit PE file,
+[the loader](https://github.com/disjukr/execute/blob/main/lib/browser/run.js)
+loads both that file and this helper into the emulated address space.
+The helper translates 32-bit calls and arguments for the 64-bit guest
+services. The [WOW64 build](https://github.com/disjukr/execute/blob/main/lib/wine/wow64/build.js)
+links [host.c](https://github.com/disjukr/execute/blob/main/lib/wine/wow64/host.c)
+with guest UI code and CPU transition routines from Wine. It uses
+Execute-specific imports. Serve it as a static asset alongside the DLLs.
+Do not launch it directly on Windows or copy any of these files into
+Windows system directories.
+
 ### Guest DLLs, driver interface and bootstrap
 
 The table gives the build or implementation directory for each image.
@@ -331,6 +342,10 @@ site. If present, the DXBC worker checks its SHA-256 against the list in
 archive and its checksum list.
 
 ### Verify a release
+
+If you have version `0.1.11`, see [GitHub security advisory GHSA-rr7x-2gg5-2g7v](https://github.com/advisories/GHSA-rr7x-2gg5-2g7v)
+for guidance on that release. The inventory and verification steps here
+describe the current package.
 
 1. Choose the exact package version. Its Git tag is `lib-v` followed by that
    version. The tag pins [Wine](https://github.com/wine-mirror/wine),
