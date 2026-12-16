@@ -89,6 +89,12 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   fits, charging only retired instructions. This avoids decoding a new
   suffix for every instruction at the end of a slice. Small initial
   budgets still step individual instructions to guarantee progress.
+- `0019` lets a PE32 region follow hot direct branches across up to three
+  code pages. The root still uses its normal lookup. A first hop onto
+  another page checks the executing CPU's live execute translation,
+  physical page and published code mark before reading the instruction
+  bytes. A miss returns to lookup at the branch target. The compiled
+  path cannot fill a missing translation or change a page mark.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared

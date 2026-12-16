@@ -472,8 +472,35 @@ static __attribute__((noinline,aligned(256))) DWORD side_loop(unsigned left)
     return total;
 }
 
+/* Three direct branch targets on separate code pages. The middle store
+ * and following load may also span data pages. A missed translation
+ * must resume at the right instruction with the live accumulator. */
+static __attribute__((noinline,aligned(4096))) void check_page_chain(unsigned offset, unsigned count)
+{
+    DWORD total=0,left=count,stored;
+    BYTE *dest=pages+offset;
+    __asm__ volatile (
+        "1: addl $3,%0\n\t"
+        "jmp 2f\n\t"
+        ".p2align 12\n\t"
+        "2: addl $7,%0\n\t"
+        "movl %0,(%2)\n\t"
+        "jmp 3f\n\t"
+        ".p2align 12\n\t"
+        "3: movl (%2),%0\n\t"
+        "addl $11,%0\n\t"
+        "decl %1\n\t"
+        "jnz 1b"
+        : "+&r"(total), "+&r"(left) : "r"(dest) : "cc","memory");
+    __builtin_memcpy(&stored,dest,sizeof(stored));
+    if (total!=21*count || stored+11!=total) ExitProcess(43);
+}
+
 void start(void)
 {
+    check_page_chain(4092,80000);
+    Sleep(1);
+    for (unsigned i=4092;i<=4096;i++) check_page_chain(i,4001+i);
     if (side_loop(40000)!=619996) ExitProcess(35);
     Sleep(1);
     if (side_loop(40001)!=620008 || side_loop(40000)!=619996) ExitProcess(36);
