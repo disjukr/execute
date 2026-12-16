@@ -225,11 +225,12 @@ static HRESULT WINAPI d3d_device_CreateTexture2D(ID3D11Device *iface,const D3D11
     {
         if (!desc->Width || !desc->Height || desc->BindFlags || !desc->CPUAccessFlags || initial ||
             !desc->SampleDesc.Count || !desc->ArraySize) return E_INVALIDARG;
+        UINT limit=128;
         BOOL writable=FALSE;
 #ifdef EXECUTE_DXGI_RUNTIME
+        limit=GRAPHICS_RENDER_TARGET_MAX_EDGE;
         writable=desc->CPUAccessFlags==(D3D11_CPU_ACCESS_READ|D3D11_CPU_ACCESS_WRITE);
 #endif
-        UINT limit=writable?2048:128;
         if (desc->Width>limit || desc->Height>limit || desc->MipLevels!=1 || desc->ArraySize!=1 ||
             (desc->Format!=DXGI_FORMAT_B8G8R8A8_UNORM && desc->Format!=DXGI_FORMAT_R8G8B8A8_UNORM && !(writable && desc->Format==DXGI_FORMAT_A8_UNORM)) ||
             desc->SampleDesc.Count!=1 || desc->SampleDesc.Quality ||
@@ -357,10 +358,11 @@ static void d3d_context_copy(ID3D11DeviceContext *iface,ID3D11Resource *destinat
     if (!!find_browser_device(&device->iface))
         for (struct browser_surface *s=device->surfaces;s;s=s->next)
         {
-            if (s->texture_iface.lpVtbl!=&d3d_texture_vtbl ||
-                (!(s->texture_desc.BindFlags&D3D11_BIND_RENDER_TARGET) && !s->readback)) continue;
-            if (source==(ID3D11Resource *)&s->texture_iface) src=s;
-            if (destination==(ID3D11Resource *)&s->texture_iface) dst=s;
+            if (s->texture_iface.lpVtbl!=&d3d_texture_vtbl) continue;
+            BOOL target=(s->texture_desc.BindFlags&D3D11_BIND_RENDER_TARGET) || s->readback;
+            if (source==(ID3D11Resource *)&s->texture_iface &&
+                (target || (full_resource && (s->texture_desc.BindFlags&D3D11_BIND_SHADER_RESOURCE)))) src=s;
+            if (destination==(ID3D11Resource *)&s->texture_iface && target) dst=s;
         }
     if (!src || !dst || src->desc.Format!=dst->desc.Format || (src->readback && !src->staging) || (dst->readback && !full_resource) || (full_resource &&
         (src->desc.Width!=dst->desc.Width || src->desc.Height!=dst->desc.Height)) ||

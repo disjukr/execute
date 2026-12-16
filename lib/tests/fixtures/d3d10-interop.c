@@ -34,8 +34,24 @@ static void check_dynamic_texture(ID3D11Device *device,ID3D11DeviceContext *ctx)
         }
         ID3D11DeviceContext_Unmap(ctx,res,0);
     }
+    /* Exercise a non-aligned row pitch and more than 64 KiB in both directions. */
+    D3D11_TEXTURE2D_DESC sd=desc;
+    sd.Usage=D3D11_USAGE_STAGING;
+    sd.BindFlags=0;
+    sd.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ID3D11Texture2D *stage;
+    CHECK(ID3D11Device_CreateTexture2D(device,&sd,NULL,&stage)==S_OK);
+    ID3D11DeviceContext_CopyResource(ctx,(ID3D11Resource *)stage,res);
     CHECK(!ID3D11ShaderResourceView_Release(view));
     CHECK(!ID3D11Texture2D_Release(texture));
+    CHECK(ID3D11DeviceContext_Map(ctx,(ID3D11Resource *)stage,0,D3D11_MAP_READ,0,&mapped)==S_OK);
+    CHECK(mapped.pData && mapped.RowPitch>=sd.Width*4);
+    for (UINT y=0;y<sd.Height;y++) {
+        const UINT *row=(const UINT *)((BYTE *)mapped.pData+y*mapped.RowPitch);
+        for (UINT x=0;x<sd.Width;x++) CHECK(row[x]==0xff123457u+x+2*y);
+    }
+    ID3D11DeviceContext_Unmap(ctx,(ID3D11Resource *)stage,0);
+    CHECK(!ID3D11Texture2D_Release(stage));
     desc.CPUAccessFlags=0;
     CHECK(FAILED(ID3D11Device_CreateTexture2D(device,&desc,NULL,&texture)) && !texture);
 }
