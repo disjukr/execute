@@ -1,5 +1,31 @@
 /* Validate the D3D12 queue independently of any external compiler or EXE. */
 #include <d3d12.h>
+static void check_d3d12_layout(ID3D12Device *device)
+{
+    D3D12_RESOURCE_DESC desc={.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+        .Width=257,.Height=133,.DepthOrArraySize=1,.MipLevels=2,.Format=DXGI_FORMAT_R8G8B8A8_UNORM,
+        .SampleDesc={1,0},.Layout=D3D12_TEXTURE_LAYOUT_UNKNOWN};
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT placed[2];
+    UINT rows[2];
+    UINT64 bytes[2],size;
+    ID3D12Device_GetCopyableFootprints(device,&desc,0,2,512,placed,rows,bytes,&size);
+    CHECK(placed[0].Offset==512 && rows[0]==133 && bytes[0]==1028 && placed[0].Footprint.RowPitch==1280);
+    CHECK(placed[1].Offset==512+170496 && rows[1]==66 && bytes[1]==512 && placed[1].Footprint.RowPitch==512);
+    CHECK(size==170496+66*512);
+    ID3D12Device_GetCopyableFootprints(device,&desc,1,2,0,placed,rows,bytes,&size);
+    CHECK(size==~0ull && placed[0].Offset==~0ull && rows[1]==~0u && bytes[1]==~0ull);
+    desc.Format=DXGI_FORMAT_BC1_UNORM;
+    desc.Width=12;
+    desc.Height=8;
+    ID3D12Device_GetCopyableFootprints(device,&desc,0,1,0,placed,rows,bytes,&size);
+    CHECK(rows[0]==2 && bytes[0]==24 && size==280 && placed[0].Footprint.RowPitch==256);
+    desc.Format=DXGI_FORMAT_D24_UNORM_S8_UINT;
+    desc.Flags=D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+    desc.MipLevels=1;
+    ID3D12Device_GetCopyableFootprints(device,&desc,0,2,0,placed,rows,bytes,&size);
+    CHECK(bytes[0]==48 && bytes[1]==12 && placed[0].Footprint.RowPitch==512 &&
+        placed[1].Offset==4096 && placed[1].Footprint.Format==DXGI_FORMAT_R8_TYPELESS);
+}
 static void check_d3d12(void)
 {
     HMODULE dll=LoadLibraryW(L"d3d12.dll");
@@ -9,6 +35,7 @@ static void check_d3d12(void)
     ID3D12Device *device=NULL;
     CHECK(serialize && create && create(NULL,D3D_FEATURE_LEVEL_11_0,&IID_ID3D12Device,(void **)&device)==S_OK);
     CHECK(ID3D12Device_GetNodeCount(device)==1);
+    check_d3d12_layout(device);
 
     D3D12_ROOT_PARAMETER rp={.ParameterType=D3D12_ROOT_PARAMETER_TYPE_CBV};
     D3D12_ROOT_SIGNATURE_DESC desc={.NumParameters=1,.pParameters=&rp};

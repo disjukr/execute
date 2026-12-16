@@ -1,6 +1,51 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
  * GPU virtual addresses are per-device ranges. Resolve each view against a
  * live resource and check its complete extent before reading upload memory. */
+/* Keep Wine vkd3d's layout math, including the unpadded last row, mip/layer
+ * order and separate depth and stencil planes. No VkDevice is involved. */
+struct vkd3d_format {
+    DXGI_FORMAT format;
+    UINT byte_count,block_width,block_height,block_byte_count,plane_count;
+};
+static const struct vkd3d_format *vkd3d_get_format(struct device *,DXGI_FORMAT,bool);
+static HRESULT d3d12_resource_validate_desc(const D3D12_RESOURCE_DESC *desc,struct device *d,UINT flags)
+{
+    if (!desc->Width || !desc->Height || !desc->DepthOrArraySize || !desc->MipLevels ||
+        desc->SampleDesc.Count!=1 || desc->SampleDesc.Quality) return E_INVALIDARG;
+    if (desc->Dimension==D3D12_RESOURCE_DIMENSION_BUFFER)
+        return desc->Width<=268435456 && desc->Format==DXGI_FORMAT_UNKNOWN && desc->Height==1 &&
+            desc->DepthOrArraySize==1 && desc->MipLevels==1 && desc->Layout==D3D12_TEXTURE_LAYOUT_ROW_MAJOR ?
+            S_OK : E_INVALIDARG;
+    if (desc->Format==DXGI_FORMAT_UNKNOWN || desc->Dimension<D3D12_RESOURCE_DIMENSION_TEXTURE1D ||
+        desc->Dimension>D3D12_RESOURCE_DIMENSION_TEXTURE3D ||
+        (desc->Dimension==D3D12_RESOURCE_DIMENSION_TEXTURE1D && desc->Height!=1) ||
+        desc->Width>16384 || desc->Height>16384 || desc->DepthOrArraySize>2048) return E_INVALIDARG;
+    UINT edge=max(desc->Width,desc->Height);
+    if (desc->Dimension==D3D12_RESOURCE_DIMENSION_TEXTURE3D) {
+        edge=max(edge,desc->DepthOrArraySize);
+        if (edge>2048) return E_INVALIDARG;
+    }
+    return desc->MipLevels>32-__builtin_clz(edge) ? E_INVALIDARG : S_OK;
+}
+#define VKD3D_VALIDATE_FORCE_ALLOW_DS 1
+#define WARN(...)
+#include "vkd3d-footprints.inc"
+#undef WARN
+#undef VKD3D_VALIDATE_FORCE_ALLOW_DS
+static const struct vkd3d_format *vkd3d_get_format(struct device *d,DXGI_FORMAT format,bool depth)
+{
+    for (UINT n=0;n<ARRAYSIZE(copy_formats);n++)
+        if (copy_formats[n].format==format) return &copy_formats[n];
+    return NULL;
+}
+static void WINAPI dev_GetCopyableFootprints(ID3D12Device *device,const D3D12_RESOURCE_DESC *desc,
+        UINT first,UINT count,UINT64 base,D3D12_PLACED_SUBRESOURCE_FOOTPRINT *layouts,
+        UINT *rows,UINT64 *sizes,UINT64 *total)
+{
+    if (!desc) { if (total) *total=UINT64_MAX; return; }
+    d3d12_device_get_copyable_footprints((struct device *)device,desc,first,count,base,layouts,rows,sizes,total);
+}
+
 struct resource {
     struct object obj;
     D3D12_HEAP_PROPERTIES props;
