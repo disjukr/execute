@@ -831,8 +831,42 @@ static __attribute__((noinline)) void check_packed_precision(
     if (after!=(csr|exceptions)) ExitProcess(47);
 }
 
+/* Warm a region with ordinary segments and run the same load with
+ * DS temporarily referring to the thread environment block. The old
+ * segment and alignment-check flags are restored before each return. */
+static __attribute__((noinline,aligned(256))) DWORD region_read(DWORD count,
+    const DWORD *address,DWORD mode)
+{
+    DWORD sum=0;
+    __asm__ volatile (
+        "pushfl\n\t"
+        "pushl %%ds\n\t"
+        "testl $1,%3\n\tjz 1f\n\t"
+        "pushl %%fs\n\tpopl %%ds\n\t"
+        "1: testl $2,%3\n\tjz 2f\n\t"
+        "pushfl\n\torl $0x40000,(%%esp)\n\tpopfl\n\t"
+        "2: jmp 3f\n\t.p2align 5\n\t"
+        "3: addl (%2),%0\n\t"
+        "jmp 4f\n\t.p2align 5\n\t"
+        "4: decl %1\n\tjnz 3b\n\t"
+        "popl %%ds\n\tpopfl"
+        : "+&r"(sum), "+&r"(count) : "r"(address),"r"(mode) : "memory","cc");
+    return sum;
+}
+static void check_segments(void)
+{
+    DWORD teb,word=7;
+    __asm__ volatile ("movl %%fs:0x18,%0" : "=r"(teb));
+    if (!teb || region_read(80011,&word,0)!=80011*7) ExitProcess(117);
+    Sleep(1);
+    if (region_read(101,(const DWORD *)0x18,1)!=101*teb) ExitProcess(118);
+    if (region_read(103,&word,2)!=103*7) ExitProcess(119);
+    if (region_read(107,&word,0)!=107*7) ExitProcess(120);
+}
+
 void start(void)
 {
+    check_segments();
     check_packed_precision(70001,0x1fa0,0x3f800001,0,0x3f800002,0);
     Sleep(1);
     check_packed_precision(4001,0x1f80,0x3f800000,0,0x3f800000,0);
