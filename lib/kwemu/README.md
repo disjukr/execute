@@ -154,6 +154,9 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   binary64. For sums the emitter compares the residual after subtracting
   the larger term, including when the smaller input would disappear in
   a binary64 sum. Unmasked, wide or exceptional cases retain the fallback.
+- `0034` includes double loads and stores in PE32 single-precision groups.
+  Every double load must survive a bit-exact round trip through binary32
+  before the group can proceed. Exact widening preserves negative zero.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared

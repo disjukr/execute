@@ -1,0 +1,117 @@
+diff --git a/src/x64/jit/x87.zig b/src/x64/jit/x87.zig
+index d2061a95..0179dfd5 100644
+--- a/src/x64/jit/x87.zig
++++ b/src/x64/jit/x87.zig
+@@ -356,7 +356,7 @@ fn sequence(ops_: []const Op) ?Sequence {
+         const a = external(top);
+         const b = external(other);
+         switch (kind) {
+-            .fld_m32, .fild_m32, .fldz, .fld1, .fld_st => {
++            .fld_m32, .fld_m64, .fild_m32, .fldz, .fld1, .fld_st => {
+                 if (kind == .fld_st) read |= b;
+                 dirty |= external(depth);
+                 depth += 1;
+@@ -379,7 +379,7 @@ fn sequence(ops_: []const Op) ?Sequence {
+                 read |= a;
+                 dirty |= a;
+             },
+-            .fst_m32, .fstp_m32, .fcom => {
++            .fst_m32, .fstp_m32, .fst_m64, .fstp_m64, .fcom => {
+                 if (k == 0 or top < -8) return null;
+                 read |= a;
+                 if (kind == .fcom) {
+@@ -557,7 +557,7 @@ const Pending = struct { at: At, f: Form, mem: Op, n: u32 };
+ fn overwritten(e: *Emit, list: []const Op, slots: u32) u32 {
+     if (list.len == 0) return 0;
+     const op = (form(list[0]) orelse return 0).op;
+-    if (op != 0xd9 and op != 0xdb) return 0;
++    if (op != 0xd9 and op != 0xdb and op != 0xdd) return 0;
+     const next = sequence(list) orelse return 0;
+     if (next.live != 0 or (next.arithmetic and !e.cpu().priv.x64.prefer_single)) return 0;
+     // A register-only comparison would leave the previous FDP visible.
+@@ -623,8 +623,19 @@ fn emitSequence(e: *Emit, at: At, list: []const Op, raw: [*]const u8, seq: Seque
+             last_address = mem;
+             operand(e, mem, replay, f);
+             if (!f.write) {
+-                loadHost(e, W.i64_load32_u);
+-                e.set(l_tag);
++                if (fk == .fld_m64) {
++                    loadHost(e, W.i64_load);
++                    e.tee(l_c);
++                    e.ops(&.{ W.f64_reinterpret, W.f32_demote, W.i32_reinterpret, W.i64_ext_u });
++                    e.tee(l_tag);
++                    e.ops(&.{ W.i32_wrap, W.f32_reinterpret, W.f64_promote, W.i64_reinterpret });
++                    e.get(l_c);
++                    e.op(W.i64_ne);
++                    slowIf(e, slow);
++                } else {
++                    loadHost(e, W.i64_load32_u);
++                    e.set(l_tag);
++                }
+                 if (fk == .fild_m32) {
+                     // FILD is exact in extended precision. Only fold the
+                     // range of integers that binary32 represents exactly.
+@@ -639,9 +650,9 @@ fn emitSequence(e: *Emit, at: At, list: []const Op, raw: [*]const u8, seq: Seque
+             }
+         }
+         switch (fk) {
+-            .fld_m32, .fild_m32, .fldz, .fld1, .fld_st => {
++            .fld_m32, .fld_m64, .fild_m32, .fldz, .fld1, .fld_st => {
+                 switch (fk) {
+-                    .fld_m32 => {
++                    .fld_m32, .fld_m64 => {
+                         e.get(l_tag);
+                         e.op(W.i32_wrap);
+                     },
+@@ -699,7 +710,7 @@ fn emitSequence(e: *Emit, at: At, list: []const Op, raw: [*]const u8, seq: Seque
+                 e.set(dest);
+                 if (f.op == 0xde) depth -= 1;
+             },
+-            .fst_m32, .fstp_m32, .fcom => {
++            .fst_m32, .fstp_m32, .fst_m64, .fstp_m64, .fcom => {
+                 if (fk == .fcom) {
+                     const zero = f.op == 0xd9;
+                     if (zero) {
+@@ -725,9 +736,9 @@ fn emitSequence(e: *Emit, at: At, list: []const Op, raw: [*]const u8, seq: Seque
+                     e.set(l_sw);
+                 }
+                 // Preserve even the values in the popped registers.
+-                const pops: u32 = if (fk == .fcom) comparePops(f) else @intFromBool(fk == .fstp_m32);
++                const pops: u32 = if (fk == .fcom) comparePops(f) else @intFromBool(fk == .fstp_m32 or fk == .fstp_m64);
+                 const left = depth - pops;
+-                const balanced = fk == .fstp_m32 and left == 0 and seq.live == 0;
++                const balanced = (fk == .fstp_m32 or fk == .fstp_m64) and left == 0 and seq.live == 0;
+                 const save = if (balanced) overwritten(e, list[seq.n..], seq.slots) else 0;
+                 for (0..seq.slots) |slot| {
+                     const v = stack0 + @as(u32, @intCast(slot));
+@@ -760,10 +771,18 @@ fn emitSequence(e: *Emit, at: At, list: []const Op, raw: [*]const u8, seq: Seque
+                 if (fk != .fcom) {
+                     e.get(l_host);
+                     e.addr();
+-                    e.get(top);
+-                    e.mem(W.i32_store, 0, 0);
++                    if (f.size == 8) {
++                        // The group proved the value exactly representable
++                        // in binary32. Widening also preserves signed zero.
++                        get32(e, top);
++                        e.ops(&.{ W.f64_promote, W.i64_reinterpret });
++                        e.mem(W.i64_store, 0, 0);
++                    } else {
++                        e.get(top);
++                        e.mem(W.i32_store, 0, 0);
++                    }
+                 }
+-                // FSTP writes an exact binary32 value. A push/pop group
++                // FSTP writes an exact value. A push/pop group
+                 // that uses no input stack slots has only cleared C1,
+                 // which the previous such group already cleared.
+                 if (!adjacent or !balanced) storeField(e, sw_off, l_sw);
+@@ -934,7 +953,7 @@ fn singleScalar(e: *Emit, f: Form, slow: u32) void {
+ pub fn emit(e: *Emit, o: Op, at: At, f: Form, raw: [*]const u8) void {
+     if (kwemu.shared_x64_decode and e.x.is_compat and e.simd) {
+         if (at.k >= e.x.x87.end and
+-            (f.op == 0xd9 or f.op == 0xdb or (e.cpu().priv.x64.prefer_single and sequenceKind(f) == .arith)))
++            (f.op == 0xd9 or f.op == 0xdb or f.op == 0xdd or (e.cpu().priv.x64.prefer_single and sequenceKind(f) == .arith)))
+         {
+             const list = jit.ops(e.cpu(), at.b)[at.k..];
+             if (sequence(list)) |seq| {

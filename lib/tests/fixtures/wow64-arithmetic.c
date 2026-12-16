@@ -367,8 +367,35 @@ static __attribute__((noinline,aligned(256))) void scalar_status(unsigned count)
     }
 }
 
+/* A double may have more bits than the single-precision group can keep.
+ * Subtract one before storing so a truncated input cannot hide the loss. */
+static __attribute__((noinline,aligned(256))) void double_groups(unsigned count,
+    ULONGLONG input, ULONGLONG expected)
+{
+    WORD control=0x007f;
+    DWORD three=3,one=0x3f800000,env[7];
+    ULONGLONG results[3];
+    __asm__ volatile (
+        "fninit\n\tfldcw %3\n\tfld1\n\tfidivl %4\n\tfstp %%st(0)\n\t"
+        "1: fldl %5\n\tfsubs %6\n\tfstpl (%2)\n\t"
+        "fldl %5\n\tfstl 8(%2)\n\tfchs\n\tfstpl 16(%2)\n\t"
+        "decl %0\n\tjnz 1b\n\tfnstenv %1\n\tfninit"
+        : "+&r"(count),"=m"(env)
+        : "r"(results),"m"(control),"m"(three),"m"(input),"m"(one)
+        : "cc","memory","st");
+    if (results[0]!=expected || results[1]!=input ||
+        results[2]!=(input^0x8000000000000000ULL)) ExitProcess(61);
+    if ((env[1]&0x3a3f)!=0x20 || (WORD)env[2]!=0xffff ||
+        env[5]!=(DWORD)(results+2)) ExitProcess(62);
+}
+
 static void check_single_groups(void)
 {
+    double_groups(61003,0x4000000000000000ULL,0x3ff0000000000000ULL);
+    Sleep(2);
+    double_groups(503,0x8000000000000000ULL,0xbff0000000000000ULL);
+    double_groups(503,0x3ff0000000000001ULL,0x3cb0000000000000ULL);
+    double_groups(503,0x3fefffffffffffffULL,0xbca0000000000000ULL);
     scalar_status(61003);
     Sleep(2);
     scalar_status(503);
