@@ -321,8 +321,33 @@ static __attribute__((noinline,aligned(256))) void integer_groups(unsigned count
         env[5]!=(DWORD)(results+2)) ExitProcess(57);
 }
 
+/* A rounded store may carry into the exponent. An exact store at the
+ * same site must preserve the sign and leave both PE and C1 clear. */
+static __attribute__((noinline,aligned(256))) void narrow_store(unsigned count,
+    ULONGLONG bits, WORD control, DWORD expected, WORD flags)
+{
+    DWORD result;
+    WORD status;
+    __asm__ volatile (
+        "fninit\n\tfldcw %3\n\t"
+        "1: fldl %4\n\tfstps %2\n\tfnstsw %%ax\n\tdecl %0\n\tjnz 1b\n\tfninit"
+        : "+&r"(count),"=&a"(status),"=m"(result)
+        : "m"(control),"m"(bits)
+        : "cc","memory","st");
+    if (result!=expected || (status&0x3a3f)!=flags) ExitProcess(60);
+}
+
 static void check_single_groups(void)
 {
+    narrow_store(61003,0x3ff0000000000000ULL,0x037f,0x3f800000,0);
+    Sleep(2);
+    narrow_store(503,0x8000000000000000ULL,0x037f,0x80000000,0);
+    narrow_store(503,0x3ff0000010000000ULL,0x037f,0x3f800000,0x20);
+    narrow_store(503,0x3ff0000030000000ULL,0x037f,0x3f800002,0x220);
+    narrow_store(503,0x3fffffffffffffffULL,0x037f,0x40000000,0x220);
+    narrow_store(503,0xbff0000010000000ULL,0x077f,0xbf800001,0x220);
+    narrow_store(503,0x3ff0000010000000ULL,0x0b7f,0x3f800001,0x220);
+    narrow_store(503,0x3ff0000030000000ULL,0x0f7f,0x3f800001,0x20);
     integer_groups(61003,16777215,0x4b800000,0xbf800000,0xc0000000);
     Sleep(2);
     integer_groups(503,16777216,0x4b800000,0,0);
