@@ -125,6 +125,18 @@ HRESULT legacy_read_frame(IUnknown *p,IUnknown **storage,const RECT *rect,struct
 }
 HRESULT legacy_unlock(IUnknown *surface)
 { return IDirect3DSurface9_UnlockRect((IDirect3DSurface9 *)surface); }
+HRESULT legacy_finish(IUnknown *p,IUnknown **event)
+{
+    if (!*event) {
+        HRESULT hr=IDirect3DDevice9_CreateQuery(device(p),D3DQUERYTYPE_EVENT,(IDirect3DQuery9 **)event);
+        if (FAILED(hr)) return hr;
+    }
+    IDirect3DQuery9 *query=(IDirect3DQuery9 *)*event;
+    HRESULT hr=IDirect3DQuery9_Issue(query,D3DISSUE_END);
+    if (FAILED(hr)) return hr;
+    while ((hr=IDirect3DQuery9_GetData(query,NULL,0,D3DGETDATA_FLUSH))==S_FALSE) Sleep(1);
+    return hr;
+}
 HRESULT legacy_begin(IUnknown *p)
 { return IDirect3DDevice9_BeginScene(device(p)); }
 HRESULT legacy_end(IUnknown *p)

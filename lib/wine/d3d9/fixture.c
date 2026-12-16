@@ -346,7 +346,8 @@ static BOOL WINAPI device_GetSoftwareVertexProcessing(IDirect3DDevice9 *iface)
 static BOOL window_parameters(HWND hwnd,D3DPRESENT_PARAMETERS *p)
 {
     if ((p->hDeviceWindow && p->hDeviceWindow!=hwnd) ||
-            (p->BackBufferFormat!=D3DFMT_UNKNOWN && p->BackBufferFormat!=D3DFMT_X8R8G8B8) ||
+            (p->BackBufferFormat!=D3DFMT_UNKNOWN && p->BackBufferFormat!=D3DFMT_X8R8G8B8 &&
+                !(D3D9_RUNTIME && p->Windowed && p->BackBufferFormat==D3DFMT_A8R8G8B8)) ||
             p->BackBufferCount>3 || p->MultiSampleType!=D3DMULTISAMPLE_NONE || p->MultiSampleQuality ||
             p->SwapEffect!=D3DSWAPEFFECT_DISCARD ||
             (p->EnableAutoDepthStencil && p->AutoDepthStencilFormat!=D3DFMT_D24S8) ||
@@ -370,12 +371,13 @@ static BOOL window_parameters(HWND hwnd,D3DPRESENT_PARAMETERS *p)
     if (!p->BackBufferWidth || !p->BackBufferHeight || p->BackBufferWidth>4096 ||
         p->BackBufferHeight>4096 || p->BackBufferWidth*p->BackBufferHeight>8388608) return FALSE;
     if (!p->BackBufferCount) p->BackBufferCount=1;
-    p->BackBufferFormat=D3DFMT_X8R8G8B8;
+    if (p->BackBufferFormat==D3DFMT_UNKNOWN) p->BackBufferFormat=D3DFMT_X8R8G8B8;
     return TRUE;
 }
 static UINT swap_options(const D3DPRESENT_PARAMETERS *p)
 {
-    return (p->BackBufferCount-1) | ((p->Flags&D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL) ? 4u : 0u);
+    return (p->BackBufferCount-1) | ((p->Flags&D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL) ? 4u : 0u) |
+        (p->BackBufferFormat==D3DFMT_A8R8G8B8 ? 8u : 0u);
 }
 static void reset_transforms(struct fixture_device *device,BOOL auto_depth)
 {

@@ -5,6 +5,7 @@
 #define _GDI32_
 #include <windows.h>
 #include <intrin.h>
+#include <stdint.h>
 #include <GL/gl.h>
 #include "legacy-device.h"
 
@@ -44,7 +45,8 @@ struct context {
     HDC dc;
     HWND hwnd;
     DWORD owner;
-    IUnknown *device;
+    IUnknown *device,*staging,*event;
+    UINT alignment,row_length,skip_rows,skip_pixels;
     struct stack model,projection,*active;
     GLenum error,mode;
     BOOL drawing,depth,cull,write;
@@ -85,12 +87,13 @@ HGLRC WINAPI wglCreateContext(HDC dc)
     struct context *c=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*c));
     if (!c) return NULL;
     IUnknown *factory=legacy_factory();
-    struct legacy_swap s={.width=r.right,.height=r.bottom,.format=22,.count=1,.effect=1,
+    struct legacy_swap s={.width=r.right,.height=r.bottom,.format=21,.count=1,.effect=1,
         .window=hwnd,.windowed=TRUE,.depth=TRUE,.depth_format=75,.interval=0x80000000};
     HRESULT hr=factory ? legacy_create(factory,0,1,hwnd,0x40,&s,&c->device) : E_FAIL;
     if (factory) IUnknown_Release(factory);
     if (FAILED(hr)) { HeapFree(GetProcessHeap(),0,c); return NULL; }
     c->hwnd=hwnd;
+    c->alignment=4;
     c->color=0xffffffff;
     c->model.m[0]=c->projection.m[0]=identity;
     c->active=&c->model;
@@ -144,6 +147,8 @@ BOOL WINAPI wglDeleteContext(HGLRC handle)
     if (c->owner) TlsSetValue(slot,NULL);
     *link=c->next;
     ReleaseSRWLockExclusive(&lock);
+    if (c->staging) IUnknown_Release(c->staging);
+    if (c->event) IUnknown_Release(c->event);
     IUnknown_Release(c->device);
     if (c->vertices) HeapFree(GetProcessHeap(),0,c->vertices);
     HeapFree(GetProcessHeap(),0,c);
@@ -377,3 +382,76 @@ void APIENTRY glEnd(void)
 }
 /* Draws have already been submitted synchronously by glEnd. */
 void APIENTRY glFlush(void) { outside(); }
+void APIENTRY glFinish(void)
+{
+    struct context *c=outside();
+    if (c && FAILED(legacy_finish(c->device,&c->event))) error(c,GL_INVALID_OPERATION);
+}
+void APIENTRY glPixelStorei(GLenum pname,GLint value)
+{
+    struct context *c=outside();
+    if (!c) return;
+    switch (pname) {
+        case GL_PACK_ALIGNMENT:
+            if (value!=1 && value!=2 && value!=4 && value!=8) break;
+            c->alignment=value;
+            return;
+        case GL_PACK_ROW_LENGTH: if (value<0) break; c->row_length=value; return;
+        case GL_PACK_SKIP_ROWS: if (value<0) break; c->skip_rows=value; return;
+        case GL_PACK_SKIP_PIXELS: if (value<0) break; c->skip_pixels=value; return;
+        default: error(c,GL_INVALID_ENUM); return;
+    }
+    error(c,GL_INVALID_VALUE);
+}
+
+void APIENTRY glReadPixels(GLint x,GLint y,GLsizei width,GLsizei height,
+                           GLenum format,GLenum type,GLvoid *pixels)
+{
+    struct context *c=outside();
+    if (!c) return;
+    if (width<0 || height<0) { error(c,GL_INVALID_VALUE); return; }
+    if (type!=GL_UNSIGNED_BYTE || (format!=GL_RGB && format!=GL_RGBA &&
+        format!=GL_BGR_EXT && format!=GL_BGRA_EXT)) { error(c,GL_INVALID_ENUM); return; }
+    if (!width || !height) return;
+    if (!pixels) { error(c,GL_INVALID_OPERATION); return; }
+    /* GL's lower left origin is opposite to the top-down D3D9 lock. Keep
+     * the requested row layout even if the read straddles the drawable. */
+    GLint left=max(0,x),bottom=max(0,y);
+    GLint right=min((LONGLONG)x+width,c->width),top=min((LONGLONG)y+height,c->height);
+    if (right<=left || top<=bottom) return;
+    SIZE_T bytes=format==GL_RGB || format==GL_BGR_EXT ? 3 : 4;
+    SIZE_T pitch=(bytes*(c->row_length ? c->row_length : width)+c->alignment-1)&-(SIZE_T)c->alignment;
+    SIZE_T dx=(SIZE_T)c->skip_pixels+left-x,dy=(SIZE_T)c->skip_rows+bottom-y;
+    SIZE_T available=UINTPTR_MAX-(UINT_PTR)pixels;
+    if ((dx+right-left)*bytes>available || dy+top-bottom-1>(available-(dx+right-left)*bytes)/pitch) {
+        error(c,GL_INVALID_VALUE);
+        return;
+    }
+    RECT region={left,c->height-top,right,c->height-bottom};
+    struct legacy_lock read;
+    if (FAILED(legacy_read_frame(c->device,&c->staging,&region,&read))) {
+        error(c,GL_INVALID_OPERATION);
+        return;
+    }
+    UINT n=right-left;
+    for (GLint row=bottom;row<top;++row) {
+        const BYTE *src=(const BYTE *)read.bits+(top-row-1)*read.pitch;
+        BYTE *dst=(BYTE *)pixels+(dy+row-bottom)*pitch+dx*bytes;
+        if (format==GL_BGRA_EXT) __movsb(dst,src,4*n);
+        else if (format==GL_RGBA) {
+            for (UINT i=0;i<n;++i) {
+                DWORD p=((const DWORD *)src)[i];
+                DWORD rgba=(p&0xff00ff00)|((p&255)<<16)|((p>>16)&255);
+                __builtin_memcpy(dst+4*i,&rgba,4);
+            }
+        } else {
+            UINT red=format==GL_RGB ? 2 : 0;
+            for (UINT i=0;i<n;++i) {
+                dst[3*i]=src[4*i+red];
+                dst[3*i+1]=src[4*i+1];
+                dst[3*i+2]=src[4*i+2-red];
+            }
+        }
+    }
+    if (FAILED(legacy_unlock(c->staging))) error(c,GL_INVALID_OPERATION);
+}

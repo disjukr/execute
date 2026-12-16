@@ -2046,6 +2046,38 @@ void start(void)
         UINT (WINAPI *error)(void)=(void *)required(gl,"glGetError");
         HGLRC rc=create(wdc);
         if (!rc || current_dc() || !bind(wdc,rc) || current_dc()!=wdc) ExitProcess(1103);
+        void (WINAPI *finish)(void)=(void *)required(gl,"glFinish");
+        void (WINAPI *read)(INT,INT,INT,INT,UINT,UINT,void *)=(void *)required(gl,"glReadPixels");
+        void (WINAPI *store)(UINT,INT)=(void *)required(gl,"glPixelStorei");
+        void (WINAPI *clear_color)(float,float,float,float)=(void *)required(gl,"glClearColor");
+        void (WINAPI *color)(float,float,float,float)=(void *)required(gl,"glColor4f");
+        viewport(0,0,16,16);
+        clear_color(0,0,1,0);
+        clear(0x4000);
+        color(1,0,0,1);
+        begin(7);
+        vertex(-1,-1); vertex(1,-1); vertex(1,0); vertex(-1,0);
+        end();
+        finish();
+        DWORD pixels[4]={0};
+        read(1,7,2,2,0x1908,0x1401,pixels);
+        if (error() || pixels[0]!=0xff0000ff || pixels[1]!=0xff0000ff ||
+            pixels[2]!=0x00ff0000 || pixels[3]!=0x00ff0000) ExitProcess(1224);
+        BYTE rows[32];
+        for (UINT i=0;i<sizeof(rows);i++) rows[i]=0x55;
+        store(0xd05,4); /* GL_PACK_ALIGNMENT */
+        store(0xd02,2); /* GL_PACK_ROW_LENGTH */
+        store(0xd03,1); /* GL_PACK_SKIP_ROWS */
+        read(-1,7,2,2,0x1907,0x1401,rows);
+        if (error() || rows[10]!=0x55 || rows[11]!=255 || rows[12] || rows[13] ||
+            rows[14]!=0x55 || rows[19] || rows[20] || rows[21]!=255 || rows[22]!=0x55) ExitProcess(1225);
+        read(0,0,-1,0,0x1908,0x1401,pixels);
+        if (error()!=0x501) ExitProcess(1226);
+        begin(7);
+        finish();
+        end();
+        if (error()!=0x502) ExitProcess(1227);
+        color(1,1,1,1);
         viewport(-2,0,20,20);
         clear(0x4100);
         begin(7);

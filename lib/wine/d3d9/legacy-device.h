@@ -34,6 +34,7 @@ HRESULT legacy_copy_frame(IUnknown *,IUnknown *,IUnknown *);
 HRESULT legacy_lock(IUnknown *,struct legacy_lock *,const RECT *,DWORD);
 HRESULT legacy_read_frame(IUnknown *,IUnknown **,const RECT *,struct legacy_lock *);
 HRESULT legacy_unlock(IUnknown *);
+HRESULT legacy_finish(IUnknown *,IUnknown **);
 HRESULT legacy_begin(IUnknown *);
 HRESULT legacy_end(IUnknown *);
 HRESULT legacy_clear(IUnknown *,DWORD,const void *,DWORD,DWORD,float,DWORD);

@@ -50,10 +50,10 @@ static HRESULT WINAPI factory_CheckDeviceType(IDirect3D9 *iface,UINT adapter,D3D
 {
     if (adapter) return D3DERR_INVALIDCALL;
     if (type!=D3DDEVTYPE_HAL || (!windowed && !D3D9_RUNTIME) || display!=D3DFMT_X8R8G8B8) return D3DERR_NOTAVAILABLE;
-    return (windowed && back==D3DFMT_UNKNOWN) || back==display ? D3D_OK : D3DERR_NOTAVAILABLE;
+    return (windowed && (back==D3DFMT_UNKNOWN || (D3D9_RUNTIME && back==D3DFMT_A8R8G8B8))) ||
+        back==display ? D3D_OK : D3DERR_NOTAVAILABLE;
 }
 
-static UINT texture_pixel_bytes(D3DFORMAT format);
 #include "surface-formats.h"
 static UINT texture_block_bytes(D3DFORMAT format)
 { return D3D9_RUNTIME ? surface_block_bytes(format) : 0; }
@@ -71,7 +71,8 @@ static HRESULT WINAPI factory_CheckDeviceFormat(IDirect3D9 *iface,UINT adapter,D
     if (usage==D3DUSAGE_QUERY_POSTPIXELSHADER_BLENDING &&
         (resource==D3DRTYPE_TEXTURE || resource==D3DRTYPE_SURFACE) && check==fmt) return D3D_OK;
     if (resource==D3DRTYPE_SURFACE) {
-        if (check==D3DFMT_X8R8G8B8 && !(usage&~D3DUSAGE_RENDERTARGET)) return D3D_OK;
+        if ((check==D3DFMT_X8R8G8B8 || (D3D9_RUNTIME && check==D3DFMT_A8R8G8B8)) &&
+            !(usage&~D3DUSAGE_RENDERTARGET)) return D3D_OK;
         if (check==D3DFMT_D24S8 && usage==D3DUSAGE_DEPTHSTENCIL) return D3D_OK;
     }
     if (!(usage&~D3DUSAGE_WRITEONLY)) {
@@ -94,7 +95,7 @@ static HRESULT WINAPI factory_CheckDeviceMultiSampleType(IDirect3D9 *iface,UINT 
 {
     if (adapter || (UINT)samples>D3DMULTISAMPLE_16_SAMPLES) return D3DERR_INVALIDCALL;
     if ((!windowed && !D3D9_RUNTIME) || type!=D3DDEVTYPE_HAL || samples ||
-        (fmt!=D3DFMT_X8R8G8B8 && fmt!=D3DFMT_D24S8)) return D3DERR_NOTAVAILABLE;
+        (fmt!=D3DFMT_X8R8G8B8 && fmt!=D3DFMT_D24S8 && !(D3D9_RUNTIME && fmt==D3DFMT_A8R8G8B8))) return D3DERR_NOTAVAILABLE;
     if (quality) *quality=1;
     return D3D_OK;
 }
