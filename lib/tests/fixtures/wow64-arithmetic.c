@@ -239,8 +239,34 @@ static __attribute__((noinline,aligned(256))) void deep_groups(unsigned count,un
         save[8] || save[9]!=0x80000000 || (WORD)save[10]!=0x4006) ExitProcess(50);
 }
 
+/* Keep the same sites hot with changing values, precision and rounding.
+ * The integer instruction leaves ST(0) live at the start of FADD. */
+static __attribute__((noinline,aligned(256))) void short_groups(unsigned count,WORD control,
+    DWORD value,WORD condition,ULONGLONG input,DWORD result)
+{
+    DWORD three=3,half_ulp=0x33800000,out=0,env[7],save[128] __attribute__((aligned(16)));
+    WORD status;
+    __asm__ volatile (
+        "fninit\n\tfldcw %5\n\tfld1\n\tfidivl %6\n\tfstp %%st(0)\n\t"
+        "1: flds %7\n\tftst\n\tfnstsw %1\n\tfstp %%st(0)\n\t"
+        "fldl %8\n\tdecl %0\n\tfadds %9\n\tfstps %2\n\tjnz 1b\n\t"
+        "fxsave %3\n\tfnstenv %4\n\tfninit"
+        : "+&r"(count),"=m"(status),"=m"(out),"=m"(save),"=m"(env)
+        : "m"(control),"m"(three),"m"(value),"m"(input),"m"(half_ulp)
+        : "cc","st","memory");
+    if ((status&0x7d00)!=(0x3800|condition) || out!=result ||
+        (WORD)env[2]!=0xffff || (env[1]&0x3820)!=0x20 ||
+        save[8+7*4] || save[9+7*4]!=(0x80000000u|((result&0x7fffffu)<<8)) ||
+        (WORD)save[10+7*4]!=0x3fff) ExitProcess(51);
+}
+
 static void check_single_groups(void)
 {
+    short_groups(61003,0x007f,0xbf800000,0x0100,0x3ff0000000000000ULL,0x3f800000);
+    Sleep(2);
+    short_groups(5003,0x007f,0x80000000,0x4000,0x3ff0000000000000ULL,0x3f800000);
+    short_groups(331,0x087f,0x3f800000,0,0x3ff0000000000000ULL,0x3f800001);
+    short_groups(337,0x007f,0x7fc00000,0x4500,0x3ff0000000400000ULL,0x3f800001);
     deep_groups(61307,128);
     Sleep(2);
     deep_groups(5011,128);

@@ -118,6 +118,10 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   restore those values and the previous instruction and data pointers
   before resuming in the interpreter. Guest stores stay in order. Full
   stacks and register-only comparisons still write the complete state.
+- `0025` also recognizes short arithmetic expressions with live input
+  registers and tests against zero. Arithmetic still needs the guarded
+  precision and rounding mode and exact binary32 inputs. Popping ST(0)
+  into itself preserves its old bits without copying them back.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared

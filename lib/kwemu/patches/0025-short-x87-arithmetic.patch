@@ -1,0 +1,74 @@
+diff --git a/src/x64/jit/x87.zig b/src/x64/jit/x87.zig
+index f1a55931..35ffbc96 100644
+--- a/src/x64/jit/x87.zig
++++ b/src/x64/jit/x87.zig
+@@ -323,6 +323,7 @@ const Sequence = struct {
+ fn comparePops(f: Form) u32 {
+     return switch (f.op) {
+         0xd8 => @intFromBool(((f.modrm >> 3) & 7) == 3),
++        0xd9 => 0,
+         0xdd => @intFromBool(((f.modrm >> 3) & 7) == 5),
+         0xda, 0xde => 2,
+         else => unreachable,
+@@ -339,7 +340,7 @@ fn sequence(ops_: []const Op) ?Sequence {
+         const f = form(op) orelse return null;
+         const kind = fastKind(f) orelse return null;
+         const top = depth - 1;
+-        const other = if (f.kind == .reg) top - (f.modrm & 7) else top;
++        const other = if (f.kind == .reg and !(kind == .fcom and f.op == 0xd9)) top - (f.modrm & 7) else top;
+         const a = external(top);
+         const b = external(other);
+         switch (kind) {
+@@ -361,13 +362,13 @@ fn sequence(ops_: []const Op) ?Sequence {
+                 if (k == 0 or top < -8) return null;
+                 read |= a;
+                 if (kind == .fcom) {
+-                    if (f.op == 0xd9 or (f.kind == .mem and f.size != 4) or other < -8) return null;
++                    if ((f.kind == .mem and f.size != 4) or other < -8) return null;
+                     read |= b;
+                 }
+                 const live = 8 - @as(u32, @clz(read));
+                 const slots = @as(u32, @intCast(high)) + live;
+                 // Do not alias a push with an input when TOP wraps.
+-                if (slots > max_depth or (live != 0 and k < 2)) return null;
++                if (slots > max_depth) return null;
+                 return .{ .n = k + 1, .slots = slots, .live = live, .read = read, .dirty = dirty, .arithmetic = arithmetic };
+             },
+             .arith => {
+@@ -648,7 +649,12 @@ fn emitSequence(e: *Emit, at: At, list: []const Op, raw: [*]const u8, seq: Seque
+             },
+             .fst_m32, .fstp_m32, .fcom => {
+                 if (fk == .fcom) {
+-                    const other = if (f.kind == .mem) l_tag else top - i;
++                    const zero = f.op == 0xd9;
++                    if (zero) {
++                        e.k64(0);
++                        e.set(l_tag);
++                    }
++                    const other = if (f.kind == .mem or zero) l_tag else top - i;
+                     e.get(l_sw);
+                     e.k64(0xffff & ~@as(u64, 0x4500));
+                     e.op(W.i64_and);
+@@ -749,7 +755,9 @@ fn emitSequence(e: *Emit, at: At, list: []const Op, raw: [*]const u8, seq: Seque
+ 
+ pub fn emit(e: *Emit, o: Op, at: At, f: Form, raw: [*]const u8) void {
+     if (kwemu.shared_x64_decode and e.x.is_compat and e.simd) {
+-        if (at.k >= e.x.x87.end and f.op == 0xd9) {
++        if (at.k >= e.x.x87.end and
++            (f.op == 0xd9 or (e.cpu().priv.x64.prefer_single and fastKind(f) == .arith)))
++        {
+             const list = jit.ops(e.cpu(), at.b)[at.k..];
+             if (sequence(list)) |seq| {
+                 if (!seq.arithmetic or e.cpu().priv.x64.prefer_single)
+@@ -1520,6 +1528,11 @@ fn fast(e: *Emit, f: Form, fk: Fast, slow: u32) void {
+         .fst_st, .fstp_st, .fxch, .fchs, .fabs, .fstp_m80 => {
+             phys(e, 0, l_p);
+             need(e, l_p, false, slow);
++            if (fk == .fstp_st and i == 0) {
++                popTop(e);
++                commit(e);
++                return;
++            }
+             loadReg(e, l_p, l_a, l_b);
+             classify(e);
+             switch (fk) {
