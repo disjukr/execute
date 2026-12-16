@@ -1,0 +1,18 @@
+diff --git a/src/x64/tier.zig b/src/x64/tier.zig
+index 6006b58f..0106d686 100644
+--- a/src/x64/tier.zig
++++ b/src/x64/tier.zig
+@@ -788,6 +788,13 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+         }
+         var blk = b;
+         var first_op = decoded.ops;
++        // Execute yields on a scheduling quantum, not an instruction
++        // breakpoint. Finish at this block boundary rather than decode
++        // a new suffix after every single step in the tail of a quantum.
++        // Charge only retired instructions. A short initial budget still
++        // needs the normal single-step path to make forward progress.
++        if (kwemu.shared_x64_decode and start >= max_block and blk.ninsn > left)
++            return stopEvent(cpu, .budget, .budget, 0);
+         if (blk.ninsn > left or first_op[0].h == .step_cross) {
+             kwemu.count(cpu, "single_steps", 1);
+             if (kwemu.stats_on and first_op[0].h == .step_cross) {

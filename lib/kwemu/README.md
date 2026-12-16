@@ -85,6 +85,10 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   four ways hold up to 24 slots of operations and instruction bytes,
   two hold up to 48, and two fit a full decode. Each worker sizes its
   function table and generation arrays from the same slot count.
+- `0018` ends a normal scheduling quantum at the last whole block that
+  fits, charging only retired instructions. This avoids decoding a new
+  suffix for every instruction at the end of a slice. Small initial
+  budgets still step individual instructions to guarantee progress.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared
