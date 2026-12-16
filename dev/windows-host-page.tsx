@@ -13,7 +13,7 @@ const endpoint = "/__execute_windows_host/";
 const tokenKey = "execute.localWindowsHostToken";
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 type HostConfig = { exe?: string; args?: string; writable: boolean; registryWritable: boolean; wineGui: boolean };
-type HostLaunch = LaunchSpec & { packagePaths: string[]; dispatcher?: string; classSources?: RegisteredSource[] };
+type HostLaunch = LaunchSpec & { packagePaths: string[]; classSources?: RegisteredSource[] };
 
 function HostTest() {
   const [path, setPath] = createSignal("");
@@ -62,7 +62,7 @@ function HostTest() {
       if (!Array.isArray(argv) || !argv.every((item) => typeof item === "string"))
         throw Error("Arguments must be a JSON array of strings");
       const response = await post("launch", JSON.stringify({ exe: executableInput }));
-      const { path: executable, cwd, packagePaths, packageData, classSources, dispatcher } = await response!.json() as HostLaunch;
+      const { path: executable, cwd, packagePaths, packageData, classSources } = await response!.json() as HostLaunch;
       const fromPaths = new URLSearchParams(location.search).has("registeredPaths");
       const catalog = !fromPaths && packageData && classSources?.length
         ? await stageRegisteredClasses(packageData.packageFullName, executable, classSources) : undefined;
@@ -181,22 +181,13 @@ function HostTest() {
           ...key, name, type: value.type, bytes: value.bytes.toBase64(),
         }), signal);
       };
-      // Packaged WinUI needs matching DXGI and D3D11 interfaces.
-      const systemGraphics = !wineGui && packageData?.packageDirectories?.some(
-        entry => /^Microsoft\.WindowsAppRuntime[._]/i.test(entry.fullName));
-      const systemDlls = systemGraphics ||
-        packageData?.packageFamilyName === "Microsoft.WindowsCalculator_8wekyb3d8bbwe" ? ["dxgi.dll"] : undefined;
       const dllSearch: ExecuteDllSearch = fromPaths ? {
         packageCandidates: ({name}) => packagePaths.map(root => root + "\\" + name),
       } : {
-        useAppSdkDispatcher: !!dispatcher,
-        filesystemFirst: wineGui ? wineGuiDlls : systemDlls,
+        filesystemFirst: wineGui ? wineGuiDlls : undefined,
         packageCandidates: ({ name, executablePath }) => executablePath.toLowerCase() === executable.toLowerCase()
           ? [
             ...(wineGui && wineGuiDllPath(name) ? [wineGuiDllPath(name)!] : []),
-            ...(systemDlls?.includes(name.toLowerCase()) ? ["C:\\Windows\\System32\\" + name] : []),
-            ...(dispatcher && ["coremessagingxp.dll", "microsoft.internal.frameworkudk.dll"].includes(name.toLowerCase())
-              ? [dispatcher.replace(/coremessagingxp[.]dll$/i, name)] : []),
             ...packagePaths.map((directory) => directory.replace(/\\+$/, "") + "\\" + name),
           ] : [],
       };

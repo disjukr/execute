@@ -243,42 +243,7 @@ public static class ExecuteTestRegistry {
 }
 '@
 
-function Find-RegisteredPackageApplication($InstallPath, $Exe) {
-    # The manifest is read only from the already verified package, and never
-    # evaluate extension executables or dereference an external DTD.
-    try {
-        $manifest = [ExecuteTestPath]::Resolve([IO.Path]::Combine($InstallPath, 'AppxManifest.xml'))
-        if (!$manifest.StartsWith($InstallPath + '\', [StringComparison]::OrdinalIgnoreCase)) { return $null }
-        $settings = [System.Xml.XmlReaderSettings]::new()
-        $settings.XmlResolver = $null
-        $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
-        $reader = [System.Xml.XmlReader]::Create($manifest, $settings)
-        try {
-            $xml = [System.Xml.XmlDocument]::new()
-            $xml.XmlResolver = $null
-            $xml.Load($reader)
-        } finally { $reader.Dispose() }
-        $appIds = [System.Collections.Generic.List[string]]::new()
-        $index = -1
-        foreach ($app in $xml.SelectNodes("/*[local-name()='Package']/*[local-name()='Applications']/*[local-name()='Application']")) {
-            $index++
-            $relative = $app.GetAttribute('Executable').Replace('/', '\')
-            if (!$relative -or [IO.Path]::IsPathRooted($relative) -or $relative -match '(^|\\)\.\.(\\|$)') { continue }
-            try { $target = [ExecuteTestPath]::Resolve([IO.Path]::Combine($InstallPath, $relative)) }
-            catch { continue }
-            if ($target.StartsWith($InstallPath + '\', [StringComparison]::OrdinalIgnoreCase) -and
-                $target.Equals($Exe, [StringComparison]::OrdinalIgnoreCase)) {
-                $appIds.Add($app.GetAttribute('Id'))
-                $matchedIndex = $index
-            }
-        }
-        if ($appIds.Count -eq 1) { return @{ relativeId = $appIds[0]; appIndex = $matchedIndex } }
-        if ($appIds.Count -gt 1) { return @{ relativeId = $null } }
-    } catch { }
-    return $null
-}
-
-function Get-PackageClassSource($Package, $Root, $Rank) {
+function Read-PackageManifest($Root) {
     $manifest = [IO.Path]::Combine($Root, 'AppxManifest.xml')
     if ([ExecuteTestPath]::Resolve($manifest) -ine $manifest -or
         [IO.FileInfo]::new($manifest).Length -gt 8MB) { throw 'Invalid package manifest path or size' }
@@ -291,6 +256,42 @@ function Get-PackageClassSource($Package, $Root, $Rank) {
         $xml.XmlResolver = $null
         $xml.Load($reader)
     } finally { $reader.Dispose() }
+    return $xml
+}
+
+# Only read application entries in the verified registration. An extension's
+# executable is not automatically an application entry point.
+function Get-RegisteredPackageApplications($Root) {
+    $xml = Read-PackageManifest $Root
+    $ns = [Xml.XmlNamespaceManager]::new($xml.NameTable)
+    $ns.AddNamespace('p', 'http://schemas.microsoft.com/appx/manifest/foundation/windows10')
+    $index = -1
+    foreach ($app in $xml.SelectNodes('/p:Package/p:Applications/p:Application', $ns)) {
+        $index++
+        $relative = $app.GetAttribute('Executable').Replace('/', '\')
+        if ($relative -notmatch '\.exe$' -or $relative -match '[:]|(^|\\)\.\.?(\\|$)' -or
+            [IO.Path]::IsPathRooted($relative)) { continue }
+        try { $target = [ExecuteTestPath]::Resolve([IO.Path]::Combine($Root, $relative)) }
+        catch { continue }
+        if ($target.StartsWith($Root + '\', [StringComparison]::OrdinalIgnoreCase)) {
+            @{ relativeId = $app.GetAttribute('Id'); appIndex = $index; path = $target }
+        }
+    }
+}
+
+function Find-RegisteredPackageApplication($InstallPath, $Exe) {
+    try {
+        $apps = @(Get-RegisteredPackageApplications $InstallPath | Where-Object {
+            $_.path.Equals($Exe, [StringComparison]::OrdinalIgnoreCase)
+        })
+        if ($apps.Count -eq 1) { return $apps[0] }
+        if ($apps.Count -gt 1) { return @{ relativeId = $null } }
+    } catch { }
+    return $null
+}
+
+function Get-PackageClassSource($Package, $Root, $Rank) {
+    $xml = Read-PackageManifest $Root
     $ns = [Xml.XmlNamespaceManager]::new($xml.NameTable)
     $ns.AddNamespace('p', 'http://schemas.microsoft.com/appx/manifest/foundation/windows10')
     $paths = [System.Collections.Generic.List[string]]::new()
@@ -306,25 +307,29 @@ function Get-PackageClassSource($Package, $Root, $Rank) {
             $paths.Add($path)
         } catch { continue }
     }
-    return @{ packageFullName = $Package.Id.FullName; publisher = $Package.Id.Publisher
+    return @{ packageFullName = $Package.get_Id().FullName; publisher = $Package.get_Id().Publisher
         packageRoot = $Root; priority = $Rank; manifestText = $xml.OuterXml; readable = $paths.ToArray() }
 }
 
-# Resolve only the registered Calculator package. Never invoke the host shell.
-function Get-CalculatorExecutable {
-    $manager = [Windows.Management.Deployment.PackageManager, Windows.Management.Deployment, ContentType=WindowsRuntime]::new()
-    foreach ($package in $manager.FindPackagesForUser('')) {
-        if ($package.Id.FamilyName -ne 'Microsoft.WindowsCalculator_8wekyb3d8bbwe' -or $package.IsResourcePackage) { continue }
-        $root = $package.InstalledLocation.Path
-        $manifest = [xml][IO.File]::ReadAllText([IO.Path]::Combine($root, 'AppxManifest.xml'))
-        foreach ($app in $manifest.Package.Applications.Application) {
-            if ($app.SelectSingleNode(".//*[local-name()='Protocol' and @Name='ms-calculator']") -and
-                $app.Executable -eq 'CalculatorApp.exe') {
-                return [IO.Path]::Combine($root, $app.Executable)
-            }
-        }
-    }
-    throw 'No installed guest application for ms-calculator:'
+# Query registrations without invoking the host shell. The test harness has
+# no chooser, so an ambiguous handler must not be chosen by enumeration order.
+function Get-RegisteredProtocolExecutable($Scheme) {
+    Add-Type -AssemblyName System.Runtime.WindowsRuntime
+    $op = [Windows.System.Launcher,Windows.System,ContentType=WindowsRuntime]::FindUriSchemeHandlersAsync($Scheme)
+    $appInfo = [Windows.ApplicationModel.AppInfo,Windows.ApplicationModel,ContentType=WindowsRuntime]
+    $vector = [System.Collections.Generic.IReadOnlyList`1].MakeGenericType($appInfo)
+    $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+        $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and $_.GetParameters().Length -eq 1 -and
+            $_.GetGenericArguments().Length -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+    } | Select-Object -First 1
+    $task = $asTask.MakeGenericMethod($vector).Invoke($null, @($op))
+    $handlers = $task.GetAwaiter().GetResult()
+    if ($handlers.Count -ne 1) { throw "Expected a single registered handler for $Scheme" }
+    $handler = $handlers[0]
+    $root = [ExecuteTestPath]::Resolve($handler.Package.InstalledLocation.Path).TrimEnd('\')
+    $apps = @(Get-RegisteredPackageApplications $root | Where-Object { $_.relativeId -ceq $handler.Id })
+    if ($apps.Count -ne 1) { throw "No unique package executable for $Scheme" }
+    return $apps[0].path
 }
 
 function Get-PackageLaunchInfo($Exe) {
@@ -348,14 +353,16 @@ function Get-PackageLaunchInfo($Exe) {
     $paths = [System.Collections.Generic.List[string]]::new()
     $paths.Add($ownerPath)
     $directories = [System.Collections.Generic.List[object]]::new()
-    $head = @{ fullName = $owner.Id.FullName; path = $ownerPath; publisher = $owner.Id.Publisher; flags = 0x10 }
-    $origin = [ExecuteTestPackage]::Origin($owner.Id.FullName)
+    # Windows PowerShell may bind the AppInfo.Id projection to Package.Id
+    # after a URI lookup. Read PackageId fields directly via the WinRT getter.
+    $head = @{ fullName = $owner.get_Id().FullName; path = $ownerPath; publisher = $owner.get_Id().Publisher; flags = 0x10 }
+    $origin = [ExecuteTestPackage]::Origin($owner.get_Id().FullName)
     if ($null -ne $origin) { $head.origin = $origin }
-    $version = [ExecuteTestPackage]::MaxVersionTested($owner.Id.FullName)
+    $version = [ExecuteTestPackage]::MaxVersionTested($owner.get_Id().FullName)
     if ($version) { $head.maxVersionTested = $version }
-      $registrationStatus = [ExecuteTestPackage]::StatusForCurrentUser($owner.Id.FullName)
-      if ($null -ne $registrationStatus) { $head.registrationStatus = $registrationStatus }
-    $isMsix = [ExecuteTestPackage]::IsMsix($owner.Id.FullName)
+    $registrationStatus = [ExecuteTestPackage]::StatusForCurrentUser($owner.get_Id().FullName)
+    if ($null -ne $registrationStatus) { $head.registrationStatus = $registrationStatus }
+    $isMsix = [ExecuteTestPackage]::IsMsix($owner.get_Id().FullName)
     if ($null -ne $isMsix) { $head.isMsix = $isMsix }
     $directories.Add($head)
     $graph = [System.Collections.Generic.List[object]]::new()
@@ -364,14 +371,14 @@ function Get-PackageLaunchInfo($Exe) {
     $pending = [System.Collections.Generic.Queue[object]]::new()
     $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $direct = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    [void] $seen.Add($owner.Id.FullName)
+    [void] $seen.Add($owner.get_Id().FullName)
     foreach ($dep in $owner.Dependencies) {
-        [void] $direct.Add($dep.Id.FullName)
+        [void] $direct.Add($dep.get_Id().FullName)
         $pending.Enqueue($dep)
     }
     while ($pending.Count) {
         $dep = $pending.Dequeue()
-        if (-not $seen.Add($dep.Id.FullName)) { continue }
+        if (-not $seen.Add($dep.get_Id().FullName)) { continue }
         $dir = $dep.InstalledLocation.Path
         if ($dir) {
             $paths.Add($dir)
@@ -382,18 +389,18 @@ function Get-PackageLaunchInfo($Exe) {
                     if ($dep.IsFramework) { $flags = $flags -bor 0x1 }
                     if ($dep.IsResourcePackage) { $flags = $flags -bor 0x2 }
                     elseif ($dep.IsBundle) { $flags = $flags -bor 0x4 }
-                    elseif ($direct.Contains($dep.Id.FullName)) { $flags = $flags -bor 0x20 }
+                    elseif ($direct.Contains($dep.get_Id().FullName)) { $flags = $flags -bor 0x20 }
                     if ($dep.IsOptional) { $flags = $flags -bor 0x8 }
                     if ($dep.IsDevelopmentMode) { $flags = $flags -bor 0x10000 }
-                    $entry = @{ fullName = $dep.Id.FullName; path = $resolved
-                        publisher = $dep.Id.Publisher; flags = $flags }
-                    $origin = [ExecuteTestPackage]::Origin($dep.Id.FullName)
+                    $entry = @{ fullName = $dep.get_Id().FullName; path = $resolved
+                        publisher = $dep.get_Id().Publisher; flags = $flags }
+                    $origin = [ExecuteTestPackage]::Origin($dep.get_Id().FullName)
                     if ($null -ne $origin) { $entry.origin = $origin }
-                    $version = [ExecuteTestPackage]::MaxVersionTested($dep.Id.FullName)
+                    $version = [ExecuteTestPackage]::MaxVersionTested($dep.get_Id().FullName)
                     if ($version) { $entry.maxVersionTested = $version }
-                    $registrationStatus = [ExecuteTestPackage]::StatusForCurrentUser($dep.Id.FullName)
+                    $registrationStatus = [ExecuteTestPackage]::StatusForCurrentUser($dep.get_Id().FullName)
                     if ($null -ne $registrationStatus) { $entry.registrationStatus = $registrationStatus }
-                    $isMsix = [ExecuteTestPackage]::IsMsix($dep.Id.FullName)
+                    $isMsix = [ExecuteTestPackage]::IsMsix($dep.get_Id().FullName)
                     if ($null -ne $isMsix) { $entry.isMsix = $isMsix }
                     $directories.Add($entry)
                     $graph.Add($dep)
@@ -415,45 +422,22 @@ function Get-PackageLaunchInfo($Exe) {
                 })
             } catch { Write-Verbose "No WinRT class catalog: $_" }
         }
-        $data = @{ packageFullName = $owner.Id.FullName; packageFamilyName = $owner.Id.FamilyName
-            packagePublisher = $owner.Id.Publisher; executablePath = $realExe; packageDirectories = $directories.ToArray() }
-        $globalization = [ExecuteTestPackage]::GlobalizationFlags($owner.Id.FullName)
+        $data = @{ packageFullName = $owner.get_Id().FullName; packageFamilyName = $owner.get_Id().FamilyName
+            packagePublisher = $owner.get_Id().Publisher; executablePath = $realExe; packageDirectories = $directories.ToArray() }
+        $globalization = [ExecuteTestPackage]::GlobalizationFlags($owner.get_Id().FullName)
         if ($null -ne $globalization) { $data.globalizationFlags = $globalization }
         if ($registered.relativeId -cmatch '^[a-zA-Z0-9.]{1,64}$') {
-            $data.applicationUserModelId = $owner.Id.FamilyName + '!' + $registered.relativeId
-            $data.applicationResources = [ExecuteTestPackage]::Resources($owner.Id.FullName, $registered.appIndex)
+            $data.applicationUserModelId = $owner.get_Id().FamilyName + '!' + $registered.relativeId
+            $data.applicationResources = [ExecuteTestPackage]::Resources($owner.get_Id().FullName, $registered.appIndex)
         }
-        $data.packageResources = [ExecuteTestPackage]::Resources($owner.Id.FullName, -1)
+        $data.packageResources = [ExecuteTestPackage]::Resources($owner.get_Id().FullName, -1)
         try {
-            $appData = [Windows.Management.Core.ApplicationDataManager, Windows.Management.Core, ContentType=WindowsRuntime]::CreateForPackageFamily($owner.Id.FamilyName)
+            $appData = [Windows.Management.Core.ApplicationDataManager, Windows.Management.Core, ContentType=WindowsRuntime]::CreateForPackageFamily($owner.get_Id().FamilyName)
             try { if ($appData.LocalFolder.Path) { $data.localFolder = $appData.LocalFolder.Path } } catch { }
             try { if ($appData.TemporaryFolder.Path) { $data.temporaryFolder = $appData.TemporaryFolder.Path } } catch { }
             try { if ($appData.RoamingFolder.Path) { $data.roamingFolder = $appData.RoamingFolder.Path } } catch { }
         } catch { } # No generic AppData fallback if Windows cannot expose this store.
         $result.packageData = $data
-        # A classic UWP process uses the App SDK's in-process dispatcher in
-        # Execute. Keep this single runtime asset outside the package graph.
-        if ($owner.Id.FamilyName -in @('Microsoft.WindowsCalculator_8wekyb3d8bbwe',
-            'Microsoft.WindowsTerminal_8wekyb3d8bbwe', 'Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe')) {
-            # Older side-by-side runtimes lack the composition session interface.
-            $runtimes = $manager.FindPackagesForUser('') | Where-Object {
-                $_.Id.FamilyName -eq 'Microsoft.WindowsAppRuntime.2_8wekyb3d8bbwe' -and
-                    $_.Id.Architecture.ToString() -eq 'X64'
-            } | Sort-Object -Descending -Property {
-                # Prefer a standalone dispatcher over one requiring FrameworkUdk.
-                $_.Id.Version.Minor -lt 6
-            }, {
-                $v = $_.Id.Version
-                [version]::new($v.Major,$v.Minor,$v.Build,$v.Revision)
-            }
-            foreach ($runtime in $runtimes) {
-                $dispatcher = [IO.Path]::Combine($runtime.InstalledLocation.Path,'CoreMessagingXP.dll')
-                if ([IO.File]::Exists($dispatcher)) {
-                    $result.dispatcher = [ExecuteTestPath]::Resolve($dispatcher)
-                    break
-                }
-            }
-        }
     }
     return $result
 }
@@ -468,7 +452,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             'registryEnumKey' { [ExecuteTestRegistry]::EnumerateKey($message.hive, $message.path, $message.view, $message.index) }
             'registryQueryInfo' { [ExecuteTestRegistry]::QueryInfo($message.hive, $message.path, $message.view) }
             'registryWrite' { [ExecuteTestRegistry]::Write($message.hive, $message.path, $message.view, $message.name, $message.type, $message.bytes) }
-            'calculator' { Get-CalculatorExecutable }
+            'calculator' { Get-RegisteredProtocolExecutable 'ms-calculator' }
             'packages' { Get-PackageLaunchInfo $message.exe }
             'temporaryAttribute' {
                 ([IO.File]::GetAttributes([string]$message.path) -band [IO.FileAttributes]::Temporary) -ne 0

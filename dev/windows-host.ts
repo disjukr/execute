@@ -361,7 +361,7 @@ export function windowsHostPlugin(): Plugin {
           const path = drivePath(exe === 'ms-calculator:' ? await helper.request({ operation: 'calculator' }) : exe);
           if (!/\.exe$/i.test(path) || !(await stat(path)).isFile()) throw new HttpError(404, "EXE not found");
           const packages = await helper.request({ operation: "packages", exe: path }) as {
-            executablePath: string; paths: string[]; dispatcher?: string;
+            executablePath: string; paths: string[];
             classSources?: unknown[];
             packageData?: { packageFullName: string; packageFamilyName: string; executablePath: string;
               packageResources?: ExecuteWindowsPackageData["packageResources"];
@@ -397,7 +397,6 @@ export function windowsHostPlugin(): Plugin {
           }
           data = {
             path: executablePath, cwd: win32.dirname(executablePath), packagePaths: packages.paths.map(drivePath),
-            dispatcher: packages.dispatcher && drivePath(packages.dispatcher),
             classSources: packages.classSources,
             packageData: pkg ? {
               packageFullName: pkg.packageFullName, packageFamilyName: pkg.packageFamilyName,

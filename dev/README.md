@@ -33,8 +33,9 @@ and produces no output. A startup failure is shown separately.
 Network/Winsock is not enabled by this test harness. Run
 `pnpm test:windows-host` to check the bridge validation and PE parser.
 
-For a package graph containing Microsoft.WindowsAppRuntime, the default
-host page pairs DXGI with the selected D3D11 implementation. The guest
+The host passes registered package paths and the current account’s registry
+to Execute. The same runtime as the browser app selects the XAML dispatcher
+and pairs DXGI with the selected D3D11 implementation. The guest
 loads the bundled Wine DirectWrite DLL and enumerates installed fonts
 through the host registry. The Calculator and packaged Notepad tests
 check that the host never supplies dwrite.dll.
