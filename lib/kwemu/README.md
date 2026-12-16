@@ -134,6 +134,10 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   bitmap. This keeps more blocks pinned across a dispatch loop without
   clearing or walking every pointer on short runs. Only occupied entries
   can be read and every reader is released before returning to the host.
+- `0029` uses two normalized 32-bit quotient digits for x87 division.
+  For square roots, a binary64 estimate of the upper half is corrected
+  using integer comparisons before computing the lower half. Both paths
+  keep the exact remainder for all precision controls and rounding modes.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared

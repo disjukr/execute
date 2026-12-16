@@ -260,6 +260,25 @@ static __attribute__((noinline,aligned(256))) void short_groups(unsigned count,W
         (WORD)save[10+7*4]!=0x3fff) ExitProcess(51);
 }
 
+/* The binary64 seed of FSQRT must not determine the last bits or C1.
+ * Store the full extended results before testing all precision controls. */
+static __attribute__((noinline)) void exact_roots(WORD control, ULONGLONG root, WORD up_root,
+                                                  ULONGLONG third, WORD up_third)
+{
+    struct { ULONGLONG sig; WORD exp; } __attribute__((packed)) a,b;
+    WORD rs,ds;
+    DWORD two=2,three=3;
+    __asm__ volatile (
+        "fninit\n\tfldcw %4\n\t"
+        "fildl %5\n\tfsqrt\n\tfnstsw %0\n\tfstpt %1\n\t"
+        "fnclex\n\tfld1\n\tfidivl %6\n\tfnstsw %2\n\tfstpt %3\n\tfninit"
+        : "=m"(rs),"=m"(a),"=m"(ds),"=m"(b)
+        : "m"(control),"m"(two),"m"(three)
+        : "st","memory");
+    if (a.exp!=0x3fff || a.sig!=root || (rs&0x23f)!=(0x20|up_root)) ExitProcess(52);
+    if (b.exp!=0x3ffd || b.sig!=third || (ds&0x23f)!=(0x20|up_third)) ExitProcess(53);
+}
+
 static void check_single_groups(void)
 {
     short_groups(61003,0x007f,0xbf800000,0x0100,0x3ff0000000000000ULL,0x3f800000);
@@ -685,6 +704,11 @@ void start(void)
     check_signed_compare(16001,0xc0800000,0xc0800000,0x4000);
     check_register_moves();
     check_arithmetic32();
+    exact_roots(0x007f,0xb504f30000000000ULL,0,0xaaaaab0000000000ULL,0x200);
+    exact_roots(0x027f,0xb504f333f9de6800ULL,0x200,0xaaaaaaaaaaaaa800ULL,0);
+    exact_roots(0x037f,0xb504f333f9de6484ULL,0,0xaaaaaaaaaaaaaaabULL,0x200);
+    exact_roots(0x0b7f,0xb504f333f9de6485ULL,0x200,0xaaaaaaaaaaaaaaabULL,0x200);
+    exact_roots(0x0f7f,0xb504f333f9de6484ULL,0,0xaaaaaaaaaaaaaaaaULL,0);
     check_single_groups();
     check_indexed_run(64003);
     check_x87_masks();
