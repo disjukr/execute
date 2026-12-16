@@ -496,8 +496,40 @@ static __attribute__((noinline,aligned(4096))) void check_page_chain(unsigned of
     if (total!=21*count || stored+11!=total) ExitProcess(43);
 }
 
+/* INC/DEC preserve the carry left by the preceding iteration. Exercise
+ * both a saved carry bit and a comparison deferred across a branch. */
+static __attribute__((noinline)) void check_loop_carry(unsigned count, unsigned carry)
+{
+    unsigned left=count, total=0, flags;
+    __asm__ volatile (
+        "btl $0,%3\n\t"
+        "1: incl %1\n\t"
+        "decl %0\n\t"
+        "jnz 1b\n\t"
+        "pushfl\n\tpopl %2"
+        : "+&r"(left), "+&r"(total), "=r"(flags) : "r"(carry) : "cc");
+    if (total!=count || (flags&0x8d5)!=(0x44|carry)) ExitProcess(44);
+
+    /* On the last pass 1 < (1 + carry). INC and DEC must keep that CF. */
+    left=count;
+    total=0;
+    __asm__ volatile (
+        "1: cmpl %3,%0\n\t"
+        "jmp 2f\n\t"
+        "2: incl %1\n\t"
+        "decl %0\n\t"
+        "jnz 1b\n\t"
+        "pushfl\n\tpopl %2"
+        : "+&r"(left), "+&r"(total), "=r"(flags) : "r"(carry+1) : "cc");
+    if (total!=count || (flags&0x8d5)!=(0x44|carry)) ExitProcess(45);
+}
+
 void start(void)
 {
+    check_loop_carry(70001,1);
+    Sleep(1);
+    check_loop_carry(4003,0);
+    check_loop_carry(4007,1);
     check_page_chain(4092,80000);
     Sleep(1);
     for (unsigned i=4092;i<=4096;i++) check_page_chain(i,4001+i);

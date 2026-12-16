@@ -96,6 +96,10 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   physical page and published code mark before reading the instruction
   bytes. A miss returns to lookup at the branch target. The compiled
   path cannot fill a missing translation or change a page mark.
+- `0020` preserves carry across compiled INC/DEC loops. When the preceding
+  block already retained the carry bit, the next increment or decrement
+  can discard its other five deferred flags. A comparison or addition
+  that produced a new carry still goes through the full flag helper.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared
