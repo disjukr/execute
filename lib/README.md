@@ -142,8 +142,10 @@ PE32 D3D9 applications start in real time. To keep slow simulations from
 spending each new frame catching up, Execute applies a 94 ms frame budget
 after two consecutive presentations take longer than that and each includes
 at least eight geometry draws. A faster or sparse frame, a device reset,
-or five seconds without a presentation restores wall speed. AMD64 launches
-keep real time by default.
+or inactivity restores wall speed. The idle timeout follows the last frame
+interval multiplied by four, bounded to 5–30 seconds. Only frames with at
+least 128 draws can qualify after a gap of five seconds or more. AMD64
+launches keep real time by default.
 
 Set `d3d9FrameBudgetMs` to `false` on `ExecuteDesktop` or the launch options
 to keep real time, or set a fixed budget from 1 to 1000 ms to pace every

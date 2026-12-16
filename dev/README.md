@@ -364,8 +364,9 @@ Choose **Stay Offline**, create a local player, and open **Play Solo → White
 and use the arrow keys to drive, Enter to respawn, or Esc for the race menu.
 
 Slow PE32 games automatically use a 94 ms budget after two consecutive
-late frames with repeated draws. A sparse frame or a five-second pause
-restores wall speed. For a fixed budget from the first frame, pass
+late frames with repeated draws. A sparse frame or inactivity restores
+wall speed. The timeout is four frame intervals, bounded to 5–30 seconds.
+For a fixed budget from the first frame, pass
 `--tm-frame-ms 94` to set the `d3d9FrameBudgetMs` launch parameter. After
 a successful D3D9 Present, the group's monotonic clock runs at normal speed
 for the chosen budget and at 1/64 speed for any excess until the next frame.
