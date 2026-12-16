@@ -4,3 +4,4 @@ DllGetClassObject
 DllCanUnloadNow
 TF_CreateThreadMgr
 TF_GetThreadMgr
+HasDeferredInputForCoreDispatcher

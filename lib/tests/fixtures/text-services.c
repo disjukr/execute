@@ -4,6 +4,8 @@
 #include <windows.h>
 #include <msctf.h>
 
+BOOL WINAPI HasDeferredInputForCoreDispatcher(void);
+
 static const CLSID category_class={0xa4b544a1,0x438d,0x4b41,{0x93,0x25,0x86,0x95,0x23,0xe2,0xd6,0xc7}};
 static const CLSID display_class={0x3ce74de4,0x53d3,0x4d74,{0x8b,0x83,0x43,0x1b,0x38,0x28,0xba,0x53}};
 
@@ -108,6 +110,8 @@ static void check_document(void)
     ITfContext *top;
     ITfRange *range;
     HRESULT hr;
+    SetLastError(0x1234);
+    check(!HasDeferredInputForCoreDispatcher() && GetLastError()==0x1234);
     check(TF_CreateThreadMgr(&thread)==S_OK);
     check(ITfThreadMgr_Activate(thread,&client)==S_OK);
     check(ITfThreadMgr_CreateDocumentMgr(thread,&doc)==S_OK);
@@ -115,6 +119,7 @@ static void check_document(void)
     check(ITfDocumentMgr_Push(doc,context)==S_OK);
     check(ITfDocumentMgr_Push(doc,context)==E_INVALIDARG);
     check(ITfThreadMgr_SetFocus(thread,doc)==S_OK);
+    check(!HasDeferredInputForCoreDispatcher());
     check(ITfThreadMgr_GetFocus(thread,&focus)==S_OK && focus==doc);
     ITfDocumentMgr_Release(focus);
     check(ITfThreadMgr_EnumDocumentMgrs(thread,&docs)==S_OK);

@@ -73,6 +73,17 @@ static void ThreadMgr_Destructor(ThreadMgr *manager);
 #include "msctf-document.h"
 #include "msctf-input.h"
 
+/* A CoreDispatcher can query TSF even before its UI thread activates a
+ * document. Only bound threads can have edits posted by the input broker. */
+BOOL WINAPI HasDeferredInputForCoreDispatcher(void)
+{
+    DWORD error=GetLastError();
+    ThreadMgr *thread=TlsGetValue(tlsIndex);
+    BOOL pending=thread && thread->bound && GuiRequest(NULL,GUI_TSF_INPUT,GUEST_TSF_PENDING,NULL);
+    SetLastError(error);
+    return pending;
+}
+
 static HRESULT WINAPI ThreadMgr_QueryInterface(ITfThreadMgrEx *iface,REFIID iid,void **out)
 {
     ThreadMgr *manager=impl_from_ITfThreadMgrEx(iface);
