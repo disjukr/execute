@@ -327,8 +327,35 @@ static __attribute__((noinline,aligned(256))) void check_member_store(unsigned o
     if (total!=18*count || stored!=total) ExitProcess(34);
 }
 
+/* Enter the inner loop by direct branch. One side exit is taken on
+ * every odd iteration. Other iterations take its own back edge. The
+ * exit to the caller consumes the arithmetic flags after SUB. */
+static __attribute__((noinline,aligned(256))) DWORD side_loop(unsigned left)
+{
+    DWORD total;
+    __asm__ volatile (
+        "xorl %0,%0\n\t"
+        "1: addl $3,%0\n\t"
+        "jmp 2f\n\t"
+        "2: addl $5,%0\n\t"
+        "subl $1,%1\n\t"
+        "jz 4f\n\t"
+        "testl $1,%1\n\t"
+        "jnz 3f\n\t"
+        "addl $7,%0\n\t"
+        "jnz 2b\n\t"
+        "3: addl $11,%0\n\t"
+        "jmp 1b\n\t"
+        "4:"
+        : "=&r"(total), "+r"(left) : : "cc");
+    return total;
+}
+
 void start(void)
 {
+    if (side_loop(40000)!=619996) ExitProcess(35);
+    Sleep(1);
+    if (side_loop(40001)!=620008 || side_loop(40000)!=619996) ExitProcess(36);
     check_member_store(4092,80003);
     Sleep(1);
     check_member_store(4093,3001);

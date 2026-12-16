@@ -146,7 +146,7 @@ index 6efc62b5..7586ce80 100644
  
          /// Epilogue part: name the member the code leaves from.
 diff --git a/src/x64/tier.zig b/src/x64/tier.zig
-index e8fc9652..18b687a1 100644
+index e8fc9652..c887210b 100644
 --- a/src/x64/tier.zig
 +++ b/src/x64/tier.zig
 @@ -258,6 +258,7 @@ fn crossOp(cpu: *Cpu, page: u64, off: u64, pc: u64, is_compat: bool, isa: u64, r
@@ -207,7 +207,7 @@ index e8fc9652..18b687a1 100644
          entry.isa = isa;
          @atomicStore(u32, &entry.readers, 1, .release);
          set.victim = way +% 1;
-@@ -449,14 +456,106 @@ const requested = std.math.maxInt(u32);
+@@ -449,14 +456,108 @@ const requested = std.math.maxInt(u32);
  const disabled = requested-1;
  export fn setSharedJitThreshold(threshold: u32) void { shared_threshold = threshold; }
  
@@ -216,7 +216,9 @@ index e8fc9652..18b687a1 100644
 +// CPU. No sibling slot or pointer is embedded in the compiled module.
 +fn shareable(b: *const Block, root: bool) bool {
 +    const list = sharedOps(b)[0..b.n];
-+    if (jit.selfLoop(list[list.len - 1], b)) return false;
++    // Keep a self-loop's own compact module. Upstream also supports
++    // reaching it through a checked entry in a neighbouring region.
++    if (root and jit.selfLoop(list[list.len - 1], b)) return false;
 +    for (list) |o| {
 +        if (o.h == .cross or !jit.supported(o)) return false;
 +        // Only the root stays pinned at execution time. An ordinary
@@ -316,7 +318,7 @@ index e8fc9652..18b687a1 100644
                  @atomicStore(u32, &entry.heat, disabled, .release);
                  return;
              };
-@@ -569,9 +668,9 @@ inline fn epochCheck(cpu: *Cpu) bool {
+@@ -569,9 +670,9 @@ inline fn epochCheck(cpu: *Cpu) bool {
  
  noinline fn epochCatchUp(cpu: *Cpu, e: u64) void {
      cpu.priv.x64.seen_epoch = e;
@@ -329,7 +331,7 @@ index e8fc9652..18b687a1 100644
      // the epoch check and the exit from running code on a remote store.
      if (!kwemu.shared_x64_decode) cpu.retireAll();
  }
-@@ -703,7 +802,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+@@ -703,7 +804,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
  
          if (kwemu.shared_x64_decode and shared_threshold != 0) {
              if (decoded.shared) |entry| {
@@ -338,7 +340,7 @@ index e8fc9652..18b687a1 100644
                  if (@atomicLoad(u32, &entry.heat, .monotonic) == requested) {
                      markCheck(cpu);
                      const jl = @min(left, jc.max_jl);
-@@ -783,7 +882,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+@@ -783,7 +884,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
          const passes = cap - res.left;
          left -= passes;
          if (kwemu.shared_x64_decode and shared_threshold != 0 and passes != 0)
