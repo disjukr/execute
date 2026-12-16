@@ -174,10 +174,25 @@ static HRESULT STDMETHODCALLTYPE window_swapchain_ResizeBuffers(IDXGISwapChain *
 #ifdef EXECUTE_DXGI_RUNTIME
     struct window_swapchain *chain=window_swapchain_impl(iface);
     if (InterlockedCompareExchange(&chain->operation,2,0)) return DXGI_ERROR_INVALID_CALL;
-    // Exclude GetBuffer while checking both application and context-held references.
-    // Do not hold the device lock across guest/host requests.
-    wined3d_mutex_lock();
+    // Windows drops the immediate context binding to this back buffer even
+    // when an application-held view still prevents ResizeBuffers. Keep
+    // unrelated render targets and the rest of the pipeline intact.
     struct browser_surface *old=d3d_texture_impl(chain->texture);
+    wined3d_mutex_lock();
+    struct fixture_context *context=&old->device->immediate;
+    struct fixture_target *view=context->bound_target;
+    BOOL retire=FALSE;
+    if (view && view->surface==old) {
+        context->bound_target=NULL;
+        --view->pins;
+        retire=target_can_retire_locked(view);
+    }
+    wined3d_mutex_unlock();
+    if (retire) target_destroy(view);
+
+    // GetBuffer is excluded by chain->operation. Private-data cleanup in
+    // target_destroy may release further references, so recheck afterwards.
+    wined3d_mutex_lock();
     BOOL available=old->refs==1 && !old->pins && !InterlockedCompareExchange(&old->busy,0,0);
     wined3d_mutex_unlock();
 

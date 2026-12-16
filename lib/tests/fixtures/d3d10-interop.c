@@ -155,13 +155,20 @@ static void check_window(ID3D11Device *device,ID3D11DeviceContext *ctx)
     ID3D11DeviceContext_OMSetRenderTargets(ctx,1,&view,NULL);
     const FLOAT color[4]={0,1,0,1};
     ID3D11DeviceContext_ClearRenderTargetView(ctx,view,color);
-    ID3D11RenderTargetView_Release(view);
+    /* A retained view blocks resize. The old context binding is removed
+     * even on failure, as observed for both Windows bitblt swap effects. */
     CHECK(IDXGISwapChain_ResizeBuffers(chain,0,96,64,DXGI_FORMAT_UNKNOWN,0)==DXGI_ERROR_INVALID_CALL);
-    ID3D11DeviceContext_OMSetRenderTargets(ctx,0,NULL,NULL);
+    ID3D11RenderTargetView *bound=(void *)1;
+    ID3D11DeviceContext_OMGetRenderTargets(ctx,1,&bound,NULL);
+    CHECK(!bound);
     CHECK(FAILED(IDXGISwapChain_ResizeBuffers(chain,0,96,64,DXGI_FORMAT_R32_FLOAT,0)));
+    ID3D11DeviceContext_OMSetRenderTargets(ctx,1,&view,NULL);
+    ID3D11RenderTargetView_Release(view);
     CHECK(FAILED(IDXGISwapChain_Present(chain,5,0)));
     CHECK(IDXGISwapChain_Present(chain,1,0)==S_OK);
     CHECK(IDXGISwapChain_ResizeBuffers(chain,0,96,64,DXGI_FORMAT_UNKNOWN,0)==S_OK);
+    ID3D11DeviceContext_OMGetRenderTargets(ctx,1,&bound,NULL);
+    CHECK(!bound);
     CHECK(IDXGISwapChain_GetDesc(chain,&desc)==S_OK && desc.BufferCount==2 &&
         desc.BufferDesc.Width==96 && desc.BufferDesc.Height==64 && desc.BufferDesc.Format==DXGI_FORMAT_R8G8B8A8_UNORM);
     CHECK(IDXGISwapChain_GetBuffer(chain,0,&IID_ID3D11Texture2D,(void **)&buffer)==S_OK);
@@ -172,7 +179,18 @@ static void check_window(ID3D11Device *device,ID3D11DeviceContext *ctx)
     UINT presents;
     CHECK(IDXGISwapChain_GetLastPresentCount(chain,&presents)==S_OK && presents==2);
     ID3D11RenderTargetView_Release(view);
+    D3D11_TEXTURE2D_DESC offscreen={96,64,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,
+        {1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET,0,0};
+    CHECK(ID3D11Device_CreateTexture2D(device,&offscreen,NULL,&buffer)==S_OK);
+    CHECK(ID3D11Device_CreateRenderTargetView(device,(ID3D11Resource *)buffer,NULL,&view)==S_OK);
+    ID3D11Texture2D_Release(buffer);
+    ID3D11DeviceContext_OMSetRenderTargets(ctx,1,&view,NULL);
     CHECK(IDXGISwapChain_ResizeBuffers(chain,1,0,0,DXGI_FORMAT_B8G8R8A8_UNORM,0)==S_OK);
+    ID3D11DeviceContext_OMGetRenderTargets(ctx,1,&bound,NULL);
+    CHECK(bound==view);
+    ID3D11RenderTargetView_Release(bound);
+    ID3D11DeviceContext_OMSetRenderTargets(ctx,0,NULL,NULL);
+    ID3D11RenderTargetView_Release(view);
     CHECK(IDXGISwapChain_GetDesc(chain,&desc)==S_OK && desc.BufferCount==1 &&
         desc.BufferDesc.Width==client.right && desc.BufferDesc.Height==client.bottom);
     CHECK(IDXGISwapChain_Release(chain)==0);
