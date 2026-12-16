@@ -1,0 +1,90 @@
+diff --git a/src/x64/tier.zig b/src/x64/tier.zig
+index 3e39197a..d183910f 100644
+--- a/src/x64/tier.zig
++++ b/src/x64/tier.zig
+@@ -38,19 +38,27 @@ pub const Blocks = struct {
+     }
+ 
+     fn validateAt(b: *const Block, arena: [*]const Op) bool {
+-        const page = b.host & ~page_mask;
++        return validateBytes(b.host, byteLength(b, arena), @ptrCast(arena + b.n));
++    }
++
++    fn byteLength(b: *const Block, arena: [*]const Op) u16 {
+         const o = arena[0..b.ninsn];
+-        const raw: [*]const u8 = @ptrCast(arena + b.n);
+         // decode appends consecutive instruction bytes up to the page edge.
+         // The synthetic goto is outside ninsn. A cross op rechecks its
+         // second page at execution time, as does step_cross.
+         const first: usize = o[0].off;
+         const last = o[o.len - 1];
+         const limit: usize = if (o[0].h == .step_cross or last.h == .cross) 4096 else @as(usize, last.off) + last.len;
+-        const len = limit - first;
+-        // End the last word exactly at the decoded byte boundary, even
+-        // for odd-sized blocks at the end of an executable page.
+-        const start = page + first;
++        return @intCast(limit - first);
++    }
++
++    inline fn validateEntry(entry: *const SharedEntry, arena: [*]const Op) bool {
++        return validateBytes(entry.block.host, entry.bytes, @ptrCast(arena + entry.block.n));
++    }
++
++    inline fn validateBytes(start: u64, len: usize, raw: [*]const u8) bool {
++        // Check only the original instruction span, including both ends
++        // of short blocks. No read may cross the executable page boundary.
+         if (len >= 8) {
+             var i: usize = 0;
+             while (i < len - 8) : (i += 8) {
+@@ -262,6 +270,7 @@ const SharedEntry = struct {
+     readers: u32 = 0,
+     heat: u32 = 0,
+     stale: bool = false,
++    bytes: u16 = 0,
+     generation: u64 = 0,
+     index: u32 = 0,
+     isa: u64 = 0,
+@@ -369,7 +378,7 @@ const Decoded = struct {
+ // Keep at most one reader per bucket and release them all before returning
+ // to the host. A hit must still validate the current mapping and live bytes.
+ const RunPins = struct {
+-    const count = 128;
++    const count = 512;
+     ways: [count]?*SharedEntry = @splat(null),
+ 
+     fn release(self: *RunPins) void {
+@@ -383,7 +392,7 @@ const RunPins = struct {
+     }
+ 
+     inline fn bucket(key: u64) usize {
+-        return (key ^ (key >> 7) ^ (key >> 14)) & (count - 1);
++        return (key ^ (key >> 9) ^ (key >> 18)) & (count - 1);
+     }
+ 
+     inline fn lookup(self: *RunPins, cpu: *Cpu, key: u64, va: u64) core.Error!Decoded {
+@@ -396,7 +405,7 @@ const RunPins = struct {
+                 const data: [*]Op = @ptrCast(storage(entry.index).ptr);
+                 if (b.host == host) {
+                     _ = cpu.markCode(true, host & ~page_mask, @atomicLoad(u64, &entry.mark_mask, .acquire));
+-                    if (Blocks.validateAt(b, data))
++                    if (Blocks.validateEntry(entry, data))
+                         return .{ .block = b, .ops = data, .shared = entry };
+                 }
+             }
+@@ -431,7 +440,7 @@ fn acquireBlock(cpu: *Cpu, key: u64, va: u64) core.Error!Decoded {
+         const data: [*]Op = @ptrCast(storage(entry.index).ptr);
+         // Publish before checking the shared bytes to cover the first reference.
+         if (b.host == host) _ = cpu.markCode(true, host & ~page_mask, @atomicLoad(u64, &entry.mark_mask, .acquire));
+-        if (b.host != host or !Blocks.validateAt(b, data)) {
++        if (b.host != host or !Blocks.validateEntry(entry, data)) {
+             entry.stale = true;
+             if (@atomicRmw(u32, &entry.heat, .Xchg, disabled, .acq_rel) == requested)
+                 retireSharedJit(entry.index, entry.generation);
+@@ -459,6 +468,7 @@ fn acquireBlock(cpu: *Cpu, key: u64, va: u64) core.Error!Decoded {
+         entry.stale = false;
+         entry.generation += 1;
+         entry.block = decoded.*;
++        entry.bytes = Blocks.byteLength(decoded, @ptrCast(slots.ptr));
+         entry.mark_mask = decoded.mask;
+         entry.isa = isa;
+         @atomicStore(u32, &entry.readers, 1, .release);

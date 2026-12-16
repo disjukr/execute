@@ -104,6 +104,10 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   records a precision exception. The JIT still checks rounding, exception
   masks and the range of every lane. Clearing the precision flag restores
   exactness checks on the next execution of the same compiled code.
+- `0022` keeps up to 512 decoded entries pinned for the duration of a run
+  and caches the first-page byte count in each shared entry. Mapping,
+  permissions, code marks and the exact instruction bytes are still checked
+  on every lookup. The cross-page instruction checks its own second page.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared
