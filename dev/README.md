@@ -363,8 +363,10 @@ Choose **Stay Offline**, create a local player, and open **Play Solo → White
 → A01-Race**. Wait for the loading bar and the key prompt. Select no opponents
 and use the arrow keys to drive, Enter to respawn, or Esc for the race menu.
 
-To test steering on a slow emulator, add `--tm-frame-ms 94` to the solo
-command. This sets the optional `d3d9FrameBudgetMs` launch parameter. After
+Slow PE32 games automatically use a 94 ms budget after two consecutive
+late frames with repeated draws. A sparse frame or a five-second pause
+restores wall speed. For a fixed budget from the first frame, pass
+`--tm-frame-ms 94` to set the `d3d9FrameBudgetMs` launch parameter. After
 a successful D3D9 Present, the group's monotonic clock runs at normal speed
 for the chosen budget and at 1/64 speed for any excess until the next frame.
 This keeps input timestamps, tick counts, relative waits and the performance
@@ -374,7 +376,7 @@ frame. Short PCM buffers use overlap-add to preserve pitch. Very small
 buffers or expansions over the memory limit use playback rate alone.
 Static effects, DirectSound, WinMM, UTC, external I/O and elapsed times stay
 on the host clock. Closing the last presenting device restores normal speed.
-Leave the option unset for real-time performance measurements.
+Use `--tm-real-time` for measurements with an unpaced guest clock.
 
 For Windows 7 Chess Titans (AMD64), place `chess.exe`, `chess.dll` and
 `en-US/chess.exe.mui` together. The 90-second test waits for the default

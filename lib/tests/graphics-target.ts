@@ -91,8 +91,8 @@ try {
   status.hidden=true;
   const code = await runExecutable({path, cwd, args, d3d11Preview: target === "interop" || (target === "aio" && ["dx10", "dx11", "dx12"].includes(api))}, {
     assetsURL: "../assets/", display, fileSystem, isMuted: () => !interactive,
-    d3d9FrameBudgetMs: target==="tm" && params.has("solo") && params.has("frameMs")
-      ? Number(params.get("frameMs")) : undefined,
+    d3d9FrameBudgetMs: target!=="tm" || !params.has("solo") ? undefined :
+      params.has("realTime") ? false : params.has("frameMs") ? Number(params.get("frameMs")) : undefined,
     signal: new AbortController().signal,
     onOutput(chunk) {
       if (probe.stdout.length < 2048) probe.stdout += output.decode(chunk).slice(0, 2048);

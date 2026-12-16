@@ -61,8 +61,8 @@ export interface ExecuteDesktopProps {
   /** Public directory containing the runtime assets. Defaults to ./execute-runtime/. */
   assetsURL?: string | URL;
   muted?: boolean;
-  /** Slow guest time and queued OpenAL streams beyond this D3D9 frame budget, in milliseconds. */
-  d3d9FrameBudgetMs?: number;
+  /** Pace D3D9 beyond a frame budget in ms. PE32 auto-detects sustained slow rendering. False keeps wall time. */
+  d3d9FrameBudgetMs?: number | false;
   locale?: ExecuteLocale;
   fileSystem: ExecuteFileSystem;
   /** Optional Windows registry provider for supported x64 guest calls. */

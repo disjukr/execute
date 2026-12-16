@@ -13,7 +13,7 @@ import {sampleSolo, createSoloDriver} from "./trackmania-solo.mjs";
 import {targets, apis, compilerFiles, uiFonts} from "../lib/tests/graphics-inputs.js";
 
 const {values} = parseArgs({options:{interactive:{type:"boolean"},"tm-solo":{type:"boolean"},
-  "tm-roundtrip":{type:"boolean"},...Object.fromEntries(
+  "tm-roundtrip":{type:"boolean"},"tm-real-time":{type:"boolean"},...Object.fromEntries(
   ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir","tm-frame-ms"].map(name=>[name,{type:"string"}]))}});
 const interactive=!!values.interactive;
 if (interactive && (values.out || values.timeout))
@@ -29,6 +29,9 @@ const api=target==="aio" ? values.api ?? "dx11" : undefined;
 const label=api ? target+"-"+api : target;
 const runtime=resolve(values.runtime ?? "build/windows-tests");
 if (solo && target!=="tm") throw Error("--tm-solo requires --tm FILE");
+const realTime=!!values["tm-real-time"];
+if (realTime && (!solo || values["tm-frame-ms"]!==undefined))
+  throw Error("--tm-real-time requires solo or interactive TrackMania without --tm-frame-ms");
 const frameMs=values["tm-frame-ms"]===undefined ? undefined : Number(values["tm-frame-ms"]);
 if (frameMs!==undefined && (!solo || !Number.isFinite(frameMs) || frameMs<1 || frameMs>1000))
   throw Error("--tm-frame-ms requires --tm-solo, --tm-roundtrip or interactive --tm, and a frame budget between 1 and 1000 ms");
@@ -107,7 +110,7 @@ const chromePath=process.env.CHROME || process.env.EXECUTE_TEST_CHROME || (proce
   join(process.env.ProgramFiles ?? "C:/Program Files","Google/Chrome/Application/chrome.exe") : "google-chrome");
 let chrome, launchError, socket;
 function guestUrl() {
-  const params=new URLSearchParams({target,...(solo && {solo:"1"}),...(frameMs && {frameMs}),
+  const params=new URLSearchParams({target,...(solo && {solo:"1"}),...(frameMs && {frameMs}),...(realTime && {realTime:"1"}),
     ...(interactive && {interactive:"1"}),...(api && {api}),...(compiler && {compiler:"local"}),...(fonts && {fonts:"local"})});
   return "http://127.0.0.1:"+server.address().port+prefix+page+"?"+params;
 }
@@ -231,7 +234,7 @@ async function run(call) {
     }
   }
   const url=guestUrl();
-  const report={target,api,sha256,d3d9FrameBudgetMs:frameMs,localCompiler:!!compiler,localFonts:!!fonts,changedSamples:0,longestAnimationMs:0};
+  const report={target,api,sha256,d3d9FrameBudgetMs:realTime ? false : frameMs ?? (solo ? "auto" : undefined),localCompiler:!!compiler,localFonts:!!fonts,changedSamples:0,longestAnimationMs:0};
   const driver=solo && createSoloDriver(call,capture,report,sleep);
   if (solo) await call("Emulation.setFocusEmulationEnabled",{enabled:true});
   const expression="("+sample.toString()+")("+(target==="chess")+","+(solo ? sampleSolo.toString() : "false")+")";

@@ -92,8 +92,8 @@ interface LaunchOptions {
   display: HTMLElement;
   assetsURL?: string | URL;
   locale?: ExecuteLocale;
-  /** Slow guest monotonic time and queued OpenAL streams beyond this D3D9 frame budget, in milliseconds. Disabled by default. */
-  d3d9FrameBudgetMs?: number;
+  /** Pace D3D9 beyond a frame budget in ms. PE32 auto-detects sustained slow rendering. False keeps wall time. */
+  d3d9FrameBudgetMs?: number | false;
   audioState?: EventTarget;
   isMuted?: () => boolean;
   fileSystem: ExecuteFileSystem;
@@ -128,7 +128,7 @@ export async function runExecutable(
     onOutput = () => {},
   }: LaunchOptions,
 ) {
-  if (d3d9FrameBudgetMs !== undefined &&
+  if (d3d9FrameBudgetMs !== undefined && d3d9FrameBudgetMs !== false &&
       (!Number.isFinite(d3d9FrameBudgetMs) || d3d9FrameBudgetMs < 1 || d3d9FrameBudgetMs > 1000)) {
     throw new RangeError("d3d9FrameBudgetMs must be between 1 and 1000 milliseconds");
   }
@@ -260,7 +260,7 @@ export async function runExecutable(
     {
       display,
       runtimeD3D9: true,
-      d3d9FrameBudgetMs,
+      d3d9FrameBudgetMs: d3d9FrameBudgetMs ?? (x86 ? "auto" : undefined),
       d3d11,
       runtimeVulkan: !isI386(image),
       runtimeD3D11: preview,

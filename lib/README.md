@@ -135,14 +135,20 @@ renderer and its Naga translator on demand. The driver supports a subset of
 Vulkan and presents Win32 swap chains to the owning process's windows.
 Interactive file selection requires a workspace picker.
 
-For a D3D9 simulation that cannot keep up with wall time, set
-`d3d9FrameBudgetMs` on `ExecuteDesktop` or the launch options. The value
-is a frame budget in milliseconds from 1 to 1000. After a successful
-presentation the guest clock runs at normal speed through this budget and
-at 1/64 speed for the rest of the frame. Queued OpenAL streams follow the
-observed guest speed. Static sounds and other audio APIs use the device
-clock. The default is real time. The budget changes simulation speed and
-does not increase the number of frames the renderer can deliver.
+PE32 D3D9 applications start in real time. To keep slow simulations from
+spending each new frame catching up, Execute applies a 94 ms frame budget
+after two consecutive presentations take longer than that and each includes
+at least eight geometry draws. A faster or sparse frame, a device reset,
+or five seconds without a presentation restores wall speed. AMD64 launches
+keep real time by default.
+
+Set `d3d9FrameBudgetMs` to `false` on `ExecuteDesktop` or the launch options
+to keep real time, or set a fixed budget from 1 to 1000 ms to pace every
+frame after the first successful presentation. While paced, guest time
+advances normally through the budget and at 1/64 speed for the excess.
+Queued OpenAL streams follow the measured guest speed. Static sounds and
+other audio APIs use the device clock. Pacing changes simulation speed,
+so measure rendered frames per wall second separately.
 
 AMD64 guests can use Wine's OleAut32 BSTR, VARIANT lifetime and SAFEARRAY
 routines, including the numbered exports used by packaged applications.
