@@ -72,7 +72,11 @@ static HRESULT publish_fixed_buffer(struct fixture_device *dev,struct fixture_bu
             .command=LEGACY_FIXED_UPDATE,.resource=dev->target,.width=b->binding.name,.height=kind,
             .color=start,.bytes=end-start,.address=(UINT_PTR)(b->staging+start)}));
         if (SUCCEEDED(hr)) b->binding.dirty=FALSE;
-    } else hr=publish_fixed(dev,&b->binding,kind,b->size,0,b->staging);
+    } else {
+        /* Buffer uploads use the texture dimensions word for the usage
+         * hint. Keep later range updates on the same allocation. */
+        hr=publish_fixed(dev,&b->binding,kind,b->size,b->usage&D3DUSAGE_DYNAMIC,b->staging);
+    }
     if (SUCCEEDED(hr)) b->dirty_end=0;
     return hr;
 }
