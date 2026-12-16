@@ -19,7 +19,7 @@ function textRows(data) {
     const rgba = ctx.getImageData(0, 0, width, height).data;
     const rows = [];
     for (let y = 0; y < height; y++) {
-      let pixels = "", prefix = "", colored = 0;
+      let pixels = "", prefix = "", colored = 0, run = 0, inkEnd = 0;
       const right = (y * width + width - 1) * 4;
       for (let x = 0; x < width; x++) {
         const i = (y * width + x) * 4;
@@ -28,12 +28,16 @@ function textRows(data) {
           pixels += x + ",";
           if (Math.abs(rgba[i+2]-rgba[i]) > 50) colored++;
           if (x < 48) prefix += x + ",";
-        }
+          // A blinking 1–2 pixel caret after a space must not look
+          // like a new glyph to the composition checks.
+          if (++run >= 3) inkEnd = x;
+        } else run = 0;
       }
       if (!pixels) continue;
       if (!rows.length || y > rows.at(-1).bottom + 1) rows.push({ top: y, pixels: "", prefix: "", end: 0 });
       const row = rows.at(-1);
       row.bottom = y;
+      row.inkEnd = Math.max(row.inkEnd || 0, inkEnd);
       row.colored = (row.colored || 0) + colored;
       if (prefix) row.prefix += prefix + ";";
       row.pixels += (y - row.top) + "/" + pixels + ";";
@@ -434,15 +438,18 @@ export async function checkTerminal({call, evaluate, poll, guestTimeoutMs, url, 
             return lines.length===before.length && line?.prefix===before.at(-1).prefix &&
               ready(line) && line;
           },guestTimeoutMs);
-          const initial=await prompt("echo before composition",line=>line.end>before.at(-1).end+24);
+          // PowerShell leaves a space after '>'. Require the fourth
+          // letter in both shells before sending composition updates.
+          const echoStart=before.at(-1).inkEnd+(powerShell ? 9 : 0);
+          const initial=await prompt("echo before composition",line=>line.inkEnd>=echoStart+28);
           await compose("ㄷ");
-          const first=await prompt("visible Korean preedit",line=>line.end>=initial.end+10);
+          const first=await prompt("visible Korean preedit",line=>line.inkEnd>=initial.inkEnd+10);
           await compose("");
-          await prompt("cancelled preedit disappears",line=>line.end<=first.end-10);
+          await prompt("cancelled preedit disappears",line=>line.inkEnd===initial.inkEnd);
           await compose("ㅎ");
           await compose("하");
           await prompt("replacement syllable in the same cells",line=>
-            Math.abs(line.end-first.end)<=3 && line.pixels!==first.pixels);
+            Math.abs(line.inkEnd-first.inkEnd)<=3 && line.pixels!==first.pixels);
           await insert("한");
           await compose("그");
           await insert("글");
