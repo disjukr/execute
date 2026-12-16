@@ -56,13 +56,18 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   generic helper. The stack adjustment follows a successful target check.
 - `0013` connects hot x86 and x64 branches to upstream's region emitter.
   The browser can compile up to six blocks already pinned on one virtual
-  and physical page in the same execution mode. Each subsequent block must be safe to evict after
-  compilation. Its first use compares the live bytes with the original
-  instructions. A miss returns to the dispatcher at the exact guest PC.
+  and physical page in the same execution mode. Each subsequent block
+  must be safe to evict after compilation. Its first use compares the
+  live bytes with the original instructions. A miss returns to the
+  dispatcher at the exact guest PC.
   The region checks interrupts, code epochs and the instruction budget
   on each transfer. Loops keep their own entry modules and can also
   be reached by a branch inside a region. Other pages use the usual
   dispatcher.
+- `0014` updates a CPU's live, published code-page mark with one lookup
+  when the shared decoder reuses it. Empty or evicted marks still use
+  the original write-TLB and publication paths. Code bytes are checked
+  on every block entry.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared
