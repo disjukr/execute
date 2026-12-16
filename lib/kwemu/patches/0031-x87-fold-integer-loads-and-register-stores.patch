@@ -1,0 +1,91 @@
+diff --git a/src/x64/jit/x87.zig b/src/x64/jit/x87.zig
+index 632f679e..e7b33026 100644
+--- a/src/x64/jit/x87.zig
++++ b/src/x64/jit/x87.zig
+@@ -356,12 +356,20 @@ fn sequence(ops_: []const Op) ?Sequence {
+         const a = external(top);
+         const b = external(other);
+         switch (kind) {
+-            .fld_m32, .fldz, .fld1, .fld_st => {
++            .fld_m32, .fild_m32, .fldz, .fld1, .fld_st => {
+                 if (kind == .fld_st) read |= b;
+                 dirty |= external(depth);
+                 depth += 1;
+                 high = @max(high, depth);
+             },
++            .fst_st, .fstp_st => {
++                // Include the destination in the guarded live range.
++                // An empty destination still uses the scalar path.
++                if (other < -8) return null;
++                read |= a | b;
++                dirty |= b;
++                if (kind == .fstp_st) depth -= 1;
++            },
+             .fxch => {
+                 read |= a | b;
+                 dirty |= a | b;
+@@ -547,7 +555,9 @@ fn storeSingle(e: *Emit, value: u32, p: u32) void {
+ const Pending = struct { at: At, f: Form, mem: Op, n: u32 };
+ 
+ fn overwritten(e: *Emit, list: []const Op, slots: u32) u32 {
+-    if (list.len == 0 or (form(list[0]) orelse return 0).op != 0xd9) return 0;
++    if (list.len == 0) return 0;
++    const op = (form(list[0]) orelse return 0).op;
++    if (op != 0xd9 and op != 0xdb) return 0;
+     const next = sequence(list) orelse return 0;
+     if (next.live != 0 or (next.arithmetic and !e.cpu().priv.x64.prefer_single)) return 0;
+     // A register-only comparison would leave the previous FDP visible.
+@@ -615,16 +625,30 @@ fn emitSequence(e: *Emit, at: At, list: []const Op, raw: [*]const u8, seq: Seque
+             if (!f.write) {
+                 loadHost(e, W.i64_load32_u);
+                 e.set(l_tag);
+-                normal32(e, l_tag, slow, false, null);
++                if (fk == .fild_m32) {
++                    // FILD is exact in extended precision. Only fold the
++                    // range of integers that binary32 represents exactly.
++                    e.get(l_tag);
++                    e.op(W.i32_wrap);
++                    e.k32(1 << 24);
++                    e.op(W.i32_add);
++                    e.k32((1 << 25) + 1);
++                    e.op(W.i32_ge_u);
++                    slowIf(e, slow);
++                } else normal32(e, l_tag, slow, false, null);
+             }
+         }
+         switch (fk) {
+-            .fld_m32, .fldz, .fld1, .fld_st => {
++            .fld_m32, .fild_m32, .fldz, .fld1, .fld_st => {
+                 switch (fk) {
+                     .fld_m32 => {
+                         e.get(l_tag);
+                         e.op(W.i32_wrap);
+                     },
++                    .fild_m32 => {
++                        e.get(l_tag);
++                        e.ops(&.{ W.i32_wrap, W.f32_convert_i32_s, W.i32_reinterpret });
++                    },
+                     .fld1 => e.k32(0x3f80_0000),
+                     .fldz => e.k32(0),
+                     else => e.get(top - i),
+@@ -632,6 +656,11 @@ fn emitSequence(e: *Emit, at: At, list: []const Op, raw: [*]const u8, seq: Seque
+                 e.set(stack0 + depth);
+                 depth += 1;
+             },
++            .fst_st, .fstp_st => {
++                e.get(top);
++                e.set(top - i);
++                if (fk == .fstp_st) depth -= 1;
++            },
+             .fxch => {
+                 e.get(top);
+                 e.get(top - i);
+@@ -779,7 +808,7 @@ fn emitSequence(e: *Emit, at: At, list: []const Op, raw: [*]const u8, seq: Seque
+ pub fn emit(e: *Emit, o: Op, at: At, f: Form, raw: [*]const u8) void {
+     if (kwemu.shared_x64_decode and e.x.is_compat and e.simd) {
+         if (at.k >= e.x.x87.end and
+-            (f.op == 0xd9 or (e.cpu().priv.x64.prefer_single and sequenceKind(f) == .arith)))
++            (f.op == 0xd9 or f.op == 0xdb or (e.cpu().priv.x64.prefer_single and sequenceKind(f) == .arith)))
+         {
+             const list = jit.ops(e.cpu(), at.b)[at.k..];
+             if (sequence(list)) |seq| {

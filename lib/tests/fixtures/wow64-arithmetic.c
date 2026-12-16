@@ -300,8 +300,35 @@ static __attribute__((noinline,aligned(256))) void quotient_groups(unsigned coun
         (WORD)env[2]!=0xffff || env[5]!=(DWORD)(results+3)) ExitProcess(55);
 }
 
+/* FILD must preserve a unit beyond the last consecutive binary32 integer.
+ * Exercise both register stores with inputs on each side of that boundary. */
+static __attribute__((noinline,aligned(256))) void integer_groups(unsigned count,
+    LONG input,DWORD base,DWORD expected,DWORD doubled)
+{
+    WORD control=0x007f;
+    DWORD three=3,results[3],env[7];
+    __asm__ volatile (
+        "fninit\n\tfldcw %3\n\tfld1\n\tfidivl %4\n\tfstp %%st(0)\n\t"
+        "1: fildl %5\n\tfsubs %6\n\tfstps (%2)\n\t"
+        "fld1\n\tfildl %5\n\tfstp %%st(1)\n\tfsubs %6\n\tfstps 4(%2)\n\t"
+        "fld1\n\tfildl %5\n\tfsubs %6\n\tfst %%st(1)\n\tfaddp\n\tfstps 8(%2)\n\t"
+        "decl %0\n\tjnz 1b\n\tfnstenv %1\n\tfninit"
+        : "+&r"(count),"=m"(env)
+        : "r"(results),"m"(control),"m"(three),"m"(input),"m"(base)
+        : "cc","memory","st","st(1)");
+    if (results[0]!=expected || results[1]!=expected || results[2]!=doubled) ExitProcess(56);
+    if ((env[1]&0x3a3f)!=0x20 || (WORD)env[2]!=0xffff ||
+        env[5]!=(DWORD)(results+2)) ExitProcess(57);
+}
+
 static void check_single_groups(void)
 {
+    integer_groups(61003,16777215,0x4b800000,0xbf800000,0xc0000000);
+    Sleep(2);
+    integer_groups(503,16777216,0x4b800000,0,0);
+    integer_groups(503,16777217,0x4b800000,0x3f800000,0x40000000);
+    integer_groups(503,-16777216,0xcb800000,0,0);
+    integer_groups(503,-16777217,0xcb800000,0xbf800000,0xc0000000);
     short_groups(61003,0x007f,0xbf800000,0x0100,0x3ff0000000000000ULL,0x3f800000);
     Sleep(2);
     short_groups(5003,0x007f,0x80000000,0x4000,0x3ff0000000000000ULL,0x3f800000);
