@@ -167,6 +167,14 @@ on demand. The driver supports a subset of
 Vulkan and presents Win32 swap chains to the owning process's windows.
 Interactive file selection requires a workspace picker.
 
+When a PE32 program imports both the bundled D3D9 device and a matching
+Microsoft D3DX9 redistributable (SDK versions 24 through 31), Execute can
+decode full DXT1, DXT3 and DXT5 surfaces into BGRA using Wine's block decoder
+in WebAssembly. The SDK DLL still comes from the guest filesystem. Execute
+checks its SHA-256 before selecting this path. Other formats, partial
+updates, scaling, colour keys and dynamic lookups use the original SDK.
+List the SDK DLL in `dllSearch.filesystemFirst` to use it for every call.
+
 In `ExecuteDesktop`, the embedded desktop defines the guest monitor. The
 work area excludes the taskbar. Resizing the desktop updates the monitor
 metrics and sends `WM_DISPLAYCHANGE` to guest windows. A window receives

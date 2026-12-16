@@ -1093,3 +1093,7 @@ IDirect3D9 *WINAPI Direct3DCreate9(UINT sdk)
     factory->refs=1;
     return &factory->iface;
 }
+
+#if D3D9_RUNTIME && defined(__i386__)
+#include "d3dx-surface.h"
+#endif
