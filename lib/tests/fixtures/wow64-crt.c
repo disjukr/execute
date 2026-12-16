@@ -44,6 +44,11 @@ static void check_jump(int value)
 
 void start(void)
 {
+    char *stop;
+    if (strtoul("0xDeadBeef!",&stop,0)!=0xdeadbeefUL || *stop!='!' ||
+        strtol("-052 ",&stop,0)!=-42 || *stop!=' ') ExitProcess(17);
+    *_errno()=0;
+    if (strtoul("4294967296",NULL,10)!=0xffffffffUL || *_errno()!=ERANGE) ExitProcess(18);
     init_fn list[]={first,NULL,second};
     _initterm(list,list+3);
     if (_adjust_fdiv || order!=42) ExitProcess(1);

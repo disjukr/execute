@@ -4,6 +4,8 @@
 #define WINSOCK_API_LINKAGE
 #include <winsock2.h>
 #include <windows.h>
+#include <ctype.h>
+#include <stdlib.h>
 
 #define TRACE(...) ((void)0)
 #define RtlUlongByteSwap __builtin_bswap32

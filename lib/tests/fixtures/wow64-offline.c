@@ -62,6 +62,9 @@ void start(void)
         state.data.lpVendorInfo!=(void *)0xbeef || state.end!=42) ExitProcess(2);
     if (WSAStartup(0x202,&state.data) || state.data.wVersion!=0x202 || WSACleanup()) ExitProcess(3);
     if (htons(0x1234)!=0x3412 || ntohl(0x56781234)!=0x34127856) ExitProcess(4);
+    if (inet_addr("127.0.0.1")!=htonl(INADDR_LOOPBACK) || inet_addr("0177.1")!=htonl(INADDR_LOOPBACK) ||
+        inet_addr("0x7f.0.0.1")!=htonl(INADDR_LOOPBACK) || inet_addr("10.0.0.256")!=INADDR_NONE)
+        ExitProcess(29);
     check_sockets();
     if (WSACleanup() || WSACleanup()!=SOCKET_ERROR || WSAGetLastError()!=WSANOTINITIALISED) ExitProcess(5);
     const WCHAR *path=L"C:\\Test\\game.exe";
