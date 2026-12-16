@@ -25,6 +25,9 @@ HRESULT legacy_create(IUnknown *,UINT,UINT,HWND,DWORD,struct legacy_swap *,IUnkn
 HRESULT legacy_reset(IUnknown *,struct legacy_swap *);
 HRESULT legacy_test(IUnknown *);
 HRESULT legacy_present(IUnknown *,const RECT *,const RECT *,HWND,const RGNDATA *);
+struct legacy_lock { INT pitch; void *bits; };
+HRESULT legacy_read_frame(IUnknown *,IUnknown **,const RECT *,struct legacy_lock *);
+HRESULT legacy_unlock(IUnknown *);
 HRESULT legacy_begin(IUnknown *);
 HRESULT legacy_end(IUnknown *);
 HRESULT legacy_clear(IUnknown *,DWORD,const void *,DWORD,DWORD,float,DWORD);

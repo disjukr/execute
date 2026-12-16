@@ -36,7 +36,7 @@ struct surface {
     DDSURFACEDESC2 desc;
     IDirectDrawClipper *clipper;
     IDirectDrawSurface7 *depth;
-    IUnknown *backend;
+    IUnknown *backend,*staging;
     HDC dc;
     HBITMAP bitmap,old;
     void *pixels;
@@ -182,6 +182,7 @@ static ULONG WINAPI surface_Release(IDirectDrawSurface7 *i)
     if (!n) {
         if (s->clipper) IDirectDrawClipper_Release(s->clipper);
         if (s->depth) IDirectDrawSurface7_Release(s->depth);
+        if (s->staging) IUnknown_Release(s->staging);
         if (s->backend) IUnknown_Release(s->backend);
         if (s->dc) {
             SelectObject(s->dc,s->old);
@@ -350,6 +351,20 @@ static HRESULT WINAPI surface_Lock(IDirectDrawSurface7 *i,RECT *r,DDSURFACEDESC2
     struct surface *s=surface_impl(i);
     if (!out || out->dwSize!=sizeof(*out)) return DDERR_INVALIDPARAMS;
     if (r && !inside(r,s)) return DDERR_INVALIDRECT;
+    if (s->backend) {
+        if (s->busy) return DDERR_SURFACEBUSY;
+        if (!(flags&DDLOCK_READONLY) || flags&~(DDLOCK_READONLY|DDLOCK_WAIT|DDLOCK_NOSYSLOCK))
+            return DDERR_UNSUPPORTED;
+        struct legacy_lock lock;
+        HRESULT hr=legacy_read_frame(s->backend,&s->staging,r,&lock);
+        if (FAILED(hr)) return hr;
+        __movsb((BYTE *)out,(BYTE *)&s->desc,sizeof(*out));
+        out->dwFlags|=DDSD_LPSURFACE;
+        out->lPitch=lock.pitch;
+        out->lpSurface=lock.bits;
+        s->busy=2;
+        return DD_OK;
+    }
     HRESULT hr=dc_for_surface(s);
     if (FAILED(hr)) return hr;
     __movsb((BYTE *)out,(BYTE *)&s->desc,sizeof(*out));
@@ -362,6 +377,7 @@ static HRESULT WINAPI surface_Unlock(IDirectDrawSurface7 *i,RECT *r)
 {
     struct surface *s=surface_impl(i);
     if (s->busy!=2) return DDERR_NOTLOCKED;
+    if (s->backend && FAILED(legacy_unlock(s->staging))) return DDERR_GENERIC;
     s->busy=0;
     return DD_OK;
 }
@@ -396,6 +412,7 @@ static HRESULT WINAPI surface_Blt(IDirectDrawSurface7 *i,RECT *to,IDirectDrawSur
         r=from ? *from : (RECT){0,0,src->desc.dwWidth,src->desc.dwHeight};
         if (!inside(&r,src)) return DDERR_INVALIDRECT;
         if (src->backend) {
+            if (src->busy) return DDERR_SURFACEBUSY;
             RECT client;
             if (!primary || hwnd!=src->parent->window || !GetClientRect(hwnd,&client) ||
                 !EqualRect(&dst,&client) || r.left || r.top || r.right!=src->desc.dwWidth || r.bottom!=src->desc.dwHeight)

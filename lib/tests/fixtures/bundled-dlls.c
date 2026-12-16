@@ -188,6 +188,7 @@ static FARPROC required(HMODULE module,const char *name)
 #include "xinput-probe.h"
 #include "usp10-probe.h"
 #include "d3d9-state-probe.h"
+void check_ddraw_readback(HWND window);
 #include "oleaut32-probe.h"
 #include "named-section-probe.h"
 #include "uia-hwnd-probe.h"
@@ -2018,6 +2019,7 @@ void start(void)
         WNDCLASSW wc={.lpfnWndProc=DefWindowProcW,.lpszClassName=L"BundledD3D9"};
         if (!RegisterClassW(&wc)) ExitProcess(25);
         HWND hwnd=CreateWindowExW(0,wc.lpszClassName,L"D3D9",WS_POPUP|WS_VISIBLE,0,0,16,16,NULL,NULL,NULL,NULL);
+        check_ddraw_readback(hwnd);
         HMODULE gdi=GetModuleHandleW(L"gdi32.dll");
         int (WINAPI *choose)(HDC,const PIXELFORMATDESCRIPTOR *)=(void *)required(gdi,"ChoosePixelFormat");
         int (WINAPI *format)(HDC)=(void *)required(gdi,"GetPixelFormat");
