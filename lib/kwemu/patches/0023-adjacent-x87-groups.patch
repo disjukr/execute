@@ -1,0 +1,71 @@
+diff --git a/src/x64/jit/x87.zig b/src/x64/jit/x87.zig
+index 5cb08377..9e3d0fce 100644
+--- a/src/x64/jit/x87.zig
++++ b/src/x64/jit/x87.zig
+@@ -50,6 +50,10 @@ pub const Ext = struct {
+     masked: bool = false,
+     /// An earlier op already emitted the entire sequence up to this index.
+     end: usize = 0,
++    // An adjacent balanced sequence leaves TOP, SW and TW in our
++    // temporaries with these scratch registers already checked empty.
++    empty: u32 = 0,
++    single: bool = false,
+ };
+ 
+ const R = state.Regs;
+@@ -510,22 +514,28 @@ fn emitSequence(e: *Emit, at: At, list: []const Op, raw: [*]const u8, seq: Seque
+     const done = e.nest;
+     e.open(W.block, W.void_t);
+     const slow = e.nest;
+-    loadField(e, cw_off, l_cw);
+-    e.get(l_cw);
+-    e.k64(if (seq.arithmetic) 0x0f3f else 0x003f);
+-    e.op(W.i64_and);
+-    e.k64(0x003f);
+-    e.op(W.i64_ne);
+-    slowIf(e, slow);
+-    loadState(e);
+-    if (seq.arithmetic) {
++    const adjacent = at.k == e.x.x87.end and e.x.x87.empty != 0 and seq.live == 0;
++    const single = adjacent and e.x.x87.single;
++    const empty: u32 = if (adjacent) e.x.x87.empty else 0;
++    e.x.x87.empty = 0;
++    if (!adjacent or (seq.arithmetic and !single)) {
++        loadField(e, cw_off, l_cw);
++        e.get(l_cw);
++        e.k64(if (seq.arithmetic) 0x0f3f else 0x003f);
++        e.op(W.i64_and);
++        e.k64(0x003f);
++        e.op(W.i64_ne);
++        slowIf(e, slow);
++    }
++    if (!adjacent) loadState(e);
++    if (seq.arithmetic and !single) {
+         e.get(l_sw);
+         e.k64(0x20);
+         e.op(W.i64_and);
+         e.op(W.i64_eqz);
+         slowIf(e, slow);
+     }
+-    for (0..seq.slots) |slot| {
++    for (empty..@max(empty, seq.slots)) |slot| {
+         const pos = (seq.live + 7 - slot) & 7;
+         if (slot < seq.live and seq.read & (@as(u8, 1) << @intCast(pos)) == 0) continue;
+         phys(e, @intCast(pos), l_g);
+@@ -669,7 +679,15 @@ fn emitSequence(e: *Emit, at: At, list: []const Op, raw: [*]const u8, seq: Seque
+                     e.get(top);
+                     e.mem(W.i32_store, 0, 0);
+                 }
+-                storeField(e, sw_off, l_sw);
++                // FSTP writes an exact binary32 value. A push/pop group
++                // that uses no input stack slots has only cleared C1,
++                // which the previous such group already cleared.
++                const balanced = fk == .fstp_m32 and left == 0 and seq.live == 0;
++                if (!adjacent or !balanced) storeField(e, sw_off, l_sw);
++                if (balanced) {
++                    e.x.x87.empty = @max(seq.slots, empty);
++                    e.x.x87.single = seq.arithmetic or single;
++                }
+                 var last = at;
+                 last.pc = pc;
+                 last.k += k;

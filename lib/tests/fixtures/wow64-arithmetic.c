@@ -184,8 +184,44 @@ static __attribute__((noinline,aligned(256))) void live_single(unsigned count,
         ExitProcess(39);
 }
 
+/* The first store only needs masked exceptions. The subsequent arithmetic
+ * also needs PC=24, round-to-nearest and sticky PE. All the loads below
+ * read earlier stores, including the one that can cross a page boundary. */
+static __attribute__((noinline,aligned(256))) void consecutive_groups(unsigned count,
+    WORD control,BOOL sticky,DWORD rounded,unsigned offset)
+{
+    DWORD three=3,env[7],inputs[]={0x3f800000,0x33800000,0x40000000},out[4];
+    DWORD save[128] __attribute__((aligned(16)));
+    BYTE *p=pages+offset;
+    __asm__ volatile ("fninit\n\tfldcw %0" : : "m"(control) : "memory");
+    if (sticky) __asm__ volatile ("fld1\n\tfidivl %0\n\tfstp %%st(0)"
+                                 : : "m"(three) : "st","memory");
+    __asm__ volatile (
+        "1: flds (%3)\n\tfstps (%4)\n\t"
+        "flds (%4)\n\tfadds 4(%3)\n\tfstps 4(%4)\n\t"
+        "flds 4(%4)\n\tflds 8(%3)\n\tfmulp\n\tfstps 8(%4)\n\t"
+        "flds 8(%4)\n\tfchs\n\tfstps 12(%4)\n\t"
+        "decl %0\n\tjnz 1b\n\t"
+        "fxsave %1\n\tfnstenv %2\n\tfninit"
+        : "+&r"(count),"=m"(save),"=m"(env) : "r"(inputs),"r"(p)
+        : "cc","st","st(1)","memory");
+    __builtin_memcpy(out,p,sizeof(out));
+    if (out[0]!=inputs[0] || out[1]!=rounded || out[2]!=rounded+0x800000 ||
+        out[3]!=(out[2]^0x80000000) || (env[1]&0x3a3f)!=0x20 ||
+        (WORD)env[2]!=0xffff || env[5]!=(DWORD)(p+12)) ExitProcess(48);
+    if (save[8+6*4] || save[8+6*4+1]!=0x80000000 || (WORD)save[8+6*4+2]!=0x4000 ||
+        save[8+7*4] || save[8+7*4+1]!=(out[2]<<8|0x80000000) ||
+        (WORD)save[8+7*4+2]!=0xc000) ExitProcess(49);
+}
+
 static void check_single_groups(void)
 {
+    consecutive_groups(61003,0x007f,TRUE,0x3f800000,128);
+    Sleep(2);
+    consecutive_groups(5003,0x007f,TRUE,0x3f800000,128);
+    consecutive_groups(321,0x007f,FALSE,0x3f800000,128);
+    consecutive_groups(323,0x087f,TRUE,0x3f800001,128);
+    consecutive_groups(327,0x007f,TRUE,0x3f800000,4090);
     live_single(62003,0x4000000000000000ULL,0x3f800000,0x40400000); /* 2 */
     Sleep(1);
     live_single(5003,0x4000000000000000ULL,0x3f800000,0x40400000);

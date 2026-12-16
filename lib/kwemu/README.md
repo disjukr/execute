@@ -108,6 +108,11 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   and caches the first-page byte count in each shared entry. Mapping,
   permissions, code marks and the exact instruction bytes are still checked
   on every lookup. The cross-page instruction checks its own second page.
+- `0023` reuses the checked x87 state for adjacent expressions that
+  restore the stack with a final binary32 store. An expression that
+  needs more slots or single-precision arithmetic still checks the
+  additional conditions. Each store and the popped registers remain
+  visible if a later expression needs the scalar fallback.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared
