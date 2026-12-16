@@ -1,0 +1,48 @@
+diff --git a/src/x64/ops.zig b/src/x64/ops.zig
+index 921454a3..d6ab8f4c 100644
+--- a/src/x64/ops.zig
++++ b/src/x64/ops.zig
+@@ -1197,9 +1197,15 @@ pub fn decode(insn: d.Insn, pc: u64, off: u16, raw_off: u16, isa: u64) Dec {
+                     .target = tgt,
+                 };
+             },
+-            0xc3 => if (!insn.p_66) {
++            0xc2, 0xc3 => if (!insn.p_66) {
++                // PE32 stdcall uses the same near return, followed by
++                // an unsigned stack adjustment after a successful pop.
+                 return .{
+-                    .op = .{ .h = .ret_op, .sz = if (insn.is_compat) 32 else 64, .len = insn.len, .off = off },
++                    .op = .{
++                        .h = .ret_op, .sz = if (insn.is_compat) 32 else 64,
++                        .len = insn.len, .off = off,
++                        .imm = if (insn.op == 0xc2) insn.imm & 0xffff else 0,
++                    },
+                     .ends = true,
+                 };
+             },
+diff --git a/src/x64/opexec.zig b/src/x64/opexec.zig
+index f073c1a5..2fd19860 100644
+--- a/src/x64/opexec.zig
++++ b/src/x64/opexec.zig
+@@ -2159,7 +2159,7 @@ pub fn runOps(
+                 return .{ .next = .done, .op = o, .left = cap };
+             },
+             .ret_op => {
+-                const step: u64 = o[0].sz >> 3;
++                const step: u64 = (o[0].sz >> 3) + o[0].imm;
+                 const sp = c.maskVa(r, r.gpr[c.RSP]);
+                 if (o[0].sz == 32) {
+                     const tgt = c.readMem(s, u32, c.segmentAddress(s, 3, sp)) catch |err| return accessError(s, err, o, cap);
+diff --git a/src/x64/jit/branch.zig b/src/x64/jit/branch.zig
+index d084b4dd..bf4b0d81 100644
+--- a/src/x64/jit/branch.zig
++++ b/src/x64/jit/branch.zig
+@@ -201,7 +201,7 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
+             }
+             e.set(cm.l_npc);
+             checkTarget(e, at, cm.l_npc);
+-            mem.advanceStack(e, @intCast(step));
++            mem.advanceStack(e, @intCast(step + o.imm));
+             e.k64(jc.code_done);
+             e.set(cm.l_code);
+         },

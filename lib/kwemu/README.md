@@ -51,6 +51,9 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   mode. An overflow would otherwise leave the entire block interpreted.
 - `0011` compares the signs of ordinary x87 operands when testing for
   equality, except for signed zero. Both FCOM and FCOMI use this logic.
+- `0012` routes near `RET imm16` through kwemu's decoded and compiled
+  return operation. PE32 stdcall functions can pop arguments without a
+  generic helper. The stack adjustment follows a successful target check.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared

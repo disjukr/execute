@@ -285,8 +285,30 @@ static __attribute__((noinline)) void check_signed_compare(unsigned count, DWORD
     if ((status&0x4500)!=expected || (flags&0x45)!=(expected>>8)) ExitProcess(32);
 }
 
+/* Keep the caller's stack balanced through decoded and compiled stdcall
+ * returns. The callee pops both arguments, in addition to the return PC. */
+static __attribute__((noinline)) void check_callee_pop(unsigned count)
+{
+    DWORD total, left=count;
+    __asm__ volatile (
+        "xor %0,%0\n\t"
+        "1: push $8\n\t"
+        "push $-5\n\t"
+        "call 2f\n\t"
+        "dec %1\n\t"
+        "jnz 1b\n\t"
+        "jmp 3f\n\t"
+        "2: add 4(%%esp),%0\n\t"
+        "add 8(%%esp),%0\n\t"
+        "ret $8\n\t"
+        "3:"
+        : "=&r"(total), "+r"(left) : : "cc", "memory");
+    if (total!=count*3) ExitProcess(33);
+}
+
 void start(void)
 {
+    check_callee_pop(65003);
     check_signed_compare(64007,0xbf800000,0x3f800000,0x0100);
     Sleep(1);
     check_signed_compare(16001,0x3f800000,0xbf800000,0);
