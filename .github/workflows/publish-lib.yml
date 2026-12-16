@@ -18,6 +18,10 @@ jobs:
   publish:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      dist_tag: ${{ steps.release.outputs.dist_tag }}
+      integrity: ${{ steps.archive.outputs.integrity }}
     permissions:
       contents: read
       id-token: write
@@ -68,6 +72,7 @@ jobs:
         run: npm pack --foreground-scripts --pack-destination "$RUNNER_TEMP"
 
       - name: Verify packaged runtime files
+        id: archive
         working-directory: lib
         env:
           VERSION: ${{ steps.release.outputs.version }}
@@ -77,9 +82,73 @@ jobs:
           tar -xzf "$RUNNER_TEMP/disjukr-execute-$VERSION.tgz" -C "$unpacked" --strip-components=1
           node release-files.js --verify "$unpacked"
           (cd "$unpacked" && sha256sum -c dist/SHA256SUMS)
+          digest=$(openssl dgst -sha512 -binary "$RUNNER_TEMP/disjukr-execute-$VERSION.tgz" | openssl base64 -A)
+          echo "integrity=sha512-$digest" >> "$GITHUB_OUTPUT"
+          {
+            echo "### @disjukr/execute@$VERSION"
+            echo '~~~'
+            echo "sha512-$digest"
+            cat "$unpacked/dist/SHA256SUMS"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish tagged release
         env:
           VERSION: ${{ steps.release.outputs.version }}
           DIST_TAG: ${{ steps.release.outputs.dist_tag }}
         run: npm publish "$RUNNER_TEMP/disjukr-execute-$VERSION.tgz" --registry https://registry.npmjs.org/ --access public --tag "$DIST_TAG"
+
+  # npm can accept an upload before readers can see it. Allow retrying
+  # verification without publishing again or requesting an OIDC token.
+  verify-publication:
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 35
+    steps:
+      - name: Compare the public tarball with the uploaded package
+        env:
+          VERSION: ${{ needs.publish.outputs.version }}
+          DIST_TAG: ${{ needs.publish.outputs.dist_tag }}
+          INTEGRITY: ${{ needs.publish.outputs.integrity }}
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from "node:assert/strict";
+          import { createHash } from "node:crypto";
+          import { setTimeout as delay } from "node:timers/promises";
+
+          const { VERSION, DIST_TAG, INTEGRITY } = process.env;
+          assert.match(INTEGRITY, /^sha512-[A-Za-z0-9+/]{86}==$/);
+          const registry = "https://registry.npmjs.org/";
+          const url = registry + "@disjukr/execute/-/execute-" + VERSION + ".tgz";
+          async function read(path, format) {
+            try {
+              const res = await fetch(path, { redirect: "error", signal: AbortSignal.timeout(60000) });
+              if (res.ok) return await res[format]();
+              await res.body?.cancel();
+              console.log(path, res.status);
+            } catch (error) {
+              console.log(path, error.message);
+            }
+          }
+
+          const until = Date.now() + 30 * 60_000;
+          for (;;) {
+            if (Date.now() >= until) throw Error("Check npm visibility before retrying only this job.");
+            const info = await read(registry + "@disjukr%2fexecute", "json");
+            const dist = info?.versions?.[VERSION]?.dist;
+            if (dist && info["dist-tags"]?.[DIST_TAG] === VERSION) {
+              assert.equal(dist.integrity, INTEGRITY);
+              assert.equal(dist.tarball, url);
+              const bytes = await read(url, "arrayBuffer");
+              if (bytes) {
+                assert.equal("sha512-" + createHash("sha512").update(new Uint8Array(bytes)).digest("base64"), INTEGRITY);
+                console.log("Verified", url, INTEGRITY);
+                break;
+              }
+            }
+            console.log("Waiting for public npm metadata and archive", VERSION, DIST_TAG);
+            await delay(30000);
+          }
+          NODE
