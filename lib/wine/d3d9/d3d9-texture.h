@@ -3,6 +3,7 @@
  * internal reference, so it cannot form a device/texture COM reference cycle.
  * Managed and system memory levels survive a device Reset. */
 #define TEXTURE_BUDGET (256u*1024*1024)
+#define TEXTURE_SHADOW_BUDGET (512u*1024*1024)
 #define TEXTURE_LEVELS 13
 struct texture_level {
     struct fixture_surface surface;
@@ -15,6 +16,8 @@ struct fixture_texture {
     LONG refs;
     struct fixture_device *device;
     DWORD levels,lod,priority,allocation,bindings,uploaded;
+    UINT resident,used;
+    struct fixture_texture *next,**link;
     struct fixed_binding binding;
     struct texture_level mip[TEXTURE_LEVELS];
 };
@@ -22,10 +25,69 @@ static const IDirect3DTexture9Vtbl texture_vtbl;
 static struct fixture_texture *texture_impl(IDirect3DTexture9 *iface)
 { return CONTAINING_RECORD(iface,struct fixture_texture,iface); }
 
+/* A managed mip chain lives in system memory. Only the levels starting
+ * at SetLOD consume the device's texture budget once made resident. */
+static void evict_texture(struct fixture_texture *t)
+{
+    if (!t->resident) return;
+    retire_fixed(t->device,&t->binding);
+    t->binding=(struct fixed_binding){0};
+    t->device->texture_bytes-=t->resident;
+    t->resident=0;
+    if (t->next) t->next->link=t->link;
+    *t->link=t->next;
+    t->link=NULL;
+    t->next=NULL;
+}
+
+static HRESULT WINAPI device_EvictManagedResources(IDirect3DDevice9 *iface)
+{
+    struct fixture_device *dev=device_impl(iface);
+    while (dev->resident) evict_texture(dev->resident);
+    return D3D_OK;
+}
+
+static BOOL make_texture_room(struct fixture_device *dev,struct fixture_texture *replacing,UINT bytes)
+{
+    if (bytes>TEXTURE_BUDGET) return FALSE;
+    UINT credit=replacing ? replacing->resident : 0;
+    while (bytes>TEXTURE_BUDGET-dev->texture_bytes+credit) {
+        struct fixture_texture *old=NULL;
+        for (struct fixture_texture *p=dev->resident;p;p=p->next) {
+            /* A prior stage of the same draw can already reference this name. */
+            if (replacing && (p==replacing || p->bindings)) continue;
+            if (!old || p->priority<old->priority ||
+                (p->priority==old->priority && dev->texture_use-p->used>dev->texture_use-old->used))
+                old=p;
+        }
+        if (!old) return FALSE;
+        evict_texture(old);
+    }
+    return TRUE;
+}
+
+static void commit_residency(struct fixture_texture *t,UINT bytes)
+{
+    struct fixture_device *dev=t->device;
+    if (!t->resident) {
+        t->link=&dev->resident;
+        t->next=dev->resident;
+        if (t->next) t->next->link=&t->next;
+        dev->resident=t;
+    }
+    dev->texture_bytes=dev->texture_bytes-t->resident+bytes;
+    t->resident=bytes;
+}
+
 static void destroy_texture(struct fixture_texture *texture)
 {
-    retire_fixed(texture->device,&texture->binding);
-    texture->device->texture_bytes-=texture->allocation;
+    if (texture->mip[0].surface.desc.Pool==D3DPOOL_DEFAULT) {
+        retire_fixed(texture->device,&texture->binding);
+        texture->device->texture_bytes-=texture->allocation;
+    } else {
+        evict_texture(texture);
+        texture->device->shadow_bytes-=texture->allocation;
+    }
     UINT allocations=texture_block_bytes(texture->mip[0].surface.desc.Format) ? 1 : texture->levels;
     for (UINT i=0;i<allocations;i++)
         if (texture->mip[i].pixels) HeapFree(GetProcessHeap(),0,texture->mip[i].pixels);
@@ -107,7 +169,6 @@ static DWORD WINAPI texture_SetPriority(IDirect3DTexture9 *iface,DWORD priority)
     t->priority=priority;
     return old;
 }
-static void WINAPI texture_PreLoad(IDirect3DTexture9 *iface) { /* Guest storage is resident. */ }
 static D3DTEXTUREFILTERTYPE WINAPI texture_GetAutoGenFilterType(IDirect3DTexture9 *iface)
 { return D3DTEXF_NONE; }
 static HRESULT WINAPI texture_GetLevelDesc(IDirect3DTexture9 *iface,UINT index,D3DSURFACE_DESC *out)
@@ -190,7 +251,10 @@ static HRESULT WINAPI surface_UnlockRect(IDirect3DSurface9 *iface)
     return texture_UnlockRect(&s->texture->iface,s->level);
 }
 static UINT WINAPI device_GetAvailableTextureMem(IDirect3DDevice9 *iface)
-{ return TEXTURE_BUDGET-device_impl(iface)->texture_bytes; }
+{
+    const UINT mb=1024*1024;
+    return (TEXTURE_BUDGET-device_impl(iface)->texture_bytes+mb/2)&~(mb-1);
+}
 
 static HRESULT create_texture(IDirect3DDevice9 *iface,UINT width,UINT height,UINT levels,
         DWORD usage,D3DFORMAT format,D3DPOOL pool,IDirect3DTexture9 **out,HANDLE *shared,BOOL standalone)
@@ -232,7 +296,8 @@ static HRESULT create_texture(IDirect3DDevice9 *iface,UINT width,UINT height,UIN
         if (width>1) width>>=1;
         if (height>1) height>>=1;
     }
-    if (t->allocation>TEXTURE_BUDGET-dev->texture_bytes) {
+    if (pool==D3DPOOL_DEFAULT ? !make_texture_room(dev,NULL,t->allocation)
+                             : t->allocation>TEXTURE_SHADOW_BUDGET-dev->shadow_bytes) {
         HeapFree(GetProcessHeap(),0,t);
         return D3DERR_OUTOFVIDEOMEMORY;
     }
@@ -249,7 +314,8 @@ static HRESULT create_texture(IDirect3DDevice9 *iface,UINT width,UINT height,UIN
             data+=t->mip[i].size;
         }
     }
-    dev->texture_bytes+=t->allocation;
+    if (pool==D3DPOOL_DEFAULT) dev->texture_bytes+=t->allocation;
+    else dev->shadow_bytes+=t->allocation;
     texture_AddRef(&t->iface);
     *out=&t->iface;
     return D3D_OK;

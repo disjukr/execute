@@ -153,7 +153,8 @@ struct fixture_device {
     BOOL depth_bound;
     struct fixture_texture *render_texture,*depth_texture,*textures[WINED3D_MAX_COMBINED_SAMPLERS];
     struct fixture_declaration *declaration;
-    UINT next_name,texture_bytes;
+    UINT next_name,texture_bytes,shadow_bytes,texture_use;
+    struct fixture_texture *resident;
     struct vertex_stream streams[MAX_STREAMS];
     UINT external_buffers;
     UINT buffer_bytes;
@@ -807,6 +808,8 @@ static HRESULT WINAPI device_Reset(IDirect3DDevice9 *iface,D3DPRESENT_PARAMETERS
     unbind_textures(device);
     bind_declaration(device,NULL);
     device->target=next;
+    /* The old bindings were discarded by the successful device reset. */
+    device_EvictManagedResources(iface);
     bind_surfaces(device,&p);
     device->strip_attested=device->scissor_attested=device->viewport_attested=FALSE;
     device->target_width=width; device->target_height=height;

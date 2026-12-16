@@ -14,6 +14,49 @@ static void set_control_word(WORD cw)
     __asm__ volatile("fldcw %0" : : "m"(cw));
 }
 
+/* A managed texture keeps its system copy on eviction and reset. Force
+ * pressure through reservations only, without filling hundreds of MiB. */
+static void check_residency(IDirect3DDevice9 *dev,D3DPRESENT_PARAMETERS params)
+{
+    IDirect3DTexture9 *t,*reservations[5];
+    D3DLOCKED_RECT lock;
+    UINT free=IDirect3DDevice9_GetAvailableTextureMem(dev);
+    for (UINT i=0;i<5;i++)
+        if (FAILED(IDirect3DDevice9_CreateTexture(dev,4096,4096,1,0,D3DFMT_X8R8G8B8,
+                i==4 ? D3DPOOL_SYSTEMMEM : D3DPOOL_MANAGED,&reservations[i],NULL))) ExitProcess(20);
+    if (IDirect3DDevice9_GetAvailableTextureMem(dev)!=free) ExitProcess(21);
+    for (UINT i=0;i<5;i++) IDirect3DTexture9_Release(reservations[i]);
+
+    if (FAILED(IDirect3DDevice9_CreateTexture(dev,1024,1024,2,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&t,NULL)) ||
+        IDirect3DTexture9_SetLOD(t,1) || FAILED(IDirect3DTexture9_LockRect(t,1,&lock,NULL,0))) ExitProcess(22);
+    *(DWORD *)lock.pBits=0xff397adc;
+    if (FAILED(IDirect3DTexture9_UnlockRect(t,1))) ExitProcess(23);
+    IDirect3DTexture9_PreLoad(t);
+    UINT reduced=IDirect3DDevice9_GetAvailableTextureMem(dev);
+    if (reduced>=free || IDirect3DTexture9_SetLOD(t,0)!=1) ExitProcess(24);
+    IDirect3DTexture9_PreLoad(t);
+    if (IDirect3DDevice9_GetAvailableTextureMem(dev)>=reduced) ExitProcess(25);
+
+    for (UINT i=0;i<4;i++)
+        if (FAILED(IDirect3DDevice9_CreateTexture(dev,4096,4096,1,0,D3DFMT_X8R8G8B8,
+                D3DPOOL_DEFAULT,&reservations[i],NULL))) ExitProcess(26);
+    if (IDirect3DDevice9_GetAvailableTextureMem(dev)) ExitProcess(27);
+    for (UINT i=0;i<4;i++) IDirect3DTexture9_Release(reservations[i]);
+    if (IDirect3DDevice9_GetAvailableTextureMem(dev)!=free || IDirect3DTexture9_SetLOD(t,1)) ExitProcess(28);
+    IDirect3DTexture9_PreLoad(t);
+    if (IDirect3DDevice9_GetAvailableTextureMem(dev)!=reduced ||
+        FAILED(IDirect3DDevice9_EvictManagedResources(dev)) ||
+        IDirect3DDevice9_GetAvailableTextureMem(dev)!=free) ExitProcess(29);
+    IDirect3DTexture9_PreLoad(t);
+    if (FAILED(IDirect3DDevice9_Reset(dev,&params)) ||
+        IDirect3DDevice9_GetAvailableTextureMem(dev)!=free ||
+        FAILED(IDirect3DTexture9_LockRect(t,1,&lock,NULL,D3DLOCK_READONLY)) ||
+        *(DWORD *)lock.pBits!=0xff397adc || FAILED(IDirect3DTexture9_UnlockRect(t,1))) ExitProcess(30);
+    IDirect3DTexture9_PreLoad(t);
+    if (IDirect3DDevice9_GetAvailableTextureMem(dev)!=reduced || IDirect3DTexture9_Release(t) ||
+        IDirect3DDevice9_GetAvailableTextureMem(dev)!=free) ExitProcess(31);
+}
+
 static void check_device(IDirect3D9 *api,HWND window,DWORD flags,WORD expected)
 {
     D3DPRESENT_PARAMETERS pp={
@@ -31,6 +74,7 @@ static void check_device(IDirect3D9 *api,HWND window,DWORD flags,WORD expected)
     if (control_word()!=expected) ExitProcess(13);
     if (FAILED(IDirect3DDevice9_GetCreationParameters(device,&params)) || params.BehaviorFlags!=flags ||
         !IDirect3DDevice9_GetSoftwareVertexProcessing(device)) ExitProcess(14);
+    if (!(flags&D3DCREATE_FPU_PRESERVE)) check_residency(device,pp);
     if (IDirect3DDevice9_Release(device)) ExitProcess(15);
     if (control_word()!=expected) ExitProcess(16);
     set_control_word(original);

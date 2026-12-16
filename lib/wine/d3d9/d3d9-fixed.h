@@ -76,6 +76,42 @@ static HRESULT publish_fixed_buffer(struct fixture_device *dev,struct fixture_bu
     if (SUCCEEDED(hr)) b->dirty_end=0;
     return hr;
 }
+static HRESULT publish_texture(struct fixture_texture *t)
+{
+    struct fixture_device *dev=t->device;
+    struct texture_level *level=t->mip+t->lod;
+    const D3DSURFACE_DESC *d=&level->surface.desc;
+    UINT end=texture_block_bytes(d->Format) ? t->levels : t->lod+1;
+    UINT size=0;
+    t->binding.dirty|=t->uploaded!=t->lod;
+    for (UINT n=t->lod;n<end;n++) {
+        if (t->mip[n].locked) return D3DERR_INVALIDCALL;
+        size+=t->mip[n].size;
+        t->binding.dirty|=t->mip[n].dirty;
+    }
+    if (d->Pool==D3DPOOL_MANAGED) t->used=++dev->texture_use;
+    if (!t->binding.dirty && t->binding.name && t->binding.target==dev->target) return D3D_OK;
+    if (!allocate_level(level)) return D3DERR_OUTOFVIDEOMEMORY;
+    UINT resident=0;
+    if (d->Pool==D3DPOOL_MANAGED) {
+        resident=t->allocation;
+        for (UINT n=0;n<t->lod;n++) resident-=t->mip[n].size;
+        if (!make_texture_room(dev,t,resident)) return D3DERR_OUTOFVIDEOMEMORY;
+    }
+    HRESULT hr=publish_fixed(dev,&t->binding,d->Format,size,
+            d->Width|(d->Height<<16),level->pixels);
+    if (FAILED(hr)) return hr;
+    if (resident) commit_residency(t,resident);
+    for (UINT n=t->lod;n<end;n++) t->mip[n].dirty=FALSE;
+    t->uploaded=t->lod;
+    return D3D_OK;
+}
+
+static void WINAPI texture_PreLoad(IDirect3DTexture9 *iface)
+{
+    struct fixture_texture *t=texture_impl(iface);
+    if (t->mip[0].surface.desc.Pool==D3DPOOL_MANAGED) publish_texture(t);
+}
 static HRESULT fixed_stages(struct fixture_device *dev,struct fixed_draw *draw)
 {
     for (UINT i=0;i<FIXED_STAGES;++i) {
@@ -87,22 +123,8 @@ static HRESULT fixed_stages(struct fixture_device *dev,struct fixed_draw *draw)
         if (t && (t->mip[0].surface.desc.Usage&D3DUSAGE_RENDERTARGET) &&
             t->binding.name && t->binding.target==dev->target) stage->texture=t->binding.name;
         else if (t) {
-            struct texture_level *level=t->mip+t->lod;
-            const D3DSURFACE_DESC *d=&level->surface.desc;
-            UINT end=texture_block_bytes(d->Format) ? t->levels : t->lod+1;
-            UINT size=0;
-            t->binding.dirty|=t->uploaded!=t->lod;
-            for (UINT n=t->lod;n<end;n++) {
-                if (t->mip[n].locked) return D3DERR_INVALIDCALL;
-                size+=t->mip[n].size;
-                t->binding.dirty|=t->mip[n].dirty;
-            }
-            if (!allocate_level(level)) return D3DERR_OUTOFVIDEOMEMORY;
-            HRESULT hr=publish_fixed(dev,&t->binding,d->Format,size,
-                    d->Width|(d->Height<<16),level->pixels);
+            HRESULT hr=publish_texture(t);
             if (FAILED(hr)) return hr;
-            for (UINT n=t->lod;n<end;n++) t->mip[n].dirty=FALSE;
-            t->uploaded=t->lod;
             stage->texture=t->binding.name;
         }
         stage->u=p[D3DSAMP_ADDRESSU]; stage->v=p[D3DSAMP_ADDRESSV];
