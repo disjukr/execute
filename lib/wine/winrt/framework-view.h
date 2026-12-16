@@ -141,7 +141,7 @@ static HRESULT create_main_window(void)
      * does not apply. Start with a centered region of the guest desktop. */
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG
     unsigned screen[2]={0};
-    if (!GuiRequest(NULL,GUI_SCREEN_DIMENSION,SCREEN_DIMENSION_SNAPSHOT,screen))
+    if (!GuiRequest(NULL,GUI_SCREEN_DIMENSION,SCREEN_DIMENSION_WORK,screen))
         return HRESULT_FROM_WIN32(ERROR_NOT_READY);
 #else
     unsigned screen[2]={1024,768};

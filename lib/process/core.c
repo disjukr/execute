@@ -2391,14 +2391,14 @@ static uint64_t guest_window_property(uint64_t hwnd,uint64_t key,uint64_t value,
     return value;
 }
 
-static int read_screen_snapshot(int32_t size[2])
+static int read_screen_snapshot(int32_t size[2],unsigned query)
 {
     const uint64_t scratch=(regs.gpr[4]-8)&~UINT64_C(15);
     if (!guest_can_access(scratch,8,READ|WRITE)) {
         set_last_error(998);
         return 0;
     }
-    if (!gui_request(0,GUI_SCREEN_DIMENSION,SCREEN_DIMENSION_SNAPSHOT,scratch)) return 0;
+    if (!gui_request(0,GUI_SCREEN_DIMENSION,query,scratch)) return 0;
     guest_read(size,scratch,8);
     return size[0]>0 && size[1]>0;
 }
@@ -2415,7 +2415,7 @@ static uint64_t guest_monitor(uint64_t arg1,uint64_t arg2,unsigned op)
             return 0;
         }
         guest_read(rect,arg1,sizeof(rect));
-        if (!read_screen_snapshot(size)) return 0;
+        if (!read_screen_snapshot(size,SCREEN_DIMENSION_SNAPSHOT)) return 0;
         /* Wine treats inverted/empty rectangles as a single pixel at the
          * left/top origin; compare directly to avoid overflowing LONG. */
         const int empty=rect[2]<=rect[0] || rect[3]<=rect[1];
@@ -2440,7 +2440,7 @@ static uint64_t guest_monitor(uint64_t arg1,uint64_t arg2,unsigned op)
         guest_read(&info.cb_size,arg2,4);
         if (info.cb_size!=offsetof(struct monitor_info,device) && info.cb_size!=sizeof(info)) return 0;
         int32_t size[2];
-        if (arg1!=primary || !read_screen_snapshot(size)) {
+        if (arg1!=primary || !read_screen_snapshot(size,SCREEN_DIMENSION_SNAPSHOT)) {
             set_last_error(1461); /* ERROR_INVALID_MONITOR_HANDLE */
             return 0;
         }
@@ -2448,8 +2448,12 @@ static uint64_t guest_monitor(uint64_t arg1,uint64_t arg2,unsigned op)
             set_last_error(998);
             return 0;
         }
-        info.monitor[2]=info.work[2]=size[0];
-        info.monitor[3]=info.work[3]=size[1];
+        info.monitor[2]=size[0];
+        info.monitor[3]=size[1];
+        if (!read_screen_snapshot(&info.work[2],SCREEN_DIMENSION_WORK)) {
+            info.work[2]=size[0];
+            info.work[3]=size[1];
+        }
         const uint16_t device[]={'\\','\\','.','\\','D','I','S','P','L','A','Y','1',0};
         if (info.cb_size==sizeof(info))
             for (unsigned i=0;i<sizeof(device)/sizeof(*device);i++) info.device[i]=device[i];

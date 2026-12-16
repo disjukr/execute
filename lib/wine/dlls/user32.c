@@ -1948,7 +1948,7 @@ static BOOL resolve_overlapped_default_size(CREATESTRUCTW *cs)
     const BOOL height_default=default_window_coordinate(cs->cy);
     if ((!width_default && !height_default) || (cs->style&(WS_CHILD|WS_POPUP))) return TRUE;
     unsigned work[2];
-    if (!GuiRequest(NULL,GUI_SCREEN_DIMENSION,SCREEN_DIMENSION_SNAPSHOT,work)) return FALSE;
+    if (!GuiRequest(NULL,GUI_SCREEN_DIMENSION,SCREEN_DIMENSION_WORK,work)) return FALSE;
 
     const BOOL position_default=default_window_coordinate(cs->x);
     LONGLONG x=position_default ? 0 : cs->x;

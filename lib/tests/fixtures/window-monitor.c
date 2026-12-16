@@ -29,14 +29,38 @@ static BOOL ex_device_name(const WCHAR *name)
     return TRUE;
 }
 
-static BOOL await_display(HMONITOR monitor,LONG width,LONG height,
+static HWND parent,child;
+static unsigned displays,posts;
+static LPARAM resolution;
+static LRESULT CALLBACK display_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
+{
+    if (msg==WM_DISPLAYCHANGE) {
+        if (wp!=32 || hwnd!=parent || LOWORD(lp)!=GetSystemMetrics(SM_CXSCREEN) ||
+            HIWORD(lp)!=GetSystemMetrics(SM_CYSCREEN)) ExitProcess(29);
+        resolution=lp;
+        ++displays;
+        return 0;
+    }
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+
+static BOOL await_display(HMONITOR monitor,LONG width,LONG height,unsigned sequence,
                           ULONG (WINAPI *generation)(void),ULONG expected)
 {
     MONITORINFO info={.cbSize=sizeof(info)};
-    for (UINT i=0;i<1000000;i++) {
+    for (UINT i=0;i<4096;i++) {
+        MSG msg;
+        /* A filtered peek dispatches sent messages in the receiving thread.
+         * Only the child's posted notification should be returned here. */
+        while (PeekMessageW(&msg,NULL,WM_DISPLAYCHANGE,WM_DISPLAYCHANGE,PM_REMOVE)) {
+            if (msg.hwnd!=child || msg.wParam!=32 || msg.lParam!=MAKELPARAM(width,height)) return FALSE;
+            ++posts;
+        }
         if (!GetMonitorInfoW(monitor,&info)) return FALSE;
         if (generation()==expected && rect_is(&info.rcMonitor,0,0,width,height) &&
-            rect_is(&info.rcWork,0,0,width,height)) return TRUE;
+            rect_is(&info.rcWork,0,0,width,height-48) && displays==sequence && posts==sequence &&
+            resolution==MAKELPARAM(width,height)) return TRUE;
+        Sleep(1);
     }
     return FALSE;
 }
@@ -129,12 +153,13 @@ void WINAPI start(void)
         MonitorFromRect(&bottom,MONITOR_DEFAULTTONEAREST)!=monitor) ExitProcess(5);
     if (MonitorFromRect(NULL,MONITOR_DEFAULTTOPRIMARY) || GetLastError()!=ERROR_NOACCESS) ExitProcess(6);
 
+    const LONG work_height=mode==L'R' ? 432 : 480;
     MONITORINFO info={.cbSize=sizeof(info)};
     if (!GetMonitorInfoW(monitor,&info) || info.cbSize!=sizeof(info) || info.dwFlags!=MONITORINFOF_PRIMARY ||
-        !rect_is(&info.rcMonitor,0,0,640,480) || !rect_is(&info.rcWork,0,0,640,480)) ExitProcess(7);
+        !rect_is(&info.rcMonitor,0,0,640,480) || !rect_is(&info.rcWork,0,0,640,work_height)) ExitProcess(7);
     MONITORINFOEXW ex={.cbSize=sizeof(ex)};
     if (!GetMonitorInfoW(monitor,(MONITORINFO*)&ex) || !ex_device_name(ex.szDevice) ||
-        !rect_is(&ex.rcMonitor,0,0,640,480) || !rect_is(&ex.rcWork,0,0,640,480)) ExitProcess(8);
+        !rect_is(&ex.rcMonitor,0,0,640,480) || !rect_is(&ex.rcWork,0,0,640,work_height)) ExitProcess(8);
 
     info.rcWork.top=171;
     info.dwFlags=272;
@@ -149,16 +174,24 @@ void WINAPI start(void)
         GetSystemMetrics(SM_CXSCREEN)!=640 || GetSystemMetrics(SM_CYSCREEN)!=480) ExitProcess(11);
 
     if (mode==L'R') {
+        WNDCLASSW wc={.lpfnWndProc=display_proc,.lpszClassName=L"Display listener"};
+        if (!RegisterClassW(&wc)) ExitProcess(30);
+        parent=CreateWindowExW(0,wc.lpszClassName,L"Monitor",WS_POPUP,0,0,128,80,NULL,NULL,NULL,NULL);
+        child=CreateWindowExW(0,wc.lpszClassName,L"Child",WS_CHILD,0,0,10,10,parent,NULL,NULL,NULL);
+        if (!parent || !child) ExitProcess(31);
         _cputs("guest monitor initial snapshot ready");
-        if (!await_display(monitor,320,240,generation,initial+1) ||
+        if (!await_display(monitor,320,240,1,generation,initial+1) ||
             !at(0,0,MONITOR_DEFAULTTONULL,monitor) ||
             !at(319,239,MONITOR_DEFAULTTONULL,monitor) || !at(320,239,MONITOR_DEFAULTTONULL,NULL) ||
             !at(319,240,MONITOR_DEFAULTTONULL,NULL) || !at(639,479,MONITOR_DEFAULTTONEAREST,monitor) ||
             GetSystemMetrics(SM_CXSCREEN)!=320 || GetSystemMetrics(SM_CYSCREEN)!=240) ExitProcess(14);
         _cputs("guest monitor resized snapshot ready");
-        if (!await_display(monitor,640,480,generation,initial+2) ||
+        if (!await_display(monitor,640,480,2,generation,initial+2) ||
             generation()!=initial+2 || config_generation()!=initial+2)
             ExitProcess(17);
+        RECT client;
+        if (!GetClientRect(parent,&client) || !rect_is(&client,0,0,128,80)) ExitProcess(32);
+        DestroyWindow(parent);
     }
     ExitProcess(42);
 }

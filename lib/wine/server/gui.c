@@ -1100,6 +1100,30 @@ static int change_guest_focus(unsigned hwnd,unsigned action)
     return 1;
 }
 
+static struct window *next_descendant(struct window *root,struct window *child)
+{
+    struct window *next=get_first_child(child);
+    if (!next) {
+        while (child!=root && !(next=get_next_window(child))) child=child->parent;
+    }
+    return next;
+}
+
+/* Use Wine's sent-message queue for top-level HWNDs, including hidden
+ * windows. Children receive ordinary posted messages. Neither operation
+ * changes the application's window placement or its swap chain. */
+EXPORT("displayChanged") void display_changed(unsigned width,unsigned height)
+{
+    struct window *root=display_desktop ? display_desktop->top_window : NULL;
+    if (!root || !width || !height) return;
+    const unsigned size=MAKELONG(width,height);
+    for (struct window *w=get_first_child(root);w;w=next_descendant(root,w)) {
+        if (!w->thread || w->in_destroy) continue;
+        if (w->parent==root) send_notify_message(w->handle,WM_DISPLAYCHANGE,32,size);
+        else post_message(w->handle,WM_DISPLAYCHANGE,32,size);
+    }
+}
+
 /* The current desktop's real Wine Z-order is the single source for all
  * three HWND list modes. The bridge appends HWND_BOTTOM to the reply. */
 _Static_assert(GUEST_WINDOW_SIBLING_LIMIT==MAX_USER_HANDLES+1,"Wine guest HWND table capacity");
@@ -1135,14 +1159,7 @@ EXPORT("queryWindowSiblings") unsigned query_window_siblings(unsigned tid,unsign
         if (count==MAX_USER_HANDLES) return STATUS_INVALID_PARAMETER;
         if (count<capacity) window_siblings[count]=child->handle;
         ++count;
-        if (!root) child=get_next_window(child);
-        else {
-            struct window *next=get_first_child(child);
-            if (!next) {
-                while (child!=root && !(next=get_next_window(child))) child=child->parent;
-            }
-            child=next;
-        }
+        child=root ? next_descendant(root,child) : get_next_window(child);
     }
     result[0]=count+1; /* the extra HWND_BOTTOM terminator */
     return count>capacity ? STATUS_BUFFER_TOO_SMALL : STATUS_SUCCESS;
