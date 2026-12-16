@@ -214,8 +214,37 @@ static __attribute__((noinline,aligned(256))) void consecutive_groups(unsigned c
         (WORD)save[8+7*4+2]!=0xc000) ExitProcess(49);
 }
 
+/* All eight stack slots are occupied at the peak. Preserve the deepest
+ * popped value even though the very next expression needs just one slot.
+ * The last comparison only uses registers and must leave FDP unchanged. */
+static __attribute__((noinline,aligned(256))) void deep_groups(unsigned count,unsigned offset)
+{
+    DWORD three=3,env[7],save[128] __attribute__((aligned(16)));
+    WORD control=0x007f;
+    float out[2],in=128;
+    BYTE *p=pages+offset;
+    __asm__ volatile (
+        "fninit\n\tfldcw %3\n\tfld1\n\tfidivl %4\n\tfstp %%st(0)\n\t"
+        "1: .rept 7\n\tfld1\n\t.endr\n\t"
+        "flds %5\n\t.rept 7\n\tfaddp\n\t.endr\n\tfstps (%6)\n\t"
+        "flds (%6)\n\tfchs\n\tfstps 4(%6)\n\t"
+        "fldz\n\tfld1\n\tfcompp\n\tdecl %0\n\tjnz 1b\n\t"
+        "fxsave %1\n\tfnstenv %2\n\tfninit"
+        : "+&r"(count),"=m"(save),"=m"(env)
+        : "m"(control),"m"(three),"m"(in),"r"(p)
+        : "cc","st","st(1)","st(2)","st(3)","st(4)","st(5)","st(6)","st(7)","memory");
+    __builtin_memcpy(out,p,sizeof(out));
+    if (out[0]!=135 || out[1]!=-135 || (env[1]&0x7f3f)!=0x20 ||
+        (WORD)env[2]!=0xffff || env[5]!=(DWORD)(p+4) ||
+        save[8] || save[9]!=0x80000000 || (WORD)save[10]!=0x4006) ExitProcess(50);
+}
+
 static void check_single_groups(void)
 {
+    deep_groups(61307,128);
+    Sleep(2);
+    deep_groups(5011,128);
+    deep_groups(331,4090);
     consecutive_groups(61003,0x007f,TRUE,0x3f800000,128);
     Sleep(2);
     consecutive_groups(5003,0x007f,TRUE,0x3f800000,128);

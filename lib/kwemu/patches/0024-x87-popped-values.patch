@@ -1,0 +1,149 @@
+diff --git a/src/emu/jitcore.zig b/src/emu/jitcore.zig
+index 7586ce80..616acf6a 100644
+--- a/src/emu/jitcore.zig
++++ b/src/emu/jitcore.zig
+@@ -1281,6 +1281,9 @@ pub fn Jit(comptime I: type) type {
+             use: ?*const Use = null,
+             /// Open blocks/loops/ifs; the exit block is the outermost.
+             nest: u32 = 0,
++            // An instruction group with a common resume PC can share
++            // one interpreter exit for all of its operand checks.
++            hand_back_label: u32 = 0,
+             /// Highest local index the code got, set or teed so far (an ISA
+             /// may declare only the locals up to it).
+             top: u32 = 0,
+@@ -1490,6 +1493,11 @@ pub fn Jit(comptime I: type) type {
+             }
+             /// Leave the function: hand op k (at pc) back to the interpreter.
+             pub fn handBack(e: *Emit, k: usize, pc: u64) void {
++                if (e.hand_back_label != 0) {
++                    e.op(W.br);
++                    e.uleb(e.nest - e.hand_back_label);
++                    return;
++                }
+                 // Only the root remains pinned. On a member miss, resume
+                 // through lookup at this PC, refunding unexecuted ops.
+                 if (kwemu.shared_x64_decode) if (e.rg) |rg| {
+diff --git a/src/x64/jit/x87.zig b/src/x64/jit/x87.zig
+index 9e3d0fce..f1a55931 100644
+--- a/src/x64/jit/x87.zig
++++ b/src/x64/jit/x87.zig
+@@ -54,6 +54,7 @@ pub const Ext = struct {
+     // temporaries with these scratch registers already checked empty.
+     empty: u32 = 0,
+     single: bool = false,
++    pending: ?Pending = null,
+ };
+ 
+ const R = state.Regs;
+@@ -248,7 +249,7 @@ fn operand(e: *Emit, mo: Op, at: At, f: Form) void {
+ }
+ 
+ /// FIP, FOP and FDP, as `exec` writes them after a non-control form.
+-fn pointers(e: *Emit, at: At, f: Form, mo: Op) void {
++fn pointers(e: *Emit, at: At, f: Form, mo: Op, recompute: bool) void {
+     var fip = jit.branch.stripKey(at.pc);
+     if (e.x.is_compat) fip &= 0xffff_ffff;
+     base(e);
+@@ -257,7 +258,7 @@ fn pointers(e: *Emit, at: At, f: Form, mo: Op) void {
+     base(e);
+     e.k64((@as(u64, f.op & 7) << 8) | f.modrm);
+     e.mem(W.i64_store16, 1, fop_off);
+-    if (f.size != 0) dataPointer(e, mo, jit.mem.clustered(e, at.k));
++    if (f.size != 0) dataPointer(e, mo, recompute or jit.mem.clustered(e, at.k));
+ }
+ 
+ fn dataPointer(e: *Emit, mo: Op, recompute: bool) void {
+@@ -509,14 +510,32 @@ fn storeSingle(e: *Emit, value: u32, p: u32) void {
+     storeReg(e, p, l_a, l_b);
+ }
+ 
++// If the next group overwrites a popped register, only a failed guard
++// can observe its old value. Keep that value in a spare local. The real
++// guest memory store always executes in order, including on aliases.
++const Pending = struct { at: At, f: Form, mem: Op, n: u32 };
++
++fn overwritten(e: *Emit, list: []const Op, slots: u32) u32 {
++    if (list.len == 0 or (form(list[0]) orelse return 0).op != 0xd9) return 0;
++    const next = sequence(list) orelse return 0;
++    if (next.live != 0 or (next.arithmetic and !e.cpu().priv.x64.prefer_single)) return 0;
++    // A register-only comparison would leave the previous FDP visible.
++    if (form(list[next.n - 1]).?.size == 0) return 0;
++    return @min(slots, next.slots, max_depth - @max(slots, next.slots));
++}
++
+ fn emitSequence(e: *Emit, at: At, list: []const Op, raw: [*]const u8, seq: Sequence) void {
+     e.open(W.block, W.void_t);
+     const done = e.nest;
+     e.open(W.block, W.void_t);
+     const slow = e.nest;
++    std.debug.assert(e.hand_back_label == 0);
++    e.hand_back_label = slow;
+     const adjacent = at.k == e.x.x87.end and e.x.x87.empty != 0 and seq.live == 0;
+     const single = adjacent and e.x.x87.single;
+     const empty: u32 = if (adjacent) e.x.x87.empty else 0;
++    const previous = e.x.x87.pending;
++    e.x.x87.pending = null;
+     e.x.x87.empty = 0;
+     if (!adjacent or (seq.arithmetic and !single)) {
+         loadField(e, cw_off, l_cw);
+@@ -650,8 +669,15 @@ fn emitSequence(e: *Emit, at: At, list: []const Op, raw: [*]const u8, seq: Seque
+                 // Preserve even the values in the popped registers.
+                 const pops: u32 = if (fk == .fcom) comparePops(f) else @intFromBool(fk == .fstp_m32);
+                 const left = depth - pops;
++                const balanced = fk == .fstp_m32 and left == 0 and seq.live == 0;
++                const save = if (balanced) overwritten(e, list[seq.n..], seq.slots) else 0;
+                 for (0..seq.slots) |slot| {
+                     const v = stack0 + @as(u32, @intCast(slot));
++                    if (slot < save) {
++                        e.get(v);
++                        e.set(stack0 + max_depth - 1 - @as(u32, @intCast(slot)));
++                        continue;
++                    }
+                     const pos = (seq.live + 7 - slot) & 7;
+                     if (slot < seq.live and seq.dirty & (@as(u8, 1) << @intCast(pos)) == 0) {
+                         if (slot >= left) {
+@@ -682,7 +708,6 @@ fn emitSequence(e: *Emit, at: At, list: []const Op, raw: [*]const u8, seq: Seque
+                 // FSTP writes an exact binary32 value. A push/pop group
+                 // that uses no input stack slots has only cleared C1,
+                 // which the previous such group already cleared.
+-                const balanced = fk == .fstp_m32 and left == 0 and seq.live == 0;
+                 if (!adjacent or !balanced) storeField(e, sw_off, l_sw);
+                 if (balanced) {
+                     e.x.x87.empty = @max(seq.slots, empty);
+@@ -691,7 +716,9 @@ fn emitSequence(e: *Emit, at: At, list: []const Op, raw: [*]const u8, seq: Seque
+                 var last = at;
+                 last.pc = pc;
+                 last.k += k;
+-                pointers(e, last, f, mem);
++                if (save != 0) {
++                    e.x.x87.pending = .{ .at = last, .f = f, .mem = mem, .n = save };
++                } else pointers(e, last, f, mem, false);
+                 // A register compare leaves the data pointer at the last load.
+                 if (f.size == 0) {
+                     if (last_address) |addr| dataPointer(e, addr, true);
+@@ -705,6 +732,15 @@ fn emitSequence(e: *Emit, at: At, list: []const Op, raw: [*]const u8, seq: Seque
+     e.op(W.br);
+     e.uleb(e.nest - done);
+     e.close();
++    e.hand_back_label = 0;
++    if (previous) |p| {
++        std.debug.assert(adjacent and p.n + seq.slots <= max_depth);
++        for (0..p.n) |slot| {
++            phys(e, @intCast(7 - slot), l_g);
++            storeSingle(e, stack0 + max_depth - 1 - @as(u32, @intCast(slot)), l_g);
++        }
++        pointers(e, p.at, p.f, p.mem, true);
++    }
+     e.handBack(at.k, at.pc);
+     e.close();
+     e.x.x87.masked = true;
+@@ -810,7 +846,7 @@ pub fn emit(e: *Emit, o: Op, at: At, f: Form, raw: [*]const u8) void {
+                 e.mem(W.i64_load, 3, cm.rflags_off);
+                 e.set(cm.l_rflags);
+             }
+-            pointers(e, at, f, mo);
++            pointers(e, at, f, mo, false);
+         },
+     }
+     if (at.k + 1 == at.b.n) e.exit(jit.nextPc(o, at.pc), jc.code_done);

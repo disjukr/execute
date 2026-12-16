@@ -113,6 +113,11 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   needs more slots or single-precision arithmetic still checks the
   additional conditions. Each store and the popped registers remain
   visible if a later expression needs the scalar fallback.
+- `0024` keeps popped x87 values in unused Wasm locals when the next
+  expression overwrites them. Every guard in the next expression can
+  restore those values and the previous instruction and data pointers
+  before resuming in the interpreter. Guest stores stay in order. Full
+  stacks and register-only comparisons still write the complete state.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared
