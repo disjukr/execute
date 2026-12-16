@@ -1,5 +1,6 @@
 /*
- * Opt-in windowed swapchain with one same-device buffer.
+ * Windowed bitblt swapchain. DISCARD exposes only buffer 0, including
+ * chains with multiple back buffers. The host snapshots it on each present.
  * SDK lifetime and identity follow the corresponding Wine 11.23 DXGI
  * swapchain methods; browser ownership and raster presentation are local.
  * SPDX-License-Identifier: LGPL-2.1-or-later
@@ -8,7 +9,7 @@ enum { GFX_DXGI_WINDOW_ASSOCIATE=21 };
 
 struct window_swapchain {
     IDXGISwapChain iface;
-    LONG refs,presents;
+    LONG refs,presents,operation;
     IDXGIFactory1 *factory;
     IDXGIDevice *device;
     ID3D11Texture2D *texture;
@@ -79,15 +80,63 @@ static HRESULT STDMETHODCALLTYPE window_swapchain_GetDevice(IDXGISwapChain *ifac
 {
     return IDXGIDevice_QueryInterface(window_swapchain_impl(iface)->device,iid,out);
 }
+static HRESULT window_resolve_desc(DXGI_SWAP_CHAIN_DESC *desc)
+{
+#ifdef EXECUTE_DXGI_RUNTIME
+    if (!desc->BufferDesc.Width || !desc->BufferDesc.Height) {
+        unsigned size[4]={0};
+        if (!GuiRequest(desc->OutputWindow,GUI_CLIENT_RECT,0,size)) return DXGI_ERROR_INVALID_CALL;
+        if (!desc->BufferDesc.Width) desc->BufferDesc.Width=size[0] ? size[0] : 1;
+        if (!desc->BufferDesc.Height) desc->BufferDesc.Height=size[1] ? size[1] : 1;
+    }
+    if (desc->BufferCount>DXGI_MAX_SWAP_CHAIN_BUFFERS ||
+        (desc->BufferCount!=1 && desc->SwapEffect!=DXGI_SWAP_EFFECT_DISCARD)) return DXGI_ERROR_UNSUPPORTED;
+#else
+    if (desc->BufferCount!=1) return DXGI_ERROR_UNSUPPORTED;
+#endif
+    if (!desc->Windowed || desc->BufferUsage!=DXGI_USAGE_RENDER_TARGET_OUTPUT ||
+        desc->Flags || desc->SampleDesc.Count!=1 || desc->SampleDesc.Quality ||
+        !desc->BufferDesc.Width || !desc->BufferDesc.Height ||
+#ifdef EXECUTE_DXGI_RUNTIME
+        (desc->SwapEffect!=DXGI_SWAP_EFFECT_SEQUENTIAL && desc->SwapEffect!=DXGI_SWAP_EFFECT_DISCARD) ||
+        desc->BufferDesc.Width>GRAPHICS_RENDER_TARGET_MAX_EDGE || desc->BufferDesc.Height>GRAPHICS_RENDER_TARGET_MAX_EDGE ||
+        (desc->BufferDesc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM && desc->BufferDesc.Format!=DXGI_FORMAT_R8G8B8A8_UNORM) ||
+#else
+        desc->SwapEffect!=DXGI_SWAP_EFFECT_SEQUENTIAL || desc->BufferDesc.Width>128 || desc->BufferDesc.Height>128 ||
+        desc->BufferDesc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM ||
+#endif
+        desc->BufferDesc.RefreshRate.Numerator || desc->BufferDesc.RefreshRate.Denominator>1 ||
+        desc->BufferDesc.ScanlineOrdering!=DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED ||
+        desc->BufferDesc.Scaling!=DXGI_MODE_SCALING_UNSPECIFIED)
+        return DXGI_ERROR_UNSUPPORTED;
+    return S_OK;
+}
+
+static HRESULT window_create_texture(struct browser_device *device,const DXGI_SWAP_CHAIN_DESC *desc,ID3D11Texture2D **out)
+{
+    const D3D11_TEXTURE2D_DESC texture={desc->BufferDesc.Width,desc->BufferDesc.Height,1,1,
+        desc->BufferDesc.Format,desc->SampleDesc,D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET,0,0};
+    return ID3D11Device_CreateTexture2D(&device->d3d_iface,&texture,NULL,out);
+}
+
 static HRESULT STDMETHODCALLTYPE window_swapchain_Present(IDXGISwapChain *iface,UINT sync,UINT flags)
 {
+#ifdef EXECUTE_DXGI_RUNTIME
+    if (sync>4) return DXGI_ERROR_INVALID_CALL;
+    if (flags) return DXGI_ERROR_UNSUPPORTED;
+#else
     if (sync || flags) return DXGI_ERROR_UNSUPPORTED;
+#endif
     struct window_swapchain *chain=window_swapchain_impl(iface);
+    if (InterlockedCompareExchange(&chain->operation,1,0)) return DXGI_ERROR_INVALID_CALL;
     struct browser_surface *texture=d3d_texture_impl(chain->texture);
-    if (InterlockedCompareExchange(&texture->busy,3,0)) return DXGI_ERROR_INVALID_CALL;
-    const UINT status=texture->uploaded ? window_swapchain_call(chain,GFX_PRESENT,0) : 0xc000000d;
-    if (!status) InterlockedIncrement(&chain->presents);
-    InterlockedExchange(&texture->busy,0);
+    UINT status=0xc000000d;
+    if (!InterlockedCompareExchange(&texture->busy,3,0)) {
+        if (texture->uploaded) status=window_swapchain_call(chain,GFX_PRESENT,sync);
+        if (!status) InterlockedIncrement(&chain->presents);
+        InterlockedExchange(&texture->busy,0);
+    }
+    InterlockedExchange(&chain->operation,0);
     return status==(UINT)DXGI_STATUS_OCCLUDED ? DXGI_STATUS_OCCLUDED : bridge_status(status);
 }
 static HRESULT STDMETHODCALLTYPE window_swapchain_GetBuffer(IDXGISwapChain *iface,UINT index,REFIID iid,void **out)
@@ -95,7 +144,12 @@ static HRESULT STDMETHODCALLTYPE window_swapchain_GetBuffer(IDXGISwapChain *ifac
     if (!out) return E_POINTER;
     *out=NULL;
     if (index) return DXGI_ERROR_INVALID_CALL;
-    return ID3D11Texture2D_QueryInterface(window_swapchain_impl(iface)->texture,iid,out);
+    struct window_swapchain *chain=window_swapchain_impl(iface);
+    wined3d_mutex_lock();
+    HRESULT hr=InterlockedCompareExchange(&chain->operation,0,0)==2 ? DXGI_ERROR_INVALID_CALL :
+        ID3D11Texture2D_QueryInterface(chain->texture,iid,out);
+    wined3d_mutex_unlock();
+    return hr;
 }
 static HRESULT STDMETHODCALLTYPE window_swapchain_SetFullscreenState(IDXGISwapChain *iface,BOOL fullscreen,IDXGIOutput *target)
 {
@@ -110,12 +164,50 @@ static HRESULT STDMETHODCALLTYPE window_swapchain_GetFullscreenState(IDXGISwapCh
 static HRESULT STDMETHODCALLTYPE window_swapchain_GetDesc(IDXGISwapChain *iface,DXGI_SWAP_CHAIN_DESC *desc)
 {
     if (!desc) return E_INVALIDARG;
+    wined3d_mutex_lock();
     *desc=window_swapchain_impl(iface)->desc;
+    wined3d_mutex_unlock();
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE window_swapchain_ResizeBuffers(IDXGISwapChain *iface,UINT count,UINT width,UINT height,DXGI_FORMAT format,UINT flags)
 {
+#ifdef EXECUTE_DXGI_RUNTIME
+    struct window_swapchain *chain=window_swapchain_impl(iface);
+    if (InterlockedCompareExchange(&chain->operation,2,0)) return DXGI_ERROR_INVALID_CALL;
+    // Exclude GetBuffer while checking both application and context-held references.
+    // Do not hold the device lock across guest/host requests.
+    wined3d_mutex_lock();
+    struct browser_surface *old=d3d_texture_impl(chain->texture);
+    BOOL available=old->refs==1 && !old->pins && !InterlockedCompareExchange(&old->busy,0,0);
+    wined3d_mutex_unlock();
+
+    DXGI_SWAP_CHAIN_DESC desc=chain->desc;
+    if (count) desc.BufferCount=count;
+    if (format!=DXGI_FORMAT_UNKNOWN) desc.BufferDesc.Format=format;
+    desc.BufferDesc.Width=width;
+    desc.BufferDesc.Height=height;
+    desc.Flags=flags;
+    ID3D11Texture2D *replacement=NULL;
+    HRESULT hr=available ? window_resolve_desc(&desc) : DXGI_ERROR_INVALID_CALL;
+    if (SUCCEEDED(hr)) hr=window_create_texture(device_impl(chain->device),&desc,&replacement);
+    if (SUCCEEDED(hr)) {
+        struct gfx_request request={.command=GFX_DXGI_WINDOW_ASSOCIATE,
+            .resource=d3d_texture_impl(replacement)->resource,.width=2,.height=old->resource};
+        hr=bridge_status(GuiRequest(desc.OutputWindow,0xffff0101,2,&request));
+        if (SUCCEEDED(hr)) {
+            wined3d_mutex_lock();
+            ID3D11Texture2D *previous=chain->texture;
+            chain->texture=replacement;
+            chain->desc=desc;
+            wined3d_mutex_unlock();
+            ID3D11Texture2D_Release(previous);
+        } else ID3D11Texture2D_Release(replacement);
+    }
+    InterlockedExchange(&chain->operation,0);
+    return hr;
+#else
     return DXGI_ERROR_UNSUPPORTED;
+#endif
 }
 static HRESULT STDMETHODCALLTYPE window_swapchain_ResizeTarget(IDXGISwapChain *iface,const DXGI_MODE_DESC *desc)
 {
@@ -150,22 +242,10 @@ static HRESULT create_window_swapchain(IDXGIFactory1 *factory,IUnknown *unknown,
         const DXGI_SWAP_CHAIN_DESC *desc,IDXGISwapChain **out)
 {
     if (!unknown || !desc || !desc->OutputWindow || !desc->BufferCount) return DXGI_ERROR_INVALID_CALL;
-    if (!desc->Windowed || desc->BufferCount!=1 || desc->BufferUsage!=DXGI_USAGE_RENDER_TARGET_OUTPUT ||
-        desc->Flags || desc->SampleDesc.Count!=1 || desc->SampleDesc.Quality ||
-        !desc->BufferDesc.Width || !desc->BufferDesc.Height ||
-#ifdef EXECUTE_DXGI_RUNTIME
-        (desc->SwapEffect!=DXGI_SWAP_EFFECT_SEQUENTIAL && desc->SwapEffect!=DXGI_SWAP_EFFECT_DISCARD) ||
-        desc->BufferDesc.Width>GRAPHICS_RENDER_TARGET_MAX_EDGE || desc->BufferDesc.Height>GRAPHICS_RENDER_TARGET_MAX_EDGE ||
-        (desc->BufferDesc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM && desc->BufferDesc.Format!=DXGI_FORMAT_R8G8B8A8_UNORM) ||
-#else
-        desc->SwapEffect!=DXGI_SWAP_EFFECT_SEQUENTIAL || desc->BufferDesc.Width>128 || desc->BufferDesc.Height>128 ||
-        desc->BufferDesc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM ||
-#endif
-        desc->BufferDesc.RefreshRate.Numerator || desc->BufferDesc.RefreshRate.Denominator>1 ||
-        desc->BufferDesc.ScanlineOrdering!=DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED ||
-        desc->BufferDesc.Scaling!=DXGI_MODE_SCALING_UNSPECIFIED)
-        return DXGI_ERROR_UNSUPPORTED;
-
+    DXGI_SWAP_CHAIN_DESC resolved=*desc;
+    HRESULT hr=window_resolve_desc(&resolved);
+    if (FAILED(hr)) return hr;
+    desc=&resolved;
     IDXGIDevice *dxgi=NULL;
     if (FAILED(IUnknown_QueryInterface(unknown,&IID_IDXGIDevice,(void **)&dxgi)) || !dxgi)
         return DXGI_ERROR_INVALID_CALL;
@@ -188,9 +268,7 @@ static HRESULT create_window_swapchain(IDXGIFactory1 *factory,IUnknown *unknown,
     }
     *chain=(struct window_swapchain){.iface={&window_swapchain_vtbl},.refs=1,.factory=factory,
         .device=dxgi,.desc=*desc};
-    const D3D11_TEXTURE2D_DESC texture={desc->BufferDesc.Width,desc->BufferDesc.Height,1,1,
-        desc->BufferDesc.Format,desc->SampleDesc,D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET,0,0};
-    HRESULT hr=ID3D11Device_CreateTexture2D(&device->d3d_iface,&texture,NULL,&chain->texture);
+    hr=window_create_texture(device,desc,&chain->texture);
     if (SUCCEEDED(hr))
     {
         const UINT status=window_swapchain_call(chain,GFX_DXGI_WINDOW_ASSOCIATE,1);

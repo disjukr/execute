@@ -9,6 +9,64 @@
 
 #include "d3d12-probe.h"
 
+static void check_window(ID3D11Device *device,ID3D11DeviceContext *ctx)
+{
+    WNDCLASSW wc={.lpfnWndProc=DefWindowProcW,.lpszClassName=L"ExecuteDxgiResize"};
+    CHECK(RegisterClassW(&wc));
+    HWND hwnd=CreateWindowExW(0,wc.lpszClassName,L"Resize",WS_OVERLAPPEDWINDOW|WS_VISIBLE,
+        10,10,280,210,NULL,NULL,NULL,NULL);
+    RECT client;
+    CHECK(hwnd && GetClientRect(hwnd,&client));
+    IDXGIDevice *dxgi;
+    IDXGIAdapter *adapter;
+    IDXGIFactory *factory;
+    CHECK(ID3D11Device_QueryInterface(device,&IID_IDXGIDevice,(void **)&dxgi)==S_OK);
+    CHECK(IDXGIDevice_GetAdapter(dxgi,&adapter)==S_OK);
+    CHECK(IDXGIAdapter_GetParent(adapter,&IID_IDXGIFactory,(void **)&factory)==S_OK);
+    DXGI_SWAP_CHAIN_DESC desc={.BufferDesc={.Format=DXGI_FORMAT_R8G8B8A8_UNORM},.SampleDesc={1,0},
+        .BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT,.BufferCount=2,.OutputWindow=hwnd,
+        .Windowed=TRUE,.SwapEffect=DXGI_SWAP_EFFECT_DISCARD};
+    IDXGISwapChain *chain;
+    CHECK(IDXGIFactory_CreateSwapChain(factory,(IUnknown *)device,&desc,&chain)==S_OK);
+    IDXGIFactory_Release(factory);
+    IDXGIAdapter_Release(adapter);
+    IDXGIDevice_Release(dxgi);
+    CHECK(IDXGISwapChain_GetDesc(chain,&desc)==S_OK && desc.BufferCount==2 &&
+        desc.BufferDesc.Width==client.right && desc.BufferDesc.Height==client.bottom);
+    ID3D11Texture2D *buffer=(void *)1;
+    CHECK(FAILED(IDXGISwapChain_GetBuffer(chain,1,&IID_ID3D11Texture2D,(void **)&buffer)) && !buffer);
+    CHECK(IDXGISwapChain_GetBuffer(chain,0,&IID_ID3D11Texture2D,(void **)&buffer)==S_OK);
+    CHECK(IDXGISwapChain_ResizeBuffers(chain,0,96,64,DXGI_FORMAT_UNKNOWN,0)==DXGI_ERROR_INVALID_CALL);
+    ID3D11RenderTargetView *view;
+    CHECK(ID3D11Device_CreateRenderTargetView(device,(ID3D11Resource *)buffer,NULL,&view)==S_OK);
+    ID3D11Texture2D_Release(buffer);
+    ID3D11DeviceContext_OMSetRenderTargets(ctx,1,&view,NULL);
+    const FLOAT color[4]={0,1,0,1};
+    ID3D11DeviceContext_ClearRenderTargetView(ctx,view,color);
+    ID3D11RenderTargetView_Release(view);
+    CHECK(IDXGISwapChain_ResizeBuffers(chain,0,96,64,DXGI_FORMAT_UNKNOWN,0)==DXGI_ERROR_INVALID_CALL);
+    ID3D11DeviceContext_OMSetRenderTargets(ctx,0,NULL,NULL);
+    CHECK(FAILED(IDXGISwapChain_ResizeBuffers(chain,0,96,64,DXGI_FORMAT_R32_FLOAT,0)));
+    CHECK(FAILED(IDXGISwapChain_Present(chain,5,0)));
+    CHECK(IDXGISwapChain_Present(chain,1,0)==S_OK);
+    CHECK(IDXGISwapChain_ResizeBuffers(chain,0,96,64,DXGI_FORMAT_UNKNOWN,0)==S_OK);
+    CHECK(IDXGISwapChain_GetDesc(chain,&desc)==S_OK && desc.BufferCount==2 &&
+        desc.BufferDesc.Width==96 && desc.BufferDesc.Height==64 && desc.BufferDesc.Format==DXGI_FORMAT_R8G8B8A8_UNORM);
+    CHECK(IDXGISwapChain_GetBuffer(chain,0,&IID_ID3D11Texture2D,(void **)&buffer)==S_OK);
+    CHECK(ID3D11Device_CreateRenderTargetView(device,(ID3D11Resource *)buffer,NULL,&view)==S_OK);
+    ID3D11Texture2D_Release(buffer);
+    ID3D11DeviceContext_ClearRenderTargetView(ctx,view,color);
+    CHECK(IDXGISwapChain_Present(chain,0,0)==S_OK);
+    UINT presents;
+    CHECK(IDXGISwapChain_GetLastPresentCount(chain,&presents)==S_OK && presents==2);
+    ID3D11RenderTargetView_Release(view);
+    CHECK(IDXGISwapChain_ResizeBuffers(chain,1,0,0,DXGI_FORMAT_B8G8R8A8_UNORM,0)==S_OK);
+    CHECK(IDXGISwapChain_GetDesc(chain,&desc)==S_OK && desc.BufferCount==1 &&
+        desc.BufferDesc.Width==client.right && desc.BufferDesc.Height==client.bottom);
+    CHECK(IDXGISwapChain_Release(chain)==0);
+    DestroyWindow(hwnd);
+}
+
 void start(void)
 {
     HMODULE dll=LoadLibraryA("d3d10.dll");
@@ -51,6 +109,7 @@ void start(void)
     ID3D10Device_ClearState(ten);
     ID3D11DeviceContext_VSGetConstantBuffers(ctx,0,1,&bound);
     CHECK(!bound);
+    check_window(eleven,ctx);
     ID3D11DeviceContext_Release(ctx);
 
     D3D11_TEXTURE2D_DESC td={8,5,1,1,DXGI_FORMAT_B8G8R8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET};
