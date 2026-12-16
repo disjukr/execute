@@ -60,9 +60,42 @@ export function sampleSolo(canvas,rect) {
   };
 }
 
+// Measure copies to the driving window's canvas. Game ticks can be paced
+// and the 100 ms menu probe can miss frames. Neither measures delivery.
+async function measureDrive(call,duration,sleep) {
+  const start=await call("Runtime.evaluate",{expression:`(() => {
+    const canvas=document.querySelector(".execute-window canvas");
+    const ctx=canvas.getContext("2d");
+    const draw=ctx.drawImage;
+    const frames=[];
+    const first=performance.now();
+    ctx.drawImage=function(image,...args) {
+      const result=draw.call(this,image,...args);
+      if (image instanceof ImageBitmap && this.globalCompositeOperation==="copy" && canvas.isConnected)
+        frames.push(performance.now()-first);
+      return result;
+    };
+    window.stopDriveMeter=()=>{
+      const elapsedMs=performance.now()-first;
+      delete ctx.drawImage;
+      delete window.stopDriveMeter;
+      return {elapsedMs,frames,width:canvas.width,height:canvas.height};
+    };
+  })()`});
+  if (start.exceptionDetails) throw Error(start.exceptionDetails.exception?.description);
+  await sleep(duration);
+  const end=await call("Runtime.evaluate",{expression:"window.stopDriveMeter()",returnByValue:true});
+  if (end.exceptionDetails) throw Error(end.exceptionDetails.exception?.description);
+  const {elapsedMs,frames,width,height}=end.result.value;
+  const gaps=frames.slice(1).map((t,i)=>t-frames[i]).sort((a,b)=>a-b);
+  const percentile=q=>gaps[Math.ceil(q*gaps.length)-1] ?? null;
+  return {width,height,elapsedMs,frames:frames.length,fps:1000*frames.length/elapsedMs,
+    medianMs:percentile(0.5),p90Ms:percentile(0.9),worstMs:gaps.at(-1) ?? null};
+}
+
 // Use only ordinary mouse and keyboard events. Retry only while the same
 // control is visible. A slow frame can consume a click before a menu is live.
-export function createSoloDriver(call,capture,report,sleep) {
+export function createSoloDriver(call,capture,report,sleep,driveMs=0) {
   const stages=report.stages={};
   let lastClick=0,stable=0,screen,held=false,previousRoad,pauseClick;
   const key=(key,code,windowsVirtualKeyCode,down)=>call("Input.dispatchKeyEvent",{
@@ -139,7 +172,12 @@ export function createSoloDriver(call,capture,report,sleep) {
       if (stages.accelerating && ms>stages.accelerating && changed>60 && s.timer>200 &&
           s.title>50 && s.wheels>540 && s.distance>3 && s.road.filter((v,i)=>Math.abs(v-previousRoad[i])>38).length>=20) {
         await record("drive",ms);
-        await release();
+        try {
+          if (driveMs) {
+            report.drive=await measureDrive(call,driveMs,sleep);
+            await capture("driven");
+          }
+        } finally { await release(); }
         lastClick=ms;
       }
       return;

@@ -15,7 +15,7 @@ import {targets, apis, compilerFiles, uiFonts} from "../lib/tests/graphics-input
 
 const {values} = parseArgs({options:{interactive:{type:"boolean"},"tm-solo":{type:"boolean"},
   "tm-roundtrip":{type:"boolean"},"tm-real-time":{type:"boolean"},...Object.fromEntries(
-  ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir","tm-frame-ms"].map(name=>[name,{type:"string"}]))}});
+  ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir","tm-frame-ms","tm-drive-ms"].map(name=>[name,{type:"string"}]))}});
 const interactive=!!values.interactive;
 if (interactive && (values.out || values.timeout))
   throw Error("Use --out and --timeout only for automated probes");
@@ -40,6 +40,9 @@ if (frameMs!==undefined && (!solo || !Number.isFinite(frameMs) || frameMs<1 || f
 const limit=solo ? 3600000 : 600000;
 const timeout=Number(values.timeout ?? (solo ? 1500000 : gui ? 120000 : target==="chess" ? 90000 : 30000));
 if (!Number.isInteger(timeout) || timeout<1000 || timeout>limit) throw Error("Expected timeout in ms between 1000 and "+limit);
+const driveMs=Number(values["tm-drive-ms"] ?? 0);
+if (values["tm-drive-ms"]!==undefined && (!solo || interactive || !Number.isInteger(driveMs) || driveMs<1000 || driveMs>=timeout))
+  throw Error("--tm-drive-ms requires automated solo driving for at least 1000 ms and less than the timeout");
 const fonts=values["fonts-dir"];
 const compiler=values["compiler-dir"];
 if (compiler && !api) throw Error("--compiler-dir requires --aio");
@@ -238,7 +241,7 @@ async function run(call) {
   }
   const url=guestUrl();
   const report={target,api,sha256,d3d9FrameBudgetMs:realTime ? false : frameMs ?? (solo ? "auto" : undefined),localCompiler:!!compiler,localFonts:!!fonts,changedSamples:0,longestAnimationMs:0};
-  const driver=solo && createSoloDriver(call,capture,report,sleep);
+  const driver=solo && createSoloDriver(call,capture,report,sleep,driveMs);
   const shell=gui && createAioDriver(click,capture,report);
   if (solo) await call("Emulation.setFocusEmulationEnabled",{enabled:true});
   const expression="("+sample.toString()+")("+(target==="chess")+","+(solo ? sampleSolo.toString() : "false")+","+
@@ -335,6 +338,7 @@ async function run(call) {
     gui ? !!report.restoredMs && report.status==="Exit code 0" :
     solo ? driven : target==="chess" ? !!report.replyMs :
     report.status==="Exit code 0" && clicked && (target==="tm" || (!!api && report.longestAnimationMs>=500));
+  if (driveMs && !(report.drive?.frames>=2)) report.ok=false;
   const json=JSON.stringify(report,null,2);
   if (out) writeFileSync(join(out,label+".json"),json+"\n");
   console.log(json);

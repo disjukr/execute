@@ -364,6 +364,15 @@ scores a lap.
 node dev/graphics-targets.mjs --tm "$game\TmForever.exe" --tm-roundtrip --tm-frame-ms 94 --fonts-dir "$env:SystemRoot\Fonts" --out build/roundtrip
 ```
 
+To measure sustained driving, add `--tm-drive-ms 66000` to either automated
+solo test. After it confirms acceleration and road motion, the driver keeps
+the throttle down without polling pixels. The `drive` section reports copies
+of presented bitmaps to the game canvas per wall second, canvas size, and
+the median, 90th percentile and worst gap between consecutive copies. At
+least two frames must arrive during that interval. The guest clock may run
+slower than wall time. Compare the HUD in the `drive` and `driven` screenshots
+to check how much race time passed.
+
 For hands-on play, use `--interactive`. This opens a separate Chrome app
 window without a debug port. It sends no simulated input and runs until you
 close the window. The guest can use audio. Each launch starts fresh, including
