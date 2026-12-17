@@ -305,6 +305,7 @@ hold alternative providers selected by the runtime.
 | `kernelbase.dll`, `kernelbase-936.dll`, `kernelbase-949.dll`, `kernelbase-950.dll` | Win32 file, thread, locale and resource APIs. The default image uses CP932. The variants use GBK, Korean and Big5 code pages. | `dlls/kernelbase.c` |
 | `ucrtbase.dll` | C runtime, including allocation, strings, conversions, math and process startup. | `dlls` |
 | `user32.dll`, `gdi32.dll` | Windows, messages and input, device contexts, bitmaps, drawing and fonts. | `dlls` |
+| `msimg32.dll` | Forwards alpha blending, transparent bitmap copies and gradient fills to the guest GDI renderer. | `dlls` |
 | `comctl32.dll`, `comdlg32.dll` | Common controls and file dialogs. | `comctl32-capsule`, `file-dialog` |
 | `dwmapi.dll`, `uxtheme.dll` | Window composition attributes, frame metrics and themed controls. | `dlls` |
 | `gdiplus.dll` | GDI+ bitmap, text and drawing operations. | `dlls/gdiplus.c` |

@@ -177,8 +177,7 @@ void start(void)
     HBITMAP target=CreateDIBSection(dc,&info,DIB_RGB_COLORS,(void **)&pixels,NULL,0);
     CHECK(dc && target && SelectObject(dc,target) && pixels,13);
     *pixels=0xff887766;
-    /* Ordinary compact GDI has no AlphaBlend. Even the scoped alpha
-     * provider does not support this selected memory DIB as a destination. */
+    /* The scoped image list provider rejects a selected memory DIB destination. */
     CHECK(!ImageList_Draw(small,0,dc,0,0,ILD_NORMAL) && *pixels==0xff887766 &&
           DeleteDC(dc) && DeleteObject(target),14);
 

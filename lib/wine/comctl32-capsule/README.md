@@ -114,9 +114,9 @@ real compact alpha implementation is independent of those missing peers.
 ## Actual Shell icon drawing on the compact HWND plane
 
 The explicit `--compact-alpha` test uses the same
-`build.mjs ... --alpha-draw` COMCTL PE, but its real compact AlphaBlend
-provider is selected only after the harness proves that the ordinary
-compact GDI cannot bind `GdiAlphaBlend`. No pinned full-Wine handle or
+`build.mjs ... --alpha-draw` COMCTL PE with the restricted image list
+provider. The regular GDI32 also exports `GdiAlphaBlend` and has its own
+window and bitmap tests. No pinned full-Wine handle or
 trap-only dependency is loaded. The earlier Shell, typed operations,
 callback and window-subclass checks execute in this same guest.
 This particular mode does not select the WM_NOTIFY provider.
@@ -138,10 +138,7 @@ checks these fail rather than changing the destination.
 
 
 The separate `--notify-alpha` build and checker explicitly require
-both diagnostic compact providers. They independently prove ordinary
-USER32 cannot bind `SendMessageW` even with valid opted GDI, and
-ordinary GDI32 cannot bind `GdiAlphaBlend` even with valid opted USER.
-Only with both does the actual browser guest run #341 and dispatch
+both diagnostic compact providers. The browser guest runs #341 and dispatches
 both icon paint requests through the same real HWND subclass. The
 eager-import coverage does not change from the WM_NOTIFY-only variant
 (27/30 COMDLG, both direct Notepad ordinals).

@@ -3309,6 +3309,7 @@ BOOL WINAPI BitBlt(HDC dst,int x,int y,int w,int h,HDC src,int sx,int sy,DWORD r
 {
     return StretchBlt(dst,x,y,w,h,src,sx,sy,w,h,rop);
 }
+#include "gdi-images.h"
 #include "gdi-upload-dib.h"
 struct shared_resource_luid {
     UINT global_share;

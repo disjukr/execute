@@ -356,3 +356,6 @@ SwapBuffers @370
 ExecuteWindowFromDC @371
 ExecuteWindowPixelFormat @372
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME
+GdiAlphaBlend @1523
+GdiGradientFill @1585
+GdiTransparentBlt @1620

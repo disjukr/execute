@@ -34,6 +34,13 @@ static void paint_alpha(HWND hwnd)
     pixels[6]=0x80800000u; pixels[7]=0xff0000ffu; pixels[8]=0x5a0f1e3cu; pixels[9]=0xff1e140au;
     pixels[1]=0x00000000u; pixels[2]=0xffaaaaaau; pixels[3]=0xff00ff40u; pixels[4]=0x4028091eu;
 
+#ifdef ORDINARY_GDI
+    const BLENDFUNCTION half={AC_SRC_OVER,0,128,AC_SRC_ALPHA};
+    /* Leave an untouched transparent pixel beside a partially opaque one. */
+    CHECK(GdiAlphaBlend(paint,5,5,2,1,src,1,1,1,1,half) &&
+        BLEND(paint,9,5,1,1,src,1,2),6);
+    CHECK(!BLEND(paint,5,2,4,2,src,2,1) && GetPixel(paint,5,2)==background,7);
+#else
     /* Request crosses opaque row y=4 and transparent row y=5. A whole
      * earlier source pixel would have changed row 4 under partial writes. */
     CHECK(!BLEND(paint,6,4,2,2,src,1,1) && GetPixel(paint,6,4)==background,6);
@@ -49,6 +56,7 @@ static void paint_alpha(HWND hwnd)
     CHECK(SetViewportOrgEx(src,1,0,NULL) && !BLEND(paint,5,2,4,2,src,1,1) &&
         SetViewportOrgEx(src,0,0,NULL),10);
 
+#endif
     HRGN left=CreateRectRgn(1,1,2,3),right=CreateRectRgn(3,1,5,3),clip=CreateRectRgn(0,0,0,0);
     CHECK(left && right && clip && CombineRgn(clip,left,right,RGN_OR)==COMPLEXREGION &&
         SelectClipRgn(paint,clip)==COMPLEXREGION,11);
@@ -58,11 +66,15 @@ static void paint_alpha(HWND hwnd)
     CHECK(GetPixel(paint,1,1)==RGB(213,42,17) && GetPixel(paint,2,1)==background &&
         GetPixel(paint,3,2)==RGB(0,255,64) && GetPixel(paint,4,2)==RGB(167,73,55),14);
 
+#ifdef ORDINARY_GDI
+    CHECK(SelectObject(src,original)==bitmap && DeleteObject(bitmap) && DeleteDC(src),15);
+#else
     /* A compatible bitmap is not admitted as an owned DIB section. */
     HBITMAP compatible=CreateCompatibleBitmap(paint,2,2);
     CHECK(compatible && SelectObject(src,compatible)==bitmap &&
         !BLEND(paint,5,2,1,1,src,0,0) && SelectObject(src,original)==compatible &&
         DeleteObject(compatible) && DeleteObject(bitmap) && DeleteDC(src),15);
+#endif
     CHECK(EndPaint(hwnd,&ps),16);
 }
 
