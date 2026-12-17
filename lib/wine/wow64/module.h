@@ -125,8 +125,10 @@ BOOL WINAPI PortDisableThreadLibraryCalls(HMODULE module)
 }
 FARPROC WINAPI PortGetProcAddress(HMODULE module,LPCSTR name)
 {
-    FARPROC proc=(FARPROC)GuestModule(WOW_MODULE_PROC,(DWORD)module,(DWORD)name,0);
+    DWORD pending=0;
+    FARPROC proc=(FARPROC)GuestModule(WOW_MODULE_PROC,(DWORD)module,(DWORD)name,(DWORD)&pending);
     if (!proc) SetLastError(ERROR_PROC_NOT_FOUND);
+    else if (pending && !attach_modules(module,NULL)) return NULL;
     return proc;
 }
 DWORD WINAPI PortGetModuleFileNameW(HMODULE module,WCHAR *out,DWORD cap)

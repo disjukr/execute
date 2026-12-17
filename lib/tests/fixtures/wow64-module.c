@@ -35,6 +35,7 @@ DWORD __cdecl Probe(DWORD add,DWORD *count)
 }
 #else
 __declspec(dllimport) DWORD __cdecl Probe(DWORD,DWORD *);
+__declspec(dllimport) DWORD __cdecl Relay(void);
 typedef DWORD (__cdecl *probe_t)(DWORD,DWORD *);
 void start(void)
 {
@@ -43,6 +44,8 @@ void start(void)
     HMODULE main=GetModuleHandleA(NULL),original=GetModuleHandleA("WoW-StAtIc");
     char path[MAX_PATH];
     if (main!=(HMODULE)0x400000 || !original || main==original || Probe(2,NULL)!=42) ExitProcess(1);
+    if (Relay()!=GetCurrentProcessId() || GetProcAddress(original,"Cycle") ||
+        GetLastError()!=ERROR_PROC_NOT_FOUND) ExitProcess(24);
     if (!GetModuleFileNameA(original,path,sizeof(path)) || path[0]!='C') ExitProcess(2);
     if (GetModuleFileNameA(original,path,4)!=4 || path[3] || GetLastError()!=ERROR_INSUFFICIENT_BUFFER)
         ExitProcess(3);
@@ -86,6 +89,10 @@ void start(void)
         ExitProcess(20);
     if (LoadLibraryA("wow-reject") || GetLastError()!=ERROR_DLL_INIT_FAILED ||
         GetModuleHandleA("wow-reject")) ExitProcess(12);
+    /* Resolve a new target lazily. Its DllMain must have run by the time
+     * the forwarded function is first called. Both aliases share the DLL. */
+    p=(probe_t)GetProcAddress(original,"Dynamic");
+    if (!p || p(2,NULL)!=42 || (probe_t)GetProcAddress(original,"Ordinal")!=p) ExitProcess(25);
     lib=LoadLibraryW(L"wow-dynamic.dll");
     if (!lib || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN,L"wow-dynamic.dll",&found) ||
         !FreeLibrary(lib) || !FreeLibrary(found) || GetModuleHandleW(L"wow-dynamic")!=lib)
