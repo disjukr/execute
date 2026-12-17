@@ -11,6 +11,8 @@
  * stream, including duplicate slots, and uses this same declaration order. */
 struct shader_uniforms {
     UINT bytes,count;
+    UINT texture_count,sampler_count;
+    UINT textures[16],samplers[16];
     struct { UINT slot,bytes; } range[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT];
 };
 
@@ -37,6 +39,20 @@ static struct shader_uniforms shader_uniforms(const UINT *p,UINT size)
                 result.range[result.count].slot=slot;
                 result.range[result.count++].bytes=rows*16;
                 result.bytes+=rows*16;
+            } else if ((code[j]&2047)==69 && len>=5 &&
+                       (code[j+len-4]&~0xff0u)==0x107006 && code[j+len-2]==0x106000) {
+                /* SAMPLE ends with independent texture and sampler operands.
+                 * Capture only referenced slots, in the compiler's first-use order. */
+                UINT t=code[j+len-3],s=code[j+len-1],k=0;
+                if (t>=D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT ||
+                    s>=D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT) break;
+                while (k<result.texture_count && result.textures[k]!=t) k++;
+                if (k==result.texture_count && k<ARRAYSIZE(result.textures))
+                    result.textures[result.texture_count++]=t;
+                k=0;
+                while (k<result.sampler_count && result.samplers[k]!=s) k++;
+                if (k==result.sampler_count && k<ARRAYSIZE(result.samplers))
+                    result.samplers[result.sampler_count++]=s;
             }
             j+=len;
         }

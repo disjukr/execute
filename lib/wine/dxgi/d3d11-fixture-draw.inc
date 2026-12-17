@@ -34,6 +34,16 @@ static void WINAPI d3d_context_RSSetViewports(ID3D11DeviceContext *iface,UINT co
 }
 
 #ifdef EXECUTE_ATLAS_DRAW
+/* One word describes the sampler for a 2D float texture. A null D3D11
+ * sampler defaults to linear interpolation and clamped coordinates. */
+static UINT pack_sampler(const struct sampler *sampler)
+{
+    if (!sampler) return 0x3315;
+    const D3D11_SAMPLER_DESC *d=&sampler->desc;
+    UINT a=d->Filter==D3D11_FILTER_ANISOTROPIC ? min(16,max(1,d->MaxAnisotropy)) : 1;
+    return (d->Filter&0x15) | (d->AddressU<<8) | (d->AddressV<<12) | ((a-1)<<16);
+}
+
 static BOOL snapshot_uniforms(UINT *out,const struct shader_uniforms *layout,
                               struct fixture_buffer *const *bindings)
 {
@@ -108,7 +118,18 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
     struct fixture_buffer *indices=indexed ? context->index : NULL;
     const UINT step=context->index_format==DXGI_FORMAT_R16_UINT ? 2 : 4;
     const UINT capacity=indices ? (indices->desc.ByteWidth-context->index_offset)/step : 0;
-    struct browser_surface *sampled=indexed ? context->sampled : NULL;
+    const struct shader_uniforms *bindings=ps ? &ps->uniforms : NULL;
+    UINT pairs=bindings ? max(bindings->texture_count,bindings->sampler_count) : 0;
+    struct browser_surface *textures[16]={0};
+    for (UINT j=0;bindings && j<bindings->texture_count;j++) {
+        struct shader_view *srv=context->resources[STAGE_PS][bindings->textures[j]];
+        if (srv) textures[j]=d3d_texture_impl((ID3D11Texture2D *)srv->resource);
+        if (textures[j] && (textures[j]==surface || !textures[j]->resource)) {
+            wined3d_mutex_unlock();
+            d3d_fixture_unsupported();
+        }
+    }
+    struct browser_surface *sampled=indexed && !pairs ? context->sampled : NULL;
     if (indexed && (!indices || first>capacity || count>capacity-first ||
             context->sample_mask!=UINT_MAX || (sampled && (sampled==surface || !sampled->resource)))) {
         wined3d_mutex_unlock();
@@ -150,8 +171,9 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
     const UINT vsize=vs->uniforms.bytes,psize=ps->uniforms.bytes;
     UINT storage[24+128];
     const UINT fixed=indexed ? 24 : 12;
-    const UINT header=fixed+4*(stream_count-1);
-    state|=(stream_count-1)<<8;
+    const UINT texture_offset=fixed+4*(stream_count-1);
+    const UINT header=texture_offset+4*pairs;
+    state|=((stream_count-1)<<8)|(pairs<<12);
     UINT size=header*sizeof(UINT)+vsize+psize;
     D3D11_RECT clip={0,0,surface->desc.Width,surface->desc.Height};
     if (indexed && context->scissoring) {
@@ -224,6 +246,14 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
         if (j) buffer_retain_locked(streams[j].buffer);
         ++streams[j].buffer->submissions;
     }
+    for (UINT j=0;j<pairs;j++) {
+        UINT *entry=packet+texture_offset+4*j;
+        entry[0]=j<bindings->texture_count ? bindings->textures[j] : UINT_MAX;
+        entry[1]=textures[j] ? textures[j]->resource : 0;
+        entry[2]=j<bindings->sampler_count ? bindings->samplers[j] : UINT_MAX;
+        entry[3]=entry[2]!=UINT_MAX ? pack_sampler(context->samplers[STAGE_PS][entry[2]]) : 0;
+        if (textures[j]) surface_retain_locked(textures[j]);
+    }
     request.command=indexed ? GFX_DRAW_INDEXED : GFX_DRAW_GEOMETRY;
     request.bytes=size;
     request.address=(UINT_PTR)packet;
@@ -245,6 +275,7 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
 #ifdef EXECUTE_ATLAS_DRAW
     if (packet!=storage) heap_free(packet);
     if (depth) d3d_dsv_Release(&depth->depth);
+    for (UINT j=0;j<pairs;j++) if (textures[j]) IDXGISurface_Release(&textures[j]->iface);
     wined3d_mutex_lock();
     if (indexed) --indices->submissions;
     for (UINT j=0;j<stream_count;j++) --streams[j].buffer->submissions;

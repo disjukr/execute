@@ -70,8 +70,10 @@ static BOOL blend_supports(const D3D11_BLEND_DESC *desc)
 }
 static BOOL sampler_supports(const D3D11_SAMPLER_DESC *d)
 {
-    return (d->Filter==D3D11_FILTER_MIN_MAG_MIP_POINT || d->Filter==D3D11_FILTER_MIN_MAG_MIP_LINEAR) && d->AddressU==D3D11_TEXTURE_ADDRESS_CLAMP &&
-        d->AddressV==D3D11_TEXTURE_ADDRESS_CLAMP && d->AddressW==D3D11_TEXTURE_ADDRESS_CLAMP;
+    return (!(d->Filter&~0x15u) || d->Filter==D3D11_FILTER_ANISOTROPIC) &&
+        d->AddressU>=D3D11_TEXTURE_ADDRESS_WRAP && d->AddressU<=D3D11_TEXTURE_ADDRESS_CLAMP &&
+        d->AddressV>=D3D11_TEXTURE_ADDRESS_WRAP && d->AddressV<=D3D11_TEXTURE_ADDRESS_CLAMP &&
+        d->AddressW>=D3D11_TEXTURE_ADDRESS_WRAP && d->AddressW<=D3D11_TEXTURE_ADDRESS_CLAMP;
 }
 static BOOL raster_supports(const D3D11_RASTERIZER_DESC *d)
 { return d->FillMode==D3D11_FILL_SOLID && d->CullMode==D3D11_CULL_NONE && !d->MultisampleEnable; }
