@@ -60,8 +60,29 @@ static HRESULT WINAPI d3d_device_CreateShaderResourceView(ID3D11Device *i,ID3D11
     if (!resource || resource->lpVtbl!=(const ID3D11ResourceVtbl *)&d3d_texture_vtbl) return E_INVALIDARG;
     struct browser_surface *s=d3d_texture_impl((ID3D11Texture2D *)resource);
     if (s->device!=d3d_device_impl(i) || !(s->texture_desc.BindFlags&D3D11_BIND_SHADER_RESOURCE)) return E_INVALIDARG;
-    if (desc && (desc->Format!=s->desc.Format || desc->ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D ||
-        desc->Texture2D.MostDetailedMip || (desc->Texture2D.MipLevels!=1 && desc->Texture2D.MipLevels!=UINT_MAX))) return E_INVALIDARG;
+    const UINT levels=s->texture_desc.MipLevels,layers=s->texture_desc.ArraySize;
+    const BOOL cube=!!(s->texture_desc.MiscFlags&D3D11_RESOURCE_MISC_TEXTURECUBE);
+    D3D11_SHADER_RESOURCE_VIEW_DESC view=desc ? *desc : (D3D11_SHADER_RESOURCE_VIEW_DESC){
+        .Format=s->desc.Format,.ViewDimension=cube ? D3D11_SRV_DIMENSION_TEXTURECUBE :
+            layers>1 ? D3D11_SRV_DIMENSION_TEXTURE2DARRAY : D3D11_SRV_DIMENSION_TEXTURE2D,
+        .Texture2DArray={0,levels,0,layers}};
+    if (view.Format==DXGI_FORMAT_UNKNOWN) view.Format=s->desc.Format;
+    if (view.Format!=s->desc.Format || !levels) return E_INVALIDARG;
+    if (view.Texture2D.MipLevels==UINT_MAX) view.Texture2D.MipLevels=levels;
+    if (view.Texture2D.MostDetailedMip || view.Texture2D.MipLevels!=levels) return DXGI_ERROR_UNSUPPORTED;
+    switch (view.ViewDimension) {
+        case D3D11_SRV_DIMENSION_TEXTURE2D:
+            if (layers!=1) return E_INVALIDARG;
+            break;
+        case D3D11_SRV_DIMENSION_TEXTURE2DARRAY:
+            if (view.Texture2DArray.ArraySize==UINT_MAX) view.Texture2DArray.ArraySize=layers;
+            if (view.Texture2DArray.FirstArraySlice || view.Texture2DArray.ArraySize!=layers) return E_INVALIDARG;
+            break;
+        case D3D11_SRV_DIMENSION_TEXTURECUBE:
+            if (!cube || layers!=6) return E_INVALIDARG;
+            break;
+        default: return DXGI_ERROR_UNSUPPORTED;
+    }
     if (!out) return S_FALSE;
     struct shader_view *v=heap_alloc(sizeof(*v));
     if (!v) return E_OUTOFMEMORY;
@@ -69,7 +90,7 @@ static HRESULT WINAPI d3d_device_CreateShaderResourceView(ID3D11Device *i,ID3D11
     v->refs=1;
     v->pins=0;
     v->resource=resource;
-    v->desc=(D3D11_SHADER_RESOURCE_VIEW_DESC){.Format=s->desc.Format,.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D,.Texture2D={0,1}};
+    v->desc=view;
     wined3d_private_store_init(&v->private_store);
     ID3D11Resource_AddRef(resource);
     *out=&v->iface;

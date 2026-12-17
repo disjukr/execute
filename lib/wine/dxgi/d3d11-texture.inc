@@ -7,6 +7,11 @@
 #include <d3d11.h>
 #include "wine-d3d11-texture-shape.inc"
 
+static UINT texture_mip_count(const D3D11_TEXTURE2D_DESC *desc)
+{
+    return desc->MipLevels ? desc->MipLevels : wined3d_log2i(max(desc->Width,desc->Height))+1;
+}
+
 static HRESULT validate_texture2d_leaf(const D3D11_TEXTURE2D_DESC *desc,
         const D3D11_SUBRESOURCE_DATA *initial,UINT *span)
 {
@@ -48,7 +53,7 @@ static HRESULT validate_texture2d_leaf(const D3D11_TEXTURE2D_DESC *desc,
         default: return E_INVALIDARG;
     }
     const UINT max_mips=wined3d_log2i(max(desc->Width,desc->Height))+1;
-    const UINT mips=desc->MipLevels ? desc->MipLevels : max_mips;
+    const UINT mips=texture_mip_count(desc);
     if (mips>max_mips || (desc->SampleDesc.Count>1 && (mips!=1 || initial))) return E_INVALIDARG;
 #ifdef EXECUTE_ATLAS_DRAW
     if (desc->Format==DXGI_FORMAT_D24_UNORM_S8_UINT || desc->Format==DXGI_FORMAT_D32_FLOAT ||
@@ -70,17 +75,26 @@ static HRESULT validate_texture2d_leaf(const D3D11_TEXTURE2D_DESC *desc,
 #ifdef EXECUTE_DXGI_RUNTIME
     render_target |= desc->BindFlags==(D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE);
     sampled=desc->BindFlags==D3D11_BIND_SHADER_RESOURCE;
-    if (sampled) max_edge=GRAPHICS_RENDER_TARGET_MAX_EDGE;
+    if (sampled) {
+        max_edge=GRAPHICS_RENDER_TARGET_MAX_EDGE;
+        valid_color |= desc->Format==DXGI_FORMAT_A8_UNORM && desc->Usage!=D3D11_USAGE_DYNAMIC;
+    }
     valid_color |= (render_target || sampled) && desc->Format==DXGI_FORMAT_R8G8B8A8_UNORM;
 #endif
     if (!initial && render_target) max_edge=GRAPHICS_RENDER_TARGET_MAX_EDGE;
 #endif
-    if (desc->Width>max_edge || desc->Height>max_edge || mips!=1 || desc->ArraySize!=1 ||
+    const BOOL sampled_chain=sampled && desc->Usage!=D3D11_USAGE_DYNAMIC;
+    if ((desc->MiscFlags&D3D11_RESOURCE_MISC_TEXTURECUBE) && (desc->Width!=desc->Height || desc->ArraySize%6))
+        return E_INVALIDARG;
+    if (desc->Width>max_edge || desc->Height>max_edge ||
+        (!sampled_chain && (mips!=1 || desc->ArraySize!=1)) || desc->ArraySize>256 ||
+        (UINT64)desc->Width*desc->Height*desc->ArraySize>16777216 ||
         !valid_color || desc->SampleDesc.Count!=1 ||
         desc->SampleDesc.Quality ||
         (desc->Usage!=D3D11_USAGE_DEFAULT && !(sampled &&
             (desc->Usage==D3D11_USAGE_IMMUTABLE || desc->Usage==D3D11_USAGE_DYNAMIC))) ||
-        (desc->CPUAccessFlags && desc->Usage!=D3D11_USAGE_DYNAMIC) || desc->MiscFlags ||
+        (desc->CPUAccessFlags && desc->Usage!=D3D11_USAGE_DYNAMIC) ||
+        (desc->MiscFlags && !(sampled_chain && desc->MiscFlags==D3D11_RESOURCE_MISC_TEXTURECUBE)) ||
 #ifdef EXECUTE_D3D11_RTV_FIXTURE
         (desc->BindFlags && !render_target && !sampled)
 #else
@@ -91,12 +105,37 @@ static HRESULT validate_texture2d_leaf(const D3D11_TEXTURE2D_DESC *desc,
     *span=0;
     if (initial)
     {
-        if (!initial->pSysMem || initial->SysMemPitch<desc->Width*4) return E_INVALIDARG;
-        const UINT64 size=(UINT64)(desc->Height-1)*initial->SysMemPitch+desc->Width*4;
-        if (size>(sampled ? (UINT64)max_edge*max_edge*4 : 65536)) return E_INVALIDARG;
-        *span=(UINT)size;
+        const UINT pixel=desc->Format==DXGI_FORMAT_A8_UNORM ? 1 : 4;
+        for (UINT i=0;i<desc->ArraySize*mips;i++) {
+            const UINT w=max(1,desc->Width>>(i%mips)),h=max(1,desc->Height>>(i%mips));
+            if (!initial[i].pSysMem || initial[i].SysMemPitch<w*pixel) return E_INVALIDARG;
+            const UINT64 size=(UINT64)(h-1)*initial[i].SysMemPitch+w*pixel;
+            if (size>(sampled ? (UINT64)max_edge*max_edge*4 : 65536)) return E_INVALIDARG;
+            if (!i) *span=(UINT)size;
+        }
     }
     return S_OK;
+}
+
+/* GFX_UPLOAD keeps the original pitched source for RGBA/BGRA. D3D A8
+ * samples as (0,0,0,a), so expand only that format before submission. */
+static HRESULT upload_texture_level(struct browser_surface *surface,UINT index,UINT w,UINT h,
+                                    const void *data,UINT pitch)
+{
+    UINT *rgba=NULL;
+    if (surface->desc.Format==DXGI_FORMAT_A8_UNORM) {
+        if (!(rgba=heap_alloc(w*h*4))) return E_OUTOFMEMORY;
+        for (UINT y=0;y<h;y++) {
+            const BYTE *row=(const BYTE *)data+(SIZE_T)y*pitch;
+            for (UINT x=0;x<w;x++) rgba[y*w+x]=(UINT)row[x]<<24;
+        }
+        data=rgba;
+        pitch=w*4;
+    }
+    UINT status=gfx_call((struct gfx_request){GFX_UPLOAD,surface->resource,w|(index<<16),h,
+        pitch,(h-1)*pitch+w*4,(UINT_PTR)data});
+    heap_free(rgba);
+    return bridge_status(status);
 }
 
 HRESULT WINAPI ExecuteDxgiUploadD3D11Texture2D(IDXGIDevice *device,IDXGISurface *texture,
@@ -113,11 +152,14 @@ HRESULT WINAPI ExecuteDxgiUploadD3D11Texture2D(IDXGIDevice *device,IDXGISurface 
         if (InterlockedCompareExchange(&surface->busy,2,0)) hr=DXGI_ERROR_INVALID_CALL;
         else
         {
-            const UINT status=gfx_call((struct gfx_request){GFX_UPLOAD,surface->resource,desc->Width,desc->Height,
-                source->SysMemPitch,span,(UINT64)(UINT_PTR)source->pSysMem});
-            if (!status) surface->uploaded=TRUE;
+            const UINT mips=texture_mip_count(desc);
+            for (UINT i=0;i<desc->ArraySize*mips;i++) {
+                UINT w=max(1,desc->Width>>(i%mips)),h=max(1,desc->Height>>(i%mips));
+                hr=upload_texture_level(surface,i,w,h,source[i].pSysMem,source[i].SysMemPitch);
+                if (FAILED(hr)) break;
+            }
+            if (SUCCEEDED(hr)) surface->uploaded=TRUE;
             InterlockedExchange(&surface->busy,0);
-            hr=bridge_status(status);
         }
     }
     IDXGISurface_Release(texture);
@@ -139,7 +181,7 @@ HRESULT WINAPI ExecuteDxgiCreateD3D11Texture2D(IDXGIDevice *device,const D3D11_T
     const DXGI_SURFACE_DESC native_desc={desc->Width,desc->Height,desc->Format,desc->SampleDesc};
     IDXGISurface *surface=NULL;
     if (FAILED(hr=create_surface_texture(device,&native_desc,desc->Usage==D3D11_USAGE_DYNAMIC,
-            !!(desc->BindFlags&D3D11_BIND_RENDER_TARGET),FALSE,&surface))) return hr;
+            !!(desc->BindFlags&D3D11_BIND_RENDER_TARGET),FALSE,texture_mip_count(desc),desc->ArraySize,&surface))) return hr;
     if (initial && FAILED(hr=ExecuteDxgiUploadD3D11Texture2D(device,surface,desc,initial)))
     {
         IDXGISurface_Release(surface);

@@ -200,17 +200,6 @@ static HRESULT WINAPI d3d_device_CreateTexture2D(ID3D11Device *iface,const D3D11
         if (hr==S_OK) d3d_texture_impl(*out)->texture_desc.Format=desc->Format;
         return hr;
     }
-    if (desc && desc->Format==DXGI_FORMAT_A8_UNORM && desc->BindFlags==D3D11_BIND_SHADER_RESOURCE &&
-        desc->Usage==D3D11_USAGE_DEFAULT && !initial) {
-        D3D11_TEXTURE2D_DESC storage=*desc;
-        storage.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
-        hr=d3d_device_CreateTexture2D(iface,&storage,NULL,out);
-        if (hr==S_OK) {
-            struct browser_surface *s=d3d_texture_impl(*out);
-            s->texture_desc.Format=s->desc.Format=desc->Format;
-        }
-        return hr;
-    }
     if (desc && (desc->Format==DXGI_FORMAT_A8_UNORM || desc->Format==DXGI_FORMAT_B8G8R8X8_UNORM) &&
         !desc->MiscFlags && !initial &&
         desc->BindFlags==(D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE)) {
@@ -261,7 +250,7 @@ static HRESULT WINAPI d3d_device_CreateTexture2D(ID3D11Device *iface,const D3D11
             desc->MiscFlags || (!writable && desc->CPUAccessFlags!=D3D11_CPU_ACCESS_READ)) return DXGI_ERROR_UNSUPPORTED;
         if (!out) return S_FALSE;
         const DXGI_SURFACE_DESC native_desc={desc->Width,desc->Height,desc->Format,desc->SampleDesc};
-        hr=create_surface_texture(&d3d_device_impl(iface)->iface,&native_desc,writable,FALSE,TRUE,&surface);
+        hr=create_surface_texture(&d3d_device_impl(iface)->iface,&native_desc,writable,FALSE,TRUE,1,1,&surface);
     }
     else
 #endif
@@ -269,7 +258,7 @@ static HRESULT WINAPI d3d_device_CreateTexture2D(ID3D11Device *iface,const D3D11
     if (hr!=S_OK) return hr;
     struct browser_surface *impl=surface_impl(surface);
     impl->texture_desc=*desc;
-    impl->texture_desc.MipLevels=1;
+    impl->texture_desc.MipLevels=texture_mip_count(desc);
     impl->texture_iface.lpVtbl=&d3d_texture_vtbl;
     D10_INIT(impl->ten,Texture2D);
 #ifdef EXECUTE_DXGI_RUNTIME
@@ -286,17 +275,18 @@ static BOOL update_buffer(ID3D11DeviceContext *,ID3D11Resource *,const D3D11_BOX
 /* The caller owns the destination's busy flag. A full sampled upload can
  * borrow the mapped bytes directly, including row padding. Partial boxes
  * and A8 need an origin and tightly packed, four-channel GPU storage. */
-static BOOL upload_texture_rows(struct browser_surface *surface,UINT left,UINT top,
+static BOOL upload_texture_rows(struct browser_surface *surface,UINT index,UINT left,UINT top,
                                 UINT width,UINT height,const BYTE *src,UINT row_pitch)
 {
     const BOOL alpha=surface->desc.Format==DXGI_FORMAT_A8_UNORM;
     const UINT pitch=width*4;
     if (!width || !height || !src || row_pitch<(alpha ? width : pitch)) return FALSE;
-    if (!alpha && width==surface->desc.Width && height==surface->desc.Height &&
+    const UINT level=index%surface->texture_desc.MipLevels;
+    if (!left && !top && width==max(1,surface->desc.Width>>level) && height==max(1,surface->desc.Height>>level) &&
         surface->texture_desc.BindFlags==D3D11_BIND_SHADER_RESOURCE) {
-        UINT64 size=(UINT64)(height-1)*row_pitch+pitch;
+        UINT64 size=(UINT64)(height-1)*row_pitch+(alpha ? width : pitch);
         if (size<=(UINT64)GRAPHICS_RENDER_TARGET_MAX_EDGE*GRAPHICS_RENDER_TARGET_MAX_EDGE*4)
-            return !gfx_call((struct gfx_request){GFX_UPLOAD,surface->resource,width,height,row_pitch,(UINT)size,(UINT_PTR)src});
+            return SUCCEEDED(upload_texture_level(surface,index,width,height,src,row_pitch));
     }
     const UINT rows=(65536-16)/pitch;
     if (!rows) return FALSE;
@@ -305,7 +295,7 @@ static BOOL upload_texture_rows(struct browser_surface *surface,UINT left,UINT t
     BOOL ok=TRUE;
     for (UINT y=0;y<height;y+=rows) {
         UINT n=min(rows,height-y);
-        packet[0]=left; packet[1]=top+y; packet[2]=width; packet[3]=n;
+        packet[0]=left|(index<<16); packet[1]=top+y; packet[2]=width; packet[3]=n;
         for (UINT j=0;j<n;j++) {
             const BYTE *row=src+(SIZE_T)(y+j)*row_pitch;
             UINT *dst=packet+4+j*width;
@@ -327,10 +317,11 @@ static void WINAPI d3d_context_UpdateSubresource(ID3D11DeviceContext *iface,ID3D
 #ifdef EXECUTE_ATLAS_DRAW
     if (!index && update_buffer(iface,resource,box,bytes)) return;
 #endif
-    if (!resource || resource->lpVtbl!=(const ID3D11ResourceVtbl *)&d3d_texture_vtbl || index)
+    if (!resource || resource->lpVtbl!=(const ID3D11ResourceVtbl *)&d3d_texture_vtbl)
         d3d_fixture_unsupported();
     struct browser_surface *surface=d3d_texture_impl((ID3D11Texture2D *)resource);
-    if (surface->device!=d3d_context_impl(iface)->device) d3d_fixture_unsupported();
+    if (surface->device!=d3d_context_impl(iface)->device ||
+        index>=surface->texture_desc.MipLevels*surface->texture_desc.ArraySize) d3d_fixture_unsupported();
 #ifdef EXECUTE_DXGI_RUNTIME
     if (surface->atlas) {
         UINT width=surface->desc.Width,height=surface->desc.Height;
@@ -349,11 +340,12 @@ static void WINAPI d3d_context_UpdateSubresource(ID3D11DeviceContext *iface,ID3D
         return;
     }
     if (surface->resource && (surface->texture_desc.BindFlags&(D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE))) {
-        UINT width=surface->desc.Width,height=surface->desc.Height;
+        const UINT level=index%surface->texture_desc.MipLevels;
+        UINT width=max(1,surface->desc.Width>>level),height=max(1,surface->desc.Height>>level);
         D3D11_BOX a=box ? *box : (D3D11_BOX){0,0,0,width,height,1};
         if (a.left>=a.right || a.top>=a.bottom || a.right>width || a.bottom>height ||
             a.front || a.back!=1 || InterlockedCompareExchange(&surface->busy,2,0)) return;
-        if (upload_texture_rows(surface,a.left,a.top,a.right-a.left,a.bottom-a.top,bytes,row_pitch))
+        if (upload_texture_rows(surface,index,a.left,a.top,a.right-a.left,a.bottom-a.top,bytes,row_pitch))
             surface->uploaded=TRUE;
         InterlockedExchange(&surface->busy,0);
         return;
@@ -456,7 +448,7 @@ static void d3d_context_copy(ID3D11DeviceContext *iface,ID3D11Resource *destinat
                 dst->uploaded=TRUE;
             } else if (src->staging && dst->resource && !dst->readback) {
                 UINT pixel=dst->desc.Format==DXGI_FORMAT_A8_UNORM ? 1 : 4;
-                if (upload_texture_rows(dst,dst_x,dst_y,region.width,region.height,
+                if (upload_texture_rows(dst,0,dst_x,dst_y,region.width,region.height,
                         src->staging+(SIZE_T)region.src_y*src->pitch+region.src_x*pixel,src->pitch))
                     dst->uploaded=TRUE;
             } else

@@ -473,7 +473,8 @@ static const IDXGISurfaceVtbl surface_vtbl={
 #endif
 };
 
-static HRESULT create_surface_texture(IDXGIDevice *iface,const DXGI_SURFACE_DESC *desc,BOOL staged,BOOL render_target,BOOL readback,IDXGISurface **out)
+static HRESULT create_surface_texture(IDXGIDevice *iface,const DXGI_SURFACE_DESC *desc,BOOL staged,BOOL render_target,BOOL readback,
+        UINT levels,UINT layers,IDXGISurface **out)
 {
     struct browser_surface *surface=heap_alloc(sizeof(*surface));
     if (!surface) return E_OUTOFMEMORY;
@@ -489,9 +490,12 @@ static HRESULT create_surface_texture(IDXGIDevice *iface,const DXGI_SURFACE_DESC
         (desc->Format==DXGI_FORMAT_D24_UNORM_S8_UINT || desc->Format==DXGI_FORMAT_D32_FLOAT ||
          desc->Format==DXGI_FORMAT_D32_FLOAT_S8X24_UINT) ? GFX_ALLOCATE_DEPTH :
         render_target ? GFX_ALLOCATE_TARGET : GFX_ALLOCATE,.width=desc->Width,.height=desc->Height,
-        /* Allocation carries a typed DXGI format selector in the pitch word. */
-        .pitch=desc->Format==DXGI_FORMAT_R8G8B8A8_UNORM || desc->Format==DXGI_FORMAT_D32_FLOAT ||
-            desc->Format==DXGI_FORMAT_D32_FLOAT_S8X24_UINT ? desc->Format : 0});
+        /* Sampled resources use bits 8..15 and 16..23 for the maximum
+         * mip and layer indices. Other allocations leave both at zero. */
+        .pitch=((layers-1)<<16) | ((levels-1)<<8) |
+            (desc->Format==DXGI_FORMAT_A8_UNORM ? DXGI_FORMAT_R8G8B8A8_UNORM :
+             desc->Format==DXGI_FORMAT_R8G8B8A8_UNORM || desc->Format==DXGI_FORMAT_D32_FLOAT ||
+             desc->Format==DXGI_FORMAT_D32_FLOAT_S8X24_UINT ? desc->Format : 0)});
     if ((!resource && !(staged && readback)) || resource>0x7fffffffu)
     {
         heap_free(surface->staging);
@@ -527,7 +531,7 @@ static HRESULT WINAPI device_surface(IDXGIDevice *iface,const DXGI_SURFACE_DESC 
     if (count!=1 || shared || desc->Format!=DXGI_FORMAT_B8G8R8A8_UNORM || desc->SampleDesc.Count!=1 ||
         desc->SampleDesc.Quality || usage!=DXGI_CPU_ACCESS_DYNAMIC || desc->Width>128 || desc->Height>128)
         return DXGI_ERROR_UNSUPPORTED;
-    return create_surface_texture(iface,desc,TRUE,FALSE,FALSE,out);
+    return create_surface_texture(iface,desc,TRUE,FALSE,FALSE,1,1,out);
 }
 
 #if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_COM_FIXTURE)
