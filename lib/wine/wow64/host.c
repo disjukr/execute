@@ -245,6 +245,8 @@ S(WTSFreeMemoryExW) { return free_processes32(a,"WTSFreeMemoryExW"); }
 S(GetAdaptersInfo) { return a[1] ? ERROR_NO_DATA : ERROR_INVALID_PARAMETER; }
 /* The version resource block is byte-for-byte identical across PE32 and
  * PE32+. Only VerQueryValue's output pointer changes width. */
+S(VerLanguageNameA) { return VerLanguageNameA(a[0],P(1),a[2]); }
+S(VerLanguageNameW) { return VerLanguageNameW(a[0],P(1),a[2]); }
 S(GetFileVersionInfoSizeW) {
     DWORD (WINAPI *size)(LPCWSTR,DWORD *)=(void *)native_export(L"version.dll","GetFileVersionInfoSizeW");
     return size ? size(P(0),P(1)) : 0;

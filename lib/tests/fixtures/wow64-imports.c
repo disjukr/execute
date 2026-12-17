@@ -50,6 +50,15 @@ void start(void)
         case 'v': {
             HMODULE version=LoadLibraryW(L"C:\\Windows\\SYSTEM32\\version.dll");
             if (!version || !GetProcAddress(version,"GetFileVersionInfoW")) ExitProcess(8);
+            DWORD (WINAPI *wide)(DWORD,WCHAR *,DWORD)=(void *)GetProcAddress(version,"VerLanguageNameW");
+            DWORD (WINAPI *ansi)(DWORD,char *,DWORD)=(void *)GetProcAddress(version,"VerLanguageNameA");
+            WCHAR w[64];
+            char a[64];
+            DWORD count=GetLocaleInfoW(0x412,LOCALE_SENGLANGUAGE,NULL,0);
+            if (!wide || !ansi || !count || count>64 ||
+                wide(0x412,w,64)!=count || w[0]!='K' || w[count-1] ||
+                !ansi(0x409,a,64) || a[0]!='E' || ansi(0x409,a,1) ||
+                GetLastError()!=ERROR_INSUFFICIENT_BUFFER) ExitProcess(9);
             FreeLibrary(version);
             ExitProcess(42);
         }
