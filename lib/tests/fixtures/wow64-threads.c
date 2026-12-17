@@ -15,6 +15,7 @@ static void WINAPI destroy_slot(void *value)
 struct context {
     DWORD parent,index,teb,child,started;
     HANDLE event;
+    HMODULE late,child_module;
     CRITICAL_SECTION lock;
     LONG stage;
 };
@@ -44,6 +45,12 @@ static DWORD WINAPI worker(void *param)
     EnterCriticalSection(&ctx->lock);
     if (ctx->stage!=2 || TlsGetValue(ctx->index)!=ctx) return 14;
     LeaveCriticalSection(&ctx->lock);
+    /* This worker was already running when the parent loaded the DLL. */
+    if (GetModuleHandleW(L"version")!=ctx->late ||
+        !GetProcAddress(ctx->late,"GetFileVersionInfoW") ||
+        LoadLibraryW(L"version.dll")!=ctx->late || !FreeLibrary(ctx->late)) return 37;
+    ctx->child_module=LoadLibraryW(L"shlwapi.dll");
+    if (!ctx->child_module) return 38;
     return 42;
 }
 static DWORD WINAPI quit(void *arg)
@@ -103,10 +110,14 @@ void start(void)
     if (WaitForSingleObject(ctx.event,5000)!=WAIT_OBJECT_0) {
         ExitProcess(GetExitCodeThread(t,&code) && code!=STILL_ACTIVE ? code : 4);
     }
-    if (InterlockedIncrement(&ctx.stage)!=2) ExitProcess(5);
+    ctx.late=LoadLibraryW(L"version.dll");
+    if (!ctx.late || InterlockedIncrement(&ctx.stage)!=2) ExitProcess(5);
     LeaveCriticalSection(&ctx.lock);
     if (WaitForSingleObject(t,5000)!=WAIT_OBJECT_0 || !GetExitCodeThread(t,&code) || code!=42)
         ExitProcess(6);
+    if (GetModuleHandleW(L"shlwapi.dll")!=ctx.child_module ||
+        !GetProcAddress(ctx.child_module,"PathCombineW") || !FreeLibrary(ctx.child_module) ||
+        !FreeLibrary(ctx.late) || GetModuleHandleW(L"version.dll")) ExitProcess(39);
     if (TlsGetValue(ctx.index)!=(void *)1 || !TlsFree(ctx.index)) ExitProcess(7);
     if (destructors!=1 || (DWORD)FlsGetValue(fls)!=ctx.parent ||
         !FlsFree(fls) || destructors!=2 || FlsFree(fls) || GetLastError()!=ERROR_INVALID_PARAMETER)

@@ -123,7 +123,7 @@ try {
       ['user32.dll','kernelbase.dll','gdi32.dll'];
     if (name==='wow64-network.exe') extra.push('i386-ws2_32.dll','i386-msvcrt.dll');
     if (name.startsWith('winsock-')) extra.push('ws2_32.dll','wsock32.dll','ucrtbase.dll');
-    if (name==='wow64-threads.exe') extra.push('i386-winmm.dll','i386-version.dll','i386-advapi32.dll','i386-wtsapi32.dll','wtsapi32.dll');
+    if (name==='wow64-threads.exe') extra.push('i386-winmm.dll','i386-version.dll','i386-advapi32.dll','i386-wtsapi32.dll','wtsapi32.dll','i386-shlwapi.dll');
     if (name==='wow64-d3d9.exe') extra.push('i386-d3d9.dll','i386-msvcrt.dll');
     if (name==='wow64-dsound.exe') extra.push('i386-dsound.dll');
     if (name==='wow64-openal.exe') extra.push('i386-openal32.dll');
