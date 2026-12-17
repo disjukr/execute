@@ -297,7 +297,6 @@ static HWND create_control_a(DWORD ex,LPCSTR cls,LPCSTR label,DWORD style,int x,
 #define CreateWindowExW create_control_w
 #define CreateWindowExA create_control_a
 #define SendMessageW control_proc
-#define MulDiv(a,b,c) (((a)*(b))/(c))
 #define SetLastError RtlSetLastWin32Error
 #undef GetWindowLongPtrA
 #define GetWindowLongPtrA(h,index) (lookup_control(h)->id)

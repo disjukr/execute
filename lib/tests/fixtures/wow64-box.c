@@ -9,6 +9,23 @@ void start(void)
     if (!station || !desktop || (HANDLE)station==(HANDLE)desktop || InSendMessage() ||
         !GetUserObjectInformationW(station,UOI_FLAGS,&flags,sizeof(flags),&size) ||
         size!=sizeof(flags) || !(flags.dwFlags&WSF_VISIBLE)) ExitProcess(6);
+    HMONITOR primary=MonitorFromPoint((POINT){0,0},MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO info={.cbSize=sizeof(info)};
+    RECT ansi,wide;
+    if (!primary || !GetMonitorInfoW(primary,&info) || !(info.dwFlags&MONITORINFOF_PRIMARY) ||
+        !SystemParametersInfoA(SPI_GETWORKAREA,0,&ansi,0) ||
+        !SystemParametersInfoW(SPI_GETWORKAREA,0,&wide,0) ||
+        ansi.left!=wide.left || ansi.top!=wide.top || ansi.right!=wide.right || ansi.bottom!=wide.bottom ||
+        ansi.right!=info.rcWork.right || ansi.bottom!=info.rcWork.bottom ||
+        ansi.right<=ansi.left || ansi.bottom<=ansi.top || ansi.bottom>GetSystemMetrics(SM_CYSCREEN)) ExitProcess(8);
+    struct { HIGHCONTRASTW contrast; DWORD guard; } hc={{sizeof(HIGHCONTRASTW),1,(WCHAR *)1},42};
+    NONCLIENTMETRICSA metrics;
+    metrics.cbSize=sizeof(metrics);
+    if (!SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc.contrast),&hc.contrast,0) ||
+        hc.guard!=42 || hc.contrast.dwFlags || hc.contrast.lpszDefaultScheme ||
+        !SystemParametersInfoA(SPI_GETNONCLIENTMETRICS,sizeof(metrics),&metrics,0) ||
+        metrics.iCaptionHeight<=0 || !metrics.lfCaptionFont.lfHeight ||
+        !GetDpiForSystem() || GetSystemMetricsForDpi(SM_CXICON,192)!=64) ExitProcess(9);
     UINT atom=RegisterWindowMessageW(L"Wow64 test");
     if (atom<0xc000 || atom!=RegisterWindowMessageA("Wow64 test") ||
         atom!=RegisterClipboardFormatW(L"Wow64 test")) ExitProcess(1);

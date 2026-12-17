@@ -1,8 +1,7 @@
 DWORD DisplayTicks(void);
 BOOL GuestDisplaySettings(LPCWSTR,DWORD,DEVMODEW *);
-HMONITOR GuestMonitor(LONG,LONG,DWORD);
 BOOL WINAPI EnumDisplaySettingsW(LPCWSTR name,DWORD mode,DEVMODEW *dm) {return GuestDisplaySettings(name,mode,dm);}
-HMONITOR WINAPI MonitorFromPoint(POINT p,DWORD flags) {return GuestMonitor(p.x,p.y,flags);}
+#include "wine-sysparams32.inc"
 UINT GuestMapKey(UINT,UINT);
 int GuestKeyboardType(int);
 UINT WINAPI MapVirtualKeyW(UINT key,UINT mode) {return GuestMapKey(key,mode);}

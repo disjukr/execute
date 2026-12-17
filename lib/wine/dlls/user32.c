@@ -21,6 +21,7 @@ ULONG_PTR GuestWindowProperty(HWND hwnd,LPCWSTR key,HANDLE value,UINT action);
 #define NtUserGetProp(hwnd,key) ((HANDLE)GuestWindowProperty(hwnd,key,NULL,WINDOW_PROPERTY_GET))
 #define NtUserSetProp(hwnd,key,value) ((BOOL)GuestWindowProperty(hwnd,key,value,WINDOW_PROPERTY_SET))
 #define NtUserRemoveProp(hwnd,key) ((HANDLE)GuestWindowProperty(hwnd,key,NULL,WINDOW_PROPERTY_REMOVE))
+#endif
 ULONG_PTR GuestMonitor(ULONG_PTR first,ULONG_PTR second,UINT operation);
 #define NtUserMonitorFromRect(rect,flags) ((HMONITOR)GuestMonitor((ULONG_PTR)(rect),flags,GUEST_MONITOR_FROM_RECT))
 static HMONITOR NtUserMonitorFromWindow(HWND hwnd,DWORD flags)
@@ -34,7 +35,6 @@ static HMONITOR NtUserMonitorFromWindow(HWND hwnd,DWORD flags)
     return NtUserMonitorFromRect(&rect,flags);
 }
 #define NtUserGetMonitorInfo(monitor,info) ((BOOL)GuestMonitor((ULONG_PTR)(monitor),(ULONG_PTR)(info),GUEST_MONITOR_GET_INFO))
-#endif
 void SurfacePresent(HWND,void *,SIZE_T);
 #ifdef EXECUTE_USER32_WINE_GDI_WINDOW_FIXTURE
 #include "user32-wine-gdi-window.h"
@@ -414,12 +414,18 @@ BOOL WINAPI ScreenToClient(HWND hwnd,POINT *pt)
     return WindowGeometry(hwnd,WINDOW_GEOMETRY_SCREEN_TO_CLIENT,pt,GUEST_DESKTOP_DPI);
 }
 
+#endif
 ULONG_PTR ReadDpi(ULONG_PTR identity,unsigned op);
 
 UINT WINAPI GetDpiForWindow(HWND hwnd)
 {
     return ReadDpi((ULONG_PTR)hwnd,WINDOW_DPI_VALUE);
 }
+UINT WINAPI GetDpiForSystem(void)
+{
+    return GUEST_DESKTOP_DPI;
+}
+#ifdef _WIN64
 /* The guest desktop and its non-client driver already use one shared DPI.
  * There is no separate system-DPI bitmap to scale on this desktop. */
 BOOL WINAPI EnableNonClientDpiScaling(HWND hwnd)
@@ -462,6 +468,8 @@ BOOL WINAPI SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT context)
     return TRUE;
 }
 
+#endif
+
 /* Wine win32u/sysparams.c enumerates a snapshot and invokes callbacks
  * after releasing its display lock. The browser desktop has one monitor.
  * Its display DCs expose their visible region through GetClipBox. */
@@ -478,6 +486,7 @@ BOOL WINAPI EnumDisplayMonitors(HDC dc,LPCRECT clip,MONITORENUMPROC proc,LPARAM 
     if (clip && !IntersectRect(&bounds,&bounds,clip)) return TRUE;
     return proc(monitor,dc,&bounds,data);
 }
+#ifdef _WIN64
 #include "user32-clipboard.h"
 
 BOOL WINAPI ExecuteOleDropTransport(HWND hwnd, UINT action, unsigned *packet)
@@ -503,11 +512,6 @@ DPI_AWARENESS_CONTEXT WINAPI SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT 
     if (!previous) SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
     return (DPI_AWARENESS_CONTEXT)(UINT_PTR)previous;
 }
-UINT WINAPI GetDpiForSystem(void)
-{
-    return GUEST_DESKTOP_DPI;
-}
-
 /* Windows USER32 ordinal 2557 normalizes both DPI contexts before mapping
  * the point. The guest has one work area at one DPI, including monitor-aware
  * contexts whose descriptor carries no fixed DPI. */
@@ -820,7 +824,6 @@ int WINAPI GetSystemMetrics(int index)
     }
 }
 
-#ifdef _WIN64
 int WINAPI GetSystemMetricsForDpi(int index,UINT dpi)
 {
     if (!dpi || dpi>INT_MAX) {
@@ -855,7 +858,6 @@ int WINAPI GetSystemMetricsForDpi(int index,UINT dpi)
         return 0;
     }
 }
-#endif
 
 static struct display_menu_item *find_item(HMENU m,UINT id,UINT flags)
 {
@@ -3356,6 +3358,7 @@ LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
     return DefWindowProcW(hwnd,msg,w,l);
 }
 
+#include "user32-system-parameters.h"
 #ifndef _WIN64
 #include "../wow64/window-api.h"
 #else
@@ -3366,7 +3369,6 @@ LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #include "user32-ansi.h"
 #include "user32-keyboard-layout.h"
 #include "user32-keyboard.h"
-#include "user32-system-parameters.h"
 #include "user32-win-event.h"
 #include "user32-scroll.h"
 #include "user32-icon-info.h"

@@ -852,10 +852,13 @@ S(GuestDisplaySettings) {
     BOOL (WINAPI *fn)(LPCWSTR,DWORD,DEVMODEW *)=(void *)native_export(L"user32.dll","EnumDisplaySettingsW");
     return fn && fn(P(0),a[1],P(2));
 }
-S(GuestMonitor) {
-    HMONITOR (WINAPI *fn)(POINT,DWORD)=(void *)native_export(L"user32.dll","MonitorFromPoint");
-    return fn ? HandleToULong(fn((POINT){a[0],a[1]},a[2])) : 0;
-}
+ULONG_PTR GuestMonitor(ULONG_PTR,ULONG_PTR,UINT);
+ULONG_PTR ReadDpi(ULONG_PTR,UINT);
+S(GuestMonitor) { return GuestMonitor(a[0],a[1],a[2]); }
+S(ReadDpi) { return ReadDpi(a[0],a[1]); }
+S(GuestSystemFont) { return GetObjectW(GetStockObject(SYSTEM_FONT),sizeof(LOGFONTW),P(0)); }
+S(GetClipBox) { return GetClipBox(H(0),P(1)); }
+S(MulDiv) { return MulDiv(a[0],a[1],a[2]); }
 S(GuestMapKey) {
     UINT (WINAPI *map)(UINT,UINT)=(void *)native_export(L"user32.dll","MapVirtualKeyW");
     return map ? map(a[0],a[1]) : 0;

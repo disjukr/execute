@@ -1,6 +1,18 @@
 /* Wine win32u/sysparams.c default twip values and supported DPI queries.
  * Use the compact desktop's logical system font and menu/caption geometry. */
+#ifdef _WIN64
 __declspec(dllimport) void WINAPI copy_system_parameter(void *, const void *, SIZE_T) __asm__("RtlCopyMemory");
+static int GuestSystemFont(LOGFONTW *font)
+{
+    return GetObjectW(GetStockObject(SYSTEM_FONT),sizeof(*font),font);
+}
+#else
+int GuestSystemFont(LOGFONTW *);
+static void copy_system_parameter(BYTE *dest, const BYTE *source, SIZE_T n)
+{
+    while (n--) *dest++=*source++;
+}
+#endif
 
 BOOL WINAPI SystemParametersInfoForDpi(UINT action, UINT val, void *out, UINT flags, UINT dpi)
 {
@@ -13,7 +25,7 @@ BOOL WINAPI SystemParametersInfoForDpi(UINT action, UINT val, void *out, UINT fl
     }
     if (!dpi) dpi=GetDpiForSystem();
     LOGFONTW font;
-    if (GetObjectW(GetStockObject(SYSTEM_FONT),sizeof(font),&font)!=sizeof(font)) return FALSE;
+    if (GuestSystemFont(&font)!=sizeof(font)) return FALSE;
     font.lfHeight=MulDiv(font.lfHeight,dpi,GUEST_DESKTOP_DPI);
     font.lfWidth=MulDiv(font.lfWidth,dpi,GUEST_DESKTOP_DPI);
 
@@ -54,7 +66,7 @@ BOOL WINAPI SystemParametersInfoForDpi(UINT action, UINT val, void *out, UINT fl
         .lfMessageFont=font,
     };
     value.lfCaptionFont.lfWeight=FW_BOLD;
-    copy_system_parameter(metrics,&value,size);
+    copy_system_parameter((BYTE *)metrics,(const BYTE *)&value,size);
     return TRUE;
 }
 
