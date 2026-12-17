@@ -121,6 +121,11 @@ static void check_context(ID3D11Device *device,ID3D11DeviceContext *ctx)
     CHECK(!held && !slots[0] && !got && mask==0xffffffff && saved[1]==1 && !n);
 }
 
+static DWORD WINAPI present_on_thread(void *arg)
+{
+    return IDXGISwapChain_Present((IDXGISwapChain *)arg,0,0);
+}
+
 static void check_window(ID3D11Device *device,ID3D11DeviceContext *ctx)
 {
     WNDCLASSW wc={.lpfnWndProc=DefWindowProcW,.lpszClassName=L"ExecuteDxgiResize"};
@@ -145,6 +150,13 @@ static void check_window(ID3D11Device *device,ID3D11DeviceContext *ctx)
     IDXGIDevice_Release(dxgi);
     CHECK(IDXGISwapChain_GetDesc(chain,&desc)==S_OK && desc.BufferCount==2 &&
         desc.BufferDesc.Width==client.right && desc.BufferDesc.Height==client.bottom);
+    DXGI_MODE_DESC mode={.Width=376,.Height=204,.Format=desc.BufferDesc.Format};
+    CHECK(IDXGISwapChain_ResizeTarget(chain,NULL)==DXGI_ERROR_INVALID_CALL);
+    CHECK(IDXGISwapChain_ResizeTarget(chain,&mode)==S_OK);
+    CHECK(GetClientRect(hwnd,&client) && client.right==376 && client.bottom==204);
+    DXGI_SWAP_CHAIN_DESC unchanged;
+    CHECK(IDXGISwapChain_GetDesc(chain,&unchanged)==S_OK &&
+        unchanged.BufferDesc.Width==desc.BufferDesc.Width && unchanged.BufferDesc.Height==desc.BufferDesc.Height);
     ID3D11Texture2D *buffer=(void *)1;
     CHECK(FAILED(IDXGISwapChain_GetBuffer(chain,1,&IID_ID3D11Texture2D,(void **)&buffer)) && !buffer);
     CHECK(IDXGISwapChain_GetBuffer(chain,0,&IID_ID3D11Texture2D,(void **)&buffer)==S_OK);
@@ -175,7 +187,11 @@ static void check_window(ID3D11Device *device,ID3D11DeviceContext *ctx)
     CHECK(ID3D11Device_CreateRenderTargetView(device,(ID3D11Resource *)buffer,NULL,&view)==S_OK);
     ID3D11Texture2D_Release(buffer);
     ID3D11DeviceContext_ClearRenderTargetView(ctx,view,color);
-    CHECK(IDXGISwapChain_Present(chain,0,0)==S_OK);
+    HANDLE thread=CreateThread(NULL,0,present_on_thread,chain,0,NULL);
+    DWORD code;
+    CHECK(thread && WaitForSingleObject(thread,5000)==WAIT_OBJECT_0);
+    CHECK(GetExitCodeThread(thread,&code) && code==S_OK);
+    CloseHandle(thread);
     UINT presents;
     CHECK(IDXGISwapChain_GetLastPresentCount(chain,&presents)==S_OK && presents==2);
     ID3D11RenderTargetView_Release(view);

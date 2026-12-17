@@ -236,7 +236,27 @@ static HRESULT STDMETHODCALLTYPE window_swapchain_ResizeBuffers(IDXGISwapChain *
 }
 static HRESULT STDMETHODCALLTYPE window_swapchain_ResizeTarget(IDXGISwapChain *iface,const DXGI_MODE_DESC *desc)
 {
+#ifdef EXECUTE_DXGI_RUNTIME
+    /* Wine wined3d_swapchain_state_resize_target, windowed path. The target
+     * mode specifies the client area. Leave the back buffer alone until the
+     * application calls ResizeBuffers, which can happen from WM_SIZE. */
+    if (!desc || desc->Width>INT_MAX || desc->Height>INT_MAX) return DXGI_ERROR_INVALID_CALL;
+    HWND hwnd=window_swapchain_impl(iface)->desc.OutputWindow;
+    HMODULE user=GetModuleHandleW(L"user32.dll");
+    if (!user) return DXGI_ERROR_INVALID_CALL;
+    LONG (WINAPI *get_long)(HWND,INT)=(void *)GetProcAddress(user,"GetWindowLongW");
+    BOOL (WINAPI *adjust)(RECT *,DWORD,BOOL,DWORD)=(void *)GetProcAddress(user,"AdjustWindowRectEx");
+    BOOL (WINAPI *get_rect)(HWND,RECT *)=(void *)GetProcAddress(user,"GetWindowRect");
+    BOOL (WINAPI *move)(HWND,int,int,int,int,BOOL)=(void *)GetProcAddress(user,"MoveWindow");
+    if (!get_long || !adjust || !get_rect || !move) return DXGI_ERROR_UNSUPPORTED;
+    RECT original,area={0,0,desc->Width,desc->Height};
+    if (!adjust(&area,get_long(hwnd,GWL_STYLE),FALSE,get_long(hwnd,GWL_EXSTYLE)) ||
+        !get_rect(hwnd,&original)) return DXGI_ERROR_INVALID_CALL;
+    return move(hwnd,original.left,original.top,area.right-area.left,area.bottom-area.top,TRUE) ?
+        S_OK : DXGI_ERROR_INVALID_CALL;
+#else
     return DXGI_ERROR_UNSUPPORTED;
+#endif
 }
 static HRESULT STDMETHODCALLTYPE window_swapchain_GetContainingOutput(IDXGISwapChain *iface,IDXGIOutput **out)
 {
