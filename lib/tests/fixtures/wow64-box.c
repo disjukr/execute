@@ -9,6 +9,9 @@ void start(void)
     if (!station || !desktop || (HANDLE)station==(HANDLE)desktop || InSendMessage() ||
         !GetUserObjectInformationW(station,UOI_FLAGS,&flags,sizeof(flags),&size) ||
         size!=sizeof(flags) || !(flags.dwFlags&WSF_VISIBLE)) ExitProcess(6);
+    if (!SetProcessDPIAware() || !IsProcessDPIAware() ||
+        GetAwarenessFromDpiAwarenessContext(GetThreadDpiAwarenessContext())!=DPI_AWARENESS_SYSTEM_AWARE)
+        ExitProcess(10);
     HMONITOR primary=MonitorFromPoint((POINT){0,0},MONITOR_DEFAULTTOPRIMARY);
     MONITORINFO info={.cbSize=sizeof(info)};
     RECT ansi,wide;

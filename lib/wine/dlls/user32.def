@@ -397,3 +397,5 @@ UnregisterDeviceNotification @373
 ClipCursor @374
 GetClipCursor @375
 SetCursorPos @376
+SetProcessDPIAware @377
+IsProcessDPIAware @378

@@ -425,7 +425,6 @@ UINT WINAPI GetDpiForSystem(void)
 {
     return GUEST_DESKTOP_DPI;
 }
-#ifdef _WIN64
 /* The guest desktop and its non-client driver already use one shared DPI.
  * There is no separate system-DPI bitmap to scale on this desktop. */
 BOOL WINAPI EnableNonClientDpiScaling(HWND hwnd)
@@ -451,7 +450,9 @@ DPI_AWARENESS_CONTEXT WINAPI GetDpiAwarenessContextForProcess(HANDLE process)
     return (DPI_AWARENESS_CONTEXT)ReadDpi((ULONG_PTR)process,WINDOW_DPI_PROCESS_CONTEXT);
 }
 #define system_dpi GUEST_DESKTOP_DPI
+#define NtUserSetProcessDpiAwarenessContext(value,flags) SetProcessDpiAwarenessContext((DPI_AWARENESS_CONTEXT)(UINT_PTR)(value))
 #include "wine-user32-dpi.inc"
+#undef NtUserSetProcessDpiAwarenessContext
 #undef system_dpi
 
 BOOL WINAPI SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT context)
@@ -468,7 +469,6 @@ BOOL WINAPI SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT context)
     return TRUE;
 }
 
-#endif
 
 /* Wine win32u/sysparams.c enumerates a snapshot and invokes callbacks
  * after releasing its display lock. The browser desktop has one monitor.
@@ -494,6 +494,7 @@ BOOL WINAPI ExecuteOleDropTransport(HWND hwnd, UINT action, unsigned *packet)
     return GuiRequest(hwnd,GUI_OLE_TEXT_DROP,action,packet)!=0;
 }
 #include "user32-scroll-state.h"
+#endif
 
 DPI_AWARENESS_CONTEXT WINAPI GetThreadDpiAwarenessContext(void)
 {
@@ -512,6 +513,7 @@ DPI_AWARENESS_CONTEXT WINAPI SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT 
     if (!previous) SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
     return (DPI_AWARENESS_CONTEXT)(UINT_PTR)previous;
 }
+#ifdef _WIN64
 /* Windows USER32 ordinal 2557 normalizes both DPI contexts before mapping
  * the point. The guest has one work area at one DPI, including monitor-aware
  * contexts whose descriptor carries no fixed DPI. */

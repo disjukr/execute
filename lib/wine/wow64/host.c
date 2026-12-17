@@ -855,7 +855,7 @@ S(GuestDisplaySettings) {
 ULONG_PTR GuestMonitor(ULONG_PTR,ULONG_PTR,UINT);
 ULONG_PTR ReadDpi(ULONG_PTR,UINT);
 S(GuestMonitor) { return GuestMonitor(a[0],a[1],a[2]); }
-S(ReadDpi) { return ReadDpi(a[0],a[1]); }
+S(ReadDpi) { return ReadDpi((ULONG_PTR)LongToHandle(a[0]),a[1]); }
 S(GuestSystemFont) { return GetObjectW(GetStockObject(SYSTEM_FONT),sizeof(LOGFONTW),P(0)); }
 S(GetClipBox) { return GetClipBox(H(0),P(1)); }
 S(MulDiv) { return MulDiv(a[0],a[1],a[2]); }
