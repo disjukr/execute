@@ -54,6 +54,31 @@ static HMODULE get_module_ansi(const char *name,BOOL load,DWORD flags)
 }
 HMODULE WINAPI PortGetModuleHandleA(LPCSTR name) { return get_module_ansi(name,FALSE,0); }
 HMODULE WINAPI PortGetModuleHandleW(LPCWSTR name) { return get_module(name,FALSE,0); }
+BOOL WINAPI PortGetModuleHandleExW(DWORD flags,LPCWSTR name,HMODULE *out)
+{
+    if (out) *out=NULL;
+    const DWORD ref_flags=GET_MODULE_HANDLE_EX_FLAG_PIN|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+    if (!out || (flags&~(ref_flags|GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS)) ||
+        (flags&ref_flags)==ref_flags) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    *out=(HMODULE)GuestModule(WOW_MODULE_FIND_EX,flags,(DWORD)name,0);
+    if (*out) return TRUE;
+    SetLastError(ERROR_MOD_NOT_FOUND);
+    return FALSE;
+}
+BOOL WINAPI PortGetModuleHandleExA(DWORD flags,LPCSTR name,HMODULE *out)
+{
+    WCHAR wide[MAX_PATH];
+    if (!name || (flags&GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS))
+        return PortGetModuleHandleExW(flags,(const WCHAR *)name,out);
+    if (!MultiByteToWideChar(CP_ACP,0,name,-1,wide,MAX_PATH)) {
+        if (out) *out=NULL;
+        return FALSE;
+    }
+    return PortGetModuleHandleExW(flags,wide,out);
+}
 HMODULE WINAPI PortLoadLibraryExA(LPCSTR name,HANDLE reserved,DWORD flags)
 {
     if (reserved) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }

@@ -59,8 +59,26 @@ void start(void)
         if (!FreeLibrary(lib) || detaches || GetModuleHandleA("wow-dynamic")!=lib) ExitProcess(10);
         if (!FreeLibrary(lib) || detaches!=1 || GetModuleHandleA("wow-dynamic")) ExitProcess(11);
     }
+    HMODULE found;
+    p=(probe_t)GetProcAddress(original,"Probe");
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            (LPCSTR)p,&found) || found!=original) ExitProcess(17);
+    if (GetModuleHandleExW(0,L"wow-dynamic",&found) || found || GetLastError()!=ERROR_MOD_NOT_FOUND)
+        ExitProcess(18);
+    if (!GetModuleHandleExW(0,NULL,&found) || found!=main ||
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           NULL,&found) || found || GetLastError()!=ERROR_INVALID_PARAMETER)
+        ExitProcess(19);
+    HMODULE lib=LoadLibraryW(L"wow-dynamic.dll");
+    if (!lib || !GetModuleHandleExA(0,"wow-dynamic",&found) || found!=lib || !FreeLibrary(lib) ||
+        GetModuleHandleA("wow-dynamic")!=lib || !FreeLibrary(found) || GetModuleHandleA("wow-dynamic"))
+        ExitProcess(20);
     if (LoadLibraryA("wow-reject") || GetLastError()!=ERROR_DLL_INIT_FAILED ||
         GetModuleHandleA("wow-reject")) ExitProcess(12);
+    lib=LoadLibraryW(L"wow-dynamic.dll");
+    if (!lib || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN,L"wow-dynamic.dll",&found) ||
+        !FreeLibrary(lib) || !FreeLibrary(found) || GetModuleHandleW(L"wow-dynamic")!=lib)
+        ExitProcess(21);
     ExitProcess(42);
 }
 #endif
