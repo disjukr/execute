@@ -1,4 +1,41 @@
 #include <windows.h>
+#include <stddef.h>
+#include <delayloadhandler.h>
+
+struct delay_image {
+    HMODULE module;
+    IMAGE_THUNK_DATA iat[2],names[2];
+    char library[16];
+    struct { WORD hint; char symbol[24]; } api;
+};
+
+static void *WINAPI missing(ULONG reason,DELAYLOAD_INFO *info)
+{
+    if (reason!=DELAYLOAD_GPA_FAILURE || info->Size!=sizeof(*info) ||
+        !info->TargetModuleBase || info->TargetApiDescriptor.ImportDescribedByName ||
+        info->TargetApiDescriptor.Description.Ordinal!=0xffff ||
+        info->LastError!=0xc0000138) ExitProcess(13);
+    return (void *)42;
+}
+
+static void delay(void)
+{
+    void *(WINAPI *resolve)(void *,PCIMAGE_DELAYLOAD_DESCRIPTOR,PDELAYLOAD_FAILURE_DLL_CALLBACK,
+        void *,PIMAGE_THUNK_DATA,ULONG)=(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"),"ResolveDelayLoadedAPI");
+    static struct delay_image image={.library="kernel32.dll",.api={0,"GetTickCount"}};
+    IMAGE_DELAYLOAD_DESCRIPTOR desc={.DllNameRVA=offsetof(struct delay_image,library),
+        .ModuleHandleRVA=offsetof(struct delay_image,module),.ImportAddressTableRVA=offsetof(struct delay_image,iat),
+        .ImportNameTableRVA=offsetof(struct delay_image,names)};
+    image.names[0].u1.AddressOfData=offsetof(struct delay_image,api);
+    image.names[1].u1.Ordinal=IMAGE_ORDINAL_FLAG|0xffff;
+    void *proc=resolve ? resolve(&image,&desc,missing,NULL,image.iat,0) : NULL;
+    if (!proc || !image.module || proc!=(void *)GetProcAddress(image.module,"GetTickCount") ||
+        (ULONG_PTR)proc!=image.iat[0].u1.Function) ExitProcess(14);
+    if (resolve(&image,&desc,missing,NULL,image.iat+1,0)!=(void *)42 || image.iat[1].u1.Function)
+        ExitProcess(15);
+    FreeLibrary(image.module);
+}
+
 __declspec(dllimport) void * WINAPI Direct3DCreate9(UINT);
 
 void start(void)
@@ -17,6 +54,7 @@ void start(void)
             ExitProcess(42);
         }
         case 's': {
+            delay();
             HMODULE lib=LoadLibraryW(L"api-ms-win-core-synch-l1-2-0.dll");
             if (lib!=GetModuleHandleW(L"kernel32.dll") || !GetProcAddress(lib,"Sleep")) ExitProcess(5);
             FreeLibrary(lib);

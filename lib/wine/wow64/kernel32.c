@@ -89,6 +89,11 @@ _Static_assert(sizeof(SLIST_HEADER)==8,"SLIST_HEADER32");
 #define RtlEncodePointer EncodePointer
 #define RtlDecodePointer DecodePointer
 #include "wine-vectored32.inc"
+
+#define EXCEPTION_WINE_STUB 0x80000100
+#define get_rva(base,offset) ((void *)((BYTE *)(base)+(offset)))
+#include "wine-delay32.inc"
+#undef get_rva
 #undef RtlEncodePointer
 #undef RtlDecodePointer
 #undef RtlAllocateHeap
