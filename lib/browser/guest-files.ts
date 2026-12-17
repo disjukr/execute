@@ -26,11 +26,11 @@ type Request =
       mode: number;
     }
   | { op: "fileBeginRead"; handle: number; count: number; offset?: number; seek?: boolean;
-      readAhead?: { cursor: BigInt64Array; bytes: Uint8Array } }
+      readAhead?: { cursor: BigInt64Array; bytes: Uint8Array }; position?: BigInt64Array }
   | { op: "fileWrite"; handle: number; bytes: Uint8Array }
   | { op: "fileClose"; handle: number }
-  | { op: "fileGetPosition"; handle: number }
-  | { op: "fileSetPosition"; handle: number; length: number }
+  | { op: "fileGetPosition"; handle: number; position?: BigInt64Array }
+  | { op: "fileSetPosition"; handle: number; length: number; position?: BigInt64Array }
   | { op: "fileGetSize"; handle: number; withLinkCount?: boolean }
   | { op: "fileSetEof"; handle: number; length: number };
 
@@ -92,13 +92,24 @@ interface FileState {
   handles: Set<OpenFile>;
 }
 
-// Only the current worker can advance this snapshot cursor locally. A
+// Only the current worker can advance the file position locally. A
 // competing operation takes it back atomically, so a racing ReadFile either
 // consumed its full range before us or must ask the provider for a new one.
 function reclaimCursor(file: OpenFile) {
   if (!file.readCursor) return;
   file.offset=Number(Atomics.exchange(file.readCursor,0,-1n));
   file.readCursor=undefined;
+}
+
+// A synchronous reader can seek locally even if another handle may change
+// the file. Only the position is shared. Each read still checks locks and
+// obtains current bytes from the provider, which can grant a separate
+// immutable window instead. Any competing operation revokes either grant.
+function grantPosition(file: OpenFile, cursor?: BigInt64Array) {
+  if (!cursor || file.readCursor || file.asynchronous || file.access !== 1 ||
+      !(cursor instanceof BigInt64Array) || cursor.length !== 1 ||
+      !(cursor.buffer instanceof SharedArrayBuffer)) return;
+  if (Atomics.compareExchange(cursor,0,-1n,BigInt(file.offset))===-1n) file.readCursor=cursor;
 }
 
 function conflicts(state: FileState, owner: OpenFile | undefined, start: bigint, end: bigint,
@@ -522,11 +533,13 @@ export function guestFiles(fs: ExecuteFileSystem) {
           return { status: 0 };
         }
         if (q.op === "fileGetPosition") {
+          grantPosition(file,q.position);
           return { status: 0, values: [file.offset >>> 0, Math.floor(file.offset / 0x100000000)] };
         }
         if (q.op === "fileSetPosition") {
           if (!Number.isSafeInteger(q.length) || q.length < 0) return { status: INVALID_PARAMETER };
           file.offset = q.length;
+          grantPosition(file,q.position);
           return { status: 0 };
         }
         if (q.op === "fileGetSize") {
@@ -627,6 +640,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
           // on a synchronous handle updates the shared cursor atomically.
           if (q.offset === undefined || (q.seek && !file.asynchronous && chunk.length))
             file.offset = start + chunk.length;
+          if (q.offset===undefined && handles.has(file.id)) grantPosition(file,q.position);
           return { status: 0, bytes: chunk };
         }
         const contents = file.snapshot ?? await fs.readFile(path);
