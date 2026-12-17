@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <share.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <wchar.h>
 #include <wctype.h>
 #include <errno.h>
@@ -109,6 +110,35 @@ static void check_metadata(void)
           GetFileAttributesW(alias)==INVALID_FILE_ATTRIBUTES,43);
 }
 
+static void check_legacy_stream_lock(void)
+{
+    /* MinGW's legacy stdio wrappers lock dynamically opened streams via
+     * the critical section following the public MSVCRT FILE. */
+    struct legacy_file {
+        char *ptr;
+        int count;
+        char *base;
+        int flags, descriptor, ch, size;
+        char *name;
+        CRITICAL_SECTION lock;
+    };
+    _Static_assert(offsetof(struct legacy_file,lock)==48,"AMD64 FILE layout");
+    FILE *stream=fopen("C:\\Fixture\\legacy.log","w");
+    struct legacy_file *view=(struct legacy_file *)stream;
+    CHECK(stream && view->descriptor>=3 && view->descriptor==_o__fileno(stream),74);
+    CHECK(view->lock.LockCount==-1 && TryEnterCriticalSection(&view->lock),75);
+    _lock_file(stream);
+    CHECK(view->lock.RecursionCount==2 && emit(stream,"log %d\n",12)==7,76);
+    _unlock_file(stream);
+    CHECK(view->lock.RecursionCount==1 && !fflush(stream),77);
+    LeaveCriticalSection(&view->lock);
+    CHECK(!fclose(stream),78);
+    char bytes[8];
+    stream=fopen("C:\\Fixture\\legacy.log","rb");
+    CHECK(stream && fread(bytes,1,sizeof(bytes),stream)==8 && !fclose(stream) &&
+          bytes[0]=='l' && bytes[4]=='1' && bytes[5]=='2' && bytes[6]=='\r' && bytes[7]=='\n',79);
+}
+
 static void check_text_files(void)
 {
     static const WCHAR path[]=L"C:\\Fixture\\mixed.dat";
@@ -185,6 +215,7 @@ void WINAPI start(void)
     check_spell_exports();
     stream=_fsopen("C:\\Fixture\\data.bin","rt",_SH_DENYNO);
     CHECK(stream && fgetc(stream)=='a' && !fclose(stream),21);
+    check_legacy_stream_lock();
     check_text_files();
     HANDLE raw=CreateFileW(L"C:\\Fixture\\data.bin",GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
     CHECK(raw!=INVALID_HANDLE_VALUE && SetStdHandle(STD_INPUT_HANDLE,raw),22);

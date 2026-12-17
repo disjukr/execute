@@ -10,6 +10,9 @@ CHROME=chromium node lib/tests/ucrtbase-package/check-file.mjs BUILD
 The file regression drives a writable in-memory host provider through the
 ordinary Chromium broker. It checks buffered files, byte and wide-character
 pushback, formatted output, positions, and an attached standard input handle.
+It opens a stream through `msvcrt!fopen`, enters the critical section after
+the 48-byte AMD64 `FILE`, and verifies that formatted output and
+`_lock_file` share the same recursive lock.
 The test also reopens a binary header for text append, reads across CRLF
 boundaries and verifies Ctrl+Z, byte offsets, descriptor mode changes and
 text-mode pipes. Wide text uses the current single-byte CRT locale. Unicode

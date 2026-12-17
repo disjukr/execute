@@ -8,12 +8,19 @@
 #define CRT_IOLBF 0x40
 #define CRT_IONBF 4
 
+/* Wine's msvcrt/file.c places the critical section immediately after FILE.
+ * Legacy clients can enter it directly before calling a stdio function. */
+#define LEGACY_FILE_FIELDS \
+    char *_ptr; \
+    int _cnt; \
+    char *_base; \
+    int _flag, _file, _charbuf, _bufsiz; \
+    char *_tmpfname
+struct legacy_iobuf { LEGACY_FILE_FIELDS; };
 typedef struct compact_file {
-    char *_ptr, *_base;
-    int _cnt, _flag, _file, _charbuf, _bufsiz;
-    char *_tmpfname;
-    struct compact_file *next;
+    LEGACY_FILE_FIELDS;
     CRITICAL_SECTION lock;
+    struct compact_file *next;
     HANDLE handle;
     BYTE mode;
     BYTE direction;
@@ -26,6 +33,9 @@ typedef struct compact_file {
     BOOL descriptor_only;
     HANDLE child;
 } compact_file;
+#undef LEGACY_FILE_FIELDS
+_Static_assert(sizeof(struct legacy_iobuf)==48 && offsetof(struct legacy_iobuf,_file)==28,"MSVCRT FILE ABI");
+_Static_assert(offsetof(compact_file,lock)==sizeof(struct legacy_iobuf),"MSVCRT file_crit ABI");
 
 enum { crt_can_read=1, crt_can_write=2, crt_file_eof=8, crt_file_error=16 };
 enum { crt_idle, crt_reading, crt_writing };
@@ -42,14 +52,6 @@ static compact_file crt_standard[3]={
  * with the older headers computes stdout and stderr by pointer arithmetic.
  * Keep the bookkeeping in the same compact streams used by __acrt_iob_func.
  * A zero _cnt routes inline getc/putc to the CRT instead of a stale buffer. */
-struct legacy_iobuf {
-    char *_ptr;
-    int _cnt;
-    char *_base;
-    int _flag,_file,_charbuf,_bufsiz;
-    char *_tmpfname;
-};
-_Static_assert(sizeof(struct legacy_iobuf)==48 && offsetof(struct legacy_iobuf,_file)==28,"MSVCRT FILE ABI");
 static struct legacy_iobuf legacy_iob[3]={
     {._file=0,._flag=crt_can_read},
     {._file=1,._flag=crt_can_write},
