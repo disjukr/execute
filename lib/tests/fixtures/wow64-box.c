@@ -1,5 +1,15 @@
 #include <windows.h>
 
+static unsigned disabled,restored,canceled;
+static LRESULT CALLBACK owner_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
+{
+    if (msg==WM_CANCELMODE) canceled++;
+    if (msg==WM_ENABLE) {
+        if (wp) restored++; else disabled++;
+    }
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+
 void start(void)
 {
     HMODULE gdi=LoadLibraryW(L"gdi32.dll");
@@ -86,9 +96,16 @@ void start(void)
     if (!GetSysColor(COLOR_WINDOW) || !GetSysColorBrush(COLOR_WINDOW)) ExitProcess(2);
     UINT_PTR id=SetTimer(NULL,0,1000,NULL);
     if (!id || !KillTimer(NULL,id) || KillTimer(NULL,id)) ExitProcess(3);
-    if (MessageBoxA(NULL,"Continue?","WoW64 question",MB_YESNO|MB_DEFBUTTON2)!=IDNO)
+    WNDCLASSW wc={.lpfnWndProc=owner_proc,.hInstance=GetModuleHandleW(NULL),.lpszClassName=L"GuestBoxOwner"};
+    if (!RegisterClassW(&wc)) ExitProcess(21);
+    HWND owner=CreateWindowExW(0,wc.lpszClassName,L"",WS_POPUP,0,0,2,2,NULL,NULL,wc.hInstance,NULL);
+    if (!owner) ExitProcess(22);
+    if (MessageBoxA(owner,"Continue?","WoW64 question",MB_YESNO|MB_DEFBUTTON2)!=IDNO)
         ExitProcess(4);
+    if (canceled!=1 || disabled!=1 || restored!=1 || !IsWindowEnabled(owner)) ExitProcess(23);
     if (MessageBoxW(NULL,L"Unicode \x2603",L"WoW64",MB_OK|MB_TASKMODAL)!=IDOK)
         ExitProcess(5);
+    if (canceled!=2 || disabled!=2 || restored!=2 || !IsWindowEnabled(owner) || !DestroyWindow(owner))
+        ExitProcess(24);
     ExitProcess(42);
 }

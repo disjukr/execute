@@ -1062,10 +1062,6 @@ __declspec(dllimport) NTSTATUS WINAPI RtlUnicodeToMultiByteN(char *,ULONG,ULONG 
 S(WindowQuery) { return WindowQuery(H(0),a[1],a[2]); }
 S(GetUserClassName) { return GetUserClassName(H(0),P(1),a[2]); }
 S(GuestUnicodeToMultiByteN) { return RtlUnicodeToMultiByteN(P(0),a[1],P(2),P(3),a[4]); }
-S(GuestMessageBox) {
-    int (WINAPI *message)(HWND,LPCWSTR,LPCWSTR,UINT)=(void *)native_export(L"user32.dll","MessageBoxW");
-    return message ? message(H(0),P(1),P(2),a[3]) : 0;
-}
 __declspec(dllimport) HBRUSH WINAPI ExecuteSystemColorBrush(UINT,COLORREF);
 S(GuestColorBrush) { return HandleToULong(ExecuteSystemColorBrush(a[0],a[1])); }
 S(RegisterUserAtom) { return RegisterUserAtom(P(0)); }

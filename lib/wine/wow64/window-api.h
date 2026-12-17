@@ -64,11 +64,6 @@ HCURSOR WINAPI LoadCursorW(HINSTANCE instance,LPCWSTR name)
     return instance ? (HCURSOR)FindResourceW(instance,name,(LPCWSTR)RT_GROUP_CURSOR) : (HCURSOR)name;
 }
 
-INT GuestMessageBox(HWND,LPCWSTR,LPCWSTR,UINT);
-INT WINAPI MessageBoxW(HWND owner,LPCWSTR text,LPCWSTR title,UINT type)
-{
-    return GuestMessageBox(owner,text,title,type);
-}
 static WCHAR *box_string(LPCSTR text)
 {
     if (!text) return NULL;

@@ -53,8 +53,10 @@ INT WINAPI MessageBoxW(HWND owner, LPCWSTR text, LPCWSTR title, UINT type)
         SetLastError(ERROR_NOT_SUPPORTED);
         return 0;
     }
-    const struct { LPCWSTR text,title; } args={text,title};
-    return run_modal_box(owner,GUI_MESSAGE_BOX,type,&args);
+    /* GuiRequest reads two 64-bit guest addresses on both architectures.
+     * Owner callbacks must run in the calling application's USER32. */
+    const ULONGLONG args[2]={(ULONG_PTR)text,(ULONG_PTR)title};
+    return run_modal_box(owner,GUI_MESSAGE_BOX,type,args);
 }
 
 INT WINAPI ExecuteTaskDialogPanel(HWND owner, const void *args)
