@@ -56,6 +56,38 @@ static void check_dynamic_texture(ID3D11Device *device,ID3D11DeviceContext *ctx)
     CHECK(FAILED(ID3D11Device_CreateTexture2D(device,&desc,NULL,&texture)) && !texture);
 }
 
+/* A glyph atlas can be sampled without being a render target. Make sure
+ * boxed updates respect both the destination origin and padded input rows. */
+static void check_sampled_update(ID3D11Device *device,ID3D11DeviceContext *ctx)
+{
+    D3D11_TEXTURE2D_DESC desc={8,4,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,
+        D3D11_BIND_SHADER_RESOURCE};
+    static const UINT empty[32]={0};
+    D3D11_SUBRESOURCE_DATA data={empty,32,0};
+    ID3D11Texture2D *texture,*stage;
+    CHECK(ID3D11Device_CreateTexture2D(device,&desc,&data,&texture)==S_OK);
+    const D3D11_BOX box={3,1,0,5,3,1};
+    const UINT pixels[]={0xff010203,0xff040506,0xdeadbeef,0xff070809,0xff0a0b0c};
+    ID3D11DeviceContext_UpdateSubresource(ctx,(ID3D11Resource *)texture,0,&box,pixels,12,0);
+    desc.Usage=D3D11_USAGE_STAGING;
+    desc.BindFlags=0;
+    desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    CHECK(ID3D11Device_CreateTexture2D(device,&desc,NULL,&stage)==S_OK);
+    ID3D11DeviceContext_CopyResource(ctx,(ID3D11Resource *)stage,(ID3D11Resource *)texture);
+    D3D11_MAPPED_SUBRESOURCE map;
+    CHECK(ID3D11DeviceContext_Map(ctx,(ID3D11Resource *)stage,0,D3D11_MAP_READ,0,&map)==S_OK);
+    for (UINT y=0;y<desc.Height;y++) {
+        const UINT *row=(const UINT *)((BYTE *)map.pData+y*map.RowPitch);
+        for (UINT x=0;x<desc.Width;x++) {
+            UINT expected=x>=3 && x<5 && y>=1 && y<3 ? pixels[(y-1)*3+x-3] : 0;
+            CHECK(row[x]==expected);
+        }
+    }
+    ID3D11DeviceContext_Unmap(ctx,(ID3D11Resource *)stage,0);
+    CHECK(!ID3D11Texture2D_Release(stage));
+    CHECK(!ID3D11Texture2D_Release(texture));
+}
+
 static void check_context(ID3D11Device *device,ID3D11DeviceContext *ctx)
 {
     D3D11_BUFFER_DESC bd={6,D3D11_USAGE_DYNAMIC,D3D11_BIND_INDEX_BUFFER,D3D11_CPU_ACCESS_WRITE};
@@ -274,6 +306,7 @@ void start(void)
     ID3D11DeviceContext_VSGetConstantBuffers(ctx,0,1,&bound);
     CHECK(!bound);
     check_dynamic_texture(eleven,ctx);
+    check_sampled_update(eleven,ctx);
     check_context(eleven,ctx);
     check_window(eleven,ctx);
     ID3D11DeviceContext_Release(ctx);
