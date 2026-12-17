@@ -81,6 +81,14 @@ S(ConvertStringSecurityDescriptorToSecurityDescriptorW) {
     return TRUE;
 }
 S(IsValidSid) { return IsValidSid(P(0)); }
+/* SIDs and BOOL outputs have the same layout in both guest ABIs. */
+S(CheckTokenMembership) { return CheckTokenMembership(H(0),P(1),P(2)); }
+S(CheckTokenMembershipEx)
+{
+    BOOL (WINAPI *check)(HANDLE,PSID,DWORD,BOOL *)=(void *)native_export(L"kernelbase.dll","CheckTokenMembershipEx");
+    if (!check) { SetLastError(ERROR_PROC_NOT_FOUND); return FALSE; }
+    return check(H(0),P(1),a[2],P(3));
+}
 S(CopySid) { return CopySid(a[0],P(1),P(2)); }
 S(GetLengthSid) { return GetLengthSid(P(0)); }
 S(GetSidIdentifierAuthority) { return ptr32(GetSidIdentifierAuthority(P(0))); }

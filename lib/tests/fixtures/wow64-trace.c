@@ -55,6 +55,13 @@ static void tokens(void)
         sid+=GetLengthSid(sid);
     }
     if (sid!=(BYTE *)groups+size || storage.after!=42) ExitProcess(30);
+    BOOL (WINAPI *check)(HANDLE,PSID,DWORD,BOOL *)=
+        (void *)GetProcAddress(security,"CheckTokenMembershipEx");
+    PSID group=groups->Groups[0].Sid;
+    BOOL expected,member;
+    if (!check || !CheckTokenMembership(copy.token,group,&expected) ||
+        !check(copy.token,group,1,&member) || member!=expected ||
+        check(copy.token,group,2,&member) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(49);
     if (!GetTokenInformation(process.token,TokenRestrictedSids,groups,sizeof(storage.bytes),&size) ||
         groups->GroupCount || size!=sizeof(DWORD)) ExitProcess(31);
     TOKEN_TYPE type;

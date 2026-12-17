@@ -766,6 +766,17 @@ S(CreateSemaphoreW) {
     if (a[0] && !convert_attributes(&sa,P(0))) return 0;
     return HandleToLong(CreateSemaphoreW(a[0] ? &sa.attributes : NULL,a[1],a[2],P(3)));
 }
+S(RtlGetVersion)
+{
+    NTSTATUS (WINAPI *get)(OSVERSIONINFOW *)=(void *)native_export(L"ntdll.dll","RtlGetVersion");
+    return get ? get(P(0)) : (NTSTATUS)0xc000007a;
+}
+S(RtlVerifyVersionInfo)
+{
+    NTSTATUS (WINAPI *verify)(OSVERSIONINFOEXW *,DWORD,DWORDLONG)=
+        (void *)native_export(L"ntdll.dll","RtlVerifyVersionInfo");
+    return verify ? verify(P(0),a[1],arg64(a+2)) : (NTSTATUS)0xc000007a;
+}
 S(GetVersion) { return GetVersion(); }
 S(GetVersionExA) { return GetVersionExA(P(0)); }
 S(GetVersionExW) { return GetVersionExW(P(0)); }

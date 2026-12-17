@@ -88,6 +88,17 @@ static __attribute__((noinline)) void check_stack(void)
         GetModuleHandleW(L"ntdll.dll"),"DbgPrintEx");
     if (!debug || debug(0x261,3,"%s %d %I64x","trace",-7,0x1122334455667788ull) ||
         debug(7,0,"%01100u",1)) ExitProcess(15);
+    HMODULE ntdll=GetModuleHandleW(L"ntdll.dll");
+    LONG (WINAPI *version)(OSVERSIONINFOEXW *)=(void *)GetProcAddress(ntdll,"RtlGetVersion");
+    LONG (WINAPI *verify)(OSVERSIONINFOEXW *,DWORD,ULONGLONG)=
+        (void *)GetProcAddress(ntdll,"RtlVerifyVersionInfo");
+    OSVERSIONINFOEXW info;
+    info.dwOSVersionInfoSize=sizeof(info);
+    /* VER_MAJORVERSION uses the second three-bit condition. */
+    if (!version || !verify || version(&info) || !info.dwMajorVersion ||
+        verify(&info,VER_MAJORVERSION,VER_EQUAL<<3)) ExitProcess(16);
+    info.dwMajorVersion++;
+    if (verify(&info,VER_MAJORVERSION,VER_EQUAL<<3)!=(LONG)0xc0000059) ExitProcess(17);
     void *frames[9];
     frames[8]=(void *)0x99887766;
     DWORD hash=0,sum=0;
