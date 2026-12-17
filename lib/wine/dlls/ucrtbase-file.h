@@ -1,4 +1,4 @@
-/* Compact UCRT FILE adapter for seekable binary handles. Guest FILE owns
+/* Compact UCRT FILE adapter for guest file and pipe handles. Guest FILE owns
  * its buffer, descriptor and recursive mutex. Wine's public buffer pointer
  * ABI and fpos operations share this same stream state. */
 #include <share.h>
@@ -20,6 +20,8 @@ typedef struct compact_file {
     BOOL owned_buffer;
     BOOL unbuffered;
     BOOL append;
+    BOOL text, text_eof;
+    unsigned lookahead;
     BOOL standard;
     BOOL descriptor_only;
     HANDLE child;
@@ -124,6 +126,11 @@ static DWORD crt_file_write_bytes(compact_file *file,const void *source,DWORD by
     return written;
 }
 
+static LONGLONG crt_file_unread(compact_file *file)
+{
+    return (LONGLONG)file->_cnt + !!file->lookahead;
+}
+
 static BOOL crt_file_flush(compact_file *file,BOOL reset_read)
 {
     if (file->direction==crt_writing && file->_base && file->_ptr>file->_base) {
@@ -140,7 +147,9 @@ static BOOL crt_file_flush(compact_file *file,BOOL reset_read)
         file->_cnt=file->_bufsiz;
     }
     if (file->direction==crt_reading && reset_read) {
-        if (file->_cnt>0 && !crt_file_position(file,-file->_cnt,FILE_CURRENT,NULL)) return FALSE;
+        LONGLONG unread=crt_file_unread(file);
+        if (unread && !crt_file_position(file,-unread,FILE_CURRENT,NULL)) return FALSE;
+        file->lookahead=0;
         file->_ptr=file->_base;
         file->_cnt=0;
     }
@@ -240,7 +249,7 @@ static void crt_unlock_descriptor(compact_file *file)
 int CDECL _open_osfhandle(intptr_t value,int flags)
 {
     HANDLE handle=(HANDLE)value;
-    if (flags&(_O_TEXT|_O_WTEXT|_O_U16TEXT|_O_U8TEXT)) {
+    if (flags&(_O_WTEXT|_O_U16TEXT|_O_U8TEXT)) {
         *_errno()=ENOSYS;
         return -1;
     }
@@ -253,6 +262,8 @@ int CDECL _open_osfhandle(intptr_t value,int flags)
     if (!file) return -1;
     file->handle=handle;
     file->descriptor_only=TRUE;
+    file->text=!!(flags&_O_TEXT);
+    file->append=!!(flags&_O_APPEND);
     file->lock.LockCount=-1;
     EnterCriticalSection(&crt_file_list_lock);
     if (crt_next_fd>INT_MAX) {
@@ -274,7 +285,17 @@ LONGLONG CDECL _lseeki64(int fd,LONGLONG offset,int origin)
     if (!file) return -1;
     LONGLONG position=-1;
     if (origin<FILE_BEGIN || origin>FILE_END) *_errno()=EINVAL;
-    else if (crt_file_position(file,offset,origin,&position)) file->_flag&=~crt_file_eof;
+    else {
+        if (origin==FILE_CURRENT && file->lookahead) {
+            if (offset==INT64_MIN) { *_errno()=EINVAL; crt_unlock_descriptor(file); return -1; }
+            --offset;
+        }
+        if (crt_file_position(file,offset,origin,&position)) {
+            file->_flag&=~crt_file_eof;
+            file->text_eof=FALSE;
+            file->lookahead=0;
+        }
+    }
     crt_unlock_descriptor(file);
     return position;
 }
@@ -292,6 +313,8 @@ LONGLONG CDECL _filelengthi64(int fd)
     return size.QuadPart;
 }
 
+static size_t crt_text_input(compact_file *,BYTE *,size_t,BOOL);
+
 int CDECL _read(int fd,void *buffer,unsigned count)
 {
     compact_file *file=crt_lock_descriptor(fd);
@@ -301,7 +324,14 @@ int CDECL _read(int fd,void *buffer,unsigned count)
     int result=-1;
     if (!handle || handle==INVALID_HANDLE_VALUE) *_errno()=EBADF;
     else if (MSVCRT_CHECK_PMT(count<=INT_MAX && (buffer || !count))) {
-        if (!count || ReadFile(handle,buffer,count,&bytes,NULL)) result=(int)bytes;
+        if (file->text && count) {
+            bytes=(DWORD)crt_text_input(file,buffer,count,TRUE);
+            if (bytes || !(file->_flag&crt_file_error)) result=(int)bytes;
+        } else if (count && file->lookahead) {
+            *(BYTE *)buffer=file->lookahead-1;
+            file->lookahead=0;
+            result=1;
+        } else if (!count || ReadFile(handle,buffer,count,&bytes,NULL)) result=(int)bytes;
         else if (GetLastError()==ERROR_BROKEN_PIPE) result=0;
         else msvcrt_set_errno(GetLastError());
     }
@@ -336,12 +366,19 @@ int CDECL _setmode(int fd,int mode)
         *_errno()=EINVAL;
         return -1;
     }
-    if (_get_osfhandle(fd)==(intptr_t)INVALID_HANDLE_VALUE) return -1;
-    /* All compact streams use binary transfers. Wine's text modes require
-       CRLF and encoding translation before their flags can be accepted. */
-    if (mode==_O_BINARY) return _O_BINARY;
-    *_errno()=ENOSYS;
-    return -1;
+    compact_file *file=crt_lock_descriptor(fd);
+    if (!file) return -1;
+    if (file->_file<0) { crt_unlock_descriptor(file); *_errno()=EBADF; return -1; }
+    int previous=file->text ? _O_TEXT : _O_BINARY;
+    if (mode==_O_BINARY || mode==_O_TEXT) {
+        file->text=mode==_O_TEXT;
+        file->text_eof=FALSE;
+    } else {
+        *_errno()=ENOSYS;
+        previous=-1;
+    }
+    crt_unlock_descriptor(file);
+    return previous;
 }
 
 void CDECL _lock_file(compact_file *file)
@@ -356,7 +393,7 @@ void CDECL _unlock_file(compact_file *file)
     if (MSVCRT_CHECK_PMT(file)) LeaveCriticalSection(&file->lock);
 }
 
-static size_t crt_file_read(compact_file *file,void *ptr,size_t bytes)
+static size_t crt_file_read_raw(compact_file *file,void *ptr,size_t bytes)
 {
     size_t received=0;
     if (!(file->mode&crt_can_read)) { crt_file_io_error(file,ERROR_ACCESS_DENIED); return 0; }
@@ -382,7 +419,7 @@ static size_t crt_file_read(compact_file *file,void *ptr,size_t bytes)
     return received;
 }
 
-static size_t crt_file_write(compact_file *file,const void *ptr,size_t bytes)
+static size_t crt_file_write_raw(compact_file *file,const void *ptr,size_t bytes)
 {
     size_t accepted=0;
     if (!(file->mode&crt_can_write)) { crt_file_io_error(file,ERROR_ACCESS_DENIED); return 0; }
@@ -404,6 +441,91 @@ static size_t crt_file_write(compact_file *file,const void *ptr,size_t bytes)
         }
     }
     return accepted;
+}
+
+/* Keep the FILE buffer in physical bytes. Positions therefore still refer to
+ * file offsets when a CRLF pair straddles two fills, or a file switches from
+ * binary to text. A pipe cannot seek back after a lone CR, so retain one byte. */
+static size_t crt_text_input(compact_file *file,BYTE *out,size_t count,BOOL direct)
+{
+    if (!count || file->text_eof) return 0;
+    size_t total=0;
+    do {
+        BYTE *block=out+total;
+        size_t n=0;
+        if (file->lookahead) {
+            block[n++]=file->lookahead-1;
+            file->lookahead=0;
+            if (direct) return 1;
+        }
+        size_t remaining=count-total-n;
+        if (remaining) n+=direct ? crt_file_read_bytes(file,block+n,(DWORD)remaining) :
+                                    crt_file_read_raw(file,block+n,remaining);
+        if (!n) break;
+        for (size_t i=0;i<n;++i) {
+            BYTE ch=block[i];
+            if (ch==0x1a) {
+                file->text_eof=TRUE;
+                file->_flag|=crt_file_eof;
+                return total;
+            }
+            if (ch=='\r') {
+                if (i+1<n) {
+                    if (block[i+1]=='\n') { ch='\n'; ++i; }
+                } else {
+                    BYTE next;
+                    if (direct ? crt_file_read_bytes(file,&next,1) : crt_file_read_raw(file,&next,1)) {
+                        if (next=='\n') ch='\n';
+                        else if (!direct && file->_base && file->_ptr>file->_base) {
+                            --file->_ptr;
+                            ++file->_cnt;
+                        } else file->lookahead=next+1;
+                    } else if (!(file->_flag&crt_file_error)) file->_flag&=~crt_file_eof;
+                }
+            }
+            out[total++]=ch;
+        }
+        if (direct || (file->_flag&(crt_file_eof|crt_file_error))) break;
+    } while (total<count);
+    return total;
+}
+
+static size_t crt_file_read(compact_file *file,void *ptr,size_t count)
+{
+    if (file->text) return crt_text_input(file,ptr,count,FALSE);
+    if (count && file->lookahead) {
+        *(BYTE *)ptr=file->lookahead-1;
+        file->lookahead=0;
+        return 1+crt_file_read_raw(file,(BYTE *)ptr+1,count-1);
+    }
+    return crt_file_read_raw(file,ptr,count);
+}
+
+static size_t crt_text_output(compact_file *file,const BYTE *data,size_t count,BOOL direct)
+{
+    size_t total=0;
+    while (total<count) {
+        const BYTE *start=data+total, *lf=memchr(start,'\n',count-total);
+        size_t bytes=lf ? (size_t)(lf-start) : count-total;
+        if (bytes) {
+            size_t n=direct ? crt_file_write_bytes(file,start,(DWORD)bytes) :
+                              crt_file_write_raw(file,start,bytes);
+            total+=n;
+            if (n<bytes) break;
+        }
+        if (lf) {
+            if ((direct ? crt_file_write_bytes(file,"\r\n",2) :
+                          crt_file_write_raw(file,"\r\n",2))!=2) break;
+            ++total;
+        }
+    }
+    return total;
+}
+
+static size_t crt_file_write(compact_file *file,const void *ptr,size_t count)
+{
+    if (!file->text) return crt_file_write_raw(file,ptr,count);
+    return crt_text_output(file,ptr,count,FALSE);
 }
 
 size_t CDECL fread(void *out,size_t size,size_t count,compact_file *file)
@@ -449,15 +571,32 @@ int CDECL fputs(const char *str,compact_file *file)
 
 #include "wine-ucrt-puts.inc"
 
+/* Wine's wide stdio entry points use the current CRT locale for text,
+ * and transfer unmodified WCHARs on binary streams. */
 wint_t CDECL fgetwc(compact_file *file)
 {
-    WCHAR ch;
-    return fread(&ch,sizeof(ch),1,file)==1 ? ch : CRT_WEOF;
+    file=crt_stream(file);
+    if (!MSVCRT_CHECK_PMT(file)) return CRT_WEOF;
+    _lock_file(file);
+    WCHAR ch=CRT_WEOF;
+    if (file->text) {
+        char byte;
+        if (crt_file_read(file,&byte,1)!=1 || mbtowc(&ch,&byte,1)<0) ch=CRT_WEOF;
+    } else if (crt_file_read(file,&ch,sizeof(ch))!=sizeof(ch)) ch=CRT_WEOF;
+    _unlock_file(file);
+    return ch;
 }
 
 wint_t CDECL fputwc(wchar_t ch,compact_file *file)
 {
-    return fwrite(&ch,sizeof(ch),1,file)==1 ? ch : CRT_WEOF;
+    file=crt_stream(file);
+    if (!MSVCRT_CHECK_PMT(file)) return CRT_WEOF;
+    _lock_file(file);
+    char bytes[MB_LEN_MAX];
+    int n=file->text ? wctomb(bytes,ch) : (int)sizeof(ch);
+    BOOL saved=n>0 && crt_file_write(file,file->text ? (const void *)bytes : &ch,n)==(size_t)n;
+    _unlock_file(file);
+    return saved ? ch : CRT_WEOF;
 }
 
 static BOOL crt_file_unget(compact_file *file,const void *bytes,SIZE_T length)
@@ -468,6 +607,13 @@ static BOOL crt_file_unget(compact_file *file,const void *bytes,SIZE_T length)
         file->_base=file->_ptr=(char *)&file->_charbuf;
         file->_bufsiz=sizeof(file->_charbuf);
     }
+    if (file->lookahead) {
+        if (file->_cnt) return FALSE;
+        file->_base[file->_bufsiz-1]=file->lookahead-1;
+        file->_ptr=file->_base+file->_bufsiz-1;
+        file->_cnt=1;
+        file->lookahead=0;
+    }
     if (file->_ptr-file->_base<(ptrdiff_t)length) {
         if (file->_cnt>file->_bufsiz-(int)length) return FALSE;
         memmove(file->_base+length,file->_ptr,file->_cnt);
@@ -477,6 +623,7 @@ static BOOL crt_file_unget(compact_file *file,const void *bytes,SIZE_T length)
     memcpy(file->_ptr,bytes,length);
     file->_cnt+=length;
     file->_flag&=~crt_file_eof;
+    file->text_eof=FALSE;
     return TRUE;
 }
 
@@ -496,7 +643,9 @@ wint_t CDECL ungetwc(wint_t ch,compact_file *file)
     file=crt_stream(file);
     if (ch==CRT_WEOF || !MSVCRT_CHECK_PMT(file)) return CRT_WEOF;
     _lock_file(file);
-    const BOOL saved=crt_file_unget(file,&ch,sizeof(ch));
+    char bytes[MB_LEN_MAX];
+    int n=file->text ? wctomb(bytes,ch) : (int)sizeof(ch);
+    BOOL saved=n>0 && crt_file_unget(file,file->text ? (const void *)bytes : &ch,n);
     _unlock_file(file);
     return saved ? ch : CRT_WEOF;
 }
@@ -554,7 +703,7 @@ static LONGLONG crt_file_tell(compact_file *file)
 {
     LONGLONG position;
     if (!crt_file_position(file,0,FILE_CURRENT,&position)) return -1;
-    if (file->direction==crt_reading) return position-file->_cnt;
+    if (file->direction==crt_reading) return position-crt_file_unread(file);
     if (file->direction==crt_writing && file->_base) return position+(file->_ptr-file->_base);
     return position;
 }
@@ -576,8 +725,9 @@ int CDECL _fseeki64(compact_file *file,LONGLONG offset,int whence)
     _lock_file(file);
     BOOL ok=TRUE;
     if (file->direction==crt_reading && whence==FILE_CURRENT) {
-        if (offset<INT64_MIN+file->_cnt) { *_errno()=EINVAL; ok=FALSE; }
-        else offset-=file->_cnt;
+        LONGLONG unread=crt_file_unread(file);
+        if (offset<INT64_MIN+unread) { *_errno()=EINVAL; ok=FALSE; }
+        else offset-=unread;
     }
     ok=ok && crt_file_flush(file,FALSE) && crt_file_position(file,offset,whence,NULL);
     if (ok) {
@@ -585,6 +735,8 @@ int CDECL _fseeki64(compact_file *file,LONGLONG offset,int whence)
         file->_cnt=0;
         file->_ptr=file->_base;
         file->_flag&=~crt_file_eof;
+        file->lookahead=0;
+        file->text_eof=FALSE;
     }
     _unlock_file(file);
     return ok ? 0 : -1;
@@ -622,33 +774,33 @@ static int crt_file_getc(compact_file *file)
 #include "wine-ucrt-buffer-pointers.inc"
 #undef FILE
 
-static BOOL crt_file_mode(const WCHAR *mode,BYTE *access,DWORD *creation,BOOL *append)
-{
-    *append=FALSE;
-    switch (*mode++) {
-    case L'r': *access=crt_can_read; *creation=OPEN_EXISTING; break;
-    case L'w': *access=crt_can_write; *creation=CREATE_ALWAYS; break;
-    case L'a': *access=crt_can_write; *creation=OPEN_ALWAYS; *append=TRUE; break;
-    default: return FALSE;
-    }
-    BOOL binary=FALSE,update=FALSE;
-    for (;*mode;++mode) {
-        if (*mode==L'b' && !binary) binary=TRUE;
-        else if (*mode==L'+' && !update) { update=TRUE; *access=crt_can_read|crt_can_write; }
-        else return FALSE;
-    }
-    return binary;
-}
+/* The compact stream uses Wine's mode parser and the same descriptor flags.
+ * ccs= requires a separate Unicode codec and BOM policy. */
+#define _IOREAD 1
+#define _IOWRT 2
+#define _IORW 0x80
+#define MSVCRT__IOCOMMIT 0x4000
+#include "wine-ucrt-file-mode.inc"
+#undef _IOREAD
+#undef _IOWRT
+#undef _IORW
+#undef MSVCRT__IOCOMMIT
 
 compact_file *CDECL _wfsopen(const WCHAR *filename,const WCHAR *mode,int share)
 {
     if (!MSVCRT_CHECK_PMT(filename && mode && *mode)) return NULL;
     compact_file candidate={.lock={.LockCount=-1},._file=-1};
-    DWORD disposition,sharing;
-    if (!crt_file_mode(mode,&candidate.mode,&disposition,&candidate.append)) {
+    int flags=0,stream_flags=0;
+    if (msvcrt_get_flags(mode,&flags,&stream_flags)<0) return NULL;
+    if (flags&(_O_WTEXT|_O_U16TEXT|_O_U8TEXT|_O_TEMPORARY)) {
         *_errno()=ENOSYS;
         return NULL;
     }
+    candidate.mode=flags&_O_RDWR ? crt_can_read|crt_can_write : flags&_O_WRONLY ? crt_can_write : crt_can_read;
+    candidate.append=!!(flags&_O_APPEND);
+    candidate.text=!(flags&_O_BINARY) && ((flags&_O_TEXT) || MSVCRT__fmode!=_O_BINARY);
+    DWORD sharing,disposition=flags&_O_EXCL ? CREATE_NEW : flags&_O_TRUNC ? CREATE_ALWAYS :
+                              flags&_O_CREAT ? OPEN_ALWAYS : OPEN_EXISTING;
     switch (share) {
     case _SH_DENYRW: sharing=0; break;
     case _SH_DENYWR: sharing=FILE_SHARE_READ; break;
@@ -687,7 +839,7 @@ compact_file *CDECL _wfsopen(const WCHAR *filename,const WCHAR *mode,int share)
 compact_file *CDECL _fsopen(const char *filename,const char *mode,int share)
 {
     if (!MSVCRT_CHECK_PMT(filename && mode)) return NULL;
-    WCHAR path[MAX_PATH],wide_mode[8];
+    WCHAR path[MAX_PATH],wide_mode[32];
     if (!MultiByteToWideChar(CP_ACP,0,filename,-1,path,ARRAY_SIZE(path)) ||
         !MultiByteToWideChar(CP_ACP,0,mode,-1,wide_mode,ARRAY_SIZE(wide_mode))) {
         msvcrt_set_errno(GetLastError());
@@ -773,7 +925,7 @@ int CDECL _write(int fd,const void *buffer,unsigned bytes)
     if (!file) return -1;
     int ret=0;
     if (bytes) {
-        ret=crt_file_write_bytes(file,buffer,bytes);
+        ret=file->text ? (int)crt_text_output(file,buffer,bytes,TRUE) : (int)crt_file_write_bytes(file,buffer,bytes);
         if (!ret) ret=-1;
     }
     crt_unlock_descriptor(file);

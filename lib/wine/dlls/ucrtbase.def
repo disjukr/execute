@@ -667,3 +667,7 @@ _vsnwprintf_s @1580
 mbtowc @1581
 strpbrk @1582
 __iob_func @1583
+_read @1584
+_close @1585
+_open_osfhandle @1586
+_o__write=_write @1587

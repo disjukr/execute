@@ -8,10 +8,11 @@ long CDECL _tell(int fd)
     return (long)pos;
 }
 
-static HANDLE crt_duplicate_fd(int fd)
+static HANDLE crt_duplicate_fd(int fd,int *flags)
 {
     compact_file *file=crt_lock_descriptor(fd);
     if (!file) return INVALID_HANDLE_VALUE;
+    *flags=(file->text ? _O_TEXT : _O_BINARY)|(file->append ? _O_APPEND : 0);
     HANDLE copy=INVALID_HANDLE_VALUE,src=crt_file_handle(file);
     if (!src || src==INVALID_HANDLE_VALUE) *_errno()=EBADF;
     else if (!DuplicateHandle(GetCurrentProcess(),src,GetCurrentProcess(),&copy,0,TRUE,DUPLICATE_SAME_ACCESS))
@@ -22,9 +23,10 @@ static HANDLE crt_duplicate_fd(int fd)
 
 int CDECL _dup(int fd)
 {
-    HANDLE handle=crt_duplicate_fd(fd);
+    int flags;
+    HANDLE handle=crt_duplicate_fd(fd,&flags);
     if (handle==INVALID_HANDLE_VALUE) return -1;
-    int result=_open_osfhandle((intptr_t)handle,_O_BINARY);
+    int result=_open_osfhandle((intptr_t)handle,flags);
     if (result<0) CloseHandle(handle);
     return result;
 }
@@ -33,7 +35,8 @@ int CDECL _dup2(int fd,int dest)
 {
     if (dest<0 || dest>=8192) { *_errno()=EBADF; return -1; }
     if (fd==dest) return _get_osfhandle(fd)==(intptr_t)INVALID_HANDLE_VALUE ? -1 : 0;
-    HANDLE copy=crt_duplicate_fd(fd);
+    int flags;
+    HANDLE copy=crt_duplicate_fd(fd,&flags);
     if (copy==INVALID_HANDLE_VALUE) return -1;
     compact_file *file;
     if (dest<3) file=&crt_standard[dest];
@@ -63,6 +66,10 @@ int CDECL _dup2(int fd,int dest)
     }
     file->_file=dest;
     file->handle=copy;
+    file->lookahead=0;
+    file->text_eof=FALSE;
+    file->text=!!(flags&_O_TEXT);
+    file->append=!!(flags&_O_APPEND);
     file->direction=crt_idle;
     file->_flag=0;
     file->_cnt=0;
@@ -86,8 +93,8 @@ int CDECL _pipe(int *fds,unsigned size,int mode)
         msvcrt_set_errno(GetLastError());
         return -1;
     }
-    int r=_open_osfhandle((intptr_t)input,_O_BINARY);
-    int w=r<0 ? -1 : _open_osfhandle((intptr_t)output,_O_BINARY);
+    int r=_open_osfhandle((intptr_t)input,mode);
+    int w=r<0 ? -1 : _open_osfhandle((intptr_t)output,mode);
     if (w<0) {
         if (r<0) CloseHandle(input);
         else _close(r);
@@ -114,6 +121,7 @@ compact_file *CDECL _wpopen(const WCHAR *command,const WCHAR *mode)
     BOOL read=*mode=='r';
     if (!read && *mode!='w') { *_errno()=EINVAL; return NULL; }
     ++mode;
+    BOOL text=*mode=='t' || (*mode!='b' && MSVCRT__fmode!=_O_BINARY);
     if (*mode=='t' || *mode=='b') ++mode;
     while (*mode==' ') ++mode;
     if (*mode) { *_errno()=EINVAL; return NULL; }
@@ -153,7 +161,7 @@ compact_file *CDECL _wpopen(const WCHAR *command,const WCHAR *mode)
     CloseHandle(remote);
     if (!ok) { CloseHandle(local); return NULL; }
     CloseHandle(pi.hThread);
-    int fd=_open_osfhandle((intptr_t)local,_O_BINARY);
+    int fd=_open_osfhandle((intptr_t)local,text ? _O_TEXT : _O_BINARY);
     if (fd<0) {
         CloseHandle(pi.hProcess);
         CloseHandle(local);

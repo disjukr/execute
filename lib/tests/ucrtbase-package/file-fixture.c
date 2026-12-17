@@ -6,6 +6,7 @@
 #include <wctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <io.h>
 #include <stdlib.h>
 #define CHECK(value,code) do { if (!(value)) ExitProcess(code); } while (0)
 extern int __cdecl _get_stream_buffer_pointers(FILE *,char ***,char ***,int **);
@@ -108,6 +109,46 @@ static void check_metadata(void)
           GetFileAttributesW(alias)==INVALID_FILE_ATTRIBUTES,43);
 }
 
+static void check_text_files(void)
+{
+    static const WCHAR path[]=L"C:\\Fixture\\mixed.dat";
+    FILE *stream=NULL;
+    char buf[24]={0}, staging[3];
+    fpos_t position;
+    CHECK(!_o__wfopen_s(&stream,path,L"wb") && fwrite("\0\n",1,2,stream)==2 && !fclose(stream),60);
+    CHECK(!_o__wfopen_s(&stream,path,L"a") && fputwc(L'A',stream)=='A' &&
+          fputwc(L'\n',stream)=='\n' && fwrite("B\rC\nD",1,5,stream)==5 && !fclose(stream),61);
+    CHECK(!_o__wfopen_s(&stream,path,L"r") && !setvbuf(stream,staging,_IOFBF,sizeof(staging)) &&
+          !fseek(stream,2,SEEK_SET) && fgetwc(stream)=='A' && fgetc(stream)=='\n' &&
+          !fgetpos(stream,&position) && position==5,62);
+    CHECK(fgetc(stream)=='B' && fgetc(stream)=='\r' && !fgetpos(stream,&position) && position==7 &&
+          !fseek(stream,0,SEEK_CUR) && fgetwc(stream)=='C' && ungetwc('X',stream)=='X' &&
+          fgetwc(stream)=='X' && fgetwc(stream)=='\n' && fgetwc(stream)=='D' &&
+          fgetwc(stream)==WEOF && !fclose(stream),63);
+    CHECK(!_o__wfopen_s(&stream,path,L"at+") && !fseek(stream,0,SEEK_SET) &&
+          fwrite("\x1a!",1,2,stream)==2 && !fseek(stream,2,SEEK_SET) && fread(buf,1,sizeof(buf),stream)==7 &&
+          buf[0]=='A' && buf[1]=='\n' && buf[3]=='\r' && buf[6]=='D' &&
+          fgetc(stream)==EOF && !fclose(stream),64);
+    CHECK(!_o__wfopen_s(&stream,path,L"rb") && fread(buf,1,sizeof(buf),stream)==13 &&
+          !buf[0] && buf[1]=='\n' && buf[2]=='A' && buf[3]=='\r' && buf[4]=='\n' &&
+          buf[8]=='\r' && buf[9]=='\n' && buf[10]=='D' && buf[11]==26 && buf[12]=='!' && !fclose(stream),65);
+    CHECK(!_o__wfopen_s(&stream,path,L"wt+") && stream,66);
+    const int fd=_o__fileno(stream);
+    CHECK(_write(fd,"One\nTwo\rX",9)==9 && !fseek(stream,0,SEEK_SET),67);
+    CHECK(_read(fd,buf,4)==4 && buf[0]=='O' && buf[3]=='\n' &&
+          _read(fd,buf,4)==4 && buf[0]=='T' && buf[3]=='\r',68);
+    CHECK(_o__setmode(fd,_O_BINARY)==_O_TEXT && _read(fd,buf,1)==1 && buf[0]=='X',69);
+    CHECK(!fseek(stream,0,SEEK_SET) && _read(fd,buf,sizeof(buf))==10 &&
+          buf[3]=='\r' && buf[4]=='\n' && buf[9]=='X' && !fclose(stream),70);
+
+    int pair[2];
+    CHECK(!_pipe(pair,128,_O_TEXT),71);
+    int duplicate=_dup(pair[1]);
+    CHECK(duplicate>=0 && _write(duplicate,"x\ny",3)==3 && !_close(duplicate) && !_close(pair[1]),72);
+    CHECK(_o__setmode(pair[0],_O_BINARY)==_O_TEXT && _read(pair[0],buf,4)==4 &&
+          buf[1]=='\r' && buf[2]=='\n' && buf[3]=='y' && !_close(pair[0]),73);
+}
+
 void WINAPI start(void)
 {
     FILE *stream=_wfsopen(L"C:\\Fixture\\data.bin",L"wb+",_SH_DENYNO);
@@ -116,9 +157,9 @@ void WINAPI start(void)
     FILE_STANDARD_INFO descriptor_info;
     CHECK(fd>=3 && GetFileInformationByHandleEx((HANDLE)_o__get_osfhandle(fd),
           FileStandardInfo,&descriptor_info,sizeof(descriptor_info)) && descriptor_info.EndOfFile.QuadPart==0,44);
-    CHECK(_o__setmode(fd,_O_BINARY)==_O_BINARY && _o__setmode(fd,_O_TEXT)==-1 &&
-          *_errno()==ENOSYS && _o__setmode(fd,0)==-1 && *_errno()==EINVAL &&
-          _o__setmode(fd,_O_BINARY)==_O_BINARY,48);
+    CHECK(_o__setmode(fd,_O_BINARY)==_O_BINARY && _o__setmode(fd,_O_TEXT)==_O_BINARY &&
+          _o__setmode(fd,0)==-1 && *_errno()==EINVAL &&
+          _o__setmode(fd,_O_BINARY)==_O_TEXT,48);
     char staging[8]; char **base,**cursor; int *count;
     _lock_file(stream);
     CHECK(setvbuf(stream,staging,_IOFBF,sizeof(staging))==0 &&
@@ -142,7 +183,9 @@ void WINAPI start(void)
     char copied[6]={0};
     CHECK(stream && fread(copied,1,5,stream)==5 && copied[4]=='2' && !fclose(stream),20);
     check_spell_exports();
-    CHECK(!_fsopen("C:\\Fixture\\data.bin","rt",_SH_DENYNO),21);
+    stream=_fsopen("C:\\Fixture\\data.bin","rt",_SH_DENYNO);
+    CHECK(stream && fgetc(stream)=='a' && !fclose(stream),21);
+    check_text_files();
     HANDLE raw=CreateFileW(L"C:\\Fixture\\data.bin",GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
     CHECK(raw!=INVALID_HANDLE_VALUE && SetStdHandle(STD_INPUT_HANDLE,raw),22);
     stream=__acrt_iob_func(0);
