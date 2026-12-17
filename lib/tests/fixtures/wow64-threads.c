@@ -6,6 +6,7 @@
 
 static DWORD fls;
 static volatile LONG destructors;
+static volatile LONG shared_value __attribute__((section(".shared")))=17;
 
 static void WINAPI destroy_slot(void *value)
 {
@@ -22,6 +23,7 @@ struct context {
 static DWORD WINAPI worker(void *param)
 {
     struct context *ctx=param;
+    if (InterlockedExchange(&shared_value,42)!=17) return 34;
     if (!static_data() || static_data()[1]!=GetCurrentThreadId() || static_data()[2]) return 24;
     static_data()[2]=99;
     DWORD id=GetCurrentThreadId();
@@ -228,6 +230,9 @@ void start(void)
         !GetProcAddress(ctx.child_module,"PathCombineW") || !FreeLibrary(ctx.child_module) ||
         !FreeLibrary(ctx.late) || GetModuleHandleW(L"version.dll")) ExitProcess(39);
     if (TlsGetValue(ctx.index)!=(void *)1 || !TlsFree(ctx.index)) ExitProcess(7);
+    MEMORY_BASIC_INFORMATION image;
+    if (shared_value!=42 || !VirtualQuery((void *)&shared_value,&image,sizeof(image)) ||
+        image.Type!=MEM_IMAGE || image.Protect!=PAGE_READWRITE) ExitProcess(35);
     if (destructors!=1 || (DWORD)FlsGetValue(fls)!=ctx.parent ||
         !FlsFree(fls) || destructors!=2 || FlsFree(fls) || GetLastError()!=ERROR_INVALID_PARAMETER)
         ExitProcess(33);
