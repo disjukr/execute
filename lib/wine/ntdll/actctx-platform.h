@@ -3,6 +3,29 @@
 #include <string.h>
 #include "winbase.h"
 #include "winternl.h"
+#include "ntstatus.h"
+
+/* The native loader registers the WOW64 host. PE32 image names live in
+ * the browser loader's per-process module table. As with Wine's native
+ * entries, return a heap-owned UTF-16 name including space for a suffix. */
+extern ULONG wow64_module_path(HMODULE module,WCHAR *buffer,ULONG count);
+static NTSTATUS wow64_actctx_filename(HMODULE module,UNICODE_STRING *str,unsigned extra,NTSTATUS status)
+{
+    ULONG length=wow64_module_path(module,NULL,0);
+    if (!length) return status;
+    if (length>=32767 || extra>65535-(length+1)*sizeof(WCHAR)) return STATUS_NAME_TOO_LONG;
+    USHORT bytes=(length+1)*sizeof(WCHAR)+extra;
+    WCHAR *name=RtlAllocateHeap(GetProcessHeap(),0,bytes);
+    if (!name) return STATUS_NO_MEMORY;
+    if (wow64_module_path(module,name,length+1)!=length) {
+        RtlFreeHeap(GetProcessHeap(),0,name);
+        return status;
+    }
+    str->Buffer=name;
+    str->Length=length*sizeof(WCHAR);
+    str->MaximumLength=bytes;
+    return STATUS_SUCCESS;
+}
 
 /* The activation-context builder formats four USHORT version components. */
 static int actctx_version(WCHAR *out, SIZE_T count, USHORT major, USHORT minor,

@@ -329,6 +329,7 @@ S(UuidFromStringW) { return uuid_parse32(a,"UuidFromStringW"); }
 S(RpcStringFreeA) { return rpc_free32(a,"RpcStringFreeA"); }
 S(RpcStringFreeW) { return rpc_free32(a,"RpcStringFreeW"); }
 S(CoCreateGuid) {
+#include "activation-host.h"
     HRESULT (WINAPI *create)(GUID *)=(void *)native_export(L"combase.dll","CoCreateGuid");
     return create ? create(P(0)) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
 }
