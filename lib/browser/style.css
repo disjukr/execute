@@ -869,6 +869,16 @@
 .execute-window[data-dwm-extension="sheet"] {
   border-color: transparent;
 }
+/* An unframed layered window supplies its own outline, including any
+ * shadow. Keep its transparent pixels clear of the desktop backplate. */
+.execute-window[data-layered-pixels]:has(> .execute-caption[hidden]) {
+  --dwm-client-backplate: transparent;
+  --client-corner: 0px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  width: var(--client-width);
+}
 .execute-window:not([data-active]) .execute-caption {
   color: var(--dwm-text, #69737d);
 }

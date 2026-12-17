@@ -98,11 +98,12 @@ void start(void)
     if (!id || !KillTimer(NULL,id) || KillTimer(NULL,id)) ExitProcess(3);
     WNDCLASSW wc={.lpfnWndProc=owner_proc,.hInstance=GetModuleHandleW(NULL),.lpszClassName=L"GuestBoxOwner"};
     if (!RegisterClassW(&wc)) ExitProcess(21);
-    HWND owner=CreateWindowExW(0,wc.lpszClassName,L"",WS_POPUP,0,0,2,2,NULL,NULL,wc.hInstance,NULL);
+    HWND owner=CreateWindowExW(WS_EX_LAYERED,wc.lpszClassName,L"",WS_POPUP,0,0,2,2,NULL,NULL,wc.hInstance,NULL);
     if (!owner) ExitProcess(22);
     if (MessageBoxA(owner,"Continue?","WoW64 question",MB_YESNO|MB_DEFBUTTON2)!=IDNO)
         ExitProcess(4);
     if (canceled!=1 || disabled!=1 || restored!=1 || !IsWindowEnabled(owner)) ExitProcess(23);
+    if (!SetLayeredWindowAttributes(owner,0,128,LWA_ALPHA)) ExitProcess(25);
     if (MessageBoxW(NULL,L"Unicode \x2603",L"WoW64",MB_OK|MB_TASKMODAL)!=IDOK)
         ExitProcess(5);
     if (canceled!=2 || disabled!=2 || restored!=2 || !IsWindowEnabled(owner) || !DestroyWindow(owner))
