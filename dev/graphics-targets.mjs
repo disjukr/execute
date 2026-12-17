@@ -15,7 +15,7 @@ import {targets, apis, compilerFiles, uiFonts} from "../lib/tests/graphics-input
 
 const {values} = parseArgs({options:{interactive:{type:"boolean"},"tm-solo":{type:"boolean"},
   "tm-roundtrip":{type:"boolean"},"tm-real-time":{type:"boolean"},"tm-steer":{type:"boolean"},...Object.fromEntries(
-  ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir","tm-frame-ms","tm-drive-ms","tm-openings","tm-system-config"].map(name=>[name,{type:"string"}]))}});
+  ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir","system-dir","tm-frame-ms","tm-drive-ms","tm-openings","tm-system-config"].map(name=>[name,{type:"string"}]))}});
 const interactive=!!values.interactive;
 if (interactive && (values.out || values.timeout))
   throw Error("Use --out and --timeout only for automated probes");
@@ -52,6 +52,7 @@ const systemConfig=values["tm-system-config"];
 if (systemConfig!==undefined && (!solo || !systemConfig))
   throw Error("--tm-system-config requires a local Default.SystemConfig.Gbx file and a solo or interactive TrackMania session");
 const fonts=values["fonts-dir"];
+const system=values["system-dir"];
 const compiler=values["compiler-dir"];
 if (compiler && !api) throw Error("--compiler-dir requires --aio");
 const input=readFileSync(exe);
@@ -85,6 +86,27 @@ if (compiler) {
 }
 if (fonts) {
   for (const name of uiFonts) files.set("tests/content/fonts/"+name,readFileSync(join(fonts,name)));
+}
+// Mirror an embedding application's DLL search, without accepting any
+// path from the browser or including private profiles and host settings.
+if (system!==undefined) {
+  if (!system || !lstatSync(system).isDirectory()) throw Error("Expected a Windows system directory");
+  const entries=[];
+  for (const entry of readdirSync(system,{withFileTypes:true})) {
+    if (!entry.isFile() || !/^[^\\/:]+\.dll$/i.test(entry.name)) continue;
+    const local=join(system,entry.name),stat=lstatSync(local);
+    if (!stat.isFile()) continue;
+    files.set("tests/content/system/data/"+entries.length,local);
+    entries.push({path:entry.name,size:stat.size});
+  }
+  if (!entries.length) throw Error("No DLLs found in the system directory");
+  const schema=entries.find(({path})=>path.toLowerCase()==="apisetschema.dll");
+  if (schema) {
+    const {extractApiSet}=await import("./windows-host.ts");
+    files.set("tests/content/system/apiset",extractApiSet(readFileSync(join(system,schema.path))));
+  }
+  const directory=input.readUInt16LE(pe+4)===0x14c ? "SysWOW64" : "System32";
+  files.set("tests/content/system/index.json",Buffer.from(JSON.stringify({directory,entries,schema:!!schema})));
 }
 // Solo runs need the installation's own tracks, textures and pack files.
 // Serve regular files under numbered URLs. The browser cannot supply paths.
@@ -134,7 +156,7 @@ const chromePath=process.env.CHROME || process.env.EXECUTE_TEST_CHROME || (proce
   join(process.env.ProgramFiles ?? "C:/Program Files","Google/Chrome/Application/chrome.exe") : "google-chrome");
 let chrome, launchError, socket, driveFrame;
 function guestUrl() {
-  const params=new URLSearchParams({target,...(solo && {solo:"1"}),...(frameMs && {frameMs}),...(realTime && {realTime:"1"}),
+  const params=new URLSearchParams({target,...(system && {system:"local"}),...(solo && {solo:"1"}),...(frameMs && {frameMs}),...(realTime && {realTime:"1"}),
     ...(systemConfig && {systemConfig:"local"}),...(interactive && {interactive:"1"}),...(api && {api}),...(compiler && {compiler:"local"}),...(fonts && {fonts:"local"})});
   return "http://127.0.0.1:"+server.address().port+prefix+page+"?"+params;
 }
@@ -379,6 +401,10 @@ async function run(call) {
   if (driveMs && !(report.drive?.frames>=2)) report.ok=false;
   if (steer && !report.drive?.opening) report.ok=false;
   if (openings && report.openings.length!==openings) report.ok=false;
+  if (system && !report.probe?.systemFiles) {
+    report.ok=false;
+    report.systemError="The guest did not load the system DLL index. Rebuild the test pages.";
+  }
   if (systemConfig && !report.probe?.systemConfigRead) {
     report.ok=false;
     report.systemConfigError="The guest did not read the selected settings snapshot";

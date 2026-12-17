@@ -324,11 +324,20 @@ registry. No third-party binaries are checked in.
 ```powershell
 node dev/graphics-targets.mjs --tm "C:\Games\TmForever.exe" --out build/screens
 node dev/graphics-targets.mjs --tm "$game\TmForever.exe" --tm-solo --fonts-dir "$env:SystemRoot\Fonts" --out build/solo
-node dev/graphics-targets.mjs --chess "C:\Games\Chess\chess.exe" --fonts-dir "$env:SystemRoot\Fonts" --out build/screens
+node dev/graphics-targets.mjs --chess "C:\Games\Chess\chess.exe" --system-dir "$env:SystemRoot\System32" --fonts-dir "$env:SystemRoot\Fonts" --out build/screens
 node dev/graphics-targets.mjs --aio "C:\Tests\AIO-Graphics-Test-64bit.exe" --api dx9 --out build/screens
 node dev/graphics-targets.mjs --aio "C:\Tests\AIO-Graphics-Test-64bit.exe" --api dx11 --compiler-dir "$env:SystemRoot\System32" --out build/screens
 node dev/graphics-targets.mjs --aio "C:\Tests\AIO-Graphics-Test-64bit.exe" --api gui --compiler-dir "$env:SystemRoot\System32" --out build/screens
 ```
+
+Use `--system-dir` to test the DLL names that an embedding application can
+resolve on a Windows machine. Point it at System32 for AMD64 or SysWOW64 for
+i386. The runner indexes regular DLL files in that directory, uses the API
+set from apisetschema.dll when present and reads individual images on demand.
+The report records the index size in `systemFiles`, the images read in
+`systemReads` and the use of the Windows API set in `systemApiSet`. This
+can reveal missing imports that stay dormant in a minimal guest. Omitting
+the option keeps the minimal file set.
 
 With `--fonts-dir` the guest also sees the installed regular and bold Segoe UI
 files under `C:\Windows\Fonts`. The report includes the files actually read.

@@ -20,7 +20,8 @@ if (interactive) {
 }
 const events: {ms: number, kind: string, title?: string}[] = [];
 const output = new TextDecoder();
-const probe = { events, stdout: "", resources:0, resourceBytes:0, files: [] as string[], fontReads: [] as string[], systemConfigRead:false };
+const probe = { events, stdout: "", resources:0, resourceBytes:0, files: [] as string[], fontReads: [] as string[],
+  systemFiles:0, systemReads:[] as string[], systemApiSet:false, systemConfigRead:false };
 Object.assign(window, { graphicsProbe: probe });
 
 try {
@@ -46,7 +47,27 @@ try {
   // Index the installation once, then fetch only files opened by the game.
   // The marker is tied to the file object, so renames, hard links and guest
   // replacements keep the usual memoryFileSystem semantics.
-  const content=new WeakMap<Blob,{id:number;size:number;data?:Promise<Blob>}>();
+  const content=new WeakMap<Blob,{url:string;size:number;data?:Promise<Blob>}>();
+  let apiSetSchema: Uint8Array | undefined;
+  if (params.has("system")) {
+    const response=await fetch("content/system/index.json");
+    if (!response.ok) throw Error("Missing system DLL index");
+    const {directory,entries,schema}: {directory:string;entries:{path:string;size:number}[];schema:boolean}=await response.json();
+    if (!["SysWOW64","System32"].includes(directory)) throw Error("Unexpected system directory");
+    probe.systemFiles=entries.length;
+    if (schema) {
+      const data=await fetch("content/system/apiset");
+      if (!data.ok) throw Error("Missing system API set");
+      apiSetSchema=new Uint8Array(await data.arrayBuffer());
+      probe.systemApiSet=true;
+    }
+    entries.forEach(({path,size},id)=>{
+      if (!/^[^\\/:]+\.dll$/i.test(path)) throw Error("Invalid system DLL name");
+      const marker=new Blob();
+      initial.push(["C:\\Windows\\"+directory+"\\"+path,marker]);
+      content.set(marker,{url:"content/system/data/"+id,size});
+    });
+  }
   let configSnapshot: Blob | undefined;
   if (target==="tm" && params.has("solo")) {
     const index=await fetch("content/tm/index.json");
@@ -55,7 +76,7 @@ try {
     entries.forEach(({path,size},id)=>{
       const marker=new Blob();
       initial.push([cwd+path.replaceAll("/","\\"),marker]);
-      content.set(marker,{id,size});
+      content.set(marker,{url:"content/tm/data/"+id,size});
     });
     if (params.has("systemConfig")) {
       const settings=await fetch("content/tm/system-config.gbx");
@@ -67,6 +88,10 @@ try {
     }
   }
   const storage = memoryFileSystem(Object.fromEntries(initial));
+  if (params.has("system")) {
+    storage.createDirectory("C:\\Program Files");
+    storage.createDirectory("C:\\Program Files (x86)");
+  }
   const fileSystem = {
     ...storage,
     stat(name:string,fields?:Parameters<typeof storage.stat>[1]) {
@@ -84,11 +109,14 @@ try {
       if (file && /^C:\\Windows\\Fonts\\/i.test(name) && !probe.fontReads.includes(name)) probe.fontReads.push(name);
       const entry=file instanceof Blob && content.get(file);
       if (!entry) return file;
-      return entry.data??=fetch("content/tm/data/"+entry.id).then(async response=>{
+      return entry.data??=fetch(entry.url).then(async response=>{
         const bytes=await response.blob();
         if (!response.ok || bytes.size!==entry.size) throw Error("Missing or changed installation data "+name);
-        probe.resources++;
-        probe.resourceBytes+=bytes.size;
+        if (entry.url.startsWith("content/system/")) probe.systemReads.push(name);
+        else {
+          probe.resources++;
+          probe.resourceBytes+=bytes.size;
+        }
         return bytes;
       });
     },
@@ -100,7 +128,7 @@ try {
   const args = target === "aio" && api !== "gui" ? ["--cube", api, "--bench", "3"] : [];
   status.hidden=true;
   const code = await runExecutable({path, cwd, args, d3d11Preview: target === "interop" || (target === "aio" && ["dx10", "dx11", "dx12", "gui"].includes(api))}, {
-    assetsURL: "../assets/", display, fileSystem, isMuted: () => !interactive,
+    assetsURL: "../assets/", display, fileSystem, apiSetSchema, isMuted: () => !interactive,
     d3d9FrameBudgetMs: target!=="tm" || !params.has("solo") ? undefined :
       params.has("realTime") ? false : params.has("frameMs") ? Number(params.get("frameMs")) : undefined,
     signal: new AbortController().signal,
