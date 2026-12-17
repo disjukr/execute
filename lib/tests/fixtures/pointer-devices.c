@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <imm.h>
 static unsigned promoted,legacy,btns,raw_buttons,raw_keys;
 static POINT press;
 static LRESULT WINAPI proc(HWND window,UINT id,WPARAM w,LPARAM l)
@@ -63,7 +64,14 @@ static LRESULT WINAPI proc(HWND window,UINT id,WPARAM w,LPARAM l)
             raw_keys|=raw.data.keyboard.Flags&RI_KEY_BREAK ? 2 : 1;
         } else ExitProcess(63);
     }
-    if (id==WM_LBUTTONDOWN) legacy|=1;
+    if (id==WM_LBUTTONDOWN) {
+        /* A mouse press can be the first composition query, before any
+         * keyboard event. Exercise the import inside the window procedure. */
+        HIMC context=ImmGetContext(window);
+        if (!context || ImmGetCompositionStringW(context,GCS_COMPSTR,NULL,0)!=0 ||
+            !ImmReleaseContext(window,context)) ExitProcess(71);
+        legacy|=1;
+    }
     if (id==WM_LBUTTONUP) legacy|=2;
     return DefWindowProcW(window,id,w,l);
 }
