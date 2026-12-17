@@ -178,6 +178,7 @@ export async function runExecutable(
         "winmm",
         "shell32",
         "ole32",
+        "oleaut32",
         "rpcrt4",
         "advapi32",
         "shfolder",

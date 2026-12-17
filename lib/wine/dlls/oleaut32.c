@@ -13,9 +13,12 @@ WINE_DECLARE_DEBUG_CHANNEL(heap);
 
 #include "wine-oleaut-memory.inc"
 #include "wine-bstr.inc"
+#ifdef _WIN64
 #include "oleaut32-bstr-rpc.h"
+#endif
 #include "wine-variant-lifetime.inc"
 
+#ifdef _WIN64
 BOOL automation_ctype(WCHAR ch, WORD mask)
 {
     WORD type;
@@ -82,6 +85,7 @@ int WINAPI automation_currency_format(LCID lcid, DWORD flags, const WCHAR *value
 }
 
 #include "wine-variant-coercion.inc"
+#endif
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
