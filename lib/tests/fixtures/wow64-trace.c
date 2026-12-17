@@ -9,6 +9,32 @@ static void tokens(void)
     if (!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY|TOKEN_DUPLICATE,&process.token) ||
         process.sentinel!=42 || !DuplicateTokenEx(process.token,TOKEN_QUERY|TOKEN_IMPERSONATE,NULL,
         SecurityImpersonation,TokenImpersonation,&copy.token) || copy.sentinel!=43) ExitProcess(22);
+    struct { DWORD bytes[96]; DWORD after; } storage;
+    storage.after=42;
+    DWORD size=0;
+    if (GetTokenInformation(process.token,TokenUser,NULL,0,&size) ||
+        GetLastError()!=ERROR_INSUFFICIENT_BUFFER || size<=sizeof(TOKEN_USER) ||
+        size>sizeof(storage.bytes)) ExitProcess(26);
+    storage.bytes[size/4]=43;
+    TOKEN_USER *user=(TOKEN_USER *)storage.bytes;
+    if (!GetTokenInformation(process.token,TokenUser,user,size,&size) ||
+        user->User.Sid!=user+1 || !IsValidSid(user->User.Sid) ||
+        size!=sizeof(*user)+GetLengthSid(user->User.Sid) ||
+        storage.bytes[size/4]!=43) ExitProcess(27);
+    TOKEN_GROUPS *groups=(TOKEN_GROUPS *)storage.bytes;
+    if (!GetTokenInformation(process.token,TokenGroups,groups,sizeof(storage.bytes),&size) ||
+        !groups->GroupCount || size>sizeof(storage.bytes)) ExitProcess(28);
+    BYTE *sid=(BYTE *)&groups->Groups[groups->GroupCount];
+    for (DWORD i=0;i<groups->GroupCount;i++) {
+        if (groups->Groups[i].Sid!=sid || !IsValidSid(sid)) ExitProcess(29);
+        sid+=GetLengthSid(sid);
+    }
+    if (sid!=(BYTE *)groups+size || storage.after!=42) ExitProcess(30);
+    if (!GetTokenInformation(process.token,TokenRestrictedSids,groups,sizeof(storage.bytes),&size) ||
+        groups->GroupCount || size!=sizeof(DWORD)) ExitProcess(31);
+    TOKEN_TYPE type;
+    if (!GetTokenInformation(copy.token,TokenType,&type,sizeof(type),&size) ||
+        size!=sizeof(type) || type!=TokenImpersonation) ExitProcess(32);
     if (!SetThreadToken(NULL,copy.token) ||
         !OpenThreadToken(GetCurrentThread(),TOKEN_QUERY,FALSE,&current.token) ||
         current.sentinel!=44 || !RevertToSelf()) ExitProcess(23);

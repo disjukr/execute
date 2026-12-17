@@ -73,6 +73,75 @@ S(AllocateAndInitializeSid) {
     return TRUE;
 }
 S(FreeSid) { return ptr32(FreeSid(P(0))); }
+/* The native token query writes SIDs into its output buffer. Rebuild
+ * pointer-bearing headers and rebase the contents into the PE32 buffer.
+ * SIDs and privilege records themselves have a width-independent layout. */
+static BOOL put_token_sids32(TOKEN_INFORMATION_CLASS kind,void *native,DWORD *out,DWORD size,DWORD *used)
+{
+    BOOL groups=kind==TokenGroups || kind==TokenRestrictedSids;
+    BOOL owner=kind==TokenOwner || kind==TokenPrimaryGroup;
+    DWORD count=groups ? ((TOKEN_GROUPS *)native)->GroupCount : 1;
+    SID_AND_ATTRIBUTES *list=groups ? ((TOKEN_GROUPS *)native)->Groups : native;
+    DWORD stride=owner ? 1 : 2;
+    DWORD needed=((groups ? 1 : 0) + count*stride)*sizeof(DWORD);
+    for (DWORD i=0; i<count; ++i) needed+=GetLengthSid(list[i].Sid);
+    if (used) *used=needed;
+    if (size<needed) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return FALSE; }
+    if (!out) { SetLastError(ERROR_NOACCESS); return FALSE; }
+    if (groups) *out++=count;
+    BYTE *sid=(BYTE *)(out+stride*count);
+    for (DWORD i=0; i<count; ++i) {
+        DWORD length=GetLengthSid(list[i].Sid);
+        *out++=ptr32(sid);
+        if (!owner) *out++=list[i].Attributes;
+        if (!CopySid(length,sid,list[i].Sid)) return FALSE;
+        sid+=length;
+    }
+    return TRUE;
+}
+
+S(GetTokenInformation) {
+    TOKEN_INFORMATION_CLASS kind=a[1];
+    if (kind==TokenBnoIsolation) {
+        TOKEN_BNO_ISOLATION_INFORMATION info;
+        DWORD size;
+        if (!GetTokenInformation(H(0),kind,&info,sizeof(info),&size)) return FALSE;
+        /* The isolated process server never provides a BNO prefix. */
+        if (info.IsolationPrefix) { SetLastError(ERROR_NOT_SUPPORTED); return FALSE; }
+        if (a[4]) *(DWORD *)P(4)=8;
+        if (a[3]<8) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return FALSE; }
+        if (!a[2]) { SetLastError(ERROR_NOACCESS); return FALSE; }
+        ((DWORD *)P(2))[0]=0;
+        ((DWORD *)P(2))[1]=info.IsolationEnabled;
+        return TRUE;
+    }
+    if (kind!=TokenGroups && kind!=TokenRestrictedSids && kind!=TokenOwner &&
+        kind!=TokenUser && kind!=TokenIntegrityLevel && kind!=TokenPrimaryGroup)
+        return GetTokenInformation(H(0),kind,P(2),a[3],P(4));
+
+    ULONG_PTR local[32];
+    void *data=local;
+    DWORD length=0;
+    if (!GetTokenInformation(H(0),kind,data,sizeof(local),&length)) {
+        if (GetLastError()!=ERROR_INSUFFICIENT_BUFFER) return FALSE;
+        data=HeapAlloc(GetProcessHeap(),0,length);
+        if (!data) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return FALSE; }
+        if (!GetTokenInformation(H(0),kind,data,length,&length)) {
+            DWORD error=GetLastError();
+            HeapFree(GetProcessHeap(),0,data);
+            SetLastError(error);
+            return FALSE;
+        }
+    }
+    BOOL ok=put_token_sids32(kind,data,P(2),a[3],P(4));
+    if (data!=local) {
+        DWORD error=GetLastError();
+        HeapFree(GetProcessHeap(),0,data);
+        SetLastError(error);
+    }
+    return ok;
+}
+
 S(OpenThreadToken) {
     HANDLE token;
     if (!a[3]) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
