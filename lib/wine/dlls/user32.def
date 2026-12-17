@@ -404,3 +404,6 @@ RegisterPowerSettingNotification @380
 UnregisterPowerSettingNotification @381
 RegisterSuspendResumeNotification @382
 UnregisterSuspendResumeNotification @383
+GetPropA @384
+SetPropA @385
+RemovePropA @386

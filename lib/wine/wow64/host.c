@@ -902,6 +902,8 @@ S(GuestCriticalWake) {
 UINT RegisterUserAtom(LPCWSTR);
 SHORT ReadGuestKeyState(INT);
 S(ReadGuestKeyState) { return ReadGuestKeyState(a[0]); }
+ULONG_PTR GuestWindowProperty(HWND,LPCWSTR,HANDLE,UINT);
+S(GuestWindowProperty) { return GuestWindowProperty(H(0),P(1),H(2),a[3]); }
 ULONG_PTR GuestMonitor(ULONG_PTR,ULONG_PTR,UINT);
 ULONG_PTR ReadDpi(ULONG_PTR,UINT);
 S(GuestMonitor) { return GuestMonitor(a[0],a[1],a[2]); }

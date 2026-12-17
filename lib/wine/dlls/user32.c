@@ -55,13 +55,13 @@ unsigned SurfaceOpen(LPCWSTR,int,int,LPCWSTR,HMENU,DWORD,DWORD,HWND,int,int);
 unsigned RegisterDisplayClass(LPCWSTR,WNDPROC);
 unsigned RegisterDisplayClassAnsi(LPCWSTR,WNDPROC);
 unsigned GuiRequest(HWND hwnd,unsigned op,unsigned arg,unsigned *reply);
-#ifdef _WIN64
 ULONG_PTR GuestWindowProperty(HWND hwnd,LPCWSTR key,HANDLE value,UINT action);
-/* The public W wrappers are built from pinned Wine user32/property.c. */
+#define ATOM_BUFFER_SIZE 256
 #define NtUserGetProp(hwnd,key) ((HANDLE)GuestWindowProperty(hwnd,key,NULL,WINDOW_PROPERTY_GET))
 #define NtUserSetProp(hwnd,key,value) ((BOOL)GuestWindowProperty(hwnd,key,value,WINDOW_PROPERTY_SET))
 #define NtUserRemoveProp(hwnd,key) ((HANDLE)GuestWindowProperty(hwnd,key,NULL,WINDOW_PROPERTY_REMOVE))
-#endif
+#include "wine-user32-properties.inc"
+#undef ATOM_BUFFER_SIZE
 ULONG_PTR GuestMonitor(ULONG_PTR first,ULONG_PTR second,UINT operation);
 #define NtUserMonitorFromRect(rect,flags) ((HMONITOR)GuestMonitor((ULONG_PTR)(rect),flags,GUEST_MONITOR_FROM_RECT))
 static HMONITOR NtUserMonitorFromWindow(HWND hwnd,DWORD flags)

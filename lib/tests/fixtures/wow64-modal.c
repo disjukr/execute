@@ -178,6 +178,11 @@ static INT_PTR CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
             !WTSUnRegisterSessionNotification(hwnd) || WTSUnRegisterSessionNotification(hwnd) ||
             !WTSRegisterSessionNotification(hwnd,NOTIFY_FOR_ALL_SESSIONS))
             ExitProcess(39);
+        HANDLE property=(HANDLE)(UINT_PTR)0x89abcdef;
+        if (!SetPropW(hwnd,L"GuestProp",property) || GetPropA(hwnd,"guestprop")!=property ||
+            RemovePropA(hwnd,"GuestProp")!=property || GetPropW(hwnd,L"GuestProp") ||
+            !SetPropA(hwnd,MAKEINTATOM(37),property) || GetPropW(hwnd,(WCHAR *)MAKEINTATOM(37))!=property ||
+            RemovePropW(hwnd,(WCHAR *)MAKEINTATOM(37))!=property) ExitProcess(47);
         HWND control=GetDlgItem(hwnd,20);
         WCHAR value[16];
         if (!control || !IsWindow(hwnd) || !SetDlgItemTextW(hwnd,20,L"Line one\r\nTwo") ||
