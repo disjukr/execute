@@ -322,6 +322,18 @@ static void check_position(HMODULE self)
         ExitProcess(12);
     if (GetCapture() || SetCapture(h) || GetCapture()!=h || !ReleaseCapture() || GetCapture())
         ExitProcess(78);
+    HKL layouts[2]={NULL,(HKL)42};
+    WCHAR klid[KL_NAMELENGTH];
+    if (GetKeyboardLayoutList(0,NULL)!=1 || GetKeyboardLayoutList(2,layouts)!=1 ||
+        !layouts[0] || layouts[0]!=GetKeyboardLayout(0) || layouts[1]!=(HKL)42 ||
+        GetKeyboardLayoutList(-1,layouts) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        ActivateKeyboardLayout(layouts[0],KLF_ACTIVATE)!=layouts[0] ||
+        !GetKeyboardLayoutNameW(klid) || lstrlenW(klid)!=KL_NAMELENGTH-1) ExitProcess(82);
+    POINT a={5,9},b=a;
+    MapWindowPoints(h,NULL,&a,1);
+    if (!ClientToScreen(h,&b) || a.x!=b.x || a.y!=b.y) ExitProcess(83);
+    MapWindowPoints(NULL,h,&a,1);
+    if (a.x!=5 || a.y!=9) ExitProcess(84);
     check_renderer(h);
     check_layout(h);
     HWND query=h;

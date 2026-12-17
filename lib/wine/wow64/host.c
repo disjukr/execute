@@ -1082,10 +1082,13 @@ S(GuestFormatInsert) {
     return _vsnwprintf(P(0),a[1],format,(va_list)native);
 }
 S(GuestStatusToError) { return RtlNtStatusToDosError(a[0]); }
-S(GuestKeyboardLayout) {
-    HKL (WINAPI *layout)(DWORD)=(void *)native_export(L"user32.dll","GetKeyboardLayout");
-    return layout ? HandleToULong(layout(a[0])) : 0;
+S(GuestMapWindowPoints) {
+    int (WINAPI *map)(HWND,HWND,POINT *,UINT)=(void *)native_export(L"user32.dll","MapWindowPoints");
+    if (!map) { SetLastError(ERROR_PROC_NOT_FOUND); return 0; }
+    return map(H(0),H(1),P(2),a[3]);
 }
+S(TranslateCharsetInfo) { return TranslateCharsetInfo(P(0),P(1),a[2]); }
+S(GetTextExtentPoint32W) { return GetTextExtentPoint32W(H(0),P(1),a[2],P(3)); }
 S(GuestDoubleClickTime) {
     UINT (WINAPI *fn)(void)=(void *)native_export(L"user32.dll","GetDoubleClickTime");
     return fn ? fn() : 500;

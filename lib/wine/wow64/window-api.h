@@ -19,9 +19,6 @@ HCURSOR WINAPI SetCursor(HCURSOR value)
     if (IS_INTRESOURCE(value)) GuiRequest(NULL,GUI_SET_CURSOR_SHAPE,(UINT_PTR)value,NULL);
     return old;
 }
-HKL GuestKeyboardLayout(DWORD);
-HKL WINAPI GetKeyboardLayout(DWORD thread) { return GuestKeyboardLayout(thread); }
-
 static struct wm_char_mapping_data *get_wmchar_data(BOOL create)
 {
     /* The WoW64 host zeroes TEB32.User32Reserved for each guest thread.

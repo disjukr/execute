@@ -3493,6 +3493,7 @@ HWND WINAPI FindWindowExA(HWND parent,HWND after,LPCSTR name,LPCSTR title)
     return hwnd;
 }
 
+#include "user32-keyboard-layout.h"
 #include "user32-message-box.h"
 #include "user32-win-event.h"
 #include "user32-system-parameters.h"
@@ -3503,7 +3504,6 @@ HWND WINAPI FindWindowExA(HWND parent,HWND after,LPCSTR name,LPCSTR title)
 #include "user32-dialog-window.h"
 #include "wine-user32-dialog-buttons.inc"
 #include "user32-ansi.h"
-#include "user32-keyboard-layout.h"
 #include "user32-keyboard.h"
 #include "user32-scroll.h"
 

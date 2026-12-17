@@ -45,6 +45,11 @@ LONG WINAPI SetWindowLongA(HWND hwnd,int index,LONG value)
 {
     return SetWindowLongW(hwnd,index,value);
 }
+INT GuestMapWindowPoints(HWND,HWND,POINT *,UINT);
+INT WINAPI MapWindowPoints(HWND from,HWND to,POINT *points,UINT count)
+{
+    return GuestMapWindowPoints(from,to,points,count);
+}
 BOOL WINAPI ClientToScreen(HWND hwnd,POINT *p)
 {
     unsigned v[4];
