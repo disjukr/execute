@@ -662,6 +662,7 @@ S(MultiByteToWideChar) { return MultiByteToWideChar(a[0],a[1],P(2),a[3],P(4),a[5
 __declspec(dllimport) NTSTATUS WINAPI RtlWaitOnAddress(const void *,const void *,SIZE_T,const LARGE_INTEGER *);
 __declspec(dllimport) void WINAPI RtlWakeAddressSingle(void *);
 S(GuestModule) { return Wow64Module(a[0],a[1],a[2],a[3]); }
+S(GuestConsoleIgnore) { return SetConsoleCtrlHandler(NULL,a[0]); }
 S(GuestRaiseStatus) { RaiseException(a[0],EXCEPTION_NONCONTINUABLE,0,NULL); return 0; }
 /* Wine's shared/exclusive operations use the same four-byte srw_lock
  * state on both architectures. Initialization writes a pointer, so it

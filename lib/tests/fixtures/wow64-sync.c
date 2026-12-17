@@ -1,7 +1,13 @@
 #include <windows.h>
 
+static BOOL WINAPI ctrl_handler(DWORD event) { return event==CTRL_C_EVENT; }
+
 void start(void)
 {
+    if (!SetConsoleCtrlHandler(NULL,TRUE) || !SetConsoleCtrlHandler(NULL,FALSE) ||
+        !SetConsoleCtrlHandler(ctrl_handler,TRUE) || !SetConsoleCtrlHandler(ctrl_handler,TRUE) ||
+        !SetConsoleCtrlHandler(ctrl_handler,FALSE) || !SetConsoleCtrlHandler(ctrl_handler,FALSE) ||
+        SetConsoleCtrlHandler(ctrl_handler,FALSE) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(80);
     DWORD index=TlsAlloc();
     if (index==TLS_OUT_OF_INDEXES) ExitProcess(1);
     SetLastError(42);

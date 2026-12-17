@@ -84,3 +84,10 @@ _Static_assert(sizeof(SLIST_HEADER)==8,"SLIST_HEADER32");
 #undef __TRY
 
 #include "critical-section.h"
+
+/* Never register PE32 functions as native AMD64 callbacks. A null
+ * handler changes the process-wide flag in Wine's process parameters. */
+BOOL WINAPI GuestConsoleIgnore(BOOL);
+static CRITICAL_SECTION console_section={.LockCount=-1};
+#define FIXME(...) ((void)0)
+#include "wine-console32.inc"
