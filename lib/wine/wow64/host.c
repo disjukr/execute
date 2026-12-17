@@ -999,6 +999,38 @@ S(CreateDIBSection) {
     if(b) *(UINT *)P(3)=ptr32(bits);
     return ptr32(b);
 }
+/* RECT, POINT, XFORM, RGNDATA and BITMAPINFO are pointer-free. */
+S(CreateRectRgn) { return ptr32(CreateRectRgn(a[0],a[1],a[2],a[3])); }
+S(CreateRectRgnIndirect) { return ptr32(CreateRectRgnIndirect(P(0))); }
+S(CreateRoundRectRgn) { return ptr32(CreateRoundRectRgn(a[0],a[1],a[2],a[3],a[4],a[5])); }
+S(CreateEllipticRgn) { return ptr32(CreateEllipticRgn(a[0],a[1],a[2],a[3])); }
+S(CreateEllipticRgnIndirect) { return ptr32(CreateEllipticRgnIndirect(P(0))); }
+S(CreatePolygonRgn) { return ptr32(CreatePolygonRgn(P(0),a[1],a[2])); }
+S(CreatePolyPolygonRgn) { return ptr32(CreatePolyPolygonRgn(P(0),P(1),a[2],a[3])); }
+S(SetRectRgn) { return SetRectRgn(H(0),a[1],a[2],a[3],a[4]); }
+S(OffsetRgn) { return OffsetRgn(H(0),a[1],a[2]); }
+S(GetRgnBox) { return GetRgnBox(H(0),P(1)); }
+S(CombineRgn) { return CombineRgn(H(0),H(1),H(2),a[3]); }
+S(EqualRgn) { return EqualRgn(H(0),H(1)); }
+S(PtInRegion) { return PtInRegion(H(0),a[1],a[2]); }
+S(RectInRegion) { return RectInRegion(H(0),P(1)); }
+S(GetRegionData) { return GetRegionData(H(0),a[1],P(2)); }
+S(ExtCreateRegion) { return ptr32(ExtCreateRegion(P(0),a[1],P(2))); }
+S(ExtSelectClipRgn) { return ExtSelectClipRgn(H(0),H(1),a[2]); }
+S(SelectClipRgn) { return SelectClipRgn(H(0),H(1)); }
+S(GetClipRgn) { return GetClipRgn(H(0),H(1)); }
+S(IntersectClipRect) { return IntersectClipRect(H(0),a[1],a[2],a[3],a[4]); }
+S(ExcludeClipRect) { return ExcludeClipRect(H(0),a[1],a[2],a[3],a[4]); }
+S(OffsetClipRgn) { return OffsetClipRgn(H(0),a[1],a[2]); }
+S(PtVisible) { return PtVisible(H(0),a[1],a[2]); }
+S(RectVisible) { return RectVisible(H(0),P(1)); }
+S(FillRgn) { return FillRgn(H(0),H(1),H(2)); }
+S(PaintRgn) { return PaintRgn(H(0),H(1)); }
+S(FrameRgn) { return FrameRgn(H(0),H(1),H(2),a[3],a[4]); }
+S(InvertRgn) { return InvertRgn(H(0),H(1)); }
+S(GetDIBits) { return GetDIBits(H(0),H(1),a[2],a[3],P(4),P(5),a[6]); }
+S(BitBlt) { return BitBlt(H(0),a[1],a[2],a[3],a[4],H(5),a[6],a[7],a[8]); }
+S(GetLayout) { return GetLayout(H(0)); }
 S(GetDIBColorTable) {return GetDIBColorTable(H(0),a[1],a[2],P(3));}
 S(SetDIBColorTable) {return SetDIBColorTable(H(0),a[1],a[2],P(3));}
 S(StretchBlt) {return StretchBlt(H(0),a[1],a[2],a[3],a[4],H(5),a[6],a[7],a[8],a[9],a[10]);}
