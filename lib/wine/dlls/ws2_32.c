@@ -4,12 +4,30 @@
 #define WINSOCK_API_LINKAGE
 #define FD_SETSIZE 256
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <limits.h>
 #include <ctype.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define TRACE(...) ((void)0)
+#define TRACE_ON(...) 0
+#define ERR_(channel) TRACE
+#ifndef AI_DNS_ONLY
+#define AI_DNS_ONLY 0x10
+#endif
+#ifdef _WIN64
+#define STATUS_SUCCESS 0
+__declspec(dllimport) LONG WINAPI RtlIpv6StringToAddressA(const char *,const char **,IN6_ADDR *);
+#endif
+static char *get_fqdn(void);
+static int do_getaddrinfo(const char *,const char *,const struct addrinfo *,struct addrinfo **);
+static int dns_only_query(const char *node,const struct addrinfo *hints,struct addrinfo **info)
+{
+    /* Process-local sockets have no DNS transport. */
+    return EAI_NONAME;
+}
 #define RtlUlongByteSwap __builtin_bswap32
 #define RtlUshortByteSwap __builtin_bswap16
 static unsigned num_startup;
@@ -544,6 +562,73 @@ int WINAPI getsockopt(SOCKET socket,int level,int option,char *value,int *len)
 }
 
 #include "socket-io.h"
+
+static char *get_fqdn(void)
+{
+    char *name=malloc(MAX_COMPUTERNAME_LENGTH+1);
+    if (name && gethostname(name,MAX_COMPUTERNAME_LENGTH+1)) copy_description(name,"localhost");
+    return name;
+}
+
+/* Wine's getaddrinfo owns the public API and error reporting. Resolve its
+ * query in the same offline namespace as open_endpoint. A single allocation
+ * holds the result, address and optional canonical name for freeaddrinfo. */
+static int do_getaddrinfo(const char *node,const char *service,const struct addrinfo *hints,
+                          struct addrinfo **info)
+{
+    const int flags=hints ? hints->ai_flags : 0;
+    int family=hints ? hints->ai_family : AF_UNSPEC;
+    int type=hints ? hints->ai_socktype : 0,protocol=hints ? hints->ai_protocol : 0;
+    unsigned port=0;
+    if (family!=AF_UNSPEC && family!=AF_INET && family!=AF_INET6) return EAI_FAMILY;
+    if (type && type!=SOCK_STREAM && type!=SOCK_DGRAM) return EAI_SOCKTYPE;
+    if (protocol && protocol!=IPPROTO_TCP && protocol!=IPPROTO_UDP) return EAI_SERVICE;
+    if ((type==SOCK_STREAM && protocol==IPPROTO_UDP) || (type==SOCK_DGRAM && protocol==IPPROTO_TCP))
+        return EAI_SERVICE;
+    if (service && *service) {
+        if (!(flags&AI_NUMERICSERV) && !_stricmp(service,"http")) port=80;
+        else if (!(flags&AI_NUMERICSERV) && !_stricmp(service,"https")) port=443;
+        else for (const char *p=service;*p;p++) {
+            if (*p<'0' || *p>'9' || (port=port*10+*p-'0')>65535) return EAI_SERVICE;
+        }
+    }
+    struct sockaddr_in ipv4={.sin_family=AF_INET,.sin_port=htons(port)};
+    struct sockaddr_in6 ipv6={.sin6_family=AF_INET6,.sin6_port=htons(port)};
+    BOOL local=!node;
+    if (node && !(flags&AI_NUMERICHOST)) {
+        char name[MAX_COMPUTERNAME_LENGTH+1];
+        local=!_stricmp(node,"localhost") || (!gethostname(name,sizeof(name)) && !_stricmp(name,node));
+    }
+    if (local) {
+        if (family==AF_UNSPEC) family=AF_INET;
+        if (node || !(flags&AI_PASSIVE)) {
+            ipv4.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+            ipv6.sin6_addr.s6_addr[15]=1;
+        }
+    } else {
+#ifdef _WIN64
+        if (family!=AF_INET && inet_pton(AF_INET6,node,&ipv6.sin6_addr)==1) family=AF_INET6;
+        else
+#endif
+        {
+            if (family==AF_INET6) return EAI_NONAME;
+            ipv4.sin_addr.s_addr=inet_addr(node);
+            if (ipv4.sin_addr.s_addr==INADDR_NONE && strcmp(node,"255.255.255.255")) return EAI_NONAME;
+            family=AF_INET;
+        }
+    }
+    const SIZE_T length=family==AF_INET ? sizeof(ipv4) : sizeof(ipv6);
+    const SIZE_T canonical=node && (flags&AI_CANONNAME) ? strlen(node)+1 : 0;
+    struct addrinfo *ai=malloc(sizeof(*ai)+length+canonical);
+    if (!ai) return EAI_MEMORY;
+    *ai=(struct addrinfo){.ai_family=family,.ai_socktype=type,.ai_protocol=protocol,
+        .ai_addrlen=length,.ai_addr=(struct sockaddr *)(ai+1)};
+    if (family==AF_INET) *(struct sockaddr_in *)ai->ai_addr=ipv4;
+    else *(struct sockaddr_in6 *)ai->ai_addr=ipv6;
+    if (canonical) ai->ai_canonname=copy_description((char *)ai->ai_addr+length,node);
+    *info=ai;
+    return 0;
+}
 
 struct hostent *WINAPI gethostbyname(const char *name)
 {

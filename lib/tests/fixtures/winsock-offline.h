@@ -1,3 +1,34 @@
+#include <ws2tcpip.h>
+
+static void check_address_info(void)
+{
+    struct addrinfo hints={.ai_family=AF_INET,.ai_socktype=SOCK_STREAM,.ai_flags=AI_CANONNAME};
+    struct addrinfo *info=NULL;
+    if (getaddrinfo("localhost","443",&hints,&info) || !info || !info->ai_canonname ||
+        info->ai_family!=AF_INET || info->ai_addrlen!=sizeof(struct sockaddr_in)) ExitProcess(65);
+    struct sockaddr_in *addr=(struct sockaddr_in *)info->ai_addr;
+    if (addr->sin_port!=htons(443) || addr->sin_addr.s_addr!=htonl(INADDR_LOOPBACK)) ExitProcess(66);
+    freeaddrinfo(info);
+    hints.ai_flags=AI_NUMERICHOST;
+    if (getaddrinfo("192.0.2.45",NULL,&hints,&info) || !info ||
+        ((struct sockaddr_in *)info->ai_addr)->sin_addr.s_addr!=inet_addr("192.0.2.45")) ExitProcess(67);
+    freeaddrinfo(info);
+    hints.ai_flags=0;
+    if (getaddrinfo("unavailable.invalid","https",&hints,&info)!=EAI_NONAME ||
+        WSAGetLastError()!=EAI_NONAME || info) ExitProcess(68);
+    hints.ai_flags=AI_PASSIVE;
+    if (getaddrinfo(NULL,"0",&hints,&info) || !info ||
+        ((struct sockaddr_in *)info->ai_addr)->sin_addr.s_addr!=INADDR_ANY) ExitProcess(69);
+    freeaddrinfo(info);
+#ifdef _WIN64
+    struct in6_addr v6;
+    char text[48];
+    if (inet_pton(AF_INET6,"::1",&v6)!=1 || v6.s6_addr[15]!=1 ||
+        !inet_ntop(AF_INET6,&v6,text,sizeof(text)) || text[0]!=':' || text[1]!=':' ||
+        text[2]!='1' || text[3]) ExitProcess(70);
+#endif
+}
+
 static void check_udp(void)
 {
     SOCKET socket1=socket(AF_INET,SOCK_DGRAM,0),socket2=socket(AF_INET,SOCK_DGRAM,0);
@@ -184,6 +215,7 @@ static void check_winsock(void)
         WSAStartup(0x301,&state.data) || state.data.wVersion!=0x101 ||
         state.data.lpVendorInfo!=(void *)0xbeef || state.end!=42) ExitProcess(2);
     if (WSAStartup(0x202,&state.data) || state.data.wVersion!=0x202 || WSACleanup()) ExitProcess(3);
+    check_address_info();
     if (htons(0x1234)!=0x3412 || ntohl(0x56781234)!=0x34127856) ExitProcess(4);
     if (inet_addr("127.0.0.1")!=htonl(INADDR_LOOPBACK) || inet_addr("0177.1")!=htonl(INADDR_LOOPBACK) ||
         inet_addr("0x7f.0.0.1")!=htonl(INADDR_LOOPBACK) || inet_addr("10.0.0.256")!=INADDR_NONE)
