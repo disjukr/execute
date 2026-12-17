@@ -46,6 +46,17 @@ void start(void)
         !EnumDisplaySettingsW(adapter.DeviceName,ENUM_CURRENT_SETTINGS,&mode) ||
         mode.dmPelsWidth!=GetSystemMetrics(SM_CXSCREEN) || mode.dmPelsHeight!=GetSystemMetrics(SM_CYSCREEN) ||
         !EnumDisplaySettingsExW(NULL,0,&mode,0)) ExitProcess(19);
+    BOOL pref=TRUE;
+    UINT lines=0;
+    int mouse[3];
+    ANIMATIONINFO animation={sizeof(animation),TRUE};
+    if (!SystemParametersInfoW(SPI_GETKEYBOARDCUES,0,&pref,0) || pref ||
+        !SystemParametersInfoA(SPI_GETUIEFFECTS,0,&pref,0) || !pref ||
+        !SystemParametersInfoW(SPI_GETWHEELSCROLLLINES,0,&lines,0) || lines!=3 ||
+        !SystemParametersInfoW(SPI_GETMOUSE,0,mouse,0) || mouse[1]!=10 ||
+        !SystemParametersInfoW(SPI_GETANIMATION,sizeof(animation),&animation,0) || animation.iMinAnimate ||
+        SystemParametersInfoW(SPI_GETKEYBOARDCUES,0,NULL,0) || GetLastError()!=ERROR_INVALID_PARAMETER)
+        ExitProcess(21);
     RECT ansi,wide;
     if (!primary || !GetMonitorInfoW(primary,&info) || !(info.dwFlags&MONITORINFOF_PRIMARY) ||
         !SystemParametersInfoA(SPI_GETWORKAREA,0,&ansi,0) ||

@@ -75,6 +75,22 @@ BOOL WINAPI SystemParametersInfoForDpi(UINT action, UINT val, void *out, UINT fl
 BOOL WINAPI SystemParametersInfoW(UINT action, UINT val, void *out, UINT flags)
 {
     switch (action) {
+#include "wine-user32-preferences.inc"
+    case SPI_GETANIMATION: {
+        ANIMATIONINFO *info=out;
+        if (!info || info->cbSize!=sizeof(*info)) break;
+        info->iMinAnimate=FALSE;
+        return TRUE;
+    }
+    case SPI_GETMOUSE: {
+        /* Wine's MouseThreshold1, MouseThreshold2 and MouseSpeed. */
+        int *values=out;
+        if (!values) break;
+        values[0]=6;
+        values[1]=10;
+        values[2]=1;
+        return TRUE;
+    }
     case SPI_GETHIGHCONTRAST: {
         /* Wine win32u/sysparams.c exposes a desktop without a contrast scheme. */
         HIGHCONTRASTW *contrast=out;
