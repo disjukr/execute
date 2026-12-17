@@ -375,3 +375,7 @@ WindowFromDC @351
 PostThreadMessageA @352
 GetMessageExtraInfo @353
 SetMessageExtraInfo @354
+RealGetWindowClassW @355
+ChildWindowFromPoint @356
+ChildWindowFromPointEx @357
+RealChildWindowFromPoint @358

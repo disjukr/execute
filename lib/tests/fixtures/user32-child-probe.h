@@ -48,6 +48,15 @@ static void check_production_child_windows(void)
         (HMENU)(UINT_PTR)0x202, NULL, NULL);
     HWND temporary = CreateWindowExW(0, class_id, name, WS_CHILD, 16, 19, 20, 20, child_probe_root,
         (HMENU)(UINT_PTR)0x203, NULL, NULL);
+    WCHAR actual[ARRAYSIZE(name)];
+    POINT hit={18,21};
+    if (RealGetWindowClassW(child_probe_leaf,actual,ARRAYSIZE(actual))!=ARRAYSIZE(name)-1 ||
+        lstrcmpW(actual,name) || ChildWindowFromPoint(child_probe_root,hit)!=temporary ||
+        ChildWindowFromPointEx(child_probe_root,hit,CWP_SKIPINVISIBLE)!=child_probe_child ||
+        RealChildWindowFromPoint(child_probe_root,hit)!=child_probe_child ||
+        ChildWindowFromPoint(child_probe_child,(POINT){6,6})!=child_probe_leaf ||
+        ChildWindowFromPoint(child_probe_root,(POINT){1,1})!=child_probe_root ||
+        ChildWindowFromPoint(child_probe_root,(POINT){-1,1})) ExitProcess(216);
     if (!child_probe_root || !child_probe_child || !child_probe_leaf || !temporary ||
         child_probe_created != 2 || GetDlgItem(child_probe_root, 0x201) != child_probe_child ||
         GetDlgItem(child_probe_child, 0x202) != child_probe_leaf ||
@@ -61,6 +70,8 @@ static void check_production_child_windows(void)
         rect.bottom - rect.top != 20 || IsWindowVisible(child_probe_leaf))
         ExitProcess(214);
     ShowWindow(child_probe_root, SW_SHOWNA);
+    if (!SetWindowPos(child_probe_root,NULL,113,84,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE) ||
+        ChildWindowFromPoint(child_probe_root,hit)!=child_probe_child) ExitProcess(217);
     if (!IsWindowVisible(child_probe_leaf) || !DestroyWindow(child_probe_root) ||
         IsWindow(child_probe_child) || IsWindow(child_probe_leaf) || child_probe_order != 123654)
         ExitProcess(215);

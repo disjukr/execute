@@ -195,6 +195,13 @@ INT WINAPI GetClassNameW(HWND hwnd,LPWSTR output,INT capacity)
 {
     return GetUserClassName(hwnd,output,capacity);
 }
+#ifdef _WIN64
+UINT WINAPI RealGetWindowClassW(HWND hwnd,LPWSTR output,UINT capacity)
+{
+    /* Registered guest classes have a single unversioned name. */
+    return GetUserClassName(hwnd,output,min(capacity,GUEST_USER_ATOM_NAME_MAX+1));
+}
+#endif
 INT WINAPI GetClassNameA(HWND hwnd,LPSTR output,INT capacity)
 {
     WCHAR wide[GUEST_USER_ATOM_NAME_MAX+1];
@@ -667,7 +674,7 @@ BOOL WINAPI EnumChildWindows(HWND parent,WNDENUMPROC proc,LPARAM param)
     return enumerate_guest_windows(parent,proc,param);
 }
 
-HWND WINAPI GetDlgItem(HWND parent,INT id)
+static HWND *list_window_children(HWND parent)
 {
     const HWND first=GetWindow(parent,GW_CHILD);
     if (!first) return NULL; /* keep GetWindow's first error, if any */
@@ -683,8 +690,24 @@ HWND WINAPI GetDlgItem(HWND parent,INT id)
         if ((ULONG)status!=0xc0000023 || count<=capacity || count>GUEST_WINDOW_SIBLING_LIMIT)
             return NULL;
     }
-    HWND item=NULL;
-    for (ULONG i=0;i+1<count;i++) {
+    /* BuildGuestHwndSiblings uses HWND_BOTTOM. Wine's internal list ends in NULL. */
+    list[count-1]=NULL;
+    return list;
+}
+#ifdef _WIN64
+static BOOL child_rect(HWND parent,HWND child,RECT *rect)
+{
+    if (!GetWindowRect(child,rect)) return FALSE;
+    MapWindowPoints(NULL,parent,(POINT *)rect,2);
+    return TRUE;
+}
+#include "wine-child-window-point.inc"
+#endif
+HWND WINAPI GetDlgItem(HWND parent,INT id)
+{
+    HWND *list=list_window_children(parent),item=NULL;
+    if (!list) return NULL;
+    for (ULONG i=0;list[i];i++) {
         if (GetWindowLongPtrW(list[i],GWLP_ID)==(LONG_PTR)id) {
             item=list[i];
             break;
