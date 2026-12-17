@@ -56,13 +56,13 @@ static BOOL indexed_program(const UINT *p,BOOL vertex,BOOL *masked)
 static BOOL draw_composition_indexed(struct fixture_context *c,UINT count,UINT first,INT base)
 {
     struct browser_surface *dst=c->compositor_target;
-    struct fixture_buffer *vb=c->bound_vertex,*ib=c->index,*cb=c->constants[0][0];
+    struct fixture_buffer *vb=c->vertices[0].buffer,*ib=c->index,*cb=c->constants[0][0];
     BOOL masked=FALSE;
     if (!dst || (!dst->atlas && !dst->scratch) || (dst->desc.Format!=DXGI_FORMAT_R8G8B8A8_UNORM &&
         dst->desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM) ||
         !vb || !vb->vertices || !ib || !ib->vertices || !cb || !cb->vertices ||
         vb->mapped || ib->mapped || cb->mapped || cb->desc.ByteWidth<16 ||
-        c->vertex_stride!=32 || count%3 || c->topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST ||
+        c->vertices[0].stride!=32 || count%3 || c->topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST ||
         !indexed_program(indexed_code(c->bound_shaders[BIND_VS]),TRUE,&masked) ||
         !indexed_program(indexed_code(c->bound_shaders[BIND_PS]),FALSE,&masked)) return FALSE;
     struct browser_surface *mask=masked?c->mask:NULL;
@@ -82,11 +82,11 @@ static BOOL draw_composition_indexed(struct fixture_context *c,UINT count,UINT f
     };
     if (mask) packet.mask=(struct raster_image){mask->atlas?mask->atlas:mask->scratch,
         mask->desc.Width,mask->desc.Height,mask->desc.Format==DXGI_FORMAT_A8_UNORM?RASTER_ALPHA:RASTER_RGBA};
-    if (count>=6 && c->vertex_offset<=vb->desc.ByteWidth) {
+    if (count>=6 && c->vertices[0].offset<=vb->desc.ByteWidth) {
         struct raster_mesh mesh={
             .target=packet.target,.mask=packet.mask,.clip=packet.clip,
-            .vertices=vb->vertices+c->vertex_offset,
-            .capacity=(vb->desc.ByteWidth-c->vertex_offset)/32,
+            .vertices=vb->vertices+c->vertices[0].offset,
+            .capacity=(vb->desc.ByteWidth-c->vertices[0].offset)/32,
             .index_size=step,.base=base,.linear=c->linear_mask,
             .scale={scale[0],scale[1],scale[2],scale[3]},
         };
@@ -102,8 +102,8 @@ static BOOL draw_composition_indexed(struct fixture_context *c,UINT count,UINT f
         struct raster_colored *v=packet.v;
         for (UINT k=0;k<3;k++,idx+=step) {
             INT64 n=(INT64)base+(step==2?*(const USHORT *)idx:*(const UINT *)idx);
-            if (n<0 || n>=(vb->desc.ByteWidth-c->vertex_offset)/32) return FALSE;
-            const FLOAT *p=(const FLOAT *)(vb->vertices+c->vertex_offset+n*32);
+            if (n<0 || n>=(vb->desc.ByteWidth-c->vertices[0].offset)/32) return FALSE;
+            const FLOAT *p=(const FLOAT *)(vb->vertices+c->vertices[0].offset+n*32);
             if (!raster_transform(&v[k],p,scale,&packet.target)) return FALSE;
         }
         if (!GuiRequest(NULL,EXECUTE_RASTER_REQUEST,RASTER_TRIANGLE,&packet)) {

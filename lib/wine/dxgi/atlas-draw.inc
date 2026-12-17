@@ -44,7 +44,7 @@ static BOOL draw_atlas(struct fixture_context *c,struct fixture_buffer *vertex,
         r.right=min(r.right,c->scissor.right);r.bottom=min(r.bottom,c->scissor.bottom);
     }
     const struct atlas_program *prog=&c->bound_shaders[BIND_VS]->program;
-    const FLOAT *data=(const FLOAT *)(vertex->vertices+c->vertex_offset)+first*4;
+    const FLOAT *data=(const FLOAT *)(vertex->vertices+c->vertices[0].offset)+first*4;
     for (UINT j=0;j<count;j+=3) {
         struct atlas_vertex v[3];
         for (UINT k=0;k<3;k++,data+=4) {

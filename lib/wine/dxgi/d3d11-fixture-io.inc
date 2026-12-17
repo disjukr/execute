@@ -1,6 +1,5 @@
 /*
- * Private input assembler and output merger state for the immutable
- * POSITION0 float4 + single BGRA8 render-target profile.
+ * Input assembler and output merger state.
  * Internal pins retain backend objects, not the parent device.
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
@@ -8,8 +7,8 @@ static struct fixture_buffer *find_vertex_locked(struct fixture_context *context
         const ID3D11Buffer *candidate,UINT offset)
 {
     for (struct fixture_buffer *buffer=context->device->vertex_buffers;buffer;buffer=buffer->next)
-        if (candidate==&buffer->iface && buffer->refs && buffer->desc.BindFlags==D3D11_BIND_VERTEX_BUFFER && offset<=buffer->desc.ByteWidth
-                && buffer->desc.ByteWidth-offset>=3u*16u)
+        if (candidate==&buffer->iface && buffer->refs && buffer->desc.BindFlags==D3D11_BIND_VERTEX_BUFFER &&
+                offset<=buffer->desc.ByteWidth && buffer->desc.ByteWidth-offset>=(VERTEX_SLOTS==1 ? 48 : 4))
             return buffer;
     return NULL;
 }
@@ -17,66 +16,54 @@ static struct fixture_buffer *find_vertex_locked(struct fixture_context *context
 static void WINAPI d3d_context_IASetVertexBuffers(ID3D11DeviceContext *iface,UINT start,UINT count,
         ID3D11Buffer *const *buffers,const UINT *strides,const UINT *offsets)
 {
-    if (start || count!=1 || !buffers) return;
+    if (start>=VERTEX_SLOTS || count>VERTEX_SLOTS-start || !buffers) return;
     struct fixture_context *context=d3d_context_impl(iface);
-    const ID3D11Buffer *candidate=*buffers;
-    UINT admitted=0,offset=0;
-    if (candidate)
-    {
-        if (!strides || !offsets || (*offsets&3u)) return;
-#ifdef EXECUTE_ATLAS_DRAW
-        if (!*strides || *strides>2048) return;
-#else
-        if (*strides!=16) return;
-#endif
-        offset=*offsets;
-        wined3d_mutex_lock();
-        struct fixture_buffer *buffer=find_vertex_locked(context,candidate,offset);
-        if (buffer) admitted=buffer->resource?buffer->resource:UINT_MAX;
-        wined3d_mutex_unlock();
-        if (!admitted) return;
-    }
     if (FAILED(d3d_device_GetDeviceRemovedReason(&context->device->d3d_iface))) return;
-
-    struct fixture_buffer *next=NULL;
-    BOOL destroy=FALSE;
+    struct vertex_binding next[VERTEX_SLOTS]={0};
+    struct fixture_buffer *retired[VERTEX_SLOTS];
+    UINT n=0;
     wined3d_mutex_lock();
-    if (candidate && (!(next=find_vertex_locked(context,candidate,offset)) || (next->resource?next->resource:UINT_MAX)!=admitted))
-    {
-        wined3d_mutex_unlock();
-        return;
+    for (UINT j=0;j<count;j++) {
+        if (!buffers[j]) continue;
+        if (!strides || !offsets || ((strides[j]|offsets[j])&3) ||
+                (VERTEX_SLOTS==1 ? strides[j]!=16 : strides[j]>2048) ||
+                !(next[j].buffer=find_vertex_locked(context,buffers[j],offsets[j]))) {
+            wined3d_mutex_unlock();
+            return;
+        }
+        next[j].stride=strides[j];
+        next[j].offset=offsets[j];
     }
-    struct fixture_buffer *old=context->bound_vertex;
-    if (next!=old)
-    {
-        if (next) ++next->pins;
-        context->bound_vertex=next;
-        if (old)
-        {
+    /* Pin the whole new range first. A buffer can change slots or be
+     * referenced from more than one slot in a single call. */
+    for (UINT j=0;j<count;j++) if (next[j].buffer) ++next[j].buffer->pins;
+    for (UINT j=0;j<count;j++) {
+        struct fixture_buffer *old=context->vertices[start+j].buffer;
+        context->vertices[start+j]=next[j];
+        if (old) {
             --old->pins;
-            destroy=buffer_can_retire_locked(old);
+            if (buffer_can_retire_locked(old)) retired[n++]=old;
         }
     }
-    context->vertex_stride=next ? *strides : 0;
-    context->vertex_offset=offset;
     wined3d_mutex_unlock();
-    if (destroy) buffer_destroy(old);
+    for (UINT j=0;j<n;j++) buffer_destroy(retired[j]);
 }
 
 static void WINAPI d3d_context_IAGetVertexBuffers(ID3D11DeviceContext *iface,UINT start,UINT count,
         ID3D11Buffer **buffers,UINT *strides,UINT *offsets)
 {
-    if (start || count!=1) return;
+    if (start>=VERTEX_SLOTS || count>VERTEX_SLOTS-start) return;
     struct fixture_context *context=d3d_context_impl(iface);
     wined3d_mutex_lock();
-    struct fixture_buffer *buffer=context->bound_vertex;
-    if (buffers)
-    {
-        if (buffer) buffer_retain_locked(buffer);
-        *buffers=buffer ? &buffer->iface : NULL;
+    for (UINT j=0;j<count;j++) {
+        struct vertex_binding slot=context->vertices[start+j];
+        if (buffers) {
+            if (slot.buffer) buffer_retain_locked(slot.buffer);
+            buffers[j]=slot.buffer ? &slot.buffer->iface : NULL;
+        }
+        if (strides) strides[j]=slot.stride;
+        if (offsets) offsets[j]=slot.offset;
     }
-    if (strides) *strides=context->vertex_stride;
-    if (offsets) *offsets=context->vertex_offset;
     wined3d_mutex_unlock();
 }
 
@@ -216,12 +203,17 @@ static void clear_bound_io(struct fixture_context *context)
     }
 #endif
     wined3d_mutex_lock();
-    struct fixture_buffer *vertex=context->bound_vertex;
+    struct fixture_buffer *retired[VERTEX_SLOTS];
+    UINT n=0;
+    for (UINT j=0;j<VERTEX_SLOTS;j++) {
+        struct fixture_buffer *vertex=context->vertices[j].buffer;
+        context->vertices[j]=(struct vertex_binding){0};
+        if (!vertex) continue;
+        --vertex->pins;
+        if (buffer_can_retire_locked(vertex)) retired[n++]=vertex;
+    }
     struct fixture_target *view=context->bound_target;
-    context->bound_vertex=NULL;
     context->bound_target=NULL;
-    context->vertex_stride=0;
-    context->vertex_offset=0;
     context->topology=D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
 #ifdef EXECUTE_D3D11_DRAW_FIXTURE
 #ifdef EXECUTE_ATLAS_DRAW
@@ -236,12 +228,7 @@ static void clear_bound_io(struct fixture_context *context)
     context->viewport_width=0;
     context->viewport_height=0;
 #endif
-    BOOL destroy_vertex=FALSE,destroy_view=FALSE;
-    if (vertex)
-    {
-        --vertex->pins;
-        destroy_vertex=buffer_can_retire_locked(vertex);
-    }
+    BOOL destroy_view=FALSE;
     if (view)
     {
         --view->pins;
@@ -251,6 +238,6 @@ static void clear_bound_io(struct fixture_context *context)
 #ifdef EXECUTE_ATLAS_DRAW
     if (destroy_depth) target_destroy(depth);
 #endif
-    if (destroy_vertex) buffer_destroy(vertex);
+    for (UINT j=0;j<n;j++) buffer_destroy(retired[j]);
     if (destroy_view) target_destroy(view);
 }

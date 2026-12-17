@@ -44,6 +44,15 @@ struct fixture_target;
 enum shader_stage { STAGE_VS, STAGE_PS, STAGE_GS, STAGE_HS, STAGE_DS, STAGE_CS, STAGE_COUNT };
 #endif
 #include "d3d10-interfaces.inc"
+#ifdef EXECUTE_ATLAS_DRAW
+#define VERTEX_SLOTS D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT
+#else
+#define VERTEX_SLOTS 1
+#endif
+struct vertex_binding {
+    struct fixture_buffer *buffer;
+    UINT stride,offset;
+};
 struct fixture_context {
     ID3D11DeviceContext iface;
     struct browser_device *device;
@@ -54,9 +63,8 @@ struct fixture_context {
     struct fixture_shader_child *bound_shaders[3];
 #endif
 #ifdef EXECUTE_D3D11_IO_FIXTURE
-    struct fixture_buffer *bound_vertex;
+    struct vertex_binding vertices[VERTEX_SLOTS];
     struct fixture_target *bound_target;
-    UINT vertex_stride,vertex_offset;
     D3D11_PRIMITIVE_TOPOLOGY topology;
 #ifdef EXECUTE_D3D11_DRAW_FIXTURE
     UINT viewport_width,viewport_height;

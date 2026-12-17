@@ -109,7 +109,7 @@ static void WINAPI d3d_context_SwapDeviceContextState(ID3D11DeviceContext1 *ifac
 #if defined(EXECUTE_D3D11_BINDING_FIXTURE)
     const SIZE_T offset=offsetof(struct fixture_context,bound_shaders);
 #elif defined(EXECUTE_D3D11_IO_FIXTURE)
-    const SIZE_T offset=offsetof(struct fixture_context,bound_vertex);
+    const SIZE_T offset=offsetof(struct fixture_context,vertices);
 #else
     const SIZE_T offset=sizeof(*c);
 #endif

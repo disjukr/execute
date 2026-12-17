@@ -57,13 +57,27 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
     struct fixture_context *context=d3d_context_impl(iface);
     if (FAILED(d3d_device_GetDeviceRemovedReason(&context->device->d3d_iface))) return;
     wined3d_mutex_lock();
-    struct fixture_buffer *vertex=context->bound_vertex;
     struct fixture_target *view=context->bound_target;
     struct fixture_shader_child *vs=context->bound_shaders[BIND_VS],*ps=context->bound_shaders[BIND_PS],
         *layout=context->bound_shaders[BIND_LAYOUT];
     struct browser_surface *surface=view ? view->surface : NULL;
-    const UINT offset=context->vertex_offset;
-    const UINT stride=context->vertex_stride;
+    struct vertex_binding streams[16];
+    UINT stream_count=0;
+#ifdef EXECUTE_ATLAS_DRAW
+    /* No rasterized pixels are produced without an active viewport. */
+    if (!context->viewport_width || !context->viewport_height) {
+        wined3d_mutex_unlock();
+        return;
+    }
+    if (layout) {
+        for (UINT i=0;i<VERTEX_SLOTS;i++)
+            if (layout->vertex_slots&(1u<<i)) streams[stream_count++]=context->vertices[i];
+    }
+#endif
+    if (!stream_count) streams[stream_count++]=context->vertices[0];
+    struct fixture_buffer *vertex=streams[0].buffer;
+    const UINT offset=streams[0].offset;
+    const UINT stride=streams[0].stride;
     const UINT available=vertex && stride && offset<=vertex->desc.ByteWidth ?
         (vertex->desc.ByteWidth-offset)/stride : 0;
 #ifdef EXECUTE_ATLAS_DRAW
@@ -83,8 +97,8 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
         if (!token || token>0x7fffffff) {wined3d_mutex_unlock();d3d_fixture_unsupported();return;}
         shader->resource=token;
     }
-    if (!indexed && vertex && view && vs && ps && layout && (!vs->resource || !ps->resource || !layout->resource || !vertex->resource)) {
-        BOOL ok=!layout->layout.count && !vs->resource && !ps->resource && !layout->resource && context->vertex_stride==16 &&
+    if (!indexed && vertex && view && vs && ps && layout && (!vs->resource || !ps->resource || !layout->resource)) {
+        BOOL ok=!layout->layout.count && !vs->resource && !ps->resource && !layout->resource && stride==16 &&
             first<=available && count<=available-first && context->topology==D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST &&
             draw_atlas(context,vertex,surface,first,count);
         wined3d_mutex_unlock();
@@ -135,7 +149,9 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
     }
     const UINT vsize=vs->uniforms.bytes,psize=ps->uniforms.bytes;
     UINT storage[24+128];
-    const UINT header=indexed ? 24 : 12;
+    const UINT fixed=indexed ? 24 : 12;
+    const UINT header=fixed+4*(stream_count-1);
+    state|=(stream_count-1)<<8;
     UINT size=header*sizeof(UINT)+vsize+psize;
     D3D11_RECT clip={0,0,surface->desc.Width,surface->desc.Height};
     if (indexed && context->scissoring) {
@@ -162,10 +178,26 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
     packet[9]=state;
     packet[10]=vsize;
     packet[11]=psize;
+    for (UINT j=0;j<stream_count;j++) {
+        const struct vertex_binding *b=streams+j;
+        UINT resource=b->buffer ? stream_snapshot_locked(b->buffer) : 0;
+        if (!resource) {
+            if (packet!=storage) heap_free(packet);
+            wined3d_mutex_unlock();
+            d3d_fixture_unsupported();
+        }
+        if (!j) packet[3]=resource;
+        else {
+            UINT *extra=packet+fixed+4*(j-1);
+            extra[0]=resource;
+            extra[1]=b->offset;
+            extra[2]=b->stride;
+            extra[3]=0;
+        }
+    }
     if (indexed) {
-        packet[3]=stream_snapshot_locked(vertex);
         packet[12]=stream_snapshot_locked(indices);
-        if (!packet[3] || !packet[12]) {
+        if (!packet[12]) {
             if (packet!=storage) heap_free(packet);
             wined3d_mutex_unlock();
             d3d_fixture_unsupported();
@@ -187,7 +219,10 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
         if (sampled) surface_retain_locked(sampled);
         buffer_retain_locked(indices);
         ++indices->submissions;
-        ++vertex->submissions;
+    }
+    for (UINT j=0;j<stream_count;j++) {
+        if (j) buffer_retain_locked(streams[j].buffer);
+        ++streams[j].buffer->submissions;
     }
     request.command=indexed ? GFX_DRAW_INDEXED : GFX_DRAW_GEOMETRY;
     request.bytes=size;
@@ -210,11 +245,12 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
 #ifdef EXECUTE_ATLAS_DRAW
     if (packet!=storage) heap_free(packet);
     if (depth) d3d_dsv_Release(&depth->depth);
+    wined3d_mutex_lock();
+    if (indexed) --indices->submissions;
+    for (UINT j=0;j<stream_count;j++) --streams[j].buffer->submissions;
+    wined3d_mutex_unlock();
+    for (UINT j=1;j<stream_count;j++) d3d_buffer_Release(&streams[j].buffer->iface);
     if (indexed) {
-        wined3d_mutex_lock();
-        --indices->submissions;
-        --vertex->submissions;
-        wined3d_mutex_unlock();
         if (sampled) IDXGISurface_Release(&sampled->iface);
         d3d_buffer_Release(&indices->iface);
     }
