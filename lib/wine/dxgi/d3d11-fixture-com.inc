@@ -494,6 +494,12 @@ done:
 static void WINAPI d3d_context_CopyResource(ID3D11DeviceContext *iface,
         ID3D11Resource *destination,ID3D11Resource *source)
 {
+#ifdef EXECUTE_ATLAS_DRAW
+    if (is_volume(destination) || is_volume(source)) {
+        copy_volume(iface,destination,0,0,0,0,source,0,NULL,TRUE);
+        return;
+    }
+#endif
     d3d_context_copy(iface,destination,0,0,source,NULL,TRUE);
 }
 
@@ -501,6 +507,12 @@ static void WINAPI d3d_context_CopySubresourceRegion(ID3D11DeviceContext *iface,
         ID3D11Resource *destination,UINT dst_subresource,UINT dst_x,UINT dst_y,UINT dst_z,
         ID3D11Resource *source,UINT src_subresource,const D3D11_BOX *box)
 {
+#ifdef EXECUTE_ATLAS_DRAW
+    if (is_volume(destination) || is_volume(source)) {
+        copy_volume(iface,destination,dst_subresource,dst_x,dst_y,dst_z,source,src_subresource,box,FALSE);
+        return;
+    }
+#endif
     if (dst_subresource || src_subresource || dst_z) return;
     d3d_context_copy(iface,destination,dst_x,dst_y,source,box,FALSE);
 }

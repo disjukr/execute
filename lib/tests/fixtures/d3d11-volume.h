@@ -96,6 +96,36 @@ static void check_volume(ID3D11Device *device,ID3D11DeviceContext *ctx)
     CHECK(owner==device);
     ID3D11Device_Release(owner);
 
+    D3D11_TEXTURE3D_DESC staging=actual;
+    staging.Usage=D3D11_USAGE_STAGING;
+    staging.CPUAccessFlags=D3D11_CPU_ACCESS_READ|D3D11_CPU_ACCESS_WRITE;
+    ID3D11Texture3D *cpu;
+    CHECK(ID3D11Device_CreateTexture3D(device,&staging,NULL,&cpu)==E_INVALIDARG && !cpu);
+    staging.BindFlags=0;
+    CHECK(ID3D11Device_CreateTexture3D(device,&staging,NULL,&cpu)==S_OK);
+    ID3D11Resource *dest=(ID3D11Resource *)cpu,*src=(ID3D11Resource *)texture;
+    ID3D11DeviceContext_CopyResource(ctx,dest,src);
+    D3D11_MAPPED_SUBRESOURCE mapped,again;
+    CHECK(ID3D11DeviceContext_Map(ctx,dest,1,D3D11_MAP_READ,0,&mapped)==S_OK);
+    CHECK(mapped.RowPitch==4 && mapped.DepthPitch==4 && *(UINT *)mapped.pData==mip);
+    CHECK(FAILED(ID3D11DeviceContext_Map(ctx,dest,1,D3D11_MAP_READ,0,&again)));
+    ID3D11DeviceContext_Unmap(ctx,dest,1);
+    CHECK(ID3D11DeviceContext_Map(ctx,dest,0,D3D11_MAP_READ_WRITE,0,&mapped)==S_OK);
+    CHECK(mapped.RowPitch==8 && mapped.DepthPitch==16);
+    UINT *pixels3d=mapped.pData;
+    CHECK(pixels3d[3]==base[4] && pixels3d[7]==base[11]);
+    pixels3d[7]=patch;
+    ID3D11DeviceContext_Unmap(ctx,dest,0);
+    const D3D11_BOX slice={1,1,1,2,2,2};
+    ID3D11DeviceContext_CopySubresourceRegion(ctx,src,0,0,0,1,dest,0,&slice);
+    ID3D11DeviceContext_CopySubresourceRegion(ctx,src,0,0,1,0,src,1,NULL);
+    ID3D11DeviceContext_CopyResource(ctx,dest,src);
+    CHECK(ID3D11DeviceContext_Map(ctx,dest,0,D3D11_MAP_READ,0,&mapped)==S_OK);
+    pixels3d=mapped.pData;
+    CHECK(pixels3d[2]==mip && pixels3d[3]==base[4] && pixels3d[4]==patch && pixels3d[7]==base[11]);
+    ID3D11DeviceContext_Unmap(ctx,dest,0);
+    CHECK(!ID3D11Texture3D_Release(cpu));
+
     const UINT expected[][2]={{base[4],base[11]},{base[4],patch},{mip,mip},{0x51000000,0xac000000}};
     for (UINT pass=0;pass<ARRAYSIZE(expected);pass++) {
         D3D11_MAPPED_SUBRESOURCE mapping;
@@ -118,6 +148,18 @@ static void check_volume(ID3D11Device *device,ID3D11DeviceContext *ctx)
             bytes[1+mapping.RowPitch]=0x51;
             bytes[1+mapping.RowPitch+mapping.DepthPitch]=0xac;
             ID3D11DeviceContext_Unmap(ctx,res,0);
+            staging.MipLevels=1;
+            staging.Format=d.Format;
+            staging.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+            CHECK(ID3D11Device_CreateTexture3D(device,&staging,NULL,&cpu)==S_OK);
+            dest=(ID3D11Resource *)cpu;
+            ID3D11DeviceContext_CopyResource(ctx,dest,res);
+            CHECK(FAILED(ID3D11DeviceContext_Map(ctx,dest,0,D3D11_MAP_WRITE,0,&mapped)));
+            CHECK(ID3D11DeviceContext_Map(ctx,dest,0,D3D11_MAP_READ,0,&mapped)==S_OK);
+            CHECK(mapped.RowPitch==2 && mapped.DepthPitch==4 && ((BYTE *)mapped.pData)[3]==0x51 &&
+                  ((BYTE *)mapped.pData)[7]==0xac);
+            ID3D11DeviceContext_Unmap(ctx,dest,0);
+            CHECK(!ID3D11Texture3D_Release(cpu));
         }
         ID3D11ShaderResourceView *view;
         CHECK(ID3D11Device_CreateShaderResourceView(device,(ID3D11Resource *)texture,NULL,&view)==S_OK);

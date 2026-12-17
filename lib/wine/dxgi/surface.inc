@@ -10,7 +10,7 @@ enum gfx_cmd { GFX_OPEN=1,GFX_ALLOCATE,GFX_UPLOAD,GFX_DESTROY,GFX_PRESENT,GFX_CL
     GFX_ALLOCATE_TARGET,GFX_CLEAR_TARGET,GFX_DEVICE_STATUS,GFX_ALLOCATE_VERTEX_BUFFER,
     GFX_CREATE_SHADER,GFX_CREATE_LAYOUT,GFX_VALIDATE_BOUND_SHADERS,GFX_DRAW_TRIANGLE,GFX_COPY_RESOURCE,GFX_COPY_REGION,GFX_ALLOCATE_READBACK,GFX_READBACK,GFX_WAIT=24,GFX_UPLOAD_REGION=25,GFX_DRAW_TEXTURE=26,
     GFX_ALLOCATE_DEPTH,GFX_CLEAR_DEPTH,GFX_DRAW_GEOMETRY,GFX_DRAW_INDEXED,GFX_DRAW_INLINE,
-    GFX_ALLOCATE_VOLUME,GFX_UPLOAD_VOLUME };
+    GFX_ALLOCATE_VOLUME,GFX_UPLOAD_VOLUME,GFX_COPY_VOLUME };
 struct gfx_request { UINT command,resource,width,height,pitch,bytes; UINT64 address; };
 _Static_assert(sizeof(struct gfx_request)==32 && offsetof(struct gfx_request,address)==24,"test graphics v2");
 static unsigned gfx_call(struct gfx_request req)
@@ -140,6 +140,8 @@ struct browser_surface {
     ID3D10Texture2D ten;
     ID3D11Texture3D volume_iface;
     D3D11_TEXTURE3D_DESC volume_desc;
+    UINT volume_map;
+    D3D11_MAP volume_mode;
 #endif
 #ifdef EXECUTE_DXGI_RUNTIME
     RECT guard;

@@ -99,8 +99,11 @@ static HRESULT WINAPI d3d_device_CreateTexture3D(ID3D11Device *iface,const D3D11
     if (d.MipLevels>full) return E_INVALIDARG;
     if (!d.MipLevels) d.MipLevels=full;
     const UINT pixel=volume_pixel_size(d.Format);
-    if (!pixel || d.MiscFlags || d.BindFlags!=D3D11_BIND_SHADER_RESOURCE) return DXGI_ERROR_UNSUPPORTED;
-    if (d.Usage==D3D11_USAGE_DYNAMIC) {
+    if (!pixel || d.MiscFlags || (d.BindFlags&~D3D11_BIND_SHADER_RESOURCE)) return DXGI_ERROR_UNSUPPORTED;
+    if (d.Usage==D3D11_USAGE_STAGING) {
+        if (d.BindFlags || !d.CPUAccessFlags || (d.CPUAccessFlags&~(D3D11_CPU_ACCESS_READ|D3D11_CPU_ACCESS_WRITE)))
+            return E_INVALIDARG;
+    } else if (d.Usage==D3D11_USAGE_DYNAMIC) {
         if (d.CPUAccessFlags!=D3D11_CPU_ACCESS_WRITE || d.MipLevels!=1) return E_INVALIDARG;
     } else if (d.Usage==D3D11_USAGE_IMMUTABLE || d.Usage==D3D11_USAGE_DEFAULT) {
         if (d.CPUAccessFlags || (d.Usage==D3D11_USAGE_IMMUTABLE && !initial)) return E_INVALIDARG;
@@ -144,20 +147,91 @@ static HRESULT WINAPI d3d_device_CreateTexture3D(ID3D11Device *iface,const D3D11
     return S_OK;
 }
 
+/* One source/destination pair per level keeps the WebGPU copy on the GPU.
+ * A slice is a Z coordinate within the subresource, not an array index. */
+static void copy_volume(ID3D11DeviceContext *iface,ID3D11Resource *destination,UINT level,
+        UINT x,UINT y,UINT z,ID3D11Resource *source,UINT from,const D3D11_BOX *box,BOOL entire)
+{
+    if (!is_volume(source) || !is_volume(destination)) return;
+    struct browser_surface *src=d3d_volume_impl((ID3D11Texture3D *)source);
+    struct browser_surface *dst=d3d_volume_impl((ID3D11Texture3D *)destination);
+    const D3D11_TEXTURE3D_DESC *s=&src->volume_desc,*d=&dst->volume_desc;
+    if (src->device!=d3d_context_impl(iface)->device || src->device!=dst->device ||
+        d->Usage==D3D11_USAGE_IMMUTABLE || d->Format!=s->Format || from>=s->MipLevels ||
+        level>=d->MipLevels || (src==dst && from==level)) return;
+    if (entire && (s->Width!=d->Width || s->Height!=d->Height || s->Depth!=d->Depth ||
+                   s->MipLevels!=d->MipLevels)) return;
+    if (InterlockedCompareExchange(&src->busy,2,0)) return;
+    if (src!=dst && InterlockedCompareExchange(&dst->busy,2,0)) {
+        InterlockedExchange(&src->busy,0);
+        return;
+    }
+    for (UINT i=0;i<(entire ? s->MipLevels : 1);i++) {
+        const D3D11_BOX a=volume_extent(s,from+i),b=volume_extent(d,level+i),r=box ? *box : a;
+        if (r.left>=r.right || r.top>=r.bottom || r.front>=r.back ||
+            r.right>a.right || r.bottom>a.bottom || r.back>a.back) break;
+        const UINT w=r.right-r.left,h=r.bottom-r.top,depth=r.back-r.front;
+        if (w>b.right || h>b.bottom || depth>b.back || x>b.right-w || y>b.bottom-h || z>b.back-depth) break;
+        const UINT region[]={from+i,r.left,r.top,r.front,w,h,depth,level+i,x,y,z};
+        if (gfx_call((struct gfx_request){.command=GFX_COPY_VOLUME,.resource=dst->resource,
+                .width=src->resource,.bytes=sizeof(region),.address=(UINT_PTR)region})) break;
+        dst->uploaded=TRUE;
+    }
+    if (src!=dst) InterlockedExchange(&dst->busy,0);
+    InterlockedExchange(&src->busy,0);
+}
+
 static HRESULT map_volume(ID3D11DeviceContext *iface,struct browser_surface *s,UINT index,D3D11_MAP mode,
         UINT flags,D3D11_MAPPED_SUBRESOURCE *mapped)
 {
-    if (index || flags || mode!=D3D11_MAP_WRITE_DISCARD || !s->staging ||
-        s->device!=d3d_context_impl(iface)->device) return E_INVALIDARG;
-    if (InterlockedCompareExchange(&s->busy,1,0)) return DXGI_ERROR_INVALID_CALL;
-    *mapped=(D3D11_MAPPED_SUBRESOURCE){s->staging,s->pitch,s->span};
+    const D3D11_TEXTURE3D_DESC *d=&s->volume_desc;
+    if (index>=d->MipLevels || flags || s->device!=d3d_context_impl(iface)->device) return E_INVALIDARG;
+    if (d->Usage==D3D11_USAGE_STAGING) {
+        if ((mode!=D3D11_MAP_READ && mode!=D3D11_MAP_WRITE && mode!=D3D11_MAP_READ_WRITE) ||
+            (mode!=D3D11_MAP_WRITE && !(d->CPUAccessFlags&D3D11_CPU_ACCESS_READ)) ||
+            (mode!=D3D11_MAP_READ && !(d->CPUAccessFlags&D3D11_CPU_ACCESS_WRITE))) return E_INVALIDARG;
+    } else if (d->Usage!=D3D11_USAGE_DYNAMIC || mode!=D3D11_MAP_WRITE_DISCARD) return E_INVALIDARG;
+    if (InterlockedCompareExchange(&s->busy,2,0)) return DXGI_ERROR_INVALID_CALL;
+    D3D11_BOX r=volume_extent(d,index);
+    UINT row=r.right*volume_pixel_size(d->Format),slice=r.bottom*row,bytes=r.back*slice;
+    HRESULT hr=S_OK;
+    if (d->Usage==D3D11_USAGE_STAGING) {
+        s->staging=heap_alloc(bytes);
+        if (!s->staging) hr=E_OUTOFMEMORY;
+        else if (s->uploaded) hr=bridge_status(gfx_call((struct gfx_request){.command=GFX_READBACK,
+            .resource=s->resource,.width=index+1,.bytes=bytes,.address=(UINT_PTR)s->staging}));
+        else memset(s->staging,0,bytes);
+        if (FAILED(hr)) {
+            heap_free(s->staging);
+            s->staging=NULL;
+            InterlockedExchange(&s->busy,0);
+            return hr;
+        }
+    }
+    s->volume_map=index;
+    s->volume_mode=mode;
+    *mapped=(D3D11_MAPPED_SUBRESOURCE){s->staging,row,slice};
+    InterlockedExchange(&s->busy,1);
     return S_OK;
 }
 static void unmap_volume(ID3D11DeviceContext *iface,struct browser_surface *s,UINT index)
 {
-    if (index || s->device!=d3d_context_impl(iface)->device || InterlockedCompareExchange(&s->busy,2,1)!=1)
+    if (s->device!=d3d_context_impl(iface)->device || InterlockedCompareExchange(&s->busy,2,1)!=1)
         return;
-    HRESULT hr=upload_volume(s,0,NULL,s->staging,s->pitch,s->span);
+    if (index!=s->volume_map) {
+        InterlockedExchange(&s->busy,1);
+        return;
+    }
+    HRESULT hr=S_OK;
+    if (s->volume_mode!=D3D11_MAP_READ) {
+        D3D11_BOX r=volume_extent(&s->volume_desc,index);
+        UINT pitch=r.right*volume_pixel_size(s->volume_desc.Format);
+        hr=upload_volume(s,index,NULL,s->staging,pitch,pitch*r.bottom);
+    }
+    if (s->volume_desc.Usage==D3D11_USAGE_STAGING) {
+        heap_free(s->staging);
+        s->staging=NULL;
+    }
     InterlockedExchange(&s->busy,0);
     if (FAILED(hr)) d3d_fixture_unsupported();
 }
