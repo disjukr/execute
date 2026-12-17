@@ -164,6 +164,8 @@ export async function runExecutable(
     "version.dll",
     "wtsapi32.dll",
     "sechost.dll",
+    "cryptsp.dll",
+    "bcrypt.dll",
   ] : [...amd64Libraries];
   if (!x86) {
     dllSearch = withAppSdkDispatcher(packageData, registry, dllSearch, signal);
@@ -188,6 +190,7 @@ export async function runExecutable(
         "iphlpapi",
         "version",
         "wtsapi32",
+        "cryptsp",
         "dinput8",
         "d3d9",
         "ws2_32",

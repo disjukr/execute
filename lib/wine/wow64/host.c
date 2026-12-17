@@ -331,6 +331,7 @@ S(CoTaskMemFree) {
 }
 #include "activation-host.h"
 #include "security-host.h"
+#include "crypto-host.h"
 /* REGHANDLE and the event descriptors keep their 64-bit widths in
  * PE32. The guest ETW provider registry has no active trace sessions
  * and never enters a callback from the other CPU mode. */

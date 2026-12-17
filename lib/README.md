@@ -376,6 +376,7 @@ hold alternative providers selected by the runtime.
 | `i386-user32.dll`, `i386-gdi32.dll` | 32-bit window messages, controls and drawing. | `wow64` |
 | `i386-shell32.dll`, `i386-shfolder.dll`, `i386-shlwapi.dll`, `i386-version.dll` | 32-bit shell operations, special folders, paths and file versions. | `wow64`, `dlls` |
 | `i386-wtsapi32.dll` | Lists processes in the guest session with 32-bit name and user SID pointers. | `wow64`, `dlls/wtsapi32.c` |
+| `i386-cryptsp.dll` | 32-bit CryptoAPI verification contexts, hashing, random bytes, signature verification and key operations using the Wine provider. | `wow64`, `dlls/cryptsp.c` |
 | `i386-ole32.dll`, `i386-rpcrt4.dll` | 32-bit COM and UUID conversion. | `wow64` |
 | `i386-d3d9.dll`, `i386-dinput8.dll` | 32-bit Direct3D 9 rendering and DirectInput. | `d3d9`, `dlls` |
 | `i386-dsound.dll`, `i386-winmm.dll`, `i386-openal32.dll` | DirectSound, waveform and MIDI playback, timers and OpenAL voices. | `dlls`, `wow64` |
