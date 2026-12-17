@@ -63,6 +63,40 @@ static BOOL snapshot_uniforms(UINT *out,const struct shader_uniforms *layout,
     }
     return TRUE;
 }
+
+/* WRITE_NO_OVERWRITE commonly appends a few triangles to a large dynamic
+ * vertex/index pair before each DrawIndexed. Transfer only the span those
+ * indices use, in the same immutable packet as the constants. Fall back to
+ * persistent snapshots for large, static, multi-stream or reused inputs. */
+struct inline_geometry {
+    const BYTE *vertices,*indices;
+    UINT vertex_bytes,index_bytes,low;
+};
+
+static UINT compact_geometry(struct inline_geometry *out,const struct vertex_binding *binding,
+        const struct fixture_buffer *indices,UINT start,UINT step,UINT first,UINT count,INT base)
+{
+    const struct fixture_buffer *vertex=binding->buffer;
+    if (count>4096 || vertex->mapped || indices->mapped || vertex->stream || indices->stream ||
+        !vertex->vertices || !indices->vertices || vertex->desc.Usage!=D3D11_USAGE_DYNAMIC ||
+        indices->desc.Usage!=D3D11_USAGE_DYNAMIC || vertex->desc.ByteWidth+indices->desc.ByteWidth<=65536 ||
+        start%step || start>indices->desc.ByteWidth || binding->offset>vertex->desc.ByteWidth) return 0;
+    const BYTE *src=indices->vertices+start+first*step;
+    UINT low=UINT_MAX,high=0;
+    for (UINT i=0;i<count;i++) {
+        UINT n=step==2 ? ((const WORD *)src)[i] : ((const UINT *)src)[i];
+        if (n<low) low=n;
+        if (n>high) high=n;
+    }
+    LONGLONG begin=(LONGLONG)low+base,end=(LONGLONG)high+base;
+    if (begin<0 || low>0x80000000u ||
+        end>=(vertex->desc.ByteWidth-binding->offset)/binding->stride) return 0;
+    UINT bytes=(high-low+1)*binding->stride;
+    if (bytes+count*step>65536) return 0;
+    *out=(struct inline_geometry){vertex->vertices+binding->offset+(UINT)begin*binding->stride,
+        src,bytes,count*step,low};
+    return (bytes+count*step+15)&~15u;
+}
 #endif
 
 static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL indexed,INT base)
@@ -122,7 +156,8 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
     }
     struct fixture_buffer *indices=indexed ? context->index : NULL;
     const UINT step=context->index_format==DXGI_FORMAT_R16_UINT ? 2 : 4;
-    const UINT capacity=indices ? (indices->desc.ByteWidth-context->index_offset)/step : 0;
+    const UINT capacity=indices && context->index_offset<=indices->desc.ByteWidth ?
+        (indices->desc.ByteWidth-context->index_offset)/step : 0;
     const struct shader_uniforms *bindings=ps ? &ps->uniforms : NULL;
     UINT pairs=bindings ? max(bindings->texture_count,bindings->sampler_count) : 0;
     struct browser_surface *textures[16]={0};
@@ -193,7 +228,10 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
             return;
         }
     }
-    UINT *packet=size<=sizeof(storage) ? storage : heap_alloc(size);
+    struct inline_geometry geometry;
+    const UINT extra_bytes=indexed && stream_count==1 ?
+        compact_geometry(&geometry,streams,indices,context->index_offset,step,first,count,base) : 0;
+    UINT *packet=size+extra_bytes<=sizeof(storage) ? storage : heap_alloc(size+extra_bytes);
     if (!packet || !snapshot_uniforms(packet+header,&vs->uniforms,context->constants[STAGE_VS]) ||
         !snapshot_uniforms(packet+header+vsize/4,&ps->uniforms,context->constants[STAGE_PS])) {
         if (packet && packet!=storage) heap_free(packet);
@@ -206,7 +244,7 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
     packet[9]=state;
     packet[10]=vsize;
     packet[11]=psize;
-    for (UINT j=0;j<stream_count;j++) {
+    for (UINT j=0;!extra_bytes && j<stream_count;j++) {
         const struct vertex_binding *b=streams+j;
         UINT resource=b->buffer ? stream_snapshot_locked(b->buffer) : 0;
         if (!resource) {
@@ -224,7 +262,7 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
         }
     }
     if (indexed) {
-        packet[12]=stream_snapshot_locked(indices);
+        packet[12]=extra_bytes ? geometry.index_bytes : stream_snapshot_locked(indices);
         if (!packet[12]) {
             if (packet!=storage) heap_free(packet);
             wined3d_mutex_unlock();
@@ -267,7 +305,20 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
         packet[stencil_offset+3]=context->stencil_ref&255;
     }
     request.command=indexed ? GFX_DRAW_INDEXED : GFX_DRAW_GEOMETRY;
-    request.bytes=size;
+    if (extra_bytes) {
+        /* The two stream tokens carry byte lengths for an inline draw.
+         * Rebase only the binding. The index bytes remain unchanged. */
+        BYTE *dst=(BYTE *)packet+size;
+        packet[3]=geometry.vertex_bytes;
+        packet[4]=packet[5]=packet[13]=0;
+        packet[15]=0u-geometry.low;
+        memcpy(dst,geometry.vertices,geometry.vertex_bytes);
+        memcpy(dst+geometry.vertex_bytes,geometry.indices,geometry.index_bytes);
+        UINT used=geometry.vertex_bytes+geometry.index_bytes;
+        memset(dst+used,0,extra_bytes-used);
+        request.command=GFX_DRAW_INLINE;
+    }
+    request.bytes=size+extra_bytes;
     request.address=(UINT_PTR)packet;
     if (depth) target_retain_locked(depth);
 #endif
