@@ -5,18 +5,9 @@ static struct _TEB_FLS_DATA **thread_fls_slots(void)
     return (struct _TEB_FLS_DATA **)(__readfsdword(0x18) + 0xfb4);
 }
 
-static void insert_fls_data(LIST_ENTRY *head, LIST_ENTRY *entry)
-{
-    entry->Blink = head->Blink;
-    entry->Flink = head;
-    head->Blink->Flink = entry;
-    head->Blink = entry;
-}
-
 #define DECLSPEC_HOTPATCH
 #define RtlAllocateHeap HeapAlloc
 #define RtlFreeHeap HeapFree
-#define InsertTailList insert_fls_data
 #define ARRAY_SIZE ARRAYSIZE
 #define TRACE_(channel) TRACE
 #define FIXME_(channel) FIXME
@@ -24,7 +15,6 @@ static void insert_fls_data(LIST_ENTRY *head, LIST_ENTRY *entry)
 #undef DECLSPEC_HOTPATCH
 #undef RtlAllocateHeap
 #undef RtlFreeHeap
-#undef InsertTailList
 #undef ARRAY_SIZE
 #undef TRACE_
 #undef FIXME_

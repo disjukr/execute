@@ -80,15 +80,22 @@ __ASM_GLOBAL_FUNC(resume_context,
     "ret")
 #include "wine-seh32.inc"
 
+static LONG dispatch_vectored(EXCEPTION_RECORD *, CONTEXT *, BOOL);
+static void resume_exception(EXCEPTION_RECORD *record,CONTEXT *context)
+{
+    if (record->ExceptionFlags&EXCEPTION_NONCONTINUABLE) ExitProcess(STATUS_NONCONTINUABLE_EXCEPTION);
+    dispatch_vectored(record,context,TRUE);
+    resume_context(context);
+}
 void CDECL raise_exception_full_context(EXCEPTION_RECORD *record,CONTEXT *context)
 {
+    if (dispatch_vectored(record,context,FALSE)==EXCEPTION_CONTINUE_EXECUTION)
+        resume_exception(record,context);
     NTSTATUS status=call_seh_handlers(record,context);
-    if (status==STATUS_SUCCESS) resume_context(context);
+    if (status==STATUS_SUCCESS) resume_exception(record,context);
     if (status!=STATUS_UNHANDLED_EXCEPTION) raise_status(status,record);
     EXCEPTION_POINTERS pointers={record,context};
-    if (PortUnhandledExceptionFilter(&pointers)==EXCEPTION_CONTINUE_EXECUTION) {
-        if (record->ExceptionFlags&EXCEPTION_NONCONTINUABLE) ExitProcess(STATUS_NONCONTINUABLE_EXCEPTION);
-        resume_context(context);
-    }
+    if (PortUnhandledExceptionFilter(&pointers)==EXCEPTION_CONTINUE_EXECUTION)
+        resume_exception(record,context);
     ExitProcess(record->ExceptionCode);
 }

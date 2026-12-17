@@ -33,8 +33,55 @@ static LONG WINAPI filter(EXCEPTION_POINTERS *p)
     seen=4;
     return EXCEPTION_CONTINUE_EXECUTION;
 }
+static volatile LONG sequence;
+static void *first_handler;
+static LONG WINAPI first(EXCEPTION_POINTERS *info)
+{
+    if (sequence || info->ExceptionRecord->ExceptionCode!=0xe1112224 ||
+        !RemoveVectoredExceptionHandler(first_handler)) ExitProcess(17);
+    sequence=1;
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+static LONG WINAPI second(EXCEPTION_POINTERS *info)
+{
+    if ((sequence!=1 && sequence!=3) || info->ExceptionRecord->ExceptionInformation[0]!=42 ||
+        !info->ContextRecord->Eip) ExitProcess(18);
+    ++sequence;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+static LONG WINAPI continued(EXCEPTION_POINTERS *info)
+{
+    if ((sequence!=2 && sequence!=4) || info->ExceptionRecord->ExceptionCode!=0xe1112224)
+        ExitProcess(19);
+    ++sequence;
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static void vectored(void)
+{
+    void *last=AddVectoredExceptionHandler(0,second);
+    first_handler=AddVectoredExceptionHandler(1,first);
+    void *resume=AddVectoredContinueHandler(0,continued);
+    if (!first_handler || !last || !resume || RemoveVectoredExceptionHandler(resume))
+        ExitProcess(11);
+    ULONG_PTR value=42;
+    RaiseException(0xe1112224,0,1,&value);
+    if (sequence!=3 || RemoveVectoredExceptionHandler(first_handler)) ExitProcess(12);
+    RaiseException(0xe1112224,0,1,&value);
+    if (sequence!=5 || !RemoveVectoredExceptionHandler(last) ||
+        !RemoveVectoredContinueHandler(resume)) ExitProcess(13);
+
+    HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
+    typedef HRESULT (WINAPI *wer_proc)(const WCHAR *,void *);
+    wer_proc reg=(void *)GetProcAddress(kernel,"WerRegisterRuntimeExceptionModule");
+    wer_proc unreg=(void *)GetProcAddress(kernel,"WerUnregisterRuntimeExceptionModule");
+    if (!reg || !unreg || reg(L"report.dll",&value)!=S_OK ||
+        unreg(L"report.dll",&value)!=S_OK) ExitProcess(14);
+}
+
 void start(void)
 {
+    vectored();
     EXCEPTION_REGISTRATION_RECORD frames[2];
     DWORD saved=__readfsdword(0);
     outer=frames+1;

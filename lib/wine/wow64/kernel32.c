@@ -84,6 +84,21 @@ _Static_assert(sizeof(SLIST_HEADER)==8,"SLIST_HEADER32");
 #undef __TRY
 
 #include "critical-section.h"
+#define RtlAllocateHeap HeapAlloc
+#define RtlFreeHeap HeapFree
+#define RtlEncodePointer EncodePointer
+#define RtlDecodePointer DecodePointer
+#include "wine-vectored32.inc"
+#undef RtlEncodePointer
+#undef RtlDecodePointer
+#undef RtlAllocateHeap
+#undef RtlFreeHeap
+
+static LONG dispatch_vectored(EXCEPTION_RECORD *rec, CONTEXT *ctx, BOOL continuing)
+{
+    LIST_ENTRY *list=continuing ? &vectored_continue_handlers : &vectored_exception_handlers;
+    return call_vectored_handlers(list,rec,ctx);
+}
 
 /* Never register PE32 functions as native AMD64 callbacks. A null
  * handler changes the process-wide flag in Wine's process parameters. */
@@ -92,6 +107,7 @@ static CRITICAL_SECTION console_section={.LockCount=-1};
 #define FIXME(...) ((void)0)
 #include "wine-console32.inc"
 #include "wine-stack32.inc"
+#include "wine-wer32.inc"
 #include "format-message.h"
 #include "fls.h"
 
