@@ -686,7 +686,7 @@ DWORD WINAPI GetShortPathNameW(LPCWSTR path,LPWSTR output,DWORD capacity)
 
 __declspec(dllimport) NTSTATUS WINAPI NtQueryInformationFile(HANDLE,void *,void *,ULONG,ULONG);
 __declspec(dllimport) NTSTATUS WINAPI NtSetInformationFile(HANDLE,void *,void *,ULONG,ULONG);
-enum { guest_file_standard_information=5, guest_file_end_of_file_information=20 };
+enum { guest_file_basic_information=4, guest_file_standard_information=5, guest_file_end_of_file_information=20 };
 
 #include "kernelbase-final-path.h"
 
@@ -694,15 +694,17 @@ BOOL WINAPI GetFileInformationByHandleEx(HANDLE file,FILE_INFO_BY_HANDLE_CLASS k
 {
     DWORD required;
     switch (kind) {
+    case FileBasicInfo: required=sizeof(FILE_BASIC_INFO); break;
     case FileAttributeTagInfo: required=sizeof(FILE_ATTRIBUTE_TAG_INFO); break;
     case FileIdInfo: required=sizeof(FILE_ID_INFO); break;
     case FileStandardInfo: required=sizeof(FILE_STANDARD_INFO); break;
     default: SetLastError(ERROR_NOT_SUPPORTED); return FALSE;
     }
     if (!output || size<required) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
-    if (kind==FileStandardInfo) {
+    if (kind==FileStandardInfo || kind==FileBasicInfo) {
         ULONG_PTR io[2];
-        const NTSTATUS status=NtQueryInformationFile(file,io,output,size,guest_file_standard_information);
+        const NTSTATUS status=NtQueryInformationFile(file,io,output,size,
+            kind==FileBasicInfo ? guest_file_basic_information : guest_file_standard_information);
         if (status<0) SetLastError(RtlNtStatusToDosErrorNoTeb(status));
         return status>=0;
     }

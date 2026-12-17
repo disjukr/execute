@@ -124,6 +124,7 @@ static const char *update(void)
     FILE_ATTRIBUTE_TAG_INFO tag;
     FILE_ID_INFO id;
     FILE_STANDARD_INFO standard;
+    FILE_BASIC_INFO basic;
     if (!handle_info || !remove_file || f==INVALID_HANDLE_VALUE ||
         !WriteFile(f,data,4,&count,NULL) || count!=4 ||
         !handle_info(f,&metadata) || metadata.nFileSizeHigh || metadata.nFileSizeLow!=4 ||
@@ -132,6 +133,10 @@ static const char *update(void)
         !handle_ex(f,FileIdInfo,&id,sizeof(id)) || id.VolumeSerialNumber!=metadata.dwVolumeSerialNumber ||
         id.FileId.Identifier[0]!=(BYTE)metadata.nFileIndexLow ||
         !handle_ex(f,FileStandardInfo,&standard,sizeof(standard)) || standard.EndOfFile.QuadPart!=4 ||
+        handle_ex(f,FileBasicInfo,&basic,sizeof(basic)-1) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        !handle_ex(f,FileBasicInfo,&basic,sizeof(basic)) || basic.FileAttributes!=metadata.dwFileAttributes ||
+        basic.CreationTime.QuadPart!=0x01da000100000001LL || basic.LastAccessTime.QuadPart!=0x01da000200000002LL ||
+        basic.LastWriteTime.QuadPart!=0x01da000300000003LL || basic.ChangeTime.QuadPart!=basic.LastWriteTime.QuadPart ||
         remove_file(L"kernel-file-probe.tmp") || GetLastError()!=ERROR_SHARING_VIOLATION ||
         standard.NumberOfLinks!=1) return "Handle metadata failed";
     DWORD (WINAPI *file_size)(HANDLE,DWORD *)=(void *)GetProcAddress(kernel32,"GetFileSize");

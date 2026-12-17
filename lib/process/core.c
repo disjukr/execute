@@ -543,22 +543,26 @@ static unsigned file_information(int setting, uint64_t handle, uintptr_t iosb,
     unsigned operation;
     if (info_class == 14) operation = setting ? 2 : 0; /* FilePositionInformation */
     else if (setting && info_class == 20) operation = 1; /* FileEndOfFileInformation */
+    else if (!setting && info_class == 4) operation = 6; /* FileBasicInformation */
     else if (!setting && info_class == 5) operation = 4; /* FileStandardInformation */
     else return 0xc0000003;
-    unsigned bytes = operation == 4 ? 24 : 8;
+    unsigned bytes = operation == 6 ? 40 : operation == 4 ? 24 : 8;
     if (handle > UINT32_MAX) return 0xc0000008;
     if (size < bytes) return 0xc0000004;
     if (!guest_can_access(iosb,16,WRITE) || !guest_can_access(buffer,bytes,setting ? READ : WRITE))
         return 0xc0000005;
-    uint64_t value[2]={0};
+    uint64_t value[5]={0};
     if (setting) guest_read(value,buffer,8);
     if ((int64_t)value[0] < 0) return 0xc000000d;
     unsigned status=browser_file_information((unsigned)handle,operation,value);
     uint64_t result[2]={status,0};
     if (!status && !setting) {
         /* Guest files have exact byte allocation. */
-        uint64_t info[3]={value[0],value[0],value[1]};
-        guest_write(buffer,info,bytes);
+        if (operation==4) {
+            value[2]=value[1];
+            value[1]=value[0];
+        }
+        guest_write(buffer,value,bytes);
         result[1]=bytes;
     }
     guest_write(iosb,result,sizeof(result));
