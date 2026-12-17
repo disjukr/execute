@@ -1338,6 +1338,7 @@ DWORD WINAPI MsgWaitForMultipleObjectsEx(DWORD count,const HANDLE *handles,DWORD
     return WAIT_FAILED;
 }
 
+#include "user32-layered-window.h"
 BOOL WINAPI SetLayeredWindowAttributes(HWND hwnd,COLORREF key,BYTE alpha,DWORD flags)
 {
     unsigned result[4];

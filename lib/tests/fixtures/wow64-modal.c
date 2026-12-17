@@ -224,6 +224,56 @@ static DWORD WINAPI render_thread(void *arg)
     return 0;
 }
 
+static DWORD WINAPI layered_thread(void *arg)
+{
+    HWND hwnd=arg;
+    HDC dc=CreateCompatibleDC(NULL);
+    static BITMAPINFO image={.bmiHeader={
+        .biSize=sizeof(BITMAPINFOHEADER),.biWidth=3,.biHeight=2,.biPlanes=1,.biBitCount=32}};
+    DWORD *data=NULL;
+    HBITMAP bitmap=CreateDIBSection(dc,&image,DIB_RGB_COLORS,(void **)&data,NULL,0);
+    HGDIOBJ old=SelectObject(dc,bitmap);
+    if (!dc || !bitmap || !old || !data) return 101;
+    /* Bottom-up DIB, skip the first column. */
+    data[4]=0x80402010; data[5]=0xff0000ff;
+    data[1]=0xff302010; data[2]=0xffaabbcc;
+    POINT src={1,0};
+    SIZE size={2,2};
+    BLENDFUNCTION blend={AC_SRC_OVER,0,128,AC_SRC_ALPHA};
+    if (!UpdateLayeredWindow(hwnd,NULL,NULL,&size,dc,&src,0,&blend,ULW_ALPHA)) return 102;
+    RECT dirty={1,0,2,1};
+    UPDATELAYEREDWINDOWINFO info={sizeof(info),NULL,NULL,&size,dc,&src,RGB(0,0,255),NULL,
+                                  ULW_COLORKEY|ULW_EX_NORESIZE,&dirty};
+    data[4]=0x11111111;
+    if (!UpdateLayeredWindowIndirect(hwnd,&info)) return 103;
+    HDC window=GetDC(hwnd);
+    DWORD *(__cdecl *display_bits)(HDC)=(void *)required(GetModuleHandleW(L"gdi32.dll"),"DisplayBits");
+    DWORD *pixels=display_bits(window);
+    if (!pixels || pixels[0]!=0x40204080 || pixels[1]!=0 || pixels[2]!=0x80102030 ||
+        pixels[3]!=0x80ccbbaa || GetPixel(window,0,0)!=RGB(128,64,32) || !ReleaseDC(hwnd,window)) return 104;
+    size.cx=3;
+    if (UpdateLayeredWindowIndirect(hwnd,&info) || GetLastError()!=ERROR_INCORRECT_SIZE) return 105;
+    size.cx=2;
+    src.x=2;
+    if (UpdateLayeredWindowIndirect(hwnd,&info) || GetLastError()!=ERROR_INVALID_PARAMETER) return 106;
+    return SelectObject(dc,old)==bitmap && DeleteObject(bitmap) && DeleteDC(dc) ? 0 : 107;
+}
+
+static void check_layered(HMODULE self)
+{
+    WNDCLASSW wc={.lpfnWndProc=DefWindowProcW,.hInstance=self,.lpszClassName=L"LayeredDisplay"};
+    if (!RegisterClassW(&wc)) ExitProcess(100);
+    HWND hwnd=CreateWindowExW(WS_EX_LAYERED,wc.lpszClassName,L"",WS_POPUP,0,0,2,2,NULL,NULL,self,NULL);
+    HANDLE renderer=CreateThread(NULL,0,layered_thread,hwnd,0,NULL);
+    DWORD result=0;
+    if (!hwnd || !renderer || WaitForSingleObject(renderer,5000)!=WAIT_OBJECT_0 ||
+        !GetExitCodeThread(renderer,&result) || !CloseHandle(renderer)) ExitProcess(108);
+    if (result) ExitProcess(result);
+    if (!SetLayeredWindowAttributes(hwnd,0,128,LWA_ALPHA) ||
+        UpdateLayeredWindow(hwnd,NULL,NULL,NULL,NULL,NULL,0,NULL,0) ||
+        GetLastError()!=ERROR_INVALID_PARAMETER || !DestroyWindow(hwnd)) ExitProcess(109);
+}
+
 static void check_layout(HWND hwnd)
 {
     HDC dc=GetDC(hwnd);
@@ -417,6 +467,7 @@ void start(void)
     check_queue();
     check_position(self);
     check_subclass_lifetime(self);
+    check_layered(self);
     HACCEL table=LoadAcceleratorsW(self,MAKEINTRESOURCEW(124));
     ACCEL entry={0};
     if (!table || CopyAcceleratorTableW(table,&entry,1)!=1 || entry.fVirt!=(FVIRTKEY|FCONTROL) ||

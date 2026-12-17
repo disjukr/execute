@@ -361,6 +361,7 @@ ExecuteGdiHandleCount @375
 SetLayout @376
 GetRandomRgn @377
 CreateICW @378
+ExecuteLayeredWindowPixels @379
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME
 GdiAlphaBlend @1523
 GdiGradientFill @1585

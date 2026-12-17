@@ -1088,6 +1088,12 @@ S(ExecuteGdiHandleCount)
 S(ExecuteBorrowWindowDC) { return ptr32(ExecuteBorrowWindowDC(H(0))); }
 S(ExecuteReturnWindowDC) { return ExecuteReturnWindowDC(H(0),H(1)); }
 S(ExecuteWindowFromDC) { return ptr32(ExecuteWindowFromDC(H(0))); }
+S(GetPixel) { return GetPixel(H(0),a[1],a[2]); }
+__declspec(dllimport) BOOL WINAPI ExecuteLayeredWindowPixels(
+    HDC,HDC,const SIZE *,const POINT *,const RECT *,COLORREF,const BLENDFUNCTION *,DWORD);
+S(ExecuteLayeredWindowPixels) {
+    return ExecuteLayeredWindowPixels(H(0),H(1),P(2),P(3),P(4),a[5],P(6),a[7]);
+}
 S(DisplayBits) { return ptr32(DisplayBits(H(0))); }
 __declspec(dllimport) BOOL DisplayResizeDC(HDC,int,int);
 S(DisplayResizeDC) { return DisplayResizeDC(H(0),a[1],a[2]); }

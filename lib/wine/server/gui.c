@@ -1900,6 +1900,18 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         if (op==GUI_DWM_CORNER_PREFERENCE) w->dwm_corner=arg;
         return 1;
     }
+    /* A process may paint a window on a separate render thread. Return
+     * the surface extent and redirection state in one consistent snapshot.
+     * Painting does not imply ownership of its message queue. */
+    if (op==GUI_CLIENT_RECT) {
+        if (!current || !w || !w->thread || w->thread->process!=current->process ||
+            w->desktop!=display_desktop) return 0;
+        result[0]=w->client_rect.right-w->client_rect.left;
+        result[1]=w->client_rect.bottom-w->client_rect.top;
+        result[2]=w->shared->info.style.ex;
+        result[3]=w->is_layered ? w->layered_flags : 0;
+        return 1;
+    }
     if (op==GUI_SET_LAYERED_ALPHA) {
         result[0]=1400; /* ERROR_INVALID_WINDOW_HANDLE */
         if (!current || !w || !w->thread || w->in_destroy || w->desktop!=display_desktop) return 1;
@@ -2082,8 +2094,6 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         if (changed) queue_win_event(hwnd,EVENT_OBJECT_HIDE,OBJID_WINDOW,0);
         return 1;
     }
-    case GUI_CLIENT_RECT:
-        result[0]=w->client_rect.right;result[1]=w->client_rect.bottom;return 1;
     case GUI_BEGIN_PAINT:
         result[3]=!w->update_region;
         validate_whole_window(w);

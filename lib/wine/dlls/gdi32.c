@@ -2564,6 +2564,7 @@ static DWORD read_device_pixel(const paint_target *target,int x,int y)
     const BYTE *row=copy_scanline(&target->dib,y);
     return target->dib.bit_count==8 ? row[x] : ((const DWORD *)row)[x];
 }
+#include "gdi-layered-window.h"
 COLORREF WINAPI GetPixel(HDC hdc,int x,int y)
 {
     DC *dc=get_dc_ptr(hdc);
