@@ -9,6 +9,10 @@ on:
         description: Existing library release tag (lib-v1.2.3)
         required: true
         type: string
+      check_only:
+        description: Check npm trusted publishing without building or uploading
+        type: boolean
+        default: false
 
 concurrency:
   group: execute-library-publish
@@ -51,12 +55,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ steps.release.outputs.ref }}
-          submodules: true
+          submodules: ${{ !inputs.check_only }}
           persist-credentials: false
 
       - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3
 
       - name: Install dependencies
+        if: ${{ !inputs.check_only }}
         run: pnpm install --frozen-lockfile
 
       - name: Prepare package metadata
@@ -67,11 +72,32 @@ jobs:
           npm version "$VERSION" --allow-same-version --no-git-tag-version --ignore-scripts
           npm pkg set repository.type=git "repository.url=git+https://github.com/$GITHUB_REPOSITORY.git" repository.directory=lib
 
+      # npm still requests OIDC credentials during a dry run, but only warns
+      # when they are missing. Report the exchange status without logging
+      # request URLs, headers, tokens, or the contents of npm's debug log.
+      - name: Check trusted publishing without uploading
+        if: inputs.check_only
+        working-directory: lib
+        run: |
+          log=$(mktemp)
+          npm publish --registry https://registry.npmjs.org/ --access public \
+            --dry-run --ignore-scripts --no-color --loglevel=http >"$log" 2>&1
+          status=$(awk '$1=="npm" && $2=="http" && $3=="fetch" && $4=="POST" &&
+            $5~/^[0-9][0-9][0-9]$/ && $6~/^https:\/\/registry\.npmjs\.org\/-\/npm\/v1\/oidc\/token\/exchange\/package\// {print $5}' "$log" | tail -1)
+          echo "npm OIDC exchange HTTP ${status:-unavailable}"
+          if grep -q 'requires you to be logged in' "$log"; then
+            echo "::error::No npm publishing credentials. Check the trusted publisher for this package and workflow."
+            exit 1
+          fi
+          [[ "$status" == 2?? ]]
+
       - name: Build and pack library
+        if: ${{ !inputs.check_only }}
         working-directory: lib
         run: npm pack --foreground-scripts --pack-destination "$RUNNER_TEMP"
 
       - name: Verify packaged runtime files
+        if: ${{ !inputs.check_only }}
         id: archive
         working-directory: lib
         env:
@@ -93,6 +119,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish tagged release
+        if: ${{ !inputs.check_only }}
         env:
           VERSION: ${{ steps.release.outputs.version }}
           DIST_TAG: ${{ steps.release.outputs.dist_tag }}
@@ -101,6 +128,7 @@ jobs:
   # npm can accept an upload before readers can see it. Allow retrying
   # verification without publishing again or requesting an OIDC token.
   verify-publication:
+    if: ${{ !inputs.check_only }}
     needs: publish
     runs-on: ubuntu-24.04
     permissions: {}
