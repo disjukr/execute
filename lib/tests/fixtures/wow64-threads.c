@@ -136,6 +136,11 @@ static void check_snapshot(DWORD kind, DWORD other)
 
 void start(void)
 {
+    struct { LUID first,second; DWORD guard; } values;
+    values.guard=0x17592;
+    if (!AllocateLocallyUniqueId(&values.first) || !AllocateLocallyUniqueId(&values.second) ||
+        (values.first.LowPart==values.second.LowPart && values.first.HighPart==values.second.HighPart) ||
+        values.guard!=0x17592) ExitProcess(58);
     check_process_list();
     struct context ctx;
     if (!static_data() || static_data()[1]!=GetCurrentThreadId() || tls_attach!=1) ExitProcess(25);

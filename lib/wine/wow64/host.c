@@ -430,6 +430,7 @@ S(ReportEventW) {
     }
     return ok;
 }
+S(AllocateLocallyUniqueId) { return AllocateLocallyUniqueId(P(0)); }
 S(EventRegister) { return EventRegister(P(0),(PENABLECALLBACK)P(1),P(2),P(3)); }
 S(EventUnregister) { return EventUnregister(arg64(a)); }
 S(EventEnabled) { return EventEnabled(arg64(a),P(2)); }
