@@ -79,8 +79,25 @@ static void vectored(void)
         unreg(L"report.dll",&value)!=S_OK) ExitProcess(14);
 }
 
+static __attribute__((noinline)) void check_stack(void)
+{
+    USHORT (WINAPI *capture)(DWORD,DWORD,void **,DWORD *)=
+        (void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"RtlCaptureStackBackTrace");
+    if (!capture) ExitProcess(11);
+    void *frames[9];
+    frames[8]=(void *)0x99887766;
+    DWORD hash=0,sum=0;
+    USHORT count=capture(0,8,frames,&hash);
+    if (!count || count>8 || frames[8]!=(void *)0x99887766) ExitProcess(12);
+    for (ULONG i=0;i<count;i++) {
+        if (!frames[i]) ExitProcess(13);
+        sum+=(ULONG_PTR)frames[i];
+    }
+    if (sum!=hash || capture(0,0,frames,&hash) || hash || capture(1000,8,frames,NULL)) ExitProcess(14);
+}
 void start(void)
 {
+    check_stack();
     vectored();
     EXCEPTION_REGISTRATION_RECORD frames[2];
     DWORD saved=__readfsdword(0);

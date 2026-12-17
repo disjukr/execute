@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #define WIN32_LEAN_AND_MEAN
+#define _NTSYSTEM_
 #include <windows.h>
 #include <intrin.h>
 typedef LONG NTSTATUS;
@@ -24,3 +25,4 @@ typedef const RTL_BITMAP *PCRTL_BITMAP;
 #define __popcnt(x) __builtin_popcount(x)
 #define memset(p,value,len) __stosb((BYTE *)(p),value,len)
 #include "wine-bitmap32.inc"
+#include "wine-frames32.inc"
