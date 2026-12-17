@@ -68,3 +68,61 @@ HRESULT WINAPI ObjectFromLresult(LRESULT result,REFIID iid,WPARAM param,void **o
 }
 
 #include "wine-oleacc.inc"
+
+HRESULT WINAPI DllGetClassObject(REFCLSID clsid,REFIID iid,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!IsEqualGUID(clsid,&CLSID_AccPropServices)) return CLASS_E_CLASSNOTAVAILABLE;
+    return get_accpropservices_factory(iid,out);
+}
+
+HRESULT WINAPI DllCanUnloadNow(void)
+{
+    /* Wine's factory and property service are process-lifetime singletons. */
+    return S_FALSE;
+}
+
+HRESULT create_client_object(HWND hwnd,const IID *iid,void **out)
+{
+    return create_class_client(hwnd,0,iid,out);
+}
+
+/* A custom control can request a standard proxy for a different class.
+ * The class selects the client role even when id is not OBJID_CLIENT. */
+HRESULT WINAPI CreateStdAccessibleProxyW(HWND hwnd,LPCWSTR name,LONG id,REFIID iid,void **out)
+{
+    static const struct { LPCWSTR name; LONG role; } proxies[] = {
+        {WC_EDITW,ROLE_SYSTEM_TEXT}, {L"RichEdit",ROLE_SYSTEM_TEXT},
+        {L"RichEdit20A",ROLE_SYSTEM_TEXT}, {L"RichEdit20W",ROLE_SYSTEM_TEXT},
+        {WC_STATICW,ROLE_SYSTEM_STATICTEXT}, {WC_BUTTONW,ROLE_SYSTEM_PUSHBUTTON},
+        {WC_LISTBOXW,ROLE_SYSTEM_LIST}, {WC_COMBOBOXW,ROLE_SYSTEM_COMBOBOX},
+        {WC_SCROLLBARW,ROLE_SYSTEM_SCROLLBAR}, {L"MDIClient",ROLE_SYSTEM_CLIENT},
+        {L"#32768",ROLE_SYSTEM_MENUPOPUP}, {L"#32769",ROLE_SYSTEM_CLIENT},
+        {L"#32770",ROLE_SYSTEM_DIALOG}, {L"#32771",ROLE_SYSTEM_LIST},
+        {STATUSCLASSNAMEW,ROLE_SYSTEM_STATUSBAR}, {TOOLBARCLASSNAMEW,ROLE_SYSTEM_TOOLBAR},
+        {PROGRESS_CLASSW,ROLE_SYSTEM_PROGRESSBAR}, {ANIMATE_CLASSW,ROLE_SYSTEM_ANIMATION},
+        {WC_TABCONTROLW,ROLE_SYSTEM_PAGETABLIST}, {HOTKEY_CLASSW,ROLE_SYSTEM_HOTKEYFIELD},
+        {WC_HEADERW,ROLE_SYSTEM_LIST}, {TRACKBAR_CLASSW,ROLE_SYSTEM_SLIDER},
+        {WC_LISTVIEWW,ROLE_SYSTEM_LIST}, {UPDOWN_CLASSW,ROLE_SYSTEM_SPINBUTTON},
+        {TOOLTIPS_CLASSW,ROLE_SYSTEM_TOOLTIP}, {WC_TREEVIEWW,ROLE_SYSTEM_OUTLINE},
+        {DATETIMEPICK_CLASSW,ROLE_SYSTEM_DROPLIST}, {WC_IPADDRESSW,ROLE_SYSTEM_IPADDRESS},
+    };
+    if (!out) return E_INVALIDARG;
+    *out=NULL;
+    if (!name || !iid) return E_INVALIDARG;
+    for (unsigned i=0;i<ARRAYSIZE(proxies);++i)
+        if (!_wcsicmp(proxies[i].name,name))
+            return create_class_client(hwnd,proxies[i].role,iid,out);
+    return E_FAIL;
+}
+
+HRESULT WINAPI CreateStdAccessibleProxyA(HWND hwnd,LPCSTR name,LONG id,REFIID iid,void **out)
+{
+    WCHAR wide[256];
+    if (!out) return E_INVALIDARG;
+    *out=NULL;
+    if (!name || !iid) return E_INVALIDARG;
+    if (!MultiByteToWideChar(CP_ACP,0,name,-1,wide,ARRAYSIZE(wide))) return E_FAIL;
+    return CreateStdAccessibleProxyW(hwnd,wide,id,iid,out);
+}

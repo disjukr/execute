@@ -4,6 +4,10 @@ AccessibleChildren @6
 AccessibleObjectFromEvent @7
 AccessibleObjectFromWindow @9
 CreateStdAccessibleObject @11
+CreateStdAccessibleProxyA @12
+CreateStdAccessibleProxyW @13
+DllCanUnloadNow @14
+DllGetClassObject @15
 IID_IAccessible @22 DATA
 IID_IAccessibleHandler @23 DATA
 LIBID_Accessibility @24 DATA

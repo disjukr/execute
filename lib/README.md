@@ -336,7 +336,7 @@ hold alternative providers selected by the runtime.
 | `propsys.dll` | Property keys, property stores and PROPVARIANT operations. | `property-system` |
 | `ole32.dll`, `combase.dll`, `wintypes.dll` | COM apartments, WinRT activation, object lifetime and runtime type names. | `winrt` |
 | `oleaut32.dll`, `atl.dll` | Automation strings, VARIANTs, SAFEARRAYs and COM pointer helpers. | `dlls` |
-| `oleacc.dll` | Standard window and client accessibility objects and in-process WM_GETOBJECT results. | `dlls` |
+| `oleacc.dll` | Window and client accessibility objects, class proxies with edit text support, in-process WM_GETOBJECT results and Wine's AccPropServices class factory. The property annotation methods remain unimplemented in Wine. | `dlls` |
 | `coremessaging.dll` | Dispatcher queues for guest UI threads. | `dlls/coremessaging.c` |
 | `rpcrt4.dll` | RPC runtime helpers including UUID conversion. | `dlls` |
 | `sechost.dll`, `secur32.dll` | Security descriptor parsing and account-name queries. | `dlls` |
